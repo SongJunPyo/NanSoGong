@@ -83,6 +83,7 @@ export const homeBriefing = [
     title: '비 오는 오후, 라떼 세트 프로모션을 추천해요',
     tag: '추천', // 뱃지 글자 — 재고 화면과 같은 이름 (색 · 기호는 severity)
     headline: '오후 주문 하루 43건 → 32건 (−25%)',
+    weather: true, // 날씨 예보가 근거 — 홈에서 이 카드 안에 날씨 줄을 붙인다
     actionLabel: '프로모션 조건 보기 · 승인 1건',
     description: '오후 방문을 늘릴 수 있는 프로모션 조건을 확인해 보세요.',
     basis: '최근 2주 오후 주문 25% 감소 · 비 예보',

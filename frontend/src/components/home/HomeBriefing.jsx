@@ -23,13 +23,13 @@ const SEVERITY = {
 }
 
 /** 날씨 한 줄 — 줄 전체가 버튼 (48px). 5일 예보 · 분석 과정은 눌러서 보는 팝업으로
- *  앱에서는 할 일 아래(order-last), PC 에서는 제목 바로 아래 */
+ *  날씨를 근거로 쓰는 할 일(task.weather) 카드 안에 넣는다 — 같은 '비 · 라떼' 이야기를 두 번 하지 않게, 앱 · PC 같은 자리 */
 function WeatherRow({ onAnalyze }) {
   return (
     <button
       type="button"
       onClick={onAnalyze}
-      className="order-last flex min-h-12 w-full items-center gap-3 rounded-input bg-woori-tint md:order-none px-3 py-2.5 text-left transition-transform duration-100 hover:bg-woori-tint/70 focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.99]"
+      className="relative z-10 flex min-h-12 w-full items-center gap-3 rounded-input bg-woori-tint px-3 py-2.5 text-left transition-transform duration-100 hover:bg-woori-tint/70 focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.99]"
     >
       <CloudRain size={22} aria-hidden="true" className="shrink-0 text-weather-rain" />
       <span className="min-w-0 flex-1">
@@ -42,7 +42,7 @@ function WeatherRow({ onAnalyze }) {
 }
 
 /** 할 일 카드 하나 */
-function TaskCard({ task, approval, open, onToggle }) {
+function TaskCard({ task, approval, open, onToggle, onWeatherAnalyze }) {
   const s = SEVERITY[task.severity] ?? SEVERITY.normal
   const urgent = task.severity === 'urgent'
   const label = task.actionLabel ?? (approval ? `${approval.title} · ${approval.value}` : '확인하러 가기')
@@ -57,17 +57,20 @@ function TaskCard({ task, approval, open, onToggle }) {
           <span aria-hidden="true">{s.mark}</span>
           {task.tag ?? s.label}
         </span>
-        <Link to={task.to} className="mt-1 text-[16px] leading-snug font-bold text-ink hover:text-woori-blue focus-visible:outline-2 focus-visible:outline-woori-blue">
+        {/* 카드 어디를 눌러도 이 링크로 (after 가 카드 전체를 덮는다 · 제목 줄만 누르면 22px 라 너무 작다). 안쪽 버튼은 z-10 으로 위에 */}
+        <Link to={task.to} className="mt-1 text-[16px] leading-snug font-bold text-ink after:absolute after:inset-0 hover:text-woori-blue focus-visible:outline-2 focus-visible:outline-woori-blue">
           {task.title}
         </Link>
         {task.headline && <p className={`num text-[13px] ${SUB}`}>{task.headline}</p>}
       </div>
 
+      {task.weather && onWeatherAnalyze && <WeatherRow onAnalyze={onWeatherAnalyze} />}
+
       {/* ③ 다음 행동 — 긴급만 바로 보이는 큰 버튼 */}
       {urgent && (
         <Link
           to={task.to}
-          className="inline-flex min-h-12 w-full items-center justify-center rounded-input bg-woori-deep px-4 text-label font-bold text-white transition-transform duration-100 hover:bg-woori-blue active:scale-[0.98]"
+          className="relative z-10 inline-flex min-h-12 w-full items-center justify-center rounded-input bg-woori-deep px-4 text-label font-bold text-white transition-transform duration-100 hover:bg-woori-blue active:scale-[0.98]"
         >
           {label}
         </Link>
@@ -79,14 +82,14 @@ function TaskCard({ task, approval, open, onToggle }) {
         aria-expanded={open}
         aria-controls={`briefing-detail-${task.id}`}
         onClick={onToggle}
-        className={`-my-2 -ml-2 inline-flex min-h-11 w-fit items-center gap-1 rounded-lg px-2 text-label font-medium ${SUB} hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-woori-blue`}
+        className={`relative z-10 -my-2 -ml-2 inline-flex min-h-11 w-fit items-center gap-1 rounded-lg px-2 text-label font-medium ${SUB} hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-woori-blue`}
       >
         {open ? '접기' : '현황 자세히'}
         <ChevronDown size={16} aria-hidden="true" className={`transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
 
       {open && (
-        <div id={`briefing-detail-${task.id}`} className="flex flex-col gap-3">
+        <div id={`briefing-detail-${task.id}`} className="relative z-10 flex flex-col gap-3 bg-white">
           {task.status?.length ? (
             <dl aria-label="이 항목의 현황 수치" className="flex flex-col gap-1.5 rounded-input bg-surface-muted px-3 py-2.5">
               {task.status.map(({ label: name, value, warn }) => (
@@ -116,7 +119,7 @@ function TaskCard({ task, approval, open, onToggle }) {
 }
 
 /**
- * 우리 매장 현황 = 날씨 한 줄 + 지금 해야 할 일 (긴급 → 주의 → 일반)
+ * 우리 매장 현황 = 지금 해야 할 일 (긴급 → 주의 → 일반). 날씨는 그 날씨를 근거로 쓰는 할 일 카드 안에
  * 이미 일어난 일의 기록은 헤더 알림 패널에서 보여 준다 (같은 내용이 겹치지 않게)
  * @param items     할 일 (features/home/mock.js 의 homeBriefing)
  * @param approvals 승인 · 확인 대기 (할 일과 겹치지 않는 것만 맨 아래 목록으로)
@@ -143,8 +146,6 @@ export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPen
         </Link>
       </div>
 
-      {onWeatherAnalyze && <WeatherRow onAnalyze={onWeatherAnalyze} />}
-
       {error && <p role="alert" className="text-label text-danger">{error.message}</p>}
       {isPending ? (
         <div role="status" aria-label="매장 현황을 불러오는 중이에요" className="flex flex-col gap-3">
@@ -169,11 +170,15 @@ export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPen
                 approval={approvals.find((item) => item.to === task.to)}
                 open={open.includes(task.id)}
                 onToggle={() => toggle(task.id)}
+                onWeatherAnalyze={onWeatherAnalyze}
               />
             </li>
           ))}
         </ul>
       )}
+
+      {/* 날씨를 근거로 쓰는 할 일이 없으면 날씨만 맨 아래 한 줄로 */}
+      {!isPending && onWeatherAnalyze && !tasks.some((task) => task.weather) && <WeatherRow onAnalyze={onWeatherAnalyze} />}
 
       {/* 할 일 카드에 없는 확인 대기 — 한 줄씩 (48px) */}
       {remaining.length > 0 && (

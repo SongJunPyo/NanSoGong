@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { RefreshCw } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
-import { Hero, HeroLabel, HeroValue } from '@/components/common/ui'
 import HomeBriefing from '@/components/home/HomeBriefing'
 import HomeCalendar from '@/components/home/HomeCalendar'
 import { won } from '@/lib/format'
@@ -78,10 +77,10 @@ export default function HomePage() {
         앱: 매출(두 줄) → 할 일 → 캘린더 — 첫 화면에 "얼마 팔았나" + 긴급 버튼까지 들어오게
         PC: 왼쪽 할 일(두 칸 높이) · 오른쪽 매출 → 캘린더, 첫 화면 아래 끝까지 늘어난다
       */}
-      <div className="grid min-w-0 items-start gap-4 md:flex-1 md:grid-cols-2 md:grid-rows-[auto_1fr] md:items-stretch">
+      <div className="grid min-w-0 items-start gap-4 md:flex-1 md:gap-x-8 md:grid-cols-2 md:grid-rows-[auto_1fr] md:items-stretch">
         {/*
           PC: 왼쪽 '우리 매장 현황'과 같은 제목 줄(같은 글자 · 높이 · 간격)을 위에 두어 두 열의 제목 · 첫 카드 위쪽을 맞춘다
-          앱: 제목 줄 없이 파란 카드 안 한 줄로 (첫 화면 높이를 아낀다)
+          앱: 제목 줄 없이 매출 카드 안 한 줄로 (첫 화면 높이를 아낀다)
         */}
         <section data-coach="home-sales" aria-labelledby="home-sales-title" className="flex min-w-0 flex-col gap-3 md:col-start-2 md:row-start-1 md:self-start">
           <div className="hidden items-center gap-2 md:flex">
@@ -92,7 +91,7 @@ export default function HomePage() {
               onClick={refreshSales}
               disabled={refreshing}
               aria-label={refreshing ? '오늘 매출을 불러오는 중이에요' : '오늘 매출 새로고침'}
-              className="-my-2 inline-flex size-11 items-center justify-center rounded-lg text-[#4B5563] hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-woori disabled:opacity-70"
+              className="-my-2 inline-flex size-11 items-center justify-center rounded-lg text-[#4B5563] hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-woori-blue disabled:opacity-70"
             >
               <RefreshCw size={18} aria-hidden="true" className={refreshing ? 'animate-spin' : ''} />
             </button>
@@ -100,33 +99,34 @@ export default function HomePage() {
               더보기 ›
             </Link>
           </div>
-          <Hero className="px-4 py-3.5 md:p-5">
+          {/* 연한 파랑 카드 — 진한 파랑은 '지금 눌러야 할 버튼'에만 쓴다 (매출은 보는 정보라 시선을 덜 끈다) */}
+          <div className="flex flex-col gap-1 rounded-card bg-woori-tint px-4 py-3.5 md:p-5">
             <div className="flex items-center gap-2 md:hidden">
-              <HeroLabel>오늘 매출</HeroLabel>
+              <span className="text-[13px] font-medium text-[#4B5563]">오늘 매출</span>
               <button
                 type="button"
                 onClick={refreshSales}
                 disabled={refreshing}
                 aria-label={refreshing ? '오늘 매출을 불러오는 중이에요' : '오늘 매출 새로고침'}
-                className="-my-2 ml-auto inline-flex size-11 items-center justify-center rounded-lg text-white/90 hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-white disabled:opacity-70"
+                className="-my-2 ml-auto inline-flex size-11 items-center justify-center rounded-lg text-[#4B5563] hover:bg-white/70 hover:text-ink focus-visible:outline-2 focus-visible:outline-woori-blue disabled:opacity-70"
               >
                 <RefreshCw size={18} aria-hidden="true" className={refreshing ? 'animate-spin' : ''} />
               </button>
-              <Link to="/sales" className="-my-2 -mr-2 inline-flex min-h-11 items-center px-2 text-label font-bold text-white hover:underline">
+              <Link to="/sales" className="-my-2 -mr-2 inline-flex min-h-11 items-center px-2 text-label font-bold text-woori-deep hover:underline">
                 더보기 ›
               </Link>
             </div>
             <div className="flex items-baseline gap-2">
-              <HeroValue size="text-[26px] leading-tight md:text-[32px] lg:text-[36px]">{won(data.sales.amount)}원</HeroValue>
-              <span className="ml-auto text-caption font-bold text-white md:hidden">{data.sales.diff}</span>
+              <p className="num text-[26px] leading-tight font-bold text-ink md:text-[32px] lg:text-[36px]">{won(data.sales.amount)}원</p>
+              <span className="ml-auto text-caption font-bold text-woori-deep md:hidden">{data.sales.diff}</span>
             </div>
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-caption">
-              <span className="text-[#d9ebfa]">
+              <span className="text-[#4B5563]">
                 주문 {data.sales.orders}건<span className="md:hidden"> · POS {updatedText}</span>
               </span>
-              <span className="ml-auto hidden font-bold text-white md:inline">{data.sales.diff}</span>
+              <span className="ml-auto hidden font-bold text-woori-deep md:inline">{data.sales.diff}</span>
             </div>
-          </Hero>
+          </div>
         </section>
 
         <div className="min-w-0 md:col-start-1 md:row-span-2 md:row-start-1">

@@ -52,9 +52,15 @@ export default function HomeCalendar({ events, isPending, error }) {
   }
 
   return (
-    <section data-coach="home-calendar" aria-labelledby="home-calendar-title" className="flex min-w-0 flex-col rounded-card border border-line bg-white p-4 md:flex-1">
-      <div className="mb-2 flex flex-wrap items-center gap-2">
-        <h2 id="home-calendar-title" className="text-h2 font-bold text-ink">운영 캘린더</h2>
+    <section data-coach="home-calendar" aria-labelledby="home-calendar-title" className="flex min-w-0 flex-col rounded-card border border-line bg-white px-3 py-4 md:flex-1 md:p-4">
+      {/* 색 설명은 제목 옆에 — 날짜 칸의 점 · 막대를 보기 전에 뜻을 먼저 알게 */}
+      <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h2 id="home-calendar-title" className="mr-auto text-h2 font-bold text-ink">운영 캘린더</h2>
+        <span className="flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-[#4B5563]">
+          {Object.entries(HOME_EVENT_TYPES).map(([key, type]) => (
+            <span key={key} className="inline-flex items-center gap-1"><span aria-hidden="true" className={`size-2 rounded-full ${type.dot}`} />{type.label}</span>
+          ))}
+        </span>
       </div>
 
       <div className="mb-2 grid grid-cols-[1fr_auto_1fr] items-center gap-1">
@@ -63,7 +69,7 @@ export default function HomeCalendar({ events, isPending, error }) {
         </button>
         <h3 aria-live="polite" className="text-label font-bold text-ink">{formatCalendarMonth(month)}</h3>
         <div className="flex items-center justify-end gap-1">
-          <button type="button" onClick={() => { const current = todayDateKey(); setMonth(`${current.slice(0, 7)}-01`); setSelected(current) }} className="rounded-md bg-woori-tint px-2 py-1 text-caption font-bold text-woori-deep">오늘</button>
+          <button type="button" onClick={() => { const current = todayDateKey(); setMonth(`${current.slice(0, 7)}-01`); setSelected(current) }} className="inline-flex min-h-11 items-center px-1"><span className="rounded-md bg-woori-tint px-2.5 py-1.5 text-caption font-bold text-woori-deep">오늘</span></button>
           <button type="button" aria-label="다음 달" onClick={() => moveMonth(1)} className="flex size-11 items-center justify-center rounded-lg text-ink-sub hover:bg-surface-muted">
             <ChevronRight size={18} aria-hidden="true" />
           </button>
@@ -74,12 +80,12 @@ export default function HomeCalendar({ events, isPending, error }) {
         {WEEKDAYS.map((day, index) => <span key={day} className={`pb-1 text-center text-caption ${index === 0 ? 'text-danger' : index === 6 ? 'text-woori-blue' : 'text-ink-mute'}`}>{day}</span>)}
       </div>
       {/* PC: 남은 높이만큼 날짜 칸이 늘어난다 */}
-      <div role="group" aria-label={formatCalendarMonth(month)} className="grid grid-cols-7 gap-0.5 md:flex-1 md:auto-rows-fr">
+      <div role="group" aria-label={formatCalendarMonth(month)} className="grid grid-cols-7 md:flex-1 md:auto-rows-fr md:gap-0.5">
         {getCalendarDays(month).map((date) => {
           const inMonth = date.slice(0, 7) === month.slice(0, 7)
           const dayEvents = getHomeEventsForDate(events, date)
           const types = [...new Set(dayEvents.map((event) => event.type))]
-          // 오늘만 꽉 찬 파랑. 다른 날 테두리는 그 날 팝업을 보고 있을 때만
+          // 오늘은 파란 테두리 + 연한 바탕 (꽉 찬 진한 파랑은 '눌러야 할 버튼'에만 쓴다). 다른 날 테두리는 그 날 팝업을 보고 있을 때만
           const isSelected = popupOpen && selected === date && date !== today
           const isToday = date === today
           return (
@@ -88,35 +94,34 @@ export default function HomeCalendar({ events, isPending, error }) {
               aria-current={isToday ? 'date' : undefined}
               aria-label={`${date.replaceAll('-', ' ')}${isToday ? ' 오늘' : ''}, 일정 ${dayEvents.length}건`}
               onClick={() => openDay(date)}
-              className={`flex h-full min-h-9 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[13px] md:justify-start md:pt-1.5 focus-visible:outline-2 focus-visible:outline-woori-blue ${
-                isToday ? 'bg-woori-deep font-bold text-white' :
+              className={`flex h-full min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[13px] md:justify-start md:pt-1.5 focus-visible:outline-2 focus-visible:outline-woori-blue ${
+                isToday ? 'bg-woori-tint font-bold text-woori-deep ring-2 ring-inset ring-woori-blue' :
                   isSelected ? 'bg-woori-tint font-bold text-woori-deep ring-1 ring-inset ring-woori-blue' :
                     inMonth ? 'text-ink hover:bg-surface-muted' : 'text-ink-mute/50'
               } ${isToday && isSelected ? 'ring-2 ring-woori-blue ring-offset-1' : ''}`}
             >
               {Number(date.slice(8))}
-              {/* 앱: 점만 / PC: 칸이 커지니 일정 이름을 2개까지 적는다 (점만으로는 무슨 일정인지 알 수 없어서) */}
+              {/* 앱: 점만 / PC: 일정 이름을 2개까지. 여러 날 이어지는 일정은 시작일(과 매주 일요일)에만 이름, 나머지 날은 같은 색 막대로 이어 그린다
+                  (같은 '라떼 세트…'가 칸마다 잘려 반복되지 않게) */}
               <span aria-hidden="true" className="flex h-1.5 items-center gap-0.5 md:hidden">
-                {types.map((type) => <span key={type} className={`size-1 rounded-full ${HOME_EVENT_TYPES[type].dot} ${isToday ? 'ring-1 ring-white/70' : ''}`} />)}
+                {types.map((type) => <span key={type} className={`size-1 rounded-full ${HOME_EVENT_TYPES[type].dot}`} />)}
               </span>
               <span aria-hidden="true" className="hidden w-full min-w-0 flex-col gap-0.5 px-0.5 md:flex">
-                {dayEvents.slice(0, 2).map((event) => (
-                  <span key={event.id} className={`flex min-w-0 items-center gap-1 text-left text-[11px] leading-tight ${isToday ? 'text-white' : 'text-[#4B5563]'}`}>
-                    <span className={`size-1.5 shrink-0 rounded-full ${HOME_EVENT_TYPES[event.type].dot}`} />
-                    <span className="truncate">{event.title}</span>
-                  </span>
-                ))}
-                {dayEvents.length > 2 && <span className={`text-[11px] ${isToday ? 'text-white/80' : 'text-[#4B5563]'}`}>+{dayEvents.length - 2}</span>}
+                {dayEvents.slice(0, 2).map((event) =>
+                  event.startDate < date && weekdayOf(date) !== '일' ? (
+                    <span key={event.id} className={`mt-1 h-1.5 w-full rounded-full opacity-60 ${HOME_EVENT_TYPES[event.type].dot}`} />
+                  ) : (
+                    <span key={event.id} className={`flex min-w-0 items-start gap-1 text-left text-[11px] leading-tight ${isToday ? 'text-woori-deep' : 'text-[#4B5563]'}`}>
+                      <span className={`mt-[3px] size-1.5 shrink-0 rounded-full ${HOME_EVENT_TYPES[event.type].dot}`} />
+                      <span className="line-clamp-2 break-keep">{event.title}</span>
+                    </span>
+                  ),
+                )}
+                {dayEvents.length > 2 && <span className="text-[11px] text-[#4B5563]">+{dayEvents.length - 2}</span>}
               </span>
             </button>
           )
         })}
-      </div>
-
-      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-ink-sub">
-        {Object.entries(HOME_EVENT_TYPES).map(([key, type]) => (
-          <span key={key} className="inline-flex items-center gap-1"><span aria-hidden="true" className={`size-1.5 rounded-full ${type.dot}`} />{type.label}</span>
-        ))}
       </div>
 
       {/* 오늘 일정 — 점만으로는 무슨 일정인지 알 수 없어서 목록으로 함께 보여 준다 */}
