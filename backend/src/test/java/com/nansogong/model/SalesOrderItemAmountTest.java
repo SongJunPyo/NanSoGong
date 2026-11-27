@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SalesOrderItemAmountTest {
 
     private SalesOrderItem item(int quantity, String unitPrice, String discount, SalesOrderItemOption... options) {
-        return SalesOrderItem.create(1L, 1L, 1, "M001", null, "아메리카노", quantity,
+        return SalesOrderItem.create(1L, 1L, 1, "M001", null, "아메리카노", quantity, 0,
                 new BigDecimal(unitPrice), discount == null ? null : new BigDecimal(discount), List.of(options));
     }
 

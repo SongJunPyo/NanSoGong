@@ -108,10 +108,11 @@ public class SalesOrderItem {
     /**
      * 새 판매 항목. 옵션 가격 합과 줄 금액은 여기서 계산한다 (부르는 쪽이 따로 넣지 않는다).
      * 줄 합치기(같은 메뉴 · 옵션 → quantity 증가)는 부르는 쪽(SalesService)이 먼저 끝낸 뒤 부른다.
+     * canceledQuantity: 처음 받을 때 이미 취소된 수량 (보통 0). 차감은 quantity − canceledQuantity 만큼만 한다.
      */
     public static SalesOrderItem create(Long storeId, Long salesOrderId, int lineNo, String posMenuCode, Long menuId,
-                                        String menuName, int quantity, BigDecimal unitPrice, BigDecimal discountAmount,
-                                        List<SalesOrderItemOption> options) {
+                                        String menuName, int quantity, int canceledQuantity, BigDecimal unitPrice,
+                                        BigDecimal discountAmount, List<SalesOrderItemOption> options) {
         SalesOrderItem item = new SalesOrderItem();
         item.storeId = storeId;
         item.salesOrderId = salesOrderId;
@@ -120,7 +121,7 @@ public class SalesOrderItem {
         item.menuId = menuId;
         item.menuName = menuName;
         item.quantity = quantity;
-        item.canceledQuantity = 0;
+        item.canceledQuantity = canceledQuantity;
         item.unitPrice = unitPrice;
         item.options = new ArrayList<>(options);
         item.optionPrice = options.stream()
