@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronDown, ChevronRight, CloudRain } from 'lucide-react'
 import { sortHomeNotifications } from '@/utils/home'
@@ -48,15 +48,29 @@ function TaskCard({ task, approval, open, onToggle, onWeatherAnalyze }) {
   const label = task.actionLabel ?? (approval ? `${approval.title} · ${approval.value}` : '확인하러 가기')
 
   return (
-    <div className="relative flex min-w-0 flex-col gap-3 overflow-hidden rounded-card border border-line bg-white py-4 pr-4 pl-5">
+    <div className="relative flex min-w-0 flex-col gap-3 overflow-hidden rounded-card border border-line bg-white py-4 pr-4 pl-5 lg:gap-2.5 lg:py-3.5">
       <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-1 ${s.bar}`} />
 
       {/* ① 중요도 · 무엇 + ② 핵심 숫자 (붙여서 4px) */}
       <div className="flex flex-col gap-1">
-        <span className={`inline-flex w-fit items-center gap-1 rounded-md px-2 py-1 text-[13px] leading-none font-bold ${s.badge}`}>
-          <span aria-hidden="true">{s.mark}</span>
-          {task.tag ?? s.label}
-        </span>
+        {/* 뱃지 줄 오른쪽에 [현황 자세히] — 따로 한 줄을 쓰지 않아 카드마다 56px 줄어든다 (PC 에서 할 일이 한 화면에 다 보이게) */}
+        <div className="flex items-center gap-2">
+          <span className={`inline-flex w-fit items-center gap-1 rounded-md px-2 py-1 text-[13px] leading-none font-bold ${s.badge}`}>
+            <span aria-hidden="true">{s.mark}</span>
+            {task.tag ?? s.label}
+          </span>
+          {/* 점진적 공개 — 현황 수치 · 근거 */}
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={`briefing-detail-${task.id}`}
+            onClick={onToggle}
+            className={`relative z-10 -my-3 -mr-2 ml-auto inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-[13px] font-medium ${SUB} hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-woori-blue`}
+          >
+            {open ? '접기' : '현황 자세히'}
+            <ChevronDown size={16} aria-hidden="true" className={`transition-transform ${open ? 'rotate-180' : ''}`} />
+          </button>
+        </div>
         {/* 카드 어디를 눌러도 이 링크로 (after 가 카드 전체를 덮는다 · 제목 줄만 누르면 22px 라 너무 작다). 안쪽 버튼은 z-10 으로 위에 */}
         <Link to={task.to} className="mt-1 text-[16px] leading-snug font-bold text-ink after:absolute after:inset-0 hover:text-woori-blue focus-visible:outline-2 focus-visible:outline-woori-blue">
           {task.title}
@@ -75,18 +89,6 @@ function TaskCard({ task, approval, open, onToggle, onWeatherAnalyze }) {
           {label}
         </Link>
       )}
-
-      {/* 점진적 공개 — 현황 수치 · 근거 */}
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={`briefing-detail-${task.id}`}
-        onClick={onToggle}
-        className={`relative z-10 -my-2 -ml-2 inline-flex min-h-11 w-fit items-center gap-1 rounded-lg px-2 text-label font-medium ${SUB} hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-woori-blue`}
-      >
-        {open ? '접기' : '현황 자세히'}
-        <ChevronDown size={16} aria-hidden="true" className={`transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
 
       {open && (
         <div id={`briefing-detail-${task.id}`} className="relative z-10 flex flex-col gap-3 bg-white">
@@ -131,6 +133,21 @@ export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPen
   const tasks = sortHomeNotifications(items)
   const covered = new Set(tasks.map((task) => task.to))
   const remaining = approvals.filter((approval) => !covered.has(approval.to))
+  // PC 에서 목록이 칸보다 길어 아래가 가려졌는지 (창 크기 · 펼치기로 바뀌면 다시 잰다)
+  const listRef = useRef(null)
+  const [more, setMore] = useState(false)
+  const checkMore = () => {
+    const el = listRef.current
+    if (el) setMore(el.scrollHeight - el.scrollTop - el.clientHeight > 1)
+  }
+  useEffect(() => {
+    const el = listRef.current
+    if (!el) return
+    const observer = new ResizeObserver(checkMore)
+    observer.observe(el)
+    if (el.firstElementChild) [...el.children].forEach((child) => observer.observe(child))
+    return () => observer.disconnect()
+  })
 
   return (
     <section aria-labelledby="home-briefing-title" className="flex min-w-0 flex-col gap-3 lg:h-full lg:min-h-0">
@@ -147,7 +164,8 @@ export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPen
       </div>
 
       {/* PC: 제목 줄은 고정, 할 일이 화면보다 길면 이 안에서만 스크롤 (페이지 아래가 잘리지 않게) */}
-      <div className="flex min-w-0 flex-col gap-3 lg:-mr-2 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-2">
+      <div className="relative flex min-w-0 flex-col lg:min-h-0 lg:flex-1">
+      <div ref={listRef} onScroll={checkMore} className="flex min-w-0 flex-col gap-3 lg:-mr-2 lg:min-h-0 lg:flex-1 lg:gap-2.5 lg:overflow-y-auto lg:pr-2">
       {error && <p role="alert" className="text-label text-danger">{error.message}</p>}
       {isPending ? (
         <div role="status" aria-label="매장 현황을 불러오는 중이에요" className="flex flex-col gap-3">
@@ -164,7 +182,7 @@ export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPen
           지금 해야 할 일이 없어요.
         </p>
       ) : (
-        <ul aria-label="지금 해야 할 일" className="flex flex-col gap-3">
+        <ul aria-label="지금 해야 할 일" className="flex flex-col gap-3 lg:gap-2.5">
           {tasks.map((task) => (
             <li key={task.id}>
               <TaskCard
@@ -196,8 +214,9 @@ export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPen
           ))}
         </ul>
       )}
-      {/* PC: 아래에 할 일이 더 있다는 신호 — 칸 아래쪽을 흰색으로 흐리게 (끝까지 내리면 내용 뒤에 붙어 가리지 않는다) */}
-      <div aria-hidden="true" className="pointer-events-none sticky bottom-0 hidden h-8 shrink-0 bg-gradient-to-t from-white lg:block" />
+      </div>
+      {/* PC: 아래에 할 일이 더 남아 있을 때만 칸 아래쪽을 흰색으로 흐리게 (다 보이면 그리지 않는다) */}
+      {more && <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 hidden h-10 bg-gradient-to-t from-white lg:block" />}
       </div>
     </section>
   )

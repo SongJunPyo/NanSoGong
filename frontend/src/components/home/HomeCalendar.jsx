@@ -102,7 +102,7 @@ export default function HomeCalendar({ events, isPending, error }) {
             >
               {Number(date.slice(8))}
               {/* 앱: 점만 / PC: 일정 이름을 2개까지. 여러 날 이어지는 일정은 시작일(과 매주 일요일)에만 이름, 나머지 날은 같은 색 막대로 이어 그린다
-                  (같은 '라떼 세트…'가 칸마다 잘려 반복되지 않게) */}
+                  (같은 '라떼 세트…'가 칸마다 반복되지 않게). 화면 높이에 맞춰 칸이 낮아지므로 이름은 한 줄, 전체 이름은 날짜 팝업에서 */}
               <span aria-hidden="true" className="flex h-1.5 items-center gap-0.5 md:hidden">
                 {types.map((type) => <span key={type} className={`size-1 rounded-full ${HOME_EVENT_TYPES[type].dot}`} />)}
               </span>
@@ -113,7 +113,7 @@ export default function HomeCalendar({ events, isPending, error }) {
                   ) : (
                     <span key={event.id} className={`flex min-w-0 items-start gap-1 text-left text-[11px] leading-tight ${isToday ? 'text-woori-deep' : 'text-[#4B5563]'}`}>
                       <span className={`mt-[3px] size-1.5 shrink-0 rounded-full ${HOME_EVENT_TYPES[event.type].dot}`} />
-                      <span className="line-clamp-2 break-keep">{event.title}</span>
+                      <span className="truncate" title={event.title}>{event.title}</span>
                     </span>
                   ),
                 )}
