@@ -387,12 +387,16 @@ function InventoryTable({ groups, closed, onToggle, onDelete }) {
           >
             선택한 {picked.length}개 한꺼번에 발주
           </button>
-          {/* 선택 줄 안에도 전체 선택 — 이미 고르기 시작한 손 근처에서 바로 나머지를 고를 수 있게 */}
-          {!allPicked && (
-            <button type="button" onClick={toggleAll} className="h-10 rounded-lg px-2 text-label font-bold text-woori-deep hover:bg-white/70">
-              전체 선택 ({visibleIds.length})
-            </button>
-          )}
+          {/* 선택 줄 안에도 전체 선택 — 이미 고르기 시작한 손 근처에서 바로 나머지를 고를 수 있게
+              다 골라도 버튼을 없애지 않고 흐리게만 (없애면 옆 버튼들이 밀려 움직인다) */}
+          <button
+            type="button"
+            onClick={toggleAll}
+            disabled={allPicked}
+            className="h-10 rounded-lg px-2 text-label font-bold text-woori-deep hover:bg-white/70 disabled:cursor-default disabled:text-[#9CA3AF] disabled:hover:bg-transparent"
+          >
+            전체 선택 ({visibleIds.length})
+          </button>
           <button type="button" onClick={() => setSelected([])} className={`h-10 rounded-lg px-2 text-label ${SUB} hover:bg-white/70`}>
             선택 해제
           </button>
