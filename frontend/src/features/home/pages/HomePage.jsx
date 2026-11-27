@@ -70,7 +70,7 @@ export default function HomePage() {
     <Screen title="오늘의 매장 운영" eyebrow={<StoreSwitcher />} headerActions={<><HomeDate /><HeaderNotifications /></>} back={false} settings tab wide compact fit>
       <StoreLine />
       {/* AI 요약 — 앱에서는 첫 화면을 아끼려고 숨긴다 (할 일 개수는 아래 제목에 있다) */}
-      {/* 6초마다 다음 문장으로 (AiSummaryTicker) */}
+      {/* 10초마다 다음 문장으로 (AiSummaryTicker) */}
       <AiSummaryTicker
         className="-mt-2 hidden w-fit text-label text-[#4B5563] md:block"
         messages={[
