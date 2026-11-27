@@ -1,0 +1,137 @@
+package com.nansogong.model;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.UpdateTimestamp;
+import org.hibernate.type.SqlTypes;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 주문 항목 (sales_order_item 표). 같은 메뉴 · 같은 옵션 조합은 한 줄로 합쳐 quantity 를 늘린다.
+ * 재고 차감은 deductStatus 로 추적한다: 저장할 때 PENDING, 재고 쪽(deductForSale)이 DONE · NEEDS_FIX · SKIPPED 로 바꾼다.
+ * 취소는 행을 고쳐 쓰지 않고 canceledQuantity 만 늘린다. 차감 수량 = quantity − canceledQuantity.
+ */
+@Entity
+@Table(name = "sales_order_item")
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+public class SalesOrderItem {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "sales_order_item_id")
+    private Long id;
+
+    /** 매장. 주문과 같은 값 */
+    @Column(nullable = false)
+    private Long storeId;
+
+    @Column(nullable = false)
+    private Long salesOrderId;
+
+    /** 주문 안의 줄 번호 (합친 뒤 1부터) */
+    @Column(nullable = false)
+    private int lineNo;
+
+    /** POS 메뉴 코드 원문 */
+    @Column(nullable = false, length = 100)
+    private String posMenuCode;
+
+    /** resolve 로 찾은 앱 메뉴. 못 찾으면 null */
+    private Long menuId;
+
+    /** 판매 당시 메뉴 이름 */
+    @Column(nullable = false, length = 100)
+    private String menuName;
+
+    @Column(nullable = false)
+    private int quantity;
+
+    /** 누적 취소 수량 (0 ~ quantity) */
+    @Column(nullable = false)
+    private int canceledQuantity;
+
+    /** 메뉴 1개 가격 (옵션 제외) */
+    @Column(nullable = false, precision = 19, scale = 2)
+    private BigDecimal unitPrice;
+
+    /** 메뉴 1개당 옵션 가격 합 = Σ(옵션 가격 × 옵션 qty) */
+    @Column(nullable = false, precision = 19, scale = 2)
+    private BigDecimal optionPrice;
+
+    @Column(nullable = false, precision = 19, scale = 2)
+    private BigDecimal discountAmount;
+
+    /** 실제 결제된 줄 금액 = (unitPrice + optionPrice) × quantity − discountAmount */
+    @Column(nullable = false, precision = 19, scale = 2)
+    private BigDecimal amount;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(nullable = false)
+    private List<SalesOrderItemOption> options;
+
+    /** 항목 누적 환불액 */
+    @Column(nullable = false, precision = 19, scale = 2)
+    private BigDecimal refundedAmount;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private SalesDeductStatus deductStatus;
+
+    /** NEEDS_FIX 사유 */
+    @Column(length = 255)
+    private String processingError;
+
+    @CreationTimestamp
+    @Column(nullable = false, updatable = false)
+    private Instant createdAt;
+
+    @UpdateTimestamp
+    @Column(nullable = false)
+    private Instant updatedAt;
+
+    /**
+     * 새 판매 항목. 옵션 가격 합과 줄 금액은 여기서 계산한다 (부르는 쪽이 따로 넣지 않는다).
+     * 줄 합치기(같은 메뉴 · 옵션 → quantity 증가)는 부르는 쪽(SalesService)이 먼저 끝낸 뒤 부른다.
+     */
+    public static SalesOrderItem create(Long storeId, Long salesOrderId, int lineNo, String posMenuCode, Long menuId,
+                                        String menuName, int quantity, BigDecimal unitPrice, BigDecimal discountAmount,
+                                        List<SalesOrderItemOption> options) {
+        SalesOrderItem item = new SalesOrderItem();
+        item.storeId = storeId;
+        item.salesOrderId = salesOrderId;
+        item.lineNo = lineNo;
+        item.posMenuCode = posMenuCode;
+        item.menuId = menuId;
+        item.menuName = menuName;
+        item.quantity = quantity;
+        item.canceledQuantity = 0;
+        item.unitPrice = unitPrice;
+        item.options = new ArrayList<>(options);
+        item.optionPrice = options.stream()
+                .map(o -> o.price().multiply(BigDecimal.valueOf(o.qty())))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        item.discountAmount = discountAmount == null ? BigDecimal.ZERO : discountAmount;
+        item.amount = unitPrice.add(item.optionPrice)
+                .multiply(BigDecimal.valueOf(quantity))
+                .subtract(item.discountAmount);
+        item.refundedAmount = BigDecimal.ZERO;
+        item.deductStatus = SalesDeductStatus.PENDING;
+        return item;
+    }
+}
