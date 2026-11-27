@@ -66,7 +66,7 @@ export default function HomePage() {
   const taskCount = todo.length + data.approvals.filter((a) => !todo.some((t) => t.to === a.to)).length
 
   return (
-    <Screen title="오늘의 매장 운영" eyebrow={<StoreSwitcher />} headerActions={<><HomeDate /><HeaderNotifications /></>} back={false} settings tab wide compact>
+    <Screen title="오늘의 매장 운영" eyebrow={<StoreSwitcher />} headerActions={<><HomeDate /><HeaderNotifications /></>} back={false} settings tab wide compact fit>
       <StoreLine />
       {/* AI 요약 — 앱에서는 첫 화면을 아끼려고 숨긴다 (할 일 개수는 아래 제목에 있다) */}
       <p className="-mt-2 hidden text-label text-[#4B5563] md:block">
@@ -75,9 +75,10 @@ export default function HomePage() {
 
       {/*
         앱: 매출(두 줄) → 할 일 → 캘린더 — 첫 화면에 "얼마 팔았나" + 긴급 버튼까지 들어오게
-        PC: 왼쪽 할 일(두 칸 높이) · 오른쪽 매출 → 캘린더, 첫 화면 아래 끝까지 늘어난다
+        PC: 왼쪽 할 일(두 칸 높이) · 오른쪽 매출 → 캘린더. 화면 높이에 꼭 맞추고(아래가 잘리지 않게) 할 일이 넘치면 왼쪽 칸 안에서만 스크롤
+            화면이 아주 낮으면(640px 미만) 캘린더가 찌그러지지 않게 페이지 전체가 스크롤된다
       */}
-      <div className="grid min-w-0 items-start gap-4 md:flex-1 md:gap-x-8 md:grid-cols-2 md:grid-rows-[auto_1fr] md:items-stretch">
+      <div className="grid min-w-0 items-start gap-4 md:flex-1 md:gap-x-8 md:grid-cols-2 md:grid-rows-[auto_1fr] md:items-stretch lg:min-h-[640px]">
         {/*
           PC: 왼쪽 '우리 매장 현황'과 같은 제목 줄(같은 글자 · 높이 · 간격)을 위에 두어 두 열의 제목 · 첫 카드 위쪽을 맞춘다
           앱: 제목 줄 없이 매출 카드 안 한 줄로 (첫 화면 높이를 아낀다)
@@ -129,7 +130,7 @@ export default function HomePage() {
           </div>
         </section>
 
-        <div className="min-w-0 md:col-start-1 md:row-span-2 md:row-start-1">
+        <div className="min-w-0 md:col-start-1 md:row-span-2 md:row-start-1 lg:min-h-0">
           <HomeBriefing
             items={todo} approvals={data.approvals}
             onWeatherAnalyze={() => setWeatherOpen(true)}
@@ -137,7 +138,7 @@ export default function HomePage() {
           />
         </div>
 
-        <div className="flex min-w-0 flex-col md:col-start-2 md:row-start-2">
+        <div className="flex min-w-0 flex-col md:col-start-2 md:row-start-2 lg:min-h-0">
           <HomeCalendar events={calendar.data ?? []} isPending={calendar.isPending} error={calendar.error} />
         </div>
       </div>

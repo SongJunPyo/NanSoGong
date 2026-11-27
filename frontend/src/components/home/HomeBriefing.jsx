@@ -133,7 +133,7 @@ export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPen
   const remaining = approvals.filter((approval) => !covered.has(approval.to))
 
   return (
-    <section aria-labelledby="home-briefing-title" className="flex min-w-0 flex-col gap-3">
+    <section aria-labelledby="home-briefing-title" className="flex min-w-0 flex-col gap-3 lg:h-full lg:min-h-0">
       <div className="flex items-center gap-2">
         <h2 id="home-briefing-title" className="flex items-center gap-1.5 text-h2 font-bold text-ink">
           우리 매장 현황 <AiLabel />
@@ -146,6 +146,8 @@ export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPen
         </Link>
       </div>
 
+      {/* PC: 제목 줄은 고정, 할 일이 화면보다 길면 이 안에서만 스크롤 (페이지 아래가 잘리지 않게) */}
+      <div className="flex min-w-0 flex-col gap-3 lg:-mr-2 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-2">
       {error && <p role="alert" className="text-label text-danger">{error.message}</p>}
       {isPending ? (
         <div role="status" aria-label="매장 현황을 불러오는 중이에요" className="flex flex-col gap-3">
@@ -194,6 +196,9 @@ export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPen
           ))}
         </ul>
       )}
+      {/* PC: 아래에 할 일이 더 있다는 신호 — 칸 아래쪽을 흰색으로 흐리게 (끝까지 내리면 내용 뒤에 붙어 가리지 않는다) */}
+      <div aria-hidden="true" className="pointer-events-none sticky bottom-0 hidden h-8 shrink-0 bg-gradient-to-t from-white lg:block" />
+      </div>
     </section>
   )
 }

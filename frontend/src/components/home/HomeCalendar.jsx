@@ -52,7 +52,7 @@ export default function HomeCalendar({ events, isPending, error }) {
   }
 
   return (
-    <section data-coach="home-calendar" aria-labelledby="home-calendar-title" className="flex min-w-0 flex-col rounded-card border border-line bg-white px-3 py-4 md:flex-1 md:p-4">
+    <section data-coach="home-calendar" aria-labelledby="home-calendar-title" className="flex min-w-0 flex-col rounded-card border border-line bg-white px-3 py-4 md:flex-1 md:p-4 lg:min-h-0">
       {/* 색 설명은 제목 옆에 — 날짜 칸의 점 · 막대를 보기 전에 뜻을 먼저 알게 */}
       <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
         <h2 id="home-calendar-title" className="mr-auto text-h2 font-bold text-ink">운영 캘린더</h2>
@@ -80,7 +80,7 @@ export default function HomeCalendar({ events, isPending, error }) {
         {WEEKDAYS.map((day, index) => <span key={day} className={`pb-1 text-center text-caption ${index === 0 ? 'text-danger' : index === 6 ? 'text-woori-blue' : 'text-ink-mute'}`}>{day}</span>)}
       </div>
       {/* PC: 남은 높이만큼 날짜 칸이 늘어난다 */}
-      <div role="group" aria-label={formatCalendarMonth(month)} className="grid grid-cols-7 md:flex-1 md:auto-rows-fr md:gap-0.5">
+      <div role="group" aria-label={formatCalendarMonth(month)} className="grid grid-cols-7 md:min-h-0 md:flex-1 md:auto-rows-fr md:gap-0.5">
         {getCalendarDays(month).map((date) => {
           const inMonth = date.slice(0, 7) === month.slice(0, 7)
           const dayEvents = getHomeEventsForDate(events, date)
@@ -94,7 +94,7 @@ export default function HomeCalendar({ events, isPending, error }) {
               aria-current={isToday ? 'date' : undefined}
               aria-label={`${date.replaceAll('-', ' ')}${isToday ? ' 오늘' : ''}, 일정 ${dayEvents.length}건`}
               onClick={() => openDay(date)}
-              className={`flex h-full min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[13px] md:justify-start md:pt-1.5 focus-visible:outline-2 focus-visible:outline-woori-blue ${
+              className={`flex h-full min-h-11 min-w-0 flex-col overflow-hidden items-center justify-center gap-0.5 rounded-lg py-1 text-[13px] md:justify-start md:pt-1.5 focus-visible:outline-2 focus-visible:outline-woori-blue ${
                 isToday ? 'bg-woori-tint font-bold text-woori-deep ring-2 ring-inset ring-woori-blue' :
                   isSelected ? 'bg-woori-tint font-bold text-woori-deep ring-1 ring-inset ring-woori-blue' :
                     inMonth ? 'text-ink hover:bg-surface-muted' : 'text-ink-mute/50'

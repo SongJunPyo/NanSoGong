@@ -133,19 +133,20 @@ export function DesktopNav() {
  * @param {boolean} tab   하단 탭바 표시
  * @param {boolean} wide  대시보드처럼 여러 열을 쓰는 화면
  * @param {boolean} compact 홈 요약 화면의 간격 축소
+ * @param {boolean} fit   PC(lg)에서 화면 높이 · 폭에 꼭 맞춘다 (페이지 아래가 잘리지 않게, 넘치는 목록은 그 칸 안에서 스크롤). 홈 대시보드용
  * @param {React.ReactNode} headerActions 헤더 오른쪽에 표시할 도메인별 동작
  * @param {React.ReactNode} eyebrow 제목 위 작은 줄 (예: 홈의 매장 선택)
  * @param {string} backTo 뒤로가기를 이전 화면 대신 이 주소로 (예: 등록을 마친 결과 화면 → 홈)
  */
-export function Screen({ title, eyebrow, back = true, backTo, settings = false, tab = false, center = false, wide = false, compact = false, headerActions, children }) {
+export function Screen({ title, eyebrow, back = true, backTo, settings = false, tab = false, center = false, wide = false, compact = false, fit = false, headerActions, children }) {
   return (
-    <div className="flex min-h-dvh flex-col bg-white">
+    <div className={`flex min-h-dvh flex-col bg-white ${fit ? 'lg:h-dvh' : ''}`}>
       <Header
         title={title} eyebrow={eyebrow} back={back} backTo={backTo} settings={settings || tab}
         actions={headerActions ?? (tab ? <HeaderNotifications /> : undefined)}
       />
       <main
-        className={`mx-auto flex w-full min-w-0 flex-1 flex-col gap-4 px-screen pt-2 md:px-6 lg:px-8 ${compact ? 'lg:gap-4 lg:pt-4 lg:pb-6' : 'lg:gap-6 lg:pt-6 lg:pb-10'} ${wide ? 'max-w-6xl' : 'max-w-3xl'} ${tab ? 'pb-[calc(112px+env(safe-area-inset-bottom))]' : 'pb-7'} ${
+        className={`mx-auto flex w-full min-w-0 flex-1 flex-col gap-4 px-screen pt-2 md:px-6 lg:px-8 ${compact ? 'lg:gap-4 lg:pt-4 lg:pb-6' : 'lg:gap-6 lg:pt-6 lg:pb-10'} ${wide ? 'max-w-6xl' : 'max-w-3xl'} ${fit ? 'lg:min-h-0 lg:max-w-none' : ''} ${tab ? 'pb-[calc(112px+env(safe-area-inset-bottom))]' : 'pb-7'} ${
           center ? 'items-center' : ''
         }`}
       >
