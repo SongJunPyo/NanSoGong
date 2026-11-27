@@ -8,6 +8,7 @@ import { won } from '@/lib/format'
 import StoreLine from '@/features/home/components/StoreLine'
 import StoreSwitcher from '@/features/home/components/StoreSwitcher'
 import HomeDate from '@/features/home/components/HomeDate'
+import AiSummaryTicker from '@/features/home/components/AiSummaryTicker'
 import { HeaderNotifications } from '@/components/home/HomeNotifications'
 import { useAiSummary, useHome, useHomeBriefing, useHomeEvents } from '@/features/home/queries'
 import { Sheet } from '@/components/ui/sheet'
@@ -69,9 +70,16 @@ export default function HomePage() {
     <Screen title="오늘의 매장 운영" eyebrow={<StoreSwitcher />} headerActions={<><HomeDate /><HeaderNotifications /></>} back={false} settings tab wide compact fit>
       <StoreLine />
       {/* AI 요약 — 앱에서는 첫 화면을 아끼려고 숨긴다 (할 일 개수는 아래 제목에 있다) */}
-      <p className="-mt-2 hidden text-label text-[#4B5563] md:block">
-        밤사이 {aiSummary.inventoryChecked}개 품목을 점검해 할 일 {taskCount}건을 골라 뒀어요.
-      </p>
+      {/* 6초마다 다음 문장으로 (AiSummaryTicker) */}
+      <AiSummaryTicker
+        className="-mt-2 hidden w-fit text-label text-[#4B5563] md:block"
+        messages={[
+          `밤사이 ${aiSummary.inventoryChecked}개 품목을 점검해 할 일 ${taskCount}건을 골라 뒀어요.`,
+          `판매처 ${aiSummary.priceCompared}곳의 가격을 비교해 발주안 ${aiSummary.orderDrafts}건을 만들어 뒀어요.`,
+          `오늘 매출은 ${data.sales.diff.replace(' ↑', ' 늘었어요').replace(' ↓', ' 줄었어요')}.`,
+          `AI가 대신한 일로 오늘 약 ${aiSummary.minutesSaved}분을 아꼈어요 (추정).`,
+        ]}
+      />
 
       {/*
         앱: 매출(두 줄) → 할 일 → 캘린더 — 첫 화면에 "얼마 팔았나" + 긴급 버튼까지 들어오게
