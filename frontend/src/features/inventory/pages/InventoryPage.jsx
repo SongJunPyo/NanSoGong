@@ -370,9 +370,8 @@ function InventoryTable({ groups, closed, onToggle, onDelete }) {
   const visibleIds = groups.flatMap((g) => (closed.includes(g.name) ? [] : g.items.map((i) => i.id)))
   const picked = selected.filter((id) => visibleIds.includes(id))
   const toggle = (id) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))
-  // 전체 선택 = 지금 보이는 품목 전부 (필터 · 검색 · 접힌 분류는 빼고). 일부만 골랐으면 '–' 표시(indeterminate)
+  // 전체 선택 = 지금 보이는 품목 전부 (필터 · 검색 · 접힌 분류는 빼고). 선택 줄의 [전체 선택] 버튼으로만
   const allPicked = visibleIds.length > 0 && picked.length === visibleIds.length
-  const somePicked = picked.length > 0 && !allPicked
   const toggleAll = () => setSelected((s) => (allPicked ? s.filter((id) => !visibleIds.includes(id)) : [...new Set([...s, ...visibleIds])]))
 
   return (
@@ -417,15 +416,7 @@ function InventoryTable({ groups, closed, onToggle, onDelete }) {
           <thead className={`bg-surface-muted text-caption ${SUB}`}>
             <tr>
               <th className="px-4 py-2.5">
-                <input
-                  type="checkbox"
-                  aria-label={allPicked ? '전체 선택 해제' : `보이는 품목 ${visibleIds.length}개 전체 선택`}
-                  checked={allPicked}
-                  ref={(el) => { if (el) el.indeterminate = somePicked }}
-                  onChange={toggleAll}
-                  disabled={visibleIds.length === 0}
-                  className="size-4 accent-woori-deep"
-                />
+                <span className="sr-only">선택</span>
               </th>
               <th className="py-2.5 font-medium">품목</th>
               <th className="py-2.5 font-medium">상태</th>
