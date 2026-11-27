@@ -1,0 +1,143 @@
+package com.nansogong.dto;
+
+import com.nansogong.model.SalesOrderStatus;
+import com.nansogong.model.SalesOrderType;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * SalesService.saveOrders 입력: POS 주문 1건. POS 응답 모양(posOrderId · PAID …)에서 이 모양으로 바꾸는 일은
+ * 수집하는 쪽이 한다 (이슈 합의). 값이 말이 안 되면(수량 0 · 취소가 수량보다 많음 …) 만들 때 IllegalArgumentException.
+ *
+ * @param externalOrderId POS 주문번호
+ * @param orderType       POS가 주지 않으면 null (저장할 때 UNKNOWN)
+ * @param totalAmount     최초 결제액 (할인 반영 후, 환불 전)
+ * @param canceledAt      취소 · 환불 시각. 없으면 null
+ * @param sourceUpdatedAt POS 쪽 수정 시각. 오래된 재수신을 거를 때 쓴다. 없으면 null
+ * @param rawPayload      POS 원본 JSON (주문 단위 그대로)
+ */
+public record PosOrder(
+        String externalOrderId,
+        Instant orderedAt,
+        SalesOrderType orderType,
+        SalesOrderStatus status,
+        BigDecimal totalAmount,
+        BigDecimal discountAmount,
+        Instant canceledAt,
+        Instant sourceUpdatedAt,
+        Map<String, Object> rawPayload,
+        List<Line> items
+) {
+    public PosOrder {
+        require(externalOrderId != null && !externalOrderId.isBlank(), "externalOrderId 가 비어 있습니다");
+        Objects.requireNonNull(orderedAt, "orderedAt");
+        Objects.requireNonNull(status, "status");
+        Objects.requireNonNull(totalAmount, "totalAmount");
+        Objects.requireNonNull(rawPayload, "rawPayload");
+        require(items != null && !items.isEmpty(), "주문 항목이 없습니다: " + externalOrderId);
+        discountAmount = discountAmount == null ? BigDecimal.ZERO : discountAmount;
+        items = List.copyOf(items);
+    }
+
+    /**
+     * POS 주문의 한 줄.
+     *
+     * @param posMenuCode       POS 메뉴 코드
+     * @param menuName          판매 당시 메뉴 이름
+     * @param quantity          판매 수량 (1 이상)
+     * @param canceledQuantity  누적 취소 수량 (0 ~ quantity). 부분 취소를 줄 단위로 받는다
+     * @param unitPrice         메뉴 1개 가격 (옵션 제외)
+     * @param discountAmount    이 줄의 할인 금액
+     * @param options           옵션들. qty 는 메뉴 1개당 수량
+     */
+    public record Line(
+            String posMenuCode,
+            String menuName,
+            int quantity,
+            int canceledQuantity,
+            BigDecimal unitPrice,
+            BigDecimal discountAmount,
+            List<Option> options
+    ) {
+        public Line {
+            require(posMenuCode != null && !posMenuCode.isBlank(), "posMenuCode 가 비어 있습니다");
+            Objects.requireNonNull(menuName, "menuName");
+            Objects.requireNonNull(unitPrice, "unitPrice");
+            require(quantity > 0, "판매 수량은 1 이상이어야 합니다: " + posMenuCode);
+            require(canceledQuantity >= 0 && canceledQuantity <= quantity, "취소 수량은 0 ~ 판매 수량이어야 합니다: " + posMenuCode);
+            discountAmount = discountAmount == null ? BigDecimal.ZERO : discountAmount;
+            options = options == null ? List.of() : List.copyOf(options);
+        }
+    }
+
+    /**
+     * 옵션 하나.
+     *
+     * @param code  POS 옵션 코드
+     * @param name  판매 당시 옵션 이름
+     * @param qty   메뉴 1개당 수량 (1 이상)
+     * @param price 옵션 1개 가격
+     */
+    public record Option(String code, String name, int qty, BigDecimal price) {
+        public Option {
+            require(code != null && !code.isBlank(), "옵션 code 가 비어 있습니다");
+            Objects.requireNonNull(price, "price");
+            require(qty > 0, "옵션 수량은 1 이상이어야 합니다: " + code);
+        }
+    }
+
+    /**
+     * 저장할 줄 목록 (docs/rules/domain.md 판매 → 재고 차감 2 · 3).
+     * ① 한 줄 안에 같은 옵션이 두 번 오면 하나로 합치고 qty 를 더한다 (샷 + 샷 → 샷 qty 2)
+     * ② 같은 메뉴 · 같은 단가 · 같은 옵션 조합(코드 · qty · 가격)이면 한 줄로 합치고 수량 · 취소 수량 · 할인을 더한다
+     * 옵션 순서는 따지지 않는다. 결과는 처음 나온 순서를 지키고, 옵션은 코드 순으로 정렬한다.
+     * 단가가 다르면 합치지 않는다: 합치면 amount = (unit_price + option_price) × quantity 가 틀어진다.
+     */
+    public List<Line> mergedItems() {
+        Map<LineKey, Line> merged = new LinkedHashMap<>();
+        for (Line line : items) {
+            Line normalized = new Line(line.posMenuCode(), line.menuName(), line.quantity(), line.canceledQuantity(),
+                    line.unitPrice(), line.discountAmount(), mergeOptions(line.options()));
+            merged.merge(LineKey.of(normalized), normalized, (a, b) -> new Line(a.posMenuCode(), a.menuName(),
+                    a.quantity() + b.quantity(), a.canceledQuantity() + b.canceledQuantity(),
+                    a.unitPrice(), a.discountAmount().add(b.discountAmount()), a.options()));
+        }
+        return new ArrayList<>(merged.values());
+    }
+
+    /** 같은 코드의 옵션을 합친다 (이름 · 가격은 처음 것). 코드 순으로 정렬 */
+    private static List<Option> mergeOptions(List<Option> options) {
+        Map<String, Option> byCode = new LinkedHashMap<>();
+        for (Option o : options) {
+            byCode.merge(o.code(), o, (a, b) -> new Option(a.code(), a.name(), a.qty() + b.qty(), a.price()));
+        }
+        return byCode.values().stream().sorted(Comparator.comparing(Option::code)).toList();
+    }
+
+    /** 줄을 합치는 기준. BigDecimal 은 5000 과 5000.00 을 같게 보도록 정규화한다 */
+    private record LineKey(String posMenuCode, BigDecimal unitPrice, List<List<Object>> options) {
+        static LineKey of(Line line) {
+            List<List<Object>> options = line.options().stream()
+                    .map(o -> List.<Object>of(o.code(), o.qty(), normalize(o.price())))
+                    .toList();
+            return new LineKey(line.posMenuCode(), normalize(line.unitPrice()), options);
+        }
+
+        private static BigDecimal normalize(BigDecimal value) {
+            return value.stripTrailingZeros();
+        }
+    }
+
+    private static void require(boolean condition, String message) {
+        if (!condition) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+}
