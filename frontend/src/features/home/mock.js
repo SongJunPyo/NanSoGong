@@ -54,7 +54,7 @@ export const homeBriefing = [
       { label: '다 떨어지는 때', value: '내일 오전 11시쯤', warn: true },
     ],
     calc: '주문 12개 = 3일 예상 14개 + 안전 재고 2개 − 남은 4개',
-    createdAt: '2026-11-24T09:20:00+09:00', to: '/orders/recommendation',
+    createdAt: '2026-11-24T09:20:00+09:00', to: '/orders/recommendation?items=milk', // 우유만 담고 시작 (버튼 금액 = 화면 금액)
     aiDraft: {
       title: 'AI가 우유 발주안을 만들어 뒀어요',
       summary: '내일 오전에 부족해요. 최근 7일 사용량과 내일 비 예보를 보고 12개로 계산했어요.',

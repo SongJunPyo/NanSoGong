@@ -131,8 +131,10 @@ export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPen
   const [open, setOpen] = useState([]) // 현황을 펼친 할 일 id
   const toggle = (id) => setOpen((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))
   const tasks = sortHomeNotifications(items)
-  const covered = new Set(tasks.map((task) => task.to))
-  const remaining = approvals.filter((approval) => !covered.has(approval.to))
+  // 주소의 ?뒤(품목 지정 등)는 빼고 같은 화면이면 겹친다고 본다
+  const pathOf = (to) => to.split(/[?#]/)[0]
+  const covered = new Set(tasks.map((task) => pathOf(task.to)))
+  const remaining = approvals.filter((approval) => !covered.has(pathOf(approval.to)))
   // PC 에서 목록이 칸보다 길어 아래가 가려졌는지 (창 크기 · 펼치기로 바뀌면 다시 잰다)
   const listRef = useRef(null)
   const [more, setMore] = useState(false)
@@ -188,7 +190,7 @@ export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPen
             <li key={task.id}>
               <TaskCard
                 task={task}
-                approval={approvals.find((item) => item.to === task.to)}
+                approval={approvals.find((item) => pathOf(item.to) === pathOf(task.to))}
                 open={open.includes(task.id)}
                 onToggle={() => toggle(task.id)}
                 onWeatherAnalyze={onWeatherAnalyze}

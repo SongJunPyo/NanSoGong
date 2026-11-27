@@ -36,7 +36,7 @@ const CATEGORY_ICON = { 유제품: '🥛', 원두: '☕', '시럽 · 소스': '�
 function primaryAction(item, info) {
   if (info.state === 'low') {
     const d = item.draft
-    return { to: '/orders/recommendation', label: d ? `AI 발주안 보기 · ${qtyText(d.qty)} ${won(d.amount)}원` : 'AI 발주안 보기' }
+    return { to: `/orders/recommendation?items=${item.id}`, label: d ? `AI 발주안 보기 · ${qtyText(d.qty)} ${won(d.amount)}원` : 'AI 발주안 보기' }
   }
   if (info.state === 'expiring') {
     // 기한이 이미 지났으면 폐기 등록, 아니면 먼저 쓸 입고분 (상세의 입고분 목록으로 바로)
@@ -381,7 +381,7 @@ function InventoryTable({ groups, closed, onToggle, onDelete }) {
           <span className="text-label font-bold text-woori-deep">{picked.length}개 선택</span>
           <button
             type="button"
-            onClick={() => navigate('/orders/recommendation')}
+            onClick={() => navigate(`/orders/recommendation?items=${picked.join(',')}`)} // 고른 품목만 담고 시작
             className="ml-auto h-10 rounded-lg bg-woori-deep px-4 text-label font-bold text-white hover:bg-woori-blue"
           >
             선택한 {picked.length}개 한꺼번에 발주

@@ -11,6 +11,7 @@ import HomeDate from '@/features/home/components/HomeDate'
 import AiSummaryTicker from '@/features/home/components/AiSummaryTicker'
 import { HeaderNotifications } from '@/components/home/HomeNotifications'
 import { useAiSummary, useHome, useHomeBriefing, useHomeEvents } from '@/features/home/queries'
+import { useDeliveries, useOrderRecommendation } from '@/features/purchase/queries'
 import { Sheet } from '@/components/ui/sheet'
 import { toast } from '@/components/ui/toast'
 import WeatherAnalysis from '@/features/weather/components/WeatherAnalysis'
@@ -51,8 +52,18 @@ export default function HomePage() {
   const [weatherOpen, setWeatherOpen] = useState(false)
   // 발주 자금 부족은 따로 띄우지 않고 '주의' 할 일 카드로 (경고를 한곳에 모은다)
   const fund = data.orderFund && data.orderFund.planned > data.orderFund.balance ? data.orderFund : null
+  // 발주 · 입고를 처리하면 홈의 할 일도 바로 사라지게 (처리했는데 홈에 그대로 남지 않게)
+  const { data: recommendation } = useOrderRecommendation()
+  const { data: deliveries } = useDeliveries()
+  const orderApproved = recommendation.status === 'approved'
+  const isRecommendation = (to) => to.startsWith('/orders/recommendation')
+  const approvals = data.approvals.flatMap((a) => {
+    if (orderApproved && isRecommendation(a.to)) return []
+    if (a.to === '/receiving' && deliveries) return deliveries.length ? [{ ...a, value: `${deliveries.length}개 품목` }] : []
+    return [a]
+  })
   const todo = [
-    ...(briefing.data ?? []),
+    ...(briefing.data ?? []).filter((task) => !(orderApproved && isRecommendation(task.to))),
     ...(fund
       ? [{
           id: 'order-fund', severity: 'warning', tag: '자금', createdAt: '2026-11-24T09:25:00+09:00', to: '/sales/cashflow',
@@ -64,7 +75,8 @@ export default function HomePage() {
       : []),
   ]
   // 제목의 '할 일 N건'과 같은 수 = 할 일 카드 + 카드에 없는 확인 대기
-  const taskCount = todo.length + data.approvals.filter((a) => !todo.some((t) => t.to === a.to)).length
+  const pathOf = (to) => to.split(/[?#]/)[0]
+  const taskCount = todo.length + approvals.filter((a) => !todo.some((t) => pathOf(t.to) === pathOf(a.to))).length
 
   return (
     <Screen title="오늘의 매장 운영" eyebrow={<StoreSwitcher />} headerActions={<><HomeDate /><HeaderNotifications /></>} back={false} settings tab wide compact fit>
@@ -123,7 +135,7 @@ export default function HomePage() {
 
         <div className="flex min-w-0 flex-col md:col-start-1 md:row-span-2 md:row-start-1 lg:min-h-0">
           <HomeBriefing
-            items={todo} approvals={data.approvals}
+            items={todo} approvals={approvals}
             onWeatherAnalyze={() => setWeatherOpen(true)}
             isPending={briefing.isPending} error={briefing.error}
           />
