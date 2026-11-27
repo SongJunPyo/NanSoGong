@@ -48,7 +48,7 @@ function TaskCard({ task, approval, open, onToggle, onWeatherAnalyze }) {
   const label = task.actionLabel ?? (approval ? `${approval.title} · ${approval.value}` : '확인하러 가기')
 
   return (
-    <div className="relative flex min-w-0 flex-col gap-3 overflow-hidden rounded-card border border-line bg-white py-4 pr-4 pl-5 lg:gap-2.5 lg:py-3.5">
+    <div className="relative flex min-w-0 flex-col gap-3 overflow-hidden rounded-card border border-line bg-white py-4 pr-4 pl-5 lg:gap-2.5 lg:py-3">
       <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-1 ${s.bar}`} />
 
       {/* ① 중요도 · 무엇 + ② 핵심 숫자 (붙여서 4px) */}
@@ -150,7 +150,8 @@ export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPen
   })
 
   return (
-    <section aria-labelledby="home-briefing-title" className="flex min-w-0 flex-col gap-3 lg:h-full lg:min-h-0">
+    <section aria-labelledby="home-briefing-title" className="flex min-w-0 flex-col gap-3 md:flex-1 md:gap-2 md:rounded-card md:border md:border-line md:bg-white md:p-4 md:pt-2.5 lg:min-h-0">
+      {/* PC: 캘린더처럼 테두리 상자 안에 제목 + 할 일 (오른쪽 매출 · 캘린더와 위 · 아래 끝을 맞춘다). 앱은 폭을 아끼려고 상자 없이 */}
       <div className="flex items-center gap-2">
         <h2 id="home-briefing-title" className="flex items-center gap-1.5 text-h2 font-bold text-ink">
           우리 매장 현황 <AiLabel />
@@ -165,7 +166,7 @@ export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPen
 
       {/* PC: 제목 줄은 고정, 할 일이 화면보다 길면 이 안에서만 스크롤 (페이지 아래가 잘리지 않게) */}
       <div className="relative flex min-w-0 flex-col lg:min-h-0 lg:flex-1">
-      <div ref={listRef} onScroll={checkMore} className="flex min-w-0 flex-col gap-3 lg:-mr-2 lg:min-h-0 lg:flex-1 lg:gap-2.5 lg:overflow-y-auto lg:pr-2">
+      <div ref={listRef} onScroll={checkMore} className="flex min-w-0 flex-col gap-3 lg:-mr-2 lg:min-h-0 lg:flex-1 lg:gap-2 lg:overflow-y-auto lg:pr-2">
       {error && <p role="alert" className="text-label text-danger">{error.message}</p>}
       {isPending ? (
         <div role="status" aria-label="매장 현황을 불러오는 중이에요" className="flex flex-col gap-3">
@@ -182,7 +183,7 @@ export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPen
           지금 해야 할 일이 없어요.
         </p>
       ) : (
-        <ul aria-label="지금 해야 할 일" className="flex flex-col gap-3 lg:gap-2.5">
+        <ul aria-label="지금 해야 할 일" className="flex flex-col gap-3 lg:gap-2">
           {tasks.map((task) => (
             <li key={task.id}>
               <TaskCard
