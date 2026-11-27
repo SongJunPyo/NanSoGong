@@ -79,34 +79,55 @@ export default function HomePage() {
         PC: 왼쪽 할 일(두 칸 높이) · 오른쪽 매출 → 캘린더, 첫 화면 아래 끝까지 늘어난다
       */}
       <div className="grid min-w-0 items-start gap-4 md:flex-1 md:grid-cols-2 md:grid-rows-[auto_1fr] md:items-stretch">
-        <Hero className="px-4 py-3.5 md:col-start-2 md:row-start-1 md:self-start md:p-5">
-          <div data-coach="home-sales" className="flex items-center gap-2">
-            <HeroLabel>오늘 매출</HeroLabel>
-            <span className="num hidden text-caption text-[#d9ebfa] md:inline">POS {updatedText}</span>
+        {/*
+          PC: 왼쪽 '우리 매장 현황'과 같은 제목 줄(같은 글자 · 높이 · 간격)을 위에 두어 두 열의 제목 · 첫 카드 위쪽을 맞춘다
+          앱: 제목 줄 없이 파란 카드 안 한 줄로 (첫 화면 높이를 아낀다)
+        */}
+        <section data-coach="home-sales" aria-labelledby="home-sales-title" className="flex min-w-0 flex-col gap-3 md:col-start-2 md:row-start-1 md:self-start">
+          <div className="hidden items-center gap-2 md:flex">
+            <h2 id="home-sales-title" className="text-h2 font-bold text-ink">오늘 매출</h2>
+            <span className="num text-label text-[#4B5563]">POS {updatedText}</span>
             <button
               type="button"
               onClick={refreshSales}
               disabled={refreshing}
               aria-label={refreshing ? '오늘 매출을 불러오는 중이에요' : '오늘 매출 새로고침'}
-              className="-my-2 ml-auto inline-flex size-11 items-center justify-center rounded-lg text-white/90 hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-white disabled:opacity-70 md:ml-0"
+              className="-my-2 inline-flex size-11 items-center justify-center rounded-lg text-[#4B5563] hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-woori disabled:opacity-70"
             >
               <RefreshCw size={18} aria-hidden="true" className={refreshing ? 'animate-spin' : ''} />
             </button>
-            <Link to="/sales" className="-my-2 -mr-2 inline-flex min-h-11 items-center px-2 text-label font-bold text-white hover:underline md:ml-auto">
+            <Link to="/sales" className="-mr-2 ml-auto inline-flex min-h-11 items-center px-2 text-label font-bold text-woori-deep">
               더보기 ›
             </Link>
           </div>
-          <div className="flex items-baseline gap-2">
-            <HeroValue size="text-[26px] leading-tight md:text-[32px] lg:text-[36px]">{won(data.sales.amount)}원</HeroValue>
-            <span className="ml-auto text-caption font-bold text-white md:hidden">{data.sales.diff}</span>
-          </div>
-          <div className="flex flex-wrap gap-x-3 gap-y-1 text-caption">
-            <span className="text-[#d9ebfa]">
-              주문 {data.sales.orders}건<span className="md:hidden"> · POS {updatedText}</span>
-            </span>
-            <span className="ml-auto hidden font-bold text-white md:inline">{data.sales.diff}</span>
-          </div>
-        </Hero>
+          <Hero className="px-4 py-3.5 md:p-5">
+            <div className="flex items-center gap-2 md:hidden">
+              <HeroLabel>오늘 매출</HeroLabel>
+              <button
+                type="button"
+                onClick={refreshSales}
+                disabled={refreshing}
+                aria-label={refreshing ? '오늘 매출을 불러오는 중이에요' : '오늘 매출 새로고침'}
+                className="-my-2 ml-auto inline-flex size-11 items-center justify-center rounded-lg text-white/90 hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-white disabled:opacity-70"
+              >
+                <RefreshCw size={18} aria-hidden="true" className={refreshing ? 'animate-spin' : ''} />
+              </button>
+              <Link to="/sales" className="-my-2 -mr-2 inline-flex min-h-11 items-center px-2 text-label font-bold text-white hover:underline">
+                더보기 ›
+              </Link>
+            </div>
+            <div className="flex items-baseline gap-2">
+              <HeroValue size="text-[26px] leading-tight md:text-[32px] lg:text-[36px]">{won(data.sales.amount)}원</HeroValue>
+              <span className="ml-auto text-caption font-bold text-white md:hidden">{data.sales.diff}</span>
+            </div>
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-caption">
+              <span className="text-[#d9ebfa]">
+                주문 {data.sales.orders}건<span className="md:hidden"> · POS {updatedText}</span>
+              </span>
+              <span className="ml-auto hidden font-bold text-white md:inline">{data.sales.diff}</span>
+            </div>
+          </Hero>
+        </section>
 
         <div className="min-w-0 md:col-start-1 md:row-span-2 md:row-start-1">
           <HomeBriefing
