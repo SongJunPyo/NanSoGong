@@ -85,13 +85,19 @@ services:
       REDIS_PORT: "6379"
       NTS_BASE_URL: ${NTS_BASE_URL:-http://mock:8080/nts/v1}
       DATA_GO_KR_SERVICE_KEY: ${DATA_GO_KR_SERVICE_KEY:-mock-key}
-      KMA_BASE_URL: http://mock:8080/kma
+      KMA_BASE_URL: ${KMA_BASE_URL:-http://mock:8080/kma}
+      KMA_SERVICE_KEY: ${KMA_SERVICE_KEY:-mock-key}
+      KAKAO_BASE_URL: ${KAKAO_BASE_URL:-http://mock:8080/kakao}
+      KAKAO_REST_API_KEY: ${KAKAO_REST_API_KEY:-mock-key}
       HOLIDAY_BASE_URL: http://mock:8080/holiday
       NAVER_DATALAB_BASE_URL: http://mock:8080/naver/v1/datalab
       POS_BASE_URL: http://mock:8080/pos/v1
       SUPPLIER_BASE_URL: http://mock:8080/supplier/v1
       MYDATA_BASE_URL: http://mock:8080/mydata/v1
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-no-key}
+      # 🤖 Python AI 워커 → Spring 내부 API(/internal/**) 토큰. 비어 있으면 내부 API 는 모두 401 (일반 기능은 영향 없음)
+      #    dev EC2 는 nansogong/dev 비밀 → .env 로 들어온 값을 쓴다 (infra/secrets/README.md)
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
     depends_on:
       postgres:
         condition: service_healthy
