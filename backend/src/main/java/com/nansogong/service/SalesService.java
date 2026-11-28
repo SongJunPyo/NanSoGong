@@ -36,14 +36,17 @@ public class SalesService {
     private final SalesOrderRepository salesOrderRepository;
     private final SalesOrderItemRepository salesOrderItemRepository;
     private final MenuService menuService;
+    private final IntegrationService integrationService;
     /** 주문 1건마다 따로 커밋한다: 한 주문이 실패해도 앞뒤 주문 저장은 남는다 */
     private final TransactionTemplate perOrderTx;
 
     public SalesService(SalesOrderRepository salesOrderRepository, SalesOrderItemRepository salesOrderItemRepository,
-                        MenuService menuService, PlatformTransactionManager transactionManager) {
+                        MenuService menuService, IntegrationService integrationService,
+                        PlatformTransactionManager transactionManager) {
         this.salesOrderRepository = salesOrderRepository;
         this.salesOrderItemRepository = salesOrderItemRepository;
         this.menuService = menuService;
+        this.integrationService = integrationService;
         this.perOrderTx = new TransactionTemplate(transactionManager);
         this.perOrderTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -55,10 +58,11 @@ public class SalesService {
      * - 같은 (integrationId, 주문번호)가 이미 있으면 새로 저장하지 않는다. 취소 수량이 늘어난 줄만 반영한다 (applyReceivedAgain)
      * - 주문마다 따로 커밋한다. 실패한 주문은 failedOrderIds 로 돌려주고 나머지는 계속 저장한다
      *
-     * TODO(예원 합의 3): 연동 쪽 확인 메서드가 생기면 맨 앞에서 integrationId 가 이 매장의 POS 연동인지 확인한다.
-     *      그 전까지는 이 메서드를 화면 · 외부 요청 경로에 연결하지 않는다.
+     * @throws ResponseStatusException 400: integrationId 가 이 매장의 POS 연동이 아닐 때 (IntegrationService.checkPosIntegration).
+     *         맨 앞에서 한 번만 확인하고, 실패하면 주문을 하나도 저장하지 않는다 (판매 줄마다 다시 확인하지 않는다)
      */
     public SalesSaveResult saveOrders(Long storeId, Long integrationId, List<PosOrder> orders) {
+        integrationService.checkPosIntegration(storeId, integrationId);
         int saved = 0;
         int cancelUpdated = 0;
         int duplicated = 0;

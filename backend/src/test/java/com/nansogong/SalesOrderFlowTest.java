@@ -443,4 +443,24 @@ class SalesOrderFlowTest {
         }
         assertThat(itemsOf("D-3").getFirst().getCanceledQuantity()).isEqualTo(1);
     }
+
+    @Test
+    void 이_매장의_POS_연동이_아니면_400이고_아무것도_저장하지_않는다() {
+        Member other = memberRepository.save(
+                Member.create("o" + UUID.randomUUID().toString().substring(0, 20), "hash", "다른", "010-1111-1111"));
+        Long otherStoreId = storeRepository.save(
+                Store.create(other.getId(), "%09d1".formatted(other.getId()), "다른카페", "다른", LocalDate.of(2026, 1, 1))).getId();
+        Long otherStorePosId = integrationRepository.save(
+                Integration.connect(otherStoreId, IntegrationProvider.TOSS_PLACE, "TP-" + UUID.randomUUID(), "test/ref")).getId();
+        Long supplierId = integrationRepository.save(
+                Integration.connect(storeId, IntegrationProvider.SUPPLIER, "SP-" + UUID.randomUUID(), "test/ref")).getId();
+
+        for (Long wrongId : List.of(otherStorePosId, supplierId, Long.MAX_VALUE)) {
+            assertThatThrownBy(() -> salesService.saveOrders(storeId, wrongId,
+                    List.of(order("W-1", SalesOrderStatus.COMPLETED, americano(1, 0)))))
+                    .isInstanceOfSatisfying(ResponseStatusException.class,
+                            e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+            assertThat(salesOrderRepository.findByIntegrationIdAndExternalOrderId(wrongId, "W-1")).isEmpty();
+        }
+    }
 }
