@@ -35,10 +35,11 @@
 | 제공 도메인 | 메서드 | 입력 → 출력 |
 |---|---|---|
 | 매장 | `StoreService.checkOwner(memberId, storeId)` | 내 매장이 아니면 403 |
-| 매출 | `SalesService.saveOrders(storeId, integrationId, List<PosOrder>)` | POS 주문 저장 → `SalesSaveResult` (새로 저장 · 취소 반영 · 변화 없음 수, 실패한 주문번호). 같은 (`integration_id`, `external_order_id`) 가 다시 오면 새로 저장하지 않고 늘어난 취소 수량만 반영한다 ([판매 → 재고 차감](#판매--재고-차감) 12 ~ 15) |
+| 매출 | `SalesService.saveOrders(storeId, integrationId, List<PosOrder>)` | POS 주문 저장 → `SalesSaveResult`. 맨 앞에서 `checkPosIntegration` 이 실패하면 400, 아무것도 저장하지 않는다. 결과는 새로 저장 · 취소 반영 · 변화 없음 수, 실패한 주문번호. 같은 (`integration_id`, `external_order_id`) 가 다시 오면 새로 저장하지 않고 늘어난 취소 수량만 반영한다 ([판매 → 재고 차감](#판매--재고-차감) 12 ~ 15) |
 | 매출 | `SalesService.getItemForDeduct(salesOrderItemId)` | 차감할 판매 항목 → `SalesDeductTarget` (매장 · 연동 · POS 코드 · 옵션 · 수량 · 취소 수량 · 판매 시각). 없으면 404. 부르는 트랜잭션이 끝날 때까지 주문 행을 잠근다 |
 | 매출 | `SalesService.markDeductStatus(salesOrderItemId, status, processingError)` | 차감 결과(`DONE` · `NEEDS_FIX` · `SKIPPED`)를 부르는 쪽 트랜잭션에 함께 기록한다 ([판매 → 재고 차감](#판매--재고-차감) 10 · 17) |
-| 메뉴 | `MenuService.resolve(storeId, posMenuCode, List<String> optionCodes)` | 코드 → `menuId` 와 옵션별 `menuId` (못 찾으면 null) |
+| 연동 | `IntegrationService.checkPosIntegration(storeId, integrationId)` | 이 매장의 POS 연동(`TOSS_PLACE`)이 아니면(없음 · 다른 매장 · 다른 종류) 400. `status` 는 보지 않는다 (연결 해제 후 데이터 보존 범위 미정) |
+| 메뉴 | `MenuService.resolve(storeId, integrationId, posMenuCode, List<String> optionCodes)` | 그 POS 연동의 연결로 코드 → `menuId` 와 옵션별 `menuId` (못 찾으면 null) |
 | 메뉴 | `RecipeService.usageOf(menuId, List<OptionQty> options, at)` | **메뉴 1개 기준** 품목별 사용량 `Map<itemId, BigDecimal>` |
 | 재고 | `InventoryService.deductForSale(orderItemId)` | `resolve` → `usageOf` × 차감 수량 → 장부 기록 → `deduct_status` 변경 |
 | 재고 | `InventoryItemService.validateSameStore(storeId, Collection<Long> itemIds)` | 품목이 하나라도 없거나 다른 매장 것이면 400. 사용 중지 여부는 보지 않는다 |
@@ -48,6 +49,7 @@
 
 - 재고의 품목 메서드는 부르는 쪽이 `checkOwner` 를 이미 했다고 보고 매장 권한을 다시 확인하지 않는다.
 - 매출의 메서드는 서버 안에서만 부른다 (`checkOwner` 없음). `saveOrders` 의 `storeId` · `integrationId` 는 수집 작업이 연동 정보로 정한 값이다. 재고 쪽은 판매 Entity · Repository 를 직접 쓰지 않고 `getItemForDeduct` · `markDeductStatus` 만 부른다.
+- POS 메뉴 연결(`pos_menu_mapping`)은 연동마다 따로 있다. 한 매장에 POS 연동이 둘이면 같은 코드가 연동마다 다른 메뉴일 수 있어서 `resolve` 에 판매를 받은 `integrationId` 를 넘긴다. 판매 저장은 맨 앞에서 `checkPosIntegration` 을 한 번 부르고, 판매 줄마다 다시 확인하지 않는다.
 - `RecipeDraftService` 를 내부 API(`/internal/ai-jobs/{jobId}/…`)에서 부를 때 `memberId` · `storeId` 는 `ai_job` 행에서 꺼낸다 (요청 본문 · 경로의 값을 쓰지 않는다).
 - `usageOf` 는 메뉴 1개 기준만 돌려준다. **수량을 곱하는 일은 `deductForSale` 이 맡는다.** 취소 · 부분 취소가 생겨도 `usageOf` 는 바꾸지 않는다.
 
@@ -128,6 +130,7 @@
 - 정해진 횟수 안에서 고쳐도 맞지 않으면 보류한다.
 - 사용자 승인 · POS 반영 · 실제 사용은 각각 다른 상태로 관리한다. POS에 중복 등록하지 않는다.
 - 쿠폰 발행 방식은 POS 역동기화(승인한 쿠폰을 앱에서 POS로 등록)다. POS 지원 범위는 연동 검증에서 확정한다.
+- 승인 후 POS 등록은 **Spring(쿠폰 · 연동)이 실행**한다: `execution`(`COUPON_CREATE`) · 중복 방지 키 · 결과가 불명확하면 `CHECKING` · POS 중복 등록 확인. Python AI는 쿠폰 제안까지만 만든다 (정해진 API 호출이라 AI 판단 · 인증 대기가 없다).
 
 ## 메뉴 · 레시피
 

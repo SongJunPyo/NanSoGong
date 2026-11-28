@@ -136,7 +136,7 @@ public class SalesService {
         List<PosOrder.Line> lines = order.mergedItems();
         List<SalesOrderItem> items = new ArrayList<>();
         for (int i = 0; i < lines.size(); i++) {
-            items.add(toItem(storeId, saved.getId(), i + 1, lines.get(i)));
+            items.add(toItem(storeId, integrationId, saved.getId(), i + 1, lines.get(i)));
         }
         salesOrderItemRepository.saveAll(items);
         return Outcome.SAVED;
@@ -191,11 +191,11 @@ public class SalesService {
     /**
      * 합친 줄 → 판매 항목. resolve 로 메뉴 · 옵션의 앱 메뉴 번호를 채운다 (MAPPED 일 때만, 나머지는 null).
      * 차감 여부(EXCLUDED → SKIPPED, UNMAPPED → NEEDS_FIX)는 재고 쪽이 resolve 를 다시 불러 판단한다.
-     * TODO(예원 합의 2): resolve 에 integrationId 가 추가되면 그대로 넘긴다.
+     * 메뉴 연결은 POS 연동마다 따로 있어서 판매를 받은 integrationId 로 찾는다.
      */
-    private SalesOrderItem toItem(Long storeId, Long salesOrderId, int lineNo, PosOrder.Line line) {
+    private SalesOrderItem toItem(Long storeId, Long integrationId, Long salesOrderId, int lineNo, PosOrder.Line line) {
         List<String> optionCodes = line.options().stream().map(PosOrder.Option::code).toList();
-        ResolvedMenu resolved = menuService.resolve(storeId, line.posMenuCode(), optionCodes);
+        ResolvedMenu resolved = menuService.resolve(storeId, integrationId, line.posMenuCode(), optionCodes);
         Map<String, Long> optionMenuIds = resolved.options().stream()
                 .filter(o -> o.menuId() != null)
                 .collect(Collectors.toMap(ResolvedMenu.ResolvedOption::posOptionCode,
