@@ -52,7 +52,8 @@ public record PosOrder(
      * @param posMenuCode       POS 메뉴 코드
      * @param menuName          판매 당시 메뉴 이름
      * @param quantity          판매 수량 (1 이상)
-     * @param canceledQuantity  누적 취소 수량 (0 ~ quantity). 부분 취소를 줄 단위로 받는다
+     * @param canceledQuantity  누적 취소 수량 (0 ~ quantity). 부분 취소를 줄 단위로 받는다.
+     *                          전체 취소면 모든 줄을 quantity 만큼 취소로 넣는다 (주문 status 만 보고 환원하지 않는다)
      * @param unitPrice         메뉴 1개 가격 (옵션 제외)
      * @param discountAmount    이 줄의 할인 금액
      * @param options           옵션들. qty 는 메뉴 1개당 수량
@@ -121,13 +122,22 @@ public record PosOrder(
         return byCode.values().stream().sorted(Comparator.comparing(Option::code)).toList();
     }
 
-    /** 줄을 합치는 기준. BigDecimal 은 5000 과 5000.00 을 같게 보도록 정규화한다 */
-    private record LineKey(String posMenuCode, BigDecimal unitPrice, List<List<Object>> options) {
-        static LineKey of(Line line) {
-            List<List<Object>> options = line.options().stream()
+    /**
+     * 같은 줄인지 판단하는 기준: 메뉴 코드 · 단가 · 옵션 조합(코드 · qty · 가격). 옵션 순서는 따지지 않는다.
+     * 줄 합치기와, 재수신한 주문의 줄을 저장된 판매 항목에 맞춰 볼 때(SalesService) 함께 쓴다.
+     * BigDecimal 은 5000 과 5000.00 을 같게 보도록 정규화한다. 옵션 이름은 기준에 넣지 않는다.
+     */
+    public record LineKey(String posMenuCode, BigDecimal unitPrice, List<List<Object>> options) {
+        public static LineKey of(Line line) {
+            return of(line.posMenuCode(), line.unitPrice(), line.options());
+        }
+
+        public static LineKey of(String posMenuCode, BigDecimal unitPrice, List<Option> options) {
+            List<List<Object>> normalized = options.stream()
+                    .sorted(Comparator.comparing(Option::code))
                     .map(o -> List.<Object>of(o.code(), o.qty(), normalize(o.price())))
                     .toList();
-            return new LineKey(line.posMenuCode(), normalize(line.unitPrice()), options);
+            return new LineKey(posMenuCode, normalize(unitPrice), normalized);
         }
 
         private static BigDecimal normalize(BigDecimal value) {

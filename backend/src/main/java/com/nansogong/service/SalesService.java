@@ -47,7 +47,7 @@ public class SalesService {
      * POS 주문 저장 (domain.md 도메인 사이 메서드 계약). 서버 안에서 부르는 함수라 checkOwner 를 하지 않는다.
      * storeId · integrationId 는 부르는 쪽(수집 작업)이 연동 정보로 정한 값이다. 요청 본문 값을 그대로 넘기지 않는다.
      *
-     * - 같은 (integrationId, 주문번호)가 이미 있으면 새로 저장하지 않는다 (취소 재수신 반영은 다음 단계에서 추가)
+     * - 같은 (integrationId, 주문번호)가 이미 있으면 새로 저장하지 않는다. 취소 수량이 늘어난 줄만 반영한다 (applyReceivedAgain)
      * - 주문마다 따로 커밋한다. 실패한 주문은 failedOrderIds 로 돌려주고 나머지는 계속 저장한다
      *
      * TODO(예원 합의 3): 연동 쪽 확인 메서드가 생기면 맨 앞에서 integrationId 가 이 매장의 POS 연동인지 확인한다.
@@ -55,24 +55,26 @@ public class SalesService {
      */
     public SalesSaveResult saveOrders(Long storeId, Long integrationId, List<PosOrder> orders) {
         int saved = 0;
+        int cancelUpdated = 0;
         int duplicated = 0;
         List<String> failed = new ArrayList<>();
         for (PosOrder order : orders) {
             try {
-                Boolean isNew = perOrderTx.execute(status -> saveOne(storeId, integrationId, order));
-                if (Boolean.TRUE.equals(isNew)) {
-                    saved++;
-                } else {
-                    duplicated++;
+                Outcome outcome;
+                try {
+                    outcome = perOrderTx.execute(status -> saveOne(storeId, integrationId, order));
+                } catch (DataIntegrityViolationException e) {
+                    // 처음 보는 주문을 동시에 저장하면 한쪽은 UNIQUE 에 걸린다. 다른 쪽이 먼저 저장했으면
+                    // 한 번 더 처리해서 재수신으로 반영한다 (같이 온 취소 수량이 빠지지 않게). 아니면 진짜 실패
+                    if (salesOrderRepository.findByIntegrationIdAndExternalOrderId(integrationId, order.externalOrderId()).isEmpty()) {
+                        throw e;
+                    }
+                    outcome = perOrderTx.execute(status -> saveOne(storeId, integrationId, order));
                 }
-            } catch (DataIntegrityViolationException e) {
-                // 같은 주문을 동시에 저장하면 한쪽은 UNIQUE 에 걸린다. 이미 저장됐으면 중복으로 본다
-                if (salesOrderRepository.findByIntegrationIdAndExternalOrderId(integrationId, order.externalOrderId()).isPresent()) {
-                    duplicated++;
-                } else {
-                    log.warn("판매 저장 실패: storeId={}, integrationId={}, externalOrderId={}",
-                            storeId, integrationId, order.externalOrderId(), e);
-                    failed.add(order.externalOrderId());
+                switch (outcome) {
+                    case SAVED -> saved++;
+                    case CANCEL_UPDATED -> cancelUpdated++;
+                    case null, default -> duplicated++;
                 }
             } catch (RuntimeException e) {
                 log.warn("판매 저장 실패: storeId={}, integrationId={}, externalOrderId={}",
@@ -80,15 +82,19 @@ public class SalesService {
                 failed.add(order.externalOrderId());
             }
         }
-        log.info("판매 저장: storeId={}, integrationId={}, 새로 저장 {}, 중복 {}, 실패 {}",
-                storeId, integrationId, saved, duplicated, failed.size());
-        return new SalesSaveResult(saved, duplicated, failed);
+        log.info("판매 저장: storeId={}, integrationId={}, 새로 저장 {}, 취소 반영 {}, 변화 없음 {}, 실패 {}",
+                storeId, integrationId, saved, cancelUpdated, duplicated, failed.size());
+        return new SalesSaveResult(saved, cancelUpdated, duplicated, failed);
     }
 
-    /** 주문 1건 저장. 새로 저장했으면 true, 이미 있으면 false */
-    private boolean saveOne(Long storeId, Long integrationId, PosOrder order) {
-        if (salesOrderRepository.findByIntegrationIdAndExternalOrderId(integrationId, order.externalOrderId()).isPresent()) {
-            return false;
+    /** 주문 1건 처리 결과 */
+    private enum Outcome { SAVED, CANCEL_UPDATED, UNCHANGED }
+
+    /** 주문 1건 저장. 이미 있으면 재수신으로 보고 취소만 반영한다 */
+    private Outcome saveOne(Long storeId, Long integrationId, PosOrder order) {
+        SalesOrder existing = salesOrderRepository.findForUpdate(integrationId, order.externalOrderId()).orElse(null);
+        if (existing != null) {
+            return applyReceivedAgain(existing, order);
         }
         SalesOrder saved = salesOrderRepository.save(SalesOrder.receive(storeId, integrationId, order.externalOrderId(),
                 order.orderedAt(), order.orderType(), order.totalAmount(), order.discountAmount(), order.status(),
@@ -100,7 +106,53 @@ public class SalesService {
             items.add(toItem(storeId, saved.getId(), i + 1, lines.get(i)));
         }
         salesOrderItemRepository.saveAll(items);
-        return true;
+        return Outcome.SAVED;
+    }
+
+    /**
+     * 같은 주문을 다시 받았을 때 (이슈 #54 합의 6). 행을 새로 만들거나 고쳐 쓰지 않고 취소 수량만 늘린다.
+     *
+     * - POS 수정 시각이 저장된 것보다 오래됐거나 같으면 아무것도 하지 않는다
+     * - 받은 줄을 같은 줄 기준(메뉴 · 단가 · 옵션 조합)으로 저장된 항목에 맞춘다. 줄 순서는 따지지 않는다
+     * - 취소 수량이 늘어난 줄만 반영한다. 같거나 줄어든 값은 무시한다 (같은 취소가 두 번 와도 한 번만 반영)
+     * - 저장된 항목과 맞지 않는 줄(메뉴 · 수량이 바뀜)은 반영하지 않고 로그만 남긴다 (기존 행을 고치지 않는다)
+     * - 하나라도 늘었으면 주문의 상태 · 취소 시각 · POS 수정 시각을 새 값으로 바꾼다
+     * 늘어난 취소 수량만큼의 재고 환원은 재고 쪽(deductForSale)이 CANCEL:{orderItemId}:{누적취소수량} 키로 기록한다.
+     */
+    private Outcome applyReceivedAgain(SalesOrder existing, PosOrder order) {
+        if (existing.isStale(order.sourceUpdatedAt())) {
+            return Outcome.UNCHANGED;
+        }
+        Map<PosOrder.LineKey, SalesOrderItem> stored = salesOrderItemRepository
+                .findBySalesOrderIdOrderByLineNo(existing.getId()).stream()
+                .collect(Collectors.toMap(this::keyOf, item -> item, (a, b) -> a));
+
+        boolean changed = false;
+        for (PosOrder.Line line : order.mergedItems()) {
+            SalesOrderItem item = stored.get(PosOrder.LineKey.of(line));
+            if (item == null || item.getQuantity() != line.quantity()) {
+                log.warn("재수신 주문의 줄이 저장된 항목과 맞지 않아 반영하지 않음: salesOrderId={}, posMenuCode={}",
+                        existing.getId(), line.posMenuCode());
+                continue;
+            }
+            if (line.canceledQuantity() > item.getCanceledQuantity()) {
+                item.increaseCanceledQuantity(line.canceledQuantity());
+                changed = true;
+            }
+        }
+        if (!changed) {
+            return Outcome.UNCHANGED;
+        }
+        existing.applyCancel(order.status(), order.canceledAt(), order.sourceUpdatedAt());
+        return Outcome.CANCEL_UPDATED;
+    }
+
+    /** 저장된 항목의 같은 줄 기준 (PosOrder.LineKey 와 같은 모양) */
+    private PosOrder.LineKey keyOf(SalesOrderItem item) {
+        List<PosOrder.Option> options = item.getOptions().stream()
+                .map(o -> new PosOrder.Option(o.code(), o.name(), o.qty(), o.price()))
+                .toList();
+        return PosOrder.LineKey.of(item.getPosMenuCode(), item.getUnitPrice(), options);
     }
 
     /**

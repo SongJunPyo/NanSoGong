@@ -135,4 +135,16 @@ public class SalesOrderItem {
         item.deductStatus = SalesDeductStatus.PENDING;
         return item;
     }
+
+    /**
+     * 취소 재수신 반영: 누적 취소 수량을 늘린다. 줄이거나 판매 수량을 넘길 수 없다 (부르는 쪽이 먼저 걸러낸다).
+     * 행의 다른 칸은 고치지 않는다. 늘어난 만큼의 재고 환원은 재고 쪽이 장부에 추가한다 (CANCEL:{id}:{누적취소수량}).
+     */
+    public void increaseCanceledQuantity(int newCanceledQuantity) {
+        if (newCanceledQuantity <= canceledQuantity || newCanceledQuantity > quantity) {
+            throw new IllegalArgumentException("취소 수량은 늘어나기만 하고 판매 수량을 넘을 수 없습니다: "
+                    + canceledQuantity + " → " + newCanceledQuantity + " (판매 " + quantity + ")");
+        }
+        this.canceledQuantity = newCanceledQuantity;
+    }
 }

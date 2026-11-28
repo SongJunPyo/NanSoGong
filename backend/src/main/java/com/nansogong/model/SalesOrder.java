@@ -127,4 +127,27 @@ public class SalesOrder {
         order.rawPayload = new HashMap<>(rawPayload);
         return order;
     }
+
+    /**
+     * 재수신한 데이터가 저장된 것보다 오래됐거나 같은 시점이면 true (반영하지 않는다).
+     * 어느 한쪽이라도 POS 수정 시각이 없으면 판단할 수 없으니 false (취소 수량이 늘어날 때만 반영하는 규칙으로 막는다).
+     */
+    public boolean isStale(Instant incomingSourceUpdatedAt) {
+        return sourceUpdatedAt != null && incomingSourceUpdatedAt != null
+                && !incomingSourceUpdatedAt.isAfter(sourceUpdatedAt);
+    }
+
+    /**
+     * 취소 재수신 반영 (항목의 취소 수량이 하나라도 늘었을 때만 부른다). 상태 · 취소 시각 · POS 수정 시각을 새 값으로 바꾼다.
+     * 받은 값이 비어 있으면 기존 값을 둔다. 원본 JSON 은 처음 받은 것을 그대로 둔다.
+     */
+    public void applyCancel(SalesOrderStatus newStatus, Instant newCanceledAt, Instant newSourceUpdatedAt) {
+        this.status = newStatus;
+        if (newCanceledAt != null) {
+            this.canceledAt = newCanceledAt;
+        }
+        if (newSourceUpdatedAt != null) {
+            this.sourceUpdatedAt = newSourceUpdatedAt;
+        }
+    }
 }

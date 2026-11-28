@@ -36,6 +36,10 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -91,8 +95,21 @@ class SalesOrderFlowTest {
     }
 
     private PosOrder order(String orderId, SalesOrderStatus status, Line... lines) {
+        return order(orderId, status, null, lines);
+    }
+
+    private PosOrder order(String orderId, SalesOrderStatus status, Instant sourceUpdatedAt, Line... lines) {
+        Instant canceledAt = status == SalesOrderStatus.COMPLETED ? null : Instant.parse("2026-11-27T00:10:00Z");
         return new PosOrder(orderId, Instant.parse("2026-11-26T23:30:00Z"), null, status, new BigDecimal("10000"),
-                null, null, null, Map.of("posOrderId", orderId), List.of(lines));
+                null, canceledAt, sourceUpdatedAt, Map.of("posOrderId", orderId), List.of(lines));
+    }
+
+    private Line latte(int qty, int canceled) {
+        return new Line("M002", "카페라떼", qty, canceled, new BigDecimal("5000"), BigDecimal.ZERO, List.of());
+    }
+
+    private SalesOrder orderOf(String orderId) {
+        return salesOrderRepository.findByIntegrationIdAndExternalOrderId(integrationId, orderId).orElseThrow();
     }
 
     private List<SalesOrderItem> itemsOf(String orderId) {
@@ -149,6 +166,155 @@ class SalesOrderFlowTest {
         assertThat(sameBatch.saved()).isEqualTo(1);
         assertThat(sameBatch.duplicated()).isEqualTo(1);
         assertThat(itemsOf("O-2")).singleElement().satisfies(i -> assertThat(i.getQuantity()).isEqualTo(2));
+    }
+
+    @Test
+    void 취소가_다시_오면_늘어난_취소_수량만_반영한다() {
+        salesService.saveOrders(storeId, integrationId, List.of(order("C-1", SalesOrderStatus.COMPLETED, americano(3, 0))));
+
+        // 1잔 부분 취소 → 같은 취소 한 번 더 → 남은 2잔 취소
+        SalesSaveResult partial = salesService.saveOrders(storeId, integrationId,
+                List.of(order("C-1", SalesOrderStatus.PARTIALLY_REFUNDED, americano(3, 1))));
+        assertThat(partial.cancelUpdated()).isEqualTo(1);
+        assertThat(itemsOf("C-1")).singleElement().satisfies(i -> assertThat(i.getCanceledQuantity()).isEqualTo(1));
+        assertThat(orderOf("C-1").getStatus()).isEqualTo(SalesOrderStatus.PARTIALLY_REFUNDED);
+
+        SalesSaveResult sameAgain = salesService.saveOrders(storeId, integrationId,
+                List.of(order("C-1", SalesOrderStatus.PARTIALLY_REFUNDED, americano(3, 1))));
+        assertThat(sameAgain.cancelUpdated()).isZero();
+        assertThat(sameAgain.duplicated()).isEqualTo(1);
+
+        salesService.saveOrders(storeId, integrationId, List.of(order("C-1", SalesOrderStatus.CANCELED, americano(3, 3))));
+        assertThat(itemsOf("C-1")).singleElement().satisfies(i -> {
+            assertThat(i.getQuantity()).isEqualTo(3);              // 판매 수량은 그대로
+            assertThat(i.getCanceledQuantity()).isEqualTo(3);
+            assertThat(i.getDeductStatus()).isEqualTo(SalesDeductStatus.PENDING);
+        });
+        SalesOrder canceled = orderOf("C-1");
+        assertThat(canceled.getStatus()).isEqualTo(SalesOrderStatus.CANCELED);
+        assertThat(canceled.getCanceledAt()).isNotNull();
+        assertThat(salesOrderRepository.findAll()).filteredOn(o -> o.getExternalOrderId().equals("C-1")
+                && o.getIntegrationId().equals(integrationId)).hasSize(1);     // 주문 행이 늘지 않음
+    }
+
+    @Test
+    void 취소_수량이_줄어든_재수신은_무시한다() {
+        salesService.saveOrders(storeId, integrationId, List.of(order("C-2", SalesOrderStatus.CANCELED, americano(2, 2))));
+
+        SalesSaveResult result = salesService.saveOrders(storeId, integrationId,
+                List.of(order("C-2", SalesOrderStatus.COMPLETED, americano(2, 0))));
+
+        assertThat(result.duplicated()).isEqualTo(1);
+        assertThat(itemsOf("C-2")).singleElement().satisfies(i -> assertThat(i.getCanceledQuantity()).isEqualTo(2));
+        assertThat(orderOf("C-2").getStatus()).isEqualTo(SalesOrderStatus.CANCELED);   // 상태도 되돌리지 않음
+    }
+
+    @Test
+    void POS_수정_시각이_오래된_재수신은_무시한다() {
+        Instant t1 = Instant.parse("2026-11-27T01:00:00Z");
+        Instant t0 = t1.minusSeconds(60);
+        Instant t2 = t1.plusSeconds(60);
+        salesService.saveOrders(storeId, integrationId, List.of(order("C-3", SalesOrderStatus.COMPLETED, t1, americano(2, 0))));
+
+        SalesSaveResult stale = salesService.saveOrders(storeId, integrationId,
+                List.of(order("C-3", SalesOrderStatus.PARTIALLY_REFUNDED, t0, americano(2, 1))));
+        assertThat(stale.duplicated()).isEqualTo(1);
+        assertThat(itemsOf("C-3")).singleElement().satisfies(i -> assertThat(i.getCanceledQuantity()).isZero());
+
+        SalesSaveResult newer = salesService.saveOrders(storeId, integrationId,
+                List.of(order("C-3", SalesOrderStatus.PARTIALLY_REFUNDED, t2, americano(2, 1))));
+        assertThat(newer.cancelUpdated()).isEqualTo(1);
+        assertThat(itemsOf("C-3")).singleElement().satisfies(i -> assertThat(i.getCanceledQuantity()).isEqualTo(1));
+        assertThat(orderOf("C-3").getSourceUpdatedAt()).isEqualTo(t2);
+    }
+
+    @Test
+    void 줄_순서가_바뀌어_와도_같은_줄에_반영한다() {
+        salesService.saveOrders(storeId, integrationId, List.of(order("C-4", SalesOrderStatus.COMPLETED,
+                americano(1, 0, SHOT), latte(2, 0))));
+
+        salesService.saveOrders(storeId, integrationId, List.of(order("C-4", SalesOrderStatus.PARTIALLY_REFUNDED,
+                latte(2, 1), americano(1, 0, SHOT))));
+
+        List<SalesOrderItem> items = itemsOf("C-4");
+        assertThat(items.get(0).getPosMenuCode()).isEqualTo("M001");
+        assertThat(items.get(0).getCanceledQuantity()).isZero();
+        assertThat(items.get(1).getPosMenuCode()).isEqualTo("M002");
+        assertThat(items.get(1).getCanceledQuantity()).isEqualTo(1);
+    }
+
+    @Test
+    void 저장된_항목과_맞지_않는_줄은_반영하지_않는다() {
+        salesService.saveOrders(storeId, integrationId, List.of(order("C-5", SalesOrderStatus.COMPLETED,
+                americano(2, 0), latte(1, 0))));
+
+        // 라떼 수량이 1 → 2 로 바뀌어 옴 (취소 1), 처음 보는 메뉴도 섞여 옴. 아메리카노 취소만 반영된다
+        Line unknown = new Line("M777", "처음 보는 메뉴", 1, 1, new BigDecimal("3000"), BigDecimal.ZERO, List.of());
+        SalesSaveResult result = salesService.saveOrders(storeId, integrationId, List.of(order("C-5",
+                SalesOrderStatus.PARTIALLY_REFUNDED, americano(2, 1), latte(2, 1), unknown)));
+
+        assertThat(result.cancelUpdated()).isEqualTo(1);
+        List<SalesOrderItem> items = itemsOf("C-5");
+        assertThat(items).hasSize(2);                                         // 새 줄을 만들지 않음
+        assertThat(items.get(0).getCanceledQuantity()).isEqualTo(1);          // 아메리카노
+        assertThat(items.get(1).getQuantity()).isEqualTo(1);                  // 라떼는 그대로
+        assertThat(items.get(1).getCanceledQuantity()).isZero();
+    }
+
+    @Test
+    void 같은_주문의_취소가_동시에_와도_큰_취소_수량이_남는다() throws Exception {
+        salesService.saveOrders(storeId, integrationId, List.of(order("C-6", SalesOrderStatus.COMPLETED, americano(3, 0))));
+
+        // 1잔 취소와 3잔 취소가 동시에 도착. 잠금이 없으면 늦게 끝난 1잔 취소가 3을 1로 덮어쓸 수 있다
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<SalesSaveResult> one = pool.submit(() -> {
+                start.await();
+                return salesService.saveOrders(storeId, integrationId,
+                        List.of(order("C-6", SalesOrderStatus.PARTIALLY_REFUNDED, americano(3, 1))));
+            });
+            Future<SalesSaveResult> all = pool.submit(() -> {
+                start.await();
+                return salesService.saveOrders(storeId, integrationId,
+                        List.of(order("C-6", SalesOrderStatus.CANCELED, americano(3, 3))));
+            });
+            start.countDown();
+            assertThat(one.get().failedOrderIds()).isEmpty();
+            assertThat(all.get().failedOrderIds()).isEmpty();
+        } finally {
+            pool.shutdown();
+        }
+
+        assertThat(itemsOf("C-6")).singleElement().satisfies(i -> assertThat(i.getCanceledQuantity()).isEqualTo(3));
+    }
+
+    @Test
+    void 처음_보는_주문의_판매와_취소가_동시에_와도_취소가_남는다() throws Exception {
+        // 어느 쪽이 먼저 저장되든: 취소가 먼저면 판매(취소 0)는 변화 없음, 판매가 먼저면 취소가 재수신으로 반영된다
+        for (int round = 0; round < 5; round++) {
+            String orderId = "C-7-" + round;
+            CountDownLatch start = new CountDownLatch(1);
+            ExecutorService pool = Executors.newFixedThreadPool(2);
+            try {
+                Future<SalesSaveResult> sale = pool.submit(() -> {
+                    start.await();
+                    return salesService.saveOrders(storeId, integrationId,
+                            List.of(order(orderId, SalesOrderStatus.COMPLETED, americano(2, 0))));
+                });
+                Future<SalesSaveResult> cancel = pool.submit(() -> {
+                    start.await();
+                    return salesService.saveOrders(storeId, integrationId,
+                            List.of(order(orderId, SalesOrderStatus.CANCELED, americano(2, 2))));
+                });
+                start.countDown();
+                assertThat(sale.get().failedOrderIds()).isEmpty();
+                assertThat(cancel.get().failedOrderIds()).isEmpty();
+            } finally {
+                pool.shutdown();
+            }
+            assertThat(itemsOf(orderId)).singleElement().satisfies(i -> assertThat(i.getCanceledQuantity()).isEqualTo(2));
+        }
     }
 
     @Test
