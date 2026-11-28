@@ -463,4 +463,31 @@ class SalesOrderFlowTest {
             assertThat(salesOrderRepository.findByIntegrationIdAndExternalOrderId(wrongId, "W-1")).isEmpty();
         }
     }
+
+    @Test
+    void 한_매장에_POS가_둘이고_코드가_같으면_판매를_받은_POS의_메뉴로_저장한다() {
+        // POS A(setUp)의 M001 = 아메리카노(+ O101 샷). POS B 의 M001 = 크로플, O101 은 연결 안 됨
+        Long posB = integrationRepository.save(
+                Integration.connect(storeId, IntegrationProvider.TOSS_PLACE, "TP-" + UUID.randomUUID(), "test/ref")).getId();
+        Long croffleId = menuRepository.save(Menu.create(storeId, "크로플", "디저트", new BigDecimal("4800"), MenuSource.POS)).getId();
+        PosMenuMapping croffleMap = PosMenuMapping.unmapped(storeId, posB, "M001", "", "크로플");
+        croffleMap.mapTo(croffleId);
+        mappingRepository.save(croffleMap);
+
+        salesService.saveOrders(storeId, integrationId, List.of(order("P-1", SalesOrderStatus.COMPLETED, americano(1, 0, SHOT))));
+        salesService.saveOrders(storeId, posB, List.of(order("P-1", SalesOrderStatus.COMPLETED, americano(1, 0, SHOT))));
+
+        SalesOrderItem fromA = itemsOf("P-1").getFirst();
+        assertThat(fromA.getMenuId()).isEqualTo(americanoId);
+        assertThat(fromA.getOptions()).singleElement().satisfies(o -> assertThat(o.menuId()).isEqualTo(shotId));
+
+        // 같은 주문번호라도 연동이 다르면 다른 주문이다 (UNIQUE (integration_id, external_order_id))
+        SalesOrder orderB = salesOrderRepository.findByIntegrationIdAndExternalOrderId(posB, "P-1").orElseThrow();
+        SalesOrderItem fromB = salesOrderItemRepository.findBySalesOrderIdOrderByLineNo(orderB.getId()).getFirst();
+        assertThat(fromB.getMenuId()).isEqualTo(croffleId);
+        assertThat(fromB.getOptions()).singleElement().satisfies(o -> assertThat(o.menuId()).isNull());   // B 에는 샷 연결이 없음
+
+        // 재고 차감도 판매를 받은 연동으로 resolve 를 다시 부를 수 있게 돌려준다
+        assertThat(salesService.getItemForDeduct(fromB.getId()).integrationId()).isEqualTo(posB);
+    }
 }
