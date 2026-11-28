@@ -2,7 +2,9 @@ package com.nansogong.service;
 
 import com.nansogong.dto.PosOrder;
 import com.nansogong.dto.ResolvedMenu;
+import com.nansogong.dto.SalesDeductTarget;
 import com.nansogong.dto.SalesSaveResult;
+import com.nansogong.model.SalesDeductStatus;
 import com.nansogong.model.SalesOrder;
 import com.nansogong.model.SalesOrderItem;
 import com.nansogong.model.SalesOrderItemOption;
@@ -10,10 +12,13 @@ import com.nansogong.repository.SalesOrderItemRepository;
 import com.nansogong.repository.SalesOrderRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -85,6 +90,34 @@ public class SalesService {
         log.info("판매 저장: storeId={}, integrationId={}, 새로 저장 {}, 취소 반영 {}, 변화 없음 {}, 실패 {}",
                 storeId, integrationId, saved, cancelUpdated, duplicated, failed.size());
         return new SalesSaveResult(saved, cancelUpdated, duplicated, failed);
+    }
+
+    // ---- 재고 차감(InventoryService.deductForSale)이 부르는 메서드. 재고 쪽은 판매 Repository 를 직접 쓰지 않는다 ----
+
+    /**
+     * 차감할 판매 항목 1줄. 없으면 404. 서버 안에서 부르는 함수라 checkOwner 를 하지 않는다 (결과의 storeId 를 쓴다).
+     * deductForSale 의 트랜잭션 안에서 부르면 주문 행을 그 트랜잭션이 끝날 때까지 잠근다:
+     * 그동안 같은 주문의 취소 재수신은 기다리므로, 읽은 취소 수량으로 차감 · 환원을 계산해도 어긋나지 않는다.
+     */
+    @Transactional
+    public SalesDeductTarget getItemForDeduct(Long salesOrderItemId) {
+        SalesOrderItem item = findItem(salesOrderItemId);
+        SalesOrder order = salesOrderRepository.findByIdForUpdate(item.getSalesOrderId()).orElseThrow();
+        return SalesDeductTarget.of(item, order);
+    }
+
+    /**
+     * 차감 결과 반영: DONE · NEEDS_FIX(사유 필수) · SKIPPED. 부르는 쪽 트랜잭션에 함께 묶인다 (장부 기록과 같이 커밋).
+     * 상태 규칙은 SalesOrderItem.markDeductStatus (DONE 이후로는 바꿀 수 없음, PENDING 으로 되돌릴 수 없음).
+     */
+    @Transactional
+    public void markDeductStatus(Long salesOrderItemId, SalesDeductStatus status, String processingError) {
+        findItem(salesOrderItemId).markDeductStatus(status, processingError);
+    }
+
+    private SalesOrderItem findItem(Long salesOrderItemId) {
+        return salesOrderItemRepository.findById(salesOrderItemId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "판매 항목을 찾을 수 없습니다: " + salesOrderItemId));
     }
 
     /** 주문 1건 처리 결과 */

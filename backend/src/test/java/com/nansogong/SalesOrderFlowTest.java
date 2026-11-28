@@ -3,6 +3,7 @@ package com.nansogong;
 import com.nansogong.dto.PosOrder;
 import com.nansogong.dto.PosOrder.Line;
 import com.nansogong.dto.PosOrder.Option;
+import com.nansogong.dto.SalesDeductTarget;
 import com.nansogong.dto.SalesSaveResult;
 import com.nansogong.model.Integration;
 import com.nansogong.model.IntegrationProvider;
@@ -29,6 +30,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -40,8 +45,11 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * POS 판매 저장 흐름 (SalesService.saveOrders): 실제 DB(Testcontainers)로 저장 · 중복 무시 · 메뉴 번호 채우기를 확인한다.
@@ -59,6 +67,7 @@ class SalesOrderFlowTest {
     @Autowired PosMenuMappingRepository mappingRepository;
     @Autowired SalesOrderRepository salesOrderRepository;
     @Autowired SalesOrderItemRepository salesOrderItemRepository;
+    @Autowired PlatformTransactionManager transactionManager;
 
     private static final Option SHOT = new Option("O101", "샷 추가", 1, new BigDecimal("500"));
     private static final Option LESS_ICE = new Option("O900", "얼음 적게", 1, BigDecimal.ZERO);
@@ -342,5 +351,96 @@ class SalesOrderFlowTest {
         assertThat(salesOrderRepository.findByIntegrationIdAndExternalOrderId(integrationId, "O-6")).isEmpty();   // 주문 행도 함께 롤백
         assertThat(itemsOf("O-5")).hasSize(1);
         assertThat(itemsOf("O-7")).hasSize(1);
+    }
+
+    // ---- 재고 차감용 메서드 (getItemForDeduct · markDeductStatus) ----
+
+    @Test
+    void 차감할_판매_항목을_재고용_모양으로_돌려준다() {
+        salesService.saveOrders(storeId, integrationId, List.of(order("D-1", SalesOrderStatus.COMPLETED, americano(3, 1, SHOT))));
+        SalesOrderItem saved = itemsOf("D-1").getFirst();
+
+        SalesDeductTarget target = salesService.getItemForDeduct(saved.getId());
+
+        assertThat(target.salesOrderItemId()).isEqualTo(saved.getId());
+        assertThat(target.storeId()).isEqualTo(storeId);
+        assertThat(target.integrationId()).isEqualTo(integrationId);
+        assertThat(target.posMenuCode()).isEqualTo("M001");
+        assertThat(target.menuId()).isEqualTo(americanoId);
+        assertThat(target.options()).singleElement().satisfies(o -> {
+            assertThat(o.code()).isEqualTo("O101");
+            assertThat(o.qty()).isEqualTo(1);
+            assertThat(o.menuId()).isEqualTo(shotId);
+        });
+        assertThat(target.orderedAt()).isEqualTo(Instant.parse("2026-11-26T23:30:00Z"));
+        assertThat(target.orderType()).isEqualTo(SalesOrderType.UNKNOWN);
+        assertThat(target.deductStatus()).isEqualTo(SalesDeductStatus.PENDING);
+        assertThat(target.deductQuantity()).isEqualTo(2);    // 3잔 − 취소 1잔
+    }
+
+    @Test
+    void 차감_결과를_저장한다() {
+        salesService.saveOrders(storeId, integrationId, List.of(order("D-2", SalesOrderStatus.COMPLETED, americano(1, 0), latte(1, 0))));
+        List<SalesOrderItem> items = itemsOf("D-2");
+
+        salesService.markDeductStatus(items.get(0).getId(), SalesDeductStatus.DONE, null);
+        salesService.markDeductStatus(items.get(1).getId(), SalesDeductStatus.NEEDS_FIX, "메뉴 미연결: M002");
+
+        List<SalesOrderItem> after = itemsOf("D-2");
+        assertThat(after.get(0).getDeductStatus()).isEqualTo(SalesDeductStatus.DONE);
+        assertThat(after.get(1).getDeductStatus()).isEqualTo(SalesDeductStatus.NEEDS_FIX);
+        assertThat(after.get(1).getProcessingError()).isEqualTo("메뉴 미연결: M002");
+
+        // 매핑을 보완하고 다시 처리 → DONE, 사유는 지워진다. 이미 DONE 인 항목은 다른 상태로 못 바꾼다
+        salesService.markDeductStatus(items.get(1).getId(), SalesDeductStatus.DONE, null);
+        assertThat(itemsOf("D-2").get(1).getProcessingError()).isNull();
+        assertThatThrownBy(() -> salesService.markDeductStatus(items.get(0).getId(), SalesDeductStatus.SKIPPED, null))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void 없는_판매_항목이면_404() {
+        assertThatThrownBy(() -> salesService.getItemForDeduct(Long.MAX_VALUE))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+        assertThatThrownBy(() -> salesService.markDeductStatus(Long.MAX_VALUE, SalesDeductStatus.DONE, null))
+                .isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
+    void 차감하는_동안에는_같은_주문의_취소_재수신이_기다린다() throws Exception {
+        salesService.saveOrders(storeId, integrationId, List.of(order("D-3", SalesOrderStatus.COMPLETED, americano(3, 0))));
+        Long itemId = itemsOf("D-3").getFirst().getId();
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            // deductForSale 흉내: 트랜잭션 안에서 항목을 읽고(주문 행 잠금) 잠시 붙잡고 있는다
+            Future<Integer> deduct = pool.submit(() -> tx.execute(status -> {
+                SalesDeductTarget target = salesService.getItemForDeduct(itemId);
+                locked.countDown();
+                try {
+                    release.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return target.deductQuantity();
+            }));
+            assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+
+            Future<SalesSaveResult> cancel = pool.submit(() -> salesService.saveOrders(storeId, integrationId,
+                    List.of(order("D-3", SalesOrderStatus.PARTIALLY_REFUNDED, americano(3, 1)))));
+            assertThatThrownBy(() -> cancel.get(700, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);   // 잠금 때문에 대기
+
+            release.countDown();
+            assertThat(deduct.get(10, TimeUnit.SECONDS)).isEqualTo(3);                  // 차감은 취소 전 수량으로
+            assertThat(cancel.get(10, TimeUnit.SECONDS).cancelUpdated()).isEqualTo(1);  // 그다음 취소가 반영된다
+        } finally {
+            release.countDown();
+            pool.shutdown();
+        }
+        assertThat(itemsOf("D-3").getFirst().getCanceledQuantity()).isEqualTo(1);
     }
 }

@@ -21,4 +21,12 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select o from SalesOrder o where o.integrationId = :integrationId and o.externalOrderId = :externalOrderId")
     Optional<SalesOrder> findForUpdate(@Param("integrationId") Long integrationId, @Param("externalOrderId") String externalOrderId);
+
+    /**
+     * 재고 차감용: 주문 행을 잠그고 읽는다. 재수신(취소 반영)도 같은 행을 잠그므로,
+     * 차감하는 동안 취소 수량이 바뀌어 차감 수량과 환원 기준이 어긋나지 않는다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select o from SalesOrder o where o.id = :id")
+    Optional<SalesOrder> findByIdForUpdate(@Param("id") Long id);
 }

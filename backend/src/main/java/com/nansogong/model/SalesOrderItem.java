@@ -147,4 +147,29 @@ public class SalesOrderItem {
         }
         this.canceledQuantity = newCanceledQuantity;
     }
+
+    /**
+     * 재고 차감 결과 반영 (재고 쪽 deductForSale 이 SalesService 를 통해 부른다). domain.md 판매 → 재고 차감 10.
+     * - PENDING 으로 되돌릴 수 없다
+     * - DONE 은 끝난 상태다: DONE → DONE 은 아무것도 하지 않고, 다른 상태로는 바꿀 수 없다 (장부와 어긋난다)
+     * - NEEDS_FIX 는 사유가 필요하다 (255자를 넘으면 자른다). 다른 상태로 바뀌면 사유를 지운다
+     */
+    public void markDeductStatus(SalesDeductStatus newStatus, String error) {
+        if (newStatus == SalesDeductStatus.PENDING) {
+            throw new IllegalArgumentException("차감 상태를 PENDING 으로 되돌릴 수 없습니다: " + id);
+        }
+        if (deductStatus == SalesDeductStatus.DONE) {
+            if (newStatus == SalesDeductStatus.DONE) {
+                return;
+            }
+            throw new IllegalStateException("차감 완료된 항목의 상태는 바꿀 수 없습니다: " + id);
+        }
+        if (newStatus == SalesDeductStatus.NEEDS_FIX && (error == null || error.isBlank())) {
+            throw new IllegalArgumentException("NEEDS_FIX 에는 사유가 필요합니다: " + id);
+        }
+        this.deductStatus = newStatus;
+        this.processingError = newStatus == SalesDeductStatus.NEEDS_FIX
+                ? (error.length() > 255 ? error.substring(0, 255) : error)
+                : null;
+    }
 }
