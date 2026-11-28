@@ -35,7 +35,9 @@
 | 제공 도메인 | 메서드 | 입력 → 출력 |
 |---|---|---|
 | 매장 | `StoreService.checkOwner(memberId, storeId)` | 내 매장이 아니면 403 |
-| 매출 | `SalesService.saveOrders(storeId, List<PosOrder>)` | POS 주문 저장. 같은 `external_order_id` 는 무시한다 |
+| 매출 | `SalesService.saveOrders(storeId, integrationId, List<PosOrder>)` | POS 주문 저장 → `SalesSaveResult` (새로 저장 · 취소 반영 · 변화 없음 수, 실패한 주문번호). 같은 (`integration_id`, `external_order_id`) 가 다시 오면 새로 저장하지 않고 늘어난 취소 수량만 반영한다 ([판매 → 재고 차감](#판매--재고-차감) 12 ~ 15) |
+| 매출 | `SalesService.getItemForDeduct(salesOrderItemId)` | 차감할 판매 항목 → `SalesDeductTarget` (매장 · 연동 · POS 코드 · 옵션 · 수량 · 취소 수량 · 판매 시각). 없으면 404. 부르는 트랜잭션이 끝날 때까지 주문 행을 잠근다 |
+| 매출 | `SalesService.markDeductStatus(salesOrderItemId, status, processingError)` | 차감 결과(`DONE` · `NEEDS_FIX` · `SKIPPED`)를 부르는 쪽 트랜잭션에 함께 기록한다 ([판매 → 재고 차감](#판매--재고-차감) 10 · 17) |
 | 메뉴 | `MenuService.resolve(storeId, posMenuCode, List<String> optionCodes)` | 코드 → `menuId` 와 옵션별 `menuId` (못 찾으면 null) |
 | 메뉴 | `RecipeService.usageOf(menuId, List<OptionQty> options, at)` | **메뉴 1개 기준** 품목별 사용량 `Map<itemId, BigDecimal>` |
 | 재고 | `InventoryService.deductForSale(orderItemId)` | `resolve` → `usageOf` × 차감 수량 → 장부 기록 → `deduct_status` 변경 |
@@ -45,6 +47,7 @@
 | 메뉴 | `RecipeDraftService.validate(memberId, storeId, RecipeDraftValidateRequest)` | AI 초안 검증 (#35 ②): 줄마다 품목 찾기 · 관리 단위로 변환 · 현재 단가. 결과는 요청과 같은 순서 · 개수, 문제는 `reason` 코드. 매장에 없는 재료는 `NEW_ITEM`(ok) 으로 통과. 단가가 없거나 새 재료가 있으면 `totalCost` 는 null. 저장하지 않는다 ([계약 예시](../../contracts/recipe-draft/README.md)) |
 
 - 재고의 품목 메서드는 부르는 쪽이 `checkOwner` 를 이미 했다고 보고 매장 권한을 다시 확인하지 않는다.
+- 매출의 메서드는 서버 안에서만 부른다 (`checkOwner` 없음). `saveOrders` 의 `storeId` · `integrationId` 는 수집 작업이 연동 정보로 정한 값이다. 재고 쪽은 판매 Entity · Repository 를 직접 쓰지 않고 `getItemForDeduct` · `markDeductStatus` 만 부른다.
 - `RecipeDraftService` 를 내부 API(`/internal/ai-jobs/{jobId}/…`)에서 부를 때 `memberId` · `storeId` 는 `ai_job` 행에서 꺼낸다 (요청 본문 · 경로의 값을 쓰지 않는다).
 - `usageOf` 는 메뉴 1개 기준만 돌려준다. **수량을 곱하는 일은 `deductForSale` 이 맡는다.** 취소 · 부분 취소가 생겨도 `usageOf` 는 바꾸지 않는다.
 
@@ -60,6 +63,14 @@
 8. 취소는 **기존 행을 고치지 않는다.** `canceled_quantity` 를 늘리고 재고 장부에 '취소 환원'을 추가한다.
 9. 중복 방지 키는 판매 차감 `SALE:{orderItemId}`, 취소 환원 `CANCEL:{orderItemId}:{누적취소수량}` 이다. 다시 처리해도 한 번만 반영된다.
 10. `deduct_status` 는 `PENDING` (저장만 함) → `DONE` (차감 완료) / `NEEDS_FIX` (미매핑 · 레시피 누락 → 연동 · 메뉴 화면에서 보완) / `SKIPPED` (재고를 쓰지 않는 메뉴) 로 바뀐다.
+11. 같은 메뉴라도 **단가가 다르면 다른 줄**로 쓴다 (합치면 `amount` 가 틀어진다). 옵션 순서는 따지지 않는다. 합친 뒤 `line_no` 를 1부터 매긴다.
+12. `saveOrders` 는 **주문마다 따로 커밋**한다. 실패한 주문만 되돌리고 `failedOrderIds` 로 돌려준다. 같은 주문을 다시 보내도 한 번만 저장되므로 그대로 재시도한다.
+13. 같은 (`integration_id`, `external_order_id`) 가 다시 오면 새 행을 만들지 않는다. 받은 줄을 메뉴 코드 · 단가 · 옵션 조합으로 저장된 줄에 맞춰 **`canceled_quantity` 가 늘어난 줄만** 반영한다. 같거나 줄어든 값, 저장된 줄과 맞지 않는 줄(메뉴 · 수량이 바뀜)은 반영하지 않는다. 하나라도 늘었으면 주문의 `status` · `canceled_at` · `source_updated_at` 을 새 값으로 바꾼다.
+14. 다시 온 주문의 `source_updated_at` 이 저장된 값과 같거나 오래됐으면 반영하지 않는다. 어느 한쪽이라도 비어 있으면 13의 "늘어날 때만" 규칙만 적용한다.
+15. 전체 취소도 **줄별 `canceled_quantity`** 로 받는다 (모든 줄 = `quantity`). 주문 `status` 만 보고 환원하지 않는다. 처음 받을 때 이미 취소된 수량은 그대로 저장한다 (차감 수량에서 빠지므로 환원할 것이 없다).
+16. `business_date` 는 `ordered_at` 의 한국 날짜(자정 기준)다. 영업 마감 시각 설정은 미정이다.
+17. 차감 판정: 메뉴의 `resolve` 결과가 `EXCLUDED` 면 `SKIPPED`, `UNMAPPED` 면 `NEEDS_FIX`. `MAPPED` 인데 `usageOf` 결과가 비어 있으면 `NEEDS_FIX` (레시피 없음), 값에 음수가 있으면 `NEEDS_FIX`. `NEEDS_FIX` 에는 `processing_error` 사유를 남긴다. `DONE` 은 다른 상태로 바꾸지 않고, `PENDING` 으로 되돌리지 않는다.
+18. 차감과 취소 반영은 **같은 주문 행을 잠가 차례로** 처리한다. 차감하는 동안 취소 수량이 바뀌지 않는다.
 
 ## 재고 계산
 

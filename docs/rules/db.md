@@ -79,7 +79,7 @@ POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통�
 |---|---|---|
 | `sales_order_id` | `BIGINT NOT NULL` FK | 주문 |
 | `store_id` | `BIGINT NOT NULL` FK | 매장 (주문과 같은 값) |
-| `line_no` | `INTEGER NOT NULL`, `UNIQUE (sales_order_id, line_no)` | POS 주문 안의 줄 번호 |
+| `line_no` | `INTEGER NOT NULL`, `UNIQUE (sales_order_id, line_no)` | 주문 안의 줄 번호. 같은 메뉴 · 옵션 줄을 합친 뒤 1부터 매긴다 (POS 줄 번호와 다를 수 있다) |
 | `pos_menu_code` | `VARCHAR(100) NOT NULL` | POS 코드 원문 |
 | `menu_id` | `BIGINT` FK, NULL 가능 | `resolve` 결과. 못 찾으면 NULL |
 | `menu_name` | `VARCHAR(100) NOT NULL` | 판매 당시 이름 |
