@@ -49,8 +49,8 @@ Metadata:
         Parameters: [InstanceType, AsgMinSize, AsgMaxSize]
       - Label: { default: '7. Alarms' }
         Parameters: [AlarmEmail]
-      - Label: { default: '8. Monitoring (leave the CIDR empty to skip)' }
-        Parameters: [MonitoringAllowedCidr, MonitoringInstanceType]
+      - Label: { default: '8. Monitoring (Prometheus and Grafana)' }
+        Parameters: [EnableMonitoring, MonitoringInstanceType]
 
 Parameters:
   Environment:
@@ -114,18 +114,17 @@ Parameters:
     Type: String
     Default: ''
     Description: CloudWatch 알람을 받을 메일 (비우면 알림 메일 없음, 메일 인증 링크를 눌러야 받기 시작)
-  MonitoringAllowedCidr:
+  EnableMonitoring:
     Type: String
-    Default: ''
-    AllowedPattern: '^$|^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$'
-    ConstraintDescription: 'must be empty or an IPv4 CIDR such as 1.2.3.4/32'
-    Description: Grafana(3000)에 들어올 수 있는 IP. 비우면 모니터링 서버를 만들지 않는다
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+    Description: true 면 Prometheus · Grafana 서버를 만든다 (private 서브넷, SSM 포트 포워딩으로 접속)
   MonitoringInstanceType:
     Type: String
     Default: t4g.small
 
 Conditions:
-  HasMonitoring: !Not [!Equals [!Ref MonitoringAllowedCidr, '']]
+  HasMonitoring: !Equals [!Ref EnableMonitoring, 'true']
   IsProd: !Equals [!Ref Environment, prod]
   HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, '']]
 
@@ -1031,15 +1030,13 @@ Resources:
                 Action: cloudfront:CreateInvalidation
                 Resource: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}'
 
-  # ── 모니터링: Prometheus + Grafana EC2 1대 (MonitoringAllowedCidr 를 넣었을 때만) ──
+  # ── 모니터링: Prometheus + Grafana EC2 1대 (EnableMonitoring=true 일 때만, private 서브넷) ──
   MonitoringSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Condition: HasMonitoring
     Properties:
-      GroupDescription: Monitoring EC2 - Grafana 3000 from team IP only
+      GroupDescription: Monitoring EC2 - no inbound (Grafana via SSM port forwarding)
       VpcId: !Ref Vpc
-      SecurityGroupIngress:
-        - { IpProtocol: tcp, FromPort: 3000, ToPort: 3000, CidrIp: !Ref MonitoringAllowedCidr, Description: team grafana }
       Tags:
         - { Key: Name, Value: !Sub 'nansogong-${Environment}-monitoring' }
 
@@ -1088,12 +1085,12 @@ Resources:
   MonitoringInstance:
     Type: AWS::EC2::Instance
     Condition: HasMonitoring
-    DependsOn: [PublicDefaultRoute, PublicSubnetARoute]
+    DependsOn: [PrivateRouteA, PrivateSubnetARoute]   # NAT 경로가 생긴 뒤에 띄운다 (설치 · git clone · 이미지 받기)
     Properties:
       ImageId: '{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64}}'
       InstanceType: !Ref MonitoringInstanceType
       IamInstanceProfile: !Ref MonitoringInstanceProfile
-      SubnetId: !Ref PublicSubnetA
+      SubnetId: !Ref PrivateSubnetA
       SecurityGroupIds: [!GetAtt MonitoringSecurityGroup.GroupId]
       MetadataOptions:
         HttpTokens: required
@@ -1119,17 +1116,14 @@ Resources:
             bash /opt/nansogong/infra/monitoring/up.sh ${Environment}
           - Repo: !ImportValue nansogong-GitHubRepository
 
-  MonitoringEip:
-    Type: AWS::EC2::EIP
-    Condition: HasMonitoring
-    Properties:
-      Domain: vpc
-      InstanceId: !Ref MonitoringInstance
-
 Outputs:
-  GrafanaUrl:
+  MonitoringInstanceId:
     Condition: HasMonitoring
-    Value: !Sub 'http://${MonitoringEip}:3000'
+    Value: !Ref MonitoringInstance
+  GrafanaPortForward:
+    Condition: HasMonitoring
+    Description: 내 PC 에서 실행한 채로 http://localhost:3000 을 연다
+    Value: !Sub 'aws ssm start-session --region ${AWS::Region} --target ${MonitoringInstance} --document-name AWS-StartPortForwardingSession --parameters portNumber=3000,localPortNumber=3000'
   DeployRoleArn:
     Description: GitHub Environments 변수 AWS_DEPLOY_ROLE_ARN
     Value: !GetAtt DeployRole.Arn

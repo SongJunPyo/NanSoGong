@@ -17,7 +17,7 @@ services:
     image: grafana/grafana:12.1.0
     restart: always
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"     # 서버 안에서만 연다. 접속은 SSM 포트 포워딩
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD 없음 - infra/monitoring/up.sh 로 실행}
