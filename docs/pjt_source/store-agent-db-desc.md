@@ -709,7 +709,7 @@ v1.1 대비: pos_line_id → line_no, refunded_qty → canceled_quantity, invent
 | `purchase_order_id` | BIGINT | FK→purchase_order | Y |  | 거래처 대금이면 연결한 발주 (v1.1 po_id) |
 | `received_at` | TIMESTAMPTZ |  | N |  | 수집 시각 |
 
-제약: UQ(bank_account_id, external_txn_id) · CHECK(`amount > 0`) · 공통 칸: created_at, updated_at
+제약: UQ(bank_account_id, external_txn_id) · CHECK(`amount > 0`) · 인덱스(store_id, txn_at) (입출금 조회용) · 공통 칸: created_at, updated_at
 
 <a id="expense"></a>
 
