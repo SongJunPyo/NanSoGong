@@ -72,6 +72,21 @@ class RecipeSaveGuardTest {
     }
 
     @Test
+    void 메뉴_레시피에_주문_유형_전용_줄만_있으면_400_기존_레시피_그대로() {
+        // usageOf 는 ALL 줄만 읽어서, 이대로 저장되면 이 메뉴의 판매는 모두 레시피 없음(NEEDS_FIX)이 된다
+        assertBadRequest(() -> save(latteId, new Line(beanId, new BigDecimal("18"), RecipeAppliesTo.DINE_IN),
+                new Line(cupId, BigDecimal.ONE, RecipeAppliesTo.TAKEOUT_DELIVERY)));
+        assertThat(recipeService.getRecipe(memberId, storeId, latteId).items()).hasSize(2);
+    }
+
+    @Test
+    void 옵션_레시피는_주문_유형_전용_줄만_있어도_된다() {
+        save(latteId, line(beanId, "18"), line(milkId, "200"), new Line(cupId, BigDecimal.ONE, RecipeAppliesTo.TAKEOUT_DELIVERY));
+        save(oatId, new Line(cupId, new BigDecimal("-1"), RecipeAppliesTo.TAKEOUT_DELIVERY));
+        assertThat(recipeService.getRecipe(memberId, storeId, oatId).items()).hasSize(1);
+    }
+
+    @Test
     void 옵션_레시피는_빈_목록으로_지울_수_있다() {
         save(oatId, line(milkId, "-200"), line(oatMilkId, "200"));
         save(oatId);

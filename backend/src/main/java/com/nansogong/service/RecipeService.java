@@ -53,6 +53,7 @@ public class RecipeService {
      * 검사: 내 매장 · 이 매장 메뉴 · 이 매장 품목(아니면 404) · 사용 중 품목 · 같은 품목 두 번 금지 · 기본 메뉴는 양수 / 옵션은 0 이 아닌 값
      * 판매 차감이 빈 결과 · 음수를 받지 않게 (#71, #54 합의 4 · 5):
      * - 기본 메뉴는 재료가 한 줄 이상이어야 한다. 재고를 쓰지 않는 메뉴는 POS 메뉴 연결에서 '제외'로 둔다
+     * - 기본 메뉴에는 ALL 줄이 한 줄 이상 있어야 한다 (usageOf 가 ALL 줄만 읽는 동안)
      * - 기본 레시피 + 옵션 1개를 주문 유형별로 더해 음수가 되는 품목이 있으면 400 (옵션을 저장할 때도, 기본 레시피를 바꿀 때도)
      */
     @Transactional
@@ -70,6 +71,12 @@ public class RecipeService {
         if (!menu.isOption() && lines.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "메뉴 레시피에는 재료가 한 줄 이상 있어야 합니다. 재고를 쓰지 않는 메뉴는 POS 메뉴 연결에서 '제외'로 두세요");
+        }
+        // 지금 usageOf 는 ALL 줄만 읽는다: 주문 유형 전용 줄만 있으면 차감할 때 레시피 없음(NEEDS_FIX)이 된다.
+        // 주문 유형별 계산이 생기기 전까지는 기본 메뉴에 ALL 줄이 한 줄 이상 있어야 한다
+        if (!menu.isOption() && lines.stream().noneMatch(line -> line.appliesTo() == null || line.appliesTo() == RecipeAppliesTo.ALL)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "메뉴 레시피에는 전체(ALL) 주문에 쓰는 재료가 한 줄 이상 있어야 합니다");
         }
         Set<Long> itemIds = new HashSet<>();
         for (RecipeSaveRequest.Line line : lines) {
