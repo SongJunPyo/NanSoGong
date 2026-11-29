@@ -7,6 +7,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
+import java.net.URI;
 import java.util.List;
 
 // ⚙️ application.yml 의 app.* 를 타입으로 읽는다
@@ -21,7 +22,8 @@ public record AppProperties(
         @Valid @NotNull Crypto crypto,
         @Valid @NotNull External external,
         @Valid @NotNull Session session,
-        @Valid @NotNull Sens sens
+        @Valid @NotNull Sens sens,
+        Internal internal          // 일부러 @NotNull·@NotBlank 없음: 토큰이 비어도 서버는 뜨고, /internal/** 만 401 이 된다
 ) {
     public record Cors(@NotNull List<String> allowedOrigins) {}
 
@@ -41,6 +43,11 @@ public record AppProperties(
             }
         }
     }
+    // Python AI 워커 → Spring /internal/** 토큰 (환경변수 INTERNAL_API_TOKEN)
+    public record Internal(String token) {
+        @Override public String toString() { return "Internal[redacted]"; }
+    }
+
     public record Sens(@NotBlank String baseUrl, String serviceId, String accessKey, String secretKey, String from) {
         @Override public String toString() { return "Sens[redacted]"; }
     }
@@ -57,6 +64,22 @@ public record AppProperties(
             @NotBlank String supplierBaseUrl,
             @NotBlank String mydataBaseUrl,
             @NotNull Duration connectTimeout,
-            @NotNull Duration readTimeout
-    ) {}
+            @NotNull Duration readTimeout,
+            @NotBlank String kakaoBaseUrl,
+            String kakaoRestApiKey,
+            String kmaServiceKey,
+            @NotBlank String tourBaseUrl
+    ) {
+        public boolean kakaoMock() { return isMock(kakaoBaseUrl, "/kakao"); }
+        public boolean kmaMock() { return isMock(kmaBaseUrl, "/kma"); }
+        public boolean tourMock() { return isMock(tourBaseUrl, "/tour"); }
+
+        private static boolean isMock(String baseUrl, String path) {
+            URI uri = URI.create(baseUrl);
+            return uri.getHost() != null && List.of("localhost", "127.0.0.1", "mock", "::1", "[::1]").contains(uri.getHost())
+                    && (path.equals(uri.getPath()) || (path + "/").equals(uri.getPath()));
+        }
+
+        @Override public String toString() { return "External[redacted]"; }
+    }
 }

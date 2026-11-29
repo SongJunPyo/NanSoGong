@@ -2,19 +2,19 @@
 
 | | dev (작게) | prod |
 |---|---|---|
-| 구성 | EC2 t4g.small **1대**에서 docker compose (화면 nginx · 서버 · Redis · 목업 · AI 서비스) + DB 는 팀 공용 온프레미스 PostgreSQL 17 | CloudFront · S3 · ALB · WAF · ASG(Graviton 2대) · RDS Multi-AZ · ElastiCache 2노드 · NAT 2개 |
+| 구성 | EC2 t4g.medium **1대**에서 docker compose (화면 nginx · 서버 · Redis · 목업 · AI 서비스 · Prometheus · Grafana) + DB 는 팀 공용 온프레미스 PostgreSQL 17 | CloudFront · S3 · ALB · WAF · ASG(Graviton 2대) · RDS Multi-AZ · ElastiCache 2노드 · NAT 2개 |
 | 템플릿 (스택) | `cloudformation/dev.yml` (`nansogong-dev`) | `cloudformation/prod.yml` (`nansogong-prod`, 스택 하나) |
 | 배포 시점 | `dev` 머지 | `main` 머지 + 승인 |
 | 배포 방식 | Actions → SSM Run Command → `dev/update.sh` (ECR 이미지로 compose 갱신) | Actions → CodeDeploy (`codedeploy/appspec.yml`, 한 대씩 교체 · 실패 시 자동 롤백) |
 | Spring 프로필 | `dev` (Redis 는 같은 EC2 의 컨테이너, DB 는 온프레미스) | `aws,prod` |
 | 비밀값 (Secrets Manager) | `nansogong/dev` | `nansogong/prod` + `nansogong/prod/db`(prod 스택이 자동 생성) |
 | 접속 | `http://<고정 IP>` (팀원 IP 만 허용) | `https://<도메인>` |
-| 하루 비용(대략) | $0.7 | $8.8 |
+| 하루 비용(대략) | $1.2 | $8.8 (모니터링 서버를 만들면 +$0.6) |
 
 두 환경은 리소스 · 비밀값 · 배포 권한을 하나도 같이 쓰지 않습니다. 이미지 저장소(ECR)만 공용이고, dev 에서 검증한 이미지를 그대로 prod 에 씁니다.
 dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · HTTPS 인증서 · DNS 같은 문제는 dev 에서 드러나지 않습니다.** prod 를 발표 전에 미리 띄워 리허설로 확인합니다.
 
-**모든 작업은 AWS 웹 콘솔에서 합니다.** 내 PC 에 AWS CLI 를 설치하지 않아도 됩니다. 랜덤 값이 필요할 때만 콘솔 안의 CloudShell(`>_` 아이콘)을 씁니다.
+**모든 작업은 AWS 웹 콘솔에서 합니다.** 내 PC 에 AWS CLI 를 설치하지 않아도 됩니다. 랜덤 값이 필요할 때만 콘솔 안의 CloudShell(`>_` 아이콘)을 씁니다. 예외는 prod Grafana 접속 하나입니다 ([모니터링](#모니터링-prometheus--grafana)).
 
 ## 파일
 
@@ -28,6 +28,7 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 | `dev/update.sh` | dev EC2 에서 최신 설정 · 이미지로 compose 다시 띄우기 |
 | `dev/run-remote.sh` | Actions 가 dev EC2 의 `update.sh` 를 SSM 으로 원격 실행 |
 | `demo-data/` | 발표용 데모 데이터 SQL 과 넣기 스크립트 (`demo-data/README.md`) |
+| `ai-db/init.sh` | AI 작업 저장소(Postgres `ai` 스키마)와 Python 전용 계정 만들기. 지금은 내 PC(`local`)만 (`docs/rules/db.md` AI 작업 저장소) |
 
 ### GitHub Actions 역할 (스택이 만든다)
 
@@ -117,6 +118,19 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
    - EC2 한 대 강제 종료 → ASG 가 새 서버를 띄우고 CodeDeploy 가 자동으로 마지막 버전을 깐다
    - RDS > 재부팅 > "장애 조치로 재부팅" → Standby 로 전환되는 동안(1~2분) 서버가 다시 연결되는지
 
+## 모니터링 (Prometheus · Grafana)
+
+| | dev | prod |
+|---|---|---|
+| 위치 | dev EC2 의 compose | 모니터링 EC2 1대 (private 서브넷, 인바운드 없음) |
+| 만들기 | 비밀 `nansogong/dev` 에 `GRAFANA_ADMIN_PASSWORD` → 스택 · `update.sh` | 비밀 `nansogong/prod/monitoring` 을 먼저 만들고, prod 스택의 `EnableMonitoring` 을 `true` |
+| 접속 | 스택 출력 `GrafanaUrl` (`admin`) | 스택 출력 `GrafanaPortForward` 명령 실행 → http://localhost:3000 (`admin`) |
+| 설정 반영 | `update.sh` | Session Manager → `sudo bash /opt/nansogong/infra/monitoring/up.sh` |
+
+- 🚨 dev Grafana 는 HTTP 다. 허용 IP 를 좁게 두고, 다른 곳에서 쓰는 비밀번호를 쓰지 않는다
+- prod Grafana 를 보는 PC 에는 AWS CLI v2 · [Session Manager 플러그인](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) · `ssm:StartSession` 권한이 있는 자격 증명이 필요하다. CloudShell 로는 내 브라우저에 연결할 수 없다
+- prod 모니터링 서버는 `main` 브랜치를 clone 한다. 이 파일들이 `main` 에 머지된 뒤에 만든다
+
 ## 지우기 (🚨 남겨 두면 계속 과금)
 
 1. prod: S3 > `WEB_BUCKET` · `ARTIFACT_BUCKET` 버킷을 각각 **비우기**
@@ -138,4 +152,4 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 - ASG 헬스체크는 EC2 기준입니다. 첫 배포 전에는 서버 컨테이너가 없어서 ALB 헬스체크가 실패하는데, ELB 기준이면 ASG 가 EC2 를 계속 갈아 끼우기 때문 (`prod.yml` 주석)
 - ALB 는 CloudFront 에서 오는 요청만 받는다 (보안 그룹 = CloudFront 관리형 접두사 목록). `api.<도메인>` 으로 직접 접속하면 연결되지 않는 것이 정상
 - POS · 거래처 · 마이데이터는 MVP 에서 목업이다. prod 에서 목업(WireMock)을 어디에 띄울지는 아직 정하지 않았다 → 정한 뒤 `POS_BASE_URL` 등을 `nansogong/prod` 에 넣는다 (넣지 않으면 서버가 뜨지 않는다)
-- prod 의 Prometheus · Grafana 는 아직 템플릿에 없다. 지금은 CloudWatch 지표 · 알람 · 로그로 본다
+- prod 의 Prometheus · Grafana 는 `EnableMonitoring=true` 일 때만 생긴다. 알람 · 로그는 CloudWatch 로 본다

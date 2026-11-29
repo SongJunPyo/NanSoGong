@@ -35,21 +35,30 @@
 | 제공 도메인 | 메서드 | 입력 → 출력 |
 |---|---|---|
 | 매장 | `StoreService.checkOwner(memberId, storeId)` | 내 매장이 아니면 403 |
-| 매출 | `SalesService.saveOrders(storeId, List<PosOrder>)` | POS 주문 저장. 같은 `external_order_id` 는 무시한다 |
-| 메뉴 | `MenuService.resolve(storeId, posMenuCode, List<String> optionCodes)` | 코드 → `menuId` 와 옵션별 `menuId` (못 찾으면 null) |
+| 매출 | `SalesService.saveOrders(storeId, integrationId, List<PosOrder>)` | POS 주문 저장 → `SalesSaveResult`. 맨 앞에서 `checkPosIntegration` 이 실패하면 400, 아무것도 저장하지 않는다. 결과는 새로 저장 · 취소 반영 · 변화 없음 수, 실패한 주문번호. 같은 (`integration_id`, `external_order_id`) 가 다시 오면 새로 저장하지 않고 늘어난 취소 수량만 반영한다 ([판매 → 재고 차감](#판매--재고-차감) 12 ~ 15) |
+| 매출 | `SalesService.getItemForDeduct(salesOrderItemId)` | 차감할 판매 항목 → `SalesDeductTarget` (매장 · 연동 · POS 코드 · 옵션 · 수량 · 취소 수량 · 판매 시각). 없으면 404. **부르는 쪽 트랜잭션 안에서만** 부를 수 있고(밖이면 `IllegalTransactionStateException`), 그 트랜잭션이 끝날 때까지 주문 행을 잠근다 |
+| 매출 | `SalesService.markDeductStatus(salesOrderItemId, status, processingError)` | 차감 결과(`DONE` · `NEEDS_FIX` · `SKIPPED`)를 부르는 쪽 트랜잭션에 함께 기록한다 (트랜잭션 밖이면 `IllegalTransactionStateException`). 단독으로 불려도 주문 행을 먼저 잠근 뒤 상태를 읽어서, 동시에 와도 `DONE` 이후 전환은 거부된다. 바뀐 칸만 저장한다 ([판매 → 재고 차감](#판매--재고-차감) 10 · 17) |
+| 연동 | `IntegrationService.checkPosIntegration(storeId, integrationId)` | 이 매장의 POS 연동(`TOSS_PLACE`)이 아니면(없음 · 다른 매장 · 다른 종류) 400. `status` 는 보지 않는다 (연결 해제 후 데이터 보존 범위 미정) |
+| 연동 | `IntegrationService.getConnections(storeId, IntegrationProvider)` | 매장의 그 종류 연동들의 연결 상태 `List<IntegrationConnectionResponse>` (번호 · 종류 · 상태 · 마지막 동기화 시각, 번호 순). 없으면 빈 목록. 매장 권한은 부르는 쪽이 확인한다 |
+| 메뉴 | `MenuService.resolve(storeId, integrationId, posMenuCode, List<String> optionCodes)` | 그 POS 연동의 연결로 코드 → `menuId` 와 옵션별 `menuId` (못 찾으면 null) |
 | 메뉴 | `RecipeService.usageOf(menuId, List<OptionQty> options, at)` | **메뉴 1개 기준** 품목별 사용량 `Map<itemId, BigDecimal>` |
 | 재고 | `InventoryService.deductForSale(orderItemId)` | `resolve` → `usageOf` × 차감 수량 → 장부 기록 → `deduct_status` 변경 |
 | 재고 | `InventoryItemService.validateSameStore(storeId, Collection<Long> itemIds)` | 품목이 하나라도 없거나 다른 매장 것이면 400. 사용 중지 여부는 보지 않는다 |
 | 재고 | `InventoryItemService.getItemsByIds(storeId, Collection<Long> itemIds)` | `Map<itemId, InventoryItemResponse>` (이름 · 단위 등). 없거나 다른 매장 품목은 빠진다 |
+| 메뉴 | `RecipeDraftService.context(memberId, storeId)` | AI 레시피 초안 맥락 (#35 ①): 사용 중 품목과 현재 단가(확인되지 않으면 null), 기본 메뉴(옵션 · 판매 중지 제외)별 지금 레시피 |
+| 메뉴 | `RecipeDraftService.validate(memberId, storeId, RecipeDraftValidateRequest)` | AI 초안 검증 (#35 ②): 줄마다 품목 찾기 · 관리 단위로 변환 · 현재 단가. 결과는 요청과 같은 순서 · 개수, 문제는 `reason` 코드. 매장에 없는 재료는 `NEW_ITEM`(ok) 으로 통과. 단가가 없거나 새 재료가 있으면 `totalCost` 는 null. 저장하지 않는다 ([계약 예시](../../contracts/recipe-draft/README.md)) |
 
 - 재고의 품목 메서드는 부르는 쪽이 `checkOwner` 를 이미 했다고 보고 매장 권한을 다시 확인하지 않는다.
+- 매출의 메서드는 서버 안에서만 부른다 (`checkOwner` 없음). `saveOrders` 의 `storeId` · `integrationId` 는 수집 작업이 연동 정보로 정한 값이다. 재고 쪽은 판매 Entity · Repository 를 직접 쓰지 않고 `getItemForDeduct` · `markDeductStatus` 만 부른다.
+- POS 메뉴 연결(`pos_menu_mapping`)은 연동마다 따로 있다. 한 매장에 POS 연동이 둘이면 같은 코드가 연동마다 다른 메뉴일 수 있어서 `resolve` 에 판매를 받은 `integrationId` 를 넘긴다. 판매 저장은 맨 앞에서 `checkPosIntegration` 을 한 번 부르고, 판매 줄마다 다시 확인하지 않는다.
+- `RecipeDraftService` 를 내부 API(`/internal/ai-jobs/{jobId}/…`)에서 부를 때 `memberId` · `storeId` 는 `ai_job` 행에서 꺼낸다 (요청 본문 · 경로의 값을 쓰지 않는다).
 - `usageOf` 는 메뉴 1개 기준만 돌려준다. **수량을 곱하는 일은 `deductForSale` 이 맡는다.** 취소 · 부분 취소가 생겨도 `usageOf` 는 바꾸지 않는다.
 
 ## 판매 → 재고 차감
 
 1. 옵션 `qty` 는 **잔당** 수량이다. 실제 옵션 수 = `quantity` × `qty` (아메리카노 2잔 + 샷 1 → 샷 2개).
 2. 같은 메뉴 · 같은 옵션 조합이면 한 줄로 쓰고 `quantity` 를 늘린다. 옵션이 다르면 다른 줄로 쓴다.
-3. 같은 옵션이 두 번 오면 하나로 합치고 `qty` 를 더한다 (샷 + 샷 → `qty: 2`).
+3. 같은 옵션이 두 번 오면 하나로 합치고 `qty` 를 더한다 (샷 + 샷 → `qty: 2`). 코드가 같아도 가격이 다르면 합치지 않는다 (샷 500 + 무료 샷 0 → 옵션 2개).
 4. `amount` = (`unit_price` + `option_price`) × `quantity` − `discount_amount`.
 5. 차감 수량 = `quantity` − `canceled_quantity`.
 6. 사용량 = Σ(기본 레시피 + 옵션 레시피 × `qty`) × 차감 수량. 단위는 품목의 관리 단위만 쓴다.
@@ -57,6 +66,15 @@
 8. 취소는 **기존 행을 고치지 않는다.** `canceled_quantity` 를 늘리고 재고 장부에 '취소 환원'을 추가한다.
 9. 중복 방지 키는 판매 차감 `SALE:{orderItemId}`, 취소 환원 `CANCEL:{orderItemId}:{누적취소수량}` 이다. 다시 처리해도 한 번만 반영된다.
 10. `deduct_status` 는 `PENDING` (저장만 함) → `DONE` (차감 완료) / `NEEDS_FIX` (미매핑 · 레시피 누락 → 연동 · 메뉴 화면에서 보완) / `SKIPPED` (재고를 쓰지 않는 메뉴) 로 바뀐다.
+11. 같은 메뉴라도 **단가가 다르면 다른 줄**로 쓴다 (합치면 `amount` 가 틀어진다). 옵션 순서는 따지지 않는다. 합친 뒤 `line_no` 를 1부터 매긴다.
+12. `saveOrders` 는 **주문마다 따로 커밋**한다. 실패한 주문만 되돌리고 `failedOrderIds` 로 돌려준다. 일시적인 실패(DB 연결 끊김 등)는 같은 주문을 다시 보내도 한 번만 저장되므로 그대로 재시도한다. 다시 보내도 매번 실패하거나 저장할 때 값이 바뀌는 값(100자 초과, 음수 금액, 음수 줄 금액, `DECIMAL(19,2)` 초과, 소수 셋째 자리 이하 금액)은 `PosOrder` 를 만들 때 `IllegalArgumentException` 으로 막는다. 끝의 0은 자릿수로 세지 않는다 (`4500.000` 통과, `4500.005` 거부: 반올림되면 재수신 때 같은 줄을 찾지 못한다). 옵션 가격은 음수(사이즈 다운 등)를 받는다.
+13. 같은 (`integration_id`, `external_order_id`) 가 다시 오면 새 행을 만들지 않는다. 받은 줄을 메뉴 코드 · 단가 · 옵션 조합으로 저장된 줄에 맞춰 **`canceled_quantity` 가 늘어난 줄만** 반영한다. 같거나 줄어든 값, 저장된 줄과 맞지 않는 줄(메뉴 · 수량이 바뀜)은 반영하지 않는다. 하나라도 늘었으면 주문의 `status` · `canceled_at` · `source_updated_at` 을 새 값으로 바꾼다.
+14. 다시 온 주문의 `source_updated_at` 이 저장된 값과 같거나 오래됐으면 반영하지 않는다. 어느 한쪽이라도 비어 있으면 13의 "늘어날 때만" 규칙만 적용한다.
+15. 전체 취소도 **줄별 `canceled_quantity`** 로 받는다 (모든 줄 = `quantity`). 주문 `status` 만 보고 환원하지 않는다. 처음 받을 때 이미 취소된 수량은 그대로 저장한다 (차감 수량에서 빠지므로 환원할 것이 없다).
+16. `business_date` 는 `ordered_at` 의 한국 날짜(자정 기준)다. 영업 마감 시각 설정은 미정이다.
+17. 차감 판정: 메뉴의 `resolve` 결과가 `EXCLUDED` 면 `SKIPPED`, `UNMAPPED` 면 `NEEDS_FIX`. `MAPPED` 인데 `usageOf` 결과가 비어 있으면 `NEEDS_FIX` (레시피 없음), 값에 음수가 있으면 `NEEDS_FIX`. `NEEDS_FIX` 에는 `processing_error` 사유를 남긴다. `DONE` 은 다른 상태로 바꾸지 않고, `PENDING` 으로 되돌리지 않는다.
+18. 차감과 취소 반영은 **같은 주문 행을 잠가 차례로** 처리한다. 차감은 주문 행을 먼저 잠근 뒤 판매 항목을 읽는다 (먼저 읽으면 잠금을 기다리는 동안 옛 취소 수량이 남는다). 차감하는 동안 취소 수량이 바뀌지 않는다.
+19. `refunded_amount` (주문 · 항목)는 **아직 채우지 않는다 (0).** 취소는 `canceled_quantity` 로 본다. 취소 · 환불 금액을 매출 집계에 어떻게 넣을지는 [#52](https://github.com/SongJunPyo/NanSoGong/issues/52) 에서 정한다. 데모 데이터(`infra/demo-data/50_sales.sql`)는 이 값을 채우므로, 데모와 실데이터의 집계가 다르게 나올 수 있다.
 
 ## 재고 계산
 
@@ -74,6 +92,18 @@
 12. 실사를 저장할 때 그 시각의 추정 재고를 서버가 계산해 `estimated_qty` 에 남긴다. 차이 = `counted_qty` − `estimated_qty` (음수면 기록보다 덜 있었다).
 13. 폐기 · 손실은 줄어든 양을 양수로 받아 장부에 음수 `qty_delta` 로 기록한다 (`DISPOSAL` · `LOSS`).
 14. 폐기 · 손실의 중복 방지 키는 `ADJUST:{Idempotency-Key 헤더}` 다. 같은 키로 다시 보내면 새로 기록하지 않고 처음 기록을 돌려준다. 헤더가 없으면 서버가 키를 만들므로 중복을 막지 못한다.
+15. 재고 현황의 품목 상태는 추정 재고와 발주 검토 기준(`item.reorder_point`)으로 정한다. 위에서부터 먼저 맞는 것을 고른다.
+
+    | 조건 | 상태 |
+    |---|---|
+    | 초기 재고 없음 | `NOT_INITIALIZED` |
+    | 추정 재고 < 0 | `CHECK_NEEDED` (기록 확인 필요, 실사 권장) |
+    | 추정 재고 = 0 | `SHORTAGE` |
+    | `reorder_point` 없음 (미산정) | `NO_THRESHOLD` |
+    | 추정 재고 ≤ `reorder_point` | `SHORTAGE` |
+    | 그 외 | `ENOUGH` |
+
+16. `reorder_point` 는 에이전트가 산정하는 값이라(구현-3-3) 사용자 입력 API로 바꾸지 않는다. 소비기한은 입고분(`receipt_item`) 기능이 생긴 뒤 재고 현황에 더한다.
 
 ## 발주 · 구매
 
@@ -102,12 +132,32 @@
 - 정해진 횟수 안에서 고쳐도 맞지 않으면 보류한다.
 - 사용자 승인 · POS 반영 · 실제 사용은 각각 다른 상태로 관리한다. POS에 중복 등록하지 않는다.
 - 쿠폰 발행 방식은 POS 역동기화(승인한 쿠폰을 앱에서 POS로 등록)다. POS 지원 범위는 연동 검증에서 확정한다.
+- 승인 후 POS 등록은 **Spring(쿠폰 · 연동)이 실행**한다: `execution`(`COUPON_CREATE`) · 중복 방지 키 · 결과가 불명확하면 `CHECKING` · POS 중복 등록 확인. Python AI는 쿠폰 제안까지만 만든다 (정해진 API 호출이라 AI 판단 · 인증 대기가 없다).
 
 ## 메뉴 · 레시피
 
 - AI 레시피는 초안이다. 사용자가 확인하고 추가/저장을 고르면 서버가 품목 · 단위 · 원가를 다시 검증한 뒤 운영 레시피로 반영한다. 별도의 승인 대기는 만들지 않는다.
 - 신규 재료 단가처럼 확인되지 않은 수치를 만들어 넣지 않는다.
 - 앱에 메뉴를 등록했다고 POS 판매를 시작하거나 자동 발주로 이어가지 않는다.
+
+## 입출금 조회
+
+매출 탭의 입출금 보기(UF-17 5 · 6단계)다. API는 `GET /api/stores/{storeId}/sales/cashflow`(기간 합계 · 날짜별) · `…/cashflow/transactions`(거래 내역)다.
+
+1. 날짜 기준은 **금융 거래일**, `bank_transaction.txn_at` 의 한국 시간 날짜다. 매출(POS 판매일 기준)과 합산하지 않는다. 순입출금(입금 − 출금)은 예상 이익이 아니다.
+2. 조회에 넣기로 한 계좌(`bank_account.is_included`)의 거래만 센다. 해지한 계좌(`CLOSED`)도 과거 거래는 넣는다.
+3. 날짜만 받은 거래(`txn_time_precision = DATE`)는 `txn_at` 이 그날 00:00이다. 응답에 정밀도를 그대로 주고, 화면은 시각을 보여 주지 않는다.
+4. **받지 못한 날은 0이 아니라 `null`** 이다. 받은 범위는 **시작일(`receivedFrom`) ~ 마지막 동기화 날짜(`syncedUntil`)** 다.
+   - 시작일은 조회에 넣기로 한 계좌의 가장 이른 거래 날짜다. 그 전 날짜는 수집 시작 전이라 `null` 이다. 조회에 넣을 계좌가 없거나 거래가 하나도 없으면 받은 범위가 없다.
+   - 끝은 금융(`OPEN_BANKING`) 연동의 마지막 동기화 시각(`last_synced_at`)으로 정한다. 해제하지 않은 연동이 있으면 그중 가장 이른 마지막 동기화 시각까지 받은 것으로 본다. 그중 하나라도 한 번도 받지 않았으면 받은 범위가 없다.
+   - 모두 해제했으면 마지막으로 받은 시각까지만 받은 것으로 본다.
+   - 금융 연동이 없으면 받은 범위가 없다. 응답의 연동 목록이 비어 있으면 화면은 "연동 안 됨"을 보여 준다.
+   - 받은 범위 밖이라도 거래가 들어온 날은 그대로 보여 준다.
+   - 받은 날이 하루도 없으면 기간 합계도 `null` 이다.
+   - 수집 범위를 `sync_state` 로 더 정확하게 정하는 방식은 거래 수집(구현-1-8)을 만들 때 정한다.
+5. 분류가 `NEEDS_CHECK` 인 거래는 그대로 내보내고 화면이 "확인 필요"로 보여 준다. 분류 수정 · 비용 연결은 비용 관리(UF-18)에서 한다.
+6. 기간은 시작일 · 종료일을 모두 포함하고 최대 366일이다. 시작일이 종료일보다 늦거나 366일을 넘으면 400.
+7. 거래 내역은 최근 거래부터 보여 준다 (`txn_at` · 번호 내림차순, 정렬은 서버가 정한다).
 
 ## 운영 분석
 

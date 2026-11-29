@@ -1,11 +1,11 @@
 AWSTemplateFormatVersion: '2010-09-09'
-# 🧪 dev (작게): EC2 t4g.small 1대에서 docker compose 로 화면 · 서버 · Redis · 목업 · AI 서비스를 실행. DB 는 팀 공용 온프레미스 PostgreSQL
+# 🧪 dev (작게): EC2 t4g.medium 1대에서 docker compose 로 화면 · 서버 · Redis · 목업 · AI 서비스 · Prometheus · Grafana 를 실행. DB 는 팀 공용 온프레미스 PostgreSQL
 #   생성 (콘솔): CloudFormation > 스택 생성 > 새 리소스 사용(표준) > 템플릿 파일 업로드 → 이 파일
 #     스택 이름  nansogong-dev  (shared 스택이 먼저 있어야 한다: GitHub OIDC 공급자 · 저장소 이름을 가져다 쓴다)
 #     입력       VpcId=<기본 VPC>, SubnetId=<기본 VPC 의 서브넷>, AllowedCidr=<내 IP>/32
 #     검토 화면  "사용자 지정 이름으로 IAM 리소스를 생성할 수 있음을 승인합니다" 체크
 #   만든 뒤     출력 DeployRoleArn · InstanceId → GitHub Environment dev 의 AWS_DEPLOY_ROLE_ARN · DEV_INSTANCE_ID
-#   prod 와 달리 RDS · ElastiCache · ALB · NAT 를 쓰지 않는다 (하루 약 $0.7)
+#   prod 와 달리 RDS · ElastiCache · ALB · NAT 를 쓰지 않는다 (하루 약 $1.2)
 #   → 네트워크 · 권한 · TLS 처럼 prod 에서만 생기는 문제는 여기서 확인되지 않는다 (prod 리허설로 확인)
 #
 #   만든 뒤 (SSM Session Manager 로 접속, infra/README.md 의 "dev 만들기")
@@ -37,7 +37,7 @@ Parameters:
     Description: 화면(80)에 들어올 수 있는 IP (예 1.2.3.4/32). 팀원 IP 는 만든 뒤 보안 그룹에 한 줄씩 추가
   InstanceType:
     Type: String
-    Default: t4g.small
+    Default: t4g.medium      # Prometheus · Grafana 까지 올려 4GB
 
 Resources:
   DevSecurityGroup:
@@ -47,6 +47,7 @@ Resources:
       VpcId: !Ref VpcId
       SecurityGroupIngress:
         - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: !Ref AllowedCidr, Description: team }
+        - { IpProtocol: tcp, FromPort: 3000, ToPort: 3000, CidrIp: !Ref AllowedCidr, Description: team grafana }
       Tags:
         - { Key: Name, Value: nansogong-dev }
 
@@ -106,7 +107,7 @@ Resources:
             https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-aarch64
           chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
 
-          # 메모리 2GB 에 컨테이너 5개 → 스왑 2GB 로 여유를 둔다
+          # 메모리 4GB 에 컨테이너 7개 → 스왑 2GB 로 여유를 둔다
           dd if=/dev/zero of=/swapfile bs=1M count=2048
           chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
           echo '/swapfile none swap sw 0 0' >> /etc/fstab
@@ -133,12 +134,20 @@ Resources:
           - Effect: Allow
             Principal: { Federated: !ImportValue nansogong-GitHubOidcProviderArn }
             Action: sts:AssumeRoleWithWebIdentity
+            # 🚨 브랜치가 아니라 Environment 이름으로 확인한다
+            #   GitHub sub 는 예전 모양(repo:소유자/저장소:...)과 새 모양(repo:소유자@ID/저장소@ID:...)이 있어서 둘 다 받는다 (shared.yml 빌드 역할과 같음)
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub
-                  - 'repo:${Repo}:environment:dev'      # 🚨 브랜치가 아니라 Environment 이름으로 확인한다
-                  - { Repo: !ImportValue nansogong-GitHubRepository }
+              StringLike:
+                token.actions.githubusercontent.com:sub:
+                  - !Sub
+                    - 'repo:${Repo}:environment:dev'
+                    - { Repo: !ImportValue nansogong-GitHubRepository }
+                  - !Sub
+                    - 'repo:${Owner}@*/${Name}@*:environment:dev'
+                    - Owner: !Select [0, !Split ['/', !ImportValue nansogong-GitHubRepository]]
+                      Name: !Select [1, !Split ['/', !ImportValue nansogong-GitHubRepository]]
       Policies:
         - PolicyName: run-update-on-dev-instance
           PolicyDocument:
@@ -164,3 +173,5 @@ Outputs:
     Value: !Ref DevInstance
   Url:
     Value: !Sub 'http://${DevEip}'
+  GrafanaUrl:
+    Value: !Sub 'http://${DevEip}:3000'

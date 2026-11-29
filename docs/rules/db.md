@@ -1,6 +1,6 @@
 # DB 규칙
 
-PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추측하지 말고 [전체 표 구조](../pjt_source/store-agent-db.sql)를 봅니다. 28개 표의 현재 스키마입니다. 처음 27개 표는 `V202611241000__create_store_agent_schema.sql`, 그 뒤 변경은 이후 마이그레이션(`V202611261001` 사업자번호 UQ, `V202611262100` `ai_job`)에 있습니다. 설명은 [표 설계 설명](../pjt_source/store-agent-db-desc.md)에 있습니다.
+PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추측하지 말고 [전체 표 구조](../pjt_source/store-agent-db.sql)를 봅니다. 28개 표의 현재 스키마입니다. 처음 27개 표는 `V202611241000__create_store_agent_schema.sql`, 그 뒤 변경은 이후 마이그레이션(`V202611261001` 사업자번호 UQ, `V202611262100` `ai_job`, `V202611271730` 제안 버전 UQ)에 있습니다. 설명은 [표 설계 설명](../pjt_source/store-agent-db-desc.md)에 있습니다.
 
 - 업무 규칙(차감 계산 · 결제 상태 전이 등)은 [도메인 규칙](domain.md)에 씁니다.
 - AI 작업 상태 저장 방식은 [AI 규칙](ai.md#상태-저장--재개)에 씁니다.
@@ -79,7 +79,7 @@ POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통�
 |---|---|---|
 | `sales_order_id` | `BIGINT NOT NULL` FK | 주문 |
 | `store_id` | `BIGINT NOT NULL` FK | 매장 (주문과 같은 값) |
-| `line_no` | `INTEGER NOT NULL`, `UNIQUE (sales_order_id, line_no)` | POS 주문 안의 줄 번호 |
+| `line_no` | `INTEGER NOT NULL`, `UNIQUE (sales_order_id, line_no)` | 주문 안의 줄 번호. 같은 메뉴 · 옵션 줄을 합친 뒤 1부터 매긴다 (POS 줄 번호와 다를 수 있다) |
 | `pos_menu_code` | `VARCHAR(100) NOT NULL` | POS 코드 원문 |
 | `menu_id` | `BIGINT` FK, NULL 가능 | `resolve` 결과. 못 찾으면 NULL |
 | `menu_name` | `VARCHAR(100) NOT NULL` | 판매 당시 이름 |
@@ -160,11 +160,14 @@ AI 작업의 **기준 기록**은 Spring 업무 DB의 `ai_job` 표다. 칸은 [�
 
 **보고**
 
-- 보고 순번은 `last_report_seq` 와 비교한다. 같으면 중복이라 무시하고, 작으면 순서가 뒤바뀐 것이라 거절하고, 크면 반영한다.
-- **끝난 작업(`SUCCEEDED` · `FAILED` · `CANCELED` · `SUPERSEDED`)의 보고는 모두 거절한다.** 늦게 온 보고가 끝난 작업을 되살리지 않게 한다.
+- 보고 순번은 `last_report_seq` 와 비교한다. 같으면 중복이라 무시하고(응답 유실 후 재시도), 작으면 순서가 뒤바뀐 것이라 거절하고, 크면 반영한다.
+- 같은 순번 검사가 먼저다. 끝난 작업이라도 마지막 보고와 순번이 같으면 중복으로 보고 그대로 돌려준다 (`applied=false`).
+- **끝난 작업(`SUCCEEDED` · `FAILED` · `CANCELED` · `SUPERSEDED`)에 온 새 순번 보고는 모두 거절한다.** 늦게 온 보고가 끝난 작업을 되살리지 않게 한다.
+- 제안을 만드는 작업(레시피 초안 · 신메뉴 추천 · 발주 제안 · 쿠폰 제안)은 제안을 저장하기 전에 `SUCCEEDED` 로 끝낼 수 없다 (409). 화면에 "완료"인데 결과가 없는 상태를 막는다.
 - 보고 반영과 만료 처리는 조건부로 갱신한다 (`WHERE status IN (진행 중) AND last_report_seq < :seq`). 스케줄러와 늦은 보고가 동시에 와도 한쪽만 반영된다.
 - 작업에 이미 `suggestion_id` 가 있으면, 같은 작업의 제안 저장 요청은 새 버전을 만들지 않고 기존 제안을 돌려준다 (응답 유실 후 재시도로 제안이 두 번 생기는 것을 막는다).
 - `suggestion_id` · `execution_id` 를 연결할 때 그 행의 `store_id` 가 `ai_job.store_id` 와 같은지 서비스에서 확인한다. DB FK는 매장까지 확인하지 않는다.
+- 제안 버전은 **같은 매장 · `workflow_key` 마다** 1부터 센다 (`UNIQUE (store_id, workflow_key, version)`). 작업 종류가 달라도 같은 제안 유형이면 같은 키로 동시에 저장할 수 있으므로, 최신 버전을 읽기 전에 `(store_id, workflow_key)` 단위로 잠근다 (트랜잭션 advisory lock).
 
 **기한 (`expires_at`)**
 
@@ -174,9 +177,23 @@ AI 작업의 **기준 기록**은 Spring 업무 DB의 `ai_job` 표다. 칸은 [�
   - 제안 · 분석 작업: `FAILED`(`error_code` `TIMED_OUT`)로 끝낸다.
   - **발주 실행(`PURCHASE_EXECUTE`)은 시간 초과로 `FAILED` 처리하지 않는다.** 주문이 이미 나갔을 수 있으므로 연결된 `execution` 을 `CHECKING` 으로 두고 외부 주문 내역부터 확인한다 ([도메인 규칙 주문 · 결제 · 입고 결과](domain.md#주문--결제--입고-결과)). 이때 `ai_job.expires_at` 을 결과 확인 기한으로 다시 정한다. 그러지 않으면 만료 스케줄러가 같은 작업을 계속 다시 집는다. `ai_job` 은 확인 결과가 나온 뒤 닫는다.
 
-## AI 작업 저장소 (설계 예정)
+## AI 작업 저장소 (`ai` 스키마)
 
-- Python 작업 등록부와 LangGraph 체크포인트는 업무 표와 **스키마 · DB 계정을 나눠** 둔다. 초기에는 같은 PostgreSQL 인스턴스를 쓴다.
+Python 작업 등록부와 LangGraph 체크포인트는 업무 표와 **스키마 · DB 계정을 나눠** 둔다. 초기에는 같은 PostgreSQL 인스턴스를 쓴다.
+
+| 표 | 담는 것 | 만드는 곳 |
+|---|---|---|
+| `ai.job` | 워커가 받아 가는 작업. PK는 Spring `ai_job_id`. 상태 · 선점 워커 · 기한 · 시도 횟수 · 취소 요청 | `ai/app/db/migrations/*.sql` |
+| `ai.job_report` | Spring에 보낼 진행 · 결과 보고 편지함. 작업마다 `seq` 순번 | 같은 곳 |
+| `ai.registry_migration` | 위 SQL 파일 적용 기록 | `ai/app/db/migrate.py` |
+| `ai.checkpoints` 등 | LangGraph 체크포인트 (`thread_id` = `jobId`) | `PostgresSaver.setup()` (버전은 `ai/requirements.txt`) |
+
+- 칸은 `ai/app/db/migrations/` 의 SQL 파일에 있다. 이미 적용된 파일은 고치지 않고, 바꿀 내용은 다음 번호 파일로 만든다.
+- 계정 · `ai` 스키마(소유자 = Python 계정) · 권한은 인프라 DB 초기화 스크립트 [`infra/ai-db/init.sh`](../../infra/ai-db/init.sh)가 만든다. 비밀번호는 환경변수(`AI_DB_PASSWORD`)로만 넘기고 SQL · 명령줄 · 서버 로그에 남기지 않는다. 지금은 내 PC(`local`)만 있고 dev · prod는 AI 워커를 배포할 때 추가한다. Flyway는 `ai` 스키마를 다루지 않는다.
+- 표 생성 · 업그레이드는 배포 명령 `python -m app.db.migrate` 가 한다. 서버 · 워커는 실행 중에 표를 만들지 않는다.
 - Python 계정에는 업무 표 쓰기 권한을 주지 않는다. 업무 데이터는 Spring 내부 API로만 바꾼다.
-- 체크포인트 표의 생성 · 업그레이드는 버전을 고정한 뒤 배포 절차로 관리한다. 애플리케이션이 실행 중에 업무 스키마에 표를 만들지 않는다.
-- Python 작업 등록부 · 기기 등록 · 명령 기록 표는 아직 설계 전이다. 칸 이름을 추측해서 만들지 않는다.
+- 등록부 상태 이름은 Spring `ai_job` 과 같은 것만 쓴다 (`PENDING` · `RUNNING` · `SUCCEEDED` · `FAILED` · `CANCELED`). 기준 기록은 `ai_job` 이고, 화면 · Spring은 등록부를 직접 보지 않는다.
+- 같은 `jobId` 는 한 번만 접수한다. 같은 내용으로 다시 오면 기존 작업을 돌려주고, 내용이 다르면 거절한다.
+- 선점은 `FOR UPDATE SKIP LOCKED` 로 한다. 처리 · 보고 · 끝내기는 그 워커가 기한(`lease_expires_at`) 안에 잡고 있을 때만 반영한다. 기한이 지나면 다른 워커가 회수해서 체크포인트에서 이어 간다. 시도 한도를 넘으면 `RETRY_EXHAUSTED` 로 끝낸다.
+- 보고는 편지함에 먼저 쓰고, 작업마다 `seq` 순서대로 보낸다. 전송에 실패하면 남겨 두었다가 다시 보낸다. 작업을 끝낼 때는 마지막 보고를 같은 트랜잭션에서 넣는다.
+- 기기 등록 · 명령 기록 표는 아직 설계 전이다. 칸 이름을 추측해서 만들지 않는다.
