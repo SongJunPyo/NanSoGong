@@ -3,7 +3,7 @@
     python -m nansogong_ml.replenishment.policy      (bash ml/run.sh policy)
 
 L = 주 공급처 배송 기간(lead_time_days), R = 검토 주기(config.REVIEW_DAYS = 7)
-발주 검토 기준(reorder_point) = 앞으로 L일 예상 소모량 + 여유 재고(L일)
+발주 검토 기준(reorder_point) = 앞으로 (L+E)일 예상 소모량 + 여유 재고((L+E)일), E = 다음 점검까지 날 수(매일 점검 = 1)
 목표 확보 수량(target_qty)    = 앞으로 L+R일 예상 소모량 + 여유 재고(L+R일)
 여유 재고 = 날마다 (상한 − 예측) 소모량을 합친 값. 두 가지로 계산해 비교한다
   - 제곱합의 제곱근(RSS, 기본값): √Σ(날별 차이²) — 날마다 '많이 팔리는 날'이 다 겹치지는 않는다고 보고 합친다
@@ -103,12 +103,12 @@ def build_preview(raw: dict | None = None) -> tuple[pd.DataFrame, pd.DataFrame, 
         price, price_src = unit_price(it)
         arrival = as_of + pd.Timedelta(int(it["lead_time_days"]), unit="D")
         basis = {  # 근거 (화면 표시용, camelCase) — policy_basis 에 넣을 모양의 예
-            "expectedUseLeadDays": round(pol["demand_l"], 1),
+            "expectedUseReorderDays": round(pol["demand_l"], 1),
             "expectedUseTargetDays": round(pol["demand_lr"], 1),
             "safetyStock": round(pol["safety_lr"], 1),
             "incoming": round(it["incoming_total"], 1),
             "incomingWithinLead": round(it["incoming_within_lead"], 1),
-            "leadTimeDays": int(it["lead_time_days"]), "reviewDays": REVIEW_DAYS,
+            "leadTimeDays": int(it["lead_time_days"]), "reviewDays": REVIEW_DAYS, "reorderExtraDays": REORDER_EXTRA_DAYS,
             "reorderPoint": round(pol["reorder_point"], 1), "targetQty": round(pol["target_qty"], 1),
             "safetyMethod": "rss", "dataUntil": f"{as_of - pd.Timedelta(1, unit='D'):%Y-%m-%d}",
         }
@@ -128,20 +128,23 @@ def main():
 
     print("=== 3단계 재고 운영 기준 (UF-09) ===")
     print(f"기준일 {as_of:%Y-%m-%d} · 검토 주기 R = {REVIEW_DAYS}일 · 배송 기간 L = 공급처 값 (데모는 모두 {res['lead_time_days'].unique().tolist()}일)"
-          f" · 검토 기준 = (L + {REORDER_EXTRA_DAYS})일 치 ({'요청 공식' if REORDER_EXTRA_DAYS == 0 else '보완 공식'})")
-    print("L = 1일이라 검토 기준의 여유 재고는 하루 치 하나뿐 → RSS 와 단순 합이 같다. 차이는 L+R(8일) 목표에서 난다")
+          f" · 검토 기준 = (L + {REORDER_EXTRA_DAYS})일 치 (보완 공식: 배송 기간 + 다음 점검까지)")
     for s, g in res.groupby("store_id"):
         t = pd.DataFrame({
             "품목": g["name"] + " (" + g["unit"] + ")",
-            "L일 소모": g["demand_l"], "L+R일 소모": g["demand_lr"],
-            "여유 RSS": g["safety_lr"], "여유 단순합": g["safety_lr_sum"],
-            "검토기준 RSS": g["reorder_point"], "검토기준 단순합": g["reorder_point_sum"], "검토기준 DB": g["db_reorder_point"],
-            "목표 RSS": g["target_qty"], "목표 단순합": g["target_qty_sum"], "목표 DB": g["db_target_qty"],
-        }).round(0)
-        print(f"\n[{stores[s]}] 여유 재고는 L+R일 기준 · DB = 데모에 이미 들어 있는 값 (비교용, 쓰지 않음)")
+            "L+1일 소모": g["demand_l"].round(0), "L+R일 소모": g["demand_lr"].round(0),
+            "여유(검토)": g["safety_l"].round(0), "여유(목표)": g["safety_lr"].round(0),
+            "검토기준 우리": g["reorder_point"].round(0), "검토기준 DB": g["db_reorder_point"].round(0),
+            "차이": (g["reorder_point"] / g["db_reorder_point"] - 1).map("{:+.0%}".format),
+            "목표 우리": g["target_qty"].round(0), "목표 DB": g["db_target_qty"].round(0),
+            "차이 ": (g["target_qty"] / g["db_target_qty"] - 1).map("{:+.0%}".format),
+        })
+        print(f"\n[{stores[s]}] 여유 재고 = 제곱합의 제곱근 · DB = 데모에 이미 들어 있는 값 (비교용, 쓰지 않음) · 차이 = 우리 ÷ DB − 1")
         print(t.to_string(index=False))
+    print(f"\n[DB 데모 값 대비 (중앙값)] 검토 기준 {(res['reorder_point'] / res['db_reorder_point']).median() - 1:+.0%} · "
+          f"목표 확보 수량 {(res['target_qty'] / res['db_target_qty']).median() - 1:+.0%}")
     ratio = (res["safety_lr_sum"] / res["safety_lr"].where(res["safety_lr"] > 0)).median()
-    print(f"\n여유 재고 단순 합 ÷ RSS (중앙값) = {ratio:.2f}배 · 목표 확보 수량 기준 차이 "
+    print(f"참고: 여유 재고를 단순 합으로 잡으면 RSS 의 {ratio:.2f}배 · 목표 확보 수량 기준 차이 "
           f"{(res['target_qty_sum'] / res['target_qty']).median() - 1:.0%}")
 
     print("\n=== 4단계 추천 발주 수량 (UF-12) 미리보기 — 발주를 만들지 않음 ===")
