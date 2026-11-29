@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { DropdownMenu } from 'radix-ui'
-import { ChevronDown, EllipsisVertical, Plus, Search, X } from 'lucide-react'
+import { ChevronDown, EllipsisVertical, Search, X } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import StockBar from '@/features/inventory/components/StockBar'
 import InventoryTabs from '@/features/inventory/components/InventoryTabs'
+import InventoryHeader from '@/features/inventory/components/InventoryHeader'
 import PullToRefresh from '@/features/inventory/components/PullToRefresh'
 import { useInventory } from '@/features/inventory/queries'
 import { ITEM_CATEGORIES } from '@/features/inventory/mock'
@@ -83,8 +84,14 @@ export default function InventoryPage() {
   }
 
   return (
-    <Screen title="재고" back={false} tab wide>
+    <Screen title="재고" back={false} tab wide compact>
       <InventoryTabs />
+      {/* 메뉴 화면과 같은 제목 줄 — 품목 추가는 목록 맨 아래 대신 여기 하나만 */}
+      <InventoryHeader
+        title="재고 관리"
+        description="남은 양과 다 떨어지는 때를 확인하고, 필요한 품목만 발주해요."
+        action={{ to: '/inventory/items/new/edit', label: '품목 추가' }}
+      />
       <PullToRefresh onRefresh={refresh}>
         {/* 상태 칩 + 검색 (돋보기를 누르면 검색 칸) */}
         {searching ? (
@@ -171,14 +178,6 @@ export default function InventoryPage() {
             </section>
           ))
         )}
-
-        <Link
-          to="/inventory/items/new/edit"
-          className="inline-flex min-h-12 items-center justify-center gap-1 rounded-input border border-line text-label font-bold text-ink hover:bg-surface-muted"
-        >
-          <Plus size={16} aria-hidden="true" />
-          품목 추가
-        </Link>
       </PullToRefresh>
 
       <Modal
