@@ -16,6 +16,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
@@ -99,7 +100,7 @@ public class SalesService {
     // ---- 재고 차감(InventoryService.deductForSale)이 부르는 메서드. 재고 쪽은 판매 Repository 를 직접 쓰지 않는다 ----
 
     /**
-     * 차감할 판매 항목 1줄. 없으면 404. 서버 안에서 부르는 함수라 checkOwner 를 하지 않는다 (결과의 storeId 를 쓴다).
+     * 차감할 판매 항목 1줄. 없으면 404. 부르는 쪽 트랜잭션 안에서만 부를 수 있다 (없으면 IllegalTransactionStateException). 서버 안에서 부르는 함수라 checkOwner 를 하지 않는다 (결과의 storeId 를 쓴다).
      * deductForSale 의 트랜잭션 안에서 부르면 주문 행을 그 트랜잭션이 끝날 때까지 잠근다:
      * 그동안 같은 주문의 취소 재수신은 기다리므로, 읽은 취소 수량으로 차감 · 환원을 계산해도 어긋나지 않는다.
      *
@@ -107,7 +108,7 @@ public class SalesService {
      * 커밋 전(옛) 취소 수량을 읽은 채로 잠금을 기다렸다가 그 옛 값으로 차감하게 된다 (#79 리뷰 1).
      * 그래서 잠그기 전에는 항목 엔티티를 불러오지 않고 주문 번호만 조회한다.
      */
-    @Transactional
+    @Transactional(propagation = Propagation.MANDATORY)   // 트랜잭션 밖에서 부르면 잠금이 바로 풀려서 의미가 없다 → 막는다
     public SalesDeductTarget getItemForDeduct(Long salesOrderItemId) {
         Long salesOrderId = salesOrderItemRepository.findSalesOrderIdById(salesOrderItemId)
                 .orElseThrow(() -> itemNotFound(salesOrderItemId));
@@ -120,7 +121,7 @@ public class SalesService {
      * 차감 결과 반영: DONE · NEEDS_FIX(사유 필수) · SKIPPED. 부르는 쪽 트랜잭션에 함께 묶인다 (장부 기록과 같이 커밋).
      * 상태 규칙은 SalesOrderItem.markDeductStatus (DONE 이후로는 바꿀 수 없음, PENDING 으로 되돌릴 수 없음).
      */
-    @Transactional
+    @Transactional(propagation = Propagation.MANDATORY)   // 장부 기록과 같은 트랜잭션에서만 (따로 커밋되지 않게)
     public void markDeductStatus(Long salesOrderItemId, SalesDeductStatus status, String processingError) {
         findItem(salesOrderItemId).markDeductStatus(status, processingError);
     }

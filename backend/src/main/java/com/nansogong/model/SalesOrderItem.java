@@ -12,6 +12,7 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.UpdateTimestamp;
 import org.hibernate.type.SqlTypes;
@@ -25,8 +26,10 @@ import java.util.List;
  * 주문 항목 (sales_order_item 표). 같은 메뉴 · 같은 옵션 조합은 한 줄로 합쳐 quantity 를 늘린다.
  * 재고 차감은 deductStatus 로 추적한다: 저장할 때 PENDING, 재고 쪽(deductForSale)이 DONE · NEEDS_FIX · SKIPPED 로 바꾼다.
  * 취소는 행을 고쳐 쓰지 않고 canceledQuantity 만 늘린다. 차감 수량 = quantity − canceledQuantity.
+ * DynamicUpdate: 바뀐 칸만 UPDATE 한다. 차감 상태를 저장할 때 다른 트랜잭션이 늘린 취소 수량을 옛 값으로 덮어쓰지 않게 한다 (#79 리뷰 2).
  */
 @Entity
+@DynamicUpdate
 @Table(name = "sales_order_item")
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)

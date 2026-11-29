@@ -31,6 +31,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
@@ -360,7 +361,7 @@ class SalesOrderFlowTest {
         salesService.saveOrders(storeId, integrationId, List.of(order("D-1", SalesOrderStatus.COMPLETED, americano(3, 1, SHOT))));
         SalesOrderItem saved = itemsOf("D-1").getFirst();
 
-        SalesDeductTarget target = salesService.getItemForDeduct(saved.getId());
+        SalesDeductTarget target = deductTarget(saved.getId());
 
         assertThat(target.salesOrderItemId()).isEqualTo(saved.getId());
         assertThat(target.storeId()).isEqualTo(storeId);
@@ -383,8 +384,8 @@ class SalesOrderFlowTest {
         salesService.saveOrders(storeId, integrationId, List.of(order("D-2", SalesOrderStatus.COMPLETED, americano(1, 0), latte(1, 0))));
         List<SalesOrderItem> items = itemsOf("D-2");
 
-        salesService.markDeductStatus(items.get(0).getId(), SalesDeductStatus.DONE, null);
-        salesService.markDeductStatus(items.get(1).getId(), SalesDeductStatus.NEEDS_FIX, "메뉴 미연결: M002");
+        markInTx(items.get(0).getId(), SalesDeductStatus.DONE, null);
+        markInTx(items.get(1).getId(), SalesDeductStatus.NEEDS_FIX, "메뉴 미연결: M002");
 
         List<SalesOrderItem> after = itemsOf("D-2");
         assertThat(after.get(0).getDeductStatus()).isEqualTo(SalesDeductStatus.DONE);
@@ -392,18 +393,18 @@ class SalesOrderFlowTest {
         assertThat(after.get(1).getProcessingError()).isEqualTo("메뉴 미연결: M002");
 
         // 매핑을 보완하고 다시 처리 → DONE, 사유는 지워진다. 이미 DONE 인 항목은 다른 상태로 못 바꾼다
-        salesService.markDeductStatus(items.get(1).getId(), SalesDeductStatus.DONE, null);
+        markInTx(items.get(1).getId(), SalesDeductStatus.DONE, null);
         assertThat(itemsOf("D-2").get(1).getProcessingError()).isNull();
-        assertThatThrownBy(() -> salesService.markDeductStatus(items.get(0).getId(), SalesDeductStatus.SKIPPED, null))
+        assertThatThrownBy(() -> markInTx(items.get(0).getId(), SalesDeductStatus.SKIPPED, null))
                 .isInstanceOf(IllegalStateException.class);
     }
 
     @Test
     void 없는_판매_항목이면_404() {
-        assertThatThrownBy(() -> salesService.getItemForDeduct(Long.MAX_VALUE))
+        assertThatThrownBy(() -> deductTarget(Long.MAX_VALUE))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
-        assertThatThrownBy(() -> salesService.markDeductStatus(Long.MAX_VALUE, SalesDeductStatus.DONE, null))
+        assertThatThrownBy(() -> markInTx(Long.MAX_VALUE, SalesDeductStatus.DONE, null))
                 .isInstanceOf(ResponseStatusException.class);
     }
 
@@ -488,7 +489,7 @@ class SalesOrderFlowTest {
         assertThat(fromB.getOptions()).singleElement().satisfies(o -> assertThat(o.menuId()).isNull());   // B 에는 샷 연결이 없음
 
         // 재고 차감도 판매를 받은 연동으로 resolve 를 다시 부를 수 있게 돌려준다
-        assertThat(salesService.getItemForDeduct(fromB.getId()).integrationId()).isEqualTo(posB);
+        assertThat(deductTarget(fromB.getId()).integrationId()).isEqualTo(posB);
     }
 
     @Test
@@ -532,6 +533,63 @@ class SalesOrderFlowTest {
         }
         assertThat(itemsOf("D-4")).singleElement().satisfies(i -> {
             assertThat(i.getCanceledQuantity()).isEqualTo(1);                    // 상태 저장이 취소 수량을 덮어쓰지 않는다
+            assertThat(i.getDeductStatus()).isEqualTo(SalesDeductStatus.DONE);
+        });
+    }
+
+    /** 재고 차감처럼 트랜잭션 안에서 판매 항목을 읽는다 (getItemForDeduct 는 MANDATORY) */
+    private SalesDeductTarget deductTarget(Long itemId) {
+        return new TransactionTemplate(transactionManager).execute(status -> salesService.getItemForDeduct(itemId));
+    }
+
+    /** 재고 차감처럼 트랜잭션 안에서 차감 상태를 저장한다 (markDeductStatus 는 MANDATORY) */
+    private void markInTx(Long itemId, SalesDeductStatus status, String error) {
+        new TransactionTemplate(transactionManager).executeWithoutResult(tx -> salesService.markDeductStatus(itemId, status, error));
+    }
+
+    @Test
+    void 차감용_메서드는_트랜잭션_밖에서_부르면_막는다() {
+        salesService.saveOrders(storeId, integrationId, List.of(order("D-5", SalesOrderStatus.COMPLETED, americano(1, 0))));
+        Long itemId = itemsOf("D-5").getFirst().getId();
+
+        assertThatThrownBy(() -> salesService.getItemForDeduct(itemId)).isInstanceOf(IllegalTransactionStateException.class);
+        assertThatThrownBy(() -> salesService.markDeductStatus(itemId, SalesDeductStatus.DONE, null))
+                .isInstanceOf(IllegalTransactionStateException.class);
+        assertThat(itemsOf("D-5").getFirst().getDeductStatus()).isEqualTo(SalesDeductStatus.PENDING);
+    }
+
+    @Test
+    void 옛_값을_가진_항목으로_차감_상태를_저장해도_다른_트랜잭션이_늘린_취소_수량을_덮어쓰지_않는다() throws Exception {
+        salesService.saveOrders(storeId, integrationId, List.of(order("D-6", SalesOrderStatus.COMPLETED, americano(3, 0))));
+        Long itemId = itemsOf("D-6").getFirst().getId();
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+
+        // 잠금 없이 Repository 로 바로: 상태 저장이 바뀐 칸만 UPDATE 하는지(@DynamicUpdate)만 본다
+        CountDownLatch loaded = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> mark = pool.submit(() -> tx.executeWithoutResult(status -> {
+                SalesOrderItem stale = salesOrderItemRepository.findById(itemId).orElseThrow();   // 취소 0 인 채로 읽음
+                loaded.countDown();
+                try {
+                    release.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                stale.markDeductStatus(SalesDeductStatus.DONE, null);
+            }));
+            assertThat(loaded.await(10, TimeUnit.SECONDS)).isTrue();
+            tx.executeWithoutResult(status -> salesOrderItemRepository.findById(itemId).orElseThrow().increaseCanceledQuantity(1));
+            release.countDown();
+            mark.get(10, TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+            pool.shutdown();
+        }
+
+        assertThat(itemsOf("D-6")).singleElement().satisfies(i -> {
+            assertThat(i.getCanceledQuantity()).isEqualTo(1);
             assertThat(i.getDeductStatus()).isEqualTo(SalesDeductStatus.DONE);
         });
     }
