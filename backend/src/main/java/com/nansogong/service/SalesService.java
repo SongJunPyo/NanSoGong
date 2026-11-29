@@ -110,9 +110,7 @@ public class SalesService {
      */
     @Transactional(propagation = Propagation.MANDATORY)   // 트랜잭션 밖에서 부르면 잠금이 바로 풀려서 의미가 없다 → 막는다
     public SalesDeductTarget getItemForDeduct(Long salesOrderItemId) {
-        Long salesOrderId = salesOrderItemRepository.findSalesOrderIdById(salesOrderItemId)
-                .orElseThrow(() -> itemNotFound(salesOrderItemId));
-        SalesOrder order = salesOrderRepository.findByIdForUpdate(salesOrderId).orElseThrow();
+        SalesOrder order = lockOrderOf(salesOrderItemId);
         SalesOrderItem item = findItem(salesOrderItemId);   // 잠금을 잡은 뒤라 커밋된 최신 값
         return SalesDeductTarget.of(item, order);
     }
@@ -120,10 +118,25 @@ public class SalesService {
     /**
      * 차감 결과 반영: DONE · NEEDS_FIX(사유 필수) · SKIPPED. 부르는 쪽 트랜잭션에 함께 묶인다 (장부 기록과 같이 커밋).
      * 상태 규칙은 SalesOrderItem.markDeductStatus (DONE 이후로는 바꿀 수 없음, PENDING 으로 되돌릴 수 없음).
+     * 주문 행을 잠근 뒤 상태를 읽으므로, 동시에 두 번 불려도 DONE 이후 전환은 거부된다 (IllegalStateException).
      */
     @Transactional(propagation = Propagation.MANDATORY)   // 장부 기록과 같은 트랜잭션에서만 (따로 커밋되지 않게)
     public void markDeductStatus(Long salesOrderItemId, SalesDeductStatus status, String processingError) {
+        // getItemForDeduct 없이 단독으로 불려도 주문 행을 먼저 잠근다 (같은 트랜잭션에서 이미 잠갔으면 그대로 통과).
+        // 잠그지 않으면 두 호출이 모두 PENDING 을 읽고, 먼저 저장한 DONE 을 뒤늦은 NEEDS_FIX 가 덮을 수 있다 (#79 리뷰).
+        // 잠근 뒤에 읽으므로 앞 호출이 커밋한 DONE 을 보고 SalesOrderItem.markDeductStatus 가 거부한다.
+        lockOrderOf(salesOrderItemId);
         findItem(salesOrderItemId).markDeductStatus(status, processingError);
+    }
+
+    /**
+     * 판매 항목이 속한 주문 행을 잠근다. 항목 엔티티는 불러오지 않고 주문 번호만 조회한 뒤 잠근다:
+     * 잠그기 전에 항목을 불러오면 다른 트랜잭션이 커밋하기 전 값이 남는다. 없으면 404.
+     */
+    private SalesOrder lockOrderOf(Long salesOrderItemId) {
+        Long salesOrderId = salesOrderItemRepository.findSalesOrderIdById(salesOrderItemId)
+                .orElseThrow(() -> itemNotFound(salesOrderItemId));
+        return salesOrderRepository.findByIdForUpdate(salesOrderId).orElseThrow();
     }
 
     private SalesOrderItem findItem(Long salesOrderItemId) {

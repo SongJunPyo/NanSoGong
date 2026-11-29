@@ -629,4 +629,47 @@ class SalesOrderFlowTest {
         assertThat(result.cancelUpdated()).isEqualTo(1);
         assertThat(itemsOf("S-1")).singleElement().satisfies(i -> assertThat(i.getCanceledQuantity()).isEqualTo(1));
     }
+
+    @Test
+    void 차감_상태_저장이_동시에_와도_먼저_저장한_DONE_을_뒤늦은_호출이_덮지_못한다() throws Exception {
+        salesService.saveOrders(storeId, integrationId, List.of(order("M-1", SalesOrderStatus.COMPLETED, americano(1, 0))));
+        Long itemId = itemsOf("M-1").getFirst().getId();
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+
+        CountDownLatch doneMarked = new CountDownLatch(1);
+        CountDownLatch releaseDone = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            // ① DONE 저장 트랜잭션이 아직 커밋 전
+            Future<?> done = pool.submit(() -> tx.executeWithoutResult(status -> {
+                salesService.markDeductStatus(itemId, SalesDeductStatus.DONE, null);
+                doneMarked.countDown();
+                try {
+                    releaseDone.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }));
+            assertThat(doneMarked.await(10, TimeUnit.SECONDS)).isTrue();
+
+            // ② 그사이 단독으로 들어온 NEEDS_FIX 저장. 잠금이 없으면 커밋 전 값(PENDING)을 읽고 그대로 저장해 버린다
+            Future<?> needsFix = pool.submit(() -> tx.executeWithoutResult(status ->
+                    salesService.markDeductStatus(itemId, SalesDeductStatus.NEEDS_FIX, "레시피 없음")));
+            assertThatThrownBy(() -> needsFix.get(700, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);   // ①을 기다린다
+
+            releaseDone.countDown();
+            done.get(10, TimeUnit.SECONDS);
+            // ① 커밋 뒤 ②는 DONE 을 읽고 거부된다
+            assertThatThrownBy(() -> needsFix.get(10, TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(IllegalStateException.class);
+        } finally {
+            releaseDone.countDown();
+            pool.shutdown();
+        }
+
+        assertThat(itemsOf("M-1")).singleElement().satisfies(i -> {
+            assertThat(i.getDeductStatus()).isEqualTo(SalesDeductStatus.DONE);
+            assertThat(i.getProcessingError()).isNull();
+        });
+    }
 }
