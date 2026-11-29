@@ -1,10 +1,14 @@
 package com.nansogong.repository;
 
+import com.nansogong.dto.SalesCanceledItem;
+import com.nansogong.model.SalesDeductStatus;
 import com.nansogong.model.SalesOrderItem;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -19,4 +23,16 @@ public interface SalesOrderItemRepository extends JpaRepository<SalesOrderItem, 
      */
     @Query("select i.salesOrderId from SalesOrderItem i where i.id = :id")
     Optional<Long> findSalesOrderIdById(@Param("id") Long id);
+
+    /** 차감 상태가 status 인 항목 번호 (재고 차감 작업이 모아서 처리). 정렬 · 개수는 Pageable 로 */
+    @Query("select i.id from SalesOrderItem i where i.deductStatus = :status")
+    List<Long> findIdsByDeductStatus(@Param("status") SalesDeductStatus status, Pageable pageable);
+
+    /** 차감이 끝났고(DONE) 취소가 있으며 since 이후에 바뀐 항목. 취소 환원 작업이 쓴다. 정렬 · 개수는 Pageable 로 */
+    @Query("""
+            select new com.nansogong.dto.SalesCanceledItem(i.id, i.canceledQuantity) from SalesOrderItem i
+            where i.deductStatus = com.nansogong.model.SalesDeductStatus.DONE
+              and i.canceledQuantity > 0 and i.updatedAt >= :since
+            """)
+    List<SalesCanceledItem> findDoneWithCancelSince(@Param("since") Instant since, Pageable pageable);
 }

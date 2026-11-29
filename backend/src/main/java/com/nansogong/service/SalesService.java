@@ -2,6 +2,7 @@ package com.nansogong.service;
 
 import com.nansogong.dto.PosOrder;
 import com.nansogong.dto.ResolvedMenu;
+import com.nansogong.dto.SalesCanceledItem;
 import com.nansogong.dto.SalesDeductTarget;
 import com.nansogong.dto.SalesSaveResult;
 import com.nansogong.model.SalesDeductStatus;
@@ -12,6 +13,8 @@ import com.nansogong.repository.SalesOrderItemRepository;
 import com.nansogong.repository.SalesOrderRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -21,6 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -97,7 +101,7 @@ public class SalesService {
         return new SalesSaveResult(saved, cancelUpdated, duplicated, failed);
     }
 
-    // ---- 재고 차감(InventoryService.deductForSale)이 부르는 메서드. 재고 쪽은 판매 Repository 를 직접 쓰지 않는다 ----
+    // ---- 재고 차감(InventoryDeductService.deductForSale)이 부르는 메서드. 재고 쪽은 판매 Repository 를 직접 쓰지 않는다 ----
 
     /**
      * 차감할 판매 항목 1줄. 없으면 404. 부르는 쪽 트랜잭션 안에서만 부를 수 있다 (없으면 IllegalTransactionStateException). 서버 안에서 부르는 함수라 checkOwner 를 하지 않는다 (결과의 storeId 를 쓴다).
@@ -137,6 +141,26 @@ public class SalesService {
         Long salesOrderId = salesOrderItemRepository.findSalesOrderIdById(salesOrderItemId)
                 .orElseThrow(() -> itemNotFound(salesOrderItemId));
         return salesOrderRepository.findByIdForUpdate(salesOrderId).orElseThrow();
+    }
+
+    /**
+     * 차감 상태가 status 인 판매 항목 번호 (재고 차감 작업이 모아서 처리한다). 잠그지 않는다: 처리할 때 getItemForDeduct 가 잠근다.
+     * oldestFirst: true 면 오래된 것부터 (PENDING), false 면 최근 것부터 (NEEDS_FIX 재시도: 최근에 고친 메뉴일 가능성이 크다)
+     */
+    @Transactional(readOnly = true)
+    public List<Long> findItemIdsByDeductStatus(SalesDeductStatus status, boolean oldestFirst, int limit) {
+        Sort sort = oldestFirst ? Sort.by("id") : Sort.by(Sort.Direction.DESC, "id");
+        return salesOrderItemRepository.findIdsByDeductStatus(status, PageRequest.of(0, limit, sort));
+    }
+
+    /**
+     * 차감이 끝났고(DONE) 취소가 있으며 updatedSince 이후에 바뀐 판매 항목과 누적 취소 수량. 최근에 바뀐 것부터.
+     * 재고 쪽이 취소 환원을 반영했는지는 장부(재고 도메인)에만 있으므로, 여기서는 후보만 돌려준다.
+     */
+    @Transactional(readOnly = true)
+    public List<SalesCanceledItem> findDeductedItemsWithCancel(Instant updatedSince, int limit) {
+        return salesOrderItemRepository.findDoneWithCancelSince(updatedSince,
+                PageRequest.of(0, limit, Sort.by(Sort.Direction.DESC, "updatedAt")));
     }
 
     private SalesOrderItem findItem(Long salesOrderItemId) {
