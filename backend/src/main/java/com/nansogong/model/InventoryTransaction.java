@@ -74,7 +74,7 @@ public class InventoryTransaction {
 
     /**
      * 근거 행(판매 항목 · 입고 확인)이 없는 변동 기록 (폐기 · 손실 등). 반영 시각은 지금.
-     * 판매 차감 · 입고처럼 근거 행이 있는 변동은 그 기능을 만들 때 전용 생성 메서드를 추가한다.
+     * 판매 차감 · 취소 환원은 sale · cancel 을 쓴다. 입고는 그 기능을 만들 때 전용 생성 메서드를 추가한다.
      */
     public static InventoryTransaction record(Long storeId, Long itemId, InventoryTransactionType txnType,
                                               BigDecimal qtyDelta, Instant occurredAt, String idempotencyKey, String memo) {
@@ -87,6 +87,42 @@ public class InventoryTransaction {
         txn.recordedAt = Instant.now();
         txn.idempotencyKey = idempotencyKey;
         txn.memo = memo;
+        return txn;
+    }
+
+    /** 판매 차감 키 (domain.md 판매 → 재고 차감 9). 품목과 묶어서 UNIQUE 라 한 판매 항목이 재료마다 한 행씩 쓴다 */
+    public static String saleKey(Long salesOrderItemId) {
+        return "SALE:" + salesOrderItemId;
+    }
+
+    /** 취소 환원 키. 누적 취소 수량이 키에 들어가서, 같은 취소를 다시 처리해도 한 번만 반영된다 */
+    public static String cancelKey(Long salesOrderItemId, int cumulativeCanceled) {
+        return "CANCEL:" + salesOrderItemId + ":" + cumulativeCanceled;
+    }
+
+    /** 취소 환원 행이 반영한 누적 취소 수량 (키의 마지막 숫자). 취소 환원 행이 아니면 예외 */
+    public int cumulativeCanceled() {
+        if (txnType != InventoryTransactionType.CANCEL) {
+            throw new IllegalStateException("취소 환원 행이 아닙니다: " + id);
+        }
+        return Integer.parseInt(idempotencyKey.substring(idempotencyKey.lastIndexOf(':') + 1));
+    }
+
+    /** 판매 차감 (SALE). qtyDelta 는 음수. 발생 시각은 판매 시각. 단가는 아직 비워 둔다 (TODO: 예원 #72 unitCostsAt) */
+    public static InventoryTransaction sale(Long storeId, Long itemId, Long salesOrderItemId, BigDecimal qtyDelta, Instant occurredAt) {
+        InventoryTransaction txn = record(storeId, itemId, InventoryTransactionType.SALE, qtyDelta, occurredAt,
+                saleKey(salesOrderItemId), null);
+        txn.salesOrderItemId = salesOrderItemId;
+        return txn;
+    }
+
+    /** 취소 환원 (CANCEL). 되돌리는 판매 차감 행을 가리키고, 단가는 그 행의 단가를 그대로 쓴다. qtyDelta 는 양수 */
+    public static InventoryTransaction cancel(InventoryTransaction sale, BigDecimal qtyDelta, Instant occurredAt, int cumulativeCanceled) {
+        InventoryTransaction txn = record(sale.storeId, sale.itemId, InventoryTransactionType.CANCEL, qtyDelta, occurredAt,
+                cancelKey(sale.salesOrderItemId, cumulativeCanceled), null);
+        txn.salesOrderItemId = sale.salesOrderItemId;
+        txn.reversedInventoryTransactionId = sale.id;
+        txn.unitCost = sale.unitCost;
         return txn;
     }
 }
