@@ -19,7 +19,7 @@ def raw_of(sales, closed_days=None, schedules=()):
                                "sale_status": ["ON_SALE", "ON_SALE"]}),
         "stores": pd.DataFrame({"store_id": [1], "name": ["s"], "closed_days": [closed_days or []]}),
         "schedules": pd.DataFrame(list(schedules),
-                                  columns=["schedule_id", "store_id", "schedule_type", "first_date", "last_date"]),
+                                  columns=["schedule_id", "store_id", "schedule_type", "expected_impact", "first_date", "last_date"]),
     }
 
 
@@ -38,7 +38,7 @@ def test_정기_휴무와_임시휴무는_휴무로_표시한다():
     raw = raw_of(
         [(1, 10, "2026-10-30", 3), (1, 10, "2026-11-04", 3)],
         closed_days=["sun"],
-        schedules=[(7, 1, "TEMP_CLOSURE", date(2026, 11, 2), date(2026, 11, 3))],
+        schedules=[(7, 1, "TEMP_CLOSURE", None, date(2026, 11, 2), date(2026, 11, 3))],
     )
     daily = build_daily(raw).set_index("date")["closed_reason"]
     assert daily[pd.Timestamp("2026-11-01")] == "정기 휴무"
@@ -48,8 +48,8 @@ def test_정기_휴무와_임시휴무는_휴무로_표시한다():
 
 
 def test_일정은_첫날부터_마지막날까지_하루씩_펼친다():
-    s = pd.DataFrame([(1, 1, "EXAM", date(2026, 11, 10), date(2026, 11, 12))],
-                     columns=["schedule_id", "store_id", "schedule_type", "first_date", "last_date"])
+    s = pd.DataFrame([(1, 1, "EXAM", "INCREASE", date(2026, 11, 10), date(2026, 11, 12))],
+                     columns=["schedule_id", "store_id", "schedule_type", "expected_impact", "first_date", "last_date"])
     assert schedule_days(s)["date"].dt.day.tolist() == [10, 11, 12]
 
 
@@ -66,8 +66,22 @@ def test_휴무일_판매는_과거_평균에서_뺀다():
 def test_당일과_최근_6일_판매가_피처에_섞이지_않는다():
     rng = np.random.default_rng(1)
     sales = [(1, 10, d, int(rng.integers(0, 50))) for d in pd.date_range("2026-08-01", "2026-11-01")]
-    raw = raw_of(sales, schedules=[(1, 1, "EXAM", date(2026, 10, 1), date(2026, 10, 7))])
+    raw = raw_of(sales, schedules=[(1, 1, "EXAM", "INCREASE", date(2026, 10, 1), date(2026, 10, 7))])
     assert check_no_leak(build_daily(raw), raw["menus"], raw["schedules"], pd.Timestamp("2026-10-20"))
+
+
+def test_기타_일정은_예상_영향으로_나누고_모르면_넣지_않는다():
+    sales = [(1, 10, f"2026-10-{d:02d}", 10) for d in range(1, 11)]
+    raw = raw_of(sales, schedules=[
+        (1, 1, "OTHER", "DECREASE", date(2026, 10, 2), date(2026, 10, 3)),
+        (2, 1, "OTHER", "INCREASE", date(2026, 10, 5), date(2026, 10, 5)),
+        (3, 1, "OTHER", "UNKNOWN", date(2026, 10, 7), date(2026, 10, 7)),
+        (4, 1, "OTHER", None, date(2026, 10, 8), date(2026, 10, 8)),
+    ])
+    df = add_features(build_daily(raw), raw["menus"], raw["schedules"]).set_index("date")
+    assert df["is_other_decrease"].loc["2026-10-01":"2026-10-04"].tolist() == [0, 1, 1, 0]
+    assert df["is_other_increase"].loc["2026-10-05"] == 1
+    assert df.loc["2026-10-07":"2026-10-08", ["is_other_increase", "is_other_decrease"]].to_numpy().sum() == 0
 
 
 def test_구간은_0_이상이고_예측값을_감싼다():

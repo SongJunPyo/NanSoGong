@@ -7,7 +7,7 @@
 - drivers: 화면 근거 표시용 JSON (키는 camelCase)
     baseQty     예측의 출발점 base (최근 4주 같은 요일 평균)
     factors     달력 · 일정 요인이 base 에서 몇 % 올리고 내렸는지 (LightGBM 기여도, 근사치) 큰 순 3개
-    scheduleIds 그날 걸린 일정 ID (시험 · 방학 · 지역행사 · 임시휴무)
+    scheduleIds 그날 걸린 일정 ID (시험 · 방학 · 지역행사 · 기타 · 임시휴무)
     dataUntil   예측에 쓴 판매 데이터 마지막 날
 """
 import json
@@ -32,8 +32,10 @@ FACTOR_LABELS = {
     "is_exam": lambda v: "시험 기간" if v else None,
     "is_vacation": lambda v: "방학" if v else None,
     "is_local_event": lambda v: "지역 행사" if v else None,
+    "is_other_increase": lambda v: "기타 일정(증가 예상)" if v else None,
+    "is_other_decrease": lambda v: "기타 일정(감소 예상)" if v else None,
 }
-DRIVER_SCHEDULE_TYPES = {"EXAM", "VACATION", "LOCAL_EVENT", "TEMP_CLOSURE"}
+DRIVER_SCHEDULE_TYPES = {"EXAM", "VACATION", "LOCAL_EVENT", "OTHER", "TEMP_CLOSURE"}
 
 
 def latest_version() -> str:

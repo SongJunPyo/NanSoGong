@@ -32,7 +32,7 @@ bash ml/run.sh test       # 계산 규칙 단위 테스트 (DB 필요 없음)
 | 파일 | 하는 일 |
 |---|---|
 | `data.py` | 순판매 = `quantity − canceled_quantity`. 취소 · 환불 주문, `menu_id` 없는 줄, 옵션(`OPTION`) 제외. 판매 없는 날 0 (메뉴 첫 판매일부터). 정기 휴무(`store.closed_days`) · 임시휴무(`TEMP_CLOSURE`) 표시 → 학습 제외. 오늘(아직 영업 중)은 뺀다 |
-| `features.py` | 요일 · 주말 · 월 · 공휴일(`holidays` 라이브러리, 대체공휴일 포함), 과거 판매(기준값 대비 비율), 매장 · 메뉴 · 분류, 시험 · 방학 · 지역행사 0/1 (숨긴 일정 제외) |
+| `features.py` | 요일 · 주말 · 월 · 공휴일(`holidays` 라이브러리, 대체공휴일 포함), 과거 판매(기준값 대비 비율), 매장 · 메뉴 · 분류, 시험 · 방학 · 지역행사 0/1, 기타(`OTHER`) 일정은 예상 영향(`expected_impact`) 증가 · 감소 0/1 (`UNKNOWN` · 빈 값은 넣지 않음). 숨긴 일정 제외 |
 | `train.py` | 시간순 분리(테스트 마지막 90일 · 검증 그 앞 30일). `poisson` 한 모델로 전 메뉴 → `predicted_qty`, `quantile` 0.1 · 0.9 → `lower_qty` · `upper_qty`. 확인 뒤 전체 기간으로 다시 학습해 저장 |
 | `predict.py` | `forecast_next_days()` → 데이터 마지막 날 다음 날부터 7일. 휴무일은 모델 없이 0. `model_version` = `lgbm-v1-<데이터 마지막 날>`, `drivers` = `{baseQty, factors, scheduleIds, dataUntil}` |
 

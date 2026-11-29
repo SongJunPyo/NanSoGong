@@ -39,7 +39,7 @@ STORE_SQL = "SELECT store_id, name, closed_days FROM store"
 
 # 숨긴 일정(is_hidden = true)은 뺀다. end_at 은 '미포함'이라 1마이크로초 빼서 마지막 날(포함)을 구한다
 SCHEDULE_SQL = """
-SELECT schedule_id, store_id, schedule_type,
+SELECT schedule_id, store_id, schedule_type, expected_impact,
        (start_at AT TIME ZONE 'Asia/Seoul')::date AS first_date,
        ((end_at AT TIME ZONE 'Asia/Seoul') - interval '1 microsecond')::date AS last_date
 FROM schedule
@@ -66,14 +66,14 @@ def load_raw(today: date | None = None) -> dict[str, pd.DataFrame]:
 
 
 def schedule_days(schedules: pd.DataFrame) -> pd.DataFrame:
-    """일정 한 건(기간)을 하루 한 줄로 편다 → store_id, date, schedule_type, schedule_id"""
+    """일정 한 건(기간)을 하루 한 줄로 편다 → store_id, date, schedule_type, expected_impact, schedule_id"""
     rows = []
     for s in schedules.itertuples():
         d = s.first_date
         while d <= s.last_date:
-            rows.append((s.store_id, pd.Timestamp(d), s.schedule_type, s.schedule_id))
+            rows.append((s.store_id, pd.Timestamp(d), s.schedule_type, s.expected_impact, s.schedule_id))
             d += timedelta(days=1)
-    return pd.DataFrame(rows, columns=["store_id", "date", "schedule_type", "schedule_id"])
+    return pd.DataFrame(rows, columns=["store_id", "date", "schedule_type", "expected_impact", "schedule_id"])
 
 
 def closed_reason(frame: pd.DataFrame, stores: pd.DataFrame, sched_days: pd.DataFrame) -> pd.Series:

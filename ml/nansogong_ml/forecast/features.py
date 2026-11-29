@@ -27,9 +27,19 @@ FEATURES = [
     "dow", "is_weekend", "month", "is_holiday",
     "lag_7_ratio", "recent_7d_ratio",
     "is_exam", "is_vacation", "is_local_event",
+    "is_other_increase", "is_other_decrease",
 ]
 MIN_BASE = 0.5  # base 가 0 이면 비율 · log 를 못 구한다 → 최소 0.5개로 본다
-SCHEDULE_FLAGS = {"EXAM": "is_exam", "VACATION": "is_vacation", "LOCAL_EVENT": "is_local_event"}
+# (일정 종류, 예상 영향) → 피처. 예상 영향이 None 이면 상관없음
+#   OTHER(기타)는 뜻이 일정마다 달라서(휴가철 ↓ · 단체 주문 ↑) 사장님이 적은 예상 영향으로 나눈다
+#   예상 영향이 UNKNOWN · 비어 있는 기타 일정은 반영하지 않는다 (방향을 모르면 억지로 넣지 않는다)
+SCHEDULE_FLAGS = {
+    ("EXAM", None): "is_exam",
+    ("VACATION", None): "is_vacation",
+    ("LOCAL_EVENT", None): "is_local_event",
+    ("OTHER", "INCREASE"): "is_other_increase",
+    ("OTHER", "DECREASE"): "is_other_decrease",
+}
 
 
 def add_features(daily: pd.DataFrame, menus: pd.DataFrame, schedules: pd.DataFrame) -> pd.DataFrame:
@@ -64,8 +74,11 @@ def add_features(daily: pd.DataFrame, menus: pd.DataFrame, schedules: pd.DataFra
 
     # 일정 (숨김 제외는 data.SCHEDULE_SQL 에서). 같은 날 여러 일정이면 1
     days = schedule_days(schedules)
-    for schedule_type, col in SCHEDULE_FLAGS.items():
-        on = days.loc[days["schedule_type"] == schedule_type, ["store_id", "date"]].drop_duplicates()
+    for (schedule_type, impact), col in SCHEDULE_FLAGS.items():
+        hit = days["schedule_type"] == schedule_type
+        if impact:
+            hit &= days["expected_impact"] == impact
+        on = days.loc[hit, ["store_id", "date"]].drop_duplicates()
         on[col] = 1
         df = df.merge(on, on=["store_id", "date"], how="left")
         df[col] = df[col].fillna(0).astype(int)
@@ -108,7 +121,7 @@ def main():
     print(df[["lag_7", "recent_7d_mean", "same_dow_4w_mean"]].isna().mean().map("{:.2%}".format).to_string())
 
     print("\n[0/1 피처가 1인 날 수 (매장 × 날짜 기준)]")
-    flags = ["is_weekend", "is_holiday", "is_exam", "is_vacation", "is_local_event"]
+    flags = ["is_weekend", "is_holiday", "is_exam", "is_vacation", "is_local_event", "is_other_increase", "is_other_decrease"]
     per_day = df.drop_duplicates(["store_id", "date"])
     print(per_day.groupby("store_id")[flags].sum().to_string())
 
@@ -118,7 +131,7 @@ def main():
                   "lag_7_ratio", "recent_7d_ratio"]].round(2).to_string(index=False))
 
     print("\n[같은 피처일 때 평균 판매량 — 피처가 실제로 차이를 만드는지]")
-    for col in ["is_weekend", "is_holiday", "is_exam", "is_vacation", "is_local_event"]:
+    for col in ["is_weekend", "is_holiday", "is_exam", "is_vacation", "is_local_event", "is_other_increase", "is_other_decrease"]:
         m = df.groupby(["store_id", col])["qty"].mean().unstack().round(1)
         if 1 in m.columns:
             print(f"{col:15s} 0일 때 / 1일 때 (매장별): "
