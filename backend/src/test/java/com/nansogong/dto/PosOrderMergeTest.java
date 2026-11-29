@@ -191,4 +191,30 @@ class PosOrderMergeTest {
         assertThatThrownBy(() -> new Line("M001", "아메리카노", 1, 0, new BigDecimal("4500"), new BigDecimal("5000"), List.of(sizeDown)))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void 금액은_소수_둘째_자리까지_정확히_표현되는_값만_받는다() {
+        Instant at = Instant.parse("2026-11-27T00:00:00Z");
+        // 통과: 끝의 0 은 자릿수로 보지 않는다 (4500.000 = 4500, 4500.500 = 4500.5)
+        new Line("M001", "아메리카노", 1, 0, new BigDecimal("4500.000"), new BigDecimal("0.500"),
+                List.of(new Option("O001", "샷 추가", 1, new BigDecimal("500.10"))));
+        new PosOrder("O-1", at, null, SalesOrderStatus.COMPLETED, new BigDecimal("4500.990"), new BigDecimal("0.010"),
+                null, null, Map.of(), List.of(americano(1)));
+
+        // 거부: 저장할 때 반올림이 필요한 값 (4500.005 → 4500.01 로 바뀌면 재수신 때 같은 줄을 못 찾는다)
+        assertThatThrownBy(() -> new Line("M001", "아메리카노", 1, 0, new BigDecimal("4500.005"), null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Line("M001", "아메리카노", 1, 0, new BigDecimal("4500"), new BigDecimal("0.001"), null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Option("O001", "샷 추가", 1, new BigDecimal("500.005")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Option("O009", "사이즈 다운", 1, new BigDecimal("-500.005")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new PosOrder("O-1", at, null, SalesOrderStatus.COMPLETED, new BigDecimal("4500.005"),
+                null, null, null, Map.of(), List.of(americano(1))))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new PosOrder("O-1", at, null, SalesOrderStatus.COMPLETED, new BigDecimal("4500"),
+                new BigDecimal("0.009"), null, null, Map.of(), List.of(americano(1))))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

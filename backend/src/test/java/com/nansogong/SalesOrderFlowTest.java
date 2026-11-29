@@ -613,4 +613,20 @@ class SalesOrderFlowTest {
             assertThat(i.getDeductStatus()).isEqualTo(SalesDeductStatus.DONE);
         });
     }
+
+    @Test
+    void 단가의_끝자리_0_표기가_달라도_취소_재수신이_같은_줄에_반영된다() {
+        // 저장은 4500.000 으로, 취소는 4500 으로 온다. DB 에는 4500.00 으로 저장되고 셋 다 같은 줄이다
+        Line first = new Line("M001", "아메리카노", 2, 0, new BigDecimal("4500.000"), BigDecimal.ZERO,
+                List.of(new Option("O101", "샷 추가", 1, new BigDecimal("500.0"))));
+        Line cancel = new Line("M001", "아메리카노", 2, 1, new BigDecimal("4500"), BigDecimal.ZERO,
+                List.of(new Option("O101", "샷 추가", 1, new BigDecimal("500"))));
+        salesService.saveOrders(storeId, integrationId, List.of(order("S-1", SalesOrderStatus.COMPLETED, first)));
+
+        SalesSaveResult result = salesService.saveOrders(storeId, integrationId,
+                List.of(order("S-1", SalesOrderStatus.PARTIALLY_REFUNDED, cancel)));
+
+        assertThat(result.cancelUpdated()).isEqualTo(1);
+        assertThat(itemsOf("S-1")).singleElement().satisfies(i -> assertThat(i.getCanceledQuantity()).isEqualTo(1));
+    }
 }

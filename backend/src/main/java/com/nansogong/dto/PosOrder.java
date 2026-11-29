@@ -15,7 +15,7 @@ import java.util.Objects;
 /**
  * SalesService.saveOrders 입력: POS 주문 1건. POS 응답 모양(posOrderId · PAID …)에서 이 모양으로 바꾸는 일은
  * 수집하는 쪽이 한다 (이슈 합의). 값이 말이 안 되면 만들 때 IllegalArgumentException:
- * 수량 0 · 취소가 수량보다 많음 · 100자 초과 · 음수 금액(옵션 가격 제외) · 음수 줄 금액 · DECIMAL(19,2) 초과.
+ * 수량 0 · 취소가 수량보다 많음 · 100자 초과 · 음수 금액(옵션 가격 제외) · 음수 줄 금액 · DECIMAL(19,2) 초과 · 소수 셋째 자리 이하.
  * 이런 주문은 다시 보내도 DB 에서 매번 실패하므로 saveOrders 에 넘기기 전에 거른다 (#79 리뷰).
  *
  * @param externalOrderId POS 주문번호
@@ -106,7 +106,7 @@ public record PosOrder(
             require(code != null && !code.isBlank(), "옵션 code 가 비어 있습니다");
             Objects.requireNonNull(price, "price");
             require(qty > 0, "옵션 수량은 1 이상이어야 합니다: " + code);
-            require(price.abs().compareTo(MAX_MONEY) <= 0, "옵션 가격 자릿수가 너무 큽니다: " + code);
+            requireMoneyScale(price, "옵션 가격", code);   // 음수는 받는다 (사이즈 다운 등)
         }
     }
 
@@ -174,6 +174,8 @@ public record PosOrder(
     private static final int MAX_TEXT_LENGTH = 100;
     /** 표의 DECIMAL(19,2) 금액 칸이 담을 수 있는 가장 큰 값 */
     private static final BigDecimal MAX_MONEY = new BigDecimal("99999999999999999.99");
+    /** 표의 금액 칸 소수 자릿수 (DECIMAL(19,2)) */
+    private static final int MONEY_SCALE = 2;
 
     /** DB 에 넣으면 매번 실패하는 길이를 미리 막는다 (재시도해도 성공하지 않는 주문) */
     private static void requireText(String value, String field) {
@@ -183,7 +185,17 @@ public record PosOrder(
     /** 금액은 0 이상이고 DECIMAL(19,2) 에 들어가야 한다 */
     private static void requireMoney(BigDecimal value, String field, String where) {
         require(value.signum() >= 0, field + " 는 0 이상이어야 합니다: " + where);
-        require(value.compareTo(MAX_MONEY) <= 0, field + " 자릿수가 너무 큽니다: " + where);
+        requireMoneyScale(value, field, where);
+    }
+
+    /**
+     * DECIMAL(19,2) 에 반올림 없이 그대로 들어가는 값인지 확인한다 (부호는 보지 않는다).
+     * 4500.000 · 4500.5 는 통과, 4500.005 는 거부: 저장하면 4500.01 로 바뀌어 재수신한 원래 단가와 같은 줄로 맞지 않는다 (#79 리뷰).
+     * 끝의 0 은 자릿수로 세지 않는다 (stripTrailingZeros).
+     */
+    private static void requireMoneyScale(BigDecimal value, String field, String where) {
+        require(value.stripTrailingZeros().scale() <= MONEY_SCALE, field + " 는 소수 둘째 자리까지만 받습니다: " + value + " (" + where + ")");
+        require(value.abs().compareTo(MAX_MONEY) <= 0, field + " 자릿수가 너무 큽니다: " + where);
     }
 
     private static void require(boolean condition, String message) {
