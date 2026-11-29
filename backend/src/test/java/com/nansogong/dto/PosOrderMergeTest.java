@@ -149,4 +149,46 @@ class PosOrderMergeTest {
         assertThat(lines).hasSize(1);
         assertThat(lines.getFirst().quantity()).isEqualTo(2);
     }
+
+    @Test
+    void 다시_보내도_매번_실패할_값은_만들_때_막는다() {
+        BigDecimal price = new BigDecimal("4500");
+        // 100자 초과 (표의 VARCHAR(100)) — 경계: 100자는 통과
+        new Line("M001", "가".repeat(100), 1, 0, price, null, null);
+        assertThatThrownBy(() -> new Line("M001", "가".repeat(101), 1, 0, price, null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Line("M".repeat(101), "아메리카노", 1, 0, price, null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new PosOrder("O".repeat(101), Instant.parse("2026-11-27T00:00:00Z"), null,
+                SalesOrderStatus.COMPLETED, price, null, null, null, Map.of(), List.of(americano(1))))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        // 음수 금액 — 경계: 0 은 통과
+        new Line("M001", "증정 아메리카노", 1, 0, BigDecimal.ZERO, null, null);
+        assertThatThrownBy(() -> new Line("M001", "아메리카노", 1, 0, new BigDecimal("-1"), null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Line("M001", "아메리카노", 1, 0, price, new BigDecimal("-0.01"), null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new PosOrder("O-1", Instant.parse("2026-11-27T00:00:00Z"), null,
+                SalesOrderStatus.COMPLETED, new BigDecimal("-100"), null, null, null, Map.of(), List.of(americano(1))))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        // DECIMAL(19,2) 를 넘는 금액
+        assertThatThrownBy(() -> new Line("M001", "아메리카노", 1, 0, new BigDecimal("100000000000000000"), null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void 옵션_가격은_음수도_받지만_줄_금액이_음수면_막는다() {
+        Option sizeDown = new Option("O009", "사이즈 다운", 1, new BigDecimal("-500"));
+
+        // 4500 − 500 = 4000 → 통과
+        Line ok = new Line("M001", "아메리카노", 2, 0, new BigDecimal("4500"), null, List.of(sizeDown));
+        assertThat(ok.options()).containsExactly(sizeDown);
+
+        // (4500 − 500) × 1 − 할인 5000 = −1000 → 막음. 경계: 할인 4000 이면 0원으로 통과
+        new Line("M001", "아메리카노", 1, 0, new BigDecimal("4500"), new BigDecimal("4000"), List.of(sizeDown));
+        assertThatThrownBy(() -> new Line("M001", "아메리카노", 1, 0, new BigDecimal("4500"), new BigDecimal("5000"), List.of(sizeDown)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

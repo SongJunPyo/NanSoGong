@@ -24,13 +24,16 @@ import com.nansogong.repository.PosMenuMappingRepository;
 import com.nansogong.repository.SalesOrderItemRepository;
 import com.nansogong.repository.SalesOrderRepository;
 import com.nansogong.repository.StoreRepository;
+import com.nansogong.service.MenuService;
 import com.nansogong.service.SalesService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.http.HttpStatus;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -51,6 +54,10 @@ import java.util.concurrent.TimeoutException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.reset;
 
 /**
  * POS 판매 저장 흐름 (SalesService.saveOrders): 실제 DB(Testcontainers)로 저장 · 중복 무시 · 메뉴 번호 채우기를 확인한다.
@@ -61,6 +68,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class SalesOrderFlowTest {
 
     @Autowired SalesService salesService;
+    @MockitoSpyBean MenuService menuService;   // 일시 오류 흉내용. 평소에는 실제 동작 그대로
     @Autowired MemberRepository memberRepository;
     @Autowired StoreRepository storeRepository;
     @Autowired IntegrationRepository integrationRepository;
@@ -338,13 +346,15 @@ class SalesOrderFlowTest {
     }
 
     @Test
-    void 한_주문이_실패해도_나머지_주문은_저장한다() {
-        // 메뉴 이름이 100자를 넘으면 DB 에서 거부된다
-        Line tooLong = new Line("M001", "가".repeat(101), 1, 0, new BigDecimal("4500"), BigDecimal.ZERO, List.of());
+    void 한_주문이_일시적으로_실패해도_나머지는_저장하고_다시_보내면_저장된다() {
+        // 메뉴 조회 중 일시 오류(DB 연결 끊김 등)를 흉내 낸다. 값이 틀린 주문은 PosOrder 에서 먼저 걸러져 여기까지 오지 않는다
+        Line flaky = new Line("M500", "일시 오류 메뉴", 1, 0, new BigDecimal("4500"), BigDecimal.ZERO, List.of());
+        doThrow(new TransientDataAccessResourceException("일시 오류"))
+                .when(menuService).resolve(eq(storeId), eq(integrationId), eq("M500"), anyList());
 
         SalesSaveResult result = salesService.saveOrders(storeId, integrationId, List.of(
                 order("O-5", SalesOrderStatus.COMPLETED, americano(1, 0)),
-                order("O-6", SalesOrderStatus.COMPLETED, tooLong),
+                order("O-6", SalesOrderStatus.COMPLETED, flaky),
                 order("O-7", SalesOrderStatus.COMPLETED, americano(1, 0))));
 
         assertThat(result.saved()).isEqualTo(2);
@@ -352,6 +362,16 @@ class SalesOrderFlowTest {
         assertThat(salesOrderRepository.findByIntegrationIdAndExternalOrderId(integrationId, "O-6")).isEmpty();   // 주문 행도 함께 롤백
         assertThat(itemsOf("O-5")).hasSize(1);
         assertThat(itemsOf("O-7")).hasSize(1);
+
+        // 오류가 풀린 뒤 같은 묶음을 그대로 다시 보내면 실패했던 주문만 새로 저장된다
+        reset(menuService);
+        SalesSaveResult retry = salesService.saveOrders(storeId, integrationId, List.of(
+                order("O-5", SalesOrderStatus.COMPLETED, americano(1, 0)),
+                order("O-6", SalesOrderStatus.COMPLETED, flaky),
+                order("O-7", SalesOrderStatus.COMPLETED, americano(1, 0))));
+        assertThat(retry.saved()).isEqualTo(1);
+        assertThat(retry.duplicated()).isEqualTo(2);
+        assertThat(itemsOf("O-6")).hasSize(1);
     }
 
     // ---- 재고 차감용 메서드 (getItemForDeduct · markDeductStatus) ----

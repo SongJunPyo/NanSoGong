@@ -14,7 +14,9 @@ import java.util.Objects;
 
 /**
  * SalesService.saveOrders 입력: POS 주문 1건. POS 응답 모양(posOrderId · PAID …)에서 이 모양으로 바꾸는 일은
- * 수집하는 쪽이 한다 (이슈 합의). 값이 말이 안 되면(수량 0 · 취소가 수량보다 많음 …) 만들 때 IllegalArgumentException.
+ * 수집하는 쪽이 한다 (이슈 합의). 값이 말이 안 되면 만들 때 IllegalArgumentException:
+ * 수량 0 · 취소가 수량보다 많음 · 100자 초과 · 음수 금액(옵션 가격 제외) · 음수 줄 금액 · DECIMAL(19,2) 초과.
+ * 이런 주문은 다시 보내도 DB 에서 매번 실패하므로 saveOrders 에 넘기기 전에 거른다 (#79 리뷰).
  *
  * @param externalOrderId POS 주문번호
  * @param orderType       POS가 주지 않으면 null (저장할 때 UNKNOWN)
@@ -42,7 +44,10 @@ public record PosOrder(
         Objects.requireNonNull(totalAmount, "totalAmount");
         Objects.requireNonNull(rawPayload, "rawPayload");
         require(items != null && !items.isEmpty(), "주문 항목이 없습니다: " + externalOrderId);
+        requireText(externalOrderId, "externalOrderId");
         discountAmount = discountAmount == null ? BigDecimal.ZERO : discountAmount;
+        requireMoney(totalAmount, "totalAmount", externalOrderId);
+        requireMoney(discountAmount, "discountAmount", externalOrderId);
         items = List.copyOf(items);
     }
 
@@ -73,8 +78,18 @@ public record PosOrder(
             Objects.requireNonNull(unitPrice, "unitPrice");
             require(quantity > 0, "판매 수량은 1 이상이어야 합니다: " + posMenuCode);
             require(canceledQuantity >= 0 && canceledQuantity <= quantity, "취소 수량은 0 ~ 판매 수량이어야 합니다: " + posMenuCode);
+            requireText(posMenuCode, "posMenuCode");
+            requireText(menuName, "menuName");
             discountAmount = discountAmount == null ? BigDecimal.ZERO : discountAmount;
             options = options == null ? List.of() : List.copyOf(options);
+            requireMoney(unitPrice, "unitPrice", posMenuCode);
+            requireMoney(discountAmount, "discountAmount", posMenuCode);
+            // 옵션 가격은 음수도 받는다 (사이즈 다운 −500 등). 대신 줄 금액이 음수가 되면 막는다
+            BigDecimal optionPrice = options.stream()
+                    .map(o -> o.price().multiply(BigDecimal.valueOf(o.qty())))
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal amount = unitPrice.add(optionPrice).multiply(BigDecimal.valueOf(quantity)).subtract(discountAmount);
+            requireMoney(amount, "줄 금액((단가 + 옵션) × 수량 − 할인)", posMenuCode);
         }
     }
 
@@ -91,6 +106,7 @@ public record PosOrder(
             require(code != null && !code.isBlank(), "옵션 code 가 비어 있습니다");
             Objects.requireNonNull(price, "price");
             require(qty > 0, "옵션 수량은 1 이상이어야 합니다: " + code);
+            require(price.abs().compareTo(MAX_MONEY) <= 0, "옵션 가격 자릿수가 너무 큽니다: " + code);
         }
     }
 
@@ -152,6 +168,22 @@ public record PosOrder(
     /** 금액 비교용 정규화: 5000 과 5000.00 을 같은 값으로 본다 */
     private static BigDecimal normalize(BigDecimal value) {
         return value.stripTrailingZeros();
+    }
+
+    /** 표의 VARCHAR(100) 칸 (주문번호 · POS 메뉴 코드 · 메뉴 이름) */
+    private static final int MAX_TEXT_LENGTH = 100;
+    /** 표의 DECIMAL(19,2) 금액 칸이 담을 수 있는 가장 큰 값 */
+    private static final BigDecimal MAX_MONEY = new BigDecimal("99999999999999999.99");
+
+    /** DB 에 넣으면 매번 실패하는 길이를 미리 막는다 (재시도해도 성공하지 않는 주문) */
+    private static void requireText(String value, String field) {
+        require(value.length() <= MAX_TEXT_LENGTH, field + " 는 " + MAX_TEXT_LENGTH + "자 이하여야 합니다: " + value.length() + "자");
+    }
+
+    /** 금액은 0 이상이고 DECIMAL(19,2) 에 들어가야 한다 */
+    private static void requireMoney(BigDecimal value, String field, String where) {
+        require(value.signum() >= 0, field + " 는 0 이상이어야 합니다: " + where);
+        require(value.compareTo(MAX_MONEY) <= 0, field + " 자릿수가 너무 큽니다: " + where);
     }
 
     private static void require(boolean condition, String message) {
