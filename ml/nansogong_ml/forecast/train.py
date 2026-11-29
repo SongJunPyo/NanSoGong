@@ -116,20 +116,22 @@ def main():
     bias = test["qty"].sum() / test["pred"].sum()
     sold = test[test["qty"] > 0]  # 실제 0개인 날은 % 를 못 구해서 뺀다
     mape = (sold["abs_err"] / sold["qty"]).mean()
+    wmape = test["abs_err"].sum() / test["qty"].sum()  # 오차 합 ÷ 판매 합 (많이 팔리는 메뉴를 더 크게 반영)
     print(f"\n조기 종료로 고른 나무 수: { {n: m.best_iteration for n, m in models.items()} }")
     print(f"\n✅ 테스트 MAE (평균 절대 오차) = {mae:.2f}개  — 하루 메뉴 하나당 평균 {mae:.1f}개 틀림 "
-          f"(실제 평균 판매 {test['qty'].mean():.1f}개 → 상대 오차 {mae / test['qty'].mean():.0%})")
+          f"(하루 평균 판매 {test['qty'].mean():.1f}개)")
+    print(f"✅ WMAPE (오차 합 ÷ 판매 합, 많이 팔리는 메뉴를 더 크게 반영) = {wmape:.1%}")
     print(f"✅ MAPE (하루 메뉴 하나당 몇 % 틀렸는지의 평균) = {mape:.1%}  — 실제 0개인 날 {len(test) - len(sold)}줄 제외")
     print(f"✅ 치우침 (실제 합 ÷ 예측 합) = {bias:.3f}  — 1 이면 덜 · 더 예측하는 쪽으로 쏠리지 않음")
     by_q = test.groupby(test["date"].dt.to_period("M")).apply(lambda g: g["qty"].sum() / g["pred"].sum())
     print("   월별: " + " · ".join(f"{p.month}월 {v:.3f}" for p, v in by_q.items()))
 
     top = test.groupby(["store_id", "menu_id"]).agg(MAE=("abs_err", "mean"), 실제평균=("qty", "mean"))
-    top["상대오차"] = (top["MAE"] / top["실제평균"]).map("{:.0%}".format)
+    top["WMAPE"] = (top["MAE"] / top["실제평균"]).map("{:.0%}".format)
     top = top.sort_values("MAE", ascending=False).head(10)
     top.insert(0, "매장", [stores.loc[s, "name"] for s, _ in top.index])
     top.insert(1, "메뉴", [menus.loc[m, "name"] for _, m in top.index])
-    print("\n[매장 · 메뉴별 MAE 상위 10개] 많이 팔리는 메뉴일수록 개수 오차가 크다 → 상대오차도 함께 본다")
+    print("\n[매장 · 메뉴별 MAE 상위 10개] 많이 팔리는 메뉴일수록 개수 오차가 크다 → WMAPE 도 함께 본다")
     print(top.round(2).to_string())
 
     imp = pd.Series(models["point"].feature_importance("gain"), index=FEATURES)
@@ -160,7 +162,7 @@ def main():
         "rounds": {n: m.best_iteration for n, m in models.items()},
         "test": {
             "from": f"{parts['test']['date'].min():%Y-%m-%d}", "to": f"{cutoff:%Y-%m-%d}",
-            "mae": round(float(mae), 3), "mape": round(float(mape), 3), "actualOverPredicted": round(float(bias), 3),
+            "mae": round(float(mae), 3), "mape": round(float(mape), 3), "wmape": round(float(wmape), 3), "actualOverPredicted": round(float(bias), 3),
             "intervalCoverage": round(float(inside.mean()), 3),
         },
     }
