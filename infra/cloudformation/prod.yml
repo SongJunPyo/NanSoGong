@@ -49,6 +49,8 @@ Metadata:
         Parameters: [InstanceType, AsgMinSize, AsgMaxSize]
       - Label: { default: '7. Alarms' }
         Parameters: [AlarmEmail]
+      - Label: { default: '8. Monitoring (leave the CIDR empty to skip)' }
+        Parameters: [MonitoringAllowedCidr, MonitoringInstanceType]
 
 Parameters:
   Environment:
@@ -112,8 +114,18 @@ Parameters:
     Type: String
     Default: ''
     Description: CloudWatch 알람을 받을 메일 (비우면 알림 메일 없음, 메일 인증 링크를 눌러야 받기 시작)
+  MonitoringAllowedCidr:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$'
+    ConstraintDescription: 'must be empty or an IPv4 CIDR such as 1.2.3.4/32'
+    Description: Grafana(3000)에 들어올 수 있는 IP. 비우면 모니터링 서버를 만들지 않는다
+  MonitoringInstanceType:
+    Type: String
+    Default: t4g.small
 
 Conditions:
+  HasMonitoring: !Not [!Equals [!Ref MonitoringAllowedCidr, '']]
   IsProd: !Equals [!Ref Environment, prod]
   HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, '']]
 
@@ -1019,7 +1031,105 @@ Resources:
                 Action: cloudfront:CreateInvalidation
                 Resource: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}'
 
+  # ── 모니터링: Prometheus + Grafana EC2 1대 (MonitoringAllowedCidr 를 넣었을 때만) ──
+  MonitoringSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Condition: HasMonitoring
+    Properties:
+      GroupDescription: Monitoring EC2 - Grafana 3000 from team IP only
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 3000, ToPort: 3000, CidrIp: !Ref MonitoringAllowedCidr, Description: team grafana }
+      Tags:
+        - { Key: Name, Value: !Sub 'nansogong-${Environment}-monitoring' }
+
+  # 앱 서버의 /actuator/prometheus 를 읽을 수 있게 (밖에서는 계속 ALB 가 /actuator/* 를 막는다)
+  AppFromMonitoringIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasMonitoring
+    Properties:
+      GroupId: !GetAtt AppSecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 8080
+      ToPort: 8080
+      SourceSecurityGroupId: !GetAtt MonitoringSecurityGroup.GroupId
+
+  # 앱 서버의 비밀(nansogong/<env>)은 읽지 못하고, 모니터링 전용 비밀만 읽는다
+  MonitoringRole:
+    Type: AWS::IAM::Role
+    Condition: HasMonitoring
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: monitoring
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ec2:DescribeInstances            # Auto Scaling 서버 찾기 (리소스 제한을 지원하지 않는 API)
+                Resource: '*'
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:nansogong/${Environment}/monitoring-*'
+
+  MonitoringInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Condition: HasMonitoring
+    Properties:
+      Roles: [!Ref MonitoringRole]
+
+  MonitoringInstance:
+    Type: AWS::EC2::Instance
+    Condition: HasMonitoring
+    DependsOn: [PublicDefaultRoute, PublicSubnetARoute]
+    Properties:
+      ImageId: '{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64}}'
+      InstanceType: !Ref MonitoringInstanceType
+      IamInstanceProfile: !Ref MonitoringInstanceProfile
+      SubnetId: !Ref PublicSubnetA
+      SecurityGroupIds: [!GetAtt MonitoringSecurityGroup.GroupId]
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 2           # 컨테이너 안의 Prometheus 가 IAM 역할을 읽으려면 2 가 필요
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: 20, VolumeType: gp3, Encrypted: true }
+      Tags:
+        - { Key: Name, Value: !Sub 'nansogong-${Environment}-monitoring' }
+        - { Key: Environment, Value: !Ref Environment }
+      UserData:
+        Fn::Base64: !Sub
+          - |
+            #!/bin/bash
+            set -euo pipefail
+            dnf install -y docker git jq
+            systemctl enable --now docker
+            mkdir -p /usr/local/lib/docker/cli-plugins
+            curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose \
+              https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-aarch64
+            chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+            git clone -b main https://github.com/${Repo}.git /opt/nansogong
+            bash /opt/nansogong/infra/monitoring/up.sh ${Environment}
+          - Repo: !ImportValue nansogong-GitHubRepository
+
+  MonitoringEip:
+    Type: AWS::EC2::EIP
+    Condition: HasMonitoring
+    Properties:
+      Domain: vpc
+      InstanceId: !Ref MonitoringInstance
+
 Outputs:
+  GrafanaUrl:
+    Condition: HasMonitoring
+    Value: !Sub 'http://${MonitoringEip}:3000'
   DeployRoleArn:
     Description: GitHub Environments 변수 AWS_DEPLOY_ROLE_ARN
     Value: !GetAtt DeployRole.Arn

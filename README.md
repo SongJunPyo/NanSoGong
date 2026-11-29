@@ -232,7 +232,7 @@ cd frontend && npm ci             # package-lock.json 이 바뀐 날만
 |---|---|---|---|
 | 누가 쓰나 | 개발자 각자 | 팀 전체 통합 확인 · QA | 실제 사장님 |
 | 언제 바뀌나 | 내 마음대로 | `dev` 에 머지될 때 | `main` 에 머지 + 승인될 때 |
-| 구성 | docker compose | EC2 t4g.small 1대 + docker compose (화면 nginx 포함) | CloudFront · ALB · WAF · ASG(Graviton) · NAT (`infra/cloudformation`) |
+| 구성 | docker compose | EC2 t4g.medium 1대 + docker compose (화면 nginx · Prometheus · Grafana 포함) | CloudFront · ALB · WAF · ASG(Graviton) · NAT (`infra/cloudformation`) |
 | Spring 프로필 | (기본) `application.yml` | `dev` | `aws,prod` |
 | DB | docker compose 의 postgres (또는 `.env` 의 `DB_URL`) | 팀 공용 온프레미스 PostgreSQL 17 | prod 전용 RDS Multi-AZ |
 | Redis | docker compose | 같은 EC2 의 컨테이너 | prod 전용 ElastiCache 2노드 |
