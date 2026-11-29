@@ -10,6 +10,7 @@ import com.nansogong.model.Menu;
 import com.nansogong.repository.ItemCostRepository;
 import com.nansogong.repository.MenuRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -87,7 +88,13 @@ public class MenuCostService {
         if (itemCostRepository.existsByItemIdAndEffectiveFrom(itemId, from)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "같은 적용 시각의 단가가 이미 있습니다");
         }
-        itemCostRepository.save(ItemCost.create(storeId, itemId, unitCost, from, ItemCostSource.MANUAL, null));
+        try {
+            // 바로 반영해서 UNIQUE (item_id, effective_from) 위반을 여기서 받는다 (커밋 때 터지면 부르는 쪽에서 500 이 된다).
+            // 동시에 들어온 두 요청이 위 확인을 함께 통과해도 늦은 쪽은 409
+            itemCostRepository.saveAndFlush(ItemCost.create(storeId, itemId, unitCost, from, ItemCostSource.MANUAL, null));
+        } catch (DataIntegrityViolationException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "같은 적용 시각의 단가가 이미 있습니다");
+        }
     }
 
     @Transactional(readOnly = true)
