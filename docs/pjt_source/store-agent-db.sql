@@ -11,6 +11,7 @@
 --    - V202611261001__enforce_unique_store_business_number.sql  store.biz_reg_no 전체 UQ   → store 표 안에 반영
 --    - V202611262100__create_ai_job.sql                         ai_job 표 추가             → 파일 끝
 --    - V202611271730__make_suggestion_version_unique_per_store.sql  suggestion UQ 에 store_id 추가 → suggestion 표 안에 반영
+--    - V202611291100__add_bank_transaction_store_txn_at_index.sql  bank_transaction (store_id, txn_at) 인덱스 → bank_transaction 표 안에 반영
 -- 🚨 마이그레이션은 머지 후 절대 고치지 않습니다. 표를 바꿀 때는 새 마이그레이션 파일을 추가하고, 이 설계 문서에도 같은 변경을 반영합니다.
 --
 -- 11/24 계약 적용 내용
@@ -795,6 +796,8 @@ CREATE TABLE bank_transaction (
   updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (bank_account_id, external_txn_id)
 );
+-- 입출금 조회(매장 · 거래 시각 기간)용 (V202611291100)
+CREATE INDEX idx_bank_transaction_store_txn_at ON bank_transaction (store_id, txn_at);
 
 COMMENT ON TABLE bank_transaction IS '입출금 거래 (금융 거래일 기준)';
 COMMENT ON COLUMN bank_transaction.bank_transaction_id IS '거래 ID';
