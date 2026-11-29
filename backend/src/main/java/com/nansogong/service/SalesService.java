@@ -102,11 +102,17 @@ public class SalesService {
      * 차감할 판매 항목 1줄. 없으면 404. 서버 안에서 부르는 함수라 checkOwner 를 하지 않는다 (결과의 storeId 를 쓴다).
      * deductForSale 의 트랜잭션 안에서 부르면 주문 행을 그 트랜잭션이 끝날 때까지 잠근다:
      * 그동안 같은 주문의 취소 재수신은 기다리므로, 읽은 취소 수량으로 차감 · 환원을 계산해도 어긋나지 않는다.
+     *
+     * 순서가 중요하다: 주문 행을 먼저 잠근 뒤에 항목을 읽는다. 항목을 먼저 읽으면, 취소 재수신이 잠금을 쥐고 있는 동안
+     * 커밋 전(옛) 취소 수량을 읽은 채로 잠금을 기다렸다가 그 옛 값으로 차감하게 된다 (#79 리뷰 1).
+     * 그래서 잠그기 전에는 항목 엔티티를 불러오지 않고 주문 번호만 조회한다.
      */
     @Transactional
     public SalesDeductTarget getItemForDeduct(Long salesOrderItemId) {
-        SalesOrderItem item = findItem(salesOrderItemId);
-        SalesOrder order = salesOrderRepository.findByIdForUpdate(item.getSalesOrderId()).orElseThrow();
+        Long salesOrderId = salesOrderItemRepository.findSalesOrderIdById(salesOrderItemId)
+                .orElseThrow(() -> itemNotFound(salesOrderItemId));
+        SalesOrder order = salesOrderRepository.findByIdForUpdate(salesOrderId).orElseThrow();
+        SalesOrderItem item = findItem(salesOrderItemId);   // 잠금을 잡은 뒤라 커밋된 최신 값
         return SalesDeductTarget.of(item, order);
     }
 
@@ -120,8 +126,11 @@ public class SalesService {
     }
 
     private SalesOrderItem findItem(Long salesOrderItemId) {
-        return salesOrderItemRepository.findById(salesOrderItemId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "판매 항목을 찾을 수 없습니다: " + salesOrderItemId));
+        return salesOrderItemRepository.findById(salesOrderItemId).orElseThrow(() -> itemNotFound(salesOrderItemId));
+    }
+
+    private ResponseStatusException itemNotFound(Long salesOrderItemId) {
+        return new ResponseStatusException(HttpStatus.NOT_FOUND, "판매 항목을 찾을 수 없습니다: " + salesOrderItemId);
     }
 
     /** 주문 1건 처리 결과 */

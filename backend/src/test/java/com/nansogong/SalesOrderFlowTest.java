@@ -490,4 +490,49 @@ class SalesOrderFlowTest {
         // 재고 차감도 판매를 받은 연동으로 resolve 를 다시 부를 수 있게 돌려준다
         assertThat(salesService.getItemForDeduct(fromB.getId()).integrationId()).isEqualTo(posB);
     }
+
+    @Test
+    void 취소_반영이_먼저_잠근_뒤_차감이_들어와도_취소_후_수량으로_차감하고_취소_수량을_지킨다() throws Exception {
+        salesService.saveOrders(storeId, integrationId, List.of(order("D-4", SalesOrderStatus.COMPLETED, americano(3, 0))));
+        Long itemId = itemsOf("D-4").getFirst().getId();
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+
+        CountDownLatch cancelLocked = new CountDownLatch(1);
+        CountDownLatch releaseCancel = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            // 취소 재수신 흉내: 주문 행을 잠그고 1잔 취소를 반영한 채 커밋을 잠시 미룬다 (saveOrders 의 applyReceivedAgain 과 같은 순서)
+            Future<?> cancel = pool.submit(() -> tx.executeWithoutResult(status -> {
+                SalesOrder order = salesOrderRepository.findForUpdate(integrationId, "D-4").orElseThrow();
+                salesOrderItemRepository.findById(itemId).orElseThrow().increaseCanceledQuantity(1);
+                order.applyCancel(SalesOrderStatus.PARTIALLY_REFUNDED, Instant.parse("2026-11-27T00:10:00Z"), null);
+                cancelLocked.countDown();
+                try {
+                    releaseCancel.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }));
+            assertThat(cancelLocked.await(10, TimeUnit.SECONDS)).isTrue();
+
+            // deductForSale 흉내: 같은 트랜잭션에서 항목을 읽고 결과를 기록한다
+            Future<Integer> deduct = pool.submit(() -> tx.execute(status -> {
+                SalesDeductTarget target = salesService.getItemForDeduct(itemId);
+                salesService.markDeductStatus(itemId, SalesDeductStatus.DONE, null);
+                return target.deductQuantity();
+            }));
+            Thread.sleep(500);              // 차감 쪽이 주문 행 잠금을 기다리는 상태가 되도록
+            releaseCancel.countDown();      // 취소 커밋 → 차감 진행
+
+            cancel.get(10, TimeUnit.SECONDS);
+            assertThat(deduct.get(10, TimeUnit.SECONDS)).isEqualTo(2);          // 3잔 − 취소 1잔
+        } finally {
+            releaseCancel.countDown();
+            pool.shutdown();
+        }
+        assertThat(itemsOf("D-4")).singleElement().satisfies(i -> {
+            assertThat(i.getCanceledQuantity()).isEqualTo(1);                    // 상태 저장이 취소 수량을 덮어쓰지 않는다
+            assertThat(i.getDeductStatus()).isEqualTo(SalesDeductStatus.DONE);
+        });
+    }
 }
