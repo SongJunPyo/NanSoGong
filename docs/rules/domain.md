@@ -37,6 +37,7 @@
 | 매장 | `StoreService.checkOwner(memberId, storeId)` | 내 매장이 아니면 403 |
 | 매출 | `SalesService.saveOrders(storeId, List<PosOrder>)` | POS 주문 저장. 같은 `external_order_id` 는 무시한다 |
 | 연동 | `IntegrationService.checkPosIntegration(storeId, integrationId)` | 이 매장의 POS 연동(`TOSS_PLACE`)이 아니면(없음 · 다른 매장 · 다른 종류) 400. `status` 는 보지 않는다 (연결 해제 후 데이터 보존 범위 미정) |
+| 연동 | `IntegrationService.getConnections(storeId, IntegrationProvider)` | 매장의 그 종류 연동들의 연결 상태 `List<IntegrationConnectionResponse>` (번호 · 종류 · 상태 · 마지막 동기화 시각, 번호 순). 없으면 빈 목록. 매장 권한은 부르는 쪽이 확인한다 |
 | 메뉴 | `MenuService.resolve(storeId, integrationId, posMenuCode, List<String> optionCodes)` | 그 POS 연동의 연결로 코드 → `menuId` 와 옵션별 `menuId` (못 찾으면 null) |
 | 메뉴 | `RecipeService.usageOf(menuId, List<OptionQty> options, at)` | **메뉴 1개 기준** 품목별 사용량 `Map<itemId, BigDecimal>` |
 | 재고 | `InventoryService.deductForSale(orderItemId)` | `resolve` → `usageOf` × 차감 수량 → 장부 기록 → `deduct_status` 변경 |
@@ -125,6 +126,23 @@
 - AI 레시피는 초안이다. 사용자가 확인하고 추가/저장을 고르면 서버가 품목 · 단위 · 원가를 다시 검증한 뒤 운영 레시피로 반영한다. 별도의 승인 대기는 만들지 않는다.
 - 신규 재료 단가처럼 확인되지 않은 수치를 만들어 넣지 않는다.
 - 앱에 메뉴를 등록했다고 POS 판매를 시작하거나 자동 발주로 이어가지 않는다.
+
+## 입출금 조회
+
+매출 탭의 입출금 보기(UF-17 5 · 6단계)다. API는 `GET /api/stores/{storeId}/sales/cashflow`(기간 합계 · 날짜별) · `…/cashflow/transactions`(거래 내역)다.
+
+1. 날짜 기준은 **금융 거래일**, `bank_transaction.txn_at` 의 한국 시간 날짜다. 매출(POS 판매일 기준)과 합산하지 않는다. 순입출금(입금 − 출금)은 예상 이익이 아니다.
+2. 조회에 넣기로 한 계좌(`bank_account.is_included`)의 거래만 센다. 해지한 계좌(`CLOSED`)도 과거 거래는 넣는다.
+3. 날짜만 받은 거래(`txn_time_precision = DATE`)는 `txn_at` 이 그날 00:00이다. 응답에 정밀도를 그대로 주고, 화면은 시각을 보여 주지 않는다.
+4. **받지 못한 날은 0이 아니라 `null`** 이다. 받은 범위는 금융(`OPEN_BANKING`) 연동의 마지막 동기화 시각(`last_synced_at`)으로 정한다.
+   - 해제하지 않은 연동이 있으면 그중 가장 이른 마지막 동기화 시각까지 받은 것으로 본다. 그중 하나라도 한 번도 받지 않았으면 받은 범위가 없다.
+   - 모두 해제했으면 마지막으로 받은 시각까지만 받은 것으로 본다.
+   - 금융 연동이 없으면 받은 범위가 없다. 응답의 연동 목록이 비어 있으면 화면은 "연동 안 됨"을 보여 준다.
+   - 받은 범위 밖이라도 거래가 들어온 날은 그대로 보여 준다.
+   - 받은 날이 하루도 없으면 기간 합계도 `null` 이다.
+5. 분류가 `NEEDS_CHECK` 인 거래는 그대로 내보내고 화면이 "확인 필요"로 보여 준다. 분류 수정 · 비용 연결은 비용 관리(UF-18)에서 한다.
+6. 기간은 시작일 · 종료일을 모두 포함하고 최대 366일이다. 시작일이 종료일보다 늦거나 366일을 넘으면 400.
+7. 거래 내역은 최근 거래부터 보여 준다 (`txn_at` · 번호 내림차순, 정렬은 서버가 정한다).
 
 ## 운영 분석
 

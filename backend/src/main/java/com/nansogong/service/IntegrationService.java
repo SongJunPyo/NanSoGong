@@ -1,5 +1,6 @@
 package com.nansogong.service;
 
+import com.nansogong.dto.IntegrationConnectionResponse;
 import com.nansogong.model.Integration;
 import com.nansogong.model.IntegrationProvider;
 import com.nansogong.repository.IntegrationRepository;
@@ -9,8 +10,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.List;
+
 /**
- * 연동 (POS · 공급처 · 금융). 지금은 판매 저장이 부르는 POS 연동 확인만 있다 (#66, #54 합의 3).
+ * 연동 (POS · 공급처 · 금융). 지금은 판매 저장이 부르는 POS 연동 확인(#66, #54 합의 3)과 연결 상태 조회(#69)만 있다.
  * TODO: 공용 BusinessException 이 생기면 ResponseStatusException 을 업무 예외로 바꾼다.
  */
 @Service
@@ -33,5 +36,16 @@ public class IntegrationService {
         if (integration.getProvider() != IntegrationProvider.TOSS_PLACE) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "POS 연동이 아닙니다: " + integrationId);
         }
+    }
+
+    /**
+     * 매장의 한 종류 연동들의 연결 상태 (번호 순). 연동이 없으면 빈 목록.
+     * 부르는 쪽이 checkOwner 를 이미 했다고 보고 매장 권한을 다시 확인하지 않는다 (입출금 조회 #69 가 부른다).
+     */
+    @Transactional(readOnly = true)
+    public List<IntegrationConnectionResponse> getConnections(Long storeId, IntegrationProvider provider) {
+        return integrationRepository.findByStoreIdAndProviderOrderByIdAsc(storeId, provider).stream()
+                .map(IntegrationConnectionResponse::from)
+                .toList();
     }
 }
