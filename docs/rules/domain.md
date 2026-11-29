@@ -38,7 +38,7 @@
 | 매출 | `SalesService.saveOrders(storeId, integrationId, List<PosOrder>)` | POS 주문 저장 → `SalesSaveResult`. 맨 앞에서 `checkPosIntegration` 이 실패하면 400, 아무것도 저장하지 않는다. 결과는 새로 저장 · 취소 반영 · 변화 없음 수, 실패한 주문번호. 같은 (`integration_id`, `external_order_id`) 가 다시 오면 새로 저장하지 않고 늘어난 취소 수량만 반영한다 ([판매 → 재고 차감](#판매--재고-차감) 12 ~ 15) |
 | 매출 | `SalesService.getItemForDeduct(salesOrderItemId)` | 차감할 판매 항목 → `SalesDeductTarget` (매장 · 연동 · POS 코드 · 옵션 · 수량 · 취소 수량 · 판매 시각). 없으면 404. **부르는 쪽 트랜잭션 안에서만** 부를 수 있고(밖이면 `IllegalTransactionStateException`), 그 트랜잭션이 끝날 때까지 주문 행을 잠근다 |
 | 매출 | `SalesService.markDeductStatus(salesOrderItemId, status, processingError)` | 차감 결과(`DONE` · `NEEDS_FIX` · `SKIPPED`)를 부르는 쪽 트랜잭션에 함께 기록한다 (트랜잭션 밖이면 `IllegalTransactionStateException`). 단독으로 불려도 주문 행을 먼저 잠근 뒤 상태를 읽어서, 동시에 와도 `DONE` 이후 전환은 거부된다. 바뀐 칸만 저장한다 ([판매 → 재고 차감](#판매--재고-차감) 10 · 17) |
-| 매출 | `SalesService.findItemIdsByDeductStatus(status, oldestFirst, limit)` | 차감 상태별 판매 항목 번호 (차감 작업용, 잠그지 않음) |
+| 매출 | `SalesService.findItemIdsByDeductStatus(status, afterId, limit)` | 차감 상태별 판매 항목 번호 중 `afterId` 보다 큰 것을 번호 순으로 `limit` 개 (차감 작업이 끝까지 넘겨 보는 용도, 잠그지 않음) |
 | 매출 | `SalesService.findDeductedItemsWithCancel(updatedSince, afterId, limit)` | `DONE` 이고 취소가 있으며 그 뒤에 바뀐 항목 중 번호가 `afterId` 보다 큰 것 → `SalesCanceledItem` (번호 · 누적 취소 수량). 번호 순. 다음 페이지는 마지막 번호를 `afterId` 로 (처음은 0) |
 | 연동 | `IntegrationService.checkPosIntegration(storeId, integrationId)` | 이 매장의 POS 연동(`TOSS_PLACE`)이 아니면(없음 · 다른 매장 · 다른 종류) 400. `status` 는 보지 않는다 (연결 해제 후 데이터 보존 범위 미정) |
 | 연동 | `IntegrationService.getConnections(storeId, IntegrationProvider)` | 매장의 그 종류 연동들의 연결 상태 `List<IntegrationConnectionResponse>` (번호 · 종류 · 상태 · 마지막 동기화 시각, 번호 순). 없으면 빈 목록. 매장 권한은 부르는 쪽이 확인한다 |
@@ -86,7 +86,7 @@
 21. 환원량 = 판매 차감량 × (지금 누적 취소 − 이미 환원한 누적 취소) / 판매 수량. 전부 취소되면 남은 양을 그대로 되돌려 합이 정확히 0 이 되게 한다. 환원 행은 되돌리는 판매 차감 행(`reversed_inventory_transaction_id`)과 그 행의 단가를 쓴다.
 22. 발생 시각: 판매 차감은 `ordered_at`, 취소 환원은 주문의 `canceled_at` (없거나 판매 시각보다 이르거나 미래면 처리 시각).
 23. 판매가 전부 취소된 뒤 처음 차감하면 장부 없이 `DONE` 이다.
-24. 차감은 판매 저장과 따로 **1분마다 작업(`InventoryDeductJob`)** 이 한다: `PENDING` 을 오래된 것부터 200개 차감하고, `DONE` 중 최근 7일 안에 바뀐 취소 후보를 번호 순으로 200개씩 끝까지 넘겨 보며 아직 반영하지 않은 것을 환원한다 (한 회차 최대 200건, 남은 것은 다음 회차). 이미 반영한 후보가 앞에 많아도 뒤의 새 취소를 놓치지 않게 하려는 것이다. 작업은 `app.inventory.deduct-job-enabled` (기본 `true`) 로 끄고 켠다. `NEEDS_FIX` 는 1시간마다 최근 것부터 200개 다시 시도한다 (메뉴 연결 · 레시피를 고치면 그때 차감된다). 판매 항목마다 따로 커밋하고, 실패한 항목은 상태가 그대로라 다음 회차에 다시 한다.
+24. 차감은 판매 저장과 따로 **1분마다 작업(`InventoryDeductJob`)** 이 한다: `PENDING` 을 오래된 것(번호 순)부터 200건 차감하고 (예외가 난 항목은 건너뛰고 그 뒤를 처리), `DONE` 중 최근 7일 안에 바뀐 취소 후보를 번호 순으로 200개씩 끝까지 넘겨 보며 아직 반영하지 않은 것을 환원한다 (한 회차 최대 200건, 남은 것은 다음 회차). 이미 반영한 후보가 앞에 많아도 뒤의 새 취소를 놓치지 않게 하려는 것이다. 작업은 `app.inventory.deduct-job-enabled` (기본 `true`) 로 끄고 켠다. `NEEDS_FIX` 는 1시간마다 번호 순으로 **끝까지** 다시 시도한다 (메뉴 연결 · 레시피를 고치면 그때 차감된다). 고치지 않은 항목이 앞에 많아도 다른 판매 · 다른 매장의 재시도가 밀리지 않게 하려는 것이다. 판매 항목마다 따로 커밋하고, 실패한 항목은 상태가 그대로라 다음 회차에 다시 한다.
 25. 판매 차감의 단가(`unit_cost`)는 아직 비워 둔다. 단가 조회 계약(#72)이 생기면 판매 시각의 단가를 넣는다.
 
 ## 재고 계산

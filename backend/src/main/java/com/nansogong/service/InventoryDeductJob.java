@@ -20,8 +20,9 @@ import java.util.Set;
 /**
  * 판매 재고 차감 작업 (구현-3-5). POS 판매 저장(saveOrders)은 PENDING 으로만 두고, 이 작업이 모아서 차감한다.
  * - 1분마다: PENDING 차감 + 차감 끝난 판매의 늘어난 취소 환원
- * - 1시간마다: NEEDS_FIX 다시 시도 (메뉴 연결 · 레시피를 고쳤으면 그때 차감된다)
+ * - 1시간마다: NEEDS_FIX 전부 다시 시도 (메뉴 연결 · 레시피를 고쳤으면 그때 차감된다)
  * 판매 항목마다 따로 커밋한다: 한 줄이 실패해도 나머지는 계속하고, 실패한 줄은 상태가 그대로라 다음 회차에 다시 한다.
+ * 대상은 모두 번호 순 커서로 넘겨 본다: 앞쪽에 실패 · 미수정 항목이 쌓여도 뒤의 항목이 밀려나지 않는다.
  *
  * app.inventory.deduct-job-enabled=false 면 등록하지 않는다 (기본 true: application.yml · AppProperties.Inventory,
  * 테스트는 src/test/resources/config/application.yml 에서 끈다).
@@ -51,12 +52,25 @@ public class InventoryDeductJob {
     @Scheduled(cron = "0 30 * * * *", zone = "Asia/Seoul")
     @SchedulerLock(name = "inventoryRetryNeedsFix", lockAtMostFor = "PT10M")
     public void retryNeedsFix() {
-        run("NEEDS_FIX 재시도", salesService.findItemIdsByDeductStatus(SalesDeductStatus.NEEDS_FIX, false, BATCH_SIZE));
+        retryNeedsFix(BATCH_SIZE);
     }
 
-    /** PENDING 을 오래된 것부터 차감한다 */
+    /** PENDING 을 오래된 것(번호 순)부터 BATCH_SIZE 건 처리한다. 계속 실패하는 항목은 건너뛰고 뒤의 항목을 처리한다 */
     int deductPending() {
-        return run("차감", salesService.findItemIdsByDeductStatus(SalesDeductStatus.PENDING, true, BATCH_SIZE));
+        return deductPending(BATCH_SIZE);
+    }
+
+    /** (public: 흐름 테스트가 작은 pageSize 로 부른다) */
+    public int deductPending(int pageSize) {
+        return run("차감", SalesDeductStatus.PENDING, pageSize, BATCH_SIZE);
+    }
+
+    /**
+     * NEEDS_FIX 를 번호 순으로 끝까지 넘겨 보며 다시 시도한다. 고치지 않은 항목이 앞에 많아도
+     * 뒤의(다른 매장 것 포함) 고친 항목이 차감된다. (public: 흐름 테스트가 작은 pageSize 로 부른다)
+     */
+    public int retryNeedsFix(int pageSize) {
+        return run("NEEDS_FIX 재시도", SalesDeductStatus.NEEDS_FIX, pageSize, Integer.MAX_VALUE);
     }
 
     int applyCancels() {
@@ -111,19 +125,43 @@ public class InventoryDeductJob {
         return InventoryTransaction.cancelKey(c.salesOrderItemId(), c.canceledQuantity());
     }
 
-    private int run(String label, List<Long> ids) {
+    /**
+     * status 인 판매 항목을 번호 순으로 pageSize 개씩 넘겨 가며 차감한다. 예외 없이 처리한 것이 maxHandled 건이 되면 멈춘다.
+     * 예외가 난 항목은 상태가 그대로라 다음 회차에 다시 하고, 이번 회차는 그 뒤의 항목으로 넘어간다.
+     *
+     * @return 차감 완료(DONE)된 건수
+     */
+    private int run(String label, SalesDeductStatus status, int pageSize, int maxHandled) {
+        int handled = 0;
+        int failed = 0;
         int done = 0;
-        for (Long id : ids) {
-            try {
-                if (inventoryDeductService.deductForSale(id) == SalesDeductStatus.DONE) {
-                    done++;
-                }
-            } catch (RuntimeException e) {
-                log.warn("판매 재고 {} 실패: salesOrderItemId={}", label, id, e);
+        long afterId = 0;
+        while (handled < maxHandled) {
+            List<Long> ids = salesService.findItemIdsByDeductStatus(status, afterId, pageSize);
+            if (ids.isEmpty()) {
+                break;
             }
+            for (Long id : ids) {
+                if (handled >= maxHandled) {
+                    break;
+                }
+                try {
+                    if (inventoryDeductService.deductForSale(id) == SalesDeductStatus.DONE) {
+                        done++;
+                    }
+                    handled++;
+                } catch (RuntimeException e) {
+                    failed++;
+                    log.warn("판매 재고 {} 실패: salesOrderItemId={}", label, id, e);
+                }
+            }
+            if (ids.size() < pageSize) {
+                break;
+            }
+            afterId = ids.getLast();
         }
-        if (!ids.isEmpty()) {
-            log.info("판매 재고 {}: 대상 {}건, 차감 완료 {}건", label, ids.size(), done);
+        if (handled + failed > 0) {
+            log.info("판매 재고 {}: 처리 {}건 (차감 완료 {}건), 실패 {}건", label, handled, done, failed);
         }
         return done;
     }

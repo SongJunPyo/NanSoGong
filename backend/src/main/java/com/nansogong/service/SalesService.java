@@ -145,12 +145,12 @@ public class SalesService {
 
     /**
      * 차감 상태가 status 인 판매 항목 번호 (재고 차감 작업이 모아서 처리한다). 잠그지 않는다: 처리할 때 getItemForDeduct 가 잠근다.
-     * oldestFirst: true 면 오래된 것부터 (PENDING), false 면 최근 것부터 (NEEDS_FIX 재시도: 최근에 고친 메뉴일 가능성이 크다)
+     * 번호가 afterId 보다 큰 것을 번호 순으로 limit 개. 다음 페이지는 마지막 번호를 afterId 로 넘겨 받는다 (처음은 0).
+     * 앞쪽 항목이 계속 실패하거나 고쳐지지 않아도 뒤의 항목까지 넘겨 볼 수 있게 한다.
      */
     @Transactional(readOnly = true)
-    public List<Long> findItemIdsByDeductStatus(SalesDeductStatus status, boolean oldestFirst, int limit) {
-        Sort sort = oldestFirst ? Sort.by("id") : Sort.by(Sort.Direction.DESC, "id");
-        return salesOrderItemRepository.findIdsByDeductStatus(status, PageRequest.of(0, limit, sort));
+    public List<Long> findItemIdsByDeductStatus(SalesDeductStatus status, long afterId, int limit) {
+        return salesOrderItemRepository.findIdsByDeductStatus(status, afterId, PageRequest.of(0, limit, Sort.by("id")));
     }
 
     /**

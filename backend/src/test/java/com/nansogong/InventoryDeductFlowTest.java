@@ -175,13 +175,13 @@ class InventoryDeductFlowTest {
     }
 
     /**
-     * 1분 작업 한 회차. 작업은 모든 매장을 오래된 것부터 BATCH_SIZE 만큼 처리하므로, 다른 테스트가 남긴 PENDING 이 많으면
+     * 1분 작업 한 회차. 작업은 모든 매장을 오래된 것부터 BATCH_SIZE 건 처리하므로, 다른 테스트가 남긴 PENDING 이 많으면
      * 이 테스트의 판매가 뒤로 밀린다. 남은 PENDING 이 없어질 때까지 (최대 20번) 돌린다.
      */
     private void runJob() {
         for (int i = 0; i < 20; i++) {
             job.deductSales();
-            if (salesService.findItemIdsByDeductStatus(SalesDeductStatus.PENDING, true, 1).isEmpty()) {
+            if (salesService.findItemIdsByDeductStatus(SalesDeductStatus.PENDING, 0, 1).isEmpty()) {
                 return;
             }
         }
@@ -342,6 +342,29 @@ class InventoryDeductFlowTest {
         assertThat(item(unmapped).getProcessingError()).isNull();
         assertThat(item(unmappedOption).getDeductStatus()).isEqualTo(SalesDeductStatus.NEEDS_FIX);
         assertThat(stock(milkId)).isEqualByComparingTo("9800");
+    }
+
+    @Test
+    void 고치지_않은_NEEDS_FIX_가_많아도_고친_판매를_모두_다시_시도해_차감한다() {
+        // 고친 판매(M998)를 맨 앞 · 맨 뒤에 두고 고치지 않은 판매(M997)를 사이에 둔다.
+        // 한 번에 정해진 개수만 보면 어느 쪽이든 밀려난다 (예전에는 최근 것부터 200건만 봤다)
+        Long oldest = save("N-1", SalesOrderStatus.COMPLETED, line("M998", 1));
+        List<Long> unfixed = List.of(
+                save("N-2", SalesOrderStatus.COMPLETED, line("M997", 1)),
+                save("N-3", SalesOrderStatus.COMPLETED, line("M997", 1)),
+                save("N-4", SalesOrderStatus.COMPLETED, line("M997", 1)));
+        Long newest = save("N-5", SalesOrderStatus.COMPLETED, line("M998", 1));
+        runJob();
+        assertThat(item(oldest).getDeductStatus()).isEqualTo(SalesDeductStatus.NEEDS_FIX);
+        assertThat(item(newest).getDeductStatus()).isEqualTo(SalesDeductStatus.NEEDS_FIX);
+
+        map("M998", "", latteId);
+        job.retryNeedsFix(1);   // 한 페이지 1건: 번호 순으로 끝까지 넘겨 봐야 둘 다 닿는다
+
+        assertThat(item(oldest).getDeductStatus()).isEqualTo(SalesDeductStatus.DONE);
+        assertThat(item(newest).getDeductStatus()).isEqualTo(SalesDeductStatus.DONE);
+        assertThat(unfixed).allSatisfy(id -> assertThat(item(id).getDeductStatus()).isEqualTo(SalesDeductStatus.NEEDS_FIX));
+        assertThat(stock(milkId)).isEqualByComparingTo("9600");
     }
 
     @Test
