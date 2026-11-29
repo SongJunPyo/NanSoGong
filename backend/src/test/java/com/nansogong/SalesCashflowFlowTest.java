@@ -81,6 +81,7 @@ class SalesCashflowFlowTest {
                 .andExpect(jsonPath("$.inAmount").value(105000))
                 .andExpect(jsonPath("$.outAmount").value(100000))
                 .andExpect(jsonPath("$.netAmount").value(5000))
+                .andExpect(jsonPath("$.receivedFrom").value("2026-11-01"))                 // 조회 계좌의 가장 이른 거래 날짜
                 .andExpect(jsonPath("$.syncedUntil").value("2026-11-03T03:00:00Z"))
                 .andExpect(jsonPath("$.connections[0].integrationId").value(finId))
                 .andExpect(jsonPath("$.connections[0].status").value("CONNECTED"))
@@ -143,6 +144,7 @@ class SalesCashflowFlowTest {
         call(get(emptyUrl).param("from", "2026-11-01").param("to", "2026-11-02"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.connections", hasSize(0)))
+                .andExpect(jsonPath("$.receivedFrom").value(nullValue()))
                 .andExpect(jsonPath("$.syncedUntil").value(nullValue()))
                 .andExpect(jsonPath("$.inAmount").value(nullValue()))
                 .andExpect(jsonPath("$.netAmount").value(nullValue()))
@@ -163,6 +165,39 @@ class SalesCashflowFlowTest {
                 .andExpect(jsonPath("$.connections[0].lastSyncedAt").value(nullValue()))
                 .andExpect(jsonPath("$.syncedUntil").value(nullValue()))
                 .andExpect(jsonPath("$.days[0].inAmount").value(nullValue()));
+    }
+
+    @Test
+    void 수집_시작_전_날짜는_0이_아니라_null() throws Exception {
+        // 조회에서 뺀 계좌의 더 이른 거래는 시작을 앞당기지 않는다
+        newTxn(excludedAccountId, "2026-10-31T09:00:00+09:00", "TIME", "IN", "7000", "OTHER", "개인 입금 2");
+
+        call(get(url).param("from", "2026-10-30").param("to", "2026-11-01"))
+                .andExpect(jsonPath("$.receivedFrom").value("2026-11-01"))
+                .andExpect(jsonPath("$.days[0].inAmount").value(nullValue()))      // 10-30: 수집 시작 전
+                .andExpect(jsonPath("$.days[1].outAmount").value(nullValue()))     // 10-31: 수집 시작 전 (제외 계좌 거래만 있음)
+                .andExpect(jsonPath("$.days[2].inAmount").value(105000))
+                .andExpect(jsonPath("$.inAmount").value(105000));                  // 합계도 받은 날만
+        // 리뷰 재현: 거래를 받기 훨씬 전 기간은 합계까지 모두 null
+        call(get(url).param("from", "2025-01-01").param("to", "2025-01-31"))
+                .andExpect(jsonPath("$.days", hasSize(31)))
+                .andExpect(jsonPath("$.days[0].inAmount").value(nullValue()))
+                .andExpect(jsonPath("$.days[30].netAmount").value(nullValue()))
+                .andExpect(jsonPath("$.inAmount").value(nullValue()))
+                .andExpect(jsonPath("$.netAmount").value(nullValue()));
+    }
+
+    @Test
+    void 계좌를_모두_조회에서_빼면_받은_범위가_없다() throws Exception {
+        jdbc.update("UPDATE bank_account SET is_included = false WHERE store_id = ?", storeId);
+
+        call(get(url).param("from", "2026-11-01").param("to", "2026-11-02"))
+                .andExpect(jsonPath("$.receivedFrom").value(nullValue()))
+                .andExpect(jsonPath("$.inAmount").value(nullValue()))
+                .andExpect(jsonPath("$.days[0].inAmount").value(nullValue()))
+                .andExpect(jsonPath("$.days[1].outAmount").value(nullValue()));
+        call(get(url + "/transactions").param("from", "2026-11-01").param("to", "2026-11-02"))
+                .andExpect(jsonPath("$.content", hasSize(0)));
     }
 
     @Test

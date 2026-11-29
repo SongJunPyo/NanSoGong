@@ -61,6 +61,9 @@ public class SalesCashflowService {
         List<IntegrationConnectionResponse> connections = integrationService.getConnections(storeId, IntegrationProvider.OPEN_BANKING);
         Instant syncedUntil = syncedUntil(connections);
         LocalDate lastReceivedDate = syncedUntil == null ? null : LocalDate.ofInstant(syncedUntil, KST);
+        // 받은 범위의 시작: 조회에 넣기로 한 계좌의 가장 이른 거래 날짜. 그 전은 수집 시작 전이다 (#77 리뷰)
+        String first = bankTransactionRepository.findFirstKoreanDate(storeId);
+        LocalDate receivedFrom = first == null ? null : LocalDate.parse(first);
 
         Map<LocalDate, BankTransactionRepository.DailyAmount> byDate = bankTransactionRepository
                 .sumByKoreanDate(storeId, startOf(from), startOf(to.plusDays(1))).stream()
@@ -72,8 +75,9 @@ public class SalesCashflowService {
         boolean anyReceived = false;
         for (LocalDate date = from; !date.isAfter(to); date = date.plusDays(1)) {
             BankTransactionRepository.DailyAmount sum = byDate.get(date);
-            // 거래가 들어온 날은 그대로 보여 준다. 거래가 없는 날은 받은 범위 안이면 0, 밖이면 받지 못한 날(null)
-            boolean received = sum != null || (lastReceivedDate != null && !date.isAfter(lastReceivedDate));
+            // 거래가 들어온 날은 그대로 보여 준다. 거래가 없는 날은 받은 범위(receivedFrom ~ 마지막 동기화 날짜) 안이면 0, 밖이면 받지 못한 날(null)
+            boolean received = sum != null || (receivedFrom != null && lastReceivedDate != null
+                    && !date.isBefore(receivedFrom) && !date.isAfter(lastReceivedDate));
             if (!received) {
                 days.add(new SalesCashflowResponse.Day(date, null, null, null));
                 continue;
@@ -88,8 +92,8 @@ public class SalesCashflowService {
         }
 
         return anyReceived
-                ? new SalesCashflowResponse(from, to, totalIn, totalOut, totalIn.subtract(totalOut), syncedUntil, connections, days)
-                : new SalesCashflowResponse(from, to, null, null, null, syncedUntil, connections, days);
+                ? new SalesCashflowResponse(from, to, totalIn, totalOut, totalIn.subtract(totalOut), receivedFrom, syncedUntil, connections, days)
+                : new SalesCashflowResponse(from, to, null, null, null, receivedFrom, syncedUntil, connections, days);
     }
 
     /** 기간의 거래 내역. 최근 거래부터 (정렬은 서버가 정한다) */

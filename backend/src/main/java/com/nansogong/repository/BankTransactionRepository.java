@@ -35,6 +35,19 @@ public interface BankTransactionRepository extends JpaRepository<BankTransaction
             """, nativeQuery = true)
     List<DailyAmount> sumByKoreanDate(@Param("storeId") Long storeId, @Param("from") Instant from, @Param("to") Instant to);
 
+    /**
+     * 조회에 넣기로 한 계좌의 가장 이른 거래 날짜 (한국 시간 YYYY-MM-DD). 거래가 없으면 null.
+     * 입출금 조회의 "받은 범위" 시작으로 쓴다 (그 전은 수집 시작 전이라 0 이 아니라 받지 못한 날).
+     */
+    @Query(value = """
+            SELECT to_char(min(t.txn_at) AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD')
+            FROM bank_transaction t
+            JOIN bank_account a ON a.bank_account_id = t.bank_account_id
+            WHERE t.store_id = :storeId
+              AND a.is_included
+            """, nativeQuery = true)
+    String findFirstKoreanDate(@Param("storeId") Long storeId);
+
     /** sumByKoreanDate 한 줄 */
     interface DailyAmount {
         String getDay();
