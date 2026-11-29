@@ -5,10 +5,12 @@ import com.nansogong.dto.MenuCostResponse;
 import com.nansogong.dto.MenuCostResponse.Line;
 import com.nansogong.dto.MenuCostResponse.Status;
 import com.nansogong.model.ItemCost;
+import com.nansogong.model.ItemCostSource;
 import com.nansogong.model.Menu;
 import com.nansogong.repository.ItemCostRepository;
 import com.nansogong.repository.MenuRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,13 +19,17 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 /**
- * 메뉴 원가 · 원가율 · 1개당 매출총이익 (UF-15 ④).
+ * 메뉴 원가 · 원가율 · 1개당 매출총이익 (UF-15 ④), 그리고 품목 단가 이력(item_cost) 계약 메서드 (#72, #54 합의 7).
  * 원가 = Σ(레시피 사용량 × 그 시점 단가). 레시피는 usageOf 와 같은 기준(at 시점, applies_to = ALL)으로 쓴다.
  * 단가가 없으면 0 으로 채우지 않는다 (docs/rules: 부족한 원가를 임의의 값으로 채우지 않음).
  */
@@ -36,6 +42,60 @@ public class MenuCostService {
     private final InventoryItemService inventoryItemService;   // 품목(준표)은 service 로만 부른다
     private final MenuRepository menuRepository;
     private final ItemCostRepository itemCostRepository;
+
+    /** 단가 칸 item_cost.unit_cost DECIMAL(19,4): 소수 4자리 · 정수 15자리까지 */
+    private static final int UNIT_COST_SCALE = 4;
+    private static final int UNIT_COST_INTEGER_DIGITS = 15;
+
+    /**
+     * 품목별로 at 시각에 적용되는 관리 단위 단가 (#72. 준표 재고 판매 차감 · 폐기 · 손실이 부른다).
+     * 단가 기록이 없거나 다른 매장 품목은 맵에서 뺀다. 미래부터 적용되는 단가는 쓰지 않는다.
+     * 서버 안에서 부르는 메서드라 checkOwner 를 하지 않는다 (부르는 쪽이 이미 확인한다).
+     *
+     * @return itemId → 관리 단위 1당 단가
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, BigDecimal> unitCostsAt(Long storeId, Collection<Long> itemIds, Instant at) {
+        if (itemIds == null || itemIds.isEmpty()) {
+            return Map.of();
+        }
+        return itemCostRepository.findLatestByStoreIdAndItemIds(storeId, new HashSet<>(itemIds), at).stream()
+                .collect(Collectors.toMap(ItemCost::getItemId, ItemCost::getUnitCost));
+    }
+
+    /**
+     * 직접 입력한 단가 한 줄 추가 (#72, 출처 MANUAL. 준표 품목 등록 · 수정 API가 같은 트랜잭션에서 부른다).
+     * 값이 바뀌었을 때만 부르는 것과 item.unit_cost 사본 갱신은 부르는 쪽이 한다. checkOwner 를 하지 않는다.
+     * 적용 시각은 DB 정밀도(마이크로초)로 맞춰 저장한다.
+     *
+     * @throws ResponseStatusException 400: 값이 비었거나 · 단가가 음수 · DECIMAL(19,4) 를 넘거나 · 이 매장 품목이 아닐 때
+     *                                 409: 같은 품목에 같은 적용 시각 단가가 이미 있을 때
+     */
+    @Transactional
+    public void recordManualCost(Long storeId, Long itemId, BigDecimal unitCost, Instant effectiveFrom) {
+        if (itemId == null || unitCost == null || effectiveFrom == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "품목 · 단가 · 적용 시각은 비울 수 없습니다");
+        }
+        if (unitCost.signum() < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "단가는 0 이상이어야 합니다");
+        }
+        BigDecimal normalized = unitCost.stripTrailingZeros();
+        if (normalized.scale() > UNIT_COST_SCALE || normalized.precision() - normalized.scale() > UNIT_COST_INTEGER_DIGITS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "단가는 소수 넷째 자리 · 정수 15자리까지입니다");
+        }
+        inventoryItemService.validateSameStore(storeId, List.of(itemId));   // 없거나 다른 매장 품목이면 400
+        Instant from = effectiveFrom.truncatedTo(ChronoUnit.MICROS);
+        if (itemCostRepository.existsByItemIdAndEffectiveFrom(itemId, from)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "같은 적용 시각의 단가가 이미 있습니다");
+        }
+        try {
+            // 바로 반영해서 UNIQUE (item_id, effective_from) 위반을 여기서 받는다 (커밋 때 터지면 부르는 쪽에서 500 이 된다).
+            // 동시에 들어온 두 요청이 위 확인을 함께 통과해도 늦은 쪽은 409
+            itemCostRepository.saveAndFlush(ItemCost.create(storeId, itemId, unitCost, from, ItemCostSource.MANUAL, null));
+        } catch (DataIntegrityViolationException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "같은 적용 시각의 단가가 이미 있습니다");
+        }
+    }
 
     @Transactional(readOnly = true)
     public MenuCostResponse getCost(Long memberId, Long storeId, Long menuId, Instant at) {

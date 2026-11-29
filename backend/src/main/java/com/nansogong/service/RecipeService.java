@@ -24,6 +24,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.stream.Stream;
 
 /**
  * 레시피. 바꿀 때는 기존 행을 지우지 않고 닫는다(valid_to): 지난 판매의 재고 계산이 그때 레시피로 남는다.
@@ -49,6 +51,10 @@ public class RecipeService {
     /**
      * 레시피 저장 (통째로 교체): 지금 레시피 행을 모두 닫고, 받은 내용으로 새 행을 만든다.
      * 검사: 내 매장 · 이 매장 메뉴 · 이 매장 품목(아니면 404) · 사용 중 품목 · 같은 품목 두 번 금지 · 기본 메뉴는 양수 / 옵션은 0 이 아닌 값
+     * 판매 차감이 빈 결과 · 음수를 받지 않게 (#71, #54 합의 4 · 5):
+     * - 기본 메뉴는 재료가 한 줄 이상이어야 한다. 재고를 쓰지 않는 메뉴는 POS 메뉴 연결에서 '제외'로 둔다
+     * - 기본 메뉴에는 ALL 줄이 한 줄 이상 있어야 한다 (usageOf 가 ALL 줄만 읽는 동안)
+     * - 기본 레시피 + 옵션 1개를 주문 유형별로 더해 음수가 되는 품목이 있으면 400 (옵션을 저장할 때도, 기본 레시피를 바꿀 때도)
      */
     @Transactional
     public RecipeResponse saveRecipe(Long memberId, Long storeId, Long menuId, RecipeSaveRequest request) {
@@ -56,8 +62,22 @@ public class RecipeService {
         // 메뉴 행을 잠근다: 같은 메뉴를 동시에 저장해도 '닫기 → 새로 넣기'가 한 번에 하나씩만 돌아서 열린 레시피가 2벌이 되지 않는다
         Menu menu = menuRepository.findByIdAndStoreIdForUpdate(menuId, storeId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "메뉴를 찾을 수 없습니다"));
+        if (menu.isOption()) {
+            // 기본 메뉴 행도 잠근다: 기본 레시피 저장과 동시에 돌아서 각각은 통과했는데 합치면 음수가 되는 일을 막는다
+            menuRepository.findByIdAndStoreIdForUpdate(menu.getParentMenuId(), storeId);
+        }
 
         List<RecipeSaveRequest.Line> lines = request.items();
+        if (!menu.isOption() && lines.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "메뉴 레시피에는 재료가 한 줄 이상 있어야 합니다. 재고를 쓰지 않는 메뉴는 POS 메뉴 연결에서 '제외'로 두세요");
+        }
+        // 지금 usageOf 는 ALL 줄만 읽는다: 주문 유형 전용 줄만 있으면 차감할 때 레시피 없음(NEEDS_FIX)이 된다.
+        // 주문 유형별 계산이 생기기 전까지는 기본 메뉴에 ALL 줄이 한 줄 이상 있어야 한다
+        if (!menu.isOption() && lines.stream().noneMatch(line -> line.appliesTo() == null || line.appliesTo() == RecipeAppliesTo.ALL)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "메뉴 레시피에는 전체(ALL) 주문에 쓰는 재료가 한 줄 이상 있어야 합니다");
+        }
         Set<Long> itemIds = new HashSet<>();
         for (RecipeSaveRequest.Line line : lines) {
             if (!itemIds.add(line.itemId())) {
@@ -76,6 +96,9 @@ public class RecipeService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "사용 중지된 품목은 레시피에 넣을 수 없습니다: " + item.name());
             }
         }
+        checkNotOverDeducted(storeId, menu, lines.stream()
+                .map(line -> new Portion(line.itemId(), line.quantity(), line.appliesTo() == null ? RecipeAppliesTo.ALL : line.appliesTo()))
+                .toList());
 
         Instant now = Instant.now();   // 잠금을 얻은 뒤의 시각 → 뒤에 저장한 쪽이 항상 더 늦은 시각
         recipeItemRepository.findByMenuIdAndValidToIsNull(menuId).forEach(old -> old.close(now));   // 지금 레시피 닫기
@@ -132,6 +155,73 @@ public class RecipeService {
         for (RecipeItem r : recipe) {
             usage.merge(r.getItemId(), r.getQuantity().multiply(times), BigDecimal::add);
         }
+    }
+
+    /** 레시피 한 줄을 검사용으로: 품목 · 사용량 · 적용 주문 유형 (저장 요청 줄과 저장된 행을 같은 모양으로 비교) */
+    private record Portion(Long itemId, BigDecimal quantity, RecipeAppliesTo appliesTo) {
+        static Portion of(RecipeItem r) {
+            return new Portion(r.getItemId(), r.getQuantity(), r.getAppliesTo());
+        }
+    }
+
+    /** 사용량을 따로 따지는 주문 유형. ALL 줄은 두 유형 모두에 들어간다 */
+    private static final List<RecipeAppliesTo> ORDER_TYPES = List.of(RecipeAppliesTo.DINE_IN, RecipeAppliesTo.TAKEOUT_DELIVERY);
+
+    /**
+     * 기본 레시피 + 옵션 1개(1회)를 더해 음수가 되는 품목이 있으면 400 (#71, #54 합의 5).
+     * 옵션을 저장하면 지금 기본 레시피와, 기본 레시피를 저장하면 지금 옵션들과 하나씩 맞춰 본다.
+     * 옵션 여러 개 · 수량 2 이상을 함께 고른 판매의 음수는 저장 때 다 막을 수 없어서 판매 차감이 NEEDS_FIX 로 둔다.
+     */
+    private void checkNotOverDeducted(Long storeId, Menu menu, List<Portion> saving) {
+        if (menu.isOption()) {
+            List<Portion> base = recipeItemRepository.findByMenuIdAndValidToIsNull(menu.getParentMenuId()).stream().map(Portion::of).toList();
+            Set<Long> over = overDeducted(base, saving);
+            if (!over.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "옵션이 메뉴 레시피보다 많이 빼서 사용량이 음수가 됩니다: " + itemNames(storeId, over));
+            }
+            return;
+        }
+        List<Menu> options = menuRepository.findByParentMenuIdOrderByIdAsc(menu.getId());
+        if (options.isEmpty()) {
+            return;
+        }
+        Map<Long, List<Portion>> optionRecipes = new HashMap<>();
+        recipeItemRepository.findByMenuIdInAndValidToIsNull(options.stream().map(Menu::getId).toList())
+                .forEach(r -> optionRecipes.computeIfAbsent(r.getMenuId(), k -> new java.util.ArrayList<>()).add(Portion.of(r)));
+        for (Menu option : options) {
+            Set<Long> over = overDeducted(saving, optionRecipes.getOrDefault(option.getId(), List.of()));
+            if (!over.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "옵션 '" + option.getName() + "' 을(를) 더하면 사용량이 음수가 됩니다: " + itemNames(storeId, over)
+                                + ". 옵션 레시피를 먼저 고쳐 주세요");
+            }
+        }
+    }
+
+    /** 주문 유형마다 기본 + 옵션 사용량을 품목별로 더해 음수인 품목 (번호 순) */
+    private static Set<Long> overDeducted(List<Portion> base, List<Portion> option) {
+        Set<Long> over = new TreeSet<>();
+        for (RecipeAppliesTo type : ORDER_TYPES) {
+            Map<Long, BigDecimal> total = new HashMap<>();
+            Stream.concat(base.stream(), option.stream())
+                    .filter(p -> p.appliesTo() == RecipeAppliesTo.ALL || p.appliesTo() == type)
+                    .forEach(p -> total.merge(p.itemId(), p.quantity(), BigDecimal::add));
+            total.forEach((itemId, qty) -> {
+                if (qty.signum() < 0) {
+                    over.add(itemId);
+                }
+            });
+        }
+        return over;
+    }
+
+    /** 오류 안내용 품목 이름 (못 찾으면 번호) */
+    private String itemNames(Long storeId, Set<Long> itemIds) {
+        Map<Long, InventoryItemResponse> items = inventoryItemService.getItemsByIds(storeId, itemIds);
+        return itemIds.stream()
+                .map(id -> items.containsKey(id) ? items.get(id).name() : String.valueOf(id))
+                .collect(java.util.stream.Collectors.joining(", "));
     }
 
     /** 이 매장의 메뉴만. 다른 매장 메뉴 번호면 404 */
