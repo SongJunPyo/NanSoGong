@@ -86,6 +86,7 @@ chmod 600 .env.tmp && mv .env.tmp .env
 aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "$REGISTRY" > /dev/null
 "${COMPOSE[@]}" pull --quiet "${SERVICES[@]}"
 "${COMPOSE[@]}" up -d --no-build --remove-orphans
+"${COMPOSE[@]}" restart prometheus > /dev/null     # git 으로 바뀐 수집 설정을 다시 읽는다
 docker image prune -f > /dev/null
 
 "${COMPOSE[@]}" ps

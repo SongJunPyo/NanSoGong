@@ -49,7 +49,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:?nansogong/dev 비밀에 JWT_SECRET 필요}
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?nansogong/dev 비밀에 CREDENTIAL_ENCRYPTION_KEY 필요}
       AI_MODEL: ${AI_MODEL:-claude-haiku-5-5}
-      JAVA_TOOL_OPTIONS: -Duser.timezone=Asia/Seoul -XX:MaxRAMPercentage=35   # 메모리 2GB 를 Redis · 목업 · 화면 · AI 와 나눠 쓴다
+      JAVA_TOOL_OPTIONS: -Duser.timezone=Asia/Seoul -XX:MaxRAMPercentage=35   # 메모리 4GB 를 Redis · 목업 · 화면 · AI · 모니터링과 나눠 쓴다
 
   # 🧠 AI 서비스: 포트를 밖에 열지 않는다 (같은 EC2 의 app 만 http://ai-api:8000 으로 부른다)
   #    AI_TAG 가 없을 때(이미지가 아직 없을 때)는 ai 프로필이 꺼져 있어서 뜨지 않는다 → 기본값으로 오류만 막는다
@@ -58,7 +58,7 @@ services:
     pull_policy: always
     restart: always
     ports: !reset []
-    mem_limit: 256m                               # 메모리 2GB 를 나눠 쓴다. 지금은 틀만 있어 100MB 안팎. LangGraph 워커를 붙일 때 EC2 크기와 함께 다시 정한다
+    mem_limit: 256m                               # 메모리 4GB 를 나눠 쓴다. 지금은 틀만 있어 100MB 안팎. LangGraph 워커를 붙일 때 EC2 크기와 함께 다시 정한다
 
   web:
     image: ${ECR_REGISTRY}/nansogong-web:${WEB_TAG:?WEB_TAG 없음}
@@ -67,3 +67,31 @@ services:
     restart: always
     ports: !override
       - "80:80"
+
+  # 📊 모니터링: dev 에서는 항상 띄운다. Prometheus(9090)는 밖에 열지 않고 Grafana(3000)만 연다 (dev.yml 보안 그룹 = 팀 IP)
+  prometheus:
+    profiles: !reset []
+    restart: always
+    ports: !reset []
+    extra_hosts: !reset []
+    volumes: !override
+      - ./monitoring/prometheus/prometheus-dev.yml:/etc/prometheus/prometheus.yml:ro
+      - promdata:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    mem_limit: 300m
+
+  grafana:
+    profiles: !reset []
+    restart: always
+    ports: !override
+      - "3000:3000"
+    environment:
+      # 로컬 기본값(admin/admin)이 밖에 열리지 않게, 비밀이 없으면 배포 단계에서 멈춘다
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?nansogong/dev 비밀에 GRAFANA_ADMIN_PASSWORD 필요}
+    mem_limit: 300m
+
+volumes:
+  promdata:

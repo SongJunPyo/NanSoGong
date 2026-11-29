@@ -1,0 +1,18 @@
+# 📊 prod 모니터링 EC2: Auto Scaling 앱 서버를 자동으로 찾아 읽는다 (태그 Name = nansogong-prod-api)
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: nansogong-api
+    metrics_path: /actuator/prometheus
+    ec2_sd_configs:
+      - region: ap-northeast-2
+        port: 8080
+        filters:
+          - name: tag:Name
+            values: ["nansogong-prod-api"]
+          - name: instance-state-name
+            values: ["running"]
+    relabel_configs:
+      - source_labels: [__meta_ec2_instance_id]
+        target_label: instance
