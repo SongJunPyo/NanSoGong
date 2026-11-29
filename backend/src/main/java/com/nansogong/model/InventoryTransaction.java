@@ -74,7 +74,7 @@ public class InventoryTransaction {
 
     /**
      * 근거 행(판매 항목 · 입고 확인)이 없는 변동 기록 (폐기 · 손실 등). 반영 시각은 지금.
-     * 판매 차감 · 취소 환원은 sale · cancel 을 쓴다. 입고는 그 기능을 만들 때 전용 생성 메서드를 추가한다.
+     * 판매 차감 · 취소 환원은 sale · cancel, 입고는 receipt 를 쓴다.
      */
     public static InventoryTransaction record(Long storeId, Long itemId, InventoryTransactionType txnType,
                                               BigDecimal qtyDelta, Instant occurredAt, String idempotencyKey, String memo) {
@@ -113,6 +113,22 @@ public class InventoryTransaction {
         InventoryTransaction txn = record(storeId, itemId, InventoryTransactionType.SALE, qtyDelta, occurredAt,
                 saleKey(salesOrderItemId), null);
         txn.salesOrderItemId = salesOrderItemId;
+        return txn;
+    }
+
+    /** 입고 키. 입고 확인(receipt_item) 1줄이 품목 1개에 한 행을 쓴다 */
+    public static String receiptKey(Long receiptItemId) {
+        return "RECEIPT:" + receiptItemId;
+    }
+
+    /**
+     * 입고 (RECEIPT). qtyDelta 는 양수 (관리 단위). 발생 시각은 실제 도착 시각.
+     * 단가는 아직 비워 둔다 (TODO: 입고 단가 → item_cost(RECEIPT_PRICE) 기록 방법을 예원 님과 합의, #72)
+     */
+    public static InventoryTransaction receipt(Long storeId, Long itemId, Long receiptItemId, BigDecimal qtyDelta, Instant occurredAt) {
+        InventoryTransaction txn = record(storeId, itemId, InventoryTransactionType.RECEIPT, qtyDelta, occurredAt,
+                receiptKey(receiptItemId), null);
+        txn.receiptItemId = receiptItemId;
         return txn;
     }
 
