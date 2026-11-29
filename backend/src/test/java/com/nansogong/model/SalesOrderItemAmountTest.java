@@ -64,4 +64,13 @@ class SalesOrderItemAmountTest {
         assertThat(item.getCanceledQuantity()).isZero();
         assertThat(item.getRefundedAmount()).isEqualByComparingTo("0");
     }
+
+    @Test
+    void 같은_옵션이_가격별로_따로_있으면_각각의_가격으로_더한다() {
+        // 샷 500 + 무료 샷 0 → 옵션 가격 500 (샷 2개 × 500 = 1000 이 아님), 2잔 → (4500 + 500) × 2
+        SalesOrderItem item = item(2, "4500", "0", option(1, "500"), option(1, "0"));
+
+        assertThat(item.getOptionPrice()).isEqualByComparingTo("500");
+        assertThat(item.getAmount()).isEqualByComparingTo("10000");
+    }
 }

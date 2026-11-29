@@ -132,4 +132,21 @@ class PosOrderMergeTest {
         assertThat(line.discountAmount()).isEqualByComparingTo("0");
         assertThat(line.options()).isEmpty();
     }
+
+    @Test
+    void 같은_옵션_코드라도_가격이_다르면_합치지_않는다() {
+        Option freeShot = new Option("O001", "샷 추가", 1, BigDecimal.ZERO);   // 쿠폰 등으로 무료인 샷
+        Line line = order(americano(1, SHOT, freeShot)).mergedItems().getFirst();
+
+        assertThat(line.options()).containsExactly(freeShot, SHOT);   // 코드 → 가격 순
+    }
+
+    @Test
+    void 가격이_다른_같은_옵션은_순서가_달라도_같은_조합이다() {
+        Option freeShot = new Option("O001", "샷 추가", 1, BigDecimal.ZERO);
+        List<Line> lines = order(americano(1, SHOT, freeShot), americano(1, freeShot, SHOT)).mergedItems();
+
+        assertThat(lines).hasSize(1);
+        assertThat(lines.getFirst().quantity()).isEqualTo(2);
+    }
 }

@@ -96,7 +96,7 @@ public record PosOrder(
 
     /**
      * 저장할 줄 목록 (docs/rules/domain.md 판매 → 재고 차감 2 · 3).
-     * ① 한 줄 안에 같은 옵션이 두 번 오면 하나로 합치고 qty 를 더한다 (샷 + 샷 → 샷 qty 2)
+     * ① 한 줄 안에 같은 옵션(코드 · 가격이 같음)이 두 번 오면 하나로 합치고 qty 를 더한다 (샷 + 샷 → 샷 qty 2)
      * ② 같은 메뉴 · 같은 단가 · 같은 옵션 조합(코드 · qty · 가격)이면 한 줄로 합치고 수량 · 취소 수량 · 할인을 더한다
      * 옵션 순서는 따지지 않는다. 결과는 처음 나온 순서를 지키고, 옵션은 코드 순으로 정렬한다.
      * 단가가 다르면 합치지 않는다: 합치면 amount = (unit_price + option_price) × quantity 가 틀어진다.
@@ -113,14 +113,22 @@ public record PosOrder(
         return new ArrayList<>(merged.values());
     }
 
-    /** 같은 코드의 옵션을 합친다 (이름 · 가격은 처음 것). 코드 순으로 정렬 */
+    /**
+     * 코드와 가격이 모두 같은 옵션을 합치고 qty 를 더한다 (이름은 처음 것). 정렬은 코드 → 가격 순.
+     * 가격이 다르면 합치지 않는다: [샷 500, 샷 0(무료)] 을 합치면 샷 2개 × 500 으로 금액이 커진다 (#79 리뷰).
+     */
     private static List<Option> mergeOptions(List<Option> options) {
-        Map<String, Option> byCode = new LinkedHashMap<>();
+        Map<List<Object>, Option> byCodeAndPrice = new LinkedHashMap<>();
         for (Option o : options) {
-            byCode.merge(o.code(), o, (a, b) -> new Option(a.code(), a.name(), a.qty() + b.qty(), a.price()));
+            byCodeAndPrice.merge(List.of(o.code(), normalize(o.price())), o,
+                    (a, b) -> new Option(a.code(), a.name(), a.qty() + b.qty(), a.price()));
         }
-        return byCode.values().stream().sorted(Comparator.comparing(Option::code)).toList();
+        return byCodeAndPrice.values().stream().sorted(OPTION_ORDER).toList();
     }
+
+    /** 옵션 정렬 기준: 코드 → 가격. 같은 코드가 가격별로 여러 개여도 순서가 하나로 정해진다 */
+    private static final Comparator<Option> OPTION_ORDER =
+            Comparator.comparing(Option::code).thenComparing(Option::price, BigDecimal::compareTo);
 
     /**
      * 같은 줄인지 판단하는 기준: 메뉴 코드 · 단가 · 옵션 조합(코드 · qty · 가격). 옵션 순서는 따지지 않는다.
@@ -134,15 +142,16 @@ public record PosOrder(
 
         public static LineKey of(String posMenuCode, BigDecimal unitPrice, List<Option> options) {
             List<List<Object>> normalized = options.stream()
-                    .sorted(Comparator.comparing(Option::code))
+                    .sorted(OPTION_ORDER)
                     .map(o -> List.<Object>of(o.code(), o.qty(), normalize(o.price())))
                     .toList();
             return new LineKey(posMenuCode, normalize(unitPrice), normalized);
         }
+    }
 
-        private static BigDecimal normalize(BigDecimal value) {
-            return value.stripTrailingZeros();
-        }
+    /** 금액 비교용 정규화: 5000 과 5000.00 을 같은 값으로 본다 */
+    private static BigDecimal normalize(BigDecimal value) {
+        return value.stripTrailingZeros();
     }
 
     private static void require(boolean condition, String message) {
