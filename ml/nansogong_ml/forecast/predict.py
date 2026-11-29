@@ -1,11 +1,12 @@
-"""5단계 다음 7일 예측 → demand_forecast 표 모양 (DB 에 쓰지 않는다: 미리보기)
+"""5단계 다음 14일 예측 → demand_forecast 표 모양 (DB 에 쓰지 않는다: 미리보기)
 
     python -m nansogong_ml.forecast.predict [모델버전]      (bash ml/run.sh predict)
 
-- 저장된 모델(ml/data/models/<버전>/)을 불러와 '데이터 마지막 날 다음 날'부터 7일을 예측한다
+- 저장된 모델(ml/data/models/<버전>/)을 불러와 '데이터 마지막 날 다음 날'부터 14일을 예측한다
+  1~7일 앞은 gap7 모델, 8~14일 앞은 gap14 모델 (features.py 맨 위 설명)
 - 휴무일(정기 휴무 · 임시휴무)은 모델을 거치지 않고 0
 - drivers: 화면 근거 표시용 JSON (키는 camelCase)
-    baseQty     예측의 출발점 base (최근 4주 같은 요일 평균)
+    baseQty     예측의 출발점 base (같은 요일 평균)
     factors     달력 · 일정 요인이 base 에서 몇 % 올리고 내렸는지 (LightGBM 기여도, 근사치) 큰 순 3개
     scheduleIds 그날 걸린 일정 ID (시험 · 방학 · 지역행사 · 기타 · 임시휴무)
     dataUntil   예측에 쓴 판매 데이터 마지막 날
@@ -19,11 +20,11 @@ import pandas as pd
 
 from nansogong_ml.forecast.config import HORIZON_DAYS, MODEL_DIR
 from nansogong_ml.forecast.data import build_daily, closed_reason, load_raw, schedule_days
-from nansogong_ml.forecast.features import FEATURES, add_features, to_model_input
+from nansogong_ml.forecast.features import FEATURES, HORIZONS, add_features, to_model_input
 from nansogong_ml.forecast.train import predict_qty
 
 DOW_KO = "월화수목금토일"
-# 사장님에게 보여 줄 요인 (매장 · 메뉴 · 가격 · 과거 판매량은 '메뉴 크기'라서 요인으로 보여 주지 않는다)
+# 사장님에게 보여 줄 요인 (매장 · 메뉴 · 과거 판매량은 '메뉴 크기'라서 요인으로 보여 주지 않는다)
 FACTOR_LABELS = {
     "dow": lambda v: f"{DOW_KO[int(v)]}요일",
     "is_weekend": lambda v: "주말" if v else "평일",
@@ -46,28 +47,36 @@ def latest_version() -> str:
 
 
 def load_models(version: str):
+    """→ ({gap: {point · lower · upper}}, meta)"""
     out = MODEL_DIR / version
     meta = json.loads((out / "meta.json").read_text())
-    if meta["features"] != FEATURES:
-        raise SystemExit(f"{version} 은 지금 코드와 피처가 다릅니다. bash ml/run.sh train 으로 다시 학습하세요")
-    models = {name: lgb.Booster(model_file=str(out / f"{name}.txt")) for name in ("point", "lower", "upper")}
+    if meta.get("features") != FEATURES or "horizons" not in meta:
+        raise SystemExit(f"{version} 은 지금 코드와 모양이 다릅니다. bash ml/run.sh train 으로 다시 학습하세요")
+    models = {
+        int(gap): {name: lgb.Booster(model_file=str(out / f"gap{gap}" / f"{name}.txt")) for name in ("point", "lower", "upper")}
+        for gap in meta["horizons"]
+    }
     return models, meta
 
 
-def future_frame(daily: pd.DataFrame, raw: dict, meta: dict, days: int) -> pd.DataFrame:
+def gap_for(days_ahead: int) -> int:
+    """며칠 앞(1부터)을 예측하나 → 쓸 모델의 gap (그 날 수보다 크거나 같은 것 중 가장 작은 gap)"""
+    return min(g for g in HORIZONS if g >= days_ahead)
+
+
+def future_frame(daily: pd.DataFrame, raw: dict, known_menus: set, days: int) -> pd.DataFrame:
     """메뉴마다 '그 매장 데이터 마지막 날 + 1' 부터 days 일. 판매 중지(INACTIVE) · 학습 때 없던 메뉴는 뺀다"""
     if days > HORIZON_DAYS:
-        raise ValueError(f"과거 판매 피처가 {HORIZON_DAYS}일 전 값이라 {HORIZON_DAYS}일까지만 예측할 수 있다")
+        raise ValueError(f"과거 판매 피처가 최대 {HORIZON_DAYS}일 전 값이라 {HORIZON_DAYS}일까지만 예측할 수 있다")
     menus = raw["menus"].set_index("menu_id")
-    known = set(meta["categories"]["menu_id"])
     cutoff = daily.groupby("store_id")["date"].max()
     rows = [
-        (s, m, cutoff[s] + pd.Timedelta(k, unit="D"))
+        (s, m, cutoff[s] + pd.Timedelta(k, unit="D"), k)
         for (s, m) in daily[["store_id", "menu_id"]].drop_duplicates().itertuples(index=False, name=None)
-        if m in known and menus.loc[m, "sale_status"] != "INACTIVE"
+        if m in known_menus and menus.loc[m, "sale_status"] != "INACTIVE"
         for k in range(1, days + 1)
     ]
-    future = pd.DataFrame(rows, columns=["store_id", "menu_id", "date"])
+    future = pd.DataFrame(rows, columns=["store_id", "menu_id", "date", "days_ahead"])
     future["qty"] = np.nan
     future["closed_reason"] = closed_reason(future, raw["stores"], schedule_days(raw["schedules"]))
     return future
@@ -91,26 +100,35 @@ def drivers_for(row: pd.Series, contrib: np.ndarray | None, sched_ids: list[int]
     }
 
 
-def forecast_next_days(version: str | None = None, days: int = HORIZON_DAYS) -> pd.DataFrame:
+def forecast_next_days(version: str | None = None, days: int = HORIZON_DAYS, raw: dict | None = None) -> pd.DataFrame:
     """다음 days 일 예측. 반환 칸 = demand_forecast 표 (demand_forecast_id · created_at 은 DB 가 채운다)"""
     version = version or latest_version()
     models, meta = load_models(version)
-    raw = load_raw()
+    raw = raw or load_raw()
     daily = build_daily(raw)
-    future = future_frame(daily, raw, meta, days)
-    feat = add_features(pd.concat([daily, future], ignore_index=True), raw["menus"], raw["schedules"])
-    feat = feat[feat["qty"].isna()].reset_index(drop=True)  # 미래 줄만
-    # 판매 기록이 7일이 안 돼 base 가 없는 메뉴는 예측하지 않는다 (휴무일 0 은 그대로 낸다)
-    feat = feat[feat["base"].notna() | feat["closed_reason"].notna()].reset_index(drop=True)
+    known = set(meta["horizons"]["7"]["categories"]["menu_id"])
+    future = future_frame(daily, raw, known, days)
+    history = pd.concat([daily, future.drop(columns="days_ahead")], ignore_index=True)
 
-    open_ = feat["closed_reason"].isna().to_numpy()
-    point = np.zeros(len(feat))
-    lower = np.zeros(len(feat))
-    upper = np.zeros(len(feat))
-    contrib = np.zeros((len(feat), len(FEATURES) + 1))
-    if open_.any():
-        point[open_], lower[open_], upper[open_] = predict_qty(models, feat[open_], meta["categories"])
-        contrib[open_] = models["point"].predict(to_model_input(feat[open_], meta["categories"]), pred_contrib=True)
+    parts = []
+    for gap, m in models.items():
+        cats = meta["horizons"][str(gap)]["categories"]
+        feat = add_features(history, raw["menus"], raw["schedules"], gap)
+        feat = feat[feat["qty"].isna()].merge(future[["store_id", "menu_id", "date", "days_ahead"]],
+                                               on=["store_id", "menu_id", "date"])
+        feat = feat[feat["days_ahead"].map(gap_for) == gap]
+        # 판매 기록이 짧아 base 가 없는 메뉴는 예측하지 않는다 (휴무일 0 은 그대로 낸다)
+        feat = feat[feat["base"].notna() | feat["closed_reason"].notna()].reset_index(drop=True)
+        open_ = feat["closed_reason"].isna().to_numpy()
+        point, lower, upper = (np.zeros(len(feat)) for _ in range(3))
+        contrib = np.zeros((len(feat), len(FEATURES) + 1))
+        if open_.any():
+            point[open_], lower[open_], upper[open_] = predict_qty(m, feat[open_], cats)
+            contrib[open_] = m["point"].predict(to_model_input(feat[open_], cats), pred_contrib=True)
+        feat["pred"], feat["lower"], feat["upper"] = point, lower, upper
+        feat["contrib"] = list(contrib)
+        parts.append(feat)
+    feat = pd.concat(parts, ignore_index=True).sort_values(["store_id", "menu_id", "date"], ignore_index=True)
 
     days_ = schedule_days(raw["schedules"])
     days_ = days_[days_["schedule_type"].isin(DRIVER_SCHEDULE_TYPES)]
@@ -121,41 +139,41 @@ def forecast_next_days(version: str | None = None, days: int = HORIZON_DAYS) -> 
         "store_id": feat["store_id"].astype(int),
         "menu_id": feat["menu_id"].astype(int),
         "target_date": feat["date"].dt.date,
-        "predicted_qty": np.round(point, 2),
-        "lower_qty": np.round(lower, 2),
-        "upper_qty": np.round(upper, 2),
+        "predicted_qty": np.round(feat["pred"], 2),
+        "lower_qty": np.round(feat["lower"], 2),
+        "upper_qty": np.round(feat["upper"], 2),
         "model_version": version,
         "drivers": [
-            json.dumps(drivers_for(r, contrib[i], sched.get((r["store_id"], r["date"]), []), data_until), ensure_ascii=False)
-            for i, r in feat.iterrows()
+            json.dumps(drivers_for(r, r["contrib"], sched.get((r["store_id"], r["date"]), []), data_until), ensure_ascii=False)
+            for _, r in feat.iterrows()
         ],
     })
 
 
 def main():
     version = sys.argv[1] if len(sys.argv) > 1 else None
-    out = forecast_next_days(version)
     raw = load_raw()
+    out = forecast_next_days(version, raw=raw)
     names = raw["menus"].set_index("menu_id")["name"]
     stores = raw["stores"].set_index("store_id")["name"]
 
-    print("=== 5단계 다음 7일 예측 (미리보기 · DB 에 쓰지 않음) ===")
+    print(f"=== 5단계 다음 {HORIZON_DAYS}일 예측 (미리보기 · DB 에 쓰지 않음) ===")
     print(f"model_version = {out['model_version'].iloc[0]} · {len(out)}줄 "
           f"({out['target_date'].min()} ~ {out['target_date'].max()}, 메뉴 {out['menu_id'].nunique()}개)")
     for s, g in out.groupby("store_id"):
-        table = g.assign(메뉴=g["menu_id"].map(names), 날짜=pd.to_datetime(g["target_date"]).dt.strftime("%m-%d(%a)"))
+        table = g.assign(메뉴=g["menu_id"].map(names), 날짜=pd.to_datetime(g["target_date"]).dt.strftime("%m-%d"))
         table = table.pivot(index="메뉴", columns="날짜", values="predicted_qty").round(0).astype(int)
-        print(f"\n[{stores[s]}] 예측 판매량 (개)")
+        print(f"\n[{stores[s]}] 예측 판매량 (개) — 앞 7일은 1~7일 모델, 뒤 7일은 8~14일 모델")
         print(table.to_string())
 
-    print("\n[demand_forecast 모양 그대로 — 앞 5줄]")
+    print("\n[demand_forecast 모양 그대로 — 앞 3줄]")
     with pd.option_context("display.max_colwidth", 200, "display.width", 250):
-        print(out.head(5).to_string(index=False))
-    exam = out[out["drivers"].str.contains("시험|방학|행사|공휴일")]
-    if len(exam):
+        print(out.head(3).to_string(index=False))
+    special = out[out["drivers"].str.contains("시험|방학|행사|공휴일|기타 일정")]
+    if len(special):
         print("\n[일정 · 공휴일 요인이 붙은 예]")
         with pd.option_context("display.max_colwidth", 200, "display.width", 250):
-            print(exam.head(3).to_string(index=False))
+            print(special.head(3).to_string(index=False))
 
 
 if __name__ == "__main__":

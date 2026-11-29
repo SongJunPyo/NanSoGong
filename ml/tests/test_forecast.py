@@ -6,7 +6,7 @@ import pandas as pd
 
 from nansogong_ml.forecast.data import build_daily, schedule_days
 from nansogong_ml.forecast.features import add_features, check_no_leak
-from nansogong_ml.forecast.predict import drivers_for
+from nansogong_ml.forecast.predict import drivers_for, gap_for
 from nansogong_ml.forecast.train import interval
 
 
@@ -58,8 +58,8 @@ def test_휴무일_판매는_과거_평균에서_뺀다():
     raw = raw_of(sales, closed_days=["sun"])
     df = add_features(build_daily(raw), raw["menus"], raw["schedules"])
     # 휴무일(일요일)도 0 이 아니라 10 이 들어 있지만, 평균은 휴무일을 빼고 계산된다 → 그대로 10
-    assert df["recent_7d_mean"].dropna().eq(10).all()
-    sunday_lag = df.loc[df["date"] == pd.Timestamp("2026-10-11"), "lag_7"].iloc[0]  # 7일 전 = 10-04 일요일
+    assert df["recent_mean"].dropna().eq(10).all()
+    sunday_lag = df.loc[df["date"] == pd.Timestamp("2026-10-11"), "lag"].iloc[0]  # 7일 전 = 10-04 일요일
     assert np.isnan(sunday_lag)
 
 
@@ -67,7 +67,22 @@ def test_당일과_최근_6일_판매가_피처에_섞이지_않는다():
     rng = np.random.default_rng(1)
     sales = [(1, 10, d, int(rng.integers(0, 50))) for d in pd.date_range("2026-08-01", "2026-11-01")]
     raw = raw_of(sales, schedules=[(1, 1, "EXAM", "INCREASE", date(2026, 10, 1), date(2026, 10, 7))])
-    assert check_no_leak(build_daily(raw), raw["menus"], raw["schedules"], pd.Timestamp("2026-10-20"))
+    for gap in (7, 14):  # 1~7일 앞 · 8~14일 앞 모델 모두
+        assert check_no_leak(build_daily(raw), raw["menus"], raw["schedules"], pd.Timestamp("2026-10-20"), gap)
+
+
+def test_8_14일_모델은_14일_전_판매부터_쓴다():
+    sales = [(1, 10, d, i) for i, d in enumerate(pd.date_range("2026-09-01", "2026-10-31"))]
+    raw = raw_of(sales)
+    df = add_features(build_daily(raw), raw["menus"], raw["schedules"], gap=14).set_index("date")
+    day = pd.Timestamp("2026-10-20")
+    assert df.loc[day, "lag"] == df.loc[day - pd.Timedelta(14, unit="D"), "qty"]
+    same_dow = [df.loc[day - pd.Timedelta(k, unit="D"), "qty"] for k in (14, 21, 28, 35)]
+    assert df.loc[day, "same_dow_mean"] == np.mean(same_dow)
+
+
+def test_며칠_앞이냐에_따라_모델을_고른다():
+    assert [gap_for(k) for k in (1, 7, 8, 14)] == [7, 7, 14, 14]
 
 
 def test_기타_일정은_예상_영향으로_나누고_모르면_넣지_않는다():

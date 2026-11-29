@@ -1,4 +1,4 @@
-"""3 · 4단계 LightGBM 학습 + 구간 예측
+"""3 · 4단계 LightGBM 학습 + 구간 예측 (1~7일 앞 · 8~14일 앞 모델 두 벌)
 
     python -m nansogong_ml.forecast.train      (bash ml/run.sh train)
 
@@ -8,9 +8,9 @@
   출발점을 log(base) 로 주고(init_score) 모델은 "base 의 몇 배인지"만 배운다 → 예측 = base × 모델이 배운 배수
 - 구간(lower_qty · upper_qty): objective="quantile" alpha 0.1 · 0.9 — "실제 판매가 이 값보다 작을 확률 10% · 90%"
   → 두 값 사이에 실제값이 들어올 확률 ≈ 80%. 이 둘도 '판매 ÷ base' 비율을 배우고 base 를 곱해 개수로 바꾼다
-- base · 비율을 쓰는 이유는 features.py 맨 위 설명
+- base · 비율 · 두 모델(gap 7 · 14)을 쓰는 이유는 features.py 맨 위 설명
 - 성능 확인 뒤, 같은 나무 수로 '전체 기간'을 다시 학습해 저장한다 (가장 최근 판매까지 배운 모델로 예측)
-  → ml/data/models/<model_version>/ (point · lower · upper .txt + meta.json)
+  → ml/data/models/<model_version>/gap7 · gap14/ (point · lower · upper .txt) + meta.json
 """
 import json
 
@@ -20,7 +20,8 @@ import pandas as pd
 
 from nansogong_ml.forecast.config import MODEL_DIR, MODEL_NAME, TEST_DAYS, VAL_DAYS
 from nansogong_ml.forecast.data import build_daily, load_raw
-from nansogong_ml.forecast.features import CAT_FEATURES, FEATURES, add_features, category_values, to_model_input
+from nansogong_ml.forecast.features import (CAT_FEATURES, FEATURES, HORIZONS, add_features, category_values,
+                                            to_model_input)
 
 BASE_PARAMS = {
     "learning_rate": 0.05,
@@ -41,12 +42,10 @@ MAX_ROUNDS = 5000
 EARLY_STOP = 200
 
 
-def training_frame() -> tuple[pd.DataFrame, dict]:
-    raw = load_raw()
-    df = add_features(build_daily(raw), raw["menus"], raw["schedules"])
-    # 휴무일은 학습에서 뺀다. base 가 없는 메뉴 첫 7일도 뺀다 (비교할 과거 판매가 없다)
-    df = df[df["closed_reason"].isna() & df["base"].notna()].reset_index(drop=True)
-    return df, raw
+def training_frame(raw: dict, gap: int) -> pd.DataFrame:
+    df = add_features(build_daily(raw), raw["menus"], raw["schedules"], gap)
+    # 휴무일은 학습에서 뺀다. base 가 없는 메뉴 첫 며칠도 뺀다 (비교할 과거 판매가 없다)
+    return df[df["closed_reason"].isna() & df["base"].notna()].reset_index(drop=True)
 
 
 def split(df: pd.DataFrame) -> dict[str, pd.DataFrame]:
@@ -96,77 +95,88 @@ def predict_qty(models: dict, part: pd.DataFrame, cats: dict) -> tuple[np.ndarra
     return point, lo, hi
 
 
-def main():
-    df, raw = training_frame()
+def fit_eval(raw: dict, gap: int) -> dict:
+    """테스트 기간을 빼고(학습 + 검증 조기 종료) 학습한 모델 — 성능 확인 · 발주 시뮬레이션에 쓴다"""
+    df = training_frame(raw, gap)
     parts = split(df)
     cats = category_values(df)
-    menus = raw["menus"].set_index("menu_id")
-    stores = raw["stores"].set_index("store_id")
-
-    print("=== 3단계 LightGBM 학습 ===")
-    for k, p in parts.items():
-        print(f"{k:5s}: {p['date'].min():%Y-%m-%d} ~ {p['date'].max():%Y-%m-%d} ({p['date'].nunique()}일, {len(p):,}줄)")
-
     models = {name: fit(name, parts["train"], cats, parts["val"]) for name in MODELS}
     test = parts["test"].copy()
     test["pred"], test["lower"], test["upper"] = predict_qty(models, test, cats)
+    return {"df": df, "parts": parts, "cats": cats, "models": models, "test": test}
+
+
+def metrics(test: pd.DataFrame) -> dict:
+    err = (test["pred"] - test["qty"]).abs()
+    sold = test["qty"] > 0  # 실제 0개인 날은 % 를 못 구해서 뺀다
+    return {
+        "하루평균판매": test["qty"].mean(),
+        "MAE": err.mean(),
+        "WMAPE": err.sum() / test["qty"].sum(),          # 오차 합 ÷ 판매 합 (많이 팔리는 메뉴를 더 크게 반영)
+        "MAPE": (err[sold] / test.loc[sold, "qty"]).mean(),
+        "실제/예측": test["qty"].sum() / test["pred"].sum(),  # 1 이면 덜 · 더 예측하는 쪽으로 쏠리지 않음
+        "구간적중": ((test["qty"] >= test["lower"]) & (test["qty"] <= test["upper"])).mean(),
+        "하한아래": (test["qty"] < test["lower"]).mean(),
+        "상한위": (test["qty"] > test["upper"]).mean(),
+        "구간폭": (test["upper"] - test["lower"]).mean(),
+    }
+
+
+def fmt_metrics(rows: dict[str, dict]) -> str:
+    t = pd.DataFrame(rows).T
+    for c in ["WMAPE", "MAPE", "구간적중", "하한아래", "상한위"]:
+        t[c] = t[c].map("{:.1%}".format)
+    return t.round({"하루평균판매": 1, "MAE": 2, "실제/예측": 3, "구간폭": 1}).to_string()
+
+
+def main():
+    raw = load_raw()
+    menus = raw["menus"].set_index("menu_id")
+    stores = raw["stores"].set_index("store_id")
+    runs = {gap: fit_eval(raw, gap) for gap in HORIZONS}
+
+    print("=== 3 · 4단계 LightGBM 학습 · 구간 예측 ===")
+    for k, p in runs[7]["parts"].items():
+        print(f"{k:5s}: {p['date'].min():%Y-%m-%d} ~ {p['date'].max():%Y-%m-%d} ({p['date'].nunique()}일)")
+    for gap, r in runs.items():
+        print(f"{HORIZONS[gap]} 모델 · 조기 종료로 고른 나무 수: { {n: m.best_iteration for n, m in r['models'].items()} }")
+
+    print("\n[테스트 90일 · 두 모델 나란히] MAE = 하루 메뉴 하나당 평균 몇 개 틀렸나 · 구간적중 목표 80%")
+    print(fmt_metrics({HORIZONS[g]: metrics(r["test"]) for g, r in runs.items()}))
+
+    test = runs[7]["test"]
     test["abs_err"] = (test["pred"] - test["qty"]).abs()
-
-    mae = test["abs_err"].mean()
-    bias = test["qty"].sum() / test["pred"].sum()
-    sold = test[test["qty"] > 0]  # 실제 0개인 날은 % 를 못 구해서 뺀다
-    mape = (sold["abs_err"] / sold["qty"]).mean()
-    wmape = test["abs_err"].sum() / test["qty"].sum()  # 오차 합 ÷ 판매 합 (많이 팔리는 메뉴를 더 크게 반영)
-    print(f"\n조기 종료로 고른 나무 수: { {n: m.best_iteration for n, m in models.items()} }")
-    print(f"\n✅ 테스트 MAE (평균 절대 오차) = {mae:.2f}개  — 하루 메뉴 하나당 평균 {mae:.1f}개 틀림 "
-          f"(하루 평균 판매 {test['qty'].mean():.1f}개)")
-    print(f"✅ WMAPE (오차 합 ÷ 판매 합, 많이 팔리는 메뉴를 더 크게 반영) = {wmape:.1%}")
-    print(f"✅ MAPE (하루 메뉴 하나당 몇 % 틀렸는지의 평균) = {mape:.1%}  — 실제 0개인 날 {len(test) - len(sold)}줄 제외")
-    print(f"✅ 치우침 (실제 합 ÷ 예측 합) = {bias:.3f}  — 1 이면 덜 · 더 예측하는 쪽으로 쏠리지 않음")
-    by_q = test.groupby(test["date"].dt.to_period("M")).apply(lambda g: g["qty"].sum() / g["pred"].sum())
-    print("   월별: " + " · ".join(f"{p.month}월 {v:.3f}" for p, v in by_q.items()))
-
     top = test.groupby(["store_id", "menu_id"]).agg(MAE=("abs_err", "mean"), 실제평균=("qty", "mean"))
     top["WMAPE"] = (top["MAE"] / top["실제평균"]).map("{:.0%}".format)
     top = top.sort_values("MAE", ascending=False).head(10)
     top.insert(0, "매장", [stores.loc[s, "name"] for s, _ in top.index])
     top.insert(1, "메뉴", [menus.loc[m, "name"] for _, m in top.index])
-    print("\n[매장 · 메뉴별 MAE 상위 10개] 많이 팔리는 메뉴일수록 개수 오차가 크다 → WMAPE 도 함께 본다")
+    print("\n[1~7일 앞 · 매장 · 메뉴별 MAE 상위 10개]")
     print(top.round(2).to_string())
 
-    imp = pd.Series(models["point"].feature_importance("gain"), index=FEATURES)
-    imp = (imp / imp.sum()).sort_values(ascending=False)
+    imp = pd.DataFrame({HORIZONS[g]: pd.Series(r["models"]["point"].feature_importance("gain"), index=FEATURES)
+                        for g, r in runs.items()})
+    imp = (imp / imp.sum()).sort_values(HORIZONS[7], ascending=False)
     print("\n[피처 중요도] gain = 그 피처로 나눴을 때 오차가 줄어든 양의 비율")
     print(imp.map("{:.1%}".format).to_string())
 
-    print("\n=== 4단계 구간 예측 (하한 10% · 상한 90%) ===")
-    inside = (test["qty"] >= test["lower"]) & (test["qty"] <= test["upper"])
-    print(f"✅ 테스트 기간 실제값이 구간 안에 들어온 비율: {inside.mean():.1%} (목표 80% 근처)")
-    print(f"   실제 < 하한: {(test['qty'] < test['lower']).mean():.1%} · 실제 > 상한: {(test['qty'] > test['upper']).mean():.1%}"
-          f" · 평균 구간 폭: {(test['upper'] - test['lower']).mean():.1f}개")
-    by_store = inside.groupby(test["store_id"]).mean().rename(index=stores["name"])
-    print("   매장별: " + " · ".join(f"{s} {v:.0%}" for s, v in by_store.items()))
-
     # 저장: 같은 나무 수로 전체 기간을 다시 학습
-    cutoff = pd.Timestamp(df["date"].max())
+    cutoff = pd.Timestamp(runs[7]["df"]["date"].max())
     version = f"{MODEL_NAME}-{cutoff:%Y%m%d}"
-    out = MODEL_DIR / version
-    out.mkdir(parents=True, exist_ok=True)
-    for name, m in models.items():
-        fit(name, df, cats, rounds=m.best_iteration).save_model(str(out / f"{name}.txt"))
-    meta = {
-        "modelVersion": version,
-        "dataUntil": f"{cutoff:%Y-%m-%d}",
-        "features": FEATURES,
-        "categories": {k: [int(v) if isinstance(v, (int, np.integer)) else v for v in vs] for k, vs in cats.items()},
-        "rounds": {n: m.best_iteration for n, m in models.items()},
-        "test": {
-            "from": f"{parts['test']['date'].min():%Y-%m-%d}", "to": f"{cutoff:%Y-%m-%d}",
-            "mae": round(float(mae), 3), "mape": round(float(mape), 3), "wmape": round(float(wmape), 3), "actualOverPredicted": round(float(bias), 3),
-            "intervalCoverage": round(float(inside.mean()), 3),
-        },
-    }
-    (out / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2))
+    meta = {"modelVersion": version, "dataUntil": f"{cutoff:%Y-%m-%d}", "features": FEATURES, "horizons": {}}
+    for gap, r in runs.items():
+        out = MODEL_DIR / version / f"gap{gap}"
+        out.mkdir(parents=True, exist_ok=True)
+        for name, m in r["models"].items():
+            fit(name, r["df"], r["cats"], rounds=m.best_iteration).save_model(str(out / f"{name}.txt"))
+        meta["horizons"][str(gap)] = {
+            "name": HORIZONS[gap],
+            "categories": {k: [int(v) if isinstance(v, (int, np.integer)) else v for v in vs]
+                           for k, vs in r["cats"].items()},
+            "rounds": {n: m.best_iteration for n, m in r["models"].items()},
+            "test": {k: round(float(v), 3) for k, v in metrics(r["test"]).items()},
+        }
+    (MODEL_DIR / version / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2))
     print(f"\n💾 전체 기간으로 다시 학습해 저장: ml/data/models/{version}/ (model_version = {version})")
 
 
