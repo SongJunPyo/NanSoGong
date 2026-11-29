@@ -70,13 +70,15 @@ public class PurchaseReceiptService {
                 .collect(Collectors.toMap(PurchaseOrderItem::getId, Function.identity()));
         Set<Long> requestedLineIds = requireOwnLines(request, lines);
 
-        // 재요청: 이 키로 저장한 입고 확인이 있으면 처음 결과를 돌려준다
-        Set<String> keys = requestedLineIds.stream().map(id -> PurchaseReceiptItem.key(clientKey, id))
-                .collect(Collectors.toCollection(LinkedHashSet::new));
+        // 재요청: 이 키로 이 발주에 저장한 입고 확인이 있으면 처음 결과를 돌려준다.
+        // 요청 줄만이 아니라 발주의 모든 줄에서 찾아야 [A, B] 뒤 [A] · [A] 뒤 [B] 같은 다른 구성을 409 로 막을 수 있다
+        Set<String> keys = lines.keySet().stream().map(id -> PurchaseReceiptItem.key(clientKey, id))
+                .collect(Collectors.toSet());
         List<PurchaseReceiptItem> existing = purchaseReceiptItemRepository.findByIdempotencyKeyIn(keys);
         if (!existing.isEmpty()) {
-            if (existing.size() != keys.size()) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "Idempotency-Key 가 다른 입고 확정에 이미 쓰였습니다");
+            Set<Long> existingLineIds = existing.stream().map(PurchaseReceiptItem::getPurchaseOrderItemId).collect(Collectors.toSet());
+            if (!existingLineIds.equals(requestedLineIds)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Idempotency-Key 가 다른 줄 구성의 입고 확정에 이미 쓰였습니다");
             }
             log.info("입고 확정 재요청 무시 storeId={} purchaseOrderId={}", storeId, order.getId());
             List<PurchaseReceiptItem> sorted = existing.stream().sorted(Comparator.comparing(PurchaseReceiptItem::getId)).toList();

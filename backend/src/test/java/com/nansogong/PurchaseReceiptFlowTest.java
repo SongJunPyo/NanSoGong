@@ -320,6 +320,30 @@ class PurchaseReceiptFlowTest {
         assertThat(receipts(beanLine)).isEmpty();
     }
 
+    @Test
+    void 같은_키로_확정한_줄보다_적거나_다른_줄을_보내도_409() throws Exception {
+        Long orderId = twoLineOrder();
+        Long milkLine = lineId(orderId, 0);
+        Long beanLine = lineId(orderId, 1);
+        String milk = receiptLine(milkLine, "1", "1", "0", "0", t0.plusSeconds(60));
+        String bean = receiptLine(beanLine, "1", "1", "0", "0", t0.plusSeconds(60));
+
+        // [우유, 원두] 확정 뒤 같은 키로 [우유] → 재요청이 아니다
+        String both = UUID.randomUUID().toString();
+        postReceipt(orderId, both, "[" + milk + "," + bean + "]").andExpect(status().isCreated());
+        postReceipt(orderId, both, "[" + milk + "]").andExpect(status().isConflict());
+
+        // [우유] 확정 뒤 같은 키로 [원두] → 새 입고로 저장하지 않는다
+        String milkOnly = UUID.randomUUID().toString();
+        postReceipt(orderId, milkOnly, "[" + milk + "]").andExpect(status().isCreated());
+        postReceipt(orderId, milkOnly, "[" + bean + "]").andExpect(status().isConflict());
+
+        assertThat(receipts(milkLine)).hasSize(2);
+        assertThat(receipts(beanLine)).hasSize(1);
+        assertThat(receiptLedger(beanId)).singleElement()   // 원두 1봉(1000g)만 장부에 더해졌다
+                .satisfies(t -> assertThat(t.getQtyDelta()).isEqualByComparingTo("1000"));
+    }
+
     /** 우유 12팩 + 원두 2봉 → 발주 번호 */
     private Long twoLineOrder() throws Exception {
         String body = postOrder(UUID.randomUUID().toString(), """
