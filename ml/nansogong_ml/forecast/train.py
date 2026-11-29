@@ -114,9 +114,12 @@ def main():
 
     mae = test["abs_err"].mean()
     bias = test["qty"].sum() / test["pred"].sum()
+    sold = test[test["qty"] > 0]  # 실제 0개인 날은 % 를 못 구해서 뺀다
+    mape = (sold["abs_err"] / sold["qty"]).mean()
     print(f"\n조기 종료로 고른 나무 수: { {n: m.best_iteration for n, m in models.items()} }")
     print(f"\n✅ 테스트 MAE (평균 절대 오차) = {mae:.2f}개  — 하루 메뉴 하나당 평균 {mae:.1f}개 틀림 "
           f"(실제 평균 판매 {test['qty'].mean():.1f}개 → 상대 오차 {mae / test['qty'].mean():.0%})")
+    print(f"✅ MAPE (하루 메뉴 하나당 몇 % 틀렸는지의 평균) = {mape:.1%}  — 실제 0개인 날 {len(test) - len(sold)}줄 제외")
     print(f"✅ 치우침 (실제 합 ÷ 예측 합) = {bias:.3f}  — 1 이면 덜 · 더 예측하는 쪽으로 쏠리지 않음")
     by_q = test.groupby(test["date"].dt.to_period("M")).apply(lambda g: g["qty"].sum() / g["pred"].sum())
     print("   월별: " + " · ".join(f"{p.month}월 {v:.3f}" for p, v in by_q.items()))
@@ -157,7 +160,7 @@ def main():
         "rounds": {n: m.best_iteration for n, m in models.items()},
         "test": {
             "from": f"{parts['test']['date'].min():%Y-%m-%d}", "to": f"{cutoff:%Y-%m-%d}",
-            "mae": round(float(mae), 3), "actualOverPredicted": round(float(bias), 3),
+            "mae": round(float(mae), 3), "mape": round(float(mape), 3), "actualOverPredicted": round(float(bias), 3),
             "intervalCoverage": round(float(inside.mean()), 3),
         },
     }
