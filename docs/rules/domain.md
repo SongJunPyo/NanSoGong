@@ -36,8 +36,8 @@
 |---|---|---|
 | 매장 | `StoreService.checkOwner(memberId, storeId)` | 내 매장이 아니면 403 |
 | 매출 | `SalesService.saveOrders(storeId, integrationId, List<PosOrder>)` | POS 주문 저장 → `SalesSaveResult`. 맨 앞에서 `checkPosIntegration` 이 실패하면 400, 아무것도 저장하지 않는다. 결과는 새로 저장 · 취소 반영 · 변화 없음 수, 실패한 주문번호. 같은 (`integration_id`, `external_order_id`) 가 다시 오면 새로 저장하지 않고 늘어난 취소 수량만 반영한다 ([판매 → 재고 차감](#판매--재고-차감) 12 ~ 15) |
-| 매출 | `SalesService.getItemForDeduct(salesOrderItemId)` | 차감할 판매 항목 → `SalesDeductTarget` (매장 · 연동 · POS 코드 · 옵션 · 수량 · 취소 수량 · 판매 시각). 없으면 404. 부르는 트랜잭션이 끝날 때까지 주문 행을 잠근다 |
-| 매출 | `SalesService.markDeductStatus(salesOrderItemId, status, processingError)` | 차감 결과(`DONE` · `NEEDS_FIX` · `SKIPPED`)를 부르는 쪽 트랜잭션에 함께 기록한다 ([판매 → 재고 차감](#판매--재고-차감) 10 · 17) |
+| 매출 | `SalesService.getItemForDeduct(salesOrderItemId)` | 차감할 판매 항목 → `SalesDeductTarget` (매장 · 연동 · POS 코드 · 옵션 · 수량 · 취소 수량 · 판매 시각). 없으면 404. **부르는 쪽 트랜잭션 안에서만** 부를 수 있고(밖이면 `IllegalTransactionStateException`), 그 트랜잭션이 끝날 때까지 주문 행을 잠근다 |
+| 매출 | `SalesService.markDeductStatus(salesOrderItemId, status, processingError)` | 차감 결과(`DONE` · `NEEDS_FIX` · `SKIPPED`)를 부르는 쪽 트랜잭션에 함께 기록한다 (트랜잭션 밖이면 `IllegalTransactionStateException`). 바뀐 칸만 저장한다 ([판매 → 재고 차감](#판매--재고-차감) 10 · 17) |
 | 연동 | `IntegrationService.checkPosIntegration(storeId, integrationId)` | 이 매장의 POS 연동(`TOSS_PLACE`)이 아니면(없음 · 다른 매장 · 다른 종류) 400. `status` 는 보지 않는다 (연결 해제 후 데이터 보존 범위 미정) |
 | 메뉴 | `MenuService.resolve(storeId, integrationId, posMenuCode, List<String> optionCodes)` | 그 POS 연동의 연결로 코드 → `menuId` 와 옵션별 `menuId` (못 찾으면 null) |
 | 메뉴 | `RecipeService.usageOf(menuId, List<OptionQty> options, at)` | **메뉴 1개 기준** 품목별 사용량 `Map<itemId, BigDecimal>` |
@@ -72,7 +72,8 @@
 15. 전체 취소도 **줄별 `canceled_quantity`** 로 받는다 (모든 줄 = `quantity`). 주문 `status` 만 보고 환원하지 않는다. 처음 받을 때 이미 취소된 수량은 그대로 저장한다 (차감 수량에서 빠지므로 환원할 것이 없다).
 16. `business_date` 는 `ordered_at` 의 한국 날짜(자정 기준)다. 영업 마감 시각 설정은 미정이다.
 17. 차감 판정: 메뉴의 `resolve` 결과가 `EXCLUDED` 면 `SKIPPED`, `UNMAPPED` 면 `NEEDS_FIX`. `MAPPED` 인데 `usageOf` 결과가 비어 있으면 `NEEDS_FIX` (레시피 없음), 값에 음수가 있으면 `NEEDS_FIX`. `NEEDS_FIX` 에는 `processing_error` 사유를 남긴다. `DONE` 은 다른 상태로 바꾸지 않고, `PENDING` 으로 되돌리지 않는다.
-18. 차감과 취소 반영은 **같은 주문 행을 잠가 차례로** 처리한다. 차감하는 동안 취소 수량이 바뀌지 않는다.
+18. 차감과 취소 반영은 **같은 주문 행을 잠가 차례로** 처리한다. 차감은 주문 행을 먼저 잠근 뒤 판매 항목을 읽는다 (먼저 읽으면 잠금을 기다리는 동안 옛 취소 수량이 남는다). 차감하는 동안 취소 수량이 바뀌지 않는다.
+19. `refunded_amount` (주문 · 항목)는 **아직 채우지 않는다 (0).** 취소는 `canceled_quantity` 로 본다. 취소 · 환불 금액을 매출 집계에 어떻게 넣을지는 [#52](https://github.com/SongJunPyo/NanSoGong/issues/52) 에서 정한다. 데모 데이터(`infra/demo-data/50_sales.sql`)는 이 값을 채우므로, 데모와 실데이터의 집계가 다르게 나올 수 있다.
 
 ## 재고 계산
 
