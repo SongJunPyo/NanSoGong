@@ -10,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -55,8 +56,9 @@ public interface InventoryTransactionRepository extends JpaRepository<InventoryT
     /** 판매 항목 하나가 만든 장부 행 (판매 차감 · 취소 환원). id 순 */
     List<InventoryTransaction> findBySalesOrderItemIdAndTxnTypeOrderById(Long salesOrderItemId, InventoryTransactionType txnType);
 
-    /** 이 키로 기록한 행이 있는지 (품목 무관). 취소 환원을 이미 반영했는지 잠그기 전에 가볍게 확인한다 */
-    boolean existsByIdempotencyKey(String idempotencyKey);
+    /** keys 중 이미 장부에 있는 키 (품목 무관, 중복 가능). 취소 환원을 이미 반영했는지 잠그기 전에 한 번에 확인한다 */
+    @Query("select t.idempotencyKey from InventoryTransaction t where t.idempotencyKey in :keys")
+    List<String> findIdempotencyKeysIn(@Param("keys") Collection<String> keys);
 
     /** 품목의 장부 기록. 정렬은 Pageable 로 (기본: 발생 시각 최신순) */
     Page<InventoryTransaction> findByItemId(Long itemId, Pageable pageable);

@@ -13,7 +13,9 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 판매 재고 차감 작업 (구현-3-5). POS 판매 저장(saveOrders)은 PENDING 으로만 두고, 이 작업이 모아서 차감한다.
@@ -21,8 +23,8 @@ import java.util.List;
  * - 1시간마다: NEEDS_FIX 다시 시도 (메뉴 연결 · 레시피를 고쳤으면 그때 차감된다)
  * 판매 항목마다 따로 커밋한다: 한 줄이 실패해도 나머지는 계속하고, 실패한 줄은 상태가 그대로라 다음 회차에 다시 한다.
  *
- * app.inventory.deduct-job-enabled=false 면 등록하지 않는다 (테스트: src/test/resources/config/application.yml).
- * TODO: 공용 설정(AppProperties · application.yml)에 이 키를 올릴지 팀과 확인한다.
+ * app.inventory.deduct-job-enabled=false 면 등록하지 않는다 (기본 true: application.yml · AppProperties.Inventory,
+ * 테스트는 src/test/resources/config/application.yml 에서 끈다).
  */
 @Slf4j
 @Component
@@ -32,7 +34,7 @@ public class InventoryDeductJob {
 
     /** 한 회차에 처리하는 최대 개수 */
     static final int BATCH_SIZE = 200;
-    /** 취소 환원 후보를 찾는 기간: 판매 항목이 이 기간 안에 바뀐 것 (서버가 이보다 오래 멈추면 놓친다) */
+    /** 취소 환원 후보를 찾는 기간: 판매 항목이 이 기간 안에 바뀐 것 (서버가 이보다 오래 멈추면 놓친다). 이 안의 후보는 끝까지 넘겨 본다 */
     static final Duration CANCEL_LOOKBACK = Duration.ofDays(7);
 
     private final SalesService salesService;
@@ -57,28 +59,56 @@ public class InventoryDeductJob {
         return run("차감", salesService.findItemIdsByDeductStatus(SalesDeductStatus.PENDING, true, BATCH_SIZE));
     }
 
-    /** 차감 끝난 판매 중 아직 반영하지 않은 취소만 환원한다. 이미 반영한 것은 키로 확인해 잠그지 않고 건너뛴다 */
     int applyCancels() {
-        List<SalesCanceledItem> candidates = salesService.findDeductedItemsWithCancel(
-                Instant.now().minus(CANCEL_LOOKBACK), BATCH_SIZE);
+        return applyCancels(BATCH_SIZE);
+    }
+
+    /**
+     * 차감 끝난 판매 중 아직 반영하지 않은 취소만 환원한다. 이미 반영한 것은 키로 한 번에 확인해 잠그지 않고 건너뛴다.
+     * 후보를 번호 순으로 pageSize 개씩 끝까지 넘겨 본다: 앞쪽 후보가 모두 반영된 것이어도 뒤의 새 취소를 놓치지 않는다.
+     * 한 회차에 환원하는 것은 BATCH_SIZE 건까지이고, 남은 것은 다음 회차에 한다. (public: 흐름 테스트가 작은 pageSize 로 부른다)
+     *
+     * @return 환원 행을 새로 쓴 판매 항목 수
+     */
+    public int applyCancels(int pageSize) {
+        Instant since = Instant.now().minus(CANCEL_LOOKBACK);
         int applied = 0;
-        for (SalesCanceledItem c : candidates) {
-            if (inventoryTransactionRepository.existsByIdempotencyKey(
-                    InventoryTransaction.cancelKey(c.salesOrderItemId(), c.canceledQuantity()))) {
-                continue;
+        long afterId = 0;
+        while (applied < BATCH_SIZE) {
+            List<SalesCanceledItem> page = salesService.findDeductedItemsWithCancel(since, afterId, pageSize);
+            if (page.isEmpty()) {
+                break;
             }
-            try {
-                if (inventoryDeductService.applyCancel(c.salesOrderItemId())) {
-                    applied++;
+            Set<String> recorded = new HashSet<>(inventoryTransactionRepository.findIdempotencyKeysIn(
+                    page.stream().map(InventoryDeductJob::cancelKey).toList()));
+            for (SalesCanceledItem c : page) {
+                if (applied >= BATCH_SIZE) {
+                    break;
                 }
-            } catch (RuntimeException e) {
-                log.warn("취소 환원 실패: salesOrderItemId={}", c.salesOrderItemId(), e);
+                if (recorded.contains(cancelKey(c))) {
+                    continue;
+                }
+                try {
+                    if (inventoryDeductService.applyCancel(c.salesOrderItemId())) {
+                        applied++;
+                    }
+                } catch (RuntimeException e) {
+                    log.warn("취소 환원 실패: salesOrderItemId={}", c.salesOrderItemId(), e);
+                }
             }
+            if (page.size() < pageSize) {
+                break;
+            }
+            afterId = page.getLast().salesOrderItemId();
         }
         if (applied > 0) {
             log.info("취소 환원: {}건", applied);
         }
         return applied;
+    }
+
+    private static String cancelKey(SalesCanceledItem c) {
+        return InventoryTransaction.cancelKey(c.salesOrderItemId(), c.canceledQuantity());
     }
 
     private int run(String label, List<Long> ids) {

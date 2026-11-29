@@ -154,13 +154,14 @@ public class SalesService {
     }
 
     /**
-     * 차감이 끝났고(DONE) 취소가 있으며 updatedSince 이후에 바뀐 판매 항목과 누적 취소 수량. 최근에 바뀐 것부터.
+     * 차감이 끝났고(DONE) 취소가 있으며 updatedSince 이후에 바뀐 판매 항목과 누적 취소 수량. 번호가 afterId 보다 큰 것을 번호 순으로 limit 개.
+     * 다음 페이지는 마지막 번호를 afterId 로 넘겨 받는다 (처음은 0). 후보를 끝까지 넘겨 봐야 오래된 후보가 뒤로 밀려 빠지지 않는다.
      * 재고 쪽이 취소 환원을 반영했는지는 장부(재고 도메인)에만 있으므로, 여기서는 후보만 돌려준다.
      */
     @Transactional(readOnly = true)
-    public List<SalesCanceledItem> findDeductedItemsWithCancel(Instant updatedSince, int limit) {
-        return salesOrderItemRepository.findDoneWithCancelSince(updatedSince,
-                PageRequest.of(0, limit, Sort.by(Sort.Direction.DESC, "updatedAt")));
+    public List<SalesCanceledItem> findDeductedItemsWithCancel(Instant updatedSince, long afterId, int limit) {
+        return salesOrderItemRepository.findDoneWithCancelSince(updatedSince, afterId,
+                PageRequest.of(0, limit, Sort.by("id")));
     }
 
     private SalesOrderItem findItem(Long salesOrderItemId) {

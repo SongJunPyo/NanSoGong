@@ -283,6 +283,29 @@ class InventoryDeductFlowTest {
     }
 
     @Test
+    void 이미_환원한_후보가_앞에_많아도_뒤의_새_취소를_환원한다() {
+        // 앞 후보(번호가 작은 X)는 이미 환원됨. 한 페이지에 1개씩만 봐도 다음 페이지로 넘어가 Y 의 새 취소를 찾아야 한다
+        Long x = save("P-1", SalesOrderStatus.COMPLETED, latte(2, 0));
+        runJob();
+        save("P-1", SalesOrderStatus.PARTIALLY_REFUNDED, latte(2, 1));
+        runJob();
+        Long y = save("P-2", SalesOrderStatus.COMPLETED, latte(2, 0));
+        runJob();
+        save("P-2", SalesOrderStatus.PARTIALLY_REFUNDED, latte(2, 1));
+        assertThat(x).isLessThan(y);
+        assertThat(ledger(y, InventoryTransactionType.CANCEL)).isEmpty();
+
+        assertThat(job.applyCancels(1)).isPositive();
+
+        assertThat(ledger(y, InventoryTransactionType.CANCEL))
+                .filteredOn(t -> t.getItemId().equals(milkId))
+                .extracting(InventoryTransaction::getIdempotencyKey)
+                .containsExactly("CANCEL:" + y + ":1");
+        assertThat(ledger(x, InventoryTransactionType.CANCEL)).filteredOn(t -> t.getItemId().equals(milkId)).hasSize(1);
+        assertThat(stock(milkId)).isEqualByComparingTo("9600");   // 10000 − 400 + 200 − 400 + 200
+    }
+
+    @Test
     void 전부_취소된_판매는_장부_없이_DONE() {
         Long id = save("C-3", SalesOrderStatus.CANCELED, latte(2, 2));
 

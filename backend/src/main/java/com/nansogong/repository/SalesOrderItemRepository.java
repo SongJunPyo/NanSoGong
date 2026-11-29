@@ -28,11 +28,15 @@ public interface SalesOrderItemRepository extends JpaRepository<SalesOrderItem, 
     @Query("select i.id from SalesOrderItem i where i.deductStatus = :status")
     List<Long> findIdsByDeductStatus(@Param("status") SalesDeductStatus status, Pageable pageable);
 
-    /** 차감이 끝났고(DONE) 취소가 있으며 since 이후에 바뀐 항목. 취소 환원 작업이 쓴다. 정렬 · 개수는 Pageable 로 */
+    /**
+     * 차감이 끝났고(DONE) 취소가 있으며 since 이후에 바뀐 항목 중 번호가 afterId 보다 큰 것. 취소 환원 작업이 번호 순으로 넘겨 가며 쓴다.
+     * 정렬(번호 순) · 개수는 Pageable 로
+     */
     @Query("""
             select new com.nansogong.dto.SalesCanceledItem(i.id, i.canceledQuantity) from SalesOrderItem i
             where i.deductStatus = com.nansogong.model.SalesDeductStatus.DONE
-              and i.canceledQuantity > 0 and i.updatedAt >= :since
+              and i.canceledQuantity > 0 and i.updatedAt >= :since and i.id > :afterId
             """)
-    List<SalesCanceledItem> findDoneWithCancelSince(@Param("since") Instant since, Pageable pageable);
+    List<SalesCanceledItem> findDoneWithCancelSince(@Param("since") Instant since, @Param("afterId") Long afterId,
+                                                    Pageable pageable);
 }
