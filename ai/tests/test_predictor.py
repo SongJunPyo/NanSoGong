@@ -15,7 +15,7 @@ predictor = MovingAveragePredictor()
 
 
 def make_request(*menus: list[int | None], target_days: int = 1) -> ForecastRequest:
-    """menus: 메뉴마다 MONDAY 부터의 일별 판매량. 예측은 과거 기간 다음 날부터 target_days 일."""
+    """menus: 메뉴마다 MONDAY 부터의 일별 판매량. 예측은 분석 기간 다음 날부터 target_days 일."""
     history_days = len(menus[0])
     history_to = MONDAY + timedelta(days=history_days - 1)
     return ForecastRequest.model_validate(
@@ -118,7 +118,7 @@ def test_menu_is_insufficient_if_any_target_day_is():
 
 
 def test_last_day_of_longest_target_period_uses_past_weeks():
-    request = make_request(weeks(5, 5), target_days=MAX_TARGET_DAYS)      # 과거 14일 · 예측 14일
+    request = make_request(weeks(5, 5), target_days=MAX_TARGET_DAYS)      # 분석 14일 · 예측 14일
 
     [menu] = predictor.predict(request)
 

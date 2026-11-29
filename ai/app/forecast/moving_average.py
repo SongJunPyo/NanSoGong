@@ -1,7 +1,7 @@
 """임시 예측기: 같은 요일 최근 4주 평균 (modelVersion = placeholder-ma).
 
 실제 모델이 오기 전에 API · Spring 저장 연결을 확인하는 용도다. 모델이 온 뒤에도 비교 기준선(baseline)으로 쓸 수 있다.
-- 예측값: 예측할 날과 같은 요일의, 과거 기간 안 최근 4번 중 기록이 있는 날의 평균 (소수 2자리 반올림)
+- 예측값: 예측할 날과 같은 요일의, 분석 기간 안 최근 4번 중 기록이 있는 날의 평균 (소수 2자리 반올림)
 - 하한 · 상한: 그 날들의 최솟값 · 최댓값
 - 기록을 받지 못한 날(qty null)은 평균에서 뺀다. 0 으로 세지 않는다
 - 같은 요일 기록이 2개 미만인 날이 하나라도 있으면 그 메뉴는 INSUFFICIENT_DATA
@@ -24,7 +24,7 @@ def same_weekday_samples(sales: dict[date, int | None], target: date, history_to
     weeks_back = -(-(target - history_to).days // 7)       # 올림: history_to 이전의 가장 가까운 같은 요일까지
     latest = target - timedelta(weeks=weeks_back)
     days = (latest - timedelta(weeks=i) for i in range(WINDOW_WEEKS))
-    # 과거 기간보다 앞선 날은 sales 에 없다 → 기록 없음과 같이 뺀다
+    # 분석 기간보다 앞선 날은 sales 에 없다 → 기록 없음과 같이 뺀다
     return [qty for day in days if (qty := sales.get(day)) is not None]
 
 

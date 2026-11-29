@@ -1,9 +1,9 @@
 """수요예측에서 주고받는 데이터 모양 (#37, #34 ①).
 
 Spring 예측 스케줄러가 매장 단위로 POST /forecast 를 부른다. 예시 JSON: contracts/forecast/
-- 입력은 메뉴별 일별 판매량이다 (원본 주문이 아니다). 요일 등 날짜 특성은 Python 이 판매 일자에서 만든다
+- 입력은 메뉴별 일별 판매량이다 (원본 주문이 아니다). 요일 등 날짜 피처는 Python 이 판매 일자에서 만든다
 - qty 0 은 "실제로 안 팔림", null 은 "판매 기록을 받지 못함(미수신)"이다. 미수신을 0 으로 바꾸지 않는다
-- 과거 기간 길이는 계약에 고정하지 않는다. 필요한 길이는 예측기(모델)가 정한다
+- 분석 기간 길이는 계약에 고정하지 않는다. 필요한 길이는 예측기(모델)가 정한다
 - 모델이 판매 말고 다른 입력을 쓰게 되면(모델 담당이 정함) 칸을 추가한다. 모르는 칸은 지금은 무시한다
 응답은 Spring 이 검증해서 demand_forecast 에 저장한다. 수량 칸은 그 표의 DECIMAL(10,2) 에 맞춘다.
 """
@@ -18,7 +18,7 @@ from pydantic import AwareDatetime, Field, model_validator
 from app.models.base import CamelModel
 
 MAX_TARGET_DAYS = 14        # 한 번에 예측하는 최대 일수 (발주 계산에 필요한 앞날만)
-MAX_HISTORY_DAYS = 1096     # 한 번에 받는 과거 판매 최대 일수 (3년). 요청 크기 상한이다. 모델이 더 필요하면 늘린다
+MAX_HISTORY_DAYS = 1096     # 한 번에 받는 분석 기간 최대 일수 (3년). 요청 크기 상한이다. 모델이 더 필요하면 늘린다
 MODEL_VERSION_MAX = 30      # demand_forecast.model_version VARCHAR(30)
 
 
@@ -36,13 +36,13 @@ class DailySales(CamelModel):
 
 class MenuSalesHistory(CamelModel):
     menu_id: int = Field(gt=0)                  # 기본 메뉴 (옵션 메뉴 아님)
-    daily_sales: list[DailySales]               # 과거 기간의 모든 날이 한 번씩 (순서는 상관없다)
+    daily_sales: list[DailySales]               # 분석 기간의 모든 날이 한 번씩 (순서는 상관없다)
 
 
 class ForecastRequest(CamelModel):
-    store_id: int = Field(gt=0)                 # 로그 · 추적용. 예측은 menus 만 보고 한다
+    store_id: int = Field(gt=0)                 # 모델이 매장을 피처로 쓸 수 있다 (전 매장 모델 하나). 로그 · 추적에도 쓴다
     data_as_of: AwareDatetime                   # 판매 데이터 기준 시각. 응답에 그대로 돌려준다
-    history_from: date                          # 과거 판매 기간 (둘 다 포함)
+    history_from: date                          # 분석 기간: 예측에 쓰는 판매 기간 (둘 다 포함)
     history_to: date
     target_from: date                           # 예측할 기간 (둘 다 포함)
     target_to: date
@@ -53,11 +53,11 @@ class ForecastRequest(CamelModel):
         if self.history_from > self.history_to:
             raise ValueError("historyFrom 이 historyTo 보다 늦습니다")
         if _days(self.history_from, self.history_to) > MAX_HISTORY_DAYS:
-            raise ValueError(f"과거 기간은 {MAX_HISTORY_DAYS}일 이하여야 합니다")
+            raise ValueError(f"분석 기간은 {MAX_HISTORY_DAYS}일 이하여야 합니다")
         if self.target_from > self.target_to:
             raise ValueError("targetFrom 이 targetTo 보다 늦습니다")
         if self.target_from <= self.history_to:
-            raise ValueError("예측 기간은 과거 기간이 끝난 뒤여야 합니다")
+            raise ValueError("예측 기간은 분석 기간이 끝난 뒤여야 합니다")
         if _days(self.target_from, self.target_to) > MAX_TARGET_DAYS:
             raise ValueError(f"예측 기간은 {MAX_TARGET_DAYS}일 이하여야 합니다")
         return self
@@ -73,7 +73,7 @@ class ForecastRequest(CamelModel):
             dates = [d.date for d in menu.daily_sales]
             # 빠진 날을 0 이나 미수신으로 짐작하지 않는다. Spring 이 모든 날을 명시해서 보낸다
             if len(dates) != len(expected) or set(dates) != expected:
-                raise ValueError(f"menuId {menu.menu_id}: dailySales 가 과거 기간의 모든 날을 한 번씩 담아야 합니다")
+                raise ValueError(f"menuId {menu.menu_id}: dailySales 가 분석 기간의 모든 날을 한 번씩 담아야 합니다")
         return self
 
     def target_dates(self) -> list[date]:

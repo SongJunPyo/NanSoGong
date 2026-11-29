@@ -19,7 +19,7 @@ class PredictorError(Exception):
 
 class Predictor(Protocol):
     model_version: str          # 응답 modelVersion · demand_forecast.model_version (30자 이내)
-    min_history_days: int       # 예측에 필요한 최소 과거 일수. 이보다 짧은 요청은 API 가 거절한다
+    min_history_days: int       # 예측에 필요한 최소 분석 기간 일수. 이보다 짧은 요청은 API 가 거절한다
 
     def predict(self, request: ForecastRequest) -> list[MenuForecast]:
         """request.menus 와 같은 순서 · 같은 개수로 돌려준다. 실패하면 PredictorError 를 던진다."""
