@@ -120,6 +120,8 @@ class RecipeSaveTest {
         assertStatus(() -> recipeService.saveRecipe(memberId, storeId, menuId, request(new Line(beanId, BigDecimal.ZERO, null))),
                 HttpStatus.BAD_REQUEST);
 
+        // 옵션은 기본 대비 증감량이라 기본 레시피에 원두가 있어야 뺄 수 있다 (#71)
+        recipeService.saveRecipe(memberId, storeId, menuId, request(new Line(beanId, new BigDecimal("18"), null)));
         RecipeResponse option = recipeService.saveRecipe(memberId, storeId, optionId, request(new Line(beanId, new BigDecimal("-18"), null)));
         assertThat(option.items().get(0).quantity()).isEqualByComparingTo("-18");
     }
