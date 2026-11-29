@@ -5,8 +5,10 @@
 - 시간 순서로 나눈다: [학습] ... | [검증 30일] | [테스트 마지막 90일]
   검증 = 조기 종료용 (검증 오차가 더 줄지 않으면 나무 추가를 멈춘다) · 테스트 = 성능 확인용 (학습에 전혀 안 씀)
 - 예측값(predicted_qty): objective="poisson" — 판매 '개수'(0 이상 정수)에 맞는 학습 방식. 전 메뉴를 모델 하나로
+  출발점을 log(base) 로 주고(init_score) 모델은 "base 의 몇 배인지"만 배운다 → 예측 = base × 모델이 배운 배수
 - 구간(lower_qty · upper_qty): objective="quantile" alpha 0.1 · 0.9 — "실제 판매가 이 값보다 작을 확률 10% · 90%"
-  → 두 값 사이에 실제값이 들어올 확률 ≈ 80%
+  → 두 값 사이에 실제값이 들어올 확률 ≈ 80%. 이 둘도 '판매 ÷ base' 비율을 배우고 base 를 곱해 개수로 바꾼다
+- base · 비율을 쓰는 이유는 features.py 맨 위 설명
 - 성능 확인 뒤, 같은 나무 수로 '전체 기간'을 다시 학습해 저장한다 (가장 최근 판매까지 배운 모델로 예측)
   → ml/data/models/<model_version>/ (point · lower · upper .txt + meta.json)
 """
@@ -42,7 +44,8 @@ EARLY_STOP = 200
 def training_frame() -> tuple[pd.DataFrame, dict]:
     raw = load_raw()
     df = add_features(build_daily(raw), raw["menus"], raw["schedules"])
-    df = df[df["closed_reason"].isna()].reset_index(drop=True)  # 휴무일은 학습에서 뺀다
+    # 휴무일은 학습에서 뺀다. base 가 없는 메뉴 첫 7일도 뺀다 (비교할 과거 판매가 없다)
+    df = df[df["closed_reason"].isna() & df["base"].notna()].reset_index(drop=True)
     return df, raw
 
 
@@ -57,14 +60,22 @@ def split(df: pd.DataFrame) -> dict[str, pd.DataFrame]:
     }
 
 
+def dataset(name: str, part: pd.DataFrame, cats: dict, reference=None) -> lgb.Dataset:
+    """point: 정답 = 개수, 출발점 = log(base) / lower · upper: 정답 = 개수 ÷ base"""
+    x = to_model_input(part, cats)
+    if name == "point":
+        return lgb.Dataset(x, part["qty"], init_score=np.log(part["base"]),
+                           categorical_feature=CAT_FEATURES, reference=reference)
+    return lgb.Dataset(x, part["qty"] / part["base"], categorical_feature=CAT_FEATURES, reference=reference)
+
+
 def fit(name: str, train: pd.DataFrame, cats: dict, val: pd.DataFrame | None = None, rounds: int | None = None):
     params = {**BASE_PARAMS, **MODELS[name]}
-    dtrain = lgb.Dataset(to_model_input(train, cats), train["qty"], categorical_feature=CAT_FEATURES)
+    dtrain = dataset(name, train, cats)
     if val is None:
         return lgb.train(params, dtrain, num_boost_round=rounds)
-    dval = lgb.Dataset(to_model_input(val, cats), val["qty"], reference=dtrain)
     return lgb.train(
-        params, dtrain, num_boost_round=MAX_ROUNDS, valid_sets=[dval],
+        params, dtrain, num_boost_round=MAX_ROUNDS, valid_sets=[dataset(name, val, cats, dtrain)],
         callbacks=[lgb.early_stopping(EARLY_STOP, verbose=False)],
     )
 
@@ -74,6 +85,15 @@ def interval(lower: np.ndarray, upper: np.ndarray, point: np.ndarray) -> tuple[n
     lo = np.clip(np.minimum.reduce([lower, upper, point]), 0, None)
     hi = np.maximum.reduce([lower, upper, point])
     return lo, hi
+
+
+def predict_qty(models: dict, part: pd.DataFrame, cats: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(예측, 하한, 상한) 개수. 조기 종료한 모델은 고른 나무 수까지만 쓴다 (LightGBM 기본 동작)"""
+    x = to_model_input(part, cats)
+    base = part["base"].to_numpy()
+    point = np.exp(models["point"].predict(x, raw_score=True) + np.log(base))
+    lo, hi = interval(models["lower"].predict(x) * base, models["upper"].predict(x) * base, point)
+    return point, lo, hi
 
 
 def main():
@@ -89,19 +109,17 @@ def main():
 
     models = {name: fit(name, parts["train"], cats, parts["val"]) for name in MODELS}
     test = parts["test"].copy()
-    x_test = to_model_input(test, cats)
-    test["pred"] = models["point"].predict(x_test, num_iteration=models["point"].best_iteration)
-    test["lower"], test["upper"] = interval(
-        models["lower"].predict(x_test, num_iteration=models["lower"].best_iteration),
-        models["upper"].predict(x_test, num_iteration=models["upper"].best_iteration),
-        test["pred"].to_numpy(),
-    )
+    test["pred"], test["lower"], test["upper"] = predict_qty(models, test, cats)
     test["abs_err"] = (test["pred"] - test["qty"]).abs()
 
     mae = test["abs_err"].mean()
+    bias = test["qty"].sum() / test["pred"].sum()
     print(f"\n조기 종료로 고른 나무 수: { {n: m.best_iteration for n, m in models.items()} }")
     print(f"\n✅ 테스트 MAE (평균 절대 오차) = {mae:.2f}개  — 하루 메뉴 하나당 평균 {mae:.1f}개 틀림 "
           f"(실제 평균 판매 {test['qty'].mean():.1f}개 → 상대 오차 {mae / test['qty'].mean():.0%})")
+    print(f"✅ 치우침 (실제 합 ÷ 예측 합) = {bias:.3f}  — 1 이면 덜 · 더 예측하는 쪽으로 쏠리지 않음")
+    by_q = test.groupby(test["date"].dt.to_period("M")).apply(lambda g: g["qty"].sum() / g["pred"].sum())
+    print("   월별: " + " · ".join(f"{p.month}월 {v:.3f}" for p, v in by_q.items()))
 
     top = test.groupby(["store_id", "menu_id"]).agg(MAE=("abs_err", "mean"), 실제평균=("qty", "mean"))
     top["상대오차"] = (top["MAE"] / top["실제평균"]).map("{:.0%}".format)
@@ -139,7 +157,8 @@ def main():
         "rounds": {n: m.best_iteration for n, m in models.items()},
         "test": {
             "from": f"{parts['test']['date'].min():%Y-%m-%d}", "to": f"{cutoff:%Y-%m-%d}",
-            "mae": round(float(mae), 3), "intervalCoverage": round(float(inside.mean()), 3),
+            "mae": round(float(mae), 3), "actualOverPredicted": round(float(bias), 3),
+            "intervalCoverage": round(float(inside.mean()), 3),
         },
     }
     (out / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2))

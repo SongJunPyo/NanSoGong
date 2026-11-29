@@ -8,6 +8,12 @@
    - lag_7            : 7일 전 판매량
    - recent_7d_mean   : 7~13일 전 7일 평균 (예측 시점에 알 수 있는 '최근 7일')
    - same_dow_4w_mean : 최근 4주 같은 요일(7 · 14 · 21 · 28일 전) 평균
+
+📐 모델은 판매 '개수'가 아니라 '기준값(base)의 몇 배인지'를 배운다
+   base = 최근 4주 같은 요일 평균 (없으면 7~13일 전 평균 → 7일 전 판매)
+   개수(lag_7 · 평균 · 가격)를 그대로 넣으면 모델이 메뉴별 '예전 평균 수준'을 외워서,
+   판매가 늘어나는 매장에서 예측이 계속 낮게 나왔다 (테스트 기간 실제/예측 1.08)
+   → 과거 판매는 base 대비 비율(lag_7_ratio · recent_7d_ratio)로만 넣는다
 """
 import holidays
 import numpy as np
@@ -17,11 +23,12 @@ from nansogong_ml.forecast.data import build_daily, load_raw, schedule_days
 
 CAT_FEATURES = ["store_id", "menu_id", "category"]  # 숫자 크기에 뜻이 없는 값 → LightGBM category 타입
 FEATURES = [
-    "store_id", "menu_id", "category", "price",
+    "store_id", "menu_id", "category",
     "dow", "is_weekend", "month", "is_holiday",
-    "lag_7", "recent_7d_mean", "same_dow_4w_mean",
+    "lag_7_ratio", "recent_7d_ratio",
     "is_exam", "is_vacation", "is_local_event",
 ]
+MIN_BASE = 0.5  # base 가 0 이면 비율 · log 를 못 구한다 → 최소 0.5개로 본다
 SCHEDULE_FLAGS = {"EXAM": "is_exam", "VACATION": "is_vacation", "LOCAL_EVENT": "is_local_event"}
 
 
@@ -48,6 +55,9 @@ def add_features(daily: pd.DataFrame, menus: pd.DataFrame, schedules: pd.DataFra
     df["recent_7d_mean"] = g.transform(lambda s: s.shift(7).rolling(7, min_periods=4).mean())
     same_dow = pd.concat([g.shift(k) for k in (7, 14, 21, 28)], axis=1)
     df["same_dow_4w_mean"] = same_dow.mean(axis=1).where(same_dow.notna().sum(axis=1) >= 2)
+    df["base"] = df["same_dow_4w_mean"].fillna(df["recent_7d_mean"]).fillna(df["lag_7"]).clip(lower=MIN_BASE)
+    df["lag_7_ratio"] = df["lag_7"] / df["base"]
+    df["recent_7d_ratio"] = df["recent_7d_mean"] / df["base"]
 
     # 메뉴 정보
     df = df.merge(menus[["menu_id", "category", "price"]], on="menu_id", how="left")
@@ -81,7 +91,7 @@ def check_no_leak(daily: pd.DataFrame, menus: pd.DataFrame, schedules: pd.DataFr
     late = changed["date"] > probe - pd.Timedelta(7, unit="D")
     changed.loc[late, "qty"] = np.random.default_rng(0).integers(0, 999, late.sum())
     after = add_features(changed, menus, schedules)
-    cols = ["lag_7", "recent_7d_mean", "same_dow_4w_mean"]
+    cols = ["lag_7", "recent_7d_mean", "same_dow_4w_mean", "base", "lag_7_ratio", "recent_7d_ratio"]
     a = before.loc[before["date"] == probe, cols].reset_index(drop=True)
     b = after.loc[after["date"] == probe, cols].reset_index(drop=True)
     return a.equals(b)
@@ -104,8 +114,8 @@ def main():
 
     print("\n[예시: 매장 1 아메리카노 마지막 10일]")
     sample = df[(df["store_id"] == 1) & (df["menu_id"] == 8)].tail(10)
-    print(sample[["date", "qty", "dow", "is_holiday", "lag_7", "recent_7d_mean", "same_dow_4w_mean", "is_exam"]]
-          .round(1).to_string(index=False))
+    print(sample[["date", "qty", "dow", "lag_7", "recent_7d_mean", "same_dow_4w_mean", "base",
+                  "lag_7_ratio", "recent_7d_ratio"]].round(2).to_string(index=False))
 
     print("\n[같은 피처일 때 평균 판매량 — 피처가 실제로 차이를 만드는지]")
     for col in ["is_weekend", "is_holiday", "is_exam", "is_vacation", "is_local_event"]:

@@ -5,8 +5,8 @@
 - 저장된 모델(ml/data/models/<버전>/)을 불러와 '데이터 마지막 날 다음 날'부터 7일을 예측한다
 - 휴무일(정기 휴무 · 임시휴무)은 모델을 거치지 않고 0
 - drivers: 화면 근거 표시용 JSON (키는 camelCase)
-    baseQty     최근 4주 같은 요일 평균 (예측의 출발점)
-    factors     달력 · 일정 요인이 예측을 몇 % 올리고 내렸는지 (LightGBM 기여도, 근사치) 큰 순 3개
+    baseQty     예측의 출발점 base (최근 4주 같은 요일 평균)
+    factors     달력 · 일정 요인이 base 에서 몇 % 올리고 내렸는지 (LightGBM 기여도, 근사치) 큰 순 3개
     scheduleIds 그날 걸린 일정 ID (시험 · 방학 · 지역행사 · 임시휴무)
     dataUntil   예측에 쓴 판매 데이터 마지막 날
 """
@@ -20,7 +20,7 @@ import pandas as pd
 from nansogong_ml.forecast.config import HORIZON_DAYS, MODEL_DIR
 from nansogong_ml.forecast.data import build_daily, closed_reason, load_raw, schedule_days
 from nansogong_ml.forecast.features import FEATURES, add_features, to_model_input
-from nansogong_ml.forecast.train import interval
+from nansogong_ml.forecast.train import predict_qty
 
 DOW_KO = "월화수목금토일"
 # 사장님에게 보여 줄 요인 (매장 · 메뉴 · 가격 · 과거 판매량은 '메뉴 크기'라서 요인으로 보여 주지 않는다)
@@ -46,6 +46,8 @@ def latest_version() -> str:
 def load_models(version: str):
     out = MODEL_DIR / version
     meta = json.loads((out / "meta.json").read_text())
+    if meta["features"] != FEATURES:
+        raise SystemExit(f"{version} 은 지금 코드와 피처가 다릅니다. bash ml/run.sh train 으로 다시 학습하세요")
     models = {name: lgb.Booster(model_file=str(out / f"{name}.txt")) for name in ("point", "lower", "upper")}
     return models, meta
 
@@ -79,9 +81,8 @@ def drivers_for(row: pd.Series, contrib: np.ndarray | None, sched_ids: list[int]
         if label and abs(effect) >= 0.03:
             factors.append((label, round(effect, 2)))
     factors.sort(key=lambda f: -abs(f[1]))
-    base = row["same_dow_4w_mean"]
     return {
-        "baseQty": None if pd.isna(base) else round(float(base), 1),
+        "baseQty": round(float(row["base"]), 1),
         "factors": dict(factors[:3]),
         "scheduleIds": sched_ids,
         "dataUntil": data_until,
@@ -97,18 +98,17 @@ def forecast_next_days(version: str | None = None, days: int = HORIZON_DAYS) -> 
     future = future_frame(daily, raw, meta, days)
     feat = add_features(pd.concat([daily, future], ignore_index=True), raw["menus"], raw["schedules"])
     feat = feat[feat["qty"].isna()].reset_index(drop=True)  # 미래 줄만
+    # 판매 기록이 7일이 안 돼 base 가 없는 메뉴는 예측하지 않는다 (휴무일 0 은 그대로 낸다)
+    feat = feat[feat["base"].notna() | feat["closed_reason"].notna()].reset_index(drop=True)
 
     open_ = feat["closed_reason"].isna().to_numpy()
-    x = to_model_input(feat[open_], meta["categories"])
     point = np.zeros(len(feat))
     lower = np.zeros(len(feat))
     upper = np.zeros(len(feat))
     contrib = np.zeros((len(feat), len(FEATURES) + 1))
     if open_.any():
-        p = models["point"].predict(x)
-        lower[open_], upper[open_] = interval(models["lower"].predict(x), models["upper"].predict(x), p)
-        point[open_] = p
-        contrib[open_] = models["point"].predict(x, pred_contrib=True)
+        point[open_], lower[open_], upper[open_] = predict_qty(models, feat[open_], meta["categories"])
+        contrib[open_] = models["point"].predict(to_model_input(feat[open_], meta["categories"]), pred_contrib=True)
 
     days_ = schedule_days(raw["schedules"])
     days_ = days_[days_["schedule_type"].isin(DRIVER_SCHEDULE_TYPES)]
