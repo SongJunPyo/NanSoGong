@@ -7,6 +7,9 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 
 public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
@@ -29,4 +32,49 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select o from SalesOrder o where o.id = :id")
     Optional<SalesOrder> findByIdForUpdate(@Param("id") Long id);
+
+    // ---- 매출 조회 (docs/rules/domain.md 매출 집계, #52) ----
+    // 매출액 = 줄 금액 × 남은 수량 비율 (취소 수량만큼 뺀다). 반올림하지 않은 합계를 돌려주고, 원 단위 반올림은 서비스가 한다.
+    // 주문 건수 = 남은 수량이 있는 줄이 하나라도 있는 주문 (모든 줄이 전부 취소된 주문은 빼고, 부분 취소 주문은 센다).
+
+    /** 영업일(business_date)별 합계. 판매가 한 건이라도 있는 날만 나온다 (전부 취소된 날 포함) */
+    @Query(value = """
+            SELECT to_char(so.business_date, 'YYYY-MM-DD') AS "bucket",
+                   SUM(soi.amount * (soi.quantity - soi.canceled_quantity) / soi.quantity) AS "salesAmount",
+                   SUM(soi.amount) AS "grossAmount",
+                   SUM(soi.discount_amount * (soi.quantity - soi.canceled_quantity) / soi.quantity) AS "discountAmount",
+                   COUNT(DISTINCT so.sales_order_id) FILTER (WHERE soi.quantity > soi.canceled_quantity) AS "orderCount"
+            FROM sales_order so
+            JOIN sales_order_item soi ON soi.sales_order_id = so.sales_order_id
+            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to
+            GROUP BY so.business_date
+            """, nativeQuery = true)
+    List<SalesSum> sumByBusinessDate(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to);
+
+    /** 기간(영업일) 판매를 주문 시각의 한국 시간 시(0 ~ 23)별로 묶은 합계. 판매가 있는 시간만 나온다 */
+    @Query(value = """
+            SELECT to_char(so.ordered_at AT TIME ZONE 'Asia/Seoul', 'HH24') AS "bucket",
+                   SUM(soi.amount * (soi.quantity - soi.canceled_quantity) / soi.quantity) AS "salesAmount",
+                   SUM(soi.amount) AS "grossAmount",
+                   SUM(soi.discount_amount * (soi.quantity - soi.canceled_quantity) / soi.quantity) AS "discountAmount",
+                   COUNT(DISTINCT so.sales_order_id) FILTER (WHERE soi.quantity > soi.canceled_quantity) AS "orderCount"
+            FROM sales_order so
+            JOIN sales_order_item soi ON soi.sales_order_id = so.sales_order_id
+            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to
+            GROUP BY 1
+            """, nativeQuery = true)
+    List<SalesSum> sumByKoreanHour(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to);
+
+    /** 매장의 첫 판매 영업일 (받은 범위의 시작). 판매가 없으면 null */
+    @Query(value = "SELECT to_char(MIN(business_date), 'YYYY-MM-DD') FROM sales_order WHERE store_id = :storeId", nativeQuery = true)
+    String findFirstBusinessDate(@Param("storeId") Long storeId);
+
+    /** 묶음 하나의 합계 (반올림 전). bucket 은 'YYYY-MM-DD' 또는 시 'HH' */
+    interface SalesSum {
+        String getBucket();
+        BigDecimal getSalesAmount();
+        BigDecimal getGrossAmount();
+        BigDecimal getDiscountAmount();
+        Long getOrderCount();
+    }
 }
