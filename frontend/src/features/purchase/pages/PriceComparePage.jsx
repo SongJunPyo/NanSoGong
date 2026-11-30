@@ -9,6 +9,7 @@ import { usePriceCompare } from '@/features/purchase/queries'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip } from '@/components/ui/tooltip'
 import { Spinner } from '@/components/ui/loading'
+import AiThinking from '@/components/common/AiThinking'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { EmptyState } from '@/components/ui/empty-state'
 
@@ -34,7 +35,7 @@ export default function PriceComparePage() {
     return (
       <Screen title="가격 비교">
         <div className="flex justify-center py-16">
-          <Spinner showLabel label="쇼핑몰 가격을 비교하고 있어요" />
+          <AiThinking state="searching" showLabel label="쇼핑몰 가격을 비교하고 있어요" />
         </div>
       </Screen>
     )

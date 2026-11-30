@@ -8,6 +8,7 @@ import { useMenuActions, useMenuWorkspace } from '@/features/menu/queries'
 import { menuService } from '@/features/menu/menuService'
 import { CategoryCreator, MenuPriceField, MenuSelect, MenuTextField } from './MenuFields'
 import RecipeEditor from './RecipeEditor'
+import AiAnalysis from '@/components/common/AiAnalysis'
 import { newId } from '@/utils/id'
 
 /** 목록 팝업·기존 수정 주소·추천 승인 후 상세 편집이 공유하는 메뉴 입력 폼. */
@@ -17,6 +18,10 @@ export default function MenuForm({ initial, recommendationId, onSaved, onCancel,
   const [error, setError] = useState('')
   const [recipeStage, setRecipeStage] = useState('')
   const [recipeSource, setRecipeSource] = useState('')
+  const [recipeAnalyzing, setRecipeAnalyzing] = useState(false) // 'AI가 레시피를 추천하고 있어요' 4단계 진행 중
+  const analysisRef = useRef(null)
+  // 분석이 시작되면 팝업 안에서 분석 표시가 보이게 내린다 (레시피 칸은 폼 아래쪽이라 그대로 두면 안 보인다)
+  useEffect(() => { if (recipeAnalyzing) analysisRef.current?.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' }) }, [recipeAnalyzing])
   const [operationId] = useState(() => newId())
   const lock = useRef(false)
   const errorRef = useRef(null)
@@ -32,9 +37,22 @@ export default function MenuForm({ initial, recommendationId, onSaved, onCancel,
       setRecipeSource('시연 표준 레시피 초안이에요. 실제 AI API는 호출하지 않았어요.')
     },
   })
+  // AI 레시피 자동 추천 — 메뉴명이 없으면 바로 안내하고, 있으면 4단계 분석을 보여 준 뒤 레시피 초안을 채운다
+  const startRecipe = () => {
+    if (recipeAnalyzing || recipeAction.isPending) return
+    if (!draft.name?.trim()) { recipeAction.mutate(); return }
+    recipeAction.reset()
+    setRecipeAnalyzing(true)
+  }
+  const recipeSteps = [
+    { label: '메뉴 정보 확인', detail: `${draft.name || '메뉴'} · ${draft.temperatures.join(' / ') || '온도 미지정'}` },
+    { label: '비슷한 메뉴 레시피 찾기', detail: '등록된 메뉴와 표준 레시피 비교' },
+    { label: '재료 · 사용량 맞추기', detail: '한 잔 기준 사용량 · 단위 확인' },
+    { label: '재고 품목과 연결', detail: '원두 · 우유 · 컵 등 재고 품목 연결' },
+  ]
   const save = async (event) => {
     event.preventDefault()
-    if (lock.current || recipeAction.isPending) return
+    if (lock.current || recipeAction.isPending || recipeAnalyzing) return
     const validation = validateMenu(draft, workspace)
     if (validation) { setError(validation); return }
     lock.current = true
@@ -64,7 +82,8 @@ export default function MenuForm({ initial, recommendationId, onSaved, onCancel,
       <fieldset><legend className="mb-2 text-caption font-medium text-ink-sub">사이즈 (선택 · 복수 선택)</legend><div className="flex flex-wrap gap-3">{['Small', 'Regular', 'Large'].map((size) => <label key={size} className="flex min-h-11 items-center gap-2 rounded-lg bg-surface-muted px-3 py-2 text-label text-ink"><input type="checkbox" checked={draft.sizes.includes(size)} onChange={() => toggle('sizes', size)} className="accent-woori-deep" />{size}</label>)}</div></fieldset>
       <fieldset><legend className="mb-2 text-caption font-medium text-ink-sub">HOT / ICE (선택 · 복수 선택)</legend><div className="flex gap-3">{['HOT', 'ICE'].map((temperature) => <label key={temperature} className="flex min-h-11 items-center gap-2 rounded-lg bg-surface-muted px-3 py-2 text-label text-ink"><input type="checkbox" checked={draft.temperatures.includes(temperature)} onChange={() => toggle('temperatures', temperature)} className="accent-woori-deep" />{temperature}</label>)}</div><p className="mt-2 text-caption text-ink-sub">지원 온도 정보예요. 기존 HOT/ICE POS 코드를 하나로 합치지 않아요.</p></fieldset>
       <div className="flex flex-col gap-3 border-t border-line pt-4">
-        <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-body font-bold text-ink">레시피</h3><ButtonLoading loading={recipeAction.isPending} loadingText="추천 중..." disabled={action.isPending} full={false} variant="secondary" className="min-h-11 text-label" onClick={() => recipeAction.mutate()}><Sparkles size={15} aria-hidden="true" />AI 레시피 자동 추천</ButtonLoading></div>
+        <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-body font-bold text-ink">레시피</h3><ButtonLoading loading={recipeAnalyzing || recipeAction.isPending} loadingText="AI가 추천 중..." disabled={action.isPending} full={false} variant="secondary" className="min-h-11 text-label" onClick={startRecipe}><Sparkles size={15} aria-hidden="true" />AI 레시피 자동 추천</ButtonLoading></div>
+        {recipeAnalyzing && <div ref={analysisRef}><AiAnalysis title="AI가 레시피를 추천하고 있어요" state="composing" steps={recipeSteps} onDone={() => { setRecipeAnalyzing(false); recipeAction.mutate() }} /></div>}
         {recipeAction.isPending && <p role="status" className="text-caption text-woori-blue">{recipeStage}</p>}
         {recipeAction.error && <p role="alert" className="text-caption text-danger">{recipeAction.error.message}</p>}
         {recipeSource && <p className="rounded-lg bg-woori-tint p-3 text-caption text-woori-deep">{recipeSource}</p>}
