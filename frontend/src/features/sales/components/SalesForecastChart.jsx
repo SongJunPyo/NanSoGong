@@ -1,57 +1,148 @@
+import { useEffect, useId, useRef, useState } from 'react'
 import { formatSalesDate, lineSalesPath } from '@/features/sales/analytics'
 import { won } from '@/lib/format'
 
+const H = 260 // 그래프 높이 (px)
+const PAD = { top: 28, right: 16, bottom: 28, left: 44 }
+const GAP = 10 // 세로축 글자와 첫 점 사이 여백
+const DOW = ['일', '월', '화', '수', '목', '금', '토']
+const dowOf = (date) => new Date(date + 'T12:00:00Z').getUTCDay()
+
+/** 축 눈금 — 최솟값 · 최댓값을 보기 좋은 간격(5만 · 10만 …)으로 감싼다. 0부터 시작하지 않아 흐름이 크게 보인다 */
+function niceScale(min, max, count = 4) {
+  const raw = (max - min) / count || 1
+  const mag = 10 ** Math.floor(Math.log10(raw))
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw)
+  const lo = Math.floor(min / step) * step
+  const hi = Math.ceil(max / step) * step
+  const ticks = []
+  for (let v = lo; v <= hi + step / 2; v += step) ticks.push(v)
+  return { lo, hi, ticks }
+}
+
 /**
- * 월말 예상 매출 그래프 — 실제 매출(실선) · 예상 매출(점선) · 예상 범위(옅은 띠)
- *   매출 현황 그래프와 같은 꺾은선 (곡선 없음). 화면 읽기 프로그램용 표를 함께 둔다
+ * 월말 예상 매출 그래프 — 실제 매출(실선 + 옅은 면) · 예상 매출(점선) · 예상 범위(띠), 기준일(오늘) 표시
+ *   화면 폭을 재서 그 크기로 그린다 (늘려 그리지 않아 점 · 글자가 찌그러지지 않는다)
+ *   마우스 · 터치 · ← → 키로 날짜별 값을 본다. 화면 읽기 프로그램용 표를 함께 둔다
  * @param model forecastMonthEnd() 결과
  */
 export default function SalesForecastChart({ model }) {
   const { actual, forecast } = model
   const rows = [...actual.map((d) => ({ ...d, kind: 'actual' })), ...forecast.map((d) => ({ ...d, kind: 'forecast' }))]
-  const ceiling = Math.max(100000, Math.ceil(Math.max(...rows.map((d) => d.upper ?? d.amount)) / 100000) * 100000)
-  const x = (i) => (rows.length === 1 ? 400 : 16 + (i / (rows.length - 1)) * 768)
-  const y = (v) => 224 - (v / ceiling) * 200
+  const boxRef = useRef(null)
+  const [width, setWidth] = useState(720)
+  const [active, setActive] = useState(null)
+  const uid = useId().replaceAll(':', '')
+
+  useEffect(() => {
+    const el = boxRef.current
+    if (!el) return undefined
+    const ro = new ResizeObserver(([entry]) => setWidth(Math.max(280, Math.round(entry.contentRect.width))))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  const values = rows.flatMap((d) => [d.amount, d.lower ?? d.amount, d.upper ?? d.amount])
+  const { lo, hi, ticks } = niceScale(Math.min(...values), Math.max(...values))
+  const innerW = width - PAD.left - PAD.right - GAP
+  const innerH = H - PAD.top - PAD.bottom
+  const step = rows.length > 1 ? innerW / (rows.length - 1) : 0
+  const x = (i) => PAD.left + GAP + (rows.length > 1 ? i * step : innerW / 2)
+  const y = (v) => PAD.top + innerH - ((v - lo) / (hi - lo || 1)) * innerH
   const points = rows.map((d, i) => ({ ...d, x: x(i), y: y(d.amount) }))
-  const lastActual = points[actual.length - 1]
-  const actualPath = lineSalesPath(points.slice(0, actual.length))
-  const forecastPath = lineSalesPath([lastActual, ...points.slice(actual.length)])
+  const nA = actual.length
+  const today = points[nA - 1]
+  const actualPts = points.slice(0, nA)
+  const forecastPts = [today, ...points.slice(nA)]
+  const area = `${lineSalesPath(actualPts)} L ${today.x} ${PAD.top + innerH} L ${actualPts[0].x} ${PAD.top + innerH} Z`
   const band = forecast.length
-    ? `M ${lastActual.x} ${lastActual.y} ${forecast.map((d, i) => `L ${x(actual.length + i)} ${y(d.upper)}`).join(' ')} ${forecast
-        .map((d, i) => `L ${x(actual.length + forecast.length - 1 - i)} ${y(forecast[forecast.length - 1 - i].lower)}`)
-        .join(' ')} Z`
+    ? `M ${today.x} ${today.y} ${forecast.map((d, i) => `L ${x(nA + i)} ${y(d.upper)}`).join(' ')} ${[...forecast].reverse().map((d, i) => `L ${x(nA + forecast.length - 1 - i)} ${y(d.lower)}`).join(' ')} Z`
     : ''
-  const labels = [0, actual.length - 1, rows.length - 1]
+  // 아래 날짜: 첫날 · 기준일(오늘) · 마지막 날은 꼭 넣고, 매주 일요일은 자리가 있을 때만 (겹치면 일요일을 뺀다)
+  const must = new Set([0, nA - 1, rows.length - 1])
+  const xLabels = [...must, ...points.map((p, i) => (dowOf(p.date) === 0 ? i : null)).filter((i) => i !== null && !must.has(i))]
+    .sort((a, b) => a - b)
+    .filter((i, k, arr) => must.has(i) || arr.every((j) => j === i || !must.has(j) || Math.abs(x(i) - x(j)) > 44))
+    .filter((i, k, arr) => k === 0 || must.has(i) || x(i) - x(arr[k - 1]) > 44)
+  const sel = active === null ? null : points[active]
+  const pick = (clientX) => {
+    const rect = boxRef.current.getBoundingClientRect()
+    const i = Math.round((clientX - rect.left - PAD.left) / (step || 1))
+    setActive(Math.max(0, Math.min(rows.length - 1, i)))
+  }
 
   return (
     <figure className="m-0 flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-ink-sub" aria-hidden="true">
-        <span className="flex items-center gap-1.5"><span className="h-0.5 w-5 bg-woori-blue" />실제 매출</span>
-        <span className="flex items-center gap-1.5"><span className="h-0 w-5 border-t-2 border-dashed border-woori-deep" />예상 매출</span>
+        <span className="flex items-center gap-1.5"><span className="h-[3px] w-5 rounded-full bg-woori-blue" />실제 매출</span>
+        <span className="flex items-center gap-1.5"><span className="w-5 border-t-[3px] border-dotted border-woori-deep" />예상 매출</span>
         <span className="flex items-center gap-1.5"><span className="h-3 w-5 rounded-sm bg-woori-blue/15" />예상 범위</span>
       </div>
-      <div className="relative pl-10 sm:pl-12">
-        <div aria-hidden="true" className="absolute top-0 left-0 h-60 text-[10px] text-ink-sub sm:text-caption">
-          {[1, 0.75, 0.5, 0.25, 0].map((ratio, index) => (
-            <span key={ratio} className="absolute -translate-y-1/2 whitespace-nowrap" style={{ top: `${24 + index * 50}px` }}>
-              {won((ceiling * ratio) / 10000)}만
-            </span>
+      <div
+        ref={boxRef}
+        role="group"
+        tabIndex={0}
+        aria-label="날짜별 실제 · 예상 매출 그래프. 좌우 방향키로 날짜를 확인하세요."
+        onPointerMove={(e) => pick(e.clientX)}
+        onPointerDown={(e) => pick(e.clientX)}
+        onPointerLeave={(e) => { if (e.pointerType === 'mouse') setActive(null) }}
+        onFocus={() => setActive(nA - 1)}
+        onBlur={() => setActive(null)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') { setActive(null); return }
+          if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return
+          e.preventDefault()
+          setActive((c) => Math.max(0, Math.min(rows.length - 1, (c ?? nA - 1) + (e.key === 'ArrowRight' ? 1 : -1))))
+        }}
+        className="relative touch-pan-y rounded-input outline-none focus-visible:ring-2 focus-visible:ring-woori-blue"
+        style={{ height: H }}
+      >
+        <svg aria-hidden="true" width={width} height={H} className="block overflow-visible">
+          <defs>
+            <linearGradient id={`${uid}-area`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--color-woori-blue)" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="var(--color-woori-blue)" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          {/* 예상 구간 배경 */}
+          {forecast.length > 0 && <rect x={today.x} y={PAD.top - 8} width={x(rows.length - 1) - today.x + PAD.right} height={innerH + 8} fill="var(--color-surface-muted)" opacity="0.7" rx="6" />}
+          {/* 가로 눈금 */}
+          {ticks.map((v) => (
+            <g key={v}>
+              <line x1={PAD.left + GAP / 2} x2={width - PAD.right} y1={y(v)} y2={y(v)} stroke="var(--color-line)" strokeWidth="1" />
+              <text x={PAD.left - 8} y={y(v)} dy="0.32em" textAnchor="end" fontSize="11" fill="var(--color-ink-sub)">{won(v / 10000)}만</text>
+            </g>
           ))}
-        </div>
-        <svg aria-hidden="true" viewBox="0 0 800 240" preserveAspectRatio="none" className="h-60 w-full overflow-visible">
-          {[24, 74, 124, 174, 224].map((v) => <line key={v} x1="0" x2="800" y1={v} y2={v} stroke="var(--color-line)" strokeDasharray="4 5" />)}
-          {band && <path d={band} fill="var(--color-woori-blue)" fillOpacity="0.12" />}
-          <line x1={lastActual.x} x2={lastActual.x} y1="14" y2="224" stroke="var(--color-ink-mute, #9ca3af)" strokeDasharray="3 4" />
-          <path d={actualPath} fill="none" stroke="var(--color-woori-blue)" strokeWidth="3" strokeLinejoin="miter" vectorEffect="non-scaling-stroke" />
-          {forecast.length > 0 && <path d={forecastPath} fill="none" stroke="var(--color-woori-deep)" strokeWidth="2.5" strokeDasharray="6 5" strokeLinejoin="miter" vectorEffect="non-scaling-stroke" />}
+          <path d={area} fill={`url(#${uid}-area)`} />
+          {band && <path d={band} fill="var(--color-woori-blue)" fillOpacity="0.13" />}
+          <path d={lineSalesPath(actualPts)} fill="none" stroke="var(--color-woori-blue)" strokeWidth="2.5" strokeLinejoin="miter" />
+          {forecast.length > 0 && <path d={lineSalesPath(forecastPts)} fill="none" stroke="var(--color-woori-deep)" strokeWidth="2.5" strokeDasharray="2 5" strokeLinecap="round" />}
+          {/* 오늘(기준일) */}
+          <line x1={today.x} x2={today.x} y1={PAD.top - 8} y2={PAD.top + innerH} stroke="var(--color-woori-deep)" strokeOpacity="0.35" />
+          <g transform={`translate(${today.x}, ${PAD.top - 16})`}>
+            <rect x="-17" y="-9" width="34" height="18" rx="9" fill="var(--color-woori-deep)" />
+            <text textAnchor="middle" dy="0.35em" fontSize="11" fontWeight="700" fill="white">오늘</text>
+          </g>
+          <circle cx={today.x} cy={today.y} r="4.5" fill="white" stroke="var(--color-woori-blue)" strokeWidth="2.5" />
+          {/* 선택한 날 */}
+          {sel && <>
+            <line x1={sel.x} x2={sel.x} y1={PAD.top} y2={PAD.top + innerH} stroke="var(--color-ink-sub)" strokeOpacity="0.4" strokeDasharray="3 3" />
+            <circle cx={sel.x} cy={sel.y} r="5" fill={sel.kind === 'actual' ? 'var(--color-woori-blue)' : 'white'} stroke={sel.kind === 'actual' ? 'white' : 'var(--color-woori-deep)'} strokeWidth="2.5" />
+          </>}
+          {/* 아래 날짜 */}
+          {xLabels.map((i) => (
+            <text key={i} x={x(i)} y={H - 6} textAnchor={i === 0 ? 'start' : i === rows.length - 1 ? 'end' : 'middle'} fontSize="11" fill={i === nA - 1 ? 'var(--color-woori-deep)' : 'var(--color-ink-sub)'} fontWeight={i === nA - 1 ? 700 : 400}>
+              {formatSalesDate(rows[i].date)}
+            </text>
+          ))}
         </svg>
-        <div aria-hidden="true" className="relative h-4 text-[11px] text-ink-sub">
-          {labels.map((i, n) => (
-            <span key={n} className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${(points[i].x / 800) * 100}%` }}>
-              {formatSalesDate(rows[i].date)}{n === 1 ? ' (기준)' : ''}
-            </span>
-          ))}
-        </div>
+        {sel && (
+          <div role="tooltip" className="pointer-events-none absolute top-1 z-10 w-44 -translate-x-1/2 rounded-input bg-ink px-3 py-2.5 text-caption text-white shadow-lg" style={{ left: Math.min(Math.max(sel.x, 92), width - 92) }}>
+            <p className="mb-1 font-bold">{formatSalesDate(sel.date)} ({DOW[dowOf(sel.date)]}) · {sel.kind === 'actual' ? '실제' : '예상'}</p>
+            <p className="num">{won(sel.amount)}원</p>
+            {sel.kind === 'forecast' && <p className="num mt-0.5 text-white/70">범위 {won(sel.lower)}~{won(sel.upper)}원</p>}
+          </div>
+        )}
       </div>
       <table className="sr-only">
         <caption>날짜별 실제 · 예상 매출</caption>
