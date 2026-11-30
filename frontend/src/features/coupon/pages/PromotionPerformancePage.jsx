@@ -50,7 +50,7 @@ export default function PromotionPerformancePage() {
   return (
     <Screen title="매출" back={false} tab wide compact>
       <SalesTabs />
-      <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-h2 font-bold text-ink">프로모션 성과</h2><p className="mt-1 text-label text-ink-sub">사용 실적과 운영 전후 변화를 함께 확인해요.</p></div><span className="rounded-md bg-surface-muted px-2.5 py-1.5 text-caption font-bold text-ink-sub">시연 데이터</span></div>
+      <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-h2 font-bold text-ink">혜택 성과</h2><p className="mt-1 text-label text-ink-sub">사용 실적과 운영 전후 변화를 함께 확인해요.</p></div><span className="rounded-md bg-surface-muted px-2.5 py-1.5 text-caption font-bold text-ink-sub">시연 데이터</span></div>
       <div className="max-w-sm"><SalesViewControl label="프로모션 상태" value={tab} onChange={(value) => { setTab(value); setSelectedId(null) }} items={[{ value: 'running', label: `진행 중 ${promotions.filter((p) => p.status === 'running').length}` }, { value: 'ended', label: `종료 ${promotions.filter((p) => p.status === 'ended').length}` }]} /></div>
       {isPending ? <SkeletonCard lines={5} /> : error ? <Card tone="warn"><p role="alert" className="text-label text-danger">{error.message}</p><button type="button" onClick={() => refetch()} className="min-h-11 rounded-input bg-white px-4 text-label font-bold text-woori-deep">다시 불러오기</button></Card> : list.length === 0 ? <EmptyState kind={tab === 'running' ? 'first' : 'no-filter'} compact title={tab === 'running' ? '운영 중인 프로모션이 없어요' : '종료한 프로모션이 없어요'} /> : <div className="grid min-w-0 items-start gap-4 xl:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-4">

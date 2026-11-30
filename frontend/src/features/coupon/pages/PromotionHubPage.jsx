@@ -61,7 +61,7 @@ export default function PromotionHubPage() {
       </Card>
 
       <Button variant="text" to="/sales/promotions">
-        진행 중 · 지난 프로모션 성과 보기 ›
+        진행 중 · 지난 혜택 성과 보기 ›
       </Button>
     </Screen>
   )
