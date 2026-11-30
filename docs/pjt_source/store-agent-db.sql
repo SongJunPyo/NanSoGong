@@ -8,6 +8,7 @@
 --      그 뒤 마이그레이션도 이 파일에 반영해 현재 스키마를 한눈에 보게 한다: 기존 표가 바뀌면 그 표 안에 바로 고치고, 새 표는 파일 끝에 추가한다
 --
 -- 📋 이후 마이그레이션 (V202611241000 뒤. 추가할 때마다 이 목록에도 적는다)
+--    - V202611302100__add_expense_management.sql               expense 재시도·처리 이력 / expense_confirmation 추가
 --    - V202611261001__enforce_unique_store_business_number.sql  store.biz_reg_no 전체 UQ   → store 표 안에 반영
 --    - V202611262100__create_ai_job.sql                         ai_job 표 추가             → 파일 끝
 --    - V202611271730__make_suggestion_version_unique_per_store.sql  suggestion UQ 에 store_id 추가 → suggestion 표 안에 반영
@@ -885,9 +886,18 @@ CREATE TABLE expense (
   allocation           VARCHAR(20) NOT NULL CHECK (allocation IN ('EVEN', 'ON_DATE')),
   status               VARCHAR(20) NOT NULL DEFAULT 'APPLIED' CHECK (status IN ('APPLIED', 'DUPLICATE_CANDIDATE', 'EXCLUDED')),
   memo                 VARCHAR(255),
+  request_key          VARCHAR(100),
+  request_hash         VARCHAR(64),
+  duplicate_of_expense_id BIGINT REFERENCES expense (expense_id),
+  replaces_expense_id     BIGINT REFERENCES expense (expense_id),
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (bank_transaction_id),
+  CONSTRAINT uq_expense_store_request UNIQUE (store_id, request_key),
+  CONSTRAINT ck_expense_request CHECK ((request_key IS NULL AND request_hash IS NULL)
+    OR (request_key IS NOT NULL AND request_hash IS NOT NULL AND request_hash ~ '^[0-9a-f]{64}$')),
+  CONSTRAINT ck_expense_duplicate CHECK (duplicate_of_expense_id IS NULL
+    OR (duplicate_of_expense_id <> expense_id AND status = 'EXCLUDED')),
   CHECK (period_end >= period_start)
 );
 
@@ -905,6 +915,10 @@ COMMENT ON COLUMN expense.status IS 'APPLIED 반영 / DUPLICATE_CANDIDATE 중복
 COMMENT ON COLUMN expense.memo IS '메모';
 COMMENT ON COLUMN expense.created_at IS '생성 시각';
 COMMENT ON COLUMN expense.updated_at IS '수정 시각 (앱에서 갱신)';
+CREATE INDEX idx_expense_store_period ON expense(store_id, period_start, period_end);
+CREATE INDEX idx_expense_store_duplicates ON expense(store_id, category, amount) WHERE status = 'APPLIED';
+CREATE INDEX idx_expense_replaces ON expense(store_id, replaces_expense_id) WHERE replaces_expense_id IS NOT NULL;
+
 
 -- ----------------------------------------------------------------------
 -- coupon: 승인된 쿠폰과 POS 반영 상태
@@ -1176,3 +1190,24 @@ COMMENT ON COLUMN ai_job.expires_at IS '처리 기한. 지나면 Spring 스케�
 COMMENT ON COLUMN ai_job.finished_at IS '완료 · 실패 · 취소 · 대체로 끝난 시각';
 COMMENT ON COLUMN ai_job.created_at IS '생성 시각';
 COMMENT ON COLUMN ai_job.updated_at IS '수정 시각 (앱에서 갱신)';
+
+-- 운영 비용 월별 확인
+CREATE TABLE expense_confirmation (
+  expense_confirmation_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  store_id BIGINT NOT NULL REFERENCES store(store_id) ON DELETE CASCADE,
+  month DATE NOT NULL CHECK (extract(day FROM month) = 1),
+  category VARCHAR(30) NOT NULL CHECK (category IN ('RENT','PAYROLL','FEE','UTILITY','OTHER')),
+  status VARCHAR(20) NOT NULL CHECK (status IN ('UNCONFIRMED','CONFIRMED','NOT_APPLICABLE')),
+  confirmed_by BIGINT REFERENCES member(member_id),
+  confirmed_at TIMESTAMPTZ,
+  UNIQUE (store_id, month, category),
+  CHECK ((status = 'UNCONFIRMED' AND confirmed_by IS NULL AND confirmed_at IS NULL)
+      OR (status <> 'UNCONFIRMED' AND confirmed_by IS NOT NULL AND confirmed_at IS NOT NULL))
+);
+COMMENT ON TABLE expense_confirmation IS '매장·월·분류별 운영 비용 입력 확인. 행 없음은 미확인';
+COMMENT ON COLUMN expense_confirmation.month IS '한국 시간 기준월의 첫날';
+COMMENT ON COLUMN expense_confirmation.status IS 'UNCONFIRMED 미확인 / CONFIRMED 입력 확인 / NOT_APPLICABLE 해당 없음';
+COMMENT ON COLUMN expense.request_key IS '같은 매장 비용 생성 재시도의 중복 방지 키. 인증 토큰이 아님';
+COMMENT ON COLUMN expense.request_hash IS '최초 생성 입력 SHA-256. 같은 키로 다른 입력을 보내면 거절';
+COMMENT ON COLUMN expense.duplicate_of_expense_id IS '같은 비용으로 확인해 제외한 행의 최종 반영 비용';
+COMMENT ON COLUMN expense.replaces_expense_id IS '급여 합계 교체 전 비용. 교체 결과 재조회와 재시도 확인에 사용';

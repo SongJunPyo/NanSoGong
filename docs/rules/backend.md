@@ -229,3 +229,33 @@ public class InventoryItemNotFoundException extends BusinessException {
 - 기능마다 **흐름 테스트를 최소 1개** 만든다 (07_cicd `TransferFlowTest` 처럼). Testcontainers를 쓰므로 Docker가 필요하다.
 - AI 호출은 mock으로 바꾼다.
 - 실행: `cd backend && ./gradlew test`. 커밋 전 최소 확인: `./gradlew compileJava`
+
+### 운영 비용 등록 · 관리
+
+- 비용 API의 기본 경로는 `/api/stores/{storeId}/sales/expenses`다. 모든 service 진입에서 `StoreService.checkOwner`를 확인한다. 비용 원본 · 반영 상태 · 월별 확인을 제공하며 원가율 · 예상 이익 수치 계산과 프론트 변경은 포함하지 않는다.
+
+| 메서드 · 하위 경로 | 입력 · 응답 |
+|---|---|
+| `POST /` | `{ category, amount, periodStart, periodEnd, allocation, memo? }` → `201 ExpenseResponse`. `Idempotency-Key` 필수. 같은 키 · 같은 최초 입력은 현재 비용을 `200`으로 반환하고, 같은 키 · 다른 입력은 `409` |
+| `GET /?from=&to=&category=&status=&page=&size=` | 적용 기간이 겹치는 비용의 `Page<ExpenseResponse>`. 분류 · 상태는 선택, 기본 20개 · 최대 100개, 적용 시작일 · 번호 내림차순 |
+| `GET /{expenseId}` · `PUT /{expenseId}` | 단건 조회 · 전체 편집. PUT 입력은 수동 등록과 같은 필드. 출처 · 은행 거래 번호 · 상태는 이 입력으로 바꾸지 않는다 |
+| `PATCH /{expenseId}/status` | `{ status: APPLIED 또는 EXCLUDED }`. APPLIED는 별개 비용으로 반영한다는 사용자 확인. DUPLICATE_CANDIDATE는 서버가 정한다 |
+| `GET /{expenseId}/duplicate-candidates` | 같은 비용 후보 `Page<ExpenseResponse>` |
+| `POST /{expenseId}/duplicate-resolutions` | `{ decision: SAME, targetExpenseId }` 또는 `{ decision: SEPARATE }`. SAME은 기존 반영 비용으로 연결 · 후보 제외, SEPARATE는 별개로 반영. SAME 재시도는 같은 대상이면 기존 결과 |
+| `PUT /{expenseId}/bank-transaction` | `{ bankTransactionId }`. 기존 비용에 출금 연결. 같은 연결 재시도는 기존 결과 |
+| `GET /bank-transactions?from=&to=&page=&size=` | 조회 포함 계좌의 출금 `Page<ExpenseBankTransactionResponse>`. 실제 금융 수집은 하지 않는다 |
+| `PATCH /bank-transactions/{bankId}/category` | `{ category }`. RENT · PAYROLL · FEE · UTILITY · OTHER · SUPPLIER_PAYMENT만 확인 가능. 연결 비용의 분류 또는 제외 상태와 함께 변경 |
+| `POST /bank-transactions/{bankId}/expenses` | `{ category, periodStart?, periodEnd?, allocation?, memo? }`. `Idempotency-Key` 필수. 금액은 출금에서 읽고, 기간 3개를 모두 생략하면 한국 시간 출금일 하루 · ON_DATE |
+| `PUT /{expenseId}/payroll-replacements` | `{ parts: [{ bankTransactionId, memo? }, …] }` → 개별 비용 배열. 2~100개의 서로 다른 출금, 기존 급여 합계와 금액 일치. 원래 기간 · 배분 방식 유지. 동일 요청 재시도는 기존 교체 결과 |
+| `GET /confirmations?year=&month=` | `{ storeId, year, month, confirmations: [5개 분류 확인 상태] }` |
+| `PUT /confirmations/{year}/{month}/{category}` | `{ status: UNCONFIRMED 또는 CONFIRMED 또는 NOT_APPLICABLE }` → 확인 상태. 누가 · 언제 확인했는지 서버가 기록 |
+| `GET /period?from=&to=` | 분석 · 캘린더 공용 원본 조회. `{ storeId, from, to, fetchedAt, expenses, confirmations, unconfirmed }` |
+
+- 날짜는 0001~9999년의 ISO 날짜이며 조회 기간은 양 끝 포함 최대 366일이다. 비용 적용 기간은 조회 기간보다 길 수 있다. ON_DATE는 하루여야 한다. 금액은 0 이상 `DECIMAL(19,2)` 범위, 메모는 최대 255자다. `Idempotency-Key`는 영문 · 숫자로 시작하는 1~100자의 영문 · 숫자 · `._:-`다. 키/최초 입력 지문은 매장별로 고정한다.
+- `ExpenseResponse`는 `{ expenseId, storeId, category, amount, periodStart, periodEnd, allocation, source, status, bankTransactionId, bankDate, memo, duplicateOfExpenseId, replacesExpenseId, createdAt, updatedAt }`다. `bankDate`는 한국 시간 출금일, `periodStart` · `periodEnd`는 비용 적용일이다. 금액은 배분 전 원본이며 이 API에서 매출과 합산하거나 예상 이익을 계산하지 않는다.
+- `getPeriod`는 APPLIED 비용과 조회에 걸친 모든 월의 5개 분류 확인 상태를 같은 DB 스냅샷으로 제공한다. `unconfirmed`는 UNCONFIRMED인 월 · 분류 목록이다. 금융 연동 없이 수동 비용만 있어도 조회할 수 있다. 비용 목록이 빈 것만으로 모든 비용이 실제 0임을 확정하지 않는다.
+- 새 연결을 선택하는 출금 목록은 조회 포함 계좌만 제공한다. 이미 비용에 연결한 출금은 계좌가 조회 제외로 바뀌어도 기존 비용의 조회 · 편집에 사용할 수 있다.
+- 은행 분류 · 연결은 기존 입출금 조회와 분리된 `ExpenseBankService`를 통해 처리한다. 은행 거래 원본의 날짜 · 금액 · 적요는 바꾸지 않는다. 분류 수정은 `category_source=OWNER`로 기록하고, 연결된 비용의 분류와 월별 확인도 같은 트랜잭션에서 갱신한다. 재료 구매 대금으로 바꾸면 연결 비용은 EXCLUDED가 된다. 발주 번호가 연결된 출금은 재료 구매 대금 이외로 재분류하거나 비용에 넣지 않는다.
+- 생성 · 수정 · 연결 · 중복 확인 · 급여 교체 · 월별 확인은 매장 단위 트랜잭션 advisory lock(namespace `139`)을 먼저 획득한다. 은행 거래 행 잠금과 유일 제약도 적용한다. 급여 교체와 중복 병합의 연결 이동은 한 트랜잭션이며 실패하면 전체 롤백한다. 기존 비용으로 병합된 후보나 급여 분리 전 원본은 다시 편집/반영할 수 없다.
+- 오류는 비용 전용 `ExpenseExceptionHandler`의 `{ code, message }`다. 입력은 `400 EXPENSE_INVALID_REQUEST`, 다른 매장은 `403 FORBIDDEN`, 없는 비용/같은 매장이 아닌 비용은 `404 EXPENSE_NOT_FOUND`, 연결할 수 없는 은행 거래는 `404 EXPENSE_BANK_TRANSACTION_NOT_FOUND`다. 입금 연결은 `400 EXPENSE_OUTGOING_REQUIRED`, 재료 구매는 `400 EXPENSE_SUPPLIER_PAYMENT_EXCLUDED`다.
+- 충돌은 `409`이며 `EXPENSE_REQUEST_KEY_REUSED`, `EXPENSE_BANK_ALREADY_LINKED`, `EXPENSE_BANK_LINK_CONFLICT`, `EXPENSE_DUPLICATE_MISMATCH`, `EXPENSE_NOT_CANDIDATE`, `EXPENSE_ALREADY_REPLACED`, `EXPENSE_PAYROLL_ALREADY_REPLACED`, `EXPENSE_PAYROLL_SPLIT_NOT_ALLOWED`, `EXPENSE_POSITIVE_COST_EXISTS` 등 사유 코드를 준다. DB 일시 장애는 `503 EXPENSE_UNAVAILABLE`, 그 밖은 `500 EXPENSE_INTERNAL_ERROR`다. DB 예외 원문 · 금융 적요 · 비용 메모를 오류 로그나 응답에 넣지 않는다.

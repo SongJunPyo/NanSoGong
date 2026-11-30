@@ -1,6 +1,6 @@
 # DB 규칙
 
-PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추측하지 말고 [전체 표 구조](../pjt_source/store-agent-db.sql)를 봅니다. 28개 표의 현재 스키마입니다. 처음 27개 표는 `V202611241000__create_store_agent_schema.sql`, 그 뒤 변경은 이후 마이그레이션(`V202611261001` 사업자번호 UQ, `V202611262100` `ai_job`, `V202611271730` 제안 버전 UQ)에 있습니다. 설명은 [표 설계 설명](../pjt_source/store-agent-db-desc.md)에 있습니다.
+PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추측하지 말고 [전체 표 구조](../pjt_source/store-agent-db.sql)를 봅니다. 29개 표의 현재 스키마입니다. 처음 27개 표는 `V202611241000__create_store_agent_schema.sql`, 그 뒤 변경은 이후 마이그레이션(`V202611261001` 사업자번호 UQ, `V202611262100` `ai_job`, `V202611271730` 제안 버전 UQ)에 있습니다. 설명은 [표 설계 설명](../pjt_source/store-agent-db-desc.md)에 있습니다.
 
 - 업무 규칙(차감 계산 · 결제 상태 전이 등)은 [도메인 규칙](domain.md)에 씁니다.
 - AI 작업 상태 저장 방식은 [AI 규칙](ai.md#상태-저장--재개)에 씁니다.
@@ -197,3 +197,12 @@ Python 작업 등록부와 LangGraph 체크포인트는 업무 표와 **스키�
 - 선점은 `FOR UPDATE SKIP LOCKED` 로 한다. 처리 · 보고 · 끝내기는 그 워커가 기한(`lease_expires_at`) 안에 잡고 있을 때만 반영한다. 기한이 지나면 다른 워커가 회수해서 체크포인트에서 이어 간다. 시도 한도를 넘으면 `RETRY_EXHAUSTED` 로 끝낸다.
 - 보고는 편지함에 먼저 쓰고, 작업마다 `seq` 순서대로 보낸다. 전송에 실패하면 남겨 두었다가 다시 보낸다. 작업을 끝낼 때는 마지막 보고를 같은 트랜잭션에서 넣는다.
 - 기기 등록 · 명령 기록 표는 아직 설계 전이다. 칸 이름을 추측해서 만들지 않는다.
+
+## 운영 비용 · 월별 확인
+
+- `expense`는 기존 표를 사용한다. `V202611302100__add_expense_management.sql`은 생성 재시도용 `request_key VARCHAR(100)` · `request_hash VARCHAR(64)`와 처리 이력 `duplicate_of_expense_id BIGINT` · `replaces_expense_id BIGINT`를 추가한다. 두 이력 칸은 같은 매장 비용만 연결하도록 service에서 확인한다.
+- `(store_id, request_key)`는 유일하다. 기존/데모 행은 두 요청 칸이 모두 NULL이다. 요청 지문은 SHA-256이며 키가 있으면 지문도 있어야 한다. source · 요청 지문은 최초 생성 때 고정한다. duplicate_of_expense_id가 있으면 EXCLUDED이고 자기 자신을 가리킬 수 없다. 기존 bank_transaction_id 유일 제약은 유지한다.
+- 새 표 `expense_confirmation`은 `expense_confirmation_id`, `store_id`, `month DATE`, `category`, `status`, `confirmed_by`, `confirmed_at TIMESTAMPTZ`를 둔다. month는 기준월 첫날이며 `(store_id, month, category)`가 유일하다. 모든 월은 Asia/Seoul 기준이다.
+- category는 RENT · PAYROLL · FEE · UTILITY · OTHER다. status는 UNCONFIRMED · CONFIRMED · NOT_APPLICABLE이다. UNCONFIRMED는 확인자 · 시각 모두 NULL, 나머지는 둘 다 필수다. 행 없음도 미확인으로 응답한다. 비용 변경에 따른 확인 해제는 해당 월 · 분류 행을 제거한다.
+- 생성 · 편집 · 연결 · 확인은 비용 매장 잠금 안에서 수행한다. 업무 조건은 [운영 비용 규칙](domain.md#운영-비용-등록--확인), 공개 응답은 [비용 API](backend.md#운영-비용-등록--관리)를 따른다.
+- 데모 확인은 `infra/demo-data/75_expense_confirmation.sql`이 제공한다. office는 5개 분류, campus는 월세·인건비만 확인하고 home은 미확인이다. 기존 데모 초기화가 FK 트리거를 끄므로 먼저 실행되는 `00_expense_confirmation_reset.sql`에서 데모 매장 확인 행만 정리한다.
