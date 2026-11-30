@@ -20,9 +20,9 @@ import java.time.Instant;
 /**
  * 재고 품목 (item 표). 원재료 · 포장재.
  * 지금은 품목 등록 · 수정에 필요한 칸만 매핑했다. 아래 칸은 쓰는 기능을 만들 때 추가한다.
- * - unit_cost: item_cost 단가 이력의 최신값 사본이라 이력과 함께 다룬다
  * - default_supplier_id · purchase_config: 거래처 · 발주 기능과 함께
  * - target_qty · policy_basis: 에이전트가 산정하는 운영 기준 (구현-3-3). 사용자 입력으로 받지 않는다
+ * unit_cost 는 item_cost 단가 이력의 최신값 사본이다: 이력과 같은 트랜잭션에서 changeUnitCost 로만 바꾼다 (InventoryItemService).
  * reorder_point 는 재고 현황의 부족 판단에 쓰려고 읽기 전용으로만 매핑했다 (값은 에이전트 산정 기능이 넣는다).
  * 삭제하지 않고 비활성으로 바꾼다: 재고 장부 · 실사 · 레시피가 item_id 를 참조한다.
  * 관리 단위(unit)는 등록 후 바꾸지 않는다: 이미 쌓인 레시피 · 재고 수량의 의미가 달라진다.
@@ -61,6 +61,10 @@ public class InventoryItem {
     @Column(precision = 19, scale = 3)
     private BigDecimal packSize;
 
+    /** 관리 단위 1당 현재 단가 (item_cost 최신값 사본). 단가를 넣은 적이 없으면 null */
+    @Column(precision = 19, scale = 4)
+    private BigDecimal unitCost;
+
     @Column(name = "is_active", nullable = false)
     private boolean active;
 
@@ -98,6 +102,11 @@ public class InventoryItem {
         this.category = category;
         this.purchaseUnit = purchaseUnit;
         this.packSize = packSize;
+    }
+
+    /** 현재 단가 사본 갱신. 단가 이력(item_cost)에 같은 값을 남긴 뒤에 부른다 */
+    public void changeUnitCost(BigDecimal unitCost) {
+        this.unitCost = unitCost;
     }
 
     /** 사용 중지. 이미 중지된 품목이면 아무것도 바뀌지 않는다 */
