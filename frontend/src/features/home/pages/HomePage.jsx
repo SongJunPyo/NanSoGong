@@ -13,9 +13,7 @@ import { HeaderNotifications } from '@/components/home/HomeNotifications'
 import { useAiSummary, useHome, useHomeBriefing, useHomeEvents } from '@/features/home/queries'
 import { useDeliveries, useOrderRecommendation } from '@/features/purchase/queries'
 import { isRecPathDone, pendingRecItems } from '@/features/purchase/approval'
-import { Sheet } from '@/components/ui/sheet'
 import { toast } from '@/components/ui/toast'
-import WeatherAnalysis from '@/features/weather/components/WeatherAnalysis'
 import { CoachMark } from '@/components/ui/coach-mark'
 
 // 첫 로그인 안내 — 이 기기에서 처음 홈을 열 때 한 번만 (localStorage 에 본 기록만 남긴다)
@@ -50,7 +48,6 @@ export default function HomePage() {
   const briefing = useHomeBriefing()
   const { data: aiSummary } = useAiSummary()
   const calendar = useHomeEvents()
-  const [weatherOpen, setWeatherOpen] = useState(false)
   // 발주 자금 부족은 따로 띄우지 않고 '주의' 할 일 카드로 (경고를 한곳에 모은다)
   const fund = data.orderFund && data.orderFund.planned > data.orderFund.balance ? data.orderFund : null
   // 발주 · 입고를 처리하면 홈의 할 일도 바로 사라지게 (처리했는데 홈에 그대로 남지 않게)
@@ -144,7 +141,6 @@ export default function HomePage() {
         <div className="flex min-w-0 flex-col md:col-start-1 md:row-span-2 md:row-start-1 lg:min-h-0">
           <HomeBriefing
             items={todo} approvals={approvals}
-            onWeatherAnalyze={() => setWeatherOpen(true)}
             isPending={briefing.isPending} error={briefing.error}
           />
         </div>
@@ -153,11 +149,6 @@ export default function HomePage() {
           <HomeCalendar events={calendar.data ?? []} isPending={calendar.isPending} error={calendar.error} />
         </div>
       </div>
-      {/* 날씨 데이터 기반 수요 예측 — 화면 이동 없이 팝업에서 분석 과정 → 결과 */}
-      <Sheet open={weatherOpen} onOpenChange={setWeatherOpen} title="날씨 데이터 기반 수요 예측" description="성수동 기준 · 기상청 예보">
-        {/* 열 때마다 처음부터 분석 과정을 보여 준다 */}
-        {weatherOpen && <WeatherAnalysis onNavigate={() => setWeatherOpen(false)} />}
-      </Sheet>
       <CoachMark storageKey="home-first-v1" steps={COACH_STEPS} enabled={!briefing.isPending && !calendar.isPending} />
 
     </Screen>

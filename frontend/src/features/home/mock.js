@@ -78,23 +78,7 @@ export const homeBriefing = [
     ],
     createdAt: '2026-11-24T09:10:00+09:00', to: '/inventory/items/vanilla',
   },
-  {
-    id: 'latte-promotion', severity: 'normal', read: false,
-    title: '비 오는 오후, 라떼 세트 프로모션을 추천해요',
-    tag: '추천', // 뱃지 글자 — 재고 화면과 같은 이름 (색 · 기호는 severity)
-    headline: '오후 주문 하루 43건 → 32건 (−25%)',
-    weather: true, // 날씨 예보가 근거 — 홈에서 이 카드 안에 날씨 줄을 붙인다
-    actionLabel: '프로모션 조건 보기 · 승인 1건',
-    description: '오후 방문을 늘릴 수 있는 프로모션 조건을 확인해 보세요.',
-    basis: '최근 2주 오후 주문 25% 감소 · 비 예보',
-    status: [
-      { label: '오후 주문 (최근 2주)', value: '하루 32건', warn: true },
-      { label: '오후 주문 (그전 2주)', value: '하루 43건' },
-      { label: '오후 라떼 판매', value: '하루 18잔' },
-      { label: '내일 날씨', value: '비 · 강수확률 90%' },
-    ],
-    createdAt: '2026-11-24T09:30:00+09:00', to: '/promotions/latte-set',
-  },
+  // 라떼 세트 프로모션 추천(날씨 기반)은 홈 할 일에서 뺐다 → 프로모션 화면(/promotions)에서 날씨 근거와 함께 보여 준다
 ]
 
 // 오늘 AI가 한 일 (브리핑 카드 맨 위 요약 줄 · 인사 아래 요약 문장)
