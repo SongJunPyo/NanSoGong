@@ -8,7 +8,9 @@ export default function WeatherDetail({ onNavigate }) {
   return (
     <div className="flex flex-col gap-4">
       <Card tone="line">
+        {/* 날씨 API 는 지금 예보 하나만 준다 → 여러 날 예보는 시연 값 */}
         <WeatherStrip days={week} />
+        <P tone="mute" small>주간 예보 · 날씨별 주문은 시연 값이에요 (지금 날씨만 기상청 예보)</P>
       </Card>
       <Card>
         <H2>날씨별 예상 주문</H2>

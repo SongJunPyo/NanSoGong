@@ -16,3 +16,27 @@ scrape_configs:
     relabel_configs:
       - source_labels: [__meta_ec2_instance_id]
         target_label: instance
+
+  # 앱 서버 자원 (node_exporter, 시작 템플릿이 설치). 서버가 늘고 줄어도 자동으로 찾는다
+  - job_name: node
+    ec2_sd_configs:
+      - region: ap-northeast-2
+        port: 9100
+        filters:
+          - name: tag:Name
+            values: ["nansogong-prod-api"]
+          - name: instance-state-name
+            values: ["running"]
+    relabel_configs:
+      - source_labels: [__meta_ec2_instance_id]
+        target_label: instance
+      - target_label: role
+        replacement: api
+
+  # 모니터링 서버 자신 (같은 compose 의 node-exporter, 호스트 네트워크)
+  - job_name: node-monitoring
+    static_configs:
+      - targets: ["host.docker.internal:9100"]
+        labels:
+          instance: monitoring
+          role: monitoring

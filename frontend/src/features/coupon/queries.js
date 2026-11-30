@@ -13,6 +13,15 @@ const useMockQuery = (key, data) => {
 
 export const usePromotion = () => useMockQuery(['coupon', 'promotion'], mock.promotion)
 
+/**
+ * 에이전트가 추천해 승인을 기다리는 프로모션 — 프로모션 화면 목록 · 헤더 프로모션 아이콘 숫자가 함께 쓴다
+ * TODO 서버 API가 생기면 승인 대기(PENDING) 추천 목록을 받는다. 지금은 목업 추천 1건
+ */
+export const usePendingPromotions = () => {
+  const { data: p } = usePromotion()
+  return [p]
+}
+
 const promotionsKey = (storeId) => ['coupon', 'promotions', storeId]
 
 export const usePromotions = () => {

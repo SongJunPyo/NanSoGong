@@ -30,7 +30,7 @@ from app.clients.spring_http import HttpSpringClient
 from app.config import AiProvider, Settings, get_settings
 from app.db.pool import make_pool
 from app.graphs.recipe import LlmDraftWriter
-from app.jobs.handlers import RecipeDraftHandler
+from app.jobs.handlers import NewMenuSuggestHandler, RecipeDraftHandler
 from app.jobs.registry import JobRegistry
 from app.jobs.worker import Worker
 from app.logs import configure_logging
@@ -128,7 +128,10 @@ def build_worker(settings: Settings) -> tuple[Worker, Callable[[], None]]:
     spring = HttpSpringClient(settings.spring_base_url, settings.internal_api_token.get_secret_value())
     chat_model = build_chat_model(settings)
     writer = LlmDraftWriter(chat_model, FORMAT_ERRORS[settings.ai_provider])
-    handlers = {JobType.RECIPE_DRAFT: RecipeDraftHandler(spring, writer)}
+    handlers = {
+        JobType.RECIPE_DRAFT: RecipeDraftHandler(spring, writer),
+        JobType.NEW_MENU_SUGGEST: NewMenuSuggestHandler(spring, writer),
+    }
     owner = f"{socket.gethostname()}-{os.getpid()}"[:64]
     tracing = tracing_from_settings(settings)
     worker = Worker(JobRegistry(pool), handlers, spring, PostgresSaver(pool), owner, tracing)

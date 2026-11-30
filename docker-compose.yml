@@ -98,7 +98,9 @@ services:
       KAKAO_REST_API_KEY: ${KAKAO_REST_API_KEY:-mock-key}
       HOLIDAY_BASE_URL: ${HOLIDAY_BASE_URL:-http://mock:8080/holiday}
       TOUR_BASE_URL: ${TOUR_BASE_URL:-http://mock:8080/tour}
-      NAVER_DATALAB_BASE_URL: http://mock:8080/naver/v1/datalab
+      NAVER_DATALAB_BASE_URL: ${NAVER_DATALAB_BASE_URL:-http://mock:8080/naver/v1/datalab}
+      NAVER_CLIENT_ID: ${NAVER_CLIENT_ID:-mock-id}
+      NAVER_CLIENT_SECRET: ${NAVER_CLIENT_SECRET:-mock-secret}
       POS_BASE_URL: http://mock:8080/pos/v1
       SUPPLIER_BASE_URL: http://mock:8080/supplier/v1
       MYDATA_BASE_URL: http://mock:8080/mydata/v1
