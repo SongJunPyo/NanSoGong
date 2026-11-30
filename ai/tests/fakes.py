@@ -88,15 +88,17 @@ class FakeSpring:
 class FakeWriter:
     """drafts 에 넣은 초안을 차례로 돌려준다. 예외를 넣어 두면 그 차례에 예외를 던진다.
 
-    받은 수정 요청(검증 결과)을 기록한다.
+    받은 수정 요청(검증 결과)과 사장님 추천 방향(focus)을 기록한다.
     """
 
     def __init__(self, drafts: list[RecipeDraft | Exception]):
         self._drafts = list(drafts)
         self.feedbacks: list[RecipeValidation | None] = []
+        self.focuses: list[str | None] = []
 
-    def write(self, menu_name, context, previous=None, validation=None, condition=None) -> RecipeDraft:
+    def write(self, menu_name, context, previous=None, validation=None, focus=None) -> RecipeDraft:
         self.feedbacks.append(validation)
+        self.focuses.append(focus)
         next_draft = self._drafts.pop(0)
         if isinstance(next_draft, Exception):
             raise next_draft

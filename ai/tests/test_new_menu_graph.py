@@ -6,6 +6,9 @@
 from datetime import date
 from decimal import Decimal
 
+import pytest
+from pydantic import ValidationError
+
 from app.graphs.recipe import (
     MAX_NEW_ITEMS,
     MENU_NAME_TAKEN,
@@ -15,10 +18,17 @@ from app.graphs.recipe import (
     build_prompt,
     build_recipe_graph,
 )
-from app.models.recipe import ContextItem, RecipeContext, RecipeLineCheck, RecipeLineDraft, RecipeValidation
+from app.models.recipe import (
+    ContextItem,
+    NewMenuJobInput,
+    RecipeContext,
+    RecipeLineCheck,
+    RecipeLineDraft,
+    RecipeValidation,
+)
 from tests.fakes import CONTEXT, GOOD_DRAFT, VALID, FakeSpring, FakeWriter
 
-START_INPUT = {"job_id": 7, "workflow_key": "NEW_MENU:7", "condition": "여름에 팔 시원한 음료"}
+START_INPUT = {"job_id": 7, "workflow_key": "NEW_MENU:7", "focus": "여름에 팔 시원한 음료"}
 
 # 품목 3개 = 추천에 필요한 최소 개수 (CONTEXT 는 2개라 부족)
 ENOUGH_CONTEXT = CONTEXT.model_copy(
@@ -100,8 +110,18 @@ def test_recipe_mode_keeps_requested_name_even_if_menu_exists():
     assert spring.saved[0].title == "카페라떼 레시피 초안"
 
 
-def test_new_menu_prompt_has_condition_and_limits_without_costs():
-    prompt = build_prompt(None, ENOUGH_CONTEXT, condition="여름에 팔 시원한 음료", today=date(2026, 11, 30))
+def test_job_input_focus_is_optional_and_up_to_100_chars():
+    # Spring 계약(#133): focus 는 선택, 100자까지
+    assert NewMenuJobInput.model_validate({}).focus is None
+    assert NewMenuJobInput.model_validate({"focus": "가" * 100}).focus == "가" * 100
+    assert NewMenuJobInput.model_validate({"focus": "  겨울 음료 "}).focus == "겨울 음료"   # 앞뒤 공백 제거
+    assert NewMenuJobInput.model_validate({"focus": "   "}).focus == ""                   # 공백뿐 → 프롬프트에 "(없음)"
+    with pytest.raises(ValidationError):
+        NewMenuJobInput.model_validate({"focus": "가" * 101})
+
+
+def test_new_menu_prompt_has_focus_and_limits_without_costs():
+    prompt = build_prompt(None, ENOUGH_CONTEXT, focus="여름에 팔 시원한 음료", today=date(2026, 11, 30))
 
     assert "2026-11-30 (11월)" in prompt                     # 계절에 맞게 추천할 기준 날짜
     assert "여름에 팔 시원한 음료" in prompt

@@ -63,7 +63,7 @@ class RecipeState(TypedDict, total=False):
     job_id: int
     workflow_key: str
     menu_name: str                              # 없으면 신메뉴 추천 모드
-    condition: str                              # 신메뉴: 사장님이 적은 조건 (없어도 된다)
+    focus: str                                  # 신메뉴: 사장님이 적은 추천 방향 (없어도 된다)
     # 단계를 지나며 채워지는 값
     context: dict[str, Any]
     draft: dict[str, Any]
@@ -89,7 +89,7 @@ class DraftWriter(Protocol):
         context: RecipeContext,
         previous: RecipeDraft | None = None,
         validation: RecipeValidation | None = None,
-        condition: str | None = None,
+        focus: str | None = None,
     ) -> RecipeDraft: ...
 
 
@@ -154,7 +154,7 @@ def build_prompt(
     context: RecipeContext,
     previous: RecipeDraft | None = None,
     validation: RecipeValidation | None = None,
-    condition: str | None = None,
+    focus: str | None = None,
     today: date | None = None,
 ) -> str:
     """LLM 에 보낼 글을 만든다. 단가 · 원가는 넣지 않는다 (필요한 정보만 보낸다).
@@ -175,7 +175,7 @@ def build_prompt(
     if menu_name is None:
         today = today or datetime.now(KST).date()
         return render(
-            "new-menu", condition=condition or "(없음)", max_new_items=str(MAX_NEW_ITEMS),
+            "new-menu", focus=focus or "(없음)", max_new_items=str(MAX_NEW_ITEMS),
             today=f"{today.isoformat()} ({today.month}월)", items=items, menus=menus, feedback=feedback,
         )
     return render("recipe-draft", menu_name=menu_name, items=items, menus=menus, feedback=feedback)
@@ -196,9 +196,9 @@ class LlmDraftWriter:
         # ValueError: 구조화 출력 파서가 결과를 못 찾을 때 (ValidationError · OutputParserException 도 ValueError 다)
         self._format_errors = (ValueError, OutputParserException, ModelRefusalError, *format_errors)
 
-    def write(self, menu_name, context, previous=None, validation=None, condition=None) -> RecipeDraft:
+    def write(self, menu_name, context, previous=None, validation=None, focus=None) -> RecipeDraft:
         try:
-            draft = self._structured.invoke(build_prompt(menu_name, context, previous, validation, condition))
+            draft = self._structured.invoke(build_prompt(menu_name, context, previous, validation, focus))
         except self._format_errors as exc:
             raise DraftGenerationError("모델 출력이 초안 형식에 맞지 않습니다") from exc
         if draft is None:
@@ -214,7 +214,7 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         menu_name = state.get("menu_name")         # None 이면 신메뉴 추천
         context = RecipeContext.model_validate(state["context"])
         try:
-            draft = writer.write(menu_name, context, condition=state.get("condition"), **feedback)
+            draft = writer.write(menu_name, context, focus=state.get("focus"), **feedback)
         except DraftGenerationError:
             return {"outcome": RecipeOutcome.GENERATION_FAILED.value}
         if menu_name is not None:

@@ -86,4 +86,4 @@ class NewMenuSuggestHandler(RecipeDraftHandler):
 
     def initial_state(self, start: JobStart) -> dict[str, Any]:
         job_input = NewMenuJobInput.model_validate(start.input)
-        return {"job_id": start.job_id, "workflow_key": start.workflow_key, "condition": job_input.condition}
+        return {"job_id": start.job_id, "workflow_key": start.workflow_key, "focus": job_input.focus}

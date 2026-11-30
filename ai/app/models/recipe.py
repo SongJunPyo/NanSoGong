@@ -35,9 +35,10 @@ class RecipeJobInput(CamelModel):
 
 
 class NewMenuJobInput(CamelModel):
-    """신메뉴 추천(NEW_MENU_SUGGEST) 작업 입력. 칸 이름은 Python 이 정한 가정이다 (Spring 작업 시작 코드가 아직 없음)."""
+    """신메뉴 추천(NEW_MENU_SUGGEST) 작업 입력. 이름 · 길이는 #133 에 정한 것 (Spring 구현 · contracts/ 계약 테스트 전)."""
 
-    condition: str | None = Field(default=None, max_length=200)  # 사장님 조건 (예: 여름 음료). 없어도 된다
+    # 사장님이 적은 추천 방향 (예: 겨울 따뜻한 음료). 없어도 된다. 앞뒤 공백은 지운다 (공백뿐이면 "" → 프롬프트에 "(없음)")
+    focus: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] | None = None
 
 
 # ---------- Spring → Python: 레시피를 만들 때 참고할 매장 정보 ----------

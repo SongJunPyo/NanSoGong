@@ -16,7 +16,7 @@
 $today
 
 사장님 조건
-$condition
+$focus
 $feedback
 매장 품목 (itemId | 이름 | 단위)
 $items
