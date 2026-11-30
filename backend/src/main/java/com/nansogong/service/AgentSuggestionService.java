@@ -7,6 +7,7 @@ import com.nansogong.model.AgentJob;
 import com.nansogong.model.Suggestion;
 import com.nansogong.model.SuggestionStatus;
 import com.nansogong.model.SuggestionType;
+import com.nansogong.model.SuggestionUrgency;
 import com.nansogong.repository.AgentJobRepository;
 import com.nansogong.repository.SuggestionRepository;
 import lombok.RequiredArgsConstructor;
@@ -18,10 +19,12 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
- * 운영 제안 (suggestion) — AI 작업 결과 저장 (#35 ③) · 화면의 제안 한 건 조회 (#82).
+ * 운영 제안 (suggestion) — AI 작업 결과 저장 (#35 ③) · 화면의 제안 한 건 조회 (#82) · 재고 부족 알림 저장 · 만료 (#142).
  * 사장님용 목록 · 승인 · 보류 · 반려는 다음 이슈에서 이 서비스에 추가한다.
  */
 @Service
@@ -32,6 +35,12 @@ public class AgentSuggestionService {
 
     /** AI 제안의 기본 표시 순서 (같은 긴급도 안). 우선순위 계산 규칙이 정해지면 바꾼다 */
     static final int DEFAULT_PRIORITY = 100;
+
+    /** 재고 부족 알림의 업무 키 앞부분. 품목마다 하나의 업무 (STOCK_ALERT:{itemId}) */
+    static final String STOCK_ALERT_KEY_PREFIX = "STOCK_ALERT:";
+
+    private static final EnumSet<SuggestionStatus> UNDECIDED =
+            EnumSet.of(SuggestionStatus.PENDING, SuggestionStatus.ON_HOLD, SuggestionStatus.NEEDS_FIX);
 
     private final AgentJobRepository agentJobRepository;
     private final SuggestionRepository suggestionRepository;
@@ -110,5 +119,48 @@ public class AgentSuggestionService {
                 LocalDate.now(KST), request.langsmithTraceId()));
         job.linkSuggestion(suggestion.getId());
         return new AgentSuggestionSavedResponse(suggestion.getId(), suggestion.getVersion());
+    }
+
+    /**
+     * 재고 부족 알림 저장 (#142). AI 작업 없이 서버 규칙(재고 매일 작업)이 부른다. 트랜잭션은 부르는 쪽에 묶인다.
+     * - 업무 키 STOCK_ALERT:{itemId}. 버전 · 잠금 · 결정 전 이전 버전 대체(SUPERSEDED)는 saveFromJob 과 같다
+     * - 결정 전 최신 알림과 긴급도가 같으면 새 버전을 만들지 않고 그 알림을 둔다 (매일 · 매시간 같은 알림이 쌓이지 않게).
+     *   추정 재고 숫자만 바뀐 것은 새 버전 사유가 아니다. 최신 재고는 재고 현황이 보여 준다
+     * - 최신이 만료(EXPIRED) · 결정된 버전이면 새 부족으로 보고 새 버전을 만든다.
+     *   확인(ACKNOWLEDGED) 처리가 생기면 "확인한 알림은 풀리기 전까지 다시 만들지 않는다" 규칙을 그때 정한다
+     *
+     * @return 지금 유효한 알림 번호 (새로 만들었거나 그대로 둔 것)
+     */
+    @Transactional
+    public Long saveStockAlert(Long storeId, Long itemId, SuggestionUrgency urgency, String title, String summary,
+                               Map<String, Object> payload, Map<String, Object> evidence) {
+        String workflowKey = STOCK_ALERT_KEY_PREFIX + itemId;
+        suggestionRepository.lockWorkflow(storeId, workflowKey);
+        Optional<Suggestion> latest = suggestionRepository.findFirstByStoreIdAndWorkflowKeyOrderByVersionDesc(storeId, workflowKey);
+        if (latest.isPresent() && UNDECIDED.contains(latest.get().getStatus()) && latest.get().getUrgency() == urgency) {
+            return latest.get().getId();
+        }
+        suggestionRepository.findByStoreIdAndWorkflowKeyAndStatusIn(storeId, workflowKey, UNDECIDED)
+                .forEach(Suggestion::supersedeIfUndecided);
+        return suggestionRepository.save(Suggestion.createByRule(
+                storeId, workflowKey,
+                latest.map(s -> s.getVersion() + 1).orElse(1),
+                latest.map(Suggestion::getId).orElse(null),
+                SuggestionType.STOCK_ALERT, urgency, DEFAULT_PRIORITY, title, summary, payload, evidence,
+                LocalDate.now(KST))).getId();
+    }
+
+    /**
+     * 부족이 풀린 품목의 결정 전 알림을 만료(EXPIRED)로 닫는다 (#142). 결정된 알림은 그대로 둔다. 트랜잭션은 부르는 쪽에 묶인다.
+     *
+     * @return 닫은 알림 수 (없으면 0)
+     */
+    @Transactional
+    public int expireStockAlert(Long storeId, Long itemId) {
+        String workflowKey = STOCK_ALERT_KEY_PREFIX + itemId;
+        suggestionRepository.lockWorkflow(storeId, workflowKey);
+        List<Suggestion> open = suggestionRepository.findByStoreIdAndWorkflowKeyAndStatusIn(storeId, workflowKey, UNDECIDED);
+        open.forEach(Suggestion::expireIfUndecided);
+        return open.size();
     }
 }
