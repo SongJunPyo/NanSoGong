@@ -104,21 +104,13 @@ SELECT n.store_id, n.workflow_key, 2, v1.suggestion_id, 'OWNER_EDITED', '다음 
        'PENDING', current_date, NULL, NULL, now() - interval '1 hour', now()
 FROM demo_next_po n JOIN suggestion v1 ON v1.workflow_key = n.workflow_key AND v1.version = 1;
 
---   재고 알림 (남은 일수가 가장 적은 원재료) · 신메뉴 · 데이터 보완
+--   신메뉴 · 데이터 보완. 재고 부족 알림(STOCK_ALERT)은 넣지 않는다: 서버의 재고 부족 알림 작업(InventoryStockAlertJob)이
+--   재고 현황으로 만든다 (domain.md 재고 부족 알림)
 INSERT INTO suggestion (store_id, workflow_key, version, parent_suggestion_id, change_source, change_reason,
                         suggestion_type, urgency_level, priority, title, summary, payload, evidence, status,
                         business_date, langsmith_trace_id, added_menu_id, created_at, updated_at)
-SELECT x.store_id, 'stock-alert-' || x.store_id || '-' || current_date, 1, NULL::bigint, 'AI_GENERATED', NULL::varchar,
-       'STOCK_ALERT', 'WARNING', 1,
-       x.name || ' 재고 ' || round(x.stock / x.daily, 1) || '일치', '다음 입고 전에 떨어질 수 있음',
-       jsonb_build_object('itemId', x.item_id, 'stock', round(x.stock, 1), 'dailyUsage', round(x.daily, 1)),
-       jsonb_build_object('basis', '마지막 실사 + 이후 변동, 최근 28일 평균 사용량', 'asOf', now()::text),
-       'PENDING', current_date, NULL::varchar, NULL::bigint, now(), now()
-FROM (SELECT DISTINCT ON (s.store_id) s.* FROM demo_stock s
-      WHERE s.daily > 0 AND s.item_type = 'INGREDIENT' ORDER BY s.store_id, s.stock / s.daily) AS x
-UNION ALL
-SELECT d.store_id, 'menu-' || d.store_id || '-1', 1, NULL, 'AI_GENERATED', NULL, 'MENU', 'NORMAL', 3, v.title, v.summary,
-       v.payload::jsonb, v.evidence::jsonb, 'PENDING', current_date, NULL, NULL, now(), now()
+SELECT d.store_id, 'menu-' || d.store_id || '-1', 1, NULL::bigint, 'AI_GENERATED', NULL::varchar, 'MENU', 'NORMAL', 3, v.title, v.summary,
+       v.payload::jsonb, v.evidence::jsonb, 'PENDING', current_date, NULL::varchar, NULL::bigint, now(), now()
 FROM (VALUES
   ('A', '아침 세트 (아메리카노 + 베이글) 6,500원', '8~9시 주문의 18% 가 커피 + 베이커리 조합',
    '{"name":"아침 세트","price":6500,"componentNames":["아메리카노","크림치즈베이글"],"hours":["07:00","10:00"]}',
