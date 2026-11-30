@@ -1,6 +1,7 @@
 package com.nansogong.service;
 
 import com.nansogong.dto.AgentJobReportRequest;
+import com.nansogong.dto.AgentJobResponse;
 import com.nansogong.dto.AgentJobReportResponse;
 import com.nansogong.dto.RecipeContextResponse;
 import com.nansogong.dto.RecipeDraftValidateRequest;
@@ -21,7 +22,7 @@ import java.util.EnumSet;
 import java.util.Set;
 
 /**
- * AI 작업 기록 (ai_job) — Python 내부 호출 쪽 (#34 ②, #35).
+ * AI 작업 기록 (ai_job) — Python 내부 호출 쪽 (#34 ②, #35) · 화면의 진행 조회 (#82).
  * 내부 API 는 사용자 JWT 가 아니라 내부 토큰으로 들어오므로 checkOwner 대신 ai_job 행의 매장 · 요청자를 기준으로 삼는다.
  * 규칙: docs/rules/db.md "AI 작업 기록 (ai_job)".
  */
@@ -49,6 +50,17 @@ public class AgentJobService {
 
     private final AgentJobRepository agentJobRepository;
     private final RecipeDraftService recipeDraftService;   // 메뉴 도메인은 service 로만 부른다
+    private final StoreService storeService;
+
+    /** 화면의 작업 진행 조회 (#82). 내 매장의 작업만. 다른 매장의 작업 번호는 없는 작업처럼 404 */
+    @Transactional(readOnly = true)
+    public AgentJobResponse get(Long memberId, Long storeId, Long jobId) {
+        storeService.checkOwner(memberId, storeId);
+        return agentJobRepository.findById(jobId)
+                .filter(job -> job.getStoreId().equals(storeId))
+                .map(job -> AgentJobResponse.from(job, Instant.now()))   // 기한이 지난 진행 중 작업은 TIMED_OUT 으로 보인다
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "AI 작업을 찾을 수 없어요"));
+    }
 
     /** #35 ① 레시피 초안 맥락: 작업의 매장 · 요청자로 조회한다 */
     @Transactional(readOnly = true)

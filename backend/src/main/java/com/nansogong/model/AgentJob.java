@@ -134,6 +134,16 @@ public class AgentJob {
         }
     }
 
+    /**
+     * Spring 이 작업을 실패로 닫는다 (#82): Python 접수 실패(보고가 오기 전) · 기한이 지났는데 정리되지 않은 진행 중 작업.
+     * 끝난 작업이 아닌지는 부르는 쪽이 행을 잠근 뒤 확인한다.
+     */
+    public void failByServer(String errorCode, Instant now) {
+        this.status = AgentJobStatus.FAILED;
+        this.errorCode = errorCode;
+        this.finishedAt = now;
+    }
+
     /** 작업 결과로 저장된 제안을 연결한다 */
     public void linkSuggestion(Long suggestionId) {
         this.suggestionId = suggestionId;
