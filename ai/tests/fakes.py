@@ -57,7 +57,8 @@ class FakeSpring:
     받은 호출(검증 · 저장 · 보고)을 기록한다. report_errors 에 예외를 넣으면 보고를 받을 때 차례로 던진다.
     """
 
-    def __init__(self, validations: list[RecipeValidation | BaseException]):
+    def __init__(self, validations: list[RecipeValidation | BaseException], context: RecipeContext = CONTEXT):
+        self._context = context
         self._validations = list(validations)
         self.validated: list[RecipeDraft] = []
         self.saved: list[SuggestionSave] = []
@@ -65,7 +66,7 @@ class FakeSpring:
         self.report_errors: list[Exception] = []
 
     def get_recipe_context(self, job_id: int) -> RecipeContext:
-        return CONTEXT
+        return self._context
 
     def validate_recipe(self, job_id: int, draft: RecipeDraft) -> RecipeValidation:
         self.validated.append(draft)
@@ -94,7 +95,7 @@ class FakeWriter:
         self._drafts = list(drafts)
         self.feedbacks: list[RecipeValidation | None] = []
 
-    def write(self, menu_name, context, previous=None, validation=None) -> RecipeDraft:
+    def write(self, menu_name, context, previous=None, validation=None, condition=None) -> RecipeDraft:
         self.feedbacks.append(validation)
         next_draft = self._drafts.pop(0)
         if isinstance(next_draft, Exception):
