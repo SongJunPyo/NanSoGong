@@ -12,6 +12,7 @@ export const orderRecommendation = {
       supplier: '○○유통',
       channel: 'partner',
       arrive: '11.27',
+      arriveDays: 1, // 기준일(11.26)에서 며칠 뒤 도착 — 승인하면 재고의 '입고 예정'에 쓴다
       price: 33600,
     },
     {
@@ -22,6 +23,7 @@ export const orderRecommendation = {
       supplier: '△△로스터리',
       channel: 'partner',
       arrive: '11.28',
+      arriveDays: 2,
       price: 58000,
     },
     {
@@ -33,6 +35,7 @@ export const orderRecommendation = {
       channel: 'coupang',
       searchQuery: '테이크아웃 컵 16oz 500개',
       arrive: '11.27',
+      arriveDays: 1,
       price: 51200,
     },
   ],
@@ -51,7 +54,7 @@ export const priceCompare = {
     itemId: 'cup',
     product: '테이크아웃 컵 16oz',
     needQty: 500,
-    checkedAt: '11.23 09:00',
+    checkedAt: '11.26 09:00',
     best: 'coupang-1',
     offers: [
       {
@@ -65,7 +68,7 @@ export const priceCompare = {
         packQty: 500,
         unitPrice: 102,
         total: 51200,
-        arrive: '내일 (11.24)',
+        arrive: '내일 (11.27)',
         arriveDays: 1,
         url: null, // 실제로는 쿠팡 파트너스 API 의 productUrl
       },
@@ -94,7 +97,7 @@ export const priceCompare = {
         packQty: 500,
         unitPrice: 116,
         total: 58000,
-        arrive: '모레 (11.25)',
+        arrive: '모레 (11.28)',
         arriveDays: 2,
         url: null,
       },

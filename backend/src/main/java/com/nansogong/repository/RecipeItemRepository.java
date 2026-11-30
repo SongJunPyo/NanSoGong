@@ -15,6 +15,9 @@ public interface RecipeItemRepository extends JpaRepository<RecipeItem, Long> {
     /** 지금 쓰는 레시피 (아직 끝나지 않은 행) */
     List<RecipeItem> findByMenuIdAndValidToIsNull(Long menuId);
 
+    /** 이 메뉴(또는 옵션)에 레시피 행이 한 번이라도 있었는지 (닫힌 행 포함). 첫 레시피 판단용 */
+    boolean existsByMenuId(Long menuId);
+
     /** 여러 메뉴(예: 한 메뉴의 옵션들)의 지금 레시피를 한 번에 */
     List<RecipeItem> findByMenuIdInAndValidToIsNull(Collection<Long> menuIds);
 

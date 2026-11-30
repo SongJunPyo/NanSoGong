@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
 import InventoryTabs from '@/features/inventory/components/InventoryTabs'
-import { Button, Card, Divider, Eyebrow, Field, H1, H2, HeadRow, KV, P } from '@/components/common/ui'
+import InventoryHeader from '@/features/inventory/components/InventoryHeader'
+import { Button, Card, Divider, Field, H2, HeadRow, KV, P } from '@/components/common/ui'
 import { Badge } from '@/components/ui/badge'
 import { QuantityInput } from '@/components/ui/quantity-input'
 import { InlineError } from '@/components/ui/inline-error'
@@ -28,8 +29,9 @@ const n = (v) => (v === '' ? 0 : v)
 export default function ReceivingPage() {
   const deliveries = useDeliveries()
   return (
-    <Screen title="재고" back={false} tab wide>
+    <Screen title="재고" back={false} tab wide compact>
       <InventoryTabs />
+      <InventoryHeader title="입고 확인" description="도착한 물건의 수량을 확인하면, 확인한 만큼만 재고에 더해요." />
       {deliveries.isPending ? (
         <SkeletonCard lines={4} />
       ) : deliveries.error ? (
@@ -108,8 +110,11 @@ function ReceivingForm({ lines }) {
 
   return (
     <>
-      <Eyebrow>오늘 도착 · {DELIVERY.length}개 품목</Eyebrow>
-      <H1>{'받은 수량을\n입력해 주세요'}</H1>
+      {/* 화면 제목(입고 확인) 아래 안내 한 줄 — 큰 제목을 또 두면 제목이 두 개처럼 보인다 */}
+      <p className="text-label text-ink">
+        <span className="font-bold text-woori-deep">오늘 도착 · {DELIVERY.length}개 품목</span>
+        <span className="text-ink-sub"> · 받은 수량을 확인해 주세요</span>
+      </p>
 
       {/* ① 품목마다 받은 수량 */}
       {rows.map((r) => (

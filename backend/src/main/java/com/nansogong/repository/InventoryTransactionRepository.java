@@ -1,6 +1,7 @@
 package com.nansogong.repository;
 
 import com.nansogong.model.InventoryTransaction;
+import com.nansogong.model.InventoryTransactionType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -9,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -50,6 +52,13 @@ public interface InventoryTransactionRepository extends JpaRepository<InventoryT
             group by t.itemId
             """)
     List<ItemLastChange> findLastChangeByStoreId(@Param("storeId") Long storeId, @Param("asOf") Instant asOf);
+
+    /** 판매 항목 하나가 만든 장부 행 (판매 차감 · 취소 환원). id 순 */
+    List<InventoryTransaction> findBySalesOrderItemIdAndTxnTypeOrderById(Long salesOrderItemId, InventoryTransactionType txnType);
+
+    /** keys 중 이미 장부에 있는 키 (품목 무관, 중복 가능). 취소 환원을 이미 반영했는지 잠그기 전에 한 번에 확인한다 */
+    @Query("select t.idempotencyKey from InventoryTransaction t where t.idempotencyKey in :keys")
+    List<String> findIdempotencyKeysIn(@Param("keys") Collection<String> keys);
 
     /** 품목의 장부 기록. 정렬은 Pageable 로 (기본: 발생 시각 최신순) */
     Page<InventoryTransaction> findByItemId(Long itemId, Pageable pageable);

@@ -1,0 +1,72 @@
+package com.nansogong.dto;
+
+import com.nansogong.model.ItemUnit;
+import com.nansogong.model.PurchaseOrder;
+import com.nansogong.model.PurchaseOrderChannel;
+import com.nansogong.model.PurchaseOrderItem;
+import com.nansogong.model.PurchaseOrderLineStatus;
+import com.nansogong.model.PurchaseOrderStatus;
+import com.nansogong.model.PurchasePaymentStatus;
+import io.swagger.v3.oas.annotations.media.Schema;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+
+/** 발주 상세: 발주 정보 + 줄마다 주문 · 도착 · 정상 · 남은 수량 (구매 단위) */
+public record PurchaseOrderResponse(
+        Long id,
+        Long supplierId,
+        String supplierName,
+        PurchaseOrderChannel orderMethod,
+        PurchaseOrderStatus status,
+        PurchasePaymentStatus paymentStatus,
+        BigDecimal subtotal,
+        BigDecimal shippingFee,
+        BigDecimal totalAmount,
+        Instant orderedAt,
+        LocalDate expectedArrival,
+        String externalOrderRef,
+        Instant createdAt,
+        List<Line> lines
+) {
+    public static PurchaseOrderResponse of(PurchaseOrder order, String supplierName, List<Line> lines) {
+        return new PurchaseOrderResponse(order.getId(), order.getSupplierId(), supplierName, order.getOrderMethod(),
+                order.getStatus(), order.getPaymentStatus(), order.getSubtotal(), order.getShippingFee(), order.getTotalAmount(),
+                order.getOrderedAt(), order.getExpectedArrival(), order.getExternalOrderRef(), order.getCreatedAt(), lines);
+    }
+
+    /**
+     * @param unit         품목의 관리 단위 (재고에 더할 때 단위)
+     * @param arrivedQty   지금까지 도착 합 (정상 + 파손 + 오배송)
+     * @param remainingQty 더 받을 수 있는 수량 = 주문 − 도착 합
+     */
+    @Schema(name = "PurchaseOrderLine")
+    public record Line(
+            Long id,
+            Long itemId,
+            String itemName,
+            ItemUnit unit,
+            String productName,
+            String productRef,
+            String purchaseUnit,
+            BigDecimal quantity,
+            BigDecimal unitsPerOrder,
+            BigDecimal unitPrice,
+            PurchaseOrderLineStatus lineStatus,
+            BigDecimal arrivedQty,
+            BigDecimal normalQty,
+            BigDecimal damagedQty,
+            BigDecimal wrongQty,
+            BigDecimal remainingQty
+    ) {
+        public static Line of(PurchaseOrderItem line, InventoryItemResponse item, BigDecimal arrivedQty, BigDecimal normalQty,
+                              BigDecimal damagedQty, BigDecimal wrongQty) {
+            return new Line(line.getId(), line.getItemId(), item == null ? null : item.name(), item == null ? null : item.unit(),
+                    line.getProductName(), line.getProductRef(), line.getPurchaseUnit(), line.getQuantity(),
+                    line.getUnitsPerOrder(), line.getUnitPrice(), line.getLineStatus(), arrivedQty, normalQty, damagedQty,
+                    wrongQty, line.getQuantity().subtract(arrivedQty));
+        }
+    }
+}
