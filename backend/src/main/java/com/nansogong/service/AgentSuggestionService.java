@@ -37,6 +37,24 @@ public class AgentSuggestionService {
     private final SuggestionRepository suggestionRepository;
     private final StoreService storeService;
 
+    /**
+     * 다른 도메인이 저장 결과에 제안을 연결하기 전에 확인한다 (#83 레시피 저장). 트랜잭션은 부르는 쪽에 묶인다.
+     * 없거나 다른 매장 제안 · 유형이 다름 · 업무 키가 다름(다른 대상의 제안)이면 400. 상태 · 최신 버전인지는 보지 않는다
+     * (화면이 보여 준 버전으로 저장한다, #78 결정).
+     */
+    @Transactional(readOnly = true)
+    public void checkLinkable(Long storeId, Long suggestionId, SuggestionType type, String workflowKey) {
+        Suggestion s = suggestionRepository.findById(suggestionId)
+                .filter(found -> found.getStoreId().equals(storeId))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "제안을 찾을 수 없어요"));
+        if (s.getSuggestionType() != type) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "연결할 수 없는 종류의 제안이에요: " + s.getSuggestionType());
+        }
+        if (!s.getWorkflowKey().equals(workflowKey)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "다른 대상의 제안이에요");
+        }
+    }
+
     /** 화면의 제안 조회 (#82). 내 매장의 제안만. 다른 매장의 제안 번호는 없는 제안처럼 404 */
     @Transactional(readOnly = true)
     public AgentSuggestionResponse get(Long memberId, Long storeId, Long suggestionId) {

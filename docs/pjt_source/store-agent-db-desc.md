@@ -108,6 +108,7 @@ erDiagram
   suggestion |o--o{ suggestion : "parent_suggestion_id"
   menu |o--o| suggestion : "added_menu_id"
   suggestion ||--o{ approval : "suggestion_id"
+  suggestion |o--o{ recipe_item : "suggestion_id"
   member ||--o{ approval : "decided_by_member_id"
   approval ||--o{ execution : "approval_id"
   purchase_order |o--o{ execution : "purchase_order_id"
@@ -153,6 +154,7 @@ erDiagram
     BIGINT menu_id FK, UK
     BIGINT item_id FK, UK
     TIMESTAMPTZ valid_from UK
+    BIGINT suggestion_id FK
   }
   pos_menu_mapping {
     BIGINT pos_menu_mapping_id PK
@@ -447,7 +449,7 @@ v1.1 대비: provider_type·provider_name → provider (계약 코드), external
 
 ### `recipe_item` — 메뉴·옵션별 레시피와 적용 기간
 
-관계: store N:1 · menu N:1 · item N:1
+관계: store N:1 · menu N:1 · item N:1 · suggestion N:1
 
 | 칸 | 타입 | 키 | NULL | 기본값 | 설명 |
 | --- | --- | --- | --- | --- | --- |
@@ -460,6 +462,7 @@ v1.1 대비: provider_type·provider_name → provider (계약 코드), external
 | `source` | VARCHAR(20) |  | N |  | AI_DRAFT AI초안 / OWNER 사장님. AI 초안을 고치지 않고 저장했는지 구분 |
 | `valid_from` | TIMESTAMPTZ | UQ* | N |  | 적용 시작 시각 |
 | `valid_to` | TIMESTAMPTZ |  | Y |  | 적용 종료 시각 (미포함). NULL이면 종료 미정 |
+| `suggestion_id` | BIGINT | FK→suggestion | Y |  | 이 레시피를 저장할 때 본 AI 제안 (레시피 초안). 직접 만든 레시피는 NULL. 같은 매장 · 그 메뉴의 초안인지는 서비스가 확인 (#83) |
 
 제약: UQ(menu_id, item_id, valid_from) · CHECK(`valid_to IS NULL OR valid_to > valid_from`) · 공통 칸: created_at, updated_at
 
@@ -837,7 +840,7 @@ v1.1 대비: pos_line_id → line_no, refunded_qty → canceled_quantity, invent
 
 ### `suggestion` — 발주·쿠폰·메뉴·재고 제안의 버전별 결과
 
-관계: store N:1 · suggestion N:1 (parent_suggestion_id) · menu N:1 (added_menu_id) · suggestion 1:N (parent_suggestion_id) · approval 1:N · ai_job 1:N
+관계: store N:1 · suggestion N:1 (parent_suggestion_id) · menu N:1 (added_menu_id) · suggestion 1:N (parent_suggestion_id) · approval 1:N · ai_job 1:N · recipe_item 1:N
 
 | 칸 | 타입 | 키 | NULL | 기본값 | 설명 |
 | --- | --- | --- | --- | --- | --- |
