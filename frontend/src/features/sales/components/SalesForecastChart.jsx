@@ -6,6 +6,9 @@ const H = 260 // 그래프 높이 (px)
 const PAD = { top: 28, right: 16, bottom: 28, left: 44 }
 const GAP = 10 // 세로축 글자와 첫 점 사이 여백
 const DOW = ['일', '월', '화', '수', '목', '금', '토']
+// AI 예측 색 — 실제 매출(파랑)과 한눈에 구분되게 주황. 테마의 warning · danger 는 '주의' 뜻이라 쓰지 않고 이 그래프에서만 쓴다
+const AI = '#E5693A'
+const AI_BG = '#FFF6F1'
 const dowOf = (date) => new Date(date + 'T12:00:00Z').getUTCDay()
 
 /** 축 눈금 — 최솟값 · 최댓값을 보기 좋은 간격(5만 · 10만 …)으로 감싼다. 0부터 시작하지 않아 흐름이 크게 보인다 */
@@ -21,7 +24,7 @@ function niceScale(min, max, count = 4) {
 }
 
 /**
- * 월말 예상 매출 그래프 (곡선) — 실제 매출(실선 + 옅은 면) · 예상 매출(점선) · 예상 범위(띠), 기준일(오늘) 표시
+ * 월말 예상 매출 그래프 (곡선) — 실제 매출(파란 실선 + 옅은 면) · AI 예측(주황 점선) · 예측 범위(주황 띠), 기준일(오늘) 표시
  *   화면 폭을 재서 그 크기로 그린다 (늘려 그리지 않아 점 · 글자가 찌그러지지 않는다)
  *   마우스 · 터치 · ← → 키로 날짜별 값을 본다. 화면 읽기 프로그램용 표를 함께 둔다
  * @param model forecastMonthEnd() 결과
@@ -76,8 +79,8 @@ export default function SalesForecastChart({ model }) {
     <figure className="m-0 flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-ink-sub" aria-hidden="true">
         <span className="flex items-center gap-1.5"><span className="h-[3px] w-5 rounded-full bg-woori-blue" />실제 매출</span>
-        <span className="flex items-center gap-1.5"><span className="w-5 border-t-[3px] border-dotted border-woori-deep" />예상 매출</span>
-        <span className="flex items-center gap-1.5"><span className="h-3 w-5 rounded-sm bg-woori-blue/15" />예상 범위</span>
+        <span className="flex items-center gap-1.5"><span className="w-5 border-t-[3px] border-dashed" style={{ borderColor: AI }} />AI 예측</span>
+        <span className="flex items-center gap-1.5"><span className="h-3 w-5 rounded-sm" style={{ background: AI, opacity: 0.18 }} />예측 범위</span>
       </div>
       <div
         ref={boxRef}
@@ -106,7 +109,7 @@ export default function SalesForecastChart({ model }) {
             </linearGradient>
           </defs>
           {/* 예상 구간 배경 */}
-          {forecast.length > 0 && <rect x={today.x} y={PAD.top - 8} width={x(rows.length - 1) - today.x + PAD.right} height={innerH + 8} fill="var(--color-surface-muted)" opacity="0.7" rx="6" />}
+          {forecast.length > 0 && <rect x={today.x} y={PAD.top - 8} width={x(rows.length - 1) - today.x + PAD.right} height={innerH + 8} fill={AI_BG} rx="6" />}
           {/* 가로 눈금 */}
           {ticks.map((v) => (
             <g key={v}>
@@ -115,9 +118,9 @@ export default function SalesForecastChart({ model }) {
             </g>
           ))}
           <path d={area} fill={`url(#${uid}-area)`} />
-          {band && <path d={band} fill="var(--color-woori-blue)" fillOpacity="0.13" />}
+          {band && <path d={band} fill={AI} fillOpacity="0.16" />}
           <path d={curveSalesPath(actualPts)} fill="none" stroke="var(--color-woori-blue)" strokeWidth="2.5" strokeLinecap="round" />
-          {forecast.length > 0 && <path d={curveSalesPath(forecastPts)} fill="none" stroke="var(--color-woori-deep)" strokeWidth="2.5" strokeDasharray="2 5" strokeLinecap="round" />}
+          {forecast.length > 0 && <path d={curveSalesPath(forecastPts)} fill="none" stroke={AI} strokeWidth="2.5" strokeDasharray="7 5" strokeLinecap="round" />}
           {/* 오늘(기준일) */}
           <line x1={today.x} x2={today.x} y1={PAD.top - 8} y2={PAD.top + innerH} stroke="var(--color-woori-deep)" strokeOpacity="0.35" />
           <g transform={`translate(${today.x}, ${PAD.top - 16})`}>
@@ -128,7 +131,7 @@ export default function SalesForecastChart({ model }) {
           {/* 선택한 날 */}
           {sel && <>
             <line x1={sel.x} x2={sel.x} y1={PAD.top} y2={PAD.top + innerH} stroke="var(--color-ink-sub)" strokeOpacity="0.4" strokeDasharray="3 3" />
-            <circle cx={sel.x} cy={sel.y} r="5" fill={sel.kind === 'actual' ? 'var(--color-woori-blue)' : 'white'} stroke={sel.kind === 'actual' ? 'white' : 'var(--color-woori-deep)'} strokeWidth="2.5" />
+            <circle cx={sel.x} cy={sel.y} r="5" fill={sel.kind === 'actual' ? 'var(--color-woori-blue)' : 'white'} stroke={sel.kind === 'actual' ? 'white' : AI} strokeWidth="2.5" />
           </>}
           {/* 아래 날짜 */}
           {xLabels.map((i) => (
@@ -139,7 +142,7 @@ export default function SalesForecastChart({ model }) {
         </svg>
         {sel && (
           <div role="tooltip" className="pointer-events-none absolute top-1 z-10 w-44 -translate-x-1/2 rounded-input bg-ink px-3 py-2.5 text-caption text-white shadow-lg" style={{ left: Math.min(Math.max(sel.x, 92), width - 92) }}>
-            <p className="mb-1 font-bold">{formatSalesDate(sel.date)} ({DOW[dowOf(sel.date)]}) · {sel.kind === 'actual' ? '실제' : '예상'}</p>
+            <p className="mb-1 font-bold">{formatSalesDate(sel.date)} ({DOW[dowOf(sel.date)]}) · {sel.kind === 'actual' ? '실제' : 'AI 예측'}</p>
             <p className="num">{won(sel.amount)}원</p>
             {sel.kind === 'forecast' && <p className="num mt-0.5 text-white/70">범위 {won(sel.lower)}~{won(sel.upper)}원</p>}
           </div>
