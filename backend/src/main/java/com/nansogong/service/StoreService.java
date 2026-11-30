@@ -20,6 +20,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 @Service
@@ -84,5 +85,20 @@ public class StoreService {
         Store store = storeRepository.findById(storeId).orElseThrow();
         store.configureBasics(request.name(), request.category(), request.address(), hours, request.closedDays());
         return StoreResponse.from(store);
+    }
+
+    /**
+     * 쿠폰 운영 설정 원본(JSON, 키 camelCase) — 쿠폰 도메인용 계약 (#149). 저장한 적이 없으면 빈 값.
+     * 매장 권한은 부르는 쪽이 checkOwner 로 확인한다. 구조 해석 · 검증은 쿠폰 쪽(CouponSettingsService)이 한다.
+     */
+    @Transactional(readOnly = true)
+    public Optional<Map<String, Object>> getCouponSettings(Long storeId) {
+        return Optional.ofNullable(storeRepository.findById(storeId).orElseThrow().getCouponSettings());
+    }
+
+    /** 쿠폰 운영 설정 원본을 통째로 바꾼다 (#149). 매장 권한 · 구조 검증은 부르는 쪽이 한다 */
+    @Transactional
+    public void replaceCouponSettings(Long storeId, Map<String, Object> settings) {
+        storeRepository.findById(storeId).orElseThrow().replaceCouponSettings(settings);
     }
 }
