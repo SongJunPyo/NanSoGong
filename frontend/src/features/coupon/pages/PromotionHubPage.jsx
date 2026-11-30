@@ -1,17 +1,18 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronRight, CloudRain, RotateCw, SlidersHorizontal } from 'lucide-react'
+import { ChevronRight, Cloud, CloudRain, CloudSnow, RotateCw, SlidersHorizontal, Sun } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Button, Card, Eyebrow, H1, H2, KV, P, Pill } from '@/components/common/ui'
 import { Sheet } from '@/components/ui/sheet'
 import AiAnalysis from '@/components/common/AiAnalysis'
 import WeatherAnalysis from '@/features/weather/components/WeatherAnalysis'
 import { usePromotion } from '@/features/coupon/queries'
-import { useDemandByWeather, useWeekForecast } from '@/features/weather/queries'
+import { useDemandByWeather, useStoreWeather } from '@/features/weather/queries'
+import { weatherView } from '@/features/weather/weatherView'
 
 // 추천 근거 (시연 값) — 홈 할 일에 있던 '비 오는 오후, 라떼 세트' 카드의 근거를 이 화면으로 옮겼다
 const AFTERNOON = { before: 43, now: 32 } // 오후 주문 하루 평균 (그전 2주 → 최근 2주)
-const TOMORROW = { rain: 90, low: '4°C' }
+const WEATHER_ICON = { sun: [Sun, 'text-weather-sun'], rain: [CloudRain, 'text-weather-rain'], cloud: [Cloud, 'text-weather-cloud'], snow: [CloudSnow, 'text-weather-cloud'] }
 
 // 이 화면을 이미 분석했으면 다시 들어와도(추천 상세 · 운영 설정에서 돌아올 때) 분석 과정을 또 보여 주지 않는다. 새로고침하면 다시
 let analyzedOnce = false
@@ -25,18 +26,19 @@ let analyzedOnce = false
  */
 export default function PromotionHubPage() {
   const { data: p } = usePromotion()
-  const { data: week } = useWeekForecast()
+  // 날씨: 백엔드 날씨 API (매장 주소 · 기상청, 지금과 가장 가까운 시각 예보). 날씨별 판매 차이(demand)는 아직 시연 값
+  const weather = useStoreWeather()
+  const w = weatherView(weather.data?.forecast)
   const { data: demand } = useDemandByWeather()
   const [analyzing, setAnalyzing] = useState(!analyzedOnce)
   const [weatherOpen, setWeatherOpen] = useState(false)
   const recommendations = [p]
-  const rainDays = week.filter((day) => day.w === 'rain').length
   // 추천 상세(14) · 이전 홈 카드와 같은 숫자로 (−25.6% → −25%, 소수점 버림)
   const drop = Math.trunc(((AFTERNOON.now - AFTERNOON.before) / AFTERNOON.before) * 100)
 
   const steps = [
     { label: '매출 · 시간대 확인', detail: `오후 주문 하루 ${AFTERNOON.before}건 → ${AFTERNOON.now}건 (${drop}%)` },
-    { label: '날씨 예보 확인', detail: `${week.length}일 예보 중 비 ${rainDays}번 · 내일 강수확률 ${TOMORROW.rain}%` },
+    { label: '날씨 예보 확인', detail: w ? `기상청 · 지금 ${w.label} ${w.temp}${w.rain !== null ? ` · 강수확률 ${w.rain}%` : ''}` : weather.isError ? '날씨를 불러오지 못해 판매 자료로만 추천해요' : '기상청 예보를 불러오고 있어요' },
     { label: '메뉴 · 원가 확인', detail: `${p.menu} · 예상 마진율 ${p.margin}` },
     { label: '프로모션 추천 정리', detail: `할인 부담 최대 ${p.maxDiscount} · 운영 기준 안` },
   ]
@@ -97,10 +99,12 @@ export default function PromotionHubPage() {
           onClick={() => setWeatherOpen(true)}
           className="flex min-h-12 w-full items-center gap-3 rounded-input bg-woori-tint px-3 py-2.5 text-left hover:bg-woori-tint/70 focus-visible:outline-2 focus-visible:outline-woori-blue"
         >
-          <CloudRain size={22} aria-hidden="true" className="shrink-0 text-weather-rain" />
+          {(() => { const [Icon, color] = WEATHER_ICON[w?.kind] ?? WEATHER_ICON.cloud; return <Icon size={22} aria-hidden="true" className={`shrink-0 ${color}`} /> })()}
           <span className="min-w-0 flex-1">
-            <span className="block text-label font-bold text-ink">내일 비 · 따뜻한 라떼 +{demand.warmMore}잔 예상</span>
-            <span className="block text-[13px] text-ink-sub">강수확률 {TOMORROW.rain}% · 최저 {TOMORROW.low} · 날씨 분석 자세히</span>
+            <span className="block text-label font-bold text-ink">
+              {w ? `지금 ${w.label} ${w.temp}${w.rain !== null ? ` · 강수확률 ${w.rain}%` : ''}` : weather.isError ? '날씨를 불러오지 못했어요' : '날씨를 불러오고 있어요'}
+            </span>
+            <span className="block text-[13px] text-ink-sub">비 오는 날 따뜻한 라떼 +{demand.warmMore}잔 (최근 판매) · 날씨 분석 자세히</span>
           </span>
           <ChevronRight size={18} aria-hidden="true" className="shrink-0 text-woori-deep" />
         </button>
