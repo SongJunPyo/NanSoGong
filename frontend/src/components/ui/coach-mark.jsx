@@ -80,6 +80,38 @@ export function CoachMark({ storageKey, steps, enabled = true, onFinish }) {
     onFinish?.()
   }
 
+  // 안내가 떠 있는 동안 뒤 화면이 스크롤되지 않게 막는다 (짚어 준 곳이 화면 밖으로 밀려나지 않게)
+  //   - 페이지: html · body overflow hidden. 사라진 스크롤바 폭만큼 오른쪽 여백을 줘서 화면이 옆으로 밀리지 않게
+  //   - 안쪽 스크롤 영역(할 일 목록 등)도 휠 · 터치 · 스크롤 키를 막는다. 단계 이동 때 scrollIntoView 는 그대로 된다
+  const active = Boolean(step)
+  useEffect(() => {
+    if (!active) return
+    const root = document.documentElement
+    const body = document.body
+    const gap = window.innerWidth - root.clientWidth
+    const before = { root: root.style.overflow, body: body.style.overflow, pad: body.style.paddingRight }
+    root.style.overflow = 'hidden'
+    body.style.overflow = 'hidden'
+    if (gap > 0) body.style.paddingRight = `${gap}px`
+    const block = (e) => e.preventDefault()
+    const SCROLL_KEYS = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']
+    const onScrollKey = (e) => {
+      const typing = e.target.closest?.('button, a, input, textarea, select, [contenteditable="true"]')
+      if (SCROLL_KEYS.includes(e.key) && !typing) e.preventDefault()
+    }
+    window.addEventListener('wheel', block, { passive: false })
+    window.addEventListener('touchmove', block, { passive: false })
+    window.addEventListener('keydown', onScrollKey)
+    return () => {
+      root.style.overflow = before.root
+      body.style.overflow = before.body
+      body.style.paddingRight = before.pad
+      window.removeEventListener('wheel', block)
+      window.removeEventListener('touchmove', block)
+      window.removeEventListener('keydown', onScrollKey)
+    }
+  }, [active])
+
   useEffect(() => {
     if (!step) return
     const onKey = (e) => e.key === 'Escape' && finish()
