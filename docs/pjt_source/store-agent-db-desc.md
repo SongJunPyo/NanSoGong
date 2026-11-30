@@ -1,9 +1,9 @@
 # 매장 운영 에이전트 DB 설계 (PostgreSQL)
 
-2026-11-24 · v1.1 설계 + 11/24 계약 반영 · 9개 도메인 · 28개 표 (27개 + `ai_job`) · PostgreSQL 17 기준
+2026-11-24 · v1.1 설계 + 11/24 계약 반영 · 9개 도메인 · 29개 표 (27개 + `ai_job` + `expense_confirmation`) · PostgreSQL 17 기준
 
 > 📌 **기준은 SQL 입니다.** 이 문서는 [store-agent-db.sql](store-agent-db.sql) 을 사람이 읽기 쉽게 옮긴 것입니다.
-> 같은 SQL 이 Flyway 마이그레이션 [`V202611241000__create_store_agent_schema.sql`](../../backend/src/main/resources/db/migration/V202611241000__create_store_agent_schema.sql)(27개 표)과 그 뒤 마이그레이션(`V202611261001__enforce_unique_store_business_number.sql` 사업자번호 UQ, `V202611262100__create_ai_job.sql` `ai_job`, `V202611271730__make_suggestion_version_unique_per_store.sql` 제안 버전 UQ)에 나눠 있습니다.
+> 같은 SQL 이 Flyway 마이그레이션 [`V202611241000__create_store_agent_schema.sql`](../../backend/src/main/resources/db/migration/V202611241000__create_store_agent_schema.sql)(27개 표)과 그 뒤 마이그레이션(`V202611261001__enforce_unique_store_business_number.sql` 사업자번호 UQ, `V202611262100__create_ai_job.sql` `ai_job`, `V202611271730__make_suggestion_version_unique_per_store.sql` 제안 버전 UQ, `V202611302100__add_expense_management.sql` 비용 재시도·처리 이력 및 월별 확인)에 나눠 있습니다.
 > 표를 바꿀 때는 **새 마이그레이션 → `store-agent-db.sql` → 이 문서** 순서로 같이 고칩니다 (머지된 마이그레이션은 고치지 않음).
 > v1.1 원본 설계(MySQL 8, 복수형 표 이름)는 git 기록에서 볼 수 있습니다.
 
@@ -96,6 +96,9 @@ erDiagram
   purchase_order |o--o{ bank_transaction : "purchase_order_id"
   store ||--o{ expense : "store_id"
   bank_transaction |o--o| expense : "bank_transaction_id"
+  store ||--o{ expense_confirmation : "store_id"
+  member |o--o{ expense_confirmation : "confirmed_by"
+  expense |o--o{ expense : "duplicate_of_expense_id / replaces_expense_id"
   store ||--o{ supplier : "store_id"
   integration |o--o{ supplier : "integration_id"
   store ||--o{ purchase_order : "store_id"
@@ -227,6 +230,16 @@ erDiagram
     BIGINT expense_id PK
     BIGINT store_id FK
     BIGINT bank_transaction_id FK, UK
+    VARCHAR request_key UK
+    BIGINT duplicate_of_expense_id FK
+    BIGINT replaces_expense_id FK
+  }
+  expense_confirmation {
+    BIGINT expense_confirmation_id PK
+    BIGINT store_id FK, UK
+    DATE month UK
+    VARCHAR category UK
+    BIGINT confirmed_by FK
   }
   supplier {
     BIGINT supplier_id PK
@@ -334,6 +347,7 @@ erDiagram
 | 입출금·비용 | [`bank_account`](#bank_account) | 금융 연동 계좌 (사장님이 등록·관리) |
 | 입출금·비용 | [`bank_transaction`](#bank_transaction) | 입출금 거래 (금융 거래일 기준) |
 | 입출금·비용 | [`expense`](#expense) | 운영 비용 (수동 입력·금융 거래 연결) |
+| 입출금·비용 | [`expense_confirmation`](#expense_confirmation) | 매장·월·분류별 운영 비용 확인 |
 | 거래처·발주·입고 | [`supplier`](#supplier) | 공급처 |
 | 거래처·발주·입고 | [`purchase_order`](#purchase_order) | 발주 (연동 전송·직접 주문) |
 | 거래처·발주·입고 | [`purchase_order_item`](#purchase_order_item) | 발주 품목 |
@@ -718,7 +732,7 @@ v1.1 대비: pos_line_id → line_no, refunded_qty → canceled_quantity, invent
 
 ### `expense` — 운영 비용 (수동 입력·금융 거래 연결)
 
-관계: store N:1 · bank_transaction N:1
+관계: store N:1 · bank_transaction 0..1:1 · expense 자기 참조 N:1 (중복 병합 · 급여 교체 이력)
 
 | 칸 | 타입 | 키 | NULL | 기본값 | 설명 |
 | --- | --- | --- | --- | --- | --- |
@@ -733,8 +747,32 @@ v1.1 대비: pos_line_id → line_no, refunded_qty → canceled_quantity, invent
 | `allocation` | VARCHAR(20) |  | N |  | 기간 배분 방식: EVEN 기간균등 / ON_DATE 발생일 |
 | `status` | VARCHAR(20) |  | N | `'APPLIED'` | APPLIED 반영 / DUPLICATE_CANDIDATE 중복후보 / EXCLUDED 제외 |
 | `memo` | VARCHAR(255) |  | Y |  | 메모 |
+| `request_key` | VARCHAR(100) | UQ* | Y |  | 생성 재시도 키. 인증 토큰이 아님 |
+| `request_hash` | VARCHAR(64) |  | Y |  | 최초 생성 입력 SHA-256. source와 함께 최초 값 고정 |
+| `duplicate_of_expense_id` | BIGINT | FK→expense | Y |  | 같은 비용으로 확인한 최종 반영 비용 |
+| `replaces_expense_id` | BIGINT | FK→expense | Y |  | 급여 개별 비용이 교체한 원래 합계 비용 |
 
-제약: UQ(bank_transaction_id) · CHECK(`period_end >= period_start`) · 공통 칸: created_at, updated_at
+제약: UQ(bank_transaction_id) · UQ(store_id, request_key) · CHECK(`period_end >= period_start`) · 요청 키/지문은 둘 다 NULL이거나 키와 64자리 소문자 16진수 지문이 함께 있어야 한다. 중복 대상이 있으면 자기 자신이 아니고 EXCLUDED여야 한다. 같은 매장 참조는 service가 검증한다. 공통 칸: created_at, updated_at
+
+인덱스: (store_id, period_start, period_end), APPLIED의 (store_id, category, amount), 교체 이력이 있는 (store_id, replaces_expense_id).
+
+<a id="expense_confirmation"></a>
+
+### `expense_confirmation` — 월별 운영 비용 확인
+
+관계: store N:1 · member N:1 (확인자)
+
+| 칸 | 타입 | 키 | NULL | 기본값 | 설명 |
+| --- | --- | --- | --- | --- | --- |
+| `expense_confirmation_id` | BIGINT | PK | N | 자동 증가 | 월별 확인 ID |
+| `store_id` | BIGINT | FK→store, UQ* | N |  | 매장. 삭제 시 CASCADE |
+| `month` | DATE | UQ* | N |  | 한국 시간 기준월 첫날 |
+| `category` | VARCHAR(30) | UQ* | N |  | RENT / PAYROLL / FEE / UTILITY / OTHER |
+| `status` | VARCHAR(20) |  | N |  | UNCONFIRMED 미확인 / CONFIRMED 입력 확인 / NOT_APPLICABLE 해당 없음 |
+| `confirmed_by` | BIGINT | FK→member | Y |  | 확인자 |
+| `confirmed_at` | TIMESTAMPTZ |  | Y |  | 확인 시각 |
+
+제약: UQ(store_id, month, category) · month는 1일이다. UNCONFIRMED는 확인자·시각이 모두 NULL이고 나머지는 둘 다 필수다. created_at · updated_at은 없고 확인 시각만 기록한다. 행 없음도 미확인이다. 비용 변경 시 영향받는 월·분류의 행을 같은 트랜잭션에서 제거한다. 0원 expense 행으로 확인 상태를 대신하지 않는다. 업무 기준은 [운영 비용 규칙](../rules/domain.md#운영-비용-등록--확인)을 따른다.
 
 ## 거래처·발주·입고
 

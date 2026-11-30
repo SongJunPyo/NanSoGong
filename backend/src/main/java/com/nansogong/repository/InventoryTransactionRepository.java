@@ -56,6 +56,10 @@ public interface InventoryTransactionRepository extends JpaRepository<InventoryT
     /** 판매 항목 하나가 만든 장부 행 (판매 차감 · 취소 환원). id 순 */
     List<InventoryTransaction> findBySalesOrderItemIdAndTxnTypeOrderById(Long salesOrderItemId, InventoryTransactionType txnType);
 
+    /** 매장의 판매 항목 여러 개가 만든 장부 행 (InventoryCostService.saleCosts). 다른 매장 행은 빠진다 */
+    List<InventoryTransaction> findByStoreIdAndSalesOrderItemIdInAndTxnTypeIn(
+            Long storeId, Collection<Long> salesOrderItemIds, Collection<InventoryTransactionType> txnTypes);
+
     /** keys 중 이미 장부에 있는 키 (품목 무관, 중복 가능). 취소 환원을 이미 반영했는지 잠그기 전에 한 번에 확인한다 */
     @Query("select t.idempotencyKey from InventoryTransaction t where t.idempotencyKey in :keys")
     List<String> findIdempotencyKeysIn(@Param("keys") Collection<String> keys);
