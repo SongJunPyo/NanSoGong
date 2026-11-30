@@ -180,7 +180,8 @@ services:
         condition: service_completed_successfully
 
   #    ③ ai-worker: 작업을 받아 처리 (python -m app.worker). 필요한 환경변수가 없으면 이름만 알려 주고 멈춘다
-  #      실제 Claude 를 부르므로 ANTHROPIC_API_KEY 가 필요하다 (과금). LangSmith 추적은 LANGSMITH_TRACING=true 일 때만
+  #      실제 LLM 을 부르므로 그 회사 키가 필요하다 (과금): 기본 Claude = ANTHROPIC_API_KEY, AI_PROVIDER=openai 면 OPENAI_API_KEY · OPENAI_MODEL
+  #      LangSmith 추적은 LANGSMITH_TRACING=true 일 때만
   #      VS Code 로 Spring 을 띄울 때: .env 에 SPRING_BASE_URL=http://host.docker.internal:8080 을 넣고
   #        docker compose --profile ai --profile ai-worker up -d --build ai-api ai-worker   ← 서비스 이름을 적어야 app 컨테이너가 같이 뜨지 않는다
   #      app 을 기다리지 않는다 (service_started 는 Spring 준비 완료를 보장하지 않고, VS Code 로 띄울 때는 app 이 없다)
@@ -196,6 +197,9 @@ services:
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       AI_MODEL: ${AI_MODEL:-claude-haiku-5-5}
+      AI_PROVIDER: ${AI_PROVIDER:-anthropic}       # openai 로 바꾸면 OPENAI_API_KEY · OPENAI_MODEL 필요 (.env.example)
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
       LANGSMITH_TRACING: ${LANGSMITH_TRACING:-false}
       LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
       LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-nansogong-local}

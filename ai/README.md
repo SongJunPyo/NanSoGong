@@ -21,6 +21,7 @@ python -m app.worker          # 워커 (ai-worker). 작업을 받아 처리. 종
 | `SPRING_BASE_URL` | 워커 | Spring 주소 (예: `http://app:8080`) |
 | `INTERNAL_API_TOKEN` | 워커 | Python → Spring 호출 토큰. Spring `app.internal.token` 과 같은 환경변수 · 같은 값 |
 | `ANTHROPIC_API_KEY` · `AI_MODEL` | 워커 | Claude 키 · 모델 (기본 `claude-haiku-5-5`). Spring 설정과 같은 이름 |
+| `AI_PROVIDER` · `OPENAI_API_KEY` · `OPENAI_MODEL` | 워커 | (선택) 워커만 OpenAI 로 돌릴 때 `AI_PROVIDER=openai` + OpenAI 키 + GPT 모델 이름 (기본값 없음). 기본 `anthropic`. GPT 이름을 `AI_MODEL` 에 넣지 않는다 (Spring 이 Claude 모델로 읽음) |
 | `LANGSMITH_TRACING` | 워커 | `true` 면 LangSmith 로 추적을 보낸다. 기본 꺼짐 |
 | `LANGSMITH_API_KEY` | 워커 | 추적을 켰을 때만 필수 |
 | `LANGSMITH_PROJECT` | 워커 | 환경별 프로젝트 (기본 `nansogong-local`. dev 는 `nansogong-dev`) |
