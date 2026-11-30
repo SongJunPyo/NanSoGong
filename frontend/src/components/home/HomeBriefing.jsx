@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronDown, ChevronRight, CloudRain } from 'lucide-react'
+import { ChevronDown, ChevronRight, CloudRain, EyeOff } from 'lucide-react'
 import { sortHomeNotifications } from '@/utils/home'
 import { Skeleton } from '@/components/ui/loading'
 import { AiLabel } from '@/components/ui/ai-label'
+import SwipeToRemove from '@/features/purchase/components/SwipeToRemove'
 
 /*
  * 우리 매장 현황 — 재고 카드와 같은 HCI 규칙
@@ -42,7 +43,7 @@ function WeatherRow({ onAnalyze }) {
 }
 
 /** 할 일 카드 하나 */
-function TaskCard({ task, approval, open, onToggle, onWeatherAnalyze }) {
+function TaskCard({ task, approval, open, onToggle, onWeatherAnalyze, onDismiss }) {
   const s = SEVERITY[task.severity] ?? SEVERITY.normal
   const urgent = task.severity === 'urgent'
   const label = task.actionLabel ?? (approval ? `${approval.title} · ${approval.value}` : '확인하러 가기')
@@ -114,6 +115,12 @@ function TaskCard({ task, approval, open, onToggle, onWeatherAnalyze }) {
               {label}
             </Link>
           )}
+          {/* 밀기를 못 쓰는 PC · 키보드에서도 지울 수 있게 (누르면 한 번 더 묻는다) */}
+          {onDismiss && (
+            <button type="button" onClick={onDismiss} className={`inline-flex min-h-11 items-center gap-1 self-end rounded-lg px-2 text-[13px] font-medium ${SUB} hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-woori-blue`}>
+              <EyeOff size={15} aria-hidden="true" />이 할 일 지우기
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -126,14 +133,18 @@ function TaskCard({ task, approval, open, onToggle, onWeatherAnalyze }) {
  * @param items     할 일 (features/home/mock.js 의 homeBriefing)
  * @param approvals 승인 · 확인 대기 (할 일과 겹치지 않는 것만 맨 아래 목록으로)
  * @param onWeatherAnalyze 날씨 줄을 눌렀을 때
+ * @param dismissed 사장님이 지운 할 일 id
+ * @param onDismiss (task) => void — 지우기를 요청 (앱: 카드를 왼쪽으로 밀기 · PC: 현황 자세히 → 지우기). 부른 쪽이 확인 창으로 한 번 더 묻는다
  */
-export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPending, error }) {
+export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPending, error, dismissed = [], onDismiss }) {
   const [open, setOpen] = useState([]) // 현황을 펼친 할 일 id
   const toggle = (id) => setOpen((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))
-  const tasks = sortHomeNotifications(items)
+  const all = sortHomeNotifications(items)
+  const tasks = all.filter((task) => !dismissed.includes(task.id))
   // 주소의 ?뒤(품목 지정 등)는 빼고 같은 화면이면 겹친다고 본다
+  //   지운 할 일도 겹침에 넣는다 — 우유 카드를 지웠는데 같은 '발주 승인' 줄이 대신 튀어나오지 않게
   const pathOf = (to) => to.split(/[?#]/)[0]
-  const covered = new Set(tasks.map((task) => pathOf(task.to)))
+  const covered = new Set(all.map((task) => pathOf(task.to)))
   const remaining = approvals.filter((approval) => !covered.has(pathOf(approval.to)))
   // PC 에서 목록이 칸보다 길어 아래가 가려졌는지 (창 크기 · 펼치기로 바뀌면 다시 잰다)
   const listRef = useRef(null)
@@ -188,13 +199,17 @@ export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPen
         <ul aria-label="지금 해야 할 일" className="flex flex-col gap-3 lg:gap-2">
           {tasks.map((task) => (
             <li key={task.id}>
-              <TaskCard
-                task={task}
-                approval={approvals.find((item) => pathOf(item.to) === pathOf(task.to))}
-                open={open.includes(task.id)}
-                onToggle={() => toggle(task.id)}
-                onWeatherAnalyze={onWeatherAnalyze}
-              />
+              {/* 앱: 왼쪽으로 밀면 '지우기'가 드러나고, 놓으면 확인 창. PC 는 밀기 없이 카드 안의 [이 할 일 지우기] */}
+              <SwipeToRemove label="지우기" className="rounded-card" onRemove={() => onDismiss?.(task)}>
+                <TaskCard
+                  task={task}
+                  approval={approvals.find((item) => pathOf(item.to) === pathOf(task.to))}
+                  open={open.includes(task.id)}
+                  onToggle={() => toggle(task.id)}
+                  onWeatherAnalyze={onWeatherAnalyze}
+                  onDismiss={onDismiss && (() => onDismiss(task))}
+                />
+              </SwipeToRemove>
             </li>
           ))}
         </ul>
