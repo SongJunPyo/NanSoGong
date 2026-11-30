@@ -1,16 +1,25 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { BadgePercent, BarChart3, ChevronLeft, Coffee, Home, Package, Settings } from 'lucide-react'
 import { HeaderNotifications } from '@/components/home/HomeNotifications'
+import { usePendingPromotions } from '@/features/coupon/queries'
 
 /** 헤더 오른쪽 아이콘 — 마우스를 올리면 살짝 커지고 아래에 이름이 뜬다 */
-function HeaderIcon({ to, label, icon: Icon }) {
+function HeaderIcon({ to, label, icon: Icon, count = 0, countLabel }) {
   return (
     <Link
       to={to}
-      aria-label={label}
+      aria-label={count > 0 ? `${label}, ${countLabel} ${count}건` : label}
       className="group relative flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-lg text-ink hover:bg-white/80 focus-visible:outline-2 focus-visible:outline-woori-blue lg:px-2"
     >
-      <Icon size={24} strokeWidth={1.8} aria-hidden="true" className="transition-transform duration-150 group-hover:scale-115 group-focus-visible:scale-115" />
+      <span className="relative flex">
+        <Icon size={24} strokeWidth={1.8} aria-hidden="true" className="transition-transform duration-150 group-hover:scale-115 group-focus-visible:scale-115" />
+        {/* 숫자 배지 — 알림 아이콘(HomeNotifications)과 같은 모양 */}
+        {count > 0 && (
+          <span aria-hidden="true" className="num absolute -top-2 -right-2.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-danger px-1 text-[11px] leading-none font-bold text-white ring-2 ring-white">
+            {count > 9 ? '9+' : count}
+          </span>
+        )}
+      </span>
       {/* PC: 아이콘만으로는 뜻을 알기 어려워 글자를 함께 (앱은 폭이 좁아 아이콘 + 아래 설명 풍선) */}
       <span aria-hidden="true" className="hidden text-label font-medium lg:inline">{label}</span>
       <span aria-hidden="true" className="pointer-events-none absolute lg:hidden top-full left-1/2 z-40 mt-1 -translate-x-1/2 whitespace-nowrap rounded-md bg-ink px-2 py-0.5 text-[11px] font-bold text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
@@ -23,9 +32,10 @@ function HeaderIcon({ to, label, icon: Icon }) {
 /** 상단 헤더 — Figma 'HF/Header' (뒤로가기 · 제목 · 설정 버튼). 바탕은 연한 파랑(woori-tint) */
 export function Header({ title, eyebrow, back = true, backTo, settings = false, actions }) {
   const navigate = useNavigate()
+  const pendingPromotions = usePendingPromotions().length
   return (
     <header
-      className={`sticky top-0 z-30 flex min-w-0 items-center gap-2 bg-woori-tint px-5 lg:border-b lg:border-woori-blue/10 lg:px-8 ${
+      className={`sticky top-0 z-30 flex min-w-0 items-center gap-2 bg-woori-tint px-4 sm:px-5 lg:border-b lg:border-woori-blue/10 lg:px-8 ${
         eyebrow ? 'min-h-[60px] py-2 lg:min-h-20' : 'h-[60px] lg:h-20'
       }`}
     >
@@ -37,18 +47,19 @@ export function Header({ title, eyebrow, back = true, backTo, settings = false, 
       {eyebrow ? (
         <div className="flex min-w-0 flex-col">
           {eyebrow}
-          <h1 className="truncate text-[22px] font-bold text-ink">{title}</h1>
+          <h1 className="truncate text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px]">{title}</h1>
         </div>
       ) : (
-        <h1 className="truncate text-[22px] font-bold text-ink">{title}</h1>
+        <h1 className="truncate text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px]">{title}</h1>
       )}
       {(actions || settings) && (
-        <div className="relative ml-auto flex shrink-0 items-center gap-2">
+        <div className="relative ml-auto flex shrink-0 items-center gap-0 sm:gap-2">
+          {/* 휴대폰은 아이콘 사이 간격을 0 으로 (아이콘마다 누르는 영역 44px 은 그대로) — 제목이 잘리지 않게 */}
           {actions}
           {settings && (
             <>
               {/* 프로모션 — 에이전트 추천을 먼저 보여 주고, 운영 설정은 그 화면에서 연다 */}
-              <HeaderIcon to="/promotions" label="프로모션" icon={BadgePercent} />
+              <HeaderIcon to="/promotions" label="프로모션" icon={BadgePercent} count={pendingPromotions} countLabel="승인 대기" />
               <HeaderIcon to="/settings" label="설정" icon={Settings} />
             </>
           )}

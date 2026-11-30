@@ -13,9 +13,7 @@ import { HeaderNotifications } from '@/components/home/HomeNotifications'
 import { useAiSummary, useHome, useHomeBriefing, useHomeEvents } from '@/features/home/queries'
 import { useDeliveries, useOrderRecommendation } from '@/features/purchase/queries'
 import { isRecPathDone, pendingRecItems } from '@/features/purchase/approval'
-import { Sheet } from '@/components/ui/sheet'
 import { toast } from '@/components/ui/toast'
-import WeatherAnalysis from '@/features/weather/components/WeatherAnalysis'
 import { CoachMark } from '@/components/ui/coach-mark'
 
 // 첫 로그인 안내 — 이 기기에서 처음 홈을 열 때 한 번만 (localStorage 에 본 기록만 남긴다)
@@ -50,7 +48,6 @@ export default function HomePage() {
   const briefing = useHomeBriefing()
   const { data: aiSummary } = useAiSummary()
   const calendar = useHomeEvents()
-  const [weatherOpen, setWeatherOpen] = useState(false)
   // 발주 자금 부족은 따로 띄우지 않고 '주의' 할 일 카드로 (경고를 한곳에 모은다)
   const fund = data.orderFund && data.orderFund.planned > data.orderFund.balance ? data.orderFund : null
   // 발주 · 입고를 처리하면 홈의 할 일도 바로 사라지게 (처리했는데 홈에 그대로 남지 않게)
@@ -89,10 +86,10 @@ export default function HomePage() {
   return (
     <Screen title="오늘의 매장 운영" eyebrow={<StoreSwitcher />} headerActions={<><HomeDate /><HeaderNotifications /></>} back={false} settings tab wide compact fit>
       <StoreLine />
-      {/* AI 요약 — 앱에서는 첫 화면을 아끼려고 숨긴다 (할 일 개수는 아래 제목에 있다) */}
+      {/* AI 요약 — 휴대폰에서도 보인다 (글자를 조금 줄여 한두 줄로) */}
       {/* 10초마다 다음 문장으로 (AiSummaryTicker) */}
       <AiSummaryTicker
-        className="-mt-2 hidden w-fit text-label text-[#4B5563] md:block"
+        className="-mt-2 max-w-full text-caption text-[#4B5563] md:w-fit md:text-label"
         messages={[
           `밤사이 ${aiSummary.inventoryChecked}개 품목을 점검해 할 일 ${taskCount}건을 골라 뒀어요.`,
           `판매처 ${aiSummary.priceCompared}곳의 가격을 비교해 발주안 ${aiSummary.orderDrafts}건을 만들어 뒀어요.`,
@@ -144,7 +141,6 @@ export default function HomePage() {
         <div className="flex min-w-0 flex-col md:col-start-1 md:row-span-2 md:row-start-1 lg:min-h-0">
           <HomeBriefing
             items={todo} approvals={approvals}
-            onWeatherAnalyze={() => setWeatherOpen(true)}
             isPending={briefing.isPending} error={briefing.error}
           />
         </div>
@@ -153,11 +149,6 @@ export default function HomePage() {
           <HomeCalendar events={calendar.data ?? []} isPending={calendar.isPending} error={calendar.error} />
         </div>
       </div>
-      {/* 날씨 데이터 기반 수요 예측 — 화면 이동 없이 팝업에서 분석 과정 → 결과 */}
-      <Sheet open={weatherOpen} onOpenChange={setWeatherOpen} title="날씨 데이터 기반 수요 예측" description="성수동 기준 · 기상청 예보">
-        {/* 열 때마다 처음부터 분석 과정을 보여 준다 */}
-        {weatherOpen && <WeatherAnalysis onNavigate={() => setWeatherOpen(false)} />}
-      </Sheet>
       <CoachMark storageKey="home-first-v1" steps={COACH_STEPS} enabled={!briefing.isPending && !calendar.isPending} />
 
     </Screen>
