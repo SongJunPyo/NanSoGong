@@ -21,6 +21,8 @@ import java.util.Map;
  *   목표 확보 수량 = D(L + R) + SS(L + R)   R = 정기 검토 7일
  * </pre>
  * 데이터가 없으면 0으로 계산하지 않고 두 수량을 비운 채 사유를 돌려준다 (domain.md 발주 · 구매 1).
+ * 필요한 기간에 예측이 하루도 없는 메뉴(신메뉴 · 예측 부족 등)는 빼고 계산하고 근거 menusWithoutForecast 에 남긴다.
+ * 예측이 있다가 중간에 끊긴 메뉴는 빼지 않는다: 끊긴 날까지만 이어진 것으로 본다.
  */
 public final class InventoryPolicyCalculator {
 
@@ -40,7 +42,7 @@ public final class InventoryPolicyCalculator {
         NO_USAGE,            // 이 품목을 쓰는 메뉴 레시피가 없다 (판매로 줄지 않아 예측으로 판단할 수 없다)
         NO_SUPPLIER,         // 주 거래처가 없다 (부르는 쪽이 판단)
         NO_LEAD_TIME,        // 주 거래처의 배송 기간을 모른다
-        NO_FORECAST,         // 기준일부터 예측이 하나도 없다
+        NO_FORECAST,         // 쓰는 메뉴 모두 필요한 기간에 예측이 하루도 없다
         FORECAST_TOO_SHORT   // 예측이 이어지는 날 수가 L + R 보다 짧다
     }
 
@@ -97,13 +99,31 @@ public final class InventoryPolicyCalculator {
         int reorderDays = leadTimeDays + REORDER_EXTRA_DAYS;
         int targetDays = leadTimeDays + REVIEW_DAYS;
         int requiredDays = Math.max(reorderDays, targetDays);
-        List<BigDecimal[]> days = dailyUse(usage, forecastsByMenu, from, requiredDays);
-        if (days.isEmpty()) {
-            return Result.notCalculated(Reason.NO_FORECAST, calculatedAt, Map.of("forecastFrom", from.toString()));
+
+        // 필요한 기간에 예측이 하루도 없는 메뉴(신메뉴 · 예측 부족 등)는 빼고 계산하고, 근거에 남긴다
+        List<Long> menusWithoutForecast = new ArrayList<>();
+        usage.keySet().removeIf(menuId -> {
+            boolean none = !hasForecast(forecastsByMenu.getOrDefault(menuId, Map.of()), from, requiredDays);
+            if (none) {
+                menusWithoutForecast.add(menuId);
+            }
+            return none;
+        });
+        menusWithoutForecast.sort(null);
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("forecastFrom", from.toString());
+        if (!menusWithoutForecast.isEmpty()) {
+            details.put("menusWithoutForecast", menusWithoutForecast);
         }
+        if (usage.isEmpty()) {
+            return Result.notCalculated(Reason.NO_FORECAST, calculatedAt, details);
+        }
+
+        List<BigDecimal[]> days = dailyUse(usage, forecastsByMenu, from, requiredDays);
         if (days.size() < requiredDays) {
-            return Result.notCalculated(Reason.FORECAST_TOO_SHORT, calculatedAt, Map.of(
-                    "forecastFrom", from.toString(), "requiredDays", requiredDays, "availableDays", days.size()));
+            details.put("requiredDays", requiredDays);
+            details.put("availableDays", days.size());
+            return Result.notCalculated(Reason.FORECAST_TOO_SHORT, calculatedAt, details);
         }
 
         BigDecimal useReorder = expectedUse(days, reorderDays);
@@ -124,7 +144,7 @@ public final class InventoryPolicyCalculator {
         basis.put("reorderPoint", reorderPoint);
         basis.put("targetQty", targetQty);
         basis.put("safetyMethod", "rss");
-        basis.put("forecastFrom", from.toString());
+        basis.putAll(details);
         basis.put("calculatedAt", calculatedAt.toString());
         return new Result(reorderPoint, targetQty, basis);
     }
@@ -152,6 +172,17 @@ public final class InventoryPolicyCalculator {
             days.add(new BigDecimal[]{expected, deviation});
         }
         return days;
+    }
+
+    /** 기준일부터 days 일 중 하루라도 예측(예측 · 상한)이 있는가 */
+    private static boolean hasForecast(Map<LocalDate, DailyForecast> forecasts, LocalDate from, int days) {
+        for (int i = 0; i < days; i++) {
+            DailyForecast forecast = forecasts.get(from.plusDays(i));
+            if (forecast != null && forecast.predictedQty() != null && forecast.upperQty() != null) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static BigDecimal expectedUse(List<BigDecimal[]> days, int n) {

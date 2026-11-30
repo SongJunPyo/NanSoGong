@@ -8,6 +8,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -153,11 +154,58 @@ class InventoryPolicyCalculatorTest {
     }
 
     @Test
-    void 예측이_하나도_없으면_NO_FORECAST() {
+    void 쓰는_메뉴_모두_예측이_없으면_NO_FORECAST() {
         Result result = InventoryPolicyCalculator.calculate(usage(LATTE, "200"), Map.of(), FROM, 2, NOW);
 
         assertThat(result.reorderPoint()).isNull();
-        assertThat(result.basis()).containsEntry("reason", "NO_FORECAST").containsEntry("forecastFrom", "2026-12-01");
+        assertThat(result.basis()).containsEntry("reason", "NO_FORECAST").containsEntry("forecastFrom", "2026-12-01")
+                .containsEntry("menusWithoutForecast", List.of(LATTE));
+    }
+
+    // ---- 예측이 하루도 없는 메뉴: 빼고 계산하고 근거에 남긴다 ----
+
+    @Test
+    void 예측이_없는_메뉴는_빼고_계산하고_근거에_남긴다() {
+        // 우유를 라떼 · 신메뉴(카푸치노)가 쓰는데, 신메뉴는 예측이 아직 없다 → 라떼만으로 계산
+        Result result = InventoryPolicyCalculator.calculate(
+                Map.of(LATTE, new BigDecimal("200"), CAPPUCCINO, new BigDecimal("150")),
+                Map.of(LATTE, daily(14, "40", "50")), FROM, 2, NOW);
+
+        assertThat(result.reorderPoint()).isEqualByComparingTo("27464.102");
+        assertThat(result.targetQty()).isEqualByComparingTo("78000");
+        assertThat(result.basis()).containsEntry("menusWithoutForecast", List.of(CAPPUCCINO));
+    }
+
+    @Test
+    void 필요한_기간_밖에만_예측이_있는_메뉴도_예측이_없는_것으로_본다() {
+        Map<LocalDate, DailyForecast> outside = new HashMap<>();
+        outside.put(FROM.minusDays(1), new DailyForecast(new BigDecimal("20"), new BigDecimal("30")));   // 어제
+        outside.put(FROM.plusDays(9), new DailyForecast(new BigDecimal("20"), new BigDecimal("30")));    // 배송 2일 + 검토 7일 뒤
+        Map<LocalDate, DailyForecast> noUpper = daily(14, "20", null);                                    // 상한이 없는 예측뿐
+
+        Result result = InventoryPolicyCalculator.calculate(
+                Map.of(LATTE, new BigDecimal("200"), CAPPUCCINO, new BigDecimal("150"), 12L, new BigDecimal("100")),
+                Map.of(LATTE, daily(14, "40", "50"), CAPPUCCINO, outside, 12L, noUpper), FROM, 2, NOW);
+
+        assertThat(result.reorderPoint()).isEqualByComparingTo("27464.102");
+        assertThat(result.basis()).containsEntry("menusWithoutForecast", List.of(CAPPUCCINO, 12L));
+    }
+
+    @Test
+    void 모든_메뉴에_예측이_있으면_근거에_빠진_메뉴를_적지_않는다() {
+        assertThat(latte(daily(14, "40", "50"), 2).basis()).doesNotContainKey("menusWithoutForecast");
+    }
+
+    @Test
+    void 예측이_중간에_끊긴_메뉴는_빼지_않고_끊긴_날까지만_본다() {
+        // 카푸치노는 첫날만 예측이 있다 → 빼지 않으므로 이어진 날은 1일
+        Result result = InventoryPolicyCalculator.calculate(
+                Map.of(LATTE, new BigDecimal("200"), CAPPUCCINO, new BigDecimal("150")),
+                Map.of(LATTE, daily(14, "40", "50"), CAPPUCCINO, daily(1, "20", "30")), FROM, 2, NOW);
+
+        assertThat(result.reorderPoint()).isNull();
+        assertThat(result.basis()).containsEntry("reason", "FORECAST_TOO_SHORT").containsEntry("availableDays", 1)
+                .doesNotContainKey("menusWithoutForecast");
     }
 
     @Test
