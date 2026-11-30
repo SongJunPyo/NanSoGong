@@ -46,3 +46,10 @@ test('전월 비교는 연도 경계와 윤년·월말을 올바르게 계산한
   assert.equal(previousMonth('2026-03-31'), '2026-02-28')
   assert.equal(previousMonth('2024-03-31'), '2024-02-29')
 })
+
+test('매출 추이 그래프는 날짜 사이를 곧은 선으로 잇는다 (곡선 없음)', async () => {
+  const { lineSalesPath } = await import('./analytics.js')
+  const path = lineSalesPath([{ x: 0, y: 10 }, { x: 50, y: 30 }, { x: 100, y: 5 }])
+  assert.equal(path, 'M 0 10 L 50 30 L 100 5')
+  assert.ok(!/[CQS]/.test(path))
+})

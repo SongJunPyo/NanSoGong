@@ -30,11 +30,7 @@ export function aggregateSales(records, range) {
   return { days, amount, orders, average: orders ? Math.round(amount / orders) : 0, hours }
 }
 
-export function smoothSalesPath(points) {
-  return points.map((point, index) => {
-    if (index === 0) return `M ${point.x} ${point.y}`
-    const previous = points[index - 1]
-    const middle = (previous.x + point.x) / 2
-    return `C ${middle} ${previous.y}, ${middle} ${point.y}, ${point.x} ${point.y}`
-  }).join(' ')
+/** 꺾은선 경로 — 날짜 사이를 곧은 선으로 잇는다 (곡선은 실제 없던 값을 그리는 것처럼 보여서 쓰지 않는다) */
+export function lineSalesPath(points) {
+  return points.map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`).join(' ')
 }
