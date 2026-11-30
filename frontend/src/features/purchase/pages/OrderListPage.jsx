@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
 import InventoryTabs from '@/features/inventory/components/InventoryTabs'
 import InventoryHeader from '@/features/inventory/components/InventoryHeader'
@@ -12,10 +13,14 @@ const TABS = [
   { id: 'issue', label: '실패·확인 필요' },
 ]
 
-/** 26-0 발주 목록 (UF-13 4) — 탭을 누르면 그 상태의 발주만 보여 준다 */
+/**
+ * 26-0 발주 목록 (UF-13 4) — 탭을 누르면 그 상태의 발주만 보여 준다
+ *   ?tab=issue : 처음 열 탭 (승인한 품목에 쿠팡 등 직접 주문이 있으면 '실패·확인 필요'로 연다 — 사장님이 손볼 발주부터)
+ */
 export default function OrderListPage() {
   const { data: orders } = useOrders()
-  const [tab, setTab] = useState('progress')
+  const [params] = useSearchParams()
+  const [tab, setTab] = useState(() => (TABS.some((t) => t.id === params.get('tab')) ? params.get('tab') : 'progress'))
   const count = (id) => orders.filter((o) => o.group === id).length
   const shown = orders.filter((o) => o.group === tab)
 

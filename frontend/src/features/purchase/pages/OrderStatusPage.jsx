@@ -1,18 +1,39 @@
 import { useState } from 'react'
+import { useParams } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
 import { Button, Card, Eyebrow, H1, HeadRow, KV, P, Stepper } from '@/components/common/ui'
 import { won } from '@/lib/format'
 import { channelOf, directOrderPath, eunNeun } from '@/features/purchase/channels'
 import ExternalOrderSheet from '@/features/purchase/components/ExternalOrderSheet'
-import { useOrderRecommendation } from '@/features/purchase/queries'
+import { useOrderRecommendation, useOrders } from '@/features/purchase/queries'
+import RecOrderDetail from '@/features/purchase/components/RecOrderDetail'
 import { Badge } from '@/components/ui/badge'
 import { Modal } from '@/components/ui/modal'
 import { toast } from '@/components/ui/toast'
 
 const ORDER_ID = 'o1'
 
-/** 26 발주 상태 — 전송 결과 · 예외 · 외부 주문 (UF-13) */
+/**
+ * 26 발주 상태 — 전송 결과 · 예외 · 외부 주문 (UF-13)
+ *   /orders/o-rec-… : AI 발주 추천을 승인해서 만든 발주 → 그 발주 한 건의 상세 (RecOrderDetail)
+ *   그 밖의 id      : 기존 시연용 발주 상세 (목업 고정 화면)
+ */
 export default function OrderStatusPage() {
+  const { id } = useParams()
+  if (id?.startsWith('o-rec-')) return <RecOrderStatus id={id} />
+  return <DemoOrderStatus />
+}
+
+function RecOrderStatus({ id }) {
+  const { data: orders } = useOrders()
+  return (
+    <Screen title="발주 상세">
+      <RecOrderDetail order={orders.find((o) => o.id === id)} />
+    </Screen>
+  )
+}
+
+function DemoOrderStatus() {
   const { data: r } = useOrderRecommendation()
   const cup = r.items.find((it) => channelOf(it).kind === 'link')
   const [sheetOpen, setSheetOpen] = useState(false)

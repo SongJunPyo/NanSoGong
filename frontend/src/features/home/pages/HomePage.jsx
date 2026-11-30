@@ -12,6 +12,7 @@ import AiSummaryTicker from '@/features/home/components/AiSummaryTicker'
 import { HeaderNotifications } from '@/components/home/HomeNotifications'
 import { useAiSummary, useHome, useHomeBriefing, useHomeEvents } from '@/features/home/queries'
 import { useDeliveries, useOrderRecommendation } from '@/features/purchase/queries'
+import { isRecPathDone, pendingRecItems } from '@/features/purchase/approval'
 import { Sheet } from '@/components/ui/sheet'
 import { toast } from '@/components/ui/toast'
 import WeatherAnalysis from '@/features/weather/components/WeatherAnalysis'
@@ -53,17 +54,24 @@ export default function HomePage() {
   // 발주 자금 부족은 따로 띄우지 않고 '주의' 할 일 카드로 (경고를 한곳에 모은다)
   const fund = data.orderFund && data.orderFund.planned > data.orderFund.balance ? data.orderFund : null
   // 발주 · 입고를 처리하면 홈의 할 일도 바로 사라지게 (처리했는데 홈에 그대로 남지 않게)
+  //   발주 추천은 품목마다 따로 본다: 원두만 승인했으면 '우유 부족' 카드는 그대로 남는다
   const { data: recommendation } = useOrderRecommendation()
   const { data: deliveries } = useDeliveries()
-  const orderApproved = recommendation.status === 'approved'
   const isRecommendation = (to) => to.startsWith('/orders/recommendation')
+  const recDone = (to) => isRecommendation(to) && isRecPathDone(to, recommendation)
+  const recLeft = pendingRecItems(recommendation)
   const approvals = data.approvals.flatMap((a) => {
-    if (orderApproved && isRecommendation(a.to)) return []
+    if (recDone(a.to)) return []
+    if (isRecommendation(a.to) && recommendation.approvedIds.length) {
+      // 일부만 승인했으면 남은 품목 수 · 금액으로 (배송비 포함, 발주 추천 화면 총액과 같은 계산)
+      const shipping = Number(String(recommendation.shipping).replace(/[^\d]/g, '')) || 0
+      return [{ ...a, value: `${recLeft.length}개 품목 ${won(recLeft.reduce((sum, it) => sum + it.price, 0) + shipping)}원` }]
+    }
     if (a.to === '/receiving' && deliveries) return deliveries.length ? [{ ...a, value: `${deliveries.length}개 품목` }] : []
     return [a]
   })
   const todo = [
-    ...(briefing.data ?? []).filter((task) => !(orderApproved && isRecommendation(task.to))),
+    ...(briefing.data ?? []).filter((task) => !recDone(task.to)),
     ...(fund
       ? [{
           id: 'order-fund', severity: 'warning', tag: '자금', createdAt: '2026-11-24T09:25:00+09:00', to: '/sales/cashflow',

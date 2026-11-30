@@ -8,6 +8,8 @@ import { channelOf, eulReul, shortName } from '@/features/purchase/channels'
 import PriceCompareCard from '@/features/purchase/components/PriceCompareCard'
 import SwipeToRemove from '@/features/purchase/components/SwipeToRemove'
 import { useApproveRecommendation, useOrderRecommendation } from '@/features/purchase/queries'
+import { pendingRecItems } from '@/features/purchase/approval'
+import { recOrderPath } from '@/api/purchase'
 import { useInventory } from '@/features/inventory/queries'
 import { toast } from '@/components/ui/toast'
 import { Tooltip } from '@/components/ui/tooltip'
@@ -25,6 +27,7 @@ const toNumber = (v) => (typeof v === 'number' ? v : Number(String(v).replace(/[
  * 24 발주 추천 (UF-12) — 품목마다 "앱에서 전송" 인지 "쿠팡에서 직접 주문" 인지 보여준다
  *   ?items=milk,bean : 누른 곳(홈 우유 카드 · 재고에서 고른 품목)의 품목만 담고 시작한다.
  *     나머지 추천 품목은 '함께 추천된 품목'에서 [담기] 로 더한다 (버튼에 적힌 금액과 화면 금액이 같게)
+ *   승인은 품목마다 따로 기록된다: 이미 승인한 품목은 '이미 승인한 품목'에 발주 상세 링크로 보이고, 남은 품목만 승인할 수 있다
  */
 export default function OrderRecommendationPage() {
   const { data: r } = useOrderRecommendation()
@@ -46,7 +49,9 @@ export default function OrderRecommendationPage() {
     if (hash === '#basis') document.getElementById('basis')?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   }, [hash])
 
-  const items = r.items.filter((it) => !removed.includes(it.id))
+  const pending = pendingRecItems(r) // 아직 승인하지 않은 품목만 담고 · 승인할 수 있다
+  const approvedItems = r.items.filter((it) => r.approvedIds.includes(it.id))
+  const items = pending.filter((it) => !removed.includes(it.id))
   const linkItems = items.filter((it) => channelOf(it).kind === 'link')
   const subtotal = items.reduce((sum, it) => sum + it.price, 0)
   const shipping = items.length > 0 ? toNumber(r.shipping) : 0
@@ -67,21 +72,22 @@ export default function OrderRecommendationPage() {
       {
         onSuccess: () => {
           toast(`${items.length}개 품목 발주를 올렸어요`)
-          navigate('/orders')
+          // 쿠팡 등 직접 주문할 품목이 있으면 '실패·확인 필요' 탭으로 — 사장님이 이어서 주문해야 하는 발주가 바로 보이게
+          navigate(linkItems.length ? '/orders?tab=issue' : '/orders')
         },
         onError: (err) => toast(err.message, { tone: 'error' }),
       },
     )
   }
-  const notPicked = r.items.filter((it) => removed.includes(it.id))
+  const notPicked = pending.filter((it) => removed.includes(it.id))
   // 재고에서 골랐지만 이번 AI 추천에 없는 품목 — 조용히 빠지지 않게 알려 준다
   const { data: stock } = useInventory()
   const notInRec = (focus ?? []).filter((id) => !r.items.some((it) => it.id === id)).map((id) => stock.find((i) => i.id === id)?.name ?? id)
   const add = (it) => setRemoved((ids) => ids.filter((id) => id !== it.id))
 
-  // 이미 승인한 추천 — 다시 들어와도 승인 버튼을 보여 주지 않는다 (같은 발주를 또 보내지 않게)
+  // 모든 품목을 승인한 추천 — 다시 들어와도 승인 버튼을 보여 주지 않는다 (같은 발주를 또 보내지 않게)
   if (r.status === 'approved') {
-    const approved = r.items.filter((it) => r.approvedIds.includes(it.id))
+    const approved = approvedItems
     return (
       <Screen title="발주 추천">
         <Eyebrow>AI 추천 · 승인 완료</Eyebrow>
@@ -96,6 +102,9 @@ export default function OrderRecommendationPage() {
                 </span>
                 <span className="num ml-auto text-body font-bold text-ink">{won(it.price)}원</span>
               </div>
+              <Button variant="text" to={recOrderPath(it.id)}>
+                발주 상세 보기 ›
+              </Button>
             </div>
           ))}
         </Card>
@@ -120,14 +129,14 @@ export default function OrderRecommendationPage() {
 
   return (
     <Screen title="발주 추천">
-      <Eyebrow>AI 추천 · 승인 대기</Eyebrow>
+      <Eyebrow>{r.status === 'partial' ? `AI 추천 · ${approvedItems.length}개 품목 승인함` : 'AI 추천 · 승인 대기'}</Eyebrow>
       <H1>{items.length > 0 ? `${items.length}개 품목을\n발주할까요?` : '발주할 품목이 없어요'}</H1>
 
       {items.length === 0 ? (
         <EmptyState
           kind="no-filter"
-          title="모든 품목을 뺐어요"
-          description="아래 '함께 추천된 품목'에서 다시 담을 수 있어요."
+          title={removed.some((id) => pending.some((it) => it.id === id)) ? '모든 품목을 뺐어요' : '골라 온 품목은 이미 승인했어요'}
+          description="아래 '함께 추천된 품목'에서 남은 품목을 담을 수 있어요."
           compact
         />
       ) : (
@@ -172,6 +181,24 @@ export default function OrderRecommendationPage() {
               </div>
             )
           })}
+        </Card>
+      )}
+
+      {/* 일부만 승인한 추천 — 승인한 품목은 다시 보내지 않고 발주 상세로 잇는다 */}
+      {approvedItems.length > 0 && (
+        <Card tone="line">
+          <H2>이미 승인한 품목 {approvedItems.length}개</H2>
+          {approvedItems.map((it) => (
+            <div key={it.id} className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 text-label text-ink">
+                {it.product} × {it.qty.toLocaleString('ko-KR')}
+                <span className="num ml-1.5 text-ink-sub">{won(it.price)}원</span>
+              </span>
+              <Button variant="text" to={recOrderPath(it.id)}>
+                발주 상세 ›
+              </Button>
+            </div>
+          ))}
         </Card>
       )}
 

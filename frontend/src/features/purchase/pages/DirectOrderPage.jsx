@@ -1,8 +1,11 @@
 import { useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
 import { Button, Card, Eyebrow, Field, H1, H2, KV, P } from '@/components/common/ui'
 import { won } from '@/lib/format'
+import { useRegisterDirectOrder } from '@/features/purchase/queries'
+import { ButtonLoading } from '@/components/ui/loading'
+import { toast } from '@/components/ui/toast'
 
 /** 26-1 직접 주문 등록 (UF-13 2B · 3B) — 쿠팡 등에서 주문하고 돌아와서 실제 내역을 남긴다 */
 export default function DirectOrderPage() {
@@ -16,6 +19,30 @@ export default function DirectOrderPage() {
   const price = Number(params.get('price') ?? 51200)
   const arrive = params.get('arrive') ?? '11.27'
   const [copied, setCopied] = useState(false)
+  const { id } = useParams()
+  const [actualQty, setActualQty] = useState(qty)
+  const [arriveText, setArriveText] = useState(`2026.${arrive}`)
+  const register = useRegisterDirectOrder()
+  const [requestId] = useState(() => crypto.randomUUID()) // 두 번 눌러도 한 번만 등록
+
+  // AI 발주 추천으로 만든 발주(o-rec-…)는 실제로 '주문 완료'로 바꾸고 그 발주 상세로 돌아간다
+  //   그 밖(시연용 발주)은 예전처럼 시연 상세로 돌아간다
+  const submit = () => {
+    if (!id?.startsWith('o-rec-')) {
+      navigate(`/orders/${id ?? 'o1'}`, { replace: true })
+      return
+    }
+    register.mutate(
+      { requestId, orderId: id, detail: { qty: actualQty, arrive: arriveText.replace(/^\d{4}\./, '') } },
+      {
+        onSuccess: () => {
+          toast(`${supplier} 주문 내역을 등록했어요`)
+          navigate(`/orders/${id}`, { replace: true })
+        },
+        onError: (err) => toast(err.message, { tone: 'error' }),
+      },
+    )
+  }
 
   const copy = async () => {
     try {
@@ -40,15 +67,17 @@ export default function DirectOrderPage() {
       </Card>
       <Field label="주문일" defaultValue="2026.11.19" />
       <div className="grid grid-cols-2 gap-2.5">
-        <Field label="실제 수량" defaultValue={qty} />
+        <Field label="실제 수량" value={actualQty} onChange={(e) => setActualQty(e.target.value)} />
         <Field label="결제 금액" defaultValue={`${won(price)}원`} />
       </div>
-      <Field label="도착 예정일" defaultValue={`2026.${arrive}`} />
+      <Field label="도착 예정일" value={arriveText} onChange={(e) => setArriveText(e.target.value)} />
       <Field label={`${supplier} 주문번호 (선택)`} placeholder={`${supplier} 주문 상세에서 확인`} />
       <P tone="mute" small>
         결제 금액이 추천보다 다르면 실제 금액으로 고쳐 주세요. 비용 · 원가 계산에 그대로 반영돼요.
       </P>
-      <Button onClick={() => navigate('/orders/o1', { replace: true })}>등록하고 입고 관리로</Button>
+      <ButtonLoading loading={register.isPending} loadingText="등록하고 있어요" onClick={submit}>
+        등록하고 발주 상세로
+      </ButtonLoading>
     </Screen>
   )
 }

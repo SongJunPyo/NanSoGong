@@ -15,52 +15,98 @@ function stateFor(storeId) {
       orders: orders.map((order) => ({ ...order })),
       deliveries: deliveries.map((line) => ({ ...line, received: 0 })),
       requests: new Map(), // 입고 확정 · 발주 승인 요청 id → 결과 (같은 요청은 한 번만 반영)
-      recommendation: { ...orderRecommendation, status: 'pending', approvedIds: [] }, // AI 발주 추천 (승인 대기 → 승인됨)
+      recommendation: { ...orderRecommendation, status: 'pending', approvedIds: [] }, // AI 발주 추천 (승인 대기 → 일부 승인 → 모두 승인)
     })
   }
   return stateByStore.get(storeId)
 }
 
 export async function getOrders(storeId) {
-  return stateFor(storeId).orders.map((order) => ({ ...order }))
+  return stateFor(storeId).orders.map((order) => ({ ...order, item: order.item && { ...order.item } }))
 }
 
-/** AI 발주 추천 — status: pending(승인 대기) · approved(승인됨, approvedIds = 승인한 품목) */
+/**
+ * AI 발주 추천 — 승인은 품목마다 따로 기록한다 (원두만 승인해도 우유는 그대로 승인 대기)
+ *   approvedIds: 승인한 품목 · status: pending(하나도 안 함) | partial(일부) | approved(모두)
+ */
 export async function getRecommendation(storeId) {
   const { recommendation } = stateFor(storeId)
-  return { ...recommendation, items: recommendation.items.map((item) => ({ ...item })) }
+  return { ...recommendation, approvedIds: [...recommendation.approvedIds], items: recommendation.items.map((item) => ({ ...item })) }
 }
+
+/** 추천 품목 하나로 만든 발주의 id · 상세 주소 (발주 목록 카드 · 추천 화면이 같은 값을 쓴다) */
+export const recOrderId = (itemId) => `o-rec-${itemId}`
+export const recOrderPath = (itemId) => `/orders/${recOrderId(itemId)}`
+
+const recStatus = (approvedIds, items) =>
+  approvedIds.length === 0 ? 'pending' : items.every((item) => approvedIds.includes(item.id)) ? 'approved' : 'partial'
 
 /**
  * 발주 승인 — 고른 품목만 발주 목록에 올린다
  *   앱에서 바로 전송되는 거래처(api)는 '전송 완료' + 재고의 '입고 예정', 직접 주문 채널(link)은 '직접 주문 필요'로 남긴다
- *   requestId: 화면을 열 때 한 번 만든 값. 두 번 눌러도 · 이미 승인한 추천이면 발주를 또 만들지 않는다 (중복 발주 방지)
+ *   이미 승인한 품목은 다시 만들지 않는다. 고른 품목이 모두 이미 승인한 것이면 에러
+ *   requestId: 화면을 열 때 한 번 만든 값. 두 번 눌러도 발주를 또 만들지 않는다 (중복 발주 방지)
  */
 export function approveRecommendation(storeId, requestId, itemIds) {
   const state = stateFor(storeId)
   if (state.requests.has(requestId)) return state.requests.get(requestId)
   const run = (async () => {
     const rec = state.recommendation
-    if (rec.status === 'approved') throw new Error('이미 승인한 발주 추천이에요. 발주 목록에서 확인해 주세요.')
-    const picked = rec.items.filter((item) => itemIds.includes(item.id))
-    if (!picked.length) throw new Error('발주할 품목을 하나 이상 골라 주세요.')
+    const asked = rec.items.filter((item) => itemIds.includes(item.id))
+    if (!asked.length) throw new Error('발주할 품목을 하나 이상 골라 주세요.')
+    const picked = asked.filter((item) => !rec.approvedIds.includes(item.id))
+    if (!picked.length) throw new Error('이미 승인한 품목이에요. 발주 목록에서 진행 상황을 확인해 주세요.')
     const created = []
     for (const item of picked) {
       const direct = channelOf(item).kind === 'api'
       created.push({
-        id: `o-rec-${item.id}`,
+        id: recOrderId(item.id),
         title: `${item.product} × ${item.qty.toLocaleString('ko-KR')}`,
         sub: `${TODAY_TEXT} · ${item.supplier} · ${item.arrive} 도착 예정`,
         status: direct ? '전송 완료' : `${channelOf(item).label} 주문 필요`,
         tone: direct ? 'blue' : 'warn',
-        to: '/orders',
+        to: recOrderPath(item.id), // 발주 상세 — 직접 주문 채널은 여기서 주문하기 · 내역 등록으로 이어진다
         group: direct ? 'progress' : 'issue',
+        approvedAt: TODAY_TEXT,
+        item: { ...item }, // 상세 화면 · 직접 주문 등록이 쓰는 주문 조건 사본
       })
       if (direct) await markIncoming(storeId, item.id, { qty: item.qty, arriveDays: item.arriveDays ?? 1 })
     }
     state.orders = [...created, ...state.orders]
-    state.recommendation = { ...rec, status: 'approved', approvedIds: picked.map((item) => item.id) }
-    return { created: created.length }
+    const approvedIds = [...rec.approvedIds, ...picked.map((item) => item.id)]
+    state.recommendation = { ...rec, approvedIds, status: recStatus(approvedIds, rec.items) }
+    return { created: created.length, orderIds: created.map((order) => order.id) }
+  })()
+  state.requests.set(requestId, run)
+  run.catch(() => state.requests.delete(requestId))
+  return run
+}
+
+/**
+ * 직접 주문 등록 — 쿠팡 등에서 사장님이 주문한 뒤 실제 내역을 남긴다 (26-1)
+ *   발주를 '주문 완료'(진행 중)로 바꾸고 재고에 '입고 예정'을 남긴다. 같은 requestId 는 한 번만 반영
+ * @param detail { qty, arrive }  실제 수량(구매 단위) · 도착 예정일 표시 문자열
+ */
+export function registerDirectOrder(storeId, requestId, orderId, detail) {
+  const state = stateFor(storeId)
+  if (state.requests.has(requestId)) return state.requests.get(requestId)
+  const run = (async () => {
+    const order = state.orders.find((o) => o.id === orderId)
+    if (!order?.item) throw new Error('발주를 찾을 수 없어요. 발주 목록에서 다시 열어 주세요.')
+    if (order.registered) throw new Error('이미 등록한 주문이에요.')
+    const qty = Number(detail.qty) || order.item.qty
+    const supplier = channelOf(order.item).label
+    await markIncoming(storeId, order.item.id, { qty, arriveDays: order.item.arriveDays ?? 1 })
+    state.orders = state.orders.map((o) =>
+      o.id !== orderId
+        ? o
+        : {
+            ...o, registered: true, status: '주문 완료', tone: 'blue', group: 'progress',
+            title: `${o.item.product} × ${qty.toLocaleString('ko-KR')}`,
+            sub: `${o.approvedAt} · ${supplier} (직접 주문) · ${detail.arrive || o.item.arrive} 도착 예정`,
+          },
+    )
+    return { orderId }
   })()
   state.requests.set(requestId, run)
   run.catch(() => state.requests.delete(requestId))
