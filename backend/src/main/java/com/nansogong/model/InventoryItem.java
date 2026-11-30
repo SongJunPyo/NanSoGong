@@ -20,8 +20,8 @@ import java.time.Instant;
 /**
  * 재고 품목 (item 표). 원재료 · 포장재.
  * 지금은 품목 등록 · 수정에 필요한 칸만 매핑했다. 아래 칸은 쓰는 기능을 만들 때 추가한다.
- * - default_supplier_id · purchase_config: 거래처 · 발주 기능과 함께
- * - target_qty · policy_basis: 에이전트가 산정하는 운영 기준 (구현-3-3). 사용자 입력으로 받지 않는다
+ * - purchase_config: 거래처 · 발주 기능과 함께
+ * default_supplier_id(주 거래처)는 재고 운영 기준(#118)이 배송 기간을 찾으려고 읽기 전용으로만 매핑했다 (지정하는 API 는 거래처 · 발주 기능에서).
  * unit_cost 는 item_cost 단가 이력의 최신값 사본이다: 이력과 같은 트랜잭션에서 changeUnitCost 로만 바꾼다 (InventoryItemService).
  * reorder_point 는 재고 현황의 부족 판단에 쓰려고 읽기 전용으로만 매핑했다 (값은 에이전트 산정 기능이 넣는다).
  * 삭제하지 않고 비활성으로 바꾼다: 재고 장부 · 실사 · 레시피가 item_id 를 참조한다.
@@ -67,6 +67,10 @@ public class InventoryItem {
 
     @Column(name = "is_active", nullable = false)
     private boolean active;
+
+    /** 주 거래처. 없으면 null. 읽기 전용: 이 엔티티로 저장 · 수정할 때 이 칸은 건드리지 않는다 */
+    @Column(insertable = false, updatable = false)
+    private Long defaultSupplierId;
 
     /** 발주 검토 기준 수량 (관리 단위). null 이면 미산정. 읽기 전용: 이 엔티티로 저장 · 수정할 때 이 칸은 건드리지 않는다 */
     @Column(precision = 19, scale = 3, insertable = false, updatable = false)
