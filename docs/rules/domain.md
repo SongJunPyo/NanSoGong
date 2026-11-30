@@ -35,6 +35,7 @@
 | 제공 도메인 | 메서드 | 입력 → 출력 |
 |---|---|---|
 | 매장 | `StoreService.checkOwner(memberId, storeId)` | 내 매장이 아니면 403 |
+| 비용 | `ExpenseService.getPeriod(memberId, storeId, from, to)` | 매장 권한 확인 후 APPLIED 비용 원본과 조회에 걸친 월별 확인/미확인 목록 → `ExpensePeriodResponse`. 출금일과 비용 적용 기간을 구분하며 원가율·예상 이익은 계산하지 않는다 |
 | 매출 | `SalesService.saveOrders(storeId, integrationId, List<PosOrder>)` | POS 주문 저장 → `SalesSaveResult`. 맨 앞에서 `checkPosIntegration` 이 실패하면 400, 아무것도 저장하지 않는다. 결과는 새로 저장 · 취소 반영 · 변화 없음 수, 실패한 주문번호. 같은 (`integration_id`, `external_order_id`) 가 다시 오면 새로 저장하지 않고 늘어난 취소 수량만 반영한다 ([판매 → 재고 차감](#판매--재고-차감) 12 ~ 15). 새로 저장할 때 연결 행이 없는 POS 코드는 `addUnmappedIfAbsent` 로 미연결 행을 추가한다 |
 | 매출 | `SalesService.getItemForDeduct(salesOrderItemId)` | 차감할 판매 항목 → `SalesDeductTarget` (매장 · 연동 · POS 코드 · 옵션 · 수량 · 취소 수량 · 판매 시각). 없으면 404. **부르는 쪽 트랜잭션 안에서만** 부를 수 있고(밖이면 `IllegalTransactionStateException`), 그 트랜잭션이 끝날 때까지 주문 행을 잠근다 |
 | 매출 | `SalesService.markDeductStatus(salesOrderItemId, status, processingError)` | 차감 결과(`DONE` · `NEEDS_FIX` · `SKIPPED`)를 부르는 쪽 트랜잭션에 함께 기록한다 (트랜잭션 밖이면 `IllegalTransactionStateException`). 단독으로 불려도 주문 행을 먼저 잠근 뒤 상태를 읽어서, 동시에 와도 `DONE` 이후 전환은 거부된다. 바뀐 칸만 저장한다 ([판매 → 재고 차감](#판매--재고-차감) 10 · 17) |
@@ -56,6 +57,7 @@
 | 재고 | `InventoryStockService.recordReceipt(storeId, itemId, receiptItemId, qty, unitCost, occurredAt)` | 입고 확정 트랜잭션 안에서 장부에 `RECEIPT` +qty(관리 단위)와 관리 단위 단가 `unitCost`(없으면 null)를 기록 → `InventoryTransactionResponse`. 키 `RECEIPT:{receiptItemId}`, 같은 키면 처음 기록을 돌려준다. qty ≤ 0 · 소수 넷째 자리 이상 · 단가 음수 · `DECIMAL(19,4)` 초과 · 다른 매장 품목이면 400. 사용 중지 · 초기 재고 없는 품목도 받는다. **부르는 쪽 트랜잭션 안에서만** (밖이면 `IllegalTransactionStateException`) ([발주 · 입고](#직접-발주--입고-확정)) |
 | 재고 | `InventoryItemService.validateSameStore(storeId, Collection<Long> itemIds)` | 품목이 하나라도 없거나 다른 매장 것이면 400. 사용 중지 여부는 보지 않는다 |
 | 재고 | `InventoryItemService.getItemsByIds(storeId, Collection<Long> itemIds)` | `Map<itemId, InventoryItemResponse>` (이름 · 단위 등). 없거나 다른 매장 품목은 빠진다 |
+| 발주 | `PurchaseSupplierService.leadTimeDaysOf(storeId, Collection<Long> supplierIds)` | 거래처별 배송 기간(주문부터 도착까지 기본 일수) `Map<supplierId, Integer>`. 없거나 다른 매장 거래처 · 값이 비었거나 음수인 거래처는 빠진다 (0일로 보지 않는다). 매장 권한은 부르는 쪽이 확인한다 |
 | 메뉴 | `RecipeDraftService.context(memberId, storeId)` | AI 레시피 초안 맥락 (#35 ①): 사용 중 품목과 현재 단가(확인되지 않으면 null), 기본 메뉴(옵션 · 판매 중지 제외)별 지금 레시피 |
 | 메뉴 | `MenuSearchTrendService.search(memberId, storeId, MenuSearchTrendRequest)` | 인증된 회원의 매장 권한을 확인하고 메뉴 후보 키워드의 상대 검색 관심도를 조회한다. 결과는 `MenuSearchTrendResponse`이며 원천·목업 여부·수집 시각·조회 기간을 포함한다. AI 제안 생성·메뉴 저장은 하지 않는다 |
 | 에이전트 | `AgentJobStartService.start(storeId, memberId, jobType, workflowKey, requestParams, input)` | AI 작업 시작 (#82) → `Started(AgentJobResponse, created)`. 같은 매장 · 종류 · 업무 키로 진행 중인 작업이 있으면 새로 만들지 않고 그 작업(`created=false`). 작업 행을 먼저 커밋하고 트랜잭션 밖에서 Python `POST /jobs` 에 넘긴다. 접수가 안 되면 작업을 `FAILED`(`error_code`)로 닫고 503(다시 하면 될 수 있음) · 500(Python 이 거절). 그사이 보고가 왔으면 닫지 않고 그 작업을 돌려준다. **트랜잭션 밖에서** 부른다. 매장 권한 · 대상 확인은 부르는 쪽이 한다. 발주 실행(`PURCHASE_EXECUTE`)은 받지 않는다 |
@@ -65,7 +67,7 @@
 | 에이전트 | `AgentSuggestionService.lockForMenuAdd(storeId, suggestionId, workflowKey, SuggestionType)` · `markMenuAdded(storeId, suggestionId, menuId)` | 메뉴 추가 전 제안 행 잠금 · `added_menu_id` 기록 (#133). 부르는 쪽 트랜잭션 안에서만. 없거나 다른 매장 · 업무 키 · 유형이면 404, 이미 추가했으면 409 |
 | 메뉴 | `RecipeDraftService.validate(memberId, storeId, RecipeDraftValidateRequest)` | AI 초안 검증 (#35 ②): 줄마다 품목 찾기 · 관리 단위로 변환 · 현재 단가. 결과는 요청과 같은 순서 · 개수, 문제는 `reason` 코드. 매장에 없는 재료는 `NEW_ITEM`(ok) 으로 통과. 단가가 없거나 새 재료가 있으면 `totalCost` 는 null. 저장하지 않는다 ([계약 예시](../../contracts/recipe-draft/README.md)) |
 
-- 재고의 품목 메서드 · `recordReceipt` 는 부르는 쪽이 `checkOwner` 를 이미 했다고 보고 매장 권한을 다시 확인하지 않는다. 재고 쪽은 발주 데이터를 읽지 않는다 (발주 쪽이 환산한 수량을 넘긴다).
+- 재고의 품목 메서드 · `recordReceipt` 는 부르는 쪽이 `checkOwner` 를 이미 했다고 보고 매장 권한을 다시 확인하지 않는다. 재고 쪽은 발주 표를 직접 읽지 않는다 (입고는 발주 쪽이 환산한 수량을 넘기고, 배송 기간은 `leadTimeDaysOf` 로 받는다).
 - 매출의 메서드는 서버 안에서만 부른다 (`checkOwner` 없음). `saveOrders` 의 `storeId` · `integrationId` 는 수집 작업이 연동 정보로 정한 값이다. 재고 쪽은 판매 Entity · Repository 를 직접 쓰지 않고 `getItemForDeduct` · `markDeductStatus` · `findItemIdsByDeductStatus` · `findDeductedItemsWithCancel` 만 부른다.
 - 단가 이력(`item_cost`)은 메뉴 쪽이 관리한다. 품목 등록 · 수정 API는 구매 단가가 바뀌었을 때만 같은 트랜잭션에서 `recordManualCost` 를 부르고, 현재 단가 사본(`item.unit_cost`)은 품목 쪽이 갱신한다. 두 단가 메서드도 매장 권한은 부르는 쪽이 확인한다.
 - POS 메뉴 연결(`pos_menu_mapping`)은 연동마다 따로 있다. 한 매장에 POS 연동이 둘이면 같은 코드가 연동마다 다른 메뉴일 수 있어서 `resolve` 에 판매를 받은 `integrationId` 를 넘긴다. 판매 저장은 맨 앞에서 `checkPosIntegration` 을 한 번 부르고, 판매 줄마다 다시 확인하지 않는다. 연결 행을 만들고 고치는 일은 [POS 메뉴 연결](#pos-메뉴-연결)이 맡고, 앱 메뉴는 `findPosTargets` · `findSimilarMenus` 로만 읽는다 (매장 권한은 POS 메뉴 연결이 확인한다).
@@ -304,9 +306,21 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
    - 받은 범위 밖이라도 거래가 들어온 날은 그대로 보여 준다.
    - 받은 날이 하루도 없으면 기간 합계도 `null` 이다.
    - 수집 범위를 `sync_state` 로 더 정확하게 정하는 방식은 거래 수집(구현-1-8)을 만들 때 정한다.
-5. 분류가 `NEEDS_CHECK` 인 거래는 그대로 내보내고 화면이 "확인 필요"로 보여 준다. 분류 수정 · 비용 연결은 비용 관리(UF-18)에서 한다.
+5. 분류가 `NEEDS_CHECK` 인 거래는 그대로 내보내고 화면이 "확인 필요"로 보여 준다. 분류 수정 · 비용 연결은 [운영 비용 관리](#운영-비용-등록--확인)(UF-18)에서 한다.
 6. 기간은 시작일 · 종료일을 모두 포함하고 최대 366일이다. 시작일이 종료일보다 늦거나 366일을 넘으면 400.
 7. 거래 내역은 최근 거래부터 보여 준다 (`txn_at` · 번호 내림차순, 정렬은 서버가 정한다).
+
+## 운영 비용 등록 · 확인
+
+1. 비용은 `ExpenseService`로 등록 · 수정 · 조회한다. 분류는 RENT · PAYROLL · FEE · UTILITY · OTHER다. 재료 구매 대금은 운영 비용에 넣지 않는다. 금액 · 적용 기간 · 배분 방식 · 최초 입력 출처와 반영 상태를 보존한다. 실제 출금일과 비용 적용일은 별개다.
+2. EVEN 비용은 휴무일을 포함한 적용 기간에 균등 배분한다. 기간별 반영액은 `원본 금액 × 겹친 일수 ÷ 적용 전체 일수`다. 중간 반올림 없이 합계만 원 단위 반올림(.5 올림)한다. ON_DATE는 발생일 하루에 전액 반영한다. 은행 비용의 기본값은 한국 시간 출금일 하루 · ON_DATE이며 사용자 확인 후 적용 기간을 수정할 수 있다. 배분 · 원가율 · 예상 이익 집계는 비용 원본 조회와 분리한다.
+3. 금융 거래와 비용은 1:1로 연결한다. 최초 source는 유지하고 `bank_transaction_id`로 근거 거래를 연결한다. 반복 연결과 생성 재시도는 새 비용을 만들지 않는다. 비용을 제외해도 원본 출금은 보존한다.
+4. 중복 후보는 같은 매장 · 같은 분류 · 같은 금액(오차 0원)이다. 은행 출금일이 ON_DATE 비용일 앞뒤 3일, EVEN 적용 기간 안 또는 앞뒤 7일이면 후보로 센다. 둘 다 출금이 없는 수동 비용은 적용 기간 · 배분 방식까지 같을 때 후보로 센다. 거래처명 · 적요 · 메모는 확인 보조 정보이며 필수 일치 조건이 아니다.
+5. 기존 APPLIED는 유지하고 새 DUPLICATE_CANDIDATE는 합계에서 제외한다. 사용자가 같은 비용으로 확인하면 기존 비용에 연결하고 후보는 EXCLUDED로 남긴다. 별개로 확인하면 각각 APPLIED다. 두 개의 서로 다른 출금을 한 비용에 병합하지 않는다. 원본 금액 · 출처를 자동 덮어쓰지 않는다. 중복 검사는 신규 생성, 금액 · 분류 · 적용 기간 · 배분 방식 변경, 반영 요청 시 수행한다. 메모만 수정하거나 출금 근거만 연결하거나 같은 분류를 확인할 때는 기존 반영 상태를 유지한다. 제외한 비용을 다시 반영할 때도 중복 후보가 있으면 재확인이 필요하며, 별개 비용 확정은 SEPARATE로만 처리한다.
+6. 직원별 급여는 개별 비용으로 저장하고 조회에서 합산한다. 출금에 연결되지 않은 반영 중 수동 급여 합계만 분리할 수 있다. 2~100개의 출금 합이 원래 금액과 같아야 하며 분류 · 적용 기간 · 배분 방식은 유지한다. 원본 제외 · 개별 비용 반영 · 은행 연결은 한 번에 처리한다.
+7. 확인은 매장 · 한국 기준월 · 5개 비용 분류별로 저장한다. UNCONFIRMED(미확인), CONFIRMED(입력 확인), NOT_APPLICABLE(해당 없음)으로 구분한다. 기록 없음과 다음 달은 미확인이다. 양수 APPLIED 비용이 있으면 해당 없음으로 확인할 수 없다. 0원 비용 행을 확인 상태 대신 만들지 않는다.
+8. 비용 추가 · 수정 · 제외 · 연결 · 분류 변경 시 영향을 받는 원래/바뀐 월 · 분류의 확인을 같은 트랜잭션에서 해제한다. 사용자 확인은 모든 비용의 자동 수집 완료를 보장하는 표시가 아니다. 미확인 항목은 분석 응답에도 보존한다.
+9. 비용 API · 오류 · 조회 응답은 [운영 비용 API](backend.md#운영-비용-등록--관리)를 따른다. `ExpenseService.getPeriod(memberId, storeId, from, to)`는 APPLIED 비용 원본과 조회에 걸친 월별 확인 · 미확인 목록을 `ExpensePeriodResponse`로 제공한다. 다른 도메인은 비용 repository를 직접 사용하지 않는다. 원가 장부 조회 · 원가 반영률 · 예상 이익 계산은 이 계약에 포함하지 않는다.
 
 ## AI 작업 · 제안 조회
 
@@ -331,6 +345,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
    - 조건부 갱신이다. 보고가 행을 잡고 있으면 기다리지 않고 건너뛰고(`SKIP LOCKED`), 보고가 기한을 늘렸으면 대상에서 빠진다. 정리가 먼저 닫으면 늦은 보고는 끝난 작업이라 거절된다.
    - 발주 실행(`PURCHASE_EXECUTE`)은 닫지 않는다 (결과 확인이 먼저, 발주 실행을 만들 때 정한다).
    - 서버가 여러 대여도 한 대에서만 돈다 (`@SchedulerLock`).
+
 
 ## 운영 분석
 
@@ -357,6 +372,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 | 콤보 · 세트 메뉴 | 판매로 들어오면 `NEEDS_FIX` 로 둔다 |
 | 포괄 위임 주문 (한도 · 품목 · 주기 위임, 패스키 위임장) | 주문은 건별 승인만 |
 | 자동 취소 · 반품 | — |
+| 소비기한 관리 · 임박 알림 (입고분별 잔량, 재고 현황 임박 필터) | 입고 확정 때 `receipt_item.expiry_date` 는 저장만 한다 |
 | 정정 요청 자동 전송 | 지원 범위 · 작업 코드 · 저장 계약이 정해진 뒤에 만든다. 지금은 직접 전달 안내만 |
 | 실제 쿠팡 로그인 · 주문 | 실행기 방식이 정해진 뒤 대상 기기 · 사이트에서 검증한 범위만 지원 ([아키텍처 미정 사항](architecture.md#미정-사항)) |
 | 운영(prod) 배포 | 인프라는 dev 환경만 |
