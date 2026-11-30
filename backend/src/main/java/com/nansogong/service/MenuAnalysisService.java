@@ -93,7 +93,7 @@ public class MenuAnalysisService {
                 .collect(Collectors.toSet());
         Set<Integer> periodMonths = months(from, to);
         List<Menu> menus = menuRepository.findByStoreIdAndMenuTypeOrderByIdAsc(storeId, MenuType.MENU).stream()
-                .filter(menu -> category == null || category.equals(menu.getCategory()))
+                .filter(menu -> category == null || category.equalsIgnoreCase(menu.getCategory()))   // 카테고리 이름은 대소문자를 구분하지 않는다
                 .filter(menu -> groupCategories == null
                         || menu.getCategory() != null && groupCategories.contains(menu.getCategory().toLowerCase(Locale.ROOT)))
                 .filter(menu -> (menu.getSaleStatus() != MenuSaleStatus.INACTIVE && !menu.isDeleted())

@@ -118,7 +118,8 @@ export function useRecipeDraft(menuId) {
     queryKey: [...scope.root, 'agent-job', jobId],
     queryFn: ({ signal }) => menuApi.getAgentJob(scope.storeId, jobId, { signal }),
     enabled: scope.ready && Boolean(jobId),
-    refetchInterval: (query) => FINISHED.includes(query.state.data?.status) ? false : 2000,
+    // 조회가 실패하면(403 · 404 · 네트워크) 더 묻지 않는다. 끝난 작업도 멈춘다
+    refetchInterval: (query) => query.state.status === 'error' || FINISHED.includes(query.state.data?.status) ? false : 2000,
   })
   const suggestionId = job.data?.status === 'SUCCEEDED' ? job.data.suggestionId : null
   const suggestion = useQuery({
@@ -129,7 +130,8 @@ export function useRecipeDraft(menuId) {
   const status = start.isPending ? 'STARTING' : start.error ? 'START_FAILED' : job.data?.status ?? (jobId ? 'PENDING' : 'IDLE')
   return {
     status, job: job.data, error: start.error ?? job.error ?? suggestion.error, suggestion: suggestion.data,
-    running: start.isPending || (Boolean(jobId) && !FINISHED.includes(job.data?.status ?? 'PENDING')) || suggestion.isFetching,
+    // 작업 조회가 실패하면 진행 중으로 보지 않는다 (저장 버튼이 잠긴 채 남지 않게). 오류는 error 로 알린다
+    running: start.isPending || (Boolean(jobId) && !job.isError && !FINISHED.includes(job.data?.status ?? 'PENDING')) || suggestion.isFetching,
     start: () => { setJobId(null); start.mutate() },
     reset: () => { setJobId(null); start.reset() },
   }

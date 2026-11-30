@@ -78,7 +78,7 @@ export default function MenuPage() {
   }
   const menus = query.data?.filter((menu) => !menu.deletedAt) ?? []
   const visible = menus.filter((menu) => (group === 'ALL' || groupOf(categories, menu) === group)
-    && (category === 'ALL' || menu.category === category)
+    && (category === 'ALL' || menu.category?.toLowerCase() === category.toLowerCase())   // 카테고리 이름은 대소문자를 구분하지 않는다 (서버와 같다)
     && (status === 'ALL' || menuState(menu).code === status)
     && menu.name.toLowerCase().includes(search.trim().toLowerCase()))
   const unconnected = menus.filter((menu) => !menu.posConnected).length
