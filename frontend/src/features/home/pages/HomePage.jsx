@@ -14,12 +14,6 @@ import { useAiSummary, useHome, useHomeBriefing, useHomeEvents } from '@/feature
 import { useDeliveries, useOrderRecommendation } from '@/features/purchase/queries'
 import { isRecPathDone, pendingRecItems } from '@/features/purchase/approval'
 import { toast } from '@/components/ui/toast'
-import { Modal } from '@/components/ui/modal'
-import { useStoreSelection } from '@/store/useStoreSelection'
-
-const readDismissed = (key) => {
-  try { return JSON.parse(sessionStorage.getItem(key)) ?? [] } catch { return [] }
-}
 import { CoachMark } from '@/components/ui/coach-mark'
 
 // 첫 로그인 안내 — 이 기기에서 처음 홈을 열 때 한 번만 (localStorage 에 본 기록만 남긴다)
@@ -87,24 +81,7 @@ export default function HomePage() {
   ]
   // 제목의 '할 일 N건'과 같은 수 = 할 일 카드 + 카드에 없는 확인 대기
   const pathOf = (to) => to.split(/[?#]/)[0]
-  // 사장님이 지운 할 일 — 카드를 밀거나 [이 할 일 지우기]를 누르면 확인 창으로 한 번 더 묻고 지운다
-  //   이 탭을 닫기 전까지 매장별로 기억한다 (sessionStorage). 새 할 일이 오면 따로 보인다
-  const storeId = useStoreSelection((st) => st.storeId)
-  const dismissKey = `nansogong-home-dismissed:${storeId}`
-  const [dismissed, setDismissed] = useState(() => readDismissed(dismissKey))
-  const [confirmTask, setConfirmTask] = useState(null) // 지울지 묻는 중인 할 일
-  const saveDismissed = (ids) => {
-    setDismissed(ids)
-    try { sessionStorage.setItem(dismissKey, JSON.stringify(ids)) } catch { /* 저장을 막아 두면 이 화면에서만 지운다 */ }
-  }
-  const dismissConfirmed = () => {
-    const before = dismissed
-    saveDismissed([...before, confirmTask.id])
-    setConfirmTask(null)
-    toast('할 일을 지웠어요', { undo: () => saveDismissed(before) })
-  }
-  const visibleTodo = todo.filter((t) => !dismissed.includes(t.id))
-  const taskCount = visibleTodo.length + approvals.filter((a) => !todo.some((t) => pathOf(t.to) === pathOf(a.to))).length
+  const taskCount = todo.length + approvals.filter((a) => !todo.some((t) => pathOf(t.to) === pathOf(a.to))).length
 
   return (
     <Screen title="오늘의 매장 운영" eyebrow={<StoreSwitcher />} headerActions={<><HomeDate /><HeaderNotifications /></>} back={false} settings tab wide compact fit>
@@ -163,7 +140,7 @@ export default function HomePage() {
 
         <div className="flex min-w-0 flex-col md:col-start-1 md:row-span-2 md:row-start-1 lg:min-h-0">
           <HomeBriefing
-            items={todo} approvals={approvals} dismissed={dismissed} onDismiss={setConfirmTask}
+            items={todo} approvals={approvals}
             isPending={briefing.isPending} error={briefing.error}
           />
         </div>
@@ -172,14 +149,6 @@ export default function HomePage() {
           <HomeCalendar events={calendar.data ?? []} isPending={calendar.isPending} error={calendar.error} />
         </div>
       </div>
-      <Modal
-        open={Boolean(confirmTask)}
-        onOpenChange={(open) => { if (!open) setConfirmTask(null) }}
-        title="이 할 일을 지울까요?"
-        description={confirmTask ? `'${confirmTask.title}' — 확인하셨으면 목록에서 지워요. 지운 뒤 잠깐 뜨는 알림에서 되돌릴 수 있어요.` : ''}
-        confirmLabel="지우기"
-        onConfirm={dismissConfirmed}
-      />
       <CoachMark storageKey="home-first-v1" steps={COACH_STEPS} enabled={!briefing.isPending && !calendar.isPending} />
 
     </Screen>

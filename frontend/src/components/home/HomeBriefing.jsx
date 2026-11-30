@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronDown, ChevronRight, CloudRain, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, CloudRain } from 'lucide-react'
 import { sortHomeNotifications } from '@/utils/home'
 import { Skeleton } from '@/components/ui/loading'
 import { AiLabel } from '@/components/ui/ai-label'
@@ -42,7 +42,7 @@ function WeatherRow({ onAnalyze }) {
 }
 
 /** 할 일 카드 하나 */
-function TaskCard({ task, approval, open, onToggle, onWeatherAnalyze, onDismiss }) {
+function TaskCard({ task, approval, open, onToggle, onWeatherAnalyze }) {
   const s = SEVERITY[task.severity] ?? SEVERITY.normal
   const urgent = task.severity === 'urgent'
   const label = task.actionLabel ?? (approval ? `${approval.title} · ${approval.value}` : '확인하러 가기')
@@ -65,22 +65,11 @@ function TaskCard({ task, approval, open, onToggle, onWeatherAnalyze, onDismiss 
             aria-expanded={open}
             aria-controls={`briefing-detail-${task.id}`}
             onClick={onToggle}
-            className={`relative z-10 -my-3 ml-auto inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-[13px] font-medium ${SUB} hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-woori-blue`}
+            className={`relative z-10 -my-3 -mr-2 ml-auto inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-[13px] font-medium ${SUB} hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-woori-blue`}
           >
             {open ? '접기' : '현황 자세히'}
             <ChevronDown size={16} aria-hidden="true" className={`transition-transform ${open ? 'rotate-180' : ''}`} />
           </button>
-          {/* 오른쪽 위 X — 누르면 확인 창으로 한 번 더 묻고 지운다 (부른 쪽 HomePage) */}
-          {onDismiss && (
-            <button
-              type="button"
-              aria-label={`'${task.title}' 할 일 지우기`}
-              onClick={onDismiss}
-              className={`relative z-10 -my-3 -mr-2 inline-flex size-11 shrink-0 items-center justify-center rounded-lg ${SUB} hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-woori-blue`}
-            >
-              <X size={18} aria-hidden="true" />
-            </button>
-          )}
         </div>
         {/* 카드 어디를 눌러도 이 링크로 (after 가 카드 전체를 덮는다 · 제목 줄만 누르면 22px 라 너무 작다). 안쪽 버튼은 z-10 으로 위에 */}
         <Link to={task.to} className="mt-1 text-[16px] leading-snug font-bold text-ink after:absolute after:inset-0 hover:text-woori-blue focus-visible:outline-2 focus-visible:outline-woori-blue">
@@ -137,18 +126,14 @@ function TaskCard({ task, approval, open, onToggle, onWeatherAnalyze, onDismiss 
  * @param items     할 일 (features/home/mock.js 의 homeBriefing)
  * @param approvals 승인 · 확인 대기 (할 일과 겹치지 않는 것만 맨 아래 목록으로)
  * @param onWeatherAnalyze 날씨 줄을 눌렀을 때
- * @param dismissed 사장님이 지운 할 일 id
- * @param onDismiss (task) => void — 카드 오른쪽 위 X 로 지우기를 요청. 부른 쪽이 확인 창으로 한 번 더 묻는다
  */
-export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPending, error, dismissed = [], onDismiss }) {
+export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPending, error }) {
   const [open, setOpen] = useState([]) // 현황을 펼친 할 일 id
   const toggle = (id) => setOpen((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))
-  const all = sortHomeNotifications(items)
-  const tasks = all.filter((task) => !dismissed.includes(task.id))
+  const tasks = sortHomeNotifications(items)
   // 주소의 ?뒤(품목 지정 등)는 빼고 같은 화면이면 겹친다고 본다
-  //   지운 할 일도 겹침에 넣는다 — 우유 카드를 지웠는데 같은 '발주 승인' 줄이 대신 튀어나오지 않게
   const pathOf = (to) => to.split(/[?#]/)[0]
-  const covered = new Set(all.map((task) => pathOf(task.to)))
+  const covered = new Set(tasks.map((task) => pathOf(task.to)))
   const remaining = approvals.filter((approval) => !covered.has(pathOf(approval.to)))
   // PC 에서 목록이 칸보다 길어 아래가 가려졌는지 (창 크기 · 펼치기로 바뀌면 다시 잰다)
   const listRef = useRef(null)
@@ -209,7 +194,6 @@ export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPen
                 open={open.includes(task.id)}
                 onToggle={() => toggle(task.id)}
                 onWeatherAnalyze={onWeatherAnalyze}
-                onDismiss={onDismiss && (() => onDismiss(task))}
               />
             </li>
           ))}
