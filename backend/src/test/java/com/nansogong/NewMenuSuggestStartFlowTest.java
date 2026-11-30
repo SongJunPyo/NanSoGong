@@ -143,6 +143,29 @@ class NewMenuSuggestStartFlowTest {
     }
 
     @Test
+    void 목표_원가율_첫_저장을_동시에_해도_행은_하나고_500이_나지_않는다() throws Exception {
+        CountDownLatch go = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<MvcResult>> results = new ArrayList<>();
+            for (String rate : List.of("35", "40")) {
+                results.add(pool.submit(() -> {
+                    go.await();
+                    return user(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(base + "/settings"),
+                            "{\"targetCostRate\":" + rate + "}").andReturn();
+                }));
+            }
+            go.countDown();
+            for (Future<MvcResult> r : results) {
+                assertThat(r.get().getResponse().getStatus()).isEqualTo(200);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM menu_setting WHERE store_id = ?", Long.class, storeId)).isEqualTo(1L);
+    }
+
+    @Test
     void 레시피_저장이_실패하면_메뉴도_저장되지_않는다() throws Exception {
         Long beanId = item("원두", "G", "25");
         long suggestionId = suggestion(beanId);

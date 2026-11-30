@@ -45,7 +45,7 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 ## 트렌드 `trends.*.json`
 
 - 요청 `keywords`: 1 ~ 5개, 각 1 ~ 100자, 서로 다른 값. 어기면 400.
-- Spring 이 네이버 데이터랩을 부른다: **최근 12주 · 주별**(`timeUnit: week`), 키워드마다 한 묶음.
+- Spring 이 네이버 데이터랩을 부른다: **오늘 전의 가장 가까운 일요일에 끝나는 12주 · 주별**(`timeUnit: week`, 월 ~ 일), 키워드마다 한 묶음. 주 중간에서 자르지 않아 조각 주가 없다.
 - `ratio` 는 0 ~ 100 **상대 검색 관심도**다. 검색 횟수 · 판매량이 아니다. 한 번에 조회한 키워드끼리만 비교할 수 있다.
 - `mock: true` 면 목업 응답이다 (로컬 · 개발). 화면은 '예시 데이터'로 표시한다.
 - 조회하지 못하면 `available: false` 와 `reason`(`NOT_CONFIGURED` 키 미설정 · `UNAVAILABLE` 외부 오류 · 응답 이상)을 주고 `results` 는 빈 목록이다. **HTTP 는 200** 이다 (추천은 트렌드 없이 계속).
@@ -76,6 +76,8 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 | `stock` | 재고 근거. 지금은 항상 `null` |
 | `trends` | `trends` 응답 그대로 (조회하지 않았으면 `null`) |
 | `dataGaps` | 맥락의 `dataGaps` 그대로 |
+| `baseDate` | 계절 판단에 쓴 한국 날짜 `YYYY-MM-DD` (#147 리뷰, 화면이 계절 근거로 보여 준다) |
+| `focus` | 작업 입력의 `focus` 그대로 (없으면 `null`) |
 
 - Spring 은 저장할 때 다시 확인한다 (마지막 안전장치, 어기면 400): 새 재료(`NEW_ITEM`)가 3개 이상, 매장 품목을 하나도 쓰지 않음, 기존 기본 메뉴(판매 중지 · 삭제 포함)와 이름이 같음 (띄어쓰기 · 영문 대소문자 무시).
 - 유효한 후보를 만들지 못하면 제안을 저장하지 않고 작업을 `FAILED`(`VALIDATION_FAILED` · `GENERATION_FAILED` · `INSUFFICIENT_DATA`)로 끝낸다. 안내 문구는 화면이 실패 코드로 정한다.

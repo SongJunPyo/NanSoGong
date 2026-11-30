@@ -11,6 +11,7 @@ import com.nansogong.repository.AgentJobRepository;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.StoreRepository;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -67,6 +68,7 @@ class NewMenuSuggestFlowTest {
     @Autowired AgentJobRepository agentJobRepository;
     @Autowired JdbcTemplate jdbc;
     @Autowired JsonMapper jsonMapper;
+    @Autowired EntityManager entityManager;
 
     MockMvc mvc;
     Long memberId, storeId, beanId, milkId, cupId;
@@ -127,6 +129,8 @@ class NewMenuSuggestFlowTest {
         saveSuggestion("과일 펀치", "음료", line(null, "사과", "1", "EA"), line(null, "배", "1", "EA"), line(null, "귤", "1", "EA"),
                 line(milkId, "우유", "100", "ML")).andExpect(status().isBadRequest());                                    // 새 재료 3개
         saveSuggestion("생강차", "음료", line(null, "생강", "20", "G")).andExpect(status().isBadRequest());               // 매장 재료 없음
+        saveSuggestion("빈칸 라떼", "커피", line(beanId, "원두", "18", "G"), "{\"itemId\":null,\"itemName\":\"우유\",\"quantity\":\"200\"}")
+                .andExpect(status().isBadRequest());                                                                    // 단위 없음 → 500 이 아니라 400
         saveSuggestion("바닐라 라떼", "커피", line(beanId, "원두", "18", "G"), line(null, "바닐라 시럽", "15", "ML"))
                 .andExpect(status().isOk());
     }
@@ -164,6 +168,20 @@ class NewMenuSuggestFlowTest {
         user(get(base + "/new-menu-suggestions"))
                 .andExpect(jsonPath("$[0].suggestionId").value(id))
                 .andExpect(jsonPath("$[0].menuName").value("아인슈페너"));
+    }
+
+    @Test
+    void 추천_뒤에_품목_단위가_바뀌어_환산하지_못하면_초안의_수량과_단위를_그대로_보여_준다() throws Exception {
+        long id = savedSuggestion("밀크티", "음료", line(beanId, "원두", "5", "G"), line(milkId, "우유", "0.2", "L"));
+        jdbc.update("UPDATE item SET unit = 'G' WHERE item_id = ?", milkId);                 // 우유를 G 로 관리하게 바뀜
+        entityManager.clear();                                                                // 같은 트랜잭션의 JPA 캐시에 남은 옛 품목을 버린다
+        user(get(base + "/new-menu-suggestions/" + id))
+                .andExpect(jsonPath("$.costStatus").value("INVALID"))
+                .andExpect(jsonPath("$.lines[1].reason").value("UNIT_MISMATCH"))
+                .andExpect(jsonPath("$.lines[1].quantity").value(0.2))
+                .andExpect(jsonPath("$.lines[1].unit").value("L"))                           // '0.2 G' 로 보이지 않는다
+                .andExpect(jsonPath("$.baseDate").value("2026-11-30"))
+                .andExpect(jsonPath("$.focus").value(nullValue()));
     }
 
     @Test
@@ -240,7 +258,7 @@ class NewMenuSuggestFlowTest {
                 {"workflowKey":"new-menu:store:%d","suggestionType":"MENU","title":"신메뉴 추천: %s","summary":null,
                  "payload":{"menuName":"%s","category":"%s","lines":[%s],"description":"설명","reason":"이유","keywords":[]},
                  "evidence":{"valid":true,"lines":[],"reasons":[],"totalCost":null,"missingCosts":[],"usedItems":[],"newItems":[],
-                             "sales":null,"stock":null,"trends":null,"dataGaps":["STOCK_NOT_PROVIDED"]}}
+                             "sales":null,"stock":null,"trends":null,"dataGaps":["STOCK_NOT_PROVIDED"],"baseDate":"2026-11-30","focus":null}}
                 """.formatted(storeId, name, name, category, String.join(",", lines));
         ResultActions result = internal(post(url(jobId, "/suggestions")).contentType(MediaType.APPLICATION_JSON).content(body));
         jdbc.update("UPDATE ai_job SET status = 'SUCCEEDED', finished_at = now() WHERE ai_job_id = ?", jobId);

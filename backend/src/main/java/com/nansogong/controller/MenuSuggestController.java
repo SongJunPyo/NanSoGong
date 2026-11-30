@@ -4,10 +4,10 @@ import com.nansogong.dto.AgentJobResponse;
 import com.nansogong.dto.MenuResponse;
 import com.nansogong.dto.MenuSettingRequest;
 import com.nansogong.dto.MenuSettingResponse;
-import com.nansogong.dto.NewMenuAddRequest;
-import com.nansogong.dto.NewMenuSuggestStartRequest;
-import com.nansogong.dto.NewMenuSuggestionResponse;
-import com.nansogong.dto.NewMenuSuggestionSummary;
+import com.nansogong.dto.MenuSuggestionAddRequest;
+import com.nansogong.dto.MenuSuggestStartRequest;
+import com.nansogong.dto.MenuSuggestionResponse;
+import com.nansogong.dto.MenuSuggestionSummaryResponse;
 import com.nansogong.service.AgentJobStartService;
 import com.nansogong.service.MenuSuggestService;
 import jakarta.validation.Valid;
@@ -40,27 +40,27 @@ public class MenuSuggestController {
      */
     @PostMapping("/new-menu-suggestions")
     public ResponseEntity<AgentJobResponse> start(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
-                                                  @Valid @RequestBody(required = false) NewMenuSuggestStartRequest request) {
+                                                  @Valid @RequestBody(required = false) MenuSuggestStartRequest request) {
         AgentJobStartService.Started started = menuSuggestService.start(memberId(jwt), storeId, request == null ? null : request.focus());
         return ResponseEntity.status(started.created() ? HttpStatus.ACCEPTED : HttpStatus.OK).body(started.job());
     }
 
     /** 추천 목록 (최근 것부터) */
     @GetMapping("/new-menu-suggestions")
-    public List<NewMenuSuggestionSummary> list(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
+    public List<MenuSuggestionSummaryResponse> list(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
         return menuSuggestService.list(memberId(jwt), storeId);
     }
 
     /** 추천 상세: 근거 · 레시피 초안 · 지금 단가로 계산한 원가 · 추천 판매가 */
     @GetMapping("/new-menu-suggestions/{suggestionId}")
-    public NewMenuSuggestionResponse detail(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long suggestionId) {
+    public MenuSuggestionResponse detail(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long suggestionId) {
         return menuSuggestService.detail(memberId(jwt), storeId, suggestionId);
     }
 
     /** 메뉴 추가하기: 처음 추가하면 201, 같은 추천으로 이미 추가했으면 그 메뉴를 200 으로 */
     @PostMapping("/new-menu-suggestions/{suggestionId}/menus")
     public ResponseEntity<MenuResponse> addMenu(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long suggestionId,
-                                                @Valid @RequestBody NewMenuAddRequest request) {
+                                                @Valid @RequestBody MenuSuggestionAddRequest request) {
         MenuSuggestService.Added added = menuSuggestService.addMenu(memberId(jwt), storeId, suggestionId, request);
         return ResponseEntity.status(added.created() ? HttpStatus.CREATED : HttpStatus.OK).body(added.menu());
     }

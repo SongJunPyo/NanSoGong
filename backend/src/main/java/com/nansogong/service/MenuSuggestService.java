@@ -10,9 +10,9 @@ import com.nansogong.dto.MenuSettingResponse;
 import com.nansogong.dto.MenuSuggestContextResponse;
 import com.nansogong.dto.MenuSuggestTrendRequest;
 import com.nansogong.dto.MenuSuggestTrendResponse;
-import com.nansogong.dto.NewMenuAddRequest;
-import com.nansogong.dto.NewMenuSuggestionResponse;
-import com.nansogong.dto.NewMenuSuggestionSummary;
+import com.nansogong.dto.MenuSuggestionAddRequest;
+import com.nansogong.dto.MenuSuggestionResponse;
+import com.nansogong.dto.MenuSuggestionSummaryResponse;
 import com.nansogong.dto.RecipeContextResponse;
 import com.nansogong.dto.RecipeDraftValidateRequest;
 import com.nansogong.dto.RecipeDraftValidateResponse;
@@ -22,7 +22,6 @@ import com.nansogong.model.AgentJobType;
 import com.nansogong.model.Menu;
 import com.nansogong.model.MenuCategory;
 import com.nansogong.model.MenuSaleStatus;
-import com.nansogong.model.MenuSetting;
 import com.nansogong.model.MenuSource;
 import com.nansogong.model.MenuType;
 import com.nansogong.model.RecipeItem;
@@ -40,8 +39,10 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -107,7 +108,7 @@ public class MenuSuggestService {
     @Transactional(readOnly = true)
     public MenuSuggestContextResponse context(Long memberId, Long storeId) {
         storeService.checkOwner(memberId, storeId);
-        List<RecipeContextResponse.Item> items = recipeDraftService.context(memberId, storeId).items();
+        List<RecipeContextResponse.Item> items = recipeDraftService.contextItems(memberId, storeId);
 
         List<Menu> menus = menuRepository.findByStoreIdAndMenuTypeOrderByIdAsc(storeId, MenuType.MENU);
         Set<Long> menuIds = menus.stream().map(Menu::getId).collect(Collectors.toSet());
@@ -167,9 +168,8 @@ public class MenuSuggestService {
         if (new LinkedHashSet<>(keywords).size() != keywords.size()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "같은 키워드를 두 번 보냈어요");
         }
-        LocalDate end = LocalDate.now(KST).minusDays(1);
-        LocalDate start = end.minusWeeks(TREND_WEEKS).plusDays(1);
-        MenuSearchTrendRequest lookup = new MenuSearchTrendRequest(start, end, "week",
+        LocalDate[] period = trendPeriod(LocalDate.now(KST));
+        MenuSearchTrendRequest lookup = new MenuSearchTrendRequest(period[0], period[1], "week",
                 keywords.stream().map(k -> new MenuSearchTrendRequest.KeywordGroup(k, List.of(k))).toList());
         MenuSearchTrendResponse found;
         try {
@@ -181,34 +181,45 @@ public class MenuSuggestService {
                 found.timeUnit(), found.results().stream().map(g -> new MenuSuggestTrendResponse.Keyword(g.title(), g.data())).toList());
     }
 
+    /**
+     * 트렌드 기간 [시작 월요일, 끝 일요일]: 네이버는 주를 월 ~ 일로 나눈다. 끝을 오늘 전의 가장 가까운 일요일(어제가 일요일이면 어제),
+     * 시작을 그 12주 전 월요일로 맞춰야 첫 주 · 마지막 주가 며칠짜리 조각으로 나와 관심도가 갑자기 떨어진 것처럼 보이지 않는다
+     */
+    static LocalDate[] trendPeriod(LocalDate today) {
+        LocalDate end = today.minusDays(1).with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY));
+        return new LocalDate[] {end.minusWeeks(TREND_WEEKS).plusDays(1), end};
+    }
+
     // ---- 추천 목록 · 상세 (화면) ----
 
     @Transactional(readOnly = true)
-    public List<NewMenuSuggestionSummary> list(Long memberId, Long storeId) {
+    public List<MenuSuggestionSummaryResponse> list(Long memberId, Long storeId) {
         storeService.checkOwner(memberId, storeId);
         return agentSuggestionService.findByWorkflow(storeId, RecipeDraftService.newMenuWorkflowKey(storeId), SuggestionType.MENU).stream()
                 .map(s -> {
                     Payload p = payload(s);
-                    return new NewMenuSuggestionSummary(s.suggestionId(), p.menuName(), p.category(), p.reason(), s.addedMenuId(), s.createdAt());
+                    return new MenuSuggestionSummaryResponse(s.suggestionId(), p.menuName(), p.category(), p.reason(), s.addedMenuId(), s.createdAt());
                 })
                 .toList();
     }
 
     /** 추천 한 건: 재료 연결 · 원가는 지금 매장 품목 · 단가로 다시 검증 · 계산한다 (추천 뒤 품목 · 단가가 바뀌었을 수 있다) */
     @Transactional(readOnly = true)
-    public NewMenuSuggestionResponse detail(Long memberId, Long storeId, Long suggestionId) {
+    public MenuSuggestionResponse detail(Long memberId, Long storeId, Long suggestionId) {
         storeService.checkOwner(memberId, storeId);
         AgentSuggestionResponse s = findSuggestion(memberId, storeId, suggestionId);
         Payload p = payload(s);
         RecipeDraftValidateResponse check = recipeDraftService.validate(memberId, storeId,
                 new RecipeDraftValidateRequest(p.menuName() == null || p.menuName().isBlank() ? "신메뉴" : p.menuName(), p.lines()));
 
-        List<NewMenuSuggestionResponse.Line> lines = new ArrayList<>();
+        List<MenuSuggestionResponse.Line> lines = new ArrayList<>();
         for (int i = 0; i < p.lines().size(); i++) {
             RecipeDraftValidateRequest.Line draft = p.lines().get(i);
             RecipeDraftValidateResponse.Line result = check.lines().get(i);
-            lines.add(new NewMenuSuggestionResponse.Line(result.itemId(), draft.itemName(),
-                    result.normalizedQty() != null ? result.normalizedQty() : draft.quantity(), result.unit(), result.ok(),
+            lines.add(new MenuSuggestionResponse.Line(result.itemId(), draft.itemName(),
+                    // 관리 단위로 바꾸지 못한 줄(UNIT_MISMATCH · UNKNOWN_UNIT 등)은 초안의 수량 · 단위를 그대로 보여 준다 ('우유 20 G' 가 '20 ML' 로 보이지 않게)
+                    result.normalizedQty() != null ? result.normalizedQty() : draft.quantity(),
+                    result.normalizedQty() != null && result.unit() != null ? result.unit().name() : draft.unit(), result.ok(),
                     result.reason() == null ? null : result.reason().name(), result.unitCost()));
         }
         String costStatus = !check.valid() ? "INVALID"
@@ -225,11 +236,11 @@ public class MenuSuggestService {
         MenuCategory category = p.category() == null ? null
                 : categoryRepository.findByStoreIdAndNameIgnoreCase(storeId, p.category()).orElse(null);
         Map<String, Object> evidence = s.evidence() == null ? Map.of() : s.evidence();
-        return new NewMenuSuggestionResponse(s.suggestionId(), p.menuName(), p.category(), category == null ? null : category.getGroup(),
+        return new MenuSuggestionResponse(s.suggestionId(), p.menuName(), p.category(), category == null ? null : category.getGroup(),
                 p.description(), p.reason(), p.keywords(), lines, costStatus, cost, setting.targetCostRate(), setting.isDefault(),
                 price, priceCostRate, profit, categoryPrice(storeId, p.category()),
                 mapOrNull(evidence.get("sales")), mapOrNull(evidence.get("trends")), stringList(evidence.get("dataGaps")),
-                s.addedMenuId(), s.createdAt());
+                textOrNull(evidence.get("baseDate")), textOrNull(evidence.get("focus")), s.addedMenuId(), s.createdAt());
     }
 
     /** 추천 판매가 = 원가 ÷ (목표 원가율 / 100), 100원 단위 반올림 (최소 100원) */
@@ -240,7 +251,7 @@ public class MenuSuggestService {
     }
 
     /** 같은 카테고리 기존 메뉴(삭제 · 판매 중지 제외)의 판매가 범위 */
-    private NewMenuSuggestionResponse.PriceRange categoryPrice(Long storeId, String category) {
+    private MenuSuggestionResponse.PriceRange categoryPrice(Long storeId, String category) {
         if (category == null) {
             return null;
         }
@@ -252,7 +263,7 @@ public class MenuSuggestService {
         if (prices.isEmpty()) {
             return null;
         }
-        return new NewMenuSuggestionResponse.PriceRange(prices.stream().min(BigDecimal::compareTo).orElseThrow(),
+        return new MenuSuggestionResponse.PriceRange(prices.stream().min(BigDecimal::compareTo).orElseThrow(),
                 prices.stream().max(BigDecimal::compareTo).orElseThrow(), prices.size());
     }
 
@@ -267,7 +278,7 @@ public class MenuSuggestService {
      * 레시피 규칙은 레시피 저장과 같다 (매장 품목만 · 양수 · 같은 품목 한 줄 · 모든 주문 줄 필요).
      */
     @Transactional
-    public Added addMenu(Long memberId, Long storeId, Long suggestionId, NewMenuAddRequest request) {
+    public Added addMenu(Long memberId, Long storeId, Long suggestionId, MenuSuggestionAddRequest request) {
         storeService.checkOwner(memberId, storeId);
         AgentSuggestionResponse locked = agentSuggestionService.lockForMenuAdd(storeId, suggestionId,
                 RecipeDraftService.newMenuWorkflowKey(storeId), SuggestionType.MENU);
@@ -292,9 +303,7 @@ public class MenuSuggestService {
     public MenuSettingResponse updateSetting(Long memberId, Long storeId, BigDecimal targetCostRate) {
         storeService.checkOwner(memberId, storeId);
         BigDecimal rate = targetCostRate.setScale(2, RoundingMode.UNNECESSARY);
-        settingRepository.findByStoreId(storeId).ifPresentOrElse(
-                s -> s.changeTargetCostRate(rate),
-                () -> settingRepository.save(MenuSetting.create(storeId, rate)));
+        settingRepository.upsert(storeId, rate);   // 첫 저장을 동시에 해도 행은 하나 (INSERT … ON CONFLICT)
         return new MenuSettingResponse(rate, false);
     }
 
@@ -328,6 +337,10 @@ public class MenuSuggestService {
     @SuppressWarnings("unchecked")
     private static Map<String, Object> mapOrNull(Object value) {
         return value instanceof Map<?, ?> map ? (Map<String, Object>) map : null;
+    }
+
+    private static String textOrNull(Object value) {
+        return value == null ? null : String.valueOf(value);
     }
 
     private static List<String> stringList(Object value) {

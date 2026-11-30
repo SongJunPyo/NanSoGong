@@ -15,6 +15,7 @@ import com.nansogong.model.RecipeItem;
 import com.nansogong.repository.ItemCostRepository;
 import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.RecipeItemRepository;
+import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -65,6 +66,7 @@ public class RecipeDraftService {
     private final ItemCostRepository itemCostRepository;
     private final AgentJobStartService agentJobStartService;   // AI 작업 시작은 에이전트 쪽 service 로만
     private final JsonMapper jsonMapper;
+    private final Validator validator;
 
     /** 레시피 초안 업무 키: 같은 메뉴면 같은 값 (가장 길어도 37자, ai_job.workflow_key 64자 · Python 1 ~ 64자 안) */
     static String draftWorkflowKey(Long menuId) {
@@ -92,8 +94,9 @@ public class RecipeDraftService {
         } catch (RuntimeException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "신메뉴 제안의 메뉴 이름 · 레시피를 읽을 수 없어요");
         }
-        if (draft == null || draft.menuName() == null || draft.menuName().isBlank() || draft.lines() == null || draft.lines().isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "신메뉴 제안에는 메뉴 이름과 레시피가 있어야 해요");
+        // convertValue 는 @NotBlank · @NotNull 을 보지 않는다 → 빈 칸이 validate 까지 가면 500 (Python 이 재시도를 반복한다). 여기서 400 으로 막는다
+        if (draft == null || !validator.validate(draft).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "신메뉴 제안의 메뉴 이름 · 재료 이름 · 사용량 · 단위를 확인해 주세요");
         }
         RecipeDraftValidateResponse result = validate(memberId, storeId, draft);
         if (!result.valid()) {
@@ -139,19 +142,24 @@ public class RecipeDraftService {
                 Map.of("menuName", menu.getName()));
     }
 
-    /** ① 매장의 사용 중 품목(현재 단가 포함)과 기본 메뉴별 지금 레시피 */
+    /** 사용 중 품목과 현재 단가 (확인되지 않았으면 null). 레시피 초안 · 신메뉴 추천 맥락이 같이 쓴다 */
     @Transactional(readOnly = true)
-    public RecipeContextResponse context(Long memberId, Long storeId) {
+    public List<RecipeContextResponse.Item> contextItems(Long memberId, Long storeId) {
         storeService.checkOwner(memberId, storeId);
         Map<Long, ItemCost> costs = currentCosts(storeId);
-
-        List<RecipeContextResponse.Item> items = activeItems(memberId, storeId).stream()
+        return activeItems(memberId, storeId).stream()
                 .map(i -> {
                     ItemCost cost = costs.get(i.id());
                     return new RecipeContextResponse.Item(i.id(), i.name(), i.unit(),
                             cost == null ? null : cost.getUnitCost(), cost == null ? null : cost.getSource());
                 })
                 .toList();
+    }
+
+    /** ① 매장의 사용 중 품목(현재 단가 포함)과 기본 메뉴별 지금 레시피 */
+    @Transactional(readOnly = true)
+    public RecipeContextResponse context(Long memberId, Long storeId) {
+        List<RecipeContextResponse.Item> items = contextItems(memberId, storeId);
 
         Map<Long, List<RecipeItem>> recipeByMenu = recipeItemRepository.findByStoreIdAndValidToIsNull(storeId).stream()
                 .collect(Collectors.groupingBy(RecipeItem::getMenuId));

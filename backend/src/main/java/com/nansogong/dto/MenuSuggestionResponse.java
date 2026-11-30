@@ -1,6 +1,5 @@
 package com.nansogong.dto;
 
-import com.nansogong.model.ItemUnit;
 import com.nansogong.model.MenuGroup;
 import io.swagger.v3.oas.annotations.media.Schema;
 
@@ -23,9 +22,11 @@ import java.util.Map;
  * @param sales                 AI 가 근거로 받은 판매 분석 그대로 (없으면 null)
  * @param trends                AI 가 조회한 트렌드 그대로 (없으면 null). ratio 는 상대 검색 관심도다
  * @param dataGaps              맥락의 부족한 자료 코드 그대로
+ * @param baseDate              AI 가 계절 판단에 쓴 한국 날짜 (YYYY-MM-DD, 없으면 null)
+ * @param focus                 사장님이 적은 추천 방향 (없으면 null)
  * @param addedMenuId           이 추천으로 추가한 메뉴. 아직이면 null
  */
-public record NewMenuSuggestionResponse(
+public record MenuSuggestionResponse(
         Long suggestionId,
         String menuName,
         String category,
@@ -45,17 +46,19 @@ public record NewMenuSuggestionResponse(
         Map<String, Object> sales,
         Map<String, Object> trends,
         List<String> dataGaps,
+        String baseDate,
+        String focus,
         Long addedMenuId,
         Instant createdAt
 ) {
     /**
      * @param itemId   지금 연결되는 매장 품목 (새 재료 · 못 찾음이면 null)
-     * @param quantity 관리 단위 사용량 (품목을 찾았으면 환산한 값, 아니면 AI 초안 값)
+     * @param quantity · unit 관리 단위로 바꾼 사용량 · 단위 (G · ML · EA). 바꾸지 못한 줄은 AI 초안의 수량 · 단위 그대로
      * @param reason   ok 가 false 거나 새 재료일 때 코드 (레시피 초안 검증과 같다: NEW_ITEM · ITEM_NOT_FOUND …)
      */
-    @Schema(name = "NewMenuSuggestionLine")
-    public record Line(Long itemId, String itemName, BigDecimal quantity, ItemUnit unit, boolean ok, String reason, BigDecimal unitCost) {}
+    @Schema(name = "MenuSuggestionLine")
+    public record Line(Long itemId, String itemName, BigDecimal quantity, String unit, boolean ok, String reason, BigDecimal unitCost) {}
 
-    @Schema(name = "NewMenuSuggestionPriceRange")
+    @Schema(name = "MenuSuggestionPriceRange")
     public record PriceRange(BigDecimal min, BigDecimal max, int count) {}
 }

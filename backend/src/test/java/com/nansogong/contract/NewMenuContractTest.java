@@ -104,7 +104,7 @@ class NewMenuContractTest {
         Map<String, Object> evidence = request.evidence();
         RecipeDraftValidateResponse check = objectMapper.convertValue(evidence, RecipeDraftValidateResponse.class);
         assertThat(check.lines().get(2).reason()).isEqualTo(RecipeDraftValidateResponse.Reason.NEW_ITEM);
-        assertThat(evidence).containsKeys("usedItems", "newItems", "sales", "stock", "trends", "dataGaps");
+        assertThat(evidence).containsKeys("usedItems", "newItems", "sales", "stock", "trends", "dataGaps", "baseDate", "focus");
     }
 
     @Test
