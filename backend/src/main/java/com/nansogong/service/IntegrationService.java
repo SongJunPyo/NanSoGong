@@ -21,6 +21,7 @@ import java.util.List;
 public class IntegrationService {
 
     private final IntegrationRepository integrationRepository;
+    private final StoreService storeService;
 
     /**
      * integrationId 가 이 매장의 POS 연동인지 확인한다 (준표 saveOrders 가 맨 앞에서 한 번 부른다).
@@ -47,5 +48,19 @@ public class IntegrationService {
         return integrationRepository.findByStoreIdAndProviderOrderByIdAsc(storeId, provider).stream()
                 .map(IntegrationConnectionResponse::from)
                 .toList();
+    }
+
+    /**
+     * 화면용 연동 목록 (#155 POS 메뉴 연결 화면이 POS 연동을 고를 때). 내 매장만 (checkOwner). 인증값 · 참조는 주지 않는다.
+     *
+     * @param provider 비우면 모든 종류
+     */
+    @Transactional(readOnly = true)
+    public List<IntegrationConnectionResponse> getMyConnections(Long memberId, Long storeId, IntegrationProvider provider) {
+        storeService.checkOwner(memberId, storeId);
+        List<Integration> rows = provider == null
+                ? integrationRepository.findByStoreIdOrderByIdAsc(storeId)
+                : integrationRepository.findByStoreIdAndProviderOrderByIdAsc(storeId, provider);
+        return rows.stream().map(IntegrationConnectionResponse::from).toList();
     }
 }
