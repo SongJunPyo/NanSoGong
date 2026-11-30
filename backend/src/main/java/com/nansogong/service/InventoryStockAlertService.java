@@ -41,7 +41,7 @@ public class InventoryStockAlertService {
         }
     }
 
-    /** 품목이 있는 모든 매장을 돈다 (InventoryStockAlertJob). 매장 하나가 실패해도 나머지는 계속한다 */
+    /** 품목이 있는 모든 매장을 돈다 (InventoryStockAlertJob, 10분마다 · 서버 시작 때). 매장 하나가 실패해도 나머지는 계속한다 */
     public Result refreshAll() {
         Result total = new Result(0, 0, 0);
         for (Long storeId : inventoryItemRepository.findStoreIdsWithItems()) {

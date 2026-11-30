@@ -138,7 +138,7 @@
 
 재고 현황 상태(위 [재고 계산](#재고-계산) 16)로 재고 부족 알림(`suggestion` 의 `STOCK_ALERT`)을 만들고 닫는다 (구현-3-8, #142). LLM 이 아니라 서버 규칙이다 (`InventoryStockAlertService`).
 
-1. **1시간마다**(매시 10분, `InventoryStockAlertJob`) 품목이 있는 모든 매장의 사용 중 품목을 본다. 서버가 여러 대여도 한 대에서만 돈다. `app.inventory.stock-alert-job-enabled=false` 면 등록하지 않는다 (테스트는 끈다).
+1. **10분마다**(매시 5 · 15 · 25 … 분) 그리고 **서버가 켜질 때 한 번**(`InventoryStockAlertJob`) 품목이 있는 모든 매장의 사용 중 품목을 본다. 데모 데이터를 넣은 뒤 10분 안에 알림이 뜬다. 서버가 여러 대여도 한 대에서만 돌고, 켜질 때의 실행이 실패해도 서버 시작을 막지 않는다. `app.inventory.stock-alert-job-enabled=false` 면 등록하지 않는다 (테스트는 끈다).
 2. 상태별로 한다.
 
     | 상태 | 하는 일 |

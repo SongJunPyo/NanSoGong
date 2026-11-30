@@ -99,7 +99,7 @@ app:
     credential-key: ${CREDENTIAL_ENCRYPTION_KEY:OV2qpGiz04ZuJHfgAUVNvXerouYQ66RTLCQCz01z+CA=}
 
   # 📦 재고: 판매 재고 차감 작업 (InventoryDeductJob: 1분마다 PENDING 차감 · 취소 환원, 1시간마다 NEEDS_FIX 재시도)
-  #    재고 부족 알림 작업 (InventoryStockAlertJob: 1시간마다 부족 품목 알림 저장 · 풀린 알림 만료)
+  #    재고 부족 알림 작업 (InventoryStockAlertJob: 10분마다 · 서버 시작 때 부족 품목 알림 저장 · 풀린 알림 만료)
   #    false 면 작업을 등록하지 않는다. 테스트는 src/test/resources/config/application.yml 에서 끈다
   inventory:
     deduct-job-enabled: true
