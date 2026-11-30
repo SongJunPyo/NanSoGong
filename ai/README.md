@@ -2,6 +2,7 @@
 
 Spring 이 부르는 **내부용 AI 서버**입니다. Spring 이 작업(`jobId`)을 넘기면 접수만 하고 바로 답하고, 워커가 LangGraph 그래프를 돌려 진행 · 결과를 Spring 에 보고합니다.
 지금 붙어 있는 작업은 레시피 초안(`RECIPE_DRAFT`) 하나입니다. 실제 Spring 내부 API(PR #56)와는 가짜 LLM 으로 이어서 돌려 봤습니다 (정상 · 검증 실패 · 401 뒤 재시도). 실제 Claude 호출과 실제 LangSmith 추적은 아직 확인하지 않았습니다. Spring 에는 아직 작업을 시작해 Python 을 부르는 코드가 없어서, 지금은 `POST /jobs` 를 직접 불러 작업을 넣습니다.
+수요예측 API(`POST /forecast`)도 있습니다. 작업이 아니라 바로 계산해서 돌려주고, 지금은 임시 예측기(`placeholder-ma`)입니다.
 
 ## 실행 명령
 
@@ -100,6 +101,11 @@ pytest
 | `POST /jobs/{jobId}/cancel` | 취소. 처리 중이면 워커가 다음 단계 전에 멈춘다. 끝난 작업은 그대로 |
 
 진행 · 결과는 Python 이 Spring `POST /internal/ai-jobs/{jobId}/reports` 로 `seq` 순서대로 보낸다 (보고 편지함 `ai.job_report`).
+
+## 수요예측 API (Spring → Python)
+
+`POST /forecast` (`X-Internal-Token` 필요). Spring 예측 스케줄러가 매장 단위로 부르면 바로 계산해서 돌려준다. 요청 · 응답 모양과 오류 코드는 [contracts/forecast](../contracts/forecast/README.md), 코드는 `app/forecast/`.
+예측기는 서버가 뜰 때 한 번 불러온다. 불러오지 못하면 서버는 그대로 뜨고 `/forecast` 만 503 `FORECAST_NOT_READY` 다.
 
 ## AI 작업 저장소 (Postgres `ai` 스키마)
 
