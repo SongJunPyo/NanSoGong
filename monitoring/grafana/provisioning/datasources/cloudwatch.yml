@@ -1,0 +1,11 @@
+# Grafana 가 켜질 때 CloudWatch 를 데이터 소스로 자동 등록한다 (상황판의 AWS · 알림 · 로그 수집 줄)
+# 자격 증명은 EC2 역할(dev: DevRole, prod: MonitoringRole)을 쓴다. 키를 넣지 않는다
+# 내 PC(루트 compose 의 monitoring 프로필)에는 역할이 없어 이 데이터 소스 칸은 비어 보인다
+apiVersion: 1
+datasources:
+  - name: CloudWatch
+    uid: cloudwatch
+    type: cloudwatch
+    jsonData:
+      authType: default
+      defaultRegion: ap-northeast-2

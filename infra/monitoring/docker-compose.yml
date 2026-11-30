@@ -12,6 +12,18 @@ services:
     volumes:
       - ../../monitoring/prometheus/prometheus-prod.yml:/etc/prometheus/prometheus.yml:ro
       - promdata:/prometheus
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # 호스트 네트워크의 node-exporter 를 읽는다
+
+  # 모니터링 서버 자신의 자원 지표
+  node-exporter:
+    image: prom/node-exporter:v1.9.1
+    restart: always
+    network_mode: host
+    pid: host
+    command: ["--path.rootfs=/host"]
+    volumes:
+      - /:/host:ro,rslave
 
   grafana:
     image: grafana/grafana:12.1.0

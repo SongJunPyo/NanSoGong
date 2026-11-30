@@ -75,6 +75,14 @@ app:
   internal:
     token: ${INTERNAL_API_TOKEN:}
 
+  # 🧠 Spring → Python AI 서비스(ai-api) 호출 (#82). 내 PC 는 docker compose --profile ai (8001)
+  #    주소나 토큰이 비어 있으면 서버는 뜨고, AI 작업 요청만 "AI 서비스 미설정" 503 이 된다
+  #    토큰은 ai-api 와 같은 AI_SERVICE_TOKEN (INTERNAL_API_TOKEN 과 다른 값, 방향별 토큰)
+  ai-service:
+    base-url: ${AI_SERVICE_URL:http://localhost:8001}
+    token: ${AI_SERVICE_TOKEN:}
+    forecast-read-timeout: 30s   # 수요예측(/forecast)은 바로 계산해서 돌려줘서 따로 둔다. /jobs 는 다른 외부 API 와 같은 값
+
   session:
     cookie-secure: ${AUTH_COOKIE_SECURE:false}  # 로컬 HTTP만 false. HTTPS에서는 true
     cookie-same-site: ${AUTH_COOKIE_SAME_SITE:Lax}

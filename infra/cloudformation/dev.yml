@@ -92,6 +92,19 @@ Resources:
               - Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource: !GetAtt DevLogGroup.Arn
+        - PolicyName: read-cloudwatch-metrics
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow                               # Grafana CloudWatch 데이터 소스 (지표 · 알람 읽기만)
+                Action:
+                  - cloudwatch:GetMetricData
+                  - cloudwatch:ListMetrics
+                  - cloudwatch:DescribeAlarms
+                  - cloudwatch:DescribeAlarmsForMetric
+                  - ec2:DescribeRegions
+                  - tag:GetResources
+                Resource: '*'                                # 읽기 전용 API 라 자원을 좁힐 수 없다
 
   # 컨테이너 로그 (app · web · ai-api). OpenSearch 를 끄더라도 항상 만든다 (docker-compose.dev.yml 이 여기로 보낸다)
   DevLogGroup:

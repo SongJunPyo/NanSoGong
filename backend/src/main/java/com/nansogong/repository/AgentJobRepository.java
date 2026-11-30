@@ -1,12 +1,15 @@
 package com.nansogong.repository;
 
 import com.nansogong.model.AgentJob;
+import com.nansogong.model.AgentJobType;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.util.Optional;
 
 public interface AgentJobRepository extends JpaRepository<AgentJob, Long> {
@@ -18,4 +21,39 @@ public interface AgentJobRepository extends JpaRepository<AgentJob, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select j from AgentJob j where j.id = :jobId")
     Optional<AgentJob> findByIdForUpdate(@Param("jobId") Long jobId);
+
+    /**
+     * 같은 매장 · 작업 종류 · 업무 키로 진행 중인 작업 (잠금). 진행 중인 작업은 유일 인덱스(uq_ai_job_active_workflow)로 하나뿐이다.
+     * 발주 실행(PURCHASE_EXECUTE)은 매장당 하나라 이 메서드로 찾지 않는다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select j from AgentJob j where j.storeId = :storeId and j.jobType = :jobType and j.workflowKey = :workflowKey"
+            + " and j.status in (com.nansogong.model.AgentJobStatus.PENDING, com.nansogong.model.AgentJobStatus.RUNNING,"
+            + " com.nansogong.model.AgentJobStatus.WAITING_AUTH)")
+    Optional<AgentJob> findActiveForUpdate(@Param("storeId") Long storeId, @Param("jobType") AgentJobType jobType,
+                                           @Param("workflowKey") String workflowKey);
+
+    /**
+     * 기한이 지난 진행 중 작업을 FAILED · TIMED_OUT 으로 닫는다 (#113, 기한이 오래된 것부터 limit 개).
+     * 조건부 갱신이라 늦게 온 보고와 동시에 와도 한쪽만 반영된다 (db.md): 보고가 행을 잠그고 있으면 건너뛰고(SKIP LOCKED),
+     * 보고가 기한을 늘렸으면 바깥 조건에서 빠진다. 발주 실행(PURCHASE_EXECUTE)은 실패로 닫지 않는다.
+     * 엔티티를 거치지 않아서 updated_at 을 직접 넣는다.
+     * 고를 행을 MATERIALIZED CTE 로 한 번만 뽑는다: UPDATE … WHERE id IN (SELECT … LIMIT … FOR UPDATE SKIP LOCKED) 는
+     * 안쪽 SELECT 가 다시 실행돼 limit 보다 많이 바뀔 수 있다 (테스트에서 2개 제한에 3개가 바뀜).
+     *
+     * @return 닫은 작업 수
+     */
+    @Modifying(clearAutomatically = true)
+    @Query(value = """
+            WITH picked AS MATERIALIZED (
+                SELECT ai_job_id FROM ai_job
+                WHERE status IN ('PENDING', 'RUNNING', 'WAITING_AUTH') AND expires_at <= :now AND job_type <> 'PURCHASE_EXECUTE'
+                ORDER BY expires_at, ai_job_id
+                LIMIT :limit
+                FOR UPDATE SKIP LOCKED)
+            UPDATE ai_job j SET status = 'FAILED', error_code = 'TIMED_OUT', finished_at = :now, updated_at = :now
+            FROM picked
+            WHERE j.ai_job_id = picked.ai_job_id
+            """, nativeQuery = true)
+    int expireOverdue(@Param("now") Instant now, @Param("limit") int limit);
 }
