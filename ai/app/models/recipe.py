@@ -29,6 +29,12 @@ class RecipeJobInput(CamelModel):
     menu_name: str = Field(min_length=1, max_length=100)       # 사장님이 요청한 메뉴 이름 (초안의 메뉴 이름으로 고정)
 
 
+class NewMenuJobInput(CamelModel):
+    """신메뉴 추천(NEW_MENU_SUGGEST) 작업 입력. 칸 이름은 Python 이 정한 가정이다 (Spring 작업 시작 코드가 아직 없음)."""
+
+    condition: str | None = Field(default=None, max_length=200)  # 사장님 조건 (예: 여름 음료). 없어도 된다
+
+
 # ---------- Spring → Python: 레시피를 만들 때 참고할 매장 정보 ----------
 
 
