@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 const ROTATE_MS = 10000
 
 /**
- * 홈 AI 요약 한 줄 — 몇 초마다 다음 문장으로 바뀐다 (PC 에서만 보인다)
+ * 홈 AI 요약 한 줄 — 몇 초마다 다음 문장으로 바뀐다 (PC · 휴대폰 모두)
  *   - 마우스를 올리거나 키보드로 들어오면 멈춘다 (읽는 도중에 바뀌지 않게)
  *   - 바뀔 때마다 화면 읽기 프로그램이 읽지 않게 aria-live="off" (계속 끼어들면 방해)
  *   - 움직임 줄이기 설정이면 animate-fade-in 이 꺼진다 (styles/feedback.css)

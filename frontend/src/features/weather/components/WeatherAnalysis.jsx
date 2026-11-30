@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { RotateCw } from 'lucide-react'
-import { useDemandByWeather, useWeekForecast } from '@/features/weather/queries'
+import { useDemandByWeather, useStoreWeather } from '@/features/weather/queries'
+import { weatherView } from '@/features/weather/weatherView'
 import WeatherDetail from '@/features/weather/components/WeatherDetail'
 import { AgentSteps } from '@/components/ui/agent-steps'
 import AiThinking from '@/components/common/AiThinking'
@@ -13,15 +14,16 @@ const seoulTime = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hou
  * TODO 실제 서비스: 분석 요청 → 단계 상태를 받아 표시 (목업은 타이머로 진행)
  */
 export default function WeatherAnalysis({ onNavigate }) {
-  const { data: week } = useWeekForecast()
+  // 1단계는 백엔드 날씨 API(기상청, 지금과 가장 가까운 시각). 날씨별 판매 차이(2 · 3단계)는 아직 시연 값
+  const weather = useStoreWeather()
+  const w = weatherView(weather.data?.forecast)
   const { data: d } = useDemandByWeather()
   const [step, setStep] = useState(0)
   const [run, setRun] = useState(0) // '다시 분석' 할 때마다 처음부터
   const [finishedAt, setFinishedAt] = useState(null)
 
-  const rainDays = week.filter((day) => day.w === 'rain').length
   const STEPS = [
-    { label: '기상청 예보 불러오기', detail: `성수동 · ${week.length}일 예보 · 비 ${rainDays}번` },
+    { label: '기상청 예보 불러오기', detail: w ? `성수동 · 지금 ${w.label} ${w.temp}${w.rain !== null ? ` · 강수확률 ${w.rain}%` : ''}` : weather.isError ? '날씨를 불러오지 못해 판매 자료로만 계산해요' : '기상청 예보를 불러오고 있어요' },
     { label: '최근 4주 판매와 날씨 맞춰 보기', detail: `맑은 날 하루 ${d.sunny}건 · 비 오는 날 ${d.rainy}건` },
     { label: '메뉴별 수요 계산', detail: `비 오는 날 따뜻한 음료 ${d.warmMore}잔 더 · 아이스 ${d.icedLess}잔 덜` },
     { label: '발주 · 프로모션 제안 정리', detail: '날씨를 반영한 제안 3건' },
