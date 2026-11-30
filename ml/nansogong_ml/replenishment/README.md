@@ -75,8 +75,9 @@ bash ml/run.sh simulate      # 5. 테스트 90일 발주 시뮬레이션
   - 데모에서 단순 합은 RSS 의 약 2.8배, 목표 확보 수량은 약 21% 크다
 - **발주 검토 기준 `reorder_point` = D(L + E) + SS(L + E)**, E = `REORDER_EXTRA_DAYS` (매일 점검 = 1). 다음 점검 · 도착까지 버틸 양이다
 - **목표 확보 수량 `target_qty` = D(L + R) + SS(L + R)**
-- `policy_basis` 에 넣을 근거 모양 (camelCase)
-  `{"expectedUseReorderDays", "expectedUseTargetDays", "safetyStock", "incoming", "incomingWithinLead", "leadTimeDays", "reviewDays", "reorderExtraDays", "reorderPoint", "targetQty", "safetyMethod": "rss", "dataUntil"}`
+- 실제 계산 · 저장은 Spring 이 한다: [`InventoryPolicyCalculator`](../../../backend/src/main/java/com/nansogong/service/InventoryPolicyCalculator.java). **`policy_basis` 키는 그 클래스가 기준이다** (여유 재고는 검토 기준 · 목표 기준을 따로 남기고, 계산하지 못하면 `reason` 을 남긴다)
+  - 입고 예정(`incoming` · `incomingWithinLead`)은 넣지 않는다. 발주 쪽 필요량 계산(4장)에서 쓴다
+  - 이 폴더 `policy.py` 가 출력하는 근거 JSON 은 실험용 예시다
 
 ## 4. 추천 발주 수량 (UF-12)
 
