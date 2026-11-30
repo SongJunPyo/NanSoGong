@@ -40,6 +40,7 @@
 | 매출 | `SalesService.markDeductStatus(salesOrderItemId, status, processingError)` | 차감 결과(`DONE` · `NEEDS_FIX` · `SKIPPED`)를 부르는 쪽 트랜잭션에 함께 기록한다 (트랜잭션 밖이면 `IllegalTransactionStateException`). 단독으로 불려도 주문 행을 먼저 잠근 뒤 상태를 읽어서, 동시에 와도 `DONE` 이후 전환은 거부된다. 바뀐 칸만 저장한다 ([판매 → 재고 차감](#판매--재고-차감) 10 · 17) |
 | 매출 | `SalesService.findItemIdsByDeductStatus(status, afterId, limit)` | 차감 상태별 판매 항목 번호 중 `afterId` 보다 큰 것을 번호 순으로 `limit` 개 (차감 작업이 끝까지 넘겨 보는 용도, 잠그지 않음) |
 | 매출 | `SalesService.findDeductedItemsWithCancel(updatedSince, afterId, limit)` | `DONE` 이고 취소가 있으며 그 뒤에 바뀐 항목 중 번호가 `afterId` 보다 큰 것 → `SalesCanceledItem` (번호 · 누적 취소 수량). 번호 순. 다음 페이지는 마지막 번호를 `afterId` 로 (처음은 0) |
+| 매출 | `SalesSummaryService.sumByPosMenu(storeId, from, to)` | 기간 판매를 (POS 연동, POS 메뉴 코드)별로 → `SalesMenuSales` (판매량 Σ(수량 − 취소 수량) · 매출(반올림 전, [매출 집계](#매출-집계) 1) · 마지막 POS 이름) + 받은 범위 · 기간 중 받은 날 수 (#116 메뉴 분석). 옵션은 줄 안이라 따로 세지 않는다. 매장 권한 · 기간 검사는 부르는 쪽이 한다 |
 | 연동 | `IntegrationService.checkPosIntegration(storeId, integrationId)` | 이 매장의 POS 연동(`TOSS_PLACE`)이 아니면(없음 · 다른 매장 · 다른 종류) 400. `status` 는 보지 않는다 (연결 해제 후 데이터 보존 범위 미정) |
 | 연동 | `IntegrationService.getConnections(storeId, IntegrationProvider)` | 매장의 그 종류 연동들의 연결 상태 `List<IntegrationConnectionResponse>` (번호 · 종류 · 상태 · 마지막 동기화 시각, 번호 순). 없으면 빈 목록. 매장 권한은 부르는 쪽이 확인한다 |
 | 메뉴 | `MenuService.resolve(storeId, integrationId, posMenuCode, List<String> optionCodes)` | 그 POS 연동의 연결로 코드 → `menuId` 와 옵션별 `menuId` (못 찾으면 null) |
@@ -194,6 +195,21 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계다. API는 `POST /api/stores/{stor
   - 옵션 레시피는 기본 레시피 대비 증감량이다. 빈 목록으로 저장하면 옵션 레시피를 지운다 (재료 변화 없음).
   - 기본 레시피 + 옵션 1개를 주문 유형(매장 / 포장 · 배달)마다 더해 음수가 되는 품목이 있으면 400. 옵션을 저장할 때는 지금 기본 레시피와, 기본 레시피를 저장할 때는 지금 옵션들과 맞춰 본다. 0이 되는 것은 된다 (예: 디카페인 변경의 원두 −18).
   - 옵션 여러 개 · 수량 2 이상을 함께 고른 판매에서 생기는 음수는 저장할 때 막을 수 없어서 판매 차감이 `NEEDS_FIX` 로 둔다.
+
+## 메뉴 분석
+
+메뉴 탭의 인기 · 부진 메뉴 분석(UF-16 1단계, 구현-4-4, #116)이다. API는 `GET /api/stores/{storeId}/menus/analysis?from=&to=&category=` 다. 판매 변화를 특정 추천의 성과로 연결하지 않는다.
+
+1. 기간은 시작일 · 종료일을 포함해 1 ~ 366일이다. 비교 기간은 **바로 앞 같은 길이**다 (11-18 ~ 11-24 → 11-11 ~ 11-17).
+2. 판매는 매출 쪽 `sumByPosMenu` 로 받고, POS 메뉴 코드를 **지금 기본 메뉴 연결**(`resolveBaseMenus`)로 앱 메뉴에 묶는다 ([매출 집계](#매출-집계) 11). 판매 줄의 `menu_id` 는 쓰지 않아서 연결을 바꾸면 지난 판매도 새 메뉴로 센다. 같은 앱 메뉴에 연결된 코드가 여럿이면(POS 연동이 둘 등) 더한다.
+3. 판매량 = Σ(수량 − 취소 수량), 매출은 매출 집계 1 · 2 (메뉴별 합을 원 단위로 반올림). 옵션 판매는 따로 세지 않는다.
+4. 행은 이 매장의 기본 메뉴다. 판매가 없으면 0 이고, 비활성(`INACTIVE`) 메뉴는 기준 · 비교 기간에 판매가 있을 때만 넣는다. 정렬은 판매량 → 매출 → 메뉴 번호, 순위는 판매량이 같으면 같다 (1, 1, 3).
+5. 증감률 = (기준 − 비교) ÷ 비교 × 100 (소수 첫째 자리). 비교 기간 판매가 0 이거나 받지 못했으면 `null`. 매출 비중은 메뉴 행 매출 합 중 비중이다 (분류로 거르면 거른 메뉴 기준).
+6. **받지 못한 날은 0 이 아니다** (매출 집계 10). 기준 기간에 받은 날이 하나도 없으면 판매량 · 매출 · 합계 · 순위는 `null`, 비교 기간도 같다. 두 기간을 모두 받았는지(`received` · `previousReceived`)와 받은 범위를 함께 준다.
+7. **인기 메뉴** = 대상 중 판매량 상위 3개(판매량 0 제외), **부진 메뉴** = 대상 중 증감률이 음수인 것을 많이 줄어든 순으로 3개.
+   - 대상(`eligible`)이 아닌 이유(`excludedReason`): `NOT_ON_SALE`(비활성) · `NOT_RECEIVED`(기준 또는 비교 기간에 받지 못한 날이 있음) · `NO_PREVIOUS_SALES`(비교 기간 판매 없음, 신메뉴 등). 품절(`SOLD_OUT`)은 대상이다.
+8. 앱 메뉴에 연결되지 않은 POS 코드는 `unlinked` 로 따로 준다 (기준 기간 판매량 · 매출 · 마지막 POS 이름). 기본 메뉴 행이 `EXCLUDED` 면 제외, 그 밖은 미연결이다. 순위 · 합계 · 인기 · 부진에는 넣지 않고, 분류로 거르면 빈 목록이다.
+9. 아직 하지 않은 것: 날씨별 판매(날짜별 날씨 저장 없음), 출시 직후 · 시즌 메뉴 제외(출시일 · 시즌 칸 없음, 대신 7의 `NO_PREVIOUS_SALES`).
 
 ## POS 메뉴 연결
 

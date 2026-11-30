@@ -69,6 +69,31 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
     @Query(value = "SELECT to_char(MIN(business_date), 'YYYY-MM-DD') FROM sales_order WHERE store_id = :storeId", nativeQuery = true)
     String findFirstBusinessDate(@Param("storeId") Long storeId);
 
+    /**
+     * 기간(영업일) 판매를 (POS 연동, POS 메뉴 코드)별로 묶은 판매량 · 매출 (반올림 전, #116 메뉴 분석).
+     * 판매량 = Σ(quantity − canceled_quantity), 매출은 줄 기준 순매출 (domain.md 매출 집계 1). 옵션은 줄 안(options)이라 따로 세지 않는다.
+     * posName 은 그 코드의 가장 최근 판매 줄 이름. 판매가 있는 코드만 나온다
+     */
+    @Query(value = """
+            SELECT so.integration_id AS "integrationId", soi.pos_menu_code AS "posMenuCode",
+                   (array_agg(soi.menu_name ORDER BY so.ordered_at DESC, soi.sales_order_item_id DESC))[1] AS "posName",
+                   SUM(soi.quantity - soi.canceled_quantity) AS "quantity",
+                   SUM(soi.amount * (soi.quantity - soi.canceled_quantity) / soi.quantity) AS "salesAmount"
+            FROM sales_order so
+            JOIN sales_order_item soi ON soi.sales_order_id = so.sales_order_id
+            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to
+            GROUP BY so.integration_id, soi.pos_menu_code
+            """, nativeQuery = true)
+    List<MenuSum> sumByPosMenuCode(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to);
+
+    interface MenuSum {
+        Long getIntegrationId();
+        String getPosMenuCode();
+        String getPosName();
+        Long getQuantity();
+        BigDecimal getSalesAmount();
+    }
+
     /** 묶음 하나의 합계 (반올림 전). bucket 은 'YYYY-MM-DD' 또는 시 'HH' */
     interface SalesSum {
         String getBucket();
