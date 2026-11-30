@@ -50,7 +50,9 @@ export default function DirectOrderPage() {
       await navigator.clipboard.writeText(`${product} ${qty}${unit} · 예상 ${won(price)}원`)
       setCopied(true)
     } catch {
+      // 클립보드는 https · localhost 에서만 된다 (http 인 dev 등). 조용히 실패하지 않게 직접 선택하도록 안내
       setCopied(false)
+      toast('복사가 안 됐어요. 위 주문 조건을 길게 눌러 직접 선택해 주세요.', { tone: 'error' })
     }
   }
 
