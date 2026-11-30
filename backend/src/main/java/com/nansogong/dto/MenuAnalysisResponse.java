@@ -42,7 +42,7 @@ public record MenuAnalysisResponse(
      * @param rank           판매량 순위 (같으면 같은 순위: 1, 1, 3). 판매량이 null 이면 null
      * @param quantity       판매량 Σ(수량 − 취소 수량). 기준 기간에 받은 날이 없으면 null, 판매가 없으면 0
      * @param revenue        매출 (줄 기준 순매출, 원 단위)
-     * @param changeRate     판매량 증감률 % (소수 첫째 자리). 비교 기간 판매가 0 · 받지 못했으면 null
+     * @param changeRate     판매량 증감률 % (소수 첫째 자리). 기준 · 비교 기간을 모두 받았을 때만 계산. 받지 못한 날이 있거나 비교 기간 판매가 0 이면 null
      * @param revenueShare   메뉴 행 매출 합 중 비중 % (소수 첫째 자리). 합이 0 이면 null
      * @param eligible       인기 · 부진 대상인지
      * @param excludedReason 대상이 아니면 이유: NOT_ON_SALE(판매 중지) · NOT_RECEIVED(받지 못한 날이 있음) · NO_PREVIOUS_SALES(비교 기간 판매 없음)

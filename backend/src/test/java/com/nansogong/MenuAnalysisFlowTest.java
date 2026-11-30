@@ -32,6 +32,7 @@ import java.util.UUID;
 
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.empty;
+import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -195,6 +196,18 @@ class MenuAnalysisFlowTest {
                 .andExpect(jsonPath("$.menus[0].previousQuantity").value(nullValue()))
                 .andExpect(jsonPath("$.menus[0].excludedReason").value("NOT_RECEIVED"))
                 .andExpect(jsonPath("$.popular").value(empty()));
+        // 11-14 ~ 11-20 기준이면 비교 기간 11-07 ~ 11-13 중 11-11 부터만 받음 → 판매량은 보이지만 증감률은 계산하지 않는다
+        //   (아메리카노 비교 4잔 · 기준 8잔이라 계산하면 +100% 로 보인다)
+        analyze("2026-11-14", "2026-11-20")
+                .andExpect(jsonPath("$.received").value(true))
+                .andExpect(jsonPath("$.previousReceived").value(false))
+                .andExpect(jsonPath("$.menus[0].name").value("아메리카노"))
+                .andExpect(jsonPath("$.menus[0].quantity").value(8))
+                .andExpect(jsonPath("$.menus[0].previousQuantity").value(4))
+                .andExpect(jsonPath("$.menus[0].changeRate").value(nullValue()))
+                .andExpect(jsonPath("$.menus[*].changeRate").value(everyItem(nullValue())))
+                .andExpect(jsonPath("$.menus[0].excludedReason").value("NOT_RECEIVED"))
+                .andExpect(jsonPath("$.poor").value(empty()));
     }
 
     @Test
@@ -202,8 +215,24 @@ class MenuAnalysisFlowTest {
         Long other = memberRepository.save(Member.create("a" + UUID.randomUUID().toString().substring(0, 20), "hash", "옆", "010-0000-0001")).getId();
         mvc.perform(get(url).param("from", "2026-11-18").param("to", "2026-11-24").with(jwt().jwt(j -> j.subject(String.valueOf(other)))))
                 .andExpect(status().isForbidden());
-        analyze("2026-11-24", "2026-11-18").andExpect(status().isBadRequest());
-        analyze("2025-01-01", "2026-01-02").andExpect(status().isBadRequest());     // 367일
+        mvc.perform(get(url).param("from", "2026-11-18").param("to", "2026-11-24").with(jwt().jwt(j -> j.subject(String.valueOf(other)))))
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"))
+                .andExpect(jsonPath("$.message").isNotEmpty());
+        analyze("2026-11-24", "2026-11-18")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_PERIOD"))
+                .andExpect(jsonPath("$.message").value("시작일이 종료일보다 늦어요. 기간을 다시 골라 주세요"));
+        analyze("2025-01-01", "2026-01-02")                                       // 367일
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("PERIOD_TOO_LONG"))
+                .andExpect(jsonPath("$.message").value("분석 기간은 366일까지 고를 수 있어요"));
+        analyze("2026-11-18", "abc")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").isNotEmpty());
+        mvc.perform(get(url).param("from", "2026-11-18").with(jwt().jwt(j -> j.subject(String.valueOf(memberId)))))   // to 없음
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         analyze("2025-01-01", "2025-12-31").andExpect(status().isOk());             // 365일
         mvc.perform(get(url).param("from", "2026-11-18").param("to", "2026-11-24")).andExpect(status().isUnauthorized());
     }

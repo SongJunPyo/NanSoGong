@@ -2,6 +2,7 @@ package com.nansogong.service;
 
 import com.nansogong.dto.MenuAnalysisResponse;
 import com.nansogong.dto.SalesMenuSales;
+import com.nansogong.exception.MenuAnalysisException;
 import com.nansogong.model.Menu;
 import com.nansogong.model.MenuSaleStatus;
 import com.nansogong.model.MenuType;
@@ -13,7 +14,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -34,7 +34,8 @@ import java.util.stream.Collectors;
  * <ul>
  *   <li>판매는 매출 쪽 계약(SalesSummaryService.sumByPosMenu)으로 받는다. 판매 엔티티 · 저장소를 직접 쓰지 않는다</li>
  *   <li>POS 메뉴 코드를 지금 기본 메뉴 연결(MenuService.resolveBaseMenus)로 앱 메뉴에 묶는다 (매출 집계 11). 판매 줄의 menu_id 는 쓰지 않는다</li>
- *   <li>비교 기간은 바로 앞 같은 길이. 받지 못한 날을 0 으로 보지 않는다 (매출 집계 10)</li>
+ *   <li>비교 기간은 바로 앞 같은 길이. 받지 못한 날을 0 으로 보지 않는다 (매출 집계 10). 증감률은 두 기간을 모두 받았을 때만 계산한다</li>
+ *   <li>잘못된 기간은 MenuAnalysisException(code) → MenuAnalysisExceptionHandler 가 { code, message } 로 응답</li>
  * </ul>
  */
 @Service
@@ -55,11 +56,11 @@ public class MenuAnalysisService {
     public MenuAnalysisResponse analyze(Long memberId, Long storeId, LocalDate from, LocalDate to, String category) {
         storeService.checkOwner(memberId, storeId);
         if (from.isAfter(to)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "시작일이 종료일보다 늦습니다");
+            throw new MenuAnalysisException(HttpStatus.BAD_REQUEST, "INVALID_PERIOD", "시작일이 종료일보다 늦어요. 기간을 다시 골라 주세요");
         }
         long days = ChronoUnit.DAYS.between(from, to) + 1;
         if (days > MAX_DAYS) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "분석 기간은 " + MAX_DAYS + "일까지입니다");
+            throw new MenuAnalysisException(HttpStatus.BAD_REQUEST, "PERIOD_TOO_LONG", "분석 기간은 " + MAX_DAYS + "일까지 고를 수 있어요");
         }
         LocalDate previousTo = from.minusDays(1);
         LocalDate previousFrom = from.minusDays(days);
@@ -68,6 +69,7 @@ public class MenuAnalysisService {
         SalesMenuSales previous = salesSummaryService.sumByPosMenu(storeId, previousFrom, previousTo);
         boolean hasCurrent = current.receivedDays() > 0;
         boolean hasPrevious = previous.receivedDays() > 0;
+        boolean comparable = current.fullyReceived() && previous.fullyReceived();   // 증감률은 두 기간을 모두 받았을 때만
 
         // POS 코드 → 앱 기본 메뉴 (연동마다, 기준 · 비교 기간 코드를 한 번에)
         Map<Long, Set<String>> codesByIntegration = new HashMap<>();
@@ -116,7 +118,7 @@ public class MenuAnalysisService {
                     : null;
             rows.add(new MenuAnalysisResponse.Row(hasCurrent ? rank : null, menu.getId(), menu.getName(), menu.getCategory(),
                     menu.getSaleStatus(), quantity, hasCurrent ? won(t.revenue) : null, previousQuantity,
-                    hasCurrent && previousQuantity != null ? rate(t.quantity - b.quantity, b.quantity) : null,
+                    comparable ? rate(t.quantity - b.quantity, b.quantity) : null,
                     totalRaw == null ? null : rate(t.revenue, totalRaw),
                     reason == null, reason));
         }
