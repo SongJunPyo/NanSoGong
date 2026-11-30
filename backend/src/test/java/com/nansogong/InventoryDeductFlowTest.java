@@ -3,6 +3,7 @@ package com.nansogong;
 import com.nansogong.dto.PosOrder;
 import com.nansogong.dto.PosOrder.Line;
 import com.nansogong.dto.PosOrder.Option;
+import com.nansogong.dto.RecipeSaveRequest;
 import com.nansogong.model.Integration;
 import com.nansogong.model.IntegrationProvider;
 import com.nansogong.model.InventoryItem;
@@ -40,6 +41,7 @@ import com.nansogong.repository.StoreRepository;
 import com.nansogong.service.InventoryDeductJob;
 import com.nansogong.service.InventoryDeductService;
 import com.nansogong.service.InventoryStockService;
+import com.nansogong.service.RecipeService;
 import com.nansogong.service.SalesService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -71,6 +73,7 @@ class InventoryDeductFlowTest {
     @Autowired SalesService salesService;
     @Autowired InventoryDeductService inventoryDeductService;
     @Autowired InventoryStockService inventoryStockService;
+    @Autowired RecipeService recipeService;
     @Autowired MemberRepository memberRepository;
     @Autowired StoreRepository storeRepository;
     @Autowired IntegrationRepository integrationRepository;
@@ -391,6 +394,21 @@ class InventoryDeductFlowTest {
         assertThat(item(newest).getDeductStatus()).isEqualTo(SalesDeductStatus.DONE);
         assertThat(unfixed).allSatisfy(id -> assertThat(item(id).getDeductStatus()).isEqualTo(SalesDeductStatus.NEEDS_FIX));
         assertThat(stock(milkId)).isEqualByComparingTo("9600");
+    }
+
+    @Test
+    void 레시피보다_먼저_팔린_신메뉴는_첫_레시피를_저장하면_재시도에서_차감된다() {
+        // M600 신메뉴: 판매(ORDERED) 뒤에 사장님이 레시피를 처음 저장한다
+        Long sale = save("P-1", SalesOrderStatus.COMPLETED, line("M600", 2));
+        runJob();
+        assertThat(item(sale).getDeductStatus()).isEqualTo(SalesDeductStatus.NEEDS_FIX);
+
+        recipeService.saveRecipe(memberId, storeId, newMenuId, new RecipeSaveRequest(
+                List.of(new RecipeSaveRequest.Line(milkId, new BigDecimal("150"), null))));
+        job.retryNeedsFix();
+
+        assertThat(item(sale).getDeductStatus()).isEqualTo(SalesDeductStatus.DONE);
+        assertThat(stock(milkId)).isEqualByComparingTo("9700");   // 150 × 2
     }
 
     @Test
