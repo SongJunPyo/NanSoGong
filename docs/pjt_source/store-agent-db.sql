@@ -286,6 +286,7 @@ CREATE TABLE recipe_item (
   source          VARCHAR(20) NOT NULL CHECK (source IN ('AI_DRAFT', 'OWNER')),
   valid_from      TIMESTAMPTZ NOT NULL,
   valid_to        TIMESTAMPTZ,
+  suggestion_id   BIGINT,   -- FK → suggestion 은 suggestion 표 뒤에서 건다 (V202611301800)
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (menu_id, item_id, valid_from),
@@ -302,6 +303,7 @@ COMMENT ON COLUMN recipe_item.applies_to IS 'ALL 전체 / DINE_IN 매장 / TAKEO
 COMMENT ON COLUMN recipe_item.source IS 'AI_DRAFT AI초안 / OWNER 사장님. AI 초안을 고치지 않고 저장했는지 구분';
 COMMENT ON COLUMN recipe_item.valid_from IS '적용 시작 시각';
 COMMENT ON COLUMN recipe_item.valid_to IS '적용 종료 시각 (미포함). NULL이면 종료 미정';
+COMMENT ON COLUMN recipe_item.suggestion_id IS '이 레시피를 저장할 때 본 AI 제안 (레시피 초안). 직접 만든 레시피는 NULL';
 COMMENT ON COLUMN recipe_item.created_at IS '생성 시각';
 COMMENT ON COLUMN recipe_item.updated_at IS '수정 시각 (앱에서 갱신)';
 
@@ -511,6 +513,9 @@ COMMENT ON COLUMN suggestion.langsmith_trace_id IS 'AI 추적 연결값. 서비�
 COMMENT ON COLUMN suggestion.added_menu_id IS '메뉴 제안으로 추가한 기본 메뉴. 다른 유형은 NULL';
 COMMENT ON COLUMN suggestion.created_at IS '생성 시각';
 COMMENT ON COLUMN suggestion.updated_at IS '수정 시각 (앱에서 갱신)';
+
+-- 레시피 저장 시 본 AI 제안 (V202611301800, #83). recipe_item 이 suggestion 보다 앞에 있어서 여기서 건다
+ALTER TABLE recipe_item ADD FOREIGN KEY (suggestion_id) REFERENCES suggestion (suggestion_id);
 
 -- ----------------------------------------------------------------------
 -- approval: 사용자의 승인·보류·반려 결정
