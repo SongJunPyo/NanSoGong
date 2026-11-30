@@ -16,7 +16,6 @@ import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.StoreRepository;
 import com.nansogong.service.MenuService;
 import com.nansogong.service.RecipeService;
-import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,18 +35,11 @@ import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.math.BigDecimal;
-import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -60,7 +52,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * POS 메뉴 연결 흐름 (#94): POS 메뉴 불러오기 → 미연결 목록 · 후보 → 연결 · 제외 → 판매 차감용 resolve 까지.
- * POS 는 가짜 HTTP 서버가 커밋된 목업(mock/mappings/pos.json)의 GET /pos/v1/menus 응답을 그대로 돌려준다 (메뉴 5개 · 옵션 3개).
+ * POS 는 가짜 HTTP 서버(FakePosMenus)가 커밋된 목업(mock/mappings/pos.json)의 응답을 그대로 돌려준다 (메뉴 5개 · 옵션 3개).
+ * 판매 저장 → 차감까지는 커밋이 필요해서 PosMenuMappingDeductFlowTest 에 따로 둔다.
  */
 @SpringBootTest
 @Import(TestcontainersConfig.class)
@@ -68,20 +61,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class PosMenuMappingFlowTest {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    private static final String MOCK_MENUS = mockMenusBody();
-    private static final AtomicReference<String> BODY = new AtomicReference<>(MOCK_MENUS);
-    private static final AtomicInteger STATUS = new AtomicInteger(200);
-    private static final AtomicInteger CALLS = new AtomicInteger();
-    private static final HttpServer POS = fakePos();
+    private static final FakePosMenus POS = new FakePosMenus();
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
-        registry.add("app.external.pos-base-url", () -> "http://127.0.0.1:" + POS.getAddress().getPort() + "/pos/v1");
+        registry.add("app.external.pos-base-url", POS::baseUrl);
     }
 
     @AfterAll
     static void stop() {
-        POS.stop(0);
+        POS.stop();
     }
 
     @Autowired WebApplicationContext context;
@@ -100,9 +89,7 @@ class PosMenuMappingFlowTest {
 
     @BeforeEach
     void setUp() {
-        BODY.set(MOCK_MENUS);
-        STATUS.set(200);
-        CALLS.set(0);
+        POS.reset();
         mockMvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
 
         memberId = newMember();
@@ -157,7 +144,7 @@ class PosMenuMappingFlowTest {
         sync();
         map(row(list(""), "M001", ""), americanoId);
 
-        BODY.set("""
+        POS.body.set("""
                 {"menus":[
                   {"posMenuId":"M001","name":"아메리카노 (ICE)","options":[{"posOptionId":"O001","name":"샷 추가"}]},
                   {"posMenuId":"M006","name":"아인슈페너"}
@@ -178,21 +165,21 @@ class PosMenuMappingFlowTest {
 
     @Test
     void POS_가_실패하면_503_응답이_틀리면_502_아무것도_저장하지_않는다() throws Exception {
-        STATUS.set(500);
+        POS.status.set(500);
         sync().andExpect(status().isServiceUnavailable());
 
-        STATUS.set(200);
-        BODY.set("""
+        POS.status.set(200);
+        POS.body.set("""
                 {"menus":[{"posMenuId":"M001","name":"아메리카노"},{"posMenuId":"M001","name":"아이스 아메리카노"}]}""");
         sync().andExpect(status().isBadGateway());                                   // 같은 메뉴 코드 두 번
 
-        BODY.set("{\"menus\":[{\"posMenuId\":\"M001\",\"name\":\"" + "가".repeat(101) + "\"}]}");
+        POS.body.set("{\"menus\":[{\"posMenuId\":\"M001\",\"name\":\"" + "가".repeat(101) + "\"}]}");
         sync().andExpect(status().isBadGateway());                                   // 이름 100자 초과: 일부만 저장하지 않는다
 
-        BODY.set("{\"menus\":[{\"posMenuId\":\"M001\",\"name\":\"아메리카노\",\"options\":[{\"posOptionId\":\" \",\"name\":\"샷\"}]}]}");
+        POS.body.set("{\"menus\":[{\"posMenuId\":\"M001\",\"name\":\"아메리카노\",\"options\":[{\"posOptionId\":\" \",\"name\":\"샷\"}]}]}");
         sync().andExpect(status().isBadGateway());                                   // 빈 옵션 코드
 
-        BODY.set("not json");
+        POS.body.set("not json");
         sync().andExpect(status().isBadGateway());
 
         assertThat(rowCount()).isZero();
@@ -310,14 +297,14 @@ class PosMenuMappingFlowTest {
     void 남의_매장은_403_POS_가_아닌_연동은_400_다른_연동의_행은_404() throws Exception {
         sync();
         Long mappingId = row(list(""), "M001", "").get("mappingId").asLong();
-        CALLS.set(0);
+        POS.calls.set(0);
 
         Long intruder = newMember();
         mockMvc.perform(as(post(base + "/sync"), intruder)).andExpect(status().isForbidden());
         mockMvc.perform(as(get(base), intruder)).andExpect(status().isForbidden());
         mockMvc.perform(as(put(base + "/" + mappingId), intruder).contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"EXCLUDED\"}"))
                 .andExpect(status().isForbidden());
-        assertThat(CALLS.get()).isZero();                                            // 권한 확인이 POS 호출보다 먼저
+        assertThat(POS.calls.get()).isZero();                                            // 권한 확인이 POS 호출보다 먼저
 
         Long bankId = integrationRepository.save(Integration.connect(storeId, IntegrationProvider.OPEN_BANKING, "OB-MAP-" + storeId, "test/bank")).getId();
         mockMvc.perform(as(post("/api/stores/" + storeId + "/integrations/" + bankId + "/pos-menu-mappings/sync"), memberId))
@@ -384,38 +371,5 @@ class PosMenuMappingFlowTest {
     private Long newMember() {
         return memberRepository.save(
                 Member.create("p" + UUID.randomUUID().toString().substring(0, 20), "hash", "테스트", "010-0000-0000")).getId();
-    }
-
-    /** 커밋된 목업의 GET /pos/v1/menus 응답 본문 */
-    private static String mockMenusBody() {
-        try {
-            JsonNode mappings = JSON.readTree(Files.readString(Path.of("..", "mock", "mappings", "pos.json"), StandardCharsets.UTF_8)).get("mappings");
-            for (JsonNode mapping : mappings) {
-                if ("/pos/v1/menus".equals(mapping.at("/request/urlPath").asString()) && "GET".equals(mapping.at("/request/method").asString())) {
-                    return mapping.at("/response/jsonBody").toString();
-                }
-            }
-            throw new IllegalStateException("목업에 GET /pos/v1/menus 가 없습니다");
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
-    }
-
-    private static HttpServer fakePos() {
-        try {
-            HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            server.createContext("/pos/v1/menus", exchange -> {
-                CALLS.incrementAndGet();
-                byte[] bytes = BODY.get().getBytes(StandardCharsets.UTF_8);
-                exchange.getResponseHeaders().add("Content-Type", "application/json");
-                exchange.sendResponseHeaders(STATUS.get(), bytes.length);
-                exchange.getResponseBody().write(bytes);
-                exchange.close();
-            });
-            server.start();
-            return server;
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
     }
 }
