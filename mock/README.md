@@ -10,7 +10,7 @@ API 키가 없어도, 실제 POS · 거래처가 없어도 팀원 모두가 같�
 | `/kakao/v2/local/search/address.json` | 주소 → 위경도 | 구현-1-13 | 카카오 `dapi.kakao.com/v2/local/search/address.json` |
 | `/holiday/getRestDeInfo` | 특일 정보(공휴일) | 구현-2-5 | 공공데이터포털 `apis.data.go.kr/B090041/openapi/service/SpcdeInfoService` |
 | `/tour/searchFestival2` | 한국관광공사 주변 행사 조회 원천 | 구현-2-5 | 공공데이터포털 `apis.data.go.kr/B551011/KorService2` |
-| `/naver/v1/datalab/search` | 네이버 데이터랩 검색어 트렌드 | 구현-4-5 | `openapi.naver.com/v1/datalab/search` |
+| `/naver/v1/datalab/search` | 네이버 데이터랩 검색어 트렌드 | 구현-4-5 | NAVER API HUB `naverapihub.apigw.ntruss.com/search-trend/v1/search` |
 | `/pos/v1/menus`, `/pos/v1/orders`, `/pos/v1/coupons` | POS (메뉴 · 주문 · 쿠폰 등록) | 구현-1-7, 1-9, 1-14, UF-07 | MVP 는 목업 (토스플레이스 · 페이히어는 향후) |
 | `/supplier/v1/products`, `/orders`, `/claims` | 가상 거래처 (품목 · 발주 · 정정 요청) | 구현-1-10, 3-9, 3-11, 3-14 | MVP 는 목업 |
 | `/mydata/v1/transactions` | 마이데이터 계좌 거래내역 | 구현-1-8 | MVP 는 목업 |
@@ -26,7 +26,7 @@ API 키가 없어도, 실제 POS · 거래처가 없어도 팀원 모두가 같�
 | 휴업 사업자 | `b_no` = `7777777777` | 구현-1-2 |
 | 진위확인 불일치 | `b_no` = `8888888888` | 구현-1-2 |
 | 기상청 장애 | `nx=0` | 구현-1-13 마지막 값 표시 |
-| 데이터랩 인증 실패 | `X-Naver-Client-Id` 헤더 빼기 | 키 누락 처리 |
+| 데이터랩 인증 실패 | `X-NCP-APIGW-API-KEY-ID` 또는 `X-NCP-APIGW-API-KEY` 헤더 빼기 | 키 누락 처리 |
 | 발주 품절 | 헤더 `X-Mock-Scenario: out-of-stock` | 구현-3-9 신규 판매처 탐색 |
 | 발주 일부만 접수 | 헤더 `X-Mock-Scenario: partial` | 구현-6-6 부분 성공 |
 | 응답 30초 지연 | 헤더 `X-Mock-Scenario: timeout` (발주 · 쿠폰 등록) | 구현-6-6 '결과 확인 중' |
@@ -72,6 +72,8 @@ API 키가 없어도, 실제 POS · 거래처가 없어도 팀원 모두가 같�
   - `response-lost`: `P-1001`/`OPT-WHOLE` 1개, 결제 26,000원 (상품 23,000 + 배송비 3,000)
 
 ## 사용법
+
+네이버 트렌드 목업은 API HUB 인증 헤더 두 개를 확인하고, 요청한 모든 검색어 묶음·검색어를 돌려준다. 일간은 시작일, 주간은 그 주 월요일, 월간은 그 달 1일에 지수 `100`인 점 하나를 반환하는 시연 예시다. 실제 검색량·관심도 판단에 사용하지 않는다. 기본 앱은 설정된 실제 키가 있어도 목업에 가짜 인증 정보만 보낸다. 조회 계약은 [메뉴 검색 관심도](../docs/rules/backend.md#메뉴-검색-관심도-조회)를 따른다.
 
 - 등록된 스텁 목록: http://localhost:8089/__admin/mappings
 - 받은 요청 기록 (내 서버가 무엇을 보냈는지 확인): http://localhost:8089/__admin/requests
