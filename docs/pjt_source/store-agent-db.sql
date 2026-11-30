@@ -13,6 +13,7 @@
 --    - V202611271730__make_suggestion_version_unique_per_store.sql  suggestion UQ 에 store_id 추가 → suggestion 표 안에 반영
 --    - V202611291100__add_bank_transaction_store_txn_at_index.sql  bank_transaction (store_id, txn_at) 인덱스 → bank_transaction 표 안에 반영
 --    - V202611301140__add_sales_order_store_business_date_index.sql  sales_order (store_id, business_date) 인덱스 → sales_order 표 안에 반영
+--    - V202611302000__add_inventory_transaction_sales_order_item_index.sql  inventory_transaction (sales_order_item_id) 인덱스 → inventory_transaction 표 안에 반영
 -- 🚨 마이그레이션은 머지 후 절대 고치지 않습니다. 표를 바꿀 때는 새 마이그레이션 파일을 추가하고, 이 설계 문서에도 같은 변경을 반영합니다.
 --
 -- 11/24 계약 적용 내용
@@ -689,6 +690,8 @@ CREATE TABLE inventory_transaction (
   created_at                         TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (idempotency_key, item_id)
 );
+-- 판매 항목별 장부 조회(재료 원가 · 취소 환원)용 (V202611302000)
+CREATE INDEX idx_inventory_transaction_sales_order_item ON inventory_transaction (sales_order_item_id);
 
 COMMENT ON TABLE inventory_transaction IS '재료별 재고 변동 장부와 판매 원가 사본';
 COMMENT ON COLUMN inventory_transaction.inventory_transaction_id IS '변동 ID';
