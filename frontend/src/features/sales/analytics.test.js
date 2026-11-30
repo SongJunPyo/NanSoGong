@@ -87,3 +87,14 @@ test('예상 매출 곡선은 점을 지나고, 꼭짓점에서 값보다 튀어
   assert.ok(controlYs.every((v) => v <= 30 && v >= 5))
   assert.equal(curveSalesPath([{ x: 0, y: 1 }]), 'M 0 1')
 })
+
+test('그래프에서 누른 위치는 그릴 때와 같은 기준으로 날짜를 고른다 (왼쪽 여백 포함)', async () => {
+  const { indexAtX } = await import('./analytics.js')
+  // 첫 점 x = 54(세로축 44 + 여백 10), 간격 9px (휴대폰), 30일
+  const g = { start: 54, step: 9, count: 30 }
+  assert.equal(indexAtX(54, g), 0)        // 11.1 점을 누르면 11.1
+  assert.equal(indexAtX(54 + 9 * 5, g), 5)
+  assert.equal(indexAtX(58, g), 0)        // 반 칸이 안 되면 그대로
+  assert.equal(indexAtX(0, g), 0)
+  assert.equal(indexAtX(9999, g), 29)
+})

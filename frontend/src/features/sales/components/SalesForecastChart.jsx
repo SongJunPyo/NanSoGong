@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { curveSalesPath, formatSalesDate } from '@/features/sales/analytics'
+import { curveSalesPath, formatSalesDate, indexAtX } from '@/features/sales/analytics'
 import { won } from '@/lib/format'
 
 const H = 260 // 그래프 높이 (px)
@@ -35,6 +35,7 @@ export default function SalesForecastChart({ model }) {
   const boxRef = useRef(null)
   const [width, setWidth] = useState(720)
   const [active, setActive] = useState(null)
+  const pointerFocus = useRef(false) // 눌러서 들어온 초점이면 onFocus 가 누른 날짜를 덮어쓰지 않게
   const uid = useId().replaceAll(':', '')
 
   useEffect(() => {
@@ -71,8 +72,8 @@ export default function SalesForecastChart({ model }) {
   const sel = active === null ? null : points[active]
   const pick = (clientX) => {
     const rect = boxRef.current.getBoundingClientRect()
-    const i = Math.round((clientX - rect.left - PAD.left) / (step || 1))
-    setActive(Math.max(0, Math.min(rows.length - 1, i)))
+    // 그릴 때와 같은 기준: 첫 점 x = PAD.left + GAP (x(0)), 간격 = step
+    setActive(indexAtX(clientX - rect.left, { start: x(0), step, count: rows.length }))
   }
 
   return (
@@ -88,10 +89,11 @@ export default function SalesForecastChart({ model }) {
         tabIndex={0}
         aria-label="날짜별 실제 · 예상 매출 그래프. 좌우 방향키로 날짜를 확인하세요."
         onPointerMove={(e) => pick(e.clientX)}
-        onPointerDown={(e) => pick(e.clientX)}
+        onPointerDown={(e) => { pointerFocus.current = true; pick(e.clientX) }}
         onPointerLeave={(e) => { if (e.pointerType === 'mouse') setActive(null) }}
-        onFocus={() => setActive(nA - 1)}
-        onBlur={() => setActive(null)}
+        // 키보드(Tab)로 들어왔을 때만 기준일을 고른다. 눌러서 들어온 초점이면 누른 날짜를 그대로 둔다
+        onFocus={() => { if (pointerFocus.current) { pointerFocus.current = false; return } setActive(nA - 1) }}
+        onBlur={() => { pointerFocus.current = false; setActive(null) }}
         onKeyDown={(e) => {
           if (e.key === 'Escape') { setActive(null); return }
           if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return

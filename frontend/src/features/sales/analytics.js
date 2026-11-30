@@ -126,3 +126,12 @@ export function curveSalesPath(points, move = true) {
   }
   return d
 }
+
+/**
+ * 그래프에서 누른 위치(px) → 가장 가까운 날짜 칸 번호. 그래프를 그릴 때와 같은 기준(start · step)을 쓴다
+ *   start: 첫 점의 x (왼쪽 여백 포함), step: 점 사이 간격
+ */
+export function indexAtX(px, { start, step, count }) {
+  if (count <= 1 || !step) return 0
+  return Math.max(0, Math.min(count - 1, Math.round((px - start) / step)))
+}
