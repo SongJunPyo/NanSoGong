@@ -12,6 +12,7 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.UpdateTimestamp;
 
 import java.time.Instant;
@@ -19,8 +20,10 @@ import java.time.Instant;
 /**
  * POS 메뉴 · 옵션 코드 ↔ 앱 메뉴 연결 (pos_menu_mapping 표).
  * 기본 메뉴는 posOptionCode 가 빈 문자열, 옵션은 POS 옵션 코드. 같은 옵션 코드라도 POS 메뉴 코드가 다르면 다른 행이다.
+ * 바뀐 칸만 UPDATE 한다(@DynamicUpdate): 불러오기가 이름만 바꿀 때 그사이 커밋된 연결(status · menu_id)을 옛 값으로 덮어쓰지 않게 (PR #95 리뷰)
  */
 @Entity
+@DynamicUpdate
 @Table(name = "pos_menu_mapping")
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)

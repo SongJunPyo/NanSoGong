@@ -8,6 +8,7 @@ import com.nansogong.model.Member;
 import com.nansogong.model.Menu;
 import com.nansogong.model.MenuSource;
 import com.nansogong.model.PosMappingStatus;
+import com.nansogong.model.PosMenuMapping;
 import com.nansogong.model.Store;
 import com.nansogong.repository.IntegrationRepository;
 import com.nansogong.repository.MemberRepository;
@@ -101,6 +102,35 @@ class PosMenuMappingConcurrencyTest {
         }
         assertThat(jdbc.queryForObject("SELECT status FROM pos_menu_mapping WHERE pos_menu_mapping_id = ?", String.class, shotRowId))
                 .isEqualTo("UNMAPPED");   // 라떼에 연결된 POS 메뉴의 옵션이 아메리카노의 샷을 가리키지 않는다
+    }
+
+    @Test
+    void 불러오기가_이름을_바꾸는_사이에_연결하면_연결이_그대로_남는다() throws Exception {
+        // PR #95 리뷰: 불러오기가 행을 읽은 뒤 → 사장님이 옵션을 연결 · 커밋 → 불러오기가 커밋하면 연결이 UNMAPPED 로 되돌아갔다
+        // (이름만 바꿔도 모든 칸을 다시 써서). 바뀐 칸(이름)만 써야 한다
+        CountDownLatch loaded = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        try {
+            Future<?> sync = pool.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(s -> {
+                PosMenuMapping shot = mappingRepository.findById(shotRowId).orElseThrow();   // 아직 UNMAPPED 로 읽음
+                shot.rename("샷 추가 (+500)");
+                loaded.countDown();
+                awaitQuietly(release);
+            }));
+            assertThat(loaded.await(10, TimeUnit.SECONDS)).isTrue();
+
+            posMenuMappingService.update(memberId, storeId, posId, shotRowId, new PosMenuMappingUpdateRequest(PosMappingStatus.MAPPED, shotId));
+            release.countDown();
+            sync.get(10, TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+        assertThat(jdbc.queryForMap("SELECT status, menu_id, pos_name FROM pos_menu_mapping WHERE pos_menu_mapping_id = ?", shotRowId))
+                .containsEntry("status", "MAPPED")
+                .containsEntry("menu_id", shotId)
+                .containsEntry("pos_name", "샷 추가 (+500)");
     }
 
     @Test
