@@ -83,4 +83,20 @@ public class PosMenuMapping {
         this.menuId = null;
         this.status = PosMappingStatus.EXCLUDED;
     }
+
+    /** 연결 풀기: 다시 미연결로 */
+    public void unmap() {
+        this.menuId = null;
+        this.status = PosMappingStatus.UNMAPPED;
+    }
+
+    /** POS 에서 이름이 바뀌었을 때. 연결 상태 · 메뉴는 그대로 둔다 */
+    public void rename(String posName) {
+        this.posName = posName;
+    }
+
+    /** 옵션 연결이면 true (기본 메뉴 연결은 posOptionCode 가 빈 문자열) */
+    public boolean isOption() {
+        return !posOptionCode.isEmpty();
+    }
 }

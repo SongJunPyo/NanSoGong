@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -29,4 +30,41 @@ public interface MenuRepository extends JpaRepository<Menu, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select m from Menu m where m.id = :menuId and m.storeId = :storeId")
     Optional<Menu> findByIdAndStoreIdForUpdate(@Param("menuId") Long menuId, @Param("storeId") Long storeId);
+
+    /** 이 매장의 메뉴들 (다른 매장 메뉴 번호는 빠진다) */
+    List<Menu> findByStoreIdAndIdIn(Long storeId, Collection<Long> menuIds);
+
+    /**
+     * POS 메뉴 이름과 비슷한 기본 메뉴 (pg_trgm, V1__init.sql). 비활성 메뉴는 뺀다.
+     * 띄어쓰기를 빼고 비교한다: '카페라떼' · '카페 라떼' 는 그대로 비교하면 0.375 밖에 안 나온다.
+     */
+    @Query(value = """
+            SELECT m.menu_id AS "menuId", m.name AS "name",
+                   CAST(similarity(replace(m.name, ' ', ''), replace(:name, ' ', '')) AS double precision) AS "score"
+            FROM menu m
+            WHERE m.store_id = :storeId AND m.menu_type = 'MENU' AND m.sale_status <> 'INACTIVE'
+              AND similarity(replace(m.name, ' ', ''), replace(:name, ' ', '')) > 0
+            ORDER BY 3 DESC, m.menu_id
+            LIMIT :limit
+            """, nativeQuery = true)
+    List<Similarity> findSimilarMenus(@Param("storeId") Long storeId, @Param("name") String name, @Param("limit") int limit);
+
+    /** 위와 같지만 한 기본 메뉴의 옵션 중에서 찾는다 */
+    @Query(value = """
+            SELECT m.menu_id AS "menuId", m.name AS "name",
+                   CAST(similarity(replace(m.name, ' ', ''), replace(:name, ' ', '')) AS double precision) AS "score"
+            FROM menu m
+            WHERE m.store_id = :storeId AND m.parent_menu_id = :parentMenuId AND m.sale_status <> 'INACTIVE'
+              AND similarity(replace(m.name, ' ', ''), replace(:name, ' ', '')) > 0
+            ORDER BY 3 DESC, m.menu_id
+            LIMIT :limit
+            """, nativeQuery = true)
+    List<Similarity> findSimilarOptions(@Param("storeId") Long storeId, @Param("parentMenuId") Long parentMenuId,
+                                        @Param("name") String name, @Param("limit") int limit);
+
+    interface Similarity {
+        Long getMenuId();
+        String getName();
+        Double getScore();
+    }
 }
