@@ -201,7 +201,7 @@ Resources:
     Properties:
       DomainName: nansogong-dev-logs
       EngineVersion: !Ref OpenSearchEngineVersion
-      ClusterConfig: { InstanceType: t3.small.search, InstanceCount: 1, ZoneAwarenessEnabled: false }
+      ClusterConfig: { InstanceType: t3.small.search, InstanceCount: 1, ZoneAwarenessEnabled: false, MultiAZWithStandbyEnabled: false }   # 대기 모드에서는 t3 를 쓸 수 없다
       EBSOptions: { EBSEnabled: true, VolumeType: gp3, VolumeSize: 10 }
       EncryptionAtRestOptions: { Enabled: true }
       NodeToNodeEncryptionOptions: { Enabled: true }
