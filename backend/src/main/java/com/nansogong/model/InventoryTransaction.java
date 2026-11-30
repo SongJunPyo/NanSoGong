@@ -73,8 +73,8 @@ public class InventoryTransaction {
     private Instant createdAt;
 
     /**
-     * 근거 행(판매 항목 · 입고 확인)이 없는 변동 기록 (폐기 · 손실 등). 반영 시각은 지금.
-     * 판매 차감 · 취소 환원은 sale · cancel, 입고는 receipt 를 쓴다.
+     * 단가 · 근거 행 없이 변동 한 줄을 만드는 기본 팩토리. 반영 시각은 지금.
+     * 업무 코드는 유형별 팩토리를 쓴다: 판매 차감 · 취소 환원은 sale · cancel, 입고는 receipt, 폐기 · 손실은 adjustment.
      */
     public static InventoryTransaction record(Long storeId, Long itemId, InventoryTransactionType txnType,
                                               BigDecimal qtyDelta, Instant occurredAt, String idempotencyKey, String memo) {
@@ -87,6 +87,20 @@ public class InventoryTransaction {
         txn.recordedAt = Instant.now();
         txn.idempotencyKey = idempotencyKey;
         txn.memo = memo;
+        return txn;
+    }
+
+    /**
+     * 폐기 · 손실 (DISPOSAL · LOSS). qtyDelta 는 음수. 발생 시각은 실제로 버리거나 잃어버린 시각.
+     * unitCost 는 발생 시각의 관리 단위 단가 사본 (MenuCostService.unitCostsAt). 단가 기록이 없으면 null
+     */
+    public static InventoryTransaction adjustment(Long storeId, Long itemId, InventoryTransactionType txnType, BigDecimal qtyDelta,
+                                                  BigDecimal unitCost, Instant occurredAt, String idempotencyKey, String memo) {
+        if (txnType != InventoryTransactionType.DISPOSAL && txnType != InventoryTransactionType.LOSS) {
+            throw new IllegalArgumentException("폐기 · 손실 유형이 아닙니다: " + txnType);
+        }
+        InventoryTransaction txn = record(storeId, itemId, txnType, qtyDelta, occurredAt, idempotencyKey, memo);
+        txn.unitCost = unitCost;
         return txn;
     }
 

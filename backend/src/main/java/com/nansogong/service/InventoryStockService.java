@@ -47,8 +47,9 @@ import java.util.stream.Collectors;
  * 화면용 메서드는 맨 앞에서 StoreService.checkOwner 로 내 매장인지 확인한다 (남의 매장이면 403, docs/rules/db.md 매장 분리).
  * 입고 반영(recordReceipt)은 서버 안 계약이라 checkOwner 를 하지 않는다.
  *
+ * 폐기 · 손실의 단가는 메뉴 쪽 단가 이력(MenuCostService.unitCostsAt)에서 발생 시각 기준으로 가져온다.
+ *
  * TODO(예외): 공용 BusinessException · GlobalExceptionHandler 가 생기면 ResponseStatusException 을 업무 예외로 바꾼다.
- * TODO(원가): 폐기 · 손실의 unit_cost(발생 시점 단가 사본)는 MenuCostService.unitCostsAt 으로 채운다 (#64 남은 일). 지금은 비워 둔다.
  */
 @Slf4j
 @Service
@@ -64,6 +65,8 @@ public class InventoryStockService {
     private final InventoryItemRepository inventoryItemRepository;
     private final InventoryStockCountRepository inventoryStockCountRepository;
     private final InventoryTransactionRepository inventoryTransactionRepository;
+    /** 단가 이력 (메뉴 쪽). MenuCostService 는 이 서비스를 부르지 않으므로 생성자로 바로 받는다 */
+    private final MenuCostService menuCostService;
 
     /** 초기 재고 입력. 품목당 한 번만 (다시 넣으면 409, 이후 수정은 실사로) */
     @Transactional
@@ -102,6 +105,7 @@ public class InventoryStockService {
     /**
      * 폐기 · 손실 등록 (UF-11 3B). 줄어든 양을 장부에 음수로 기록한다.
      * idempotencyKey(Idempotency-Key 헤더)가 같은 재요청이면 새로 기록하지 않고 처음 기록을 돌려준다. 없으면 서버가 만든다.
+     * 단가(unit_cost)는 발생 시각의 관리 단위 단가 사본이다. 단가 기록이 없으면 비워 두고 기록은 그대로 한다 (domain.md 재고 계산 15).
      */
     @Transactional
     public InventoryTransactionResponse recordAdjustment(Long memberId, Long storeId, Long itemId,
@@ -120,11 +124,13 @@ public class InventoryStockService {
         }
         Instant occurredAt = notFuture(request.occurredAt(), "발생 시각");
         requireAfterLatestBase(itemId, occurredAt, "발생 시각", false);
+        BigDecimal unitCost = menuCostService.unitCostsAt(storeId, List.of(itemId), occurredAt).get(itemId);
 
-        InventoryTransaction txn = InventoryTransaction.record(storeId, itemId, request.type().toTransactionType(),
-                request.qty().negate(), occurredAt, key, request.memo());
+        InventoryTransaction txn = InventoryTransaction.adjustment(storeId, itemId, request.type().toTransactionType(),
+                request.qty().negate(), unitCost, occurredAt, key, request.memo());
         inventoryTransactionRepository.saveAndFlush(txn);
-        log.info("{} 등록 storeId={} itemId={} txnId={}", request.type(), storeId, itemId, txn.getId());
+        log.info("{} 등록 storeId={} itemId={} txnId={} unitCost={}", request.type(), storeId, itemId, txn.getId(),
+                unitCost == null ? null : unitCost.toPlainString());
         return InventoryTransactionResponse.from(txn);
     }
 
