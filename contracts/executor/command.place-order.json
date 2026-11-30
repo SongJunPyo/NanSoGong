@@ -1,0 +1,16 @@
+{
+  "commandId": "8a4d2b90-5e17-4f0c-b3a8-1c9e7d6f2a02",
+  "storeId": 1,
+  "type": "PLACE_ORDER",
+  "issuedAt": "2026-11-30T10:05:00+09:00",
+  "expiresAt": "2026-11-30T10:15:00+09:00",
+  "payload": {
+    "executionId": 501,
+    "approvalId": 301,
+    "items": [
+      { "productId": "P-1001", "optionId": "OPT-WHOLE", "qty": 1 },
+      { "productId": "P-1002", "optionId": "OPT-DEFAULT", "qty": 1 }
+    ],
+    "maxTotalAmount": 52000
+  }
+}
