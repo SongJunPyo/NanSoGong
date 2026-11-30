@@ -8,6 +8,7 @@ import com.nansogong.model.Menu;
 import com.nansogong.model.RecipeAppliesTo;
 import com.nansogong.model.RecipeItem;
 import com.nansogong.model.RecipeSource;
+import com.nansogong.model.SuggestionType;
 import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.RecipeItemRepository;
 import lombok.RequiredArgsConstructor;
@@ -40,6 +41,7 @@ public class RecipeService {
     private final InventoryItemService inventoryItemService;   // 품목(준표) 은 service 로만 부른다
     private final MenuRepository menuRepository;
     private final RecipeItemRepository recipeItemRepository;
+    private final AgentSuggestionService agentSuggestionService;   // 제안(에이전트)은 service 로만 확인한다
 
     /**
      * 첫 레시피의 적용 시작. 레시피가 한 번도 없던 메뉴(또는 옵션)에 처음 저장한 레시피는 그 전 판매에도 쓴다
@@ -63,6 +65,8 @@ public class RecipeService {
      * - 기본 메뉴는 재료가 한 줄 이상이어야 한다. 재고를 쓰지 않는 메뉴는 POS 메뉴 연결에서 '제외'로 둔다
      * - 기본 메뉴에는 ALL 줄이 한 줄 이상 있어야 한다 (usageOf 가 ALL 줄만 읽는 동안)
      * - 기본 레시피 + 옵션 1개를 주문 유형별로 더해 음수가 되는 품목이 있으면 400 (옵션을 저장할 때도, 기본 레시피를 바꿀 때도)
+     * AI 초안을 보고 저장하면(suggestionId) 새 행에 그 제안을 연결한다 (#83). 줄마다 출처는 그대로 OWNER (#78 결정).
+     * 없거나 다른 매장 제안 · MENU 제안이 아님 · 옵션 메뉴 · 다른 메뉴의 초안이면 400
      */
     @Transactional
     public RecipeResponse saveRecipe(Long memberId, Long storeId, Long menuId, RecipeSaveRequest request) {
@@ -73,6 +77,14 @@ public class RecipeService {
         if (menu.isOption()) {
             // 기본 메뉴 행도 잠근다: 기본 레시피 저장과 동시에 돌아서 각각은 통과했는데 합치면 음수가 되는 일을 막는다
             menuRepository.findByIdAndStoreIdForUpdate(menu.getParentMenuId(), storeId);
+        }
+
+        Long suggestionId = request.suggestionId();
+        if (suggestionId != null) {
+            if (menu.isOption()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "옵션 레시피에는 AI 초안을 연결할 수 없어요");
+            }
+            agentSuggestionService.checkLinkable(storeId, suggestionId, SuggestionType.MENU, RecipeDraftService.draftWorkflowKey(menuId));
         }
 
         List<RecipeSaveRequest.Line> lines = request.items();
@@ -114,7 +126,7 @@ public class RecipeService {
         recipeItemRepository.findByMenuIdAndValidToIsNull(menuId).forEach(old -> old.close(now));   // 지금 레시피 닫기
         List<RecipeItem> created = lines.stream()
                 .map(line -> RecipeItem.create(storeId, menuId, line.itemId(), line.quantity(),
-                        line.appliesTo() == null ? RecipeAppliesTo.ALL : line.appliesTo(), RecipeSource.OWNER, validFrom))
+                        line.appliesTo() == null ? RecipeAppliesTo.ALL : line.appliesTo(), RecipeSource.OWNER, validFrom, suggestionId))
                 .toList();
         recipeItemRepository.saveAll(created);
         return toResponse(menuId, created, items);
@@ -253,7 +265,7 @@ public class RecipeService {
                     InventoryItemResponse item = items.get(r.getItemId());
                     return new RecipeResponse.Line(r.getId(), r.getItemId(),
                             item == null ? null : item.name(), item == null ? null : item.unit(),
-                            r.getQuantity(), r.getAppliesTo(), r.getSource(), r.getValidFrom());
+                            r.getQuantity(), r.getAppliesTo(), r.getSource(), r.getSuggestionId(), r.getValidFrom());
                 })
                 .toList();
         return new RecipeResponse(menuId, lines);

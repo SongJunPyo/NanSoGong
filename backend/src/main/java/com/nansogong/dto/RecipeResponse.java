@@ -23,6 +23,7 @@ public record RecipeResponse(
             BigDecimal quantity,
             RecipeAppliesTo appliesTo,
             RecipeSource source,
+            Long suggestionId,      // 저장할 때 본 AI 제안 (#83). 직접 만든 레시피는 null
             Instant validFrom
     ) {}
 }
