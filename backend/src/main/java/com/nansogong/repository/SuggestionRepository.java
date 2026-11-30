@@ -2,6 +2,7 @@ package com.nansogong.repository;
 
 import com.nansogong.model.Suggestion;
 import com.nansogong.model.SuggestionStatus;
+import com.nansogong.model.SuggestionType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -26,4 +27,7 @@ public interface SuggestionRepository extends JpaRepository<Suggestion, Long> {
 
     /** 같은 업무에서 아직 결정 전인 버전들 (새 버전이 생기면 대체됨 처리) */
     List<Suggestion> findByStoreIdAndWorkflowKeyAndStatusIn(Long storeId, String workflowKey, Collection<SuggestionStatus> statuses);
+
+    /** 매장의 한 유형 제안 중 상태가 맞는 것 (결정 전 재고 부족 알림 찾기) */
+    List<Suggestion> findByStoreIdAndSuggestionTypeAndStatusIn(Long storeId, SuggestionType type, Collection<SuggestionStatus> statuses);
 }

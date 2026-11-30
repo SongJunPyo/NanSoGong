@@ -29,6 +29,10 @@ public interface InventoryItemRepository extends JpaRepository<InventoryItem, Lo
     /** 매장의 품목 중 ids 에 든 것만. 없거나 다른 매장 품목은 결과에서 빠진다 */
     List<InventoryItem> findByStoreIdAndIdIn(Long storeId, Collection<Long> ids);
 
+    /** 품목이 하나라도 있는 매장 번호들 (재고 부족 알림 작업이 돌 매장) */
+    @Query("select distinct i.storeId from InventoryItem i order by i.storeId")
+    List<Long> findStoreIdsWithItems();
+
     /** 재고 현황용: 매장의 품목 전체 (이름 검색, 이름 순). 상태 필터를 계산 뒤에 걸어야 해서 페이지로 자르지 않는다 */
     List<InventoryItem> findByStoreIdAndNameContainingIgnoreCaseOrderByNameAscIdAsc(Long storeId, String name);
 

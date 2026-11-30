@@ -22,6 +22,8 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 운영 제안 (suggestion) — AI 작업 결과 저장 (#35 ③) · 화면의 제안 한 건 조회 (#82) · 재고 부족 알림 저장 · 만료 (#142).
@@ -148,6 +150,19 @@ public class AgentSuggestionService {
                 latest.map(Suggestion::getId).orElse(null),
                 SuggestionType.STOCK_ALERT, urgency, DEFAULT_PRIORITY, title, summary, payload, evidence,
                 LocalDate.now(KST))).getId();
+    }
+
+    /**
+     * 결정 전 재고 부족 알림이 걸린 품목 번호들 (#142). 재고 알림 작업이 부족이 풀린 품목을 찾을 때 쓴다.
+     * 업무 키가 STOCK_ALERT:{itemId} 가 아닌 알림(데모 데이터에 손으로 넣은 것 등)은 뺀다.
+     */
+    @Transactional(readOnly = true)
+    public Set<Long> undecidedStockAlertItemIds(Long storeId) {
+        return suggestionRepository.findByStoreIdAndSuggestionTypeAndStatusIn(storeId, SuggestionType.STOCK_ALERT, UNDECIDED).stream()
+                .map(Suggestion::getWorkflowKey)
+                .filter(key -> key.matches(STOCK_ALERT_KEY_PREFIX + "\\d{1,18}"))
+                .map(key -> Long.valueOf(key.substring(STOCK_ALERT_KEY_PREFIX.length())))
+                .collect(Collectors.toSet());
     }
 
     /**
