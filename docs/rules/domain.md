@@ -48,7 +48,7 @@
 | 메뉴 | `MenuCostService.recordManualCost(storeId, itemId, unitCost, effectiveFrom)` | 직접 입력 단가(`MANUAL`) 한 줄을 `item_cost` 에 추가. 값이 비었거나 · 단가가 음수 · `DECIMAL(19,4)` 를 넘거나 · 이 매장 품목이 아니면 400, 같은 품목 · 같은 적용 시각이 이미 있으면 409 (동시에 저장해 DB 에서 겹쳐도 409) |
 | 재고 | `InventoryDeductService.deductForSale(salesOrderItemId)` | `resolve` → `usageOf` × 판매 수량 → 장부 기록(이미 취소된 수량은 환원까지) → `deduct_status` 변경. `DONE` 이면 아무것도 하지 않는다 |
 | 재고 | `InventoryDeductService.applyCancel(salesOrderItemId)` | `DONE` 인 판매의 늘어난 취소 수량만큼 환원 행 추가. 새로 썼으면 true |
-| 재고 | `InventoryStockService.recordReceipt(storeId, itemId, receiptItemId, qty, occurredAt)` | 입고 확정 트랜잭션 안에서 장부에 `RECEIPT` +qty(관리 단위)를 기록 → `InventoryTransactionResponse`. 키 `RECEIPT:{receiptItemId}`, 같은 키면 처음 기록을 돌려준다. qty ≤ 0 · 소수 넷째 자리 이상 · 다른 매장 품목이면 400. 사용 중지 · 초기 재고 없는 품목도 받는다. **부르는 쪽 트랜잭션 안에서만** (밖이면 `IllegalTransactionStateException`) ([발주 · 입고](#직접-발주--입고-확정)) |
+| 재고 | `InventoryStockService.recordReceipt(storeId, itemId, receiptItemId, qty, unitCost, occurredAt)` | 입고 확정 트랜잭션 안에서 장부에 `RECEIPT` +qty(관리 단위)와 관리 단위 단가 `unitCost`(없으면 null)를 기록 → `InventoryTransactionResponse`. 키 `RECEIPT:{receiptItemId}`, 같은 키면 처음 기록을 돌려준다. qty ≤ 0 · 소수 넷째 자리 이상 · 단가 음수 · `DECIMAL(19,4)` 초과 · 다른 매장 품목이면 400. 사용 중지 · 초기 재고 없는 품목도 받는다. **부르는 쪽 트랜잭션 안에서만** (밖이면 `IllegalTransactionStateException`) ([발주 · 입고](#직접-발주--입고-확정)) |
 | 재고 | `InventoryItemService.validateSameStore(storeId, Collection<Long> itemIds)` | 품목이 하나라도 없거나 다른 매장 것이면 400. 사용 중지 여부는 보지 않는다 |
 | 재고 | `InventoryItemService.getItemsByIds(storeId, Collection<Long> itemIds)` | `Map<itemId, InventoryItemResponse>` (이름 · 단위 등). 없거나 다른 매장 품목은 빠진다 |
 | 메뉴 | `RecipeDraftService.context(memberId, storeId)` | AI 레시피 초안 맥락 (#35 ①): 사용 중 품목과 현재 단가(확인되지 않으면 null), 기본 메뉴(옵션 · 판매 중지 제외)별 지금 레시피 |
@@ -87,7 +87,7 @@
 22. 발생 시각: 판매 차감은 `ordered_at`, 취소 환원은 주문의 `canceled_at` (없거나 판매 시각보다 이르거나 미래면 처리 시각).
 23. 판매가 전부 취소된 뒤 처음 차감하면 장부 없이 `DONE` 이다.
 24. 차감은 판매 저장과 따로 **1분마다 작업(`InventoryDeductJob`)** 이 한다: `PENDING` 을 오래된 것(번호 순)부터 200건 차감하고 (예외가 난 항목은 건너뛰고 그 뒤를 처리), `DONE` 중 최근 7일 안에 바뀐 취소 후보를 번호 순으로 200개씩 끝까지 넘겨 보며 아직 반영하지 않은 것을 환원한다 (한 회차 최대 200건, 남은 것은 다음 회차). 이미 반영한 후보가 앞에 많아도 뒤의 새 취소를 놓치지 않게 하려는 것이다. 작업은 `app.inventory.deduct-job-enabled` (기본 `true`) 로 끄고 켠다. `NEEDS_FIX` 는 1시간마다 번호 순으로 **끝까지** 다시 시도한다 (메뉴 연결 · 레시피를 고치면 그때 차감된다). 고치지 않은 항목이 앞에 많아도 다른 판매 · 다른 매장의 재시도가 밀리지 않게 하려는 것이다. 판매 항목마다 따로 커밋하고, 실패한 항목은 상태가 그대로라 다음 회차에 다시 한다.
-25. 판매 차감의 단가(`unit_cost`)는 아직 비워 둔다. 단가 조회 계약(#72)이 생기면 판매 시각의 단가를 넣는다.
+25. 판매 차감의 단가(`unit_cost`)는 판매 시각(`ordered_at`)의 관리 단위 단가다 (`MenuCostService.unitCostsAt`). 단가 기록이 없는 품목은 비워 두고 차감은 그대로 한다. 취소 환원은 21 처럼 판매 차감 행의 단가를 쓴다.
 
 ## 재고 계산
 
@@ -154,7 +154,7 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계다. API는 `POST /api/stores/{stor
 9. 장부 발생 시각은 `arrived_at`, 없으면 `confirmed_at` 이다 (`arrived_at` 칸에도 같은 값을 넣는다).
 10. 입고 확정은 발주 행을 `FOR UPDATE` 로 잠근 뒤 재요청 확인 · 남은 수량 검사를 한다. 동시에 두 번 확정해도 남은 수량을 넘지 않고, 같은 키의 재요청은 앞 요청의 결과를 본다.
 11. 정상 수량이 0 인 줄은 입고 확인만 남기고 재고 반영을 건너뛴다. 사용 중지 · 초기 재고 없는 품목도 받는다 (장부는 남기고, 기준점 이전 기록은 계산에서 빠진다: [재고 계산](#재고-계산) 3).
-12. 입고 단가(`inventory_transaction.unit_cost`, `item_cost` `RECEIPT_PRICE`)는 아직 비워 둔다. 기록 방법은 [#72](https://github.com/SongJunPyo/NanSoGong/issues/72) 단가 조회 계약과 함께 정한다. 소비기한(`expiry_date`)은 저장만 한다 (입고분별 잔량 관리는 범위 밖).
+12. 입고 장부 단가(`inventory_transaction.unit_cost`) = 발주 단가(`unit_price`) ÷ `units_per_order` (관리 단위 1당, 소수 넷째 자리 반올림). 예) 우유 1팩(1000ml) 2,500원 → 2.5. 단가 이력(`item_cost`)에 입고 단가(`RECEIPT_PRICE`)를 남기는 것은 아직 하지 않는다 (메뉴 쪽 계약이 `MANUAL` 만 있다, [#72](https://github.com/SongJunPyo/NanSoGong/issues/72)). 소비기한(`expiry_date`)은 저장만 한다 (입고분별 잔량 관리는 범위 밖).
 
 ## 쿠폰
 

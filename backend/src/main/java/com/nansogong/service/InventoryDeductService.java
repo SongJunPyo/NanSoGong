@@ -39,6 +39,7 @@ public class InventoryDeductService {
     private final SalesService salesService;
     private final MenuService menuService;
     private final RecipeService recipeService;
+    private final MenuCostService menuCostService;
     private final InventoryTransactionRepository inventoryTransactionRepository;
 
     /**
@@ -79,10 +80,12 @@ public class InventoryDeductService {
         }
 
         BigDecimal quantity = BigDecimal.valueOf(target.quantity());
+        // 판매 시각의 단가 사본. 단가 기록이 없는 품목은 비워 두고 차감은 그대로 한다 (취소 환원은 이 단가를 복사한다)
+        Map<Long, BigDecimal> unitCosts = menuCostService.unitCostsAt(target.storeId(), usage.keySet(), target.orderedAt());
         List<InventoryTransaction> sales = usage.entrySet().stream()
                 .sorted(Map.Entry.comparingByKey())
                 .map(e -> InventoryTransaction.sale(target.storeId(), e.getKey(), target.salesOrderItemId(),
-                        e.getValue().multiply(quantity).negate(), target.orderedAt()))
+                        e.getValue().multiply(quantity).negate(), unitCosts.get(e.getKey()), target.orderedAt()))
                 .toList();
         sales = inventoryTransactionRepository.saveAll(sales);
         reverse(target, sales, List.of(), 0);

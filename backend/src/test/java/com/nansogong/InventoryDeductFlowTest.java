@@ -9,6 +9,8 @@ import com.nansogong.model.InventoryItem;
 import com.nansogong.model.InventoryStockCount;
 import com.nansogong.model.InventoryTransaction;
 import com.nansogong.model.InventoryTransactionType;
+import com.nansogong.model.ItemCost;
+import com.nansogong.model.ItemCostSource;
 import com.nansogong.model.ItemType;
 import com.nansogong.model.ItemUnit;
 import com.nansogong.model.Member;
@@ -27,6 +29,7 @@ import com.nansogong.repository.IntegrationRepository;
 import com.nansogong.repository.InventoryItemRepository;
 import com.nansogong.repository.InventoryStockCountRepository;
 import com.nansogong.repository.InventoryTransactionRepository;
+import com.nansogong.repository.ItemCostRepository;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.PosMenuMappingRepository;
@@ -77,6 +80,7 @@ class InventoryDeductFlowTest {
     @Autowired InventoryItemRepository inventoryItemRepository;
     @Autowired InventoryStockCountRepository inventoryStockCountRepository;
     @Autowired InventoryTransactionRepository inventoryTransactionRepository;
+    @Autowired ItemCostRepository itemCostRepository;
     @Autowired SalesOrderRepository salesOrderRepository;
     @Autowired SalesOrderItemRepository salesOrderItemRepository;
 
@@ -216,6 +220,28 @@ class InventoryDeductFlowTest {
         inventoryDeductService.deductForSale(id);
         assertThat(ledger(id, InventoryTransactionType.SALE)).hasSize(2);
         assertThat(stock(milkId)).isEqualByComparingTo("9600");
+    }
+
+    @Test
+    void 판매_차감에는_판매_시각의_단가를_남기고_취소_환원은_그_단가를_그대로_쓴다() {
+        // 우유 단가: 2.0 → 판매 1시간 전부터 2.5 → 판매 1시간 뒤부터 9.9 (판매 시각 기준이라 쓰지 않는다). 원두는 단가 기록 없음
+        itemCostRepository.save(ItemCost.create(storeId, milkId, new BigDecimal("2.0"), RECIPE_FROM, ItemCostSource.MANUAL, null));
+        itemCostRepository.save(ItemCost.create(storeId, milkId, new BigDecimal("2.5"), ORDERED.minusSeconds(3600), ItemCostSource.MANUAL, null));
+        itemCostRepository.save(ItemCost.create(storeId, milkId, new BigDecimal("9.9"), ORDERED.plusSeconds(3600), ItemCostSource.MANUAL, null));
+
+        Long id = save("U-1", SalesOrderStatus.COMPLETED, latte(2, 0));
+        runJob();
+        save("U-1", SalesOrderStatus.PARTIALLY_REFUNDED, latte(2, 1));
+        runJob();
+
+        assertThat(ledger(id, InventoryTransactionType.SALE))
+                .extracting(InventoryTransaction::getItemId, t -> t.getUnitCost() == null ? null : t.getUnitCost().stripTrailingZeros().toPlainString())
+                .containsExactlyInAnyOrder(tuple(milkId, "2.5"), tuple(beanId, null));   // 단가가 없어도 차감은 한다
+        assertThat(ledger(id, InventoryTransactionType.CANCEL))
+                .extracting(InventoryTransaction::getItemId, t -> t.getUnitCost() == null ? null : t.getUnitCost().stripTrailingZeros().toPlainString())
+                .containsExactlyInAnyOrder(tuple(milkId, "2.5"), tuple(beanId, null));
+        assertThat(item(id).getDeductStatus()).isEqualTo(SalesDeductStatus.DONE);
+        assertThat(stock(milkId)).isEqualByComparingTo("9800");
     }
 
     @Test

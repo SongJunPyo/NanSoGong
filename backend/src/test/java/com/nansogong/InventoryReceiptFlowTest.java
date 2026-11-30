@@ -103,8 +103,12 @@ class InventoryReceiptFlowTest {
     }
 
     private InventoryTransactionResponse recordInTx(Long itemId, Long receiptItemId, String qty, Instant at) {
-        return new TransactionTemplate(transactionManager).execute(s ->
-                inventoryStockService.recordReceipt(storeId, itemId, receiptItemId, qty == null ? null : new BigDecimal(qty), at));
+        return recordInTx(itemId, receiptItemId, qty, "3", at);
+    }
+
+    private InventoryTransactionResponse recordInTx(Long itemId, Long receiptItemId, String qty, String unitCost, Instant at) {
+        return new TransactionTemplate(transactionManager).execute(s -> inventoryStockService.recordReceipt(storeId, itemId,
+                receiptItemId, qty == null ? null : new BigDecimal(qty), unitCost == null ? null : new BigDecimal(unitCost), at));
     }
 
     private BigDecimal stock(Long itemId) {
@@ -133,7 +137,7 @@ class InventoryReceiptFlowTest {
         InventoryTransaction row = inventoryTransactionRepository.findById(result.id()).orElseThrow();
         assertThat(row.getReceiptItemId()).isEqualTo(receiptItemId);
         assertThat(row.getIdempotencyKey()).isEqualTo("RECEIPT:" + receiptItemId);
-        assertThat(row.getUnitCost()).isNull();   // TODO #72: 입고 단가
+        assertThat(row.getUnitCost()).isEqualByComparingTo("3");   // 관리 단위(ml) 1당 단가
         assertThat(stock(milkId)).isEqualByComparingTo("12000");
     }
 
@@ -153,7 +157,8 @@ class InventoryReceiptFlowTest {
     @Test
     void 트랜잭션_밖에서는_부를_수_없다() {
         Long receiptItemId = receiptRow(milkId);
-        assertThatThrownBy(() -> inventoryStockService.recordReceipt(storeId, milkId, receiptItemId, new BigDecimal("1"), t0.plusSeconds(60)))
+        assertThatThrownBy(() -> inventoryStockService.recordReceipt(storeId, milkId, receiptItemId, new BigDecimal("1"),
+                new BigDecimal("3"), t0.plusSeconds(60)))
                 .isInstanceOf(IllegalTransactionStateException.class);
         assertThat(receiptRows(milkId)).isEmpty();
     }
@@ -168,6 +173,19 @@ class InventoryReceiptFlowTest {
                     .satisfies(e -> assertThat(status(e)).isEqualTo(HttpStatus.BAD_REQUEST));
         }
         assertThat(recordInTx(milkId, receiptItemId, "1.500", at).qtyDelta()).isEqualByComparingTo("1.5");   // 끝의 0 은 자릿수로 세지 않는다
+    }
+
+    @Test
+    void 단가가_음수이거나_소수_다섯째_자리면_400_비우면_단가_없이_기록한다() {
+        Long receiptItemId = receiptRow(milkId);
+        Instant at = t0.plus(Duration.ofHours(1));
+        for (String unitCost : new String[]{"-1", "0.00001"}) {
+            assertThatThrownBy(() -> recordInTx(milkId, receiptItemId, "1", unitCost, at))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .satisfies(e -> assertThat(status(e)).isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+        InventoryTransactionResponse result = recordInTx(milkId, receiptItemId, "1", null, at);
+        assertThat(inventoryTransactionRepository.findById(result.id()).orElseThrow().getUnitCost()).isNull();
     }
 
     @Test

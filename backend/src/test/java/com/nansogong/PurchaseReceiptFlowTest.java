@@ -238,6 +238,7 @@ class PurchaseReceiptFlowTest {
         assertThat(ledger.getFirst().getQtyDelta()).isEqualByComparingTo("8000");
         assertThat(ledger.getFirst().getOccurredAt()).isEqualTo(firstArrival);   // 장부 발생 시각 = 실제 도착 시각
         assertThat(ledger.getFirst().getReceiptItemId()).isEqualTo(receipts(lineId).getFirst().getId());
+        assertThat(ledger.getFirst().getUnitCost()).isEqualByComparingTo("2.5");   // 팩 2,500원 ÷ 1000ml
 
         // 2차: 나머지 2팩 (정상 1, 오배송 1) → +1000ml, 발주 입고 완료
         postReceipt(orderId, UUID.randomUUID().toString(), "[" + receiptLine(lineId, "2", "1", "0", "1", firstArrival.plusSeconds(3600)) + "]")

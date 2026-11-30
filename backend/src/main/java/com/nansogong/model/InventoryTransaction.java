@@ -108,11 +108,16 @@ public class InventoryTransaction {
         return Integer.parseInt(idempotencyKey.substring(idempotencyKey.lastIndexOf(':') + 1));
     }
 
-    /** 판매 차감 (SALE). qtyDelta 는 음수. 발생 시각은 판매 시각. 단가는 아직 비워 둔다 (TODO: 예원 #72 unitCostsAt) */
-    public static InventoryTransaction sale(Long storeId, Long itemId, Long salesOrderItemId, BigDecimal qtyDelta, Instant occurredAt) {
+    /**
+     * 판매 차감 (SALE). qtyDelta 는 음수. 발생 시각은 판매 시각.
+     * unitCost 는 판매 시각의 관리 단위 단가 사본 (MenuCostService.unitCostsAt). 단가 기록이 없으면 null
+     */
+    public static InventoryTransaction sale(Long storeId, Long itemId, Long salesOrderItemId, BigDecimal qtyDelta,
+                                            BigDecimal unitCost, Instant occurredAt) {
         InventoryTransaction txn = record(storeId, itemId, InventoryTransactionType.SALE, qtyDelta, occurredAt,
                 saleKey(salesOrderItemId), null);
         txn.salesOrderItemId = salesOrderItemId;
+        txn.unitCost = unitCost;
         return txn;
     }
 
@@ -123,12 +128,14 @@ public class InventoryTransaction {
 
     /**
      * 입고 (RECEIPT). qtyDelta 는 양수 (관리 단위). 발생 시각은 실제 도착 시각.
-     * 단가는 아직 비워 둔다 (TODO: 입고 단가 → item_cost(RECEIPT_PRICE) 기록 방법을 예원 님과 합의, #72)
+     * unitCost 는 관리 단위 단가 (발주 단가 ÷ 포장 환산, 부르는 쪽이 계산). 단가 이력 item_cost(RECEIPT_PRICE) 기록은 아직 하지 않는다
      */
-    public static InventoryTransaction receipt(Long storeId, Long itemId, Long receiptItemId, BigDecimal qtyDelta, Instant occurredAt) {
+    public static InventoryTransaction receipt(Long storeId, Long itemId, Long receiptItemId, BigDecimal qtyDelta,
+                                               BigDecimal unitCost, Instant occurredAt) {
         InventoryTransaction txn = record(storeId, itemId, InventoryTransactionType.RECEIPT, qtyDelta, occurredAt,
                 receiptKey(receiptItemId), null);
         txn.receiptItemId = receiptItemId;
+        txn.unitCost = unitCost;
         return txn;
     }
 

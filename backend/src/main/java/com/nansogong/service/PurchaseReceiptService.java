@@ -106,7 +106,8 @@ public class PurchaseReceiptService {
             PurchaseOrderItem line = lines.get(receipt.getPurchaseOrderItemId());
             BigDecimal stockQty = stockQty(receipt, line);
             if (stockQty.signum() > 0) {   // 정상 수량이 0 인 줄은 입고 확인만 남기고 재고는 그대로
-                inventoryStockService.recordReceipt(storeId, line.getItemId(), receipt.getId(), stockQty, receipt.getArrivedAt());
+                inventoryStockService.recordReceipt(storeId, line.getItemId(), receipt.getId(), stockQty, stockUnitCost(line),
+                        receipt.getArrivedAt());
             }
         }
         log.info("입고 확정 storeId={} purchaseOrderId={} lines={} status={}", storeId, order.getId(), receipts.size(), order.getStatus());
@@ -160,6 +161,11 @@ public class PurchaseReceiptService {
     /** 재고에 더할 양 (관리 단위) = 정상 수량 × 발주 당시 포장 환산. 장부 칸이 소수 셋째 자리라 반올림한다 */
     private static BigDecimal stockQty(PurchaseReceiptItem receipt, PurchaseOrderItem line) {
         return receipt.getNormalQty().multiply(line.getUnitsPerOrder()).setScale(3, RoundingMode.HALF_UP);
+    }
+
+    /** 재고 장부 단가 (관리 단위 1당) = 발주 단가 ÷ 발주 당시 포장 환산. 장부 칸이 소수 넷째 자리라 반올림한다 */
+    private static BigDecimal stockUnitCost(PurchaseOrderItem line) {
+        return line.getUnitPrice().divide(line.getUnitsPerOrder(), 4, RoundingMode.HALF_UP);
     }
 
     /** 결과: 줄마다 입고 확인 + 재고에 더한 양 + 지금 줄 상태 · 남은 수량 */
