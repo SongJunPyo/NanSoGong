@@ -6,6 +6,7 @@ import { won } from '@/lib/format'
 import { useRegisterDirectOrder } from '@/features/purchase/queries'
 import { ButtonLoading } from '@/components/ui/loading'
 import { toast } from '@/components/ui/toast'
+import { newId } from '@/utils/id'
 
 /** 26-1 직접 주문 등록 (UF-13 2B · 3B) — 쿠팡 등에서 주문하고 돌아와서 실제 내역을 남긴다 */
 export default function DirectOrderPage() {
@@ -23,7 +24,7 @@ export default function DirectOrderPage() {
   const [actualQty, setActualQty] = useState(qty)
   const [arriveText, setArriveText] = useState(`2026.${arrive}`)
   const register = useRegisterDirectOrder()
-  const [requestId] = useState(() => crypto.randomUUID()) // 두 번 눌러도 한 번만 등록
+  const [requestId] = useState(() => newId()) // 두 번 눌러도 한 번만 등록
 
   // AI 발주 추천으로 만든 발주(o-rec-…)는 실제로 '주문 완료'로 바꾸고 그 발주 상세로 돌아간다
   //   그 밖(시연용 발주)은 예전처럼 시연 상세로 돌아간다
@@ -49,7 +50,9 @@ export default function DirectOrderPage() {
       await navigator.clipboard.writeText(`${product} ${qty}${unit} · 예상 ${won(price)}원`)
       setCopied(true)
     } catch {
+      // 클립보드는 https · localhost 에서만 된다 (http 인 dev 등). 조용히 실패하지 않게 직접 선택하도록 안내
       setCopied(false)
+      toast('복사가 안 됐어요. 위 주문 조건을 길게 눌러 직접 선택해 주세요.', { tone: 'error' })
     }
   }
 

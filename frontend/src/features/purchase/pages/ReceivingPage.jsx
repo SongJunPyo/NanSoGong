@@ -13,6 +13,7 @@ import { toast } from '@/components/ui/toast'
 import { useConfirmDelivery, useDeliveries } from '@/features/purchase/queries'
 import { EmptyState } from '@/components/ui/empty-state'
 import { SkeletonCard } from '@/components/ui/loading'
+import { newId } from '@/utils/id'
 
 const PROBLEM_ERROR_ID = 'receiving-problem-error'
 // 28 정정 요청 화면과 같은 요청 종류
@@ -56,7 +57,7 @@ function ReceivingForm({ lines }) {
   const navigate = useNavigate()
   const confirmDelivery = useConfirmDelivery()
   // 화면을 열 때 한 번 만든 요청 id — 두 번 눌러도 · 다시 시도해도 같은 입고는 한 번만 반영된다
-  const [requestId] = useState(() => crypto.randomUUID())
+  const [requestId] = useState(() => newId())
   const DELIVERY = lines.map((d) => ({ ...d, key: d.id, ordered: d.remaining, total: d.ordered, already: d.received }))
   const byItem = (fn) => Object.fromEntries(DELIVERY.map((d) => [d.key, fn(d)]))
   const [received, setReceived] = useState(() => byItem((d) => d.ordered))

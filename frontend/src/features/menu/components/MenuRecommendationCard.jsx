@@ -8,6 +8,7 @@ import { useMenuActions, useMenuWorkspace } from '@/features/menu/queries'
 import { recipeUnit, RECOMMENDATION_STATUSES, shortDate } from '@/features/menu/menuLogic'
 import { won } from '@/lib/format'
 import { MenuPriceField, MenuTextField } from './MenuFields'
+import { newId } from '@/utils/id'
 
 const kinds = { NEW: '신메뉴 제안', SET: '세트 구성 제안', IMPROVE: '기존 메뉴 개선안' }
 const tones = { PENDING: 'deep', APPROVED: 'ok', HELD: 'amber', REJECTED: 'gray', REGISTERED: 'ok' }
@@ -56,7 +57,7 @@ export function MenuSetForm({ recommendation, onSaved, onCancel, onBusyChange })
   const [draft, setDraft] = useState(() => structuredClone(recommendation.draft))
   const [confirm, setConfirm] = useState(false)
   const [error, setError] = useState('')
-  const [operationId] = useState(() => crypto.randomUUID())
+  const [operationId] = useState(() => newId())
   const action = useMenuActions()
   const lock = useRef(false)
   const menus = workspace.menus.filter((menu) => !menu.deletedAt)
