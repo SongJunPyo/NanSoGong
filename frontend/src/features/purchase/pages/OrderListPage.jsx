@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
 import InventoryTabs from '@/features/inventory/components/InventoryTabs'
 import InventoryHeader from '@/features/inventory/components/InventoryHeader'
@@ -77,12 +77,19 @@ export default function OrderListPage() {
  */
 function OrderRecommendationSection() {
   const { data: rec } = useOrderRecommendation()
+  const { hash } = useLocation()
+  // 매출 분석의 [매출 기반 AI 발주 추천 보기] 로 들어오면 (#order-recommendation) 이 섹션으로 바로 내려간다
+  useEffect(() => {
+    if (hash !== '#order-recommendation') return
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    requestAnimationFrame(() => document.getElementById('order-recommendation')?.scrollIntoView({ block: 'start', behavior: reduce ? 'instant' : 'smooth' }))
+  }, [hash])
   const pending = pendingRecItems(rec)
   const shipping = Number(String(rec.shipping).replace(/[^\d]/g, '')) || 0
   const total = pending.reduce((sum, it) => sum + it.price, 0) + (pending.length ? shipping : 0)
 
   return (
-    <section aria-labelledby="order-rec-title" className="mt-4 flex flex-col gap-2.5">
+    <section id="order-recommendation" aria-labelledby="order-rec-title" className="mt-4 flex scroll-mt-40 flex-col gap-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <h2 id="order-rec-title" className="text-h2 font-bold text-ink">
           발주 추천

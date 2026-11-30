@@ -53,3 +53,26 @@ test('매출 추이 그래프는 날짜 사이를 곧은 선으로 잇는다 (�
   assert.equal(path, 'M 0 10 L 50 30 L 100 5')
   assert.ok(!/[CQS]/.test(path))
 })
+
+test('월말 예상 매출은 같은 요일 평균으로 남은 날을 채우고 실제 + 예상 = 합계', async () => {
+  const { forecastMonthEnd } = await import('./analytics.js')
+  // 11.01(일) ~ 11.14, 일요일 100 · 그 밖의 날 200
+  const days = Array.from({ length: 14 }, (_, i) => {
+    const date = `2026-11-${String(i + 1).padStart(2, '0')}`
+    return { date, amount: new Date(date + 'T12:00:00Z').getUTCDay() === 0 ? 100 : 200 }
+  })
+  const r = forecastMonthEnd(days, '2026-11-16')
+  assert.deepEqual(r.forecast.map((d) => [d.date, d.amount]), [['2026-11-15', 100], ['2026-11-16', 200]]) // 15일은 일요일
+  assert.equal(r.total, r.actualTotal + r.forecastTotal)
+  assert.ok(r.forecast.every((d) => d.lower <= d.amount && d.amount <= d.upper))
+})
+
+test('원인 분석 근거: 지난달 대비 증감 · 가장 약한 요일 · 인건비 비율', async () => {
+  const { salesInsights } = await import('./analytics.js')
+  const days = [{ date: '2026-11-02', amount: 300 }, { date: '2026-11-03', amount: 100 }] // 월 · 화
+  const r = salesInsights({ days, comparisonDays: [{ amount: 200 }, { amount: 200 }], costs: [{ title: '인건비', value: '1,000원' }, { title: '임대료', value: '500원' }], revenue: 4000 })
+  assert.equal(r.change, 0)
+  assert.equal(r.weakest.label, '화')
+  assert.equal(r.laborRatio, 25)
+  assert.equal(r.fixedRatio, 37.5)
+})
