@@ -4,7 +4,7 @@
 
 - API 서버(app.main)와 같은 이미지 · 다른 프로세스로 띄운다 (ai-api · ai-worker).
 - 필요한 환경변수: AI_DATABASE_URL · SPRING_BASE_URL · INTERNAL_API_TOKEN · LLM 키
-  LLM 은 AI_PROVIDER 로 고른다: anthropic(기본, ANTHROPIC_API_KEY · AI_MODEL 선택) · openai(OPENAI_API_KEY · AI_MODEL 필수)
+  LLM 은 AI_PROVIDER 로 고른다: anthropic(기본, ANTHROPIC_API_KEY · AI_MODEL 선택) · openai(OPENAI_API_KEY · OPENAI_MODEL 필수)
   LangSmith 추적을 켜면(LANGSMITH_TRACING=true) LANGSMITH_API_KEY 도 필요하다.
   하나라도 없으면 이름만 알려 주고 바로 끝낸다 (값은 출력하지 않는다).
 - 로그는 표준 출력 JSON 한 줄씩 (app/logs.py). 작업을 처리하는 동안은 jobId · traceId 가 붙는다.
