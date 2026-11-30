@@ -2,8 +2,8 @@ import { Plus, Trash2 } from 'lucide-react'
 import { useInventory } from '@/features/inventory/queries'
 import { UNITS } from '@/features/menu/menuLogic'
 
-/** 재고는 기존 조회 훅으로만 읽는다. 메뉴 레시피를 편집해도 재고 데이터는 변경하지 않는다. */
-export default function RecipeEditor({ recipe, onChange, delta = false }) {
+/** AI 메뉴 추천 화면(시연 데이터) 전용 레시피 편집기. 실제 레시피는 RecipeEditor 가 재고 품목으로 편집한다. */
+export default function DemoRecipeEditor({ recipe, onChange, delta = false }) {
   const { data: inventory = [] } = useInventory()
   const update = (index, changes) => onChange(recipe.map((row, position) => position === index ? { ...row, ...changes } : row))
   const inputClass = 'mt-1 h-11 w-full min-w-0 rounded-lg border border-line bg-white px-3 text-label text-ink outline-none focus:ring-2 focus:ring-woori-blue'

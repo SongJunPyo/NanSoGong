@@ -4,15 +4,15 @@ import { Sparkles } from 'lucide-react'
 import { ButtonLoading } from '@/components/ui/loading'
 import { toast } from '@/components/ui/toast'
 import { emptyMenu, validateMenu } from '@/features/menu/menuLogic'
-import { useMenuActions, useMenuWorkspace } from '@/features/menu/queries'
+import { useMenuDemoActions as useMenuActions, useMenuDemoWorkspace as useMenuWorkspace } from '@/features/menu/queries'
 import { menuService } from '@/features/menu/menuService'
-import { CategoryCreator, MenuPriceField, MenuSelect, MenuTextField } from './MenuFields'
-import RecipeEditor from './RecipeEditor'
+import { DemoCategoryCreator as CategoryCreator, MenuPriceField, MenuSelect, MenuTextField } from './MenuFields'
+import RecipeEditor from './DemoRecipeEditor'
 import AiAnalysis from '@/components/common/AiAnalysis'
 import { newId } from '@/utils/id'
 
-/** 목록 팝업·기존 수정 주소·추천 승인 후 상세 편집이 공유하는 메뉴 입력 폼. */
-export default function MenuForm({ initial, recommendationId, onSaved, onCancel, onBusyChange, submitLabel }) {
+/** AI 메뉴 추천 화면(시연 데이터) 전용 메뉴 입력 폼. 실제 메뉴는 MenuForm 이 서버 API로 저장한다. 추천 API(NEW_MENU_SUGGEST)를 연결하면 지운다. */
+export default function DemoMenuForm({ initial, recommendationId, onSaved, onCancel, onBusyChange, submitLabel }) {
   const { data: workspace } = useMenuWorkspace()
   const [draft, setDraft] = useState(() => ({ ...emptyMenu(), ...structuredClone(initial ?? {}), season: initial?.season ?? { from: 12, to: 4 }, recipeConfirmed: false }))
   const [error, setError] = useState('')

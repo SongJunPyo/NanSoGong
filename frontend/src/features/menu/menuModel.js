@@ -1,0 +1,191 @@
+// 서버 메뉴 API 응답(MenuResponse · RecipeResponse · MenuCostResponse · MenuAnalysisResponse)을 화면에 맞게 바꾸는 순수 함수.
+// 상태 코드 → 한글 표시, 입력 검증, 요청 본문 만들기. 서버가 다시 검증하므로 여기 검사는 빨리 알려 주는 용도다.
+
+export const GROUPS = [{ value: 'ALL', label: '전체' }, { value: 'DRINK', label: '음료' }, { value: 'FOOD', label: '푸드' }]
+export const SIZES = [{ value: 'SMALL', label: 'Small' }, { value: 'REGULAR', label: 'Regular' }, { value: 'LARGE', label: 'Large' }]
+export const TEMPERATURES = ['HOT', 'ICE']
+export const UNIT_LABEL = { G: 'g', ML: 'ml', EA: '개' }
+export const APPLIES_TO = [{ value: 'ALL', label: '모든 주문' }, { value: 'DINE_IN', label: '매장 주문만' }, { value: 'TAKEOUT_DELIVERY', label: '포장·배달만' }]
+export const SOURCE_LABEL = { POS: 'POS에서 불러온 메뉴', MANUAL: '직접 등록한 메뉴', AI_SUGGESTED: 'AI 추천으로 추가한 메뉴' }
+export const EXCLUDED_REASON_LABEL = {
+  DELETED: '삭제된 메뉴의 판매',
+  NOT_ON_SALE: '판매 중지 메뉴',
+  OFF_SEASON: '시즌 판매 기간 밖',
+  NOT_RECEIVED: '판매 자료를 다 받지 못함',
+  NO_PREVIOUS_SALES: '비교 기간 판매 없음',
+}
+export const COST_STATUS_LABEL = { COMPLETE: '계산 완료', MISSING_COST: '단가 보완 필요', NO_RECIPE: '레시피 등록 필요' }
+export const NEW_DAYS = 7
+
+export const unitLabel = (unit) => UNIT_LABEL[unit] ?? unit ?? ''
+export const sizeLabel = (size) => SIZES.find((entry) => entry.value === size)?.label ?? size
+export const monthText = (month) => month + '월'
+export const seasonText = (menu) => menu.seasonStartMonth ? monthText(menu.seasonStartMonth) + '~' + monthText(menu.seasonEndMonth) : '상시'
+export const koreaMonth = (now = new Date()) => Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', month: 'numeric' }).format(now))
+export const koreaToday = (now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
+export const addDays = (date, days) => new Date(new Date(date + 'T12:00:00Z').getTime() + days * 86400000).toISOString().slice(0, 10)
+export const daysBetween = (from, to) => Math.round((new Date(to + 'T12:00:00Z') - new Date(from + 'T12:00:00Z')) / 86400000) + 1
+
+export function inSeason(menu, month) {
+  if (!menu.seasonStartMonth) return true
+  const from = menu.seasonStartMonth, to = menu.seasonEndMonth
+  return from <= to ? month >= from && month <= to : month >= from || month <= to
+}
+
+/** 목록 · 기록에서 쓰는 메뉴 상태 (삭제 → 판매 중지 → 품절 → 시즌 외 → 판매 중 순으로 본다) */
+export function menuState(menu, month = koreaMonth()) {
+  if (menu.deletedAt) return { code: 'DELETED', label: '삭제됨', tone: 'gray' }
+  if (menu.saleStatus === 'INACTIVE') return { code: 'PAUSED', label: '판매 중지', tone: 'gray' }
+  if (menu.saleStatus === 'SOLD_OUT') return { code: 'SOLD_OUT', label: '품절', tone: 'amber' }
+  if (!inSeason(menu, month)) return { code: 'OFF_SEASON', label: '시즌 외', tone: 'amber' }
+  return { code: 'SELLING', label: '판매 중', tone: 'ok' }
+}
+
+/** 앱에서 등록한 지 7일이 안 된 메뉴 (POS에서 불러온 메뉴는 표시하지 않는다) */
+export const isNewMenu = (menu, now = new Date()) => menu.source !== 'POS' && Boolean(menu.createdAt) && now - new Date(menu.createdAt) < NEW_DAYS * 86400000
+
+export const categoryOf = (categories, name) => name ? categories.find((entry) => entry.name.toLowerCase() === name.toLowerCase()) ?? null : null
+export const groupOf = (categories, menu) => categoryOf(categories, menu.category)?.group ?? null
+
+/** 온도 표시를 뺀 메뉴 이름 — '아메리카노 (HOT)' · '아이스 아메리카노' → '아메리카노' */
+export const baseMenuName = (name) => name.replace(/\s*\((HOT|ICE)\)\s*$/i, '').replace(/^(아이스|따뜻한)\s+/, '').trim()
+
+/**
+ * 목록 화면용 묶음 — 같은 카테고리에서 이름이 같고 온도만 다른 메뉴(HOT 하나 · ICE 하나)를 한 줄로 묶는다.
+ * 데이터는 메뉴마다 따로 두고 화면에서만 묶는다. 한 메뉴가 HOT · ICE 를 모두 가졌거나 같은 온도가 겹치면 묶지 않는다.
+ * @returns [{ key, name, members }] — 원래 순서(묶음은 첫 메뉴 자리), members 는 HOT → ICE 순
+ */
+export function groupByTemperature(menus) {
+  const single = (menu) => (menu.temperatures ?? []).length === 1
+  const buckets = new Map()
+  for (const menu of menus) {
+    const key = single(menu) ? (menu.category ?? '') + '|' + baseMenuName(menu.name) : 'one|' + menu.id
+    if (!buckets.has(key)) buckets.set(key, [])
+    buckets.get(key).push(menu)
+  }
+  const out = []
+  for (const [key, members] of buckets) {
+    const temps = members.map((menu) => menu.temperatures[0])
+    if (members.length < 2 || new Set(temps).size !== members.length) {
+      members.forEach((menu) => out.push({ key: 'one|' + menu.id, name: menu.name, members: [menu] }))
+      continue
+    }
+    out.push({ key, name: baseMenuName(members[0].name), members: [...members].sort((a, b) => TEMPERATURES.indexOf(a.temperatures[0]) - TEMPERATURES.indexOf(b.temperatures[0])) })
+  }
+  const first = (group) => Math.min(...group.members.map((menu) => menus.indexOf(menu)))
+  return out.sort((a, b) => first(a) - first(b))
+}
+
+// ---- 메뉴 입력 ----
+
+export const emptyMenuDraft = (category = '') => ({ id: null, name: '', category, price: '', spec: null, seasonStartMonth: 12, seasonEndMonth: 2, sizes: [], temperatures: [] })
+
+export const draftFromMenu = (menu) => ({
+  id: menu.id, name: menu.name, category: menu.category ?? '', price: Number(menu.price), spec: menu.spec ?? null,
+  seasonStartMonth: menu.seasonStartMonth ?? 12, seasonEndMonth: menu.seasonEndMonth ?? 2,
+  sizes: [...(menu.sizes ?? [])], temperatures: [...(menu.temperatures ?? [])],
+})
+
+export function validateMenuDraft(draft, categories) {
+  if (!draft.name?.trim()) return '메뉴명을 입력해 주세요. 공백만 입력할 수는 없어요.'
+  if (draft.name.trim().length > 100) return '메뉴명은 100자 이내로 입력해 주세요.'
+  const price = Number(draft.price)
+  if (draft.price === '' || !Number.isSafeInteger(price) || price <= 0 || price > 100000000) return '판매가는 0보다 큰 정수로 입력해 주세요.'
+  if (!draft.category?.trim()) return '메뉴 카테고리를 선택해 주세요.'
+  if (categoryOf(categories, draft.category)?.seasonal) {
+    const months = [draft.seasonStartMonth, draft.seasonEndMonth]
+    if (!months.every((month) => Number.isInteger(Number(month)) && month >= 1 && month <= 12)) return '시즌의 시작 월과 종료 월을 선택해 주세요.'
+  }
+  if (draft.sizes.some((size) => !SIZES.some((entry) => entry.value === size)) || draft.temperatures.some((value) => !TEMPERATURES.includes(value))) return '사이즈와 HOT/ICE 선택을 확인해 주세요.'
+  return ''
+}
+
+/** 서버 MenuRequest. 시즌 기간은 시즌 카테고리일 때만 보낸다 */
+export function toMenuRequest(draft, categories) {
+  const seasonal = Boolean(categoryOf(categories, draft.category)?.seasonal)
+  return {
+    name: draft.name.trim(), category: draft.category.trim(), price: Number(draft.price), spec: draft.spec ?? null,
+    seasonStartMonth: seasonal ? Number(draft.seasonStartMonth) : null, seasonEndMonth: seasonal ? Number(draft.seasonEndMonth) : null,
+    sizes: SIZES.map((entry) => entry.value).filter((size) => draft.sizes.includes(size)),
+    temperatures: TEMPERATURES.filter((value) => draft.temperatures.includes(value)),
+  }
+}
+
+// ---- 레시피 ----
+
+/** 화면 레시피 줄: { itemId, name, unit, quantity, appliesTo }. itemId 가 없으면 재고 품목을 골라야 저장할 수 있다 */
+export const recipeRowsFromResponse = (recipe) => (recipe?.items ?? []).map((line) => ({
+  itemId: line.itemId, name: line.itemName, unit: line.unit, quantity: Number(line.quantity), appliesTo: line.appliesTo ?? 'ALL',
+}))
+
+/**
+ * AI 레시피 초안(제안) → 화면 레시피 줄. payload.lines 와 evidence.lines(서버 검증 결과)는 같은 순서 · 개수다.
+ * 매장 품목을 찾은 줄은 관리 단위로 바꾼 사용량을 쓰고, 새 재료(NEW_ITEM) · 못 찾은 줄은 품목을 비워 둔다.
+ */
+export function recipeRowsFromSuggestion(suggestion) {
+  const lines = suggestion?.payload?.lines ?? []
+  const checks = suggestion?.evidence?.lines ?? []
+  return lines.map((line, index) => {
+    const check = checks[index] ?? {}
+    const found = check.ok && check.itemId != null
+    return {
+      itemId: found ? check.itemId : null,
+      name: line.itemName,
+      unit: found ? check.unit : line.unit,
+      quantity: Number(found && check.normalizedQty != null ? check.normalizedQty : line.quantity),
+      appliesTo: 'ALL',
+      note: found ? '' : check.reason === 'NEW_ITEM' ? '매장에 없는 새 재료예요. 재고 품목을 등록하거나 기존 품목을 골라 주세요.' : '재고 품목을 골라 주세요.',
+    }
+  })
+}
+
+/** delta: 옵션 레시피(기본 대비 증감량, 음수 가능 · 0 불가). 기본 메뉴는 양수, '모든 주문' 줄이 한 줄 이상 */
+export function validateRecipeRows(rows, { delta = false } = {}) {
+  const seen = new Set()
+  for (const row of rows) {
+    if (row.itemId == null) return (row.name ? `'${row.name}'의 ` : '') + '재고 품목을 골라 주세요. 레시피에는 등록된 품목만 쓸 수 있어요.'
+    if (seen.has(row.itemId)) return '같은 재료를 두 번 넣었어요. 한 줄로 합쳐 주세요.'   // 주문 유형이 달라도 품목은 한 줄 (서버 규칙)
+    seen.add(row.itemId)
+    const quantity = Number(row.quantity)
+    const invalid = row.quantity === '' || !Number.isFinite(quantity) || (delta ? quantity === 0 : quantity <= 0) || Math.abs(quantity) > 1000000 || Math.abs(quantity * 1000 - Math.round(quantity * 1000)) > 0.00001
+    if (invalid) return delta ? '재료 증감량은 0이 아닌 숫자로, 소수점 셋째 자리까지 입력해 주세요.' : '재료 사용량은 0보다 큰 숫자로, 소수점 셋째 자리까지 입력해 주세요.'
+  }
+  if (!delta && rows.length && !rows.some((row) => (row.appliesTo ?? 'ALL') === 'ALL')) return "'모든 주문'에 쓰는 재료가 한 줄 이상 있어야 해요."
+  return ''
+}
+
+export const toRecipeItems = (rows) => rows.map((row) => ({ itemId: row.itemId, quantity: Number(row.quantity), appliesTo: row.appliesTo ?? 'ALL' }))
+
+/** 저장할 필요가 있는지 (품목 · 사용량 · 주문 유형이 모두 같으면 같은 레시피) */
+export function sameRecipe(a, b) {
+  const key = (rows) => rows.map((row) => row.itemId + ':' + (row.appliesTo ?? 'ALL') + ':' + Number(row.quantity)).sort().join('|')
+  return key(a) === key(b)
+}
+
+/**
+ * 옵션 적용 미리보기: 기본 레시피('모든 주문' 줄) + 고른 옵션 레시피를 품목별로 더한다. 가격도 더한다.
+ * 음수가 되는 품목이 있으면 error 를 준다 (판매 차감이 NEEDS_FIX 가 되는 경우).
+ */
+export function previewOptions(menu, baseRows, selected) {
+  const result = new Map()
+  for (const row of [...baseRows, ...selected.flatMap((option) => option.rows)].filter((entry) => (entry.appliesTo ?? 'ALL') === 'ALL')) {
+    const previous = result.get(row.itemId)
+    result.set(row.itemId, { ...row, quantity: Math.round(((previous?.quantity ?? 0) + Number(row.quantity)) * 1000) / 1000 })
+  }
+  const rows = [...result.values()]
+  return {
+    price: Number(menu.price) + selected.reduce((sum, option) => sum + Number(option.price), 0),
+    rows: rows.filter((row) => row.quantity !== 0),
+    error: rows.some((row) => row.quantity < 0) ? '기본 레시피보다 차감량이 큰 재료가 있어요. 레시피를 확인해 주세요.' : '',
+  }
+}
+
+// ---- 분석 ----
+
+/** 분석 기간 기본값: 어제까지 n일 (오늘 판매는 아직 다 들어오지 않았다) */
+export function recentRange(days, now = new Date()) {
+  const to = addDays(koreaToday(now), -1)
+  return { from: addDays(to, 1 - days), to }
+}
+
+export const changeText = (rate) => rate == null ? '비교 자료 없음' : (rate >= 0 ? '+' : '') + Number(rate).toFixed(1) + '%'
