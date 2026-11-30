@@ -17,7 +17,9 @@ export default function RecipeEditor({ rows, onChange, delta = false }) {
       {items.error && <p role="alert" className="text-caption text-danger">재고 품목을 불러오지 못했어요. {items.error.message}</p>}
       {rows.length === 0 && <p className="rounded-input bg-surface-muted p-4 text-caption text-ink-sub">아직 재료가 없어요. 재료를 추가해 주세요.</p>}
       {rows.map((row, index) => {
+        // 품목 목록을 다 받은 뒤에만 '사용 중지' 로 판단한다 (불러오는 중 · 실패에는 이름만 보여 준다)
         const known = list.some((item) => item.id === row.itemId)
+        const inactive = items.isSuccess && !known
         return (
           <fieldset key={index} className="min-w-0 rounded-input bg-surface-muted p-3">
             <legend className="sr-only">재료 {index + 1}</legend>
@@ -28,7 +30,7 @@ export default function RecipeEditor({ rows, onChange, delta = false }) {
                   update(index, item ? { itemId: item.id, name: item.name, unit: item.unit, note: '' } : { itemId: null })
                 }} className={inputClass}>
                   <option value="">{row.itemId == null && row.name ? `'${row.name}' · 품목을 골라 주세요` : '품목 선택'}</option>
-                  {!known && row.itemId != null && <option value={row.itemId}>{row.name} (사용 중지된 품목)</option>}
+                  {!known && row.itemId != null && <option value={row.itemId}>{row.name}{inactive ? ' (사용 중지된 품목)' : ''}</option>}
                   {list.map((item) => <option key={item.id} value={item.id}>{item.name} ({unitLabel(item.unit)})</option>)}
                 </select>
               </label>

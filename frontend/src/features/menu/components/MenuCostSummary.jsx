@@ -23,8 +23,8 @@ export default function MenuCostSummary({ menuId }) {
   return (
     <dl className="grid grid-cols-3 gap-2 rounded-lg bg-white p-3 text-caption">
       <div><dt className="text-ink-sub">원가</dt><dd className="num mt-1 font-bold text-ink">{won(Math.round(Number(data.cost)))}원</dd></div>
-      <div><dt className="text-ink-sub">원가율</dt><dd className="num mt-1 font-bold text-ink">{Number(data.costRate).toFixed(1)}%</dd></div>
-      <div><dt className="text-ink-sub">1개당 이익</dt><dd className="num mt-1 font-bold text-woori-deep">{won(Math.round(Number(data.grossProfit)))}원</dd></div>
+      <div><dt className="text-ink-sub">원가율</dt><dd className="num mt-1 font-bold text-ink">{data.costRate == null ? '확인 불가' : Number(data.costRate).toFixed(1) + '%'}</dd></div>
+      <div><dt className="text-ink-sub">1개당 이익</dt><dd className="num mt-1 font-bold text-woori-deep">{data.grossProfit == null ? '확인 불가' : won(Math.round(Number(data.grossProfit))) + '원'}</dd></div>
     </dl>
   )
 }

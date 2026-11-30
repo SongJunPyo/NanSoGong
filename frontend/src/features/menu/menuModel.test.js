@@ -83,6 +83,16 @@ test('AI 초안은 서버 검증 결과의 품목 · 관리 단위 사용량을 
   assert.match(rows[1].note, /새 재료/)
 })
 
+test('새 재료도 서버가 관리 단위로 바꾼 사용량을 쓴다 (0.2 L → 200 ML, 품목을 나중에 골라도 0.2 ML 가 되지 않음)', () => {
+  const [row] = recipeRowsFromSuggestion({
+    payload: { lines: [{ itemName: '오트밀크', quantity: '0.2', unit: 'L' }] },
+    evidence: { lines: [{ ok: true, reason: 'NEW_ITEM', itemId: null, normalizedQty: 200, unit: 'ML' }] },
+  })
+  assert.equal(row.itemId, null)
+  assert.equal(row.quantity, 200)
+  assert.equal(row.unit, 'ML')
+})
+
 test('옵션 미리보기는 모든 주문 줄을 품목별로 더하고 음수면 알린다', () => {
   const base = [{ itemId: 1, name: '우유', unit: 'ML', quantity: 200, appliesTo: 'ALL' }, { itemId: 9, name: '컵홀더', unit: 'EA', quantity: 1, appliesTo: 'TAKEOUT_DELIVERY' }]
   const oat = { price: 500, rows: [{ itemId: 1, quantity: -200, appliesTo: 'ALL' }, { itemId: 2, name: '오트밀크', unit: 'ML', quantity: 200, appliesTo: 'ALL' }] }

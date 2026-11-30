@@ -1234,7 +1234,7 @@ CREATE INDEX ix_menu_price_history_menu ON menu_price_history (menu_id, changed_
 
 COMMENT ON TABLE menu_price_history IS '메뉴 판매가 변경 기록 (앱에서 바꾼 것만)';
 COMMENT ON COLUMN menu_price_history.menu_price_history_id IS '가격 변경 기록 ID';
-COMMENT ON COLUMN menu_price_history.store_id IS '매장. 부모 행과 같은 값 (매장 분리 확인용, AGENTS.md 3-2)';
+COMMENT ON COLUMN menu_price_history.store_id IS '매장. 부모 행과 같은 값 (매장 분리 확인용, docs/rules/db.md#매장-분리)';
 COMMENT ON COLUMN menu_price_history.menu_id IS '기본 메뉴';
 COMMENT ON COLUMN menu_price_history.before_price IS '바꾸기 전 판매가 (원)';
 COMMENT ON COLUMN menu_price_history.after_price IS '바꾼 뒤 판매가 (원)';

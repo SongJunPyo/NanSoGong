@@ -120,7 +120,8 @@ export const recipeRowsFromResponse = (recipe) => (recipe?.items ?? []).map((lin
 
 /**
  * AI 레시피 초안(제안) → 화면 레시피 줄. payload.lines 와 evidence.lines(서버 검증 결과)는 같은 순서 · 개수다.
- * 매장 품목을 찾은 줄은 관리 단위로 바꾼 사용량을 쓰고, 새 재료(NEW_ITEM) · 못 찾은 줄은 품목을 비워 둔다.
+ * 사용량 · 단위는 서버가 관리 단위로 바꾼 값(normalizedQty · unit)이 있으면 그 값을 쓴다 (새 재료 NEW_ITEM 도 G · ML · EA 로 바꿔 온다).
+ * 그래야 새 재료를 품목으로 등록해 고른 뒤에도 0.2 L 가 0.2 ML 로 저장되지 않는다. 매장 품목을 찾지 못한 줄은 품목을 비워 둔다.
  */
 export function recipeRowsFromSuggestion(suggestion) {
   const lines = suggestion?.payload?.lines ?? []
@@ -131,8 +132,8 @@ export function recipeRowsFromSuggestion(suggestion) {
     return {
       itemId: found ? check.itemId : null,
       name: line.itemName,
-      unit: found ? check.unit : line.unit,
-      quantity: Number(found && check.normalizedQty != null ? check.normalizedQty : line.quantity),
+      unit: check.unit ?? line.unit,
+      quantity: Number(check.normalizedQty ?? line.quantity),
       appliesTo: 'ALL',
       note: found ? '' : check.reason === 'NEW_ITEM' ? '매장에 없는 새 재료예요. 재고 품목을 등록하거나 기존 품목을 골라 주세요.' : '재고 품목을 골라 주세요.',
     }

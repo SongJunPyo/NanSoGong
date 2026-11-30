@@ -174,6 +174,14 @@ class MenuAnalysisFlowTest {
     }
 
     @Test
+    void 카테고리는_대소문자를_구분하지_않고_거른다() throws Exception {
+        menuRepository.findById(croffleId).orElseThrow().update("크로플", "Dessert", new BigDecimal("5000"), null);
+        menuRepository.flush();
+        analyze("2026-11-18", "2026-11-24", "dessert")
+                .andExpect(jsonPath("$.menus[*].name").value(contains("크로플")));
+    }
+
+    @Test
     void 판매_중지_메뉴는_판매가_있으면_보이지만_인기_부진_대상이_아니다() throws Exception {
         menuRepository.findById(croffleId).orElseThrow().changeSaleStatus(MenuSaleStatus.INACTIVE);
         menuRepository.flush();

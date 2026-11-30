@@ -28,9 +28,16 @@ export default function MenuForm({ initial, ...props }) {
   // 수정이면 서버 레시피를 받은 뒤 폼을 만든다 (편집기의 시작 값). 새 메뉴는 빈 레시피로 시작한다
   const recipe = useRecipe(initial?.id, { enabled: Boolean(initial?.id) })
   const failure = categories.error ?? recipe.error
-  if (failure) return <p role="alert" className="text-label text-danger">{failure.message}</p>
-  if (categories.isPending || (initial?.id && recipe.isPending)) return <p role="status" className="py-6 text-center text-label text-ink-sub">메뉴 정보를 불러오고 있어요…</p>
-  return <MenuFormBody initial={initial} categories={categories.data} initialRows={initial?.id ? recipeRowsFromResponse(recipe.data) : []} {...props} />
+  // 처음 불러올 때만 화면 전체를 오류 · 로딩으로 바꾼다. 받은 뒤 다시 불러오다 실패하면 폼(입력 · 이미 만든 메뉴 번호)을 유지하고 안에 알린다
+  const loaded = Boolean(categories.data) && (!initial?.id || Boolean(recipe.data))
+  if (!loaded) {
+    if (failure) return <p role="alert" className="text-label text-danger">{failure.message}</p>
+    return <p role="status" className="py-6 text-center text-label text-ink-sub">메뉴 정보를 불러오고 있어요…</p>
+  }
+  return <>
+    {failure && <p role="alert" className="mb-3 rounded-input bg-danger-bg p-3 text-caption text-danger">최신 메뉴 정보를 다시 불러오지 못했어요. 입력한 내용은 그대로예요. {failure.message}</p>}
+    <MenuFormBody initial={initial} categories={categories.data} initialRows={initial?.id ? recipeRowsFromResponse(recipe.data) : []} {...props} />
+  </>
 }
 
 function MenuFormBody({ initial, categories: list, initialRows, defaultCategory = '', onSaved, onCancel, onBusyChange, submitLabel }) {
@@ -100,7 +107,7 @@ function MenuFormBody({ initial, categories: list, initialRows, defaultCategory 
       <div><h3 className="text-body font-bold text-ink">기본 정보</h3><p className="mt-1 text-caption text-ink-sub">* 표시 항목은 필수예요. 저장 전에는 반영되지 않아요.</p></div>
       <MenuTextField label="메뉴명 *" aria-label="메뉴명" aria-required="true" value={draft.name} maxLength={100} onChange={(event) => set('name', event.target.value)} placeholder="예: 아이스 아메리카노" />
       <div className="grid grid-cols-2 gap-3">
-        <MenuSelect label="카테고리 *" aria-required="true" value={draft.category} onChange={(event) => set('category', event.target.value)}>
+        <MenuSelect label="카테고리 *" aria-required="true" value={category?.name ?? draft.category} onChange={(event) => set('category', event.target.value)}>
           <option value="">카테고리 선택</option>
           {list.map((entry) => <option key={entry.name} value={entry.name}>{entry.name}{entry.group ? '' : ' (분류 미등록)'}</option>)}
         </MenuSelect>
