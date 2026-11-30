@@ -213,3 +213,56 @@ export function recentRange(days, now = new Date()) {
 }
 
 export const changeText = (rate) => rate == null ? '비교 자료 없음' : (rate >= 0 ? '+' : '') + Number(rate).toFixed(1) + '%'
+
+// ---- AI 신메뉴 추천 (UF-16 2~5단계) ----
+
+/** 맥락의 부족한 자료 코드 → 화면 안내 (contracts/new-menu/README.md) */
+export const DATA_GAP_LABEL = {
+  SALES_NOT_RECEIVED: '최근 28일 판매 자료를 받지 못해 판매 근거 없이 추천했어요.',
+  SALES_PARTIAL: '판매 자료를 다 받지 못한 날이 있어 판매 변화 근거가 불완전해요.',
+  MISSING_UNIT_COST: '단가가 없는 재고 품목이 있어 원가를 계산하지 못할 수 있어요.',
+  STOCK_NOT_PROVIDED: '재고 수량은 아직 추천 근거에 쓰지 않았어요.',
+}
+
+/** 추천 상세의 원가 상태 (서버 costStatus) */
+export const SUGGESTION_COST_STATUS = {
+  COMPLETE: '원가 계산 완료',
+  NEW_ITEMS: '새 재료가 있어 원가를 계산하지 못했어요. 재고에 품목과 단가를 등록하면 계산돼요.',
+  MISSING_COST: '단가가 없는 재료가 있어 원가를 계산하지 못했어요. 재고 품목에 단가를 입력해 주세요.',
+  INVALID: '재료 연결이나 단위가 맞지 않는 줄이 있어요. 재료를 다시 골라 주세요.',
+}
+
+/** 추천 상세의 레시피 줄 → 레시피 편집기 줄. 매장 품목을 찾은 줄만 품목이 채워지고, 새 재료 · 못 찾은 줄은 사장님이 고른다 */
+export const rowsFromSuggestion = (detail) => (detail?.lines ?? []).map((line) => {
+  const found = line.ok && line.itemId != null
+  return {
+    itemId: found ? line.itemId : null, name: line.itemName, unit: line.unit, quantity: Number(line.quantity), appliesTo: 'ALL',
+    note: found ? '' : DRAFT_LINE_NOTE[line.reason] ?? '재고 품목을 골라 주세요.',
+  }
+})
+
+/** 추천 → 메뉴 추가 폼 시작 값. 판매가는 서버가 계산한 추천 판매가 (없으면 비워 사장님이 정한다) */
+export function suggestionDraft(detail, categories) {
+  const category = categoryOf(categories, detail?.category)?.name ?? detail?.category ?? ''
+  return { ...emptyMenuDraft(category), name: detail?.menuName ?? '', price: detail?.suggestedPrice == null ? '' : Number(detail.suggestedPrice) }
+}
+
+/** 트렌드 근거 요약: 키워드마다 12주 전 · 최근 주 · 12주 최고 상대 관심도 (0~100, 검색 횟수가 아니다) */
+export function trendSummary(trends) {
+  if (!trends) return null
+  if (!trends.available) return { available: false, reason: trends.reason, rows: [] }
+  return {
+    available: true, mock: Boolean(trends.mock), startDate: trends.startDate, endDate: trends.endDate,
+    rows: (trends.results ?? []).map((result) => {
+      const ratios = (result.data ?? []).map((point) => Number(point.ratio))
+      return { keyword: result.keyword, first: ratios[0] ?? null, latest: ratios.at(-1) ?? null, peak: ratios.length ? Math.max(...ratios) : null }
+    }),
+  }
+}
+
+/** 계절 판단에 쓴 날짜(YYYY-MM-DD) → 계절 이름 */
+export function seasonOf(date) {
+  if (!date) return null
+  const month = Number(date.slice(5, 7))
+  return month >= 3 && month <= 5 ? '봄' : month >= 6 && month <= 8 ? '여름' : month >= 9 && month <= 11 ? '가을' : '겨울'
+}

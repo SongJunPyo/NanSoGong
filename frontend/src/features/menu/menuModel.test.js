@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  aiFailureMessage, groupByTemperature, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
+  aiFailureMessage, groupByTemperature, rowsFromSuggestion, seasonOf, suggestionDraft, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
   sameRecipe, toMenuRequest, validateMenuDraft, validateRecipeRows,
 } from './menuModel.js'
 
@@ -119,4 +119,35 @@ test('AI 실패 코드와 초안 줄 이유는 사장님이 할 일로 안내한
   assert.match(row.note, /관리 단위와 맞지 않는/)
   assert.equal(row.unit, 'G')
   assert.equal(row.quantity, 20)
+})
+
+test('신메뉴 추천 → 메뉴 추가 폼: 매장 재료만 품목이 채워지고 판매가는 서버 추천 판매가', () => {
+  const detail = {
+    menuName: '뱅쇼', category: '음료', suggestedPrice: 6500,
+    lines: [
+      { itemId: 7, itemName: '포도주스', quantity: 200, unit: 'ML', ok: true, reason: null },
+      { itemId: null, itemName: '시나몬', quantity: 2, unit: 'G', ok: true, reason: 'NEW_ITEM' },
+    ],
+  }
+  const rows = rowsFromSuggestion(detail)
+  assert.deepEqual(rows.map((row) => [row.itemId, row.quantity, row.unit]), [[7, 200, 'ML'], [null, 2, 'G']])
+  assert.equal(rows[0].note, '')
+  assert.match(rows[1].note, /새 재료/)
+  const draft = suggestionDraft(detail, [{ name: '음료', group: 'DRINK', seasonal: false }])
+  assert.equal(draft.name, '뱅쇼')
+  assert.equal(draft.category, '음료')
+  assert.equal(draft.price, 6500)
+  assert.equal(suggestionDraft({ ...detail, suggestedPrice: null }, []).price, '')     // 원가를 모르면 비워 둔다 (0원 아님)
+})
+
+test('트렌드 근거는 키워드마다 12주 전 · 최근 · 최고 상대 관심도로 요약하고 조회 못 함을 구분한다', () => {
+  assert.equal(trendSummary(null), null)
+  assert.deepEqual(trendSummary({ available: false, reason: 'NOT_CONFIGURED' }), { available: false, reason: 'NOT_CONFIGURED', rows: [] })
+  const summary = trendSummary({ available: true, mock: true, startDate: '2026-09-07', endDate: '2026-11-29',
+    results: [{ keyword: '뱅쇼', data: [{ period: '2026-09-07', ratio: 12.5 }, { period: '2026-10-05', ratio: 100 }, { period: '2026-11-23', ratio: 64 }] }] })
+  assert.deepEqual(summary.rows, [{ keyword: '뱅쇼', first: 12.5, latest: 64, peak: 100 }])
+  assert.equal(summary.mock, true)
+  assert.equal(seasonOf('2026-12-01'), '겨울')
+  assert.equal(seasonOf('2026-04-10'), '봄')
+  assert.equal(seasonOf(null), null)
 })

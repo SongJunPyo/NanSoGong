@@ -3,10 +3,8 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { menuApi } from '@/api/menu'
-import { menuService } from './menuService'
-import { analyzeMenuSales } from './menuLogic'
 
-// ---- 서버 메뉴 API (메뉴 관리 · 메뉴 분석) ----
+// ---- 서버 메뉴 API (메뉴 관리 · 메뉴 분석 · AI 신메뉴 추천) ----
 // 캐시는 회원 · 세션 · 매장으로 나눈다. 다른 매장 · 이전 로그인의 자료를 보여 주지 않는다.
 
 function useMenuScope() {
@@ -137,42 +135,65 @@ export function useRecipeDraft(menuId) {
   }
 }
 
-// ---- 시연 데이터 (AI 메뉴 추천 화면 · 추가 완료 화면 전용) ----
-// AI 메뉴 추천(NEW_MENU_SUGGEST)이 아직 없어서 추천 화면은 브라우저 시연 데이터를 쓴다. 실제 메뉴 · DB 와 섞지 않는다.
+// ---- AI 신메뉴 추천 (UF-16 2~5단계) ----
 
-const demoKey = (storeId) => ['menu-demo', 'workspace', storeId]
-
-export function useMenuDemoWorkspace() {
-  const storeId = useStoreSelection((state) => state.storeId)
-  return useQuery({ queryKey: demoKey(storeId), queryFn: () => menuService.getWorkspace(storeId), staleTime: 30000 })
+export function useNewMenuSuggestions() {
+  const scope = useMenuScope()
+  return useQuery({
+    queryKey: [...scope.root, 'new-menu-suggestions'],
+    queryFn: ({ signal }) => menuApi.getNewMenuSuggestions(scope.storeId, { signal }),
+    enabled: scope.ready,
+  })
 }
 
-export function useMenuDemoActions() {
-  const storeId = useStoreSelection((state) => state.storeId)
+/** 추천 상세: 서버가 지금 품목 · 단가로 다시 계산하므로 열 때마다 새로 읽는다 */
+export function useNewMenuSuggestion(suggestionId) {
+  const scope = useMenuScope()
+  return useQuery({
+    queryKey: [...scope.root, 'new-menu-suggestion', suggestionId],
+    queryFn: ({ signal }) => menuApi.getNewMenuSuggestion(scope.storeId, suggestionId, { signal }),
+    enabled: scope.ready && Boolean(suggestionId),
+    staleTime: 0,
+  })
+}
+
+export function useMenuSetting() {
+  const scope = useMenuScope()
+  return useQuery({
+    queryKey: [...scope.root, 'setting'],
+    queryFn: ({ signal }) => menuApi.getMenuSetting(scope.storeId, { signal }),
+    enabled: scope.ready,
+  })
+}
+
+/**
+ * 신메뉴 추천 작업: 시작 → 작업 진행을 2초마다 조회 → 끝나면 추천 목록을 다시 읽는다.
+ * 같은 매장의 추천이 진행 중이면 서버가 그 작업을 돌려준다 (200). 상태는 서버 코드 그대로 쓴다.
+ */
+export function useNewMenuSuggest() {
+  const scope = useMenuScope()
   const client = useQueryClient()
-  return useMutation({
-    mutationFn: (action) => menuService.execute(storeId, action),
-    onSuccess: ({ workspace }) => client.setQueryData(demoKey(storeId), workspace),
+  const [jobId, setJobId] = useState(null)
+  const start = useMutation({
+    mutationFn: (focus) => menuApi.startNewMenuSuggestion(scope.storeId, focus),
+    onSuccess: (job) => setJobId(job.jobId),
   })
-}
-
-export function useMenuDemoAnalysis(filters) {
-  const storeId = useStoreSelection((state) => state.storeId)
-  const workspace = useMenuDemoWorkspace()
-  const query = useQuery({
-    queryKey: ['menu-demo', 'analysis', storeId, workspace.data?.revision, filters],
-    enabled: Boolean(workspace.data),
-    queryFn: async () => analyzeMenuSales(workspace.data, filters),
-    staleTime: 30000,
+  const job = useQuery({
+    queryKey: [...scope.root, 'agent-job', jobId],
+    queryFn: async ({ signal }) => {
+      const data = await menuApi.getAgentJob(scope.storeId, jobId, { signal })
+      if (FINISHED.includes(data.status)) client.invalidateQueries({ queryKey: [...scope.root, 'new-menu-suggestions'] })
+      return data
+    },
+    enabled: scope.ready && Boolean(jobId),
+    refetchInterval: (query) => query.state.status === 'error' || FINISHED.includes(query.state.data?.status) ? false : 2000,
   })
-  return { ...query, error: workspace.error ?? query.error, isPending: workspace.isPending || query.isPending }
-}
-
-export function useMenuRecommendationAction(onStage) {
-  const storeId = useStoreSelection((state) => state.storeId)
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: (kind) => menuService.generateRecommendation(storeId, kind, onStage),
-    onSuccess: ({ workspace }) => client.setQueryData(demoKey(storeId), workspace),
-  })
+  const status = start.isPending ? 'STARTING' : start.error ? 'START_FAILED' : job.data?.status ?? (jobId ? 'PENDING' : 'IDLE')
+  return {
+    status, job: job.data, error: start.error ?? job.error,
+    suggestionId: job.data?.status === 'SUCCEEDED' ? job.data.suggestionId : null,
+    running: start.isPending || (Boolean(jobId) && !job.isError && !FINISHED.includes(job.data?.status ?? 'PENDING')),
+    start: (focus) => { setJobId(null); start.mutate(focus) },
+    reset: () => { setJobId(null); start.reset() },
+  }
 }
