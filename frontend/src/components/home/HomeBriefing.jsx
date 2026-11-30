@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronDown, ChevronRight, CloudRain, EyeOff } from 'lucide-react'
+import { ChevronDown, ChevronRight, CloudRain, X } from 'lucide-react'
 import { sortHomeNotifications } from '@/utils/home'
 import { Skeleton } from '@/components/ui/loading'
 import { AiLabel } from '@/components/ui/ai-label'
-import SwipeToRemove from '@/features/purchase/components/SwipeToRemove'
 
 /*
  * 우리 매장 현황 — 재고 카드와 같은 HCI 규칙
@@ -66,11 +65,22 @@ function TaskCard({ task, approval, open, onToggle, onWeatherAnalyze, onDismiss 
             aria-expanded={open}
             aria-controls={`briefing-detail-${task.id}`}
             onClick={onToggle}
-            className={`relative z-10 -my-3 -mr-2 ml-auto inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-[13px] font-medium ${SUB} hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-woori-blue`}
+            className={`relative z-10 -my-3 ml-auto inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-[13px] font-medium ${SUB} hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-woori-blue`}
           >
             {open ? '접기' : '현황 자세히'}
             <ChevronDown size={16} aria-hidden="true" className={`transition-transform ${open ? 'rotate-180' : ''}`} />
           </button>
+          {/* 오른쪽 위 X — 누르면 확인 창으로 한 번 더 묻고 지운다 (부른 쪽 HomePage) */}
+          {onDismiss && (
+            <button
+              type="button"
+              aria-label={`'${task.title}' 할 일 지우기`}
+              onClick={onDismiss}
+              className={`relative z-10 -my-3 -mr-2 inline-flex size-11 shrink-0 items-center justify-center rounded-lg ${SUB} hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-woori-blue`}
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+          )}
         </div>
         {/* 카드 어디를 눌러도 이 링크로 (after 가 카드 전체를 덮는다 · 제목 줄만 누르면 22px 라 너무 작다). 안쪽 버튼은 z-10 으로 위에 */}
         <Link to={task.to} className="mt-1 text-[16px] leading-snug font-bold text-ink after:absolute after:inset-0 hover:text-woori-blue focus-visible:outline-2 focus-visible:outline-woori-blue">
@@ -115,12 +125,6 @@ function TaskCard({ task, approval, open, onToggle, onWeatherAnalyze, onDismiss 
               {label}
             </Link>
           )}
-          {/* 밀기를 못 쓰는 PC · 키보드에서도 지울 수 있게 (누르면 한 번 더 묻는다) */}
-          {onDismiss && (
-            <button type="button" onClick={onDismiss} className={`inline-flex min-h-11 items-center gap-1 self-end rounded-lg px-2 text-[13px] font-medium ${SUB} hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-woori-blue`}>
-              <EyeOff size={15} aria-hidden="true" />이 할 일 지우기
-            </button>
-          )}
         </div>
       )}
     </div>
@@ -134,7 +138,7 @@ function TaskCard({ task, approval, open, onToggle, onWeatherAnalyze, onDismiss 
  * @param approvals 승인 · 확인 대기 (할 일과 겹치지 않는 것만 맨 아래 목록으로)
  * @param onWeatherAnalyze 날씨 줄을 눌렀을 때
  * @param dismissed 사장님이 지운 할 일 id
- * @param onDismiss (task) => void — 지우기를 요청 (앱: 카드를 왼쪽으로 밀기 · PC: 현황 자세히 → 지우기). 부른 쪽이 확인 창으로 한 번 더 묻는다
+ * @param onDismiss (task) => void — 카드 오른쪽 위 X 로 지우기를 요청. 부른 쪽이 확인 창으로 한 번 더 묻는다
  */
 export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPending, error, dismissed = [], onDismiss }) {
   const [open, setOpen] = useState([]) // 현황을 펼친 할 일 id
@@ -199,17 +203,14 @@ export default function HomeBriefing({ items, approvals, onWeatherAnalyze, isPen
         <ul aria-label="지금 해야 할 일" className="flex flex-col gap-3 lg:gap-2">
           {tasks.map((task) => (
             <li key={task.id}>
-              {/* 앱: 왼쪽으로 밀면 '지우기'가 드러나고, 놓으면 확인 창. PC 는 밀기 없이 카드 안의 [이 할 일 지우기] */}
-              <SwipeToRemove label="지우기" className="rounded-card" onRemove={() => onDismiss?.(task)}>
-                <TaskCard
-                  task={task}
-                  approval={approvals.find((item) => pathOf(item.to) === pathOf(task.to))}
-                  open={open.includes(task.id)}
-                  onToggle={() => toggle(task.id)}
-                  onWeatherAnalyze={onWeatherAnalyze}
-                  onDismiss={onDismiss && (() => onDismiss(task))}
-                />
-              </SwipeToRemove>
+              <TaskCard
+                task={task}
+                approval={approvals.find((item) => pathOf(item.to) === pathOf(task.to))}
+                open={open.includes(task.id)}
+                onToggle={() => toggle(task.id)}
+                onWeatherAnalyze={onWeatherAnalyze}
+                onDismiss={onDismiss && (() => onDismiss(task))}
+              />
             </li>
           ))}
         </ul>
