@@ -2,7 +2,7 @@
 
 AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수요 예측)을 만들 때 지킬 규칙입니다. 구성 요소와 Spring · Python 경계는 [아키텍처](architecture.md), 발주 · 쿠폰 · 메뉴의 업무 규칙은 [도메인 규칙](domain.md)에 있습니다.
 
-> **AI 흐름은 Python · LangGraph로 만듭니다** (최상위 `ai/`). 지금은 작업 접수 · 워커 · 레시피 초안 흐름 · Spring 내부 API 클라이언트 · LangSmith 추적 틀 · JSON 로그까지 있고, 실제 Spring 내부 API와는 가짜 모델로 이어서 돌려 봤습니다. 실제 Claude 호출 · 실제 LangSmith 추적 확인은 아직입니다. Spring 쪽 사용자용 작업 API(작업 시작 · 조회 · 취소)와 Spring → Python 호출도 아직 없습니다. 백엔드의 `ai/` 패키지와 Spring AI 의존성 · 설정은 비어 있는 틀로만 남아 있습니다. 같은 업무의 AI 호출을 Java와 Python 양쪽에 만들지 않습니다.
+> **AI 흐름은 Python · LangGraph로 만듭니다** (최상위 `ai/`). 지금은 작업 접수 · 워커 · 레시피 초안 흐름 · 수요예측 API(임시 예측기) · Spring 내부 API 클라이언트 · LangSmith 추적 틀 · JSON 로그까지 있고, 실제 Spring 내부 API와는 가짜 모델로 이어서 돌려 봤습니다. 실제 Claude 호출 · 실제 LangSmith 추적 확인은 아직입니다. Spring 쪽 사용자용 작업 API(작업 시작 · 조회 · 취소)와 Spring → Python 호출도 아직 없습니다. 백엔드의 `ai/` 패키지와 Spring AI 의존성 · 설정은 비어 있는 틀로만 남아 있습니다. 같은 업무의 AI 호출을 Java와 Python 양쪽에 만들지 않습니다.
 
 ## 기본 원칙
 
@@ -79,6 +79,9 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 
 - `ml/` 에서 학습 · 검증한 모델 버전을 FastAPI가 불러와 예측한다. 요청마다 학습하지 않는다.
 - Spring `@Scheduled`(ShedLock)가 매장 단위로 Python `/forecast` 를 부르고, Spring이 검증한 뒤 `demand_forecast` 에 저장한다. Python이 업무 DB에 직접 쓰지 않는다.
+- `/forecast` 는 작업(`ai_job`)이 아니라 바로 계산해서 돌려주는 API다. 오류 코드는 `contracts/forecast/` 에 있다.
+- 예측기는 공통 틀(`ai/app/forecast/predictor.py`) 뒤에 둔다. 지금은 임시 예측기 `placeholder-ma` (같은 요일 최근 4주 평균)이고, 실제 발주 판단용 정확도가 아니다. 모델이 오면 같은 틀의 예측기로 바꾼다.
+- 예측기 결과도 믿지 않는다. 메뉴 순서 · 개수, 예측 기간의 모든 날, 수량 범위가 계약에 맞지 않으면 오류로 돌려준다.
 - 입력은 POS 판매 기반 **메뉴별 일별 판매량 + 필요한 기간**이다 (원본 주문이 아니다). 요일 등 날짜 특성은 판매 일자에서 만든다. 모양 · 기간은 `contracts/forecast/` 에 적는다.
 - **날씨 · 특일은 모델 입력이 아니다.** LangGraph가 Spring 조회 API로 받아 LLM 프롬프트 맥락으로만 쓴다.
 - 응답에는 예측 기간 · 수량 · 모델 버전 · 데이터 기준 시각을 넣는다. Spring이 검증 · 저장하고 발주량 계산에 쓴다.

@@ -34,3 +34,17 @@ Python(`ai/tests/test_forecast_models.py`)이 이 파일로 모양을 검증합�
 - `drivers` 는 화면 근거 표시용(`demand_forecast.drivers`)이고, 판매 기반 요인만 담습니다. 키는 예측기마다 다릅니다 (예시는 임시 이동평균의 키).
 - `modelVersion` 은 30자 이내입니다 (`demand_forecast.model_version`). 임시 예측기는 `placeholder-ma`.
 - 예측 자체가 실패하면 수요 0 이 아니라 오류 응답(`{ code, message }`)을 돌려줍니다.
+
+## 호출 · 오류
+
+- `POST /forecast`, 헤더 `X-Internal-Token` 필요. 바로 계산해서 돌려줍니다 (작업 API `/jobs` 와 달리 접수 · 보고 단계가 없습니다).
+- 오류가 나면 Spring 은 저장하지 않고 마지막 예측을 유지합니다.
+
+| 상태 | `code` | 언제 |
+|---|---|---|
+| 400 | `INVALID_REQUEST` | 칸이 빠졌거나, 기간 순서가 틀렸거나, `dailySales` 에 빠진 날 · 겹친 날이 있음 |
+| 400 | `HISTORY_TOO_SHORT` | 분석 기간이 예측기가 필요한 일수보다 짧음 (`placeholder-ma` 는 14일) |
+| 401 | `INVALID_INTERNAL_TOKEN` | 내부 토큰이 없거나 틀림 |
+| 500 | `FORECAST_FAILED` | 예측기가 실패했거나, 예측기 결과가 이 계약에 맞지 않음 |
+| 503 | `FORECAST_NOT_READY` | 서버가 뜰 때 예측기(모델)를 불러오지 못함 |
+| 500 | `INTERNAL_ERROR` | 그 밖의 서버 오류 |
