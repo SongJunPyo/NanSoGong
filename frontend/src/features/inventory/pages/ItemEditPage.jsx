@@ -216,9 +216,10 @@ export default function ItemEditPage() {
         <SelectField label="관리 단위" value={unit} onChange={changeUnit} options={ITEM_UNITS} />,
       )}
 
-      {/* 포장 규격 — 주문은 구매 단위(팩 · 봉)로, 재고 · 레시피는 관리 단위(ml · g)로 세서 둘을 잇는다 */}
+      {/* 포장 규격(pack_size) — 주문은 구매 단위(병 · 봉)로, 재고 · 레시피는 관리 단위(ml · g)로 세서 둘을 잇는다
+          '포장 규격'이라는 말만으로는 왜 필요한지 몰라서, 제목은 질문으로 · 아래에 쓰임을 한 줄로 */}
       <div className="flex flex-col gap-2">
-        <Label>포장 규격 · 구매 1개에 든 양</Label>
+        <Label>살 때 1{packLabel}에 몇 {unitLabel} 들어 있나요?</Label>
         <div className="flex items-center gap-2">
           <span className="text-body font-bold text-ink">1</span>
           <span className="relative w-24 shrink-0">
@@ -247,6 +248,11 @@ export default function ItemEditPage() {
           </div>
         </div>
         <InlineError id={PACK_ERROR_ID}>{triedSave ? packSizeError : ''}</InlineError>
+        <p className="text-caption text-ink-sub">
+          {unit === 'EA' && packLabel === '개'
+            ? '낱개로 사서 낱개로 쓰면 1 그대로 두면 돼요.'
+            : `메뉴에는 ${unitLabel}로 쓰고 살 때는 ${packLabel}로 사요. 이 숫자로 팔린 만큼 재고에서 빼고, 몇 ${packLabel} 주문할지 계산해요.`}
+        </p>
       </div>
 
       <div className="flex flex-col gap-1.5">

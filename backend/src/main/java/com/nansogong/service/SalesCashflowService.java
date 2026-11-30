@@ -5,7 +5,6 @@ import com.nansogong.dto.SalesCashflowResponse;
 import com.nansogong.dto.SalesCashflowTransactionResponse;
 import com.nansogong.model.BankAccount;
 import com.nansogong.model.IntegrationProvider;
-import com.nansogong.model.IntegrationStatus;
 import com.nansogong.repository.BankAccountRepository;
 import com.nansogong.repository.BankTransactionRepository;
 import lombok.RequiredArgsConstructor;
@@ -24,10 +23,8 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -59,7 +56,7 @@ public class SalesCashflowService {
         checkRange(from, to);
 
         List<IntegrationConnectionResponse> connections = integrationService.getConnections(storeId, IntegrationProvider.OPEN_BANKING);
-        Instant syncedUntil = syncedUntil(connections);
+        Instant syncedUntil = SalesReceivedRange.syncedUntil(connections);
         LocalDate lastReceivedDate = syncedUntil == null ? null : LocalDate.ofInstant(syncedUntil, KST);
         // 받은 범위의 시작: 조회에 넣기로 한 계좌의 가장 이른 거래 날짜. 그 전은 수집 시작 전이다 (#77 리뷰)
         String first = bankTransactionRepository.findFirstKoreanDate(storeId);
@@ -76,8 +73,7 @@ public class SalesCashflowService {
         for (LocalDate date = from; !date.isAfter(to); date = date.plusDays(1)) {
             BankTransactionRepository.DailyAmount sum = byDate.get(date);
             // 거래가 들어온 날은 그대로 보여 준다. 거래가 없는 날은 받은 범위(receivedFrom ~ 마지막 동기화 날짜) 안이면 0, 밖이면 받지 못한 날(null)
-            boolean received = sum != null || (receivedFrom != null && lastReceivedDate != null
-                    && !date.isBefore(receivedFrom) && !date.isAfter(lastReceivedDate));
+            boolean received = SalesReceivedRange.received(date, sum != null, receivedFrom, lastReceivedDate);
             if (!received) {
                 days.add(new SalesCashflowResponse.Day(date, null, null, null));
                 continue;
@@ -114,26 +110,6 @@ public class SalesCashflowService {
                 .findByStoreIdAndBankAccountIdInAndTxnAtGreaterThanEqualAndTxnAtLessThan(
                         storeId, accounts.keySet(), startOf(from), startOf(to.plusDays(1)), request)
                 .map(txn -> SalesCashflowTransactionResponse.from(txn, accounts.get(txn.getBankAccountId()), KST));
-    }
-
-    /**
-     * 이 시각까지의 거래를 받았다고 보는 기준.
-     * - 연결이 살아 있는(해제하지 않은) 연동이 있으면 그중 가장 이른 마지막 동기화 시각. 하나라도 한 번도 받지 않았으면 null
-     * - 모두 해제했으면 마지막으로 받은 시각 (그 뒤로는 받지 않는다)
-     * - 금융 연동이 없으면 null
-     */
-    private Instant syncedUntil(List<IntegrationConnectionResponse> connections) {
-        List<IntegrationConnectionResponse> active = connections.stream()
-                .filter(c -> c.status() != IntegrationStatus.DISCONNECTED)
-                .toList();
-        if (!active.isEmpty()) {
-            if (active.stream().anyMatch(c -> c.lastSyncedAt() == null)) {
-                return null;
-            }
-            return active.stream().map(IntegrationConnectionResponse::lastSyncedAt).min(Comparator.naturalOrder()).orElseThrow();
-        }
-        return connections.stream().map(IntegrationConnectionResponse::lastSyncedAt)
-                .filter(Objects::nonNull).max(Comparator.naturalOrder()).orElse(null);
     }
 
     private void checkRange(LocalDate from, LocalDate to) {

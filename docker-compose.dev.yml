@@ -7,7 +7,16 @@
 #     - DB 는 팀 공용 온프레미스 PostgreSQL 을 쓴다 → postgres 컨테이너는 띄우지 않는다 (DB_URL · DB_USER · DB_PASSWORD 는 nansogong/dev 비밀)
 #     - Redis · 목업 · 서버 포트는 밖에 열지 않는다 (같은 EC2 안에서만 통신)
 #     - 비밀값(.env)은 Secrets Manager 의 nansogong/dev 에서 update.sh 가 만든다
+#     - app · web · ai-api 로그는 CloudWatch Logs /nansogong/dev 로 보낸다 (awslogs). docker compose logs 도 그대로 된다
+#       🚨 dev 스택이 로그 그룹 · 권한을 먼저 만들어야 한다 (infra/cloudformation/dev.yml 업데이트 후 머지)
 #   🚨 !reset · !override 문법은 docker compose v2.24.4 이상 필요 (dev EC2 는 infra/cloudformation/dev.yml 이 설치)
+# CloudWatch Logs 로그 드라이버 공통값. 전송이 막혀도 컨테이너가 멈추지 않게 non-blocking
+x-awslogs: &awslogs
+  awslogs-region: ap-northeast-2
+  awslogs-group: /nansogong/dev
+  mode: non-blocking
+  max-buffer-size: 4m
+
 services:
   # 🐘 dev 에서는 띄우지 않는다: 켜지 않는 프로필에 넣고, 아래 app 의 depends_on 에서 뺀다
   postgres:
@@ -50,6 +59,12 @@ services:
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?nansogong/dev 비밀에 CREDENTIAL_ENCRYPTION_KEY 필요}
       AI_MODEL: ${AI_MODEL:-claude-haiku-5-5}
       JAVA_TOOL_OPTIONS: -Duser.timezone=Asia/Seoul -XX:MaxRAMPercentage=35   # 메모리 4GB 를 Redis · 목업 · 화면 · AI · 모니터링과 나눠 쓴다
+    logging:
+      driver: awslogs
+      options:
+        <<: *awslogs
+        awslogs-stream: app
+        awslogs-multiline-pattern: '^\d{4}-\d{2}-\d{2}'   # 날짜로 시작하지 않는 줄(에러 스택)은 앞 줄에 붙인다
 
   # 🧠 AI 서비스: 포트를 밖에 열지 않는다 (같은 EC2 의 app 만 http://ai-api:8000 으로 부른다)
   #    AI_TAG 가 없을 때(이미지가 아직 없을 때)는 ai 프로필이 꺼져 있어서 뜨지 않는다 → 기본값으로 오류만 막는다
@@ -58,6 +73,11 @@ services:
     pull_policy: always
     restart: always
     ports: !reset []
+    logging:
+      driver: awslogs
+      options:
+        <<: *awslogs
+        awslogs-stream: ai-api
     mem_limit: 256m                               # 메모리 4GB 를 나눠 쓴다. 지금은 틀만 있어 100MB 안팎. LangGraph 워커를 붙일 때 EC2 크기와 함께 다시 정한다
 
   web:
@@ -67,6 +87,11 @@ services:
     restart: always
     ports: !override
       - "80:80"
+    logging:
+      driver: awslogs
+      options:
+        <<: *awslogs
+        awslogs-stream: web
 
   # 📊 모니터링: dev 에서는 항상 띄운다. Prometheus(9090)는 밖에 열지 않고 Grafana(3000)만 연다 (dev.yml 보안 그룹 = 팀 IP)
   prometheus:

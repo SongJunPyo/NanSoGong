@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import { Clock3, TrendingUp } from 'lucide-react'
 import { Card, H2, Pill } from '@/components/common/ui'
 import { won } from '@/lib/format'
-import { formatSalesDate, salesDateRangeLabel, smoothSalesPath } from '@/features/sales/analytics'
+import { formatSalesDate, lineSalesPath, salesDateRangeLabel } from '@/features/sales/analytics'
 import SalesDateRange from '@/features/sales/components/SalesDateRange'
 import SalesViewControl from '@/features/sales/components/SalesViewControl'
 
@@ -51,7 +51,7 @@ function DailySales({ days }) {
     y: 224 - day.amount / ceiling * 200,
   }))
   const selected = active === null ? null : points[Math.min(active, points.length - 1)]
-  const path = smoothSalesPath(points)
+  const path = lineSalesPath(points)
   const labels = [...new Set([0, Math.floor((days.length - 1) / 2), days.length - 1])]
   const selectAtPointer = (event) => {
     const rect = event.currentTarget.getBoundingClientRect()
@@ -97,7 +97,7 @@ function DailySales({ days }) {
             <defs><linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--color-woori-blue)" stopOpacity="0.25" /><stop offset="100%" stopColor="var(--color-woori-blue)" stopOpacity="0.02" /></linearGradient></defs>
             {[24, 74, 124, 174, 224].map((y) => <line key={y} x1="0" x2="800" y1={y} y2={y} stroke="var(--color-line)" strokeDasharray="4 5" />)}
             <path d={`${path} L ${points.at(-1).x} 224 L ${points[0].x} 224 Z`} fill={`url(#${gradientId})`} />
-            <path d={path} fill="none" stroke="var(--color-woori-blue)" strokeWidth="3" vectorEffect="non-scaling-stroke" />
+            <path d={path} fill="none" stroke="var(--color-woori-blue)" strokeWidth="3" strokeLinejoin="miter" strokeLinecap="square" vectorEffect="non-scaling-stroke" />
             {points.length === 1 && <circle cx={points[0].x} cy={points[0].y} r="4" fill="var(--color-woori-blue)" />}
             {selected && <>
               <line x1={selected.x} x2={selected.x} y1="14" y2="224" stroke="var(--color-woori-blue)" strokeDasharray="4 4" />

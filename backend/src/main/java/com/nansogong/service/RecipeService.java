@@ -29,6 +29,7 @@ import java.util.stream.Stream;
 
 /**
  * 레시피. 바꿀 때는 기존 행을 지우지 않고 닫는다(valid_to): 지난 판매의 재고 계산이 그때 레시피로 남는다.
+ * 메뉴의 첫 레시피는 FIRST_RECIPE_FROM 부터 적용한다: POS 판매가 레시피 등록보다 먼저 들어와도 그 판매에 첫 레시피를 쓴다.
  * TODO: 공용 BusinessException 이 생기면 ResponseStatusException 을 업무 예외로 바꾼다.
  */
 @Service
@@ -39,6 +40,13 @@ public class RecipeService {
     private final InventoryItemService inventoryItemService;   // 품목(준표) 은 service 로만 부른다
     private final MenuRepository menuRepository;
     private final RecipeItemRepository recipeItemRepository;
+
+    /**
+     * 첫 레시피의 적용 시작. 레시피가 한 번도 없던 메뉴(또는 옵션)에 처음 저장한 레시피는 그 전 판매에도 쓴다
+     * (신메뉴가 POS 에서 먼저 팔리고 레시피를 나중에 넣는 경우: 차감 · 원가가 판매 시각 기준이라 저장 시각부터면 계속 레시피 없음).
+     * 레시피를 바꿀 때는 지금처럼 저장 시각부터 적용한다.
+     */
+    static final Instant FIRST_RECIPE_FROM = Instant.EPOCH;
 
     /** 메뉴(또는 옵션)의 지금 레시피 */
     @Transactional(readOnly = true)
@@ -101,10 +109,12 @@ public class RecipeService {
                 .toList());
 
         Instant now = Instant.now();   // 잠금을 얻은 뒤의 시각 → 뒤에 저장한 쪽이 항상 더 늦은 시각
+        // 첫 레시피(닫힌 행도 없음)면 그 전 판매에도 적용한다. 메뉴 행을 잠근 뒤라 동시에 저장해도 첫 레시피는 하나다
+        Instant validFrom = recipeItemRepository.existsByMenuId(menuId) ? now : FIRST_RECIPE_FROM;
         recipeItemRepository.findByMenuIdAndValidToIsNull(menuId).forEach(old -> old.close(now));   // 지금 레시피 닫기
         List<RecipeItem> created = lines.stream()
                 .map(line -> RecipeItem.create(storeId, menuId, line.itemId(), line.quantity(),
-                        line.appliesTo() == null ? RecipeAppliesTo.ALL : line.appliesTo(), RecipeSource.OWNER, now))
+                        line.appliesTo() == null ? RecipeAppliesTo.ALL : line.appliesTo(), RecipeSource.OWNER, validFrom))
                 .toList();
         recipeItemRepository.saveAll(created);
         return toResponse(menuId, created, items);

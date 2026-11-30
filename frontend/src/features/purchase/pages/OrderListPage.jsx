@@ -1,8 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
 import InventoryTabs from '@/features/inventory/components/InventoryTabs'
-import { Card, HeadRow, P, Pill } from '@/components/common/ui'
-import { useOrders } from '@/features/purchase/queries'
+import InventoryHeader from '@/features/inventory/components/InventoryHeader'
+import { Button, Card, Divider, HeadRow, P, Pill } from '@/components/common/ui'
+import { useOrderRecommendation, useOrders } from '@/features/purchase/queries'
+import { pendingRecItems } from '@/features/purchase/approval'
+import { won } from '@/lib/format'
 import { EmptyState } from '@/components/ui/empty-state'
 
 const TABS = [
@@ -11,16 +15,21 @@ const TABS = [
   { id: 'issue', label: '실패·확인 필요' },
 ]
 
-/** 26-0 발주 목록 (UF-13 4) — 탭을 누르면 그 상태의 발주만 보여 준다 */
+/**
+ * 26-0 발주 목록 (UF-13 4) — 탭을 누르면 그 상태의 발주만 보여 준다
+ *   ?tab=issue : 처음 열 탭 (승인한 품목에 쿠팡 등 직접 주문이 있으면 '실패·확인 필요'로 연다 — 사장님이 손볼 발주부터)
+ */
 export default function OrderListPage() {
   const { data: orders } = useOrders()
-  const [tab, setTab] = useState('progress')
+  const [params] = useSearchParams()
+  const [tab, setTab] = useState(() => (TABS.some((t) => t.id === params.get('tab')) ? params.get('tab') : 'progress'))
   const count = (id) => orders.filter((o) => o.group === id).length
   const shown = orders.filter((o) => o.group === tab)
 
   return (
-    <Screen title="재고" back={false} tab wide>
+    <Screen title="재고" back={false} tab wide compact>
       <InventoryTabs />
+      <InventoryHeader title="발주 목록" description="보낸 발주가 어디까지 왔는지 확인하고, 손이 필요한 발주를 처리해요." />
       <div role="tablist" aria-label="발주 상태" className="flex flex-wrap gap-2">
         {TABS.map((t) => {
           const on = tab === t.id
@@ -56,6 +65,71 @@ export default function OrderListPage() {
           </Card>
         ))
       )}
+      <OrderRecommendationSection />
     </Screen>
+  )
+}
+
+/**
+ * 발주 추천 (UF-12) — 예상 판매량을 바탕으로 AI 가 고른 품목. 발주 목록 아래에 둔다
+ *   아직 승인하지 않은 품목만 보여 주고, [추천 보고 발주하기] 로 24 발주 추천 화면에서 검토 · 승인한다
+ *   총액 = 남은 품목 금액 + 배송비 (홈 '발주 승인' · 발주 추천 화면과 같은 계산)
+ */
+function OrderRecommendationSection() {
+  const { data: rec } = useOrderRecommendation()
+  const { hash } = useLocation()
+  // 매출 분석의 [매출 기반 AI 발주 추천 보기] 로 들어오면 (#order-recommendation) 이 섹션으로 바로 내려간다
+  useEffect(() => {
+    if (hash !== '#order-recommendation') return
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    requestAnimationFrame(() => document.getElementById('order-recommendation')?.scrollIntoView({ block: 'start', behavior: reduce ? 'instant' : 'smooth' }))
+  }, [hash])
+  const pending = pendingRecItems(rec)
+  const shipping = Number(String(rec.shipping).replace(/[^\d]/g, '')) || 0
+  const total = pending.reduce((sum, it) => sum + it.price, 0) + (pending.length ? shipping : 0)
+
+  return (
+    <section id="order-recommendation" aria-labelledby="order-rec-title" className="mt-4 flex scroll-mt-40 flex-col gap-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 id="order-rec-title" className="text-h2 font-bold text-ink">
+          발주 추천
+        </h2>
+        <Pill tone="blue">AI · 예상 판매 기반</Pill>
+      </div>
+      <P small tone="mute">
+        다음 입고까지 팔릴 양을 예측해서 모자랄 재료를 골랐어요.
+      </P>
+      {pending.length === 0 ? (
+        <EmptyState kind="done" compact title="지금 추천할 발주가 없어요" description="추천한 품목을 모두 승인했어요. 새 추천이 생기면 여기에 보여 드려요." />
+      ) : (
+        <Card>
+          {pending.map((it, i) => (
+            <div key={it.id} className="flex flex-col gap-2.5">
+              {i > 0 && <Divider />}
+              <div className="flex items-start gap-2">
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <span className="text-body font-bold text-ink">
+                    {it.product} × {it.qty.toLocaleString('ko-KR')}
+                  </span>
+                  {it.reason && <span className="text-caption text-ink-sub">{it.reason}</span>}
+                </div>
+                <span className="num ml-auto shrink-0 text-body font-bold text-ink">{won(it.price)}원</span>
+              </div>
+            </div>
+          ))}
+          <Divider />
+          <div className="flex items-center gap-2">
+            <span className="text-label text-ink-sub">배송비 포함 {pending.length}개 품목</span>
+            <span className="num ml-auto text-h2 font-bold text-woori-deep">{won(total)}원</span>
+          </div>
+          {rec.approvedIds.length > 0 && (
+            <P small tone="mute">
+              {rec.approvedIds.length}개 품목은 이미 승인했어요.
+            </P>
+          )}
+          <Button to="/orders/recommendation">추천 보고 발주하기</Button>
+        </Card>
+      )}
+    </section>
   )
 }

@@ -2,7 +2,7 @@
 
 AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수요 예측)을 만들 때 지킬 규칙입니다. 구성 요소와 Spring · Python 경계는 [아키텍처](architecture.md), 발주 · 쿠폰 · 메뉴의 업무 규칙은 [도메인 규칙](domain.md)에 있습니다.
 
-> **AI 흐름은 Python · LangGraph로 만듭니다** (최상위 `ai/`). 지금은 작업 접수 · 워커 · 레시피 초안 흐름 · Spring 내부 API 클라이언트 · LangSmith 추적 틀 · JSON 로그까지 있고, 실제 Spring 내부 API와는 가짜 모델로 이어서 돌려 봤습니다. 실제 Claude 호출 · 실제 LangSmith 추적 확인은 아직입니다. Spring 쪽 사용자용 작업 API(작업 시작 · 조회 · 취소)와 Spring → Python 호출도 아직 없습니다. 백엔드의 `ai/` 패키지와 Spring AI 의존성 · 설정은 비어 있는 틀로만 남아 있습니다. 같은 업무의 AI 호출을 Java와 Python 양쪽에 만들지 않습니다.
+> **AI 흐름은 Python · LangGraph로 만듭니다** (최상위 `ai/`). 지금은 작업 접수 · 워커 · 레시피 초안 흐름 · 수요예측 API(임시 예측기) · Spring 내부 API 클라이언트 · LangSmith 추적 틀 · JSON 로그까지 있고, 실제 Spring 내부 API와는 가짜 모델로 이어서 돌려 봤습니다. 실제 Claude 호출 · 실제 LangSmith 추적 확인은 아직입니다. Spring 쪽 사용자용 작업 API(작업 시작 · 조회 · 취소)와 Spring → Python 호출도 아직 없습니다. 백엔드의 `ai/` 패키지와 Spring AI 의존성 · 설정은 비어 있는 틀로만 남아 있습니다. 같은 업무의 AI 호출을 Java와 Python 양쪽에 만들지 않습니다.
 
 ## 기본 원칙
 
@@ -79,10 +79,19 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 
 - `ml/` 에서 학습 · 검증한 모델 버전을 FastAPI가 불러와 예측한다. 요청마다 학습하지 않는다.
 - Spring `@Scheduled`(ShedLock)가 매장 단위로 Python `/forecast` 를 부르고, Spring이 검증한 뒤 `demand_forecast` 에 저장한다. Python이 업무 DB에 직접 쓰지 않는다.
+- `/forecast` 는 작업(`ai_job`)이 아니라 바로 계산해서 돌려주는 API다. 오류 코드는 `contracts/forecast/` 에 있다.
+- 예측기는 공통 틀(`ai/app/forecast/predictor.py`) 뒤에 둔다. 지금은 임시 예측기 `placeholder-ma` (같은 요일 최근 4주 평균)이고, 실제 발주 판단용 정확도가 아니다. 모델이 오면 같은 틀의 예측기로 바꾼다.
+- 예측기 결과도 믿지 않는다. 메뉴 순서 · 개수, 예측 기간의 모든 날, 수량 범위가 계약에 맞지 않으면 오류로 돌려준다.
 - 입력은 POS 판매 기반 **메뉴별 일별 판매량 + 필요한 기간**이다 (원본 주문이 아니다). 요일 등 날짜 특성은 판매 일자에서 만든다. 모양 · 기간은 `contracts/forecast/` 에 적는다.
 - **날씨 · 특일은 모델 입력이 아니다.** LangGraph가 Spring 조회 API로 받아 LLM 프롬프트 맥락으로만 쓴다.
 - 응답에는 예측 기간 · 수량 · 모델 버전 · 데이터 기준 시각을 넣는다. Spring이 검증 · 저장하고 발주량 계산에 쓴다.
-- Python 장애 시 마지막 예측을 유지하고 기준 시각을 표시한다. 같은 `model_version` 재실행은 건너뛴다. 발주 계산이 쓰는 예측 버전은 Spring 설정 `app.forecast.model-version` 으로 고른다.
+- 입력 판매량은 지금의 POS 메뉴 연결 기준으로 센다. 판매 기록을 받지 못한 날(`null`)의 기준과 `historyTo ≤ completeThrough` 규칙은 [계약](../../contracts/forecast/README.md#요청)에 있다.
+- `demand_forecast` 는 추가만 하는 표다. 예측을 실행할 때마다 **새 행**으로 저장하고, 기존 행을 고치지 않는다. 행은 (메뉴, 예측 날짜, `model_version`, `data_as_of`)로 구분한다. `data_as_of` 는 요청의 `dataAsOf`(Spring이 입력 판매량을 집계한 시각)다.
+  - 같은 `data_as_of` 로 다시 오면 건너뛴다 (재시도로 같은 결과가 두 번 온 경우).
+  - 예측을 쓸 때는 (메뉴, 예측 날짜, `model_version`)마다 `data_as_of` 가 가장 늦은 행을 고른다.
+  - `INSUFFICIENT_DATA` · 오류면 저장하지 않는다.
+  - `data_as_of` 칸과 UNIQUE 변경은 아직 표에 없다. Spring 저장을 만들 때 Flyway로 바꾼다.
+- Python 장애 시 마지막 예측을 유지하고 기준 시각(`data_as_of`)을 표시한다. 발주 계산이 쓰는 예측 버전은 Spring 설정 `app.forecast.model-version` 으로 고른다.
 
 ## 프롬프트 · 추적 · 비용
 
@@ -94,6 +103,9 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
   - 작업 한 번 실행 = 루트 실행 하나. 그 실행 ID를 Spring 보고 · 제안의 `langsmithTraceId` 로 보낸다. 재시도하면 새 실행 ID가 생긴다.
   - 환경별로 프로젝트를 나눈다 (`LANGSMITH_PROJECT`). 테스트 · CI는 추적을 끈다.
 - 개발 중 기본 모델은 기존 설정 `claude-haiku-5-5` 를 따른다. 모델 ID · 라이브러리 버전은 실제 연결을 확인한 뒤 lock에 고정한다. 문서를 고친다고 버전을 바꾸지 않는다.
+- 기본 LLM은 Claude다. Python 워커만 내 PC 테스트용으로 OpenAI를 고를 수 있다 (`AI_PROVIDER=openai` · `OPENAI_API_KEY` · `OPENAI_MODEL`, [ai/README.md](../../ai/README.md)). `AI_MODEL` 은 Spring과 같이 읽으므로 Claude 모델 이름만 넣는다.
+  - 그래프는 특정 회사에 묶지 않고 `BaseChatModel` 로만 부른다. 회사별 차이(SDK 재시도 횟수 · 형식 실패 오류)는 `ai/app/worker.py` 가 정한다. 재시도 횟수는 작업 기한 안에 끝나도록 회사별로 둔다.
+  - OpenAI로 실제 호출해 레시피 초안 출력 형식이 받아들여지는지는 **아직 확인하지 않았다.**
 - 연결 확인 API는 `/api/ping` 에 넣지 않는다.
 - 테스트에서는 실제 모델을 호출하지 않는다 (과금). 가짜 모델 · 가짜 실행기를 쓴다.
 

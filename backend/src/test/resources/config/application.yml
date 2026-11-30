@@ -1,0 +1,6 @@
+# 테스트에서만 읽는 설정 (src/main/resources/application.yml 에 더해서 읽힌다)
+app:
+  inventory:
+    # 판매 재고 차감 작업(InventoryDeductJob)을 끈다: 1분마다 돌면 다른 테스트가 확인하는 PENDING 상태를 바꿔 버린다.
+    # 작업 자체는 InventoryDeductFlowTest 가 직접 만들어 확인한다.
+    deduct-job-enabled: false

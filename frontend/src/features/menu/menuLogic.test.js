@@ -79,3 +79,27 @@ test('날씨 표본 부족과 비교 기간 누락을 임의의 수치로 보완
   assert.ok(partial.ranking.every((row) => row.change === null))
   assert.equal(partial.poor.length, 0)
 })
+
+test('메뉴 목록에서 HOT · ICE 로만 다른 메뉴는 한 줄로 묶고 데이터는 메뉴마다 유지한다', async () => {
+  const { groupByTemperature, baseMenuName } = await import('./menuLogic.js')
+  assert.equal(baseMenuName('아메리카노 (HOT)'), '아메리카노')
+  assert.equal(baseMenuName('아이스 카페라떼'), '카페라떼')
+  const menus = createMenuSeed().menus
+  const groups = groupByTemperature(menus)
+  const americano = groups.find((g) => g.name === '아메리카노')
+  assert.deepEqual(americano.members.map((m) => [m.posCode, m.temperatures[0]]), [['M101', 'HOT'], ['M102', 'ICE']])
+  assert.deepEqual(groups.find((g) => g.name === '카페라떼').members.map((m) => m.posCode), ['M103', 'M104'])
+  // HOT · ICE 를 함께 가진 메뉴 · ICE 하나뿐인 메뉴는 그대로 한 줄
+  assert.equal(groups.find((g) => g.name === '바닐라라떼').members.length, 1)
+  assert.equal(groups.find((g) => g.name === '콜드브루').members.length, 1)
+  // 메뉴 수는 그대로 (묶음은 화면에서만)
+  assert.equal(groups.reduce((sum, g) => sum + g.members.length, 0), menus.length)
+  assert.equal(groups.length, menus.length - 2)
+})
+
+test('같은 온도끼리는 이름이 같아도 묶지 않는다', async () => {
+  const { groupByTemperature } = await import('./menuLogic.js')
+  const a = { id: 'a', name: '아메리카노 (HOT)', categoryId: 'coffee', temperatures: ['HOT'] }
+  const b = { id: 'b', name: '아메리카노 (HOT)', categoryId: 'coffee', temperatures: ['HOT'] }
+  assert.equal(groupByTemperature([a, b]).length, 2)
+})

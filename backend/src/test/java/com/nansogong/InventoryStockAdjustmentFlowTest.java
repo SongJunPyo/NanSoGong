@@ -5,6 +5,8 @@ import com.nansogong.model.InventoryItem;
 import com.nansogong.model.InventoryStockCount;
 import com.nansogong.model.InventoryTransaction;
 import com.nansogong.model.InventoryTransactionType;
+import com.nansogong.model.ItemCost;
+import com.nansogong.model.ItemCostSource;
 import com.nansogong.model.ItemType;
 import com.nansogong.model.ItemUnit;
 import com.nansogong.model.Member;
@@ -12,6 +14,7 @@ import com.nansogong.model.Store;
 import com.nansogong.repository.InventoryItemRepository;
 import com.nansogong.repository.InventoryStockCountRepository;
 import com.nansogong.repository.InventoryTransactionRepository;
+import com.nansogong.repository.ItemCostRepository;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.StoreRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,6 +43,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -67,6 +72,8 @@ class InventoryStockAdjustmentFlowTest {
     private InventoryStockCountRepository inventoryStockCountRepository;
     @Autowired
     private InventoryTransactionRepository inventoryTransactionRepository;
+    @Autowired
+    private ItemCostRepository itemCostRepository;
 
     private MockMvc mockMvc;
     private Long memberId;
@@ -120,6 +127,17 @@ class InventoryStockAdjustmentFlowTest {
     private void sale(String qtyDelta, Instant occurredAt) {
         inventoryTransactionRepository.save(InventoryTransaction.record(storeId, itemId, InventoryTransactionType.SALE,
                 new BigDecimal(qtyDelta), occurredAt, "TEST:" + UUID.randomUUID(), null));
+    }
+
+    /** 단가 이력 한 줄 (메뉴 쪽 item_cost). InventoryDeductFlowTest 판매 차감 단가 테스트와 같은 방식 */
+    private void cost(Long itemId, String unitCost, Instant effectiveFrom) {
+        itemCostRepository.save(ItemCost.create(storeId, itemId, new BigDecimal(unitCost), effectiveFrom, ItemCostSource.MANUAL, null));
+    }
+
+    /** 응답의 장부 번호로 DB 행을 읽어 남은 단가를 본다 */
+    private BigDecimal unitCostOf(String responseBody) {
+        long id = ((Number) JsonPath.read(responseBody, "$.id")).longValue();
+        return inventoryTransactionRepository.findById(id).orElseThrow().getUnitCost();
     }
 
     private long ledgerRows() {
@@ -190,6 +208,81 @@ class InventoryStockAdjustmentFlowTest {
 
         assertThat(ledgerRows()).isEqualTo(2);
         call(get(itemUrl + "/stock")).andExpect(jsonPath("$.estimatedQty").value(699.5));   // 1000 − 200.5 − 100
+    }
+
+    @Test
+    void 폐기손실에는_발생_시각의_단가를_남긴다() throws Exception {
+        // 우유 단가: t0 하루 전부터 2.0 → t0 + 1일부터 2.5 → 지금 + 1시간부터 9.9 (미래라 아직 쓰지 않는다)
+        cost(itemId, "2.0", t0.minus(Duration.ofDays(1)));
+        cost(itemId, "2.5", t0.plus(Duration.ofDays(1)));
+        cost(itemId, "9.9", Instant.now().plus(Duration.ofHours(1)));
+        postCount(itemUrl, "/initial-stock", "10000", t0).andExpect(status().isCreated());
+
+        // 늦게 등록해도 등록 시각(지금 단가 2.5)이 아니라 발생 시각의 단가를 쓴다
+        String disposal = postAdjustment(itemUrl, null, "DISPOSAL", "500", t0.plus(Duration.ofHours(1)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.unitCost").value(2.0))
+                .andReturn().getResponse().getContentAsString();
+        String loss = postAdjustment(itemUrl, null, "LOSS", "100", t0.plus(Duration.ofDays(1)).plus(Duration.ofHours(1)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.unitCost").value(2.5))
+                .andReturn().getResponse().getContentAsString();
+        postAdjustment(itemUrl, null, "DISPOSAL", "10", Instant.now().minus(Duration.ofMinutes(1)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.unitCost").value(2.5));
+
+        // 장부 행에 같은 단가 사본이 남고, 장부 이력 조회에도 보인다
+        assertThat(unitCostOf(disposal)).isEqualByComparingTo("2.0");
+        assertThat(unitCostOf(loss)).isEqualByComparingTo("2.5");
+        call(get(itemUrl + "/transactions"))
+                .andExpect(jsonPath("$.content[*].unitCost").value(containsInAnyOrder(2.0, 2.5, 2.5)));
+        call(get(itemUrl + "/stock")).andExpect(jsonPath("$.estimatedQty").value(9390));   // 10000 − 500 − 100 − 10
+    }
+
+    @Test
+    void 단가_기록이_없으면_단가를_비워_두고_기록은_한다() throws Exception {
+        postCount(itemUrl, "/initial-stock", "1000", t0).andExpect(status().isCreated());
+        // 우유: 단가가 발생 시각보다 뒤에 처음 생겼다 → 그 시각의 단가는 모른다
+        cost(itemId, "2.0", t0.plus(Duration.ofHours(2)));
+        String milk = postAdjustment(itemUrl, null, "LOSS", "100", t0.plus(Duration.ofHours(1)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.unitCost").value(nullValue()))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(unitCostOf(milk)).isNull();
+        call(get(itemUrl + "/stock")).andExpect(jsonPath("$.estimatedQty").value(900));
+
+        // 두유: 단가 기록이 아예 없다
+        InventoryItem soy = newItem("두유");
+        String soyUrl = "/api/stores/" + storeId + "/inventory-items/" + soy.getId();
+        postCount(soyUrl, "/initial-stock", "500", t0).andExpect(status().isCreated());
+        postAdjustment(soyUrl, null, "DISPOSAL", "50", t0.plus(Duration.ofHours(1)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.unitCost").value(nullValue()))
+                .andExpect(jsonPath("$.qtyDelta").value(-50));
+        call(get(soyUrl + "/stock")).andExpect(jsonPath("$.estimatedQty").value(450));
+    }
+
+    @Test
+    void 재요청은_처음_기록의_단가를_돌려준다() throws Exception {
+        cost(itemId, "2.0", t0.minus(Duration.ofDays(1)));
+        postCount(itemUrl, "/initial-stock", "1000", t0).andExpect(status().isCreated());
+        String key = UUID.randomUUID().toString();
+        Instant at = t0.plus(Duration.ofHours(2));
+
+        String first = postAdjustment(itemUrl, key, "DISPOSAL", "50", at)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.unitCost").value(2.0))
+                .andReturn().getResponse().getContentAsString();
+        // 그 사이 발생 시각보다 앞선 단가 3.0 이 추가돼도 (지금 새로 조회하면 3.0) 같은 키는 처음 기록을 그대로 돌려준다
+        cost(itemId, "3.0", at.minus(Duration.ofHours(1)));
+        String again = postAdjustment(itemUrl, key, "DISPOSAL", "50", at)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.unitCost").value(2.0))
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat((Integer) JsonPath.read(again, "$.id")).isEqualTo(JsonPath.read(first, "$.id"));
+        assertThat(ledgerRows()).isEqualTo(1);
+        assertThat(unitCostOf(first)).isEqualByComparingTo("2.0");
     }
 
     @Test

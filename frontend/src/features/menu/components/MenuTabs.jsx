@@ -2,7 +2,7 @@ import { Link, useLocation } from 'react-router-dom'
 
 const TABS = [
   { label: '메뉴 관리', to: '/menu' },
-  { label: '판매 분석', to: '/menu/analysis' },
+  { label: '메뉴 분석', to: '/menu/analysis' },
   { label: 'AI 추천', to: '/menu/recommendations' },
 ]
 

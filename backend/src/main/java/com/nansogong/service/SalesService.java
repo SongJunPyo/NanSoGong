@@ -2,8 +2,10 @@ package com.nansogong.service;
 
 import com.nansogong.dto.PosOrder;
 import com.nansogong.dto.ResolvedMenu;
+import com.nansogong.dto.SalesCanceledItem;
 import com.nansogong.dto.SalesDeductTarget;
 import com.nansogong.dto.SalesSaveResult;
+import com.nansogong.model.PosMappingStatus;
 import com.nansogong.model.SalesDeductStatus;
 import com.nansogong.model.SalesOrder;
 import com.nansogong.model.SalesOrderItem;
@@ -12,6 +14,8 @@ import com.nansogong.repository.SalesOrderItemRepository;
 import com.nansogong.repository.SalesOrderRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -21,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -38,16 +43,18 @@ public class SalesService {
     private final SalesOrderItemRepository salesOrderItemRepository;
     private final MenuService menuService;
     private final IntegrationService integrationService;
+    private final PosMenuMappingService posMenuMappingService;   // 연결 행이 없는 POS 코드를 미연결로 추가 (연동 쪽 계약)
     /** 주문 1건마다 따로 커밋한다: 한 주문이 실패해도 앞뒤 주문 저장은 남는다 */
     private final TransactionTemplate perOrderTx;
 
     public SalesService(SalesOrderRepository salesOrderRepository, SalesOrderItemRepository salesOrderItemRepository,
                         MenuService menuService, IntegrationService integrationService,
-                        PlatformTransactionManager transactionManager) {
+                        PosMenuMappingService posMenuMappingService, PlatformTransactionManager transactionManager) {
         this.salesOrderRepository = salesOrderRepository;
         this.salesOrderItemRepository = salesOrderItemRepository;
         this.menuService = menuService;
         this.integrationService = integrationService;
+        this.posMenuMappingService = posMenuMappingService;
         this.perOrderTx = new TransactionTemplate(transactionManager);
         this.perOrderTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -97,7 +104,7 @@ public class SalesService {
         return new SalesSaveResult(saved, cancelUpdated, duplicated, failed);
     }
 
-    // ---- 재고 차감(InventoryService.deductForSale)이 부르는 메서드. 재고 쪽은 판매 Repository 를 직접 쓰지 않는다 ----
+    // ---- 재고 차감(InventoryDeductService.deductForSale)이 부르는 메서드. 재고 쪽은 판매 Repository 를 직접 쓰지 않는다 ----
 
     /**
      * 차감할 판매 항목 1줄. 없으면 404. 부르는 쪽 트랜잭션 안에서만 부를 수 있다 (없으면 IllegalTransactionStateException). 서버 안에서 부르는 함수라 checkOwner 를 하지 않는다 (결과의 storeId 를 쓴다).
@@ -137,6 +144,27 @@ public class SalesService {
         Long salesOrderId = salesOrderItemRepository.findSalesOrderIdById(salesOrderItemId)
                 .orElseThrow(() -> itemNotFound(salesOrderItemId));
         return salesOrderRepository.findByIdForUpdate(salesOrderId).orElseThrow();
+    }
+
+    /**
+     * 차감 상태가 status 인 판매 항목 번호 (재고 차감 작업이 모아서 처리한다). 잠그지 않는다: 처리할 때 getItemForDeduct 가 잠근다.
+     * 번호가 afterId 보다 큰 것을 번호 순으로 limit 개. 다음 페이지는 마지막 번호를 afterId 로 넘겨 받는다 (처음은 0).
+     * 앞쪽 항목이 계속 실패하거나 고쳐지지 않아도 뒤의 항목까지 넘겨 볼 수 있게 한다.
+     */
+    @Transactional(readOnly = true)
+    public List<Long> findItemIdsByDeductStatus(SalesDeductStatus status, long afterId, int limit) {
+        return salesOrderItemRepository.findIdsByDeductStatus(status, afterId, PageRequest.of(0, limit, Sort.by("id")));
+    }
+
+    /**
+     * 차감이 끝났고(DONE) 취소가 있으며 updatedSince 이후에 바뀐 판매 항목과 누적 취소 수량. 번호가 afterId 보다 큰 것을 번호 순으로 limit 개.
+     * 다음 페이지는 마지막 번호를 afterId 로 넘겨 받는다 (처음은 0). 후보를 끝까지 넘겨 봐야 오래된 후보가 뒤로 밀려 빠지지 않는다.
+     * 재고 쪽이 취소 환원을 반영했는지는 장부(재고 도메인)에만 있으므로, 여기서는 후보만 돌려준다.
+     */
+    @Transactional(readOnly = true)
+    public List<SalesCanceledItem> findDeductedItemsWithCancel(Instant updatedSince, long afterId, int limit) {
+        return salesOrderItemRepository.findDoneWithCancelSince(updatedSince, afterId,
+                PageRequest.of(0, limit, Sort.by("id")));
     }
 
     private SalesOrderItem findItem(Long salesOrderItemId) {
@@ -219,10 +247,12 @@ public class SalesService {
      * 합친 줄 → 판매 항목. resolve 로 메뉴 · 옵션의 앱 메뉴 번호를 채운다 (MAPPED 일 때만, 나머지는 null).
      * 차감 여부(EXCLUDED → SKIPPED, UNMAPPED → NEEDS_FIX)는 재고 쪽이 resolve 를 다시 불러 판단한다.
      * 메뉴 연결은 POS 연동마다 따로 있어서 판매를 받은 integrationId 로 찾는다.
+     * 연결되지 않은 코드는 판매 당시 이름으로 미연결 행을 추가한다: POS 메뉴 목록에 없는 코드도 화면에서 연결할 수 있게 (PR #95 리뷰)
      */
     private SalesOrderItem toItem(Long storeId, Long integrationId, Long salesOrderId, int lineNo, PosOrder.Line line) {
         List<String> optionCodes = line.options().stream().map(PosOrder.Option::code).toList();
         ResolvedMenu resolved = menuService.resolve(storeId, integrationId, line.posMenuCode(), optionCodes);
+        addUnmapped(storeId, integrationId, line, resolved);
         Map<String, Long> optionMenuIds = resolved.options().stream()
                 .filter(o -> o.menuId() != null)
                 .collect(Collectors.toMap(ResolvedMenu.ResolvedOption::posOptionCode,
@@ -233,5 +263,18 @@ public class SalesService {
                 .toList();
         return SalesOrderItem.create(storeId, salesOrderId, lineNo, line.posMenuCode(), resolved.menuId(),
                 line.menuName(), line.quantity(), line.canceledQuantity(), line.unitPrice(), line.discountAmount(), options);
+    }
+
+    /** resolve 결과가 UNMAPPED 인 메뉴 · 옵션만 연결 행을 추가한다 (이미 있으면 그대로). resolve 는 넘긴 옵션 코드 순서로 돌려준다 */
+    private void addUnmapped(Long storeId, Long integrationId, PosOrder.Line line, ResolvedMenu resolved) {
+        if (resolved.status() == PosMappingStatus.UNMAPPED) {
+            posMenuMappingService.addUnmappedIfAbsent(storeId, integrationId, line.posMenuCode(), "", line.menuName());
+        }
+        for (int i = 0; i < line.options().size(); i++) {
+            if (resolved.options().get(i).status() == PosMappingStatus.UNMAPPED) {
+                PosOrder.Option option = line.options().get(i);
+                posMenuMappingService.addUnmappedIfAbsent(storeId, integrationId, line.posMenuCode(), option.code(), option.name());
+            }
+        }
     }
 }

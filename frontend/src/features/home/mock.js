@@ -54,7 +54,7 @@ export const homeBriefing = [
       { label: '다 떨어지는 때', value: '내일 오전 11시쯤', warn: true },
     ],
     calc: '주문 12개 = 3일 예상 14개 + 안전 재고 2개 − 남은 4개',
-    createdAt: '2026-11-24T09:20:00+09:00', to: '/orders/recommendation',
+    createdAt: '2026-11-24T09:20:00+09:00', to: '/orders/recommendation?items=milk', // 우유만 담고 시작 (버튼 금액 = 화면 금액)
     aiDraft: {
       title: 'AI가 우유 발주안을 만들어 뒀어요',
       summary: '내일 오전에 부족해요. 최근 7일 사용량과 내일 비 예보를 보고 12개로 계산했어요.',
@@ -83,6 +83,7 @@ export const homeBriefing = [
     title: '비 오는 오후, 라떼 세트 프로모션을 추천해요',
     tag: '추천', // 뱃지 글자 — 재고 화면과 같은 이름 (색 · 기호는 severity)
     headline: '오후 주문 하루 43건 → 32건 (−25%)',
+    weather: true, // 날씨 예보가 근거 — 홈에서 이 카드 안에 날씨 줄을 붙인다
     actionLabel: '프로모션 조건 보기 · 승인 1건',
     description: '오후 방문을 늘릴 수 있는 프로모션 조건을 확인해 보세요.',
     basis: '최근 2주 오후 주문 25% 감소 · 비 예보',

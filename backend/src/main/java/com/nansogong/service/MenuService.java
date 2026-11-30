@@ -2,6 +2,9 @@ package com.nansogong.service;
 
 import com.nansogong.dto.MenuOptionRequest;
 import com.nansogong.dto.MenuOptionResponse;
+import com.nansogong.dto.MenuPosCandidate;
+import com.nansogong.dto.MenuPosTarget;
+import com.nansogong.dto.MenuSimilarQuery;
 import com.nansogong.dto.MenuRequest;
 import com.nansogong.dto.MenuResponse;
 import com.nansogong.dto.ResolvedMenu;
@@ -11,15 +14,22 @@ import com.nansogong.model.MenuSource;
 import com.nansogong.model.MenuType;
 import com.nansogong.model.PosMappingStatus;
 import com.nansogong.model.PosMenuMapping;
+import com.nansogong.model.RecipeItem;
 import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.PosMenuMappingRepository;
+import com.nansogong.repository.RecipeItemRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -38,6 +48,8 @@ public class MenuService {
     private final StoreService storeService;
     private final MenuRepository menuRepository;
     private final PosMenuMappingRepository posMenuMappingRepository;
+    private final RecipeItemRepository recipeItemRepository;
+    private final JsonMapper jsonMapper;
 
     /** 메뉴 목록: 기본 메뉴 + 각 메뉴의 옵션 + POS 연결 여부 (쿼리 3번) */
     @Transactional(readOnly = true)
@@ -148,6 +160,50 @@ public class MenuService {
                 .toList();
 
         return new ResolvedMenu(posMenuCode, menuIdOf(menuMapping), statusOf(menuMapping), options);
+    }
+
+    /**
+     * POS 메뉴 연결(PosMenuMappingService, #94)이 부른다: 이 매장 메뉴들의 이름 · 기본 메뉴/옵션 · 지금 레시피 유무.
+     * 없는 번호 · 다른 매장 메뉴는 결과에 없다. 서버 안에서 부르는 함수라 checkOwner 를 하지 않는다 (부르는 쪽이 한다).
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, MenuPosTarget> findPosTargets(Long storeId, Collection<Long> menuIds) {
+        if (menuIds.isEmpty()) {
+            return Map.of();
+        }
+        List<Menu> menus = menuRepository.findByStoreIdAndIdIn(storeId, menuIds);
+        Set<Long> withRecipe = recipeItemRepository.findByMenuIdInAndValidToIsNull(menus.stream().map(Menu::getId).toList()).stream()
+                .map(RecipeItem::getMenuId)
+                .collect(Collectors.toSet());
+        return menus.stream().collect(Collectors.toMap(Menu::getId,
+                m -> new MenuPosTarget(m.getId(), m.getName(), m.getParentMenuId(), withRecipe.contains(m.getId()))));
+    }
+
+    /**
+     * POS 메뉴 이름과 비슷한 앱 메뉴 후보 (#94, 구현-1-14 '메뉴명 유사도로 연결 후보 제안'). 비활성 메뉴는 뺀다.
+     * 이름 여러 개를 쿼리 한 번으로 찾는다 (PR #95 리뷰: 미연결 행마다 쿼리를 보내지 않게).
+     * 서버 안에서 부르는 함수라 checkOwner 를 하지 않는다.
+     *
+     * @return queries 와 같은 순서 · 개수. 이름마다 유사도 높은 순 (같으면 메뉴 번호 순) 최대 limit 개, 유사도 0 은 뺀다
+     */
+    @Transactional(readOnly = true)
+    public List<List<MenuPosCandidate>> findSimilarMenus(Long storeId, List<MenuSimilarQuery> queries, int limit) {
+        if (queries.isEmpty()) {
+            return List.of();
+        }
+        List<Map<String, Object>> json = queries.stream().map(q -> {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("parentMenuId", q.parentMenuId());
+            item.put("name", q.name());
+            return item;
+        }).toList();
+        List<List<MenuPosCandidate>> result = new ArrayList<>();
+        queries.forEach(q -> result.add(new ArrayList<>()));
+        for (MenuRepository.Similarity row : menuRepository.findSimilarMenus(storeId, jsonMapper.writeValueAsString(json), limit)) {
+            result.get(row.getOrd() - 1).add(new MenuPosCandidate(row.getMenuId(), row.getName(),
+                    BigDecimal.valueOf(row.getScore()).setScale(3, RoundingMode.HALF_UP)));
+        }
+        return result;
     }
 
     /** MAPPED 일 때만 메뉴 번호. 제외 · 미연결이면 null */

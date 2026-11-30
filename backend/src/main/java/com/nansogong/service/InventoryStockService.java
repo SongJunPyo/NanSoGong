@@ -26,6 +26,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -43,10 +44,12 @@ import java.util.stream.Collectors;
  * 재고 수량: 초기 재고 · 실사 · 폐기 · 손실 기록과 추정 재고 계산 (구현-3-2, 3-4, 3-5, 3-6, UF-09 ~ 11).
  * 규칙은 docs/rules/domain.md 재고 계산.
  * 기록하는 메서드는 모두 품목 행을 잠그고 확인한다 → 같은 품목에 동시에 요청이 와도 확인과 저장이 섞이지 않는다.
- * 모든 메서드는 맨 앞에서 StoreService.checkOwner 로 내 매장인지 확인한다 (남의 매장이면 403, docs/rules/db.md 매장 분리).
+ * 화면용 메서드는 맨 앞에서 StoreService.checkOwner 로 내 매장인지 확인한다 (남의 매장이면 403, docs/rules/db.md 매장 분리).
+ * 입고 반영(recordReceipt)은 서버 안 계약이라 checkOwner 를 하지 않는다.
+ *
+ * 폐기 · 손실의 단가는 메뉴 쪽 단가 이력(MenuCostService.unitCostsAt)에서 발생 시각 기준으로 가져온다.
  *
  * TODO(예외): 공용 BusinessException · GlobalExceptionHandler 가 생기면 ResponseStatusException 을 업무 예외로 바꾼다.
- * TODO(원가): 폐기 · 손실의 unit_cost(발생 시점 단가 사본)는 단가 이력(item_cost) 조회 계약이 정해지면 채운다. 지금은 비워 둔다.
  */
 @Slf4j
 @Service
@@ -62,6 +65,8 @@ public class InventoryStockService {
     private final InventoryItemRepository inventoryItemRepository;
     private final InventoryStockCountRepository inventoryStockCountRepository;
     private final InventoryTransactionRepository inventoryTransactionRepository;
+    /** 단가 이력 (메뉴 쪽). MenuCostService 는 이 서비스를 부르지 않으므로 생성자로 바로 받는다 */
+    private final MenuCostService menuCostService;
 
     /** 초기 재고 입력. 품목당 한 번만 (다시 넣으면 409, 이후 수정은 실사로) */
     @Transactional
@@ -100,6 +105,7 @@ public class InventoryStockService {
     /**
      * 폐기 · 손실 등록 (UF-11 3B). 줄어든 양을 장부에 음수로 기록한다.
      * idempotencyKey(Idempotency-Key 헤더)가 같은 재요청이면 새로 기록하지 않고 처음 기록을 돌려준다. 없으면 서버가 만든다.
+     * 단가(unit_cost)는 발생 시각의 관리 단위 단가 사본이다. 단가 기록이 없으면 비워 두고 기록은 그대로 한다 (domain.md 재고 계산 15).
      */
     @Transactional
     public InventoryTransactionResponse recordAdjustment(Long memberId, Long storeId, Long itemId,
@@ -118,11 +124,56 @@ public class InventoryStockService {
         }
         Instant occurredAt = notFuture(request.occurredAt(), "발생 시각");
         requireAfterLatestBase(itemId, occurredAt, "발생 시각", false);
+        BigDecimal unitCost = menuCostService.unitCostsAt(storeId, List.of(itemId), occurredAt).get(itemId);
 
-        InventoryTransaction txn = InventoryTransaction.record(storeId, itemId, request.type().toTransactionType(),
-                request.qty().negate(), occurredAt, key, request.memo());
+        InventoryTransaction txn = InventoryTransaction.adjustment(storeId, itemId, request.type().toTransactionType(),
+                request.qty().negate(), unitCost, occurredAt, key, request.memo());
         inventoryTransactionRepository.saveAndFlush(txn);
-        log.info("{} 등록 storeId={} itemId={} txnId={}", request.type(), storeId, itemId, txn.getId());
+        log.info("{} 등록 storeId={} itemId={} txnId={} unitCost={}", request.type(), storeId, itemId, txn.getId(),
+                unitCost == null ? null : unitCost.toPlainString());
+        return InventoryTransactionResponse.from(txn);
+    }
+
+    // ─── 다른 도메인이 부르는 메서드 (docs/rules/domain.md 도메인 사이 메서드 계약) ───
+
+    /**
+     * 입고 반영 (발주 · 입고 도메인이 입고 확정 트랜잭션 안에서 부른다). 장부에 RECEIPT 를 +qty 로 기록한다.
+     * 서버 안 계약이라 checkOwner 를 하지 않는다 (부르는 쪽이 이미 했다).
+     * - qty 는 관리 단위 (구매 단위 환산은 부르는 쪽이 한다). 0 이하 · null · 소수 넷째 자리 이상이면 400
+     * - unitCost 는 관리 단위 1당 단가 (부르는 쪽이 계산). null 이면 비워 둔다. 음수 · DECIMAL(19,4) 초과면 400
+     * - 품목이 없거나 이 매장 것이 아니면 400. 사용 중지 품목 · 초기 재고 없는 품목도 받는다
+     *   (장부는 남기고, 기준점 이전 기록은 재고 계산에서 빠진다: 판매 차감과 같은 규칙)
+     * - 키 RECEIPT:{receiptItemId}. 같은 입고 확인으로 다시 부르면 새로 쓰지 않고 처음 기록을 돌려준다
+     * 입고 확인 행과 장부가 따로 커밋되지 않게, 부르는 쪽 트랜잭션 안에서만 부를 수 있다 (밖이면 IllegalTransactionStateException).
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public InventoryTransactionResponse recordReceipt(Long storeId, Long itemId, Long receiptItemId, BigDecimal qty,
+                                                      BigDecimal unitCost, Instant occurredAt) {
+        if (qty == null || qty.signum() <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "입고 수량은 0보다 커야 합니다: " + qty);
+        }
+        if (qty.stripTrailingZeros().scale() > 3) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "입고 수량은 소수 셋째 자리까지입니다: " + qty);
+        }
+        if (receiptItemId == null || occurredAt == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "입고 확인 번호와 발생 시각이 필요합니다");
+        }
+        if (unitCost != null && (unitCost.signum() < 0 || unitCost.stripTrailingZeros().scale() > 4
+                || unitCost.precision() - unitCost.scale() > 15)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "입고 단가는 0 이상, 소수 넷째 자리 · 정수 15자리까지입니다: " + unitCost);
+        }
+        if (inventoryItemRepository.findByIdAndStoreId(itemId, storeId).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "이 매장의 품목이 아닙니다: " + itemId);
+        }
+        String key = InventoryTransaction.receiptKey(receiptItemId);
+        var existing = inventoryTransactionRepository.findByIdempotencyKeyAndItemId(key, itemId);
+        if (existing.isPresent()) {
+            log.info("입고 재반영 무시 storeId={} itemId={} txnId={}", storeId, itemId, existing.get().getId());
+            return InventoryTransactionResponse.from(existing.get());
+        }
+        InventoryTransaction txn = InventoryTransaction.receipt(storeId, itemId, receiptItemId, qty, unitCost, occurredAt);
+        inventoryTransactionRepository.saveAndFlush(txn);
+        log.info("입고 반영 storeId={} itemId={} receiptItemId={} txnId={}", storeId, itemId, receiptItemId, txn.getId());
         return InventoryTransactionResponse.from(txn);
     }
 

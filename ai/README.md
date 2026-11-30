@@ -2,6 +2,7 @@
 
 Spring 이 부르는 **내부용 AI 서버**입니다. Spring 이 작업(`jobId`)을 넘기면 접수만 하고 바로 답하고, 워커가 LangGraph 그래프를 돌려 진행 · 결과를 Spring 에 보고합니다.
 지금 붙어 있는 작업은 레시피 초안(`RECIPE_DRAFT`) 하나입니다. 실제 Spring 내부 API(PR #56)와는 가짜 LLM 으로 이어서 돌려 봤습니다 (정상 · 검증 실패 · 401 뒤 재시도). 실제 Claude 호출과 실제 LangSmith 추적은 아직 확인하지 않았습니다. Spring 에는 아직 작업을 시작해 Python 을 부르는 코드가 없어서, 지금은 `POST /jobs` 를 직접 불러 작업을 넣습니다.
+수요예측 API(`POST /forecast`)도 있습니다. 작업이 아니라 바로 계산해서 돌려주고, 지금은 임시 예측기(`placeholder-ma`)입니다.
 
 ## 실행 명령
 
@@ -20,6 +21,7 @@ python -m app.worker          # 워커 (ai-worker). 작업을 받아 처리. 종
 | `SPRING_BASE_URL` | 워커 | Spring 주소 (예: `http://app:8080`) |
 | `INTERNAL_API_TOKEN` | 워커 | Python → Spring 호출 토큰. Spring `app.internal.token` 과 같은 환경변수 · 같은 값 |
 | `ANTHROPIC_API_KEY` · `AI_MODEL` | 워커 | Claude 키 · 모델 (기본 `claude-haiku-5-5`). Spring 설정과 같은 이름 |
+| `AI_PROVIDER` · `OPENAI_API_KEY` · `OPENAI_MODEL` | 워커 | (선택) 워커만 OpenAI 로 돌릴 때 `AI_PROVIDER=openai` + OpenAI 키 + GPT 모델 이름 (기본값 없음). 기본 `anthropic`. GPT 이름을 `AI_MODEL` 에 넣지 않는다 (Spring 이 Claude 모델로 읽음) |
 | `LANGSMITH_TRACING` | 워커 | `true` 면 LangSmith 로 추적을 보낸다. 기본 꺼짐 |
 | `LANGSMITH_API_KEY` | 워커 | 추적을 켰을 때만 필수 |
 | `LANGSMITH_PROJECT` | 워커 | 환경별 프로젝트 (기본 `nansogong-local`. dev 는 `nansogong-dev`) |
@@ -100,6 +102,11 @@ pytest
 | `POST /jobs/{jobId}/cancel` | 취소. 처리 중이면 워커가 다음 단계 전에 멈춘다. 끝난 작업은 그대로 |
 
 진행 · 결과는 Python 이 Spring `POST /internal/ai-jobs/{jobId}/reports` 로 `seq` 순서대로 보낸다 (보고 편지함 `ai.job_report`).
+
+## 수요예측 API (Spring → Python)
+
+`POST /forecast` (`X-Internal-Token` 필요). Spring 예측 스케줄러가 매장 단위로 부르면 바로 계산해서 돌려준다. 요청 · 응답 모양과 오류 코드는 [contracts/forecast](../contracts/forecast/README.md), 코드는 `app/forecast/`.
+예측기는 서버가 뜰 때 한 번 불러온다. 불러오지 못하면 서버는 그대로 뜨고 `/forecast` 만 503 `FORECAST_NOT_READY` 다.
 
 ## AI 작업 저장소 (Postgres `ai` 스키마)
 

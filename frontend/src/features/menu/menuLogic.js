@@ -1,5 +1,7 @@
 export const GROUPS = [{ value: 'ALL', label: '전체' }, { value: 'DRINK', label: '음료' }, { value: 'FOOD', label: '푸드' }]
 export const RECOMMENDATION_STATUSES = { PENDING: '검토 대기', APPROVED: '승인', HELD: '보류', REJECTED: '반려', REGISTERED: '등록 완료' }
+export const RECOMMENDATION_KINDS = { NEW: '신메뉴 제안', SET: '세트 구성 제안', IMPROVE: '기존 메뉴 개선안' }
+export const RECOMMENDATION_TONES = { PENDING: 'deep', APPROVED: 'ok', HELD: 'amber', REJECTED: 'gray', REGISTERED: 'ok' }
 export const UNITS = [{ value: 'G', label: 'g' }, { value: 'ML', label: 'ml' }, { value: 'EA', label: '개' }]
 export const localToday = (now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
 export const shortDate = (date) => date ? date.slice(5).replace('-', '.') : '—'
@@ -110,4 +112,38 @@ export function analyzeMenuSales(workspace, { from, to, group = 'ALL', weather =
   const popular = eligible.toSorted((a, b) => b.quantity - a.quantity).slice(0, 3)
   const poor = eligible.filter((row) => row.change !== null && row.change < 0).toSorted((a, b) => a.change - b.change).slice(0, 3)
   return { ranking, popular, poor, weatherDays, allDays, previousFrom, previousTo, weatherEnough: weatherDays >= 3 }
+}
+
+/** 온도 표시를 뺀 메뉴 이름 — '아메리카노 (HOT)' · '아이스 아메리카노' → '아메리카노' */
+export const baseMenuName = (name) => name.replace(/\s*\((HOT|ICE)\)\s*$/i, '').replace(/^(아이스|따뜻한)\s+/, '').trim()
+
+/**
+ * 메뉴 목록 화면용 묶음 — 같은 분류에서 이름이 같고 온도만 다른 메뉴(HOT 하나 · ICE 하나)를 한 줄로 묶는다
+ *   데이터는 그대로 메뉴마다 따로 둔다 (POS 코드 · 가격 · 레시피 · 판매 상태 · 판매 기록). 화면에서만 묶는다
+ *   묶지 않는 경우: 한 메뉴가 HOT · ICE 를 모두 가진 경우, 같은 온도가 겹치는 경우, 분류가 다른 경우
+ * @returns [{ key, name, members: [menu] }] — 원래 순서(묶음은 첫 메뉴 자리), members 는 HOT → ICE 순
+ */
+export function groupByTemperature(menus) {
+  const single = (menu) => (menu.temperatures ?? []).length === 1
+  const keyOf = (menu) => menu.categoryId + '|' + baseMenuName(menu.name)
+  const buckets = new Map()
+  for (const menu of menus) {
+    const key = single(menu) ? keyOf(menu) : 'one|' + menu.id
+    if (!buckets.has(key)) buckets.set(key, [])
+    buckets.get(key).push(menu)
+  }
+  const out = []
+  for (const [key, members] of buckets) {
+    const temps = members.map((menu) => menu.temperatures[0])
+    const pair = members.length > 1 && new Set(temps).size === members.length
+    if (!pair) {
+      members.forEach((menu) => out.push({ key: 'one|' + menu.id, name: menu.name, members: [menu] }))
+      continue
+    }
+    const order = ['HOT', 'ICE']
+    out.push({ key, name: baseMenuName(members[0].name), members: [...members].sort((a, b) => order.indexOf(a.temperatures[0]) - order.indexOf(b.temperatures[0])) })
+  }
+  // 원래 목록 순서대로 (묶음은 묶인 메뉴 중 가장 앞 메뉴 자리)
+  const first = (group) => Math.min(...group.members.map((menu) => menus.indexOf(menu)))
+  return out.sort((a, b) => first(a) - first(b))
 }
