@@ -48,6 +48,20 @@ Python(`ai/tests/test_executor_models.py`)이 이 파일들로 모양을 검증�
   - 실행기는 `items`에 있는 상품 · 옵션 · 수량만 주문합니다. 장바구니에 있던 다른 상품은 함께 결제하지 않습니다 ([도메인 규칙 발주 · 구매](../../docs/rules/domain.md#발주--구매)).
 - 조회 명령의 `payload`에 주문 내용을 실을 수 없습니다. `type`마다 `payload` 모양이 정해져 있습니다.
 
+### 같은 명령 재전송
+
+Spring이 연결 문제 등으로 같은 `commandId`를 다시 보낼 수 있습니다. 실행기는 다음처럼 처리합니다.
+
+| 명령 · 처음 결과 | 다시 오면 |
+|---|---|
+| 조회 (`LOOKUP_PRODUCT` · `SEARCH_PRODUCTS` · `LIST_ORDERS`) | 매번 새로 처리한다. 조회는 다시 해도 문제가 없다 |
+| `PLACE_ORDER` · 처음이 `NEEDS_AUTH` 또는 `LOOKUP_ERROR` | 다시 처리한다. 주문이 나가지 않았다 |
+| `PLACE_ORDER` · 그 밖의 결과 (성공 · `UNKNOWN` · `SCOPE_MISMATCH` · `PRODUCT_NOT_FOUND` · `EXPIRED`) | **다시 주문하지 않고 처음 결과를 돌려준다** (중복 주문 방지) |
+
+- 같은 `commandId`에 다른 내용(품목 · 금액 등)을 실어 보내지 않습니다. 새 주문은 새 `commandId`입니다.
+- 쇼핑몰 자체는 중복 주문을 막아 주지 않습니다. 이 규칙은 실행기가 같은 명령을 두 번 실행하지 않게 할 뿐이므로, 결과가 불명확하면 여전히 `LIST_ORDERS`부터 확인합니다.
+- Python 테스트용 가짜 실행기(`ai/tests/fake_executor.py`)가 이 규칙대로 동작합니다.
+
 ## 결과
 
 공통 칸: `commandId`(처리한 명령) · `storeId` · `type`(명령과 같음) · `status` · `errorCode` · `finishedAt` · `data`
