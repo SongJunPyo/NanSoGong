@@ -6,7 +6,7 @@ import { Button, Card, Eyebrow, H1, H2, KV, P, Pill } from '@/components/common/
 import { Sheet } from '@/components/ui/sheet'
 import AiAnalysis from '@/components/common/AiAnalysis'
 import WeatherAnalysis from '@/features/weather/components/WeatherAnalysis'
-import { usePromotion } from '@/features/coupon/queries'
+import { usePendingPromotions } from '@/features/coupon/queries'
 import { useDemandByWeather, useStoreWeather } from '@/features/weather/queries'
 import { weatherView } from '@/features/weather/weatherView'
 
@@ -25,14 +25,14 @@ let analyzedOnce = false
  * TODO API 가 생기면 추천 목록(승인 대기)과 분석 단계 상태를 서버에서 받는다. 지금은 목업 추천 1건
  */
 export default function PromotionHubPage() {
-  const { data: p } = usePromotion()
+  const recommendations = usePendingPromotions()
+  const p = recommendations[0]
   // 날씨: 백엔드 날씨 API (매장 주소 · 기상청, 지금과 가장 가까운 시각 예보). 날씨별 판매 차이(demand)는 아직 시연 값
   const weather = useStoreWeather()
   const w = weatherView(weather.data?.forecast)
   const { data: demand } = useDemandByWeather()
   const [analyzing, setAnalyzing] = useState(!analyzedOnce)
   const [weatherOpen, setWeatherOpen] = useState(false)
-  const recommendations = [p]
   // 추천 상세(14) · 이전 홈 카드와 같은 숫자로 (−25.6% → −25%, 소수점 버림)
   const drop = Math.trunc(((AFTERNOON.now - AFTERNOON.before) / AFTERNOON.before) * 100)
 
