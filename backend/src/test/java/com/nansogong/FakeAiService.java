@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * AI 작업 테스트용 가짜 Python AI 서비스 (POST /jobs, #82).
@@ -23,6 +24,8 @@ final class FakeAiService {
     final List<String> bodies = new CopyOnWriteArrayList<>();
     final List<String> tokens = new CopyOnWriteArrayList<>();
     final AtomicInteger calls = new AtomicInteger();
+    /** 응답을 보내기 직전에 돌린다 (예: 워커 보고가 먼저 도착한 상황) */
+    final AtomicReference<Runnable> beforeReply = new AtomicReference<>(() -> {});
     private final HttpServer server;
 
     FakeAiService() {
@@ -35,6 +38,7 @@ final class FakeAiService {
             calls.incrementAndGet();
             bodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             tokens.add(exchange.getRequestHeaders().getFirst("X-Internal-Token"));
+            beforeReply.get().run();
             Reply reply = replies.poll();
             if (reply == null) {
                 reply = new Reply(202, "{\"status\":\"PENDING\"}");
@@ -62,6 +66,7 @@ final class FakeAiService {
         bodies.clear();
         tokens.clear();
         calls.set(0);
+        beforeReply.set(() -> {});
     }
 
     void stop() {

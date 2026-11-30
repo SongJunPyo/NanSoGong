@@ -23,7 +23,9 @@ import java.util.Map;
  * <ul>
  *   <li>같은 매장 · 작업 종류 · 업무 키로 진행 중인 작업이 있으면 새로 만들지 않고 그 작업을 돌려준다 (버튼을 두 번 눌러도 하나)</li>
  *   <li>행 저장은 짧은 트랜잭션으로 먼저 커밋하고, Python 호출은 트랜잭션 밖에서 한다 (호출이 느려도 DB 연결을 잡지 않는다)</li>
- *   <li>접수가 안 되면 작업을 FAILED(error_code)로 닫고 503</li>
+ *   <li>접수가 안 되면 작업을 FAILED(error_code)로 닫는다. 다시 하면 될 수 있으면(연결 실패 · 시간 초과 · 5xx · 미설정) 503,
+ *       Python 이 거절했으면(400 · 401 · 409: 우리 요청 · 설정 잘못이라 다시 눌러도 같다) 500. 화면 문구는 같다</li>
+ *   <li>시간 초과였는데 그사이 Python 보고가 왔으면(실제로는 접수됨) 닫지 않고 그 작업을 그대로 돌려준다 (PR #112 리뷰)</li>
  * </ul>
  * 매장 권한 · 대상(메뉴 등) 확인은 부르는 쪽이 한다.
  */
@@ -84,11 +86,22 @@ public class AgentJobStartService {
             return started;
         }
         String errorCode = result.errorCode();
-        tx.executeWithoutResult(s -> agentJobRepository.findByIdForUpdate(jobId)
-                .filter(j -> j.getStatus() == AgentJobStatus.PENDING && j.getLastReportSeq() == 0)   // 그사이 보고가 왔으면 두지 않는다
-                .ifPresent(j -> j.failByServer(errorCode, Instant.now())));
-        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, AgentAiClient.NOT_CONFIGURED.equals(errorCode)
-                ? "AI 서비스가 설정되지 않았어요" : "AI 서비스에 연결하지 못했어요. 잠시 후 다시 시도해 주세요");
+        AgentJobResponse reported = tx.execute(s -> {
+            AgentJob j = agentJobRepository.findByIdForUpdate(jobId).orElseThrow();
+            if (j.getStatus() == AgentJobStatus.PENDING && j.getLastReportSeq() == 0) {
+                j.failByServer(errorCode, Instant.now());
+                return null;
+            }
+            return AgentJobResponse.from(j);   // 그사이 보고가 옴: Python 이 실제로는 접수했다
+        });
+        if (reported != null) {
+            log.info("AI 접수 응답은 실패({})였지만 보고가 와서 진행 중으로 둠: jobId={}", errorCode, jobId);
+            return new Started(reported, true);
+        }
+        boolean retryable = result.retryable() || AgentAiClient.NOT_CONFIGURED.equals(errorCode);
+        throw new ResponseStatusException(retryable ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.INTERNAL_SERVER_ERROR,
+                AgentAiClient.NOT_CONFIGURED.equals(errorCode)
+                        ? "AI 서비스가 설정되지 않았어요" : "AI 서비스에 연결하지 못했어요. 잠시 후 다시 시도해 주세요");
     }
 
     private Started createOrGetActive(Long storeId, Long memberId, AgentJobType jobType, String workflowKey,

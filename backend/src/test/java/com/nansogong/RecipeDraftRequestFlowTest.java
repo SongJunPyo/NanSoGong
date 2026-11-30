@@ -181,18 +181,32 @@ class RecipeDraftRequestFlowTest {
     }
 
     @Test
-    void Python이_400_401_이면_재시도_없이_FAILED() throws Exception {
+    void Python이_400_401_이면_재시도_없이_FAILED_500() throws Exception {
+        // 우리 요청 · 설정이 잘못된 것이라 다시 눌러도 같다 → 503 이 아니라 500 (모니터링에서 구분, PR #112 리뷰)
         AI.reply(400, "INVALID_JOB_INPUT");
-        request(latteId).andExpect(status().isServiceUnavailable());
+        request(latteId).andExpect(status().isInternalServerError());
         assertThat(AI.calls.get()).isEqualTo(1);
         assertThat(onlyJob()).containsEntry("status", "FAILED").containsEntry("error_code", "INVALID_JOB_INPUT");
 
         AI.reset();
         AI.replies.add(new FakeAiService.Reply(401, "<html>Unauthorized</html>"));   // JSON 이 아닌 본문
-        request(latteId).andExpect(status().isServiceUnavailable());
+        request(latteId).andExpect(status().isInternalServerError());
         assertThat(AI.calls.get()).isEqualTo(1);
         assertThat(jdbc.queryForList("SELECT error_code FROM ai_job WHERE store_id = ? ORDER BY ai_job_id", String.class, storeId))
                 .containsExactly("INVALID_JOB_INPUT", "AI_HTTP_401");
+    }
+
+    @Test
+    void 접수_응답이_실패여도_그사이_보고가_왔으면_닫지_않고_202() throws Exception {
+        // 시간 초과처럼 응답은 실패인데 Python 은 실제로 접수해서 워커 보고가 먼저 도착한 경우 (PR #112 리뷰)
+        AI.reply(503, "UPSTREAM_TIMEOUT");
+        AI.reply(503, "UPSTREAM_TIMEOUT");
+        AI.beforeReply.set(() -> jdbc.update("UPDATE ai_job SET status = 'RUNNING', last_report_seq = 1, current_step = 'LOAD_CONTEXT', "
+                + "started_at = now() WHERE store_id = ? AND status = 'PENDING'", storeId));
+        request(latteId).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("RUNNING"))
+                .andExpect(jsonPath("$.currentStep").value("LOAD_CONTEXT"));
+        assertThat(onlyJob()).containsEntry("status", "RUNNING").containsEntry("error_code", null);
     }
 
     @Test

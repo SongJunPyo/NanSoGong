@@ -29,6 +29,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
@@ -110,6 +111,30 @@ class AgentQueryFlowTest {
                 .andExpect(jsonPath("$.status").value("FAILED"))
                 .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
                 .andExpect(jsonPath("$.finishedAt").isNotEmpty());
+    }
+
+    @Test
+    void 기한이_지난_진행_중_작업은_TIMED_OUT으로_보인다_DB는_그대로() throws Exception {
+        // 워커가 죽어 보고가 끊긴 경우: 만료 정리 작업이 생기기 전에도 화면이 RUNNING 에 멈추지 않게 (PR #112 리뷰)
+        AgentJob job = job(storeId);
+        Instant past = Instant.now().minus(Duration.ofMinutes(10));
+        job.applyReport(1, "DRAFT", AgentJobStatus.RUNNING, null, null, past, past.plus(Duration.ofMinutes(5)));
+        agentJobRepository.flush();
+        call(storeId, "/jobs/" + job.getId())
+                .andExpect(jsonPath("$.status").value("FAILED"))
+                .andExpect(jsonPath("$.errorCode").value("TIMED_OUT"))
+                .andExpect(jsonPath("$.currentStep").value("DRAFT"))
+                .andExpect(jsonPath("$.finishedAt").isNotEmpty());
+        assertThat(agentJobRepository.findById(job.getId()).orElseThrow().getStatus()).isEqualTo(AgentJobStatus.RUNNING);
+    }
+
+    @Test
+    void 발주_실행은_기한이_지나도_실패로_보이지_않는다() throws Exception {
+        // 주문이 이미 나갔을 수 있어서 시간 초과로 실패 처리하지 않는다 (db.md 기한)
+        Long jobId = agentJobRepository.save(AgentJob.create(storeId, memberId, AgentJobType.PURCHASE_EXECUTE, "purchase:1",
+                Map.of(), Instant.now().minus(Duration.ofMinutes(1)))).getId();
+        call(storeId, "/jobs/" + jobId).andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.errorCode").value(nullValue()));
     }
 
     // ---- 제안 ----

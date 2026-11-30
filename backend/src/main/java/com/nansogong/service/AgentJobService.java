@@ -58,7 +58,7 @@ public class AgentJobService {
         storeService.checkOwner(memberId, storeId);
         return agentJobRepository.findById(jobId)
                 .filter(job -> job.getStoreId().equals(storeId))
-                .map(AgentJobResponse::from)
+                .map(job -> AgentJobResponse.from(job, Instant.now()))   // 기한이 지난 진행 중 작업은 TIMED_OUT 으로 보인다
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "AI 작업을 찾을 수 없어요"));
     }
 
