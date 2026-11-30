@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Modal } from '@/components/ui/modal'
 import { Sheet } from '@/components/ui/sheet'
+import AiThinking from '@/components/common/AiThinking'
 
 const TICK = 900 // 목업에서 단계 하나가 끝나는 시간 (ms)
 
@@ -100,7 +101,11 @@ export default function AgentOrderPage() {
       <Eyebrow>
         {a.item} · {mall.source}
       </Eyebrow>
-      <H1>{`AI가 ${mall.source}에서\n주문하고 있어요`}</H1>
+      <div className="flex items-center gap-3">
+        <H1>{`AI가 ${mall.source}에서\n주문하고 있어요`}</H1>
+        {/* 진행 중일 때만 (멈춤 · 완료 화면은 따로 그린다) */}
+        <AiThinking state="working" className="ml-auto shrink-0" label={`AI가 ${mall.source}에서 주문하고 있어요`} />
+      </div>
       <Card tone="line">
         <AgentSteps steps={steps} label={`${mall.source} 주문 진행 단계`} />
       </Card>

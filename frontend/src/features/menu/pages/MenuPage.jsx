@@ -8,7 +8,7 @@ import { SkeletonCard } from '@/components/ui/loading'
 import { toast } from '@/components/ui/toast'
 import { won } from '@/lib/format'
 import { useMenuActions, useMenuWorkspace } from '@/features/menu/queries'
-import { categoryOf, GROUPS, menuStatus, recipeUnit, seasonLabel } from '@/features/menu/menuLogic'
+import { categoryOf, GROUPS, groupByTemperature, menuStatus, recipeUnit, seasonLabel } from '@/features/menu/menuLogic'
 import MenuTabs from '@/features/menu/components/MenuTabs'
 import MenuViewControl from '@/features/menu/components/MenuViewControl'
 import MenuForm from '@/features/menu/components/MenuForm'
@@ -49,9 +49,10 @@ export default function MenuPage() {
       toast(menu.onSale ? '판매를 중지했어요.' : menu.season ? '판매를 준비했어요. 시즌 기간 안에서 판매중으로 표시돼요.' : '판매를 재개했어요.')
     } catch (err) { setError(err.message) }
   }
-  const openMenu = async (menu) => {
-    setOpenId(openId === menu.id ? null : menu.id)
-    if (menu.isNew) {
+  // 줄(메뉴 하나 또는 HOT · ICE 묶음)을 펼치거나 접는다. keepOpen: [수정]으로 열 때는 접지 않는다
+  const openGroup = async (rowId, members, keepOpen = false) => {
+    setOpenId(!keepOpen && openId === rowId ? null : rowId)
+    for (const menu of members.filter((entry) => entry.isNew)) {
       try { await action.mutateAsync({ type: 'MARK_SEEN', payload: { id: menu.id } }) }
       catch (err) { setError(err.message) }
     }
@@ -99,25 +100,36 @@ export default function MenuPage() {
           {error && <p role="alert" className="rounded-input bg-danger-bg p-3 text-label text-danger">{error}</p>}
           <Card tone="line" gap="gap-0" pad="px-4 sm:px-5">
             <div className="hidden grid-cols-[minmax(0,2fr)_1fr_1fr_1fr_5rem] items-center gap-4 border-b border-line py-3 text-caption font-medium text-ink-sub md:grid"><span>메뉴명 · POS 코드</span><span>카테고리</span><span className="text-right">판매가</span><span className="text-center">판매 상태</span><span className="text-right">관리</span></div>
-            <ul className="divide-y divide-line">{visible.map((menu) => {
-              const active = openId === menu.id
-              const state = menuStatus(menu)
-              return <li key={menu.id} className="py-4">
+            <ul className="divide-y divide-line">{groupByTemperature(visible).map((g) => {
+              // HOT · ICE 로만 다른 메뉴는 한 줄로 묶는다 (menuLogic.groupByTemperature). 열면 온도별 데이터를 따로 보여 준다
+              const grouped = g.members.length > 1
+              const menu = g.members[0]
+              const rowId = grouped ? g.key : menu.id
+              const active = openId === rowId
+              const states = g.members.map((entry) => ({ temp: entry.temperatures[0], ...menuStatus(entry) }))
+              const sameState = states.every((entry) => entry.code === states[0].code)
+              const prices = g.members.map((entry) => entry.price)
+              const priceText = Math.min(...prices) === Math.max(...prices) ? won(prices[0]) : won(Math.min(...prices)) + '~' + won(Math.max(...prices))
+              const isNew = g.members.some((entry) => entry.isNew)
+              const detail = (entry) => <>
+                <div><p className="text-label font-bold text-ink">레시피와 판매 설정{grouped && <span className="ml-1.5 text-woori-deep">· {entry.temperatures[0]}</span>}</p><p className="mt-1 text-caption leading-relaxed text-ink-sub">{grouped && <>{entry.posCode ?? 'POS 미연결'} · {won(entry.price)}원 · {menuStatus(entry).label} · </>}{entry.note ?? '직접 등록한 메뉴'} · {entry.sizes.join(' / ') || '사이즈 미지정'} · {entry.temperatures.join(' / ') || '온도 미지정'}</p></div>
+                {entry.priceHistory?.map((history) => <p key={history.date} className="text-caption text-woori-deep">가격 이력 {history.date.slice(0, 7)} · {won(history.before)}원 → {won(history.after)}원</p>)}
+                <div className="flex flex-wrap gap-2">{entry.recipe.length ? entry.recipe.map((row, index) => <span key={index} className="rounded-lg bg-white px-3 py-2 text-label text-ink">{row.name} <strong className="num">{won(row.quantity)}{recipeUnit(row.unit)}</strong></span>) : <p className="text-label text-ink-sub">등록된 레시피가 없어요.</p>}</div>
+                <div className="flex flex-wrap gap-2 border-t border-line pt-3"><button type="button" onClick={() => edit(entry)} className={SECONDARY}>{grouped ? entry.temperatures[0] + ' 수정' : '메뉴 수정'}</button><button type="button" disabled={action.isPending} onClick={() => changeSale(entry)} className={SECONDARY}>{entry.onSale ? '판매 중지' : '판매 재개'}</button><button type="button" onClick={() => { setDeleting(entry); setDeleteError('') }} className="min-h-11 rounded-input px-3 text-label text-danger focus-visible:outline-2 focus-visible:outline-danger sm:ml-auto">{grouped ? entry.temperatures[0] + ' 삭제' : '메뉴 삭제'}</button></div>
+              </>
+              return <li key={rowId} className="py-4">
                 <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 md:grid-cols-[minmax(0,2fr)_1fr_1fr_1fr_5rem] md:gap-4">
-                  <button type="button" onClick={() => openMenu(menu)} aria-expanded={active} aria-controls={'menu-detail-' + menu.id} className="min-h-11 min-w-0 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">
-                    <span className="flex flex-wrap items-center gap-1.5 text-body font-bold text-ink">{menu.name}{menu.isNew && <Pill tone="deep">NEW</Pill>}<ChevronDown size={16} className={`shrink-0 text-ink-sub motion-safe:transition-transform ${active ? 'rotate-180' : ''}`} aria-hidden="true" /></span>
-                    <span className="mt-1 block text-caption text-ink-sub">{menu.posCode ?? 'POS 미연결'}{menu.season ? ' · ' + seasonLabel(menu.season) : ''}</span>
+                  <button type="button" onClick={() => openGroup(rowId, g.members)} aria-expanded={active} aria-controls={'menu-detail-' + rowId} className="min-h-11 min-w-0 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">
+                    <span className="flex flex-wrap items-center gap-1.5 text-body font-bold text-ink">{g.name}{grouped && g.members.map((entry) => <Pill key={entry.id} tone="gray">{entry.temperatures[0]}</Pill>)}{isNew && <Pill tone="deep">NEW</Pill>}<ChevronDown size={16} className={`shrink-0 text-ink-sub motion-safe:transition-transform ${active ? 'rotate-180' : ''}`} aria-hidden="true" /></span>
+                    <span className="mt-1 block text-caption text-ink-sub">{g.members.map((entry) => entry.posCode ?? 'POS 미연결').join(' · ')}{menu.season ? ' · ' + seasonLabel(menu.season) : ''}</span>
                   </button>
                   <span className="hidden text-label text-ink-sub md:block">{categoryOf(workspace, menu)?.name}</span>
-                  <strong className="num text-right text-body text-ink">{won(menu.price)}<span className="ml-0.5 text-caption font-medium">원</span></strong>
-                  <div className="flex flex-wrap items-center gap-2 md:justify-center"><Pill tone={state.tone}>{state.label}</Pill><span className="text-caption text-ink-sub md:hidden">{categoryOf(workspace, menu)?.name}</span></div>
-                  <button type="button" aria-label={menu.name + ' 수정'} onClick={() => edit(menu)} className="inline-flex min-h-11 items-center justify-center gap-1.5 justify-self-end rounded-lg border border-line px-3 text-label font-bold text-woori-deep hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue"><Pencil size={14} aria-hidden="true" />수정</button>
+                  <strong className="num text-right text-body text-ink">{priceText}<span className="ml-0.5 text-caption font-medium">원</span></strong>
+                  <div className="flex flex-wrap items-center gap-2 md:justify-center">{sameState ? <Pill tone={states[0].tone}>{states[0].label}</Pill> : states.map((entry) => <Pill key={entry.temp} tone={entry.tone}>{entry.temp} {entry.label}</Pill>)}<span className="text-caption text-ink-sub md:hidden">{categoryOf(workspace, menu)?.name}</span></div>
+                  <button type="button" aria-label={g.name + (grouped ? ' 온도별 수정' : ' 수정')} onClick={() => (grouped ? openGroup(rowId, g.members, true) : edit(menu))} className="inline-flex min-h-11 items-center justify-center gap-1.5 justify-self-end rounded-lg border border-line px-3 text-label font-bold text-woori-deep hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue"><Pencil size={14} aria-hidden="true" />수정</button>
                 </div>
-                {active && <div id={'menu-detail-' + menu.id} className="mt-4 flex flex-col gap-4 rounded-input bg-surface-muted p-4">
-                  <div><p className="text-label font-bold text-ink">레시피와 판매 설정</p><p className="mt-1 text-caption leading-relaxed text-ink-sub">{menu.note ?? '직접 등록한 메뉴'} · {menu.sizes.join(' / ') || '사이즈 미지정'} · {menu.temperatures.join(' / ') || '온도 미지정'}</p></div>
-                  {menu.priceHistory?.map((entry) => <p key={entry.date} className="text-caption text-woori-deep">가격 이력 {entry.date.slice(0, 7)} · {won(entry.before)}원 → {won(entry.after)}원</p>)}
-                  <div className="flex flex-wrap gap-2">{menu.recipe.length ? menu.recipe.map((row, index) => <span key={index} className="rounded-lg bg-white px-3 py-2 text-label text-ink">{row.name} <strong className="num">{won(row.quantity)}{recipeUnit(row.unit)}</strong></span>) : <p className="text-label text-ink-sub">등록된 레시피가 없어요.</p>}</div>
-                  <div className="flex flex-wrap gap-2 border-t border-line pt-3"><button type="button" onClick={() => edit(menu)} className={SECONDARY}>메뉴 수정</button><button type="button" disabled={action.isPending} onClick={() => changeSale(menu)} className={SECONDARY}>{menu.onSale ? '판매 중지' : '판매 재개'}</button><button type="button" onClick={() => { setDeleting(menu); setDeleteError('') }} className="min-h-11 rounded-input px-3 text-label text-danger focus-visible:outline-2 focus-visible:outline-danger sm:ml-auto">메뉴 삭제</button></div>
+                {active && <div id={'menu-detail-' + rowId} className="mt-4 flex flex-col gap-4 rounded-input bg-surface-muted p-4">
+                  {g.members.map((entry, index) => <div key={entry.id} className={`flex flex-col gap-4 ${index > 0 ? 'border-t border-line pt-4' : ''}`}>{detail(entry)}</div>)}
                 </div>}
               </li>
             })}</ul>

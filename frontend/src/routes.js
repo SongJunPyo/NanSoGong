@@ -14,6 +14,7 @@ import ScheduleNewPage from '@/features/home/pages/ScheduleNewPage'
 import HomeCalmPage from '@/features/home/pages/HomeCalmPage'
 import WeatherPage from '@/features/weather/pages/WeatherPage'
 import SuggestionsPage from '@/features/home/pages/SuggestionsPage'
+import PromotionHubPage from '@/features/coupon/pages/PromotionHubPage'
 import PromotionDetailPage from '@/features/coupon/pages/PromotionDetailPage'
 import PromotionEditPage from '@/features/coupon/pages/PromotionEditPage'
 import PromotionApprovePage from '@/features/coupon/pages/PromotionApprovePage'
@@ -82,6 +83,7 @@ export const ROUTES = [
   ['11-2 홈 (긴급한 일 없음)', '/home/calm', HomeCalmPage, 'UF-05'],
   ['12 날씨·수요 예측', '/weather', WeatherPage, 'UF-05'],
   ['13 AI 운영 제안', '/suggestions', SuggestionsPage, 'UF-06'],
+  ['14-0 프로모션 (AI 추천 먼저)', '/promotions', PromotionHubPage, 'UF-07'],
   ['14 프로모션 추천', '/promotions/:id', PromotionDetailPage, 'UF-07'],
   ['15 프로모션 조건 수정', '/promotions/:id/edit', PromotionEditPage, 'UF-07'],
   ['16 프로모션 발행 결정', '/promotions/:id/approve', PromotionApprovePage, 'UF-07'],
@@ -110,7 +112,7 @@ export const ROUTES = [
   ['28-1 정정 요청 진행', '/corrections/:id', CorrectionProgressPage, 'UF-14'],
   ['31 메뉴', '/menu', MenuPage, 'UF-15'],
   ['32 메뉴·레시피 편집', '/menu/:id/edit', MenuEditPage, 'UF-15'],
-  ['33 메뉴 판매 분석', '/menu/analysis', MenuAnalysisPage, 'UF-16'],
+  ['33 메뉴 분석', '/menu/analysis', MenuAnalysisPage, 'UF-16'],
   ['34 AI 메뉴 추천', '/menu/recommendations', MenuRecommendPage, 'UF-16'],
   ['35 메뉴 추가 완료', '/menu/recommendations/added', MenuAddedPage, 'UF-16'],
   ['41 매출', '/sales', SalesPage, 'UF-17'],
@@ -118,10 +120,10 @@ export const ROUTES = [
   ['41-2 입출금 (연동 실패)', '/sales/cashflow/disconnected', CashflowDisconnectedPage, 'UF-17'],
   ['41-3 메뉴별 판매', '/sales/menus', SalesMenuPage, 'UF-16'],
   ['42 매출 캘린더', '/sales/calendar', SalesCalendarPage, 'UF-17'],
-  ['43 비용·예상 이익', '/sales/costs', CostsPage, 'UF-18'],
+  ['43 매출 분석', '/sales/costs', CostsPage, 'UF-18'],
   ['43-1 비용 추가', '/sales/costs/new', CostNewPage, 'UF-18'],
   ['43-2 거래 분류 확인', '/sales/costs/classify', CostClassifyPage, 'UF-18'],
-  ['44 프로모션 성과', '/sales/promotions', PromotionPerformancePage, 'UF-08'],
+  ['44 혜택 성과', '/sales/promotions', PromotionPerformancePage, 'UF-08'],
   ['51 설정', '/settings', SettingsPage, 'UF-02'],
   ['52 매장 정보', '/settings/store', StoreInfoPage, 'UF-02'],
   ['52-1 회원 정보', '/settings/member', MemberInfoPage, 'UF-02'],

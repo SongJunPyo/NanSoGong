@@ -3,7 +3,7 @@ import { RotateCw } from 'lucide-react'
 import { useDemandByWeather, useWeekForecast } from '@/features/weather/queries'
 import WeatherDetail from '@/features/weather/components/WeatherDetail'
 import { AgentSteps } from '@/components/ui/agent-steps'
-import { Spinner } from '@/components/ui/loading'
+import AiThinking from '@/components/common/AiThinking'
 
 const TICK = 750 // 목업에서 분석 단계 하나가 끝나는 시간 (ms)
 const seoulTime = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -53,7 +53,7 @@ export default function WeatherAnalysis({ onNavigate }) {
     return (
       <div className="flex flex-col gap-4 pb-4" aria-live="polite">
         <div className="flex flex-col items-center gap-2 rounded-card bg-woori-tint px-4 py-6 text-center">
-          <Spinner size={32} />
+          <AiThinking state="solving" label="AI가 수요를 분석하고 있어요" />
           <p className="text-h2 font-bold text-ink">AI가 수요를 분석하고 있어요</p>
           <p className="text-label text-ink-sub">
             {step + 1} / {STEPS.length} 단계 · {STEPS[step].label}

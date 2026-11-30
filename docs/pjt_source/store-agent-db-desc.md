@@ -599,7 +599,7 @@ v1.1 대비: pos_order_no(→ external_order_id), sales_date(→ business_date).
 | `source_updated_at` | TIMESTAMPTZ |  | Y |  | 공급자 수정 시각·버전 판단용. 오래된 스냅샷으로 되돌리지 않음 |
 | `raw_payload` | JSONB |  | N |  | POS 원본 JSON. 주문 단위로 통째로 보관 |
 
-제약: UQ(integration_id, external_order_id) · CHECK(`refunded_amount <= total_amount`) · 공통 칸: created_at, updated_at
+제약: UQ(integration_id, external_order_id) · CHECK(`refunded_amount <= total_amount`) · 인덱스(store_id, business_date) (매출 조회용) · 공통 칸: created_at, updated_at
 
 <a id="sales_order_item"></a>
 

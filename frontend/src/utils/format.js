@@ -32,3 +32,28 @@ export function formatNotificationTime(timestamp) {
   const dateKey = todayDateKey(date)
   return dateKey === todayDateKey() ? time : `${formatCalendarDate(dateKey)} ${time}`
 }
+
+/** 미수신 금액과 실제 0원을 구분한다. */
+export function formatCashflowAmount(amount, signed = false) {
+  if (amount == null || !Number.isFinite(Number(amount))) return '확인 불가'
+  const value = Number(amount)
+  const prefix = value < 0 ? '−' : signed && value > 0 ? '+' : ''
+  return `${prefix}${Math.abs(value).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원`
+}
+
+export function formatCashflowCompact(amount, direction) {
+  if (amount == null) return '—'
+  const prefix = amount === 0 ? '' : direction === 'IN' ? '+' : '−'
+  if (amount > 0 && amount < 1000) return `${prefix}0.1만 미만`
+  return `${prefix}${(amount / 10000).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}만`
+}
+
+export function formatCashflowTime(timestamp) {
+  return seoulTime.format(new Date(timestamp))
+}
+
+export function formatCashflowSyncedAt(timestamp) {
+  if (!timestamp) return '수신 시각 확인 불가'
+  const date = new Date(timestamp)
+  return `${formatCalendarDate(todayDateKey(date))} ${seoulTime.format(date)} 기준`
+}

@@ -11,8 +11,8 @@ export default function LockSettingsPage() {
       <p className="text-[13px] font-bold text-ink-mute">잠글 화면</p>
       <Card tone="line" pad="px-4 py-1" gap="gap-0">
         <Toggle label="매출" />
-        <Toggle label="비용·예상 이익" />
-        <Toggle label="프로모션 성과" defaultChecked={false} />
+        <Toggle label="매출 분석" />
+        <Toggle label="혜택 성과" defaultChecked={false} />
       </Card>
       <Card tone="line" gap="gap-0" pad="px-4 py-1">
         <ListRow title="잠금 비밀번호 변경" to="/lock" />

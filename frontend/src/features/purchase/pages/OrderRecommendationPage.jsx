@@ -31,6 +31,13 @@ const toNumber = (v) => (typeof v === 'number' ? v : Number(String(v).replace(/[
  *   승인은 품목마다 따로 기록된다: 이미 승인한 품목은 '이미 승인한 품목'에 발주 상세 링크로 보이고, 남은 품목만 승인할 수 있다
  */
 export default function OrderRecommendationPage() {
+  // 같은 화면에서 ?items= 만 바뀌어도(예: 알림 · 다른 링크로 다른 품목을 열 때) 담은 품목 · 요청 id 를 처음부터 다시 만든다
+  //   그대로 두면 앞서 담았던 품목이 남아, 고르지 않은 품목까지 승인될 수 있다
+  const [params] = useSearchParams()
+  return <RecommendationScreen key={params.get('items') ?? ''} />
+}
+
+function RecommendationScreen() {
   const { data: r } = useOrderRecommendation()
   const navigate = useNavigate()
   const [params] = useSearchParams()

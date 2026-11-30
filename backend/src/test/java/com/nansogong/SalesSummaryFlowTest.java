@@ -1,0 +1,315 @@
+package com.nansogong;
+
+import com.nansogong.model.Member;
+import com.nansogong.model.Store;
+import com.nansogong.repository.MemberRepository;
+import com.nansogong.repository.StoreRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.WebApplicationContext;
+
+import java.math.BigDecimal;
+import java.sql.Date;
+import java.sql.Timestamp;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.util.UUID;
+
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.nullValue;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * 매출 조회 흐름 (구현-5-1 · 5-2, #52 매출 집계 기준): 저장된 판매 → 조회 API 결과까지 실제 DB(Testcontainers)로 따라간다.
+ * 판매는 판매 저장(saveOrders)이 주문마다 새 트랜잭션으로 커밋해서, 여기서는 취소 · 할인 조합을 바로 넣으려고 SQL 로 넣는다.
+ *
+ * 판매 (2026-11, 11-02 이 월요일). POS 는 11-04 12:00 (한국 시간) 까지 받았다.
+ *   11-02 09:10 A: 4500 × 2 중 1 취소 (줄 9000 → 4500) + 5000 × 1 할인 1000 (줄 4000)
+ *   11-02 13:30 B: 5000 × 1 전부 취소 (취소는 11-03 에 들어옴) → 주문 건수에서 빠진다
+ *   11-02 13:45 C: 3000 × 3 (줄 9000)
+ *   11-03 23:50 D: 1000 × 3 할인 1 중 1 취소 (줄 2999 → 1999.33…) → 자정 직전이라 11-03
+ *   11-09 12:00 E: 6000 × 1 (받은 범위 밖이지만 판매가 들어온 날)
+ *   다른 매장의 11-02 판매는 섞이지 않는다
+ */
+@SpringBootTest
+@Import(TestcontainersConfig.class)
+@Transactional
+class SalesSummaryFlowTest {
+
+    private static final ZoneId KST = ZoneId.of("Asia/Seoul");
+
+    @Autowired WebApplicationContext context;
+    @Autowired MemberRepository memberRepository;
+    @Autowired StoreRepository storeRepository;
+    @Autowired JdbcTemplate jdbc;
+
+    MockMvc mockMvc;
+    Long memberId, storeId, posId;
+    String base;
+
+    @BeforeEach
+    void setUp() {
+        mockMvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        memberId = newMember();
+        storeId = newStore(memberId, 1);
+        base = "/api/stores/" + storeId + "/sales";
+        posId = newPos(storeId, "CONNECTED", "2026-11-04T12:00:00+09:00");
+
+        order(storeId, posId, "A", "2026-11-02T09:10:00+09:00", null, line(4500, 2, 1, 0), line(5000, 1, 0, 1000));
+        order(storeId, posId, "B", "2026-11-02T13:30:00+09:00", "2026-11-03T10:00:00+09:00", line(5000, 1, 1, 0));
+        order(storeId, posId, "C", "2026-11-02T13:45:00+09:00", null, line(3000, 3, 0, 0));
+        order(storeId, posId, "D", "2026-11-03T23:50:00+09:00", null, line(1000, 3, 1, 1));
+        order(storeId, posId, "E", "2026-11-09T12:00:00+09:00", null, line(6000, 1, 0, 0));
+
+        Long otherStore = newStore(newMember(), 2);
+        order(otherStore, newPos(otherStore, "CONNECTED", "2026-11-30T00:00:00+09:00"), "X", "2026-11-02T10:00:00+09:00", null,
+                line(99999, 1, 0, 0));
+    }
+
+    // ---- 기간 매출 ----
+
+    @Test
+    void 기간_합계는_취소를_비율로_빼고_전부_취소된_주문은_건수에서_뺀다() throws Exception {
+        call(get(base + "/summary").param("from", "2026-11-01").param("to", "2026-11-05"))
+                .andExpect(status().isOk())
+                // 11-02: 4500 + 4000 + 9000 = 17500 (B 는 0), 11-03: 1999.33… → 합계 19499.33… → 19499
+                .andExpect(jsonPath("$.totals.salesAmount").value(19499))
+                .andExpect(jsonPath("$.totals.orderCount").value(3))                // A · C · D (B 는 전부 취소)
+                .andExpect(jsonPath("$.totals.averageOrderValue").value(6500))      // 19499.33… ÷ 3 = 6499.78 → 6500
+                .andExpect(jsonPath("$.totals.discountAmount").value(1001))         // 1000 + 1 × 2/3 = 1000.67 → 1001
+                .andExpect(jsonPath("$.totals.canceledAmount").value(10500))        // 줄 금액 29999 − 19499
+                .andExpect(jsonPath("$.comparison").value(nullValue()))
+                .andExpect(jsonPath("$.receivedFrom").value("2026-11-02"))          // 첫 판매 영업일
+                .andExpect(jsonPath("$.syncedUntil").value("2026-11-04T03:00:00Z"))
+                .andExpect(jsonPath("$.connections[0].integrationId").value(posId))
+                .andExpect(jsonPath("$.groupBy").value("DAY"))
+                .andExpect(jsonPath("$.trend", hasSize(5)))
+                .andExpect(jsonPath("$.trend[*].start").value(contains("2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05")))
+                .andExpect(jsonPath("$.trend[0].salesAmount").value(nullValue()))   // 첫 판매 전: 받지 못한 날
+                .andExpect(jsonPath("$.trend[1].salesAmount").value(17500))
+                .andExpect(jsonPath("$.trend[1].orderCount").value(2))
+                .andExpect(jsonPath("$.trend[2].salesAmount").value(1999))          // 자정 직전 판매는 그날
+                .andExpect(jsonPath("$.trend[3].salesAmount").value(0))             // 받은 범위 안 판매 없는 날은 0
+                .andExpect(jsonPath("$.trend[3].orderCount").value(0))
+                .andExpect(jsonPath("$.trend[4].salesAmount").value(nullValue()))   // 마지막 동기화(11-04) 뒤: 받지 못한 날
+                .andExpect(jsonPath("$.trend[4].orderCount").value(nullValue()));
+    }
+
+    @Test
+    void 나중에_들어온_취소도_원래_영업일에서_뺀다() throws Exception {
+        // B 는 11-02 판매, 취소는 11-03 에 들어왔다 → 11-02 에서 빠지고 11-03 은 D 만
+        call(get(base + "/summary").param("from", "2026-11-03").param("to", "2026-11-03"))
+                .andExpect(jsonPath("$.totals.salesAmount").value(1999))
+                .andExpect(jsonPath("$.totals.canceledAmount").value(1000));
+    }
+
+    @Test
+    void 비교_기간을_주면_증감액과_증감률_비교쪽이_0이거나_받지_못했으면_null() throws Exception {
+        call(get(base + "/summary").param("from", "2026-11-03").param("to", "2026-11-03")
+                .param("compareFrom", "2026-11-02").param("compareTo", "2026-11-02"))
+                .andExpect(jsonPath("$.comparison.from").value("2026-11-02"))
+                .andExpect(jsonPath("$.comparison.totals.salesAmount").value(17500))
+                .andExpect(jsonPath("$.comparison.salesAmount.amount").value(-15501))
+                .andExpect(jsonPath("$.comparison.salesAmount.rate").value(-88.6))          // −15501 ÷ 17500 × 100 = −88.58
+                .andExpect(jsonPath("$.comparison.orderCount.amount").value(-1))
+                .andExpect(jsonPath("$.comparison.orderCount.rate").value(-50.0))
+                .andExpect(jsonPath("$.comparison.averageOrderValue.amount").value(-6751))  // 1999 − 8750
+                .andExpect(jsonPath("$.comparison.averageOrderValue.rate").value(-77.2));
+
+        // 비교 쪽이 받은 날이지만 판매 0 → 증감액은 있고 증감률은 비교 불가, 객단가는 0건이라 null
+        call(get(base + "/summary").param("from", "2026-11-03").param("to", "2026-11-03")
+                .param("compareFrom", "2026-11-04").param("compareTo", "2026-11-04"))
+                .andExpect(jsonPath("$.comparison.totals.salesAmount").value(0))
+                .andExpect(jsonPath("$.comparison.totals.averageOrderValue").value(nullValue()))
+                .andExpect(jsonPath("$.comparison.salesAmount.amount").value(1999))
+                .andExpect(jsonPath("$.comparison.salesAmount.rate").value(nullValue()))
+                .andExpect(jsonPath("$.comparison.averageOrderValue.amount").value(nullValue()));
+
+        // 비교 쪽을 받지 못했으면 합계 · 증감 모두 null
+        call(get(base + "/summary").param("from", "2026-11-03").param("to", "2026-11-03")
+                .param("compareFrom", "2026-11-06").param("compareTo", "2026-11-06"))
+                .andExpect(jsonPath("$.comparison.totals.salesAmount").value(nullValue()))
+                .andExpect(jsonPath("$.comparison.salesAmount.amount").value(nullValue()))
+                .andExpect(jsonPath("$.comparison.salesAmount.rate").value(nullValue()));
+    }
+
+    @Test
+    void 추이는_시간대_주_월로_묶을_수_있다() throws Exception {
+        call(get(base + "/summary").param("from", "2026-11-02").param("to", "2026-11-03").param("groupBy", "HOUR"))
+                .andExpect(jsonPath("$.trend", hasSize(24)))
+                .andExpect(jsonPath("$.trend[0].hour").value(0))
+                .andExpect(jsonPath("$.trend[0].salesAmount").value(0))
+                .andExpect(jsonPath("$.trend[9].salesAmount").value(8500))      // A
+                .andExpect(jsonPath("$.trend[13].salesAmount").value(9000))     // C (B 는 전부 취소)
+                .andExpect(jsonPath("$.trend[13].orderCount").value(1))
+                .andExpect(jsonPath("$.trend[23].salesAmount").value(1999))     // D: 한국 시간 23시
+                .andExpect(jsonPath("$.trend[23].start").value(nullValue()));
+
+        // 11-01 은 일요일 → 그 주(10-26 시작)는 받지 못한 날뿐이라 null. 11-09 주는 판매가 들어온 11-09 만
+        call(get(base + "/summary").param("from", "2026-11-01").param("to", "2026-11-10").param("groupBy", "WEEK"))
+                .andExpect(jsonPath("$.trend[*].start").value(contains("2026-10-26", "2026-11-02", "2026-11-09")))
+                .andExpect(jsonPath("$.trend[0].salesAmount").value(nullValue()))
+                .andExpect(jsonPath("$.trend[1].salesAmount").value(19499))
+                .andExpect(jsonPath("$.trend[1].orderCount").value(3))
+                .andExpect(jsonPath("$.trend[2].salesAmount").value(6000));
+
+        call(get(base + "/summary").param("from", "2026-11-01").param("to", "2026-11-30").param("groupBy", "MONTH"))
+                .andExpect(jsonPath("$.trend", hasSize(1)))
+                .andExpect(jsonPath("$.trend[0].start").value("2026-11-01"))
+                .andExpect(jsonPath("$.trend[0].salesAmount").value(25499))     // 19499.33… + 6000
+                .andExpect(jsonPath("$.trend[0].orderCount").value(4));
+    }
+
+    // ---- 캘린더 · 하루 상세 ----
+
+    @Test
+    void 캘린더는_한_달_모든_날짜와_월_누적_받지_못한_날은_null() throws Exception {
+        call(get(base + "/calendar").param("month", "2026-11"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.month").value("2026-11"))
+                .andExpect(jsonPath("$.days", hasSize(30)))
+                .andExpect(jsonPath("$.salesAmount").value(25499))
+                .andExpect(jsonPath("$.orderCount").value(4))
+                .andExpect(jsonPath("$.days[0].salesAmount").value(nullValue()))
+                .andExpect(jsonPath("$.days[0].cumulativeSalesAmount").value(nullValue()))
+                .andExpect(jsonPath("$.days[1].cumulativeSalesAmount").value(17500))
+                .andExpect(jsonPath("$.days[2].cumulativeSalesAmount").value(19499))
+                .andExpect(jsonPath("$.days[3].salesAmount").value(0))
+                .andExpect(jsonPath("$.days[3].cumulativeSalesAmount").value(19499))
+                .andExpect(jsonPath("$.days[4].salesAmount").value(nullValue()))
+                .andExpect(jsonPath("$.days[8].date").value("2026-11-09"))
+                .andExpect(jsonPath("$.days[8].salesAmount").value(6000))
+                .andExpect(jsonPath("$.days[8].cumulativeSalesAmount").value(25499));
+    }
+
+    @Test
+    void 하루_상세는_전일과_지난주_같은_요일_대비() throws Exception {
+        call(get(base + "/days/2026-11-09"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totals.salesAmount").value(6000))
+                .andExpect(jsonPath("$.totals.averageOrderValue").value(6000))
+                .andExpect(jsonPath("$.previousDay.from").value("2026-11-08"))
+                .andExpect(jsonPath("$.previousDay.salesAmount.amount").value(nullValue()))   // 11-08 은 받지 못한 날
+                .andExpect(jsonPath("$.sameWeekdayLastWeek.from").value("2026-11-02"))
+                .andExpect(jsonPath("$.sameWeekdayLastWeek.salesAmount.amount").value(-11500))
+                .andExpect(jsonPath("$.sameWeekdayLastWeek.salesAmount.rate").value(-65.7))
+                .andExpect(jsonPath("$.sameWeekdayLastWeek.orderCount.rate").value(-50.0))
+                .andExpect(jsonPath("$.hours", hasSize(24)))
+                .andExpect(jsonPath("$.hours[12].salesAmount").value(6000));
+    }
+
+    @Test
+    void 판매도_POS_연동도_없는_매장은_모두_null() throws Exception {
+        Long emptyStore = newStore(memberId, 3);
+        call(get("/api/stores/" + emptyStore + "/sales/summary").param("from", "2026-11-01").param("to", "2026-11-02"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totals.salesAmount").value(nullValue()))
+                .andExpect(jsonPath("$.totals.orderCount").value(nullValue()))
+                .andExpect(jsonPath("$.receivedFrom").value(nullValue()))
+                .andExpect(jsonPath("$.connections", hasSize(0)))
+                .andExpect(jsonPath("$.trend[*].salesAmount").value(contains(nullValue(), nullValue())));
+    }
+
+    // ---- 권한 · 입력 ----
+
+    @Test
+    void 남의_매장은_403_잘못된_입력은_400() throws Exception {
+        Long intruder = newMember();
+        mockMvc.perform(get(base + "/summary").param("from", "2026-11-01").param("to", "2026-11-02").with(asMember(intruder)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(base + "/calendar").param("month", "2026-11").with(asMember(intruder))).andExpect(status().isForbidden());
+        mockMvc.perform(get(base + "/days/2026-11-02").with(asMember(intruder))).andExpect(status().isForbidden());
+
+        call(get(base + "/summary").param("from", "2026-11-05").param("to", "2026-11-01")).andExpect(status().isBadRequest());
+        call(get(base + "/summary").param("from", "2025-01-01").param("to", "2026-01-02")).andExpect(status().isBadRequest());   // 367일
+        call(get(base + "/summary").param("from", "2025-01-01").param("to", "2025-12-31")).andExpect(status().isOk());          // 365일
+        call(get(base + "/summary").param("from", "2026-11-01").param("to", "2026-11-02").param("compareFrom", "2026-10-01"))
+                .andExpect(status().isBadRequest());                                                                             // 비교 끝 없음
+        call(get(base + "/summary").param("from", "2026-11-01").param("to", "2026-11-02").param("groupBy", "YEAR"))
+                .andExpect(status().isBadRequest());
+        call(get(base + "/calendar").param("month", "2026-13")).andExpect(status().isBadRequest());
+        call(get(base + "/days/2026-11-31")).andExpect(status().isBadRequest());
+    }
+
+    // ---- 도우미 ----
+
+    private record Line(int unitPrice, int quantity, int canceled, int discount) {
+        BigDecimal amount() {
+            return BigDecimal.valueOf((long) unitPrice * quantity - discount);
+        }
+    }
+
+    private static Line line(int unitPrice, int quantity, int canceled, int discount) {
+        return new Line(unitPrice, quantity, canceled, discount);
+    }
+
+    /** 주문 1건과 줄들. 영업일은 주문 시각의 한국 날짜 */
+    private void order(Long store, Long integrationId, String externalId, String orderedAt, String canceledAt, Line... lines) {
+        OffsetDateTime ordered = OffsetDateTime.parse(orderedAt);
+        BigDecimal total = BigDecimal.ZERO;
+        BigDecimal discount = BigDecimal.ZERO;
+        for (Line l : lines) {
+            total = total.add(l.amount());
+            discount = discount.add(BigDecimal.valueOf(l.discount()));
+        }
+        Long orderId = jdbc.queryForObject("""
+                INSERT INTO sales_order (store_id, integration_id, external_order_id, ordered_at, business_date, total_amount,
+                                         discount_amount, status, canceled_at, received_at, raw_payload)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}'::jsonb) RETURNING sales_order_id
+                """, Long.class, store, integrationId, externalId, Timestamp.from(ordered.toInstant()),
+                Date.valueOf(ordered.atZoneSameInstant(KST).toLocalDate()), total, discount,
+                canceledAt == null ? "COMPLETED" : "CANCELED",
+                canceledAt == null ? null : Timestamp.from(OffsetDateTime.parse(canceledAt).toInstant()),
+                Timestamp.from(ordered.toInstant()));
+        for (int i = 0; i < lines.length; i++) {
+            Line l = lines[i];
+            jdbc.update("""
+                    INSERT INTO sales_order_item (store_id, sales_order_id, line_no, pos_menu_code, menu_name, quantity, canceled_quantity,
+                                                  unit_price, discount_amount, amount)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, store, orderId, i + 1, "M" + l.unitPrice(), "메뉴" + l.unitPrice(), l.quantity(), l.canceled(),
+                    BigDecimal.valueOf(l.unitPrice()), BigDecimal.valueOf(l.discount()), l.amount());
+        }
+    }
+
+    private Long newPos(Long store, String status, String lastSyncedAt) {
+        return jdbc.queryForObject("""
+                INSERT INTO integration (store_id, provider, status, external_store_id, auth_ref, connected_at, last_synced_at)
+                VALUES (?, 'TOSS_PLACE', ?, ?, 'test/ref', ?, ?) RETURNING integration_id
+                """, Long.class, store, status, "TP-" + UUID.randomUUID(),
+                Timestamp.from(OffsetDateTime.parse("2026-01-01T00:00:00+09:00").toInstant()),
+                lastSyncedAt == null ? null : Timestamp.from(OffsetDateTime.parse(lastSyncedAt).toInstant()));
+    }
+
+    private ResultActions call(MockHttpServletRequestBuilder request) throws Exception {
+        return mockMvc.perform(request.with(asMember(memberId)));
+    }
+
+    private org.springframework.test.web.servlet.request.RequestPostProcessor asMember(Long id) {
+        return jwt().jwt(j -> j.subject(String.valueOf(id)));
+    }
+
+    private Long newMember() {
+        return memberRepository.save(
+                Member.create("s" + UUID.randomUUID().toString().substring(0, 20), "hash", "테스트", "010-0000-0000")).getId();
+    }
+
+    private Long newStore(Long ownerId, int seq) {
+        return storeRepository.save(Store.create(ownerId, "%09d%d".formatted(ownerId, seq), "매출카페", "테스트", LocalDate.of(2026, 1, 1))).getId();
+    }
+}
