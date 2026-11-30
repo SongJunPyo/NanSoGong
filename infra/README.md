@@ -145,7 +145,7 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
   - prod: 앱 서버는 시작 템플릿이 설치, 모니터링 서버는 자기 compose 에 포함. 9100 은 모니터링 서버만 읽는다
   - 🚨 prod 시작 템플릿을 바꿔도 **이미 떠 있는 앱 서버에는 적용되지 않는다**. EC2 > Auto Scaling 그룹 > **인스턴스 새로 고침** 으로 교체한다
 - 🚨 dev Grafana 는 HTTP 다. 허용 IP 를 좁게 두고, 다른 곳에서 쓰는 비밀번호를 쓰지 않는다
-- prod Grafana 를 보는 PC 에는 AWS CLI v2 · [Session Manager 플러그인](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) · `ssm:StartSession` 권한이 있는 자격 증명이 필요하다. CloudShell 로는 내 브라우저에 연결할 수 없다
+- prod Grafana 를 보는 PC 에는 [prod 서버 접속](#prod-서버-접속-내-pc-의-aws-cli--ssm) 의 "처음 한 번" 설정이 필요하다 (AWS CLI · Session Manager 플러그인 · OTP 역할 프로필). CloudShell 로는 내 브라우저에 연결할 수 없다
 - prod 모니터링 서버는 `main` 브랜치를 clone 한다. 이 파일들이 `main` 에 머지된 뒤에 만든다
 
 ## 로그 검색 (OpenSearch Dashboards)
@@ -172,14 +172,117 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 
 ## prod 서버 접속 (내 PC 의 AWS CLI + SSM)
 
-prod 서버는 private 서브넷에 있고 SSH(22)를 열지 않는다. 내 PC 에서 SSM 으로 접속하거나 포트를 연결(포트 포워딩)한다.
+prod 서버는 private 서브넷에 있고 SSH(22)를 열지 않는다. 내 PC 의 **WSL Ubuntu** 에서 SSM 으로 접속하거나 포트를 연결(포트 포워딩)한다. 아래 명령은 모두 Ubuntu 터미널(bash) 기준이다.
 
-처음 한 번
-1. 내 PC 에 [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) 와 [Session Manager 플러그인](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) 설치
-2. 자격 증명 설정: `aws configure` (리전 `ap-northeast-2`). 🚨 액세스 키는 저장소 · 채팅에 올리지 않는다
-3. 확인: `aws sts get-caller-identity`
+권한은 세 가지로 나눈다. 액세스 키가 새어 나가도 구글 OTP 가 없으면 아무것도 못 한다.
 
-| 하고 싶은 것 | 명령 (PowerShell) |
+| 대상 | 권한 | OTP |
+|---|---|---|
+| 내 IAM 사용자 | 콘솔 로그인 + CLI 액세스 키 | 콘솔 로그인 · 역할을 맡을 때 |
+| 역할 `nansogong-operator` (계정에 하나) | SSM 접속 · 포트 포워딩, 서버 목록 · 스택 출력 보기 | 맡을 때 필수 |
+| 내 사용자의 인라인 정책 `deny-without-mfa` | OTP 없이 키만으로 부르는 요청은 모두 거절 (역할 맡기 제외) | — |
+
+처음 한 번 (계정에 한 번: 역할. 사람마다: 나머지)
+1. Ubuntu 에 [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) 와 [Session Manager 플러그인](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) 설치 (x86_64)
+
+   ```bash
+   sudo apt update && sudo apt install -y unzip curl
+   curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o awscliv2.zip
+   unzip -q awscliv2.zip && sudo ./aws/install && rm -rf awscliv2.zip aws
+   curl "https://s3.amazonaws.com/session-manager-downloads/plugin/latest/ubuntu_64bit/session-manager-plugin.deb" -o smp.deb
+   sudo dpkg -i smp.deb && rm smp.deb
+   aws --version && session-manager-plugin --version
+   ```
+
+2. IAM > 사용자 > 내 사용자 > 보안 자격 증명 > **MFA 디바이스 할당**: 이름 `google-otp`, 인증 관리자 앱(Google OTP). 다시 로그인해서 OTP 를 묻는지 확인한다
+3. (계정에 한 번) IAM > 역할 > 역할 생성 > **AWS 계정 · 이 계정 · MFA 필요** 체크 > 이름 `nansogong-operator` → 인라인 정책 `ssm-access` (아래 JSON)
+4. 내 사용자 > 보안 자격 증명 > **액세스 키 만들기** (사용 사례 CLI) → 창을 닫기 전에 `aws configure --profile nansogong-base` (리전 `ap-northeast-2`). 마지막에 "AWS skills · MCP server" 설정을 물으면 `n`
+   - 🚨 액세스 키는 저장소 · 채팅 · 메신저에 올리지 않는다
+5. 내 사용자에 인라인 정책 `deny-without-mfa` (아래 JSON). 붙인 뒤 콘솔이 평소처럼 열리는지 확인한다
+6. OTP 로 역할을 맡는 프로필 (`<계정ID>` 는 콘솔 오른쪽 위 12자리)
+
+   ```bash
+   aws configure set source_profile nansogong-base --profile nansogong
+   aws configure set role_arn arn:aws:iam::<계정ID>:role/nansogong-operator --profile nansogong
+   aws configure set mfa_serial arn:aws:iam::<계정ID>:mfa/google-otp --profile nansogong
+   aws configure set region ap-northeast-2 --profile nansogong
+   ```
+
+7. 확인
+   - `aws ec2 describe-instances --profile nansogong-base` → `explicit deny` 가 나와야 정상 (키만으로는 막힘)
+   - `aws sts get-caller-identity --profile nansogong` → OTP 6자리 입력 → `assumed-role/nansogong-operator/...` 이면 성공 (1시간 동안 다시 묻지 않는다)
+
+<details>
+<summary>역할 nansogong-operator 의 인라인 정책 ssm-access</summary>
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "StartSessionAndPortForward",
+      "Effect": "Allow",
+      "Action": "ssm:StartSession",
+      "Resource": [
+        "arn:aws:ec2:ap-northeast-2:<계정ID>:instance/*",
+        "arn:aws:ssm:ap-northeast-2::document/AWS-StartPortForwardingSession",
+        "arn:aws:ssm:ap-northeast-2::document/AWS-StartPortForwardingSessionToRemoteHost",
+        "arn:aws:ssm:ap-northeast-2:<계정ID>:document/SSM-SessionManagerRunShell"
+      ]
+    },
+    {
+      "Sid": "EndOwnSessions",
+      "Effect": "Allow",
+      "Action": ["ssm:TerminateSession", "ssm:ResumeSession"],
+      "Resource": "arn:aws:ssm:ap-northeast-2:*:session/*"
+    },
+    {
+      "Sid": "ReadOnlyLookups",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:DescribeInstances",
+        "ssm:DescribeInstanceInformation",
+        "ssm:DescribeSessions",
+        "ssm:GetConnectionStatus",
+        "cloudformation:DescribeStacks"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+</details>
+
+<details>
+<summary>내 사용자의 인라인 정책 deny-without-mfa</summary>
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyAllWithoutMfa",
+      "Effect": "Deny",
+      "NotAction": ["sts:AssumeRole", "sts:GetSessionToken", "iam:GetUser", "iam:ListMFADevices"],
+      "Resource": "*",
+      "Condition": {
+        "BoolIfExists": {
+          "aws:MultiFactorAuthPresent": "false",
+          "aws:ViaAWSService": "false"
+        }
+      }
+    }
+  ]
+}
+```
+
+- `aws:ViaAWSService`: CloudFormation 처럼 AWS 서비스가 나 대신 부르는 요청은 막지 않는다 (스택 생성용)
+- 🚨 휴대폰을 잃어버리면 콘솔에도 못 들어간다. 루트 계정(이메일)으로 로그인해 MFA 를 해제한다
+</details>
+
+쓸 때마다: Ubuntu 터미널에서 `export AWS_PROFILE=nansogong` 를 먼저 실행한다 (늘 쓰려면 `~/.bashrc` 에 넣는다). 그 터미널의 아래 명령은 모두 OTP 역할로 실행되고, 첫 명령에서 OTP 를 묻는다. 🚨 `~/.aws` 는 `chmod 700`, 안의 파일은 `chmod 600`
+
+| 하고 싶은 것 | 명령 (Ubuntu) |
 |---|---|
 | 앱 서버 셸 | `aws ssm start-session --target <앱 서버 인스턴스 ID>` |
 | prod Grafana | 스택 출력 `GrafanaPortForward` 명령 → http://localhost:3000 |
@@ -187,7 +290,9 @@ prod 서버는 private 서브넷에 있고 SSH(22)를 열지 않는다. 내 PC �
 | RDS 를 내 PC DB 도구로 | `aws ssm start-session --target <앱 서버 ID> --document-name AWS-StartPortForwardingSessionToRemoteHost --parameters "host=<스택 출력 DbEndpoint>,portNumber=5432,localPortNumber=15432"` → `localhost:15432` (계정은 비밀 `nansogong/prod/db`) |
 
 - 인스턴스 ID 는 EC2 > 인스턴스 `nansogong-prod-api` 에서 본다 (Auto Scaling 이 교체하면 바뀐다)
-- 명령을 실행한 창을 닫거나 `Ctrl + C` 하면 연결이 끊긴다
+- `Waiting for connections...` 가 나오면 연결된 것이다. 명령을 실행한 창을 닫거나 `Ctrl + C` 하면 연결이 끊긴다
+- dev EC2 에도 같은 방법으로 붙는다 (예: `portNumber=3000,localPortNumber=13000` → http://localhost:13000 의 dev Grafana)
+- 포트 포워딩 주소(localhost)는 Windows 브라우저에서 그대로 연다 (WSL 2 가 localhost 포트를 Windows 로 넘겨 준다). 안 열리면 Ubuntu 의 `hostname -I` 첫 IP 로 연다
 - 🚨 RDS 포트 포워딩은 운영 DB 에 바로 붙는다. 표 구조는 Flyway 만 바꾼다 (손으로 고치지 않는다)
 
 ## 데이터 암호화 키 (prod, KMS)
