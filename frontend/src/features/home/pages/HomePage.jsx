@@ -2,15 +2,17 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { RefreshCw } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
-import { Hero, HeroLabel, HeroValue } from '@/components/common/ui'
 import HomeBriefing from '@/components/home/HomeBriefing'
 import HomeCalendar from '@/components/home/HomeCalendar'
 import { won } from '@/lib/format'
 import StoreLine from '@/features/home/components/StoreLine'
 import StoreSwitcher from '@/features/home/components/StoreSwitcher'
 import HomeDate from '@/features/home/components/HomeDate'
+import AiSummaryTicker from '@/features/home/components/AiSummaryTicker'
 import { HeaderNotifications } from '@/components/home/HomeNotifications'
 import { useAiSummary, useHome, useHomeBriefing, useHomeEvents } from '@/features/home/queries'
+import { useDeliveries, useOrderRecommendation } from '@/features/purchase/queries'
+import { isRecPathDone, pendingRecItems } from '@/features/purchase/approval'
 import { Sheet } from '@/components/ui/sheet'
 import { toast } from '@/components/ui/toast'
 import WeatherAnalysis from '@/features/weather/components/WeatherAnalysis'
@@ -51,8 +53,25 @@ export default function HomePage() {
   const [weatherOpen, setWeatherOpen] = useState(false)
   // 발주 자금 부족은 따로 띄우지 않고 '주의' 할 일 카드로 (경고를 한곳에 모은다)
   const fund = data.orderFund && data.orderFund.planned > data.orderFund.balance ? data.orderFund : null
+  // 발주 · 입고를 처리하면 홈의 할 일도 바로 사라지게 (처리했는데 홈에 그대로 남지 않게)
+  //   발주 추천은 품목마다 따로 본다: 원두만 승인했으면 '우유 부족' 카드는 그대로 남는다
+  const { data: recommendation } = useOrderRecommendation()
+  const { data: deliveries } = useDeliveries()
+  const isRecommendation = (to) => to.startsWith('/orders/recommendation')
+  const recDone = (to) => isRecommendation(to) && isRecPathDone(to, recommendation)
+  const recLeft = pendingRecItems(recommendation)
+  const approvals = data.approvals.flatMap((a) => {
+    if (recDone(a.to)) return []
+    if (isRecommendation(a.to) && recommendation.approvedIds.length) {
+      // 일부만 승인했으면 남은 품목 수 · 금액으로 (배송비 포함, 발주 추천 화면 총액과 같은 계산)
+      const shipping = Number(String(recommendation.shipping).replace(/[^\d]/g, '')) || 0
+      return [{ ...a, value: `${recLeft.length}개 품목 ${won(recLeft.reduce((sum, it) => sum + it.price, 0) + shipping)}원` }]
+    }
+    if (a.to === '/receiving' && deliveries) return deliveries.length ? [{ ...a, value: `${deliveries.length}개 품목` }] : []
+    return [a]
+  })
   const todo = [
-    ...(briefing.data ?? []),
+    ...(briefing.data ?? []).filter((task) => !recDone(task.to)),
     ...(fund
       ? [{
           id: 'order-fund', severity: 'warning', tag: '자금', createdAt: '2026-11-24T09:25:00+09:00', to: '/sales/cashflow',
@@ -64,59 +83,73 @@ export default function HomePage() {
       : []),
   ]
   // 제목의 '할 일 N건'과 같은 수 = 할 일 카드 + 카드에 없는 확인 대기
-  const taskCount = todo.length + data.approvals.filter((a) => !todo.some((t) => t.to === a.to)).length
+  const pathOf = (to) => to.split(/[?#]/)[0]
+  const taskCount = todo.length + approvals.filter((a) => !todo.some((t) => pathOf(t.to) === pathOf(a.to))).length
 
   return (
-    <Screen title="오늘의 매장 운영" eyebrow={<StoreSwitcher />} headerActions={<><HomeDate /><HeaderNotifications /></>} back={false} settings tab wide compact>
+    <Screen title="오늘의 매장 운영" eyebrow={<StoreSwitcher />} headerActions={<><HomeDate /><HeaderNotifications /></>} back={false} settings tab wide compact fit>
       <StoreLine />
       {/* AI 요약 — 앱에서는 첫 화면을 아끼려고 숨긴다 (할 일 개수는 아래 제목에 있다) */}
-      <p className="-mt-2 hidden text-label text-[#4B5563] md:block">
-        밤사이 {aiSummary.inventoryChecked}개 품목을 점검해 할 일 {taskCount}건을 골라 뒀어요.
-      </p>
+      {/* 10초마다 다음 문장으로 (AiSummaryTicker) */}
+      <AiSummaryTicker
+        className="-mt-2 hidden w-fit text-label text-[#4B5563] md:block"
+        messages={[
+          `밤사이 ${aiSummary.inventoryChecked}개 품목을 점검해 할 일 ${taskCount}건을 골라 뒀어요.`,
+          `판매처 ${aiSummary.priceCompared}곳의 가격을 비교해 발주안 ${aiSummary.orderDrafts}건을 만들어 뒀어요.`,
+          `오늘 매출은 ${data.sales.diff.replace(' ↑', ' 늘었어요').replace(' ↓', ' 줄었어요')}.`,
+          `AI가 대신한 일로 오늘 약 ${aiSummary.minutesSaved}분을 아꼈어요 (추정).`,
+        ]}
+      />
 
       {/*
         앱: 매출(두 줄) → 할 일 → 캘린더 — 첫 화면에 "얼마 팔았나" + 긴급 버튼까지 들어오게
-        PC: 왼쪽 할 일(두 칸 높이) · 오른쪽 매출 → 캘린더, 첫 화면 아래 끝까지 늘어난다
+        PC: 왼쪽 할 일(두 칸 높이) · 오른쪽 매출 → 캘린더. 화면 높이에 꼭 맞추고(아래가 잘리지 않게) 할 일이 넘치면 왼쪽 칸 안에서만 스크롤
+            화면이 아주 낮으면(640px 미만) 캘린더가 찌그러지지 않게 페이지 전체가 스크롤된다
       */}
-      <div className="grid min-w-0 items-start gap-4 md:flex-1 md:grid-cols-2 md:grid-rows-[auto_1fr] md:items-stretch">
-        <Hero className="px-4 py-3.5 md:col-start-2 md:row-start-1 md:self-start md:p-5">
-          <div data-coach="home-sales" className="flex items-center gap-2">
-            <HeroLabel>오늘 매출</HeroLabel>
-            <span className="num hidden text-caption text-[#d9ebfa] md:inline">POS {updatedText}</span>
+      <div className="grid min-w-0 items-start gap-4 md:flex-1 md:gap-x-8 md:grid-cols-2 md:grid-rows-[auto_1fr] md:items-stretch lg:min-h-[640px]">
+        {/*
+          세 덩어리(우리 매장 현황 · 오늘 매출 · 운영 캘린더) 모두 '제목이 안에 든 상자'로 통일 —
+          PC 에서 왼쪽 상자 위 · 아래 끝이 오른쪽 매출 카드 위 · 캘린더 아래 끝과 맞는다
+          연한 파랑 카드: 진한 파랑은 '지금 눌러야 할 버튼'에만 쓴다 (매출은 보는 정보라 시선을 덜 끈다)
+        */}
+        <section data-coach="home-sales" aria-labelledby="home-sales-title" className="flex min-w-0 flex-col gap-1 rounded-card bg-woori-tint px-4 py-3.5 md:col-start-2 md:row-start-1 md:self-start md:p-4">
+          <div className="flex items-center gap-2">
+            <h2 id="home-sales-title" className="text-[13px] font-medium text-[#4B5563] md:text-h2 md:font-bold md:text-ink">오늘 매출</h2>
+            <span className="num hidden text-label text-[#4B5563] md:inline">POS {updatedText}</span>
             <button
               type="button"
               onClick={refreshSales}
               disabled={refreshing}
               aria-label={refreshing ? '오늘 매출을 불러오는 중이에요' : '오늘 매출 새로고침'}
-              className="-my-2 ml-auto inline-flex size-11 items-center justify-center rounded-lg text-white/90 hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-white disabled:opacity-70 md:ml-0"
+              className="-my-2 ml-auto inline-flex size-11 items-center justify-center rounded-lg text-[#4B5563] hover:bg-white/70 hover:text-ink focus-visible:outline-2 focus-visible:outline-woori-blue disabled:opacity-70 md:ml-0"
             >
               <RefreshCw size={18} aria-hidden="true" className={refreshing ? 'animate-spin' : ''} />
             </button>
-            <Link to="/sales" className="-my-2 -mr-2 inline-flex min-h-11 items-center px-2 text-label font-bold text-white hover:underline md:ml-auto">
+            <Link to="/sales" className="-my-2 -mr-2 inline-flex min-h-11 items-center px-2 text-label font-bold text-woori-deep hover:underline md:ml-auto">
               더보기 ›
             </Link>
           </div>
           <div className="flex items-baseline gap-2">
-            <HeroValue size="text-[26px] leading-tight md:text-[32px] lg:text-[36px]">{won(data.sales.amount)}원</HeroValue>
-            <span className="ml-auto text-caption font-bold text-white md:hidden">{data.sales.diff}</span>
+            <p className="num text-[26px] leading-tight font-bold text-ink md:text-[32px] lg:text-[36px]">{won(data.sales.amount)}원</p>
+            <span className="ml-auto text-caption font-bold text-woori-deep md:hidden">{data.sales.diff}</span>
           </div>
           <div className="flex flex-wrap gap-x-3 gap-y-1 text-caption">
-            <span className="text-[#d9ebfa]">
+            <span className="text-[#4B5563]">
               주문 {data.sales.orders}건<span className="md:hidden"> · POS {updatedText}</span>
             </span>
-            <span className="ml-auto hidden font-bold text-white md:inline">{data.sales.diff}</span>
+            <span className="ml-auto hidden font-bold text-woori-deep md:inline">{data.sales.diff}</span>
           </div>
-        </Hero>
+        </section>
 
-        <div className="min-w-0 md:col-start-1 md:row-span-2 md:row-start-1">
+        <div className="flex min-w-0 flex-col md:col-start-1 md:row-span-2 md:row-start-1 lg:min-h-0">
           <HomeBriefing
-            items={todo} approvals={data.approvals}
+            items={todo} approvals={approvals}
             onWeatherAnalyze={() => setWeatherOpen(true)}
             isPending={briefing.isPending} error={briefing.error}
           />
         </div>
 
-        <div className="flex min-w-0 flex-col md:col-start-2 md:row-start-2">
+        <div className="flex min-w-0 flex-col md:col-start-2 md:row-start-2 lg:min-h-0">
           <HomeCalendar events={calendar.data ?? []} isPending={calendar.isPending} error={calendar.error} />
         </div>
       </div>

@@ -88,6 +88,30 @@ class RecipeSaveTest {
     }
 
     @Test
+    void 첫_레시피는_저장_전_판매에도_적용되고_바꾼_레시피는_저장_시각부터() {
+        Instant beforeFirst = Instant.now().minusSeconds(86400);   // 레시피 저장 전에 팔린 판매
+        RecipeResponse first = recipeService.saveRecipe(memberId, storeId, menuId, request(new Line(beanId, new BigDecimal("18"), null)));
+        assertThat(first.items().get(0).validFrom()).isEqualTo(Instant.EPOCH);
+        assertThat(recipeService.usageOf(menuId, List.of(), beforeFirst).get(beanId)).isEqualByComparingTo("18");
+
+        Instant beforeChange = Instant.now();
+        RecipeResponse changed = recipeService.saveRecipe(memberId, storeId, menuId, request(new Line(beanId, new BigDecimal("20"), null)));
+        assertThat(changed.items().get(0).validFrom()).isAfterOrEqualTo(beforeChange);
+        assertThat(recipeService.usageOf(menuId, List.of(), beforeFirst).get(beanId)).isEqualByComparingTo("18");   // 지난 판매는 옛 레시피
+    }
+
+    @Test
+    void 지웠다가_다시_넣은_옵션_레시피는_첫_레시피가_아니다() {
+        recipeService.saveRecipe(memberId, storeId, menuId, request(new Line(beanId, new BigDecimal("18"), null)));
+        recipeService.saveRecipe(memberId, storeId, optionId, request(new Line(beanId, new BigDecimal("-18"), null)));
+        recipeService.saveRecipe(memberId, storeId, optionId, request());   // 옵션 레시피 지우기
+
+        Instant beforeReAdd = Instant.now();
+        RecipeResponse reAdded = recipeService.saveRecipe(memberId, storeId, optionId, request(new Line(beanId, new BigDecimal("-9"), null)));
+        assertThat(reAdded.items().get(0).validFrom()).isAfterOrEqualTo(beforeReAdd);
+    }
+
+    @Test
     void 남의_매장_품목은_400() {
         // 품목 확인은 준표 validateSameStore 로 한 번에 한다: 없거나 다른 매장 품목이면 400
         assertStatus(() -> recipeService.saveRecipe(memberId, storeId, menuId, request(new Line(otherStoreItemId, BigDecimal.ONE, null))),

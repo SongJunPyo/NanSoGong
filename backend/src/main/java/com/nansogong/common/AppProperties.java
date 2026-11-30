@@ -23,7 +23,8 @@ public record AppProperties(
         @Valid @NotNull External external,
         @Valid @NotNull Session session,
         @Valid @NotNull Sens sens,
-        Internal internal          // 일부러 @NotNull·@NotBlank 없음: 토큰이 비어도 서버는 뜨고, /internal/** 만 401 이 된다
+        Internal internal,         // 일부러 @NotNull·@NotBlank 없음: 토큰이 비어도 서버는 뜨고, /internal/** 만 401 이 된다
+        @Valid @NotNull Inventory inventory
 ) {
     public record Cors(@NotNull List<String> allowedOrigins) {}
 
@@ -47,6 +48,9 @@ public record AppProperties(
     public record Internal(String token) {
         @Override public String toString() { return "Internal[redacted]"; }
     }
+
+    // 재고: deductJobEnabled = 판매 재고 차감 작업(InventoryDeductJob) 등록 여부. 작업은 @ConditionalOnProperty 로 같은 키를 읽는다
+    public record Inventory(boolean deductJobEnabled) {}
 
     public record Sens(@NotBlank String baseUrl, String serviceId, String accessKey, String secretKey, String from) {
         @Override public String toString() { return "Sens[redacted]"; }

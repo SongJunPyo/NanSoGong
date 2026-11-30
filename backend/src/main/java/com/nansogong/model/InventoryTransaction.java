@@ -74,7 +74,7 @@ public class InventoryTransaction {
 
     /**
      * 근거 행(판매 항목 · 입고 확인)이 없는 변동 기록 (폐기 · 손실 등). 반영 시각은 지금.
-     * 판매 차감 · 입고처럼 근거 행이 있는 변동은 그 기능을 만들 때 전용 생성 메서드를 추가한다.
+     * 판매 차감 · 취소 환원은 sale · cancel, 입고는 receipt 를 쓴다.
      */
     public static InventoryTransaction record(Long storeId, Long itemId, InventoryTransactionType txnType,
                                               BigDecimal qtyDelta, Instant occurredAt, String idempotencyKey, String memo) {
@@ -87,6 +87,65 @@ public class InventoryTransaction {
         txn.recordedAt = Instant.now();
         txn.idempotencyKey = idempotencyKey;
         txn.memo = memo;
+        return txn;
+    }
+
+    /** 판매 차감 키 (domain.md 판매 → 재고 차감 9). 품목과 묶어서 UNIQUE 라 한 판매 항목이 재료마다 한 행씩 쓴다 */
+    public static String saleKey(Long salesOrderItemId) {
+        return "SALE:" + salesOrderItemId;
+    }
+
+    /** 취소 환원 키. 누적 취소 수량이 키에 들어가서, 같은 취소를 다시 처리해도 한 번만 반영된다 */
+    public static String cancelKey(Long salesOrderItemId, int cumulativeCanceled) {
+        return "CANCEL:" + salesOrderItemId + ":" + cumulativeCanceled;
+    }
+
+    /** 취소 환원 행이 반영한 누적 취소 수량 (키의 마지막 숫자). 취소 환원 행이 아니면 예외 */
+    public int cumulativeCanceled() {
+        if (txnType != InventoryTransactionType.CANCEL) {
+            throw new IllegalStateException("취소 환원 행이 아닙니다: " + id);
+        }
+        return Integer.parseInt(idempotencyKey.substring(idempotencyKey.lastIndexOf(':') + 1));
+    }
+
+    /**
+     * 판매 차감 (SALE). qtyDelta 는 음수. 발생 시각은 판매 시각.
+     * unitCost 는 판매 시각의 관리 단위 단가 사본 (MenuCostService.unitCostsAt). 단가 기록이 없으면 null
+     */
+    public static InventoryTransaction sale(Long storeId, Long itemId, Long salesOrderItemId, BigDecimal qtyDelta,
+                                            BigDecimal unitCost, Instant occurredAt) {
+        InventoryTransaction txn = record(storeId, itemId, InventoryTransactionType.SALE, qtyDelta, occurredAt,
+                saleKey(salesOrderItemId), null);
+        txn.salesOrderItemId = salesOrderItemId;
+        txn.unitCost = unitCost;
+        return txn;
+    }
+
+    /** 입고 키. 입고 확인(receipt_item) 1줄이 품목 1개에 한 행을 쓴다 */
+    public static String receiptKey(Long receiptItemId) {
+        return "RECEIPT:" + receiptItemId;
+    }
+
+    /**
+     * 입고 (RECEIPT). qtyDelta 는 양수 (관리 단위). 발생 시각은 실제 도착 시각.
+     * unitCost 는 관리 단위 단가 (발주 단가 ÷ 포장 환산, 부르는 쪽이 계산). 단가 이력 item_cost(RECEIPT_PRICE) 기록은 아직 하지 않는다
+     */
+    public static InventoryTransaction receipt(Long storeId, Long itemId, Long receiptItemId, BigDecimal qtyDelta,
+                                               BigDecimal unitCost, Instant occurredAt) {
+        InventoryTransaction txn = record(storeId, itemId, InventoryTransactionType.RECEIPT, qtyDelta, occurredAt,
+                receiptKey(receiptItemId), null);
+        txn.receiptItemId = receiptItemId;
+        txn.unitCost = unitCost;
+        return txn;
+    }
+
+    /** 취소 환원 (CANCEL). 되돌리는 판매 차감 행을 가리키고, 단가는 그 행의 단가를 그대로 쓴다. qtyDelta 는 양수 */
+    public static InventoryTransaction cancel(InventoryTransaction sale, BigDecimal qtyDelta, Instant occurredAt, int cumulativeCanceled) {
+        InventoryTransaction txn = record(sale.storeId, sale.itemId, InventoryTransactionType.CANCEL, qtyDelta, occurredAt,
+                cancelKey(sale.salesOrderItemId, cumulativeCanceled), null);
+        txn.salesOrderItemId = sale.salesOrderItemId;
+        txn.reversedInventoryTransactionId = sale.id;
+        txn.unitCost = sale.unitCost;
         return txn;
     }
 }

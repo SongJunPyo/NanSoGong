@@ -4,6 +4,7 @@ import { Bot, Check, Copy, ExternalLink, X } from 'lucide-react'
 import { Button, ButtonRow, Card, H2, KV, P, Pill } from '@/components/common/ui'
 import { won } from '@/lib/format'
 import { channelOf, directOrderPath, eunNeun, externalUrl, orderText, pendingOrder } from '@/features/purchase/channels'
+import { toast } from '@/components/ui/toast'
 
 /**
  * 앱 연동이 안 되는 곳(쿠팡 등)으로 넘어가 주문하는 시트 (UF-13 2B · 3B)
@@ -36,7 +37,9 @@ export default function ExternalOrderSheet({ open, onClose, orderId, item }) {
       await navigator.clipboard.writeText(orderText(item))
       setCopied(true)
     } catch {
-      setCopied(false) // 브라우저가 복사를 막으면 버튼만 그대로 둔다
+      // 클립보드는 https · localhost 에서만 된다 (http 인 dev 등). 조용히 실패하지 않게 직접 선택하도록 안내
+      setCopied(false)
+      toast('복사가 안 됐어요. 위 주문 조건을 길게 눌러 직접 선택해 주세요.', { tone: 'error' })
     }
   }
 

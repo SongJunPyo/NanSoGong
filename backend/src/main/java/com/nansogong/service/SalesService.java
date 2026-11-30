@@ -2,6 +2,7 @@ package com.nansogong.service;
 
 import com.nansogong.dto.PosOrder;
 import com.nansogong.dto.ResolvedMenu;
+import com.nansogong.dto.SalesCanceledItem;
 import com.nansogong.dto.SalesDeductTarget;
 import com.nansogong.dto.SalesSaveResult;
 import com.nansogong.model.SalesDeductStatus;
@@ -12,6 +13,8 @@ import com.nansogong.repository.SalesOrderItemRepository;
 import com.nansogong.repository.SalesOrderRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -21,6 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -97,7 +101,7 @@ public class SalesService {
         return new SalesSaveResult(saved, cancelUpdated, duplicated, failed);
     }
 
-    // ---- 재고 차감(InventoryService.deductForSale)이 부르는 메서드. 재고 쪽은 판매 Repository 를 직접 쓰지 않는다 ----
+    // ---- 재고 차감(InventoryDeductService.deductForSale)이 부르는 메서드. 재고 쪽은 판매 Repository 를 직접 쓰지 않는다 ----
 
     /**
      * 차감할 판매 항목 1줄. 없으면 404. 부르는 쪽 트랜잭션 안에서만 부를 수 있다 (없으면 IllegalTransactionStateException). 서버 안에서 부르는 함수라 checkOwner 를 하지 않는다 (결과의 storeId 를 쓴다).
@@ -137,6 +141,27 @@ public class SalesService {
         Long salesOrderId = salesOrderItemRepository.findSalesOrderIdById(salesOrderItemId)
                 .orElseThrow(() -> itemNotFound(salesOrderItemId));
         return salesOrderRepository.findByIdForUpdate(salesOrderId).orElseThrow();
+    }
+
+    /**
+     * 차감 상태가 status 인 판매 항목 번호 (재고 차감 작업이 모아서 처리한다). 잠그지 않는다: 처리할 때 getItemForDeduct 가 잠근다.
+     * 번호가 afterId 보다 큰 것을 번호 순으로 limit 개. 다음 페이지는 마지막 번호를 afterId 로 넘겨 받는다 (처음은 0).
+     * 앞쪽 항목이 계속 실패하거나 고쳐지지 않아도 뒤의 항목까지 넘겨 볼 수 있게 한다.
+     */
+    @Transactional(readOnly = true)
+    public List<Long> findItemIdsByDeductStatus(SalesDeductStatus status, long afterId, int limit) {
+        return salesOrderItemRepository.findIdsByDeductStatus(status, afterId, PageRequest.of(0, limit, Sort.by("id")));
+    }
+
+    /**
+     * 차감이 끝났고(DONE) 취소가 있으며 updatedSince 이후에 바뀐 판매 항목과 누적 취소 수량. 번호가 afterId 보다 큰 것을 번호 순으로 limit 개.
+     * 다음 페이지는 마지막 번호를 afterId 로 넘겨 받는다 (처음은 0). 후보를 끝까지 넘겨 봐야 오래된 후보가 뒤로 밀려 빠지지 않는다.
+     * 재고 쪽이 취소 환원을 반영했는지는 장부(재고 도메인)에만 있으므로, 여기서는 후보만 돌려준다.
+     */
+    @Transactional(readOnly = true)
+    public List<SalesCanceledItem> findDeductedItemsWithCancel(Instant updatedSince, long afterId, int limit) {
+        return salesOrderItemRepository.findDoneWithCancelSince(updatedSince, afterId,
+                PageRequest.of(0, limit, Sort.by("id")));
     }
 
     private SalesOrderItem findItem(Long salesOrderItemId) {

@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { DropdownMenu } from 'radix-ui'
-import { ChevronDown, EllipsisVertical, Plus, Search, X } from 'lucide-react'
+import { ChevronDown, EllipsisVertical, Search, X } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import StockBar from '@/features/inventory/components/StockBar'
 import InventoryTabs from '@/features/inventory/components/InventoryTabs'
+import InventoryHeader from '@/features/inventory/components/InventoryHeader'
 import PullToRefresh from '@/features/inventory/components/PullToRefresh'
 import { useInventory } from '@/features/inventory/queries'
 import { ITEM_CATEGORIES } from '@/features/inventory/mock'
@@ -36,7 +37,7 @@ const CATEGORY_ICON = { 유제품: '🥛', 원두: '☕', '시럽 · 소스': '�
 function primaryAction(item, info) {
   if (info.state === 'low') {
     const d = item.draft
-    return { to: '/orders/recommendation', label: d ? `AI 발주안 보기 · ${qtyText(d.qty)} ${won(d.amount)}원` : 'AI 발주안 보기' }
+    return { to: `/orders/recommendation?items=${item.id}`, label: d ? `AI 발주안 보기 · ${qtyText(d.qty)} ${won(d.amount)}원` : 'AI 발주안 보기' }
   }
   if (info.state === 'expiring') {
     // 기한이 이미 지났으면 폐기 등록, 아니면 먼저 쓸 입고분 (상세의 입고분 목록으로 바로)
@@ -83,8 +84,14 @@ export default function InventoryPage() {
   }
 
   return (
-    <Screen title="재고" back={false} tab wide>
+    <Screen title="재고" back={false} tab wide compact>
       <InventoryTabs />
+      {/* 메뉴 화면과 같은 제목 줄 — 품목 추가는 목록 맨 아래 대신 여기 하나만 */}
+      <InventoryHeader
+        title="재고 관리"
+        description="남은 양과 다 떨어지는 때를 확인하고, 필요한 품목만 발주해요."
+        action={{ to: '/inventory/items/new/edit', label: '품목 추가' }}
+      />
       <PullToRefresh onRefresh={refresh}>
         {/* 상태 칩 + 검색 (돋보기를 누르면 검색 칸) */}
         {searching ? (
@@ -171,14 +178,6 @@ export default function InventoryPage() {
             </section>
           ))
         )}
-
-        <Link
-          to="/inventory/items/new/edit"
-          className="inline-flex min-h-12 items-center justify-center gap-1 rounded-input border border-line text-label font-bold text-ink hover:bg-surface-muted"
-        >
-          <Plus size={16} aria-hidden="true" />
-          품목 추가
-        </Link>
       </PullToRefresh>
 
       <Modal
@@ -370,6 +369,9 @@ function InventoryTable({ groups, closed, onToggle, onDelete }) {
   const visibleIds = groups.flatMap((g) => (closed.includes(g.name) ? [] : g.items.map((i) => i.id)))
   const picked = selected.filter((id) => visibleIds.includes(id))
   const toggle = (id) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))
+  // 전체 선택 = 지금 보이는 품목 전부 (필터 · 검색 · 접힌 분류는 빼고). 선택 줄의 [전체 선택] 버튼으로만
+  const allPicked = visibleIds.length > 0 && picked.length === visibleIds.length
+  const toggleAll = () => setSelected((s) => (allPicked ? s.filter((id) => !visibleIds.includes(id)) : [...new Set([...s, ...visibleIds])]))
 
   return (
     <div className="flex flex-col gap-3">
@@ -378,12 +380,22 @@ function InventoryTable({ groups, closed, onToggle, onDelete }) {
           <span className="text-label font-bold text-woori-deep">{picked.length}개 선택</span>
           <button
             type="button"
-            onClick={() => navigate('/orders/recommendation')}
+            onClick={() => navigate(`/orders/recommendation?items=${picked.join(',')}`)} // 고른 품목만 담고 시작
             className="ml-auto h-10 rounded-lg bg-woori-deep px-4 text-label font-bold text-white hover:bg-woori-blue"
           >
             선택한 {picked.length}개 한꺼번에 발주
           </button>
-          <button type="button" onClick={() => setSelected([])} className={`h-10 px-2 text-label ${SUB}`}>
+          {/* 선택 줄 안에도 전체 선택 — 이미 고르기 시작한 손 근처에서 바로 나머지를 고를 수 있게
+              다 골라도 버튼을 없애지 않고 흐리게만 (없애면 옆 버튼들이 밀려 움직인다) */}
+          <button
+            type="button"
+            onClick={toggleAll}
+            disabled={allPicked}
+            className="h-10 rounded-lg px-2 text-label font-bold text-woori-deep hover:bg-white/70 disabled:cursor-default disabled:text-[#9CA3AF] disabled:hover:bg-transparent"
+          >
+            전체 선택 ({visibleIds.length})
+          </button>
+          <button type="button" onClick={() => setSelected([])} className={`h-10 rounded-lg px-2 text-label ${SUB} hover:bg-white/70`}>
             선택 해제
           </button>
         </div>
