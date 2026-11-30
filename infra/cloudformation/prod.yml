@@ -368,12 +368,40 @@ Resources:
   # ════════════════════════════════════════════════════════
   # 2. 데이터: RDS PostgreSQL · ElastiCache Redis · DB 비밀번호
   # ════════════════════════════════════════════════════════
+  # 🔑 데이터 암호화 키 (KMS 고객 관리형 키): RDS · Redis · DB 비밀 · OpenSearch 를 이 키로 암호화한다
+  #    키 교체는 1년마다 자동. 🚨 스택을 지워도 키는 남긴다 (Retain) → 최종 RDS 스냅숏을 복원하려면 이 키가 필요하다
+  #    스냅숏까지 지운 뒤 KMS > 고객 관리형 키 에서 직접 "키 삭제 예약" (7~30일 대기, 남아 있는 동안 월 $1)
+  DataKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub 'nansogong ${Environment} data key (RDS, Redis, DB secret, OpenSearch)'
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AccountAdministration              # 이 계정의 IAM 권한으로 관리 · 사용한다 (CloudFormation 을 실행하는 관리자 포함)
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:root' }
+            Action: kms:*
+            Resource: '*'
+      Tags:
+        - { Key: Environment, Value: !Ref Environment }
+
+  DataKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub 'alias/nansogong-${Environment}-data'
+      TargetKeyId: !Ref DataKey
+
   # 🔐 DB 마스터 계정 (username · password). 비밀번호는 32자 무작위
   DbSecret:
     Type: AWS::SecretsManager::Secret
     Properties:
       Name: !Sub 'nansogong/${Environment}/db'
       Description: RDS master credentials (auto-generated)
+      KmsKeyId: !Ref DataKey
       GenerateSecretString:
         SecretStringTemplate: '{"username":"nansogong"}'
         GenerateStringKey: password
@@ -409,6 +437,7 @@ Resources:
       AllocatedStorage: !Ref DbAllocatedStorage
       StorageType: gp3
       StorageEncrypted: true
+      KmsKeyId: !GetAtt DataKey.Arn
       MultiAZ: !Ref DbMultiAz             # Standby 를 다른 가용 영역에 두고 장애 시 자동 전환
       DBName: nansogong
       MasterUsername: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:username}}'
@@ -453,6 +482,7 @@ Resources:
       MultiAZEnabled: true
       TransitEncryptionEnabled: true
       AtRestEncryptionEnabled: true
+      KmsKeyId: !Ref DataKey
       CacheSubnetGroupName: !Ref CacheSubnetGroup
       SecurityGroupIds:
         - !Ref RedisSecurityGroup
@@ -490,6 +520,13 @@ Resources:
                 Effect: Allow
                 Action: [s3:GetObject, s3:GetObjectVersion]
                 Resource: !Sub '${ArtifactBucket.Arn}/*'
+              - Sid: DecryptDbSecret                       # nansogong/<env>/db 비밀은 고객 관리형 키(DataKey)로 암호화돼 있다
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !GetAtt DataKey.Arn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub 'secretsmanager.${AWS::Region}.amazonaws.com'
               - Sid: ShipContainerLogs                     # 서버 로그 → CloudWatch Logs
                 Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
@@ -554,6 +591,13 @@ Resources:
               LOG_GROUP=${AppLogGroup}
               EOF
               chmod 600 /etc/nansogong/infra.env
+
+              # 서버 자원 지표 (node_exporter). 9100 은 모니터링 서버만 읽는다 (보안 그룹 AppFromMonitoringNodeIngress)
+              # 맨 끝 + 실패해도 계속: Docker Hub 장애 · 요청 수 제한으로 못 받아도 서버(CodeDeploy · infra.env)는 정상으로 남긴다
+              #   못 받았으면 Grafana "서버 (EC2)" 줄에서 이 서버만 빠진다 → 서버에 접속해 같은 docker run 을 다시 실행
+              docker run -d --name node-exporter --restart always --net host --pid host \
+                -v /:/host:ro,rslave prom/node-exporter:v1.9.1 --path.rootfs=/host \
+                || echo "node-exporter 를 띄우지 못함 (이미지 받기 실패). 앱 서버는 계속 동작한다" >&2
             - DbEndpoint: !GetAtt Database.Endpoint.Address
               RedisEndpoint: !GetAtt Redis.PrimaryEndPoint.Address
 
@@ -696,6 +740,9 @@ Resources:
       TargetGroupARNs: [!Ref TargetGroup]
       HealthCheckType: EC2
       HealthCheckGracePeriod: 300
+      MetricsCollection:                     # Grafana "오토스케일: 서버 대수" 칸 (1분 그룹 지표는 무료)
+        - Granularity: 1Minute
+          Metrics: [GroupDesiredCapacity, GroupInServiceInstances, GroupMinSize, GroupMaxSize]
       Tags:
         - { Key: Environment, Value: !Ref Environment, PropagateAtLaunch: true }
 
@@ -1076,6 +1123,17 @@ Resources:
       ToPort: 8080
       SourceSecurityGroupId: !GetAtt MonitoringSecurityGroup.GroupId
 
+  # 앱 서버의 node_exporter(9100) 도 모니터링 서버만 읽는다
+  AppFromMonitoringNodeIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasMonitoring
+    Properties:
+      GroupId: !GetAtt AppSecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 9100
+      ToPort: 9100
+      SourceSecurityGroupId: !GetAtt MonitoringSecurityGroup.GroupId
+
   # 앱 서버의 비밀(nansogong/<env>)은 읽지 못하고, 모니터링 전용 비밀만 읽는다
   MonitoringRole:
     Type: AWS::IAM::Role
@@ -1097,6 +1155,15 @@ Resources:
               - Effect: Allow
                 Action: ec2:DescribeInstances            # Auto Scaling 서버 찾기 (리소스 제한을 지원하지 않는 API)
                 Resource: '*'
+              - Effect: Allow                               # Grafana CloudWatch 데이터 소스 (지표 · 알람 읽기만)
+                Action:
+                  - cloudwatch:GetMetricData
+                  - cloudwatch:ListMetrics
+                  - cloudwatch:DescribeAlarms
+                  - cloudwatch:DescribeAlarmsForMetric
+                  - ec2:DescribeRegions
+                  - tag:GetResources
+                Resource: '*'                                # 읽기 전용 API 라 자원을 좁힐 수 없다
               - Effect: Allow
                 Action: secretsmanager:GetSecretValue
                 Resource: !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:nansogong/${Environment}/monitoring-*'
@@ -1152,7 +1219,7 @@ Resources:
       EngineVersion: !Ref OpenSearchEngineVersion
       ClusterConfig: { InstanceType: t3.small.search, InstanceCount: 1, ZoneAwarenessEnabled: false, MultiAZWithStandbyEnabled: false }   # 대기 모드에서는 t3 를 쓸 수 없다
       EBSOptions: { EBSEnabled: true, VolumeType: gp3, VolumeSize: 10 }
-      EncryptionAtRestOptions: { Enabled: true }
+      EncryptionAtRestOptions: { Enabled: true, KmsKeyId: !Ref DataKey }
       NodeToNodeEncryptionOptions: { Enabled: true }
       DomainEndpointOptions: { EnforceHTTPS: true, TLSSecurityPolicy: Policy-Min-TLS-1-2-2019-07 }
       AdvancedSecurityOptions:
@@ -1271,6 +1338,9 @@ Resources:
       DestinationArn: !GetAtt LogShipperFunction.Arn
 
 Outputs:
+  DataKeyArn:
+    Description: 데이터 암호화 KMS 키 (스택을 지워도 남는다)
+    Value: !GetAtt DataKey.Arn
   OpenSearchDashboardsUrl:
     Condition: HasOpenSearch
     Description: 로그 검색 화면 (admin / OPENSEARCH_MASTER_PASSWORD)

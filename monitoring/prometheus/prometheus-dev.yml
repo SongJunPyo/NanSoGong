@@ -13,3 +13,11 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ["ai-api:8000"]
+
+  # EC2 자원 (node-exporter, 호스트 네트워크)
+  - job_name: node
+    static_configs:
+      - targets: ["host.docker.internal:9100"]
+        labels:
+          instance: dev-ec2
+          role: dev
