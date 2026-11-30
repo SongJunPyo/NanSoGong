@@ -3,7 +3,7 @@ import { Screen } from '@/components/common/layout'
 import { Button, Card, Chips, Eyebrow, Field, Label, Toggle } from '@/components/common/ui'
 import { toast } from '@/components/ui/toast'
 
-/** 54 프로모션 운영 설정 (UF-07 1) — 상단 프로모션 아이콘으로 열고, 저장하면 들어온 화면으로 돌아간다 */
+/** 54 프로모션 운영 설정 (UF-07 1) — 프로모션 화면(14-0)의 [프로모션 운영 설정]으로 열고, 저장하면 들어온 화면으로 돌아간다 */
 export default function PromotionSettingsPage() {
   const navigate = useNavigate()
   const location = useLocation()
@@ -11,8 +11,8 @@ export default function PromotionSettingsPage() {
   // TODO API 가 생기면 useMutation 으로 저장한다
   const save = () => {
     toast('프로모션 운영 설정을 저장했어요')
-    // 주소로 바로 들어와 돌아갈 화면이 없으면 홈으로
-    if (location.key === 'default') navigate('/', { replace: true })
+    // 주소로 바로 들어와 돌아갈 화면이 없으면 프로모션 화면으로
+    if (location.key === 'default') navigate('/promotions', { replace: true })
     else navigate(-1)
   }
 

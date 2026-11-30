@@ -47,8 +47,8 @@ export function Header({ title, eyebrow, back = true, backTo, settings = false, 
           {actions}
           {settings && (
             <>
-              {/* 프로모션 운영 설정 — 설정 목록에서 헤더로 옮겼다 */}
-              <HeaderIcon to="/settings/promotion" label="프로모션" icon={BadgePercent} />
+              {/* 프로모션 — 에이전트 추천을 먼저 보여 주고, 운영 설정은 그 화면에서 연다 */}
+              <HeaderIcon to="/promotions" label="프로모션" icon={BadgePercent} />
               <HeaderIcon to="/settings" label="설정" icon={Settings} />
             </>
           )}

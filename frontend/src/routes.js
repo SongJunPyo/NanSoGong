@@ -14,6 +14,7 @@ import ScheduleNewPage from '@/features/home/pages/ScheduleNewPage'
 import HomeCalmPage from '@/features/home/pages/HomeCalmPage'
 import WeatherPage from '@/features/weather/pages/WeatherPage'
 import SuggestionsPage from '@/features/home/pages/SuggestionsPage'
+import PromotionHubPage from '@/features/coupon/pages/PromotionHubPage'
 import PromotionDetailPage from '@/features/coupon/pages/PromotionDetailPage'
 import PromotionEditPage from '@/features/coupon/pages/PromotionEditPage'
 import PromotionApprovePage from '@/features/coupon/pages/PromotionApprovePage'
@@ -82,6 +83,7 @@ export const ROUTES = [
   ['11-2 홈 (긴급한 일 없음)', '/home/calm', HomeCalmPage, 'UF-05'],
   ['12 날씨·수요 예측', '/weather', WeatherPage, 'UF-05'],
   ['13 AI 운영 제안', '/suggestions', SuggestionsPage, 'UF-06'],
+  ['14-0 프로모션 (AI 추천 먼저)', '/promotions', PromotionHubPage, 'UF-07'],
   ['14 프로모션 추천', '/promotions/:id', PromotionDetailPage, 'UF-07'],
   ['15 프로모션 조건 수정', '/promotions/:id/edit', PromotionEditPage, 'UF-07'],
   ['16 프로모션 발행 결정', '/promotions/:id/approve', PromotionApprovePage, 'UF-07'],
