@@ -87,6 +87,7 @@ public record AppProperties(
         public boolean kakaoMock() { return isMock(kakaoBaseUrl, "/kakao"); }
         public boolean kmaMock() { return isMock(kmaBaseUrl, "/kma"); }
         public boolean tourMock() { return isMock(tourBaseUrl, "/tour"); }
+        public boolean naverMock() { return isMock(naverDatalabBaseUrl, "/naver/v1/datalab"); }
 
         private static boolean isMock(String baseUrl, String path) {
             URI uri = URI.create(baseUrl);

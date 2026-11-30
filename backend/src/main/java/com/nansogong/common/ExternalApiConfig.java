@@ -65,9 +65,12 @@ public class ExternalApiConfig {
 
     @Bean  // 네이버 데이터랩 검색어 트렌드 (구현-4-5)
     RestClient naverDatalabRestClient() {
+        // 실제 키가 설정돼 있어도 목업 요청 기록에는 가짜 인증 정보만 남긴다.
+        String clientId = ext.naverMock() ? "mock-id" : ext.naverClientId();
+        String clientSecret = ext.naverMock() ? "mock-secret" : ext.naverClientSecret();
         return builder.clone().baseUrl(ext.naverDatalabBaseUrl())
-                .defaultHeader("X-Naver-Client-Id", ext.naverClientId())
-                .defaultHeader("X-Naver-Client-Secret", ext.naverClientSecret())
+                .defaultHeader("X-NCP-APIGW-API-KEY-ID", clientId)
+                .defaultHeader("X-NCP-APIGW-API-KEY", clientSecret)
                 .build();
     }
 

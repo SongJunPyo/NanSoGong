@@ -78,6 +78,15 @@ public class InventoryItemNotFoundException extends BusinessException {
 - 실제 호출은 `KAKAO_BASE_URL`·`KAKAO_REST_API_KEY`·`KMA_BASE_URL`·`KMA_SERVICE_KEY`를 함께 설정한다. 기상청 키는 원본(Decoding)을 URI 변수로 한 번 인코딩한다. 기존 국세청 키는 유지한다. 목업 호출에는 실제 키를 전달하지 않는다. 한쪽만 목업이면 설정 오류로 거절한다. 설정 목록은 [Secrets 안내](../../infra/secrets/README.md#키-목록), 목업 데이터는 [목업 안내](../../mock/README.md)를 따른다.
 - 오류는 `{ code, message }`다. 주소 미설정은 `409 STORE_ADDRESS_REQUIRED`, 미검색·다중 후보는 `422 STORE_ADDRESS_NOT_FOUND`·`STORE_ADDRESS_AMBIGUOUS`, 다른 매장은 `403 FORBIDDEN`이다. 설정 누락·외부 장애·자료 없음은 `503`, 모순·누락된 응답은 `502`다. 공급자 오류 원문·인증키·주소를 로그·응답·예외 cause에 넣지 않는다. 공용 `BusinessException` 구현 전에는 기존 인증 API처럼 `ResponseStatusException` 기반 `WeatherLookupException`과 날씨 전용 오류 변환을 사용한다.
 
+### 메뉴 검색 관심도 조회
+
+- `POST /api/stores/{storeId}/menus/search-trends`는 로그인한 회원의 매장 권한을 확인한 뒤 지정한 메뉴 후보 검색어의 추이를 조회한다. 요청은 `{ startDate, endDate, timeUnit, keywordGroups: [{ groupName, keywords }] }`다. 날짜는 ISO 날짜, 단위는 `date`·`week`·`month`다. 2016년 이후부터 한국 시간 오늘까지 최대 366일(양끝 포함)을 허용한다. 묶음은 1~5개, 묶음당 검색어는 1~20개이며 이름·검색어는 각각 100자 이하의 비어 있지 않은 문자열이다. 앞뒤 공백·묶음 안 중복 검색어는 정리하고 같은 이름의 묶음은 거절한다.
+- `MenuSearchTrendService`는 캐시·외부 호출 전에 `StoreService.checkOwner`를 확인한다. 외부 호출 중 DB 트랜잭션을 유지하지 않는다. 기존 메뉴·레시피·AI 제안을 변경하거나 DB에 저장하지 않는다. 다른 도메인이 사용하면 이 service를 호출하고 매장·요청자는 인증된 서버 컨텍스트에서 넘긴다.
+- `MenuSearchTrendClient`는 기존 `naverDatalabRestClient`로 `/search`를 호출한다. NAVER API HUB의 `X-NCP-APIGW-API-KEY-ID`·`X-NCP-APIGW-API-KEY` 인증을 사용한다. 실제 주소는 `NAVER_DATALAB_BASE_URL=https://naverapihub.apigw.ntruss.com/search-trend/v1`, 키는 해당 Application의 `NAVER_CLIENT_ID`·`NAVER_CLIENT_SECRET`이다. 기존 Developers 인증과 혼용하지 않는다. 키 없는 기본 목업에는 항상 `mock-id`·`mock-secret`만 보낸다.
+- 응답은 `{ storeId, source: "NAVER_DATALAB", mock, fetchedAt, startDate, endDate, timeUnit, results: [{ title, keywords, data: [{ period, ratio }] }] }`다. 원천의 주간 시작일(해당 주 월요일)·월간 시작일(해당 월 1일) 조정을 허용하고 조정된 날짜를 응답에 보존한다. 최대 5개 묶음의 같은 조회 기준을 유지하기 위해 시계열은 함께 반환한다. 묶음·검색어·날짜·중복·0~100 수치를 검증한다. 명시적인 `data: []`는 보존하되 누락 날짜를 0으로 채우지 않고, 묶음 누락·불완전 결과는 오류로 처리한다.
+- 성공 결과만 요청 조건별로 서버 안에서 1시간·최대 128개 캐시한다. 캐시 응답에도 매장 권한을 확인하고 최초 수집 시각을 유지한다. 오류는 `{ code, message }`다. 입력은 `400 INVALID_REQUEST`, 다른 매장은 `403 FORBIDDEN`, 인증 미설정은 `503 NAVER_TREND_NOT_CONFIGURED`, 외부 장애·인증 실패·호출 제한은 `503 NAVER_TREND_UNAVAILABLE`, 불완전 응답은 `502 NAVER_TREND_INVALID_RESPONSE`다. 원천 본문·주소·키·예외 cause는 오류에 넣지 않는다.
+- `ratio`는 해당 조회의 상대 검색 관심도이며 실제 검색 횟수·지역별 카페 방문 수가 아니다. 공식 계약은 [검색어 트렌드 조회](https://api.ncloud-docs.com/docs/naver-api-hub-search-trend)를 따른다. 목업 예시와 실제 데이터를 `mock`으로 구분한다.
+
 ### 홈 공휴일 조회
 
 - `GET /api/stores/{storeId}/home/holidays?year=2026&month=12`는 전국 공통 공휴일을 반환한다. `year`(네 자리)·`month`(1~12)는 필수다. `HomeHolidayService`가 캐시·외부 호출 전에 `StoreService.checkOwner`를 확인한다. 매장 주소는 필요 없으며 공휴일을 매장의 휴무일로 단정하지 않는다.
