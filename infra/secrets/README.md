@@ -36,6 +36,7 @@
 | `CORS_ALLOWED_ORIGINS` | 프록시로 여는 실제 화면 Origin 필수 | 필수 `https://<도메인>` | scheme·host·port를 정확히 지정. 여러 개는 쉼표 구분, 끝의 `/` 제외 |
 | `INTERNAL_API_TOKEN` | AI 워커 연동 시 필수 | AI 워커 연동 시 필수 | Python 워커 → Spring 내부 API(`/internal/**`, `X-Internal-Token`) 토큰 (`openssl rand -base64 48`, dev 와 prod 는 다른 값). 없으면 `/internal/**` 만 401 |
 | `GRAFANA_ADMIN_PASSWORD` | 필수 (없으면 dev 배포가 멈춘다) | `nansogong/prod` 가 아니라 **별도 비밀 `nansogong/prod/monitoring`** (`prod-monitoring.example.json`) | Grafana `admin` 비밀번호 (`openssl rand -hex 16`) |
+| `OPENSEARCH_MASTER_PASSWORD` | `EnableOpenSearch=true` 일 때 **별도 비밀 `nansogong/dev/opensearch`** (`dev-opensearch.example.json`) | `EnableOpenSearch=true` 일 때 **별도 비밀 `nansogong/prod/opensearch`** (`prod-opensearch.example.json`) | OpenSearch Dashboards `admin` 비밀번호. 스택을 만들 때 CloudFormation 이 읽는다 (서버는 읽지 않는다). 대문자 · 소문자 · 숫자 · 특수문자 모두 필요: `echo "Os-$(openssl rand -hex 12)A"` |
 | `AI_SERVICE_TOKEN` · `AI_DATABASE_URL` | 아직 넣지 않음 (AI 워커 dev 배포 때) | 아직 없음 | AI 서비스(ai-api) 작업 API. 토큰은 Spring → Python 호출용으로 `INTERNAL_API_TOKEN` 과 다른 값, 주소는 ai 스키마 전용 계정(`ai_app`). 없으면 작업 API 만 401 · 503. dev 주소 모양이 정해지면 틀 파일에도 넣는다 |
 | `LANGSMITH_TRACING` · `LANGSMITH_API_KEY` · `LANGSMITH_PROJECT` | 아직 넣지 않음 (AI 워커 dev 배포 때, 프로젝트 `nansogong-dev`) | 아직 없음 | AI 워커의 LangSmith 추적. dev 의 ai-api 는 받지 않는다 |
 | `AI_PROVIDER` · `OPENAI_API_KEY` · `OPENAI_MODEL` | 넣지 않음 (내 PC 테스트 전용) | 넣지 않음 | AI 워커를 OpenAI 로 돌릴 때만 (`ai/README.md`). 없으면 기본 Claude |

@@ -27,6 +27,9 @@ docker run -d --name nansogong-api --restart always \
   --log-opt awslogs-region="$AWS_REGION" \
   --log-opt awslogs-group="$LOG_GROUP" \
   --log-opt awslogs-stream="$(hostname)" \
+  --log-opt mode=non-blocking \
+  --log-opt max-buffer-size=4m \
+  --log-opt awslogs-multiline-pattern='^\d{4}-\d{2}-\d{2}' \
   "$IMAGE" > /dev/null
 
 # 이전 버전 이미지 정리 (디스크)

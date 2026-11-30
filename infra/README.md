@@ -9,7 +9,7 @@
 | Spring 프로필 | `dev` (Redis 는 같은 EC2 의 컨테이너, DB 는 온프레미스) | `aws,prod` |
 | 비밀값 (Secrets Manager) | `nansogong/dev` | `nansogong/prod` + `nansogong/prod/db`(prod 스택이 자동 생성) |
 | 접속 | `http://<고정 IP>` (팀원 IP 만 허용) | `https://<도메인>` |
-| 하루 비용(대략) | $1.2 | $8.8 (모니터링 서버를 만들면 +$0.6) |
+| 하루 비용(대략) | $1.2 (OpenSearch 를 켜면 +$1.4) | $8.8 (모니터링 서버 +$0.6, OpenSearch +$1.4) |
 
 두 환경은 리소스 · 비밀값 · 배포 권한을 하나도 같이 쓰지 않습니다. 이미지 저장소(ECR)만 공용이고, dev 에서 검증한 이미지를 그대로 prod 에 씁니다.
 dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · HTTPS 인증서 · DNS 같은 문제는 dev 에서 드러나지 않습니다.** prod 를 발표 전에 미리 띄워 리허설로 확인합니다.
@@ -130,6 +130,28 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 - 🚨 dev Grafana 는 HTTP 다. 허용 IP 를 좁게 두고, 다른 곳에서 쓰는 비밀번호를 쓰지 않는다
 - prod Grafana 를 보는 PC 에는 AWS CLI v2 · [Session Manager 플러그인](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) · `ssm:StartSession` 권한이 있는 자격 증명이 필요하다. CloudShell 로는 내 브라우저에 연결할 수 없다
 - prod 모니터링 서버는 `main` 브랜치를 clone 한다. 이 파일들이 `main` 에 머지된 뒤에 만든다
+
+## 로그 검색 (OpenSearch Dashboards)
+
+컨테이너 로그 → CloudWatch Logs → Lambda(구독 필터) → OpenSearch → Dashboards 에서 문자 로그를 검색한다.
+
+| | dev | prod |
+|---|---|---|
+| CloudWatch 로그 그룹 | `/nansogong/dev` (app · web · ai-api, 7일) | `/nansogong/prod/api` (14일) |
+| 켜기 | 비밀 `nansogong/dev/opensearch` 를 만들고 dev 스택 `EnableOpenSearch=true` | 비밀 `nansogong/prod/opensearch` 를 만들고 prod 스택 `EnableOpenSearch=true` + `OpenSearchAllowedCidr` |
+| 접속 | 스택 출력 `OpenSearchDashboardsUrl` (HTTPS, `AllowedCidr` 의 IP 만) | 같다 (`OpenSearchAllowedCidr` 의 IP 만) |
+| 만드는 시간 | 15~30분 | 같다 |
+
+처음 한 번 (도메인이 만들어진 뒤)
+1. `OpenSearchDashboardsUrl` 에 `admin` / `OPENSEARCH_MASTER_PASSWORD` 로 로그인
+2. 메뉴 **Security > Roles > all_access > Mapped users > Manage mapping** → **Backend roles** 에 스택 출력 `LogShipperRoleArn` → **Map**. 이것을 하기 전의 로그는 OpenSearch 에 들어오지 않는다 (CloudWatch 에는 남는다)
+3. **Dashboards Management > Index patterns > Create**: `logs-*`, 시간 필드 `@timestamp`
+4. **Discover** 에서 검색. 예: `level:ERROR`, `logStream:app and message:*Exception*`
+
+- 🚨 dev 는 순서가 중요하다: **dev 스택 업데이트(로그 그룹 · 권한) → 이 변경 머지 → `update.sh`**. 거꾸로 하면 컨테이너가 로그를 보낼 곳이 없어 뜨지 않는다
+- 로그가 안 들어오면 CloudWatch 로그 그룹 `/aws/lambda/<스택 이름>-LogShipperFunction-…` 에서 오류를 본다 (403 이면 2번 연결을 안 한 것)
+- 🚨 dev 는 `DEBUG` 로그라 SQL 과 AI 요청 · 응답 문장까지 검색된다. 개인정보를 로그에 남기지 않는 규칙(AGENTS.md 4-1)을 그대로 지킨다
+- 오래된 인덱스는 자동으로 지우지 않는다 (디스크 10GB). 가득 차면 Discover 가 아니라 **Index Management** 에서 오래된 `logs-*` 인덱스를 지운다
 
 ## 지우기 (🚨 남겨 두면 계속 과금)
 
