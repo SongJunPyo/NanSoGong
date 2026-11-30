@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { formatSalesDate, lineSalesPath } from '@/features/sales/analytics'
+import { curveSalesPath, formatSalesDate } from '@/features/sales/analytics'
 import { won } from '@/lib/format'
 
 const H = 260 // 그래프 높이 (px)
@@ -21,7 +21,7 @@ function niceScale(min, max, count = 4) {
 }
 
 /**
- * 월말 예상 매출 그래프 — 실제 매출(실선 + 옅은 면) · 예상 매출(점선) · 예상 범위(띠), 기준일(오늘) 표시
+ * 월말 예상 매출 그래프 (곡선) — 실제 매출(실선 + 옅은 면) · 예상 매출(점선) · 예상 범위(띠), 기준일(오늘) 표시
  *   화면 폭을 재서 그 크기로 그린다 (늘려 그리지 않아 점 · 글자가 찌그러지지 않는다)
  *   마우스 · 터치 · ← → 키로 날짜별 값을 본다. 화면 읽기 프로그램용 표를 함께 둔다
  * @param model forecastMonthEnd() 결과
@@ -54,9 +54,10 @@ export default function SalesForecastChart({ model }) {
   const today = points[nA - 1]
   const actualPts = points.slice(0, nA)
   const forecastPts = [today, ...points.slice(nA)]
-  const area = `${lineSalesPath(actualPts)} L ${today.x} ${PAD.top + innerH} L ${actualPts[0].x} ${PAD.top + innerH} Z`
+  // 곡선은 값을 넘지 않는 monotone 곡선 (analytics.curveSalesPath)
+  const area = `${curveSalesPath(actualPts)} L ${today.x} ${PAD.top + innerH} L ${actualPts[0].x} ${PAD.top + innerH} Z`
   const band = forecast.length
-    ? `M ${today.x} ${today.y} ${forecast.map((d, i) => `L ${x(nA + i)} ${y(d.upper)}`).join(' ')} ${[...forecast].reverse().map((d, i) => `L ${x(nA + forecast.length - 1 - i)} ${y(d.lower)}`).join(' ')} Z`
+    ? `${curveSalesPath([{ x: today.x, y: today.y }, ...forecast.map((d, i) => ({ x: x(nA + i), y: y(d.upper) }))])} ${curveSalesPath([...forecast.map((d, i) => ({ x: x(nA + i), y: y(d.lower) })).reverse(), { x: today.x, y: today.y }], false)} Z`
     : ''
   // 아래 날짜: 첫날 · 기준일(오늘) · 마지막 날은 꼭 넣고, 매주 일요일은 자리가 있을 때만 (겹치면 일요일을 뺀다)
   const must = new Set([0, nA - 1, rows.length - 1])
@@ -115,8 +116,8 @@ export default function SalesForecastChart({ model }) {
           ))}
           <path d={area} fill={`url(#${uid}-area)`} />
           {band && <path d={band} fill="var(--color-woori-blue)" fillOpacity="0.13" />}
-          <path d={lineSalesPath(actualPts)} fill="none" stroke="var(--color-woori-blue)" strokeWidth="2.5" strokeLinejoin="miter" />
-          {forecast.length > 0 && <path d={lineSalesPath(forecastPts)} fill="none" stroke="var(--color-woori-deep)" strokeWidth="2.5" strokeDasharray="2 5" strokeLinecap="round" />}
+          <path d={curveSalesPath(actualPts)} fill="none" stroke="var(--color-woori-blue)" strokeWidth="2.5" strokeLinecap="round" />
+          {forecast.length > 0 && <path d={curveSalesPath(forecastPts)} fill="none" stroke="var(--color-woori-deep)" strokeWidth="2.5" strokeDasharray="2 5" strokeLinecap="round" />}
           {/* 오늘(기준일) */}
           <line x1={today.x} x2={today.x} y1={PAD.top - 8} y2={PAD.top + innerH} stroke="var(--color-woori-deep)" strokeOpacity="0.35" />
           <g transform={`translate(${today.x}, ${PAD.top - 16})`}>

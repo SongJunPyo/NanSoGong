@@ -95,3 +95,34 @@ export function salesInsights({ days, comparisonDays, costs, revenue }) {
     fixedRatio: revenue ? (labor + rent) / revenue * 100 : null,
   }
 }
+
+/**
+ * 부드러운 곡선 경로 (monotone cubic) — 점과 점 사이를 곡선으로 잇되, 이웃한 두 값보다 위 · 아래로 튀어나가지 않는다
+ *   (단순 곡선은 실제로 없던 최고 · 최저점을 그려서 매출을 잘못 읽게 만든다)
+ *   x 가 한 방향(늘거나 줄거나)으로만 움직이는 점 목록이면 된다 → 예상 범위 띠의 아래쪽을 거꾸로 그릴 때도 쓴다
+ */
+export function curveSalesPath(points, move = true) {
+  const n = points.length
+  if (n === 0) return ''
+  const head = `${move ? 'M' : 'L'} ${points[0].x} ${points[0].y}`
+  if (n === 1) return head
+  const dx = [], slope = []
+  for (let i = 0; i < n - 1; i += 1) {
+    dx.push(points[i + 1].x - points[i].x)
+    slope.push(dx[i] ? (points[i + 1].y - points[i].y) / dx[i] : 0)
+  }
+  // 각 점의 기울기: 양옆 기울기의 부호가 다르면(꼭짓점) 0 → 그 점에서 평평해져 값을 넘지 않는다
+  const tangent = points.map((_, i) => {
+    if (i === 0) return slope[0]
+    if (i === n - 1) return slope[n - 2]
+    if (slope[i - 1] * slope[i] <= 0) return 0
+    return (3 * (dx[i - 1] + dx[i])) / ((2 * dx[i] + dx[i - 1]) / slope[i - 1] + (dx[i] + 2 * dx[i - 1]) / slope[i])
+  })
+  let d = head
+  for (let i = 0; i < n - 1; i += 1) {
+    const h = dx[i] / 3
+    const a = points[i], b = points[i + 1]
+    d += ` C ${a.x + h} ${a.y + tangent[i] * h}, ${b.x - h} ${b.y - tangent[i + 1] * h}, ${b.x} ${b.y}`
+  }
+  return d
+}

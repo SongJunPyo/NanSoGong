@@ -76,3 +76,14 @@ test('원인 분석 근거: 지난달 대비 증감 · 가장 약한 요일 · �
   assert.equal(r.laborRatio, 25)
   assert.equal(r.fixedRatio, 37.5)
 })
+
+test('예상 매출 곡선은 점을 지나고, 꼭짓점에서 값보다 튀어나가지 않는다', async () => {
+  const { curveSalesPath } = await import('./analytics.js')
+  const path = curveSalesPath([{ x: 0, y: 10 }, { x: 10, y: 30 }, { x: 20, y: 5 }])
+  assert.ok(path.startsWith('M 0 10') && path.includes(' C '))
+  // 꼭짓점(10, 30)의 양쪽 조절점 y 는 30 그대로 (기울기 0) → 30 위로 넘지 않는다
+  const nums = path.match(/-?[\d.]+/g).map(Number)
+  const controlYs = [nums[3], nums[5], nums[9], nums[11]] // 두 구간의 조절점 y
+  assert.ok(controlYs.every((v) => v <= 30 && v >= 5))
+  assert.equal(curveSalesPath([{ x: 0, y: 1 }]), 'M 0 1')
+})
