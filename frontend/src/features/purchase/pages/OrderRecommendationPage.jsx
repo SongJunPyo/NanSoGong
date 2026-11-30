@@ -16,7 +16,7 @@ import { Tooltip } from '@/components/ui/tooltip'
 import { ButtonLoading } from '@/components/ui/loading'
 import { Sheet, SheetRadioList } from '@/components/ui/sheet'
 import { EmptyState } from '@/components/ui/empty-state'
-import { newId } from '@/lib/id'
+import { newId } from '@/utils/id'
 
 // 18-1 반려 사유 화면과 같은 목록
 const REJECT_REASONS = ['지금은 필요 없어요', '금액이 부담돼요', '시기가 안 맞아요', '직접 처리할게요', '추천이 틀렸어요', '기타']

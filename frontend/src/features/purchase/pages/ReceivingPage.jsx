@@ -13,7 +13,7 @@ import { toast } from '@/components/ui/toast'
 import { useConfirmDelivery, useDeliveries } from '@/features/purchase/queries'
 import { EmptyState } from '@/components/ui/empty-state'
 import { SkeletonCard } from '@/components/ui/loading'
-import { newId } from '@/lib/id'
+import { newId } from '@/utils/id'
 
 const PROBLEM_ERROR_ID = 'receiving-problem-error'
 // 28 정정 요청 화면과 같은 요청 종류

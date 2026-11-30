@@ -8,7 +8,7 @@ import { useMenuActions, useMenuWorkspace } from '@/features/menu/queries'
 import { menuService } from '@/features/menu/menuService'
 import { CategoryCreator, MenuPriceField, MenuSelect, MenuTextField } from './MenuFields'
 import RecipeEditor from './RecipeEditor'
-import { newId } from '@/lib/id'
+import { newId } from '@/utils/id'
 
 /** 목록 팝업·기존 수정 주소·추천 승인 후 상세 편집이 공유하는 메뉴 입력 폼. */
 export default function MenuForm({ initial, recommendationId, onSaved, onCancel, onBusyChange, submitLabel }) {

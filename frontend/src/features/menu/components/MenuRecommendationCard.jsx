@@ -8,7 +8,7 @@ import { useMenuActions, useMenuWorkspace } from '@/features/menu/queries'
 import { recipeUnit, RECOMMENDATION_STATUSES, shortDate } from '@/features/menu/menuLogic'
 import { won } from '@/lib/format'
 import { MenuPriceField, MenuTextField } from './MenuFields'
-import { newId } from '@/lib/id'
+import { newId } from '@/utils/id'
 
 const kinds = { NEW: '신메뉴 제안', SET: '세트 구성 제안', IMPROVE: '기존 메뉴 개선안' }
 const tones = { PENDING: 'deep', APPROVED: 'ok', HELD: 'amber', REJECTED: 'gray', REGISTERED: 'ok' }

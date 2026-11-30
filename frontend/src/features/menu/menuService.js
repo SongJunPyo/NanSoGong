@@ -1,6 +1,6 @@
 import { createMenuSeed, demoPeriod, newMenuCandidates } from './mock.js'
 import { analyzeMenuSales, emptyMenu, localToday, validateMenu, validateOption } from './menuLogic.js'
-import { newId } from '../../lib/id.js'
+import { newId } from '../../utils/id.js'
 
 const copy = (value) => structuredClone(value)
 const failure = (message) => new Error(message)

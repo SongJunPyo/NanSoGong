@@ -10,7 +10,7 @@ import { previewOptions, recipeUnit, validateOption } from '@/features/menu/menu
 import { won } from '@/lib/format'
 import { MenuPriceField, MenuSelect, MenuTextField } from './MenuFields'
 import RecipeEditor from './RecipeEditor'
-import { newId } from '@/lib/id'
+import { newId } from '@/utils/id'
 
 export default function MenuOptions({ workspace }) {
   const [editing, setEditing] = useState(null)

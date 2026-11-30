@@ -6,7 +6,7 @@ import { won } from '@/lib/format'
 import { useRegisterDirectOrder } from '@/features/purchase/queries'
 import { ButtonLoading } from '@/components/ui/loading'
 import { toast } from '@/components/ui/toast'
-import { newId } from '@/lib/id'
+import { newId } from '@/utils/id'
 
 /** 26-1 직접 주문 등록 (UF-13 2B · 3B) — 쿠팡 등에서 주문하고 돌아와서 실제 내역을 남긴다 */
 export default function DirectOrderPage() {
