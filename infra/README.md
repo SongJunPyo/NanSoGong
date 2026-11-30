@@ -127,7 +127,20 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 | 접속 | 스택 출력 `GrafanaUrl` (`admin`) | 스택 출력 `GrafanaPortForward` 명령 실행 → http://localhost:3000 (`admin`) |
 | 설정 반영 | `update.sh` | Session Manager → `sudo bash /opt/nansogong/infra/monitoring/up.sh` |
 
-- 서버 자원(CPU · 메모리 · 디스크 · 네트워크)은 node_exporter 로 모아 상황판 **난소공 서버 현황** 아래쪽 "서버 자원 (EC2)" 줄에서 본다
+- 상황판은 **난소공 서버 현황** 하나다. "한눈에 보기" 만 펼쳐져 있고, 나머지 줄은 제목을 눌러 연다
+
+  | 줄 | 내용 | 데이터 |
+  |---|---|---|
+  | 한눈에 보기 | 서버 상태 · 요청 · 5xx 비율 · 응답 시간 · 가장 바쁜 서버의 CPU · 메모리 · 디스크 | Prometheus |
+  | 배포 · 앱 상태 | 수집 대상 상태, 가동 시간, 재시작 · 배포 횟수, 느린 API · 5xx API | Prometheus |
+  | AWS — 앱 트래픽 · DB · 캐시 | ALB · RDS · ElastiCache (prod 만, 1~5분 늦게 보인다) | CloudWatch |
+  | 앱 리소스 | Spring(JVM 힙 · GC · DB 연결 풀 · 스레드 · 로그 수준 · CPU) | Prometheus |
+  | 서버 (EC2) | 서버별 CPU · 메모리 · 디스크 · 네트워크 · 부하 · 스왑 | node_exporter |
+  | 알림 · 오토스케일 · 로그 수집 | CloudWatch 알람 기준선, ASG 대수 · CPU 60% 기준, 로그 유입 · 전달 Lambda · OpenSearch | CloudWatch · Prometheus |
+
+  - 그래프의 보라색 세로선은 앱 재시작 · 배포 시점이다
+  - CloudWatch 칸은 EC2 역할로 읽는다 (dev `DevRole`, prod `MonitoringRole`). 🚨 dev 는 **스택 업데이트 후** `update.sh` 를 해야 이 칸이 보인다
+- 서버 자원(CPU · 메모리 · 디스크 · 네트워크)은 node_exporter 로 모은다
   - dev: compose 의 `node-exporter` (호스트 네트워크, 9100 은 보안 그룹이 막음)
   - prod: 앱 서버는 시작 템플릿이 설치, 모니터링 서버는 자기 compose 에 포함. 9100 은 모니터링 서버만 읽는다
   - 🚨 prod 시작 템플릿을 바꿔도 **이미 떠 있는 앱 서버에는 적용되지 않는다**. EC2 > Auto Scaling 그룹 > **인스턴스 새로 고침** 으로 교체한다

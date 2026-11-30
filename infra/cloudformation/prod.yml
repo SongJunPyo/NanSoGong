@@ -737,6 +737,9 @@ Resources:
       TargetGroupARNs: [!Ref TargetGroup]
       HealthCheckType: EC2
       HealthCheckGracePeriod: 300
+      MetricsCollection:                     # Grafana "오토스케일: 서버 대수" 칸 (1분 그룹 지표는 무료)
+        - Granularity: 1Minute
+          Metrics: [GroupDesiredCapacity, GroupInServiceInstances, GroupMinSize, GroupMaxSize]
       Tags:
         - { Key: Environment, Value: !Ref Environment, PropagateAtLaunch: true }
 
@@ -1149,6 +1152,15 @@ Resources:
               - Effect: Allow
                 Action: ec2:DescribeInstances            # Auto Scaling 서버 찾기 (리소스 제한을 지원하지 않는 API)
                 Resource: '*'
+              - Effect: Allow                               # Grafana CloudWatch 데이터 소스 (지표 · 알람 읽기만)
+                Action:
+                  - cloudwatch:GetMetricData
+                  - cloudwatch:ListMetrics
+                  - cloudwatch:DescribeAlarms
+                  - cloudwatch:DescribeAlarmsForMetric
+                  - ec2:DescribeRegions
+                  - tag:GetResources
+                Resource: '*'                                # 읽기 전용 API 라 자원을 좁힐 수 없다
               - Effect: Allow
                 Action: secretsmanager:GetSecretValue
                 Resource: !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:nansogong/${Environment}/monitoring-*'
