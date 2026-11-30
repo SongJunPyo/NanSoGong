@@ -1,0 +1,242 @@
+package com.nansogong.service;
+
+import com.nansogong.dto.IntegrationConnectionResponse;
+import com.nansogong.dto.SalesCalendarResponse;
+import com.nansogong.dto.SalesDayResponse;
+import com.nansogong.dto.SalesGroupBy;
+import com.nansogong.dto.SalesSummaryResponse;
+import com.nansogong.dto.SalesSummaryResponse.Bucket;
+import com.nansogong.dto.SalesSummaryResponse.Change;
+import com.nansogong.dto.SalesSummaryResponse.Comparison;
+import com.nansogong.dto.SalesSummaryResponse.Totals;
+import com.nansogong.model.IntegrationProvider;
+import com.nansogong.repository.SalesOrderRepository;
+import com.nansogong.repository.SalesOrderRepository.SalesSum;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
+import java.time.temporal.TemporalAdjusters;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+
+/**
+ * 매출 조회 (구현-5-1 · 5-2, UF-17 1 ~ 4단계). 계산 기준은 docs/rules/domain.md 매출 집계 (#52).
+ * - 날짜는 원래 주문의 영업일(business_date)이다. 나중에 들어온 취소도 원래 영업일 매출에서 뺀다
+ * - 받지 못한 날은 0 으로 채우지 않고 null 로 준다 (받은 범위: 첫 판매일 ~ POS 마지막 동기화, 입출금 조회와 같은 방식)
+ * - 합계는 반올림하지 않은 날짜별 합을 더한 뒤 마지막에 원 단위로 반올림한다
+ * TODO: 공용 BusinessException 이 생기면 ResponseStatusException 을 업무 예외로 바꾼다.
+ */
+@Service
+@RequiredArgsConstructor
+public class SalesSummaryService {
+
+    private static final ZoneId KST = ZoneId.of("Asia/Seoul");
+    /** 한 번에 조회할 수 있는 최대 일수 (1년 + 윤일, 입출금 조회와 같음) */
+    static final int MAX_DAYS = 366;
+    private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
+
+    private final StoreService storeService;
+    private final IntegrationService integrationService;     // 연동은 service 로만 부른다
+    private final SalesOrderRepository salesOrderRepository;
+
+    /** 기간 매출 · 추이 · (비교 기간을 주면) 증감 */
+    @Transactional(readOnly = true)
+    public SalesSummaryResponse getSummary(Long memberId, Long storeId, LocalDate from, LocalDate to, SalesGroupBy groupBy,
+                                           LocalDate compareFrom, LocalDate compareTo) {
+        storeService.checkOwner(memberId, storeId);
+        checkRange(from, to, "조회");
+        if ((compareFrom == null) != (compareTo == null)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "비교 기간은 compareFrom · compareTo 를 함께 보내 주세요");
+        }
+        if (compareFrom != null) {
+            checkRange(compareFrom, compareTo, "비교");
+        }
+
+        Received received = received(storeId);
+        Period current = period(storeId, from, to, received);
+        List<Bucket> trend = groupBy == SalesGroupBy.HOUR ? hours(storeId, current) : buckets(current, groupBy);
+        Comparison comparison = compareFrom == null ? null : compare(current, period(storeId, compareFrom, compareTo, received));
+        return new SalesSummaryResponse(from, to, groupBy, totals(current.total()), comparison, trend,
+                received.from(), received.syncedUntil(), received.connections());
+    }
+
+    /** 한 달 캘린더: 1일 ~ 말일 매출 · 건수 · 월 누적 */
+    @Transactional(readOnly = true)
+    public SalesCalendarResponse getCalendar(Long memberId, Long storeId, YearMonth month) {
+        storeService.checkOwner(memberId, storeId);
+        Received received = received(storeId);
+        Period period = period(storeId, month.atDay(1), month.atEndOfMonth(), received);
+
+        List<SalesCalendarResponse.Day> days = new ArrayList<>();
+        BigDecimal cumulative = BigDecimal.ZERO;
+        for (DayValue day : period.days()) {
+            if (day.sum() == null) {
+                days.add(new SalesCalendarResponse.Day(day.date(), null, null, null));
+                continue;
+            }
+            cumulative = cumulative.add(day.sum().sales());
+            days.add(new SalesCalendarResponse.Day(day.date(), won(day.sum().sales()), day.sum().orders(), won(cumulative)));
+        }
+        Totals totals = totals(period.total());
+        return new SalesCalendarResponse(month, totals.salesAmount(), totals.orderCount(), days,
+                received.from(), received.syncedUntil(), received.connections());
+    }
+
+    /** 하루 상세: 합계 · 시간대별 · 전일 대비 · 지난주 같은 요일 대비 */
+    @Transactional(readOnly = true)
+    public SalesDayResponse getDay(Long memberId, Long storeId, LocalDate date) {
+        storeService.checkOwner(memberId, storeId);
+        Received received = received(storeId);
+        Period day = period(storeId, date, date, received);
+        return new SalesDayResponse(date, totals(day.total()),
+                compare(day, period(storeId, date.minusDays(1), date.minusDays(1), received)),
+                compare(day, period(storeId, date.minusWeeks(1), date.minusWeeks(1), received)),
+                hours(storeId, day), received.from(), received.syncedUntil(), received.connections());
+    }
+
+    // ---- 계산 ----
+
+    /** 반올림 전 합계 */
+    private record Sum(BigDecimal sales, BigDecimal gross, BigDecimal discount, long orders) {
+        static final Sum ZERO = new Sum(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, 0);
+
+        static Sum of(SalesSum row) {
+            return new Sum(row.getSalesAmount(), row.getGrossAmount(), row.getDiscountAmount(), row.getOrderCount());
+        }
+
+        Sum plus(Sum other) {
+            return new Sum(sales.add(other.sales), gross.add(other.gross), discount.add(other.discount), orders + other.orders);
+        }
+    }
+
+    /** 하루. sum 이 null 이면 받지 못한 날 */
+    private record DayValue(LocalDate date, Sum sum) {}
+
+    /** 기간의 날짜별 값과 받은 날의 합 (받은 날이 하나도 없으면 total null) */
+    private record Period(LocalDate from, LocalDate to, List<DayValue> days, Sum total) {}
+
+    /** 받은 범위: 첫 판매 영업일 ~ POS 마지막 동기화 날짜 */
+    private record Received(LocalDate from, Instant syncedUntil, LocalDate lastDate, List<IntegrationConnectionResponse> connections) {}
+
+    private Received received(Long storeId) {
+        List<IntegrationConnectionResponse> connections = integrationService.getConnections(storeId, IntegrationProvider.TOSS_PLACE);
+        Instant syncedUntil = SalesReceivedRange.syncedUntil(connections);
+        String first = salesOrderRepository.findFirstBusinessDate(storeId);
+        return new Received(first == null ? null : LocalDate.parse(first), syncedUntil,
+                syncedUntil == null ? null : LocalDate.ofInstant(syncedUntil, KST), connections);
+    }
+
+    private Period period(Long storeId, LocalDate from, LocalDate to, Received received) {
+        Map<LocalDate, Sum> byDate = salesOrderRepository.sumByBusinessDate(storeId, from, to).stream()
+                .collect(Collectors.toMap(row -> LocalDate.parse(row.getBucket()), Sum::of));
+        List<DayValue> days = new ArrayList<>();
+        Sum total = null;
+        for (LocalDate date = from; !date.isAfter(to); date = date.plusDays(1)) {
+            Sum sum = byDate.get(date);
+            // 판매가 들어온 날은 그대로 보여 준다. 판매가 없는 날은 받은 범위 안이면 0, 밖이면 받지 못한 날(null)
+            if (!SalesReceivedRange.received(date, sum != null, received.from(), received.lastDate())) {
+                days.add(new DayValue(date, null));
+                continue;
+            }
+            Sum value = sum == null ? Sum.ZERO : sum;
+            days.add(new DayValue(date, value));
+            total = total == null ? value : total.plus(value);
+        }
+        return new Period(from, to, days, total);
+    }
+
+    /** DAY 는 날짜 그대로, WEEK · MONTH 는 받은 날을 더한다. 칸 안에 받은 날이 하나도 없으면 null */
+    private static List<Bucket> buckets(Period period, SalesGroupBy groupBy) {
+        if (groupBy == SalesGroupBy.DAY) {
+            return period.days().stream().map(d -> bucket(d.date(), null, d.sum())).toList();
+        }
+        Map<LocalDate, Sum> byStart = new LinkedHashMap<>();
+        for (DayValue day : period.days()) {
+            LocalDate start = groupBy == SalesGroupBy.WEEK
+                    ? day.date().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                    : day.date().withDayOfMonth(1);
+            byStart.putIfAbsent(start, null);
+            if (day.sum() != null) {
+                byStart.merge(start, day.sum(), Sum::plus);   // 앞의 값이 null 이면 이 값이 들어간다
+            }
+        }
+        return byStart.entrySet().stream().map(e -> bucket(e.getKey(), null, e.getValue())).toList();
+    }
+
+    /** 0 ~ 23시. 기간에 받은 날이 하나도 없으면 모두 null, 있으면 판매 없는 시간은 0 */
+    private List<Bucket> hours(Long storeId, Period period) {
+        if (period.total() == null) {
+            return IntStream.range(0, 24).mapToObj(hour -> bucket(null, hour, null)).toList();
+        }
+        Map<Integer, Sum> byHour = salesOrderRepository.sumByKoreanHour(storeId, period.from(), period.to()).stream()
+                .collect(Collectors.toMap(row -> Integer.parseInt(row.getBucket()), Sum::of));
+        return IntStream.range(0, 24).mapToObj(hour -> bucket(null, hour, byHour.getOrDefault(hour, Sum.ZERO))).toList();
+    }
+
+    private static Bucket bucket(LocalDate start, Integer hour, Sum sum) {
+        return sum == null ? new Bucket(start, hour, null, null) : new Bucket(start, hour, won(sum.sales()), sum.orders());
+    }
+
+    private static Totals totals(Sum sum) {
+        if (sum == null) {
+            return Totals.NOT_RECEIVED;
+        }
+        BigDecimal sales = won(sum.sales());
+        BigDecimal averageOrderValue = sum.orders() == 0 ? null
+                : sum.sales().divide(BigDecimal.valueOf(sum.orders()), 0, RoundingMode.HALF_UP);
+        // 취소액은 줄 금액 합계 − 매출액: 반올림한 값끼리 빼서 매출액 + 취소액 = 줄 금액 합계가 되게 한다
+        return new Totals(sales, sum.orders(), averageOrderValue, won(sum.discount()), won(sum.gross()).subtract(sales));
+    }
+
+    private static Comparison compare(Period current, Period previous) {
+        Totals now = totals(current.total());
+        Totals before = totals(previous.total());
+        return new Comparison(previous.from(), previous.to(), before,
+                change(now.salesAmount(), before.salesAmount()),
+                change(decimal(now.orderCount()), decimal(before.orderCount())),
+                change(now.averageOrderValue(), before.averageOrderValue()));
+    }
+
+    /** 증감액 = 기준 − 비교, 증감률 = 증감액 ÷ 비교 × 100 (소수 첫째 자리). 비교가 0 이거나 어느 한쪽이 없으면 null */
+    private static Change change(BigDecimal now, BigDecimal before) {
+        if (now == null || before == null) {
+            return new Change(null, null);
+        }
+        BigDecimal amount = now.subtract(before);
+        BigDecimal rate = before.signum() == 0 ? null : amount.multiply(HUNDRED).divide(before, 1, RoundingMode.HALF_UP);
+        return new Change(amount, rate);
+    }
+
+    private static BigDecimal decimal(Long value) {
+        return value == null ? null : BigDecimal.valueOf(value);
+    }
+
+    /** 원 단위 반올림 (.5 는 올림) */
+    private static BigDecimal won(BigDecimal value) {
+        return value.setScale(0, RoundingMode.HALF_UP);
+    }
+
+    private static void checkRange(LocalDate from, LocalDate to, String what) {
+        if (from.isAfter(to)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, what + " 시작일이 종료일보다 늦습니다");
+        }
+        if (ChronoUnit.DAYS.between(from, to) + 1 > MAX_DAYS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, what + " 기간은 " + MAX_DAYS + "일까지입니다");
+        }
+    }
+}
