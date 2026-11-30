@@ -42,18 +42,18 @@ class InventoryItemCreateRequestTest {
 
     private InventoryItemCreateRequest withPackSize(String packSize) {
         return new InventoryItemCreateRequest("원두", ItemType.INGREDIENT, "커피", ItemUnit.G, "봉",
-                packSize == null ? null : new BigDecimal(packSize));
+                packSize == null ? null : new BigDecimal(packSize), null);
     }
 
     @Test
     void 필수값만_있으면_통과한다() {
-        var request = new InventoryItemCreateRequest("우유", ItemType.INGREDIENT, null, ItemUnit.ML, null, null);
+        var request = new InventoryItemCreateRequest("우유", ItemType.INGREDIENT, null, ItemUnit.ML, null, null, null);
         assertThat(invalidFields(request)).isEmpty();
     }
 
     @Test
     void 품목명_종류_관리단위가_없으면_실패한다() {
-        var request = new InventoryItemCreateRequest("  ", null, null, null, null, null);
+        var request = new InventoryItemCreateRequest("  ", null, null, null, null, null, null);
         assertThat(invalidFields(request)).containsExactlyInAnyOrder("name", "itemType", "unit");
     }
 
@@ -72,9 +72,24 @@ class InventoryItemCreateRequestTest {
     }
 
     @Test
+    void 구매_단가는_0_이상_원_단위_정수_12자리까지만_받는다() {
+        assertThat(invalidFields(withPackPrice("0"))).isEmpty();
+        assertThat(invalidFields(withPackPrice("25000"))).isEmpty();
+        assertThat(invalidFields(withPackPrice("999999999999"))).isEmpty();
+        assertThat(invalidFields(withPackPrice("-1"))).containsExactly("packPrice");
+        assertThat(invalidFields(withPackPrice("2500.5"))).containsExactly("packPrice");
+        assertThat(invalidFields(withPackPrice("1000000000000"))).containsExactly("packPrice");
+    }
+
+    private InventoryItemCreateRequest withPackPrice(String packPrice) {
+        return new InventoryItemCreateRequest("원두", ItemType.INGREDIENT, "커피", ItemUnit.G, "봉", new BigDecimal("1000"),
+                new BigDecimal(packPrice));
+    }
+
+    @Test
     void 글자수_제한을_넘으면_실패한다() {
         var request = new InventoryItemCreateRequest("가".repeat(101), ItemType.PACKAGING, "가".repeat(51),
-                ItemUnit.EA, "가".repeat(11), null);
+                ItemUnit.EA, "가".repeat(11), null, null);
         assertThat(invalidFields(request)).containsExactlyInAnyOrder("name", "category", "purchaseUnit");
     }
 }
