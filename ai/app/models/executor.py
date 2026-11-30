@@ -10,17 +10,31 @@
 수량 · 금액 · ID 숫자는 정수만 받는다 (strict). "2" · true · 2.0 처럼 바꿔 읽지 않는다: 주문 수량을 짐작하지 않기 위해서다.
 """
 
+import re
 from datetime import UTC, date, datetime
 from enum import StrEnum
 from typing import Annotated, Any, ClassVar, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, TypeAdapter, model_validator
+from pydantic import AwareDatetime, BeforeValidator, Field, StringConstraints, TypeAdapter, model_validator
 
 from app.models.base import CamelModel
 
 Count = Annotated[int, Field(gt=0, strict=True)]          # 1 이상 정수 (수량 · ID)
 Won = Annotated[int, Field(ge=0, strict=True)]            # 0 이상 원 단위 정수 (금액)
+
+
+def _calendar_date(value):
+    """날짜는 'YYYY-MM-DD' 문자열(또는 date)만 받는다. 숫자 · 시각 문자열을 날짜로 바꿔 읽지 않는다."""
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return value
+    raise ValueError("날짜는 YYYY-MM-DD 형식이어야 합니다")
+
+
+CalendarDate = Annotated[date, BeforeValidator(_calendar_date)]
+SellerName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
 # ---------- 공통 값 ----------
 
@@ -44,7 +58,7 @@ class ResultErrorCode(StrEnum):
     SESSION_EXPIRED = "SESSION_EXPIRED"         # NEEDS_AUTH: 로그인 세션 만료
     LOOKUP_ERROR = "LOOKUP_ERROR"               # FAILED: 쇼핑몰 화면을 불러오지 못함 (품절 아님, 나중에 다시)
     PRODUCT_NOT_FOUND = "PRODUCT_NOT_FOUND"     # FAILED: 상품이 없음
-    SCOPE_MISMATCH = "SCOPE_MISMATCH"           # FAILED: 주문서 금액 · 품목이 승인 범위와 달라 주문하지 않음
+    SCOPE_MISMATCH = "SCOPE_MISMATCH"           # FAILED: 주문서 금액 · 품목 · 판매자 · 도착일이 승인 범위와 달라 주문하지 않음
     EXPIRED = "EXPIRED"                         # FAILED: expiresAt 이 지난 명령이라 처리하지 않음
     RESPONSE_LOST = "RESPONSE_LOST"             # UNKNOWN: 주문을 보낸 뒤 응답을 받지 못함 (data 없음)
     PAYMENT_PENDING = "PAYMENT_PENDING"         # UNKNOWN: 주문번호는 있으나 결제 완료가 확인되지 않음 (data = 주문)
@@ -72,11 +86,21 @@ COMMON_ERRORS = {
 
 
 class OrderLine(CamelModel):
-    """주문할 품목 한 줄. 승인된 상품 · 옵션 · 수량만 담는다."""
+    """주문할 품목 한 줄. 승인 범위(판매자 · 상품 · 옵션 · 수량 · 배송 조건)를 담는다.
+
+    실행기는 주문 직전에 주문서와 비교해서 하나라도 다르면 주문하지 않는다 (SCOPE_MISMATCH).
+    Spring 이 검증한 뒤 로그인 대기 · 명령 전달 사이에 판매자나 도착일이 바뀔 수 있기 때문이다.
+    """
 
     product_id: str = Field(min_length=1)
     option_id: str = Field(min_length=1)
     qty: Count
+    # 🚨 가정: 판매자는 이름으로 구분한다 (목업 쇼핑몰에 판매자 ID 가 없다). 앞뒤 공백을 지운 이름이 같아야 한다.
+    #    실제 쇼핑몰에서 판매자 ID 를 얻으면 바꾼다
+    seller_name: SellerName
+    # 🚨 가정: 승인한 도착 기한 = 승인할 때 본 도착 예정일(한국 날짜)을 상한으로 쓴다. 주문서 도착 예정일이 더 늦으면 주문 안 함.
+    #    Spring 이 approved_scope 의 어느 값으로 채울지는 발주 실행(#40) Spring 요청에서 맞춘다
+    deliver_by: CalendarDate
 
 
 # ---------- Python(→ Spring) → 실행기: 명령 ----------

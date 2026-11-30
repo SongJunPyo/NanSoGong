@@ -71,6 +71,13 @@ def test_example_file_name_matches_type(name):
 # ---------- 명령 ----------
 
 
+def line(drop: str | None = None, **changes) -> dict:
+    """예시 주문의 첫 품목 줄(승인 범위가 다 들어 있음)에서 칸 하나만 바꾸거나 뺀다."""
+    base = {**load("command.place-order.json")["payload"]["items"][0], **changes}
+    base.pop(drop, None)
+    return base
+
+
 def place_order(**payload_changes) -> dict:
     body = load("command.place-order.json")
     body["payload"].update(payload_changes)
@@ -86,15 +93,44 @@ def test_place_order_needs_execution_approval_items_and_amount(field):
         COMMAND_ADAPTER.validate_python(body)
 
 
+@pytest.mark.parametrize("field", ["sellerName", "deliverBy"])
+def test_order_line_needs_approved_seller_and_delivery_deadline(field):
+    # 주문 직전에 승인 범위(판매자 · 배송 조건)와 비교하려면 명령에 들어 있어야 한다
+    body = place_order(items=[line(drop=field)])
+
+    with pytest.raises(ValidationError):
+        COMMAND_ADAPTER.validate_python(body)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"sellerName": ""},
+        {"sellerName": "   "},                                   # 공백만
+        {"sellerName": "가" * 101},
+        {"deliverBy": "2026-12-32"},
+        {"deliverBy": None},
+        {"deliverBy": 0},                                       # 숫자를 1970-01-01 로 바꿔 읽지 않는다
+        {"deliverBy": 1796169600},                              # 초 단위 시각도
+        {"deliverBy": "2026-12-02T00:00:00Z"},                # 시각 문자열도
+    ],
+)
+def test_order_line_seller_and_deadline_must_be_real_values(changes):
+    body = place_order(items=[line(**changes)])
+
+    with pytest.raises(ValidationError):
+        COMMAND_ADAPTER.validate_python(body)
+
+
 @pytest.mark.parametrize(
     "changes",
     [
         {"items": []},                                                                   # 품목 없음
-        {"items": [{"productId": "P-1001", "optionId": "OPT-WHOLE", "qty": 0}]},         # 수량 0
-        {"items": [{"productId": "P-1001", "optionId": "OPT-WHOLE", "qty": -1}]},        # 수량 음수
-        {"items": [{"productId": "P-1001", "optionId": "OPT-WHOLE", "qty": 1.5}]},       # 수량 소수
-        {"items": [{"productId": "P-1001", "qty": 1}]},                                  # 옵션 없음
-        {"items": [{"productId": "P-1001", "optionId": "OPT-WHOLE", "qty": 1}] * 2},     # 같은 상품 · 옵션 두 번
+        {"items": [line(qty=0)]},                                                       # 수량 0
+        {"items": [line(qty=-1)]},                                                      # 수량 음수
+        {"items": [line(qty=1.5)]},                                                     # 수량 소수
+        {"items": [line(drop="optionId")]},                                             # 옵션 없음
+        {"items": [line(), line()]},                                                    # 같은 상품 · 옵션 두 번
         {"maxTotalAmount": 0},                                                           # 승인 금액 0
     ],
 )
@@ -104,7 +140,7 @@ def test_invalid_place_order_is_rejected(changes):
 
 
 def test_smallest_valid_place_order():
-    body = place_order(items=[{"productId": "P-1001", "optionId": "OPT-WHOLE", "qty": 1}], maxTotalAmount=1)
+    body = place_order(items=[line()], maxTotalAmount=1)
 
     command = COMMAND_ADAPTER.validate_python(body)
 
@@ -304,7 +340,7 @@ def test_ordered_item_without_reason_is_read_as_null():
 @pytest.mark.parametrize("qty", ["2", True, 2.0])
 def test_order_qty_must_be_real_integer(qty):
     with pytest.raises(ValidationError):
-        COMMAND_ADAPTER.validate_python(place_order(items=[{"productId": "P-1001", "optionId": "OPT-WHOLE", "qty": qty}]))
+        COMMAND_ADAPTER.validate_python(place_order(items=[line(qty=qty)]))
 
 
 @pytest.mark.parametrize("field, value", [("maxTotalAmount", 52000.0), ("executionId", "501"), ("approvalId", True)])

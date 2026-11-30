@@ -5,6 +5,9 @@
 - 처리 기록: received(받은 명령, 재전송 포함) · orders(쇼핑몰에 실제로 들어간 주문) · reports(보낸 결과)
 - 결과 보고: 결과를 reports 에 쌓는다 (Spring 으로 보고하는 것을 흉내)
 - 같은 commandId 재전송: 계약 README "같은 명령 재전송" 규칙을 따른다 (주문만 처음 결과를 돌려준다)
+- 매장별로 주문 내역을 따로 둔다: LIST_ORDERS 는 명령을 보낸 매장(storeId)의 주문만 돌려준다
+- 최종 주문 직전에 주문할 품목(재고 있음)의 판매자 · 도착 기한을 승인 범위와 다시 비교한다 (다르면 SCOPE_MISMATCH)
+- 한계: 로그인 · 조회 오류 상황(auth_error · lookup_error)은 모든 매장이 하나를 같이 쓴다 (실제로는 매장마다 계정이 따로)
 
 목업 쇼핑몰(mock/mappings/shop.json)과 다른 점
 - 상태를 기억한다: 주문하면 주문 내역에 남는다. 그래서 "응답 유실 → 주문 내역 확인 → 재주문 안 함" 흐름을 테스트할 수 있다
@@ -12,6 +15,7 @@
 상품 4개 · 가격 · 배송비 · 도착일은 목업 쇼핑몰 기본 응답과 같다 (tests/test_fake_executor.py 가 확인한다).
 """
 
+from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from uuid import UUID
@@ -55,8 +59,12 @@ class ShopItem:
     def option_ids(self) -> set[str]:
         return {option_id for option_id, _ in self.options}
 
+    def delivery_date(self, now: datetime) -> date | None:
+        """지금 주문하면 도착할 한국 날짜. 품절이면 None."""
+        return (now.astimezone(KST).date() + timedelta(days=self.lead_days)) if self.in_stock else None
+
     def to_product(self, now: datetime) -> dict:
-        delivery: date | None = (now.astimezone(KST).date() + timedelta(days=self.lead_days)) if self.in_stock else None
+        delivery = self.delivery_date(now)
         return {
             "productId": self.product_id,
             "name": self.name,
@@ -97,7 +105,8 @@ class FakeExecutor:
     """계약대로 동작하는 가짜 실행기. 아래 칸 · 메서드로 상황을 바꾼다."""
 
     items: dict[str, ShopItem] = field(default_factory=lambda: {i.product_id: i for i in default_catalog()})
-    orders: list[Order] = field(default_factory=list)                 # 쇼핑몰에 실제로 들어간 주문
+    # 쇼핑몰에 실제로 들어간 주문. 매장(storeId)마다 따로 둔다 (다른 매장 주문을 결과 근거로 쓰지 않게)
+    orders: defaultdict[int, list[Order]] = field(default_factory=lambda: defaultdict(list))
     received: list[ExecutorCommand] = field(default_factory=list)     # 받은 명령 (같은 명령 재전송 포함)
     reports: list[ExecutorResult] = field(default_factory=list)       # 보낸 결과
 
@@ -123,10 +132,20 @@ class FakeExecutor:
     def set_stock(self, product_id: str, in_stock: bool) -> None:
         self.items[product_id] = replace(self.items[product_id], in_stock=in_stock)
 
+    def set_seller(self, product_id: str, seller_name: str) -> None:
+        self.items[product_id] = replace(self.items[product_id], seller_name=seller_name)
+
+    def set_lead_days(self, product_id: str, lead_days: int) -> None:
+        self.items[product_id] = replace(self.items[product_id], lead_days=lead_days)
+
+    def all_orders(self) -> list[Order]:
+        return [order for orders in self.orders.values() for order in orders]
+
     def confirm_payment(self, order_no: str) -> None:
         """결제 확인이 늦게 끝남: 처리 중이던 주문을 결제 완료 주문으로 바꾼다."""
         paid = self._paid_later.pop(order_no)
-        self.orders = [paid if o.order_no == order_no else o for o in self.orders]
+        for store_id, orders in self.orders.items():
+            self.orders[store_id] = [paid if o.order_no == order_no else o for o in orders]
 
     # ---------- 명령 처리 ----------
 
@@ -168,7 +187,8 @@ class FakeExecutor:
             found = [i.to_summary() for i in self.items.values() if keyword in i.name.lower()]
             return succeeded({"keyword": command.payload.keyword, "products": found})    # 0건도 성공 (빈 목록)
         if isinstance(command, ListOrdersCommand):
-            orders = [o for o in self.orders if o.ordered_at >= command.payload.ordered_from]
+            mine = self.orders.get(command.store_id, [])            # 읽기만 할 때 빈 매장 칸을 만들지 않는다
+            orders = [o for o in mine if o.ordered_at >= command.payload.ordered_from]
             return succeeded({"orders": [o.model_dump(mode="json") for o in orders]})
         if isinstance(command, PlaceOrderCommand):
             return self._place_order(command, now)
@@ -186,6 +206,12 @@ class FakeExecutor:
         # 🚨 가정: 품목이 전부 품절이면 주문서에 승인한 품목을 하나도 담을 수 없으므로 주문하지 않고 SCOPE_MISMATCH
         if not orderable:
             return failed(ResultErrorCode.SCOPE_MISMATCH)
+        # 주문할 품목의 판매자가 바뀌었거나 도착 예정일이 승인 기한보다 늦어졌으면 주문하지 않는다.
+        # 품절 품목은 주문하지 않으므로 비교하지 않는다 (그 품목 때문에 다른 품목 주문까지 막지 않게)
+        for x in orderable:
+            item = self.items[x.product_id]
+            if item.seller_name.strip() != x.seller_name or item.delivery_date(now) > x.deliver_by:
+                return failed(ResultErrorCode.SCOPE_MISMATCH)
         # 🚨 가정: 주문서 금액 = Σ(가격 × 수량) + 상품마다 배송비 한 번 (목업 쇼핑몰 예시 금액과 같은 방식)
         total = sum(self.items[x.product_id].price * x.qty + self.items[x.product_id].shipping_fee for x in orderable)
         if total > command.payload.max_total_amount:
@@ -213,7 +239,7 @@ class FakeExecutor:
                         "delivery_status": None, "paid_amount": None, "items": []}
             )
             self._paid_later[order_no] = paid
-        self.orders.append(order)                                           # 응답이 어떻게 되든 주문은 들어갔다
+        self.orders[command.store_id].append(order)                         # 응답이 어떻게 되든 주문은 들어갔다
 
         if self.lose_next_order_response:
             self.lose_next_order_response = False

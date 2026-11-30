@@ -25,6 +25,7 @@ Python(`ai/tests/test_executor_models.py`)이 이 파일들로 모양을 검증�
 ## 공통
 
 - 키는 camelCase입니다. 값이 없을 수 있는 칸도 키는 항상 있고, 값이 `null`입니다.
+- 실행기는 명령의 `storeId` 매장 것만 처리합니다 (그 매장의 쇼핑몰 계정 · 주문 내역). 결과의 `storeId`는 명령과 같습니다. 다른 매장의 주문을 결과 근거로 쓰지 않습니다.
 - 금액은 원 단위 정수입니다. 시각은 오프셋이 있는 ISO 8601입니다.
 - 수량 · 금액 · ID는 **JSON 정수만** 받습니다. `"2"` · `true` · `2.0`은 바꿔 읽지 않고 거절합니다 (주문 수량을 짐작하지 않기 위해).
 - 결과 `data`의 모양은 [목업 쇼핑몰](../../mock/README.md#목업-쇼핑몰) 응답과 같습니다. Python 테스트가 목업 응답 본문을 그대로 `data` 모델로 읽어서 확인합니다.
@@ -39,11 +40,14 @@ Python(`ai/tests/test_executor_models.py`)이 이 파일들로 모양을 검증�
 | `LOOKUP_PRODUCT` | `{ productId }` | 상품 하나 조회 (주 거래처 지정 상품 확인) |
 | `SEARCH_PRODUCTS` | `{ keyword }` (1 ~ 100자) | 대안 검색 |
 | `LIST_ORDERS` | `{ orderedFrom }` | 이 시각 이후 주문 내역 조회 (중복 주문 확인 · 결과 확인) |
-| `PLACE_ORDER` | `{ executionId, approvalId, items[{ productId, optionId, qty }], maxTotalAmount }` | **최종 주문.** 승인된 실행에만 발급한다 |
+| `PLACE_ORDER` | `{ executionId, approvalId, items[{ productId, optionId, qty, sellerName, deliverBy }], maxTotalAmount }` | **최종 주문.** 승인된 실행에만 발급한다 |
 
 - `expiresAt`은 `issuedAt`보다 뒤여야 합니다. 이 시각이 지난 명령은 실행기가 처리하지 않고 `FAILED` · `EXPIRED`로 돌려줍니다. 재연결 직후에 오래된 명령을 바로 실행하지 않기 위해서입니다.
 - `PLACE_ORDER`
   - `items`는 1줄 이상입니다. `qty`는 1 이상 정수이고, 같은 상품 · 옵션은 한 번만 넣습니다.
+  - 품목마다 승인한 판매자(`sellerName`)와 도착 기한(`deliverBy`, `YYYY-MM-DD` 한국 날짜)을 넣습니다. Spring이 검증한 뒤 로그인 대기 · 명령 전달 사이에 바뀔 수 있어서, 실행기는 **주문 직전에** 주문할 품목(재고 있음)마다 주문서와 다시 비교합니다. 판매자가 다르거나 도착 예정일이 `deliverBy`보다 늦으면 주문하지 않고 `FAILED` · `SCOPE_MISMATCH`로 돌려줍니다. 품절이라 주문하지 않는 품목은 비교하지 않습니다 (그 품목 때문에 다른 품목 주문까지 막지 않게).
+  - 가정: 판매자는 이름으로 구분하고, 앞뒤 공백을 뺀 이름이 같아야 합니다 (목업 쇼핑몰에 판매자 ID가 없음). 실제 쇼핑몰에서 판매자 ID를 얻을 수 있으면 바꿉니다.
+  - 가정: `deliverBy`는 승인할 때 본 도착 예정일을 상한으로 씁니다. Spring이 승인 범위(`approved_scope`)의 어느 값으로 채울지는 발주 실행(#40) Spring 요청에서 맞춥니다.
   - `maxTotalAmount`는 승인한 최종 금액(상품 + 배송비)이고, 1 이상입니다. 실행기는 주문서의 최종 금액이 이 값을 넘거나 품목이 다르면 주문하지 않고 `FAILED` · `SCOPE_MISMATCH`로 돌려줍니다.
   - 실행기는 `items`에 있는 상품 · 옵션 · 수량만 주문합니다. 장바구니에 있던 다른 상품은 함께 결제하지 않습니다 ([도메인 규칙 발주 · 구매](../../docs/rules/domain.md#발주--구매)).
 - 조회 명령의 `payload`에 주문 내용을 실을 수 없습니다. `type`마다 `payload` 모양이 정해져 있습니다.
@@ -70,7 +74,7 @@ Spring이 연결 문제 등으로 같은 `commandId`를 다시 보낼 수 있습
 |---|---|---|---|
 | `SUCCEEDED` | `null` | 있음 | 처리 완료 |
 | `NEEDS_AUTH` | `AUTH_REQUIRED` · `SESSION_EXPIRED` | `null` | 로그인이 필요하다. **거래 불가가 아니다.** 재인증을 기다린다 |
-| `FAILED` | `LOOKUP_ERROR` · `PRODUCT_NOT_FOUND` · `SCOPE_MISMATCH` · `EXPIRED` | `null` | 확실히 처리하지 못했고 주문도 나가지 않았다. `LOOKUP_ERROR`는 품절이 아니므로 나중에 다시 조회한다 |
+| `FAILED` | `LOOKUP_ERROR` · `PRODUCT_NOT_FOUND` · `SCOPE_MISMATCH` · `EXPIRED` | `null` | 확실히 처리하지 못했고 주문도 나가지 않았다. `SCOPE_MISMATCH`는 주문서의 금액 · 품목 · 옵션 · 판매자 · 도착일이 승인 범위와 달라 주문하지 않은 것이다 (다시 승인받는다). `LOOKUP_ERROR`는 품절이 아니므로 나중에 다시 조회한다 |
 | `UNKNOWN` | `RESPONSE_LOST` · `PAYMENT_PENDING` | `RESPONSE_LOST`면 `null`, `PAYMENT_PENDING`이면 결제가 확인되지 않은 주문 | 결과 불명 (**`PLACE_ORDER`에만**). 주문이 나갔을 수 있다. `CHECKING`으로 두고 `LIST_ORDERS`부터 조회한다. 재주문하지 않는다 |
 
 명령마다 올 수 있는 `errorCode`:

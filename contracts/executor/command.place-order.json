@@ -8,8 +8,8 @@
     "executionId": 501,
     "approvalId": 301,
     "items": [
-      { "productId": "P-1001", "optionId": "OPT-WHOLE", "qty": 1 },
-      { "productId": "P-1002", "optionId": "OPT-DEFAULT", "qty": 1 }
+      { "productId": "P-1001", "optionId": "OPT-WHOLE", "qty": 1, "sellerName": "가나다 커피", "deliverBy": "2026-12-02" },
+      { "productId": "P-1002", "optionId": "OPT-DEFAULT", "qty": 1, "sellerName": "가나다 유업", "deliverBy": "2026-12-02" }
     ],
     "maxTotalAmount": 52000
   }

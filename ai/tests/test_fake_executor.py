@@ -23,11 +23,11 @@ MOCK_SHOP = Path(__file__).resolve().parents[2] / "mock" / "mappings" / "shop.js
 NOW = datetime(2026, 11, 30, 10, 0, tzinfo=KST)
 
 
-def command(type_: str, payload: dict, command_id=None, issued_at=NOW, ttl=timedelta(minutes=10)):
+def command(type_: str, payload: dict, command_id=None, issued_at=NOW, ttl=timedelta(minutes=10), store_id=1):
     return COMMAND_ADAPTER.validate_python(
         {
             "commandId": str(command_id or uuid4()),
-            "storeId": 1,
+            "storeId": store_id,
             "type": type_,
             "issuedAt": issued_at.isoformat(),
             "expiresAt": (issued_at + ttl).isoformat(),
@@ -44,18 +44,26 @@ def search(keyword: str):
     return command("SEARCH_PRODUCTS", {"keyword": keyword})
 
 
-def list_orders(ordered_from=NOW - timedelta(days=1)):
-    return command("LIST_ORDERS", {"orderedFrom": ordered_from.isoformat()})
+def list_orders(ordered_from=NOW - timedelta(days=1), store_id=1):
+    return command("LIST_ORDERS", {"orderedFrom": ordered_from.isoformat()}, store_id=store_id)
 
 
-def place(items, max_total=26000, command_id=None):
+SELLERS = {i.product_id: i.seller_name for i in default_catalog()}       # 승인할 때 본 판매자
+DELIVER_BY = NOW.date() + timedelta(days=7)                              # 승인한 도착 기한 (넉넉히)
+
+
+def place(items, max_total=26000, command_id=None, deliver_by=DELIVER_BY, sellers=None, store_id=1):
+    sellers = {**SELLERS, **(sellers or {})}
     payload = {
         "executionId": 501,
         "approvalId": 301,
-        "items": [{"productId": p, "optionId": o, "qty": q} for p, o, q in items],
+        "items": [
+            {"productId": p, "optionId": o, "qty": q, "sellerName": sellers[p], "deliverBy": deliver_by.isoformat()}
+            for p, o, q in items
+        ],
         "maxTotalAmount": max_total,
     }
-    return command("PLACE_ORDER", payload, command_id=command_id)
+    return command("PLACE_ORDER", payload, command_id=command_id, store_id=store_id)
 
 
 BEANS = [("P-1001", "OPT-WHOLE", 1)]                                     # 원두 1개 = 23,000 + 배송비 3,000
@@ -158,7 +166,7 @@ def test_logged_out_needs_auth_for_every_command(executor, code, make):
     result = executor.handle(make(), NOW)
 
     assert (result.status, result.error_code) == (ResultStatus.NEEDS_AUTH, code)
-    assert executor.orders == []
+    assert executor.all_orders() == []
 
 
 def test_order_sent_again_after_login_is_processed(executor):
@@ -171,7 +179,7 @@ def test_order_sent_again_after_login_is_processed(executor):
     result = executor.handle(order, NOW + timedelta(minutes=1))
 
     assert result.status == ResultStatus.SUCCEEDED
-    assert len(executor.orders) == 1
+    assert len(executor.all_orders()) == 1
 
 
 def test_order_sent_again_after_page_error_is_processed(executor):
@@ -199,7 +207,7 @@ def test_expired_command_is_not_processed(executor):
     result = executor.handle(old, old.expires_at)                        # 만료 시각 정각에 도착
 
     assert (result.status, result.error_code) == (ResultStatus.FAILED, ResultErrorCode.EXPIRED)
-    assert executor.orders == []
+    assert executor.all_orders() == []
 
 
 # ---------- 주문 ----------
@@ -221,7 +229,7 @@ def test_same_order_sent_twice_orders_once(executor):
     again = executor.handle(place(BEANS, command_id=command_id), NOW + timedelta(seconds=30))
 
     assert again == first                                                # 처음 결과를 그대로 돌려준다
-    assert len(executor.orders) == 1
+    assert len(executor.all_orders()) == 1
     assert len(executor.received) == 2 and len(executor.reports) == 2
 
 
@@ -239,7 +247,7 @@ def test_price_rise_over_approved_amount_is_scope_mismatch(executor):
     result = executor.handle(place(BEANS, max_total=26000), NOW)
 
     assert (result.status, result.error_code) == (ResultStatus.FAILED, ResultErrorCode.SCOPE_MISMATCH)
-    assert executor.orders == []
+    assert executor.all_orders() == []
 
 
 @pytest.mark.parametrize("max_total, status", [(49000, ResultStatus.SUCCEEDED), (48999, ResultStatus.FAILED)])
@@ -250,6 +258,39 @@ def test_total_is_price_times_qty_plus_one_shipping_fee(executor, max_total, sta
     assert result.status == status
     if status == ResultStatus.SUCCEEDED:
         assert result.data.paid_amount == 49000
+
+
+def test_seller_changed_after_approval_is_scope_mismatch(executor):
+    # Spring 검증 뒤 (로그인 대기 · 명령 전달 사이에) 판매자가 바뀜 → 승인 범위 밖이라 주문하지 않는다
+    executor.set_seller("P-1001", "다른 판매자")
+
+    result = executor.handle(place(BEANS), NOW)
+
+    assert (result.status, result.error_code) == (ResultStatus.FAILED, ResultErrorCode.SCOPE_MISMATCH)
+    assert executor.all_orders() == []
+
+
+@pytest.mark.parametrize("lead_days, status", [(2, ResultStatus.SUCCEEDED), (3, ResultStatus.FAILED)])
+def test_delivery_later_than_approved_deadline_is_scope_mismatch(executor, lead_days, status):
+    # 승인한 도착 기한 = 12-02. 도착 예정일이 12-02 이면 주문, 12-03 으로 늦어지면 주문하지 않는다
+    executor.set_lead_days("P-1001", lead_days)
+
+    result = executor.handle(place(BEANS, deliver_by=NOW.date() + timedelta(days=2)), NOW)
+
+    assert result.status == status
+    assert len(executor.all_orders()) == (1 if status == ResultStatus.SUCCEEDED else 0)
+
+
+def test_out_of_stock_line_is_not_checked_for_seller_or_deadline(executor):
+    # 품절 품목은 주문하지 않으므로 판매자 · 도착 기한을 비교하지 않는다. 주문되는 원두만 범위 안이면 부분 주문
+    executor.set_stock("P-1002", False)
+    executor.set_lead_days("P-1002", 5)                                # 재고가 있었다면 기한(12-01)보다 늦음
+    executor.set_seller("P-1002", "다른 판매자")
+
+    result = executor.handle(place(BEANS_AND_MILK, max_total=52000, deliver_by=NOW.date() + timedelta(days=1)), NOW)
+
+    assert result.status == ResultStatus.SUCCEEDED
+    assert result.data.order_status == OrderStatus.PARTIALLY_ORDERED
 
 
 def test_unavailable_option_is_scope_mismatch(executor):
@@ -278,7 +319,7 @@ def test_all_items_out_of_stock_is_not_ordered(executor):
     result = executor.handle(place(BEANS), NOW)
 
     assert (result.status, result.error_code) == (ResultStatus.FAILED, ResultErrorCode.SCOPE_MISMATCH)
-    assert executor.orders == []
+    assert executor.all_orders() == []
 
 
 def test_lost_response_order_is_found_in_order_list_so_no_reorder(executor):
@@ -290,7 +331,7 @@ def test_lost_response_order_is_found_in_order_list_so_no_reorder(executor):
 
     assert (result.status, result.error_code, result.data) == (ResultStatus.UNKNOWN, ResultErrorCode.RESPONSE_LOST, None)
     assert len(listed) == 1 and listed[0].payment_status == PaymentStatus.PAID
-    assert len(executor.orders) == 1
+    assert len(executor.all_orders()) == 1
 
 
 def test_lost_response_happens_only_once(executor):
@@ -326,11 +367,31 @@ def test_pending_payment_is_unknown_until_confirmed(executor):
 
 def test_order_numbers_never_repeat(executor):
     first = executor.handle(place(BEANS), NOW).data.order_no
-    executor.orders.pop()                                                # 테스트가 주문 내역을 고쳐도
+    executor.orders[1].pop()                                             # 테스트가 주문 내역을 고쳐도
 
     second = executor.handle(place(BEANS), NOW).data.order_no
 
     assert first != second
+
+
+def test_order_list_shows_only_this_stores_orders(executor):
+    executor.handle(place(BEANS, store_id=1), NOW)
+
+    other = executor.handle(list_orders(store_id=2), NOW)
+    assert set(executor.orders) == {1}                                  # 조회만 해서는 매장 칸이 생기지 않는다
+    mine = executor.handle(list_orders(store_id=1), NOW)
+
+    assert other.store_id == 2 and other.data.orders == []              # 다른 매장 주문은 보이지 않는다
+    assert len(mine.data.orders) == 1
+
+
+def test_other_stores_lost_order_is_not_taken_as_mine(executor):
+    # 매장 1 의 주문이 응답 유실 → 매장 2 가 주문 내역을 확인해도 그 주문을 자기 주문 성공으로 보지 않는다
+    executor.lose_next_order_response = True
+    executor.handle(place(BEANS, store_id=1), NOW)
+
+    assert executor.handle(list_orders(store_id=2), NOW).data.orders == []
+    assert len(executor.handle(list_orders(store_id=1), NOW).data.orders) == 1
 
 
 def test_order_list_only_shows_orders_after_ordered_from(executor):
