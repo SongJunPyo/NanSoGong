@@ -163,6 +163,26 @@ public class MenuService {
     }
 
     /**
+     * 지금 기본 메뉴 연결로 POS 메뉴 코드 여러 개를 한 번에 앱 기본 메뉴로 바꾼다 (#99, 수요예측 입력 · 메뉴별 집계).
+     * 판매에 저장된 menu_id 는 저장할 때만 채워져서, 기간 집계는 이 메서드로 지금 연결 기준으로 센다 (#52 ⑤).
+     * 기본 메뉴 연결 = 옵션 코드 "" · MAPPED · 연결된 메뉴가 이 매장의 기본 메뉴 (옵션 연결까지 세면 두 번 세게 된다).
+     * 판매 중지 · 비활성 메뉴도 연결돼 있으면 넣는다 (지난 판매를 세야 해서).
+     *
+     * @param integrationId 판매를 받은 POS 연동. 이 매장의 POS 연동인지는 부르는 쪽이 IntegrationService.checkPosIntegration 으로 확인한다
+     * @return posMenuCode → menuId. 연결 안 됨 · 제외 · 없는 코드는 빠진다. 빈 목록을 받으면 DB 를 부르지 않는다
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Long> resolveBaseMenus(Long storeId, Long integrationId, Collection<String> posMenuCodes) {
+        Set<String> codes = posMenuCodes.stream().filter(Objects::nonNull).collect(Collectors.toSet());
+        if (codes.isEmpty()) {
+            return Map.of();
+        }
+        return posMenuMappingRepository.findMappedBaseMenus(storeId, integrationId, codes).stream()
+                .collect(Collectors.toMap(PosMenuMappingRepository.BaseMenuCode::getPosMenuCode,
+                        PosMenuMappingRepository.BaseMenuCode::getMenuId));
+    }
+
+    /**
      * POS 메뉴 연결(PosMenuMappingService, #94)이 부른다: 이 매장 메뉴들의 이름 · 기본 메뉴/옵션 · 지금 레시피 유무.
      * 없는 번호 · 다른 매장 메뉴는 결과에 없다. 서버 안에서 부르는 함수라 checkOwner 를 하지 않는다 (부르는 쪽이 한다).
      */
