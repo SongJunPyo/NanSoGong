@@ -25,7 +25,7 @@ export function Header({ title, eyebrow, back = true, backTo, settings = false, 
   const navigate = useNavigate()
   return (
     <header
-      className={`sticky top-0 z-30 flex min-w-0 items-center gap-2 bg-woori-tint px-5 lg:border-b lg:border-woori-blue/10 lg:px-8 ${
+      className={`sticky top-0 z-30 flex min-w-0 items-center gap-2 bg-woori-tint px-4 sm:px-5 lg:border-b lg:border-woori-blue/10 lg:px-8 ${
         eyebrow ? 'min-h-[60px] py-2 lg:min-h-20' : 'h-[60px] lg:h-20'
       }`}
     >
@@ -37,13 +37,14 @@ export function Header({ title, eyebrow, back = true, backTo, settings = false, 
       {eyebrow ? (
         <div className="flex min-w-0 flex-col">
           {eyebrow}
-          <h1 className="truncate text-[22px] font-bold text-ink">{title}</h1>
+          <h1 className="truncate text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px]">{title}</h1>
         </div>
       ) : (
-        <h1 className="truncate text-[22px] font-bold text-ink">{title}</h1>
+        <h1 className="truncate text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px]">{title}</h1>
       )}
       {(actions || settings) && (
-        <div className="relative ml-auto flex shrink-0 items-center gap-2">
+        <div className="relative ml-auto flex shrink-0 items-center gap-0 sm:gap-2">
+          {/* 휴대폰은 아이콘 사이 간격을 0 으로 (아이콘마다 누르는 영역 44px 은 그대로) — 제목이 잘리지 않게 */}
           {actions}
           {settings && (
             <>

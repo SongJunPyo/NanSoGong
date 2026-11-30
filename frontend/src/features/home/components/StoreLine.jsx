@@ -1,5 +1,4 @@
 import { useStoreInfo } from '@/features/store/queries'
-import HomeDate from '@/features/home/components/HomeDate'
 
 const seoulTime = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
@@ -12,7 +11,7 @@ function openState(hours, now = new Date()) {
   return { label: '영업 중', open: true }
 }
 
-/** 홈 인사 줄 — 'OO 사장님, 안녕하세요' + 영업 상태 + (휴대폰) 날짜 · 영업시간 */
+/** 홈 인사 줄 — 'OO 사장님, 안녕하세요' + 영업 상태 */
 export default function StoreLine() {
   const { data: store } = useStoreInfo()
   const state = openState(store.hours)
@@ -29,11 +28,11 @@ export default function StoreLine() {
         {state.open && <span aria-hidden="true" className="size-2 animate-pulse rounded-full bg-success" />}
         {state.label}
       </span>
-      {/* 휴대폰: 헤더에서 숨긴 날짜를 영업시간 앞에 ('11.30 월 · 09:00–21:00') */}
-      <span className="flex items-center gap-1.5 text-label text-[#4B5563]">
-        <HomeDate inline />
-        {store.hours && <><span aria-hidden="true" className="sm:hidden">·</span>{store.hours.open}–{store.hours.close}</>}
-      </span>
+      {store.hours && (
+        <span className="text-label text-[#4B5563]">
+          {store.hours.open}–{store.hours.close}
+        </span>
+      )}
     </div>
   )
 }

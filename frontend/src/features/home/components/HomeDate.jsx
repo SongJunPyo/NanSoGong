@@ -1,11 +1,33 @@
+import { Cloud, CloudRain, CloudSnow, Sun } from 'lucide-react'
 import { formatStoreDate } from '@/utils/format'
+import { useWeekForecast } from '@/features/weather/queries'
+
+const WEATHER = {
+  sun: { icon: Sun, label: '맑음', color: 'text-weather-sun' },
+  rain: { icon: CloudRain, label: '비', color: 'text-weather-rain' },
+  cloud: { icon: Cloud, label: '흐림', color: 'text-weather-cloud' },
+  snow: { icon: CloudSnow, label: '눈', color: 'text-weather-cloud' },
+}
 
 /**
- * 홈 날짜
- *   헤더(기본): 넓은 화면에서 오른쪽 위. 좁은 휴대폰에서는 제목('오늘의 매장 운영')이 잘려서 헤더에서는 숨긴다
- *   inline: 휴대폰에서 인사 줄의 영업시간 앞에 붙는 날짜 (sm 이상에서는 헤더에 있으니 숨긴다)
+ * 홈 헤더 날짜 + 오늘 날씨 — 알림 버튼 왼쪽
+ *   휴대폰: 날짜 아래에 날씨를 작게 쌓아 제목('오늘의 매장 운영') 자리를 남긴다 · 넓은 화면: '11.30 월 · ☀ 8°' 한 줄
+ *   날씨는 주간 예보(useWeekForecast)의 첫 칸(오늘). 눌러서 자세히 보는 건 홈 할 일의 날씨 줄이 맡는다
  */
-export default function HomeDate({ inline = false }) {
-  if (inline) return <span className="num text-label font-bold text-ink sm:hidden">{formatStoreDate()}</span>
-  return <span className="num hidden shrink-0 text-[17px] font-bold whitespace-nowrap text-ink sm:inline lg:text-[18px]">{formatStoreDate()}</span>
+export default function HomeDate() {
+  const { data: week } = useWeekForecast()
+  const today = week?.[0]
+  const w = today && (WEATHER[today.w] ?? WEATHER.cloud)
+  return (
+    <span className="flex shrink-0 flex-col items-end leading-tight sm:flex-row sm:items-center sm:gap-2">
+      <span className="num text-[13px] font-bold whitespace-nowrap text-ink sm:text-[17px] lg:text-[18px]">{formatStoreDate()}</span>
+      {w && (
+        <span className="flex items-center gap-1 text-[12px] font-medium whitespace-nowrap text-ink-sub sm:text-label" aria-label={`오늘 날씨 ${w.label} ${today.t}`}>
+          <span aria-hidden="true" className="hidden text-line sm:inline">|</span>
+          <w.icon size={15} aria-hidden="true" className={w.color} />
+          <span className="num" aria-hidden="true">{today.t}</span>
+        </span>
+      )}
+    </span>
+  )
 }
