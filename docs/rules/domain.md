@@ -38,18 +38,25 @@
 | 매출 | `SalesService.saveOrders(storeId, integrationId, List<PosOrder>)` | POS 주문 저장 → `SalesSaveResult`. 맨 앞에서 `checkPosIntegration` 이 실패하면 400, 아무것도 저장하지 않는다. 결과는 새로 저장 · 취소 반영 · 변화 없음 수, 실패한 주문번호. 같은 (`integration_id`, `external_order_id`) 가 다시 오면 새로 저장하지 않고 늘어난 취소 수량만 반영한다 ([판매 → 재고 차감](#판매--재고-차감) 12 ~ 15) |
 | 매출 | `SalesService.getItemForDeduct(salesOrderItemId)` | 차감할 판매 항목 → `SalesDeductTarget` (매장 · 연동 · POS 코드 · 옵션 · 수량 · 취소 수량 · 판매 시각). 없으면 404. **부르는 쪽 트랜잭션 안에서만** 부를 수 있고(밖이면 `IllegalTransactionStateException`), 그 트랜잭션이 끝날 때까지 주문 행을 잠근다 |
 | 매출 | `SalesService.markDeductStatus(salesOrderItemId, status, processingError)` | 차감 결과(`DONE` · `NEEDS_FIX` · `SKIPPED`)를 부르는 쪽 트랜잭션에 함께 기록한다 (트랜잭션 밖이면 `IllegalTransactionStateException`). 단독으로 불려도 주문 행을 먼저 잠근 뒤 상태를 읽어서, 동시에 와도 `DONE` 이후 전환은 거부된다. 바뀐 칸만 저장한다 ([판매 → 재고 차감](#판매--재고-차감) 10 · 17) |
+| 매출 | `SalesService.findItemIdsByDeductStatus(status, afterId, limit)` | 차감 상태별 판매 항목 번호 중 `afterId` 보다 큰 것을 번호 순으로 `limit` 개 (차감 작업이 끝까지 넘겨 보는 용도, 잠그지 않음) |
+| 매출 | `SalesService.findDeductedItemsWithCancel(updatedSince, afterId, limit)` | `DONE` 이고 취소가 있으며 그 뒤에 바뀐 항목 중 번호가 `afterId` 보다 큰 것 → `SalesCanceledItem` (번호 · 누적 취소 수량). 번호 순. 다음 페이지는 마지막 번호를 `afterId` 로 (처음은 0) |
 | 연동 | `IntegrationService.checkPosIntegration(storeId, integrationId)` | 이 매장의 POS 연동(`TOSS_PLACE`)이 아니면(없음 · 다른 매장 · 다른 종류) 400. `status` 는 보지 않는다 (연결 해제 후 데이터 보존 범위 미정) |
 | 연동 | `IntegrationService.getConnections(storeId, IntegrationProvider)` | 매장의 그 종류 연동들의 연결 상태 `List<IntegrationConnectionResponse>` (번호 · 종류 · 상태 · 마지막 동기화 시각, 번호 순). 없으면 빈 목록. 매장 권한은 부르는 쪽이 확인한다 |
 | 메뉴 | `MenuService.resolve(storeId, integrationId, posMenuCode, List<String> optionCodes)` | 그 POS 연동의 연결로 코드 → `menuId` 와 옵션별 `menuId` (못 찾으면 null) |
 | 메뉴 | `RecipeService.usageOf(menuId, List<OptionQty> options, at)` | **메뉴 1개 기준** 품목별 사용량 `Map<itemId, BigDecimal>` |
-| 재고 | `InventoryService.deductForSale(orderItemId)` | `resolve` → `usageOf` × 차감 수량 → 장부 기록 → `deduct_status` 변경 |
+| 메뉴 | `MenuCostService.unitCostsAt(storeId, Collection<Long> itemIds, at)` | 품목별로 `at` 이하 가장 최근 관리 단위 단가 `Map<itemId, BigDecimal>`. 단가 기록이 없거나 다른 매장 품목은 빠진다. 미래부터 적용되는 단가는 쓰지 않는다 |
+| 메뉴 | `MenuCostService.recordManualCost(storeId, itemId, unitCost, effectiveFrom)` | 직접 입력 단가(`MANUAL`) 한 줄을 `item_cost` 에 추가. 값이 비었거나 · 단가가 음수 · `DECIMAL(19,4)` 를 넘거나 · 이 매장 품목이 아니면 400, 같은 품목 · 같은 적용 시각이 이미 있으면 409 (동시에 저장해 DB 에서 겹쳐도 409) |
+| 재고 | `InventoryDeductService.deductForSale(salesOrderItemId)` | `resolve` → `usageOf` × 판매 수량 → 장부 기록(이미 취소된 수량은 환원까지) → `deduct_status` 변경. `DONE` 이면 아무것도 하지 않는다 |
+| 재고 | `InventoryDeductService.applyCancel(salesOrderItemId)` | `DONE` 인 판매의 늘어난 취소 수량만큼 환원 행 추가. 새로 썼으면 true |
+| 재고 | `InventoryStockService.recordReceipt(storeId, itemId, receiptItemId, qty, unitCost, occurredAt)` | 입고 확정 트랜잭션 안에서 장부에 `RECEIPT` +qty(관리 단위)와 관리 단위 단가 `unitCost`(없으면 null)를 기록 → `InventoryTransactionResponse`. 키 `RECEIPT:{receiptItemId}`, 같은 키면 처음 기록을 돌려준다. qty ≤ 0 · 소수 넷째 자리 이상 · 단가 음수 · `DECIMAL(19,4)` 초과 · 다른 매장 품목이면 400. 사용 중지 · 초기 재고 없는 품목도 받는다. **부르는 쪽 트랜잭션 안에서만** (밖이면 `IllegalTransactionStateException`) ([발주 · 입고](#직접-발주--입고-확정)) |
 | 재고 | `InventoryItemService.validateSameStore(storeId, Collection<Long> itemIds)` | 품목이 하나라도 없거나 다른 매장 것이면 400. 사용 중지 여부는 보지 않는다 |
 | 재고 | `InventoryItemService.getItemsByIds(storeId, Collection<Long> itemIds)` | `Map<itemId, InventoryItemResponse>` (이름 · 단위 등). 없거나 다른 매장 품목은 빠진다 |
 | 메뉴 | `RecipeDraftService.context(memberId, storeId)` | AI 레시피 초안 맥락 (#35 ①): 사용 중 품목과 현재 단가(확인되지 않으면 null), 기본 메뉴(옵션 · 판매 중지 제외)별 지금 레시피 |
 | 메뉴 | `RecipeDraftService.validate(memberId, storeId, RecipeDraftValidateRequest)` | AI 초안 검증 (#35 ②): 줄마다 품목 찾기 · 관리 단위로 변환 · 현재 단가. 결과는 요청과 같은 순서 · 개수, 문제는 `reason` 코드. 매장에 없는 재료는 `NEW_ITEM`(ok) 으로 통과. 단가가 없거나 새 재료가 있으면 `totalCost` 는 null. 저장하지 않는다 ([계약 예시](../../contracts/recipe-draft/README.md)) |
 
-- 재고의 품목 메서드는 부르는 쪽이 `checkOwner` 를 이미 했다고 보고 매장 권한을 다시 확인하지 않는다.
-- 매출의 메서드는 서버 안에서만 부른다 (`checkOwner` 없음). `saveOrders` 의 `storeId` · `integrationId` 는 수집 작업이 연동 정보로 정한 값이다. 재고 쪽은 판매 Entity · Repository 를 직접 쓰지 않고 `getItemForDeduct` · `markDeductStatus` 만 부른다.
+- 재고의 품목 메서드 · `recordReceipt` 는 부르는 쪽이 `checkOwner` 를 이미 했다고 보고 매장 권한을 다시 확인하지 않는다. 재고 쪽은 발주 데이터를 읽지 않는다 (발주 쪽이 환산한 수량을 넘긴다).
+- 매출의 메서드는 서버 안에서만 부른다 (`checkOwner` 없음). `saveOrders` 의 `storeId` · `integrationId` 는 수집 작업이 연동 정보로 정한 값이다. 재고 쪽은 판매 Entity · Repository 를 직접 쓰지 않고 `getItemForDeduct` · `markDeductStatus` · `findItemIdsByDeductStatus` · `findDeductedItemsWithCancel` 만 부른다.
+- 단가 이력(`item_cost`)은 메뉴 쪽이 관리한다. 품목 등록 · 수정 API는 구매 단가가 바뀌었을 때만 같은 트랜잭션에서 `recordManualCost` 를 부르고, 현재 단가 사본(`item.unit_cost`)은 품목 쪽이 갱신한다. 두 단가 메서드도 매장 권한은 부르는 쪽이 확인한다.
 - POS 메뉴 연결(`pos_menu_mapping`)은 연동마다 따로 있다. 한 매장에 POS 연동이 둘이면 같은 코드가 연동마다 다른 메뉴일 수 있어서 `resolve` 에 판매를 받은 `integrationId` 를 넘긴다. 판매 저장은 맨 앞에서 `checkPosIntegration` 을 한 번 부르고, 판매 줄마다 다시 확인하지 않는다.
 - `RecipeDraftService` 를 내부 API(`/internal/ai-jobs/{jobId}/…`)에서 부를 때 `memberId` · `storeId` 는 `ai_job` 행에서 꺼낸다 (요청 본문 · 경로의 값을 쓰지 않는다).
 - `usageOf` 는 메뉴 1개 기준만 돌려준다. **수량을 곱하는 일은 `deductForSale` 이 맡는다.** 취소 · 부분 취소가 생겨도 `usageOf` 는 바꾸지 않는다.
@@ -70,11 +77,17 @@
 12. `saveOrders` 는 **주문마다 따로 커밋**한다. 실패한 주문만 되돌리고 `failedOrderIds` 로 돌려준다. 일시적인 실패(DB 연결 끊김 등)는 같은 주문을 다시 보내도 한 번만 저장되므로 그대로 재시도한다. 다시 보내도 매번 실패하거나 저장할 때 값이 바뀌는 값(100자 초과, 음수 금액, 음수 줄 금액, `DECIMAL(19,2)` 초과, 소수 셋째 자리 이하 금액)은 `PosOrder` 를 만들 때 `IllegalArgumentException` 으로 막는다. 끝의 0은 자릿수로 세지 않는다 (`4500.000` 통과, `4500.005` 거부: 반올림되면 재수신 때 같은 줄을 찾지 못한다). 옵션 가격은 음수(사이즈 다운 등)를 받는다.
 13. 같은 (`integration_id`, `external_order_id`) 가 다시 오면 새 행을 만들지 않는다. 받은 줄을 메뉴 코드 · 단가 · 옵션 조합으로 저장된 줄에 맞춰 **`canceled_quantity` 가 늘어난 줄만** 반영한다. 같거나 줄어든 값, 저장된 줄과 맞지 않는 줄(메뉴 · 수량이 바뀜)은 반영하지 않는다. 하나라도 늘었으면 주문의 `status` · `canceled_at` · `source_updated_at` 을 새 값으로 바꾼다.
 14. 다시 온 주문의 `source_updated_at` 이 저장된 값과 같거나 오래됐으면 반영하지 않는다. 어느 한쪽이라도 비어 있으면 13의 "늘어날 때만" 규칙만 적용한다.
-15. 전체 취소도 **줄별 `canceled_quantity`** 로 받는다 (모든 줄 = `quantity`). 주문 `status` 만 보고 환원하지 않는다. 처음 받을 때 이미 취소된 수량은 그대로 저장한다 (차감 수량에서 빠지므로 환원할 것이 없다).
+15. 전체 취소도 **줄별 `canceled_quantity`** 로 받는다 (모든 줄 = `quantity`). 주문 `status` 만 보고 환원하지 않는다. 처음 받을 때 이미 취소된 수량은 그대로 저장한다 (차감할 때 바로 환원한다, 20).
 16. `business_date` 는 `ordered_at` 의 한국 날짜(자정 기준)다. 영업 마감 시각 설정은 미정이다.
 17. 차감 판정: 메뉴의 `resolve` 결과가 `EXCLUDED` 면 `SKIPPED`, `UNMAPPED` 면 `NEEDS_FIX`. `MAPPED` 인데 `usageOf` 결과가 비어 있으면 `NEEDS_FIX` (레시피 없음), 값에 음수가 있으면 `NEEDS_FIX`. `NEEDS_FIX` 에는 `processing_error` 사유를 남긴다. `DONE` 은 다른 상태로 바꾸지 않고, `PENDING` 으로 되돌리지 않는다.
 18. 차감과 취소 반영은 **같은 주문 행을 잠가 차례로** 처리한다. 차감은 주문 행을 먼저 잠근 뒤 판매 항목을 읽는다 (먼저 읽으면 잠금을 기다리는 동안 옛 취소 수량이 남는다). 차감하는 동안 취소 수량이 바뀌지 않는다.
 19. `refunded_amount` (주문 · 항목)는 **아직 채우지 않는다 (0).** 취소는 `canceled_quantity` 로 본다. 취소 · 환불 금액을 매출 집계에 어떻게 넣을지는 [#52](https://github.com/SongJunPyo/NanSoGong/issues/52) 에서 정한다. 데모 데이터(`infra/demo-data/50_sales.sql`)는 이 값을 채우므로, 데모와 실데이터의 집계가 다르게 나올 수 있다.
+20. 장부 모양: 판매 차감(`SALE`)은 **판매 수량 전체**로 쓰고, 취소된 수량은 취소 환원(`CANCEL`) 행으로 쓴다. 차감할 때 이미 취소된 수량이 있으면 같은 트랜잭션에서 바로 환원 행을 쓴다. 그래서 어디까지 환원했는지는 가장 큰 `CANCEL:{id}:{누적취소수량}` 키로 안다 (없으면 0). 예) 라떼 3잔(우유 200ml) 중 1잔 취소 후 차감 → `SALE` −600, `CANCEL:{id}:1` +200.
+21. 환원량 = 판매 차감량 × (지금 누적 취소 − 이미 환원한 누적 취소) / 판매 수량. 전부 취소되면 남은 양을 그대로 되돌려 합이 정확히 0 이 되게 한다. 환원 행은 되돌리는 판매 차감 행(`reversed_inventory_transaction_id`)과 그 행의 단가를 쓴다.
+22. 발생 시각: 판매 차감은 `ordered_at`, 취소 환원은 주문의 `canceled_at` (없거나 판매 시각보다 이르거나 미래면 처리 시각).
+23. 판매가 전부 취소된 뒤 처음 차감하면 장부 없이 `DONE` 이다.
+24. 차감은 판매 저장과 따로 **1분마다 작업(`InventoryDeductJob`)** 이 한다: `PENDING` 을 오래된 것(번호 순)부터 200건 차감하고 (예외가 난 항목은 건너뛰고 그 뒤를 처리), `DONE` 중 최근 7일 안에 바뀐 취소 후보를 번호 순으로 200개씩 끝까지 넘겨 보며 아직 반영하지 않은 것을 환원한다 (한 회차 최대 200건, 남은 것은 다음 회차). 이미 반영한 후보가 앞에 많아도 뒤의 새 취소를 놓치지 않게 하려는 것이다. 작업은 `app.inventory.deduct-job-enabled` (기본 `true`) 로 끄고 켠다. `NEEDS_FIX` 는 1시간마다 번호 순으로 **끝까지** 다시 시도한다 (메뉴 연결 · 레시피를 고치면 그때 차감된다). 고치지 않은 항목이 앞에 많아도 다른 판매 · 다른 매장의 재시도가 밀리지 않게 하려는 것이다. 판매 항목마다 따로 커밋하고, 실패한 항목은 상태가 그대로라 다음 회차에 다시 한다.
+25. 판매 차감의 단가(`unit_cost`)는 판매 시각(`ordered_at`)의 관리 단위 단가다 (`MenuCostService.unitCostsAt`). 단가 기록이 없는 품목은 비워 두고 차감은 그대로 한다. 취소 환원은 21 처럼 판매 차감 행의 단가를 쓴다.
 
 ## 재고 계산
 
@@ -105,6 +118,17 @@
 
 16. `reorder_point` 는 에이전트가 산정하는 값이라(구현-3-3) 사용자 입력 API로 바꾸지 않는다. 소비기한은 입고분(`receipt_item`) 기능이 생긴 뒤 재고 현황에 더한다.
 
+## 품목 구매 단가
+
+품목 등록 · 수정(`POST` · `PUT /api/stores/{storeId}/inventory-items…`)에서 구매 단가를 받아 원가 계산에 쓰는 관리 단위 단가로 바꾼다 (#91).
+
+1. 요청의 `packPrice` 는 구매 단위 1개 가격이다 (원 단위 정수, 0 이상, 12자리까지). 구매 단가 자체는 저장하지 않는다.
+2. 포장 규격(`packSize`) 없이 `packPrice` 를 보내면 400 ("포장 규격을 먼저 넣어 주세요"). 아무것도 저장하지 않는다.
+3. 관리 단위 단가 = `packPrice` ÷ `packSize` (소수 넷째 자리 반올림). 예) 원두 1봉(1000g) 25,000원 → 1g 25원. 수정할 때는 요청의 새 `packSize` 로 계산한다.
+4. 계산한 단가가 지금 단가(`item.unit_cost`)와 다를 때만 같은 트랜잭션에서 `recordManualCost` 로 단가 이력(`MANUAL`)을 남기고 `item.unit_cost` 사본을 갱신한다. 같으면 이력을 늘리지 않는다. 적용 시작은 서버 저장 시각이다 (요청으로 받지 않는다).
+5. `packPrice` 를 보내지 않으면 단가는 그대로다. 수정(`PUT`)의 "비운 칸은 지운다"의 예외다. 포장 규격만 바꾸거나 지워도 관리 단위 단가는 그대로다. 단가 이력은 지우거나 고치지 않는다.
+6. 응답의 `unitCost` 는 저장된 관리 단위 단가, `packPrice` 는 `unitCost` × `packSize` 를 원 단위로 반올림한 값이다. 둘 중 하나가 없으면 `packPrice` 는 null 이다.
+
 ## 발주 · 구매
 
 1. 예측 · 재고 · 미입고 · 배송 기간으로 **Spring이 필요량을 계산**한다. 데이터가 없는 것(동기화 실패 · 미수신)을 실제 0으로 처리하지 않는다.
@@ -126,6 +150,23 @@
 - **정상 입고가 확인된 수량만** 재고에 반영한다.
 - 대기가 끝나거나 연결이 끊겼다고 이미 보낸 주문이 취소된 것은 아니다.
 
+## 직접 발주 · 입고 확정
+
+UF-13 직접 주문 등록, UF-14 1 ~ 3단계다. API는 `POST /api/stores/{storeId}/purchase-orders`(직접 발주 등록) · `GET …/purchase-orders`(목록, `?status=`) · `GET …/purchase-orders/{id}`(상세) · `POST …/purchase-orders/{id}/receipts`(입고 확정)다. 모두 `checkOwner` 를 먼저 한다.
+
+1. 수량 단위: 발주 · 입고는 **구매 단위**(팩), 재고는 **관리 단위**(ml). 재고에 더할 양 = `normal_qty` × `units_per_order` (소수 셋째 자리 반올림). 환산은 발주 쪽이 하고 `recordReceipt` 는 관리 단위로 받는다.
+2. `units_per_order` · `purchase_unit` 은 발주 등록 때 받은 값, 없으면 품목의 `pack_size` · `purchase_unit` 사본이다. 둘 다 없으면 400. 발주 당시 값을 남겨서 나중에 포장이 바뀌어도 그 발주의 환산은 그대로다.
+3. 거래처: 요청에 `supplierId` 또는 `supplierName`. 둘 다 있으면 `supplierId`. 다른 매장 거래처면 400. 이름이면 그 매장에서 같은 이름을 찾고, 없으면 `REGISTERED` · `MANUAL` 로 만든다.
+4. 직접 발주의 `workflow_key` 는 `MANUAL:{storeId}:{Idempotency-Key}` 다 (칸이 전역 UNIQUE 라 매장 번호를 넣는다, 64자 이하). 같은 키로 다시 보내면 새로 만들지 않고 처음 발주를 돌려준다. 같은 매장의 직접 발주 등록은 advisory lock 으로 한 번에 하나씩 처리한다 (같은 키 동시 요청 · 같은 이름 거래처 중복 생성 방지). 헤더가 없으면 서버가 키를 만들므로 중복을 막지 못한다.
+5. 직접 발주 상태: 발주 `REQUESTED`, 줄 `ORDERED`, 결제 `UNKNOWN` (밖에서 주문 · 결제했지만 앱이 확인하지 않음, 확인 없이 `PAID` 금지). `approval_id` 는 NULL. 금액은 서버가 계산한다: 줄 금액 = 수량 × 단가(원 단위 아래 둘째 자리 반올림), `subtotal` = 줄 금액 합, `total_amount` = `subtotal` + 배송비. 주문 시각이 없으면 지금, 미래면 400.
+6. 입고 확정 중복 방지: `Idempotency-Key` 헤더 → 줄마다 `receipt_item.idempotency_key = RECEIPT:{키}:{purchaseOrderItemId}`, 장부 키 `RECEIPT:{receiptItemId}`. 같은 키 · 같은 줄로 다시 보내면 처음 입고 확인으로 결과를 돌려준다 (`replayed = true`, 줄 상태 · 남은 수량은 지금 값). 같은 키를 다른 내용으로 쓰면 409: 이 발주에서 그 키로 확정한 줄 전체와 요청 줄이 정확히 같고, 줄마다 도착 · 정상 · 파손 · 오배송 수량도 같아야 재요청이다 (예: [A, B] 확정 뒤 [A], [A] 확정 뒤 [B], 정상 8 → 9 는 모두 409). 도착 시각 · 소비기한 · 메모는 비교하지 않는다. 화면은 수량을 고치면 새 키를 만들고, 같은 키는 응답을 받지 못해 똑같이 다시 보낼 때만 쓴다. 헤더가 없으면 서버가 키를 만든다.
+7. 검증: `arrived = normal + damaged + wrong` (파손 · 오배송이 없으면 0), 도착 > 0, 나머지는 0 이상, `arrived ≤ 남은 수량(주문 − 이전 도착 합)`, 도착 시각은 미래 아님. 같은 줄을 두 번 넣거나 다른 발주의 줄이면 400. 한 번에 여러 줄이면 하나라도 틀리면 전부 400 이고 아무것도 저장하지 않는다.
+8. 상태 갱신: 줄은 도착 합 = 주문 → `RECEIVED`, 일부 → `PARTIALLY_RECEIVED`. 발주는 모든 줄 `RECEIVED` → `RECEIVED`, 아니면 `PARTIALLY_RECEIVED`. 파손 · 오배송도 "도착"으로 센다 (정정 · 보류 수량 후속 전환은 범위 밖). `RECEIVED` · `CLOSED` · `CANCELED` 발주와 `RECEIVED` · `REJECTED` · `CLOSED_REMAINING` 줄은 더 받지 않는다 (400).
+9. 장부 발생 시각은 `arrived_at`, 없으면 `confirmed_at` 이다 (`arrived_at` 칸에도 같은 값을 넣는다).
+10. 입고 확정은 발주 행을 `FOR UPDATE` 로 잠근 뒤 재요청 확인 · 남은 수량 검사를 한다. 동시에 두 번 확정해도 남은 수량을 넘지 않고, 같은 키의 재요청은 앞 요청의 결과를 본다.
+11. 정상 수량이 0 인 줄은 입고 확인만 남기고 재고 반영을 건너뛴다. 사용 중지 · 초기 재고 없는 품목도 받는다 (장부는 남기고, 기준점 이전 기록은 계산에서 빠진다: [재고 계산](#재고-계산) 3).
+12. 입고 장부 단가(`inventory_transaction.unit_cost`) = 발주 단가(`unit_price`) ÷ `units_per_order` (관리 단위 1당, 소수 넷째 자리 반올림). 예) 우유 1팩(1000ml) 2,500원 → 2.5. 단가 이력(`item_cost`)에 입고 단가(`RECEIPT_PRICE`)를 남기는 것은 아직 하지 않는다 (메뉴 쪽 계약이 `MANUAL` 만 있다, [#72](https://github.com/SongJunPyo/NanSoGong/issues/72)). 소비기한(`expiry_date`)은 저장만 한다 (입고분별 잔량 관리는 범위 밖).
+
 ## 쿠폰
 
 - 쿠폰 조건은 AI가 제안하고, 서버가 예산 · 마진 · 제외 조건 · 재고 · 기존 쿠폰과의 충돌을 검증한다.
@@ -139,6 +180,14 @@
 - AI 레시피는 초안이다. 사용자가 확인하고 추가/저장을 고르면 서버가 품목 · 단위 · 원가를 다시 검증한 뒤 운영 레시피로 반영한다. 별도의 승인 대기는 만들지 않는다.
 - 신규 재료 단가처럼 확인되지 않은 수치를 만들어 넣지 않는다.
 - 앱에 메뉴를 등록했다고 POS 판매를 시작하거나 자동 발주로 이어가지 않는다.
+- 레시피는 저장할 때마다 통째로 바꾼다. 기존 행은 지우지 않고 닫아서(`valid_to`) 지난 판매가 그때 레시피로 계산되게 한다.
+- 레시피는 저장 시각부터 적용한다(`valid_from`). 단, 메뉴(또는 옵션)의 **첫 레시피**(닫힌 행도 없을 때)는 1970-01-01(`Instant.EPOCH`)부터 적용해서 저장 전에 팔린 판매에도 쓴다. 신메뉴가 POS 에서 먼저 팔리고 레시피를 나중에 넣어도 `NEEDS_FIX` 재시도에서 차감되고, 지난 날짜 원가도 계산된다. 지웠다가 다시 넣은 옵션 레시피는 첫 레시피가 아니다. 이미 `DONE` 인 판매는 다시 차감하지 않는다.
+- 판매 차감이 빈 결과 · 음수 사용량을 받지 않게 저장할 때 막는다 (판매 차감의 판정은 [판매 → 재고 차감](#판매--재고-차감)).
+  - 기본 메뉴 레시피는 재료가 한 줄 이상이어야 한다. 빈 목록이면 400. 재고를 쓰지 않는 메뉴는 POS 메뉴 연결에서 '제외'로 둔다.
+  - 기본 메뉴 레시피에는 전체 주문(`ALL`) 줄이 한 줄 이상 있어야 한다. 주문 유형 전용 줄만 있으면 400 (`usageOf` 가 `ALL` 줄만 읽는 동안 그대로 두면 판매가 모두 `NEEDS_FIX` 가 된다).
+  - 옵션 레시피는 기본 레시피 대비 증감량이다. 빈 목록으로 저장하면 옵션 레시피를 지운다 (재료 변화 없음).
+  - 기본 레시피 + 옵션 1개를 주문 유형(매장 / 포장 · 배달)마다 더해 음수가 되는 품목이 있으면 400. 옵션을 저장할 때는 지금 기본 레시피와, 기본 레시피를 저장할 때는 지금 옵션들과 맞춰 본다. 0이 되는 것은 된다 (예: 디카페인 변경의 원두 −18).
+  - 옵션 여러 개 · 수량 2 이상을 함께 고른 판매에서 생기는 음수는 저장할 때 막을 수 없어서 판매 차감이 `NEEDS_FIX` 로 둔다.
 
 ## 입출금 조회
 

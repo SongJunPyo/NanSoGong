@@ -109,7 +109,7 @@ export default function ItemDetailPage() {
           실사 등록
         </Button>
         {low ? (
-          <Button to="/orders/recommendation">{item.draft ? `AI 발주안 · ${qtyText(item.draft.qty)}` : '발주 추천'}</Button>
+          <Button to={`/orders/recommendation?items=${item.id}`}>{item.draft ? `AI 발주안 · ${qtyText(item.draft.qty)}` : '발주 추천'}</Button>
         ) : (
           <Button variant={info.state === 'expiring' ? 'primary' : 'outline'} to={`/inventory/adjust/discard?item=${item.id}`}>
             폐기 등록

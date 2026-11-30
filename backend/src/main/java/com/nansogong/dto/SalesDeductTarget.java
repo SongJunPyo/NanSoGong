@@ -10,7 +10,7 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * 재고 차감(InventoryService.deductForSale)에 넘기는 판매 항목 1줄 (SalesService.getItemForDeduct).
+ * 재고 차감(InventoryDeductService.deductForSale)에 넘기는 판매 항목 1줄 (SalesService.getItemForDeduct).
  * 재고 쪽은 판매 Entity · Repository 를 직접 쓰지 않고 이 값만 쓴다.
  *
  * @param integrationId     주문을 수집한 POS 연동. resolve(storeId, integrationId, …) 에 넘긴다
@@ -20,6 +20,7 @@ import java.util.List;
  * @param quantity          판매 수량
  * @param canceledQuantity  지금까지 누적 취소 수량
  * @param orderedAt         판매 시각. usageOf(…, at) 에 넘겨 그때 레시피로 계산한다
+ * @param canceledAt        주문의 마지막 취소 시각 (취소가 없으면 null). 취소 환원의 발생 시각으로 쓴다
  * @param orderType         주문 유형 (매장 · 포장 레시피 구분이 생기면 쓴다)
  */
 public record SalesDeductTarget(
@@ -32,13 +33,14 @@ public record SalesDeductTarget(
         int quantity,
         int canceledQuantity,
         Instant orderedAt,
+        Instant canceledAt,
         SalesOrderType orderType,
         SalesDeductStatus deductStatus
 ) {
     public static SalesDeductTarget of(SalesOrderItem item, SalesOrder order) {
         return new SalesDeductTarget(item.getId(), item.getStoreId(), order.getIntegrationId(), item.getPosMenuCode(),
                 item.getMenuId(), List.copyOf(item.getOptions()), item.getQuantity(), item.getCanceledQuantity(),
-                order.getOrderedAt(), order.getOrderType(), item.getDeductStatus());
+                order.getOrderedAt(), order.getCanceledAt(), order.getOrderType(), item.getDeductStatus());
     }
 
     /** 차감할 수량 = 판매 − 취소 (domain.md 판매 → 재고 차감 5) */

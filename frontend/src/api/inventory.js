@@ -59,6 +59,17 @@ export async function receiveInventoryItem(storeId, id, { qty, receivedAt, expir
 }
 
 /**
+ * 발주 승인 — 앱에서 보낸 발주 수량을 '입고 예정'으로 표시한다 (재고 카드가 '입고 예정'이 되어 같은 품목을 또 발주하지 않게)
+ *   직접 부르지 말고 api/purchase.js 의 approveRecommendation 을 거친다
+ */
+export async function markIncoming(storeId, id, { qty, arriveDays }) {
+  return replaceItem(storeId, id, (item) => ({
+    ...item,
+    incoming: { qty: (item.incoming?.qty ?? 0) + qty, arriveDays: Math.min(item.incoming?.arriveDays ?? arriveDays, arriveDays) },
+  }))
+}
+
+/**
  * 실사 — 실제로 센 '쓸 수 있는' 수량(구매 단위)으로 맞춘다
  *   실사 화면과 같은 기준: 소비기한이 지난 입고분은 세지 않고 그대로 둔다 (폐기 등록에서 따로 뺀다)
  *   적으면 오래된 입고분부터 줄이고(먼저 쓴 것으로 본다), 많으면 차이만큼 실사 입고분을 더한다
