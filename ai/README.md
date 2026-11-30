@@ -89,7 +89,7 @@ pytest
 ```
 
 - 작업 등록부 · 체크포인트 테스트는 testcontainers 로 Postgres 17 컨테이너를 띄운다 → **Docker Desktop 이 켜져 있어야 한다.** Docker 가 없으면 내 PC 에서는 그 테스트만 건너뛰고, CI(`CI=true`)에서는 실패한다
-- 실제 모델 · 실제 Spring · 실제 LangSmith 를 부르지 않는다 (`tests/fakes.py`, `tests/test_tracing.py`)
+- 실제 모델 · 실제 Spring · 실제 LangSmith · 실제 쇼핑몰을 부르지 않는다 (`tests/fakes.py`, `tests/test_tracing.py`, 가짜 실행기 `tests/fake_executor.py`)
 
 ## 작업 API (Spring → Python)
 
