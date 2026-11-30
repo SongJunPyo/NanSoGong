@@ -1,0 +1,190 @@
+package com.nansogong;
+
+import com.nansogong.model.AgentJob;
+import com.nansogong.model.AgentJobType;
+import com.nansogong.model.Member;
+import com.nansogong.model.Store;
+import com.nansogong.repository.AgentJobRepository;
+import com.nansogong.repository.MemberRepository;
+import com.nansogong.repository.StoreRepository;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * 신메뉴 추천 (#133) 중 실제 커밋이 필요한 흐름: 작업 시작(작업 행을 따로 커밋 → 가짜 Python POST /jobs) · 메뉴 추가하기 동시 요청 · 실패 시 되돌리기.
+ * @Transactional 없이 실제로 커밋한다. 회원 · 매장은 테스트마다 새로 만든다.
+ */
+@SpringBootTest(properties = "app.internal.token=" + NewMenuSuggestStartFlowTest.INTERNAL)
+@Import(TestcontainersConfig.class)
+class NewMenuSuggestStartFlowTest {
+
+    static final String TOKEN = "test-ai-service-token";
+    static final String INTERNAL = "test-internal-token";
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final FakeAiService AI = new FakeAiService();
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        registry.add("app.ai-service.base-url", AI::baseUrl);
+        registry.add("app.ai-service.token", () -> TOKEN);
+    }
+
+    @AfterAll
+    static void stop() {
+        AI.stop();
+    }
+
+    @Autowired WebApplicationContext context;
+    @Autowired MemberRepository memberRepository;
+    @Autowired StoreRepository storeRepository;
+    @Autowired AgentJobRepository agentJobRepository;
+    @Autowired JdbcTemplate jdbc;
+
+    MockMvc mvc;
+    Long memberId, storeId;
+    String base;
+
+    @BeforeEach
+    void setUp() {
+        AI.reset();
+        mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        memberId = memberRepository.save(Member.create("s" + UUID.randomUUID().toString().substring(0, 20), "hash", "사장", "010-0000-0000")).getId();
+        storeId = storeRepository.save(Store.create(memberId, "%09d4".formatted(memberId), "시작카페", "사장", LocalDate.of(2026, 1, 1))).getId();
+        base = "/api/stores/" + storeId + "/menus";
+    }
+
+    @Test
+    void 시작하면_202_Python에_업무_키와_focus를_넘기고_진행_중이면_그_작업을_200으로() throws Exception {
+        long jobId = jobId(user(post(base + "/new-menu-suggestions"), "{\"focus\":\"  겨울 따뜻한 음료 \"}")
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.jobType").value("NEW_MENU_SUGGEST")));
+        assertThat(AI.calls.get()).isEqualTo(1);
+        JsonNode sent = JSON.readTree(AI.bodies.get(0));
+        assertThat(sent.get("jobType").asString()).isEqualTo("NEW_MENU_SUGGEST");
+        assertThat(sent.get("workflowKey").asString()).isEqualTo("new-menu:store:" + storeId);
+        assertThat(sent.at("/input/focus").asString()).isEqualTo("겨울 따뜻한 음료");      // 앞뒤 공백 제거
+
+        long again = jobId(user(post(base + "/new-menu-suggestions"), "{}").andExpect(status().isOk()));
+        assertThat(again).isEqualTo(jobId);
+        assertThat(AI.calls.get()).isEqualTo(1);
+    }
+
+    @Test
+    void focus_가_없거나_비어_있으면_null_로_넘기고_100자를_넘으면_400() throws Exception {
+        user(post(base + "/new-menu-suggestions"), "{\"focus\":\"" + "가".repeat(101) + "\"}").andExpect(status().isBadRequest());
+        assertThat(AI.calls.get()).isZero();
+        user(post(base + "/new-menu-suggestions"), "{\"focus\":\"   \"}").andExpect(status().isAccepted());
+        assertThat(JSON.readTree(AI.bodies.get(0)).at("/input/focus").isNull()).isTrue();
+    }
+
+    @Test
+    void 메뉴_추가하기를_동시에_눌러도_메뉴는_하나만_생긴다() throws Exception {
+        Long beanId = item("원두", "G", "25");
+        long suggestionId = suggestion(beanId);
+        String body = "{\"menu\":{\"name\":\"아인슈페너\",\"category\":\"커피\",\"price\":5500},\"items\":[{\"itemId\":%d,\"quantity\":18}]}".formatted(beanId);
+
+        CountDownLatch go = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<MvcResult>> results = new ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                results.add(pool.submit(() -> {
+                    go.await();
+                    return user(post(base + "/new-menu-suggestions/" + suggestionId + "/menus"), body).andReturn();
+                }));
+            }
+            go.countDown();
+            List<Integer> statuses = new ArrayList<>();
+            for (Future<MvcResult> r : results) {
+                statuses.add(r.get().getResponse().getStatus());
+            }
+            assertThat(statuses).containsExactlyInAnyOrder(201, 200);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM menu WHERE store_id = ? AND name = '아인슈페너'", Long.class, storeId)).isEqualTo(1L);
+    }
+
+    @Test
+    void 레시피_저장이_실패하면_메뉴도_저장되지_않는다() throws Exception {
+        Long beanId = item("원두", "G", "25");
+        long suggestionId = suggestion(beanId);
+        user(post(base + "/new-menu-suggestions/" + suggestionId + "/menus"),
+                "{\"menu\":{\"name\":\"아인슈페너\",\"category\":\"커피\",\"price\":5500},\"items\":[{\"itemId\":%d,\"quantity\":-1}]}".formatted(beanId))
+                .andExpect(status().isBadRequest());                                         // 기본 메뉴 사용량은 양수
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM menu WHERE store_id = ?", Long.class, storeId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT added_menu_id FROM suggestion WHERE suggestion_id = ?", Long.class, suggestionId)).isNull();
+    }
+
+    // ---- 도우미 ----
+
+    /** Python 처럼 신메뉴 작업을 만들고 내부 API 로 제안을 저장한다 */
+    private long suggestion(Long beanId) throws Exception {
+        Long jobId = agentJobRepository.save(AgentJob.create(storeId, memberId, AgentJobType.NEW_MENU_SUGGEST, "new-menu:store:" + storeId,
+                Map.of(), Instant.now().plus(Duration.ofMinutes(5)))).getId();
+        String body = """
+                {"workflowKey":"new-menu:store:%d","suggestionType":"MENU","title":"신메뉴 추천: 아인슈페너",
+                 "payload":{"menuName":"아인슈페너","category":"커피","lines":[{"itemId":%d,"itemName":"원두","quantity":"18","unit":"G"}],
+                            "description":"설명","reason":"이유","keywords":[]},
+                 "evidence":{"dataGaps":[]}}
+                """.formatted(storeId, beanId);
+        String saved = mvc.perform(post("/internal/ai-jobs/" + jobId + "/suggestions").header("X-Internal-Token", INTERNAL)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return JSON.readTree(saved).get("suggestionId").asLong();
+    }
+
+    private Long item(String name, String unit, String cost) {
+        Long id = jdbc.queryForObject("INSERT INTO item (store_id, name, item_type, unit) VALUES (?, ?, 'INGREDIENT', ?) RETURNING item_id",
+                Long.class, storeId, name, unit);
+        jdbc.update("INSERT INTO item_cost (store_id, item_id, unit_cost, effective_from, source, created_at) VALUES (?, ?, ?, ?, 'MANUAL', now())",
+                storeId, id, new BigDecimal(cost), Timestamp.from(Instant.now().minus(Duration.ofDays(1))));
+        return id;
+    }
+
+    private long jobId(ResultActions result) throws Exception {
+        return JSON.readTree(result.andReturn().getResponse().getContentAsString()).get("jobId").asLong();
+    }
+
+    private ResultActions user(MockHttpServletRequestBuilder request, String body) throws Exception {
+        return mvc.perform(request.contentType(MediaType.APPLICATION_JSON).content(body)
+                .with(jwt().jwt(j -> j.subject(String.valueOf(memberId)))));
+    }
+}

@@ -326,6 +326,7 @@ erDiagram
 | 메뉴·레시피 | [`pos_menu_mapping`](#pos_menu_mapping) | POS 메뉴·옵션 ↔ 앱 메뉴·옵션 연결 |
 | 메뉴·레시피 | `menu_category` | 메뉴 카테고리 이름의 상위 분류(음료·푸드)와 시즌 여부 (V202611302200) |
 | 메뉴·레시피 | `menu_price_history` | 앱에서 바꾼 메뉴 판매가 기록 (V202611302200) |
+| 메뉴·레시피 | `menu_setting` | 매장별 메뉴 설정. 신메뉴 추천 판매가의 목표 원가율 (V202611302300) |
 | 재고·원가 | [`item`](#item) | 재고 품목 (원재료·포장재) |
 | 재고·원가 | [`item_cost`](#item_cost) | 품목 단가 이력 (적용 시점 관리) |
 | 재고·원가 | [`inventory_transaction`](#inventory_transaction) | 재료별 재고 변동 장부와 판매 원가 사본 |

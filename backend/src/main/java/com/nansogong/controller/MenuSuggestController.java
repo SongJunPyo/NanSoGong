@@ -1,0 +1,83 @@
+package com.nansogong.controller;
+
+import com.nansogong.dto.AgentJobResponse;
+import com.nansogong.dto.MenuResponse;
+import com.nansogong.dto.MenuSettingRequest;
+import com.nansogong.dto.MenuSettingResponse;
+import com.nansogong.dto.NewMenuAddRequest;
+import com.nansogong.dto.NewMenuSuggestStartRequest;
+import com.nansogong.dto.NewMenuSuggestionResponse;
+import com.nansogong.dto.NewMenuSuggestionSummary;
+import com.nansogong.service.AgentJobStartService;
+import com.nansogong.service.MenuSuggestService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+/** AI 신메뉴 추천 (#133, UF-16 2~5단계) · 메뉴 설정(목표 원가율). 토큰 필요, 내 매장만 */
+@RestController
+@RequestMapping("/api/stores/{storeId}/menus")
+@RequiredArgsConstructor
+public class MenuSuggestController {
+
+    private final MenuSuggestService menuSuggestService;
+
+    /**
+     * 추천 시작: 새로 시작하면 202, 같은 매장의 추천이 진행 중이면 그 작업을 200 으로.
+     * 진행은 GET /api/stores/{storeId}/agent/jobs/{jobId}, 끝나면 아래 목록 · 상세로 본다.
+     */
+    @PostMapping("/new-menu-suggestions")
+    public ResponseEntity<AgentJobResponse> start(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                                  @Valid @RequestBody(required = false) NewMenuSuggestStartRequest request) {
+        AgentJobStartService.Started started = menuSuggestService.start(memberId(jwt), storeId, request == null ? null : request.focus());
+        return ResponseEntity.status(started.created() ? HttpStatus.ACCEPTED : HttpStatus.OK).body(started.job());
+    }
+
+    /** 추천 목록 (최근 것부터) */
+    @GetMapping("/new-menu-suggestions")
+    public List<NewMenuSuggestionSummary> list(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
+        return menuSuggestService.list(memberId(jwt), storeId);
+    }
+
+    /** 추천 상세: 근거 · 레시피 초안 · 지금 단가로 계산한 원가 · 추천 판매가 */
+    @GetMapping("/new-menu-suggestions/{suggestionId}")
+    public NewMenuSuggestionResponse detail(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long suggestionId) {
+        return menuSuggestService.detail(memberId(jwt), storeId, suggestionId);
+    }
+
+    /** 메뉴 추가하기: 처음 추가하면 201, 같은 추천으로 이미 추가했으면 그 메뉴를 200 으로 */
+    @PostMapping("/new-menu-suggestions/{suggestionId}/menus")
+    public ResponseEntity<MenuResponse> addMenu(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long suggestionId,
+                                                @Valid @RequestBody NewMenuAddRequest request) {
+        MenuSuggestService.Added added = menuSuggestService.addMenu(memberId(jwt), storeId, suggestionId, request);
+        return ResponseEntity.status(added.created() ? HttpStatus.CREATED : HttpStatus.OK).body(added.menu());
+    }
+
+    /** 메뉴 설정 (목표 원가율). 정하지 않았으면 기본값과 isDefault = true */
+    @GetMapping("/settings")
+    public MenuSettingResponse setting(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
+        return menuSuggestService.getSetting(memberId(jwt), storeId);
+    }
+
+    @PutMapping("/settings")
+    public MenuSettingResponse updateSetting(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                             @Valid @RequestBody MenuSettingRequest request) {
+        return menuSuggestService.updateSetting(memberId(jwt), storeId, request.targetCostRate());
+    }
+
+    private Long memberId(Jwt jwt) {
+        return Long.valueOf(jwt.getSubject());
+    }
+}

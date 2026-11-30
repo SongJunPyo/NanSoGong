@@ -126,6 +126,11 @@ public class Suggestion {
         return s;
     }
 
+    /** 이 메뉴 제안으로 앱 메뉴를 추가했다 (신메뉴 추천 '메뉴 추가하기', #133). 한 제안에 한 번만: 이미 있으면 부르는 쪽이 막는다 */
+    public void markMenuAdded(Long menuId) {
+        this.addedMenuId = menuId;
+    }
+
     /** 아직 결정 전인 버전이면 새 버전으로 대체됨 처리 (승인 · 반려 등 결정된 버전은 그대로 둔다) */
     public void supersedeIfUndecided() {
         if (status == SuggestionStatus.PENDING || status == SuggestionStatus.ON_HOLD || status == SuggestionStatus.NEEDS_FIX) {

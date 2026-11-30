@@ -70,6 +70,20 @@ public class RecipeService {
      */
     @Transactional
     public RecipeResponse saveRecipe(Long memberId, Long storeId, Long menuId, RecipeSaveRequest request) {
+        return save(memberId, storeId, menuId, request, RecipeDraftService.draftWorkflowKey(menuId));
+    }
+
+    /**
+     * 신메뉴 추천으로 만든 메뉴의 첫 레시피 저장 (#133, 추천 메뉴 바로 추가가 같은 트랜잭션에서 부른다).
+     * 규칙은 saveRecipe 와 같고, 연결할 제안이 그 메뉴의 레시피 초안이 아니라 신메뉴 추천(new-menu:store:{storeId})인 것만 다르다.
+     */
+    @Transactional
+    public RecipeResponse saveNewMenuRecipe(Long memberId, Long storeId, Long menuId, RecipeSaveRequest request) {
+        return save(memberId, storeId, menuId, request, RecipeDraftService.newMenuWorkflowKey(storeId));
+    }
+
+    /** linkWorkflowKey: suggestionId 가 있을 때 그 제안이 가져야 하는 업무 키 */
+    private RecipeResponse save(Long memberId, Long storeId, Long menuId, RecipeSaveRequest request, String linkWorkflowKey) {
         storeService.checkOwner(memberId, storeId);
         // 메뉴 행을 잠근다: 같은 메뉴를 동시에 저장해도 '닫기 → 새로 넣기'가 한 번에 하나씩만 돌아서 열린 레시피가 2벌이 되지 않는다
         Menu menu = menuRepository.findByIdAndStoreIdForUpdate(menuId, storeId)
@@ -88,7 +102,7 @@ public class RecipeService {
             if (menu.isOption()) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "옵션 레시피에는 AI 초안을 연결할 수 없어요");
             }
-            agentSuggestionService.checkLinkable(storeId, suggestionId, SuggestionType.MENU, RecipeDraftService.draftWorkflowKey(menuId));
+            agentSuggestionService.checkLinkable(storeId, suggestionId, SuggestionType.MENU, linkWorkflowKey);
         }
 
         List<RecipeSaveRequest.Line> lines = request.items();

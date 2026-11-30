@@ -22,6 +22,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -63,10 +64,59 @@ public class RecipeDraftService {
     private final RecipeItemRepository recipeItemRepository;
     private final ItemCostRepository itemCostRepository;
     private final AgentJobStartService agentJobStartService;   // AI 작업 시작은 에이전트 쪽 service 로만
+    private final JsonMapper jsonMapper;
 
     /** 레시피 초안 업무 키: 같은 메뉴면 같은 값 (가장 길어도 37자, ai_job.workflow_key 64자 · Python 1 ~ 64자 안) */
     static String draftWorkflowKey(Long menuId) {
         return "recipe-draft:menu:" + menuId;
+    }
+
+    /** 신메뉴 추천 업무 키 (#133): 매장당 진행 중 작업 하나 (가장 길어도 36자) */
+    public static String newMenuWorkflowKey(Long storeId) {
+        return "new-menu:store:" + storeId;
+    }
+
+    /** 신메뉴 추천 제안에 새 재료(NEW_ITEM)는 이만큼까지 (요구사항 4-5 '필요한 경우 신규 재료 1~2개') */
+    static final int MAX_NEW_ITEMS = 2;
+
+    /**
+     * 신메뉴 추천 제안을 저장하기 전 마지막 확인 (#133, 에이전트 제안 저장이 부른다). Python 이 먼저 같은 기준으로 고친다.
+     * 어기면 400: 레시피 줄을 읽을 수 없음 · 검증 실패 줄이 있음 · 새 재료 3개 이상 · 매장 품목을 하나도 쓰지 않음
+     * · 기존 기본 메뉴(판매 중지 · 삭제 포함)와 이름이 같음 (띄어쓰기 · 영문 대소문자 무시)
+     */
+    @Transactional(readOnly = true)
+    public void checkNewMenuSuggestion(Long memberId, Long storeId, Map<String, Object> payload) {
+        RecipeDraftValidateRequest draft;
+        try {
+            draft = jsonMapper.convertValue(payload, RecipeDraftValidateRequest.class);
+        } catch (RuntimeException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "신메뉴 제안의 메뉴 이름 · 레시피를 읽을 수 없어요");
+        }
+        if (draft == null || draft.menuName() == null || draft.menuName().isBlank() || draft.lines() == null || draft.lines().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "신메뉴 제안에는 메뉴 이름과 레시피가 있어야 해요");
+        }
+        RecipeDraftValidateResponse result = validate(memberId, storeId, draft);
+        if (!result.valid()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "검증을 통과하지 못한 레시피예요");
+        }
+        long newItems = result.lines().stream().filter(line -> line.reason() == Reason.NEW_ITEM).count();
+        if (newItems > MAX_NEW_ITEMS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "새 재료는 " + MAX_NEW_ITEMS + "개까지예요");
+        }
+        if (result.lines().stream().noneMatch(line -> line.itemId() != null)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "매장 재료를 하나 이상 써야 해요");
+        }
+        String name = sameNameKey(draft.menuName());
+        boolean duplicate = menuRepository.findByStoreIdAndMenuTypeOrderByIdAsc(storeId, MenuType.MENU).stream()
+                .anyMatch(menu -> sameNameKey(menu.getName()).equals(name));
+        if (duplicate) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "기존 메뉴와 이름이 같아요: " + draft.menuName().strip());
+        }
+    }
+
+    /** 이름 비교용: 띄어쓰기를 빼고 영문을 소문자로 */
+    static String sameNameKey(String name) {
+        return name.replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
     }
 
     /**
