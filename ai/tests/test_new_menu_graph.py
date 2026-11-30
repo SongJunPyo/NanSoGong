@@ -3,20 +3,23 @@
 신메뉴 모드 = 시작 값에 menu_name 이 없다. 검증 · 수정 · 저장은 레시피 초안 그래프를 그대로 쓴다.
 """
 
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
 from pydantic import ValidationError
 
+from app.graphs import recipe as recipe_graph
 from app.graphs.recipe import (
     MAX_NEW_ITEMS,
     MENU_NAME_TAKEN,
+    NO_STORE_ITEM,
     TOO_MANY_NEW_ITEMS,
     RecipeOutcome,
     _plain,
     build_prompt,
     build_recipe_graph,
+    new_menu_problems,
 )
 from app.models.recipe import (
     ContextItem,
@@ -40,10 +43,12 @@ def run(spring: FakeSpring, writer: FakeWriter) -> dict:
     return build_recipe_graph(spring, writer).invoke(dict(START_INPUT))
 
 
-def new_items_draft(count: int):
-    """매장에 없는 새 재료 count 개짜리 초안과, 그 초안의 통과 검증 결과."""
-    lines = [RecipeLineDraft(item_name=f"새재료{i}", quantity=Decimal("10"), unit="G") for i in range(count)]
-    checks = [RecipeLineCheck(ok=True, reason="NEW_ITEM") for _ in range(count)]
+def new_items_draft(count: int, store_items: int = 1):
+    """매장 품목 store_items 줄 + 매장에 없는 새 재료 count 줄짜리 초안과, 그 초안의 통과 검증 결과."""
+    lines = [RecipeLineDraft(item_id=i + 1, item_name=f"품목{i + 1}", quantity=Decimal("40"), unit="G") for i in range(store_items)]
+    lines += [RecipeLineDraft(item_name=f"새재료{i}", quantity=Decimal("10"), unit="G") for i in range(count)]
+    checks = [RecipeLineCheck(ok=True, item_id=i + 1) for i in range(store_items)]
+    checks += [RecipeLineCheck(ok=True, reason="NEW_ITEM") for _ in range(count)]
     draft = GOOD_DRAFT.model_copy(update={"menu_name": "망고스무디", "lines": lines})
     return draft, RecipeValidation(valid=True, lines=checks)
 
@@ -94,7 +99,57 @@ def test_too_many_new_items_is_sent_back():
 
     assert result["outcome"] == RecipeOutcome.SAVED
     assert writer.feedbacks[1].reasons == [TOO_MANY_NEW_ITEMS]
-    assert len(spring.saved[0].payload["lines"]) == MAX_NEW_ITEMS
+    assert len(spring.saved[0].payload["lines"]) == 1 + MAX_NEW_ITEMS      # 매장 품목 1 + 새 재료 2
+
+
+def test_draft_with_only_new_items_is_sent_back():
+    # #132: 매장 재료를 하나도 쓰지 않고 새 재료로만 만든 후보는 저장하지 않고 고치게 한다
+    only_new, only_new_check = new_items_draft(MAX_NEW_ITEMS, store_items=0)
+    spring = FakeSpring([only_new_check, VALID], context=ENOUGH_CONTEXT)
+    writer = FakeWriter([only_new, GOOD_DRAFT])
+
+    result = run(spring, writer)
+
+    assert result["outcome"] == RecipeOutcome.SAVED
+    assert writer.feedbacks[1].reasons == [NO_STORE_ITEM]
+    assert spring.saved[0].payload["menuName"] == "딸기라떼"
+
+
+def test_failed_store_item_line_is_not_reported_as_no_store_item():
+    # 매장 품목을 썼지만 단위가 틀린 경우: 그 줄의 사유(UNIT_MISMATCH)로만 고치게 하고, "매장 품목 안 씀"은 붙이지 않는다
+    draft, _ = new_items_draft(1)
+    checks = RecipeValidation(
+        valid=False,
+        lines=[RecipeLineCheck(ok=False, reason="UNIT_MISMATCH", item_id=1, unit="ML"), RecipeLineCheck(ok=True, reason="NEW_ITEM")],
+    )
+
+    assert NO_STORE_ITEM not in new_menu_problems(draft, checks, ENOUGH_CONTEXT)
+
+
+class _TickingClock(datetime):
+    """now() 를 부를 때마다 하루씩 넘어가는 시계. 날짜를 다시 계산하면 테스트가 잡도록."""
+
+    calls = 0
+
+    @classmethod
+    def now(cls, tz=None):
+        cls.calls += 1
+        return datetime(2026, 11, 30, 23, 59, tzinfo=tz) + timedelta(days=cls.calls - 1)
+
+
+def test_base_date_is_fixed_once_and_recorded_with_focus(monkeypatch):
+    monkeypatch.setattr(recipe_graph, "datetime", _TickingClock)
+    _TickingClock.calls = 0
+    spring = FakeSpring([VALID, VALID], context=ENOUGH_CONTEXT)
+    taken = GOOD_DRAFT.model_copy(update={"menu_name": "카페라떼"})     # 첫 초안은 이름 중복 → 수정 단계로
+    writer = FakeWriter([taken, GOOD_DRAFT])
+
+    run(spring, writer)
+
+    assert writer.todays == [date(2026, 11, 30)] * 2                  # 시계가 넘어가도 수정 단계는 첫 날짜를 쓴다
+    context = spring.saved[0].generation_context                      # 기록용 (화면에는 주지 않는 칸)
+    assert context["baseDate"] == "2026-11-30"
+    assert context["focus"] == "여름에 팔 시원한 음료"
 
 
 def test_recipe_mode_keeps_requested_name_even_if_menu_exists():
@@ -108,6 +163,7 @@ def test_recipe_mode_keeps_requested_name_even_if_menu_exists():
 
     assert result["outcome"] == RecipeOutcome.SAVED
     assert spring.saved[0].title == "카페라떼 레시피 초안"
+    assert spring.saved[0].generation_context["baseDate"] is None     # 기준 날짜는 신메뉴 모드에서만
 
 
 def test_job_input_focus_is_optional_and_up_to_100_chars():

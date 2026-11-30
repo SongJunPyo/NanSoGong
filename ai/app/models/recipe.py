@@ -10,7 +10,7 @@ Spring 담당과 맞춘 것 (예시 JSON: contracts/recipe-draft/, 양쪽 계약
 금액 · 수량은 Decimal (부동소수 오차 방지).
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Annotated, Literal
@@ -134,3 +134,5 @@ class RecipeGenerationContext(CamelModel):
     graph_version: str
     revisions: int                              # 검증 실패로 고쳐 쓴 횟수
     generated_at: datetime                      # 기준 시각 (offset 이 붙은 ISO 8601 로 나간다)
+    base_date: date | None = None               # 신메뉴: 계절 판단에 쓴 기준 날짜 (한국). 레시피 초안은 null
+    focus: str | None = None                    # 신메뉴: 사장님이 적은 추천 방향. 없으면 null

@@ -13,7 +13,8 @@
 - 검증을 통과한 초안만 제안으로 저장한다.
 - 같은 jobId(thread)로 다시 실행해도, 이미 끝난 작업이면 아무것도 하지 않는다 (중복 저장 방지).
 - 신메뉴 모드 = 시작 값에 menu_name 이 없을 때. LLM 이 메뉴 이름까지 정하고, 수정 때 이름을 바꿀 수 있다
-  (기존 메뉴와 이름이 겹치면 바꿔야 하므로). Spring 검증 뒤 이름 중복 · 새 재료 개수를 Python 이 더 본다.
+  (기존 메뉴와 이름이 겹치면 바꿔야 하므로). Spring 검증 뒤 이름 중복 · 새 재료 개수 · 매장 재료 사용을 Python 이 더 본다.
+  계절 판단 기준 날짜는 load_context 에서 한 번 정해 수정 단계도 같은 날짜를 쓴다.
 """
 
 from datetime import UTC, date, datetime, timedelta, timezone
@@ -42,7 +43,7 @@ MIN_ITEMS = 3                                   # 신메뉴: 매장 품목이 �
 MAX_NEW_ITEMS = 2                               # 신메뉴: 매장에 없는 새 재료는 2개까지 (UF-16 기존 재료 우선)
 KST = timezone(timedelta(hours=9))              # 신메뉴 기준 날짜용. 한국은 서머타임이 없어 고정 +9 로 충분하다
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "recipe-draft/4"                # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드
+GRAPH_VERSION = "recipe-draft/5"                # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정
 
 
 class RecipeOutcome(StrEnum):
@@ -66,6 +67,7 @@ class RecipeState(TypedDict, total=False):
     focus: str                                  # 신메뉴: 사장님이 적은 추천 방향 (없어도 된다)
     # 단계를 지나며 채워지는 값
     context: dict[str, Any]
+    base_date: str                              # 신메뉴: 계절 판단 기준 날짜 (한국, ISO). 작업 시작 때 한 번 정한다
     draft: dict[str, Any]
     validation: dict[str, Any]
     revisions: int
@@ -90,12 +92,14 @@ class DraftWriter(Protocol):
         previous: RecipeDraft | None = None,
         validation: RecipeValidation | None = None,
         focus: str | None = None,
+        today: date | None = None,
     ) -> RecipeDraft: ...
 
 
 # 신메뉴 모드에서 Python 이 붙이는 초안 전체 문제 코드 (Spring 코드가 아니다)
 MENU_NAME_TAKEN = "MENU_NAME_TAKEN"
 TOO_MANY_NEW_ITEMS = "TOO_MANY_NEW_ITEMS"
+NO_STORE_ITEM = "NO_STORE_ITEM"
 
 
 # Spring 검증 코드 → LLM 이 무엇을 고칠지 알 수 있는 문장. NEW_ITEM 은 ok 줄에만 와서 여기에 없다
@@ -109,6 +113,7 @@ REASON_MESSAGES: dict[str, str] = {
     RecipeReason.INVALID_QTY: "사용량이 0 이하입니다. 소수 셋째 자리까지 적어도 0 보다 큰 값으로 적으세요",
     MENU_NAME_TAKEN: "이미 있는 메뉴와 이름이 같습니다. 다른 이름의 새 메뉴를 추천하세요",
     TOO_MANY_NEW_ITEMS: f"매장에 없는 새 재료가 너무 많습니다. 새 재료는 {MAX_NEW_ITEMS}개까지만 쓰고 나머지는 매장 품목으로 바꾸거나 빼세요",
+    NO_STORE_ITEM: "매장 품목을 하나도 쓰지 않았습니다. 매장 품목 목록의 재료를 하나 이상 쓰세요",
 }
 
 
@@ -118,12 +123,15 @@ def _plain(name: str) -> str:
 
 
 def new_menu_problems(draft: RecipeDraft, validation: RecipeValidation, context: RecipeContext) -> list[str]:
-    """신메뉴 초안에서 Spring 검증이 보지 않는 문제 코드를 찾는다 (이름 중복 · 새 재료 개수)."""
+    """신메뉴 초안에서 Spring 검증이 보지 않는 문제 코드를 찾는다 (이름 중복 · 새 재료 개수 · 매장 재료 사용)."""
     problems = []
     if _plain(draft.menu_name) in {_plain(m.name) for m in context.menus}:
         problems.append(MENU_NAME_TAKEN)
     if sum(check.reason == RecipeReason.NEW_ITEM for check in validation.lines) > MAX_NEW_ITEMS:
         problems.append(TOO_MANY_NEW_ITEMS)
+    # 모든 줄이 새 재료면 매장 재료를 하나도 안 쓴 후보 (#132). 매장 품목 줄이 단위 등으로 실패한 경우는 그 줄의 사유로 고치게 한다
+    if all(check.reason == RecipeReason.NEW_ITEM for check in validation.lines):
+        problems.append(NO_STORE_ITEM)
     return problems
 
 
@@ -196,9 +204,9 @@ class LlmDraftWriter:
         # ValueError: 구조화 출력 파서가 결과를 못 찾을 때 (ValidationError · OutputParserException 도 ValueError 다)
         self._format_errors = (ValueError, OutputParserException, ModelRefusalError, *format_errors)
 
-    def write(self, menu_name, context, previous=None, validation=None, focus=None) -> RecipeDraft:
+    def write(self, menu_name, context, previous=None, validation=None, focus=None, today=None) -> RecipeDraft:
         try:
-            draft = self._structured.invoke(build_prompt(menu_name, context, previous, validation, focus))
+            draft = self._structured.invoke(build_prompt(menu_name, context, previous, validation, focus, today))
         except self._format_errors as exc:
             raise DraftGenerationError("모델 출력이 초안 형식에 맞지 않습니다") from exc
         if draft is None:
@@ -213,8 +221,10 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         """초안을 받아 상태에 넣는다. 형식 오류면 GENERATION_FAILED 로 끝낸다."""
         menu_name = state.get("menu_name")         # None 이면 신메뉴 추천
         context = RecipeContext.model_validate(state["context"])
+        base_date = state.get("base_date")
+        today = date.fromisoformat(base_date) if base_date else None   # 없으면(이전 체크포인트) 프롬프트가 오늘로 정한다
         try:
-            draft = writer.write(menu_name, context, focus=state.get("focus"), **feedback)
+            draft = writer.write(menu_name, context, focus=state.get("focus"), today=today, **feedback)
         except DraftGenerationError:
             return {"outcome": RecipeOutcome.GENERATION_FAILED.value}
         if menu_name is not None:
@@ -224,7 +234,11 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
 
     def load_context(state: RecipeState) -> dict:
         context = spring.get_recipe_context(state["job_id"])
-        return {"context": context.model_dump(mode="json")}
+        update = {"context": context.model_dump(mode="json")}
+        if state.get("menu_name") is None:
+            # 수정 단계가 자정을 넘겨도 같은 날짜(계절)를 보도록 여기서 한 번만 정한다
+            update["base_date"] = datetime.now(KST).date().isoformat()
+        return update
 
     def generate_draft(state: RecipeState) -> dict:
         if state.get("menu_name") is None and len(state["context"]["items"]) < MIN_ITEMS:
@@ -257,6 +271,8 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
             graph_version=GRAPH_VERSION,
             revisions=state["revisions"],
             generated_at=datetime.now(UTC),
+            base_date=state.get("base_date"),
+            focus=state.get("focus") or None,       # 공백뿐이라 ""가 된 값도 null 로
         )
         saved = spring.save_suggestion(
             state["job_id"],
