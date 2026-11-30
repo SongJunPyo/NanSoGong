@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
-import { Card, H2, Hero, HeroLabel, HeroValue, P, Segmented } from '@/components/common/ui'
+import { Card, H2, Hero, HeroLabel, HeroValue, P } from '@/components/common/ui'
 import { Spinner } from '@/components/ui/loading'
 import { InlineError } from '@/components/ui/inline-error'
 import SalesDateRange from '@/features/sales/components/SalesDateRange'
 import SalesCashflowCalendar from '@/features/sales/components/SalesCashflowCalendar'
 import SalesCashflowTransactions from '@/features/sales/components/SalesCashflowTransactions'
-import { SALES_TAB_LABELS, SALES_TABS } from '@/features/sales/constants'
+import SalesTabs from '@/features/sales/components/SalesTabs'
 import { useCashflow } from '@/features/sales/queries'
 import { cashflowConnectionNotice, cashflowDayKnown, cashflowDayLabel, cashflowDefaultRange } from '@/utils/cashflow'
 import { formatCalendarDate, formatCashflowAmount, formatCashflowSyncedAt } from '@/utils/format'
@@ -22,7 +22,7 @@ export default function CashflowPage() {
   const storeId = useStoreSelection((state) => state.storeId)
   return (
     <Screen title="매출" back={false} tab wide>
-      <div className="mx-auto w-full md:max-w-sm"><Segmented items={SALES_TAB_LABELS} active={0} links={SALES_TABS} /></div>
+      <SalesTabs />
       {!memberId ? <Card><P>로그인 후 입출금을 조회할 수 있어요.</P><Link to="/login" className="font-bold text-woori-deep">로그인하기</Link></Card>
         : !storeId ? <Card><P>입출금을 조회할 매장을 먼저 선택해 주세요.</P><Link to="/" className="font-bold text-woori-deep">홈에서 매장 선택</Link></Card>
           : <CashflowContent key={`${memberId}:${epoch}:${storeId}`} />}

@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { ArrowUpRight } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { ArrowLeftRight, ArrowUpRight } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { won } from '@/lib/format'
 import { aggregateSales, previousMonth, salesDateRangeLabel } from '@/features/sales/analytics'
@@ -23,7 +24,12 @@ export default function SalesPage() {
       <SalesTabs />
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div><h2 className="text-h2 font-bold text-ink">매출 현황</h2><p className="mt-1 text-label text-ink-sub">얼마나 팔렸는지, 언제 바빴는지 확인해요.</p></div>
-        <span className="rounded-md bg-surface-muted px-2.5 py-1.5 text-caption font-bold text-ink-sub">시연 데이터</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-md bg-surface-muted px-2.5 py-1.5 text-caption font-bold text-ink-sub">시연 데이터</span>
+          <Link to="/sales/cashflow" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-input border border-line bg-white px-4 text-label font-bold text-woori-deep hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">
+            <ArrowLeftRight size={17} aria-hidden="true" />입출금 보기
+          </Link>
+        </div>
       </div>
       <section aria-label="매출 요약" className="bg-hero grid gap-4 rounded-hero px-5 py-4 text-white sm:grid-cols-[1.5fr_1fr_1fr] sm:items-center lg:grid-cols-[1.5fr_1fr_1fr_1.3fr]">
         <div>
