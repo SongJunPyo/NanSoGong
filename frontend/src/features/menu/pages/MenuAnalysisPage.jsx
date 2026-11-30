@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
 import { RefreshCw, TrendingDown, TrendingUp, Trophy } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Card, H2, Pill } from '@/components/common/ui'
@@ -8,6 +7,8 @@ import { toast } from '@/components/ui/toast'
 import { useMenuAnalysis } from '@/features/menu/queries'
 import { EXCLUDED_REASON_LABEL, GROUPS, changeText, daysBetween, recentRange } from '@/features/menu/menuModel'
 import { won } from '@/lib/format'
+import { useAuthStore } from '@/store/useAuthStore'
+import { useStoreSelection } from '@/store/useStoreSelection'
 import MenuTabs from '@/features/menu/components/MenuTabs'
 import MenuViewControl from '@/features/menu/components/MenuViewControl'
 import { MenuSelect, MenuTextField } from '@/features/menu/components/MenuFields'
@@ -24,6 +25,13 @@ function Change({ value }) {
  * 받지 못한 날(null)은 0으로 보이지 않고 '확인 불가'로 둔다.
  */
 export default function MenuAnalysisPage() {
+  const memberId = useAuthStore((state) => state.user?.memberId)
+  const epoch = useAuthStore((state) => state.sessionEpoch)
+  const storeId = useStoreSelection((state) => state.storeId)
+  return <MenuAnalysisContent key={`${memberId}:${epoch}:${storeId}`} />   // 매장이 바뀌면 기간 · 분류 · 펼침을 처음부터
+}
+
+function MenuAnalysisContent() {
   const [group, setGroup] = useState('ALL')
   const [period, setPeriod] = useState('7')
   const [range, setRange] = useState(() => recentRange(7))
@@ -90,7 +98,6 @@ export default function MenuAnalysisPage() {
           <H2>앱 메뉴에 연결되지 않은 POS 판매</H2>
           <p className="text-caption text-ink-sub">아래 판매는 순위 · 합계 · 인기 · 부진에 들어가지 않아요. POS 메뉴를 앱 메뉴에 연결하면 지난 판매도 그 메뉴로 세요.</p>
           <ul className="divide-y divide-line">{data.unlinked.map((row) => <li key={row.integrationId + ':' + row.posMenuCode} className="flex flex-wrap items-center justify-between gap-2 py-2"><span className="text-label text-ink">{row.posName} <span className="text-caption text-ink-sub">{row.posMenuCode}</span></span><span className="flex items-center gap-2"><Pill tone={row.status === 'EXCLUDED' ? 'gray' : 'amber'}>{row.status === 'EXCLUDED' ? '제외' : '미연결'}</Pill><span className="num text-caption text-ink">{won(row.quantity)}개 · {won(Math.round(Number(row.revenue)))}원</span></span></li>)}</ul>
-          <Link to="/onboarding/recipe" className="self-start text-label font-bold text-woori-deep underline">POS 메뉴 연결하러 가기</Link>
         </Card>}
       </div>}
     </Screen>

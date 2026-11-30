@@ -4,7 +4,7 @@ import { ButtonLoading } from '@/components/ui/loading'
 import { toast } from '@/components/ui/toast'
 import { useMenuActions, useMenuCategories, useRecipe, useRecipeDraft } from '@/features/menu/queries'
 import {
-  SIZES, TEMPERATURES, categoryOf, draftFromMenu, emptyMenuDraft, recipeRowsFromResponse, recipeRowsFromSuggestion,
+  SIZES, TEMPERATURES, aiFailureMessage, categoryOf, draftFromMenu, emptyMenuDraft, recipeRowsFromResponse, recipeRowsFromSuggestion,
   sameRecipe, toMenuRequest, toRecipeItems, validateMenuDraft, validateRecipeRows,
 } from '@/features/menu/menuModel'
 import { CategoryCreator, MenuPriceField, MenuSelect, MenuTextField } from './MenuFields'
@@ -125,7 +125,7 @@ function MenuFormBody({ initial, categories: list, initialRows, defaultCategory 
         </div>
         {!menuId && <p className="text-caption text-ink-sub">메뉴를 먼저 저장하면 AI 레시피 초안을 받을 수 있어요.</p>}
         {DRAFT_STATUS[aiDraft.status] && <p role="status" className="text-caption text-woori-blue">{DRAFT_STATUS[aiDraft.status]}</p>}
-        {aiDraft.status === 'FAILED' && <p role="alert" className="text-caption text-danger">AI 레시피 초안을 만들지 못했어요{aiDraft.job?.errorCode ? ` (${aiDraft.job.errorCode})` : ''}. 잠시 후 다시 시도하거나 재료를 직접 입력해 주세요.</p>}
+        {aiDraft.status === 'FAILED' && <p role="alert" className="text-caption text-danger">{aiFailureMessage(aiDraft.job?.errorCode)}</p>}
         {aiDraft.error && <p role="alert" className="text-caption text-danger">{aiDraft.error.message}</p>}
         {suggestionId && <p className="rounded-lg bg-woori-tint p-3 text-caption text-woori-deep">AI 레시피 초안이에요. 재료 · 사용량 · 품목 연결을 확인하고 고친 뒤 저장해 주세요. 저장 전에는 재고 차감에 쓰지 않아요.</p>}
         <RecipeEditor rows={rows} onChange={changeRows} />

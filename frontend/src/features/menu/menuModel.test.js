@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  groupByTemperature, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
+  aiFailureMessage, groupByTemperature, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
   sameRecipe, toMenuRequest, validateMenuDraft, validateRecipeRows,
 } from './menuModel.js'
 
@@ -106,4 +106,17 @@ test('옵션 미리보기는 모든 주문 줄을 품목별로 더하고 음수�
 test('분석 기본 기간은 한국 날짜 기준 어제까지', () => {
   assert.deepEqual(recentRange(7, new Date('2026-11-30T16:00:00Z')), { from: '2026-11-24', to: '2026-11-30' })   // 한국 12-01 01시
   assert.deepEqual(recentRange(7, new Date('2026-11-30T03:00:00Z')), { from: '2026-11-23', to: '2026-11-29' })
+})
+
+test('AI 실패 코드와 초안 줄 이유는 사장님이 할 일로 안내한다 (코드를 그대로 보여 주지 않음)', () => {
+  assert.match(aiFailureMessage('INSUFFICIENT_DATA'), /품목을 먼저 등록/)
+  assert.match(aiFailureMessage('TIMED_OUT'), /다시 시도/)
+  assert.doesNotMatch(aiFailureMessage('SOMETHING_NEW'), /SOMETHING_NEW/)
+  const [row] = recipeRowsFromSuggestion({
+    payload: { lines: [{ itemName: '우유', quantity: '20', unit: 'G' }] },
+    evidence: { lines: [{ ok: false, reason: 'UNIT_MISMATCH', itemId: null, normalizedQty: null, unit: null }] },
+  })
+  assert.match(row.note, /관리 단위와 맞지 않는/)
+  assert.equal(row.unit, 'G')
+  assert.equal(row.quantity, 20)
 })
