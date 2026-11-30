@@ -2,7 +2,7 @@
 
 | | dev (작게) | prod |
 |---|---|---|
-| 구성 | EC2 t4g.medium **1대**에서 docker compose (화면 nginx · 서버 · Redis · 목업 · AI 서비스 · Prometheus · Grafana) + DB 는 팀 공용 온프레미스 PostgreSQL 17 | CloudFront · S3 · ALB · WAF · ASG(Graviton 2대) · RDS Multi-AZ · ElastiCache 2노드 · NAT 2개 |
+| 구성 | EC2 t4g.medium **1대**에서 docker compose (화면 nginx · 서버 · Redis · 목업 · AI 서비스 · Prometheus · Grafana) + DB 는 팀 공용 온프레미스 PostgreSQL 17 | CloudFront · S3 · ALB · WAF · ASG(Graviton 2대) · RDS Multi-AZ · ElastiCache 2노드 · NAT 2개 · KMS 키 |
 | 템플릿 (스택) | `cloudformation/dev.yml` (`nansogong-dev`) | `cloudformation/prod.yml` (`nansogong-prod`, 스택 하나) |
 | 배포 시점 | `dev` 머지 | `main` 머지 + 승인 |
 | 배포 방식 | Actions → SSM Run Command → `dev/update.sh` (ECR 이미지로 compose 갱신) | Actions → CodeDeploy (`codedeploy/appspec.yml`, 한 대씩 교체 · 실패 시 자동 롤백) |
@@ -14,7 +14,7 @@
 두 환경은 리소스 · 비밀값 · 배포 권한을 하나도 같이 쓰지 않습니다. 이미지 저장소(ECR)만 공용이고, dev 에서 검증한 이미지를 그대로 prod 에 씁니다.
 dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · HTTPS 인증서 · DNS 같은 문제는 dev 에서 드러나지 않습니다.** prod 를 발표 전에 미리 띄워 리허설로 확인합니다.
 
-**모든 작업은 AWS 웹 콘솔에서 합니다.** 내 PC 에 AWS CLI 를 설치하지 않아도 됩니다. 랜덤 값이 필요할 때만 콘솔 안의 CloudShell(`>_` 아이콘)을 씁니다. 예외는 prod Grafana 접속 하나입니다 ([모니터링](#모니터링-prometheus--grafana)).
+**모든 작업은 AWS 웹 콘솔에서 합니다.** 내 PC 에 AWS CLI 를 설치하지 않아도 됩니다. 랜덤 값이 필요할 때만 콘솔 안의 CloudShell(`>_` 아이콘)을 씁니다. 예외는 prod 서버 · Grafana 포트 포워딩입니다 ([prod 서버 접속](#prod-서버-접속-내-pc-의-aws-cli--ssm)).
 
 ## 파일
 
@@ -157,6 +157,33 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 - 🚨 dev 는 `DEBUG` 로그라 SQL 과 AI 요청 · 응답 문장까지 검색된다. 개인정보를 로그에 남기지 않는 규칙(AGENTS.md 4-1)을 그대로 지킨다
 - 오래된 인덱스는 자동으로 지우지 않는다 (디스크 10GB). 가득 차면 Discover 가 아니라 **Index Management** 에서 오래된 `logs-*` 인덱스를 지운다
 
+## prod 서버 접속 (내 PC 의 AWS CLI + SSM)
+
+prod 서버는 private 서브넷에 있고 SSH(22)를 열지 않는다. 내 PC 에서 SSM 으로 접속하거나 포트를 연결(포트 포워딩)한다.
+
+처음 한 번
+1. 내 PC 에 [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) 와 [Session Manager 플러그인](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) 설치
+2. 자격 증명 설정: `aws configure` (리전 `ap-northeast-2`). 🚨 액세스 키는 저장소 · 채팅에 올리지 않는다
+3. 확인: `aws sts get-caller-identity`
+
+| 하고 싶은 것 | 명령 (PowerShell) |
+|---|---|
+| 앱 서버 셸 | `aws ssm start-session --target <앱 서버 인스턴스 ID>` |
+| prod Grafana | 스택 출력 `GrafanaPortForward` 명령 → http://localhost:3000 |
+| 앱 서버 8080 (actuator 등) | `aws ssm start-session --target <앱 서버 ID> --document-name AWS-StartPortForwardingSession --parameters "portNumber=8080,localPortNumber=18080"` → http://localhost:18080/actuator/health |
+| RDS 를 내 PC DB 도구로 | `aws ssm start-session --target <앱 서버 ID> --document-name AWS-StartPortForwardingSessionToRemoteHost --parameters "host=<스택 출력 DbEndpoint>,portNumber=5432,localPortNumber=15432"` → `localhost:15432` (계정은 비밀 `nansogong/prod/db`) |
+
+- 인스턴스 ID 는 EC2 > 인스턴스 `nansogong-prod-api` 에서 본다 (Auto Scaling 이 교체하면 바뀐다)
+- 명령을 실행한 창을 닫거나 `Ctrl + C` 하면 연결이 끊긴다
+- 🚨 RDS 포트 포워딩은 운영 DB 에 바로 붙는다. 표 구조는 Flyway 만 바꾼다 (손으로 고치지 않는다)
+
+## 데이터 암호화 키 (prod, KMS)
+
+- 고객 관리형 키 `alias/nansogong-prod-data` 하나로 RDS · ElastiCache · DB 비밀(`nansogong/prod/db`) · OpenSearch 를 암호화한다. 1년마다 자동 교체
+- EBS · S3 · CloudWatch Logs · 콘솔에서 만든 비밀(`nansogong/prod` 등)은 AWS 관리형 키(무료) 그대로다
+- 🚨 키는 스택을 지워도 남는다 (최종 RDS 스냅숏 복원에 필요). 정리할 때 스냅숏을 먼저 지우고 키를 "삭제 예약" 한다
+- prod 를 다시 만들 때마다 새 키가 생긴다 (남은 키마다 월 $1)
+
 ## 지우기 (🚨 남겨 두면 계속 과금)
 
 1. prod: S3 > `WEB_BUCKET` · `ARTIFACT_BUCKET` 버킷을 각각 **비우기**
@@ -165,6 +192,7 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 4. 다 끝났으면 `nansogong-shared` 삭제 (ECR 이미지 · 예산 알림 · 빌드 역할 · OIDC 공급자). dev · prod 스택이 남아 있으면 Export 를 쓰는 중이라 삭제가 거절된다
 5. 직접 지울 것
    - RDS 최종 스냅숏(`DeletionPolicy: Snapshot`): RDS > 스냅숏 (남기면 월 소액)
+   - KMS 키(`alias/nansogong-prod-data`, Retain): 스냅숏을 지운 뒤 KMS > 고객 관리형 키 > **키 삭제 예약** (7~30일 대기)
    - Secrets Manager 비밀(`nansogong/dev`, `nansogong/prod`): 작업 > 보안 암호 삭제 (7~30일 대기 후 삭제)
    - ACM 인증서 2개 (서울 · 버지니아 각각), S3 의 `cf-templates-...` 버킷 (비우기 후 삭제)
 6. 며칠 뒤 결제 콘솔(Billing > Bills)에서 남은 과금 항목이 없는지 확인

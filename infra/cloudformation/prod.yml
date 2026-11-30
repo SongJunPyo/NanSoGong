@@ -369,11 +369,39 @@ Resources:
   # 2. 데이터: RDS PostgreSQL · ElastiCache Redis · DB 비밀번호
   # ════════════════════════════════════════════════════════
   # 🔐 DB 마스터 계정 (username · password). 비밀번호는 32자 무작위
+  # 🔑 데이터 암호화 키 (KMS 고객 관리형 키): RDS · Redis · DB 비밀 · OpenSearch 를 이 키로 암호화한다
+  #    키 교체는 1년마다 자동. 🚨 스택을 지워도 키는 남긴다 (Retain) → 최종 RDS 스냅숏을 복원하려면 이 키가 필요하다
+  #    스냅숏까지 지운 뒤 KMS > 고객 관리형 키 에서 직접 "키 삭제 예약" (7~30일 대기, 남아 있는 동안 월 $1)
+  DataKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub 'nansogong ${Environment} data key (RDS, Redis, DB secret, OpenSearch)'
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AccountAdministration              # 이 계정의 IAM 권한으로 관리 · 사용한다 (CloudFormation 을 실행하는 관리자 포함)
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:root' }
+            Action: kms:*
+            Resource: '*'
+      Tags:
+        - { Key: Environment, Value: !Ref Environment }
+
+  DataKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub 'alias/nansogong-${Environment}-data'
+      TargetKeyId: !Ref DataKey
+
   DbSecret:
     Type: AWS::SecretsManager::Secret
     Properties:
       Name: !Sub 'nansogong/${Environment}/db'
       Description: RDS master credentials (auto-generated)
+      KmsKeyId: !Ref DataKey
       GenerateSecretString:
         SecretStringTemplate: '{"username":"nansogong"}'
         GenerateStringKey: password
@@ -409,6 +437,7 @@ Resources:
       AllocatedStorage: !Ref DbAllocatedStorage
       StorageType: gp3
       StorageEncrypted: true
+      KmsKeyId: !GetAtt DataKey.Arn
       MultiAZ: !Ref DbMultiAz             # Standby 를 다른 가용 영역에 두고 장애 시 자동 전환
       DBName: nansogong
       MasterUsername: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:username}}'
@@ -453,6 +482,7 @@ Resources:
       MultiAZEnabled: true
       TransitEncryptionEnabled: true
       AtRestEncryptionEnabled: true
+      KmsKeyId: !Ref DataKey
       CacheSubnetGroupName: !Ref CacheSubnetGroup
       SecurityGroupIds:
         - !Ref RedisSecurityGroup
@@ -490,6 +520,13 @@ Resources:
                 Effect: Allow
                 Action: [s3:GetObject, s3:GetObjectVersion]
                 Resource: !Sub '${ArtifactBucket.Arn}/*'
+              - Sid: DecryptDbSecret                       # nansogong/<env>/db 비밀은 고객 관리형 키(DataKey)로 암호화돼 있다
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !GetAtt DataKey.Arn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub 'secretsmanager.${AWS::Region}.amazonaws.com'
               - Sid: ShipContainerLogs                     # 서버 로그 → CloudWatch Logs
                 Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
@@ -1167,7 +1204,7 @@ Resources:
       EngineVersion: !Ref OpenSearchEngineVersion
       ClusterConfig: { InstanceType: t3.small.search, InstanceCount: 1, ZoneAwarenessEnabled: false, MultiAZWithStandbyEnabled: false }   # 대기 모드에서는 t3 를 쓸 수 없다
       EBSOptions: { EBSEnabled: true, VolumeType: gp3, VolumeSize: 10 }
-      EncryptionAtRestOptions: { Enabled: true }
+      EncryptionAtRestOptions: { Enabled: true, KmsKeyId: !Ref DataKey }
       NodeToNodeEncryptionOptions: { Enabled: true }
       DomainEndpointOptions: { EnforceHTTPS: true, TLSSecurityPolicy: Policy-Min-TLS-1-2-2019-07 }
       AdvancedSecurityOptions:
@@ -1286,6 +1323,9 @@ Resources:
       DestinationArn: !GetAtt LogShipperFunction.Arn
 
 Outputs:
+  DataKeyArn:
+    Description: 데이터 암호화 KMS 키 (스택을 지워도 남는다)
+    Value: !GetAtt DataKey.Arn
   OpenSearchDashboardsUrl:
     Condition: HasOpenSearch
     Description: 로그 검색 화면 (admin / OPENSEARCH_MASTER_PASSWORD)
