@@ -16,11 +16,13 @@ public class ExternalApiConfig {
 
     private final AppProperties.External ext;
     private final AppProperties.Sens sens;
+    private final AppProperties.AiService ai;
     private final RestClient.Builder builder;
 
     public ExternalApiConfig(AppProperties props, RestClient.Builder builder) {
         this.ext = props.external();
         this.sens = props.sens();
+        this.ai = props.aiService();
         // 연결 3초 · 응답 10초가 넘으면 예외 → 호출한 쪽에서 '결과 확인 중' 으로 처리한다 (구현-6-6)
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(ext.connectTimeout());
@@ -82,5 +84,28 @@ public class ExternalApiConfig {
     @Bean    // 마이데이터 (구현-1-8)
     RestClient mydataRestClient() {
         return builder.clone().baseUrl(ext.mydataBaseUrl()).build();
+    }
+
+    // 🧠 Spring → Python AI 서비스 (ai-api, #82). 주소 · 토큰이 비어 있으면 부르는 쪽이 app.ai-service 를 보고 먼저 막는다 (503)
+    //    토큰은 X-Internal-Token 헤더 (Python app/security.py). INTERNAL_API_TOKEN(Python → Spring)과 다른 값
+
+    @Bean   // AI 작업 접수 POST /jobs (레시피 초안 등). 접수만 하고 바로 답해서 다른 외부 API 와 같은 제한 시간
+    RestClient aiServiceRestClient() {
+        return aiBuilder(builder.clone()).build();
+    }
+
+    @Bean   // 수요예측 POST /forecast (#100). 바로 계산해서 돌려주므로 응답 제한 시간만 길게 (app.ai-service.forecast-read-timeout)
+    RestClient aiForecastRestClient() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(ext.connectTimeout());
+        factory.setReadTimeout(ai.forecastReadTimeout());
+        return aiBuilder(builder.clone().requestFactory(factory)).build();
+    }
+
+    private RestClient.Builder aiBuilder(RestClient.Builder b) {
+        if (ai.configured()) {
+            b.baseUrl(ai.baseUrl()).defaultHeader("X-Internal-Token", ai.token());
+        }
+        return b;
     }
 }

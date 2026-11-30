@@ -1,5 +1,6 @@
 package com.nansogong.service;
 
+import com.nansogong.dto.AgentSuggestionResponse;
 import com.nansogong.dto.AgentSuggestionSaveRequest;
 import com.nansogong.dto.AgentSuggestionSavedResponse;
 import com.nansogong.model.AgentJob;
@@ -20,7 +21,7 @@ import java.util.EnumSet;
 import java.util.Optional;
 
 /**
- * 운영 제안 (suggestion) — AI 작업 결과 저장 (#35 ③).
+ * 운영 제안 (suggestion) — AI 작업 결과 저장 (#35 ③) · 화면의 제안 한 건 조회 (#82).
  * 사장님용 목록 · 승인 · 보류 · 반려는 다음 이슈에서 이 서비스에 추가한다.
  */
 @Service
@@ -34,6 +35,17 @@ public class AgentSuggestionService {
 
     private final AgentJobRepository agentJobRepository;
     private final SuggestionRepository suggestionRepository;
+    private final StoreService storeService;
+
+    /** 화면의 제안 조회 (#82). 내 매장의 제안만. 다른 매장의 제안 번호는 없는 제안처럼 404 */
+    @Transactional(readOnly = true)
+    public AgentSuggestionResponse get(Long memberId, Long storeId, Long suggestionId) {
+        storeService.checkOwner(memberId, storeId);
+        return suggestionRepository.findById(suggestionId)
+                .filter(s -> s.getStoreId().equals(storeId))
+                .map(AgentSuggestionResponse::from)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "제안을 찾을 수 없어요"));
+    }
 
     /**
      * AI 작업 결과를 새 제안 버전으로 저장한다.

@@ -43,6 +43,7 @@
 | 연동 | `IntegrationService.checkPosIntegration(storeId, integrationId)` | 이 매장의 POS 연동(`TOSS_PLACE`)이 아니면(없음 · 다른 매장 · 다른 종류) 400. `status` 는 보지 않는다 (연결 해제 후 데이터 보존 범위 미정) |
 | 연동 | `IntegrationService.getConnections(storeId, IntegrationProvider)` | 매장의 그 종류 연동들의 연결 상태 `List<IntegrationConnectionResponse>` (번호 · 종류 · 상태 · 마지막 동기화 시각, 번호 순). 없으면 빈 목록. 매장 권한은 부르는 쪽이 확인한다 |
 | 메뉴 | `MenuService.resolve(storeId, integrationId, posMenuCode, List<String> optionCodes)` | 그 POS 연동의 연결로 코드 → `menuId` 와 옵션별 `menuId` (못 찾으면 null) |
+| 메뉴 | `MenuService.resolveBaseMenus(storeId, integrationId, Collection<String> posMenuCodes)` | 지금 **기본 메뉴 연결**로 POS 메뉴 코드 여러 개 → `Map<posMenuCode, menuId>` (쿼리 한 번, #99 수요예측 입력). 기본 메뉴 연결 = 옵션 코드 `""` · `MAPPED` · 연결된 메뉴가 이 매장의 기본 메뉴. 연결 안 됨 · 제외 · 옵션 연결 · 없는 코드는 빠진다 (옵션까지 세면 두 번 센다). 판매 중지 메뉴도 넣는다. 기간 집계는 판매에 저장된 `menu_id` 가 아니라 이 메서드로 지금 연결 기준으로 센다 ([매출 집계](#매출-집계) 와 같은 기준). 연동 확인은 부르는 쪽 (`checkPosIntegration`) |
 | 메뉴 | `MenuService.findPosTargets(storeId, Collection<Long> menuIds)` | POS 메뉴 연결에 쓰는 앱 메뉴 정보 `Map<menuId, MenuPosTarget>` (이름 · 옵션이면 기본 메뉴 번호 · 지금 레시피 유무). 없거나 다른 매장 메뉴는 빠진다 |
 | 메뉴 | `MenuService.findSimilarMenus(storeId, List<MenuSimilarQuery> queries, limit)` | 이름 여러 개의 비슷한 메뉴 후보를 쿼리 한 번으로 → `List<List<MenuPosCandidate>>` (queries 와 같은 순서, 이름마다 유사도 높은 순, 유사도 0 · 비활성 메뉴는 빠진다). `parentMenuId` 가 null 이면 기본 메뉴 중에서, 있으면 그 메뉴의 옵션 중에서 찾는다 |
 | 연동 | `PosMenuMappingService.addUnmappedIfAbsent(storeId, integrationId, posMenuCode, posOptionCode, posName)` | 연결 행이 없으면 `UNMAPPED` 로 추가, 있으면 그대로 (동시에 불러도 하나). 코드가 100자를 넘으면 건너뛰고, 이름이 비었거나 100자를 넘으면 코드를 이름으로 쓴다. 부르는 쪽 트랜잭션에 묶인다 |
@@ -55,6 +56,7 @@
 | 재고 | `InventoryItemService.validateSameStore(storeId, Collection<Long> itemIds)` | 품목이 하나라도 없거나 다른 매장 것이면 400. 사용 중지 여부는 보지 않는다 |
 | 재고 | `InventoryItemService.getItemsByIds(storeId, Collection<Long> itemIds)` | `Map<itemId, InventoryItemResponse>` (이름 · 단위 등). 없거나 다른 매장 품목은 빠진다 |
 | 메뉴 | `RecipeDraftService.context(memberId, storeId)` | AI 레시피 초안 맥락 (#35 ①): 사용 중 품목과 현재 단가(확인되지 않으면 null), 기본 메뉴(옵션 · 판매 중지 제외)별 지금 레시피 |
+| 에이전트 | `AgentJobStartService.start(storeId, memberId, jobType, workflowKey, requestParams, input)` | AI 작업 시작 (#82) → `Started(AgentJobResponse, created)`. 같은 매장 · 종류 · 업무 키로 진행 중인 작업이 있으면 새로 만들지 않고 그 작업(`created=false`). 작업 행을 먼저 커밋하고 트랜잭션 밖에서 Python `POST /jobs` 에 넘긴다. 접수가 안 되면 작업을 `FAILED`(`error_code`)로 닫고 503(다시 하면 될 수 있음) · 500(Python 이 거절). 그사이 보고가 왔으면 닫지 않고 그 작업을 돌려준다. **트랜잭션 밖에서** 부른다. 매장 권한 · 대상 확인은 부르는 쪽이 한다. 발주 실행(`PURCHASE_EXECUTE`)은 받지 않는다 |
 | 메뉴 | `RecipeDraftService.validate(memberId, storeId, RecipeDraftValidateRequest)` | AI 초안 검증 (#35 ②): 줄마다 품목 찾기 · 관리 단위로 변환 · 현재 단가. 결과는 요청과 같은 순서 · 개수, 문제는 `reason` 코드. 매장에 없는 재료는 `NEW_ITEM`(ok) 으로 통과. 단가가 없거나 새 재료가 있으면 `totalCost` 는 null. 저장하지 않는다 ([계약 예시](../../contracts/recipe-draft/README.md)) |
 
 - 재고의 품목 메서드 · `recordReceipt` 는 부르는 쪽이 `checkOwner` 를 이미 했다고 보고 매장 권한을 다시 확인하지 않는다. 재고 쪽은 발주 데이터를 읽지 않는다 (발주 쪽이 환산한 수량을 넘긴다).
@@ -251,6 +253,30 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 5. 분류가 `NEEDS_CHECK` 인 거래는 그대로 내보내고 화면이 "확인 필요"로 보여 준다. 분류 수정 · 비용 연결은 비용 관리(UF-18)에서 한다.
 6. 기간은 시작일 · 종료일을 모두 포함하고 최대 366일이다. 시작일이 종료일보다 늦거나 366일을 넘으면 400.
 7. 거래 내역은 최근 거래부터 보여 준다 (`txn_at` · 번호 내림차순, 정렬은 서버가 정한다).
+
+## AI 작업 · 제안 조회
+
+화면이 AI 작업의 진행과 결과 제안을 보는 공통 API다 (#82). 레시피 초안 · 쿠폰 · 발주 제안이 같이 쓴다. 작업을 시작하는 API는 각 도메인에 있고(레시피 초안: `POST /api/stores/{storeId}/menus/{menuId}/recipe-drafts`), 모두 `AgentJobStartService.start` 로 시작한다. 조회 주소는 `GET /api/stores/{storeId}/agent/jobs/{jobId}` · `…/agent/suggestions/{suggestionId}` 다.
+
+1. 화면은 `ai_job` · `suggestion` 만 본다. Python 작업 등록부 · 체크포인트를 보지 않는다 ([DB 규칙](db.md#ai-작업-기록-ai_job)).
+2. 남의 매장 주소는 403(`checkOwner`), 내 매장 주소에 다른 매장의 작업 · 제안 번호를 넣으면 없는 번호처럼 404다.
+3. 작업 진행은 상태 · 현재 단계 · 오류 코드 · 결과 제안 번호 · 시각(접수 · 시작 · 끝 · 기한)을 준다. 요청 내용(`request_params`) · 오류 원문 · 추적 번호는 주지 않는다.
+   - 진행 중인데 기한(`expires_at`)이 지났으면 `FAILED` · `TIMED_OUT`(끝 시각 = 기한)으로 보여 준다. 조회는 DB 를 바꾸지 않는다. DB 는 1분마다 도는 만료 정리 작업(규칙 9)이 닫으므로, 조회는 그 사이 틈(최대 1분)만 메운다.
+   - 발주 실행(`PURCHASE_EXECUTE`)은 주문이 나갔을 수 있어서 기한이 지나도 그대로 보여 준다 ([DB 규칙](db.md#ai-작업-기록-ai_job) 기한).
+4. 제안은 내용(`payload`) · 근거(`evidence`) · 상태 · 버전 · 업무 키를 준다. 생성 맥락(`generation_context`) · 추적 번호는 서버 · AI 확인용이라 주지 않는다.
+5. 화면은 작업이 `SUCCEEDED` 가 되면 `suggestionId` 로 제안을 불러온다. `FAILED` 면 `errorCode` 로 안내한다 (`TIMED_OUT`: 기한 안에 보고가 없음).
+6. 작업 시작 요청은 새로 시작하면 202, 같은 업무가 진행 중이면 그 작업을 200 으로 준다. Python 에 넘기지 못하면 작업을 `FAILED` 로 닫는다. 다시 하면 될 수 있는 경우(5xx · 연결 실패 · 시간 초과 · 미설정)는 503, Python 이 거절한 경우(400 · 401 · 409, 우리 요청 · 설정 잘못이라 다시 눌러도 같다)는 500 이다. 모니터링에서 나눠 보려는 것이고, 화면 문구는 같다("잠시 후 다시 시도해 주세요"). 다시 누르면 새 작업이 생긴다.
+7. Python 접수(`POST /jobs`) 응답 처리 (Python 쪽과 맞춘 기준):
+   - 202 · 200 → 접수됨
+   - 400 · 401 · 409 → 다시 보내도 같아서 바로 `FAILED`. `error_code` 는 응답의 `code` (`INVALID_JOB_INPUT` 등, JSON 이 아니면 `AI_HTTP_{상태}`)
+   - 503 · 그 밖의 5xx · 연결 실패 · 시간 초과 → 같은 `jobId` 로 한 번 더 보낸다 (같은 내용 재전송은 Python 이 기존 작업을 돌려줘서 안전). 그래도 안 되면 `FAILED` (`AI_SERVICE_UNAVAILABLE` 또는 응답의 `code`)
+   - 주소 · 토큰(`app.ai-service`)이 비어 있으면 부르지 않고 `FAILED`(`AI_SERVICE_NOT_CONFIGURED`) · 503 ("AI 서비스가 설정되지 않았어요"). prod 는 아직 비어 있다
+8. 시간 초과 뒤 실패로 닫았는데 Python 이 실제로는 접수했을 수 있다. 그 작업은 워커의 첫 단계(맥락 조회)에서 끝난 작업이라 409 로 거절돼 LLM 을 부르기 전에 멈추고, 보고도 거절된다 ([DB 규칙](db.md#ai-작업-기록-ai_job)). 그래서 Python 에 취소를 따로 보내지 않는다. 닫기 전에 이미 보고가 왔으면(`last_report_seq > 0`) 닫지 않고 202 로 그 작업을 돌려준다. 작업을 시작할 때 같은 업무의 진행 중 작업이 기한을 넘겼으면(정리 작업이 아직 닫지 않았으면) `FAILED`(`TIMED_OUT`)로 닫고 새로 만든다.
+9. **만료 정리 작업**(`AgentJobExpireJob`, 1분마다 · 매분 15초, #113): 진행 중(`PENDING` · `RUNNING` · `WAITING_AUTH`)이고 기한이 지난 작업을 `FAILED` · `TIMED_OUT` 으로 닫는다. 닫으면 진행 중 유일 인덱스가 풀려 같은 업무를 다시 시작할 수 있다.
+   - 기한이 오래된 것부터 한 번에 100개, 남으면 같은 회차에 이어서 (최대 10번). 묶음마다 따로 커밋한다.
+   - 조건부 갱신이다. 보고가 행을 잡고 있으면 기다리지 않고 건너뛰고(`SKIP LOCKED`), 보고가 기한을 늘렸으면 대상에서 빠진다. 정리가 먼저 닫으면 늦은 보고는 끝난 작업이라 거절된다.
+   - 발주 실행(`PURCHASE_EXECUTE`)은 닫지 않는다 (결과 확인이 먼저, 발주 실행을 만들 때 정한다).
+   - 서버가 여러 대여도 한 대에서만 돈다 (`@SchedulerLock`).
 
 ## 운영 분석
 
