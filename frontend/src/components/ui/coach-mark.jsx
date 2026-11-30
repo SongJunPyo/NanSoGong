@@ -83,6 +83,7 @@ export function CoachMark({ storageKey, steps, enabled = true, onFinish }) {
   // 안내가 떠 있는 동안 뒤 화면이 스크롤되지 않게 막는다 (짚어 준 곳이 화면 밖으로 밀려나지 않게)
   //   - 페이지: html · body overflow hidden. 사라진 스크롤바 폭만큼 오른쪽 여백을 줘서 화면이 옆으로 밀리지 않게
   //   - 안쪽 스크롤 영역(할 일 목록 등)도 휠 · 터치 · 스크롤 키를 막는다. 단계 이동 때 scrollIntoView 는 그대로 된다
+  //   - 예외: 안내 말풍선 안(글이 길면 말풍선만 스크롤) · 두 손가락 확대(손가락이 둘 이상인 터치)
   const active = Boolean(step)
   useEffect(() => {
     if (!active) return
@@ -93,7 +94,11 @@ export function CoachMark({ storageKey, steps, enabled = true, onFinish }) {
     root.style.overflow = 'hidden'
     body.style.overflow = 'hidden'
     if (gap > 0) body.style.paddingRight = `${gap}px`
-    const block = (e) => e.preventDefault()
+    const inCard = (e) => Boolean(e.target.closest?.('[data-coach-card]'))
+    const block = (e) => {
+      if (inCard(e) || e.touches?.length > 1) return
+      e.preventDefault()
+    }
     const SCROLL_KEYS = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']
     const onScrollKey = (e) => {
       const typing = e.target.closest?.('button, a, input, textarea, select, [contenteditable="true"]')
@@ -154,7 +159,8 @@ export function CoachMark({ storageKey, steps, enabled = true, onFinish }) {
         <div aria-hidden="true" className="fixed inset-0 bg-black/55" />
       )}
       <div
-        className="animate-toast-top fixed flex flex-col gap-2 rounded-card bg-white p-5 shadow-xl"
+        data-coach-card
+        className="animate-toast-top fixed flex max-h-[calc(100dvh-24px)] flex-col gap-2 overflow-y-auto overscroll-contain rounded-card bg-white p-5 shadow-xl"
         style={{ width: CARD_W, ...cardStyle }}
       >
         <p className="num text-caption font-bold text-woori-blue">
