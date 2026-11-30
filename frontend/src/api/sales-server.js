@@ -1,14 +1,50 @@
 import { CASHFLOW_PAGE_SIZE, cashflowRangeError } from '../utils/cashflow.js'
 
-/** 입출금은 판매일 매출과 구분해 금융 거래일 기준의 서버 응답을 그대로 사용한다. */
+export const SALES_GROUP_BYS = ['HOUR', 'DAY', 'WEEK', 'MONTH']
+
+const storePath = (storeId) => {
+  if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
+  return `/stores/${encodeURIComponent(storeId)}/sales`
+}
+
+const checkRange = (range, what = '') => {
+  const error = cashflowRangeError(range)
+  if (error) throw new Error(`${what}${error}`)
+}
+
+/**
+ * 매출(POS 판매일 기준)과 입출금(금융 거래일 기준)은 따로 조회하고 합산하지 않는다.
+ * 받지 못한 날의 null 은 서버 응답 그대로 둔다 (0원으로 바꾸지 않는다).
+ */
 export function createSalesApi(request) {
   const path = (storeId, range) => {
-    if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
-    const error = cashflowRangeError(range)
-    if (error) throw new Error(error)
-    return `/stores/${encodeURIComponent(storeId)}/sales/cashflow`
+    const base = storePath(storeId)
+    checkRange(range)
+    return `${base}/cashflow`
   }
   return {
+    getSalesSummary: (storeId, { from, to, groupBy = 'DAY', compareFrom, compareTo }, { signal } = {}) => {
+      const base = storePath(storeId)
+      checkRange({ from, to })
+      if (!SALES_GROUP_BYS.includes(groupBy)) throw new Error('추이 단위를 다시 선택해 주세요.')
+      const params = new URLSearchParams({ from, to, groupBy })
+      if (compareFrom || compareTo) {
+        checkRange({ from: compareFrom, to: compareTo }, '비교 기간: ')
+        params.set('compareFrom', compareFrom)
+        params.set('compareTo', compareTo)
+      }
+      return request(`${base}/summary?${params}`, { signal })
+    },
+    getSalesCalendar: (storeId, month, { signal } = {}) => {
+      const base = storePath(storeId)
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month ?? '')) throw new Error('올바른 달을 선택해 주세요.')
+      return request(`${base}/calendar?${new URLSearchParams({ month })}`, { signal })
+    },
+    getSalesDay: (storeId, date, { signal } = {}) => {
+      const base = storePath(storeId)
+      checkRange({ from: date, to: date })
+      return request(`${base}/days/${encodeURIComponent(date)}`, { signal })
+    },
     getCashflow: (storeId, range, { signal } = {}) => request(`${path(storeId, range)}?${new URLSearchParams({ from: range.from, to: range.to })}`, { signal }),
     getCashflowTransactions: (storeId, range, { page = 0, size = CASHFLOW_PAGE_SIZE, signal } = {}) => {
       const base = path(storeId, range)

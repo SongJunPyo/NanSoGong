@@ -1,4 +1,4 @@
 import { request } from './client.js'
 import { createSalesApi } from './sales-server.js'
 
-export const { getCashflow, getCashflowTransactions } = createSalesApi(request)
+export const { getCashflow, getCashflowTransactions, getSalesSummary, getSalesCalendar, getSalesDay } = createSalesApi(request)
