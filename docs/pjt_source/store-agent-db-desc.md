@@ -324,6 +324,8 @@ erDiagram
 | 메뉴·레시피 | [`menu`](#menu) | 메뉴와 해당 메뉴의 옵션 |
 | 메뉴·레시피 | [`recipe_item`](#recipe_item) | 메뉴·옵션별 레시피와 적용 기간 |
 | 메뉴·레시피 | [`pos_menu_mapping`](#pos_menu_mapping) | POS 메뉴·옵션 ↔ 앱 메뉴·옵션 연결 |
+| 메뉴·레시피 | `menu_category` | 메뉴 카테고리 이름의 상위 분류(음료·푸드)와 시즌 여부 (V202611302200) |
+| 메뉴·레시피 | `menu_price_history` | 앱에서 바꾼 메뉴 판매가 기록 (V202611302200) |
 | 재고·원가 | [`item`](#item) | 재고 품목 (원재료·포장재) |
 | 재고·원가 | [`item_cost`](#item_cost) | 품목 단가 이력 (적용 시점 관리) |
 | 재고·원가 | [`inventory_transaction`](#inventory_transaction) | 재료별 재고 변동 장부와 판매 원가 사본 |
@@ -442,6 +444,10 @@ v1.1 대비: provider_type·provider_name → provider (계약 코드), external
 | `source` | VARCHAR(20) |  | N |  | POS POS수집 / MANUAL 직접등록 / AI_SUGGESTED AI추천추가 |
 | `menu_type` | VARCHAR(10) |  | N | `'MENU'` | MENU 기본 메뉴 / OPTION 옵션 |
 | `parent_menu_id` | BIGINT | FK→menu | Y |  | 옵션이면 소속 기본 메뉴. 기본 메뉴는 NULL |
+| `season_start_month` · `season_end_month` | SMALLINT |  | Y |  | 시즌 판매 시작 · 종료 월 (1~12, 해를 넘길 수 있음). 시즌 메뉴가 아니면 NULL (V202611302200) |
+| `sizes` | VARCHAR(10)[] |  | N | `'{}'` | 판매 사이즈 SMALL / REGULAR / LARGE (V202611302200) |
+| `temperatures` | VARCHAR(10)[] |  | N | `'{}'` | 지원 온도 HOT / ICE (V202611302200) |
+| `deleted_at` | TIMESTAMPTZ |  | Y |  | 삭제 시각. 행은 지우지 않는다 (V202611302200) |
 
 제약: 공통 칸: created_at, updated_at
 

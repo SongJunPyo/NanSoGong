@@ -1,16 +1,25 @@
 package com.nansogong.dto;
 
 import com.nansogong.model.Menu;
+import com.nansogong.model.MenuPriceHistory;
 import com.nansogong.model.MenuSaleStatus;
+import com.nansogong.model.MenuSize;
 import com.nansogong.model.MenuSource;
+import com.nansogong.model.MenuTemperature;
 import com.nansogong.model.MenuType;
+import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 
 /**
  * 메뉴 응답. 기본 메뉴는 options 에 옵션 목록, 옵션이면 parentMenuId 가 있고 options 는 비어 있다.
- * 원가(cost) · 레시피는 레시피(11/27) · 원가(11/30) 기능에서 추가한다.
+ * 원가 · 레시피는 따로 조회한다 (GET …/menus/{menuId}/cost · …/recipe).
+ *
+ * @param deletedAt    삭제 시각. 삭제되지 않았으면 null (삭제된 메뉴도 목록에 나온다: 메뉴 기록 · 복구용)
+ * @param createdAt    등록 시각 (화면의 NEW 표시 · 출시일)
+ * @param priceHistory 앱에서 바꾼 판매가 기록 (최근 것부터)
  */
 public record MenuResponse(
         Long id,
@@ -23,10 +32,28 @@ public record MenuResponse(
         MenuSource source,
         Long parentMenuId,
         boolean posConnected,          // POS 메뉴와 연결돼 있는지 (화면의 'POS 연결됨' 표시)
+        Integer seasonStartMonth,
+        Integer seasonEndMonth,
+        List<MenuSize> sizes,
+        List<MenuTemperature> temperatures,
+        Instant deletedAt,
+        Instant createdAt,
+        List<PriceChange> priceHistory,
         List<MenuOptionResponse> options
 ) {
-    public static MenuResponse from(Menu menu, boolean posConnected, List<MenuOptionResponse> options) {
+    @Schema(name = "MenuPriceChange")
+    public record PriceChange(BigDecimal beforePrice, BigDecimal afterPrice, Instant changedAt) {
+        public static PriceChange from(MenuPriceHistory history) {
+            return new PriceChange(history.getBeforePrice(), history.getAfterPrice(), history.getChangedAt());
+        }
+    }
+
+    public static MenuResponse from(Menu menu, boolean posConnected, List<PriceChange> priceHistory, List<MenuOptionResponse> options) {
         return new MenuResponse(menu.getId(), menu.getName(), menu.getCategory(), menu.getPrice(), menu.getSpec(),
-                menu.getSaleStatus(), menu.getMenuType(), menu.getSource(), menu.getParentMenuId(), posConnected, options);
+                menu.getSaleStatus(), menu.getMenuType(), menu.getSource(), menu.getParentMenuId(), posConnected,
+                menu.getSeasonStartMonth(), menu.getSeasonEndMonth(),
+                menu.getSizes().stream().map(MenuSize::valueOf).toList(),
+                menu.getTemperatures().stream().map(MenuTemperature::valueOf).toList(),
+                menu.getDeletedAt(), menu.getCreatedAt(), priceHistory, options);
     }
 }

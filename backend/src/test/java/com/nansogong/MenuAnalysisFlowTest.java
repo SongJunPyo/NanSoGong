@@ -2,11 +2,14 @@ package com.nansogong;
 
 import com.nansogong.model.Member;
 import com.nansogong.model.Menu;
+import com.nansogong.model.MenuCategory;
+import com.nansogong.model.MenuGroup;
 import com.nansogong.model.MenuSaleStatus;
 import com.nansogong.model.MenuSource;
 import com.nansogong.model.PosMenuMapping;
 import com.nansogong.model.Store;
 import com.nansogong.repository.MemberRepository;
+import com.nansogong.repository.MenuCategoryRepository;
 import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.PosMenuMappingRepository;
 import com.nansogong.repository.StoreRepository;
@@ -65,6 +68,7 @@ class MenuAnalysisFlowTest {
     @Autowired StoreRepository storeRepository;
     @Autowired MenuRepository menuRepository;
     @Autowired PosMenuMappingRepository mappingRepository;
+    @Autowired MenuCategoryRepository categoryRepository;
     @Autowired JdbcTemplate jdbc;
 
     MockMvc mvc;
@@ -180,6 +184,44 @@ class MenuAnalysisFlowTest {
     }
 
     @Test
+    void 상위_분류로_거르면_등록한_카테고리의_메뉴만_보이고_미연결은_빠진다() throws Exception {
+        categoryRepository.save(MenuCategory.create(storeId, "커피", MenuGroup.DRINK, false));
+        categoryRepository.save(MenuCategory.create(storeId, "디저트", MenuGroup.FOOD, false));
+        // '음료'(녹차) 는 등록하지 않았다 → 분류로 거르면 어느 쪽에도 없다
+        analyzeGroup("FOOD")
+                .andExpect(jsonPath("$.menus[*].name").value(contains("크로플")))
+                .andExpect(jsonPath("$.totalRevenue").value(9000))
+                .andExpect(jsonPath("$.unlinked").value(empty()));
+        analyzeGroup("DRINK")
+                .andExpect(jsonPath("$.menus[*].name").value(contains("아메리카노", "신메뉴", "라떼")));
+        analyzeGroup("SNACK")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    }
+
+    @Test
+    void 삭제된_메뉴는_판매가_있을_때만_보이고_대상이_아니다() throws Exception {
+        menuRepository.findById(croffleId).orElseThrow().delete(java.time.Instant.now());
+        menuRepository.findById(greenTeaId).orElseThrow().delete(java.time.Instant.now());   // 판매 없음 → 행에 없음
+        menuRepository.flush();
+        analyze("2026-11-18", "2026-11-24")
+                .andExpect(jsonPath("$.menus[?(@.name == '크로플')].excludedReason").value(contains("DELETED")))
+                .andExpect(jsonPath("$.menus[?(@.name == '녹차')]").value(empty()))
+                .andExpect(jsonPath("$.poor[*].name").value(contains("라떼")));
+    }
+
+    @Test
+    void 기간이_시즌_판매_기간_밖에_걸치면_시즌_외로_대상이_아니다() throws Exception {
+        menuRepository.findById(latteId).orElseThrow().changeSeason(12, 2);    // 11월은 판매 기간 밖
+        menuRepository.findById(croffleId).orElseThrow().changeSeason(11, 3);  // 11월은 판매 기간 안 (해를 넘김)
+        menuRepository.flush();
+        analyze("2026-11-18", "2026-11-24")
+                .andExpect(jsonPath("$.menus[?(@.name == '라떼')].excludedReason").value(contains("OFF_SEASON")))
+                .andExpect(jsonPath("$.menus[?(@.name == '크로플')].eligible").value(contains(true)))
+                .andExpect(jsonPath("$.poor[*].name").value(contains("크로플")));
+    }
+
+    @Test
     void 받지_못한_기간은_null_일부만_받았으면_대상에서_뺀다() throws Exception {
         // 첫 판매(11-11) 전: 받은 날이 없다 → 판매량 · 매출 null, 순위 없음
         analyze("2026-10-01", "2026-10-07")
@@ -238,6 +280,11 @@ class MenuAnalysisFlowTest {
     }
 
     // ---- 도우미 ----
+
+    private ResultActions analyzeGroup(String group) throws Exception {
+        return mvc.perform(get(url).param("from", "2026-11-18").param("to", "2026-11-24").param("group", group)
+                .with(jwt().jwt(j -> j.subject(String.valueOf(memberId)))));
+    }
 
     private ResultActions analyze(String from, String to) throws Exception {
         return analyze(from, to, null);

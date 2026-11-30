@@ -1,5 +1,7 @@
 package com.nansogong.service;
 
+import com.nansogong.dto.MenuCategoryRequest;
+import com.nansogong.dto.MenuCategoryResponse;
 import com.nansogong.dto.MenuOptionRequest;
 import com.nansogong.dto.MenuOptionResponse;
 import com.nansogong.dto.MenuPosCandidate;
@@ -9,16 +11,23 @@ import com.nansogong.dto.MenuRequest;
 import com.nansogong.dto.MenuResponse;
 import com.nansogong.dto.ResolvedMenu;
 import com.nansogong.model.Menu;
+import com.nansogong.model.MenuCategory;
+import com.nansogong.model.MenuPriceHistory;
 import com.nansogong.model.MenuSaleStatus;
+import com.nansogong.model.MenuSize;
 import com.nansogong.model.MenuSource;
+import com.nansogong.model.MenuTemperature;
 import com.nansogong.model.MenuType;
 import com.nansogong.model.PosMappingStatus;
 import com.nansogong.model.PosMenuMapping;
 import com.nansogong.model.RecipeItem;
+import com.nansogong.repository.MenuCategoryRepository;
+import com.nansogong.repository.MenuPriceHistoryRepository;
 import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.PosMenuMappingRepository;
 import com.nansogong.repository.RecipeItemRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,10 +36,12 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -49,9 +60,11 @@ public class MenuService {
     private final MenuRepository menuRepository;
     private final PosMenuMappingRepository posMenuMappingRepository;
     private final RecipeItemRepository recipeItemRepository;
+    private final MenuCategoryRepository categoryRepository;
+    private final MenuPriceHistoryRepository priceHistoryRepository;
     private final JsonMapper jsonMapper;
 
-    /** 메뉴 목록: 기본 메뉴 + 각 메뉴의 옵션 + POS 연결 여부 (쿼리 3번) */
+    /** 메뉴 목록: 기본 메뉴(삭제된 것 포함) + 각 메뉴의 옵션 + POS 연결 여부 + 가격 변경 기록 (쿼리 4번) */
     @Transactional(readOnly = true)
     public List<MenuResponse> getMenus(Long memberId, Long storeId) {
         storeService.checkOwner(memberId, storeId);
@@ -61,9 +74,11 @@ public class MenuService {
                 .stream()
                 .collect(Collectors.groupingBy(Menu::getParentMenuId));
         Set<Long> connected = connectedMenuIds(storeId);
+        Map<Long, List<MenuResponse.PriceChange>> history = priceHistory(menus.stream().map(Menu::getId).toList());
 
         return menus.stream()
-                .map(menu -> toResponse(menu, optionsByParent.getOrDefault(menu.getId(), List.of()), connected))
+                .map(menu -> toResponse(menu, optionsByParent.getOrDefault(menu.getId(), List.of()), connected,
+                        history.getOrDefault(menu.getId(), List.of())))
                 .toList();
     }
 
@@ -71,23 +86,26 @@ public class MenuService {
     @Transactional(readOnly = true)
     public MenuResponse getMenu(Long memberId, Long storeId, Long menuId) {
         storeService.checkOwner(memberId, storeId);
-        Menu menu = findMenu(storeId, menuId);
-        return toResponse(menu, menuRepository.findByParentMenuIdOrderByIdAsc(menu.getId()), connectedMenuIds(storeId));
+        return getMenuResponse(storeId, findMenu(storeId, menuId));
     }
 
-    /** 메뉴 등록 (사장님이 직접 등록) */
+    /** 메뉴 등록 (사장님이 직접 등록). 시즌 · 사이즈 · 온도 검사는 수정과 같다 */
     @Transactional
     public MenuResponse createMenu(Long memberId, Long storeId, MenuRequest request) {
         storeService.checkOwner(memberId, storeId);
-        Menu menu = Menu.create(storeId, request.name(), request.category(), request.price(), MenuSource.MANUAL);
-        if (request.spec() != null) {
-            menu.update(request.name(), request.category(), request.price(), request.spec());
-        }
+        String category = blankToNull(request.category());
+        checkSeason(storeId, category, request);
+        Menu menu = Menu.create(storeId, request.name().strip(), category, request.price(), MenuSource.MANUAL);
+        menu.update(menu.getName(), category, request.price(), blankToNull(request.spec()));
+        applyDetails(menu, request);
         menuRepository.save(menu);
-        return MenuResponse.from(menu, false, List.of());
+        return MenuResponse.from(menu, false, List.of(), List.of());
     }
 
-    /** 메뉴 수정. 옵션은 판매가 0원이 될 수 있어서 updateOption 으로만 고친다 */
+    /**
+     * 메뉴 수정 (통째로). 옵션은 판매가 0원이 될 수 있어서 updateOption 으로만 고친다. 삭제된 메뉴는 먼저 복구해야 한다 (409).
+     * 판매가가 바뀌면 가격 변경 기록을 남긴다.
+     */
     @Transactional
     public MenuResponse updateMenu(Long memberId, Long storeId, Long menuId, MenuRequest request) {
         storeService.checkOwner(memberId, storeId);
@@ -95,20 +113,54 @@ public class MenuService {
         if (menu.isOption()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "옵션은 옵션 수정으로 바꿔 주세요");
         }
-        menu.update(request.name(), request.category(), request.price(), request.spec());   // @Transactional 이 끝날 때 자동 저장
+        checkNotDeleted(menu);
+        String category = blankToNull(request.category());
+        checkSeason(storeId, category, request);
+        if (menu.getPrice().compareTo(request.price()) != 0) {
+            priceHistoryRepository.save(MenuPriceHistory.create(storeId, menu.getId(), menu.getPrice(), request.price()));
+        }
+        menu.update(request.name().strip(), category, request.price(), blankToNull(request.spec()));   // @Transactional 이 끝날 때 자동 저장
+        applyDetails(menu, request);
         return getMenuResponse(storeId, menu);
     }
 
-    /** 판매 상태 변경 (삭제 대신 INACTIVE) */
+    /** 판매 상태 변경. 기본 메뉴 · 옵션 모두. 삭제된 메뉴(또는 그 옵션)는 409 */
     @Transactional
     public MenuResponse changeSaleStatus(Long memberId, Long storeId, Long menuId, MenuSaleStatus saleStatus) {
         storeService.checkOwner(memberId, storeId);
         Menu menu = findMenu(storeId, menuId);
+        checkNotDeleted(menu.isOption() ? findMenu(storeId, menu.getParentMenuId()) : menu);
         menu.changeSaleStatus(saleStatus);
         return getMenuResponse(storeId, menu);
     }
 
-    /** 옵션 등록. 부모는 같은 매장의 기본 메뉴만 (옵션에 옵션을 붙일 수 없다) */
+    /**
+     * 기본 메뉴 삭제: 행은 남기고 삭제 시각만 적는다 (지난 판매 · 레시피 · POS 연결은 그대로). 이미 삭제됐으면 그대로 둔다.
+     * 옵션은 지우지 않고 판매 상태를 INACTIVE 로 바꾼다 (400).
+     */
+    @Transactional
+    public void deleteMenu(Long memberId, Long storeId, Long menuId) {
+        storeService.checkOwner(memberId, storeId);
+        Menu menu = findMenu(storeId, menuId);
+        if (menu.isOption()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "옵션은 삭제 대신 판매 중지로 바꿔 주세요");
+        }
+        menu.delete(Instant.now());
+    }
+
+    /** 삭제한 기본 메뉴 복구. 판매 상태는 삭제 전 그대로다. 삭제되지 않았으면 그대로 돌려준다 */
+    @Transactional
+    public MenuResponse restoreMenu(Long memberId, Long storeId, Long menuId) {
+        storeService.checkOwner(memberId, storeId);
+        Menu menu = findMenu(storeId, menuId);
+        if (menu.isOption()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "옵션은 복구할 수 없어요. 판매 상태를 바꿔 주세요");
+        }
+        menu.restore();
+        return getMenuResponse(storeId, menu);
+    }
+
+    /** 옵션 등록. 부모는 같은 매장의 삭제되지 않은 기본 메뉴만 (옵션에 옵션을 붙일 수 없다) */
     @Transactional
     public MenuOptionResponse createOption(Long memberId, Long storeId, Long parentMenuId, MenuOptionRequest request) {
         storeService.checkOwner(memberId, storeId);
@@ -116,20 +168,64 @@ public class MenuService {
         if (parent.isOption()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "옵션에는 옵션을 붙일 수 없습니다");
         }
-        Menu option = Menu.createOption(storeId, parent.getId(), request.name(), request.price(), MenuSource.MANUAL);
+        checkNotDeleted(parent);
+        Menu option = Menu.createOption(storeId, parent.getId(), request.name().strip(), request.price(), MenuSource.MANUAL);
         menuRepository.save(option);
         return MenuOptionResponse.from(option, false);
     }
 
-    /** 옵션 이름 · 가격 수정 (0원 가능). 경로의 기본 메뉴에 붙은 옵션이 아니면 404 */
+    /** 옵션 이름 · 가격 수정 (0원 가능). 경로의 기본 메뉴에 붙은 옵션이 아니면 404, 기본 메뉴가 삭제됐으면 409 */
     @Transactional
     public MenuOptionResponse updateOption(Long memberId, Long storeId, Long parentMenuId, Long optionId, MenuOptionRequest request) {
         storeService.checkOwner(memberId, storeId);
         Menu option = menuRepository.findByIdAndStoreId(optionId, storeId)
                 .filter(m -> m.isOption() && m.getParentMenuId().equals(parentMenuId))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "옵션을 찾을 수 없습니다"));
-        option.updateOption(request.name(), request.price());   // @Transactional 이 끝날 때 자동 저장
+        checkNotDeleted(findMenu(storeId, parentMenuId));
+        option.updateOption(request.name().strip(), request.price());   // @Transactional 이 끝날 때 자동 저장
         return MenuOptionResponse.from(option, connectedMenuIds(storeId).contains(option.getId()));
+    }
+
+    /**
+     * 카테고리 목록: 등록한 카테고리(등록 순) 뒤에, 등록하지 않았지만 기본 메뉴가 쓰는 이름을 이름 순으로 붙인다 (id · group 이 null).
+     */
+    @Transactional(readOnly = true)
+    public List<MenuCategoryResponse> getCategories(Long memberId, Long storeId) {
+        storeService.checkOwner(memberId, storeId);
+        List<MenuCategory> registered = categoryRepository.findByStoreIdOrderByIdAsc(storeId);
+        Set<String> known = registered.stream().map(c -> c.getName().toLowerCase(Locale.ROOT)).collect(Collectors.toSet());
+        List<MenuCategoryResponse> result = new ArrayList<>(registered.stream().map(MenuCategoryResponse::from).toList());
+        menuRepository.findByStoreIdAndMenuTypeOrderByIdAsc(storeId, MenuType.MENU).stream()
+                .map(Menu::getCategory)
+                .filter(Objects::nonNull)
+                .filter(name -> !known.contains(name.toLowerCase(Locale.ROOT)))
+                .distinct()
+                .sorted()
+                .forEach(name -> result.add(MenuCategoryResponse.unregistered(name)));
+        return result;
+    }
+
+    /**
+     * 카테고리 등록. 같은 이름(대소문자 무시)이 이미 있으면 409. '전체' 는 400.
+     * 메뉴가 이미 쓰고 있던 이름(등록 전)도 등록할 수 있다: 그 메뉴들이 이 분류를 따른다.
+     */
+    @Transactional
+    public MenuCategoryResponse createCategory(Long memberId, Long storeId, MenuCategoryRequest request) {
+        storeService.checkOwner(memberId, storeId);
+        String name = request.name().strip();
+        if (name.isEmpty() || name.equals("전체")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "카테고리는 '전체'를 제외한 1~20자 이름으로 입력해 주세요");
+        }
+        if (categoryRepository.findByStoreIdAndNameIgnoreCase(storeId, name).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 등록된 카테고리예요");
+        }
+        try {
+            MenuCategory category = categoryRepository.saveAndFlush(
+                    MenuCategory.create(storeId, name, request.group(), Boolean.TRUE.equals(request.seasonal())));
+            return MenuCategoryResponse.from(category);
+        } catch (DataIntegrityViolationException e) {   // 같은 이름을 동시에 등록하면 유일 인덱스가 막는다
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 등록된 카테고리예요");
+        }
     }
 
     /**
@@ -183,7 +279,7 @@ public class MenuService {
     }
 
     /**
-     * POS 메뉴 연결(PosMenuMappingService, #94)이 부른다: 이 매장 메뉴들의 이름 · 기본 메뉴/옵션 · 지금 레시피 유무.
+     * POS 메뉴 연결(PosMenuMappingService, #94)이 부른다: 이 매장 메뉴들의 이름 · 기본 메뉴/옵션 · 지금 레시피 유무 · 삭제 여부.
      * 없는 번호 · 다른 매장 메뉴는 결과에 없다. 서버 안에서 부르는 함수라 checkOwner 를 하지 않는다 (부르는 쪽이 한다).
      */
     @Transactional(readOnly = true)
@@ -192,15 +288,21 @@ public class MenuService {
             return Map.of();
         }
         List<Menu> menus = menuRepository.findByStoreIdAndIdIn(storeId, menuIds);
+        Set<Long> parentIds = menus.stream().map(Menu::getParentMenuId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Set<Long> deletedParents = parentIds.isEmpty() ? Set.of() : menuRepository.findByStoreIdAndIdIn(storeId, parentIds).stream()
+                .filter(Menu::isDeleted)
+                .map(Menu::getId)
+                .collect(Collectors.toSet());
         Set<Long> withRecipe = recipeItemRepository.findByMenuIdInAndValidToIsNull(menus.stream().map(Menu::getId).toList()).stream()
                 .map(RecipeItem::getMenuId)
                 .collect(Collectors.toSet());
         return menus.stream().collect(Collectors.toMap(Menu::getId,
-                m -> new MenuPosTarget(m.getId(), m.getName(), m.getParentMenuId(), withRecipe.contains(m.getId()))));
+                m -> new MenuPosTarget(m.getId(), m.getName(), m.getParentMenuId(), withRecipe.contains(m.getId()),
+                        m.isDeleted() || m.getParentMenuId() != null && deletedParents.contains(m.getParentMenuId()))));
     }
 
     /**
-     * POS 메뉴 이름과 비슷한 앱 메뉴 후보 (#94, 구현-1-14 '메뉴명 유사도로 연결 후보 제안'). 비활성 메뉴는 뺀다.
+     * POS 메뉴 이름과 비슷한 앱 메뉴 후보 (#94, 구현-1-14 '메뉴명 유사도로 연결 후보 제안'). 비활성 · 삭제된 메뉴는 뺀다.
      * 이름 여러 개를 쿼리 한 번으로 찾는다 (PR #95 리뷰: 미연결 행마다 쿼리를 보내지 않게).
      * 서버 안에서 부르는 함수라 checkOwner 를 하지 않는다.
      *
@@ -254,13 +356,61 @@ public class MenuService {
 
     private MenuResponse getMenuResponse(Long storeId, Menu menu) {
         List<Menu> options = menu.isOption() ? List.of() : menuRepository.findByParentMenuIdOrderByIdAsc(menu.getId());
-        return toResponse(menu, options, connectedMenuIds(storeId));
+        return toResponse(menu, options, connectedMenuIds(storeId),
+                priceHistory(List.of(menu.getId())).getOrDefault(menu.getId(), List.of()));
     }
 
-    private MenuResponse toResponse(Menu menu, List<Menu> options, Set<Long> connected) {
+    private MenuResponse toResponse(Menu menu, List<Menu> options, Set<Long> connected, List<MenuResponse.PriceChange> history) {
         List<MenuOptionResponse> optionResponses = options.stream()
                 .map(o -> MenuOptionResponse.from(o, connected.contains(o.getId())))
                 .toList();
-        return MenuResponse.from(menu, connected.contains(menu.getId()), optionResponses);
+        return MenuResponse.from(menu, connected.contains(menu.getId()), history, optionResponses);
+    }
+
+    /** 메뉴별 가격 변경 기록 (최근 것부터, 쿼리 한 번) */
+    private Map<Long, List<MenuResponse.PriceChange>> priceHistory(List<Long> menuIds) {
+        if (menuIds.isEmpty()) {
+            return Map.of();
+        }
+        return priceHistoryRepository.findByMenuIdInOrderByChangedAtDescIdDesc(menuIds).stream()
+                .collect(Collectors.groupingBy(MenuPriceHistory::getMenuId, LinkedHashMap::new,
+                        Collectors.mapping(MenuResponse.PriceChange::from, Collectors.toList())));
+    }
+
+    /** 삭제된 기본 메뉴는 고칠 수 없다 (409). 복구한 뒤 고친다 */
+    private void checkNotDeleted(Menu menu) {
+        if (menu.isDeleted()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "삭제된 메뉴예요. 메뉴 기록에서 먼저 복구해 주세요");
+        }
+    }
+
+    /**
+     * 시즌 판매 기간 검사: 등록한 시즌 카테고리면 시작 · 종료 월이 모두 있어야 하고,
+     * 그 밖의 카테고리(등록하지 않은 이름 포함)면 비어 있어야 한다.
+     */
+    private void checkSeason(Long storeId, String category, MenuRequest request) {
+        boolean seasonal = category != null && categoryRepository.findByStoreIdAndNameIgnoreCase(storeId, category)
+                .map(MenuCategory::isSeasonal).orElse(false);
+        boolean hasStart = request.seasonStartMonth() != null, hasEnd = request.seasonEndMonth() != null;
+        if (seasonal && !(hasStart && hasEnd)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "시즌 판매 기간의 시작 월과 종료 월을 골라 주세요");
+        }
+        if (!seasonal && (hasStart || hasEnd)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "시즌 판매 기간은 시즌 카테고리 메뉴만 정할 수 있어요");
+        }
+    }
+
+    /** 시즌 · 사이즈 · 온도를 요청대로 바꾼다 (같은 값은 한 번만, 고른 순서대로) */
+    private static void applyDetails(Menu menu, MenuRequest request) {
+        menu.changeSeason(request.seasonStartMonth(), request.seasonEndMonth());
+        List<String> sizes = request.sizes() == null ? List.of()
+                : request.sizes().stream().distinct().map(MenuSize::name).toList();
+        List<String> temperatures = request.temperatures() == null ? List.of()
+                : request.temperatures().stream().distinct().map(MenuTemperature::name).toList();
+        menu.changeVariants(sizes, temperatures);
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.strip();
     }
 }

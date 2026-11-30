@@ -42,6 +42,11 @@ INSERT INTO menu (store_id, name, category, price, spec, sale_status, source, me
 SELECT d.store_id, x.name, x.category, x.price, x.spec, 'ON_SALE', 'POS', 'MENU', NULL, current_date - 1096, now()
 FROM demo_menu x JOIN demo_s d ON d.code = x.code WHERE x.parent_name IS NULL;
 
+-- 메뉴가 쓰는 카테고리의 상위 분류 (메뉴 목록 · 분석의 음료 / 푸드 거르기). 시즌 카테고리는 없다
+INSERT INTO menu_category (store_id, name, menu_group, seasonal)
+SELECT DISTINCT d.store_id, x.category, CASE WHEN x.category IN ('커피', '음료') THEN 'DRINK' ELSE 'FOOD' END, FALSE
+FROM demo_menu x JOIN demo_s d ON d.code = x.code WHERE x.parent_name IS NULL;
+
 INSERT INTO menu (store_id, name, category, price, spec, sale_status, source, menu_type, parent_menu_id, created_at, updated_at)
 SELECT d.store_id, x.name, x.category, x.price, x.spec, 'ON_SALE', 'POS', 'OPTION', p.menu_id, current_date - 1096, now()
 FROM demo_menu x JOIN demo_s d ON d.code = x.code
