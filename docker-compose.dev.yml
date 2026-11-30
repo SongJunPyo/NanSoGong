@@ -98,7 +98,7 @@ services:
     profiles: !reset []
     restart: always
     ports: !reset []
-    extra_hosts: !reset []
+    # extra_hosts 는 기본값(host.docker.internal) 그대로: 호스트 네트워크의 node-exporter 를 읽는다
     volumes: !override
       - ./monitoring/prometheus/prometheus-dev.yml:/etc/prometheus/prometheus.yml:ro
       - promdata:/prometheus
@@ -117,6 +117,17 @@ services:
       # 로컬 기본값(admin/admin)이 밖에 열리지 않게, 비밀이 없으면 배포 단계에서 멈춘다
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?nansogong/dev 비밀에 GRAFANA_ADMIN_PASSWORD 필요}
     mem_limit: 300m
+
+  # 📊 EC2 자원 지표 (CPU · 메모리 · 디스크 · 네트워크). 호스트 네트워크라 9100 은 보안 그룹이 밖에서 막는다
+  node-exporter:
+    image: prom/node-exporter:v1.9.1
+    restart: always
+    network_mode: host
+    pid: host
+    command: ["--path.rootfs=/host"]
+    volumes:
+      - /:/host:ro,rslave
+    mem_limit: 64m
 
 volumes:
   promdata:

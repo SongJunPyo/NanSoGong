@@ -127,6 +127,10 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 | 접속 | 스택 출력 `GrafanaUrl` (`admin`) | 스택 출력 `GrafanaPortForward` 명령 실행 → http://localhost:3000 (`admin`) |
 | 설정 반영 | `update.sh` | Session Manager → `sudo bash /opt/nansogong/infra/monitoring/up.sh` |
 
+- 서버 자원(CPU · 메모리 · 디스크 · 네트워크)은 node_exporter 로 모아 상황판 **난소공 서버 현황** 아래쪽 "서버 자원 (EC2)" 줄에서 본다
+  - dev: compose 의 `node-exporter` (호스트 네트워크, 9100 은 보안 그룹이 막음)
+  - prod: 앱 서버는 시작 템플릿이 설치, 모니터링 서버는 자기 compose 에 포함. 9100 은 모니터링 서버만 읽는다
+  - 🚨 prod 시작 템플릿을 바꿔도 **이미 떠 있는 앱 서버에는 적용되지 않는다**. EC2 > Auto Scaling 그룹 > **인스턴스 새로 고침** 으로 교체한다
 - 🚨 dev Grafana 는 HTTP 다. 허용 IP 를 좁게 두고, 다른 곳에서 쓰는 비밀번호를 쓰지 않는다
 - prod Grafana 를 보는 PC 에는 AWS CLI v2 · [Session Manager 플러그인](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) · `ssm:StartSession` 권한이 있는 자격 증명이 필요하다. CloudShell 로는 내 브라우저에 연결할 수 없다
 - prod 모니터링 서버는 `main` 브랜치를 clone 한다. 이 파일들이 `main` 에 머지된 뒤에 만든다

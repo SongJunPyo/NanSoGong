@@ -536,6 +536,10 @@ Resources:
               dnf install -y docker jq ruby wget
               systemctl enable --now docker
 
+              # 서버 자원 지표 (node_exporter). 9100 은 모니터링 서버만 읽는다 (보안 그룹 AppFromMonitoringNodeIngress)
+              docker run -d --name node-exporter --restart always --net host --pid host \
+                -v /:/host:ro,rslave prom/node-exporter:v1.9.1 --path.rootfs=/host
+
               # CodeDeploy 에이전트 (리전 전용 버킷에서 설치)
               cd /tmp
               wget -q https://aws-codedeploy-${AWS::Region}.s3.${AWS::Region}.amazonaws.com/latest/install
@@ -1074,6 +1078,17 @@ Resources:
       IpProtocol: tcp
       FromPort: 8080
       ToPort: 8080
+      SourceSecurityGroupId: !GetAtt MonitoringSecurityGroup.GroupId
+
+  # 앱 서버의 node_exporter(9100) 도 모니터링 서버만 읽는다
+  AppFromMonitoringNodeIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasMonitoring
+    Properties:
+      GroupId: !GetAtt AppSecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 9100
+      ToPort: 9100
       SourceSecurityGroupId: !GetAtt MonitoringSecurityGroup.GroupId
 
   # 앱 서버의 비밀(nansogong/<env>)은 읽지 못하고, 모니터링 전용 비밀만 읽는다
