@@ -57,6 +57,7 @@
 | 재고 | `InventoryItemService.getItemsByIds(storeId, Collection<Long> itemIds)` | `Map<itemId, InventoryItemResponse>` (이름 · 단위 등). 없거나 다른 매장 품목은 빠진다 |
 | 메뉴 | `RecipeDraftService.context(memberId, storeId)` | AI 레시피 초안 맥락 (#35 ①): 사용 중 품목과 현재 단가(확인되지 않으면 null), 기본 메뉴(옵션 · 판매 중지 제외)별 지금 레시피 |
 | 에이전트 | `AgentJobStartService.start(storeId, memberId, jobType, workflowKey, requestParams, input)` | AI 작업 시작 (#82) → `Started(AgentJobResponse, created)`. 같은 매장 · 종류 · 업무 키로 진행 중인 작업이 있으면 새로 만들지 않고 그 작업(`created=false`). 작업 행을 먼저 커밋하고 트랜잭션 밖에서 Python `POST /jobs` 에 넘긴다. 접수가 안 되면 작업을 `FAILED`(`error_code`)로 닫고 503(다시 하면 될 수 있음) · 500(Python 이 거절). 그사이 보고가 왔으면 닫지 않고 그 작업을 돌려준다. **트랜잭션 밖에서** 부른다. 매장 권한 · 대상 확인은 부르는 쪽이 한다. 발주 실행(`PURCHASE_EXECUTE`)은 받지 않는다 |
+| 에이전트 | `AgentSuggestionService.checkLinkable(storeId, suggestionId, SuggestionType, workflowKey)` | 저장 결과에 제안을 연결해도 되는지 확인 (#83 레시피 저장). 없거나 다른 매장 · 유형이 다름 · 업무 키가 다름이면 400. 상태 · 최신 버전인지는 보지 않는다. 부르는 쪽 트랜잭션에 묶인다 |
 | 메뉴 | `RecipeDraftService.validate(memberId, storeId, RecipeDraftValidateRequest)` | AI 초안 검증 (#35 ②): 줄마다 품목 찾기 · 관리 단위로 변환 · 현재 단가. 결과는 요청과 같은 순서 · 개수, 문제는 `reason` 코드. 매장에 없는 재료는 `NEW_ITEM`(ok) 으로 통과. 단가가 없거나 새 재료가 있으면 `totalCost` 는 null. 저장하지 않는다 ([계약 예시](../../contracts/recipe-draft/README.md)) |
 
 - 재고의 품목 메서드 · `recordReceipt` 는 부르는 쪽이 `checkOwner` 를 이미 했다고 보고 매장 권한을 다시 확인하지 않는다. 재고 쪽은 발주 데이터를 읽지 않는다 (발주 쪽이 환산한 수량을 넘긴다).
@@ -185,6 +186,11 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계다. API는 `POST /api/stores/{stor
 
 - AI 레시피는 초안이다. 사용자가 확인하고 추가/저장을 고르면 서버가 품목 · 단위 · 원가를 다시 검증한 뒤 운영 레시피로 반영한다. 별도의 승인 대기는 만들지 않는다.
 - 신규 재료 단가처럼 확인되지 않은 수치를 만들어 넣지 않는다.
+- AI 초안을 보고 저장하면 저장 요청에 제안 번호(`suggestionId`)를 같이 보내고, 새로 만든 레시피 행에 `recipe_item.suggestion_id` 로 남긴다 (#83, #78 결정). 직접 만든 레시피는 비운다.
+  - 줄마다 출처(`source`)는 지금은 항상 `OWNER` 다. 사장님이 초안을 얼마나 고쳤는지는 구현-6-9 에서 제안과 저장된 레시피를 비교해 계산한다.
+  - 없거나 다른 매장 제안 · `MENU` 제안이 아님 · 옵션 메뉴 · 다른 메뉴의 초안이면 400 이고 아무것도 저장하지 않는다. 다른 메뉴인지는 업무 키(`recipe-draft:menu:{menuId}`)로 본다.
+  - 제안의 상태 · 최신 버전인지는 보지 않는다. 화면이 보여 준 버전 그대로 연결한다.
+  - 다시 저장하면 새 행에는 그때 보낸 제안이 붙고, 닫힌 행은 그때 본 제안을 그대로 가진다.
 - 앱에 메뉴를 등록했다고 POS 판매를 시작하거나 자동 발주로 이어가지 않는다.
 - 레시피는 저장할 때마다 통째로 바꾼다. 기존 행은 지우지 않고 닫아서(`valid_to`) 지난 판매가 그때 레시피로 계산되게 한다.
 - 레시피는 저장 시각부터 적용한다(`valid_from`). 단, 메뉴(또는 옵션)의 **첫 레시피**(닫힌 행도 없을 때)는 1970-01-01(`Instant.EPOCH`)부터 적용해서 저장 전에 팔린 판매에도 쓴다. 신메뉴가 POS 에서 먼저 팔리고 레시피를 나중에 넣어도 `NEEDS_FIX` 재시도에서 차감되고, 지난 날짜 원가도 계산된다. 지웠다가 다시 넣은 옵션 레시피는 첫 레시피가 아니다. 이미 `DONE` 인 판매는 다시 차감하지 않는다.
@@ -261,7 +267,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 1. 화면은 `ai_job` · `suggestion` 만 본다. Python 작업 등록부 · 체크포인트를 보지 않는다 ([DB 규칙](db.md#ai-작업-기록-ai_job)).
 2. 남의 매장 주소는 403(`checkOwner`), 내 매장 주소에 다른 매장의 작업 · 제안 번호를 넣으면 없는 번호처럼 404다.
 3. 작업 진행은 상태 · 현재 단계 · 오류 코드 · 결과 제안 번호 · 시각(접수 · 시작 · 끝 · 기한)을 준다. 요청 내용(`request_params`) · 오류 원문 · 추적 번호는 주지 않는다.
-   - 진행 중인데 기한(`expires_at`)이 지났으면 `FAILED` · `TIMED_OUT`(끝 시각 = 기한)으로 보여 준다. DB 는 바꾸지 않는다. 워커가 죽어 보고가 끊겨도 화면이 `RUNNING` 에 멈추지 않게 하려는 것이다 (만료 정리 작업이 생기면 DB 도 닫힌다).
+   - 진행 중인데 기한(`expires_at`)이 지났으면 `FAILED` · `TIMED_OUT`(끝 시각 = 기한)으로 보여 준다. 조회는 DB 를 바꾸지 않는다. DB 는 1분마다 도는 만료 정리 작업(규칙 9)이 닫으므로, 조회는 그 사이 틈(최대 1분)만 메운다.
    - 발주 실행(`PURCHASE_EXECUTE`)은 주문이 나갔을 수 있어서 기한이 지나도 그대로 보여 준다 ([DB 규칙](db.md#ai-작업-기록-ai_job) 기한).
 4. 제안은 내용(`payload`) · 근거(`evidence`) · 상태 · 버전 · 업무 키를 준다. 생성 맥락(`generation_context`) · 추적 번호는 서버 · AI 확인용이라 주지 않는다.
 5. 화면은 작업이 `SUCCEEDED` 가 되면 `suggestionId` 로 제안을 불러온다. `FAILED` 면 `errorCode` 로 안내한다 (`TIMED_OUT`: 기한 안에 보고가 없음).
@@ -271,7 +277,12 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
    - 400 · 401 · 409 → 다시 보내도 같아서 바로 `FAILED`. `error_code` 는 응답의 `code` (`INVALID_JOB_INPUT` 등, JSON 이 아니면 `AI_HTTP_{상태}`)
    - 503 · 그 밖의 5xx · 연결 실패 · 시간 초과 → 같은 `jobId` 로 한 번 더 보낸다 (같은 내용 재전송은 Python 이 기존 작업을 돌려줘서 안전). 그래도 안 되면 `FAILED` (`AI_SERVICE_UNAVAILABLE` 또는 응답의 `code`)
    - 주소 · 토큰(`app.ai-service`)이 비어 있으면 부르지 않고 `FAILED`(`AI_SERVICE_NOT_CONFIGURED`) · 503 ("AI 서비스가 설정되지 않았어요"). prod 는 아직 비어 있다
-8. 시간 초과 뒤 실패로 닫았는데 Python 이 실제로는 접수했을 수 있다. 그 작업은 워커의 첫 단계(맥락 조회)에서 끝난 작업이라 409 로 거절돼 LLM 을 부르기 전에 멈추고, 보고도 거절된다 ([DB 규칙](db.md#ai-작업-기록-ai_job)). 그래서 Python 에 취소를 따로 보내지 않는다. 닫기 전에 이미 보고가 왔으면(`last_report_seq > 0`) 닫지 않고 202 로 그 작업을 돌려준다. 만료 정리 작업이 아직 없어서, 작업을 시작할 때 같은 업무의 진행 중 작업이 기한을 넘겼으면 `FAILED`(`TIMED_OUT`)로 닫고 새로 만든다.
+8. 시간 초과 뒤 실패로 닫았는데 Python 이 실제로는 접수했을 수 있다. 그 작업은 워커의 첫 단계(맥락 조회)에서 끝난 작업이라 409 로 거절돼 LLM 을 부르기 전에 멈추고, 보고도 거절된다 ([DB 규칙](db.md#ai-작업-기록-ai_job)). 그래서 Python 에 취소를 따로 보내지 않는다. 닫기 전에 이미 보고가 왔으면(`last_report_seq > 0`) 닫지 않고 202 로 그 작업을 돌려준다. 작업을 시작할 때 같은 업무의 진행 중 작업이 기한을 넘겼으면(정리 작업이 아직 닫지 않았으면) `FAILED`(`TIMED_OUT`)로 닫고 새로 만든다.
+9. **만료 정리 작업**(`AgentJobExpireJob`, 1분마다 · 매분 15초, #113): 진행 중(`PENDING` · `RUNNING` · `WAITING_AUTH`)이고 기한이 지난 작업을 `FAILED` · `TIMED_OUT` 으로 닫는다. 닫으면 진행 중 유일 인덱스가 풀려 같은 업무를 다시 시작할 수 있다.
+   - 기한이 오래된 것부터 한 번에 100개, 남으면 같은 회차에 이어서 (최대 10번). 묶음마다 따로 커밋한다.
+   - 조건부 갱신이다. 보고가 행을 잡고 있으면 기다리지 않고 건너뛰고(`SKIP LOCKED`), 보고가 기한을 늘렸으면 대상에서 빠진다. 정리가 먼저 닫으면 늦은 보고는 끝난 작업이라 거절된다.
+   - 발주 실행(`PURCHASE_EXECUTE`)은 닫지 않는다 (결과 확인이 먼저, 발주 실행을 만들 때 정한다).
+   - 서버가 여러 대여도 한 대에서만 돈다 (`@SchedulerLock`).
 
 ## 운영 분석
 
