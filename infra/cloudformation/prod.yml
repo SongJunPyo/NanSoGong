@@ -368,7 +368,6 @@ Resources:
   # ════════════════════════════════════════════════════════
   # 2. 데이터: RDS PostgreSQL · ElastiCache Redis · DB 비밀번호
   # ════════════════════════════════════════════════════════
-  # 🔐 DB 마스터 계정 (username · password). 비밀번호는 32자 무작위
   # 🔑 데이터 암호화 키 (KMS 고객 관리형 키): RDS · Redis · DB 비밀 · OpenSearch 를 이 키로 암호화한다
   #    키 교체는 1년마다 자동. 🚨 스택을 지워도 키는 남긴다 (Retain) → 최종 RDS 스냅숏을 복원하려면 이 키가 필요하다
   #    스냅숏까지 지운 뒤 KMS > 고객 관리형 키 에서 직접 "키 삭제 예약" (7~30일 대기, 남아 있는 동안 월 $1)
@@ -396,6 +395,7 @@ Resources:
       AliasName: !Sub 'alias/nansogong-${Environment}-data'
       TargetKeyId: !Ref DataKey
 
+  # 🔐 DB 마스터 계정 (username · password). 비밀번호는 32자 무작위
   DbSecret:
     Type: AWS::SecretsManager::Secret
     Properties:
@@ -573,10 +573,6 @@ Resources:
               dnf install -y docker jq ruby wget
               systemctl enable --now docker
 
-              # 서버 자원 지표 (node_exporter). 9100 은 모니터링 서버만 읽는다 (보안 그룹 AppFromMonitoringNodeIngress)
-              docker run -d --name node-exporter --restart always --net host --pid host \
-                -v /:/host:ro,rslave prom/node-exporter:v1.9.1 --path.rootfs=/host
-
               # CodeDeploy 에이전트 (리전 전용 버킷에서 설치)
               cd /tmp
               wget -q https://aws-codedeploy-${AWS::Region}.s3.${AWS::Region}.amazonaws.com/latest/install
@@ -595,6 +591,13 @@ Resources:
               LOG_GROUP=${AppLogGroup}
               EOF
               chmod 600 /etc/nansogong/infra.env
+
+              # 서버 자원 지표 (node_exporter). 9100 은 모니터링 서버만 읽는다 (보안 그룹 AppFromMonitoringNodeIngress)
+              # 맨 끝 + 실패해도 계속: Docker Hub 장애 · 요청 수 제한으로 못 받아도 서버(CodeDeploy · infra.env)는 정상으로 남긴다
+              #   못 받았으면 Grafana "서버 (EC2)" 줄에서 이 서버만 빠진다 → 서버에 접속해 같은 docker run 을 다시 실행
+              docker run -d --name node-exporter --restart always --net host --pid host \
+                -v /:/host:ro,rslave prom/node-exporter:v1.9.1 --path.rootfs=/host \
+                || echo "node-exporter 를 띄우지 못함 (이미지 받기 실패). 앱 서버는 계속 동작한다" >&2
             - DbEndpoint: !GetAtt Database.Endpoint.Address
               RedisEndpoint: !GetAtt Redis.PrimaryEndPoint.Address
 
