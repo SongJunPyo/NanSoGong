@@ -1,6 +1,9 @@
 package com.nansogong.repository;
 
 import com.nansogong.dto.ExpenseBankTransactionResponse;
+import com.nansogong.model.BankTransactionCategory;
+import com.nansogong.model.BankTransactionCategorySource;
+import com.nansogong.model.BankTransactionDirection;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -29,23 +32,24 @@ public class ExpenseBankRepository {
         """;
     private static final RowMapper<BankRecord> MAPPER = (rs, row) -> new BankRecord(
             rs.getLong("bank_transaction_id"), rs.getTimestamp("txn_at").toInstant(), rs.getString("txn_time_precision"),
-            rs.getBigDecimal("amount"), rs.getString("description"), rs.getString("category"), rs.getString("category_source"),
-            rs.getObject("purchase_order_id", Long.class), rs.getString("direction"), rs.getObject("linked_expense_id", Long.class));
+            rs.getBigDecimal("amount"), rs.getString("description"), BankTransactionCategory.valueOf(rs.getString("category")),
+            BankTransactionCategorySource.valueOf(rs.getString("category_source")), rs.getObject("purchase_order_id", Long.class),
+            BankTransactionDirection.valueOf(rs.getString("direction")), rs.getObject("linked_expense_id", Long.class));
 
     public Optional<BankRecord> find(Long storeId, Long id, boolean lock) {
         return jdbc.query(SELECT + " AND b.bank_transaction_id = ? AND (a.is_included OR e.expense_id IS NOT NULL)" + (lock ? " FOR UPDATE OF b" : ""), MAPPER, storeId, id).stream().findFirst();
     }
 
     public List<BankRecord> list(Long storeId, Instant from, Instant to, int limit, long offset) {
-        return jdbc.query(SELECT + " AND a.is_included AND b.direction = 'OUT' AND b.txn_at >= ? AND b.txn_at < ? ORDER BY b.txn_at DESC, b.bank_transaction_id DESC LIMIT ? OFFSET ?",
-                MAPPER, storeId, java.sql.Timestamp.from(from), java.sql.Timestamp.from(to), limit, offset);
+        return jdbc.query(SELECT + " AND a.is_included AND b.direction = ? AND b.txn_at >= ? AND b.txn_at < ? ORDER BY b.txn_at DESC, b.bank_transaction_id DESC LIMIT ? OFFSET ?",
+                MAPPER, storeId, BankTransactionDirection.OUT.name(), java.sql.Timestamp.from(from), java.sql.Timestamp.from(to), limit, offset);
     }
 
     public long count(Long storeId, Instant from, Instant to) {
         return jdbc.queryForObject("""
             SELECT count(*) FROM bank_transaction b JOIN bank_account a ON a.bank_account_id=b.bank_account_id AND a.store_id=b.store_id
-            WHERE b.store_id=? AND a.is_included AND b.direction='OUT' AND b.txn_at >= ? AND b.txn_at < ?
-            """, Long.class, storeId, java.sql.Timestamp.from(from), java.sql.Timestamp.from(to));
+            WHERE b.store_id=? AND a.is_included AND b.direction=? AND b.txn_at >= ? AND b.txn_at < ?
+            """, Long.class, storeId, BankTransactionDirection.OUT.name(), java.sql.Timestamp.from(from), java.sql.Timestamp.from(to));
     }
 
     public Map<Long, LocalDate> dates(Long storeId, Collection<Long> ids) {
@@ -60,13 +64,14 @@ public class ExpenseBankRepository {
         return result;
     }
 
-    public void classify(Long storeId, Long id, String category) {
-        jdbc.update("UPDATE bank_transaction SET category=?, category_source='OWNER', updated_at=now() WHERE store_id=? AND bank_transaction_id=?",
-                category, storeId, id);
+    public void classify(Long storeId, Long id, BankTransactionCategory category) {
+        jdbc.update("UPDATE bank_transaction SET category=?, category_source=?, updated_at=now() WHERE store_id=? AND bank_transaction_id=?",
+                category.name(), BankTransactionCategorySource.OWNER.name(), storeId, id);
     }
 
     public record BankRecord(Long id, Instant at, String precision, BigDecimal amount, String description,
-                             String category, String categorySource, Long purchaseOrderId, String direction, Long expenseId) {
+                             BankTransactionCategory category, BankTransactionCategorySource categorySource,
+                             Long purchaseOrderId, BankTransactionDirection direction, Long expenseId) {
         public LocalDate date() { return LocalDate.ofInstant(at, java.time.ZoneId.of("Asia/Seoul")); }
         public ExpenseBankTransactionResponse response() {
             return new ExpenseBankTransactionResponse(id, date(), at, precision, amount, description, category, categorySource, expenseId);

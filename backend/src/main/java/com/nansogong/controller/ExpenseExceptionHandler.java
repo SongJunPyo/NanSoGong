@@ -43,7 +43,8 @@ public class ExpenseExceptionHandler {
     }
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Error> unexpected(Exception exception) {
-        log.error("비용 API 처리 실패: {}", exception.getClass().getSimpleName());
+        StackTraceElement[] stack = exception.getStackTrace();
+        log.error("비용 API 처리 실패: {} at {}", exception.getClass().getSimpleName(), stack.length == 0 ? "unknown" : stack[0]);
         return ResponseEntity.internalServerError().body(new Error("EXPENSE_INTERNAL_ERROR", "비용을 처리하지 못했어요. 잠시 후 다시 시도해 주세요"));
     }
     private ResponseEntity<Error> invalid(String message) { return ResponseEntity.badRequest().body(new Error("EXPENSE_INVALID_REQUEST", message)); }

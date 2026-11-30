@@ -2,6 +2,8 @@ package com.nansogong.service;
 
 import com.nansogong.exception.ExpenseException;
 import com.nansogong.model.ExpenseCategory;
+import com.nansogong.model.BankTransactionCategory;
+import com.nansogong.model.BankTransactionDirection;
 import com.nansogong.repository.ExpenseBankRepository;
 import com.nansogong.repository.ExpenseBankRepository.BankRecord;
 import lombok.RequiredArgsConstructor;
@@ -26,13 +28,13 @@ public class ExpenseBankService {
     BankRecord require(Long storeId, Long bankId, boolean lock) {
         BankRecord bank = banks.find(storeId, bankId, lock).orElseThrow(() -> new ExpenseException(
                 HttpStatus.NOT_FOUND, "EXPENSE_BANK_TRANSACTION_NOT_FOUND", "비용에 연결할 출금 거래를 찾을 수 없어요"));
-        if (!"OUT".equals(bank.direction())) throw new ExpenseException(HttpStatus.BAD_REQUEST,
+        if (bank.direction() != BankTransactionDirection.OUT) throw new ExpenseException(HttpStatus.BAD_REQUEST,
                 "EXPENSE_OUTGOING_REQUIRED", "출금 거래만 비용에 연결할 수 있어요");
         return bank;
     }
 
     void ensureOperatingCost(BankRecord bank) {
-        if (bank.purchaseOrderId() != null || "SUPPLIER_PAYMENT".equals(bank.category())) {
+        if (bank.purchaseOrderId() != null || bank.category() == BankTransactionCategory.SUPPLIER_PAYMENT) {
             throw new ExpenseException(HttpStatus.BAD_REQUEST, "EXPENSE_SUPPLIER_PAYMENT_EXCLUDED",
                     "재료 구매 대금은 입출금에서 확인해 주세요. 운영 비용으로 다시 차감하지 않아요");
         }
@@ -40,11 +42,11 @@ public class ExpenseBankService {
 
     void confirm(Long storeId, BankRecord bank, ExpenseCategory category) {
         ensureOperatingCost(bank);
-        banks.classify(storeId, bank.id(), category.name());
+        banks.classify(storeId, bank.id(), BankTransactionCategory.valueOf(category.name()));
     }
 
-    void classify(Long storeId, BankRecord bank, String category) {
-        if (bank.purchaseOrderId() != null && !"SUPPLIER_PAYMENT".equals(category)) {
+    void classify(Long storeId, BankRecord bank, BankTransactionCategory category) {
+        if (bank.purchaseOrderId() != null && category != BankTransactionCategory.SUPPLIER_PAYMENT) {
             throw new ExpenseException(HttpStatus.BAD_REQUEST, "EXPENSE_SUPPLIER_PAYMENT_EXCLUDED", "발주에 연결된 재료 구매 대금은 운영 비용으로 분류할 수 없어요");
         }
         banks.classify(storeId, bank.id(), category);

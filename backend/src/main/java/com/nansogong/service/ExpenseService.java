@@ -56,6 +56,7 @@ public class ExpenseService {
         Expense value = require(storeId, expenseId);
         ensureEditable(value);
         if (sameFields(value, request)) return response(value);
+        boolean duplicateCriteriaChanged = !sameDuplicateCriteria(value, request);
         if (value.getBankTransactionId() != null) {
             BankRecord bank = banks.require(storeId, value.getBankTransactionId(), true);
             sameAmount(bank, request.amount());
@@ -63,7 +64,7 @@ public class ExpenseService {
         }
         invalidate(value);
         value.update(request.category(), money(request.amount()), request.periodStart(), request.periodEnd(), request.allocation(), memo(request.memo()));
-        if (value.getStatus() != ExpenseStatus.EXCLUDED) markCandidate(value);
+        if (duplicateCriteriaChanged && value.getStatus() != ExpenseStatus.EXCLUDED) markCandidate(value);
         expenses.flush();
         invalidate(value);
         return response(value);
@@ -118,10 +119,12 @@ public class ExpenseService {
         if (request.status() == ExpenseStatus.APPLIED && value.getBankTransactionId() != null) {
             BankRecord bank = banks.require(storeId, value.getBankTransactionId(), true);
             banks.ensureOperatingCost(bank);
-            if (!bank.category().equals(value.getCategory().name())) throw conflict("EXPENSE_BANK_CATEGORY_CONFLICT", "출금 거래와 비용의 분류를 먼저 확인해 주세요");
+            if (bank.category() != BankTransactionCategory.valueOf(value.getCategory().name())) throw conflict("EXPENSE_BANK_CATEGORY_CONFLICT", "출금 거래와 비용의 분류를 먼저 확인해 주세요");
             sameAmount(bank, value.getAmount());
         }
-        value.changeStatus(request.status());
+        // 재반영은 중복 검사를 거친다. 후보를 별개 비용으로 확정하는 것은 SEPARATE만 담당한다.
+        if (request.status() == ExpenseStatus.APPLIED) markCandidate(value);
+        else value.changeStatus(ExpenseStatus.EXCLUDED);
         invalidate(value);
         return response(value);
     }
@@ -166,7 +169,7 @@ public class ExpenseService {
         }
         banks.confirm(storeId, bank, value.getCategory());
         value.linkBank(bank.id());
-        if (value.getStatus() != ExpenseStatus.EXCLUDED) markCandidate(value);
+        // 출금 연결은 근거만 보완한다. 금액·분류·적용 기간이 같으면 기존 반영 결정을 유지한다.
         invalidate(value);
         return response(value);
     }
@@ -179,19 +182,21 @@ public class ExpenseService {
         if (category == null || category == BankTransactionCategory.SETTLEMENT || category == BankTransactionCategory.NEEDS_CHECK) {
             throw invalid("출금의 비용 분류 또는 재료 구매 대금을 선택해 주세요");
         }
-        if (bank.category().equals(category.name()) && "OWNER".equals(bank.categorySource())) return bank.response();
+        if (bank.category() == category && bank.categorySource() == BankTransactionCategorySource.OWNER) return bank.response();
         Optional<Expense> linked = expenses.findByStoreIdAndBankTransactionId(storeId, bankId);
         if (linked.isPresent()) {
             Expense value = linked.get();
             invalidate(value);
             if (category == BankTransactionCategory.SUPPLIER_PAYMENT) value.changeStatus(ExpenseStatus.EXCLUDED);
             else {
-                value.reclassify(ExpenseCategory.valueOf(category.name()));
-                if (value.getStatus() != ExpenseStatus.EXCLUDED) markCandidate(value);
+                ExpenseCategory nextCategory = ExpenseCategory.valueOf(category.name());
+                boolean categoryChanged = value.getCategory() != nextCategory;
+                value.reclassify(nextCategory);
+                if (categoryChanged && value.getStatus() != ExpenseStatus.EXCLUDED) markCandidate(value);
             }
             invalidate(value);
         }
-        banks.classify(storeId, bank, category.name());
+        banks.classify(storeId, bank, category);
         return banks.require(storeId, bankId, false).response();
     }
 
@@ -385,9 +390,12 @@ public class ExpenseService {
         return banks.dates(storeId, values.stream().map(Expense::getBankTransactionId).filter(Objects::nonNull).distinct().toList());
     }
     private boolean sameFields(Expense value, ExpenseCreateRequest request) {
+        return sameDuplicateCriteria(value, request) && Objects.equals(value.getMemo(), memo(request.memo()));
+    }
+    private boolean sameDuplicateCriteria(Expense value, ExpenseCreateRequest request) {
         return value.getCategory() == request.category() && value.getAmount().compareTo(request.amount()) == 0
                 && value.getPeriodStart().equals(request.periodStart()) && value.getPeriodEnd().equals(request.periodEnd())
-                && value.getAllocation() == request.allocation() && Objects.equals(value.getMemo(), memo(request.memo()));
+                && value.getAllocation() == request.allocation();
     }
     private ExpenseCreateRequest bankInput(BankRecord bank, ExpenseBankCreateRequest request) {
         boolean defaults = request.periodStart() == null && request.periodEnd() == null && request.allocation() == null;

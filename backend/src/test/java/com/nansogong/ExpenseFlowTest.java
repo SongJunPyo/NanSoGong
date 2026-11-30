@@ -185,6 +185,90 @@ class ExpenseFlowTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPLIED"));
     }
 
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void memoEditPreservesBothOriginalAndSeparateBankCost(boolean editOriginal) throws Exception {
+        long original=create(cost("RENT",100000,"2026-11-01","2026-11-30","EVEN"));
+        long bank=bank("2026-11-05T10:00:00+09:00",100000,"RENT","OUT");
+        long separate=id(call(post(url+"/bank-transactions/"+bank+"/expenses").header("Idempotency-Key","separate-memo")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"category\":\"RENT\"}"))
+                .andExpect(jsonPath("$.status").value("DUPLICATE_CANDIDATE")).andReturn());
+        call(post(url+"/"+separate+"/duplicate-resolutions").contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"SEPARATE\"}"))
+                .andExpect(jsonPath("$.status").value("APPLIED"));
+        var changed=editOriginal ? cost("RENT",100000,"2026-11-01","2026-11-30","EVEN")
+                : cost("RENT",100000,"2026-11-05","2026-11-05","ON_DATE");
+        changed.put("memo","메모만 수정");
+        call(put(url+"/"+(editOriginal?original:separate)).contentType(MediaType.APPLICATION_JSON).content(json(changed)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPLIED"));
+        call(get(url+"/period").param("from","2026-11-01").param("to","2026-11-30"))
+                .andExpect(jsonPath("$.expenses[*].expenseId",containsInAnyOrder((int)original,(int)separate)));
+    }
+
+    @Test void bankLinkPreservesOriginalAndExplicitSeparateDecision() throws Exception {
+        long original=create(cost("RENT",100000,"2026-11-01","2026-11-30","EVEN"));
+        long separate=create(cost("RENT",100000,"2026-11-01","2026-11-30","EVEN"));
+        call(post(url+"/"+separate+"/duplicate-resolutions").contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"SEPARATE\"}"))
+                .andExpect(jsonPath("$.status").value("APPLIED"));
+        for(long expense:List.of(original,separate)) {
+            long bank=bank("2026-11-05T10:00:00+09:00",100000,"RENT","OUT");
+            call(put(url+"/"+expense+"/bank-transaction").contentType(MediaType.APPLICATION_JSON).content(json(Map.of("bankTransactionId",bank))))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPLIED"));
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM expense WHERE store_id=? AND status='APPLIED'",Integer.class,storeId)).isEqualTo(2);
+    }
+
+    @Test void categoryConfirmationPreservesDecisionButChangedCategoryRechecksDuplicates() throws Exception {
+        create(cost("RENT",100000,"2026-11-01","2026-11-30","EVEN"));
+        create(cost("UTILITY",100000,"2026-11-01","2026-11-30","EVEN"));
+        long bank=bank("2026-11-05T10:00:00+09:00",100000,"RENT","OUT");
+        long separate=id(call(post(url+"/bank-transactions/"+bank+"/expenses").header("Idempotency-Key","separate-category")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"category\":\"RENT\"}")).andReturn());
+        call(post(url+"/"+separate+"/duplicate-resolutions").contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"SEPARATE\"}"))
+                .andExpect(jsonPath("$.status").value("APPLIED"));
+        jdbc.update("UPDATE bank_transaction SET category_source='AUTO' WHERE bank_transaction_id=?",bank);
+        call(patch(url+"/bank-transactions/"+bank+"/category").contentType(MediaType.APPLICATION_JSON).content("{\"category\":\"RENT\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.categorySource").value("OWNER"));
+        call(get(url+"/"+separate)).andExpect(jsonPath("$.status").value("APPLIED"));
+        call(patch(url+"/bank-transactions/"+bank+"/category").contentType(MediaType.APPLICATION_JSON).content("{\"category\":\"UTILITY\"}"))
+                .andExpect(status().isOk());
+        call(get(url+"/"+separate)).andExpect(jsonPath("$.status").value("DUPLICATE_CANDIDATE"));
+    }
+
+    @Test void restoringExcludedCostRequiresDuplicateConfirmationAgain() throws Exception {
+        create(cost("RENT",100000,"2026-11-01","2026-11-30","EVEN"));
+        long separate=create(cost("RENT",100000,"2026-11-01","2026-11-30","EVEN"));
+        call(post(url+"/"+separate+"/duplicate-resolutions").contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"SEPARATE\"}"))
+                .andExpect(jsonPath("$.status").value("APPLIED"));
+        call(patch(url+"/"+separate+"/status").contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"EXCLUDED\"}"))
+                .andExpect(jsonPath("$.status").value("EXCLUDED"));
+        for(int i=0;i<2;i++) call(patch(url+"/"+separate+"/status").contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"APPLIED\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DUPLICATE_CANDIDATE"));
+        call(get(url+"/period").param("from","2026-11-01").param("to","2026-11-30"))
+                .andExpect(jsonPath("$.expenses",hasSize(1)));
+        call(post(url+"/"+separate+"/duplicate-resolutions").contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"SEPARATE\"}"))
+                .andExpect(jsonPath("$.status").value("APPLIED"));
+    }
+
+    @ParameterizedTest @ValueSource(strings={"amount","category","periodStart","periodEnd","allocation"})
+    void editingDuplicateCriteriaRequiresConfirmationAgain(String field) throws Exception {
+        String end=field.equals("allocation")?"2026-11-01":"2026-11-30";
+        var body=cost("RENT",100000,"2026-11-01",end,"EVEN");
+        create(body);
+        long separate=create(body);
+        call(post(url+"/"+separate+"/duplicate-resolutions").contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"SEPARATE\"}"))
+                .andExpect(jsonPath("$.status").value("APPLIED"));
+        body.put(field,switch(field) {
+            case "amount" -> 200000;
+            case "category" -> "UTILITY";
+            case "periodStart" -> "2026-11-02";
+            case "periodEnd" -> "2026-11-29";
+            case "allocation" -> "ON_DATE";
+            default -> throw new IllegalArgumentException(field);
+        });
+        create(body);
+        call(put(url+"/"+separate).contentType(MediaType.APPLICATION_JSON).content(json(body)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DUPLICATE_CANDIDATE"));
+    }
+
     @Test void incomingSupplierAndForeignTransactionsCannotBecomeOperatingCosts() throws Exception {
         for(long bank:List.of(bank("2026-11-01T10:00:00+09:00",100,"OTHER","IN"),bank("2026-11-01T10:00:00+09:00",100,"SUPPLIER_PAYMENT","OUT"))) {
             call(post(url+"/bank-transactions/"+bank+"/expenses").header("Idempotency-Key","bad-bank-"+bank).contentType(MediaType.APPLICATION_JSON).content("{\"category\":\"OTHER\"}"))
