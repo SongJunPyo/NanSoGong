@@ -1,7 +1,8 @@
-"""레시피 초안 그래프 (#36, docs/rules/ai.md 메뉴 · 레시피).
+"""레시피 초안 그래프 (#36) + 신메뉴 추천 모드 (#42). docs/rules/ai.md 메뉴 · 레시피.
 
     START ─(이미 끝난 작업)─────────────────────────────────────────────→ END
       └→ load_context → generate_draft ─(초안 형식 오류)─────────────────→ END  GENERATION_FAILED
+                            │          ─(신메뉴: 매장 품목 부족)─────────→ END  INSUFFICIENT_DATA
                             └→ validate ─(통과)───────────────────→ save → END  SAVED
                                  ↑   ├─(실패, 수정 2회 미만)→ revise ┐
                                  └───┼───────────────────────────────┘ (revise 도 형식 오류면 END)
@@ -11,9 +12,11 @@
 - 수정 반복 한도는 코드(MAX_REVISIONS)가 정한다. LLM 이 반복을 정하지 않는다.
 - 검증을 통과한 초안만 제안으로 저장한다.
 - 같은 jobId(thread)로 다시 실행해도, 이미 끝난 작업이면 아무것도 하지 않는다 (중복 저장 방지).
+- 신메뉴 모드 = 시작 값에 menu_name 이 없을 때. LLM 이 메뉴 이름까지 정하고, 수정 때 이름을 바꿀 수 있다
+  (기존 메뉴와 이름이 겹치면 바꿔야 하므로). Spring 검증 뒤 이름 중복 · 새 재료 개수를 Python 이 더 본다.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 from enum import StrEnum
 from typing import Any, Protocol, TypedDict
 
@@ -35,14 +38,18 @@ from app.prompts import render
 from app.tracing import TRACE_ID_KEY
 
 MAX_REVISIONS = 2
+MIN_ITEMS = 3                                   # 신메뉴: 매장 품목이 이보다 적으면 추천하지 않고 품목 등록을 안내한다
+MAX_NEW_ITEMS = 2                               # 신메뉴: 매장에 없는 새 재료는 2개까지 (UF-16 기존 재료 우선)
+KST = timezone(timedelta(hours=9))              # 신메뉴 기준 날짜용. 한국은 서머타임이 없어 고정 +9 로 충분하다
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "recipe-draft/3"                # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id)
+GRAPH_VERSION = "recipe-draft/4"                # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드
 
 
 class RecipeOutcome(StrEnum):
     SAVED = "SAVED"                             # 검증 통과 → 제안 저장
     VALIDATION_FAILED = "VALIDATION_FAILED"     # 수정 한도까지 고쳐도 검증 실패 → 저장 안 함
     GENERATION_FAILED = "GENERATION_FAILED"     # LLM 이 형식에 맞는 초안을 주지 못함 → 저장 안 함
+    INSUFFICIENT_DATA = "INSUFFICIENT_DATA"     # 신메뉴: 매장 품목이 MIN_ITEMS 보다 적음 → LLM 을 부르지 않고 저장 안 함
 
 
 class RecipeState(TypedDict, total=False):
@@ -55,7 +62,8 @@ class RecipeState(TypedDict, total=False):
     # 시작할 때 넣는 값
     job_id: int
     workflow_key: str
-    menu_name: str
+    menu_name: str                              # 없으면 신메뉴 추천 모드
+    condition: str                              # 신메뉴: 사장님이 적은 조건 (없어도 된다)
     # 단계를 지나며 채워지는 값
     context: dict[str, Any]
     draft: dict[str, Any]
@@ -70,15 +78,24 @@ class DraftGenerationError(Exception):
 
 
 class DraftWriter(Protocol):
-    """초안을 쓰는 쪽. 실제로는 Claude, 테스트에서는 정해진 초안을 돌려주는 가짜."""
+    """초안을 쓰는 쪽. 실제로는 Claude, 테스트에서는 정해진 초안을 돌려주는 가짜.
+
+    menu_name 이 None 이면 신메뉴를 추천한다 (이름도 LLM 이 정한다).
+    """
 
     def write(
         self,
-        menu_name: str,
+        menu_name: str | None,
         context: RecipeContext,
         previous: RecipeDraft | None = None,
         validation: RecipeValidation | None = None,
+        condition: str | None = None,
     ) -> RecipeDraft: ...
+
+
+# 신메뉴 모드에서 Python 이 붙이는 초안 전체 문제 코드 (Spring 코드가 아니다)
+MENU_NAME_TAKEN = "MENU_NAME_TAKEN"
+TOO_MANY_NEW_ITEMS = "TOO_MANY_NEW_ITEMS"
 
 
 # Spring 검증 코드 → LLM 이 무엇을 고칠지 알 수 있는 문장. NEW_ITEM 은 ok 줄에만 와서 여기에 없다
@@ -90,7 +107,24 @@ REASON_MESSAGES: dict[str, str] = {
     RecipeReason.UNKNOWN_UNIT: "알 수 없는 단위입니다. G · ML · EA 중 하나로 적으세요",
     RecipeReason.UNIT_MISMATCH: "단위가 품목 관리 단위와 다릅니다. 품목의 단위로 바꿔 적으세요",
     RecipeReason.INVALID_QTY: "사용량이 0 이하입니다. 소수 셋째 자리까지 적어도 0 보다 큰 값으로 적으세요",
+    MENU_NAME_TAKEN: "이미 있는 메뉴와 이름이 같습니다. 다른 이름의 새 메뉴를 추천하세요",
+    TOO_MANY_NEW_ITEMS: f"매장에 없는 새 재료가 너무 많습니다. 새 재료는 {MAX_NEW_ITEMS}개까지만 쓰고 나머지는 매장 품목으로 바꾸거나 빼세요",
 }
+
+
+def _plain(name: str) -> str:
+    """이름 비교용: 띄어쓰기 · 영문 대소문자만 다른 이름("딸기 라떼" · "딸기라떼")을 같은 이름으로 본다."""
+    return "".join(name.split()).casefold()
+
+
+def new_menu_problems(draft: RecipeDraft, validation: RecipeValidation, context: RecipeContext) -> list[str]:
+    """신메뉴 초안에서 Spring 검증이 보지 않는 문제 코드를 찾는다 (이름 중복 · 새 재료 개수)."""
+    problems = []
+    if _plain(draft.menu_name) in {_plain(m.name) for m in context.menus}:
+        problems.append(MENU_NAME_TAKEN)
+    if sum(check.reason == RecipeReason.NEW_ITEM for check in validation.lines) > MAX_NEW_ITEMS:
+        problems.append(TOO_MANY_NEW_ITEMS)
+    return problems
 
 
 def reason_text(code: str | None, unit: str | None = None) -> str:
@@ -116,12 +150,17 @@ def describe_problems(previous: RecipeDraft, validation: RecipeValidation) -> li
 
 
 def build_prompt(
-    menu_name: str,
+    menu_name: str | None,
     context: RecipeContext,
     previous: RecipeDraft | None = None,
     validation: RecipeValidation | None = None,
+    condition: str | None = None,
+    today: date | None = None,
 ) -> str:
-    """LLM 에 보낼 글을 만든다. 단가 · 원가는 넣지 않는다 (필요한 정보만 보낸다)."""
+    """LLM 에 보낼 글을 만든다. 단가 · 원가는 넣지 않는다 (필요한 정보만 보낸다).
+
+    menu_name 이 없으면 신메뉴 추천. 계절에 맞게 추천하도록 기준 날짜(today, 없으면 오늘 한국 날짜)를 넣는다.
+    """
     items = "\n".join(f"{i.item_id} | {i.name} | {i.unit}" for i in context.items) or "(없음)"
     menus = "\n".join(f"- {m.name}" for m in context.menus) or "(없음)"
 
@@ -133,6 +172,12 @@ def build_prompt(
             problems="\n".join(f"- {p}" for p in describe_problems(previous, validation)),
         )
 
+    if menu_name is None:
+        today = today or datetime.now(KST).date()
+        return render(
+            "new-menu", condition=condition or "(없음)", max_new_items=str(MAX_NEW_ITEMS),
+            today=f"{today.isoformat()} ({today.month}월)", items=items, menus=menus, feedback=feedback,
+        )
     return render("recipe-draft", menu_name=menu_name, items=items, menus=menus, feedback=feedback)
 
 
@@ -151,9 +196,9 @@ class LlmDraftWriter:
         # ValueError: 구조화 출력 파서가 결과를 못 찾을 때 (ValidationError · OutputParserException 도 ValueError 다)
         self._format_errors = (ValueError, OutputParserException, ModelRefusalError, *format_errors)
 
-    def write(self, menu_name, context, previous=None, validation=None) -> RecipeDraft:
+    def write(self, menu_name, context, previous=None, validation=None, condition=None) -> RecipeDraft:
         try:
-            draft = self._structured.invoke(build_prompt(menu_name, context, previous, validation))
+            draft = self._structured.invoke(build_prompt(menu_name, context, previous, validation, condition))
         except self._format_errors as exc:
             raise DraftGenerationError("모델 출력이 초안 형식에 맞지 않습니다") from exc
         if draft is None:
@@ -166,12 +211,15 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
 
     def write_draft(state: RecipeState, **feedback) -> dict:
         """초안을 받아 상태에 넣는다. 형식 오류면 GENERATION_FAILED 로 끝낸다."""
+        menu_name = state.get("menu_name")         # None 이면 신메뉴 추천
+        context = RecipeContext.model_validate(state["context"])
         try:
-            draft = writer.write(state["menu_name"], RecipeContext.model_validate(state["context"]), **feedback)
+            draft = writer.write(menu_name, context, condition=state.get("condition"), **feedback)
         except DraftGenerationError:
             return {"outcome": RecipeOutcome.GENERATION_FAILED.value}
-        # 메뉴 이름은 LLM 이 바꾸지 못하게 사용자가 요청한 이름으로 고정한다
-        draft = draft.model_copy(update={"menu_name": state["menu_name"]})
+        if menu_name is not None:
+            # 메뉴 이름은 LLM 이 바꾸지 못하게 사용자가 요청한 이름으로 고정한다
+            draft = draft.model_copy(update={"menu_name": menu_name})
         return {"draft": draft.model_dump(mode="json")}
 
     def load_context(state: RecipeState) -> dict:
@@ -179,11 +227,17 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         return {"context": context.model_dump(mode="json")}
 
     def generate_draft(state: RecipeState) -> dict:
+        if state.get("menu_name") is None and len(state["context"]["items"]) < MIN_ITEMS:
+            return {"outcome": RecipeOutcome.INSUFFICIENT_DATA.value}   # LLM 을 부르지 않는다 (비용)
         return {**write_draft(state), "revisions": 0}
 
     def validate(state: RecipeState) -> dict:
         draft = RecipeDraft.model_validate(state["draft"])
         validation = spring.validate_recipe(state["job_id"], draft)
+        if state.get("menu_name") is None:
+            problems = new_menu_problems(draft, validation, RecipeContext.model_validate(state["context"]))
+            if problems:
+                validation = validation.model_copy(update={"valid": False, "reasons": [*validation.reasons, *problems]})
         return {"validation": validation.model_dump(mode="json")}
 
     def revise(state: RecipeState) -> dict:
@@ -209,7 +263,7 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
             SuggestionSave(
                 workflow_key=state["workflow_key"],
                 suggestion_type="MENU",
-                title=f"{draft.menu_name} 레시피 초안",
+                title=f"{draft.menu_name} 레시피 초안" if state.get("menu_name") is not None else f"신메뉴 추천: {draft.menu_name}",
                 summary=draft.description,
                 payload=state["draft"],
                 evidence=state["validation"],
@@ -227,8 +281,9 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
     def skip_if_done(state: RecipeState) -> str:
         return END if state.get("outcome") else ENTRY_NODE
 
-    def stop_if_generation_failed(state: RecipeState) -> str:
-        return END if state.get("outcome") == RecipeOutcome.GENERATION_FAILED else "validate"
+    def stop_if_finished(state: RecipeState) -> str:
+        # 초안 형식 오류(GENERATION_FAILED) · 신메뉴 품목 부족(INSUFFICIENT_DATA) 이면 여기서 끝낸다
+        return END if state.get("outcome") else "validate"
 
     def after_validate(state: RecipeState) -> str:
         if state["validation"]["valid"]:
@@ -247,9 +302,9 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
 
     builder.add_conditional_edges(START, skip_if_done, [ENTRY_NODE, END])
     builder.add_edge(ENTRY_NODE, "generate_draft")
-    builder.add_conditional_edges("generate_draft", stop_if_generation_failed, ["validate", END])
+    builder.add_conditional_edges("generate_draft", stop_if_finished, ["validate", END])
     builder.add_conditional_edges("validate", after_validate, ["save", "revise", "give_up"])
-    builder.add_conditional_edges("revise", stop_if_generation_failed, ["validate", END])
+    builder.add_conditional_edges("revise", stop_if_finished, ["validate", END])
     builder.add_edge("save", END)
     builder.add_edge("give_up", END)
 
