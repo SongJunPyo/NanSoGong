@@ -345,6 +345,29 @@ class PurchaseReceiptFlowTest {
                 .satisfies(t -> assertThat(t.getQtyDelta()).isEqualByComparingTo("1000"));
     }
 
+    @Test
+    void 같은_키_같은_줄이어도_수량이_다르면_409_도착_시각만_다르면_재요청() throws Exception {
+        Long orderId = milkOrder("12");
+        Long lineId = lineId(orderId, 0);
+        String key = UUID.randomUUID().toString();
+        postReceipt(orderId, key, "[" + receiptLine(lineId, "10", "8", "2", "0", t0.plusSeconds(3600)) + "]")
+                .andExpect(status().isCreated());
+
+        // 정상 8 → 9 로 고쳐서 같은 키로 → 처음 결과(정상 8)를 돌려주지 않고 409
+        postReceipt(orderId, key, "[" + receiptLine(lineId, "10", "9", "1", "0", t0.plusSeconds(3600)) + "]")
+                .andExpect(status().isConflict());
+        // 도착 수량만 다름 → 409
+        postReceipt(orderId, key, "[" + receiptLine(lineId, "11", "9", "2", "0", t0.plusSeconds(3600)) + "]")
+                .andExpect(status().isConflict());
+        // 수량은 같고 도착 시각만 다름 → 재요청
+        postReceipt(orderId, key, "[" + receiptLine(lineId, "10", "8", "2", "0", t0.plusSeconds(7200)) + "]")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.replayed").value(true));
+
+        assertThat(receipts(lineId)).singleElement().satisfies(r -> assertThat(r.getNormalQty()).isEqualByComparingTo("8"));
+        assertThat(stock(milkId)).isEqualByComparingTo("10000");   // 2000 + 8팩 × 1000ml
+    }
+
     /** 우유 12팩 + 원두 2봉 → 발주 번호 */
     private Long twoLineOrder() throws Exception {
         String body = postOrder(UUID.randomUUID().toString(), """

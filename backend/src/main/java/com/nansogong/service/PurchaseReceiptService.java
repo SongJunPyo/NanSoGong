@@ -80,6 +80,9 @@ public class PurchaseReceiptService {
             if (!existingLineIds.equals(requestedLineIds)) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Idempotency-Key 가 다른 줄 구성의 입고 확정에 이미 쓰였습니다");
             }
+            if (!sameQuantities(existing, request)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Idempotency-Key 가 다른 수량의 입고 확정에 이미 쓰였습니다");
+            }
             log.info("입고 확정 재요청 무시 storeId={} purchaseOrderId={}", storeId, order.getId());
             List<PurchaseReceiptItem> sorted = existing.stream().sorted(Comparator.comparing(PurchaseReceiptItem::getId)).toList();
             return response(order, lines, sorted, true);
@@ -126,6 +129,26 @@ public class PurchaseReceiptService {
             }
         }
         return ids;
+    }
+
+    /**
+     * 재요청이 처음 확정과 같은 수량인지: 줄마다 도착 · 정상 · 파손 · 오배송 (파손 · 오배송을 비우면 0).
+     * 도착 시각 · 소비기한 · 메모는 비교하지 않는다 (도착 시각을 비우면 서버가 확정 시각으로 채워서, 같은 요청이어도 저장값과 다르다)
+     */
+    private static boolean sameQuantities(List<PurchaseReceiptItem> existing, PurchaseReceiptRequest request) {
+        Map<Long, PurchaseReceiptRequest.Line> byLine = request.lines().stream()
+                .collect(Collectors.toMap(PurchaseReceiptRequest.Line::purchaseOrderItemId, Function.identity()));
+        return existing.stream().allMatch(saved -> {
+            PurchaseReceiptRequest.Line req = byLine.get(saved.getPurchaseOrderItemId());
+            return same(saved.getArrivedQty(), req.arrivedQty())
+                    && same(saved.getNormalQty(), req.normalQty())
+                    && same(saved.getDamagedQty(), req.damagedQty() == null ? BigDecimal.ZERO : req.damagedQty())
+                    && same(saved.getWrongQty(), req.wrongQty() == null ? BigDecimal.ZERO : req.wrongQty());
+        });
+    }
+
+    private static boolean same(BigDecimal a, BigDecimal b) {
+        return a != null && b != null && a.compareTo(b) == 0;
     }
 
     /** 줄 하나 검사: 도착 = 정상 + 파손 + 오배송, 도착 ≤ 남은 수량(주문 − 이전 도착 합), 도착 시각은 미래 아님 */
