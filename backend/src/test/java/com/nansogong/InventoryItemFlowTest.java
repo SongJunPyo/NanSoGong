@@ -2,11 +2,14 @@ package com.nansogong;
 
 import com.jayway.jsonpath.JsonPath;
 import com.nansogong.model.InventoryItem;
+import com.nansogong.model.ItemCost;
+import com.nansogong.model.ItemCostSource;
 import com.nansogong.model.ItemType;
 import com.nansogong.model.ItemUnit;
 import com.nansogong.model.Member;
 import com.nansogong.model.Store;
 import com.nansogong.repository.InventoryItemRepository;
+import com.nansogong.repository.ItemCostRepository;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.StoreRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,6 +26,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -52,6 +56,8 @@ class InventoryItemFlowTest {
     private StoreRepository storeRepository;
     @Autowired
     private InventoryItemRepository inventoryItemRepository;
+    @Autowired
+    private ItemCostRepository itemCostRepository;
 
     private MockMvc mockMvc;
     private Long memberId;
@@ -204,5 +210,131 @@ class InventoryItemFlowTest {
         assertThat(after.isActive()).isTrue();
         assertThat(inventoryItemRepository.findByStoreIdAndNameContainingIgnoreCase(theirStore.getId(), "", Pageable.unpaged())
                 .getTotalElements()).isEqualTo(1);
+    }
+
+    // ---- 구매 단가 (#91) ----
+
+    private ResultActions putJson(Long itemId, String body) throws Exception {
+        return call(put(baseUrl + "/" + itemId).contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    /** 품목의 단가 이력 (적용 시작 순) */
+    private List<ItemCost> costs(Long itemId) {
+        return itemCostRepository.findAll().stream().filter(c -> c.getItemId().equals(itemId))
+                .sorted(java.util.Comparator.comparing(ItemCost::getEffectiveFrom)).toList();
+    }
+
+    private Long beanWithPrice(String packPrice) throws Exception {
+        String body = postJson(baseUrl, """
+                {"name": "원두-%s", "itemType": "INGREDIENT", "unit": "G", "purchaseUnit": "봉", "packSize": 1000, "packPrice": %s}
+                """.formatted(UUID.randomUUID().toString().substring(0, 8), packPrice))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        return Long.valueOf(JsonPath.read(body, "$.id").toString());
+    }
+
+    @Test
+    void 구매_단가로_등록하면_관리_단위_단가를_이력과_사본에_남긴다() throws Exception {
+        java.time.Instant before = java.time.Instant.now();
+        Long itemId = beanWithPrice("25000");   // 1봉(1000g) 25,000원 → 1g 25원
+
+        call(get(baseUrl + "/" + itemId))
+                .andExpect(jsonPath("$.unitCost").value(25))
+                .andExpect(jsonPath("$.packPrice").value(25000));
+        assertThat(costs(itemId)).singleElement().satisfies(c -> {
+            assertThat(c.getUnitCost()).isEqualByComparingTo("25");
+            assertThat(c.getSource()).isEqualTo(ItemCostSource.MANUAL);
+            assertThat(c.getEffectiveFrom()).isAfterOrEqualTo(before.truncatedTo(java.time.temporal.ChronoUnit.MICROS));   // 서버 저장 시각
+        });
+        assertThat(inventoryItemRepository.findById(itemId).orElseThrow().getUnitCost()).isEqualByComparingTo("25");
+    }
+
+    @Test
+    void 단가가_바뀌면_새_이력을_남기고_같은_값이면_이력이_늘지_않는다() throws Exception {
+        Long itemId = beanWithPrice("25000");
+
+        putJson(itemId, """
+                {"name": "원두A", "itemType": "INGREDIENT", "purchaseUnit": "봉", "packSize": 1000, "packPrice": 30000}
+                """).andExpect(status().isOk())
+                .andExpect(jsonPath("$.unitCost").value(30))
+                .andExpect(jsonPath("$.packPrice").value(30000));
+        assertThat(costs(itemId)).extracting(c -> c.getUnitCost().stripTrailingZeros().toPlainString()).containsExactly("25", "30");
+
+        // 같은 구매 단가 · 같은 규격으로 다시 저장 → 이력 그대로
+        putJson(itemId, """
+                {"name": "원두A", "itemType": "INGREDIENT", "purchaseUnit": "봉", "packSize": 1000, "packPrice": 30000}
+                """).andExpect(status().isOk());
+        assertThat(costs(itemId)).hasSize(2);
+
+        // 구매 단가는 같아도 규격이 바뀌면 관리 단위 단가가 바뀐다 (30000 ÷ 500 = 60)
+        putJson(itemId, """
+                {"name": "원두A", "itemType": "INGREDIENT", "purchaseUnit": "봉", "packSize": 500, "packPrice": 30000}
+                """).andExpect(status().isOk())
+                .andExpect(jsonPath("$.unitCost").value(60));
+        assertThat(costs(itemId)).hasSize(3);
+        assertThat(inventoryItemRepository.findById(itemId).orElseThrow().getUnitCost()).isEqualByComparingTo("60");
+    }
+
+    @Test
+    void 포장_규격_없이_구매_단가를_보내면_400_이고_아무것도_저장하지_않는다() throws Exception {
+        postJson(baseUrl, """
+                {"name": "규격없는우유", "itemType": "INGREDIENT", "unit": "ML", "packPrice": 2500}
+                """).andExpect(status().isBadRequest());
+        assertThat(inventoryItemRepository.findByStoreIdAndNameContainingIgnoreCase(storeId, "규격없는우유", Pageable.unpaged())).isEmpty();
+
+        Long itemId = beanWithPrice("25000");
+        putJson(itemId, """
+                {"name": "원두B", "itemType": "INGREDIENT", "packPrice": 30000}
+                """).andExpect(status().isBadRequest());
+        call(get(baseUrl + "/" + itemId))
+                .andExpect(jsonPath("$.packSize").value(1000))
+                .andExpect(jsonPath("$.unitCost").value(25));
+        assertThat(costs(itemId)).hasSize(1);
+    }
+
+    @Test
+    void 구매_단가_없이_수정하면_단가는_그대로다_규격을_바꾸거나_지워도() throws Exception {
+        Long itemId = beanWithPrice("25000");
+
+        // 이름만 수정 → 단가 그대로
+        putJson(itemId, """
+                {"name": "원두C", "itemType": "INGREDIENT", "purchaseUnit": "봉", "packSize": 1000}
+                """).andExpect(status().isOk())
+                .andExpect(jsonPath("$.unitCost").value(25));
+
+        // 규격만 500 으로 → 관리 단위 단가 그대로, 구매 단가는 다시 계산 (25 × 500)
+        putJson(itemId, """
+                {"name": "원두C", "itemType": "INGREDIENT", "purchaseUnit": "봉", "packSize": 500}
+                """).andExpect(status().isOk())
+                .andExpect(jsonPath("$.unitCost").value(25))
+                .andExpect(jsonPath("$.packPrice").value(12500));
+
+        // 규격을 지워도 관리 단위 단가 그대로, 구매 단가는 계산할 수 없어 null
+        putJson(itemId, """
+                {"name": "원두C", "itemType": "INGREDIENT"}
+                """).andExpect(status().isOk())
+                .andExpect(jsonPath("$.unitCost").value(25))
+                .andExpect(jsonPath("$.packPrice").doesNotExist());
+        assertThat(costs(itemId)).hasSize(1);
+    }
+
+    @Test
+    void 관리_단위_단가는_소수_넷째_자리에서_반올림한다() throws Exception {
+        String body = postJson(baseUrl, """
+                {"name": "시럽", "itemType": "INGREDIENT", "unit": "ML", "purchaseUnit": "병", "packSize": 3, "packPrice": 10000}
+                """).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.unitCost").value(3333.3333))
+                .andExpect(jsonPath("$.packPrice").value(10000))   // 3333.3333 × 3 = 9999.9999 → 원 단위 반올림
+                .andReturn().getResponse().getContentAsString();
+        Long itemId = Long.valueOf(JsonPath.read(body, "$.id").toString());
+        assertThat(costs(itemId)).singleElement().satisfies(c -> assertThat(c.getUnitCost()).isEqualByComparingTo("3333.3333"));
+    }
+
+    @Test
+    void 구매_단가_없이_등록하면_단가는_비어_있다() throws Exception {
+        Long itemId = createItem("단가없는원두");
+        call(get(baseUrl + "/" + itemId))
+                .andExpect(jsonPath("$.unitCost").doesNotExist())
+                .andExpect(jsonPath("$.packPrice").doesNotExist());
+        assertThat(costs(itemId)).isEmpty();
     }
 }

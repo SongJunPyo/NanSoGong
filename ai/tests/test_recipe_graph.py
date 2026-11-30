@@ -3,13 +3,13 @@
 from datetime import datetime
 
 import pytest
-from langchain_core.exceptions import OutputParserException
+from langchain_core.exceptions import ModelRefusalError, OutputParserException
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.graphs.recipe import (
     MAX_REVISIONS,
     REASON_MESSAGES,
-    ClaudeDraftWriter,
+    LlmDraftWriter,
     DraftGenerationError,
     RecipeOutcome,
     build_prompt,
@@ -203,11 +203,11 @@ def test_mismatched_check_count_does_not_guess_ingredient_names():
     assert problems == ["1번째 검증 항목: " + REASON_MESSAGES[RecipeReason.ITEM_NOT_FOUND]]
 
 
-# ---------- 실제 Claude 연결부 (모델은 가짜) ----------
+# ---------- 실제 LLM 연결부 (모델은 가짜) ----------
 
 
 class _FakeChatModel:
-    """ClaudeDraftWriter 가 쓰는 with_structured_output(...).invoke(...) 만 흉내 낸다."""
+    """LlmDraftWriter 가 쓰는 with_structured_output(...).invoke(...) 만 흉내 낸다."""
 
     def __init__(self, result):
         self._result = result
@@ -222,24 +222,44 @@ class _FakeChatModel:
         return self._result
 
 
-@pytest.mark.parametrize("result", [OutputParserException("깨진 JSON"), None])
-def test_claude_writer_turns_bad_output_into_generation_error(result):
-    writer = ClaudeDraftWriter(_FakeChatModel(result))
+class _CutOffError(Exception):
+    """회사 SDK 가 따로 던지는 형식 실패 오류 (예: OpenAI LengthFinishReasonError) 대신."""
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        OutputParserException("깨진 JSON"),
+        None,
+        ValueError("Structured Output response does not have a 'parsed' field"),   # OpenAI 파서가 결과를 못 찾음
+        ModelRefusalError("요청을 거절합니다"),                                       # 모델이 거절
+    ],
+)
+def test_llm_writer_turns_bad_output_into_generation_error(result):
+    writer = LlmDraftWriter(_FakeChatModel(result))
 
     with pytest.raises(DraftGenerationError):
         writer.write("딸기라떼", CONTEXT)
 
 
-def test_claude_writer_uses_structured_output_not_forced_tool():
+def test_llm_writer_treats_provider_format_errors_as_generation_error():
+    # 출력 잘림 같은 회사별 오류는 재시도해도 같은 값을 다시 사므로 GENERATION_FAILED 로 끝낸다
+    writer = LlmDraftWriter(_FakeChatModel(_CutOffError("max_tokens")), format_errors=(_CutOffError,))
+
+    with pytest.raises(DraftGenerationError):
+        writer.write("딸기라떼", CONTEXT)
+
+
+def test_llm_writer_uses_structured_output_not_forced_tool():
     model = _FakeChatModel(GOOD_DRAFT)
 
-    ClaudeDraftWriter(model)
+    LlmDraftWriter(model)
 
     assert model.method == "json_schema"                   # thinking 이 켜진 모델에서도 쓸 수 있는 방식
 
 
-def test_claude_writer_lets_network_errors_through_for_retry():
-    writer = ClaudeDraftWriter(_FakeChatModel(TimeoutError("응답 없음")))
+def test_llm_writer_lets_network_errors_through_for_retry():
+    writer = LlmDraftWriter(_FakeChatModel(TimeoutError("응답 없음")))
 
     with pytest.raises(TimeoutError):
         writer.write("딸기라떼", CONTEXT)

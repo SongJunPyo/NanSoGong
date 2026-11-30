@@ -145,7 +145,9 @@ class InventoryDeductFlowTest {
     }
 
     private void map(String menuCode, String optionCode, Long menuId) {
-        PosMenuMapping m = PosMenuMapping.unmapped(storeId, integrationId, menuCode, optionCode, menuCode + optionCode);
+        // 판매 저장이 연결 행이 없는 코드를 미연결로 먼저 만들었을 수 있다 (#95): 있으면 그 행을 연결한다
+        PosMenuMapping m = mappingRepository.findByIntegrationIdAndPosMenuCodeAndPosOptionCode(integrationId, menuCode, optionCode)
+                .orElseGet(() -> PosMenuMapping.unmapped(storeId, integrationId, menuCode, optionCode, menuCode + optionCode));
         m.mapTo(menuId);
         mappingRepository.save(m);
     }
