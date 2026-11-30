@@ -85,7 +85,13 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 - 입력은 POS 판매 기반 **메뉴별 일별 판매량 + 필요한 기간**이다 (원본 주문이 아니다). 요일 등 날짜 특성은 판매 일자에서 만든다. 모양 · 기간은 `contracts/forecast/` 에 적는다.
 - **날씨 · 특일은 모델 입력이 아니다.** LangGraph가 Spring 조회 API로 받아 LLM 프롬프트 맥락으로만 쓴다.
 - 응답에는 예측 기간 · 수량 · 모델 버전 · 데이터 기준 시각을 넣는다. Spring이 검증 · 저장하고 발주량 계산에 쓴다.
-- Python 장애 시 마지막 예측을 유지하고 기준 시각을 표시한다. 같은 `model_version` 재실행은 건너뛴다. 발주 계산이 쓰는 예측 버전은 Spring 설정 `app.forecast.model-version` 으로 고른다.
+- 입력 판매량은 지금의 POS 메뉴 연결 기준으로 센다. 판매 기록을 받지 못한 날(`null`)의 기준과 `historyTo ≤ completeThrough` 규칙은 [계약](../../contracts/forecast/README.md#요청)에 있다.
+- `demand_forecast` 는 추가만 하는 표다. 예측을 실행할 때마다 **새 행**으로 저장하고, 기존 행을 고치지 않는다. 행은 (메뉴, 예측 날짜, `model_version`, `data_as_of`)로 구분한다. `data_as_of` 는 요청의 `dataAsOf`(Spring이 입력 판매량을 집계한 시각)다.
+  - 같은 `data_as_of` 로 다시 오면 건너뛴다 (재시도로 같은 결과가 두 번 온 경우).
+  - 예측을 쓸 때는 (메뉴, 예측 날짜, `model_version`)마다 `data_as_of` 가 가장 늦은 행을 고른다.
+  - `INSUFFICIENT_DATA` · 오류면 저장하지 않는다.
+  - `data_as_of` 칸과 UNIQUE 변경은 아직 표에 없다. Spring 저장을 만들 때 Flyway로 바꾼다.
+- Python 장애 시 마지막 예측을 유지하고 기준 시각(`data_as_of`)을 표시한다. 발주 계산이 쓰는 예측 버전은 Spring 설정 `app.forecast.model-version` 으로 고른다.
 
 ## 프롬프트 · 추적 · 비용
 

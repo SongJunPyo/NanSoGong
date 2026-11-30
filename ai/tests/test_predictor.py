@@ -5,6 +5,8 @@ from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
+
 from app.forecast.moving_average import MODEL_VERSION, MovingAveragePredictor
 from app.models.forecast import MAX_TARGET_DAYS, ForecastRequest, ForecastResponse, ForecastStatus
 
@@ -69,6 +71,25 @@ def test_mean_of_same_weekday_with_min_and_max():
     assert point.predicted_qty == Decimal("25.00")
     assert (point.lower_qty, point.upper_qty) == (Decimal("10.00"), Decimal("40.00"))
     assert point.drivers == {"weekday": "MON", "sampleDays": 4}
+
+
+@pytest.mark.parametrize("days_after", [2, 9])     # 빈 날 1일(월) · 8일(월 ~ 다음 주 월)
+def test_gap_between_history_and_target_is_allowed(days_after):
+    # historyTo ≤ completeThrough 라서 분석 기간 끝(일요일)과 예측 시작(화요일) 사이에 빈 날이 생길 수 있다
+    # 빈 날이 길어도 분석 기간 안의 가장 최근 화요일부터 같은 요일 4번을 쓴다
+    tuesdays = [(week + 1) * 10 if day == 1 else 1 for week in range(4) for day in range(7)]   # 화요일 10 · 20 · 30 · 40
+    request = make_request(tuesdays)
+    tuesday = request.history_to + timedelta(days=days_after)
+    request = ForecastRequest.model_validate(
+        request.model_dump(mode="json") | {"targetFrom": tuesday.isoformat(), "targetTo": tuesday.isoformat()}
+    )
+
+    [menu] = predictor.predict(request)
+
+    [point] = menu.forecasts
+    assert point.target_date == tuesday
+    assert point.predicted_qty == Decimal("25.00")
+    assert point.drivers == {"weekday": "TUE", "sampleDays": 4}
 
 
 def test_missing_days_are_left_out_not_counted_as_zero():
