@@ -89,10 +89,10 @@ export default function HomePage() {
   return (
     <Screen title="오늘의 매장 운영" eyebrow={<StoreSwitcher />} headerActions={<><HomeDate /><HeaderNotifications /></>} back={false} settings tab wide compact fit>
       <StoreLine />
-      {/* AI 요약 — 앱에서는 첫 화면을 아끼려고 숨긴다 (할 일 개수는 아래 제목에 있다) */}
+      {/* AI 요약 — 휴대폰에서도 보인다 (글자를 조금 줄여 한두 줄로) */}
       {/* 10초마다 다음 문장으로 (AiSummaryTicker) */}
       <AiSummaryTicker
-        className="-mt-2 hidden w-fit text-label text-[#4B5563] md:block"
+        className="-mt-2 max-w-full text-caption text-[#4B5563] md:w-fit md:text-label"
         messages={[
           `밤사이 ${aiSummary.inventoryChecked}개 품목을 점검해 할 일 ${taskCount}건을 골라 뒀어요.`,
           `판매처 ${aiSummary.priceCompared}곳의 가격을 비교해 발주안 ${aiSummary.orderDrafts}건을 만들어 뒀어요.`,
