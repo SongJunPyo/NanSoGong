@@ -13,20 +13,31 @@ Spring 담당과 맞춘 것 (예시 JSON: contracts/recipe-draft/, 양쪽 계약
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, StringConstraints
 
 from app.models.base import CamelModel
 
 # 품목 관리 단위는 이 셋뿐이다 (docs/rules/db.md 품목 · 연동: item.unit)
 Unit = Literal["G", "ML", "EA"]
 
+# 메뉴 · 재료 이름. Spring RecipeDraftValidateRequest 의 @NotBlank @Size(max = 100) 에 맞춘다.
+# 앞뒤 공백을 지운 뒤 1 ~ 100자. LLM 출력이 공백뿐이면 Spring 400(SPRING_REJECTED) 대신 여기서 형식 오류(GENERATION_FAILED)가 된다.
+# shortcut: 길이는 글자 수로 센다 (Java 는 UTF-16 단위라 이모지를 2로 셈). 이모지 이름으로 400 이 나오면 UTF-16 길이 검사를 더한다
+DraftName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
 # ---------- Spring → Python: 작업 입력 (POST /jobs 의 input = ai_job.request_params) ----------
 
 
 class RecipeJobInput(CamelModel):
-    menu_name: str = Field(min_length=1, max_length=100)       # 사장님이 요청한 메뉴 이름 (초안의 메뉴 이름으로 고정)
+    menu_name: DraftName                                        # 사장님이 요청한 메뉴 이름 (초안의 메뉴 이름으로 고정). 공백뿐이면 접수에서 400
+
+
+class NewMenuJobInput(CamelModel):
+    """신메뉴 추천(NEW_MENU_SUGGEST) 작업 입력. 칸 이름은 Python 이 정한 가정이다 (Spring 작업 시작 코드가 아직 없음)."""
+
+    condition: str | None = Field(default=None, max_length=200)  # 사장님 조건 (예: 여름 음료). 없어도 된다
 
 
 # ---------- Spring → Python: 레시피를 만들 때 참고할 매장 정보 ----------
@@ -57,7 +68,7 @@ class RecipeLineDraft(CamelModel):
     item_id: int | None = Field(
         default=None, description="매장 품목 목록에서 고른 품목의 itemId. 목록에 없는 재료면 null"
     )
-    item_name: str = Field(min_length=1, description="재료 이름")
+    item_name: DraftName = Field(description="재료 이름")
     quantity: Decimal = Field(gt=0, description="메뉴 1잔(1개) 기준 사용량")
     unit: Unit = Field(
         description="사용량 단위. G(그램) · ML(밀리리터) · EA(개) 중 하나. 매장 품목이면 그 품목의 단위를 그대로 쓴다"
@@ -70,7 +81,7 @@ class RecipeDraft(CamelModel):
     길이 제한은 저장될 DB 칸에 맞춘다: menu.name VARCHAR(100), suggestion.summary VARCHAR(500).
     """
 
-    menu_name: str = Field(min_length=1, max_length=100, description="메뉴 이름")
+    menu_name: DraftName = Field(description="메뉴 이름")
     lines: list[RecipeLineDraft] = Field(min_length=1, description="재료 목록")
     description: str | None = Field(
         default=None, max_length=500, description="사장님께 보여줄 한두 문장 설명 (500자 이내)"

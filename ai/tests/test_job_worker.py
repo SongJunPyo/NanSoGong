@@ -3,11 +3,12 @@
 import pytest
 
 from app.clients.spring import SpringRejected
-from app.jobs.handlers import JobStart, RecipeDraftHandler
+from app.jobs.handlers import JobStart, NewMenuSuggestHandler, RecipeDraftHandler
 from app.jobs.worker import LEASE, MAX_ATTEMPTS, Worker
 from app.models.job import JobAccept, JobErrorCode, JobStatus, JobType, ReportStatus
 from tests.conftest import expire_lease
-from tests.fakes import BAD_DRAFT, GOOD_DRAFT, INVALID, VALID, FakeSpring, FakeWriter
+from tests.fakes import BAD_DRAFT, CONTEXT, GOOD_DRAFT, INVALID, VALID, FakeSpring, FakeWriter
+from tests.test_new_menu_graph import ENOUGH_CONTEXT
 
 
 class WorkerCrash(BaseException):
@@ -65,6 +66,39 @@ def test_validation_failure_ends_job_as_failed_without_saving(registry, checkpoi
     assert spring.saved == []
     last = spring.reports[-1][1]
     assert (last.status, last.error_code) == (ReportStatus.FAILED, "VALIDATION_FAILED")
+
+
+def run_new_menu_job(registry, checkpointer, spring, writer):
+    """신메뉴 추천 작업을 접수 → 워커 한 번 실행."""
+    registry.accept(
+        JobAccept(job_id=1, job_type=JobType.NEW_MENU_SUGGEST, workflow_key="NEW_MENU:1", input={"condition": "겨울 음료"})
+    )
+    handlers = {JobType.NEW_MENU_SUGGEST: NewMenuSuggestHandler(spring, writer)}
+    Worker(registry, handlers, spring, checkpointer, "worker-a").run_once()
+    return registry.get(1)
+
+
+def test_new_menu_job_saves_suggestion(registry, checkpointer):
+    spring = FakeSpring([VALID], context=ENOUGH_CONTEXT)
+
+    job = run_new_menu_job(registry, checkpointer, spring, FakeWriter([GOOD_DRAFT]))
+
+    assert job.status == JobStatus.SUCCEEDED
+    assert spring.saved[0].title == "신메뉴 추천: 딸기라떼"        # menu_name 없이 시작한 신메뉴 모드
+    assert spring.reports[-1][1].suggestion_id == 500
+
+
+def test_new_menu_job_without_enough_items_fails_once_without_retry(registry, checkpointer):
+    spring = FakeSpring([], context=CONTEXT)                     # 품목 2개
+    writer = FakeWriter([])
+
+    job = run_new_menu_job(registry, checkpointer, spring, writer)
+
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.INSUFFICIENT_DATA
+    assert job.attempts == 1                                     # 오류 재시도가 아니라 바로 실패로 끝난다
+    assert spring.saved == [] and writer.feedbacks == []
+    last = spring.reports[-1][1]
+    assert (last.status, last.error_code) == (ReportStatus.FAILED, "INSUFFICIENT_DATA")
 
 
 def test_nothing_to_do_returns_false(registry, checkpointer):

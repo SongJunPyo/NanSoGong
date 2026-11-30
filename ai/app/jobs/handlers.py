@@ -13,11 +13,12 @@ from pydantic import BaseModel
 from app.clients.spring import SpringClient
 from app.graphs.recipe import ENTRY_NODE, GRAPH_VERSION, DraftWriter, RecipeOutcome, build_recipe_graph
 from app.models.job import JobErrorCode, JobStatus, JobType
-from app.models.recipe import RecipeJobInput
+from app.models.recipe import NewMenuJobInput, RecipeJobInput
 
 # 작업 종류 → 입력 모델. 접수할 때 이 모델로 검사한다
 JOB_INPUTS: dict[JobType, type[BaseModel]] = {
     JobType.RECIPE_DRAFT: RecipeJobInput,
+    JobType.NEW_MENU_SUGGEST: NewMenuJobInput,
 }
 
 
@@ -73,4 +74,16 @@ class RecipeDraftHandler:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.VALIDATION_FAILED.value)
         if outcome == RecipeOutcome.GENERATION_FAILED:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.GENERATION_FAILED.value)
+        if outcome == RecipeOutcome.INSUFFICIENT_DATA:
+            return JobResult(JobStatus.FAILED, error_code=JobErrorCode.INSUFFICIENT_DATA.value)
         raise ValueError(f"레시피 그래프가 결과 없이 끝났습니다: {outcome!r}")
+
+
+class NewMenuSuggestHandler(RecipeDraftHandler):
+    """신메뉴 추천: 레시피 그래프를 menu_name 없이 시작한다 (신메뉴 모드). 그래프 · 결과 읽기는 레시피와 같다."""
+
+    trace_tag = "new-menu"
+
+    def initial_state(self, start: JobStart) -> dict[str, Any]:
+        job_input = NewMenuJobInput.model_validate(start.input)
+        return {"job_id": start.job_id, "workflow_key": start.workflow_key, "condition": job_input.condition}

@@ -3,6 +3,7 @@ package com.nansogong.service;
 import com.nansogong.dto.IntegrationConnectionResponse;
 import com.nansogong.dto.SalesCalendarResponse;
 import com.nansogong.dto.SalesDayResponse;
+import com.nansogong.dto.SalesMenuSales;
 import com.nansogong.dto.SalesGroupBy;
 import com.nansogong.dto.SalesSummaryResponse;
 import com.nansogong.dto.SalesSummaryResponse.Bucket;
@@ -53,6 +54,22 @@ public class SalesSummaryService {
     private final StoreService storeService;
     private final IntegrationService integrationService;     // 연동은 service 로만 부른다
     private final SalesOrderRepository salesOrderRepository;
+
+    /**
+     * 메뉴 분석(#116, 메뉴 쪽)이 부른다: 기간 판매를 (POS 연동, POS 메뉴 코드)별로 → 판매량 · 매출(반올림 전) · 마지막 POS 이름,
+     * 그리고 그 기간에 받은 날 수 (받지 못한 날을 0 으로 보지 않게, 매출 집계 10). 서버 안에서 부르는 함수라 checkOwner · 기간 검사는 부르는 쪽이 한다.
+     */
+    @Transactional(readOnly = true)
+    public SalesMenuSales sumByPosMenu(Long storeId, LocalDate from, LocalDate to) {
+        Received received = received(storeId);
+        Period period = period(storeId, from, to, received);
+        int receivedDays = (int) period.days().stream().filter(day -> day.sum() != null).count();
+        List<SalesMenuSales.Line> menus = salesOrderRepository.sumByPosMenuCode(storeId, from, to).stream()
+                .map(row -> new SalesMenuSales.Line(row.getIntegrationId(), row.getPosMenuCode(), row.getPosName(),
+                        row.getQuantity(), row.getSalesAmount()))
+                .toList();
+        return new SalesMenuSales(received.from(), received.syncedUntil(), receivedDays, period.days().size(), menus);
+    }
 
     /** 기간 매출 · 추이 · (비교 기간을 주면) 증감 */
     @Transactional(readOnly = true)
