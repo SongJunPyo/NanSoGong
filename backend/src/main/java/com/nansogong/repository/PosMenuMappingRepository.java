@@ -90,4 +90,20 @@ public interface PosMenuMappingRepository extends JpaRepository<PosMenuMapping, 
         PosMappingStatus getStatus();
         long getCount();
     }
+
+    /**
+     * 지금 기본 메뉴 연결 (#99, 수요예측 · 메뉴별 집계용): 옵션 코드가 빈 행 · MAPPED · 연결된 메뉴가 이 매장의 기본 메뉴.
+     * 연결 안 됨 · 제외 · 옵션 연결은 나오지 않는다
+     */
+    @Query("select m.posMenuCode as posMenuCode, m.menuId as menuId from PosMenuMapping m, Menu menu"
+            + " where m.storeId = :storeId and m.integrationId = :integrationId and m.posOptionCode = ''"
+            + " and m.status = com.nansogong.model.PosMappingStatus.MAPPED and m.posMenuCode in :codes"
+            + " and menu.id = m.menuId and menu.storeId = :storeId and menu.menuType = com.nansogong.model.MenuType.MENU")
+    List<BaseMenuCode> findMappedBaseMenus(@Param("storeId") Long storeId, @Param("integrationId") Long integrationId,
+                                          @Param("codes") Collection<String> posMenuCodes);
+
+    interface BaseMenuCode {
+        String getPosMenuCode();
+        Long getMenuId();
+    }
 }
