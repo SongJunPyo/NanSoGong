@@ -57,6 +57,8 @@ public class RecipeItem {
 
     private Instant validTo;
 
+    private Long suggestionId;   // 저장할 때 본 AI 제안 (#83). 직접 만든 레시피는 null
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -67,7 +69,14 @@ public class RecipeItem {
 
     public static RecipeItem create(Long storeId, Long menuId, Long itemId, BigDecimal quantity,
                                     RecipeAppliesTo appliesTo, RecipeSource source, Instant validFrom) {
+        return create(storeId, menuId, itemId, quantity, appliesTo, source, validFrom, null);
+    }
+
+    /** suggestionId: AI 초안을 보고 저장했으면 그 제안 (같은 매장 · 그 메뉴의 초안인지는 RecipeService 가 확인한다) */
+    public static RecipeItem create(Long storeId, Long menuId, Long itemId, BigDecimal quantity,
+                                    RecipeAppliesTo appliesTo, RecipeSource source, Instant validFrom, Long suggestionId) {
         RecipeItem recipeItem = new RecipeItem();
+        recipeItem.suggestionId = suggestionId;
         recipeItem.storeId = storeId;
         recipeItem.menuId = menuId;
         recipeItem.itemId = itemId;

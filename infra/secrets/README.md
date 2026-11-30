@@ -37,14 +37,16 @@
 | `INTERNAL_API_TOKEN` | AI 워커 연동 시 필수 | AI 워커 연동 시 필수 | Python 워커 → Spring 내부 API(`/internal/**`, `X-Internal-Token`) 토큰 (`openssl rand -base64 48`, dev 와 prod 는 다른 값). 없으면 `/internal/**` 만 401 |
 | `GRAFANA_ADMIN_PASSWORD` | 필수 (없으면 dev 배포가 멈춘다) | `nansogong/prod` 가 아니라 **별도 비밀 `nansogong/prod/monitoring`** (`prod-monitoring.example.json`) | Grafana `admin` 비밀번호 (`openssl rand -hex 16`) |
 | `OPENSEARCH_MASTER_PASSWORD` | `EnableOpenSearch=true` 일 때 **별도 비밀 `nansogong/dev/opensearch`** (`dev-opensearch.example.json`) | `EnableOpenSearch=true` 일 때 **별도 비밀 `nansogong/prod/opensearch`** (`prod-opensearch.example.json`) | OpenSearch Dashboards `admin` 비밀번호. 스택을 만들 때 CloudFormation 이 읽는다 (서버는 읽지 않는다). 대문자 · 소문자 · 숫자 · 특수문자 모두 필요: `echo "Os-$(openssl rand -hex 12)A"` |
-| `AI_SERVICE_TOKEN` · `AI_DATABASE_URL` | 아직 넣지 않음 (AI 워커 dev 배포 때) | 아직 없음 | AI 서비스(ai-api) 작업 API. 토큰은 Spring → Python 호출용으로 `INTERNAL_API_TOKEN` 과 다른 값, 주소는 ai 스키마 전용 계정(`ai_app`). 없으면 작업 API 만 401 · 503. dev 주소 모양이 정해지면 틀 파일에도 넣는다 |
+| `AI_SERVICE_TOKEN` · `AI_DATABASE_URL` | 아직 넣지 않음 (AI 워커 dev 배포 때) | 아직 없음 | AI 서비스(ai-api) 작업 API. 토큰은 Spring → Python 호출용으로 `INTERNAL_API_TOKEN` 과 다른 값이고 Spring(app)도 같은 값을 쓴다, 주소는 ai 스키마 전용 계정(`ai_app`). 없으면 작업 API 만 401 · 503. dev 주소 모양이 정해지면 틀 파일에도 넣는다 |
+| `AI_SERVICE_URL` | 넣지 않음 (compose 기본값 `http://ai-api:8000`) | 아직 없음 | Spring → AI 서비스(ai-api) 주소. prod 는 비어 있어서 AI 작업 요청만 503 ("AI 서비스 미설정") |
 | `LANGSMITH_TRACING` · `LANGSMITH_API_KEY` · `LANGSMITH_PROJECT` | 아직 넣지 않음 (AI 워커 dev 배포 때, 프로젝트 `nansogong-dev`) | 아직 없음 | AI 워커의 LangSmith 추적. dev 의 ai-api 는 받지 않는다 |
 | `AI_PROVIDER` · `OPENAI_API_KEY` · `OPENAI_MODEL` | 넣지 않음 (내 PC 테스트 전용) | 넣지 않음 | AI 워커를 OpenAI 로 돌릴 때만 (`ai/README.md`). 없으면 기본 Claude |
-| `AI_MODEL` · `DATA_GO_KR_SERVICE_KEY` · `NAVER_CLIENT_ID` · `NAVER_CLIENT_SECRET` · `VERIFICATION_MODE` | 선택 | 선택 | 필요할 때만 행 추가 |
+| `AI_MODEL` · `DATA_GO_KR_SERVICE_KEY` · `VERIFICATION_MODE` | 선택 | 선택 | 필요할 때만 행 추가 |
 | `KAKAO_BASE_URL` · `KAKAO_REST_API_KEY` | 실제 날씨 연동 시 설정 | 실제 날씨 연동 시 설정 | 주소 `https://dapi.kakao.com`, 카카오 REST API 키. JavaScript 키·Admin 키는 사용하지 않음 |
 | `KMA_BASE_URL` · `KMA_SERVICE_KEY` | 실제 날씨 연동 시 설정 | 실제 날씨 연동 시 설정 | 주소 `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0`, 일반 인증키 원본(Decoding). 기존 국세청 `DATA_GO_KR_SERVICE_KEY`와 분리 |
 | `HOLIDAY_BASE_URL` | 실제 공휴일 연동 시 설정 | 실제 공휴일 연동 시 설정 | 주소 `https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService`. 인증키는 기존 `DATA_GO_KR_SERVICE_KEY`(특일 정보 활용 승인 필요)를 함께 쓴다. 없으면 dev 는 목업 |
 | `TOUR_BASE_URL` | 실제 행사 연동 시 설정 | 실제 행사 연동 시 설정 | 주소 `https://apis.data.go.kr/B551011/KorService2`. TourAPI 활용 승인을 받은 기존 `DATA_GO_KR_SERVICE_KEY`와 카카오 주소·REST API 키를 함께 설정. 없으면 dev 는 목업 |
+| `NAVER_DATALAB_BASE_URL` · `NAVER_CLIENT_ID` · `NAVER_CLIENT_SECRET` | 실제 검색어 트렌드 연동 시 설정 | 실제 검색어 트렌드 연동 시 설정 | 주소 `https://naverapihub.apigw.ntruss.com/search-trend/v1`, NAVER API HUB Application의 Client ID·Client Secret. 기존 Developers 키와 구분. 키가 있어도 목업에는 가짜 값만 전달 |
 
 - 값이 없는 키는 **빈 값으로 두지 말고 아예 넣지 않습니다** (빈 값도 그대로 환경변수로 들어간다)
 - 🚨 prod 에는 `DB_URL` · `DB_USER` · `DB_PASSWORD` · `REDIS_HOST` 를 넣지 않습니다 (prod 스택이 넣어 준다). dev 에는 DB 값 3개만 넣고 `REDIS_HOST` 는 넣지 않습니다 (같은 EC2 의 Redis 컨테이너)

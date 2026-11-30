@@ -1,26 +1,65 @@
 {
   "mappings": [
     {
-      "name": "네이버 데이터랩 검색어 트렌드 - 헤더 없으면 401",
+      "name": "네이버 API HUB - 인증 헤더 누락 X-NCP-APIGW-API-KEY-ID",
       "priority": 1,
       "request": {
         "method": "POST",
         "urlPath": "/naver/v1/datalab/search",
-        "headers": { "X-Naver-Client-Id": { "absent": true } }
+        "headers": {
+          "X-NCP-APIGW-API-KEY-ID": {
+            "absent": true
+          }
+        }
       },
       "response": {
         "status": 401,
-        "jsonBody": { "errorMessage": "Authentication failed. (인증에 실패했습니다.)", "errorCode": "024" }
+        "jsonBody": {
+          "error": {
+            "errorCode": 401,
+            "message": "인증 정보를 확인해 주세요"
+          }
+        }
       }
     },
     {
-      "name": "네이버 데이터랩 검색어 트렌드 - 첫 번째 키워드 그룹 이름으로 응답",
+      "name": "네이버 API HUB - 인증 헤더 누락 X-NCP-APIGW-API-KEY",
+      "priority": 1,
+      "request": {
+        "method": "POST",
+        "urlPath": "/naver/v1/datalab/search",
+        "headers": {
+          "X-NCP-APIGW-API-KEY": {
+            "absent": true
+          }
+        }
+      },
+      "response": {
+        "status": 401,
+        "jsonBody": {
+          "error": {
+            "errorCode": 401,
+            "message": "인증 정보를 확인해 주세요"
+          }
+        }
+      }
+    },
+    {
+      "name": "네이버 API HUB 검색어 트렌드 - 요청한 묶음과 기간의 시연 지수",
       "priority": 5,
-      "request": { "method": "POST", "urlPath": "/naver/v1/datalab/search" },
+      "request": {
+        "method": "POST",
+        "urlPath": "/naver/v1/datalab/search"
+      },
       "response": {
         "status": 200,
-        "headers": { "Content-Type": "application/json" },
-        "body": "{\"startDate\":\"{{jsonPath request.body '$.startDate'}}\",\"endDate\":\"{{jsonPath request.body '$.endDate'}}\",\"timeUnit\":\"{{jsonPath request.body '$.timeUnit'}}\",\"results\":[{\"title\":\"{{jsonPath request.body '$.keywordGroups[0].groupName'}}\",\"keywords\":[\"{{jsonPath request.body '$.keywordGroups[0].groupName'}}\"],\"data\":[{\"period\":\"2026-10-05\",\"ratio\":42.1},{\"period\":\"2026-10-12\",\"ratio\":48.7},{\"period\":\"2026-10-19\",\"ratio\":55.3},{\"period\":\"2026-10-26\",\"ratio\":63.9},{\"period\":\"2026-11-02\",\"ratio\":71.4},{\"period\":\"2026-11-09\",\"ratio\":86.2},{\"period\":\"2026-11-16\",\"ratio\":100}]}]}"
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "transformers": [
+          "response-template"
+        ],
+        "body": "{{#assign 'start'}}{{#if (eq (jsonPath request.body '$.timeUnit') 'week')}}{{#assign 'weekday'}}{{date (parseDate (jsonPath request.body '$.startDate') format='yyyy-MM-dd') format='u'}}{{/assign}}{{#if (eq weekday '1')}}{{date (parseDate (jsonPath request.body '$.startDate') format='yyyy-MM-dd') format='yyyy-MM-dd' offset='-0 days'}}{{else if (eq weekday '2')}}{{date (parseDate (jsonPath request.body '$.startDate') format='yyyy-MM-dd') format='yyyy-MM-dd' offset='-1 days'}}{{else if (eq weekday '3')}}{{date (parseDate (jsonPath request.body '$.startDate') format='yyyy-MM-dd') format='yyyy-MM-dd' offset='-2 days'}}{{else if (eq weekday '4')}}{{date (parseDate (jsonPath request.body '$.startDate') format='yyyy-MM-dd') format='yyyy-MM-dd' offset='-3 days'}}{{else if (eq weekday '5')}}{{date (parseDate (jsonPath request.body '$.startDate') format='yyyy-MM-dd') format='yyyy-MM-dd' offset='-4 days'}}{{else if (eq weekday '6')}}{{date (parseDate (jsonPath request.body '$.startDate') format='yyyy-MM-dd') format='yyyy-MM-dd' offset='-5 days'}}{{else if (eq weekday '7')}}{{date (parseDate (jsonPath request.body '$.startDate') format='yyyy-MM-dd') format='yyyy-MM-dd' offset='-6 days'}}{{/if}}{{else if (eq (jsonPath request.body '$.timeUnit') 'month')}}{{date (truncateDate (parseDate (jsonPath request.body '$.startDate') format='yyyy-MM-dd') 'first day of month') format='yyyy-MM-dd'}}{{else}}{{jsonPath request.body '$.startDate'}}{{/if}}{{/assign}}{\"startDate\":\"{{start}}\",\"endDate\":\"{{jsonPath request.body '$.endDate'}}\",\"timeUnit\":\"{{jsonPath request.body '$.timeUnit'}}\",\"results\":[{{#each (jsonPath request.body '$.keywordGroups')}}{{#unless @first}},{{/unless}}{\"title\":{{{toJson groupName}}},\"keywords\":{{{toJson keywords}}},\"data\":[{\"period\":\"{{start}}\",\"ratio\":100}]}{{/each}}]}"
       }
     }
   ]

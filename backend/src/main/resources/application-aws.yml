@@ -50,6 +50,12 @@ app:
   #    워커를 AWS 에 배포할 때 Secrets Manager 에 넣고, 그때 기본값(:)을 빼서 빠지면 서버가 뜨지 않게 바꾼다
   internal:
     token: ${INTERNAL_API_TOKEN:}
+  # 🧠 Spring → Python AI 서비스 호출. 이 파일은 prod(aws, prod)만 읽고 prod 에는 아직 ai-api 가 없어서 주소 · 토큰 모두 기본값을 비운다
+  #    비어 있으면 서버는 뜨고 AI 작업 요청만 "AI 서비스 미설정" 503. 워커를 AWS 에 배포할 때 기본값(:)을 빼서 빠지면 서버가 뜨지 않게 바꾼다
+  ai-service:
+    base-url: ${AI_SERVICE_URL:}
+    token: ${AI_SERVICE_TOKEN:}
+    forecast-read-timeout: 30s
   crypto:
     credential-key: ${CREDENTIAL_ENCRYPTION_KEY}
   external:
@@ -61,7 +67,7 @@ app:
     kakao-rest-api-key: ${KAKAO_REST_API_KEY:}
     holiday-base-url: ${HOLIDAY_BASE_URL:https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService}
     tour-base-url: ${TOUR_BASE_URL:https://apis.data.go.kr/B551011/KorService2}
-    naver-datalab-base-url: ${NAVER_DATALAB_BASE_URL:https://openapi.naver.com/v1/datalab}
+    naver-datalab-base-url: ${NAVER_DATALAB_BASE_URL:https://naverapihub.apigw.ntruss.com/search-trend/v1}
     naver-client-id: ${NAVER_CLIENT_ID}
     naver-client-secret: ${NAVER_CLIENT_SECRET}
     pos-base-url: ${POS_BASE_URL}         # MVP 목업 서버 주소 (AWS 에 목업을 어디에 띄울지 정한 뒤 입력)

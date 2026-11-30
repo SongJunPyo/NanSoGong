@@ -3,7 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.models.recipe import RecipeContext, RecipeDraft, RecipeReason, RecipeValidation
+from app.models.recipe import RecipeContext, RecipeDraft, RecipeJobInput, RecipeReason, RecipeValidation
 
 
 def test_draft_is_read_from_and_written_as_camel_case():
@@ -78,6 +78,39 @@ def test_text_longer_than_db_column_is_rejected(field, value):
 
     with pytest.raises(ValidationError):
         RecipeDraft.model_validate(data)
+
+
+LINE = {"itemName": "우유", "quantity": "200", "unit": "ML"}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"menuName": "   ", "lines": [LINE]},                                        # 메뉴 이름이 공백뿐
+        {"menuName": "딸기라떼", "lines": [{**LINE, "itemName": " \t "}]},             # 재료 이름이 공백뿐
+        {"menuName": "딸기라떼", "lines": [{**LINE, "itemName": "가" * 101}]},          # 재료 이름 101자
+    ],
+)
+def test_names_spring_would_reject_are_rejected(data):
+    # Spring 검증 요청은 menuName · itemName 이 @NotBlank @Size(max = 100). 여기서 막아야 400 으로 끝나지 않는다
+    with pytest.raises(ValidationError):
+        RecipeDraft.model_validate(data)
+
+
+def test_names_are_trimmed_and_100_chars_is_allowed():
+    draft = RecipeDraft.model_validate(
+        {"menuName": " 딸기라떼 ", "lines": [{**LINE, "itemName": " " + "가" * 100 + " "}]}
+    )
+
+    assert draft.menu_name == "딸기라떼"                                       # 앞뒤 공백은 지우고 보낸다
+    assert draft.lines[0].item_name == "가" * 100                             # 경계값 100자는 통과
+
+
+def test_requested_menu_name_follows_the_same_rule():
+    # 작업 입력의 메뉴 이름은 초안 이름으로 그대로 쓰인다. 공백뿐이면 접수에서 거절, 앞뒤 공백은 지운다
+    with pytest.raises(ValidationError):
+        RecipeJobInput.model_validate({"menuName": "   "})
+    assert RecipeJobInput.model_validate({"menuName": " 딸기라떼 "}).menu_name == "딸기라떼"
 
 
 def test_llm_schema_tells_allowed_units_and_lengths():

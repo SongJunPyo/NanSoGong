@@ -1,5 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { useStoreSelection } from '@/store/useStoreSelection'
+import { useAuthStore } from '@/store/useAuthStore'
+import * as salesApi from '@/api/sales'
+import { cashflowQueryOptions, cashflowTransactionsQueryOptions } from './cashflow-queries'
 import * as mock from './mock'
 
 // TODO 서버 API가 생기면 queryFn 을 api.js 함수로 바꾼다 (화면 코드는 그대로)
@@ -11,8 +14,20 @@ const useMockQuery = (key, data) => {
 }
 
 export const useSalesByDay = () => useMockQuery(['sales', 'salesByDay'], mock.salesByDay)
-export const useCashByDay = () => useMockQuery(['sales', 'cashByDay'], mock.cashByDay)
-export const useCashTransactions = () => useMockQuery(['sales', 'cashTransactions'], mock.cashTransactions)
+function useCashflowScope() {
+  const memberId = useAuthStore((state) => state.user?.memberId)
+  const sessionEpoch = useAuthStore((state) => state.sessionEpoch)
+  const storeId = useStoreSelection((state) => state.storeId)
+  return { memberId, sessionEpoch, storeId }
+}
+
+export function useCashflow(range) {
+  return useQuery(cashflowQueryOptions(salesApi, useCashflowScope(), range))
+}
+
+export function useCashTransactions(date, page, enabled) {
+  return useQuery(cashflowTransactionsQueryOptions(salesApi, useCashflowScope(), date, page, enabled))
+}
 export const useCosts = () => useMockQuery(['sales', 'costs'], mock.costs)
 export const useSalesSummary = () => useMockQuery(['sales', 'salesSummary'], mock.salesSummary)
 export const useMenuSales = () => useMockQuery(['sales', 'menuSales'], mock.menuSales)
