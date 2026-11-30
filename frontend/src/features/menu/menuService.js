@@ -1,5 +1,6 @@
 import { createMenuSeed, demoPeriod, newMenuCandidates } from './mock.js'
 import { analyzeMenuSales, emptyMenu, localToday, validateMenu, validateOption } from './menuLogic.js'
+import { newId } from '../../lib/id.js'
 
 const copy = (value) => structuredClone(value)
 const failure = (message) => new Error(message)
@@ -10,7 +11,7 @@ const yieldFrame = () => typeof requestAnimationFrame === 'function' ? new Promi
  * 실제 API 연결 시 동일 책임의 어댑터로 교체하며 아래 모델을 확정된 서버 DTO로 보지 않는다.
  * localStorage에는 매장별 시연 메뉴만 저장한다. 인증값은 저장하지 않는다.
  */
-export function createMenuService({ storage, now = () => new Date(), makeId = () => crypto.randomUUID(), yieldTask = yieldFrame } = {}) {
+export function createMenuService({ storage, now = () => new Date(), makeId = () => newId(), yieldTask = yieldFrame } = {}) {
   const memory = new Map()
   const storageKey = (storeId) => 'nansogong-menu-demo-v1:' + (storeId ?? 'preview')
   const getStorage = () => storage === undefined ? (typeof window === 'undefined' ? null : window.localStorage) : storage

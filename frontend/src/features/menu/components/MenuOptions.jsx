@@ -10,6 +10,7 @@ import { previewOptions, recipeUnit, validateOption } from '@/features/menu/menu
 import { won } from '@/lib/format'
 import { MenuPriceField, MenuSelect, MenuTextField } from './MenuFields'
 import RecipeEditor from './RecipeEditor'
+import { newId } from '@/lib/id'
 
 export default function MenuOptions({ workspace }) {
   const [editing, setEditing] = useState(null)
@@ -25,7 +26,7 @@ export default function MenuOptions({ workspace }) {
   const menu = menus.find((entry) => entry.id === menuId) ?? menus[0]
   const applicable = options.filter((option) => !option.needsConfirmation && option.menuIds.includes(menu?.id))
   const preview = menu ? previewOptions(menu, applicable.filter((option) => selected.includes(option.id))) : null
-  const edit = (option) => { setEditing(structuredClone(option ?? { name: '', code: '', price: 0, menuIds: [], recipe: [] })); setError(''); setOperationId(crypto.randomUUID()) }
+  const edit = (option) => { setEditing(structuredClone(option ?? { name: '', code: '', price: 0, menuIds: [], recipe: [] })); setError(''); setOperationId(newId()) }
   const update = (changes) => setEditing((current) => ({ ...current, ...changes }))
   const save = async (event) => {
     event.preventDefault()

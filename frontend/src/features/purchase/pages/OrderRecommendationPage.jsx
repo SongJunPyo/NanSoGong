@@ -16,6 +16,7 @@ import { Tooltip } from '@/components/ui/tooltip'
 import { ButtonLoading } from '@/components/ui/loading'
 import { Sheet, SheetRadioList } from '@/components/ui/sheet'
 import { EmptyState } from '@/components/ui/empty-state'
+import { newId } from '@/lib/id'
 
 // 18-1 반려 사유 화면과 같은 목록
 const REJECT_REASONS = ['지금은 필요 없어요', '금액이 부담돼요', '시기가 안 맞아요', '직접 처리할게요', '추천이 틀렸어요', '기타']
@@ -37,7 +38,7 @@ export default function OrderRecommendationPage() {
   // 사장님이 뺀 품목 id — 주소로 품목을 정해 왔으면 그 밖의 추천 품목은 처음부터 빼 둔다
   const [removed, setRemoved] = useState(() => (focus ? r.items.filter((it) => !focus.includes(it.id)).map((it) => it.id) : []))
   const approveMutation = useApproveRecommendation()
-  const [requestId] = useState(() => crypto.randomUUID()) // 두 번 눌러도 발주는 한 번만 (api/purchase.js)
+  const [requestId] = useState(() => newId()) // 두 번 눌러도 발주는 한 번만 (api/purchase.js)
   const sending = approveMutation.isPending
   const [rejectOpen, setRejectOpen] = useState(false)
   const [reason, setReason] = useState(null) // 미리 고르지 않는다
