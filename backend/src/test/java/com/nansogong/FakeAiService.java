@@ -1,0 +1,70 @@
+package com.nansogong;
+
+import com.sun.net.httpserver.HttpServer;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * AI 작업 테스트용 가짜 Python AI 서비스 (POST /jobs, #82).
+ * 기본은 202. 테스트마다 다음 응답(상태 코드 · 본문)을 차례로 넣어 둘 수 있고, 받은 요청 본문 · 토큰 헤더를 모은다.
+ */
+final class FakeAiService {
+
+    record Reply(int status, String body) {}
+
+    final ConcurrentLinkedQueue<Reply> replies = new ConcurrentLinkedQueue<>();
+    final List<String> bodies = new CopyOnWriteArrayList<>();
+    final List<String> tokens = new CopyOnWriteArrayList<>();
+    final AtomicInteger calls = new AtomicInteger();
+    private final HttpServer server;
+
+    FakeAiService() {
+        try {
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        server.createContext("/jobs", exchange -> {
+            calls.incrementAndGet();
+            bodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            tokens.add(exchange.getRequestHeaders().getFirst("X-Internal-Token"));
+            Reply reply = replies.poll();
+            if (reply == null) {
+                reply = new Reply(202, "{\"status\":\"PENDING\"}");
+            }
+            byte[] bytes = reply.body().getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(reply.status(), bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+    }
+
+    /** app.ai-service.base-url 에 넣을 주소 */
+    String baseUrl() {
+        return "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+
+    void reply(int status, String code) {
+        replies.add(new Reply(status, "{\"code\":\"" + code + "\",\"message\":\"테스트\"}"));
+    }
+
+    void reset() {
+        replies.clear();
+        bodies.clear();
+        tokens.clear();
+        calls.set(0);
+    }
+
+    void stop() {
+        server.stop(0);
+    }
+}

@@ -5,6 +5,7 @@ import com.nansogong.dto.RecipeContextResponse;
 import com.nansogong.dto.RecipeDraftValidateRequest;
 import com.nansogong.dto.RecipeDraftValidateResponse;
 import com.nansogong.dto.RecipeDraftValidateResponse.Reason;
+import com.nansogong.model.AgentJobType;
 import com.nansogong.model.ItemCost;
 import com.nansogong.model.ItemUnit;
 import com.nansogong.model.Menu;
@@ -16,9 +17,11 @@ import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.RecipeItemRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -59,6 +62,29 @@ public class RecipeDraftService {
     private final MenuRepository menuRepository;
     private final RecipeItemRepository recipeItemRepository;
     private final ItemCostRepository itemCostRepository;
+    private final AgentJobStartService agentJobStartService;   // AI 작업 시작은 에이전트 쪽 service 로만
+
+    /** 레시피 초안 업무 키: 같은 메뉴면 같은 값 (가장 길어도 37자, ai_job.workflow_key 64자 · Python 1 ~ 64자 안) */
+    static String draftWorkflowKey(Long menuId) {
+        return "recipe-draft:menu:" + menuId;
+    }
+
+    /**
+     * 기존 기본 메뉴의 AI 레시피 초안 요청 (#82, UF-04 3단계 · UF-15).
+     * 같은 메뉴의 초안이 진행 중이면 새로 만들지 않고 그 작업을 돌려준다. 결과는 작업 진행 · 제안 조회로 본다.
+     * Python 호출이 있어 트랜잭션을 걸지 않는다 (작업 행은 AgentJobStartService 가 따로 커밋한다).
+     */
+    public AgentJobStartService.Started requestDraft(Long memberId, Long storeId, Long menuId) {
+        storeService.checkOwner(memberId, storeId);
+        Menu menu = menuRepository.findByIdAndStoreId(menuId, storeId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "메뉴를 찾을 수 없습니다"));
+        if (menu.getMenuType() != MenuType.MENU) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "옵션 메뉴는 레시피 초안을 만들 수 없어요");
+        }
+        return agentJobStartService.start(storeId, memberId, AgentJobType.RECIPE_DRAFT, draftWorkflowKey(menuId),
+                Map.of("menuId", menuId, "menuName", menu.getName()),
+                Map.of("menuName", menu.getName()));
+    }
 
     /** ① 매장의 사용 중 품목(현재 단가 포함)과 기본 메뉴별 지금 레시피 */
     @Transactional(readOnly = true)

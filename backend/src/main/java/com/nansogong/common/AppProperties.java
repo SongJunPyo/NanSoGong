@@ -24,7 +24,8 @@ public record AppProperties(
         @Valid @NotNull Session session,
         @Valid @NotNull Sens sens,
         Internal internal,         // 일부러 @NotNull·@NotBlank 없음: 토큰이 비어도 서버는 뜨고, /internal/** 만 401 이 된다
-        @Valid @NotNull Inventory inventory
+        @Valid @NotNull Inventory inventory,
+        @Valid @NotNull AiService aiService
 ) {
     public record Cors(@NotNull List<String> allowedOrigins) {}
 
@@ -47,6 +48,15 @@ public record AppProperties(
     // Python AI 워커 → Spring /internal/** 토큰 (환경변수 INTERNAL_API_TOKEN)
     public record Internal(String token) {
         @Override public String toString() { return "Internal[redacted]"; }
+    }
+
+    // Spring → Python AI 서비스 (#82). baseUrl · token 은 일부러 @NotBlank 없음: 비어도 서버는 뜨고 AI 작업 요청만 503
+    // forecastReadTimeout: 수요예측(/forecast)은 바로 계산해서 돌려줘서 응답 제한 시간을 따로 둔다
+    public record AiService(String baseUrl, String token, @NotNull Duration forecastReadTimeout) {
+        public boolean configured() {
+            return baseUrl != null && !baseUrl.isBlank() && token != null && !token.isBlank();
+        }
+        @Override public String toString() { return "AiService[redacted]"; }
     }
 
     // 재고: deductJobEnabled = 판매 재고 차감 작업(InventoryDeductJob) 등록 여부. 작업은 @ConditionalOnProperty 로 같은 키를 읽는다
