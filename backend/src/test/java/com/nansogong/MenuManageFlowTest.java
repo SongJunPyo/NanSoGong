@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -61,6 +62,7 @@ class MenuManageFlowTest {
     @Autowired MenuPriceHistoryRepository priceHistoryRepository;
     @Autowired MenuService menuService;
     @Autowired JsonMapper jsonMapper;
+    @Autowired JdbcTemplate jdbc;
 
     MockMvc mvc;
     Long memberId, storeId;
@@ -190,6 +192,18 @@ class MenuManageFlowTest {
                 .andExpect(jsonPath("$.options[0].id").value(optionId));
         send(put(base + "/" + menuId), "{\"name\":\"바닐라라떼\",\"price\":6000}").andExpect(status().isOk());
         send(patch(base + "/" + optionId + "/sale-status"), "{\"saleStatus\":\"INACTIVE\"}").andExpect(status().isOk());
+    }
+
+    @Test
+    void 목록과_상세에_지금_레시피가_있는지_나온다() throws Exception {
+        long menuId = createMenu("{\"name\":\"아메리카노\",\"category\":\"커피\",\"price\":4000}");
+        send(get(base), null).andExpect(jsonPath("$[0].hasRecipe").value(false));          // 레시피가 없으면 판매해도 차감되지 않는다
+        Long beanId = jdbc.queryForObject("INSERT INTO item (store_id, name, item_type, unit) VALUES (?, '원두', 'INGREDIENT', 'G') RETURNING item_id",
+                Long.class, storeId);
+        send(put(base + "/" + menuId + "/recipe"), "{\"items\":[{\"itemId\":%d,\"quantity\":18}]}".formatted(beanId))
+                .andExpect(status().isOk());
+        send(get(base), null).andExpect(jsonPath("$[0].hasRecipe").value(true));
+        send(get(base + "/" + menuId), null).andExpect(jsonPath("$.hasRecipe").value(true));
     }
 
     @Test

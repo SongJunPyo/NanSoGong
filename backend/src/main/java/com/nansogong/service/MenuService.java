@@ -64,7 +64,7 @@ public class MenuService {
     private final MenuPriceHistoryRepository priceHistoryRepository;
     private final JsonMapper jsonMapper;
 
-    /** 메뉴 목록: 기본 메뉴(삭제된 것 포함) + 각 메뉴의 옵션 + POS 연결 여부 + 가격 변경 기록 (쿼리 4번) */
+    /** 메뉴 목록: 기본 메뉴(삭제된 것 포함) + 각 메뉴의 옵션 + POS 연결 여부 + 가격 변경 기록 + 레시피 유무 (쿼리 5번) */
     @Transactional(readOnly = true)
     public List<MenuResponse> getMenus(Long memberId, Long storeId) {
         storeService.checkOwner(memberId, storeId);
@@ -75,10 +75,13 @@ public class MenuService {
                 .collect(Collectors.groupingBy(Menu::getParentMenuId));
         Set<Long> connected = connectedMenuIds(storeId);
         Map<Long, List<MenuResponse.PriceChange>> history = priceHistory(menus.stream().map(Menu::getId).toList());
+        Set<Long> withRecipe = recipeItemRepository.findByStoreIdAndValidToIsNull(storeId).stream()
+                .map(RecipeItem::getMenuId)
+                .collect(Collectors.toSet());
 
         return menus.stream()
                 .map(menu -> toResponse(menu, optionsByParent.getOrDefault(menu.getId(), List.of()), connected,
-                        history.getOrDefault(menu.getId(), List.of())))
+                        history.getOrDefault(menu.getId(), List.of()), withRecipe.contains(menu.getId())))
                 .toList();
     }
 
@@ -105,7 +108,7 @@ public class MenuService {
         menu.update(menu.getName(), category, request.price(), blankToNull(request.spec()));
         applyDetails(menu, request);
         menuRepository.save(menu);
-        return MenuResponse.from(menu, false, List.of(), List.of());
+        return MenuResponse.from(menu, false, false, List.of(), List.of());
     }
 
     /**
@@ -363,14 +366,15 @@ public class MenuService {
     private MenuResponse getMenuResponse(Long storeId, Menu menu) {
         List<Menu> options = menu.isOption() ? List.of() : menuRepository.findByParentMenuIdOrderByIdAsc(menu.getId());
         return toResponse(menu, options, connectedMenuIds(storeId),
-                priceHistory(List.of(menu.getId())).getOrDefault(menu.getId(), List.of()));
+                priceHistory(List.of(menu.getId())).getOrDefault(menu.getId(), List.of()),
+                !recipeItemRepository.findByMenuIdAndValidToIsNull(menu.getId()).isEmpty());
     }
 
-    private MenuResponse toResponse(Menu menu, List<Menu> options, Set<Long> connected, List<MenuResponse.PriceChange> history) {
+    private MenuResponse toResponse(Menu menu, List<Menu> options, Set<Long> connected, List<MenuResponse.PriceChange> history, boolean hasRecipe) {
         List<MenuOptionResponse> optionResponses = options.stream()
                 .map(o -> MenuOptionResponse.from(o, connected.contains(o.getId())))
                 .toList();
-        return MenuResponse.from(menu, connected.contains(menu.getId()), history, optionResponses);
+        return MenuResponse.from(menu, connected.contains(menu.getId()), hasRecipe, history, optionResponses);
     }
 
     /** 메뉴별 가격 변경 기록 (최근 것부터, 쿼리 한 번) */

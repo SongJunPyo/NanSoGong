@@ -54,6 +54,7 @@
 | 메뉴 | `MenuCostService.recordManualCost(storeId, itemId, unitCost, effectiveFrom)` | 직접 입력 단가(`MANUAL`) 한 줄을 `item_cost` 에 추가. 값이 비었거나 · 단가가 음수 · `DECIMAL(19,4)` 를 넘거나 · 이 매장 품목이 아니면 400, 같은 품목 · 같은 적용 시각이 이미 있으면 409 (동시에 저장해 DB 에서 겹쳐도 409) |
 | 재고 | `InventoryDeductService.deductForSale(salesOrderItemId)` | `resolve` → `usageOf` × 판매 수량 → 장부 기록(이미 취소된 수량은 환원까지) → `deduct_status` 변경. `DONE` 이면 아무것도 하지 않는다 |
 | 재고 | `InventoryDeductService.applyCancel(salesOrderItemId)` | `DONE` 인 판매의 늘어난 취소 수량만큼 환원 행 추가. 새로 썼으면 true |
+| 재고 | `InventoryCostService.saleCosts(storeId, List<InventorySaleCostQuery>)` | 판매 항목별 재료 원가 (#146, 원가율 · 예상 이익용) → `Map<salesOrderItemId, InventorySaleCost>` (`cost` · `status`). 입력은 `DONE` 인 판매의 번호 · 판매 수량 · 지금 누적 취소 수량. 이 매장 장부의 판매 차감 · 취소 환원 행으로 위에서부터 판정한다: ① 판매 차감 행 없음 → 전부 취소된 판매면 `CONFIRMED` 0, 아니면 결과에서 뺀다 ② 수량이 0 이 아닌 판매 차감 행에 단가 없음 → `NO_UNIT_COST` ③ 누적 취소 > 장부에 환원한 누적 취소(가장 큰 `CANCEL:{id}:{n}`) → `CANCEL_PENDING` ④ 그 밖 → `CONFIRMED`, 원가 = −Σ(`qty_delta` × `unit_cost`) 반올림 전. ②③ 은 원가 null. 개수 제한 없이 받고 1,000개씩 나눠 조회한다. 읽기만 한다 |
 | 재고 | `InventoryStockService.recordReceipt(storeId, itemId, receiptItemId, qty, unitCost, occurredAt)` | 입고 확정 트랜잭션 안에서 장부에 `RECEIPT` +qty(관리 단위)와 관리 단위 단가 `unitCost`(없으면 null)를 기록 → `InventoryTransactionResponse`. 키 `RECEIPT:{receiptItemId}`, 같은 키면 처음 기록을 돌려준다. qty ≤ 0 · 소수 넷째 자리 이상 · 단가 음수 · `DECIMAL(19,4)` 초과 · 다른 매장 품목이면 400. 사용 중지 · 초기 재고 없는 품목도 받는다. **부르는 쪽 트랜잭션 안에서만** (밖이면 `IllegalTransactionStateException`) ([발주 · 입고](#직접-발주--입고-확정)) |
 | 재고 | `InventoryItemService.validateSameStore(storeId, Collection<Long> itemIds)` | 품목이 하나라도 없거나 다른 매장 것이면 400. 사용 중지 여부는 보지 않는다 |
 | 재고 | `InventoryItemService.getItemsByIds(storeId, Collection<Long> itemIds)` | `Map<itemId, InventoryItemResponse>` (이름 · 단위 등). 없거나 다른 매장 품목은 빠진다 |
@@ -72,6 +73,7 @@
 - 단가 이력(`item_cost`)은 메뉴 쪽이 관리한다. 품목 등록 · 수정 API는 구매 단가가 바뀌었을 때만 같은 트랜잭션에서 `recordManualCost` 를 부르고, 현재 단가 사본(`item.unit_cost`)은 품목 쪽이 갱신한다. 두 단가 메서드도 매장 권한은 부르는 쪽이 확인한다.
 - POS 메뉴 연결(`pos_menu_mapping`)은 연동마다 따로 있다. 한 매장에 POS 연동이 둘이면 같은 코드가 연동마다 다른 메뉴일 수 있어서 `resolve` 에 판매를 받은 `integrationId` 를 넘긴다. 판매 저장은 맨 앞에서 `checkPosIntegration` 을 한 번 부르고, 판매 줄마다 다시 확인하지 않는다. 연결 행을 만들고 고치는 일은 [POS 메뉴 연결](#pos-메뉴-연결)이 맡고, 앱 메뉴는 `findPosTargets` · `findSimilarMenus` 로만 읽는다 (매장 권한은 POS 메뉴 연결이 확인한다).
 - `RecipeDraftService` 를 내부 API(`/internal/ai-jobs/{jobId}/…`)에서 부를 때 `memberId` · `storeId` 는 `ai_job` 행에서 꺼낸다 (요청 본문 · 경로의 값을 쓰지 않는다).
+- `saleCosts` 결과에 없는 항목(다른 매장 · 없는 항목 · 장부 없음)은 **부르는 쪽이 원가 미확인으로 본다.** 0원으로 더하지 않는다. 매장 권한도 부르는 쪽이 확인한다. `NO_UNIT_COST` 는 판매 시각 단가 사본([판매 → 재고 차감](#판매--재고-차감) 25)이 비어서 생기므로 지금 단가를 넣어도 풀리지 않는다. `CANCEL_PENDING` 은 취소 환원 작업(24)이 돌면 풀린다.
 - `usageOf` 는 메뉴 1개 기준만 돌려준다. **수량을 곱하는 일은 `deductForSale` 이 맡는다.** 취소 · 부분 취소가 생겨도 `usageOf` 는 바꾸지 않는다.
 
 ## 판매 → 재고 차감

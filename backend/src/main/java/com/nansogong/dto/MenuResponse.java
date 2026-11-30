@@ -32,6 +32,7 @@ public record MenuResponse(
         MenuSource source,
         Long parentMenuId,
         boolean posConnected,          // POS 메뉴와 연결돼 있는지 (화면의 'POS 연결됨' 표시)
+        boolean hasRecipe,             // 지금 레시피(valid_to 없음)가 한 줄이라도 있는지. 없으면 판매해도 재고가 차감되지 않는다
         Integer seasonStartMonth,
         Integer seasonEndMonth,
         List<MenuSize> sizes,
@@ -48,9 +49,9 @@ public record MenuResponse(
         }
     }
 
-    public static MenuResponse from(Menu menu, boolean posConnected, List<PriceChange> priceHistory, List<MenuOptionResponse> options) {
+    public static MenuResponse from(Menu menu, boolean posConnected, boolean hasRecipe, List<PriceChange> priceHistory, List<MenuOptionResponse> options) {
         return new MenuResponse(menu.getId(), menu.getName(), menu.getCategory(), menu.getPrice(), menu.getSpec(),
-                menu.getSaleStatus(), menu.getMenuType(), menu.getSource(), menu.getParentMenuId(), posConnected,
+                menu.getSaleStatus(), menu.getMenuType(), menu.getSource(), menu.getParentMenuId(), posConnected, hasRecipe,
                 menu.getSeasonStartMonth(), menu.getSeasonEndMonth(),
                 menu.getSizes().stream().map(MenuSize::valueOf).toList(),
                 menu.getTemperatures().stream().map(MenuTemperature::valueOf).toList(),

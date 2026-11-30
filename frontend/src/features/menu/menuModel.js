@@ -14,6 +14,29 @@ export const EXCLUDED_REASON_LABEL = {
   NOT_RECEIVED: '판매 자료를 다 받지 못함',
   NO_PREVIOUS_SALES: '비교 기간 판매 없음',
 }
+/** AI 작업 실패 코드(ai_job.error_code) → 사장님 안내 (서버 · Python 계약의 코드. 모르는 코드는 일반 안내) */
+export const AI_FAILURE_MESSAGE = {
+  INSUFFICIENT_DATA: '재고 품목이 3개보다 적어서 초안을 만들 수 없어요. 재고에서 품목을 먼저 등록해 주세요.',
+  VALIDATION_FAILED: '매장 품목에 맞는 초안을 만들지 못했어요. 다시 시도하거나 재료를 직접 입력해 주세요.',
+  GENERATION_FAILED: 'AI가 초안을 만들지 못했어요. 다시 시도하거나 재료를 직접 입력해 주세요.',
+  TIMED_OUT: 'AI 응답이 늦어 작업을 멈췄어요. 잠시 후 다시 시도해 주세요.',
+  AI_SERVICE_NOT_CONFIGURED: 'AI 서비스가 아직 설정되지 않았어요. 재료를 직접 입력해 주세요.',
+  AI_SERVICE_UNAVAILABLE: 'AI 서비스에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.',
+}
+export const aiFailureMessage = (code) => AI_FAILURE_MESSAGE[code] ?? '초안을 만들지 못했어요. 잠시 후 다시 시도하거나 재료를 직접 입력해 주세요.'
+
+/** 레시피 초안 검증 이유 코드(RecipeDraftValidateResponse.Reason) → 줄 안내 */
+export const DRAFT_LINE_NOTE = {
+  NEW_ITEM: '매장에 없는 새 재료예요. 재고 품목을 등록하거나 기존 품목을 골라 주세요.',
+  ITEM_NOT_FOUND: '매장 품목에서 찾지 못했어요. 재고 품목을 골라 주세요.',
+  ITEM_AMBIGUOUS: '이름이 같은 품목이 여러 개예요. 맞는 품목을 골라 주세요.',
+  ITEM_INACTIVE: '사용 중지된 품목이에요. 다른 품목을 고르거나 재고에서 다시 사용해 주세요.',
+  DUPLICATE_ITEM: '같은 재료가 두 번 들어 있어요. 한 줄로 합쳐 주세요.',
+  UNKNOWN_UNIT: '알 수 없는 단위예요. 품목을 고르고 사용량을 다시 확인해 주세요.',
+  UNIT_MISMATCH: '품목의 관리 단위와 맞지 않는 단위예요. 품목과 사용량을 다시 확인해 주세요.',
+  INVALID_QTY: '사용량이 올바르지 않아요. 0보다 큰 값으로 입력해 주세요.',
+}
+
 export const COST_STATUS_LABEL = { COMPLETE: '계산 완료', MISSING_COST: '단가 보완 필요', NO_RECIPE: '레시피 등록 필요' }
 export const NEW_DAYS = 7
 
@@ -135,7 +158,7 @@ export function recipeRowsFromSuggestion(suggestion) {
       unit: check.unit ?? line.unit,
       quantity: Number(check.normalizedQty ?? line.quantity),
       appliesTo: 'ALL',
-      note: found ? '' : check.reason === 'NEW_ITEM' ? '매장에 없는 새 재료예요. 재고 품목을 등록하거나 기존 품목을 골라 주세요.' : '재고 품목을 골라 주세요.',
+      note: found ? '' : DRAFT_LINE_NOTE[check.reason] ?? '재고 품목을 골라 주세요.',
     }
   })
 }

@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
 import { ChevronDown, Pencil, Plus, RotateCcw, Search, X } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Card, Pill } from '@/components/common/ui'
@@ -8,6 +7,8 @@ import { Modal } from '@/components/ui/modal'
 import { SkeletonCard } from '@/components/ui/loading'
 import { toast } from '@/components/ui/toast'
 import { won } from '@/lib/format'
+import { useAuthStore } from '@/store/useAuthStore'
+import { useStoreSelection } from '@/store/useStoreSelection'
 import { useMenuActions, useMenuCategories, useMenus, useRecipe } from '@/features/menu/queries'
 import { GROUPS, SOURCE_LABEL, groupByTemperature, groupOf, isNewMenu, menuState, seasonText, sizeLabel, unitLabel } from '@/features/menu/menuModel'
 import MenuTabs from '@/features/menu/components/MenuTabs'
@@ -50,7 +51,15 @@ function MenuDetail({ menu, grouped, busy, onEdit, onSale, onDelete }) {
 }
 
 /** 메뉴 관리 (UF-15). 앱 메뉴 · 옵션 · 레시피 · 원가를 서버 API로 관리한다 */
+/** 회원 · 세션 · 매장이 바뀌면 화면 상태(열린 수정 창 · 필터 · 펼친 메뉴)를 처음부터 다시 만든다 (다른 매장 메뉴 번호로 저장하지 않게) */
 export default function MenuPage() {
+  const memberId = useAuthStore((state) => state.user?.memberId)
+  const epoch = useAuthStore((state) => state.sessionEpoch)
+  const storeId = useStoreSelection((state) => state.storeId)
+  return <MenuPageContent key={`${memberId}:${epoch}:${storeId}`} />
+}
+
+function MenuPageContent() {
   const query = useMenus()
   const categoriesQuery = useMenuCategories()
   const action = useMenuActions()
@@ -82,6 +91,7 @@ export default function MenuPage() {
     && (status === 'ALL' || menuState(menu).code === status)
     && menu.name.toLowerCase().includes(search.trim().toLowerCase()))
   const unconnected = menus.filter((menu) => !menu.posConnected).length
+  const noRecipe = menus.filter((menu) => !menu.hasRecipe).length
   const pending = query.isPending || categoriesQuery.isPending
   const failure = query.error ?? categoriesQuery.error
 
@@ -104,7 +114,11 @@ export default function MenuPage() {
               <span className="num text-[24px] leading-none font-bold text-ink">{menus.filter((menu) => menuState(menu).code === item.code).length}<span className="ml-1 text-caption font-medium text-ink-sub">개</span></span>
             </button>)}
           </div>
-          {unconnected > 0 && <Card tone="line" gap="gap-2" pad="p-4"><p className="text-label text-ink"><strong>POS에 연결되지 않은 메뉴 {unconnected}개</strong></p><p className="text-caption text-ink-sub">앱에 등록한 메뉴는 POS 메뉴와 연결해야 판매 분석과 재고 차감에 쓰여요. 앱 등록만으로 POS 판매가 시작되지는 않아요.</p><Link to="/onboarding/recipe" className="self-start text-label font-bold text-woori-deep underline">POS 메뉴 연결하러 가기</Link></Card>}
+          {(unconnected > 0 || noRecipe > 0) && <Card tone="line" gap="gap-2" pad="p-4">
+            {noRecipe > 0 && <p className="text-label text-ink"><strong>레시피가 없는 메뉴 {noRecipe}개</strong> <span className="text-caption text-ink-sub">· 레시피가 없으면 팔려도 재고가 차감되지 않아요. 메뉴를 눌러 레시피를 등록해 주세요.</span></p>}
+            {/* POS 메뉴 연결 화면은 아직 실제 API에 연결되지 않아 안내만 한다 (별도 이슈) */}
+            {unconnected > 0 && <p className="text-label text-ink"><strong>POS에 연결되지 않은 메뉴 {unconnected}개</strong> <span className="text-caption text-ink-sub">· POS 메뉴와 연결해야 판매 분석과 재고 차감에 쓰여요. 앱 등록만으로 POS 판매가 시작되지는 않아요.</span></p>}
+          </Card>}
           <Card tone="line" gap="gap-4" pad="p-4">
             <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-input border border-line bg-white px-3 focus-within:ring-2 focus-within:ring-woori-blue">
               <Search size={18} aria-hidden="true" className="shrink-0 text-ink-sub" />
@@ -141,7 +155,7 @@ export default function MenuPage() {
                 <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 md:grid-cols-[minmax(0,2fr)_1fr_1fr_1fr_5rem] md:gap-4">
                   <button type="button" onClick={() => setOpenId(active ? null : rowId)} aria-expanded={active} aria-controls={'menu-detail-' + rowId} className="min-h-11 min-w-0 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">
                     <span className="flex flex-wrap items-center gap-1.5 text-body font-bold text-ink">{g.name}{grouped && g.members.map((entry) => <Pill key={entry.id} tone="gray">{entry.temperatures[0]}</Pill>)}{g.members.some((entry) => isNewMenu(entry)) && <Pill tone="deep">NEW</Pill>}<ChevronDown size={16} className={`shrink-0 text-ink-sub motion-safe:transition-transform ${active ? 'rotate-180' : ''}`} aria-hidden="true" /></span>
-                    <span className="mt-1 block text-caption text-ink-sub">{g.members.every((entry) => entry.posConnected) ? 'POS 연결됨' : g.members.some((entry) => entry.posConnected) ? 'POS 일부 연결' : 'POS 미연결'}{menu.seasonStartMonth ? ' · ' + seasonText(menu) : ''}</span>
+                    <span className="mt-1 block text-caption text-ink-sub">{g.members.every((entry) => entry.posConnected) ? 'POS 연결됨' : g.members.some((entry) => entry.posConnected) ? 'POS 일부 연결' : 'POS 미연결'}{menu.seasonStartMonth ? ' · ' + seasonText(menu) : ''}{g.members.some((entry) => !entry.hasRecipe) && <span className="ml-1 font-bold text-warning">· 레시피 없음</span>}</span>
                   </button>
                   <span className="hidden text-label text-ink-sub md:block">{menu.category ?? '미분류'}</span>
                   <strong className="num text-right text-body text-ink">{priceText}<span className="ml-0.5 text-caption font-medium">원</span></strong>
