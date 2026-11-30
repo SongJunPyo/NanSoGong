@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { ChevronRight, Coffee, Lightbulb, Sparkles, TrendingUp } from 'lucide-react'
+import { ChevronDown, ChevronRight, Coffee, Lightbulb, Sparkles, TrendingUp } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Card, H2, Pill } from '@/components/common/ui'
 import { ButtonLoading, SkeletonCard } from '@/components/ui/loading'
@@ -45,6 +45,7 @@ export default function MenuRecommendPage() {
   const [saving, setSaving] = useState(false)
   // 추천 팝업 — { kind, recId, analyzing, error }. analyzing: 4단계 분석 표시 중 · recId: 만든(또는 다시 본) 추천안
   const [popup, setPopup] = useState(null)
+  const [undecidedOpen, setUndecidedOpen] = useState(false) // 결정하지 않은 추천 목록 펼침
   const generationLock = useRef(false)
   const generate = useMenuRecommendationAction(setStage)
   const workspace = workspaceQuery.data
@@ -97,7 +98,17 @@ export default function MenuRecommendPage() {
               </button></li>
             ))}</ul></Card>
           )}
-          {undecided.length > 0 && <button type="button" onClick={() => openRec(undecided[undecided.length - 1])} className="min-h-11 self-start rounded-lg px-1 text-label font-bold text-woori-deep focus-visible:outline-2 focus-visible:outline-woori-blue">아직 결정하지 않은 추천 {undecided.length}개 다시 보기 ›</button>}
+          {/* 결정하지 않은 추천 — 펼쳐서 원하는 추천을 골라 연다 (추천 목록은 최근 것이 앞) */}
+          {undecided.length > 0 && <div className="flex flex-col gap-2">
+            <button type="button" aria-expanded={undecidedOpen} aria-controls="menu-rec-undecided" onClick={() => setUndecidedOpen(!undecidedOpen)} className="inline-flex min-h-11 items-center gap-1 self-start rounded-lg px-1 text-label font-bold text-woori-deep focus-visible:outline-2 focus-visible:outline-woori-blue">아직 결정하지 않은 추천 {undecided.length}개<ChevronDown size={16} aria-hidden="true" className={`motion-safe:transition-transform ${undecidedOpen ? 'rotate-180' : ''}`} /></button>
+            {undecidedOpen && <Card tone="line" gap="gap-0" pad="px-4"><ul id="menu-rec-undecided" className="divide-y divide-line">{undecided.map((rec) => (
+              <li key={rec.id}><button type="button" onClick={() => openRec(rec)} className="flex min-h-14 w-full min-w-0 items-center gap-2 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">
+                <Pill tone={RECOMMENDATION_TONES[rec.status]}>{RECOMMENDATION_STATUSES[rec.status]}</Pill>
+                <span className="min-w-0 flex-1 truncate text-label text-ink"><span className="text-ink-sub">{RECOMMENDATION_KINDS[rec.kind]} · </span><strong>{rec.name}</strong></span>
+                <ChevronRight size={16} className="shrink-0 text-ink-sub" aria-hidden="true" />
+              </button></li>
+            ))}</ul></Card>}
+          </div>}
         </section>
       </>}
       <Sheet open={Boolean(popup)} onOpenChange={(open) => { if (!open) closePopup() }} title={popup ? POPUP_TITLE[popup.kind] : ''} description="시연 판매 자료로 만든 추천안이에요. 승인 · 보류 · 반려를 골라 주세요.">
