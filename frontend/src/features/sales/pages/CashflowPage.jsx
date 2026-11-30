@@ -1,56 +1,82 @@
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
-import { Card, Chips, H2, HeadRow, Hero, HeroLabel, HeroValue, KV2, P, Pill, Segmented } from '@/components/common/ui'
-import { won } from '@/lib/format'
-import { CashWeek, WeekHeader } from '@/features/sales/components/CalendarParts'
+import { Card, H2, Hero, HeroLabel, HeroValue, P, Segmented } from '@/components/common/ui'
+import { Spinner } from '@/components/ui/loading'
+import { InlineError } from '@/components/ui/inline-error'
+import SalesDateRange from '@/features/sales/components/SalesDateRange'
+import SalesCashflowCalendar from '@/features/sales/components/SalesCashflowCalendar'
+import SalesCashflowTransactions from '@/features/sales/components/SalesCashflowTransactions'
 import { SALES_TAB_LABELS, SALES_TABS } from '@/features/sales/constants'
-import { useCashByDay, useCashTransactions } from '@/features/sales/queries'
+import { useCashflow } from '@/features/sales/queries'
+import { cashflowConnectionNotice, cashflowDayKnown, cashflowDayLabel, cashflowDefaultRange } from '@/utils/cashflow'
+import { formatCalendarDate, formatCashflowAmount, formatCashflowSyncedAt } from '@/utils/format'
+import { formatSalesDate } from '@/features/sales/analytics'
+import { useAuthStore } from '@/store/useAuthStore'
+import { useStoreSelection } from '@/store/useStoreSelection'
 
-/** 41-1 입출금 (UF-17 5~6) */
+/** 입출금 조회 (UF-17 5~6). 조회 성공·미연동·오류는 서버 응답으로 구분한다. */
 export default function CashflowPage() {
-  const { data: byDay } = useCashByDay()
-  const { data: tx } = useCashTransactions()
+  const memberId = useAuthStore((state) => state.user?.memberId)
+  const epoch = useAuthStore((state) => state.sessionEpoch)
+  const storeId = useStoreSelection((state) => state.storeId)
   return (
     <Screen title="매출" back={false} tab wide>
-      <div className="grid gap-3 xl:grid-cols-[1fr_minmax(0,24rem)_1fr] xl:items-center">
-        <div className="mx-auto w-full md:max-w-sm xl:col-start-2">
-          <Segmented items={SALES_TAB_LABELS} active={0} links={SALES_TABS} />
-        </div>
-        <div className="md:justify-self-end">
-          <Chips items={['일', '주', '월', '기간 지정']} defaultIndex={2} />
-        </div>
-      </div>
-      <Hero>
-        <HeroLabel>11월 순입출금 (1일~19일)</HeroLabel>
-        <HeroValue size="text-[30px]">+2,184,000원</HeroValue>
-        <p className="text-[13px] text-[#d9ebfa]">입금 9,820,000 · 출금 7,636,000</p>
-      </Hero>
-      <div className="grid min-w-0 gap-4 md:grid-cols-2 lg:gap-6">
-        <Card tone="line">
-          <HeadRow title="입출금 캘린더" size="text-base">
-            <Pill>금융 거래일 기준</Pill>
-          </HeadRow>
-          <WeekHeader />
-          <CashWeek byDay={byDay} />
-          <P tone="mute" small>
-            날짜 아래 숫자는 그날 입금(+)·출금(−) 금액(원)이에요.
-          </P>
-        </Card>
-        <Card tone="line">
-          <H2>11.18 (수) 거래 내역</H2>
-          {tx.map((t) => (
-            <KV2
-              key={t.title}
-              title={t.title}
-              sub={t.sub}
-              value={won(t.amount, true)}
-              tone={t.check ? 'amber' : t.amount > 0 ? 'deep' : 'warn'}
-            />
-          ))}
-        </Card>
-      </div>
-      <P tone="mute" small>
-        매출(판매일 기준)과 정산 입금(거래일 기준)은 따로 보여주고 합산하지 않아요.
-      </P>
+      <div className="mx-auto w-full md:max-w-sm"><Segmented items={SALES_TAB_LABELS} active={0} links={SALES_TABS} /></div>
+      {!memberId ? <Card><P>로그인 후 입출금을 조회할 수 있어요.</P><Link to="/login" className="font-bold text-woori-deep">로그인하기</Link></Card>
+        : !storeId ? <Card><P>입출금을 조회할 매장을 먼저 선택해 주세요.</P><Link to="/" className="font-bold text-woori-deep">홈에서 매장 선택</Link></Card>
+          : <CashflowContent key={`${memberId}:${epoch}:${storeId}`} />}
+      <P tone="mute" small>매출(판매일 기준)과 정산 입금(거래일 기준)은 따로 보여주고 합산하지 않아요. 순입출금은 예상 이익과 달라요.</P>
     </Screen>
+  )
+}
+
+function CashflowContent() {
+  const [range, setRange] = useState(cashflowDefaultRange)
+  const [selected, setSelected] = useState(range.to)
+  const [month, setMonth] = useState(range.to.slice(0, 7))
+  const query = useCashflow(range)
+  const changeRange = (next) => {
+    setRange(next)
+    setSelected(next.to)
+    setMonth(next.to.slice(0, 7))
+  }
+  const data = query.data
+  const day = data?.days.find((record) => record.date === selected)
+  const known = cashflowDayKnown(day)
+  const notice = data ? cashflowConnectionNotice(data.connections) : ''
+  const missing = data?.days.filter((record) => !cashflowDayKnown(record)).length ?? 0
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <H2>입출금</H2>
+        <SalesDateRange range={range} onChange={changeRange} cashflow />
+      </div>
+      {query.isLoading ? <Card><Spinner showLabel label="입출금을 불러오고 있어요" /></Card> : query.isError ? <Card tone="warn">
+        <InlineError>{query.error.message}</InlineError>
+        <button type="button" onClick={() => query.refetch()} className="min-h-11 rounded-input border border-line bg-white px-3 font-bold text-woori-deep">다시 조회</button>
+      </Card> : data && <>
+        {notice && <Card tone="amber"><P>{notice}</P><Link to="/settings/integrations" className="min-h-11 content-center font-bold text-woori-deep">연동 관리</Link></Card>}
+        <Hero>
+          <HeroLabel>{formatSalesDate(range.from, true)} – {formatSalesDate(range.to, true)} 순입출금</HeroLabel>
+          <HeroValue size="text-[30px] break-all">{formatCashflowAmount(data.netAmount, true)}</HeroValue>
+          <p className="break-words text-[13px] text-[#d9ebfa]">입금 {formatCashflowAmount(data.inAmount)} · 출금 {formatCashflowAmount(data.outAmount)}</p>
+          <p className="text-caption text-[#d9ebfa]">{formatCashflowSyncedAt(data.syncedUntil)}</p>
+          {missing > 0 && <p className="text-caption text-[#d9ebfa]">미수신 {missing}일이 있어요. 합계에는 수신된 날짜만 포함돼요.</p>}
+        </Hero>
+        <div className="grid min-w-0 items-start gap-4 md:grid-cols-2 lg:gap-6">
+          <SalesCashflowCalendar data={data} range={range} month={month} onMonthChange={setMonth} selected={selected} onSelect={setSelected} />
+          <div className="grid min-w-0 gap-4" aria-live="polite">
+            <Card tone="tint">
+              <H2>{formatCalendarDate(selected)} 상세</H2>
+              {known ? <dl className="grid gap-2">
+                {[['입금', day.inAmount], ['출금', day.outAmount], ['순입출금', day.netAmount]].map(([label, amount]) => <div key={label} className="flex flex-wrap justify-between gap-2 text-label"><dt>{label}</dt><dd className="num ml-auto font-bold">{formatCashflowAmount(amount, label === '순입출금')}</dd></div>)}
+              </dl> : <P>{cashflowDayLabel(day ?? { date: selected }, data)} · 입출금을 확인할 수 없어요.</P>}
+            </Card>
+            {known && <SalesCashflowTransactions key={`${range.from}:${range.to}:${selected}`} date={selected} />}
+          </div>
+        </div>
+      </>}
+    </>
   )
 }
