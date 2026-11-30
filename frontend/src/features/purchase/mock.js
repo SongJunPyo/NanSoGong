@@ -14,6 +14,8 @@ export const orderRecommendation = {
       arrive: '11.27',
       arriveDays: 1, // 기준일(11.26)에서 며칠 뒤 도착 — 승인하면 재고의 '입고 예정'에 쓴다
       price: 33600,
+      // 추천 이유 (예상 판매 기반, 시연 값) — 발주 목록의 '발주 추천'에 한 줄로 보여 준다
+      reason: '라떼류 예상 판매 하루 46잔 · 남은 재고 1.5일 치',
     },
     {
       id: 'bean',
@@ -25,6 +27,7 @@ export const orderRecommendation = {
       arrive: '11.28',
       arriveDays: 2,
       price: 58000,
+      reason: '커피류 예상 판매 하루 160잔 · 남은 재고 2일 치',
     },
     {
       id: 'cup',
@@ -37,6 +40,7 @@ export const orderRecommendation = {
       arrive: '11.27',
       arriveDays: 1,
       price: 51200,
+      reason: '포장 주문 예상 하루 130잔 · 남은 재고 2.5일 치',
     },
   ],
   subtotal: '142,800원',
