@@ -1,29 +1,24 @@
 package com.nansogong.service;
 
+import com.nansogong.model.ExpenseAllocation;
+import com.nansogong.model.ExpenseCategory;
+import com.nansogong.model.SalesCostMissingReason;
+
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.time.LocalDate;
-import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
 /**
  * 원가율 · 비용 구성 조회(구현-5-4, #140)의 계산만 모은 곳. DB · 다른 서비스를 부르지 않는다.
- * 기준은 #119 "비용 · 원가 · 예상 이익 구현 기준안" 1(기간 배분) · 2(재료 원가) · 4(확인 상태).
- *
- * <p>입력 모양은 이 클래스 안의 record 로 둔다. 5-3 비용 조회 계약(#139)과 재고 원가 조회 계약(request 예정)이
- * 정해지면 SalesCostService 가 그 결과를 이 record 로 바꿔 넘긴다.
- *
- * <p>아직 정하지 않은 것(#140 미정 사항)은 여기서 정하지 않는다:
- * 원가율의 분자(재료 원가만인지 운영 비용까지인지), 원가 미확인 판매가 있을 때 원가율을 null 로 둘지.
- * 그래서 비율은 {@link #percent} 하나로 두고, 무엇을 나눌지는 부르는 쪽이 정한다.
+ * 기준은 #119 "비용 · 원가 · 예상 이익 구현 기준안" 1(기간 배분) · 2(재료 원가)와 docs/rules/domain.md 원가율 · 비용 구성.
+ * 무엇을 나눌지(원가율 = 재료 원가 ÷ 매출)는 SalesCostService 가 정하고, 여기서는 배분 · 합산 · 비율만 한다.
  */
 final class SalesCostCalculator {
 
@@ -33,28 +28,20 @@ final class SalesCostCalculator {
 
     // ------------------------------------------------------------------ 운영 비용 기간 배분 (기준안 1)
 
-    /** 기간 배분 방식 (expense.allocation). */
-    enum Spread {
-        /** 적용 기간의 모든 날짜(휴무일 포함)에 균등 배분 */
-        EVEN,
-        /** 발생일 하루에 전액 */
-        ON_DATE
-    }
-
     /**
-     * 비용 한 건.
-     * ON_DATE 의 발생일은 periodStart 로 본다 (가정: 기준안 1 의 BANK 기본값처럼 ON_DATE 행은 적용 기간이 발생일 하루다).
+     * 비용 한 건 (ExpenseService.getPeriod 의 ExpenseResponse 에서 필요한 칸만).
+     * ON_DATE 는 하루짜리라(periodStart == periodEnd, ExpenseService 가 검증) periodStart 를 발생일로 본다.
      *
-     * @param category 비용 분류 (RENT · PAYROLL · FEE · UTILITY · OTHER). 5-3 의 enum 이 생기기 전이라 문자열로 받는다
-     * @param amount   비용 금액 (0 이상)
+     * @param amount 비용 금액 (0 이상)
      */
-    record ExpenseLine(String category, BigDecimal amount, LocalDate periodStart, LocalDate periodEnd, Spread spread) {
+    record ExpenseLine(ExpenseCategory category, BigDecimal amount, LocalDate periodStart, LocalDate periodEnd,
+                       ExpenseAllocation allocation) {
         ExpenseLine {
             Objects.requireNonNull(category, "category");
             Objects.requireNonNull(amount, "amount");
             Objects.requireNonNull(periodStart, "periodStart");
             Objects.requireNonNull(periodEnd, "periodEnd");
-            Objects.requireNonNull(spread, "spread");
+            Objects.requireNonNull(allocation, "allocation");
             if (amount.signum() < 0) {
                 throw new IllegalArgumentException("비용 금액은 0 이상이어야 합니다: " + amount);
             }
@@ -70,7 +57,7 @@ final class SalesCostCalculator {
      */
     static Fraction share(ExpenseLine expense, LocalDate from, LocalDate to) {
         checkRange(from, to);
-        if (expense.spread() == Spread.ON_DATE) {
+        if (expense.allocation() == ExpenseAllocation.ON_DATE) {
             LocalDate date = expense.periodStart();
             return within(date, from, to) ? Fraction.of(expense.amount()) : Fraction.ZERO;
         }
@@ -83,11 +70,13 @@ final class SalesCostCalculator {
     }
 
     /**
-     * 분류별 몫의 합 (반올림 전). 분류는 처음 나온 순서를 지킨다.
-     * 몫이 0 인 분류도 넣는다 (기간 밖 비용만 있는 분류는 0 원).
+     * 분류별 몫의 합 (반올림 전). 5개 분류를 모두 넣는다 (비용이 없는 분류는 0, 분류 순서대로).
      */
-    static Map<String, Fraction> sumByCategory(List<ExpenseLine> expenses, LocalDate from, LocalDate to) {
-        Map<String, Fraction> sums = new LinkedHashMap<>();
+    static Map<ExpenseCategory, Fraction> sumByCategory(List<ExpenseLine> expenses, LocalDate from, LocalDate to) {
+        Map<ExpenseCategory, Fraction> sums = new EnumMap<>(ExpenseCategory.class);
+        for (ExpenseCategory category : ExpenseCategory.values()) {
+            sums.put(category, Fraction.ZERO);
+        }
         for (ExpenseLine expense : expenses) {
             sums.merge(expense.category(), share(expense, from, to), Fraction::plus);
         }
@@ -111,20 +100,8 @@ final class SalesCostCalculator {
         CONFIRMED,
         /** 재고를 쓰지 않는 메뉴 (deduct_status SKIPPED). 원가 0, 반영률 대상에서 뺀다 */
         SKIPPED,
-        /** 원가를 알 수 없음. 사유는 {@link MissingReason} */
+        /** 원가를 알 수 없음. 사유는 {@link SalesCostMissingReason} */
         MISSING
-    }
-
-    /** 원가 미확인 사유 (기준안 2). */
-    enum MissingReason {
-        /** 아직 차감하지 않음 (deduct_status PENDING) */
-        NOT_DEDUCTED,
-        /** 미연결 · 레시피 없음 등으로 차감 보류 (deduct_status NEEDS_FIX) */
-        NEEDS_FIX,
-        /** 재료 중 하나라도 장부 단가가 비어 있음 */
-        NO_UNIT_COST,
-        /** 늘어난 취소 수량의 환원이 아직 장부에 없음 */
-        CANCEL_PENDING
     }
 
     /**
@@ -134,7 +111,7 @@ final class SalesCostCalculator {
      * @param cost        CONFIRMED 일 때 취소 환원까지 뺀 재료 원가 (반올림 전). 그 밖에는 null
      * @param reason      MISSING 일 때만
      */
-    record SaleItemCost(int netQuantity, CostState state, BigDecimal cost, MissingReason reason) {
+    record SaleItemCost(int netQuantity, CostState state, BigDecimal cost, SalesCostMissingReason reason) {
         SaleItemCost {
             Objects.requireNonNull(state, "state");
             if (netQuantity < 0) {
@@ -156,7 +133,7 @@ final class SalesCostCalculator {
             return new SaleItemCost(netQuantity, CostState.SKIPPED, null, null);
         }
 
-        static SaleItemCost missing(int netQuantity, MissingReason reason) {
+        static SaleItemCost missing(int netQuantity, SalesCostMissingReason reason) {
             return new SaleItemCost(netQuantity, CostState.MISSING, null, reason);
         }
     }
@@ -164,7 +141,7 @@ final class SalesCostCalculator {
     /**
      * 재료 원가 집계 결과.
      *
-     * @param confirmedCost     원가가 확인된 항목의 재료 원가 합 (원 단위 반올림). 확인된 항목이 없으면 0
+     * @param confirmedCost     원가가 확인된 항목의 재료 원가 합 (반올림 전). 확인된 항목이 없으면 0
      * @param confirmedQuantity 원가가 모두 확인된 남은 판매 수량
      * @param targetQuantity    반영률 대상 남은 판매 수량 (전부 취소 · SKIPPED 제외)
      * @param coverageRate      판매 수량 기준 원가 반영률 (%, 소수 첫째 자리). 대상이 0 이면 null
@@ -172,14 +149,14 @@ final class SalesCostCalculator {
      * @param missingItems      사유별 원가 미확인 판매 항목 수 (모든 사유를 0 부터 넣는다)
      */
     record MaterialCost(BigDecimal confirmedCost, long confirmedQuantity, long targetQuantity, BigDecimal coverageRate,
-                        boolean complete, Map<MissingReason, Long> missingItems) {}
+                        boolean complete, Map<SalesCostMissingReason, Long> missingItems) {}
 
     static MaterialCost materialCost(List<SaleItemCost> items) {
         BigDecimal cost = BigDecimal.ZERO;
         long confirmed = 0;
         long target = 0;
-        Map<MissingReason, Long> missing = new EnumMap<>(MissingReason.class);
-        for (MissingReason reason : MissingReason.values()) {
+        Map<SalesCostMissingReason, Long> missing = new EnumMap<>(SalesCostMissingReason.class);
+        for (SalesCostMissingReason reason : SalesCostMissingReason.values()) {
             missing.put(reason, 0L);
         }
         for (SaleItemCost item : items) {
@@ -196,10 +173,10 @@ final class SalesCostCalculator {
         }
         BigDecimal rate = target == 0 ? null
                 : BigDecimal.valueOf(confirmed).multiply(HUNDRED).divide(BigDecimal.valueOf(target), 1, RoundingMode.HALF_UP);
-        return new MaterialCost(won(cost), confirmed, target, rate, confirmed == target, Collections.unmodifiableMap(missing));
+        return new MaterialCost(cost, confirmed, target, rate, confirmed == target, Collections.unmodifiableMap(missing));
     }
 
-    // ------------------------------------------------------------------ 비율 · 월
+    // ------------------------------------------------------------------ 비율
 
     /**
      * part ÷ whole × 100 (%, 소수 첫째 자리 반올림, 매출 집계 8 의 증감률과 같은 자릿수).
@@ -223,16 +200,7 @@ final class SalesCostCalculator {
         return numerator.divide(denominator, 1, RoundingMode.HALF_UP);
     }
 
-    /** 조회 기간이 걸친 달 (월별 비용 확인 상태를 볼 달, 기준안 4). 순서대로. */
-    static List<YearMonth> monthsIn(LocalDate from, LocalDate to) {
-        checkRange(from, to);
-        List<YearMonth> months = new ArrayList<>();
-        for (YearMonth month = YearMonth.from(from); !month.isAfter(YearMonth.from(to)); month = month.plusMonths(1)) {
-            months.add(month);
-        }
-        return months;
-    }
-
+    /** 원 단위 반올림 (.5 는 올림) */
     static BigDecimal won(BigDecimal value) {
         return value.setScale(0, RoundingMode.HALF_UP);
     }
