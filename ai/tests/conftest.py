@@ -11,6 +11,9 @@ import os
 
 # 테스트는 LangSmith 로 보내지 않는다 (내 PC .env · 환경변수에 켜 두었어도). 추적 테스트는 가짜 Client 로 따로 확인한다
 os.environ["LANGSMITH_TRACING"] = "false"
+# LLM 회사 · 모델 · 키 설정은 테스트가 직접 정한다. 셸에 내보내 둔 값(예: AI_PROVIDER=openai)이 섞이지 않게 지운다
+for _name in ("AI_PROVIDER", "AI_MODEL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_MODEL"):
+    os.environ.pop(_name, None)
 
 import psycopg
 import pytest

@@ -2,25 +2,72 @@
 
 import threading
 
+import pytest
+from langchain_anthropic import ChatAnthropic
+from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
-from app.config import Settings
+from app.config import AiProvider, Settings
 from app.jobs.worker import LEASE, Worker
-from app.worker import build_worker, missing_settings, model_call_worst_seconds, run_forever
+from app.worker import build_chat_model, build_worker, missing_settings, model_call_worst_seconds, run_forever
 
 STEP_MARGIN_SECONDS = 60                        # 단계 앞뒤의 진행 보고 · 체크포인트 저장에 쓸 여유
 
 
-def test_claude_call_ends_well_before_job_lease():
-    """Claude 호출이 끝나기 전에 작업 기한이 지나면 다시 선점하며 시도 횟수를 쓴다 (워커가 여럿이면 같은 호출을 또 한다)."""
-    assert model_call_worst_seconds() == 196
-    assert model_call_worst_seconds() <= LEASE.total_seconds() - STEP_MARGIN_SECONDS
+@pytest.mark.parametrize("provider, worst", [(AiProvider.ANTHROPIC, 196), (AiProvider.OPENAI, 180)])
+def test_llm_call_ends_well_before_job_lease(provider, worst):
+    """LLM 호출이 끝나기 전에 작업 기한이 지나면 다시 선점하며 시도 횟수를 쓴다 (워커가 여럿이면 같은 호출을 또 한다)."""
+    assert model_call_worst_seconds(provider) == worst
+    assert model_call_worst_seconds(provider) <= LEASE.total_seconds() - STEP_MARGIN_SECONDS
 
 
 def test_missing_settings_are_listed_by_name():
     settings = Settings(spring_base_url="http://app:8080", anthropic_api_key=SecretStr("sk-test"))
 
     assert missing_settings(settings) == ["AI_DATABASE_URL", "INTERNAL_API_TOKEN"]
+
+
+def test_openai_needs_its_own_key_and_model_name():
+    # Claude 키 · AI_MODEL 이 있어도 OpenAI 를 고르면 OPENAI_API_KEY · OPENAI_MODEL 이 필요하다 (기본 모델 없음)
+    settings = Settings(
+        ai_provider="openai",
+        ai_database_url=SecretStr("postgresql://x"),
+        spring_base_url="http://app:8080",
+        internal_api_token=SecretStr("s3cret"),
+        anthropic_api_key=SecretStr("sk-ant-test"),
+        ai_model="claude-haiku-5-5",
+    )
+
+    assert missing_settings(settings) == ["OPENAI_API_KEY", "OPENAI_MODEL"]
+
+
+def test_model_name_comes_from_the_provider_variable():
+    # AI_MODEL 은 Spring 도 Claude 모델로 읽으므로 Claude 에만 쓰고, OpenAI 는 OPENAI_MODEL 을 쓴다
+    assert Settings().model_name() == "claude-haiku-5-5"
+    assert Settings(ai_model="claude-other", openai_model="gpt-x").model_name() == "claude-other"
+    assert Settings(ai_provider="openai", ai_model="claude-other", openai_model="gpt-x").model_name() == "gpt-x"
+
+
+@pytest.mark.parametrize(
+    "provider, key_field, model_type, retries",
+    [("anthropic", "anthropic_api_key", ChatAnthropic, 2), ("openai", "openai_api_key", ChatOpenAI, 1)],
+)
+def test_chat_model_follows_provider(provider, key_field, model_type, retries):
+    settings = Settings(
+        ai_provider=provider, ai_model="model-x", openai_model="model-x", **{key_field: SecretStr("key-not-used")}
+    )
+
+    model = build_chat_model(settings)                         # 만들기만 하고 부르지 않는다 (네트워크 없음)
+
+    assert isinstance(model, model_type)
+    assert (model.model if isinstance(model, ChatAnthropic) else model.model_name) == "model-x"
+    assert model.max_retries == retries
+    assert "key-not-used" not in repr(model)                   # 키가 로그 · 오류에 찍히지 않는다
+
+
+def test_unknown_provider_is_rejected():
+    with pytest.raises(ValueError):
+        Settings(ai_provider="gemini")
 
 
 class ScriptedWorker:

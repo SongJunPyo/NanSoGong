@@ -17,11 +17,10 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Protocol, TypedDict
 
-from langchain_core.exceptions import OutputParserException
+from langchain_core.exceptions import ModelRefusalError, OutputParserException
 from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
-from pydantic import ValidationError
 
 from app.clients.spring import SpringClient
 from app.models.recipe import (
@@ -137,21 +136,25 @@ def build_prompt(
     return render("recipe-draft", menu_name=menu_name, items=items, menus=menus, feedback=feedback)
 
 
-class ClaudeDraftWriter:
-    """Claude 구조화 출력으로 RecipeDraft 를 받는다. 테스트에서는 쓰지 않는다 (실제 모델 = 과금).
+class LlmDraftWriter:
+    """LLM 구조화 출력으로 RecipeDraft 를 받는다. 테스트에서는 쓰지 않는다 (실제 모델 = 과금).
 
-    형식 오류만 DraftGenerationError 로 바꾼다. 네트워크 · API 오류는 그대로 올려서 작업 실행기가 재시도한다.
+    모델은 회사에 묶이지 않은 BaseChatModel 이다 (Claude 기본, 워커 설정으로 OpenAI). app/worker.py 가 고른다.
+    형식 오류 · 모델 거절만 DraftGenerationError 로 바꾼다. 네트워크 · API 오류는 그대로 올려서 작업 실행기가 재시도한다.
+    format_errors: 회사 SDK 가 따로 던지는 형식 실패 오류 (예: OpenAI 출력 잘림). 워커가 회사에 맞게 넘긴다.
     """
 
-    def __init__(self, chat_model: BaseChatModel):
-        # json_schema: 도구 호출을 강제하지 않고 Claude 구조화 출력(output_config.format)으로 받는다.
+    def __init__(self, chat_model: BaseChatModel, format_errors: tuple[type[Exception], ...] = ()):
+        # json_schema: 도구 호출을 강제하지 않고 회사의 구조화 출력 기능으로 받는다 (Claude output_config.format).
         # 도구 강제 방식은 thinking 이 켜진 모델에서 막힌다. 받은 결과는 RecipeDraft 가 다시 검사한다
         self._structured = chat_model.with_structured_output(RecipeDraft, method="json_schema")
+        # ValueError: 구조화 출력 파서가 결과를 못 찾을 때 (ValidationError · OutputParserException 도 ValueError 다)
+        self._format_errors = (ValueError, OutputParserException, ModelRefusalError, *format_errors)
 
     def write(self, menu_name, context, previous=None, validation=None) -> RecipeDraft:
         try:
             draft = self._structured.invoke(build_prompt(menu_name, context, previous, validation))
-        except (ValidationError, OutputParserException) as exc:
+        except self._format_errors as exc:
             raise DraftGenerationError("모델 출력이 초안 형식에 맞지 않습니다") from exc
         if draft is None:
             raise DraftGenerationError("모델이 초안을 돌려주지 않았습니다")
