@@ -46,7 +46,7 @@ public final class InventoryPolicyCalculator {
         FORECAST_TOO_SHORT   // 예측이 이어지는 날 수가 L + R 보다 짧다
     }
 
-    /** 메뉴 하나의 하루 예측 (판매 수량). 상한이 없으면 그날은 예측이 없는 것으로 본다 */
+    /** 메뉴 하나의 하루 예측 (판매 수량). 상한이 없거나 음수가 있으면 그날은 예측이 없는 것으로 본다 */
     public record DailyForecast(BigDecimal predictedQty, BigDecimal upperQty) {
     }
 
@@ -150,7 +150,7 @@ public final class InventoryPolicyCalculator {
     }
 
     /**
-     * 기준일부터 하루씩 [예상 소모, 상한 차이] 를 최대 maxDays 일. 쓰는 메뉴 중 하나라도 그날 예측(예측 · 상한)이 없으면 거기서 멈춘다
+     * 기준일부터 하루씩 [예상 소모, 상한 차이] 를 최대 maxDays 일. 쓰는 메뉴 중 하나라도 그날 쓸 수 있는 예측({@link #usable})이 없으면 거기서 멈춘다
      * (빈 날을 건너뛰거나 0으로 채우지 않는다). 상한이 예측보다 작으면 차이를 0으로 본다.
      */
     private static List<BigDecimal[]> dailyUse(Map<Long, BigDecimal> usage, Map<Long, Map<LocalDate, DailyForecast>> forecastsByMenu,
@@ -162,7 +162,7 @@ public final class InventoryPolicyCalculator {
             BigDecimal deviation = BigDecimal.ZERO;
             for (Map.Entry<Long, BigDecimal> menu : usage.entrySet()) {
                 DailyForecast forecast = forecastsByMenu.getOrDefault(menu.getKey(), Map.of()).get(date);
-                if (forecast == null || forecast.predictedQty() == null || forecast.upperQty() == null) {
+                if (!usable(forecast)) {
                     return days;
                 }
                 BigDecimal upperGap = forecast.upperQty().subtract(forecast.predictedQty()).max(BigDecimal.ZERO);
@@ -174,15 +174,24 @@ public final class InventoryPolicyCalculator {
         return days;
     }
 
-    /** 기준일부터 days 일 중 하루라도 예측(예측 · 상한)이 있는가 */
+    /** 기준일부터 days 일 중 하루라도 쓸 수 있는 예측({@link #usable})이 있는가 */
     private static boolean hasForecast(Map<LocalDate, DailyForecast> forecasts, LocalDate from, int days) {
         for (int i = 0; i < days; i++) {
-            DailyForecast forecast = forecasts.get(from.plusDays(i));
-            if (forecast != null && forecast.predictedQty() != null && forecast.upperQty() != null) {
+            if (usable(forecasts.get(from.plusDays(i)))) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * 계산에 쓸 수 있는 하루 예측인가: 예측 · 상한이 모두 있고 0 이상.
+     * 음수는 잘못된 데이터다. 0으로 바꾸지 않고 그날 예측이 없는 것으로 본다 (모델은 음수를 내지 않지만 DB 에 CHECK 가 없다)
+     */
+    private static boolean usable(DailyForecast forecast) {
+        return forecast != null
+                && forecast.predictedQty() != null && forecast.predictedQty().signum() >= 0
+                && forecast.upperQty() != null && forecast.upperQty().signum() >= 0;
     }
 
     private static BigDecimal expectedUse(List<BigDecimal[]> days, int n) {

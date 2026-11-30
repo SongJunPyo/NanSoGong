@@ -235,6 +235,23 @@ class InventoryPolicyCalculatorTest {
     }
 
     @Test
+    void 음수_예측은_0으로_바꾸지_않고_그날_예측이_없는_것으로_본다() {
+        // 3일째 예측이 음수 → 이어진 날은 2일
+        Map<LocalDate, DailyForecast> negativePredicted = daily(14, "40", "50");
+        negativePredicted.put(FROM.plusDays(2), new DailyForecast(new BigDecimal("-1"), new BigDecimal("50")));
+        // 2일째 상한이 음수 → 이어진 날은 1일
+        Map<LocalDate, DailyForecast> negativeUpper = daily(14, "40", "50");
+        negativeUpper.put(FROM.plusDays(1), new DailyForecast(new BigDecimal("40"), new BigDecimal("-0.01")));
+
+        assertThat(latte(negativePredicted, 2).basis()).containsEntry("reason", "FORECAST_TOO_SHORT").containsEntry("availableDays", 2);
+        assertThat(latte(negativeUpper, 2).basis()).containsEntry("reason", "FORECAST_TOO_SHORT").containsEntry("availableDays", 1);
+        // 필요한 기간 내내 음수뿐이면 예측이 없는 메뉴다
+        Result allNegative = latte(daily(14, "-5", "-1"), 2);
+        assertThat(allNegative.reorderPoint()).isNull();
+        assertThat(allNegative.basis()).containsEntry("reason", "NO_FORECAST").containsEntry("menusWithoutForecast", List.of(LATTE));
+    }
+
+    @Test
     void 쓰는_메뉴가_없으면_배송_기간보다_먼저_NO_USAGE() {
         assertThat(InventoryPolicyCalculator.calculate(Map.of(), Map.of(), FROM, null, NOW).basis())
                 .containsEntry("reason", "NO_USAGE");
