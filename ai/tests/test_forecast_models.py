@@ -9,6 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.models.forecast import (
+    MAX_DAILY_QTY,
     MAX_HISTORY_DAYS,
     MAX_TARGET_DAYS,
     ForecastPoint,
@@ -85,6 +86,7 @@ def test_zero_and_missing_sales_stay_different():
         [{"date": "2026-11-01", "qty": 1}, {"date": "2026-11-02"}],                  # qty 칸이 없음 (null 과 다르다)
         [{"date": "2026-11-01", "qty": 1}, {"date": "2026-11-02", "qty": -1}],       # 음수
         [{"date": "2026-11-01", "qty": 1}, {"date": "2026-11-02", "qty": 1.5}],      # 소수
+        [{"date": "2026-11-01", "qty": 1}, {"date": "2026-11-02", "qty": 100_000_000}],  # 입력 상한 초과
     ],
 )
 def test_daily_sales_must_cover_history_exactly(daily_sales):
@@ -93,6 +95,15 @@ def test_daily_sales_must_cover_history_exactly(daily_sales):
 
     with pytest.raises(ValidationError):
         ForecastRequest.model_validate(body)
+
+
+def test_daily_sales_accepts_max_qty():
+    body = make_request(history_days=2)
+    body["menus"][0]["dailySales"][1]["qty"] = MAX_DAILY_QTY      # 상한 자체는 받는다
+
+    sales = ForecastRequest.model_validate(body).menus[0].daily_sales
+
+    assert sales[1].qty == MAX_DAILY_QTY
 
 
 def test_daily_sales_order_does_not_matter():

@@ -12,7 +12,7 @@ Python(`ai/tests/test_forecast_models.py`)이 이 파일로 모양을 검증합�
 ## 요청
 
 - 입력은 **메뉴별 일별 판매량**입니다 (원본 주문이 아닙니다). 메뉴는 기본 메뉴만 보냅니다.
-- `qty` = 그 영업일(`business_date`)의 판매 수량 − 취소 수량. 정수, 0 이상.
+- `qty` = 그 영업일(`business_date`)의 판매 수량 − 취소 수량. 정수, 0 이상 99,999,999 이하 (예측 수량을 저장하는 `DECIMAL(10,2)` 의 정수부 8자리). 넘으면 400 `INVALID_REQUEST`.
 - **`qty: 0` 은 실제로 안 팔린 날, `qty: null` 은 판매 기록을 받지 못한 날**입니다. Python 은 `null` 을 0 으로 바꾸지 않습니다.
   - 가정: 메뉴 출시 전 날도 지금은 `null` 로 보냅니다 (어느 쪽이든 예측에 쓸 기록이 없다). 모델이 둘을 구분해야 하면 칸을 추가합니다.
 - `dailySales` 는 `historyFrom` ~ `historyTo` 의 **모든 날을 한 번씩** 담습니다 (순서는 상관없음). 빠지거나 겹치면 400.
@@ -42,7 +42,7 @@ Python(`ai/tests/test_forecast_models.py`)이 이 파일로 모양을 검증합�
 
 | 상태 | `code` | 언제 |
 |---|---|---|
-| 400 | `INVALID_REQUEST` | 칸이 빠졌거나, 기간 순서가 틀렸거나, `dailySales` 에 빠진 날 · 겹친 날이 있음 |
+| 400 | `INVALID_REQUEST` | 칸이 빠졌거나, 기간 순서가 틀렸거나, `dailySales` 에 빠진 날 · 겹친 날이 있거나, `qty` 가 0 ~ 99,999,999 정수가 아님 |
 | 400 | `HISTORY_TOO_SHORT` | 분석 기간이 예측기가 필요한 일수보다 짧음 (`placeholder-ma` 는 14일) |
 | 401 | `INVALID_INTERNAL_TOKEN` | 내부 토큰이 없거나 틀림 |
 | 500 | `FORECAST_FAILED` | 예측기가 실패했거나, 예측기 결과가 이 계약에 맞지 않음 |

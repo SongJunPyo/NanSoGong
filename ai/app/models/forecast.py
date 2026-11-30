@@ -20,6 +20,10 @@ from app.models.base import CamelModel
 MAX_TARGET_DAYS = 14        # 한 번에 예측하는 최대 일수 (발주 계산에 필요한 앞날만)
 MAX_HISTORY_DAYS = 1096     # 한 번에 받는 분석 기간 최대 일수 (3년). 요청 크기 상한이다. 모델이 더 필요하면 늘린다
 MODEL_VERSION_MAX = 30      # demand_forecast.model_version VARCHAR(30)
+# 하루 판매량 입력 상한. 예측 수량을 담는 DECIMAL(10,2)(정수부 8자리)에 들어갈 수 없는 입력은
+# 예측 실패(500)가 되기 전에 요청 오류(400)로 막는다. 출력 보장은 아니다: 임시 예측기(평균 · 최솟값 · 최댓값)는
+# 이 값을 넘지 않지만, 상한을 넓게 잡는 모델은 넘을 수 있고 그때는 ForecastPoint 검증에서 FORECAST_FAILED 가 된다
+MAX_DAILY_QTY = 99_999_999
 
 
 def _days(start: date, end: date) -> int:
@@ -31,7 +35,7 @@ def _days(start: date, end: date) -> int:
 
 class DailySales(CamelModel):
     date: date                                  # 영업일 (sales_order.business_date, 한국 시간)
-    qty: int | None = Field(ge=0)               # 판매 수량 − 취소 수량. null = 그날 판매 기록을 받지 못함
+    qty: int | None = Field(ge=0, le=MAX_DAILY_QTY)  # 판매 수량 − 취소 수량. null = 그날 판매 기록을 받지 못함
 
 
 class MenuSalesHistory(CamelModel):

@@ -18,7 +18,7 @@ from app.config import Settings, get_settings
 from app.forecast.predictor import PredictorError
 from app.forecast.routes import get_predictor, load_predictor
 from app.main import app
-from app.models.forecast import ForecastRequest, ForecastStatus, MenuForecast
+from app.models.forecast import MAX_DAILY_QTY, ForecastRequest, ForecastStatus, MenuForecast
 from app.security import INTERNAL_TOKEN_HEADER
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "forecast"
@@ -127,6 +127,24 @@ def test_missing_field_is_rejected(client):
 def test_missing_day_is_rejected_not_guessed(client):
     body = load("forecast.request.json")
     body["menus"][0]["dailySales"].pop(3)           # 하루가 빠짐 → 0 이나 미수신으로 짐작하지 않는다
+
+    response = post(client, body)
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "INVALID_REQUEST"
+
+
+def test_max_daily_qty_is_forecast_and_over_max_is_rejected(client):
+    body = load("forecast.request.json")
+    for d in body["menus"][0]["dailySales"]:
+        d["qty"] = MAX_DAILY_QTY                    # 상한 그대로면 예측 수량도 DECIMAL(10,2) 에 들어간다
+
+    response = post(client, body)
+
+    assert response.status_code == 200
+    assert response.json()["menus"][0]["forecasts"][0]["predictedQty"] == f"{MAX_DAILY_QTY}.00"
+
+    body["menus"][0]["dailySales"][0]["qty"] = MAX_DAILY_QTY + 1   # 넘으면 예측 실패(500)가 아니라 요청 오류(400)
 
     response = post(client, body)
 
