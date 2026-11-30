@@ -2,16 +2,20 @@ package com.nansogong.service;
 
 import com.nansogong.dto.MenuPosCandidate;
 import com.nansogong.dto.MenuPosTarget;
+import com.nansogong.dto.MenuSimilarQuery;
 import com.nansogong.dto.PosMenuMappingListResponse;
 import com.nansogong.dto.PosMenuMappingResponse;
 import com.nansogong.dto.PosMenuMappingUpdateRequest;
 import com.nansogong.dto.PosMenuMappingUpdateResponse;
 import com.nansogong.dto.PosMenuSyncResponse;
+import com.nansogong.model.IntegrationProvider;
+import com.nansogong.model.IntegrationStatus;
 import com.nansogong.model.PosMappingStatus;
 import com.nansogong.model.PosMenuMapping;
 import com.nansogong.repository.PosMenuMappingRepository;
 import com.nansogong.service.PosMenuClient.PosMenu;
 import com.nansogong.service.PosMenuClient.PosOption;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -23,6 +27,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,10 +43,13 @@ import java.util.stream.Collectors;
  * 앱 메뉴 정보는 메뉴 쪽 계약(MenuService.findPosTargets · findSimilarMenus)으로만 읽는다.
  * TODO: 공용 BusinessException 이 생기면 ResponseStatusException 을 업무 예외로 바꾼다.
  */
+@Slf4j
 @Service
 public class PosMenuMappingService {
 
     static final int CANDIDATE_LIMIT = 3;
+    /** 목록 한 페이지 최대 행 수 (요청의 size 가 더 커도 여기까지) */
+    static final int MAX_PAGE_SIZE = 100;
 
     /** POS 메뉴 코드 → 기본 메뉴("" 가 맨 앞) → 옵션 코드 순 */
     private static final Sort ORDER = Sort.by("posMenuCode", "posOptionCode", "id");
@@ -67,10 +76,16 @@ public class PosMenuMappingService {
      * POS 메뉴 불러오기. 새 코드는 미연결로 추가하고, 이미 있는 행은 이름만 바꾼다 (연결 상태 · 메뉴는 그대로).
      * POS 에서 사라진 메뉴의 행은 지우지 않는다 (지난 판매가 그 코드를 쓴다).
      * POS 호출은 트랜잭션 밖에서 한다: POS 응답을 기다리는 동안 DB 연결을 붙잡지 않고, 실패하면 아무것도 저장하지 않는다.
+     * 연결을 해제한(DISCONNECTED) 연동은 불러오지 않는다 (409). 연결 수정은 해제한 뒤에도 된다: 지난 판매의 NEEDS_FIX 를 고칠 때 쓴다
      */
     public PosMenuSyncResponse sync(Long memberId, Long storeId, Long integrationId) {
         storeService.checkOwner(memberId, storeId);
         integrationService.checkPosIntegration(storeId, integrationId);
+        boolean disconnected = integrationService.getConnections(storeId, IntegrationProvider.TOSS_PLACE).stream()
+                .anyMatch(c -> c.integrationId().equals(integrationId) && c.status() == IntegrationStatus.DISCONNECTED);
+        if (disconnected) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "연결을 해제한 POS 연동은 메뉴를 불러올 수 없어요");
+        }
         List<PosMenu> menus = posMenuClient.fetchMenus();
         return tx.execute(status -> save(storeId, integrationId, menus));
     }
@@ -102,14 +117,14 @@ public class PosMenuMappingService {
 
     /**
      * 연결 목록. 개수는 status 로 거른 것과 상관없이 이 연동 전체다.
-     * 정렬은 POS 메뉴 코드 순으로 고정한다 (요청의 sort 는 쓰지 않는다).
+     * 정렬은 POS 메뉴 코드 순으로 고정한다 (요청의 sort 는 쓰지 않는다). 한 페이지는 최대 MAX_PAGE_SIZE 행이다.
      */
     @Transactional(readOnly = true)
     public PosMenuMappingListResponse list(Long memberId, Long storeId, Long integrationId, PosMappingStatus status, Pageable pageable) {
         storeService.checkOwner(memberId, storeId);
         integrationService.checkPosIntegration(storeId, integrationId);
 
-        PageRequest page = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), ORDER);
+        PageRequest page = PageRequest.of(pageable.getPageNumber(), Math.min(pageable.getPageSize(), MAX_PAGE_SIZE), ORDER);
         Page<PosMenuMapping> rows = status == null
                 ? mappingRepository.findByIntegrationId(integrationId, page)
                 : mappingRepository.findByIntegrationIdAndStatus(integrationId, status, page);
@@ -118,7 +133,10 @@ public class PosMenuMappingService {
         Map<Long, MenuPosTarget> targets = menuService.findPosTargets(storeId,
                 rows.stream().map(PosMenuMapping::getMenuId).filter(Objects::nonNull).collect(Collectors.toSet()));
 
-        Page<PosMenuMappingResponse> mappings = rows.map(m -> toResponse(storeId, m, baseByCode.get(m.getPosMenuCode()), targets));
+        Map<Long, List<MenuPosCandidate>> candidates = candidates(storeId, rows.getContent(), baseByCode);
+
+        Page<PosMenuMappingResponse> mappings = rows.map(m -> toResponse(m, baseByCode.get(m.getPosMenuCode()), targets,
+                candidates.getOrDefault(m.getId(), List.of())));
         return new PosMenuMappingListResponse(counts(integrationId), mappings);
     }
 
@@ -156,10 +174,35 @@ public class PosMenuMappingService {
             case EXCLUDED -> mapping.exclude();
             case UNMAPPED -> mapping.unmap();
         }
-        int reset = mapping.isOption() ? 0 : resetOptions(storeId, mapping);
+        List<Long> reset = mapping.isOption() ? List.of() : resetOptions(storeId, mapping);
 
         Map<Long, MenuPosTarget> targets = mapping.getMenuId() == null ? Map.of() : menuService.findPosTargets(storeId, Set.of(mapping.getMenuId()));
-        return new PosMenuMappingUpdateResponse(toResponse(storeId, mapping, base, targets), reset);
+        Map<String, PosMenuMapping> baseByCode = base == null ? Map.of() : Map.of(base.getPosMenuCode(), base);
+        List<MenuPosCandidate> candidates = candidates(storeId, List.of(mapping), baseByCode).getOrDefault(mapping.getId(), List.of());
+        return new PosMenuMappingUpdateResponse(toResponse(mapping, base, targets, candidates), reset);
+    }
+
+    /**
+     * 판매 저장(SalesService.saveOrders)이 부른다: 연결 행이 없는 POS 코드를 미연결로 추가한다 (PR #95 리뷰).
+     * POS 메뉴 목록(GET /menus)에 없고 판매에만 나온 코드도 화면에서 연결할 수 있게 한다.
+     * - 이미 있으면 아무것도 하지 않는다 (이름도 그대로. POS 이름은 불러오기가 맞춘다). 동시에 불러도 행은 하나다
+     * - 코드가 100자를 넘으면 표에 넣을 수 없어 건너뛴다 (판매 저장을 실패시키지 않는다)
+     * - 이름이 비었거나 100자를 넘으면 코드를 이름으로 쓴다
+     * 서버 안에서 부르는 함수라 checkOwner 를 하지 않는다. 부르는 쪽(주문 1건) 트랜잭션에 같이 묶인다.
+     *
+     * @param posOptionCode 기본 메뉴면 빈 문자열
+     */
+    @Transactional
+    public void addUnmappedIfAbsent(Long storeId, Long integrationId, String posMenuCode, String posOptionCode, String posName) {
+        if (posMenuCode.length() > PosMenuClient.MAX_LENGTH || posOptionCode.length() > PosMenuClient.MAX_LENGTH) {
+            log.warn("POS 코드가 {}자를 넘어 연결 행을 만들지 않음: integrationId={}, posMenuCode 길이={}, posOptionCode 길이={}",
+                    PosMenuClient.MAX_LENGTH, integrationId, posMenuCode.length(), posOptionCode.length());
+            return;
+        }
+        String name = posName == null || posName.isBlank() || posName.strip().length() > PosMenuClient.MAX_LENGTH
+                ? (posOptionCode.isEmpty() ? posMenuCode : posOptionCode)
+                : posName.strip();
+        mappingRepository.insertIfAbsent(storeId, integrationId, posMenuCode, posOptionCode, name);
     }
 
     // ---- 내부 도우미 ----
@@ -191,24 +234,26 @@ public class PosMenuMappingService {
     /**
      * 기본 메뉴 연결이 바뀌면, 그 POS 메뉴의 옵션 연결 중 지금 연결된 앱 메뉴의 옵션이 아닌 것을 미연결로 되돌린다.
      * 제외(EXCLUDED) 옵션은 그대로 둔다. 기본 메뉴 행을 잠근 뒤라 옵션 연결이 동시에 바뀌지 않는다.
+     *
+     * @return 되돌린 옵션 연결 행 번호 (화면이 바로 옵션 연결로 이어 줄 때 쓴다)
      */
-    private int resetOptions(Long storeId, PosMenuMapping base) {
+    private List<Long> resetOptions(Long storeId, PosMenuMapping base) {
         List<PosMenuMapping> options = mappingRepository
                 .findByIntegrationIdAndPosMenuCodeAndPosOptionCodeNot(base.getIntegrationId(), base.getPosMenuCode(), "").stream()
                 .filter(o -> o.getStatus() == PosMappingStatus.MAPPED)
                 .toList();
         if (options.isEmpty()) {
-            return 0;
+            return List.of();
         }
         Long baseMenuId = base.getStatus() == PosMappingStatus.MAPPED ? base.getMenuId() : null;
         Map<Long, MenuPosTarget> targets = menuService.findPosTargets(storeId,
                 options.stream().map(PosMenuMapping::getMenuId).collect(Collectors.toSet()));
-        int reset = 0;
+        List<Long> reset = new ArrayList<>();
         for (PosMenuMapping option : options) {
             MenuPosTarget target = targets.get(option.getMenuId());
             if (baseMenuId == null || target == null || !baseMenuId.equals(target.parentMenuId())) {
                 option.unmap();
-                reset++;
+                reset.add(option.getId());
             }
         }
         return reset;
@@ -227,25 +272,49 @@ public class PosMenuMappingService {
         return byCode;
     }
 
-    private PosMenuMappingResponse toResponse(Long storeId, PosMenuMapping m, PosMenuMapping base, Map<Long, MenuPosTarget> targets) {
+    private PosMenuMappingResponse toResponse(PosMenuMapping m, PosMenuMapping base, Map<Long, MenuPosTarget> targets,
+                                              List<MenuPosCandidate> candidates) {
         MenuPosTarget target = m.getStatus() == PosMappingStatus.MAPPED ? targets.get(m.getMenuId()) : null;
         String posMenuName = !m.isOption() ? m.getPosName() : base == null ? null : base.getPosName();
         Boolean recipeReady = target != null && !m.isOption() ? target.hasRecipe() : null;
-        List<MenuPosCandidate> candidates = m.getStatus() == PosMappingStatus.UNMAPPED ? candidates(storeId, m, base) : List.of();
         return new PosMenuMappingResponse(m.getId(), m.getPosMenuCode(), m.getPosOptionCode(), m.getPosName(), posMenuName,
                 m.getStatus(), m.getStatus() == PosMappingStatus.MAPPED ? m.getMenuId() : null,
                 target == null ? null : target.name(), recipeReady, candidates);
     }
 
-    /** 기본 메뉴 행은 기본 메뉴 중에서, 옵션 행은 그 POS 메뉴가 연결된 앱 메뉴의 옵션 중에서. 연결 전이면 옵션 후보는 없다 */
-    private List<MenuPosCandidate> candidates(Long storeId, PosMenuMapping m, PosMenuMapping base) {
-        if (!m.isOption()) {
-            return menuService.findSimilarMenus(storeId, null, m.getPosName(), CANDIDATE_LIMIT);
+    /**
+     * 미연결 행의 후보를 쿼리 한 번으로 찾는다 (행마다 쿼리를 보내지 않는다, PR #95 리뷰).
+     * 기본 메뉴 행은 기본 메뉴 중에서, 옵션 행은 그 POS 메뉴가 연결된 앱 메뉴의 옵션 중에서. POS 메뉴가 연결 전이면 옵션 후보는 없다
+     *
+     * @return 행 번호 → 후보 (후보를 찾지 않은 행은 없다)
+     */
+    private Map<Long, List<MenuPosCandidate>> candidates(Long storeId, List<PosMenuMapping> rows, Map<String, PosMenuMapping> baseByCode) {
+        List<Long> rowIds = new ArrayList<>();
+        List<MenuSimilarQuery> queries = new ArrayList<>();
+        for (PosMenuMapping m : rows) {
+            if (m.getStatus() != PosMappingStatus.UNMAPPED) {
+                continue;
+            }
+            Long parentMenuId = null;
+            if (m.isOption()) {
+                PosMenuMapping base = baseByCode.get(m.getPosMenuCode());
+                if (base == null || base.getStatus() != PosMappingStatus.MAPPED) {
+                    continue;
+                }
+                parentMenuId = base.getMenuId();
+            }
+            rowIds.add(m.getId());
+            queries.add(new MenuSimilarQuery(parentMenuId, m.getPosName()));
         }
-        if (base == null || base.getStatus() != PosMappingStatus.MAPPED) {
-            return List.of();
+        if (queries.isEmpty()) {
+            return Map.of();
         }
-        return menuService.findSimilarMenus(storeId, base.getMenuId(), m.getPosName(), CANDIDATE_LIMIT);
+        List<List<MenuPosCandidate>> found = menuService.findSimilarMenus(storeId, queries, CANDIDATE_LIMIT);
+        Map<Long, List<MenuPosCandidate>> byRow = new HashMap<>();
+        for (int i = 0; i < rowIds.size(); i++) {
+            byRow.put(rowIds.get(i), found.get(i));
+        }
+        return byRow;
     }
 
     private PosMenuMappingListResponse.Counts counts(Long integrationId) {

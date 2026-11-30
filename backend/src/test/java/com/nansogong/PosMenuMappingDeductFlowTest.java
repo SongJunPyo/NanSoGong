@@ -162,6 +162,36 @@ class PosMenuMappingDeductFlowTest {
         assertThat(saleLedger(americanoSale)).hasSize(1);
     }
 
+    @Test
+    void POS_메뉴_목록에_없고_판매에만_나온_코드도_미연결로_생겨_연결할_수_있다() throws Exception {
+        // PR #95 리뷰: 연결 행이 불러오기로만 생기면 POS /menus 에 없는 코드는 화면에 안 나와 계속 NEEDS_FIX 였다
+        // M777 시즌 음료 (+ 이름 없는 옵션 O777) 은 POS 메뉴 목록(목업)에 없다. 불러오기 없이 판매만 들어온다
+        Long sale = sale("D-7", new PosOrder.Line("M777", "시즌 음료", 1, 0, new BigDecimal("6000"), BigDecimal.ZERO, List.of(
+                new PosOrder.Option("O777", null, 1, BigDecimal.ZERO))));
+        sale("D-8", new PosOrder.Line("M777", "시즌 음료", 2, 0, new BigDecimal("6000"), BigDecimal.ZERO, List.of()));   // 같은 코드 다시: 행은 그대로
+
+        JsonNode list = list();
+        assertThat(list.at("/mappings/totalElements").asInt()).isEqualTo(2);
+        JsonNode season = row(list, "M777", "");
+        assertThat(season.get("status").asString()).isEqualTo("UNMAPPED");
+        assertThat(season.get("posName").asString()).isEqualTo("시즌 음료");              // 판매 당시 이름
+        assertThat(row(list, "M777", "O777").get("posName").asString()).isEqualTo("O777"); // 옵션 이름이 없으면 코드
+
+        runPendingJob();
+        assertThat(deductStatus(sale)).isEqualTo(SalesDeductStatus.NEEDS_FIX);
+
+        change(season, "{\"status\":\"MAPPED\",\"menuId\":" + americanoId + "}");
+        change(row(list, "M777", "O777"), "{\"status\":\"EXCLUDED\"}");
+        sale("D-9", new PosOrder.Line("M777", "시즌 음료 (리뉴얼)", 1, 0, new BigDecimal("6000"), BigDecimal.ZERO, List.of()));
+
+        job.retryNeedsFix(200);
+        assertThat(deductStatus(sale)).isEqualTo(SalesDeductStatus.DONE);
+        assertThat(saleLedger(sale)).singleElement().satisfies(t -> assertThat(t.getQtyDelta()).isEqualByComparingTo("-18"));
+        JsonNode after = row(list(), "M777", "");
+        assertThat(after.get("status").asString()).isEqualTo("MAPPED");                    // 연결 뒤 판매는 행을 건드리지 않는다
+        assertThat(after.get("posName").asString()).isEqualTo("시즌 음료");
+    }
+
     // ---- 도우미 ----
 
     private void recipe(Long menuId, String beanGram) {

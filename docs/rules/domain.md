@@ -35,7 +35,7 @@
 | 제공 도메인 | 메서드 | 입력 → 출력 |
 |---|---|---|
 | 매장 | `StoreService.checkOwner(memberId, storeId)` | 내 매장이 아니면 403 |
-| 매출 | `SalesService.saveOrders(storeId, integrationId, List<PosOrder>)` | POS 주문 저장 → `SalesSaveResult`. 맨 앞에서 `checkPosIntegration` 이 실패하면 400, 아무것도 저장하지 않는다. 결과는 새로 저장 · 취소 반영 · 변화 없음 수, 실패한 주문번호. 같은 (`integration_id`, `external_order_id`) 가 다시 오면 새로 저장하지 않고 늘어난 취소 수량만 반영한다 ([판매 → 재고 차감](#판매--재고-차감) 12 ~ 15) |
+| 매출 | `SalesService.saveOrders(storeId, integrationId, List<PosOrder>)` | POS 주문 저장 → `SalesSaveResult`. 맨 앞에서 `checkPosIntegration` 이 실패하면 400, 아무것도 저장하지 않는다. 결과는 새로 저장 · 취소 반영 · 변화 없음 수, 실패한 주문번호. 같은 (`integration_id`, `external_order_id`) 가 다시 오면 새로 저장하지 않고 늘어난 취소 수량만 반영한다 ([판매 → 재고 차감](#판매--재고-차감) 12 ~ 15). 새로 저장할 때 연결 행이 없는 POS 코드는 `addUnmappedIfAbsent` 로 미연결 행을 추가한다 |
 | 매출 | `SalesService.getItemForDeduct(salesOrderItemId)` | 차감할 판매 항목 → `SalesDeductTarget` (매장 · 연동 · POS 코드 · 옵션 · 수량 · 취소 수량 · 판매 시각). 없으면 404. **부르는 쪽 트랜잭션 안에서만** 부를 수 있고(밖이면 `IllegalTransactionStateException`), 그 트랜잭션이 끝날 때까지 주문 행을 잠근다 |
 | 매출 | `SalesService.markDeductStatus(salesOrderItemId, status, processingError)` | 차감 결과(`DONE` · `NEEDS_FIX` · `SKIPPED`)를 부르는 쪽 트랜잭션에 함께 기록한다 (트랜잭션 밖이면 `IllegalTransactionStateException`). 단독으로 불려도 주문 행을 먼저 잠근 뒤 상태를 읽어서, 동시에 와도 `DONE` 이후 전환은 거부된다. 바뀐 칸만 저장한다 ([판매 → 재고 차감](#판매--재고-차감) 10 · 17) |
 | 매출 | `SalesService.findItemIdsByDeductStatus(status, afterId, limit)` | 차감 상태별 판매 항목 번호 중 `afterId` 보다 큰 것을 번호 순으로 `limit` 개 (차감 작업이 끝까지 넘겨 보는 용도, 잠그지 않음) |
@@ -44,7 +44,8 @@
 | 연동 | `IntegrationService.getConnections(storeId, IntegrationProvider)` | 매장의 그 종류 연동들의 연결 상태 `List<IntegrationConnectionResponse>` (번호 · 종류 · 상태 · 마지막 동기화 시각, 번호 순). 없으면 빈 목록. 매장 권한은 부르는 쪽이 확인한다 |
 | 메뉴 | `MenuService.resolve(storeId, integrationId, posMenuCode, List<String> optionCodes)` | 그 POS 연동의 연결로 코드 → `menuId` 와 옵션별 `menuId` (못 찾으면 null) |
 | 메뉴 | `MenuService.findPosTargets(storeId, Collection<Long> menuIds)` | POS 메뉴 연결에 쓰는 앱 메뉴 정보 `Map<menuId, MenuPosTarget>` (이름 · 옵션이면 기본 메뉴 번호 · 지금 레시피 유무). 없거나 다른 매장 메뉴는 빠진다 |
-| 메뉴 | `MenuService.findSimilarMenus(storeId, parentMenuId, name, limit)` | 이름이 비슷한 메뉴 후보 `List<MenuPosCandidate>` (유사도 높은 순, 유사도 0 · 비활성 메뉴는 빠진다). `parentMenuId` 가 null 이면 기본 메뉴 중에서, 있으면 그 메뉴의 옵션 중에서 찾는다 |
+| 메뉴 | `MenuService.findSimilarMenus(storeId, List<MenuSimilarQuery> queries, limit)` | 이름 여러 개의 비슷한 메뉴 후보를 쿼리 한 번으로 → `List<List<MenuPosCandidate>>` (queries 와 같은 순서, 이름마다 유사도 높은 순, 유사도 0 · 비활성 메뉴는 빠진다). `parentMenuId` 가 null 이면 기본 메뉴 중에서, 있으면 그 메뉴의 옵션 중에서 찾는다 |
+| 연동 | `PosMenuMappingService.addUnmappedIfAbsent(storeId, integrationId, posMenuCode, posOptionCode, posName)` | 연결 행이 없으면 `UNMAPPED` 로 추가, 있으면 그대로 (동시에 불러도 하나). 코드가 100자를 넘으면 건너뛰고, 이름이 비었거나 100자를 넘으면 코드를 이름으로 쓴다. 부르는 쪽 트랜잭션에 묶인다 |
 | 메뉴 | `RecipeService.usageOf(menuId, List<OptionQty> options, at)` | **메뉴 1개 기준** 품목별 사용량 `Map<itemId, BigDecimal>` |
 | 메뉴 | `MenuCostService.unitCostsAt(storeId, Collection<Long> itemIds, at)` | 품목별로 `at` 이하 가장 최근 관리 단위 단가 `Map<itemId, BigDecimal>`. 단가 기록이 없거나 다른 매장 품목은 빠진다. 미래부터 적용되는 단가는 쓰지 않는다 |
 | 메뉴 | `MenuCostService.recordManualCost(storeId, itemId, unitCost, effectiveFrom)` | 직접 입력 단가(`MANUAL`) 한 줄을 `item_cost` 에 추가. 값이 비었거나 · 단가가 음수 · `DECIMAL(19,4)` 를 넘거나 · 이 매장 품목이 아니면 400, 같은 품목 · 같은 적용 시각이 이미 있으면 409 (동시에 저장해 DB 에서 겹쳐도 409) |
@@ -184,14 +185,20 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계다. API는 `POST /api/stores/{stor
 
 POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 · 6단계). 주소는 `/api/stores/{storeId}/integrations/{integrationId}/pos-menu-mappings` 이고, 연결은 POS 연동마다 따로 있다.
 
-1. 연결 행은 **POS 메뉴 불러오기**(`POST …/sync`)가 만든다. POS `GET /menus` 의 메뉴마다 기본 메뉴 행(옵션 코드 `""`)을, 옵션마다 (메뉴 코드, 옵션 코드) 행을 둔다. 판매 저장은 연결 행을 만들지 않는다.
+1. 연결 행은 **POS 메뉴 불러오기**(`POST …/sync`)와 **판매 저장**이 만든다.
+   - 불러오기: POS `GET /menus` 의 메뉴마다 기본 메뉴 행(옵션 코드 `""`)을, 옵션마다 (메뉴 코드, 옵션 코드) 행을 둔다.
+   - 판매 저장: 연결되지 않은 메뉴 · 옵션 코드를 만나면 판매 당시 이름으로 미연결 행을 추가한다 (옵션 이름이 없으면 코드). POS 메뉴 목록에 없고 판매에만 나온 코드도 화면에서 연결할 수 있게 한다. 이미 있는 행은 건드리지 않는다.
 2. 새 코드는 `UNMAPPED` 로 추가한다. 이미 있는 행은 POS 이름만 바꾸고 연결 상태 · 메뉴는 그대로 둔다. POS 에서 사라진 메뉴의 행은 지우지 않는다 (지난 판매가 그 코드를 쓴다). 같은 코드를 동시에 불러와도 행은 한 번만 생긴다.
 3. POS 호출이 실패하면 503, 응답 모양이 틀리면(코드 · 이름 누락, 100자 초과, 같은 코드 두 번) 502 이고 아무것도 저장하지 않는다. POS 호출은 DB 트랜잭션 밖에서 한다.
+   - 연결을 해제한(`DISCONNECTED`) POS 연동은 불러오기를 막는다 (409). 연결 수정은 해제한 뒤에도 된다 (지난 판매의 `NEEDS_FIX` 를 고칠 때 필요).
+   - 불러오기가 이름만 바꿀 때 그사이 커밋된 연결을 덮어쓰지 않게, 연결 행은 바뀐 칸만 저장한다 (`@DynamicUpdate`).
 4. 기본 메뉴 행은 앱 기본 메뉴에만, 옵션 행은 **그 POS 메뉴가 연결된 앱 메뉴의 옵션**에만 연결한다. POS 메뉴가 연결 전이면 옵션은 연결할 수 없다 (제외는 된다). 옵션 과다 차감 막기([메뉴 · 레시피](#메뉴--레시피))가 같은 기본 메뉴의 옵션끼리만 따지기 때문이다.
 5. 기본 메뉴 연결을 바꾸거나 · 풀거나 · 제외하면, 그 POS 메뉴의 옵션 연결 중 새 앱 메뉴의 옵션이 아닌 것은 `UNMAPPED` 로 되돌린다. `EXCLUDED` 옵션은 그대로 둔다. 연결을 바꿀 때는 POS 기본 메뉴 행 → 옵션 행 순서로 잠근다.
+   - 응답에 되돌린 옵션 행 번호(`resetOptionMappingIds`)를 준다. 그 옵션이 들어간 판매는 `NEEDS_FIX` 가 되니 화면은 그 옵션 연결로 바로 이어 준다.
 6. `EXCLUDED` 는 재고를 쓰지 않는다는 뜻이다. 기본 메뉴면 판매가 `SKIPPED`, 옵션이면 사용량 0 이다 ([판매 → 재고 차감](#판매--재고-차감) 7 · 17).
-7. 연결을 바꿔도 이미 `DONE` 인 판매는 다시 계산하지 않는다. 연결 전에 들어와 `NEEDS_FIX` 가 된 판매는 1시간마다 재시도([판매 → 재고 차감](#판매--재고-차감) 24)에서 새 연결로 다시 판정한다 (연결하면 `DONE`, 제외하면 `SKIPPED`). 연결을 저장할 때 바로 다시 차감하지는 않는다.
+7. 연결을 바꿔도 이미 `DONE` 인 판매는 다시 계산하지 않는다. 연결 전에 들어와 `NEEDS_FIX` 가 된 판매는 1시간마다 재시도([판매 → 재고 차감](#판매--재고-차감) 24)에서 새 연결로 다시 판정한다 (연결하면 `DONE`, 제외하면 `SKIPPED`). 연결을 저장할 때 바로 다시 차감하지는 않는다. 화면은 "최대 1시간 안에 반영돼요"로 안내한다.
 8. 목록의 미연결 행에는 이름이 비슷한 앱 메뉴 후보를 최대 3개 준다 (`pg_trgm` 유사도, 띄어쓰기를 빼고 비교, 비활성 메뉴 제외). 옵션 행은 그 POS 메뉴가 연결된 앱 메뉴의 옵션 중에서만 찾는다. 후보는 제안이고, 연결은 사장님이 고른다.
+   - 한 페이지 후보는 쿼리 한 번으로 찾고, 목록 한 페이지는 최대 100행이다 (요청의 `size` 가 더 커도).
 9. 연결된 기본 메뉴에는 지금 레시피가 있는지(`recipeReady`)를 함께 준다. 연결해도 레시피가 없으면 판매가 `NEEDS_FIX` 가 된다.
 10. MVP 는 POS 시뮬레이터라 불러오기에 매장 구분 · 인증을 보내지 않는다. 연동 직후 자동 불러오기 · 주기적 불러오기는 아직 없다 (사장님이 버튼으로 부른다).
 

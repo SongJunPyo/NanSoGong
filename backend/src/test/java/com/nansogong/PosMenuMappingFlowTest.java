@@ -16,6 +16,7 @@ import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.StoreRepository;
 import com.nansogong.service.MenuService;
 import com.nansogong.service.RecipeService;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,6 +43,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -81,6 +83,7 @@ class PosMenuMappingFlowTest {
     @Autowired RecipeService recipeService;
     @Autowired MenuService menuService;
     @Autowired JdbcTemplate jdbc;
+    @Autowired EntityManager entityManager;
 
     MockMvc mockMvc;
     Long memberId, storeId, posId;
@@ -249,8 +252,11 @@ class PosMenuMappingFlowTest {
         map(row(list, "M001", "O001"), shotId);
         change(row(list, "M001", "O002"), "{\"status\":\"EXCLUDED\"}");
 
-        map(row(list, "M001", ""), americanoId).andExpect(jsonPath("$.resetOptionCount").value(0));   // 같은 메뉴로 다시: 그대로
-        map(row(list, "M001", ""), latteId).andExpect(jsonPath("$.resetOptionCount").value(1));
+        long shotRowId = row(list, "M001", "O001").get("mappingId").asLong();
+        map(row(list, "M001", ""), americanoId).andExpect(jsonPath("$.resetOptionMappingIds", hasSize(0)));   // 같은 메뉴로 다시: 그대로
+        map(row(list, "M001", ""), latteId)
+                .andExpect(jsonPath("$.resetOptionMappingIds", hasSize(1)))
+                .andExpect(jsonPath("$.resetOptionMappingIds[0]").value(shotRowId));   // 화면이 바로 이 옵션 연결로 이어 준다
 
         list = list("");
         assertThat(row(list, "M001", "O001").get("status").asString()).isEqualTo("UNMAPPED");
@@ -258,7 +264,7 @@ class PosMenuMappingFlowTest {
 
         map(row(list, "M001", ""), americanoId);
         map(row(list, "M001", "O001"), shotId);
-        change(row(list, "M001", ""), "{\"status\":\"UNMAPPED\"}").andExpect(jsonPath("$.resetOptionCount").value(1));
+        change(row(list, "M001", ""), "{\"status\":\"UNMAPPED\"}").andExpect(jsonPath("$.resetOptionMappingIds", hasSize(1)));
         ResolvedMenu unmapped = menuService.resolve(storeId, posId, "M001", List.of("O001"));
         assertThat(unmapped.status()).isEqualTo(PosMappingStatus.UNMAPPED);
         assertThat(unmapped.complete()).isFalse();                                   // 판매 차감은 NEEDS_FIX
@@ -289,6 +295,36 @@ class PosMenuMappingFlowTest {
         JsonNode after = list("");
         assertThat(row(after, "M001", "").get("menuId").asLong()).isEqualTo(americanoId);
         assertThat(row(after, "M001", "O001").get("status").asString()).isEqualTo("UNMAPPED");
+    }
+
+    @Test
+    void 목록_한_페이지는_최대_100행() throws Exception {
+        StringBuilder menus = new StringBuilder("{\"menus\":[");
+        for (int i = 1; i <= 120; i++) {
+            menus.append(i == 1 ? "" : ",").append("{\"posMenuId\":\"N").append(String.format("%03d", i)).append("\",\"name\":\"신메뉴 ").append(i).append("\"}");
+        }
+        POS.body.set(menus.append("]}").toString());
+        sync().andExpect(jsonPath("$.added").value(120));
+
+        mockMvc.perform(as(get(base).param("size", "2000"), memberId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mappings.size").value(100))
+                .andExpect(jsonPath("$.mappings.content", hasSize(100)))
+                .andExpect(jsonPath("$.mappings.totalElements").value(120));
+    }
+
+    @Test
+    void 연결을_해제한_POS_연동은_불러오기_409_연결_수정은_된다() throws Exception {
+        sync();
+        JsonNode americanoRow = row(list(""), "M001", "");
+        jdbc.update("UPDATE integration SET status = 'DISCONNECTED', disconnected_at = now() WHERE integration_id = ?", posId);
+        entityManager.clear();   // 테스트는 한 트랜잭션이라 앞에서 읽은 연동 엔티티 대신 DB 의 해제 상태를 읽게 한다
+        POS.calls.set(0);
+
+        sync().andExpect(status().isConflict());
+        assertThat(POS.calls.get()).isZero();                                       // POS 를 부르기 전에 막는다
+        map(americanoRow, americanoId).andExpect(status().isOk());                  // 지난 판매의 NEEDS_FIX 를 고칠 때 필요
+        assertThat(rowCount()).isEqualTo(8);
     }
 
     // ---- 권한 ----
