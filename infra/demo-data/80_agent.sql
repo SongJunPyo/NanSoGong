@@ -1,6 +1,7 @@
 -- 🤖 에이전트 제안 · 승인 · 실행
 --   (1) 최근 8주 발주: AI 제안 → 사장님 승인 → (API 거래처면) 전송 성공. 발주 방식은 거래처 order_channel 그대로
---   (2) 홈 화면용 대기 제안: 다음 주 발주(v1 → 사장님 수정 v2), 재고 알림, 신메뉴, 데이터 보완
+--   (2) 홈 화면용 대기 제안: 다음 주 발주(v1 → 사장님 수정 v2), 신메뉴, 데이터 보완
+--       재고 부족 알림(STOCK_ALERT)은 넣지 않는다: 서버의 재고 부족 알림 작업(InventoryStockAlertJob)이 재고 현황으로 만든다
 --   payload · evidence 키 모양은 가정 (camelCase)
 SET TIME ZONE 'Asia/Seoul';
 
