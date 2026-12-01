@@ -73,6 +73,7 @@
 | 재고 | `InventoryItemService.defaultSupplierIdsOf(storeId, Collection<Long> itemIds)` | 품목별 주 거래처 번호 `Map<itemId, supplierId>`. 주 거래처가 없는 품목 · 없거나 다른 매장 품목은 빠진다 (#222) |
 | 발주 | `PurchaseSupplierService.getSuppliersByIds(storeId, Collection<Long> supplierIds)` | 거래처 정보 `Map<supplierId, PurchaseSupplierResponse>` (이름 · 출처 · 주문 방식 · 연락처 · 배송 기간). 없거나 다른 매장 거래처 · null id 는 빠진다. 매장 권한은 부르는 쪽이 확인한다 (#189) |
 | 발주 | `PurchaseSupplierService.leadTimeDaysOf(storeId, Collection<Long> supplierIds)` | 거래처별 배송 기간(주문부터 도착까지 기본 일수) `Map<supplierId, Integer>`. 없거나 다른 매장 거래처 · 값이 비었거나 음수인 거래처는 빠진다 (0일로 보지 않는다). 매장 권한은 부르는 쪽이 확인한다 |
+| 재고 | `InventoryPolicyService.refreshAfterCommit(storeId)` | 그 매장 재고 운영 기준을 지금 트랜잭션 커밋 뒤 다시 계산한다 (따로 커밋, 실패해도 부르는 쪽 저장은 그대로, 자동 계산이 꺼져 있으면 안 함). 거래처 배송 기간을 바꾸면 발주 쪽이 부른다 |
 | 발주 | `PurchaseOrderService.incomingQtyOf(storeId, Collection<Long> itemIds)` | 품목별 입고 예정(관리 단위) `Map<itemId, BigDecimal>`. 계산은 [발주 필요량](#발주-필요량) 2. 입고 예정이 없거나 다른 매장 품목은 빠진다 (0으로 채우지 않는다). 부르는 쪽 트랜잭션 안에서 읽는다. 매장 권한은 부르는 쪽이 확인한다 (#222) |
 | 발주 | `PurchaseOrderService.overdueIncomingQtyOf(storeId, Collection<Long> itemIds)` | 입고 예정 가운데 발주의 도착 예정일이 오늘(한국 날짜)보다 앞인 양 `Map<itemId, BigDecimal>` (관리 단위). 도착 예정일이 없는 발주는 넣지 않는다. 그런 양이 없는 품목은 빠진다. 매장 권한은 부르는 쪽이 확인한다 (#222) |
 | 발주 | `PurchaseNeedService.needsOf(storeId, Collection<Long> itemIds)` | 고른 품목의 발주 필요량 `List<PurchaseNeedResponse>` (발주 제안 맥락용). 상태와 관계없이 계산한다 (여유면 필요량 0). 사용 중지 · 없거나 다른 매장 품목 · null id 는 빠진다. 이름 순. 매장 권한은 부르는 쪽이 확인한다 (#222) |
@@ -160,7 +161,15 @@
     | 그 외 | `ENOUGH` |
 
 17. 운영 기준(`reorder_point` 발주 검토 기준 · `target_qty` 목표 확보 수량 · `policy_basis` 근거)은 **서버가 매일 계산**한다 (구현-3-3, `InventoryPolicyService`). LLM 이 아니라 코드 계산이고, 사용자 입력 API 로 바꾸지 않는다.
-    - 언제: 매일 04:30 (Asia/Seoul) 과 서버가 켜질 때 한 번 (`InventoryPolicyJob`, 켜질 때는 재고 부족 알림보다 먼저). 사용 중 품목만 바꾸고, 매장마다 따로 커밋한다 (실패한 매장은 마지막 기준 유지). `app.inventory.policy-job-enabled=false` 면 등록하지 않는다 (테스트는 끈다).
+    - 언제: 사용 중 품목만 바꾸고, 매장마다 따로 커밋한다 (실패한 매장 · 품목은 마지막 기준 유지). `app.inventory.policy-job-enabled=false` 면 아래 자동 계산을 모두 하지 않는다 (테스트는 끈다).
+
+        | 때 | 대상 |
+        |---|---|
+        | 매일 04:30 (Asia/Seoul) · 서버가 켜질 때 (`InventoryPolicyJob`, 켜질 때는 재고 부족 알림보다 먼저) | 모든 매장 · 모든 사용 중 품목 |
+        | 품목 등록 · 주 거래처 변경(구매 설정 저장) · 거래처 배송 기간 변경이 **커밋된 직후** (`refreshAfterCommit`, 따로 커밋. 실패해도 저장은 그대로) | 그 매장 모든 사용 중 품목 |
+        | 10분마다 재고 부족 알림 회차 앞 (`refreshUncalculated`) | 기준이 없는 품목만 (산정 전 · 사유 있음). 레시피 · 예측이 새로 생긴 품목을 잡는다. 사유가 그대로면 근거를 바꾸지 않는다 |
+
+      기준이 있는 품목의 레시피를 바꾼 것은 다음 매일 회차에 반영된다 (레시피 저장은 메뉴 도메인이라 저장 직후 계산을 부르지 않는다).
     - 입력: 기본 메뉴별 품목 사용량(`RecipeService.baseUsageByMenu`: 기본 레시피 `ALL` 행만, 옵션 미포함) × 그 메뉴들의 날별 예측(`AgentForecastService.dailyForecasts`, 버전은 `app.forecast.model-version`), 주 거래처 배송 기간 L (`leadTimeDaysOf`). 기준일은 계산하는 날(한국 날짜)이다.
     - 공식 (`InventoryPolicyCalculator`, `ml/nansogong_ml/replenishment/README.md` 3장): 날별 예상 소모 = Σ 메뉴 예측 × 사용량, 날별 상한 차이 = Σ 메뉴 (상한 − 예측) × 사용량, 여유 재고 SS(n) = √(앞 n일 상한 차이²의 합). `reorder_point` = (L + 1)일 예상 소모 + SS(L + 1), `target_qty` = (L + 7)일 예상 소모 + SS(L + 7). 소수 셋째 자리에서 반올림한다.
       예) 라떼 1잔 우유 200ml, 예측 하루 40잔 · 상한 50잔, 배송 2일 → `reorder_point` 24,000 + 3,464.102 = 27,464.102ml, `target_qty` 72,000 + 6,000 = 78,000ml
