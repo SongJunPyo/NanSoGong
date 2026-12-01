@@ -35,6 +35,7 @@
 | 제공 도메인 | 메서드 | 입력 → 출력 |
 |---|---|---|
 | 매장 | `StoreService.checkOwner(memberId, storeId)` | 내 매장이 아니면 403 |
+| 쿠폰 | `CouponSuggestService.context(memberId, storeId)` · `validate(memberId, storeId, CouponConditionRequest)` | 쿠폰 제안 맥락 · 조건 검증 (#150). 에이전트(`AgentJobService`)가 작업 행의 매장 · 요청자로 부른다. 메뉴 목록 · 원가는 `MenuService.getMenus` · `MenuCostService.getCost`(요청자 권한 확인 포함), 판매는 `SalesSummaryService.sumByPosMenu` + `MenuService.resolveBaseMenus` 로 읽는다 |
 | 매장 | `StoreService.getCouponSettings(storeId)` · `replaceCouponSettings(storeId, Map)` | 쿠폰 운영 설정 원본 JSON(`store.coupon_settings`)을 읽기 · 통째로 바꾸기 (#149). 저장한 적이 없으면 빈 값. 매장 권한 · 구조 검증은 부르는 쪽(쿠폰)이 한다 |
 | 홈 | `HomeReadService.overview(memberId, storeId)` | 권한 확인 후 한국 날짜의 매장명 · 오늘 매출/지난주 같은 요일 비교 · 날씨 → `HomeOverviewResponse`. 출처별 실패와 미수신을 보존한다 ([홈 통합 조회](backend.md#홈-통합-조회)) |
 | 홈 | `HomeReadService.briefing(memberId, storeId, inventoryPage, inventorySize, receivingPage, receivingSize)` | 재고 확인 대상 · 미입고 발주를 독립된 페이지로 조회하고 서버 사실 요약 → `HomeBriefingResponse`. `NO_THRESHOLD`만인 품목은 조치 대상에서 제외한다. AI 생성 · 제안 저장 · 외부 실행은 하지 않는다 |
@@ -200,6 +201,11 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계다. API는 `POST /api/stores/{stor
   - 월 예산 `monthlyBudget`: 0 이상 원 단위 정수. 제외 메뉴 `excludedMenuIds`: 이 매장 **기본 메뉴**만 (옵션 · 다른 매장 · 없는 메뉴는 400 `COUPON_EXCLUDED_MENU_INVALID`), 중복은 하나로 50개까지
   - 제외 시간대 `excludedHours`: `[{start, end}]` 한국 시간 `HH:mm`, 시작 < 끝 (자정을 넘으면 두 구간), 5개까지. 재조정 한도 `readjustLimit`: 1 ~ 2
   - 저장한 적이 없으면 `configured: false` 와 기본값(재조정 한도 2)을 준다. 예전 값이 규칙과 다르면(목표가 한글 문장인 데모 값 등) 그 칸만 비워서 준다
+- **제안 맥락 · 조건 검증** (Python 쿠폰 제안 그래프용 내부 API, #150): `GET /internal/ai-jobs/{jobId}/coupon-context` · `POST …/coupon-conditions/validate`. 쿠폰 제안(`COUPON_SUGGEST`) · 진행 중 · 요청자가 있는 작업만 (아니면 409). 칸 · 계산식 · 코드는 [계약](../../contracts/coupon-suggest/README.md)에 있다.
+  - 맥락 메뉴는 판매 중인 기본 메뉴(삭제 · 판매 중지 제외, 제외 메뉴 포함). 원가는 메뉴 원가 계산(`MenuCostService.getCost`)이 `COMPLETE` 일 때만, 최근 판매는 어제까지 28일을 지금 기본 메뉴 연결로 센다 (하루도 받지 못했으면 null)
+  - 사전 점검: 설정 없음 · 목표나 월 예산 없음(`NO_COUPON_SETTINGS`), 제외 메뉴 밖에 원가가 확인된 메뉴가 없음(`COST_UNKNOWN`), 판매를 받지 못함(`NO_SALES_DATA`). 예산은 사전 점검이 아니라 검증의 `OVER_BUDGET` 이 본다
+  - 진행 쿠폰 · 예산 사용액은 승인된 `coupon` 행 중 POS 반영 대기 · 완료 · 확인 중인 것만 센다. 예산 사용액 = 운영 시작일이 그 달인 쿠폰의 최대 할인 부담 합계 (`conditions.maxDiscountAmount`, 없으면 정액 × min(발행 수량, 사용 한도))
+  - 형식 오류(메뉴 · 요일 중복, 할인율 1 ~ 99 밖, 원 미만 할인액, 기간 · 시간 역순)는 400, 내용 문제는 200 + `issues`. 저장하지 않는다
 - 사용자 승인 · POS 반영 · 실제 사용은 각각 다른 상태로 관리한다. POS에 중복 등록하지 않는다.
 - 쿠폰 발행 방식은 POS 역동기화(승인한 쿠폰을 앱에서 POS로 등록)다. POS 지원 범위는 연동 검증에서 확정한다.
 - 승인 후 POS 등록은 **Spring(쿠폰 · 연동)이 실행**한다: `execution`(`COUPON_CREATE`) · 중복 방지 키 · 결과가 불명확하면 `CHECKING` · POS 중복 등록 확인. Python AI는 쿠폰 제안까지만 만든다 (정해진 API 호출이라 AI 판단 · 인증 대기가 없다).

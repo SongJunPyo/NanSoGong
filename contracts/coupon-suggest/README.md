@@ -1,14 +1,14 @@
 # 쿠폰 제안 내부 API 계약 예시 (#41 · #168)
 
 Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받는 JSON 예시입니다. Python 쪽(#168)이 초안을 올리고 Spring 쪽(#150 · #151)이 리뷰한 내용(#175)을 반영했습니다.
-칸 이름 · 모양을 바꿀 때는 이 파일을 먼저 고치고, Java · Python 계약 테스트가 모두 통과해야 합니다. 키 · 숫자 · `null` 규칙은 [레시피 초안 계약](../recipe-draft/README.md)과 같습니다.
+칸 이름 · 모양을 바꿀 때는 이 파일을 먼저 고치고, Java(`CouponSuggestContractTest`) · Python 계약 테스트가 모두 통과해야 합니다. 키 · 숫자 · `null` 규칙은 [레시피 초안 계약](../recipe-draft/README.md)과 같습니다.
 
 | 파일 | API | Java 타입 |
 |---|---|---|
-| `context.response.json` | `GET /internal/ai-jobs/{jobId}/coupon-context` 응답 | Spring 이 정한다 (#150) |
-| `validate.request.json` | `POST /internal/ai-jobs/{jobId}/coupon-conditions/validate` 요청 (Python 이 실제로 보내는 모양) | Spring 이 정한다 (#150) |
-| `validate.valid.response.json` | 위 API 응답 — 통과 | Spring 이 정한다 (#150) |
-| `validate.invalid.response.json` | 위 API 응답 — 실패 (마진 미달 · 할인액 ≥ 판매가 · 원가 모름 · 예산 초과) | Spring 이 정한다 (#150) |
+| `context.response.json` | `GET /internal/ai-jobs/{jobId}/coupon-context` 응답 | `CouponContextResponse` |
+| `validate.request.json` | `POST /internal/ai-jobs/{jobId}/coupon-conditions/validate` 요청 (Python 이 실제로 보내는 모양) | `CouponConditionRequest` |
+| `validate.valid.response.json` | 위 API 응답 — 통과 | `CouponValidateResponse` |
+| `validate.invalid.response.json` | 위 API 응답 — 실패 (마진 미달 · 할인액 ≥ 판매가 · 원가 모름 · 예산 초과) | `CouponValidateResponse` |
 
 - 금액 · 수량: Spring 은 숫자로 내보내고, Python 은 Decimal 을 **문자열**(`"500"`)로 보냅니다. 양쪽 모두 둘 다 받습니다.
 - 날짜(`validFrom` · `validTo` · `from` · `to`)는 한국 날짜 `YYYY-MM-DD`, 시간대(`start` · `end`)는 한국 시간 `HH:mm` 입니다 (설정 API 의 `CouponTimeRange` 와 같다). 요일은 `MON` ~ `SUN` 입니다.
@@ -32,7 +32,7 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 | `menus` | 판매 중인 기본 메뉴. 제외 메뉴(`excludedMenuIds`)도 넣는다 (AI 가 고르지 않게 알려 주려고) |
 | `menus[].unitCost` | 메뉴 1개의 현재 원가. 확인되지 않았으면 `null` (0 이 아니다) |
 | `menus[].recentSalesQty` | `salesPeriod` 동안의 판매 수량. 받지 못했으면 `null` (판매 0 과 다르다) |
-| `activeCoupons` | 기간 충돌을 피하는 데 쓰는 쿠폰. 승인된 쿠폰(`coupon` 행) 중 `validTo` ≥ 오늘이고 `pos_sync_status` 가 `PENDING` · `SYNCED` · `CHECKING` 인 것. 승인 대기 제안은 넣지 않는다 (동시 승인은 승인 API 가 다시 검증한다) |
+| `activeCoupons` | 기간 충돌을 피하는 데 쓰는 쿠폰. 승인된 쿠폰(`coupon` 행) 중 `validTo` ≥ 오늘이고 `pos_sync_status` 가 `PENDING` · `SYNCED` · `CHECKING` 인 것. 승인 대기 제안은 넣지 않는다 (동시 승인은 승인 API 가 다시 검증한다). **`menuIds` 가 빈 목록이면 매장 전체 메뉴**(예: 데모 쿠폰 "음료 전체"), `daysOfWeek` 가 빈 목록이면 매일 |
 | `budget` | **이번 달**(`month`) 예산 사용액 · 남은 금액. 월 예산이 없으면 둘 다 `null`. 검증은 후보의 `validFrom` 달 기준이라 이 달과 다를 수 있다 |
 | `precheck` | 사전 점검 결과. `ok: false` 면 `issues` 가 하나 이상이다 |
 | `baseSuggestion` | 재생성 작업일 때 이전 제안 `{ suggestionId, version, status, payload, evidence }`. 아니면 `null` |
