@@ -326,7 +326,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 
 ## AI 작업 · 제안 조회
 
-화면이 AI 작업의 진행과 결과 제안을 보는 공통 API다 (#82). 레시피 초안 · 쿠폰 · 발주 제안이 같이 쓴다. 작업을 시작하는 API는 각 도메인에 있고(레시피 초안: `POST /api/stores/{storeId}/menus/{menuId}/recipe-drafts`), 모두 `AgentJobStartService.start` 로 시작한다. 조회 주소는 `GET /api/stores/{storeId}/agent/jobs/{jobId}` · `…/agent/suggestions/{suggestionId}` 다.
+화면이 AI 작업의 진행과 결과 제안을 보는 공통 API다 (#82). 레시피 초안 · 쿠폰 · 발주 제안이 같이 쓴다. 작업을 시작하는 API는 각 도메인에 있고(레시피 초안: `POST /api/stores/{storeId}/menus/{menuId}/recipe-drafts`), 모두 `AgentJobStartService.start` 로 시작한다. 조회 주소는 `GET /api/stores/{storeId}/agent/jobs/{jobId}` · `…/agent/suggestions/{suggestionId}` · 목록 `…/agent/suggestions` 다.
 
 1. 화면은 `ai_job` · `suggestion` 만 본다. Python 작업 등록부 · 체크포인트를 보지 않는다 ([DB 규칙](db.md#ai-작업-기록-ai_job)).
 2. 남의 매장 주소는 403(`checkOwner`), 내 매장 주소에 다른 매장의 작업 · 제안 번호를 넣으면 없는 번호처럼 404다.
@@ -347,6 +347,11 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
    - 조건부 갱신이다. 보고가 행을 잡고 있으면 기다리지 않고 건너뛰고(`SKIP LOCKED`), 보고가 기한을 늘렸으면 대상에서 빠진다. 정리가 먼저 닫으면 늦은 보고는 끝난 작업이라 거절된다.
    - 발주 실행(`PURCHASE_EXECUTE`)은 닫지 않는다 (결과 확인이 먼저, 발주 실행을 만들 때 정한다).
    - 서버가 여러 대여도 한 대에서만 돈다 (`@SchedulerLock`).
+10. **제안 목록**(`GET …/agent/suggestions`, #142): 홈 알림 · 제안 전체보기가 읽는다. 한 건 조회와 같은 모양(규칙 4)을 `Page` 로 준다.
+    - 정렬은 고정이다: 긴급도(`URGENT` → `WARNING` → `NORMAL`) → 표시 순서(`priority` 작은 것부터) → 최근 순. 화면의 `sort` 는 쓰지 않는다.
+    - `?type=` (여러 개 가능)으로 유형, `?status=` 로 상태를 거른다. 상태를 안 주면 대체된 옛 버전(`SUPERSEDED`)만 빼고 모두 준다 (승인된 지난 기록도 나온다). 홈 알림처럼 결정 전 것만 보려면 `?status=PENDING&status=NEEDS_FIX` 로 부른다.
+    - 한 번에 최대 100개다. 더 큰 `size` 는 100 으로 줄인다.
+    - 남의 매장 주소는 403, 다른 매장 제안은 나오지 않는다.
 
 
 ## 운영 분석
