@@ -40,6 +40,20 @@ def test_prompt_shows_server_numbers_as_received():
     assert "- 1개당 이익이 비교 시점보다 10% 이상 줄어듦" in prompt
 
 
+def test_prompt_does_not_assume_unit_costs_went_up():
+    # 단가가 그대로인데 기본 목표 원가율에만 걸린 메뉴도 있다 (로컬 확인: 데모 치즈케이크)
+    same_cost = context_with(
+        target={"previousCost": 2500, "cost": 2500, "profitChangeRate": 0.0, "reasons": ["COST_RATE_OVER_TARGET"]},
+        lines=[{"itemId": 76, "itemName": "치즈케이크", "unit": "EA", "quantity": 1, "unitCost": 2500, "previousUnitCost": 2500}],
+    )
+
+    prompt = build_prompt(same_cost)
+
+    assert "재료 단가 변화로 원가" not in prompt
+    assert "원가율이 목표를 넘었거나 1개당 이익이 줄어 개선 후보가 됐습니다" in prompt
+    assert "치즈케이크 | 1개 | 1개당 2,500원 → 1개당 2,500원 (같음)" in prompt
+
+
 def test_prompt_lists_unit_cost_change_per_ingredient():
     prompt = build_prompt(CONTEXT)
 
