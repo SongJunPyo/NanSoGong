@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  aiFailureMessage, categoryGroupText, costGroupLabel, profitChangeLine, targetRateText, draftUnitNote, groupCostRatesError, groupCostRatesForm, improveFailureMessage, rateText, toGroupCostRates, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
+  aiFailureMessage, categoryGroupText, costGroupLabel, profitChangeLine, targetRateText, draftUnitNote, groupCostRatesError, groupCostRatesForm, rateText, toGroupCostRates, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
   sameRecipe, toMenuRequest, validateMenuDraft, validateRecipeRows,
 } from './menuModel.js'
 
@@ -204,13 +204,11 @@ test('그룹 원가율: 빈칸은 기본 원가율(null), 값은 목표 원가�
     { drinkCostRate: null, milkDrinkCostRate: 28, dessertCostRate: 20.12 })
 })
 
-test('메뉴 개선 추천 표시: 그룹 · 원가율 · 실패 안내', () => {
+test('메뉴 개선 추천 표시: 그룹 · 원가율', () => {
   assert.equal(costGroupLabel('MILK_DRINK'), '우유 든 음료')
   assert.equal(costGroupLabel(null), '그룹 없음')
   assert.equal(rateText(34.25), '34.3%')
   assert.equal(rateText(null), '—')                                     // 모르면 0% 가 아니다
-  assert.match(improveFailureMessage('TIMED_OUT'), /늦어/)
-  assert.match(improveFailureMessage('SOMETHING_NEW'), /추천하지 못했어요/)
 })
 
 test('메뉴 개선 후보 한 줄: 목표 원가율은 저장 값 그대로, 같은 이름은 한 번, 변화 없음은 같아요', () => {

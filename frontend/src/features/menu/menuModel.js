@@ -337,16 +337,6 @@ export const IMPROVE_EXCLUDED_LABEL = {
   NO_PRICE: '판매가가 0원이에요',
 }
 
-/** AI 메뉴 개선 추천 작업 실패 코드 → 안내 */
-export const IMPROVE_FAILURE_MESSAGE = {
-  GENERATION_FAILED: 'AI가 개선 방향을 만들지 못했어요. 잠시 후 다시 추천받아 주세요.',
-  VALIDATION_FAILED: 'AI가 쓸 수 있는 개선안을 만들지 못했어요. 잠시 후 다시 추천받아 주세요.',
-  TIMED_OUT: 'AI 응답이 늦어 추천을 멈췄어요. 잠시 후 다시 추천받아 주세요.',
-  AI_SERVICE_NOT_CONFIGURED: 'AI 서비스가 아직 설정되지 않아 개선 추천을 받을 수 없어요.',
-  AI_SERVICE_UNAVAILABLE: 'AI 서비스에 연결할 수 없어요. 잠시 후 다시 추천받아 주세요.',
-}
-export const improveFailureMessage = (code) => IMPROVE_FAILURE_MESSAGE[code] ?? '개선 방향을 추천하지 못했어요. 잠시 후 다시 추천받아 주세요.'
-
 /** 원가율 % 표시. 모르면 '—' (0% 가 아니다) */
 export const rateText = (rate) => rate == null ? '—' : Number(rate).toFixed(1) + '%'
 

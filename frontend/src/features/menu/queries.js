@@ -235,39 +235,3 @@ export function useImproveSuggestion(menuId, suggestionId) {
     staleTime: 0,
   })
 }
-
-/**
- * 개선 추천 작업 (한 번에 한 메뉴): 시작 → 작업 진행을 2초마다 조회 → 끝나면 그 메뉴의 추천 목록을 다시 읽는다.
- * 같은 메뉴의 추천이 진행 중이면 서버가 그 작업을 돌려준다 (200). 상태는 서버 코드 그대로 쓴다.
- */
-export function useMenuImproveSuggest() {
-  const scope = useMenuScope()
-  const client = useQueryClient()
-  const [run, setRun] = useState({ menuId: null, jobId: null })
-  const start = useMutation({
-    mutationFn: (menuId) => menuApi.startImproveSuggestion(scope.storeId, menuId),
-    onSuccess: (job, menuId) => setRun({ menuId, jobId: job.jobId }),
-  })
-  const job = useQuery({
-    queryKey: [...scope.root, 'agent-job', run.jobId],
-    queryFn: async ({ signal }) => {
-      const before = client.getQueryData([...scope.root, 'agent-job', run.jobId])
-      const data = await menuApi.getAgentJob(scope.storeId, run.jobId, { signal })
-      // 끝난 상태로 바뀔 때 한 번만 그 메뉴의 추천 목록을 다시 읽는다
-      if (FINISHED.includes(data.status) && !FINISHED.includes(before?.status)) client.invalidateQueries({ queryKey: [...scope.root, 'improve-suggestions', run.menuId] })
-      return data
-    },
-    enabled: scope.ready && Boolean(run.jobId),
-    refetchOnWindowFocus: false,
-    refetchInterval: (query) => query.state.status === 'error' || FINISHED.includes(query.state.data?.status) ? false : 2000,
-  })
-  const menuId = start.isPending ? start.variables : start.error ? start.variables : run.menuId
-  const status = start.isPending ? 'STARTING' : start.error ? 'START_FAILED' : job.data?.status ?? (run.jobId ? 'PENDING' : 'IDLE')
-  return {
-    menuId, status, job: job.data, error: start.error ?? job.error,
-    suggestionId: job.data?.status === 'SUCCEEDED' ? job.data.suggestionId : null,
-    running: start.isPending || (Boolean(run.jobId) && !job.isError && !FINISHED.includes(job.data?.status ?? 'PENDING')),
-    start: (id) => { setRun({ menuId: null, jobId: null }); start.mutate(id) },
-    reset: () => { setRun({ menuId: null, jobId: null }); start.reset() },
-  }
-}
