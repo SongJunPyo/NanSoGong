@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { calendarEvents, calendarNotices, homeOpenState, inventoryTask, homeSectionError, homeComparisonLabel } from './homeModel.js'
+import { calendarEvents, calendarNotices, homeOpenState, inventoryTask, homeSectionError, homeComparisonLabel, homeInventoryCard } from './homeModel.js'
 
 test('부분 캘린더의 출처 실패·목업·좌표 누락을 모두 표시하고 원본을 유지한다', () => {
   const data = { complete: false, sources: [
@@ -53,4 +53,22 @@ test('재고 과거 조회는 한국 날짜의 마지막 시각이며 현재/미
   const { homeInventoryPreviewAt } = await import('./homeModel.js')
   assert.equal(homeInventoryPreviewAt('2026-11-23', '2026-12-01'), '2026-11-23T23:59:59.999999+09:00')
   for (const date of ['2026-12-01', '2026-12-02', '', '2026-02-30']) assert.equal(homeInventoryPreviewAt(date, '2026-12-01'), null)
+})
+
+test('부족 카드는 서버 재고 0과 발주 검토 기준을 보여 주고 AI 소진일·발주량을 추측하지 않는다', () => {
+  const card = homeInventoryCard({ itemId: 1, name: '우유', status: 'SHORTAGE', estimatedQty: 0, reorderPoint: 1000, unit: 'ML' })
+  assert.equal(card.severity, 'urgent')
+  assert.match(card.title, /우유 재고가 부족/)
+  assert.match(card.headline, /0ml 남음 · 발주 검토 기준 1000ml/)
+  assert.equal(card.facts.find((fact) => fact.label === '추정 재고').value, '0ml')
+  assert.doesNotMatch(JSON.stringify(card), /내일|하루 평균|AI 발주안|33,600/)
+})
+
+test('과거 카드는 현재 부족 판정·발주 기준을 숨기며 수량 미확보를 0으로 만들지 않는다', () => {
+  const card = homeInventoryCard({ name: '우유', status: 'SHORTAGE', initialized: false, estimatedQty: null, reorderPoint: 1000, unit: 'ML' }, { historical: true })
+  assert.equal(card.severity, 'normal')
+  assert.equal(card.tag, '기준점 없음')
+  assert.equal(card.facts.find((fact) => fact.label === '추정 재고').value, '확인 불가')
+  assert.ok(!card.facts.some((fact) => fact.label === '발주 검토 기준'))
+  assert.match(card.description, /0이라는 뜻은 아니/)
 })

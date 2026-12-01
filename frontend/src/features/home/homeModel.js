@@ -65,6 +65,31 @@ export function inventoryTask(item) {
   return status ? { id: `inventory:${item.itemId}`, title: item.name, ...status } : null
 }
 
+const stockQuantity = (value, unit) => value == null ? '확인 불가' : `${Number(value)}${({ G: 'g', ML: 'ml', EA: '개' })[unit] ?? unit}`
+
+/** 기존 현황 카드의 모양에 서버가 제공한 재고 사실만 넣는다. AI 예측·발주안을 만들지 않는다. */
+export function homeInventoryCard(item, { historical = false } = {}) {
+  const task = historical ? null : inventoryTask(item)
+  const title = historical ? `${item.name}의 추정 재고예요` : {
+    SHORTAGE: `${item.name} 재고가 부족해요`,
+    CHECK_NEEDED: `${item.name} 재고 기록을 확인해 주세요`,
+    NOT_INITIALIZED: `${item.name} 초기 재고를 입력해 주세요`,
+  }[item.status] ?? `${item.name} 재고를 확인해 주세요`
+  return {
+    title,
+    severity: task?.severity ?? 'normal',
+    tag: historical ? item.initialized ? '과거 추정' : '기준점 없음' : task?.tag ?? '확인',
+    headline: item.estimatedQty == null ? '수량을 확인할 수 없어요.' : `${stockQuantity(item.estimatedQty, item.unit)} 남음${!historical && item.reorderPoint != null ? ` · 발주 검토 기준 ${stockQuantity(item.reorderPoint, item.unit)}` : ''}`,
+    description: historical ? item.initialized ? '선택한 날짜까지의 초기 재고·실사·변동 기록으로 계산한 추정 수량이에요.' : '선택한 날짜 이전의 기준점이 없어 수량을 계산할 수 없어요. 0이라는 뜻은 아니에요.' : task?.description,
+    facts: [
+      { label: '추정 재고', value: stockQuantity(item.estimatedQty, item.unit), warn: !historical && item.status === 'SHORTAGE' },
+      ...(!historical ? [{ label: '발주 검토 기준', value: stockQuantity(item.reorderPoint, item.unit) }] : []),
+      { label: '기준점', value: homeTimestamp(item.baseAt) },
+      ...(historical ? [{ label: '기록 조회 기준', value: homeTimestamp(item.asOf) }] : []),
+    ],
+  }
+}
+
 /** 홈 매출 임시 조회 조건. 서버 시계 대신 기존 기간 조회 API에 하루 범위를 전달한다. */
 export function homeSalesPreviewParams(date, today) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date ?? '') || date > today) return null
