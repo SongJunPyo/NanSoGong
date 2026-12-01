@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { RefreshCw, TrendingDown, TrendingUp, Trophy } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Card, H2, Pill } from '@/components/common/ui'
@@ -96,7 +97,7 @@ function MenuAnalysisContent() {
         </div>
         {data.unlinked.length > 0 && <Card tone="line" gap="gap-3" pad="p-4 sm:p-5">
           <H2>앱 메뉴에 연결되지 않은 POS 판매</H2>
-          <p className="text-caption text-ink-sub">아래 판매는 순위 · 합계 · 인기 · 부진에 들어가지 않아요. POS 메뉴를 앱 메뉴에 연결하면 지난 판매도 그 메뉴로 세요.</p>
+          <p className="text-caption text-ink-sub">아래 판매는 순위 · 합계 · 인기 · 부진에 들어가지 않아요. POS 메뉴를 앱 메뉴에 연결하면 지난 판매도 그 메뉴로 세요. <Link to="/settings/integrations/pos-menus" className="font-bold text-woori-deep underline">POS 메뉴 연결하기</Link></p>
           <ul className="divide-y divide-line">{data.unlinked.map((row) => <li key={row.integrationId + ':' + row.posMenuCode} className="flex flex-wrap items-center justify-between gap-2 py-2"><span className="text-label text-ink">{row.posName} <span className="text-caption text-ink-sub">{row.posMenuCode}</span></span><span className="flex items-center gap-2"><Pill tone={row.status === 'EXCLUDED' ? 'gray' : 'amber'}>{row.status === 'EXCLUDED' ? '제외' : '미연결'}</Pill><span className="num text-caption text-ink">{won(row.quantity)}개 · {won(Math.round(Number(row.revenue)))}원</span></span></li>)}</ul>
         </Card>}
       </div>}
