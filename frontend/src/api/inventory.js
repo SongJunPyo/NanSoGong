@@ -1,5 +1,11 @@
 import { inventory } from '@/features/inventory/mock'
 import { isExpiredLot } from '@/features/inventory/stock'
+import { request } from './client.js'
+import { createInventoryApi } from './inventory-server.js'
+
+// 실제 서버 API (#178). 화면은 이것으로 옮겨 가고, 아래 목업은 모든 화면이 옮겨 가면 지운다
+//   (발주 목업 api/purchase.js 가 markIncoming · receiveInventoryItem 을 쓰므로 그쪽으로 옮긴 뒤)
+export const inventoryApi = createInventoryApi(request)
 
 // 재고 품목 — 아직 API가 없어 화면용 목업으로 매장마다 상태를 따로 둔다
 // 새로고침하면 초기화된다. 실제 API가 생기면 이 함수들을 request() 호출로 교체한다.
