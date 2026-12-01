@@ -2,7 +2,7 @@ package com.nansogong.service;
 
 import com.nansogong.common.AppProperties;
 import com.nansogong.dto.AgentSuggestionResponse;
-import com.nansogong.dto.MenuImproveTarget;
+import com.nansogong.dto.MenuImproveTargetResponse;
 import com.nansogong.model.AgentJobType;
 import com.nansogong.model.MenuType;
 import com.nansogong.model.SuggestionType;
@@ -66,7 +66,7 @@ public class MenuImproveAutoService {
     /** 매장 하나: 새로 시작한 작업 수 */
     public int runStore(Long storeId) {
         int started = 0;
-        for (MenuImproveTarget target : targetService.candidatesOf(storeId).candidates()) {
+        for (MenuImproveTargetResponse target : targetService.candidatesOf(storeId).candidates()) {
             if (started >= MAX_PER_STORE) {
                 break;
             }
@@ -84,7 +84,7 @@ public class MenuImproveAutoService {
     }
 
     /** 마지막 추천 때(evidence.target, 추천 당시 맥락)와 지금의 원가 · 목표 원가율이 같은지 */
-    static boolean sameSituation(Map<String, Object> evidence, MenuImproveTarget now) {
+    static boolean sameSituation(Map<String, Object> evidence, MenuImproveTargetResponse now) {
         Object target = evidence == null ? null : evidence.get("target");
         if (!(target instanceof Map<?, ?> then)) {
             return false;

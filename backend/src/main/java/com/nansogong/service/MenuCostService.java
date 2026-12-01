@@ -23,8 +23,10 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 
@@ -111,15 +113,39 @@ public class MenuCostService {
     public MenuCostResponse costAt(Long storeId, Long menuId, Instant at) {
         Menu menu = menuRepository.findByIdAndStoreId(menuId, storeId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "메뉴를 찾을 수 없습니다"));
-        Instant asOf = at == null ? Instant.now() : at;
+        return costsAt(storeId, List.of(menu), at).get(menuId);
+    }
 
-        Map<Long, BigDecimal> usage = new TreeMap<>(recipeService.usageOf(menuId, List.of(), asOf));   // 품목 번호 순
+    /**
+     * 메뉴 여러 개의 원가를 한 번에 (#206, 메뉴 개선 후보 · 자동 생성). 메뉴마다 costAt 을 부른 결과와 같고,
+     * 쿼리는 메뉴 수와 관계없이 레시피 · 품목 · 단가 한 번씩이다. 매장 권한 확인 없이 서버 안에서만 쓴다 (costAt 과 같다).
+     * 메뉴는 이 매장 것이어야 한다 (부르는 쪽이 이 매장 메뉴 목록에서 넘긴다).
+     *
+     * @return menuId(받은 순서) → 원가
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, MenuCostResponse> costsAt(Long storeId, Collection<Menu> menus, Instant at) {
+        Instant asOf = at == null ? Instant.now() : at;
+        Map<Long, Map<Long, BigDecimal>> usageByMenu = recipeService.baseUsageOf(menus.stream().map(Menu::getId).toList(), asOf);
+        Set<Long> itemIds = new HashSet<>();
+        usageByMenu.values().forEach(usage -> itemIds.addAll(usage.keySet()));
+        Map<Long, InventoryItemResponse> items = inventoryItemService.getItemsByIds(storeId, itemIds);   // 품목은 한 번에 조회
+        Map<Long, BigDecimal> unitCosts = unitCostsAt(storeId, itemIds, asOf);                           // 단가도 한 번에
+        Map<Long, MenuCostResponse> result = new LinkedHashMap<>();
+        for (Menu menu : menus) {
+            result.put(menu.getId(), costOf(menu, usageByMenu.getOrDefault(menu.getId(), Map.of()), items, unitCosts, asOf));
+        }
+        return result;
+    }
+
+    private static MenuCostResponse costOf(Menu menu, Map<Long, BigDecimal> menuUsage, Map<Long, InventoryItemResponse> items,
+                                           Map<Long, BigDecimal> unitCosts, Instant asOf) {
+        Long menuId = menu.getId();
+        Map<Long, BigDecimal> usage = new TreeMap<>(menuUsage);   // 품목 번호 순
         if (usage.isEmpty()) {
             return new MenuCostResponse(menuId, menu.getName(), menu.getPrice(), null, null, null,
                     Status.NO_RECIPE, List.of(), List.of(), asOf);
         }
-
-        Map<Long, InventoryItemResponse> items = inventoryItemService.getItemsByIds(storeId, usage.keySet());   // 품목은 한 번에 조회
         List<Line> lines = new ArrayList<>();
         List<Long> missing = new ArrayList<>();
         BigDecimal total = BigDecimal.ZERO;
@@ -129,10 +155,7 @@ public class MenuCostService {
             InventoryItemResponse item = items.get(itemId);
             String itemName = item == null ? null : item.name();
             var itemUnit = item == null ? null : item.unit();
-            BigDecimal unitCost = itemCostRepository
-                    .findFirstByItemIdAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(itemId, asOf)
-                    .map(ItemCost::getUnitCost)
-                    .orElse(null);
+            BigDecimal unitCost = unitCosts.get(itemId);   // asOf 이하 가장 최근 단가 (없으면 null)
             if (unitCost == null) {
                 missing.add(itemId);
                 lines.add(new Line(itemId, itemName, itemUnit, qty, null, null));

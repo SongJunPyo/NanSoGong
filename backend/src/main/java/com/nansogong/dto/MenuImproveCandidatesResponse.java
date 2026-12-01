@@ -17,8 +17,8 @@ public record MenuImproveCandidatesResponse(
         LocalDate baseDate,
         LocalDate comparedDate,
         BigDecimal profitDropRate,
-        List<MenuImproveTarget> candidates,
+        List<MenuImproveTargetResponse> candidates,
         List<Excluded> excluded
 ) {
-    public record Excluded(Long menuId, String name, MenuImproveTarget.Excluded reason) {}
+    public record Excluded(Long menuId, String name, MenuImproveTargetResponse.Excluded reason) {}
 }
