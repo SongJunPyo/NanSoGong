@@ -74,9 +74,13 @@ public class RecipeService {
         // 메뉴 행을 잠근다: 같은 메뉴를 동시에 저장해도 '닫기 → 새로 넣기'가 한 번에 하나씩만 돌아서 열린 레시피가 2벌이 되지 않는다
         Menu menu = menuRepository.findByIdAndStoreIdForUpdate(menuId, storeId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "메뉴를 찾을 수 없습니다"));
+        Menu base = menu;
         if (menu.isOption()) {
             // 기본 메뉴 행도 잠근다: 기본 레시피 저장과 동시에 돌아서 각각은 통과했는데 합치면 음수가 되는 일을 막는다
-            menuRepository.findByIdAndStoreIdForUpdate(menu.getParentMenuId(), storeId);
+            base = menuRepository.findByIdAndStoreIdForUpdate(menu.getParentMenuId(), storeId).orElse(menu);
+        }
+        if (base.isDeleted()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "삭제된 메뉴예요. 메뉴 기록에서 먼저 복구해 주세요");
         }
 
         Long suggestionId = request.suggestionId();
