@@ -17,10 +17,10 @@ import org.hibernate.annotations.UpdateTimestamp;
 import java.time.Instant;
 
 /**
- * 거래처 (supplier 표). 지금은 직접 발주에 필요한 만큼만 매핑했다 (이름 · 출처 · 주문 방식).
- * lead_time_days 는 재고 운영 기준(#118)이 읽기만 해서 읽기 전용으로 매핑했다 (값을 넣는 화면 · API 는 거래처 관리 기능에서).
- * integration_id · contact · verify_status · verified_at 은 거래처 관리 기능을 만들 때 추가한다
+ * 거래처 (supplier 표). 사장님이 거래처 관리(#189)에서 등록 · 수정하고, 직접 발주가 이름만 받았을 때도 만든다.
+ * integration_id(API 거래처 연동, P5) · verify_status · verified_at(신규 판매처 검증, 구현-3-9)은 쓰는 기능을 만들 때 추가한다
  * (매핑하지 않은 칸은 DB 기본값: verify_status = UNVERIFIED).
+ * 지우지 않는다: 발주 · 품목(주 거래처)이 supplier_id 를 참조한다.
  */
 @Entity
 @Table(name = "supplier")
@@ -47,8 +47,11 @@ public class PurchaseSupplier {
     @Column(nullable = false, length = 20)
     private PurchaseOrderChannel orderChannel;
 
-    /** 주문부터 도착까지 기본 일수. 모르면 null. 읽기 전용: 이 엔티티로 저장할 때 이 칸은 건드리지 않는다 */
-    @Column(insertable = false, updatable = false)
+    /** 연락처 · 사이트 주소 (자유 입력). 없으면 null */
+    @Column(length = 255)
+    private String contact;
+
+    /** 주문부터 도착까지 기본 일수 (0 = 당일). 모르면 null: 0일로 보지 않는다 */
     private Integer leadTimeDays;
 
     @CreationTimestamp
@@ -67,5 +70,23 @@ public class PurchaseSupplier {
         supplier.source = PurchaseSupplierSource.REGISTERED;
         supplier.orderChannel = PurchaseOrderChannel.MANUAL;
         return supplier;
+    }
+
+    /** 사장님이 거래처 관리에서 등록하는 거래처 (REGISTERED) */
+    public static PurchaseSupplier register(Long storeId, String name, PurchaseOrderChannel orderChannel, String contact,
+                                            Integer leadTimeDays) {
+        PurchaseSupplier supplier = new PurchaseSupplier();
+        supplier.storeId = storeId;
+        supplier.source = PurchaseSupplierSource.REGISTERED;
+        supplier.update(name, orderChannel, contact, leadTimeDays);
+        return supplier;
+    }
+
+    /** 거래처 정보 수정 (보낸 값으로 통째로 바꾼다). 출처(source)는 바꾸지 않는다 */
+    public void update(String name, PurchaseOrderChannel orderChannel, String contact, Integer leadTimeDays) {
+        this.name = name.strip();
+        this.orderChannel = orderChannel;
+        this.contact = contact;
+        this.leadTimeDays = leadTimeDays;
     }
 }

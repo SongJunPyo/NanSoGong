@@ -1,6 +1,6 @@
 -- 🚚 거래처 (API 연동 1곳 + 직접 주문 1곳) · 품목 12개씩 · 단가 이력
 --   단가: 3년 전 기준가, 원두 · 우유는 500일 전에 8% 인상. 단가는 관리 단위(G · ML · EA) 1당 가격
---   purchase_config 는 원두 · 우유만 예시 (키 모양은 가정, 백엔드 DTO 가 정해지면 맞춘다)
+--   purchase_config 는 원두 · 우유만 예시 (키는 docs/rules/domain.md "거래처 · 품목 구매 설정" 7)
 SET TIME ZONE 'Asia/Seoul';
 
 CREATE TEMP TABLE demo_s AS
@@ -66,15 +66,14 @@ SELECT d.store_id, x.name, x.item_type, x.category, x.unit, x.purchase_unit, x.p
        round(x.pack_price * CASE WHEN x.name IN ('원두', '우유') THEN 1.08 ELSE 1 END / x.pack_size, 4),   -- 최신 단가 캐시
        sp.supplier_id, true, NULL, NULL, NULL,                                  -- 발주 기준은 60_inventory 에서
        CASE x.name
-         WHEN '우유' THEN jsonb_build_object(
-           'productName', '우유 1L', 'productRef', 'SKU-MILK-1L',
-           'maxUnitCost', round(x.pack_price * 1.08 * 1.15 / x.pack_size, 4), 'allowedPriceIncreaseRate', 0.10,
-           'compareBy', 'UNIT_COST',
-           'substitute', jsonb_build_object('storage', 'REFRIGERATED', 'packSizeMl', jsonb_build_array(900, 1000)))
-         WHEN '원두' THEN jsonb_build_object(
-           'productName', '하우스블렌드 원두 1kg', 'productRef', 'SKU-BEAN-1KG',
-           'maxUnitCost', round(x.pack_price * 1.08 * 1.15 / x.pack_size, 4), 'allowedPriceIncreaseRate', 0.10,
-           'compareBy', 'UNIT_COST', 'substitute', jsonb_build_object('allowed', false))
+         WHEN '우유' THEN jsonb_build_object(                                   -- 냉장 900ml · 1L 만 대체 허용
+           'productRef', 'SKU-MILK-1L',
+           'maxUnitPrice', round(x.pack_price * 1.08 * 1.15 / x.pack_size, 4), 'allowedPriceIncreaseRate', 0.10,
+           'substitutes', jsonb_build_object('specs', jsonb_build_array('900ml', '1L'),
+                                             'storageTypes', jsonb_build_array('REFRIGERATED')))
+         WHEN '원두' THEN jsonb_build_object(                                   -- 대체 조건은 정하지 않음
+           'productRef', 'SKU-BEAN-1KG',
+           'maxUnitPrice', round(x.pack_price * 1.08 * 1.15 / x.pack_size, 4), 'allowedPriceIncreaseRate', 0.10)
        END,
        current_date - 1096, now()
 FROM demo_item x

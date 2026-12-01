@@ -28,7 +28,7 @@ from app.models.suggestion import SuggestionSave
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "new-menu"
 
 # Java 가 더 주지만 Python 이 일부러 받지 않는 칸 (app/models/new_menu.py · recipe.py 설명 참고)
-IGNORED_ITEM_FIELDS = {"costSource"}
+IGNORED_ITEM_FIELDS = {"costSource", "stock"}          # stock: 지금 추정 재고. 아직 쓰지 않는다 (#221)
 IGNORED_MENU_FIELDS = {"price", "recipe"}
 
 

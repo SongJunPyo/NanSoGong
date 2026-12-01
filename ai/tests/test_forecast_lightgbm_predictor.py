@@ -18,9 +18,12 @@ def predictor():
     return LightGbmPredictor()
 
 
-def make_request(store_id: int, menus: dict[int, int | None], received: int = 28, target_days: int = 14) -> ForecastRequest:
-    """menus: 메뉴 → 평일 판매량 (주말은 절반). 분석 기간 28일 중 앞쪽 (28 − received)일은 미수신"""
+def make_request(store_id: int, menus: dict[int, int | None], received: int = 28, target_days: int = 14,
+                 calendar: dict[date, dict] | None = None) -> ForecastRequest:
+    """menus: 메뉴 → 평일 판매량 (주말은 절반). 분석 기간 28일 중 앞쪽 (28 − received)일은 미수신.
+    calendar: 날짜 → 그날 calendar 칸 (없는 날은 영업 · 일정 없음)"""
     history = [D - timedelta(days=27 - i) for i in range(28)]
+    days = [D - timedelta(days=27 - i) for i in range(28 + target_days)]
     return ForecastRequest.model_validate({
         "storeId": store_id,
         "dataAsOf": "2026-11-24T03:00:00+09:00",
@@ -29,11 +32,14 @@ def make_request(store_id: int, menus: dict[int, int | None], received: int = 28
         "targetFrom": (D + timedelta(days=1)).isoformat(),
         "targetTo": (D + timedelta(days=target_days)).isoformat(),
         "menus": [
-            {"menuId": menu_id, "dailySales": [
+            {"menuId": menu_id, "category": "커피", "dailySales": [
                 {"date": d.isoformat(), "qty": None if i < 28 - received else (qty if d.weekday() < 5 else qty // 2)}
                 for i, d in enumerate(history)
             ]}
             for menu_id, qty in menus.items()
+        ],
+        "calendar": [
+            {"date": d.isoformat(), "closed": False, "schedules": [], **(calendar or {}).get(d, {})} for d in days
         ],
     })
 
@@ -57,6 +63,24 @@ def test_response_matches_forecast_contract(predictor):
     assert {p.drivers["method"] for p in known.forecasts} == {"MODEL"}
     assert {p.drivers["method"] for p in unknown.forecasts} == {"BASELINE"}    # 학습에 없는 메뉴
     assert all(p.predicted_qty == p.predicted_qty.quantize(Decimal("0.01")) for p in known.forecasts)
+
+
+def test_calendar_is_passed_to_the_model(predictor):
+    # 요청의 휴무 · 일정이 모델 입력으로 들어간다: 휴무 예측일은 0, 일정 ID 는 근거(drivers.scheduleIds)에 남는다
+    # 임시휴무 일정이 걸린 날은 closed 이면서 schedules 에도 있다 (계약)
+    closed_day, exam_day = D + timedelta(days=1), D + timedelta(days=2)
+    request = make_request(1, {7: 30}, calendar={
+        closed_day: {"closed": True, "schedules": [{"scheduleId": 9, "type": "TEMP_CLOSURE", "expectedImpact": None}]},
+        exam_day: {"schedules": [{"scheduleId": 12, "type": "EXAM", "expectedImpact": None}]},
+    })
+
+    [menu] = predictor.predict(request)
+
+    points = {p.target_date: p for p in menu.forecasts}
+    assert points[closed_day].predicted_qty == Decimal("0.00") and points[closed_day].drivers["closed"] is True
+    assert points[closed_day].drivers["scheduleIds"] == [9]
+    assert points[exam_day].drivers["scheduleIds"] == [12]
+    assert points[exam_day].predicted_qty > 0
 
 
 def test_too_few_received_days_is_insufficient_data(predictor):

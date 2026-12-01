@@ -231,19 +231,28 @@ class SalesSummaryFlowTest {
     void 남의_매장은_403_잘못된_입력은_400() throws Exception {
         Long intruder = newMember();
         mockMvc.perform(get(base + "/summary").param("from", "2026-11-01").param("to", "2026-11-02").with(asMember(intruder)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"))                                                               // { code, message } (#167)
+                .andExpect(jsonPath("$.message").isNotEmpty());
         mockMvc.perform(get(base + "/calendar").param("month", "2026-11").with(asMember(intruder))).andExpect(status().isForbidden());
         mockMvc.perform(get(base + "/days/2026-11-02").with(asMember(intruder))).andExpect(status().isForbidden());
 
-        call(get(base + "/summary").param("from", "2026-11-05").param("to", "2026-11-01")).andExpect(status().isBadRequest());
+        call(get(base + "/summary").param("from", "2026-11-05").param("to", "2026-11-01")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").isNotEmpty());
         call(get(base + "/summary").param("from", "2025-01-01").param("to", "2026-01-02")).andExpect(status().isBadRequest());   // 367일
         call(get(base + "/summary").param("from", "2025-01-01").param("to", "2025-12-31")).andExpect(status().isOk());          // 365일
         call(get(base + "/summary").param("from", "2026-11-01").param("to", "2026-11-02").param("compareFrom", "2026-10-01"))
                 .andExpect(status().isBadRequest());                                                                             // 비교 끝 없음
         call(get(base + "/summary").param("from", "2026-11-01").param("to", "2026-11-02").param("groupBy", "YEAR"))
-                .andExpect(status().isBadRequest());
-        call(get(base + "/calendar").param("month", "2026-13")).andExpect(status().isBadRequest());
-        call(get(base + "/days/2026-11-31")).andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("묶음 단위(groupBy)는 HOUR · DAY · WEEK · MONTH 중 하나예요"));
+        call(get(base + "/calendar").param("month", "2026-13")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("월(month)을 YYYY-MM 형식으로 넣어 주세요"));
+        call(get(base + "/days/2026-11-31")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("날짜를 YYYY-MM-DD 형식으로 넣어 주세요"));
     }
 
     // ---- 도우미 ----

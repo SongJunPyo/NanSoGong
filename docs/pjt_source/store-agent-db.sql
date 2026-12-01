@@ -1155,6 +1155,8 @@ COMMENT ON COLUMN demand_forecast.drivers IS '주요 영향 요인과 예측에 
 COMMENT ON COLUMN demand_forecast.data_as_of IS '입력 판매량을 집계한 시각 (예측 요청의 dataAsOf). 같은 메뉴·날짜·버전이면 가장 늦은 행을 쓴다';
 COMMENT ON COLUMN demand_forecast.created_at IS '생성 시각';
 
+CREATE INDEX idx_demand_forecast_store_version_data_as_of ON demand_forecast (store_id, model_version, data_as_of);
+
 -- ======================================================================
 -- 이후 마이그레이션으로 추가한 표 (머리말 "이후 마이그레이션" 목록 참고. 마이그레이션 파일과 같은 내용)
 -- ======================================================================

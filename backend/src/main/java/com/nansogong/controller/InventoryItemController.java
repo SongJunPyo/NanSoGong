@@ -3,6 +3,8 @@ package com.nansogong.controller;
 import com.nansogong.dto.InventoryItemCreateRequest;
 import com.nansogong.dto.InventoryItemResponse;
 import com.nansogong.dto.InventoryItemUpdateRequest;
+import com.nansogong.dto.InventoryPurchaseSettingRequest;
+import com.nansogong.dto.InventoryPurchaseSettingResponse;
 import com.nansogong.service.InventoryItemService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -59,6 +61,21 @@ public class InventoryItemController {
                                         @PathVariable Long itemId,
                                         @Valid @RequestBody InventoryItemUpdateRequest request) {
         return inventoryItemService.update(memberId(jwt), storeId, itemId, request);
+    }
+
+    /** 품목 구매 설정: 주 거래처 · 이름 · 주문 방식 · 배송 기간 + 구매 설정 (#189) */
+    @GetMapping("/{itemId}/purchase-setting")
+    public InventoryPurchaseSettingResponse purchaseSetting(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                                            @PathVariable Long itemId) {
+        return inventoryItemService.getPurchaseSetting(memberId(jwt), storeId, itemId);
+    }
+
+    /** 품목 구매 설정 저장 (통째로 바꾼다, 비운 칸은 지운다) */
+    @PutMapping("/{itemId}/purchase-setting")
+    public InventoryPurchaseSettingResponse updatePurchaseSetting(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                                                  @PathVariable Long itemId,
+                                                                  @Valid @RequestBody InventoryPurchaseSettingRequest request) {
+        return inventoryItemService.updatePurchaseSetting(memberId(jwt), storeId, itemId, request);
     }
 
     /** 사용 중지 */

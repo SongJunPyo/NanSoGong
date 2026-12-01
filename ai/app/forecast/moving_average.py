@@ -4,17 +4,27 @@
 - 예측값: 예측할 날과 같은 요일의, 분석 기간 안 최근 4번 중 기록이 있는 날의 평균 (소수 2자리 반올림)
 - 하한 · 상한: 그 날들의 최솟값 · 최댓값
 - 기록을 받지 못한 날(qty null)은 평균에서 뺀다. 0 으로 세지 않는다
-- 같은 요일 기록이 2개 미만인 날이 하나라도 있으면 그 메뉴는 INSUFFICIENT_DATA
+- 기록이 있는 날이 14일 미만이거나, 같은 요일 기록이 2개 미만인 날이 하나라도 있으면 그 메뉴는 INSUFFICIENT_DATA
+- 휴무(calendar.closed): 분석 기간의 휴무일은 평균에서 빼고, 예측 기간의 휴무일은 0 으로 예측한다. 일정은 쓰지 않는다
+- drivers.method 는 BASELINE
 """
 
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from app.models.forecast import ForecastPoint, ForecastRequest, ForecastStatus, MenuForecast, MenuSalesHistory
+from app.models.forecast import (
+    ForecastMethod,
+    ForecastPoint,
+    ForecastRequest,
+    ForecastStatus,
+    MenuForecast,
+    MenuSalesHistory,
+)
 
 MODEL_VERSION = "placeholder-ma"
 WINDOW_WEEKS = 4            # 같은 요일을 최근 몇 번까지 보는지
 MIN_SAMPLES = 2             # 예측하려면 필요한 같은 요일 기록 수
+MIN_RECEIVED_DAYS = 14      # 메뉴별로 기록이 있어야 하는 최소 날 수 (계약: 받은 날 14일 미만이면 INSUFFICIENT_DATA)
 WEEKDAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 CENT = Decimal("0.01")
 
@@ -38,12 +48,25 @@ class MovingAveragePredictor:
 
     def predict(self, request: ForecastRequest) -> list[MenuForecast]:
         targets = request.target_dates()
-        return [self._predict_menu(menu, targets, request.history_to) for menu in request.menus]
+        closed = {d.date for d in request.calendar if d.closed}
+        return [self._predict_menu(menu, targets, request.history_to, closed) for menu in request.menus]
 
-    def _predict_menu(self, menu: MenuSalesHistory, targets: list[date], history_to: date) -> MenuForecast:
-        sales = {d.date: d.qty for d in menu.daily_sales}
+    def _predict_menu(
+        self, menu: MenuSalesHistory, targets: list[date], history_to: date, closed: set[date]
+    ) -> MenuForecast:
+        if sum(d.qty is not None for d in menu.daily_sales) < MIN_RECEIVED_DAYS:
+            return MenuForecast(menu_id=menu.menu_id, status=ForecastStatus.INSUFFICIENT_DATA)
+        # 휴무일 판매(보통 0)는 기록 없음처럼 평균에서 뺀다
+        sales = {d.date: None if d.date in closed else d.qty for d in menu.daily_sales}
         points = []
         for target in targets:
+            if target in closed:
+                points.append(ForecastPoint(
+                    target_date=target, predicted_qty=Decimal("0.00"), lower_qty=Decimal("0.00"),
+                    upper_qty=Decimal("0.00"),
+                    drivers={"method": ForecastMethod.BASELINE, "weekday": WEEKDAYS[target.weekday()], "closed": True},
+                ))
+                continue
             samples = same_weekday_samples(sales, target, history_to)
             if len(samples) < MIN_SAMPLES:
                 # 하루라도 예측할 수 없으면 메뉴 전체를 비운다 (OK 는 예측 기간의 모든 날을 채워야 한다)
@@ -54,7 +77,8 @@ class MovingAveragePredictor:
                     predicted_qty=_cents(Decimal(sum(samples)) / len(samples)),
                     lower_qty=_cents(Decimal(min(samples))),
                     upper_qty=_cents(Decimal(max(samples))),
-                    drivers={"weekday": WEEKDAYS[target.weekday()], "sampleDays": len(samples)},
+                    drivers={"method": ForecastMethod.BASELINE, "weekday": WEEKDAYS[target.weekday()],
+                             "sampleDays": len(samples)},
                 )
             )
         return MenuForecast(menu_id=menu.menu_id, status=ForecastStatus.OK, forecasts=points)

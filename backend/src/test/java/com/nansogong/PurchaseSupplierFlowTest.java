@@ -1,0 +1,295 @@
+package com.nansogong;
+
+import com.jayway.jsonpath.JsonPath;
+import com.nansogong.dto.PurchaseSupplierResponse;
+import com.nansogong.model.InventoryItem;
+import com.nansogong.model.ItemType;
+import com.nansogong.model.ItemUnit;
+import com.nansogong.model.Member;
+import com.nansogong.model.PurchaseOrderChannel;
+import com.nansogong.model.PurchaseSupplier;
+import com.nansogong.model.Store;
+import com.nansogong.repository.InventoryItemRepository;
+import com.nansogong.repository.MemberRepository;
+import com.nansogong.repository.PurchaseSupplierRepository;
+import com.nansogong.repository.StoreRepository;
+import com.nansogong.service.PurchaseSupplierService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * 거래처 관리 흐름 (#189): 등록 → 목록 · 상세 → 수정을 실제 DB(Testcontainers)로 확인한다.
+ * 같은 이름 409 (공백 차이 · 동시 등록), 다른 매장 403 · 404, 잘못된 입력 400, 직접 발주의 이름 찾기와 이어지는지, 계약 메서드.
+ */
+@SpringBootTest
+@Import(TestcontainersConfig.class)
+class PurchaseSupplierFlowTest {
+
+    @Autowired WebApplicationContext context;
+    @Autowired MemberRepository memberRepository;
+    @Autowired StoreRepository storeRepository;
+    @Autowired InventoryItemRepository inventoryItemRepository;
+    @Autowired PurchaseSupplierRepository purchaseSupplierRepository;
+    @Autowired PurchaseSupplierService purchaseSupplierService;
+    @Autowired JdbcTemplate jdbc;
+
+    MockMvc mockMvc;
+    Long memberId, storeId;
+    String suppliersUrl;
+
+    @BeforeEach
+    void setUp() {
+        mockMvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        memberId = newMember();
+        storeId = newStore(memberId, 1);
+        suppliersUrl = "/api/stores/" + storeId + "/suppliers";
+    }
+
+    // ---- 준비 도우미 ----
+
+    private Long newMember() {
+        return memberRepository.save(
+                Member.create("t" + UUID.randomUUID().toString().substring(0, 20), "hash", "테스트", "010-0000-0000")).getId();
+    }
+
+    private Long newStore(Long owner, int seq) {
+        return storeRepository.save(Store.create(owner, "%09d%d".formatted(owner, seq), "거래처카페", "테스트", LocalDate.of(2026, 1, 1))).getId();
+    }
+
+    private ResultActions call(MockHttpServletRequestBuilder request) throws Exception {
+        return callAs(memberId, request);
+    }
+
+    private ResultActions callAs(Long member, MockHttpServletRequestBuilder request) throws Exception {
+        return mockMvc.perform(request.with(jwt().jwt(j -> j.subject(String.valueOf(member)))));
+    }
+
+    private ResultActions postSupplier(String body) throws Exception {
+        return call(post(suppliersUrl).contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private ResultActions putSupplier(Long supplierId, String body) throws Exception {
+        return call(put(suppliersUrl + "/" + supplierId).contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private Long registered(String name) throws Exception {
+        String json = postSupplier("""
+                {"name": "%s", "orderChannel": "MANUAL"}""".formatted(name))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        return ((Number) JsonPath.read(json, "$.id")).longValue();
+    }
+
+    private int countByName(String name) {
+        return jdbc.queryForObject("select count(*) from supplier where store_id = ? and name = ?", Integer.class, storeId, name);
+    }
+
+    // ---- 흐름 ----
+
+    @Test
+    void 등록하고_목록_상세에서_보고_수정한다() throws Exception {
+        String json = postSupplier("""
+                {"name": "  나라유통 ", "orderChannel": "API", "contact": "02-123-4567", "leadTimeDays": 2}""")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.name").value("나라유통"))             // 앞뒤 공백은 지운다
+                .andExpect(jsonPath("$.source").value("REGISTERED"))
+                .andExpect(jsonPath("$.orderChannel").value("API"))
+                .andExpect(jsonPath("$.contact").value("02-123-4567"))
+                .andExpect(jsonPath("$.leadTimeDays").value(2))
+                .andExpect(jsonPath("$.createdAt").exists())
+                .andReturn().getResponse().getContentAsString();
+        Long id = ((Number) JsonPath.read(json, "$.id")).longValue();
+        registered("가나식자재");
+
+        call(get(suppliersUrl))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(2))
+                .andExpect(jsonPath("$.content[0].name").value("가나식자재"))   // 기본은 이름순
+                .andExpect(jsonPath("$.content[1].name").value("나라유통"));
+        call(get(suppliersUrl).param("name", "유통"))
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(id));
+        call(get(suppliersUrl + "/" + id))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.leadTimeDays").value(2));
+
+        // 통째로 바꾼다: 주문 방식 변경, 배송 기간 당일(0), 연락처는 비워서 지운다
+        putSupplier(id, """
+                {"name": "나라유통", "orderChannel": "BROWSER", "contact": "  ", "leadTimeDays": 0}""")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderChannel").value("BROWSER"))
+                .andExpect(jsonPath("$.contact").doesNotExist())
+                .andExpect(jsonPath("$.leadTimeDays").value(0))
+                .andExpect(jsonPath("$.source").value("REGISTERED"));
+        // 배송 기간을 비우면 모르는 값(null)으로 저장된다. 재고 운영 기준(leadTimeDaysOf)에서도 빠진다
+        putSupplier(id, """
+                {"name": "나라유통", "orderChannel": "BROWSER"}""")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.leadTimeDays").doesNotExist());
+        assertThat(purchaseSupplierService.leadTimeDaysOf(storeId, List.of(id))).isEmpty();
+    }
+
+    @Test
+    void 같은_이름은_409_앞뒤_공백만_다른_이름도_같은_이름이다() throws Exception {
+        Long milk = registered("○○유통");
+        Long other = registered("가나식자재");
+
+        postSupplier("""
+                {"name": " ○○유통  ", "orderChannel": "MANUAL"}""")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+        // 다른 거래처를 같은 이름으로 바꾸려 하면 409, 아무것도 바뀌지 않는다
+        putSupplier(other, """
+                {"name": "○○유통", "orderChannel": "API"}""")
+                .andExpect(status().isConflict());
+        call(get(suppliersUrl + "/" + other)).andExpect(jsonPath("$.name").value("가나식자재"))
+                .andExpect(jsonPath("$.orderChannel").value("MANUAL"));
+        // 이름을 그대로 두고 다른 칸만 고치는 것은 된다
+        putSupplier(milk, """
+                {"name": "○○유통", "orderChannel": "API", "leadTimeDays": 1}""")
+                .andExpect(status().isOk());
+        assertThat(countByName("○○유통")).isEqualTo(1);
+    }
+
+    @Test
+    void 이미_같은_이름이_둘_있어도_이름을_그대로_두면_다른_칸은_고칠_수_있다() throws Exception {
+        // 잠금이 생기기 전에 만들어진 중복 같은 경우: DB 에 직접 두 개를 넣는다
+        Long first = purchaseSupplierRepository.saveAndFlush(PurchaseSupplier.manual(storeId, "중복유통")).getId();
+        purchaseSupplierRepository.saveAndFlush(PurchaseSupplier.manual(storeId, "중복유통"));
+
+        putSupplier(first, """
+                {"name": "중복유통", "orderChannel": "MANUAL", "leadTimeDays": 3}""")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.leadTimeDays").value(3));
+    }
+
+    @Test
+    void 동시에_같은_이름을_등록해도_하나만_생긴다() throws Exception {
+        String body = """
+                {"name": "동시유통", "orderChannel": "MANUAL"}""";
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            List<Future<Integer>> results = List.of(1, 2).stream().map(i -> pool.submit(() -> {
+                start.await();
+                return postSupplier(body).andReturn().getResponse().getStatus();
+            })).toList();
+            start.countDown();
+            assertThat(List.of(results.get(0).get(), results.get(1).get())).containsExactlyInAnyOrder(201, 409);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(countByName("동시유통")).isEqualTo(1);
+    }
+
+    @Test
+    void 다른_매장은_403_다른_매장_거래처는_404() throws Exception {
+        Long mine = registered("○○유통");
+        Long otherMember = newMember();
+        Long otherStore = newStore(otherMember, 2);
+        Long othersSupplier = purchaseSupplierRepository.saveAndFlush(
+                PurchaseSupplier.register(otherStore, "남의유통", PurchaseOrderChannel.MANUAL, null, 1)).getId();
+        String body = """
+                {"name": "새유통", "orderChannel": "MANUAL"}""";
+
+        // 남의 매장 주소로는 아무것도 못 한다
+        callAs(otherMember, get(suppliersUrl)).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        callAs(otherMember, get(suppliersUrl + "/" + mine)).andExpect(status().isForbidden());
+        callAs(otherMember, post(suppliersUrl).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        callAs(otherMember, put(suppliersUrl + "/" + mine).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        // 내 매장 주소에 남의 거래처 번호를 넣으면 없는 것과 같다
+        call(get(suppliersUrl + "/" + othersSupplier)).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+        putSupplier(othersSupplier, body).andExpect(status().isNotFound());
+        // 다른 매장에는 같은 이름이 있어도 된다
+        postSupplier("""
+                {"name": "남의유통", "orderChannel": "MANUAL"}""").andExpect(status().isCreated());
+        call(get(suppliersUrl)).andExpect(jsonPath("$.content.length()").value(2));
+    }
+
+    @Test
+    void 잘못된_입력은_400이고_저장하지_않는다() throws Exception {
+        for (String body : Arrays.asList(
+                "{\"name\": \"  \", \"orderChannel\": \"MANUAL\"}",                         // 이름 비움
+                "{\"name\": \"" + "가".repeat(101) + "\", \"orderChannel\": \"MANUAL\"}",   // 이름 101자
+                "{\"name\": \"잘못유통\"}",                                                  // 주문 방식 없음
+                "{\"name\": \"잘못유통\", \"orderChannel\": \"PHONE\"}",                     // 없는 주문 방식
+                "{\"name\": \"잘못유통\", \"orderChannel\": \"MANUAL\", \"leadTimeDays\": -1}",
+                "{\"name\": \"잘못유통\", \"orderChannel\": \"MANUAL\", \"leadTimeDays\": 366}")) {
+            postSupplier(body).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
+        assertThat(countByName("잘못유통")).isZero();
+    }
+
+    @Test
+    void 등록한_거래처_이름으로_직접_발주하면_새로_만들지_않고_그_거래처를_쓴다() throws Exception {
+        Long registeredId = registered("○○유통");
+        Long milkId = inventoryItemRepository.save(
+                InventoryItem.create(storeId, "우유", ItemType.INGREDIENT, null, ItemUnit.ML, "팩", new BigDecimal("1000"))).getId();
+
+        call(post("/api/stores/" + storeId + "/purchase-orders").header("Idempotency-Key", UUID.randomUUID().toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"supplierName": "○○유통", "lines": [{"itemId": %d, "quantity": 2, "unitPrice": 2500, "productName": "서울우유 1L"}]}""".formatted(milkId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.supplierId").value(registeredId));
+        assertThat(countByName("○○유통")).isEqualTo(1);
+        // 직접 발주가 이름만으로 만든 거래처와 같은 이름은 등록할 수 없다 (그 거래처를 고쳐 쓴다)
+        call(post("/api/stores/" + storeId + "/purchase-orders").header("Idempotency-Key", UUID.randomUUID().toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"supplierName": "동네마트", "lines": [{"itemId": %d, "quantity": 1, "unitPrice": 2800, "productName": "우유 1L"}]}""".formatted(milkId)))
+                .andExpect(status().isCreated());
+        postSupplier("""
+                {"name": "동네마트", "orderChannel": "MANUAL"}""").andExpect(status().isConflict());
+    }
+
+    @Test
+    void 계약_getSuppliersByIds_는_그_매장_거래처만_준다() throws Exception {
+        Long milk = registered("○○유통");
+        Long otherStore = newStore(memberId, 2);
+        Long others = purchaseSupplierRepository.saveAndFlush(
+                PurchaseSupplier.register(otherStore, "남의유통", PurchaseOrderChannel.API, null, 1)).getId();
+
+        Map<Long, PurchaseSupplierResponse> found = purchaseSupplierService.getSuppliersByIds(storeId,
+                Arrays.asList(milk, others, 999_999_999L, null, milk));
+
+        assertThat(found).containsOnlyKeys(milk);
+        assertThat(found.get(milk).name()).isEqualTo("○○유통");
+        assertThat(found.get(milk).orderChannel()).isEqualTo(PurchaseOrderChannel.MANUAL);
+        assertThat(purchaseSupplierService.getSuppliersByIds(storeId, List.of())).isEmpty();
+        assertThat(purchaseSupplierService.getSuppliersByIds(storeId, null)).isEmpty();
+    }
+}

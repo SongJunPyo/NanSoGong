@@ -2,8 +2,11 @@ package com.nansogong.controller;
 
 import com.nansogong.dto.AgentJobResponse;
 import com.nansogong.dto.AgentSuggestionResponse;
+import com.nansogong.dto.CouponDecisionRequest;
+import com.nansogong.dto.CouponDecisionResponse;
 import com.nansogong.dto.CouponEditRequest;
 import com.nansogong.service.AgentJobStartService;
+import com.nansogong.service.CouponApprovalService;
 import com.nansogong.service.CouponSuggestService;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
@@ -19,7 +22,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * AI 쿠폰(프로모션) 제안 — 시작 (구현-2-6 ③, #151) · 직접 수정 (구현-2-7 ①, #194). 진행 · 결과는 공통 API 로 본다:
+ * AI 쿠폰(프로모션) 제안 — 시작 (구현-2-6 ③, #151) · 직접 수정 (구현-2-7 ①, #194) · 승인 · 보류 · 반려 (구현-2-8 ①, #226). 진행 · 결과는 공통 API 로 본다:
  * GET /api/stores/{storeId}/agent/jobs/{jobId} → SUCCEEDED 면 suggestionId 로 /agent/suggestions/{suggestionId}
  */
 @RestController
@@ -27,6 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class CouponSuggestController {
     private final CouponSuggestService couponSuggestService;
+    private final CouponApprovalService couponApprovalService;
 
     @PostMapping("/suggestion-jobs")
     @Operation(summary = "AI 쿠폰 제안 시작",
@@ -44,5 +48,15 @@ public class CouponSuggestController {
                                                         @PathVariable Long suggestionId, @Valid @RequestBody CouponEditRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(couponSuggestService.edit(Long.valueOf(jwt.getSubject()), storeId, suggestionId, request));
+    }
+
+    @PostMapping("/suggestions/{suggestionId}/decisions")
+    @Operation(summary = "쿠폰 추천안 승인 · 보류 · 반려",
+            description = "새로 결정하면 201, 같은 결정을 다시 보내면 처음 결과를 200. 승인하면 현재 조건으로 다시 검증하고(실패 422 + validation) "
+                    + "쿠폰을 POS 반영 대기(PENDING)로 만듭니다. 최신 버전의 검토 대기 · 보류만 결정할 수 있습니다 (아니면 409). POS 연동이 없으면 409.")
+    public ResponseEntity<CouponDecisionResponse> decide(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                                         @PathVariable Long suggestionId, @Valid @RequestBody CouponDecisionRequest request) {
+        CouponApprovalService.Decided decided = couponApprovalService.decide(Long.valueOf(jwt.getSubject()), storeId, suggestionId, request);
+        return ResponseEntity.status(decided.created() ? HttpStatus.CREATED : HttpStatus.OK).body(decided.response());
     }
 }

@@ -2,7 +2,7 @@
 
 AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수요 예측)을 만들 때 지킬 규칙입니다. 구성 요소와 Spring · Python 경계는 [아키텍처](architecture.md), 발주 · 쿠폰 · 메뉴의 업무 규칙은 [도메인 규칙](domain.md)에 있습니다.
 
-> **AI 흐름은 Python · LangGraph로 만듭니다** (최상위 `ai/`). 지금은 작업 접수 · 워커 · 레시피 초안 흐름(신메뉴 추천 모드 포함) · 수요예측 API(임시 예측기) · Spring 내부 API 클라이언트 · LangSmith 추적 틀 · JSON 로그까지 있고, 신메뉴 추천은 로컬에서 실제 Spring 내부 API · 실제 OpenAI 모델로 작업 시작부터 제안 저장 · 화면 상세 조회까지 이어서 돌려 봤습니다. 실제 Claude 호출 · 실제 LangSmith 추적 확인은 아직입니다. Spring은 레시피 초안 · 신메뉴 추천 작업 시작, 작업 조회 · 제안 조회 API, Spring → Python 접수 호출(`AgentJobStartService`), 신메뉴 추천 맥락 · 트렌드 내부 API까지 있습니다. 작업 취소는 아직 없습니다. 백엔드의 `ai/` 패키지와 Spring AI 의존성 · 설정은 비어 있는 틀로만 남아 있습니다. 같은 업무의 AI 호출을 Java와 Python 양쪽에 만들지 않습니다.
+> **AI 흐름은 Python · LangGraph로 만듭니다** (최상위 `ai/`). 지금은 작업 접수 · 워커 · 레시피 초안 흐름(신메뉴 추천 모드 포함) · 수요예측 API(임시 예측기) · Spring 내부 API 클라이언트 · LangSmith 추적 틀 · JSON 로그까지 있고, 신메뉴 추천은 로컬에서 실제 Spring 내부 API · 실제 OpenAI 모델로 작업 시작부터 제안 저장 · 화면 상세 조회까지 이어서 돌려 봤습니다. 실제 Claude 호출 · 실제 LangSmith 추적 확인은 아직입니다. Spring은 레시피 초안 · 신메뉴 추천 작업 시작, 작업 조회 · 제안 조회 API, Spring → Python 접수 호출(`AgentJobStartService`), 수요예측 호출 · 응답 검증 · 저장(`AgentForecastClient` · `AgentForecastService`. 스케줄러 · 입력 집계는 아직), 신메뉴 추천 맥락 · 트렌드 내부 API까지 있습니다. 작업 취소는 아직 없습니다. 백엔드의 `ai/` 패키지와 Spring AI 의존성 · 설정은 비어 있는 틀로만 남아 있습니다. 같은 업무의 AI 호출을 Java와 Python 양쪽에 만들지 않습니다.
 
 ## 기본 원칙
 
@@ -48,7 +48,7 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 | 기준 날짜 | 작업 시작 때 한 번 정해 수정 단계도 같은 날짜를 쓴다 |
 | 트렌드 | 검증을 통과한 뒤 `keywords` 로 `trends` 를 한 번 조회한다 (최근 12주 상대 검색 관심도). 검색어가 없으면 부르지 않는다. Spring이 `available: false` 로 답해도, 호출 자체가 실패해도(오류 종류만 경고 로그) 추천은 트렌드 없이 저장한다. 추천 이유에는 쓰지 않고 `evidence.trends` 로만 붙인다 |
 | 결과 | `suggestion`(`MENU`), 제목 `신메뉴 추천: <메뉴 이름>`, `payload` = 정리한 LLM 출력. `evidence` = 검증 결과 칸(레시피 초안과 같은 모양) + `usedItems` · `newItems`(검증 결과에서) · `sales` · `dataGaps`(맥락 그대로) · `trends`(응답 그대로, 조회하지 않았거나 실패하면 `null`) · `stock`(지금은 항상 `null`) · `baseDate` · `focus`. 근거의 숫자는 Spring이 준 값을 옮겨 적는다. LLM 이 만들지 않는다 |
-| 아직 없음 | 재고 수량(재고 도메인 계약 대기) · 날씨 |
+| 아직 없음 | 재고 수량 활용(맥락의 `items.stock` 으로 오지만 아직 쓰지 않는다, #221) · 날씨 |
 
 ### 메뉴 개선 추천
 
@@ -117,8 +117,10 @@ Python 흐름은 아직 없다 (Spring 쪽만 있다). 그동안은 Python 이 �
 - `/forecast` 는 작업(`ai_job`)이 아니라 바로 계산해서 돌려주는 API다. 오류 코드는 `contracts/forecast/` 에 있다.
 - 예측기는 공통 틀(`ai/app/forecast/predictor.py`) 뒤에 둔다. 지금은 임시 예측기 `placeholder-ma` (같은 요일 최근 4주 평균)이고, 실제 발주 판단용 정확도가 아니다. 모델이 오면 같은 틀의 예측기로 바꾼다.
 - 예측기 결과도 믿지 않는다. 메뉴 순서 · 개수, 예측 기간의 모든 날, 수량 범위가 계약에 맞지 않으면 오류로 돌려준다.
-- 입력은 POS 판매 기반 **메뉴별 일별 판매량 + 필요한 기간**이다 (원본 주문이 아니다). 요일 등 날짜 특성은 판매 일자에서 만든다. 모양 · 기간은 `contracts/forecast/` 에 적는다.
-- **날씨 · 특일은 모델 입력이 아니다.** LangGraph가 Spring 조회 API로 받아 LLM 프롬프트 맥락으로만 쓴다.
+- 입력은 POS 판매 기반 **메뉴별 일별 판매량(28일) + 메뉴 분류 + 날짜별 휴무 · 매장 일정**이다 (원본 주문이 아니다, #201). 요일 · 공휴일 등 날짜 특성은 Python이 날짜로 만든다. 모양 · 기간은 `contracts/forecast/` 에 적는다.
+- **날씨는 모델 입력이 아니다.** LangGraph가 Spring 조회 API로 받아 LLM 프롬프트 맥락으로만 쓴다. 공휴일 · 매장 일정 · 휴무는 모델 입력이다.
+- 모델(`lgbm-v2`)은 학습에 있던 매장 · 메뉴만 예측한다. 학습에 없던 매장 · 메뉴는 기준값(같은 요일 최근 평균)으로 예측하고, 줄마다 `drivers.method`(`MODEL` · `BASELINE`)로 구분한다. 새 매장 · 메뉴를 모델에 넣는 정기 재학습은 미정이다.
+- `model_version` 은 피처 구성이 같은 동안 고정 이름이다 (피처가 바뀌면 `v3`). 다시 학습해도 이름을 바꾸지 않고 학습 기준일은 `drivers.trainedUntil` 에 둔다.
 - 응답에는 예측 기간 · 수량 · 모델 버전 · 데이터 기준 시각을 넣는다. Spring이 검증 · 저장하고 발주량 계산에 쓴다.
 - 입력 판매량은 지금의 POS 메뉴 연결 기준으로 센다. 판매 기록을 받지 못한 날(`null`)의 기준과 `historyTo ≤ completeThrough` 규칙은 [계약](../../contracts/forecast/README.md#요청)에 있다.
 - `demand_forecast` 는 추가만 하는 표다. 예측을 실행할 때마다 **새 행**으로 저장하고, 기존 행을 고치지 않는다. 행은 (메뉴, 예측 날짜, `model_version`, `data_as_of`)로 구분한다. `data_as_of` 는 요청의 `dataAsOf`(Spring이 입력 판매량을 집계한 시각)다.
@@ -126,6 +128,7 @@ Python 흐름은 아직 없다 (Spring 쪽만 있다). 그동안은 Python 이 �
   - 예측을 쓸 때는 (메뉴, 예측 날짜, `model_version`)마다 `data_as_of` 가 가장 늦은 행을 고른다.
   - `INSUFFICIENT_DATA` · 오류면 저장하지 않는다.
 - Python 장애 시 마지막 예측을 유지하고 기준 시각(`data_as_of`)을 표시한다. 발주 계산이 쓰는 예측 버전은 Spring 설정 `app.forecast.model-version` 으로 고른다.
+  - 응답의 `modelVersion` 이 설정과 달라도 저장한다 (경고 로그). 버전을 바꿀 때는 새 버전 예측을 한 번 저장한 뒤 설정을 바꾼다. 설정을 먼저 바꾸면 새 버전 예측이 없어 재고 · 발주가 예측을 읽지 못한다.
 
 ## 프롬프트 · 추적 · 비용
 

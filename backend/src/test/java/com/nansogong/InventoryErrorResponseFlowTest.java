@@ -187,10 +187,10 @@ class InventoryErrorResponseFlowTest {
 
     @Test
     void 다른_도메인_API_오류는_이_변환기를_타지_않는다() throws Exception {
-        // 매출 입출금(SalesCashflowController)은 재고 변환기 대상이 아니라 { code, message } 본문이 없다
+        // 에이전트 제안 목록(AgentController)은 재고 변환기 대상이 아니라 { code, message } 본문이 없다
+        // (매출 입출금은 #167 에서 자기 변환기가 생겨 예로 쓸 수 없다)
         Long otherStore = newStore(newMember());
-        String body = call(get("/api/stores/" + otherStore + "/sales/cashflow")
-                .param("from", "2026-11-01").param("to", "2026-11-02"))
+        String body = call(get("/api/stores/" + otherStore + "/agent/suggestions"))
                 .andExpect(status().isForbidden())
                 .andReturn().getResponse().getContentAsString();
         assertThat(body).doesNotContain("\"code\"");
