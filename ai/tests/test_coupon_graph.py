@@ -21,6 +21,7 @@ from app.graphs.coupon import (
     build_prompt,
 )
 from app.models.coupon import CouponCondition, CouponContext, CouponValidation, WeekdaySales
+from app.models.job import JobReport
 from app.models.suggestion import SavedSuggestion, SuggestionSave
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "coupon-suggest"
@@ -51,6 +52,10 @@ class FakeSpring:
         self._validations = list(validations)
         self.validated: list[CouponCondition] = []
         self.saved: list[SuggestionSave] = []
+        self.reports: list[tuple[int, JobReport]] = []      # 워커 테스트용 진행 보고 기록
+
+    def report(self, job_id: int, report: JobReport) -> None:
+        self.reports.append((job_id, report))
 
     def get_coupon_context(self, job_id: int) -> CouponContext:
         return self._context

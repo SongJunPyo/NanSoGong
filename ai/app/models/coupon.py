@@ -37,6 +37,10 @@ class TimeRange(CamelModel):
         return self
 
 
+class CouponJobInput(CamelModel):
+    """쿠폰 제안(COUPON_SUGGEST) 작업 입력. 지금은 빈 객체 (계약 README). 재생성 입력은 구현-2-7 에서 더한다."""
+
+
 # ---------- Spring → Python: 쿠폰 조건을 만들 때 참고할 매장 정보 ----------
 
 

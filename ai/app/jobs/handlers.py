@@ -11,7 +11,9 @@ from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel
 
 from app.clients.spring import SpringClient
+from app.graphs import coupon
 from app.graphs.recipe import ENTRY_NODE, GRAPH_VERSION, DraftWriter, RecipeOutcome, build_recipe_graph
+from app.models.coupon import CouponJobInput
 from app.models.job import JobErrorCode, JobStatus, JobType
 from app.models.recipe import NewMenuJobInput, RecipeJobInput
 
@@ -19,6 +21,7 @@ from app.models.recipe import NewMenuJobInput, RecipeJobInput
 JOB_INPUTS: dict[JobType, type[BaseModel]] = {
     JobType.RECIPE_DRAFT: RecipeJobInput,
     JobType.NEW_MENU_SUGGEST: NewMenuJobInput,
+    JobType.COUPON_SUGGEST: CouponJobInput,
 }
 
 
@@ -87,3 +90,30 @@ class NewMenuSuggestHandler(RecipeDraftHandler):
     def initial_state(self, start: JobStart) -> dict[str, Any]:
         job_input = NewMenuJobInput.model_validate(start.input)
         return {"job_id": start.job_id, "workflow_key": start.workflow_key, "focus": job_input.focus}
+
+
+class CouponSuggestHandler:
+    entry_node = coupon.ENTRY_NODE
+    graph_version = coupon.GRAPH_VERSION
+    trace_tag = "coupon-suggest"
+
+    def __init__(self, spring: SpringClient, writer: coupon.ConditionWriter):
+        self._spring = spring
+        self._writer = writer
+
+    def build_graph(self, checkpointer) -> CompiledStateGraph:
+        return coupon.build_coupon_graph(self._spring, self._writer, checkpointer=checkpointer)
+
+    def initial_state(self, start: JobStart) -> dict[str, Any]:
+        CouponJobInput.model_validate(start.input)
+        return {"job_id": start.job_id, "workflow_key": start.workflow_key}
+
+    def result(self, state: dict[str, Any]) -> JobResult:
+        outcome = state.get("outcome")
+        # 보류(HELD)도 NEEDS_FIX 제안을 저장했으니 성공이다. 사장님이 보류 사유를 본다
+        if outcome in (coupon.CouponOutcome.SAVED, coupon.CouponOutcome.HELD):
+            return JobResult(JobStatus.SUCCEEDED, suggestion_id=state["suggestion_id"])
+        if outcome == coupon.CouponOutcome.GENERATION_FAILED:
+            # Spring 은 제안 없는 SUCCEEDED 를 409 로 막는다 (#187 리뷰)
+            return JobResult(JobStatus.FAILED, error_code=JobErrorCode.GENERATION_FAILED.value)
+        raise ValueError(f"쿠폰 그래프가 결과 없이 끝났습니다: {outcome!r}")
