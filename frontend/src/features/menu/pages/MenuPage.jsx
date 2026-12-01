@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { ChevronDown, Pencil, Plus, RotateCcw, Search, X } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Card, Pill } from '@/components/common/ui'
@@ -103,7 +104,11 @@ function MenuPageContent() {
           <h2 className="text-h2 font-bold text-ink">메뉴 관리</h2>
           <p className="mt-1 hidden text-label text-ink-sub sm:block">판매 상태와 가격을 확인하고, 필요한 메뉴만 수정해요.</p>
         </div>
-        {view === 'menus' && <button type="button" disabled={pending || Boolean(failure)} onClick={() => { setEditing({ menu: null }); setSaving(false) }} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-input bg-woori-deep px-4 text-label font-bold text-white hover:bg-woori-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue disabled:opacity-50"><Plus size={18} aria-hidden="true" />메뉴 추가</button>}
+        <div className="flex shrink-0 flex-wrap justify-end gap-2">
+          {/* 모두 연결돼 있어도 연결 바꾸기 · POS 새 메뉴 불러오기를 할 수 있게 항상 보여 준다 (#155) */}
+          <Link to="/settings/integrations/pos-menus" className="inline-flex min-h-11 items-center rounded-input border border-line bg-white px-4 text-label font-bold text-woori-deep hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">POS 메뉴 연결</Link>
+          {view === 'menus' && <button type="button" disabled={pending || Boolean(failure)} onClick={() => { setEditing({ menu: null }); setSaving(false) }} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-input bg-woori-deep px-4 text-label font-bold text-white hover:bg-woori-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue disabled:opacity-50"><Plus size={18} aria-hidden="true" />메뉴 추가</button>}
+        </div>
       </div>
       <div className="max-w-lg"><MenuViewControl label="메뉴 관리 보기" value={view} onChange={setView} items={[{ value: 'menus', label: '메뉴 목록' }, { value: 'options', label: '옵션 관리' }, { value: 'history', label: '메뉴 기록' }]} /></div>
       {pending ? <SkeletonCard lines={5} /> : failure ? <Card tone="warn"><p role="alert" className="text-label text-danger">{failure.message}</p><button type="button" onClick={() => { query.refetch(); categoriesQuery.refetch() }} className={SECONDARY}>다시 불러오기</button></Card> : <>
@@ -116,8 +121,7 @@ function MenuPageContent() {
           </div>
           {(unconnected > 0 || noRecipe > 0) && <Card tone="line" gap="gap-2" pad="p-4">
             {noRecipe > 0 && <p className="text-label text-ink"><strong>레시피가 없는 메뉴 {noRecipe}개</strong> <span className="text-caption text-ink-sub">· 레시피가 없으면 팔려도 재고가 차감되지 않아요. 메뉴를 눌러 레시피를 등록해 주세요.</span></p>}
-            {/* POS 메뉴 연결 화면은 아직 실제 API에 연결되지 않아 안내만 한다 (별도 이슈) */}
-            {unconnected > 0 && <p className="text-label text-ink"><strong>POS에 연결되지 않은 메뉴 {unconnected}개</strong> <span className="text-caption text-ink-sub">· POS 메뉴와 연결해야 판매 분석과 재고 차감에 쓰여요. 앱 등록만으로 POS 판매가 시작되지는 않아요.</span></p>}
+            {unconnected > 0 && <p className="text-label text-ink"><strong>POS에 연결되지 않은 메뉴 {unconnected}개</strong> <span className="text-caption text-ink-sub">· POS 메뉴와 연결해야 판매 분석과 재고 차감에 쓰여요. 앱 등록만으로 POS 판매가 시작되지는 않아요.</span> <Link to="/settings/integrations/pos-menus" className="text-caption font-bold text-woori-deep underline">POS 메뉴 연결하기</Link></p>}
           </Card>}
           <Card tone="line" gap="gap-4" pad="p-4">
             <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-input border border-line bg-white px-3 focus-within:ring-2 focus-within:ring-woori-blue">

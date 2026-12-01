@@ -17,4 +17,7 @@ public interface IntegrationRepository extends JpaRepository<Integration, Long> 
 
     /** 매장의 한 종류 연동들 (번호 순). 예: 금융(OPEN_BANKING) 연동 상태 */
     List<Integration> findByStoreIdAndProviderOrderByIdAsc(Long storeId, IntegrationProvider provider);
+
+    /** 매장의 모든 연동 (번호 순, 화면의 연동 목록) */
+    List<Integration> findByStoreIdOrderByIdAsc(Long storeId);
 }
