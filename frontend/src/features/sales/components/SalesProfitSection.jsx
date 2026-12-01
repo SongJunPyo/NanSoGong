@@ -65,7 +65,7 @@ function ProfitContent() {
                 <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5 text-caption text-ink-sub">
                   {[...profit.basis, ...profit.assumptions].map((line) => <li key={line}>{line}</li>)}
                 </ul>
-                <p className="mt-2 text-caption text-ink-sub">{formatCashflowSyncedAt(profit.asOf)} 계산 · 나중에 들어온 취소나 비용 수정으로 지난 기간 값이 바뀔 수 있어요.</p>
+                <p className="mt-2 text-caption text-ink-sub">{formatCashflowSyncedAt(profit.asOf)}으로 계산했어요 · 나중에 들어온 취소나 비용 수정으로 지난 기간 값이 바뀔 수 있어요.</p>
               </details>
             </Card>
           </>}
