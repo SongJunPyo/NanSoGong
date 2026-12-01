@@ -1,0 +1,127 @@
+package com.nansogong.service;
+
+import com.nansogong.model.InventoryItem;
+import com.nansogong.repository.InventoryItemRepository;
+import com.nansogong.service.InventoryPolicyCalculator.DailyForecast;
+import com.nansogong.service.InventoryPolicyCalculator.Reason;
+import com.nansogong.service.InventoryPolicyCalculator.Result;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
+
+/**
+ * 재고 운영 기준 산정 · 저장 (구현-3-3, #118 2단계). 매일 작업(InventoryPolicyJob)이 매장마다 부른다. LLM 이 아니라 코드 계산이다.
+ * 매장 하나에서:
+ *   기본 메뉴별 품목 사용량 (메뉴 계약 RecipeService.baseUsageByMenu, #129)
+ *   → 그 메뉴들의 날별 예측 (에이전트 계약 AgentForecastService.dailyForecasts, #126. 버전은 app.forecast.model-version)
+ *   → 품목의 주 거래처 배송 기간 (발주 계약 PurchaseSupplierService.leadTimeDaysOf)
+ *   → InventoryPolicyCalculator → item.applyPolicy (발주 검토 기준 · 목표 확보 수량 · 근거)
+ * 사용 중 품목만 바꾼다 (사용 중지 품목은 재고 현황 · 알림에서 빠지므로 마지막 값을 그대로 둔다).
+ * 데이터가 없으면 두 기준을 비우고 근거 reason 에 사유를 남긴다 (0 으로 두지 않는다: domain.md 재고 계산 17).
+ * 같은 입력이면 같은 기준이 나온다 (근거의 calculatedAt 만 다르다).
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class InventoryPolicyService {
+
+    static final ZoneId KST = ZoneId.of("Asia/Seoul");
+
+    private final InventoryItemRepository inventoryItemRepository;
+    private final RecipeService recipeService;
+    private final AgentForecastService agentForecastService;
+    private final PurchaseSupplierService purchaseSupplierService;
+
+    /** 한 매장 결과. calculated = 기준을 정한 품목 수, notCalculated = 사유를 남기고 비운 품목 수 */
+    public record RefreshResult(int calculated, int notCalculated) {
+    }
+
+    /** 품목이 있는 매장 번호들 (작업이 하나씩 부른다) */
+    @Transactional(readOnly = true)
+    public List<Long> storeIds() {
+        return inventoryItemRepository.findStoreIdsWithItems();
+    }
+
+    /** 매장 하나의 사용 중 품목 운영 기준을 지금 데이터로 다시 계산해 저장한다. 기준일 = 오늘 (Asia/Seoul) */
+    @Transactional
+    public RefreshResult refresh(Long storeId) {
+        return refresh(storeId, Instant.now());
+    }
+
+    /** 계산 시각을 받는다 (테스트용 · 기준일 = at 의 한국 날짜) */
+    @Transactional
+    public RefreshResult refresh(Long storeId, Instant at) {
+        LocalDate from = LocalDate.ofInstant(at, KST);
+        List<InventoryItem> items = inventoryItemRepository.findByStoreIdAndActiveAndNameContainingIgnoreCaseOrderByNameAscIdAsc(storeId, true, "");
+        if (items.isEmpty()) {
+            return new RefreshResult(0, 0);
+        }
+
+        // 품목 → (메뉴 → 메뉴 1개당 사용량)
+        Map<Long, Map<Long, BigDecimal>> usageByItem = new HashMap<>();
+        recipeService.baseUsageByMenu(storeId, at).forEach((menuId, usage) -> usage.forEach((itemId, qty) ->
+                usageByItem.computeIfAbsent(itemId, k -> new TreeMap<>()).put(menuId, qty)));
+
+        Set<Long> supplierIds = items.stream().map(InventoryItem::getDefaultSupplierId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, Integer> leadTimes = purchaseSupplierService.leadTimeDaysOf(storeId, supplierIds);
+
+        // 가장 긴 배송 기간 + 정기 검토까지, 그리고 소진 예상일을 볼 날 수만큼 예측을 한 번에 읽는다
+        int maxLead = leadTimes.values().stream().max(Comparator.naturalOrder()).orElse(0);
+        int horizon = Math.max(maxLead + InventoryPolicyCalculator.REVIEW_DAYS, InventoryPolicyCalculator.DEPLETION_DAYS);
+        Set<Long> menuIds = usageByItem.values().stream().flatMap(m -> m.keySet().stream()).collect(Collectors.toSet());
+        List<AgentForecastService.DailyForecast> rows = agentForecastService.dailyForecasts(storeId, menuIds, from, from.plusDays(horizon - 1L));
+        Map<Long, Map<LocalDate, DailyForecast>> forecastsByMenu = new HashMap<>();
+        for (AgentForecastService.DailyForecast row : rows) {
+            forecastsByMenu.computeIfAbsent(row.menuId(), k -> new HashMap<>())
+                    .put(row.targetDate(), new DailyForecast(row.predictedQty(), row.upperQty()));
+        }
+        Map<String, Object> forecastSource = forecastSource(rows);
+
+        int calculated = 0;
+        for (InventoryItem item : items) {
+            Map<Long, BigDecimal> usage = usageByItem.getOrDefault(item.getId(), Map.of());
+            Result result;
+            if (!usage.isEmpty() && item.getDefaultSupplierId() == null) {
+                result = Result.notCalculated(Reason.NO_SUPPLIER, at);
+            } else {
+                Integer leadTime = item.getDefaultSupplierId() == null ? null : leadTimes.get(item.getDefaultSupplierId());
+                result = InventoryPolicyCalculator.calculate(usage, forecastsByMenu, from, leadTime, at);
+            }
+            Map<String, Object> basis = new LinkedHashMap<>(result.basis());
+            if (basis.containsKey("forecastFrom")) {
+                basis.putAll(forecastSource);   // 예측을 본 품목에만: 어떤 예측(버전 · 기준 시각)으로 계산했는지
+            }
+            item.applyPolicy(result.reorderPoint(), result.targetQty(), basis);
+            if (result.calculated()) {
+                calculated++;
+            }
+        }
+        log.info("재고 운영 기준 산정 storeId={} 품목 {}개 중 {}개 산정 (기준일 {})", storeId, items.size(), calculated, from);
+        return new RefreshResult(calculated, items.size() - calculated);
+    }
+
+    /** 읽은 예측의 모델 버전 · 데이터 기준 시각 (가장 늦은 값). 예측이 없으면 빈 맵 */
+    private static Map<String, Object> forecastSource(List<AgentForecastService.DailyForecast> rows) {
+        Map<String, Object> source = new LinkedHashMap<>();
+        rows.stream().map(AgentForecastService.DailyForecast::modelVersion).filter(Objects::nonNull).findFirst()
+                .ifPresent(version -> source.put("forecastModelVersion", version));
+        rows.stream().map(AgentForecastService.DailyForecast::dataAsOf).filter(Objects::nonNull).max(Comparator.naturalOrder())
+                .ifPresent(asOf -> source.put("forecastDataAsOf", asOf.toString()));
+        return source;
+    }
+}
