@@ -23,9 +23,8 @@ import java.util.Map;
 
 /**
  * 재고 품목 (item 표). 원재료 · 포장재.
- * 지금은 품목 등록 · 수정에 필요한 칸만 매핑했다. 아래 칸은 쓰는 기능을 만들 때 추가한다.
- * - purchase_config: 거래처 · 발주 기능과 함께
- * default_supplier_id(주 거래처)는 재고 운영 기준(#118)이 배송 기간을 찾으려고 읽기 전용으로만 매핑했다 (지정하는 API 는 거래처 · 발주 기능에서).
+ * 주 거래처(default_supplier_id) · 구매 설정(purchase_config)은 품목 구매 설정 API(#189)가 changePurchaseSetting 으로만 바꾼다.
+ * 재고 운영 기준(#118)은 주 거래처로 배송 기간을 찾는다.
  * unit_cost 는 item_cost 단가 이력의 최신값 사본이다: 이력과 같은 트랜잭션에서 changeUnitCost 로만 바꾼다 (InventoryItemService).
  * 운영 기준(reorder_point · target_qty · policy_basis)은 매일 산정 작업이 applyPolicy 로만 바꾼다 (구현-3-3, #118). 품목 등록 · 수정 API 로는 받지 않는다.
  * DynamicUpdate: 바뀐 칸만 UPDATE 한다. 품목 수정(잠금 없이 읽음)과 운영 기준 산정이 겹쳐도 서로의 칸을 옛 값으로 덮어쓰지 않게 한다.
@@ -74,9 +73,12 @@ public class InventoryItem {
     @Column(name = "is_active", nullable = false)
     private boolean active;
 
-    /** 주 거래처. 없으면 null. 읽기 전용: 이 엔티티로 저장 · 수정할 때 이 칸은 건드리지 않는다 */
-    @Column(insertable = false, updatable = false)
+    /** 주 거래처 (같은 매장 거래처). 없으면 null */
     private Long defaultSupplierId;
+
+    /** 주 거래처 구매 설정: 지정 상품 · 가격 기준 · 대체 허용 조건. 없으면 null */
+    @JdbcTypeCode(SqlTypes.JSON)
+    private InventoryPurchaseConfig purchaseConfig;
 
     /** 발주 검토 기준 수량 (관리 단위): 추정 재고가 이 이하면 부족. null 이면 미산정 */
     @Column(precision = 19, scale = 3, insertable = false)
@@ -126,6 +128,12 @@ public class InventoryItem {
     /** 현재 단가 사본 갱신. 단가 이력(item_cost)에 같은 값을 남긴 뒤에 부른다 */
     public void changeUnitCost(BigDecimal unitCost) {
         this.unitCost = unitCost;
+    }
+
+    /** 품목 구매 설정 변경 (주 거래처 + 구매 설정, 통째로). 거래처가 같은 매장 것인지는 부르는 쪽이 확인한다 */
+    public void changePurchaseSetting(Long defaultSupplierId, InventoryPurchaseConfig purchaseConfig) {
+        this.defaultSupplierId = defaultSupplierId;
+        this.purchaseConfig = purchaseConfig;
     }
 
     /** 운영 기준 갱신 (매일 산정 작업만 부른다). 정하지 못했으면 두 수량을 null 로, 근거에 사유를 넣는다 */
