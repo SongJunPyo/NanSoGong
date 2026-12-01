@@ -54,6 +54,7 @@ class CouponSettings(CamelModel):
 class SalesPeriod(CamelModel):
     from_: date = Field(alias="from")           # from 은 Python 예약어라 from_ 로 쓴다
     to: date
+    received_days: int                          # 기간 중 판매를 받은 날 수. 기간 일수보다 적으면 판매량이 일부 날짜 것이다
 
 
 class CouponMenu(CamelModel):
@@ -62,6 +63,7 @@ class CouponMenu(CamelModel):
     category: str | None = None
     price: Decimal
     unit_cost: Decimal | None = None            # 메뉴 1개 원가. 모르면 None
+    max_unit_discount: Decimal | None = None    # 1개당 최대 할인 = (판매가 − 원가) × 50% (Spring 계산). 원가를 모르면 None
     recent_sales_qty: Decimal | None = None     # salesPeriod 동안의 판매 수량. 받지 못했으면 None
 
 
@@ -70,8 +72,21 @@ class ActiveCoupon(CamelModel):
     name: str
     valid_from: date
     valid_to: date
-    menu_ids: list[int] = []
+    menu_ids: list[int] | None = None           # None = 대상 불명 (예전 쿠폰이 글로만 적음, 충돌 판단에서 빠짐). 빈 목록 = 매장 전체
     days_of_week: list[DayOfWeek] = []          # 빈 목록 = 매일
+    time_ranges: list[TimeRange] = []           # 빈 목록 = 하루 종일
+
+
+class HourSales(CamelModel):
+    hour: int                                   # 한국 시간 0 ~ 23
+    orders: int
+    sales_amount: Decimal
+
+
+class WeekdaySales(CamelModel):
+    day_of_week: DayOfWeek
+    orders: int
+    sales_amount: Decimal
 
 
 class CouponBudget(CamelModel):
@@ -97,6 +112,8 @@ class CouponContext(CamelModel):
     coupon_settings: CouponSettings
     sales_period: SalesPeriod | None = None
     menus: list[CouponMenu]
+    sales_by_hour: list[HourSales] | None = None        # 0 ~ 23시 24줄. 판매를 받지 못했으면 None
+    sales_by_weekday: list[WeekdaySales] | None = None  # 첫 버전은 항상 None (요일별 집계 없음)
     active_coupons: list[ActiveCoupon] = []
     budget: CouponBudget
     precheck: CouponPrecheck
