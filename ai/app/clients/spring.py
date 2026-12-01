@@ -7,6 +7,7 @@
 
 from typing import Protocol
 
+from app.models.coupon import CouponCondition, CouponContext, CouponValidation
 from app.models.job import JobReport
 from app.models.new_menu import MenuSuggestContext, TrendResult
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
@@ -35,6 +36,14 @@ class SpringClient(Protocol):
 
     def validate_recipe(self, job_id: int, draft: RecipeDraft) -> RecipeValidation:
         """POST /internal/ai-jobs/{jobId}/recipe-drafts/validate"""
+        ...
+
+    def get_coupon_context(self, job_id: int) -> CouponContext:
+        """GET /internal/ai-jobs/{jobId}/coupon-context (쿠폰 제안)"""
+        ...
+
+    def validate_coupon(self, job_id: int, condition: CouponCondition) -> CouponValidation:
+        """POST /internal/ai-jobs/{jobId}/coupon-conditions/validate"""
         ...
 
     def save_suggestion(self, job_id: int, suggestion: SuggestionSave) -> SavedSuggestion:

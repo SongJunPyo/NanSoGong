@@ -30,13 +30,14 @@ LEFT JOIN LATERAL (
   ORDER BY (x.schedule_type = 'EXAM') DESC LIMIT 1
 ) AS sc ON true;
 
-INSERT INTO demand_forecast (store_id, menu_id, target_date, predicted_qty, lower_qty, upper_qty, model_version, drivers, created_at)
+INSERT INTO demand_forecast (store_id, menu_id, target_date, predicted_qty, lower_qty, upper_qty, model_version, drivers, created_at, data_as_of)
 SELECT t.store_id, t.menu_id, t.target_date,
        round(h.base * tf.factor, 2), round(h.base * tf.factor * 0.8, 2), round(h.base * tf.factor * 1.2, 2),
        'demo-seasonal-v1',
        jsonb_build_object('factors', jsonb_build_object('schedule', round(tf.factor - 1, 2)),
                           'scheduleIds', CASE WHEN tf.schedule_id IS NOT NULL THEN jsonb_build_array(tf.schedule_id) ELSE '[]'::jsonb END),
-       LEAST(t.target_date - 1, current_date) + time '05:00'           -- 전날 새벽에 예측한 것으로
+       LEAST(t.target_date - 1, current_date) + time '05:00',          -- 전날 새벽에 예측한 것으로
+       LEAST(t.target_date - 1, current_date) + time '05:00'           -- 입력 집계 시각도 같게
 FROM (SELECT m.store_id, m.menu_id, current_date + k AS target_date
       FROM menu m CROSS JOIN generate_series(-28, 13) AS k
       WHERE m.store_id IN (SELECT store_id FROM demo_s) AND m.menu_type = 'MENU') AS t

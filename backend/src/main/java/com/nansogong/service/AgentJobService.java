@@ -1,6 +1,9 @@
 package com.nansogong.service;
 
 import com.nansogong.dto.AgentJobReportRequest;
+import com.nansogong.dto.CouponConditionRequest;
+import com.nansogong.dto.CouponContextResponse;
+import com.nansogong.dto.CouponValidateResponse;
 import com.nansogong.dto.AgentJobResponse;
 import com.nansogong.dto.AgentJobReportResponse;
 import com.nansogong.dto.MenuImproveContextResponse;
@@ -57,6 +60,7 @@ public class AgentJobService {
     private final MenuSuggestService menuSuggestService;
     private final MenuImproveTargetService menuImproveTargetService;
     private final StoreService storeService;
+    private final CouponSuggestService couponSuggestService;   // 쿠폰은 service 로만 부른다
 
     /** 화면의 작업 진행 조회 (#82). 내 매장의 작업만. 다른 매장의 작업 번호는 없는 작업처럼 404 */
     @Transactional(readOnly = true)
@@ -129,6 +133,36 @@ public class AgentJobService {
     public MenuSuggestTrendResponse menuSuggestTrends(Long jobId, MenuSuggestTrendRequest request) {
         AgentJob job = requireNewMenuJob(jobId);
         return menuSuggestService.trends(job.getRequestedByMemberId(), job.getStoreId(), request);
+    }
+
+    /** #150 쿠폰 제안 맥락 (contracts/coupon-suggest/context.response.json): 쿠폰 제안 작업만 */
+    @Transactional(readOnly = true)
+    public CouponContextResponse couponContext(Long jobId) {
+        AgentJob job = requireCouponJob(jobId);
+        return couponSuggestService.context(job.getRequestedByMemberId(), job.getStoreId());
+    }
+
+    /** #150 쿠폰 조건 후보 검증 (contracts/coupon-suggest/validate.*.json). 저장하지 않는다 */
+    @Transactional(readOnly = true)
+    public CouponValidateResponse validateCouponCondition(Long jobId, CouponConditionRequest request) {
+        AgentJob job = requireCouponJob(jobId);
+        return couponSuggestService.validate(job.getRequestedByMemberId(), job.getStoreId(), request);
+    }
+
+    /** 쿠폰 제안 작업이고, 진행 중이고, 요청한 사장님이 있어야 한다 (사장님이 화면에서 시작한다, #151) */
+    private AgentJob requireCouponJob(Long jobId) {
+        AgentJob job = agentJobRepository.findById(jobId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "AI 작업을 찾을 수 없습니다"));
+        if (job.getJobType() != AgentJobType.COUPON_SUGGEST) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "쿠폰 제안 작업이 아닙니다: " + job.getJobType());
+        }
+        if (!job.isActive()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 끝난 작업입니다: " + job.getStatus());
+        }
+        if (job.getRequestedByMemberId() == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "요청한 사용자가 없는 쿠폰 제안 작업입니다");
+        }
+        return job;
     }
 
     private AgentJob requireNewMenuJob(Long jobId) {
