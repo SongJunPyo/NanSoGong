@@ -33,6 +33,7 @@ public record InventoryPurchaseSettingRequest(
             @Size(max = 100) String productRef,
             @Size(max = 500) @Pattern(regexp = "\\s*(https?://\\S+)?\\s*") String productUrl,
             @Size(max = 100) String optionId,
+            @Size(max = 100) String searchKeyword,
             @PositiveOrZero @Digits(integer = 15, fraction = 4) BigDecimal maxUnitPrice,
             @DecimalMin("0") @DecimalMax("1") @Digits(integer = 1, fraction = 4) BigDecimal allowedPriceIncreaseRate,
             @Valid Substitutes substitutes
@@ -41,8 +42,9 @@ public record InventoryPurchaseSettingRequest(
         public InventoryPurchaseConfig toModel() {
             InventoryPurchaseConfig.Substitutes subs = substitutes == null ? null : substitutes.toModel();
             InventoryPurchaseConfig config = new InventoryPurchaseConfig(strip(productRef), strip(productUrl), strip(optionId),
-                    maxUnitPrice, allowedPriceIncreaseRate, subs);
-            return config.hasProduct() || maxUnitPrice != null || allowedPriceIncreaseRate != null || subs != null ? config : null;
+                    strip(searchKeyword), maxUnitPrice, allowedPriceIncreaseRate, subs);
+            return config.hasProduct() || config.searchKeyword() != null || maxUnitPrice != null
+                    || allowedPriceIncreaseRate != null || subs != null ? config : null;
         }
     }
 

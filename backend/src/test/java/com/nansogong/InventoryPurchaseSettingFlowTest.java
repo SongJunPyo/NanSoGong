@@ -41,7 +41,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * 품목 구매 설정 흐름 (#189): 주 거래처 + 구매 설정을 저장 · 조회 · 비우기를 실제 DB(Testcontainers)로 확인한다.
- * 다른 매장 거래처 400, 지정 상품만 있고 거래처 없음 400, 잘못된 설정 400, 다른 매장 403 · 404, JSONB 키 모양, 운영 기준의 배송 기간 연결.
+ * 다른 매장 거래처 400, 지정 상품만 있고 거래처 없음 400, 잘못된 설정 400, 다른 매장 403 · 404, JSONB 키 모양, 운영 기준의 배송 기간 연결,
+ * 주문 방법 (단골 가게 연락처 · 쇼핑몰 검색어).
  *
  * 예) 우유: ○○유통(쇼핑몰, 배송 2일) · 상품 P-1001 · 1ml 당 최대 3원 · 가격 상승 10% 까지 · 대체는 냉장 우유 1L 만
  */
@@ -146,7 +147,7 @@ class InventoryPurchaseSettingFlowTest {
 
         // 모든 칸이 빈 설정도 지운 것으로 본다
         putSetting("""
-                {"purchaseConfig": {"productRef": "  ", "substitutes": {"brands": []}}}""")
+                {"purchaseConfig": {"productRef": "  ", "searchKeyword": " ", "substitutes": {"brands": []}}}""")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.defaultSupplierId").doesNotExist())
                 .andExpect(jsonPath("$.supplierName").doesNotExist())
@@ -160,6 +161,36 @@ class InventoryPurchaseSettingFlowTest {
                 {"purchaseConfig": {"maxUnitPrice": 2.5}}""")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.purchaseConfig.maxUnitPrice").value(2.5));
+    }
+
+    @Test
+    void 단골_가게는_연락처를_쇼핑몰은_검색어를_돌려준다() throws Exception {
+        // 단골 가게: 직접 주문(MANUAL) + 전화번호 → 부족할 때 화면이 전화번호를 보여 준다
+        Long shopId = purchaseSupplierRepository.saveAndFlush(
+                PurchaseSupplier.register(storeId, "동네우유상회", PurchaseOrderChannel.MANUAL, "010-1234-5678", 0)).getId();
+        putSetting("""
+                {"defaultSupplierId": %d}""".formatted(shopId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderChannel").value("MANUAL"))
+                .andExpect(jsonPath("$.contact").value("010-1234-5678"))
+                .andExpect(jsonPath("$.purchaseConfig").doesNotExist());
+
+        // 온라인 쇼핑몰 + 상품 주소 없음 → 검색어로 최저가를 찾는다 (앞뒤 공백은 지운다)
+        putSetting("""
+                {"defaultSupplierId": %d, "purchaseConfig": {"searchKeyword": " 서울우유 1L ", "maxUnitPrice": 3}}""".formatted(supplierId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderChannel").value("BROWSER"))
+                .andExpect(jsonPath("$.contact").doesNotExist())
+                .andExpect(jsonPath("$.purchaseConfig.searchKeyword").value("서울우유 1L"))
+                .andExpect(jsonPath("$.purchaseConfig.productUrl").doesNotExist());
+        assertThat((String) row().get("config")).contains("\"searchKeyword\": \"서울우유 1L\"");
+
+        // 검색어는 지정 상품이 아니라 주 거래처 없이도 저장된다 (대안을 찾을 때도 쓴다)
+        putSetting("""
+                {"purchaseConfig": {"searchKeyword": "서울우유 1L"}}""")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.defaultSupplierId").doesNotExist())
+                .andExpect(jsonPath("$.purchaseConfig.searchKeyword").value("서울우유 1L"));
     }
 
     @Test
@@ -200,6 +231,7 @@ class InventoryPurchaseSettingFlowTest {
                 "{\"productUrl\": \"ftp://shop.example.com/p/1\"}", // http · https 만
                 "{\"productUrl\": \"shop.example.com\"}",
                 "{\"productRef\": \"" + "P".repeat(101) + "\"}",
+                "{\"searchKeyword\": \"" + "가".repeat(101) + "\"}",
                 "{\"substitutes\": {\"storageTypes\": [\"HOT\"]}}",  // 없는 보관 방식
                 "{\"substitutes\": {\"brands\": [\"  \"]}}")) {      // 빈 브랜드 이름
             putSetting("{\"defaultSupplierId\": " + supplierId + ", \"purchaseConfig\": " + config + "}")

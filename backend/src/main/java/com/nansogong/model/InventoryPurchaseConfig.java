@@ -15,6 +15,7 @@ import java.util.List;
  * @param productRef               주 거래처의 지정 상품 코드. 예) P-1001
  * @param productUrl               지정 상품 주소 (http · https)
  * @param optionId                 지정 상품의 옵션
+ * @param searchKeyword            지정 상품이 없거나 쓸 수 없을 때 쇼핑몰에서 찾을 검색어. 비우면 품목명으로 찾는다. 예) 서울우유 1L
  * @param maxUnitPrice             관리 단위 1당 최대 가격 (원, 소수 넷째 자리까지). 예) 우유 1ml 당 3원
  * @param allowedPriceIncreaseRate 허용 가격 상승률 (0 ~ 1). 예) 0.1 = 10% 까지
  * @param substitutes              대체 허용 조건. null 이면 정하지 않음
@@ -24,6 +25,7 @@ public record InventoryPurchaseConfig(
         String productRef,
         String productUrl,
         String optionId,
+        String searchKeyword,
         BigDecimal maxUnitPrice,
         BigDecimal allowedPriceIncreaseRate,
         Substitutes substitutes
