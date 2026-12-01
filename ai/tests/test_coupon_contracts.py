@@ -1,0 +1,141 @@
+"""contracts/coupon-suggest/ 예시 JSON 으로 쿠폰 제안 계약을 확인한다 (#168, docs/rules/ai.md 계약 테스트).
+
+Spring 쪽(#150)도 같은 파일로 Java 계약 테스트를 만든다. 칸 이름이 한쪽만 바뀌면 여기서 실패한다.
+"""
+
+import json
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from app.models.coupon import (
+    ActiveCoupon,
+    CouponBudget,
+    CouponCalculated,
+    CouponCondition,
+    CouponContext,
+    CouponIssue,
+    CouponMenu,
+    CouponMenuCalc,
+    CouponPrecheck,
+    CouponSettings,
+    CouponValidation,
+    SalesPeriod,
+    TimeRange,
+)
+
+CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "coupon-suggest"
+
+
+def load(name: str) -> dict:
+    return json.loads((CONTRACTS / name).read_text(encoding="utf-8"))
+
+
+def json_names(model) -> set[str]:
+    """모델 칸의 JSON 이름(camelCase) 목록."""
+    return {field.alias or name for name, field in model.model_fields.items()}
+
+
+def test_context_example_has_same_fields_as_python_models():
+    example = load("context.response.json")
+    context = CouponContext.model_validate(example)
+
+    # 이름이 다른 칸은 Pydantic 이 조용히 무시하므로, 예시와 모델의 칸 이름이 같아야 한다
+    assert set(example) == json_names(CouponContext)
+    assert set(example["couponSettings"]) == json_names(CouponSettings)
+    assert set(example["salesPeriod"]) == json_names(SalesPeriod)
+    assert set(example["budget"]) == json_names(CouponBudget)
+    assert set(example["precheck"]) == json_names(CouponPrecheck)
+    # 빈 목록이면 all() 이 아무것도 확인하지 않고 통과하므로, 예시에 항목이 있는지 먼저 본다
+    for key, model in [("menus", CouponMenu), ("activeCoupons", ActiveCoupon)]:
+        assert example[key] and all(set(row) == json_names(model) for row in example[key])
+    hours = example["couponSettings"]["excludedHours"]
+    assert hours and all(set(row) == json_names(TimeRange) for row in hours)
+
+    assert context.coupon_settings.readjust_limit == 2
+    assert context.precheck.ok is True
+    assert context.base_suggestion is None
+
+
+def test_unknown_cost_and_sales_stay_none_not_zero():
+    context = CouponContext.model_validate(load("context.response.json"))
+    strawberry = next(menu for menu in context.menus if menu.menu_id == 13)
+
+    assert strawberry.unit_cost is None
+    assert strawberry.recent_sales_qty is None
+
+
+def test_validate_request_is_exactly_what_python_sends():
+    example = load("validate.request.json")
+
+    sent = CouponCondition.model_validate(example).model_dump(mode="json")
+
+    assert sent == example                      # 칸 이름 · 날짜 모양 · Decimal 문자열까지 같다
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"menuIds": []},                        # 적용 메뉴 없음
+        {"discountValue": "0"},                 # 할인 0
+        {"issueQty": 0},
+        {"discountType": "FREE"},
+        {"timeRanges": [{"start": "25:00", "end": "26:00"}]},
+        {"name": "   "},
+        {"reason": "   "},
+        {"menuIds": [10, 10]},                  # 같은 메뉴 두 번
+        {"menuIds": [-1]},
+        {"discountType": "RATE", "discountValue": "150"},
+        {"discountValue": "499.5"},             # 정액은 원 단위
+        {"validFrom": "2026-12-13", "validTo": "2026-12-07"},
+        {"timeRanges": [{"start": "22:00", "end": "02:00"}]},   # 자정을 넘는 구간
+    ],
+)
+def test_condition_rejects_values_spring_would_reject(change):
+    with pytest.raises(ValidationError):
+        CouponCondition.model_validate({**load("validate.request.json"), **change})
+
+
+def test_condition_accepts_boundary_values():
+    base = load("validate.request.json")
+
+    CouponCondition.model_validate({**base, "discountType": "RATE", "discountValue": "100"})
+    CouponCondition.model_validate({**base, "validFrom": "2026-12-07", "validTo": "2026-12-07"})    # 하루짜리
+    CouponCondition.model_validate({**base, "timeRanges": []})                                      # 하루 종일
+
+
+@pytest.mark.parametrize("name", ["validate.valid.response.json", "validate.invalid.response.json"])
+def test_validate_response_examples_have_same_fields_as_python_models(name):
+    example = load(name)
+    validation = CouponValidation.model_validate(example)
+
+    assert set(example) == json_names(CouponValidation)
+    assert set(example["calculated"]) == json_names(CouponCalculated)
+    assert all(set(menu) == json_names(CouponMenuCalc) for menu in example["calculated"]["menus"])
+    assert all(set(issue) == json_names(CouponIssue) for issue in example["issues"])
+    assert validation.valid is (not validation.issues)
+
+
+def test_invalid_response_without_calculation_still_gives_issues():
+    example = {**load("validate.invalid.response.json"), "calculated": None}
+
+    assert CouponValidation.model_validate(example).issues
+
+
+def test_valid_response_numbers_are_decimal():
+    menu = CouponValidation.model_validate(load("validate.valid.response.json")).calculated.menus[0]
+
+    assert menu.coupon_price == menu.price - menu.discount_amount == Decimal("4000")
+    assert menu.margin_rate == Decimal("66.3")
+
+
+def test_invalid_response_keeps_unknown_cost_and_negative_budget():
+    validation = CouponValidation.model_validate(load("validate.invalid.response.json"))
+    unknown = next(menu for menu in validation.calculated.menus if menu.menu_id == 13)
+
+    assert {issue.code for issue in validation.issues} == {"LOW_MARGIN", "COST_UNKNOWN", "OVER_BUDGET"}   # 비어 있지 않음도 확인
+    assert unknown.unit_cost is None and unknown.margin_rate is None
+    assert validation.calculated.budget_remaining_after == Decimal("-20000")
+    assert next(issue for issue in validation.issues if issue.code == "OVER_BUDGET").menu_id is None
