@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  aiFailureMessage, groupByTemperature, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
+  aiFailureMessage, draftUnitNote, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
   sameRecipe, toMenuRequest, validateMenuDraft, validateRecipeRows,
 } from './menuModel.js'
 
@@ -119,4 +119,76 @@ test('AI 실패 코드와 초안 줄 이유는 사장님이 할 일로 안내한
   assert.match(row.note, /관리 단위와 맞지 않는/)
   assert.equal(row.unit, 'G')
   assert.equal(row.quantity, 20)
+})
+
+test('신메뉴 추천 → 메뉴 추가 폼: 매장 재료만 품목이 채워지고 판매가는 서버 추천 판매가', () => {
+  const detail = {
+    menuName: '뱅쇼', category: '음료', suggestedPrice: 6500,
+    lines: [
+      { itemId: 7, itemName: '포도주스', quantity: 200, unit: 'ML', ok: true, reason: null },
+      { itemId: null, itemName: '시나몬', quantity: 2, unit: 'G', ok: true, reason: 'NEW_ITEM' },
+    ],
+  }
+  const rows = rowsFromSuggestion(detail)
+  assert.deepEqual(rows.map((row) => [row.itemId, row.quantity, row.unit]), [[7, 200, 'ML'], [null, 2, 'G']])
+  assert.equal(rows[0].note, '')
+  assert.match(rows[1].note, /새 재료/)
+  const draft = suggestionDraft(detail, [{ name: '음료', group: 'DRINK', seasonal: false }])
+  assert.equal(draft.name, '뱅쇼')
+  assert.equal(draft.category, '음료')
+  assert.equal(draft.price, 6500)
+  assert.equal(suggestionDraft({ ...detail, suggestedPrice: null }, []).price, '')     // 원가를 모르면 비워 둔다 (0원 아님)
+})
+
+test('트렌드 근거는 키워드마다 12주 전 · 최근 · 최고 상대 관심도로 요약하고 조회 못 함을 구분한다', () => {
+  assert.equal(trendSummary(null), null)
+  assert.deepEqual(trendSummary({ available: false, reason: 'NOT_CONFIGURED' }), { available: false, reason: 'NOT_CONFIGURED', rows: [] })
+  const summary = trendSummary({ available: true, mock: true, startDate: '2026-09-07', endDate: '2026-11-29',
+    results: [{ keyword: '뱅쇼', data: [{ period: '2026-09-07', ratio: 12.5 }, { period: '2026-10-05', ratio: 100 }, { period: '2026-11-23', ratio: 64 }] }] })
+  assert.deepEqual(summary.rows, [{ keyword: '뱅쇼', first: 12.5, latest: 64, peak: 100 }])
+  assert.equal(summary.mock, true)
+  assert.equal(seasonOf('2026-12-01'), '겨울')
+  assert.equal(seasonOf('2026-04-10'), '봄')
+  assert.equal(seasonOf(null), null)
+})
+
+test('목표 원가율: 두 자리 이내 값은 부동소수 오차 없이 통과하고, 범위 · 자릿수 밖은 막는다', () => {
+  for (const ok of ['20.1', '20.15', '0.29', '0.01', '30', '100', '100.00', ' 25.5 ']) assert.equal(targetCostRateError(ok), '', ok)
+  // 0.01 ~ 100 사이 두 자리 값 10,000개 모두 통과 (예전 검사식은 1,146개를 막았다)
+  for (let cents = 1; cents <= 10000; cents += 1) assert.equal(targetCostRateError((cents / 100).toFixed(2)), '')
+  for (const bad of ['', '0', '0.00', '-1', '100.01', '101', '20.123', '1e1', 'abc', '1000', null]) assert.notEqual(targetCostRateError(bad), '', String(bad))
+})
+
+test('신메뉴 추천 실패 문구는 레시피 초안 문구와 따로 쓴다', () => {
+  assert.match(newMenuFailureMessage('INSUFFICIENT_DATA'), /신메뉴/)
+  assert.match(newMenuFailureMessage('GENERATION_FAILED'), /다시 추천받아/)
+  assert.doesNotMatch(newMenuFailureMessage('GENERATION_FAILED'), /재료를 직접 입력/)
+  assert.match(newMenuFailureMessage('UNKNOWN'), /신메뉴를 추천하지 못했어요/)
+})
+
+test('새 재료 줄은 AI 초안 수량 · 단위를 기억하고, 단위가 다른 품목을 고르면 안내를 남긴다', () => {
+  const [found, fresh] = rowsFromSuggestion({ lines: [
+    { itemId: 3, itemName: '우유', quantity: 200, unit: 'ML', ok: true, reason: null },
+    { itemId: null, itemName: '연유', quantity: 1, unit: 'L', ok: true, reason: 'NEW_ITEM' },
+  ] })
+  assert.equal(found.draftUnit, undefined)
+  assert.deepEqual([fresh.draftQuantity, fresh.draftUnit], [1, 'L'])
+  assert.match(draftUnitNote(fresh, { unit: 'ML' }), /AI 초안은 1.*ml/i)
+  assert.equal(draftUnitNote(fresh, { unit: 'L' }), '')
+  assert.equal(draftUnitNote(found, { unit: 'G' }), '')
+})
+
+test('트렌드 요약은 조회 시각을 함께 준다', () => {
+  assert.equal(trendSummary({ available: true, fetchedAt: '2026-11-30T01:00:00Z', results: [] }).fetchedAt, '2026-11-30T01:00:00Z')
+  assert.equal(trendSummary({ available: true, results: [] }).fetchedAt, null)
+})
+
+test('트렌드 조회 시각은 한국 시간으로, 원가율 반올림 안내는 목표와 다를 때만', () => {
+  assert.equal(fetchedAtText('2026-11-30T01:00:00Z'), '11월 30일 10:00 조회')
+  assert.equal(fetchedAtText('2026-11-30T15:05:00Z'), '12월 1일 00:05 조회')
+  assert.equal(fetchedAtText(null), '')
+  assert.equal(suggestedCostRateNote({ suggestedCostRate: 30, targetCostRate: 30 }), '')
+  assert.equal(suggestedCostRateNote({ suggestedCostRate: '30.0', targetCostRate: '30.00' }), '')
+  assert.match(suggestedCostRateNote({ suggestedCostRate: 29.6, targetCostRate: 30 }), /반올림/)
+  assert.equal(suggestedCostRateNote({ suggestedCostRate: null, targetCostRate: 30 }), '')
 })
