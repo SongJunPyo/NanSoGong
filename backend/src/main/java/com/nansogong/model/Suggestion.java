@@ -126,6 +126,27 @@ public class Suggestion {
         return s;
     }
 
+    /**
+     * 서버 규칙이 만든 새 버전 (검토 대기). 재고 부족 알림(#142)처럼 LLM 없이 서버가 판단한 제안.
+     * change_source 에 서버 규칙용 값이 없어 첫 버전은 AI_GENERATED, 이후 버전은 REANALYZED 로 둔다 (evidence 에 서버 규칙이라고 적는다)
+     */
+    public static Suggestion createByRule(Long storeId, String workflowKey, int version, Long parentSuggestionId,
+                                          SuggestionType type, SuggestionUrgency urgency, int priority, String title, String summary,
+                                          Map<String, Object> payload, Map<String, Object> evidence, LocalDate businessDate) {
+        Suggestion s = createByAi(storeId, workflowKey, version, parentSuggestionId, type, priority, title, summary,
+                payload, evidence, null, businessDate, null);
+        s.changeSource = version == 1 ? SuggestionChangeSource.AI_GENERATED : SuggestionChangeSource.REANALYZED;
+        s.urgency = urgency;
+        return s;
+    }
+
+    /** 아직 결정 전인 버전이면 만료 처리 (재고 부족이 풀린 알림 등). 결정된 버전은 그대로 둔다 */
+    public void expireIfUndecided() {
+        if (status == SuggestionStatus.PENDING || status == SuggestionStatus.ON_HOLD || status == SuggestionStatus.NEEDS_FIX) {
+            status = SuggestionStatus.EXPIRED;
+        }
+    }
+
     /** 이 메뉴 제안으로 앱 메뉴를 추가했다 (신메뉴 추천 '메뉴 추가하기', #133). 한 제안에 한 번만: 이미 있으면 부르는 쪽이 막는다 */
     public void markMenuAdded(Long menuId) {
         this.addedMenuId = menuId;

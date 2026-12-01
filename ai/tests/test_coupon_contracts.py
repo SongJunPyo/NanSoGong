@@ -54,8 +54,7 @@ def test_context_example_has_same_fields_as_python_models():
     for key, model in [
         ("menus", CouponMenu),
         ("activeCoupons", ActiveCoupon),
-        ("salesByHour", HourSales),
-        ("salesByWeekday", WeekdaySales),
+        ("salesByHour", HourSales),                                     # salesByWeekday 는 첫 버전 예시가 null 이라 빠진다
     ]:
         assert example[key] and all(set(row) == json_names(model) for row in example[key])
     hours = example["couponSettings"]["excludedHours"]
@@ -81,13 +80,21 @@ def test_max_unit_discount_is_half_of_unit_profit_rounded_down():
             assert menu.max_unit_discount == ((menu.price - menu.unit_cost) / 2).to_integral_value(rounding="ROUND_FLOOR")
 
 
-def test_sales_by_hour_and_weekday_cover_the_same_period():
+def test_sales_by_hour_has_24_rows_and_weekday_is_not_provided_yet():
     context = CouponContext.model_validate(load("context.response.json"))
 
     assert [row.hour for row in context.sales_by_hour] == list(range(24))
-    assert [row.day_of_week for row in context.sales_by_weekday] == ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
-    assert sum(r.orders for r in context.sales_by_hour) == sum(r.orders for r in context.sales_by_weekday)
-    assert sum(r.sales_amount for r in context.sales_by_hour) == sum(r.sales_amount for r in context.sales_by_weekday)
+    assert context.sales_by_weekday is None                             # 첫 버전은 요일별 집계가 없다 (= 자료 없음)
+    assert context.sales_period.received_days == 28
+
+
+def test_weekday_row_shape_matches_readme():
+    # 예시가 null 이라 칸 이름을 README 모양({ dayOfWeek, orders, salesAmount })으로 확인한다.
+    # Spring 이 요일별 집계를 채우면 context.response.json 에 실제 줄을 넣고 위 칸 이름 비교에 더한다
+    row = {"dayOfWeek": "MON", "orders": 0, "salesAmount": 0}
+
+    assert set(row) == json_names(WeekdaySales)
+    assert WeekdaySales.model_validate(row).model_dump(mode="json")["dayOfWeek"] == "MON"
 
 
 def test_context_without_sales_breakdown_still_reads_as_unknown():

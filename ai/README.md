@@ -1,7 +1,7 @@
 # ai — AI 서비스 (Python · FastAPI)
 
 Spring 이 부르는 **내부용 AI 서버**입니다. Spring 이 작업(`jobId`)을 넘기면 접수만 하고 바로 답하고, 워커가 LangGraph 그래프를 돌려 진행 · 결과를 Spring 에 보고합니다.
-지금 붙어 있는 작업은 레시피 초안(`RECIPE_DRAFT`)과 신메뉴 추천(`NEW_MENU_SUGGEST`)입니다. 레시피 초안은 실제 Spring 내부 API(PR #56)와 가짜 LLM 으로 이어서 돌려 봤습니다 (정상 · 검증 실패 · 401 뒤 재시도). 신메뉴 추천은 실제 Spring 내부 API 와 실제 OpenAI(`gpt-5-nano`)로 정상 2건(조건 없음 · 조건 있음)을 돌려 봤습니다. 실제 Claude 호출과 실제 LangSmith 추적은 아직 확인하지 않았습니다. Spring 은 레시피 초안 작업만 시작해 Python 을 부릅니다 (`AgentJobStartService`). 신메뉴 추천은 Spring 시작 코드가 아직 없어서 `POST /jobs` 를 직접 불러 작업을 넣습니다.
+지금 붙어 있는 작업은 레시피 초안(`RECIPE_DRAFT`)과 신메뉴 추천(`NEW_MENU_SUGGEST`)입니다. 레시피 초안은 실제 Spring 내부 API(PR #56)와 가짜 LLM 으로 이어서 돌려 봤습니다 (정상 · 검증 실패 · 401 뒤 재시도). 신메뉴 추천은 실제 Spring 내부 API 와 실제 OpenAI(`gpt-5-nano`)로 정상 2건(조건 없음 · 조건 있음)을 돌려 봤습니다 (그때 입력 칸 이름은 지금의 `focus` 가 아니라 `condition`). 실제 Claude 호출과 실제 LangSmith 추적은 아직 확인하지 않았습니다. Spring 은 레시피 초안 작업만 시작해 Python 을 부릅니다 (`AgentJobStartService`). 신메뉴 추천은 Spring 시작 코드가 아직 없어서 `POST /jobs` 를 직접 불러 작업을 넣습니다.
 수요예측 API(`POST /forecast`)도 있습니다. 작업이 아니라 바로 계산해서 돌려주고, 지금은 임시 예측기(`placeholder-ma`)입니다.
 
 ## 실행 명령
@@ -106,7 +106,7 @@ pytest
 | `jobType` | `input` | 실패 코드 (`errorCode`) |
 |---|---|---|
 | `RECIPE_DRAFT` | `{ "menuName": "딸기라떼" }` (필수, 100자) | `VALIDATION_FAILED` · `GENERATION_FAILED` |
-| `NEW_MENU_SUGGEST` | `{ "condition": "여름 음료" }` (선택, 200자). 🚨 칸 이름은 Python 이 정한 것이다. Spring 이 작업 시작을 만들 때 이 이름으로 보낸다 (모르는 칸은 버려진다) | 위 둘 + `INSUFFICIENT_DATA` (매장 품목 부족, 기준은 아래 링크) |
+| `NEW_MENU_SUGGEST` | `{ "focus": "겨울 따뜻한 음료" }` (선택, 100자). #133 에 정한 이름이다. Spring 구현 · `contracts/` 계약 테스트는 아직 없다 (모르는 칸은 버려진다) | 위 둘 + `INSUFFICIENT_DATA` (매장 품목 부족, 기준은 아래 링크) |
 
 모든 작업 공통 실패 코드: `SPRING_REJECTED` · `RETRY_EXHAUSTED`. 신메뉴 추천 규칙은 [AI 규칙 신메뉴 추천](../docs/rules/ai.md#신메뉴-추천).
 

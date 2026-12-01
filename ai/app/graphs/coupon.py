@@ -87,6 +87,26 @@ def _hours(ranges: list[TimeRange]) -> str:
     return ", ".join(f"{r.start}~{r.end}" for r in ranges) or "종일"
 
 
+def _cap(amount) -> str:
+    """메뉴 1개 할인 상한. 0원은 마진이 없어 할인할 수 없는 메뉴다."""
+    return "0원 (할인 불가)" if amount == 0 else _won(amount)
+
+
+def _coupon_menus(menu_ids: list[int] | None, names: dict[int, str]) -> str:
+    if menu_ids is None:                        # 예전 쿠폰이 글로만 적어 대상을 모름. Spring 도 충돌 판단에서 뺀다 (계약)
+        return "대상 불명"
+    # 빈 목록 = 매장 전체 메뉴. 목록에 없는 번호를 그대로 적으면 고를 수 있는 menuId 로 오해한다
+    return ", ".join(names.get(i, f"메뉴 {i}(목록에 없음)") for i in menu_ids) or "전체 메뉴"
+
+
+def _period_text(period) -> str:
+    if period is None:
+        return "기간 모름"
+    days = (period.to - period.from_).days + 1
+    partial = "" if period.received_days >= days else f", {days}일 중 {period.received_days}일만 받은 일부 자료"
+    return f"{period.from_} ~ {period.to}{partial}"
+
+
 def build_prompt(
     context: CouponContext,
     previous: CouponCondition | None = None,
@@ -97,7 +117,7 @@ def build_prompt(
     settings = context.coupon_settings
     names = {m.menu_id: m.name for m in context.menus}
     menus = "\n".join(
-        f"{m.menu_id} | {m.name} | {m.category or '분류 없음'} | {_won(m.price)} | {_won(m.max_unit_discount)} | "
+        f"{m.menu_id} | {m.name} | {m.category or '분류 없음'} | {_won(m.price)} | {_cap(m.max_unit_discount)} | "
         f"{'모름' if m.recent_sales_qty is None else f'{m.recent_sales_qty}개'}"
         f" | {'제외' if m.menu_id in settings.excluded_menu_ids else ''}"
         for m in context.menus
@@ -106,11 +126,10 @@ def build_prompt(
     by_weekday = "\n".join(f"{r.day_of_week} | {r.orders} | {_won(r.sales_amount)}" for r in context.sales_by_weekday or []) or NO_DATA
     coupons = "\n".join(
         f"{c.name} | {c.valid_from} ~ {c.valid_to} | "
-        f"{', '.join(names.get(i, str(i)) for i in c.menu_ids) or '전체 메뉴'} | "    # 빈 목록 = 매장 전체 메뉴 (계약)
+        f"{_coupon_menus(c.menu_ids, names)} | "
         f"{', '.join(c.days_of_week) or '매일'} | {_hours(c.time_ranges)}"
         for c in context.active_coupons
     ) or "(없음)"
-    period = context.sales_period
     feedback = ""
     if previous is not None and validation is not None:
         problems = "\n".join(
@@ -141,7 +160,7 @@ def build_prompt(
         budget=_won(context.budget.remaining_amount),
         excluded_hours=_hours(settings.excluded_hours) if settings.excluded_hours else "없음",
         menus=menus,
-        sales_period=f"{period.from_} ~ {period.to}" if period else "기간 모름",
+        sales_period=_period_text(context.sales_period),
         sales_by_hour=by_hour,
         sales_by_weekday=by_weekday,
         active_coupons=coupons,

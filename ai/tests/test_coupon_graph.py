@@ -20,7 +20,7 @@ from app.graphs.coupon import (
     build_coupon_graph,
     build_prompt,
 )
-from app.models.coupon import CouponCondition, CouponContext, CouponValidation
+from app.models.coupon import CouponCondition, CouponContext, CouponValidation, WeekdaySales
 from app.models.suggestion import SavedSuggestion, SuggestionSave
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "coupon-suggest"
@@ -235,7 +235,9 @@ def test_prompt_shows_caps_and_unknowns_instead_of_zero():
     assert "12 | 아메리카노 | 커피 | 4,000원 | 1,550원 | 610개 | 제외" in prompt
     assert "월 예산: 100,000원 (이번 달 2026-12 남은 예산: 70,000원)" in prompt
     assert "제외 시간대: 12:00~13:00" in prompt
-    assert "14시 | 52 | 239,200원" in prompt and "SAT | 192 | 873,600원" in prompt
+    assert "14시 | 18 | 81,000원" in prompt
+    assert "요일별 판매 (2026-11-03 ~ 2026-11-30, 요일 | 주문 수 | 매출)\n(자료 없음)" in prompt   # 첫 버전은 요일별이 null
+    assert "일만 받은 일부 자료" not in prompt                               # 28일을 모두 받았다
     assert "주말 아침 아메리카노 | 2026-12-05 ~ 2026-12-06 | 아메리카노 | SAT, SUN | 08:00~11:00" in prompt
     assert "1350" not in prompt and "1,350" not in prompt                   # 원가 원본은 보내지 않는다
     assert "이전 조건" not in prompt                                         # 첫 조건에는 수정 요청이 없다
@@ -246,7 +248,16 @@ def test_prompt_says_no_data_when_breakdown_is_missing():
 
     prompt = build_prompt(context, today=date(2026, 12, 1))
 
-    assert prompt.count("(자료 없음)") == 2
+    assert "시간대별 판매 (2026-11-03 ~ 2026-11-30, 시 | 주문 수 | 매출)\n(자료 없음)" in prompt
+    assert "요일별 판매 (2026-11-03 ~ 2026-11-30, 요일 | 주문 수 | 매출)\n(자료 없음)" in prompt
+
+
+def test_prompt_shows_weekday_sales_when_provided():
+    rows = [WeekdaySales(day_of_week="SAT", orders=192, sales_amount=873600)]
+
+    prompt = build_prompt(CONTEXT.model_copy(update={"sales_by_weekday": rows}), today=date(2026, 12, 1))
+
+    assert "SAT | 192 | 873,600원" in prompt
 
 
 def test_prompt_treats_empty_coupon_menus_as_whole_store():
@@ -256,11 +267,36 @@ def test_prompt_treats_empty_coupon_menus_as_whole_store():
     assert "| 전체 메뉴 | 매일 | 종일" in build_prompt(context, today=date(2026, 12, 1))
 
 
+def test_prompt_marks_coupon_with_unknown_menus():
+    coupon = CONTEXT.active_coupons[0].model_copy(update={"menu_ids": None})   # 예전 쿠폰이 "디저트 전체"처럼 글로만 적음
+    context = CONTEXT.model_copy(update={"active_coupons": [coupon]})
+
+    assert "| 대상 불명 | SAT, SUN |" in build_prompt(context, today=date(2026, 12, 1))
+
+
+def test_prompt_marks_coupon_menu_missing_from_menu_list():
+    coupon = CONTEXT.active_coupons[0].model_copy(update={"menu_ids": [15]})   # 판매 중지 등으로 메뉴 목록에 없음
+    context = CONTEXT.model_copy(update={"active_coupons": [coupon]})
+
+    assert "| 메뉴 15(목록에 없음) |" in build_prompt(context, today=date(2026, 12, 1))
+
+
+def test_prompt_marks_zero_cap_and_partial_sales():
+    menus = [CONTEXT.menus[0].model_copy(update={"max_unit_discount": 0}), *CONTEXT.menus[1:]]   # 마진이 없는 메뉴
+    period = CONTEXT.sales_period.model_copy(update={"received_days": 20})
+    context = CONTEXT.model_copy(update={"menus": menus, "sales_period": period})
+
+    prompt = build_prompt(context, today=date(2026, 12, 1))
+
+    assert "10 | 카페라떼 | 커피 | 4,500원 | 0원 (할인 불가) | " in prompt
+    assert "메뉴 (판매 수량 기간: 2026-11-03 ~ 2026-11-30, 28일 중 20일만 받은 일부 자료 /" in prompt   # 판매 수량 옆에서도 보인다
+
+
 def test_revise_prompt_includes_previous_condition_and_spring_messages():
     prompt = build_prompt(CONTEXT, previous=CONDITION, validation=INVALID, today=date(2026, 12, 1))
 
     assert "이전 조건" in prompt and CONDITION.name in prompt
-    assert "- LOW_MARGIN (카페라떼): 카페라떼는 할인액이 1개 이익의 절반(1,575원)을 넘어요" in prompt
+    assert "- LOW_MARGIN (카페라떼): 카페라떼는 1개에 1575원까지만 할인할 수 있어요 (마진의 절반)" in prompt
     assert "- OVER_BUDGET: " in prompt                                      # 메뉴와 무관한 사유는 메뉴 이름 없이
     assert "- 휘낭시에: 1개 할인액 3,500원" in prompt                        # Spring 이 계산한 숫자로 고칠 방향을 잡는다
     assert "- 최대 할인 부담: 105,000원" in prompt

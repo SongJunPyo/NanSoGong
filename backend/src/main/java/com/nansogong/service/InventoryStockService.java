@@ -36,6 +36,7 @@ import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -45,7 +46,7 @@ import java.util.stream.Collectors;
  * 규칙은 docs/rules/domain.md 재고 계산.
  * 기록하는 메서드는 모두 품목 행을 잠그고 확인한다 → 같은 품목에 동시에 요청이 와도 확인과 저장이 섞이지 않는다.
  * 화면용 메서드는 맨 앞에서 StoreService.checkOwner 로 내 매장인지 확인한다 (남의 매장이면 403, docs/rules/db.md 매장 분리).
- * 입고 반영(recordReceipt)은 서버 안 계약이라 checkOwner 를 하지 않는다.
+ * 입고 반영(recordReceipt) · 품목별 지금 재고(currentStocks)는 서버 안 계약이라 checkOwner 를 하지 않는다.
  *
  * 폐기 · 손실의 단가는 메뉴 쪽 단가 이력(MenuCostService.unitCostsAt)에서 발생 시각 기준으로 가져온다.
  *
@@ -206,11 +207,30 @@ public class InventoryStockService {
                                                                  Collection<InventoryStockStatus> statuses, Pageable pageable) {
         storeService.checkOwner(memberId, storeId);
         String keyword = name == null ? "" : name.strip();
-        Instant asOf = Instant.now();
-
         List<InventoryItem> items = active == null
                 ? inventoryItemRepository.findByStoreIdAndNameContainingIgnoreCaseOrderByNameAscIdAsc(storeId, keyword)
                 : inventoryItemRepository.findByStoreIdAndActiveAndNameContainingIgnoreCaseOrderByNameAscIdAsc(storeId, active, keyword);
+        List<InventoryStockSummaryResponse> filtered = summariesOf(storeId, items).stream()
+                .filter(summary -> statuses == null || statuses.isEmpty() || statuses.contains(summary.status()))
+                .toList();
+
+        int from = (int) Math.min(pageable.getOffset(), filtered.size());
+        int to = Math.min(from + pageable.getPageSize(), filtered.size());
+        return new PageImpl<>(filtered.subList(from, to), pageable, filtered.size());
+    }
+
+    /**
+     * 매장의 사용 중 품목 재고 현황 (재고 부족 알림 작업용, #142). 서버 작업이 불러서 소유 확인이 없다.
+     * 계산 · 상태는 재고 현황 목록(getStockSummaries)과 같다.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public List<InventoryStockSummaryResponse> activeStockSummaries(Long storeId) {
+        return summariesOf(storeId, inventoryItemRepository.findByStoreIdAndActiveAndNameContainingIgnoreCaseOrderByNameAscIdAsc(storeId, true, ""));
+    }
+
+    /** 품목들의 지금 추정 재고 · 상태. 품목 수와 관계없이 DB 조회는 3번 (기준점 · 변동 합 · 마지막 변동) */
+    private List<InventoryStockSummaryResponse> summariesOf(Long storeId, List<InventoryItem> items) {
+        Instant asOf = Instant.now();
         Map<Long, InventoryStockCount> baseByItem = inventoryStockCountRepository.findLatestBasesByStoreId(storeId, asOf).stream()
                 .collect(Collectors.toMap(InventoryStockCount::getItemId, Function.identity()));
         Map<Long, BigDecimal> changeByItem = inventoryTransactionRepository.sumChangeSinceLatestBaseByStoreId(storeId, asOf).stream()
@@ -218,15 +238,26 @@ public class InventoryStockService {
         Map<Long, Instant> lastChangeByItem = inventoryTransactionRepository.findLastChangeByStoreId(storeId, asOf).stream()
                 .collect(Collectors.toMap(ItemLastChange::getItemId, ItemLastChange::getLastAt));
 
-        List<InventoryStockSummaryResponse> filtered = items.stream()
+        return items.stream()
                 .map(item -> InventoryStockSummaryResponse.of(item, baseByItem.get(item.getId()),
                         changeByItem.getOrDefault(item.getId(), BigDecimal.ZERO), lastChangeByItem.get(item.getId())))
-                .filter(summary -> statuses == null || statuses.isEmpty() || statuses.contains(summary.status()))
                 .toList();
+    }
 
-        int from = (int) Math.min(pageable.getOffset(), filtered.size());
-        int to = Math.min(from + pageable.getPageSize(), filtered.size());
-        return new PageImpl<>(filtered.subList(from, to), pageable, filtered.size());
+    /**
+     * 품목별 지금 추정 재고 (관리 단위, #157 AI 신메뉴 추천 맥락용). 재고 현황 목록의 estimatedQty 와 같은 계산이다.
+     * - 기준점(초기 재고 · 실사)이 없는 품목 · 없거나 다른 매장 품목은 빠진다 (0으로 채우지 않는다)
+     * - 장부가 실제보다 많이 빠졌으면 음수일 수 있다 (재고 현황의 CHECK_NEEDED). 사용 중지 품목도 기준점이 있으면 준다
+     * - 품목 수와 관계없이 쿼리 하나. 한 문장이라 부르는 쪽 트랜잭션 격리 수준과 관계없이 한 시점의 수량이다 (동시에 실사가 저장돼도 섞이지 않는다)
+     * 서버 안에서 부르는 계약이라 checkOwner 를 하지 않는다 (매장 권한은 부르는 쪽이 확인한다).
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, BigDecimal> currentStocks(Long storeId, Collection<Long> itemIds) {
+        if (itemIds.isEmpty()) {
+            return Map.of();
+        }
+        return inventoryStockCountRepository.findEstimatedQtyByItemIds(storeId, Set.copyOf(itemIds), Instant.now()).stream()
+                .collect(Collectors.toMap(ItemQtySum::getItemId, ItemQtySum::getQty));
     }
 
     /** 품목의 실사 기록 (초기 재고 포함). 기본 정렬은 기준 일시 최신순. 없거나 다른 매장 품목이면 404 */

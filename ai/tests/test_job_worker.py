@@ -7,7 +7,7 @@ from app.jobs.handlers import JobStart, NewMenuSuggestHandler, RecipeDraftHandle
 from app.jobs.worker import LEASE, MAX_ATTEMPTS, Worker
 from app.models.job import JobAccept, JobErrorCode, JobStatus, JobType, ReportStatus
 from tests.conftest import expire_lease
-from tests.fakes import BAD_DRAFT, CONTEXT, GOOD_DRAFT, INVALID, VALID, FakeSpring, FakeWriter
+from tests.fakes import BAD_DRAFT, CONTEXT, GOOD_DRAFT, INVALID, NEW_MENU_DRAFT, VALID, FakeSpring, FakeWriter
 from tests.test_new_menu_graph import ENOUGH_CONTEXT
 
 
@@ -71,7 +71,7 @@ def test_validation_failure_ends_job_as_failed_without_saving(registry, checkpoi
 def run_new_menu_job(registry, checkpointer, spring, writer):
     """신메뉴 추천 작업을 접수 → 워커 한 번 실행."""
     registry.accept(
-        JobAccept(job_id=1, job_type=JobType.NEW_MENU_SUGGEST, workflow_key="NEW_MENU:1", input={"condition": "겨울 음료"})
+        JobAccept(job_id=1, job_type=JobType.NEW_MENU_SUGGEST, workflow_key="NEW_MENU:1", input={"focus": "겨울 음료"})
     )
     handlers = {JobType.NEW_MENU_SUGGEST: NewMenuSuggestHandler(spring, writer)}
     Worker(registry, handlers, spring, checkpointer, "worker-a").run_once()
@@ -80,10 +80,12 @@ def run_new_menu_job(registry, checkpointer, spring, writer):
 
 def test_new_menu_job_saves_suggestion(registry, checkpointer):
     spring = FakeSpring([VALID], context=ENOUGH_CONTEXT)
+    writer = FakeWriter([NEW_MENU_DRAFT])
 
-    job = run_new_menu_job(registry, checkpointer, spring, FakeWriter([GOOD_DRAFT]))
+    job = run_new_menu_job(registry, checkpointer, spring, writer)
 
     assert job.status == JobStatus.SUCCEEDED
+    assert writer.focuses == ["겨울 음료"]                        # 작업 입력 focus 가 AI 작성까지 전달된다
     assert spring.saved[0].title == "신메뉴 추천: 딸기라떼"        # menu_name 없이 시작한 신메뉴 모드
     assert spring.reports[-1][1].suggestion_id == 500
 
