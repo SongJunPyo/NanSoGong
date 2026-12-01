@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumSet;
@@ -20,7 +21,7 @@ import java.util.Set;
 /**
  * 발주 필요 품목 · 수량 (구현-3-3 발주 수량, UF-12 1단계, #222). 계산은 {@link PurchaseNeedCalculator}, 저장하지 않는다.
  * 재고(추정 재고 · 입고 예정 · 상태 · 기준)는 재고 쪽 계약 activeStockSummaries, 주 거래처 번호는 defaultSupplierIdsOf,
- * 거래처 정보는 getSuppliersByIds 로 읽는다.
+ * 거래처 정보는 getSuppliersByIds, 도착 예정일이 지난 입고 예정은 overdueIncomingQtyOf 로 읽는다.
  * REPEATABLE_READ 한 트랜잭션: 재고 · 입고 예정 · 거래처를 같은 시점으로 본다 (입고 확정 직후 같은 양을 두 번 세지 않게).
  * "언제까지 발주"(소진 예상일 − 배송 기간)는 #118 2단계 뒤에 더한다. 지금은 SHORTAGE = 지금 발주.
  */
@@ -37,6 +38,7 @@ public class PurchaseNeedService {
     private final InventoryStockService inventoryStockService;
     private final InventoryItemService inventoryItemService;
     private final PurchaseSupplierService purchaseSupplierService;
+    private final PurchaseOrderService purchaseOrderService;
 
     /**
      * 화면용 발주 필요 목록 (사용 중 품목). 필요량을 계산한 품목이 먼저, 그다음 사유가 있는 품목, 같은 무리 안에서는 이름 순.
@@ -73,10 +75,13 @@ public class PurchaseNeedService {
         Map<Long, Long> supplierIdByItem = inventoryItemService.defaultSupplierIdsOf(storeId,
                 stocks.stream().map(InventoryStockSummaryResponse::itemId).toList());
         Map<Long, PurchaseSupplierResponse> suppliers = purchaseSupplierService.getSuppliersByIds(storeId, supplierIdByItem.values());
+        Map<Long, BigDecimal> overdueByItem = purchaseOrderService.overdueIncomingQtyOf(storeId,
+                stocks.stream().map(InventoryStockSummaryResponse::itemId).toList());
         return stocks.stream().map(stock -> {
             PurchaseSupplierResponse supplier = suppliers.get(supplierIdByItem.get(stock.itemId()));
-            return PurchaseNeedResponse.of(stock, supplier, PurchaseNeedCalculator.calculate(stock.status(), stock.estimatedQty(),
-                    stock.incomingQty(), stock.targetQty(), stock.packSize(), supplier != null));
+            BigDecimal overdue = overdueByItem.getOrDefault(stock.itemId(), BigDecimal.ZERO);
+            return PurchaseNeedResponse.of(stock, overdue, supplier, PurchaseNeedCalculator.calculate(stock.status(),
+                    stock.estimatedQty(), stock.incomingQty(), overdue, stock.targetQty(), stock.packSize(), supplier != null));
         }).toList();
     }
 }

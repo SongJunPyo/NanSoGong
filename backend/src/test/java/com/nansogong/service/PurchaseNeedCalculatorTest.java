@@ -21,7 +21,7 @@ class PurchaseNeedCalculatorTest {
     private static Result calc(InventoryStockStatus status, String estimated, String incoming, String target, BigDecimal packSize,
                                boolean hasSupplier) {
         return PurchaseNeedCalculator.calculate(status, estimated == null ? null : new BigDecimal(estimated),
-                incoming == null ? null : new BigDecimal(incoming), target == null ? null : new BigDecimal(target), packSize, hasSupplier);
+                incoming == null ? null : new BigDecimal(incoming), null, target == null ? null : new BigDecimal(target), packSize, hasSupplier);
     }
 
     @Test
@@ -52,6 +52,23 @@ class PurchaseNeedCalculatorTest {
         Result enough = calc(ENOUGH, "12000", "0", "10000", PACK_1L, true);
         assertThat(enough.needQty()).isEqualByComparingTo("0");
         assertThat(enough.reasons()).isEmpty();
+    }
+
+    @Test
+    void 도착_예정일이_지난_입고_예정은_계산에_넣고_사유로_알린다() {
+        // 우유: 12팩 주문했는데 도착 예정일이 지났다 → 그래도 들어올 양으로 세고(필요량 0), 확인하라고 알린다
+        Result overdue = PurchaseNeedCalculator.calculate(SHORTAGE, new BigDecimal("20000"), new BigDecimal("100000"),
+                new BigDecimal("12000"), new BigDecimal("116000"), PACK_1L, true);
+        assertThat(overdue.needQty()).isEqualByComparingTo("0");
+        assertThat(overdue.reasons()).containsExactly(PurchaseNeedReason.COVERED_BY_INCOMING, PurchaseNeedReason.INCOMING_OVERDUE);
+
+        // 지난 양이 0 이면 사유 없음
+        assertThat(PurchaseNeedCalculator.calculate(SHORTAGE, new BigDecimal("20000"), new BigDecimal("12000"), BigDecimal.ZERO,
+                new BigDecimal("116000"), PACK_1L, true).reasons()).isEmpty();
+        // 계산할 수 없는 품목에도 함께 알린다
+        assertThat(PurchaseNeedCalculator.calculate(NOT_INITIALIZED, null, new BigDecimal("1000"), new BigDecimal("1000"),
+                new BigDecimal("5000"), PACK_1L, false).reasons())
+                .containsExactly(PurchaseNeedReason.NOT_INITIALIZED, PurchaseNeedReason.INCOMING_OVERDUE, PurchaseNeedReason.NO_SUPPLIER);
     }
 
     @Test

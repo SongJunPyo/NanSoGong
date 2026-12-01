@@ -36,6 +36,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
@@ -125,11 +126,17 @@ class PurchaseNeedFlowTest {
 
     /** ○○유통에 품목 qty 팩 직접 발주 → 발주 번호 */
     private Long order(Long itemId, String qty) throws Exception {
+        return order(itemId, qty, null);
+    }
+
+    /** expectedArrival: 도착 예정일 (없으면 null) */
+    private Long order(Long itemId, String qty, LocalDate expectedArrival) throws Exception {
+        String arrival = expectedArrival == null ? "null" : "\"" + expectedArrival + "\"";
         String body = call(memberId, post(ordersUrl).header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON).content("""
-                        {"supplierId": %d, "orderedAt": "%s",
+                        {"supplierId": %d, "orderedAt": "%s", "expectedArrival": %s,
                          "lines": [{"itemId": %d, "quantity": %s, "unitPrice": 2500, "productName": "서울우유 1L"}]}
-                        """.formatted(supplierId, kst(t0.plusSeconds(60)), itemId, qty)))
+                        """.formatted(supplierId, kst(t0.plusSeconds(60)), arrival, itemId, qty)))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         return ((Number) JsonPath.read(body, "$.id")).longValue();
     }
@@ -220,6 +227,35 @@ class PurchaseNeedFlowTest {
         // 다른 매장 번호로 물으면 이 매장 발주는 보이지 않는다
         Long otherStore = newStore(memberId, 2);
         assertThat(purchaseOrderService.incomingQtyOf(otherStore, List.of(milkId))).isEmpty();
+    }
+
+    @Test
+    void 도착_예정일이_지난_입고_예정은_INCOMING_OVERDUE_로_알린다() throws Exception {
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+        Long late = order(milkId, "100", today.minusDays(1));    // 어제 오기로 했는데 안 옴 → 목표를 채워 필요량 0
+        order(milkId, "3", today);                               // 오늘 도착 예정은 아직 지난 것이 아니다
+        order(milkId, "2", null);                                // 도착 예정일이 없으면 판단하지 않는다
+
+        Map<String, Object> milk = needOf(milkId);
+        assertThat(num(milk.get("incomingQty"))).isEqualByComparingTo("105000");
+        assertThat(num(milk.get("overdueIncomingQty"))).isEqualByComparingTo("100000");
+        assertThat(num(milk.get("needQty"))).isEqualByComparingTo("0");
+        assertThat(milk.get("reasons")).isEqualTo(List.of("COVERED_BY_INCOMING", "INCOMING_OVERDUE"));
+
+        // 일부가 도착하면 남은 양만 지난 양으로 센다
+        receive(late, 5, 0, 0);                                   // 5팩 도착 → 재고 25,000 (아직 부족)
+        milk = needOf(milkId);
+        assertThat(num(milk.get("overdueIncomingQty"))).isEqualByComparingTo("95000");
+        assertThat(purchaseOrderService.overdueIncomingQtyOf(storeId, List.of(milkId))).containsEntry(milkId, new BigDecimal("95000.000"));
+
+        // 취소 · 잔량 닫기가 생기기 전까지는 DB 로 끝내 본다: 끝난 줄은 입고 예정에서도 지난 양에서도 빠진다
+        jdbc.update("update purchase_order_item set line_status = 'CLOSED_REMAINING' where purchase_order_id = ?", late);
+        milk = needOf(milkId);
+        assertThat(num(milk.get("overdueIncomingQty"))).isEqualByComparingTo("0");
+        assertThat(num(milk.get("incomingQty"))).isEqualByComparingTo("5000");      // 오늘 3팩 + 날짜 없음 2팩
+        assertThat(num(milk.get("needQty"))).isEqualByComparingTo("86000");         // 116,000 − 25,000 − 5,000 → 다시 필요량으로 잡힘
+        assertThat(milk.get("reasons")).isEqualTo(List.of());
+        assertThat(purchaseOrderService.overdueIncomingQtyOf(storeId, List.of(milkId))).isEmpty();
     }
 
     @Test

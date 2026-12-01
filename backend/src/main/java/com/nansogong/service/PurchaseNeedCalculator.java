@@ -16,6 +16,7 @@ import java.util.List;
  * </pre>
  * 초기 재고가 없거나(NOT_INITIALIZED) 추정 재고가 0 미만(CHECK_NEEDED)이거나 목표가 없으면(NO_TARGET) 0 으로 계산하지 않고
  * 필요량 · 구매 수량을 비운 채 사유를 돌려준다 (domain.md 발주 · 구매 1).
+ * 도착 예정일이 지난 입고 예정도 입고 예정에 넣어 계산한다 (실제로 오고 있을 수 있다). 대신 INCOMING_OVERDUE 로 알려 준다.
  */
 public final class PurchaseNeedCalculator {
 
@@ -35,12 +36,13 @@ public final class PurchaseNeedCalculator {
      * @param status      재고 상태 (재고 현황과 같은 계산)
      * @param estimated   추정 재고 (초기 재고가 없으면 null)
      * @param incoming    입고 예정 (없으면 0)
+     * @param overdue     입고 예정 가운데 도착 예정일이 지난 양 (없으면 0 · null)
      * @param target      목표 확보 수량 (없으면 null)
      * @param packSize    구매 단위 1개 = 관리 단위 얼마 (없으면 null)
      * @param hasSupplier 주 거래처가 있는지
      */
-    public static Result calculate(InventoryStockStatus status, BigDecimal estimated, BigDecimal incoming, BigDecimal target,
-                                   BigDecimal packSize, boolean hasSupplier) {
+    public static Result calculate(InventoryStockStatus status, BigDecimal estimated, BigDecimal incoming, BigDecimal overdue,
+                                   BigDecimal target, BigDecimal packSize, boolean hasSupplier) {
         List<PurchaseNeedReason> reasons = new ArrayList<>();
         BigDecimal need = null;
         BigDecimal order = null;
@@ -64,6 +66,9 @@ public final class PurchaseNeedCalculator {
             } else {
                 order = need.divide(packSize, 0, RoundingMode.CEILING);
             }
+        }
+        if (overdue != null && overdue.signum() > 0) {
+            reasons.add(PurchaseNeedReason.INCOMING_OVERDUE);
         }
         if (!hasSupplier) {
             reasons.add(PurchaseNeedReason.NO_SUPPLIER);
