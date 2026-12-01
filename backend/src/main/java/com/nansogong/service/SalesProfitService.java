@@ -35,6 +35,7 @@ public class SalesProfitService {
             "운영 비용은 비용 적용 기간에 날짜 수로 나눠 반영하며, 통장의 실제 출금일과 다를 수 있습니다",
             "재료 구매 대금은 운영 비용에 넣지 않고, 판매에 쓴 만큼만 재료 원가로 반영합니다",
             "예상 이익은 원 단위로 반올림한 매출액 · 재료 원가 · 운영 비용끼리 뺀 값입니다",
+            "이익률은 예상 이익을 부가세 포함 매출액으로 나눈 값이며, 비용 입력이 모두 확인됐을 때만 보여 줍니다",
             "비용 내역의 건별 반영액은 건마다 반올림해서, 더하면 분류 합계와 1원쯤 다를 수 있습니다");
 
     /** 원가율 · 비용 구성의 추정 가정 뒤에 붙인다 */
@@ -75,7 +76,11 @@ public class SalesProfitService {
                 : missing.contains(SalesProfitMissing.EXPENSE_UNCONFIRMED) ? SalesProfitStatus.EXPENSES_UNCONFIRMED
                 : SalesProfitStatus.CONFIRMED;
 
-        return new SalesProfitResponse(cost.from(), cost.to(), cost.asOf(), profit, status, List.copyOf(missing),
+        // 이익률: 모두 확인된(CONFIRMED) 예상 이익만. 비용 미확인이면 실제보다 높게 보일 수 있어 null (#174)
+        BigDecimal profitRate = status == SalesProfitStatus.CONFIRMED
+                ? SalesCostCalculator.percent(profit, cost.salesAmount()) : null;
+
+        return new SalesProfitResponse(cost.from(), cost.to(), cost.asOf(), profit, profitRate, status, List.copyOf(missing),
                 cost.salesAmount(), cost.salesFullyReceived(), cost.receivedFrom(), cost.syncedUntil(),
                 new SalesProfitResponse.Material(m.amount(), m.confirmedAmount(), m.coverageRate(),
                         m.confirmedQuantity(), m.targetQuantity(), m.missingItems()),

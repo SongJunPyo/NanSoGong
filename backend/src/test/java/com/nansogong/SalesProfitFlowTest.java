@@ -154,6 +154,7 @@ class SalesProfitFlowTest {
                 .andExpect(jsonPath("$.material.amount").value(2850))
                 .andExpect(jsonPath("$.operatingCost").value(25000))
                 .andExpect(jsonPath("$.expectedProfit").value(-12850))           // 15,000 − 2,850 − 25,000 (손실)
+                .andExpect(jsonPath("$.profitRate").value(nullValue()))         // 비용 미확인이면 이익률 없음
                 .andExpect(jsonPath("$.status").value("EXPENSES_UNCONFIRMED"))   // FEE · UTILITY 미확인
                 .andExpect(jsonPath("$.missing").value(contains("EXPENSE_UNCONFIRMED")))
                 .andExpect(jsonPath("$.unconfirmed[*].category").value(contains("FEE", "UTILITY")))
@@ -167,7 +168,7 @@ class SalesProfitFlowTest {
                 .andExpect(jsonPath("$.expenses[0].appliedAmount").value(20000))  // 300,000 × 2 ÷ 30
                 .andExpect(jsonPath("$.expenses[1].category").value("OTHER"))
                 .andExpect(jsonPath("$.expenses[1].appliedAmount").value(5000))
-                .andExpect(jsonPath("$.basis", hasSize(5)))
+                .andExpect(jsonPath("$.basis", hasSize(6)))
                 .andExpect(jsonPath("$.assumptions", hasSize(4)));
     }
 
@@ -179,6 +180,7 @@ class SalesProfitFlowTest {
         call("2026-11-02", "2026-11-03")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.expectedProfit").value(-12850))
+                .andExpect(jsonPath("$.profitRate").value(-85.7))                // 손실은 음수 %
                 .andExpect(jsonPath("$.status").value("CONFIRMED"))
                 .andExpect(jsonPath("$.missing", empty()))
                 .andExpect(jsonPath("$.unconfirmed", empty()));

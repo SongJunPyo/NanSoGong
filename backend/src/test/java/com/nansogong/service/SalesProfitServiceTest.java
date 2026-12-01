@@ -34,6 +34,7 @@ class SalesProfitServiceTest {
         SalesProfitResponse r = SalesProfitService.toProfit(cost("15000", true, "2850", 0, "25000", List.of()), List.of());
 
         assertThat(r.expectedProfit()).isEqualByComparingTo("-12850");   // 15,000 − 2,850 − 25,000 (손실도 그대로)
+        assertThat(r.profitRate()).isEqualByComparingTo("-85.7");        // −12,850 ÷ 15,000 = −85.66… (손실은 음수 %)
         assertThat(r.status()).isEqualTo(SalesProfitStatus.CONFIRMED);
         assertThat(r.missing()).isEmpty();
         assertThat(r.categories()).hasSize(5);
@@ -46,7 +47,16 @@ class SalesProfitServiceTest {
         SalesProfitResponse r = SalesProfitService.toProfit(cost("0", true, "0", 0, "0", List.of()), List.of());
 
         assertThat(r.expectedProfit()).isEqualByComparingTo("0");
+        assertThat(r.profitRate()).isNull();                              // 매출 0 이면 나눌 수 없다
         assertThat(r.status()).isEqualTo(SalesProfitStatus.CONFIRMED);
+    }
+
+    @Test
+    void 이익률은_부가세_포함_매출로_나누고_소수_첫째_자리로_반올림() {
+        SalesProfitResponse r = SalesProfitService.toProfit(cost("30000", true, "9000", 0, "10001", List.of()), List.of());
+
+        assertThat(r.expectedProfit()).isEqualByComparingTo("10999");
+        assertThat(r.profitRate()).isEqualByComparingTo("36.7");         // 10,999 ÷ 30,000 = 36.663…
     }
 
     @Test
@@ -54,6 +64,7 @@ class SalesProfitServiceTest {
         SalesProfitResponse r = SalesProfitService.toProfit(cost("100000", true, "30000", 0, "20000", List.of(FEE_UNCONFIRMED)), List.of());
 
         assertThat(r.expectedProfit()).isEqualByComparingTo("50000");
+        assertThat(r.profitRate()).isNull();                              // 비용 미확인이면 이익률은 주지 않는다
         assertThat(r.status()).isEqualTo(SalesProfitStatus.EXPENSES_UNCONFIRMED);
         assertThat(r.missing()).containsExactly(SalesProfitMissing.EXPENSE_UNCONFIRMED);
         assertThat(r.unconfirmed()).containsExactly(FEE_UNCONFIRMED);
@@ -64,6 +75,7 @@ class SalesProfitServiceTest {
         SalesProfitResponse r = SalesProfitService.toProfit(cost("100000", true, null, 1, "20000", List.of(FEE_UNCONFIRMED)), List.of());
 
         assertThat(r.expectedProfit()).isNull();
+        assertThat(r.profitRate()).isNull();
         assertThat(r.status()).isEqualTo(SalesProfitStatus.UNAVAILABLE);
         assertThat(r.missing()).containsExactly(SalesProfitMissing.MATERIAL_COST_UNCONFIRMED, SalesProfitMissing.EXPENSE_UNCONFIRMED);
         assertThat(r.salesAmount()).isEqualByComparingTo("100000");     // 확인된 값은 계속 준다

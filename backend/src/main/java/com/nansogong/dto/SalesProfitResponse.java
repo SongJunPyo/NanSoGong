@@ -20,6 +20,8 @@ import java.util.Map;
  *
  * @param asOf               조회 기준 시각 (나중에 들어온 취소 · 비용 수정으로 지난 숫자가 바뀔 수 있다)
  * @param expectedProfit     예상 이익 = 매출액 − 재료 원가 − 운영 비용 (반올림한 값끼리). 음수면 손실. 확인 불가면 null
+ * @param profitRate         이익률 = 예상 이익 ÷ 매출액(부가세 포함) × 100 (%, 소수 첫째 자리). 손실이면 음수.
+ *                           상태가 CONFIRMED 가 아니거나(비용 미확인 · 확인 불가) 매출이 0 이하면 null
  * @param status             예상 이익 상태
  * @param missing            빠졌거나 확인되지 않은 항목 (없으면 빈 목록)
  * @param salesAmount        기간 매출액 (매출 집계 기준). 받은 날이 하루도 없으면 null
@@ -39,6 +41,7 @@ public record SalesProfitResponse(
         LocalDate to,
         Instant asOf,
         BigDecimal expectedProfit,
+        BigDecimal profitRate,
         SalesProfitStatus status,
         List<SalesProfitMissing> missing,
         BigDecimal salesAmount,
