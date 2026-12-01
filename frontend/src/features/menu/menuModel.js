@@ -290,6 +290,18 @@ export function trendSummary(trends) {
   }
 }
 
+/** 네이버 데이터랩 검색어 트렌드 (검색어를 주소에 넣어 바로 여는 방식은 공식으로 없어서 첫 화면으로 건다) */
+export const NAVER_DATALAB_TREND_URL = 'https://datalab.naver.com/keyword/trendSearch.naver'
+
+/**
+ * 트렌드 근거의 출처 링크 (구현-4-5 참고 링크, #203). 실제로 조회한 네이버 데이터랩 값일 때만 준다.
+ * 조회하지 않았거나 · 못 했거나 · 예시(목업) 데이터면 null (가짜 값에 진짜 출처를 달지 않는다)
+ */
+export function trendSourceLink(trends) {
+  if (!trends?.available || trends.mock || trends.source !== 'NAVER_DATALAB') return null
+  return { url: NAVER_DATALAB_TREND_URL, label: '네이버 데이터랩에서 보기' }
+}
+
 const seoulClock = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
 /** 트렌드 조회 시각 → '11월 30일 10:00 조회' (한국 시간) */
