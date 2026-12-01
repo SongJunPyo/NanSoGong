@@ -101,7 +101,7 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 
 ## 제안 저장 (기존 `suggestions` API, #151)
 
-`suggestionType: COUPON`, 제목은 쿠폰 이름(`NEEDS_FIX` · `PRECHECK` 는 `쿠폰 제안 보류`). 요청에 선택 칸 `status`(`PENDING` 기본 · `NEEDS_FIX`)를 더한다.
+`suggestionType: COUPON`, 제목은 쿠폰 이름이다. 검증 실패 보류(`NEEDS_FIX`, `stage: VALIDATION`)도 무엇이 보류됐는지 알 수 있게 쿠폰 이름을 쓰고, 조건이 없는 사전 점검 보류(`stage: PRECHECK`)만 `쿠폰 제안 보류` 다. 요청에 선택 칸 `status`(`PENDING` 기본 · `NEEDS_FIX`)를 더한다.
 
 | | `payload` | `evidence.stage` | `evidence.issues` | `evidence.validation` | `evidence.revisions` |
 |---|---|---|---|---|---|
