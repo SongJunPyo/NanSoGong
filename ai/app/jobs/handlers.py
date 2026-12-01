@@ -11,16 +11,18 @@ from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel
 
 from app.clients.spring import SpringClient
-from app.graphs import coupon
+from app.graphs import coupon, menu_improve
 from app.graphs.recipe import ENTRY_NODE, GRAPH_VERSION, DraftWriter, RecipeOutcome, build_recipe_graph
 from app.models.coupon import CouponJobInput
 from app.models.job import JobErrorCode, JobStatus, JobType
+from app.models.menu_improve import MenuImproveJobInput
 from app.models.recipe import NewMenuJobInput, RecipeJobInput
 
 # 작업 종류 → 입력 모델. 접수할 때 이 모델로 검사한다
 JOB_INPUTS: dict[JobType, type[BaseModel]] = {
     JobType.RECIPE_DRAFT: RecipeJobInput,
     JobType.NEW_MENU_SUGGEST: NewMenuJobInput,
+    JobType.MENU_IMPROVE_SUGGEST: MenuImproveJobInput,
     JobType.COUPON_SUGGEST: CouponJobInput,
 }
 
@@ -90,6 +92,33 @@ class NewMenuSuggestHandler(RecipeDraftHandler):
     def initial_state(self, start: JobStart) -> dict[str, Any]:
         job_input = NewMenuJobInput.model_validate(start.input)
         return {"job_id": start.job_id, "workflow_key": start.workflow_key, "focus": job_input.focus}
+
+
+class MenuImproveSuggestHandler:
+    """메뉴 개선 추천: 원가 · 이익이 나빠진 메뉴 1개의 개선 방향 (#137). 주로 Spring 정기 작업이 요청자 없이 시작한다."""
+
+    entry_node = menu_improve.ENTRY_NODE
+    graph_version = menu_improve.GRAPH_VERSION
+    trace_tag = "menu-improve"
+
+    def __init__(self, spring: SpringClient, writer: menu_improve.ImproveWriter):
+        self._spring = spring
+        self._writer = writer
+
+    def build_graph(self, checkpointer) -> CompiledStateGraph:
+        return menu_improve.build_menu_improve_graph(self._spring, self._writer, checkpointer=checkpointer)
+
+    def initial_state(self, start: JobStart) -> dict[str, Any]:
+        job_input = MenuImproveJobInput.model_validate(start.input)
+        return {"job_id": start.job_id, "workflow_key": start.workflow_key, "menu_id": job_input.menu_id}
+
+    def result(self, state: dict[str, Any]) -> JobResult:
+        outcome = state.get("outcome")
+        if outcome == menu_improve.ImproveOutcome.SAVED:
+            return JobResult(JobStatus.SUCCEEDED, suggestion_id=state["suggestion_id"])
+        if outcome == menu_improve.ImproveOutcome.GENERATION_FAILED:
+            return JobResult(JobStatus.FAILED, error_code=JobErrorCode.GENERATION_FAILED.value)
+        raise ValueError(f"메뉴 개선 그래프가 결과 없이 끝났습니다: {outcome!r}")
 
 
 class CouponSuggestHandler:
