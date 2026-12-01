@@ -34,7 +34,6 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.Collection;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -232,27 +231,19 @@ public class InventoryStockService {
     }
 
     /**
-     * 품목별 지금 추정 재고 (관리 단위, #157 AI 신메뉴 추천 맥락용). 재고 현황 목록의 estimatedQty 와 같은 값이다.
+     * 품목별 지금 추정 재고 (관리 단위, #157 AI 신메뉴 추천 맥락용). 재고 현황 목록의 estimatedQty 와 같은 계산이다.
      * - 기준점(초기 재고 · 실사)이 없는 품목 · 없거나 다른 매장 품목은 빠진다 (0으로 채우지 않는다)
      * - 장부가 실제보다 많이 빠졌으면 음수일 수 있다 (재고 현황의 CHECK_NEEDED). 사용 중지 품목도 기준점이 있으면 준다
-     * - 품목 수와 관계없이 DB 조회는 2번 (매장 기준점 · 변동 합. 재고 현황 목록과 같은 조회)
+     * - 품목 수와 관계없이 쿼리 하나. 한 문장이라 부르는 쪽 트랜잭션 격리 수준과 관계없이 한 시점의 수량이다 (동시에 실사가 저장돼도 섞이지 않는다)
      * 서버 안에서 부르는 계약이라 checkOwner 를 하지 않는다 (매장 권한은 부르는 쪽이 확인한다).
-     * REPEATABLE_READ: 두 조회가 같은 DB 상태를 본다 (getStockSummaries 와 같은 이유). 부르는 쪽 트랜잭션 안이면 그 격리 수준을 따른다.
      */
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    @Transactional(readOnly = true)
     public Map<Long, BigDecimal> currentStocks(Long storeId, Collection<Long> itemIds) {
         if (itemIds.isEmpty()) {
             return Map.of();
         }
-        Instant asOf = Instant.now();
-        Set<Long> wanted = new HashSet<>(itemIds);
-        Map<Long, BigDecimal> changeByItem = inventoryTransactionRepository.sumChangeSinceLatestBaseByStoreId(storeId, asOf).stream()
-                .filter(sum -> wanted.contains(sum.getItemId()))
+        return inventoryStockCountRepository.findEstimatedQtyByItemIds(storeId, Set.copyOf(itemIds), Instant.now()).stream()
                 .collect(Collectors.toMap(ItemQtySum::getItemId, ItemQtySum::getQty));
-        return inventoryStockCountRepository.findLatestBasesByStoreId(storeId, asOf).stream()
-                .filter(base -> wanted.contains(base.getItemId()))
-                .collect(Collectors.toMap(InventoryStockCount::getItemId,
-                        base -> base.getCountedQty().add(changeByItem.getOrDefault(base.getItemId(), BigDecimal.ZERO))));
     }
 
     /** 품목의 실사 기록 (초기 재고 포함). 기본 정렬은 기준 일시 최신순. 없거나 다른 매장 품목이면 404 */
