@@ -62,7 +62,20 @@ class CouponMenu(CamelModel):
     category: str | None = None
     price: Decimal
     unit_cost: Decimal | None = None            # 메뉴 1개 원가. 모르면 None
+    max_unit_discount: Decimal | None = None    # 1개당 할인 가능 최대 금액 (Spring 계산, LOW_MARGIN 기준). 원가를 모르면 None
     recent_sales_qty: Decimal | None = None     # salesPeriod 동안의 판매 수량. 받지 못했으면 None
+
+
+class HourSales(CamelModel):
+    hour: int = Field(ge=0, le=23)              # 한국 시간
+    orders: int
+    sales_amount: Decimal
+
+
+class WeekdaySales(CamelModel):
+    day_of_week: DayOfWeek
+    orders: int
+    sales_amount: Decimal
 
 
 class ActiveCoupon(CamelModel):
@@ -72,6 +85,7 @@ class ActiveCoupon(CamelModel):
     valid_to: date
     menu_ids: list[int] = []
     days_of_week: list[DayOfWeek] = []          # 빈 목록 = 매일
+    time_ranges: list[TimeRange] = []           # 빈 목록 = 종일 (PERIOD_CONFLICT 는 메뉴 · 날짜 · 요일 · 시간대가 모두 겹칠 때)
 
 
 class CouponBudget(CamelModel):
@@ -97,6 +111,9 @@ class CouponContext(CamelModel):
     coupon_settings: CouponSettings
     sales_period: SalesPeriod | None = None
     menus: list[CouponMenu]
+    # 판매를 받지 못했으면 None (0 과 구분). Spring 이 아직 안 보내도 읽을 수 있게 기본값을 둔다
+    sales_by_hour: list[HourSales] | None = None
+    sales_by_weekday: list[WeekdaySales] | None = None
     active_coupons: list[ActiveCoupon] = []
     budget: CouponBudget
     precheck: CouponPrecheck

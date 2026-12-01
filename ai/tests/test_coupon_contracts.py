@@ -22,8 +22,10 @@ from app.models.coupon import (
     CouponPrecheck,
     CouponSettings,
     CouponValidation,
+    HourSales,
     SalesPeriod,
     TimeRange,
+    WeekdaySales,
 )
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "coupon-suggest"
@@ -49,7 +51,12 @@ def test_context_example_has_same_fields_as_python_models():
     assert set(example["budget"]) == json_names(CouponBudget)
     assert set(example["precheck"]) == json_names(CouponPrecheck)
     # 빈 목록이면 all() 이 아무것도 확인하지 않고 통과하므로, 예시에 항목이 있는지 먼저 본다
-    for key, model in [("menus", CouponMenu), ("activeCoupons", ActiveCoupon)]:
+    for key, model in [
+        ("menus", CouponMenu),
+        ("activeCoupons", ActiveCoupon),
+        ("salesByHour", HourSales),
+        ("salesByWeekday", WeekdaySales),
+    ]:
         assert example[key] and all(set(row) == json_names(model) for row in example[key])
     hours = example["couponSettings"]["excludedHours"]
     assert hours and all(set(row) == json_names(TimeRange) for row in hours)
@@ -64,7 +71,32 @@ def test_unknown_cost_and_sales_stay_none_not_zero():
     strawberry = next(menu for menu in context.menus if menu.menu_id == 13)
 
     assert strawberry.unit_cost is None
+    assert strawberry.max_unit_discount is None                         # 원가를 모르면 할인 상한도 모른다
     assert strawberry.recent_sales_qty is None
+
+
+def test_max_unit_discount_is_half_of_unit_profit_rounded_down():
+    for menu in CouponContext.model_validate(load("context.response.json")).menus:
+        if menu.unit_cost is not None:
+            assert menu.max_unit_discount == ((menu.price - menu.unit_cost) / 2).to_integral_value(rounding="ROUND_FLOOR")
+
+
+def test_sales_by_hour_and_weekday_cover_the_same_period():
+    context = CouponContext.model_validate(load("context.response.json"))
+
+    assert [row.hour for row in context.sales_by_hour] == list(range(24))
+    assert [row.day_of_week for row in context.sales_by_weekday] == ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
+    assert sum(r.orders for r in context.sales_by_hour) == sum(r.orders for r in context.sales_by_weekday)
+    assert sum(r.sales_amount for r in context.sales_by_hour) == sum(r.sales_amount for r in context.sales_by_weekday)
+
+
+def test_context_without_sales_breakdown_still_reads_as_unknown():
+    example = load("context.response.json")
+    del example["salesByHour"], example["salesByWeekday"]               # Spring 이 아직 보내지 않는 경우
+
+    context = CouponContext.model_validate(example)
+
+    assert context.sales_by_hour is None and context.sales_by_weekday is None
 
 
 def test_validate_request_is_exactly_what_python_sends():

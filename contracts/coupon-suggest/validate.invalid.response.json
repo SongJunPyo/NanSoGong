@@ -1,7 +1,7 @@
 {
   "valid": false,
   "issues": [
-    { "code": "LOW_MARGIN", "menuId": 10, "message": "카페라떼는 할인하면 원가보다 싸게 팔게 돼요" },
+    { "code": "LOW_MARGIN", "menuId": 10, "message": "카페라떼는 할인액이 1개 이익의 절반(1,575원)을 넘어요" },
     { "code": "DISCOUNT_EXCEEDS_PRICE", "menuId": 11, "message": "휘낭시에는 할인액이 판매가와 같거나 커요" },
     { "code": "COST_UNKNOWN", "menuId": 13, "message": "딸기라떼는 원가를 몰라서 손익을 계산할 수 없어요" },
     { "code": "OVER_BUDGET", "menuId": null, "message": "최대 할인 부담이 운영 시작 달의 남은 예산을 넘어요" }

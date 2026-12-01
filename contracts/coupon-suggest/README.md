@@ -31,7 +31,10 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 | `salesPeriod` | `recentSalesQty` 를 센 기간 (어제까지 최근 28일) |
 | `menus` | 판매 중인 기본 메뉴. 제외 메뉴(`excludedMenuIds`)도 넣는다 (AI 가 고르지 않게 알려 주려고) |
 | `menus[].unitCost` | 메뉴 1개의 현재 원가. 확인되지 않았으면 `null` (0 이 아니다) |
+| `menus[].maxUnitDiscount` | 메뉴 1개당 할인할 수 있는 최대 금액 = (`price` − `unitCost`) × 50%, 원 미만 버림. 원가를 모르면 `null`. 50% 는 Spring 상수 한 곳에만 둔다 (`LOW_MARGIN` 기준) |
 | `menus[].recentSalesQty` | `salesPeriod` 동안의 판매 수량. 받지 못했으면 `null` (판매 0 과 다르다) |
+| `salesByHour` | `salesPeriod` 동안 한국 시간 0 ~ 23시별 `{ hour, orders, salesAmount }` 24줄. 매출 시간대 집계(`SalesSummaryService`)와 같은 기준. 판매를 받지 못했으면 `null` (0 과 구분) |
+| `salesByWeekday` | 같은 기간 요일별 `{ dayOfWeek, orders, salesAmount }` 7줄 (`MON` ~ `SUN`). 받지 못했으면 `null` |
 | `activeCoupons` | 기간 충돌을 피하는 데 쓰는 쿠폰. 승인된 쿠폰(`coupon` 행) 중 `validTo` ≥ 오늘이고 `pos_sync_status` 가 `PENDING` · `SYNCED` · `CHECKING` 인 것. 승인 대기 제안은 넣지 않는다 (동시 승인은 승인 API 가 다시 검증한다) |
 | `budget` | **이번 달**(`month`) 예산 사용액 · 남은 금액. 월 예산이 없으면 둘 다 `null`. 검증은 후보의 `validFrom` 달 기준이라 이 달과 다를 수 있다 |
 | `precheck` | 사전 점검 결과. `ok: false` 면 `issues` 가 하나 이상이다 |
@@ -90,8 +93,8 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 | `PAST_PERIOD` | `validFrom` 이 오늘(한국 날짜)보다 이전 | |
 | `DISCOUNT_EXCEEDS_PRICE` | 할인 뒤 가격이 0 이하 | 그 메뉴의 `couponPrice` · `marginRate` 는 `null` |
 | `OVER_BUDGET` | 최대 할인 부담이 남은 예산을 넘음 | 예산 사용액 = 승인된 쿠폰의 `maxDiscountAmount` 합계. 쿠폰은 `validFrom` 이 속한 달에 전액 잡는다 (실제 사용 내역 `coupon_redemption` 수집 전까지) |
-| `LOW_MARGIN` | 할인 뒤 마진율이 30% 미만 | 코드 상수 30. 메뉴의 목표 원가율(`menu_setting.target_cost_rate`)과는 다른 기준이다 |
-| `PERIOD_CONFLICT` | `activeCoupons` 와 **같은 메뉴 + 날짜가 겹침** | 시간대 · 요일은 보지 않는다 (보수적 기준) |
+| `LOW_MARGIN` | 할인액(`discountAmount`)이 그 메뉴의 `maxUnitDiscount` 를 넘음 | 메뉴마다 원가 구조가 달라 메뉴 1개 이익의 50% 를 기준으로 한다. 원가보다 싸게 파는 경우도 여기에 걸린다. `marginRate` 는 참고로만 준다 |
+| `PERIOD_CONFLICT` | `activeCoupons` 와 **같은 메뉴 + 날짜 + 요일 + 시간대가 모두 겹침** | 빈 목록은 매일(`daysOfWeek`) · 종일(`timeRanges`) · 매장 전체 메뉴(`menuIds`)로 본다. 평일 오후 쿠폰과 주말 오전 쿠폰은 겹치지 않는다 |
 | `EXCLUDED_MENU` | 제외 메뉴가 들어 있음 | `couponSettings.excludedMenuIds` |
 | `EXCLUDED_TIME` | 제외 시간대와 겹침 | `couponSettings.excludedHours` |
 | `STOCK_CONFLICT` | 재고가 부족한 재료를 더 쓰게 됨 | **미정**: #173 머지 뒤 정한다. 그전까지 오지 않는다 |
