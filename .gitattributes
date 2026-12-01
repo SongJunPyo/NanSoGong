@@ -3,3 +3,5 @@ gradlew text eol=lf
 *.sh text eol=lf
 *.bat text eol=crlf
 *.jar binary
+# LightGBM 모델 파일은 트리마다 바이트 길이(tree_sizes)를 적어 둔다 → 줄 끝이 CRLF 로 바뀌면 Windows 에서 읽기 실패
+ai/models/** -text
