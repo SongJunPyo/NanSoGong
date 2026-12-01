@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { isPhone, isWebUrl, nextPurchaseConfig, orderMethodOf, shopFromUrl, supplierKind, telHref, withRo } from './orderMethod.js'
+import { isPhone, isWebUrl, leadTimeProblem, nextPurchaseConfig, parseLeadTime, orderMethodOf, shopFromUrl, supplierKind, telHref, withRo } from './orderMethod.js'
 
 const setting = (over) => ({ itemId: 3, defaultSupplierId: 7, supplierName: null, orderChannel: null, contact: null, purchaseConfig: null, ...over })
 
@@ -72,4 +72,17 @@ test('저장할 구매 설정: 다른 칸은 그대로, 거래처가 바뀌면 �
   assert.deepEqual(nextPurchaseConfig(null, { supplierChanged: true, productUrl: '', searchKeyword: ' 우유 1L ' }),
     { productUrl: null, searchKeyword: '우유 1L' })
   assert.deepEqual(previous.productRef, 'P-1001')   // 읽은 값을 바꾸지 않는다
+})
+
+test('배송 기간: 0~365 정수, 비우면 모름(null)', () => {
+  assert.equal(leadTimeProblem(''), '')
+  assert.equal(leadTimeProblem(' 0 '), '')
+  assert.equal(leadTimeProblem('365'), '')
+  assert.notEqual(leadTimeProblem('366'), '')
+  assert.notEqual(leadTimeProblem('1.5'), '')
+  assert.notEqual(leadTimeProblem('-1'), '')
+  assert.notEqual(leadTimeProblem('이틀'), '')
+  assert.equal(parseLeadTime(''), null)
+  assert.equal(parseLeadTime(' 2 '), 2)
+  assert.equal(parseLeadTime('0'), 0)
 })
