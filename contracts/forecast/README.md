@@ -1,13 +1,13 @@
 # 수요예측 API 계약 예시 (#37)
 
 Spring 예측 스케줄러 → Python `POST /forecast` 가 주고받는 JSON 예시입니다. 실행 방식은 [AI 규칙 수요 예측](../../docs/rules/ai.md#수요-예측)에 있습니다.
-Python(`ai/tests/test_forecast_models.py`)이 이 파일로 모양을 검증합니다. Spring 쪽 계약 테스트는 예측 스케줄러를 만들 때 같은 파일을 읽게 합니다.
+Python(`ai/tests/test_forecast_models.py`)과 Spring(`backend/.../contract/ForecastContractTest.java`)이 이 파일로 모양을 검증합니다.
 칸 이름 · 모양을 바꿀 때는 이 파일을 먼저 고칩니다.
 
-| 파일 | 내용 | Python 타입 |
-|---|---|---|
-| `forecast.request.json` | 요청 (Spring 이 보내는 모양) | `ForecastRequest` |
-| `forecast.response.json` | 응답 (Python 이 실제로 내보내는 모양) | `ForecastResponse` |
+| 파일 | 내용 | Python 타입 | Java 타입 |
+|---|---|---|---|
+| `forecast.request.json` | 요청 (Spring 이 보내는 모양) | `ForecastRequest` | `AgentForecastClient.ForecastRequest` |
+| `forecast.response.json` | 응답 (Python 이 실제로 내보내는 모양) | `ForecastResponse` | `AgentForecastService.ForecastResponse` |
 
 ## 요청
 

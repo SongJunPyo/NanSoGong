@@ -2,7 +2,7 @@
 
 AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수요 예측)을 만들 때 지킬 규칙입니다. 구성 요소와 Spring · Python 경계는 [아키텍처](architecture.md), 발주 · 쿠폰 · 메뉴의 업무 규칙은 [도메인 규칙](domain.md)에 있습니다.
 
-> **AI 흐름은 Python · LangGraph로 만듭니다** (최상위 `ai/`). 지금은 작업 접수 · 워커 · 레시피 초안 흐름(신메뉴 추천 모드 포함) · 수요예측 API(임시 예측기) · Spring 내부 API 클라이언트 · LangSmith 추적 틀 · JSON 로그까지 있고, 신메뉴 추천은 로컬에서 실제 Spring 내부 API · 실제 OpenAI 모델로 작업 시작부터 제안 저장 · 화면 상세 조회까지 이어서 돌려 봤습니다. 실제 Claude 호출 · 실제 LangSmith 추적 확인은 아직입니다. Spring은 레시피 초안 · 신메뉴 추천 작업 시작, 작업 조회 · 제안 조회 API, Spring → Python 접수 호출(`AgentJobStartService`), 신메뉴 추천 맥락 · 트렌드 내부 API까지 있습니다. 작업 취소는 아직 없습니다. 백엔드의 `ai/` 패키지와 Spring AI 의존성 · 설정은 비어 있는 틀로만 남아 있습니다. 같은 업무의 AI 호출을 Java와 Python 양쪽에 만들지 않습니다.
+> **AI 흐름은 Python · LangGraph로 만듭니다** (최상위 `ai/`). 지금은 작업 접수 · 워커 · 레시피 초안 흐름(신메뉴 추천 모드 포함) · 수요예측 API(임시 예측기) · Spring 내부 API 클라이언트 · LangSmith 추적 틀 · JSON 로그까지 있고, 신메뉴 추천은 로컬에서 실제 Spring 내부 API · 실제 OpenAI 모델로 작업 시작부터 제안 저장 · 화면 상세 조회까지 이어서 돌려 봤습니다. 실제 Claude 호출 · 실제 LangSmith 추적 확인은 아직입니다. Spring은 레시피 초안 · 신메뉴 추천 작업 시작, 작업 조회 · 제안 조회 API, Spring → Python 접수 호출(`AgentJobStartService`), 수요예측 호출 · 응답 검증 · 저장(`AgentForecastClient` · `AgentForecastService`. 스케줄러 · 입력 집계는 아직), 신메뉴 추천 맥락 · 트렌드 내부 API까지 있습니다. 작업 취소는 아직 없습니다. 백엔드의 `ai/` 패키지와 Spring AI 의존성 · 설정은 비어 있는 틀로만 남아 있습니다. 같은 업무의 AI 호출을 Java와 Python 양쪽에 만들지 않습니다.
 
 ## 기본 원칙
 
