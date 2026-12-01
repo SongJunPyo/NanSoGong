@@ -1,6 +1,5 @@
 import { useState } from 'react'
-import { Bell } from 'lucide-react'
-import { Screen } from '@/components/common/layout'
+import { NotificationsPending, Screen } from '@/components/common/layout'
 import HomeBriefing from '@/components/home/HomeBriefing'
 import HomeCalendar from '@/components/home/HomeCalendar'
 import StoreLine from '@/features/home/components/StoreLine'
@@ -24,7 +23,7 @@ function HomeContent({ scope }) {
   const weather = data?.weather.available ? data.weather.data : null
   const canRead = Boolean(scope.memberId && scope.storeId)
 
-  return <Screen title="오늘의 매장 운영" eyebrow={<StoreSwitcher />} headerActions={<><HomeDate weather={weather} /><button type="button" disabled title="알림 기능은 연결 준비 중이에요" aria-label="알림 연결 준비 중" className="flex size-11 items-center justify-center text-ink-mute"><Bell size={22} /></button></>} back={false} settings tab wide compact>
+  return <Screen title="오늘의 매장 운영" eyebrow={<StoreSwitcher />} headerActions={<><HomeDate weather={weather} /><NotificationsPending /></>} back={false} settings tab wide compact>
     {!canRead ? <p className="rounded-card border border-line p-5 text-label text-ink-sub">{scope.memberId ? '매장을 먼저 선택해 주세요.' : '로그인 후 홈 정보를 확인할 수 있어요.'}</p>
       : <>
         <StoreLine />
