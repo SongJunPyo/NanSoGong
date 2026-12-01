@@ -261,3 +261,23 @@ public class InventoryItemNotFoundException extends BusinessException {
 - 충돌은 `409`이며 `EXPENSE_REQUEST_KEY_REUSED`, `EXPENSE_BANK_ALREADY_LINKED`, `EXPENSE_BANK_LINK_CONFLICT`, `EXPENSE_DUPLICATE_MISMATCH`, `EXPENSE_NOT_CANDIDATE`, `EXPENSE_ALREADY_REPLACED`, `EXPENSE_PAYROLL_ALREADY_REPLACED`, `EXPENSE_PAYROLL_SPLIT_NOT_ALLOWED`, `EXPENSE_POSITIVE_COST_EXISTS` 등 사유 코드를 준다. DB 일시 장애는 `503 EXPENSE_UNAVAILABLE`, 그 밖은 `500 EXPENSE_INTERNAL_ERROR`다. DB 예외 원문 · 금융 적요 · 비용 메모를 오류 로그나 응답에 넣지 않는다.
 
 - 중복 재판정 시점과 별개 비용 확인 유지 조건은 [운영 비용 규칙](domain.md#운영-비용-등록--확인)을 따른다. 은행 거래 응답의 category · categorySource는 기존 BankTransaction enum을 사용하며 JSON 코드는 유지한다. 예상하지 못한 오류는 예외 종류와 스택 맨 위 코드 위치만 기록한다.
+
+## 홈 통합 조회
+
+`HomeReadService`는 기존 매장 · 매출 · 재고 · 발주 · 날씨 · 공휴일 · 행사 service의 조회 결과만 조합한다. 다른 도메인의 repository를 읽거나 제안 · 승인 · 실행 · 재고를 저장하지 않는다. 모든 진입에서 매장 소유권을 먼저 확인하고, 외부 API를 기다리며 DB 트랜잭션을 유지하지 않는다.
+
+| API | 응답과 기준 |
+|---|---|
+| `GET /api/stores/{storeId}/home` | `{ storeId, storeName, businessDate, timezone, fetchedAt, comparisonBasis, sales, weather }`. 한국 기준 오늘 매출과 지난주 같은 요일 하루 전체를 비교한다. `comparisonBasis=SAME_WEEKDAY_LAST_WEEK_FULL_DAY`이며 오늘은 진행 중이다. 매출은 기존 `SalesSummaryResponse`, 날씨는 예보 원천 · 목업 여부 · 발표/예보/수집 시각을 가진 기존 `WeatherResponse`를 보존한다 |
+| `GET …/home/briefing?inventoryPage=0&inventorySize=20&receivingPage=0&receivingSize=20` | `{ storeId, businessDate, fetchedAt, summarySource, dataSummary, inventory, receiving, aiAnalysis, suggestions }`. 재고와 미입고 발주의 페이지 번호·크기를 각각 지정한다. 재고는 사용 중 품목의 `CHECK_NEEDED → SHORTAGE → NOT_INITIALIZED` 순, 같은 상태는 이름 · 번호 순으로 전체를 정렬한 뒤 자른다. 미입고 발주는 `REQUESTED` · `ACCEPTED` · `SHIPPING` · `PARTIALLY_RECEIVED`, 등록 시각 · 번호 내림차순이다. 미입고 · 입고 예정은 실제 도착을 뜻하지 않는다 |
+| `GET …/home/calendar?year=&month=&radiusMeters=3000&page=0&size=20` | `{ storeId, year, month, radiusMeters, fetchedAt, complete, entries, sources }`. 전국 공휴일 · 반경 안 행사 · 조회 월의 미입고 발주 예정일을 합친 뒤 시작일 · 출처별 고유 번호 순으로 페이지를 자른다. `entries`는 `Page<HomeCalendarEntry>`다 |
+
+- `sales` · `weather` · `inventory` · `receiving`은 `{ available, data, error: { code, message } }`다. 조회 실패는 `available=false, data=null`이며 성공한 빈 목록/실제 0과 구분한다. 매출을 수신하지 못한 날의 금액 · 주문 건수는 기존 `null`을 유지한다. 도메인에서 정의한 조회 오류 · DB 접근 실패 · 트랜잭션 시작 실패(`CannotCreateTransactionException`)는 해당 출처의 미확보로 처리하고 다른 정상 결과를 유지한다. 권한 오류는 부분 성공으로 바꾸지 않고 403으로 거절하며, 예상하지 못한 프로그래밍 오류는 전체 500으로 드러낸다.
+- `NO_THRESHOLD`만인 품목은 기준 산정이 필요한 상태이므로 사장님 조치 대상 목록·건수에서 제외한다. 추정 재고가 0 이하이거나 초기 재고가 없으면 기존 재고 상태 판정에 따라 `SHORTAGE` · `CHECK_NEEDED` · `NOT_INITIALIZED`로 포함한다.
+- `comparisonBasis`는 같은 시간대 비교가 아니다. 영업 중인 오늘의 누적값과 지난주 같은 요일 하루 전체의 차이를 단독으로 매출 개선/악화로 표시하지 않는다. 화면은 비교 기간과 오늘이 진행 중임을 함께 안내한다. 동시간대 집계는 매출 도메인의 별도 계약으로 구현한다.
+- `dataSummary`는 실제 조회 건수로 만든 서버 사실 요약(`summarySource=SERVER_DATA`)이다. LLM 생성문 · 예측 · 실제 재고 실사로 표시하지 않는다. 절약 시간 · 판매처 비교 횟수 · 발주안 생성 건수 · 매출 효과를 만들어 넣지 않는다. AI 운영 분석 및 공통 제안 목록의 미연결 상태는 각각 `AI_ANALYSIS_NOT_CONNECTED` · `SUGGESTION_LIST_NOT_CONNECTED`로 구분하며 빈 성공 목록으로 대신하지 않는다.
+- 캘린더 항목은 `{ id, type, source, mock, title, startDate, endDate, purchaseOrderId, externalId }`다. `type`은 `HOLIDAY` · `EVENT` · `DELIVERY`, `source`는 `KASI` · `TOUR_API` · `PURCHASE_ORDER`다. 공휴일을 매장 휴무로 단정하지 않는다. 쿠폰 일정 · 직접 입력 일정 · 소비기한은 이 API가 임의로 만들지 않는다.
+- `sources[]`는 출처별 `{ source, available, mock, fetchedAt, omittedCount, error }`다. 행사 좌표가 없어 제외된 건수도 보존한다. 출처 실패 또는 좌표 미확보가 있으면 `complete=false`이며 `entries.totalElements`는 확보한 일정의 수다. `complete`는 설정된 출처를 모두 조회했는지이며, 목업 여부와는 별개다. 출처별 원천 수집 시각은 `fetchedAt`에 남고 전체 결과가 하나의 DB 스냅샷이라는 의미는 아니다.
+- 입고 예정일 조회는 미입고 발주를 100개씩 최대 1,000개 읽는다. 초과하거나 조회 중 건수/페이지 중복이 바뀌면 해당 출처를 `HOME_CALENDAR_LIMIT_EXCEEDED` · `HOME_CALENDAR_DATA_CHANGED`로 미확보 처리한다. 일부 발주만 받아 놓고 전체 일정처럼 표시하지 않는다.
+- 연도는 1000~9999, 월은 1~12, 반경은 1~20000m, 페이지는 0 이상, 크기는 1~100이다. 입력 오류는 `400 HOME_INVALID_REQUEST`, 권한은 `403 FORBIDDEN`, 전체 조회의 DB 장애는 `503 HOME_UNAVAILABLE`, 예상하지 못한 오류는 `500 HOME_INTERNAL_ERROR`다. 오류 본문은 `{ code, message }`이며 공급자 · DB 예외 원문을 노출하지 않는다.
+- 공개 홈 API는 사용자 JWT 전용이다. AI 워커의 내부 인증 · 작업 범위 · 요약 저장은 별도 계약으로 연결하며 공개 응답 전체를 LLM 입력으로 전달하지 않는다. 프론트의 호출 교체는 이 백엔드 계약과 별도다.
