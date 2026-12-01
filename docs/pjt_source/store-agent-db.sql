@@ -5,6 +5,21 @@
 -- 📌 같은 내용이 두 곳에 있습니다 (두 파일은 항상 같아야 합니다)
 --    - docs/pjt_source/store-agent-db.sql                                              설계 문서
 --    - backend/src/main/resources/db/migration/V202611241000__create_store_agent_schema.sql  Flyway 마이그레이션
+--      그 뒤 마이그레이션도 이 파일에 반영해 현재 스키마를 한눈에 보게 한다: 기존 표가 바뀌면 그 표 안에 바로 고치고, 새 표는 파일 끝에 추가한다
+--
+-- 📋 이후 마이그레이션 (V202611241000 뒤. 추가할 때마다 이 목록에도 적는다)
+--    - V202611261001__enforce_unique_store_business_number.sql  store.biz_reg_no 전체 UQ   → store 표 안에 반영
+--    - V202611262100__create_ai_job.sql                         ai_job 표 추가             → 파일 끝
+--    - V202611271730__make_suggestion_version_unique_per_store.sql  suggestion UQ 에 store_id 추가 → suggestion 표 안에 반영
+--    - V202611291100__add_bank_transaction_store_txn_at_index.sql  bank_transaction (store_id, txn_at) 인덱스 → bank_transaction 표 안에 반영
+--    - V202611301140__add_sales_order_store_business_date_index.sql  sales_order (store_id, business_date) 인덱스 → sales_order 표 안에 반영
+--    - V202611302000__add_inventory_transaction_sales_order_item_index.sql  inventory_transaction (sales_order_item_id) 인덱스 → inventory_transaction 표 안에 반영
+--    - V202611302100__add_expense_management.sql               expense 재시도·처리 이력 / expense_confirmation 추가
+--    - V202611302200__extend_menu_category_season_history.sql  menu 시즌 · 사이즈 · 온도 · 삭제 칸 → menu 표 안에, menu_category · menu_price_history 표 → 파일 끝
+--    - V202611302300__create_menu_setting.sql                   menu_setting 표 (목표 원가율) → 파일 끝
+--    - V202612011150__add_demand_forecast_data_as_of.sql        demand_forecast data_as_of 칸 · UQ 변경 → demand_forecast 표 안에 반영
+--    - V202612011400__add_menu_improve_suggest.sql              menu_setting 그룹별 목표 원가율 · ai_job.job_type 에 MENU_IMPROVE_SUGGEST → 각 표 안에 반영
+
 -- 🚨 마이그레이션은 머지 후 절대 고치지 않습니다. 표를 바꿀 때는 새 마이그레이션 파일을 추가하고, 이 설계 문서에도 같은 변경을 반영합니다.
 --
 -- 11/24 계약 적용 내용
@@ -87,17 +102,18 @@ CREATE TABLE store (
   onboarding_status   JSONB,
   created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (member_id, biz_reg_no)
+  UNIQUE (member_id, biz_reg_no),
+  CONSTRAINT uq_store_biz_reg_no UNIQUE (biz_reg_no)
 );
 
 COMMENT ON TABLE store IS '매장 (사업자등록 1건 = 매장 1개)';
 COMMENT ON COLUMN store.store_id IS '매장 ID';
 COMMENT ON COLUMN store.member_id IS '소유 계정';
-COMMENT ON COLUMN store.biz_reg_no IS '사업자등록번호 숫자 10자리 (member_id와 묶어서 UQ). 사업자등록 1건 = 매장 1개';
+COMMENT ON COLUMN store.biz_reg_no IS '사업자등록번호 숫자 10자리. 모든 계정에서 UQ. 사업자등록 1건 = 매장 1개';
 COMMENT ON COLUMN store.biz_name IS '상호 (사업자등록상). 매장명을 정하기 전 기본 표시명';
 COMMENT ON COLUMN store.owner_name IS '대표자명 (공백만 입력 불가)';
 COMMENT ON COLUMN store.business_opened_on IS '사업자등록상 개업일자';
-COMMENT ON COLUMN store.verify_status IS 'UNVERIFIED 미확인 / VERIFIED 정상사업자 / CLOSED 휴·폐업 / FAILED 확인실패. 국세청 사업자 상태조회 결과 (진위확인은 3주차)';
+COMMENT ON COLUMN store.verify_status IS 'UNVERIFIED 미확인 / VERIFIED 진위 일치·계속사업자 / CLOSED 휴·폐업 / FAILED 확인실패';
 COMMENT ON COLUMN store.verified_at IS '진위·상태 확인 시각';
 COMMENT ON COLUMN store.name IS '매장명. 가입 때 상호가 있으면 미리 채우고 첫 매장 설정(UF-02)에서 확정';
 COMMENT ON COLUMN store.category IS '업종 (카페, 분식 등). 첫 매장 설정(UF-02)에서 입력';
@@ -170,7 +186,18 @@ CREATE TABLE menu (
   menu_type       VARCHAR(10) NOT NULL DEFAULT 'MENU' CHECK (menu_type IN ('MENU', 'OPTION')),
   parent_menu_id  BIGINT REFERENCES menu (menu_id),
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- V202611302200 (메뉴 관리 확장)
+  season_start_month SMALLINT,
+  season_end_month   SMALLINT,
+  sizes              VARCHAR(10)[] NOT NULL DEFAULT '{}',
+  temperatures       VARCHAR(10)[] NOT NULL DEFAULT '{}',
+  deleted_at         TIMESTAMPTZ,
+  CONSTRAINT ck_menu_season CHECK (
+    (season_start_month IS NULL AND season_end_month IS NULL)
+    OR (season_start_month BETWEEN 1 AND 12 AND season_end_month BETWEEN 1 AND 12)),
+  CONSTRAINT ck_menu_sizes CHECK (sizes <@ ARRAY['SMALL', 'REGULAR', 'LARGE']::VARCHAR(10)[]),
+  CONSTRAINT ck_menu_temperatures CHECK (temperatures <@ ARRAY['HOT', 'ICE']::VARCHAR(10)[])
 );
 
 COMMENT ON TABLE menu IS '메뉴와 해당 메뉴의 옵션';
@@ -186,6 +213,11 @@ COMMENT ON COLUMN menu.menu_type IS 'MENU 기본 메뉴 / OPTION 옵션';
 COMMENT ON COLUMN menu.parent_menu_id IS '옵션이면 소속 기본 메뉴. 기본 메뉴는 NULL';
 COMMENT ON COLUMN menu.created_at IS '생성 시각';
 COMMENT ON COLUMN menu.updated_at IS '수정 시각 (앱에서 갱신)';
+COMMENT ON COLUMN menu.season_start_month IS '시즌 판매 시작 월 (1~12). 시즌 메뉴가 아니면 NULL';
+COMMENT ON COLUMN menu.season_end_month IS '시즌 판매 종료 월 (1~12). 시작 월보다 작으면 해를 넘긴다 (12월~4월)';
+COMMENT ON COLUMN menu.sizes IS '판매 사이즈: SMALL / REGULAR / LARGE. 없으면 빈 배열';
+COMMENT ON COLUMN menu.temperatures IS '지원 온도: HOT / ICE. 없으면 빈 배열';
+COMMENT ON COLUMN menu.deleted_at IS '삭제 시각. NULL 이면 삭제되지 않음. 복구하면 다시 NULL';
 
 -- ----------------------------------------------------------------------
 -- supplier: 공급처
@@ -277,6 +309,7 @@ CREATE TABLE recipe_item (
   source          VARCHAR(20) NOT NULL CHECK (source IN ('AI_DRAFT', 'OWNER')),
   valid_from      TIMESTAMPTZ NOT NULL,
   valid_to        TIMESTAMPTZ,
+  suggestion_id   BIGINT,   -- FK → suggestion 은 suggestion 표 뒤에서 건다 (V202611301800)
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (menu_id, item_id, valid_from),
@@ -293,6 +326,7 @@ COMMENT ON COLUMN recipe_item.applies_to IS 'ALL 전체 / DINE_IN 매장 / TAKEO
 COMMENT ON COLUMN recipe_item.source IS 'AI_DRAFT AI초안 / OWNER 사장님. AI 초안을 고치지 않고 저장했는지 구분';
 COMMENT ON COLUMN recipe_item.valid_from IS '적용 시작 시각';
 COMMENT ON COLUMN recipe_item.valid_to IS '적용 종료 시각 (미포함). NULL이면 종료 미정';
+COMMENT ON COLUMN recipe_item.suggestion_id IS '이 레시피를 저장할 때 본 AI 제안 (레시피 초안). 직접 만든 레시피는 NULL';
 COMMENT ON COLUMN recipe_item.created_at IS '생성 시각';
 COMMENT ON COLUMN recipe_item.updated_at IS '수정 시각 (앱에서 갱신)';
 
@@ -378,6 +412,8 @@ CREATE TABLE sales_order (
   UNIQUE (integration_id, external_order_id),
   CHECK (refunded_amount <= total_amount)
 );
+-- 매출 조회(매장 · 영업일 기간)용 (V202611301140)
+CREATE INDEX idx_sales_order_store_business_date ON sales_order (store_id, business_date);
 
 COMMENT ON TABLE sales_order IS 'POS 주문';
 COMMENT ON COLUMN sales_order.sales_order_id IS '주문 ID';
@@ -474,14 +510,14 @@ CREATE TABLE suggestion (
   added_menu_id         BIGINT REFERENCES menu (menu_id),
   created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (workflow_key, version),
+  CONSTRAINT uq_suggestion_store_workflow_version UNIQUE (store_id, workflow_key, version),
   UNIQUE (added_menu_id)
 );
 
 COMMENT ON TABLE suggestion IS '발주·쿠폰·메뉴·재고 제안의 버전별 결과';
 COMMENT ON COLUMN suggestion.suggestion_id IS '제안 버전 ID';
 COMMENT ON COLUMN suggestion.store_id IS '매장';
-COMMENT ON COLUMN suggestion.workflow_key IS '동일 업무의 안정적인 키 (version과 묶어서 UQ)';
+COMMENT ON COLUMN suggestion.workflow_key IS '동일 업무의 안정적인 키 (store_id · version 과 묶어서 UQ)';
 COMMENT ON COLUMN suggestion.version IS '1부터 증가하는 버전';
 COMMENT ON COLUMN suggestion.parent_suggestion_id IS '수정 전 버전. 처음이면 NULL';
 COMMENT ON COLUMN suggestion.change_source IS 'AI_GENERATED AI생성 / OWNER_EDITED 사장님수정 / REGENERATE_REQUESTED 재생성요청 / REANALYZED 재분석. 이 버전을 만든 주체';
@@ -500,6 +536,9 @@ COMMENT ON COLUMN suggestion.langsmith_trace_id IS 'AI 추적 연결값. 서비�
 COMMENT ON COLUMN suggestion.added_menu_id IS '메뉴 제안으로 추가한 기본 메뉴. 다른 유형은 NULL';
 COMMENT ON COLUMN suggestion.created_at IS '생성 시각';
 COMMENT ON COLUMN suggestion.updated_at IS '수정 시각 (앱에서 갱신)';
+
+-- 레시피 저장 시 본 AI 제안 (V202611301800, #83). recipe_item 이 suggestion 보다 앞에 있어서 여기서 건다
+ALTER TABLE recipe_item ADD FOREIGN KEY (suggestion_id) REFERENCES suggestion (suggestion_id);
 
 -- ----------------------------------------------------------------------
 -- approval: 사용자의 승인·보류·반려 결정
@@ -673,6 +712,8 @@ CREATE TABLE inventory_transaction (
   created_at                         TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (idempotency_key, item_id)
 );
+-- 판매 항목별 장부 조회(재료 원가 · 취소 환원)용 (V202611302000)
+CREATE INDEX idx_inventory_transaction_sales_order_item ON inventory_transaction (sales_order_item_id);
 
 COMMENT ON TABLE inventory_transaction IS '재료별 재고 변동 장부와 판매 원가 사본';
 COMMENT ON COLUMN inventory_transaction.inventory_transaction_id IS '변동 ID';
@@ -788,6 +829,8 @@ CREATE TABLE bank_transaction (
   updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (bank_account_id, external_txn_id)
 );
+-- 입출금 조회(매장 · 거래 시각 기간)용 (V202611291100)
+CREATE INDEX idx_bank_transaction_store_txn_at ON bank_transaction (store_id, txn_at);
 
 COMMENT ON TABLE bank_transaction IS '입출금 거래 (금융 거래일 기준)';
 COMMENT ON COLUMN bank_transaction.bank_transaction_id IS '거래 ID';
@@ -867,9 +910,18 @@ CREATE TABLE expense (
   allocation           VARCHAR(20) NOT NULL CHECK (allocation IN ('EVEN', 'ON_DATE')),
   status               VARCHAR(20) NOT NULL DEFAULT 'APPLIED' CHECK (status IN ('APPLIED', 'DUPLICATE_CANDIDATE', 'EXCLUDED')),
   memo                 VARCHAR(255),
+  request_key          VARCHAR(100),
+  request_hash         VARCHAR(64),
+  duplicate_of_expense_id BIGINT REFERENCES expense (expense_id),
+  replaces_expense_id     BIGINT REFERENCES expense (expense_id),
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (bank_transaction_id),
+  CONSTRAINT uq_expense_store_request UNIQUE (store_id, request_key),
+  CONSTRAINT ck_expense_request CHECK ((request_key IS NULL AND request_hash IS NULL)
+    OR (request_key IS NOT NULL AND request_hash IS NOT NULL AND request_hash ~ '^[0-9a-f]{64}$')),
+  CONSTRAINT ck_expense_duplicate CHECK (duplicate_of_expense_id IS NULL
+    OR (duplicate_of_expense_id <> expense_id AND status = 'EXCLUDED')),
   CHECK (period_end >= period_start)
 );
 
@@ -885,8 +937,16 @@ COMMENT ON COLUMN expense.bank_transaction_id IS '근거 금융 거래. UQ라서
 COMMENT ON COLUMN expense.allocation IS '기간 배분 방식: EVEN 기간균등 / ON_DATE 발생일';
 COMMENT ON COLUMN expense.status IS 'APPLIED 반영 / DUPLICATE_CANDIDATE 중복후보 / EXCLUDED 제외';
 COMMENT ON COLUMN expense.memo IS '메모';
+COMMENT ON COLUMN expense.request_key IS '같은 매장 비용 생성 재시도의 중복 방지 키. 인증 토큰이 아님';
+COMMENT ON COLUMN expense.request_hash IS '최초 생성 입력 SHA-256. 같은 키로 다른 입력을 보내면 거절';
+COMMENT ON COLUMN expense.duplicate_of_expense_id IS '같은 비용으로 확인해 제외한 행의 최종 반영 비용';
+COMMENT ON COLUMN expense.replaces_expense_id IS '급여 합계 교체 전 비용. 교체 결과 재조회와 재시도 확인에 사용';
 COMMENT ON COLUMN expense.created_at IS '생성 시각';
 COMMENT ON COLUMN expense.updated_at IS '수정 시각 (앱에서 갱신)';
+CREATE INDEX idx_expense_store_period ON expense(store_id, period_start, period_end);
+CREATE INDEX idx_expense_store_duplicates ON expense(store_id, category, amount) WHERE status = 'APPLIED';
+CREATE INDEX idx_expense_replaces ON expense(store_id, replaces_expense_id) WHERE replaces_expense_id IS NOT NULL;
+
 
 -- ----------------------------------------------------------------------
 -- coupon: 승인된 쿠폰과 POS 반영 상태
@@ -1077,18 +1137,174 @@ CREATE TABLE demand_forecast (
   upper_qty           DECIMAL(10,2),
   model_version       VARCHAR(30) NOT NULL,
   drivers             JSONB,
+  data_as_of          TIMESTAMPTZ NOT NULL,
   created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (menu_id, target_date, model_version)
+  CONSTRAINT uq_demand_forecast_menu_date_version_as_of UNIQUE (menu_id, target_date, model_version, data_as_of)
 );
 
 COMMENT ON TABLE demand_forecast IS '메뉴별 일 판매량 예측';
 COMMENT ON COLUMN demand_forecast.demand_forecast_id IS '예측 ID';
 COMMENT ON COLUMN demand_forecast.store_id IS '매장';
-COMMENT ON COLUMN demand_forecast.menu_id IS '기본 메뉴 (target_date·model_version과 묶어서 UQ)';
+COMMENT ON COLUMN demand_forecast.menu_id IS '기본 메뉴 (target_date·model_version·data_as_of 와 묶어서 UQ)';
 COMMENT ON COLUMN demand_forecast.target_date IS '예측 대상 영업일';
 COMMENT ON COLUMN demand_forecast.predicted_qty IS '예측 판매 수량';
 COMMENT ON COLUMN demand_forecast.lower_qty IS '예측 하한';
 COMMENT ON COLUMN demand_forecast.upper_qty IS '예측 상한';
 COMMENT ON COLUMN demand_forecast.model_version IS '모델 버전';
-COMMENT ON COLUMN demand_forecast.drivers IS '주요 영향 요인과 예측에 쓴 날씨 요약·일정 ID 사본. 화면 근거 표시용. 예: {"factors":{"비":-0.15},"weather":{"max":3,"rainMm":5},"scheduleIds":[12]}';
+COMMENT ON COLUMN demand_forecast.drivers IS '주요 영향 요인과 예측에 쓴 일정 ID 사본. 화면 근거 표시용. 예: {"factors":{"방학":-0.15},"scheduleIds":[12]}';
+COMMENT ON COLUMN demand_forecast.data_as_of IS '입력 판매량을 집계한 시각 (예측 요청의 dataAsOf). 같은 메뉴·날짜·버전이면 가장 늦은 행을 쓴다';
 COMMENT ON COLUMN demand_forecast.created_at IS '생성 시각';
+
+CREATE INDEX idx_demand_forecast_store_version_data_as_of ON demand_forecast (store_id, model_version, data_as_of);
+
+-- ======================================================================
+-- 이후 마이그레이션으로 추가한 표 (머리말 "이후 마이그레이션" 목록 참고. 마이그레이션 파일과 같은 내용)
+-- ======================================================================
+
+-- V202611262100__create_ai_job.sql
+-- ----------------------------------------------------------------------
+-- ai_job: AI 작업 기준 기록 (Spring 이 시작 때 만들고, Python 보고로 갱신)
+--   도메인: 제안·승인·실행
+--   사용 규칙(보고 순번 · 거절 · 만료 · 중복 방지)은 docs/rules/db.md "AI 작업 기록 (ai_job)" 에만 적는다
+-- ----------------------------------------------------------------------
+CREATE TABLE ai_job (
+  ai_job_id               BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  store_id                BIGINT NOT NULL REFERENCES store (store_id),
+  requested_by_member_id  BIGINT REFERENCES member (member_id),
+  job_type                VARCHAR(30) NOT NULL CHECK (job_type IN ('RECIPE_DRAFT', 'NEW_MENU_SUGGEST', 'MENU_IMPROVE_SUGGEST', 'PURCHASE_SUGGEST', 'PURCHASE_EXECUTE', 'COUPON_SUGGEST', 'OPERATIONS_ANALYSIS')),
+  workflow_key            VARCHAR(64) NOT NULL,
+  status                  VARCHAR(20) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'RUNNING', 'WAITING_AUTH', 'SUCCEEDED', 'FAILED', 'CANCELED', 'SUPERSEDED')),
+  current_step            VARCHAR(50),
+  last_report_seq         INTEGER NOT NULL DEFAULT 0 CHECK (last_report_seq >= 0),
+  request_params          JSONB NOT NULL DEFAULT '{}',
+  suggestion_id           BIGINT REFERENCES suggestion (suggestion_id),
+  execution_id            BIGINT REFERENCES execution (execution_id),
+  error_code              VARCHAR(50),
+  error_msg               VARCHAR(500),
+  langsmith_trace_id      VARCHAR(64),
+  started_at              TIMESTAMPTZ,
+  expires_at              TIMESTAMPTZ NOT NULL,
+  finished_at             TIMESTAMPTZ,
+  created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- 진행 중이면 finished_at 이 비어 있고, 끝났으면 채워져 있다
+  CHECK ((status IN ('PENDING', 'RUNNING', 'WAITING_AUTH')) = (finished_at IS NULL)),
+  -- 실패에는 실패 코드가 있다
+  CHECK (status <> 'FAILED' OR error_code IS NOT NULL)
+);
+
+-- 발주 실행은 매장당 진행 중인 작업이 하나만 있을 수 있다 (실행기가 한 번에 주문 하나만 처리)
+CREATE UNIQUE INDEX uq_ai_job_active_execute ON ai_job (store_id) WHERE job_type = 'PURCHASE_EXECUTE' AND status IN ('PENDING', 'RUNNING', 'WAITING_AUTH');
+-- 나머지 제안 · 분석은 같은 업무(workflow_key)마다 진행 중인 작업이 하나만 있을 수 있다 (다른 메뉴 초안은 동시에 가능)
+CREATE UNIQUE INDEX uq_ai_job_active_workflow ON ai_job (store_id, job_type, workflow_key) WHERE job_type <> 'PURCHASE_EXECUTE' AND status IN ('PENDING', 'RUNNING', 'WAITING_AUTH');
+-- 만료 스케줄러: 진행 중이면서 expires_at 이 지난 작업 찾기
+CREATE INDEX idx_ai_job_active_expires ON ai_job (expires_at) WHERE status IN ('PENDING', 'RUNNING', 'WAITING_AUTH');
+-- 매장별 최근 작업 조회
+CREATE INDEX idx_ai_job_store_created ON ai_job (store_id, created_at DESC);
+
+COMMENT ON TABLE ai_job IS 'AI 작업 기준 기록 (Spring 이 만들고 Python 보고로 갱신)';
+COMMENT ON COLUMN ai_job.ai_job_id IS 'AI 작업 ID. Python 에 jobId 로 넘긴다';
+COMMENT ON COLUMN ai_job.store_id IS '매장. Python 보고 · 내부 호출의 매장 기준';
+COMMENT ON COLUMN ai_job.requested_by_member_id IS '작업을 요청한 사용자. 정기 작업이면 NULL';
+COMMENT ON COLUMN ai_job.job_type IS 'RECIPE_DRAFT 레시피초안 / NEW_MENU_SUGGEST 신메뉴추천 / MENU_IMPROVE_SUGGEST 메뉴개선추천 / PURCHASE_SUGGEST 발주제안 / PURCHASE_EXECUTE 발주실행 / COUPON_SUGGEST 쿠폰제안 / OPERATIONS_ANALYSIS 운영분석';
+COMMENT ON COLUMN ai_job.workflow_key IS '동일 업무의 안정적인 키 (suggestion.workflow_key 와 같은 값)';
+COMMENT ON COLUMN ai_job.status IS 'PENDING 접수 / RUNNING 진행중 / WAITING_AUTH 사용자 인증 대기 / SUCCEEDED 완료 / FAILED 실패 / CANCELED 취소 / SUPERSEDED 대체됨';
+COMMENT ON COLUMN ai_job.current_step IS 'Python 이 마지막으로 보고한 단계 이름. 예: VALIDATE, SAVE';
+COMMENT ON COLUMN ai_job.last_report_seq IS '마지막으로 반영한 보고 순번. 같으면 중복으로 무시, 작으면 순서 역전으로 거절';
+COMMENT ON COLUMN ai_job.request_params IS '작업 요청 조건 사본. 예: {"menuName":"딸기라떼"}. 키는 camelCase, 비밀값 · 개인정보는 넣지 않음';
+COMMENT ON COLUMN ai_job.suggestion_id IS '작업 결과로 저장된 제안 버전. 제안을 만들지 않은 작업은 NULL';
+COMMENT ON COLUMN ai_job.execution_id IS '실행 작업(PURCHASE_EXECUTE)이 처리한 외부 실행. 다른 작업은 NULL';
+COMMENT ON COLUMN ai_job.error_code IS '실패 코드. 예: VALIDATION_FAILED, GENERATION_FAILED, TIMED_OUT';
+COMMENT ON COLUMN ai_job.error_msg IS '사용자 안내 오류';
+COMMENT ON COLUMN ai_job.langsmith_trace_id IS 'AI 추적 연결값. 서비스 원본이나 FK가 아님';
+COMMENT ON COLUMN ai_job.started_at IS 'Python 이 처리를 시작한 시각';
+COMMENT ON COLUMN ai_job.expires_at IS '처리 기한. 지나면 Spring 스케줄러가 정리한다 (규칙: docs/rules/db.md AI 작업 기록)';
+COMMENT ON COLUMN ai_job.finished_at IS '완료 · 실패 · 취소 · 대체로 끝난 시각';
+COMMENT ON COLUMN ai_job.created_at IS '생성 시각';
+COMMENT ON COLUMN ai_job.updated_at IS '수정 시각 (앱에서 갱신)';
+
+-- 운영 비용 월별 확인
+CREATE TABLE expense_confirmation (
+  expense_confirmation_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  store_id BIGINT NOT NULL REFERENCES store(store_id) ON DELETE CASCADE,
+  month DATE NOT NULL CHECK (extract(day FROM month) = 1),
+  category VARCHAR(30) NOT NULL CHECK (category IN ('RENT','PAYROLL','FEE','UTILITY','OTHER')),
+  status VARCHAR(20) NOT NULL CHECK (status IN ('UNCONFIRMED','CONFIRMED','NOT_APPLICABLE')),
+  confirmed_by BIGINT REFERENCES member(member_id),
+  confirmed_at TIMESTAMPTZ,
+  UNIQUE (store_id, month, category),
+  CHECK ((status = 'UNCONFIRMED' AND confirmed_by IS NULL AND confirmed_at IS NULL)
+      OR (status <> 'UNCONFIRMED' AND confirmed_by IS NOT NULL AND confirmed_at IS NOT NULL))
+);
+COMMENT ON TABLE expense_confirmation IS '매장·월·분류별 운영 비용 입력 확인. 행 없음은 미확인';
+COMMENT ON COLUMN expense_confirmation.month IS '한국 시간 기준월의 첫날';
+COMMENT ON COLUMN expense_confirmation.status IS 'UNCONFIRMED 미확인 / CONFIRMED 입력 확인 / NOT_APPLICABLE 해당 없음';
+
+-- ----------------------------------------------------------------------
+-- menu_category · menu_price_history: 메뉴 카테고리 · 판매가 변경 기록 (V202611302200)
+--   menu.category 는 그대로 이름이다. menu_category 는 그 이름의 상위 분류 · 시즌 여부를 담는다
+-- ----------------------------------------------------------------------
+CREATE TABLE menu_category (
+  menu_category_id  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  store_id          BIGINT NOT NULL REFERENCES store (store_id),
+  name              VARCHAR(50) NOT NULL,
+  menu_group        VARCHAR(10) NOT NULL CHECK (menu_group IN ('DRINK', 'FOOD')),
+  seasonal          BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 같은 매장에서 대소문자만 다른 이름도 막는다
+CREATE UNIQUE INDEX uq_menu_category_store_name ON menu_category (store_id, lower(name));
+
+COMMENT ON TABLE menu_category IS '매장의 메뉴 카테고리 (menu.category 이름의 상위 분류 · 시즌 여부)';
+COMMENT ON COLUMN menu_category.menu_category_id IS '메뉴 카테고리 ID';
+COMMENT ON COLUMN menu_category.store_id IS '매장';
+COMMENT ON COLUMN menu_category.name IS '카테고리 이름. menu.category 와 같은 값';
+COMMENT ON COLUMN menu_category.menu_group IS 'DRINK 음료 / FOOD 푸드';
+COMMENT ON COLUMN menu_category.seasonal IS '시즌 카테고리면 메뉴마다 판매 시작 · 종료 월이 필요하다';
+COMMENT ON COLUMN menu_category.created_at IS '생성 시각';
+COMMENT ON COLUMN menu_category.updated_at IS '수정 시각 (앱에서 갱신)';
+
+CREATE TABLE menu_price_history (
+  menu_price_history_id  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  store_id               BIGINT NOT NULL REFERENCES store (store_id),
+  menu_id                BIGINT NOT NULL REFERENCES menu (menu_id),
+  before_price           DECIMAL(19,2) NOT NULL,
+  after_price            DECIMAL(19,2) NOT NULL,
+  changed_at             TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX ix_menu_price_history_menu ON menu_price_history (menu_id, changed_at DESC);
+
+COMMENT ON TABLE menu_price_history IS '메뉴 판매가 변경 기록 (앱에서 바꾼 것만)';
+COMMENT ON COLUMN menu_price_history.menu_price_history_id IS '가격 변경 기록 ID';
+COMMENT ON COLUMN menu_price_history.store_id IS '매장. 부모 행과 같은 값 (매장 분리 확인용, docs/rules/db.md#매장-분리)';
+COMMENT ON COLUMN menu_price_history.menu_id IS '기본 메뉴';
+COMMENT ON COLUMN menu_price_history.before_price IS '바꾸기 전 판매가 (원)';
+COMMENT ON COLUMN menu_price_history.after_price IS '바꾼 뒤 판매가 (원)';
+COMMENT ON COLUMN menu_price_history.changed_at IS '바꾼 시각';
+
+-- ----------------------------------------------------------------------
+-- menu_setting: 매장별 메뉴 설정 (V202611302300, #133 · 그룹별 목표 원가율 V202612011400, #185)
+-- ----------------------------------------------------------------------
+CREATE TABLE menu_setting (
+  menu_setting_id       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  store_id              BIGINT NOT NULL UNIQUE REFERENCES store (store_id),
+  target_cost_rate      DECIMAL(5,2) CHECK (target_cost_rate > 0 AND target_cost_rate <= 100),
+  drink_cost_rate       DECIMAL(5,2) CHECK (drink_cost_rate > 0 AND drink_cost_rate <= 100),
+  milk_drink_cost_rate  DECIMAL(5,2) CHECK (milk_drink_cost_rate > 0 AND milk_drink_cost_rate <= 100),
+  dessert_cost_rate     DECIMAL(5,2) CHECK (dessert_cost_rate > 0 AND dessert_cost_rate <= 100),
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+COMMENT ON TABLE menu_setting IS '매장별 메뉴 설정 (매장당 한 행)';
+COMMENT ON COLUMN menu_setting.menu_setting_id IS '메뉴 설정 ID';
+COMMENT ON COLUMN menu_setting.store_id IS '매장 (매장당 하나)';
+COMMENT ON COLUMN menu_setting.target_cost_rate IS '매장 기본 목표 원가율 % (0 초과 100 이하, 소수 둘째 자리). NULL 이면 서버 기본값 30. 신메뉴 추천 판매가 · 그룹 값이 없을 때 쓴다';
+COMMENT ON COLUMN menu_setting.drink_cost_rate IS '우유 없는 음료 목표 원가율 %. NULL 이면 매장 기본 목표 원가율 (메뉴 개선 추천)';
+COMMENT ON COLUMN menu_setting.milk_drink_cost_rate IS '우유 든 음료(기본 레시피에 품목 분류 유제품) 목표 원가율 %. NULL 이면 매장 기본 목표 원가율';
+COMMENT ON COLUMN menu_setting.dessert_cost_rate IS '디저트(푸드 카테고리) 목표 원가율 %. NULL 이면 매장 기본 목표 원가율';
+COMMENT ON COLUMN menu_setting.created_at IS '생성 시각';
+COMMENT ON COLUMN menu_setting.updated_at IS '수정 시각 (앱에서 갱신)';

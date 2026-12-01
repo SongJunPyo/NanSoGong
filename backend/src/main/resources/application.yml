@@ -15,7 +15,8 @@ spring:
 
   # 🐘 PostgreSQL: 로컬은 docker compose 의 postgres 컨테이너, 운영은 RDS (환경변수로 덮어쓴다)
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:${DB_PORT:5432}/${DB_NAME:nansogong}}
+    # url: ${DB_URL:jdbc:postgresql://localhost:${DB_PORT:5432}/${DB_NAME:nansogong}}
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/nansogong}
     username: ${DB_USER:dev}
     password: ${DB_PASSWORD:dev}
 
@@ -67,21 +68,64 @@ app:
 
   # 📱 휴대폰 본인인증 (구현-1-1, 1-4, 1-5). MVP 는 목업: 인증번호가 항상 mock-code
   verification:
-    mode: ${VERIFICATION_MODE:mock}       # mock | real (real = PASS 등 연동 후)
+    mode: ${VERIFICATION_MODE:mock}       # mock | real (real = SENS SMS 수신 확인)
     mock-code: "000000"
+
+  # 🤖 Python AI 워커 → Spring 내부 API(/internal/**) 토큰 (#34 ③). 비어 있으면 내부 API 는 모두 401
+  internal:
+    token: ${INTERNAL_API_TOKEN:}
+
+  # 🧠 Spring → Python AI 서비스(ai-api) 호출 (#82). 내 PC 는 docker compose --profile ai (8001)
+  #    주소나 토큰이 비어 있으면 서버는 뜨고, AI 작업 요청만 "AI 서비스 미설정" 503 이 된다
+  #    토큰은 ai-api 와 같은 AI_SERVICE_TOKEN (INTERNAL_API_TOKEN 과 다른 값, 방향별 토큰)
+  ai-service:
+    base-url: ${AI_SERVICE_URL:http://localhost:8001}
+    token: ${AI_SERVICE_TOKEN:}
+    forecast-read-timeout: 30s   # 수요예측(/forecast)은 바로 계산해서 돌려줘서 따로 둔다. /jobs 는 다른 외부 API 와 같은 값
+
+  # 📈 수요 예측 (#126). 발주 · 재고 계산이 읽는 예측 버전 (demand_forecast.model_version)
+  #    demo-seasonal-v1 = 데모 데이터(infra/demo-data/90_forecast.sql)가 넣는 버전. 실제 모델로 바꿀 때 이 값을 고친다
+  forecast:
+    model-version: demo-seasonal-v1
+
+  session:
+    cookie-secure: ${AUTH_COOKIE_SECURE:false}  # 로컬 HTTP만 false. HTTPS에서는 true
+    cookie-same-site: ${AUTH_COOKIE_SAME_SITE:Lax}
+  sens:
+    base-url: https://sens.apigw.ntruss.com
+    service-id: ${SENS_SERVICE_ID:}
+    access-key: ${SENS_ACCESS_KEY:}
+    secret-key: ${SENS_SECRET_KEY:}
+    from: ${SENS_FROM:}
 
   # 🔒 POS · 거래처 · 마이데이터 연동 인증 정보 암호화 키 (구현-1-7, 7-1). AES-256 = Base64 로 인코딩한 32바이트
   #    로컬용 기본값. AWS 는 환경별로 다른 키를 Secrets Manager 에 둔다 (키를 바꾸면 기존 암호문을 못 읽으니 주의)
   crypto:
     credential-key: ${CREDENTIAL_ENCRYPTION_KEY:OV2qpGiz04ZuJHfgAUVNvXerouYQ66RTLCQCz01z+CA=}
 
+  # 📦 재고: 판매 재고 차감 작업 (InventoryDeductJob: 1분마다 PENDING 차감 · 취소 환원, 1시간마다 NEEDS_FIX 재시도)
+  #    재고 부족 알림 작업 (InventoryStockAlertJob: 10분마다 · 서버 시작 때 부족 품목 알림 저장 · 풀린 알림 만료)
+  #    false 면 작업을 등록하지 않는다. 테스트는 src/test/resources/config/application.yml 에서 끈다
+  inventory:
+    deduct-job-enabled: true
+    stock-alert-job-enabled: true
+
+  # 🍽️ 메뉴: 메뉴 개선 정기 자동 추천 (MenuImproveAutoJob: 매일 05:00 KST, #193). AI 서비스가 설정되지 않았으면 돌지 않는다
+  #    false 면 작업을 등록하지 않는다. 테스트는 src/test/resources/config/application.yml 에서 끈다
+  menu:
+    improve-auto-job-enabled: true
+
   # 🌐 외부 API. 로컬 기본값은 전부 목업 서버(docker compose 의 mock, 8089) → 키 없이 개발 가능
   #    진짜 API 로 바꾸려면 .env 에서 *_BASE_URL 과 키를 넣는다
   external:
-    data-go-kr-service-key: ${DATA_GO_KR_SERVICE_KEY:mock-key}   # 공공데이터포털 인증키 1개로 국세청 · 기상청 · 특일 공통
+    data-go-kr-service-key: ${DATA_GO_KR_SERVICE_KEY:mock-key}   # 기존 국세청 · 특일 인증키
     nts-base-url: ${NTS_BASE_URL:http://localhost:${MOCK_PORT:8089}/nts/v1}              # 국세청 사업자 진위확인 · 상태조회
     kma-base-url: ${KMA_BASE_URL:http://localhost:${MOCK_PORT:8089}/kma}                 # 기상청 단기예보
+    kma-service-key: ${KMA_SERVICE_KEY:mock-key}               # 원본(Decoding) 키. 기존 국세청 설정과 분리
+    kakao-base-url: ${KAKAO_BASE_URL:http://localhost:${MOCK_PORT:8089}/kakao}
+    kakao-rest-api-key: ${KAKAO_REST_API_KEY:mock-key}
     holiday-base-url: ${HOLIDAY_BASE_URL:http://localhost:${MOCK_PORT:8089}/holiday}     # 특일 정보(공휴일)
+    tour-base-url: ${TOUR_BASE_URL:http://localhost:${MOCK_PORT:8089}/tour}              # 한국관광공사 행사
     naver-datalab-base-url: ${NAVER_DATALAB_BASE_URL:http://localhost:${MOCK_PORT:8089}/naver/v1/datalab}
     naver-client-id: ${NAVER_CLIENT_ID:mock-id}
     naver-client-secret: ${NAVER_CLIENT_SECRET:mock-secret}
@@ -96,7 +140,9 @@ logging:
     root: INFO
     com.nansogong: DEBUG
     org.hibernate.SQL: DEBUG
-    org.hibernate.orm.jdbc.bind: TRACE
+    org.hibernate.orm.jdbc.bind: "OFF"   # 회원 비밀번호 해시·전화번호 등 바인딩 값 기록 금지
+    org.springframework.web: INFO        # DEBUG 모드에서도 인증 요청·응답 원문을 기록하지 않는다
+    org.springframework.security: INFO
     org.springframework.ai.chat.client.advisor.SimpleLoggerAdvisor: DEBUG
 
 server:

@@ -1,13 +1,29 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { adjustInventoryItem, getInventory, saveInventoryItem } from '@/api/inventory'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import * as mock from './mock'
 
-// TODO 서버 API가 생기면 queryFn 을 api.js 함수로 바꾼다 (화면 코드는 그대로)
-//   예) queryFn: () => getInventory(storeId)
 // queryKey 에 storeId 를 넣어 매장별로 캐시를 나눈다 (useStoreSelection 주석 참고)
-const useMockQuery = (key, data) => {
+// 처음 그릴 때는 목업 원본을 보여 주고(initialData), 곧바로 api 값으로 다시 맞춘다(initialDataUpdatedAt: 0)
+// 품목 이름 수정 등이 화면 사이에 유지되도록 목업 API(api/inventory.js)를 거친다
+export const useInventory = () => {
   const storeId = useStoreSelection((s) => s.storeId)
-  return useQuery({ queryKey: [...key, storeId], queryFn: async () => data, initialData: data })
+  return useQuery({ queryKey: ['inventory', 'inventory', storeId], queryFn: () => getInventory(storeId), initialData: mock.inventory, initialDataUpdatedAt: 0 })
 }
 
-export const useInventory = () => useMockQuery(['inventory', 'inventory'], mock.inventory)
+// 저장 · 입고 · 실사 모두 끝나면 재고 목록을 다시 불러온다
+const useInventoryMutation = (fn) => {
+  const storeId = useStoreSelection((s) => s.storeId)
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (vars) => fn(storeId, vars),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['inventory', 'inventory', storeId] }),
+  })
+}
+
+export const useSaveInventoryItem = () => useInventoryMutation((storeId, { id, patch }) => saveInventoryItem(storeId, id, patch))
+
+// 입고 반영은 features/purchase/queries 의 useConfirmDelivery 로만 한다 (같은 입고 중복 반영 방지)
+
+export const useAdjustInventoryItem = () =>
+  useInventoryMutation((storeId, { id, counted, countedAt }) => adjustInventoryItem(storeId, id, counted, countedAt))

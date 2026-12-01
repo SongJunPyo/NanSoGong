@@ -1,0 +1,24 @@
+/**
+ * 연동 목록 · POS 메뉴 연결의 HTTP 계약 (UF-04 5 · 6단계, #155).
+ * POS 메뉴 연결은 연동(POS 계정)마다 따로 있다: 주소에 integrationId 가 들어간다 (domain.md POS 메뉴 연결).
+ */
+export function createIntegrationApi(request) {
+  const store = (storeId) => {
+    if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
+    return `/stores/${encodeURIComponent(storeId)}`
+  }
+  const mappings = (storeId, integrationId) => `${store(storeId)}/integrations/${encodeURIComponent(integrationId)}/pos-menu-mappings`
+
+  return {
+    getIntegrations: (storeId, { provider, signal } = {}) =>
+      request(`${store(storeId)}/integrations${provider ? '?' + new URLSearchParams({ provider }) : ''}`, { signal }),
+    syncPosMenus: (storeId, integrationId) => request(`${mappings(storeId, integrationId)}/sync`, { method: 'POST' }),
+    getPosMenuMappings: (storeId, integrationId, { status = null, page = 0, size = 50, signal } = {}) => {
+      const params = new URLSearchParams({ page, size })
+      if (status) params.set('status', status)
+      return request(`${mappings(storeId, integrationId)}?${params}`, { signal })
+    },
+    updatePosMenuMapping: (storeId, integrationId, mappingId, { status, menuId = null }) =>
+      request(`${mappings(storeId, integrationId)}/${encodeURIComponent(mappingId)}`, { method: 'PUT', body: JSON.stringify({ status, menuId }) }),
+  }
+}

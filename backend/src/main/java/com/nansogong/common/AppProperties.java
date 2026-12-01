@@ -7,6 +7,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
+import java.net.URI;
 import java.util.List;
 
 // ⚙️ application.yml 의 app.* 를 타입으로 읽는다
@@ -19,7 +20,13 @@ public record AppProperties(
         @Valid @NotNull Jwt jwt,
         @Valid @NotNull Verification verification,
         @Valid @NotNull Crypto crypto,
-        @Valid @NotNull External external
+        @Valid @NotNull External external,
+        @Valid @NotNull Session session,
+        @Valid @NotNull Sens sens,
+        Internal internal,         // 일부러 @NotNull·@NotBlank 없음: 토큰이 비어도 서버는 뜨고, /internal/** 만 401 이 된다
+        @Valid @NotNull Inventory inventory,
+        @Valid @NotNull AiService aiService,
+        @Valid @NotNull Forecast forecast
 ) {
     public record Cors(@NotNull List<String> allowedOrigins) {}
 
@@ -30,6 +37,39 @@ public record AppProperties(
     }
 
     public record Crypto(@NotBlank String credentialKey) {}
+
+    public record Session(boolean cookieSecure, @NotBlank String cookieSameSite) {
+        public Session {
+            if (!java.util.Set.of("Strict", "Lax", "None").contains(cookieSameSite)
+                    || ("None".equals(cookieSameSite) && !cookieSecure)) {
+                throw new IllegalArgumentException("쿠키 SameSite·Secure 설정을 확인해 주세요");
+            }
+        }
+    }
+    // Python AI 워커 → Spring /internal/** 토큰 (환경변수 INTERNAL_API_TOKEN)
+    public record Internal(String token) {
+        @Override public String toString() { return "Internal[redacted]"; }
+    }
+
+    // Spring → Python AI 서비스 (#82). baseUrl · token 은 일부러 @NotBlank 없음: 비어도 서버는 뜨고 AI 작업 요청만 503
+    // forecastReadTimeout: 수요예측(/forecast)은 바로 계산해서 돌려줘서 응답 제한 시간을 따로 둔다
+    public record AiService(String baseUrl, String token, @NotNull Duration forecastReadTimeout) {
+        public boolean configured() {
+            return baseUrl != null && !baseUrl.isBlank() && token != null && !token.isBlank();
+        }
+        @Override public String toString() { return "AiService[redacted]"; }
+    }
+
+    // 재고: deductJobEnabled = 판매 재고 차감 작업(InventoryDeductJob), stockAlertJobEnabled = 재고 부족 알림 작업(InventoryStockAlertJob)
+    // 등록 여부. 작업은 @ConditionalOnProperty 로 같은 키를 읽는다
+    public record Inventory(boolean deductJobEnabled, boolean stockAlertJobEnabled) {}
+
+    // 수요 예측 (#126): 발주 · 재고 계산이 읽는 demand_forecast 의 model_version
+    public record Forecast(@NotBlank String modelVersion) {}
+
+    public record Sens(@NotBlank String baseUrl, String serviceId, String accessKey, String secretKey, String from) {
+        @Override public String toString() { return "Sens[redacted]"; }
+    }
 
     public record External(
             @NotBlank String dataGoKrServiceKey,
@@ -43,6 +83,23 @@ public record AppProperties(
             @NotBlank String supplierBaseUrl,
             @NotBlank String mydataBaseUrl,
             @NotNull Duration connectTimeout,
-            @NotNull Duration readTimeout
-    ) {}
+            @NotNull Duration readTimeout,
+            @NotBlank String kakaoBaseUrl,
+            String kakaoRestApiKey,
+            String kmaServiceKey,
+            @NotBlank String tourBaseUrl
+    ) {
+        public boolean kakaoMock() { return isMock(kakaoBaseUrl, "/kakao"); }
+        public boolean kmaMock() { return isMock(kmaBaseUrl, "/kma"); }
+        public boolean tourMock() { return isMock(tourBaseUrl, "/tour"); }
+        public boolean naverMock() { return isMock(naverDatalabBaseUrl, "/naver/v1/datalab"); }
+
+        private static boolean isMock(String baseUrl, String path) {
+            URI uri = URI.create(baseUrl);
+            return uri.getHost() != null && List.of("localhost", "127.0.0.1", "mock", "::1", "[::1]").contains(uri.getHost())
+                    && (path.equals(uri.getPath()) || (path + "/").equals(uri.getPath()));
+        }
+
+        @Override public String toString() { return "External[redacted]"; }
+    }
 }

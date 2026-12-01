@@ -1,0 +1,142 @@
+package com.nansogong.model;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.DynamicUpdate;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.UpdateTimestamp;
+import org.hibernate.type.SqlTypes;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.Map;
+
+/**
+ * 재고 품목 (item 표). 원재료 · 포장재.
+ * 지금은 품목 등록 · 수정에 필요한 칸만 매핑했다. 아래 칸은 쓰는 기능을 만들 때 추가한다.
+ * - purchase_config: 거래처 · 발주 기능과 함께
+ * default_supplier_id(주 거래처)는 재고 운영 기준(#118)이 배송 기간을 찾으려고 읽기 전용으로만 매핑했다 (지정하는 API 는 거래처 · 발주 기능에서).
+ * unit_cost 는 item_cost 단가 이력의 최신값 사본이다: 이력과 같은 트랜잭션에서 changeUnitCost 로만 바꾼다 (InventoryItemService).
+ * 운영 기준(reorder_point · target_qty · policy_basis)은 매일 산정 작업이 applyPolicy 로만 바꾼다 (구현-3-3, #118). 품목 등록 · 수정 API 로는 받지 않는다.
+ * DynamicUpdate: 바뀐 칸만 UPDATE 한다. 품목 수정(잠금 없이 읽음)과 운영 기준 산정이 겹쳐도 서로의 칸을 옛 값으로 덮어쓰지 않게 한다.
+ * 삭제하지 않고 비활성으로 바꾼다: 재고 장부 · 실사 · 레시피가 item_id 를 참조한다.
+ * 관리 단위(unit)는 등록 후 바꾸지 않는다: 이미 쌓인 레시피 · 재고 수량의 의미가 달라진다.
+ */
+@Entity
+@Table(name = "item")
+@DynamicUpdate
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+public class InventoryItem {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "item_id")
+    private Long id;
+
+    @Column(nullable = false)
+    private Long storeId;
+
+    @Column(nullable = false, length = 100)
+    private String name;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private ItemType itemType;
+
+    @Column(length = 50)
+    private String category;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 10)
+    private ItemUnit unit;
+
+    @Column(length = 10)
+    private String purchaseUnit;
+
+    @Column(precision = 19, scale = 3)
+    private BigDecimal packSize;
+
+    /** 관리 단위 1당 현재 단가 (item_cost 최신값 사본). 단가를 넣은 적이 없으면 null */
+    @Column(precision = 19, scale = 4)
+    private BigDecimal unitCost;
+
+    @Column(name = "is_active", nullable = false)
+    private boolean active;
+
+    /** 주 거래처. 없으면 null. 읽기 전용: 이 엔티티로 저장 · 수정할 때 이 칸은 건드리지 않는다 */
+    @Column(insertable = false, updatable = false)
+    private Long defaultSupplierId;
+
+    /** 발주 검토 기준 수량 (관리 단위): 추정 재고가 이 이하면 부족. null 이면 미산정 */
+    @Column(precision = 19, scale = 3, insertable = false)
+    private BigDecimal reorderPoint;
+
+    /** 목표 확보 수량 (관리 단위): 발주할 때 이만큼까지 채운다. null 이면 미산정 */
+    @Column(precision = 19, scale = 3, insertable = false)
+    private BigDecimal targetQty;
+
+    /** 지금 기준의 근거 (예상 소모 · 여유 재고 · 배송 기간 · 산정 시각, 못 정했으면 reason). 키는 camelCase */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(insertable = false)
+    private Map<String, Object> policyBasis;
+
+    @CreationTimestamp
+    @Column(nullable = false, updatable = false)
+    private Instant createdAt;
+
+    @UpdateTimestamp
+    @Column(nullable = false)
+    private Instant updatedAt;
+
+    /** 품목 등록. 처음에는 사용 중 상태다 */
+    public static InventoryItem create(Long storeId, String name, ItemType itemType, String category, ItemUnit unit,
+                              String purchaseUnit, BigDecimal packSize) {
+        InventoryItem item = new InventoryItem();
+        item.storeId = storeId;
+        item.name = name.strip();
+        item.itemType = itemType;
+        item.category = category;
+        item.unit = unit;
+        item.purchaseUnit = purchaseUnit;
+        item.packSize = packSize;
+        item.active = true;
+        return item;
+    }
+
+    /** 품목 정보 수정. 관리 단위(unit)는 바꿀 수 없어서 받지 않는다 */
+    public void update(String name, ItemType itemType, String category, String purchaseUnit, BigDecimal packSize) {
+        this.name = name.strip();
+        this.itemType = itemType;
+        this.category = category;
+        this.purchaseUnit = purchaseUnit;
+        this.packSize = packSize;
+    }
+
+    /** 현재 단가 사본 갱신. 단가 이력(item_cost)에 같은 값을 남긴 뒤에 부른다 */
+    public void changeUnitCost(BigDecimal unitCost) {
+        this.unitCost = unitCost;
+    }
+
+    /** 운영 기준 갱신 (매일 산정 작업만 부른다). 정하지 못했으면 두 수량을 null 로, 근거에 사유를 넣는다 */
+    public void applyPolicy(BigDecimal reorderPoint, BigDecimal targetQty, Map<String, Object> policyBasis) {
+        this.reorderPoint = reorderPoint;
+        this.targetQty = targetQty;
+        this.policyBasis = policyBasis;
+    }
+
+    /** 사용 중지. 이미 중지된 품목이면 아무것도 바뀌지 않는다 */
+    public void deactivate() {
+        this.active = false;
+    }
+}

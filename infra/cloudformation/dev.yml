@@ -1,11 +1,11 @@
 AWSTemplateFormatVersion: '2010-09-09'
-# 🧪 dev (작게): EC2 t4g.small 1대에서 docker compose 로 화면 · 서버 · PostgreSQL · Redis · 목업을 모두 실행
+# 🧪 dev (작게): EC2 t4g.medium 1대에서 docker compose 로 화면 · 서버 · Redis · 목업 · AI 서비스 · Prometheus · Grafana 를 실행. DB 는 팀 공용 온프레미스 PostgreSQL
 #   생성 (콘솔): CloudFormation > 스택 생성 > 새 리소스 사용(표준) > 템플릿 파일 업로드 → 이 파일
 #     스택 이름  nansogong-dev  (shared 스택이 먼저 있어야 한다: GitHub OIDC 공급자 · 저장소 이름을 가져다 쓴다)
 #     입력       VpcId=<기본 VPC>, SubnetId=<기본 VPC 의 서브넷>, AllowedCidr=<내 IP>/32
 #     검토 화면  "사용자 지정 이름으로 IAM 리소스를 생성할 수 있음을 승인합니다" 체크
 #   만든 뒤     출력 DeployRoleArn · InstanceId → GitHub Environment dev 의 AWS_DEPLOY_ROLE_ARN · DEV_INSTANCE_ID
-#   prod 와 달리 RDS · ElastiCache · ALB · NAT 를 쓰지 않는다 (하루 약 $0.7)
+#   prod 와 달리 RDS · ElastiCache · ALB · NAT 를 쓰지 않는다 (하루 약 $1.2)
 #   → 네트워크 · 권한 · TLS 처럼 prod 에서만 생기는 문제는 여기서 확인되지 않는다 (prod 리허설로 확인)
 #
 #   만든 뒤 (SSM Session Manager 로 접속, infra/README.md 의 "dev 만들기")
@@ -23,6 +23,8 @@ Metadata:
         Parameters: [VpcId, SubnetId]
       - Label: { default: '2. Access and size' }
         Parameters: [AllowedCidr, InstanceType]
+      - Label: { default: '3. Log search (OpenSearch)' }
+        Parameters: [EnableOpenSearch, OpenSearchEngineVersion]
 
 Parameters:
   VpcId:
@@ -37,7 +39,19 @@ Parameters:
     Description: 화면(80)에 들어올 수 있는 IP (예 1.2.3.4/32). 팀원 IP 는 만든 뒤 보안 그룹에 한 줄씩 추가
   InstanceType:
     Type: String
-    Default: t4g.small
+    Default: t4g.medium      # Prometheus · Grafana 까지 올려 4GB
+  EnableOpenSearch:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+    Description: true 면 로그 검색(OpenSearch Dashboards)을 만든다. 먼저 비밀 nansogong/dev/opensearch 를 만든다 (하루 약 $1.4 추가)
+  OpenSearchEngineVersion:
+    Type: String
+    Default: OpenSearch_2.19
+    Description: 콘솔 OpenSearch Service > 도메인 생성 화면의 엔진 버전 목록에 있는 값 (만들지 말고 확인만)
+
+Conditions:
+  HasOpenSearch: !Equals [!Ref EnableOpenSearch, 'true']
 
 Resources:
   DevSecurityGroup:
@@ -47,6 +61,7 @@ Resources:
       VpcId: !Ref VpcId
       SecurityGroupIngress:
         - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: !Ref AllowedCidr, Description: team }
+        - { IpProtocol: tcp, FromPort: 3000, ToPort: 3000, CidrIp: !Ref AllowedCidr, Description: team grafana }
       Tags:
         - { Key: Name, Value: nansogong-dev }
 
@@ -70,6 +85,33 @@ Resources:
               - Effect: Allow
                 Action: secretsmanager:GetSecretValue
                 Resource: !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:nansogong/dev-*'
+        - PolicyName: write-dev-logs                  # docker 의 awslogs 로그 드라이버 (docker-compose.dev.yml)
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt DevLogGroup.Arn
+        - PolicyName: read-cloudwatch-metrics
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow                               # Grafana CloudWatch 데이터 소스 (지표 · 알람 읽기만)
+                Action:
+                  - cloudwatch:GetMetricData
+                  - cloudwatch:ListMetrics
+                  - cloudwatch:DescribeAlarms
+                  - cloudwatch:DescribeAlarmsForMetric
+                  - ec2:DescribeRegions
+                  - tag:GetResources
+                Resource: '*'                                # 읽기 전용 API 라 자원을 좁힐 수 없다
+
+  # 컨테이너 로그 (app · web · ai-api). OpenSearch 를 끄더라도 항상 만든다 (docker-compose.dev.yml 이 여기로 보낸다)
+  DevLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /nansogong/dev
+      RetentionInDays: 7
 
   DevInstanceProfile:
     Type: AWS::IAM::InstanceProfile
@@ -106,7 +148,7 @@ Resources:
             https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-aarch64
           chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
 
-          # 메모리 2GB 에 컨테이너 5개 → 스왑 2GB 로 여유를 둔다
+          # 메모리 4GB 에 컨테이너 7개 → 스왑 2GB 로 여유를 둔다
           dd if=/dev/zero of=/swapfile bs=1M count=2048
           chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
           echo '/swapfile none swap sw 0 0' >> /etc/fstab
@@ -133,12 +175,20 @@ Resources:
           - Effect: Allow
             Principal: { Federated: !ImportValue nansogong-GitHubOidcProviderArn }
             Action: sts:AssumeRoleWithWebIdentity
+            # 🚨 브랜치가 아니라 Environment 이름으로 확인한다
+            #   GitHub sub 는 예전 모양(repo:소유자/저장소:...)과 새 모양(repo:소유자@ID/저장소@ID:...)이 있어서 둘 다 받는다 (shared.yml 빌드 역할과 같음)
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub
-                  - 'repo:${Repo}:environment:dev'      # 🚨 브랜치가 아니라 Environment 이름으로 확인한다
-                  - { Repo: !ImportValue nansogong-GitHubRepository }
+              StringLike:
+                token.actions.githubusercontent.com:sub:
+                  - !Sub
+                    - 'repo:${Repo}:environment:dev'
+                    - { Repo: !ImportValue nansogong-GitHubRepository }
+                  - !Sub
+                    - 'repo:${Owner}@*/${Name}@*:environment:dev'
+                    - Owner: !Select [0, !Split ['/', !ImportValue nansogong-GitHubRepository]]
+                      Name: !Select [1, !Split ['/', !ImportValue nansogong-GitHubRepository]]
       Policies:
         - PolicyName: run-update-on-dev-instance
           PolicyDocument:
@@ -155,6 +205,135 @@ Resources:
                 Action: ssm:GetCommandInvocation
                 Resource: '*'
 
+  # ── 로그 검색: CloudWatch Logs → Lambda → OpenSearch (EnableOpenSearch=true 일 때만) ──
+  #   Dashboards 접속 = HTTPS + admin 비밀번호 + 허용 IP. Lambda 는 IAM 역할 서명으로 쓰기만 한다
+  #   🚨 도메인이 뜬 뒤 Dashboards 에서 LogShipperRoleArn 을 all_access 에 한 번 연결해야 로그가 들어온다 (infra/README.md)
+  LogsDomain:
+    Type: AWS::OpenSearchService::Domain
+    Condition: HasOpenSearch
+    Properties:
+      DomainName: nansogong-dev-logs
+      EngineVersion: !Ref OpenSearchEngineVersion
+      ClusterConfig: { InstanceType: t3.small.search, InstanceCount: 1, ZoneAwarenessEnabled: false, MultiAZWithStandbyEnabled: false }   # 대기 모드에서는 t3 를 쓸 수 없다
+      EBSOptions: { EBSEnabled: true, VolumeType: gp3, VolumeSize: 10 }
+      EncryptionAtRestOptions: { Enabled: true }
+      NodeToNodeEncryptionOptions: { Enabled: true }
+      DomainEndpointOptions: { EnforceHTTPS: true, TLSSecurityPolicy: Policy-Min-TLS-1-2-2019-07 }
+      AdvancedSecurityOptions:
+        Enabled: true
+        InternalUserDatabaseEnabled: true
+        MasterUserOptions:
+          MasterUserName: admin
+          MasterUserPassword: '{{resolve:secretsmanager:nansogong/dev/opensearch:SecretString:OPENSEARCH_MASTER_PASSWORD}}'
+      AccessPolicies:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow                          # 브라우저(Dashboards): 허용 IP 에서만, 로그인은 admin
+            Principal: { AWS: '*' }
+            Action: es:ESHttp*
+            Resource: !Sub 'arn:aws:es:${AWS::Region}:${AWS::AccountId}:domain/nansogong-dev-logs/*'
+            Condition: { IpAddress: { 'aws:SourceIp': [!Ref AllowedCidr] } }
+          - Effect: Allow                          # 로그 전달 Lambda
+            Principal: { AWS: !GetAtt LogShipperRole.Arn }
+            Action: es:ESHttp*
+            Resource: !Sub 'arn:aws:es:${AWS::Region}:${AWS::AccountId}:domain/nansogong-dev-logs/*'
+
+  LogShipperRole:
+    Type: AWS::IAM::Role
+    Condition: HasOpenSearch
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: write-logs-domain
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [es:ESHttpPost, es:ESHttpPut]
+                Resource: !Sub 'arn:aws:es:${AWS::Region}:${AWS::AccountId}:domain/nansogong-dev-logs/*'
+
+  LogShipperFunction:
+    Type: AWS::Lambda::Function
+    Condition: HasOpenSearch
+    Properties:
+      Description: CloudWatch Logs to OpenSearch (one document per log line)
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt LogShipperRole.Arn
+      Timeout: 30
+      MemorySize: 256
+      Environment:
+        Variables:
+          ENDPOINT: !GetAtt LogsDomain.DomainEndpoint
+          INDEX_PREFIX: logs-dev
+      Code:
+        ZipFile: |
+          import base64, gzip, json, os, re, urllib.request
+          from datetime import datetime, timezone
+          import boto3
+          from botocore.auth import SigV4Auth
+          from botocore.awsrequest import AWSRequest
+
+          ENDPOINT = os.environ['ENDPOINT']
+          PREFIX = os.environ['INDEX_PREFIX']
+          REGION = os.environ['AWS_REGION']
+          LEVEL = re.compile(r'\b(TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL|CRITICAL)\b')
+          session = boto3.Session()
+
+
+          def handler(event, context):
+              data = json.loads(gzip.decompress(base64.b64decode(event['awslogs']['data'])))
+              if data.get('messageType') != 'DATA_MESSAGE':
+                  return
+              lines = []
+              for e in data['logEvents']:
+                  ts = datetime.fromtimestamp(e['timestamp'] / 1000, tz=timezone.utc)
+                  level = LEVEL.search(e['message'][:200])
+                  lines.append(json.dumps({'index': {'_index': f'{PREFIX}-{ts:%Y.%m.%d}', '_id': e['id']}}))
+                  lines.append(json.dumps({
+                      '@timestamp': ts.isoformat(),
+                      'message': e['message'],
+                      'level': level.group(1) if level else None,
+                      'logGroup': data['logGroup'],
+                      'logStream': data['logStream'],
+                  }, ensure_ascii=False))
+              body = ('\n'.join(lines) + '\n').encode('utf-8')
+              url = f'https://{ENDPOINT}/_bulk'
+              req = AWSRequest(method='POST', url=url, data=body, headers={'Content-Type': 'application/x-ndjson'})
+              SigV4Auth(session.get_credentials().get_frozen_credentials(), 'es', REGION).add_auth(req)
+              prepared = req.prepare()
+              with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=dict(prepared.headers), method='POST'), timeout=20) as res:
+                  result = json.loads(res.read())
+              if result.get('errors'):
+                  first = next(i['index']['error'] for i in result['items'] if 'error' in i['index'])
+                  raise RuntimeError(json.dumps(first)[:500])
+
+  LogShipperPermission:
+    Type: AWS::Lambda::Permission
+    Condition: HasOpenSearch
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref LogShipperFunction
+      Principal: logs.amazonaws.com
+      SourceArn: !GetAtt DevLogGroup.Arn
+      SourceAccount: !Ref AWS::AccountId
+
+  LogsSubscription:
+    Type: AWS::Logs::SubscriptionFilter
+    Condition: HasOpenSearch
+    DependsOn: LogShipperPermission
+    Properties:
+      LogGroupName: !Ref DevLogGroup
+      FilterPattern: ''
+      DestinationArn: !GetAtt LogShipperFunction.Arn
+
 Outputs:
   DeployRoleArn:
     Description: GitHub Environments(dev) 변수 AWS_DEPLOY_ROLE_ARN
@@ -164,3 +343,15 @@ Outputs:
     Value: !Ref DevInstance
   Url:
     Value: !Sub 'http://${DevEip}'
+  GrafanaUrl:
+    Value: !Sub 'http://${DevEip}:3000'
+  LogGroup:
+    Value: !Ref DevLogGroup
+  OpenSearchDashboardsUrl:
+    Condition: HasOpenSearch
+    Description: 로그 검색 화면 (admin / OPENSEARCH_MASTER_PASSWORD)
+    Value: !Sub 'https://${LogsDomain.DomainEndpoint}/_dashboards'
+  LogShipperRoleArn:
+    Condition: HasOpenSearch
+    Description: Dashboards > Security > Roles > all_access > Mapped users 의 Backend roles 에 한 번 추가
+    Value: !GetAtt LogShipperRole.Arn

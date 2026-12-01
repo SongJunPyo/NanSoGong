@@ -2,25 +2,25 @@
 
 | | dev (작게) | prod |
 |---|---|---|
-| 구성 | EC2 t4g.small **1대**에서 docker compose (화면 nginx · 서버 · PostgreSQL · Redis · 목업) | CloudFront · S3 · ALB · WAF · ASG(Graviton 2대) · RDS Multi-AZ · ElastiCache 2노드 · NAT 2개 |
+| 구성 | EC2 t4g.medium **1대**에서 docker compose (화면 nginx · 서버 · Redis · 목업 · AI 서비스 · Prometheus · Grafana) + DB 는 팀 공용 온프레미스 PostgreSQL 17 | CloudFront · S3 · ALB · WAF · ASG(Graviton 2대) · RDS Multi-AZ · ElastiCache 2노드 · NAT 2개 · KMS 키 |
 | 템플릿 (스택) | `cloudformation/dev.yml` (`nansogong-dev`) | `cloudformation/prod.yml` (`nansogong-prod`, 스택 하나) |
 | 배포 시점 | `dev` 머지 | `main` 머지 + 승인 |
 | 배포 방식 | Actions → SSM Run Command → `dev/update.sh` (ECR 이미지로 compose 갱신) | Actions → CodeDeploy (`codedeploy/appspec.yml`, 한 대씩 교체 · 실패 시 자동 롤백) |
-| Spring 프로필 | `dev` (DB · Redis 가 같은 EC2 의 컨테이너) | `aws,prod` |
+| Spring 프로필 | `dev` (Redis 는 같은 EC2 의 컨테이너, DB 는 온프레미스) | `aws,prod` |
 | 비밀값 (Secrets Manager) | `nansogong/dev` | `nansogong/prod` + `nansogong/prod/db`(prod 스택이 자동 생성) |
 | 접속 | `http://<고정 IP>` (팀원 IP 만 허용) | `https://<도메인>` |
-| 하루 비용(대략) | $0.7 | $8.8 |
+| 하루 비용(대략) | $1.2 (OpenSearch 를 켜면 +$1.4) | $8.8 (모니터링 서버 +$0.6, OpenSearch +$1.4) |
 
 두 환경은 리소스 · 비밀값 · 배포 권한을 하나도 같이 쓰지 않습니다. 이미지 저장소(ECR)만 공용이고, dev 에서 검증한 이미지를 그대로 prod 에 씁니다.
 dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · HTTPS 인증서 · DNS 같은 문제는 dev 에서 드러나지 않습니다.** prod 를 발표 전에 미리 띄워 리허설로 확인합니다.
 
-**모든 작업은 AWS 웹 콘솔에서 합니다.** 내 PC 에 AWS CLI 를 설치하지 않아도 됩니다. 랜덤 값이 필요할 때만 콘솔 안의 CloudShell(`>_` 아이콘)을 씁니다.
+**모든 작업은 AWS 웹 콘솔에서 합니다.** 내 PC 에 AWS CLI 를 설치하지 않아도 됩니다. 랜덤 값이 필요할 때만 콘솔 안의 CloudShell(`>_` 아이콘)을 씁니다. 예외는 prod 서버 · Grafana 포트 포워딩입니다 ([prod 서버 접속](#prod-서버-접속-내-pc-의-aws-cli--ssm)).
 
 ## 파일
 
 | 파일 | 용도 |
 |---|---|
-| `cloudformation/shared.yml` | (계정에 한 번) ECR 저장소 `nansogong-api` · `nansogong-web`, AWS Budgets $100 알림, GitHub OIDC 공급자, 빌드 역할 `nansogong-build` |
+| `cloudformation/shared.yml` | (계정에 한 번) ECR 저장소 `nansogong-api` · `nansogong-web` · `nansogong-ai`, AWS Budgets $100 알림, GitHub OIDC 공급자, 빌드 역할 `nansogong-build` |
 | `cloudformation/prod.yml` | prod 전체를 스택 하나로. ① 네트워크: VPC, public · private · data 서브넷 (각 2개 가용 영역), NAT 2개, 보안 그룹 (CloudFront → ALB → 서버 → RDS · Redis) ② 데이터: RDS PostgreSQL 17 Multi-AZ (timezone=Asia/Seoul), ElastiCache Redis 7.1 2노드(TLS), DB 비밀번호 자동 생성 ③ 앱: ALB(HTTPS) · WAF · ASG(t4g, arm64) · CodeDeploy · S3(화면 · 배포 묶음) · CloudFront · Route 53 · CloudWatch 알람, 배포 역할 `nansogong-deploy-prod` |
 | `cloudformation/dev.yml` | dev EC2 1대 (Docker · compose 설치, 고정 IP, SSM 접속, ECR · `nansogong/dev` 읽기 권한), 배포 역할 `nansogong-deploy-dev` |
 | `secrets/` | 서버 비밀값(API 키 · JWT 등)을 콘솔에서 넣는 방법과 붙여넣을 JSON 틀 (`secrets/README.md`) |
@@ -28,12 +28,13 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 | `dev/update.sh` | dev EC2 에서 최신 설정 · 이미지로 compose 다시 띄우기 |
 | `dev/run-remote.sh` | Actions 가 dev EC2 의 `update.sh` 를 SSM 으로 원격 실행 |
 | `demo-data/` | 발표용 데모 데이터 SQL 과 넣기 스크립트 (`demo-data/README.md`) |
+| `ai-db/init.sh` | AI 작업 저장소(Postgres `ai` 스키마)와 Python 전용 계정 만들기. 지금은 내 PC(`local`)만 (`docs/rules/db.md` AI 작업 저장소) |
 
 ### GitHub Actions 역할 (스택이 만든다)
 
 | 역할 | 만드는 스택 | 쓸 수 있는 곳 | 권한 | GitHub 에 넣을 곳 (스택 출력) |
 |---|---|---|---|---|
-| `nansogong-build` | shared | `dev` · `main` 브랜치 | ECR 두 저장소에 이미지 올리기 | 저장소 Variables `AWS_BUILD_ROLE_ARN` (`BuildRoleArn`) |
+| `nansogong-build` | shared | `dev` · `main` 브랜치 | ECR 세 저장소에 이미지 올리기 | 저장소 Variables `AWS_BUILD_ROLE_ARN` (`BuildRoleArn`) |
 | `nansogong-deploy-dev` | dev | Environment `dev` | dev EC2 에 SSM 명령 보내기 | Environment `dev` → `AWS_DEPLOY_ROLE_ARN` (`DeployRoleArn`) |
 | `nansogong-deploy-prod` | prod | Environment `prod` | CodeDeploy 배포 · 화면 S3 업로드 · CloudFront 캐시 비우기 | Environment `prod` → `AWS_DEPLOY_ROLE_ARN` (`DeployRoleArn`) |
 
@@ -59,26 +60,31 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
    - `BudgetEmail`: 예산 알림 메일 / `GitHubRepository`: `SongJunPyo/NanSoGong`
    - `CreateGitHubOidcProvider`: IAM > 자격 증명 공급자에 `token.actions.githubusercontent.com` 이 **이미 있으면 `false`**, 없으면 `true`
    - IAM 승인 체크 → 만든 뒤 출력 `BuildRoleArn` 을 GitHub 저장소 Settings > Secrets and variables > Actions > Variables 의 `AWS_BUILD_ROLE_ARN` 에
+   - 이미 만든 스택에 새 ECR 저장소(`nansogong-ai`)를 추가할 때: 스택 선택 > **업데이트** > **현재 템플릿 교체** > `shared.yml` 업로드 > 입력값은 그대로 > IAM 승인 체크 → 제출
 5. GitHub 저장소 Settings > Environments: `dev`, `prod` 생성. `prod` 에는 **Required reviewers** 와 **Deployment branches: `main` 만**
 
 ## dev 만들기 (약 1시간)
 
-1. 비밀값 `nansogong/dev`: [`secrets/README.md`](secrets/README.md) 대로 콘솔에서 (`secrets/dev.example.json` 붙여넣기)
+1. 비밀값 `nansogong/dev`: [`secrets/README.md`](secrets/README.md) 대로 콘솔에서 (`secrets/dev.example.json` 붙여넣기). 온프레미스 DB 의 `DB_URL` · `DB_USER` · `DB_PASSWORD` 포함
 2. 스택 `nansogong-dev` (`dev.yml`)
    - `VpcId`: 기본 VPC / `SubnetId`: 기본 VPC 의 서브넷 아무거나 / `AllowedCidr`: `<내 IP>/32` (https://checkip.amazonaws.com)
    - IAM 승인 체크
    - 팀원 IP 는 EC2 > 보안 그룹 `nansogong-dev` > 인바운드 규칙 편집에서 HTTP 80 으로 한 줄씩 추가
 3. 스택 출력을 GitHub Environment `dev` 의 Variables 에: `DeployRoleArn` → `AWS_DEPLOY_ROLE_ARN`, `InstanceId` → `DEV_INSTANCE_ID`
+   온프레미스 DB 방화벽에 스택 출력 `Url` 의 고정 IP 를 `/32` 로 허용한다 (그 IP 하나만)
 4. EC2 > 인스턴스 > `nansogong-dev` > 연결 > **Session Manager** 로 접속해서
    ```bash
    sudo -iu ec2-user
+   docker run --rm postgres:17-alpine pg_isready -h <DB 주소> -p <포트>   # "accepting connections" 면 DB 에 닿는다
    git clone -b dev https://github.com/SongJunPyo/NanSoGong.git /opt/nansogong
    ```
    (저장소가 private 이면 읽기 전용 fine-grained 토큰으로 clone: `https://<토큰>@github.com/...`)
 5. GitHub Actions 에서 `backend` · `frontend` 워크플로를 `dev` 으로 **Run workflow** → ECR 에 이미지가 생기고 dev 가 뜬다
    이미지가 이미 있으면 EC2 에서 바로 `bash /opt/nansogong/infra/dev/update.sh`
+   AI 서비스(FastAPI)는 `ai` 워크플로를 같은 방법으로 실행하면 함께 뜬다. 이미지가 없으면 건너뛰므로 서버 · 화면 배포에는 영향이 없다
+   (확인: EC2 에서 `cd /opt/nansogong && docker compose -f docker-compose.yml -f docker-compose.dev.yml exec app wget -qO- http://ai-api:8000/health`)
 6. 스택 출력 `Url`(`http://<고정 IP>`) 에서 화면, `http://<고정 IP>/api/ping` 에서 연결 확인. 이후 `dev` 머지마다 자동 갱신
-7. 데모 데이터: `bash /opt/nansogong/infra/demo-data/load.sh local`
+7. 데모 데이터: dev 는 팀 공용 온프레미스 DB 라 `load.sh` 를 쓰지 않는다 ([`demo-data/README.md`](demo-data/README.md))
 
 ## prod 만들기 (약 1~2시간)
 
@@ -112,6 +118,190 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
    - EC2 한 대 강제 종료 → ASG 가 새 서버를 띄우고 CodeDeploy 가 자동으로 마지막 버전을 깐다
    - RDS > 재부팅 > "장애 조치로 재부팅" → Standby 로 전환되는 동안(1~2분) 서버가 다시 연결되는지
 
+## 모니터링 (Prometheus · Grafana)
+
+| | dev | prod |
+|---|---|---|
+| 위치 | dev EC2 의 compose | 모니터링 EC2 1대 (private 서브넷, 인바운드 없음) |
+| 만들기 | 비밀 `nansogong/dev` 에 `GRAFANA_ADMIN_PASSWORD` → 스택 · `update.sh` | 비밀 `nansogong/prod/monitoring` 을 먼저 만들고, prod 스택의 `EnableMonitoring` 을 `true` |
+| 접속 | 스택 출력 `GrafanaUrl` (`admin`) | 스택 출력 `GrafanaPortForward` 명령 실행 → http://localhost:3000 (`admin`) |
+| 설정 반영 | `update.sh` | Session Manager → `sudo bash /opt/nansogong/infra/monitoring/up.sh` |
+
+- 상황판은 **난소공 서버 현황** 하나다. "한눈에 보기" 만 펼쳐져 있고, 나머지 줄은 제목을 눌러 연다
+
+  | 줄 | 내용 | 데이터 |
+  |---|---|---|
+  | 한눈에 보기 | 서버 상태 · 요청 · 5xx 비율 · 응답 시간 · 가장 바쁜 서버의 CPU · 메모리 · 디스크 | Prometheus |
+  | 배포 · 앱 상태 | 수집 대상 상태, 가동 시간, 재시작 · 배포 횟수, 느린 API · 5xx API | Prometheus |
+  | AWS — 앱 트래픽 · DB · 캐시 | ALB · RDS · ElastiCache (prod 만, 1~5분 늦게 보인다) | CloudWatch |
+  | 앱 리소스 | Spring(JVM 힙 · GC · DB 연결 풀 · 스레드 · 로그 수준 · CPU) | Prometheus |
+  | 서버 (EC2) | 서버별 CPU · 메모리 · 디스크 · 네트워크 · 부하 · 스왑 | node_exporter |
+  | 알림 · 오토스케일 · 로그 수집 | CloudWatch 알람 기준선, ASG 대수 · CPU 60% 기준, 로그 유입 · 전달 Lambda · OpenSearch | CloudWatch · Prometheus |
+
+  - 그래프의 보라색 세로선은 앱 재시작 · 배포 시점이다
+  - CloudWatch 칸은 EC2 역할로 읽는다 (dev `DevRole`, prod `MonitoringRole`). 🚨 dev 는 **스택 업데이트 후** `update.sh` 를 해야 이 칸이 보인다
+- 서버 자원(CPU · 메모리 · 디스크 · 네트워크)은 node_exporter 로 모은다
+  - dev: compose 의 `node-exporter` (호스트 네트워크, 9100 은 보안 그룹이 막음)
+  - prod: 앱 서버는 시작 템플릿이 설치, 모니터링 서버는 자기 compose 에 포함. 9100 은 모니터링 서버만 읽는다
+  - 🚨 prod 시작 템플릿을 바꿔도 **이미 떠 있는 앱 서버에는 적용되지 않는다**. EC2 > Auto Scaling 그룹 > **인스턴스 새로 고침** 으로 교체한다
+- 🚨 dev Grafana 는 HTTP 다. 허용 IP 를 좁게 두고, 다른 곳에서 쓰는 비밀번호를 쓰지 않는다
+- prod Grafana 를 보는 PC 에는 [prod 서버 접속](#prod-서버-접속-내-pc-의-aws-cli--ssm) 의 "처음 한 번" 설정이 필요하다 (AWS CLI · Session Manager 플러그인 · OTP 역할 프로필). CloudShell 로는 내 브라우저에 연결할 수 없다
+- prod 모니터링 서버는 `main` 브랜치를 clone 한다. 이 파일들이 `main` 에 머지된 뒤에 만든다
+
+## 로그 검색 (OpenSearch Dashboards)
+
+컨테이너 로그 → CloudWatch Logs → Lambda(구독 필터) → OpenSearch → Dashboards 에서 문자 로그를 검색한다.
+
+| | dev | prod |
+|---|---|---|
+| CloudWatch 로그 그룹 | `/nansogong/dev` (app · web · ai-api, 7일) | `/nansogong/prod/api` (14일) |
+| 켜기 | 비밀 `nansogong/dev/opensearch` 를 만들고 dev 스택 `EnableOpenSearch=true` | 비밀 `nansogong/prod/opensearch` 를 만들고 prod 스택 `EnableOpenSearch=true` + `OpenSearchAllowedCidr` |
+| 접속 | 스택 출력 `OpenSearchDashboardsUrl` (HTTPS, `AllowedCidr` 의 IP 만) | 같다 (`OpenSearchAllowedCidr` 의 IP 만) |
+| 만드는 시간 | 15~30분 | 같다 |
+
+처음 한 번 (도메인이 만들어진 뒤)
+1. `OpenSearchDashboardsUrl` 에 `admin` / `OPENSEARCH_MASTER_PASSWORD` 로 로그인
+2. 메뉴 **Security > Roles > all_access > Mapped users > Manage mapping** → **Backend roles** 에 스택 출력 `LogShipperRoleArn` → **Map**. 이것을 하기 전의 로그는 OpenSearch 에 들어오지 않는다 (CloudWatch 에는 남는다)
+3. **Dashboards Management > Index patterns > Create**: `logs-*`, 시간 필드 `@timestamp`
+4. **Discover** 에서 검색. 예: `level:ERROR`, `logStream:app and message:*Exception*`
+
+- 🚨 dev 는 순서가 중요하다: **dev 스택 업데이트(로그 그룹 · 권한) → 이 변경 머지 → `update.sh`**. 거꾸로 하면 컨테이너가 로그를 보낼 곳이 없어 뜨지 않는다
+- 로그가 안 들어오면 CloudWatch 로그 그룹 `/aws/lambda/<스택 이름>-LogShipperFunction-…` 에서 오류를 본다 (403 이면 2번 연결을 안 한 것)
+- 🚨 dev 는 `DEBUG` 로그라 SQL 과 AI 요청 · 응답 문장까지 검색된다. 개인정보를 로그에 남기지 않는 규칙(AGENTS.md 4-1)을 그대로 지킨다
+- 오래된 인덱스는 자동으로 지우지 않는다 (디스크 10GB). 가득 차면 Discover 가 아니라 **Index Management** 에서 오래된 `logs-*` 인덱스를 지운다
+
+## prod 서버 접속 (내 PC 의 AWS CLI + SSM)
+
+prod 서버는 private 서브넷에 있고 SSH(22)를 열지 않는다. 내 PC 의 **WSL Ubuntu** 에서 SSM 으로 접속하거나 포트를 연결(포트 포워딩)한다. 아래 명령은 모두 Ubuntu 터미널(bash) 기준이다.
+
+권한은 세 가지로 나눈다. 액세스 키가 새어 나가도 구글 OTP 가 없으면 아무것도 못 한다.
+
+| 대상 | 권한 | OTP |
+|---|---|---|
+| 내 IAM 사용자 | 콘솔 로그인 + CLI 액세스 키 | 콘솔 로그인 · 역할을 맡을 때 |
+| 역할 `nansogong-operator` (계정에 하나) | SSM 접속 · 포트 포워딩, 서버 목록 · 스택 출력 보기 | 맡을 때 필수 |
+| 내 사용자의 인라인 정책 `deny-without-mfa` | OTP 없이 키만으로 부르는 요청은 모두 거절 (역할 맡기 제외) | — |
+
+처음 한 번 (계정에 한 번: 역할. 사람마다: 나머지)
+1. Ubuntu 에 [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) 와 [Session Manager 플러그인](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) 설치 (x86_64)
+
+   ```bash
+   sudo apt update && sudo apt install -y unzip curl
+   curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o awscliv2.zip
+   unzip -q awscliv2.zip && sudo ./aws/install && rm -rf awscliv2.zip aws
+   curl "https://s3.amazonaws.com/session-manager-downloads/plugin/latest/ubuntu_64bit/session-manager-plugin.deb" -o smp.deb
+   sudo dpkg -i smp.deb && rm smp.deb
+   aws --version && session-manager-plugin --version
+   ```
+
+2. IAM > 사용자 > 내 사용자 > 보안 자격 증명 > **MFA 디바이스 할당**: 이름 `google-otp`, 인증 관리자 앱(Google OTP). 다시 로그인해서 OTP 를 묻는지 확인한다
+3. (계정에 한 번) IAM > 역할 > 역할 생성 > **AWS 계정 · 이 계정 · MFA 필요** 체크 > 이름 `nansogong-operator` → 인라인 정책 `ssm-access` (아래 JSON)
+4. 내 사용자 > 보안 자격 증명 > **액세스 키 만들기** (사용 사례 CLI) → 창을 닫기 전에 `aws configure --profile nansogong-base` (리전 `ap-northeast-2`). 마지막에 "AWS skills · MCP server" 설정을 물으면 `n`
+   - 🚨 액세스 키는 저장소 · 채팅 · 메신저에 올리지 않는다
+5. 내 사용자에 인라인 정책 `deny-without-mfa` (아래 JSON). 붙인 뒤 콘솔이 평소처럼 열리는지 확인한다
+6. OTP 로 역할을 맡는 프로필 (`<계정ID>` 는 콘솔 오른쪽 위 12자리)
+
+   ```bash
+   aws configure set source_profile nansogong-base --profile nansogong
+   aws configure set role_arn arn:aws:iam::<계정ID>:role/nansogong-operator --profile nansogong
+   aws configure set mfa_serial arn:aws:iam::<계정ID>:mfa/google-otp --profile nansogong
+   aws configure set region ap-northeast-2 --profile nansogong
+   ```
+
+7. 확인
+   - `aws ec2 describe-instances --profile nansogong-base` → `explicit deny` 가 나와야 정상 (키만으로는 막힘)
+   - `aws sts get-caller-identity --profile nansogong` → OTP 6자리 입력 → `assumed-role/nansogong-operator/...` 이면 성공 (1시간 동안 다시 묻지 않는다)
+
+<details>
+<summary>역할 nansogong-operator 의 인라인 정책 ssm-access</summary>
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "StartSessionAndPortForward",
+      "Effect": "Allow",
+      "Action": "ssm:StartSession",
+      "Resource": [
+        "arn:aws:ec2:ap-northeast-2:<계정ID>:instance/*",
+        "arn:aws:ssm:ap-northeast-2::document/AWS-StartPortForwardingSession",
+        "arn:aws:ssm:ap-northeast-2::document/AWS-StartPortForwardingSessionToRemoteHost",
+        "arn:aws:ssm:ap-northeast-2:<계정ID>:document/SSM-SessionManagerRunShell"
+      ]
+    },
+    {
+      "Sid": "EndOwnSessions",
+      "Effect": "Allow",
+      "Action": ["ssm:TerminateSession", "ssm:ResumeSession"],
+      "Resource": "arn:aws:ssm:ap-northeast-2:*:session/*"
+    },
+    {
+      "Sid": "ReadOnlyLookups",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:DescribeInstances",
+        "ssm:DescribeInstanceInformation",
+        "ssm:DescribeSessions",
+        "ssm:GetConnectionStatus",
+        "cloudformation:DescribeStacks"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+</details>
+
+<details>
+<summary>내 사용자의 인라인 정책 deny-without-mfa</summary>
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyAllWithoutMfa",
+      "Effect": "Deny",
+      "NotAction": ["sts:AssumeRole", "sts:GetSessionToken", "iam:GetUser", "iam:ListMFADevices"],
+      "Resource": "*",
+      "Condition": {
+        "BoolIfExists": {
+          "aws:MultiFactorAuthPresent": "false",
+          "aws:ViaAWSService": "false"
+        }
+      }
+    }
+  ]
+}
+```
+
+- `aws:ViaAWSService`: CloudFormation 처럼 AWS 서비스가 나 대신 부르는 요청은 막지 않는다 (스택 생성용)
+- 🚨 휴대폰을 잃어버리면 콘솔에도 못 들어간다. 루트 계정(이메일)으로 로그인해 MFA 를 해제한다
+</details>
+
+쓸 때마다: Ubuntu 터미널에서 `export AWS_PROFILE=nansogong` 를 먼저 실행한다 (늘 쓰려면 `~/.bashrc` 에 넣는다). 그 터미널의 아래 명령은 모두 OTP 역할로 실행되고, 첫 명령에서 OTP 를 묻는다. 🚨 `~/.aws` 는 `chmod 700`, 안의 파일은 `chmod 600`
+
+| 하고 싶은 것 | 명령 (Ubuntu) |
+|---|---|
+| 앱 서버 셸 | `aws ssm start-session --target <앱 서버 인스턴스 ID>` |
+| prod Grafana | 스택 출력 `GrafanaPortForward` 명령 → http://localhost:3000 |
+| 앱 서버 8080 (actuator 등) | `aws ssm start-session --target <앱 서버 ID> --document-name AWS-StartPortForwardingSession --parameters "portNumber=8080,localPortNumber=18080"` → http://localhost:18080/actuator/health |
+| RDS 를 내 PC DB 도구로 | `aws ssm start-session --target <앱 서버 ID> --document-name AWS-StartPortForwardingSessionToRemoteHost --parameters "host=<스택 출력 DbEndpoint>,portNumber=5432,localPortNumber=15432"` → `localhost:15432` (계정은 비밀 `nansogong/prod/db`) |
+
+- 인스턴스 ID 는 EC2 > 인스턴스 `nansogong-prod-api` 에서 본다 (Auto Scaling 이 교체하면 바뀐다)
+- `Waiting for connections...` 가 나오면 연결된 것이다. 명령을 실행한 창을 닫거나 `Ctrl + C` 하면 연결이 끊긴다
+- dev EC2 에도 같은 방법으로 붙는다 (예: `portNumber=3000,localPortNumber=13000` → http://localhost:13000 의 dev Grafana)
+- 포트 포워딩 주소(localhost)는 Windows 브라우저에서 그대로 연다 (WSL 2 가 localhost 포트를 Windows 로 넘겨 준다). 안 열리면 Ubuntu 의 `hostname -I` 첫 IP 로 연다
+- 🚨 RDS 포트 포워딩은 운영 DB 에 바로 붙는다. 표 구조는 Flyway 만 바꾼다 (손으로 고치지 않는다)
+
+## 데이터 암호화 키 (prod, KMS)
+
+- 고객 관리형 키 `alias/nansogong-prod-data` 하나로 RDS · ElastiCache · DB 비밀(`nansogong/prod/db`) · OpenSearch 를 암호화한다. 1년마다 자동 교체
+- EBS · S3 · CloudWatch Logs · 콘솔에서 만든 비밀(`nansogong/prod` 등)은 AWS 관리형 키(무료) 그대로다
+- 🚨 키는 스택을 지워도 남는다 (최종 RDS 스냅숏 복원에 필요). 정리할 때 스냅숏을 먼저 지우고 키를 "삭제 예약" 한다
+- prod 를 다시 만들 때마다 새 키가 생긴다 (남은 키마다 월 $1)
+
 ## 지우기 (🚨 남겨 두면 계속 과금)
 
 1. prod: S3 > `WEB_BUCKET` · `ARTIFACT_BUCKET` 버킷을 각각 **비우기**
@@ -120,6 +310,7 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 4. 다 끝났으면 `nansogong-shared` 삭제 (ECR 이미지 · 예산 알림 · 빌드 역할 · OIDC 공급자). dev · prod 스택이 남아 있으면 Export 를 쓰는 중이라 삭제가 거절된다
 5. 직접 지울 것
    - RDS 최종 스냅숏(`DeletionPolicy: Snapshot`): RDS > 스냅숏 (남기면 월 소액)
+   - KMS 키(`alias/nansogong-prod-data`, Retain): 스냅숏을 지운 뒤 KMS > 고객 관리형 키 > **키 삭제 예약** (7~30일 대기)
    - Secrets Manager 비밀(`nansogong/dev`, `nansogong/prod`): 작업 > 보안 암호 삭제 (7~30일 대기 후 삭제)
    - ACM 인증서 2개 (서울 · 버지니아 각각), S3 의 `cf-templates-...` 버킷 (비우기 후 삭제)
 6. 며칠 뒤 결제 콘솔(Billing > Bills)에서 남은 과금 항목이 없는지 확인
@@ -133,4 +324,4 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 - ASG 헬스체크는 EC2 기준입니다. 첫 배포 전에는 서버 컨테이너가 없어서 ALB 헬스체크가 실패하는데, ELB 기준이면 ASG 가 EC2 를 계속 갈아 끼우기 때문 (`prod.yml` 주석)
 - ALB 는 CloudFront 에서 오는 요청만 받는다 (보안 그룹 = CloudFront 관리형 접두사 목록). `api.<도메인>` 으로 직접 접속하면 연결되지 않는 것이 정상
 - POS · 거래처 · 마이데이터는 MVP 에서 목업이다. prod 에서 목업(WireMock)을 어디에 띄울지는 아직 정하지 않았다 → 정한 뒤 `POS_BASE_URL` 등을 `nansogong/prod` 에 넣는다 (넣지 않으면 서버가 뜨지 않는다)
-- prod 의 Prometheus · Grafana 는 아직 템플릿에 없다. 지금은 CloudWatch 지표 · 알람 · 로그로 본다
+- prod 의 Prometheus · Grafana 는 `EnableMonitoring=true` 일 때만 생긴다. 알람 · 로그는 CloudWatch 로 본다

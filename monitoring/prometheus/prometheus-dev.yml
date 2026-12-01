@@ -1,0 +1,23 @@
+# 📊 dev EC2: 같은 compose 안의 컨테이너를 15초마다 읽는다
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: nansogong-api
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["app:8080"]
+
+  # AI 서비스 이미지가 아직 없으면 Targets 에 DOWN 으로 보인다
+  - job_name: nansogong-ai
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["ai-api:8000"]
+
+  # EC2 자원 (node-exporter, 호스트 네트워크)
+  - job_name: node
+    static_configs:
+      - targets: ["host.docker.internal:9100"]
+        labels:
+          instance: dev-ec2
+          role: dev

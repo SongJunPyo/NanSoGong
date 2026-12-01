@@ -1,0 +1,412 @@
+"""신메뉴 추천 모드 흐름 테스트 (#42, 가짜 Spring · 가짜 LLM).
+
+신메뉴 모드 = 시작 값에 menu_name 이 없다. 검증 · 수정 · 저장은 레시피 초안 그래프를 그대로 쓴다.
+"""
+
+import json
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from app.graphs import recipe as recipe_graph
+from app.graphs.recipe import (
+    GAP_MESSAGES,
+    MAX_NEW_ITEMS,
+    MENU_NAME_TAKEN,
+    NO_STORE_ITEM,
+    TOO_MANY_NEW_ITEMS,
+    LlmDraftWriter,
+    RecipeOutcome,
+    _plain,
+    build_prompt,
+    build_recipe_graph,
+    cut_at_sentence,
+    menu_lines,
+    new_menu_problems,
+    sales_text,
+    tidy_candidate,
+)
+from app.clients.spring import SpringRejected
+from app.models.new_menu import MenuSuggestContext, NewMenuDraft, SuggestMenu, TrendResult
+from app.models.recipe import (
+    ContextItem,
+    NewMenuJobInput,
+    RecipeContext,
+    RecipeDraft,
+    RecipeLineCheck,
+    RecipeLineDraft,
+    RecipeValidation,
+)
+from tests.fakes import CONTEXT, INVALID, NEW_MENU_DRAFT, VALID, FakeSpring, FakeWriter
+
+CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "new-menu"
+START_INPUT = {"job_id": 7, "workflow_key": "NEW_MENU:7", "focus": "여름에 팔 시원한 음료"}
+
+# 품목 3개 = 추천에 필요한 최소 개수 (CONTEXT 는 2개라 부족)
+ENOUGH_CONTEXT = MenuSuggestContext.model_validate(
+    {**CONTEXT.model_dump(), "items": [*CONTEXT.items, ContextItem(item_id=3, name="얼음", unit="G")]}
+)
+
+
+def run(spring: FakeSpring, writer: FakeWriter) -> dict:
+    return build_recipe_graph(spring, writer).invoke(dict(START_INPUT))
+
+
+def new_items_draft(count: int, store_items: int = 1):
+    """매장 품목 store_items 줄 + 매장에 없는 새 재료 count 줄짜리 초안과, 그 초안의 통과 검증 결과."""
+    lines = [RecipeLineDraft(item_id=i + 1, item_name=f"품목{i + 1}", quantity=Decimal("40"), unit="G") for i in range(store_items)]
+    lines += [RecipeLineDraft(item_name=f"새재료{i}", quantity=Decimal("10"), unit="G") for i in range(count)]
+    checks = [RecipeLineCheck(ok=True, item_id=i + 1) for i in range(store_items)]
+    checks += [RecipeLineCheck(ok=True, reason="NEW_ITEM") for _ in range(count)]
+    draft = NEW_MENU_DRAFT.model_copy(update={"menu_name": "망고스무디", "lines": lines})
+    return draft, RecipeValidation(valid=True, lines=checks)
+
+
+def test_new_menu_candidate_is_saved_with_name_from_llm():
+    spring = FakeSpring([VALID], context=ENOUGH_CONTEXT)
+
+    result = run(spring, FakeWriter([NEW_MENU_DRAFT]))
+
+    assert result["outcome"] == RecipeOutcome.SAVED
+    saved = spring.saved[0]
+    assert saved.suggestion_type == "MENU"
+    assert saved.title == "신메뉴 추천: 딸기라떼"             # 이름은 LLM 이 정한다
+    assert saved.payload["menuName"] == "딸기라떼"
+
+
+def test_new_menu_reads_its_own_context_and_keeps_sales_in_state():
+    # #132: 신메뉴는 menu-suggest-context 를 읽고, 판매 분석 · 부족한 자료 코드를 상태에 남긴다 (뒤 단계의 프롬프트 · 근거용)
+    context = ENOUGH_CONTEXT.model_copy(update={"data_gaps": ["SALES_NOT_RECEIVED"]})
+    spring = FakeSpring([VALID], context=context)
+
+    result = run(spring, FakeWriter([NEW_MENU_DRAFT]))
+
+    assert spring.context_calls == ["menu-suggest-context"]
+    assert result["context"]["sales"] is None
+    assert result["context"]["dataGaps"] == ["SALES_NOT_RECEIVED"]
+
+
+def test_not_enough_items_ends_without_llm_or_save():
+    spring = FakeSpring([], context=CONTEXT)                 # 품목 2개
+    writer = FakeWriter([])
+
+    result = run(spring, writer)
+
+    assert result["outcome"] == RecipeOutcome.INSUFFICIENT_DATA
+    assert writer.feedbacks == []                            # LLM 을 부르지 않음 (비용)
+    assert spring.validated == [] and spring.saved == []
+
+
+def test_existing_menu_name_is_sent_back_and_renamed():
+    taken = NEW_MENU_DRAFT.model_copy(update={"menu_name": "카페 라떼"})   # 기존 "카페라떼" 와 띄어쓰기만 다름
+    assert _plain("Iced Latte") == _plain("iced latte")      # 영문 대소문자도 같은 이름으로 본다
+    spring = FakeSpring([VALID, VALID], context=ENOUGH_CONTEXT)
+    writer = FakeWriter([taken, NEW_MENU_DRAFT])
+
+    result = run(spring, writer)
+
+    assert result["outcome"] == RecipeOutcome.SAVED
+    assert MENU_NAME_TAKEN in writer.feedbacks[1].reasons    # 수정 요청에 이름 중복이 들어감
+    assert spring.saved[0].payload["menuName"] == "딸기라떼"  # 수정 때 이름을 바꿀 수 있다
+
+
+def test_too_many_new_items_is_sent_back():
+    too_many, too_many_check = new_items_draft(MAX_NEW_ITEMS + 1)
+    allowed, allowed_check = new_items_draft(MAX_NEW_ITEMS)
+    spring = FakeSpring([too_many_check, allowed_check], context=ENOUGH_CONTEXT)
+    writer = FakeWriter([too_many, allowed])
+
+    result = run(spring, writer)
+
+    assert result["outcome"] == RecipeOutcome.SAVED
+    assert writer.feedbacks[1].reasons == [TOO_MANY_NEW_ITEMS]
+    assert len(spring.saved[0].payload["lines"]) == 1 + MAX_NEW_ITEMS      # 매장 품목 1 + 새 재료 2
+
+
+def test_draft_with_only_new_items_is_sent_back():
+    # #132: 매장 재료를 하나도 쓰지 않고 새 재료로만 만든 후보는 저장하지 않고 고치게 한다
+    only_new, only_new_check = new_items_draft(MAX_NEW_ITEMS, store_items=0)
+    spring = FakeSpring([only_new_check, VALID], context=ENOUGH_CONTEXT)
+    writer = FakeWriter([only_new, NEW_MENU_DRAFT])
+
+    result = run(spring, writer)
+
+    assert result["outcome"] == RecipeOutcome.SAVED
+    assert writer.feedbacks[1].reasons == [NO_STORE_ITEM]
+    assert spring.saved[0].payload["menuName"] == "딸기라떼"
+
+
+def test_failed_store_item_line_is_not_reported_as_no_store_item():
+    # 매장 품목을 썼지만 단위가 틀린 경우: 그 줄의 사유(UNIT_MISMATCH)로만 고치게 하고, "매장 품목 안 씀"은 붙이지 않는다
+    draft, _ = new_items_draft(1)
+    checks = RecipeValidation(
+        valid=False,
+        lines=[RecipeLineCheck(ok=False, reason="UNIT_MISMATCH", item_id=1, unit="ML"), RecipeLineCheck(ok=True, reason="NEW_ITEM")],
+    )
+
+    assert NO_STORE_ITEM not in new_menu_problems(draft, checks, ENOUGH_CONTEXT)
+
+
+class _TickingClock(datetime):
+    """now() 를 부를 때마다 하루씩 넘어가는 시계. 날짜를 다시 계산하면 테스트가 잡도록."""
+
+    calls = 0
+
+    @classmethod
+    def now(cls, tz=None):
+        cls.calls += 1
+        return datetime(2026, 11, 30, 23, 59, tzinfo=tz) + timedelta(days=cls.calls - 1)
+
+
+def test_base_date_is_fixed_once_and_recorded_with_focus(monkeypatch):
+    monkeypatch.setattr(recipe_graph, "datetime", _TickingClock)
+    _TickingClock.calls = 0
+    spring = FakeSpring([VALID, VALID], context=ENOUGH_CONTEXT)
+    taken = NEW_MENU_DRAFT.model_copy(update={"menu_name": "카페라떼"})     # 첫 초안은 이름 중복 → 수정 단계로
+    writer = FakeWriter([taken, NEW_MENU_DRAFT])
+
+    run(spring, writer)
+
+    assert writer.todays == [date(2026, 11, 30)] * 2                  # 시계가 넘어가도 수정 단계는 첫 날짜를 쓴다
+    evidence = spring.saved[0].evidence                               # 화면이 계절 · 요청 근거로 보여 준다 (#133 계약)
+    assert evidence["baseDate"] == "2026-11-30"
+    assert evidence["focus"] == "여름에 팔 시원한 음료"
+    assert "baseDate" not in spring.saved[0].generation_context
+
+
+def test_recipe_mode_keeps_requested_name_even_if_menu_exists():
+    """레시피 초안 모드는 기존 메뉴의 레시피를 만들 수 있다. 이름 중복 검사를 하지 않는다."""
+    spring = FakeSpring([VALID])
+    existing = NEW_MENU_DRAFT.model_copy(update={"menu_name": "카페라떼"})
+
+    result = build_recipe_graph(spring, FakeWriter([existing])).invoke(
+        {"job_id": 1, "workflow_key": "MENU:1", "menu_name": "카페라떼"}
+    )
+
+    assert result["outcome"] == RecipeOutcome.SAVED
+    assert spring.saved[0].title == "카페라떼 레시피 초안"
+    assert spring.saved[0].evidence == VALID.model_dump(mode="json")  # 레시피 초안의 근거는 검증 결과뿐 (신메뉴 칸 없음)
+    assert spring.trend_requests == []                                # 트렌드는 신메뉴 모드에서만 조회한다
+
+
+def test_job_input_focus_is_optional_and_up_to_100_chars():
+    # Spring 계약(#133): focus 는 선택, 100자까지
+    assert NewMenuJobInput.model_validate({}).focus is None
+    assert NewMenuJobInput.model_validate({"focus": "가" * 100}).focus == "가" * 100
+    assert NewMenuJobInput.model_validate({"focus": "  겨울 음료 "}).focus == "겨울 음료"   # 앞뒤 공백 제거
+    assert NewMenuJobInput.model_validate({"focus": "   "}).focus == ""                   # 공백뿐 → 프롬프트에 "(없음)"
+    with pytest.raises(ValidationError):
+        NewMenuJobInput.model_validate({"focus": "가" * 101})
+
+
+def test_new_menu_prompt_has_focus_and_limits_without_costs():
+    prompt = build_prompt(None, ENOUGH_CONTEXT, focus="여름에 팔 시원한 음료", today=date(2026, 11, 30))
+
+    assert "2026-11-30 (11월)" in prompt                     # 계절에 맞게 추천할 기준 날짜
+    assert "여름에 팔 시원한 음료" in prompt
+    assert f"{MAX_NEW_ITEMS}개까지" in prompt
+    assert "3 | 얼음 | G" in prompt
+    assert "- 카페라떼" in prompt
+    assert "12.5" not in prompt                              # 단가는 LLM 에 보내지 않는다
+
+
+# ---------- 신메뉴 후보 모양 · 판매 분석 프롬프트 (#132) ----------
+
+CONTRACT_CONTEXT = MenuSuggestContext.model_validate(
+    json.loads((CONTRACTS / "context.response.json").read_text(encoding="utf-8"))
+)
+# 계약 예시 맥락에는 "딸기라떼"가 판매 중지 메뉴로 있어서, 겹치지 않는 이름의 후보를 쓴다
+FRESH_DRAFT = NEW_MENU_DRAFT.model_copy(update={"menu_name": "딸기크림라떼"})
+
+
+def test_new_menu_prompt_has_sales_gaps_and_off_sale_mark():
+    prompt = build_prompt(None, CONTRACT_CONTEXT, today=date(2026, 11, 30))
+
+    assert "- 카페라떼 | 커피\n" in prompt
+    assert "- 딸기라떼 | 음료 | 지금 팔지 않음" in prompt        # 판매 중지 메뉴도 같은 이름을 피하게 넣는다
+    assert "기간: 2026-11-02 ~ 2026-11-29 (비교 기간: 2026-10-05 ~ 2026-11-01)" in prompt
+    assert "- 카페라떼 | 320개 | +12.5%" in prompt             # 숫자는 Spring 이 준 값 그대로
+    assert "- 바닐라라떼 | 80개 | -30.0%" in prompt
+    assert GAP_MESSAGES["MISSING_UNIT_COST"] in prompt and GAP_MESSAGES["STOCK_NOT_PROVIDED"] in prompt
+    assert GAP_MESSAGES["SALES_NOT_RECEIVED"] not in prompt   # 오지 않은 코드의 안내는 넣지 않는다
+    assert "2 | 우유 | ML\n" in prompt and "4500" not in prompt   # 품목 줄은 단위에서 끝난다. 단가 · 판매가는 LLM 에 보내지 않는다
+
+
+def test_new_menu_prompt_without_sales_says_so_instead_of_zero():
+    context = CONTRACT_CONTEXT.model_copy(update={"sales": None, "data_gaps": ["SALES_NOT_RECEIVED", "NEW_CODE"]})
+
+    prompt = build_prompt(None, context, today=date(2026, 11, 30))
+
+    assert "(판매 자료 없음)" in prompt
+    assert GAP_MESSAGES["SALES_NOT_RECEIVED"] in prompt
+    assert "NEW_CODE" not in prompt                           # 모르는 코드는 넣지 않는다 (LLM 이 뜻을 지어내지 않게)
+
+
+def test_unknown_change_rate_is_not_shown_as_zero():
+    sales = CONTRACT_CONTEXT.sales.model_copy(deep=True)
+    sales.popular[0].change_rate = None                        # 비교 기간을 받지 못함
+
+    assert "- 카페라떼 | 320개 | 증감 모름" in sales_text(sales)
+
+
+def test_menu_lines_show_a_name_once_and_prefer_the_one_on_sale():
+    menus = [
+        SuggestMenu(menu_id=1, name="딸기라떼", category="음료", deleted=True),      # 지웠다가
+        SuggestMenu(menu_id=2, name="딸기 라떼", category="음료", sale_status="ON_SALE"),  # 다시 만든 메뉴
+    ]
+
+    assert menu_lines(menus) == "- 딸기 라떼 | 음료"
+
+
+def test_tidy_candidate_clears_unknown_category_and_cleans_keywords():
+    draft = NEW_MENU_DRAFT.model_copy(
+        update={
+            "category": "디저트",
+            "keywords": [" 뱅쇼 ", "뱅쇼", "Latte", "latte", "바닐라 라떼", "바닐라라떼", "", "가" * 101, "a", "b", "c"],
+        }
+    )
+
+    tidy = tidy_candidate(draft, CONTRACT_CONTEXT)
+
+    assert tidy.category is None                               # 매장 메뉴에 없는 분류
+    # 공백 · 중복(띄어쓰기 · 영문 대소문자만 다른 것 포함, 처음 것을 남김) · 빈 값 · 100자 초과 제거 뒤 5개까지
+    assert tidy.keywords == ["뱅쇼", "Latte", "바닐라 라떼", "a", "b"]
+    assert tidy_candidate(draft.model_copy(update={"category": " 커 피"}), CONTRACT_CONTEXT).category == "커피"   # 매장 표기로
+
+
+def test_long_reason_is_cut_at_the_last_sentence_end():
+    long = "가" * 300 + "입니다. " + "나" * 300 + "입니다."
+
+    assert cut_at_sentence(long, 500) == "가" * 300 + "입니다."   # 문장 중간에서 끊지 않는다
+    assert cut_at_sentence("가" * 600, 500) == "가" * 500          # 문장 끝이 없으면 길이에서 자른다
+    assert cut_at_sentence("짧은 이유", 500) == "짧은 이유"
+    tidy = tidy_candidate(NEW_MENU_DRAFT.model_copy(update={"reason": long}), CONTRACT_CONTEXT)
+    assert tidy.reason.endswith("입니다.") and len(tidy.reason) <= 500
+
+
+def test_blank_reason_is_a_format_error():
+    with pytest.raises(ValidationError):
+        NewMenuDraft.model_validate({**NEW_MENU_DRAFT.model_dump(), "reason": "   "})
+
+
+def test_candidate_fields_are_saved_but_not_sent_to_validation():
+    spring = FakeSpring([VALID], context=CONTRACT_CONTEXT)
+
+    run(spring, FakeWriter([FRESH_DRAFT]))
+
+    assert type(spring.validated[0]) is RecipeDraft           # 검증에는 이름 · 재료(와 설명)만 보낸다
+    payload = spring.saved[0].payload
+    assert (payload["category"], payload["reason"], payload["keywords"]) == ("커피", "우유를 쓰는 메뉴가 잘 팔려요", ["딸기라떼"])
+
+
+def test_revision_gets_the_whole_previous_candidate():
+    taken = NEW_MENU_DRAFT.model_copy(update={"menu_name": "카페라떼"})     # 이름 중복 → 수정 단계로
+    spring = FakeSpring([VALID, VALID], context=CONTRACT_CONTEXT)
+    writer = FakeWriter([taken, FRESH_DRAFT])
+
+    run(spring, writer)
+
+    assert writer.previouses[1].reason == taken.reason         # 고쳐 쓸 때 이전 추천 이유 · 검색어도 함께 보여 준다
+
+
+class _SchemaChatModel:
+    """with_structured_output 에 넘긴 스키마를 그대로 돌려준다 (어느 스키마로 불렀는지 보려고)."""
+
+    def with_structured_output(self, schema, method=None):
+        model = _SchemaChatModel()
+        model.schema = schema
+        return model
+
+    def invoke(self, prompt):
+        return self.schema
+
+
+def test_llm_writer_asks_for_candidate_shape_only_in_new_menu_mode():
+    writer = LlmDraftWriter(_SchemaChatModel())
+
+    assert writer.write(None, CONTRACT_CONTEXT) is NewMenuDraft
+    assert writer.write("딸기라떼", CONTRACT_CONTEXT) is RecipeDraft
+
+
+# ---------- 트렌드 조회 · 근거 (#132) ----------
+
+TRENDS = TrendResult.model_validate(json.loads((CONTRACTS / "trends.response.json").read_text(encoding="utf-8")))
+
+
+def test_trends_are_fetched_after_validation_and_attached_to_evidence():
+    spring = FakeSpring([VALID], context=CONTRACT_CONTEXT)
+    spring.trends = TRENDS
+
+    result = run(spring, FakeWriter([FRESH_DRAFT]))
+
+    assert result["outcome"] == RecipeOutcome.SAVED
+    assert spring.trend_requests == [["딸기라떼"]]              # 후보의 검색어로 한 번만 조회
+    evidence = spring.saved[0].evidence
+    assert evidence["trends"] == TRENDS.model_dump(mode="json")  # 응답 그대로
+    assert evidence["valid"] is True and len(evidence["lines"]) == 2   # 검증 결과 칸은 그대로 있다 (#78)
+    # 나머지 근거는 맥락 값 그대로
+    assert evidence["sales"] == CONTRACT_CONTEXT.model_dump(mode="json")["sales"]
+    assert evidence["dataGaps"] == ["MISSING_UNIT_COST", "STOCK_NOT_PROVIDED"]
+    assert evidence["stock"] is None
+
+
+def test_unavailable_trends_are_recorded_and_candidate_is_still_saved():
+    spring = FakeSpring([VALID], context=CONTRACT_CONTEXT)       # 가짜 Spring 기본 답: available=false (키 미설정)
+
+    result = run(spring, FakeWriter([FRESH_DRAFT]))
+
+    assert result["outcome"] == RecipeOutcome.SAVED
+    assert spring.saved[0].evidence["trends"] == {"available": False, "reason": "NOT_CONFIGURED"}
+
+
+@pytest.mark.parametrize("error", [SpringRejected("POST /trends → 400"), TimeoutError("응답 없음")])
+def test_failed_trend_call_does_not_fail_the_job(error):
+    spring = FakeSpring([VALID], context=CONTRACT_CONTEXT)
+    spring.trends = error
+    writer = FakeWriter([FRESH_DRAFT])
+
+    result = run(spring, writer)
+
+    assert result["outcome"] == RecipeOutcome.SAVED              # 트렌드 호출이 실패해도 후보는 저장한다
+    assert spring.saved[0].evidence["trends"] is None
+    assert len(writer.feedbacks) == 1                            # LLM 을 다시 부르지 않는다
+
+
+def test_trends_are_not_requested_without_keywords():
+    spring = FakeSpring([VALID], context=CONTRACT_CONTEXT)
+
+    run(spring, FakeWriter([FRESH_DRAFT.model_copy(update={"keywords": ["  "]})]))
+
+    assert spring.trend_requests == []                           # Spring 은 검색어 0개를 400 으로 거절한다
+    assert spring.saved[0].evidence["trends"] is None
+    assert spring.saved[0].payload["keywords"] == []
+
+
+def test_trends_are_not_requested_for_a_candidate_that_failed_validation():
+    spring = FakeSpring([INVALID] * 3, context=CONTRACT_CONTEXT)
+
+    result = run(spring, FakeWriter([FRESH_DRAFT] * 3))
+
+    assert result["outcome"] == RecipeOutcome.VALIDATION_FAILED
+    assert spring.trend_requests == [] and spring.saved == []
+
+
+def test_evidence_lists_store_items_and_new_items_from_validation():
+    # 이름만 적은 재료(itemId 없음)도 Spring 이 매장 품목으로 찾으면 usedItems 에 매장의 이름으로 들어간다
+    lines = [
+        RecipeLineDraft(item_name="우유 (서울)", quantity=Decimal("200"), unit="ML"),
+        RecipeLineDraft(item_name="생크림", quantity=Decimal("20"), unit="G"),
+    ]
+    checks = RecipeValidation(
+        valid=True, lines=[RecipeLineCheck(ok=True, item_id=2), RecipeLineCheck(ok=True, reason="NEW_ITEM")]
+    )
+    spring = FakeSpring([checks], context=CONTRACT_CONTEXT)
+
+    run(spring, FakeWriter([FRESH_DRAFT.model_copy(update={"lines": lines})]))
+
+    evidence = spring.saved[0].evidence
+    assert evidence["usedItems"] == [{"itemId": 2, "itemName": "우유"}]
+    assert evidence["newItems"] == [{"itemName": "생크림", "quantity": "20", "unit": "G"}]

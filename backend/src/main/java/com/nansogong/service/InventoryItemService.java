@@ -1,0 +1,194 @@
+package com.nansogong.service;
+
+import com.nansogong.dto.InventoryItemCreateRequest;
+import com.nansogong.dto.InventoryItemResponse;
+import com.nansogong.dto.InventoryItemUpdateRequest;
+import com.nansogong.model.InventoryItem;
+import com.nansogong.repository.InventoryItemRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/**
+ * 재고 품목 등록 · 수정 · 조회 · 사용 중지 (구현-3-1, UF-09).
+ * 화면용 메서드는 맨 앞에서 StoreService.checkOwner 로 내 매장인지 확인한다 (남의 매장이면 403, docs/rules/db.md 매장 분리).
+ * 구매 단가(packPrice)를 받으면 관리 단위 단가로 바꿔 단가 이력(메뉴 쪽 MenuCostService.recordManualCost)에 남기고 item.unit_cost 사본을 갱신한다 (#91).
+ *
+ * TODO(예외): 공용 BusinessException · GlobalExceptionHandler 가 생기면 ResponseStatusException 을
+ *   InventoryItemNotFoundException · InventoryItemDuplicateNameException 같은 업무 예외로 바꾼다.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class InventoryItemService {
+
+    private final StoreService storeService;
+    private final InventoryItemRepository inventoryItemRepository;
+    /**
+     * 단가 이력 저장 (메뉴 쪽). MenuCostService 가 이 서비스(validateSameStore)를 부르므로 생성자에서 바로 받으면 서로를 기다려
+     * 서버가 뜨지 않는다. 쓸 때 꺼낸다.
+     */
+    private final ObjectProvider<MenuCostService> menuCostService;
+
+    /** 관리 단위 단가 칸 DECIMAL(19,4) */
+    private static final int UNIT_COST_SCALE = 4;
+
+    /** 품목 등록. 같은 매장에 같은 이름의 사용 중 품목이 있으면 409. 구매 단가를 보내면 단가 이력도 남긴다 */
+    @Transactional
+    public InventoryItemResponse create(Long memberId, Long storeId, InventoryItemCreateRequest request) {
+        storeService.checkOwner(memberId, storeId);
+        requirePackSizeForPrice(request.packPrice(), request.packSize());
+        String name = request.name().strip();
+        if (inventoryItemRepository.existsByStoreIdAndNameAndActiveTrue(storeId, name)) {
+            throw duplicateName(name);
+        }
+        InventoryItem item = InventoryItem.create(storeId, name, request.itemType(), request.category(), request.unit(),
+                request.purchaseUnit(), request.packSize());
+        inventoryItemRepository.saveAndFlush(item);   // 응답에 생성 시각을 채우려고 바로 저장한다 (단가 이력에도 품목 번호가 필요)
+        applyPackPrice(item, request.packPrice());
+        log.info("품목 등록 storeId={} itemId={}", storeId, item.getId());
+        return InventoryItemResponse.from(item);
+    }
+
+    /** 품목 목록. name 은 부분 검색 (없으면 전체), active 가 없으면 사용 여부와 관계없이 전체 */
+    @Transactional(readOnly = true)
+    public Page<InventoryItemResponse> getItems(Long memberId, Long storeId, String name, Boolean active, Pageable pageable) {
+        storeService.checkOwner(memberId, storeId);
+        String keyword = name == null ? "" : name.strip();
+        Page<InventoryItem> items = active == null
+                ? inventoryItemRepository.findByStoreIdAndNameContainingIgnoreCase(storeId, keyword, pageable)
+                : inventoryItemRepository.findByStoreIdAndActiveAndNameContainingIgnoreCase(storeId, active, keyword, pageable);
+        return items.map(InventoryItemResponse::from);
+    }
+
+    /** 품목 하나. 없거나 다른 매장 품목이면 404 */
+    @Transactional(readOnly = true)
+    public InventoryItemResponse getItem(Long memberId, Long storeId, Long itemId) {
+        storeService.checkOwner(memberId, storeId);
+        return InventoryItemResponse.from(find(storeId, itemId));
+    }
+
+    /**
+     * 품목 수정. 관리 단위는 바꾸지 않는다. 사용 중 품목끼리 이름이 겹치면 409.
+     * 구매 단가를 안 보내면 단가는 그대로 (포장 규격을 바꾸거나 지워도). 보내면 새 포장 규격으로 계산해 바뀌었을 때만 이력을 남긴다
+     */
+    @Transactional
+    public InventoryItemResponse update(Long memberId, Long storeId, Long itemId, InventoryItemUpdateRequest request) {
+        storeService.checkOwner(memberId, storeId);
+        requirePackSizeForPrice(request.packPrice(), request.packSize());
+        InventoryItem item = find(storeId, itemId);
+        String name = request.name().strip();
+        if (item.isActive() && inventoryItemRepository.existsByStoreIdAndNameAndActiveTrueAndIdNot(storeId, name, itemId)) {
+            throw duplicateName(name);
+        }
+        item.update(name, request.itemType(), request.category(), request.purchaseUnit(), request.packSize());
+        applyPackPrice(item, request.packPrice());
+        inventoryItemRepository.flush();   // 응답에 수정 시각을 채우려고 바로 반영한다
+        log.info("품목 수정 storeId={} itemId={}", storeId, itemId);
+        return InventoryItemResponse.from(item);
+    }
+
+    /** 사용 중지. 지우지 않는다 (장부 · 레시피가 참조한다). 이미 중지된 품목이면 그대로 둔다 */
+    @Transactional
+    public void deactivate(Long memberId, Long storeId, Long itemId) {
+        storeService.checkOwner(memberId, storeId);
+        InventoryItem item = find(storeId, itemId);
+        item.deactivate();
+        log.info("품목 사용 중지 storeId={} itemId={}", storeId, itemId);
+    }
+
+    // ─── 다른 도메인이 부르는 메서드 (docs/rules/domain.md 도메인 사이 메서드 계약) ───
+    // 부르는 쪽이 이미 checkOwner 로 매장 권한을 확인했다고 보고, 여기서는 품목이 그 매장 것인지만 본다.
+
+    /**
+     * 품목들이 모두 이 매장 것인지 한 번에 확인한다 (레시피 저장 등). 하나라도 없거나 다른 매장 것이면 400.
+     * 같은 id 가 여러 번 와도 한 번으로 센다. 비어 있으면 확인할 것이 없으므로 통과한다.
+     * 사용 중지 여부는 보지 않는다.
+     */
+    @Transactional(readOnly = true)
+    public void validateSameStore(Long storeId, Collection<Long> itemIds) {
+        Set<Long> ids = distinctIds(itemIds);
+        if (ids.isEmpty()) {
+            return;
+        }
+        Set<Long> found = inventoryItemRepository.findByStoreIdAndIdIn(storeId, ids).stream()
+                .map(InventoryItem::getId)
+                .collect(Collectors.toSet());
+        if (!found.containsAll(ids)) {
+            Set<Long> missing = new HashSet<>(ids);
+            missing.removeAll(found);
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "이 매장의 품목이 아닙니다: " + missing);
+        }
+    }
+
+    /**
+     * 품목 여러 개를 id 로 가져온다 (화면에 이름 · 단위를 보여 줄 때). itemId → 품목.
+     * 없거나 다른 매장 품목은 결과에서 빠진다 (예외 없음). 모두 있어야 하면 validateSameStore 를 먼저 부른다.
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, InventoryItemResponse> getItemsByIds(Long storeId, Collection<Long> itemIds) {
+        Set<Long> ids = distinctIds(itemIds);
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return inventoryItemRepository.findByStoreIdAndIdIn(storeId, ids).stream()
+                .collect(Collectors.toMap(InventoryItem::getId, InventoryItemResponse::from));
+    }
+
+    /** 구매 단가는 포장 규격이 있어야 관리 단위 단가로 바꿀 수 있다. 없으면 400 */
+    private void requirePackSizeForPrice(BigDecimal packPrice, BigDecimal packSize) {
+        if (packPrice != null && packSize == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "포장 규격을 먼저 넣어 주세요");
+        }
+    }
+
+    /**
+     * 구매 단가 → 관리 단위 단가 = packPrice ÷ packSize (소수 넷째 자리 반올림). 지금 단가와 다를 때만
+     * 같은 트랜잭션에서 단가 이력(MANUAL, 적용 시작 = 지금)을 남기고 사본을 갱신한다. packPrice 가 없으면 아무것도 하지 않는다.
+     */
+    private void applyPackPrice(InventoryItem item, BigDecimal packPrice) {
+        if (packPrice == null) {
+            return;
+        }
+        BigDecimal unitCost = packPrice.divide(item.getPackSize(), UNIT_COST_SCALE, RoundingMode.HALF_UP);
+        if (item.getUnitCost() != null && item.getUnitCost().compareTo(unitCost) == 0) {
+            return;
+        }
+        menuCostService.getObject().recordManualCost(item.getStoreId(), item.getId(), unitCost, Instant.now());
+        item.changeUnitCost(unitCost);
+        log.info("품목 단가 변경 storeId={} itemId={} unitCost={}", item.getStoreId(), item.getId(), unitCost.toPlainString());
+    }
+
+    private Set<Long> distinctIds(Collection<Long> itemIds) {
+        if (itemIds == null) {
+            return Set.of();
+        }
+        Set<Long> ids = new HashSet<>(itemIds);
+        ids.remove(null);
+        return ids;
+    }
+
+    private InventoryItem find(Long storeId, Long itemId) {
+        return inventoryItemRepository.findByIdAndStoreId(itemId, storeId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "품목을 찾을 수 없습니다: " + itemId));
+    }
+
+    private ResponseStatusException duplicateName(String name) {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "같은 이름의 사용 중인 품목이 있습니다: " + name);
+    }
+}

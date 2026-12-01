@@ -1,8 +1,14 @@
 package com.nansogong.common;
 
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
+import com.nansogong.service.AuthCredentialService;
+import com.nansogong.service.AuthSessionService;
+import com.nansogong.service.AuthCookieService;
+import com.nansogong.service.AuthSessionCsrfFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
+import org.springframework.core.annotation.Order;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -12,9 +18,12 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtValidators;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -26,8 +35,10 @@ public class SecurityConfig {
 
     // 토큰 서명에 쓰는 비밀키 (HS256 = 같은 키로 서명하고 같은 키로 검증)
     private final SecretKey key;
+    private final AppProperties props;
 
     public SecurityConfig(AppProperties props) {
+        this.props = props;
         this.key = new SecretKeySpec(props.jwt().secret().getBytes(StandardCharsets.UTF_8), "HmacSHA256");
     }
 
@@ -37,8 +48,10 @@ public class SecurityConfig {
     }
 
     @Bean
-    JwtDecoder jwtDecoder() {       // 토큰 검증하기 (모든 요청에서 자동 사용)
-        return NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
+    JwtDecoder jwtDecoder(AuthCredentialService credentials, AuthSessionService sessions) {
+        var decoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefault(), credentials, sessions));
+        return decoder;
     }
 
     @Bean
@@ -46,15 +59,36 @@ public class SecurityConfig {
         return new BCryptPasswordEncoder();
     }
 
+    /**
+     * Python AI 워커가 부르는 내부 API(/internal/**) 전용 (#34 ③). 사용자 체인보다 먼저 검사한다.
+     * X-Internal-Token 만 받는다 → 사용자 JWT 로는 들어올 수 없고, 이 경로는 사용자 체인(세션 검사)을 거치지 않는다.
+     * 바깥에서는 프록시 · ALB 가 /internal/** 을 넘기지 않는다 (토큰 하나에만 기대지 않게).
+     */
     @Bean
-    SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    @Order(1)
+    SecurityFilterChain internalFilterChain(HttpSecurity http) throws Exception {
+        String internalToken = props.internal() == null ? "" : props.internal().token();
+        http
+                .securityMatcher("/internal/**")
+                .csrf(AbstractHttpConfigurer::disable)
+                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .addFilterBefore(new InternalTokenFilter(internalToken), AuthorizationFilter.class)
+                .authorizeHttpRequests(a -> a.anyRequest().hasRole("INTERNAL"));
+        return http.build();
+    }
+
+    @Bean
+    @Order(2)
+    SecurityFilterChain filterChain(HttpSecurity http, AuthCookieService cookies, AuthSessionService sessions) throws Exception {
         http
                 .cors(Customizer.withDefaults())            // 🚨 이 줄이 없으면 WebConfig 의 CORS 설정이 무시된다
-                .csrf(AbstractHttpConfigurer::disable)      // 쿠키 세션 대신 토큰을 쓰므로 CSRF 는 끈다
+                .csrf(AbstractHttpConfigurer::disable)      // 업무 API는 Bearer 전용. 쿠키 인증은 아래 전용 필터가 CSRF를 검사한다
+                .addFilterBefore(new AuthSessionCsrfFilter(props, cookies, sessions), BearerTokenAuthenticationFilter.class)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults()))     // Authorization: Bearer 토큰 검사
                 .authorizeHttpRequests(a -> a
                         .requestMatchers("/api/auth/**", "/api/ping").permitAll()
+                        .requestMatchers("/error").permitAll()                            // 에러 응답(400 · 409 등)이 401 로 가려지지 않게
                         .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/info").permitAll()   // 로드밸런서(ALB) 상태 확인용
                         .requestMatchers("/actuator/prometheus").permitAll()                // 밖에서는 ALB 가 /actuator/* 를 막는다

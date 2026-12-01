@@ -1,25 +1,80 @@
-import { Link, NavLink, useNavigate } from 'react-router-dom'
-import { BarChart3, ChevronLeft, Coffee, Home, Package, Settings } from 'lucide-react'
-import { HeaderNotifications } from '@/components/home/HomeNotifications'
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { BadgePercent, BarChart3, Bell, ChevronLeft, Coffee, Home, Package, Settings } from 'lucide-react'
+import { usePendingPromotions } from '@/features/coupon/queries'
 
-/** 상단 헤더 — Figma 'HF/Header' (뒤로가기 · 제목 · 설정 버튼) */
-export function Header({ title, back = true, settings = false, actions }) {
-  const navigate = useNavigate()
+/** 헤더 오른쪽 아이콘 — 마우스를 올리면 살짝 커지고 아래에 이름이 뜬다 */
+function HeaderIcon({ to, label, icon: Icon, count = 0, countLabel }) {
   return (
-    <header className="sticky top-0 z-30 flex h-[60px] min-w-0 items-center gap-2 bg-white px-5 lg:h-20 lg:border-b lg:border-line lg:px-8">
+    <Link
+      to={to}
+      aria-label={count > 0 ? `${label}, ${countLabel} ${count}건` : label}
+      className="group relative flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-lg text-ink hover:bg-white/80 focus-visible:outline-2 focus-visible:outline-woori-blue lg:px-2"
+    >
+      <span className="relative flex">
+        <Icon size={24} strokeWidth={1.8} aria-hidden="true" className="transition-transform duration-150 group-hover:scale-115 group-focus-visible:scale-115" />
+        {/* 숫자 배지 — 알림 아이콘(HomeNotifications)과 같은 모양 */}
+        {count > 0 && (
+          <span aria-hidden="true" className="num absolute -top-2 -right-2.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-danger px-1 text-[11px] leading-none font-bold text-white ring-2 ring-white">
+            {count > 9 ? '9+' : count}
+          </span>
+        )}
+      </span>
+      {/* PC: 아이콘만으로는 뜻을 알기 어려워 글자를 함께 (앱은 폭이 좁아 아이콘 + 아래 설명 풍선) */}
+      <span aria-hidden="true" className="hidden text-label font-medium lg:inline">{label}</span>
+      <span aria-hidden="true" className="pointer-events-none absolute lg:hidden top-full left-1/2 z-40 mt-1 -translate-x-1/2 whitespace-nowrap rounded-md bg-ink px-2 py-0.5 text-[11px] font-bold text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+        {label}
+      </span>
+    </Link>
+  )
+}
+
+/**
+ * 알림 버튼 자리 — 알림 API 가 연결되기 전까지 모든 탭에서 '연결 준비 중'으로 둔다 (#197 리뷰).
+ * 목업 알림 · 읽지 않음 배지를 보여 주지 않는다 (홈은 준비 중인데 다른 탭은 알림이 있는 것처럼 보이지 않게).
+ * 알림 API 가 생기면 이 자리를 실제 알림(components/home/HomeNotifications.jsx)으로 바꾼다
+ */
+export function NotificationsPending() {
+  return (
+    <button type="button" disabled title="알림 기능은 연결 준비 중이에요" aria-label="알림 연결 준비 중"
+      className="flex size-11 items-center justify-center text-ink-mute">
+      <Bell size={22} aria-hidden="true" />
+    </button>
+  )
+}
+
+/** 상단 헤더 — Figma 'HF/Header' (뒤로가기 · 제목 · 설정 버튼). 바탕은 연한 파랑(woori-tint) */
+export function Header({ title, eyebrow, back = true, backTo, settings = false, actions }) {
+  const navigate = useNavigate()
+  const pendingPromotions = usePendingPromotions().length
+  return (
+    <header
+      className={`sticky top-0 z-30 flex min-w-0 items-center gap-2 bg-woori-tint px-4 sm:px-5 lg:border-b lg:border-woori-blue/10 lg:px-8 ${
+        eyebrow ? 'min-h-[60px] py-2 lg:min-h-20' : 'h-[60px] lg:h-20'
+      }`}
+    >
       {back && (
-        <button type="button" aria-label="뒤로" onClick={() => navigate(-1)} className="-ml-1 p-1 text-ink">
+        <button type="button" aria-label="뒤로" onClick={() => (backTo ? navigate(backTo, { replace: true }) : navigate(-1))} className="-ml-1 p-1 text-ink">
           <ChevronLeft size={24} strokeWidth={2.2} />
         </button>
       )}
-      <h1 className="truncate text-[22px] font-bold text-ink">{title}</h1>
+      {eyebrow ? (
+        <div className="flex min-w-0 flex-col">
+          {eyebrow}
+          <h1 className="truncate text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px]">{title}</h1>
+        </div>
+      ) : (
+        <h1 className="truncate text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px]">{title}</h1>
+      )}
       {(actions || settings) && (
-        <div className="relative ml-auto flex shrink-0 items-center gap-2">
+        <div className="relative ml-auto flex shrink-0 items-center gap-0 sm:gap-2">
+          {/* 휴대폰은 아이콘 사이 간격을 0 으로 (아이콘마다 누르는 영역 44px 은 그대로) — 제목이 잘리지 않게 */}
           {actions}
           {settings && (
-            <Link to="/settings" aria-label="설정" className="flex size-10 items-center justify-center rounded-lg text-ink hover:bg-surface-muted">
-              <Settings size={24} strokeWidth={1.8} />
-            </Link>
+            <>
+              {/* 프로모션 — 에이전트 추천을 먼저 보여 주고, 운영 설정은 그 화면에서 연다 */}
+              <HeaderIcon to="/promotions" label="프로모션" icon={BadgePercent} count={pendingPromotions} countLabel="승인 대기" />
+              <HeaderIcon to="/settings" label="설정" icon={Settings} />
+            </>
           )}
         </div>
       )}
@@ -27,25 +82,27 @@ export function Header({ title, back = true, settings = false, actions }) {
   )
 }
 
+// also: 이 경로에서도 탭을 켠다 (같은 탭 묶음의 다른 화면)
 const TABS = [
   { to: '/', label: '홈', icon: Home, end: true },
-  { to: '/inventory', label: '재고', icon: Package },
+  { to: '/inventory', label: '재고', icon: Package, also: ['/orders', '/receiving'] }, // 재고 탭 안의 발주 목록 · 입고 확인에서도 켠다
   { to: '/menu', label: '메뉴', icon: Coffee },
   { to: '/sales', label: '매출', icon: BarChart3 },
 ]
 
 /** 하단 탭바 — Figma 'HF/TabBar' */
 export function TabBar() {
+  const { pathname } = useLocation()
   return (
     <nav aria-label="모바일 주요 메뉴" className="fixed inset-x-0 bottom-0 z-20 grid h-[calc(84px+env(safe-area-inset-bottom))] w-full grid-cols-4 border-t border-line bg-white pb-[calc(24px+env(safe-area-inset-bottom))] lg:hidden">
-      {TABS.map(({ to, label, icon: Icon, end }) => (
+      {TABS.map(({ to, label, icon: Icon, end, also }) => (
         <NavLink
           key={to}
           to={to}
           end={end}
           className={({ isActive }) =>
             `flex flex-col items-center justify-center gap-[3px] text-[11px] ${
-              isActive ? 'font-bold text-woori-deep' : 'text-ink-mute'
+              isActive || also?.includes(pathname) ? 'font-bold text-woori-deep' : 'text-ink-mute'
             }`
           }
         >
@@ -59,6 +116,7 @@ export function TabBar() {
 
 /** PC에서는 주요 메뉴를 왼쪽에 고정해 상세 화면에서도 이동할 수 있게 한다. */
 export function DesktopNav() {
+  const { pathname } = useLocation()
   return (
     <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col border-r border-line bg-white p-6 lg:flex">
       <Link to="/" className="mb-10 flex items-center gap-3 rounded-lg focus-visible:outline-2 focus-visible:outline-woori-blue">
@@ -71,14 +129,14 @@ export function DesktopNav() {
         </span>
       </Link>
       <nav aria-label="주요 메뉴" className="flex flex-col gap-2">
-        {TABS.map(({ to, label, icon: Icon, end }) => (
+        {TABS.map(({ to, label, icon: Icon, end, also }) => (
           <NavLink
             key={to}
             to={to}
             end={end}
             className={({ isActive }) =>
               `flex items-center gap-3 rounded-input px-4 py-3.5 text-body font-bold transition-colors focus-visible:outline-2 focus-visible:outline-woori-blue ${
-                isActive ? 'bg-woori-tint text-woori-deep' : 'text-ink-sub hover:bg-surface-muted hover:text-ink'
+                isActive || also?.includes(pathname) ? 'bg-woori-tint text-woori-deep' : 'text-ink-sub hover:bg-surface-muted hover:text-ink'
               }`
             }
           >
@@ -87,17 +145,6 @@ export function DesktopNav() {
           </NavLink>
         ))}
       </nav>
-      <NavLink
-        to="/settings"
-        className={({ isActive }) =>
-          `mt-auto flex items-center gap-3 rounded-input px-4 py-3.5 text-body font-bold focus-visible:outline-2 focus-visible:outline-woori-blue ${
-            isActive ? 'bg-woori-tint text-woori-deep' : 'text-ink-sub hover:bg-surface-muted'
-          }`
-        }
-      >
-        <Settings size={22} aria-hidden="true" />
-        설정
-      </NavLink>
     </aside>
   )
 }
@@ -110,17 +157,20 @@ export function DesktopNav() {
  * @param {boolean} tab   하단 탭바 표시
  * @param {boolean} wide  대시보드처럼 여러 열을 쓰는 화면
  * @param {boolean} compact 홈 요약 화면의 간격 축소
+ * @param {boolean} fit   PC(lg)에서 화면 높이 · 폭에 꼭 맞춘다 (페이지 아래가 잘리지 않게, 넘치는 목록은 그 칸 안에서 스크롤). 홈 대시보드용
  * @param {React.ReactNode} headerActions 헤더 오른쪽에 표시할 도메인별 동작
+ * @param {React.ReactNode} eyebrow 제목 위 작은 줄 (예: 홈의 매장 선택)
+ * @param {string} backTo 뒤로가기를 이전 화면 대신 이 주소로 (예: 등록을 마친 결과 화면 → 홈)
  */
-export function Screen({ title, back = true, settings = false, tab = false, center = false, wide = false, compact = false, headerActions, children }) {
+export function Screen({ title, eyebrow, back = true, backTo, settings = false, tab = false, center = false, wide = false, compact = false, fit = false, headerActions, children }) {
   return (
-    <div className="flex min-h-dvh flex-col bg-white">
+    <div className={`flex min-h-dvh flex-col bg-white ${fit ? 'lg:h-dvh' : ''}`}>
       <Header
-        title={title} back={back} settings={settings || tab}
-        actions={headerActions ?? (tab ? <HeaderNotifications /> : undefined)}
+        title={title} eyebrow={eyebrow} back={back} backTo={backTo} settings={settings || tab}
+        actions={headerActions ?? (tab ? <NotificationsPending /> : undefined)}
       />
       <main
-        className={`mx-auto flex w-full min-w-0 flex-1 flex-col gap-4 px-screen pt-2 md:px-6 lg:px-8 ${compact ? 'lg:gap-4 lg:pt-4 lg:pb-6' : 'lg:gap-6 lg:pt-6 lg:pb-10'} ${wide ? 'max-w-6xl' : 'max-w-3xl'} ${tab ? 'pb-[calc(112px+env(safe-area-inset-bottom))]' : 'pb-7'} ${
+        className={`mx-auto flex w-full min-w-0 flex-1 flex-col gap-4 px-screen pt-2 md:px-6 lg:px-8 ${compact ? 'lg:gap-4 lg:pt-4 lg:pb-6' : 'lg:gap-6 lg:pt-6 lg:pb-10'} ${wide ? 'max-w-6xl' : 'max-w-3xl'} ${fit ? 'lg:min-h-0 lg:max-w-none' : ''} ${tab ? 'pb-[calc(112px+env(safe-area-inset-bottom))]' : 'pb-7'} ${
           center ? 'items-center' : ''
         }`}
       >

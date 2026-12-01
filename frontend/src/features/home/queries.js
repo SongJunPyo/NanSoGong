@@ -1,19 +1,32 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useStoreSelection } from '@/store/useStoreSelection'
-import * as mock from './mock'
-import { getHomeEvents } from '@/api/home'
+import { useAuthStore } from '@/store/useAuthStore'
+import * as api from '@/api/home'
+import { getStore } from '@/api/store'
+import { homeQueryOptions, homeCalendarQueryOptions, homeLocalEventsKey } from './homeQueries'
 
-// TODO 서버 API가 생기면 queryFn 을 api.js 함수로 바꾼다 (화면 코드는 그대로)
-//   예) queryFn: () => getInventory(storeId)
-// queryKey 에 storeId 를 넣어 매장별로 캐시를 나눈다 (useStoreSelection 주석 참고)
-const useMockQuery = (key, data) => {
+export function useHomeScope() {
+  const memberId = useAuthStore((s) => s.user?.memberId)
+  const sessionEpoch = useAuthStore((s) => s.sessionEpoch)
   const storeId = useStoreSelection((s) => s.storeId)
-  return useQuery({ queryKey: [...key, storeId], queryFn: async () => data, initialData: data })
+  return { memberId, sessionEpoch, storeId }
 }
 
-export const useHome = () => useMockQuery(['home', 'home'], mock.home)
+export const useHome = () => useQuery(homeQueryOptions(api, useHomeScope(), 'overview'))
+export const useHomeBriefing = (params) => useQuery(homeQueryOptions(api, useHomeScope(), 'briefing', params))
+export const useHomeCalendar = (params) => useQuery(homeCalendarQueryOptions(api, useHomeScope(), params))
+export const useHomeStore = () => useQuery(homeQueryOptions({ getStore }, useHomeScope(), 'store'))
 
-export const useHomeEvents = () => {
-  const storeId = useStoreSelection((state) => state.storeId)
-  return useQuery({ queryKey: ['home', 'events', storeId], queryFn: () => getHomeEvents(storeId) })
+export function useLocalHomeEvents() {
+  const scope = useHomeScope()
+  return useQuery({ queryKey: homeLocalEventsKey(scope), queryFn: () => api.getLocalHomeEvents(scope), enabled: Boolean(scope.memberId && scope.storeId) })
+}
+
+export function useAddHomeEvent() {
+  const scope = useHomeScope()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (input) => ({ scope, event: await api.addLocalHomeEvent(scope, input) }),
+    onSuccess: ({ scope: savedScope }) => client.invalidateQueries({ queryKey: homeLocalEventsKey(savedScope), exact: true }),
+  })
 }

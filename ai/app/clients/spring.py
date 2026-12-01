@@ -1,0 +1,55 @@
+"""Python → Spring 내부 API 약속 (#34 ② · #35).
+
+여기에는 "어떤 함수가 있어야 하는가" 만 적는다 (Protocol = 인터페이스).
+실제 HTTP 구현은 app/clients/spring_http.py, 테스트는 tests/fakes.py 의 가짜 구현을 쓴다.
+모든 호출은 jobId(Spring ai_job_id) 기준이다. 매장 · 사용자는 Spring 이 ai_job 행에서 정한다 (요청 본문 값을 믿지 않음).
+"""
+
+from typing import Protocol
+
+from app.models.coupon import CouponCondition, CouponContext, CouponValidation
+from app.models.job import JobReport
+from app.models.new_menu import MenuSuggestContext, TrendResult
+from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
+from app.models.suggestion import SavedSuggestion, SuggestionSave
+
+
+class SpringRejected(Exception):
+    """Spring 이 요청을 받지 않겠다고 답했다 (400 요청 오류 · 404 없는 작업 · 409 끝난 작업 · 순서 역전).
+
+    다시 보내도 결과가 같으므로 재시도하지 않는다. 네트워크 오류 · 401 · 5xx 는 이 예외가 아니다 (다시 시도한다).
+    """
+
+
+class SpringClient(Protocol):
+    def get_recipe_context(self, job_id: int) -> RecipeContext:
+        """GET /internal/ai-jobs/{jobId}/recipe-context"""
+        ...
+
+    def get_menu_suggest_context(self, job_id: int) -> MenuSuggestContext:
+        """GET /internal/ai-jobs/{jobId}/menu-suggest-context (신메뉴 추천)"""
+        ...
+
+    def get_trends(self, job_id: int, keywords: list[str]) -> TrendResult:
+        """POST /internal/ai-jobs/{jobId}/trends (신메뉴 추천). 조회하지 못해도 200 · available=false 로 온다"""
+        ...
+
+    def validate_recipe(self, job_id: int, draft: RecipeDraft) -> RecipeValidation:
+        """POST /internal/ai-jobs/{jobId}/recipe-drafts/validate"""
+        ...
+
+    def get_coupon_context(self, job_id: int) -> CouponContext:
+        """GET /internal/ai-jobs/{jobId}/coupon-context (쿠폰 제안)"""
+        ...
+
+    def validate_coupon(self, job_id: int, condition: CouponCondition) -> CouponValidation:
+        """POST /internal/ai-jobs/{jobId}/coupon-conditions/validate"""
+        ...
+
+    def save_suggestion(self, job_id: int, suggestion: SuggestionSave) -> SavedSuggestion:
+        """POST /internal/ai-jobs/{jobId}/suggestions"""
+        ...
+
+    def report(self, job_id: int, report: JobReport) -> None:
+        """POST /internal/ai-jobs/{jobId}/reports"""
+        ...

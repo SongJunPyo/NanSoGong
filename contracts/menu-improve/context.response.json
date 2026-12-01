@@ -1,0 +1,27 @@
+{
+  "baseDate": "2026-12-01",
+  "comparedDate": "2026-11-03",
+  "target": {
+    "menuId": 10,
+    "name": "카페라떼",
+    "category": "커피",
+    "costGroup": "MILK_DRINK",
+    "price": 4000,
+    "cost": 1370.00,
+    "costRate": 34.3,
+    "targetCostRate": 30.00,
+    "targetCostRateDefault": false,
+    "grossProfit": 2630.00,
+    "previousPrice": 4000,
+    "previousCost": 1050.00,
+    "previousGrossProfit": 2950.00,
+    "profitChangeRate": -10.8,
+    "reasons": [ "COST_RATE_OVER_TARGET", "PROFIT_DROPPED" ]
+  },
+  "lines": [
+    { "itemId": 1, "itemName": "원두", "unit": "G", "quantity": 18, "unitCost": 25, "previousUnitCost": 25 },
+    { "itemId": 2, "itemName": "우유", "unit": "ML", "quantity": 200, "unitCost": 4, "previousUnitCost": 2.5 },
+    { "itemId": 3, "itemName": "컵", "unit": "EA", "quantity": 1, "unitCost": 120, "previousUnitCost": 100 }
+  ],
+  "menuNames": [ "카페라떼", "아메리카노", "딸기라떼" ]
+}

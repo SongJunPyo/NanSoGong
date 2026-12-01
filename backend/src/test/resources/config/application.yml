@@ -1,0 +1,12 @@
+# 테스트에서만 읽는 설정 (src/main/resources/application.yml 에 더해서 읽힌다)
+app:
+  inventory:
+    # 판매 재고 차감 작업(InventoryDeductJob)을 끈다: 1분마다 돌면 다른 테스트가 확인하는 PENDING 상태를 바꿔 버린다.
+    # 작업 자체는 InventoryDeductFlowTest 가 직접 만들어 확인한다.
+    deduct-job-enabled: false
+    # 재고 부족 알림 작업(InventoryStockAlertJob)도 끈다: 다른 테스트의 매장에 알림(suggestion)을 만들어 버린다.
+    # 알림 규칙은 InventoryStockAlertFlowTest 가 InventoryStockAlertService 를 직접 불러 확인한다.
+    stock-alert-job-enabled: false
+  menu:
+    # 메뉴 개선 정기 자동 추천(MenuImproveAutoJob)도 끈다. 규칙은 MenuImproveAutoFlowTest 가 MenuImproveAutoService 를 직접 불러 확인한다
+    improve-auto-job-enabled: false

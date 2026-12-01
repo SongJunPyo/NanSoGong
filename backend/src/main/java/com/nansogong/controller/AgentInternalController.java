@@ -1,0 +1,92 @@
+package com.nansogong.controller;
+
+import com.nansogong.dto.AgentJobReportRequest;
+import com.nansogong.dto.AgentJobReportResponse;
+import com.nansogong.dto.AgentSuggestionSaveRequest;
+import com.nansogong.dto.AgentSuggestionSavedResponse;
+import com.nansogong.dto.CouponConditionRequest;
+import com.nansogong.dto.CouponContextResponse;
+import com.nansogong.dto.CouponValidateResponse;
+import com.nansogong.dto.MenuSuggestContextResponse;
+import com.nansogong.dto.MenuSuggestTrendRequest;
+import com.nansogong.dto.MenuSuggestTrendResponse;
+import com.nansogong.dto.RecipeContextResponse;
+import com.nansogong.dto.RecipeDraftValidateRequest;
+import com.nansogong.dto.RecipeDraftValidateResponse;
+import com.nansogong.dto.MenuImproveContextResponse;
+import com.nansogong.service.AgentJobService;
+import com.nansogong.service.AgentSuggestionService;
+import io.swagger.v3.oas.annotations.Hidden;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * Python AI 워커가 부르는 내부 API (#34 · #35). X-Internal-Token 으로만 들어온다 (사용자 JWT 불가, SecurityConfig).
+ * 모든 경로는 jobId 아래 → 매장 · 사용자는 ai_job 행에서 정한다.
+ * 계약 예시: contracts/recipe-draft/ · contracts/new-menu/ · contracts/coupon-suggest/
+ */
+@Hidden   // 사장님용 Swagger 에는 보이지 않게
+@RestController
+@RequestMapping("/internal/ai-jobs/{jobId}")
+@RequiredArgsConstructor
+public class AgentInternalController {
+
+    private final AgentJobService agentJobService;
+    private final AgentSuggestionService agentSuggestionService;
+
+    @GetMapping("/recipe-context")
+    public RecipeContextResponse recipeContext(@PathVariable Long jobId) {
+        return agentJobService.recipeContext(jobId);
+    }
+
+    @PostMapping("/recipe-drafts/validate")
+    public RecipeDraftValidateResponse validateRecipeDraft(@PathVariable Long jobId, @Valid @RequestBody RecipeDraftValidateRequest request) {
+        return agentJobService.validateRecipeDraft(jobId, request);
+    }
+
+    /** #185 메뉴 개선 추천 맥락 (contracts/menu-improve/context.response.json). 원가를 계산할 수 없게 됐으면 409 */
+    @GetMapping("/menu-improve-context")
+    public MenuImproveContextResponse menuImproveContext(@PathVariable Long jobId) {
+        return agentJobService.menuImproveContext(jobId);
+    }
+
+    /** #133 신메뉴 추천 맥락 (contracts/new-menu/context.response.json) */
+    @GetMapping("/menu-suggest-context")
+    public MenuSuggestContextResponse menuSuggestContext(@PathVariable Long jobId) {
+        return agentJobService.menuSuggestContext(jobId);
+    }
+
+    /** #133 신메뉴 후보 키워드 트렌드 (contracts/new-menu/trends.*.json). 조회하지 못해도 200 + available=false */
+    @PostMapping("/trends")
+    public MenuSuggestTrendResponse menuSuggestTrends(@PathVariable Long jobId, @Valid @RequestBody MenuSuggestTrendRequest request) {
+        return agentJobService.menuSuggestTrends(jobId, request);
+    }
+
+    /** #150 쿠폰 제안 맥락 (contracts/coupon-suggest/context.response.json) */
+    @GetMapping("/coupon-context")
+    public CouponContextResponse couponContext(@PathVariable Long jobId) {
+        return agentJobService.couponContext(jobId);
+    }
+
+    /** #150 쿠폰 조건 후보 검증 (contracts/coupon-suggest/validate.*.json). 형식 오류는 400, 내용 문제는 200 + issues */
+    @PostMapping("/coupon-conditions/validate")
+    public CouponValidateResponse validateCouponCondition(@PathVariable Long jobId, @Valid @RequestBody CouponConditionRequest request) {
+        return agentJobService.validateCouponCondition(jobId, request);
+    }
+
+    @PostMapping("/reports")
+    public AgentJobReportResponse report(@PathVariable Long jobId, @Valid @RequestBody AgentJobReportRequest request) {
+        return agentJobService.report(jobId, request);
+    }
+
+    @PostMapping("/suggestions")
+    public AgentSuggestionSavedResponse saveSuggestion(@PathVariable Long jobId, @Valid @RequestBody AgentSuggestionSaveRequest request) {
+        return agentSuggestionService.saveFromJob(jobId, request);
+    }
+}

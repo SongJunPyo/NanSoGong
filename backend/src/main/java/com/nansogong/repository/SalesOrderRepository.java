@@ -1,0 +1,105 @@
+package com.nansogong.repository;
+
+import com.nansogong.model.SalesOrder;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+
+public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
+
+    /** 같은 POS 연동에서 같은 주문번호로 이미 저장한 주문 (재수신 확인용) */
+    Optional<SalesOrder> findByIntegrationIdAndExternalOrderId(Long integrationId, String externalOrderId);
+
+    /**
+     * 재수신 반영용: 주문 행을 잠그고 읽는다. 같은 주문의 취소가 동시에 두 번 와도 차례로 반영해서
+     * 늦게 끝난 쪽이 더 작은 취소 수량으로 덮어쓰지 않게 한다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select o from SalesOrder o where o.integrationId = :integrationId and o.externalOrderId = :externalOrderId")
+    Optional<SalesOrder> findForUpdate(@Param("integrationId") Long integrationId, @Param("externalOrderId") String externalOrderId);
+
+    /**
+     * 재고 차감용: 주문 행을 잠그고 읽는다. 재수신(취소 반영)도 같은 행을 잠그므로,
+     * 차감하는 동안 취소 수량이 바뀌어 차감 수량과 환원 기준이 어긋나지 않는다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select o from SalesOrder o where o.id = :id")
+    Optional<SalesOrder> findByIdForUpdate(@Param("id") Long id);
+
+    // ---- 매출 조회 (docs/rules/domain.md 매출 집계, #52) ----
+    // 매출액 = 줄 금액 × 남은 수량 비율 (취소 수량만큼 뺀다). 반올림하지 않은 합계를 돌려주고, 원 단위 반올림은 서비스가 한다.
+    // 주문 건수 = 남은 수량이 있는 줄이 하나라도 있는 주문 (모든 줄이 전부 취소된 주문은 빼고, 부분 취소 주문은 센다).
+
+    /** 영업일(business_date)별 합계. 판매가 한 건이라도 있는 날만 나온다 (전부 취소된 날 포함) */
+    @Query(value = """
+            SELECT to_char(so.business_date, 'YYYY-MM-DD') AS "bucket",
+                   SUM(soi.amount * (soi.quantity - soi.canceled_quantity) / soi.quantity) AS "salesAmount",
+                   SUM(soi.amount) AS "grossAmount",
+                   SUM(soi.discount_amount * (soi.quantity - soi.canceled_quantity) / soi.quantity) AS "discountAmount",
+                   COUNT(DISTINCT so.sales_order_id) FILTER (WHERE soi.quantity > soi.canceled_quantity) AS "orderCount"
+            FROM sales_order so
+            JOIN sales_order_item soi ON soi.sales_order_id = so.sales_order_id
+            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to
+            GROUP BY so.business_date
+            """, nativeQuery = true)
+    List<SalesSum> sumByBusinessDate(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to);
+
+    /** 기간(영업일) 판매를 주문 시각의 한국 시간 시(0 ~ 23)별로 묶은 합계. 판매가 있는 시간만 나온다 */
+    @Query(value = """
+            SELECT to_char(so.ordered_at AT TIME ZONE 'Asia/Seoul', 'HH24') AS "bucket",
+                   SUM(soi.amount * (soi.quantity - soi.canceled_quantity) / soi.quantity) AS "salesAmount",
+                   SUM(soi.amount) AS "grossAmount",
+                   SUM(soi.discount_amount * (soi.quantity - soi.canceled_quantity) / soi.quantity) AS "discountAmount",
+                   COUNT(DISTINCT so.sales_order_id) FILTER (WHERE soi.quantity > soi.canceled_quantity) AS "orderCount"
+            FROM sales_order so
+            JOIN sales_order_item soi ON soi.sales_order_id = so.sales_order_id
+            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to
+            GROUP BY 1
+            """, nativeQuery = true)
+    List<SalesSum> sumByKoreanHour(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to);
+
+    /** 매장의 첫 판매 영업일 (받은 범위의 시작). 판매가 없으면 null */
+    @Query(value = "SELECT to_char(MIN(business_date), 'YYYY-MM-DD') FROM sales_order WHERE store_id = :storeId", nativeQuery = true)
+    String findFirstBusinessDate(@Param("storeId") Long storeId);
+
+    /**
+     * 기간(영업일) 판매를 (POS 연동, POS 메뉴 코드)별로 묶은 판매량 · 매출 (반올림 전, #116 메뉴 분석).
+     * 판매량 = Σ(quantity − canceled_quantity), 매출은 줄 기준 순매출 (domain.md 매출 집계 1). 옵션은 줄 안(options)이라 따로 세지 않는다.
+     * posName 은 그 코드의 가장 최근 판매 줄 이름. 판매가 있는 코드만 나온다
+     */
+    @Query(value = """
+            SELECT so.integration_id AS "integrationId", soi.pos_menu_code AS "posMenuCode",
+                   (array_agg(soi.menu_name ORDER BY so.ordered_at DESC, soi.sales_order_item_id DESC))[1] AS "posName",
+                   SUM(soi.quantity - soi.canceled_quantity) AS "quantity",
+                   SUM(soi.amount * (soi.quantity - soi.canceled_quantity) / soi.quantity) AS "salesAmount"
+            FROM sales_order so
+            JOIN sales_order_item soi ON soi.sales_order_id = so.sales_order_id
+            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to
+            GROUP BY so.integration_id, soi.pos_menu_code
+            """, nativeQuery = true)
+    List<MenuSum> sumByPosMenuCode(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to);
+
+    interface MenuSum {
+        Long getIntegrationId();
+        String getPosMenuCode();
+        String getPosName();
+        Long getQuantity();
+        BigDecimal getSalesAmount();
+    }
+
+    /** 묶음 하나의 합계 (반올림 전). bucket 은 'YYYY-MM-DD' 또는 시 'HH' */
+    interface SalesSum {
+        String getBucket();
+        BigDecimal getSalesAmount();
+        BigDecimal getGrossAmount();
+        BigDecimal getDiscountAmount();
+        Long getOrderCount();
+    }
+}
