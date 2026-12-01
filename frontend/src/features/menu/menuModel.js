@@ -367,3 +367,20 @@ export const toGroupCostRates = (form) => Object.fromEntries(COST_GROUPS.map(({ 
   const value = String(form?.[key] ?? '').trim()
   return [key, value ? Number(value) : null]
 }))
+
+/** 목표 원가율 % 표시: 저장된 값 그대로 (20.12% 를 20.1% 로 반올림해 설정 화면과 달라 보이지 않게) */
+export const targetRateText = (rate) => rate == null ? '—' : Number(rate) + '%'
+
+/** 카테고리 · 그룹 표시. 이름이 같으면 한 번만 (디저트 · 디저트 → 디저트) */
+export function categoryGroupText(category, group) {
+  const groupLabel = costGroupLabel(group)
+  if (!category) return '카테고리 없음 · ' + groupLabel
+  return category === groupLabel ? category : category + ' · ' + groupLabel
+}
+
+/** 1개당 이익 변화 한 줄. 비교할 수 없으면 그렇게, 같으면 '같아요' (+0.0% 대신) */
+export function profitChangeLine(target, money = (value) => String(value)) {
+  if (target.previousGrossProfit == null) return '28일 전과 비교할 수 없어요'
+  if (target.profitChangeRate != null && Number(target.profitChangeRate) === 0) return `${money(target.grossProfit)} · 28일 전과 같아요`
+  return `${money(target.previousGrossProfit)} → ${money(target.grossProfit)} (${changeText(target.profitChangeRate)})`
+}

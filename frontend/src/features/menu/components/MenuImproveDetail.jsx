@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Pill } from '@/components/common/ui'
 import { won } from '@/lib/format'
 import { useImproveSuggestion, useImproveSuggestions } from '@/features/menu/queries'
-import { IMPROVE_EXCLUDED_LABEL, IMPROVE_REASON_LABEL, changeText, costGroupLabel, koreaToday, rateText, unitLabel } from '@/features/menu/menuModel'
+import { IMPROVE_EXCLUDED_LABEL, IMPROVE_REASON_LABEL, costGroupLabel, koreaToday, profitChangeLine, rateText, targetRateText, unitLabel } from '@/features/menu/menuModel'
 
 const Section = ({ title, note, children }) => (
   <section className="flex flex-col gap-2">
@@ -23,8 +23,8 @@ function Facts({ current, excludedReason }) {
         <div><dt className="text-ink-sub">원가</dt><dd className="num mt-1 font-bold text-ink">{money(current.cost)}</dd></div>
         <div><dt className="text-ink-sub">1개당 이익</dt><dd className="num mt-1 font-bold text-ink">{money(current.grossProfit)}</dd></div>
       </dl>
-      <p className="text-ink">원가율 <strong className="num">{rateText(current.costRate)}</strong> · 목표 <strong className="num">{rateText(current.targetCostRate)}</strong> <span className="text-ink-sub">({costGroupLabel(current.costGroup)}{current.targetCostRateDefault ? ', 기본값' : ''})</span></p>
-      <p className="text-ink-sub">28일 전 1개당 이익 {money(current.previousGrossProfit)}{current.previousPrice != null && Number(current.previousPrice) !== Number(current.price) ? ` (그때 판매가 ${money(current.previousPrice)})` : ''} → 지금 {money(current.grossProfit)} · {changeText(current.profitChangeRate)}</p>
+      <p className="text-ink">원가율 <strong className="num">{rateText(current.costRate)}</strong> · 목표 <strong className="num">{targetRateText(current.targetCostRate)}</strong> <span className="text-ink-sub">({costGroupLabel(current.costGroup)}{current.targetCostRateDefault ? ', 기본값' : ''})</span></p>
+      <p className="text-ink-sub">1개당 이익 {profitChangeLine(current, money)}{current.previousPrice != null && Number(current.previousPrice) !== Number(current.price) ? ` · 28일 전 판매가 ${money(current.previousPrice)}` : ''}</p>
       {current.reasons.length > 0
         ? <div className="flex flex-wrap gap-1.5">{current.reasons.map((reason) => <Pill key={reason} tone="amber">{IMPROVE_REASON_LABEL[reason] ?? reason}</Pill>)}</div>
         : <p className="text-ink-sub">지금은 원가율과 이익이 목표 안에 있어요.</p>}
@@ -53,7 +53,7 @@ function ReferencePrice({ detail }) {
         <div><dt className="text-ink-sub">그 가격의 원가율</dt><dd className="num mt-1 font-bold text-ink">{rateText(detail.referenceCostRate)}</dd></div>
         <div><dt className="text-ink-sub">1개당 이익</dt><dd className="num mt-1 font-bold text-ink">{money(detail.referenceGrossProfit)}</dd></div>
       </dl>
-      <p className="text-ink-sub">참고 판매가 = 지금 원가 ÷ 목표 원가율 {rateText(detail.current?.targetCostRate)}, 100원 단위 반올림. 주변 가격 · 손님 반응은 따로 확인해 주세요.</p>
+      <p className="text-ink-sub">참고 판매가 = 지금 원가 ÷ 목표 원가율 {targetRateText(detail.current?.targetCostRate)}, 100원 단위 반올림. 주변 가격 · 손님 반응은 따로 확인해 주세요.</p>
     </div>
   )
 }

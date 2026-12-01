@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  aiFailureMessage, costGroupLabel, draftUnitNote, groupCostRatesError, groupCostRatesForm, improveFailureMessage, rateText, toGroupCostRates, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
+  aiFailureMessage, categoryGroupText, costGroupLabel, profitChangeLine, targetRateText, draftUnitNote, groupCostRatesError, groupCostRatesForm, improveFailureMessage, rateText, toGroupCostRates, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
   sameRecipe, toMenuRequest, validateMenuDraft, validateRecipeRows,
 } from './menuModel.js'
 
@@ -211,4 +211,16 @@ test('메뉴 개선 추천 표시: 그룹 · 원가율 · 실패 안내', () => 
   assert.equal(rateText(null), '—')                                     // 모르면 0% 가 아니다
   assert.match(improveFailureMessage('TIMED_OUT'), /늦어/)
   assert.match(improveFailureMessage('SOMETHING_NEW'), /추천하지 못했어요/)
+})
+
+test('메뉴 개선 후보 한 줄: 목표 원가율은 저장 값 그대로, 같은 이름은 한 번, 변화 없음은 같아요', () => {
+  assert.equal(targetRateText(20.12), '20.12%')                         // 20.1% 로 반올림하지 않는다
+  assert.equal(targetRateText(30), '30%')
+  assert.equal(categoryGroupText('디저트', 'DESSERT'), '디저트')
+  assert.equal(categoryGroupText('커피', 'MILK_DRINK'), '커피 · 우유 든 음료')
+  assert.equal(categoryGroupText(null, null), '카테고리 없음 · 그룹 없음')
+  const won = (value) => value + '원'
+  assert.equal(profitChangeLine({ previousGrossProfit: 3500, grossProfit: 3500, profitChangeRate: 0 }, won), '3500원 · 28일 전과 같아요')
+  assert.equal(profitChangeLine({ previousGrossProfit: 2950, grossProfit: 2630, profitChangeRate: -10.8 }, won), '2950원 → 2630원 (-10.8%)')
+  assert.equal(profitChangeLine({ previousGrossProfit: null, grossProfit: 2630, profitChangeRate: null }, won), '28일 전과 비교할 수 없어요')
 })

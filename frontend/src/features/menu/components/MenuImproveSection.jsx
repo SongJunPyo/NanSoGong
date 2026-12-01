@@ -9,7 +9,7 @@ import AiThinking from '@/components/common/AiThinking'
 import { won } from '@/lib/format'
 import { useImproveCandidates, useMenuActions, useMenuImproveSuggest, useMenuSetting } from '@/features/menu/queries'
 import {
-  COST_GROUPS, IMPROVE_EXCLUDED_LABEL, IMPROVE_REASON_LABEL, changeText, costGroupLabel, groupCostRatesError, groupCostRatesForm, improveFailureMessage, rateText, toGroupCostRates,
+  COST_GROUPS, IMPROVE_EXCLUDED_LABEL, IMPROVE_REASON_LABEL, categoryGroupText, groupCostRatesError, groupCostRatesForm, improveFailureMessage, profitChangeLine, rateText, targetRateText, toGroupCostRates,
 } from '@/features/menu/menuModel'
 import MenuImproveDetail from './MenuImproveDetail'
 
@@ -73,11 +73,11 @@ function Candidate({ target, suggest, onOpen }) {
     <li className="flex flex-col gap-2 py-3">
       <div className="flex flex-wrap items-center gap-2">
         <strong className="text-label text-ink">{target.name}</strong>
-        <Pill tone="gray">{target.category ?? '카테고리 없음'} · {costGroupLabel(target.costGroup)}</Pill>
+        <Pill tone="gray">{categoryGroupText(target.category, target.costGroup)}</Pill>
         {target.reasons.map((reason) => <Pill key={reason} tone="amber">{IMPROVE_REASON_LABEL[reason] ?? reason}</Pill>)}
       </div>
-      <p className="text-caption text-ink">원가율 <strong className="num">{rateText(target.costRate)}</strong> / 목표 <span className="num">{rateText(target.targetCostRate)}</span>{target.targetCostRateDefault ? ' (기본값)' : ''} · 원가 <span className="num">{won(Math.round(Number(target.cost)))}원</span> · 판매가 <span className="num">{won(Math.round(Number(target.price)))}원</span></p>
-      <p className="text-caption text-ink-sub">1개당 이익 {target.previousGrossProfit == null ? '28일 전과 비교할 수 없어요' : `${won(Math.round(Number(target.previousGrossProfit)))}원 → ${won(Math.round(Number(target.grossProfit)))}원 (${changeText(target.profitChangeRate)})`}</p>
+      <p className="text-caption text-ink">원가율 <strong className="num">{rateText(target.costRate)}</strong> / 목표 <span className="num">{targetRateText(target.targetCostRate)}</span>{target.targetCostRateDefault ? ' (기본값)' : ''} · 원가 <span className="num">{won(Math.round(Number(target.cost)))}원</span> · 판매가 <span className="num">{won(Math.round(Number(target.price)))}원</span></p>
+      <p className="text-caption text-ink-sub">1개당 이익 {profitChangeLine(target, (value) => won(Math.round(Number(value))) + '원')}</p>
       <div className="flex flex-wrap gap-2">
         <ButtonLoading full={false} className="min-h-11 text-label" loading={running} loadingText="AI가 추천하는 중..." disabled={suggest.running && !mine} onClick={() => suggest.start(target.menuId)}><Sparkles size={15} aria-hidden="true" />AI 개선 추천받기</ButtonLoading>
         <button type="button" onClick={() => onOpen(target.menuId, null)} className={SECONDARY}>받은 추천 보기</button>
