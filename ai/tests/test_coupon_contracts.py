@@ -27,6 +27,8 @@ from app.models.coupon import (
     TimeRange,
     WeekdaySales,
 )
+from app.models.suggestion import SuggestionSave
+from tests.coupon_fakes import BLOCKED_CONTEXT, CONDITION, VALID, FakeSpring, FakeWriter, run
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "coupon-suggest"
 
@@ -134,6 +136,8 @@ def test_validate_request_is_exactly_what_python_sends():
         {"discountValue": "499.5"},             # 정액은 원 단위
         {"validFrom": "2026-12-13", "validTo": "2026-12-07"},
         {"timeRanges": [{"start": "22:00", "end": "02:00"}]},   # 자정을 넘는 구간
+        {"menuIds": list(range(1, 52))},        # Spring @Size(max = 50)
+        {"timeRanges": [{"start": f"{h:02d}:00", "end": f"{h:02d}:30"} for h in range(9, 15)]},   # 6개, Spring @Size(max = 5)
     ],
 )
 def test_condition_rejects_values_spring_would_reject(change):
@@ -166,6 +170,30 @@ def test_invalid_response_without_calculation_still_gives_issues():
     example = {**load("validate.invalid.response.json"), "calculated": None}
 
     assert CouponValidation.model_validate(example).issues
+
+
+@pytest.mark.parametrize("name", ["suggestion.pending.request.json", "suggestion.precheck.request.json"])
+def test_suggestion_save_example_is_exactly_what_python_sends(name):
+    example = load(name)
+
+    assert SuggestionSave.model_validate(example).model_dump(mode="json") == example
+
+
+def test_graph_sends_the_same_fields_as_save_examples():
+    # 예시만 맞고 그래프가 다른 모양을 보내면 안 되므로, 가짜 Spring 으로 그래프를 돌려 실제 저장 요청을 비교한다
+    pending, held = FakeSpring([VALID]), FakeSpring([], context=BLOCKED_CONTEXT)
+    run(pending, FakeWriter([CONDITION]))
+    run(held, FakeWriter([]))
+
+    for spring, name in [(pending, "suggestion.pending.request.json"), (held, "suggestion.precheck.request.json")]:
+        sent, example = spring.saved[0].model_dump(mode="json"), load(name)
+        assert set(sent) == set(example)
+        assert set(sent["evidence"]) == set(example["evidence"])
+        assert set(sent["evidence"]["validation"] or {}) == set(example["evidence"]["validation"] or {})   # 보류는 둘 다 null
+        assert set(sent["generationContext"]) == set(example["generationContext"])
+        assert set(sent["payload"]) == set(example["payload"])         # 사전 점검 보류는 둘 다 {}
+        assert (sent["status"], sent["evidence"]["stage"]) == (example["status"], example["evidence"]["stage"])
+    assert held.saved[0].title == load("suggestion.precheck.request.json")["title"]
 
 
 def test_valid_response_numbers_are_decimal():
