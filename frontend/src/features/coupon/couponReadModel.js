@@ -36,8 +36,15 @@ const REASONS = {
 
 export const couponReasonMessages = (codes = []) => [...new Set(codes.map((code) => REASONS[code] ?? '추가 확인이 필요한 자료가 있어요.'))]
 const known = (value) => value != null && Number.isFinite(Number(value))
-export const formatCouponCount = (value) => known(value) ? `${Number(value).toLocaleString('ko-KR')}건` : '확인 불가'
-export const formatCouponRate = (value) => known(value) ? `${Number(value).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}%` : '확인 불가'
+export const formatCouponCount = (value, signed = false) => known(value) ? `${signed && Number(value) > 0 ? '+' : ''}${Number(value).toLocaleString('ko-KR')}건` : '확인 불가'
+export const formatCouponRate = (value, signed = false) => known(value) ? `${signed && Number(value) > 0 ? '+' : ''}${Number(value).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}%` : '확인 불가'
+
+/** 조회 결과가 줄어 현재 페이지가 없어지면 남은 마지막 페이지로 옮긴다. */
+export function couponPageAfterShrink(page, totalPages) {
+  if (!Number.isInteger(totalPages) || totalPages < 0) return null
+  const last = Math.max(0, totalPages - 1)
+  return page > last ? last : null
+}
 
 /** null과 실제 0을 구분하고, 발행 계획·사용 한도로 비율을 만들지 않는다. */
 export function couponUsageMetrics(usage = {}) {
@@ -55,8 +62,8 @@ export function couponUsageMetrics(usage = {}) {
 export function couponComparisonMetrics(comparison = {}) {
   return [
     { label: '매출', before: formatCashflowAmount(comparison.before?.salesAmount), during: formatCashflowAmount(comparison.during?.salesAmount),
-      change: formatCashflowAmount(comparison.comparable ? comparison.salesChange?.amount : null, true), rate: formatCouponRate(comparison.comparable ? comparison.salesChange?.rate : null) },
+      change: formatCashflowAmount(comparison.comparable ? comparison.salesChange?.amount : null, true), rate: formatCouponRate(comparison.comparable ? comparison.salesChange?.rate : null, true) },
     { label: '주문', before: formatCouponCount(comparison.before?.orderCount), during: formatCouponCount(comparison.during?.orderCount),
-      change: formatCouponCount(comparison.comparable ? comparison.orderChange?.amount : null), rate: formatCouponRate(comparison.comparable ? comparison.orderChange?.rate : null) },
+      change: formatCouponCount(comparison.comparable ? comparison.orderChange?.amount : null, true), rate: formatCouponRate(comparison.comparable ? comparison.orderChange?.rate : null, true) },
   ]
 }
