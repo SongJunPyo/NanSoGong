@@ -112,7 +112,8 @@ def test_suggestion_payload_has_same_fields_as_python_candidate():
 
     assert set(example["payload"]) == json_names(NewMenuDraft)
     assert candidate.model_dump(mode="json") == example["payload"]
-    assert set(example) == json_names(SuggestionSave)
+    # Python 이 실제로 보내는 칸과 같아야 한다 (status 는 쿠폰 보류에서만 보내므로 신메뉴 요청에는 없다)
+    assert set(SuggestionSave.model_validate(example).model_dump(mode="json")) == set(example)
 
 
 def test_python_builds_the_same_evidence_as_the_example():
