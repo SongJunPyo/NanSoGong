@@ -1,11 +1,13 @@
 package com.nansogong.controller;
 
+import com.nansogong.dto.PurchaseNeedResponse;
 import com.nansogong.dto.PurchaseOrderCreateRequest;
 import com.nansogong.dto.PurchaseOrderResponse;
 import com.nansogong.dto.PurchaseOrderSummaryResponse;
 import com.nansogong.dto.PurchaseReceiptRequest;
 import com.nansogong.dto.PurchaseReceiptResponse;
 import com.nansogong.model.PurchaseOrderStatus;
+import com.nansogong.service.PurchaseNeedService;
 import com.nansogong.service.PurchaseOrderService;
 import com.nansogong.service.PurchaseReceiptService;
 import jakarta.validation.Valid;
@@ -29,7 +31,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
-/** 발주 · 입고: 직접 발주 등록 · 목록 · 상세 · 입고 확정 (UF-13 직접 주문 등록, UF-14 1 ~ 3) */
+/** 발주 · 입고: 직접 발주 등록 · 목록 · 상세 · 입고 확정 (UF-13 직접 주문 등록, UF-14 1 ~ 3) · 발주 필요 목록 (UF-12 1단계) */
 @RestController
 @RequestMapping("/api/stores/{storeId}/purchase-orders")
 @RequiredArgsConstructor
@@ -37,6 +39,7 @@ public class PurchaseOrderController {
 
     private final PurchaseOrderService purchaseOrderService;
     private final PurchaseReceiptService purchaseReceiptService;
+    private final PurchaseNeedService purchaseNeedService;
 
     /**
      * 직접 발주 등록 (밖에서 이미 주문한 내용). 두 번 눌러도 한 번만 등록되게 하려면 화면이 Idempotency-Key 헤더(UUID 등)를 보낸다.
@@ -56,6 +59,15 @@ public class PurchaseOrderController {
                                                      @RequestParam(name = "status", required = false) List<PurchaseOrderStatus> statuses,
                                                      @PageableDefault(size = 20, sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
         return purchaseOrderService.getOrders(memberId(jwt), storeId, statuses, pageable);
+    }
+
+    /**
+     * 발주 필요 목록 (#222): 부족 품목의 필요량(목표 − 추정 재고 − 입고 예정) · 구매 수량 · 주 거래처,
+     * 그리고 먼저 할 일(초기 재고 · 실사)이 있는 품목. 사유는 reasons. 저장하지 않고 요청 때 계산한다
+     */
+    @GetMapping("/needs")
+    public List<PurchaseNeedResponse> needs(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
+        return purchaseNeedService.getNeeds(memberId(jwt), storeId);
     }
 
     /** 발주 상세: 줄마다 주문 · 도착 · 정상 · 남은 수량 */

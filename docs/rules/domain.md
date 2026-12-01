@@ -69,8 +69,13 @@
 | 재고 | `InventoryItemService.validateSameStore(storeId, Collection<Long> itemIds)` | 품목이 하나라도 없거나 다른 매장 것이면 400. 사용 중지 여부는 보지 않는다 |
 | 재고 | `InventoryItemService.getItemsByIds(storeId, Collection<Long> itemIds)` | `Map<itemId, InventoryItemResponse>` (이름 · 단위 등). 없거나 다른 매장 품목은 빠진다 |
 | 재고 | `InventoryStockService.currentStocks(storeId, Collection<Long> itemIds)` | 품목별 지금 추정 재고(관리 단위) `Map<itemId, BigDecimal>`. 재고 현황 목록의 `estimatedQty` 와 같은 값이다. 기준점(초기 재고 · 실사)이 없는 품목 · 없거나 다른 매장 품목은 빠진다 (0으로 채우지 않는다). 장부가 실제보다 많이 빠졌으면 음수일 수 있다(`CHECK_NEEDED`). 사용 중지 품목도 기준점이 있으면 준다. 품목 수와 관계없이 쿼리 하나라 부르는 쪽 트랜잭션 격리 수준과 관계없이 한 시점의 수량이다. 매장 권한은 부르는 쪽이 확인한다 |
+| 재고 | `InventoryStockService.activeStockSummaries(storeId)` | 사용 중 품목의 재고 현황 줄 `List<InventoryStockSummaryResponse>` (추정 재고 · 입고 예정 · 상태 · 발주 검토 기준 · 목표 확보 수량 · 포장 규격). 재고 현황 목록과 같은 계산, 이름 순. 매장 권한은 부르는 쪽이 확인한다 (#142 · #222) |
+| 재고 | `InventoryItemService.defaultSupplierIdsOf(storeId, Collection<Long> itemIds)` | 품목별 주 거래처 번호 `Map<itemId, supplierId>`. 주 거래처가 없는 품목 · 없거나 다른 매장 품목은 빠진다 (#222) |
 | 발주 | `PurchaseSupplierService.getSuppliersByIds(storeId, Collection<Long> supplierIds)` | 거래처 정보 `Map<supplierId, PurchaseSupplierResponse>` (이름 · 출처 · 주문 방식 · 연락처 · 배송 기간). 없거나 다른 매장 거래처 · null id 는 빠진다. 매장 권한은 부르는 쪽이 확인한다 (#189) |
 | 발주 | `PurchaseSupplierService.leadTimeDaysOf(storeId, Collection<Long> supplierIds)` | 거래처별 배송 기간(주문부터 도착까지 기본 일수) `Map<supplierId, Integer>`. 없거나 다른 매장 거래처 · 값이 비었거나 음수인 거래처는 빠진다 (0일로 보지 않는다). 매장 권한은 부르는 쪽이 확인한다 |
+| 발주 | `PurchaseOrderService.incomingQtyOf(storeId, Collection<Long> itemIds)` | 품목별 입고 예정(관리 단위) `Map<itemId, BigDecimal>`. 계산은 [발주 필요량](#발주-필요량) 2. 입고 예정이 없거나 다른 매장 품목은 빠진다 (0으로 채우지 않는다). 부르는 쪽 트랜잭션 안에서 읽는다. 매장 권한은 부르는 쪽이 확인한다 (#222) |
+| 발주 | `PurchaseOrderService.overdueIncomingQtyOf(storeId, Collection<Long> itemIds)` | 입고 예정 가운데 발주의 도착 예정일이 오늘(한국 날짜)보다 앞인 양 `Map<itemId, BigDecimal>` (관리 단위). 도착 예정일이 없는 발주는 넣지 않는다. 그런 양이 없는 품목은 빠진다. 매장 권한은 부르는 쪽이 확인한다 (#222) |
+| 발주 | `PurchaseNeedService.needsOf(storeId, Collection<Long> itemIds)` | 고른 품목의 발주 필요량 `List<PurchaseNeedResponse>` (발주 제안 맥락용). 상태와 관계없이 계산한다 (여유면 필요량 0). 사용 중지 · 없거나 다른 매장 품목 · null id 는 빠진다. 이름 순. 매장 권한은 부르는 쪽이 확인한다 (#222) |
 | 발주 | `PurchaseOrderService.getOrders(memberId, storeId, statuses, pageable)` | 매장 권한 확인 후 `Page<PurchaseOrderSummaryResponse>`. 상태 필터가 비면 전체, 정렬은 `pageable`을 따른다. 읽기 전용 트랜잭션이다. 홈은 미입고·부분입고 상태만 읽고 `expectedArrival`을 실제 도착일로 단정하지 않는다 |
 | 메뉴 | `RecipeDraftService.context(memberId, storeId)` | AI 레시피 초안 맥락 (#35 ①): 사용 중 품목과 현재 단가(확인되지 않으면 null), 기본 메뉴(옵션 · 판매 중지 제외)별 지금 레시피 |
 | 메뉴 | `MenuSearchTrendService.search(memberId, storeId, MenuSearchTrendRequest)` | 인증된 회원의 매장 권한을 확인하고 메뉴 후보 키워드의 상대 검색 관심도를 조회한다. 결과는 `MenuSearchTrendResponse`이며 원천·목업 여부·수집 시각·조회 기간을 포함한다. AI 제안 생성·메뉴 저장은 하지 않는다 |
@@ -90,7 +95,7 @@
 | 에이전트 | `AgentForecastService.dailyForecasts(storeId, Collection<Long> menuIds, from, to)` | 메뉴별 일 예측 (#126, 재고 운영 기준용) → `List<DailyForecast(menuId, targetDate, predictedQty, upperQty, modelVersion, dataAsOf)>` 메뉴 · 날짜 순. 버전은 설정 `app.forecast.model-version`. 날짜는 양 끝 포함. 예측이 없는 날 · 메뉴 · 다른 매장 메뉴는 빠진다 (0으로 채우지 않는다). `upperQty` 는 비어 있으면 null. (메뉴, 날짜)마다 `data_as_of` 가 가장 늦은 행 하나 (#100). 매장 권한은 부르는 쪽이 확인한다 |
 | 메뉴 | `RecipeDraftService.validate(memberId, storeId, RecipeDraftValidateRequest)` | AI 초안 검증 (#35 ②): 줄마다 품목 찾기 · 관리 단위로 변환 · 현재 단가. 결과는 요청과 같은 순서 · 개수, 문제는 `reason` 코드. 매장에 없는 재료는 `NEW_ITEM`(ok) 으로 통과. 단가가 없거나 새 재료가 있으면 `totalCost` 는 null. 저장하지 않는다 ([계약 예시](../../contracts/recipe-draft/README.md)) |
 
-- 재고의 품목 메서드 · `recordReceipt` · `currentStocks` 는 부르는 쪽이 `checkOwner` 를 이미 했다고 보고 매장 권한을 다시 확인하지 않는다. 재고 쪽은 발주 표를 직접 읽지 않는다 (입고는 발주 쪽이 환산한 수량을 넘기고, 배송 기간은 `leadTimeDaysOf` 로 받는다).
+- 재고의 품목 메서드 · `recordReceipt` · `currentStocks` 는 부르는 쪽이 `checkOwner` 를 이미 했다고 보고 매장 권한을 다시 확인하지 않는다. 재고 쪽은 발주 표를 직접 읽지 않는다 (입고는 발주 쪽이 환산한 수량을 넘기고, 배송 기간은 `leadTimeDaysOf`, 입고 예정은 `incomingQtyOf` 로 받는다).
 - 판매 저장·재고 차감용 매출 메서드는 서버 안에서만 부른다 (`checkOwner` 없음). `saveOrders` 의 `storeId` · `integrationId` 는 수집 작업이 연동 정보로 정한 값이다. 재고 쪽은 판매 Entity · Repository 를 직접 쓰지 않고 `getItemForDeduct` · `markDeductStatus` · `findItemIdsByDeductStatus` · `findDeductedItemsWithCancel` 만 부른다.
 - 단가 이력(`item_cost`)은 메뉴 쪽이 관리한다. 품목 등록 · 수정 API는 구매 단가가 바뀌었을 때만 같은 트랜잭션에서 `recordManualCost` 를 부르고, 현재 단가 사본(`item.unit_cost`)은 품목 쪽이 갱신한다. 두 단가 메서드도 매장 권한은 부르는 쪽이 확인한다.
 - POS 메뉴 연결(`pos_menu_mapping`)은 연동마다 따로 있다. 한 매장에 POS 연동이 둘이면 같은 코드가 연동마다 다른 메뉴일 수 있어서 `resolve` 에 판매를 받은 `integrationId` 를 넘긴다. 판매 저장은 맨 앞에서 `checkPosIntegration` 을 한 번 부르고, 판매 줄마다 다시 확인하지 않는다. 연결 행을 만들고 고치는 일은 [POS 메뉴 연결](#pos-메뉴-연결)이 맡고, 앱 메뉴는 `findPosTargets` · `findSimilarMenus` 로만 읽는다 (매장 권한은 POS 메뉴 연결이 확인한다).
@@ -226,6 +231,32 @@
 7. **사장님이 주문마다 승인한다.** 소액 · 반복 주문이라도 승인을 건너뛰지 않는다. 한도 · 품목 · 주기만 정하는 포괄 위임은 지원하지 않는다.
 8. 실행 직전에 실제 조건을 승인 범위와 다시 비교한다. 다르면 새 제안 버전으로 다시 승인받는다. 승인된 계획과 `approved_scope` 는 덮어쓰지 않는다.
 9. 주문은 승인된 상품 · 옵션 · 수량만 처리한다. 장바구니에 있던 무관한 상품을 함께 결제하지 않는다. 승인 뒤 다른 상품으로 바꾸지 않는다. 로그인 세션이 연결됐다고 구매 승인이 된 것은 아니다.
+
+## 발주 필요량
+
+재고가 부족한 품목을 몇 개 사야 하는지 Spring 이 계산한다 (구현-3-3 발주 수량, UF-12 1단계, #222). 화면 API 는 `GET /api/stores/{storeId}/purchase-orders/needs`, 계산은 `PurchaseNeedCalculator` · `PurchaseNeedService` 다. AI 가 없어도 이 목록을 보고 직접 주문할 수 있다.
+
+1. 필요량(관리 단위) = 목표 확보 수량(`target_qty`) − 추정 재고 − 입고 예정. 0 아래면 0. 구매 수량 = ⌈필요량 ÷ 품목 `pack_size`⌉ (구매 단위 정수). 포장 규격은 품목의 `pack_size` 만 쓴다 ([거래처 · 품목 구매 설정](#거래처--품목-구매-설정) 8).
+2. 입고 예정 = 열린 발주 줄의 (주문 수량 − 도착 합) × `units_per_order`. 줄 `RECEIVED` · `REJECTED` · `CLOSED_REMAINING`, 발주 `RECEIVED` · `CLOSED` · `CANCELED` 는 뺀다. 결과 불명(`NEEDS_CHECK`) 발주는 **넣는다** (빼면 같은 부족분으로 또 주문이 나갈 수 있다). 도착 합에는 파손 · 오배송도 넣는다 ([직접 발주 · 입고 확정](#직접-발주--입고-확정) 8과 같은 기준). 줄마다 더 많이 도착했으면 0으로 본다. 재고 현황(`/inventory-items/stocks`)에도 `incomingQty` 로 준다 (없으면 0, 추정 재고에는 들어 있지 않다).
+3. 추정 재고 · 입고 예정 · 주 거래처를 한 트랜잭션(`REPEATABLE_READ`)에서 읽는다. 입고 확정 직후 같은 양을 재고와 입고 예정에 두 번 세지 않게 하려는 것이다.
+4. 저장하지 않는다. 요청 때마다 계산한다. 발주 제안에는 계산 근거를 `evidence` 로 남긴다.
+5. 목록 대상은 사용 중 품목 가운데 상태가 `SHORTAGE` 이거나 먼저 할 일이 있는 품목(`NOT_INITIALIZED` · `CHECK_NEEDED`)이다. 기준 산정 전(`NO_THRESHOLD`) · 여유(`ENOUGH`)는 넣지 않는다. 필요량을 계산한 품목이 먼저, 그다음 계산하지 못한 품목이고, 같은 무리 안에서는 이름 순이다.
+6. 사유(`reasons`, 여러 개일 수 있다):
+
+   | 사유 | 언제 | 필요량 · 구매 수량 |
+   |---|---|---|
+   | `NOT_INITIALIZED` | 초기 재고 없음 | null · null |
+   | `CHECK_NEEDED` | 추정 재고가 0 미만 (실사 먼저) | null · null |
+   | `NO_TARGET` | 목표 확보 수량 없음 | null · null |
+   | `COVERED_BY_INCOMING` | 목표보다 모자라지만 입고 예정으로 채워짐 | 0 · 0 |
+   | `NO_PACK_SIZE` | 포장 규격 없음 | 계산 · null |
+   | `INCOMING_OVERDUE` | 입고 예정 가운데 발주의 도착 예정일(`expected_arrival`)이 오늘(한국 날짜)보다 앞인 양이 있음. 그 양은 `overdueIncomingQty` | 계산 (그 양도 입고 예정에 넣음) |
+   | `NO_SUPPLIER` | 주 거래처 없음 | 계산 · 계산 |
+
+7. 예) 우유 (1팩 = 1,000ml, 목표 116,000): 추정 20,000 · 12팩 주문에 0팩 도착 → 입고 예정 12,000 → 필요 84,000 → 84팩. 10팩 도착(정상 8 · 파손 1 · 오배송 1) 뒤에는 추정 28,000 · 입고 예정 2,000 → 86팩.
+8. **도착 예정일이 지난 입고 예정**도 입고 예정에 넣는다 (실제로 오고 있을 수 있다. 빼면 같은 부족분으로 또 주문이 나갈 수 있다). 대신 `INCOMING_OVERDUE` 로 알려 사장님이 확인하게 한다. 도착 예정일이 없는 발주는 판단하지 않는다.
+   - **지금 한계**: 잔량 닫기 · 발주 취소 API 가 아직 없다 (#162 P7). 그래서 잘못 등록한 발주나 끝내 오지 않은 수량이 입고 예정에 계속 남고, 그 품목은 `COVERED_BY_INCOMING`(필요량 0)으로 보일 수 있다. P7 이 생기기 전까지는 `INCOMING_OVERDUE` 가 붙은 품목을 거래처에 확인해야 한다. 도착 예정일이 없는 발주는 이 신호도 없다.
+9. "언제까지 발주"(소진 예상일 − 배송 기간)는 아직 없다. 지금은 `SHORTAGE` 면 지금 발주다. 소진 예상일은 #118 2단계에서 더한다. 목표 확보 수량이 아직 산정 전인 품목은 `NO_TARGET` 이다 (예측으로 기준을 만드는 것은 #118).
 
 ## 주문 · 결제 · 입고 결과
 
