@@ -56,6 +56,7 @@ import CostNewPage from '@/features/sales/pages/CostNewPage'
 import CostEditPage from '@/features/sales/pages/CostEditPage'
 import CostManagePage from '@/features/sales/pages/CostManagePage'
 import CostClassifyPage from '@/features/sales/pages/CostClassifyPage'
+import CostPayrollPage from '@/features/sales/pages/CostPayrollPage'
 import PromotionPerformancePage from '@/features/coupon/pages/PromotionPerformancePage'
 import SettingsPage from '@/features/store/pages/SettingsPage'
 import StoreInfoPage from '@/features/store/pages/StoreInfoPage'
@@ -128,6 +129,7 @@ export const ROUTES = [
   ['43-2 거래 분류 확인', '/sales/costs/classify', CostClassifyPage, 'UF-18'],
   ['43-3 비용 관리', '/sales/costs/manage', CostManagePage, 'UF-18'],
   ['43-4 비용 수정', '/sales/costs/:expenseId/edit', CostEditPage, 'UF-18'],
+  ['43-5 급여 합계 나누기', '/sales/costs/:expenseId/payroll', CostPayrollPage, 'UF-18'],
   ['44 혜택 성과', '/sales/promotions', PromotionPerformancePage, 'UF-08'],
   ['51 설정', '/settings', SettingsPage, 'UF-02'],
   ['52 매장 정보', '/settings/store', StoreInfoPage, 'UF-02'],

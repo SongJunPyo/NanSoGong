@@ -27,6 +27,20 @@ export function createExpenseApi(request) {
     },
     updateExpense: (storeId, expenseId, input) => request(`${path(storeId)}/${encodeURIComponent(expenseId)}`, { method: 'PUT', body: JSON.stringify(input) }),
     changeExpenseStatus: (storeId, expenseId, status) => request(`${path(storeId)}/${encodeURIComponent(expenseId)}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+    getExpenseBankTransactions(storeId, { from, to, page = 0 }, { signal } = {}) {
+      const error = cashflowRangeError({ from, to })
+      if (error) throw new Error(error)
+      return request(`${path(storeId)}/bank-transactions?${new URLSearchParams({ from, to, page, size: 20 })}`, { signal })
+    },
+    classifyExpenseBank: (storeId, bankId, category) => request(`${path(storeId)}/bank-transactions/${encodeURIComponent(bankId)}/category`, { method: 'PATCH', body: JSON.stringify({ category }) }),
+    createExpenseFromBank(storeId, bankId, input, key) {
+      if (!key) throw new Error('저장 요청 번호가 없어요. 다시 시도해 주세요.')
+      return request(`${path(storeId)}/bank-transactions/${encodeURIComponent(bankId)}/expenses`, { method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(input) })
+    },
+    linkExpenseBank: (storeId, expenseId, bankTransactionId) => request(`${path(storeId)}/${encodeURIComponent(expenseId)}/bank-transaction`, { method: 'PUT', body: JSON.stringify({ bankTransactionId }) }),
+    getExpenseDuplicateCandidates: (storeId, expenseId, page = 0, { signal } = {}) => request(`${path(storeId)}/${encodeURIComponent(expenseId)}/duplicate-candidates?${new URLSearchParams({ page, size: 20 })}`, { signal }),
+    resolveExpenseDuplicate: (storeId, expenseId, input) => request(`${path(storeId)}/${encodeURIComponent(expenseId)}/duplicate-resolutions`, { method: 'POST', body: JSON.stringify(input) }),
+    replaceExpensePayroll: (storeId, expenseId, parts) => request(`${path(storeId)}/${encodeURIComponent(expenseId)}/payroll-replacements`, { method: 'PUT', body: JSON.stringify({ parts }) }),
     getExpenseConfirmations(storeId, month, { signal } = {}) {
       const [year, m] = monthParts(month)
       return request(`${path(storeId)}/confirmations?${new URLSearchParams({ year, month: m })}`, { signal })
