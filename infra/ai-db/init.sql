@@ -1,5 +1,6 @@
 -- 🧠 AI 작업 저장소(ai 스키마)와 Python 전용 계정 (#34 ④, docs/rules/db.md "AI 작업 저장소")
---   infra/ai-db/init.sh 가 관리자(슈퍼유저) 계정으로 실행한다. 직접 실행하지 않는다
+--   관리자 계정(슈퍼유저 또는 CREATEROLE 이 있는 계정: RDS 마스터 · dev DB_USER)으로 실행한다. 직접 실행하지 않는다
+--   실행하는 곳: 내 PC infra/ai-db/init.sh local · compose ai-db-init, dev compose ai-db-init, prod infra/ai-db/init.sh aws
 --   psql 변수: ai_user (계정 이름, init.sh 가 -v 로 넘긴다) · ai_password (환경변수 AI_DB_PASSWORD 를 \getenv 로 읽는다)
 --
 --   만드는 것
@@ -22,11 +23,22 @@
   SELECT 1 / 0 AS "AI_DB_PASSWORD 없음";
 \endif
 
+-- 로그 설정 두 개는 슈퍼유저(또는 SET 권한을 받은 계정)만 바꿀 수 있다
+--   RDS 마스터 · dev DB_USER 처럼 슈퍼유저가 아닌 관리자는 권한이 없으면 건너뛴다 (SET 에서 실패하지 않게)
+--   🚨 건너뛰면 서버 설정 log_statement 가 ddl · mod · all 일 때 아래 ALTER ROLE ... PASSWORD 가 서버 로그에 남을 수 있다
+--      → DB 관리자가 log_statement = none 인지 확인한다 (RDS 기본 파라미터 그룹은 none)
+SELECT has_parameter_privilege('log_statement', 'SET')
+   AND has_parameter_privilege('log_min_error_statement', 'SET') AS can_hide_log \gset
+
 BEGIN;
 
--- 이 트랜잭션 안에서는 문장을 서버 로그에 쓰지 않는다 (ALTER ROLE ... PASSWORD 가 평문으로 남지 않게)
-SET LOCAL log_statement = 'none';
-SET LOCAL log_min_error_statement = 'panic';
+\if :can_hide_log
+  -- 이 트랜잭션 안에서는 문장을 서버 로그에 쓰지 않는다 (ALTER ROLE ... PASSWORD 가 평문으로 남지 않게)
+  SET LOCAL log_statement = 'none';
+  SET LOCAL log_min_error_statement = 'panic';
+\else
+  \echo 'ℹ️ 로그 설정을 바꿀 권한이 없어 건너뜁니다 (서버 log_statement 가 none 인지 DB 관리자 확인)'
+\endif
 
 SELECT format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE', :'ai_user')
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'ai_user') \gexec

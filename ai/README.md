@@ -66,6 +66,7 @@ docker compose --profile ai --profile ai-worker up -d --build   # + 저장소 �
 
 - 처음 한 번: `.env` 에 `AI_SERVICE_TOKEN` · `AI_DB_PASSWORD` · `AI_DATABASE_URL` · `INTERNAL_API_TOKEN` 을 넣는다 (`.env.example` 의 AI 칸). 워커가 실제로 작업을 처리하려면 `ANTHROPIC_API_KEY` 도 필요하다 (과금)
 - 🚨 `AI_SERVICE_TOKEN` 과 `INTERNAL_API_TOKEN` 은 서로 다른 값으로 만든다
+- 🚨 내 PC 의 `AI_DATABASE_URL` 은 내 PC postgres(`@postgres:5432`)만 가리킨다. 팀 공용 DB 의 `ai` 스키마는 dev 워커가 쓰는 곳이라, 거기를 가리키면 내 PC 워커가 dev 작업을 가져가 내 PC Spring 으로 보낸다
 - `ai-worker` 프로필은 `ai-db-init`(계정 · 스키마, `infra/ai-db/init.sql`) → `ai-migrate`(표) → `ai-worker` 순서로 뜬다. 앞 단계가 실패하면 뒤 단계는 뜨지 않는다 (`docker compose logs ai-db-init` 로 이유 확인)
 - VS Code 로 Spring 을 띄울 때: `.env` 에 `SPRING_BASE_URL=http://host.docker.internal:8080` 을 넣고 서비스 이름을 적어서 띄운다. 이름을 적지 않으면 app 컨테이너가 같이 떠서 VS Code 서버와 8080 이 부딪힌다
 
