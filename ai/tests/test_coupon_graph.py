@@ -4,9 +4,11 @@
 """
 
 import json
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
+import pytest
+from langchain_core.exceptions import ModelRefusalError, OutputParserException
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.graphs.coupon import (
@@ -14,7 +16,9 @@ from app.graphs.coupon import (
     MAX_REVISIONS,
     ConditionGenerationError,
     CouponOutcome,
+    LlmConditionWriter,
     build_coupon_graph,
+    build_prompt,
 )
 from app.models.coupon import CouponCondition, CouponContext, CouponValidation
 from app.models.suggestion import SavedSuggestion, SuggestionSave
@@ -71,7 +75,7 @@ class FakeWriter:
         self.calls = 0
         self.feedbacks: list[tuple[CouponCondition | None, CouponValidation | None]] = []
 
-    def write(self, context, previous=None, validation=None) -> CouponCondition:
+    def write(self, context, previous=None, validation=None, today=None) -> CouponCondition:
         self.calls += 1
         self.feedbacks.append((previous, validation))
         result = self._conditions.pop(0)
@@ -216,3 +220,99 @@ def test_status_is_left_out_of_json_unless_set():
 
     assert "status" not in recipe.model_dump(mode="json")               # 레시피 · 신메뉴 저장 요청은 그대로다
     assert recipe.model_copy(update={"status": "NEEDS_FIX"}).model_dump(mode="json")["status"] == "NEEDS_FIX"
+
+
+# ---------- 프롬프트 ----------
+
+
+def test_prompt_shows_caps_and_unknowns_instead_of_zero():
+    prompt = build_prompt(CONTEXT, today=date(2026, 12, 1))
+
+    assert "기준 날짜: 2026-12-01" in prompt
+    assert "OFF_PEAK_SALES" in prompt and "한가한 시간대 매출" in prompt
+    assert "10 | 카페라떼 | 커피 | 4,500원 | 1,575원 | 240개 | " in prompt     # 할인 상한은 Spring 이 준 값 그대로
+    assert "13 | 딸기라떼 | 커피 | 5,500원 | 모름 | 모름 | " in prompt         # 원가 · 판매를 모르면 0 이 아니라 모름
+    assert "12 | 아메리카노 | 커피 | 4,000원 | 1,550원 | 610개 | 제외" in prompt
+    assert "월 예산: 100,000원 (이번 달 2026-12 남은 예산: 70,000원)" in prompt
+    assert "제외 시간대: 12:00~13:00" in prompt
+    assert "14시 | 52 | 239,200원" in prompt and "SAT | 192 | 873,600원" in prompt
+    assert "주말 아침 아메리카노 | 2026-12-05 ~ 2026-12-06 | 아메리카노 | SAT, SUN | 08:00~11:00" in prompt
+    assert "1350" not in prompt and "1,350" not in prompt                   # 원가 원본은 보내지 않는다
+    assert "이전 조건" not in prompt                                         # 첫 조건에는 수정 요청이 없다
+
+
+def test_prompt_says_no_data_when_breakdown_is_missing():
+    context = CONTEXT.model_copy(update={"sales_by_hour": None, "sales_by_weekday": None})
+
+    prompt = build_prompt(context, today=date(2026, 12, 1))
+
+    assert prompt.count("(자료 없음)") == 2
+
+
+def test_prompt_treats_empty_coupon_menus_as_whole_store():
+    coupon = CONTEXT.active_coupons[0].model_copy(update={"menu_ids": [], "days_of_week": [], "time_ranges": []})
+    context = CONTEXT.model_copy(update={"active_coupons": [coupon]})
+
+    assert "| 전체 메뉴 | 매일 | 종일" in build_prompt(context, today=date(2026, 12, 1))
+
+
+def test_revise_prompt_includes_previous_condition_and_spring_messages():
+    prompt = build_prompt(CONTEXT, previous=CONDITION, validation=INVALID, today=date(2026, 12, 1))
+
+    assert "이전 조건" in prompt and CONDITION.name in prompt
+    assert "- LOW_MARGIN (카페라떼): 카페라떼는 할인액이 1개 이익의 절반(1,575원)을 넘어요" in prompt
+    assert "- OVER_BUDGET: " in prompt                                      # 메뉴와 무관한 사유는 메뉴 이름 없이
+    assert "- 휘낭시에: 1개 할인액 3,500원" in prompt                        # Spring 이 계산한 숫자로 고칠 방향을 잡는다
+    assert "- 최대 할인 부담: 105,000원" in prompt
+    assert "- 예산에서 최대 할인 부담을 뺀 금액: -35,000원" in prompt
+
+
+# ---------- 실제 LLM 연결부 (모델은 가짜) ----------
+
+
+class _FakeChatModel:
+    """LlmConditionWriter 가 쓰는 with_structured_output(...).invoke(...) 만 흉내 낸다."""
+
+    def __init__(self, result):
+        self._result = result
+
+    def with_structured_output(self, schema, method=None):
+        self.schema, self.method = schema, method
+        return self
+
+    def invoke(self, prompt):
+        if isinstance(self._result, Exception):
+            raise self._result
+        return self._result
+
+
+class _CutOffError(Exception):
+    """회사 SDK 가 따로 던지는 형식 실패 오류 (예: OpenAI 출력 잘림) 대신."""
+
+
+def test_llm_writer_returns_condition_with_json_schema():
+    model = _FakeChatModel(CONDITION)
+
+    assert LlmConditionWriter(model).write(CONTEXT, today=date(2026, 12, 1)) == CONDITION
+    assert (model.schema, model.method) == (CouponCondition, "json_schema")
+
+
+@pytest.mark.parametrize(
+    "result",
+    [OutputParserException("깨진 JSON"), None, ValueError("parsed 없음"), ModelRefusalError("거절")],
+)
+def test_llm_writer_turns_bad_output_into_generation_error(result):
+    with pytest.raises(ConditionGenerationError):
+        LlmConditionWriter(_FakeChatModel(result)).write(CONTEXT)
+
+
+def test_llm_writer_treats_provider_format_errors_as_generation_error():
+    writer = LlmConditionWriter(_FakeChatModel(_CutOffError("max_tokens")), format_errors=(_CutOffError,))
+
+    with pytest.raises(ConditionGenerationError):
+        writer.write(CONTEXT)
+
+
+def test_llm_writer_lets_network_errors_through_for_retry():
+    with pytest.raises(TimeoutError):
+        LlmConditionWriter(_FakeChatModel(TimeoutError("응답 없음"))).write(CONTEXT)

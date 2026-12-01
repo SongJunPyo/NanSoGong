@@ -12,25 +12,33 @@
 - 사전 점검에 걸리면 LLM 을 부르지 않는다 (비용). 보류 사유는 Spring 이 준 issues 를 그대로 저장한다.
 - 수정 한도 = min(설정 readjustLimit, MAX_REVISIONS). 반복은 코드가 정한다 (LLM 이 정하지 않는다).
 - 보류(NEEDS_FIX)도 제안으로 저장한다. 화면이 사유 · 보완 항목을 제안 상세로 보여 준다 (#145).
+- 기준 날짜는 LLM 을 부를 때마다 오늘(한국)이다. Spring 의 PAST_PERIOD 도 검증 시점의 오늘을 본다.
+- LLM 에는 메뉴별 할인 상한(Spring 계산) · 판매 집계만 보낸다. 원가 원본은 보내지 않는다.
 - 같은 jobId(thread)로 다시 실행해도, 이미 끝난 작업이면 아무것도 하지 않는다 (중복 저장 방지).
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 from enum import StrEnum
 from typing import Any, Protocol, TypedDict
 
+from langchain_core.exceptions import ModelRefusalError, OutputParserException
+from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 
 from app.clients.spring import SpringClient
-from app.models.coupon import CouponCondition, CouponContext, CouponValidation
+from app.models.coupon import CouponCondition, CouponContext, CouponValidation, TimeRange
 from app.models.suggestion import SuggestionSave
+from app.prompts import render
 from app.tracing import TRACE_ID_KEY
 
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
 GRAPH_VERSION = "coupon-suggest/1"
 MAX_REVISIONS = 2                               # 수정 한도의 코드 최대값 (#145 "#41 과 맞춘 내용" 2)
 HELD_TITLE = "쿠폰 제안 보류"                    # 사전 점검에서 막혀 쿠폰 이름이 없을 때의 제목
+KST = timezone(timedelta(hours=9))              # 기준 날짜용. 한국은 서머타임이 없어 고정 +9 로 충분하다
+GOAL_LABELS = {"OFF_PEAK_SALES": "한가한 시간대 매출", "REVISIT": "재방문", "NEW_CUSTOMER": "신규 고객"}
+NO_DATA = "(자료 없음)"
 
 
 class CouponOutcome(StrEnum):
@@ -67,14 +75,110 @@ class ConditionWriter(Protocol):
         context: CouponContext,
         previous: CouponCondition | None = None,
         validation: CouponValidation | None = None,
+        today: date | None = None,
     ) -> CouponCondition: ...
+
+
+def _won(amount) -> str:
+    return "모름" if amount is None else f"{amount:,.0f}원"
+
+
+def _hours(ranges: list[TimeRange]) -> str:
+    return ", ".join(f"{r.start}~{r.end}" for r in ranges) or "종일"
+
+
+def build_prompt(
+    context: CouponContext,
+    previous: CouponCondition | None = None,
+    validation: CouponValidation | None = None,
+    today: date | None = None,
+) -> str:
+    """LLM 에 보낼 글. 모르는 값은 0 이 아니라 "모름" · "자료 없음"으로 적는다 (LLM 이 짐작하지 않게)."""
+    settings = context.coupon_settings
+    names = {m.menu_id: m.name for m in context.menus}
+    menus = "\n".join(
+        f"{m.menu_id} | {m.name} | {m.category or '분류 없음'} | {_won(m.price)} | {_won(m.max_unit_discount)} | "
+        f"{'모름' if m.recent_sales_qty is None else f'{m.recent_sales_qty}개'}"
+        f" | {'제외' if m.menu_id in settings.excluded_menu_ids else ''}"
+        for m in context.menus
+    ) or "(없음)"
+    by_hour = "\n".join(f"{r.hour}시 | {r.orders} | {_won(r.sales_amount)}" for r in context.sales_by_hour or []) or NO_DATA
+    by_weekday = "\n".join(f"{r.day_of_week} | {r.orders} | {_won(r.sales_amount)}" for r in context.sales_by_weekday or []) or NO_DATA
+    coupons = "\n".join(
+        f"{c.name} | {c.valid_from} ~ {c.valid_to} | "
+        f"{', '.join(names.get(i, str(i)) for i in c.menu_ids) or '전체 메뉴'} | "    # 빈 목록 = 매장 전체 메뉴 (계약)
+        f"{', '.join(c.days_of_week) or '매일'} | {_hours(c.time_ranges)}"
+        for c in context.active_coupons
+    ) or "(없음)"
+    period = context.sales_period
+    feedback = ""
+    if previous is not None and validation is not None:
+        problems = "\n".join(
+            f"- {i.code}{f' ({names.get(i.menu_id, i.menu_id)})' if i.menu_id is not None else ''}: {i.message}"
+            for i in validation.issues
+        ) or "- (구체적인 사유 없음)"
+        calc = validation.calculated
+        calculated = "(계산 결과 없음)" if calc is None else "\n".join(
+            [f"- {names.get(m.menu_id, m.menu_id)}: 1개 할인액 {_won(m.discount_amount)}" for m in calc.menus]
+            + [f"- 최대 할인 부담: {_won(calc.max_discount_amount)}",
+               f"- 예산에서 최대 할인 부담을 뺀 금액: {_won(calc.budget_remaining_after)}"]
+        )
+        feedback = render(
+            "coupon-feedback",
+            previous_condition=previous.model_dump_json(exclude_none=True),
+            problems=problems,
+            calculated=calculated,
+        )
+    today = today or datetime.now(KST).date()
+    return render(
+        "coupon-suggest",
+        feedback=feedback,
+        today=today.isoformat(),
+        goal_code=settings.goal or "",
+        goal=GOAL_LABELS.get(settings.goal, "모름"),
+        monthly_budget=_won(settings.monthly_budget),
+        budget_month=context.budget.month,
+        budget=_won(context.budget.remaining_amount),
+        excluded_hours=_hours(settings.excluded_hours) if settings.excluded_hours else "없음",
+        menus=menus,
+        sales_period=f"{period.from_} ~ {period.to}" if period else "기간 모름",
+        sales_by_hour=by_hour,
+        sales_by_weekday=by_weekday,
+        active_coupons=coupons,
+    )
+
+
+class LlmConditionWriter:
+    """LLM 구조화 출력으로 CouponCondition 을 받는다. 테스트에서는 쓰지 않는다 (실제 모델 = 과금).
+
+    레시피 LlmDraftWriter 와 같은 방식: 형식 오류 · 모델 거절만 ConditionGenerationError 로 바꾸고,
+    네트워크 · API 오류는 그대로 올려서 작업 실행기가 재시도한다. format_errors 는 회사 SDK 별 형식 실패 오류다.
+    """
+
+    def __init__(self, chat_model: BaseChatModel, format_errors: tuple[type[Exception], ...] = ()):
+        self._structured = chat_model.with_structured_output(CouponCondition, method="json_schema")
+        # ValueError: 구조화 출력 파서가 결과를 못 찾을 때 (ValidationError · OutputParserException 도 ValueError 다)
+        self._format_errors = (ValueError, OutputParserException, ModelRefusalError, *format_errors)
+
+    def write(self, context, previous=None, validation=None, today=None) -> CouponCondition:
+        prompt = build_prompt(context, previous, validation, today)   # 프롬프트 파일 오류가 형식 오류로 숨지 않게 try 밖에서 만든다
+        try:
+            condition = self._structured.invoke(prompt)
+        except self._format_errors as exc:
+            raise ConditionGenerationError("모델 출력이 쿠폰 조건 형식에 맞지 않습니다") from exc
+        if condition is None:
+            raise ConditionGenerationError("모델이 쿠폰 조건을 돌려주지 않았습니다")
+        return condition
 
 
 def build_coupon_graph(spring: SpringClient, writer: ConditionWriter, checkpointer=None):
     """그래프를 조립한다. spring · writer 를 밖에서 넣어 주므로 테스트에서 가짜로 바꿀 수 있다."""
 
     def load_context(state: CouponState) -> dict:
-        return {"context": spring.get_coupon_context(state["job_id"]).model_dump(mode="json"), "revisions": 0}
+        return {
+            "context": spring.get_coupon_context(state["job_id"]).model_dump(mode="json"),
+            "revisions": 0,
+        }
 
     def generate_condition(state: CouponState) -> dict:
         try:
