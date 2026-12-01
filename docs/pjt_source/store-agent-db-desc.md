@@ -1084,6 +1084,6 @@ v1.1 대비: pos_line_id → line_no, refunded_qty → canceled_quantity, invent
 | `lower_qty` | DECIMAL(10,2) |  | Y |  | 예측 하한 |
 | `upper_qty` | DECIMAL(10,2) |  | Y |  | 예측 상한 |
 | `model_version` | VARCHAR(30) | UQ* | N |  | 모델 버전 |
-| `drivers` | JSONB |  | Y |  | 주요 영향 요인과 예측에 쓴 날씨 요약·일정 ID 사본. 화면 근거 표시용. 예: {"factors":{"비":-0.15},"weather":{"max":3,"rainMm":5},"scheduleIds":[12]} |
+| `drivers` | JSONB |  | Y |  | 주요 영향 요인과 예측에 쓴 일정 ID 사본. 화면 근거 표시용. 예: {"factors":{"방학":-0.15},"scheduleIds":[12]} |
 
 제약: UQ(menu_id, target_date, model_version) · 공통 칸: created_at (추가만 하고 수정하지 않는 표)
