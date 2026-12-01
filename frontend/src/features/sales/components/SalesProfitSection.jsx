@@ -8,7 +8,7 @@ import SalesDateRange from '@/features/sales/components/SalesDateRange'
 import { useSalesCosts, useSalesProfit } from '@/features/sales/queries'
 import { formatSalesDate } from '@/features/sales/analytics'
 import {
-  PROFIT_MISSING, PROFIT_STATUS, costCompositionRows, costMissingItems, expenseCategoryLabel, expenseLineSub,
+  PROFIT_MISSING, PROFIT_STATUS, categoryRoundingDiffers, costCompositionRows, costMissingItems, expenseCategoryLabel, expenseLineSub,
   formatProfitPercent, formatProfitWon, profitRateNote, unconfirmedByMonth,
 } from '@/features/sales/profitModel'
 import { cashflowDefaultRange } from '@/utils/cashflow'
@@ -119,10 +119,12 @@ function ProfitBreakdown({ profit }) {
       <dl className="divide-y divide-line">
         <Row title="매출" sub={profit.salesFullyReceived ? 'POS 판매일 기준' : '받지 못한 날이 있어요'} value={formatProfitWon(profit.salesAmount)} strong />
         <Row title="− 재료 원가" sub={materialSub} value={formatProfitWon(m.amount)} />
+        <Row title="− 운영 비용" sub="아래 분류의 합계 · 기간 배분 후" value={formatProfitWon(profit.operatingCost)} />
         {profit.categories.map((c) => (
-          <Row key={c.category} title={`− ${expenseCategoryLabel(c.category)}`} sub={c.confirmed ? '입력 확인' : '입력 미확인'} value={formatProfitWon(c.amount)} warn={!c.confirmed} />
+          <Row key={c.category} title={expenseCategoryLabel(c.category)} sub={c.confirmed ? '입력 확인' : '입력 미확인'} value={formatProfitWon(c.amount)} warn={!c.confirmed} detail />
         ))}
       </dl>
+      {categoryRoundingDiffers(profit) && <p className="text-caption text-ink-sub">분류별 금액은 각각 반올림해서, 더하면 운영 비용 합계와 1원쯤 다를 수 있어요. 예상 이익은 운영 비용 합계로 계산해요.</p>}
       <div className="flex items-center justify-between gap-3 rounded-input bg-woori-tint p-4">
         <span className="text-label font-bold text-ink">= 예상 이익</span>
         <span className="num text-lg font-bold text-woori-deep">{formatProfitWon(profit.expectedProfit)}</span>
@@ -185,11 +187,14 @@ function AppliedExpenses({ expenses }) {
   )
 }
 
-function Row({ title, sub, value, strong = false, warn = false }) {
+/** detail: 운영 비용 아래 분류별 세부 줄 (들여쓰고 작게, 합계에 다시 빼지 않는다) */
+function Row({ title, sub, value, strong = false, warn = false, detail = false }) {
+  const titleClass = strong ? 'text-body font-bold text-ink' : detail ? 'text-label text-ink-sub' : 'text-body text-ink'
+  const valueClass = strong ? 'num text-body font-bold text-woori-deep' : detail ? 'num text-label text-ink-sub' : 'num text-body font-bold text-ink'
   return (
-    <div className="flex items-center justify-between gap-3 py-3 first:pt-0">
-      <dt><span className={strong ? 'text-body font-bold text-ink' : 'text-body text-ink'}>{title}</span><span className={warn ? 'block text-caption text-warning' : 'block text-caption text-ink-sub'}>{sub}</span></dt>
-      <dd className={strong ? 'num text-body font-bold text-woori-deep' : 'num text-body font-bold text-ink'}>{value}</dd>
+    <div className={detail ? 'flex items-center justify-between gap-3 py-2 pl-4' : 'flex items-center justify-between gap-3 py-3 first:pt-0'}>
+      <dt><span className={titleClass}>{title}</span><span className={warn ? 'block text-caption text-warning' : 'block text-caption text-ink-sub'}>{sub}</span></dt>
+      <dd className={valueClass}>{value}</dd>
     </div>
   )
 }

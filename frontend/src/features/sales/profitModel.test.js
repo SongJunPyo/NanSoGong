@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  costCompositionRows, costMissingItems, expenseLineSub, formatProfitPercent, formatProfitWon, profitRateNote, unconfirmedByMonth,
+  categoryRoundingDiffers, costCompositionRows, costMissingItems, expenseLineSub, formatProfitPercent, formatProfitWon, profitRateNote, unconfirmedByMonth,
 } from './profitModel.js'
 
 test('확인 불가(null)는 0원 · 0% 가 아니고, 손실은 음수로 보여 준다', () => {
@@ -52,4 +52,11 @@ test('반영된 비용 설명: 하루짜리는 날짜 하나, 코드는 한글�
   const date = (d) => d.slice(5).replace('-', '.')
   assert.equal(expenseLineSub({ periodStart: '2026-11-01', periodEnd: '2026-11-30', allocation: 'EVEN', source: 'MANUAL' }, date), '11.01 – 11.30 · 기간 균등 배분 · 직접 입력')
   assert.equal(expenseLineSub({ periodStart: '2026-11-05', periodEnd: '2026-11-05', allocation: 'ON_DATE', source: 'BANK' }, date), '11.05 · 발생일 반영 · 금융 연동')
+})
+
+test('분류별 반올림 합이 운영 비용 합계와 다르면 안내한다 (11.1: 334,244 vs 334,243)', () => {
+  const cats = [116667, 200000, 1100, 16477, 0].map((amount) => ({ amount }))
+  assert.equal(categoryRoundingDiffers({ operatingCost: 334243, categories: cats }), true)
+  assert.equal(categoryRoundingDiffers({ operatingCost: 334244, categories: cats }), false)
+  assert.equal(categoryRoundingDiffers({ operatingCost: null, categories: cats }), false)
 })

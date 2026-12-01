@@ -77,6 +77,16 @@ export function unconfirmedByMonth(unconfirmed = []) {
   }))
 }
 
+/**
+ * 분류별 금액(각각 반올림)의 합이 운영 비용 합계(반올림 전 값을 더한 뒤 한 번 반올림)와 다른지.
+ * 다르면 화면에 1원쯤 차이가 날 수 있다고 안내한다. 예상 이익은 운영 비용 합계로 계산한다.
+ */
+export function categoryRoundingDiffers(profit) {
+  if (!profit || !isKnown(profit.operatingCost)) return false
+  const sum = profit.categories.reduce((total, c) => total + Number(c.amount ?? 0), 0)
+  return sum !== Number(profit.operatingCost)
+}
+
 /** 비용 구성 표: 재료 원가 + 운영 비용 5분류 (금액 · 비중 · 입력 확인 여부) */
 export function costCompositionRows(costs) {
   if (!costs) return []
