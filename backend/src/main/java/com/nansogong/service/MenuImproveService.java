@@ -41,10 +41,16 @@ public class MenuImproveService {
     private final MenuRepository menuRepository;
 
     /**
-     * 개선 추천 시작. 지금 후보인 메뉴만 (아니면 400). 같은 메뉴의 추천이 진행 중이면 새로 만들지 않고 그 작업 (created = false).
+     * 개선 추천 시작. 같은 메뉴의 추천이 진행 중이면 후보 검사 없이 그 작업 (created = false). 아니면 지금 후보인 메뉴만 (아니면 400).
      * Python 호출이 있어 트랜잭션을 걸지 않는다 (작업 행은 AgentJobStartService 가 따로 커밋한다).
      */
     public AgentJobStartService.Started start(Long memberId, Long storeId, Long menuId) {
+        storeService.checkOwner(memberId, storeId);
+        // 진행 중이면 후보 검사보다 먼저 그 작업을 돌려준다 (도는 사이 단가가 바뀌어 후보에서 빠져도 400 이 아니라 200)
+        var active = agentJobStartService.findActive(storeId, AgentJobType.MENU_IMPROVE_SUGGEST, MenuImproveCheckService.workflowKey(menuId));
+        if (active.isPresent()) {
+            return new AgentJobStartService.Started(active.get(), false);
+        }
         targetService.requireTarget(memberId, storeId, menuId);
         Map<String, Object> input = Map.of("menuId", menuId);
         return agentJobStartService.start(storeId, memberId, AgentJobType.MENU_IMPROVE_SUGGEST,

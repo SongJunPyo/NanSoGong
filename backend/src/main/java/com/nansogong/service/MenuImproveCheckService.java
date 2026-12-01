@@ -51,14 +51,15 @@ public class MenuImproveCheckService {
         if (p.menuId() == null || !p.menuId().equals(jobMenuId)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "작업의 메뉴와 다른 메뉴의 개선 추천이에요");
         }
-        if (p.direction() == null || p.direction().isBlank() || p.direction().strip().length() > MAX_DIRECTION_LENGTH) {
+        // 길이는 저장되는 원래 값으로 본다 (#188 리뷰: 공백을 지운 값으로 보면 저장 값이 한도를 넘을 수 있다)
+        if (p.direction() == null || p.direction().isBlank() || p.direction().length() > MAX_DIRECTION_LENGTH) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "개선 방향은 1~" + MAX_DIRECTION_LENGTH + "자로 써 주세요");
         }
         if (p.suggestedName() == null) {
             return;
         }
         String name = p.suggestedName().strip();
-        if (name.isEmpty() || name.length() > MAX_NAME_LENGTH) {
+        if (name.isEmpty() || p.suggestedName().length() > MAX_NAME_LENGTH) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "새 이름은 1~" + MAX_NAME_LENGTH + "자예요. 이름을 바꾸지 않으면 null 로 보내 주세요");
         }
         String key = RecipeDraftService.sameNameKey(name);

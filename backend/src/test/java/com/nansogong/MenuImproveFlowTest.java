@@ -214,10 +214,26 @@ class MenuImproveFlowTest {
     }
 
     @Test
+    void 맥락의_비교_시점_단가는_그_뒤에_추가한_재료도_준다() throws Exception {
+        // 10일 전 아메리카노에 시럽을 추가했다 (28일 전 레시피에는 없지만 시럽 단가는 90일 전부터 있다, #188 리뷰 3)
+        Long syrup = item("시럽", "ML", "시럽 · 소스", "5", "5");
+        jdbc.update("INSERT INTO recipe_item (store_id, menu_id, item_id, quantity, applies_to, source, valid_from) VALUES (?, ?, ?, 10, 'ALL', 'OWNER', ?)",
+                storeId, americanoId, syrup, Timestamp.from(Instant.now().minus(Duration.ofDays(10))));
+        Long jobId = job(AgentJobType.MENU_IMPROVE_SUGGEST, americanoId);
+        internal(get(url(jobId, "/menu-improve-context")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines", hasSize(3)))
+                .andExpect(jsonPath("$.lines[2].itemName").value("시럽"))
+                .andExpect(jsonPath("$.lines[2].previousUnitCost").value(5.0));
+    }
+
+    @Test
     void 제안_저장_전에_메뉴_개선_방향_새_이름을_다시_확인한다() throws Exception {
         saveSuggestion(latteId, americanoId, "\"우유 단가가 올랐어요\"", null).andExpect(status().isBadRequest());           // 작업과 다른 메뉴
         saveSuggestion(latteId, latteId, "\"  \"", null).andExpect(status().isBadRequest());                               // 개선 방향 없음
         saveSuggestion(latteId, latteId, "\"" + "가".repeat(1001) + "\"", null).andExpect(status().isBadRequest());
+        saveSuggestion(latteId, latteId, "\"  " + "가".repeat(999) + "\"", null).andExpect(status().isBadRequest());           // 공백 포함 원래 길이 1001자 (#188 리뷰 4)
+        saveSuggestion(latteId, latteId, "\"방향\"", "\" " + "가".repeat(100) + "\"").andExpect(status().isBadRequest());     // 새 이름 원래 길이 101자
         saveSuggestion(latteId, latteId, "\"방향\"", "\"아메 리카노\"").andExpect(status().isBadRequest());                 // 다른 메뉴 이름
         saveSuggestion(latteId, latteId, "\"방향\"", "\"딸기라떼\"").andExpect(status().isBadRequest());                   // 판매 중지 메뉴 이름
         saveSuggestion(latteId, latteId, "\"방향\"", "\"카페 라떼\"").andExpect(status().isBadRequest());                  // 지금 이름

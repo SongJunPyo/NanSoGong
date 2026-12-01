@@ -33,7 +33,6 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -140,10 +139,9 @@ public class MenuImproveTargetService {
         if (e.excluded() != null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "원가를 계산할 수 없는 메뉴예요: " + e.excluded());
         }
-        Map<Long, BigDecimal> previousUnitCosts = new HashMap<>();
-        if (e.previous() != null) {
-            e.previous().lines().stream().filter(l -> l.unitCost() != null).forEach(l -> previousUnitCosts.put(l.itemId(), l.unitCost()));
-        }
+        // 지금 레시피 재료 전체의 비교 시점 단가 (#188 리뷰: 28일 전 레시피에 없던 재료도 그때 단가가 있으면 준다)
+        Map<Long, BigDecimal> previousUnitCosts = menuCostService.unitCostsAt(storeId,
+                e.now().lines().stream().map(MenuCostResponse.Line::itemId).toList(), now.minus(Duration.ofDays(COMPARE_DAYS)));
         List<MenuImproveContextResponse.Line> lines = e.now().lines().stream()
                 .map(l -> new MenuImproveContextResponse.Line(l.itemId(), l.itemName(), l.unit(), l.quantity(), l.unitCost(),
                         previousUnitCosts.get(l.itemId())))
@@ -204,11 +202,12 @@ public class MenuImproveTargetService {
                     ? current.grossProfit().subtract(previousProfit).multiply(HUNDRED).divide(previousProfit, 1, RoundingMode.HALF_UP)
                     : null;
 
+            // 판단은 반올림 전 값으로 한다 (#188 리뷰: 30.025% 가 30.0% 로, 9.95% 감소가 -10.0% 로 보이지 않게). 반올림은 표시용
             List<Reason> reasons = new ArrayList<>();
-            if (current.costRate().compareTo(targetRate) > 0) {
+            if (overTarget(current.cost(), menu.getPrice(), targetRate)) {
                 reasons.add(Reason.COST_RATE_OVER_TARGET);
             }
-            if (changeRate != null && changeRate.compareTo(BigDecimal.valueOf(-PROFIT_DROP_PERCENT)) <= 0) {
+            if (previousProfit != null && profitDropped(previousProfit, current.grossProfit())) {
                 reasons.add(Reason.PROFIT_DROPPED);
             }
             MenuImproveTarget target = new MenuImproveTarget(menu.getId(), menu.getName(), menu.getCategory(), group,
@@ -217,6 +216,19 @@ public class MenuImproveTargetService {
             result.add(new Evaluation(menu, target, null, current, previous));
         }
         return result;
+    }
+
+    /** 원가율(원가 ÷ 판매가 × 100)이 목표보다 높은지. 나누지 않고 원가 × 100 &gt; 목표 × 판매가 로 비교한다 (반올림 없음) */
+    static boolean overTarget(BigDecimal cost, BigDecimal price, BigDecimal targetRate) {
+        return cost.multiply(HUNDRED).compareTo(targetRate.multiply(price)) > 0;
+    }
+
+    /** 1개당 이익이 비교 시점보다 PROFIT_DROP_PERCENT % 이상 줄었는지 (비교 시점 이익이 0 이하면 판단하지 않는다, 반올림 없음) */
+    static boolean profitDropped(BigDecimal previousProfit, BigDecimal profit) {
+        if (previousProfit.signum() <= 0) {
+            return false;
+        }
+        return profit.subtract(previousProfit).multiply(HUNDRED).compareTo(previousProfit.multiply(BigDecimal.valueOf(-PROFIT_DROP_PERCENT))) <= 0;
     }
 
     /** 카테고리 상위 분류 + 기본 레시피 재료로 정한 목표 원가율 그룹. 카테고리를 등록하지 않았으면 null */

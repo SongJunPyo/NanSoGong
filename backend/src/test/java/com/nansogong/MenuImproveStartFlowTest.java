@@ -102,6 +102,13 @@ class MenuImproveStartFlowTest {
         long again = jobId(user(post(base + "/" + menuId + "/improve-suggestions")).andExpect(status().isOk()));
         assertThat(again).isEqualTo(jobId);
         assertThat(AI.calls.get()).isEqualTo(1);                                       // 같은 메뉴는 진행 중 작업 하나
+
+        // 도는 사이 단가가 내려 후보에서 빠져도, 진행 중이면 400 이 아니라 그 작업을 200 으로 (#188 리뷰 2)
+        jdbc.update("INSERT INTO item_cost (store_id, item_id, unit_cost, effective_from, source, created_at) VALUES (?, ?, 1, ?, 'MANUAL', now())",
+                storeId, milk, Timestamp.from(Instant.now().minusSeconds(1)));
+        assertThat(jobId(user(post(base + "/" + menuId + "/improve-suggestions")).andExpect(status().isOk()))).isEqualTo(jobId);
+        jdbc.update("UPDATE ai_job SET status = 'FAILED', error_code = 'TEST', finished_at = now() WHERE ai_job_id = ?", jobId);
+        user(post(base + "/" + menuId + "/improve-suggestions")).andExpect(status().isBadRequest());   // 끝난 뒤에는 후보 검사 (200ml × 1원 = 5%)
     }
 
     private long jobId(ResultActions result) throws Exception {
