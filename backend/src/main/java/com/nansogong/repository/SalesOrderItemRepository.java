@@ -1,6 +1,7 @@
 package com.nansogong.repository;
 
 import com.nansogong.dto.SalesCanceledItem;
+import com.nansogong.dto.SalesPeriodItem;
 import com.nansogong.model.SalesDeductStatus;
 import com.nansogong.model.SalesOrderItem;
 import org.springframework.data.domain.Pageable;
@@ -9,6 +10,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
@@ -40,4 +42,18 @@ public interface SalesOrderItemRepository extends JpaRepository<SalesOrderItem, 
             """)
     List<SalesCanceledItem> findDoneWithCancelSince(@Param("since") Instant since, @Param("afterId") Long afterId,
                                                     Pageable pageable);
+
+    /**
+     * 매장의 영업일 from ~ to (양 끝 포함) 판매 항목 전부. 원가율 · 비용 구성(#140)이 원가 대상과 반영률을 정할 때 쓴다.
+     * 날짜는 주문의 영업일이라 나중에 들어온 취소도 원래 영업일에 남는다 (매출 집계 5). 전부 취소된 항목도 넣는다.
+     * 기간 검사(최대 366일)는 부르는 쪽이 한다. 번호 순.
+     */
+    @Query("""
+            select new com.nansogong.dto.SalesPeriodItem(i.id, o.businessDate, i.quantity, i.canceledQuantity, i.deductStatus)
+            from SalesOrderItem i join SalesOrder o on o.id = i.salesOrderId
+            where o.storeId = :storeId and o.businessDate between :from and :to
+            order by i.id
+            """)
+    List<SalesPeriodItem> findPeriodItems(@Param("storeId") Long storeId, @Param("from") LocalDate from,
+                                          @Param("to") LocalDate to);
 }
