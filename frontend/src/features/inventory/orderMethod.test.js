@@ -43,6 +43,8 @@ test('입력 확인: 전화번호 · 주소 · 쇼핑몰 짐작 · tel 링크', 
   for (const bad of ['', '1234567', '010-1234-5678-9999', '전화 010-1234-5678', '010.1234.5678']) assert.ok(!isPhone(bad), bad)
   assert.ok(isWebUrl(' https://www.coupang.com/vp/products/1 '))
   assert.ok(!isWebUrl('www.coupang.com'))
+  assert.ok(isWebUrl('HTTPS://www.coupang.com/vp/products/1'))
+  assert.ok(!isWebUrl('FTP://www.coupang.com'))
   assert.ok(!isWebUrl('https://a b'))
   assert.equal(shopFromUrl('https://www.coupang.com/vp/products/1'), '쿠팡')
   assert.equal(shopFromUrl('https://m.coupang.com/vm/products/1'), '쿠팡')

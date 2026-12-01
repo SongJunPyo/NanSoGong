@@ -31,7 +31,8 @@ export function shopFromUrl(url) {
 }
 
 /** http · https 주소인지 (서버 검증과 같은 기준: 공백 없는 http(s)://…) */
-export const isWebUrl = (text) => /^https?:\/\/\S+$/.test(text.trim())
+// 서버 규칙과 같다: http · https, 대소문자 무관 (domain.md 거래처 · 품목 구매 설정 7)
+export const isWebUrl = (text) => /^https?:\/\/\S+$/i.test(text.trim())
 
 /** 전화번호로 볼 수 있는지: 숫자 8 ~ 12자리, 숫자 · 공백 · - · ( ) · + 만. 예) 02-123-4567, 010 1234 5678, 1588-1234 */
 export function isPhone(text) {
