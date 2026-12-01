@@ -1147,7 +1147,7 @@ COMMENT ON COLUMN demand_forecast.predicted_qty IS '예측 판매 수량';
 COMMENT ON COLUMN demand_forecast.lower_qty IS '예측 하한';
 COMMENT ON COLUMN demand_forecast.upper_qty IS '예측 상한';
 COMMENT ON COLUMN demand_forecast.model_version IS '모델 버전';
-COMMENT ON COLUMN demand_forecast.drivers IS '주요 영향 요인과 예측에 쓴 날씨 요약·일정 ID 사본. 화면 근거 표시용. 예: {"factors":{"비":-0.15},"weather":{"max":3,"rainMm":5},"scheduleIds":[12]}';
+COMMENT ON COLUMN demand_forecast.drivers IS '주요 영향 요인과 예측에 쓴 일정 ID 사본. 화면 근거 표시용. 예: {"factors":{"방학":-0.15},"scheduleIds":[12]}';
 COMMENT ON COLUMN demand_forecast.created_at IS '생성 시각';
 
 -- ======================================================================
