@@ -17,6 +17,7 @@
 --    - V202611302100__add_expense_management.sql               expense 재시도·처리 이력 / expense_confirmation 추가
 --    - V202611302200__extend_menu_category_season_history.sql  menu 시즌 · 사이즈 · 온도 · 삭제 칸 → menu 표 안에, menu_category · menu_price_history 표 → 파일 끝
 --    - V202611302300__create_menu_setting.sql                   menu_setting 표 (목표 원가율) → 파일 끝
+--    - V202612011150__add_demand_forecast_data_as_of.sql        demand_forecast data_as_of 칸 · UQ 변경 → demand_forecast 표 안에 반영
 -- 🚨 마이그레이션은 머지 후 절대 고치지 않습니다. 표를 바꿀 때는 새 마이그레이션 파일을 추가하고, 이 설계 문서에도 같은 변경을 반영합니다.
 --
 -- 11/24 계약 적용 내용
@@ -1134,20 +1135,22 @@ CREATE TABLE demand_forecast (
   upper_qty           DECIMAL(10,2),
   model_version       VARCHAR(30) NOT NULL,
   drivers             JSONB,
+  data_as_of          TIMESTAMPTZ NOT NULL,
   created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (menu_id, target_date, model_version)
+  CONSTRAINT uq_demand_forecast_menu_date_version_as_of UNIQUE (menu_id, target_date, model_version, data_as_of)
 );
 
 COMMENT ON TABLE demand_forecast IS '메뉴별 일 판매량 예측';
 COMMENT ON COLUMN demand_forecast.demand_forecast_id IS '예측 ID';
 COMMENT ON COLUMN demand_forecast.store_id IS '매장';
-COMMENT ON COLUMN demand_forecast.menu_id IS '기본 메뉴 (target_date·model_version과 묶어서 UQ)';
+COMMENT ON COLUMN demand_forecast.menu_id IS '기본 메뉴 (target_date·model_version·data_as_of 와 묶어서 UQ)';
 COMMENT ON COLUMN demand_forecast.target_date IS '예측 대상 영업일';
 COMMENT ON COLUMN demand_forecast.predicted_qty IS '예측 판매 수량';
 COMMENT ON COLUMN demand_forecast.lower_qty IS '예측 하한';
 COMMENT ON COLUMN demand_forecast.upper_qty IS '예측 상한';
 COMMENT ON COLUMN demand_forecast.model_version IS '모델 버전';
 COMMENT ON COLUMN demand_forecast.drivers IS '주요 영향 요인과 예측에 쓴 일정 ID 사본. 화면 근거 표시용. 예: {"factors":{"방학":-0.15},"scheduleIds":[12]}';
+COMMENT ON COLUMN demand_forecast.data_as_of IS '입력 판매량을 집계한 시각 (예측 요청의 dataAsOf). 같은 메뉴·날짜·버전이면 가장 늦은 행을 쓴다';
 COMMENT ON COLUMN demand_forecast.created_at IS '생성 시각';
 
 -- ======================================================================

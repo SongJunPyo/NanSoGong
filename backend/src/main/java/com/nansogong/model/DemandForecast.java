@@ -12,6 +12,7 @@ import lombok.NoArgsConstructor;
 import org.hibernate.annotations.Immutable;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 
 /**
@@ -47,4 +48,7 @@ public class DemandForecast {
 
     @Column(nullable = false, length = 30)
     private String modelVersion;
+
+    @Column(nullable = false)
+    private Instant dataAsOf;
 }
