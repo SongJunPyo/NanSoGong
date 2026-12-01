@@ -57,7 +57,7 @@ class CouponPerformanceFlowTest {
                 .andExpect(jsonPath("$.coupons.content[0].usage.issuedCount").doesNotExist())
                 .andExpect(jsonPath("$.coupons.content[0].usage.usageRate").doesNotExist());
     }
-    @Test void useReplayAndRepeatedOrderAreNotDoubleCounted() throws Exception {
+    @Test void sameExternalEventReplayIsIgnoredByUniqueKey() throws Exception {
         Long order=order(DAY,5000);
         event(couponId,posId,order,"same-event","USE","1000.25","5000.25",at(DAY),null);
         // 수집 쪽이 DB 유일 키로 재전송을 무시하는 상황을 재현한다. 수집 API 구현을 뜻하지 않는다.
@@ -65,10 +65,22 @@ class CouponPerformanceFlowTest {
             INSERT INTO coupon_redemption(store_id,integration_id,external_event_id,pos_coupon_code,coupon_id,sales_order_id,event_type,discount_amount,order_amount,occurred_at,received_at)
             VALUES(?,?,?,?,?,?,'USE',1000.25,5000.25,?,now()) ON CONFLICT(integration_id,external_event_id) DO NOTHING
             """,storeId,posId,"same-event",code(couponId),couponId,order,Timestamp.from(at(DAY)));
-        event(couponId,posId,order,"repeat-order","USE","1000.25","5000.25",at(DAY),null);
-        detail().andExpect(status().isOk()).andExpect(jsonPath("$.item.usage.recordedUseEvents").value(2))
+        detail().andExpect(status().isOk()).andExpect(jsonPath("$.item.usage.recordedUseEvents").value(1))
                 .andExpect(jsonPath("$.item.usage.useCount").value(1)).andExpect(jsonPath("$.item.usage.discountAmount").value(1000.25))
                 .andExpect(jsonPath("$.item.usage.appliedSales").value(5000.25));
+    }
+    @Test void differentExternalEventsOnSameOrderAreNotAssumedToBeReplay() throws Exception {
+        Long order=order(DAY,5000);
+        event(couponId,posId,order,"use-one","USE","1000.25","5000.25",at(DAY),null);
+        event(couponId,posId,order,"use-two","USE","1000.25","5000.25",at(DAY),null);
+        detail().andExpect(status().isOk()).andExpect(jsonPath("$.item.usage.recordedUseEvents").value(2))
+                .andExpect(jsonPath("$.item.usage.status").value("INCONSISTENT"))
+                .andExpect(jsonPath("$.item.usage.useCount").doesNotExist())
+                .andExpect(jsonPath("$.item.usage.discountAmount").doesNotExist())
+                .andExpect(jsonPath("$.item.usage.appliedSales").doesNotExist())
+                .andExpect(jsonPath("$.item.usage.missingReasons",hasItem("MULTIPLE_USES_PER_ORDER_UNCONFIRMED")));
+        call(range(get(base))).andExpect(jsonPath("$.coupons.content[0].usage.status").value("INCONSISTENT"));
+        call(range(get(base+"/"+couponId+"/redemptions"))).andExpect(jsonPath("$.events.totalElements").value(2));
     }
     @Test void lateCancellationChangesOriginalUsePeriodOnly() throws Exception {
         Long order=order(DAY,5000), use=event(couponId,posId,order,"use","USE","1000","5000",at(DAY),null);
@@ -146,7 +158,54 @@ class CouponPerformanceFlowTest {
         detail().andExpect(status().isOk()).andExpect(jsonPath("$.comparison.comparable").value(true))
                 .andExpect(jsonPath("$.comparison.before.calendarDays").value(1)).andExpect(jsonPath("$.comparison.before.orderCount").value(1))
                 .andExpect(jsonPath("$.comparison.during.salesAmount").value(5000)).andExpect(jsonPath("$.comparison.salesChange.amount").value(3000))
-                .andExpect(jsonPath("$.comparison.limitations",hasItem("OBSERVATION_NOT_CAUSAL")));
+                .andExpect(jsonPath("$.comparison.before.from").value("2026-09-30"))
+                .andExpect(jsonPath("$.comparison.before.to").value("2026-09-30"))
+                .andExpect(jsonPath("$.comparison.during.from").value(DAY.toString()))
+                .andExpect(jsonPath("$.comparison.limitations",hasItem("OBSERVATION_NOT_CAUSAL")))
+                .andExpect(jsonPath("$.comparison.limitations",hasItem("NON_ADJACENT_BASELINE")));
+    }
+    @Test void runningCouponComparesOnlyCompletedDaysAndLeavesUsageRangeUnchanged() throws Exception {
+        LocalDate today=LocalDate.now(KST), start=today.minusDays(3);
+        Long running=coupon(storeId,posId,start,today.plusDays(5),"운영 중 쿠폰","{}");
+        order(start.minusDays(3),2000);order(start,5000);Long todayOrder=order(today,90000);
+        event(running,posId,todayOrder,"today-use","USE","1000","90000",today.atStartOfDay(KST).toInstant(),null);
+        jdbc.update("UPDATE integration SET last_synced_at=now() WHERE integration_id=?",posId);
+        call(get(base+"/"+running+"/performance").param("from",start.toString()).param("to",today.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.to").value(today.toString()))
+                .andExpect(jsonPath("$.item.usage.useCount").value(1))
+                .andExpect(jsonPath("$.comparison.comparable").value(true))
+                .andExpect(jsonPath("$.comparison.during.from").value(start.toString()))
+                .andExpect(jsonPath("$.comparison.during.to").value(today.minusDays(1).toString()))
+                .andExpect(jsonPath("$.comparison.during.calendarDays").value(3))
+                .andExpect(jsonPath("$.comparison.during.inProgress").value(false))
+                .andExpect(jsonPath("$.comparison.during.salesAmount").value(5000))
+                .andExpect(jsonPath("$.comparison.before.from").value(start.minusDays(3).toString()))
+                .andExpect(jsonPath("$.comparison.before.to").value(start.minusDays(1).toString()))
+                .andExpect(jsonPath("$.comparison.salesChange.amount").value(3000))
+                .andExpect(jsonPath("$.comparison.limitations",hasItem("TODAY_AND_FUTURE_EXCLUDED")));
+    }
+    @Test void missingCompletedDayStillPreventsComparison() throws Exception {
+        LocalDate today=LocalDate.now(KST), start=today.minusDays(3);
+        Long running=coupon(storeId,posId,start,today.plusDays(5),"일부 미수신 쿠폰","{}");
+        order(start.minusDays(3),2000);order(start,5000);
+        jdbc.update("UPDATE integration SET last_synced_at=? WHERE integration_id=?",
+                Timestamp.from(start.atTime(23,59).atZone(KST).toInstant()),posId);
+        call(get(base+"/"+running+"/performance").param("from",start.toString()).param("to",today.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.comparison.comparable").value(false))
+                .andExpect(jsonPath("$.comparison.during.to").value(today.minusDays(1).toString()))
+                .andExpect(jsonPath("$.comparison.during.complete").value(false))
+                .andExpect(jsonPath("$.comparison.salesChange").doesNotExist())
+                .andExpect(jsonPath("$.comparison.limitations",hasItem("SALES_NOT_FULLY_RECEIVED")));
+    }
+    @Test void couponStartingTodayHasNoCompletedComparisonYet() throws Exception {
+        LocalDate today=LocalDate.now(KST);
+        Long running=coupon(storeId,posId,today,today.plusDays(5),"오늘 시작 쿠폰","{}");
+        call(get(base+"/"+running+"/performance").param("from",today.toString()).param("to",today.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.comparison.comparable").value(false))
+                .andExpect(jsonPath("$.comparison.before").doesNotExist())
+                .andExpect(jsonPath("$.comparison.during").doesNotExist())
+                .andExpect(jsonPath("$.comparison.salesChange").doesNotExist())
+                .andExpect(jsonPath("$.comparison.limitations",hasItem("NO_OPERATING_DAYS_IN_RANGE")));
     }
     private ResultActions detail() throws Exception {return call(range(get(base+"/"+couponId+"/performance")));}
     private ResultActions call(MockHttpServletRequestBuilder r) throws Exception {return mvc.perform(r.with(jwt().jwt(j->j.subject(memberId.toString()))));}

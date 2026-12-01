@@ -6,7 +6,7 @@ import com.nansogong.model.Coupon;
 import com.nansogong.model.CouponPeriodStatus;
 import com.nansogong.repository.CouponRepository;
 import com.nansogong.repository.CouponRedemptionRepository;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -23,7 +23,6 @@ import java.util.stream.Collectors;
 
 /** 승인 쿠폰과 수신 장부의 조회만 한다. POS 수집·승인·등록·운영 종료·AI 해석은 수행하지 않는다. */
 @Service
-@RequiredArgsConstructor
 @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 public class CouponPerformanceService {
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
@@ -33,12 +32,25 @@ public class CouponPerformanceService {
     private final CouponUsageCalculator calculator;
     private final SalesSummaryService sales;
     private final JsonMapper json;
+    private final Clock clock;
+
+    @Autowired
+    public CouponPerformanceService(StoreService stores, CouponRepository coupons, CouponRedemptionRepository redemptions,
+                                    CouponUsageCalculator calculator, SalesSummaryService sales, JsonMapper json) {
+        this(stores, coupons, redemptions, calculator, sales, json, Clock.systemUTC());
+    }
+
+    CouponPerformanceService(StoreService stores, CouponRepository coupons, CouponRedemptionRepository redemptions,
+                             CouponUsageCalculator calculator, SalesSummaryService sales, JsonMapper json, Clock clock) {
+        this.stores = stores; this.coupons = coupons; this.redemptions = redemptions;
+        this.calculator = calculator; this.sales = sales; this.json = json; this.clock = clock;
+    }
 
     public CouponPerformancePageResponse list(Long memberId, Long storeId, LocalDate from, LocalDate to,
                                               CouponPeriodStatus status, int page, int size) {
         stores.checkOwner(memberId, storeId);
         validate(from, to); Pageable pageable = page(page, size);
-        Instant asOf = Instant.now(); LocalDate today = LocalDate.ofInstant(asOf, KST);
+        Instant asOf = Instant.now(clock); LocalDate today = LocalDate.ofInstant(asOf, KST);
         Page<Coupon> rows = coupons.findForPerformance(storeId, from, to, today, status == null ? "ALL" : status.name(), pageable);
         Map<Long, List<CouponRedemptionRecord>> records = records(storeId, rows.getContent(), from, to, asOf).stream()
                 .collect(Collectors.groupingBy(CouponRedemptionRecord::couponId));
@@ -48,7 +60,7 @@ public class CouponPerformanceService {
 
     public CouponPerformanceResponse performance(Long memberId, Long storeId, Long couponId, LocalDate from, LocalDate to) {
         stores.checkOwner(memberId, storeId); validate(from, to);
-        Coupon coupon = require(storeId, couponId); Instant asOf = Instant.now();
+        Coupon coupon = require(storeId, couponId); Instant asOf = Instant.now(clock);
         LocalDate today = LocalDate.ofInstant(asOf, KST);
         return new CouponPerformanceResponse(storeId, from, to, asOf,
                 item(coupon, today, records(storeId, List.of(coupon), from, to, asOf)), comparison(memberId, storeId, coupon, from, to, today));
@@ -57,7 +69,7 @@ public class CouponPerformanceService {
     public CouponRedemptionPageResponse events(Long memberId, Long storeId, Long couponId, LocalDate from, LocalDate to, int page, int size) {
         stores.checkOwner(memberId, storeId); validate(from, to);
         Pageable pageable = page(page, size).withSort(Sort.by(Sort.Order.desc("occurredAt"), Sort.Order.desc("redemptionId")));
-        require(storeId, couponId); Instant asOf = Instant.now();
+        require(storeId, couponId); Instant asOf = Instant.now(clock);
         Instant start = from.atStartOfDay(KST).toInstant(), end = to.plusDays(1).atStartOfDay(KST).toInstant();
         List<CouponRedemptionRecord> values = redemptions.events(storeId, couponId, start, end, asOf, size, pageable.getOffset());
         return new CouponRedemptionPageResponse(storeId, couponId, from, to, asOf, "STORED_POS_EVENTS", false,
@@ -88,11 +100,17 @@ public class CouponPerformanceService {
         List<String> limitations = new ArrayList<>(List.of("OBSERVATION_NOT_CAUSAL", "STORE_SALES_NOT_TARGET_MENU_ONLY", "ALL_HOURS_NOT_COUPON_TIME_ONLY"));
         LocalDate start = from.isAfter(coupon.getValidFrom()) ? from : coupon.getValidFrom();
         LocalDate end = to.isBefore(coupon.getValidTo()) ? to : coupon.getValidTo();
-        if (end.isAfter(today)) end = today;
+        LocalDate yesterday = today.minusDays(1);
+        if (end.isAfter(yesterday)) {
+            end = yesterday;
+            limitations.add("TODAY_AND_FUTURE_EXCLUDED");
+        }
         if (start.isAfter(end)) return unavailableComparison(limitations, "NO_OPERATING_DAYS_IN_RANGE");
         int days = Math.toIntExact(ChronoUnit.DAYS.between(start, end) + 1);
         LocalDate beforeEnd = coupon.getValidFrom().minusDays(1), beforeStart = beforeEnd.minusDays(days - 1L);
         if (beforeStart.getYear() < 1) return unavailableComparison(limitations, "COMPARISON_DATE_OUT_OF_RANGE");
+        // 쿠폰 운영일이 비교 기준에 섞이지 않도록 쿠폰 시작 직전 기간으로 고정한다.
+        if (start.isAfter(coupon.getValidFrom())) limitations.add("NON_ADJACENT_BASELINE");
         CouponPerformanceResponse.Window before = window(memberId, storeId, beforeStart, beforeEnd, today);
         CouponPerformanceResponse.Window during = window(memberId, storeId, start, end, today);
         boolean comparable = before.complete() && during.complete() && !during.inProgress();

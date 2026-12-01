@@ -28,10 +28,18 @@ class CouponUsageCalculatorTest {
         assertThat(result.discountAmount()).isNull(); assertThat(result.appliedSales()).isNull();
         assertThat(result.recordedUseEvents()).isZero(); assertThat(result.complete()).isFalse(); assertThat(result.realPosVerified()).isFalse();
     }
-    @Test void duplicateUseForSameOrderIsCountedOnce() {
+    @Test void distinctUsesForSameOrderRemainUnknownEvenWhenAmountsMatch() {
         var result = calculator.calculate(coupon(),List.of(event(1,10L,"USE","1000.25","5000.25",null),event(2,10L,"USE","1000.250","5000.250",null)));
-        assertThat(result.useCount()).isEqualTo(1); assertThat(result.recordedUseEvents()).isEqualTo(2);
-        assertThat(result.discountAmount()).isEqualByComparingTo("1000.25"); assertThat(result.appliedSales()).isEqualByComparingTo("5000.25");
+        assertThat(result.status()).isEqualTo("INCONSISTENT"); assertThat(result.recordedUseEvents()).isEqualTo(2);
+        assertThat(result.useCount()).isNull(); assertThat(result.discountAmount()).isNull(); assertThat(result.appliedSales()).isNull();
+        assertThat(result.missingReasons()).contains("MULTIPLE_USES_PER_ORDER_UNCONFIRMED");
+    }
+    @Test void cancelingOneOfMultipleUsesDoesNotResolveAmbiguousOrder() {
+        var result = calculator.calculate(coupon(),List.of(event(1,10L,"USE","1000","5000",null),
+                event(2,10L,"USE","1000","5000",null),event(3,10L,"CANCEL","-1000","5000",1L)));
+        assertThat(result.status()).isEqualTo("INCONSISTENT"); assertThat(result.useCount()).isNull();
+        assertThat(result.discountAmount()).isNull(); assertThat(result.appliedSales()).isNull();
+        assertThat(result.missingReasons()).contains("MULTIPLE_USES_PER_ORDER_UNCONFIRMED");
     }
     @Test void cancellationReplayDoesNotSubtractTwice() {
         var result = calculator.calculate(coupon(),List.of(event(1,10L,"USE","1000","5000",null),event(2,10L,"CANCEL","-1000","5000",1L),event(3,10L,"CANCEL","-1000","5000",1L)));

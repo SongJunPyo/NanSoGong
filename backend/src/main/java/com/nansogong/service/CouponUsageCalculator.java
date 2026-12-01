@@ -55,6 +55,11 @@ public class CouponUsageCalculator {
             if (entry.getValue().stream().anyMatch(r -> !sameAmount(r.discountAmount(), use.discountAmount()) || !sameAmount(r.orderAmount(), use.orderAmount()))) {
                 reasons.add("CONFLICTING_DUPLICATE_USE"); invalid = true;
             }
+            if (entry.getValue().size() > 1) {
+                // 서로 다른 이벤트는 재전송인지 복수 쿠폰 사용인지 아직 구분할 수 없다 (#239).
+                reasons.add("MULTIPLE_USES_PER_ORDER_UNCONFIRMED"); invalid = true;
+                continue;
+            }
             List<CouponRedemptionRecord> changes = reversals.getOrDefault(entry.getKey(), List.of());
             List<CouponRedemptionRecord> cancels = changes.stream().filter(r -> r.eventType().equals("CANCEL")).toList();
             List<CouponRedemptionRecord> refunds = changes.stream().filter(r -> r.eventType().equals("REFUND")).toList();
