@@ -41,6 +41,12 @@ public class CouponSettingsService {
     @Transactional(readOnly = true)
     public CouponSettingsResponse get(Long memberId, Long storeId) {
         storeService.checkOwner(memberId, storeId);
+        return forStore(storeId);
+    }
+
+    /** 서버 안에서 부르는 조회 (쿠폰 제안 맥락 · 검증). 매장 권한은 부르는 쪽이 확인했다 */
+    @Transactional(readOnly = true)
+    public CouponSettingsResponse forStore(Long storeId) {
         return storeService.getCouponSettings(storeId)
                 .map(CouponSettingsService::read)
                 .orElseGet(() -> new CouponSettingsResponse(false, null, null, List.of(), List.of(), DEFAULT_READJUST_LIMIT));

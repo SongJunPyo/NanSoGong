@@ -59,6 +59,31 @@ def answer(status=200, body=None):
 # ---------- 요청 모양 ----------
 
 
+def test_menu_suggest_context_is_read_from_its_own_path():
+    # 신메뉴 맥락: 판매 분석 · 부족한 자료 코드까지 읽는다 (계약 예시 모양은 test_new_menu_contracts.py)
+    body = {**CONTEXT_JSON, "sales": None, "dataGaps": ["SALES_NOT_RECEIVED"]}
+    client, seen = client_with(answer(body=body))
+
+    context = client.get_menu_suggest_context(7)
+
+    assert seen[0].method == "GET"
+    assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/menu-suggest-context"
+    assert context.sales is None and context.data_gaps == ["SALES_NOT_RECEIVED"]
+    assert context.menus[0].category == "커피"
+
+
+def test_trends_are_posted_with_keywords_and_kept_as_received():
+    body = {"available": False, "reason": "UNAVAILABLE", "source": "NAVER_DATALAB", "results": []}
+    client, seen = client_with(answer(body=body))
+
+    trends = client.get_trends(7, ["뱅쇼", "유자차"])
+
+    assert seen[0].method == "POST"
+    assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/trends"
+    assert json.loads(seen[0].content) == {"keywords": ["뱅쇼", "유자차"]}
+    assert trends.available is False and trends.model_dump(mode="json") == body   # 조회 못 함도 200 으로 온다
+
+
 def test_every_call_sends_internal_token_under_job_path():
     client, seen = client_with(answer(body=CONTEXT_JSON))
 

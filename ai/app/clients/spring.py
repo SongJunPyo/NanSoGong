@@ -7,7 +7,9 @@
 
 from typing import Protocol
 
+from app.models.coupon import CouponCondition, CouponContext, CouponValidation
 from app.models.job import JobReport
+from app.models.new_menu import MenuSuggestContext, TrendResult
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
 from app.models.suggestion import SavedSuggestion, SuggestionSave
 
@@ -24,8 +26,24 @@ class SpringClient(Protocol):
         """GET /internal/ai-jobs/{jobId}/recipe-context"""
         ...
 
+    def get_menu_suggest_context(self, job_id: int) -> MenuSuggestContext:
+        """GET /internal/ai-jobs/{jobId}/menu-suggest-context (신메뉴 추천)"""
+        ...
+
+    def get_trends(self, job_id: int, keywords: list[str]) -> TrendResult:
+        """POST /internal/ai-jobs/{jobId}/trends (신메뉴 추천). 조회하지 못해도 200 · available=false 로 온다"""
+        ...
+
     def validate_recipe(self, job_id: int, draft: RecipeDraft) -> RecipeValidation:
         """POST /internal/ai-jobs/{jobId}/recipe-drafts/validate"""
+        ...
+
+    def get_coupon_context(self, job_id: int) -> CouponContext:
+        """GET /internal/ai-jobs/{jobId}/coupon-context (쿠폰 제안)"""
+        ...
+
+    def validate_coupon(self, job_id: int, condition: CouponCondition) -> CouponValidation:
+        """POST /internal/ai-jobs/{jobId}/coupon-conditions/validate"""
         ...
 
     def save_suggestion(self, job_id: int, suggestion: SuggestionSave) -> SavedSuggestion:
