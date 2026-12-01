@@ -57,3 +57,27 @@ test('서버 오류 메시지를 그대로 넘기고 매장이 없으면 요청�
   assert.throws(() => api.getMenus(null), /매장을 먼저 선택/)
   assert.equal(calls.length, 1)
 })
+
+test('AI 신메뉴 추천 HTTP 계약: 시작(focus 앞뒤 공백 제거 · 비면 null) · 목록 · 상세 · 메뉴 추가하기 · 목표 원가율', async () => {
+  const { api, calls } = setup(() => ({ status: 200, body: {} }))
+  await api.startNewMenuSuggestion(11, '  겨울 음료 ')
+  await api.startNewMenuSuggestion(11, '   ')
+  await api.getNewMenuSuggestions(11)
+  await api.getNewMenuSuggestion(11, 41)
+  await api.addSuggestedMenu(11, 41, { menu: { name: '뱅쇼', price: 6500 }, items: [{ itemId: 1, quantity: 10, appliesTo: 'ALL' }] })
+  await api.getMenuSetting(11)
+  await api.updateMenuSetting(11, 35)
+  assert.deepEqual(calls.map(({ url, options }) => [options.method ?? 'GET', url]), [
+    ['POST', '/api/stores/11/menus/new-menu-suggestions'],
+    ['POST', '/api/stores/11/menus/new-menu-suggestions'],
+    ['GET', '/api/stores/11/menus/new-menu-suggestions'],
+    ['GET', '/api/stores/11/menus/new-menu-suggestions/41'],
+    ['POST', '/api/stores/11/menus/new-menu-suggestions/41/menus'],
+    ['GET', '/api/stores/11/menus/settings'],
+    ['PUT', '/api/stores/11/menus/settings'],
+  ])
+  assert.equal(calls[0].options.body, '{"focus":"겨울 음료"}')
+  assert.equal(calls[1].options.body, '{"focus":null}')
+  assert.equal(calls[4].options.body, '{"menu":{"name":"뱅쇼","price":6500},"items":[{"itemId":1,"quantity":10,"appliesTo":"ALL"}]}')
+  assert.equal(calls[6].options.body, '{"targetCostRate":35}')
+})

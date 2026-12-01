@@ -11,6 +11,9 @@ import com.nansogong.model.SuggestionType;
 import com.nansogong.repository.AgentJobRepository;
 import com.nansogong.repository.SuggestionRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -19,13 +22,14 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 
 /**
- * 운영 제안 (suggestion) — AI 작업 결과 저장 (#35 ③) · 화면의 제안 한 건 조회 (#82).
- * 사장님용 목록 · 승인 · 보류 · 반려는 다음 이슈에서 이 서비스에 추가한다.
+ * 운영 제안 (suggestion) — AI 작업 결과 저장 (#35 ③) · 화면의 제안 한 건 조회 (#82) · 사장님 제안 목록 (#142).
+ * 승인 · 보류 · 반려는 다음 이슈에서 이 서비스에 추가한다.
  */
 @Service
 @RequiredArgsConstructor
@@ -35,6 +39,9 @@ public class AgentSuggestionService {
 
     /** AI 제안의 기본 표시 순서 (같은 긴급도 안). 우선순위 계산 규칙이 정해지면 바꾼다 */
     static final int DEFAULT_PRIORITY = 100;
+
+    /** 사장님 제안 목록 한 페이지의 최대 개수 */
+    static final int MAX_PAGE_SIZE = 100;
 
     private final AgentJobRepository agentJobRepository;
     private final SuggestionRepository suggestionRepository;
@@ -102,6 +109,25 @@ public class AgentSuggestionService {
                 .filter(s -> s.getStoreId().equals(storeId))
                 .map(AgentSuggestionResponse::from)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "제안을 찾을 수 없어요"));
+    }
+
+    /**
+     * 사장님 제안 목록 (#142, 홈 알림 · 제안 전체보기). 내 매장 제안만, 긴급도 → 표시 순서 → 최근 순.
+     * - types 가 비면 모든 유형
+     * - statuses 가 비면 대체된 옛 버전(SUPERSEDED)만 빼고 모두. 옛 버전은 한 건 조회로 본다
+     * - 정렬은 고정이다 (화면의 sort 요청은 쓰지 않고 페이지 번호 · 크기만 쓴다)
+     * - 한 번에 최대 MAX_PAGE_SIZE 개 (더 큰 size 는 이 값으로 줄인다, 비용 목록과 같음)
+     */
+    @Transactional(readOnly = true)
+    public Page<AgentSuggestionResponse> list(Long memberId, Long storeId, Collection<SuggestionType> types,
+                                              Collection<SuggestionStatus> statuses, Pageable pageable) {
+        storeService.checkOwner(memberId, storeId);
+        Collection<SuggestionType> typeFilter = types == null || types.isEmpty() ? EnumSet.allOf(SuggestionType.class) : types;
+        Collection<SuggestionStatus> statusFilter = statuses == null || statuses.isEmpty()
+                ? EnumSet.complementOf(EnumSet.of(SuggestionStatus.SUPERSEDED)) : statuses;
+        return suggestionRepository.findForOwner(storeId, typeFilter, statusFilter,
+                        PageRequest.of(pageable.getPageNumber(), Math.min(pageable.getPageSize(), MAX_PAGE_SIZE)))
+                .map(AgentSuggestionResponse::from);
     }
 
     /**
