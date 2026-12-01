@@ -195,6 +195,21 @@ public class InventoryItemService {
                 .collect(Collectors.toMap(InventoryItem::getId, InventoryItemResponse::from));
     }
 
+    /**
+     * 품목들의 주 거래처 번호 (발주 필요량이 부른다, #222). itemId → supplierId.
+     * 주 거래처가 없는 품목 · 없거나 다른 매장 품목은 빠진다 (예외 없음)
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, Long> defaultSupplierIdsOf(Long storeId, Collection<Long> itemIds) {
+        Set<Long> ids = distinctIds(itemIds);
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return inventoryItemRepository.findByStoreIdAndIdIn(storeId, ids).stream()
+                .filter(item -> item.getDefaultSupplierId() != null)
+                .collect(Collectors.toMap(InventoryItem::getId, InventoryItem::getDefaultSupplierId));
+    }
+
     /** 구매 단가는 포장 규격이 있어야 관리 단위 단가로 바꿀 수 있다. 없으면 400 */
     private void requirePackSizeForPrice(BigDecimal packPrice, BigDecimal packSize) {
         if (packPrice != null && packSize == null) {

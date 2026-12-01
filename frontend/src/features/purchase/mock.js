@@ -1,6 +1,10 @@
 // 화면 확인용 목업 데이터 — Figma 'v1 디자인 (우리은행)' 예시 값
 // 백엔드 API가 생기면 queries.js 에서 api.js 호출로 바꾸고 이 파일은 지운다
 
+// 목업 품목 id → 이름. 홈 목업이 '/orders/recommendation?items=milk' 처럼 글자 id 로 넘길 때 추천에 없는 품목 이름을 찾는다
+//   (재고 화면은 실제 서버로 옮겼다 #178. 발주 추천을 실제 API 로 바꿀 때 #162 함께 지운다)
+export const itemNames = { milk: '우유 1L', bean: '원두 1kg', vanilla: '바닐라 시럽', cup: '컵 16oz', lid: '뚜껑', financier: '휘낭시에' }
+
 export const orderRecommendation = {
   // channel: channels.js 의 CHANNELS 키 (partner = 앱에서 바로 전송, coupang = 쿠팡에서 직접 주문)
   items: [

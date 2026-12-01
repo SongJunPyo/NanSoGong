@@ -27,6 +27,7 @@ import OnHoldPage from '@/features/agent/pages/OnHoldPage'
 import InventoryPage from '@/features/inventory/pages/InventoryPage'
 import ItemEditPage from '@/features/inventory/pages/ItemEditPage'
 import ItemDetailPage from '@/features/inventory/pages/ItemDetailPage'
+import ItemInitialStockPage from '@/features/inventory/pages/ItemInitialStockPage'
 import WeeklyCheckPushPage from '@/features/inventory/pages/WeeklyCheckPushPage'
 import AdjustPage from '@/features/inventory/pages/AdjustPage'
 import DiscardPage from '@/features/inventory/pages/DiscardPage'
@@ -100,6 +101,7 @@ export const ROUTES = [
   ['21 재고', '/inventory', InventoryPage, 'UF-10'],
   ['21-1 품목 등록·수정', '/inventory/items/:id/edit', ItemEditPage, 'UF-09'],
   ['22 품목 상세', '/inventory/items/:id', ItemDetailPage, 'UF-10'],
+  ['22-1 초기 재고 입력', '/inventory/items/:id/initial-stock', ItemInitialStockPage, 'UF-09'],
   ['23-0 주간 재고 정비 알림', '/notifications/weekly-check', WeeklyCheckPushPage, 'UF-11'],
   ['23 실사 등록', '/inventory/adjust', AdjustPage, 'UF-11'],
   ['23-1 폐기·손실 등록', '/inventory/adjust/discard', DiscardPage, 'UF-11'],
