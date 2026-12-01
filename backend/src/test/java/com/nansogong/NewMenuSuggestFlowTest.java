@@ -1,5 +1,6 @@
 package com.nansogong;
 
+import com.nansogong.dto.InventoryStockCountRequest;
 import com.nansogong.model.AgentJob;
 import com.nansogong.model.AgentJobType;
 import com.nansogong.model.Member;
@@ -11,6 +12,7 @@ import com.nansogong.repository.AgentJobRepository;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.StoreRepository;
+import com.nansogong.service.InventoryStockService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,6 +30,7 @@ import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -62,6 +65,7 @@ class NewMenuSuggestFlowTest {
     static final String TOKEN = "test-internal-token";
 
     @Autowired WebApplicationContext context;
+    @Autowired InventoryStockService inventoryStockService;
     @Autowired MemberRepository memberRepository;
     @Autowired StoreRepository storeRepository;
     @Autowired MenuRepository menuRepository;
@@ -91,16 +95,20 @@ class NewMenuSuggestFlowTest {
     // ---- 내부 API ----
 
     @Test
-    void 맥락에는_판매_중지_메뉴와_부족한_자료_코드가_들어간다() throws Exception {
+    void 맥락에는_판매_중지_메뉴와_재고_수량과_부족한_자료_코드가_들어간다() throws Exception {
+        inventoryStockService.setInitialStock(memberId, storeId, beanId,
+                new InventoryStockCountRequest(new BigDecimal("1200.5"), OffsetDateTime.now().minusHours(1), null));
         Long jobId = job(AgentJobType.NEW_MENU_SUGGEST);
         internal(get(url(jobId, "/menu-suggest-context")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items", hasSize(3)))
+                .andExpect(jsonPath("$.items[?(@.itemId == %d)].stock".formatted(beanId)).value(contains(1200.5)))   // 지금 추정 재고 (관리 단위)
+                .andExpect(jsonPath("$.items[?(@.itemId == %d)].stock".formatted(milkId)).value(contains(nullValue())))  // 기준점 없음 → null (0 아님)
                 .andExpect(jsonPath("$.menus[*].name").value(contains("카페라떼", "딸기라떼")))
                 .andExpect(jsonPath("$.menus[1].saleStatus").value("INACTIVE"))
                 .andExpect(jsonPath("$.menus[1].deleted").value(false))
                 .andExpect(jsonPath("$.sales").value(nullValue()))                       // 판매를 받은 날이 없다 (0 이 아님)
-                .andExpect(jsonPath("$.dataGaps").value(contains("SALES_NOT_RECEIVED", "STOCK_NOT_PROVIDED")));
+                .andExpect(jsonPath("$.dataGaps").value(contains("SALES_NOT_RECEIVED", "STOCK_NOT_PROVIDED")));   // Python 이 재고를 쓰기 전까지 계속 온다 (#221)
 
         Long recipeJob = job(AgentJobType.RECIPE_DRAFT, "recipe-draft:menu:1");
         internal(get(url(recipeJob, "/menu-suggest-context"))).andExpect(status().isConflict());   // 신메뉴 추천 작업만
