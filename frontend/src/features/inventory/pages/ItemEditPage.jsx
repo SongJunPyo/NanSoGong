@@ -1,21 +1,25 @@
 import { useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ChevronDown } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
-import { Button, Card, Chips, Eyebrow, Field, H1, H2, HeadRow, Label, P, Pill } from '@/components/common/ui'
+import { Button, Card, Field, H1, HeadRow, Label, P, Pill } from '@/components/common/ui'
 import { Sheet } from '@/components/ui/sheet'
 import { InlineError } from '@/components/ui/inline-error'
 import { toast } from '@/components/ui/toast'
 import { ButtonLoading } from '@/components/ui/loading'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 import { won } from '@/lib/format'
-import { todayDateKey } from '@/utils/format'
-import { useInventory, useSaveInventoryItem } from '@/features/inventory/queries'
-import { ITEM_CATEGORIES, ITEM_UNITS } from '@/features/inventory/mock'
+import {
+  useCreateSupplier, useInventoryItem, usePurchaseSetting, useSaveInventoryItem, useSuppliers, useUpdateSupplier,
+} from '@/features/inventory/queries'
+import { ITEM_CATEGORIES, ITEM_UNITS, PACK_LABELS, UNIT_LABEL } from '@/features/inventory/display'
+import { SHOPS, isPhone, isWebUrl, nextPurchaseConfig, shopFromUrl, supplierKind, withRo } from '@/features/inventory/orderMethod'
 
-const SUPPLIER_ERROR_ID = 'supplier-name-error'
 const ITEM_NAME_ERROR_ID = 'item-name-error'
-const LOT_ERROR_ID = 'lot-error'
-const PACK_LABELS = ['팩', '봉', '병', '박스', '개']
+const PACK_ERROR_ID = 'pack-size-error'
+const PRICE_ERROR_ID = 'pack-price-error'
+const PRODUCT_URL_ERROR_ID = 'product-url-error'
+const SHEET_ERROR_ID = 'supplier-sheet-error'
 
 const inputCls =
   'h-[52px] w-full min-w-0 rounded-input bg-surface-muted px-4 text-body font-medium text-ink outline-none placeholder:font-normal placeholder:text-ink-mute focus:ring-2 focus:ring-woori-blue'
@@ -33,25 +37,32 @@ const showNumber = (v) => {
   const [head, tail] = String(v).split('.')
   return `${head === '' ? '' : won(Number(head))}${tail !== undefined ? `.${tail}` : ''}`
 }
-const PACK_ERROR_ID = 'pack-size-error'
-const PRICE_ERROR_ID = 'pack-price-error'
-const unitLabelOf = (unit) => ITEM_UNITS.find((u) => u.value === unit)?.label ?? ''
-const shortDate = (key) => (key ? `${Number(key.slice(5, 7))}.${key.slice(8, 10)}` : '')
+// 서버 숫자(1000.000) → 입력 칸 글자('1000')
+const numberText = (v) => (v === null || v === undefined ? '' : String(Number(v)))
+// 고르는 칸에 서버의 다른 값도 보이게 (데모의 '판' · '통' · '커피' 등)
+const withCurrent = (options, current) => (current && !options.includes(current) ? [...options, current] : options)
 
 /** 고르는 칸 — 기본 select 에 Field 와 같은 모양을 입힌다 */
-function SelectField({ label, value, onChange, options }) {
+function SelectField({ label, value, onChange, options, disabled }) {
   return (
     <label className="flex flex-col gap-2">
       <Label>{label}</Label>
       <span className="relative">
-        <select value={value} onChange={(e) => onChange(e.target.value)} className={`${inputCls} appearance-none pr-10`}>
+        <select
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          disabled={disabled}
+          className={`${inputCls} appearance-none pr-10 disabled:text-ink-sub`}
+        >
           {options.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
             </option>
           ))}
         </select>
-        <ChevronDown size={18} aria-hidden="true" className="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-ink-sub" />
+        {!disabled && (
+          <ChevronDown size={18} aria-hidden="true" className="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-ink-sub" />
+        )}
       </span>
     </label>
   )
@@ -79,43 +90,135 @@ function NumberField({ label, value, onChange, suffix, placeholder, id, invalid,
   )
 }
 
-/** 21-1 품목 등록·수정 (UF-09) */
+/** 글자 칸 — 오류 표시 · 설명 연결이 되는 입력 */
+function TextField({ label, value, onChange, placeholder, maxLength, inputMode, invalid, errorId, autoFocus }) {
+  return (
+    <label className="flex flex-col gap-2">
+      <Label>{label}</Label>
+      <input
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        maxLength={maxLength}
+        inputMode={inputMode}
+        autoFocus={autoFocus}
+        aria-invalid={invalid || undefined}
+        aria-describedby={invalid && errorId ? errorId : undefined}
+        className={`${inputCls} ${invalid ? 'ring-[1.5px] ring-danger' : ''}`}
+      />
+    </label>
+  )
+}
+
+/** 하나만 고르는 칩 (다시 누르면 선택 해제) */
+function ChoiceChips({ label, items, value, onChange }) {
+  return (
+    <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-2">
+      {items.map((item) => {
+        const on = item.value === value
+        return (
+          <button
+            key={item.value}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            onClick={() => onChange(on ? null : item.value)}
+            className={`rounded-chip px-3.5 py-2 text-center text-[13px] ${on ? 'bg-woori-deep font-bold text-white' : 'bg-surface-muted font-medium text-ink-sub'}`}
+          >
+            {item.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/**
+ * 21-1 품목 등록 · 수정 (UF-09) — 품목은 품목 API (#178), 공급처는 품목 구매 설정 API (#189)
+ *   공급처는 "어디서 사나요?": 단골 가게(전화번호) · 온라인 쇼핑몰(상품 주소 선택, 비우면 검색어로 찾기)
+ *   (domain.md "거래처 · 품목 구매 설정" 10). 입고분(소비기한) 편집은 없앴다 (#178 정할 것 4)
+ */
 export default function ItemEditPage() {
   const { id } = useParams()
+  const itemId = /^\d+$/.test(id ?? '') ? Number(id) : null // 'new' 면 새 품목
+  const item = useInventoryItem(itemId)
+  const setting = usePurchaseSetting(itemId)
+  const title = itemId ? '품목 수정' : '품목 추가'
+
+  const error = itemId ? (item.error ?? setting.error) : null
+  if (error) {
+    return (
+      <Screen title={title}>
+        <p role="status" className="py-10 text-center text-label text-ink-sub">{error.message}</p>
+      </Screen>
+    )
+  }
+  if (itemId && (item.isPending || setting.isPending)) {
+    return (
+      <Screen title={title}>
+        <p role="status" className="py-10 text-center text-label text-ink-sub">품목을 불러오는 중이에요</p>
+      </Screen>
+    )
+  }
+  return <ItemForm key={itemId ?? 'new'} title={title} item={itemId ? item.data : null} setting={itemId ? setting.data : null} />
+}
+
+function ItemForm({ title, item, setting }) {
   const navigate = useNavigate()
-  const { data: items } = useInventory()
-  const item = items.find((i) => i.id === id) // 'new' 처럼 없는 id 면 새 품목 추가
+  const location = useLocation()
   const save = useSaveInventoryItem()
+  // 새 품목인데 품목만 저장되고 공급처가 실패하면, 다시 누를 때 품목을 또 만들지 않고 이 번호를 고친다
+  const [savedId, setSavedId] = useState(item?.id ?? null)
+  // 관리 단위는 품목 번호를 받은 뒤에는 바꿀 수 없다 (수정 요청에 unit 이 없다).
+  //   새 품목이 저장되고 공급처만 실패한 경우에도 잠근다 — 안 그러면 화면만 바뀌고 서버에는 처음 단위가 남는다
+  const unitLocked = savedId != null
 
   const [itemName, setItemName] = useState(item?.name ?? '')
   const [category, setCategory] = useState(item?.category ?? '기타')
   const [unit, setUnit] = useState(item?.unit ?? 'EA')
-  const [packLabel, setPackLabel] = useState(item?.packLabel ?? '개')
-  const [packSize, setPackSize] = useState(String(item?.packSize ?? 1))
-  const [packPrice, setPackPrice] = useState(item?.packPrice != null ? String(item.packPrice) : '')
-  const [lots, setLots] = useState(item?.lots ?? [])
+  const [packLabel, setPackLabel] = useState(item?.purchaseUnit ?? '개')
+  const [packSize, setPackSize] = useState(item?.packSize != null ? numberText(item.packSize) : '1')
+  const [packPrice, setPackPrice] = useState(numberText(item?.packPrice))
   const [triedSave, setTriedSave] = useState(false)
+  const supplier = useSupplierChoice(setting)
+
   const itemNameError = triedSave && !itemName.trim() ? '품목명을 입력해 주세요' : ''
-  const unitLabel = unitLabelOf(unit)
+  const unitLabel = UNIT_LABEL[unit] ?? ''
   const size = isDecimal(packSize) ? Number(packSize) : 0
   // 포장 규격은 0보다 큰 수 — 잘못된 값을 1 같은 기본값으로 바꿔 저장하지 않는다
   const packSizeError = packSize === '' ? '포장 규격을 입력해 주세요' : !isDecimal(packSize) || size <= 0 ? '0보다 큰 수로 입력해 주세요 (소수는 셋째 자리까지)' : ''
   const packPriceError = packPrice !== '' && !isWhole(packPrice) ? '구매 단가는 원 단위 정수로 입력해 주세요' : ''
   // 관리 단위 1당 단가 (item.unit_cost, 소수 넷째 자리까지) — 저장은 서버가 계산한다
   const unitCost = size > 0 && packPrice !== '' ? Math.round((Number(packPrice) / size) * 10000) / 10000 : null
+  // 종류는 화면에 따로 묻지 않는다: 새 품목은 분류로 정하고, 수정은 분류를 바꿀 때만 다시 정한다
+  const itemType = item && category === item.category ? item.itemType : category === '포장재' ? 'PACKAGING' : 'INGREDIENT'
 
   const saveItem = () => {
     setTriedSave(true)
-    if (!itemName.trim() || packSizeError || packPriceError) return
+    if (!itemName.trim() || packSizeError || packPriceError || supplier.productUrlError) return
+    const itemBody = {
+      name: itemName.trim(),
+      itemType,
+      category,
+      purchaseUnit: packLabel,
+      packSize: size,
+      packPrice: packPrice === '' ? null : Number(packPrice),
+      ...(savedId ? {} : { unit }), // 관리 단위는 등록 때만 (수정 요청에는 없다)
+    }
     save.mutate(
+      { itemId: savedId, itemBody, ...supplier.toSave({ isNew: !item }) },
       {
-        id,
-        patch: { name: itemName.trim(), category, unit, packLabel, packSize: size, packPrice: packPrice === '' ? null : Number(packPrice), lots },
-      },
-      {
-        onSuccess: () => {
+        onSuccess: ({ item: saved, supplierError }) => {
+          setSavedId(saved.id)
+          if (supplierError) {
+            toast(`품목은 저장했지만 공급처는 저장하지 못했어요 · ${supplierError.message}`, { tone: 'error' })
+            return
+          }
           toast(item ? '품목 정보를 저장했어요' : '품목을 추가했어요')
-          navigate('/inventory')
+          // 수정은 온 곳(품목 상세)으로 돌아가고, 새 품목은 바로 초기 재고 입력으로 이어 간다 (UF-09 2 → 3)
+          if (item && location.key !== 'default') navigate(-1)
+          else if (item) navigate(`/inventory/items/${saved.id}`, { replace: true })
+          else navigate(`/inventory/items/${saved.id}/initial-stock`, { replace: true })
         },
         onError: (err) => toast(err.message, { tone: 'error' }),
       },
@@ -128,64 +231,6 @@ export default function ItemEditPage() {
     if (next === 'EA' && packLabel === '개') setPackSize('1')
   }
 
-  // ---- 공급처 ----
-  const [suppliers, setSuppliers] = useState(['○○유통', '△△마트'])
-  const [sheetOpen, setSheetOpen] = useState(false)
-  const [newName, setNewName] = useState('')
-  const [tried, setTried] = useState(false)
-  const trimmed = newName.trim()
-  const nameError = !tried ? '' : !trimmed ? '공급처 이름을 입력해 주세요' : suppliers.includes(trimmed) ? '이미 있는 공급처예요' : ''
-
-  const addSupplier = () => {
-    setTried(true)
-    if (!trimmed || suppliers.includes(trimmed)) return
-    setSuppliers((list) => [...list, trimmed])
-    setSheetOpen(false)
-    setNewName('')
-    setTried(false)
-    toast(`공급처를 추가했어요 · ${trimmed}`)
-  }
-
-  // ---- 입고분 추가 ----
-  const emptyLot = { receivedAt: todayDateKey(), qty: '', amount: '', expiresAt: '' }
-  const [lotOpen, setLotOpen] = useState(false)
-  const [lotDraft, setLotDraft] = useState(emptyLot)
-  const [lotTried, setLotTried] = useState(false)
-  // 입고분 수량은 구매 단위(팩 · 봉) 개수라 정수만 — 소수를 넣으면 다른 숫자로 바꾸지 않고 알려 준다
-  const lotProblem = (d) =>
-    !d.receivedAt
-      ? '입고일을 골라 주세요'
-      : d.qty === ''
-        ? '수량을 입력해 주세요'
-        : !isWhole(d.qty) || Number(d.qty) <= 0
-          ? `수량은 1 이상의 정수로 입력해 주세요 (${packLabel} 단위)`
-          : d.amount === ''
-            ? '구매 금액을 입력해 주세요'
-            : !isWhole(d.amount)
-              ? '구매 금액은 원 단위 정수로 입력해 주세요'
-              : d.expiresAt && d.expiresAt < d.receivedAt
-                ? '소비기한이 입고일보다 빨라요'
-                : ''
-  const lotError = lotTried ? lotProblem(lotDraft) : ''
-  const suggestedAmount = isWhole(packPrice) && isWhole(lotDraft.qty) && Number(lotDraft.qty) > 0 ? Number(lotDraft.qty) * Number(packPrice) : null
-
-  const openLot = () => {
-    setLotDraft(emptyLot)
-    setLotTried(false)
-    setLotOpen(true)
-  }
-  const addLot = () => {
-    setLotTried(true)
-    const d = lotDraft
-    if (lotProblem(d)) return
-    setLots((list) => [
-      ...list,
-      { id: `lot-${Date.now()}`, receivedAt: d.receivedAt, qty: Number(d.qty), amount: Number(d.amount), expiresAt: d.expiresAt || null },
-    ])
-    setLotOpen(false)
-    toast(`${shortDate(d.receivedAt)} 입고분을 추가했어요`)
-  }
-
   const pair = (a, b) => (
     <div className="grid grid-cols-2 gap-2.5">
       {a}
@@ -194,12 +239,9 @@ export default function ItemEditPage() {
   )
 
   return (
-    <Screen title={item ? '품목 수정' : '품목 추가'}>
-      {/* 연동으로 불러온 품목을 고칠 때만 — 새 품목에는 연동 정보가 없다 */}
-      {item && <Eyebrow>연동으로 불러온 정보 · 확인 필요 1개</Eyebrow>}
+    <Screen title={title}>
       {/* 제목은 입력 중인 품목명을 그대로 따라간다 */}
       <H1>{itemName.trim() || '새 품목'}</H1>
-
 
       <div className="flex flex-col">
         <Field
@@ -207,13 +249,20 @@ export default function ItemEditPage() {
           value={itemName}
           onChange={(e) => setItemName(e.target.value)}
           placeholder="예: 우유 1L"
+          maxLength={100}
           highlight={!!itemNameError}
         />
         <InlineError id={ITEM_NAME_ERROR_ID}>{itemNameError}</InlineError>
       </div>
       {pair(
-        <SelectField label="분류" value={category} onChange={setCategory} options={ITEM_CATEGORIES.map((c) => ({ value: c, label: c }))} />,
-        <SelectField label="관리 단위" value={unit} onChange={changeUnit} options={ITEM_UNITS} />,
+        <SelectField
+          label="분류"
+          value={category}
+          onChange={setCategory}
+          options={withCurrent(ITEM_CATEGORIES, item?.category).map((c) => ({ value: c, label: c }))}
+        />,
+        // 관리 단위는 재고 · 레시피 수량의 기준이라 등록 뒤에는 바꿀 수 없다 (서버 수정 요청에 없음)
+        <SelectField label={unitLocked ? '관리 단위 (바꿀 수 없어요)' : '관리 단위'} value={unit} onChange={changeUnit} options={ITEM_UNITS} disabled={unitLocked} />,
       )}
 
       {/* 포장 규격(pack_size) — 주문은 구매 단위(병 · 봉)로, 재고 · 레시피는 관리 단위(ml · g)로 세서 둘을 잇는다
@@ -229,7 +278,7 @@ export default function ItemEditPage() {
               onChange={(e) => setPackLabel(e.target.value)}
               className={`${inputCls} appearance-none pr-8`}
             >
-              {PACK_LABELS.map((p) => (
+              {withCurrent(PACK_LABELS, item?.purchaseUnit).map((p) => (
                 <option key={p}>{p}</option>
               ))}
             </select>
@@ -251,7 +300,7 @@ export default function ItemEditPage() {
         <p className="text-caption text-ink-sub">
           {unit === 'EA' && packLabel === '개'
             ? '낱개로 사서 낱개로 쓰면 1 그대로 두면 돼요.'
-            : `메뉴에는 ${unitLabel}로 쓰고 살 때는 ${packLabel}로 사요. 이 숫자로 팔린 만큼 재고에서 빼고, 몇 ${packLabel} 주문할지 계산해요.`}
+            : `메뉴에는 ${unitLabel}로 쓰고 살 때는 ${withRo(packLabel)} 사요. 이 숫자로 팔린 만큼 재고에서 빼고, 몇 ${packLabel} 주문할지 계산해요.`}
         </p>
       </div>
 
@@ -273,137 +322,234 @@ export default function ItemEditPage() {
         )}
       </div>
 
-      {/* 새 품목은 연동 정보가 없으니 '확인 필요' 안내 없이 고르기만 */}
-      <Card tone={item ? 'amber' : 'tint'}>
-        <HeadRow title="공급처" size="text-base">
-          {item && <Pill tone="amberWhite">확인 필요</Pill>}
-        </HeadRow>
-        {item ? (
-          <P tone="ink">연동 정보에 공급처가 두 곳이에요. 주로 쓰는 곳을 골라주세요.</P>
-        ) : (
-          <P>주로 사는 곳을 골라 주세요. 목록에 없으면 추가할 수 있어요.</P>
-        )}
-        <Chips items={suppliers} />
-        <div>
-          <Button variant="text" onClick={() => setSheetOpen(true)}>
-            + 공급처 추가
-          </Button>
-        </div>
-      </Card>
-      <Sheet
-        open={sheetOpen}
-        onOpenChange={setSheetOpen}
-        title="공급처 추가"
-        description="새 거래처 이름을 적어 주세요."
-        footer={
-          <>
-            <Button variant="outline" onClick={() => setSheetOpen(false)}>
-              취소
-            </Button>
-            <Button onClick={addSupplier}>추가</Button>
-          </>
-        }
-      >
-        <label htmlFor="supplier-name" className="mb-2 block text-[13px] font-medium text-ink-sub">
-          공급처 이름
-        </label>
-        <input
-          id="supplier-name"
-          value={newName}
-          onChange={(e) => setNewName(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && addSupplier()}
-          placeholder="예: □□식자재"
-          aria-invalid={!!nameError || undefined}
-          aria-describedby={nameError ? SUPPLIER_ERROR_ID : undefined}
-          className={`h-[52px] w-full rounded-input bg-surface-muted px-4 text-body font-medium text-ink outline-none placeholder:font-normal placeholder:text-ink-mute ${
-            nameError ? 'ring-[1.5px] ring-danger' : 'focus:ring-2 focus:ring-woori-blue'
-          }`}
-        />
-        <InlineError id={SUPPLIER_ERROR_ID}>{nameError}</InlineError>
-      </Sheet>
-
-      {/* 입고분별 소비기한 · 구매 금액 */}
-      <Card tone="line" gap="gap-0">
-        <H2>입고분별 소비기한</H2>
-        {lots.length === 0 ? (
-          <p className="py-3 text-label text-ink-sub">아직 입고분이 없어요.</p>
-        ) : (
-          <ul className="mt-2 flex flex-col divide-y divide-line">
-            {lots.map((lot) => (
-              <li key={lot.id} className="flex items-center gap-3 py-3">
-                <div className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-label font-bold text-ink">
-                    {shortDate(lot.receivedAt)} 입고 · {won(lot.qty)}
-                    {packLabel}
-                  </span>
-                  <span className="num text-caption text-ink-sub">
-                    {won(lot.amount)}원{lot.qty > 0 && ` · 1${packLabel} ${won(Math.round(lot.amount / lot.qty))}원`}
-                  </span>
-                </div>
-                <span className="num ml-auto shrink-0 text-label font-bold text-ink">
-                  {lot.expiresAt ? `~${shortDate(lot.expiresAt)}` : '기한 없음'}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="pt-1">
-          <Button variant="text" onClick={openLot}>
-            + 입고분 추가
-          </Button>
-        </div>
-      </Card>
-      <Sheet
-        open={lotOpen}
-        onOpenChange={setLotOpen}
-        title="입고분 추가"
-        description="받은 날, 수량, 산 금액을 적어 주세요."
-        footer={
-          <>
-            <Button variant="outline" onClick={() => setLotOpen(false)}>
-              취소
-            </Button>
-            <Button onClick={addLot}>추가</Button>
-          </>
-        }
-      >
-        <div className="flex flex-col gap-3">
-          <div className="grid grid-cols-2 gap-2.5">
-            <label className="flex flex-col gap-2">
-              <Label>입고일</Label>
-              <input type="date" value={lotDraft.receivedAt} onChange={(e) => setLotDraft({ ...lotDraft, receivedAt: e.target.value })} className={inputCls} />
-            </label>
-            <label className="flex flex-col gap-2">
-              <Label>소비기한 (없으면 비워 두세요)</Label>
-              <input type="date" value={lotDraft.expiresAt} onChange={(e) => setLotDraft({ ...lotDraft, expiresAt: e.target.value })} className={inputCls} />
-            </label>
-          </div>
-          <NumberField label="수량" value={lotDraft.qty} onChange={(v) => setLotDraft({ ...lotDraft, qty: v })} suffix={packLabel} placeholder="3" />
-          <div className="flex flex-col gap-1.5">
-            <NumberField
-              label="구매 금액"
-              value={lotDraft.amount}
-              onChange={(v) => setLotDraft({ ...lotDraft, amount: v })}
-              suffix="원"
-              placeholder={suggestedAmount != null ? won(suggestedAmount) : '8400'}
-            />
-            {suggestedAmount != null && lotDraft.amount === '' && (
-              <button
-                type="button"
-                onClick={() => setLotDraft({ ...lotDraft, amount: String(suggestedAmount) })}
-                className="self-start rounded-md px-1 text-caption font-bold text-woori-blue hover:bg-woori-tint"
-              >
-                구매 단가로 채우기 · {won(suggestedAmount)}원
-              </button>
-            )}
-          </div>
-          <InlineError id={LOT_ERROR_ID}>{lotError}</InlineError>
-        </div>
-      </Sheet>
+      <SupplierCard choice={supplier} itemName={itemName.trim()} showErrors={triedSave} />
 
       <ButtonLoading loading={save.isPending} loadingText="저장하고 있어요" onClick={saveItem}>
         저장
       </ButtonLoading>
     </Screen>
+  )
+}
+
+/**
+ * 공급처 고르기 상태. 처음 값은 서버 구매 설정에서.
+ *   단골 가게 탭: 이 매장 거래처(직접 주문 · 연동) 중 하나 / 온라인 탭: 쇼핑몰 이름 + 상품 주소(선택) + 검색어(선택)
+ */
+function useSupplierChoice(setting) {
+  const current = setting?.defaultSupplierId ? { id: setting.defaultSupplierId, name: setting.supplierName, orderChannel: setting.orderChannel } : null
+  const currentKind = supplierKind(current)
+  const config = setting?.purchaseConfig ?? null
+
+  const [tab, setTab] = useState(currentKind === 'online' ? 'online' : 'store')
+  const [regularId, setRegularId] = useState(currentKind && currentKind !== 'online' ? current.id : null)
+  const [shopName, setShopName] = useState(currentKind === 'online' ? current.name : null)
+  const [productUrl, setProductUrlText] = useState(config?.productUrl ?? '')
+  const [searchKeyword, setSearchKeyword] = useState(config?.searchKeyword ?? '')
+
+  const productUrlError =
+    tab !== 'online' || productUrl.trim() === '' ? '' : !isWebUrl(productUrl) ? 'http:// 또는 https:// 로 시작하는 주소를 넣어 주세요' : ''
+
+  // 상품 주소를 붙여 넣으면 쇼핑몰을 짐작해서 골라 준다 (쿠팡 · 네이버 주소일 때만)
+  const setProductUrl = (text) => {
+    setProductUrlText(text)
+    const guessed = shopFromUrl(text)
+    if (guessed) setShopName(guessed)
+  }
+
+  /** 저장 요청에 붙일 공급처. 새 품목에서 아무것도 고르지 않았으면 구매 설정을 저장하지 않는다 */
+  const toSave = ({ isNew }) => {
+    const online = tab === 'online'
+    const supplier = online ? (shopName ? { shopName } : { supplierId: null }) : { supplierId: regularId }
+    const supplierChanged = online ? !(currentKind === 'online' && current.name === shopName) : regularId !== (current?.id ?? null)
+    const purchaseConfig = nextPurchaseConfig(config, { supplierChanged, ...(online ? { productUrl, searchKeyword } : {}) })
+    if (isNew && !supplier.shopName && !supplier.supplierId && !(online && searchKeyword.trim())) return {}
+    return { supplier, purchaseConfig }
+  }
+
+  return {
+    tab, setTab, regularId, setRegularId, shopName, setShopName,
+    productUrl, setProductUrl, productUrlError, searchKeyword, setSearchKeyword, toSave,
+  }
+}
+
+/** 공급처 카드 — "주로 어디서 사나요?" 재고가 부족할 때 알려 줄 주문 방법을 정한다 */
+function SupplierCard({ choice, itemName, showErrors }) {
+  const suppliers = useSuppliers()
+  const [sheet, setSheet] = useState(null) // { mode: 'add' } | { mode: 'phone', supplier }
+
+  const list = suppliers.data ?? []
+  const regulars = list.filter((s) => supplierKind(s) !== 'online')
+  const selected = list.find((s) => s.id === choice.regularId) ?? null
+  // 쇼핑몰: 쿠팡 · 네이버 쇼핑 + 이 매장에 이미 있는 다른 쇼핑몰 거래처
+  const shopNames = [...new Set([...SHOPS.map((s) => s.name), ...list.filter((s) => supplierKind(s) === 'online').map((s) => s.name)])]
+  const keyword = choice.searchKeyword.trim() || itemName
+  const particle = keyword ? withRo(keyword).slice(keyword.length) : ''
+
+  return (
+    <Card tone="tint">
+      <HeadRow title="공급처" size="text-base" />
+      <P>주로 어디서 사나요? 재고가 부족할 때 주문 방법을 알려 드려요.</P>
+      <SegmentedControl
+        label="공급처 종류"
+        value={choice.tab}
+        onChange={choice.setTab}
+        items={[
+          { value: 'store', label: '단골 가게' },
+          { value: 'online', label: '온라인 쇼핑몰' },
+        ]}
+      />
+
+      {choice.tab === 'store' ? (
+        <>
+          {suppliers.isError && <p className="text-label text-danger">{suppliers.error.message}</p>}
+          {suppliers.isPending && <p className="text-label text-ink-sub">거래처를 불러오는 중이에요</p>}
+          {regulars.length > 0 && (
+            <ChoiceChips
+              label="단골 가게"
+              value={choice.regularId}
+              onChange={choice.setRegularId}
+              items={regulars.map((s) => ({ value: s.id, label: s.orderChannel === 'API' ? `${s.name} · 연동` : s.name }))}
+            />
+          )}
+          {suppliers.isSuccess && regulars.length === 0 && <P>아직 단골 가게가 없어요. 가게 이름과 전화번호를 추가해 주세요.</P>}
+          {selected && <RegularHint supplier={selected} onAddPhone={() => setSheet({ mode: 'phone', supplier: selected })} />}
+          <div>
+            <Button variant="text" onClick={() => setSheet({ mode: 'add' })}>
+              + 단골 가게 추가
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <ChoiceChips label="쇼핑몰" value={choice.shopName} onChange={choice.setShopName} items={shopNames.map((n) => ({ value: n, label: n }))} />
+          <div className="flex flex-col">
+            <TextField
+              label="상품 주소 (선택)"
+              value={choice.productUrl}
+              onChange={choice.setProductUrl}
+              placeholder="https://www.coupang.com/vp/products/…"
+              maxLength={500}
+              inputMode="url"
+              invalid={showErrors && !!choice.productUrlError}
+              errorId={PRODUCT_URL_ERROR_ID}
+            />
+            <InlineError id={PRODUCT_URL_ERROR_ID}>{showErrors ? choice.productUrlError : ''}</InlineError>
+          </div>
+          {choice.productUrl.trim() === '' && (
+            <TextField
+              label="검색어 (선택)"
+              value={choice.searchKeyword}
+              onChange={choice.setSearchKeyword}
+              placeholder={itemName ? `비우면 '${itemName}'` : '비우면 품목명으로 찾아요'}
+              maxLength={100}
+            />
+          )}
+          <p className="text-caption text-ink-sub">
+            {!choice.shopName
+              ? '주로 사는 쇼핑몰을 골라 주세요.'
+              : choice.productUrl.trim()
+                ? `부족할 때 ${choice.shopName}의 이 상품을 열어 드려요.`
+                : keyword
+                  ? `상품 주소를 비우면, 부족할 때 ${choice.shopName}에서 '${keyword}'${particle} 찾아 드려요.`
+                  : `상품 주소를 비우면, 부족할 때 ${choice.shopName}에서 품목명으로 찾아 드려요.`}
+          </p>
+        </>
+      )}
+
+      <SupplierSheet
+        key={sheet ? `${sheet.mode}-${sheet.supplier?.id ?? 'new'}` : 'closed'}
+        sheet={sheet}
+        names={list.map((s) => s.name.trim())}
+        onClose={() => setSheet(null)}
+        onSaved={(saved) => {
+          if (sheet?.mode === 'add') choice.setRegularId(saved.id)
+          setSheet(null)
+        }}
+      />
+    </Card>
+  )
+}
+
+/** 고른 단골 가게의 주문 안내 */
+function RegularHint({ supplier, onAddPhone }) {
+  if (supplier.orderChannel === 'API') return <P small>연동된 거래처예요. 주문은 앱에서 보내요.</P>
+  if (supplier.contact)
+    return (
+      <P small>
+        부족하면 {supplier.name}({supplier.contact})에 주문하라고 알려 드려요.
+      </P>
+    )
+  return (
+    <div className="flex items-center gap-2">
+      <Pill tone="amberWhite">전화번호 없음</Pill>
+      <Button variant="text" onClick={onAddPhone}>
+        전화번호 추가
+      </Button>
+    </div>
+  )
+}
+
+/** 단골 가게 추가 (이름 + 전화번호) · 전화번호 추가 시트 */
+function SupplierSheet({ sheet, names, onClose, onSaved }) {
+  const create = useCreateSupplier()
+  const update = useUpdateSupplier()
+  const adding = sheet?.mode === 'add'
+  const [name, setName] = useState('')
+  const [phone, setPhone] = useState('')
+  const [tried, setTried] = useState(false)
+  const [serverError, setServerError] = useState('')
+
+  const trimmed = name.trim()
+  const nameProblem = !adding ? '' : !trimmed ? '가게 이름을 입력해 주세요' : names.includes(trimmed) ? '이미 있는 거래처예요' : ''
+  const phoneProblem = !phone.trim() ? '전화번호를 입력해 주세요' : !isPhone(phone) ? '전화번호를 확인해 주세요 (예: 02-123-4567)' : ''
+  const problem = nameProblem || phoneProblem
+  const error = (tried && problem) || serverError
+  const pending = create.isPending || update.isPending
+
+  const submit = () => {
+    setTried(true)
+    setServerError('')
+    if (problem || pending) return
+    const done = {
+      onSuccess: (saved) => {
+        toast(adding ? `단골 가게를 추가했어요 · ${saved.name}` : '전화번호를 저장했어요')
+        onSaved(saved)
+      },
+      onError: (err) => setServerError(err.message),
+    }
+    if (adding) create.mutate({ name: trimmed, orderChannel: 'MANUAL', contact: phone.trim() }, done)
+    else {
+      const s = sheet.supplier
+      update.mutate({ supplierId: s.id, body: { name: s.name, orderChannel: s.orderChannel, contact: phone.trim(), leadTimeDays: s.leadTimeDays } }, done)
+    }
+  }
+
+  return (
+    <Sheet
+      open={!!sheet}
+      onOpenChange={(open) => !open && onClose()}
+      title={adding ? '단골 가게 추가' : `${sheet?.supplier?.name ?? ''} 전화번호`}
+      description={adding ? '재고가 부족할 때 이 번호로 주문하라고 알려 드려요.' : '재고가 부족할 때 이 번호를 알려 드려요.'}
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose}>
+            취소
+          </Button>
+          <ButtonLoading loading={pending} loadingText="저장 중" onClick={submit}>
+            {adding ? '추가' : '저장'}
+          </ButtonLoading>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3" onKeyDown={(e) => e.key === 'Enter' && submit()}>
+        {adding && (
+          <TextField label="가게 이름" value={name} onChange={setName} placeholder="예: □□식자재" maxLength={100} autoFocus
+            invalid={tried && !!nameProblem} errorId={SHEET_ERROR_ID} />
+        )}
+        <TextField label="전화번호" value={phone} onChange={setPhone} placeholder="예: 02-123-4567" maxLength={30} inputMode="tel"
+          autoFocus={!adding} invalid={tried && !nameProblem && !!phoneProblem} errorId={SHEET_ERROR_ID} />
+        <InlineError id={SHEET_ERROR_ID}>{error}</InlineError>
+      </div>
+    </Sheet>
   )
 }

@@ -1,7 +1,13 @@
 import { deliveries, orderRecommendation, orders } from '@/features/purchase/mock'
 import { channelOf } from '@/features/purchase/channels'
-import { markIncoming, receiveInventoryItem } from '@/api/inventory'
-import { TODAY_KEY } from '@/features/inventory/stock'
+import { request } from './client.js'
+import { createPurchaseApi } from './purchase-server.js'
+
+// 실제 서버 API: 거래처 (#189). 아래 발주 · 입고 함수는 아직 목업이다
+export const purchaseApi = createPurchaseApi(request)
+
+// 목업 기준일 (다른 목업과 같은 날). 재고는 실제 서버로 옮겨서(#178) 발주 목업은 재고 목업을 더 이상 바꾸지 않는다
+const TODAY_KEY = '2026-11-26'
 
 const TODAY_TEXT = `${Number(TODAY_KEY.slice(5, 7))}.${Number(TODAY_KEY.slice(8))}` // '11.26' (목업 기준일)
 
@@ -70,7 +76,6 @@ export function approveRecommendation(storeId, requestId, itemIds) {
         approvedAt: TODAY_TEXT,
         item: { ...item }, // 상세 화면 · 직접 주문 등록이 쓰는 주문 조건 사본
       })
-      if (direct) await markIncoming(storeId, item.id, { qty: item.qty, arriveDays: item.arriveDays ?? 1 })
     }
     state.orders = [...created, ...state.orders]
     const approvedIds = [...rec.approvedIds, ...picked.map((item) => item.id)]
@@ -96,7 +101,6 @@ export function registerDirectOrder(storeId, requestId, orderId, detail) {
     if (order.registered) throw new Error('이미 등록한 주문이에요.')
     const qty = Number(detail.qty) || order.item.qty
     const supplier = channelOf(order.item).label
-    await markIncoming(storeId, order.item.id, { qty, arriveDays: order.item.arriveDays ?? 1 })
     state.orders = state.orders.map((o) =>
       o.id !== orderId
         ? o
@@ -142,7 +146,6 @@ export function confirmDelivery(storeId, requestId, lines) {
       const d = state.deliveries.find((x) => x.id === line.deliveryId)
       d.received += line.got
       const left = d.ordered - d.received
-      await receiveInventoryItem(storeId, d.itemId, { qty: line.ok, receivedAt: TODAY_KEY, expiresAt: line.expiresAt, incomingLeft: left })
       state.orders = state.orders.map((order) =>
         order.id !== d.orderId
           ? order
