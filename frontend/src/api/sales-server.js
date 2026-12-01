@@ -45,6 +45,17 @@ export function createSalesApi(request) {
       checkRange({ from: date, to: date })
       return request(`${base}/days/${encodeURIComponent(date)}`, { signal })
     },
+    // 원가율 · 비용 구성 (구현-5-4) · 예상 이익 (구현-5-5). 확인 불가 값(null)은 그대로 둔다
+    getSalesCosts: (storeId, { from, to }, { signal } = {}) => {
+      const base = storePath(storeId)
+      checkRange({ from, to })
+      return request(`${base}/costs?${new URLSearchParams({ from, to })}`, { signal })
+    },
+    getSalesProfit: (storeId, { from, to }, { signal } = {}) => {
+      const base = storePath(storeId)
+      checkRange({ from, to })
+      return request(`${base}/profit?${new URLSearchParams({ from, to })}`, { signal })
+    },
     getCashflow: (storeId, range, { signal } = {}) => request(`${path(storeId, range)}?${new URLSearchParams({ from: range.from, to: range.to })}`, { signal }),
     getCashflowTransactions: (storeId, range, { page = 0, size = CASHFLOW_PAGE_SIZE, signal } = {}) => {
       const base = path(storeId, range)
