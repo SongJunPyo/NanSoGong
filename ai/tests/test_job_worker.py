@@ -3,9 +3,11 @@
 import pytest
 
 from app.clients.spring import SpringRejected
-from app.jobs.handlers import JobStart, NewMenuSuggestHandler, RecipeDraftHandler
+from app.graphs.coupon import ConditionGenerationError
+from app.jobs.handlers import CouponSuggestHandler, JobStart, NewMenuSuggestHandler, RecipeDraftHandler
 from app.jobs.worker import LEASE, MAX_ATTEMPTS, Worker
 from app.models.job import JobAccept, JobErrorCode, JobStatus, JobType, ReportStatus
+from tests import coupon_fakes
 from tests.conftest import expire_lease
 from tests.fakes import BAD_DRAFT, CONTEXT, GOOD_DRAFT, INVALID, NEW_MENU_DRAFT, VALID, FakeSpring, FakeWriter
 from tests.test_new_menu_graph import ENOUGH_CONTEXT
@@ -101,6 +103,54 @@ def test_new_menu_job_without_enough_items_fails_once_without_retry(registry, ch
     assert spring.saved == [] and writer.feedbacks == []
     last = spring.reports[-1][1]
     assert (last.status, last.error_code) == (ReportStatus.FAILED, "INSUFFICIENT_DATA")
+
+
+def run_coupon_job(registry, checkpointer, spring, writer):
+    """쿠폰 제안 작업을 접수(입력은 빈 객체) → 워커 한 번 실행."""
+    registry.accept(JobAccept(job_id=1, job_type=JobType.COUPON_SUGGEST, workflow_key="coupon:store:1:0", input={}))
+    handlers = {JobType.COUPON_SUGGEST: CouponSuggestHandler(spring, writer)}
+    Worker(registry, handlers, spring, checkpointer, "worker-a").run_once()
+    return registry.get(1)
+
+
+def test_coupon_job_saves_pending_suggestion(registry, checkpointer):
+    spring = coupon_fakes.FakeSpring([coupon_fakes.VALID])
+
+    job = run_coupon_job(registry, checkpointer, spring, coupon_fakes.FakeWriter([coupon_fakes.CONDITION]))
+
+    assert job.status == JobStatus.SUCCEEDED
+    assert spring.saved[0].status == "PENDING" and spring.saved[0].workflow_key == "coupon:store:1:0"
+    assert sent(spring) == [
+        (1, "LOAD_CONTEXT", ReportStatus.RUNNING),
+        (2, "GENERATE_CONDITION", ReportStatus.RUNNING),
+        (3, "VALIDATE", ReportStatus.RUNNING),
+        (4, "SAVE", ReportStatus.RUNNING),
+        (5, "SAVE", ReportStatus.SUCCEEDED),
+    ]
+    assert spring.reports[-1][1].suggestion_id == 500
+
+
+def test_held_coupon_is_saved_as_needs_fix_and_job_succeeds(registry, checkpointer):
+    spring = coupon_fakes.FakeSpring([], context=coupon_fakes.BLOCKED_CONTEXT)
+    writer = coupon_fakes.FakeWriter([])
+
+    job = run_coupon_job(registry, checkpointer, spring, writer)
+
+    assert job.status == JobStatus.SUCCEEDED                     # 보류 제안도 저장됐으니 성공
+    assert spring.saved[0].status == "NEEDS_FIX" and writer.calls == 0
+    assert spring.reports[-1][1].suggestion_id == 500
+
+
+def test_coupon_generation_failure_ends_job_as_failed_without_saving(registry, checkpointer):
+    spring = coupon_fakes.FakeSpring([])
+    writer = coupon_fakes.FakeWriter([ConditionGenerationError("형식 오류")])
+
+    job = run_coupon_job(registry, checkpointer, spring, writer)
+
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.GENERATION_FAILED
+    assert job.attempts == 1 and spring.saved == []              # 재시도하지 않고 바로 실패
+    last = spring.reports[-1][1]
+    assert (last.status, last.error_code) == (ReportStatus.FAILED, "GENERATION_FAILED")
 
 
 def test_nothing_to_do_returns_false(registry, checkpointer):
