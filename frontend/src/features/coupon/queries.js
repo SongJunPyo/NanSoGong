@@ -1,6 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { endPromotion, getPromotions } from '@/api/coupon'
+import { useQuery } from '@tanstack/react-query'
+import * as couponApi from '@/api/coupon'
+import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
+import { promotionsQueryOptions, promotionPerformanceQueryOptions, promotionRedemptionsQueryOptions } from './coupon-read-queries'
 import * as mock from './mock'
 
 // TODO 서버 API가 생기면 queryFn 을 api.js 함수로 바꾼다 (화면 코드는 그대로)
@@ -22,22 +24,21 @@ export const usePendingPromotions = () => {
   return [p]
 }
 
-const promotionsKey = (storeId) => ['coupon', 'promotions', storeId]
-
-export const usePromotions = () => {
+export function useCouponReadScope() {
+  const memberId = useAuthStore((s) => s.user?.memberId)
+  const sessionEpoch = useAuthStore((s) => s.sessionEpoch)
   const storeId = useStoreSelection((s) => s.storeId)
-  return useQuery({ queryKey: promotionsKey(storeId), queryFn: () => getPromotions(storeId) })
+  return { memberId, sessionEpoch, storeId }
 }
 
-/** 운영 종료 — 끝나면 프로모션 목록과 홈 캘린더를 다시 불러온다 */
-export const useEndPromotion = () => {
-  const storeId = useStoreSelection((s) => s.storeId)
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (promotionId) => endPromotion(storeId, promotionId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: promotionsKey(storeId) })
-      queryClient.invalidateQueries({ queryKey: ['home', 'events', storeId] })
-    },
-  })
+export function usePromotions(params) {
+  return useQuery(promotionsQueryOptions(couponApi, useCouponReadScope(), params))
+}
+
+export function usePromotionPerformance(couponId, range) {
+  return useQuery(promotionPerformanceQueryOptions(couponApi, useCouponReadScope(), couponId, range))
+}
+
+export function usePromotionRedemptions(couponId, range, page) {
+  return useQuery(promotionRedemptionsQueryOptions(couponApi, useCouponReadScope(), couponId, range, page))
 }

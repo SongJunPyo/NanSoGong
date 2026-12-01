@@ -134,31 +134,3 @@ export const salesAnalytics = {
   days: dailyRecords,
   comparisonDays: comparisonAmounts.map((amount, index) => ({ date: `2026-10-${String(index + 1).padStart(2, '0')}`, amount })),
 }
-
-export const promotionPerformance = [
-  {
-    id: 'latte-set', name: '비 오는 오후, 라떼와 휘낭시에', status: 'active', approvedAt: '2026-11-19',
-    from: '2026-11-20', to: '2026-11-26', used: 12, limit: 30, issued: null, discount: 12000, sales: 84000,
-    updatedAt: '11.20 18:00', cancellationCount: 1,
-    before: { from: '2026-11-06', to: '2026-11-19', orders: 9, menuSales: 100 },
-    after: { from: '2026-11-20', to: '2026-11-20', orders: 14, menuSales: 124 },
-    expectedLift: 6,
-    history: [
-      { id: '2041', date: '11.20 14:32', status: '사용' },
-      { id: '2057', date: '11.20 15:10', status: '사용' },
-      { id: '2063', date: '11.20 16:05', status: '취소' },
-    ],
-  },
-  {
-    id: 'morning-coffee', name: '아침을 여는 아메리카노', status: 'ended', approvedAt: '2026-11-05',
-    from: '2026-11-06', to: '2026-11-12', used: 32, limit: 40, issued: 40, discount: 16000, sales: 128000,
-    updatedAt: '11.12 21:00', cancellationCount: 0,
-    before: { from: '2026-10-23', to: '2026-11-05', orders: 10, menuSales: 100 },
-    after: { from: '2026-11-06', to: '2026-11-12', orders: 13, menuSales: 118 },
-    expectedLift: 4,
-    history: [
-      { id: '1870', date: '11.12 08:32', status: '사용' },
-      { id: '1882', date: '11.12 09:10', status: '사용' },
-    ],
-  },
-]
