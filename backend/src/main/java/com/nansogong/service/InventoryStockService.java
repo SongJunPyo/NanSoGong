@@ -207,11 +207,30 @@ public class InventoryStockService {
                                                                  Collection<InventoryStockStatus> statuses, Pageable pageable) {
         storeService.checkOwner(memberId, storeId);
         String keyword = name == null ? "" : name.strip();
-        Instant asOf = Instant.now();
-
         List<InventoryItem> items = active == null
                 ? inventoryItemRepository.findByStoreIdAndNameContainingIgnoreCaseOrderByNameAscIdAsc(storeId, keyword)
                 : inventoryItemRepository.findByStoreIdAndActiveAndNameContainingIgnoreCaseOrderByNameAscIdAsc(storeId, active, keyword);
+        List<InventoryStockSummaryResponse> filtered = summariesOf(storeId, items).stream()
+                .filter(summary -> statuses == null || statuses.isEmpty() || statuses.contains(summary.status()))
+                .toList();
+
+        int from = (int) Math.min(pageable.getOffset(), filtered.size());
+        int to = Math.min(from + pageable.getPageSize(), filtered.size());
+        return new PageImpl<>(filtered.subList(from, to), pageable, filtered.size());
+    }
+
+    /**
+     * 매장의 사용 중 품목 재고 현황 (재고 부족 알림 작업용, #142). 서버 작업이 불러서 소유 확인이 없다.
+     * 계산 · 상태는 재고 현황 목록(getStockSummaries)과 같다.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public List<InventoryStockSummaryResponse> activeStockSummaries(Long storeId) {
+        return summariesOf(storeId, inventoryItemRepository.findByStoreIdAndActiveAndNameContainingIgnoreCaseOrderByNameAscIdAsc(storeId, true, ""));
+    }
+
+    /** 품목들의 지금 추정 재고 · 상태. 품목 수와 관계없이 DB 조회는 3번 (기준점 · 변동 합 · 마지막 변동) */
+    private List<InventoryStockSummaryResponse> summariesOf(Long storeId, List<InventoryItem> items) {
+        Instant asOf = Instant.now();
         Map<Long, InventoryStockCount> baseByItem = inventoryStockCountRepository.findLatestBasesByStoreId(storeId, asOf).stream()
                 .collect(Collectors.toMap(InventoryStockCount::getItemId, Function.identity()));
         Map<Long, BigDecimal> changeByItem = inventoryTransactionRepository.sumChangeSinceLatestBaseByStoreId(storeId, asOf).stream()
@@ -219,15 +238,10 @@ public class InventoryStockService {
         Map<Long, Instant> lastChangeByItem = inventoryTransactionRepository.findLastChangeByStoreId(storeId, asOf).stream()
                 .collect(Collectors.toMap(ItemLastChange::getItemId, ItemLastChange::getLastAt));
 
-        List<InventoryStockSummaryResponse> filtered = items.stream()
+        return items.stream()
                 .map(item -> InventoryStockSummaryResponse.of(item, baseByItem.get(item.getId()),
                         changeByItem.getOrDefault(item.getId(), BigDecimal.ZERO), lastChangeByItem.get(item.getId())))
-                .filter(summary -> statuses == null || statuses.isEmpty() || statuses.contains(summary.status()))
                 .toList();
-
-        int from = (int) Math.min(pageable.getOffset(), filtered.size());
-        int to = Math.min(from + pageable.getPageSize(), filtered.size());
-        return new PageImpl<>(filtered.subList(from, to), pageable, filtered.size());
     }
 
     /**

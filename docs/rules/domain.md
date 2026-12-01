@@ -76,6 +76,9 @@
 | 메뉴 | `RecipeDraftService.checkNewMenuSuggestion(memberId, storeId, payload)` | 신메뉴 추천 제안 저장 전 마지막 확인 (#133, 에이전트 제안 저장이 부른다): 검증 실패 줄 · 새 재료 3개 이상 · 매장 품목 미사용 · 기존 기본 메뉴(판매 중지 · 삭제 포함)와 이름 같음(띄어쓰기 · 영문 대소문자 무시)이면 400 |
 | 에이전트 | `AgentSuggestionService.findByWorkflow(storeId, workflowKey, SuggestionType)` | 같은 업무 키 · 유형의 제안 버전 전부 (최근 것부터). 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `AgentSuggestionService.lockForMenuAdd(storeId, suggestionId, workflowKey, SuggestionType)` · `markMenuAdded(storeId, suggestionId, menuId)` | 메뉴 추가 전 제안 행 잠금 · `added_menu_id` 기록 (#133). 부르는 쪽 트랜잭션 안에서만. 없거나 다른 매장 · 업무 키 · 유형이면 404, 이미 추가했으면 409 |
+| 에이전트 | `AgentSuggestionService.saveStockAlert(storeId, itemId, SuggestionUrgency, title, summary, payload, evidence)` | 재고 부족 알림 저장 (#142, 서버 규칙). 업무 키 `STOCK_ALERT:{itemId}`. 결정 전 최신 알림과 긴급도가 같으면 새 버전을 만들지 않고 그 번호를 준다. 다르면 새 버전 · 결정 전 이전 버전 `SUPERSEDED`. 부르는 쪽 트랜잭션에 묶인다 |
+| 에이전트 | `AgentSuggestionService.expireStockAlert(storeId, itemId)` | 부족이 풀린 품목의 결정 전 알림을 `EXPIRED` 로 닫는다. 닫은 수를 준다. 결정된 알림은 그대로 |
+| 에이전트 | `AgentSuggestionService.undecidedStockAlertItemIds(storeId)` | 결정 전 재고 부족 알림이 걸린 품목 번호들. 업무 키가 `STOCK_ALERT:{itemId}` 가 아닌 알림은 뺀다 |
 | 메뉴 | `RecipeDraftService.validate(memberId, storeId, RecipeDraftValidateRequest)` | AI 초안 검증 (#35 ②): 줄마다 품목 찾기 · 관리 단위로 변환 · 현재 단가. 결과는 요청과 같은 순서 · 개수, 문제는 `reason` 코드. 매장에 없는 재료는 `NEW_ITEM`(ok) 으로 통과. 단가가 없거나 새 재료가 있으면 `totalCost` 는 null. 저장하지 않는다 ([계약 예시](../../contracts/recipe-draft/README.md)) |
 
 - 재고의 품목 메서드 · `recordReceipt` · `currentStocks` 는 부르는 쪽이 `checkOwner` 를 이미 했다고 보고 매장 권한을 다시 확인하지 않는다. 재고 쪽은 발주 표를 직접 읽지 않는다 (입고는 발주 쪽이 환산한 수량을 넘기고, 배송 기간은 `leadTimeDaysOf` 로 받는다).
@@ -143,6 +146,27 @@
     | 그 외 | `ENOUGH` |
 
 17. `reorder_point` 는 에이전트가 산정하는 값이라(구현-3-3) 사용자 입력 API로 바꾸지 않는다. 소비기한은 입고분(`receipt_item`) 기능이 생긴 뒤 재고 현황에 더한다.
+
+## 재고 부족 알림
+
+재고 현황 상태(위 [재고 계산](#재고-계산) 16)로 재고 부족 알림(`suggestion` 의 `STOCK_ALERT`)을 만들고 닫는다 (구현-3-8, #142). LLM 이 아니라 서버 규칙이다 (`InventoryStockAlertService`).
+
+1. **10분마다**(매시 5 · 15 · 25 … 분) 그리고 **서버가 켜질 때 한 번**(`InventoryStockAlertJob`) 품목이 있는 모든 매장의 사용 중 품목을 본다. 데모 데이터를 넣은 뒤 10분 안에 알림이 뜬다. 서버가 여러 대여도 한 대에서만 돌고, 켜질 때의 실행이 실패해도 서버 시작을 막지 않는다. `app.inventory.stock-alert-job-enabled=false` 면 등록하지 않는다 (테스트는 끈다).
+2. 상태별로 한다.
+
+    | 상태 | 하는 일 |
+    |---|---|
+    | `SHORTAGE` | 알림 저장 (`saveStockAlert`). 추정 재고 0 이면 `URGENT`, 그 밖은 `WARNING` |
+    | `CHECK_NEEDED` (음수) | 새로 만들지도 닫지도 않는다. 부족이 아니라 기록 확인 문제지만, 이미 있던 부족 알림을 닫을 이유도 아니다 |
+    | 그 밖 (`ENOUGH` · `NO_THRESHOLD` · `NOT_INITIALIZED`), 사용 중지 · 삭제 품목 | 결정 전 알림을 `EXPIRED` 로 닫는다 (`expireStockAlert`) |
+
+3. 업무 키는 품목마다 `STOCK_ALERT:{itemId}` 다. 결정 전 최신 알림과 긴급도가 같으면 새 버전을 만들지 않는다. 추정 재고 숫자만 바뀐 것은 새 버전 사유가 아니다 (최신 재고는 재고 현황이 보여 준다). 긴급도가 바뀌거나, 만료 · 결정된 뒤 다시 부족하면 새 버전을 만든다.
+4. 제목은 "우유 재고 부족"(재고 0 이면 "우유 재고 없음"), 요약은 "추정 재고 18,000ml · 발주 검토 기준 19,200ml" 다.
+   - `payload`: `itemId` · `itemName` · `unit` · `estimatedQty` · `reorderPoint` · `targetQty` (없으면 null)
+   - `evidence`: `source`(`SERVER_RULE`) · `rule` · `stockStatus` · `baseType` · `baseAt` · `lastChangedAt` · `judgedAt`
+5. `change_source` 는 첫 버전 `AI_GENERATED`, 이후 `REANALYZED` 다. 서버 규칙용 값이 표에 없어서다. 서버 규칙인지는 `evidence.source` 로 구분한다.
+6. 품목마다 따로 커밋한다. 한 품목 · 매장이 실패해도 나머지는 반영되고, 실패한 것은 다음 회차에 다시 맞춰진다.
+7. 아직 없는 것: 소진 예상일과 "배송 기간 안에 떨어지면 `URGENT`" 는 예측이 연결된 뒤(#118) 더한다. 알림 확인(`ACKNOWLEDGED`) 처리 · 알림에서 발주 추천으로 이동은 후속이다.
 
 ## 품목 구매 단가
 
