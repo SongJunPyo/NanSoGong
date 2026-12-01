@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { baseText, cleanDecimalInput, formatQty, formatStockTime, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty } from './display.js'
+import { baseText, cleanDecimalInput, formatQty, formatStockTime, hasPack, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty } from './display.js'
 
 test('시각 글자: 한국 시간, 올해가 아니면 연도를 붙인다', () => {
   const now = new Date('2026-12-01T03:00:00Z')
@@ -59,4 +59,12 @@ test('상태 순 정렬은 서버의 이름 순을 유지한다', () => {
     { name: '라', status: 'CHECK_NEEDED' }, { name: '마', status: 'SHORTAGE' }, { name: '바', status: 'NOT_INITIALIZED' },
   ]
   assert.deepEqual(sortByStatus(rows).map((row) => row.name), ['나', '마', '라', '바', '다', '가'])
+})
+
+test('포장 여부: 포장 크기가 1이면 낱개 품목으로 본다', () => {
+  assert.equal(hasPack({ purchaseUnit: '팩', packSize: 1000 }), true)
+  assert.equal(hasPack({ purchaseUnit: '개', packSize: 1 }), false)
+  assert.equal(hasPack({ purchaseUnit: '봉', packSize: 0.5 }), true)
+  assert.equal(hasPack({ purchaseUnit: null, packSize: 1000 }), false)
+  assert.equal(hasPack({ purchaseUnit: '팩', packSize: null }), false)
 })

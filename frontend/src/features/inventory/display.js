@@ -52,9 +52,13 @@ export function formatQty(qty, unit, maxDigits = 3) {
   return text === '' ? '' : `${text}${UNIT_LABEL[unit] ?? ''}`
 }
 
-/** 포장 규격이 있으면 구매 단위로 환산할 수 있다 */
+/**
+ * 포장 규격이 있으면 구매 단위로 환산할 수 있다.
+ * 1개 = 1개처럼 포장 크기가 1이면 낱개 품목으로 본다 (품목 등록 화면이 낱개 품목을 packSize 1 로 저장한다)
+ */
 export function hasPack(item) {
-  return Boolean(item?.purchaseUnit) && Number(item?.packSize) > 0
+  const size = Number(item?.packSize)
+  return Boolean(item?.purchaseUnit) && size > 0 && size !== 1
 }
 
 /** 관리 단위 → 구매 단위 수 (소수 첫째 자리까지): 4300, packSize 1000 → 4.3 */

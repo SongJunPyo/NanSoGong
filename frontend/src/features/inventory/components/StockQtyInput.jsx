@@ -14,7 +14,8 @@ export default function StockQtyInput({ id, item, value, onChange, invalid = fal
   const filled = value.packs !== '' || value.base !== ''
 
   const baseInput = (
-    <div className={`flex h-[52px] min-w-0 flex-1 items-center rounded-input bg-surface-muted px-3 ${invalid ? 'ring-[1.5px] ring-danger' : 'focus-within:ring-2 focus-within:ring-woori-blue'}`}>
+    // flex-1 은 팩 칸 옆(가로)에 놓일 때만. 혼자 세로 상자에 들어가면 높이가 0 기준이 되어 납작해진다
+    <div className={`flex h-[52px] min-w-0 ${pack ? 'flex-1' : ''} items-center rounded-input bg-surface-muted px-3 ${invalid ? 'ring-[1.5px] ring-danger' : 'focus-within:ring-2 focus-within:ring-woori-blue'}`}>
       <input
         id={pack ? `${id}-base` : id}
         type="text"
