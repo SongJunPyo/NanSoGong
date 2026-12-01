@@ -52,7 +52,7 @@ public class InventoryItemNotFoundException extends BusinessException {
 }
 ```
 
-공용 `BusinessException` · `GlobalExceptionHandler` 가 생기기 전에는 도메인별 오류 변환기(`@RestControllerAdvice(assignableTypes = …)`)로 `{ code, message }` 를 응답한다: 인증 · 매장(`AuthExceptionHandler`), 날씨, 홈, 재고(`InventoryExceptionHandler`), 발주(`PurchaseExceptionHandler`), 메뉴 분석(`MenuAnalysisExceptionHandler`), 메뉴 · 레시피 · 신메뉴 · 메뉴 개선 추천(`MenuExceptionHandler`), 연동 목록 · POS 메뉴 연결(`IntegrationExceptionHandler`), 비용(`ExpenseExceptionHandler`), 원가율 · 비용 구성 · 예상 이익(`SalesCostExceptionHandler`), 매출 조회 · 입출금 조회(`SalesExceptionHandler`). 공용 처리가 생기면 그 계약으로 합치고 지운다.
+공용 `BusinessException` · `GlobalExceptionHandler` 가 생기기 전에는 도메인별 오류 변환기(`@RestControllerAdvice(assignableTypes = …)`)로 `{ code, message }` 를 응답한다: 인증 · 매장(`AuthExceptionHandler`), 날씨, 홈, 재고(`InventoryExceptionHandler`), 발주(`PurchaseExceptionHandler`), 메뉴 분석(`MenuAnalysisExceptionHandler`), 메뉴 · 레시피 · 신메뉴 · 메뉴 개선 추천(`MenuExceptionHandler`), 연동 목록 · POS 메뉴 연결(`IntegrationExceptionHandler`), 비용(`ExpenseExceptionHandler`), 원가율 · 비용 구성 · 예상 이익(`SalesCostExceptionHandler`) · 쿠폰 사용 현황 · 성과(`CouponPerformanceExceptionHandler`), 매출 조회 · 입출금 조회(`SalesExceptionHandler`). 공용 처리가 생기면 그 계약으로 합치고 지운다.
 
 ## Python 서비스용 내부 API
 
@@ -281,3 +281,23 @@ public class InventoryItemNotFoundException extends BusinessException {
 - 입고 예정일 조회는 미입고 발주를 100개씩 최대 1,000개 읽는다. 초과하거나 조회 중 건수/페이지 중복이 바뀌면 해당 출처를 `HOME_CALENDAR_LIMIT_EXCEEDED` · `HOME_CALENDAR_DATA_CHANGED`로 미확보 처리한다. 일부 발주만 받아 놓고 전체 일정처럼 표시하지 않는다.
 - 연도는 1000~9999, 월은 1~12, 반경은 1~20000m, 페이지는 0 이상, 크기는 1~100이다. 입력 오류는 `400 HOME_INVALID_REQUEST`, 권한은 `403 FORBIDDEN`, 전체 조회의 DB 장애는 `503 HOME_UNAVAILABLE`, 예상하지 못한 오류는 `500 HOME_INTERNAL_ERROR`다. 오류 본문은 `{ code, message }`이며 공급자 · DB 예외 원문을 노출하지 않는다.
 - 공개 홈 API는 사용자 JWT 전용이다. AI 워커의 내부 인증 · 작업 범위 · 요약 저장은 별도 계약으로 연결하며 공개 응답 전체를 LLM 입력으로 전달하지 않는다. 프론트의 호출 교체는 이 백엔드 계약과 별도다.
+
+
+## 쿠폰 사용 현황 · 성과 조회
+
+모든 경로의 기준은 `/api/stores/{storeId}/coupons`다. `CouponPerformanceService`는 매장 소유권을 먼저 확인하고 REPEATABLE_READ로 쿠폰 · 사용 장부 · 기존 매출 service 결과를 조회한다. 승인 · POS 등록 · 실제 사용은 별개이며 조회가 이를 변경하지 않는다.
+
+| API | 요청 · 응답 |
+|---|---|
+| `GET /api/stores/{storeId}/coupons?from=&to=&status=&page=0&size=20` | 운영 기간이 조회 기간과 겹치는 쿠폰. `status`는 선택한 UPCOMING · RUNNING · ENDED(한국 오늘과 운영 기간 비교, POS 반영 상태가 아님). `{storeId,from,to,today,asOf,coupons: Page<CouponPerformanceItem>}`. 운영 시작일 · 번호 내림차순 |
+| `GET /{couponId}/performance?from=&to=` | `{storeId,from,to,asOf,item,comparison}`. 같은 매장의 쿠폰만 |
+| `GET /{couponId}/redemptions?from=&to=&page=0&size=20` | 이벤트 발생일의 한국 날짜로 조회한 `{storeId,couponId,from,to,asOf,source,complete,events: Page<CouponRedemptionRecord>}`. 발생 시각 · 번호 내림차순 |
+
+- 기간은 양 끝 포함 최대 366일, 0001~9999년이다. page는 0 이상, size는 1~100이다. 목록의 기간 필터는 쿠폰 운영 기간, 사용 집계의 기간은 원 USE 발생일이다.
+- `CouponPerformanceItem`은 기존 `CouponResponse`(기간 · 발행 계획 수량 · 사용 한도 · POS 반영 상태 포함), approvalId · integrationId · periodStatus · conditions · conditionsReadable · usage다. 조건이 예전 객체 외 모양이면 conditions를 빈 객체로 주고 conditionsReadable=false로 표시한다. approvalId는 생성 당시의 승인 참조이며 승인 시각을 쿠폰 생성 시각으로 대신하지 않는다.
+- `usage.scope=RECORDED_EVENTS_ONLY`, `collectionStatus=NOT_CONNECTED`, `provenance=UNVERIFIED`, `complete=false`, `realPosVerified=false`다. 현재 자동 수집·출처/완료 범위 계약이 없어 일반 POS 연결 상태 · 판매 동기화 시각 · 저장된 행의 존재를 수집 완료나 실제 POS 검증으로 해석하지 않는다. 수집 계약은 [요청 이슈](https://github.com/SongJunPyo/NanSoGong/issues/239)에서 확정한다.
+- `usage` 수치는 저장된 수신 기록 한정이다. recordedUseEvents · recordedReversalEvents는 원본 이벤트 수, useCount는 취소를 반영한 중복 없는 적용 주문 수, discountAmount는 저장된 할인 순액, appliedSales는 확보된 원 사용 주문 결제액이다. lastReceivedAt은 이 집계에 포함한 기록 중 마지막 수신 시각이며 전체 수집 완료 시각이 아니다.
+- 사용일 기간에 들어온 USE와 그 USE를 되돌리는 취소/환불을 기준 시각까지 함께 읽는다. 다른 달에 도착한 취소도 원 사용일 실적에 반영한다. 내역 API는 이벤트 발생일로 페이지를 나누므로 사용일 집계의 기록 수와 다를 수 있다. 집계 기록이 한 요청에 100,000건을 넘으면 잘라서 성공 처리하지 않고 기간/페이지 크기 축소를 요청하는 503을 준다.
+- 기록이 없으면 status=NO_RECORDS이고 사용 건수 · 금액은 null이다. 정상 수신 기록의 취소 후 0은 RECORDED_ONLY의 0으로 구분한다. 의미가 일부 미확정이면 PARTIAL, 모순된 기록은 INCONSISTENT이며 missingReasons를 함께 준다. 발행량 · 사용률 · 전환율은 현재 null이다. issueQty(계획) · usageLimitQty(한도)를 실제 발행량 분모로 대체하지 않는다.
+- 비교는 매장 전체 영업일 매출이다. 선택한 운영 기간(쿠폰 유효 기간과 오늘까지로 한정)과 같은 일수의 쿠폰 시작 직전 기간을 `SalesSummaryService.getSummary`로 읽는다. 전/중 기간 · 달력 일수 · 수신 일수 · 주문 표본 수 · 금액을 제공한다. 하루라도 미수신이거나 진행 중인 오늘이 들어가면 증감은 null이다. 대상 메뉴/요일/시간대만의 비교가 아니며 쿠폰의 인과 효과로 표시하지 않는다.
+- 오류는 조회 전용 `{code,message}`다. 기간/형식/페이지는 `400 COUPON_INVALID_REQUEST`, 남의 매장은 `403 FORBIDDEN`, 없는/다른 매장 쿠폰은 `404 COUPON_NOT_FOUND`, 일시 DB 장애는 `503 COUPON_UNAVAILABLE`, 집계 상한은 `503 COUPON_USAGE_RECORD_LIMIT`, 그 밖은 `500 COUPON_INTERNAL_ERROR`다. 오류 원문 · 원본 거래 · 인증 정보는 응답이나 로그에 넣지 않는다.

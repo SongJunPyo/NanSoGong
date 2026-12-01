@@ -49,7 +49,7 @@
 | 매출 | `SalesService.findDeductedItemsWithCancel(updatedSince, afterId, limit)` | `DONE` 이고 취소가 있으며 그 뒤에 바뀐 항목 중 번호가 `afterId` 보다 큰 것 → `SalesCanceledItem` (번호 · 누적 취소 수량). 번호 순. 다음 페이지는 마지막 번호를 `afterId` 로 (처음은 0) |
 | 매출 | `SalesSummaryService.sumByHour(storeId, from, to)` | 기간 판매를 한국 시간 0 ~ 23시별 `SalesHourSales`(시 · 주문 수 · 매출) 24줄로 (#150 쿠폰 제안 맥락, 매출 보기 `groupBy=HOUR` 와 같은 기준). 기간에 받은 날이 하나도 없으면 null. 매장 권한 · 기간 검사는 부르는 쪽이 한다 |
 | 매출 | `SalesSummaryService.sumByPosMenu(storeId, from, to)` | 기간 판매를 (POS 연동, POS 메뉴 코드)별로 → `SalesMenuSales` (판매량 Σ(수량 − 취소 수량) · 매출(반올림 전, [매출 집계](#매출-집계) 1) · 마지막 POS 이름) + 받은 범위 · 기간 중 받은 날 수 (#116 메뉴 분석). 옵션은 줄 안이라 따로 세지 않는다. 매장 권한 · 기간 검사는 부르는 쪽이 한다 |
-| 매출 | `SalesSummaryService.getSummary(memberId, storeId, from, to, groupBy, compareFrom, compareTo)` | 매장 권한 · 조회/비교 기간(최대 366일) 검증 후 `SalesSummaryResponse`. `compareFrom` · `compareTo`는 함께 지정하거나 함께 생략한다. 미수신 `null` · 비교 결과 · 수집 범위 · 연동 상태를 보존하며 홈이 재집계하지 않는다. 읽기 전용 트랜잭션이다 |
+| 매출 | `SalesSummaryService.getSummary(memberId, storeId, from, to, groupBy, compareFrom, compareTo)` | 매장 권한 · 조회/비교 기간(최대 366일) 검증 후 `SalesSummaryResponse`. `compareFrom` · `compareTo`는 함께 지정하거나 함께 생략한다. 미수신 `null` · 비교 결과 · 수집 범위 · 연동 상태를 보존하며 홈·쿠폰이 재집계하지 않는다. 쿠폰의 전후 비교는 DAY로 각각 읽고 매장 전체 관측임을 안내한다. 읽기 전용 트랜잭션이다 |
 | 연동 | `IntegrationService.checkPosIntegration(storeId, integrationId)` | 이 매장의 POS 연동(`TOSS_PLACE`)이 아니면(없음 · 다른 매장 · 다른 종류) 400. `status` 는 보지 않는다 (연결 해제 후 데이터 보존 범위 미정) |
 | 연동 | `IntegrationService.getConnections(storeId, IntegrationProvider)` | 매장의 그 종류 연동들의 연결 상태 `List<IntegrationConnectionResponse>` (번호 · 종류 · 상태 · 마지막 동기화 시각, 번호 순). 없으면 빈 목록. 매장 권한은 부르는 쪽이 확인한다 |
 | 메뉴 | `MenuService.resolve(storeId, integrationId, posMenuCode, List<String> optionCodes)` | 그 POS 연동의 연결로 코드 → `menuId` 와 옵션별 `menuId` (못 찾으면 null) |
@@ -287,6 +287,11 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계다. API는 `POST /api/stores/{stor
 - 사용자 승인 · POS 반영 · 실제 사용은 각각 다른 상태로 관리한다. POS에 중복 등록하지 않는다.
 - 쿠폰 발행 방식은 POS 역동기화(승인한 쿠폰을 앱에서 POS로 등록)다. POS 지원 범위는 연동 검증에서 확정한다.
 - 승인 후 POS 등록은 **Spring(쿠폰 · 연동)이 실행**한다: `execution`(`COUPON_CREATE`) · 중복 방지 키 · 결과가 불명확하면 `CHECKING` · POS 중복 등록 확인. Python AI는 쿠폰 제안까지만 만든다 (정해진 API 호출이라 AI 판단 · 인증 대기가 없다).
+
+- **사용 현황·성과 조회**: 공개 API와 응답은 [쿠폰 성과 조회](backend.md#쿠폰-사용-현황--성과-조회)를 따른다. coupon 행 · coupon_redemption만 직접 읽고, 매장 전체 전후 매출은 기존 매출 service를 사용한다. 조회가 승인 · POS 등록 · 운영 종료나 판매를 변경하지 않는다.
+  - 수신 장부의 USE 발생일(한국 날짜)을 실적 기간으로 잡고 그 원본을 되돌리는 수신 취소/환불을 함께 반영한다. 동일 연동 · 외부 이벤트의 재전송은 기존 DB 유일 키를 따른다. 같은 쿠폰·주문의 같은 USE 사본은 한 번만 센다. 금액이 다른 중복, 원본/주문 연결 누락, 다른 쿠폰·연동·POS 코드의 기록은 모순 사유를 표시하고 실적을 확정하지 않는다.
+  - 완전한 원 할인액을 되돌리는 CANCEL은 그 주문 사용·할인·적용 매출을 0으로 만든다. 같은 취소의 재전송은 두 번 빼지 않는다. 취소/환불이 겹치거나 취소 금액이 원본과 다르면 의미를 임의로 정하지 않는다. REFUND의 저장된 음수 할인액은 순액에 반영하되, 남은 사용 여부와 order_amount의 증분/잔액 의미가 확정되기 전에는 사용 건수·적용 매출을 null로 둔다.
+  - 수집 완료 범위·실제/데모 출처가 아직 확인되지 않은 장부이므로 모든 수치는 수신 기록 한정이다. 기록 없음은 전체 실제 0건이 아니다. 발행 계획 수량·사용 한도를 실제 발행량이나 사용률 분모로 대신하지 않는다. 전후 관측 변화는 쿠폰 때문에 발생한 순수 매출 증가로 단정하지 않는다.
 
 ## 메뉴 · 레시피
 
