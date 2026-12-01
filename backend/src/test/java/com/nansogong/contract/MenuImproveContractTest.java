@@ -3,7 +3,7 @@ package com.nansogong.contract;
 import com.nansogong.TestcontainersConfig;
 import com.nansogong.dto.AgentSuggestionSaveRequest;
 import com.nansogong.dto.MenuImproveContextResponse;
-import com.nansogong.dto.MenuImproveTarget;
+import com.nansogong.dto.MenuImproveTargetResponse;
 import com.nansogong.model.ItemUnit;
 import com.nansogong.model.MenuCostGroup;
 import com.nansogong.model.SuggestionType;
@@ -47,16 +47,16 @@ class MenuImproveContractTest {
         MenuImproveContextResponse parsed = objectMapper.readValue(json, MenuImproveContextResponse.class);
         assertSameShape("context", objectMapper.readTree(json), objectMapper.valueToTree(parsed));
         assertThat(parsed.target().costGroup()).isEqualTo(MenuCostGroup.MILK_DRINK);
-        assertThat(parsed.target().reasons()).containsExactly(MenuImproveTarget.Reason.COST_RATE_OVER_TARGET, MenuImproveTarget.Reason.PROFIT_DROPPED);
+        assertThat(parsed.target().reasons()).containsExactly(MenuImproveTargetResponse.Reason.COST_RATE_OVER_TARGET, MenuImproveTargetResponse.Reason.PROFIT_DROPPED);
         // 예시 숫자도 서버 계산 규칙과 맞는다: 원가 = 18 × 25 + 200 × 4 + 1 × 120, 원가율 = 1,370 ÷ 4,000
         assertThat(parsed.target().cost()).isEqualByComparingTo("1370");
         assertThat(parsed.target().costRate()).isEqualByComparingTo("34.3");
         assertThat(parsed.target().profitChangeRate()).isEqualByComparingTo("-10.8");   // (2,630 − 2,950) ÷ 2,950
 
         // Java 가 직접 만든 응답도 같은 모양 (null 칸도 키가 있다)
-        MenuImproveTarget target = new MenuImproveTarget(10L, "카페라떼", "커피", MenuCostGroup.MILK_DRINK, new BigDecimal("4000"),
+        MenuImproveTargetResponse target = new MenuImproveTargetResponse(10L, "카페라떼", "커피", MenuCostGroup.MILK_DRINK, new BigDecimal("4000"),
                 new BigDecimal("1370.00"), new BigDecimal("34.3"), new BigDecimal("30.00"), false, new BigDecimal("2630.00"),
-                null, null, null, null, List.of(MenuImproveTarget.Reason.COST_RATE_OVER_TARGET));
+                null, null, null, null, List.of(MenuImproveTargetResponse.Reason.COST_RATE_OVER_TARGET));
         MenuImproveContextResponse made = new MenuImproveContextResponse(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 11, 3), target,
                 List.of(new MenuImproveContextResponse.Line(2L, "우유", ItemUnit.ML, new BigDecimal("200"), new BigDecimal("4"), null)),
                 List.of("카페라떼"));
