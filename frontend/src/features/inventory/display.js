@@ -94,6 +94,26 @@ export function toBaseQty({ packs = '', base = '' } = {}, packSize) {
   return Math.round((packCount * size + baseCount) * 1000) / 1000
 }
 
+/** 관리 단위 입력 칸 정리: 숫자와 소수점 하나, 소수 셋째 자리까지 (서버 DECIMAL(19,3)) */
+export function cleanDecimalInput(text) {
+  const only = String(text ?? '').replace(/[^\d.]/g, '')
+  const [whole, ...rest] = only.split('.')
+  return rest.length === 0 ? whole : `${whole}.${rest.join('').slice(0, 3)}`
+}
+
+/** 화면 일시 칸(datetime-local) 값: 이 기기 시간대의 'YYYY-MM-DDTHH:mm' */
+export function toLocalInputValue(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/** 일시 칸 값 → 서버로 보낼 ISO 문자열 (UTC). 잘못된 값이면 null */
+export function localInputToIso(value) {
+  if (!value) return null
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? null : date.toISOString()
+}
+
 /** 장부 변동 글자: 부호를 붙인다 (+2,000ml / -18g) */
 export function signedQty(qtyDelta, unit) {
   const number = Number(qtyDelta)

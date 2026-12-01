@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { baseText, formatQty, formatStockTime, signedQty, sortByStatus, stockQtyText, thresholdText, toBaseQty } from './display.js'
+import { baseText, cleanDecimalInput, formatQty, formatStockTime, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty } from './display.js'
 
 test('시각 글자: 한국 시간, 올해가 아니면 연도를 붙인다', () => {
   const now = new Date('2026-12-01T03:00:00Z')
@@ -40,6 +40,17 @@ test('입력 환산: 팩 + ml 합치기, 빈 칸 0, 소수 셋째 자리, 잘못
   assert.equal(toBaseQty({}, 1000), 0)
   assert.equal(toBaseQty({ packs: '-1' }, 1000), null)
   assert.equal(toBaseQty({ base: 'abc' }, 1000), null)
+})
+
+test('입력 칸 정리 · 일시 변환', () => {
+  assert.equal(cleanDecimalInput('1,2a3.4567'), '123.456')
+  assert.equal(cleanDecimalInput('0.5.5'), '0.55')
+  assert.equal(cleanDecimalInput(''), '')
+  const local = new Date(2026, 11, 1, 9, 5) // 이 기기 시간대 2026-12-01 09:05
+  assert.equal(toLocalInputValue(local), '2026-12-01T09:05')
+  assert.equal(localInputToIso('2026-12-01T09:05'), local.toISOString())
+  assert.equal(localInputToIso(''), null)
+  assert.equal(localInputToIso('abc'), null)
 })
 
 test('상태 순 정렬은 서버의 이름 순을 유지한다', () => {
