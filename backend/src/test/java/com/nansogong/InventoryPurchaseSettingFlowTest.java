@@ -211,6 +211,29 @@ class InventoryPurchaseSettingFlowTest {
     }
 
     @Test
+    void 예전_모양의_설정이_남아_있어도_품목을_읽는_API_가_깨지지_않는다() throws Exception {
+        // 이 API 전에 데모 데이터가 넣던 모양 (모르는 키: productName · maxUnitCost · compareBy · substitute)
+        jdbc.update("""
+                update item set default_supplier_id = ?, purchase_config = jsonb_build_object(
+                  'productName', '우유 1L', 'productRef', 'SKU-MILK-1L', 'maxUnitCost', 3.105, 'allowedPriceIncreaseRate', 0.10,
+                  'compareBy', 'UNIT_COST', 'substitute', jsonb_build_object('storage', 'REFRIGERATED', 'packSizeMl', jsonb_build_array(900, 1000)))
+                where item_id = ?""", supplierId, milkId);
+
+        callAs(memberId, get(settingUrl))   // 아는 키만 읽는다
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.purchaseConfig.productRef").value("SKU-MILK-1L"))
+                .andExpect(jsonPath("$.purchaseConfig.allowedPriceIncreaseRate").value(0.1))
+                .andExpect(jsonPath("$.purchaseConfig.maxUnitPrice").doesNotExist())
+                .andExpect(jsonPath("$.purchaseConfig.maxUnitCost").doesNotExist());
+        callAs(memberId, get("/api/stores/" + storeId + "/inventory-items/stocks")).andExpect(status().isOk());
+        callAs(memberId, get("/api/stores/" + storeId + "/inventory-items/" + milkId)).andExpect(status().isOk());
+
+        // 다시 저장하면 지금 모양만 남는다
+        putSetting(MILK_SETTING.formatted(supplierId)).andExpect(status().isOk());
+        assertThat((String) row().get("config")).doesNotContain("maxUnitCost", "compareBy", "productName");
+    }
+
+    @Test
     void 다른_매장은_403_다른_매장_품목은_404() throws Exception {
         Long otherMember = newMember();
         callAs(otherMember, get(settingUrl)).andExpect(status().isForbidden())
