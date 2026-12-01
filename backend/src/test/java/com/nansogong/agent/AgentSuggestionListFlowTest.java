@@ -131,7 +131,7 @@ class AgentSuggestionListFlowTest {
     }
 
     @Test
-    void 페이지로_나눠_준다() throws Exception {
+    void 페이지로_나눠_주고_한_번에_최대_100개() throws Exception {
         for (int i = 1; i <= 3; i++) {
             suggestion(storeId, SuggestionType.STOCK_ALERT, "알림 " + i, "NORMAL", "PENDING", i);
         }
@@ -142,6 +142,10 @@ class AgentSuggestionListFlowTest {
         // 화면이 sort 를 보내도 정렬은 고정이다
         list(storeId, get("/api/stores/" + storeId + "/agent/suggestions").param("sort", "title,desc"))
                 .andExpect(jsonPath("$.content[*].title").value(contains("알림 1", "알림 2", "알림 3")));
+        // 한 번에 최대 100개: 더 큰 size 는 100 으로 줄인다
+        list(storeId, get("/api/stores/" + storeId + "/agent/suggestions").param("size", "2000"))
+                .andExpect(jsonPath("$.size").value(100))
+                .andExpect(jsonPath("$.totalElements").value(3));
     }
 
     @Test

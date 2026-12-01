@@ -40,6 +40,9 @@ public class AgentSuggestionService {
     /** AI 제안의 기본 표시 순서 (같은 긴급도 안). 우선순위 계산 규칙이 정해지면 바꾼다 */
     static final int DEFAULT_PRIORITY = 100;
 
+    /** 사장님 제안 목록 한 페이지의 최대 개수 */
+    static final int MAX_PAGE_SIZE = 100;
+
     private final AgentJobRepository agentJobRepository;
     private final SuggestionRepository suggestionRepository;
     private final StoreService storeService;
@@ -113,6 +116,7 @@ public class AgentSuggestionService {
      * - types 가 비면 모든 유형
      * - statuses 가 비면 대체된 옛 버전(SUPERSEDED)만 빼고 모두. 옛 버전은 한 건 조회로 본다
      * - 정렬은 고정이다 (화면의 sort 요청은 쓰지 않고 페이지 번호 · 크기만 쓴다)
+     * - 한 번에 최대 MAX_PAGE_SIZE 개 (더 큰 size 는 이 값으로 줄인다, 비용 목록과 같음)
      */
     @Transactional(readOnly = true)
     public Page<AgentSuggestionResponse> list(Long memberId, Long storeId, Collection<SuggestionType> types,
@@ -122,7 +126,7 @@ public class AgentSuggestionService {
         Collection<SuggestionStatus> statusFilter = statuses == null || statuses.isEmpty()
                 ? EnumSet.complementOf(EnumSet.of(SuggestionStatus.SUPERSEDED)) : statuses;
         return suggestionRepository.findForOwner(storeId, typeFilter, statusFilter,
-                        PageRequest.of(pageable.getPageNumber(), pageable.getPageSize()))
+                        PageRequest.of(pageable.getPageNumber(), Math.min(pageable.getPageSize(), MAX_PAGE_SIZE)))
                 .map(AgentSuggestionResponse::from);
     }
 
