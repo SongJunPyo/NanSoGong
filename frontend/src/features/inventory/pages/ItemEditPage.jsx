@@ -297,7 +297,7 @@ function ItemForm({ title, item, setting }) {
         <p className="text-caption text-ink-sub">
           {unit === 'EA' && packLabel === '개'
             ? '낱개로 사서 낱개로 쓰면 1 그대로 두면 돼요.'
-            : `메뉴에는 ${unitLabel}로 쓰고 살 때는 ${packLabel}로 사요. 이 숫자로 팔린 만큼 재고에서 빼고, 몇 ${packLabel} 주문할지 계산해요.`}
+            : `메뉴에는 ${unitLabel}로 쓰고 살 때는 ${withRo(packLabel)} 사요. 이 숫자로 팔린 만큼 재고에서 빼고, 몇 ${packLabel} 주문할지 계산해요.`}
         </p>
       </div>
 
