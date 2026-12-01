@@ -126,6 +126,7 @@ Python 흐름은 아직 없다 (Spring 쪽만 있다). 그동안은 Python 이 �
   - 예측을 쓸 때는 (메뉴, 예측 날짜, `model_version`)마다 `data_as_of` 가 가장 늦은 행을 고른다.
   - `INSUFFICIENT_DATA` · 오류면 저장하지 않는다.
 - Python 장애 시 마지막 예측을 유지하고 기준 시각(`data_as_of`)을 표시한다. 발주 계산이 쓰는 예측 버전은 Spring 설정 `app.forecast.model-version` 으로 고른다.
+  - 응답의 `modelVersion` 이 설정과 달라도 저장한다 (경고 로그). 버전을 바꿀 때는 새 버전 예측을 한 번 저장한 뒤 설정을 바꾼다. 설정을 먼저 바꾸면 새 버전 예측이 없어 재고 · 발주가 예측을 읽지 못한다.
 
 ## 프롬프트 · 추적 · 비용
 

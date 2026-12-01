@@ -29,6 +29,7 @@ public class AgentForecastService {
 
     private static final String OK = "OK";
     private static final String INSUFFICIENT_DATA = "INSUFFICIENT_DATA";
+    private static final BigDecimal MAX_QTY = new BigDecimal("99999999.99");   // DECIMAL(10,2)
 
     private final DemandForecastRepository demandForecastRepository;
     private final AppProperties props;
@@ -45,6 +46,18 @@ public class AgentForecastService {
 
     public record DayForecast(LocalDate targetDate, BigDecimal predictedQty, BigDecimal lowerQty, BigDecimal upperQty,
                               Map<String, Object> drivers) {}
+
+    /**
+     * 저장 결과. SAVED 인데 savedRows 가 0 이면 모든 메뉴가 INSUFFICIENT_DATA.
+     * 저장한 행이 없으면 같은 실행을 다시 보내도 ALREADY_SAVED 가 아니라 다시 SAVED · 0 이다 (남는 행이 없어서)
+     */
+    public record SaveResult(SaveOutcome outcome, int savedRows) {}
+
+    public enum SaveOutcome {
+        SAVED,
+        ALREADY_SAVED,   // 같은 실행(매장 · 버전 · dataAsOf)을 이미 저장함
+        REJECTED         // 요청 · 응답이 계약에 어긋나 아무것도 저장하지 않음 (마지막 예측 유지)
+    }
 
     /**
      * 매장 메뉴들의 from ~ to (양 끝 포함) 일 예측. 버전은 설정 app.forecast.model-version.
@@ -65,20 +78,32 @@ public class AgentForecastService {
      * 예측 요청(menuIds 순서 · targetFrom ~ targetTo · dataAsOf)에 대한 응답을 검증하고 OK 메뉴만 새 행으로 저장한다.
      * 하나라도 계약에 어긋나면 아무것도 저장하지 않는다 (마지막 예측 유지). 같은 실행을 이미 저장했으면 건너뛴다.
      * menuIds 는 이 매장의 기본 메뉴여야 한다 (부르는 쪽이 매장 메뉴로 요청을 만든다).
-     * @return 저장한 행 수
+     * 같은 실행이 동시에 두 번 오면 늦은 쪽은 UNIQUE 제약으로 실패한다. dataAsOf 는 실행마다 새 값이라
+     * 같은 실행이 겹치지 않으면(스케줄러 ShedLock) 생기지 않는다.
      */
     @Transactional
-    public int saveForecasts(Long storeId, List<Long> menuIds, LocalDate targetFrom, LocalDate targetTo,
-                             Instant dataAsOf, ForecastResponse response) {
+    public SaveResult saveForecasts(Long storeId, List<Long> menuIds, LocalDate targetFrom, LocalDate targetTo,
+                                    Instant dataAsOf, ForecastResponse response) {
+        String invalid = targetFrom == null || targetTo == null || targetFrom.isAfter(targetTo) || dataAsOf == null
+                || menuIds == null || menuIds.stream().anyMatch(Objects::isNull)
+                || menuIds.stream().distinct().count() != menuIds.size()   // 겹친 메뉴는 UNIQUE 제약에 걸린다
+                ? "REQUEST" : null;
         // Python datetime · PostgreSQL TIMESTAMPTZ 는 마이크로초까지라 그 단위로 비교 · 저장한다
-        Instant asOf = dataAsOf.truncatedTo(ChronoUnit.MICROS);
-        String invalid = invalidReason(menuIds, targetFrom.datesUntil(targetTo.plusDays(1)).toList(), asOf, response);
+        Instant asOf = dataAsOf == null ? null : dataAsOf.truncatedTo(ChronoUnit.MICROS);
+        if (invalid == null) {
+            invalid = invalidReason(menuIds, targetFrom.datesUntil(targetTo.plusDays(1)).toList(), asOf, response);
+        }
         if (invalid != null) {
             log.warn("수요 예측 응답 거부: storeId={} reason={}", storeId, invalid);
-            return 0;
+            return new SaveResult(SaveOutcome.REJECTED, 0);
+        }
+        if (!response.modelVersion().equals(props.forecast().modelVersion())) {
+            // 버전을 바꿀 때는 새 버전 예측을 먼저 저장한 뒤 설정을 바꾸므로 저장은 한다
+            log.warn("수요 예측 버전이 설정과 다름: storeId={} response={} setting={} (조회되지 않음)",
+                    storeId, response.modelVersion(), props.forecast().modelVersion());
         }
         if (demandForecastRepository.existsByStoreIdAndModelVersionAndDataAsOf(storeId, response.modelVersion(), asOf)) {
-            return 0;
+            return new SaveResult(SaveOutcome.ALREADY_SAVED, 0);
         }
         List<DemandForecast> rows = new ArrayList<>();
         for (MenuForecast menu : response.menus()) {
@@ -91,7 +116,7 @@ public class AgentForecastService {
             }
         }
         demandForecastRepository.saveAll(rows);
-        return rows.size();
+        return new SaveResult(SaveOutcome.SAVED, rows.size());   // 전부 INSUFFICIENT_DATA 면 0행
     }
 
     /** 계약에 맞으면 null, 아니면 로그용 이유 (값 원문은 넣지 않는다) */
@@ -135,9 +160,10 @@ public class AgentForecastService {
         return null;
     }
 
-    /** 0 이상, DECIMAL(10,2) 에 반올림 없이 들어감 */
+    /** 0 이상, DECIMAL(10,2) 에 반올림 없이 들어감. "39.500" 처럼 끝의 0 은 Python(decimal_places=2)처럼 허용 */
     private static boolean validQty(BigDecimal q) {
-        return q != null && q.signum() >= 0 && q.scale() <= 2 && q.precision() - q.scale() <= 8;
+        // 범위를 먼저 봐서 "1E+2147483647" 같은 값에서 stripTrailingZeros 가 넘치지 않게 한다
+        return q != null && q.signum() >= 0 && q.compareTo(MAX_QTY) <= 0 && q.stripTrailingZeros().scale() <= 2;
     }
 
     private static boolean optionalQty(BigDecimal q) {

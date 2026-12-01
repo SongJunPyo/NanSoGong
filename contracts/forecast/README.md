@@ -68,3 +68,11 @@ Python(`ai/tests/test_forecast_models.py`)과 Spring(`backend/.../contract/Forec
 | — | — | 연결 실패 · 시간 초과 (응답을 받지 못함) | 함. 예측은 저장하지 않는 계산이라 다시 보내도 문제가 없다 |
 
 - 재시도 횟수 · 간격은 Spring 설정으로 정하고, 짧게(몇 번) 둡니다. `FORECAST_FAILED` 중 "예측기 결과가 계약에 맞지 않음"은 같은 입력이면 다시 보내도 같게 실패합니다. 재시도해도 실패하면 마지막 예측을 유지하고 다음 예약 실행을 기다립니다.
+- Spring 이 직접 만드는 코드 (`AgentForecastClient`). 응답에 쓸 수 있는 `code`(50자 이하 글자)가 없을 때 씁니다.
+
+  | 코드 | 언제 | 재시도 |
+  |---|---|---|
+  | `AI_SERVICE_UNAVAILABLE` | 연결 실패 · 시간 초과 · 그 밖의 호출 오류, `code` 없는 5xx | 함 |
+  | `AI_HTTP_<상태>` | `code` 없는 4xx (예: 프록시의 `AI_HTTP_413`). 401 은 본문을 읽지 못해 늘 `AI_HTTP_401` | 안 함 |
+  | `AI_FORECAST_INVALID_RESPONSE` | 200 인데 본문을 읽을 수 없음 | 안 함 |
+  | `AI_SERVICE_NOT_CONFIGURED` | 주소 · 토큰 미설정 (부르지 않음) | 안 함 |

@@ -11,6 +11,8 @@ import com.nansogong.repository.StoreRepository;
 import com.nansogong.service.AgentForecastService.DayForecast;
 import com.nansogong.service.AgentForecastService.ForecastResponse;
 import com.nansogong.service.AgentForecastService.MenuForecast;
+import com.nansogong.service.AgentForecastService.SaveOutcome;
+import com.nansogong.service.AgentForecastService.SaveResult;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -61,11 +63,13 @@ class AgentForecastSaveTest {
 
     @Test
     void OK_메뉴만_새_행으로_저장하고_INSUFFICIENT_DATA_는_저장하지_않는다() {
-        int saved = save(response(AS_OF,
-                ok(latteId, day("2026-12-01", "39.50", "38.00", "41.00"), day("2026-12-02", "51.00", null, null)),
+        // 응답 버전(placeholder-ma)이 설정(demo-seasonal-v1)과 달라도 저장한다 (경고 로그만)
+        // 12-02 의 "51.000" 은 끝의 0 을 빼면 소수 2자리라 받는다 (Python decimal_places=2 와 같은 기준)
+        SaveResult saved = save(response(AS_OF,
+                ok(latteId, day("2026-12-01", "39.50", "38.00", "41.00"), day("2026-12-02", "51.000", null, null)),
                 insufficient(americanoId)));
 
-        assertThat(saved).isEqualTo(2);
+        assertThat(saved).isEqualTo(new SaveResult(SaveOutcome.SAVED, 2));
         assertThat(jdbc.queryForList("SELECT menu_id, target_date, predicted_qty, lower_qty, upper_qty, model_version,"
                         + " drivers->>'weekday' AS weekday, data_as_of FROM demand_forecast WHERE store_id = ? ORDER BY target_date",
                 storeId))
@@ -81,10 +85,17 @@ class AgentForecastSaveTest {
     void 같은_실행을_다시_저장하면_건너뛴다() {
         ForecastResponse r = response(AS_OF, ok(latteId, day("2026-12-01", "10.00", null, null), day("2026-12-02", "11.00", null, null)),
                 insufficient(americanoId));
-        assertThat(save(r)).isEqualTo(2);
+        assertThat(save(r)).isEqualTo(new SaveResult(SaveOutcome.SAVED, 2));
 
-        assertThat(save(r)).isZero();
+        assertThat(save(r)).isEqualTo(new SaveResult(SaveOutcome.ALREADY_SAVED, 0));
         assertThat(rowCount()).isEqualTo(2);
+    }
+
+    @Test
+    void 모든_메뉴가_INSUFFICIENT_DATA_면_저장은_성공이고_0행() {
+        assertThat(save(response(AS_OF, insufficient(latteId), insufficient(americanoId))))
+                .isEqualTo(new SaveResult(SaveOutcome.SAVED, 0));
+        assertThat(rowCount()).isZero();
     }
 
     @Test
@@ -95,8 +106,9 @@ class AgentForecastSaveTest {
         ForecastResponse r = response(micros, ok(latteId, day("2026-12-01", "1.00", null, null), day("2026-12-02", "2.00", null, null)),
                 insufficient(americanoId));
 
-        assertThat(agentForecastService.saveForecasts(storeId, List.of(latteId, americanoId), FROM, TO, nanos, r)).isEqualTo(2);
-        assertThat(agentForecastService.saveForecasts(storeId, List.of(latteId, americanoId), FROM, TO, nanos, r)).isZero();
+        assertThat(agentForecastService.saveForecasts(storeId, List.of(latteId, americanoId), FROM, TO, nanos, r).savedRows()).isEqualTo(2);
+        assertThat(agentForecastService.saveForecasts(storeId, List.of(latteId, americanoId), FROM, TO, nanos, r).outcome())
+                .isEqualTo(SaveOutcome.ALREADY_SAVED);
         assertThat(jdbc.queryForList("SELECT DISTINCT data_as_of FROM demand_forecast WHERE store_id = ?", java.sql.Timestamp.class, storeId))
                 .extracting(java.sql.Timestamp::toInstant).containsExactly(micros);
     }
@@ -117,19 +129,28 @@ class AgentForecastSaveTest {
                 response(AS_OF, ok(latteId, d1, day("2026-12-02", "10.00", null, "9.99")), insufficient(americanoId)),  // 상한 < 예측
                 response(AS_OF, ok(latteId, d1, day("2026-12-02", "10.005", null, null)), insufficient(americanoId)),  // 소수 3자리
                 response(AS_OF, ok(latteId, d1, day("2026-12-02", "100000000.00", null, null)), insufficient(americanoId)), // 정수부 9자리
+                response(AS_OF, ok(latteId, d1, day("2026-12-02", "1E+2147483647", null, null)), insufficient(americanoId)), // 지수가 아주 큼
                 response(AS_OF, ok(latteId, d1, d2), new MenuForecast(americanoId, "UNKNOWN", List.of())),  // 모르는 status
                 response(AS_OF, ok(latteId, d1, d2), new MenuForecast(americanoId, "INSUFFICIENT_DATA", List.of(d1))),  // 부족하다면서 예측이 있음
                 new ForecastResponse(VERSION, AS_OF, Arrays.asList(ok(latteId, d1, d2), null)),                 // 빈 메뉴
                 response(AS_OF, ok(latteId, d1, new DayForecast(null, BigDecimal.ONE, null, null, null)), insufficient(americanoId)),  // 날짜 없음
                 new ForecastResponse("x".repeat(31), AS_OF, List.of(ok(latteId, d1, d2), insufficient(americanoId))));  // 버전 30자 초과
 
+        SaveResult rejected = new SaveResult(SaveOutcome.REJECTED, 0);
         for (ForecastResponse r : bad) {
-            assertThat(save(r)).isZero();
+            assertThat(save(r)).isEqualTo(rejected);
         }
+        // 요청 쪽이 잘못돼도 예외 대신 거부: 날짜 순서가 거꾸로 · dataAsOf 없음 · 메뉴 목록 없음 · 겹친 메뉴
+        ForecastResponse good = response(AS_OF, ok(latteId, d1, d2), insufficient(americanoId));
+        assertThat(agentForecastService.saveForecasts(storeId, List.of(latteId, americanoId), TO, FROM, AS_OF, good)).isEqualTo(rejected);
+        assertThat(agentForecastService.saveForecasts(storeId, List.of(latteId, americanoId), FROM, TO, null, good)).isEqualTo(rejected);
+        assertThat(agentForecastService.saveForecasts(storeId, null, FROM, TO, AS_OF, good)).isEqualTo(rejected);
+        assertThat(agentForecastService.saveForecasts(storeId, List.of(latteId, latteId), FROM, TO, AS_OF,
+                response(AS_OF, ok(latteId, d1, d2), ok(latteId, d1, d2)))).isEqualTo(rejected);
         assertThat(rowCount()).isZero();
     }
 
-    private int save(ForecastResponse r) {
+    private SaveResult save(ForecastResponse r) {
         return agentForecastService.saveForecasts(storeId, List.of(latteId, americanoId), FROM, TO, AS_OF, r);
     }
 

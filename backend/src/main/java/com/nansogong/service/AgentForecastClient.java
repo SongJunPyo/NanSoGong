@@ -9,7 +9,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
@@ -75,7 +74,7 @@ public class AgentForecastClient {
                         if (status == 200) {
                             return read(body, storeId);
                         }
-                        String code = errorCode(body, status);
+                        String code = AgentAiClient.errorCode(jsonMapper, body, status);
                         log.warn("수요 예측 호출 실패: storeId={} status={} code={}", storeId, status, code);
                         return Result.fail(status >= 500, code);
                     });
@@ -102,18 +101,5 @@ public class AgentForecastClient {
         }
         log.warn("수요 예측 응답을 읽지 못함: storeId={} ({})", storeId, error);
         return Result.fail(false, INVALID_RESPONSE);
-    }
-
-    /** 응답 본문 { code, message } 의 code. 없거나 모양이 다르면 상태 코드로 만든다 (AgentAiClient 와 같은 규칙) */
-    private String errorCode(byte[] body, int status) {
-        try {
-            JsonNode code = jsonMapper.readTree(body).get("code");
-            if (code != null && code.isString() && !code.asString().isBlank() && code.asString().length() <= 50) {
-                return code.asString();
-            }
-        } catch (RuntimeException ignored) {
-            // JSON 이 아님 (프록시 오류 화면 등)
-        }
-        return status >= 500 ? AgentAiClient.UNAVAILABLE : "AI_HTTP_" + status;
     }
 }
