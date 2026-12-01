@@ -20,7 +20,7 @@
 | 매출 · 비용 | `Sales…`, `Expense…` | `/api/stores/{storeId}/sales/**` | UF-17, 18 | 구현-5-1 ~ 5-5 |
 | 메뉴 · 레시피 | `Menu…`, `Recipe…` | `/api/stores/{storeId}/menus/**` | UF-15, 16 | 구현-4-1 ~ 4-5 |
 | 품목 · 재고 | `Inventory…` | `/api/stores/{storeId}/inventory-items/**` | UF-09 ~ 11 | 구현-3-1 ~ 3-8 |
-| 발주 · 입고 | `Purchase…` | `/api/stores/{storeId}/purchase-orders/**` | UF-12 ~ 14 | 구현-3-9 ~ 3-14 |
+| 발주 · 입고 | `Purchase…` | `/api/stores/{storeId}/purchase-orders/**`, `/api/stores/{storeId}/suppliers/**` | UF-12 ~ 14 | 구현-3-9 ~ 3-14 |
 | 에이전트 · 승인 | `Agent…`, `Approval…` | `/api/stores/{storeId}/agent/**` | UF-06, 19, 20 | 구현-6-1 ~ 6-9 |
 
 ## 도메인 경계
@@ -69,6 +69,7 @@
 | 재고 | `InventoryItemService.validateSameStore(storeId, Collection<Long> itemIds)` | 품목이 하나라도 없거나 다른 매장 것이면 400. 사용 중지 여부는 보지 않는다 |
 | 재고 | `InventoryItemService.getItemsByIds(storeId, Collection<Long> itemIds)` | `Map<itemId, InventoryItemResponse>` (이름 · 단위 등). 없거나 다른 매장 품목은 빠진다 |
 | 재고 | `InventoryStockService.currentStocks(storeId, Collection<Long> itemIds)` | 품목별 지금 추정 재고(관리 단위) `Map<itemId, BigDecimal>`. 재고 현황 목록의 `estimatedQty` 와 같은 값이다. 기준점(초기 재고 · 실사)이 없는 품목 · 없거나 다른 매장 품목은 빠진다 (0으로 채우지 않는다). 장부가 실제보다 많이 빠졌으면 음수일 수 있다(`CHECK_NEEDED`). 사용 중지 품목도 기준점이 있으면 준다. 품목 수와 관계없이 쿼리 하나라 부르는 쪽 트랜잭션 격리 수준과 관계없이 한 시점의 수량이다. 매장 권한은 부르는 쪽이 확인한다 |
+| 발주 | `PurchaseSupplierService.getSuppliersByIds(storeId, Collection<Long> supplierIds)` | 거래처 정보 `Map<supplierId, PurchaseSupplierResponse>` (이름 · 출처 · 주문 방식 · 연락처 · 배송 기간). 없거나 다른 매장 거래처 · null id 는 빠진다. 매장 권한은 부르는 쪽이 확인한다 (#189) |
 | 발주 | `PurchaseSupplierService.leadTimeDaysOf(storeId, Collection<Long> supplierIds)` | 거래처별 배송 기간(주문부터 도착까지 기본 일수) `Map<supplierId, Integer>`. 없거나 다른 매장 거래처 · 값이 비었거나 음수인 거래처는 빠진다 (0일로 보지 않는다). 매장 권한은 부르는 쪽이 확인한다 |
 | 발주 | `PurchaseOrderService.getOrders(memberId, storeId, statuses, pageable)` | 매장 권한 확인 후 `Page<PurchaseOrderSummaryResponse>`. 상태 필터가 비면 전체, 정렬은 `pageable`을 따른다. 읽기 전용 트랜잭션이다. 홈은 미입고·부분입고 상태만 읽고 `expectedArrival`을 실제 도착일로 단정하지 않는다 |
 | 메뉴 | `RecipeDraftService.context(memberId, storeId)` | AI 레시피 초안 맥락 (#35 ①): 사용 중 품목과 현재 단가(확인되지 않으면 null), 기본 메뉴(옵션 · 판매 중지 제외)별 지금 레시피 |
@@ -184,6 +185,33 @@
 4. 계산한 단가가 지금 단가(`item.unit_cost`)와 다를 때만 같은 트랜잭션에서 `recordManualCost` 로 단가 이력(`MANUAL`)을 남기고 `item.unit_cost` 사본을 갱신한다. 같으면 이력을 늘리지 않는다. 적용 시작은 서버 저장 시각이다 (요청으로 받지 않는다).
 5. `packPrice` 를 보내지 않으면 단가는 그대로다. 수정(`PUT`)의 "비운 칸은 지운다"의 예외다. 포장 규격만 바꾸거나 지워도 관리 단위 단가는 그대로다. 단가 이력은 지우거나 고치지 않는다.
 6. 응답의 `unitCost` 는 저장된 관리 단위 단가, `packPrice` 는 `unitCost` × `packSize` 를 원 단위로 반올림한 값이다. 둘 중 하나가 없으면 `packPrice` 는 null 이다.
+
+## 거래처 · 품목 구매 설정
+
+거래처 관리(`GET` · `POST /api/stores/{storeId}/suppliers`, `GET` · `PUT …/suppliers/{supplierId}`)와 품목 구매 설정(`GET` · `PUT /api/stores/{storeId}/inventory-items/{itemId}/purchase-setting`)이다 (#189). 모두 `checkOwner` 를 먼저 한다.
+
+1. 등록한 거래처의 출처는 `REGISTERED` 다. 칸: 이름(100자) · 주문 방식(`API` · `BROWSER` · `MANUAL`, 필수) · 연락처(255자, 자유 입력) · 배송 기간(`lead_time_days`, 0 ~ 365 정수, 0 = 당일). 배송 기간을 비우면 모르는 값(null)이다. 0일로 보지 않는다.
+2. 수정(`PUT`)은 보낸 값으로 통째로 바꾼다. 비운 연락처 · 배송 기간은 지운다. 출처는 바꾸지 않는다. 삭제는 없다 (발주 · 품목이 참조한다).
+3. 같은 매장에서 앞뒤 공백을 지운 이름이 같으면 409 다 (대소문자는 구분). 수정은 이름을 바꿀 때만 확인한다. 직접 발주가 이름으로 만든 거래처와도 겹치지 않게, 등록 · 수정은 직접 발주 등록과 **같은 매장 advisory lock** 안에서 한다 ([직접 발주 · 입고 확정](#직접-발주--입고-확정) 4). 표에 매장 · 이름 UNIQUE 는 없다.
+4. `API` 주문 방식은 지금 값만 저장한다. 연동(`integration_id`) 연결과 실제 전송은 발주 실행 기능에서 한다. 신규 판매처 검증(`verify_status`)도 아직 쓰지 않는다.
+5. 품목 구매 설정은 주 거래처(`default_supplier_id`) + 구매 설정(`purchase_config`)을 통째로 바꾼다. 비운 칸은 지운다. 사용 중지 품목도 저장할 수 있다.
+6. 주 거래처는 같은 매장 거래처여야 한다 (아니면 400). 확인은 발주 쪽 계약 `getSuppliersByIds` 로 한다. 지정 상품(`productRef` · `productUrl` · `optionId`)은 주 거래처가 있어야 한다 (없으면 400). 검색어(`searchKeyword`)는 지정 상품이 아니라 주 거래처 없이도 저장된다.
+7. `purchase_config` 키 (DTO 로 고정 · 검증): `productRef`(100자) · `productUrl`(http · https, 500자) · `optionId`(100자) · `searchKeyword`(100자, 쇼핑몰에서 찾을 검색어. 비우면 품목명) · `maxUnitPrice`(관리 단위 1당 최대 가격, 0 이상, 소수 넷째 자리까지) · `allowedPriceIncreaseRate`(0 ~ 1, 0.1 = 10%) · `substitutes`(`brands` · `specs` · `storageTypes`(`ROOM` · `REFRIGERATED` · `FROZEN`), 목록마다 20개 · 이름 50자까지). 문자열은 앞뒤 공백을 지우고, 빈 문자열 · 빈 목록은 비운 것으로 본다. 모든 칸이 비면 설정을 지운다. 예) 우유: 상품 P-1001 · 1ml 당 최대 3원 · 가격 상승 10% 까지 · 대체는 규격 1L · 냉장만.
+8. 지금은 저장 · 조회만 한다. 포장 규격은 `purchase_config` 에 두지 않는다. 구매 수량 계산은 품목의 `pack_size` 만 쓴다.
+9. 읽을 때 모르는 키는 버린다. 예전 모양(데모 데이터의 `maxUnitCost` · `compareBy` 등)이 남아 있어도 품목을 읽는 API 가 깨지지 않게 하려는 것이다. 이 API 로 다시 저장하면 지금 키만 남는다. `substitutes` 가 없으면 대체 조건을 정하지 않은 것이다 (대안을 어떻게 판단할지는 발주 제안에서 정한다).
+10. **주문 방법**은 주 거래처의 주문 방식과 구매 설정으로 정해진다. 새 칸을 두지 않는다. 구매 설정 응답에 거래처 연락처(`contact`)도 준다.
+
+    | 주 거래처 | 구매 설정 | 재고가 부족할 때 | 예 |
+    |---|---|---|---|
+    | 단골 가게 (`MANUAL`) | — | 거래처 이름 · 연락처(전화번호)를 보여 준다. 사장님이 직접 주문한다 | 동네우유상회 010-1234-5678 |
+    | 온라인 쇼핑몰 (`BROWSER`) | `productUrl` 있음 | 그 상품을 연다 | 쿠팡 상품 주소 |
+    | 온라인 쇼핑몰 (`BROWSER`) | `productUrl` 없음 | 검색어(`searchKeyword`, 없으면 품목명)로 그 쇼핑몰에서 찾는다 | 쿠팡에서 "우유 1L" |
+    | 연동 거래처 (`API`) | — | 앱에서 주문을 보낸다 (발주 실행 기능에서) | 한빛커피유통 |
+    | 없음 | — | 주 거래처를 정하라고 안내한다 | |
+
+    - 쇼핑몰 거래처는 화면이 고르는 이름(`쿠팡` · `네이버 쇼핑`)으로 만들고, 화면은 이 이름으로 검색 주소를 만든다. 쇼핑몰 연동(`integration_id`)은 발주 실행 기능에서 잇는다.
+    - 연락처는 개인 휴대폰일 수 있어 AI 입력 · 로그 · 추적에 넣지 않는다. 화면에 보여 줄 때는 서버 응답을 그대로 쓴다 ([AGENTS.md 비밀값 · 개인정보](../../AGENTS.md#4-1-비밀값--개인정보)).
+    - 지금 화면은 쇼핑몰 검색 화면을 열어 줄 뿐이다. 포장 · 용량을 관리 단위로 환산해 총비용이 가장 싼 상품을 고르는 것은 발주 제안(P3, #162)에서 한다. 실제 쿠팡 주문은 [현재 범위 밖](#현재-범위-밖)이다.
 
 ## 발주 · 구매
 

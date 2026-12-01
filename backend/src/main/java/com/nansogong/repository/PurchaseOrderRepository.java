@@ -34,8 +34,9 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
     Page<PurchaseOrder> findByStoreIdAndStatusIn(Long storeId, Collection<PurchaseOrderStatus> statuses, Pageable pageable);
 
     /**
-     * 같은 매장의 직접 발주 등록을 한 번에 하나씩 하도록 잠근다 (트랜잭션이 끝나면 저절로 풀림).
-     * 같은 키로 동시에 두 번 와도 둘 다 "없음"을 보고 저장하다 UNIQUE 에 걸리지 않게, 같은 이름의 거래처가 둘 생기지 않게 한다.
+     * 같은 매장의 직접 발주 등록 · 거래처 등록 · 수정을 한 번에 하나씩 하도록 잠근다 (트랜잭션이 끝나면 저절로 풀림).
+     * 같은 키로 동시에 두 번 와도 둘 다 "없음"을 보고 저장하다 UNIQUE 에 걸리지 않게, 같은 이름의 거래처가 둘 생기지 않게 한다
+     * (supplier 표에 매장 · 이름 UNIQUE 가 없어서 이 잠금으로 막는다).
      * 잠글 행이 아직 없어서 advisory lock 을 쓴다. pg_advisory_xact_lock 은 void 를 돌려줘서 바깥에서 1 을 고른다.
      */
     @Query(value = "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('PURCHASE_MANUAL:' || CAST(:storeId AS text), 0))) AS l",
