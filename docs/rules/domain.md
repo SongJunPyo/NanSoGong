@@ -63,6 +63,9 @@
 | 메뉴 | `MenuSearchTrendService.search(memberId, storeId, MenuSearchTrendRequest)` | 인증된 회원의 매장 권한을 확인하고 메뉴 후보 키워드의 상대 검색 관심도를 조회한다. 결과는 `MenuSearchTrendResponse`이며 원천·목업 여부·수집 시각·조회 기간을 포함한다. AI 제안 생성·메뉴 저장은 하지 않는다 |
 | 에이전트 | `AgentJobStartService.start(storeId, memberId, jobType, workflowKey, requestParams, input)` | AI 작업 시작 (#82) → `Started(AgentJobResponse, created)`. 같은 매장 · 종류 · 업무 키로 진행 중인 작업이 있으면 새로 만들지 않고 그 작업(`created=false`). 작업 행을 먼저 커밋하고 트랜잭션 밖에서 Python `POST /jobs` 에 넘긴다. 접수가 안 되면 작업을 `FAILED`(`error_code`)로 닫고 503(다시 하면 될 수 있음) · 500(Python 이 거절). 그사이 보고가 왔으면 닫지 않고 그 작업을 돌려준다. **트랜잭션 밖에서** 부른다. 매장 권한 · 대상 확인은 부르는 쪽이 한다. 발주 실행(`PURCHASE_EXECUTE`)은 받지 않는다 |
 | 에이전트 | `AgentSuggestionService.checkLinkable(storeId, suggestionId, SuggestionType, workflowKey)` | 저장 결과에 제안을 연결해도 되는지 확인 (#83 레시피 저장). 없거나 다른 매장 · 유형이 다름 · 업무 키가 다름이면 400. 상태 · 최신 버전인지는 보지 않는다. 부르는 쪽 트랜잭션에 묶인다 |
+| 메뉴 | `RecipeDraftService.checkNewMenuSuggestion(memberId, storeId, payload)` | 신메뉴 추천 제안 저장 전 마지막 확인 (#133, 에이전트 제안 저장이 부른다): 검증 실패 줄 · 새 재료 3개 이상 · 매장 품목 미사용 · 기존 기본 메뉴(판매 중지 · 삭제 포함)와 이름 같음(띄어쓰기 · 영문 대소문자 무시)이면 400 |
+| 에이전트 | `AgentSuggestionService.findByWorkflow(storeId, workflowKey, SuggestionType)` | 같은 업무 키 · 유형의 제안 버전 전부 (최근 것부터). 매장 권한은 부르는 쪽이 확인한다 |
+| 에이전트 | `AgentSuggestionService.lockForMenuAdd(storeId, suggestionId, workflowKey, SuggestionType)` · `markMenuAdded(storeId, suggestionId, menuId)` | 메뉴 추가 전 제안 행 잠금 · `added_menu_id` 기록 (#133). 부르는 쪽 트랜잭션 안에서만. 없거나 다른 매장 · 업무 키 · 유형이면 404, 이미 추가했으면 409 |
 | 메뉴 | `RecipeDraftService.validate(memberId, storeId, RecipeDraftValidateRequest)` | AI 초안 검증 (#35 ②): 줄마다 품목 찾기 · 관리 단위로 변환 · 현재 단가. 결과는 요청과 같은 순서 · 개수, 문제는 `reason` 코드. 매장에 없는 재료는 `NEW_ITEM`(ok) 으로 통과. 단가가 없거나 새 재료가 있으면 `totalCost` 는 null. 저장하지 않는다 ([계약 예시](../../contracts/recipe-draft/README.md)) |
 
 - 재고의 품목 메서드 · `recordReceipt` 는 부르는 쪽이 `checkOwner` 를 이미 했다고 보고 매장 권한을 다시 확인하지 않는다. 재고 쪽은 발주 표를 직접 읽지 않는다 (입고는 발주 쪽이 환산한 수량을 넘기고, 배송 기간은 `leadTimeDaysOf` 로 받는다).
@@ -218,6 +221,21 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계다. API는 `POST /api/stores/{stor
   - 옵션 레시피는 기본 레시피 대비 증감량이다. 빈 목록으로 저장하면 옵션 레시피를 지운다 (재료 변화 없음).
   - 기본 레시피 + 옵션 1개를 주문 유형(매장 / 포장 · 배달)마다 더해 음수가 되는 품목이 있으면 400. 옵션을 저장할 때는 지금 기본 레시피와, 기본 레시피를 저장할 때는 지금 옵션들과 맞춰 본다. 0이 되는 것은 된다 (예: 디카페인 변경의 원두 −18).
   - 옵션 여러 개 · 수량 2 이상을 함께 고른 판매에서 생기는 음수는 저장할 때 막을 수 없어서 판매 차감이 `NEEDS_FIX` 로 둔다.
+
+## 신메뉴 추천
+
+AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. 화면 API는 `/api/stores/{storeId}/menus/new-menu-suggestions` (시작 · 목록 · 상세 · `…/{suggestionId}/menus` 메뉴 추가하기)와 `/menus/settings` (목표 원가율)이다. Python 과 주고받는 모양은 [계약 예시](../../contracts/new-menu/README.md)에 있다.
+
+1. 작업은 `NEW_MENU_SUGGEST`, 업무 키 `new-menu:store:{storeId}` 로 시작한다 (매장당 진행 중 하나, 같은 업무가 진행 중이면 그 작업을 200). 입력은 `focus`(선택, 앞뒤 공백을 지운 100자 안, 비면 `null`)뿐이다.
+2. **한 작업 = 후보 1개 = `MENU` 제안 1개.** 제안 버전마다 다른 후보라서 목록에는 대체됨(`SUPERSEDED`) 버전도 넣는다.
+3. 맥락(`menu-suggest-context`)은 사용 중 품목 · 단가(모르면 `null`), 모든 기본 메뉴(판매 중지 · 삭제 포함)와 지금 레시피, 어제까지 최근 28일 vs 그 앞 28일의 인기 · 부진([메뉴 분석](#메뉴-분석) 재사용, 받은 날이 없으면 `null`), 부족한 자료 코드(`dataGaps`)다. 재고 수량은 재고 도메인 계약이 없어 아직 넣지 않는다 (`STOCK_NOT_PROVIDED`).
+4. 트렌드(`trends`)는 AI 가 고른 키워드 1 ~ 5개를 네이버 데이터랩에서 주별로 조회한다 (`MenuSearchTrendService`). 기간은 오늘 전의 가장 가까운 일요일에 끝나는 12주(월 ~ 일)다. 주 중간에서 자르면 첫 주 · 마지막 주가 며칠짜리 조각이라 관심도가 떨어진 것처럼 보인다. 키가 없거나 외부 오류면 HTTP 200 · `available: false` 로 주고 추천은 계속한다. 추천 이유 글에는 트렌드를 쓰지 않고, 화면은 `evidence.trends` 의 상대 검색 관심도(0 ~ 100)를 근거로 따로 보여 준다.
+5. 금액은 서버가 상세를 줄 때 지금 품목 · 단가로 다시 검증 · 계산한다. AI 가 만든 금액은 쓰지 않는다.
+   - 원가 상태 `costStatus`: `COMPLETE` · `NEW_ITEMS`(새 재료) · `MISSING_COST`(단가 없음) · `INVALID`(재료 연결 · 단위 문제). `COMPLETE` 가 아니면 원가 · 추천 판매가는 `null` 이다.
+   - **추천 판매가 = 원가 ÷ (목표 원가율 / 100), 100원 단위 반올림 (최소 100원).** 목표 원가율은 매장별 `menu_setting.target_cost_rate`(0 초과 100 이하), 없으면 30% 이고 `targetCostRateDefault: true` 로 알린다. 같은 카테고리 기존 메뉴(삭제 · 판매 중지 제외)의 가격 범위를 함께 준다.
+6. 메뉴 추가하기는 승인 대기 없이 메뉴(`source = AI_SUGGESTED`)와 레시피를 **한 트랜잭션**으로 저장하고 제안의 `added_menu_id` 를 채운다. 레시피 규칙은 [메뉴 · 레시피](#메뉴--레시피)와 같고, 레시피 행에는 그 제안이 `suggestion_id` 로 연결된다 (#78). 레시피 저장이 실패하면 메뉴도 남지 않는다.
+   - 제안 행을 먼저 잠가서 동시에 눌러도 메뉴는 하나만 생긴다. 이미 추가한 제안이면 그 메뉴를 200 으로 준다 (처음은 201).
+7. 추천 · 추가만으로 기존 메뉴 · 레시피 · 판매가 · 재고 · 발주 · POS 를 바꾸지 않는다. 메뉴 개선 · 세트 추천은 이 범위가 아니다 (#122, [현재 범위 밖](#현재-범위-밖)).
 
 ## 메뉴 분석
 

@@ -16,6 +16,7 @@
 --    - V202611302000__add_inventory_transaction_sales_order_item_index.sql  inventory_transaction (sales_order_item_id) 인덱스 → inventory_transaction 표 안에 반영
 --    - V202611302100__add_expense_management.sql               expense 재시도·처리 이력 / expense_confirmation 추가
 --    - V202611302200__extend_menu_category_season_history.sql  menu 시즌 · 사이즈 · 온도 · 삭제 칸 → menu 표 안에, menu_category · menu_price_history 표 → 파일 끝
+--    - V202611302300__create_menu_setting.sql                   menu_setting 표 (목표 원가율) → 파일 끝
 -- 🚨 마이그레이션은 머지 후 절대 고치지 않습니다. 표를 바꿀 때는 새 마이그레이션 파일을 추가하고, 이 설계 문서에도 같은 변경을 반영합니다.
 --
 -- 11/24 계약 적용 내용
@@ -1276,3 +1277,21 @@ COMMENT ON COLUMN menu_price_history.menu_id IS '기본 메뉴';
 COMMENT ON COLUMN menu_price_history.before_price IS '바꾸기 전 판매가 (원)';
 COMMENT ON COLUMN menu_price_history.after_price IS '바꾼 뒤 판매가 (원)';
 COMMENT ON COLUMN menu_price_history.changed_at IS '바꾼 시각';
+
+-- ----------------------------------------------------------------------
+-- menu_setting: 매장별 메뉴 설정 (V202611302300, #133)
+-- ----------------------------------------------------------------------
+CREATE TABLE menu_setting (
+  menu_setting_id   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  store_id          BIGINT NOT NULL UNIQUE REFERENCES store (store_id),
+  target_cost_rate  DECIMAL(5,2) NOT NULL CHECK (target_cost_rate > 0 AND target_cost_rate <= 100),
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+COMMENT ON TABLE menu_setting IS '매장별 메뉴 설정 (매장당 한 행)';
+COMMENT ON COLUMN menu_setting.menu_setting_id IS '메뉴 설정 ID';
+COMMENT ON COLUMN menu_setting.store_id IS '매장 (매장당 하나)';
+COMMENT ON COLUMN menu_setting.target_cost_rate IS '목표 원가율 % (0 초과 100 이하, 소수 둘째 자리). 신메뉴 추천 판매가 계산에 쓴다';
+COMMENT ON COLUMN menu_setting.created_at IS '생성 시각';
+COMMENT ON COLUMN menu_setting.updated_at IS '수정 시각 (앱에서 갱신)';

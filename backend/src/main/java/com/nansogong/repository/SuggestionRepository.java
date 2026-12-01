@@ -2,7 +2,10 @@ package com.nansogong.repository;
 
 import com.nansogong.model.Suggestion;
 import com.nansogong.model.SuggestionStatus;
+import com.nansogong.model.SuggestionType;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -23,6 +26,14 @@ public interface SuggestionRepository extends JpaRepository<Suggestion, Long> {
 
     /** 같은 업무의 가장 최신 버전 */
     Optional<Suggestion> findFirstByStoreIdAndWorkflowKeyOrderByVersionDesc(Long storeId, String workflowKey);
+
+    /** 같은 업무 · 유형의 모든 버전 (최근 것부터). 신메뉴 추천은 버전마다 다른 후보다 */
+    List<Suggestion> findByStoreIdAndWorkflowKeyAndSuggestionTypeOrderByIdDesc(Long storeId, String workflowKey, SuggestionType suggestionType);
+
+    /** 제안 행을 잠근다 (메뉴 추가하기를 동시에 눌러도 메뉴가 하나만 생기게) */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from Suggestion s where s.id = :id")
+    Optional<Suggestion> findByIdForUpdate(@Param("id") Long id);
 
     /** 같은 업무에서 아직 결정 전인 버전들 (새 버전이 생기면 대체됨 처리) */
     List<Suggestion> findByStoreIdAndWorkflowKeyAndStatusIn(Long storeId, String workflowKey, Collection<SuggestionStatus> statuses);

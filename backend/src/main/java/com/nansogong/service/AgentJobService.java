@@ -3,6 +3,9 @@ package com.nansogong.service;
 import com.nansogong.dto.AgentJobReportRequest;
 import com.nansogong.dto.AgentJobResponse;
 import com.nansogong.dto.AgentJobReportResponse;
+import com.nansogong.dto.MenuSuggestContextResponse;
+import com.nansogong.dto.MenuSuggestTrendRequest;
+import com.nansogong.dto.MenuSuggestTrendResponse;
 import com.nansogong.dto.RecipeContextResponse;
 import com.nansogong.dto.RecipeDraftValidateRequest;
 import com.nansogong.dto.RecipeDraftValidateResponse;
@@ -50,6 +53,7 @@ public class AgentJobService {
 
     private final AgentJobRepository agentJobRepository;
     private final RecipeDraftService recipeDraftService;   // 메뉴 도메인은 service 로만 부른다
+    private final MenuSuggestService menuSuggestService;
     private final StoreService storeService;
 
     /** 화면의 작업 진행 조회 (#82). 내 매장의 작업만. 다른 매장의 작업 번호는 없는 작업처럼 404 */
@@ -110,6 +114,27 @@ public class AgentJobService {
         Duration extend = request.status() == AgentJobStatus.WAITING_AUTH ? AUTH_WAIT : timeoutOf(job.getJobType());
         job.applyReport(seq, request.step(), request.status(), request.errorCode(), request.langsmithTraceId(), now, now.plus(extend));
         return toResponse(job, true);
+    }
+
+    /** #133 신메뉴 추천 맥락: 신메뉴 추천 작업만 */
+    @Transactional(readOnly = true)
+    public MenuSuggestContextResponse menuSuggestContext(Long jobId) {
+        AgentJob job = requireNewMenuJob(jobId);
+        return menuSuggestService.context(job.getRequestedByMemberId(), job.getStoreId());
+    }
+
+    /** #133 신메뉴 후보 키워드 트렌드: 외부 호출이라 트랜잭션을 걸지 않는다 (작업 확인만 짧게 읽는다) */
+    public MenuSuggestTrendResponse menuSuggestTrends(Long jobId, MenuSuggestTrendRequest request) {
+        AgentJob job = requireNewMenuJob(jobId);
+        return menuSuggestService.trends(job.getRequestedByMemberId(), job.getStoreId(), request);
+    }
+
+    private AgentJob requireNewMenuJob(Long jobId) {
+        AgentJob job = requireRecipeJob(jobId);
+        if (job.getJobType() != AgentJobType.NEW_MENU_SUGGEST) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "신메뉴 추천 작업이 아닙니다: " + job.getJobType());
+        }
+        return job;
     }
 
     /** 레시피 작업이고, 진행 중이고, 요청한 사장님이 있어야 한다 */

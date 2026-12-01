@@ -1,0 +1,11 @@
+{
+  "available": false,
+  "reason": "NOT_CONFIGURED",
+  "source": "NAVER_DATALAB",
+  "mock": false,
+  "fetchedAt": null,
+  "startDate": null,
+  "endDate": null,
+  "timeUnit": null,
+  "results": []
+}

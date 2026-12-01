@@ -2,7 +2,7 @@
 
 AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수요 예측)을 만들 때 지킬 규칙입니다. 구성 요소와 Spring · Python 경계는 [아키텍처](architecture.md), 발주 · 쿠폰 · 메뉴의 업무 규칙은 [도메인 규칙](domain.md)에 있습니다.
 
-> **AI 흐름은 Python · LangGraph로 만듭니다** (최상위 `ai/`). 지금은 작업 접수 · 워커 · 레시피 초안 흐름(신메뉴 추천 모드 포함) · 수요예측 API(임시 예측기) · Spring 내부 API 클라이언트 · LangSmith 추적 틀 · JSON 로그까지 있고, 실제 Spring 내부 API와는 가짜 모델로 이어서 돌려 봤습니다. 실제 Claude 호출 · 실제 LangSmith 추적 확인은 아직입니다. Spring은 레시피 초안 작업 시작 · 작업 조회 · 제안 조회 API와 Spring → Python 접수 호출(`AgentJobStartService`)까지 있습니다. 신메뉴 추천 작업 시작과 작업 취소는 아직 없습니다. 백엔드의 `ai/` 패키지와 Spring AI 의존성 · 설정은 비어 있는 틀로만 남아 있습니다. 같은 업무의 AI 호출을 Java와 Python 양쪽에 만들지 않습니다.
+> **AI 흐름은 Python · LangGraph로 만듭니다** (최상위 `ai/`). 지금은 작업 접수 · 워커 · 레시피 초안 흐름(신메뉴 추천 모드 포함) · 수요예측 API(임시 예측기) · Spring 내부 API 클라이언트 · LangSmith 추적 틀 · JSON 로그까지 있고, 실제 Spring 내부 API와는 가짜 모델로 이어서 돌려 봤습니다. 실제 Claude 호출 · 실제 LangSmith 추적 확인은 아직입니다. Spring은 레시피 초안 · 신메뉴 추천 작업 시작, 작업 조회 · 제안 조회 API, Spring → Python 접수 호출(`AgentJobStartService`), 신메뉴 추천 맥락 · 트렌드 내부 API까지 있습니다. 작업 취소는 아직 없습니다. 백엔드의 `ai/` 패키지와 Spring AI 의존성 · 설정은 비어 있는 틀로만 남아 있습니다. 같은 업무의 AI 호출을 Java와 Python 양쪽에 만들지 않습니다.
 
 ## 기본 원칙
 
@@ -42,7 +42,7 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 | 데이터 부족 | 매장 품목이 3개 미만이면 LLM을 부르지 않고 `FAILED`(`INSUFFICIENT_DATA`)로 끝낸다. 화면은 품목 등록을 안내한다 |
 | Python 추가 검사 | Spring 검증 뒤 기존 메뉴와 이름이 같거나(띄어쓰기 · 영문 대소문자 무시) 새 재료(`NEW_ITEM`)가 2개를 넘으면 수정을 요청한다. 수정 때는 메뉴 이름도 바꿀 수 있다 |
 | 결과 | `suggestion`(`MENU`), 제목 `신메뉴 추천: <메뉴 이름>`. `payload` · `evidence` 모양은 레시피 초안과 같다 |
-| 아직 넣지 않은 입력 | 재고 수량 · 메뉴별 판매 추이 · 날씨 · 트렌드(검색량), 판매 중지 메뉴 이름. 맥락 API에 없어서 Spring 쪽 추가가 필요하다. 트렌드 출처는 네이버 데이터랩(구현-4-5, Spring 연결 설정 · 목업만 있음)이고, Spring이 어떤 검색어를 어떤 모양으로 보낼지는 **미정**이다. 정해지기 전에는 프롬프트에 트렌드를 넣지 않는다 (근거 없는 트렌드 설명 방지) |
+| Spring 맥락 · 트렌드 (#133) | `menu-suggest-context`(판매 중지 · 삭제 메뉴 포함, 최근 28일 인기 · 부진, `dataGaps`) · `trends`(후보 키워드 1 ~ 5개의 최근 12주 상대 검색 관심도, 조회 못 하면 `available: false`). 모양은 [신메뉴 계약 예시](../../contracts/new-menu/README.md). 추천 이유에는 트렌드를 쓰지 않고 `evidence.trends` 로만 붙인다. 재고 수량 · 날씨는 아직 넣지 않는다 |
 
 ## 공통 작업 순서
 
