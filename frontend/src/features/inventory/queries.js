@@ -10,7 +10,9 @@ import * as mock from './mock'
 
 /** 한 매장 품목은 한 페이지 안에 든다고 본다 (#178 정할 것 9). 상태 순 정렬을 화면에서 하려면 전부 필요하다 */
 export const STOCK_PAGE_SIZE = 200
-export const HISTORY_PAGE_SIZE = 20
+// 품목 상세의 이력 한 쪽 크기 (휴대폰 한두 화면 안에 들게)
+export const COUNT_PAGE_SIZE = 5
+export const HISTORY_PAGE_SIZE = 10
 
 function useInventoryScope() {
   const memberId = useAuthStore((state) => state.user?.memberId)
@@ -69,7 +71,7 @@ export function useStockCounts(itemId, page = 0) {
   const scope = useInventoryScope()
   return useQuery({
     queryKey: [...scope.root, 'stock-counts', Number(itemId), page],
-    queryFn: ({ signal }) => inventoryApi.getStockCounts(scope.storeId, itemId, { page, size: HISTORY_PAGE_SIZE }, { signal }),
+    queryFn: ({ signal }) => inventoryApi.getStockCounts(scope.storeId, itemId, { page, size: COUNT_PAGE_SIZE }, { signal }),
     enabled: scope.ready && Boolean(itemId),
     placeholderData: (previous) => previous,
   })

@@ -101,12 +101,16 @@ export function signedQty(qtyDelta, unit) {
   return `${number > 0 ? '+' : ''}${formatQty(number, unit)}`
 }
 
-/** 서버 시각(ISO) → '11월 30일 오후 4:50' (한국 시간) */
-export function formatStockTime(iso) {
+/** 서버 시각(ISO) → '11월 30일 오후 4:50' (한국 시간). 올해가 아니면 '2025년 11월 24일 오전 6:00' */
+export function formatStockTime(iso, now = new Date()) {
   if (!iso) return ''
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''
-  return date.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+  const yearOf = (d) => d.toLocaleString('en-US', { timeZone: 'Asia/Seoul', year: 'numeric' })
+  return date.toLocaleString('ko-KR', {
+    timeZone: 'Asia/Seoul', ...(yearOf(date) === yearOf(now) ? {} : { year: 'numeric' }),
+    month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  })
 }
 
 /** 재고 계산 기준 글자: '11월 30일 오후 4:50 실사 기준' / '초기 재고 입력 전' */

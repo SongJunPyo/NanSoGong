@@ -1,6 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { baseText, formatQty, signedQty, sortByStatus, stockQtyText, thresholdText, toBaseQty } from './display.js'
+import { baseText, formatQty, formatStockTime, signedQty, sortByStatus, stockQtyText, thresholdText, toBaseQty } from './display.js'
+
+test('시각 글자: 한국 시간, 올해가 아니면 연도를 붙인다', () => {
+  const now = new Date('2026-12-01T03:00:00Z')
+  assert.equal(formatStockTime('2026-11-30T07:50:00Z', now), '11월 30일 오후 4:50')
+  assert.equal(formatStockTime('2025-11-23T21:00:00Z', now), '2025년 11월 24일 오전 6:00')
+  assert.equal(formatStockTime(null, now), '')
+})
 
 const milk = { unit: 'ML', purchaseUnit: '팩', packSize: 1000 }
 
