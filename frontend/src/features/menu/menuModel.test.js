@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  aiFailureMessage, draftUnitNote, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
+  aiFailureMessage, costGroupLabel, draftUnitNote, groupCostRatesError, groupCostRatesForm, improveFailureMessage, rateText, toGroupCostRates, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
   sameRecipe, toMenuRequest, validateMenuDraft, validateRecipeRows,
 } from './menuModel.js'
 
@@ -191,4 +191,24 @@ test('트렌드 조회 시각은 한국 시간으로, 원가율 반올림 안내
   assert.equal(suggestedCostRateNote({ suggestedCostRate: '30.0', targetCostRate: '30.00' }), '')
   assert.match(suggestedCostRateNote({ suggestedCostRate: 29.6, targetCostRate: 30 }), /반올림/)
   assert.equal(suggestedCostRateNote({ suggestedCostRate: null, targetCostRate: 30 }), '')
+})
+
+test('그룹 원가율: 빈칸은 기본 원가율(null), 값은 목표 원가율과 같은 기준으로 검사한다', () => {
+  assert.deepEqual(groupCostRatesForm({ targetCostRate: 30, drinkCostRate: 25.5, milkDrinkCostRate: null, dessertCostRate: 35 }),
+    { drinkCostRate: '25.5', milkDrinkCostRate: '', dessertCostRate: '35' })
+  assert.deepEqual(groupCostRatesForm(undefined), { drinkCostRate: '', milkDrinkCostRate: '', dessertCostRate: '' })
+  assert.equal(groupCostRatesError({ drinkCostRate: '', milkDrinkCostRate: ' 28 ', dessertCostRate: '20.12' }), '')
+  assert.match(groupCostRatesError({ drinkCostRate: '0' }), /^우유 없는 음료: /)
+  assert.match(groupCostRatesError({ dessertCostRate: '100.001' }), /^디저트: /)
+  assert.deepEqual(toGroupCostRates({ drinkCostRate: '', milkDrinkCostRate: ' 28 ', dessertCostRate: '20.12' }),
+    { drinkCostRate: null, milkDrinkCostRate: 28, dessertCostRate: 20.12 })
+})
+
+test('메뉴 개선 추천 표시: 그룹 · 원가율 · 실패 안내', () => {
+  assert.equal(costGroupLabel('MILK_DRINK'), '우유 든 음료')
+  assert.equal(costGroupLabel(null), '그룹 없음')
+  assert.equal(rateText(34.25), '34.3%')
+  assert.equal(rateText(null), '—')                                     // 모르면 0% 가 아니다
+  assert.match(improveFailureMessage('TIMED_OUT'), /늦어/)
+  assert.match(improveFailureMessage('SOMETHING_NEW'), /추천하지 못했어요/)
 })

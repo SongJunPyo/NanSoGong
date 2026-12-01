@@ -200,3 +200,74 @@ export function useNewMenuSuggest() {
     reset: () => { setJobId(null); start.reset() },
   }
 }
+
+// ---- AI 메뉴 개선 추천 (UF-16 2단계, #138 · #185) ----
+// 원가 · 이익이 나빠진 메뉴의 개선 방향 · 새 이름 · 참고 판매가. 추천만 보여 주고 메뉴를 바꾸지 않는다.
+
+/** 개선 후보: 서버가 지금 레시피 · 단가 · 목표 원가율로 계산한다 (메뉴 · 설정을 바꾸면 useMenuActions 가 다시 읽게 한다) */
+export function useImproveCandidates() {
+  const scope = useMenuScope()
+  return useQuery({
+    queryKey: [...scope.root, 'improve-candidates'],
+    queryFn: ({ signal }) => menuApi.getImproveCandidates(scope.storeId, { signal }),
+    enabled: scope.ready,
+    retry: false,
+  })
+}
+
+/** 한 메뉴의 개선 추천 목록 (최근 것부터) */
+export function useImproveSuggestions(menuId) {
+  const scope = useMenuScope()
+  return useQuery({
+    queryKey: [...scope.root, 'improve-suggestions', menuId],
+    queryFn: ({ signal }) => menuApi.getImproveSuggestions(scope.storeId, menuId, { signal }),
+    enabled: scope.ready && Boolean(menuId),
+  })
+}
+
+/** 개선 추천 상세: 서버가 지금 원가 · 목표 원가율로 다시 계산하므로 열 때마다 새로 읽는다 */
+export function useImproveSuggestion(menuId, suggestionId) {
+  const scope = useMenuScope()
+  return useQuery({
+    queryKey: [...scope.root, 'improve-suggestion', menuId, suggestionId],
+    queryFn: ({ signal }) => menuApi.getImproveSuggestion(scope.storeId, menuId, suggestionId, { signal }),
+    enabled: scope.ready && Boolean(menuId) && Boolean(suggestionId),
+    staleTime: 0,
+  })
+}
+
+/**
+ * 개선 추천 작업 (한 번에 한 메뉴): 시작 → 작업 진행을 2초마다 조회 → 끝나면 그 메뉴의 추천 목록을 다시 읽는다.
+ * 같은 메뉴의 추천이 진행 중이면 서버가 그 작업을 돌려준다 (200). 상태는 서버 코드 그대로 쓴다.
+ */
+export function useMenuImproveSuggest() {
+  const scope = useMenuScope()
+  const client = useQueryClient()
+  const [run, setRun] = useState({ menuId: null, jobId: null })
+  const start = useMutation({
+    mutationFn: (menuId) => menuApi.startImproveSuggestion(scope.storeId, menuId),
+    onSuccess: (job, menuId) => setRun({ menuId, jobId: job.jobId }),
+  })
+  const job = useQuery({
+    queryKey: [...scope.root, 'agent-job', run.jobId],
+    queryFn: async ({ signal }) => {
+      const before = client.getQueryData([...scope.root, 'agent-job', run.jobId])
+      const data = await menuApi.getAgentJob(scope.storeId, run.jobId, { signal })
+      // 끝난 상태로 바뀔 때 한 번만 그 메뉴의 추천 목록을 다시 읽는다
+      if (FINISHED.includes(data.status) && !FINISHED.includes(before?.status)) client.invalidateQueries({ queryKey: [...scope.root, 'improve-suggestions', run.menuId] })
+      return data
+    },
+    enabled: scope.ready && Boolean(run.jobId),
+    refetchOnWindowFocus: false,
+    refetchInterval: (query) => query.state.status === 'error' || FINISHED.includes(query.state.data?.status) ? false : 2000,
+  })
+  const menuId = start.isPending ? start.variables : start.error ? start.variables : run.menuId
+  const status = start.isPending ? 'STARTING' : start.error ? 'START_FAILED' : job.data?.status ?? (run.jobId ? 'PENDING' : 'IDLE')
+  return {
+    menuId, status, job: job.data, error: start.error ?? job.error,
+    suggestionId: job.data?.status === 'SUCCEEDED' ? job.data.suggestionId : null,
+    running: start.isPending || (Boolean(run.jobId) && !job.isError && !FINISHED.includes(job.data?.status ?? 'PENDING')),
+    start: (id) => { setRun({ menuId: null, jobId: null }); start.mutate(id) },
+    reset: () => { setRun({ menuId: null, jobId: null }); start.reset() },
+  }
+}

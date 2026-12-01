@@ -313,3 +313,57 @@ export function seasonOf(date) {
   const month = Number(date.slice(5, 7))
   return month >= 3 && month <= 5 ? '봄' : month >= 6 && month <= 8 ? '여름' : month >= 9 && month <= 11 ? '가을' : '겨울'
 }
+
+// ---- AI 메뉴 개선 추천 (#138 · #185) ----
+
+/** 목표 원가율 그룹 (서버 MenuCostGroup). key 는 설정 응답 · 저장 요청의 칸 이름 */
+export const COST_GROUPS = [
+  { group: 'DRINK', key: 'drinkCostRate', label: '우유 없는 음료' },
+  { group: 'MILK_DRINK', key: 'milkDrinkCostRate', label: '우유 든 음료' },
+  { group: 'DESSERT', key: 'dessertCostRate', label: '디저트' },
+]
+/** 카테고리를 등록하지 않은 메뉴는 그룹이 없다 (매장 기본 목표 원가율) */
+export const costGroupLabel = (group) => COST_GROUPS.find((entry) => entry.group === group)?.label ?? '그룹 없음'
+
+/** 개선 후보 이유 (MenuImproveTarget.Reason) */
+export const IMPROVE_REASON_LABEL = {
+  COST_RATE_OVER_TARGET: '원가율이 목표보다 높아요',
+  PROFIT_DROPPED: '1개당 이익이 줄었어요',
+}
+/** 원가를 계산할 수 없어 판단하지 못한 이유 (MenuImproveTarget.Excluded) */
+export const IMPROVE_EXCLUDED_LABEL = {
+  NO_RECIPE: '레시피가 없어요',
+  MISSING_COST: '단가가 없는 재료가 있어요',
+  NO_PRICE: '판매가가 0원이에요',
+}
+
+/** AI 메뉴 개선 추천 작업 실패 코드 → 안내 */
+export const IMPROVE_FAILURE_MESSAGE = {
+  GENERATION_FAILED: 'AI가 개선 방향을 만들지 못했어요. 잠시 후 다시 추천받아 주세요.',
+  VALIDATION_FAILED: 'AI가 쓸 수 있는 개선안을 만들지 못했어요. 잠시 후 다시 추천받아 주세요.',
+  TIMED_OUT: 'AI 응답이 늦어 추천을 멈췄어요. 잠시 후 다시 추천받아 주세요.',
+  AI_SERVICE_NOT_CONFIGURED: 'AI 서비스가 아직 설정되지 않아 개선 추천을 받을 수 없어요.',
+  AI_SERVICE_UNAVAILABLE: 'AI 서비스에 연결할 수 없어요. 잠시 후 다시 추천받아 주세요.',
+}
+export const improveFailureMessage = (code) => IMPROVE_FAILURE_MESSAGE[code] ?? '개선 방향을 추천하지 못했어요. 잠시 후 다시 추천받아 주세요.'
+
+/** 원가율 % 표시. 모르면 '—' (0% 가 아니다) */
+export const rateText = (rate) => rate == null ? '—' : Number(rate).toFixed(1) + '%'
+
+/** 설정 응답 → 그룹 원가율 입력값 (정하지 않은 그룹은 빈칸 = 기본 원가율) */
+export const groupCostRatesForm = (setting) => Object.fromEntries(COST_GROUPS.map(({ key }) => [key, setting?.[key] == null ? '' : String(Number(setting[key]))]))
+
+/** 그룹 원가율 입력 검사: 빈칸은 기본 원가율을 쓰고, 값이 있으면 목표 원가율과 같은 기준 */
+export function groupCostRatesError(form) {
+  for (const { key, label } of COST_GROUPS) {
+    const value = String(form?.[key] ?? '').trim()
+    if (value && targetCostRateError(value)) return label + ': ' + targetCostRateError(value)
+  }
+  return ''
+}
+
+/** 그룹 원가율 입력 → 저장 요청 (빈칸은 null = 비움) */
+export const toGroupCostRates = (form) => Object.fromEntries(COST_GROUPS.map(({ key }) => {
+  const value = String(form?.[key] ?? '').trim()
+  return [key, value ? Number(value) : null]
+}))
