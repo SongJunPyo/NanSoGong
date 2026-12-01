@@ -36,6 +36,7 @@ public class InventoryStockAlertService {
     private final InventoryItemRepository inventoryItemRepository;
     private final InventoryStockService inventoryStockService;
     private final AgentSuggestionService agentSuggestionService;
+    private final InventoryPolicyService inventoryPolicyService;
 
     /** 한 회차 결과. shortage = 부족 품목 수 (새 버전이 생겼는지와 관계없이), expired = 닫은 알림 수, failed = 실패한 품목 · 매장 수 */
     public record Result(int shortage, int expired, int failed) {
@@ -44,10 +45,18 @@ public class InventoryStockAlertService {
         }
     }
 
-    /** 품목이 있는 모든 매장을 돈다 (InventoryStockAlertJob, 10분마다 · 서버 시작 때). 매장 하나가 실패해도 나머지는 계속한다 */
+    /**
+     * 품목이 있는 모든 매장을 돈다 (InventoryStockAlertJob, 10분마다 · 서버 시작 때). 매장 하나가 실패해도 나머지는 계속한다.
+     * 매장마다 먼저 아직 기준이 없는 품목의 운영 기준을 다시 계산한다 (#118 보완: 레시피 · 예측이 새로 생긴 품목이 다음 날까지 기다리지 않게)
+     */
     public Result refreshAll() {
         Result total = new Result(0, 0, 0);
         for (Long storeId : inventoryItemRepository.findStoreIdsWithItems()) {
+            try {
+                inventoryPolicyService.refreshUncalculated(storeId);
+            } catch (RuntimeException e) {
+                log.warn("기준 없는 품목 재산정 실패 (알림은 그대로 판단): storeId={}", storeId, e);
+            }
             try {
                 total = total.plus(refresh(storeId));
             } catch (RuntimeException e) {
