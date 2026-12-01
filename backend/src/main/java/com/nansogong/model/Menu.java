@@ -12,12 +12,19 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.UpdateTimestamp;
+import org.hibernate.type.SqlTypes;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 
-/** 메뉴와 옵션 (menu 표). 옵션은 parent_menu_id 로 기본 메뉴 하나에 붙는다. 삭제 대신 INACTIVE. */
+/**
+ * 메뉴와 옵션 (menu 표). 옵션은 parent_menu_id 로 기본 메뉴 하나에 붙는다.
+ * 기본 메뉴의 삭제는 행을 지우지 않고 deleted_at 만 남긴다 (지난 판매 · 레시피 · POS 연결이 이 메뉴를 가리킨다). 옵션은 INACTIVE 로 끈다.
+ */
 @Entity
 @Table(name = "menu")
 @Getter
@@ -57,6 +64,20 @@ public class Menu {
     private MenuType menuType;
 
     private Long parentMenuId;
+
+    private Short seasonStartMonth;     // SMALLINT
+
+    private Short seasonEndMonth;
+
+    @JdbcTypeCode(SqlTypes.ARRAY)
+    @Column(nullable = false, columnDefinition = "varchar(10)[]")
+    private List<String> sizes = new ArrayList<>();
+
+    @JdbcTypeCode(SqlTypes.ARRAY)
+    @Column(nullable = false, columnDefinition = "varchar(10)[]")
+    private List<String> temperatures = new ArrayList<>();
+
+    private Instant deletedAt;
 
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
@@ -104,6 +125,50 @@ public class Menu {
     /** 판매중 / 품절 / 비활성. 메뉴는 지우지 않고 INACTIVE 로 둔다 (지난 매출이 이 메뉴를 가리키고 있어서) */
     public void changeSaleStatus(MenuSaleStatus saleStatus) {
         this.saleStatus = saleStatus;
+    }
+
+    /** 시즌 판매 기간 (시작 · 종료 월). 시즌 메뉴가 아니면 둘 다 null. 값 검사는 서비스에서 한다 */
+    public void changeSeason(Integer startMonth, Integer endMonth) {
+        this.seasonStartMonth = startMonth == null ? null : startMonth.shortValue();
+        this.seasonEndMonth = endMonth == null ? null : endMonth.shortValue();
+    }
+
+    public Integer getSeasonStartMonth() {
+        return seasonStartMonth == null ? null : seasonStartMonth.intValue();
+    }
+
+    public Integer getSeasonEndMonth() {
+        return seasonEndMonth == null ? null : seasonEndMonth.intValue();
+    }
+
+    /** 시즌 메뉴면 그 달(1~12)이 판매 기간 안인지. 시즌 메뉴가 아니면 항상 true. 12월~4월처럼 해를 넘길 수 있다 */
+    public boolean isInSeason(int month) {
+        if (seasonStartMonth == null) {
+            return true;
+        }
+        int from = seasonStartMonth, to = seasonEndMonth;
+        return from <= to ? month >= from && month <= to : month >= from || month <= to;
+    }
+
+    /** 판매 사이즈 · 지원 온도 (영어 코드). 같은 값은 서비스에서 한 번만 넘긴다 */
+    public void changeVariants(List<String> sizes, List<String> temperatures) {
+        this.sizes = new ArrayList<>(sizes);
+        this.temperatures = new ArrayList<>(temperatures);
+    }
+
+    /** 삭제 (이미 삭제됐으면 처음 삭제 시각을 그대로 둔다) */
+    public void delete(Instant now) {
+        if (deletedAt == null) {
+            deletedAt = now;
+        }
+    }
+
+    public void restore() {
+        deletedAt = null;
+    }
+
+    public boolean isDeleted() {
+        return deletedAt != null;
     }
 
     public boolean isOption() {

@@ -1,0 +1,83 @@
+# 신메뉴 추천 내부 API 계약 예시 (#133 · #132)
+
+Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주고받는 JSON 예시입니다. Java(`NewMenuContractTest`)가 이 파일로 모양을 검증합니다. Python 계약 테스트도 같은 파일을 읽게 붙여 주세요 (#132).
+칸 이름 · 모양을 바꿀 때는 이 파일을 먼저 고치고, 양쪽 테스트가 모두 통과해야 합니다. 키 · 숫자 · `null` 규칙은 [레시피 초안 계약](../recipe-draft/README.md)과 같습니다.
+
+| 파일 | API | Java 타입 |
+|---|---|---|
+| `job.input.json` | Spring → Python `POST /jobs` 의 `input` (`ai_job.request_params`) | `Map` (`focus`) |
+| `context.response.json` | `GET /internal/ai-jobs/{jobId}/menu-suggest-context` 응답 | `MenuSuggestContextResponse` |
+| `trends.request.json` | `POST /internal/ai-jobs/{jobId}/trends` 요청 | `MenuSuggestTrendRequest` |
+| `trends.response.json` | 위 API 응답 — 조회됨 | `MenuSuggestTrendResponse` |
+| `trends.unavailable.response.json` | 위 API 응답 — 조회 못 함 (미설정 · 외부 오류) | `MenuSuggestTrendResponse` |
+| `suggestion.request.json` | 기존 `POST /internal/ai-jobs/{jobId}/suggestions` 요청 (신메뉴의 `payload` · `evidence` 모양) | `AgentSuggestionSaveRequest` |
+
+## 흐름
+
+1. 화면이 `POST /api/stores/{storeId}/menus/new-menu-suggestions` 로 작업을 시작한다. 작업 종류 `NEW_MENU_SUGGEST`, 업무 키 `new-menu:store:{storeId}` (매장당 진행 중 작업 하나).
+2. Python 이 `menu-suggest-context` 로 매장 맥락을 읽는다.
+3. 후보 1개 + 레시피 초안을 만들고, 기존 `recipe-drafts/validate` 로 검증 · 수정한다.
+4. 검증을 통과하면 후보의 검색 키워드(최대 5개)로 `trends` 를 조회한다. 조회하지 못해도(`available: false`) 추천은 계속한다.
+5. 기존 `suggestions` 로 `MENU` 제안 1개를 저장한다. **한 작업 = 후보 1개 = 제안 1개.**
+
+## 작업 입력 `job.input.json`
+
+- `focus`: 사장님이 적은 방향 (선택, 앞뒤 공백을 지운 1~100자). 없으면 `null` 이고 매장 자료로 추천한다.
+- 자유 글이라 화면에서 이름 · 전화번호 같은 개인정보를 쓰지 않도록 안내한다.
+
+## 맥락 `context.response.json`
+
+- `items`: 레시피 초안 맥락과 같다. 사용 중 품목 · 관리 단위 · 현재 단가 (확인되지 않았으면 `unitCost` · `costSource` 가 `null`. 0 이 아니다).
+- `menus`: 이 매장의 **모든 기본 메뉴**다. 판매 중지(`saleStatus: INACTIVE`) · 삭제(`deleted: true`) 메뉴도 넣는다 (같은 이름을 다시 추천하지 않게). `recipe` 는 지금 레시피 (없으면 빈 목록).
+- `sales`: 메뉴 분석(#116)으로 **어제까지 최근 28일**(`from` ~ `to`)과 바로 앞 28일을 비교한 인기 · 부진 메뉴 (각 최대 3개). 받은 날이 하나도 없으면 `sales` 자체가 `null` 이다.
+  - `changeRate` 는 두 기간을 모두 받았을 때만 숫자이고, 아니면 `null` 이다. 판매 0 과 받지 못함은 다르다.
+- `dataGaps`: 부족한 자료 코드. 추천을 멈추지 않고 안내 · 근거에만 쓴다.
+
+| 코드 | 뜻 |
+|---|---|
+| `SALES_NOT_RECEIVED` | 최근 28일 판매를 하루도 받지 못함 (`sales: null`) |
+| `SALES_PARTIAL` | 최근 또는 비교 28일 중 받지 못한 날이 있음 (증감률 · 인기 · 부진이 비어 있을 수 있음) |
+| `MISSING_UNIT_COST` | 단가가 확인되지 않은 사용 중 품목이 있음 (원가 · 추천 판매가를 계산하지 못할 수 있음) |
+| `STOCK_NOT_PROVIDED` | 재고 수량은 아직 맥락에 넣지 않음 (지금은 항상 온다. 재고 활용 근거를 쓰지 않는다) |
+
+- 사용 중 품목이 3개 미만이면 Python 이 AI 를 부르지 않고 `FAILED(INSUFFICIENT_DATA)` 로 끝낸다 (Spring 은 맥락을 그대로 준다).
+
+## 트렌드 `trends.*.json`
+
+- 요청 `keywords`: 1 ~ 5개, 각 1 ~ 100자, 서로 다른 값. 어기면 400.
+- Spring 이 네이버 데이터랩을 부른다: **오늘 전의 가장 가까운 일요일에 끝나는 12주 · 주별**(`timeUnit: week`, 월 ~ 일), 키워드마다 한 묶음. 주 중간에서 자르지 않아 조각 주가 없다.
+- `ratio` 는 0 ~ 100 **상대 검색 관심도**다. 검색 횟수 · 판매량이 아니다. 한 번에 조회한 키워드끼리만 비교할 수 있다.
+- `mock: true` 면 목업 응답이다 (로컬 · 개발). 화면은 '예시 데이터'로 표시한다.
+- 조회하지 못하면 `available: false` 와 `reason`(`NOT_CONFIGURED` 키 미설정 · `UNAVAILABLE` 외부 오류 · 응답 이상)을 주고 `results` 는 빈 목록이다. **HTTP 는 200** 이다 (추천은 트렌드 없이 계속).
+
+## 제안 저장 `suggestion.request.json`
+
+`suggestionType: MENU`, `workflowKey: new-menu:store:{storeId}`, 제목 `신메뉴 추천: <메뉴 이름>`.
+
+**`payload`** (AI 가 만든 것)
+
+| 키 | 뜻 |
+|---|---|
+| `menuName` · `lines` · `description` | 레시피 초안과 같은 모양 (`lines` 는 `recipe-drafts/validate` 요청 줄과 같다) |
+| `category` | 맥락 `menus` 의 분류 중 하나 (없으면 `null`) |
+| `reason` | 추천 이유 글. 트렌드를 받기 전에 쓰므로 트렌드를 언급하지 않는다 |
+| `keywords` | 트렌드를 조회한 검색어 (조회하지 않았으면 빈 목록) |
+
+- 판매가 · 원가 · 마진 칸은 넣지 않는다. **Spring 이 화면에 보여 줄 때 계산한다** (추천 판매가 = 원가 ÷ 매장의 목표 원가율, 100원 단위 반올림. 원가를 모르면 계산 불가).
+
+**`evidence`** (숫자는 Python 이 맥락 · 검증 · 트렌드 응답 값을 그대로 옮긴다. AI 가 만들지 않는다)
+
+| 키 | 뜻 |
+|---|---|
+| `valid` · `lines` · `reasons` · `totalCost` · `missingCosts` | 마지막 `recipe-drafts/validate` 응답 그대로 (#78 비교용이라 모양을 바꾸지 않는다) |
+| `usedItems` | 레시피에 쓴 매장 품목 `[{ itemId, itemName }]` |
+| `newItems` | 매장에 없는 새 재료 `[{ itemName, quantity, unit }]` (2개까지) |
+| `sales` | 맥락의 `sales` 그대로 (없으면 `null`) |
+| `stock` | 재고 근거. 지금은 항상 `null` |
+| `trends` | `trends` 응답 그대로 (조회하지 않았으면 `null`) |
+| `dataGaps` | 맥락의 `dataGaps` 그대로 |
+| `baseDate` | 계절 판단에 쓴 한국 날짜 `YYYY-MM-DD` (#147 리뷰, 화면이 계절 근거로 보여 준다) |
+| `focus` | 작업 입력의 `focus` 그대로 (없으면 `null`) |
+
+- Spring 은 저장할 때 다시 확인한다 (마지막 안전장치, 어기면 400): 새 재료(`NEW_ITEM`)가 3개 이상, 매장 품목을 하나도 쓰지 않음, 기존 기본 메뉴(판매 중지 · 삭제 포함)와 이름이 같음 (띄어쓰기 · 영문 대소문자 무시).
+- 유효한 후보를 만들지 못하면 제안을 저장하지 않고 작업을 `FAILED`(`VALIDATION_FAILED` · `GENERATION_FAILED` · `INSUFFICIENT_DATA`)로 끝낸다. 안내 문구는 화면이 실패 코드로 정한다.

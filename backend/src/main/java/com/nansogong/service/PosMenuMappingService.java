@@ -213,6 +213,9 @@ public class PosMenuMappingService {
         if (target == null) {
             throw badRequest("이 매장의 메뉴가 아닙니다: " + menuId);
         }
+        if (target.deleted()) {
+            throw badRequest("삭제된 메뉴에는 연결할 수 없어요. 메뉴 기록에서 먼저 복구해 주세요");
+        }
         if (!mapping.isOption()) {
             if (target.isOption()) {
                 throw badRequest("POS 메뉴에는 앱 기본 메뉴만 연결할 수 있어요");

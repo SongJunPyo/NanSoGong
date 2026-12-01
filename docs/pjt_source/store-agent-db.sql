@@ -15,6 +15,8 @@
 --    - V202611301140__add_sales_order_store_business_date_index.sql  sales_order (store_id, business_date) 인덱스 → sales_order 표 안에 반영
 --    - V202611302000__add_inventory_transaction_sales_order_item_index.sql  inventory_transaction (sales_order_item_id) 인덱스 → inventory_transaction 표 안에 반영
 --    - V202611302100__add_expense_management.sql               expense 재시도·처리 이력 / expense_confirmation 추가
+--    - V202611302200__extend_menu_category_season_history.sql  menu 시즌 · 사이즈 · 온도 · 삭제 칸 → menu 표 안에, menu_category · menu_price_history 표 → 파일 끝
+--    - V202611302300__create_menu_setting.sql                   menu_setting 표 (목표 원가율) → 파일 끝
 -- 🚨 마이그레이션은 머지 후 절대 고치지 않습니다. 표를 바꿀 때는 새 마이그레이션 파일을 추가하고, 이 설계 문서에도 같은 변경을 반영합니다.
 --
 -- 11/24 계약 적용 내용
@@ -181,7 +183,18 @@ CREATE TABLE menu (
   menu_type       VARCHAR(10) NOT NULL DEFAULT 'MENU' CHECK (menu_type IN ('MENU', 'OPTION')),
   parent_menu_id  BIGINT REFERENCES menu (menu_id),
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- V202611302200 (메뉴 관리 확장)
+  season_start_month SMALLINT,
+  season_end_month   SMALLINT,
+  sizes              VARCHAR(10)[] NOT NULL DEFAULT '{}',
+  temperatures       VARCHAR(10)[] NOT NULL DEFAULT '{}',
+  deleted_at         TIMESTAMPTZ,
+  CONSTRAINT ck_menu_season CHECK (
+    (season_start_month IS NULL AND season_end_month IS NULL)
+    OR (season_start_month BETWEEN 1 AND 12 AND season_end_month BETWEEN 1 AND 12)),
+  CONSTRAINT ck_menu_sizes CHECK (sizes <@ ARRAY['SMALL', 'REGULAR', 'LARGE']::VARCHAR(10)[]),
+  CONSTRAINT ck_menu_temperatures CHECK (temperatures <@ ARRAY['HOT', 'ICE']::VARCHAR(10)[])
 );
 
 COMMENT ON TABLE menu IS '메뉴와 해당 메뉴의 옵션';
@@ -197,6 +210,11 @@ COMMENT ON COLUMN menu.menu_type IS 'MENU 기본 메뉴 / OPTION 옵션';
 COMMENT ON COLUMN menu.parent_menu_id IS '옵션이면 소속 기본 메뉴. 기본 메뉴는 NULL';
 COMMENT ON COLUMN menu.created_at IS '생성 시각';
 COMMENT ON COLUMN menu.updated_at IS '수정 시각 (앱에서 갱신)';
+COMMENT ON COLUMN menu.season_start_month IS '시즌 판매 시작 월 (1~12). 시즌 메뉴가 아니면 NULL';
+COMMENT ON COLUMN menu.season_end_month IS '시즌 판매 종료 월 (1~12). 시작 월보다 작으면 해를 넘긴다 (12월~4월)';
+COMMENT ON COLUMN menu.sizes IS '판매 사이즈: SMALL / REGULAR / LARGE. 없으면 빈 배열';
+COMMENT ON COLUMN menu.temperatures IS '지원 온도: HOT / ICE. 없으면 빈 배열';
+COMMENT ON COLUMN menu.deleted_at IS '삭제 시각. NULL 이면 삭제되지 않음. 복구하면 다시 NULL';
 
 -- ----------------------------------------------------------------------
 -- supplier: 공급처
@@ -1214,3 +1232,66 @@ CREATE TABLE expense_confirmation (
 COMMENT ON TABLE expense_confirmation IS '매장·월·분류별 운영 비용 입력 확인. 행 없음은 미확인';
 COMMENT ON COLUMN expense_confirmation.month IS '한국 시간 기준월의 첫날';
 COMMENT ON COLUMN expense_confirmation.status IS 'UNCONFIRMED 미확인 / CONFIRMED 입력 확인 / NOT_APPLICABLE 해당 없음';
+
+-- ----------------------------------------------------------------------
+-- menu_category · menu_price_history: 메뉴 카테고리 · 판매가 변경 기록 (V202611302200)
+--   menu.category 는 그대로 이름이다. menu_category 는 그 이름의 상위 분류 · 시즌 여부를 담는다
+-- ----------------------------------------------------------------------
+CREATE TABLE menu_category (
+  menu_category_id  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  store_id          BIGINT NOT NULL REFERENCES store (store_id),
+  name              VARCHAR(50) NOT NULL,
+  menu_group        VARCHAR(10) NOT NULL CHECK (menu_group IN ('DRINK', 'FOOD')),
+  seasonal          BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 같은 매장에서 대소문자만 다른 이름도 막는다
+CREATE UNIQUE INDEX uq_menu_category_store_name ON menu_category (store_id, lower(name));
+
+COMMENT ON TABLE menu_category IS '매장의 메뉴 카테고리 (menu.category 이름의 상위 분류 · 시즌 여부)';
+COMMENT ON COLUMN menu_category.menu_category_id IS '메뉴 카테고리 ID';
+COMMENT ON COLUMN menu_category.store_id IS '매장';
+COMMENT ON COLUMN menu_category.name IS '카테고리 이름. menu.category 와 같은 값';
+COMMENT ON COLUMN menu_category.menu_group IS 'DRINK 음료 / FOOD 푸드';
+COMMENT ON COLUMN menu_category.seasonal IS '시즌 카테고리면 메뉴마다 판매 시작 · 종료 월이 필요하다';
+COMMENT ON COLUMN menu_category.created_at IS '생성 시각';
+COMMENT ON COLUMN menu_category.updated_at IS '수정 시각 (앱에서 갱신)';
+
+CREATE TABLE menu_price_history (
+  menu_price_history_id  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  store_id               BIGINT NOT NULL REFERENCES store (store_id),
+  menu_id                BIGINT NOT NULL REFERENCES menu (menu_id),
+  before_price           DECIMAL(19,2) NOT NULL,
+  after_price            DECIMAL(19,2) NOT NULL,
+  changed_at             TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX ix_menu_price_history_menu ON menu_price_history (menu_id, changed_at DESC);
+
+COMMENT ON TABLE menu_price_history IS '메뉴 판매가 변경 기록 (앱에서 바꾼 것만)';
+COMMENT ON COLUMN menu_price_history.menu_price_history_id IS '가격 변경 기록 ID';
+COMMENT ON COLUMN menu_price_history.store_id IS '매장. 부모 행과 같은 값 (매장 분리 확인용, docs/rules/db.md#매장-분리)';
+COMMENT ON COLUMN menu_price_history.menu_id IS '기본 메뉴';
+COMMENT ON COLUMN menu_price_history.before_price IS '바꾸기 전 판매가 (원)';
+COMMENT ON COLUMN menu_price_history.after_price IS '바꾼 뒤 판매가 (원)';
+COMMENT ON COLUMN menu_price_history.changed_at IS '바꾼 시각';
+
+-- ----------------------------------------------------------------------
+-- menu_setting: 매장별 메뉴 설정 (V202611302300, #133)
+-- ----------------------------------------------------------------------
+CREATE TABLE menu_setting (
+  menu_setting_id   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  store_id          BIGINT NOT NULL UNIQUE REFERENCES store (store_id),
+  target_cost_rate  DECIMAL(5,2) NOT NULL CHECK (target_cost_rate > 0 AND target_cost_rate <= 100),
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+COMMENT ON TABLE menu_setting IS '매장별 메뉴 설정 (매장당 한 행)';
+COMMENT ON COLUMN menu_setting.menu_setting_id IS '메뉴 설정 ID';
+COMMENT ON COLUMN menu_setting.store_id IS '매장 (매장당 하나)';
+COMMENT ON COLUMN menu_setting.target_cost_rate IS '목표 원가율 % (0 초과 100 이하, 소수 둘째 자리). 신메뉴 추천 판매가 계산에 쓴다';
+COMMENT ON COLUMN menu_setting.created_at IS '생성 시각';
+COMMENT ON COLUMN menu_setting.updated_at IS '수정 시각 (앱에서 갱신)';

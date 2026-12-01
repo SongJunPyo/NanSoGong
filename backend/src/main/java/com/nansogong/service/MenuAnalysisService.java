@@ -4,10 +4,12 @@ import com.nansogong.dto.MenuAnalysisResponse;
 import com.nansogong.dto.SalesMenuSales;
 import com.nansogong.exception.MenuAnalysisException;
 import com.nansogong.model.Menu;
+import com.nansogong.model.MenuGroup;
 import com.nansogong.model.MenuSaleStatus;
 import com.nansogong.model.MenuType;
 import com.nansogong.model.PosMappingStatus;
 import com.nansogong.model.PosMenuMapping;
+import com.nansogong.repository.MenuCategoryRepository;
 import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.PosMenuMappingRepository;
 import lombok.RequiredArgsConstructor;
@@ -25,6 +27,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -51,9 +54,10 @@ public class MenuAnalysisService {
     private final MenuService menuService;
     private final MenuRepository menuRepository;
     private final PosMenuMappingRepository posMenuMappingRepository;
+    private final MenuCategoryRepository categoryRepository;
 
     @Transactional(readOnly = true)
-    public MenuAnalysisResponse analyze(Long memberId, Long storeId, LocalDate from, LocalDate to, String category) {
+    public MenuAnalysisResponse analyze(Long memberId, Long storeId, LocalDate from, LocalDate to, String category, MenuGroup group) {
         storeService.checkOwner(memberId, storeId);
         if (from.isAfter(to)) {
             throw new MenuAnalysisException(HttpStatus.BAD_REQUEST, "INVALID_PERIOD", "시작일이 종료일보다 늦어요. 기간을 다시 골라 주세요");
@@ -83,10 +87,17 @@ public class MenuAnalysisService {
         Map<Long, Tally> now = tally(current.menus(), menuByCode);
         Map<Long, Tally> before = tally(previous.menus(), menuByCode);
 
+        // 상위 분류(음료 · 푸드)는 등록한 카테고리 이름으로 거른다 (등록하지 않은 카테고리의 메뉴는 분류로 거르면 빠진다)
+        Set<String> groupCategories = group == null ? null : categoryRepository.findByStoreIdAndGroup(storeId, group).stream()
+                .map(c -> c.getName().toLowerCase(Locale.ROOT))
+                .collect(Collectors.toSet());
+        Set<Integer> periodMonths = months(from, to);
         List<Menu> menus = menuRepository.findByStoreIdAndMenuTypeOrderByIdAsc(storeId, MenuType.MENU).stream()
-                .filter(menu -> category == null || category.equals(menu.getCategory()))
-                .filter(menu -> menu.getSaleStatus() != MenuSaleStatus.INACTIVE
-                        || now.containsKey(menu.getId()) || before.containsKey(menu.getId()))   // 비활성 메뉴는 판매가 있을 때만
+                .filter(menu -> category == null || category.equalsIgnoreCase(menu.getCategory()))   // 카테고리 이름은 대소문자를 구분하지 않는다
+                .filter(menu -> groupCategories == null
+                        || menu.getCategory() != null && groupCategories.contains(menu.getCategory().toLowerCase(Locale.ROOT)))
+                .filter(menu -> (menu.getSaleStatus() != MenuSaleStatus.INACTIVE && !menu.isDeleted())
+                        || now.containsKey(menu.getId()) || before.containsKey(menu.getId()))   // 비활성 · 삭제 메뉴는 판매가 있을 때만
                 .toList();
 
         BigDecimal totalRaw = hasCurrent
@@ -112,7 +123,9 @@ public class MenuAnalysisService {
             }
             Long quantity = hasCurrent ? t.quantity : null;
             Long previousQuantity = hasPrevious ? b.quantity : null;
-            String reason = menu.getSaleStatus() == MenuSaleStatus.INACTIVE ? "NOT_ON_SALE"
+            String reason = menu.isDeleted() ? "DELETED"
+                    : menu.getSaleStatus() == MenuSaleStatus.INACTIVE ? "NOT_ON_SALE"
+                    : !periodMonths.stream().allMatch(menu::isInSeason) ? "OFF_SEASON"
                     : !current.fullyReceived() || !previous.fullyReceived() ? "NOT_RECEIVED"
                     : b.quantity == 0 ? "NO_PREVIOUS_SALES"
                     : null;
@@ -134,10 +147,19 @@ public class MenuAnalysisService {
                 .limit(TOP)
                 .toList();
 
-        List<MenuAnalysisResponse.Unlinked> unlinked = category != null ? List.of() : unlinked(current.menus(), menuByCode);
+        List<MenuAnalysisResponse.Unlinked> unlinked = category != null || group != null ? List.of() : unlinked(current.menus(), menuByCode);
         return new MenuAnalysisResponse(from, to, previousFrom, previousTo, current.receivedFrom(), current.syncedUntil(),
                 current.fullyReceived(), previous.fullyReceived(), totalQuantity, totalRaw == null ? null : won(totalRaw),
                 rows, popular, poor, unlinked);
+    }
+
+    /** 기간에 걸친 달 (1~12). 시즌 메뉴는 이 달이 모두 판매 기간 안일 때만 인기 · 부진 대상이다 */
+    private static Set<Integer> months(LocalDate from, LocalDate to) {
+        Set<Integer> result = new HashSet<>();
+        for (LocalDate d = from.withDayOfMonth(1); !d.isAfter(to); d = d.plusMonths(1)) {
+            result.add(d.getMonthValue());
+        }
+        return result;
     }
 
     /** 앱 메뉴별 합 (같은 메뉴에 연결된 코드가 여럿이면 더한다). 연결 안 된 코드는 빠진다 */

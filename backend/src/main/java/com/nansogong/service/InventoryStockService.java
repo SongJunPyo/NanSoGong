@@ -289,7 +289,7 @@ public class InventoryStockService {
     private Instant notFuture(OffsetDateTime at, String label) {
         Instant instant = at.toInstant();
         if (instant.isAfter(Instant.now())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, label + "는 미래일 수 없습니다");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, particle(label, "은", "는") + " 미래일 수 없습니다");
         }
         return instant;
     }
@@ -303,13 +303,20 @@ public class InventoryStockService {
         InventoryStockCount latest = inventoryStockCountRepository.findFirstByItemIdOrderByCountedAtDesc(itemId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "초기 재고를 먼저 입력하세요: " + itemId));
         if (sameTimeIsConflict && at.equals(latest.getCountedAt())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, label + "가 가장 최근 기준점과 같습니다: " + latest.getCountedAt());
+            throw new ResponseStatusException(HttpStatus.CONFLICT, particle(label, "이", "가") + " 가장 최근 기준점과 같습니다: " + latest.getCountedAt());
         }
         if (!at.isAfter(latest.getCountedAt())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    label + "는 가장 최근 기준점(" + latest.getCountType() + " " + latest.getCountedAt() + ") 이후여야 합니다");
+                    particle(label, "은", "는") + " 가장 최근 기준점(" + latest.getCountType() + " " + latest.getCountedAt() + ") 이후여야 합니다");
         }
         return latest;
+    }
+
+    /** 받침 유무에 맞는 조사를 붙인다 (발생 시각은 · 실사 일시는) */
+    private static String particle(String word, String withFinal, String withoutFinal) {
+        char last = word.charAt(word.length() - 1);
+        boolean hasFinal = last >= '가' && last <= '힣' && (last - '가') % 28 != 0;
+        return word + (hasFinal ? withFinal : withoutFinal);
     }
 
     private BigDecimal changeBetween(Long itemId, Instant after, Instant upTo) {

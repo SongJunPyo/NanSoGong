@@ -1,78 +1,117 @@
 import { useRef, useState } from 'react'
-import { Plus, Pencil, Trash2 } from 'lucide-react'
+import { Pencil, Plus } from 'lucide-react'
 import { Card, H2, Pill } from '@/components/common/ui'
 import { Sheet } from '@/components/ui/sheet'
-import { Modal } from '@/components/ui/modal'
 import { ButtonLoading } from '@/components/ui/loading'
 import { toast } from '@/components/ui/toast'
-import { useMenuActions } from '@/features/menu/queries'
-import { previewOptions, recipeUnit, validateOption } from '@/features/menu/menuLogic'
+import { useMenuActions, useRecipe, useRecipes } from '@/features/menu/queries'
+import { previewOptions, recipeRowsFromResponse, sameRecipe, toRecipeItems, unitLabel, validateRecipeRows } from '@/features/menu/menuModel'
 import { won } from '@/lib/format'
 import { MenuPriceField, MenuSelect, MenuTextField } from './MenuFields'
 import RecipeEditor from './RecipeEditor'
-import { newId } from '@/utils/id'
 
-export default function MenuOptions({ workspace }) {
-  const [editing, setEditing] = useState(null)
-  const [deleting, setDeleting] = useState(null)
+const OPTION_STATE = { ON_SALE: { label: '사용 중', tone: 'ok' }, SOLD_OUT: { label: '품절', tone: 'amber' }, INACTIVE: { label: '사용 중지', tone: 'gray' } }
+
+/** 옵션 추가 · 수정 폼. 옵션 정보를 저장한 뒤 레시피(기본 대비 증감량)가 바뀌었으면 이어서 저장한다 */
+function OptionForm({ menu, option, initialRows, onDone }) {
+  const [name, setName] = useState(option?.name ?? '')
+  const [price, setPrice] = useState(option ? Number(option.price) : 0)
+  const [rows, setRows] = useState(initialRows)
+  const [optionId, setOptionId] = useState(option?.id ?? null)
   const [error, setError] = useState('')
-  const [menuId, setMenuId] = useState('americano-hot')
-  const [selected, setSelected] = useState([])
-  const [operationId, setOperationId] = useState('')
   const lock = useRef(false)
   const action = useMenuActions()
-  const options = workspace.options.filter((option) => !option.deletedAt)
-  const menus = workspace.menus.filter((menu) => !menu.deletedAt)
-  const menu = menus.find((entry) => entry.id === menuId) ?? menus[0]
-  const applicable = options.filter((option) => !option.needsConfirmation && option.menuIds.includes(menu?.id))
-  const preview = menu ? previewOptions(menu, applicable.filter((option) => selected.includes(option.id))) : null
-  const edit = (option) => { setEditing(structuredClone(option ?? { name: '', code: '', price: 0, menuIds: [], recipe: [] })); setError(''); setOperationId(newId()) }
-  const update = (changes) => setEditing((current) => ({ ...current, ...changes }))
   const save = async (event) => {
     event.preventDefault()
     if (lock.current) return
-    const message = validateOption(editing, workspace)
+    const changed = !sameRecipe(rows, initialRows)
+    const message = !name.trim() ? '옵션명을 입력해 주세요.' : price === '' || !Number.isSafeInteger(Number(price)) || Number(price) < 0 ? '추가 금액은 0 이상의 정수로 입력해 주세요.' : changed ? validateRecipeRows(rows, { delta: true }) : ''
     if (message) { setError(message); return }
     lock.current = true; setError('')
-    try { await action.mutateAsync({ type: 'SAVE_OPTION', payload: editing, operationId }); setEditing(null); toast('옵션을 저장했어요.') }
-    catch (err) { setError(err.message) }
+    let savedId = optionId
+    try {
+      const body = { name: name.trim(), price: Number(price) }
+      const saved = await action.mutateAsync((api, storeId) => savedId ? api.updateOption(storeId, menu.id, savedId, body) : api.createOption(storeId, menu.id, body))
+      savedId = saved.id
+      setOptionId(saved.id)
+      if (changed) {
+        try { await action.mutateAsync((api, storeId) => api.saveRecipe(storeId, savedId, { items: toRecipeItems(rows) })) }
+        catch (err) { setError('옵션은 저장했어요. 레시피는 저장하지 못했어요: ' + err.message); return }
+      }
+      toast('옵션을 저장했어요.')
+      onDone()
+    } catch (err) { setError(err.message) }
     finally { lock.current = false }
   }
   return (
+    <form onSubmit={save} noValidate className="flex flex-col gap-4 pb-3">
+      <p className="text-caption text-ink-sub">기본 메뉴: <strong className="text-ink">{menu.name}</strong></p>
+      <div className="grid grid-cols-2 gap-3"><MenuTextField label="옵션명" value={name} maxLength={100} onChange={(event) => setName(event.target.value)} placeholder="예: 샷 추가" /><MenuPriceField label="추가 금액" value={price} onChange={setPrice} /></div>
+      <h3 className="text-label font-bold text-ink">레시피 변경 (기본 레시피 대비)</h3>
+      <RecipeEditor delta rows={rows} onChange={setRows} />
+      <p className="text-caption text-ink-sub">재료를 모두 지우고 저장하면 이 옵션은 재료를 바꾸지 않아요.</p>
+      {error && <p role="alert" className="text-caption text-danger">{error}</p>}
+      <div className="grid grid-cols-2 gap-2"><button type="button" disabled={action.isPending} onClick={onDone} className="rounded-input border border-line text-label font-bold text-ink">취소</button><ButtonLoading type="submit" loading={action.isPending} loadingText="저장 중...">옵션 저장</ButtonLoading></div>
+    </form>
+  )
+}
+
+/** 옵션 관리: 기본 메뉴마다 옵션 · 옵션 레시피를 관리한다. 옵션은 지우지 않고 사용 중지한다 */
+export default function MenuOptions({ menus }) {
+  const [menuId, setMenuId] = useState(menus[0]?.id ?? null)
+  const [selected, setSelected] = useState([])
+  const [editing, setEditing] = useState(null)        // { option } 수정 · { option: null } 추가
+  const [error, setError] = useState('')
+  const action = useMenuActions()
+  const menu = menus.find((entry) => entry.id === menuId) ?? menus[0]
+  const options = menu?.options ?? []
+  const base = useRecipe(menu?.id)
+  const optionRecipes = useRecipes(options.map((option) => option.id))
+  const rowsOf = (index) => optionRecipes[index]?.data ? recipeRowsFromResponse(optionRecipes[index].data) : null
+  const loadingRecipes = base.isPending || optionRecipes.some((entry) => entry.isPending)
+  const chosen = options.map((option, index) => ({ ...option, rows: rowsOf(index) ?? [] })).filter((option) => selected.includes(option.id))
+  const preview = menu && base.data ? previewOptions(menu, recipeRowsFromResponse(base.data), chosen) : null
+  const toggleUse = async (option) => {
+    setError('')
+    try {
+      await action.mutateAsync((api, storeId) => api.changeSaleStatus(storeId, option.id, option.saleStatus === 'INACTIVE' ? 'ON_SALE' : 'INACTIVE'))
+      toast(option.saleStatus === 'INACTIVE' ? '옵션을 다시 사용해요.' : '옵션 사용을 중지했어요.')
+    } catch (err) { setError(err.message) }
+  }
+  if (!menu) return <Card tone="line"><p className="text-label text-ink-sub">옵션을 붙일 메뉴가 없어요. 메뉴를 먼저 추가해 주세요.</p></Card>
+  const editingIndex = editing?.option ? options.findIndex((option) => option.id === editing.option.id) : -1
+
+  return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-3"><div><H2>옵션 관리</H2><p className="mt-1 text-caption text-ink-sub">옵션 금액·적용 메뉴·레시피 증감량을 함께 관리해요.</p></div><button type="button" onClick={() => edit()} className="inline-flex min-h-11 items-center gap-1 rounded-input bg-woori-deep px-4 text-label font-bold text-white"><Plus size={16} aria-hidden="true" />옵션 추가</button></div>
-      <div className="grid gap-3 md:grid-cols-2">
-        {options.map((option) => <Card key={option.id} tone="line" gap="gap-3" pad="p-4">
-          <div className="flex items-start justify-between gap-2"><div><p className="text-caption text-ink-sub">{option.code}</p><h3 className="mt-1 text-body font-bold text-ink">{option.name}</h3></div><p className="num text-body font-bold text-woori-blue">{won(option.price, true)}원</p></div>
-          <p className="text-caption text-ink-sub">{option.menuIds.length ? option.menuIds.map((id) => workspace.menus.find((entry) => entry.id === id)?.posCode ?? '미연결 메뉴').join(' · ') : option.targetNote}</p>
-          {option.needsConfirmation && <Pill tone="amber">적용 대상 확인 필요</Pill>}
-          <div className="rounded-input bg-surface-muted p-3 text-caption text-ink">{option.recipe.map((row, index) => <p key={index}>{row.name} {won(row.quantity, true)}{recipeUnit(row.unit)}</p>)}</div>
-          <div className="flex justify-end gap-2"><button type="button" aria-label={option.name + ' 옵션 수정'} onClick={() => edit(option)} className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-line px-3 py-2 text-caption text-ink"><Pencil size={13} />수정</button><button type="button" aria-label={option.name + ' 옵션 삭제'} onClick={() => { setDeleting(option); setError('') }} className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-line px-3 py-2 text-caption text-danger"><Trash2 size={13} />삭제</button></div>
-        </Card>)}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0 flex-1"><H2>옵션 관리</H2><p className="mt-1 text-caption text-ink-sub">옵션은 메뉴마다 따로 있어요. 추가 금액과 레시피 증감량을 함께 관리해요.</p></div>
+        <button type="button" disabled={loadingRecipes} onClick={() => { setEditing({ option: null }); setError('') }} className="inline-flex min-h-11 items-center gap-1 rounded-input bg-woori-deep px-4 text-label font-bold text-white disabled:opacity-50"><Plus size={16} aria-hidden="true" />옵션 추가</button>
       </div>
+      <div className="max-w-sm"><MenuSelect label="기본 메뉴" value={menu.id} onChange={(event) => { setMenuId(Number(event.target.value)); setSelected([]) }}>{menus.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</MenuSelect></div>
+      {error && <p role="alert" className="text-caption text-danger">{error}</p>}
+      {options.length === 0 ? <Card tone="line"><p className="text-label text-ink-sub">이 메뉴에는 옵션이 없어요.</p></Card> : <div className="grid gap-3 md:grid-cols-2">
+        {options.map((option, index) => {
+          const rows = rowsOf(index)
+          const state = OPTION_STATE[option.saleStatus] ?? OPTION_STATE.ON_SALE
+          return <Card key={option.id} tone="line" gap="gap-3" pad="p-4">
+            <div className="flex items-start justify-between gap-2"><div><h3 className="text-body font-bold text-ink">{option.name}</h3><div className="mt-1 flex flex-wrap gap-1.5"><Pill tone={state.tone}>{state.label}</Pill><Pill tone="gray">{option.posConnected ? 'POS 연결됨' : 'POS 미연결'}</Pill></div></div><p className="num text-body font-bold text-woori-blue">{won(Number(option.price), true)}원</p></div>
+            <div className="rounded-input bg-surface-muted p-3 text-caption text-ink">{optionRecipes[index]?.error ? <span className="text-danger">{optionRecipes[index].error.message}</span> : rows === null ? '레시피를 불러오고 있어요…' : rows.length ? rows.map((row) => <p key={row.itemId}>{row.name} {won(row.quantity, true)}{unitLabel(row.unit)}</p>) : '재료 변화 없음'}</div>
+            <div className="flex justify-end gap-2"><button type="button" disabled={rows === null} aria-label={option.name + ' 옵션 수정'} onClick={() => { setEditing({ option }); setError('') }} className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-line px-3 py-2 text-caption text-ink disabled:opacity-50"><Pencil size={13} aria-hidden="true" />수정</button><button type="button" disabled={action.isPending} onClick={() => toggleUse(option)} className="inline-flex min-h-11 items-center rounded-lg border border-line px-3 py-2 text-caption text-ink">{option.saleStatus === 'INACTIVE' ? '다시 사용' : '사용 중지'}</button></div>
+          </Card>
+        })}
+      </div>}
       <Card tone="line" gap="gap-4" pad="p-4 sm:p-5">
         <H2>옵션 적용 미리보기</H2>
-        {menu ? <>
-          <MenuSelect label="기본 메뉴" value={menu.id} onChange={(event) => { setMenuId(event.target.value); setSelected([]) }}>{menus.map((entry) => <option key={entry.id} value={entry.id}>{entry.name} · {entry.posCode ?? 'POS 미연결'}</option>)}</MenuSelect>
-          <div className="flex flex-wrap gap-3">{applicable.length ? applicable.map((option) => <label key={option.id} className="flex min-h-11 items-center gap-2 text-label text-ink"><input type="checkbox" checked={selected.includes(option.id)} onChange={() => setSelected((current) => current.includes(option.id) ? current.filter((id) => id !== option.id) : [...current, option.id])} className="accent-woori-deep" />{option.name} (+{won(option.price)}원)</label>) : <p className="text-caption text-ink-sub">적용 대상이 확인된 옵션이 없어요.</p>}</div>
+        <div className="flex flex-wrap gap-3">{options.filter((option) => option.saleStatus !== 'INACTIVE').map((option) => <label key={option.id} className="flex min-h-11 items-center gap-2 text-label text-ink"><input type="checkbox" checked={selected.includes(option.id)} onChange={() => setSelected((current) => current.includes(option.id) ? current.filter((id) => id !== option.id) : [...current, option.id])} className="accent-woori-deep" />{option.name} (+{won(Number(option.price))}원)</label>)}{!options.some((option) => option.saleStatus !== 'INACTIVE') && <p className="text-caption text-ink-sub">사용 중인 옵션이 없어요.</p>}</div>
+        {base.error ? <p role="alert" className="text-caption text-danger">{base.error.message}</p> : !preview ? <p className="text-caption text-ink-sub">레시피를 불러오고 있어요…</p> : <>
           <div className="flex items-center justify-between rounded-input bg-woori-tint p-4"><span className="text-label text-ink-sub">기본 메뉴 + 선택 옵션</span><strong className="num text-xl text-woori-deep">{won(preview.price)}원</strong></div>
-          {preview.error ? <p role="alert" className="text-caption text-danger">{preview.error}</p> : <div className="flex flex-wrap gap-2">{preview.recipe.map((row, index) => <span key={index} className="rounded-lg bg-surface-muted px-3 py-2 text-caption text-ink">{row.name} {won(row.quantity)}{recipeUnit(row.unit)}</span>)}</div>}
-        </> : <p className="text-caption text-ink-sub">미리 볼 메뉴가 없어요.</p>}
+          {preview.error ? <p role="alert" className="text-caption text-danger">{preview.error}</p> : <div className="flex flex-wrap gap-2">{preview.rows.map((row) => <span key={row.itemId} className="rounded-lg bg-surface-muted px-3 py-2 text-caption text-ink">{row.name} {won(row.quantity)}{unitLabel(row.unit)}</span>)}{!preview.rows.length && <p className="text-caption text-ink-sub">기본 메뉴에 레시피가 없어요.</p>}</div>}
+          <p className="text-caption text-ink-sub">모든 주문에 쓰는 재료만 더해 보여 줘요. 포장 · 매장 전용 재료는 빠져요.</p>
+        </>}
       </Card>
-      <Sheet open={Boolean(editing)} onOpenChange={(open) => { if (!open && !action.isPending) setEditing(null) }} title={editing?.id ? '옵션 수정' : '옵션 추가'} description="한 옵션을 여러 메뉴에 연결할 수 있어요.">
-        {editing && <form onSubmit={save} noValidate className="flex flex-col gap-4 pb-3">
-          <MenuTextField label="옵션명" value={editing.name} onChange={(event) => update({ name: event.target.value })} />
-          <div className="grid grid-cols-2 gap-3"><MenuTextField label="옵션 코드" value={editing.code} readOnly={Boolean(editing.id)} onChange={(event) => update({ code: event.target.value })} /><MenuPriceField label="추가 금액" value={editing.price} onChange={(price) => update({ price })} /></div>
-          <fieldset><legend className="mb-2 text-caption font-bold text-ink">적용 메뉴 (복수 선택)</legend><div className="grid max-h-52 gap-2 overflow-y-auto rounded-input border border-line p-3">{workspace.menus.filter((entry) => !entry.deletedAt || editing.menuIds.includes(entry.id)).map((entry) => <label key={entry.id} className="flex min-h-11 items-center gap-2 text-caption text-ink"><input type="checkbox" checked={editing.menuIds.includes(entry.id)} onChange={() => update({ menuIds: editing.menuIds.includes(entry.id) ? editing.menuIds.filter((id) => id !== entry.id) : [...editing.menuIds, entry.id] })} className="accent-woori-deep" />{entry.posCode ?? '미연결'} · {entry.name}{entry.deletedAt ? ' (삭제됨 · 연결 해제 필요)' : ''}</label>)}</div></fieldset>
-          <h3 className="text-label font-bold text-ink">레시피 변경</h3><RecipeEditor delta recipe={editing.recipe} onChange={(recipe) => update({ recipe })} />
-          {error && <p role="alert" className="text-caption text-danger">{error}</p>}
-          <div className="grid grid-cols-2 gap-2"><button type="button" disabled={action.isPending} onClick={() => setEditing(null)} className="rounded-input border border-line text-label font-bold text-ink">취소</button><ButtonLoading type="submit" loading={action.isPending} loadingText="저장 중...">옵션 저장</ButtonLoading></div>
-        </form>}
+      <Sheet open={Boolean(editing)} onOpenChange={(open) => { if (!open && !action.isPending) setEditing(null) }} title={editing?.option ? '옵션 수정' : '옵션 추가'} description="옵션 금액과 기본 레시피 대비 재료 증감량을 입력해 주세요.">
+        {editing && <OptionForm key={editing.option?.id ?? 'new'} menu={menu} option={editing.option} initialRows={editingIndex >= 0 ? rowsOf(editingIndex) ?? [] : []} onDone={() => setEditing(null)} />}
       </Sheet>
-      <Modal open={Boolean(deleting)} onOpenChange={(open) => { if (!open) setDeleting(null) }} title="옵션 삭제" description={(deleting?.name ?? '') + ' 옵션을 목록에서 삭제할까요? 기존 메뉴 레시피는 변경되지 않아요.'} confirmLabel="삭제" confirmLoading={action.isPending} tone="danger" onConfirm={async () => {
-        try { await action.mutateAsync({ type: 'DELETE_OPTION', payload: { id: deleting.id } }); setDeleting(null); toast('옵션을 삭제했어요.') }
-        catch (err) { setError(err.message) }
-      }}>{error && !editing && <p role="alert" className="text-caption text-danger">{error}</p>}</Modal>
     </div>
   )
 }
