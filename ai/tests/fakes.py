@@ -3,7 +3,7 @@
 from decimal import Decimal
 
 from app.models.job import JobReport
-from app.models.new_menu import MenuSuggestContext, NewMenuDraft
+from app.models.new_menu import MenuSuggestContext, NewMenuDraft, TrendResult
 from app.models.recipe import (
     ContextItem,
     ContextMenu,
@@ -68,6 +68,9 @@ class FakeSpring:
         self._validations = list(validations)
         self.context_calls: list[str] = []          # 어느 맥락 API 를 불렀는지
         self.validated: list[RecipeDraft] = []
+        # 트렌드 조회에 돌려줄 답. 예외를 넣으면 조회할 때 던진다. 받은 검색어는 trend_requests 에 기록한다
+        self.trends: TrendResult | Exception = TrendResult(available=False, reason="NOT_CONFIGURED")
+        self.trend_requests: list[list[str]] = []
         self.saved: list[SuggestionSave] = []
         self.reports: list[tuple[int, JobReport]] = []
         self.report_errors: list[Exception] = []
@@ -80,6 +83,12 @@ class FakeSpring:
         # 레시피 맥락(RecipeContext)을 넣어도 신메뉴 맥락 모양으로 돌려준다 (더 오는 칸은 비어 있음)
         self.context_calls.append("menu-suggest-context")
         return MenuSuggestContext.model_validate(self._context.model_dump())
+
+    def get_trends(self, job_id: int, keywords: list[str]) -> TrendResult:
+        self.trend_requests.append(keywords)
+        if isinstance(self.trends, Exception):
+            raise self.trends
+        return self.trends
 
     def validate_recipe(self, job_id: int, draft: RecipeDraft) -> RecipeValidation:
         self.validated.append(draft)

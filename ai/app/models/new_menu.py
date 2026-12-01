@@ -4,13 +4,13 @@
 레시피 초안 맥락(RecipeContext)에 메뉴 분류 · 판매 상태, 판매 분석, 부족한 자료 코드가 더해진 모양이다.
 - 모르는 값은 null 이다. 0 과 다르다 (판매 0 과 판매를 받지 못함을 구분한다)
 - Java 가 더 주는 칸(menus.price · recipe)은 받지 않는다 (가격은 LLM 에 보내지 않는다)
-- sales 는 근거(evidence.sales)로 그대로 다시 보낼 값이다 (보내는 단계는 아직 없다). 받은 숫자가 문자열로 바뀌지 않게 Decimal 을 쓰지 않는다
+- sales 는 근거(evidence.sales)로 그대로 다시 보낸다. 받은 숫자가 문자열로 바뀌지 않게 Decimal 을 쓰지 않는다
 """
 
 from datetime import date
 from typing import Annotated
 
-from pydantic import Field, StringConstraints
+from pydantic import ConfigDict, Field, StringConstraints
 
 from app.models.base import CamelModel
 from app.models.recipe import ContextMenu, RecipeContext, RecipeDraft
@@ -48,6 +48,24 @@ class MenuSuggestContext(RecipeContext):
     sales: SalesSummary | None = None           # 받은 날이 하나도 없으면 null
     # 부족한 자료 코드: SALES_NOT_RECEIVED · SALES_PARTIAL · MISSING_UNIT_COST · STOCK_NOT_PROVIDED
     data_gaps: list[str] = []
+
+
+class TrendRequest(CamelModel):
+    """POST /internal/ai-jobs/{jobId}/trends 요청. 검색어 1 ~ 5개, 각 1 ~ 100자, 서로 다른 값 (어기면 Spring 400)."""
+
+    keywords: list[str]
+
+
+class TrendResult(CamelModel):
+    """위 API 응답: 검색어마다 최근 12주 주별 상대 검색 관심도(0 ~ 100).
+
+    Python 은 available(조회됐는지)만 읽는다. 나머지 칸(reason · source · mock · fetchedAt · 기간 · results)은
+    받은 그대로 두었다가 근거(evidence.trends)로 다시 보낸다. 그래서 칸을 따로 정의하지 않고 모두 받아 둔다 (extra="allow").
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    available: bool
 
 
 class NewMenuDraft(RecipeDraft):

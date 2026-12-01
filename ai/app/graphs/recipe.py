@@ -4,6 +4,7 @@
       └→ load_context → generate_draft ─(초안 형식 오류)─────────────────→ END  GENERATION_FAILED
                             │          ─(신메뉴: 매장 품목 부족)─────────→ END  INSUFFICIENT_DATA
                             └→ validate ─(통과)───────────────────→ save → END  SAVED
+                                 ↑   │  (신메뉴는 통과 → fetch_trends → save)
                                  ↑   ├─(실패, 수정 2회 미만)→ revise ┐
                                  └───┼───────────────────────────────┘ (revise 도 형식 오류면 END)
                                      └─(실패, 수정 2회 다 씀)→ give_up → END  VALIDATION_FAILED
@@ -16,8 +17,11 @@
   (기존 메뉴와 이름이 겹치면 바꿔야 하므로). Spring 검증 뒤 이름 중복 · 새 재료 개수 · 매장 재료 사용을 Python 이 더 본다.
   계절 판단 기준 날짜는 load_context 에서 한 번 정해 수정 단계도 같은 날짜를 쓴다.
   신메뉴 후보는 분류 · 추천 이유 · 검색어까지 낸다 (NewMenuDraft). 분류 · 검색어는 코드가 정리하고, 검증에는 이름 · 재료만 보낸다.
+  검증을 통과하면 검색어로 트렌드를 조회해 근거(evidence)에 붙인다. 트렌드를 못 받아도 추천은 저장한다.
+  근거의 숫자(판매 분석 · 트렌드 · 검증 결과)는 Spring 이 준 값을 그대로 옮긴다. LLM 이 만들지 않는다.
 """
 
+import logging
 from datetime import UTC, date, datetime, timedelta, timezone
 from enum import StrEnum
 from typing import Any, Protocol, TypedDict
@@ -40,6 +44,8 @@ from app.models.suggestion import SuggestionSave
 from app.prompts import render
 from app.tracing import TRACE_ID_KEY
 
+logger = logging.getLogger(__name__)
+
 MAX_REVISIONS = 2
 MIN_ITEMS = 3                                   # 신메뉴: 매장 품목이 이보다 적으면 추천하지 않고 품목 등록을 안내한다
 MAX_NEW_ITEMS = 2                               # 신메뉴: 매장에 없는 새 재료는 2개까지 (UF-16 기존 재료 우선)
@@ -48,7 +54,7 @@ KEYWORD_MAX_LENGTH = 100                        # 신메뉴: 검색어 하나의
 REASON_MAX_LENGTH = 500                         # 신메뉴: 추천 이유가 이보다 길면 자른다 (길다고 작업을 실패시키지 않는다)
 KST = timezone(timedelta(hours=9))              # 신메뉴 기준 날짜용. 한국은 서머타임이 없어 고정 +9 로 충분하다
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "recipe-draft/7"                # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트
+GRAPH_VERSION = "recipe-draft/8"                # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동)
 
 
 class RecipeOutcome(StrEnum):
@@ -75,6 +81,7 @@ class RecipeState(TypedDict, total=False):
     base_date: str                              # 신메뉴: 계절 판단 기준 날짜 (한국, ISO). 작업 시작 때 한 번 정한다
     draft: dict[str, Any]
     validation: dict[str, Any]
+    trends: dict[str, Any] | None               # 신메뉴: 트렌드 응답 그대로. 조회하지 않았거나 못 받았으면 None
     revisions: int
     outcome: str
     suggestion_id: int
@@ -139,6 +146,34 @@ def new_menu_problems(draft: RecipeDraft, validation: RecipeValidation, context:
     if all(check.reason == RecipeReason.NEW_ITEM for check in validation.lines):
         problems.append(NO_STORE_ITEM)
     return problems
+
+
+def new_menu_evidence(state: RecipeState) -> dict[str, Any]:
+    """신메뉴 제안의 근거 중 검증 결과에 더하는 칸 (contracts/new-menu/suggestion.request.json 의 evidence).
+
+    전부 상태에 있는 값(맥락 · 초안 · 검증 · 트렌드)을 옮겨 적는다. LLM 이 쓴 글은 여기에 없다.
+    """
+    context = state["context"]
+    item_names = {item["itemId"]: item["name"] for item in context["items"]}
+    # 검증 결과 줄은 초안 줄과 같은 순서 · 같은 개수로 온다 (#35 계약). 개수가 다르면 틀린 근거를 저장하지 않고 오류로 멈춘다
+    lines = list(zip(state["draft"]["lines"], state["validation"]["lines"], strict=True))
+    return {
+        # 이름 없이 적은 재료도 Spring 이 매장 품목으로 찾아 주므로, 품목 번호는 검증 결과에서 읽는다
+        "usedItems": [
+            {"itemId": check["itemId"], "itemName": item_names.get(check["itemId"], line["itemName"])}
+            for line, check in lines if check["itemId"] is not None
+        ],
+        "newItems": [
+            {"itemName": line["itemName"], "quantity": line["quantity"], "unit": line["unit"]}
+            for line, check in lines if check["reason"] == RecipeReason.NEW_ITEM
+        ],
+        "sales": context.get("sales"),
+        "stock": None,                              # 재고 수량은 아직 맥락에 없다 (STOCK_NOT_PROVIDED)
+        "trends": state.get("trends"),
+        "dataGaps": context.get("dataGaps", []),
+        "baseDate": state.get("base_date"),
+        "focus": state.get("focus") or None,        # 공백뿐이라 ""가 된 값도 null 로
+    }
 
 
 def tidy_candidate(draft: NewMenuDraft, context: MenuSuggestContext) -> NewMenuDraft:
@@ -336,7 +371,21 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         )
         return {**update, "revisions": state["revisions"] + 1}
 
+    def fetch_trends(state: RecipeState) -> dict:
+        """신메뉴: 후보의 검색어로 트렌드를 조회한다. 못 받아도 추천은 계속한다 (트렌드는 있으면 좋은 근거일 뿐)."""
+        keywords = state["draft"].get("keywords") or []
+        if not keywords:
+            return {"trends": None}                 # Spring 은 검색어 0개를 400 으로 거절한다 → 부르지 않는다
+        try:
+            trends = spring.get_trends(state["job_id"], keywords)
+        except Exception as exc:                    # 어떤 오류든 이미 만든 후보를 버리지 않는다
+            # 요청 · 응답 본문은 로그에 넣지 않는다 (오류 종류만)
+            logger.warning("작업 %s: 트렌드 조회 실패(%s), 트렌드 없이 저장한다", state["job_id"], type(exc).__name__)
+            return {"trends": None}
+        return {"trends": trends.model_dump(mode="json")}
+
     def save(state: RecipeState, config: RunnableConfig) -> dict:
+        new_menu = state.get("menu_name") is None
         draft = RecipeDraft.model_validate(state["draft"])
         # 워커가 넣어 준 이번 실행의 LangSmith 루트 실행 ID (추적을 끄면 없음). 제안과 추적을 잇는다
         trace_id = config.get("configurable", {}).get(TRACE_ID_KEY)
@@ -345,18 +394,17 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
             graph_version=GRAPH_VERSION,
             revisions=state["revisions"],
             generated_at=datetime.now(UTC),
-            base_date=state.get("base_date"),
-            focus=state.get("focus") or None,       # 공백뿐이라 ""가 된 값도 null 로
         )
         saved = spring.save_suggestion(
             state["job_id"],
             SuggestionSave(
                 workflow_key=state["workflow_key"],
                 suggestion_type="MENU",
-                title=f"{draft.menu_name} 레시피 초안" if state.get("menu_name") is not None else f"신메뉴 추천: {draft.menu_name}",
+                title=f"신메뉴 추천: {draft.menu_name}" if new_menu else f"{draft.menu_name} 레시피 초안",
                 summary=draft.description,
                 payload=state["draft"],
-                evidence=state["validation"],
+                # 검증 결과 칸은 두 모드가 같은 모양이다 (#78 비교용). 신메뉴는 근거 칸을 더한다
+                evidence={**state["validation"], **new_menu_evidence(state)} if new_menu else state["validation"],
                 generation_context=context.model_dump(mode="json"),
                 langsmith_trace_id=trace_id,
             ),
@@ -377,7 +425,7 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
 
     def after_validate(state: RecipeState) -> str:
         if state["validation"]["valid"]:
-            return "save"
+            return "fetch_trends" if state.get("menu_name") is None else "save"
         if state["revisions"] >= MAX_REVISIONS:
             return "give_up"
         return "revise"
@@ -387,13 +435,15 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
     builder.add_node("generate_draft", generate_draft)
     builder.add_node("validate", validate)
     builder.add_node("revise", revise)
+    builder.add_node("fetch_trends", fetch_trends)
     builder.add_node("save", save)
     builder.add_node("give_up", give_up)
 
     builder.add_conditional_edges(START, skip_if_done, [ENTRY_NODE, END])
     builder.add_edge(ENTRY_NODE, "generate_draft")
     builder.add_conditional_edges("generate_draft", stop_if_finished, ["validate", END])
-    builder.add_conditional_edges("validate", after_validate, ["save", "revise", "give_up"])
+    builder.add_conditional_edges("validate", after_validate, ["fetch_trends", "save", "revise", "give_up"])
+    builder.add_edge("fetch_trends", "save")
     builder.add_conditional_edges("revise", stop_if_finished, ["validate", END])
     builder.add_edge("save", END)
     builder.add_edge("give_up", END)

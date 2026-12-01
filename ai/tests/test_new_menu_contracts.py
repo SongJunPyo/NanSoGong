@@ -3,13 +3,27 @@
 예시는 저장소 맨 위 contracts/new-menu/ 에 있고, Java NewMenuContractTest 도 같은 파일을 읽는다.
 - job.input.json          Spring → Python POST /jobs 의 input
 - context.response.json   GET .../menu-suggest-context 응답
+- trends.*.json           POST .../trends 요청 · 응답 (조회됨 · 조회 못 함)
+- suggestion.request.json POST .../suggestions 요청 (신메뉴의 payload · evidence 모양)
 """
 
 import json
 from pathlib import Path
 
-from app.models.new_menu import MenuSuggestContext, SalesMenu, SalesSummary, SuggestMenu
-from app.models.recipe import ContextItem, NewMenuJobInput
+import pytest
+
+from app.graphs.recipe import new_menu_evidence
+from app.models.new_menu import (
+    MenuSuggestContext,
+    NewMenuDraft,
+    SalesMenu,
+    SalesSummary,
+    SuggestMenu,
+    TrendRequest,
+    TrendResult,
+)
+from app.models.recipe import ContextItem, NewMenuJobInput, RecipeValidation
+from app.models.suggestion import SuggestionSave
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "new-menu"
 
@@ -69,3 +83,52 @@ def test_context_without_sales_is_readable():
     example = {**load("context.response.json"), "sales": None, "dataGaps": ["SALES_NOT_RECEIVED"]}
 
     assert MenuSuggestContext.model_validate(example).sales is None
+
+
+# ---------- 트렌드 · 제안 저장 ----------
+
+
+def test_trend_request_has_same_fields_as_python_model():
+    example = load("trends.request.json")
+
+    assert TrendRequest.model_validate(example).model_dump(mode="json") == example
+
+
+@pytest.mark.parametrize("name", ["trends.response.json", "trends.unavailable.response.json"])
+def test_trend_response_goes_back_out_unchanged(name):
+    # 근거(evidence.trends)로 받은 응답 그대로 다시 보낸다
+    example = load(name)
+
+    trends = TrendResult.model_validate(example)
+
+    assert trends.model_dump(mode="json") == example
+    assert trends.available is (name == "trends.response.json")
+
+
+def test_suggestion_payload_has_same_fields_as_python_candidate():
+    example = load("suggestion.request.json")
+
+    candidate = NewMenuDraft.model_validate(example["payload"])
+
+    assert set(example["payload"]) == json_names(NewMenuDraft)
+    assert candidate.model_dump(mode="json") == example["payload"]
+    assert set(example) == json_names(SuggestionSave)
+
+
+def test_python_builds_the_same_evidence_as_the_example():
+    # 예시의 payload · 검증 결과 · 맥락을 그래프 상태(실제와 같이 모델을 거친 모양)로 넣으면,
+    # Python 이 더하는 근거 칸이 예시의 evidence 와 같아야 한다
+    example = load("suggestion.request.json")
+    evidence = example["evidence"]
+    validation = RecipeValidation.model_validate(evidence).model_dump(mode="json")
+    context = {**load("context.response.json"), "sales": evidence["sales"]}
+    state = {
+        "draft": NewMenuDraft.model_validate(example["payload"]).model_dump(mode="json"),
+        "validation": validation, "context": MenuSuggestContext.model_validate(context).model_dump(mode="json"),
+        "trends": evidence["trends"], "base_date": evidence["baseDate"], "focus": evidence["focus"],
+    }
+
+    added = new_menu_evidence(state)
+
+    assert added == {key: evidence[key] for key in added}
+    assert set(evidence) == set(validation) | set(added)        # 검증 결과 칸 + 더한 칸 말고 다른 칸은 없다

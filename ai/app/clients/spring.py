@@ -8,7 +8,7 @@
 from typing import Protocol
 
 from app.models.job import JobReport
-from app.models.new_menu import MenuSuggestContext
+from app.models.new_menu import MenuSuggestContext, TrendResult
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
 from app.models.suggestion import SavedSuggestion, SuggestionSave
 
@@ -27,6 +27,10 @@ class SpringClient(Protocol):
 
     def get_menu_suggest_context(self, job_id: int) -> MenuSuggestContext:
         """GET /internal/ai-jobs/{jobId}/menu-suggest-context (신메뉴 추천)"""
+        ...
+
+    def get_trends(self, job_id: int, keywords: list[str]) -> TrendResult:
+        """POST /internal/ai-jobs/{jobId}/trends (신메뉴 추천). 조회하지 못해도 200 · available=false 로 온다"""
         ...
 
     def validate_recipe(self, job_id: int, draft: RecipeDraft) -> RecipeValidation:

@@ -11,13 +11,14 @@ from langsmith import Client
 from pydantic import SecretStr
 
 from app.config import Settings
-from app.jobs.handlers import RecipeDraftHandler
+from app.jobs.handlers import NewMenuSuggestHandler, RecipeDraftHandler
 from app.jobs.worker import Worker
 from app.models.job import JobAccept, JobType
+from app.models.new_menu import MenuSuggestContext, TrendResult
 from app.models.recipe import ContextItem, RecipeContext
 from app.tracing import REDACTED, Tracing, make_client, mask, tracing_from_settings
 from app.worker import missing_settings
-from tests.fakes import GOOD_DRAFT, VALID, FakeSpring, FakeWriter
+from tests.fakes import GOOD_DRAFT, NEW_MENU_DRAFT, VALID, FakeSpring, FakeWriter
 
 PHONE = "010-1234-5678"
 FAKE_API_KEY = "lsv2_pt_fake_key_for_test"
@@ -202,7 +203,7 @@ def test_root_run_carries_tag_and_job_metadata(registry, checkpointer, recording
     assert root["name"] == "RECIPE_DRAFT"
     assert root["tags"] == ["recipe"]
     metadata = root["extra"]["metadata"]
-    assert (metadata["jobId"], metadata["workflowKey"], metadata["graphVersion"]) == (7, "MENU:7", "recipe-draft/7")
+    assert (metadata["jobId"], metadata["workflowKey"], metadata["graphVersion"]) == (7, "MENU:7", "recipe-draft/8")
 
 
 def test_nothing_sensitive_reaches_langsmith(registry, checkpointer, recording, monkeypatch):
@@ -223,3 +224,31 @@ def test_reports_have_no_trace_id_when_tracing_is_off(registry, checkpointer):
 
     assert {report.langsmith_trace_id for _, report in spring.reports} == {None}
     assert spring.saved[0].langsmith_trace_id is None
+
+
+def test_nothing_sensitive_reaches_langsmith_from_new_menu_job(registry, checkpointer, recording):
+    # 신메뉴는 맥락(메뉴 이름 · 판매 분석)과 트렌드 응답이 더 지나간다. 그 칸에 섞인 전화번호도 지워져야 한다
+    tracing, client = recording
+    context = MenuSuggestContext.model_validate(
+        {
+            "items": [{"itemId": i, "name": f"품목{i}", "unit": "G"} for i in (1, 2, 3)],
+            "menus": [{"menuId": 10, "name": f"단골 {PHONE} 세트", "category": "커피"}],
+            "sales": {
+                "from": "2026-11-02", "to": "2026-11-29", "previousFrom": "2026-10-05", "previousTo": "2026-11-01",
+                "received": True, "previousReceived": True,
+                "popular": [{"menuId": 10, "menuName": f"단골 {PHONE} 세트", "quantity": 3}], "poor": [],
+            },
+        }
+    )
+    spring = FakeSpring([VALID], context=context)
+    spring.trends = TrendResult.model_validate({"available": True, "results": [{"keyword": f"문의 {PHONE}", "data": []}]})
+    registry.accept(JobAccept(job_id=8, job_type=JobType.NEW_MENU_SUGGEST, workflow_key="NEW_MENU:8", input={}))
+    handlers = {JobType.NEW_MENU_SUGGEST: NewMenuSuggestHandler(spring, FakeWriter([NEW_MENU_DRAFT]))}
+
+    Worker(registry, handlers, spring, checkpointer, "worker-a", tracing).run_once()
+    tracing.flush()
+
+    assert spring.saved, "신메뉴 제안이 저장되지 않았다"
+    sent = json.dumps(client.sent, ensure_ascii=False)
+    assert "단골" in sent and "문의" in sent                       # 맥락 · 트렌드가 실제로 추적됐다
+    assert PHONE not in sent
