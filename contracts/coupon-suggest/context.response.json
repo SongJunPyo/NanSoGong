@@ -17,7 +17,7 @@
     { "menuId": 13, "name": "딸기라떼", "category": "커피", "price": 5500, "unitCost": null, "recentSalesQty": null }
   ],
   "activeCoupons": [
-    { "couponId": 7, "name": "주말 아침 아메리카노", "validFrom": "2026-12-05", "validTo": "2026-12-06", "menuIds": [12] }
+    { "couponId": 7, "name": "주말 아침 아메리카노", "validFrom": "2026-12-05", "validTo": "2026-12-06", "menuIds": [12], "daysOfWeek": ["SAT", "SUN"] }
   ],
   "budget": { "month": "2026-12", "usedAmount": 30000, "remainingAmount": 70000 },
   "precheck": { "ok": true, "issues": [] },

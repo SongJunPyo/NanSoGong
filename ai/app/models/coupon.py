@@ -19,6 +19,9 @@ from app.models.recipe import DraftName
 # Spring CouponGoal 과 같은 값
 CouponGoal = Literal["OFF_PEAK_SALES", "REVISIT", "NEW_CUSTOMER"]
 
+# 쿠폰을 쓸 수 있는 요일 (#175 리뷰)
+DayOfWeek = Literal["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
+
 # 한국 시간 "HH:mm" (Spring CouponTimeRange 와 같은 모양)
 ClockTime = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
 
@@ -68,6 +71,7 @@ class ActiveCoupon(CamelModel):
     valid_from: date
     valid_to: date
     menu_ids: list[int] = []
+    days_of_week: list[DayOfWeek] = []          # 빈 목록 = 매일
 
 
 class CouponBudget(CamelModel):
@@ -112,12 +116,15 @@ class CouponCondition(CamelModel):
         min_length=1, description="적용 메뉴의 menuId 목록. 메뉴 목록에 있는 번호만 쓰고 같은 번호를 두 번 쓰지 않는다"
     )
     discount_type: Literal["AMOUNT", "RATE"] = Field(description="AMOUNT 는 정액(원), RATE 는 정률(%)")
-    discount_value: Decimal = Field(gt=0, description="AMOUNT 면 메뉴 1개당 할인액(원), RATE 면 할인율(1 ~ 100)")
+    discount_value: Decimal = Field(gt=0, description="AMOUNT 면 메뉴 1개당 할인액(원), RATE 면 할인율(1 ~ 99)")
     valid_from: date = Field(description="운영 시작일 YYYY-MM-DD")
     valid_to: date = Field(description="운영 종료일 YYYY-MM-DD (이 날까지 포함)")
     time_ranges: list[TimeRange] = Field(default=[], description="쓸 수 있는 시간대. 하루 종일이면 빈 목록")
+    days_of_week: list[DayOfWeek] = Field(default=[], description="쓸 수 있는 요일 (MON ~ SUN). 매일이면 빈 목록")
     issue_qty: int = Field(ge=1, description="발행 수량")
-    usage_limit_per_customer: int | None = Field(default=None, ge=1, description="1인당 사용 횟수. 제한이 없으면 null")
+    usage_limit_qty: int | None = Field(
+        default=None, ge=1, description="전체 사용 한도. 발행 수량까지 쓸 수 있으면 null"
+    )
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)] = Field(
         description="사장님께 보여줄 추천 근거 (500자 이내). 계산한 숫자를 지어내지 않는다"
     )
@@ -127,8 +134,10 @@ class CouponCondition(CamelModel):
         """Spring 이 400 으로 거절할 값을 여기서 형식 오류로 잡는다 (400 에는 고칠 단서가 없어 작업이 그냥 실패한다)."""
         if len(set(self.menu_ids)) != len(self.menu_ids):
             raise ValueError("같은 메뉴를 두 번 넣을 수 없습니다")
-        if self.discount_type == "RATE" and self.discount_value > 100:
-            raise ValueError("할인율은 100 이하여야 합니다")
+        if len(set(self.days_of_week)) != len(self.days_of_week):
+            raise ValueError("같은 요일을 두 번 넣을 수 없습니다")
+        if self.discount_type == "RATE" and not 1 <= self.discount_value <= 99:
+            raise ValueError("할인율은 1 ~ 99 여야 합니다 (100 이면 쿠폰 적용 가격이 0원이 된다)")
         if self.discount_type == "AMOUNT" and self.discount_value != self.discount_value.to_integral_value():
             raise ValueError("할인액은 원 단위 정수여야 합니다")
         if self.valid_to < self.valid_from:
@@ -143,13 +152,13 @@ class CouponMenuCalc(CamelModel):
     menu_id: int
     price: Decimal
     discount_amount: Decimal
-    coupon_price: Decimal                       # price − discount_amount
+    coupon_price: Decimal | None = None         # price − discount_amount. 0 이하면 None (DISCOUNT_EXCEEDS_PRICE)
     unit_cost: Decimal | None = None
-    margin_rate: Decimal | None = None          # %, 원가를 모르면 None
+    margin_rate: Decimal | None = None          # %, 원가를 모르거나 쿠폰 적용 가격이 None 이면 None
 
 
 class CouponCalculated(CamelModel):
-    menus: list[CouponMenuCalc]                 # 요청 menuIds 와 같은 순서 · 같은 개수
+    menus: list[CouponMenuCalc]                 # 요청 menuIds 순서. 맥락에 없는 메뉴(UNKNOWN_MENU)는 빠진다
     max_discount_amount: Decimal
     budget_remaining_after: Decimal | None = None   # 넘으면 음수
 

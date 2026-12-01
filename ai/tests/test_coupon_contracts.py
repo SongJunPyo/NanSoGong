@@ -88,6 +88,10 @@ def test_validate_request_is_exactly_what_python_sends():
         {"menuIds": [10, 10]},                  # 같은 메뉴 두 번
         {"menuIds": [-1]},
         {"discountType": "RATE", "discountValue": "150"},
+        {"discountType": "RATE", "discountValue": "100"},   # 적용 가격 0원
+        {"discountType": "RATE", "discountValue": "0.5"},
+        {"daysOfWeek": ["MON", "MON"]},
+        {"daysOfWeek": ["MONDAY"]},
         {"discountValue": "499.5"},             # 정액은 원 단위
         {"validFrom": "2026-12-13", "validTo": "2026-12-07"},
         {"timeRanges": [{"start": "22:00", "end": "02:00"}]},   # 자정을 넘는 구간
@@ -101,9 +105,10 @@ def test_condition_rejects_values_spring_would_reject(change):
 def test_condition_accepts_boundary_values():
     base = load("validate.request.json")
 
-    CouponCondition.model_validate({**base, "discountType": "RATE", "discountValue": "100"})
+    CouponCondition.model_validate({**base, "discountType": "RATE", "discountValue": "1"})
+    CouponCondition.model_validate({**base, "discountType": "RATE", "discountValue": "99"})
     CouponCondition.model_validate({**base, "validFrom": "2026-12-07", "validTo": "2026-12-07"})    # 하루짜리
-    CouponCondition.model_validate({**base, "timeRanges": []})                                      # 하루 종일
+    CouponCondition.model_validate({**base, "timeRanges": [], "daysOfWeek": []})                    # 매일 하루 종일
 
 
 @pytest.mark.parametrize("name", ["validate.valid.response.json", "validate.invalid.response.json"])
@@ -131,11 +136,14 @@ def test_valid_response_numbers_are_decimal():
     assert menu.margin_rate == Decimal("66.3")
 
 
-def test_invalid_response_keeps_unknown_cost_and_negative_budget():
+def test_invalid_response_keeps_unknown_values_as_none():
     validation = CouponValidation.model_validate(load("validate.invalid.response.json"))
-    unknown = next(menu for menu in validation.calculated.menus if menu.menu_id == 13)
+    menus = {menu.menu_id: menu for menu in validation.calculated.menus}
 
-    assert {issue.code for issue in validation.issues} == {"LOW_MARGIN", "COST_UNKNOWN", "OVER_BUDGET"}   # 비어 있지 않음도 확인
-    assert unknown.unit_cost is None and unknown.margin_rate is None
-    assert validation.calculated.budget_remaining_after == Decimal("-20000")
+    assert [issue.code for issue in validation.issues] == ["LOW_MARGIN", "DISCOUNT_EXCEEDS_PRICE", "COST_UNKNOWN", "OVER_BUDGET"]
+    assert menus[10].margin_rate == Decimal("-35.0")                    # (1000 − 1350) ÷ 1000 × 100
+    assert menus[11].coupon_price is None and menus[11].margin_rate is None     # 할인액 = 판매가 → 0원
+    assert menus[13].unit_cost is None and menus[13].margin_rate is None        # 원가 모름
+    assert validation.calculated.max_discount_amount == 30 * Decimal("3500")    # 발행 수량 × 가장 큰 할인액
+    assert validation.calculated.budget_remaining_after == Decimal("-35000")
     assert next(issue for issue in validation.issues if issue.code == "OVER_BUDGET").menu_id is None
