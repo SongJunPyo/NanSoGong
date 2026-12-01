@@ -4,7 +4,7 @@ import { QueryClient } from '@tanstack/react-query'
 import { createSalesApi } from './sales-server.js'
 import { createApiTransport } from './auth-transport.js'
 import { cashflowQueryOptions, cashflowTransactionsQueryOptions } from '../features/sales/cashflow-queries.js'
-import { salesCalendarQueryOptions, salesDayQueryOptions, salesSummaryQueryOptions } from '../features/sales/sales-queries.js'
+import { salesCalendarQueryOptions, salesCostsQueryOptions, salesDayQueryOptions, salesProfitQueryOptions, salesSummaryQueryOptions } from '../features/sales/sales-queries.js'
 
 const range = { from: '2026-11-01', to: '2026-11-30' }
 const scope = { memberId: 7, sessionEpoch: 2, storeId: 11 }
@@ -135,4 +135,25 @@ test('매출 캐시는 회원 · 세션 · 매장 · 조건별로 나누고, 잘
   assert.throws(() => api.getSalesCalendar(11, '2026-13'), /달/)
   assert.throws(() => api.getSalesDay(11, '2026-02-30'), /날짜/)
   assert.throws(() => api.getSalesDay(null, '2026-11-02'), /매장/)
+})
+
+test('원가율 · 예상 이익: 기간으로 조회하고 확인 불가(null)와 손실(음수)을 그대로 둔다', async () => {
+  const calls = []
+  const costs = { ...range, costRate: null, totalCost: null, material: { amount: null, confirmedAmount: 2850 }, categories: [] }
+  const profit = { ...range, expectedProfit: -12850, profitRate: null, status: 'EXPENSES_UNCONFIRMED', expenses: [] }
+  const transport = createApiTransport({ base: '/api', getSession: () => ({ accessToken: 'test-access', sessionEpoch: 2 }),
+    fetcher: async (url, options) => {
+      calls.push({ url, options })
+      return { ok: true, status: 200, json: async () => (url.includes('/profit?') ? profit : costs) }
+    } })
+  const api = createSalesApi(transport.request)
+  const cache = new QueryClient()
+  try {
+    assert.deepEqual(await cache.fetchQuery(salesCostsQueryOptions(api, scope, range)), costs)
+    assert.deepEqual(await cache.fetchQuery(salesProfitQueryOptions(api, scope, range)), profit)
+    assert.equal(calls[0].url, '/api/stores/11/sales/costs?from=2026-11-01&to=2026-11-30')
+    assert.equal(calls[1].url, '/api/stores/11/sales/profit?from=2026-11-01&to=2026-11-30')
+    assert.deepEqual(salesProfitQueryOptions(api, scope, range).queryKey, ['sales', 'profit', 7, 2, 11, '2026-11-01', '2026-11-30'])
+  } finally { cache.clear() }
+  assert.throws(() => api.getSalesProfit(11, { from: '2026-11-30', to: '2026-11-01' }), /종료일은 시작일보다 빠를 수 없어요/)
 })
