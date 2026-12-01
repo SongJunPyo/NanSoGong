@@ -39,6 +39,7 @@ export function DateTimeField({ id, label, value, onChange, error, errorId }) {
       <input
         id={id}
         type="datetime-local"
+        step={1}
         value={value}
         max={toLocalInputValue()}
         onChange={(e) => onChange(e.target.value)}

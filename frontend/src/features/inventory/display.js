@@ -109,10 +109,14 @@ export function cleanDecimalInput(text) {
   return rest.length === 0 ? whole : `${whole}.${rest.join('').slice(0, 3)}`
 }
 
-/** 화면 일시 칸(datetime-local) 값: 이 기기 시간대의 'YYYY-MM-DDTHH:mm' */
+/**
+ * 화면 일시 칸(datetime-local, step 1초) 값: 이 기기 시간대의 'YYYY-MM-DDTHH:mm:ss'.
+ * 초를 자르지 않는다 — 분으로 자르면 초기 재고를 넣고 같은 분에 실사 · 폐기할 때
+ * 기준점과 같은 시각(409) · 기준점 이전(400)으로 거절된다
+ */
 export function toLocalInputValue(date = new Date()) {
   const pad = (n) => String(n).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
 
 /** 일시 칸 값 → 서버로 보낼 ISO 문자열 (UTC). 잘못된 값이면 null */

@@ -46,9 +46,10 @@ test('입력 칸 정리 · 일시 변환', () => {
   assert.equal(cleanDecimalInput('1,2a3.4567'), '123.456')
   assert.equal(cleanDecimalInput('0.5.5'), '0.55')
   assert.equal(cleanDecimalInput(''), '')
-  const local = new Date(2026, 11, 1, 9, 5) // 이 기기 시간대 2026-12-01 09:05
-  assert.equal(toLocalInputValue(local), '2026-12-01T09:05')
-  assert.equal(localInputToIso('2026-12-01T09:05'), local.toISOString())
+  const local = new Date(2026, 11, 1, 9, 5, 7) // 이 기기 시간대 2026-12-01 09:05:07
+  assert.equal(toLocalInputValue(local), '2026-12-01T09:05:07') // 초를 자르지 않는다
+  assert.equal(localInputToIso('2026-12-01T09:05:07'), local.toISOString())
+  assert.equal(localInputToIso('2026-12-01T09:05'), new Date(2026, 11, 1, 9, 5).toISOString()) // 사장님이 분까지만 고친 값도 받는다
   assert.equal(localInputToIso(''), null)
   assert.equal(localInputToIso('abc'), null)
 })
@@ -67,4 +68,16 @@ test('포장 여부: 포장 크기가 1이면 낱개 품목으로 본다', () =>
   assert.equal(hasPack({ purchaseUnit: '봉', packSize: 0.5 }), true)
   assert.equal(hasPack({ purchaseUnit: null, packSize: 1000 }), false)
   assert.equal(hasPack({ purchaseUnit: '팩', packSize: null }), false)
+})
+
+test('기본 시각: 초기 재고를 넣고 같은 분에 실사 · 폐기해도 시각이 기준점보다 뒤다', () => {
+  // 세 화면은 열 때 지금 시각을 기본값으로 쓴다 (toLocalInputValue → 저장 때 localInputToIso)
+  // 서버 규칙: 실사는 기준점과 같은 시각이면 409, 실사 · 폐기는 기준점 이전 · 같은 시각이면 400 (domain.md 재고 계산)
+  const sentAt = (opened) => localInputToIso(toLocalInputValue(opened))
+  const initial = sentAt(new Date(2026, 11, 1, 16, 51, 10))   // 초기 재고 화면을 연 시각
+  const count = sentAt(new Date(2026, 11, 1, 16, 51, 40))     // 저장 뒤 30초 만에 실사 화면
+  const discard = sentAt(new Date(2026, 11, 1, 16, 51, 55))   // 이어서 폐기 화면
+  assert.ok(new Date(initial) < new Date(count), `${initial} < ${count}`)
+  assert.ok(new Date(count) < new Date(discard), `${count} < ${discard}`)
+  assert.equal(new Date(count).getSeconds(), 40)
 })
