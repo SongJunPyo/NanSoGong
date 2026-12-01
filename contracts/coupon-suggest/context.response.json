@@ -1,0 +1,25 @@
+{
+  "couponSettings": {
+    "configured": true,
+    "goal": "OFF_PEAK_SALES",
+    "monthlyBudget": 100000,
+    "excludedMenuIds": [12],
+    "excludedHours": [
+      { "start": "12:00", "end": "13:00" }
+    ],
+    "readjustLimit": 2
+  },
+  "salesPeriod": { "from": "2026-11-03", "to": "2026-11-30" },
+  "menus": [
+    { "menuId": 10, "name": "카페라떼", "category": "커피", "price": 4500, "unitCost": 1350, "recentSalesQty": 240 },
+    { "menuId": 11, "name": "휘낭시에", "category": "디저트", "price": 3500, "unitCost": 1200, "recentSalesQty": 90 },
+    { "menuId": 12, "name": "아메리카노", "category": "커피", "price": 4000, "unitCost": 900, "recentSalesQty": 610 },
+    { "menuId": 13, "name": "딸기라떼", "category": "커피", "price": 5500, "unitCost": null, "recentSalesQty": null }
+  ],
+  "activeCoupons": [
+    { "couponId": 7, "name": "주말 아침 아메리카노", "validFrom": "2026-12-05", "validTo": "2026-12-06", "menuIds": [12], "daysOfWeek": ["SAT", "SUN"] }
+  ],
+  "budget": { "month": "2026-12", "usedAmount": 30000, "remainingAmount": 70000 },
+  "precheck": { "ok": true, "issues": [] },
+  "baseSuggestion": null
+}

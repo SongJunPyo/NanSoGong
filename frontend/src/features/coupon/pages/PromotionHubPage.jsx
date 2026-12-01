@@ -7,8 +7,8 @@ import { Sheet } from '@/components/ui/sheet'
 import AiAnalysis from '@/components/common/AiAnalysis'
 import WeatherAnalysis from '@/features/weather/components/WeatherAnalysis'
 import { usePendingPromotions } from '@/features/coupon/queries'
-import { useDemandByWeather, useStoreWeather } from '@/features/weather/queries'
-import { weatherView } from '@/features/weather/weatherView'
+import { useDemandByWeather, useWeatherNow } from '@/features/weather/queries'
+import { weatherSummary } from '@/features/weather/weatherView'
 
 // 추천 근거 (시연 값) — 홈 할 일에 있던 '비 오는 오후, 라떼 세트' 카드의 근거를 이 화면으로 옮겼다
 const AFTERNOON = { before: 43, now: 32 } // 오후 주문 하루 평균 (그전 2주 → 최근 2주)
@@ -28,8 +28,8 @@ export default function PromotionHubPage() {
   const recommendations = usePendingPromotions()
   const p = recommendations[0]
   // 날씨: 백엔드 날씨 API (매장 주소 · 기상청, 지금과 가장 가까운 시각 예보). 날씨별 판매 차이(demand)는 아직 시연 값
-  const weather = useStoreWeather()
-  const w = weatherView(weather.data?.forecast)
+  const weather = useWeatherNow()
+  const { w } = weather
   const { data: demand } = useDemandByWeather()
   const [analyzing, setAnalyzing] = useState(!analyzedOnce)
   const [weatherOpen, setWeatherOpen] = useState(false)
@@ -38,7 +38,7 @@ export default function PromotionHubPage() {
 
   const steps = [
     { label: '매출 · 시간대 확인', detail: `오후 주문 하루 ${AFTERNOON.before}건 → ${AFTERNOON.now}건 (${drop}%)` },
-    { label: '날씨 예보 확인', detail: w ? `기상청 · 지금 ${w.label} ${w.temp}${w.rain !== null ? ` · 강수확률 ${w.rain}%` : ''}` : weather.isError ? '날씨를 불러오지 못해 판매 자료로만 추천해요' : '기상청 예보를 불러오고 있어요' },
+    { label: '날씨 예보 확인', detail: w ? weatherSummary(w) : weather.isError ? '날씨를 불러오지 못해 판매 자료로만 추천해요' : '기상청 예보를 불러오고 있어요' },
     { label: '메뉴 · 원가 확인', detail: `${p.menu} · 예상 마진율 ${p.margin}` },
     { label: '프로모션 추천 정리', detail: `할인 부담 최대 ${p.maxDiscount} · 운영 기준 안` },
   ]
@@ -102,7 +102,7 @@ export default function PromotionHubPage() {
           {(() => { const [Icon, color] = WEATHER_ICON[w?.kind] ?? WEATHER_ICON.cloud; return <Icon size={22} aria-hidden="true" className={`shrink-0 ${color}`} /> })()}
           <span className="min-w-0 flex-1">
             <span className="block text-label font-bold text-ink">
-              {w ? `지금 ${w.label} ${w.temp}${w.rain !== null ? ` · 강수확률 ${w.rain}%` : ''}` : weather.isError ? '날씨를 불러오지 못했어요' : '날씨를 불러오고 있어요'}
+              {w ? weatherSummary(w) : weather.isError ? '날씨를 불러오지 못했어요' : '날씨를 불러오고 있어요'}
             </span>
             <span className="block text-[13px] text-ink-sub">비 오는 날 따뜻한 라떼 +{demand.warmMore}잔 (최근 판매) · 날씨 분석 자세히</span>
           </span>
@@ -132,7 +132,7 @@ export default function PromotionHubPage() {
         </button>
       </div>
 
-      <Sheet open={weatherOpen} onOpenChange={setWeatherOpen} title="날씨 데이터 기반 수요 예측" description="성수동 기준 · 기상청 예보">
+      <Sheet open={weatherOpen} onOpenChange={setWeatherOpen} title="날씨 데이터 기반 수요 예측" description="매장 주소 기준 · 기상청 예보">
         {/* 열 때마다 처음부터 분석 과정을 보여 준다 */}
         {weatherOpen && <WeatherAnalysis onNavigate={() => setWeatherOpen(false)} />}
       </Sheet>

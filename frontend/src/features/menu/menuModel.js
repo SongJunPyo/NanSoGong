@@ -25,6 +25,28 @@ export const AI_FAILURE_MESSAGE = {
 }
 export const aiFailureMessage = (code) => AI_FAILURE_MESSAGE[code] ?? '초안을 만들지 못했어요. 잠시 후 다시 시도하거나 재료를 직접 입력해 주세요.'
 
+/** AI 신메뉴 추천 작업 실패 코드 → 안내 (레시피 초안 문구와 따로 둔다) */
+export const NEW_MENU_FAILURE_MESSAGE = {
+  INSUFFICIENT_DATA: '재고 품목이 3개보다 적어서 신메뉴를 추천할 수 없어요. 재고에서 품목을 먼저 등록해 주세요.',
+  VALIDATION_FAILED: '매장 품목에 맞는 신메뉴를 고르지 못했어요. 원하는 방향을 바꿔 다시 추천받아 주세요.',
+  GENERATION_FAILED: 'AI가 신메뉴를 추천하지 못했어요. 잠시 후 다시 추천받아 주세요.',
+  TIMED_OUT: 'AI 응답이 늦어 추천을 멈췄어요. 잠시 후 다시 추천받아 주세요.',
+  AI_SERVICE_NOT_CONFIGURED: 'AI 서비스가 아직 설정되지 않아 신메뉴를 추천할 수 없어요.',
+  AI_SERVICE_UNAVAILABLE: 'AI 서비스에 연결할 수 없어요. 잠시 후 다시 추천받아 주세요.',
+}
+export const newMenuFailureMessage = (code) => NEW_MENU_FAILURE_MESSAGE[code] ?? '신메뉴를 추천하지 못했어요. 잠시 후 다시 추천받아 주세요.'
+
+/**
+ * 목표 원가율 입력 검사. 숫자를 곱하면 부동소수 오차로 20.1 같은 값이 막히므로 입력 글자로 자릿수를 본다.
+ * 서버 MenuSettingRequest 와 같은 기준: 0 초과 100 이하, 정수 세 자리 · 소수 둘째 자리까지
+ */
+export function targetCostRateError(text) {
+  const value = String(text ?? '').trim()
+  const rate = Number(value)
+  if (!/^\d{1,3}(\.\d{1,2})?$/.test(value) || !(rate > 0) || rate > 100) return '목표 원가율은 0보다 크고 100 이하인 숫자로, 소수 둘째 자리까지 입력해 주세요.'
+  return ''
+}
+
 /** 레시피 초안 검증 이유 코드(RecipeDraftValidateResponse.Reason) → 줄 안내 */
 export const DRAFT_LINE_NOTE = {
   NEW_ITEM: '매장에 없는 새 재료예요. 재고 품목을 등록하거나 기존 품목을 골라 주세요.',
@@ -213,3 +235,81 @@ export function recentRange(days, now = new Date()) {
 }
 
 export const changeText = (rate) => rate == null ? '비교 자료 없음' : (rate >= 0 ? '+' : '') + Number(rate).toFixed(1) + '%'
+
+// ---- AI 신메뉴 추천 (UF-16 2~5단계) ----
+
+/** 맥락의 부족한 자료 코드 → 화면 안내 (contracts/new-menu/README.md) */
+export const DATA_GAP_LABEL = {
+  SALES_NOT_RECEIVED: '최근 28일 판매 자료를 받지 못해 판매 근거 없이 추천했어요.',
+  SALES_PARTIAL: '판매 자료를 다 받지 못한 날이 있어 판매 변화 근거가 불완전해요.',
+  MISSING_UNIT_COST: '단가가 없는 재고 품목이 있어 원가를 계산하지 못할 수 있어요.',
+  STOCK_NOT_PROVIDED: '재고 수량은 아직 추천 근거에 쓰지 않았어요.',
+}
+
+/** 추천 상세의 원가 상태 (서버 costStatus) */
+export const SUGGESTION_COST_STATUS = {
+  COMPLETE: '원가 계산 완료',
+  NEW_ITEMS: '새 재료가 있어 원가를 계산하지 못했어요. 재고에 품목과 단가를 등록하면 계산돼요.',
+  MISSING_COST: '단가가 없는 재료가 있어 원가를 계산하지 못했어요. 재고 품목에 단가를 입력해 주세요.',
+  INVALID: '재료 연결이나 단위가 맞지 않는 줄이 있어요. 재료를 다시 골라 주세요.',
+}
+
+/** 품목을 고른 뒤 남길 안내: AI 초안 단위가 고른 품목의 관리 단위와 다르면 사용량을 다시 보라고 알린다 */
+export function draftUnitNote(row, item) {
+  if (row.draftUnit == null || row.draftUnit === item.unit) return ''
+  return `AI 초안은 ${Number(row.draftQuantity)}${unitLabel(row.draftUnit)}였어요. ${unitLabel(item.unit)} 기준 사용량으로 다시 입력해 주세요.`
+}
+
+/** 추천 상세의 레시피 줄 → 레시피 편집기 줄. 매장 품목을 찾은 줄만 품목이 채워지고, 새 재료 · 못 찾은 줄은 사장님이 고른다 */
+export const rowsFromSuggestion = (detail) => (detail?.lines ?? []).map((line) => {
+  const found = line.ok && line.itemId != null
+  return {
+    itemId: found ? line.itemId : null, name: line.itemName, unit: line.unit, quantity: Number(line.quantity), appliesTo: 'ALL',
+    note: found ? '' : DRAFT_LINE_NOTE[line.reason] ?? '재고 품목을 골라 주세요.',
+    // 품목을 고르면 단위가 그 품목의 관리 단위로 바뀌므로 AI 초안의 수량 · 단위를 안내로 남긴다
+    ...(found ? {} : { draftQuantity: Number(line.quantity), draftUnit: line.unit }),
+  }
+})
+
+/** 추천 → 메뉴 추가 폼 시작 값. 판매가는 서버가 계산한 추천 판매가 (없으면 비워 사장님이 정한다) */
+export function suggestionDraft(detail, categories) {
+  const category = categoryOf(categories, detail?.category)?.name ?? detail?.category ?? ''
+  return { ...emptyMenuDraft(category), name: detail?.menuName ?? '', price: detail?.suggestedPrice == null ? '' : Number(detail.suggestedPrice) }
+}
+
+/** 트렌드 근거 요약: 키워드마다 12주 전 · 최근 주 · 12주 최고 상대 관심도 (0~100, 검색 횟수가 아니다) */
+export function trendSummary(trends) {
+  if (!trends) return null
+  if (!trends.available) return { available: false, reason: trends.reason, rows: [] }
+  return {
+    available: true, mock: Boolean(trends.mock), startDate: trends.startDate, endDate: trends.endDate, fetchedAt: trends.fetchedAt ?? null,
+    rows: (trends.results ?? []).map((result) => {
+      const ratios = (result.data ?? []).map((point) => Number(point.ratio))
+      return { keyword: result.keyword, first: ratios[0] ?? null, latest: ratios.at(-1) ?? null, peak: ratios.length ? Math.max(...ratios) : null }
+    }),
+  }
+}
+
+const seoulClock = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+
+/** 트렌드 조회 시각 → '11월 30일 10:00 조회' (한국 시간) */
+export function fetchedAtText(timestamp) {
+  if (!timestamp) return ''
+  const date = new Date(timestamp)
+  const [, month, day] = koreaToday(date).split('-').map(Number)
+  return `${month}월 ${day}일 ${seoulClock.format(date)} 조회`
+}
+
+/** 추천 판매가로 판 원가율 안내. 100원 단위 반올림으로 목표와 다를 때만 그 이유를 붙인다 */
+export function suggestedCostRateNote(detail) {
+  if (detail?.suggestedCostRate == null) return ''
+  const rate = Number(detail.suggestedCostRate)
+  return Number(detail.targetCostRate) === rate ? '' : '100원 단위로 반올림해서 목표와 조금 달라요'
+}
+
+/** 계절 판단에 쓴 날짜(YYYY-MM-DD) → 계절 이름 */
+export function seasonOf(date) {
+  if (!date) return null
+  const month = Number(date.slice(5, 7))
+  return month >= 3 && month <= 5 ? '봄' : month >= 6 && month <= 8 ? '여름' : month >= 9 && month <= 11 ? '가을' : '겨울'
+}
