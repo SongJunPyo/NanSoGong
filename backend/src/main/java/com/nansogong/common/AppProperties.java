@@ -25,7 +25,8 @@ public record AppProperties(
         @Valid @NotNull Sens sens,
         Internal internal,         // 일부러 @NotNull·@NotBlank 없음: 토큰이 비어도 서버는 뜨고, /internal/** 만 401 이 된다
         @Valid @NotNull Inventory inventory,
-        @Valid @NotNull AiService aiService
+        @Valid @NotNull AiService aiService,
+        @Valid @NotNull Forecast forecast
 ) {
     public record Cors(@NotNull List<String> allowedOrigins) {}
 
@@ -62,6 +63,9 @@ public record AppProperties(
     // 재고: deductJobEnabled = 판매 재고 차감 작업(InventoryDeductJob), stockAlertJobEnabled = 재고 부족 알림 작업(InventoryStockAlertJob)
     // 등록 여부. 작업은 @ConditionalOnProperty 로 같은 키를 읽는다
     public record Inventory(boolean deductJobEnabled, boolean stockAlertJobEnabled) {}
+
+    // 수요 예측 (#126): 발주 · 재고 계산이 읽는 demand_forecast 의 model_version
+    public record Forecast(@NotBlank String modelVersion) {}
 
     public record Sens(@NotBlank String baseUrl, String serviceId, String accessKey, String secretKey, String from) {
         @Override public String toString() { return "Sens[redacted]"; }
