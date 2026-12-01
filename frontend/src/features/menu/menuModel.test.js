@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  aiFailureMessage, draftUnitNote, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
+  aiFailureMessage, categoryGroupText, improveEmptyMessage, raisedLines, costGroupLabel, profitChangeLine, targetRateText, draftUnitNote, groupCostRatesError, groupCostRatesForm, rateText, toGroupCostRates, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
   sameRecipe, toMenuRequest, validateMenuDraft, validateRecipeRows,
 } from './menuModel.js'
 
@@ -191,4 +191,52 @@ test('트렌드 조회 시각은 한국 시간으로, 원가율 반올림 안내
   assert.equal(suggestedCostRateNote({ suggestedCostRate: '30.0', targetCostRate: '30.00' }), '')
   assert.match(suggestedCostRateNote({ suggestedCostRate: 29.6, targetCostRate: 30 }), /반올림/)
   assert.equal(suggestedCostRateNote({ suggestedCostRate: null, targetCostRate: 30 }), '')
+})
+
+test('그룹 원가율: 빈칸은 기본 원가율(null), 값은 목표 원가율과 같은 기준으로 검사한다', () => {
+  assert.deepEqual(groupCostRatesForm({ targetCostRate: 30, drinkCostRate: 25.5, milkDrinkCostRate: null, dessertCostRate: 35 }),
+    { drinkCostRate: '25.5', milkDrinkCostRate: '', dessertCostRate: '35' })
+  assert.deepEqual(groupCostRatesForm(undefined), { drinkCostRate: '', milkDrinkCostRate: '', dessertCostRate: '' })
+  assert.equal(groupCostRatesError({ drinkCostRate: '', milkDrinkCostRate: ' 28 ', dessertCostRate: '20.12' }), '')
+  assert.match(groupCostRatesError({ drinkCostRate: '0' }), /^우유 없는 음료: /)
+  assert.match(groupCostRatesError({ dessertCostRate: '100.001' }), /^디저트: /)
+  assert.deepEqual(toGroupCostRates({ drinkCostRate: '', milkDrinkCostRate: ' 28 ', dessertCostRate: '20.12' }),
+    { drinkCostRate: null, milkDrinkCostRate: 28, dessertCostRate: 20.12 })
+})
+
+test('메뉴 개선 추천 표시: 그룹 · 원가율', () => {
+  assert.equal(costGroupLabel('MILK_DRINK'), '우유 든 음료')
+  assert.equal(costGroupLabel(null), '그룹 없음')
+  assert.equal(rateText(34.25), '34.3%')
+  assert.equal(rateText(null), '—')                                     // 모르면 0% 가 아니다
+})
+
+test('메뉴 개선 후보 한 줄: 목표 원가율은 저장 값 그대로, 같은 이름은 한 번, 변화 없음은 같아요', () => {
+  assert.equal(targetRateText(20.12), '20.12%')                         // 20.1% 로 반올림하지 않는다
+  assert.equal(targetRateText(30), '30%')
+  assert.equal(categoryGroupText('디저트', 'DESSERT'), '디저트')
+  assert.equal(categoryGroupText('커피', 'MILK_DRINK'), '커피 · 우유 든 음료')
+  assert.equal(categoryGroupText(null, null), '카테고리 없음 · 그룹 없음')
+  const won = (value) => value + '원'
+  assert.equal(profitChangeLine({ previousGrossProfit: 3500, grossProfit: 3500, profitChangeRate: 0 }, won), '3500원 · 28일 전과 같아요')
+  assert.equal(profitChangeLine({ previousGrossProfit: 2950, grossProfit: 2630, profitChangeRate: -10.8 }, won), '2950원 → 2630원 (-10.8%)')
+  assert.equal(profitChangeLine({ previousGrossProfit: null, grossProfit: 2630, profitChangeRate: null }, won), '28일 전과 비교할 수 없어요')
+})
+
+test('원가가 오른 재료는 단가가 오른 것만 (내림 · 그대로 · 모름은 빼기)', () => {
+  const lines = [
+    { itemName: '우유', unitCost: 4, previousUnitCost: 2.5 },
+    { itemName: '시럽', unitCost: 8, previousUnitCost: 10 },        // 내림
+    { itemName: '컵', unitCost: 100, previousUnitCost: 100 },      // 그대로
+    { itemName: '얼음', unitCost: 1, previousUnitCost: null },     // 그때 단가 모름
+  ]
+  assert.deepEqual(raisedLines(lines).map((line) => line.itemName), ['우유'])
+  assert.deepEqual(raisedLines(undefined), [])
+})
+
+test('개선 후보가 없을 때: 계산하지 못한 메뉴가 있으면 모두 목표 안이라고 하지 않는다', () => {
+  assert.equal(improveEmptyMessage(0).title, '개선이 필요한 메뉴가 없어요')
+  assert.match(improveEmptyMessage(2).title, /판단할 수 있는 메뉴 중에는/)
+  assert.match(improveEmptyMessage(2).body, /2개는 판단하지 못했어요/)
+  assert.doesNotMatch(improveEmptyMessage(2).body, /목표 안에 있어요/)
 })

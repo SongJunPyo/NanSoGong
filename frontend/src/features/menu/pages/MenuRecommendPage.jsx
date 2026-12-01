@@ -13,6 +13,7 @@ import { useMenuActions, useMenuSetting, useNewMenuSuggest, useNewMenuSuggestion
 import { koreaToday, newMenuFailureMessage, targetCostRateError } from '@/features/menu/menuModel'
 import MenuTabs from '@/features/menu/components/MenuTabs'
 import MenuSuggestionDetail from '@/features/menu/components/MenuSuggestionDetail'
+import MenuImproveSection from '@/features/menu/components/MenuImproveSection'
 
 const RUNNING_TEXT = {
   STARTING: '추천을 요청하고 있어요…',
@@ -60,7 +61,7 @@ export default function MenuRecommendPage() {
 
 /**
  * AI 신메뉴 추천 (UF-16 2~5단계): 요청 → 진행 상태 → 추천 근거 · 레시피 초안 · 원가 확인 → 메뉴 추가하기 (승인 대기 없음).
- * 메뉴 개선 추천은 #138 에서 따로 만들고, 세트 추천은 후속 범위라 이 화면에 없다.
+ * 아래에 AI 메뉴 개선 추천(#138, MenuImproveSection)이 이어진다. 세트 추천은 후속 범위라 이 화면에 없다.
  */
 function MenuRecommendContent() {
   const list = useNewMenuSuggestions()
@@ -106,7 +107,9 @@ function MenuRecommendContent() {
                 </button>
               </li>)}</ul></Card>}
       </section>
-      <p className="text-caption text-ink-sub">메뉴 개선 · 세트 구성 추천은 준비 중이에요. 추천을 받거나 추가해도 기존 메뉴 · 재고 · 발주 · POS는 바뀌지 않아요.</p>
+      <p className="text-caption text-ink-sub">추천을 받거나 추가해도 기존 메뉴 · 재고 · 발주 · POS는 바뀌지 않아요.</p>
+
+      <div className="border-t border-line pt-6"><MenuImproveSection /></div>
 
       <Sheet open={Boolean(openId)} onOpenChange={(open) => { if (!open) setOpenId(null) }} title="AI 신메뉴 추천" description="추천 근거와 레시피 초안, 원가를 확인하고 메뉴로 추가할 수 있어요.">
         {openId && <MenuSuggestionDetail key={openId} suggestionId={openId} />}
