@@ -20,7 +20,8 @@ import java.util.stream.Stream;
 
 /**
  * 예상 이익 조회 (구현-5-5, UF-18 4 · 5단계, #174). 기준은 docs/rules/domain.md 예상 이익.
- * 매출액 · 재료 원가 · 운영 비용은 원가율 · 비용 구성(SalesCostService.getCosts)을 그대로 쓰고 다시 계산하지 않는다.
+ * 매출액 · 재료 원가 · 운영 비용 · 원가율 · 총비용 · 비중은 원가율 · 비용 구성(SalesCostService.getCosts)을 그대로 쓰고 다시 계산하지 않는다.
+ * 화면이 예상 이익과 비용 구성을 이 응답 하나로 보여 주게 해서, 두 API 를 따로 불러 다른 시점 값이 섞이지 않게 한다 (PR #190 리뷰).
  * 반영된 비용 내역은 같은 비용 원본(ExpenseService.getPeriod)을 같은 배분 기준(SalesCostCalculator.share)으로 건별로 보여 준다.
  * 두 조회를 한 트랜잭션(REPEATABLE_READ)으로 묶어 같은 스냅샷에서 읽는다 (안쪽 두 메서드는 이 트랜잭션에 합류한다).
  * 비용을 수정하면 저장한 결과 없이 조회할 때마다 다시 계산되므로 바로 반영된다.
@@ -82,11 +83,13 @@ public class SalesProfitService {
 
         return new SalesProfitResponse(cost.from(), cost.to(), cost.asOf(), profit, profitRate, status, List.copyOf(missing),
                 cost.salesAmount(), cost.salesFullyReceived(), cost.receivedFrom(), cost.syncedUntil(),
-                new SalesProfitResponse.Material(m.amount(), m.confirmedAmount(), m.coverageRate(),
+                new SalesProfitResponse.Material(m.amount(), m.confirmedAmount(), m.share(), m.coverageRate(),
                         m.confirmedQuantity(), m.targetQuantity(), m.missingItems()),
                 cost.operatingCost(),
+                cost.costRate(),
+                cost.totalCost(),
                 cost.categories().stream()
-                        .map(c -> new SalesProfitResponse.Category(c.category(), c.amount(), c.confirmed()))
+                        .map(c -> new SalesProfitResponse.Category(c.category(), c.amount(), c.share(), c.confirmed()))
                         .toList(),
                 appliedExpenses(expenses, cost.from(), cost.to()),
                 cost.unconfirmed(),

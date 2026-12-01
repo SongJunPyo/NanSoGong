@@ -5,7 +5,7 @@ import { Button, Card, H2, P, Pill } from '@/components/common/ui'
 import { Spinner } from '@/components/ui/loading'
 import { InlineError } from '@/components/ui/inline-error'
 import SalesDateRange from '@/features/sales/components/SalesDateRange'
-import { useSalesCosts, useSalesProfit } from '@/features/sales/queries'
+import { useSalesProfit } from '@/features/sales/queries'
 import { formatSalesDate } from '@/features/sales/analytics'
 import {
   PROFIT_MISSING, PROFIT_STATUS, categoryRoundingDiffers, costCompositionRows, costMissingItems, expenseCategoryLabel, expenseLineSub,
@@ -19,6 +19,7 @@ import { useStoreSelection } from '@/store/useStoreSelection'
 /**
  * 예상 이익(UF-18 4 · 5단계, 구현-5-5) · 원가율 · 비용 구성(UF-18 3단계, 구현-5-4) — 서버 계산값을 그대로 보여 준다.
  * 확인 불가(null)는 0원 · 0% 로 바꾸지 않고, 반영 · 누락 항목과 추정 가정을 함께 보여 준다 (domain.md 예상 이익).
+ * 예상 이익 · 원가율 · 비용 구성은 /sales/profit 응답 하나로 보여 준다. 두 API 를 따로 부르면 다른 시점 값이 섞일 수 있다 (PR #190 리뷰).
  */
 export default function SalesProfitSection() {
   const memberId = useAuthStore((state) => state.user?.memberId)
@@ -33,11 +34,7 @@ export default function SalesProfitSection() {
 function ProfitContent() {
   const [range, setRange] = useState(cashflowDefaultRange)
   const profitQuery = useSalesProfit(range)
-  const costsQuery = useSalesCosts(range)
-  const loading = profitQuery.isLoading || costsQuery.isLoading
-  const failed = profitQuery.isError ? profitQuery : costsQuery.isError ? costsQuery : null
   const profit = profitQuery.data
-  const costs = costsQuery.data
   const label = `${formatSalesDate(range.from, true)} – ${formatSalesDate(range.to, true)}`
 
   return (
@@ -46,19 +43,19 @@ function ProfitContent() {
         <h3 id="expected-profit" className="text-h2 font-bold text-ink">예상 이익 · 비용 분석</h3>
         <SalesDateRange range={range} onChange={setRange} />
       </div>
-      {loading ? <Card><Spinner showLabel label="예상 이익을 계산하고 있어요" /></Card>
-        : failed ? <Card tone="warn">
-          <InlineError>{failed.error.message}</InlineError>
-          <button type="button" onClick={() => { profitQuery.refetch(); costsQuery.refetch() }} className="min-h-11 rounded-input border border-line bg-white px-3 font-bold text-woori-deep">다시 조회</button>
+      {profitQuery.isLoading ? <Card><Spinner showLabel label="예상 이익을 계산하고 있어요" /></Card>
+        : profitQuery.isError ? <Card tone="warn">
+          <InlineError>{profitQuery.error.message}</InlineError>
+          <button type="button" onClick={() => profitQuery.refetch()} className="min-h-11 rounded-input border border-line bg-white px-3 font-bold text-woori-deep">다시 조회</button>
         </Card>
-          : profit && costs && <>
+          : profit && <>
             <ProfitHero profit={profit} label={label} />
-            <MissingNotice profit={profit} />
+            <MissingNotice profit={profit} range={range} />
             <div className="grid items-start gap-4 xl:grid-cols-[1.4fr_1fr] lg:gap-6">
               <ProfitBreakdown profit={profit} />
-              <CostComposition costs={costs} />
+              <CostComposition profit={profit} />
             </div>
-            <AppliedExpenses expenses={profit.expenses} />
+            <AppliedExpenses expenses={profit.expenses} range={range} />
             <Card tone="line" gap="gap-2" pad="p-4 sm:p-5">
               <details>
                 <summary className="min-h-11 cursor-pointer content-center text-label font-bold text-ink">적용 기준 · 추정 가정</summary>
@@ -91,9 +88,9 @@ function ProfitHero({ profit, label }) {
     </div>
   )
 }
-function MissingNotice({ profit }) {
+function MissingNotice({ profit, range }) {
   const reasons = costMissingItems(profit.material.missingItems)
-  const months = unconfirmedByMonth(profit.unconfirmed)
+  const months = unconfirmedByMonth(profit.unconfirmed, range)
   if (!profit.missing.length) return null
   return (
     <Card tone="amber" gap="gap-2" pad="p-4 sm:p-5">
@@ -134,14 +131,14 @@ function ProfitBreakdown({ profit }) {
   )
 }
 
-function CostComposition({ costs }) {
-  const rows = costCompositionRows(costs)
+function CostComposition({ profit }) {
+  const rows = costCompositionRows(profit)
   return (
     <Card tone="line" gap="gap-3" pad="p-4 sm:p-6">
       <H2>원가율 · 비용 구성</H2>
       <div className="grid grid-cols-2 gap-2">
-        <div className="rounded-input bg-woori-tint p-3"><p className="text-caption text-ink-sub">원가율</p><p className="num mt-1 text-lg font-bold text-woori-deep">{formatProfitPercent(costs.costRate)}</p></div>
-        <div className="rounded-input bg-woori-tint p-3"><p className="text-caption text-ink-sub">총비용</p><p className="num mt-1 break-all text-lg font-bold text-woori-deep">{formatProfitWon(costs.totalCost)}</p></div>
+        <div className="rounded-input bg-woori-tint p-3"><p className="text-caption text-ink-sub">원가율</p><p className="num mt-1 text-lg font-bold text-woori-deep">{formatProfitPercent(profit.costRate)}</p></div>
+        <div className="rounded-input bg-woori-tint p-3"><p className="text-caption text-ink-sub">총비용</p><p className="num mt-1 break-all text-lg font-bold text-woori-deep">{formatProfitWon(profit.totalCost)}</p></div>
       </div>
       <p className="text-caption text-ink-sub">원가율 = 재료 원가 ÷ 매출. 운영 비용은 넣지 않아요.</p>
       <ul className="flex flex-col gap-2.5">
@@ -157,12 +154,12 @@ function CostComposition({ costs }) {
           </li>
         ))}
       </ul>
-      {costs.totalCost === null && <p className="text-caption text-ink-sub">재료 원가를 확인할 수 없어 총비용 · 비중은 계산하지 않았어요.</p>}
+      {profit.totalCost === null && <p className="text-caption text-ink-sub">재료 원가를 확인할 수 없어 총비용 · 비중은 계산하지 않았어요.</p>}
     </Card>
   )
 }
 
-function AppliedExpenses({ expenses }) {
+function AppliedExpenses({ expenses, range }) {
   return (
     <Card tone="line" gap="gap-3" pad="p-4 sm:p-6">
       <H2>계산에 반영된 비용 내역 <span className="text-label font-medium text-ink-sub">{expenses.length}건</span></H2>
@@ -172,7 +169,7 @@ function AppliedExpenses({ expenses }) {
             <li key={e.expenseId} className="flex flex-wrap items-start justify-between gap-2 py-3 first:pt-0">
               <div className="min-w-0">
                 <p className="text-body font-bold text-ink">{expenseCategoryLabel(e.category)}{e.memo ? <span className="ml-1.5 text-label font-medium text-ink-sub">{e.memo}</span> : null}</p>
-                <p className="text-caption text-ink-sub">{expenseLineSub(e, formatSalesDate)}</p>
+                <p className="text-caption text-ink-sub">{expenseLineSub(e, formatSalesDate, range)}</p>
               </div>
               <div className="ml-auto text-right">
                 <p className="num text-body font-bold text-ink">{formatProfitWon(e.appliedAmount)}</p>

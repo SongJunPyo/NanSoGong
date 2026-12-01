@@ -146,8 +146,13 @@ class SalesProfitFlowTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.salesAmount").value(15000))
                 .andExpect(jsonPath("$.material.amount").value(2850))
-                .andExpect(jsonPath("$.operatingCost").value(25000));
+                .andExpect(jsonPath("$.operatingCost").value(25000))
+                .andExpect(jsonPath("$.costRate").value(19.0))
+                .andExpect(jsonPath("$.totalCost").value(27850))
+                .andExpect(jsonPath("$.material.share").value(10.2))
+                .andExpect(jsonPath("$.categories[0].share").value(71.8));
 
+        // 예상 이익 응답 하나에 원가율 · 비용 구성까지 같은 시점 값으로 들어 있다 (화면은 이것만 조회, PR #190 리뷰)
         call("2026-11-02", "2026-11-03")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.salesAmount").value(15000))
@@ -160,6 +165,10 @@ class SalesProfitFlowTest {
                 .andExpect(jsonPath("$.unconfirmed[*].category").value(contains("FEE", "UTILITY")))
                 .andExpect(jsonPath("$.categories", hasSize(5)))
                 .andExpect(jsonPath("$.categories[0].amount").value(20000))
+                .andExpect(jsonPath("$.costRate").value(19.0))
+                .andExpect(jsonPath("$.totalCost").value(27850))
+                .andExpect(jsonPath("$.material.share").value(10.2))
+                .andExpect(jsonPath("$.categories[0].share").value(71.8))
                 .andExpect(jsonPath("$.categories[2].confirmed").value(false))
                 .andExpect(jsonPath("$.expenses", hasSize(2)))                   // 중복 후보 월세는 내역에도 없다
                 .andExpect(jsonPath("$.expenses[0].category").value("RENT"))

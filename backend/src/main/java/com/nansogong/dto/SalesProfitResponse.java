@@ -30,6 +30,8 @@ import java.util.Map;
  * @param syncedUntil        POS 마지막 동기화 시각 (받은 범위 끝)
  * @param material           판매 기준 추정 재료 원가
  * @param operatingCost      운영 비용 합계 (입력된 비용 기준, 기간 배분 후)
+ * @param costRate           원가율 = 재료 원가 ÷ 매출액 (원가율 · 비용 구성과 같은 값). 재료 원가가 null 이거나 매출 0 이면 null
+ * @param totalCost          총비용 = 재료 원가 + 운영 비용. 재료 원가가 null 이면 null
  * @param categories         운영 비용 분류별 (5개 모두)
  * @param expenses           계산에 반영된 비용 내역 (APPLIED 비용 건별, 분류 · 적용 시작일 · 번호 순)
  * @param unconfirmed       조회에 걸친 달 중 비용 입력을 확인하지 않은 달 · 분류
@@ -50,6 +52,8 @@ public record SalesProfitResponse(
         Instant syncedUntil,
         Material material,
         BigDecimal operatingCost,
+        BigDecimal costRate,
+        BigDecimal totalCost,
         List<Category> categories,
         List<Expense> expenses,
         List<ExpenseConfirmationResponse> unconfirmed,
@@ -60,19 +64,21 @@ public record SalesProfitResponse(
     /**
      * @param amount            재료 원가. 판매 자료를 모두 받았고 대상 판매의 원가가 모두 확인됐을 때만, 아니면 null
      * @param confirmedAmount   원가가 확인된 판매만의 재료 원가 (참고용, 늘 있음)
+     * @param share             총비용 중 비중. 총비용이 null 이거나 0 이면 null
      * @param coverageRate      판매 수량 기준 원가 반영률. 대상 판매가 없으면 null
      * @param confirmedQuantity 원가가 확인된 남은 판매 수량
      * @param targetQuantity    반영률 대상 남은 판매 수량
      * @param missingItems      사유별 원가 미확인 판매 항목 수
      */
-    public record Material(BigDecimal amount, BigDecimal confirmedAmount, BigDecimal coverageRate,
+    public record Material(BigDecimal amount, BigDecimal confirmedAmount, BigDecimal share, BigDecimal coverageRate,
                            long confirmedQuantity, long targetQuantity, Map<SalesCostMissingReason, Long> missingItems) {}
 
     /**
      * @param amount    기간에 배분된 금액
+     * @param share     총비용 중 비중. 총비용이 null 이거나 0 이면 null
      * @param confirmed 조회에 걸친 모든 달에서 이 분류의 입력을 확인했는지 (입력 확인 · 해당 없음)
      */
-    public record Category(ExpenseCategory category, BigDecimal amount, boolean confirmed) {}
+    public record Category(ExpenseCategory category, BigDecimal amount, BigDecimal share, boolean confirmed) {}
 
     /**
      * 계산에 반영된 비용 한 건.

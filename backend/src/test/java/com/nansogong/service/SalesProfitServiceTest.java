@@ -102,6 +102,26 @@ class SalesProfitServiceTest {
     }
 
     @Test
+    void 원가율_총비용_비중은_원가율_비용_구성_결과를_그대로_준다() {
+        SalesCostResponse base = cost("15000", true, "2850", 0, "25000", List.of());
+        SalesCostResponse withShares = new SalesCostResponse(base.from(), base.to(), base.asOf(), base.salesAmount(),
+                base.salesFullyReceived(), base.receivedFrom(), base.syncedUntil(), new BigDecimal("19.0"),
+                new SalesCostResponse.Material(base.material().amount(), base.material().confirmedAmount(), new BigDecimal("10.2"),
+                        base.material().coverageRate(), base.material().confirmedQuantity(), base.material().targetQuantity(),
+                        base.material().missingItems()),
+                base.operatingCost(), new BigDecimal("27850"),
+                List.of(new SalesCostResponse.Category(ExpenseCategory.RENT, new BigDecimal("20000"), new BigDecimal("71.8"), true)),
+                base.unconfirmed(), base.assumptions());
+
+        SalesProfitResponse r = SalesProfitService.toProfit(withShares, List.of());
+
+        assertThat(r.costRate()).isEqualByComparingTo("19.0");
+        assertThat(r.totalCost()).isEqualByComparingTo("27850");
+        assertThat(r.material().share()).isEqualByComparingTo("10.2");
+        assertThat(r.categories().getFirst().share()).isEqualByComparingTo("71.8");
+    }
+
+    @Test
     void 반영된_비용_내역은_건별로_기간_반영액을_준다() {
         List<ExpenseResponse> expenses = List.of(
                 expense(3L, ExpenseCategory.OTHER, "50000", "2026-11-05", "2026-11-05", ExpenseAllocation.ON_DATE),

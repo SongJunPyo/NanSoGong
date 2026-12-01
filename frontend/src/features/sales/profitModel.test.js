@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  categoryRoundingDiffers, costCompositionRows, costMissingItems, expenseLineSub, formatProfitPercent, formatProfitWon, profitRateNote, unconfirmedByMonth,
+  categoryRoundingDiffers, costCompositionRows, rangeCrossesYear, costMissingItems, expenseLineSub, formatProfitPercent, formatProfitWon, profitRateNote, unconfirmedByMonth,
 } from './profitModel.js'
 
 test('확인 불가(null)는 0원 · 0% 가 아니고, 손실은 음수로 보여 준다', () => {
@@ -59,4 +59,25 @@ test('분류별 반올림 합이 운영 비용 합계와 다르면 안내한다 
   assert.equal(categoryRoundingDiffers({ operatingCost: 334243, categories: cats }), true)
   assert.equal(categoryRoundingDiffers({ operatingCost: 334244, categories: cats }), false)
   assert.equal(categoryRoundingDiffers({ operatingCost: null, categories: cats }), false)
+})
+
+test('해를 넘는 조회 기간이면 미확인 달 · 비용 날짜에 연도를 붙인다 (PR #190 리뷰)', () => {
+  const crossing = { from: '2025-12-01', to: '2026-12-01' }
+  const sameYear = { from: '2026-11-01', to: '2026-11-30' }
+  assert.equal(rangeCrossesYear(crossing), true)
+  assert.equal(rangeCrossesYear(sameYear), false)
+  assert.equal(rangeCrossesYear(undefined), false)
+
+  const unconfirmed = [{ month: '2025-12-01', category: 'RENT' }, { month: '2026-12-01', category: 'RENT' }]
+  assert.deepEqual(unconfirmedByMonth(unconfirmed, crossing).map((m) => m.label), ['2025년 12월', '2026년 12월'])
+  assert.deepEqual(unconfirmedByMonth([{ month: '2026-11-01', category: 'RENT' }], sameYear).map((m) => m.label), ['11월'])
+
+  const date = (d, year = false) => `${year ? `${d.slice(0, 4)}.` : ''}${Number(d.slice(5, 7))}.${Number(d.slice(8, 10))}`
+  const dec = { periodStart: '2025-12-01', periodEnd: '2025-12-01', allocation: 'ON_DATE', source: 'MANUAL' }
+  assert.equal(expenseLineSub(dec, date, crossing), '2025.12.1 · 발생일 반영 · 직접 입력')
+  // 조회 기간은 한 해여도, 비용 적용 기간이 다른 해에 걸치면 연도를 붙인다
+  const spanning = { periodStart: '2025-12-15', periodEnd: '2026-01-14', allocation: 'EVEN', source: 'BANK' }
+  assert.equal(expenseLineSub(spanning, date, { from: '2026-01-01', to: '2026-01-31' }), '2025.12.15 – 2026.1.14 · 기간 균등 배분 · 금융 연동')
+  // 같은 해 안이면 지금처럼 짧게
+  assert.equal(expenseLineSub({ ...dec, periodStart: '2026-11-05', periodEnd: '2026-11-05' }, date, sameYear), '11.5 · 발생일 반영 · 직접 입력')
 })

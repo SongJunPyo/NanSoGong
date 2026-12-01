@@ -62,8 +62,15 @@ export function costMissingItems(missingItems = {}) {
     .map((reason) => ({ reason, label: COST_MISSING_REASONS[reason], count: Number(missingItems[reason]) }))
 }
 
-/** 미확인 달 · 분류를 달별로 묶는다 → [{ month: '2026-11', label: '11월', categories: '임대료 · 인건비' }] */
-export function unconfirmedByMonth(unconfirmed = []) {
+/** 조회 기간이 해를 넘는지 (넘으면 달 · 날짜에 연도를 붙여 같은 달이 두 번 보여도 구분되게 한다) */
+export const rangeCrossesYear = (range) => Boolean(range && range.from.slice(0, 4) !== range.to.slice(0, 4))
+
+/**
+ * 미확인 달 · 분류를 달별로 묶는다 → [{ month: '2026-11', label: '11월', categories: '임대료 · 인건비' }]
+ * 조회 기간이 해를 넘으면 label 에 연도를 붙인다 ('2025년 12월').
+ */
+export function unconfirmedByMonth(unconfirmed = [], range) {
+  const withYear = rangeCrossesYear(range)
   const months = new Map()
   for (const { month, category } of unconfirmed) {
     const key = month.slice(0, 7)
@@ -72,7 +79,7 @@ export function unconfirmedByMonth(unconfirmed = []) {
   }
   return [...months].map(([month, categories]) => ({
     month,
-    label: `${Number(month.slice(5, 7))}월`,
+    label: withYear ? `${month.slice(0, 4)}년 ${Number(month.slice(5, 7))}월` : `${Number(month.slice(5, 7))}월`,
     categories: EXPENSE_CATEGORY_ORDER.filter((c) => categories.includes(c)).map(expenseCategoryLabel).join(' · '),
   }))
 }
@@ -96,11 +103,18 @@ export function costCompositionRows(costs) {
   ]
 }
 
-/** 반영된 비용 한 건의 설명: '11.1 – 11.30 · 기간 균등 배분 · 직접 입력' */
-export function expenseLineSub(expense, formatDate) {
+/**
+ * 반영된 비용 한 건의 설명: '11.1 – 11.30 · 기간 균등 배분 · 직접 입력'
+ * 조회 기간이 해를 넘거나 비용 적용 기간이 조회 끝 해와 다른 해에 걸치면 날짜에 연도를 붙인다 ('2025.12.1').
+ * formatDate(date, withYear) 는 analytics.formatSalesDate 와 같은 모양이다.
+ */
+export function expenseLineSub(expense, formatDate, range) {
+  const year = range?.to.slice(0, 4)
+  const withYear = rangeCrossesYear(range)
+    || (year !== undefined && [expense.periodStart, expense.periodEnd].some((date) => date.slice(0, 4) !== year))
   const period = expense.periodStart === expense.periodEnd
-    ? formatDate(expense.periodStart)
-    : `${formatDate(expense.periodStart)} – ${formatDate(expense.periodEnd)}`
+    ? formatDate(expense.periodStart, withYear)
+    : `${formatDate(expense.periodStart, withYear)} – ${formatDate(expense.periodEnd, withYear)}`
   return [period, EXPENSE_ALLOCATION[expense.allocation] ?? expense.allocation, EXPENSE_SOURCE[expense.source] ?? expense.source]
     .filter(Boolean).join(' · ')
 }
