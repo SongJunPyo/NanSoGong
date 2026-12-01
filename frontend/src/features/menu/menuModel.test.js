@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  aiFailureMessage, categoryGroupText, improveEmptyMessage, raisedLines, costGroupLabel, profitChangeLine, targetRateText, draftUnitNote, groupCostRatesError, groupCostRatesForm, rateText, toGroupCostRates, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
+  aiFailureMessage, categoryGroupText, improveEmptyMessage, raisedLines, costGroupLabel, profitChangeLine, targetRateText, draftUnitNote, groupCostRatesError, groupCostRatesForm, rateText, toGroupCostRates, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSourceLink, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
   sameRecipe, toMenuRequest, validateMenuDraft, validateRecipeRows,
 } from './menuModel.js'
 
@@ -239,4 +239,13 @@ test('개선 후보가 없을 때: 계산하지 못한 메뉴가 있으면 모�
   assert.match(improveEmptyMessage(2).title, /판단할 수 있는 메뉴 중에는/)
   assert.match(improveEmptyMessage(2).body, /2개는 판단하지 못했어요/)
   assert.doesNotMatch(improveEmptyMessage(2).body, /목표 안에 있어요/)
+})
+
+test('트렌드 출처 링크는 실제로 조회한 네이버 데이터랩 값일 때만 (#203)', () => {
+  const real = { available: true, mock: false, source: 'NAVER_DATALAB', results: [] }
+  assert.deepEqual(trendSourceLink(real), { url: 'https://datalab.naver.com/keyword/trendSearch.naver', label: '네이버 데이터랩에서 보기' })
+  assert.equal(trendSourceLink({ ...real, mock: true }), null)                          // 예시(목업) 데이터
+  assert.equal(trendSourceLink({ available: false, reason: 'UNAVAILABLE', source: 'NAVER_DATALAB' }), null)
+  assert.equal(trendSourceLink({ ...real, source: 'OTHER' }), null)
+  assert.equal(trendSourceLink(null), null)                                             // 조회하지 않음
 })

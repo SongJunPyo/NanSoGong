@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { ExternalLink } from 'lucide-react'
 import { Pill } from '@/components/common/ui'
 import { ButtonLoading } from '@/components/ui/loading'
 import { toast } from '@/components/ui/toast'
 import { won } from '@/lib/format'
 import { useMenuActions, useMenuCategories, useNewMenuSuggestion } from '@/features/menu/queries'
 import {
-  DATA_GAP_LABEL, SUGGESTION_COST_STATUS, categoryOf, changeText, fetchedAtText, suggestedCostRateNote, rowsFromSuggestion, seasonOf, suggestionDraft,
+  DATA_GAP_LABEL, SUGGESTION_COST_STATUS, categoryOf, changeText, fetchedAtText, suggestedCostRateNote, rowsFromSuggestion, seasonOf, suggestionDraft, trendSourceLink,
   toMenuRequest, toRecipeItems, trendSummary, unitLabel, validateMenuDraft, validateRecipeRows,
 } from '@/features/menu/menuModel'
 import { CategoryCreator, MenuPriceField, MenuSelect, MenuTextField } from './MenuFields'
@@ -17,6 +18,7 @@ const Section = ({ title, children }) => <section className="flex flex-col gap-2
 /** 추천 근거: 판매 분석 · 트렌드 · 계절 · 사장님 요청 · 부족한 자료. 숫자는 서버 · AI 가 받은 값 그대로이고, 트렌드는 상대 관심도다 */
 function Evidence({ detail }) {
   const trends = trendSummary(detail.trends)
+  const source = trendSourceLink(detail.trends)
   const season = seasonOf(detail.baseDate)
   return (
     <div className="flex flex-col gap-4">
@@ -36,6 +38,7 @@ function Evidence({ detail }) {
             : <>
               {trends.rows.map((row) => <p key={row.keyword} className="rounded-lg bg-surface-muted px-3 py-2 text-caption text-ink"><strong>{row.keyword}</strong> · 12주 전 {row.first ?? '—'} → 최근 주 {row.latest ?? '—'} · 12주 최고 {row.peak ?? '—'}</p>)}
               <p className="text-caption text-ink-sub">{trends.startDate} ~ {trends.endDate} 주별 상대 관심도(0~100)예요. 검색 횟수나 예상 판매량이 아니에요.{trends.fetchedAt ? ` ${fetchedAtText(trends.fetchedAt)}.` : ''}{trends.mock ? ' 지금은 예시 데이터예요.' : ''}</p>
+              {source && <p className="text-caption text-ink-sub"><a href={source.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1 font-bold text-woori-deep underline">{source.label}<ExternalLink size={13} aria-hidden="true" /><span className="sr-only">(새 탭에서 열림)</span></a> · 위 검색어와 기간으로 직접 조회하면 같은 추이를 볼 수 있어요.</p>}
             </>}
       </Section>
       {detail.dataGaps.length > 0 && <ul className="flex flex-col gap-1 text-caption text-ink-sub">{detail.dataGaps.map((gap) => <li key={gap}>· {DATA_GAP_LABEL[gap] ?? gap}</li>)}</ul>}
