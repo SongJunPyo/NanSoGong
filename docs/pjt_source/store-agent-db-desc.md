@@ -324,6 +324,7 @@ erDiagram
     BIGINT menu_id FK, UK
     DATE target_date UK
     VARCHAR model_version UK
+    TIMESTAMPTZ data_as_of UK
   }
 ```
 
@@ -1078,12 +1079,13 @@ v1.1 대비: pos_line_id → line_no, refunded_qty → canceled_quantity, invent
 | --- | --- | --- | --- | --- | --- |
 | `demand_forecast_id` | BIGINT | PK | N | 자동 증가 | 예측 ID |
 | `store_id` | BIGINT | FK→store | N |  | 매장 |
-| `menu_id` | BIGINT | FK→menu, UQ* | N |  | 기본 메뉴 (target_date·model_version과 묶어서 UQ) |
+| `menu_id` | BIGINT | FK→menu, UQ* | N |  | 기본 메뉴 (target_date·model_version·data_as_of 와 묶어서 UQ) |
 | `target_date` | DATE | UQ* | N |  | 예측 대상 영업일 |
 | `predicted_qty` | DECIMAL(10,2) |  | N |  | 예측 판매 수량 |
 | `lower_qty` | DECIMAL(10,2) |  | Y |  | 예측 하한 |
 | `upper_qty` | DECIMAL(10,2) |  | Y |  | 예측 상한 |
 | `model_version` | VARCHAR(30) | UQ* | N |  | 모델 버전 |
 | `drivers` | JSONB |  | Y |  | 주요 영향 요인과 예측에 쓴 일정 ID 사본. 화면 근거 표시용. 예: {"factors":{"방학":-0.15},"scheduleIds":[12]} |
+| `data_as_of` | TIMESTAMPTZ | UQ* | N |  | 입력 판매량을 집계한 시각 (예측 요청의 dataAsOf). 같은 메뉴·날짜·버전이면 가장 늦은 행을 쓴다 |
 
-제약: UQ(menu_id, target_date, model_version) · 공통 칸: created_at (추가만 하고 수정하지 않는 표)
+제약: UQ(menu_id, target_date, model_version, data_as_of) · 공통 칸: created_at (추가만 하고 수정하지 않는 표)
