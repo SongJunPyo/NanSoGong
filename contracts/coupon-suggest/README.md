@@ -123,3 +123,4 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 
 - `evidence.issues` 가 화면의 보류 사유 · 보완 항목이다. `code` 와 `message` 는 Spring 이 준 값 그대로다.
 - 예시: `suggestion.pending.request.json` · `suggestion.precheck.request.json` (Java `CouponSuggestContractTest` 가 읽는다)
+- 사장님이 직접 고친 버전(`OWNER_EDITED`, #194)도 `payload` 는 같은 조건 모양이고 `evidence` 는 `PENDING` 행과 같다. 다만 Spring 이 만든 값이라 금액이 문자열이 아니라 숫자(`"discountValue": 700`)다. 읽는 쪽은 둘 다 받는다

@@ -2,6 +2,7 @@ package com.nansogong.controller;
 
 import com.nansogong.dto.AgentJobResponse;
 import com.nansogong.dto.MenuResponse;
+import com.nansogong.dto.MenuGroupCostRatesRequest;
 import com.nansogong.dto.MenuSettingRequest;
 import com.nansogong.dto.MenuSettingResponse;
 import com.nansogong.dto.MenuSuggestionAddRequest;
@@ -9,6 +10,7 @@ import com.nansogong.dto.MenuSuggestStartRequest;
 import com.nansogong.dto.MenuSuggestionResponse;
 import com.nansogong.dto.MenuSuggestionSummaryResponse;
 import com.nansogong.service.AgentJobStartService;
+import com.nansogong.service.MenuSettingService;
 import com.nansogong.service.MenuSuggestService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +35,7 @@ import java.util.List;
 public class MenuSuggestController {
 
     private final MenuSuggestService menuSuggestService;
+    private final MenuSettingService menuSettingService;
 
     /**
      * 추천 시작: 새로 시작하면 202, 같은 매장의 추천이 진행 중이면 그 작업을 200 으로.
@@ -65,16 +68,24 @@ public class MenuSuggestController {
         return ResponseEntity.status(added.created() ? HttpStatus.CREATED : HttpStatus.OK).body(added.menu());
     }
 
-    /** 메뉴 설정 (목표 원가율). 정하지 않았으면 기본값과 isDefault = true */
+    /** 메뉴 설정 (목표 원가율). 기본값을 정하지 않았으면 서버 기본값과 isDefault = true, 그룹 값을 정하지 않았으면 null */
     @GetMapping("/settings")
     public MenuSettingResponse setting(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
-        return menuSuggestService.getSetting(memberId(jwt), storeId);
+        return menuSettingService.get(memberId(jwt), storeId);
     }
 
+    /** 기본 목표 원가율 저장 (그룹별 값은 그대로) */
     @PutMapping("/settings")
     public MenuSettingResponse updateSetting(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                              @Valid @RequestBody MenuSettingRequest request) {
-        return menuSuggestService.updateSetting(memberId(jwt), storeId, request.targetCostRate());
+        return menuSettingService.updateTargetCostRate(memberId(jwt), storeId, request.targetCostRate());
+    }
+
+    /** 그룹별 목표 원가율 저장 (#185, 우유 없는 음료 · 우유 든 음료 · 디저트). 세 칸을 한 번에, null 은 비운다 */
+    @PutMapping("/settings/group-cost-rates")
+    public MenuSettingResponse updateGroupCostRates(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                                    @Valid @RequestBody MenuGroupCostRatesRequest request) {
+        return menuSettingService.updateGroupRates(memberId(jwt), storeId, request);
     }
 
     private Long memberId(Jwt jwt) {
