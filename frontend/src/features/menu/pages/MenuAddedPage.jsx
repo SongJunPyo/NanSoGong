@@ -1,6 +1,6 @@
 import { Screen } from '@/components/common/layout'
 import { Button, Card, H2, P } from '@/components/common/ui'
-import { useMenuWorkspace } from '@/features/menu/queries'
+import { useMenuDemoWorkspace as useMenuWorkspace } from '@/features/menu/queries'
 import MenuTabs from '@/features/menu/components/MenuTabs'
 
 /** 기존 완료 주소 호환. 등록하지 않은 특정 메뉴가 등록됐다고 표시하지 않는다. */

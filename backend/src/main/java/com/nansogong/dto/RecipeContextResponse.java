@@ -13,7 +13,7 @@ import java.util.List;
  * AI 는 DB 를 직접 보지 않으므로 이 응답에 든 것만 안다.
  *
  * @param items 사용 중인 품목만. 단가가 확인되지 않은 품목은 unitCost · costSource 가 null (AI 가 채우지 않는다)
- * @param menus 기본 메뉴(옵션 제외, 판매 중지 제외)와 지금 레시피
+ * @param menus 기본 메뉴(옵션 · 판매 중지 · 삭제 제외)와 지금 레시피
  */
 public record RecipeContextResponse(
         List<Item> items,

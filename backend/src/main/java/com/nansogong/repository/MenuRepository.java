@@ -35,7 +35,7 @@ public interface MenuRepository extends JpaRepository<Menu, Long> {
     List<Menu> findByStoreIdAndIdIn(Long storeId, Collection<Long> menuIds);
 
     /**
-     * POS 메뉴 이름과 비슷한 메뉴를 이름 여러 개에 대해 한 번에 찾는다 (pg_trgm, V1__init.sql). 비활성 메뉴는 뺀다.
+     * POS 메뉴 이름과 비슷한 메뉴를 이름 여러 개에 대해 한 번에 찾는다 (pg_trgm, V1__init.sql). 비활성 · 삭제된 메뉴는 뺀다.
      * queries 는 [{"parentMenuId": null 또는 번호, "name": "..."}] JSON 이다 (배열 파라미터 대신 문자열 하나로 넘긴다).
      * parentMenuId 가 null 이면 기본 메뉴 중에서, 있으면 그 메뉴의 옵션 중에서 이름마다 상위 limit 개.
      * 띄어쓰기를 빼고 비교한다: '카페라떼' · '카페 라떼' 는 그대로 비교하면 0.375 밖에 안 나온다.
@@ -49,7 +49,7 @@ public interface MenuRepository extends JpaRepository<Menu, Long> {
                 SELECT m.menu_id, m.name,
                        CAST(similarity(replace(m.name, ' ', ''), replace(q.item ->> 'name', ' ', '')) AS double precision) AS score
                 FROM menu m
-                WHERE m.store_id = :storeId AND m.sale_status <> 'INACTIVE'
+                WHERE m.store_id = :storeId AND m.sale_status <> 'INACTIVE' AND m.deleted_at IS NULL
                   AND CASE WHEN q.item ->> 'parentMenuId' IS NULL THEN m.menu_type = 'MENU'
                            ELSE m.parent_menu_id = CAST(q.item ->> 'parentMenuId' AS bigint) END
                   AND similarity(replace(m.name, ' ', ''), replace(q.item ->> 'name', ' ', '')) > 0

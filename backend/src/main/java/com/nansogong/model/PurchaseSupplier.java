@@ -18,7 +18,8 @@ import java.time.Instant;
 
 /**
  * 거래처 (supplier 표). 지금은 직접 발주에 필요한 만큼만 매핑했다 (이름 · 출처 · 주문 방식).
- * integration_id · contact · lead_time_days · verify_status · verified_at 은 거래처 관리 기능을 만들 때 추가한다
+ * lead_time_days 는 재고 운영 기준(#118)이 읽기만 해서 읽기 전용으로 매핑했다 (값을 넣는 화면 · API 는 거래처 관리 기능에서).
+ * integration_id · contact · verify_status · verified_at 은 거래처 관리 기능을 만들 때 추가한다
  * (매핑하지 않은 칸은 DB 기본값: verify_status = UNVERIFIED).
  */
 @Entity
@@ -45,6 +46,10 @@ public class PurchaseSupplier {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private PurchaseOrderChannel orderChannel;
+
+    /** 주문부터 도착까지 기본 일수. 모르면 null. 읽기 전용: 이 엔티티로 저장할 때 이 칸은 건드리지 않는다 */
+    @Column(insertable = false, updatable = false)
+    private Integer leadTimeDays;
 
     @CreationTimestamp
     @Column(nullable = false, updatable = false)

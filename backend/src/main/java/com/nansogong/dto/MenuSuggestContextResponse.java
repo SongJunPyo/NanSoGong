@@ -1,0 +1,37 @@
+package com.nansogong.dto;
+
+import com.nansogong.model.MenuSaleStatus;
+import io.swagger.v3.oas.annotations.media.Schema;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+
+/**
+ * 신메뉴 추천 맥락 (#133, GET /internal/ai-jobs/{jobId}/menu-suggest-context). 계약 예시: contracts/new-menu/context.response.json
+ * AI 는 DB 를 직접 보지 않으므로 이 응답에 든 것만 안다. 모르는 값은 null 이고 0 으로 채우지 않는다.
+ *
+ * @param items    사용 중 품목과 현재 단가 (레시피 초안 맥락과 같은 모양)
+ * @param menus    모든 기본 메뉴. 판매 중지 · 삭제 메뉴도 넣는다 (같은 이름을 다시 추천하지 않게)
+ * @param sales    어제까지 최근 28일과 그 앞 28일의 인기 · 부진 메뉴. 받은 날이 하나도 없으면 null
+ * @param dataGaps 부족한 자료 코드: SALES_NOT_RECEIVED · SALES_PARTIAL · MISSING_UNIT_COST · STOCK_NOT_PROVIDED
+ */
+public record MenuSuggestContextResponse(
+        List<RecipeContextResponse.Item> items,
+        List<Menu> menus,
+        Sales sales,
+        List<String> dataGaps
+) {
+    @Schema(name = "MenuSuggestContextMenu")
+    public record Menu(Long menuId, String name, String category, BigDecimal price, MenuSaleStatus saleStatus, boolean deleted,
+                       List<RecipeContextResponse.Line> recipe) {}
+
+    /** received: 최근 28일을 모두 받았는지 · previousReceived: 비교 28일을 모두 받았는지 */
+    @Schema(name = "MenuSuggestContextSales")
+    public record Sales(LocalDate from, LocalDate to, LocalDate previousFrom, LocalDate previousTo,
+                        boolean received, boolean previousReceived, List<SalesMenu> popular, List<SalesMenu> poor) {}
+
+    /** changeRate: 판매량 증감률 % (두 기간을 모두 받았을 때만, 아니면 null) */
+    @Schema(name = "MenuSuggestContextSalesMenu")
+    public record SalesMenu(Long menuId, String menuName, String category, Long quantity, BigDecimal changeRate) {}
+}
