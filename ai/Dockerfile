@@ -11,11 +11,18 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# LightGBM 이 쓰는 OpenMP 런타임 (slim 이미지에는 없다. amd64 · arm64 모두 필요)
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libgomp1 \
+ && rm -rf /var/lib/apt/lists/*
+
 # 라이브러리를 먼저 설치 → 코드만 바뀌면 이 단계는 캐시로 건너뛴다
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
 COPY app ./app
+# 수요 예측 모델 파일 (ml/ 에서 학습한 결과. 재학습 주기가 생기면 S3 로 옮긴다, #201)
+COPY models ./models
 
 # root 가 아닌 사용자로 실행 (컨테이너가 뚫려도 할 수 있는 일을 줄인다)
 RUN useradd --create-home --uid 10001 appuser
