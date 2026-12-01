@@ -1,23 +1,19 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CalendarDays, Info, Sparkles, TrendingDown, TrendingUp, Users } from 'lucide-react'
+import { CalendarDays, Sparkles, TrendingDown, TrendingUp, Users } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
-import { Button, Card, H2, Pill } from '@/components/common/ui'
+import { Button, Card, H2 } from '@/components/common/ui'
 import { Sheet } from '@/components/ui/sheet'
 import AiAnalysis from '@/components/common/AiAnalysis'
 import { useCosts, useSalesAnalytics } from '@/features/sales/queries'
-import { forecastMonthEnd, formatSalesDate, salesInsights } from '@/features/sales/analytics'
-import SalesForecastChart from '@/features/sales/components/SalesForecastChart'
+import { formatSalesDate, salesInsights } from '@/features/sales/analytics'
+import SalesForecastSection from '@/features/sales/components/SalesForecastSection'
 import SalesTabs from '@/features/sales/components/SalesTabs'
 import SalesProfitSection from '@/features/sales/components/SalesProfitSection'
 import ExpenseReviewSummary from '@/features/sales/components/ExpenseReviewSummary'
 import { won } from '@/lib/format'
 
 const HOURLY_WAGE = 10320 // 2026 최저시급 — 근무 시간 조정 절감액 추정용 (시연)
-const monthEndOf = (date) => {
-  const [y, m] = date.split('-').map(Number)
-  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10)
-}
 const pct = (v) => (v === null ? '—' : `${Math.abs(v).toFixed(0)}%`)
 
 const CAUSE_STEPS = (range) => [
@@ -34,10 +30,10 @@ const PLAN_STEPS = [
 ]
 
 /**
- * 43 매출 분석 (UF-18) — 위에서부터 ① 예상 매출(예측 그래프 + AI 원인 분석 · 발주 추천으로 이동, 시연)
+ * 43 매출 분석 (UF-18) — 위에서부터 ① 예상 매출(저장된 수요예측의 현재 판매가 환산)
  *   ② 예상 이익 · 원가율 · 비용 구성(실제 API: /sales/profit · /sales/costs, SalesProfitSection) ③ 거래 분류 · 중복 확인(실제 API)
  *   AI 원인 분석 → (이어서) 매출에 따른 운영 제안: 팝업에서 4단계 분석을 보여 준 뒤 결과를 띄운다 (AiAnalysis)
- *   예측 · 분석 문장은 시연 자료로 계산한 값이다 (analytics.forecastMonthEnd · salesInsights)
+ *   AI 분석만 별도 시연 자료로 계산한다 (salesInsights). 실제 예상 판매액과 섞지 않는다
  */
 export default function CostsPage() {
   const navigate = useNavigate()
@@ -46,29 +42,24 @@ export default function CostsPage() {
   // null | 'cause-run' | 'cause' | 'plan-run' | 'plan' — 버튼을 누를 때마다 'AI가 분석하고 있어요'를 먼저 보여 준다
   const [ai, setAi] = useState(null)
 
-  const model = useMemo(() => forecastMonthEnd(analytics.days, monthEndOf(analytics.availableTo)), [analytics])
-  const revenue = model.total
-  const range = `${formatSalesDate(model.actual[0].date)}–${formatSalesDate(model.actual.at(-1).date)}`
-  const insight = useMemo(() => salesInsights({ days: analytics.days, comparisonDays: analytics.comparisonDays, costs, revenue }), [analytics, costs, revenue])
+  const range = `${formatSalesDate(analytics.availableFrom)}–${formatSalesDate(analytics.availableTo)}`
+  // AI 시연 팝업의 입력이다. 실제 예상 판매액 API나 그래프와 섞지 않는다.
+  const insight = useMemo(() => salesInsights({ days: analytics.days, comparisonDays: analytics.comparisonDays, costs,
+    revenue: analytics.days.reduce((sum, day) => sum + day.amount, 0) }), [analytics, costs])
   const saving = HOURLY_WAGE * 4 * 4 // 약한 요일 오후 4시간 × 한 달 4번
   const goOrders = () => navigate('/orders#order-recommendation')
 
   return (
     <Screen title="매출" back={false} tab wide compact>
       <SalesTabs />
-      <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-h2 font-bold text-ink">매출 분석</h2><p className="mt-1 text-label text-ink-sub">월말까지 매출을 예측하고, 원인과 할 일을 AI와 함께 살펴봐요.</p></div></div>
+      <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-h2 font-bold text-ink">매출 분석</h2><p className="mt-1 text-label text-ink-sub">확보된 예측의 판매액과 현재 비용·예상 이익을 확인해요.</p></div></div>
 
-      {/* ① 예상 매출 */}
-      <Card tone="line" gap="gap-4" pad="p-4 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2"><H2>예상 매출</H2><Pill tone="blue">AI 예측 · 시연 모델</Pill></div>
-        <div className="flex flex-wrap items-end justify-between gap-3 rounded-input bg-woori-tint p-4">
-          <div><p className="text-caption text-ink-sub">{Number(analytics.availableTo.slice(5, 7))}월 예상 매출</p><p className="num mt-1 text-[26px] leading-tight font-bold text-woori-deep lg:text-[30px]">{won(revenue)}<span className="ml-1 text-label">원</span></p></div>
-          <p className="text-caption text-ink-sub">실제 {won(model.actualTotal)}원 ({range}) + 예상 {won(model.forecastTotal)}원 ({formatSalesDate(model.forecast[0]?.date ?? model.actual.at(-1).date)}–{formatSalesDate(monthEndOf(analytics.availableTo))})</p>
-        </div>
-        <SalesForecastChart model={model} />
-        <p className="flex items-start gap-2 text-caption text-ink-sub"><Info size={15} className="mt-0.5 shrink-0" aria-hidden="true" />요일별 최근 4주 평균으로 계산한 시연 예측이에요. 범위는 같은 요일 매출의 최저 · 최고예요.</p>
+      <SalesForecastSection />
+      <Card tone="line" gap="gap-3" pad="p-4 sm:p-6">
+        <H2>AI 원인 분석 · 운영 제안 (시연)</H2>
+        <p className="text-caption text-ink-sub">아래 AI 분석은 별도 시연 자료예요. 위 예상 판매액을 분석한 결과가 아니에요.</p>
         <div className="grid gap-2 sm:grid-cols-2">
-          <Button onClick={() => setAi('cause-run')}><Sparkles size={17} className="mr-1.5" aria-hidden="true" />AI로 원인 분석하기</Button>
+          <Button onClick={() => setAi('cause-run')}><Sparkles size={17} className="mr-1.5" aria-hidden="true" />AI로 시연 원인 분석하기</Button>
           <Button variant="outline" onClick={goOrders}>매출 기반 AI 발주 추천 보기 ›</Button>
         </div>
       </Card>
@@ -78,7 +69,7 @@ export default function CostsPage() {
 
       {/* ③ 실제 금융 거래 분류 · 중복 확인 */}
       <ExpenseReviewSummary />
-      <p className="text-caption text-ink-sub">예상 매출 · AI 분석은 시연 자료예요. 예상 이익 · 비용 분석은 서버 계산값이며 확정 이익이 아니에요.</p>
+      <p className="text-caption text-ink-sub">예상 판매액 · 예상 이익 · 비용 분석은 서버 계산값이에요. AI 원인 분석 · 운영 제안은 별도 시연 자료이며 확정 이익이 아니에요.</p>
 
       <Sheet open={Boolean(ai)} onOpenChange={(open) => { if (!open && !ai?.endsWith('-run')) setAi(null) }} title={ai?.startsWith('plan') ? '매출에 따른 운영 제안' : 'AI 매출 원인 분석'} description="시연 자료로 분석한 결과예요. 실제 변경은 사장님이 정해요.">
         {ai === 'cause-run' && <AiAnalysis title="AI가 매출 원인을 분석하고 있어요" steps={CAUSE_STEPS(range)} onDone={() => setAi('cause')} />}

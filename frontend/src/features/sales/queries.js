@@ -3,7 +3,7 @@ import { useStoreSelection } from '@/store/useStoreSelection'
 import { useAuthStore } from '@/store/useAuthStore'
 import * as salesApi from '@/api/sales'
 import { cashflowQueryOptions, cashflowTransactionsQueryOptions } from './cashflow-queries'
-import { salesCalendarQueryOptions, salesDayQueryOptions, salesProfitQueryOptions, salesSummaryQueryOptions } from './sales-queries'
+import { salesCalendarQueryOptions, salesDayQueryOptions, salesForecastQueryOptions, salesProfitQueryOptions, salesSummaryQueryOptions } from './sales-queries'
 import * as mock from './mock'
 import { expenseBanksQueryOptions, expenseConfirmationsQueryOptions, expenseDetailQueryOptions, expenseDuplicatesQueryOptions, expenseListQueryOptions, expenseMutationOptions, sameExpenseScope } from './expense-queries'
 
@@ -45,6 +45,10 @@ export function useSalesDay(date) {
 
 export function useSalesProfit(range) {
   return useQuery(salesProfitQueryOptions(salesApi, useCashflowScope(), range))
+}
+
+export function useSalesForecast(range) {
+  return useQuery(salesForecastQueryOptions(salesApi, useCashflowScope(), range))
 }
 
 export const useExpenses = (params) => useQuery(expenseListQueryOptions(salesApi, useCashflowScope(), params))

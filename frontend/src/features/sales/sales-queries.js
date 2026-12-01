@@ -41,6 +41,17 @@ export function salesCostsQueryOptions(api, scope, range) {
   }
 }
 
+/** 저장된 수요예측의 현재 판매가 환산. 회원·세션·매장·기간별로 분리한다. */
+export function salesForecastQueryOptions(api, scope, range) {
+  const { memberId, sessionEpoch, storeId } = scope
+  return {
+    queryKey: ['sales', 'forecast', memberId, sessionEpoch, storeId, range.from, range.to],
+    queryFn: ({ signal }) => api.getSalesForecast(storeId, range, { signal }),
+    enabled: Boolean(memberId && storeId),
+    retry: false,
+  }
+}
+
 /** 예상 이익 (구현-5-5). 비용을 고친 뒤 다시 보면 서버가 새로 계산한다 */
 export function salesProfitQueryOptions(api, scope, range) {
   const { memberId, sessionEpoch, storeId } = scope
