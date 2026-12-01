@@ -2,10 +2,8 @@ import { homeEvents, homeNotifications } from '@/features/home/mock'
 import { request } from './client.js'
 import { createHomeApi } from './home-server.js'
 import { createHomeLocalEventsApi } from './home-local.js'
-import { createHomeInventoryPreviewApi } from './home-inventory.js'
 
 export const { getHomeOverview, getHomeBriefing, getHomeCalendar, getHomeCalendarMonth } = createHomeApi(request)
-export const { getHomeInventoryPreview } = createHomeInventoryPreviewApi(request)
 export const { getLocalHomeEvents, addLocalHomeEvent } = createHomeLocalEventsApi()
 
 // 목업에서도 매장마다 읽음 상태를 분리하고, 화면 이동·재조회 때 상태를 유지한다.

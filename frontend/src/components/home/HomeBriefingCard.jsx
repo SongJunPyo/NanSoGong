@@ -10,10 +10,10 @@ const SEVERITY = {
 }
 
 /** 기존 현황 카드의 색상 막대·배지·숫자 한 줄·상세 접기·행동 버튼을 유지한다. */
-export default function HomeBriefingCard({ item, historical }) {
+export default function HomeBriefingCard({ item }) {
   const [open, setOpen] = useState(false)
   const detailId = useId()
-  const card = homeInventoryCard(item, { historical })
+  const card = homeInventoryCard(item)
   const style = SEVERITY[card.severity]
   const urgent = card.severity === 'urgent'
   return <article className="relative flex min-w-0 flex-col gap-3 overflow-hidden rounded-card border border-line bg-white py-4 pr-4 pl-5 lg:gap-2.5 lg:py-3">
