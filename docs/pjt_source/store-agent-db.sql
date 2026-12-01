@@ -18,6 +18,8 @@
 --    - V202611302200__extend_menu_category_season_history.sql  menu 시즌 · 사이즈 · 온도 · 삭제 칸 → menu 표 안에, menu_category · menu_price_history 표 → 파일 끝
 --    - V202611302300__create_menu_setting.sql                   menu_setting 표 (목표 원가율) → 파일 끝
 --    - V202612011150__add_demand_forecast_data_as_of.sql        demand_forecast data_as_of 칸 · UQ 변경 → demand_forecast 표 안에 반영
+--    - V202612011400__add_menu_improve_suggest.sql              menu_setting 그룹별 목표 원가율 · ai_job.job_type 에 MENU_IMPROVE_SUGGEST → 각 표 안에 반영
+
 -- 🚨 마이그레이션은 머지 후 절대 고치지 않습니다. 표를 바꿀 때는 새 마이그레이션 파일을 추가하고, 이 설계 문서에도 같은 변경을 반영합니다.
 --
 -- 11/24 계약 적용 내용
@@ -1167,7 +1169,7 @@ CREATE TABLE ai_job (
   ai_job_id               BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   store_id                BIGINT NOT NULL REFERENCES store (store_id),
   requested_by_member_id  BIGINT REFERENCES member (member_id),
-  job_type                VARCHAR(30) NOT NULL CHECK (job_type IN ('RECIPE_DRAFT', 'NEW_MENU_SUGGEST', 'PURCHASE_SUGGEST', 'PURCHASE_EXECUTE', 'COUPON_SUGGEST', 'OPERATIONS_ANALYSIS')),
+  job_type                VARCHAR(30) NOT NULL CHECK (job_type IN ('RECIPE_DRAFT', 'NEW_MENU_SUGGEST', 'MENU_IMPROVE_SUGGEST', 'PURCHASE_SUGGEST', 'PURCHASE_EXECUTE', 'COUPON_SUGGEST', 'OPERATIONS_ANALYSIS')),
   workflow_key            VARCHAR(64) NOT NULL,
   status                  VARCHAR(20) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'RUNNING', 'WAITING_AUTH', 'SUCCEEDED', 'FAILED', 'CANCELED', 'SUPERSEDED')),
   current_step            VARCHAR(50),
@@ -1202,7 +1204,7 @@ COMMENT ON TABLE ai_job IS 'AI 작업 기준 기록 (Spring 이 만들고 Python
 COMMENT ON COLUMN ai_job.ai_job_id IS 'AI 작업 ID. Python 에 jobId 로 넘긴다';
 COMMENT ON COLUMN ai_job.store_id IS '매장. Python 보고 · 내부 호출의 매장 기준';
 COMMENT ON COLUMN ai_job.requested_by_member_id IS '작업을 요청한 사용자. 정기 작업이면 NULL';
-COMMENT ON COLUMN ai_job.job_type IS 'RECIPE_DRAFT 레시피초안 / NEW_MENU_SUGGEST 신메뉴추천 / PURCHASE_SUGGEST 발주제안 / PURCHASE_EXECUTE 발주실행 / COUPON_SUGGEST 쿠폰제안 / OPERATIONS_ANALYSIS 운영분석';
+COMMENT ON COLUMN ai_job.job_type IS 'RECIPE_DRAFT 레시피초안 / NEW_MENU_SUGGEST 신메뉴추천 / MENU_IMPROVE_SUGGEST 메뉴개선추천 / PURCHASE_SUGGEST 발주제안 / PURCHASE_EXECUTE 발주실행 / COUPON_SUGGEST 쿠폰제안 / OPERATIONS_ANALYSIS 운영분석';
 COMMENT ON COLUMN ai_job.workflow_key IS '동일 업무의 안정적인 키 (suggestion.workflow_key 와 같은 값)';
 COMMENT ON COLUMN ai_job.status IS 'PENDING 접수 / RUNNING 진행중 / WAITING_AUTH 사용자 인증 대기 / SUCCEEDED 완료 / FAILED 실패 / CANCELED 취소 / SUPERSEDED 대체됨';
 COMMENT ON COLUMN ai_job.current_step IS 'Python 이 마지막으로 보고한 단계 이름. 예: VALIDATE, SAVE';
@@ -1282,12 +1284,15 @@ COMMENT ON COLUMN menu_price_history.after_price IS '바꾼 뒤 판매가 (원)'
 COMMENT ON COLUMN menu_price_history.changed_at IS '바꾼 시각';
 
 -- ----------------------------------------------------------------------
--- menu_setting: 매장별 메뉴 설정 (V202611302300, #133)
+-- menu_setting: 매장별 메뉴 설정 (V202611302300, #133 · 그룹별 목표 원가율 V202612011400, #185)
 -- ----------------------------------------------------------------------
 CREATE TABLE menu_setting (
-  menu_setting_id   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  store_id          BIGINT NOT NULL UNIQUE REFERENCES store (store_id),
-  target_cost_rate  DECIMAL(5,2) NOT NULL CHECK (target_cost_rate > 0 AND target_cost_rate <= 100),
+  menu_setting_id       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  store_id              BIGINT NOT NULL UNIQUE REFERENCES store (store_id),
+  target_cost_rate      DECIMAL(5,2) CHECK (target_cost_rate > 0 AND target_cost_rate <= 100),
+  drink_cost_rate       DECIMAL(5,2) CHECK (drink_cost_rate > 0 AND drink_cost_rate <= 100),
+  milk_drink_cost_rate  DECIMAL(5,2) CHECK (milk_drink_cost_rate > 0 AND milk_drink_cost_rate <= 100),
+  dessert_cost_rate     DECIMAL(5,2) CHECK (dessert_cost_rate > 0 AND dessert_cost_rate <= 100),
   created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -1295,6 +1300,9 @@ CREATE TABLE menu_setting (
 COMMENT ON TABLE menu_setting IS '매장별 메뉴 설정 (매장당 한 행)';
 COMMENT ON COLUMN menu_setting.menu_setting_id IS '메뉴 설정 ID';
 COMMENT ON COLUMN menu_setting.store_id IS '매장 (매장당 하나)';
-COMMENT ON COLUMN menu_setting.target_cost_rate IS '목표 원가율 % (0 초과 100 이하, 소수 둘째 자리). 신메뉴 추천 판매가 계산에 쓴다';
+COMMENT ON COLUMN menu_setting.target_cost_rate IS '매장 기본 목표 원가율 % (0 초과 100 이하, 소수 둘째 자리). NULL 이면 서버 기본값 30. 신메뉴 추천 판매가 · 그룹 값이 없을 때 쓴다';
+COMMENT ON COLUMN menu_setting.drink_cost_rate IS '우유 없는 음료 목표 원가율 %. NULL 이면 매장 기본 목표 원가율 (메뉴 개선 추천)';
+COMMENT ON COLUMN menu_setting.milk_drink_cost_rate IS '우유 든 음료(기본 레시피에 품목 분류 유제품) 목표 원가율 %. NULL 이면 매장 기본 목표 원가율';
+COMMENT ON COLUMN menu_setting.dessert_cost_rate IS '디저트(푸드 카테고리) 목표 원가율 %. NULL 이면 매장 기본 목표 원가율';
 COMMENT ON COLUMN menu_setting.created_at IS '생성 시각';
 COMMENT ON COLUMN menu_setting.updated_at IS '수정 시각 (앱에서 갱신)';

@@ -57,6 +57,7 @@ public class AgentSuggestionService {
     private final SuggestionRepository suggestionRepository;
     private final StoreService storeService;
     private final RecipeDraftService recipeDraftService;   // 메뉴 도메인은 service 로만 (신메뉴 제안 저장 전 확인)
+    private final MenuImproveCheckService menuImproveCheckService;   // 메뉴 개선 추천 제안 저장 전 확인 (#185)
 
     /**
      * 다른 도메인이 저장 결과에 제안을 연결하기 전에 확인한다 (#83 레시피 저장). 트랜잭션은 부르는 쪽에 묶인다.
@@ -172,6 +173,10 @@ public class AgentSuggestionService {
         if (job.getJobType() == AgentJobType.NEW_MENU_SUGGEST) {
             // 새 재료 개수 · 매장 품목 사용 · 기존 메뉴 이름 중복 (#133). Python 이 먼저 고치고, 여기는 마지막 안전장치
             recipeDraftService.checkNewMenuSuggestion(job.getRequestedByMemberId(), job.getStoreId(), request.payload());
+        }
+        if (job.getJobType() == AgentJobType.MENU_IMPROVE_SUGGEST) {
+            // 작업의 메뉴와 같은지 · 개선 방향 · 새 이름 중복 (#185). Python 이 먼저 고치고, 여기는 마지막 안전장치
+            menuImproveCheckService.checkSuggestion(job.getStoreId(), AgentJobService.menuIdOf(job), request.payload());
         }
 
         Long storeId = job.getStoreId();

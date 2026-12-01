@@ -6,6 +6,7 @@ import com.nansogong.dto.CouponContextResponse;
 import com.nansogong.dto.CouponValidateResponse;
 import com.nansogong.dto.AgentJobResponse;
 import com.nansogong.dto.AgentJobReportResponse;
+import com.nansogong.dto.MenuImproveContextResponse;
 import com.nansogong.dto.MenuSuggestContextResponse;
 import com.nansogong.dto.MenuSuggestTrendRequest;
 import com.nansogong.dto.MenuSuggestTrendResponse;
@@ -39,7 +40,7 @@ public class AgentJobService {
     /** 보고가 오면 이만큼 기한을 연장한다 (작업 종류별) */
     static Duration timeoutOf(AgentJobType type) {
         return switch (type) {
-            case RECIPE_DRAFT, NEW_MENU_SUGGEST -> Duration.ofMinutes(5);
+            case RECIPE_DRAFT, NEW_MENU_SUGGEST, MENU_IMPROVE_SUGGEST -> Duration.ofMinutes(5);
             case COUPON_SUGGEST, OPERATIONS_ANALYSIS -> Duration.ofMinutes(10);
             case PURCHASE_SUGGEST, PURCHASE_EXECUTE -> Duration.ofMinutes(15);
         };
@@ -57,6 +58,7 @@ public class AgentJobService {
     private final AgentJobRepository agentJobRepository;
     private final RecipeDraftService recipeDraftService;   // 메뉴 도메인은 service 로만 부른다
     private final MenuSuggestService menuSuggestService;
+    private final MenuImproveTargetService menuImproveTargetService;
     private final StoreService storeService;
     private final CouponSuggestService couponSuggestService;   // 쿠폰은 service 로만 부른다
 
@@ -186,6 +188,32 @@ public class AgentJobService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "요청한 사용자가 없는 레시피 작업입니다");
         }
         return job;
+    }
+
+    /** #185 메뉴 개선 추천 맥락 (contracts/menu-improve/context.response.json). 대상 메뉴는 작업 입력의 menuId */
+    @Transactional(readOnly = true)
+    public MenuImproveContextResponse menuImproveContext(Long jobId) {
+        AgentJob job = agentJobRepository.findById(jobId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "AI 작업을 찾을 수 없습니다"));
+        if (job.getJobType() != AgentJobType.MENU_IMPROVE_SUGGEST) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "메뉴 개선 추천 작업이 아닙니다: " + job.getJobType());
+        }
+        if (!job.isActive()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 끝난 작업입니다: " + job.getStatus());
+        }
+        if (job.getRequestedByMemberId() == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "요청한 사용자가 없는 메뉴 개선 추천 작업입니다");
+        }
+        return menuImproveTargetService.context(job.getRequestedByMemberId(), job.getStoreId(), menuIdOf(job));
+    }
+
+    /** 메뉴 개선 추천 작업의 대상 메뉴 (작업 입력 request_params.menuId, Spring 이 시작할 때 넣는다) */
+    static Long menuIdOf(AgentJob job) {
+        Object value = job.getRequestParams() == null ? null : job.getRequestParams().get("menuId");
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "작업 입력에 메뉴 번호가 없습니다");
     }
 
     private AgentJobReportResponse toResponse(AgentJob job, boolean applied) {
