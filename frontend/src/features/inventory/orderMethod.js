@@ -90,3 +90,19 @@ export function nextPurchaseConfig(previous, { supplierChanged, productUrl, sear
   if (searchKeyword !== undefined) config.searchKeyword = searchKeyword.trim() || null
   return config
 }
+
+/**
+ * 배송 기간 입력 (#118 보완: 주 거래처 배송 기간이 있어야 발주 검토 기준을 계산한다). 0 = 당일, 비우면 모름(null).
+ * 서버 칸은 0~365 정수 (PurchaseSupplier.leadTimeDays)
+ */
+export function leadTimeProblem(text) {
+  const t = String(text ?? '').trim()
+  if (t === '') return ''
+  return /^\d{1,3}$/.test(t) && Number(t) <= 365 ? '' : '0~365 사이 숫자로 입력해 주세요 (당일이면 0)'
+}
+
+/** 입력 글자 → 서버 값 (비우면 null). 잘못된 값은 leadTimeProblem 으로 먼저 막는다 */
+export function parseLeadTime(text) {
+  const t = String(text ?? '').trim()
+  return t === '' ? null : Number(t)
+}

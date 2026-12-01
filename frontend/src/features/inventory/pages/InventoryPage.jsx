@@ -9,7 +9,7 @@ import InventoryHeader from '@/features/inventory/components/InventoryHeader'
 import PullToRefresh from '@/features/inventory/components/PullToRefresh'
 import { useDeactivateInventoryItem, useStockSummaries } from '@/features/inventory/queries'
 import {
-  STOCK_STATUS, STOCK_TABS, baseText, formatStockTime, sortByStatus, stockQtyParts, thresholdText,
+  STOCK_STATUS, STOCK_TABS, baseText, formatStockTime, policyAction, sortByStatus, statusHint, stockQtyParts, thresholdText,
 } from '@/features/inventory/display'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { useIsDesktop } from '@/hooks/useViewport'
@@ -38,7 +38,7 @@ function primaryAction(row) {
   if (row.status === 'CHECK_NEEDED') return { to: `/inventory/adjust?item=${row.itemId}`, label: '실사로 수량 맞추기' }
   // 초기 재고 입력은 품목 상세에서 시작한다 (#178 정할 것 5)
   if (row.status === 'NOT_INITIALIZED') return { to: `/inventory/items/${row.itemId}/initial-stock`, label: '초기 재고 입력하러 가기' }
-  return null
+  return policyAction(row)   // 기준 산정 전: 레시피 · 공급처 · 배송 기간을 채우러
 }
 
 /** ③ 왜 — 부족이면 기준, 그 밖에는 상태 설명 */
@@ -46,7 +46,7 @@ function reasonText(row) {
   if (row.status === 'SHORTAGE' && row.reorderPoint !== null && row.reorderPoint !== undefined) {
     return `검토 기준 ${thresholdText(row.reorderPoint, row.unit)} 이하`
   }
-  return STOCK_STATUS[row.status]?.hint ?? ''
+  return statusHint(row)
 }
 
 const matchesName = (row, keyword) => !keyword || row.name.toLowerCase().includes(keyword.toLowerCase())

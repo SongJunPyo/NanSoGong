@@ -13,6 +13,31 @@ export const STOCK_STATUS = {
   ENOUGH: { label: '여유', hint: '', mark: '○', badge: 'bg-surface-muted text-[#4B5563]', bar: 'bg-[#9CA3AF]', order: 4 },
 }
 
+/**
+ * '기준 산정 전'의 사유별 안내 (#118: 재고 현황 policy.reason). 무엇을 채우면 기준이 생기는지 알려 주고, 채울 곳이 있으면 그리로 보낸다.
+ * 기준은 품목 · 공급처를 저장하면 바로, 레시피 · 예측이 생기면 10분 안에, 그 밖에는 매일 새벽에 다시 계산한다
+ */
+export const POLICY_REASONS = {
+  NO_USAGE: { hint: '이 품목을 쓰는 메뉴 레시피가 없어 하루 사용량을 몰라요', action: () => ({ to: '/menu', label: '메뉴 레시피에 넣으러 가기' }) },
+  NO_SUPPLIER: { hint: '공급처가 없어 언제 주문해야 할지 몰라요', action: (id) => ({ to: `/inventory/items/${id}/edit`, label: '공급처 정하러 가기' }) },
+  NO_LEAD_TIME: { hint: '공급처 배송 기간을 몰라 언제 주문해야 할지 몰라요', action: (id) => ({ to: `/inventory/items/${id}/edit`, label: '배송 기간 입력하러 가기' }) },
+  NO_FORECAST: { hint: '이 품목을 쓰는 메뉴의 판매 예측이 아직 없어요. 예측이 생기면 계산해요', action: null },
+  FORECAST_TOO_SHORT: { hint: '판매 예측 기간이 짧아 기준을 정하지 못했어요', action: null },
+}
+const NOT_CALCULATED_HINT = '발주 검토 기준을 아직 계산하지 않았어요'
+
+/** 상태 설명 한 줄. 기준 산정 전이면 사유별로 */
+export function statusHint(row) {
+  if (row?.status !== 'NO_THRESHOLD') return STOCK_STATUS[row?.status]?.hint ?? ''
+  return POLICY_REASONS[row.policy?.reason]?.hint ?? NOT_CALCULATED_HINT
+}
+
+/** 기준 산정 전 품목의 채우러 갈 곳 { to, label } (없으면 null) */
+export function policyAction(row) {
+  if (row?.status !== 'NO_THRESHOLD') return null
+  return POLICY_REASONS[row.policy?.reason]?.action?.(row.itemId) ?? null
+}
+
 /** 목록 탭 (#178 정할 것 2). 서버에 없는 값(임박 · 입고 예정)으로 탭을 만들지 않는다 */
 export const STOCK_TABS = [
   { key: 'all', label: '전체', statuses: [] },

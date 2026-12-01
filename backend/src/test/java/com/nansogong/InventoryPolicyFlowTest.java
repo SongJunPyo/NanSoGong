@@ -1,7 +1,10 @@
 package com.nansogong;
 
 import com.jayway.jsonpath.JsonPath;
+import com.nansogong.dto.InventoryItemCreateRequest;
+import com.nansogong.dto.InventoryPurchaseSettingRequest;
 import com.nansogong.dto.InventoryStockCountRequest;
+import com.nansogong.dto.PurchaseSupplierUpdateRequest;
 import com.nansogong.model.InventoryItem;
 import com.nansogong.model.ItemType;
 import com.nansogong.model.ItemUnit;
@@ -20,7 +23,9 @@ import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.PurchaseSupplierRepository;
 import com.nansogong.repository.StoreRepository;
 import com.nansogong.repository.SuggestionRepository;
+import com.nansogong.service.InventoryItemService;
 import com.nansogong.service.InventoryPolicyService;
+import com.nansogong.service.PurchaseSupplierService;
 import com.nansogong.service.InventoryStockAlertService;
 import com.nansogong.service.InventoryStockService;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +34,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
@@ -73,6 +80,8 @@ class InventoryPolicyFlowTest {
     @Autowired InventoryPolicyService inventoryPolicyService;
     @Autowired InventoryStockService inventoryStockService;
     @Autowired InventoryStockAlertService inventoryStockAlertService;
+    @Autowired InventoryItemService inventoryItemService;
+    @Autowired PurchaseSupplierService purchaseSupplierService;
     @Autowired InventoryItemRepository inventoryItemRepository;
     @Autowired PurchaseSupplierRepository purchaseSupplierRepository;
     @Autowired MemberRepository memberRepository;
@@ -215,6 +224,50 @@ class InventoryPolicyFlowTest {
         // 여유 · 기준 없는 품목은 알림이 없다
         assertThat(alerts(cream)).isEmpty();
         assertThat(alerts(bean)).isEmpty();
+    }
+
+    @Test
+    void 기준이_없는_품목만_다시_계산하고_같은_사유면_근거를_그대로_둔다() {
+        inventoryPolicyService.refresh(storeId);
+        Map<String, Object> milkBefore = policyRow(milk);
+        Map<String, Object> cupBefore = policyRow(cup);
+        assertThat(policyRow(syrup).get("reorder_point")).isNull();   // 배송 기간 모름
+
+        // 사장님이 거래처 배송 기간을 채웠다 (10분 회차가 잡는다)
+        jdbc.update("update supplier set lead_time_days = 1 where supplier_id = (select default_supplier_id from item where item_id = ?)", syrup);
+        inventoryPolicyService.refreshUncalculated(storeId);
+
+        assertThat(policyRow(syrup).get("reorder_point")).isNotNull();
+        assertThat(policyRow(milk).get("basis")).isEqualTo(milkBefore.get("basis"));   // 기준 있는 품목은 매일 회차까지 그대로
+        assertThat(policyRow(cup).get("basis")).isEqualTo(cupBefore.get("basis"));     // 같은 사유(NO_USAGE)면 산정 시각도 그대로
+    }
+
+    @Test
+    void 품목_등록_주_거래처_배송_기간을_저장하면_커밋_뒤_바로_다시_계산한다() {
+        InventoryPolicyService target = AopTestUtils.getUltimateTargetObject(inventoryPolicyService);
+        ReflectionTestUtils.setField(target, "autoRefresh", true);   // 테스트 설정은 자동 산정을 끈다
+        try {
+            Long fast = inventoryItemRepository.findById(milk).orElseThrow().getDefaultSupplierId();
+            Long unknown = inventoryItemRepository.findById(syrup).orElseThrow().getDefaultSupplierId();
+
+            // 새 품목 등록 → 그 매장 전체를 바로 계산 (새 품목은 쓰는 레시피가 없어 사유가 남는다)
+            Long lemon = inventoryItemService.create(memberId, storeId,
+                    new InventoryItemCreateRequest("레몬청", ItemType.INGREDIENT, null, ItemUnit.ML, null, null, null)).id();
+            assertThat((String) policyRow(lemon).get("basis")).contains("NO_USAGE");
+            assertThat(policyRow(milk).get("reorder_point")).isNotNull();
+            assertThat((String) policyRow(bean).get("basis")).contains("NO_SUPPLIER");
+
+            // 주 거래처 지정 → 원두 기준이 생긴다
+            inventoryItemService.updatePurchaseSetting(memberId, storeId, bean, new InventoryPurchaseSettingRequest(fast, null));
+            assertThat(policyRow(bean).get("reorder_point")).isNotNull();
+
+            // 거래처 배송 기간 입력 → 시럽 기준이 생긴다
+            purchaseSupplierService.update(memberId, storeId, unknown,
+                    new PurchaseSupplierUpdateRequest("배송모름상회", PurchaseOrderChannel.MANUAL, null, 1));
+            assertThat(policyRow(syrup).get("reorder_point")).isNotNull();
+        } finally {
+            ReflectionTestUtils.setField(target, "autoRefresh", false);
+        }
     }
 
     // ---- 준비 도우미 ----
