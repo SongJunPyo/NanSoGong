@@ -1,28 +1,18 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Sparkles } from 'lucide-react'
+import { ChevronRight, Sparkles } from 'lucide-react'
 import { Card, Pill } from '@/components/common/ui'
 import { ButtonLoading, SkeletonCard } from '@/components/ui/loading'
 import { Sheet } from '@/components/ui/sheet'
 import { toast } from '@/components/ui/toast'
-import AiThinking from '@/components/common/AiThinking'
 import { won } from '@/lib/format'
 import { useImproveCandidates, useImproveSuggestions, useMenuActions, useMenuImproveSuggest, useMenuSetting } from '@/features/menu/queries'
 import {
-  COST_GROUPS, IMPROVE_EXCLUDED_LABEL, IMPROVE_REASON_LABEL, categoryGroupText, groupCostRatesError, groupCostRatesForm, improveFailureMessage, profitChangeLine, rateText, targetRateText, toGroupCostRates,
+  COST_GROUPS, IMPROVE_EXCLUDED_LABEL, IMPROVE_REASON_LABEL, categoryGroupText, groupCostRatesError, groupCostRatesForm, profitChangeLine, rateText, targetRateText, toGroupCostRates,
 } from '@/features/menu/menuModel'
 import MenuImproveDetail from './MenuImproveDetail'
 
 const SECONDARY = 'min-h-11 rounded-input border border-line bg-white px-4 text-label font-bold text-ink hover:bg-surface-muted disabled:opacity-50'
-// 후보 카드의 작은 버튼 (높이 36px). 화면 맨 위 · 설정의 버튼은 기본 크기를 쓴다
-const SMALL_PRIMARY = 'inline-flex h-9 items-center gap-1 rounded-input bg-woori-deep px-3 text-caption font-bold text-white hover:bg-woori-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue disabled:opacity-50'
-const SMALL_SECONDARY = 'inline-flex h-9 items-center rounded-input border border-line bg-white px-3 text-caption font-bold text-ink hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue'
-const RUNNING_TEXT = {
-  STARTING: '추천을 요청하고 있어요…',
-  PENDING: 'AI 작업을 접수했어요. 곧 시작해요…',
-  RUNNING: 'AI가 원가 변화를 보고 개선 방향을 정리하고 있어요…',
-}
-
 /** 그룹별 목표 원가율 (우유 없는 음료 · 우유 든 음료 · 디저트). 빈칸은 매장 기본 원가율을 쓴다 */
 function GroupCostRates() {
   const setting = useMenuSetting()
@@ -68,35 +58,28 @@ function GroupCostRates() {
 }
 
 /**
- * 후보 한 줄: 확인된 사실(원가율 · 이익 변화 · 이유)과 작은 버튼. 휴대폰에서 목록이 길어지지 않게 버튼을 이유 줄 옆에 작게 둔다.
- * '받은 추천'은 그 메뉴에 받은 추천이 있을 때만 보인다.
+ * 후보 한 줄: 확인된 사실(원가율 · 이익 변화 · 이유)만 보여 주고 버튼을 두지 않는다 (모든 메뉴에 추천받기를 권하지 않게).
+ * 줄을 누르면 그 메뉴의 추천 창이 열리고, 받은 추천이 없을 때만 그 안에서 추천받기를 고를 수 있다.
  */
 function Candidate({ target, suggest, onOpen }) {
   const received = useImproveSuggestions(target.menuId)
   const count = received.data?.length ?? 0
-  const mine = suggest.menuId === target.menuId
-  const running = mine && suggest.running
-  const failed = mine && (suggest.status === 'FAILED' || suggest.status === 'CANCELED')
+  const running = suggest.menuId === target.menuId && suggest.running
   return (
-    <li className="flex flex-col gap-1.5 py-3">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <strong className="text-label text-ink">{target.name}</strong>
-        <Pill tone="gray">{categoryGroupText(target.category, target.costGroup)}</Pill>
-        {target.reasons.map((reason) => <Pill key={reason} tone="amber">{IMPROVE_REASON_LABEL[reason] ?? reason}</Pill>)}
-      </div>
-      <p className="text-caption text-ink">원가율 <strong className="num">{rateText(target.costRate)}</strong> / 목표 <span className="num">{targetRateText(target.targetCostRate)}</span>{target.targetCostRateDefault ? ' (기본값)' : ''} · 원가 <span className="num">{won(Math.round(Number(target.cost)))}원</span> · 판매가 <span className="num">{won(Math.round(Number(target.price)))}원</span></p>
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-        <p className="text-caption text-ink-sub">1개당 이익 {profitChangeLine(target, (value) => won(Math.round(Number(value))) + '원')}</p>
-        <div className="ml-auto flex shrink-0 gap-1.5">
-          {count > 0 && <button type="button" onClick={() => onOpen(target.menuId, null)} className={SMALL_SECONDARY}>받은 추천 {count}</button>}
-          <button type="button" aria-busy={running || undefined} disabled={suggest.running} onClick={() => suggest.start(target.menuId)} className={SMALL_PRIMARY}>
-            <Sparkles size={13} aria-hidden="true" />{running ? '추천 중…' : 'AI 개선 추천'}
-          </button>
-        </div>
-      </div>
-      {running && <div className="flex justify-center py-1"><AiThinking state="composing" showLabel label={RUNNING_TEXT[suggest.status] ?? '개선 방향을 정리하고 있어요…'} /></div>}
-      {failed && <p role="alert" className="rounded-input bg-danger-bg p-3 text-caption text-danger">{improveFailureMessage(suggest.job?.errorCode)}</p>}
-      {mine && suggest.error && <p role="alert" className="text-caption text-danger">{suggest.error.message}</p>}
+    <li>
+      <button type="button" onClick={() => onOpen(target.menuId)} className="flex w-full min-w-0 items-center gap-2 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">
+        <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <span className="flex flex-wrap items-center gap-1.5">
+            <strong className="text-label text-ink">{target.name}</strong>
+            <Pill tone="gray">{categoryGroupText(target.category, target.costGroup)}</Pill>
+            {target.reasons.map((reason) => <Pill key={reason} tone="amber">{IMPROVE_REASON_LABEL[reason] ?? reason}</Pill>)}
+            {running ? <Pill tone="blue">추천 중</Pill> : count > 0 && <Pill tone="blue">받은 추천 {count}</Pill>}
+          </span>
+          <span className="text-caption text-ink">원가율 <strong className="num">{rateText(target.costRate)}</strong> / 목표 <span className="num">{targetRateText(target.targetCostRate)}</span>{target.targetCostRateDefault ? ' (기본값)' : ''} · 원가 <span className="num">{won(Math.round(Number(target.cost)))}원</span> · 판매가 <span className="num">{won(Math.round(Number(target.price)))}원</span></span>
+          <span className="text-caption text-ink-sub">1개당 이익 {profitChangeLine(target, (value) => won(Math.round(Number(value))) + '원')}</span>
+        </span>
+        <ChevronRight size={16} className="shrink-0 text-ink-sub" aria-hidden="true" />
+      </button>
     </li>
   )
 }
@@ -132,7 +115,7 @@ export default function MenuImproveSection() {
             <p className="text-caption text-ink-sub">기준 {data.baseDate} · 28일 전({data.comparedDate})과 비교 · 1개당 이익이 {Number(data.profitDropRate)}% 이상 줄거나 원가율이 목표를 넘은 판매 중 메뉴</p>
             {data.candidates.length === 0
               ? <Card gap="gap-2" pad="p-5"><p className="text-body font-bold text-ink">개선이 필요한 메뉴가 없어요</p><p className="text-label text-ink-sub">판매 중인 메뉴의 원가율과 이익이 목표 안에 있어요.</p></Card>
-              : <Card tone="line" gap="gap-0" pad="px-4"><ul className="divide-y divide-line">{data.candidates.map((target) => <Candidate key={target.menuId} target={target} suggest={suggest} onOpen={(menuId, suggestionId) => setOpen({ menuId, suggestionId })} />)}</ul></Card>}
+              : <Card tone="line" gap="gap-0" pad="px-4"><ul className="divide-y divide-line">{data.candidates.map((target) => <Candidate key={target.menuId} target={target} suggest={suggest} onOpen={(menuId) => setOpen({ menuId, suggestionId: null })} />)}</ul></Card>}
             {data.excluded.length > 0 && <details className="rounded-input border border-line p-3 text-caption text-ink-sub">
               <summary className="min-h-11 cursor-pointer content-center font-bold text-ink">원가를 계산할 수 없는 메뉴 {data.excluded.length}개</summary>
               <ul className="mt-2 flex flex-col gap-1.5">{data.excluded.map((row) => <li key={row.menuId} className="flex flex-wrap items-center gap-2">
@@ -143,8 +126,8 @@ export default function MenuImproveSection() {
           </>}
       <p className="text-caption text-ink-sub">추천을 받거나 확인해도 메뉴 · 레시피 · 판매가는 바뀌지 않아요. 세트 구성 추천은 이후에 추가될 예정이에요.</p>
 
-      <Sheet open={Boolean(open)} onOpenChange={(value) => { if (!value) setOpen(null) }} title={openName ? `메뉴 개선 추천: ${openName}` : 'AI 메뉴 개선 추천'} description="확인된 사실과 AI 제안을 나눠 보여 줘요. 메뉴 수정은 직접 해 주세요.">
-        {open && <MenuImproveDetail key={`${open.menuId}:${open.suggestionId}`} menuId={open.menuId} initialSuggestionId={open.suggestionId} />}
+      <Sheet open={Boolean(open)} onOpenChange={(value) => { if (!value) setOpen(null) }} title={openName ? `메뉴 개선 추천: ${openName}` : 'AI 메뉴 개선 추천'} description="원가 변화를 확인하고, 필요할 때만 AI 개선 방향을 받아 보세요. 메뉴 수정은 직접 해요.">
+        {open && <MenuImproveDetail key={`${open.menuId}:${open.suggestionId}`} menuId={open.menuId} initialSuggestionId={open.suggestionId} suggest={suggest} />}
       </Sheet>
     </section>
   )

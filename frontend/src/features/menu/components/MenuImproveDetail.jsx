@@ -1,9 +1,12 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Sparkles } from 'lucide-react'
+import { ButtonLoading } from '@/components/ui/loading'
+import AiThinking from '@/components/common/AiThinking'
 import { Pill } from '@/components/common/ui'
 import { won } from '@/lib/format'
 import { useImproveSuggestion, useImproveSuggestions } from '@/features/menu/queries'
-import { IMPROVE_EXCLUDED_LABEL, IMPROVE_REASON_LABEL, costGroupLabel, koreaToday, profitChangeLine, rateText, targetRateText, unitLabel } from '@/features/menu/menuModel'
+import { IMPROVE_EXCLUDED_LABEL, IMPROVE_REASON_LABEL, costGroupLabel, improveFailureMessage, koreaToday, profitChangeLine, rateText, targetRateText, unitLabel } from '@/features/menu/menuModel'
 
 const Section = ({ title, note, children }) => (
   <section className="flex flex-col gap-2">
@@ -58,6 +61,34 @@ function ReferencePrice({ detail }) {
   )
 }
 
+const RUNNING_TEXT = {
+  STARTING: '추천을 요청하고 있어요…',
+  PENDING: 'AI 작업을 접수했어요. 곧 시작해요…',
+  RUNNING: 'AI가 원가 변화를 보고 개선 방향을 정리하고 있어요…',
+}
+
+/**
+ * 추천받기: 받은 추천이 없을 때는 기본 버튼, 이미 있으면 맨 아래 작은 '다시 추천받기'.
+ * 작업은 한 번에 한 메뉴만 (다른 메뉴가 진행 중이면 누를 수 없다). 진행 · 실패는 서버 상태 코드대로 보여 준다
+ */
+function RequestPanel({ menuId, suggest, again }) {
+  const mine = suggest.menuId === menuId
+  const running = mine && suggest.running
+  const failed = mine && (suggest.status === 'FAILED' || suggest.status === 'CANCELED')
+  const busyElsewhere = suggest.running && !mine
+  return (
+    <div className="flex flex-col gap-2">
+      {running && <div className="flex justify-center py-1"><AiThinking state="composing" showLabel label={RUNNING_TEXT[suggest.status] ?? '개선 방향을 정리하고 있어요…'} /></div>}
+      {failed && <p role="alert" className="rounded-input bg-danger-bg p-3 text-caption text-danger">{improveFailureMessage(suggest.job?.errorCode)}</p>}
+      {mine && suggest.error && <p role="alert" className="text-caption text-danger">{suggest.error.message}</p>}
+      {busyElsewhere && <p className="text-caption text-ink-sub">다른 메뉴의 추천이 진행 중이에요. 끝난 뒤 추천받을 수 있어요.</p>}
+      {again
+        ? !running && <button type="button" disabled={busyElsewhere} onClick={() => suggest.start(menuId)} className="min-h-11 self-start px-1 text-caption font-bold text-woori-deep underline disabled:opacity-50">다시 추천받기</button>
+        : <ButtonLoading loading={running} loadingText="AI가 추천하는 중..." disabled={busyElsewhere} onClick={() => suggest.start(menuId)}><Sparkles size={16} aria-hidden="true" />AI 개선 추천받기</ButtonLoading>}
+    </div>
+  )
+}
+
 function SuggestionBody({ menuId, suggestionId }) {
   const navigate = useNavigate()
   const detail = useImproveSuggestion(menuId, suggestionId)
@@ -91,14 +122,20 @@ function SuggestionBody({ menuId, suggestionId }) {
 
 /**
  * 한 메뉴의 개선 추천 (UF-16 3단계, #138): 받은 추천 중 하나를 골라 확인된 사실 · AI 제안 · 참고 판매가를 본다.
+ * 받은 추천이 없을 때만 추천받기 버튼을 크게 보여 준다 (있으면 맨 아래 작은 '다시 추천받기').
  * 승인 · 보류 · 반려가 없다. 수정은 '메뉴 수정하기'로 메뉴 관리(UF-15)에서 한다.
  */
-export default function MenuImproveDetail({ menuId, initialSuggestionId = null }) {
+export default function MenuImproveDetail({ menuId, initialSuggestionId = null, suggest }) {
   const list = useImproveSuggestions(menuId)
   const [picked, setPicked] = useState(initialSuggestionId)
   if (list.error) return <p role="alert" className="text-label text-danger">{list.error.message}</p>
   if (!list.data) return <p role="status" className="py-6 text-center text-label text-ink-sub">추천을 불러오고 있어요…</p>
-  if (list.data.length === 0) return <p className="py-6 text-center text-label text-ink-sub">아직 받은 개선 추천이 없어요. 후보 목록에서 'AI 개선 추천받기'를 눌러 주세요.</p>
+  if (list.data.length === 0) return (
+    <div className="flex flex-col gap-3 pb-4">
+      <p className="text-label text-ink-sub">아직 받은 개선 추천이 없어요. 원가 변화를 보고 AI가 개선 방향 · 새 이름을 제안해요. 추천을 받아도 메뉴는 바뀌지 않아요.</p>
+      <RequestPanel menuId={menuId} suggest={suggest} again={false} />
+    </div>
+  )
   const selected = list.data.some((row) => row.suggestionId === picked) ? picked : list.data[0].suggestionId
   return (
     <div className="flex flex-col gap-4 pb-4">
@@ -108,6 +145,7 @@ export default function MenuImproveDetail({ menuId, initialSuggestionId = null }
         </select>
       </label>}
       <SuggestionBody key={selected} menuId={menuId} suggestionId={selected} />
+      <RequestPanel menuId={menuId} suggest={suggest} again />
     </div>
   )
 }
