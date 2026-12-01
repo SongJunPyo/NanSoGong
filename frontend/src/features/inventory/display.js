@@ -21,6 +21,10 @@ export const STOCK_TABS = [
 ]
 
 export const UNIT_LABEL = { G: 'g', ML: 'ml', EA: '개' }
+/** 품목 등록 화면의 고르는 값. 서버에 다른 값이 있으면 화면이 그 값도 보여 준다 */
+export const ITEM_UNITS = Object.entries(UNIT_LABEL).map(([value, label]) => ({ value, label }))
+export const ITEM_CATEGORIES = ['유제품', '원두', '시럽 · 소스', '포장재', '디저트', '기타']
+export const PACK_LABELS = ['팩', '봉', '병', '박스', '개']
 export const ITEM_TYPE_LABEL = { INGREDIENT: '원재료', PACKAGING: '포장재' }
 export const COUNT_TYPE_LABEL = { INITIAL: '초기 재고', COUNT: '실사' }
 export const TXN_TYPE_LABEL = { SALE: '판매', CANCEL: '판매 취소', RECEIPT: '입고', DISPOSAL: '폐기', LOSS: '손실' }

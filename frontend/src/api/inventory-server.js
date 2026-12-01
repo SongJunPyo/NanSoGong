@@ -32,6 +32,12 @@ export function createInventoryApi(request) {
     updateItem: (storeId, itemId, body) => request(item(storeId, itemId), json('PUT', body)),
     deactivateItem: (storeId, itemId) => request(`${item(storeId, itemId)}/deactivate`, { method: 'PATCH' }),
 
+    // 구매 설정 (#189): 주 거래처 + purchaseConfig. 거래처 칸(이름 · 주문 방식 · 연락처 · 배송 기간)은 서버가 붙여 준다
+    getPurchaseSetting: (storeId, itemId, { signal } = {}) => request(`${item(storeId, itemId)}/purchase-setting`, { signal }),
+    /** 통째로 바꾼다: 빠진 칸은 지워진다. 그래서 화면은 읽은 purchaseConfig 에 바꾼 칸만 덮어써서 보낸다 */
+    updatePurchaseSetting: (storeId, itemId, { defaultSupplierId = null, purchaseConfig = null }) =>
+      request(`${item(storeId, itemId)}/purchase-setting`, json('PUT', { defaultSupplierId, purchaseConfig })),
+
     // 재고 현황 · 기록
     /** 품목별 추정 재고 · 상태. 서버가 이름 순으로 준다 (sort 는 쓰지 않는다). statuses 가 비면 상태와 관계없이 전체 */
     getStockSummaries: (storeId, { name, active, statuses, page, size } = {}, { signal } = {}) =>

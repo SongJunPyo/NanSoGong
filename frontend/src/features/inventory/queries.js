@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { getInventory, inventoryApi, saveInventoryItem } from '@/api/inventory'
+import { inventoryApi } from '@/api/inventory'
+import { purchaseApi } from '@/api/purchase'
 import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
-import * as mock from './mock'
 
 // ---- 서버 재고 API (#178) ----
 // 캐시는 회원 · 세션 · 매장으로 나눈다. 다른 매장 · 이전 로그인의 자료를 보여 주지 않는다.
@@ -97,9 +97,74 @@ function useInventoryServerMutation(fn) {
   })
 }
 
-export const useCreateInventoryItem = () => useInventoryServerMutation((storeId, body) => inventoryApi.createItem(storeId, body))
-export const useUpdateInventoryItem = () =>
-  useInventoryServerMutation((storeId, { itemId, body }) => inventoryApi.updateItem(storeId, itemId, body))
+/** 품목 구매 설정 (#189): 주 거래처(이름 · 주문 방식 · 연락처) + purchaseConfig */
+export function usePurchaseSetting(itemId) {
+  const scope = useInventoryScope()
+  return useQuery({
+    queryKey: [...scope.root, 'purchase-setting', Number(itemId)],
+    queryFn: ({ signal }) => inventoryApi.getPurchaseSetting(scope.storeId, itemId, { signal }),
+    enabled: scope.ready && Boolean(itemId),
+  })
+}
+
+/** 이 매장 거래처 (이름 순). 품목의 공급처 고르기에 쓴다 — 한 매장 거래처는 한 페이지 안에 든다고 본다 */
+export const SUPPLIER_PAGE_SIZE = 100
+export function useSuppliers() {
+  const scope = useInventoryScope()
+  return useQuery({
+    queryKey: [...scope.root, 'suppliers'],
+    queryFn: ({ signal }) => purchaseApi.getSuppliers(scope.storeId, { size: SUPPLIER_PAGE_SIZE }, { signal }),
+    enabled: scope.ready,
+    select: (page) => page?.content ?? [],
+  })
+}
+
+export const useCreateSupplier = () => useInventoryServerMutation((storeId, body) => purchaseApi.createSupplier(storeId, body))
+export const useUpdateSupplier = () =>
+  useInventoryServerMutation((storeId, { supplierId, body }) => purchaseApi.updateSupplier(storeId, supplierId, body))
+
+/**
+ * 품목 저장 → (공급처를 보냈으면) 구매 설정 저장. 둘은 따로 요청이라 품목만 저장되고 공급처가 실패할 수 있다:
+ * 그때는 오류를 던지지 않고 { item, supplierError } 로 돌려준다 (화면이 품목을 다시 만들지 않게 새 번호로 이어 간다).
+ * supplier: { supplierId } 이미 있는 거래처 | { shopName } 쇼핑몰 (없으면 BROWSER 거래처로 만든다) | { supplierId: null } 주 거래처 없음
+ */
+export function useSaveInventoryItem() {
+  const scope = useInventoryScope()
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ itemId, itemBody, supplier, purchaseConfig }) => {
+      const storeId = scope.storeId
+      const item = itemId ? await inventoryApi.updateItem(storeId, itemId, itemBody) : await inventoryApi.createItem(storeId, itemBody)
+      if (!supplier) return { item }
+      try {
+        const defaultSupplierId = supplier.shopName ? await shopSupplierId(storeId, supplier.shopName) : supplier.supplierId
+        await inventoryApi.updatePurchaseSetting(storeId, item.id, { defaultSupplierId, purchaseConfig })
+        return { item }
+      } catch (supplierError) {
+        return { item, supplierError }
+      }
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: scope.root }),
+  })
+}
+
+/** 쇼핑몰 거래처 번호. 같은 이름이 있으면 그 거래처, 없으면 쇼핑몰(BROWSER)로 만든다. 동시에 만들어져 409 면 다시 찾는다 */
+async function shopSupplierId(storeId, shopName) {
+  const find = async () => {
+    const page = await purchaseApi.getSuppliers(storeId, { name: shopName, size: SUPPLIER_PAGE_SIZE })
+    return page?.content?.find((s) => s.name === shopName)?.id ?? null
+  }
+  const found = await find()
+  if (found) return found
+  try {
+    return (await purchaseApi.createSupplier(storeId, { name: shopName, orderChannel: 'BROWSER' })).id
+  } catch (err) {
+    const again = err?.status === 409 ? await find() : null
+    if (again) return again
+    throw err
+  }
+}
+
 export const useDeactivateInventoryItem = () => useInventoryServerMutation((storeId, itemId) => inventoryApi.deactivateItem(storeId, itemId))
 export const useSetInitialStock = () =>
   useInventoryServerMutation((storeId, { itemId, ...body }) => inventoryApi.setInitialStock(storeId, itemId, body))
@@ -108,19 +173,3 @@ export const useRecordStockCount = () =>
 /** vars: { itemId, type, qty, occurredAt, memo, idempotencyKey } — 키는 화면이 저장을 누를 때 만든다 */
 export const useRecordStockAdjustment = () =>
   useInventoryServerMutation((storeId, { itemId, ...body }) => inventoryApi.recordStockAdjustment(storeId, itemId, body))
-
-// ---- 임시 목업: 품목 등록 · 수정 화면(ItemEditPage) 전용. #178 Step 5 에서 서버 훅(useCreateInventoryItem 등)으로 바꾸고 지운다 ----
-
-export const useInventory = () => {
-  const storeId = useStoreSelection((s) => s.storeId)
-  return useQuery({ queryKey: ['inventory', 'inventory', storeId], queryFn: () => getInventory(storeId), initialData: mock.inventory, initialDataUpdatedAt: 0 })
-}
-
-export const useSaveInventoryItem = () => {
-  const storeId = useStoreSelection((s) => s.storeId)
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: ({ id, patch }) => saveInventoryItem(storeId, id, patch),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['inventory', 'inventory', storeId] }),
-  })
-}

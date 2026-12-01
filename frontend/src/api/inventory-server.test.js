@@ -62,6 +62,20 @@ test('저장 본문은 관리 단위 수량 그대로, 폐기 · 손실은 Idemp
   assert.equal(calls[2].options.headers.Authorization, 'Bearer test-access')
 })
 
+test('구매 설정: 주소 · 본문 (빠진 칸은 null 로 보내 지운다)', async () => {
+  const { api, calls } = setup()
+  await api.getPurchaseSetting(11, 3)
+  await api.updatePurchaseSetting(11, 3, { defaultSupplierId: 7, purchaseConfig: { searchKeyword: '우유 1L' } })
+  await api.updatePurchaseSetting(11, 3, {})
+  assert.deepEqual(calls.map(({ url, options }) => [options.method ?? 'GET', url]), [
+    ['GET', '/api/stores/11/inventory-items/3/purchase-setting'],
+    ['PUT', '/api/stores/11/inventory-items/3/purchase-setting'],
+    ['PUT', '/api/stores/11/inventory-items/3/purchase-setting'],
+  ])
+  assert.equal(calls[1].options.body, '{"defaultSupplierId":7,"purchaseConfig":{"searchKeyword":"우유 1L"}}')
+  assert.equal(calls[2].options.body, '{"defaultSupplierId":null,"purchaseConfig":null}')
+})
+
 test('키 없는 폐기 · 손실, 매장 없음은 요청하지 않고 서버 오류 문구는 그대로 넘긴다', async () => {
   const message = '초기 재고가 이미 있습니다. 수량을 고치려면 실사를 등록하세요: 3'
   const { api, calls } = setup(() => ({ status: 409, body: { code: 'CONFLICT', message } }))

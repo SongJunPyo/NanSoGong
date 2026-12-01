@@ -1,0 +1,91 @@
+// 주문 방법 (#189 · domain.md "거래처 · 품목 구매 설정" 10) — 품목의 주 거래처 + 구매 설정을 화면 글자 · 링크로 바꾼다.
+//   단골 가게(MANUAL)  → 전화번호를 알려 준다
+//   쇼핑몰(BROWSER)    → 상품 주소가 있으면 그 상품, 없으면 검색어(없으면 품목명)로 그 쇼핑몰 검색
+//   연동 거래처(API)   → 앱에서 주문 (발주 실행 기능에서)
+// 쇼핑몰은 거래처 이름으로 알아본다 (쿠팡 · 네이버 쇼핑). 쇼핑몰 연동(integration_id)은 발주 실행 기능에서 잇는다.
+import { CHANNELS } from '../purchase/channels.js'
+
+/** 화면에서 고를 수 있는 쇼핑몰. name 이 거래처 이름이 된다 */
+export const SHOPS = [CHANNELS.coupang, CHANNELS.naver].map((c) => ({ name: c.label, searchUrl: c.searchUrl }))
+
+const shopOf = (name) => SHOPS.find((s) => s.name === name?.trim()) ?? null
+
+/** 거래처 종류: 'online' 쇼핑몰 · 'api' 연동 거래처 · 'store' 단골 가게 (직접 주문) */
+export function supplierKind(supplier) {
+  if (!supplier) return null
+  if (supplier.orderChannel === 'BROWSER' || shopOf(supplier.name)) return 'online'
+  if (supplier.orderChannel === 'API') return 'api'
+  return 'store'
+}
+
+/** 상품 주소의 사이트로 쇼핑몰 이름을 짐작한다 (붙여 넣으면 쇼핑몰을 자동으로 고르려고). 모르면 null */
+export function shopFromUrl(url) {
+  try {
+    const host = new URL(url.trim()).hostname
+    if (host === 'coupang.com' || host.endsWith('.coupang.com')) return CHANNELS.coupang.label
+    if (host === 'naver.com' || host.endsWith('.naver.com')) return CHANNELS.naver.label
+  } catch {
+    // 주소가 아니면 짐작하지 않는다
+  }
+  return null
+}
+
+/** http · https 주소인지 (서버 검증과 같은 기준: 공백 없는 http(s)://…) */
+export const isWebUrl = (text) => /^https?:\/\/\S+$/.test(text.trim())
+
+/** 전화번호로 볼 수 있는지: 숫자 8 ~ 12자리, 숫자 · 공백 · - · ( ) · + 만. 예) 02-123-4567, 010 1234 5678, 1588-1234 */
+export function isPhone(text) {
+  const value = text.trim()
+  if (!/^[\d\s()+-]+$/.test(value)) return false
+  const digits = value.replace(/\D/g, '').length
+  return digits >= 8 && digits <= 12
+}
+
+/** tel: 링크 — 숫자와 맨 앞 + 만 남긴다 */
+export const telHref = (phone) => `tel:${phone.trim().startsWith('+') ? '+' : ''}${phone.replace(/\D/g, '')}`
+
+/** 받침에 맞는 '(으)로' — withRo('우유 1L') → '우유 1L로', withRo('원두') → '원두로', withRo('식빵') → '식빵으로' */
+export function withRo(word) {
+  const code = word.charCodeAt(word.length - 1) - 0xac00
+  const batchim = code >= 0 && code <= 11171 ? code % 28 : 0
+  return `${word}${batchim !== 0 && batchim !== 8 ? '으로' : '로'}`
+}
+
+/**
+ * 품목 구매 설정(GET …/purchase-setting 응답) → 주문 방법
+ *   { kind: 'none' }
+ *   { kind: 'store', name, phone }          phone 이 null 이면 전화번호를 모른다
+ *   { kind: 'api', name }
+ *   { kind: 'product', shop, url }
+ *   { kind: 'search', shop, keyword, url }  url 이 null 이면 검색 주소를 모르는 쇼핑몰
+ */
+export function orderMethodOf(setting, itemName) {
+  if (!setting?.defaultSupplierId) return { kind: 'none' }
+  const supplier = { name: setting.supplierName ?? '', orderChannel: setting.orderChannel }
+  const kind = supplierKind(supplier)
+  if (kind === 'api') return { kind: 'api', name: supplier.name }
+  if (kind === 'store') return { kind: 'store', name: supplier.name, phone: setting.contact?.trim() || null }
+  const config = setting.purchaseConfig ?? {}
+  if (config.productUrl) return { kind: 'product', shop: supplier.name, url: config.productUrl }
+  const keyword = config.searchKeyword?.trim() || itemName?.trim() || ''
+  const shop = shopOf(supplier.name)
+  return { kind: 'search', shop: supplier.name, keyword, url: shop && keyword ? shop.searchUrl(keyword) : null }
+}
+
+/**
+ * 저장할 구매 설정. PUT 은 통째로 바꾸므로 읽은 설정(previous)의 다른 칸(가격 기준 · 대체 조건)은 그대로 두고
+ * 화면이 다루는 칸(productUrl · searchKeyword)만 바꾼다.
+ * 주 거래처가 바뀌면 지정 상품(productRef · productUrl · optionId)은 앞 거래처의 상품이라 지운다.
+ * edits 에 없는 칸(undefined)은 바꾸지 않는다. 빈 글자는 지운다
+ */
+export function nextPurchaseConfig(previous, { supplierChanged, productUrl, searchKeyword }) {
+  const config = { ...(previous ?? {}) }
+  if (supplierChanged) {
+    delete config.productRef
+    delete config.productUrl
+    delete config.optionId
+  }
+  if (productUrl !== undefined) config.productUrl = productUrl.trim() || null
+  if (searchKeyword !== undefined) config.searchKeyword = searchKeyword.trim() || null
+  return config
+}

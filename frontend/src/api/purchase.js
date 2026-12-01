@@ -1,5 +1,10 @@
 import { deliveries, orderRecommendation, orders } from '@/features/purchase/mock'
 import { channelOf } from '@/features/purchase/channels'
+import { request } from './client.js'
+import { createPurchaseApi } from './purchase-server.js'
+
+// 실제 서버 API: 거래처 (#189). 아래 발주 · 입고 함수는 아직 목업이다
+export const purchaseApi = createPurchaseApi(request)
 
 // 목업 기준일 (다른 목업과 같은 날). 재고는 실제 서버로 옮겨서(#178) 발주 목업은 재고 목업을 더 이상 바꾸지 않는다
 const TODAY_KEY = '2026-11-26'
