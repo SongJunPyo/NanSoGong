@@ -52,7 +52,7 @@ public class InventoryItemNotFoundException extends BusinessException {
 }
 ```
 
-공용 `BusinessException` · `GlobalExceptionHandler` 가 생기기 전에는 도메인별 오류 변환기(`@RestControllerAdvice(assignableTypes = …)`)로 `{ code, message }` 를 응답한다: 인증 · 매장(`AuthExceptionHandler`), 날씨, 홈, 재고(`InventoryExceptionHandler`), 발주(`PurchaseExceptionHandler`), 메뉴 분석(`MenuAnalysisExceptionHandler`), 메뉴 · 레시피 · 신메뉴 · 메뉴 개선 추천(`MenuExceptionHandler`), 연동 목록 · POS 메뉴 연결(`IntegrationExceptionHandler`), 비용(`ExpenseExceptionHandler`), 원가율 · 비용 구성 · 예상 이익(`SalesCostExceptionHandler`). 공용 처리가 생기면 그 계약으로 합치고 지운다.
+공용 `BusinessException` · `GlobalExceptionHandler` 가 생기기 전에는 도메인별 오류 변환기(`@RestControllerAdvice(assignableTypes = …)`)로 `{ code, message }` 를 응답한다: 인증 · 매장(`AuthExceptionHandler`), 날씨, 홈, 재고(`InventoryExceptionHandler`), 발주(`PurchaseExceptionHandler`), 메뉴 분석(`MenuAnalysisExceptionHandler`), 메뉴 · 레시피 · 신메뉴 · 메뉴 개선 추천(`MenuExceptionHandler`), 연동 목록 · POS 메뉴 연결(`IntegrationExceptionHandler`), 비용(`ExpenseExceptionHandler`), 원가율 · 비용 구성 · 예상 이익(`SalesCostExceptionHandler`), 매출 조회 · 입출금 조회(`SalesExceptionHandler`). 공용 처리가 생기면 그 계약으로 합치고 지운다.
 
 ## Python 서비스용 내부 API
 
