@@ -29,6 +29,7 @@ def load(name: str) -> dict:
 def make_request(history_days: int = 7, target_days: int = 2, **overrides) -> dict:
     history_from = date(2026, 11, 1)
     history_to = history_from + timedelta(days=history_days - 1)
+    calendar_days = history_days + target_days
     body = {
         "storeId": 1,
         "dataAsOf": "2026-11-29T03:00:00+09:00",
@@ -39,10 +40,15 @@ def make_request(history_days: int = 7, target_days: int = 2, **overrides) -> di
         "menus": [
             {
                 "menuId": 10,
+                "category": "커피",
                 "dailySales": [
                     {"date": (history_from + timedelta(days=i)).isoformat(), "qty": 5} for i in range(history_days)
                 ],
             }
+        ],
+        "calendar": [
+            {"date": (history_from + timedelta(days=i)).isoformat(), "closed": False, "schedules": []}
+            for i in range(calendar_days)
         ],
     }
     body.update(overrides)
@@ -56,6 +62,15 @@ def test_request_example_is_readable():
     request = ForecastRequest.model_validate(load("forecast.request.json"))
 
     assert [d.isoformat() for d in request.target_dates()] == ["2026-11-29", "2026-11-30"]
+    assert (request.history_to - request.history_from).days + 1 == 28      # Spring 은 분석 기간 28일을 보낸다
+    assert request.calendar[-1].schedules[0].type == "EXAM"
+
+
+def test_request_example_has_no_unknown_fields():
+    # 모르는 칸은 조용히 버려지므로, 읽은 뒤 다시 내보낸 모양이 예시와 같아야 한다
+    example = load("forecast.request.json")
+
+    assert ForecastRequest.model_validate(example).model_dump(mode="json") == example
 
 
 def test_response_example_matches_what_python_sends():
@@ -130,6 +145,41 @@ def test_target_period_must_start_after_history():
         ForecastRequest.model_validate(body)
 
 
+def test_target_end_is_limited_from_history_end_not_target_start():
+    # 판매를 늦게 받아 빈 날이 생겨도 모델은 historyTo 다음 14일까지만 예측한다
+    ForecastRequest.model_validate(make_request(history_days=7, target_days=MAX_TARGET_DAYS))
+
+    body = make_request(history_days=7, target_days=MAX_TARGET_DAYS + 1)
+    body["targetFrom"] = "2026-11-10"                    # 예측 기간은 13일뿐이지만 끝이 historyTo + 15일
+    with pytest.raises(ValidationError):
+        ForecastRequest.model_validate(body)
+
+
+@pytest.mark.parametrize("change", ["drop", "duplicate", "outside"])
+def test_calendar_must_cover_history_and_target_exactly(change):
+    body = make_request(history_days=3, target_days=1)
+    calendar = body["calendar"]
+    if change == "drop":
+        calendar.pop()                                   # 예측하는 날이 빠짐
+    elif change == "duplicate":
+        calendar.append(dict(calendar[0]))
+    else:
+        calendar[0]["date"] = "2026-10-31"
+
+    with pytest.raises(ValidationError):
+        ForecastRequest.model_validate(body)
+
+
+def test_menu_category_may_be_null_but_must_be_sent():
+    body = make_request()
+    body["menus"][0]["category"] = None
+    ForecastRequest.model_validate(body)
+
+    del body["menus"][0]["category"]
+    with pytest.raises(ValidationError):
+        ForecastRequest.model_validate(body)
+
+
 @pytest.mark.parametrize(
     "overrides",
     [
@@ -155,8 +205,9 @@ def test_same_menu_twice_is_rejected():
 # ---------- 응답 검증 ----------
 
 
-def point(predicted: str, lower: str | None = None, upper: str | None = None) -> dict:
-    return {"targetDate": "2026-11-29", "predictedQty": predicted, "lowerQty": lower, "upperQty": upper}
+def point(predicted: str, lower: str | None = None, upper: str | None = None, method: str | None = "BASELINE") -> dict:
+    return {"targetDate": "2026-11-29", "predictedQty": predicted, "lowerQty": lower, "upperQty": upper,
+            "drivers": {} if method is None else {"method": method}}
 
 
 def test_zero_prediction_is_allowed():
@@ -172,6 +223,8 @@ def test_zero_prediction_is_allowed():
         point("-0.01"),
         point("5", lower="6"),                               # 하한 > 예측
         point("5", upper="4.99"),                            # 상한 < 예측
+        point("5", method=None),                             # 예측 방식(drivers.method) 없음
+        point("5", method="GUESS"),
     ],
 )
 def test_invalid_point_is_rejected(values):
