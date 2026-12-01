@@ -14,6 +14,7 @@ import com.nansogong.repository.InventoryStockCountRepository;
 import com.nansogong.repository.InventoryTransactionRepository;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.StoreRepository;
+import com.nansogong.service.InventoryStockService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,6 +34,7 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -67,6 +69,8 @@ class InventoryStockOverviewFlowTest {
     private InventoryTransactionRepository inventoryTransactionRepository;
     @Autowired
     private JdbcTemplate jdbcTemplate;
+    @Autowired
+    private InventoryStockService inventoryStockService;
 
     private MockMvc mockMvc;
     private Long memberId;
@@ -252,6 +256,36 @@ class InventoryStockOverviewFlowTest {
             }
         }
         assertThat(seen).hasSize(100);
+    }
+
+    // ---- 서버 안 계약 currentStocks (#157) ----
+
+    @Test
+    void currentStocks_는_재고_현황의_추정재고와_같고_기준점_없는_품목은_빠진다() throws Exception {
+        Map<Long, BigDecimal> stocks = inventoryStockService.currentStocks(storeId, List.of(milkId, beanId, cupId, syrupId, sugarId));
+
+        assertThat(stocks).containsOnlyKeys(milkId, beanId, syrupId, sugarId);   // 컵: 초기 재고 없음 → 0 으로 채우지 않고 뺀다
+        assertThat(stocks.get(milkId)).isEqualByComparingTo("500");
+        assertThat(stocks.get(beanId)).isEqualByComparingTo("1000");
+        assertThat(stocks.get(syrupId)).isEqualByComparingTo("-50");              // 음수도 그대로 (CHECK_NEEDED)
+        assertThat(stocks.get(sugarId)).isEqualByComparingTo("5000");             // 실사 이전 판매는 빠진다
+
+        String body = call(get(stocksUrl)).andReturn().getResponse().getContentAsString();
+        stocks.forEach((itemId, qty) ->
+                assertThat(new BigDecimal(String.valueOf(field(body, itemId, "estimatedQty")))).isEqualByComparingTo(qty));
+    }
+
+    @Test
+    void currentStocks_는_요청한_품목만_주고_다른_매장_없는_품목은_빠진다() {
+        Long otherStoreId = storeRepository.save(Store.create(memberId, "%09d3".formatted(memberId), "다른카페", "테스트", LocalDate.of(2026, 1, 1))).getId();
+        Long otherMilkId = item(otherStoreId, "다른매장 우유", ItemUnit.ML);
+        inventoryStockCountRepository.save(InventoryStockCount.initial(otherStoreId, otherMilkId, new BigDecimal("777"), t0, null));
+
+        assertThat(inventoryStockService.currentStocks(storeId, List.of(milkId, otherMilkId, 999_999_999L)))
+                .containsOnlyKeys(milkId);
+        assertThat(inventoryStockService.currentStocks(otherStoreId, List.of(otherMilkId, milkId)))
+                .containsOnlyKeys(otherMilkId);
+        assertThat(inventoryStockService.currentStocks(storeId, List.of())).isEmpty();
     }
 
     @Test
