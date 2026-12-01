@@ -56,3 +56,15 @@ test('초기 재고가 없는 품목의 미확보 수량을 0으로 표시하지
   assert.equal(card.facts.find((fact) => fact.label === '발주 검토 기준').value, '확인 불가')
   assert.match(card.headline, /수량을 확인할 수 없어요/)
 })
+
+test('개 단위의 소수는 카드·상세에 정수 근삿값으로 표시하고 작은 양·음수·0을 구분한다', () => {
+  const item = { name: '베이글', status: 'SHORTAGE', unit: 'EA', estimatedQty: 28, reorderPoint: 37.886 }
+  const original = structuredClone(item)
+  const card = homeInventoryCard(item)
+  assert.equal(card.headline, '28개 남음 · 발주 검토 기준 약 38개')
+  assert.equal(card.facts.find((fact) => fact.label === '발주 검토 기준').value, '약 38개')
+  assert.deepEqual(item, original)
+  for (const [value, expected] of [[116.743, '약 117개'], [0, '0개'], [0.1, '1개 미만'], [-0.1, '0개 미만'], [-1.8, '약 -2개'], [1000, '1,000개']]) {
+    assert.equal(homeInventoryCard({ ...item, estimatedQty: value }).facts[0].value, expected)
+  }
+})

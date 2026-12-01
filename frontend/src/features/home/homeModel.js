@@ -65,7 +65,15 @@ export function inventoryTask(item) {
   return status ? { id: `inventory:${item.itemId}`, title: item.name, ...status } : null
 }
 
-const stockQuantity = (value, unit) => value == null ? '확인 불가' : `${Number(value)}${({ G: 'g', ML: 'ml', EA: '개' })[unit] ?? unit}`
+const stockQuantity = (value, unit) => {
+  if (value == null) return '확인 불가'
+  const quantity = Number(value)
+  if (unit !== 'EA') return `${quantity}${({ G: 'g', ML: 'ml' })[unit] ?? unit}`
+  // 작은 양·음수를 반올림해 재고 0으로 보이지 않게 한다. 실제 계산·부족 판정은 서버 값을 따른다.
+  if (quantity > 0 && quantity < 1) return '1개 미만'
+  if (quantity < 0 && quantity > -1) return '0개 미만'
+  return `${Number.isInteger(quantity) ? '' : '약 '}${quantity.toLocaleString('ko-KR', { maximumFractionDigits: 0 })}개`
+}
 
 /** 기존 현황 카드의 모양에 서버가 제공한 재고 사실만 넣는다. AI 예측·발주안을 만들지 않는다. */
 export function homeInventoryCard(item) {
