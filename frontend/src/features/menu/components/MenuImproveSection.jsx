@@ -7,13 +7,16 @@ import { Sheet } from '@/components/ui/sheet'
 import { toast } from '@/components/ui/toast'
 import AiThinking from '@/components/common/AiThinking'
 import { won } from '@/lib/format'
-import { useImproveCandidates, useMenuActions, useMenuImproveSuggest, useMenuSetting } from '@/features/menu/queries'
+import { useImproveCandidates, useImproveSuggestions, useMenuActions, useMenuImproveSuggest, useMenuSetting } from '@/features/menu/queries'
 import {
   COST_GROUPS, IMPROVE_EXCLUDED_LABEL, IMPROVE_REASON_LABEL, categoryGroupText, groupCostRatesError, groupCostRatesForm, improveFailureMessage, profitChangeLine, rateText, targetRateText, toGroupCostRates,
 } from '@/features/menu/menuModel'
 import MenuImproveDetail from './MenuImproveDetail'
 
 const SECONDARY = 'min-h-11 rounded-input border border-line bg-white px-4 text-label font-bold text-ink hover:bg-surface-muted disabled:opacity-50'
+// 후보 카드의 작은 버튼 (높이 36px). 화면 맨 위 · 설정의 버튼은 기본 크기를 쓴다
+const SMALL_PRIMARY = 'inline-flex h-9 items-center gap-1 rounded-input bg-woori-deep px-3 text-caption font-bold text-white hover:bg-woori-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue disabled:opacity-50'
+const SMALL_SECONDARY = 'inline-flex h-9 items-center rounded-input border border-line bg-white px-3 text-caption font-bold text-ink hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue'
 const RUNNING_TEXT = {
   STARTING: '추천을 요청하고 있어요…',
   PENDING: 'AI 작업을 접수했어요. 곧 시작해요…',
@@ -64,23 +67,32 @@ function GroupCostRates() {
   )
 }
 
-/** 후보 한 줄: 확인된 사실(원가율 · 이익 변화 · 이유)과 추천받기 · 받은 추천 보기 */
+/**
+ * 후보 한 줄: 확인된 사실(원가율 · 이익 변화 · 이유)과 작은 버튼. 휴대폰에서 목록이 길어지지 않게 버튼을 이유 줄 옆에 작게 둔다.
+ * '받은 추천'은 그 메뉴에 받은 추천이 있을 때만 보인다.
+ */
 function Candidate({ target, suggest, onOpen }) {
+  const received = useImproveSuggestions(target.menuId)
+  const count = received.data?.length ?? 0
   const mine = suggest.menuId === target.menuId
   const running = mine && suggest.running
   const failed = mine && (suggest.status === 'FAILED' || suggest.status === 'CANCELED')
   return (
-    <li className="flex flex-col gap-2 py-3">
-      <div className="flex flex-wrap items-center gap-2">
+    <li className="flex flex-col gap-1.5 py-3">
+      <div className="flex flex-wrap items-center gap-1.5">
         <strong className="text-label text-ink">{target.name}</strong>
         <Pill tone="gray">{categoryGroupText(target.category, target.costGroup)}</Pill>
         {target.reasons.map((reason) => <Pill key={reason} tone="amber">{IMPROVE_REASON_LABEL[reason] ?? reason}</Pill>)}
       </div>
       <p className="text-caption text-ink">원가율 <strong className="num">{rateText(target.costRate)}</strong> / 목표 <span className="num">{targetRateText(target.targetCostRate)}</span>{target.targetCostRateDefault ? ' (기본값)' : ''} · 원가 <span className="num">{won(Math.round(Number(target.cost)))}원</span> · 판매가 <span className="num">{won(Math.round(Number(target.price)))}원</span></p>
-      <p className="text-caption text-ink-sub">1개당 이익 {profitChangeLine(target, (value) => won(Math.round(Number(value))) + '원')}</p>
-      <div className="flex flex-wrap gap-2">
-        <ButtonLoading full={false} className="min-h-11 text-label" loading={running} loadingText="AI가 추천하는 중..." disabled={suggest.running && !mine} onClick={() => suggest.start(target.menuId)}><Sparkles size={15} aria-hidden="true" />AI 개선 추천받기</ButtonLoading>
-        <button type="button" onClick={() => onOpen(target.menuId, null)} className={SECONDARY}>받은 추천 보기</button>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+        <p className="text-caption text-ink-sub">1개당 이익 {profitChangeLine(target, (value) => won(Math.round(Number(value))) + '원')}</p>
+        <div className="ml-auto flex shrink-0 gap-1.5">
+          {count > 0 && <button type="button" onClick={() => onOpen(target.menuId, null)} className={SMALL_SECONDARY}>받은 추천 {count}</button>}
+          <button type="button" aria-busy={running || undefined} disabled={suggest.running} onClick={() => suggest.start(target.menuId)} className={SMALL_PRIMARY}>
+            <Sparkles size={13} aria-hidden="true" />{running ? '추천 중…' : 'AI 개선 추천'}
+          </button>
+        </div>
       </div>
       {running && <div className="flex justify-center py-1"><AiThinking state="composing" showLabel label={RUNNING_TEXT[suggest.status] ?? '개선 방향을 정리하고 있어요…'} /></div>}
       {failed && <p role="alert" className="rounded-input bg-danger-bg p-3 text-caption text-danger">{improveFailureMessage(suggest.job?.errorCode)}</p>}
