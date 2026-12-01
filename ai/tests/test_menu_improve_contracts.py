@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from app.graphs.menu_improve import improve_evidence
 from app.models.menu_improve import (
     DIRECTION_MAX_LENGTH,
     MenuImproveContext,
@@ -24,7 +25,6 @@ from app.models.menu_improve import (
 from app.models.suggestion import SuggestionSave
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "menu-improve"
-EVIDENCE_KEYS = {"baseDate", "comparedDate", "target", "lines"}
 
 
 def load(name: str) -> dict:
@@ -86,13 +86,13 @@ def test_context_without_comparison_is_readable():
     assert context.model_dump(mode="json")["target"] == target
 
 
-def test_example_evidence_is_the_context_as_received():
-    # evidence = 맥락의 baseDate · comparedDate · target · lines 그대로 (AI 가 만들지 않는다)
+def test_python_builds_the_same_evidence_as_the_example():
+    # evidence = 맥락의 baseDate · comparedDate · target · lines 그대로 (AI 가 만들지 않는다).
+    # 맥락을 그래프 상태(실제와 같이 모델을 거친 모양)로 넣으면 예시의 evidence 와 같아야 한다
     evidence = load("suggestion.request.json")["evidence"]
-    sent = MenuImproveContext.model_validate(load("context.response.json")).model_dump(mode="json")
+    context = MenuImproveContext.model_validate(load("context.response.json")).model_dump(mode="json")
 
-    assert set(evidence) == EVIDENCE_KEYS
-    assert evidence == {key: sent[key] for key in EVIDENCE_KEYS}
+    assert improve_evidence(context) == evidence
 
 
 def test_suggestion_payload_has_same_fields_as_python_model():

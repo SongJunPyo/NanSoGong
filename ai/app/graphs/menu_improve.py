@@ -1,7 +1,16 @@
-"""메뉴 개선 추천 (#137, 작업 MENU_IMPROVE_SUGGEST). docs/rules/ai.md 메뉴 개선 추천, contracts/menu-improve/README.md.
+"""메뉴 개선 추천 그래프 (#137, 작업 MENU_IMPROVE_SUGGEST). docs/rules/ai.md 메뉴 개선 추천, contracts/menu-improve/README.md.
 
-이 파일에는 LLM 에 보낼 글 만들기와 LLM 호출만 있다. 그래프(맥락 조회 → 생성 → 이름 검사 → 저장)는 아래에 이어 붙인다.
+    START ─(이미 끝난 작업)─────────────────────────────────→ END
+      └→ load_context → generate ─(형식 오류)─────────────────→ END  GENERATION_FAILED (저장 안 함)
+                          ↑   └→ check_name ─(겹치지 않음)→ save → END  SAVED
+                          └──────────┤(겹침, 처음: 겹친 이름을 알려 주고 다시)
+                                     └(겹침, 다시 만든 뒤에도)→ 새 이름만 null → save
 
+- 맥락이 409(원가를 계산할 수 없게 됨)면 SpringRejected 가 그대로 올라가 작업 실행기가 SPRING_REJECTED 로 끝낸다.
+- 이름을 다시 만들다 형식 오류가 나도 GENERATION_FAILED 다. 첫 글은 겹친 이름을 전제로 썼을 수 있어
+  이름만 지워 저장하면 글과 이름이 어긋난다. 정기 작업이 다음 날 다시 시도한다.
+- evidence 는 맥락 값을 그대로 옮긴다. summary 는 후보 이유로 코드가 만든다 (LLM 이 쓰지 않은 사실만).
+- 같은 jobId(thread)로 다시 실행해도, 이미 끝난 작업이면 아무것도 하지 않는다 (중복 저장 방지).
 - 숫자는 Spring 이 계산한 값을 옮겨 적기만 한다. 단가 상승률 같은 새 숫자를 코드도 LLM 도 만들지 않는다.
 - 판매가 금액은 LLM 에 보내지 않는다 (글에 판매가를 쓰지 않게. 화면이 참고 판매가를 따로 보여 준다).
   지금 / 비교 시점 판매가가 다르면 "바뀜" 이라는 사실만 알린다.
@@ -9,14 +18,32 @@
 - 모르는 값은 0 이 아니라 "모름" · "비교 자료 없음" 으로 적는다 (LLM 이 짐작하지 않게).
 """
 
-from typing import Protocol
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any, Protocol, TypedDict
 
 from langchain_core.exceptions import ModelRefusalError, OutputParserException
 from langchain_core.language_models import BaseChatModel
+from langchain_core.runnables import RunnableConfig
+from langgraph.graph import END, START, StateGraph
 
-from app.models.menu_improve import Amount, MenuImproveContext, MenuImproveDraft, MenuImproveLine
+from app.clients.spring import SpringClient
+from app.graphs.recipe import _plain
+from app.models.menu_improve import (
+    Amount,
+    MenuImproveContext,
+    MenuImproveDraft,
+    MenuImproveLine,
+    MenuImprovePayload,
+)
+from app.models.suggestion import SuggestionSave
 from app.prompts import render
+from app.tracing import TRACE_ID_KEY
 
+ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
+GRAPH_VERSION = "menu-improve/1"
+TITLE_PREFIX = "메뉴 개선 추천: "
+EVIDENCE_KEYS = ("baseDate", "comparedDate", "target", "lines")   # 맥락에서 근거로 그대로 옮기는 칸
 NO_COMPARISON = "비교 자료 없음"
 UNIT_LABELS = {"G": "g", "ML": "ml", "EA": "개"}
 COST_GROUP_LABELS = {"DRINK": "음료 (우유 없음)", "MILK_DRINK": "우유 든 음료", "DESSERT": "디저트 · 푸드"}
@@ -137,3 +164,131 @@ class LlmImproveWriter:
         if draft is None:
             raise ImproveGenerationError("모델이 개선 추천을 돌려주지 않았습니다")
         return draft
+
+
+# ---------- 그래프 ----------
+
+
+class ImproveOutcome(StrEnum):
+    SAVED = "SAVED"                             # 제안 저장
+    GENERATION_FAILED = "GENERATION_FAILED"     # LLM 이 형식에 맞는 추천을 주지 못함 → 저장 안 함
+
+
+class ImproveState(TypedDict, total=False):
+    """그래프가 단계마다 주고받는 값. 체크포인트(DB)에 저장되므로 Pydantic 객체 대신 JSON 으로 바꾼 dict 를 담는다."""
+
+    # 시작할 때 넣는 값
+    job_id: int
+    workflow_key: str
+    menu_id: int                                # 작업 입력의 menuId (payload 에 그대로)
+    # 단계를 지나며 채워지는 값
+    context: dict[str, Any]
+    draft: dict[str, Any]
+    rejected_name: str                          # 처음 만든 새 이름이 겹쳤을 때 그 이름 (다시 만들 때 알려 준다)
+    name_dropped: bool                          # 다시 만들어도 겹쳐 새 이름을 null 로 바꿨는지
+    outcome: str
+    suggestion_id: int
+
+
+def taken_name(name: str | None, context: dict[str, Any]) -> bool:
+    """새 이름이 지금 이름이나 기존 메뉴 이름과 같은지 (띄어쓰기 · 영문 대소문자 무시, Spring 과 같은 기준)."""
+    if name is None:
+        return False
+    key = _plain(name)
+    return any(_plain(existing) == key for existing in [context["target"]["name"], *context["menuNames"]])
+
+
+def improve_evidence(context: dict[str, Any]) -> dict[str, Any]:
+    """근거 = 맥락 값 그대로 (Spring 자동 생성이 evidence.target 으로 "같은 상황이면 다시 만들지 않음"을 판단한다)."""
+    return {key: context[key] for key in EVIDENCE_KEYS}
+
+
+def improve_summary(reasons: list[str]) -> str | None:
+    """후보 이유로 만든 한 줄 요약. LLM 이 쓰지 않은 사실만 적는다. 이유가 없으면 None."""
+    cost_over, profit_dropped = "COST_RATE_OVER_TARGET" in reasons, "PROFIT_DROPPED" in reasons
+    if cost_over and profit_dropped:
+        return "원가율이 목표를 넘고 1개당 이익이 줄었어요"
+    if cost_over:
+        return "원가율이 목표를 넘었어요"
+    if profit_dropped:
+        return "1개당 이익이 28일 전보다 줄었어요"
+    return None
+
+
+def build_menu_improve_graph(spring: SpringClient, writer: ImproveWriter, checkpointer=None):
+    """그래프를 조립한다. spring · writer 를 밖에서 넣어 주므로 테스트에서 가짜로 바꿀 수 있다."""
+
+    def load_context(state: ImproveState) -> dict:
+        return {"context": spring.get_menu_improve_context(state["job_id"]).model_dump(mode="json")}
+
+    def generate(state: ImproveState) -> dict:
+        try:
+            draft = writer.write(
+                MenuImproveContext.model_validate(state["context"]), rejected_name=state.get("rejected_name")
+            )
+        except ImproveGenerationError:
+            return {"outcome": ImproveOutcome.GENERATION_FAILED.value}
+        return {"draft": draft.model_dump(mode="json")}
+
+    def check_name(state: ImproveState) -> dict:
+        name = state["draft"]["suggestedName"]
+        if not taken_name(name, state["context"]):
+            return {}
+        if state.get("rejected_name") is None:
+            return {"rejected_name": name}      # 한 번 다시 만든다
+        return {"draft": {**state["draft"], "suggestedName": None}, "name_dropped": True}
+
+    def save(state: ImproveState, config: RunnableConfig) -> dict:
+        context = state["context"]
+        draft = MenuImproveDraft.model_validate(state["draft"])
+        payload = MenuImprovePayload(
+            menu_id=state["menu_id"], direction=draft.direction, suggested_name=draft.suggested_name
+        )
+        generation_context = {
+            "jobId": state["job_id"],
+            "graphVersion": GRAPH_VERSION,
+            "renamed": state.get("rejected_name") is not None,     # 이름이 겹쳐 한 번 다시 만들었는지
+            "nameDropped": state.get("name_dropped", False),
+            "generatedAt": datetime.now(UTC).isoformat(),          # 기준 시각 (offset 이 붙은 ISO 8601)
+        }
+        saved = spring.save_suggestion(
+            state["job_id"],
+            SuggestionSave(
+                workflow_key=state["workflow_key"],
+                suggestion_type="MENU",
+                title=TITLE_PREFIX + context["target"]["name"],
+                summary=improve_summary(context["target"]["reasons"]),
+                payload=payload.model_dump(mode="json"),
+                evidence=improve_evidence(context),
+                generation_context=generation_context,
+                # 워커가 넣어 준 이번 실행의 LangSmith 루트 실행 ID (추적을 끄면 없음)
+                langsmith_trace_id=config.get("configurable", {}).get(TRACE_ID_KEY),
+            ),
+        )
+        return {"suggestion_id": saved.suggestion_id, "outcome": ImproveOutcome.SAVED.value}
+
+    # ---------- 갈림길 (다음에 갈 노드 이름을 돌려준다) ----------
+
+    def skip_if_done(state: ImproveState) -> str:
+        return END if state.get("outcome") else ENTRY_NODE
+
+    def after_generate(state: ImproveState) -> str:
+        return END if state.get("outcome") else "check_name"
+
+    def after_check(state: ImproveState) -> str:
+        # 겹친 이름이 그대로면 아직 다시 만들지 않은 것이다 (다시 만든 뒤에도 겹치면 check_name 이 null 로 바꾼다)
+        return "generate" if taken_name(state["draft"]["suggestedName"], state["context"]) else "save"
+
+    builder = StateGraph(ImproveState)
+    builder.add_node(ENTRY_NODE, load_context)
+    builder.add_node("generate", generate)
+    builder.add_node("check_name", check_name)
+    builder.add_node("save", save)
+
+    builder.add_conditional_edges(START, skip_if_done, [ENTRY_NODE, END])
+    builder.add_edge(ENTRY_NODE, "generate")
+    builder.add_conditional_edges("generate", after_generate, ["check_name", END])
+    builder.add_conditional_edges("check_name", after_check, ["generate", "save"])
+    builder.add_edge("save", END)
+
+    return builder.compile(checkpointer=checkpointer)
