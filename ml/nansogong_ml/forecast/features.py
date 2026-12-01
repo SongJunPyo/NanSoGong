@@ -146,7 +146,7 @@ def main():
         ok = check_no_leak(daily, raw["menus"], raw["schedules"], probe, gap)
         print(f"\n[미래 값 섞임 확인 · {name}] {probe:%Y-%m-%d} 의 {gap - 1}일 전 이후 판매를 바꿔도 그날 피처가 같은가: "
               f"{'✅ 같음' if ok else '❌ 다름'}")
-    print("\n날씨: 모델 입력이 아니다 (docs/rules/ai.md 수요 예측)")
+    print("\n날씨: DB 에 날씨를 저장하는 표가 없어서 피처에 넣지 않았다")
 
 
 if __name__ == "__main__":

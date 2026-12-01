@@ -2,7 +2,6 @@ import { useQuery } from '@tanstack/react-query'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import * as mock from './mock'
 import { getStoreWeather } from '@/api/weather'
-import { weatherNow } from './weatherView'
 
 // TODO 서버 API가 생기면 queryFn 을 api.js 함수로 바꾼다 (화면 코드는 그대로)
 //   예) queryFn: () => getInventory(storeId)
@@ -19,7 +18,7 @@ export const useDemandByWeather = () => useMockQuery(['weather', 'demandByWeathe
 /**
  * 매장 주소 기준 실제 날씨 예보 (백엔드 → 기상청). 10분 동안은 다시 부르지 않는다 (서버도 10분 캐시)
  *   data: WeatherResponse { forecast: { forecastAt, temperatureC, sky, precipitationType, precipitationProbability } }
- *   화면은 useWeatherNow() 를 쓴다
+ *   화면 표시는 weatherView(data.forecast). 실패하면 화면은 날씨를 빼고 그린다 (가짜 값으로 채우지 않는다)
  */
 export const useStoreWeather = () => {
   const storeId = useStoreSelection((s) => s.storeId)
@@ -30,13 +29,4 @@ export const useStoreWeather = () => {
     staleTime: 10 * 60 * 1000,
     retry: 1,
   })
-}
-
-/**
- * 화면용 지금 날씨 — { w, isError, isPending }
- *   w: weatherNow 결과 (label · temp · rain · source …). 불러오는 중 · 실패(다시 불러오기 실패 포함)면 null → 화면은 날씨를 뺀다
- */
-export const useWeatherNow = () => {
-  const q = useStoreWeather()
-  return { w: weatherNow(q.data, { failed: q.isError }), isError: q.isError, isPending: q.isPending }
 }
