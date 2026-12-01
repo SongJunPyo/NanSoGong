@@ -1,9 +1,11 @@
 package com.nansogong.controller;
 
 import com.nansogong.dto.SalesCalendarResponse;
+import com.nansogong.dto.SalesDailyExpenseResponse;
 import com.nansogong.dto.SalesDayResponse;
 import com.nansogong.dto.SalesGroupBy;
 import com.nansogong.dto.SalesSummaryResponse;
+import com.nansogong.service.SalesDailyExpenseService;
 import com.nansogong.service.SalesSummaryService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -25,6 +27,7 @@ import java.time.YearMonth;
 public class SalesSummaryController {
 
     private final SalesSummaryService salesSummaryService;
+    private final SalesDailyExpenseService salesDailyExpenseService;
 
     /** ?from=2026-11-01&to=2026-11-30 (둘 다 포함, 최대 366일) &groupBy=DAY &compareFrom=&compareTo= (비교 기간, 함께 보낸다) */
     @GetMapping("/summary")
@@ -42,6 +45,13 @@ public class SalesSummaryController {
     public SalesCalendarResponse calendar(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                           @RequestParam @DateTimeFormat(pattern = "yyyy-MM") YearMonth month) {
         return salesSummaryService.getCalendar(memberId(jwt), storeId, month);
+    }
+
+    /** 재무 캘린더의 날짜별 운영 비용 (#211). ?month=2026-11. 비용 적용일 기준이며 출금일과 다르다 */
+    @GetMapping("/calendar/expenses")
+    public SalesDailyExpenseResponse dailyExpenses(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                                   @RequestParam @DateTimeFormat(pattern = "yyyy-MM") YearMonth month) {
+        return salesDailyExpenseService.getMonth(memberId(jwt), storeId, month);
     }
 
     /** 하루 상세 (전일 · 지난주 같은 요일 대비) */

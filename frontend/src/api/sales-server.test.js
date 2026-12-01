@@ -4,7 +4,7 @@ import { QueryClient } from '@tanstack/react-query'
 import { createSalesApi } from './sales-server.js'
 import { createApiTransport } from './auth-transport.js'
 import { cashflowQueryOptions, cashflowTransactionsQueryOptions } from '../features/sales/cashflow-queries.js'
-import { salesCalendarQueryOptions, salesCostsQueryOptions, salesDayQueryOptions, salesProfitQueryOptions, salesSummaryQueryOptions } from '../features/sales/sales-queries.js'
+import { salesCalendarExpensesQueryOptions, salesCalendarQueryOptions, salesCostsQueryOptions, salesDayQueryOptions, salesProfitQueryOptions, salesSummaryQueryOptions } from '../features/sales/sales-queries.js'
 
 const range = { from: '2026-11-01', to: '2026-11-30' }
 const scope = { memberId: 7, sessionEpoch: 2, storeId: 11 }
@@ -156,4 +156,33 @@ test('원가율 · 예상 이익: 기간으로 조회하고 확인 불가(null)�
     assert.deepEqual(salesProfitQueryOptions(api, scope, range).queryKey, ['sales', 'profit', 7, 2, 11, '2026-11-01', '2026-11-30'])
   } finally { cache.clear() }
   assert.throws(() => api.getSalesProfit(11, { from: '2026-11-30', to: '2026-11-01' }), /종료일은 시작일보다 빠를 수 없어요/)
+})
+
+test('재무 캘린더 운영 비용: 달로 조회하고, 비용을 고치면 함께 갱신되도록 costs 캐시 아래에 둔다', async () => {
+  const calls = []
+  const expenses = { month: '2026-11', total: 100000, unconfirmed: [{ month: '2026-11-01', category: 'RENT', status: 'UNCONFIRMED' }],
+    days: [{ date: '2026-11-01', amount: 3333, items: [{ expenseId: 5, category: 'UTILITY', allocation: 'EVEN', amount: 100000,
+      periodStart: '2026-11-01', periodEnd: '2026-11-30', memo: null, appliedAmount: 3333 }] }, { date: '2026-11-02', amount: 0, items: [] }] }
+  const transport = createApiTransport({ base: '/api', getSession: () => ({ accessToken: 'test-access', sessionEpoch: 2 }),
+    fetcher: async (url, options) => {
+      calls.push({ url, options })
+      return { ok: true, status: 200, json: async () => expenses }
+    } })
+  const api = createSalesApi(transport.request)
+  const cache = new QueryClient()
+  try {
+    assert.deepEqual(await cache.fetchQuery(salesCalendarExpensesQueryOptions(api, scope, '2026-11')), expenses)
+    assert.equal(calls[0].url, '/api/stores/11/sales/calendar/expenses?month=2026-11')
+    assert.equal(calls[0].options.headers.Authorization, 'Bearer test-access')
+    // expenseMutationOptions 가 비용 변경 뒤 갱신하는 키 ['sales', 'costs', 회원, 세션, 매장] 로 시작한다
+    assert.deepEqual(salesCalendarExpensesQueryOptions(api, scope, '2026-11').queryKey.slice(0, 5), ['sales', 'costs', 7, 2, 11])
+    assert.notDeepEqual(salesCalendarExpensesQueryOptions(api, scope, '2026-11').queryKey, salesCostsQueryOptions(api, scope, range).queryKey)
+  } finally { cache.clear() }
+  for (const changed of [{ memberId: 8 }, { sessionEpoch: 3 }, { storeId: 12 }]) {
+    assert.notDeepEqual(salesCalendarExpensesQueryOptions(api, { ...scope, ...changed }, '2026-11').queryKey,
+      salesCalendarExpensesQueryOptions(api, scope, '2026-11').queryKey)
+  }
+  assert.equal(salesCalendarExpensesQueryOptions(api, scope, null).enabled, false)
+  assert.throws(() => createSalesApi(() => assert.fail('잘못된 달은 보내지 않음')).getSalesCalendarExpenses(11, '2026-13'), /달/)
+  assert.throws(() => createSalesApi(() => assert.fail('매장이 없으면 보내지 않음')).getSalesCalendarExpenses(null, '2026-11'), /매장/)
 })
