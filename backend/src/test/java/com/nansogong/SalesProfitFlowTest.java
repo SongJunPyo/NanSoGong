@@ -41,6 +41,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -64,6 +65,7 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -158,7 +160,14 @@ class SalesProfitFlowTest {
                 .andExpect(jsonPath("$.categories", hasSize(5)))
                 .andExpect(jsonPath("$.categories[0].amount").value(20000))
                 .andExpect(jsonPath("$.categories[2].confirmed").value(false))
-                .andExpect(jsonPath("$.basis", hasSize(4)))
+                .andExpect(jsonPath("$.expenses", hasSize(2)))                   // 중복 후보 월세는 내역에도 없다
+                .andExpect(jsonPath("$.expenses[0].category").value("RENT"))
+                .andExpect(jsonPath("$.expenses[0].amount").value(300000))
+                .andExpect(jsonPath("$.expenses[0].allocation").value("EVEN"))
+                .andExpect(jsonPath("$.expenses[0].appliedAmount").value(20000))  // 300,000 × 2 ÷ 30
+                .andExpect(jsonPath("$.expenses[1].category").value("OTHER"))
+                .andExpect(jsonPath("$.expenses[1].appliedAmount").value(5000))
+                .andExpect(jsonPath("$.basis", hasSize(5)))
                 .andExpect(jsonPath("$.assumptions", hasSize(4)));
     }
 
@@ -173,6 +182,31 @@ class SalesProfitFlowTest {
                 .andExpect(jsonPath("$.status").value("CONFIRMED"))
                 .andExpect(jsonPath("$.missing", empty()))
                 .andExpect(jsonPath("$.unconfirmed", empty()));
+    }
+
+    @Test
+    void 비용을_수정하면_예상_이익을_다시_계산하고_그_달_확인을_푼다() throws Exception {
+        call("2026-11-02", "2026-11-03")
+                .andExpect(jsonPath("$.expectedProfit").value(-12850))
+                .andExpect(jsonPath("$.categories[0].confirmed").value(true));
+
+        Long rentId = jdbc.queryForObject(
+                "SELECT expense_id FROM expense WHERE store_id = ? AND category = 'RENT' AND status = 'APPLIED'", Long.class, storeId);
+        mockMvc.perform(put(base + "/expenses/" + rentId).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"category":"RENT","amount":600000,"periodStart":"2026-11-01","periodEnd":"2026-11-30","allocation":"EVEN"}
+                                """)
+                        .with(jwt().jwt(j -> j.subject(String.valueOf(memberId)))))
+                .andExpect(status().isOk());
+
+        call("2026-11-02", "2026-11-03")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.operatingCost").value(45000))             // 월세 2일분 40,000 + 기타 5,000
+                .andExpect(jsonPath("$.expectedProfit").value(-32850))           // 15,000 − 2,850 − 45,000
+                .andExpect(jsonPath("$.expenses[0].amount").value(600000))
+                .andExpect(jsonPath("$.expenses[0].appliedAmount").value(40000))
+                .andExpect(jsonPath("$.categories[0].confirmed").value(false))   // 수정한 달 · 분류의 확인이 풀린다
+                .andExpect(jsonPath("$.unconfirmed[*].category").value(contains("RENT", "FEE", "UTILITY")));
     }
 
     @Test

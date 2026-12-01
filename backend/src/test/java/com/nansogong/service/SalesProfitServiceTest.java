@@ -1,9 +1,13 @@
 package com.nansogong.service;
 
 import com.nansogong.dto.ExpenseConfirmationResponse;
+import com.nansogong.dto.ExpenseResponse;
 import com.nansogong.dto.SalesCostResponse;
 import com.nansogong.dto.SalesProfitResponse;
+import com.nansogong.model.ExpenseAllocation;
 import com.nansogong.model.ExpenseCategory;
+import com.nansogong.model.ExpenseSource;
+import com.nansogong.model.ExpenseStatus;
 import com.nansogong.model.SalesCostMissingReason;
 import com.nansogong.model.SalesProfitMissing;
 import com.nansogong.model.SalesProfitStatus;
@@ -27,7 +31,7 @@ class SalesProfitServiceTest {
 
     @Test
     void 모두_확인되면_반올림한_값끼리_빼서_CONFIRMED() {
-        SalesProfitResponse r = SalesProfitService.toProfit(cost("15000", true, "2850", 0, "25000", List.of()));
+        SalesProfitResponse r = SalesProfitService.toProfit(cost("15000", true, "2850", 0, "25000", List.of()), List.of());
 
         assertThat(r.expectedProfit()).isEqualByComparingTo("-12850");   // 15,000 − 2,850 − 25,000 (손실도 그대로)
         assertThat(r.status()).isEqualTo(SalesProfitStatus.CONFIRMED);
@@ -39,7 +43,7 @@ class SalesProfitServiceTest {
 
     @Test
     void 매출_원가_비용이_모두_0이면_예상_이익은_null이_아니라_0() {
-        SalesProfitResponse r = SalesProfitService.toProfit(cost("0", true, "0", 0, "0", List.of()));
+        SalesProfitResponse r = SalesProfitService.toProfit(cost("0", true, "0", 0, "0", List.of()), List.of());
 
         assertThat(r.expectedProfit()).isEqualByComparingTo("0");
         assertThat(r.status()).isEqualTo(SalesProfitStatus.CONFIRMED);
@@ -47,7 +51,7 @@ class SalesProfitServiceTest {
 
     @Test
     void 비용_미확인은_금액을_주고_EXPENSES_UNCONFIRMED() {
-        SalesProfitResponse r = SalesProfitService.toProfit(cost("100000", true, "30000", 0, "20000", List.of(FEE_UNCONFIRMED)));
+        SalesProfitResponse r = SalesProfitService.toProfit(cost("100000", true, "30000", 0, "20000", List.of(FEE_UNCONFIRMED)), List.of());
 
         assertThat(r.expectedProfit()).isEqualByComparingTo("50000");
         assertThat(r.status()).isEqualTo(SalesProfitStatus.EXPENSES_UNCONFIRMED);
@@ -57,7 +61,7 @@ class SalesProfitServiceTest {
 
     @Test
     void 원가_미확인_판매가_있으면_null이고_사유를_준다() {
-        SalesProfitResponse r = SalesProfitService.toProfit(cost("100000", true, null, 1, "20000", List.of(FEE_UNCONFIRMED)));
+        SalesProfitResponse r = SalesProfitService.toProfit(cost("100000", true, null, 1, "20000", List.of(FEE_UNCONFIRMED)), List.of());
 
         assertThat(r.expectedProfit()).isNull();
         assertThat(r.status()).isEqualTo(SalesProfitStatus.UNAVAILABLE);
@@ -69,7 +73,7 @@ class SalesProfitServiceTest {
 
     @Test
     void 받지_못한_날이_있으면_null() {
-        SalesProfitResponse r = SalesProfitService.toProfit(cost("100000", false, null, 0, "20000", List.of()));
+        SalesProfitResponse r = SalesProfitService.toProfit(cost("100000", false, null, 0, "20000", List.of()), List.of());
 
         assertThat(r.expectedProfit()).isNull();
         assertThat(r.status()).isEqualTo(SalesProfitStatus.UNAVAILABLE);
@@ -78,11 +82,33 @@ class SalesProfitServiceTest {
 
     @Test
     void 판매_자료가_하나도_없으면_매출도_예상_이익도_null() {
-        SalesProfitResponse r = SalesProfitService.toProfit(cost(null, false, null, 0, "0", List.of()));
+        SalesProfitResponse r = SalesProfitService.toProfit(cost(null, false, null, 0, "0", List.of()), List.of());
 
         assertThat(r.salesAmount()).isNull();
         assertThat(r.expectedProfit()).isNull();
         assertThat(r.status()).isEqualTo(SalesProfitStatus.UNAVAILABLE);
+    }
+
+    @Test
+    void 반영된_비용_내역은_건별로_기간_반영액을_준다() {
+        List<ExpenseResponse> expenses = List.of(
+                expense(3L, ExpenseCategory.OTHER, "50000", "2026-11-05", "2026-11-05", ExpenseAllocation.ON_DATE),
+                expense(2L, ExpenseCategory.RENT, "1000000", "2026-10-15", "2026-11-14", ExpenseAllocation.EVEN),
+                expense(1L, ExpenseCategory.RENT, "1500000", "2026-10-16", "2026-11-14", ExpenseAllocation.EVEN));
+
+        SalesProfitResponse r = SalesProfitService.toProfit(cost("0", true, "0", 0, "0", List.of()), expenses);
+
+        assertThat(r.expenses()).extracting(SalesProfitResponse.Expense::expenseId).containsExactly(2L, 1L, 3L);  // 분류 · 시작일 · 번호 순
+        assertThat(r.expenses()).extracting(SalesProfitResponse.Expense::appliedAmount).containsExactly(
+                new BigDecimal("451613"),   // 1,000,000 × 14 ÷ 31 = 451,612.9… → 반올림
+                new BigDecimal("700000"),   // 1,500,000 × 14 ÷ 30
+                new BigDecimal("50000"));   // ON_DATE 발생일이 기간 안 → 전액
+        assertThat(r.expenses().get(1).amount()).isEqualByComparingTo("1500000");   // 원래 금액은 그대로
+    }
+
+    @Test
+    void 비용이_없으면_내역은_빈_목록() {
+        assertThat(SalesProfitService.toProfit(cost("0", true, "0", 0, "0", List.of()), List.of()).expenses()).isEmpty();
     }
 
     /** 원가율 · 비용 구성 결과. missingCount 는 NOT_DEDUCTED 판매 항목 수 */
@@ -102,5 +128,11 @@ class SalesProfitServiceTest {
                         material == null ? new BigDecimal("1000") : new BigDecimal(material), null, null,
                         10, 10 + missingCount, missingItems),
                 new BigDecimal(operating), null, categories, unconfirmed, SalesCostService.ASSUMPTIONS);
+    }
+
+    private static ExpenseResponse expense(Long id, ExpenseCategory category, String amount, String start, String end,
+                                           ExpenseAllocation allocation) {
+        return new ExpenseResponse(id, 1L, category, new BigDecimal(amount), LocalDate.parse(start), LocalDate.parse(end),
+                allocation, ExpenseSource.MANUAL, ExpenseStatus.APPLIED, null, null, null, null, null, null, null);
     }
 }

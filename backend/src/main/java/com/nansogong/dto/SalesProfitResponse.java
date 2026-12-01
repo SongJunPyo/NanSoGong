@@ -1,6 +1,8 @@
 package com.nansogong.dto;
 
+import com.nansogong.model.ExpenseAllocation;
 import com.nansogong.model.ExpenseCategory;
+import com.nansogong.model.ExpenseSource;
 import com.nansogong.model.SalesCostMissingReason;
 import com.nansogong.model.SalesProfitMissing;
 import com.nansogong.model.SalesProfitStatus;
@@ -27,7 +29,8 @@ import java.util.Map;
  * @param material           판매 기준 추정 재료 원가
  * @param operatingCost      운영 비용 합계 (입력된 비용 기준, 기간 배분 후)
  * @param categories         운영 비용 분류별 (5개 모두)
- * @param unconfirmed        조회에 걸친 달 중 비용 입력을 확인하지 않은 달 · 분류
+ * @param expenses           계산에 반영된 비용 내역 (APPLIED 비용 건별, 분류 · 적용 시작일 · 번호 순)
+ * @param unconfirmed       조회에 걸친 달 중 비용 입력을 확인하지 않은 달 · 분류
  * @param basis              적용 기준 (날짜 · 배분 · 반올림)
  * @param assumptions        추정 가정 · 반영하지 않은 범위
  */
@@ -45,6 +48,7 @@ public record SalesProfitResponse(
         Material material,
         BigDecimal operatingCost,
         List<Category> categories,
+        List<Expense> expenses,
         List<ExpenseConfirmationResponse> unconfirmed,
         List<String> basis,
         List<String> assumptions
@@ -66,4 +70,18 @@ public record SalesProfitResponse(
      * @param confirmed 조회에 걸친 모든 달에서 이 분류의 입력을 확인했는지 (입력 확인 · 해당 없음)
      */
     public record Category(ExpenseCategory category, BigDecimal amount, boolean confirmed) {}
+
+    /**
+     * 계산에 반영된 비용 한 건.
+     * 건별 반영액은 건마다 원 단위로 반올림한 값이라, 건별 합이 분류 합계(반올림 전 값을 더한 뒤 한 번 반올림)와 1원쯤 다를 수 있다.
+     *
+     * @param amount        비용 원래 금액 (배분 전)
+     * @param periodStart   적용 시작일 (ON_DATE 는 발생일)
+     * @param periodEnd     적용 종료일
+     * @param bankDate      연결된 출금의 한국 시간 출금일 (없으면 null)
+     * @param appliedAmount 이 조회 기간에 반영된 금액 (EVEN: 금액 × 겹친 일수 ÷ 전체 일수, ON_DATE: 발생일이 기간 안이면 전액)
+     */
+    public record Expense(Long expenseId, ExpenseCategory category, BigDecimal amount, LocalDate periodStart,
+                          LocalDate periodEnd, ExpenseAllocation allocation, ExpenseSource source, LocalDate bankDate,
+                          String memo, BigDecimal appliedAmount) {}
 }
