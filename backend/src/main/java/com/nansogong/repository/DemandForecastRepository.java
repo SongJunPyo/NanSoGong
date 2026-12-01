@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
@@ -23,4 +24,7 @@ public interface DemandForecastRepository extends JpaRepository<DemandForecast, 
     List<DemandForecast> findLatest(@Param("storeId") Long storeId, @Param("modelVersion") String modelVersion,
                                     @Param("menuIds") Collection<Long> menuIds,
                                     @Param("from") LocalDate from, @Param("to") LocalDate to);
+
+    /** 이 예측 실행(매장 · 버전 · 집계 시각)을 이미 저장했는가 */
+    boolean existsByStoreIdAndModelVersionAndDataAsOf(Long storeId, String modelVersion, Instant dataAsOf);
 }

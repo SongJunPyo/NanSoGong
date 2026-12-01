@@ -1088,4 +1088,4 @@ v1.1 대비: pos_line_id → line_no, refunded_qty → canceled_quantity, invent
 | `drivers` | JSONB |  | Y |  | 주요 영향 요인과 예측에 쓴 일정 ID 사본. 화면 근거 표시용. 예: {"factors":{"방학":-0.15},"scheduleIds":[12]} |
 | `data_as_of` | TIMESTAMPTZ | UQ* | N |  | 입력 판매량을 집계한 시각 (예측 요청의 dataAsOf). 같은 메뉴·날짜·버전이면 가장 늦은 행을 쓴다 |
 
-제약: UQ(menu_id, target_date, model_version, data_as_of) · 공통 칸: created_at (추가만 하고 수정하지 않는 표)
+제약: UQ(menu_id, target_date, model_version, data_as_of) · 인덱스(store_id, model_version, data_as_of) (같은 실행 저장 여부 확인용) · 공통 칸: created_at (추가만 하고 수정하지 않는 표)
