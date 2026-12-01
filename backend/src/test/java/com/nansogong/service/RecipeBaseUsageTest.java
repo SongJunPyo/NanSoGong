@@ -34,6 +34,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 라떼: 우유 200 · 원두 18 (ALL) + 컵 1 (포장만) / 샷 추가 옵션: 원두 9
  * 아메리카노: 원두 18 → 12-01 부터 20 으로 바뀜 (레시피 시점)
  * 품절 케이크: 케이크 1 (SOLD_OUT 은 들어간다) / 판매 중지 메뉴: 원두 18 (빠진다) / 레시피 없는 메뉴 (빠진다)
+ * 삭제된 메뉴: 원두 18 (판매 중 그대로 deleted_at 만 기록, 빠진다)
  */
 @SpringBootTest
 @Import(TestcontainersConfig.class)
@@ -50,7 +51,7 @@ class RecipeBaseUsageTest {
     @Autowired JdbcTemplate jdbc;
 
     Long storeId, otherStoreId, milkId, beanId, cupId, cakeId;
-    Long latteId, shotId, americanoId, soldOutId, inactiveId, noRecipeId, otherMenuId;
+    Long latteId, shotId, americanoId, soldOutId, inactiveId, noRecipeId, deletedId, otherMenuId;
 
     @BeforeEach
     void setUp() {
@@ -67,9 +68,11 @@ class RecipeBaseUsageTest {
         soldOutId = menu(storeId, "케이크");
         inactiveId = menu(storeId, "단종 메뉴");
         noRecipeId = menu(storeId, "레시피 없는 메뉴");
+        deletedId = menu(storeId, "삭제한 메뉴");
         otherMenuId = menu(otherStoreId, "옆 가게 라떼");
         menuRepository.findById(soldOutId).orElseThrow().changeSaleStatus(MenuSaleStatus.SOLD_OUT);
         menuRepository.findById(inactiveId).orElseThrow().changeSaleStatus(MenuSaleStatus.INACTIVE);
+        menuRepository.findById(deletedId).orElseThrow().delete(Instant.now());   // 판매 상태는 그대로 (ON_SALE)
         menuRepository.flush();
 
         recipe(latteId, milkId, "200", RecipeAppliesTo.ALL, START, null);
@@ -80,6 +83,7 @@ class RecipeBaseUsageTest {
         recipe(americanoId, beanId, "20", RecipeAppliesTo.ALL, CHANGE, null);
         recipe(soldOutId, cakeId, "1", RecipeAppliesTo.ALL, START, null);
         recipe(inactiveId, beanId, "18", RecipeAppliesTo.ALL, START, null);
+        recipe(deletedId, beanId, "18", RecipeAppliesTo.ALL, START, null);
         recipe(otherMenuId, item(otherStoreId, "우유", "ML"), "200", RecipeAppliesTo.ALL, START, null);
     }
 
@@ -112,6 +116,16 @@ class RecipeBaseUsageTest {
             one.forEach((itemId, qty) -> assertThat(usage.get(menuId).get(itemId)).isEqualByComparingTo(qty));
         }
         assertThat(recipeService.usageOf(noRecipeId, List.of(), at)).isEmpty();                // 빠진 이유와 같다
+    }
+
+    @Test
+    void 삭제된_메뉴는_판매_상태와_레시피가_남아_있어도_빠진다() {
+        Menu deleted = menuRepository.findById(deletedId).orElseThrow();
+        assertThat(deleted.isDeleted()).isTrue();
+        assertThat(deleted.getSaleStatus()).isEqualTo(MenuSaleStatus.ON_SALE);
+        assertThat(recipeService.usageOf(deletedId, List.of(), CHANGE.plusSeconds(60))).isNotEmpty();   // 레시피는 남아 있다
+
+        assertThat(recipeService.baseUsageByMenu(storeId, CHANGE.plusSeconds(60))).doesNotContainKey(deletedId);
     }
 
     @Test

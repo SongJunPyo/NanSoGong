@@ -196,7 +196,7 @@ public class RecipeService {
     /**
      * 매장의 기본 메뉴별 1개당 품목 사용량 (#129, 재고 운영 기준 #118 매일 작업이 부른다).
      * 메뉴마다 usageOf(menuId, List.of(), at) 를 부른 결과와 같다: at 시점 레시피(valid_from ~ valid_to), applies_to = ALL 행만, 0 이 된 품목은 뺀다.
-     * - 기본 메뉴만 (옵션 메뉴 · 옵션 사용량 제외). 판매 중지(INACTIVE)는 빠지고 판매 중 · 품절(SOLD_OUT)은 들어간다
+     * - 기본 메뉴만 (옵션 메뉴 · 옵션 사용량 제외). 판매 중지(INACTIVE) · 삭제된 메뉴(deleted_at)는 빠지고 판매 중 · 품절(SOLD_OUT)은 들어간다
      * - 기본 레시피가 없는 메뉴는 빠진다 (usageOf 가 빈 맵인 경우와 같다)
      * - 쿼리는 메뉴 수와 관계없이 두 번 (메뉴 목록 · 레시피)
      * 서버 안에서 부르는 함수라 checkOwner 를 하지 않는다 (부르는 쪽 매일 작업에는 사장님 로그인이 없다). 읽기만 한다.
@@ -206,7 +206,7 @@ public class RecipeService {
     @Transactional(readOnly = true)
     public Map<Long, Map<Long, BigDecimal>> baseUsageByMenu(Long storeId, Instant at) {
         List<Long> menuIds = menuRepository.findByStoreIdAndMenuTypeOrderByIdAsc(storeId, MenuType.MENU).stream()
-                .filter(menu -> menu.getSaleStatus() != MenuSaleStatus.INACTIVE)
+                .filter(menu -> menu.getSaleStatus() != MenuSaleStatus.INACTIVE && !menu.isDeleted())
                 .map(Menu::getId)
                 .toList();
         if (menuIds.isEmpty()) {
