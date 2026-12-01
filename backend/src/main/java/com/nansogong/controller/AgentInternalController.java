@@ -4,12 +4,16 @@ import com.nansogong.dto.AgentJobReportRequest;
 import com.nansogong.dto.AgentJobReportResponse;
 import com.nansogong.dto.AgentSuggestionSaveRequest;
 import com.nansogong.dto.AgentSuggestionSavedResponse;
+import com.nansogong.dto.CouponConditionRequest;
+import com.nansogong.dto.CouponContextResponse;
+import com.nansogong.dto.CouponValidateResponse;
 import com.nansogong.dto.MenuSuggestContextResponse;
 import com.nansogong.dto.MenuSuggestTrendRequest;
 import com.nansogong.dto.MenuSuggestTrendResponse;
 import com.nansogong.dto.RecipeContextResponse;
 import com.nansogong.dto.RecipeDraftValidateRequest;
 import com.nansogong.dto.RecipeDraftValidateResponse;
+import com.nansogong.dto.MenuImproveContextResponse;
 import com.nansogong.service.AgentJobService;
 import com.nansogong.service.AgentSuggestionService;
 import io.swagger.v3.oas.annotations.Hidden;
@@ -25,7 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * Python AI 워커가 부르는 내부 API (#34 · #35). X-Internal-Token 으로만 들어온다 (사용자 JWT 불가, SecurityConfig).
  * 모든 경로는 jobId 아래 → 매장 · 사용자는 ai_job 행에서 정한다.
- * 계약 예시: contracts/recipe-draft/ · contracts/new-menu/
+ * 계약 예시: contracts/recipe-draft/ · contracts/new-menu/ · contracts/coupon-suggest/
  */
 @Hidden   // 사장님용 Swagger 에는 보이지 않게
 @RestController
@@ -46,6 +50,12 @@ public class AgentInternalController {
         return agentJobService.validateRecipeDraft(jobId, request);
     }
 
+    /** #185 메뉴 개선 추천 맥락 (contracts/menu-improve/context.response.json). 원가를 계산할 수 없게 됐으면 409 */
+    @GetMapping("/menu-improve-context")
+    public MenuImproveContextResponse menuImproveContext(@PathVariable Long jobId) {
+        return agentJobService.menuImproveContext(jobId);
+    }
+
     /** #133 신메뉴 추천 맥락 (contracts/new-menu/context.response.json) */
     @GetMapping("/menu-suggest-context")
     public MenuSuggestContextResponse menuSuggestContext(@PathVariable Long jobId) {
@@ -56,6 +66,18 @@ public class AgentInternalController {
     @PostMapping("/trends")
     public MenuSuggestTrendResponse menuSuggestTrends(@PathVariable Long jobId, @Valid @RequestBody MenuSuggestTrendRequest request) {
         return agentJobService.menuSuggestTrends(jobId, request);
+    }
+
+    /** #150 쿠폰 제안 맥락 (contracts/coupon-suggest/context.response.json) */
+    @GetMapping("/coupon-context")
+    public CouponContextResponse couponContext(@PathVariable Long jobId) {
+        return agentJobService.couponContext(jobId);
+    }
+
+    /** #150 쿠폰 조건 후보 검증 (contracts/coupon-suggest/validate.*.json). 형식 오류는 400, 내용 문제는 200 + issues */
+    @PostMapping("/coupon-conditions/validate")
+    public CouponValidateResponse validateCouponCondition(@PathVariable Long jobId, @Valid @RequestBody CouponConditionRequest request) {
+        return agentJobService.validateCouponCondition(jobId, request);
     }
 
     @PostMapping("/reports")
