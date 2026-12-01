@@ -14,7 +14,7 @@ import { cashflowDefaultRange } from '@/utils/cashflow'
 import { formatCashflowAmount, formatCashflowSyncedAt } from '@/utils/format'
 import { useCouponReadScope, usePromotions, usePromotionPerformance, usePromotionRedemptions } from '@/features/coupon/queries'
 import { couponReadScopeKey } from '@/features/coupon/coupon-read-queries'
-import { COUPON_PERIOD_STATUSES, COUPON_POS_STATUSES, COUPON_USAGE_STATUSES, COUPON_EVENT_TYPES, couponReasonMessages, couponUsageMetrics, couponComparisonMetrics } from '@/features/coupon/couponReadModel'
+import { COUPON_PERIOD_STATUSES, COUPON_POS_STATUSES, COUPON_USAGE_STATUSES, COUPON_EVENT_TYPES, couponReasonMessages, couponUsageMetrics, couponComparisonMetrics, couponPageAfterShrink } from '@/features/coupon/couponReadModel'
 
 const actionClass = 'min-h-11 rounded-input border border-line px-3 text-label font-bold text-woori-deep disabled:opacity-40'
 const rangeText = (from, to) => `${formatSalesDate(from, true)} – ${formatSalesDate(to, true)}`
@@ -67,6 +67,8 @@ function PerformanceDetails({ couponId, range }) {
   const performance = usePromotionPerformance(couponId, range)
   const [page, setPage] = useState(0)
   const records = usePromotionRedemptions(couponId, range, page)
+  const shrunk = records.isSuccess && !records.isFetching ? couponPageAfterShrink(page, records.data.events.totalPages) : null
+  if (shrunk !== null) setPage(shrunk)
   return <>
     <section aria-label="전후 비교" aria-busy={performance.isFetching} className="flex flex-col gap-3">
       <H2>전후 비교</H2><QueryError query={performance} label="성과" />
@@ -95,6 +97,11 @@ function PerformanceContent({ scope }) {
   const [refreshing, setRefreshing] = useState(false)
   const query = usePromotions(params)
   const data = query.data
+  const shrunk = query.isSuccess && !query.isFetching ? couponPageAfterShrink(params.page, data.coupons.totalPages) : null
+  if (shrunk !== null) {
+    setParams({ ...params, page: shrunk })
+    setOpenId(null)
+  }
   const change = (next) => { setParams({ ...params, ...next, page: 0 }); setOpenId(null) }
   const refresh = async () => {
     setRefreshing(true)

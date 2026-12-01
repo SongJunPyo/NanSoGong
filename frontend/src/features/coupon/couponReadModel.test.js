@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { couponUsageMetrics, couponComparisonMetrics, couponReasonMessages } from './couponReadModel.js'
+import { couponUsageMetrics, couponComparisonMetrics, couponReasonMessages, couponPageAfterShrink, formatCouponCount, formatCouponRate } from './couponReadModel.js'
 
 test('미수신·부분 환불·모순의 null을 실제 0과 구분하고 계획 수량으로 사용률을 계산하지 않는다', () => {
   const unknown = couponUsageMetrics({ useCount: null, discountAmount: null, appliedSales: null, issueQty: 100, usageLimitQty: 100 })
@@ -15,10 +15,29 @@ test('미수신·부분 환불·모순의 null을 실제 0과 구분하고 계�
 test('전후 비교는 서버의 증감·비교 가능 여부를 사용하고 화면에서 매출 효과를 재계산하지 않는다', () => {
   const comparison = { comparable: true, before: { salesAmount: 100, orderCount: 10 }, during: { salesAmount: 200, orderCount: 20 }, salesChange: { amount: 12, rate: 3 }, orderChange: { amount: -2, rate: -4 } }
   const [sales, orders] = couponComparisonMetrics(comparison)
-  assert.equal(sales.change, '+12원'); assert.equal(sales.rate, '3%'); assert.equal(orders.change, '-2건')
+  assert.equal(sales.change, '+12원'); assert.equal(sales.rate, '+3%'); assert.equal(orders.change, '-2건')
   const missing = couponComparisonMetrics({ ...comparison, comparable: false })
   assert.ok(missing.every((m) => m.change === '확인 불가' && m.rate === '확인 불가'))
   assert.ok(couponComparisonMetrics({}).every((m) => m.before === '확인 불가' && m.during === '확인 불가'))
+})
+
+test('증감의 양수만 +를 붙이고 실제 수치·0·음수·미수신은 구분한다', () => {
+  assert.equal(formatCouponCount(2, true), '+2건'); assert.equal(formatCouponRate(3, true), '+3%')
+  assert.equal(formatCouponCount(2), '2건'); assert.equal(formatCouponRate(3), '3%')
+  assert.equal(formatCouponCount(0, true), '0건'); assert.equal(formatCouponRate(0, true), '0%')
+  assert.equal(formatCouponCount(-2, true), '-2건'); assert.equal(formatCouponRate(-3, true), '-3%')
+  assert.equal(formatCouponCount(null, true), '확인 불가'); assert.equal(formatCouponRate(null, true), '확인 불가')
+  const [, orders] = couponComparisonMetrics({ comparable: true, orderChange: { amount: 2, rate: 3 } })
+  assert.equal(orders.change, '+2건'); assert.equal(orders.rate, '+3%')
+})
+
+test('혜택·내역 결과 감소 시 마지막 페이지로 이동하고 0건에서는 첫 페이지를 유지한다', () => {
+  assert.equal(couponPageAfterShrink(2, 2), 1)
+  assert.equal(couponPageAfterShrink(3, 1), 0)
+  assert.equal(couponPageAfterShrink(2, 0), 0)
+  assert.equal(couponPageAfterShrink(0, 0), null)
+  assert.equal(couponPageAfterShrink(1, 2), null)
+  assert.equal(couponPageAfterShrink(1, undefined), null)
 })
 
 test('수집 미연결·기록 없음·중복 미확정·비교 기간 간격은 서로 다른 안내다', () => {

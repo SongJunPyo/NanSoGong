@@ -4,6 +4,7 @@ import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { createApiTransport } from './auth-transport.js'
 import { createCouponApi } from './coupon-server.js'
 import { couponReadScopeKey, promotionsQueryOptions, promotionPerformanceQueryOptions, promotionRedemptionsQueryOptions } from '../features/coupon/coupon-read-queries.js'
+import { couponPageAfterShrink } from '../features/coupon/couponReadModel.js'
 
 const scope = { memberId: 7, sessionEpoch: 2, storeId: 11 }
 const range = { from: '2026-11-01', to: '2026-11-30' }
@@ -16,7 +17,7 @@ test('혜택 HTTP 흐름: 인증 목록 → 같은 쿠폰 성과 → 취소·환
   const comparison = { comparable: false, before: { from: '2026-10-01', to: '2026-10-31' }, during: null, salesChange: null, limitations: ['NO_OPERATING_DAYS_IN_RANGE'] }
   const list = { storeId: 11, ...range, coupons: page([item]) }
   const performance = { ...range, item, comparison }
-  const events = { source: 'UNVERIFIED', complete: false, events: page([{ redemptionId: 9, eventType: 'REFUND', discountAmount: -400, orderAmount: null }]) }
+  const events = { source: 'STORED_POS_EVENTS', complete: false, events: page([{ redemptionId: 9, eventType: 'REFUND', discountAmount: -400, orderAmount: null }]) }
   const transport = createApiTransport({ base: '/api', getSession: () => ({ accessToken: 'test-access', sessionEpoch: 2 }), fetcher: async (url, options) => {
     calls.push({ url, options })
     return { ok: true, status: 200, json: async () => url.includes('/performance?') ? performance : url.includes('/redemptions?') ? events : list }
@@ -55,6 +56,40 @@ test('조회 API는 잘못된 기간·상태·페이지를 전송하지 않고 �
   assert.throws(() => api.getPromotionPerformance(11, null, range))
   assert.equal(api.endPromotion, undefined)
   assert.equal(count, 0)
+})
+
+test('혜택·사용 내역 마지막 페이지가 줄어들면 같은 조회 조건으로 유효한 페이지를 다시 읽는다', async () => {
+  for (const kind of ['list', 'redemptions']) {
+    const calls = []
+    let total = 25
+    const api = createCouponApi(async (url) => {
+      const requested = Number(new URL(url, 'http://test.local').searchParams.get('page'))
+      calls.push(requested)
+      const totalPages = Math.ceil(total / 10)
+      const content = requested < totalPages ? [{ id: requested * 10 + 1 }] : []
+      const data = { content, number: requested, totalPages, totalElements: total, last: requested >= totalPages - 1 }
+      return kind === 'list' ? { coupons: data } : { source: 'STORED_POS_EVENTS', complete: false, events: data }
+    })
+    const cache = new QueryClient()
+    const options = (page) => kind === 'list' ? promotionsQueryOptions(api, scope, { ...params, page }) : promotionRedemptionsQueryOptions(api, scope, 44, range, page)
+    const readPage = (result) => kind === 'list' ? result.coupons : result.events
+    try {
+      assert.equal(readPage(await cache.fetchQuery(options(2))).content[0].id, 21)
+      total = 15
+      await cache.invalidateQueries({ queryKey: couponReadScopeKey(scope) })
+      const reduced = readPage(await cache.fetchQuery(options(2)))
+      const nextPage = couponPageAfterShrink(2, reduced.totalPages)
+      assert.equal(nextPage, 1)
+      assert.equal(readPage(await cache.fetchQuery(options(nextPage))).content[0].id, 11)
+      total = 0
+      await cache.invalidateQueries({ queryKey: couponReadScopeKey(scope) })
+      const empty = readPage(await cache.fetchQuery(options(nextPage)))
+      const first = couponPageAfterShrink(nextPage, empty.totalPages)
+      assert.equal(first, 0)
+      assert.deepEqual(readPage(await cache.fetchQuery(options(first))).content, [])
+      assert.deepEqual(calls, [2, 2, 1, 1, 0])
+    } finally { cache.clear() }
+  }
 })
 
 test('403·404·503은 원래 오류와 메시지를 보존하고, 성과 실패가 받은 목록을 지우지 않는다', async () => {
