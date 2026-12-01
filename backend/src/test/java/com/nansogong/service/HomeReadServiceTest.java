@@ -259,7 +259,7 @@ class HomeReadServiceTest {
     }
 
     private InventoryStockSummaryResponse stockItem(Long id, InventoryStockStatus status) {
-        return new InventoryStockSummaryResponse(id, "품목" + id, null, null, null, null, null, true, status, null, null, null, null, null);
+        return new InventoryStockSummaryResponse(id, "품목" + id, null, null, null, null, null, true, status, null, null, null, null, null, null);
     }
 
     private HomeEventResponse.LocalEvent event(String id, int day) {
