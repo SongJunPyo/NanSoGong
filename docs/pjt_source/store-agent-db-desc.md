@@ -1,9 +1,9 @@
 # 매장 운영 에이전트 DB 설계 (PostgreSQL)
 
-2026-11-24 · v1.1 설계 + 11/24 계약 반영 · 9개 도메인 · 31개 표 (27개 + `ai_job` + `expense_confirmation` + `menu_category` · `menu_price_history`) · PostgreSQL 17 기준
+2026-11-24 · v1.1 설계 + 11/24 계약 반영 · 9개 도메인 · 32개 표 (27개 + `ai_job` + `expense_confirmation` + `menu_category` · `menu_price_history` · `menu_setting`) · PostgreSQL 17 기준
 
 > 📌 **기준은 SQL 입니다.** 이 문서는 [store-agent-db.sql](store-agent-db.sql) 을 사람이 읽기 쉽게 옮긴 것입니다.
-> 같은 SQL 이 Flyway 마이그레이션 [`V202611241000__create_store_agent_schema.sql`](../../backend/src/main/resources/db/migration/V202611241000__create_store_agent_schema.sql)(27개 표)과 그 뒤 마이그레이션(`V202611261001__enforce_unique_store_business_number.sql` 사업자번호 UQ, `V202611262100__create_ai_job.sql` `ai_job`, `V202611271730__make_suggestion_version_unique_per_store.sql` 제안 버전 UQ, `V202611302100__add_expense_management.sql` 비용 재시도·처리 이력 및 월별 확인, `V202611302200__extend_menu_category_season_history.sql` 메뉴 카테고리 · 시즌 · 삭제 · 가격 기록)에 나눠 있습니다.
+> 같은 SQL 이 Flyway 마이그레이션 [`V202611241000__create_store_agent_schema.sql`](../../backend/src/main/resources/db/migration/V202611241000__create_store_agent_schema.sql)(27개 표)과 그 뒤 마이그레이션(`V202611261001__enforce_unique_store_business_number.sql` 사업자번호 UQ, `V202611262100__create_ai_job.sql` `ai_job`, `V202611271730__make_suggestion_version_unique_per_store.sql` 제안 버전 UQ, `V202611302100__add_expense_management.sql` 비용 재시도·처리 이력 및 월별 확인, `V202611302200__extend_menu_category_season_history.sql` 메뉴 카테고리 · 시즌 · 삭제 · 가격 기록, `V202611302300__create_menu_setting.sql` 메뉴 설정)에 나눠 있습니다.
 > 표를 바꿀 때는 **새 마이그레이션 → `store-agent-db.sql` → 이 문서** 순서로 같이 고칩니다 (머지된 마이그레이션은 고치지 않음).
 > v1.1 원본 설계(MySQL 8, 복수형 표 이름)는 git 기록에서 볼 수 있습니다.
 
@@ -339,6 +339,7 @@ erDiagram
 | 메뉴·레시피 | [`pos_menu_mapping`](#pos_menu_mapping) | POS 메뉴·옵션 ↔ 앱 메뉴·옵션 연결 |
 | 메뉴·레시피 | `menu_category` | 메뉴 카테고리 이름의 상위 분류(음료·푸드)와 시즌 여부 (V202611302200) |
 | 메뉴·레시피 | `menu_price_history` | 앱에서 바꾼 메뉴 판매가 기록 (V202611302200) |
+| 메뉴·레시피 | `menu_setting` | 매장별 메뉴 설정. 신메뉴 추천 판매가의 목표 원가율 (V202611302300) |
 | 재고·원가 | [`item`](#item) | 재고 품목 (원재료·포장재) |
 | 재고·원가 | [`item_cost`](#item_cost) | 품목 단가 이력 (적용 시점 관리) |
 | 재고·원가 | [`inventory_transaction`](#inventory_transaction) | 재료별 재고 변동 장부와 판매 원가 사본 |

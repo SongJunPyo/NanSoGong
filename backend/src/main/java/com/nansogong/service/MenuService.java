@@ -95,10 +95,16 @@ public class MenuService {
     /** 메뉴 등록 (사장님이 직접 등록). 시즌 · 사이즈 · 온도 검사는 수정과 같다 */
     @Transactional
     public MenuResponse createMenu(Long memberId, Long storeId, MenuRequest request) {
+        return createMenu(memberId, storeId, request, MenuSource.MANUAL);
+    }
+
+    /** 만든 경로를 정해 등록한다 (AI 신메뉴 추천으로 추가하면 AI_SUGGESTED, #133) */
+    @Transactional
+    public MenuResponse createMenu(Long memberId, Long storeId, MenuRequest request, MenuSource source) {
         storeService.checkOwner(memberId, storeId);
         String category = blankToNull(request.category());
         checkSeason(storeId, category, request);
-        Menu menu = Menu.create(storeId, request.name().strip(), category, request.price(), MenuSource.MANUAL);
+        Menu menu = Menu.create(storeId, request.name().strip(), category, request.price(), source);
         menu.update(menu.getName(), category, request.price(), blankToNull(request.spec()));
         applyDetails(menu, request);
         menuRepository.save(menu);

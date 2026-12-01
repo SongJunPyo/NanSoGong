@@ -17,7 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
  * 생기면 그 계약으로 합치고 지운다 (메뉴 분석 MenuAnalysisExceptionHandler 와 같은 규칙).
  */
 @Slf4j
-@RestControllerAdvice(assignableTypes = {MenuController.class, RecipeController.class, MenuCostController.class, RecipeDraftController.class})
+@RestControllerAdvice(assignableTypes = {MenuController.class, RecipeController.class, MenuCostController.class, RecipeDraftController.class, MenuSuggestController.class})
 public class MenuExceptionHandler {
 
     @ExceptionHandler(ResponseStatusException.class)

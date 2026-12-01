@@ -4,25 +4,32 @@ import com.nansogong.dto.AgentSuggestionResponse;
 import com.nansogong.dto.AgentSuggestionSaveRequest;
 import com.nansogong.dto.AgentSuggestionSavedResponse;
 import com.nansogong.model.AgentJob;
+import com.nansogong.model.AgentJobType;
 import com.nansogong.model.Suggestion;
 import com.nansogong.model.SuggestionStatus;
 import com.nansogong.model.SuggestionType;
 import com.nansogong.repository.AgentJobRepository;
 import com.nansogong.repository.SuggestionRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.Collection;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Optional;
 
 /**
- * 운영 제안 (suggestion) — AI 작업 결과 저장 (#35 ③) · 화면의 제안 한 건 조회 (#82).
- * 사장님용 목록 · 승인 · 보류 · 반려는 다음 이슈에서 이 서비스에 추가한다.
+ * 운영 제안 (suggestion) — AI 작업 결과 저장 (#35 ③) · 화면의 제안 한 건 조회 (#82) · 사장님 제안 목록 (#142).
+ * 승인 · 보류 · 반려는 다음 이슈에서 이 서비스에 추가한다.
  */
 @Service
 @RequiredArgsConstructor
@@ -33,9 +40,13 @@ public class AgentSuggestionService {
     /** AI 제안의 기본 표시 순서 (같은 긴급도 안). 우선순위 계산 규칙이 정해지면 바꾼다 */
     static final int DEFAULT_PRIORITY = 100;
 
+    /** 사장님 제안 목록 한 페이지의 최대 개수 */
+    static final int MAX_PAGE_SIZE = 100;
+
     private final AgentJobRepository agentJobRepository;
     private final SuggestionRepository suggestionRepository;
     private final StoreService storeService;
+    private final RecipeDraftService recipeDraftService;   // 메뉴 도메인은 service 로만 (신메뉴 제안 저장 전 확인)
 
     /**
      * 다른 도메인이 저장 결과에 제안을 연결하기 전에 확인한다 (#83 레시피 저장). 트랜잭션은 부르는 쪽에 묶인다.
@@ -55,6 +66,41 @@ public class AgentSuggestionService {
         }
     }
 
+    /**
+     * 같은 업무 키 · 유형의 제안 버전 전부 (최근 것부터, #133 신메뉴 추천 목록). 매장 권한은 부르는 쪽이 확인한다.
+     * 신메뉴 추천은 버전마다 다른 후보라서 대체됨(SUPERSEDED) 버전도 넣는다.
+     */
+    @Transactional(readOnly = true)
+    public List<AgentSuggestionResponse> findByWorkflow(Long storeId, String workflowKey, SuggestionType type) {
+        return suggestionRepository.findByStoreIdAndWorkflowKeyAndSuggestionTypeOrderByIdDesc(storeId, workflowKey, type).stream()
+                .map(AgentSuggestionResponse::from)
+                .toList();
+    }
+
+    /**
+     * 메뉴 추가 전에 제안 행을 잠그고 돌려준다 (#133). 같은 제안으로 동시에 추가해도 앞의 추가가 끝날 때까지 기다린다.
+     * 없거나 다른 매장 · 다른 업무 키 · 다른 유형이면 404. 부르는 쪽 트랜잭션에 묶인다 (밖이면 IllegalTransactionStateException).
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public AgentSuggestionResponse lockForMenuAdd(Long storeId, Long suggestionId, String workflowKey, SuggestionType type) {
+        return suggestionRepository.findByIdForUpdate(suggestionId)
+                .filter(s -> s.getStoreId().equals(storeId) && s.getWorkflowKey().equals(workflowKey) && s.getSuggestionType() == type)
+                .map(AgentSuggestionResponse::from)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "추천을 찾을 수 없어요"));
+    }
+
+    /** 제안으로 추가한 메뉴를 기록한다 (#133, suggestion.added_menu_id). lockForMenuAdd 와 같은 트랜잭션에서 부른다. 이미 있으면 409 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void markMenuAdded(Long storeId, Long suggestionId, Long menuId) {
+        Suggestion s = suggestionRepository.findById(suggestionId)
+                .filter(found -> found.getStoreId().equals(storeId))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "추천을 찾을 수 없어요"));
+        if (s.getAddedMenuId() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 메뉴로 추가한 추천이에요");
+        }
+        s.markMenuAdded(menuId);
+    }
+
     /** 화면의 제안 조회 (#82). 내 매장의 제안만. 다른 매장의 제안 번호는 없는 제안처럼 404 */
     @Transactional(readOnly = true)
     public AgentSuggestionResponse get(Long memberId, Long storeId, Long suggestionId) {
@@ -63,6 +109,25 @@ public class AgentSuggestionService {
                 .filter(s -> s.getStoreId().equals(storeId))
                 .map(AgentSuggestionResponse::from)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "제안을 찾을 수 없어요"));
+    }
+
+    /**
+     * 사장님 제안 목록 (#142, 홈 알림 · 제안 전체보기). 내 매장 제안만, 긴급도 → 표시 순서 → 최근 순.
+     * - types 가 비면 모든 유형
+     * - statuses 가 비면 대체된 옛 버전(SUPERSEDED)만 빼고 모두. 옛 버전은 한 건 조회로 본다
+     * - 정렬은 고정이다 (화면의 sort 요청은 쓰지 않고 페이지 번호 · 크기만 쓴다)
+     * - 한 번에 최대 MAX_PAGE_SIZE 개 (더 큰 size 는 이 값으로 줄인다, 비용 목록과 같음)
+     */
+    @Transactional(readOnly = true)
+    public Page<AgentSuggestionResponse> list(Long memberId, Long storeId, Collection<SuggestionType> types,
+                                              Collection<SuggestionStatus> statuses, Pageable pageable) {
+        storeService.checkOwner(memberId, storeId);
+        Collection<SuggestionType> typeFilter = types == null || types.isEmpty() ? EnumSet.allOf(SuggestionType.class) : types;
+        Collection<SuggestionStatus> statusFilter = statuses == null || statuses.isEmpty()
+                ? EnumSet.complementOf(EnumSet.of(SuggestionStatus.SUPERSEDED)) : statuses;
+        return suggestionRepository.findForOwner(storeId, typeFilter, statusFilter,
+                        PageRequest.of(pageable.getPageNumber(), Math.min(pageable.getPageSize(), MAX_PAGE_SIZE)))
+                .map(AgentSuggestionResponse::from);
     }
 
     /**
@@ -91,6 +156,10 @@ public class AgentSuggestionService {
         }
         if (!job.getWorkflowKey().equals(request.workflowKey())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "작업의 업무 키와 다릅니다");
+        }
+        if (job.getJobType() == AgentJobType.NEW_MENU_SUGGEST) {
+            // 새 재료 개수 · 매장 품목 사용 · 기존 메뉴 이름 중복 (#133). Python 이 먼저 고치고, 여기는 마지막 안전장치
+            recipeDraftService.checkNewMenuSuggestion(job.getRequestedByMemberId(), job.getStoreId(), request.payload());
         }
 
         Long storeId = job.getStoreId();

@@ -1,5 +1,5 @@
 /**
- * 메뉴 · 옵션 · 카테고리 · 레시피 · 원가 · 메뉴 분석의 HTTP 계약 (UF-15 · UF-16 1단계).
+ * 메뉴 · 옵션 · 카테고리 · 레시피 · 원가 · 메뉴 분석 · AI 신메뉴 추천의 HTTP 계약 (UF-15 · UF-16).
  * 레시피 초안은 AI 작업으로 시작하고, 진행 · 결과는 공통 AI 작업 · 제안 조회로 읽는다 (domain.md AI 작업 · 제안 조회).
  */
 export function createMenuApi(request) {
@@ -31,6 +31,14 @@ export function createMenuApi(request) {
     requestRecipeDraft: (storeId, menuId) => request(`${menu(storeId, menuId)}/recipe-drafts`, { method: 'POST' }),
     getAgentJob: (storeId, jobId, { signal } = {}) => request(`${store(storeId)}/agent/jobs/${encodeURIComponent(jobId)}`, { signal }),
     getSuggestion: (storeId, suggestionId, { signal } = {}) => request(`${store(storeId)}/agent/suggestions/${encodeURIComponent(suggestionId)}`, { signal }),
+
+    // AI 신메뉴 추천 (#133 API, UF-16 2~5단계)
+    startNewMenuSuggestion: (storeId, focus) => request(`${menus(storeId)}/new-menu-suggestions`, json('POST', { focus: focus?.trim() ? focus.trim() : null })),
+    getNewMenuSuggestions: (storeId, { signal } = {}) => request(`${menus(storeId)}/new-menu-suggestions`, { signal }),
+    getNewMenuSuggestion: (storeId, suggestionId, { signal } = {}) => request(`${menus(storeId)}/new-menu-suggestions/${encodeURIComponent(suggestionId)}`, { signal }),
+    addSuggestedMenu: (storeId, suggestionId, { menu, items }) => request(`${menus(storeId)}/new-menu-suggestions/${encodeURIComponent(suggestionId)}/menus`, json('POST', { menu, items })),
+    getMenuSetting: (storeId, { signal } = {}) => request(`${menus(storeId)}/settings`, { signal }),
+    updateMenuSetting: (storeId, targetCostRate) => request(`${menus(storeId)}/settings`, json('PUT', { targetCostRate })),
 
     getAnalysis: (storeId, { from, to, group = 'ALL' }, { signal } = {}) => {
       const params = new URLSearchParams({ from, to })

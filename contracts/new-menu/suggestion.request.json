@@ -1,0 +1,48 @@
+{
+  "workflowKey": "new-menu:store:7",
+  "suggestionType": "MENU",
+  "title": "신메뉴 추천: 딸기 크림 라떼",
+  "summary": "기존 우유 · 딸기퓨레로 만드는 겨울 시즌 라떼",
+  "payload": {
+    "menuName": "딸기 크림 라떼",
+    "category": "음료",
+    "lines": [
+      { "itemId": 2, "itemName": "우유", "quantity": "200", "unit": "ML" },
+      { "itemId": 3, "itemName": "딸기퓨레", "quantity": "30", "unit": "ML" },
+      { "itemId": null, "itemName": "생크림", "quantity": "20", "unit": "G" }
+    ],
+    "description": "우유에 딸기퓨레를 넣고 생크림을 올린다",
+    "reason": "카페라떼 판매가 늘고 있고, 판매 중지한 딸기라떼의 재료를 다시 쓸 수 있어요",
+    "keywords": [ "딸기라떼", "딸기크림라떼" ]
+  },
+  "evidence": {
+    "valid": true,
+    "lines": [
+      { "ok": true, "reason": null, "itemId": 2, "normalizedQty": 200, "unit": "ML", "unitCost": 2.5 },
+      { "ok": true, "reason": null, "itemId": 3, "normalizedQty": 30, "unit": "ML", "unitCost": null },
+      { "ok": true, "reason": "NEW_ITEM", "itemId": null, "normalizedQty": 20, "unit": "G", "unitCost": null }
+    ],
+    "reasons": [],
+    "totalCost": null,
+    "missingCosts": [ 3 ],
+    "usedItems": [ { "itemId": 2, "itemName": "우유" }, { "itemId": 3, "itemName": "딸기퓨레" } ],
+    "newItems": [ { "itemName": "생크림", "quantity": "20", "unit": "G" } ],
+    "sales": {
+      "from": "2026-11-02",
+      "to": "2026-11-29",
+      "previousFrom": "2026-10-05",
+      "previousTo": "2026-11-01",
+      "received": true,
+      "previousReceived": true,
+      "popular": [ { "menuId": 10, "menuName": "카페라떼", "category": "커피", "quantity": 320, "changeRate": 12.5 } ],
+      "poor": []
+    },
+    "stock": null,
+    "trends": null,
+    "dataGaps": [ "MISSING_UNIT_COST", "STOCK_NOT_PROVIDED" ],
+    "baseDate": "2026-11-30",
+    "focus": "겨울에 파는 따뜻한 음료"
+  },
+  "generationContext": { "jobId": 41, "graphVersion": "new-menu-v2", "revisions": 0, "generatedAt": "2026-11-30T12:00:00+09:00" },
+  "langsmithTraceId": null
+}

@@ -121,7 +121,9 @@ function MenuPageContent() {
           </div>
           {(unconnected > 0 || noRecipe > 0) && <Card tone="line" gap="gap-2" pad="p-4">
             {noRecipe > 0 && <p className="text-label text-ink"><strong>레시피가 없는 메뉴 {noRecipe}개</strong> <span className="text-caption text-ink-sub">· 레시피가 없으면 팔려도 재고가 차감되지 않아요. 메뉴를 눌러 레시피를 등록해 주세요.</span></p>}
-            {unconnected > 0 && <p className="text-label text-ink"><strong>POS에 연결되지 않은 메뉴 {unconnected}개</strong> <span className="text-caption text-ink-sub">· POS 메뉴와 연결해야 판매 분석과 재고 차감에 쓰여요. 앱 등록만으로 POS 판매가 시작되지는 않아요.</span> <Link to="/settings/integrations/pos-menus" className="text-caption font-bold text-woori-deep underline">POS 메뉴 연결하기</Link></p>}
+
+            {/* POS 메뉴 연결 화면은 아직 실제 API에 연결되지 않아 안내만 한다 (#155) */}
+            {unconnected > 0 && <p className="text-label text-ink"><strong>POS에 연결되지 않은 메뉴 {unconnected}개</strong> <span className="text-caption text-ink-sub">· POS 메뉴와 연결해야 판매 분석과 재고 차감에 쓰여요. 앱 등록만으로 POS 판매가 시작되지는 않아요.</span></p>}
           </Card>}
           <Card tone="line" gap="gap-4" pad="p-4">
             <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-input border border-line bg-white px-3 focus-within:ring-2 focus-within:ring-woori-blue">

@@ -24,7 +24,8 @@ import java.util.Map;
 
 /**
  * 매장 (store 표). 사업자등록 1건 = 매장 1개.
- * 영업시간·휴무일·초기 설정 상태는 기존 JSONB 칸에 저장한다. coupon_settings는 아직 매핑하지 않는다.
+ * 영업시간·휴무일·초기 설정 상태는 기존 JSONB 칸에 저장한다.
+ * coupon_settings 는 쿠폰 운영 설정 원본(JSON)만 들고 있다. 키 구조 · 검증은 쿠폰 쪽(CouponSettingsService)이 맡는다 (#149).
  * 다른 표와의 연결은 객체가 아니라 ID(Long)로 둔다: 다른 도메인 Entity 를 직접 쓰지 않는다는 규칙 (AGENTS.md 3-2).
  */
 @Entity
@@ -78,6 +79,9 @@ public class Store {
     @JdbcTypeCode(SqlTypes.JSON)
     private Map<String, Boolean> onboardingStatus;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    private Map<String, Object> couponSettings;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -116,5 +120,10 @@ public class Store {
         Map<String, Boolean> status = new HashMap<>(onboardingStatus == null ? Map.of() : onboardingStatus);
         status.put("storeBasics", true);
         this.onboardingStatus = status;
+    }
+
+    /** 쿠폰 운영 설정 원본을 통째로 바꾼다. 구조 검증은 부르는 쪽(쿠폰)이 이미 했다 */
+    public void replaceCouponSettings(Map<String, Object> settings) {
+        this.couponSettings = Map.copyOf(settings);
     }
 }
