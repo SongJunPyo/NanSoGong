@@ -46,7 +46,8 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 | `NO_COUPON_SETTINGS` | 운영 설정이 없거나(`configured: false`), 저장은 됐지만 `goal` · `monthlyBudget` 이 `null` (예전 값이라 읽지 못함). 목표 · 월 예산을 다시 저장하도록 안내한다 |
 | `COST_UNKNOWN` | 원가가 확인된 메뉴가 하나도 없음 |
 | `NO_SALES_DATA` | 최근 판매를 받지 못함 |
-| `BUDGET_EXHAUSTED` | 이번 달 남은 예산이 없음 |
+
+- 사전 점검은 **어떤 후보도 만들 수 없는 경우**만 막는다. 예산은 사전 점검에서 보지 않고 검증의 `OVER_BUDGET`(후보 `validFrom` 달 기준)이 맡는다 (이번 달 예산이 바닥나도 다음 달 쿠폰은 만들 수 있게).
 
 ## 검증 `validate.*.json`
 
@@ -71,7 +72,7 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 |---|---|
 | `valid` | `issues` 가 비어 있으면 `true` |
 | `issues` | 실패 항목 `[{ code, menuId, message }]`. 메뉴와 무관한 항목은 `menuId: null`. `message` 는 사장님에게 보여 줄 수 있는 문장 |
-| `calculated.menus` | 요청 `menuIds` 순서. 맥락에 없는 메뉴(`UNKNOWN_MENU`)는 빠진다 |
+| `calculated.menus` | 요청 `menuIds` 순서. 맥락에 없는 메뉴(`UNKNOWN_MENU`)는 빠진다. Python 은 순서가 아니라 `menuId` 로 짝을 찾는다 |
 | `calculated.menus[].discountAmount` | 메뉴 1개 할인액. `AMOUNT` 는 `discountValue` 그대로, `RATE` 는 `price` × 할인율 ÷ 100 을 **원 미만 버림** (예: 3,500원 × 13% = 455원). 옵션 가격은 할인 대상이 아니라 기본 메뉴 `price` 기준이다 |
 | `calculated.menus[].couponPrice` | `price` − `discountAmount`. 0 이하면 `null` (`DISCOUNT_EXCEEDS_PRICE`) |
 | `calculated.menus[].marginRate` | (`couponPrice` − `unitCost`) ÷ `couponPrice` × 100, 소수 첫째 자리 **반올림(HALF_UP)** (예: 66.25 → 66.3). 원가를 모르거나 `couponPrice` 가 `null` 이면 `null` |
