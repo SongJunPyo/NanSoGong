@@ -1,6 +1,7 @@
 package com.nansogong.controller;
 
 import com.nansogong.dto.MenuAnalysisResponse;
+import com.nansogong.model.MenuGroup;
 import com.nansogong.service.MenuAnalysisService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -27,8 +28,9 @@ public class MenuAnalysisController {
     public MenuAnalysisResponse analyze(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                         @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                                         @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
-                                        @RequestParam(required = false) String category) {
+                                        @RequestParam(required = false) String category,
+                                        @RequestParam(required = false) MenuGroup group) {
         return menuAnalysisService.analyze(Long.valueOf(jwt.getSubject()), storeId, from, to,
-                category == null || category.isBlank() ? null : category.strip());
+                category == null || category.isBlank() ? null : category.strip(), group);
     }
 }

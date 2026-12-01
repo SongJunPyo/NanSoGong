@@ -1,9 +1,9 @@
 # 매장 운영 에이전트 DB 설계 (PostgreSQL)
 
-2026-11-24 · v1.1 설계 + 11/24 계약 반영 · 9개 도메인 · 29개 표 (27개 + `ai_job` + `expense_confirmation`) · PostgreSQL 17 기준
+2026-11-24 · v1.1 설계 + 11/24 계약 반영 · 9개 도메인 · 31개 표 (27개 + `ai_job` + `expense_confirmation` + `menu_category` · `menu_price_history`) · PostgreSQL 17 기준
 
 > 📌 **기준은 SQL 입니다.** 이 문서는 [store-agent-db.sql](store-agent-db.sql) 을 사람이 읽기 쉽게 옮긴 것입니다.
-> 같은 SQL 이 Flyway 마이그레이션 [`V202611241000__create_store_agent_schema.sql`](../../backend/src/main/resources/db/migration/V202611241000__create_store_agent_schema.sql)(27개 표)과 그 뒤 마이그레이션(`V202611261001__enforce_unique_store_business_number.sql` 사업자번호 UQ, `V202611262100__create_ai_job.sql` `ai_job`, `V202611271730__make_suggestion_version_unique_per_store.sql` 제안 버전 UQ, `V202611302100__add_expense_management.sql` 비용 재시도·처리 이력 및 월별 확인)에 나눠 있습니다.
+> 같은 SQL 이 Flyway 마이그레이션 [`V202611241000__create_store_agent_schema.sql`](../../backend/src/main/resources/db/migration/V202611241000__create_store_agent_schema.sql)(27개 표)과 그 뒤 마이그레이션(`V202611261001__enforce_unique_store_business_number.sql` 사업자번호 UQ, `V202611262100__create_ai_job.sql` `ai_job`, `V202611271730__make_suggestion_version_unique_per_store.sql` 제안 버전 UQ, `V202611302100__add_expense_management.sql` 비용 재시도·처리 이력 및 월별 확인, `V202611302200__extend_menu_category_season_history.sql` 메뉴 카테고리 · 시즌 · 삭제 · 가격 기록)에 나눠 있습니다.
 > 표를 바꿀 때는 **새 마이그레이션 → `store-agent-db.sql` → 이 문서** 순서로 같이 고칩니다 (머지된 마이그레이션은 고치지 않음).
 > v1.1 원본 설계(MySQL 8, 복수형 표 이름)는 git 기록에서 볼 수 있습니다.
 
@@ -337,6 +337,8 @@ erDiagram
 | 메뉴·레시피 | [`menu`](#menu) | 메뉴와 해당 메뉴의 옵션 |
 | 메뉴·레시피 | [`recipe_item`](#recipe_item) | 메뉴·옵션별 레시피와 적용 기간 |
 | 메뉴·레시피 | [`pos_menu_mapping`](#pos_menu_mapping) | POS 메뉴·옵션 ↔ 앱 메뉴·옵션 연결 |
+| 메뉴·레시피 | `menu_category` | 메뉴 카테고리 이름의 상위 분류(음료·푸드)와 시즌 여부 (V202611302200) |
+| 메뉴·레시피 | `menu_price_history` | 앱에서 바꾼 메뉴 판매가 기록 (V202611302200) |
 | 재고·원가 | [`item`](#item) | 재고 품목 (원재료·포장재) |
 | 재고·원가 | [`item_cost`](#item_cost) | 품목 단가 이력 (적용 시점 관리) |
 | 재고·원가 | [`inventory_transaction`](#inventory_transaction) | 재료별 재고 변동 장부와 판매 원가 사본 |
@@ -456,6 +458,10 @@ v1.1 대비: provider_type·provider_name → provider (계약 코드), external
 | `source` | VARCHAR(20) |  | N |  | POS POS수집 / MANUAL 직접등록 / AI_SUGGESTED AI추천추가 |
 | `menu_type` | VARCHAR(10) |  | N | `'MENU'` | MENU 기본 메뉴 / OPTION 옵션 |
 | `parent_menu_id` | BIGINT | FK→menu | Y |  | 옵션이면 소속 기본 메뉴. 기본 메뉴는 NULL |
+| `season_start_month` · `season_end_month` | SMALLINT |  | Y |  | 시즌 판매 시작 · 종료 월 (1~12, 해를 넘길 수 있음). 시즌 메뉴가 아니면 NULL (V202611302200) |
+| `sizes` | VARCHAR(10)[] |  | N | `'{}'` | 판매 사이즈 SMALL / REGULAR / LARGE (V202611302200) |
+| `temperatures` | VARCHAR(10)[] |  | N | `'{}'` | 지원 온도 HOT / ICE (V202611302200) |
+| `deleted_at` | TIMESTAMPTZ |  | Y |  | 삭제 시각. 행은 지우지 않는다 (V202611302200) |
 
 제약: 공통 칸: created_at, updated_at
 

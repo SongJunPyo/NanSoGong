@@ -20,7 +20,7 @@ import java.util.List;
  * @param menus            앱 기본 메뉴별 행 (판매량 → 매출 → 메뉴 번호 순)
  * @param popular          인기 메뉴: 대상(eligible) 중 판매량 상위 3개
  * @param poor             부진 메뉴: 대상 중 증감률이 음수인 것을 많이 줄어든 순으로 3개
- * @param unlinked         앱 메뉴에 연결되지 않은 POS 메뉴(미연결 · 제외)의 기준 기간 판매. 분류로 거르면 빈 목록
+ * @param unlinked         앱 메뉴에 연결되지 않은 POS 메뉴(미연결 · 제외)의 기준 기간 판매. 카테고리 · 상위 분류로 거르면 빈 목록
  */
 public record MenuAnalysisResponse(
         LocalDate from,
@@ -45,7 +45,8 @@ public record MenuAnalysisResponse(
      * @param changeRate     판매량 증감률 % (소수 첫째 자리). 기준 · 비교 기간을 모두 받았을 때만 계산. 받지 못한 날이 있거나 비교 기간 판매가 0 이면 null
      * @param revenueShare   메뉴 행 매출 합 중 비중 % (소수 첫째 자리). 합이 0 이면 null
      * @param eligible       인기 · 부진 대상인지
-     * @param excludedReason 대상이 아니면 이유: NOT_ON_SALE(판매 중지) · NOT_RECEIVED(받지 못한 날이 있음) · NO_PREVIOUS_SALES(비교 기간 판매 없음)
+     * @param excludedReason 대상이 아니면 이유: DELETED(삭제된 메뉴) · NOT_ON_SALE(판매 중지) · OFF_SEASON(기간이 시즌 판매 기간 밖에 걸침)
+     *                       · NOT_RECEIVED(받지 못한 날이 있음) · NO_PREVIOUS_SALES(비교 기간 판매 없음)
      */
     @Schema(name = "MenuAnalysisRow")
     public record Row(

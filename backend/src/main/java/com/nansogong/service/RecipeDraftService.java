@@ -81,6 +81,9 @@ public class RecipeDraftService {
         if (menu.getMenuType() != MenuType.MENU) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "옵션 메뉴는 레시피 초안을 만들 수 없어요");
         }
+        if (menu.isDeleted()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "삭제된 메뉴예요. 메뉴 기록에서 먼저 복구해 주세요");
+        }
         return agentJobStartService.start(storeId, memberId, AgentJobType.RECIPE_DRAFT, draftWorkflowKey(menuId),
                 Map.of("menuId", menuId, "menuName", menu.getName()),
                 Map.of("menuName", menu.getName()));
@@ -108,7 +111,7 @@ public class RecipeDraftService {
         Map<Long, InventoryItemResponse> recipeItems = inventoryItemService.getItemsByIds(storeId, recipeItemIds);
 
         List<RecipeContextResponse.Menu> menus = menuRepository.findByStoreIdAndMenuTypeOrderByIdAsc(storeId, MenuType.MENU).stream()
-                .filter(m -> m.getSaleStatus() != MenuSaleStatus.INACTIVE)
+                .filter(m -> m.getSaleStatus() != MenuSaleStatus.INACTIVE && !m.isDeleted())
                 .map(m -> toContextMenu(m, recipeByMenu.getOrDefault(m.getId(), List.of()), recipeItems))
                 .toList();
         return new RecipeContextResponse(items, menus);
