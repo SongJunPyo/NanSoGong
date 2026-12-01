@@ -35,6 +35,12 @@ function PayrollForm({ expense, unavailable }) {
   const busy = action.isPending || query.isFetching || unavailable
   const toggle = (bank) => setSelection((rows) => rows.some((row) => row.bankTransactionId === bank.bankTransactionId)
     ? rows.filter((row) => row.bankTransactionId !== bank.bankTransactionId) : [...rows, { ...bank, memo: '' }])
+  const replacePayroll = () => {
+    try {
+      const input = payrollReplacementRequest(expense, parts)
+      action.run({ type: 'payroll', id: expense.expenseId, parts: input }, '급여를 개별 비용으로 나눴어요. 원래 합계는 제외해 한 번만 계산해요.')
+    } catch (err) { action.showError(err.message) }
+  }
   return <>
     <ExpenseFacts expense={expense} />
     <ReviewNotice action={action} />
@@ -69,7 +75,7 @@ function PayrollForm({ expense, unavailable }) {
     </>}
     <Modal open={confirm && canSplitPayroll(expense)} onOpenChange={setConfirm} title="급여 합계를 개별 비용으로 바꿀까요?" description={`기존 비용 #${expense.expenseId}는 제외하고 선택한 ${parts.length}건으로 바꿔요. 기존 적용 기간과 반영 방식은 유지돼요.`}
       confirmLoading={action.isPending} confirmDisabled={busy || query.isError || Boolean(validation)} confirmLabel="확인하고 나누기"
-      onConfirm={() => action.run({ type: 'payroll', id: expense.expenseId, parts: payrollReplacementRequest(expense, parts) }, '급여를 개별 비용으로 나눴어요. 원래 합계는 제외해 한 번만 계산해요.')}>
+      onConfirm={replacePayroll}>
       <p className="text-label">선택 합계: {formatExpenseAmount(minorUnitsText(total))}</p>
       <InlineError>{action.error}</InlineError>
     </Modal>

@@ -4,7 +4,7 @@ import { InlineError } from '@/components/ui/inline-error'
 import { useExpenses } from '../queries'
 import { EXPENSE_ALLOCATIONS, EXPENSE_CATEGORIES, formatExpenseAmount } from '../expenseModel'
 import { BANK_COST_CATEGORIES, bankCategoryLabel, bankCostDraft, bankCostRequest, bankDraftError, canLinkExpense } from '../expenseReviewModel'
-import { ExpenseFacts, ReviewPageNav, reviewButton, reviewField } from './ExpenseReviewParts'
+import { ExpenseFacts, ReviewNotice, ReviewPageNav, reviewButton, reviewField } from './ExpenseReviewParts'
 import SalesDateRange from './SalesDateRange'
 import { cashflowDefaultRange } from '@/utils/cashflow'
 import { newId } from '@/utils/id'
@@ -28,7 +28,7 @@ function ExistingExpensePicker({ bank, action }) {
     </label>
     {query.data?.content.length === 0 && <p className="text-caption text-ink-sub">이 페이지에는 연결할 기존 비용이 없어요. 기간을 바꾸거나 새 비용으로 등록해 주세요.</p>}
     {target && <ExpenseFacts expense={target} />}
-    <ReviewPageNav query={query} page={params.page} onPage={(page) => { setParams({ ...params, page }); setSelected(null) }} label="연결할 비용" />
+    <ReviewPageNav query={query} page={params.page} onPage={(page) => { setParams({ ...params, page }); setSelected(null) }} label="연결할 비용" disabled={action.isPending} />
     <button className={reviewButton} disabled={!target || !canLinkExpense(bank, target) || query.isFetching || query.isError || action.isPending} onClick={() => action.run({ type: 'bankLink', id: target.expenseId, bankId: bank.bankTransactionId }, '기존 비용에 출금 근거를 연결했어요. 같은 비용을 다시 추가하지 않았어요.')}>선택한 기존 비용에 연결</button>
   </div>
 }
@@ -80,12 +80,13 @@ export default function ExpenseBankReview({ bank, action }) {
     <button className={reviewButton} aria-expanded={open} disabled={action.isPending} onClick={() => setOpen(!open)}>{open ? '거래 확인 닫기' : '거래 확인하기'}</button>
     {open && <>
       <label className="flex min-w-0 flex-col gap-2 text-label font-bold">출금 분류<select className={reviewField} value={category} disabled={action.isPending} onChange={(e) => setCategory(e.target.value)}><option value="">분류를 선택해 주세요</option>{Object.entries(BANK_COST_CATEGORIES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
-      <p className="text-caption text-ink-sub">{bank.linkedExpenseId != null ? '분류를 바꾸면 연결된 비용도 바뀌어요. 재료 구매 대금으로 바꾸면 그 비용은 계산에서 제외돼요.' : '분류를 저장한 뒤 새 비용 등록 또는 기존 비용 연결을 선택해 주세요.'}</p>
+      <p className="text-caption text-ink-sub">{bank.linkedExpenseId != null ? '분류를 바꾸면 연결된 비용도 바뀌어요. 재료 구매 대금으로 바꾸면 그 비용은 계산에서 제외돼요.' : bank.categorySource === 'OWNER' ? '분류를 확인했어요. 새 비용 등록 또는 기존 비용 연결을 선택해 주세요.' : '자동 분류를 확인하고 분류를 저장한 뒤 등록·연결해 주세요.'}</p>
       <button className={reviewButton} disabled={!category || action.isPending} onClick={() => action.run({ type: 'classifyBank', bankId: bank.bankTransactionId, category }, bank.linkedExpenseId != null ? '분류와 연결된 비용 상태를 갱신했어요. 비용 목록에서 반영 여부를 확인해 주세요.' : '출금 분류를 저장했어요. 비용 계산에 반영하려면 등록 또는 연결을 진행해 주세요.')}>분류 저장</button>
       {bank.category === 'SUPPLIER_PAYMENT' && <p className="rounded-input bg-warning-bg p-3 text-caption text-warning">재료 구매 대금은 입출금에 남기고 운영 비용에서 다시 빼지 않아요. 판매분 재료 원가로 따로 반영해요.</p>}
       {category !== bank.category && <p className="text-caption text-warning">선택한 분류를 먼저 저장한 뒤 비용 등록·연결을 진행해 주세요.</p>}
       {bank.linkedExpenseId != null ? <Link className={reviewButton} to={`/sales/costs/${bank.linkedExpenseId}/edit`}>연결된 비용 확인</Link>
-        : category === bank.category && EXPENSE_CATEGORIES[bank.category] && <BankCostForm bank={bank} action={action} />}
+        : bank.categorySource === 'OWNER' && category === bank.category && EXPENSE_CATEGORIES[bank.category] && <BankCostForm key={bank.category} bank={bank} action={action} />}
     </>}
+    <ReviewNotice action={action} target={`bank:${bank.bankTransactionId}`} />
   </article>
 }
