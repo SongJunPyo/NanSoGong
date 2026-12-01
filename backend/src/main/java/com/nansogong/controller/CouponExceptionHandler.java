@@ -12,7 +12,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 /** 쿠폰 API 전용 {code, message}. 공용 GlobalExceptionHandler 가 생기면 합친다 (backend.md 예외) */
 @Slf4j
-@RestControllerAdvice(assignableTypes = CouponSettingsController.class)
+@RestControllerAdvice(assignableTypes = {CouponSettingsController.class, CouponSuggestController.class})
 public class CouponExceptionHandler {
 
     @ExceptionHandler(ResponseStatusException.class)

@@ -1,6 +1,7 @@
 package com.nansogong.contract;
 
 import com.nansogong.TestcontainersConfig;
+import com.nansogong.dto.AgentSuggestionSaveRequest;
 import com.nansogong.dto.CouponConditionRequest;
 import com.nansogong.dto.CouponContextResponse;
 import com.nansogong.dto.CouponIssue;
@@ -12,6 +13,8 @@ import com.nansogong.model.CouponDayOfWeek;
 import com.nansogong.model.CouponDiscountType;
 import com.nansogong.model.CouponGoal;
 import com.nansogong.model.CouponIssueCode;
+import com.nansogong.model.SuggestionStatus;
+import com.nansogong.model.SuggestionType;
 import jakarta.validation.Validator;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -117,6 +120,23 @@ class CouponSuggestContractTest {
         assertThat(objectMapper.valueToTree(response).path("couponSettings").path("excludedHours").get(0).path("start").asString())
                 .isEqualTo("12:00");
         assertThat(objectMapper.valueToTree(response).path("budget").path("month").asString()).isEqualTo("2026-12");
+    }
+
+    @Test
+    void 제안_저장_예시를_읽을_수_있고_상태가_들어온다() throws Exception {
+        AgentSuggestionSaveRequest pending = objectMapper.readValue(read("suggestion.pending.request.json"), AgentSuggestionSaveRequest.class);
+        assertThat(pending.status()).isEqualTo(SuggestionStatus.PENDING);
+        assertThat(pending.suggestionType()).isEqualTo(SuggestionType.COUPON);
+        assertThat(validator.validate(pending)).isEmpty();
+        // payload 는 검증 요청과 같은 모양이다 (승인 뒤 coupon.conditions 사본이 된다)
+        CouponConditionRequest condition = objectMapper.convertValue(pending.payload(), CouponConditionRequest.class);
+        assertThat(validator.validate(condition)).isEmpty();
+
+        AgentSuggestionSaveRequest held = objectMapper.readValue(read("suggestion.precheck.request.json"), AgentSuggestionSaveRequest.class);
+        assertThat(held.status()).isEqualTo(SuggestionStatus.NEEDS_FIX);
+        assertThat(held.payload()).isEmpty();
+        assertThat(held.evidence().get("stage")).isEqualTo("PRECHECK");
+        assertThat(validator.validate(held)).isEmpty();
     }
 
     // ---- 도우미 (RecipeDraftContractTest 와 같은 기준) ----
