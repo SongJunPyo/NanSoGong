@@ -17,7 +17,7 @@ export function createHomeApi(request) {
     getHomeCalendarMonth: async (storeId, params = {}) => {
       const first = await api.getHomeCalendar(storeId, { ...params, page: 0, size: 100 })
       const total = first.entries.totalElements
-      if (first.entries.totalPages > 100) throw new Error('일정이 너무 많아요. 주변 행사 반경을 줄여 다시 조회해 주세요.')
+      if (first.entries.totalPages > 100) throw new Error('일정이 너무 많아 한 번에 조회할 수 없어요.')
       const sourceState = (data) => JSON.stringify((data.sources ?? []).map(({ source, available, mock, omittedCount }) => ({ source, available, mock, omittedCount })))
       const content = [...first.entries.content]
       for (let page = 1; page < first.entries.totalPages; page += 1) {

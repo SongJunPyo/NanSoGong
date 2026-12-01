@@ -17,11 +17,10 @@ const shiftDay = (key, offset) => {
   return date.toISOString().slice(0, 10)
 }
 
-/** 달·반경 선택과 서버 조회를 분리한다. 날짜 팝업의 직접 일정은 기존처럼 임시 보관한다. */
+/** 달 선택과 서버 조회를 분리한다. 주변 행사는 매장 반경 1km로 고정한다. 날짜 팝업의 직접 일정은 기존처럼 임시 보관한다. */
 export default function HomeCalendar() {
   const today = todayDateKey()
   const [month, setMonth] = useState(() => `${today.slice(0, 7)}-01`)
-  const [radiusMeters, setRadiusMeters] = useState(1000)
   const [duration, setDuration] = useState('ALL')
   const [selected, setSelected] = useState(today)
   const [popupOpen, setPopupOpen] = useState(false)
@@ -29,7 +28,7 @@ export default function HomeCalendar() {
   const [feedback, setFeedback] = useState('')
   const requestSequence = useRef(0)
   const [year, monthNumber] = month.split('-').map(Number)
-  const params = { year, month: monthNumber, radiusMeters }
+  const params = { year, month: monthNumber, radiusMeters: 1000 }
   const requestKey = calendarRequestKey(params)
   const query = useHomeCalendar(params)
   const local = useLocalHomeEvents()
@@ -85,15 +84,12 @@ export default function HomeCalendar() {
           <RefreshCw size={15} aria-hidden="true" className={fetching ? 'animate-spin' : ''} />{fetching ? '새로고침 중' : '새로고침'}
         </button>
       </div>
-      <p className="mb-2 text-caption text-ink-sub">달과 반경을 선택한 뒤 오른쪽 위 <strong>새로고침</strong>을 눌러 일정을 확인해 주세요.</p>
+      <p className="mb-2 text-caption text-ink-sub">확인할 달을 선택한 뒤 오른쪽 위 <strong>새로고침</strong>을 눌러 일정을 확인해 주세요.</p>
       <div className="mb-2 flex flex-wrap gap-x-3 gap-y-1 text-caption text-ink-sub">
         {Object.entries(HOME_CALENDAR_TYPES).map(([key, type]) => <span key={key} className="inline-flex items-center gap-1"><span aria-hidden="true" className={`size-2 rounded-full ${type.dot}`} />{type.label}</span>)}
       </div>
       <div className="mb-2 flex flex-wrap items-center gap-2 text-caption text-ink-sub">
-        <label htmlFor="home-event-radius">주변 행사 반경</label>
-        <select id="home-event-radius" value={radiusMeters} onChange={(event) => { resetRequest(); setRadiusMeters(Number(event.target.value)) }} className="min-h-11 rounded-input border border-line bg-white px-2 text-label text-ink">
-          <option value={500}>500m</option><option value={1000}>1km</option><option value={3000}>3km</option>
-        </select>
+        <span className="font-medium text-ink">주변 행사 · 반경 1km</span>
         <span className="min-w-0 break-words">{store.data?.address ? `기준: ${store.data.address}` : '저장된 매장 주소 기준'}</span>
       </div>
       <div role="group" aria-label="지역 행사 기간 분류" className="mb-2 flex flex-wrap gap-1">
