@@ -88,15 +88,15 @@ function ReceivingForm({ lines }) {
           : ''
   const canConfirm = rows.every((r) => !r.receivedError) && hasProblem !== null && !problemError
   const needsCorrection = rows.some((r) => r.bad > 0 || r.missing > 0)
-  const totalOk = rows.reduce((sum, r) => sum + r.ok, 0)
 
   const confirm = () => {
     confirmDelivery.mutate(
       { requestId, lines: rows.map((r) => ({ deliveryId: r.id, got: r.got, ok: r.ok, expiresAt: expires[r.key] || null })) },
       {
         onSuccess: () => {
-          toast(totalOk ? `${rows.filter((r) => r.ok > 0).length}개 품목을 재고에 더했어요` : '정상 수량이 없어 재고는 그대로예요')
-          navigate('/inventory')
+          // 재고 화면은 실제 서버(#178)라 이 목업 입고는 재고 숫자를 바꾸지 않는다. 실제 반영은 #162 입고 API 연결 때
+          toast(`${rows.length}개 품목 입고를 확인했어요. 시연 데이터라 실제 재고에는 반영되지 않아요`, { tone: 'info' })
+          navigate('/orders')
         },
         onError: (err) => toast(err.message, { tone: 'error' }),
       },
