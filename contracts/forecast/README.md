@@ -75,4 +75,5 @@ Python(`ai/tests/test_forecast_models.py`)과 Spring(`backend/.../contract/Forec
   | `AI_SERVICE_UNAVAILABLE` | 연결 실패 · 시간 초과 · 그 밖의 호출 오류, `code` 없는 5xx | 함 |
   | `AI_HTTP_<상태>` | `code` 없는 4xx (예: 프록시의 `AI_HTTP_413`). 401 은 본문을 읽지 못해 늘 `AI_HTTP_401` | 안 함 |
   | `AI_FORECAST_INVALID_RESPONSE` | 200 인데 본문을 읽을 수 없음 | 안 함 |
+  | `AI_FORECAST_REQUEST_NOT_WRITABLE` | 요청을 JSON 으로 바꾸지 못함 (보내기 전) | 안 함 |
   | `AI_SERVICE_NOT_CONFIGURED` | 주소 · 토큰 미설정 (부르지 않음) | 안 함 |

@@ -1,5 +1,6 @@
 package com.nansogong;
 
+import com.nansogong.common.AppProperties;
 import com.nansogong.service.AgentForecastClient;
 import com.nansogong.service.AgentForecastClient.DailySales;
 import com.nansogong.service.AgentForecastClient.ForecastRequest;
@@ -11,8 +12,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpInputMessage;
+import org.springframework.http.HttpOutputMessage;
+import org.springframework.http.MediaType;
+import org.springframework.http.converter.AbstractHttpMessageConverter;
+import org.springframework.http.converter.HttpMessageNotWritableException;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -49,6 +56,8 @@ class AgentForecastClientTest {
     }
 
     @Autowired AgentForecastClient client;
+    @Autowired AppProperties props;
+    @Autowired JsonMapper jsonMapper;
 
     // 라떼: 11-01 3잔, 11-02 기록 없음(null) / 분석 11-01 ~ 11-02, 예측 11-03
     final ForecastRequest request = new ForecastRequest(1L, Instant.parse("2026-11-02T18:00:00Z"),
@@ -102,6 +111,38 @@ class AgentForecastClientTest {
                 .containsExactly("HISTORY_TOO_SHORT:false", "AI_HTTP_401:false", "FORECAST_FAILED:true",
                         "FORECAST_NOT_READY:true", "AI_SERVICE_UNAVAILABLE:true", "AI_FORECAST_INVALID_RESPONSE:false",
                         "AI_FORECAST_INVALID_RESPONSE:false");
+    }
+
+    @Test
+    void 나노초_시각은_마이크로초로_잘라_보낸다() throws Exception {
+        // Windows 의 Instant.now() 는 소수 7자리가 될 수 있다. 저장 · 응답 비교와 같은 마이크로초 값으로 보낸다
+        ForecastRequest nanos = new ForecastRequest(1L, Instant.parse("2026-11-02T18:00:00.123456789Z"), request.historyFrom(),
+                request.historyTo(), request.targetFrom(), request.targetTo(), request.menus());
+        AI.replies.add(new FakeAiService.Reply(200, Files.readString(Path.of("..", "contracts", "forecast", "forecast.response.json"))));
+
+        client.forecast(nanos);
+
+        assertThat(nanos.dataAsOf()).isEqualTo(Instant.parse("2026-11-02T18:00:00.123456Z"));
+        assertThat(JSON.readTree(AI.bodies.get(0)).get("dataAsOf").asString()).isEqualTo("2026-11-02T18:00:00.123456Z");
+    }
+
+    @Test
+    void 요청을_JSON으로_바꾸지_못하면_다시_보내지_않는_실패() {
+        RestClient failing = RestClient.builder().baseUrl(AI.baseUrl())
+                .configureMessageConverters(c -> c.addCustomConverter(new AbstractHttpMessageConverter<Object>(MediaType.APPLICATION_JSON) {
+                    @Override protected boolean supports(Class<?> clazz) { return clazz == ForecastRequest.class; }
+                    @Override protected Object readInternal(Class<?> clazz, HttpInputMessage input) { throw new UnsupportedOperationException(); }
+                    @Override protected void writeInternal(Object o, HttpOutputMessage output) {
+                        throw new HttpMessageNotWritableException("변환 실패");
+                    }
+                }))
+                .build();
+
+        Result result = new AgentForecastClient(failing, props, jsonMapper).forecast(request);
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.retryable()).isFalse();
+        assertThat(result.errorCode()).isEqualTo("AI_FORECAST_REQUEST_NOT_WRITABLE");
     }
 
     @Test

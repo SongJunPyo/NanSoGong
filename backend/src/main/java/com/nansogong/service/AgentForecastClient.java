@@ -5,6 +5,7 @@ import com.nansogong.service.AgentForecastService.ForecastResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.MediaType;
+import org.springframework.http.converter.HttpMessageNotWritableException;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
@@ -13,6 +14,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 /**
@@ -30,6 +32,7 @@ import java.util.List;
 public class AgentForecastClient {
 
     static final String INVALID_RESPONSE = "AI_FORECAST_INVALID_RESPONSE";
+    static final String REQUEST_NOT_WRITABLE = "AI_FORECAST_REQUEST_NOT_WRITABLE";
 
     private final RestClient ai;
     private final AppProperties.AiService props;
@@ -41,9 +44,16 @@ public class AgentForecastClient {
         this.jsonMapper = jsonMapper;
     }
 
-    /** 예측 요청 (forecast.request.json). menus 는 1개 이상, dailySales 는 historyFrom ~ historyTo 의 모든 날 */
+    /**
+     * 예측 요청 (forecast.request.json). menus 는 1개 이상, dailySales 는 historyFrom ~ historyTo 의 모든 날.
+     * dataAsOf 는 마이크로초까지만 둔다 (Python · PostgreSQL 정밀도. 저장 · 응답 비교와 같은 값이 되게)
+     */
     public record ForecastRequest(Long storeId, Instant dataAsOf, LocalDate historyFrom, LocalDate historyTo,
-                                  LocalDate targetFrom, LocalDate targetTo, List<MenuSales> menus) {}
+                                  LocalDate targetFrom, LocalDate targetTo, List<MenuSales> menus) {
+        public ForecastRequest {
+            dataAsOf = dataAsOf == null ? null : dataAsOf.truncatedTo(ChronoUnit.MICROS);
+        }
+    }
 
     public record MenuSales(Long menuId, List<DailySales> dailySales) {}
 
@@ -78,6 +88,9 @@ public class AgentForecastClient {
                         log.warn("수요 예측 호출 실패: storeId={} status={} code={}", storeId, status, code);
                         return Result.fail(status >= 500, code);
                     });
+        } catch (HttpMessageNotWritableException e) {   // 요청을 JSON 으로 바꾸지 못함. 다시 보내도 같다 (RestClientException 이 아니다)
+            log.warn("수요 예측 요청을 만들지 못함: storeId={} ({})", storeId, e.getClass().getSimpleName());
+            return Result.fail(false, REQUEST_NOT_WRITABLE);
         } catch (ResourceAccessException e) {   // 연결 실패 · 시간 초과
             log.warn("AI 서비스에 닿지 않음 (수요 예측): storeId={} ({})", storeId, e.getClass().getSimpleName());
             return Result.fail(true, AgentAiClient.UNAVAILABLE);
