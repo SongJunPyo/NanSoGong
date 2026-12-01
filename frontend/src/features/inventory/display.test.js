@@ -16,6 +16,7 @@ test('수량 글자: 구매 단위 + 관리 단위, 포장 없음, 초기 재고
 test('기준 · 변동 글자', () => {
   assert.equal(thresholdText(null, 'ML'), '기준 산정 전')
   assert.equal(thresholdText(1500, 'G'), '1,500g')
+  assert.equal(thresholdText(117.086, 'EA'), '117.1개')
   assert.equal(formatQty('0.125', 'G'), '0.125g')
   assert.equal(signedQty(2000, 'ML'), '+2,000ml')
   assert.equal(signedQty(-18, 'G'), '-18g')
