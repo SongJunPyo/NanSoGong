@@ -51,3 +51,22 @@ test('조회→매장 전환→늦은 이전 응답→서버 오류→재시도 
     assert.ok(!seen.some((value) => value.data?.storeId === 9))
   } finally { unsubscribe(); client.clear() }
 })
+
+test('캘린더는 마운트/월/반경/포커스 변경으로 호출하지 않고 새로고침에서만 조회한다', async () => {
+  const { homeCalendarQueryOptions } = await import('./homeQueries.js')
+  const calls = []
+  const api = { getHomeCalendarMonth: async (storeId, params) => { calls.push({ storeId, params });return { entries: { content: [] } } } }
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } })
+  const options = (month, radiusMeters) => homeCalendarQueryOptions(api, scope, { year: 2026, month, radiusMeters })
+  const observer = new QueryObserver(client, options(12, 1000))
+  const unsubscribe = observer.subscribe(() => {})
+  try {
+    await settle();assert.equal(calls.length, 0)
+    observer.setOptions(options(8, 500));await settle();assert.equal(calls.length, 0)
+    await client.invalidateQueries({ queryKey: ['home', 'calendar'] });assert.equal(calls.length, 0)
+    await observer.refetch();assert.equal(calls.length, 1)
+    assert.equal(calls[0].params.month, 8);assert.equal(calls[0].params.radiusMeters, 500)
+    assert.equal(options(8, 500).refetchOnWindowFocus, false)
+    assert.equal(options(8, 500).refetchOnReconnect, false)
+  } finally { unsubscribe();client.clear() }
+})

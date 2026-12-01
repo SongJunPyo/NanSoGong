@@ -4,6 +4,7 @@ export const HOME_CALENDAR_TYPES = {
   HOLIDAY: { label: '공휴일', dot: 'bg-danger' },
   EVENT: { label: '지역 행사', dot: 'bg-amber-500' },
   DELIVERY: { label: '입고 예정', dot: 'bg-woori-blue' },
+  CUSTOM: { label: '직접 등록', dot: 'bg-success' },
 }
 export const HOME_SOURCES = { KASI: '공휴일', TOUR_API: '주변 행사', PURCHASE_ORDER: '입고 예정' }
 

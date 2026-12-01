@@ -10,3 +10,15 @@ export function homeQueryOptions(api, scope, kind, params = {}) {
     staleTime: 30_000,
   }
 }
+
+/** 달·반경 변경, 포커스/재연결만으로 외부 API를 호출하지 않는다. 새로고침 버튼이 refetch한다. */
+export function homeCalendarQueryOptions(api, scope, params) {
+  return {
+    ...homeQueryOptions({ getHomeCalendar: api.getHomeCalendarMonth }, scope, 'calendar', params),
+    enabled: false,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  }
+}
+export const homeLocalEventsKey = ({ memberId, sessionEpoch, storeId }) => ['home', 'local-events', memberId, sessionEpoch, storeId]

@@ -4,11 +4,29 @@ export function createHomeApi(request) {
     if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
     return `/stores/${encodeURIComponent(storeId)}/home`
   }
-  return {
+  const api = {
     getHomeOverview: (storeId, { signal } = {}) => request(path(storeId), { signal }),
     getHomeBriefing: (storeId, { inventoryPage = 0, inventorySize = 5, receivingPage = 0, receivingSize = 5, signal } = {}) =>
       request(`${path(storeId)}/briefing?${new URLSearchParams({ inventoryPage, inventorySize, receivingPage, receivingSize })}`, { signal }),
     getHomeCalendar: (storeId, { year, month, radiusMeters = 3000, page = 0, size = 100, signal } = {}) =>
       request(`${path(storeId)}/calendar?${new URLSearchParams({ year, month, radiusMeters, page, size })}`, { signal }),
+  }
+  return {
+    ...api,
+    // 한 달을 읽는 사용자 동작 한 번에 모든 페이지를 모아 공휴일이 뒷페이지에서 빠지지 않게 한다.
+    getHomeCalendarMonth: async (storeId, params = {}) => {
+      const first = await api.getHomeCalendar(storeId, { ...params, page: 0, size: 100 })
+      const total = first.entries.totalElements
+      if (first.entries.totalPages > 100) throw new Error('일정이 너무 많아요. 주변 행사 반경을 줄여 다시 조회해 주세요.')
+      const sourceState = (data) => JSON.stringify((data.sources ?? []).map(({ source, available, mock, omittedCount }) => ({ source, available, mock, omittedCount })))
+      const content = [...first.entries.content]
+      for (let page = 1; page < first.entries.totalPages; page += 1) {
+        const next = await api.getHomeCalendar(storeId, { ...params, page, size: 100 })
+        if (next.entries.totalElements !== total || next.complete !== first.complete || sourceState(next) !== sourceState(first)) throw new Error('조회 중 일정이 바뀌었어요. 새로고침을 다시 눌러 주세요.')
+        content.push(...next.entries.content)
+      }
+      if (new Set(content.map((event) => event.id)).size !== total || content.length !== total) throw new Error('조회 중 일정이 바뀌었어요. 새로고침을 다시 눌러 주세요.')
+      return { ...first, entries: { ...first.entries, content, number: 0, totalPages: total ? 1 : 0, first: true, last: true } }
+    },
   }
 }
