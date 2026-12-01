@@ -46,7 +46,7 @@ class PurchaseSupplierLeadTimeTest {
         otherStoreId = storeRepository.save(Store.create(memberId, "%09d2".formatted(memberId), "다른카페", "사장", LocalDate.of(2026, 1, 1))).getId();
     }
 
-    /** 거래처 하나. 배송 기간은 화면 · API 가 아직 없어서 DB 에 직접 넣는다 (데모 데이터와 같은 방식) */
+    /** 거래처 하나. 배송 기간은 DB 에 직접 넣는다: 등록 API 검증(0 이상)을 거치지 않은 잘못된 값(음수)도 넣어 보려고 */
     private Long supplier(Long store, String name, Integer leadTimeDays) {
         Long id = purchaseSupplierRepository.saveAndFlush(PurchaseSupplier.manual(store, name)).getId();
         jdbc.update("update supplier set lead_time_days = ? where supplier_id = ?", leadTimeDays, id);
@@ -80,7 +80,7 @@ class PurchaseSupplierLeadTimeTest {
         Long id = supplier(storeId, "○○유통", 2);
         entityManager.clear();
 
-        // 직접 발주가 같은 이름 거래처를 다시 저장하는 경우처럼 엔티티로 저장해도 읽기 전용 칸은 그대로
+        // 직접 발주가 같은 이름 거래처를 다시 저장하는 경우처럼 엔티티로 다시 저장해도 배송 기간은 그대로
         purchaseSupplierRepository.saveAndFlush(purchaseSupplierRepository.findById(id).orElseThrow());
         entityManager.clear();
 
