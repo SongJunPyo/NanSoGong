@@ -29,3 +29,25 @@ export function salesDayQueryOptions(api, scope, date) {
     retry: false,
   }
 }
+
+/** 원가율 · 비용 구성 (구현-5-4). 같은 기간의 예상 이익과 캐시를 나눈다 */
+export function salesCostsQueryOptions(api, scope, range) {
+  const { memberId, sessionEpoch, storeId } = scope
+  return {
+    queryKey: ['sales', 'costs', memberId, sessionEpoch, storeId, range.from, range.to],
+    queryFn: ({ signal }) => api.getSalesCosts(storeId, range, { signal }),
+    enabled: Boolean(memberId && storeId),
+    retry: false,
+  }
+}
+
+/** 예상 이익 (구현-5-5). 비용을 고친 뒤 다시 보면 서버가 새로 계산한다 */
+export function salesProfitQueryOptions(api, scope, range) {
+  const { memberId, sessionEpoch, storeId } = scope
+  return {
+    queryKey: ['sales', 'profit', memberId, sessionEpoch, storeId, range.from, range.to],
+    queryFn: ({ signal }) => api.getSalesProfit(storeId, range, { signal }),
+    enabled: Boolean(memberId && storeId),
+    retry: false,
+  }
+}

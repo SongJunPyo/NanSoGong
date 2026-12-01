@@ -3,7 +3,11 @@ package com.nansogong.service;
 import com.nansogong.dto.InventoryItemCreateRequest;
 import com.nansogong.dto.InventoryItemResponse;
 import com.nansogong.dto.InventoryItemUpdateRequest;
+import com.nansogong.dto.InventoryPurchaseSettingRequest;
+import com.nansogong.dto.InventoryPurchaseSettingResponse;
+import com.nansogong.dto.PurchaseSupplierResponse;
 import com.nansogong.model.InventoryItem;
+import com.nansogong.model.InventoryPurchaseConfig;
 import com.nansogong.repository.InventoryItemRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -20,6 +24,7 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -28,6 +33,7 @@ import java.util.stream.Collectors;
  * 재고 품목 등록 · 수정 · 조회 · 사용 중지 (구현-3-1, UF-09).
  * 화면용 메서드는 맨 앞에서 StoreService.checkOwner 로 내 매장인지 확인한다 (남의 매장이면 403, docs/rules/db.md 매장 분리).
  * 구매 단가(packPrice)를 받으면 관리 단위 단가로 바꿔 단가 이력(메뉴 쪽 MenuCostService.recordManualCost)에 남기고 item.unit_cost 사본을 갱신한다 (#91).
+ * 품목 구매 설정(주 거래처 · 구매 설정, #189)의 거래처는 발주 쪽 계약(PurchaseSupplierService.getSuppliersByIds)으로만 확인한다.
  *
  * TODO(예외): 공용 BusinessException · GlobalExceptionHandler 가 생기면 ResponseStatusException 을
  *   InventoryItemNotFoundException · InventoryItemDuplicateNameException 같은 업무 예외로 바꾼다.
@@ -44,6 +50,8 @@ public class InventoryItemService {
      * 서버가 뜨지 않는다. 쓸 때 꺼낸다.
      */
     private final ObjectProvider<MenuCostService> menuCostService;
+    /** 주 거래처 확인 · 이름 (발주 쪽 계약). 발주 쪽은 이 서비스를 부르지만 거래처 서비스는 부르지 않아 순환하지 않는다 */
+    private final PurchaseSupplierService purchaseSupplierService;
 
     /** 관리 단위 단가 칸 DECIMAL(19,4) */
     private static final int UNIT_COST_SCALE = 4;
@@ -110,6 +118,43 @@ public class InventoryItemService {
         InventoryItem item = find(storeId, itemId);
         item.deactivate();
         log.info("품목 사용 중지 storeId={} itemId={}", storeId, itemId);
+    }
+
+    /** 품목 구매 설정 (주 거래처 + 구매 설정). 없거나 다른 매장 품목이면 404 */
+    @Transactional(readOnly = true)
+    public InventoryPurchaseSettingResponse getPurchaseSetting(Long memberId, Long storeId, Long itemId) {
+        storeService.checkOwner(memberId, storeId);
+        InventoryItem item = find(storeId, itemId);
+        Long supplierId = item.getDefaultSupplierId();
+        PurchaseSupplierResponse supplier = supplierId == null ? null
+                : purchaseSupplierService.getSuppliersByIds(storeId, List.of(supplierId)).get(supplierId);
+        return InventoryPurchaseSettingResponse.of(item, supplier);
+    }
+
+    /**
+     * 품목 구매 설정 저장 (통째로, 비운 칸은 지운다). 주 거래처는 이 매장 거래처여야 한다 (아니면 400).
+     * 지정 상품(코드 · 주소 · 옵션)은 주 거래처가 있어야 한다 (없으면 400). 사용 중지 품목도 저장할 수 있다.
+     */
+    @Transactional
+    public InventoryPurchaseSettingResponse updatePurchaseSetting(Long memberId, Long storeId, Long itemId,
+                                                                  InventoryPurchaseSettingRequest request) {
+        storeService.checkOwner(memberId, storeId);
+        InventoryItem item = find(storeId, itemId);
+        Long supplierId = request.defaultSupplierId();
+        InventoryPurchaseConfig config = request.purchaseConfig() == null ? null : request.purchaseConfig().toModel();
+        PurchaseSupplierResponse supplier = null;
+        if (supplierId != null) {
+            supplier = purchaseSupplierService.getSuppliersByIds(storeId, List.of(supplierId)).get(supplierId);
+            if (supplier == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "이 매장의 거래처가 아닙니다: " + supplierId);
+            }
+        } else if (config != null && config.hasProduct()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "지정 상품을 넣으려면 주 거래처를 먼저 정해 주세요");
+        }
+        item.changePurchaseSetting(supplierId, config);
+        inventoryItemRepository.flush();
+        log.info("품목 구매 설정 storeId={} itemId={} supplierId={}", storeId, itemId, supplierId);
+        return InventoryPurchaseSettingResponse.of(item, supplier);
     }
 
     // ─── 다른 도메인이 부르는 메서드 (docs/rules/domain.md 도메인 사이 메서드 계약) ───

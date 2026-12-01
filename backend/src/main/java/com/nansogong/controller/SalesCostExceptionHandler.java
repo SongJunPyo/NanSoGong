@@ -14,12 +14,12 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * 원가율 · 비용 구성 API 오류를 { code, message } 로 응답한다 (#140, PR #154 리뷰).
+ * 원가율 · 비용 구성(#140) · 예상 이익(#174) API 오류를 { code, message } 로 응답한다.
  * 기간 오류는 400 INVALID_REQUEST, 남의 매장은 403 FORBIDDEN. 비용 조회(ExpenseService.getPeriod)가 던지는 오류도 상태는 그대로 두고 같은 코드로 바꾼다.
  * 공용 BusinessException · GlobalExceptionHandler 구현 전 임시. 생기면 그 계약으로 합치고 지운다 (MenuAnalysisExceptionHandler 와 같은 규칙).
  */
 @Slf4j
-@RestControllerAdvice(assignableTypes = SalesCostController.class)
+@RestControllerAdvice(assignableTypes = {SalesCostController.class, SalesProfitController.class})
 public class SalesCostExceptionHandler {
 
     private static final String INVALID_PERIOD_INPUT = "기간(from · to)을 YYYY-MM-DD 형식으로 넣어 주세요";
@@ -47,7 +47,7 @@ public class SalesCostExceptionHandler {
     @ExceptionHandler({TransientDataAccessException.class, DataAccessResourceFailureException.class,
             CannotCreateTransactionException.class})
     public ResponseEntity<SalesCostError> unavailable(Exception exception) {
-        log.warn("원가율 · 비용 구성 DB 일시 오류: {}", exception.getClass().getSimpleName());
+        log.warn("원가율 · 비용 구성 · 예상 이익 DB 일시 오류: {}", exception.getClass().getSimpleName());
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .body(new SalesCostError("UNAVAILABLE", "잠시 후 다시 시도해 주세요"));
     }
@@ -55,7 +55,7 @@ public class SalesCostExceptionHandler {
     /** 그 밖의 오류. 원문은 응답에 넣지 않고 로그로만 남긴다 */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<SalesCostError> unexpected(Exception exception) {
-        log.error("원가율 · 비용 구성 API 처리 실패", exception);
+        log.error("원가율 · 비용 구성 · 예상 이익 API 처리 실패", exception);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(new SalesCostError("INTERNAL_ERROR", "요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요"));
     }

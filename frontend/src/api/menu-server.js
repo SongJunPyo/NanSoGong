@@ -1,5 +1,5 @@
 /**
- * 메뉴 · 옵션 · 카테고리 · 레시피 · 원가 · 메뉴 분석 · AI 신메뉴 추천의 HTTP 계약 (UF-15 · UF-16).
+ * 메뉴 · 옵션 · 카테고리 · 레시피 · 원가 · 메뉴 분석 · AI 신메뉴 · 메뉴 개선 추천의 HTTP 계약 (UF-15 · UF-16).
  * 레시피 초안은 AI 작업으로 시작하고, 진행 · 결과는 공통 AI 작업 · 제안 조회로 읽는다 (domain.md AI 작업 · 제안 조회).
  */
 export function createMenuApi(request) {
@@ -39,6 +39,15 @@ export function createMenuApi(request) {
     addSuggestedMenu: (storeId, suggestionId, { menu, items }) => request(`${menus(storeId)}/new-menu-suggestions/${encodeURIComponent(suggestionId)}/menus`, json('POST', { menu, items })),
     getMenuSetting: (storeId, { signal } = {}) => request(`${menus(storeId)}/settings`, { signal }),
     updateMenuSetting: (storeId, targetCostRate) => request(`${menus(storeId)}/settings`, json('PUT', { targetCostRate })),
+    /** 그룹별 목표 원가율 (우유 없는 음료 · 우유 든 음료 · 디저트). 세 칸을 한 번에 보내고 null 은 비운다 */
+    updateGroupCostRates: (storeId, { drinkCostRate = null, milkDrinkCostRate = null, dessertCostRate = null }) =>
+      request(`${menus(storeId)}/settings/group-cost-rates`, json('PUT', { drinkCostRate, milkDrinkCostRate, dessertCostRate })),
+
+    // AI 메뉴 개선 추천 (#185 · #138): 원가 · 이익이 나빠진 메뉴의 개선 방향 · 새 이름 · 참고 판매가. 추천은 서버가 만들고 화면은 읽기만 한다
+    getImproveCandidates: (storeId, { signal } = {}) => request(`${menus(storeId)}/improve-candidates`, { signal }),
+    getImproveSuggestions: (storeId, menuId, { signal } = {}) => request(`${menu(storeId, menuId)}/improve-suggestions`, { signal }),
+    getImproveSuggestion: (storeId, menuId, suggestionId, { signal } = {}) =>
+      request(`${menu(storeId, menuId)}/improve-suggestions/${encodeURIComponent(suggestionId)}`, { signal }),
 
     getAnalysis: (storeId, { from, to, group = 'ALL' }, { signal } = {}) => {
       const params = new URLSearchParams({ from, to })

@@ -1,357 +1,175 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Dialog } from 'radix-ui'
-import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, LoaderCircle, Plus, RefreshCw, X } from 'lucide-react'
 import { useIsDesktop } from '@/hooks/useViewport'
-import { HOME_EVENT_TYPES, getCalendarDays, getHomeEventsForDate, shiftCalendarMonth } from '@/utils/home'
+import { getCalendarDays, getHomeEventsForDate, shiftCalendarMonth } from '@/utils/home'
 import { formatCalendarDate, formatCalendarMonth, todayDateKey } from '@/utils/format'
-import { ButtonLoading, Skeleton } from '@/components/ui/loading'
-import { InlineError } from '@/components/ui/inline-error'
-import { toast } from '@/components/ui/toast'
-import { useAddHomeEvent } from '@/features/home/queries'
+import { useHomeCalendar, useHomeStore, useLocalHomeEvents } from '@/features/home/queries'
+import { calendarEvents, calendarNotices, HOME_CALENDAR_TYPES, HOME_SOURCES, homeTimestamp } from '@/features/home/homeModel'
+import { calendarDaySummary, EVENT_DURATIONS, eventDuration, filterCalendarEvents } from '@/features/home/calendarModel'
+import HomeCalendarEventForm from './HomeCalendarEventForm'
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토']
-
-// 'YYYY-MM-DD' 날짜 계산 (시간대 영향을 받지 않게 UTC 로)
-const toUtc = (key) => {
-  const [y, m, d] = key.split('-').map(Number)
-  return new Date(Date.UTC(y, m - 1, d))
-}
-const weekdayOf = (key) => WEEKDAYS[toUtc(key).getUTCDay()]
 const shiftDay = (key, offset) => {
-  const date = toUtc(key)
+  const date = new Date(`${key}T00:00:00Z`)
   date.setUTCDate(date.getUTCDate() + offset)
   return date.toISOString().slice(0, 10)
 }
-const rangeText = (event) =>
-  event.startDate === event.endDate
-    ? formatCalendarDate(event.startDate)
-    : `${formatCalendarDate(event.startDate)} – ${formatCalendarDate(event.endDate)}`
 
-export default function HomeCalendar({ events, isPending, error }) {
+/** 선택한 달을 자동 조회하고 같은 조건의 캐시는 즉시 표시한다. 주변 행사는 매장 반경 1km로 고정한다. */
+export default function HomeCalendar() {
   const today = todayDateKey()
   const [month, setMonth] = useState(() => `${today.slice(0, 7)}-01`)
+  const [duration, setDuration] = useState('ALL')
   const [selected, setSelected] = useState(today)
   const [popupOpen, setPopupOpen] = useState(false)
-  const todayEvents = getHomeEventsForDate(events, today)
+  const [feedback, setFeedback] = useState('')
+  const requestSequence = useRef(0)
+  const [year, monthNumber] = month.split('-').map(Number)
+  const params = { year, month: monthNumber, radiusMeters: 1000 }
+  const query = useHomeCalendar(params)
+  const local = useLocalHomeEvents()
+  const store = useHomeStore()
+  const fetching = query.isFetching
+  const failed = query.isError
+  const data = query.data ?? null
+  const feedbackText = failed ? `일정을 불러오지 못했어요. ${query.error.message}${data ? ' 마지막으로 받은 일정을 표시해요.' : ''}` : feedback
+  const remoteEvents = calendarEvents(data)
+  const events = filterCalendarEvents([...remoteEvents, ...(local.data ?? [])], duration)
+  const notices = calendarNotices(data)
 
-  // 날짜를 누르면 그 날짜 팝업을 연다
-  const openDay = (date) => {
-    setSelected(date)
-    setPopupOpen(true)
+  const resetRequest = () => {
+    requestSequence.current += 1
+    setFeedback('')
   }
-  // 팝업 안에서 다른 날로 옮기면 달력도 그 달로 따라간다
+  const changeMonth = (next) => {
+    if (next !== month) { resetRequest(); setMonth(next) }
+  }
   const moveDay = (date) => {
     setSelected(date)
-    setMonth(`${date.slice(0, 7)}-01`)
+    changeMonth(`${date.slice(0, 7)}-01`)
   }
-
-  function moveMonth(offset) {
+  const moveMonth = (offset) => {
     const next = shiftCalendarMonth(month, offset)
-    setMonth(next)
+    changeMonth(next)
     setSelected(next)
   }
+  const refresh = async () => {
+    if (query.isFetching) return
+    const sequence = ++requestSequence.current
+    setFeedback('')
+    const result = await query.refetch()
+    if (sequence !== requestSequence.current) return
+    setFeedback(result.isError ? `새로고침하지 못했어요. ${result.error.message}`
+      : result.data.complete ? '새로고침 완료 · 선택한 달의 일정을 불러왔어요.' : '새로고침 완료 · 일부 출처는 확인하지 못했어요.')
+  }
+  const emptyText = failed ? feedbackText
+    : fetching && !data ? '일정을 불러오고 있어요.'
+      : !data ? '일정을 아직 받지 못했어요.'
+        : data.complete === false ? '현재 받은 일정에는 없어요. 누락된 일정이 있을 수 있어요.'
+          : duration === 'ALL' ? '조회된 일정이 없어요.' : '선택한 기간 분류에 해당하는 일정이 없어요.'
+  const showToday = () => { moveDay(today); setPopupOpen(true) }
+  const todayEvents = getHomeEventsForDate(events, today)
 
   return (
-    <section data-coach="home-calendar" aria-labelledby="home-calendar-title" className="flex min-w-0 flex-col rounded-card border border-line bg-white px-3 py-4 md:flex-1 md:p-4 lg:min-h-0">
-      {/* 색 설명은 제목 옆에 — 날짜 칸의 점 · 막대를 보기 전에 뜻을 먼저 알게 */}
-      <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+    <section data-coach="home-calendar" aria-labelledby="home-calendar-title" aria-busy={fetching} className="flex min-w-0 flex-col rounded-card border border-line bg-white p-3 md:p-4">
+      <div className="flex flex-wrap items-center gap-2">
         <h2 id="home-calendar-title" className="mr-auto text-h2 font-bold text-ink">운영 캘린더</h2>
-        <span className="flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-[#4B5563]">
-          {Object.entries(HOME_EVENT_TYPES).map(([key, type]) => (
-            <span key={key} className="inline-flex items-center gap-1"><span aria-hidden="true" className={`size-2 rounded-full ${type.dot}`} />{type.label}</span>
-          ))}
-        </span>
-      </div>
-
-      <div className="mb-2 grid grid-cols-[1fr_auto_1fr] items-center gap-1">
-        <button type="button" aria-label="이전 달" onClick={() => moveMonth(-1)} className="flex size-11 items-center justify-center rounded-lg text-ink-sub hover:bg-surface-muted">
-          <ChevronLeft size={18} aria-hidden="true" />
+        <button type="button" disabled={fetching} onClick={refresh} className="inline-flex min-h-11 items-center gap-1.5 px-2 text-label font-bold text-woori-deep disabled:opacity-60">
+          <RefreshCw size={15} aria-hidden="true" className={fetching ? 'animate-spin' : ''} />{fetching ? '새로고침 중' : '새로고침'}
         </button>
+      </div>
+      <p className="mb-2 text-caption text-ink-sub">선택한 달의 일정이 자동으로 표시돼요. 최신 내용을 확인하려면 <strong>새로고침</strong>을 눌러 주세요.</p>
+      <div className="mb-2 flex flex-wrap gap-x-3 gap-y-1 text-caption text-ink-sub">
+        {Object.entries(HOME_CALENDAR_TYPES).map(([key, type]) => <span key={key} className="inline-flex items-center gap-1"><span aria-hidden="true" className={`size-2 rounded-full ${type.dot}`} />{type.label}</span>)}
+      </div>
+      <div className="mb-2 flex flex-wrap items-center gap-2 text-caption text-ink-sub">
+        <span className="font-medium text-ink">주변 행사 · 반경 1km</span>
+        <span className="min-w-0 break-words">{store.data?.address ? `기준: ${store.data.address}` : '저장된 매장 주소 기준'}</span>
+      </div>
+      <div role="group" aria-label="지역 행사 기간 분류" className="mb-2 flex flex-wrap gap-1">
+        {[['ALL', { label: '전체' }], ...Object.entries(EVENT_DURATIONS)].map(([key, value]) => <button key={key} type="button" aria-pressed={duration === key} title={value.description} onClick={() => setDuration(key)} className={`min-h-10 rounded-chip px-3 text-caption ${duration === key ? 'bg-woori-deep font-bold text-white' : 'bg-surface-muted text-ink-sub'}`}>{value.label}</button>)}
+        <p className="mt-1 w-full text-[11px] text-ink-sub">지역 행사만 분류해요 · 당일 1일 / 단기 2~7일 / 장기 8일 이상</p>
+      </div>
+      <div className="mb-2 grid grid-cols-[1fr_auto_1fr] items-center gap-1">
+        <button type="button" aria-label="이전 달" onClick={() => moveMonth(-1)} className="flex size-11 items-center justify-center rounded-lg hover:bg-surface-muted"><ChevronLeft size={18} /></button>
         <h3 aria-live="polite" className="text-label font-bold text-ink">{formatCalendarMonth(month)}</h3>
-        <div className="flex items-center justify-end gap-1">
-          <button type="button" onClick={() => { const current = todayDateKey(); setMonth(`${current.slice(0, 7)}-01`); setSelected(current) }} className="inline-flex min-h-11 items-center px-1"><span className="rounded-md bg-woori-tint px-2.5 py-1.5 text-caption font-bold text-woori-deep">오늘</span></button>
-          <button type="button" aria-label="다음 달" onClick={() => moveMonth(1)} className="flex size-11 items-center justify-center rounded-lg text-ink-sub hover:bg-surface-muted">
-            <ChevronRight size={18} aria-hidden="true" />
-          </button>
-        </div>
+        <div className="flex justify-end"><button type="button" onClick={() => moveDay(today)} className="min-h-11 px-2 text-caption font-bold text-woori-deep">오늘</button><button type="button" aria-label="다음 달" onClick={() => moveMonth(1)} className="flex size-11 items-center justify-center rounded-lg hover:bg-surface-muted"><ChevronRight size={18} /></button></div>
       </div>
-
-      <div className="grid grid-cols-7" aria-hidden="true">
-        {WEEKDAYS.map((day, index) => <span key={day} className={`pb-1 text-center text-caption ${index === 0 ? 'text-danger' : index === 6 ? 'text-woori-blue' : 'text-ink-mute'}`}>{day}</span>)}
-      </div>
-      {/* PC: 남은 높이만큼 날짜 칸이 늘어난다 */}
-      <div role="group" aria-label={formatCalendarMonth(month)} className="grid grid-cols-7 md:min-h-0 md:flex-1 md:auto-rows-fr md:gap-0.5">
+      {fetching && <p role="status" className="mb-2 flex items-center gap-2 rounded-input bg-woori-tint p-3 text-label font-medium text-woori-deep"><LoaderCircle size={18} className="shrink-0 animate-spin" />일정을 불러오고 있어요.</p>}
+      {!fetching && feedbackText && <p role={failed ? 'alert' : 'status'} className={`mb-2 rounded-input p-3 text-caption ${failed ? 'bg-danger-bg text-danger' : 'bg-woori-tint text-woori-deep'}`}>{feedbackText}</p>}
+      {notices.length > 0 && <ul className="mb-2 rounded-input bg-warning-bg p-3 text-caption text-amber-800">{notices.map((notice) => <li key={notice}>{notice}</li>)}</ul>}
+      <div className="grid grid-cols-7" aria-hidden="true">{WEEKDAYS.map((day, index) => <span key={day} className={`pb-1 text-center text-caption ${index === 0 ? 'text-danger' : 'text-ink-sub'}`}>{day}</span>)}</div>
+      <div role="group" aria-label={formatCalendarMonth(month)} className="grid grid-cols-7 gap-0.5">
         {getCalendarDays(month).map((date) => {
           const inMonth = date.slice(0, 7) === month.slice(0, 7)
-          const dayEvents = getHomeEventsForDate(events, date)
-          const types = [...new Set(dayEvents.map((event) => event.type))]
-          // 오늘은 파란 테두리 + 연한 바탕 (꽉 찬 진한 파랑은 '눌러야 할 버튼'에만 쓴다). 다른 날 테두리는 그 날 팝업을 보고 있을 때만
-          const isSelected = popupOpen && selected === date && date !== today
-          const isToday = date === today
-          return (
-            <button
-              key={date} type="button" disabled={!inMonth} aria-pressed={isSelected}
-              aria-current={isToday ? 'date' : undefined}
-              aria-label={`${date.replaceAll('-', ' ')}${isToday ? ' 오늘' : ''}, 일정 ${dayEvents.length}건`}
-              onClick={() => openDay(date)}
-              className={`flex h-full min-h-11 min-w-0 flex-col overflow-hidden items-center justify-center gap-0.5 rounded-lg py-1 text-[13px] md:justify-start md:pt-1.5 focus-visible:outline-2 focus-visible:outline-woori-blue ${
-                isToday ? 'bg-woori-tint font-bold text-woori-deep ring-2 ring-inset ring-woori-blue' :
-                  isSelected ? 'bg-woori-tint font-bold text-woori-deep ring-1 ring-inset ring-woori-blue' :
-                    inMonth ? 'text-ink hover:bg-surface-muted' : 'text-ink-mute/50'
-              } ${isToday && isSelected ? 'ring-2 ring-woori-blue ring-offset-1' : ''}`}
-            >
-              {Number(date.slice(8))}
-              {/* 앱: 점만 / PC: 일정 이름을 2개까지. 여러 날 이어지는 일정은 시작일(과 매주 일요일)에만 이름, 나머지 날은 같은 색 막대로 이어 그린다
-                  (같은 '라떼 세트…'가 칸마다 반복되지 않게). 화면 높이에 맞춰 칸이 낮아지므로 이름은 한 줄, 전체 이름은 날짜 팝업에서 */}
-              <span aria-hidden="true" className="flex h-1.5 items-center gap-0.5 md:hidden">
-                {types.map((type) => <span key={type} className={`size-1 rounded-full ${HOME_EVENT_TYPES[type].dot}`} />)}
-              </span>
-              <span aria-hidden="true" className="hidden w-full min-w-0 flex-col gap-0.5 px-0.5 md:flex">
-                {dayEvents.slice(0, 2).map((event) =>
-                  event.startDate < date && weekdayOf(date) !== '일' ? (
-                    <span key={event.id} className={`mt-1 h-1.5 w-full rounded-full opacity-60 ${HOME_EVENT_TYPES[event.type].dot}`} />
-                  ) : (
-                    <span key={event.id} className={`flex min-w-0 items-start gap-1 text-left text-[11px] leading-tight ${isToday ? 'text-woori-deep' : 'text-[#4B5563]'}`}>
-                      <span className={`mt-[3px] size-1.5 shrink-0 rounded-full ${HOME_EVENT_TYPES[event.type].dot}`} />
-                      <span className="truncate" title={event.title}>{event.title}</span>
-                    </span>
-                  ),
-                )}
-                {dayEvents.length > 2 && <span className="text-[11px] text-[#4B5563]">+{dayEvents.length - 2}</span>}
-              </span>
-            </button>
-          )
+          const dayEvents = inMonth ? getHomeEventsForDate(events, date) : []
+          const summary = calendarDaySummary(dayEvents)
+          const holiday = summary.holidays.length > 0
+          const hint = summary.holidays.map((event) => event.title).join(' · ')
+          return <button key={date} type="button" disabled={!inMonth} aria-current={date === today ? 'date' : undefined} aria-label={`${date.replaceAll('-', ' ')}, ${hint ? `${hint}, ` : ''}${data ? `받은 일정 ${dayEvents.length}건` : fetching ? '일정 조회 중' : '일정 미확보'}`} onClick={() => { setSelected(date); setPopupOpen(true) }} className={`flex min-h-16 min-w-0 flex-col items-center gap-0.5 rounded-lg py-1 text-[13px] hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-woori-blue md:min-h-20 ${date === today ? 'bg-woori-tint ring-1 ring-inset ring-woori-blue' : ''} ${!inMonth ? 'text-ink-mute/50' : holiday ? 'font-bold text-danger' : 'text-ink'}`}>
+            {Number(date.slice(8))}
+            {holiday && <span className="w-full truncate px-0.5 text-[10px] font-bold text-danger" title={hint}>{hint}</span>}
+            {summary.eventCount > 0 && <span className="text-[10px] text-amber-800">행사 {summary.eventCount}</span>}
+            {summary.deliveryCount > 0 && <span className="text-[10px] text-woori-deep">입고 {summary.deliveryCount}</span>}
+            {summary.custom.length > 0 && <span className="text-[10px] text-success">직접 등록 {summary.custom.length}</span>}
+          </button>
         })}
       </div>
-
-      {/* 오늘 일정 — 점만으로는 무슨 일정인지 알 수 없어서 목록으로 함께 보여 준다 */}
-      <div aria-label="오늘 일정" className="mt-3 border-t border-line pt-2.5">
-        <h3 className="mb-1.5 text-caption font-bold text-ink">오늘 일정 · {formatCalendarDate(today)}</h3>
-        {error ? (
-          <p role="alert" className="text-caption text-danger">{error.message}</p>
-        ) : isPending ? (
-          <div role="status" aria-label="일정을 불러오는 중이에요" className="flex flex-col gap-2">
-            <Skeleton className="h-3.5 w-4/5" />
-            <Skeleton className="h-3.5 w-3/5" />
-          </div>
-        ) : todayEvents.length ? (
-          <ul className="space-y-1">
-            {todayEvents.map((event) => (
-              <li key={event.id}>
-                <button type="button" onClick={() => openDay(today)} className="flex w-full items-start gap-2 rounded-md px-1 py-1 text-left text-caption hover:bg-surface-muted">
-                  <span aria-hidden="true" className={`mt-1 size-2 shrink-0 rounded-[3px] ${HOME_EVENT_TYPES[event.type].dot}`} />
-                  <span className="min-w-0">
-                    <span className="font-bold text-ink">{event.title}</span>
-                    <span className="ml-1.5 text-ink-sub">{event.description}</span>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-caption text-ink-sub">오늘은 일정이 없어요.</p>
-        )}
-      </div>
-
-      <DayPopup
-        open={popupOpen}
-        onOpenChange={setPopupOpen}
-        date={selected}
-        today={today}
-        events={getHomeEventsForDate(events, selected)}
-        isPending={isPending}
-        error={error}
-        onMove={moveDay}
-      />
+      <button type="button" onClick={showToday} className="mt-3 flex min-h-12 items-center gap-2 border-t border-line px-1 pt-2 text-label font-bold text-ink">
+        오늘 일정 보기{data && month.slice(0, 7) === today.slice(0, 7) ? ` · 확인된 ${todayEvents.length}건` : ''}<ChevronRight size={17} className="ml-auto text-woori-deep" />
+      </button>
+      {data && <details className="mt-2 text-[11px] text-ink-sub"><summary className="cursor-pointer py-2">조회 출처·기준 시각</summary>{data.sources.filter((source) => source.available).map((source) => <p key={source.source}>{HOME_SOURCES[source.source] ?? source.source} · {source.mock ? '시연 · ' : ''}{homeTimestamp(source.fetchedAt)}</p>)}</details>}
+      <Dialog.Root open={popupOpen} onOpenChange={setPopupOpen}>
+        <DayPopup key={popupOpen ? selected : 'closed'} date={selected} events={getHomeEventsForDate(events, selected)} emptyText={emptyText} notices={notices} onMove={moveDay} onRefresh={refresh} fetching={fetching} feedback={feedbackText} failed={failed} />
+      </Dialog.Root>
     </section>
   )
 }
 
-/** 날짜 팝업 — 그날 일정 목록 + 오른쪽 아래 [+] 로 그날 일정 추가 (웹: 가운데 창 / 앱: 바텀시트) */
-function DayPopup({ open, onOpenChange, date, today, events, isPending, error, onMove: moveTo }) {
+function DayPopup({ date, events, emptyText, notices, onMove, onRefresh, fetching, feedback, failed }) {
   const desktop = useIsDesktop()
-  const isToday = date === today
-  const [adding, setAdding] = useState(false) // 팝업 안 일정 추가 입력 칸
-  const onMove = (next) => {
-    setAdding(false)
-    moveTo(next)
-  }
-  const change = (next) => {
-    if (!next) setAdding(false)
-    onOpenChange(next)
-  }
-
-  return (
-    <Dialog.Root open={open} onOpenChange={change}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="animate-fade-in fixed inset-0 z-[60] bg-black/45" />
-        <Dialog.Content
-          className={`fixed z-[60] flex flex-col bg-white shadow-xl outline-none ${
-            desktop
-              ? 'animate-toast-top top-1/2 left-1/2 h-[min(560px,80dvh)] w-[520px] -translate-x-1/2 -translate-y-1/2 rounded-card'
-              : 'animate-sheet-in inset-x-0 bottom-0 h-[70dvh] rounded-t-[20px] pb-[env(safe-area-inset-bottom)]'
-          }`}
-        >
-          {!desktop && <span aria-hidden="true" className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-line" />}
-          <div className="flex items-center gap-1 px-5 pt-4 pb-3 lg:px-6 lg:pt-6">
-            <button type="button" aria-label="전날" onClick={() => onMove(shiftDay(date, -1))} className="-ml-2 flex size-9 items-center justify-center rounded-lg text-ink-sub hover:bg-surface-muted">
-              <ChevronLeft size={20} aria-hidden="true" />
-            </button>
-            <Dialog.Title className="flex items-baseline gap-2 text-[24px] font-bold text-ink">
-              {formatCalendarDate(date)} {weekdayOf(date)}
-              {isToday && <span className="rounded-md bg-woori-tint px-1.5 py-0.5 text-caption font-bold text-woori-deep">오늘</span>}
-            </Dialog.Title>
-            <button type="button" aria-label="다음 날" onClick={() => onMove(shiftDay(date, 1))} className="flex size-9 items-center justify-center rounded-lg text-ink-sub hover:bg-surface-muted">
-              <ChevronRight size={20} aria-hidden="true" />
-            </button>
-            <Dialog.Close aria-label="닫기" className="ml-auto rounded-md p-1.5 text-ink-mute hover:bg-surface-muted hover:text-ink">
-              <X size={20} />
-            </Dialog.Close>
-          </div>
-          <Dialog.Description className="sr-only">{formatCalendarDate(date)} 일정</Dialog.Description>
-
-          <div aria-live="polite" className={`min-h-0 flex-1 overflow-y-auto px-5 lg:px-6 ${adding ? 'pb-4' : 'pb-24'}`}>
-            {adding && <AddEventForm key={date} date={date} onDone={() => setAdding(false)} />}
-            {error ? (
-              <p role="alert" className="text-label text-danger">{error.message}</p>
-            ) : isPending ? (
-              <div role="status" aria-label="일정을 불러오는 중이에요" className="flex flex-col gap-3 pt-2">
-                <Skeleton className="h-5 w-3/5" />
-                <Skeleton className="h-5 w-2/5" />
-              </div>
-            ) : events.length ? (
-              <ul className="flex flex-col">
-                {events.map((event) => (
-                  <li key={event.id} className="flex items-start gap-3 border-b border-line py-3.5 last:border-b-0">
-                    <span aria-hidden="true" className={`mt-1 size-4 shrink-0 rounded-[5px] ${HOME_EVENT_TYPES[event.type].dot}`} />
-                    <div className="min-w-0">
-                      <p className="text-body font-bold text-ink">{event.title}</p>
-                      <p className="mt-0.5 text-label text-ink-sub">
-                        {rangeText(event)} · {HOME_EVENT_TYPES[event.type].label}
-                      </p>
-                      {event.description && <p className="mt-0.5 text-caption text-ink-mute">{event.description}</p>}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            ) : adding ? null : (
-              <p className="pt-6 text-center text-label text-ink-sub">이 날은 일정이 없어요.</p>
-            )}
-          </div>
-
-          {!adding && !isToday && (
-            <button
-              type="button"
-              onClick={() => onMove(today)}
-              className="absolute bottom-6 left-1/2 flex h-11 -translate-x-1/2 items-center gap-1 rounded-full bg-woori-blue px-5 text-label font-bold text-white shadow-lg"
-            >
-              오늘 <ChevronRight size={16} aria-hidden="true" />
-            </button>
-          )}
-          {!adding && (
-            <button
-              type="button"
-              onClick={() => setAdding(true)}
-              aria-label={`${formatCalendarDate(date)}에 일정 추가`}
-              className="absolute right-5 bottom-5 flex size-14 items-center justify-center rounded-full bg-woori-blue text-white shadow-lg transition-transform hover:scale-105 lg:right-6 lg:bottom-6"
-            >
-              <Plus size={28} aria-hidden="true" />
-            </button>
-          )}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  )
-}
-
-// 일정 등록 화면(11-1)과 같은 선택지. 주변 행사는 '지역 행사', 나머지는 '직접 등록' 색으로 표시한다
-const EVENT_KINDS = ['주변 행사', '시험·방학', '매장 휴무', '단체 주문', '기타']
-const EVENT_IMPACTS = ['손님 많아짐', '손님 줄어듦', '잘 모르겠음']
-const TITLE_ERROR_ID = 'day-event-title-error'
-
-/** 팝업 안에서 바로 일정 추가 — 고른 날짜 하루 일정으로 저장한다 */
-function AddEventForm({ date, onDone }) {
-  const addEvent = useAddHomeEvent()
-  const [title, setTitle] = useState('')
-  const [kind, setKind] = useState(null) // 미리 고르지 않는다
-  const [impact, setImpact] = useState(null)
-  const [tried, setTried] = useState(false)
-  const titleError = tried && !title.trim() ? '일정 이름을 입력해 주세요' : ''
-
-  const save = (e) => {
-    e.preventDefault()
-    setTried(true)
-    if (!title.trim()) return
-    addEvent.mutate(
-      {
-        title: title.trim(),
-        type: kind === '주변 행사' ? 'event' : 'custom',
-        startDate: date,
-        endDate: date,
-        description: [kind ?? '사장님 등록 일정', impact].filter(Boolean).join(' · '),
-      },
-      {
-        onSuccess: () => {
-          toast(`${formatCalendarDate(date)}에 일정을 추가했어요`)
-          onDone()
-        },
-        onError: (err) => toast(err.message, { tone: 'error' }),
-      },
-    )
-  }
-
-  const chip = (on) =>
-    `rounded-chip px-3 py-1.5 text-[13px] ${on ? 'bg-woori-deep font-bold text-white' : 'bg-surface-muted font-medium text-ink-sub'}`
-
-  return (
-    <form onSubmit={save} className="mb-3 flex flex-col gap-3 rounded-card border border-woori-blue/30 bg-woori-tint/40 p-4">
-      <p className="text-label font-bold text-ink">{formatCalendarDate(date)} 일정 추가</p>
-      <div>
-        <label htmlFor="day-event-title" className="mb-1.5 block text-[13px] font-medium text-ink-sub">
-          일정 이름
-        </label>
-        <input
-          id="day-event-title"
-          autoFocus
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder="예: 성수 거리 축제"
-          aria-invalid={!!titleError || undefined}
-          aria-describedby={titleError ? TITLE_ERROR_ID : undefined}
-          className={`h-12 w-full rounded-input bg-white px-4 text-body text-ink outline-none placeholder:text-ink-mute ${
-            titleError ? 'ring-[1.5px] ring-danger' : 'focus:ring-2 focus:ring-woori-blue'
-          }`}
-        />
-        <InlineError id={TITLE_ERROR_ID}>{titleError}</InlineError>
+  const [adding, setAdding] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const groups = [
+    { key: 'HOLIDAY', label: '공휴일', events: events.filter((event) => event.type === 'HOLIDAY') },
+    { key: 'CUSTOM', label: '직접 등록', events: events.filter((event) => event.type === 'CUSTOM') },
+    { key: 'DELIVERY', label: '입고 예정', events: events.filter((event) => event.type === 'DELIVERY') },
+    ...Object.entries(EVENT_DURATIONS).map(([key, type]) => ({ key, label: `${type.label} 행사 · ${type.description}`, events: events.filter((event) => event.type === 'EVENT' && eventDuration(event) === key) })),
+  ].filter((group) => group.events.length)
+  const move = (next) => { setAdding(false); setSaved(false); onMove(next) }
+  return <Dialog.Portal>
+    <Dialog.Overlay className="fixed inset-0 z-[60] bg-black/45" />
+    <Dialog.Content className={`fixed z-[60] flex max-h-[85dvh] flex-col bg-white p-4 shadow-xl md:p-5 ${desktop ? 'top-1/2 left-1/2 w-[560px] -translate-x-1/2 -translate-y-1/2 rounded-card' : 'inset-x-0 bottom-0 rounded-t-[20px] pb-8'}`}>
+      <div className="flex items-center gap-1">
+        <button type="button" aria-label="전날" onClick={() => move(shiftDay(date, -1))} className="flex size-11 items-center justify-center"><ChevronLeft size={18} /></button>
+        <Dialog.Title className="text-h2 font-bold text-ink">{formatCalendarDate(date)}</Dialog.Title>
+        <button type="button" aria-label="다음 날" onClick={() => move(shiftDay(date, 1))} className="flex size-11 items-center justify-center"><ChevronRight size={18} /></button>
+        <Dialog.Close aria-label="닫기" className="ml-auto flex size-11 items-center justify-center"><X size={20} /></Dialog.Close>
       </div>
-      <div>
-        <p className="mb-1.5 text-[13px] font-medium text-ink-sub">종류 (선택)</p>
-        <div className="flex flex-wrap gap-1.5">
-          {EVENT_KINDS.map((k) => (
-            <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(kind === k ? null : k)} className={chip(kind === k)}>
-              {k}
-            </button>
-          ))}
-        </div>
+      <Dialog.Description className="mb-2 text-caption text-ink-sub">공휴일·입고 예정·직접 일정과 기간별 주변 행사를 확인해요.</Dialog.Description>
+      <div className="mb-2 flex flex-wrap gap-2">
+        <button type="button" onClick={() => { setAdding((value) => !value); setSaved(false) }} className="inline-flex min-h-11 items-center gap-1 rounded-input bg-woori-deep px-3 text-label font-bold text-white"><Plus size={16} />일정 추가</button>
+        <button type="button" onClick={onRefresh} disabled={fetching} className="min-h-11 px-3 text-label font-bold text-woori-deep disabled:opacity-50">{fetching ? '새로고침 중' : '새로고침'}</button>
       </div>
-      <div>
-        <p className="mb-1.5 text-[13px] font-medium text-ink-sub">예상 영향 (선택)</p>
-        <div className="flex flex-wrap gap-1.5">
-          {EVENT_IMPACTS.map((k) => (
-            <button key={k} type="button" aria-pressed={impact === k} onClick={() => setImpact(impact === k ? null : k)} className={chip(impact === k)}>
-              {k}
-            </button>
-          ))}
-        </div>
+      <div className="min-h-0 overflow-y-auto">
+        {adding && <HomeCalendarEventForm key={date} date={date} onDone={() => { setAdding(false); setSaved(true) }} onCancel={() => setAdding(false)} />}
+        {saved && <p role="status" className="mb-2 text-caption text-success">일정을 추가했어요. 이 로그인에서 임시 보관됩니다.</p>}
+        {fetching && <p role="status" className="mb-2 text-label text-woori-deep">일정을 새로고침하고 있어요.</p>}
+        {!fetching && feedback && <p role={failed ? 'alert' : 'status'} className={`mb-2 text-caption ${failed ? 'text-danger' : 'text-woori-deep'}`}>{feedback}</p>}
+        {notices.map((notice) => <p key={notice} className="mb-2 text-caption text-amber-800">{notice}</p>)}
+        {!events.length && !adding && <p className="py-6 text-label text-ink-sub">{emptyText}</p>}
+        {groups.map((group) => <details key={group.key} open={group.key !== 'LONG'} className="mb-2 rounded-input border border-line px-3">
+          <summary className="cursor-pointer py-3 text-label font-bold text-ink">{group.label} <span className="text-ink-sub">{group.events.length}건</span></summary>
+          {group.events.map((event) => <div key={event.id} className="border-t border-line py-3">
+            <p className={`font-bold ${event.type === 'HOLIDAY' ? 'text-danger' : 'text-ink'}`}>{event.mock ? '[시연] ' : ''}{event.title}{event.purchaseOrderId ? ` · #${event.purchaseOrderId}` : ''}</p>
+            <p className="mt-1 text-caption text-ink-sub">{formatCalendarDate(event.startDate)}{event.endDate !== event.startDate ? ` – ${formatCalendarDate(event.endDate)}` : ''}</p>
+            <p className="mt-1 text-caption text-ink-sub">{event.description}</p>
+            {event.purchaseOrderId && <Link to="/orders" className="inline-flex min-h-11 items-center text-label font-bold text-woori-deep">발주 목록 보기 ›</Link>}
+          </div>)}
+        </details>)}
       </div>
-      <div className="mt-1 grid grid-cols-2 gap-2">
-        <button type="button" onClick={onDone} className="h-[52px] rounded-button border border-line bg-white text-base font-bold text-ink">
-          취소
-        </button>
-        <ButtonLoading type="submit" loading={addEvent.isPending} loadingText="저장 중">
-          저장
-        </ButtonLoading>
-      </div>
-    </form>
-  )
+    </Dialog.Content>
+  </Dialog.Portal>
 }

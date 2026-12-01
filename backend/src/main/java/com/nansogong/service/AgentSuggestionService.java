@@ -57,6 +57,7 @@ public class AgentSuggestionService {
     private final SuggestionRepository suggestionRepository;
     private final StoreService storeService;
     private final RecipeDraftService recipeDraftService;   // 메뉴 도메인은 service 로만 (신메뉴 제안 저장 전 확인)
+    private final MenuImproveCheckService menuImproveCheckService;   // 메뉴 개선 추천 제안 저장 전 확인 (#185)
 
     /**
      * 다른 도메인이 저장 결과에 제안을 연결하기 전에 확인한다 (#83 레시피 저장). 트랜잭션은 부르는 쪽에 묶인다.
@@ -173,6 +174,10 @@ public class AgentSuggestionService {
             // 새 재료 개수 · 매장 품목 사용 · 기존 메뉴 이름 중복 (#133). Python 이 먼저 고치고, 여기는 마지막 안전장치
             recipeDraftService.checkNewMenuSuggestion(job.getRequestedByMemberId(), job.getStoreId(), request.payload());
         }
+        if (job.getJobType() == AgentJobType.MENU_IMPROVE_SUGGEST) {
+            // 작업의 메뉴와 같은지 · 개선 방향 · 새 이름 중복 (#185). Python 이 먼저 고치고, 여기는 마지막 안전장치
+            menuImproveCheckService.checkSuggestion(job.getStoreId(), AgentJobService.menuIdOf(job), request.payload());
+        }
 
         Long storeId = job.getStoreId();
         String workflowKey = job.getWorkflowKey();
@@ -217,6 +222,47 @@ public class AgentSuggestionService {
         if ("PRECHECK".equals(stage) && !request.payload().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "사전 점검 보류는 조건이 없어 payload 가 비어 있어야 합니다");
         }
+    }
+
+    /**
+     * 사장님이 직접 고친 내용을 새 버전으로 저장한다 (#194 쿠폰 추천안 수정). 부르는 쪽이 매장 권한 · 내용 검증을 마쳤다.
+     * 업무 키를 잠근 뒤 다시 확인한다 (동시에 고치거나 · AI 재추천이 저장되거나 · 승인되는 경우):
+     * - 고친 버전이 그 업무의 최신 버전이어야 한다 (아니면 409)
+     * - 상태가 검토 대기 · 보완 필요 · 사장님 보류여야 한다 (승인 · 반려 · 대체 · 만료는 409). 보류는 결정이 아니다 (#192)
+     * - 같은 업무 키로 AI 작업(재추천)이 도는 중이면 409 (뒤에 저장되는 AI 결과가 고친 버전을 대체하므로, #194 리뷰)
+     * - 같은 업무 키에 승인된 버전이 있으면 409 (승인 쿠폰과 키가 겹친다, #151 리뷰)
+     * 통과하면 이전 결정 전 버전을 대체됨으로 바꾸고 새 버전(OWNER_EDITED · PENDING, 부모 = 고친 버전)을 저장한다
+     */
+    @Transactional
+    public AgentSuggestionResponse saveOwnerEdit(Long storeId, Long baseSuggestionId, SuggestionType type, String title, String summary,
+                                                 Map<String, Object> payload, Map<String, Object> evidence, String changeReason) {
+        // 업무 키를 먼저 잠그고 나서 제안을 읽는다 (AI 저장 saveFromJob 과 같은 잠금 순서 → 교착 없음, 잠근 뒤의 상태를 본다)
+        String workflowKey = suggestionRepository.findWorkflowKey(baseSuggestionId, storeId, type)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "제안을 찾을 수 없어요"));
+        suggestionRepository.lockWorkflow(storeId, workflowKey);
+        Suggestion latest = suggestionRepository.findFirstByStoreIdAndWorkflowKeyOrderByVersionDesc(storeId, workflowKey).orElseThrow();
+        Suggestion current = suggestionRepository.findById(baseSuggestionId).orElseThrow();
+        if (!latest.getId().equals(current.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "더 새로운 버전이 있어요. 최신 추천안을 고쳐 주세요");
+        }
+        if (current.getStatus() != SuggestionStatus.PENDING && current.getStatus() != SuggestionStatus.NEEDS_FIX
+                && current.getStatus() != SuggestionStatus.ON_HOLD) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "검토 대기 · 보완 필요 · 보류인 추천안만 고칠 수 있어요: " + current.getStatus());
+        }
+        for (AgentJobType jobType : AgentJobType.values()) {
+            if (jobType.suggestionType() == type && agentJobRepository.existsActive(storeId, jobType, workflowKey)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "AI 가 다시 추천하는 중이에요. 끝난 뒤 고쳐 주세요");
+            }
+        }
+        if (!suggestionRepository.findByStoreIdAndWorkflowKeyAndStatusIn(storeId, workflowKey, EnumSet.of(SuggestionStatus.APPROVED)).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 승인한 추천안이 있어요. 새로 추천받아 주세요");
+        }
+        suggestionRepository.findByStoreIdAndWorkflowKeyAndStatusIn(storeId, workflowKey,
+                        EnumSet.of(SuggestionStatus.PENDING, SuggestionStatus.ON_HOLD, SuggestionStatus.NEEDS_FIX))
+                .forEach(Suggestion::supersedeIfUndecided);
+        Suggestion saved = suggestionRepository.save(Suggestion.createByOwner(storeId, workflowKey, latest.getVersion() + 1, current.getId(),
+                type, current.getPriority(), title, summary, payload, evidence, LocalDate.now(KST), changeReason));
+        return AgentSuggestionResponse.from(saved);
     }
 
     /** 이 유형에서 가장 최근에 결정된(승인 · 반려) 제안 번호. 없으면 빈 값 (쿠폰 제안 업무 키, #151). 매장 권한은 부르는 쪽이 확인한다 */

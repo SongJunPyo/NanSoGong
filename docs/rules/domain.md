@@ -20,7 +20,7 @@
 | 매출 · 비용 | `Sales…`, `Expense…` | `/api/stores/{storeId}/sales/**` | UF-17, 18 | 구현-5-1 ~ 5-5 |
 | 메뉴 · 레시피 | `Menu…`, `Recipe…` | `/api/stores/{storeId}/menus/**` | UF-15, 16 | 구현-4-1 ~ 4-5 |
 | 품목 · 재고 | `Inventory…` | `/api/stores/{storeId}/inventory-items/**` | UF-09 ~ 11 | 구현-3-1 ~ 3-8 |
-| 발주 · 입고 | `Purchase…` | `/api/stores/{storeId}/purchase-orders/**` | UF-12 ~ 14 | 구현-3-9 ~ 3-14 |
+| 발주 · 입고 | `Purchase…` | `/api/stores/{storeId}/purchase-orders/**`, `/api/stores/{storeId}/suppliers/**` | UF-12 ~ 14 | 구현-3-9 ~ 3-14 |
 | 에이전트 · 승인 | `Agent…`, `Approval…` | `/api/stores/{storeId}/agent/**` | UF-06, 19, 20 | 구현-6-1 ~ 6-9 |
 
 ## 도메인 경계
@@ -69,6 +69,7 @@
 | 재고 | `InventoryItemService.validateSameStore(storeId, Collection<Long> itemIds)` | 품목이 하나라도 없거나 다른 매장 것이면 400. 사용 중지 여부는 보지 않는다 |
 | 재고 | `InventoryItemService.getItemsByIds(storeId, Collection<Long> itemIds)` | `Map<itemId, InventoryItemResponse>` (이름 · 단위 등). 없거나 다른 매장 품목은 빠진다 |
 | 재고 | `InventoryStockService.currentStocks(storeId, Collection<Long> itemIds)` | 품목별 지금 추정 재고(관리 단위) `Map<itemId, BigDecimal>`. 재고 현황 목록의 `estimatedQty` 와 같은 값이다. 기준점(초기 재고 · 실사)이 없는 품목 · 없거나 다른 매장 품목은 빠진다 (0으로 채우지 않는다). 장부가 실제보다 많이 빠졌으면 음수일 수 있다(`CHECK_NEEDED`). 사용 중지 품목도 기준점이 있으면 준다. 품목 수와 관계없이 쿼리 하나라 부르는 쪽 트랜잭션 격리 수준과 관계없이 한 시점의 수량이다. 매장 권한은 부르는 쪽이 확인한다 |
+| 발주 | `PurchaseSupplierService.getSuppliersByIds(storeId, Collection<Long> supplierIds)` | 거래처 정보 `Map<supplierId, PurchaseSupplierResponse>` (이름 · 출처 · 주문 방식 · 연락처 · 배송 기간). 없거나 다른 매장 거래처 · null id 는 빠진다. 매장 권한은 부르는 쪽이 확인한다 (#189) |
 | 발주 | `PurchaseSupplierService.leadTimeDaysOf(storeId, Collection<Long> supplierIds)` | 거래처별 배송 기간(주문부터 도착까지 기본 일수) `Map<supplierId, Integer>`. 없거나 다른 매장 거래처 · 값이 비었거나 음수인 거래처는 빠진다 (0일로 보지 않는다). 매장 권한은 부르는 쪽이 확인한다 |
 | 발주 | `PurchaseOrderService.getOrders(memberId, storeId, statuses, pageable)` | 매장 권한 확인 후 `Page<PurchaseOrderSummaryResponse>`. 상태 필터가 비면 전체, 정렬은 `pageable`을 따른다. 읽기 전용 트랜잭션이다. 홈은 미입고·부분입고 상태만 읽고 `expectedArrival`을 실제 도착일로 단정하지 않는다 |
 | 메뉴 | `RecipeDraftService.context(memberId, storeId)` | AI 레시피 초안 맥락 (#35 ①): 사용 중 품목과 현재 단가(확인되지 않으면 null), 기본 메뉴(옵션 · 판매 중지 제외)별 지금 레시피 |
@@ -76,7 +77,11 @@
 | 에이전트 | `AgentJobStartService.start(storeId, memberId, jobType, workflowKey, requestParams, input)` | AI 작업 시작 (#82) → `Started(AgentJobResponse, created)`. 같은 매장 · 종류 · 업무 키로 진행 중인 작업이 있으면 새로 만들지 않고 그 작업(`created=false`). 작업 행을 먼저 커밋하고 트랜잭션 밖에서 Python `POST /jobs` 에 넘긴다. 접수가 안 되면 작업을 `FAILED`(`error_code`)로 닫고 503(다시 하면 될 수 있음) · 500(Python 이 거절). 그사이 보고가 왔으면 닫지 않고 그 작업을 돌려준다. **트랜잭션 밖에서** 부른다. 매장 권한 · 대상 확인은 부르는 쪽이 한다. 발주 실행(`PURCHASE_EXECUTE`)은 받지 않는다 |
 | 에이전트 | `AgentSuggestionService.checkLinkable(storeId, suggestionId, SuggestionType, workflowKey)` | 저장 결과에 제안을 연결해도 되는지 확인 (#83 레시피 저장). 없거나 다른 매장 · 유형이 다름 · 업무 키가 다름이면 400. 상태 · 최신 버전인지는 보지 않는다. 부르는 쪽 트랜잭션에 묶인다 |
 | 메뉴 | `RecipeDraftService.checkNewMenuSuggestion(memberId, storeId, payload)` | 신메뉴 추천 제안 저장 전 마지막 확인 (#133, 에이전트 제안 저장이 부른다): 검증 실패 줄 · 새 재료 3개 이상 · 매장 품목 미사용 · 기존 기본 메뉴(판매 중지 · 삭제 포함)와 이름 같음(띄어쓰기 · 영문 대소문자 무시)이면 400 |
+| 에이전트 | `AgentSuggestionService.saveOwnerEdit(storeId, baseSuggestionId, SuggestionType, title, summary, payload, evidence, changeReason)` | 사장님이 고친 내용을 새 버전(`OWNER_EDITED` · `PENDING`)으로 저장 (#194). 업무 키를 잠근 뒤 고친 버전이 최신 · 검토 대기 · 보완 필요 · 보류인지, 같은 업무에 승인 버전 · 진행 중 AI 작업이 없는지 확인한다 (아니면 409, 없는 제안 · 다른 매장 · 다른 유형은 404). 결정 전 버전은 대체됨. 매장 권한 · 내용 검증은 부르는 쪽이 한다. **부르는 쪽은 트랜잭션 밖에서** 부른다 (앞에서 읽은 제안이 같은 영속성 컨텍스트에 남지 않게) |
+| 에이전트 | `ApprovalService.lockForDecision(storeId, suggestionId, SuggestionType, ApprovalDecision)` | 업무 키를 잠근 뒤 결정할 수 있는지 확인 (#226) → `Decidable(suggestion, repeated)`. 같은 결정이 이미 끝났으면 `repeated` 에 그 결정. 최신 · 검토 대기 또는 보류가 아니면 409, 승인인데 같은 업무 키에 승인 버전이 있거나 AI 작업이 진행 중이면 409, 없는 제안 · 다른 매장 · 다른 유형은 404. **부르는 쪽 트랜잭션 안에서만**, 그 트랜잭션에서 제안을 처음 읽는 호출이어야 한다 |
+| 에이전트 | `ApprovalService.record(storeId, suggestionId, memberId, ApprovalDecision, reason, approvedScope)` · `createCouponExecution(storeId, approvalId, couponId, idempotencyKey, requestBody)` | 결정 기록 · 제안 상태 변경 → `ApprovalRecord` / 쿠폰 POS 등록 실행 요청(`COUPON_CREATE` · `PENDING`, 같은 키면 그 실행 번호). 둘 다 `lockForDecision` 뒤 같은 트랜잭션에서만 |
 | 에이전트 | `AgentSuggestionService.latestDecidedId(storeId, SuggestionType)` | 그 유형에서 가장 최근에 결정된(승인 · 반려) 제안 번호 `Optional<Long>` (#151 쿠폰 제안 업무 키). 매장 권한은 부르는 쪽이 확인한다 |
+| 메뉴 | `MenuImproveCheckService.checkSuggestion(storeId, jobMenuId, payload)` | 메뉴 개선 추천 제안 저장 전 마지막 확인 (#185, 에이전트 제안 저장이 부른다): 작업의 메뉴와 다름 · 개선 방향 없음 또는 1000자 초과 · 새 이름이 빈 글 · 100자 초과 · 지금 이름 또는 다른 기본 메뉴 이름과 같음이면 400 ([메뉴 개선 추천](#메뉴-개선-추천) 5). 메뉴 표만 읽는다 |
 | 에이전트 | `AgentSuggestionService.findByWorkflow(storeId, workflowKey, SuggestionType)` | 같은 업무 키 · 유형의 제안 버전 전부 (최근 것부터). 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `AgentSuggestionService.lockForMenuAdd(storeId, suggestionId, workflowKey, SuggestionType)` · `markMenuAdded(storeId, suggestionId, menuId)` | 메뉴 추가 전 제안 행 잠금 · `added_menu_id` 기록 (#133). 부르는 쪽 트랜잭션 안에서만. 없거나 다른 매장 · 업무 키 · 유형이면 404, 이미 추가했으면 409 |
 | 에이전트 | `AgentSuggestionService.saveStockAlert(storeId, itemId, SuggestionUrgency, title, summary, payload, evidence)` | 재고 부족 알림 저장 (#142, 서버 규칙). 업무 키 `STOCK_ALERT:{itemId}`. 결정 전 최신 알림과 긴급도가 같으면 새 버전을 만들지 않고 그 번호를 준다. 다르면 새 버전 · 결정 전 이전 버전 `SUPERSEDED`. 부르는 쪽 트랜잭션에 묶인다 |
@@ -183,6 +188,33 @@
 5. `packPrice` 를 보내지 않으면 단가는 그대로다. 수정(`PUT`)의 "비운 칸은 지운다"의 예외다. 포장 규격만 바꾸거나 지워도 관리 단위 단가는 그대로다. 단가 이력은 지우거나 고치지 않는다.
 6. 응답의 `unitCost` 는 저장된 관리 단위 단가, `packPrice` 는 `unitCost` × `packSize` 를 원 단위로 반올림한 값이다. 둘 중 하나가 없으면 `packPrice` 는 null 이다.
 
+## 거래처 · 품목 구매 설정
+
+거래처 관리(`GET` · `POST /api/stores/{storeId}/suppliers`, `GET` · `PUT …/suppliers/{supplierId}`)와 품목 구매 설정(`GET` · `PUT /api/stores/{storeId}/inventory-items/{itemId}/purchase-setting`)이다 (#189). 모두 `checkOwner` 를 먼저 한다.
+
+1. 등록한 거래처의 출처는 `REGISTERED` 다. 칸: 이름(100자) · 주문 방식(`API` · `BROWSER` · `MANUAL`, 필수) · 연락처(255자, 자유 입력) · 배송 기간(`lead_time_days`, 0 ~ 365 정수, 0 = 당일). 배송 기간을 비우면 모르는 값(null)이다. 0일로 보지 않는다.
+2. 수정(`PUT`)은 보낸 값으로 통째로 바꾼다. 비운 연락처 · 배송 기간은 지운다. 출처는 바꾸지 않는다. 삭제는 없다 (발주 · 품목이 참조한다).
+3. 같은 매장에서 앞뒤 공백을 지운 이름이 같으면 409 다 (대소문자는 구분). 수정은 이름을 바꿀 때만 확인한다. 직접 발주가 이름으로 만든 거래처와도 겹치지 않게, 등록 · 수정은 직접 발주 등록과 **같은 매장 advisory lock** 안에서 한다 ([직접 발주 · 입고 확정](#직접-발주--입고-확정) 4). 표에 매장 · 이름 UNIQUE 는 없다.
+4. `API` 주문 방식은 지금 값만 저장한다. 연동(`integration_id`) 연결과 실제 전송은 발주 실행 기능에서 한다. 신규 판매처 검증(`verify_status`)도 아직 쓰지 않는다.
+5. 품목 구매 설정은 주 거래처(`default_supplier_id`) + 구매 설정(`purchase_config`)을 통째로 바꾼다. 비운 칸은 지운다. 사용 중지 품목도 저장할 수 있다.
+6. 주 거래처는 같은 매장 거래처여야 한다 (아니면 400). 확인은 발주 쪽 계약 `getSuppliersByIds` 로 한다. 지정 상품(`productRef` · `productUrl` · `optionId`)은 주 거래처가 있어야 한다 (없으면 400). 검색어(`searchKeyword`)는 지정 상품이 아니라 주 거래처 없이도 저장된다.
+7. `purchase_config` 키 (DTO 로 고정 · 검증): `productRef`(100자) · `productUrl`(http · https, 대소문자 무관, 500자) · `optionId`(100자) · `searchKeyword`(100자, 쇼핑몰에서 찾을 검색어. 비우면 품목명) · `maxUnitPrice`(관리 단위 1당 최대 가격, 0 이상, 소수 넷째 자리까지) · `allowedPriceIncreaseRate`(0 ~ 1, 0.1 = 10%) · `substitutes`(`brands` · `specs` · `storageTypes`(`ROOM` · `REFRIGERATED` · `FROZEN`), 목록마다 20개 · 이름 50자까지). 문자열은 앞뒤 공백을 지우고, 빈 문자열 · 빈 목록은 비운 것으로 본다. 목록 안의 빈 값(`brands: [""]`)은 400이다. 모든 칸이 비면 설정을 지운다. 예) 우유: 상품 P-1001 · 1ml 당 최대 3원 · 가격 상승 10% 까지 · 대체는 규격 1L · 냉장만.
+8. 지금은 저장 · 조회만 한다. 포장 규격은 `purchase_config` 에 두지 않는다. 구매 수량 계산은 품목의 `pack_size` 만 쓴다.
+9. 읽을 때 모르는 키는 버린다. 예전 모양(데모 데이터의 `maxUnitCost` · `compareBy` 등)이 남아 있어도 품목을 읽는 API 가 깨지지 않게 하려는 것이다. 이 API 로 다시 저장하면 지금 키만 남는다. `substitutes` 가 없으면 대체 조건을 정하지 않은 것이다 (대안을 어떻게 판단할지는 발주 제안에서 정한다).
+10. **주문 방법**은 주 거래처의 주문 방식과 구매 설정으로 정해진다. 새 칸을 두지 않는다. 구매 설정 응답에 거래처 연락처(`contact`)도 준다.
+
+    | 주 거래처 | 구매 설정 | 재고가 부족할 때 | 예 |
+    |---|---|---|---|
+    | 단골 가게 (`MANUAL`) | — | 거래처 이름 · 연락처(전화번호)를 보여 준다. 사장님이 직접 주문한다 | 동네우유상회 010-1234-5678 |
+    | 온라인 쇼핑몰 (`BROWSER`) | `productUrl` 있음 | 그 상품을 연다 | 쿠팡 상품 주소 |
+    | 온라인 쇼핑몰 (`BROWSER`) | `productUrl` 없음 | 검색어(`searchKeyword`, 없으면 품목명)로 그 쇼핑몰에서 찾는다 | 쿠팡에서 "우유 1L" |
+    | 연동 거래처 (`API`) | — | 앱에서 주문을 보낸다 (발주 실행 기능에서) | 한빛커피유통 |
+    | 없음 | — | 주 거래처를 정하라고 안내한다 | |
+
+    - 쇼핑몰 거래처는 화면이 고르는 이름(`쿠팡` · `네이버 쇼핑`)으로 만들고, 화면은 이 이름으로 검색 주소를 만든다. 쇼핑몰 연동(`integration_id`)은 발주 실행 기능에서 잇는다.
+    - 연락처는 개인 휴대폰일 수 있어 AI 입력 · 로그 · 추적에 넣지 않는다. 화면에 보여 줄 때는 서버 응답을 그대로 쓴다 ([AGENTS.md 비밀값 · 개인정보](../../AGENTS.md#4-1-비밀값--개인정보)).
+    - 지금 화면은 쇼핑몰 검색 화면을 열어 줄 뿐이다. 포장 · 용량을 관리 단위로 환산해 총비용이 가장 싼 상품을 고르는 것은 발주 제안(P3, #162)에서 한다. 실제 쿠팡 주문은 [현재 범위 밖](#현재-범위-밖)이다.
+
 ## 발주 · 구매
 
 1. 예측 · 재고 · 미입고 · 배송 기간으로 **Spring이 필요량을 계산**한다. 데이터가 없는 것(동기화 실패 · 미수신)을 실제 0으로 처리하지 않는다.
@@ -233,6 +265,18 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계다. API는 `POST /api/stores/{stor
 - **제안 시작** (`POST /api/stores/{storeId}/coupons/suggestion-jobs`, #151): `AgentJobStartService.start` 로 `COUPON_SUGGEST` 작업을 시작한다. 새로 시작하면 202, 같은 업무가 진행 중이면 그 작업을 200. 작업 입력은 빈 객체다. 설정 · 원가 · 판매가 부족해도 시작하고, 사전 점검 보류(`NEEDS_FIX`)로 사유를 보여 준다.
   - 업무 키 = `coupon:store:{storeId}:{가장 최근에 결정된(승인 · 반려) 쿠폰 제안 번호, 없으면 0}`. 결정 전에는 같은 키라 두 번 눌러도 작업 하나, 다시 추천받으면 같은 업무의 새 버전(옛 버전은 대체됨). 결정하면 다음 추천은 새 키라 승인 쿠폰의 `coupon.workflow_key`(전역 UNIQUE)와 겹치지 않는다
   - 결과 제안: 검증 통과는 `PENDING`(승인 가능), 사전 점검 · 검증 실패는 `NEEDS_FIX`(승인 불가, `evidence.stage` · `evidence.issues` 가 사유 · 보완 항목)
+- **추천안 직접 수정** (`POST /api/stores/{storeId}/coupons/suggestions/{suggestionId}/edits`, #194): 고친 조건 전체(`condition`, 검증 요청 모양)와 수정 이유(`changeReason`, 선택)를 받아 조건 검증과 같은 계산으로 다시 검증한다. AI 를 부르지 않는다.
+  - 통과하면 새 버전(`OWNER_EDITED` · `PENDING`, 부모 = 고친 버전, `change_reason`)을 201 로 주고 같은 업무의 결정 전 버전은 대체됨. `evidence` 는 AI 저장과 같은 모양(`stage: null` · 마지막 검증)
+  - 실패하면 **저장하지 않고** 422 `{ code: COUPON_CONDITION_INVALID, message, validation }` (버전이 쌓이지 않게). 형식 오류는 400
+  - 고칠 수 있는 것은 그 업무의 **최신 버전**이고 검토 대기 · 보완 필요(`VALIDATION`) · 사장님 보류(`ON_HOLD`, 결정이 아니다)인 쿠폰 추천안. 사전 점검 보류(`PRECHECK`, 조건 없음) · 승인 · 반려 · 대체 · 옛 버전, 같은 업무 키에 승인 버전이 있으면 409
+  - 같은 업무 키로 AI 작업(재추천)이 도는 중이면 409 ("AI 가 다시 추천하는 중이에요"). 뒤에 저장되는 AI 결과가 고친 버전을 대체하기 때문이다. 화면은 진행 중인 작업이 있으면 수정 버튼을 끈다
+  - 최신 여부 · 상태 · 승인 여부 · 진행 중 작업은 업무 키를 잠근 뒤 다시 확인한다 (진행 중 작업은 작업 행을 잠그지 않고 본다 — AI 저장은 작업 행 → 업무 키 순서로 잠근다)
+- **추천안 결정** (`POST /api/stores/{storeId}/coupons/suggestions/{suggestionId}/decisions`, #226): `decision`(`APPROVED` · `ON_HOLD` · `REJECTED`) · `reason`(선택, 500자). 새로 결정하면 201, 같은 결정을 다시 보내면(동시 포함) 처음 결과를 200.
+  - 결정할 수 있는 것은 그 업무의 **최신 버전**이고 검토 대기 · 보류(결정이 아니라 다시 결정할 수 있다)인 쿠폰 추천안. 보완 필요 · 반려 · 대체 · 옛 버전, 같은 업무 키에 승인 버전이 있으면(승인일 때), 같은 업무 키로 AI 작업이 진행 중이면 409. 업무 키를 잠근 뒤 확인한다
+  - 승인은 **현재 조건으로 다시 검증**한다 (조건 검증과 같은 계산). 실패하면 아무것도 저장하지 않고 422 `{ code: COUPON_CONDITION_INVALID, message, validation }`
+  - 승인 → 한 트랜잭션에서 `approval`(`approved_scope` = 그 버전 `payload`) · 제안 `APPROVED` · `coupon`(`PENDING` = POS 반영 대기, `conditions` = `payload` + `maxDiscountAmount`, `workflow_key` = 제안의 업무 키) · `execution`(`COUPON_CREATE` · `PENDING`, 키 `COUPON_CREATE:{업무 키}`). 보류 · 반려는 `approval` 과 제안 상태만
+  - POS 연동(연결된 `TOSS_PLACE`, 여럿이면 번호가 가장 작은 것)이 없으면 승인은 409 `COUPON_POS_NOT_CONNECTED` (`coupon.integration_id` 필수). 보류 · 반려는 된다
+  - 승인만으로 "발행 완료"가 아니다. POS 등록 · 결과 반영은 #227
 - **제안 맥락 · 조건 검증** (Python 쿠폰 제안 그래프용 내부 API, #150): `GET /internal/ai-jobs/{jobId}/coupon-context` · `POST …/coupon-conditions/validate`. 쿠폰 제안(`COUPON_SUGGEST`) · 진행 중 · 요청자가 있는 작업만 (아니면 409). 칸 · 계산식 · 코드는 [계약](../../contracts/coupon-suggest/README.md)에 있다.
   - 맥락 메뉴는 판매 중인 기본 메뉴(삭제 · 판매 중지 제외, 제외 메뉴 포함). 원가는 메뉴 원가 계산(`MenuCostService.getCost`)이 `COMPLETE` 일 때만, 최근 판매는 어제까지 28일을 지금 기본 메뉴 연결로 센다 (하루도 받지 못했으면 null)
   - 사전 점검: 설정 없음 · 목표나 월 예산 없음(`NO_COUPON_SETTINGS`), 제외 메뉴 밖에 원가가 확인된 메뉴가 없음(`COST_UNKNOWN`) · 원가는 있지만 할인 상한이 0 보다 큰 메뉴가 없음(`NO_DISCOUNTABLE_MENU`), 판매를 받지 못함(`NO_SALES_DATA`). 예산은 사전 점검이 아니라 검증의 `OVER_BUDGET` 이 본다
@@ -281,14 +325,39 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
 
 1. 작업은 `NEW_MENU_SUGGEST`, 업무 키 `new-menu:store:{storeId}` 로 시작한다 (매장당 진행 중 하나, 같은 업무가 진행 중이면 그 작업을 200). 입력은 `focus`(선택, 앞뒤 공백을 지운 100자 안, 비면 `null`)뿐이다.
 2. **한 작업 = 후보 1개 = `MENU` 제안 1개.** 제안 버전마다 다른 후보라서 목록에는 대체됨(`SUPERSEDED`) 버전도 넣는다.
-3. 맥락(`menu-suggest-context`)은 사용 중 품목 · 단가(모르면 `null`), 모든 기본 메뉴(판매 중지 · 삭제 포함)와 지금 레시피, 어제까지 최근 28일 vs 그 앞 28일의 인기 · 부진([메뉴 분석](#메뉴-분석) 재사용, 받은 날이 없으면 `null`), 부족한 자료 코드(`dataGaps`)다. 재고 수량은 재고 도메인 계약이 없어 아직 넣지 않는다 (`STOCK_NOT_PROVIDED`).
+3. 맥락(`menu-suggest-context`)은 사용 중 품목 · 단가(모르면 `null`), 모든 기본 메뉴(판매 중지 · 삭제 포함)와 지금 레시피, 어제까지 최근 28일 vs 그 앞 28일의 인기 · 부진([메뉴 분석](#메뉴-분석) 재사용, 받은 날이 없으면 `null`), 부족한 자료 코드(`dataGaps`)다. 품목마다 지금 추정 재고(`stock`, [`InventoryStockService.currentStocks`](#도메인-사이-메서드-계약), 기준점이 없으면 `null`)도 준다. AI 는 아직 재고를 쓰지 않아 `STOCK_NOT_PROVIDED` 는 계속 온다.
 4. 트렌드(`trends`)는 AI 가 고른 키워드 1 ~ 5개를 네이버 데이터랩에서 주별로 조회한다 (`MenuSearchTrendService`). 기간은 오늘 전의 가장 가까운 일요일에 끝나는 12주(월 ~ 일)다. 주 중간에서 자르면 첫 주 · 마지막 주가 며칠짜리 조각이라 관심도가 떨어진 것처럼 보인다. 키가 없거나 외부 오류면 HTTP 200 · `available: false` 로 주고 추천은 계속한다. 추천 이유 글에는 트렌드를 쓰지 않고, 화면은 `evidence.trends` 의 상대 검색 관심도(0 ~ 100)를 근거로 따로 보여 준다.
 5. 금액은 서버가 상세를 줄 때 지금 품목 · 단가로 다시 검증 · 계산한다. AI 가 만든 금액은 쓰지 않는다.
    - 원가 상태 `costStatus`: `COMPLETE` · `NEW_ITEMS`(새 재료) · `MISSING_COST`(단가 없음) · `INVALID`(재료 연결 · 단위 문제). `COMPLETE` 가 아니면 원가 · 추천 판매가는 `null` 이다.
    - **추천 판매가 = 원가 ÷ (목표 원가율 / 100), 100원 단위 반올림 (최소 100원).** 목표 원가율은 매장별 `menu_setting.target_cost_rate`(0 초과 100 이하), 없으면 30% 이고 `targetCostRateDefault: true` 로 알린다. 같은 카테고리 기존 메뉴(삭제 · 판매 중지 제외)의 가격 범위를 함께 준다.
 6. 메뉴 추가하기는 승인 대기 없이 메뉴(`source = AI_SUGGESTED`)와 레시피를 **한 트랜잭션**으로 저장하고 제안의 `added_menu_id` 를 채운다. 레시피 규칙은 [메뉴 · 레시피](#메뉴--레시피)와 같고, 레시피 행에는 그 제안이 `suggestion_id` 로 연결된다 (#78). 레시피 저장이 실패하면 메뉴도 남지 않는다.
    - 제안 행을 먼저 잠가서 동시에 눌러도 메뉴는 하나만 생긴다. 이미 추가한 제안이면 그 메뉴를 200 으로 준다 (처음은 201).
-7. 추천 · 추가만으로 기존 메뉴 · 레시피 · 판매가 · 재고 · 발주 · POS 를 바꾸지 않는다. 메뉴 개선 추천은 따로 만든다 (#138). 세트 추천은 이 범위가 아니다 ([현재 범위 밖](#현재-범위-밖)).
+7. 추천 · 추가만으로 기존 메뉴 · 레시피 · 판매가 · 재고 · 발주 · POS 를 바꾸지 않는다. 메뉴 개선 추천은 [메뉴 개선 추천](#메뉴-개선-추천)에 있다. 세트 추천은 이 범위가 아니다 ([현재 범위 밖](#현재-범위-밖)).
+
+## 메뉴 개선 추천
+
+원가 · 이익이 나빠진 메뉴의 AI 개선 방향 추천(UF-16 2단계, 구현-4-5, 결정 #122 · #185)이다. 판매량 부진은 다루지 않는다 (쿠폰 추천이 다룬다). 화면 API는 `GET /api/stores/{storeId}/menus/improve-candidates`(후보), `/menus/{menuId}/improve-suggestions`(시작 · 목록 · `…/{suggestionId}` 상세), `PUT /menus/settings/group-cost-rates`(그룹별 목표 원가율)이다. Python 과 주고받는 모양은 [계약 예시](../../contracts/menu-improve/README.md)에 있다.
+
+1. **목표 원가율 그룹**: 우유 없는 음료(`DRINK`) · 우유 든 음료(`MILK_DRINK`) · 디저트(`DESSERT`). 카테고리 상위 분류가 푸드면 디저트, 음료면 지금 기본 레시피(`ALL`)에 품목 분류(`item.category`)가 `유제품`인 재료가 있을 때 우유 든 음료다. 카테고리를 등록하지 않은 메뉴는 그룹이 없다.
+   - 적용 값: 그룹 값(`menu_setting.*_cost_rate`) → 없으면 매장 기본값(`target_cost_rate`) → 없으면 30%. 서버 기본값을 쓰면 `targetCostRateDefault: true`.
+   - 그룹 값 저장은 세 칸을 한 번에 바꾼다 (보내지 않은 칸은 비운다). 기본값 저장(`PUT /menus/settings`)은 그룹 값을 건드리지 않는다. 신메뉴 추천은 매장 기본값만 쓴다.
+2. **후보**: 판매 중인 기본 메뉴(삭제 · 판매 중지 제외, 품절은 포함) 중 하나라도 맞으면 후보다.
+   - 지금 원가율 > 적용 목표 원가율 (`COST_RATE_OVER_TARGET`)
+   - 1개당 이익(판매가 − 원가)이 28일 전보다 10% 이상 줄었다 (`PROFIT_DROPPED`). 28일 전 이익 = 그때 판매가(가격 변경 기록 `menu_price_history` 로 되짚는다) − 그때 레시피 × 그때 단가. 그때 원가를 계산할 수 없거나, 그 뒤에 만든 메뉴거나, 그때 이익이 0 이하면 비교하지 않는다 (`null`).
+   - 판단은 반올림 전 값으로 한다 (원가 × 100 > 목표 × 판매가, (지금 이익 − 그때 이익) × 100 ≤ −10 × 그때 이익). 원가율 · 증감률의 소수 첫째 자리 반올림은 표시용이다.
+   - 원가는 [메뉴 · 레시피](#메뉴--레시피) 원가 계산(`MenuCostService.getCost`)과 같다. 레시피 없음 · 단가 없음 · 판매가 0 이하인 메뉴는 판단하지 않고 `excluded` 로 이유(`NO_RECIPE` · `MISSING_COST` · `NO_PRICE`)와 함께 준다.
+   - 정렬은 목표 원가율을 많이 넘은 순 → 이익이 많이 줄어든 순 → 메뉴 번호.
+3. **작업**: `MENU_IMPROVE_SUGGEST`, 업무 키 `menu-improve:menu:{menuId}` (메뉴마다 진행 중 하나, 같은 업무가 진행 중이면 후보 검사보다 먼저 그 작업을 200). 입력은 `menuId` 뿐이다. 지금 후보가 아닌 메뉴 · 옵션 · 삭제 · 판매 중지 · 원가를 계산할 수 없는 메뉴는 400, 없는 메뉴는 404 로 시작하지 않는다.
+4. 맥락(`menu-improve-context`)은 대상 메뉴의 지금 / 28일 전 원가 · 이익(규칙 2와 같은 계산), 지금 레시피 재료별 지금 / 28일 전 단가(28일 전 레시피에 없던 재료도 그때 단가가 있으면 준다), 모든 기본 메뉴 이름(판매 중지 · 삭제 포함)이다. 그사이 원가를 계산할 수 없게 됐으면 409 다.
+5. **한 작업 = `MENU` 제안 1개.** `payload` 는 `menuId` · 개선 방향 글(`direction`, 1 ~ 1000자) · 새 이름 제안(`suggestedName`, 없으면 `null`)이다. 레시피 변경 · 판매가 숫자는 제안하지 않는다.
+   - 저장 전 확인(`MenuImproveCheckService.checkSuggestion`, 에이전트 제안 저장이 부른다): 작업의 메뉴와 다름 · 개선 방향이 비었거나 1000자 초과 · 새 이름이 빈 글 · 100자 초과 · 지금 이름이나 다른 기본 메뉴(판매 중지 · 삭제 포함) 이름과 같음(띄어쓰기 · 영문 대소문자 무시)이면 400.
+6. 상세는 원가 · 이익을 **지금** 레시피 · 단가 · 목표 원가율로 다시 계산하고 **참고 판매가 = 지금 원가 ÷ (적용 목표 원가율 / 100), 100원 단위 반올림** ([신메뉴 추천](#신메뉴-추천) 5와 같은 계산)을 준다. 원가를 계산할 수 없게 됐으면 `current` · 참고 판매가는 `null` 이고 `excludedReason` 에 이유가 있다. 추천 당시 값은 `evidence` 에 그대로 있다.
+7. 추천 · 확인만으로 메뉴 · 레시피 · 판매가 · 재고 · POS 를 바꾸지 않는다. 승인 대기도 없다. 수정은 사장님이 메뉴 관리(UF-15)에서 직접 한다.
+8. **정기 자동 생성**(#193, `MenuImproveAutoJob`): 매일 05:00 (한국 시간) 기본 메뉴가 있는 모든 매장의 후보를 규칙 2 순서대로 보고, 새로 추천할 메뉴만 **매장당 3개까지** 시작한다 (규칙 3의 작업).
+   - 정기 작업 스레드를 붙잡지 않게 전용 스레드에서 돈다. 서버가 여러 대여도 같은 회차는 한 번만 돈다 (ShedLock `menuImproveAuto`, 일찍 끝나도 30분 잠금 유지, 최대 50분).
+   - 새로 추천할 메뉴 = 받은 추천이 없거나, 마지막 추천의 `evidence.target` 과 지금의 원가 · 목표 원가율이 다른 메뉴. 진행 중인 메뉴는 건너뛴다.
+   - 정기 작업이라 요청자가 없다(`requested_by_member_id = null`). 맥락(규칙 4)은 작업 행의 매장 · `menuId` 로 만든다. AI 서비스가 설정되지 않았으면 시작하지 않는다. `app.menu.improve-auto-job-enabled` (기본 `true`)로 끄고 켠다.
+   - 화면에는 추천 요청 버튼이 없다 (모든 메뉴에 추천받기를 권하지 않게). 받은 추천이 있는 메뉴만 열어 본다. 수동 시작 API(규칙 3)는 Swagger 시험용으로 남겨 둔다.
 
 ## 메뉴 분석
 
@@ -304,7 +373,7 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
    - 대상(`eligible`)이 아닌 이유(`excludedReason`, 앞에서부터 본다): `DELETED`(삭제됨) · `NOT_ON_SALE`(비활성) · `OFF_SEASON`(기준 기간이 걸친 달 중 시즌 판매 기간 밖인 달이 있음) · `NOT_RECEIVED`(기준 또는 비교 기간에 받지 못한 날이 있음) · `NO_PREVIOUS_SALES`(비교 기간 판매 없음, 신메뉴 등). 품절(`SOLD_OUT`)은 대상이다.
 8. 앱 메뉴에 연결되지 않은 POS 코드는 `unlinked` 로 따로 준다 (기준 기간 판매량 · 매출 · 마지막 POS 이름). 기본 메뉴 행이 `EXCLUDED` 면 제외, 그 밖은 미연결이다. 순위 · 합계 · 인기 · 부진에는 넣지 않고, 카테고리 · 상위 분류로 거르면 빈 목록이다.
 9. 오류는 `{ code, message }` 다. 시작일이 종료일보다 늦으면 `400 INVALID_PERIOD`, 366일을 넘으면 `400 PERIOD_TOO_LONG`, `from` · `to` 없음 · 형식 오류는 `400 INVALID_REQUEST`, 남의 매장은 `403 FORBIDDEN` 이다 (`MenuAnalysisExceptionHandler`).
-9. 아직 하지 않은 것: 날씨별 판매(날짜별 날씨 저장 없음), 출시 직후 메뉴 제외(대신 7의 `NO_PREVIOUS_SALES`).
+10. 아직 하지 않은 것: 출시 직후 메뉴 제외(대신 7의 `NO_PREVIOUS_SALES`). 날씨별 판매는 하지 않는다 ([현재 범위 밖](#현재-범위-밖)).
 
 ## POS 메뉴 연결
 
@@ -345,7 +414,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
     - POS 수집(구현-1-9)이 아직 없어서 실제 연동의 `last_synced_at` 이 비어 있다. 그래서 판매가 들어오지 않은 날은 모두 받지 못한 날이 된다.
     - 받은 범위를 `sync_state` 의 `ORDER` 로 더 정확하게 정하는 방식은 POS 수집을 만들 때 정한다.
 11. **메뉴별 매출은 POS 메뉴 코드 + 지금 연결**(`pos_menu_mapping` 기본 메뉴 행, 주문의 연동 기준)로 묶는다. 판매 줄의 `menu_id` 는 저장할 때 한 번만 정해져서 나중에 연결한 판매가 빠지므로 쓰지 않는다. 판매량 = Σ(`quantity` − `canceled_quantity`), 매출은 1과 같다. 미연결은 POS 이름으로 따로 묶어 "미연결"로 보여 주고, 제외(재고 안 씀) 메뉴도 매출에 넣는다. 연결을 바꾸면 지난 판매도 새 메뉴로 옮겨 보인다.
-12. 이 절에서 정하지 않은 것: "데이터 없음"과 "동기화 실패"를 나눠 보여 주는 방식, 화면별 비교 기간 기본값, 예상 이익(UF-18, 구현-5-5). 원가율 · 비용 구성은 [원가율 · 비용 구성](#원가율--비용-구성)에 있다.
+12. 이 절에서 정하지 않은 것: "데이터 없음"과 "동기화 실패"를 나눠 보여 주는 방식, 화면별 비교 기간 기본값. 원가율 · 비용 구성은 [원가율 · 비용 구성](#원가율--비용-구성), 예상 이익은 [예상 이익](#예상-이익)에 있다.
 
 ## 입출금 조회
 
@@ -380,7 +449,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 
 ## 원가율 · 비용 구성
 
-매출 탭 비용 분석(UF-18 3단계, 구현-5-4, #140)이다. API는 `GET /api/stores/{storeId}/sales/costs?from=&to=`(`SalesCostService`)다. 기간 검사는 [입출금 조회](#입출금-조회) 6과 같다 (양 끝 포함, 최대 366일, 위반 시 400). 오류는 `{ code, message }` 다: 기간 · 형식 오류 `400 INVALID_REQUEST`, 남의 매장 `403 FORBIDDEN`. 예상 이익(구현-5-5)은 이 절에 넣지 않는다.
+매출 탭 비용 분석(UF-18 3단계, 구현-5-4, #140)이다. API는 `GET /api/stores/{storeId}/sales/costs?from=&to=`(`SalesCostService`)다. 기간 검사는 [입출금 조회](#입출금-조회) 6과 같다 (양 끝 포함, 최대 366일, 위반 시 400). 오류는 `{ code, message }` 다: 기간 · 형식 오류 `400 INVALID_REQUEST`, 남의 매장 `403 FORBIDDEN`. 예상 이익(구현-5-5)은 [예상 이익](#예상-이익)에 있다.
 
 1. **원가율 = 재료 원가 ÷ 매출액** (%, 소수 첫째 자리). 매출액은 [매출 집계](#매출-집계) 1 · 2 기준이다. 운영 비용은 원가율에 넣지 않는다.
 2. **재료 원가는 판매 기준 추정값**이다. 기간의 판매 항목(원래 판매의 영업일, 나중에 들어온 취소 포함)마다 재고 장부 원가를 `InventoryCostService.saleCosts` 로 받아 더한다. 폐기 · 손실 · 실사 차이는 넣지 않고, 응답의 추정 가정에 적는다.
@@ -390,18 +459,34 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 6. 운영 비용은 `ExpenseService.getPeriod` 의 `APPLIED` 비용을 [운영 비용 등록 · 확인](#운영-비용-등록--확인) 2 로 기간 배분한다. 분류 5개를 모두 주고(없으면 0), 조회에 걸친 달 중 미확인인 분류는 `confirmed = false` 와 미확인 목록으로 알린다. 미확인이 있어도 금액은 입력된 비용 기준으로 준다.
 7. **총비용 = 재료 원가 + 운영 비용.** 비중은 재료 원가와 운영 비용 분류별 금액을 총비용으로 나눈 값이다 (반올림 전 값으로 계산, 소수 첫째 자리). 총비용이 `null` 이거나 0 이면 비중은 `null` 이다.
 8. 금액은 반올림 전 값을 모두 더한 뒤 합계만 원 단위로 반올림한다 (.5 올림). 매출 · 원가 · 비용 조회는 한 트랜잭션(`REPEATABLE_READ`)에서 읽는다.
-9. 이 절에서 정하지 않은 것: 날짜 · 주 · 월별 추이 (지금은 기간 합계만), 예상 이익(구현-5-5).
+9. 이 절에서 정하지 않은 것: 날짜 · 주 · 월별 추이 (지금은 기간 합계만).
+
+## 예상 이익
+
+매출 탭 비용 분석의 예상 이익(UF-18 4 · 5단계, 구현-5-5, #174)이다. API는 `GET /api/stores/{storeId}/sales/profit?from=&to=`(`SalesProfitService`)다. 기간 검사 · 오류는 [원가율 · 비용 구성](#원가율--비용-구성)과 같다 (`SalesCostExceptionHandler` 를 함께 쓴다).
+
+1. **예상 이익 = 매출액 − 재료 원가 − 운영 비용.** 추정값이며 순입출금([입출금 조회](#입출금-조회) 1)과 다르다. 음수(손실)도 그대로 준다.
+2. 세 값은 `SalesCostService.getCosts` 결과를 그대로 쓴다 (같은 기준, 다시 계산하지 않는다). 그래서 `/sales/costs` 와 숫자가 같다. 원가율 · 총비용 · 재료 원가와 분류별 비중도 같은 결과로 함께 준다. 화면은 예상 이익과 비용 구성을 이 응답 하나로 보여 준다 (두 API 를 따로 부르면 요청 사이에 비용이 바뀌어 다른 시점 값이 섞일 수 있다).
+3. 반올림: 원 단위로 반올림한 매출액 · 재료 원가 · 운영 비용끼리 뺀다. 화면에 보이는 숫자끼리 맞추기 위해서다 ([매출 집계](#매출-집계) 3 취소액과 같은 방식).
+4. 판매 자료를 다 받지 못했거나 원가 미확인 판매가 있으면 (재료 원가 `null`) **예상 이익은 `null`(확인 불가)** 이다. 0원으로 채우지 않는다. 확인된 매출 · 확인된 원가(`confirmedAmount`) · 반영률 · 사유 · 운영 비용은 늘 준다.
+5. 운영 비용에 미확인 달 · 분류가 있으면 금액은 입력된 비용 기준으로 주고, 상태와 미확인 목록으로 알린다.
+6. 상태 `status`: `CONFIRMED`(모두 확인) · `EXPENSES_UNCONFIRMED`(입력된 비용 기준) · `UNAVAILABLE`(확인 불가, 예상 이익 `null`). 누락 항목 `missing`: `SALES_NOT_RECEIVED` · `MATERIAL_COST_UNCONFIRMED` · `EXPENSE_UNCONFIRMED` (없으면 빈 목록).
+7. **이익률 = 예상 이익 ÷ 매출액 × 100** (%, 소수 첫째 자리). 분모는 [매출 집계](#매출-집계) 1 의 부가세 포함 매출액이다. 손실이면 음수 % 를 그대로 준다. 상태가 `CONFIRMED` 일 때만 주고, `EXPENSES_UNCONFIRMED`(빠진 비용 때문에 실제보다 높게 보일 수 있음) · `UNAVAILABLE` 이거나 매출이 0 이하면 `null` 이다.
+8. 응답에 조회 기준 시각(`asOf`) · 받은 범위 · 적용 기준(`basis`) · 추정 가정(`assumptions`)을 함께 준다. 나중에 들어온 취소 · 비용 수정으로 지난 기간의 예상 이익이 바뀔 수 있다.
+9. **계산에 반영된 비용 내역**(`expenses`)을 건별로 준다: `ExpenseService.getPeriod` 의 `APPLIED` 비용마다 원래 금액 · 적용 기간 · 배분 방식 · 출처 · 출금일 · 메모와 이 기간 반영액(`appliedAmount`, [운영 비용 등록 · 확인](#운영-비용-등록--확인) 2 배분식). 분류 · 적용 시작일 · 번호 순이다. 건별 반영액은 건마다 원 단위로 반올림해서, 더하면 분류 합계와 1원쯤 다를 수 있다 (분류 합계 · 예상 이익은 반올림 전 값을 더한 합계 기준). 원가율 · 비용 구성과 같은 스냅샷에서 읽는다 (한 트랜잭션, `REPEATABLE_READ`).
+10. 결과를 저장하지 않고 조회할 때마다 계산한다. 비용을 수정하면 다음 조회에 바로 반영되고, 수정한 달 · 분류의 확인은 [운영 비용 등록 · 확인](#운영-비용-등록--확인) 8에 따라 풀린다.
+11. 이 절에서 정하지 않은 것: 날짜 · 주 · 월별 추이.
 
 ## AI 작업 · 제안 조회
 
-화면이 AI 작업의 진행과 결과 제안을 보는 공통 API다 (#82). 레시피 초안 · 쿠폰 · 발주 제안이 같이 쓴다. 작업을 시작하는 API는 각 도메인에 있고(레시피 초안: `POST /api/stores/{storeId}/menus/{menuId}/recipe-drafts`), 모두 `AgentJobStartService.start` 로 시작한다. 조회 주소는 `GET /api/stores/{storeId}/agent/jobs/{jobId}` · `…/agent/suggestions/{suggestionId}` · 목록 `…/agent/suggestions` 다.
+화면이 AI 작업의 진행과 결과 제안을 보는 공통 API다 (#82). 레시피 초안 · 신메뉴 · 메뉴 개선 추천 · 쿠폰 · 발주 제안이 같이 쓴다. 작업을 시작하는 API는 각 도메인에 있고(레시피 초안: `POST /api/stores/{storeId}/menus/{menuId}/recipe-drafts`), 모두 `AgentJobStartService.start` 로 시작한다. 조회 주소는 `GET /api/stores/{storeId}/agent/jobs/{jobId}` · `…/agent/suggestions/{suggestionId}` · 목록 `…/agent/suggestions` 다.
 
 1. 화면은 `ai_job` · `suggestion` 만 본다. Python 작업 등록부 · 체크포인트를 보지 않는다 ([DB 규칙](db.md#ai-작업-기록-ai_job)).
 2. 남의 매장 주소는 403(`checkOwner`), 내 매장 주소에 다른 매장의 작업 · 제안 번호를 넣으면 없는 번호처럼 404다.
 3. 작업 진행은 상태 · 현재 단계 · 오류 코드 · 결과 제안 번호 · 시각(접수 · 시작 · 끝 · 기한)을 준다. 요청 내용(`request_params`) · 오류 원문 · 추적 번호는 주지 않는다.
    - 진행 중인데 기한(`expires_at`)이 지났으면 `FAILED` · `TIMED_OUT`(끝 시각 = 기한)으로 보여 준다. 조회는 DB 를 바꾸지 않는다. DB 는 1분마다 도는 만료 정리 작업(규칙 9)이 닫으므로, 조회는 그 사이 틈(최대 1분)만 메운다.
    - 발주 실행(`PURCHASE_EXECUTE`)은 주문이 나갔을 수 있어서 기한이 지나도 그대로 보여 준다 ([DB 규칙](db.md#ai-작업-기록-ai_job) 기한).
-4. 제안은 내용(`payload`) · 근거(`evidence`) · 상태 · 버전 · 업무 키를 준다. 생성 맥락(`generation_context`) · 추적 번호는 서버 · AI 확인용이라 주지 않는다.
+4. 제안은 내용(`payload`) · 근거(`evidence`) · 상태 · 버전 · 업무 키 · 바꾼 주체(`changeSource`) · 이유(`changeReason`)를 준다. 생성 맥락(`generation_context`) · 추적 번호는 서버 · AI 확인용이라 주지 않는다.
    - 저장 요청의 선택 칸 `status`(#151): `PENDING`(기본) · `NEEDS_FIX` 만 받는다 (그 밖은 400). `NEEDS_FIX` 는 쿠폰 제안 보류만이고 `evidence.stage` 가 `PRECHECK`(조건 없음 → `payload` 비어 있음) · `VALIDATION` 이어야 한다. 보내지 않으면 `PENDING` 이라 레시피 · 신메뉴 저장은 그대로다.
 5. 화면은 작업이 `SUCCEEDED` 가 되면 `suggestionId` 로 제안을 불러온다. `FAILED` 면 `errorCode` 로 안내한다 (`TIMED_OUT`: 기한 안에 보고가 없음).
 6. 작업 시작 요청은 새로 시작하면 202, 같은 업무가 진행 중이면 그 작업을 200 으로 준다. Python 에 넘기지 못하면 작업을 `FAILED` 로 닫는다. 다시 하면 될 수 있는 경우(5xx · 연결 실패 · 시간 초과 · 미설정)는 503, Python 이 거절한 경우(400 · 401 · 409, 우리 요청 · 설정 잘못이라 다시 눌러도 같다)는 500 이다. 모니터링에서 나눠 보려는 것이고, 화면 문구는 같다("잠시 후 다시 시도해 주세요"). 다시 누르면 새 작업이 생긴다.
@@ -446,6 +531,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 |---|---|
 | 운영 일정 (`schedule` 표) · 알림 설정 | 화면은 목업만 |
 | 콤보 · 세트 메뉴 | 판매로 들어오면 `NEEDS_FIX` 로 둔다 |
+| 메뉴 분석의 날씨별 판매 (구현-4-4) | 날짜별 날씨를 저장하지 않는다. 메뉴 분석은 기간 · 분류별 판매량 · 매출 · 증감만 본다 |
 | 포괄 위임 주문 (한도 · 품목 · 주기 위임, 패스키 위임장) | 주문은 건별 승인만 |
 | 자동 취소 · 반품 | — |
 | 소비기한 관리 · 임박 알림 (입고분별 잔량, 재고 현황 임박 필터) | 입고 확정 때 `receipt_item.expiry_date` 는 저장만 한다 |

@@ -28,7 +28,6 @@ import com.nansogong.model.RecipeItem;
 import com.nansogong.model.SuggestionType;
 import com.nansogong.repository.MenuCategoryRepository;
 import com.nansogong.repository.MenuRepository;
-import com.nansogong.repository.MenuSettingRepository;
 import com.nansogong.repository.RecipeItemRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -65,8 +64,6 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class MenuSuggestService {
 
-    /** 매장이 목표 원가율을 정하지 않았을 때 쓰는 값 % */
-    public static final BigDecimal DEFAULT_TARGET_COST_RATE = new BigDecimal("30.00");
     static final int SALES_DAYS = 28;
     static final int TREND_WEEKS = 12;
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
@@ -74,6 +71,7 @@ public class MenuSuggestService {
 
     private final StoreService storeService;
     private final InventoryItemService inventoryItemService;      // 품목(준표)은 service 로만
+    private final InventoryStockService inventoryStockService;    // 재고 수량도 재고 쪽 service 계약으로만
     private final AgentJobStartService agentJobStartService;      // AI 작업 시작은 에이전트 쪽 service 로만
     private final AgentSuggestionService agentSuggestionService;  // 제안 조회 · 메뉴 추가 기록도 에이전트 쪽 service 로만
     private final RecipeDraftService recipeDraftService;
@@ -83,7 +81,7 @@ public class MenuSuggestService {
     private final MenuSearchTrendService menuSearchTrendService;
     private final MenuRepository menuRepository;
     private final MenuCategoryRepository categoryRepository;
-    private final MenuSettingRepository settingRepository;
+    private final MenuSettingService menuSettingService;
     private final RecipeItemRepository recipeItemRepository;
     private final JsonMapper jsonMapper;
 
@@ -104,11 +102,16 @@ public class MenuSuggestService {
 
     // ---- 내부 API (Python) ----
 
-    /** 맥락: 사용 중 품목 · 모든 기본 메뉴와 지금 레시피 · 최근 28일 판매 분석 · 부족한 자료 코드 */
+    /** 맥락: 사용 중 품목(단가 · 지금 재고) · 모든 기본 메뉴와 지금 레시피 · 최근 28일 판매 분석 · 부족한 자료 코드 */
     @Transactional(readOnly = true)
     public MenuSuggestContextResponse context(Long memberId, Long storeId) {
         storeService.checkOwner(memberId, storeId);
-        List<RecipeContextResponse.Item> items = recipeDraftService.contextItems(memberId, storeId);
+        List<RecipeContextResponse.Item> usedItems = recipeDraftService.contextItems(memberId, storeId);
+        Map<Long, BigDecimal> stocks = inventoryStockService.currentStocks(storeId,
+                usedItems.stream().map(RecipeContextResponse.Item::itemId).toList());
+        List<MenuSuggestContextResponse.Item> items = usedItems.stream()
+                .map(i -> new MenuSuggestContextResponse.Item(i.itemId(), i.name(), i.unit(), i.unitCost(), i.costSource(), stocks.get(i.itemId())))
+                .toList();
 
         List<Menu> menus = menuRepository.findByStoreIdAndMenuTypeOrderByIdAsc(storeId, MenuType.MENU);
         Set<Long> menuIds = menus.stream().map(Menu::getId).collect(Collectors.toSet());
@@ -133,7 +136,7 @@ public class MenuSuggestService {
         if (items.stream().anyMatch(i -> i.unitCost() == null)) {
             gaps.add("MISSING_UNIT_COST");
         }
-        gaps.add("STOCK_NOT_PROVIDED");   // 재고 수량은 재고 도메인 계약이 생기면 넣는다
+        gaps.add("STOCK_NOT_PROVIDED");   // 재고 수량은 items.stock 으로 주지만 Python 이 아직 쓰지 않는다. Python 이 쓰게 되면 규칙을 바꾼다 (#221)
         return new MenuSuggestContextResponse(items, menuRows, sales, gaps);
     }
 
@@ -293,24 +296,9 @@ public class MenuSuggestService {
 
     // ---- 메뉴 설정 (목표 원가율) ----
 
-    @Transactional(readOnly = true)
-    public MenuSettingResponse getSetting(Long memberId, Long storeId) {
-        storeService.checkOwner(memberId, storeId);
-        return setting(storeId);
-    }
-
-    @Transactional
-    public MenuSettingResponse updateSetting(Long memberId, Long storeId, BigDecimal targetCostRate) {
-        storeService.checkOwner(memberId, storeId);
-        BigDecimal rate = targetCostRate.setScale(2, RoundingMode.UNNECESSARY);
-        settingRepository.upsert(storeId, rate);   // 첫 저장을 동시에 해도 행은 하나 (INSERT … ON CONFLICT)
-        return new MenuSettingResponse(rate, false);
-    }
-
+    /** 신메뉴 추천 판매가는 매장 기본 목표 원가율을 쓴다 (그룹별 값은 메뉴 개선 추천 #185 만 쓴다) */
     private MenuSettingResponse setting(Long storeId) {
-        return settingRepository.findByStoreId(storeId)
-                .map(s -> new MenuSettingResponse(s.getTargetCostRate(), false))
-                .orElse(new MenuSettingResponse(DEFAULT_TARGET_COST_RATE, true));
+        return menuSettingService.settingOf(storeId);
     }
 
     // ---- 도우미 ----

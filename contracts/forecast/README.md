@@ -1,13 +1,13 @@
 # 수요예측 API 계약 예시 (#37)
 
 Spring 예측 스케줄러 → Python `POST /forecast` 가 주고받는 JSON 예시입니다. 실행 방식은 [AI 규칙 수요 예측](../../docs/rules/ai.md#수요-예측)에 있습니다.
-Python(`ai/tests/test_forecast_models.py`)이 이 파일로 모양을 검증합니다. Spring 쪽 계약 테스트는 예측 스케줄러를 만들 때 같은 파일을 읽게 합니다.
+Python(`ai/tests/test_forecast_models.py`)과 Spring(`backend/.../contract/ForecastContractTest.java`)이 이 파일로 모양을 검증합니다.
 칸 이름 · 모양을 바꿀 때는 이 파일을 먼저 고칩니다.
 
-| 파일 | 내용 | Python 타입 |
-|---|---|---|
-| `forecast.request.json` | 요청 (Spring 이 보내는 모양) | `ForecastRequest` |
-| `forecast.response.json` | 응답 (Python 이 실제로 내보내는 모양) | `ForecastResponse` |
+| 파일 | 내용 | Python 타입 | Java 타입 |
+|---|---|---|---|
+| `forecast.request.json` | 요청 (Spring 이 보내는 모양) | `ForecastRequest` | `AgentForecastClient.ForecastRequest` |
+| `forecast.response.json` | 응답 (Python 이 실제로 내보내는 모양) | `ForecastResponse` | `AgentForecastService.ForecastResponse` |
 
 ## 요청
 
@@ -68,3 +68,12 @@ Python(`ai/tests/test_forecast_models.py`)이 이 파일로 모양을 검증합�
 | — | — | 연결 실패 · 시간 초과 (응답을 받지 못함) | 함. 예측은 저장하지 않는 계산이라 다시 보내도 문제가 없다 |
 
 - 재시도 횟수 · 간격은 Spring 설정으로 정하고, 짧게(몇 번) 둡니다. `FORECAST_FAILED` 중 "예측기 결과가 계약에 맞지 않음"은 같은 입력이면 다시 보내도 같게 실패합니다. 재시도해도 실패하면 마지막 예측을 유지하고 다음 예약 실행을 기다립니다.
+- Spring 이 직접 만드는 코드 (`AgentForecastClient`). 응답에 쓸 수 있는 `code`(50자 이하 글자)가 없을 때 씁니다.
+
+  | 코드 | 언제 | 재시도 |
+  |---|---|---|
+  | `AI_SERVICE_UNAVAILABLE` | 연결 실패 · 시간 초과 · 그 밖의 호출 오류, `code` 없는 5xx | 함 |
+  | `AI_HTTP_<상태>` | `code` 없는 4xx (예: 프록시의 `AI_HTTP_413`). 401 은 본문을 읽지 못해 늘 `AI_HTTP_401` | 안 함 |
+  | `AI_FORECAST_INVALID_RESPONSE` | 200 인데 본문을 읽을 수 없음 | 안 함 |
+  | `AI_FORECAST_REQUEST_NOT_WRITABLE` | 요청을 JSON 으로 바꾸지 못함 (보내기 전) | 안 함 |
+  | `AI_SERVICE_NOT_CONFIGURED` | 주소 · 토큰 미설정 (부르지 않음) | 안 함 |

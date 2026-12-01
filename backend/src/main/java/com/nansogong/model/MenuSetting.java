@@ -15,7 +15,10 @@ import org.hibernate.annotations.UpdateTimestamp;
 import java.math.BigDecimal;
 import java.time.Instant;
 
-/** 매장별 메뉴 설정 (menu_setting 표, 매장당 한 행). 지금은 신메뉴 추천 판매가에 쓰는 목표 원가율만 있다 */
+/**
+ * 매장별 메뉴 설정 (menu_setting 표, 매장당 한 행). 추천 판매가에 쓰는 목표 원가율 %.
+ * 기본 목표 원가율(신메뉴 추천 · 그룹 값이 없을 때)과 그룹별 목표 원가율(#185 메뉴 개선 추천). 비어 있으면 위 단계 값을 쓴다
+ */
 @Entity
 @Table(name = "menu_setting")
 @Getter
@@ -30,8 +33,17 @@ public class MenuSetting {
     @Column(nullable = false, unique = true)
     private Long storeId;
 
-    @Column(nullable = false, precision = 5, scale = 2)
-    private BigDecimal targetCostRate;
+    @Column(precision = 5, scale = 2)
+    private BigDecimal targetCostRate;     // 비면 서버 기본값
+
+    @Column(precision = 5, scale = 2)
+    private BigDecimal drinkCostRate;      // 우유 없는 음료. 비면 기본 목표 원가율
+
+    @Column(precision = 5, scale = 2)
+    private BigDecimal milkDrinkCostRate;  // 우유 든 음료
+
+    @Column(precision = 5, scale = 2)
+    private BigDecimal dessertCostRate;    // 디저트
 
     @CreationTimestamp
     @Column(nullable = false, updatable = false)

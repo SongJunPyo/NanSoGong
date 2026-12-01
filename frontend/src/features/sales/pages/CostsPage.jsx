@@ -1,14 +1,15 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { AlertTriangle, CalendarDays, ChevronRight, Info, Plus, Sparkles, TrendingDown, TrendingUp, Users } from 'lucide-react'
+import { AlertTriangle, CalendarDays, ChevronRight, Info, Sparkles, TrendingDown, TrendingUp, Users } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Button, Card, H2, Pill } from '@/components/common/ui'
 import { Sheet } from '@/components/ui/sheet'
 import AiAnalysis from '@/components/common/AiAnalysis'
 import { useCostForecast, useCosts, useSalesAnalytics } from '@/features/sales/queries'
-import { amountOf, forecastMonthEnd, formatSalesDate, salesInsights } from '@/features/sales/analytics'
+import { forecastMonthEnd, formatSalesDate, salesInsights } from '@/features/sales/analytics'
 import SalesForecastChart from '@/features/sales/components/SalesForecastChart'
 import SalesTabs from '@/features/sales/components/SalesTabs'
+import SalesProfitSection from '@/features/sales/components/SalesProfitSection'
 import { won } from '@/lib/format'
 
 const HOURLY_WAGE = 10320 // 2026 최저시급 — 근무 시간 조정 절감액 추정용 (시연)
@@ -32,7 +33,8 @@ const PLAN_STEPS = [
 ]
 
 /**
- * 43 매출 분석 (UF-18) — 위에서부터 ① 예상 매출(예측 그래프 + AI 원인 분석 · 발주 추천으로 이동) ② 순이익(임대료 · 인건비 등 모두 뺀 값)
+ * 43 매출 분석 (UF-18) — 위에서부터 ① 예상 매출(예측 그래프 + AI 원인 분석 · 발주 추천으로 이동, 시연)
+ *   ② 예상 이익 · 원가율 · 비용 구성(실제 API: /sales/profit · /sales/costs, SalesProfitSection) ③ 확인이 필요한 거래(시연)
  *   AI 원인 분석 → (이어서) 매출에 따른 운영 제안: 팝업에서 4단계 분석을 보여 준 뒤 결과를 띄운다 (AiAnalysis)
  *   예측 · 분석 문장은 시연 자료로 계산한 값이다 (analytics.forecastMonthEnd · salesInsights)
  */
@@ -47,11 +49,6 @@ export default function CostsPage() {
   const model = useMemo(() => forecastMonthEnd(analytics.days, monthEndOf(analytics.availableTo)), [analytics])
   const revenue = model.total
   const range = `${formatSalesDate(model.actual[0].date)}–${formatSalesDate(model.actual.at(-1).date)}`
-  const costRate = costForecast.revenue ? costForecast.estimatedCost / costForecast.revenue : 0 // 레시피 기준 원가율
-  const materialCost = Math.round(revenue * costRate)
-  const costRows = costs.map((c) => ({ title: c.title, sub: c.sub, amount: amountOf(c.value) }))
-  const operating = costRows.reduce((sum, c) => sum + c.amount, 0)
-  const net = revenue - materialCost - operating
   const insight = useMemo(() => salesInsights({ days: analytics.days, comparisonDays: analytics.comparisonDays, costs, revenue }), [analytics, costs, revenue])
   const saving = HOURLY_WAGE * 4 * 4 // 약한 요일 오후 4시간 × 한 달 4번
   const goOrders = () => navigate('/orders#order-recommendation')
@@ -59,7 +56,7 @@ export default function CostsPage() {
   return (
     <Screen title="매출" back={false} tab wide compact>
       <SalesTabs />
-      <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-h2 font-bold text-ink">매출 분석</h2><p className="mt-1 text-label text-ink-sub">월말까지 매출을 예측하고, 원인과 할 일을 AI와 함께 살펴봐요.</p></div><span className="rounded-md bg-surface-muted px-2.5 py-1.5 text-caption font-bold text-ink-sub">시연 데이터</span></div>
+      <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-h2 font-bold text-ink">매출 분석</h2><p className="mt-1 text-label text-ink-sub">월말까지 매출을 예측하고, 원인과 할 일을 AI와 함께 살펴봐요.</p></div></div>
 
       {/* ① 예상 매출 */}
       <Card tone="line" gap="gap-4" pad="p-4 sm:p-6">
@@ -76,40 +73,24 @@ export default function CostsPage() {
         </div>
       </Card>
 
-      {/* ② 순이익 */}
-      <section aria-labelledby="net-profit" className="flex flex-col gap-4">
-        <div className="bg-hero flex flex-wrap items-center justify-between gap-4 rounded-hero px-5 py-5 text-white lg:px-6">
-          <div><h3 id="net-profit" className="text-caption text-[#d9ebfa]">{Number(analytics.availableTo.slice(5, 7))}월 예상 순이익</h3><p className="num mt-1 text-[28px] leading-tight font-bold lg:text-[32px]">{won(net)}<span className="ml-1 text-label">원</span></p></div>
-          <div className="rounded-input bg-white/15 px-4 py-3"><p className="text-caption text-white/80">순이익률</p><p className="num mt-1 text-xl font-bold">{revenue ? ((net / revenue) * 100).toFixed(1) : '—'}%</p></div>
-        </div>
-        <div className="grid items-start gap-4 xl:grid-cols-[1.4fr_1fr] lg:gap-6">
-          <Card tone="line" gap="gap-3" pad="p-4 sm:p-6">
-            <H2>순이익 계산</H2>
-            <dl className="divide-y divide-line">
-              <div className="flex items-center justify-between gap-3 py-3 first:pt-0"><dt className="text-body font-bold text-ink">예상 매출</dt><dd className="num text-body font-bold text-woori-deep">{won(revenue)}원</dd></div>
-              <div className="flex items-center justify-between gap-3 py-3"><dt><span className="text-body text-ink">− 재료 원가</span><span className="block text-caption text-ink-sub">레시피 기준 · 원가율 {(costRate * 100).toFixed(0)}%</span></dt><dd className="num text-body font-bold text-ink">{won(materialCost)}원</dd></div>
-              {costRows.map((c) => (
-                <div key={c.title} className="flex items-center justify-between gap-3 py-3"><dt><span className="text-body text-ink">− {c.title}</span><span className="block text-caption text-ink-sub">{c.sub}</span></dt><dd className="num text-body font-bold text-ink">{won(c.amount)}원</dd></div>
-              ))}
-            </dl>
-            <div className="flex items-center justify-between rounded-input bg-woori-tint p-4"><span className="text-label font-bold text-ink">= 예상 순이익</span><span className="num text-lg font-bold text-woori-deep">{won(net)}원</span></div>
-            <Button variant="outline" to="/sales/costs/new"><Plus size={17} className="mr-1" aria-hidden="true" />비용 추가</Button>
-          </Card>
-          <Card tone="amber" gap="gap-4" pad="p-4 sm:p-5">
-            <H2><span className="flex items-center gap-2"><AlertTriangle size={19} className="shrink-0 text-warning" aria-hidden="true" />확인이 필요한 거래 <span className="text-warning">{costForecast.reviews.length}건</span></span></H2>
-            <p className="text-caption text-ink-sub">분류와 중복 여부를 확인하면 순이익을 더 정확하게 볼 수 있어요.</p>
-            {costForecast.reviews.map((review) => (
-              <div key={review.id} className="rounded-input bg-white/75 p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-label font-bold text-ink">{review.title}</p><p className="num text-body font-bold text-warning">{won(review.amount)}원</p></div>
-                <p className="mt-1 text-caption text-ink-sub">{review.source}</p><p className="mt-2 text-caption font-medium text-warning">{review.reason}</p>
-              </div>
-            ))}
-            <Button variant="outline" to="/sales/costs/classify">분류 확인하기</Button>
-            <Link to={`/sales/costs/new?category=${encodeURIComponent('포장재')}`} className="inline-flex min-h-11 items-center gap-0.5 self-start rounded-lg px-1 text-label font-bold text-amber-800 hover:underline focus-visible:outline-2 focus-visible:outline-woori-blue">포장재 단가가 빠져 있어요 · 입력하기 <ChevronRight size={14} aria-hidden="true" /></Link>
-          </Card>
-        </div>
-      </section>
-      <p className="text-caption text-ink-sub">시연 자료로 계산한 예상치예요. 실제 금융 내역이나 확정 이익이 아니에요.</p>
+      {/* ② 예상 이익 · 원가율 · 비용 구성 (실제 API) */}
+      <SalesProfitSection />
+
+      {/* ③ 확인이 필요한 거래 — 금융 거래 분류 화면은 아직 시연 자료 */}
+      <Card tone="amber" gap="gap-4" pad="p-4 sm:p-5">
+        <H2><span className="flex items-center gap-2"><AlertTriangle size={19} className="shrink-0 text-warning" aria-hidden="true" />확인이 필요한 거래 <span className="text-warning">{costForecast.reviews.length}건</span></span></H2>
+        <div className="self-start"><Pill tone="gray">시연 데이터</Pill></div>
+        <p className="text-caption text-ink-sub">분류와 중복 여부를 확인하면 예상 이익을 더 정확하게 볼 수 있어요.</p>
+        {costForecast.reviews.map((review) => (
+          <div key={review.id} className="rounded-input bg-white/75 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-label font-bold text-ink">{review.title}</p><p className="num text-body font-bold text-warning">{won(review.amount)}원</p></div>
+            <p className="mt-1 text-caption text-ink-sub">{review.source}</p><p className="mt-2 text-caption font-medium text-warning">{review.reason}</p>
+          </div>
+        ))}
+        <Button variant="outline" to="/sales/costs/classify">분류 확인하기</Button>
+        <Link to="/sales/costs/new" className="inline-flex min-h-11 items-center gap-0.5 self-start rounded-lg px-1 text-label font-bold text-amber-800 hover:underline focus-visible:outline-2 focus-visible:outline-woori-blue">운영 비용 직접 추가하기 <ChevronRight size={14} aria-hidden="true" /></Link>
+      </Card>
+      <p className="text-caption text-ink-sub">예상 매출 · AI 분석 · 확인이 필요한 거래는 시연 자료예요. 예상 이익 · 비용 분석은 서버 계산값이며 확정 이익이 아니에요.</p>
 
       <Sheet open={Boolean(ai)} onOpenChange={(open) => { if (!open && !ai?.endsWith('-run')) setAi(null) }} title={ai?.startsWith('plan') ? '매출에 따른 운영 제안' : 'AI 매출 원인 분석'} description="시연 자료로 분석한 결과예요. 실제 변경은 사장님이 정해요.">
         {ai === 'cause-run' && <AiAnalysis title="AI가 매출 원인을 분석하고 있어요" steps={CAUSE_STEPS(range)} onDone={() => setAi('cause')} />}

@@ -21,6 +21,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -209,6 +210,17 @@ public class RecipeService {
                 .filter(menu -> menu.getSaleStatus() != MenuSaleStatus.INACTIVE && !menu.isDeleted())
                 .map(Menu::getId)
                 .toList();
+        return baseUsageOf(menuIds, at);
+    }
+
+    /**
+     * 메뉴 여러 개의 1개당 기본 사용량을 쿼리 한 번으로 (#206, 메뉴 개선 후보의 원가 일괄 계산).
+     * 메뉴마다 usageOf(menuId, List.of(), at) 를 부른 결과와 같다. 기본 레시피가 없는 메뉴는 빠진다. 매장 권한은 부르는 쪽이 확인한다.
+     *
+     * @return menuId(받은 순서) → (itemId → 관리 단위 사용량)
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, Map<Long, BigDecimal>> baseUsageOf(Collection<Long> menuIds, Instant at) {
         if (menuIds.isEmpty()) {
             return Map.of();
         }

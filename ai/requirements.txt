@@ -18,3 +18,7 @@ psycopg-pool~=3.3.3
 langgraph-checkpoint-postgres~=3.2.1   # 체크포인트 표 생성 · 올리기는 배포 명령 python -m app.db.migrate 가 한다
 # 추적 (app/tracing.py). 민감정보를 지우는 Client 를 직접 만든다. 실제 LangSmith 로 보내는 것은 아직 확인 전
 langsmith~=0.16.2
+# 수요 예측 LightGBM 예측기 (app/forecast/lightgbm_predictor.py · lgbm_core.py). 학습 환경(ml/requirements.txt)과 같은 범위로 맞춘다
+lightgbm~=4.6
+pandas~=2.3
+holidays~=0.109                  # 한국 공휴일 (학습과 같은 출처) — 날짜 피처

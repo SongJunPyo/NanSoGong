@@ -16,6 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * AI 작업 시작 (#82): ai_job 행을 만들고 Python 에 접수를 보낸다. 레시피 초안 · 쿠폰 · 발주 제안이 같이 쓴다.
@@ -50,6 +51,17 @@ public class AgentJobStartService {
 
     /** 시작 결과. created 가 false 면 이미 진행 중이던 작업이다 */
     public record Started(AgentJobResponse job, boolean created) {}
+
+    /**
+     * 같은 매장 · 작업 종류 · 업무 키로 진행 중인 작업 (없으면 빈 값). 시작 전 조건 검사보다 먼저 볼 때 쓴다
+     * (#188 리뷰: 메뉴 개선 추천이 도는 사이 후보에서 빠져도 다시 누르면 그 작업을 돌려준다). 발주 실행은 받지 않는다.
+     */
+    public Optional<AgentJobResponse> findActive(Long storeId, AgentJobType jobType, String workflowKey) {
+        if (jobType == AgentJobType.PURCHASE_EXECUTE) {
+            throw new IllegalArgumentException("발주 실행은 매장당 하나라 이 메서드로 찾지 않는다");
+        }
+        return tx.execute(s -> agentJobRepository.findActiveForUpdate(storeId, jobType, workflowKey).map(AgentJobResponse::from));
+    }
 
     /**
      * @param requestParams ai_job.request_params 에 남길 요청 내용 (화면에 주지 않는다)

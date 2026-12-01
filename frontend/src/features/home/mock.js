@@ -119,26 +119,3 @@ export const homeNotifications = [
     createdAt: '2026-11-25T10:05:00+09:00', to: '/receiving',
   },
 ]
-
-export const homeEvents = [
-  {
-    id: 'milk-delivery-19', type: 'delivery', title: '우유 입고',
-    startDate: '2026-11-19', endDate: '2026-11-19', description: '식재료 입고 예정',
-  },
-  {
-    id: 'latte-promotion-period', type: 'promotion', title: '라떼 세트 프로모션',
-    startDate: '2026-11-20', endDate: '2026-11-26', description: '진행 중인 프로모션 1건',
-  },
-  {
-    id: 'seongsu-festival', type: 'event', title: '성수 거리 축제',
-    startDate: '2026-11-22', endDate: '2026-11-23', description: '예상 수요 증가 +30%',
-  },
-  {
-    id: 'store-stock-check', type: 'custom', title: '주간 재고 점검',
-    startDate: '2026-11-24', endDate: '2026-11-24', description: '사장님 등록 일정 · 실제 재고 확인',
-  },
-  {
-    id: 'milk-delivery-25', type: 'delivery', title: '우유 10개 입고 예정',
-    startDate: '2026-11-25', endDate: '2026-11-25', description: '배송 도착 후 입고 수량을 확인해 주세요.',
-  },
-]

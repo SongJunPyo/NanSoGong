@@ -17,11 +17,11 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * 발주 · 입고 API 오류를 { code, message } 로 응답한다. code 는 상태별 공통 코드, message 는 서버 사유 문구 그대로.
+ * 발주 · 입고 · 거래처 API 오류를 { code, message } 로 응답한다. code 는 상태별 공통 코드, message 는 서버 사유 문구 그대로.
  * 공용 BusinessException · GlobalExceptionHandler 구현 전 임시. 생기면 그 계약으로 합치고 지운다 (재고 InventoryExceptionHandler 와 같은 규칙).
  */
 @Slf4j
-@RestControllerAdvice(assignableTypes = PurchaseOrderController.class)
+@RestControllerAdvice(assignableTypes = {PurchaseOrderController.class, PurchaseSupplierController.class})
 public class PurchaseExceptionHandler {
 
     private static final String INVALID_INPUT = "입력값을 확인해 주세요";
