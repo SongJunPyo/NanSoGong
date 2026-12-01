@@ -23,6 +23,7 @@ from app.graphs.recipe import (
     _plain,
     build_prompt,
     build_recipe_graph,
+    cut_at_sentence,
     menu_lines,
     new_menu_problems,
     sales_text,
@@ -262,15 +263,28 @@ def test_menu_lines_show_a_name_once_and_prefer_the_one_on_sale():
 
 def test_tidy_candidate_clears_unknown_category_and_cleans_keywords():
     draft = NEW_MENU_DRAFT.model_copy(
-        update={"category": "디저트", "keywords": [" 뱅쇼 ", "뱅쇼", "", "가" * 101, "a", "b", "c", "d", "e"]}
+        update={
+            "category": "디저트",
+            "keywords": [" 뱅쇼 ", "뱅쇼", "Latte", "latte", "바닐라 라떼", "바닐라라떼", "", "가" * 101, "a", "b", "c"],
+        }
     )
 
     tidy = tidy_candidate(draft, CONTRACT_CONTEXT)
 
     assert tidy.category is None                               # 매장 메뉴에 없는 분류
-    assert tidy.keywords == ["뱅쇼", "a", "b", "c", "d"]        # 공백 · 중복 · 빈 값 · 100자 초과 제거 뒤 5개까지
+    # 공백 · 중복(띄어쓰기 · 영문 대소문자만 다른 것 포함, 처음 것을 남김) · 빈 값 · 100자 초과 제거 뒤 5개까지
+    assert tidy.keywords == ["뱅쇼", "Latte", "바닐라 라떼", "a", "b"]
     assert tidy_candidate(draft.model_copy(update={"category": " 커 피"}), CONTRACT_CONTEXT).category == "커피"   # 매장 표기로
-    assert len(tidy_candidate(draft.model_copy(update={"reason": "가" * 600}), CONTRACT_CONTEXT).reason) == 500
+
+
+def test_long_reason_is_cut_at_the_last_sentence_end():
+    long = "가" * 300 + "입니다. " + "나" * 300 + "입니다."
+
+    assert cut_at_sentence(long, 500) == "가" * 300 + "입니다."   # 문장 중간에서 끊지 않는다
+    assert cut_at_sentence("가" * 600, 500) == "가" * 500          # 문장 끝이 없으면 길이에서 자른다
+    assert cut_at_sentence("짧은 이유", 500) == "짧은 이유"
+    tidy = tidy_candidate(NEW_MENU_DRAFT.model_copy(update={"reason": long}), CONTRACT_CONTEXT)
+    assert tidy.reason.endswith("입니다.") and len(tidy.reason) <= 500
 
 
 def test_blank_reason_is_a_format_error():

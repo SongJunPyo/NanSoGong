@@ -16,7 +16,7 @@
 - 신메뉴 모드 = 시작 값에 menu_name 이 없을 때. LLM 이 메뉴 이름까지 정하고, 수정 때 이름을 바꿀 수 있다
   (기존 메뉴와 이름이 겹치면 바꿔야 하므로). Spring 검증 뒤 이름 중복 · 새 재료 개수 · 매장 재료 사용을 Python 이 더 본다.
   계절 판단 기준 날짜는 load_context 에서 한 번 정해 수정 단계도 같은 날짜를 쓴다.
-  신메뉴 후보는 분류 · 추천 이유 · 검색어까지 낸다 (NewMenuDraft). 분류 · 검색어는 코드가 정리하고, 검증에는 이름 · 재료만 보낸다.
+  신메뉴 후보는 분류 · 추천 이유 · 검색어까지 낸다 (NewMenuDraft). 분류 · 검색어는 코드가 정리하고, 검증에는 레시피 초안 칸(이름 · 재료 · 설명)만 보낸다.
   검증을 통과하면 검색어로 트렌드를 조회해 근거(evidence)에 붙인다. 트렌드를 못 받아도 추천은 저장한다.
   근거의 숫자(판매 분석 · 트렌드 · 검증 결과)는 Spring 이 준 값을 그대로 옮긴다. LLM 이 만들지 않는다.
 """
@@ -176,20 +176,33 @@ def new_menu_evidence(state: RecipeState) -> dict[str, Any]:
     }
 
 
+def cut_at_sentence(text: str, limit: int) -> str:
+    """limit 자 안의 마지막 문장 끝(. ! ?)에서 자른다. 그 안에 문장 끝이 없으면 limit 자에서 자른다."""
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    end = max(head.rfind(mark) for mark in ".!?")
+    return head[: end + 1] if end > 0 else head
+
+
 def tidy_candidate(draft: NewMenuDraft, context: MenuSuggestContext) -> NewMenuDraft:
     """신메뉴 후보의 분류 · 검색어를 코드가 정리한다 (LLM 이 규칙을 어겨도 저장 · 트렌드 조회가 거절되지 않게).
 
     분류: 매장 메뉴에 실제 있는 분류가 아니면 비운다 (띄어쓰기 · 영문 대소문자만 다르면 매장의 표기로 바꾼다).
-    검색어: 앞뒤 공백 · 빈 값 · 너무 긴 값 · 중복을 빼고 MAX_KEYWORDS 개까지. 추천 이유: REASON_MAX_LENGTH 자에서 자른다.
+    검색어: 앞뒤 공백 · 빈 값 · 너무 긴 값 · 중복(띄어쓰기 · 영문 대소문자만 다른 것 포함)을 빼고 MAX_KEYWORDS 개까지.
+    추천 이유: REASON_MAX_LENGTH 자를 넘으면 그 안의 마지막 문장 끝에서 자른다 (화면에 문장 중간에서 끊긴 글이 보이지 않게).
     """
     categories = {_plain(m.category): m.category for m in context.menus if m.category}
-    keywords = [k.strip() for k in draft.keywords]
-    keywords = [k for k in dict.fromkeys(keywords) if 0 < len(k) <= KEYWORD_MAX_LENGTH][:MAX_KEYWORDS]
+    unique: dict[str, str] = {}                 # 비교용 이름 → 처음 나온 검색어
+    for k in (k.strip() for k in draft.keywords):
+        if 0 < len(k) <= KEYWORD_MAX_LENGTH:
+            unique.setdefault(_plain(k), k)
+    keywords = list(unique.values())[:MAX_KEYWORDS]
     return draft.model_copy(
         update={
             "category": categories.get(_plain(draft.category or "")),
             "keywords": keywords,
-            "reason": draft.reason[:REASON_MAX_LENGTH],
+            "reason": cut_at_sentence(draft.reason, REASON_MAX_LENGTH),
         }
     )
 
@@ -354,7 +367,7 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         return {**write_draft(state), "revisions": 0}
 
     def validate(state: RecipeState) -> dict:
-        draft = RecipeDraft.model_validate(state["draft"])     # 신메뉴의 분류 · 이유 · 검색어는 여기서 빠진다 (검증에는 이름 · 재료만 보낸다)
+        draft = RecipeDraft.model_validate(state["draft"])     # 신메뉴의 분류 · 이유 · 검색어는 여기서 빠진다 (검증에는 이름 · 재료 · 설명만 보낸다)
         validation = spring.validate_recipe(state["job_id"], draft)
         if state.get("menu_name") is None:
             problems = new_menu_problems(draft, validation, RecipeContext.model_validate(state["context"]))
