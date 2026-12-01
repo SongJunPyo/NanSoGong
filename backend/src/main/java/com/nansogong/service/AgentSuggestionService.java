@@ -167,6 +167,8 @@ public class AgentSuggestionService {
         if (!job.getWorkflowKey().equals(request.workflowKey())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "작업의 업무 키와 다릅니다");
         }
+        SuggestionStatus status = request.status() == null ? SuggestionStatus.PENDING : request.status();
+        checkSaveStatus(job.getJobType(), status, request);
         if (job.getJobType() == AgentJobType.NEW_MENU_SUGGEST) {
             // 새 재료 개수 · 매장 품목 사용 · 기존 메뉴 이름 중복 (#133). Python 이 먼저 고치고, 여기는 마지막 안전장치
             recipeDraftService.checkNewMenuSuggestion(job.getRequestedByMemberId(), job.getStoreId(), request.payload());
@@ -187,8 +189,42 @@ public class AgentSuggestionService {
                 expected, DEFAULT_PRIORITY, request.title(), request.summary(),
                 request.payload(), request.evidence(), request.generationContext(),
                 LocalDate.now(KST), request.langsmithTraceId()));
+        if (status == SuggestionStatus.NEEDS_FIX) {
+            suggestion.markNeedsFix();
+        }
         job.linkSuggestion(suggestion.getId());
         return new AgentSuggestionSavedResponse(suggestion.getId(), suggestion.getVersion());
+    }
+
+    /**
+     * 저장 상태 확인 (#151). PENDING(기본) · NEEDS_FIX 만 받는다.
+     * NEEDS_FIX 는 쿠폰 제안 보류만: evidence.stage 가 PRECHECK(조건 없음 → payload 비어 있음) 또는 VALIDATION 이어야 한다
+     */
+    private static void checkSaveStatus(AgentJobType jobType, SuggestionStatus status, AgentSuggestionSaveRequest request) {
+        if (status != SuggestionStatus.PENDING && status != SuggestionStatus.NEEDS_FIX) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "저장 상태는 PENDING · NEEDS_FIX 만 보낼 수 있습니다: " + status);
+        }
+        if (status != SuggestionStatus.NEEDS_FIX) {
+            return;
+        }
+        if (jobType != AgentJobType.COUPON_SUGGEST) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "보완 필요(NEEDS_FIX) 저장은 쿠폰 제안만 할 수 있습니다: " + jobType);
+        }
+        Object stage = request.evidence().get("stage");
+        if (!"PRECHECK".equals(stage) && !"VALIDATION".equals(stage)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "보완 필요 제안은 evidence.stage 가 PRECHECK · VALIDATION 이어야 합니다");
+        }
+        if ("PRECHECK".equals(stage) && !request.payload().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "사전 점검 보류는 조건이 없어 payload 가 비어 있어야 합니다");
+        }
+    }
+
+    /** 이 유형에서 가장 최근에 결정된(승인 · 반려) 제안 번호. 없으면 빈 값 (쿠폰 제안 업무 키, #151). 매장 권한은 부르는 쪽이 확인한다 */
+    @Transactional(readOnly = true)
+    public Optional<Long> latestDecidedId(Long storeId, SuggestionType type) {
+        return suggestionRepository.findFirstByStoreIdAndSuggestionTypeAndStatusInOrderByIdDesc(storeId, type,
+                        EnumSet.of(SuggestionStatus.APPROVED, SuggestionStatus.REJECTED))
+                .map(Suggestion::getId);
     }
 
     /**
