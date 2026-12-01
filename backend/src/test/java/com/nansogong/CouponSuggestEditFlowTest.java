@@ -1,5 +1,7 @@
 package com.nansogong;
 
+import com.nansogong.model.AgentJob;
+import com.nansogong.model.AgentJobType;
 import com.nansogong.model.InventoryItem;
 import com.nansogong.model.ItemCost;
 import com.nansogong.model.ItemCostSource;
@@ -14,6 +16,7 @@ import com.nansogong.model.RecipeSource;
 import com.nansogong.model.Store;
 import com.nansogong.model.Suggestion;
 import com.nansogong.model.SuggestionType;
+import com.nansogong.repository.AgentJobRepository;
 import com.nansogong.repository.InventoryItemRepository;
 import com.nansogong.repository.ItemCostRepository;
 import com.nansogong.repository.MemberRepository;
@@ -35,6 +38,7 @@ import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -69,6 +73,7 @@ class CouponSuggestEditFlowTest {
     @Autowired ItemCostRepository costs;
     @Autowired RecipeItemRepository recipes;
     @Autowired SuggestionRepository suggestions;
+    @Autowired AgentJobRepository jobs;
     @Autowired JdbcTemplate jdbc;
 
     MockMvc mvc;
@@ -120,6 +125,33 @@ class CouponSuggestEditFlowTest {
         edit(base, condition("라떼 500원", "500"), null).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("PENDING"))
                 .andExpect(jsonPath("$.changeReason").doesNotExist());
+    }
+
+    @Test
+    void 사장님이_보류한_추천안도_고칠_수_있다() throws Exception {
+        // 보류는 결정이 아니다 (#192): 고치면 새 검토 대기 버전, 보류 버전은 대체됨
+        Long held = suggestion("coupon:store:" + storeId + ":0", 1, "ON_HOLD", Map.of());
+        edit(held, condition("라떼 500원", "500"), "보류했다가 할인 조정").andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.parentSuggestionId").value(held));
+        owner(held).andExpect(jsonPath("$.status").value("SUPERSEDED"));
+    }
+
+    @Test
+    void 같은_업무로_AI_재추천이_도는_중이면_고칠_수_없다() throws Exception {
+        String key = "coupon:store:" + storeId + ":0";
+        Long base = suggestion(key, 1, "PENDING", Map.of());
+        Long job = jobs.save(AgentJob.create(storeId, memberId, AgentJobType.COUPON_SUGGEST, key, Map.of(),
+                Instant.now().plus(Duration.ofMinutes(10)))).getId();
+        edit(base, condition("라떼 500원", "500"), null).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("AI 가 다시 추천하는 중이에요. 끝난 뒤 고쳐 주세요"));
+        assertThat(versions()).isEqualTo(1);
+
+        // 작업이 끝나면 다시 고칠 수 있다. 다른 업무 키의 작업은 상관없다
+        jdbc.update("UPDATE ai_job SET status = 'FAILED', error_code = 'TEST', finished_at = now() WHERE ai_job_id = ?", job);
+        jobs.save(AgentJob.create(storeId, memberId, AgentJobType.COUPON_SUGGEST, "coupon:store:" + storeId + ":999", Map.of(),
+                Instant.now().plus(Duration.ofMinutes(10))));
+        edit(base, condition("라떼 500원", "500"), null).andExpect(status().isCreated());
     }
 
     @Test
