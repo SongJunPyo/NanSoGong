@@ -114,7 +114,7 @@ POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통�
 
 | 표.칸 | 타입 · 값 | 담는 것 |
 |---|---|---|
-| `item.purchase_config` | JSONB | 기본 거래처 구매 설정: 기본 상품 코드 · URL, 옵션, 관리 단위당 최대 가격, 허용 가격 상승률, 대체 허용 브랜드 · 규격 · 보관 방식. 키 · 검증은 [domain.md 거래처 · 품목 구매 설정](domain.md#거래처--품목-구매-설정) 7 |
+| `item.purchase_config` | JSONB | 기본 거래처 구매 설정: 기본 상품 코드 · URL, 옵션, 쇼핑몰 검색어, 관리 단위당 최대 가격, 허용 가격 상승률, 대체 허용 브랜드 · 규격 · 보관 방식. 키 · 검증은 [domain.md 거래처 · 품목 구매 설정](domain.md#거래처--품목-구매-설정) 7 |
 | `supplier.order_channel` | `API` · `BROWSER` · `MANUAL` (기본 `MANUAL`) | 거래처 주문 방식 |
 | `purchase_order.order_method` | `BROWSER` 포함 | 주문 방식 |
 | `purchase_order.payment_status` | `PENDING` · `PAID` · `FAILED` · `UNKNOWN` · `NOT_REQUIRED` (기본 `PENDING`) | 주문 상태(`status`)와 별개인 결제 상태 |
