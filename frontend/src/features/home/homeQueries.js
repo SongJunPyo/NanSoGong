@@ -11,12 +11,13 @@ export function homeQueryOptions(api, scope, kind, params = {}) {
   }
 }
 
-/** 달·반경 변경, 포커스/재연결만으로 외부 API를 호출하지 않는다. 새로고침 버튼이 refetch한다. */
+/** 첫 진입·새 조건은 자동 조회한다. 같은 조건의 캐시는 즉시 표시하고 5분간 재사용한다. */
 export function homeCalendarQueryOptions(api, scope, params) {
   return {
     ...homeQueryOptions({ getHomeCalendar: api.getHomeCalendarMonth }, scope, 'calendar', params),
-    enabled: false,
-    refetchOnMount: false,
+    staleTime: 5 * 60_000,
+    gcTime: 30 * 60_000,
+    refetchOnMount: true,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   }

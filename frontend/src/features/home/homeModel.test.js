@@ -64,7 +64,8 @@ test('개 단위의 소수는 카드·상세에 정수 근삿값으로 표시하
   assert.equal(card.headline, '28개 남음 · 발주 검토 기준 약 38개')
   assert.equal(card.facts.find((fact) => fact.label === '발주 검토 기준').value, '약 38개')
   assert.deepEqual(item, original)
-  for (const [value, expected] of [[116.743, '약 117개'], [0, '0개'], [0.1, '1개 미만'], [-0.1, '0개 미만'], [-1.8, '약 -2개'], [1000, '1,000개']]) {
+  assert.equal(homeInventoryCard({ ...item, status: 'CHECK_NEEDED', estimatedQty: -0.1 }).headline, '재고 기록을 확인해 주세요.')
+  for (const [value, expected] of [[116.743, '약 117개'], [0, '0개'], [0.1, '1개 미만'], [-0.1, '기록 확인 필요'], [-1.8, '약 -2개'], [1000, '1,000개']]) {
     assert.equal(homeInventoryCard({ ...item, estimatedQty: value }).facts[0].value, expected)
   }
 })

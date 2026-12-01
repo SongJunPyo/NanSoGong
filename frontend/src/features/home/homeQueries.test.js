@@ -52,21 +52,61 @@ test('조회→매장 전환→늦은 이전 응답→서버 오류→재시도 
   } finally { unsubscribe(); client.clear() }
 })
 
-test('캘린더는 마운트/월/반경/포커스 변경으로 호출하지 않고 새로고침에서만 조회한다', async () => {
+test('캘린더는 첫 진입·새 달을 자동 조회하고 같은 조건의 캐시를 화면 복귀 시 즉시 재사용한다', async () => {
   const { homeCalendarQueryOptions } = await import('./homeQueries.js')
   const calls = []
-  const api = { getHomeCalendarMonth: async (storeId, params) => { calls.push({ storeId, params });return { entries: { content: [] } } } }
+  const api = { getHomeCalendarMonth: async (storeId, params) => { calls.push({ storeId, params });return { storeId, month: params.month, entries: { content: [] } } } }
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } })
   const options = (month, radiusMeters) => homeCalendarQueryOptions(api, scope, { year: 2026, month, radiusMeters })
-  const observer = new QueryObserver(client, options(12, 1000))
-  const unsubscribe = observer.subscribe(() => {})
+  let observer = new QueryObserver(client, options(12, 1000))
+  let unsubscribe = observer.subscribe(() => {})
   try {
-    await settle();assert.equal(calls.length, 0)
-    observer.setOptions(options(8, 500));await settle();assert.equal(calls.length, 0)
-    await client.invalidateQueries({ queryKey: ['home', 'calendar'] });assert.equal(calls.length, 0)
-    await observer.refetch();assert.equal(calls.length, 1)
-    assert.equal(calls[0].params.month, 8);assert.equal(calls[0].params.radiusMeters, 500)
+    await settle();assert.equal(calls.length, 1)
+    assert.equal(observer.getCurrentResult().data.month, 12)
+    unsubscribe()
+    observer = new QueryObserver(client, options(12, 1000))
+    assert.equal(observer.getCurrentResult().data.month, 12)
+    unsubscribe = observer.subscribe(() => {})
+    await settle();assert.equal(calls.length, 1)
+    observer.setOptions(options(8, 1000))
+    assert.equal(observer.getCurrentResult().data, undefined)
+    await settle();assert.equal(calls.length, 2)
+    assert.equal(observer.getCurrentResult().data.month, 8)
+    observer.setOptions(options(12, 1000))
+    assert.equal(observer.getCurrentResult().data.month, 12)
+    await settle();assert.equal(calls.length, 2)
+    await observer.refetch();assert.equal(calls.length, 3)
+    assert.ok(calls.every((call) => call.params.radiusMeters === 1000))
+    assert.equal(options(12, 1000).staleTime, 5 * 60_000)
     assert.equal(options(8, 500).refetchOnWindowFocus, false)
     assert.equal(options(8, 500).refetchOnReconnect, false)
+  } finally { unsubscribe();client.clear() }
+})
+
+test('오래된 달력 캐시는 자동 갱신 중·실패 후에도 유지하고 다른 매장에는 재사용하지 않는다', async () => {
+  const { homeCalendarQueryOptions } = await import('./homeQueries.js')
+  const failure = new Error('일정 서버 점검 중이에요.')
+  let fail = true
+  const api = { getHomeCalendarMonth: async (storeId) => { if (fail) throw failure;return { storeId, entries: { content: [] } } } }
+  const params = { year: 2026, month: 12, radiusMeters: 1000 }
+  const options = (s = scope) => homeCalendarQueryOptions(api, s, params)
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } })
+  const cached = { storeId: 7, entries: { content: [{ id: 'christmas' }] } }
+  client.setQueryData(options().queryKey, cached, { updatedAt: Date.now() - 6 * 60_000 })
+  const observer = new QueryObserver(client, options())
+  const unsubscribe = observer.subscribe(() => {})
+  try {
+    assert.deepEqual(observer.getCurrentResult().data, cached)
+    assert.equal(observer.getCurrentResult().isFetching, true)
+    await settle()
+    assert.equal(observer.getCurrentResult().error, failure)
+    assert.deepEqual(observer.getCurrentResult().data, cached)
+    fail = false
+    await observer.refetch()
+    assert.equal(observer.getCurrentResult().isSuccess, true)
+    observer.setOptions(options({ ...scope, storeId: 8 }))
+    assert.equal(observer.getCurrentResult().data, undefined)
+    await settle();assert.equal(observer.getCurrentResult().data.storeId, 8)
+    assert.equal(options({ ...scope, storeId: null }).enabled, false)
   } finally { unsubscribe();client.clear() }
 })

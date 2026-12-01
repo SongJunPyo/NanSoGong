@@ -71,7 +71,7 @@ const stockQuantity = (value, unit) => {
   if (unit !== 'EA') return `${quantity}${({ G: 'g', ML: 'ml' })[unit] ?? unit}`
   // 작은 양·음수를 반올림해 재고 0으로 보이지 않게 한다. 실제 계산·부족 판정은 서버 값을 따른다.
   if (quantity > 0 && quantity < 1) return '1개 미만'
-  if (quantity < 0 && quantity > -1) return '0개 미만'
+  if (quantity < 0 && quantity > -1) return '기록 확인 필요'
   return `${Number.isInteger(quantity) ? '' : '약 '}${quantity.toLocaleString('ko-KR', { maximumFractionDigits: 0 })}개`
 }
 
@@ -87,7 +87,7 @@ export function homeInventoryCard(item) {
     title,
     severity: task?.severity ?? 'normal',
     tag: task?.tag ?? '확인',
-    headline: item.estimatedQty == null ? '수량을 확인할 수 없어요.' : `${stockQuantity(item.estimatedQty, item.unit)} 남음${item.reorderPoint != null ? ` · 발주 검토 기준 ${stockQuantity(item.reorderPoint, item.unit)}` : ''}`,
+    headline: item.estimatedQty == null ? '수량을 확인할 수 없어요.' : Number(item.estimatedQty) < 0 ? '재고 기록을 확인해 주세요.' : `${stockQuantity(item.estimatedQty, item.unit)} 남음${item.reorderPoint != null ? ` · 발주 검토 기준 ${stockQuantity(item.reorderPoint, item.unit)}` : ''}`,
     description: task?.description,
     facts: [
       { label: '추정 재고', value: stockQuantity(item.estimatedQty, item.unit), warn: item.status === 'SHORTAGE' },

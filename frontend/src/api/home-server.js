@@ -8,7 +8,7 @@ export function createHomeApi(request) {
     getHomeOverview: (storeId, { signal } = {}) => request(path(storeId), { signal }),
     getHomeBriefing: (storeId, { inventoryPage = 0, inventorySize = 5, receivingPage = 0, receivingSize = 5, signal } = {}) =>
       request(`${path(storeId)}/briefing?${new URLSearchParams({ inventoryPage, inventorySize, receivingPage, receivingSize })}`, { signal }),
-    getHomeCalendar: (storeId, { year, month, radiusMeters = 3000, page = 0, size = 100, signal } = {}) =>
+    getHomeCalendar: (storeId, { year, month, radiusMeters = 1000, page = 0, size = 100, signal } = {}) =>
       request(`${path(storeId)}/calendar?${new URLSearchParams({ year, month, radiusMeters, page, size })}`, { signal }),
   }
   return {

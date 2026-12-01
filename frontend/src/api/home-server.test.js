@@ -13,7 +13,7 @@ test('홈 GET 3개는 선택 매장·독립 페이지·월·반경·AbortSignal�
   const briefing = new URL(calls[1].path, 'http://localhost').searchParams
   assert.deepEqual(Object.fromEntries(briefing), { inventoryPage: '2', inventorySize: '5', receivingPage: '0', receivingSize: '10' })
   const calendar = new URL(calls[2].path, 'http://localhost').searchParams
-  assert.deepEqual(Object.fromEntries(calendar), { year: '2026', month: '12', radiusMeters: '3000', page: '1', size: '100' })
+  assert.deepEqual(Object.fromEntries(calendar), { year: '2026', month: '12', radiusMeters: '1000', page: '1', size: '100' })
   assert.ok(calls.every((call) => call.options.signal === signal && !call.options.body && !call.options.method))
 })
 

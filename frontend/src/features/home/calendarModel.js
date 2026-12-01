@@ -23,5 +23,3 @@ export function calendarDaySummary(events) {
     deliveryCount: events.filter((event) => event.type === 'DELIVERY').length,
   }
 }
-
-export const calendarRequestKey = ({ year, month, radiusMeters }) => `${year}-${month}:${radiusMeters}`

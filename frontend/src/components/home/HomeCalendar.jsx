@@ -7,7 +7,7 @@ import { getCalendarDays, getHomeEventsForDate, shiftCalendarMonth } from '@/uti
 import { formatCalendarDate, formatCalendarMonth, todayDateKey } from '@/utils/format'
 import { useHomeCalendar, useHomeStore, useLocalHomeEvents } from '@/features/home/queries'
 import { calendarEvents, calendarNotices, HOME_CALENDAR_TYPES, HOME_SOURCES, homeTimestamp } from '@/features/home/homeModel'
-import { calendarDaySummary, calendarRequestKey, EVENT_DURATIONS, eventDuration, filterCalendarEvents } from '@/features/home/calendarModel'
+import { calendarDaySummary, EVENT_DURATIONS, eventDuration, filterCalendarEvents } from '@/features/home/calendarModel'
 import HomeCalendarEventForm from './HomeCalendarEventForm'
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토']
@@ -17,33 +17,30 @@ const shiftDay = (key, offset) => {
   return date.toISOString().slice(0, 10)
 }
 
-/** 달 선택과 서버 조회를 분리한다. 주변 행사는 매장 반경 1km로 고정한다. 날짜 팝업의 직접 일정은 기존처럼 임시 보관한다. */
+/** 선택한 달을 자동 조회하고 같은 조건의 캐시는 즉시 표시한다. 주변 행사는 매장 반경 1km로 고정한다. */
 export default function HomeCalendar() {
   const today = todayDateKey()
   const [month, setMonth] = useState(() => `${today.slice(0, 7)}-01`)
   const [duration, setDuration] = useState('ALL')
   const [selected, setSelected] = useState(today)
   const [popupOpen, setPopupOpen] = useState(false)
-  const [requestedFor, setRequestedFor] = useState(null)
   const [feedback, setFeedback] = useState('')
   const requestSequence = useRef(0)
   const [year, monthNumber] = month.split('-').map(Number)
   const params = { year, month: monthNumber, radiusMeters: 1000 }
-  const requestKey = calendarRequestKey(params)
   const query = useHomeCalendar(params)
   const local = useLocalHomeEvents()
   const store = useHomeStore()
-  const requested = requestedFor === requestKey
-  const fetching = requested && query.isFetching
-  const failed = requested && query.isError
-  const data = requested && !failed ? query.data : null
+  const fetching = query.isFetching
+  const failed = query.isError
+  const data = query.data ?? null
+  const feedbackText = failed ? `일정을 불러오지 못했어요. ${query.error.message}${data ? ' 마지막으로 받은 일정을 표시해요.' : ''}` : feedback
   const remoteEvents = calendarEvents(data)
   const events = filterCalendarEvents([...remoteEvents, ...(local.data ?? [])], duration)
   const notices = calendarNotices(data)
 
   const resetRequest = () => {
     requestSequence.current += 1
-    setRequestedFor(null)
     setFeedback('')
   }
   const changeMonth = (next) => {
@@ -61,17 +58,16 @@ export default function HomeCalendar() {
   const refresh = async () => {
     if (query.isFetching) return
     const sequence = ++requestSequence.current
-    setRequestedFor(requestKey)
     setFeedback('')
     const result = await query.refetch()
     if (sequence !== requestSequence.current) return
     setFeedback(result.isError ? `새로고침하지 못했어요. ${result.error.message}`
       : result.data.complete ? '새로고침 완료 · 선택한 달의 일정을 불러왔어요.' : '새로고침 완료 · 일부 출처는 확인하지 못했어요.')
   }
-  const emptyText = fetching ? '일정을 새로고침하고 있어요.'
-    : !requested ? '공공 일정을 확인하려면 새로고침을 눌러 주세요.'
-      : failed ? query.error.message
-        : data?.complete === false ? '현재 받은 일정에는 없어요. 누락된 일정이 있을 수 있어요.'
+  const emptyText = failed ? feedbackText
+    : fetching && !data ? '일정을 불러오고 있어요.'
+      : !data ? '일정을 아직 받지 못했어요.'
+        : data.complete === false ? '현재 받은 일정에는 없어요. 누락된 일정이 있을 수 있어요.'
           : duration === 'ALL' ? '조회된 일정이 없어요.' : '선택한 기간 분류에 해당하는 일정이 없어요.'
   const showToday = () => { moveDay(today); setPopupOpen(true) }
   const todayEvents = getHomeEventsForDate(events, today)
@@ -84,7 +80,7 @@ export default function HomeCalendar() {
           <RefreshCw size={15} aria-hidden="true" className={fetching ? 'animate-spin' : ''} />{fetching ? '새로고침 중' : '새로고침'}
         </button>
       </div>
-      <p className="mb-2 text-caption text-ink-sub">확인할 달을 선택한 뒤 오른쪽 위 <strong>새로고침</strong>을 눌러 일정을 확인해 주세요.</p>
+      <p className="mb-2 text-caption text-ink-sub">선택한 달의 일정이 자동으로 표시돼요. 최신 내용을 확인하려면 <strong>새로고침</strong>을 눌러 주세요.</p>
       <div className="mb-2 flex flex-wrap gap-x-3 gap-y-1 text-caption text-ink-sub">
         {Object.entries(HOME_CALENDAR_TYPES).map(([key, type]) => <span key={key} className="inline-flex items-center gap-1"><span aria-hidden="true" className={`size-2 rounded-full ${type.dot}`} />{type.label}</span>)}
       </div>
@@ -101,9 +97,8 @@ export default function HomeCalendar() {
         <h3 aria-live="polite" className="text-label font-bold text-ink">{formatCalendarMonth(month)}</h3>
         <div className="flex justify-end"><button type="button" onClick={() => moveDay(today)} className="min-h-11 px-2 text-caption font-bold text-woori-deep">오늘</button><button type="button" aria-label="다음 달" onClick={() => moveMonth(1)} className="flex size-11 items-center justify-center rounded-lg hover:bg-surface-muted"><ChevronRight size={18} /></button></div>
       </div>
-      {fetching && <p role="status" className="mb-2 flex items-center gap-2 rounded-input bg-woori-tint p-3 text-label font-medium text-woori-deep"><LoaderCircle size={18} className="shrink-0 animate-spin" />일정을 새로고침하고 있어요.</p>}
-      {!fetching && feedback && <p role={failed ? 'alert' : 'status'} className={`mb-2 rounded-input p-3 text-caption ${failed ? 'bg-danger-bg text-danger' : 'bg-woori-tint text-woori-deep'}`}>{feedback}</p>}
-      {!requested && <p className="mb-2 text-caption text-ink-sub">이 달의 공공 일정은 아직 조회하지 않았어요. 직접 등록한 일정은 계속 볼 수 있어요.</p>}
+      {fetching && <p role="status" className="mb-2 flex items-center gap-2 rounded-input bg-woori-tint p-3 text-label font-medium text-woori-deep"><LoaderCircle size={18} className="shrink-0 animate-spin" />일정을 불러오고 있어요.</p>}
+      {!fetching && feedbackText && <p role={failed ? 'alert' : 'status'} className={`mb-2 rounded-input p-3 text-caption ${failed ? 'bg-danger-bg text-danger' : 'bg-woori-tint text-woori-deep'}`}>{feedbackText}</p>}
       {notices.length > 0 && <ul className="mb-2 rounded-input bg-warning-bg p-3 text-caption text-amber-800">{notices.map((notice) => <li key={notice}>{notice}</li>)}</ul>}
       <div className="grid grid-cols-7" aria-hidden="true">{WEEKDAYS.map((day, index) => <span key={day} className={`pb-1 text-center text-caption ${index === 0 ? 'text-danger' : 'text-ink-sub'}`}>{day}</span>)}</div>
       <div role="group" aria-label={formatCalendarMonth(month)} className="grid grid-cols-7 gap-0.5">
@@ -113,7 +108,7 @@ export default function HomeCalendar() {
           const summary = calendarDaySummary(dayEvents)
           const holiday = summary.holidays.length > 0
           const hint = summary.holidays.map((event) => event.title).join(' · ')
-          return <button key={date} type="button" disabled={!inMonth} aria-current={date === today ? 'date' : undefined} aria-label={`${date.replaceAll('-', ' ')}, ${hint ? `${hint}, ` : ''}${requested ? `받은 일정 ${dayEvents.length}건` : '공공 일정 조회 전'}`} onClick={() => { setSelected(date); setPopupOpen(true) }} className={`flex min-h-16 min-w-0 flex-col items-center gap-0.5 rounded-lg py-1 text-[13px] hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-woori-blue md:min-h-20 ${date === today ? 'bg-woori-tint ring-1 ring-inset ring-woori-blue' : ''} ${!inMonth ? 'text-ink-mute/50' : holiday ? 'font-bold text-danger' : 'text-ink'}`}>
+          return <button key={date} type="button" disabled={!inMonth} aria-current={date === today ? 'date' : undefined} aria-label={`${date.replaceAll('-', ' ')}, ${hint ? `${hint}, ` : ''}${data ? `받은 일정 ${dayEvents.length}건` : fetching ? '일정 조회 중' : '일정 미확보'}`} onClick={() => { setSelected(date); setPopupOpen(true) }} className={`flex min-h-16 min-w-0 flex-col items-center gap-0.5 rounded-lg py-1 text-[13px] hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-woori-blue md:min-h-20 ${date === today ? 'bg-woori-tint ring-1 ring-inset ring-woori-blue' : ''} ${!inMonth ? 'text-ink-mute/50' : holiday ? 'font-bold text-danger' : 'text-ink'}`}>
             {Number(date.slice(8))}
             {holiday && <span className="w-full truncate px-0.5 text-[10px] font-bold text-danger" title={hint}>{hint}</span>}
             {summary.eventCount > 0 && <span className="text-[10px] text-amber-800">행사 {summary.eventCount}</span>}
@@ -123,11 +118,11 @@ export default function HomeCalendar() {
         })}
       </div>
       <button type="button" onClick={showToday} className="mt-3 flex min-h-12 items-center gap-2 border-t border-line px-1 pt-2 text-label font-bold text-ink">
-        오늘 일정 보기{requested && month.slice(0, 7) === today.slice(0, 7) ? ` · 확인된 ${todayEvents.length}건` : ''}<ChevronRight size={17} className="ml-auto text-woori-deep" />
+        오늘 일정 보기{data && month.slice(0, 7) === today.slice(0, 7) ? ` · 확인된 ${todayEvents.length}건` : ''}<ChevronRight size={17} className="ml-auto text-woori-deep" />
       </button>
       {data && <details className="mt-2 text-[11px] text-ink-sub"><summary className="cursor-pointer py-2">조회 출처·기준 시각</summary>{data.sources.filter((source) => source.available).map((source) => <p key={source.source}>{HOME_SOURCES[source.source] ?? source.source} · {source.mock ? '시연 · ' : ''}{homeTimestamp(source.fetchedAt)}</p>)}</details>}
       <Dialog.Root open={popupOpen} onOpenChange={setPopupOpen}>
-        <DayPopup key={popupOpen ? selected : 'closed'} date={selected} events={getHomeEventsForDate(events, selected)} emptyText={emptyText} notices={notices} onMove={moveDay} onRefresh={refresh} fetching={fetching} feedback={feedback} failed={failed} />
+        <DayPopup key={popupOpen ? selected : 'closed'} date={selected} events={getHomeEventsForDate(events, selected)} emptyText={emptyText} notices={notices} onMove={moveDay} onRefresh={refresh} fetching={fetching} feedback={feedbackText} failed={failed} />
       </Dialog.Root>
     </section>
   )
