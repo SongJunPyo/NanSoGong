@@ -1,15 +1,16 @@
 import { useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { AlertTriangle, CalendarDays, ChevronRight, Info, Sparkles, TrendingDown, TrendingUp, Users } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { CalendarDays, Info, Sparkles, TrendingDown, TrendingUp, Users } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Button, Card, H2, Pill } from '@/components/common/ui'
 import { Sheet } from '@/components/ui/sheet'
 import AiAnalysis from '@/components/common/AiAnalysis'
-import { useCostForecast, useCosts, useSalesAnalytics } from '@/features/sales/queries'
+import { useCosts, useSalesAnalytics } from '@/features/sales/queries'
 import { forecastMonthEnd, formatSalesDate, salesInsights } from '@/features/sales/analytics'
 import SalesForecastChart from '@/features/sales/components/SalesForecastChart'
 import SalesTabs from '@/features/sales/components/SalesTabs'
 import SalesProfitSection from '@/features/sales/components/SalesProfitSection'
+import ExpenseReviewSummary from '@/features/sales/components/ExpenseReviewSummary'
 import { won } from '@/lib/format'
 
 const HOURLY_WAGE = 10320 // 2026 최저시급 — 근무 시간 조정 절감액 추정용 (시연)
@@ -34,14 +35,13 @@ const PLAN_STEPS = [
 
 /**
  * 43 매출 분석 (UF-18) — 위에서부터 ① 예상 매출(예측 그래프 + AI 원인 분석 · 발주 추천으로 이동, 시연)
- *   ② 예상 이익 · 원가율 · 비용 구성(실제 API: /sales/profit · /sales/costs, SalesProfitSection) ③ 확인이 필요한 거래(시연)
+ *   ② 예상 이익 · 원가율 · 비용 구성(실제 API: /sales/profit · /sales/costs, SalesProfitSection) ③ 거래 분류 · 중복 확인(실제 API)
  *   AI 원인 분석 → (이어서) 매출에 따른 운영 제안: 팝업에서 4단계 분석을 보여 준 뒤 결과를 띄운다 (AiAnalysis)
  *   예측 · 분석 문장은 시연 자료로 계산한 값이다 (analytics.forecastMonthEnd · salesInsights)
  */
 export default function CostsPage() {
   const navigate = useNavigate()
   const { data: costs } = useCosts()
-  const { data: costForecast } = useCostForecast()
   const { data: analytics } = useSalesAnalytics()
   // null | 'cause-run' | 'cause' | 'plan-run' | 'plan' — 버튼을 누를 때마다 'AI가 분석하고 있어요'를 먼저 보여 준다
   const [ai, setAi] = useState(null)
@@ -76,21 +76,9 @@ export default function CostsPage() {
       {/* ② 예상 이익 · 원가율 · 비용 구성 (실제 API) */}
       <SalesProfitSection />
 
-      {/* ③ 확인이 필요한 거래 — 금융 거래 분류 화면은 아직 시연 자료 */}
-      <Card tone="amber" gap="gap-4" pad="p-4 sm:p-5">
-        <H2><span className="flex items-center gap-2"><AlertTriangle size={19} className="shrink-0 text-warning" aria-hidden="true" />확인이 필요한 거래 <span className="text-warning">{costForecast.reviews.length}건</span></span></H2>
-        <div className="self-start"><Pill tone="gray">시연 데이터</Pill></div>
-        <p className="text-caption text-ink-sub">분류와 중복 여부를 확인하면 예상 이익을 더 정확하게 볼 수 있어요.</p>
-        {costForecast.reviews.map((review) => (
-          <div key={review.id} className="rounded-input bg-white/75 p-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-label font-bold text-ink">{review.title}</p><p className="num text-body font-bold text-warning">{won(review.amount)}원</p></div>
-            <p className="mt-1 text-caption text-ink-sub">{review.source}</p><p className="mt-2 text-caption font-medium text-warning">{review.reason}</p>
-          </div>
-        ))}
-        <Button variant="outline" to="/sales/costs/classify">분류 확인하기</Button>
-        <Link to="/sales/costs/new" className="inline-flex min-h-11 items-center gap-0.5 self-start rounded-lg px-1 text-label font-bold text-amber-800 hover:underline focus-visible:outline-2 focus-visible:outline-woori-blue">운영 비용 직접 추가하기 <ChevronRight size={14} aria-hidden="true" /></Link>
-      </Card>
-      <p className="text-caption text-ink-sub">예상 매출 · AI 분석 · 확인이 필요한 거래는 시연 자료예요. 예상 이익 · 비용 분석은 서버 계산값이며 확정 이익이 아니에요.</p>
+      {/* ③ 실제 금융 거래 분류 · 중복 확인 */}
+      <ExpenseReviewSummary />
+      <p className="text-caption text-ink-sub">예상 매출 · AI 분석은 시연 자료예요. 예상 이익 · 비용 분석은 서버 계산값이며 확정 이익이 아니에요.</p>
 
       <Sheet open={Boolean(ai)} onOpenChange={(open) => { if (!open && !ai?.endsWith('-run')) setAi(null) }} title={ai?.startsWith('plan') ? '매출에 따른 운영 제안' : 'AI 매출 원인 분석'} description="시연 자료로 분석한 결과예요. 실제 변경은 사장님이 정해요.">
         {ai === 'cause-run' && <AiAnalysis title="AI가 매출 원인을 분석하고 있어요" steps={CAUSE_STEPS(range)} onDone={() => setAi('cause')} />}

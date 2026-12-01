@@ -5,7 +5,7 @@ import * as salesApi from '@/api/sales'
 import { cashflowQueryOptions, cashflowTransactionsQueryOptions } from './cashflow-queries'
 import { salesCalendarQueryOptions, salesDayQueryOptions, salesProfitQueryOptions, salesSummaryQueryOptions } from './sales-queries'
 import * as mock from './mock'
-import { expenseConfirmationsQueryOptions, expenseDetailQueryOptions, expenseListQueryOptions, expenseMutationOptions, sameExpenseScope } from './expense-queries'
+import { expenseBanksQueryOptions, expenseConfirmationsQueryOptions, expenseDetailQueryOptions, expenseDuplicatesQueryOptions, expenseListQueryOptions, expenseMutationOptions, sameExpenseScope } from './expense-queries'
 
 // TODO 서버 API가 생기면 queryFn 을 api.js 함수로 바꾼다 (화면 코드는 그대로)
 //   예) queryFn: () => getInventory(storeId)
@@ -50,6 +50,8 @@ export function useSalesProfit(range) {
 export const useExpenses = (params) => useQuery(expenseListQueryOptions(salesApi, useCashflowScope(), params))
 export const useExpense = (id) => useQuery(expenseDetailQueryOptions(salesApi, useCashflowScope(), id))
 export const useExpenseConfirmations = (month) => useQuery(expenseConfirmationsQueryOptions(salesApi, useCashflowScope(), month))
+export const useExpenseBanks = (params) => useQuery(expenseBanksQueryOptions(salesApi, useCashflowScope(), params))
+export const useExpenseDuplicates = (id, page, enabled) => useQuery(expenseDuplicatesQueryOptions(salesApi, useCashflowScope(), id, page, enabled))
 
 export function useExpenseActions() {
   const scope = useCashflowScope()
@@ -62,5 +64,4 @@ export const useCosts = () => useMockQuery(['sales', 'costs'], mock.costs)
 export const useSalesSummary = () => useMockQuery(['sales', 'salesSummary'], mock.salesSummary)
 export const useMenuSales = () => useMockQuery(['sales', 'menuSales'], mock.menuSales)
 export const useSalesAnalytics = () => useMockQuery(['sales', 'analytics'], mock.salesAnalytics)
-export const useCostForecast = () => useMockQuery(['sales', 'costForecast'], mock.costForecast)
 export const useSalesPromotionPerformance = () => useMockQuery(['sales', 'promotionPerformance'], mock.promotionPerformance)
