@@ -1,0 +1,102 @@
+// 헤더 알림 (홈 종 버튼): 결정 전 운영 제안 · 알림(GET …/agent/suggestions)을 알림 패널 한 줄로 바꾼다.
+// 읽음 · 지움은 서버에 없어서 이 브라우저에만 남긴다 (회원 · 매장별). 제안 번호는 버전마다 달라서, 알림이 새 버전이 되면 다시 읽지 않음으로 뜬다.
+
+export const SEVERITY_BY_URGENCY = { URGENT: 'urgent', WARNING: 'warning', NORMAL: 'normal' }
+
+// 알림을 누르면 가는 곳. 재고 알림은 품목 · 실사로, 나머지는 각 제안 화면의 첫 쪽으로 (제안 한 건 화면은 아직 목업)
+const TYPE_LINKS = {
+  PURCHASE: '/orders/recommendation',
+  COUPON: '/promotions',
+  MENU: '/menu/recommendations',
+  DATA_FIX: '/settings/integrations/pos-menus',   // 지금 데이터 보완 제안은 POS 새 메뉴 연결뿐
+}
+
+/** 주간 재고 정비 알림인가 (domain.md 주간 재고 정비 알림: STOCK_ALERT · payload.kind = WEEKLY_COUNT) */
+export function isWeeklyCount(suggestion) {
+  return suggestion.suggestionType === 'STOCK_ALERT' && suggestion.payload?.kind === 'WEEKLY_COUNT'
+}
+
+/**
+ * 주간 정비 알림의 품목별 확인 여부. 알림이 생긴 뒤 실사(COUNT)를 등록한 품목은 확인한 것으로 본다.
+ * stocks = 재고 현황 줄들 (모르면 null → 아무것도 확인 안 함으로)
+ */
+export function weeklyProgress(suggestion, stocks) {
+  const createdAt = new Date(suggestion.createdAt).getTime()
+  const byId = new Map((stocks ?? []).map((row) => [row.itemId, row]))
+  const items = (suggestion.payload?.items ?? []).map((line) => {
+    const stock = byId.get(line.itemId)
+    const done = Boolean(stock && stock.baseType === 'COUNT' && new Date(stock.baseAt).getTime() >= createdAt)
+    return { itemId: line.itemId, itemName: line.itemName, reason: line.reason, done }
+  })
+  return { items, done: items.filter((item) => item.done).length, total: items.length }
+}
+
+export function notificationLink(suggestion, progress) {
+  if (isWeeklyCount(suggestion)) {
+    const next = progress?.items.find((item) => !item.done)
+    return next ? `/inventory/adjust?item=${next.itemId}` : '/inventory'
+  }
+  if (suggestion.suggestionType === 'STOCK_ALERT') {
+    return suggestion.payload?.itemId ? `/inventory/items/${suggestion.payload.itemId}` : '/inventory'
+  }
+  return TYPE_LINKS[suggestion.suggestionType] ?? '/'
+}
+
+/** 예) "원두 · 우유 · 컵 · 3개 중 1개 확인" (셀 품목이 없으면 서버 요약 그대로) */
+export function weeklyDescription(suggestion, progress) {
+  if (!progress.total) return suggestion.summary ?? ''
+  const names = progress.items.map((item) => item.itemName).join(' · ')
+  const more = suggestion.payload?.candidateCount > progress.total ? ` 외 ${suggestion.payload.candidateCount - progress.total}개` : ''
+  return progress.done === progress.total
+    ? `${names}${more} · ${progress.total}개 모두 확인했어요`
+    : `${names}${more} · ${progress.total}개 중 ${progress.done}개 확인`
+}
+
+/** 제안 한 건 → 알림 패널 한 줄 { id, severity, title, description, createdAt, to, read } */
+export function toNotification(suggestion, { readIds = [], stocks = null } = {}) {
+  const weekly = isWeeklyCount(suggestion)
+  const progress = weekly ? weeklyProgress(suggestion, stocks) : null
+  return {
+    id: suggestion.suggestionId,
+    severity: SEVERITY_BY_URGENCY[suggestion.urgency] ?? 'normal',
+    title: suggestion.title,
+    description: weekly ? weeklyDescription(suggestion, progress) : (suggestion.summary ?? ''),
+    createdAt: suggestion.createdAt,
+    to: notificationLink(suggestion, progress),
+    read: readIds.includes(suggestion.suggestionId),
+  }
+}
+
+// ---- 읽음 · 지움 (이 브라우저에만) ----
+
+export const EMPTY_NOTIFICATION_STATE = Object.freeze({ read: [], hidden: [] })
+
+export function notificationStateKey(memberId, storeId) {
+  return `nansogong.notifications.${memberId}.${storeId}`
+}
+
+/** 저장된 읽음 · 지움. 없거나 읽을 수 없으면 빈 상태 (사생활 보호 창 · 저장 차단에서도 화면은 그대로 돈다) */
+export function loadNotificationState(storage, key) {
+  try {
+    const saved = JSON.parse(storage?.getItem(key) ?? 'null')
+    const ids = (value) => (Array.isArray(value) ? value.filter((id) => Number.isInteger(id)) : [])
+    return saved ? { read: ids(saved.read), hidden: ids(saved.hidden) } : EMPTY_NOTIFICATION_STATE
+  } catch {
+    return EMPTY_NOTIFICATION_STATE
+  }
+}
+
+export function saveNotificationState(storage, key, state) {
+  try {
+    storage?.setItem(key, JSON.stringify(state))
+  } catch {
+    // 저장이 막혀도 이번 화면에서는 읽음이 유지된다
+  }
+}
+
+/** 지금 목록에 없는 번호(닫힌 · 대체된 알림)는 버린다. 목록을 아직 모르면(null) 그대로 */
+export function pruneNotificationState(state, currentIds) {
+  if (!currentIds) return state
+  const alive = new Set(currentIds)
+  return { read: state.read.filter((id) => alive.has(id)), hidden: state.hidden.filter((id) => alive.has(id)) }
+}
