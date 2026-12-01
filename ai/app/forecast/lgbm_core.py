@@ -4,7 +4,7 @@
 - 모델은 두 벌: 1~7일 앞(gap 7) · 8~14일 앞(gap 14). '며칠 앞'은 분석 기간 마지막 날(history_to) 기준
 - 과거 판매 피처는 예측일보다 gap 일 이상 앞선 판매만 쓴다: lag · 최근 7일 평균 · 같은 요일 4번 평균(→ base)
 - 모델은 '기준값(base)의 몇 배'를 배웠다: 예측 = base × 모델 배수, 하한 · 상한 = 분위 모델 배수 × base
-- 휴무일(정기 · 임시)은 모델을 거치지 않고 0. 과거 휴무일 판매는 평균에서 뺀다
+- 휴무일(정기 · 임시)은 모델을 거치지 않고 0 (drivers.closed = true, method 는 그 메뉴의 방식). 과거 휴무일 판매는 평균에서 뺀다
 - 학습에 없던 매장 · 메뉴는 모델 대신 기준값(같은 요일 최근 평균)으로 예측한다 (#201: 처음 보는 매장에서 모델이 기준값보다 나쁨)
 - 판매를 받은 날이 MIN_RECEIVED_DAYS 미만이거나, 영업일 중 base 를 못 만든 날이 있으면 그 메뉴는 예측하지 않는다 (0 으로 채우지 않음)
 """
@@ -74,7 +74,7 @@ class StoreInput:
     history_from: date
     history_to: date
     targets: list[date]
-    closed: dict[date, str] = field(default_factory=dict)   # 휴무일 → 이유 (REGULAR · TEMP_CLOSURE). 분석 기간 + 예측 기간
+    closed: set[date] = field(default_factory=set)          # 휴무일 (정기 · 임시, 계약 calendar[].closed). 분석 기간 + 예측 기간
     schedules: list[Schedule] = field(default_factory=list)  # 숨긴 일정은 빼고 넣는다
 
 
@@ -111,12 +111,13 @@ class Model:
                 for gap in GAPS
             }
             categories = {gap: meta["horizons"][str(gap)]["categories"] for gap in GAPS}
+            trained_until = meta["dataUntil"]
+            features = meta["features"]
         except (OSError, KeyError, ValueError, lgb.basic.LightGBMError) as exc:
             raise ModelLoadError(f"모델 파일을 읽지 못했습니다: {directory}") from exc
-        features = meta.get("features")
         if not features or any(b.feature_name() != features for g in boosters.values() for b in g.values()):
             raise ModelLoadError("meta.json 의 피처와 모델 파일의 피처가 다릅니다")
-        return cls(version=version, trained_until=meta["dataUntil"], features=features, boosters=boosters, categories=categories)
+        return cls(version=version, trained_until=trained_until, features=features, boosters=boosters, categories=categories)
 
 
 def gap_for(days_ahead: int) -> int:
@@ -132,8 +133,8 @@ def _frame(store: StoreInput, menus: list[MenuInput]) -> pd.DataFrame:
         for d in dates:
             day = d.date()
             qty = menu.sales.get(day) if day <= store.history_to else None
-            rows.append((menu.menu_id, menu.category, d, np.nan if qty is None else float(qty), store.closed.get(day)))
-    df = pd.DataFrame(rows, columns=["menu_id", "category", "date", "qty", "closed_reason"])
+            rows.append((menu.menu_id, menu.category, d, np.nan if qty is None else float(qty), day in store.closed))
+    df = pd.DataFrame(rows, columns=["menu_id", "category", "date", "qty", "closed"])
     df["store_id"] = store.store_id
     return df
 
@@ -159,7 +160,7 @@ def add_features(df: pd.DataFrame, schedules: list[Schedule], gap: int) -> pd.Da
     kr_holidays = {pd.Timestamp(d) for d in holidays.KR(years=years)}
     df["is_holiday"] = df["date"].isin(kr_holidays).astype(int)
 
-    hist = df["qty"].where(df["closed_reason"].isna())      # 휴무일 판매(0)는 '문을 닫은 것'이라 평균에서 뺀다
+    hist = df["qty"].where(~df["closed"])                  # 휴무일 판매(0)는 '문을 닫은 것'이라 평균에서 뺀다
     g = hist.groupby(df["menu_id"])
     df["lag"] = g.shift(gap)
     df["recent_mean"] = g.transform(lambda s: s.shift(gap).rolling(7, min_periods=4).mean())
@@ -217,7 +218,7 @@ def predict(model: Model, store: StoreInput, menus: list[MenuInput]) -> list[Men
         cats = model.categories[gap]
         feat = add_features(base_frame, store.schedules, gap)
         feat = feat[feat["date"].dt.date.isin(days)].reset_index(drop=True)
-        open_ = feat["closed_reason"].isna()
+        open_ = ~feat["closed"]
         known = feat["menu_id"].isin(cats["menu_id"]) & (store.store_id in cats["store_id"])
         use_model = open_ & known & feat["base"].notna()
 
@@ -242,9 +243,12 @@ def predict(model: Model, store: StoreInput, menus: list[MenuInput]) -> list[Men
         for i, row in feat.iterrows():
             menu_id, day = int(row["menu_id"]), row["date"].date()
             sched = schedule_ids.get(day, [])
-            if isinstance(row["closed_reason"], str):
-                points[menu_id][day] = Point(day, 0.0, 0.0, 0.0, {"closed": row["closed_reason"], "scheduleIds": sched,
-                                                                   "dataUntil": data_until})
+            if row["closed"]:
+                # 휴무일도 그 메뉴의 방식(method)을 넣는다 (#201 계약: 모든 예측 줄에 drivers.method)
+                method = ({"method": "MODEL"} if known.iloc[i] else {"method": "BASELINE", "reason": "NOT_IN_MODEL"})
+                trained = {"trainedUntil": model.trained_until} if known.iloc[i] else {}
+                points[menu_id][day] = Point(day, 0.0, 0.0, 0.0, {**method, "closed": True, "scheduleIds": sched,
+                                                                   "dataUntil": data_until, **trained})
             elif pd.isna(row["base"]) or (not use_model.iloc[i] and pd.isna(row["same_dow_mean"])):
                 # 영업일인데 출발점을 못 만들었다 (모델: base, 기준값: 같은 요일 2번 이상) → 메뉴 전체를 예측하지 않는다
                 failed.add(menu_id)

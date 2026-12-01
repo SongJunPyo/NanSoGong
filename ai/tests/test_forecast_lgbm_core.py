@@ -62,6 +62,26 @@ def test_unknown_store_uses_same_weekday_average_not_the_model(model):
     assert (tuesday.predicted, tuesday.lower, tuesday.upper) == (32.5, 30.0, 40.0)
 
 
+def test_closed_day_of_known_menu_keeps_model_method(model):
+    [result] = core.predict(model, store(closed={TARGETS[0]}), [core.MenuInput(KNOWN_MENU, "커피", weekly_sales())])
+
+    assert result.points[0].predicted == 0.0
+    assert result.points[0].drivers == {"method": "MODEL", "closed": True, "scheduleIds": [], "dataUntil": "2026-11-23",
+                                        "trainedUntil": "2026-11-23"}
+    assert result.points[1].drivers["method"] == "MODEL" and "closed" not in result.points[1].drivers
+
+
+def test_meta_without_data_until_fails_as_load_error(model, tmp_path):
+    import json
+    import shutil
+    shutil.copytree(MODEL_DIR, tmp_path / "m")
+    meta = json.loads((tmp_path / "m" / "meta.json").read_text(encoding="utf-8"))
+    del meta["dataUntil"]
+    (tmp_path / "m" / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    with pytest.raises(core.ModelLoadError):
+        core.Model.load(tmp_path / "m", "lgbm-v2")
+
+
 def test_unknown_menu_in_known_store_uses_baseline(model):
     [result] = core.predict(model, store(), [core.MenuInput(999, "커피", weekly_sales())])
 
@@ -73,12 +93,15 @@ def test_closed_days_are_zero_and_excluded_from_history(model):
     closed_history = D - timedelta(days=7)
     sales = weekly_sales()
     sales[closed_history] = 0                   # 휴무일 0 은 '안 팔림'이 아니다 → 평균에서 빠져야 한다
-    closed = {closed_target: "임시 휴무", closed_history: "정기 휴무"}
+    closed = {closed_target, closed_history}
 
     [result] = core.predict(model, store(store_id=999, closed=closed), [core.MenuInput(KNOWN_MENU, "커피", sales)])
 
     by_day = {p.target_date: p for p in result.points}
-    assert (by_day[closed_target].predicted, by_day[closed_target].drivers["closed"]) == (0.0, "임시 휴무")
+    assert by_day[closed_target].predicted == 0.0
+    # 휴무일에도 그 메뉴의 방식을 넣는다 (#201 계약: 모든 줄에 method)
+    assert by_day[closed_target].drivers == {"method": "BASELINE", "reason": "NOT_IN_MODEL", "closed": True,
+                                             "scheduleIds": [], "dataUntil": "2026-11-23"}
     same_weekday = D + timedelta(days=7)        # closed_history 와 같은 요일: 휴무일을 빼고 평균 → 30
     assert by_day[same_weekday].predicted == 30.0
 
