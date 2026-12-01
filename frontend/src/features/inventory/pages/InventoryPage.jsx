@@ -37,7 +37,7 @@ const NO_CATEGORY = '분류 없음'
 function primaryAction(row) {
   if (row.status === 'CHECK_NEEDED') return { to: `/inventory/adjust?item=${row.itemId}`, label: '실사로 수량 맞추기' }
   // 초기 재고 입력은 품목 상세에서 시작한다 (#178 정할 것 5)
-  if (row.status === 'NOT_INITIALIZED') return { to: `/inventory/items/${row.itemId}`, label: '초기 재고 입력하러 가기' }
+  if (row.status === 'NOT_INITIALIZED') return { to: `/inventory/items/${row.itemId}/initial-stock`, label: '초기 재고 입력하러 가기' }
   return null
 }
 

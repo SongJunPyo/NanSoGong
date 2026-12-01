@@ -212,9 +212,10 @@ function ItemForm({ title, item, setting }) {
             return
           }
           toast(item ? '품목 정보를 저장했어요' : '품목을 추가했어요')
-          // 수정은 온 곳(품목 상세)으로 돌아가고, 새 품목은 초기 재고를 넣을 수 있게 상세로 간다
+          // 수정은 온 곳(품목 상세)으로 돌아가고, 새 품목은 바로 초기 재고 입력으로 이어 간다 (UF-09 2 → 3)
           if (item && location.key !== 'default') navigate(-1)
-          else navigate(`/inventory/items/${saved.id}`, { replace: true })
+          else if (item) navigate(`/inventory/items/${saved.id}`, { replace: true })
+          else navigate(`/inventory/items/${saved.id}/initial-stock`, { replace: true })
         },
         onError: (err) => toast(err.message, { tone: 'error' }),
       },

@@ -70,14 +70,7 @@ export default function ItemDetailPage() {
 
       {/* 상태에 맞는 행동만. 초기 재고가 없으면 실사 · 폐기를 할 수 없다 (서버 400) */}
       {data.active && notInitialized && (
-        // TODO(#178 Step 5): 초기 재고 입력 화면이 생기면 그 화면으로 연결한다
-        <button
-          type="button"
-          disabled
-          className="inline-flex h-[52px] w-full items-center justify-center rounded-button bg-woori-deep px-4 text-base font-bold text-white opacity-50"
-        >
-          초기 재고 입력 (준비 중)
-        </button>
+        <Button to={`/inventory/items/${itemId}/initial-stock`}>초기 재고 입력</Button>
       )}
       {data.active && row && !notInitialized && (
         <ButtonRow>
