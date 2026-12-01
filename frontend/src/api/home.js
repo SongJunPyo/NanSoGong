@@ -1,4 +1,8 @@
 import { homeEvents, homeNotifications } from '@/features/home/mock'
+import { request } from './client.js'
+import { createHomeApi } from './home-server.js'
+
+export const { getHomeOverview, getHomeBriefing, getHomeCalendar } = createHomeApi(request)
 
 // 목업에서도 매장마다 읽음 상태를 분리하고, 화면 이동·재조회 때 상태를 유지한다.
 // 새로고침하면 초기화된다. 실제 API가 생기면 이 함수들을 request() 호출로 교체한다.

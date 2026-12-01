@@ -1,156 +1,70 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { RefreshCw } from 'lucide-react'
+import { Bell, RefreshCw } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import HomeBriefing from '@/components/home/HomeBriefing'
 import HomeCalendar from '@/components/home/HomeCalendar'
-import { won } from '@/lib/format'
 import StoreLine from '@/features/home/components/StoreLine'
 import StoreSwitcher from '@/features/home/components/StoreSwitcher'
 import HomeDate from '@/features/home/components/HomeDate'
-import AiSummaryTicker from '@/features/home/components/AiSummaryTicker'
-import { HeaderNotifications } from '@/components/home/HomeNotifications'
-import { useAiSummary, useHome, useHomeBriefing, useHomeEvents } from '@/features/home/queries'
-import { useDeliveries, useOrderRecommendation } from '@/features/purchase/queries'
-import { isRecPathDone, pendingRecItems } from '@/features/purchase/approval'
-import { toast } from '@/components/ui/toast'
-import { CoachMark } from '@/components/ui/coach-mark'
+import { useHome, useHomeBriefing, useHomeScope } from '@/features/home/queries'
+import { homeComparisonLabel, homeSectionError, homeTimestamp } from '@/features/home/homeModel'
+import { formatSalesCount, formatSalesRate, formatSalesWon, salesConnectionNotice, salesReceivedLabel } from '@/features/sales/salesModel'
+import { weatherNow } from '@/features/weather/weatherView'
+import { Skeleton } from '@/components/ui/loading'
 
-// 첫 로그인 안내 — 이 기기에서 처음 홈을 열 때 한 번만 (localStorage 에 본 기록만 남긴다)
-const COACH_STEPS = [
-  { target: 'home-approvals', title: '할 일', body: '승인 · 입고 확인처럼 사장님이 할 일을 급한 것부터 모아 보여 드려요.' },
-  { target: 'home-sales', title: '오늘 매출', body: 'POS 매출을 실시간으로 모아 보여 드려요.' },
-  { target: 'home-calendar', title: '운영 캘린더', body: '입고 · 프로모션 · 휴무 일정을 한눈에 볼 수 있어요.' },
-]
-
-/**
- * 11 홈 (UF-05) — HCI 배치: 할 일(행동) → 오늘 매출(정보) → 캘린더(계획)
- *   휴대폰에서는 위에서부터 이 순서, PC에서는 왼쪽 할 일 · 오른쪽 매출 + 캘린더
- */
+/** 회원·세션·매장 변경 시 페이지·캘린더·펼친 상태까지 새로 시작한다. */
 export default function HomePage() {
+  const scope = useHomeScope()
+  return <HomeContent key={`${scope.memberId}:${scope.sessionEpoch}:${scope.storeId}`} scope={scope} />
+}
+
+function HomeContent({ scope }) {
   const home = useHome()
-  const { data } = home
-  const [refreshing, setRefreshing] = useState(false)
-  // 오늘 매출 새로고침 — 목업은 바로 끝나서 최소 0.6초는 도는 모습을 보여 준다
-  const refreshSales = async () => {
-    setRefreshing(true)
-    try {
-      // refetch 는 실패해도 throw 하지 않고 결과에 error 를 담아 돌려준다 → 결과를 보고 알림을 고른다
-      const [result] = await Promise.all([home.refetch(), new Promise((resolve) => setTimeout(resolve, 600))])
-      if (result.isError) toast(`오늘 매출을 불러오지 못했어요. ${result.error?.message ?? ''}`.trim(), { tone: 'error', undo: refreshSales, undoLabel: '다시 시도' })
-      else toast('오늘 매출을 새로 불러왔어요')
-    } finally {
-      setRefreshing(false)
-    }
-  }
-  const updatedAt = new Date(home.dataUpdatedAt) // initialData 를 넣은 시각부터 시작
-  const updatedText = `${String(updatedAt.getHours()).padStart(2, '0')}:${String(updatedAt.getMinutes()).padStart(2, '0')} 기준`
-  const briefing = useHomeBriefing()
-  const { data: aiSummary } = useAiSummary()
-  const calendar = useHomeEvents()
-  // 발주 자금 부족은 따로 띄우지 않고 '주의' 할 일 카드로 (경고를 한곳에 모은다)
-  const fund = data.orderFund && data.orderFund.planned > data.orderFund.balance ? data.orderFund : null
-  // 발주 · 입고를 처리하면 홈의 할 일도 바로 사라지게 (처리했는데 홈에 그대로 남지 않게)
-  //   발주 추천은 품목마다 따로 본다: 원두만 승인했으면 '우유 부족' 카드는 그대로 남는다
-  const { data: recommendation } = useOrderRecommendation()
-  const { data: deliveries } = useDeliveries()
-  const isRecommendation = (to) => to.startsWith('/orders/recommendation')
-  const recDone = (to) => isRecommendation(to) && isRecPathDone(to, recommendation)
-  const recLeft = pendingRecItems(recommendation)
-  const approvals = data.approvals.flatMap((a) => {
-    if (recDone(a.to)) return []
-    if (isRecommendation(a.to) && recommendation.approvedIds.length) {
-      // 일부만 승인했으면 남은 품목 수 · 금액으로 (배송비 포함, 발주 추천 화면 총액과 같은 계산)
-      const shipping = Number(String(recommendation.shipping).replace(/[^\d]/g, '')) || 0
-      return [{ ...a, value: `${recLeft.length}개 품목 ${won(recLeft.reduce((sum, it) => sum + it.price, 0) + shipping)}원` }]
-    }
-    if (a.to === '/receiving' && deliveries) return deliveries.length ? [{ ...a, value: `${deliveries.length}개 품목` }] : []
-    return [a]
-  })
-  const todo = [
-    ...(briefing.data ?? []).filter((task) => !recDone(task.to)),
-    ...(fund
-      ? [{
-          id: 'order-fund', severity: 'warning', tag: '자금', createdAt: '2026-11-24T09:25:00+09:00', to: '/sales/cashflow',
-          title: '이번 주 발주 자금이 부족해요',
-          headline: `발주 예정 ${won(fund.planned)}원 · 통장 잔액 ${won(fund.balance)}원`,
-          description: `발주 전에 통장에 ${won(fund.planned - fund.balance)}원이 더 필요해요.`,
-          actionLabel: '입출금 보기',
-        }]
-      : []),
-  ]
-  // 제목의 '할 일 N건'과 같은 수 = 할 일 카드 + 카드에 없는 확인 대기
-  const pathOf = (to) => to.split(/[?#]/)[0]
-  const taskCount = todo.length + approvals.filter((a) => !todo.some((t) => pathOf(t.to) === pathOf(a.to))).length
+  const [inventoryPage, setInventoryPage] = useState(0)
+  const [receivingPage, setReceivingPage] = useState(0)
+  const briefing = useHomeBriefing({ inventoryPage, inventorySize: 5, receivingPage, receivingSize: 5 })
+  const data = home.isError ? null : home.data
+  const sales = data?.sales.available ? data.sales.data : null
+  const weather = data?.weather.available ? data.weather.data : null
+  const w = weatherNow(weather)
+  const connectionNotice = sales ? salesConnectionNotice(sales.connections) : ''
+  const canRead = Boolean(scope.memberId && scope.storeId)
 
-  return (
-    <Screen title="오늘의 매장 운영" eyebrow={<StoreSwitcher />} headerActions={<><HomeDate /><HeaderNotifications /></>} back={false} settings tab wide compact fit>
-      <StoreLine />
-      {/* AI 요약 — 휴대폰에서도 보인다 (글자를 조금 줄여 한두 줄로) */}
-      {/* 10초마다 다음 문장으로 (AiSummaryTicker) */}
-      <AiSummaryTicker
-        className="-mt-2 max-w-full text-caption text-[#4B5563] md:w-fit md:text-label"
-        messages={[
-          `밤사이 ${aiSummary.inventoryChecked}개 품목을 점검해 할 일 ${taskCount}건을 골라 뒀어요.`,
-          `판매처 ${aiSummary.priceCompared}곳의 가격을 비교해 발주안 ${aiSummary.orderDrafts}건을 만들어 뒀어요.`,
-          `오늘 매출은 ${data.sales.diff.replace(' ↑', ' 늘었어요').replace(' ↓', ' 줄었어요')}.`,
-          `AI가 대신한 일로 오늘 약 ${aiSummary.minutesSaved}분을 아꼈어요 (추정).`,
-        ]}
-      />
-
-      {/*
-        앱: 매출(두 줄) → 할 일 → 캘린더 — 첫 화면에 "얼마 팔았나" + 긴급 버튼까지 들어오게
-        PC: 왼쪽 할 일(두 칸 높이) · 오른쪽 매출 → 캘린더. 화면 높이에 꼭 맞추고(아래가 잘리지 않게) 할 일이 넘치면 왼쪽 칸 안에서만 스크롤
-            화면이 아주 낮으면(640px 미만) 캘린더가 찌그러지지 않게 페이지 전체가 스크롤된다
-      */}
-      <div className="grid min-w-0 items-start gap-4 md:flex-1 md:gap-x-8 md:grid-cols-2 md:grid-rows-[auto_1fr] md:items-stretch lg:min-h-[640px]">
-        {/*
-          세 덩어리(우리 매장 현황 · 오늘 매출 · 운영 캘린더) 모두 '제목이 안에 든 상자'로 통일 —
-          PC 에서 왼쪽 상자 위 · 아래 끝이 오른쪽 매출 카드 위 · 캘린더 아래 끝과 맞는다
-          연한 파랑 카드: 진한 파랑은 '지금 눌러야 할 버튼'에만 쓴다 (매출은 보는 정보라 시선을 덜 끈다)
-        */}
-        <section data-coach="home-sales" aria-labelledby="home-sales-title" className="flex min-w-0 flex-col gap-1 rounded-card bg-woori-tint px-4 py-3.5 md:col-start-2 md:row-start-1 md:self-start md:p-4">
-          <div className="flex items-center gap-2">
-            <h2 id="home-sales-title" className="text-[13px] font-medium text-[#4B5563] md:text-h2 md:font-bold md:text-ink">오늘 매출</h2>
-            <span className="num hidden text-label text-[#4B5563] md:inline">POS {updatedText}</span>
-            <button
-              type="button"
-              onClick={refreshSales}
-              disabled={refreshing}
-              aria-label={refreshing ? '오늘 매출을 불러오는 중이에요' : '오늘 매출 새로고침'}
-              className="-my-2 ml-auto inline-flex size-11 items-center justify-center rounded-lg text-[#4B5563] hover:bg-white/70 hover:text-ink focus-visible:outline-2 focus-visible:outline-woori-blue disabled:opacity-70 md:ml-0"
-            >
-              <RefreshCw size={18} aria-hidden="true" className={refreshing ? 'animate-spin' : ''} />
-            </button>
-            <Link to="/sales" className="-my-2 -mr-2 inline-flex min-h-11 items-center px-2 text-label font-bold text-woori-deep hover:underline md:ml-auto">
-              더보기 ›
-            </Link>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <p className="num text-[26px] leading-tight font-bold text-ink md:text-[32px] lg:text-[36px]">{won(data.sales.amount)}원</p>
-            <span className="ml-auto text-caption font-bold text-woori-deep md:hidden">{data.sales.diff}</span>
-          </div>
-          <div className="flex flex-wrap gap-x-3 gap-y-1 text-caption">
-            <span className="text-[#4B5563]">
-              주문 {data.sales.orders}건<span className="md:hidden"> · POS {updatedText}</span>
-            </span>
-            <span className="ml-auto hidden font-bold text-woori-deep md:inline">{data.sales.diff}</span>
-          </div>
-        </section>
-
-        <div className="flex min-w-0 flex-col md:col-start-1 md:row-span-2 md:row-start-1 lg:min-h-0">
-          <HomeBriefing
-            items={todo} approvals={approvals}
-            isPending={briefing.isPending} error={briefing.error}
-          />
+  return <Screen title="오늘의 매장 운영" eyebrow={<StoreSwitcher />} headerActions={<><HomeDate weather={weather} /><button type="button" disabled title="알림 기능은 연결 준비 중이에요" aria-label="알림 연결 준비 중" className="flex size-11 items-center justify-center text-ink-mute"><Bell size={22} /></button></>} back={false} settings tab wide compact>
+    {!canRead ? <p className="rounded-card border border-line p-5 text-label text-ink-sub">{scope.memberId ? '매장을 먼저 선택해 주세요.' : '로그인 후 홈 정보를 확인할 수 있어요.'}</p>
+      : <>
+        <StoreLine />
+        <div className="grid min-w-0 items-start gap-4 md:grid-cols-2 md:gap-x-8">
+          <section aria-labelledby="home-sales-title" className="flex min-w-0 flex-col gap-2 rounded-card bg-woori-tint p-4 md:col-start-2 md:row-start-1">
+            <div className="flex items-center gap-2"><h2 id="home-sales-title" className="text-h2 font-bold text-ink">오늘 매출</h2>
+              <button type="button" onClick={() => home.refetch()} disabled={home.isFetching} aria-label="오늘 매출·날씨 새로고침" className="flex size-11 items-center justify-center rounded-lg text-ink-sub hover:bg-white/70 disabled:opacity-50"><RefreshCw size={18} className={home.isFetching ? 'animate-spin' : ''} /></button>
+              <Link to="/sales" className="ml-auto inline-flex min-h-11 items-center text-label font-bold text-woori-deep">더보기 ›</Link>
+            </div>
+            {home.isPending ? <div role="status" aria-label="매출과 날씨를 불러오는 중이에요"><Skeleton className="h-10 w-3/5" /></div>
+              : home.isError ? <p role="alert" className="text-label text-danger">{home.error.message}</p>
+                : <>
+                  {!data.sales.available ? <p role="alert" className="text-label text-danger">{homeSectionError(data.sales, '매출을 확인하지 못했어요.')}</p>
+                    : <>
+                      <p className="num text-[32px] font-bold text-ink">{formatSalesWon(sales.totals.salesAmount)}</p>
+                      <p className="text-label text-ink-sub">주문 {formatSalesCount(sales.totals.orderCount)}</p>
+                      {sales.totals.salesAmount == null && <p className="text-caption text-ink-sub">오늘 매출 자료를 아직 받지 못했어요. 0원이라는 뜻은 아니에요.</p>}
+                      <p className="text-caption text-ink-sub">{homeComparisonLabel(sales)}{sales.comparison ? ` · 차이 ${formatSalesRate(sales.comparison.salesAmount)}` : ''}</p>
+                      <p className="text-caption text-ink-sub">{salesReceivedLabel(sales)}</p>
+                      {connectionNotice && <p className="text-caption text-amber-800">{connectionNotice} <Link to="/settings/integrations" className="font-bold underline">연동 관리</Link></p>}
+                    </>}
+                  <div className="mt-1 border-t border-woori-blue/15 pt-3">
+                    <h3 className="text-label font-bold text-ink">매장 주소 기준 날씨 예보</h3>
+                    {!data.weather.available ? <p role="alert" className="mt-1 text-caption text-danger">{homeSectionError(data.weather, '날씨를 확인하지 못했어요.')} <Link to="/settings/store" className="underline">매장 주소 확인</Link></p>
+                      : w ? <><p className="mt-1 text-label text-ink">{w.mock ? '시연 날씨' : '기상청 예보'} · {w.label} {w.temp}{w.rain != null ? ` · 강수확률 ${w.rain}%` : ''}</p><p className="mt-1 text-caption text-ink-sub">예보 시각: {homeTimestamp(weather.forecast.forecastAt)} · 발표: {homeTimestamp(weather.forecast.issuedAt)}</p><p className="mt-1 text-caption text-ink-sub">예보 수집: {homeTimestamp(weather.forecast.fetchedAt)}</p>{w.mock && <p className="mt-1 text-caption text-amber-800">시연 데이터이며 실제 날씨가 아니에요.</p>}</>
+                        : <p className="text-caption text-ink-sub">예보 값이 없어요.</p>}
+                  </div>
+                  <p className="mt-1 text-[11px] text-ink-sub">홈 조회 · {homeTimestamp(data.fetchedAt)}</p>
+                </>}
+          </section>
+          <div className="min-w-0 md:col-start-1 md:row-span-2 md:row-start-1"><HomeBriefing query={briefing} onInventoryPage={setInventoryPage} onReceivingPage={setReceivingPage} /></div>
+          <div className="min-w-0 md:col-start-2 md:row-start-2"><HomeCalendar /></div>
         </div>
-
-        <div className="flex min-w-0 flex-col md:col-start-2 md:row-start-2 lg:min-h-0">
-          <HomeCalendar events={calendar.data ?? []} isPending={calendar.isPending} error={calendar.error} />
-        </div>
-      </div>
-      <CoachMark storageKey="home-first-v1" steps={COACH_STEPS} enabled={!briefing.isPending && !calendar.isPending} />
-
-    </Screen>
-  )
+      </>}
+  </Screen>
 }
