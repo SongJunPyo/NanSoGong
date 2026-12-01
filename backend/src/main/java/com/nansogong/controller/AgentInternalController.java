@@ -4,6 +4,9 @@ import com.nansogong.dto.AgentJobReportRequest;
 import com.nansogong.dto.AgentJobReportResponse;
 import com.nansogong.dto.AgentSuggestionSaveRequest;
 import com.nansogong.dto.AgentSuggestionSavedResponse;
+import com.nansogong.dto.MenuSuggestContextResponse;
+import com.nansogong.dto.MenuSuggestTrendRequest;
+import com.nansogong.dto.MenuSuggestTrendResponse;
 import com.nansogong.dto.RecipeContextResponse;
 import com.nansogong.dto.RecipeDraftValidateRequest;
 import com.nansogong.dto.RecipeDraftValidateResponse;
@@ -22,7 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * Python AI 워커가 부르는 내부 API (#34 · #35). X-Internal-Token 으로만 들어온다 (사용자 JWT 불가, SecurityConfig).
  * 모든 경로는 jobId 아래 → 매장 · 사용자는 ai_job 행에서 정한다.
- * 계약 예시: contracts/recipe-draft/
+ * 계약 예시: contracts/recipe-draft/ · contracts/new-menu/
  */
 @Hidden   // 사장님용 Swagger 에는 보이지 않게
 @RestController
@@ -41,6 +44,18 @@ public class AgentInternalController {
     @PostMapping("/recipe-drafts/validate")
     public RecipeDraftValidateResponse validateRecipeDraft(@PathVariable Long jobId, @Valid @RequestBody RecipeDraftValidateRequest request) {
         return agentJobService.validateRecipeDraft(jobId, request);
+    }
+
+    /** #133 신메뉴 추천 맥락 (contracts/new-menu/context.response.json) */
+    @GetMapping("/menu-suggest-context")
+    public MenuSuggestContextResponse menuSuggestContext(@PathVariable Long jobId) {
+        return agentJobService.menuSuggestContext(jobId);
+    }
+
+    /** #133 신메뉴 후보 키워드 트렌드 (contracts/new-menu/trends.*.json). 조회하지 못해도 200 + available=false */
+    @PostMapping("/trends")
+    public MenuSuggestTrendResponse menuSuggestTrends(@PathVariable Long jobId, @Valid @RequestBody MenuSuggestTrendRequest request) {
+        return agentJobService.menuSuggestTrends(jobId, request);
     }
 
     @PostMapping("/reports")

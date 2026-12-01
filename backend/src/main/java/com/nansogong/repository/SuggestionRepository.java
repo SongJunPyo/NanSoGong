@@ -2,7 +2,12 @@ package com.nansogong.repository;
 
 import com.nansogong.model.Suggestion;
 import com.nansogong.model.SuggestionStatus;
+import com.nansogong.model.SuggestionType;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -24,6 +29,28 @@ public interface SuggestionRepository extends JpaRepository<Suggestion, Long> {
     /** 같은 업무의 가장 최신 버전 */
     Optional<Suggestion> findFirstByStoreIdAndWorkflowKeyOrderByVersionDesc(Long storeId, String workflowKey);
 
+    /** 같은 업무 · 유형의 모든 버전 (최근 것부터). 신메뉴 추천은 버전마다 다른 후보다 */
+    List<Suggestion> findByStoreIdAndWorkflowKeyAndSuggestionTypeOrderByIdDesc(Long storeId, String workflowKey, SuggestionType suggestionType);
+
+    /** 제안 행을 잠근다 (메뉴 추가하기를 동시에 눌러도 메뉴가 하나만 생기게) */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from Suggestion s where s.id = :id")
+    Optional<Suggestion> findByIdForUpdate(@Param("id") Long id);
+
     /** 같은 업무에서 아직 결정 전인 버전들 (새 버전이 생기면 대체됨 처리) */
     List<Suggestion> findByStoreIdAndWorkflowKeyAndStatusIn(Long storeId, String workflowKey, Collection<SuggestionStatus> statuses);
+
+    /** 사장님 제안 목록: 긴급도(긴급 → 주의 → 일반) → 표시 순서(priority 작은 것부터) → 최근 것부터 */
+    @Query(value = """
+            select s from Suggestion s
+            where s.storeId = :storeId and s.suggestionType in :types and s.status in :statuses
+            order by case s.urgency
+                         when com.nansogong.model.SuggestionUrgency.URGENT then 0
+                         when com.nansogong.model.SuggestionUrgency.WARNING then 1
+                         else 2 end,
+                     s.priority, s.createdAt desc, s.id desc
+            """,
+            countQuery = "select count(s) from Suggestion s where s.storeId = :storeId and s.suggestionType in :types and s.status in :statuses")
+    Page<Suggestion> findForOwner(@Param("storeId") Long storeId, @Param("types") Collection<SuggestionType> types,
+                                  @Param("statuses") Collection<SuggestionStatus> statuses, Pageable pageable);
 }

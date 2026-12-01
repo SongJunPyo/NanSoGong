@@ -132,7 +132,7 @@ class InventoryErrorResponseFlowTest {
         postAdjustment("DISPOSAL", "100", Instant.now().plus(Duration.ofHours(1)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
-                .andExpect(jsonPath("$.message").value(containsString("미래일 수 없습니다")));
+                .andExpect(jsonPath("$.message").value("발생 시각은 미래일 수 없습니다"));
     }
 
     @Test

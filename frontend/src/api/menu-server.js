@@ -1,0 +1,55 @@
+/**
+ * 메뉴 · 옵션 · 카테고리 · 레시피 · 원가 · 메뉴 분석 · AI 신메뉴 추천의 HTTP 계약 (UF-15 · UF-16).
+ * 레시피 초안은 AI 작업으로 시작하고, 진행 · 결과는 공통 AI 작업 · 제안 조회로 읽는다 (domain.md AI 작업 · 제안 조회).
+ */
+export function createMenuApi(request) {
+  const store = (storeId) => {
+    if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
+    return `/stores/${encodeURIComponent(storeId)}`
+  }
+  const menus = (storeId) => `${store(storeId)}/menus`
+  const menu = (storeId, menuId) => `${menus(storeId)}/${encodeURIComponent(menuId)}`
+  const json = (method, body) => ({ method, body: JSON.stringify(body) })
+
+  return {
+    getMenus: (storeId, { signal } = {}) => request(menus(storeId), { signal }),
+    createMenu: (storeId, body) => request(menus(storeId), json('POST', body)),
+    updateMenu: (storeId, menuId, body) => request(menu(storeId, menuId), json('PUT', body)),
+    changeSaleStatus: (storeId, menuId, saleStatus) => request(`${menu(storeId, menuId)}/sale-status`, json('PATCH', { saleStatus })),
+    deleteMenu: (storeId, menuId) => request(menu(storeId, menuId), { method: 'DELETE' }),
+    restoreMenu: (storeId, menuId) => request(`${menu(storeId, menuId)}/restore`, { method: 'POST' }),
+    createOption: (storeId, menuId, body) => request(`${menu(storeId, menuId)}/options`, json('POST', body)),
+    updateOption: (storeId, menuId, optionId, body) => request(`${menu(storeId, menuId)}/options/${encodeURIComponent(optionId)}`, json('PUT', body)),
+
+    getCategories: (storeId, { signal } = {}) => request(`${menus(storeId)}/categories`, { signal }),
+    createCategory: (storeId, body) => request(`${menus(storeId)}/categories`, json('POST', body)),
+
+    getRecipe: (storeId, menuId, { signal } = {}) => request(`${menu(storeId, menuId)}/recipe`, { signal }),
+    saveRecipe: (storeId, menuId, { items, suggestionId = null }) => request(`${menu(storeId, menuId)}/recipe`, json('PUT', { items, suggestionId })),
+    getCost: (storeId, menuId, { signal } = {}) => request(`${menu(storeId, menuId)}/cost`, { signal }),
+
+    requestRecipeDraft: (storeId, menuId) => request(`${menu(storeId, menuId)}/recipe-drafts`, { method: 'POST' }),
+    getAgentJob: (storeId, jobId, { signal } = {}) => request(`${store(storeId)}/agent/jobs/${encodeURIComponent(jobId)}`, { signal }),
+    getSuggestion: (storeId, suggestionId, { signal } = {}) => request(`${store(storeId)}/agent/suggestions/${encodeURIComponent(suggestionId)}`, { signal }),
+
+    // AI 신메뉴 추천 (#133 API, UF-16 2~5단계)
+    startNewMenuSuggestion: (storeId, focus) => request(`${menus(storeId)}/new-menu-suggestions`, json('POST', { focus: focus?.trim() ? focus.trim() : null })),
+    getNewMenuSuggestions: (storeId, { signal } = {}) => request(`${menus(storeId)}/new-menu-suggestions`, { signal }),
+    getNewMenuSuggestion: (storeId, suggestionId, { signal } = {}) => request(`${menus(storeId)}/new-menu-suggestions/${encodeURIComponent(suggestionId)}`, { signal }),
+    addSuggestedMenu: (storeId, suggestionId, { menu, items }) => request(`${menus(storeId)}/new-menu-suggestions/${encodeURIComponent(suggestionId)}/menus`, json('POST', { menu, items })),
+    getMenuSetting: (storeId, { signal } = {}) => request(`${menus(storeId)}/settings`, { signal }),
+    updateMenuSetting: (storeId, targetCostRate) => request(`${menus(storeId)}/settings`, json('PUT', { targetCostRate })),
+
+    getAnalysis: (storeId, { from, to, group = 'ALL' }, { signal } = {}) => {
+      const params = new URLSearchParams({ from, to })
+      if (group && group !== 'ALL') params.set('group', group)
+      return request(`${menus(storeId)}/analysis?${params}`, { signal })
+    },
+
+    /** 레시피 재료로 고를 사용 중 품목 (품목 도메인 API를 읽기만 한다. 한 매장 품목은 한 페이지 안에 든다고 본다) */
+    getRecipeItems: async (storeId, { signal } = {}) => {
+      const page = await request(`${store(storeId)}/inventory-items?${new URLSearchParams({ active: 'true', size: '500', sort: 'name' })}`, { signal })
+      return page?.content ?? []
+    },
+  }
+}

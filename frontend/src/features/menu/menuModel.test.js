@@ -1,0 +1,194 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  aiFailureMessage, draftUnitNote, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
+  sameRecipe, toMenuRequest, validateMenuDraft, validateRecipeRows,
+} from './menuModel.js'
+
+const categories = [
+  { id: 1, name: '커피', group: 'DRINK', seasonal: false },
+  { id: 2, name: '시즌', group: 'DRINK', seasonal: true },
+  { id: null, name: '포스분류', group: null, seasonal: false },
+]
+const menu = (changes = {}) => ({ id: 1, name: '아메리카노', category: '커피', price: 4500, saleStatus: 'ON_SALE', source: 'MANUAL', temperatures: [], seasonStartMonth: null, seasonEndMonth: null, deletedAt: null, ...changes })
+
+test('메뉴 상태는 삭제 → 판매 중지 → 품절 → 시즌 외 → 판매 중 순으로 본다', () => {
+  assert.equal(menuState(menu({ deletedAt: '2026-11-30T00:00:00Z', saleStatus: 'INACTIVE' }), 11).code, 'DELETED')
+  assert.equal(menuState(menu({ saleStatus: 'INACTIVE' }), 11).code, 'PAUSED')
+  assert.equal(menuState(menu({ saleStatus: 'SOLD_OUT', seasonStartMonth: 6, seasonEndMonth: 8 }), 11).code, 'SOLD_OUT')
+  assert.equal(menuState(menu({ seasonStartMonth: 6, seasonEndMonth: 8 }), 11).code, 'OFF_SEASON')
+  assert.equal(menuState(menu(), 11).code, 'SELLING')
+})
+
+test('시즌은 해를 넘기는 기간(12월~4월)도 판단한다', () => {
+  const winter = menu({ seasonStartMonth: 12, seasonEndMonth: 4 })
+  assert.equal(inSeason(winter, 1), true)
+  assert.equal(inSeason(winter, 12), true)
+  assert.equal(inSeason(winter, 5), false)
+  assert.equal(inSeason(menu(), 7), true)
+})
+
+test('NEW 표시는 앱에서 등록한 지 7일 안의 메뉴만', () => {
+  const now = new Date('2026-11-30T00:00:00Z')
+  assert.equal(isNewMenu(menu({ createdAt: '2026-11-25T00:00:00Z' }), now), true)
+  assert.equal(isNewMenu(menu({ createdAt: '2026-11-20T00:00:00Z' }), now), false)
+  assert.equal(isNewMenu(menu({ createdAt: '2026-11-29T00:00:00Z', source: 'POS' }), now), false)
+})
+
+test('HOT · ICE 한 개씩인 같은 이름 메뉴만 묶고 원래 순서를 지킨다', () => {
+  const rows = groupByTemperature([
+    menu({ id: 1, name: '아이스 아메리카노', temperatures: ['ICE'] }),
+    menu({ id: 2, name: '라떼', temperatures: ['HOT', 'ICE'] }),
+    menu({ id: 3, name: '아메리카노 (HOT)', temperatures: ['HOT'] }),
+    menu({ id: 4, name: '아메리카노', category: '디저트', temperatures: ['HOT'] }),
+  ])
+  assert.deepEqual(rows.map((row) => row.members.map((entry) => entry.id)), [[3, 1], [2], [4]])
+  assert.equal(rows[0].name, '아메리카노')
+})
+
+test('메뉴 입력 검증과 요청 본문: 시즌 기간은 시즌 카테고리에서만 보낸다', () => {
+  const draft = { name: ' 딸기라떼 ', category: '시즌', price: 6000, spec: null, seasonStartMonth: 12, seasonEndMonth: 4, sizes: ['LARGE', 'SMALL'], temperatures: ['ICE', 'HOT'] }
+  assert.equal(validateMenuDraft(draft, categories), '')
+  assert.deepEqual(toMenuRequest(draft, categories), { name: '딸기라떼', category: '시즌', price: 6000, spec: null, seasonStartMonth: 12, seasonEndMonth: 4, sizes: ['SMALL', 'LARGE'], temperatures: ['HOT', 'ICE'] })
+  assert.equal(toMenuRequest({ ...draft, category: '커피' }, categories).seasonStartMonth, null)
+  assert.match(validateMenuDraft({ ...draft, name: '  ' }, categories), /메뉴명/)
+  assert.match(validateMenuDraft({ ...draft, price: 0 }, categories), /판매가/)
+  assert.match(validateMenuDraft({ ...draft, price: 4500.5 }, categories), /판매가/)
+  assert.match(validateMenuDraft({ ...draft, category: '' }, categories), /카테고리/)
+  assert.match(validateMenuDraft({ ...draft, seasonEndMonth: 13 }, categories), /시즌/)
+  assert.match(validateMenuDraft({ ...draft, sizes: ['VENTI'] }, categories), /사이즈/)
+})
+
+test('레시피 검증: 등록 품목만 · 같은 품목 한 줄 · 기본은 양수와 모든 주문 줄 · 옵션은 0 이 아닌 증감량', () => {
+  const row = (changes = {}) => ({ itemId: 1, name: '원두', unit: 'G', quantity: 18, appliesTo: 'ALL', ...changes })
+  assert.equal(validateRecipeRows([row(), row({ itemId: 2, appliesTo: 'TAKEOUT_DELIVERY' })]), '')
+  assert.match(validateRecipeRows([row({ itemId: null })]), /재고 품목/)
+  assert.match(validateRecipeRows([row(), row({ appliesTo: 'DINE_IN' })]), /두 번/)
+  assert.match(validateRecipeRows([row({ quantity: 0 })]), /0보다 큰/)
+  assert.match(validateRecipeRows([row({ quantity: 0.0001 })]), /셋째 자리/)
+  assert.match(validateRecipeRows([row({ appliesTo: 'DINE_IN' })]), /모든 주문/)
+  assert.equal(validateRecipeRows([row({ quantity: -18, appliesTo: 'DINE_IN' })], { delta: true }), '')
+  assert.match(validateRecipeRows([row({ quantity: 0 })], { delta: true }), /0이 아닌/)
+  assert.equal(sameRecipe([row(), row({ itemId: 2 })], [row({ itemId: 2, quantity: '18' }), row()]), true)
+  assert.equal(sameRecipe([row()], [row({ quantity: 20 })]), false)
+})
+
+test('AI 초안은 서버 검증 결과의 품목 · 관리 단위 사용량을 쓰고 새 재료는 품목을 비운다', () => {
+  const rows = recipeRowsFromSuggestion({
+    payload: { lines: [{ itemName: '우유', quantity: '0.2', unit: 'L' }, { itemName: '오트밀크', quantity: '200', unit: 'ml' }] },
+    evidence: { lines: [{ ok: true, itemId: 7, normalizedQty: 200, unit: 'ML' }, { ok: true, reason: 'NEW_ITEM', itemId: null, unit: 'ML' }] },
+  })
+  assert.deepEqual(rows[0], { itemId: 7, name: '우유', unit: 'ML', quantity: 200, appliesTo: 'ALL', note: '' })
+  assert.equal(rows[1].itemId, null)
+  assert.match(rows[1].note, /새 재료/)
+})
+
+test('새 재료도 서버가 관리 단위로 바꾼 사용량을 쓴다 (0.2 L → 200 ML, 품목을 나중에 골라도 0.2 ML 가 되지 않음)', () => {
+  const [row] = recipeRowsFromSuggestion({
+    payload: { lines: [{ itemName: '오트밀크', quantity: '0.2', unit: 'L' }] },
+    evidence: { lines: [{ ok: true, reason: 'NEW_ITEM', itemId: null, normalizedQty: 200, unit: 'ML' }] },
+  })
+  assert.equal(row.itemId, null)
+  assert.equal(row.quantity, 200)
+  assert.equal(row.unit, 'ML')
+})
+
+test('옵션 미리보기는 모든 주문 줄을 품목별로 더하고 음수면 알린다', () => {
+  const base = [{ itemId: 1, name: '우유', unit: 'ML', quantity: 200, appliesTo: 'ALL' }, { itemId: 9, name: '컵홀더', unit: 'EA', quantity: 1, appliesTo: 'TAKEOUT_DELIVERY' }]
+  const oat = { price: 500, rows: [{ itemId: 1, quantity: -200, appliesTo: 'ALL' }, { itemId: 2, name: '오트밀크', unit: 'ML', quantity: 200, appliesTo: 'ALL' }] }
+  const preview = previewOptions({ price: 5000 }, base, [oat])
+  assert.equal(preview.price, 5500)
+  assert.deepEqual(preview.rows.map((row) => [row.itemId, row.quantity]), [[2, 200]])
+  assert.equal(preview.error, '')
+  assert.match(previewOptions({ price: 5000 }, base, [oat, oat]).error, /차감량/)
+})
+
+test('분석 기본 기간은 한국 날짜 기준 어제까지', () => {
+  assert.deepEqual(recentRange(7, new Date('2026-11-30T16:00:00Z')), { from: '2026-11-24', to: '2026-11-30' })   // 한국 12-01 01시
+  assert.deepEqual(recentRange(7, new Date('2026-11-30T03:00:00Z')), { from: '2026-11-23', to: '2026-11-29' })
+})
+
+test('AI 실패 코드와 초안 줄 이유는 사장님이 할 일로 안내한다 (코드를 그대로 보여 주지 않음)', () => {
+  assert.match(aiFailureMessage('INSUFFICIENT_DATA'), /품목을 먼저 등록/)
+  assert.match(aiFailureMessage('TIMED_OUT'), /다시 시도/)
+  assert.doesNotMatch(aiFailureMessage('SOMETHING_NEW'), /SOMETHING_NEW/)
+  const [row] = recipeRowsFromSuggestion({
+    payload: { lines: [{ itemName: '우유', quantity: '20', unit: 'G' }] },
+    evidence: { lines: [{ ok: false, reason: 'UNIT_MISMATCH', itemId: null, normalizedQty: null, unit: null }] },
+  })
+  assert.match(row.note, /관리 단위와 맞지 않는/)
+  assert.equal(row.unit, 'G')
+  assert.equal(row.quantity, 20)
+})
+
+test('신메뉴 추천 → 메뉴 추가 폼: 매장 재료만 품목이 채워지고 판매가는 서버 추천 판매가', () => {
+  const detail = {
+    menuName: '뱅쇼', category: '음료', suggestedPrice: 6500,
+    lines: [
+      { itemId: 7, itemName: '포도주스', quantity: 200, unit: 'ML', ok: true, reason: null },
+      { itemId: null, itemName: '시나몬', quantity: 2, unit: 'G', ok: true, reason: 'NEW_ITEM' },
+    ],
+  }
+  const rows = rowsFromSuggestion(detail)
+  assert.deepEqual(rows.map((row) => [row.itemId, row.quantity, row.unit]), [[7, 200, 'ML'], [null, 2, 'G']])
+  assert.equal(rows[0].note, '')
+  assert.match(rows[1].note, /새 재료/)
+  const draft = suggestionDraft(detail, [{ name: '음료', group: 'DRINK', seasonal: false }])
+  assert.equal(draft.name, '뱅쇼')
+  assert.equal(draft.category, '음료')
+  assert.equal(draft.price, 6500)
+  assert.equal(suggestionDraft({ ...detail, suggestedPrice: null }, []).price, '')     // 원가를 모르면 비워 둔다 (0원 아님)
+})
+
+test('트렌드 근거는 키워드마다 12주 전 · 최근 · 최고 상대 관심도로 요약하고 조회 못 함을 구분한다', () => {
+  assert.equal(trendSummary(null), null)
+  assert.deepEqual(trendSummary({ available: false, reason: 'NOT_CONFIGURED' }), { available: false, reason: 'NOT_CONFIGURED', rows: [] })
+  const summary = trendSummary({ available: true, mock: true, startDate: '2026-09-07', endDate: '2026-11-29',
+    results: [{ keyword: '뱅쇼', data: [{ period: '2026-09-07', ratio: 12.5 }, { period: '2026-10-05', ratio: 100 }, { period: '2026-11-23', ratio: 64 }] }] })
+  assert.deepEqual(summary.rows, [{ keyword: '뱅쇼', first: 12.5, latest: 64, peak: 100 }])
+  assert.equal(summary.mock, true)
+  assert.equal(seasonOf('2026-12-01'), '겨울')
+  assert.equal(seasonOf('2026-04-10'), '봄')
+  assert.equal(seasonOf(null), null)
+})
+
+test('목표 원가율: 두 자리 이내 값은 부동소수 오차 없이 통과하고, 범위 · 자릿수 밖은 막는다', () => {
+  for (const ok of ['20.1', '20.15', '0.29', '0.01', '30', '100', '100.00', ' 25.5 ']) assert.equal(targetCostRateError(ok), '', ok)
+  // 0.01 ~ 100 사이 두 자리 값 10,000개 모두 통과 (예전 검사식은 1,146개를 막았다)
+  for (let cents = 1; cents <= 10000; cents += 1) assert.equal(targetCostRateError((cents / 100).toFixed(2)), '')
+  for (const bad of ['', '0', '0.00', '-1', '100.01', '101', '20.123', '1e1', 'abc', '1000', null]) assert.notEqual(targetCostRateError(bad), '', String(bad))
+})
+
+test('신메뉴 추천 실패 문구는 레시피 초안 문구와 따로 쓴다', () => {
+  assert.match(newMenuFailureMessage('INSUFFICIENT_DATA'), /신메뉴/)
+  assert.match(newMenuFailureMessage('GENERATION_FAILED'), /다시 추천받아/)
+  assert.doesNotMatch(newMenuFailureMessage('GENERATION_FAILED'), /재료를 직접 입력/)
+  assert.match(newMenuFailureMessage('UNKNOWN'), /신메뉴를 추천하지 못했어요/)
+})
+
+test('새 재료 줄은 AI 초안 수량 · 단위를 기억하고, 단위가 다른 품목을 고르면 안내를 남긴다', () => {
+  const [found, fresh] = rowsFromSuggestion({ lines: [
+    { itemId: 3, itemName: '우유', quantity: 200, unit: 'ML', ok: true, reason: null },
+    { itemId: null, itemName: '연유', quantity: 1, unit: 'L', ok: true, reason: 'NEW_ITEM' },
+  ] })
+  assert.equal(found.draftUnit, undefined)
+  assert.deepEqual([fresh.draftQuantity, fresh.draftUnit], [1, 'L'])
+  assert.match(draftUnitNote(fresh, { unit: 'ML' }), /AI 초안은 1.*ml/i)
+  assert.equal(draftUnitNote(fresh, { unit: 'L' }), '')
+  assert.equal(draftUnitNote(found, { unit: 'G' }), '')
+})
+
+test('트렌드 요약은 조회 시각을 함께 준다', () => {
+  assert.equal(trendSummary({ available: true, fetchedAt: '2026-11-30T01:00:00Z', results: [] }).fetchedAt, '2026-11-30T01:00:00Z')
+  assert.equal(trendSummary({ available: true, results: [] }).fetchedAt, null)
+})
+
+test('트렌드 조회 시각은 한국 시간으로, 원가율 반올림 안내는 목표와 다를 때만', () => {
+  assert.equal(fetchedAtText('2026-11-30T01:00:00Z'), '11월 30일 10:00 조회')
+  assert.equal(fetchedAtText('2026-11-30T15:05:00Z'), '12월 1일 00:05 조회')
+  assert.equal(fetchedAtText(null), '')
+  assert.equal(suggestedCostRateNote({ suggestedCostRate: 30, targetCostRate: 30 }), '')
+  assert.equal(suggestedCostRateNote({ suggestedCostRate: '30.0', targetCostRate: '30.00' }), '')
+  assert.match(suggestedCostRateNote({ suggestedCostRate: 29.6, targetCostRate: 30 }), /반올림/)
+  assert.equal(suggestedCostRateNote({ suggestedCostRate: null, targetCostRate: 30 }), '')
+})

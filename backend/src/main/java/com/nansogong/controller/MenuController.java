@@ -1,5 +1,7 @@
 package com.nansogong.controller;
 
+import com.nansogong.dto.MenuCategoryRequest;
+import com.nansogong.dto.MenuCategoryResponse;
 import com.nansogong.dto.MenuOptionRequest;
 import com.nansogong.dto.MenuOptionResponse;
 import com.nansogong.dto.MenuRequest;
@@ -11,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -58,6 +61,32 @@ public class MenuController {
     public MenuResponse changeSaleStatus(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long menuId,
                                          @Valid @RequestBody MenuSaleStatusRequest request) {
         return menuService.changeSaleStatus(memberId(jwt), storeId, menuId, request.saleStatus());
+    }
+
+    /** 기본 메뉴 삭제 (행은 남기고 삭제 시각만). 옵션은 400 */
+    @DeleteMapping("/{menuId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long menuId) {
+        menuService.deleteMenu(memberId(jwt), storeId, menuId);
+    }
+
+    /** 삭제한 기본 메뉴 복구 */
+    @PostMapping("/{menuId}/restore")
+    public MenuResponse restore(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long menuId) {
+        return menuService.restoreMenu(memberId(jwt), storeId, menuId);
+    }
+
+    /** 카테고리 목록 (등록한 것 + 메뉴가 쓰는데 등록하지 않은 이름) */
+    @GetMapping("/categories")
+    public List<MenuCategoryResponse> categories(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
+        return menuService.getCategories(memberId(jwt), storeId);
+    }
+
+    @PostMapping("/categories")
+    @ResponseStatus(HttpStatus.CREATED)
+    public MenuCategoryResponse createCategory(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                               @Valid @RequestBody MenuCategoryRequest request) {
+        return menuService.createCategory(memberId(jwt), storeId, request);
     }
 
     @PostMapping("/{menuId}/options")
