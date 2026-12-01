@@ -7,6 +7,7 @@ import com.nansogong.service.SalesCostCalculator.ExpenseLine;
 import com.nansogong.service.SalesCostCalculator.Fraction;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
@@ -30,7 +31,8 @@ public class SalesDailyExpenseService {
 
     private final ExpenseService expenseService;   // 비용 원본 (같은 매출 · 비용 도메인)
 
-    @Transactional(readOnly = true)
+    /** 바깥 트랜잭션이 격리 수준을 정하므로 getPeriod 와 같은 REPEATABLE_READ 로 연다 (금액 · 확인 상태가 같은 스냅샷). */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public SalesDailyExpenseResponse getMonth(Long memberId, Long storeId, YearMonth month) {
         LocalDate first = month.atDay(1);
         LocalDate last = month.atEndOfMonth();
