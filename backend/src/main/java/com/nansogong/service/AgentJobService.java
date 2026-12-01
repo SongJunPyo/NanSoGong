@@ -131,6 +131,31 @@ public class AgentJobService {
         return menuSuggestService.trends(job.getRequestedByMemberId(), job.getStoreId(), request);
     }
 
+    private AgentJob requireNewMenuJob(Long jobId) {
+        AgentJob job = requireRecipeJob(jobId);
+        if (job.getJobType() != AgentJobType.NEW_MENU_SUGGEST) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "신메뉴 추천 작업이 아닙니다: " + job.getJobType());
+        }
+        return job;
+    }
+
+    /** 레시피 작업이고, 진행 중이고, 요청한 사장님이 있어야 한다 */
+    private AgentJob requireRecipeJob(Long jobId) {
+        AgentJob job = agentJobRepository.findById(jobId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "AI 작업을 찾을 수 없습니다"));
+        if (!RECIPE_JOBS.contains(job.getJobType())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "레시피 작업이 아닙니다: " + job.getJobType());
+        }
+        if (!job.isActive()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 끝난 작업입니다: " + job.getStatus());
+        }
+        if (job.getRequestedByMemberId() == null) {
+            // 레시피 초안 · 신메뉴 추천은 사장님이 화면에서 시작하는 작업이라 요청자가 있어야 한다
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "요청한 사용자가 없는 레시피 작업입니다");
+        }
+        return job;
+    }
+
     /** #185 메뉴 개선 추천 맥락 (contracts/menu-improve/context.response.json). 대상 메뉴는 작업 입력의 menuId */
     @Transactional(readOnly = true)
     public MenuImproveContextResponse menuImproveContext(Long jobId) {
@@ -155,31 +180,6 @@ public class AgentJobService {
             return number.longValue();
         }
         throw new ResponseStatusException(HttpStatus.CONFLICT, "작업 입력에 메뉴 번호가 없습니다");
-    }
-
-    private AgentJob requireNewMenuJob(Long jobId) {
-        AgentJob job = requireRecipeJob(jobId);
-        if (job.getJobType() != AgentJobType.NEW_MENU_SUGGEST) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "신메뉴 추천 작업이 아닙니다: " + job.getJobType());
-        }
-        return job;
-    }
-
-    /** 레시피 작업이고, 진행 중이고, 요청한 사장님이 있어야 한다 */
-    private AgentJob requireRecipeJob(Long jobId) {
-        AgentJob job = agentJobRepository.findById(jobId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "AI 작업을 찾을 수 없습니다"));
-        if (!RECIPE_JOBS.contains(job.getJobType())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "레시피 작업이 아닙니다: " + job.getJobType());
-        }
-        if (!job.isActive()) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 끝난 작업입니다: " + job.getStatus());
-        }
-        if (job.getRequestedByMemberId() == null) {
-            // 레시피 초안 · 신메뉴 추천은 사장님이 화면에서 시작하는 작업이라 요청자가 있어야 한다
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "요청한 사용자가 없는 레시피 작업입니다");
-        }
-        return job;
     }
 
     private AgentJobReportResponse toResponse(AgentJob job, boolean applied) {
