@@ -43,7 +43,7 @@ MIN_ITEMS = 3                                   # 신메뉴: 매장 품목이 �
 MAX_NEW_ITEMS = 2                               # 신메뉴: 매장에 없는 새 재료는 2개까지 (UF-16 기존 재료 우선)
 KST = timezone(timedelta(hours=9))              # 신메뉴 기준 날짜용. 한국은 서머타임이 없어 고정 +9 로 충분하다
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "recipe-draft/5"                # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정
+GRAPH_VERSION = "recipe-draft/6"                # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락
 
 
 class RecipeOutcome(StrEnum):
@@ -233,9 +233,11 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         return {"draft": draft.model_dump(mode="json")}
 
     def load_context(state: RecipeState) -> dict:
-        context = spring.get_recipe_context(state["job_id"])
+        new_menu = state.get("menu_name") is None
+        # 신메뉴는 전용 맥락을 읽는다 (판매 중지 · 삭제 메뉴, 판매 분석, 부족한 자료 코드가 더 온다)
+        context = spring.get_menu_suggest_context(state["job_id"]) if new_menu else spring.get_recipe_context(state["job_id"])
         update = {"context": context.model_dump(mode="json")}
-        if state.get("menu_name") is None:
+        if new_menu:
             # 수정 단계가 자정을 넘겨도 같은 날짜(계절)를 보도록 여기서 한 번만 정한다
             update["base_date"] = datetime.now(KST).date().isoformat()
         return update

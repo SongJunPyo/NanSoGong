@@ -24,7 +24,7 @@ Unit = Literal["G", "ML", "EA"]
 
 # 메뉴 · 재료 이름. Spring RecipeDraftValidateRequest 의 @NotBlank @Size(max = 100) 에 맞춘다.
 # 앞뒤 공백을 지운 뒤 1 ~ 100자. LLM 출력이 공백뿐이면 Spring 400(SPRING_REJECTED) 대신 여기서 형식 오류(GENERATION_FAILED)가 된다.
-# shortcut: 길이는 글자 수로 센다 (Java 는 UTF-16 단위라 이모지를 2로 셈). 이모지 이름으로 400 이 나오면 UTF-16 길이 검사를 더한다
+# 길이는 글자 수로 센다 (Java 는 UTF-16 단위라 이모지를 2로 셈). 이모지 이름으로 400 이 나오면 UTF-16 길이 검사를 더한다
 DraftName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
 # ---------- Spring → Python: 작업 입력 (POST /jobs 의 input = ai_job.request_params) ----------
@@ -35,7 +35,7 @@ class RecipeJobInput(CamelModel):
 
 
 class NewMenuJobInput(CamelModel):
-    """신메뉴 추천(NEW_MENU_SUGGEST) 작업 입력. 이름 · 길이는 #133 에 정한 것 (Spring 구현 · contracts/ 계약 테스트 전)."""
+    """신메뉴 추천(NEW_MENU_SUGGEST) 작업 입력. 예시: contracts/new-menu/job.input.json (#133)."""
 
     # 사장님이 적은 추천 방향 (예: 겨울 따뜻한 음료). 없어도 된다. 앞뒤 공백은 지운다 (공백뿐이면 "" → 프롬프트에 "(없음)")
     focus: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] | None = None

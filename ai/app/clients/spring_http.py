@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from app.clients.spring import SpringRejected
 from app.models.job import JobReport
+from app.models.new_menu import MenuSuggestContext
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
 from app.models.suggestion import SavedSuggestion, SuggestionSave
 from app.security import INTERNAL_TOKEN_HEADER
@@ -37,6 +38,10 @@ class HttpSpringClient:
     def get_recipe_context(self, job_id: int) -> RecipeContext:
         response = self._send("GET", f"/internal/ai-jobs/{job_id}/recipe-context")
         return RecipeContext.model_validate(response.json())
+
+    def get_menu_suggest_context(self, job_id: int) -> MenuSuggestContext:
+        response = self._send("GET", f"/internal/ai-jobs/{job_id}/menu-suggest-context")
+        return MenuSuggestContext.model_validate(response.json())
 
     def validate_recipe(self, job_id: int, draft: RecipeDraft) -> RecipeValidation:
         response = self._send("POST", f"/internal/ai-jobs/{job_id}/recipe-drafts/validate", draft)

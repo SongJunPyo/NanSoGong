@@ -3,6 +3,7 @@
 from decimal import Decimal
 
 from app.models.job import JobReport
+from app.models.new_menu import MenuSuggestContext
 from app.models.recipe import (
     ContextItem,
     ContextMenu,
@@ -60,13 +61,20 @@ class FakeSpring:
     def __init__(self, validations: list[RecipeValidation | BaseException], context: RecipeContext = CONTEXT):
         self._context = context
         self._validations = list(validations)
+        self.context_calls: list[str] = []          # 어느 맥락 API 를 불렀는지
         self.validated: list[RecipeDraft] = []
         self.saved: list[SuggestionSave] = []
         self.reports: list[tuple[int, JobReport]] = []
         self.report_errors: list[Exception] = []
 
     def get_recipe_context(self, job_id: int) -> RecipeContext:
+        self.context_calls.append("recipe-context")
         return self._context
+
+    def get_menu_suggest_context(self, job_id: int) -> MenuSuggestContext:
+        # 레시피 맥락(RecipeContext)을 넣어도 신메뉴 맥락 모양으로 돌려준다 (더 오는 칸은 비어 있음)
+        self.context_calls.append("menu-suggest-context")
+        return MenuSuggestContext.model_validate(self._context.model_dump())
 
     def validate_recipe(self, job_id: int, draft: RecipeDraft) -> RecipeValidation:
         self.validated.append(draft)

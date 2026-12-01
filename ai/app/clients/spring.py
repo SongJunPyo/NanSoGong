@@ -8,6 +8,7 @@
 from typing import Protocol
 
 from app.models.job import JobReport
+from app.models.new_menu import MenuSuggestContext
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
 from app.models.suggestion import SavedSuggestion, SuggestionSave
 
@@ -22,6 +23,10 @@ class SpringRejected(Exception):
 class SpringClient(Protocol):
     def get_recipe_context(self, job_id: int) -> RecipeContext:
         """GET /internal/ai-jobs/{jobId}/recipe-context"""
+        ...
+
+    def get_menu_suggest_context(self, job_id: int) -> MenuSuggestContext:
+        """GET /internal/ai-jobs/{jobId}/menu-suggest-context (신메뉴 추천)"""
         ...
 
     def validate_recipe(self, job_id: int, draft: RecipeDraft) -> RecipeValidation:

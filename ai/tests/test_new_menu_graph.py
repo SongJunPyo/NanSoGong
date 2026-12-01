@@ -21,6 +21,7 @@ from app.graphs.recipe import (
     build_recipe_graph,
     new_menu_problems,
 )
+from app.models.new_menu import MenuSuggestContext
 from app.models.recipe import (
     ContextItem,
     NewMenuJobInput,
@@ -63,6 +64,20 @@ def test_new_menu_candidate_is_saved_with_name_from_llm():
     assert saved.suggestion_type == "MENU"
     assert saved.title == "신메뉴 추천: 딸기라떼"             # 이름은 LLM 이 정한다
     assert saved.payload["menuName"] == "딸기라떼"
+
+
+def test_new_menu_reads_its_own_context_and_keeps_sales_in_state():
+    # #132: 신메뉴는 menu-suggest-context 를 읽고, 판매 분석 · 부족한 자료 코드를 상태에 남긴다 (뒤 단계의 프롬프트 · 근거용)
+    context = MenuSuggestContext.model_validate(
+        {**ENOUGH_CONTEXT.model_dump(), "sales": None, "dataGaps": ["SALES_NOT_RECEIVED"]}
+    )
+    spring = FakeSpring([VALID], context=context)
+
+    result = run(spring, FakeWriter([GOOD_DRAFT]))
+
+    assert spring.context_calls == ["menu-suggest-context"]
+    assert result["context"]["sales"] is None
+    assert result["context"]["dataGaps"] == ["SALES_NOT_RECEIVED"]
 
 
 def test_not_enough_items_ends_without_llm_or_save():
