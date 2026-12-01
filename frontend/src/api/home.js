@@ -1,4 +1,10 @@
-import { homeEvents, homeNotifications } from '@/features/home/mock'
+import { homeNotifications } from '@/features/home/mock'
+import { request } from './client.js'
+import { createHomeApi } from './home-server.js'
+import { createHomeLocalEventsApi } from './home-local.js'
+
+export const { getHomeOverview, getHomeBriefing, getHomeCalendar, getHomeCalendarMonth } = createHomeApi(request)
+export const { getLocalHomeEvents, addLocalHomeEvent } = createHomeLocalEventsApi()
 
 // 목업에서도 매장마다 읽음 상태를 분리하고, 화면 이동·재조회 때 상태를 유지한다.
 // 새로고침하면 초기화된다. 실제 API가 생기면 이 함수들을 request() 호출로 교체한다.
@@ -42,26 +48,6 @@ export async function restoreHomeNotifications(storeId, notifications) {
 
 // 운영을 종료한 프로모션처럼 기간이 줄어든 일정 (매장별 · 일정 id → 새 종료일)
 const eventEndOverrides = new Map()
-
-// 사장님이 캘린더 팝업에서 직접 추가한 일정 (매장별)
-const addedEventsByStore = new Map()
-let addedSequence = 1
-
-export async function getHomeEvents(storeId) {
-  const overrides = eventEndOverrides.get(storeId) ?? {}
-  const added = addedEventsByStore.get(storeId) ?? []
-  return [...homeEvents, ...added].map((event) => ({
-    ...event,
-    ...(overrides[event.id] ? { endDate: overrides[event.id], description: '운영을 종료한 프로모션' } : {}),
-  }))
-}
-
-/** 일정 추가 — { title, type, startDate, endDate, description } */
-export async function addHomeEvent(storeId, input) {
-  const event = { id: `custom-${addedSequence++}`, ...input }
-  addedEventsByStore.set(storeId, [...(addedEventsByStore.get(storeId) ?? []), event])
-  return { ...event }
-}
 
 /** 일정 종료일을 앞당긴다 (예: 프로모션 운영 종료) */
 export async function endHomeEvent(storeId, eventId, endDate) {

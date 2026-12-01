@@ -8,6 +8,7 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 | `context.response.json` | `GET /internal/ai-jobs/{jobId}/coupon-context` 응답 | `CouponContextResponse` |
 | `validate.request.json` | `POST /internal/ai-jobs/{jobId}/coupon-conditions/validate` 요청 (Python 이 실제로 보내는 모양) | `CouponConditionRequest` |
 | `validate.valid.response.json` | 위 API 응답 — 통과 | `CouponValidateResponse` |
+| `suggestion.pending.request.json` · `suggestion.precheck.request.json` | `POST /internal/ai-jobs/{jobId}/suggestions` 요청 — 검증 통과 · 사전 점검 보류 (검증 실패 보류는 `stage: VALIDATION` 에 마지막 조건 · 응답) | `AgentSuggestionSaveRequest` |
 | `validate.invalid.response.json` | 위 API 응답 — 실패 (마진 미달 · 할인액 ≥ 판매가 · 원가 모름 · 예산 초과) | `CouponValidateResponse` |
 
 - 금액 · 수량: Spring 은 숫자로 내보내고, Python 은 Decimal 을 **문자열**(`"500"`)로 보냅니다. 양쪽 모두 둘 다 받습니다.
@@ -47,7 +48,8 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 | 코드 | 뜻 |
 |---|---|
 | `NO_COUPON_SETTINGS` | 운영 설정이 없거나(`configured: false`), 저장은 됐지만 `goal` · `monthlyBudget` 이 `null` (예전 값이라 읽지 못함). 목표 · 월 예산을 다시 저장하도록 안내한다 |
-| `COST_UNKNOWN` | 원가가 확인된 메뉴가 하나도 없음 |
+| `COST_UNKNOWN` | 원가가 확인된 메뉴가 하나도 없음 (제외 메뉴 빼고) |
+| `NO_DISCOUNTABLE_MENU` | 원가는 확인됐지만 할인 상한(`maxUnitDiscount`)이 0 보다 큰 메뉴가 하나도 없음 (제외 메뉴 빼고). 판매가 · 단가를 확인하도록 안내한다 |
 | `NO_SALES_DATA` | 최근 판매를 받지 못함 |
 
 - 사전 점검은 **어떤 후보도 만들 수 없는 경우**만 막는다. 예산은 사전 점검에서 보지 않고 검증의 `OVER_BUDGET`(후보 `validFrom` 달 기준)이 맡는다 (이번 달 예산이 바닥나도 다음 달 쿠폰은 만들 수 있게).
@@ -106,7 +108,12 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 
 ## 제안 저장 (기존 `suggestions` API, #151)
 
-`suggestionType: COUPON`, 제목은 쿠폰 이름(`NEEDS_FIX` · `PRECHECK` 는 `쿠폰 제안 보류`). 요청에 선택 칸 `status`(`PENDING` 기본 · `NEEDS_FIX`)를 더한다.
+`suggestionType: COUPON`, 제목은 쿠폰 이름(`NEEDS_FIX` · `PRECHECK` 는 `쿠폰 제안 보류`). 선택 칸 `status`(`PENDING` 기본 · `NEEDS_FIX`)를 보낸다. Spring 확인(#151):
+
+- `status` 는 `PENDING` · `NEEDS_FIX` 만 (그 밖은 400). 보내지 않으면 `PENDING` (레시피 · 신메뉴 저장은 그대로)
+- `NEEDS_FIX` 는 쿠폰 제안 작업만, `evidence.stage` 가 `PRECHECK` · `VALIDATION` 이어야 하고, `PRECHECK` 면 `payload` 가 `{}` 여야 한다 (아니면 400)
+- `NEEDS_FIX` 제안은 승인할 수 없다 (승인 API, 구현-2-8)
+- 업무 키는 `coupon:store:{storeId}:{가장 최근에 결정된 쿠폰 제안 번호, 없으면 0}` 이다. Spring 이 작업을 만들 때 정하고, Python 은 작업의 `workflowKey` 를 그대로 보낸다
 
 | | `payload` | `evidence.stage` | `evidence.issues` | `evidence.validation` | `evidence.revisions` |
 |---|---|---|---|---|---|
@@ -115,4 +122,5 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 | `NEEDS_FIX` (사전 점검) | `{}` | `PRECHECK` | `precheck.issues` | `null` | 0 |
 
 - `evidence.issues` 가 화면의 보류 사유 · 보완 항목이다. `code` 와 `message` 는 Spring 이 준 값 그대로다.
-- 예시 JSON(`suggestion.*.request.json`)은 #151 에서 `status` 칸이 정해지면 추가한다.
+- 예시: `suggestion.pending.request.json` · `suggestion.precheck.request.json` (Java `CouponSuggestContractTest` 가 읽는다)
+- 사장님이 직접 고친 버전(`OWNER_EDITED`, #194)도 `payload` 는 같은 조건 모양이고 `evidence` 는 `PENDING` 행과 같다. 다만 Spring 이 만든 값이라 금액이 문자열이 아니라 숫자(`"discountValue": 700`)다. 읽는 쪽은 둘 다 받는다

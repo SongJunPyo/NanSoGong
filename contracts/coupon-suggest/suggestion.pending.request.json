@@ -1,0 +1,37 @@
+{
+  "workflowKey": "coupon:store:1:0",
+  "suggestionType": "COUPON",
+  "title": "평일 오후 라떼 500원 할인",
+  "summary": "평일 오후 2시부터 5시까지 한가한 시간대에 가장 많이 팔리는 카페라떼로 방문을 늘립니다",
+  "payload": {
+    "name": "평일 오후 라떼 500원 할인",
+    "goal": "OFF_PEAK_SALES",
+    "menuIds": [10],
+    "discountType": "AMOUNT",
+    "discountValue": "500",
+    "validFrom": "2026-12-07",
+    "validTo": "2026-12-13",
+    "timeRanges": [{ "start": "14:00", "end": "17:00" }],
+    "daysOfWeek": ["MON", "TUE", "WED", "THU", "FRI"],
+    "issueQty": 30,
+    "usageLimitQty": null,
+    "reason": "평일 오후 2시부터 5시까지 한가한 시간대에 가장 많이 팔리는 카페라떼로 방문을 늘립니다"
+  },
+  "evidence": {
+    "stage": null,
+    "issues": [],
+    "validation": {
+      "valid": true,
+      "issues": [],
+      "calculated": {
+        "menus": [{ "menuId": 10, "price": 4500, "discountAmount": 500, "couponPrice": 4000, "unitCost": 1350, "marginRate": 66.3 }],
+        "maxDiscountAmount": 15000,
+        "budgetRemainingAfter": 55000
+      }
+    },
+    "revisions": 0
+  },
+  "generationContext": { "jobId": 31, "graphVersion": "coupon-suggest/1", "revisions": 0, "generatedAt": "2026-12-01T05:10:00+00:00" },
+  "langsmithTraceId": null,
+  "status": "PENDING"
+}

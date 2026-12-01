@@ -1,0 +1,26 @@
+package com.nansogong.repository;
+
+import com.nansogong.model.DemandForecast;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.time.LocalDate;
+import java.util.Collection;
+import java.util.List;
+
+public interface DemandForecastRepository extends JpaRepository<DemandForecast, Long> {
+
+    /**
+     * 매장 · 예측 버전 · 메뉴들의 from ~ to (양 끝 포함) 예측. 메뉴 · 날짜 순.
+     * 예측을 실행할 때마다 새 행이 쌓여서 (메뉴, 날짜)마다 data_as_of 가 가장 늦은 행만 준다.
+     */
+    @Query("select f from DemandForecast f where f.storeId = :storeId and f.modelVersion = :modelVersion"
+            + " and f.menuId in :menuIds and f.targetDate between :from and :to"
+            + " and f.dataAsOf = (select max(g.dataAsOf) from DemandForecast g"
+            + "   where g.menuId = f.menuId and g.targetDate = f.targetDate and g.modelVersion = f.modelVersion)"
+            + " order by f.menuId, f.targetDate")
+    List<DemandForecast> findLatest(@Param("storeId") Long storeId, @Param("modelVersion") String modelVersion,
+                                    @Param("menuIds") Collection<Long> menuIds,
+                                    @Param("from") LocalDate from, @Param("to") LocalDate to);
+}

@@ -1,6 +1,8 @@
 package com.nansogong.service;
 
+import com.nansogong.dto.AgentSuggestionResponse;
 import com.nansogong.dto.CouponConditionRequest;
+import com.nansogong.dto.CouponEditRequest;
 import com.nansogong.dto.CouponContextResponse;
 import com.nansogong.dto.CouponIssue;
 import com.nansogong.dto.CouponSettingsResponse;
@@ -9,12 +11,17 @@ import com.nansogong.dto.CouponValidateResponse;
 import com.nansogong.dto.MenuCostResponse;
 import com.nansogong.dto.MenuResponse;
 import com.nansogong.dto.SalesMenuSales;
+import com.nansogong.model.AgentJobType;
 import com.nansogong.model.Coupon;
 import com.nansogong.model.CouponDayOfWeek;
 import com.nansogong.model.CouponDiscountType;
 import com.nansogong.model.CouponIssueCode;
+import com.nansogong.model.SuggestionStatus;
+import com.nansogong.exception.CouponEditRejectedException;
+import com.nansogong.exception.CouponException;
 import com.nansogong.model.MenuSaleStatus;
 import com.nansogong.model.MenuType;
+import com.nansogong.model.SuggestionType;
 import com.nansogong.repository.CouponRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -72,6 +79,31 @@ public class CouponSuggestService {
     private final MenuCostService menuCostService;
     private final SalesSummaryService salesSummaryService;   // 매출은 service 로만 부른다
     private final JsonMapper jsonMapper;
+    private final StoreService storeService;
+    private final AgentJobStartService agentJobStartService;      // AI 작업 시작은 에이전트 쪽 service 로만
+    private final AgentSuggestionService agentSuggestionService;
+
+    // ---- 작업 시작 (화면, #151) ----
+
+    /**
+     * 쿠폰 제안 업무 키 = coupon:store:{매장}:{가장 최근에 결정된(승인 · 반려) 쿠폰 제안 번호, 없으면 0}.
+     * 결정 전에는 키가 그대로라 버튼을 두 번 눌러도 진행 중인 작업 하나, 다시 추천받으면 같은 업무의 새 버전(옛 버전은 대체됨)이다.
+     * 승인 · 반려하면 다음 추천은 새 키 → 승인 쿠폰(coupon.workflow_key, 전역 UNIQUE)과 겹치지 않는다
+     */
+    static String workflowKey(Long storeId, Long lastDecidedSuggestionId) {
+        return "coupon:store:" + storeId + ":" + (lastDecidedSuggestionId == null ? 0 : lastDecidedSuggestionId);
+    }
+
+    /**
+     * 쿠폰 제안 작업 시작. 같은 업무가 진행 중이면 새로 만들지 않고 그 작업을 돌려준다 (created = false).
+     * 설정 · 원가 · 판매가 부족해도 시작한다 — 사전 점검 보류(NEEDS_FIX)로 사유를 보여 준다.
+     * Python 호출이 있어 트랜잭션을 걸지 않는다 (작업 행은 AgentJobStartService 가 따로 커밋한다). 작업 입력은 지금 빈 객체 (계약 README)
+     */
+    public AgentJobStartService.Started start(Long memberId, Long storeId) {
+        storeService.checkOwner(memberId, storeId);
+        String key = workflowKey(storeId, agentSuggestionService.latestDecidedId(storeId, SuggestionType.COUPON).orElse(null));
+        return agentJobStartService.start(storeId, memberId, AgentJobType.COUPON_SUGGEST, key, Map.of(), Map.of());
+    }
 
     /** 판매 중인 기본 메뉴 */
     private record StoreMenu(Long id, String name, String category, BigDecimal price) {}
@@ -104,9 +136,14 @@ public class CouponSuggestService {
         List<CouponIssue> issues = new ArrayList<>();
         if (!settingsReady(settings)) issues.add(noSettings());
         Set<Long> excluded = new HashSet<>(settings.excludedMenuIds());
-        if (menus.stream().filter(m -> !excluded.contains(m.id())).noneMatch(m -> costs.get(m.id()) != null)) {
+        List<StoreMenu> candidates = menus.stream().filter(m -> !excluded.contains(m.id())).toList();
+        if (candidates.stream().noneMatch(m -> costs.get(m.id()) != null)) {
             issues.add(new CouponIssue(CouponIssueCode.COST_UNKNOWN, null,
                     "원가가 확인된 메뉴가 없어요. 메뉴 레시피와 재료 단가를 등록해 주세요"));
+        } else if (candidates.stream().map(m -> maxUnitDiscount(m.price(), costs.get(m.id())))
+                .noneMatch(cap -> cap != null && cap.signum() > 0)) {
+            issues.add(new CouponIssue(CouponIssueCode.NO_DISCOUNTABLE_MENU, null,
+                    "원가를 빼면 할인할 여유가 있는 메뉴가 없어요. 판매가나 재료 단가를 확인해 주세요"));
         }
         if (sold == null) {
             issues.add(new CouponIssue(CouponIssueCode.NO_SALES_DATA, null,
@@ -210,6 +247,41 @@ public class CouponSuggestService {
 
         return new CouponValidateResponse(issues.isEmpty(), List.copyOf(issues),
                 new CouponValidateResponse.Calculated(List.copyOf(calcs), maxDiscount, remainingAfter));
+    }
+
+    // ---- 추천안 직접 수정 (화면, #194) ----
+
+    /**
+     * 사장님이 고친 조건을 다시 검증하고, 통과하면 새 버전(OWNER_EDITED · PENDING)으로 저장한다. AI 를 부르지 않는다.
+     * - 쿠폰 제안의 최신 버전 · 검토 대기 또는 보완 필요(VALIDATION)만 고칠 수 있다. 사전 점검 보류는 조건이 없어 409 (보완 후 재생성)
+     * - 재검증에 실패하면 저장하지 않고 422 + 검증 결과 (버전이 쌓이지 않게)
+     * - 최신 버전 · 상태 · 같은 업무의 승인 여부는 에이전트 쪽이 업무 키를 잠근 뒤 다시 확인한다
+     * 트랜잭션을 걸지 않는다: 저장(saveOwnerEdit)이 업무 키를 잠근 뒤 제안을 새로 읽어야 해서, 앞에서 읽은 제안이 같은 영속성 컨텍스트에 남으면 안 된다
+     */
+    public AgentSuggestionResponse edit(Long memberId, Long storeId, Long suggestionId, CouponEditRequest request) {
+        AgentSuggestionResponse base = agentSuggestionService.get(memberId, storeId, suggestionId);   // 매장 권한 · 다른 매장 제안은 404
+        if (base.suggestionType() != SuggestionType.COUPON) {
+            throw new CouponException(HttpStatus.NOT_FOUND, "NOT_FOUND", "쿠폰 추천안을 찾을 수 없어요");
+        }
+        if (base.status() == SuggestionStatus.NEEDS_FIX && "PRECHECK".equals(base.evidence().get("stage"))) {
+            throw new CouponException(HttpStatus.CONFLICT, "COUPON_SUGGESTION_NOT_EDITABLE",
+                    "조건 없이 보류된 추천안이라 고칠 수 없어요. 보완 항목을 해결한 뒤 다시 추천받아 주세요");
+        }
+        CouponConditionRequest condition = request.condition();
+        CouponValidateResponse validation = validate(memberId, storeId, condition);   // 형식 오류는 400
+        if (!validation.valid()) {
+            throw new CouponEditRejectedException(validation);
+        }
+        Map<String, Object> evidence = new LinkedHashMap<>();   // AI 저장과 같은 모양 (contracts/coupon-suggest README "제안 저장")
+        evidence.put("stage", null);
+        evidence.put("issues", List.of());
+        evidence.put("validation", jsonMapper.convertValue(validation, Map.class));
+        evidence.put("revisions", 0);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> payload = jsonMapper.convertValue(condition, Map.class);
+        String reason = request.changeReason() == null || request.changeReason().isBlank() ? null : request.changeReason().strip();
+        return agentSuggestionService.saveOwnerEdit(storeId, suggestionId, SuggestionType.COUPON, condition.name(), condition.reason(),
+                payload, evidence, reason);
     }
 
     // ---- 계산 (contracts/coupon-suggest/README.md) ----

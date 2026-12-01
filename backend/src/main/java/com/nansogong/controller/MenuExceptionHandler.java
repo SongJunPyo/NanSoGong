@@ -12,12 +12,12 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * 메뉴 · 옵션 · 카테고리 · 레시피 · 원가 · 레시피 초안 API 오류를 { code, message } 로 응답한다 (화면이 message 를 그대로 보여 준다).
+ * 메뉴 · 옵션 · 카테고리 · 레시피 · 원가 · 레시피 초안 · 신메뉴 · 메뉴 개선 추천 API 오류를 { code, message } 로 응답한다 (화면이 message 를 그대로 보여 준다).
  * 서비스의 ResponseStatusException 사유(reason)가 사용자용 문구다. 공용 BusinessException · GlobalExceptionHandler 구현 전 임시.
  * 생기면 그 계약으로 합치고 지운다 (메뉴 분석 MenuAnalysisExceptionHandler 와 같은 규칙).
  */
 @Slf4j
-@RestControllerAdvice(assignableTypes = {MenuController.class, RecipeController.class, MenuCostController.class, RecipeDraftController.class, MenuSuggestController.class})
+@RestControllerAdvice(assignableTypes = {MenuController.class, RecipeController.class, MenuCostController.class, RecipeDraftController.class, MenuSuggestController.class, MenuImproveController.class})
 public class MenuExceptionHandler {
 
     @ExceptionHandler(ResponseStatusException.class)

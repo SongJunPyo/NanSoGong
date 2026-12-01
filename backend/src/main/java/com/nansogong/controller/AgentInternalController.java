@@ -13,6 +13,7 @@ import com.nansogong.dto.MenuSuggestTrendResponse;
 import com.nansogong.dto.RecipeContextResponse;
 import com.nansogong.dto.RecipeDraftValidateRequest;
 import com.nansogong.dto.RecipeDraftValidateResponse;
+import com.nansogong.dto.MenuImproveContextResponse;
 import com.nansogong.service.AgentJobService;
 import com.nansogong.service.AgentSuggestionService;
 import io.swagger.v3.oas.annotations.Hidden;
@@ -47,6 +48,12 @@ public class AgentInternalController {
     @PostMapping("/recipe-drafts/validate")
     public RecipeDraftValidateResponse validateRecipeDraft(@PathVariable Long jobId, @Valid @RequestBody RecipeDraftValidateRequest request) {
         return agentJobService.validateRecipeDraft(jobId, request);
+    }
+
+    /** #185 메뉴 개선 추천 맥락 (contracts/menu-improve/context.response.json). 원가를 계산할 수 없게 됐으면 409 */
+    @GetMapping("/menu-improve-context")
+    public MenuImproveContextResponse menuImproveContext(@PathVariable Long jobId) {
+        return agentJobService.menuImproveContext(jobId);
     }
 
     /** #133 신메뉴 추천 맥락 (contracts/new-menu/context.response.json) */
