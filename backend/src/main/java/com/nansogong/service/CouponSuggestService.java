@@ -1,6 +1,8 @@
 package com.nansogong.service;
 
+import com.nansogong.dto.AgentSuggestionResponse;
 import com.nansogong.dto.CouponConditionRequest;
+import com.nansogong.dto.CouponEditRequest;
 import com.nansogong.dto.CouponContextResponse;
 import com.nansogong.dto.CouponIssue;
 import com.nansogong.dto.CouponSettingsResponse;
@@ -14,6 +16,9 @@ import com.nansogong.model.Coupon;
 import com.nansogong.model.CouponDayOfWeek;
 import com.nansogong.model.CouponDiscountType;
 import com.nansogong.model.CouponIssueCode;
+import com.nansogong.model.SuggestionStatus;
+import com.nansogong.exception.CouponEditRejectedException;
+import com.nansogong.exception.CouponException;
 import com.nansogong.model.MenuSaleStatus;
 import com.nansogong.model.MenuType;
 import com.nansogong.model.SuggestionType;
@@ -242,6 +247,41 @@ public class CouponSuggestService {
 
         return new CouponValidateResponse(issues.isEmpty(), List.copyOf(issues),
                 new CouponValidateResponse.Calculated(List.copyOf(calcs), maxDiscount, remainingAfter));
+    }
+
+    // ---- 추천안 직접 수정 (화면, #194) ----
+
+    /**
+     * 사장님이 고친 조건을 다시 검증하고, 통과하면 새 버전(OWNER_EDITED · PENDING)으로 저장한다. AI 를 부르지 않는다.
+     * - 쿠폰 제안의 최신 버전 · 검토 대기 또는 보완 필요(VALIDATION)만 고칠 수 있다. 사전 점검 보류는 조건이 없어 409 (보완 후 재생성)
+     * - 재검증에 실패하면 저장하지 않고 422 + 검증 결과 (버전이 쌓이지 않게)
+     * - 최신 버전 · 상태 · 같은 업무의 승인 여부는 에이전트 쪽이 업무 키를 잠근 뒤 다시 확인한다
+     * 트랜잭션을 걸지 않는다: 저장(saveOwnerEdit)이 업무 키를 잠근 뒤 제안을 새로 읽어야 해서, 앞에서 읽은 제안이 같은 영속성 컨텍스트에 남으면 안 된다
+     */
+    public AgentSuggestionResponse edit(Long memberId, Long storeId, Long suggestionId, CouponEditRequest request) {
+        AgentSuggestionResponse base = agentSuggestionService.get(memberId, storeId, suggestionId);   // 매장 권한 · 다른 매장 제안은 404
+        if (base.suggestionType() != SuggestionType.COUPON) {
+            throw new CouponException(HttpStatus.NOT_FOUND, "NOT_FOUND", "쿠폰 추천안을 찾을 수 없어요");
+        }
+        if (base.status() == SuggestionStatus.NEEDS_FIX && "PRECHECK".equals(base.evidence().get("stage"))) {
+            throw new CouponException(HttpStatus.CONFLICT, "COUPON_SUGGESTION_NOT_EDITABLE",
+                    "조건 없이 보류된 추천안이라 고칠 수 없어요. 보완 항목을 해결한 뒤 다시 추천받아 주세요");
+        }
+        CouponConditionRequest condition = request.condition();
+        CouponValidateResponse validation = validate(memberId, storeId, condition);   // 형식 오류는 400
+        if (!validation.valid()) {
+            throw new CouponEditRejectedException(validation);
+        }
+        Map<String, Object> evidence = new LinkedHashMap<>();   // AI 저장과 같은 모양 (contracts/coupon-suggest README "제안 저장")
+        evidence.put("stage", null);
+        evidence.put("issues", List.of());
+        evidence.put("validation", jsonMapper.convertValue(validation, Map.class));
+        evidence.put("revisions", 0);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> payload = jsonMapper.convertValue(condition, Map.class);
+        String reason = request.changeReason() == null || request.changeReason().isBlank() ? null : request.changeReason().strip();
+        return agentSuggestionService.saveOwnerEdit(storeId, suggestionId, SuggestionType.COUPON, condition.name(), condition.reason(),
+                payload, evidence, reason);
     }
 
     // ---- 계산 (contracts/coupon-suggest/README.md) ----
