@@ -1,0 +1,16 @@
+{
+  "valid": false,
+  "issues": [
+    { "code": "LOW_MARGIN", "menuId": 11, "message": "휘낭시에는 할인하면 원가보다 싸게 팔게 돼요" },
+    { "code": "COST_UNKNOWN", "menuId": 13, "message": "딸기라떼는 원가를 몰라서 손익을 계산할 수 없어요" },
+    { "code": "OVER_BUDGET", "menuId": null, "message": "최대 할인 부담이 이번 달 남은 예산을 넘어요" }
+  ],
+  "calculated": {
+    "menus": [
+      { "menuId": 11, "price": 3500, "discountAmount": 3000, "couponPrice": 500, "unitCost": 1200, "marginRate": -140.0 },
+      { "menuId": 13, "price": 5500, "discountAmount": 3000, "couponPrice": 2500, "unitCost": null, "marginRate": null }
+    ],
+    "maxDiscountAmount": 90000,
+    "budgetRemainingAfter": -20000
+  }
+}

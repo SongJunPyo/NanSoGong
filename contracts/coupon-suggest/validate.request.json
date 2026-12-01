@@ -1,0 +1,15 @@
+{
+  "name": "평일 오후 라떼 500원 할인",
+  "goal": "OFF_PEAK_SALES",
+  "menuIds": [10],
+  "discountType": "AMOUNT",
+  "discountValue": "500",
+  "validFrom": "2026-12-07",
+  "validTo": "2026-12-13",
+  "timeRanges": [
+    { "start": "14:00", "end": "17:00" }
+  ],
+  "issueQty": 30,
+  "usageLimitPerCustomer": 1,
+  "reason": "오후 2시부터 5시까지 한가한 시간대에 가장 많이 팔리는 카페라떼로 방문을 늘립니다"
+}
