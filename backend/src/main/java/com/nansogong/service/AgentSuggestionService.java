@@ -276,8 +276,9 @@ public class AgentSuggestionService {
     /**
      * 재고 부족 알림 저장 (#142). AI 작업 없이 서버 규칙(InventoryStockAlertJob: 10분마다 · 서버 시작 때)이 부른다. 트랜잭션은 부르는 쪽에 묶인다.
      * - 업무 키 STOCK_ALERT:{itemId}. 버전 · 잠금 · 결정 전 이전 버전 대체(SUPERSEDED)는 saveFromJob 과 같다
-     * - 결정 전 최신 알림과 긴급도가 같으면 새 버전을 만들지 않고 그 알림을 둔다 (매일 · 매시간 같은 알림이 쌓이지 않게).
-     *   추정 재고 숫자만 바뀐 것은 새 버전 사유가 아니다. 최신 재고는 재고 현황이 보여 준다
+     * - 결정 전 최신 알림과 긴급도가 같고 소진 예상일(payload.expectedDepletionDate)이 당겨지지 않았으면 새 버전을 만들지 않고 그 알림을 둔다
+     *   (매일 · 10분마다 같은 알림이 쌓이지 않게). 추정 재고 숫자만 바뀐 것 · 소진일이 미뤄진 것은 새 버전 사유가 아니다.
+     *   소진 예상일이 앞당겨졌거나 처음 생기면 새 버전이다 (#118). 최신 재고는 재고 현황이 보여 준다
      * - 최신이 만료(EXPIRED) · 결정된 버전이면 새 부족으로 보고 새 버전을 만든다.
      *   확인(ACKNOWLEDGED) 처리가 생기면 "확인한 알림은 풀리기 전까지 다시 만들지 않는다" 규칙을 그때 정한다
      *
@@ -289,7 +290,8 @@ public class AgentSuggestionService {
         String workflowKey = STOCK_ALERT_KEY_PREFIX + itemId;
         suggestionRepository.lockWorkflow(storeId, workflowKey);
         Optional<Suggestion> latest = suggestionRepository.findFirstByStoreIdAndWorkflowKeyOrderByVersionDesc(storeId, workflowKey);
-        if (latest.isPresent() && UNDECIDED.contains(latest.get().getStatus()) && latest.get().getUrgency() == urgency) {
+        if (latest.isPresent() && UNDECIDED.contains(latest.get().getStatus()) && latest.get().getUrgency() == urgency
+                && !depletionMovedEarlier(latest.get().getPayload(), payload)) {
             return latest.get().getId();
         }
         suggestionRepository.findByStoreIdAndWorkflowKeyAndStatusIn(storeId, workflowKey, UNDECIDED)
@@ -300,6 +302,16 @@ public class AgentSuggestionService {
                 latest.map(Suggestion::getId).orElse(null),
                 SuggestionType.STOCK_ALERT, urgency, DEFAULT_PRIORITY, title, summary, payload, evidence,
                 LocalDate.now(KST))).getId();
+    }
+
+    /** 재고 부족 알림의 소진 예상일(YYYY-MM-DD 글자)이 이전 버전보다 앞당겨졌거나 새로 생겼나 */
+    private static boolean depletionMovedEarlier(Map<String, Object> before, Map<String, Object> after) {
+        Object next = after == null ? null : after.get("expectedDepletionDate");
+        if (next == null) {
+            return false;
+        }
+        Object previous = before == null ? null : before.get("expectedDepletionDate");
+        return previous == null || next.toString().compareTo(previous.toString()) < 0;
     }
 
     /**

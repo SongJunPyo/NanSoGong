@@ -1,5 +1,6 @@
 package com.nansogong.service;
 
+import com.nansogong.dto.InventoryPolicySummary;
 import com.nansogong.dto.InventoryStockSummaryResponse;
 import com.nansogong.model.InventoryStockStatus;
 import com.nansogong.model.ItemUnit;
@@ -12,6 +13,8 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.text.DecimalFormat;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -19,8 +22,8 @@ import java.util.Set;
 
 /**
  * 재고 부족 알림 (구현-3-8, #142 Step 2): 재고 현황 상태로 알림(suggestion STOCK_ALERT)을 만들고 닫는다. LLM 이 아니라 서버 규칙이다.
- * - SHORTAGE(추정 재고 0 또는 발주 검토 기준 이하) → 알림 저장. 재고 0 이면 URGENT, 그 밖은 WARNING
- *   (소진 예상일 · "배송 기간 안에 떨어지면 URGENT" 는 #118 2단계에서 예측이 연결되면 더한다)
+ * - SHORTAGE(추정 재고 0 또는 발주 검토 기준 이하) → 알림 저장. 긴급도({@link #urgency}):
+ *   재고 0 이거나, 소진 예상일이 "지금 주문하면 도착하는 날"(오늘 + 주 거래처 배송 기간) 이전이면 URGENT, 그 밖은 WARNING (#118)
  * - CHECK_NEEDED(추정 재고 음수) → 새로 만들지도 닫지도 않는다. 부족이 아니라 기록 확인 문제지만, 이미 있던 부족 알림을 지울 이유도 아니다
  * - 그 밖(ENOUGH · NO_THRESHOLD · 사용 중지 · 삭제) → 결정 전 알림을 만료
  * 이 클래스는 트랜잭션을 열지 않는다. 품목마다 알림 저장 · 만료가 따로 커밋되어, 한 품목이 실패해도 나머지는 반영된다.
@@ -58,6 +61,7 @@ public class InventoryStockAlertService {
     /** 매장 하나의 재고 부족 알림을 지금 재고에 맞춘다 */
     public Result refresh(Long storeId) {
         Instant judgedAt = Instant.now();
+        LocalDate today = LocalDate.ofInstant(judgedAt, ZoneId.of("Asia/Seoul"));
         Set<Long> keep = new HashSet<>();
         int shortage = 0;
         int failed = 0;
@@ -68,8 +72,8 @@ public class InventoryStockAlertService {
                 keep.add(stock.itemId());
                 shortage++;
                 try {
-                    SuggestionUrgency urgency = stock.estimatedQty().signum() == 0 ? SuggestionUrgency.URGENT : SuggestionUrgency.WARNING;
-                    agentSuggestionService.saveStockAlert(storeId, stock.itemId(), urgency, title(stock, urgency), summary(stock),
+                    SuggestionUrgency urgency = urgency(stock, today);
+                    agentSuggestionService.saveStockAlert(storeId, stock.itemId(), urgency, title(stock), summary(stock),
                             payload(stock), evidence(stock, judgedAt));
                 } catch (RuntimeException e) {
                     failed++;
@@ -93,15 +97,37 @@ public class InventoryStockAlertService {
         return new Result(shortage, expired, failed);
     }
 
-    /** 예) "우유 재고 부족", 재고 0 이면 "우유 재고 없음" */
-    static String title(InventoryStockSummaryResponse stock, SuggestionUrgency urgency) {
-        return stock.name() + (urgency == SuggestionUrgency.URGENT ? " 재고 없음" : " 재고 부족");
+    /**
+     * 부족 알림 긴급도. 재고 0 → URGENT. 소진 예상일 ≤ 오늘 + 배송 기간(지금 주문해도 도착 전 · 도착날에 떨어진다) → URGENT.
+     * 소진 예상일 · 배송 기간을 모르면 재고 0 일 때만 URGENT (예측 없이 긴급을 만들지 않는다)
+     */
+    static SuggestionUrgency urgency(InventoryStockSummaryResponse stock, LocalDate today) {
+        if (stock.estimatedQty().signum() == 0) {
+            return SuggestionUrgency.URGENT;
+        }
+        Integer leadTimeDays = stock.policy() == null ? null : stock.policy().leadTimeDays();
+        LocalDate depletion = stock.expectedDepletionDate();
+        if (depletion != null && leadTimeDays != null && !depletion.isAfter(today.plusDays(leadTimeDays))) {
+            return SuggestionUrgency.URGENT;
+        }
+        return SuggestionUrgency.WARNING;
     }
 
-    /** 예) "추정 재고 18,000ml · 발주 검토 기준 19,200ml" (기준이 없으면 추정 재고만) */
+    /** 예) "우유 재고 부족", 재고 0 이면 "우유 재고 없음" (긴급도가 아니라 재고로 정한다: 소진 임박 긴급은 '부족') */
+    static String title(InventoryStockSummaryResponse stock) {
+        return stock.name() + (stock.estimatedQty().signum() == 0 ? " 재고 없음" : " 재고 부족");
+    }
+
+    /** 예) "추정 재고 18,000ml · 발주 검토 기준 19,200ml · 12월 3일 소진 예상" (기준 · 소진 예상일이 없으면 뺀다) */
     static String summary(InventoryStockSummaryResponse stock) {
         String text = "추정 재고 " + qty(stock.estimatedQty(), stock.unit());
-        return stock.reorderPoint() == null ? text : text + " · 발주 검토 기준 " + qty(stock.reorderPoint(), stock.unit());
+        if (stock.reorderPoint() != null) {
+            text += " · 발주 검토 기준 " + qty(stock.reorderPoint(), stock.unit());
+        }
+        if (stock.expectedDepletionDate() != null && stock.estimatedQty().signum() > 0) {
+            text += " · %d월 %d일 소진 예상".formatted(stock.expectedDepletionDate().getMonthValue(), stock.expectedDepletionDate().getDayOfMonth());
+        }
+        return text;
     }
 
     /** 화면이 그릴 내용. 키는 camelCase, 값이 없으면 null 로 둔다 */
@@ -113,6 +139,8 @@ public class InventoryStockAlertService {
         payload.put("estimatedQty", stock.estimatedQty());
         payload.put("reorderPoint", stock.reorderPoint());
         payload.put("targetQty", stock.targetQty());
+        payload.put("expectedDepletionDate", stock.expectedDepletionDate() == null ? null : stock.expectedDepletionDate().toString());
+        payload.put("leadTimeDays", stock.policy() == null ? null : stock.policy().leadTimeDays());
         return payload;
     }
 
@@ -126,7 +154,26 @@ public class InventoryStockAlertService {
         evidence.put("baseAt", stock.baseAt() == null ? null : stock.baseAt().toString());
         evidence.put("lastChangedAt", stock.lastChangedAt() == null ? null : stock.lastChangedAt().toString());
         evidence.put("judgedAt", judgedAt.toString());
+        evidence.put("policyBasis", policyBasis(stock.policy()));
         return evidence;
+    }
+
+    /** 운영 기준 근거 요약 (#118). 산정 전이면 null. 예측 기준 시각 · 모델 버전도 함께 */
+    private static Map<String, Object> policyBasis(InventoryPolicySummary policy) {
+        if (policy == null) {
+            return null;
+        }
+        Map<String, Object> basis = new LinkedHashMap<>();
+        basis.put("reason", policy.reason());
+        basis.put("calculatedAt", policy.calculatedAt() == null ? null : policy.calculatedAt().toString());
+        basis.put("forecastFrom", policy.forecastFrom() == null ? null : policy.forecastFrom().toString());
+        basis.put("leadTimeDays", policy.leadTimeDays());
+        basis.put("expectedUseReorderDays", policy.expectedUseReorderDays());
+        basis.put("safetyStockReorderDays", policy.safetyStockReorderDays());
+        basis.put("menusWithoutForecast", policy.menusWithoutForecast());
+        basis.put("forecastModelVersion", policy.forecastModelVersion());
+        basis.put("forecastDataAsOf", policy.forecastDataAsOf() == null ? null : policy.forecastDataAsOf().toString());
+        return basis;
     }
 
     private static String qty(BigDecimal value, ItemUnit unit) {
