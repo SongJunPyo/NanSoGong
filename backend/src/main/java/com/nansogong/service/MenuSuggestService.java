@@ -71,6 +71,7 @@ public class MenuSuggestService {
 
     private final StoreService storeService;
     private final InventoryItemService inventoryItemService;      // 품목(준표)은 service 로만
+    private final InventoryStockService inventoryStockService;    // 재고 수량도 재고 쪽 service 계약으로만
     private final AgentJobStartService agentJobStartService;      // AI 작업 시작은 에이전트 쪽 service 로만
     private final AgentSuggestionService agentSuggestionService;  // 제안 조회 · 메뉴 추가 기록도 에이전트 쪽 service 로만
     private final RecipeDraftService recipeDraftService;
@@ -101,11 +102,16 @@ public class MenuSuggestService {
 
     // ---- 내부 API (Python) ----
 
-    /** 맥락: 사용 중 품목 · 모든 기본 메뉴와 지금 레시피 · 최근 28일 판매 분석 · 부족한 자료 코드 */
+    /** 맥락: 사용 중 품목(단가 · 지금 재고) · 모든 기본 메뉴와 지금 레시피 · 최근 28일 판매 분석 · 부족한 자료 코드 */
     @Transactional(readOnly = true)
     public MenuSuggestContextResponse context(Long memberId, Long storeId) {
         storeService.checkOwner(memberId, storeId);
-        List<RecipeContextResponse.Item> items = recipeDraftService.contextItems(memberId, storeId);
+        List<RecipeContextResponse.Item> usedItems = recipeDraftService.contextItems(memberId, storeId);
+        Map<Long, BigDecimal> stocks = inventoryStockService.currentStocks(storeId,
+                usedItems.stream().map(RecipeContextResponse.Item::itemId).toList());
+        List<MenuSuggestContextResponse.Item> items = usedItems.stream()
+                .map(i -> new MenuSuggestContextResponse.Item(i.itemId(), i.name(), i.unit(), i.unitCost(), i.costSource(), stocks.get(i.itemId())))
+                .toList();
 
         List<Menu> menus = menuRepository.findByStoreIdAndMenuTypeOrderByIdAsc(storeId, MenuType.MENU);
         Set<Long> menuIds = menus.stream().map(Menu::getId).collect(Collectors.toSet());
@@ -130,7 +136,7 @@ public class MenuSuggestService {
         if (items.stream().anyMatch(i -> i.unitCost() == null)) {
             gaps.add("MISSING_UNIT_COST");
         }
-        gaps.add("STOCK_NOT_PROVIDED");   // 재고 수량은 재고 도메인 계약이 생기면 넣는다
+        gaps.add("STOCK_NOT_PROVIDED");   // 재고 수량은 items.stock 으로 주지만 Python 이 아직 쓰지 않는다. Python 이 쓰게 되면 규칙을 바꾼다 (#221)
         return new MenuSuggestContextResponse(items, menuRows, sales, gaps);
     }
 

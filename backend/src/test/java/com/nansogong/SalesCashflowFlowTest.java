@@ -219,17 +219,27 @@ class SalesCashflowFlowTest {
         newStore(intruderId, 1);   // 자기 매장이 있어도 남의 매장은 막힌다
 
         mockMvc.perform(get(url).param("from", "2026-11-01").param("to", "2026-11-01").with(asMember(intruderId)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"))                                   // { code, message } (#167)
+                .andExpect(jsonPath("$.message").isNotEmpty());
         mockMvc.perform(get(url + "/transactions").param("from", "2026-11-01").param("to", "2026-11-01").with(asMember(intruderId)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
     }
 
     @Test
     void 기간이_잘못되면_400() throws Exception {
-        call(get(url).param("from", "2026-11-02").param("to", "2026-11-01")).andExpect(status().isBadRequest());
+        call(get(url).param("from", "2026-11-02").param("to", "2026-11-01")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").isNotEmpty());
         call(get(url).param("from", "2026-01-01").param("to", "2027-01-02")).andExpect(status().isBadRequest());   // 367일
-        call(get(url).param("from", "2026-01-01")).andExpect(status().isBadRequest());                             // to 없음
-        call(get(url + "/transactions").param("from", "2026-11-02").param("to", "2026-11-01")).andExpect(status().isBadRequest());
+        call(get(url).param("from", "2026-01-01")).andExpect(status().isBadRequest())                              // to 없음
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("기간(to)을 YYYY-MM-DD 형식으로 넣어 주세요"));
+        call(get(url).param("from", "abc").param("to", "2026-01-02")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("기간(from)을 YYYY-MM-DD 형식으로 넣어 주세요"));
+        call(get(url + "/transactions").param("from", "2026-11-02").param("to", "2026-11-01")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         call(get(url).param("from", "2026-01-01").param("to", "2026-12-31")).andExpect(status().isOk());            // 365일은 된다
     }
 

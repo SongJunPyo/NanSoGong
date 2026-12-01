@@ -54,11 +54,13 @@ class NewMenuContractTest {
         assertSameShape("context", objectMapper.readTree(json), objectMapper.valueToTree(parsed));
         assertThat(parsed.menus().get(1).saleStatus()).isEqualTo(MenuSaleStatus.INACTIVE);   // 판매 중지 메뉴도 들어 있다
         assertThat(parsed.items().get(0).unitCost()).isNull();                               // 모르는 단가는 null (0 아님)
+        assertThat(parsed.items().get(0).stock()).isNull();                                  // 기준점 없는 재고는 null (0 아님)
+        assertThat(parsed.items().get(2).stock()).isEqualByComparingTo("1200.5");
         assertThat(parsed.dataGaps()).contains("STOCK_NOT_PROVIDED");
 
         // Java 가 직접 만든 응답도 같은 모양 (null 칸도 키가 있다)
         MenuSuggestContextResponse made = new MenuSuggestContextResponse(
-                List.of(new RecipeContextResponse.Item(1L, "원두", ItemUnit.G, new BigDecimal("25"), ItemCostSource.MANUAL)),
+                List.of(new MenuSuggestContextResponse.Item(1L, "원두", ItemUnit.G, new BigDecimal("25"), ItemCostSource.MANUAL, null)),
                 List.of(new MenuSuggestContextResponse.Menu(10L, "카페라떼", "커피", new BigDecimal("4500"), MenuSaleStatus.ON_SALE, false,
                         List.of(new RecipeContextResponse.Line(1L, "원두", ItemUnit.G, new BigDecimal("18"), RecipeAppliesTo.ALL)))),
                 new MenuSuggestContextResponse.Sales(LocalDate.of(2026, 11, 2), LocalDate.of(2026, 11, 29), LocalDate.of(2026, 10, 5),

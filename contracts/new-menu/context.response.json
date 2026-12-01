@@ -1,8 +1,8 @@
 {
   "items": [
-    { "itemId": 3, "name": "딸기퓨레", "unit": "ML", "unitCost": null, "costSource": null },
-    { "itemId": 2, "name": "우유", "unit": "ML", "unitCost": 2.5, "costSource": "MANUAL" },
-    { "itemId": 1, "name": "원두", "unit": "G", "unitCost": 25, "costSource": "MANUAL" }
+    { "itemId": 3, "name": "딸기퓨레", "unit": "ML", "unitCost": null, "costSource": null, "stock": null },
+    { "itemId": 2, "name": "우유", "unit": "ML", "unitCost": 2.5, "costSource": "MANUAL", "stock": 4800 },
+    { "itemId": 1, "name": "원두", "unit": "G", "unitCost": 25, "costSource": "MANUAL", "stock": 1200.5 }
   ],
   "menus": [
     {

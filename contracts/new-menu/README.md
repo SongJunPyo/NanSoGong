@@ -28,6 +28,7 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 ## 맥락 `context.response.json`
 
 - `items`: 레시피 초안 맥락과 같다. 사용 중 품목 · 관리 단위 · 현재 단가 (확인되지 않았으면 `unitCost` · `costSource` 가 `null`. 0 이 아니다).
+  - `stock`: 지금 추정 재고 (관리 단위, 재고 화면의 추정 재고와 같은 값). 기준점(초기 재고 · 실사)이 없으면 `null` 이다 (0 이 아니다). 장부가 실제보다 많이 빠졌으면 음수일 수 있다. **Python 은 아직 읽지 않는다** (#221).
 - `menus`: 이 매장의 **모든 기본 메뉴**다. 판매 중지(`saleStatus: INACTIVE`) · 삭제(`deleted: true`) 메뉴도 넣는다 (같은 이름을 다시 추천하지 않게). `recipe` 는 지금 레시피 (없으면 빈 목록).
 - `sales`: 메뉴 분석(#116)으로 **어제까지 최근 28일**(`from` ~ `to`)과 바로 앞 28일을 비교한 인기 · 부진 메뉴 (각 최대 3개). 받은 날이 하나도 없으면 `sales` 자체가 `null` 이다.
   - `changeRate` 는 두 기간을 모두 받았을 때만 숫자이고, 아니면 `null` 이다. 판매 0 과 받지 못함은 다르다.
@@ -38,7 +39,7 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 | `SALES_NOT_RECEIVED` | 최근 28일 판매를 하루도 받지 못함 (`sales: null`) |
 | `SALES_PARTIAL` | 최근 또는 비교 28일 중 받지 못한 날이 있음 (증감률 · 인기 · 부진이 비어 있을 수 있음) |
 | `MISSING_UNIT_COST` | 단가가 확인되지 않은 사용 중 품목이 있음 (원가 · 추천 판매가를 계산하지 못할 수 있음) |
-| `STOCK_NOT_PROVIDED` | 재고 수량은 아직 맥락에 넣지 않음 (지금은 항상 온다. 재고 활용 근거를 쓰지 않는다) |
+| `STOCK_NOT_PROVIDED` | AI 가 재고 수량을 쓰지 않음 (지금은 항상 온다. 재고 활용 근거를 쓰지 않는다). `items.stock` 은 오지만 Python 이 재고를 쓰게 될 때 이 코드의 규칙을 함께 바꾼다 |
 
 - 사용 중 품목이 3개 미만이면 Python 이 AI 를 부르지 않고 `FAILED(INSUFFICIENT_DATA)` 로 끝낸다 (Spring 은 맥락을 그대로 준다).
 

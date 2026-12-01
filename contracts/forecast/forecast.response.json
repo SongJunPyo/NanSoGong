@@ -6,8 +6,8 @@
       "menuId": 10,
       "status": "OK",
       "forecasts": [
-        {"targetDate": "2026-11-29", "predictedQty": "39.50", "lowerQty": "38.00", "upperQty": "41.00", "drivers": {"weekday": "SUN", "sampleDays": 2}},
-        {"targetDate": "2026-11-30", "predictedQty": "51.00", "lowerQty": "50.00", "upperQty": "52.00", "drivers": {"weekday": "MON", "sampleDays": 2}}
+        {"targetDate": "2026-11-29", "predictedQty": "38.50", "lowerQty": "35.00", "upperQty": "41.00", "drivers": {"method": "BASELINE", "weekday": "SUN", "sampleDays": 4}},
+        {"targetDate": "2026-11-30", "predictedQty": "50.75", "lowerQty": "50.00", "upperQty": "52.00", "drivers": {"method": "BASELINE", "weekday": "MON", "sampleDays": 4}}
       ]
     },
     {
