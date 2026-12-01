@@ -77,6 +77,8 @@
 | 에이전트 | `AgentSuggestionService.checkLinkable(storeId, suggestionId, SuggestionType, workflowKey)` | 저장 결과에 제안을 연결해도 되는지 확인 (#83 레시피 저장). 없거나 다른 매장 · 유형이 다름 · 업무 키가 다름이면 400. 상태 · 최신 버전인지는 보지 않는다. 부르는 쪽 트랜잭션에 묶인다 |
 | 메뉴 | `RecipeDraftService.checkNewMenuSuggestion(memberId, storeId, payload)` | 신메뉴 추천 제안 저장 전 마지막 확인 (#133, 에이전트 제안 저장이 부른다): 검증 실패 줄 · 새 재료 3개 이상 · 매장 품목 미사용 · 기존 기본 메뉴(판매 중지 · 삭제 포함)와 이름 같음(띄어쓰기 · 영문 대소문자 무시)이면 400 |
 | 에이전트 | `AgentSuggestionService.saveOwnerEdit(storeId, baseSuggestionId, SuggestionType, title, summary, payload, evidence, changeReason)` | 사장님이 고친 내용을 새 버전(`OWNER_EDITED` · `PENDING`)으로 저장 (#194). 업무 키를 잠근 뒤 고친 버전이 최신 · 검토 대기 · 보완 필요 · 보류인지, 같은 업무에 승인 버전 · 진행 중 AI 작업이 없는지 확인한다 (아니면 409, 없는 제안 · 다른 매장 · 다른 유형은 404). 결정 전 버전은 대체됨. 매장 권한 · 내용 검증은 부르는 쪽이 한다. **부르는 쪽은 트랜잭션 밖에서** 부른다 (앞에서 읽은 제안이 같은 영속성 컨텍스트에 남지 않게) |
+| 에이전트 | `ApprovalService.lockForDecision(storeId, suggestionId, SuggestionType, ApprovalDecision)` | 업무 키를 잠근 뒤 결정할 수 있는지 확인 (#226) → `Decidable(suggestion, repeated)`. 같은 결정이 이미 끝났으면 `repeated` 에 그 결정. 최신 · 검토 대기 또는 보류가 아니면 409, 승인인데 같은 업무 키에 승인 버전이 있거나 AI 작업이 진행 중이면 409, 없는 제안 · 다른 매장 · 다른 유형은 404. **부르는 쪽 트랜잭션 안에서만**, 그 트랜잭션에서 제안을 처음 읽는 호출이어야 한다 |
+| 에이전트 | `ApprovalService.record(storeId, suggestionId, memberId, ApprovalDecision, reason, approvedScope)` · `createCouponExecution(storeId, approvalId, couponId, idempotencyKey, requestBody)` | 결정 기록 · 제안 상태 변경 → `ApprovalRecord` / 쿠폰 POS 등록 실행 요청(`COUPON_CREATE` · `PENDING`, 같은 키면 그 실행 번호). 둘 다 `lockForDecision` 뒤 같은 트랜잭션에서만 |
 | 에이전트 | `AgentSuggestionService.latestDecidedId(storeId, SuggestionType)` | 그 유형에서 가장 최근에 결정된(승인 · 반려) 제안 번호 `Optional<Long>` (#151 쿠폰 제안 업무 키). 매장 권한은 부르는 쪽이 확인한다 |
 | 메뉴 | `MenuImproveCheckService.checkSuggestion(storeId, jobMenuId, payload)` | 메뉴 개선 추천 제안 저장 전 마지막 확인 (#185, 에이전트 제안 저장이 부른다): 작업의 메뉴와 다름 · 개선 방향 없음 또는 1000자 초과 · 새 이름이 빈 글 · 100자 초과 · 지금 이름 또는 다른 기본 메뉴 이름과 같음이면 400 ([메뉴 개선 추천](#메뉴-개선-추천) 5). 메뉴 표만 읽는다 |
 | 에이전트 | `AgentSuggestionService.findByWorkflow(storeId, workflowKey, SuggestionType)` | 같은 업무 키 · 유형의 제안 버전 전부 (최근 것부터). 매장 권한은 부르는 쪽이 확인한다 |
@@ -241,6 +243,12 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계다. API는 `POST /api/stores/{stor
   - 고칠 수 있는 것은 그 업무의 **최신 버전**이고 검토 대기 · 보완 필요(`VALIDATION`) · 사장님 보류(`ON_HOLD`, 결정이 아니다)인 쿠폰 추천안. 사전 점검 보류(`PRECHECK`, 조건 없음) · 승인 · 반려 · 대체 · 옛 버전, 같은 업무 키에 승인 버전이 있으면 409
   - 같은 업무 키로 AI 작업(재추천)이 도는 중이면 409 ("AI 가 다시 추천하는 중이에요"). 뒤에 저장되는 AI 결과가 고친 버전을 대체하기 때문이다. 화면은 진행 중인 작업이 있으면 수정 버튼을 끈다
   - 최신 여부 · 상태 · 승인 여부 · 진행 중 작업은 업무 키를 잠근 뒤 다시 확인한다 (진행 중 작업은 작업 행을 잠그지 않고 본다 — AI 저장은 작업 행 → 업무 키 순서로 잠근다)
+- **추천안 결정** (`POST /api/stores/{storeId}/coupons/suggestions/{suggestionId}/decisions`, #226): `decision`(`APPROVED` · `ON_HOLD` · `REJECTED`) · `reason`(선택, 500자). 새로 결정하면 201, 같은 결정을 다시 보내면(동시 포함) 처음 결과를 200.
+  - 결정할 수 있는 것은 그 업무의 **최신 버전**이고 검토 대기 · 보류(결정이 아니라 다시 결정할 수 있다)인 쿠폰 추천안. 보완 필요 · 반려 · 대체 · 옛 버전, 같은 업무 키에 승인 버전이 있으면(승인일 때), 같은 업무 키로 AI 작업이 진행 중이면 409. 업무 키를 잠근 뒤 확인한다
+  - 승인은 **현재 조건으로 다시 검증**한다 (조건 검증과 같은 계산). 실패하면 아무것도 저장하지 않고 422 `{ code: COUPON_CONDITION_INVALID, message, validation }`
+  - 승인 → 한 트랜잭션에서 `approval`(`approved_scope` = 그 버전 `payload`) · 제안 `APPROVED` · `coupon`(`PENDING` = POS 반영 대기, `conditions` = `payload` + `maxDiscountAmount`, `workflow_key` = 제안의 업무 키) · `execution`(`COUPON_CREATE` · `PENDING`, 키 `COUPON_CREATE:{업무 키}`). 보류 · 반려는 `approval` 과 제안 상태만
+  - POS 연동(연결된 `TOSS_PLACE`, 여럿이면 번호가 가장 작은 것)이 없으면 승인은 409 `COUPON_POS_NOT_CONNECTED` (`coupon.integration_id` 필수). 보류 · 반려는 된다
+  - 승인만으로 "발행 완료"가 아니다. POS 등록 · 결과 반영은 #227
 - **제안 맥락 · 조건 검증** (Python 쿠폰 제안 그래프용 내부 API, #150): `GET /internal/ai-jobs/{jobId}/coupon-context` · `POST …/coupon-conditions/validate`. 쿠폰 제안(`COUPON_SUGGEST`) · 진행 중 · 요청자가 있는 작업만 (아니면 409). 칸 · 계산식 · 코드는 [계약](../../contracts/coupon-suggest/README.md)에 있다.
   - 맥락 메뉴는 판매 중인 기본 메뉴(삭제 · 판매 중지 제외, 제외 메뉴 포함). 원가는 메뉴 원가 계산(`MenuCostService.getCost`)이 `COMPLETE` 일 때만, 최근 판매는 어제까지 28일을 지금 기본 메뉴 연결로 센다 (하루도 받지 못했으면 null)
   - 사전 점검: 설정 없음 · 목표나 월 예산 없음(`NO_COUPON_SETTINGS`), 제외 메뉴 밖에 원가가 확인된 메뉴가 없음(`COST_UNKNOWN`) · 원가는 있지만 할인 상한이 0 보다 큰 메뉴가 없음(`NO_DISCOUNTABLE_MENU`), 판매를 받지 못함(`NO_SALES_DATA`). 예산은 사전 점검이 아니라 검증의 `OVER_BUDGET` 이 본다
