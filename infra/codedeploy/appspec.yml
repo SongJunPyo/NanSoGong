@@ -1,5 +1,5 @@
 # 🚀 CodeDeploy 배포 설명서 (prod ASG 의 EC2 마다 실행된다)
-#   GitHub Actions(backend.yml · ai.yml)가 deploy-prod.sh 로 이 파일 · scripts + image.env(이번에 배포할 서버 · AI 이미지)
+#   GitHub Actions(deploy-prod.yml)가 deploy-prod.sh 로 이 파일 · scripts + image.env(이번에 배포할 서버 · AI 이미지)
 #   + demo-data + ai-db 를 zip 으로 묶어 S3 에 올리고 배포를 시작한다
 #   서버마다 컨테이너 3개: nansogong-api(Spring) · nansogong-ai-api(FastAPI) · nansogong-ai-worker(LangGraph)
 #   CodeDeploy 가 EC2 한 대씩: ALB 에서 빼기 → 아래 순서 실행 → 헬스체크 통과 → ALB 에 다시 넣기

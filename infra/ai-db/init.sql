@@ -52,9 +52,12 @@ SELECT CASE WHEN (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
        END \gexec
 
 -- 슈퍼유저가 아닌 관리자(RDS 마스터 계정 등)는 계정을 만들 수 있어도 그 계정을 스키마 소유자로 지정하려면 SET 권한이 있어야 한다
---   PostgreSQL 16 이상: 계정을 만든 관리자는 ADMIN 권한을 받으므로 자기 자신에게 멤버십을 줄 수 있다. 슈퍼유저 · 이미 멤버면 건너뛴다
-SELECT format('GRANT %I TO CURRENT_USER', :'ai_user')
-WHERE NOT pg_has_role(current_user, :'ai_user', 'SET') \gexec
+--   PostgreSQL 16 이상: 계정을 만든 관리자는 ADMIN 권한을 받으므로 자기 자신에게 멤버십을 줄 수 있다. 슈퍼유저는 건너뛴다
+--   INHERIT FALSE: 관리자가 ai 계정의 권한을 물려받지 않는다. dev 의 DB_USER · prod 의 RDS 마스터는 Spring 도 쓰는 계정이라,
+--   물려받으면 Spring 이 ai 스키마 표를 바로 읽고 바꿀 수 있게 된다 (docs/rules/db.md: ai 스키마는 Python 계정만 쓴다)
+--   SET TRUE: 스키마 소유자 지정에만 쓴다. 다시 실행하면 "이미 멤버" 안내만 나오고 결과는 같다
+SELECT format('GRANT %I TO CURRENT_USER WITH INHERIT FALSE, SET TRUE', :'ai_user')
+WHERE NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) \gexec
 
 SELECT format('CREATE SCHEMA IF NOT EXISTS ai AUTHORIZATION %I', :'ai_user') \gexec
 SELECT format('ALTER SCHEMA ai OWNER TO %I', :'ai_user') \gexec

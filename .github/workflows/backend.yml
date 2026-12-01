@@ -2,8 +2,8 @@
 #
 #   PR (→ dev / main)   테스트만 (깨진 코드가 들어오지 않게)
 #   dev 에 머지          테스트 → arm64 이미지 빌드 → ECR → dev EC2 갱신 (SSM 으로 infra/dev/update.sh 원격 실행)
-#   main 에 머지             테스트 → (dev 에서 쓴 이미지 재사용) → 승인 대기 → CodeDeploy 로 prod ASG 에 한 대씩 배포
-#                         prod 는 서버 · AI 이미지를 항상 짝으로 배포한다 (infra/codedeploy/deploy-prod.sh, ai.yml 도 같은 스크립트)
+#   main 에 머지             테스트 → 이미지 빌드 (dev 에서 만든 이미지가 있으면 건너뜀)
+#                         prod 배포는 deploy-prod.yml 이 한다 (서버 · AI 이미지를 짝으로, 승인 1번)
 #
 # 🧱 "이미지는 한 번만 빌드" : 이미지 이름표를 backend 폴더 내용의 지문(git tree 해시)으로 붙인다
 #    dev → main 으로 그대로 올라온 코드는 지문이 같으므로 새로 빌드하지 않고 dev 에서 검증한 이미지를 그대로 prod 에 쓴다
@@ -13,12 +13,9 @@
 #   Secrets and variables > Actions > Variables (저장소 공통)
 #     AWS_BUILD_ROLE_ARN    ECR 에 이미지를 올리는 역할 (dev · main 브랜치만 사용 가능)
 #   Environments > dev     AWS_DEPLOY_ROLE_ARN, DEV_INSTANCE_ID
-#   Environments > prod    AWS_DEPLOY_ROLE_ARN, CODEDEPLOY_APP, CODEDEPLOY_GROUP, ARTIFACT_BUCKET
-#                          Required reviewers(승인자) 지정 → 운영 배포 전에 사람이 한 번 확인한다
 #   값을 넣기 전(프로젝트 초반)에는 빌드 · 배포가 "건너뜀" 으로 끝나고 테스트만 돈다
 #
-# 롤백 = Actions 에서 예전 성공 실행(main)을 열어 "Re-run all jobs"
-#        (그 코드의 이미지가 ECR 에 남아 있으므로 빌드 없이 그 이미지로 다시 배포한다)
+# prod 롤백은 deploy-prod.yml 맨 위 설명 (git revert 후 main 머지)
 name: backend
 
 on:
@@ -124,31 +121,3 @@ jobs:
         env:
           DEV_INSTANCE_ID: ${{ vars.DEV_INSTANCE_ID }}
         run: bash infra/dev/run-remote.sh api ${{ needs.build.outputs.tag }}
-
-  # main → 승인 → CodeDeploy 로 prod ASG 배포 (한 대씩 ALB 에서 빼고 교체, 실패하면 자동 롤백)
-  deploy-prod:
-    needs: build
-    if: github.ref_name == 'main'
-    runs-on: ubuntu-latest
-    environment: prod
-    concurrency: { group: deploy-prod, cancel-in-progress: false }
-    defaults:
-      run:
-        working-directory: .
-    steps:
-      - if: vars.CODEDEPLOY_APP == ''
-        run: echo "prod 환경 변수 CODEDEPLOY_APP 이 아직 없어서 배포를 건너뜁니다"
-      - if: vars.CODEDEPLOY_APP != ''
-        uses: actions/checkout@v4
-      - if: vars.CODEDEPLOY_APP != ''
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}     # prod 전용 역할
-          aws-region: ${{ env.AWS_REGION }}
-      # 서버 · AI 이미지를 짝으로 묶어 배포 (ai.yml 의 deploy-prod 와 같은 스크립트, infra/codedeploy/deploy-prod.sh)
-      - if: vars.CODEDEPLOY_APP != ''
-        env:
-          CODEDEPLOY_APP: ${{ vars.CODEDEPLOY_APP }}
-          CODEDEPLOY_GROUP: ${{ vars.CODEDEPLOY_GROUP }}
-          ARTIFACT_BUCKET: ${{ vars.ARTIFACT_BUCKET }}
-        run: bash infra/codedeploy/deploy-prod.sh

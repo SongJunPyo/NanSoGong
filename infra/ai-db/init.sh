@@ -37,7 +37,7 @@ case "$MODE" in
            -U "${DB_USER:-dev}" -d "${DB_NAME:-nansogong}" < "$SCRIPT_DIR/init.sql"
     ;;
   aws)
-    source /etc/nansogong/infra.env                  # APP_ENV AWS_REGION DB_SECRET_ID DB_URL (prod 스택의 User data)
+    source /etc/nansogong/infra.env                  # APP_ENV AWS_REGION DB_SECRET_ID DB_URL LOG_GROUP (prod 스택의 User data)
     secret_json() { aws secretsmanager get-secret-value --region "$AWS_REGION" --secret-id "$1" --query SecretString --output text; }
     APP_SECRET=$(secret_json "nansogong/$APP_ENV")
     DB_SECRET=$(secret_json "$DB_SECRET_ID")
@@ -46,17 +46,26 @@ case "$MODE" in
     AI_USER=$(jq -r '.AI_DB_USER // "ai_app"' <<< "$APP_SECRET")
     PGUSER=$(jq -r .username <<< "$DB_SECRET")
     PGPASSWORD=$(jq -r .password <<< "$DB_SECRET")
-    # DB_URL = jdbc:postgresql://<주소>:<포트>/<DB>[?옵션]
+    # DB_URL = jdbc:postgresql://<주소>[:<포트>]/<DB>[?옵션]. 포트가 없으면 5432
     HOSTPORT_DB=${DB_URL#jdbc:postgresql://}; HOSTPORT_DB=${HOSTPORT_DB%%\?*}
-    PGHOST=${HOSTPORT_DB%%:*}
-    PGPORT=${HOSTPORT_DB#*:}; PGPORT=${PGPORT%%/*}
+    HOSTPORT=${HOSTPORT_DB%%/*}
     PGDATABASE=${HOSTPORT_DB#*/}
+    PGHOST=${HOSTPORT%%:*}
+    if [ "$HOSTPORT" = "$PGHOST" ]; then PGPORT=5432; else PGPORT=${HOSTPORT#*:}; fi
     PGSSLMODE=require                                # RDS 는 TLS 만 받는다
     DB_LABEL=$PGDATABASE
     export AI_DB_PASSWORD PGUSER PGPASSWORD PGHOST PGPORT PGDATABASE PGSSLMODE
-    # 서버에 psql 을 설치하지 않고 postgres 이미지로 실행한다 (demo-data/load.sh aws 와 같은 방식). 값은 이름만 넘긴다
+    # 서버에 psql 을 설치하지 않고 postgres 이미지로 실행한다. 값은 이름만 넘긴다
+    #   이미지: Docker Hub 가 아니라 AWS 공개 저장소의 공식 이미지 사본 (codedeploy/scripts/pull.sh 가 미리 받는다)
+    #   출력은 CodeDeploy 배포 로그와 CloudWatch(앱 로그 그룹의 <호스트>-ai-setup 스트림)에 함께 남는다
+    PG_IMAGE=public.ecr.aws/docker/library/postgres:17-alpine
     docker run --rm -i -e PGHOST -e PGPORT -e PGUSER -e PGPASSWORD -e PGDATABASE -e PGSSLMODE -e AI_DB_PASSWORD \
-      postgres:17-alpine psql -X -q -v ON_ERROR_STOP=1 -v ai_user="$AI_USER" < "$SCRIPT_DIR/init.sql"
+      --log-driver awslogs \
+      --log-opt awslogs-region="$AWS_REGION" \
+      --log-opt awslogs-group="$LOG_GROUP" \
+      --log-opt awslogs-stream="$(hostname)-ai-setup" \
+      --log-opt mode=non-blocking \
+      "$PG_IMAGE" psql -X -q -v ON_ERROR_STOP=1 -v ai_user="$AI_USER" < "$SCRIPT_DIR/init.sql"
     ;;
   *)
     echo "사용법: $0 local|aws   (dev 는 docker-compose.dev.yml 의 ai-db-init)"; exit 1 ;;

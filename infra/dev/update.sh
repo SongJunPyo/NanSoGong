@@ -75,23 +75,44 @@ fi
 
 SECRET=$(aws secretsmanager get-secret-value --region "$REGION" --secret-id nansogong/dev --query SecretString --output text)
 
-# AI 워커는 AI 이미지 + 비밀 AI_DB_PASSWORD 가 모두 있을 때만 켠다 (ai-worker 프로필: ai-db-init → ai-migrate → ai-worker)
-#   작업 저장소는 서버와 같은 온프레미스 DB 의 ai 스키마. 주소는 DB_URL(jdbc:postgresql://<주소>:<포트>/<DB>[?옵션])에서 뽑는다
+# AI 워커는 AI 이미지 + 비밀 AI_DB_PASSWORD 가 있을 때 켠다 (ai-worker 프로필: ai-db-init → ai-migrate → ai-worker)
+#   AI_DB_PASSWORD 가 있는데 워커가 쓰는 다른 키가 빠졌으면 켜지 않고 실패로 알린다 (켜 봐야 바로 끝나고 재시작만 반복한다)
+#   작업 저장소는 서버와 같은 온프레미스 DB 의 ai 스키마. 주소는 DB_URL(jdbc:postgresql://<주소>[:<포트>]/<DB>[?옵션])에서 뽑는다
 WORKER=""
+WORKER_FAILED=""
 AI_DB_ENV=""
+secret_has() { [ -n "$(jq -r --arg k "$1" '.[$k] // empty' <<< "$SECRET")" ]; }
 AI_DB_PASSWORD=$(jq -r '.AI_DB_PASSWORD // empty' <<< "$SECRET")
 if [ "$PROFILES" = ai ] && [ -n "$AI_DB_PASSWORD" ]; then
-  WORKER=yes
+  # 워커 필수 값 (ai/app/worker.py missing_settings) + Spring → AI 호출 토큰. 저장소 주소 · Spring 주소는 이 스크립트 · compose 가 넣는다
+  REQUIRED=(INTERNAL_API_TOKEN AI_SERVICE_TOKEN)
+  if [ "$(jq -r '.AI_PROVIDER // "anthropic"' <<< "$SECRET")" = openai ]; then
+    REQUIRED+=(OPENAI_API_KEY OPENAI_MODEL)
+  else
+    REQUIRED+=(ANTHROPIC_API_KEY)
+  fi
+  if [ "$(jq -r '.LANGSMITH_TRACING // "false"' <<< "$SECRET")" = true ]; then REQUIRED+=(LANGSMITH_API_KEY); fi
+  MISSING=()
+  for k in "${REQUIRED[@]}"; do secret_has "$k" || MISSING+=("$k"); done
+  if [ ${#MISSING[@]} -gt 0 ]; then
+    WORKER_FAILED=yes
+    echo "🚨 비밀 nansogong/dev 에 ${MISSING[*]} 가 없어서 AI 워커를 띄우지 않습니다 (infra/secrets/README.md)"
+  else
+    WORKER=yes
+  fi
+fi
+if [ -n "$WORKER" ]; then
   DB_URL=$(jq -r '.DB_URL // empty' <<< "$SECRET")
   HOSTPORT_DB=${DB_URL#jdbc:postgresql://}; HOSTPORT_DB=${HOSTPORT_DB%%\?*}
-  AI_DB_HOST=${HOSTPORT_DB%%:*}
-  AI_DB_PORT=${HOSTPORT_DB#*:}; AI_DB_PORT=${AI_DB_PORT%%/*}
+  HOSTPORT=${HOSTPORT_DB%%/*}
   AI_DB_NAME=${HOSTPORT_DB#*/}
+  AI_DB_HOST=${HOSTPORT%%:*}
+  if [ "$HOSTPORT" = "$AI_DB_HOST" ]; then AI_DB_PORT=5432; else AI_DB_PORT=${HOSTPORT#*:}; fi   # 포트가 없으면 5432
   AI_DB_USER=$(jq -r '.AI_DB_USER // "ai_app"' <<< "$SECRET")
   AI_DB_ENV=$(printf 'AI_DB_HOST=%s\nAI_DB_PORT=%s\nAI_DB_NAME=%s\nAI_DB_USER=%s\nAI_DATABASE_URL=postgresql://%s:%s@%s:%s/%s' \
     "$AI_DB_HOST" "$AI_DB_PORT" "$AI_DB_NAME" "$AI_DB_USER" \
     "$AI_DB_USER" "$AI_DB_PASSWORD" "$AI_DB_HOST" "$AI_DB_PORT" "$AI_DB_NAME")
-elif [ "$PROFILES" = ai ]; then
+elif [ "$PROFILES" = ai ] && [ -z "$AI_DB_PASSWORD" ]; then
   echo "ℹ️ 비밀 nansogong/dev 에 AI_DB_PASSWORD 가 없어서 AI 워커는 띄우지 않습니다 (infra/secrets/README.md)"
 fi
 
@@ -115,11 +136,27 @@ export COMPOSE_PROFILES="$PROFILES"
 
 # 4) AI 워커: 실패해도 서버 · 화면은 그대로 둔다 (Python 장애가 일반 업무를 막지 않는다)
 #    AI 이미지를 배포할 때(update.sh ai <태그>)만 워커 실패를 배포 실패로 알린다
-WORKER_FAILED=""
+#    up 이 성공해도 워커가 곧바로 끝나고 재시작을 반복할 수 있다 → 30초 동안 지켜보고 판단한다 (prod 의 validate.sh 와 같은 기준)
+worker_stable() {
+  local id state restarts
+  for _ in $(seq 1 6); do
+    sleep 5
+    id=$("${COMPOSE[@]}" ps -q ai-worker)
+    [ -n "$id" ] || return 1
+    state=$(docker inspect -f '{{.State.Status}}' "$id")
+    restarts=$(docker inspect -f '{{.RestartCount}}' "$id")
+    if [ "$state" != running ] || [ "$restarts" -ge 1 ]; then
+      echo "🚨 AI 워커가 안정적으로 떠 있지 않습니다 (상태 $state, 재시작 ${restarts}번). 마지막 로그:"
+      docker logs --tail 20 "$id" 2>&1 || true
+      return 1
+    fi
+  done
+}
 if [ -n "$WORKER" ]; then
   export COMPOSE_PROFILES=ai,ai-worker
   if ! { "${COMPOSE[@]}" pull --quiet ai-db-init ai-migrate ai-worker \
-         && "${COMPOSE[@]}" up -d --no-build ai-worker; }; then
+         && "${COMPOSE[@]}" up -d --no-build ai-worker \
+         && worker_stable; }; then
     WORKER_FAILED=yes
     echo "🚨 AI 워커를 띄우지 못했습니다. 원인: docker compose logs ai-db-init ai-migrate ai-worker (CloudWatch /nansogong/dev 의 ai-setup · ai-worker 스트림)"
   fi
