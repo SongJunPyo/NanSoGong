@@ -172,6 +172,39 @@ def test_owner_limit_lower_than_code_max_is_used():
     assert spring.saved[0].evidence["revisions"] == 1
 
 
+def issues_only(*codes: str) -> CouponValidation:
+    issues = [{"code": code, "menuId": None, "message": f"{code} 문장"} for code in codes]
+    return CouponValidation.model_validate({"valid": False, "issues": issues, "calculated": None})
+
+
+def test_unfixable_failure_is_held_without_revising():
+    spring, writer = FakeSpring([issues_only("NO_COUPON_SETTINGS")]), FakeWriter([CONDITION])
+
+    result = run(spring, writer)
+
+    assert result["outcome"] == CouponOutcome.HELD
+    assert writer.calls == 1 and len(spring.validated) == 1                 # 설정이 없는 건 AI 가 고칠 수 없다
+    assert spring.saved[0].evidence["revisions"] == 0
+
+
+def test_budget_unknown_is_still_revised():
+    # 예산 확인은 운영 시작 달 기준이라, 시작일을 다음 달로 옮기면 풀릴 수 있다
+    spring = FakeSpring([issues_only("BUDGET_UNKNOWN"), VALID])
+    writer = FakeWriter([CONDITION, FIXED])
+
+    assert run(spring, writer)["outcome"] == CouponOutcome.SAVED
+    assert writer.calls == 2
+
+
+def test_fixable_issue_next_to_unfixable_one_is_revised():
+    spring = FakeSpring([issues_only("NO_COUPON_SETTINGS", "LOW_MARGIN"), VALID])
+    writer = FakeWriter([CONDITION, FIXED])
+
+    run(spring, writer)
+
+    assert writer.calls == 2
+
+
 def test_code_max_caps_a_higher_setting():
     spring = FakeSpring([INVALID] * 3, context=with_limit(5))           # Spring 이 잘못 줘도 코드 최대값까지만
     writer = FakeWriter([CONDITION] * 3)
@@ -279,6 +312,14 @@ def test_prompt_marks_coupon_menu_missing_from_menu_list():
     context = CONTEXT.model_copy(update={"active_coupons": [coupon]})
 
     assert "| 메뉴 15(목록에 없음) |" in build_prompt(context, today=date(2026, 12, 1))
+
+
+def test_prompt_suggests_next_month_when_this_month_budget_is_unknown():
+    budget = CONTEXT.budget.model_copy(update={"used_amount": None, "remaining_amount": None})
+
+    prompt = build_prompt(CONTEXT.model_copy(update={"budget": budget}), today=date(2026, 12, 1))
+
+    assert "이번 달 2026-12 남은 예산: 계산 불가 (" in prompt and "다음 달 시작을 고려" in prompt
 
 
 def test_prompt_marks_zero_cap_and_partial_sales():

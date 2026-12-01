@@ -39,6 +39,8 @@ HELD_TITLE = "쿠폰 제안 보류"                    # 사전 점검에서 막
 KST = timezone(timedelta(hours=9))              # 기준 날짜용. 한국은 서머타임이 없어 고정 +9 로 충분하다
 GOAL_LABELS = {"OFF_PEAK_SALES": "한가한 시간대 매출", "REVISIT": "재방문", "NEW_CUSTOMER": "신규 고객"}
 NO_DATA = "(자료 없음)"
+# 조건을 바꿔도 풀리지 않는 검증 실패 (#187 리뷰). BUDGET_UNKNOWN 은 시작 달을 옮기면 풀릴 수 있어 넣지 않는다
+UNFIXABLE_CODES = frozenset({"NO_COUPON_SETTINGS"})
 
 
 class CouponOutcome(StrEnum):
@@ -99,6 +101,13 @@ def _coupon_menus(menu_ids: list[int] | None, names: dict[int, str]) -> str:
     return ", ".join(names.get(i, f"메뉴 {i}(목록에 없음)") for i in menu_ids) or "전체 메뉴"
 
 
+def _budget_text(monthly_budget, remaining) -> str:
+    """이번 달 남은 예산. 월 예산은 있는데 남은 금액이 없으면, 이번 달 쿠폰의 부담을 몰라 서버가 계산하지 못한 것이다."""
+    if remaining is None and monthly_budget is not None:
+        return "계산 불가 (이번 달에 시작하는 쿠폰은 서버가 BUDGET_UNKNOWN 으로 받지 않으니 다음 달 시작을 고려합니다)"
+    return _won(remaining)
+
+
 def _period_text(period) -> str:
     if period is None:
         return "기간 모름"
@@ -157,7 +166,7 @@ def build_prompt(
         goal=GOAL_LABELS.get(settings.goal, "모름"),
         monthly_budget=_won(settings.monthly_budget),
         budget_month=context.budget.month,
-        budget=_won(context.budget.remaining_amount),
+        budget=_budget_text(settings.monthly_budget, context.budget.remaining_amount),
         excluded_hours=_hours(settings.excluded_hours) if settings.excluded_hours else "없음",
         menus=menus,
         sales_period=_period_text(context.sales_period),
@@ -269,6 +278,9 @@ def build_coupon_graph(spring: SpringClient, writer: ConditionWriter, checkpoint
     def after_validate(state: CouponState) -> str:
         if state["validation"]["valid"]:
             return "save"
+        codes = {issue["code"] for issue in state["validation"]["issues"]}
+        if codes and codes <= UNFIXABLE_CODES:
+            return "save"                       # 조건을 바꿔도 풀리지 않는 실패만 남았다 → LLM 을 더 부르지 않고 보류
         limit = min(state["context"]["couponSettings"]["readjustLimit"], MAX_REVISIONS)
         return "save" if state["revisions"] >= limit else "revise"
 
