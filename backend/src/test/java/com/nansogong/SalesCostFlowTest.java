@@ -232,16 +232,34 @@ class SalesCostFlowTest {
     }
 
     @Test
-    void 남의_매장은_403_잘못된_기간은_400() throws Exception {
+    void 남의_매장은_403_잘못된_기간은_400_오류는_code_message로_준다() throws Exception {
         mockMvc.perform(get(base).param("from", "2026-11-02").param("to", "2026-11-03")
                         .with(jwt().jwt(j -> j.subject(String.valueOf(newMember())))))
-                .andExpect(status().isForbidden());
-        call("2026-11-03", "2026-11-02").andExpect(status().isBadRequest());           // 시작일이 늦음
-        call("2026-01-01", "2027-01-02").andExpect(status().isBadRequest());           // 367일
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"))
+                .andExpect(jsonPath("$.message").value("내 매장만 조회하거나 수정할 수 있어요"));
+        call("2026-11-03", "2026-11-02")                                               // 시작일이 늦음
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("조회 시작일이 종료일보다 늦습니다"));
+        call("2026-01-01", "2027-01-02")                                               // 367일
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("조회 기간은 366일까지입니다"));
         call("2026-01-01", "2026-12-31").andExpect(status().isOk());                   // 365일
-        mockMvc.perform(get(base).param("from", "2026-11-02")
+        mockMvc.perform(get(base).param("from", "2026-11-02")                          // to 없음
                         .with(jwt().jwt(j -> j.subject(String.valueOf(memberId)))))
-                .andExpect(status().isBadRequest());                                   // to 없음
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("기간(from · to)을 YYYY-MM-DD 형식으로 넣어 주세요"));
+        call("abc", "2026-11-03")                                                      // 날짜 형식 오류
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("기간(from · to)을 YYYY-MM-DD 형식으로 넣어 주세요"));
+        call("0000-01-01", "0000-01-02")                                               // 비용 조회가 거절하는 연도도 같은 형식
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").isNotEmpty());
     }
 
     // ------------------------------------------------------------------ 데이터
