@@ -13,28 +13,6 @@ export function previousMonth(date) {
   return shifted.toISOString().slice(0, 10)
 }
 
-export function aggregateSales(records, range) {
-  const days = records.filter((record) => record.date >= range.from && record.date <= range.to).toSorted((a, b) => a.date.localeCompare(b.date))
-  const amount = days.reduce((total, record) => total + record.amount, 0)
-  const orders = days.reduce((total, record) => total + record.orders, 0)
-  const hours = Array.from({ length: 14 }, (_, index) => {
-    const hour = index + 8
-    const entries = days.flatMap((day) => day.hours.filter((entry) => entry.hour === hour))
-    return {
-      hour,
-      // 미수신일은 0원으로 채우지 않고 실제 자료가 있는 날짜만 평균의 분모로 쓴다.
-      amount: entries.length ? Math.round(entries.reduce((sum, entry) => sum + entry.amount, 0) / entries.length) : 0,
-      orders: entries.length ? Math.round(entries.reduce((sum, entry) => sum + entry.orders, 0) / entries.length * 10) / 10 : 0,
-    }
-  })
-  return { days, amount, orders, average: orders ? Math.round(amount / orders) : 0, hours }
-}
-
-/** 꺾은선 경로 — 날짜 사이를 곧은 선으로 잇는다 (곡선은 실제 없던 값을 그리는 것처럼 보여서 쓰지 않는다) */
-export function lineSalesPath(points) {
-  return points.map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`).join(' ')
-}
-
 const DOW = ['일', '월', '화', '수', '목', '금', '토']
 const dowOf = (date) => new Date(date + 'T12:00:00Z').getUTCDay()
 const addDays = (date, n) => new Date(Date.parse(date + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10)
