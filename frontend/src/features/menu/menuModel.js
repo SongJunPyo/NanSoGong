@@ -374,3 +374,21 @@ export function profitChangeLine(target, money = (value) => String(value)) {
   if (target.profitChangeRate != null && Number(target.profitChangeRate) === 0) return `${money(target.grossProfit)} · 28일 전과 같아요`
   return `${money(target.previousGrossProfit)} → ${money(target.grossProfit)} (${changeText(target.profitChangeRate)})`
 }
+
+/** 추천 당시 단가가 오른 재료만 (evidence.lines). 내린 재료 · 그대로인 재료 · 단가를 모르는 재료는 빼서 '원가가 오른 재료'에 섞이지 않게 */
+export const raisedLines = (lines) => (lines ?? []).filter((line) =>
+  line.previousUnitCost != null && line.unitCost != null && Number(line.unitCost) > Number(line.previousUnitCost))
+
+/**
+ * 개선 후보가 없을 때 안내. 원가를 계산할 수 없어 판단하지 못한 메뉴가 있으면 '모두 목표 안'이라고 하지 않는다
+ * (서버는 문제없는 메뉴를 돌려주지 않아서, 판단한 메뉴가 하나도 없을 수도 있다)
+ */
+export function improveEmptyMessage(excludedCount) {
+  if (excludedCount > 0) {
+    return {
+      title: '판단할 수 있는 메뉴 중에는 개선이 필요한 메뉴가 없어요',
+      body: `원가를 계산할 수 없는 메뉴 ${excludedCount}개는 판단하지 못했어요. 아래에서 레시피와 재료 단가를 확인해 주세요.`,
+    }
+  }
+  return { title: '개선이 필요한 메뉴가 없어요', body: '판매 중인 메뉴의 원가율과 이익이 목표 안에 있어요.' }
+}

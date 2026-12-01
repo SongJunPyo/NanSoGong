@@ -8,7 +8,7 @@ import { toast } from '@/components/ui/toast'
 import { won } from '@/lib/format'
 import { useImproveCandidates, useImproveSuggestions, useMenuActions, useMenuSetting } from '@/features/menu/queries'
 import {
-  COST_GROUPS, IMPROVE_EXCLUDED_LABEL, IMPROVE_REASON_LABEL, categoryGroupText, groupCostRatesError, groupCostRatesForm, profitChangeLine, rateText, targetRateText, toGroupCostRates,
+  COST_GROUPS, IMPROVE_EXCLUDED_LABEL, IMPROVE_REASON_LABEL, categoryGroupText, groupCostRatesError, improveEmptyMessage, groupCostRatesForm, profitChangeLine, rateText, targetRateText, toGroupCostRates,
 } from '@/features/menu/menuModel'
 import MenuImproveDetail from './MenuImproveDetail'
 
@@ -63,7 +63,7 @@ function GroupCostRates() {
  */
 function Candidate({ target, onOpen }) {
   const received = useImproveSuggestions(target.menuId)
-  const count = received.data?.length ?? 0
+  const count = received.data?.length ?? 0   // 불러오지 못하면 0 으로 보이지 않게 아래에서 오류를 따로 보여 준다
   const facts = (
     <span className="flex min-w-0 flex-1 flex-col gap-1.5">
       <span className="flex flex-wrap items-center gap-1.5">
@@ -74,13 +74,16 @@ function Candidate({ target, onOpen }) {
       </span>
       <span className="text-caption text-ink">원가율 <strong className="num">{rateText(target.costRate)}</strong> / 목표 <span className="num">{targetRateText(target.targetCostRate)}</span>{target.targetCostRateDefault ? ' (기본값)' : ''} · 원가 <span className="num">{won(Math.round(Number(target.cost)))}원</span> · 판매가 <span className="num">{won(Math.round(Number(target.price)))}원</span></span>
       <span className="text-caption text-ink-sub">1개당 이익 {profitChangeLine(target, (value) => won(Math.round(Number(value))) + '원')}</span>
+      {received.isError && <span role="alert" className="flex flex-wrap items-center gap-x-2 text-caption text-danger">AI 추천을 불러오지 못했어요.{received.error?.message ? ' ' + received.error.message : ''}</span>}
     </span>
   )
   return (
     <li>
       {count > 0
         ? <button type="button" onClick={() => onOpen(target.menuId)} className="flex w-full min-w-0 items-center gap-2 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">{facts}<ChevronRight size={16} className="shrink-0 text-ink-sub" aria-hidden="true" /></button>
-        : <div className="flex min-w-0 py-3">{facts}</div>}
+        : <div className="flex min-w-0 flex-col gap-1.5 py-3">{facts}
+          {received.isError && <button type="button" onClick={() => received.refetch()} className="min-h-11 self-start px-1 text-caption font-bold text-woori-deep underline">다시 불러오기</button>}
+        </div>}
     </li>
   )
 }
@@ -108,7 +111,7 @@ export default function MenuImproveSection() {
           : <>
             <p className="text-caption text-ink-sub">기준 {data.baseDate} · 28일 전({data.comparedDate})과 비교 · 1개당 이익이 {Number(data.profitDropRate)}% 이상 줄거나 원가율이 목표를 넘은 판매 중 메뉴</p>
             {data.candidates.length === 0
-              ? <Card gap="gap-2" pad="p-5"><p className="text-body font-bold text-ink">개선이 필요한 메뉴가 없어요</p><p className="text-label text-ink-sub">판매 중인 메뉴의 원가율과 이익이 목표 안에 있어요.</p></Card>
+              ? <Card gap="gap-2" pad="p-5"><p className="text-body font-bold text-ink">{improveEmptyMessage(data.excluded.length).title}</p><p className="text-label text-ink-sub">{improveEmptyMessage(data.excluded.length).body}</p></Card>
               : <Card tone="line" gap="gap-0" pad="px-4"><ul className="divide-y divide-line">{data.candidates.map((target) => <Candidate key={target.menuId} target={target} onOpen={(menuId) => setOpen({ menuId, suggestionId: null })} />)}</ul></Card>}
             {data.excluded.length > 0 && <details className="rounded-input border border-line p-3 text-caption text-ink-sub">
               <summary className="min-h-11 cursor-pointer content-center font-bold text-ink">원가를 계산할 수 없는 메뉴 {data.excluded.length}개</summary>

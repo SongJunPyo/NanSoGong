@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Pill } from '@/components/common/ui'
 import { won } from '@/lib/format'
 import { useImproveSuggestion, useImproveSuggestions } from '@/features/menu/queries'
-import { IMPROVE_EXCLUDED_LABEL, IMPROVE_REASON_LABEL, costGroupLabel, koreaToday, profitChangeLine, rateText, targetRateText, unitLabel } from '@/features/menu/menuModel'
+import { IMPROVE_EXCLUDED_LABEL, IMPROVE_REASON_LABEL, costGroupLabel, koreaToday, profitChangeLine, raisedLines, rateText, targetRateText, unitLabel } from '@/features/menu/menuModel'
 
 const Section = ({ title, note, children }) => (
   <section className="flex flex-col gap-2">
@@ -34,8 +34,8 @@ function Facts({ current, excludedReason }) {
 
 /** 추천 당시 재료 단가 변화 (evidence.lines, Python 이 맥락 값을 그대로 옮긴 것). 오른 재료만 */
 function RaisedItems({ evidence }) {
-  const lines = (evidence?.lines ?? []).filter((line) => line.previousUnitCost != null && line.unitCost != null && Number(line.unitCost) !== Number(line.previousUnitCost))
-  if (lines.length === 0) return <p className="text-caption text-ink-sub">추천 당시 28일 사이 단가가 바뀐 재료는 없었어요.</p>
+  const lines = raisedLines(evidence?.lines)
+  if (lines.length === 0) return <p className="text-caption text-ink-sub">추천 당시 28일 사이 단가가 오른 재료는 없었어요.</p>
   return (
     <ul className="flex flex-col gap-1 text-caption text-ink">
       {lines.map((line) => <li key={line.itemId ?? line.itemName}>· {line.itemName} 1{unitLabel(line.unit)}당 <span className="num">{Number(line.previousUnitCost)}원 → {Number(line.unitCost)}원</span></li>)}
