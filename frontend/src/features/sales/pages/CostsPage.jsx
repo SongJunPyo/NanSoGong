@@ -88,7 +88,7 @@ export default function CostsPage() {
           </div>
         ))}
         <Button variant="outline" to="/sales/costs/classify">분류 확인하기</Button>
-        <Link to={`/sales/costs/new?category=${encodeURIComponent('포장재')}`} className="inline-flex min-h-11 items-center gap-0.5 self-start rounded-lg px-1 text-label font-bold text-amber-800 hover:underline focus-visible:outline-2 focus-visible:outline-woori-blue">포장재 단가가 빠져 있어요 · 입력하기 <ChevronRight size={14} aria-hidden="true" /></Link>
+        <Link to="/sales/costs/new" className="inline-flex min-h-11 items-center gap-0.5 self-start rounded-lg px-1 text-label font-bold text-amber-800 hover:underline focus-visible:outline-2 focus-visible:outline-woori-blue">운영 비용 직접 추가하기 <ChevronRight size={14} aria-hidden="true" /></Link>
       </Card>
       <p className="text-caption text-ink-sub">예상 매출 · AI 분석 · 확인이 필요한 거래는 시연 자료예요. 예상 이익 · 비용 분석은 서버 계산값이며 확정 이익이 아니에요.</p>
 
