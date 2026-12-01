@@ -18,17 +18,18 @@ from app.models.new_menu import (
     NewMenuDraft,
     SalesMenu,
     SalesSummary,
+    SuggestItem,
     SuggestMenu,
     TrendRequest,
     TrendResult,
 )
-from app.models.recipe import ContextItem, NewMenuJobInput, RecipeValidation
+from app.models.recipe import NewMenuJobInput, RecipeValidation
 from app.models.suggestion import SuggestionSave
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "new-menu"
 
 # Java 가 더 주지만 Python 이 일부러 받지 않는 칸 (app/models/new_menu.py · recipe.py 설명 참고)
-IGNORED_ITEM_FIELDS = {"costSource", "stock"}          # stock: 지금 추정 재고. 아직 쓰지 않는다 (#221)
+IGNORED_ITEM_FIELDS = {"costSource"}
 IGNORED_MENU_FIELDS = {"price", "recipe"}
 
 
@@ -58,7 +59,7 @@ def test_context_response_fields_are_all_known_to_python():
     # Python 이 모르는 칸 이름은 조용히 버려지므로, 일부러 안 받는 칸 말고는 모두 모델에 있어야 한다
     assert set(example) <= json_names(MenuSuggestContext)
     for item in example["items"]:
-        assert set(item) - IGNORED_ITEM_FIELDS <= json_names(ContextItem)
+        assert set(item) - IGNORED_ITEM_FIELDS <= json_names(SuggestItem)
     for menu in example["menus"]:
         assert set(menu) - IGNORED_MENU_FIELDS <= json_names(SuggestMenu)
     assert set(example["sales"]) <= json_names(SalesSummary)

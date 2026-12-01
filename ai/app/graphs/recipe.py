@@ -32,7 +32,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 
 from app.clients.spring import SpringClient
-from app.models.new_menu import MenuSuggestContext, NewMenuDraft, SalesSummary, SuggestMenu
+from app.models.new_menu import MenuSuggestContext, NewMenuDraft, SalesSummary, SuggestItem, SuggestMenu
 from app.models.recipe import (
     RecipeContext,
     RecipeDraft,
@@ -168,7 +168,7 @@ def new_menu_evidence(state: RecipeState) -> dict[str, Any]:
             for line, check in lines if check["reason"] == RecipeReason.NEW_ITEM
         ],
         "sales": context.get("sales"),
-        "stock": None,                              # 재고 수량은 아직 맥락에 없다 (STOCK_NOT_PROVIDED)
+        "stock": None,                              # 재고는 LLM 입력에만 쓴다. 근거 모양은 아직 정하지 않았다 (#233)
         "trends": state.get("trends"),
         "dataGaps": context.get("dataGaps", []),
         "baseDate": state.get("base_date"),
@@ -212,8 +212,18 @@ GAP_MESSAGES: dict[str, str] = {
     "SALES_NOT_RECEIVED": "판매 자료가 없습니다. 판매량 · 인기를 추천 이유로 쓰지 않습니다",
     "SALES_PARTIAL": "판매 자료가 일부 날짜만 있습니다. 판매가 늘었다 · 줄었다고 단정하지 않습니다",
     "MISSING_UNIT_COST": "단가를 모르는 품목이 있습니다. 원가 · 수익을 추천 이유로 쓰지 않습니다",
-    "STOCK_NOT_PROVIDED": "재고 수량을 모릅니다. 재고가 남는다 · 재고를 줄인다를 추천 이유로 쓰지 않습니다",
+    "STOCK_NOT_PROVIDED": "재고를 아는 품목이 없습니다. 재고가 남는다 · 재고를 줄인다를 추천 이유로 쓰지 않습니다",
 }
+
+
+def stock_text(item: SuggestItem) -> str:
+    """신메뉴 프롬프트의 품목 재고 칸. 모르는 재고 · 음수 재고는 숫자로 쓰지 않는다 (LLM 이 0 이나 음수를 믿지 않게)."""
+    if item.stock is None:
+        return "재고 모름"
+    if item.stock < 0:
+        return "재고 확인 필요"
+    # Spring 은 소수 셋째 자리(4800.000)로 보낸다. 끝자리 0 을 지워 4800 으로 쓴다
+    return f"{item.stock.normalize():f} {item.unit}"
 
 
 def _is_off(menu: SuggestMenu) -> bool:
@@ -296,6 +306,7 @@ def build_prompt(
     if menu_name is None:
         today = today or datetime.now(KST).date()
         gaps = "\n".join(f"- {GAP_MESSAGES[code]}" for code in context.data_gaps if code in GAP_MESSAGES) or "(없음)"
+        items = "\n".join(f"{i.item_id} | {i.name} | {i.unit} | {stock_text(i)}" for i in context.items) or "(없음)"
         return render(
             "new-menu", focus=focus or "(없음)", max_new_items=str(MAX_NEW_ITEMS), max_keywords=str(MAX_KEYWORDS),
             today=f"{today.isoformat()} ({today.month}월)", items=items, menus=menu_lines(context.menus),

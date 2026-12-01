@@ -32,7 +32,6 @@ from app.graphs.recipe import (
 from app.clients.spring import SpringRejected
 from app.models.new_menu import MenuSuggestContext, NewMenuDraft, SuggestMenu, TrendResult
 from app.models.recipe import (
-    ContextItem,
     NewMenuJobInput,
     RecipeContext,
     RecipeDraft,
@@ -47,7 +46,7 @@ START_INPUT = {"job_id": 7, "workflow_key": "NEW_MENU:7", "focus": "여름에 �
 
 # 품목 3개 = 추천에 필요한 최소 개수 (CONTEXT 는 2개라 부족)
 ENOUGH_CONTEXT = MenuSuggestContext.model_validate(
-    {**CONTEXT.model_dump(), "items": [*CONTEXT.items, ContextItem(item_id=3, name="얼음", unit="G")]}
+    {**CONTEXT.model_dump(), "items": [*CONTEXT.model_dump()["items"], {"itemId": 3, "name": "얼음", "unit": "G"}]}
 )
 
 
@@ -232,7 +231,32 @@ def test_new_menu_prompt_has_sales_gaps_and_off_sale_mark():
     assert "- 바닐라라떼 | 80개 | -30.0%" in prompt
     assert GAP_MESSAGES["MISSING_UNIT_COST"] in prompt and GAP_MESSAGES["STOCK_NOT_PROVIDED"] in prompt
     assert GAP_MESSAGES["SALES_NOT_RECEIVED"] not in prompt   # 오지 않은 코드의 안내는 넣지 않는다
-    assert "2 | 우유 | ML\n" in prompt and "4500" not in prompt   # 품목 줄은 단위에서 끝난다. 단가 · 판매가는 LLM 에 보내지 않는다
+    assert "2 | 우유 | ML | 4800 ML\n" in prompt and "4500" not in prompt   # 품목 줄은 재고에서 끝난다. 단가 · 판매가는 LLM 에 보내지 않는다
+
+
+def test_negative_or_unknown_stock_is_not_sent_as_a_number():
+    items = [
+        {"itemId": 1, "name": "원두", "unit": "G", "stock": -300},
+        {"itemId": 2, "name": "우유", "unit": "ML", "stock": None},
+        {"itemId": 3, "name": "얼음", "unit": "G", "stock": 0.0},
+        {"itemId": 4, "name": "시럽", "unit": "ML", "stock": 1200.5},
+        {"itemId": 5, "name": "원당", "unit": "G", "stock": 4800.000},     # Spring 은 소수 셋째 자리로 보낸다
+    ]
+    context = MenuSuggestContext.model_validate({"items": items})
+
+    prompt = build_prompt(None, context, today=date(2026, 11, 30))
+
+    assert "1 | 원두 | G | 재고 확인 필요\n" in prompt and "-300" not in prompt
+    assert "2 | 우유 | ML | 재고 모름\n" in prompt
+    assert "3 | 얼음 | G | 0 G\n" in prompt                   # 0 은 아는 재고라 숫자로 쓴다
+    assert "4 | 시럽 | ML | 1200.5 ML\n" in prompt
+    assert "5 | 원당 | G | 4800 G\n" in prompt
+
+
+def test_recipe_draft_prompt_has_no_stock_column():
+    prompt = build_prompt("딸기라떼", CONTEXT)
+
+    assert "1 | 딸기청 | G\n" in prompt and "재고" not in prompt
 
 
 def test_new_menu_prompt_without_sales_says_so_instead_of_zero():
