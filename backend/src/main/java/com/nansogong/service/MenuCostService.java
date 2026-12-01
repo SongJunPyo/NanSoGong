@@ -100,6 +100,15 @@ public class MenuCostService {
     @Transactional(readOnly = true)
     public MenuCostResponse getCost(Long memberId, Long storeId, Long menuId, Instant at) {
         storeService.checkOwner(memberId, storeId);
+        return costAt(storeId, menuId, at);
+    }
+
+    /**
+     * getCost 와 같은 계산을 매장 권한 확인 없이 한다 (서버 안에서만: 메뉴 개선 추천의 정기 작업 · AI 맥락, #193).
+     * 매장 권한은 부르는 쪽이 확인했거나, 사용자 요청이 아닌 서버 작업일 때만 쓴다.
+     */
+    @Transactional(readOnly = true)
+    public MenuCostResponse costAt(Long storeId, Long menuId, Instant at) {
         Menu menu = menuRepository.findByIdAndStoreId(menuId, storeId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "메뉴를 찾을 수 없습니다"));
         Instant asOf = at == null ? Instant.now() : at;

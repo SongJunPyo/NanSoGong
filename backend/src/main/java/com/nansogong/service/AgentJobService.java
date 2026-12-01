@@ -167,10 +167,8 @@ public class AgentJobService {
         if (!job.isActive()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 끝난 작업입니다: " + job.getStatus());
         }
-        if (job.getRequestedByMemberId() == null) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "요청한 사용자가 없는 메뉴 개선 추천 작업입니다");
-        }
-        return menuImproveTargetService.context(job.getRequestedByMemberId(), job.getStoreId(), menuIdOf(job));
+        // 정기 자동 추천(#193)은 요청자가 없다. 매장은 작업 행으로 정한다
+        return menuImproveTargetService.context(job.getStoreId(), menuIdOf(job));
     }
 
     /** 메뉴 개선 추천 작업의 대상 메뉴 (작업 입력 request_params.menuId, Spring 이 시작할 때 넣는다) */

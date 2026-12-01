@@ -105,6 +105,11 @@ app:
     deduct-job-enabled: true
     stock-alert-job-enabled: true
 
+  # 🍽️ 메뉴: 메뉴 개선 정기 자동 추천 (MenuImproveAutoJob: 매일 05:00 KST, #193). AI 서비스가 설정되지 않았으면 돌지 않는다
+  #    false 면 작업을 등록하지 않는다. 테스트는 src/test/resources/config/application.yml 에서 끈다
+  menu:
+    improve-auto-job-enabled: true
+
   # 🌐 외부 API. 로컬 기본값은 전부 목업 서버(docker compose 의 mock, 8089) → 키 없이 개발 가능
   #    진짜 API 로 바꾸려면 .env 에서 *_BASE_URL 과 키를 넣는다
   external:

@@ -73,7 +73,7 @@ public class MenuImproveService {
         }
         Menu menu = menu(storeId, menuId);
         MenuImproveCheckService.Payload p = checkService.payloadOf(s.payload());
-        MenuImproveTargetService.Evaluation e = targetService.evaluateOne(memberId, storeId, menu);
+        MenuImproveTargetService.Evaluation e = targetService.evaluateOne(storeId, menu);
         MenuImproveTarget current = e.target();
 
         BigDecimal price = current == null ? null : MenuSuggestService.suggestedPrice(current.cost(), current.targetCostRate());
