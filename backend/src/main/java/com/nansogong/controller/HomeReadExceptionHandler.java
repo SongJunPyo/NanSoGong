@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -29,7 +30,7 @@ public class HomeReadExceptionHandler {
         return ResponseEntity.badRequest().body(new HomeDataSection.Error("HOME_INVALID_REQUEST", "매장 번호·연도·월·페이지를 확인해 주세요"));
     }
 
-    @ExceptionHandler(DataAccessException.class)
+    @ExceptionHandler({DataAccessException.class, CannotCreateTransactionException.class})
     public ResponseEntity<HomeDataSection.Error> unavailable() {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .body(new HomeDataSection.Error("HOME_UNAVAILABLE", "홈 정보를 불러올 수 없어요. 잠시 후 다시 시도해 주세요"));

@@ -22,6 +22,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Clock;
@@ -42,7 +43,7 @@ public class HomeReadService {
     private static final List<PurchaseOrderStatus> OPEN_ORDERS = List.of(PurchaseOrderStatus.REQUESTED,
             PurchaseOrderStatus.ACCEPTED, PurchaseOrderStatus.SHIPPING, PurchaseOrderStatus.PARTIALLY_RECEIVED);
     private static final List<InventoryStockStatus> CHECK_STOCK = List.of(InventoryStockStatus.CHECK_NEEDED,
-            InventoryStockStatus.SHORTAGE, InventoryStockStatus.NOT_INITIALIZED, InventoryStockStatus.NO_THRESHOLD);
+            InventoryStockStatus.SHORTAGE, InventoryStockStatus.NOT_INITIALIZED);
     private static final Sort ORDER_SORT = Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"));
     private static final int CALENDAR_ORDER_LIMIT = 1_000;
 
@@ -81,13 +82,15 @@ public class HomeReadService {
                 "SAME_WEEKDAY_LAST_WEEK_FULL_DAY", salesData, weatherData);
     }
 
-    public HomeBriefingResponse briefing(Long memberId, Long storeId, int page, int size) {
+    public HomeBriefingResponse briefing(Long memberId, Long storeId, int inventoryPage, int inventorySize,
+                                         int receivingPage, int receivingSize) {
         stores.checkOwner(memberId, storeId);
-        checkPage(page, size);
+        checkPage(inventoryPage, inventorySize);
+        checkPage(receivingPage, receivingSize);
         Instant fetchedAt = clock.instant();
-        var inventory = load(() -> stockPage(memberId, storeId, page, size),
+        var inventory = load(() -> stockPage(memberId, storeId, inventoryPage, inventorySize),
                 "HOME_INVENTORY_UNAVAILABLE", "재고 현황을 불러올 수 없어요");
-        var receiving = load(() -> orders.getOrders(memberId, storeId, OPEN_ORDERS, PageRequest.of(page, size, ORDER_SORT)),
+        var receiving = load(() -> orders.getOrders(memberId, storeId, OPEN_ORDERS, PageRequest.of(receivingPage, receivingSize, ORDER_SORT)),
                 "HOME_RECEIVING_UNAVAILABLE", "미입고 발주를 불러올 수 없어요");
         List<String> summary = new ArrayList<>();
         summary.add(inventory.available() ? "재고 기록 확인 또는 발주 검토 대상이 " + inventory.data().getTotalElements() + "개 품목이에요."
@@ -191,7 +194,7 @@ public class HomeReadService {
             String message = error instanceof WeatherLookupException || error instanceof HomeHolidayLookupException
                     || error instanceof HomeEventLookupException || error instanceof HomeReadException ? error.getReason() : fallbackMessage;
             return HomeDataSection.unavailable(code, message);
-        } catch (DataAccessException error) {
+        } catch (DataAccessException | CannotCreateTransactionException error) {
             return HomeDataSection.unavailable(fallbackCode, fallbackMessage);
         }
     }

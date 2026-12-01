@@ -26,8 +26,11 @@ public class HomeReadController {
 
     @GetMapping("/briefing")
     public HomeBriefingResponse briefing(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
-                                        @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
-        return homes.briefing(Long.valueOf(jwt.getSubject()), storeId, page, size);
+                                        @RequestParam(defaultValue = "0") int inventoryPage,
+                                        @RequestParam(defaultValue = "20") int inventorySize,
+                                        @RequestParam(defaultValue = "0") int receivingPage,
+                                        @RequestParam(defaultValue = "20") int receivingSize) {
+        return homes.briefing(Long.valueOf(jwt.getSubject()), storeId, inventoryPage, inventorySize, receivingPage, receivingSize);
     }
 
     @GetMapping("/calendar")

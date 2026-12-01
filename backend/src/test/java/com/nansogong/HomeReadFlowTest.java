@@ -5,11 +5,13 @@ import com.nansogong.dto.HomeHolidayResponse;
 import com.nansogong.dto.WeatherResponse;
 import com.nansogong.exception.WeatherLookupException;
 import com.nansogong.model.InventoryItem;
+import com.nansogong.model.InventoryStockCount;
 import com.nansogong.model.ItemType;
 import com.nansogong.model.ItemUnit;
 import com.nansogong.model.Member;
 import com.nansogong.model.Store;
 import com.nansogong.repository.InventoryItemRepository;
+import com.nansogong.repository.InventoryStockCountRepository;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.StoreRepository;
 import com.nansogong.service.HomeEventService;
@@ -62,6 +64,7 @@ class HomeReadFlowTest {
     @Autowired MemberRepository members;
     @Autowired StoreRepository stores;
     @Autowired InventoryItemRepository items;
+    @Autowired InventoryStockCountRepository counts;
     @Autowired PasswordEncoder passwords;
     @Autowired JdbcTemplate jdbc;
     @MockitoBean WeatherService weather;
@@ -163,6 +166,38 @@ class HomeReadFlowTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM suggestion WHERE store_id = ?", Integer.class, storeId)).isZero();
     }
 
+    @Test void aPositiveStockWithoutAThresholdDoesNotInflateTheOwnerActionCount() throws Exception {
+        Long noThresholdId = items.saveAndFlush(InventoryItem.create(storeId, "기준미산정원두", ItemType.INGREDIENT, "원두", ItemUnit.G,
+                "봉", new BigDecimal("1000"))).getId();
+        counts.saveAndFlush(InventoryStockCount.initial(storeId, noThresholdId, new BigDecimal("1000"), Instant.now().minusSeconds(60), null));
+        call(get(base + "/home/briefing")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.inventory.data.totalElements").value(1))
+                .andExpect(jsonPath("$.inventory.data.content[0].itemId").value(itemId))
+                .andExpect(jsonPath("$.dataSummary[0]").value("재고 기록 확인 또는 발주 검토 대상이 1개 품목이에요."));
+    }
+
+    @Test void inventoryAndReceivingPagingCanBeChangedSeparatelyThroughTheApi() throws Exception {
+        for (String name : List.of("원두", "종이컵")) {
+            items.saveAndFlush(InventoryItem.create(storeId, name, ItemType.INGREDIENT, null, ItemUnit.EA, "개", BigDecimal.ONE));
+        }
+        for (int i = 0; i < 3; i++) {
+            call(post(base + "/purchase-orders").header("Idempotency-Key", UUID.randomUUID().toString())
+                    .contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsString(Map.of("supplierName", "페이지검증공급처",
+                            "lines", List.of(Map.of("itemId", itemId, "quantity", 1, "unitPrice", 2500, "productName", "우유 1L"))))))
+                    .andExpect(status().isCreated());
+        }
+        call(get(base + "/home/briefing").param("inventoryPage", "1").param("inventorySize", "1")
+                .param("receivingPage", "0").param("receivingSize", "2")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.inventory.data.number").value(1)).andExpect(jsonPath("$.inventory.data.size").value(1))
+                .andExpect(jsonPath("$.inventory.data.totalElements").value(3))
+                .andExpect(jsonPath("$.receiving.data.number").value(0)).andExpect(jsonPath("$.receiving.data.size").value(2))
+                .andExpect(jsonPath("$.receiving.data.totalElements").value(3));
+        call(get(base + "/home/briefing").param("inventoryPage", "0").param("inventorySize", "2")
+                .param("receivingPage", "1").param("receivingSize", "1")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.inventory.data.number").value(0)).andExpect(jsonPath("$.inventory.data.size").value(2))
+                .andExpect(jsonPath("$.receiving.data.number").value(1)).andExpect(jsonPath("$.receiving.data.size").value(1));
+    }
+
     @Test void rejectsAnotherOwnersStoreAndAnonymousRequestsBeforeCallingUpstream() throws Exception {
         String loginId = "other" + UUID.randomUUID().toString().substring(0, 12);
         members.saveAndFlush(Member.create(loginId, passwords.encode("HomeTest123!"), "다른회원", "01000000001"));
@@ -179,7 +214,8 @@ class HomeReadFlowTest {
     @Test void invalidInputsReturnAnActionableErrorBodyBeforeUpstreamCalls() throws Exception {
         for (String path : List.of(base + "/home/calendar", base + "/home/calendar?year=no&month=1",
                 base + "/home/calendar?year=2026&month=13", base + "/home/calendar?year=2026&month=12&radiusMeters=0",
-                base + "/home/briefing?size=101", base + "/home/briefing?page=-1")) {
+                base + "/home/briefing?inventorySize=101", base + "/home/briefing?inventoryPage=-1",
+                base + "/home/briefing?receivingSize=0", base + "/home/briefing?receivingPage=-1")) {
             call(get(path)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("HOME_INVALID_REQUEST"))
                     .andExpect(jsonPath("$.message").isNotEmpty());
         }

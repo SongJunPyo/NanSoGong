@@ -10,6 +10,7 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Clock;
@@ -80,10 +81,21 @@ class HomeReadServiceTest {
         assertThat(result.weather().available()).isTrue();
     }
 
+    @Test void aSalesTransactionFailurePreservesWeatherAndRedactsTheDatabaseMessage() {
+        when(sales.getSummary(anyLong(), anyLong(), any(), any(), any(), any(), any()))
+                .thenThrow(new CannotCreateTransactionException("private-connection"));
+        var result = homes.overview(1L, 2L);
+        assertThat(result.sales().available()).isFalse();
+        assertThat(result.sales().data()).isNull();
+        assertThat(result.sales().error().code()).isEqualTo("HOME_SALES_UNAVAILABLE");
+        assertThat(result.sales().error().message()).doesNotContain("private-connection");
+        assertThat(result.weather().available()).isTrue();
+    }
+
     @Test void anOwnershipFailureHappensBeforeAnyOtherLookup() {
         doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN)).when(stores).checkOwner(1L, 2L);
         assertThatThrownBy(() -> homes.overview(1L, 2L)).isInstanceOf(ResponseStatusException.class);
-        assertThatThrownBy(() -> homes.briefing(1L, 2L, 0, 20)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> homes.briefing(1L, 2L, 0, 20, 0, 20)).isInstanceOf(ResponseStatusException.class);
         assertThatThrownBy(() -> homes.calendar(1L, 2L, 2027, 1, 3000, 0, 20)).isInstanceOf(ResponseStatusException.class);
         verifyNoInteractions(sales, weather, stock, orders, holidays, events);
     }
@@ -96,7 +108,7 @@ class HomeReadServiceTest {
     @Test void unavailableInventoryIsNotZeroAndAServerSummaryDoesNotClaimAiWork() {
         when(stock.getStockSummaries(anyLong(), anyLong(), any(), any(), any(), any()))
                 .thenThrow(new DataAccessResourceFailureException("private"));
-        var result = homes.briefing(1L, 2L, 0, 20);
+        var result = homes.briefing(1L, 2L, 0, 20, 0, 20);
         assertThat(result.inventory().available()).isFalse();
         assertThat(result.inventory().data()).isNull();
         assertThat(result.receiving().available()).isTrue();
@@ -105,6 +117,30 @@ class HomeReadServiceTest {
         assertThat(result.summarySource()).isEqualTo("SERVER_DATA");
         assertThat(result.aiAnalysis().available()).isFalse();
         assertThat(result.suggestions().available()).isFalse();
+    }
+
+    @Test void anInventoryTransactionFailurePreservesTheReceivingSection() {
+        when(stock.getStockSummaries(anyLong(), anyLong(), any(), any(), any(), any()))
+                .thenThrow(new CannotCreateTransactionException("private-stock-connection"));
+        var result = homes.briefing(1L, 2L, 0, 20, 0, 20);
+        assertThat(result.inventory().available()).isFalse();
+        assertThat(result.inventory().error().code()).isEqualTo("HOME_INVENTORY_UNAVAILABLE");
+        assertThat(result.inventory().error().message()).doesNotContain("private-stock-connection");
+        assertThat(result.receiving().available()).isTrue();
+    }
+
+    @Test void aReceivingTransactionFailurePreservesInventoryAndExternalCalendarSources() {
+        when(orders.getOrders(anyLong(), anyLong(), any(), any()))
+                .thenThrow(new CannotCreateTransactionException("private-order-connection"));
+        var briefing = homes.briefing(1L, 2L, 0, 20, 0, 20);
+        assertThat(briefing.inventory().available()).isTrue();
+        assertThat(briefing.receiving().available()).isFalse();
+        assertThat(briefing.receiving().error().code()).isEqualTo("HOME_RECEIVING_UNAVAILABLE");
+        var calendar = homes.calendar(1L, 2L, 2027, 1, 3000, 0, 20);
+        assertThat(calendar.complete()).isFalse();
+        assertThat(calendar.sources().get(0).available()).isTrue();
+        assertThat(calendar.sources().get(1).available()).isTrue();
+        assertThat(calendar.sources().get(2).available()).isFalse();
     }
 
     @Test void calendarSortsAndPagesAfterMergingAllSources() {
@@ -153,7 +189,9 @@ class HomeReadServiceTest {
             assertThatThrownBy(() -> homes.calendar(1L, 2L, args[0], args[1], args[2], args[3], args[4]))
                     .isInstanceOf(ResponseStatusException.class);
         }
-        assertThatThrownBy(() -> homes.briefing(1L, 2L, 0, 0)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> homes.briefing(1L, 2L, 0, 0, 0, 20)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> homes.briefing(1L, 2L, 0, 20, -1, 20)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> homes.briefing(1L, 2L, 0, 20, 0, 101)).isInstanceOf(ResponseStatusException.class);
         verifyNoInteractions(holidays, events, orders, stock);
     }
 
@@ -189,11 +227,35 @@ class HomeReadServiceTest {
 
     @Test void inventoryPrioritizesAllCheckTargetsBeforeTakingAPage() {
         when(stock.getStockSummaries(anyLong(), anyLong(), any(), any(), any(), any())).thenReturn(new PageImpl<>(List.of(
-                stockItem(1L, InventoryStockStatus.NO_THRESHOLD), stockItem(2L, InventoryStockStatus.NOT_INITIALIZED),
+                stockItem(2L, InventoryStockStatus.NOT_INITIALIZED),
                 stockItem(3L, InventoryStockStatus.SHORTAGE), stockItem(4L, InventoryStockStatus.CHECK_NEEDED))));
-        var result = homes.briefing(1L, 2L, 0, 1);
-        assertThat(result.inventory().data().getTotalElements()).isEqualTo(4);
+        var result = homes.briefing(1L, 2L, 0, 1, 0, 20);
+        assertThat(result.inventory().data().getTotalElements()).isEqualTo(3);
         assertThat(result.inventory().data().getContent()).extracting(InventoryStockSummaryResponse::itemId).containsExactly(4L);
+    }
+
+    @Test void inventoryAndReceivingHaveIndependentPageNumbersAndSizes() {
+        when(stock.getStockSummaries(anyLong(), anyLong(), any(), any(), any(), any())).thenReturn(new PageImpl<>(List.of(
+                stockItem(2L, InventoryStockStatus.NOT_INITIALIZED), stockItem(3L, InventoryStockStatus.SHORTAGE),
+                stockItem(4L, InventoryStockStatus.CHECK_NEEDED))));
+        List<PurchaseOrderSummaryResponse> pending = List.of(order(10L, null), order(11L, null), order(12L, null));
+        when(orders.getOrders(anyLong(), anyLong(), any(), any())).thenAnswer(invocation -> {
+            org.springframework.data.domain.Pageable pageable = invocation.getArgument(3);
+            int from = (int) Math.min(pageable.getOffset(), pending.size());
+            int to = Math.min(from + pageable.getPageSize(), pending.size());
+            return new PageImpl<>(pending.subList(from, to), pageable, pending.size());
+        });
+        var first = homes.briefing(1L, 2L, 1, 1, 0, 2);
+        assertThat(first.inventory().data().getNumber()).isEqualTo(1);
+        assertThat(first.inventory().data().getSize()).isEqualTo(1);
+        assertThat(first.inventory().data().getContent()).extracting(InventoryStockSummaryResponse::itemId).containsExactly(3L);
+        assertThat(first.receiving().data().getNumber()).isZero();
+        assertThat(first.receiving().data().getContent()).extracting(PurchaseOrderSummaryResponse::id).containsExactly(10L, 11L);
+        var second = homes.briefing(1L, 2L, 0, 2, 1, 1);
+        assertThat(second.inventory().data().getNumber()).isZero();
+        assertThat(second.inventory().data().getContent()).hasSize(2);
+        assertThat(second.receiving().data().getNumber()).isEqualTo(1);
+        assertThat(second.receiving().data().getContent()).extracting(PurchaseOrderSummaryResponse::id).containsExactly(11L);
     }
 
     private InventoryStockSummaryResponse stockItem(Long id, InventoryStockStatus status) {
