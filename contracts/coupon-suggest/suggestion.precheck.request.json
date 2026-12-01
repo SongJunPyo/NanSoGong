@@ -1,0 +1,18 @@
+{
+  "workflowKey": "coupon:store:1:0",
+  "suggestionType": "COUPON",
+  "title": "쿠폰 제안 보류",
+  "summary": null,
+  "payload": {},
+  "evidence": {
+    "stage": "PRECHECK",
+    "issues": [
+      { "code": "NO_COUPON_SETTINGS", "menuId": null, "message": "프로모션 운영 설정에서 목표와 월 예산을 저장해 주세요" }
+    ],
+    "validation": null,
+    "revisions": 0
+  },
+  "generationContext": { "jobId": 32, "graphVersion": "coupon-suggest/1", "revisions": 0, "generatedAt": "2026-12-01T05:12:00+00:00" },
+  "langsmithTraceId": null,
+  "status": "NEEDS_FIX"
+}
