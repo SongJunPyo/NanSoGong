@@ -1,6 +1,7 @@
 import { won } from '../../lib/format.js'
 import { formatCashflowSyncedAt } from '../../utils/format.js'
 import { formatSalesDate, previousMonth } from './analytics.js'
+import { EXPENSE_CATEGORIES } from './expenseModel.js'
 
 /**
  * 매출 보기 · 캘린더 화면 계산 (UF-17 1 ~ 4단계).
@@ -107,6 +108,20 @@ export function salesConnectionNotice(connections = []) {
     .map((connection) => labels[connection.status] ?? '연결 상태 확인 필요'))]
   return problems.length ? `POS 연동: ${problems.join(' · ')}. 이전에 받은 판매는 계속 볼 수 있어요.` : ''
 }
+
+/**
+ * 재무 캘린더 운영 비용 안내 (domain.md 재무 캘린더 비용 4 · 5). 비용 적용일 기준이고 매출과 더하지 않는다.
+ * 미확인 분류가 있으면 0원이 실제 0원인지 알 수 없다고 알린다.
+ */
+export function salesExpenseNotice({ unconfirmed = [] } = {}) {
+  const categories = [...new Set(unconfirmed.map((item) => EXPENSE_CATEGORIES[item.category] ?? item.category))]
+  return categories.length
+    ? `${categories.join(' · ')} 비용을 아직 확인하지 않았어요. 비용이 없는 날이 실제로 0원인지 알 수 없어요.`
+    : ''
+}
+
+/** 달력 칸의 운영 비용 (만원 단위). 0원이면 칸을 비운다 (미확인이면 0원으로 단정하지 않으므로 함께 비운다) */
+export const formatSalesExpenseCompact = (amount) => (isKnown(amount) && Number(amount) > 0 ? formatSalesCompact(amount) : '')
 
 /** 추이 한 칸의 이름 */
 export function salesBucketLabel(bucket, groupBy) {

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  formatSalesChangeAmount, formatSalesCompact, formatSalesCount, formatSalesRate, formatSalesWon, salesBucketLabel,
-  salesComparisonRange, salesConnectionNotice, salesDayLabel, salesDefaultGroupBy, salesGapPath, salesPresetRange, salesReceivedLabel, trimSalesHours,
+  formatSalesChangeAmount, formatSalesCompact, formatSalesCount, formatSalesExpenseCompact, formatSalesRate, formatSalesWon, salesBucketLabel,
+  salesComparisonRange, salesConnectionNotice, salesDayLabel, salesDefaultGroupBy, salesExpenseNotice, salesGapPath, salesPresetRange, salesReceivedLabel, trimSalesHours,
 } from './salesModel.js'
 
 test('기간 바로가기: 오늘 · 이번 주(월요일 시작) · 이번 달', () => {
@@ -75,4 +75,15 @@ test('추이 칸 이름과 시간 자르기, 받지 못한 칸에서 선 끊기'
   const freeEdge = hours.map((hour) => (hour.hour === 7 ? { ...hour, salesAmount: 0, orderCount: 1 } : hour))
   assert.equal(trimSalesHours(freeEdge)[0].hour, 7)
   assert.equal(salesGapPath([{ x: 0, y: 10 }, { x: 1, y: 20 }, { x: 2, y: null }, { x: 3, y: 5 }, { x: 4, y: 6 }]), 'M 0 10 L 1 20 M 3 5 L 4 6')
+})
+
+test('재무 캘린더 운영 비용: 미확인 분류 안내, 0원 칸은 비운다', () => {
+  assert.equal(salesExpenseNotice({ unconfirmed: [] }), '')
+  assert.equal(salesExpenseNotice(), '')
+  assert.equal(salesExpenseNotice({ unconfirmed: [{ category: 'RENT' }, { category: 'PAYROLL' }, { category: 'RENT' }] }),
+    '임대료 · 인건비 비용을 아직 확인하지 않았어요. 비용이 없는 날이 실제로 0원인지 알 수 없어요.')
+  assert.equal(formatSalesExpenseCompact(0), '')
+  assert.equal(formatSalesExpenseCompact(null), '')
+  assert.equal(formatSalesExpenseCompact(33333), '3.3만')
+  assert.equal(formatSalesExpenseCompact(500), '0.1만 미만')
 })

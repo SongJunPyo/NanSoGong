@@ -8,12 +8,18 @@
 """
 
 from datetime import date
+from decimal import Decimal
 from typing import Annotated
 
 from pydantic import ConfigDict, Field, StringConstraints
 
 from app.models.base import CamelModel
-from app.models.recipe import ContextMenu, RecipeContext, RecipeDraft
+from app.models.recipe import ContextItem, ContextMenu, RecipeContext, RecipeDraft
+
+
+class SuggestItem(ContextItem):
+    # 지금 추정 재고 (관리 단위). 기준점(초기 재고 · 실사)이 없으면 null, 장부가 실제보다 많이 빠졌으면 음수일 수 있다
+    stock: Decimal | None = None
 
 
 class SuggestMenu(ContextMenu):
@@ -44,6 +50,7 @@ class SalesSummary(CamelModel):
 
 
 class MenuSuggestContext(RecipeContext):
+    items: list[SuggestItem]
     menus: list[SuggestMenu] = []               # 모든 기본 메뉴. 판매 중지 · 삭제 메뉴도 온다 (같은 이름을 다시 추천하지 않게)
     sales: SalesSummary | None = None           # 받은 날이 하나도 없으면 null
     # 부족한 자료 코드: SALES_NOT_RECEIVED · SALES_PARTIAL · MISSING_UNIT_COST · STOCK_NOT_PROVIDED
