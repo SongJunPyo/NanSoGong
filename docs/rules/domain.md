@@ -76,6 +76,7 @@
 | 에이전트 | `AgentJobStartService.start(storeId, memberId, jobType, workflowKey, requestParams, input)` | AI 작업 시작 (#82) → `Started(AgentJobResponse, created)`. 같은 매장 · 종류 · 업무 키로 진행 중인 작업이 있으면 새로 만들지 않고 그 작업(`created=false`). 작업 행을 먼저 커밋하고 트랜잭션 밖에서 Python `POST /jobs` 에 넘긴다. 접수가 안 되면 작업을 `FAILED`(`error_code`)로 닫고 503(다시 하면 될 수 있음) · 500(Python 이 거절). 그사이 보고가 왔으면 닫지 않고 그 작업을 돌려준다. **트랜잭션 밖에서** 부른다. 매장 권한 · 대상 확인은 부르는 쪽이 한다. 발주 실행(`PURCHASE_EXECUTE`)은 받지 않는다 |
 | 에이전트 | `AgentSuggestionService.checkLinkable(storeId, suggestionId, SuggestionType, workflowKey)` | 저장 결과에 제안을 연결해도 되는지 확인 (#83 레시피 저장). 없거나 다른 매장 · 유형이 다름 · 업무 키가 다름이면 400. 상태 · 최신 버전인지는 보지 않는다. 부르는 쪽 트랜잭션에 묶인다 |
 | 메뉴 | `RecipeDraftService.checkNewMenuSuggestion(memberId, storeId, payload)` | 신메뉴 추천 제안 저장 전 마지막 확인 (#133, 에이전트 제안 저장이 부른다): 검증 실패 줄 · 새 재료 3개 이상 · 매장 품목 미사용 · 기존 기본 메뉴(판매 중지 · 삭제 포함)와 이름 같음(띄어쓰기 · 영문 대소문자 무시)이면 400 |
+| 에이전트 | `AgentSuggestionService.saveOwnerEdit(storeId, baseSuggestionId, SuggestionType, title, summary, payload, evidence, changeReason)` | 사장님이 고친 내용을 새 버전(`OWNER_EDITED` · `PENDING`)으로 저장 (#194). 업무 키를 잠근 뒤 고친 버전이 최신 · 검토 대기 또는 보완 필요인지, 같은 업무에 승인 버전이 없는지 확인한다 (아니면 409, 없는 제안 · 다른 매장 · 다른 유형은 404). 결정 전 버전은 대체됨. 매장 권한 · 내용 검증은 부르는 쪽이 한다. **부르는 쪽은 트랜잭션 밖에서** 부른다 (앞에서 읽은 제안이 같은 영속성 컨텍스트에 남지 않게) |
 | 에이전트 | `AgentSuggestionService.latestDecidedId(storeId, SuggestionType)` | 그 유형에서 가장 최근에 결정된(승인 · 반려) 제안 번호 `Optional<Long>` (#151 쿠폰 제안 업무 키). 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `AgentSuggestionService.findByWorkflow(storeId, workflowKey, SuggestionType)` | 같은 업무 키 · 유형의 제안 버전 전부 (최근 것부터). 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `AgentSuggestionService.lockForMenuAdd(storeId, suggestionId, workflowKey, SuggestionType)` · `markMenuAdded(storeId, suggestionId, menuId)` | 메뉴 추가 전 제안 행 잠금 · `added_menu_id` 기록 (#133). 부르는 쪽 트랜잭션 안에서만. 없거나 다른 매장 · 업무 키 · 유형이면 404, 이미 추가했으면 409 |
@@ -233,6 +234,10 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계다. API는 `POST /api/stores/{stor
 - **제안 시작** (`POST /api/stores/{storeId}/coupons/suggestion-jobs`, #151): `AgentJobStartService.start` 로 `COUPON_SUGGEST` 작업을 시작한다. 새로 시작하면 202, 같은 업무가 진행 중이면 그 작업을 200. 작업 입력은 빈 객체다. 설정 · 원가 · 판매가 부족해도 시작하고, 사전 점검 보류(`NEEDS_FIX`)로 사유를 보여 준다.
   - 업무 키 = `coupon:store:{storeId}:{가장 최근에 결정된(승인 · 반려) 쿠폰 제안 번호, 없으면 0}`. 결정 전에는 같은 키라 두 번 눌러도 작업 하나, 다시 추천받으면 같은 업무의 새 버전(옛 버전은 대체됨). 결정하면 다음 추천은 새 키라 승인 쿠폰의 `coupon.workflow_key`(전역 UNIQUE)와 겹치지 않는다
   - 결과 제안: 검증 통과는 `PENDING`(승인 가능), 사전 점검 · 검증 실패는 `NEEDS_FIX`(승인 불가, `evidence.stage` · `evidence.issues` 가 사유 · 보완 항목)
+- **추천안 직접 수정** (`POST /api/stores/{storeId}/coupons/suggestions/{suggestionId}/edits`, #194): 고친 조건 전체(`condition`, 검증 요청 모양)와 수정 이유(`changeReason`, 선택)를 받아 조건 검증과 같은 계산으로 다시 검증한다. AI 를 부르지 않는다.
+  - 통과하면 새 버전(`OWNER_EDITED` · `PENDING`, 부모 = 고친 버전, `change_reason`)을 201 로 주고 같은 업무의 결정 전 버전은 대체됨. `evidence` 는 AI 저장과 같은 모양(`stage: null` · 마지막 검증)
+  - 실패하면 **저장하지 않고** 422 `{ code: COUPON_CONDITION_INVALID, message, validation }` (버전이 쌓이지 않게). 형식 오류는 400
+  - 고칠 수 있는 것은 그 업무의 **최신 버전**이고 검토 대기 또는 보완 필요(`VALIDATION`)인 쿠폰 추천안. 사전 점검 보류(`PRECHECK`, 조건 없음) · 승인 · 반려 · 대체 · 옛 버전, 같은 업무 키에 승인 버전이 있으면 409. 최신 여부 · 상태 · 승인 여부는 업무 키를 잠근 뒤 다시 확인한다
 - **제안 맥락 · 조건 검증** (Python 쿠폰 제안 그래프용 내부 API, #150): `GET /internal/ai-jobs/{jobId}/coupon-context` · `POST …/coupon-conditions/validate`. 쿠폰 제안(`COUPON_SUGGEST`) · 진행 중 · 요청자가 있는 작업만 (아니면 409). 칸 · 계산식 · 코드는 [계약](../../contracts/coupon-suggest/README.md)에 있다.
   - 맥락 메뉴는 판매 중인 기본 메뉴(삭제 · 판매 중지 제외, 제외 메뉴 포함). 원가는 메뉴 원가 계산(`MenuCostService.getCost`)이 `COMPLETE` 일 때만, 최근 판매는 어제까지 28일을 지금 기본 메뉴 연결로 센다 (하루도 받지 못했으면 null)
   - 사전 점검: 설정 없음 · 목표나 월 예산 없음(`NO_COUPON_SETTINGS`), 제외 메뉴 밖에 원가가 확인된 메뉴가 없음(`COST_UNKNOWN`) · 원가는 있지만 할인 상한이 0 보다 큰 메뉴가 없음(`NO_DISCOUNTABLE_MENU`), 판매를 받지 못함(`NO_SALES_DATA`). 예산은 사전 점검이 아니라 검증의 `OVER_BUDGET` 이 본다
@@ -401,7 +406,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 3. 작업 진행은 상태 · 현재 단계 · 오류 코드 · 결과 제안 번호 · 시각(접수 · 시작 · 끝 · 기한)을 준다. 요청 내용(`request_params`) · 오류 원문 · 추적 번호는 주지 않는다.
    - 진행 중인데 기한(`expires_at`)이 지났으면 `FAILED` · `TIMED_OUT`(끝 시각 = 기한)으로 보여 준다. 조회는 DB 를 바꾸지 않는다. DB 는 1분마다 도는 만료 정리 작업(규칙 9)이 닫으므로, 조회는 그 사이 틈(최대 1분)만 메운다.
    - 발주 실행(`PURCHASE_EXECUTE`)은 주문이 나갔을 수 있어서 기한이 지나도 그대로 보여 준다 ([DB 규칙](db.md#ai-작업-기록-ai_job) 기한).
-4. 제안은 내용(`payload`) · 근거(`evidence`) · 상태 · 버전 · 업무 키를 준다. 생성 맥락(`generation_context`) · 추적 번호는 서버 · AI 확인용이라 주지 않는다.
+4. 제안은 내용(`payload`) · 근거(`evidence`) · 상태 · 버전 · 업무 키 · 바꾼 주체(`changeSource`) · 이유(`changeReason`)를 준다. 생성 맥락(`generation_context`) · 추적 번호는 서버 · AI 확인용이라 주지 않는다.
    - 저장 요청의 선택 칸 `status`(#151): `PENDING`(기본) · `NEEDS_FIX` 만 받는다 (그 밖은 400). `NEEDS_FIX` 는 쿠폰 제안 보류만이고 `evidence.stage` 가 `PRECHECK`(조건 없음 → `payload` 비어 있음) · `VALIDATION` 이어야 한다. 보내지 않으면 `PENDING` 이라 레시피 · 신메뉴 저장은 그대로다.
 5. 화면은 작업이 `SUCCEEDED` 가 되면 `suggestionId` 로 제안을 불러온다. `FAILED` 면 `errorCode` 로 안내한다 (`TIMED_OUT`: 기한 안에 보고가 없음).
 6. 작업 시작 요청은 새로 시작하면 202, 같은 업무가 진행 중이면 그 작업을 200 으로 준다. Python 에 넘기지 못하면 작업을 `FAILED` 로 닫는다. 다시 하면 될 수 있는 경우(5xx · 연결 실패 · 시간 초과 · 미설정)는 503, Python 이 거절한 경우(400 · 401 · 409, 우리 요청 · 설정 잘못이라 다시 눌러도 같다)는 500 이다. 모니터링에서 나눠 보려는 것이고, 화면 문구는 같다("잠시 후 다시 시도해 주세요"). 다시 누르면 새 작업이 생긴다.

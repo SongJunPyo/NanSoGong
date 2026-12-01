@@ -43,6 +43,10 @@ public interface SuggestionRepository extends JpaRepository<Suggestion, Long> {
     /** 매장의 한 유형 제안 중 상태가 맞는 것 (결정 전 재고 부족 알림 찾기) */
     List<Suggestion> findByStoreIdAndSuggestionTypeAndStatusIn(Long storeId, SuggestionType type, Collection<SuggestionStatus> statuses);
 
+    /** 제안의 업무 키만 (엔티티를 읽지 않는다 → 업무 키 잠금 전에 옛 상태가 영속성 컨텍스트에 남지 않게, #194) */
+    @Query("select s.workflowKey from Suggestion s where s.id = :id and s.storeId = :storeId and s.suggestionType = :type")
+    Optional<String> findWorkflowKey(@Param("id") Long id, @Param("storeId") Long storeId, @Param("type") SuggestionType type);
+
     /** 이 유형에서 가장 최근(번호가 큰) 제안 하나 (쿠폰 제안 업무 키, #151) */
     Optional<Suggestion> findFirstByStoreIdAndSuggestionTypeAndStatusInOrderByIdDesc(Long storeId, SuggestionType type, Collection<SuggestionStatus> statuses);
 

@@ -23,6 +23,7 @@ public record AgentSuggestionResponse(
         int version,
         Long parentSuggestionId,
         SuggestionChangeSource changeSource,
+        String changeReason,           // 사장님 수정 이유 · 재생성 요청 문구 (없으면 null). 화면이 변경 전후 비교에 같이 보여 준다 (#194)
         SuggestionStatus status,
         SuggestionUrgency urgency,
         int priority,
@@ -37,7 +38,7 @@ public record AgentSuggestionResponse(
 ) {
     public static AgentSuggestionResponse from(Suggestion s) {
         return new AgentSuggestionResponse(s.getId(), s.getSuggestionType(), s.getWorkflowKey(), s.getVersion(),
-                s.getParentSuggestionId(), s.getChangeSource(), s.getStatus(), s.getUrgency(), s.getPriority(),
+                s.getParentSuggestionId(), s.getChangeSource(), s.getChangeReason(), s.getStatus(), s.getUrgency(), s.getPriority(),
                 s.getTitle(), s.getSummary(), s.getPayload(), s.getEvidence(), s.getBusinessDate(), s.getAddedMenuId(),
                 s.getCreatedAt(), s.getUpdatedAt());
     }
