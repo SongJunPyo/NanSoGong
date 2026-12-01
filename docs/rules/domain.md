@@ -74,6 +74,7 @@
 | 에이전트 | `AgentJobStartService.start(storeId, memberId, jobType, workflowKey, requestParams, input)` | AI 작업 시작 (#82) → `Started(AgentJobResponse, created)`. 같은 매장 · 종류 · 업무 키로 진행 중인 작업이 있으면 새로 만들지 않고 그 작업(`created=false`). 작업 행을 먼저 커밋하고 트랜잭션 밖에서 Python `POST /jobs` 에 넘긴다. 접수가 안 되면 작업을 `FAILED`(`error_code`)로 닫고 503(다시 하면 될 수 있음) · 500(Python 이 거절). 그사이 보고가 왔으면 닫지 않고 그 작업을 돌려준다. **트랜잭션 밖에서** 부른다. 매장 권한 · 대상 확인은 부르는 쪽이 한다. 발주 실행(`PURCHASE_EXECUTE`)은 받지 않는다 |
 | 에이전트 | `AgentSuggestionService.checkLinkable(storeId, suggestionId, SuggestionType, workflowKey)` | 저장 결과에 제안을 연결해도 되는지 확인 (#83 레시피 저장). 없거나 다른 매장 · 유형이 다름 · 업무 키가 다름이면 400. 상태 · 최신 버전인지는 보지 않는다. 부르는 쪽 트랜잭션에 묶인다 |
 | 메뉴 | `RecipeDraftService.checkNewMenuSuggestion(memberId, storeId, payload)` | 신메뉴 추천 제안 저장 전 마지막 확인 (#133, 에이전트 제안 저장이 부른다): 검증 실패 줄 · 새 재료 3개 이상 · 매장 품목 미사용 · 기존 기본 메뉴(판매 중지 · 삭제 포함)와 이름 같음(띄어쓰기 · 영문 대소문자 무시)이면 400 |
+| 메뉴 | `MenuImproveCheckService.checkSuggestion(storeId, jobMenuId, payload)` | 메뉴 개선 추천 제안 저장 전 마지막 확인 (#185, 에이전트 제안 저장이 부른다): 작업의 메뉴와 다름 · 개선 방향 없음 또는 1000자 초과 · 새 이름이 빈 글 · 100자 초과 · 지금 이름 또는 다른 기본 메뉴 이름과 같음이면 400 ([메뉴 개선 추천](#메뉴-개선-추천) 5). 메뉴 표만 읽는다 |
 | 에이전트 | `AgentSuggestionService.findByWorkflow(storeId, workflowKey, SuggestionType)` | 같은 업무 키 · 유형의 제안 버전 전부 (최근 것부터). 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `AgentSuggestionService.lockForMenuAdd(storeId, suggestionId, workflowKey, SuggestionType)` · `markMenuAdded(storeId, suggestionId, menuId)` | 메뉴 추가 전 제안 행 잠금 · `added_menu_id` 기록 (#133). 부르는 쪽 트랜잭션 안에서만. 없거나 다른 매장 · 업무 키 · 유형이면 404, 이미 추가했으면 409 |
 | 에이전트 | `AgentSuggestionService.saveStockAlert(storeId, itemId, SuggestionUrgency, title, summary, payload, evidence)` | 재고 부족 알림 저장 (#142, 서버 규칙). 업무 키 `STOCK_ALERT:{itemId}`. 결정 전 최신 알림과 긴급도가 같으면 새 버전을 만들지 않고 그 번호를 준다. 다르면 새 버전 · 결정 전 이전 버전 `SUPERSEDED`. 부르는 쪽 트랜잭션에 묶인다 |
@@ -274,7 +275,26 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
    - **추천 판매가 = 원가 ÷ (목표 원가율 / 100), 100원 단위 반올림 (최소 100원).** 목표 원가율은 매장별 `menu_setting.target_cost_rate`(0 초과 100 이하), 없으면 30% 이고 `targetCostRateDefault: true` 로 알린다. 같은 카테고리 기존 메뉴(삭제 · 판매 중지 제외)의 가격 범위를 함께 준다.
 6. 메뉴 추가하기는 승인 대기 없이 메뉴(`source = AI_SUGGESTED`)와 레시피를 **한 트랜잭션**으로 저장하고 제안의 `added_menu_id` 를 채운다. 레시피 규칙은 [메뉴 · 레시피](#메뉴--레시피)와 같고, 레시피 행에는 그 제안이 `suggestion_id` 로 연결된다 (#78). 레시피 저장이 실패하면 메뉴도 남지 않는다.
    - 제안 행을 먼저 잠가서 동시에 눌러도 메뉴는 하나만 생긴다. 이미 추가한 제안이면 그 메뉴를 200 으로 준다 (처음은 201).
-7. 추천 · 추가만으로 기존 메뉴 · 레시피 · 판매가 · 재고 · 발주 · POS 를 바꾸지 않는다. 메뉴 개선 추천은 따로 만든다 (#138). 세트 추천은 이 범위가 아니다 ([현재 범위 밖](#현재-범위-밖)).
+7. 추천 · 추가만으로 기존 메뉴 · 레시피 · 판매가 · 재고 · 발주 · POS 를 바꾸지 않는다. 메뉴 개선 추천은 [메뉴 개선 추천](#메뉴-개선-추천)에 있다. 세트 추천은 이 범위가 아니다 ([현재 범위 밖](#현재-범위-밖)).
+
+## 메뉴 개선 추천
+
+원가 · 이익이 나빠진 메뉴의 AI 개선 방향 추천(UF-16 2단계, 구현-4-5, 결정 #122 · #185)이다. 판매량 부진은 다루지 않는다 (쿠폰 추천이 다룬다). 화면 API는 `GET /api/stores/{storeId}/menus/improve-candidates`(후보), `/menus/{menuId}/improve-suggestions`(시작 · 목록 · `…/{suggestionId}` 상세), `PUT /menus/settings/group-cost-rates`(그룹별 목표 원가율)이다. Python 과 주고받는 모양은 [계약 예시](../../contracts/menu-improve/README.md)에 있다.
+
+1. **목표 원가율 그룹**: 우유 없는 음료(`DRINK`) · 우유 든 음료(`MILK_DRINK`) · 디저트(`DESSERT`). 카테고리 상위 분류가 푸드면 디저트, 음료면 지금 기본 레시피(`ALL`)에 품목 분류(`item.category`)가 `유제품`인 재료가 있을 때 우유 든 음료다. 카테고리를 등록하지 않은 메뉴는 그룹이 없다.
+   - 적용 값: 그룹 값(`menu_setting.*_cost_rate`) → 없으면 매장 기본값(`target_cost_rate`) → 없으면 30%. 서버 기본값을 쓰면 `targetCostRateDefault: true`.
+   - 그룹 값 저장은 세 칸을 한 번에 바꾼다 (보내지 않은 칸은 비운다). 기본값 저장(`PUT /menus/settings`)은 그룹 값을 건드리지 않는다. 신메뉴 추천은 매장 기본값만 쓴다.
+2. **후보**: 판매 중인 기본 메뉴(삭제 · 판매 중지 제외, 품절은 포함) 중 하나라도 맞으면 후보다.
+   - 지금 원가율 > 적용 목표 원가율 (`COST_RATE_OVER_TARGET`)
+   - 1개당 이익(판매가 − 원가)이 28일 전보다 10% 이상 줄었다 (`PROFIT_DROPPED`). 28일 전 이익 = 그때 판매가(가격 변경 기록 `menu_price_history` 로 되짚는다) − 그때 레시피 × 그때 단가. 그때 원가를 계산할 수 없거나, 그 뒤에 만든 메뉴거나, 그때 이익이 0 이하면 비교하지 않는다 (`null`).
+   - 원가는 [메뉴 · 레시피](#메뉴--레시피) 원가 계산(`MenuCostService.getCost`)과 같다. 레시피 없음 · 단가 없음 · 판매가 0 이하인 메뉴는 판단하지 않고 `excluded` 로 이유(`NO_RECIPE` · `MISSING_COST` · `NO_PRICE`)와 함께 준다.
+   - 정렬은 목표 원가율을 많이 넘은 순 → 이익이 많이 줄어든 순 → 메뉴 번호.
+3. **작업**: `MENU_IMPROVE_SUGGEST`, 업무 키 `menu-improve:menu:{menuId}` (메뉴마다 진행 중 하나, 같은 업무가 진행 중이면 그 작업을 200). 입력은 `menuId` 뿐이다. 지금 후보가 아닌 메뉴 · 옵션 · 삭제 · 판매 중지 · 원가를 계산할 수 없는 메뉴는 400, 없는 메뉴는 404 로 시작하지 않는다.
+4. 맥락(`menu-improve-context`)은 대상 메뉴의 지금 / 28일 전 원가 · 이익(규칙 2와 같은 계산), 재료별 지금 / 28일 전 단가, 모든 기본 메뉴 이름(판매 중지 · 삭제 포함)이다. 그사이 원가를 계산할 수 없게 됐으면 409 다.
+5. **한 작업 = `MENU` 제안 1개.** `payload` 는 `menuId` · 개선 방향 글(`direction`, 1 ~ 1000자) · 새 이름 제안(`suggestedName`, 없으면 `null`)이다. 레시피 변경 · 판매가 숫자는 제안하지 않는다.
+   - 저장 전 확인(`MenuImproveCheckService.checkSuggestion`, 에이전트 제안 저장이 부른다): 작업의 메뉴와 다름 · 개선 방향이 비었거나 1000자 초과 · 새 이름이 빈 글 · 100자 초과 · 지금 이름이나 다른 기본 메뉴(판매 중지 · 삭제 포함) 이름과 같음(띄어쓰기 · 영문 대소문자 무시)이면 400.
+6. 상세는 원가 · 이익을 **지금** 레시피 · 단가 · 목표 원가율로 다시 계산하고 **참고 판매가 = 지금 원가 ÷ (적용 목표 원가율 / 100), 100원 단위 반올림** ([신메뉴 추천](#신메뉴-추천) 5와 같은 계산)을 준다. 원가를 계산할 수 없게 됐으면 `current` · 참고 판매가는 `null` 이고 `excludedReason` 에 이유가 있다. 추천 당시 값은 `evidence` 에 그대로 있다.
+7. 추천 · 확인만으로 메뉴 · 레시피 · 판매가 · 재고 · POS 를 바꾸지 않는다. 승인 대기도 없다. 수정은 사장님이 메뉴 관리(UF-15)에서 직접 한다.
 
 ## 메뉴 분석
 
@@ -380,7 +400,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 
 ## AI 작업 · 제안 조회
 
-화면이 AI 작업의 진행과 결과 제안을 보는 공통 API다 (#82). 레시피 초안 · 쿠폰 · 발주 제안이 같이 쓴다. 작업을 시작하는 API는 각 도메인에 있고(레시피 초안: `POST /api/stores/{storeId}/menus/{menuId}/recipe-drafts`), 모두 `AgentJobStartService.start` 로 시작한다. 조회 주소는 `GET /api/stores/{storeId}/agent/jobs/{jobId}` · `…/agent/suggestions/{suggestionId}` · 목록 `…/agent/suggestions` 다.
+화면이 AI 작업의 진행과 결과 제안을 보는 공통 API다 (#82). 레시피 초안 · 신메뉴 · 메뉴 개선 추천 · 쿠폰 · 발주 제안이 같이 쓴다. 작업을 시작하는 API는 각 도메인에 있고(레시피 초안: `POST /api/stores/{storeId}/menus/{menuId}/recipe-drafts`), 모두 `AgentJobStartService.start` 로 시작한다. 조회 주소는 `GET /api/stores/{storeId}/agent/jobs/{jobId}` · `…/agent/suggestions/{suggestionId}` · 목록 `…/agent/suggestions` 다.
 
 1. 화면은 `ai_job` · `suggestion` 만 본다. Python 작업 등록부 · 체크포인트를 보지 않는다 ([DB 규칙](db.md#ai-작업-기록-ai_job)).
 2. 남의 매장 주소는 403(`checkOwner`), 내 매장 주소에 다른 매장의 작업 · 제안 번호를 넣으면 없는 번호처럼 404다.

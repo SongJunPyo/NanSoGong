@@ -28,7 +28,6 @@ import com.nansogong.model.RecipeItem;
 import com.nansogong.model.SuggestionType;
 import com.nansogong.repository.MenuCategoryRepository;
 import com.nansogong.repository.MenuRepository;
-import com.nansogong.repository.MenuSettingRepository;
 import com.nansogong.repository.RecipeItemRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -65,8 +64,6 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class MenuSuggestService {
 
-    /** 매장이 목표 원가율을 정하지 않았을 때 쓰는 값 % */
-    public static final BigDecimal DEFAULT_TARGET_COST_RATE = new BigDecimal("30.00");
     static final int SALES_DAYS = 28;
     static final int TREND_WEEKS = 12;
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
@@ -83,7 +80,7 @@ public class MenuSuggestService {
     private final MenuSearchTrendService menuSearchTrendService;
     private final MenuRepository menuRepository;
     private final MenuCategoryRepository categoryRepository;
-    private final MenuSettingRepository settingRepository;
+    private final MenuSettingService menuSettingService;
     private final RecipeItemRepository recipeItemRepository;
     private final JsonMapper jsonMapper;
 
@@ -293,24 +290,9 @@ public class MenuSuggestService {
 
     // ---- 메뉴 설정 (목표 원가율) ----
 
-    @Transactional(readOnly = true)
-    public MenuSettingResponse getSetting(Long memberId, Long storeId) {
-        storeService.checkOwner(memberId, storeId);
-        return setting(storeId);
-    }
-
-    @Transactional
-    public MenuSettingResponse updateSetting(Long memberId, Long storeId, BigDecimal targetCostRate) {
-        storeService.checkOwner(memberId, storeId);
-        BigDecimal rate = targetCostRate.setScale(2, RoundingMode.UNNECESSARY);
-        settingRepository.upsert(storeId, rate);   // 첫 저장을 동시에 해도 행은 하나 (INSERT … ON CONFLICT)
-        return new MenuSettingResponse(rate, false);
-    }
-
+    /** 신메뉴 추천 판매가는 매장 기본 목표 원가율을 쓴다 (그룹별 값은 메뉴 개선 추천 #185 만 쓴다) */
     private MenuSettingResponse setting(Long storeId) {
-        return settingRepository.findByStoreId(storeId)
-                .map(s -> new MenuSettingResponse(s.getTargetCostRate(), false))
-                .orElse(new MenuSettingResponse(DEFAULT_TARGET_COST_RATE, true));
+        return menuSettingService.settingOf(storeId);
     }
 
     // ---- 도우미 ----
