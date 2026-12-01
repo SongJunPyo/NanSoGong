@@ -43,7 +43,13 @@ BEGIN;
 SELECT format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE', :'ai_user')
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'ai_user') \gexec
 
-SELECT format('ALTER ROLE %I WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD %L', :'ai_user', :'ai_password') \gexec
+-- SUPERUSER · CREATEDB · CREATEROLE 속성은 슈퍼유저만 바꿀 수 있다 (PostgreSQL 16 이상은 NOSUPERUSER 를 적기만 해도 거절)
+--   슈퍼유저가 아닌 관리자는 로그인 · 비밀번호만 맞춘다. 그런 관리자는 슈퍼유저 계정을 만들 수 없고, 위 CREATE ROLE 이 세 속성을 끈 채로 만든다
+--   🚨 슈퍼유저가 아닌 관리자는 자기가 만든 계정(ADMIN 권한)만 바꿀 수 있다. 다른 관리자가 먼저 만든 계정이면 여기서 멈춘다
+SELECT CASE WHEN (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
+            THEN format('ALTER ROLE %I WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD %L', :'ai_user', :'ai_password')
+            ELSE format('ALTER ROLE %I WITH LOGIN PASSWORD %L', :'ai_user', :'ai_password')
+       END \gexec
 
 -- 슈퍼유저가 아닌 관리자(RDS 마스터 계정 등)는 계정을 만들 수 있어도 그 계정을 스키마 소유자로 지정하려면 SET 권한이 있어야 한다
 --   PostgreSQL 16 이상: 계정을 만든 관리자는 ADMIN 권한을 받으므로 자기 자신에게 멤버십을 줄 수 있다. 슈퍼유저 · 이미 멤버면 건너뛴다
