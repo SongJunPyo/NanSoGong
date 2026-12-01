@@ -313,3 +313,82 @@ export function seasonOf(date) {
   const month = Number(date.slice(5, 7))
   return month >= 3 && month <= 5 ? '봄' : month >= 6 && month <= 8 ? '여름' : month >= 9 && month <= 11 ? '가을' : '겨울'
 }
+
+// ---- AI 메뉴 개선 추천 (#138 · #185) ----
+
+/** 목표 원가율 그룹 (서버 MenuCostGroup). key 는 설정 응답 · 저장 요청의 칸 이름 */
+export const COST_GROUPS = [
+  { group: 'DRINK', key: 'drinkCostRate', label: '우유 없는 음료' },
+  { group: 'MILK_DRINK', key: 'milkDrinkCostRate', label: '우유 든 음료' },
+  { group: 'DESSERT', key: 'dessertCostRate', label: '디저트' },
+]
+/** 카테고리를 등록하지 않은 메뉴는 그룹이 없다 (매장 기본 목표 원가율) */
+export const costGroupLabel = (group) => COST_GROUPS.find((entry) => entry.group === group)?.label ?? '그룹 없음'
+
+/** 개선 후보 이유 (MenuImproveTarget.Reason) */
+export const IMPROVE_REASON_LABEL = {
+  COST_RATE_OVER_TARGET: '원가율이 목표보다 높아요',
+  PROFIT_DROPPED: '1개당 이익이 줄었어요',
+}
+/** 원가를 계산할 수 없어 판단하지 못한 이유 (MenuImproveTarget.Excluded) */
+export const IMPROVE_EXCLUDED_LABEL = {
+  NO_RECIPE: '레시피가 없어요',
+  MISSING_COST: '단가가 없는 재료가 있어요',
+  NO_PRICE: '판매가가 0원이에요',
+}
+
+/** 원가율 % 표시. 모르면 '—' (0% 가 아니다) */
+export const rateText = (rate) => rate == null ? '—' : Number(rate).toFixed(1) + '%'
+
+/** 설정 응답 → 그룹 원가율 입력값 (정하지 않은 그룹은 빈칸 = 기본 원가율) */
+export const groupCostRatesForm = (setting) => Object.fromEntries(COST_GROUPS.map(({ key }) => [key, setting?.[key] == null ? '' : String(Number(setting[key]))]))
+
+/** 그룹 원가율 입력 검사: 빈칸은 기본 원가율을 쓰고, 값이 있으면 목표 원가율과 같은 기준 */
+export function groupCostRatesError(form) {
+  for (const { key, label } of COST_GROUPS) {
+    const value = String(form?.[key] ?? '').trim()
+    if (value && targetCostRateError(value)) return label + ': ' + targetCostRateError(value)
+  }
+  return ''
+}
+
+/** 그룹 원가율 입력 → 저장 요청 (빈칸은 null = 비움) */
+export const toGroupCostRates = (form) => Object.fromEntries(COST_GROUPS.map(({ key }) => {
+  const value = String(form?.[key] ?? '').trim()
+  return [key, value ? Number(value) : null]
+}))
+
+/** 목표 원가율 % 표시: 저장된 값 그대로 (20.12% 를 20.1% 로 반올림해 설정 화면과 달라 보이지 않게) */
+export const targetRateText = (rate) => rate == null ? '—' : Number(rate) + '%'
+
+/** 카테고리 · 그룹 표시. 이름이 같으면 한 번만 (디저트 · 디저트 → 디저트) */
+export function categoryGroupText(category, group) {
+  const groupLabel = costGroupLabel(group)
+  if (!category) return '카테고리 없음 · ' + groupLabel
+  return category === groupLabel ? category : category + ' · ' + groupLabel
+}
+
+/** 1개당 이익 변화 한 줄. 비교할 수 없으면 그렇게, 같으면 '같아요' (+0.0% 대신) */
+export function profitChangeLine(target, money = (value) => String(value)) {
+  if (target.previousGrossProfit == null) return '28일 전과 비교할 수 없어요'
+  if (target.profitChangeRate != null && Number(target.profitChangeRate) === 0) return `${money(target.grossProfit)} · 28일 전과 같아요`
+  return `${money(target.previousGrossProfit)} → ${money(target.grossProfit)} (${changeText(target.profitChangeRate)})`
+}
+
+/** 추천 당시 단가가 오른 재료만 (evidence.lines). 내린 재료 · 그대로인 재료 · 단가를 모르는 재료는 빼서 '원가가 오른 재료'에 섞이지 않게 */
+export const raisedLines = (lines) => (lines ?? []).filter((line) =>
+  line.previousUnitCost != null && line.unitCost != null && Number(line.unitCost) > Number(line.previousUnitCost))
+
+/**
+ * 개선 후보가 없을 때 안내. 원가를 계산할 수 없어 판단하지 못한 메뉴가 있으면 '모두 목표 안'이라고 하지 않는다
+ * (서버는 문제없는 메뉴를 돌려주지 않아서, 판단한 메뉴가 하나도 없을 수도 있다)
+ */
+export function improveEmptyMessage(excludedCount) {
+  if (excludedCount > 0) {
+    return {
+      title: '판단할 수 있는 메뉴 중에는 개선이 필요한 메뉴가 없어요',
+      body: `원가를 계산할 수 없는 메뉴 ${excludedCount}개는 판단하지 못했어요. 아래에서 레시피와 재료 단가를 확인해 주세요.`,
+    }
+  }
+  return { title: '개선이 필요한 메뉴가 없어요', body: '판매 중인 메뉴의 원가율과 이익이 목표 안에 있어요.' }
+}

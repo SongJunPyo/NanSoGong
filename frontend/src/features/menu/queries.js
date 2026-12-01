@@ -200,3 +200,38 @@ export function useNewMenuSuggest() {
     reset: () => { setJobId(null); start.reset() },
   }
 }
+
+// ---- AI 메뉴 개선 추천 (UF-16 2단계, #138 · #185) ----
+// 원가 · 이익이 나빠진 메뉴의 개선 방향 · 새 이름 · 참고 판매가. 추천만 보여 주고 메뉴를 바꾸지 않는다.
+
+/** 개선 후보: 서버가 지금 레시피 · 단가 · 목표 원가율로 계산한다 (메뉴 · 설정을 바꾸면 useMenuActions 가 다시 읽게 한다) */
+export function useImproveCandidates() {
+  const scope = useMenuScope()
+  return useQuery({
+    queryKey: [...scope.root, 'improve-candidates'],
+    queryFn: ({ signal }) => menuApi.getImproveCandidates(scope.storeId, { signal }),
+    enabled: scope.ready,
+    retry: false,
+  })
+}
+
+/** 한 메뉴의 개선 추천 목록 (최근 것부터) */
+export function useImproveSuggestions(menuId) {
+  const scope = useMenuScope()
+  return useQuery({
+    queryKey: [...scope.root, 'improve-suggestions', menuId],
+    queryFn: ({ signal }) => menuApi.getImproveSuggestions(scope.storeId, menuId, { signal }),
+    enabled: scope.ready && Boolean(menuId),
+  })
+}
+
+/** 개선 추천 상세: 서버가 지금 원가 · 목표 원가율로 다시 계산하므로 열 때마다 새로 읽는다 */
+export function useImproveSuggestion(menuId, suggestionId) {
+  const scope = useMenuScope()
+  return useQuery({
+    queryKey: [...scope.root, 'improve-suggestion', menuId, suggestionId],
+    queryFn: ({ signal }) => menuApi.getImproveSuggestion(scope.storeId, menuId, suggestionId, { signal }),
+    enabled: scope.ready && Boolean(menuId) && Boolean(suggestionId),
+    staleTime: 0,
+  })
+}

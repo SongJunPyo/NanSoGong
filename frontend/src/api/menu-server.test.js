@@ -81,3 +81,18 @@ test('AI 신메뉴 추천 HTTP 계약: 시작(focus 앞뒤 공백 제거 · 비�
   assert.equal(calls[4].options.body, '{"menu":{"name":"뱅쇼","price":6500},"items":[{"itemId":1,"quantity":10,"appliesTo":"ALL"}]}')
   assert.equal(calls[6].options.body, '{"targetCostRate":35}')
 })
+
+test('AI 메뉴 개선 추천 HTTP 계약: 후보 · 메뉴별 목록 · 상세 · 그룹별 목표 원가율', async () => {
+  const { api, calls } = setup(() => ({ status: 200, body: {} }))
+  await api.getImproveCandidates(11)
+  await api.getImproveSuggestions(11, 5)
+  await api.getImproveSuggestion(11, 5, 41)
+  await api.updateGroupCostRates(11, { milkDrinkCostRate: 28 })
+  assert.deepEqual(calls.map(({ url, options }) => [options.method ?? 'GET', url]), [
+    ['GET', '/api/stores/11/menus/improve-candidates'],
+    ['GET', '/api/stores/11/menus/5/improve-suggestions'],
+    ['GET', '/api/stores/11/menus/5/improve-suggestions/41'],
+    ['PUT', '/api/stores/11/menus/settings/group-cost-rates'],
+  ])
+  assert.equal(calls[3].options.body, '{"drinkCostRate":null,"milkDrinkCostRate":28,"dessertCostRate":null}')   // 보내지 않은 칸은 null (서버가 비운다)
+})
