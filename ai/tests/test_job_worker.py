@@ -7,7 +7,7 @@ from app.graphs.coupon import ConditionGenerationError
 from app.jobs.handlers import CouponSuggestHandler, JobStart, NewMenuSuggestHandler, RecipeDraftHandler
 from app.jobs.worker import LEASE, MAX_ATTEMPTS, Worker
 from app.models.job import JobAccept, JobErrorCode, JobStatus, JobType, ReportStatus
-from tests import test_coupon_graph as coupon_fakes
+from tests import coupon_fakes
 from tests.conftest import expire_lease
 from tests.fakes import BAD_DRAFT, CONTEXT, GOOD_DRAFT, INVALID, NEW_MENU_DRAFT, VALID, FakeSpring, FakeWriter
 from tests.test_new_menu_graph import ENOUGH_CONTEXT

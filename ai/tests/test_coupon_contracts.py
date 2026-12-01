@@ -28,7 +28,7 @@ from app.models.coupon import (
     WeekdaySales,
 )
 from app.models.suggestion import SuggestionSave
-from tests.test_coupon_graph import BLOCKED_CONTEXT, CONDITION, VALID, FakeSpring, FakeWriter, run
+from tests.coupon_fakes import BLOCKED_CONTEXT, CONDITION, VALID, FakeSpring, FakeWriter, run
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "coupon-suggest"
 
