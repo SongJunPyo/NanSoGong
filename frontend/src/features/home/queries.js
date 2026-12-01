@@ -4,7 +4,7 @@ import { useAuthStore } from '@/store/useAuthStore'
 import * as api from '@/api/home'
 import { getStore } from '@/api/store'
 import { getSalesSummary } from '@/api/sales'
-import { homeQueryOptions, homeCalendarQueryOptions, homeLocalEventsKey, homeSalesPreviewQueryOptions } from './homeQueries'
+import { homeQueryOptions, homeCalendarQueryOptions, homeLocalEventsKey, homeSalesPreviewQueryOptions, homeInventoryPreviewQueryOptions } from './homeQueries'
 
 export function useHomeScope() {
   const memberId = useAuthStore((s) => s.user?.memberId)
@@ -33,3 +33,5 @@ export function useAddHomeEvent() {
 }
 
 export const useHomeSalesPreview = (date, today) => useQuery(homeSalesPreviewQueryOptions({ getSalesSummary }, useHomeScope(), date, today))
+
+export const useHomeInventoryPreview = (date, today, page) => useQuery(homeInventoryPreviewQueryOptions(api, useHomeScope(), date, today, page))

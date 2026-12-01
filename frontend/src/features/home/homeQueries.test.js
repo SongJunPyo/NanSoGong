@@ -91,3 +91,22 @@ test('임시 날짜 변경 시 지난 날짜 매출을 재사용하지 않고 �
     assert.notDeepEqual(options('2026-11-23').queryKey, options('2026-11-23', { ...scope, storeId: 8 }).queryKey)
   } finally { stop();client.clear() }
 })
+
+test('재고 임시 날짜·매장·페이지 캐시를 분리하고 현재/미래 날짜는 과거 조회하지 않는다', async () => {
+  const { homeInventoryPreviewQueryOptions } = await import('./homeQueries.js')
+  const calls = []
+  const api = { getHomeInventoryPreview: async (storeId, params) => { calls.push({ storeId, params });return { content: [], totalElements: 0 } } }
+  const options = (date, page = 0, s = scope) => homeInventoryPreviewQueryOptions(api, s, date, '2026-12-01', page)
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } })
+  const observer = new QueryObserver(client, options('2026-12-01'))
+  const stop = observer.subscribe(() => {})
+  try {
+    await settle();assert.equal(calls.length, 0)
+    observer.setOptions(options('2026-11-23'));await settle()
+    assert.equal(calls[0].params.at, '2026-11-23T23:59:59.999999+09:00')
+    observer.setOptions(options('2026-11-22', 1));assert.equal(observer.getCurrentResult().data, undefined)
+    await settle();assert.equal(calls[1].params.page, 1)
+    assert.notDeepEqual(options('2026-11-23').queryKey, options('2026-11-23', 0, { ...scope, storeId: 8 }).queryKey)
+    assert.equal(options('2026-12-02').enabled, false)
+  } finally { stop();client.clear() }
+})

@@ -74,3 +74,8 @@ export function homeSalesPreviewParams(date, today) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(previousWeek)) return null
   return { from: date, to: date, groupBy: 'DAY', compareFrom: previousWeek, compareTo: previousWeek }
 }
+
+/** 과거 날짜는 한국 시간의 해당 날짜 말일까지 기록을 읽는다. */
+export function homeInventoryPreviewAt(date, today) {
+  return date !== today && homeSalesPreviewParams(date, today) ? `${date}T23:59:59.999999+09:00` : null
+}

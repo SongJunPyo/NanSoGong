@@ -1,5 +1,5 @@
 import { salesSummaryQueryOptions } from '../sales/sales-queries.js'
-import { homeSalesPreviewParams } from './homeModel.js'
+import { homeSalesPreviewParams, homeInventoryPreviewAt } from './homeModel.js'
 
 /** 조건이 바뀌면 이전 매장·세션·페이지를 초기 자료로 쓰지 않는다. */
 export function homeQueryOptions(api, scope, kind, params = {}) {
@@ -32,5 +32,16 @@ export function homeSalesPreviewQueryOptions(api, scope, date, today) {
   return {
     ...salesSummaryQueryOptions(api, scope, params ?? {}),
     enabled: Boolean(scope.memberId && scope.storeId && params && date !== today),
+  }
+}
+
+export function homeInventoryPreviewQueryOptions(api, scope, date, today, page = 0) {
+  const { memberId, sessionEpoch, storeId } = scope
+  const at = homeInventoryPreviewAt(date, today)
+  return {
+    queryKey: ['home', 'inventory-preview', memberId, sessionEpoch, storeId, date, page],
+    queryFn: ({ signal }) => api.getHomeInventoryPreview(storeId, { at, page, size: 5, signal }),
+    enabled: Boolean(memberId && storeId && at),
+    retry: false,
   }
 }

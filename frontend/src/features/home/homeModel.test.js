@@ -48,3 +48,9 @@ test('임시 매출 조회는 선택일 하루와 정확히 7일 전 하루를 �
   assert.equal(homeSalesPreviewParams('2026-12-02', '2026-12-01'), null)
   assert.equal(homeComparisonLabel({ comparison: { from: '2026-11-16' } }, { isToday: false }), '11월 16일 하루 전체와 비교')
 })
+
+test('재고 과거 조회는 한국 날짜의 마지막 시각이며 현재/미래/잘못된 날짜는 과거 조회하지 않는다', async () => {
+  const { homeInventoryPreviewAt } = await import('./homeModel.js')
+  assert.equal(homeInventoryPreviewAt('2026-11-23', '2026-12-01'), '2026-11-23T23:59:59.999999+09:00')
+  for (const date of ['2026-12-01', '2026-12-02', '', '2026-02-30']) assert.equal(homeInventoryPreviewAt(date, '2026-12-01'), null)
+})
