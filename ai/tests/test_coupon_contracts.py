@@ -134,6 +134,8 @@ def test_validate_request_is_exactly_what_python_sends():
         {"discountValue": "499.5"},             # 정액은 원 단위
         {"validFrom": "2026-12-13", "validTo": "2026-12-07"},
         {"timeRanges": [{"start": "22:00", "end": "02:00"}]},   # 자정을 넘는 구간
+        {"menuIds": list(range(1, 52))},        # Spring @Size(max = 50)
+        {"timeRanges": [{"start": f"{h:02d}:00", "end": f"{h:02d}:30"} for h in range(9, 15)]},   # 6개, Spring @Size(max = 5)
     ],
 )
 def test_condition_rejects_values_spring_would_reject(change):
