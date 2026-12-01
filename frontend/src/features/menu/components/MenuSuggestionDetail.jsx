@@ -4,6 +4,7 @@ import { Pill } from '@/components/common/ui'
 import { ButtonLoading } from '@/components/ui/loading'
 import { toast } from '@/components/ui/toast'
 import { won } from '@/lib/format'
+import { formatCashflowSyncedAt } from '@/utils/format'
 import { useMenuActions, useMenuCategories, useNewMenuSuggestion } from '@/features/menu/queries'
 import {
   DATA_GAP_LABEL, SUGGESTION_COST_STATUS, categoryOf, changeText, rowsFromSuggestion, seasonOf, suggestionDraft,
@@ -35,7 +36,7 @@ function Evidence({ detail }) {
           : !trends.available ? <p className="text-caption text-ink-sub">트렌드를 조회하지 못해 매장 자료로만 추천했어요{trends.reason === 'NOT_CONFIGURED' ? ' (검색 API 미설정)' : ''}.</p>
             : <>
               {trends.rows.map((row) => <p key={row.keyword} className="rounded-lg bg-surface-muted px-3 py-2 text-caption text-ink"><strong>{row.keyword}</strong> · 12주 전 {row.first ?? '—'} → 최근 주 {row.latest ?? '—'} · 12주 최고 {row.peak ?? '—'}</p>)}
-              <p className="text-caption text-ink-sub">{trends.startDate} ~ {trends.endDate} 주별 상대 관심도(0~100)예요. 검색 횟수나 예상 판매량이 아니에요.{trends.mock ? ' 지금은 예시 데이터예요.' : ''}</p>
+              <p className="text-caption text-ink-sub">{trends.startDate} ~ {trends.endDate} 주별 상대 관심도(0~100)예요. 검색 횟수나 예상 판매량이 아니에요.{trends.fetchedAt ? ` ${formatCashflowSyncedAt(trends.fetchedAt)} 조회.` : ''}{trends.mock ? ' 지금은 예시 데이터예요.' : ''}</p>
             </>}
       </Section>
       {detail.dataGaps.length > 0 && <ul className="flex flex-col gap-1 text-caption text-ink-sub">{detail.dataGaps.map((gap) => <li key={gap}>· {DATA_GAP_LABEL[gap] ?? gap}</li>)}</ul>}
@@ -52,6 +53,7 @@ function Price({ detail }) {
         <div><dt className="text-ink-sub">추천 판매가</dt><dd className="num mt-1 font-bold text-woori-deep">{won(Number(detail.suggestedPrice))}원</dd></div>
         <div><dt className="text-ink-sub">1개당 이익</dt><dd className="num mt-1 font-bold text-ink">{won(Math.round(Number(detail.suggestedGrossProfit)))}원</dd></div>
       </dl> : <p className="font-bold text-warning">{SUGGESTION_COST_STATUS[detail.costStatus] ?? '원가를 계산하지 못했어요.'}</p>}
+      {detail.suggestedCostRate != null && <p className="text-ink-sub">추천 판매가로 팔면 원가율 <strong className="num text-ink">{Number(detail.suggestedCostRate)}%</strong> (100원 단위로 반올림해서 목표와 조금 달라요)</p>}
       <p className="text-ink-sub">추천 판매가 = 원가 ÷ 목표 원가율 {Number(detail.targetCostRate)}%{detail.targetCostRateDefault ? ' (기본값)' : ''}, 100원 단위 반올림</p>
       {detail.categoryPrice && <p className="text-ink-sub">같은 카테고리 메뉴 가격대: {won(Number(detail.categoryPrice.min))}원 ~ {won(Number(detail.categoryPrice.max))}원 ({detail.categoryPrice.count}개)</p>}
     </div>

@@ -10,7 +10,7 @@ import AiThinking from '@/components/common/AiThinking'
 import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { useMenuActions, useMenuSetting, useNewMenuSuggest, useNewMenuSuggestions } from '@/features/menu/queries'
-import { aiFailureMessage } from '@/features/menu/menuModel'
+import { koreaToday, newMenuFailureMessage, targetCostRateError } from '@/features/menu/menuModel'
 import MenuTabs from '@/features/menu/components/MenuTabs'
 import MenuSuggestionDetail from '@/features/menu/components/MenuSuggestionDetail'
 
@@ -29,8 +29,9 @@ function TargetCostRate() {
   const [editing, setEditing] = useState(null)
   const [error, setError] = useState('')
   const save = async () => {
-    const rate = Number(editing)
-    if (!Number.isFinite(rate) || rate <= 0 || rate > 100 || Math.round(rate * 100) !== rate * 100) { setError('목표 원가율은 0보다 크고 100 이하인 숫자로, 소수 둘째 자리까지 입력해 주세요.'); return }
+    const message = targetCostRateError(editing)
+    if (message) { setError(message); return }
+    const rate = Number(String(editing).trim())
     setError('')
     try { await action.mutateAsync((api, storeId) => api.updateMenuSetting(storeId, rate)); setEditing(null); toast('목표 원가율을 저장했어요.') }
     catch (err) { setError(err.message) }
@@ -59,7 +60,7 @@ export default function MenuRecommendPage() {
 
 /**
  * AI 신메뉴 추천 (UF-16 2~5단계): 요청 → 진행 상태 → 추천 근거 · 레시피 초안 · 원가 확인 → 메뉴 추가하기 (승인 대기 없음).
- * 메뉴 개선 추천은 #122 결정, 세트 추천은 후속 범위라 이 화면에 없다.
+ * 메뉴 개선 추천은 #138 에서 따로 만들고, 세트 추천은 후속 범위라 이 화면에 없다.
  */
 function MenuRecommendContent() {
   const list = useNewMenuSuggestions()
@@ -87,7 +88,7 @@ function MenuRecommendContent() {
         <p className="text-caption text-ink-sub">비워 두면 매장 자료로 추천해요. 이름 · 전화번호 같은 개인정보는 적지 말아 주세요.</p>
         <ButtonLoading loading={suggest.running} loadingText="AI가 추천하는 중..." onClick={() => suggest.start(focus)}><Sparkles size={16} aria-hidden="true" />AI 신메뉴 추천받기</ButtonLoading>
         {suggest.running && <div className="flex flex-col items-center gap-2 py-2"><AiThinking state="composing" showLabel label={RUNNING_TEXT[suggest.status] ?? '추천을 만들고 있어요…'} /></div>}
-        {failed && <div role="alert" className="flex flex-col gap-1 rounded-input bg-danger-bg p-3 text-caption text-danger"><p>{aiFailureMessage(suggest.job?.errorCode)}</p>{suggest.job?.errorCode === 'INSUFFICIENT_DATA' && <Link to="/inventory" className="font-bold underline">재고 품목 등록하러 가기</Link>}</div>}
+        {failed && <div role="alert" className="flex flex-col gap-1 rounded-input bg-danger-bg p-3 text-caption text-danger"><p>{newMenuFailureMessage(suggest.job?.errorCode)}</p>{suggest.job?.errorCode === 'INSUFFICIENT_DATA' && <Link to="/inventory/items/new/edit" className="font-bold underline">재고 품목 등록하러 가기</Link>}</div>}
         {suggest.error && <p role="alert" className="text-caption text-danger">{suggest.error.message}</p>}
         <TargetCostRate />
       </Card>
@@ -100,7 +101,7 @@ function MenuRecommendContent() {
               : <Card tone="line" gap="gap-0" pad="px-4"><ul className="divide-y divide-line">{list.data.map((row) => <li key={row.suggestionId}>
                 <button type="button" onClick={() => setOpenId(row.suggestionId)} className="flex min-h-14 w-full min-w-0 items-center gap-2 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">
                   {row.addedMenuId ? <Pill tone="ok">추가됨</Pill> : <Pill tone="deep">확인 전</Pill>}
-                  <span className="min-w-0 flex-1"><strong className="block truncate text-label text-ink">{row.menuName}</strong><span className="block truncate text-caption text-ink-sub">{row.category ?? '분류 없음'} · {row.createdAt.slice(0, 10)}{row.reason ? ' · ' + row.reason : ''}</span></span>
+                  <span className="min-w-0 flex-1"><strong className="block truncate text-label text-ink">{row.menuName}</strong><span className="block truncate text-caption text-ink-sub">{row.category ?? '분류 없음'} · {koreaToday(new Date(row.createdAt))}{row.reason ? ' · ' + row.reason : ''}</span></span>
                   <ChevronRight size={16} className="shrink-0 text-ink-sub" aria-hidden="true" />
                 </button>
               </li>)}</ul></Card>}

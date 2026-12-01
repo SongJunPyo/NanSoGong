@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { Plus, Trash2 } from 'lucide-react'
 import { useRecipeItems } from '@/features/menu/queries'
-import { APPLIES_TO, unitLabel } from '@/features/menu/menuModel'
+import { APPLIES_TO, draftUnitNote, unitLabel } from '@/features/menu/menuModel'
 
 /**
  * 레시피 편집기. 재료는 매장의 사용 중 재고 품목에서만 고른다 (레시피 저장은 등록 품목만 받는다). 단위는 품목의 관리 단위를 따른다.
@@ -27,7 +27,7 @@ export default function RecipeEditor({ rows, onChange, delta = false }) {
               <label className="min-w-0 text-caption text-ink-sub">재고 품목
                 <select aria-label={'재료 ' + (index + 1) + ' 재고 품목'} value={row.itemId ?? ''} onChange={(event) => {
                   const item = list.find((entry) => String(entry.id) === event.target.value)
-                  update(index, item ? { itemId: item.id, name: item.name, unit: item.unit, note: '' } : { itemId: null })
+                  update(index, item ? { itemId: item.id, name: item.name, unit: item.unit, note: draftUnitNote(row, item) } : { itemId: null })
                 }} className={inputClass}>
                   <option value="">{row.itemId == null && row.name ? `'${row.name}' · 품목을 골라 주세요` : '품목 선택'}</option>
                   {!known && row.itemId != null && <option value={row.itemId}>{row.name}{inactive ? ' (사용 중지된 품목)' : ''}</option>}

@@ -181,11 +181,14 @@ export function useNewMenuSuggest() {
   const job = useQuery({
     queryKey: [...scope.root, 'agent-job', jobId],
     queryFn: async ({ signal }) => {
+      const before = client.getQueryData([...scope.root, 'agent-job', jobId])
       const data = await menuApi.getAgentJob(scope.storeId, jobId, { signal })
-      if (FINISHED.includes(data.status)) client.invalidateQueries({ queryKey: [...scope.root, 'new-menu-suggestions'] })
+      // 끝난 상태로 바뀔 때 한 번만 목록을 다시 읽는다
+      if (FINISHED.includes(data.status) && !FINISHED.includes(before?.status)) client.invalidateQueries({ queryKey: [...scope.root, 'new-menu-suggestions'] })
       return data
     },
     enabled: scope.ready && Boolean(jobId),
+    refetchOnWindowFocus: false,
     refetchInterval: (query) => query.state.status === 'error' || FINISHED.includes(query.state.data?.status) ? false : 2000,
   })
   const status = start.isPending ? 'STARTING' : start.error ? 'START_FAILED' : job.data?.status ?? (jobId ? 'PENDING' : 'IDLE')
