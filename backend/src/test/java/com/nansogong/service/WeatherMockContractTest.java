@@ -4,6 +4,7 @@ import com.nansogong.dto.WeatherGrid;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.client.RestClient;
 import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
@@ -20,6 +21,8 @@ class WeatherMockContractTest {
     @Container
     static final GenericContainer<?> MOCK = new GenericContainer<>(DockerImageName.parse("wiremock/wiremock:3.13.2"))
             .withExposedPorts(8080).withCommand("--global-response-templating")
+            // 포트만 열리고 응답 규칙(mappings)을 다 읽기 전에 부르면 가끔 조회 실패가 난다 → 관리 API 가 200 을 줄 때까지 기다린다
+            .waitingFor(Wait.forHttp("/__admin/mappings").forStatusCode(200))
             .withCopyFileToContainer(MountableFile.forHostPath(Path.of("..", "mock", "mappings").toAbsolutePath().normalize()),
                     "/home/wiremock/mappings");
 
