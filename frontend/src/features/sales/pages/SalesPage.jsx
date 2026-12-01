@@ -70,7 +70,7 @@ function SalesContent() {
         <SalesHero data={data} range={range} loading={query.isLoading} />
         <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[1.15fr_1fr]">
           <SalesTrend data={data} groupBy={groupBy} onGroupByChange={setGroupBy} loading={query.isLoading} />
-          <SalesCalendar key={range.to.slice(0, 7)} initialMonth={range.to.slice(0, 7)} />
+          <SalesCalendar key={range.to.slice(0, 7)} initialMonth={range.to.slice(0, 7)} showStatus={false} />
         </div>
       </>}
     </>

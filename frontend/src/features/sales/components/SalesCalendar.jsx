@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react'
 import { Card, H2, Pill } from '@/components/common/ui'
 import { InlineError } from '@/components/ui/inline-error'
@@ -8,7 +9,7 @@ import { formatSalesDate } from '@/features/sales/analytics'
 import { useSalesCalendar, useSalesDay } from '@/features/sales/queries'
 import {
   formatSalesChangeAmount, formatSalesCompact, formatSalesCount, formatSalesRate, formatSalesWon,
-  salesChangeDirection, salesDayLabel, trimSalesHours,
+  salesChangeDirection, salesConnectionNotice, salesDayLabel, salesReceivedLabel, trimSalesHours,
 } from '@/features/sales/salesModel'
 import { cashflowMonthCells, shiftCashflowMonth } from '@/utils/cashflow'
 import { formatCalendarMonth, todayDateKey } from '@/utils/format'
@@ -63,8 +64,19 @@ function SalesDayDetail({ date }) {
   )
 }
 
+/** 받은 범위 · POS 마지막 수집 시각과 연동 문제 안내 (연동 관리로 이동) */
+function SalesStatus({ data }) {
+  const notice = salesConnectionNotice(data.connections)
+  return (
+    <div className="flex flex-col gap-2">
+      {notice && <div role="status" className="flex flex-col gap-1 rounded-input bg-warning-bg p-3 text-caption text-ink"><p>{notice}</p><Link to="/settings/integrations" className="min-h-11 content-center font-bold text-woori-deep underline">연동 관리</Link></div>}
+      <p className="text-caption text-ink-sub">{salesReceivedLabel(data)}</p>
+    </div>
+  )
+}
+
 /** 매출 캘린더 (UF-17 4단계). 0원인 날과 받지 못한 날('—')을 구분한다. */
-export default function SalesCalendar({ initialMonth }) {
+export default function SalesCalendar({ initialMonth, showStatus = true }) {
   const [month, setMonth] = useState(() => initialMonth ?? todayDateKey().slice(0, 7))
   const [selected, setSelected] = useState(null)
   const query = useSalesCalendar(month)
@@ -91,6 +103,8 @@ export default function SalesCalendar({ initialMonth }) {
       {query.isLoading ? <p role="status" className="py-16 text-center text-label text-ink-sub">매출 캘린더를 불러오고 있어요.</p>
         : query.isError ? <div className="flex flex-col items-start gap-2"><InlineError>{query.error.message}</InlineError><button type="button" onClick={() => query.refetch()} className="min-h-11 rounded-input border border-line bg-white px-3 text-label font-bold text-woori-deep">다시 조회</button></div>
           : data && <>
+            {/* 매출 현황 안에서는 위 요약이 같은 안내를 보여 주므로, 캘린더만 따로 열었을 때만 보여 준다 */}
+            {showStatus && <SalesStatus data={data} />}
             <WeekHeader />
             <div className="grid grid-cols-7 gap-1">
               {cashflowMonthCells(month).map((date, index) => {

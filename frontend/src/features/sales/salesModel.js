@@ -118,9 +118,12 @@ export function salesBucketLabel(bucket, groupBy) {
   return groupBy === 'WEEK' ? `${formatSalesDate(bucket.start)} 주` : formatSalesDate(bucket.start)
 }
 
-/** 시간 추이는 판매가 있었던 첫 시간 ~ 마지막 시간만 남긴다 (새벽 빈 시간을 줄인다) */
+/**
+ * 시간 추이는 판매가 있었던 첫 시간 ~ 마지막 시간만 남긴다 (새벽 빈 시간을 줄인다).
+ * 전액 할인으로 매출이 0원이어도 주문이 있으면 판매가 있었던 시간이다
+ */
 export function trimSalesHours(buckets) {
-  const sold = (bucket) => isKnown(bucket.salesAmount) && Number(bucket.salesAmount) !== 0
+  const sold = (bucket) => (isKnown(bucket.salesAmount) && Number(bucket.salesAmount) !== 0) || Number(bucket.orderCount ?? 0) > 0
   const first = buckets.findIndex(sold)
   if (first < 0) return []
   return buckets.slice(first, buckets.findLastIndex(sold) + 1)

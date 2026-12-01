@@ -69,5 +69,10 @@ test('추이 칸 이름과 시간 자르기, 받지 못한 칸에서 선 끊기'
   const hours = Array.from({ length: 24 }, (_, hour) => ({ hour, salesAmount: hour >= 8 && hour <= 20 && hour !== 12 ? 1000 : 0 }))
   assert.deepEqual(trimSalesHours(hours).map((hour) => hour.hour), [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20])
   assert.deepEqual(trimSalesHours(hours.map((hour) => ({ ...hour, salesAmount: null }))), [])
+  // 전액 할인: 매출 0원 · 주문 2건인 시간도 판매가 있었던 시간이다
+  const freeOnly = Array.from({ length: 24 }, (_, hour) => ({ hour, salesAmount: 0, orderCount: hour === 9 ? 2 : 0 }))
+  assert.deepEqual(trimSalesHours(freeOnly).map((hour) => hour.hour), [9])
+  const freeEdge = hours.map((hour) => (hour.hour === 7 ? { ...hour, salesAmount: 0, orderCount: 1 } : hour))
+  assert.equal(trimSalesHours(freeEdge)[0].hour, 7)
   assert.equal(salesGapPath([{ x: 0, y: 10 }, { x: 1, y: 20 }, { x: 2, y: null }, { x: 3, y: 5 }, { x: 4, y: 6 }]), 'M 0 10 L 1 20 M 3 5 L 4 6')
 })
