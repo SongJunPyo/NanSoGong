@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { integrationApi } from '@/api/integration'
+import { sameIntegration } from './posMenuModel'
 
 // POS 메뉴 연결 (#155). 캐시는 회원 · 세션 · 매장으로 나눈다 (다른 매장 · 이전 로그인의 자료를 보여 주지 않는다)
 
@@ -27,7 +28,9 @@ export function usePosMenuMappings(integrationId, status, page) {
     queryKey: [...scope.root, 'mappings', integrationId, status, page],
     queryFn: ({ signal }) => integrationApi.getPosMenuMappings(scope.storeId, integrationId, { status, page, signal }),
     enabled: scope.ready && Boolean(integrationId),
-    placeholderData: (previous) => previous,
+    // 같은 POS 계정 안에서 상태 · 페이지를 바꿀 때만 이전 목록을 잠깐 보여 준다.
+    // 계정이 바뀌면 이전 계정의 행(다른 연결 번호)을 보여 주지 않는다: 그 버튼으로 새 계정 주소에 요청하면 404 가 난다
+    placeholderData: (previous, previousQuery) => (sameIntegration(previousQuery?.queryKey[5], integrationId) ? previous : undefined),
   })
 }
 

@@ -9,6 +9,7 @@ import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { useMenus } from '@/features/menu/queries'
 import { usePosIntegrations, usePosMenuActions, usePosMenuMappings } from '@/features/integration/posMenuQueries'
+import { mappingChoices, pageAfterShrink } from '@/features/integration/posMenuModel'
 
 const STATUS = {
   UNMAPPED: { label: '미연결', tone: 'amber' },
@@ -19,15 +20,14 @@ const FILTERS = [['UNMAPPED', '미연결', 'unmapped'], ['MAPPED', '연결됨', 
 const BUTTON = 'min-h-11 rounded-lg border border-line bg-white px-3 text-caption font-bold text-ink hover:bg-surface-muted disabled:opacity-50'
 
 /** 연결 행 하나: 후보 고르기 · 직접 고르기 · 제외 · 연결 풀기. 규칙 위반은 서버 문구를 그대로 보여 준다 */
-function MappingRow({ row, integrationId, menus, onReset }) {
+function MappingRow({ row, integrationId, menus, disabled, onReset }) {
   const action = usePosMenuActions()
   const [picking, setPicking] = useState(false)
   const [error, setError] = useState('')
   const isOption = row.posOptionCode !== ''
   // 기본 메뉴 행은 앱 기본 메뉴에, 옵션 행은 앱 옵션에만 연결한다 (옵션은 그 POS 메뉴가 연결된 앱 메뉴의 옵션이어야 한다: 서버가 확인)
-  const choices = isOption
-    ? menus.flatMap((menu) => menu.options.filter((option) => option.saleStatus !== 'INACTIVE').map((option) => ({ id: option.id, label: menu.name + ' · ' + option.name })))
-    : menus.map((menu) => ({ id: menu.id, label: menu.name }))
+  const picker = mappingChoices(row, menus)
+  const busy = action.isPending || disabled
   const change = async (status, menuId = null) => {
     setError('')
     try {
@@ -51,18 +51,21 @@ function MappingRow({ row, integrationId, menus, onReset }) {
         {row.recipeReady === false && <span className="ml-1 font-bold text-warning">· 레시피 없음 (판매해도 재고가 차감되지 않아요. <Link to="/menu" className="underline">메뉴 관리에서 등록</Link>)</span>}</p>}
       {row.status === 'UNMAPPED' && row.candidates.length > 0 && !picking && <div className="flex flex-wrap items-center gap-2">
         <span className="text-caption text-ink-sub">비슷한 이름:</span>
-        {row.candidates.map((candidate) => <button key={candidate.menuId} type="button" disabled={action.isPending} onClick={() => change('MAPPED', candidate.menuId)} className={BUTTON}>{candidate.name} <span className="font-normal text-ink-sub">{Math.round(Number(candidate.score) * 100)}%</span></button>)}
+        {row.candidates.map((candidate) => <button key={candidate.menuId} type="button" disabled={busy} onClick={() => change('MAPPED', candidate.menuId)} className={BUTTON}>{candidate.name} <span className="font-normal text-ink-sub">{Math.round(Number(candidate.score) * 100)}%</span></button>)}
       </div>}
-      {picking && <label className="flex flex-col gap-1 text-caption text-ink-sub">{isOption ? '연결할 앱 옵션' : '연결할 앱 메뉴'}
-        <select defaultValue="" disabled={action.isPending} onChange={(event) => { if (event.target.value) change('MAPPED', Number(event.target.value)) }} className="h-11 rounded-input border border-line bg-white px-3 text-label text-ink">
-          <option value="">{choices.length ? '고르세요' : isOption ? '앱 메뉴에 옵션이 없어요' : '앱 메뉴가 없어요'}</option>
-          {choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
-        </select>
-      </label>}
+      {picking && (picker.state === 'error'
+        ? <div role="alert" className="flex flex-wrap items-center gap-2 text-caption text-danger">앱 메뉴를 불러오지 못했어요: {picker.message}<button type="button" onClick={() => menus.refetch()} className={BUTTON}>다시 불러오기</button></div>
+        : picker.state === 'loading' ? <p role="status" className="text-caption text-ink-sub">앱 메뉴를 불러오고 있어요…</p>
+          : <label className="flex flex-col gap-1 text-caption text-ink-sub">{isOption ? '연결할 앱 옵션' : '연결할 앱 메뉴'}
+            <select defaultValue="" disabled={busy} onChange={(event) => { if (event.target.value) change('MAPPED', Number(event.target.value)) }} className="h-11 rounded-input border border-line bg-white px-3 text-label text-ink">
+              <option value="">{picker.state === 'ready' ? '고르세요' : isOption ? '앱 메뉴에 옵션이 없어요' : '앱 메뉴가 없어요'}</option>
+              {picker.choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+            </select>
+          </label>)}
       <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={action.isPending} onClick={() => setPicking(!picking)} className={BUTTON}>{picking ? '닫기' : row.status === 'MAPPED' ? '연결 바꾸기' : '직접 고르기'}</button>
-        {row.status !== 'EXCLUDED' && <button type="button" disabled={action.isPending} onClick={() => change('EXCLUDED')} className={BUTTON}>재고 안 씀 (제외)</button>}
-        {row.status !== 'UNMAPPED' && <button type="button" disabled={action.isPending} onClick={() => change('UNMAPPED')} className={BUTTON}>연결 풀기</button>}
+        <button type="button" disabled={busy} onClick={() => setPicking(!picking)} className={BUTTON}>{picking ? '닫기' : row.status === 'MAPPED' ? '연결 바꾸기' : '직접 고르기'}</button>
+        {row.status !== 'EXCLUDED' && <button type="button" disabled={busy} onClick={() => change('EXCLUDED')} className={BUTTON}>재고 안 씀 (제외)</button>}
+        {row.status !== 'UNMAPPED' && <button type="button" disabled={busy} onClick={() => change('UNMAPPED')} className={BUTTON}>연결 풀기</button>}
       </div>
       {error && <p role="alert" className="text-caption text-danger">{error}</p>}
     </li>
@@ -106,7 +109,9 @@ function PosMenuMappingContent() {
   const filter = (value) => { setStatus(value); setPage(0) }
   const counts = mappings.data?.counts
   const pageData = mappings.data?.mappings
-  const appMenus = (menus.data ?? []).filter((menu) => !menu.deletedAt)
+  // 처리해서 목록이 줄어 지금 페이지가 없어지면 남은 마지막 페이지로 옮긴다 (렌더 중에 맞춘다)
+  const shrunk = pageData && !mappings.isPlaceholderData ? pageAfterShrink(page, pageData.totalPages) : null
+  if (shrunk !== null && shrunk !== page) setPage(shrunk)
 
   return (
     <Screen title="POS 메뉴 연결">
@@ -130,10 +135,10 @@ function PosMenuMappingContent() {
                 {FILTERS.map(([value, label, key]) => <button key={label} type="button" aria-pressed={status === value} onClick={() => filter(value)} className={`min-h-11 rounded-lg text-label ${status === value ? 'bg-white font-bold text-woori-deep shadow-sm' : 'text-ink-sub'}`}>{label}{counts && key ? ' ' + counts[key] : ''}</button>)}
               </div>
               {mappings.error ? <Card tone="warn"><p role="alert" className="text-label text-danger">{mappings.error.message}</p></Card>
-                : !pageData ? <SkeletonCard lines={5} />
+                : !pageData || (shrunk !== null && shrunk !== page) ? <SkeletonCard lines={5} />
                   : <Card tone="line" gap="gap-0" pad="px-4">
                     {pageData.content.length === 0 ? <p role="status" className="py-8 text-center text-label text-ink-sub">{status === 'UNMAPPED' ? '연결할 POS 메뉴가 없어요. 새 메뉴가 생겼다면 POS 메뉴 불러오기를 눌러 주세요.' : '해당하는 POS 메뉴가 없어요.'}</p>
-                      : <ul className="divide-y divide-line">{pageData.content.map((row) => <MappingRow key={row.mappingId} row={row} integrationId={integration.integrationId} menus={appMenus} onReset={setResetCount} />)}</ul>}
+                      : <ul className="divide-y divide-line">{pageData.content.map((row) => <MappingRow key={row.mappingId} row={row} integrationId={integration.integrationId} menus={menus} disabled={mappings.isPlaceholderData} onReset={setResetCount} />)}</ul>}
                     {pageData.totalPages > 1 && <div className="flex items-center justify-between border-t border-line py-3 text-caption text-ink-sub">
                       <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)} className={BUTTON}>이전</button>
                       <span>{page + 1} / {pageData.totalPages}</span>
