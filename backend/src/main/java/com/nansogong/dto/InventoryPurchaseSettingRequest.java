@@ -31,7 +31,7 @@ public record InventoryPurchaseSettingRequest(
     @Schema(name = "InventoryPurchaseConfigRequest")   // Swagger 이름 (다른 DTO 의 PurchaseConfig 와 겹치지 않게)
     public record PurchaseConfig(
             @Size(max = 100) String productRef,
-            @Size(max = 500) @Pattern(regexp = "\\s*(https?://\\S+)?\\s*") String productUrl,
+            @Size(max = 500) @Pattern(regexp = "(?i)\\s*(https?://\\S+)?\\s*") String productUrl,
             @Size(max = 100) String optionId,
             @Size(max = 100) String searchKeyword,
             @PositiveOrZero @Digits(integer = 15, fraction = 4) BigDecimal maxUnitPrice,

@@ -229,6 +229,7 @@ class InventoryPurchaseSettingFlowTest {
                 "{\"allowedPriceIncreaseRate\": 1.5}",              // 0 ~ 1
                 "{\"allowedPriceIncreaseRate\": -0.1}",
                 "{\"productUrl\": \"ftp://shop.example.com/p/1\"}", // http · https 만
+                "{\"productUrl\": \"FTP://shop.example.com/p/1\"}",
                 "{\"productUrl\": \"shop.example.com\"}",
                 "{\"productRef\": \"" + "P".repeat(101) + "\"}",
                 "{\"searchKeyword\": \"" + "가".repeat(101) + "\"}",
@@ -240,6 +241,13 @@ class InventoryPurchaseSettingFlowTest {
         }
         assertThat(row().get("default_supplier_id")).isNull();
         assertThat(row().get("config")).isNull();
+    }
+
+    @Test
+    void 상품_주소는_대문자_HTTPS_도_받는다() throws Exception {
+        putSetting("{\"defaultSupplierId\": " + supplierId + ", \"purchaseConfig\": {\"productUrl\": \" HTTPS://Shop.example.com/p/1 \"}}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.purchaseConfig.productUrl").value("HTTPS://Shop.example.com/p/1"));   // 앞뒤 공백만 지운다
     }
 
     @Test
