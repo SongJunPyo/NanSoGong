@@ -7,7 +7,9 @@ import com.nansogong.model.Store;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.StoreRepository;
+import com.nansogong.service.MenuImproveAutoJob;
 import com.nansogong.service.MenuImproveAutoService;
+import net.javacrumbs.shedlock.core.LockProvider;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,6 +34,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
@@ -71,6 +75,7 @@ class MenuImproveAutoFlowTest {
     @Autowired StoreRepository storeRepository;
     @Autowired MenuRepository menuRepository;
     @Autowired MenuImproveAutoService autoService;
+    @Autowired LockProvider lockProvider;
     @Autowired JdbcTemplate jdbc;
 
     MockMvc mvc;
@@ -126,6 +131,54 @@ class MenuImproveAutoFlowTest {
         AI.reset();
         assertThat(autoService.runStore(storeId)).isEqualTo(1);                       // A 는 진행 중, C · D 는 이제 후보가 아님
         assertThat(JSON.readTree(AI.bodies.get(0)).at("/input/menuId").asLong()).isEqualTo(b);
+    }
+
+    @Test
+    void 같은_회차를_다시_돌려도_잠금이_남아_있어_매장당_3개를_넘지_않는다() {
+        // 서버 두 대가 같은 05:00 회차를 차례로 돈 상황 (#200 리뷰 2): 앞 실행이 끝나도 잠금을 30분 유지한다
+        String lock = "menuImproveAutoTest-" + UUID.randomUUID();
+        MenuImproveAutoJob first = new MenuImproveAutoJob(autoService, lockProvider, lock);
+        MenuImproveAutoJob second = new MenuImproveAutoJob(autoService, lockProvider, lock);
+        try {
+            assertThat(first.runLocked()).isPresent();
+            assertThat(second.runLocked()).isEmpty();                                 // 같은 회차는 다시 돌지 않는다
+            assertThat(startedMenuIds()).containsExactly(a, b, c);                     // D 까지 만들지 않는다
+        } finally {
+            first.destroy();
+            second.destroy();
+        }
+    }
+
+    @Test
+    void 정기_작업은_전용_스레드로_넘기고_바로_돌아온다() throws Exception {
+        // AI 접수가 늦어도 다른 정기 작업(같은 스케줄러 스레드)이 밀리지 않게 (#200 리뷰 1)
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch called = new CountDownLatch(1);
+        AI.beforeReply.set(() -> {
+            called.countDown();
+            try {
+                release.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        MenuImproveAutoJob job = new MenuImproveAutoJob(autoService, lockProvider, "menuImproveAutoTest-" + UUID.randomUUID());
+        try {
+            long begin = System.nanoTime();
+            job.trigger();
+            assertThat(Duration.ofNanos(System.nanoTime() - begin)).isLessThan(Duration.ofSeconds(1));   // AI 응답을 기다리지 않는다
+            assertThat(called.await(10, TimeUnit.SECONDS)).isTrue();                  // 전용 스레드에서 AI 접수 중 (응답이 멈춰 있음)
+            job.trigger();                                                             // 앞 회차가 도는 중이면 넘기지 않는다
+            release.countDown();
+            long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+            while (startedMenuIds().size() < 3 && System.nanoTime() < deadline) {
+                Thread.sleep(100);
+            }
+            assertThat(startedMenuIds()).containsExactly(a, b, c);
+        } finally {
+            release.countDown();
+            job.destroy();
+        }
     }
 
     @Test
