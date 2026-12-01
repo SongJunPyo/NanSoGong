@@ -3,6 +3,7 @@ package com.nansogong.service;
 import com.nansogong.dto.IntegrationConnectionResponse;
 import com.nansogong.dto.SalesCalendarResponse;
 import com.nansogong.dto.SalesDayResponse;
+import com.nansogong.dto.SalesHourSales;
 import com.nansogong.dto.SalesMenuSales;
 import com.nansogong.dto.SalesGroupBy;
 import com.nansogong.dto.SalesSummaryResponse;
@@ -69,6 +70,21 @@ public class SalesSummaryService {
                         row.getQuantity(), row.getSalesAmount()))
                 .toList();
         return new SalesMenuSales(received.from(), received.syncedUntil(), receivedDays, period.days().size(), menus);
+    }
+
+    /**
+     * 쿠폰 제안 맥락(#150, 쿠폰 쪽)이 부른다: 기간 판매를 한국 시간 0 ~ 23시별로 24줄 (매출 보기 groupBy=HOUR 와 같은 기준).
+     * 기간에 받은 날이 하나도 없으면 null (판매 0 과 구분). 서버 안에서 부르는 함수라 checkOwner · 기간 검사는 부르는 쪽이 한다.
+     */
+    @Transactional(readOnly = true)
+    public List<SalesHourSales> sumByHour(Long storeId, LocalDate from, LocalDate to) {
+        Period period = period(storeId, from, to, received(storeId));
+        if (period.total() == null) {
+            return null;
+        }
+        return hours(storeId, period).stream()
+                .map(b -> new SalesHourSales(b.hour(), b.orderCount(), b.salesAmount()))
+                .toList();
     }
 
     /** 기간 매출 · 추이 · (비교 기간을 주면) 증감 */
