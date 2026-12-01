@@ -18,14 +18,14 @@ Python AI 워커 ↔ Spring 이 메뉴 개선 추천(`MENU_IMPROVE_SUGGEST`)에�
 
 ## 흐름
 
-1. 화면이 후보(`GET /api/stores/{storeId}/menus/improve-candidates`) 중 메뉴 하나를 골라 `POST /api/stores/{storeId}/menus/{menuId}/improve-suggestions` 로 작업을 시작한다. 작업 종류 `MENU_IMPROVE_SUGGEST`, 업무 키 `menu-improve:menu:{menuId}` (메뉴마다 진행 중 작업 하나). 후보가 아닌 메뉴는 Spring 이 400 으로 막는다.
+1. Spring 정기 작업(매일 05:00, #193)이 후보(`GET /api/stores/{storeId}/menus/improve-candidates` 와 같은 계산) 중 새로 추천할 메뉴를 골라 작업을 시작한다 (요청자 없음). 시험할 때는 `POST /api/stores/{storeId}/menus/{menuId}/improve-suggestions` 로 직접 시작할 수도 있다. 작업 종류 `MENU_IMPROVE_SUGGEST`, 업무 키 `menu-improve:menu:{menuId}` (메뉴마다 진행 중 작업 하나). 후보가 아닌 메뉴는 Spring 이 400 으로 막는다.
 2. Python 이 `menu-improve-context` 로 대상 메뉴의 원가 · 이익을 읽는다.
 3. 개선 방향 글과 새 이름(선택)을 만든다. 검증 · 수정 반복(레시피 초안)은 없다.
 4. 기존 `suggestions` 로 `MENU` 제안 1개를 저장한다. **한 작업 = 제안 1개.**
 
 ## 작업 입력 `job.input.json`
 
-- `menuId`: 대상 기본 메뉴 번호. 매장 · 사용자는 작업 행에서 정한다.
+- `menuId`: 대상 기본 메뉴 번호. 매장은 작업 행에서 정한다. 정기 작업은 요청자(사용자)가 없다.
 
 ## 맥락 `context.response.json`
 

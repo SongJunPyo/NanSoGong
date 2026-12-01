@@ -52,7 +52,7 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 
 ### 메뉴 개선 추천
 
-원가 · 이익이 나빠진 메뉴 1개의 개선 방향을 쓴다 (작업 `MENU_IMPROVE_SUGGEST`, 업무 규칙은 [도메인 규칙 메뉴 개선 추천](domain.md#메뉴-개선-추천)). 레시피 초안 그래프를 쓰지 않고, 검증 · 수정 반복도 없다. Spring과 주고받는 모양은 [메뉴 개선 계약 예시](../../contracts/menu-improve/README.md)를 따른다.
+원가 · 이익이 나빠진 메뉴 1개의 개선 방향을 쓴다 (작업 `MENU_IMPROVE_SUGGEST`, 업무 규칙은 [도메인 규칙 메뉴 개선 추천](domain.md#메뉴-개선-추천)). 작업은 주로 Spring 정기 작업이 매일 새벽 요청자 없이 시작한다 (#193). 레시피 초안 그래프를 쓰지 않고, 검증 · 수정 반복도 없다. Spring과 주고받는 모양은 [메뉴 개선 계약 예시](../../contracts/menu-improve/README.md)를 따른다.
 
 Python 흐름은 아직 없다 (Spring 쪽만 있다). 그동안은 Python 이 모르는 작업 종류(`UNSUPPORTED_JOB_TYPE`)로 거절해서 시작한 작업이 `FAILED` 로 닫히고 시작 요청은 500 이다.
 
