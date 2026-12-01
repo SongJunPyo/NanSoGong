@@ -63,7 +63,6 @@ public class InventoryItemController {
         return inventoryItemService.update(memberId(jwt), storeId, itemId, request);
     }
 
-    /** 사용 중지 */
     /** 품목 구매 설정: 주 거래처 · 이름 · 주문 방식 · 배송 기간 + 구매 설정 (#189) */
     @GetMapping("/{itemId}/purchase-setting")
     public InventoryPurchaseSettingResponse purchaseSetting(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
@@ -79,6 +78,7 @@ public class InventoryItemController {
         return inventoryItemService.updatePurchaseSetting(memberId(jwt), storeId, itemId, request);
     }
 
+    /** 사용 중지 */
     @PatchMapping("/{itemId}/deactivate")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deactivate(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long itemId) {

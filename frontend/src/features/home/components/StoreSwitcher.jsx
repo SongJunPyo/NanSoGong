@@ -2,7 +2,6 @@ import { DropdownMenu } from 'radix-ui'
 import { Check, ChevronDown } from 'lucide-react'
 import { useMyStores } from '@/hooks/useAuthSession'
 import { useStoreSelection } from '@/store/useStoreSelection'
-import { useStoreInfo } from '@/features/store/queries'
 import { toast } from '@/components/ui/toast'
 
 // 받침에 맞는 '(으)로' — 받침 없거나 ㄹ 받침이면 '로'
@@ -15,11 +14,10 @@ const withRo = (word) => {
 /** 홈 제목 위 매장 이름 — 누르면 내 매장 중에서 고른다 (매장마다 화면 데이터가 따로 보인다) */
 export default function StoreSwitcher() {
   const { data: stores = [] } = useMyStores()
-  const { data: info } = useStoreInfo()
   const storeId = useStoreSelection((s) => s.storeId)
   const selectStore = useStoreSelection((s) => s.selectStore)
   const current = stores.find((s) => s.storeId === storeId)
-  const name = current?.name ?? info.name
+  const name = current?.name ?? '매장을 선택해 주세요'
 
   const choose = (store) => {
     if (store.storeId === storeId) return

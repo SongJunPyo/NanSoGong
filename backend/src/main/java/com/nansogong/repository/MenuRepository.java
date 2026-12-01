@@ -34,6 +34,10 @@ public interface MenuRepository extends JpaRepository<Menu, Long> {
     /** 이 매장의 메뉴들 (다른 매장 메뉴 번호는 빠진다) */
     List<Menu> findByStoreIdAndIdIn(Long storeId, Collection<Long> menuIds);
 
+    /** 삭제하지 않은 기본 메뉴가 있는 매장 번호 (메뉴 개선 정기 자동 추천 #193, 번호 순) */
+    @Query("select distinct m.storeId from Menu m where m.menuType = :type and m.deletedAt is null order by m.storeId")
+    List<Long> findStoreIdsWithMenus(@Param("type") MenuType type);
+
     /**
      * POS 메뉴 이름과 비슷한 메뉴를 이름 여러 개에 대해 한 번에 찾는다 (pg_trgm, V1__init.sql). 비활성 · 삭제된 메뉴는 뺀다.
      * queries 는 [{"parentMenuId": null 또는 번호, "name": "..."}] JSON 이다 (배열 파라미터 대신 문자열 하나로 넘긴다).

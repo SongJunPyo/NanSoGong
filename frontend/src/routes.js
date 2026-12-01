@@ -54,6 +54,8 @@ import SalesCalendarPage from '@/features/sales/pages/SalesCalendarPage'
 import SalesMenuPage from '@/features/sales/pages/SalesMenuPage'
 import CostsPage from '@/features/sales/pages/CostsPage'
 import CostNewPage from '@/features/sales/pages/CostNewPage'
+import CostEditPage from '@/features/sales/pages/CostEditPage'
+import CostManagePage from '@/features/sales/pages/CostManagePage'
 import CostClassifyPage from '@/features/sales/pages/CostClassifyPage'
 import PromotionPerformancePage from '@/features/coupon/pages/PromotionPerformancePage'
 import SettingsPage from '@/features/store/pages/SettingsPage'
@@ -126,6 +128,8 @@ export const ROUTES = [
   ['43 매출 분석', '/sales/costs', CostsPage, 'UF-18'],
   ['43-1 비용 추가', '/sales/costs/new', CostNewPage, 'UF-18'],
   ['43-2 거래 분류 확인', '/sales/costs/classify', CostClassifyPage, 'UF-18'],
+  ['43-3 비용 관리', '/sales/costs/manage', CostManagePage, 'UF-18'],
+  ['43-4 비용 수정', '/sales/costs/:expenseId/edit', CostEditPage, 'UF-18'],
   ['44 혜택 성과', '/sales/promotions', PromotionPerformancePage, 'UF-08'],
   ['51 설정', '/settings', SettingsPage, 'UF-02'],
   ['52 매장 정보', '/settings/store', StoreInfoPage, 'UF-02'],

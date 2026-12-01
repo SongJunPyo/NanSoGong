@@ -64,7 +64,7 @@ public class AgentAiClient {
                         if (status == 200 || status == 202) {
                             return Submit.ok();
                         }
-                        String code = errorCode(response.getBody().readAllBytes(), status);
+                        String code = errorCode(jsonMapper, response.getBody().readAllBytes(), status);
                         log.warn("AI 작업 접수 실패: jobId={} status={} code={}", job.getId(), status, code);
                         return Submit.fail(status >= 500, code);
                     });
@@ -77,8 +77,8 @@ public class AgentAiClient {
         }
     }
 
-    /** 응답 본문 { code, message } 의 code. 없거나 모양이 다르면 상태 코드로 만든다 (50자 안) */
-    private String errorCode(byte[] body, int status) {
+    /** 응답 본문 { code, message } 의 code. 없거나 모양이 다르면 상태 코드로 만든다 (50자 안). 수요예측 클라이언트도 쓴다 */
+    static String errorCode(JsonMapper jsonMapper, byte[] body, int status) {
         try {
             JsonNode code = jsonMapper.readTree(body).get("code");
             if (code != null && code.isString() && !code.asString().isBlank() && code.asString().length() <= 50) {

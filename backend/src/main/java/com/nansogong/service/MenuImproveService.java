@@ -3,7 +3,7 @@ package com.nansogong.service;
 import com.nansogong.dto.AgentSuggestionResponse;
 import com.nansogong.dto.MenuImproveSuggestionResponse;
 import com.nansogong.dto.MenuImproveSuggestionSummaryResponse;
-import com.nansogong.dto.MenuImproveTarget;
+import com.nansogong.dto.MenuImproveTargetResponse;
 import com.nansogong.model.AgentJobType;
 import com.nansogong.model.Menu;
 import com.nansogong.model.SuggestionType;
@@ -79,8 +79,8 @@ public class MenuImproveService {
         }
         Menu menu = menu(storeId, menuId);
         MenuImproveCheckService.Payload p = checkService.payloadOf(s.payload());
-        MenuImproveTargetService.Evaluation e = targetService.evaluateOne(memberId, storeId, menu);
-        MenuImproveTarget current = e.target();
+        MenuImproveTargetService.Evaluation e = targetService.evaluateOne(storeId, menu);
+        MenuImproveTargetResponse current = e.target();
 
         BigDecimal price = current == null ? null : MenuSuggestService.suggestedPrice(current.cost(), current.targetCostRate());
         BigDecimal rate = price == null ? null : current.cost().multiply(HUNDRED).divide(price, 1, RoundingMode.HALF_UP);

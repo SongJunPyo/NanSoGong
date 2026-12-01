@@ -18,7 +18,7 @@ import java.util.List;
 public record MenuImproveContextResponse(
         LocalDate baseDate,
         LocalDate comparedDate,
-        MenuImproveTarget target,
+        MenuImproveTargetResponse target,
         List<Line> lines,
         List<String> menuNames
 ) {

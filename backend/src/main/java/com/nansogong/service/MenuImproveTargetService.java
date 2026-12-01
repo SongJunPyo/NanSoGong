@@ -4,9 +4,9 @@ import com.nansogong.dto.InventoryItemResponse;
 import com.nansogong.dto.MenuCostResponse;
 import com.nansogong.dto.MenuImproveCandidatesResponse;
 import com.nansogong.dto.MenuImproveContextResponse;
-import com.nansogong.dto.MenuImproveTarget;
-import com.nansogong.dto.MenuImproveTarget.Excluded;
-import com.nansogong.dto.MenuImproveTarget.Reason;
+import com.nansogong.dto.MenuImproveTargetResponse;
+import com.nansogong.dto.MenuImproveTargetResponse.Excluded;
+import com.nansogong.dto.MenuImproveTargetResponse.Reason;
 import com.nansogong.dto.MenuSettingResponse;
 import com.nansogong.model.Menu;
 import com.nansogong.model.MenuCategory;
@@ -77,13 +77,19 @@ public class MenuImproveTargetService {
     @Transactional(readOnly = true)
     public MenuImproveCandidatesResponse candidates(Long memberId, Long storeId) {
         storeService.checkOwner(memberId, storeId);
+        return candidatesOf(storeId);
+    }
+
+    /** 후보 계산 (매장 권한 확인 없이, 서버 안에서만: 정기 자동 추천 #193). 정렬은 화면과 같다 */
+    @Transactional(readOnly = true)
+    public MenuImproveCandidatesResponse candidatesOf(Long storeId) {
         Instant now = Instant.now();
         List<Menu> menus = menuRepository.findByStoreIdAndMenuTypeOrderByIdAsc(storeId, MenuType.MENU).stream()
                 .filter(MenuImproveTargetService::onSale)
                 .toList();
-        List<MenuImproveTarget> candidates = new ArrayList<>();
+        List<MenuImproveTargetResponse> candidates = new ArrayList<>();
         List<MenuImproveCandidatesResponse.Excluded> excluded = new ArrayList<>();
-        for (Evaluation e : evaluate(memberId, storeId, menus, now)) {
+        for (Evaluation e : evaluate(storeId, menus, now)) {
             if (e.excluded() != null) {
                 excluded.add(new MenuImproveCandidatesResponse.Excluded(e.menu().getId(), e.menu().getName(), e.excluded()));
             } else if (!e.target().reasons().isEmpty()) {
@@ -91,9 +97,9 @@ public class MenuImproveTargetService {
             }
         }
         // 목표 원가율을 많이 넘은 메뉴부터 (같으면 이익이 많이 줄어든 메뉴부터)
-        candidates.sort(Comparator.comparing((MenuImproveTarget t) -> t.costRate().subtract(t.targetCostRate())).reversed()
+        candidates.sort(Comparator.comparing((MenuImproveTargetResponse t) -> t.costRate().subtract(t.targetCostRate())).reversed()
                 .thenComparing(t -> t.profitChangeRate() == null ? BigDecimal.ZERO : t.profitChangeRate())
-                .thenComparing(MenuImproveTarget::menuId));
+                .thenComparing(MenuImproveTargetResponse::menuId));
         return new MenuImproveCandidatesResponse(today(now), today(now).minusDays(COMPARE_DAYS), BigDecimal.valueOf(PROFIT_DROP_PERCENT),
                 candidates, excluded);
     }
@@ -109,7 +115,7 @@ public class MenuImproveTargetService {
         if (!onSale(menu)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "삭제했거나 판매 중지한 메뉴는 개선 추천을 받을 수 없어요");
         }
-        Evaluation e = evaluateOne(memberId, storeId, menu);
+        Evaluation e = evaluateOne(storeId, menu);
         if (e.excluded() != null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "원가를 계산할 수 없는 메뉴예요. 레시피와 재료 단가를 먼저 확인해 주세요");
         }
@@ -118,24 +124,26 @@ public class MenuImproveTargetService {
         }
     }
 
-    /** 메뉴 1개 판단 (추천 상세가 지금 값으로 다시 계산할 때). 원가를 계산할 수 없으면 target = null, excluded 에 이유 */
+    /**
+     * 메뉴 1개 판단 (추천 상세가 지금 값으로 다시 계산할 때). 원가를 계산할 수 없으면 target = null, excluded 에 이유.
+     * 매장 권한은 부르는 쪽이 확인한다
+     */
     @Transactional(readOnly = true)
-    public Evaluation evaluateOne(Long memberId, Long storeId, Menu menu) {
-        return evaluate(memberId, storeId, List.of(menu), Instant.now()).get(0);
+    public Evaluation evaluateOne(Long storeId, Menu menu) {
+        return evaluate(storeId, List.of(menu), Instant.now()).get(0);
     }
 
     // ---- Python 맥락 (내부 API) ----
 
     /**
-     * 개선 추천 맥락 (contracts/menu-improve/context.response.json). 매장 · 사용자 · 메뉴는 작업 행에서 정한다.
-     * 원가를 계산할 수 없게 됐으면 409 (추천할 근거가 없다 → Python 이 작업을 실패로 끝낸다).
+     * 개선 추천 맥락 (contracts/menu-improve/context.response.json). 매장 · 메뉴는 작업 행에서 정한다 (내부 API 라 사용자 권한 확인이 없다.
+     * 정기 자동 추천 #193 은 요청자가 없다). 원가를 계산할 수 없게 됐으면 409 (추천할 근거가 없다 → Python 이 작업을 실패로 끝낸다).
      */
     @Transactional(readOnly = true)
-    public MenuImproveContextResponse context(Long memberId, Long storeId, Long menuId) {
-        storeService.checkOwner(memberId, storeId);
+    public MenuImproveContextResponse context(Long storeId, Long menuId) {
         Menu menu = baseMenu(storeId, menuId);
         Instant now = Instant.now();
-        Evaluation e = evaluate(memberId, storeId, List.of(menu), now).get(0);
+        Evaluation e = evaluate(storeId, List.of(menu), now).get(0);
         if (e.excluded() != null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "원가를 계산할 수 없는 메뉴예요: " + e.excluded());
         }
@@ -157,9 +165,9 @@ public class MenuImproveTargetService {
      * 판단 결과. 원가를 계산할 수 없으면 target · previous 가 null 이고 excluded 에 이유가 있다.
      * now · previous 는 지금 / 비교 시점 원가 계산 (재료 줄 포함)
      */
-    public record Evaluation(Menu menu, MenuImproveTarget target, Excluded excluded, MenuCostResponse now, MenuCostResponse previous) {}
+    public record Evaluation(Menu menu, MenuImproveTargetResponse target, Excluded excluded, MenuCostResponse now, MenuCostResponse previous) {}
 
-    private List<Evaluation> evaluate(Long memberId, Long storeId, List<Menu> menus, Instant now) {
+    private List<Evaluation> evaluate(Long storeId, List<Menu> menus, Instant now) {
         if (menus.isEmpty()) {
             return List.of();
         }
@@ -171,8 +179,9 @@ public class MenuImproveTargetService {
         Map<Long, List<MenuPriceHistory>> historyByMenu = priceHistoryRepository.findByMenuIdInOrderByChangedAtDescIdDesc(menuIds).stream()
                 .collect(Collectors.groupingBy(MenuPriceHistory::getMenuId));   // 최근 것부터 순서 유지
 
-        Map<Long, MenuCostResponse> nowCosts = menus.stream()
-                .collect(Collectors.toMap(Menu::getId, m -> menuCostService.getCost(memberId, storeId, m.getId(), now)));
+        // 원가는 지금 · 비교 시점 각각 메뉴 전체를 한 번에 계산한다 (#206: 메뉴 · 재료마다 따로 조회하지 않게)
+        Map<Long, MenuCostResponse> nowCosts = menuCostService.costsAt(storeId, menus, now);
+        Map<Long, MenuCostResponse> previousCosts = menuCostService.costsAt(storeId, menus, comparedAt);
         Set<Long> itemIds = new HashSet<>();
         nowCosts.values().forEach(c -> c.lines().forEach(l -> itemIds.add(l.itemId())));
         Map<Long, InventoryItemResponse> items = inventoryItemService.getItemsByIds(storeId, itemIds);
@@ -193,7 +202,7 @@ public class MenuImproveTargetService {
             BigDecimal targetRate = setting.rateOf(group);
 
             // 비교 시점: 그때 레시피 × 그때 단가, 판매가는 가격 변경 기록으로 되짚는다. 그 뒤에 만든 메뉴는 비교하지 않는다
-            MenuCostResponse previous = menuCostService.getCost(memberId, storeId, menu.getId(), comparedAt);
+            MenuCostResponse previous = previousCosts.get(menu.getId());
             boolean comparable = previous.status() == MenuCostResponse.Status.COMPLETE && !menu.getCreatedAt().isAfter(comparedAt);
             BigDecimal previousPrice = comparable ? priceAt(menu, historyByMenu.getOrDefault(menu.getId(), List.of()), comparedAt) : null;
             BigDecimal previousCost = comparable ? previous.cost() : null;
@@ -210,7 +219,7 @@ public class MenuImproveTargetService {
             if (previousProfit != null && profitDropped(previousProfit, current.grossProfit())) {
                 reasons.add(Reason.PROFIT_DROPPED);
             }
-            MenuImproveTarget target = new MenuImproveTarget(menu.getId(), menu.getName(), menu.getCategory(), group,
+            MenuImproveTargetResponse target = new MenuImproveTargetResponse(menu.getId(), menu.getName(), menu.getCategory(), group,
                     menu.getPrice(), current.cost(), current.costRate(), targetRate, setting.isDefaultFor(group), current.grossProfit(),
                     previousPrice, previousCost, previousProfit, changeRate, List.copyOf(reasons));
             result.add(new Evaluation(menu, target, null, current, previous));

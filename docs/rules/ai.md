@@ -2,7 +2,7 @@
 
 AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수요 예측)을 만들 때 지킬 규칙입니다. 구성 요소와 Spring · Python 경계는 [아키텍처](architecture.md), 발주 · 쿠폰 · 메뉴의 업무 규칙은 [도메인 규칙](domain.md)에 있습니다.
 
-> **AI 흐름은 Python · LangGraph로 만듭니다** (최상위 `ai/`). 지금은 작업 접수 · 워커 · 레시피 초안 흐름(신메뉴 추천 모드 포함) · 수요예측 API(임시 예측기) · Spring 내부 API 클라이언트 · LangSmith 추적 틀 · JSON 로그까지 있고, 신메뉴 추천은 로컬에서 실제 Spring 내부 API · 실제 OpenAI 모델로 작업 시작부터 제안 저장 · 화면 상세 조회까지 이어서 돌려 봤습니다. 실제 Claude 호출 · 실제 LangSmith 추적 확인은 아직입니다. Spring은 레시피 초안 · 신메뉴 추천 작업 시작, 작업 조회 · 제안 조회 API, Spring → Python 접수 호출(`AgentJobStartService`), 신메뉴 추천 맥락 · 트렌드 내부 API까지 있습니다. 작업 취소는 아직 없습니다. 백엔드의 `ai/` 패키지와 Spring AI 의존성 · 설정은 비어 있는 틀로만 남아 있습니다. 같은 업무의 AI 호출을 Java와 Python 양쪽에 만들지 않습니다.
+> **AI 흐름은 Python · LangGraph로 만듭니다** (최상위 `ai/`). 지금은 작업 접수 · 워커 · 레시피 초안 흐름(신메뉴 추천 모드 포함) · 수요예측 API(임시 예측기) · Spring 내부 API 클라이언트 · LangSmith 추적 틀 · JSON 로그까지 있고, 신메뉴 추천은 로컬에서 실제 Spring 내부 API · 실제 OpenAI 모델로 작업 시작부터 제안 저장 · 화면 상세 조회까지 이어서 돌려 봤습니다. 실제 Claude 호출 · 실제 LangSmith 추적 확인은 아직입니다. Spring은 레시피 초안 · 신메뉴 추천 작업 시작, 작업 조회 · 제안 조회 API, Spring → Python 접수 호출(`AgentJobStartService`), 수요예측 호출 · 응답 검증 · 저장(`AgentForecastClient` · `AgentForecastService`. 스케줄러 · 입력 집계는 아직), 신메뉴 추천 맥락 · 트렌드 내부 API까지 있습니다. 작업 취소는 아직 없습니다. 백엔드의 `ai/` 패키지와 Spring AI 의존성 · 설정은 비어 있는 틀로만 남아 있습니다. 같은 업무의 AI 호출을 Java와 Python 양쪽에 만들지 않습니다.
 
 ## 기본 원칙
 
@@ -52,7 +52,7 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 
 ### 메뉴 개선 추천
 
-원가 · 이익이 나빠진 메뉴 1개의 개선 방향을 쓴다 (작업 `MENU_IMPROVE_SUGGEST`, 업무 규칙은 [도메인 규칙 메뉴 개선 추천](domain.md#메뉴-개선-추천)). 레시피 초안 그래프를 쓰지 않고, 검증 · 수정 반복도 없다. Spring과 주고받는 모양은 [메뉴 개선 계약 예시](../../contracts/menu-improve/README.md)를 따른다.
+원가 · 이익이 나빠진 메뉴 1개의 개선 방향을 쓴다 (작업 `MENU_IMPROVE_SUGGEST`, 업무 규칙은 [도메인 규칙 메뉴 개선 추천](domain.md#메뉴-개선-추천)). 작업은 주로 Spring 정기 작업이 매일 새벽 요청자 없이 시작한다 (#193). 레시피 초안 그래프를 쓰지 않고, 검증 · 수정 반복도 없다. Spring과 주고받는 모양은 [메뉴 개선 계약 예시](../../contracts/menu-improve/README.md)를 따른다.
 
 Python 흐름은 아직 없다 (Spring 쪽만 있다). 그동안은 Python 이 모르는 작업 종류(`UNSUPPORTED_JOB_TYPE`)로 거절해서 시작한 작업이 `FAILED` 로 닫히고 시작 요청은 500 이다.
 
@@ -126,6 +126,7 @@ Python 흐름은 아직 없다 (Spring 쪽만 있다). 그동안은 Python 이 �
   - 예측을 쓸 때는 (메뉴, 예측 날짜, `model_version`)마다 `data_as_of` 가 가장 늦은 행을 고른다.
   - `INSUFFICIENT_DATA` · 오류면 저장하지 않는다.
 - Python 장애 시 마지막 예측을 유지하고 기준 시각(`data_as_of`)을 표시한다. 발주 계산이 쓰는 예측 버전은 Spring 설정 `app.forecast.model-version` 으로 고른다.
+  - 응답의 `modelVersion` 이 설정과 달라도 저장한다 (경고 로그). 버전을 바꿀 때는 새 버전 예측을 한 번 저장한 뒤 설정을 바꾼다. 설정을 먼저 바꾸면 새 버전 예측이 없어 재고 · 발주가 예측을 읽지 못한다.
 
 ## 프롬프트 · 추적 · 비용
 

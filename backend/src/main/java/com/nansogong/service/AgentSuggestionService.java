@@ -228,7 +228,8 @@ public class AgentSuggestionService {
      * 사장님이 직접 고친 내용을 새 버전으로 저장한다 (#194 쿠폰 추천안 수정). 부르는 쪽이 매장 권한 · 내용 검증을 마쳤다.
      * 업무 키를 잠근 뒤 다시 확인한다 (동시에 고치거나 · AI 재추천이 저장되거나 · 승인되는 경우):
      * - 고친 버전이 그 업무의 최신 버전이어야 한다 (아니면 409)
-     * - 상태가 검토 대기 · 보완 필요여야 한다 (승인 · 반려 · 대체 · 만료는 409)
+     * - 상태가 검토 대기 · 보완 필요 · 사장님 보류여야 한다 (승인 · 반려 · 대체 · 만료는 409). 보류는 결정이 아니다 (#192)
+     * - 같은 업무 키로 AI 작업(재추천)이 도는 중이면 409 (뒤에 저장되는 AI 결과가 고친 버전을 대체하므로, #194 리뷰)
      * - 같은 업무 키에 승인된 버전이 있으면 409 (승인 쿠폰과 키가 겹친다, #151 리뷰)
      * 통과하면 이전 결정 전 버전을 대체됨으로 바꾸고 새 버전(OWNER_EDITED · PENDING, 부모 = 고친 버전)을 저장한다
      */
@@ -244,8 +245,14 @@ public class AgentSuggestionService {
         if (!latest.getId().equals(current.getId())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "더 새로운 버전이 있어요. 최신 추천안을 고쳐 주세요");
         }
-        if (current.getStatus() != SuggestionStatus.PENDING && current.getStatus() != SuggestionStatus.NEEDS_FIX) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "검토 대기 · 보완 필요인 추천안만 고칠 수 있어요: " + current.getStatus());
+        if (current.getStatus() != SuggestionStatus.PENDING && current.getStatus() != SuggestionStatus.NEEDS_FIX
+                && current.getStatus() != SuggestionStatus.ON_HOLD) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "검토 대기 · 보완 필요 · 보류인 추천안만 고칠 수 있어요: " + current.getStatus());
+        }
+        for (AgentJobType jobType : AgentJobType.values()) {
+            if (jobType.suggestionType() == type && agentJobRepository.existsActive(storeId, jobType, workflowKey)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "AI 가 다시 추천하는 중이에요. 끝난 뒤 고쳐 주세요");
+            }
         }
         if (!suggestionRepository.findByStoreIdAndWorkflowKeyAndStatusIn(storeId, workflowKey, EnumSet.of(SuggestionStatus.APPROVED)).isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 승인한 추천안이 있어요. 새로 추천받아 주세요");

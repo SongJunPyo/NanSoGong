@@ -19,7 +19,7 @@ import java.util.List;
  * @param profitChangeRate     1개당 이익 증감률 % (소수 첫째 자리). 비교 시점 이익이 0 이하이거나 비교할 수 없으면 null
  * @param reasons              개선 후보인 이유. 비어 있으면 후보가 아니다
  */
-public record MenuImproveTarget(
+public record MenuImproveTargetResponse(
         Long menuId,
         String name,
         String category,
