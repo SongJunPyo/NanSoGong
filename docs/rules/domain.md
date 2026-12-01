@@ -337,7 +337,7 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
    - 대상(`eligible`)이 아닌 이유(`excludedReason`, 앞에서부터 본다): `DELETED`(삭제됨) · `NOT_ON_SALE`(비활성) · `OFF_SEASON`(기준 기간이 걸친 달 중 시즌 판매 기간 밖인 달이 있음) · `NOT_RECEIVED`(기준 또는 비교 기간에 받지 못한 날이 있음) · `NO_PREVIOUS_SALES`(비교 기간 판매 없음, 신메뉴 등). 품절(`SOLD_OUT`)은 대상이다.
 8. 앱 메뉴에 연결되지 않은 POS 코드는 `unlinked` 로 따로 준다 (기준 기간 판매량 · 매출 · 마지막 POS 이름). 기본 메뉴 행이 `EXCLUDED` 면 제외, 그 밖은 미연결이다. 순위 · 합계 · 인기 · 부진에는 넣지 않고, 카테고리 · 상위 분류로 거르면 빈 목록이다.
 9. 오류는 `{ code, message }` 다. 시작일이 종료일보다 늦으면 `400 INVALID_PERIOD`, 366일을 넘으면 `400 PERIOD_TOO_LONG`, `from` · `to` 없음 · 형식 오류는 `400 INVALID_REQUEST`, 남의 매장은 `403 FORBIDDEN` 이다 (`MenuAnalysisExceptionHandler`).
-9. 아직 하지 않은 것: 출시 직후 메뉴 제외(대신 7의 `NO_PREVIOUS_SALES`). 날씨별 판매는 하지 않는다 ([현재 범위 밖](#현재-범위-밖)).
+10. 아직 하지 않은 것: 출시 직후 메뉴 제외(대신 7의 `NO_PREVIOUS_SALES`). 날씨별 판매는 하지 않는다 ([현재 범위 밖](#현재-범위-밖)).
 
 ## POS 메뉴 연결
 
