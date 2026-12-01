@@ -11,14 +11,17 @@ import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.UpdateTimestamp;
 import org.hibernate.type.SqlTypes;
 
+import java.time.Instant;
 import java.time.LocalDate;
 
 /**
  * 승인된 쿠폰과 POS 반영 상태 (coupon 표). 쿠폰 제안 맥락 · 검증(#150)이 진행 쿠폰 · 예산 사용액을 읽는다.
- * 만들기(승인 → POS 등록)는 구현-2-8 에서 더한다. 지금은 읽기만 한다.
+ * 승인(구현-2-8 ①, #226)이 PENDING(POS 반영 대기)으로 만든다. POS 등록 · 결과 반영은 #227.
  * conditions 는 승인한 최종 조건 사본(JSON). 키 모양은 아직 확정 전이라 JSON 글자 그대로 받고, 읽는 쪽(CouponSuggestService)이 너그럽게 해석한다
  *   (객체가 아닌 값 · 예전 데모 모양이 있어도 조회 전체가 실패하지 않게).
  */
@@ -35,6 +38,12 @@ public class Coupon {
 
     @Column(nullable = false)
     private Long storeId;
+
+    @Column(nullable = false)
+    private Long approvalId;
+
+    @Column(nullable = false)
+    private Long integrationId;
 
     @Column(nullable = false, length = 100)
     private String name;
@@ -56,4 +65,39 @@ public class Coupon {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private CouponPosSyncStatus posSyncStatus;
+
+    @Column(length = 100)
+    private String posCouponCode;
+
+    private Instant posSyncedAt;
+
+    /** 한 쿠폰 업무의 키 = 승인한 제안의 업무 키 (전역 UNIQUE) */
+    @Column(nullable = false, length = 64)
+    private String workflowKey;
+
+    @CreationTimestamp
+    @Column(nullable = false, updatable = false)
+    private Instant createdAt;
+
+    @UpdateTimestamp
+    @Column(nullable = false)
+    private Instant updatedAt;
+
+    /** 승인한 쿠폰 (POS 반영 대기). conditions = 승인한 조건 사본 + maxDiscountAmount (JSON 글자) */
+    public static Coupon approved(Long storeId, Long approvalId, Long integrationId, String name, String conditionsJson,
+                                  LocalDate validFrom, LocalDate validTo, Integer issueQty, Integer usageLimitQty, String workflowKey) {
+        Coupon c = new Coupon();
+        c.storeId = storeId;
+        c.approvalId = approvalId;
+        c.integrationId = integrationId;
+        c.name = name;
+        c.conditions = conditionsJson;
+        c.validFrom = validFrom;
+        c.validTo = validTo;
+        c.issueQty = issueQty;
+        c.usageLimitQty = usageLimitQty;
+        c.posSyncStatus = CouponPosSyncStatus.PENDING;
+        c.workflowKey = workflowKey;
+        return c;
+    }
 }
