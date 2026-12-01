@@ -3,7 +3,8 @@ import { useStoreSelection } from '@/store/useStoreSelection'
 import { useAuthStore } from '@/store/useAuthStore'
 import * as api from '@/api/home'
 import { getStore } from '@/api/store'
-import { homeQueryOptions, homeCalendarQueryOptions, homeLocalEventsKey } from './homeQueries'
+import { getSalesSummary } from '@/api/sales'
+import { homeQueryOptions, homeCalendarQueryOptions, homeLocalEventsKey, homeSalesPreviewQueryOptions } from './homeQueries'
 
 export function useHomeScope() {
   const memberId = useAuthStore((s) => s.user?.memberId)
@@ -30,3 +31,5 @@ export function useAddHomeEvent() {
     onSuccess: ({ scope: savedScope }) => client.invalidateQueries({ queryKey: homeLocalEventsKey(savedScope), exact: true }),
   })
 }
+
+export const useHomeSalesPreview = (date, today) => useQuery(homeSalesPreviewQueryOptions({ getSalesSummary }, useHomeScope(), date, today))

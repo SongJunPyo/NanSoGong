@@ -52,8 +52,8 @@ export function homeOpenState(store, now = new Date()) {
 
 export const homeSectionError = (section, fallback) => section?.available ? null : section?.error?.message ?? fallback
 export const homeTimestamp = (timestamp) => timestamp ? formatCashflowSyncedAt(timestamp) : '기준 시각 확인 불가'
-export const homeComparisonLabel = (sales) => sales?.comparison
-  ? `${formatCalendarDate(sales.comparison.from)} 하루 전체와 비교 · 오늘은 진행 중`
+export const homeComparisonLabel = (sales, { isToday = true } = {}) => sales?.comparison
+  ? `${formatCalendarDate(sales.comparison.from)} 하루 전체와 비교${isToday ? ' · 오늘은 진행 중' : ''}`
   : '비교 자료 미확보'
 
 export function inventoryTask(item) {
@@ -63,4 +63,14 @@ export function inventoryTask(item) {
     NOT_INITIALIZED: { severity: 'normal', tag: '초기 재고', description: '초기 재고를 입력하면 추정 재고를 계산할 수 있어요.' },
   }[item.status]
   return status ? { id: `inventory:${item.itemId}`, title: item.name, ...status } : null
+}
+
+/** 홈 매출 임시 조회 조건. 서버 시계 대신 기존 기간 조회 API에 하루 범위를 전달한다. */
+export function homeSalesPreviewParams(date, today) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date ?? '') || date > today) return null
+  const time = Date.parse(`${date}T00:00:00Z`)
+  if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== date) return null
+  const previousWeek = new Date(time - 7 * 86400000).toISOString().slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(previousWeek)) return null
+  return { from: date, to: date, groupBy: 'DAY', compareFrom: previousWeek, compareTo: previousWeek }
 }

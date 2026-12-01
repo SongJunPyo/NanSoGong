@@ -38,3 +38,13 @@ test('지난주 하루 전체와 오늘 누적 비교는 진행 중임을 함께
   assert.match(homeComparisonLabel({ comparison: { from: '2026-11-24' } }), /11월 24일 하루 전체와 비교 · 오늘은 진행 중/)
   assert.equal(homeComparisonLabel(null), '비교 자료 미확보')
 })
+
+test('임시 매출 조회는 선택일 하루와 정확히 7일 전 하루를 사용하고 날짜 오류·미래 조회를 막는다', async () => {
+  const { homeSalesPreviewParams } = await import('./homeModel.js')
+  assert.deepEqual(homeSalesPreviewParams('2026-11-23', '2026-12-01'), { from: '2026-11-23', to: '2026-11-23', groupBy: 'DAY', compareFrom: '2026-11-16', compareTo: '2026-11-16' })
+  assert.equal(homeSalesPreviewParams('2026-01-03', '2026-12-01').compareFrom, '2025-12-27')
+  assert.equal(homeSalesPreviewParams('2026-02-30', '2026-12-01'), null)
+  assert.equal(homeSalesPreviewParams('', '2026-12-01'), null)
+  assert.equal(homeSalesPreviewParams('2026-12-02', '2026-12-01'), null)
+  assert.equal(homeComparisonLabel({ comparison: { from: '2026-11-16' } }, { isToday: false }), '11월 16일 하루 전체와 비교')
+})

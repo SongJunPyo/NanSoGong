@@ -70,3 +70,24 @@ test('캘린더는 마운트/월/반경/포커스 변경으로 호출하지 않�
     assert.equal(options(8, 500).refetchOnReconnect, false)
   } finally { unsubscribe();client.clear() }
 })
+
+test('임시 날짜 변경 시 지난 날짜 매출을 재사용하지 않고 오늘/미입력일 때는 추가 호출하지 않는다', async () => {
+  const { homeSalesPreviewQueryOptions } = await import('./homeQueries.js')
+  const calls = []
+  const api = { getSalesSummary: async (storeId, params) => { calls.push({ storeId, params });return { totals: { salesAmount: params.from === '2026-11-23' ? 123400 : 0 } } } }
+  const options = (date, s = scope) => homeSalesPreviewQueryOptions(api, s, date, '2026-12-01')
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } })
+  const observer = new QueryObserver(client, options('2026-11-23'))
+  const stop = observer.subscribe(() => {})
+  try {
+    await settle();assert.equal(observer.getCurrentResult().data.totals.salesAmount, 123400)
+    observer.setOptions(options('2026-11-22'))
+    assert.equal(observer.getCurrentResult().data, undefined)
+    await settle();assert.equal(observer.getCurrentResult().data.totals.salesAmount, 0)
+    assert.deepEqual(calls.map((c) => c.params.from), ['2026-11-23', '2026-11-22'])
+    assert.equal(calls[0].params.compareFrom, '2026-11-16')
+    for (const date of ['2026-12-01', '']) { observer.setOptions(options(date));await settle() }
+    assert.equal(calls.length, 2)
+    assert.notDeepEqual(options('2026-11-23').queryKey, options('2026-11-23', { ...scope, storeId: 8 }).queryKey)
+  } finally { stop();client.clear() }
+})
