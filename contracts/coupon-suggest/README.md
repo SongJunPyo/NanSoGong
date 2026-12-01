@@ -28,12 +28,15 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 | 키 | 뜻 |
 |---|---|
 | `couponSettings` | 운영 설정. 칸 이름은 설정 API(`CouponSettingsResponse`, #149)와 같다. 저장한 적이 없으면 `configured: false` · `goal` · `monthlyBudget` 은 `null` · `readjustLimit` 은 2 |
-| `salesPeriod` | `recentSalesQty` 를 센 기간 (어제까지 최근 28일) |
+| `salesPeriod` | `recentSalesQty` · `salesByHour` 를 센 기간 (어제까지 최근 28일). `receivedDays` 는 그 기간 중 판매를 받은 날 수 — 기간 일수보다 적으면 판매량이 일부 날짜 것이다 |
 | `menus` | 판매 중인 기본 메뉴. 제외 메뉴(`excludedMenuIds`)도 넣는다 (AI 가 고르지 않게 알려 주려고) |
 | `menus[].unitCost` | 메뉴 1개의 현재 원가. 확인되지 않았으면 `null` (0 이 아니다) |
+| `menus[].maxUnitDiscount` | 1개당 할인할 수 있는 최대 금액 = (`price` − `unitCost`) × 50%, 원 미만 버림 (마진이 없으면 0). 원가를 모르면 `null`. 50% 는 Spring 상수(`MAX_DISCOUNT_SHARE_OF_MARGIN`) 한 곳에만 있다 |
 | `menus[].recentSalesQty` | `salesPeriod` 동안의 판매 수량. 받지 못했으면 `null` (판매 0 과 다르다) |
-| `activeCoupons` | 기간 충돌을 피하는 데 쓰는 쿠폰. 승인된 쿠폰(`coupon` 행) 중 `validTo` ≥ 오늘이고 `pos_sync_status` 가 `PENDING` · `SYNCED` · `CHECKING` 인 것. 승인 대기 제안은 넣지 않는다 (동시 승인은 승인 API 가 다시 검증한다). **`menuIds` 가 빈 목록이면 매장 전체 메뉴**(예: 데모 쿠폰 "음료 전체"), `daysOfWeek` 가 빈 목록이면 매일 |
-| `budget` | **이번 달**(`month`) 예산 사용액 · 남은 금액. 월 예산이 없으면 둘 다 `null`. 검증은 후보의 `validFrom` 달 기준이라 이 달과 다를 수 있다 |
+| `salesByHour` | `salesPeriod` 동안 한국 시간 0 ~ 23시별 `{ hour, orders, salesAmount }` 24줄 (매출 보기 `groupBy=HOUR` 와 같은 기준). 판매를 받지 못했으면 `null` |
+| `salesByWeekday` | 요일별 `{ dayOfWeek, orders, salesAmount }` 7줄 (`MON` ~ `SUN`). **첫 버전은 집계가 없어 항상 `null`** (= 자료 없음) |
+| `activeCoupons` | 기간 충돌을 피하는 데 쓰는 쿠폰. 승인된 쿠폰(`coupon` 행) 중 `validTo` ≥ 오늘이고 `pos_sync_status` 가 `PENDING` · `SYNCED` · `CHECKING` 인 것. 승인 대기 제안은 넣지 않는다 (동시 승인은 승인 API 가 다시 검증한다). `menuIds` 가 **`null` 이면 대상 불명**(예전 쿠폰이 "음료 전체"처럼 글로만 적음 → 충돌 판단에서 뺀다), 빈 목록이면 매장 전체 메뉴. `daysOfWeek` 가 빈 목록이면 매일, `timeRanges` 가 빈 목록이면 하루 종일 |
+| `budget` | **이번 달**(`month`) 예산 사용액 · 남은 금액. 월 예산이 없거나, 할인 부담을 계산할 수 없는 쿠폰이 있으면 둘 다 `null`. 검증은 후보의 `validFrom` 달 기준이라 이 달과 다를 수 있다 |
 | `precheck` | 사전 점검 결과. `ok: false` 면 `issues` 가 하나 이상이다 |
 | `baseSuggestion` | 재생성 작업일 때 이전 제안 `{ suggestionId, version, status, payload, evidence }`. 아니면 `null` |
 
@@ -76,10 +79,10 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 | `calculated.menus[].discountAmount` | 메뉴 1개 할인액. `AMOUNT` 는 `discountValue` 그대로, `RATE` 는 `price` × 할인율 ÷ 100 을 **원 미만 버림** (예: 3,500원 × 13% = 455원). 옵션 가격은 할인 대상이 아니라 기본 메뉴 `price` 기준이다 |
 | `calculated.menus[].couponPrice` | `price` − `discountAmount`. 0 이하면 `null` (`DISCOUNT_EXCEEDS_PRICE`) |
 | `calculated.menus[].marginRate` | (`couponPrice` − `unitCost`) ÷ `couponPrice` × 100, 소수 첫째 자리 **반올림(HALF_UP)** (예: 66.25 → 66.3). 원가를 모르거나 `couponPrice` 가 `null` 이면 `null` |
-| `calculated.maxDiscountAmount` | 쿠폰 1번 사용 = 메뉴 1개 할인. `min(issueQty, usageLimitQty)` × 메뉴별 `discountAmount` 중 가장 큰 값 (`usageLimitQty` 가 `null` 이면 `issueQty`) |
-| `calculated.budgetRemainingAfter` | 후보 `validFrom` 이 속한 달의 남은 예산 − `maxDiscountAmount`. 넘으면 음수, 월 예산이 없으면 `null` |
+| `calculated.maxDiscountAmount` | 쿠폰 1번 사용 = 메뉴 1개 할인. `min(issueQty, usageLimitQty)` × 메뉴별 실제 할인액(`min(discountAmount, price)`) 중 가장 큰 값 (`usageLimitQty` 가 `null` 이면 `issueQty`) |
+| `calculated.budgetRemainingAfter` | 후보 `validFrom` 이 속한 달의 남은 예산 − `maxDiscountAmount`. 넘으면 음수. 월 예산이 없거나 그 달 예산 사용액을 계산할 수 없으면 `null` |
 
-- **400 은 JSON 형식 · 타입 오류만**이다. 기간 역순 · 메뉴 중복 · 요일 중복 · 할인율 범위 · 정액 소수는 Python 모델이 먼저 막는다. 그 밖에 내용이 틀린 것은 모두 `issues` 로 준다 (AI 가 고칠 수 있게).
+- **400 은 형식 오류만**이다: JSON · 타입 오류와, Python 모델이 먼저 막는 기간 역순 · 시간 역순 · 메뉴 중복 · 요일 중복 · 할인율 1 ~ 99 밖 · 정액 소수. 그 밖에 내용이 틀린 것은 모두 `issues` 로 준다 (AI 가 고칠 수 있게).
 - **숫자는 모두 Spring 이 계산한다.** AI 는 `calculated` 의 값을 만들거나 고치지 않는다.
 
 실패 코드 (`issues[].code`)
@@ -89,13 +92,15 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 | `UNKNOWN_MENU` | 맥락 `menus` 에 없는 메뉴 번호 | 옵션 메뉴 · 다른 매장 · 판매 중지 메뉴 포함 |
 | `PAST_PERIOD` | `validFrom` 이 오늘(한국 날짜)보다 이전 | |
 | `DISCOUNT_EXCEEDS_PRICE` | 할인 뒤 가격이 0 이하 | 그 메뉴의 `couponPrice` · `marginRate` 는 `null` |
-| `OVER_BUDGET` | 최대 할인 부담이 남은 예산을 넘음 | 예산 사용액 = 승인된 쿠폰의 `maxDiscountAmount` 합계. 쿠폰은 `validFrom` 이 속한 달에 전액 잡는다 (실제 사용 내역 `coupon_redemption` 수집 전까지) |
-| `LOW_MARGIN` | 할인 뒤 마진율이 30% 미만 | 코드 상수 30. 메뉴의 목표 원가율(`menu_setting.target_cost_rate`)과는 다른 기준이다 |
-| `PERIOD_CONFLICT` | `activeCoupons` 와 **같은 메뉴 + 날짜가 겹침** | 시간대 · 요일은 보지 않는다 (보수적 기준) |
+| `OVER_BUDGET` | 최대 할인 부담이 남은 예산을 넘음 | 예산 사용액 = 그 달에 **시작한** 승인 쿠폰의 최대 할인 부담 합계 (실제 사용 내역 `coupon_redemption` 수집 전까지). 쿠폰은 시작한 달에 전액 잡는다 — 지난달 시작해 이어지는 쿠폰은 지난달 예산이다 (달마다 나누지 않는다) |
+| `BUDGET_UNKNOWN` | 그 달에 시작한 쿠폰 중 할인 부담을 계산할 수 없는 쿠폰이 있어 예산을 확인할 수 없음 | 쿠폰 부담 = `conditions.maxDiscountAmount`(숫자 · 숫자 글자), 없으면 1회 할인 × min(발행 수량, 사용 한도). 정률은 적용 메뉴 중 가장 비싼 메뉴 가격으로 추정(대상 불명이면 매장 메뉴 중). **수량 제한이 없거나 할인을 모르면 계산 불가** |
+| `LOW_MARGIN` | 할인액(`discountAmount`)이 그 메뉴의 `maxUnitDiscount` 보다 큼 (원가보다 싸게 파는 경우 포함) | 메뉴마다 (판매가 − 원가) × 50%. 할인 뒤 가격이 0 이하면 `DISCOUNT_EXCEEDS_PRICE` 만 낸다 |
+| `PERIOD_CONFLICT` | `activeCoupons` 와 **메뉴 · 날짜 · 요일 · 시간대가 모두 겹침** | 겹친 날짜 안에 두 쿠폰 모두 쓸 수 있는 요일이 있고, 시간대도 겹쳐야 한다 (빈 목록 = 매일 · 하루 종일). 대상 불명(`menuIds: null`) 쿠폰은 판단할 수 없어 보지 않는다 |
 | `EXCLUDED_MENU` | 제외 메뉴가 들어 있음 | `couponSettings.excludedMenuIds` |
 | `EXCLUDED_TIME` | 제외 시간대와 겹침 | `couponSettings.excludedHours` |
 | `STOCK_CONFLICT` | 재고가 부족한 재료를 더 쓰게 됨 | **미정**: #173 머지 뒤 정한다. 그전까지 오지 않는다 |
 | `COST_UNKNOWN` | 원가를 몰라 손익을 계산할 수 없음 | 임의 값으로 채우지 않는다 |
+| `NO_COUPON_SETTINGS` | 운영 설정 · 목표 · 월 예산이 없음 | 사전 점검과 같은 기준. 검증에서도 내서 예산을 건너뛴 채 통과하지 않게 한다 |
 
 - Python 은 모르는 코드가 와도 멈추지 않고 `message` 를 그대로 수정 요청에 쓴다.
 

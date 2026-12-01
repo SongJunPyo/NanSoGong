@@ -139,7 +139,7 @@ class CouponSuggestFlowTest {
         // POS 등록 실패 쿠폰은 진행 쿠폰 · 예산에 넣지 않는다
         coupon("실패 쿠폰", today, today.plusDays(5), "{\"menuIds\":[" + latteId + "],\"maxDiscountAmount\":50000}", 10, null, "FAILED");
         // 예전 데모 모양: 적용 메뉴가 글자("음료 전체"), 요일 소문자, 최대 부담 = 정액 1,000 × 사용 한도 30
-        coupon("데모 쿠폰", today, today.plusDays(2), "{\"menus\":\"음료 전체\",\"discount\":{\"type\":\"AMOUNT\",\"value\":1000},\"days\":[\"mon\",\"tue\"]}",
+        coupon("데모 쿠폰", today, today.plusDays(2), "{\"menus\":\"음료 전체\",\"discount\":{\"type\":\"AMOUNT\",\"value\":1000},\"days\":[\"mon\",\"tue\"],\"hours\":[\"14:00\",\"17:00\"]}",
                 null, 30, "SYNCED");
 
         call(get(url("/coupon-context"))).andExpect(status().isOk())
@@ -149,18 +149,27 @@ class CouponSuggestFlowTest {
                 .andExpect(jsonPath("$.couponSettings.readjustLimit").value(2))
                 .andExpect(jsonPath("$.salesPeriod.from").value(today.minusDays(28).toString()))
                 .andExpect(jsonPath("$.salesPeriod.to").value(today.minusDays(1).toString()))
+                .andExpect(jsonPath("$.salesPeriod.receivedDays").value(28))
                 // 판매 중지 · 옵션은 빠지고, 제외 메뉴(아메리카노)는 들어간다
                 .andExpect(jsonPath("$.menus[*].menuId").value(contains(latteId.intValue(), croffleId.intValue(), americanoId.intValue())))
                 .andExpect(jsonPath("$.menus[0].price").value(4500))
                 .andExpect(jsonPath("$.menus[0].unitCost").value(950))
+                .andExpect(jsonPath("$.menus[0].maxUnitDiscount").value(1775))      // (4500 − 950) × 50%
+                .andExpect(jsonPath("$.menus[1].maxUnitDiscount").value(nullValue()))
                 .andExpect(jsonPath("$.menus[0].recentSalesQty").value(7))
                 .andExpect(jsonPath("$.menus[1].unitCost").value(nullValue()))
                 .andExpect(jsonPath("$.menus[1].recentSalesQty").value(0))     // 판매를 받았는데 안 팔림 = 0
                 .andExpect(jsonPath("$.menus[2].recentSalesQty").value(4))
                 .andExpect(jsonPath("$.activeCoupons[*].name").value(containsInAnyOrder("이번달 아메리카노", "데모 쿠폰")))
                 .andExpect(jsonPath("$.activeCoupons[?(@.name == '이번달 아메리카노')].daysOfWeek[*]").value(contains("SAT", "SUN")))
-                .andExpect(jsonPath("$.activeCoupons[?(@.name == '데모 쿠폰')].menuIds[*]").value(empty()))     // 빈 목록 = 매장 전체
+                .andExpect(jsonPath("$.activeCoupons[?(@.name == '데모 쿠폰')].menuIds").value(contains(nullValue())))   // 글로만 적힌 대상 = 대상 불명
+                .andExpect(jsonPath("$.activeCoupons[?(@.name == '데모 쿠폰')].timeRanges[0].start").value(contains("14:00")))
                 .andExpect(jsonPath("$.activeCoupons[?(@.name == '데모 쿠폰')].daysOfWeek[*]").value(contains("MON", "TUE")))
+                .andExpect(jsonPath("$.salesByHour.length()").value(24))
+                .andExpect(jsonPath("$.salesByHour[10].hour").value(10))
+                .andExpect(jsonPath("$.salesByHour[10].orders").value(3))                // 기간 안 주문 3건 모두 10시
+                .andExpect(jsonPath("$.salesByHour[0].orders").value(0))
+                .andExpect(jsonPath("$.salesByWeekday").value(nullValue()))
                 .andExpect(jsonPath("$.budget.month").value(YearMonth.from(today).toString()))
                 .andExpect(jsonPath("$.budget.usedAmount").value(50000))      // 20,000 + 데모 30,000 (실패 쿠폰 제외)
                 .andExpect(jsonPath("$.budget.remainingAmount").value(50000))
@@ -180,6 +189,8 @@ class CouponSuggestFlowTest {
                 .andExpect(jsonPath("$.couponSettings.configured").value(false))
                 .andExpect(jsonPath("$.budget.usedAmount").value(nullValue()))
                 .andExpect(jsonPath("$.menus[0].recentSalesQty").value(nullValue()))   // 판매를 받지 못함 ≠ 0
+                .andExpect(jsonPath("$.salesPeriod.receivedDays").value(0))
+                .andExpect(jsonPath("$.salesByHour").value(nullValue()))
                 .andExpect(jsonPath("$.precheck.ok").value(false))
                 .andExpect(jsonPath("$.precheck.issues[*].code").value(contains("NO_COUPON_SETTINGS", "COST_UNKNOWN", "NO_SALES_DATA")));
 
@@ -231,7 +242,7 @@ class CouponSuggestFlowTest {
                 .andExpect(jsonPath("$.calculated.menus[0].couponPrice").value(nullValue()))
                 .andExpect(jsonPath("$.calculated.menus[0].marginRate").value(nullValue()));
 
-        // 마진 미달: 라떼 3,500원 할인 → 1,000원에 팔면 (1000 − 950) ÷ 1000 = 5.0% < 30%
+        // 마진 미달: 라떼 1개 최대 할인 = (4500 − 950) × 50% = 1,775원 < 3,500원
         call(post(url("/coupon-conditions/validate")), condition(Map.of("menuIds", List.of(latteId), "discountValue", "3500",
                 "validFrom", from.toString(), "validTo", from.toString(), "issueQty", 1)))
                 .andExpect(jsonPath("$.issues[*].code").value(contains("LOW_MARGIN")))
@@ -244,14 +255,74 @@ class CouponSuggestFlowTest {
                 .andExpect(jsonPath("$.calculated.budgetRemainingAfter").value(-50000));      // 100,000 − 150,000
 
         // 진행 쿠폰과 같은 메뉴 · 날짜가 겹침. 다른 메뉴 쿠폰 · 날짜가 안 겹치는 쿠폰은 괜찮다
-        coupon("라떼 행사", from.plusDays(2), from.plusDays(4), "{\"menuIds\":[" + latteId + "]}", 10, null, "SYNCED");
-        coupon("크로플 행사", from, from.plusDays(4), "{\"menuIds\":[" + croffleId + "]}", 10, null, "CHECKING");
-        coupon("다음달 라떼", from.plusDays(40), from.plusDays(41), "{\"menuIds\":[" + latteId + "]}", 10, null, "PENDING");
+        coupon("라떼 행사", from.plusDays(2), from.plusDays(4), "{\"menuIds\":[" + latteId + "],\"maxDiscountAmount\":1000}", 10, null, "SYNCED");
+        coupon("크로플 행사", from, from.plusDays(4), "{\"menuIds\":[" + croffleId + "],\"maxDiscountAmount\":1000}", 10, null, "CHECKING");
+        coupon("다음달 라떼", from.plusDays(40), from.plusDays(41), "{\"menuIds\":[" + latteId + "],\"maxDiscountAmount\":1000}", 10, null, "PENDING");
         call(post(url("/coupon-conditions/validate")), condition(Map.of("menuIds", List.of(latteId), "discountValue", "500",
-                "validFrom", from.toString(), "validTo", from.plusDays(3).toString())))
+                "validFrom", from.toString(), "validTo", from.plusDays(3).toString(), "daysOfWeek", List.of())))
                 .andExpect(jsonPath("$.issues[*].code").value(contains("PERIOD_CONFLICT")))
                 .andExpect(jsonPath("$.issues[0].menuId").value(latteId))
                 .andExpect(jsonPath("$.issues[*].message").value(hasItem(org.hamcrest.Matchers.containsString("라떼 행사"))));
+    }
+
+    @Test
+    void 기간_충돌은_요일_시간대까지_겹칠_때만_대상_불명_쿠폰은_보지_않는다() throws Exception {
+        LocalDate from = today.plusDays(1);
+        LocalDate to = from.plusDays(13);   // 2주 → 모든 요일이 들어간다 (실행 날짜와 무관)
+        coupon("주말 오전 라떼", from, to, "{\"menuIds\":[" + latteId + "],\"daysOfWeek\":[\"SAT\",\"SUN\"],\"timeRanges\":[{\"start\":\"09:00\",\"end\":\"12:00\"}],\"maxDiscountAmount\":1000}",
+                10, null, "SYNCED");
+        coupon("예전 디저트 전체", from, to, "{\"menus\":\"디저트 전체\",\"discount\":{\"type\":\"AMOUNT\",\"value\":100},\"days\":[\"mon\"]}", 10, null, "SYNCED");
+        // 평일 오후 후보: 요일이 안 겹침 → 충돌 아님. 대상 불명 쿠폰도 막지 않는다
+        call(post(url("/coupon-conditions/validate")), condition(Map.of("menuIds", List.of(latteId), "validFrom", from.toString(), "validTo", to.toString())))
+                .andExpect(jsonPath("$.valid").value(true));
+        // 매일 오후: 요일은 겹치지만 시간대가 안 겹침 → 충돌 아님
+        call(post(url("/coupon-conditions/validate")), condition(Map.of("menuIds", List.of(latteId), "validFrom", from.toString(), "validTo", to.toString(),
+                "daysOfWeek", List.of())))
+                .andExpect(jsonPath("$.valid").value(true));
+        // 주말 10~11시: 요일 · 시간대 모두 겹침 → 충돌
+        call(post(url("/coupon-conditions/validate")), condition(Map.of("menuIds", List.of(latteId), "validFrom", from.toString(), "validTo", to.toString(),
+                "daysOfWeek", List.of("SAT"), "timeRanges", List.of(Map.of("start", "10:00", "end", "11:00")))))
+                .andExpect(jsonPath("$.issues[*].code").value(contains("PERIOD_CONFLICT")));
+    }
+
+    @Test
+    void 예산_계산_정률_글자_금액_무제한_설정없음() throws Exception {
+        LocalDate from = today.plusDays(1);
+        // 시작 달 쿠폰: 글자 금액 "15000" + 정률 10% 라떼(4,500원 → 1회 450) × 20장 = 9,000 → 사용액 24,000
+        coupon("글자 금액", from, from, "{\"menuIds\":[" + croffleId + "],\"maxDiscountAmount\":\"15000\"}", 10, null, "SYNCED");
+        coupon("정률 라떼", from, from, "{\"menuIds\":[" + latteId + "],\"discountType\":\"RATE\",\"discountValue\":10}", 20, null, "SYNCED");
+        call(post(url("/coupon-conditions/validate")), condition(Map.of("menuIds", List.of(croffleId), "discountValue", "100",
+                "validFrom", from.plusDays(20).toString(), "validTo", from.plusDays(20).toString())))   // 다른 날짜라 기간 충돌은 없다
+                .andExpect(jsonPath("$.calculated.budgetRemainingAfter").value(YearMonth.from(from.plusDays(20)).equals(YearMonth.from(from)) ? 73000 : 97000));
+
+        // 판매가보다 큰 정액 할인은 판매가까지만 부담으로 센다: 4,500원 라떼에 10,000원 × 2장 = 9,000
+        call(post(url("/coupon-conditions/validate")), condition(Map.of("menuIds", List.of(latteId), "discountValue", "10000",
+                "validFrom", from.plusDays(20).toString(), "validTo", from.plusDays(20).toString(), "issueQty", 2)))
+                .andExpect(jsonPath("$.calculated.maxDiscountAmount").value(9000));
+
+        // 수량 제한이 없는 정률 쿠폰 → 부담 계산 불가 → BUDGET_UNKNOWN, 남은 예산 null
+        coupon("무제한 정률", from, from, "{\"menuIds\":[" + latteId + "],\"discountType\":\"RATE\",\"discountValue\":10}", null, null, "SYNCED");
+        call(post(url("/coupon-conditions/validate")), condition(Map.of("menuIds", List.of(latteId), "validFrom", from.toString(), "validTo", from.toString(),
+                "timeRanges", List.of(Map.of("start", "14:00", "end", "15:00")), "daysOfWeek", List.of())))
+                .andExpect(jsonPath("$.issues[*].code").value(hasItem("BUDGET_UNKNOWN")))
+                .andExpect(jsonPath("$.calculated.budgetRemainingAfter").value(nullValue()));
+        call(get(url("/coupon-context"))).andExpect(jsonPath("$.budget.usedAmount").value(
+                YearMonth.from(from).equals(YearMonth.from(today)) ? nullValue() : org.hamcrest.Matchers.anything()));
+
+        // 월 예산이 비면 검증에서도 NO_COUPON_SETTINGS
+        settings("{\"goal\":\"REVISIT\",\"excludedMenuIds\":[],\"excludedHours\":[],\"readjustLimit\":2}");
+        call(post(url("/coupon-conditions/validate")), condition(Map.of("validFrom", from.plusDays(20).toString(), "validTo", from.plusDays(20).toString())))
+                .andExpect(jsonPath("$.issues[0].code").value("NO_COUPON_SETTINGS"))
+                .andExpect(jsonPath("$.valid").value(false));
+    }
+
+    @Test
+    void 조건_JSON이_객체가_아니어도_조회가_실패하지_않는다() throws Exception {
+        coupon("이상한 조건", today, today.plusDays(1), "[1, 2, 3]", 10, null, "SYNCED");
+        coupon("글자 조건", today, today.plusDays(1), "\"오래된 값\"", 10, null, "SYNCED");
+        call(get(url("/coupon-context"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.activeCoupons[*].menuIds").value(contains(nullValue(), nullValue())))
+                .andExpect(jsonPath("$.budget.usedAmount").value(nullValue()));      // 할인을 몰라 계산 불가
     }
 
     @Test

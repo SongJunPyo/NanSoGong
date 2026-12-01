@@ -15,12 +15,12 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import java.time.LocalDate;
-import java.util.Map;
 
 /**
  * 승인된 쿠폰과 POS 반영 상태 (coupon 표). 쿠폰 제안 맥락 · 검증(#150)이 진행 쿠폰 · 예산 사용액을 읽는다.
  * 만들기(승인 → POS 등록)는 구현-2-8 에서 더한다. 지금은 읽기만 한다.
- * conditions 는 승인한 최종 조건 사본(JSON). 키 모양은 아직 확정 전이라 읽는 쪽(CouponSuggestService)이 너그럽게 읽는다.
+ * conditions 는 승인한 최종 조건 사본(JSON). 키 모양은 아직 확정 전이라 JSON 글자 그대로 받고, 읽는 쪽(CouponSuggestService)이 너그럽게 해석한다
+ *   (객체가 아닌 값 · 예전 데모 모양이 있어도 조회 전체가 실패하지 않게).
  */
 @Entity
 @Table(name = "coupon")
@@ -41,7 +41,7 @@ public class Coupon {
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(nullable = false)
-    private Map<String, Object> conditions;
+    private String conditions;
 
     @Column(nullable = false)
     private LocalDate validFrom;

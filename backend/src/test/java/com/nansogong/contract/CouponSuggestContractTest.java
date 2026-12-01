@@ -7,6 +7,7 @@ import com.nansogong.dto.CouponIssue;
 import com.nansogong.dto.CouponSettingsResponse;
 import com.nansogong.dto.CouponTimeRange;
 import com.nansogong.dto.CouponValidateResponse;
+import com.nansogong.dto.SalesHourSales;
 import com.nansogong.model.CouponDayOfWeek;
 import com.nansogong.model.CouponDiscountType;
 import com.nansogong.model.CouponGoal;
@@ -91,10 +92,14 @@ class CouponSuggestContractTest {
         CouponContextResponse response = new CouponContextResponse(
                 new CouponSettingsResponse(true, CouponGoal.OFF_PEAK_SALES, new BigDecimal("100000"), List.of(12L),
                         List.of(new CouponTimeRange(LocalTime.of(12, 0), LocalTime.of(13, 0))), 2),
-                new CouponContextResponse.SalesPeriod(LocalDate.of(2026, 11, 3), LocalDate.of(2026, 11, 30)),
-                List.of(new CouponContextResponse.Menu(10L, "카페라떼", "커피", new BigDecimal("4500"), new BigDecimal("1350.00"), 240L)),
+                new CouponContextResponse.SalesPeriod(LocalDate.of(2026, 11, 3), LocalDate.of(2026, 11, 30), 28),
+                List.of(new CouponContextResponse.Menu(10L, "카페라떼", "커피", new BigDecimal("4500"), new BigDecimal("1350.00"),
+                        new BigDecimal("1575"), 240L)),
+                List.of(new SalesHourSales(0, 0, BigDecimal.ZERO)),
+                null,
                 List.of(new CouponContextResponse.ActiveCoupon(7L, "주말 아침 아메리카노", LocalDate.of(2026, 12, 5), LocalDate.of(2026, 12, 6),
-                        List.of(12L), List.of(CouponDayOfWeek.SAT, CouponDayOfWeek.SUN))),
+                        List.of(12L), List.of(CouponDayOfWeek.SAT, CouponDayOfWeek.SUN),
+                        List.of(new CouponTimeRange(LocalTime.of(8, 0), LocalTime.of(11, 0))))),
                 new CouponContextResponse.Budget(YearMonth.of(2026, 12), new BigDecimal("30000"), new BigDecimal("70000")),
                 new CouponContextResponse.Precheck(true, List.of()),
                 null);
@@ -105,6 +110,10 @@ class CouponSuggestContractTest {
         assertThat(parsed.couponSettings().excludedHours().get(0).end()).isEqualTo(LocalTime.of(13, 0));
         assertThat(parsed.budget().month()).isEqualTo(YearMonth.of(2026, 12));
         assertThat(parsed.menus().get(3).unitCost()).isNull();
+        assertThat(parsed.menus().get(3).maxUnitDiscount()).isNull();
+        assertThat(parsed.salesByHour()).hasSize(24);
+        assertThat(parsed.salesByWeekday()).isNull();
+        assertThat(parsed.salesPeriod().receivedDays()).isEqualTo(28);
         assertThat(objectMapper.valueToTree(response).path("couponSettings").path("excludedHours").get(0).path("start").asString())
                 .isEqualTo("12:00");
         assertThat(objectMapper.valueToTree(response).path("budget").path("month").asString()).isEqualTo("2026-12");
