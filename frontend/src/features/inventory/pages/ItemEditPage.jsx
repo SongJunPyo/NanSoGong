@@ -169,6 +169,9 @@ function ItemForm({ title, item, setting }) {
   const save = useSaveInventoryItem()
   // 새 품목인데 품목만 저장되고 공급처가 실패하면, 다시 누를 때 품목을 또 만들지 않고 이 번호를 고친다
   const [savedId, setSavedId] = useState(item?.id ?? null)
+  // 관리 단위는 품목 번호를 받은 뒤에는 바꿀 수 없다 (수정 요청에 unit 이 없다).
+  //   새 품목이 저장되고 공급처만 실패한 경우에도 잠근다 — 안 그러면 화면만 바뀌고 서버에는 처음 단위가 남는다
+  const unitLocked = savedId != null
 
   const [itemName, setItemName] = useState(item?.name ?? '')
   const [category, setCategory] = useState(item?.category ?? '기타')
@@ -259,7 +262,7 @@ function ItemForm({ title, item, setting }) {
           options={withCurrent(ITEM_CATEGORIES, item?.category).map((c) => ({ value: c, label: c }))}
         />,
         // 관리 단위는 재고 · 레시피 수량의 기준이라 등록 뒤에는 바꿀 수 없다 (서버 수정 요청에 없음)
-        <SelectField label={item ? '관리 단위 (바꿀 수 없어요)' : '관리 단위'} value={unit} onChange={changeUnit} options={ITEM_UNITS} disabled={!!item} />,
+        <SelectField label={unitLocked ? '관리 단위 (바꿀 수 없어요)' : '관리 단위'} value={unit} onChange={changeUnit} options={ITEM_UNITS} disabled={unitLocked} />,
       )}
 
       {/* 포장 규격(pack_size) — 주문은 구매 단위(병 · 봉)로, 재고 · 레시피는 관리 단위(ml · g)로 세서 둘을 잇는다
