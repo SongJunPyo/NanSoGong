@@ -4,7 +4,7 @@ import { Modal } from '@/components/ui/modal'
 import { formatSalesDate, salesDateRangeLabel } from '@/features/sales/analytics'
 import { cashflowRangeError } from '@/utils/cashflow'
 
-export default function SalesDateRange({ range, onChange, availableFrom, availableTo, cashflow = false }) {
+export default function SalesDateRange({ range, onChange, availableFrom, availableTo, cashflow = false, usageNote }) {
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState(range)
   const trigger = useRef(null)
@@ -62,7 +62,7 @@ export default function SalesDateRange({ range, onChange, availableFrom, availab
           ))}
         </div>
         {error && <p id="sales-range-error" role="alert" className="text-caption text-danger">{error}</p>}
-        <p className="text-caption text-ink-sub">{cashflow ? '선택한 기간이 입출금 합계와 캘린더에 함께 적용돼요.' : '선택한 기간이 매출 합계와 추이에 함께 적용돼요.'}</p>
+        <p className="text-caption text-ink-sub">{usageNote ?? (cashflow ? '선택한 기간이 입출금 합계와 캘린더에 함께 적용돼요.' : '선택한 기간이 매출 합계와 추이에 함께 적용돼요.')}</p>
       </Modal>
     </>
   )

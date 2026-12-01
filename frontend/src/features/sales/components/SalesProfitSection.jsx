@@ -43,6 +43,7 @@ function ProfitContent() {
         <h3 id="expected-profit" className="text-h2 font-bold text-ink">예상 이익 · 비용 분석</h3>
         <SalesDateRange range={range} onChange={setRange} />
       </div>
+      <div className="flex flex-wrap gap-2"><Button variant="outline" to="/sales/costs/new"><Plus size={17} className="mr-1" aria-hidden="true" />비용 추가</Button><Button variant="outline" to="/sales/costs/manage">비용 관리 · 월별 확인</Button></div>
       {profitQuery.isLoading ? <Card><Spinner showLabel label="예상 이익을 계산하고 있어요" /></Card>
         : profitQuery.isError ? <Card tone="warn">
           <InlineError>{profitQuery.error.message}</InlineError>
@@ -126,7 +127,6 @@ function ProfitBreakdown({ profit }) {
         <span className="text-label font-bold text-ink">= 예상 이익</span>
         <span className="num text-lg font-bold text-woori-deep">{formatProfitWon(profit.expectedProfit)}</span>
       </div>
-      <Button variant="outline" to="/sales/costs/new"><Plus size={17} className="mr-1" aria-hidden="true" />비용 추가</Button>
     </Card>
   )
 }

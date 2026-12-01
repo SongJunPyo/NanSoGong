@@ -1,10 +1,11 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { useAuthStore } from '@/store/useAuthStore'
 import * as salesApi from '@/api/sales'
 import { cashflowQueryOptions, cashflowTransactionsQueryOptions } from './cashflow-queries'
 import { salesCalendarQueryOptions, salesDayQueryOptions, salesProfitQueryOptions, salesSummaryQueryOptions } from './sales-queries'
 import * as mock from './mock'
+import { expenseConfirmationsQueryOptions, expenseDetailQueryOptions, expenseListQueryOptions, expenseMutationOptions, sameExpenseScope } from './expense-queries'
 
 // TODO 서버 API가 생기면 queryFn 을 api.js 함수로 바꾼다 (화면 코드는 그대로)
 //   예) queryFn: () => getInventory(storeId)
@@ -44,6 +45,18 @@ export function useSalesDay(date) {
 
 export function useSalesProfit(range) {
   return useQuery(salesProfitQueryOptions(salesApi, useCashflowScope(), range))
+}
+
+export const useExpenses = (params) => useQuery(expenseListQueryOptions(salesApi, useCashflowScope(), params))
+export const useExpense = (id) => useQuery(expenseDetailQueryOptions(salesApi, useCashflowScope(), id))
+export const useExpenseConfirmations = (month) => useQuery(expenseConfirmationsQueryOptions(salesApi, useCashflowScope(), month))
+
+export function useExpenseActions() {
+  const scope = useCashflowScope()
+  const client = useQueryClient()
+  const currentScope = () => ({ memberId: useAuthStore.getState().user?.memberId, sessionEpoch: useAuthStore.getState().sessionEpoch, storeId: useStoreSelection.getState().storeId })
+  const mutation = useMutation(expenseMutationOptions(salesApi, scope, client, currentScope))
+  return { ...mutation, isCurrent: () => sameExpenseScope(scope, currentScope()) }
 }
 export const useCosts = () => useMockQuery(['sales', 'costs'], mock.costs)
 export const useSalesSummary = () => useMockQuery(['sales', 'salesSummary'], mock.salesSummary)
