@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Pencil } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
-import { Button, ButtonRow, Card, Eyebrow, H2, KV } from '@/components/common/ui'
+import { Button, ButtonRow, Card, Eyebrow, H2, KV, P } from '@/components/common/ui'
 import StockLevelBar from '@/features/inventory/components/StockLevelBar'
-import { useInventoryItem, useItemTransactions, useStockCounts, useStockSummary } from '@/features/inventory/queries'
+import { useInventoryItem, useItemTransactions, usePurchaseSetting, useStockCounts, useStockSummary } from '@/features/inventory/queries'
+import { orderMethodOf, telHref, withRo } from '@/features/inventory/orderMethod'
 import {
   COUNT_TYPE_LABEL, ITEM_TYPE_LABEL, STOCK_STATUS, TXN_TYPE_LABEL, UNIT_LABEL,
   baseText, formatNumber, formatQty, formatStockTime, hasPack, signedQty, stockQtyParts, thresholdText,
@@ -89,6 +90,8 @@ export default function ItemDetailPage() {
         </ButtonRow>
       )}
 
+      {data.active && <OrderMethodCard itemId={itemId} itemName={data.name} shortage={status === 'SHORTAGE'} />}
+
       <Card tone="line">
         <H2>품목 정보 · 운영 기준</H2>
         <KV label="종류 · 분류" value={[ITEM_TYPE_LABEL[data.itemType], data.category].filter(Boolean).join(' · ')} />
@@ -103,6 +106,97 @@ export default function ItemDetailPage() {
       <StockCountsCard itemId={itemId} unit={data.unit} />
       <TransactionsCard itemId={itemId} unit={data.unit} />
     </Screen>
+  )
+}
+
+const LINK_BTN = 'inline-flex h-[52px] w-full items-center justify-center rounded-button px-4 text-base font-bold transition active:scale-[.98]'
+
+/**
+ * 주문 방법 (#189 · domain.md "거래처 · 품목 구매 설정" 10) — 부족하면 위에 강조해서 보여 준다
+ *   단골 가게 → 전화 걸기 / 쇼핑몰 → 상품 열기 또는 검색 열기 / 연동 거래처 → 앱 주문 (준비 중) / 없음 → 공급처 정하기
+ *   쇼핑몰 검색은 검색 화면을 열 뿐이다. 용량을 환산해 가장 싼 상품을 고르는 것은 발주 추천(#162 P3)에서
+ */
+function OrderMethodCard({ itemId, itemName, shortage }) {
+  const setting = usePurchaseSetting(itemId)
+  const editTo = `/inventory/items/${itemId}/edit`
+  if (setting.isPending) return null
+  if (setting.isError) {
+    return (
+      <Card tone="line">
+        <H2>주문 방법</H2>
+        <p className="text-label text-danger">{setting.error.message}</p>
+      </Card>
+    )
+  }
+  const method = orderMethodOf(setting.data, itemName)
+  const primary = `${LINK_BTN} ${shortage ? 'bg-woori-deep text-white' : 'bg-woori-tint text-woori-deep'}`
+
+  return (
+    <Card tone={shortage ? 'amber' : 'line'}>
+      <H2>주문 방법</H2>
+      {shortage && <P tone="ink">재고가 부족해요. 이렇게 주문해 보세요.</P>}
+
+      {method.kind === 'none' && (
+        <>
+          <P>주로 사는 곳을 정해 두면 부족할 때 주문 방법을 알려 드려요.</P>
+          <Button variant="outline" to={editTo}>
+            공급처 정하기
+          </Button>
+        </>
+      )}
+
+      {method.kind === 'store' && (
+        <>
+          <KV label="단골 가게" value={method.name} />
+          {method.phone ? (
+            <a href={telHref(method.phone)} className={primary}>
+              전화하기 · {method.phone}
+            </a>
+          ) : (
+            <>
+              <P>전화번호가 없어요.</P>
+              <Button variant="outline" to={editTo}>
+                전화번호 추가
+              </Button>
+            </>
+          )}
+        </>
+      )}
+
+      {method.kind === 'api' && (
+        <>
+          <KV label="연동 거래처" value={method.name} />
+          <P small>앱에서 바로 주문하는 기능은 준비 중이에요.</P>
+        </>
+      )}
+
+      {method.kind === 'product' && (
+        <>
+          <KV label="쇼핑몰" value={method.shop} />
+          <a href={method.url} target="_blank" rel="noopener noreferrer" className={primary}>
+            {method.shop}에서 상품 열기
+          </a>
+        </>
+      )}
+
+      {method.kind === 'search' && (
+        <>
+          <KV label="쇼핑몰" value={method.shop} />
+          {method.url ? (
+            <>
+              <a href={method.url} target="_blank" rel="noopener noreferrer" className={primary}>
+                {method.shop}에서 '{method.keyword}' 찾기
+              </a>
+              <P small>
+                {`'${method.keyword}'${withRo(method.keyword).slice(method.keyword.length)} 검색한 화면이 열려요. 용량을 비교해 가장 싼 상품을 골라 주는 기능은 발주 추천에서 준비 중이에요.`}
+              </P>
+            </>
+          ) : (
+            <P small>이 쇼핑몰은 검색 주소를 몰라요. 품목 수정에서 상품 주소를 넣어 주세요.</P>
+          )}
+        </>
+      )}
+    </Card>
   )
 }
 
