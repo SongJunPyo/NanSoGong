@@ -4,6 +4,8 @@ import com.nansogong.model.Suggestion;
 import com.nansogong.model.SuggestionStatus;
 import com.nansogong.model.SuggestionType;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -40,4 +42,18 @@ public interface SuggestionRepository extends JpaRepository<Suggestion, Long> {
 
     /** 매장의 한 유형 제안 중 상태가 맞는 것 (결정 전 재고 부족 알림 찾기) */
     List<Suggestion> findByStoreIdAndSuggestionTypeAndStatusIn(Long storeId, SuggestionType type, Collection<SuggestionStatus> statuses);
+
+    /** 사장님 제안 목록: 긴급도(긴급 → 주의 → 일반) → 표시 순서(priority 작은 것부터) → 최근 것부터 */
+    @Query(value = """
+            select s from Suggestion s
+            where s.storeId = :storeId and s.suggestionType in :types and s.status in :statuses
+            order by case s.urgency
+                         when com.nansogong.model.SuggestionUrgency.URGENT then 0
+                         when com.nansogong.model.SuggestionUrgency.WARNING then 1
+                         else 2 end,
+                     s.priority, s.createdAt desc, s.id desc
+            """,
+            countQuery = "select count(s) from Suggestion s where s.storeId = :storeId and s.suggestionType in :types and s.status in :statuses")
+    Page<Suggestion> findForOwner(@Param("storeId") Long storeId, @Param("types") Collection<SuggestionType> types,
+                                  @Param("statuses") Collection<SuggestionStatus> statuses, Pageable pageable);
 }
