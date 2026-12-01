@@ -50,6 +50,14 @@ def test_valid_draft_is_saved_once():
     assert datetime.fromisoformat(context["generatedAt"]).tzinfo is not None   # 기준 시각은 offset 포함
 
 
+def test_recipe_draft_still_reads_recipe_context():
+    spring = FakeSpring([VALID])
+
+    run(spring, FakeWriter([GOOD_DRAFT]))
+
+    assert spring.context_calls == ["recipe-context"]         # 신메뉴 전용 맥락은 레시피 초안에서 부르지 않는다
+
+
 def test_invalid_draft_is_revised_with_feedback_then_saved():
     spring = FakeSpring([INVALID, VALID])
     writer = FakeWriter([BAD_DRAFT, GOOD_DRAFT])

@@ -8,9 +8,10 @@ export default function SalesDateRange({ range, onChange, availableFrom, availab
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState(range)
   const trigger = useRef(null)
-  const error = cashflow ? cashflowRangeError(draft) : !draft.from || !draft.to ? '시작일과 종료일을 모두 선택해 주세요.'
-    : draft.from > draft.to ? '종료일은 시작일보다 빠를 수 없어요.'
-      : draft.from < availableFrom || draft.to > availableTo ? '조회 가능한 기간 안에서 선택해 주세요.' : ''
+  // 조회 가능 기간을 주지 않으면 서버와 같은 기준(최대 366일)으로만 확인한다
+  const limited = Boolean(availableFrom && availableTo)
+  const error = cashflowRangeError(draft)
+    || (limited && (draft.from < availableFrom || draft.to > availableTo) ? '조회 가능한 기간 안에서 선택해 주세요.' : '')
 
   const changeOpen = (next) => {
     if (next) setDraft(range)
@@ -34,7 +35,7 @@ export default function SalesDateRange({ range, onChange, availableFrom, availab
         open={open}
         onOpenChange={changeOpen}
         title="조회 기간 지정"
-        description={cashflow ? '시작일과 종료일을 포함해 최대 366일까지 조회할 수 있어요.' : `조회 가능한 기간: ${formatSalesDate(availableFrom, true)} – ${formatSalesDate(availableTo, true)}`}
+        description={limited ? `조회 가능한 기간: ${formatSalesDate(availableFrom, true)} – ${formatSalesDate(availableTo, true)}` : '시작일과 종료일을 포함해 최대 366일까지 조회할 수 있어요.'}
         confirmLabel="적용하기"
         confirmDisabled={Boolean(error)}
         onConfirm={() => {
@@ -61,7 +62,7 @@ export default function SalesDateRange({ range, onChange, availableFrom, availab
           ))}
         </div>
         {error && <p id="sales-range-error" role="alert" className="text-caption text-danger">{error}</p>}
-        <p className="text-caption text-ink-sub">{cashflow ? '선택한 기간이 입출금 합계와 캘린더에 함께 적용돼요.' : '선택한 기간이 매출 요약과 시간대·날짜 그래프에 함께 적용돼요.'}</p>
+        <p className="text-caption text-ink-sub">{cashflow ? '선택한 기간이 입출금 합계와 캘린더에 함께 적용돼요.' : '선택한 기간이 매출 합계와 추이에 함께 적용돼요.'}</p>
       </Modal>
     </>
   )

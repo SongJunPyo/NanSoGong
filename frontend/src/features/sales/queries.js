@@ -3,6 +3,7 @@ import { useStoreSelection } from '@/store/useStoreSelection'
 import { useAuthStore } from '@/store/useAuthStore'
 import * as salesApi from '@/api/sales'
 import { cashflowQueryOptions, cashflowTransactionsQueryOptions } from './cashflow-queries'
+import { salesCalendarQueryOptions, salesDayQueryOptions, salesSummaryQueryOptions } from './sales-queries'
 import * as mock from './mock'
 
 // TODO 서버 API가 생기면 queryFn 을 api.js 함수로 바꾼다 (화면 코드는 그대로)
@@ -27,6 +28,18 @@ export function useCashflow(range) {
 
 export function useCashTransactions(date, page, enabled) {
   return useQuery(cashflowTransactionsQueryOptions(salesApi, useCashflowScope(), date, page, enabled))
+}
+
+export function useSalesPeriod(params) {
+  return useQuery(salesSummaryQueryOptions(salesApi, useCashflowScope(), params))
+}
+
+export function useSalesCalendar(month) {
+  return useQuery(salesCalendarQueryOptions(salesApi, useCashflowScope(), month))
+}
+
+export function useSalesDay(date) {
+  return useQuery(salesDayQueryOptions(salesApi, useCashflowScope(), date))
 }
 export const useCosts = () => useMockQuery(['sales', 'costs'], mock.costs)
 export const useSalesSummary = () => useMockQuery(['sales', 'salesSummary'], mock.salesSummary)

@@ -59,8 +59,9 @@ public record AppProperties(
         @Override public String toString() { return "AiService[redacted]"; }
     }
 
-    // 재고: deductJobEnabled = 판매 재고 차감 작업(InventoryDeductJob) 등록 여부. 작업은 @ConditionalOnProperty 로 같은 키를 읽는다
-    public record Inventory(boolean deductJobEnabled) {}
+    // 재고: deductJobEnabled = 판매 재고 차감 작업(InventoryDeductJob), stockAlertJobEnabled = 재고 부족 알림 작업(InventoryStockAlertJob)
+    // 등록 여부. 작업은 @ConditionalOnProperty 로 같은 키를 읽는다
+    public record Inventory(boolean deductJobEnabled, boolean stockAlertJobEnabled) {}
 
     public record Sens(@NotBlank String baseUrl, String serviceId, String accessKey, String secretKey, String from) {
         @Override public String toString() { return "Sens[redacted]"; }

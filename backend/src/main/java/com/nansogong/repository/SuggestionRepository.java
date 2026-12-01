@@ -40,6 +40,9 @@ public interface SuggestionRepository extends JpaRepository<Suggestion, Long> {
     /** 같은 업무에서 아직 결정 전인 버전들 (새 버전이 생기면 대체됨 처리) */
     List<Suggestion> findByStoreIdAndWorkflowKeyAndStatusIn(Long storeId, String workflowKey, Collection<SuggestionStatus> statuses);
 
+    /** 매장의 한 유형 제안 중 상태가 맞는 것 (결정 전 재고 부족 알림 찾기) */
+    List<Suggestion> findByStoreIdAndSuggestionTypeAndStatusIn(Long storeId, SuggestionType type, Collection<SuggestionStatus> statuses);
+
     /** 사장님 제안 목록: 긴급도(긴급 → 주의 → 일반) → 표시 순서(priority 작은 것부터) → 최근 것부터 */
     @Query(value = """
             select s from Suggestion s

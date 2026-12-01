@@ -1,0 +1,11 @@
+{
+  "valid": true,
+  "issues": [],
+  "calculated": {
+    "menus": [
+      { "menuId": 10, "price": 4500, "discountAmount": 500, "couponPrice": 4000, "unitCost": 1350, "marginRate": 66.3 }
+    ],
+    "maxDiscountAmount": 15000,
+    "budgetRemainingAfter": 55000
+  }
+}

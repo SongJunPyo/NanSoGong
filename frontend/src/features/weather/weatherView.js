@@ -25,3 +25,19 @@ export function weatherView(forecast) {
     at: Number.isFinite(hour) ? `${hour}시` : null,
   }
 }
+
+/**
+ * 화면에 '지금 날씨'로 보여 줄 값 — weatherView + 출처
+ *   failed: 다시 불러오기에 실패했으면 예전 값이 남아 있어도 보여 주지 않는다 (지난 예보를 지금 날씨로 오해하지 않게)
+ *   응답의 mock=true(개발용 목업 · 고정값)는 source '시연 날씨'로 표시한다. 실제 기상청 값과 구분한다
+ */
+export function weatherNow(response, { failed = false } = {}) {
+  if (failed) return null
+  const w = weatherView(response?.forecast)
+  if (!w) return null
+  const mock = response.mock === true
+  return { ...w, mock, source: mock ? '시연 날씨' : '기상청' }
+}
+
+/** '기상청 · 지금 비 8° · 강수확률 70%' — 분석 단계 · 근거 문구 */
+export const weatherSummary = (w) => `${w.source} · 지금 ${w.label} ${w.temp}${w.rain !== null ? ` · 강수확률 ${w.rain}%` : ''}`
