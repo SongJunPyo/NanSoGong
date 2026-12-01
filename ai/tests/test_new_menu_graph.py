@@ -229,7 +229,8 @@ def test_new_menu_prompt_has_sales_gaps_and_off_sale_mark():
     assert "기간: 2026-11-02 ~ 2026-11-29 (비교 기간: 2026-10-05 ~ 2026-11-01)" in prompt
     assert "- 카페라떼 | 320개 | +12.5%" in prompt             # 숫자는 Spring 이 준 값 그대로
     assert "- 바닐라라떼 | 80개 | -30.0%" in prompt
-    assert GAP_MESSAGES["MISSING_UNIT_COST"] in prompt and GAP_MESSAGES["STOCK_NOT_PROVIDED"] in prompt
+    assert GAP_MESSAGES["MISSING_UNIT_COST"] in prompt
+    assert GAP_MESSAGES["STOCK_NOT_PROVIDED"] not in prompt   # 우유 재고를 안다. 코드가 와도 "재고를 아는 품목이 없다" 안내는 넣지 않는다 (#234 전)
     assert GAP_MESSAGES["SALES_NOT_RECEIVED"] not in prompt   # 오지 않은 코드의 안내는 넣지 않는다
     assert "2 | 우유 | ML | 4800 ML\n" in prompt and "4500" not in prompt   # 품목 줄은 재고에서 끝난다. 단가 · 판매가는 LLM 에 보내지 않는다
 
@@ -251,6 +252,19 @@ def test_negative_or_unknown_stock_is_not_sent_as_a_number():
     assert "3 | 얼음 | G | 0 G\n" in prompt                   # 0 은 아는 재고라 숫자로 쓴다
     assert "4 | 시럽 | ML | 1200.5 ML\n" in prompt
     assert "5 | 원당 | G | 4800 G\n" in prompt
+
+
+def test_stock_gap_message_only_when_no_stock_is_known():
+    items = [
+        {"itemId": 1, "name": "원두", "unit": "G", "stock": None},
+        {"itemId": 2, "name": "우유", "unit": "ML", "stock": None},
+    ]
+    context = MenuSuggestContext.model_validate({"items": items, "dataGaps": ["STOCK_NOT_PROVIDED"]})
+
+    prompt = build_prompt(None, context, today=date(2026, 11, 30))
+
+    assert GAP_MESSAGES["STOCK_NOT_PROVIDED"] in prompt
+    assert "1 | 원두 | G | 재고 모름\n" in prompt
 
 
 def test_recipe_draft_prompt_has_no_stock_column():

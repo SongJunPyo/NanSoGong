@@ -305,7 +305,11 @@ def build_prompt(
 
     if menu_name is None:
         today = today or datetime.now(KST).date()
-        gaps = "\n".join(f"- {GAP_MESSAGES[code]}" for code in context.data_gaps if code in GAP_MESSAGES) or "(없음)"
+        # Spring 은 STOCK_NOT_PROVIDED 를 아직 항상 보낸다 (#234). 재고를 아는 품목이 있으면 "재고를 아는 품목이 없다" 안내와 맞지 않아 뺀다
+        skip = {"STOCK_NOT_PROVIDED"} if any(i.stock is not None for i in context.items) else set()
+        gaps = "\n".join(
+            f"- {GAP_MESSAGES[code]}" for code in context.data_gaps if code in GAP_MESSAGES and code not in skip
+        ) or "(없음)"
         items = "\n".join(f"{i.item_id} | {i.name} | {i.unit} | {stock_text(i)}" for i in context.items) or "(없음)"
         return render(
             "new-menu", focus=focus or "(없음)", max_new_items=str(MAX_NEW_ITEMS), max_keywords=str(MAX_KEYWORDS),
