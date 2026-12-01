@@ -12,6 +12,10 @@ const checkRange = (range, what = '') => {
   if (error) throw new Error(`${what}${error}`)
 }
 
+const checkMonth = (month) => {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month ?? '')) throw new Error('올바른 달을 선택해 주세요.')
+}
+
 /**
  * 매출(POS 판매일 기준)과 입출금(금융 거래일 기준)은 따로 조회하고 합산하지 않는다.
  * 받지 못한 날의 null 은 서버 응답 그대로 둔다 (0원으로 바꾸지 않는다).
@@ -37,8 +41,14 @@ export function createSalesApi(request) {
     },
     getSalesCalendar: (storeId, month, { signal } = {}) => {
       const base = storePath(storeId)
-      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month ?? '')) throw new Error('올바른 달을 선택해 주세요.')
+      checkMonth(month)
       return request(`${base}/calendar?${new URLSearchParams({ month })}`, { signal })
+    },
+    // 재무 캘린더의 날짜별 운영 비용 (구현-5-2). 비용 적용일 기준이라 출금일 · 매출과 합산하지 않는다
+    getSalesCalendarExpenses: (storeId, month, { signal } = {}) => {
+      const base = storePath(storeId)
+      checkMonth(month)
+      return request(`${base}/calendar/expenses?${new URLSearchParams({ month })}`, { signal })
     },
     getSalesDay: (storeId, date, { signal } = {}) => {
       const base = storePath(storeId)

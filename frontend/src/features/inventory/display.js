@@ -1,0 +1,152 @@
+// 서버 재고 응답 → 화면 글자 (#178). 서버 코드 · 수량을 그대로 받고, 한글 표시 · 단위 환산만 여기서 한다.
+// 수량은 관리 단위(unit: G · ML · EA). 구매 단위(purchaseUnit, packSize)는 보여 주기 · 입력 환산에만 쓴다.
+
+/**
+ * 상태 표시와 정렬 순서 (#178 정할 것 3). order 가 작을수록 위
+ *   뱃지는 글자 + 기호(mark)로 색 없이도 구분한다. badge: 뱃지 색 · bar: 막대 색
+ */
+export const STOCK_STATUS = {
+  SHORTAGE: { label: '부족', hint: '발주 검토 기준 이하예요', mark: '●', badge: 'bg-danger-bg text-danger', bar: 'bg-danger', order: 0 },
+  CHECK_NEEDED: { label: '확인 필요', hint: '기록상 수량이 0보다 적어요. 실사로 맞춰 주세요', mark: '◐', badge: 'bg-warning-bg text-amber-800', bar: 'bg-[#9CA3AF]', order: 1 },
+  NOT_INITIALIZED: { label: '초기 재고 필요', hint: '초기 재고를 입력하면 남은 양을 계산해요', mark: '?', badge: 'bg-warning-bg text-amber-800', bar: 'bg-[#9CA3AF]', order: 2 },
+  NO_THRESHOLD: { label: '기준 산정 전', hint: '발주 검토 기준이 아직 없어 부족 여부를 판단하지 않아요', mark: '–', badge: 'bg-surface-muted text-[#4B5563]', bar: 'bg-[#9CA3AF]', order: 3 },
+  ENOUGH: { label: '여유', hint: '', mark: '○', badge: 'bg-surface-muted text-[#4B5563]', bar: 'bg-[#9CA3AF]', order: 4 },
+}
+
+/** 목록 탭 (#178 정할 것 2). 서버에 없는 값(임박 · 입고 예정)으로 탭을 만들지 않는다 */
+export const STOCK_TABS = [
+  { key: 'all', label: '전체', statuses: [] },
+  { key: 'shortage', label: '부족', statuses: ['SHORTAGE'] },
+  { key: 'check', label: '확인 필요', statuses: ['CHECK_NEEDED'] },
+]
+
+export const UNIT_LABEL = { G: 'g', ML: 'ml', EA: '개' }
+/** 품목 등록 화면의 고르는 값. 서버에 다른 값이 있으면 화면이 그 값도 보여 준다 */
+export const ITEM_UNITS = Object.entries(UNIT_LABEL).map(([value, label]) => ({ value, label }))
+export const ITEM_CATEGORIES = ['유제품', '원두', '시럽 · 소스', '포장재', '디저트', '기타']
+export const PACK_LABELS = ['팩', '봉', '병', '박스', '개']
+export const ITEM_TYPE_LABEL = { INGREDIENT: '원재료', PACKAGING: '포장재' }
+export const COUNT_TYPE_LABEL = { INITIAL: '초기 재고', COUNT: '실사' }
+export const TXN_TYPE_LABEL = { SALE: '판매', CANCEL: '판매 취소', RECEIPT: '입고', DISPOSAL: '폐기', LOSS: '손실' }
+export const ADJUSTMENT_TYPES = [
+  { value: 'DISPOSAL', label: '폐기', hint: '상하거나 기한이 지나 버렸어요' },
+  { value: 'LOSS', label: '손실', hint: '쏟음 · 파손 · 분실' },
+]
+
+/** 상태 순 → 서버가 준 이름 순 유지 (안정 정렬) */
+export function sortByStatus(rows) {
+  const order = (row) => STOCK_STATUS[row.status]?.order ?? 99
+  return [...(rows ?? [])].sort((a, b) => order(a) - order(b))
+}
+
+/** 숫자 글자: 천 단위 쉼표, 소수는 maxDigits 자리까지 (끝의 0은 지움) */
+export function formatNumber(value, maxDigits = 3) {
+  const number = Number(value)
+  if (value === null || value === undefined || value === '' || !Number.isFinite(number)) return ''
+  return number.toLocaleString('ko-KR', { maximumFractionDigits: maxDigits })
+}
+
+/** 관리 단위 수량: 4000, 'ML' → '4,000ml' */
+export function formatQty(qty, unit, maxDigits = 3) {
+  const text = formatNumber(qty, maxDigits)
+  return text === '' ? '' : `${text}${UNIT_LABEL[unit] ?? ''}`
+}
+
+/**
+ * 포장 규격이 있으면 구매 단위로 환산할 수 있다.
+ * 1개 = 1개처럼 포장 크기가 1이면 낱개 품목으로 본다 (품목 등록 화면이 낱개 품목을 packSize 1 로 저장한다)
+ */
+export function hasPack(item) {
+  const size = Number(item?.packSize)
+  return Boolean(item?.purchaseUnit) && size > 0 && size !== 1
+}
+
+/** 관리 단위 → 구매 단위 수 (소수 첫째 자리까지): 4300, packSize 1000 → 4.3 */
+export function toPackCount(qty, packSize) {
+  return Math.round((Number(qty) / Number(packSize)) * 10) / 10
+}
+
+/**
+ * 재고 줄의 수량 글자. 서버 추정값이라는 걸 항상 붙인다.
+ *   포장 규격 있음 → '추정 4팩 (4,000ml)', 없음 → '추정 4,000ml', 초기 재고 없음 → '수량 모름'
+ */
+export function stockQtyText(row) {
+  const parts = stockQtyParts(row)
+  if (!parts) return '수량 모름'
+  return parts.sub ? `추정 ${parts.main} (${parts.sub})` : `추정 ${parts.main}`
+}
+
+/** 큰 글자 · 작은 글자로 나눈 수량: { main: '3.1판', sub: '93개' } · 포장 없음 { main: '93개', sub: null } · 모름 null */
+export function stockQtyParts(row) {
+  if (row?.estimatedQty === null || row?.estimatedQty === undefined) return null
+  const base = formatQty(row.estimatedQty, row.unit)
+  if (!hasPack(row)) return { main: base, sub: null }
+  return { main: `${formatNumber(toPackCount(row.estimatedQty, row.packSize), 1)}${row.purchaseUnit}`, sub: base }
+}
+
+/** 발주 검토 기준 · 목표 확보 수량 글자 (보기 쉽게 소수 첫째 자리까지). 값이 없으면 '기준 산정 전' */
+export function thresholdText(qty, unit) {
+  return qty === null || qty === undefined ? '기준 산정 전' : formatQty(qty, unit, 1)
+}
+
+/**
+ * 입력 환산 (frontend.md 재고 수량 입력): 구매 단위 수 × packSize + 관리 단위 수 → 관리 단위, 소수 셋째 자리.
+ * 빈 칸은 0. 숫자가 아니거나 음수면 null (화면이 저장을 막는다)
+ */
+export function toBaseQty({ packs = '', base = '' } = {}, packSize) {
+  const read = (text) => (text === '' || text === null || text === undefined ? 0 : Number(text))
+  const packCount = read(packs)
+  const baseCount = read(base)
+  if (!Number.isFinite(packCount) || !Number.isFinite(baseCount) || packCount < 0 || baseCount < 0) return null
+  const size = Number(packSize) > 0 ? Number(packSize) : 0
+  return Math.round((packCount * size + baseCount) * 1000) / 1000
+}
+
+/** 관리 단위 입력 칸 정리: 숫자와 소수점 하나, 소수 셋째 자리까지 (서버 DECIMAL(19,3)) */
+export function cleanDecimalInput(text) {
+  const only = String(text ?? '').replace(/[^\d.]/g, '')
+  const [whole, ...rest] = only.split('.')
+  return rest.length === 0 ? whole : `${whole}.${rest.join('').slice(0, 3)}`
+}
+
+/**
+ * 화면 일시 칸(datetime-local, step 1초) 값: 이 기기 시간대의 'YYYY-MM-DDTHH:mm:ss'.
+ * 초를 자르지 않는다 — 분으로 자르면 초기 재고를 넣고 같은 분에 실사 · 폐기할 때
+ * 기준점과 같은 시각(409) · 기준점 이전(400)으로 거절된다
+ */
+export function toLocalInputValue(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+/** 일시 칸 값 → 서버로 보낼 ISO 문자열 (UTC). 잘못된 값이면 null */
+export function localInputToIso(value) {
+  if (!value) return null
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? null : date.toISOString()
+}
+
+/** 장부 변동 글자: 부호를 붙인다 (+2,000ml / -18g) */
+export function signedQty(qtyDelta, unit) {
+  const number = Number(qtyDelta)
+  if (!Number.isFinite(number)) return ''
+  return `${number > 0 ? '+' : ''}${formatQty(number, unit)}`
+}
+
+/** 서버 시각(ISO) → '11월 30일 오후 4:50' (한국 시간). 올해가 아니면 '2025년 11월 24일 오전 6:00' */
+export function formatStockTime(iso, now = new Date()) {
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  const yearOf = (d) => d.toLocaleString('en-US', { timeZone: 'Asia/Seoul', year: 'numeric' })
+  return date.toLocaleString('ko-KR', {
+    timeZone: 'Asia/Seoul', ...(yearOf(date) === yearOf(now) ? {} : { year: 'numeric' }),
+    month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  })
+}
+
+/** 재고 계산 기준 글자: '11월 30일 오후 4:50 실사 기준' / '초기 재고 입력 전' */
+export function baseText(row) {
+  if (!row?.baseAt) return '초기 재고 입력 전'
+  return `${formatStockTime(row.baseAt)} ${COUNT_TYPE_LABEL[row.baseType] ?? ''} 기준`.replace(/\s+/g, ' ').trim()
+}

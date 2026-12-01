@@ -5,12 +5,14 @@
 
 import json
 from decimal import Decimal
+from pathlib import Path
 
 import httpx
 import pytest
 
 from app.clients.spring import SpringRejected
 from app.clients.spring_http import HttpSpringClient
+from app.models.coupon import CouponCondition
 from app.models.job import JobReport, ReportStatus
 from app.models.suggestion import SuggestionSave
 from app.security import INTERNAL_TOKEN_HEADER
@@ -39,6 +41,13 @@ VALIDATE_JSON = {
     "totalCost": None,
     "missingCosts": [3],
 }
+
+
+COUPON_CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "coupon-suggest"
+
+
+def coupon_example(name: str) -> dict:
+    return json.loads((COUPON_CONTRACTS / name).read_text(encoding="utf-8"))
 
 
 def client_with(handler) -> tuple[HttpSpringClient, list[httpx.Request]]:
@@ -103,6 +112,29 @@ def test_draft_is_sent_in_camel_case_with_decimal_as_string():
     assert seen[0].url.path == "/internal/ai-jobs/7/recipe-drafts/validate"
     assert sent["menuName"] == "딸기라떼"
     assert sent["lines"][0] == {"itemId": 1, "itemName": "딸기청", "quantity": "40", "unit": "G"}   # Spring 이 문자열 수량을 받는다
+
+
+def test_coupon_context_is_read_from_its_own_path():
+    body = coupon_example("context.response.json")
+    client, seen = client_with(answer(body=body))
+
+    context = client.get_coupon_context(7)
+
+    assert seen[0].method == "GET"
+    assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/coupon-context"
+    assert context.sales_period.received_days == 28 and len(context.sales_by_hour) == 24
+
+
+def test_coupon_condition_is_sent_as_contract_and_validation_is_read():
+    request = coupon_example("validate.request.json")
+    client, seen = client_with(answer(body=coupon_example("validate.invalid.response.json")))
+
+    validation = client.validate_coupon(7, CouponCondition.model_validate(request))
+
+    assert seen[0].method == "POST"
+    assert seen[0].url.path == "/internal/ai-jobs/7/coupon-conditions/validate"
+    assert json.loads(seen[0].content) == request          # 칸 이름 camelCase · 금액은 문자열("500")
+    assert validation.valid is False and validation.issues[0].code == "LOW_MARGIN"
 
 
 def test_report_body():

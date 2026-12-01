@@ -135,14 +135,6 @@ export const salesAnalytics = {
   comparisonDays: comparisonAmounts.map((amount, index) => ({ date: `2026-10-${String(index + 1).padStart(2, '0')}`, amount })),
 }
 
-export const costForecast = {
-  period: '11월 월말 추정', revenue: 12840000, estimatedCost: 3338400, operatingCost: 5620000,
-  reviews: [
-    { id: 'labor-1115', title: '11.15 출금 · 김○○', source: '우리은행 · 계좌이체', reason: '인건비인지 확인해 주세요', amount: 850000 },
-    { id: 'utility-1110', title: '11.10 출금 · 관리비', source: '우리은행 · 자동이체', reason: '직접 입력한 공과금과 중복일 수 있어요', amount: 120000 },
-  ],
-}
-
 export const promotionPerformance = [
   {
     id: 'latte-set', name: '비 오는 오후, 라떼와 휘낭시에', status: 'active', approvedAt: '2026-11-19',

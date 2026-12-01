@@ -37,6 +37,10 @@ class TimeRange(CamelModel):
         return self
 
 
+class CouponJobInput(CamelModel):
+    """쿠폰 제안(COUPON_SUGGEST) 작업 입력. 지금은 빈 객체 (계약 README). 재생성 입력은 구현-2-7 에서 더한다."""
+
+
 # ---------- Spring → Python: 쿠폰 조건을 만들 때 참고할 매장 정보 ----------
 
 
@@ -130,13 +134,13 @@ class CouponCondition(CamelModel):
     name: DraftName = Field(description="쿠폰 이름 (100자 이내)")
     goal: CouponGoal = Field(description="이 쿠폰의 목적. 운영 설정의 목표와 같은 값")
     menu_ids: list[Annotated[int, Field(gt=0)]] = Field(
-        min_length=1, description="적용 메뉴의 menuId 목록. 메뉴 목록에 있는 번호만 쓰고 같은 번호를 두 번 쓰지 않는다"
+        min_length=1, max_length=50, description="적용 메뉴의 menuId 목록. 메뉴 목록에 있는 번호만 쓰고 같은 번호를 두 번 쓰지 않는다"
     )
     discount_type: Literal["AMOUNT", "RATE"] = Field(description="AMOUNT 는 정액(원), RATE 는 정률(%)")
     discount_value: Decimal = Field(gt=0, description="AMOUNT 면 메뉴 1개당 할인액(원), RATE 면 할인율(1 ~ 99)")
     valid_from: date = Field(description="운영 시작일 YYYY-MM-DD")
     valid_to: date = Field(description="운영 종료일 YYYY-MM-DD (이 날까지 포함)")
-    time_ranges: list[TimeRange] = Field(default=[], description="쓸 수 있는 시간대. 하루 종일이면 빈 목록")
+    time_ranges: list[TimeRange] = Field(default=[], max_length=5, description="쓸 수 있는 시간대. 하루 종일이면 빈 목록")
     days_of_week: list[DayOfWeek] = Field(default=[], description="쓸 수 있는 요일 (MON ~ SUN). 매일이면 빈 목록")
     issue_qty: int = Field(ge=1, description="발행 수량")
     usage_limit_qty: int | None = Field(

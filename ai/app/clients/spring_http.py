@@ -1,7 +1,7 @@
 """Python → Spring 내부 API 의 HTTP 구현 (Spring AgentInternalController, PR #56).
 
 - 인증: X-Internal-Token 헤더 = INTERNAL_API_TOKEN (Spring app.internal.token 과 같은 값)
-- 요청 JSON 은 camelCase, 금액 · 수량 Decimal 은 문자열("200")로 보낸다 (contracts/recipe-draft/README.md: Spring 이 받음)
+- 요청 JSON 은 camelCase, 금액 · 수량 Decimal 은 문자열("200")로 보낸다 (contracts/recipe-draft · coupon-suggest README: Spring 이 받음)
 - 오류 구분
   - 400 · 404 · 409 → SpringRejected: 다시 보내도 같은 답 (요청 오류 · 없는 작업 · 끝난 작업 · 순서 역전)
   - 401 · 5xx · 연결 오류 · 시간 초과 → httpx 예외 그대로: 토큰 설정이나 일시 장애라 나중에 다시 시도한다
@@ -12,6 +12,7 @@ import httpx
 from pydantic import BaseModel
 
 from app.clients.spring import SpringRejected
+from app.models.coupon import CouponCondition, CouponContext, CouponValidation
 from app.models.job import JobReport
 from app.models.new_menu import MenuSuggestContext, TrendRequest, TrendResult
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
@@ -50,6 +51,14 @@ class HttpSpringClient:
     def validate_recipe(self, job_id: int, draft: RecipeDraft) -> RecipeValidation:
         response = self._send("POST", f"/internal/ai-jobs/{job_id}/recipe-drafts/validate", draft)
         return RecipeValidation.model_validate(response.json())
+
+    def get_coupon_context(self, job_id: int) -> CouponContext:
+        response = self._send("GET", f"/internal/ai-jobs/{job_id}/coupon-context")
+        return CouponContext.model_validate(response.json())
+
+    def validate_coupon(self, job_id: int, condition: CouponCondition) -> CouponValidation:
+        response = self._send("POST", f"/internal/ai-jobs/{job_id}/coupon-conditions/validate", condition)
+        return CouponValidation.model_validate(response.json())
 
     def save_suggestion(self, job_id: int, suggestion: SuggestionSave) -> SavedSuggestion:
         response = self._send("POST", f"/internal/ai-jobs/{job_id}/suggestions", suggestion)

@@ -27,6 +27,7 @@ import OnHoldPage from '@/features/agent/pages/OnHoldPage'
 import InventoryPage from '@/features/inventory/pages/InventoryPage'
 import ItemEditPage from '@/features/inventory/pages/ItemEditPage'
 import ItemDetailPage from '@/features/inventory/pages/ItemDetailPage'
+import ItemInitialStockPage from '@/features/inventory/pages/ItemInitialStockPage'
 import WeeklyCheckPushPage from '@/features/inventory/pages/WeeklyCheckPushPage'
 import AdjustPage from '@/features/inventory/pages/AdjustPage'
 import DiscardPage from '@/features/inventory/pages/DiscardPage'
@@ -56,6 +57,7 @@ import CostNewPage from '@/features/sales/pages/CostNewPage'
 import CostEditPage from '@/features/sales/pages/CostEditPage'
 import CostManagePage from '@/features/sales/pages/CostManagePage'
 import CostClassifyPage from '@/features/sales/pages/CostClassifyPage'
+import CostPayrollPage from '@/features/sales/pages/CostPayrollPage'
 import PromotionPerformancePage from '@/features/coupon/pages/PromotionPerformancePage'
 import SettingsPage from '@/features/store/pages/SettingsPage'
 import StoreInfoPage from '@/features/store/pages/StoreInfoPage'
@@ -99,6 +101,7 @@ export const ROUTES = [
   ['21 재고', '/inventory', InventoryPage, 'UF-10'],
   ['21-1 품목 등록·수정', '/inventory/items/:id/edit', ItemEditPage, 'UF-09'],
   ['22 품목 상세', '/inventory/items/:id', ItemDetailPage, 'UF-10'],
+  ['22-1 초기 재고 입력', '/inventory/items/:id/initial-stock', ItemInitialStockPage, 'UF-09'],
   ['23-0 주간 재고 정비 알림', '/notifications/weekly-check', WeeklyCheckPushPage, 'UF-11'],
   ['23 실사 등록', '/inventory/adjust', AdjustPage, 'UF-11'],
   ['23-1 폐기·손실 등록', '/inventory/adjust/discard', DiscardPage, 'UF-11'],
@@ -128,6 +131,7 @@ export const ROUTES = [
   ['43-2 거래 분류 확인', '/sales/costs/classify', CostClassifyPage, 'UF-18'],
   ['43-3 비용 관리', '/sales/costs/manage', CostManagePage, 'UF-18'],
   ['43-4 비용 수정', '/sales/costs/:expenseId/edit', CostEditPage, 'UF-18'],
+  ['43-5 급여 합계 나누기', '/sales/costs/:expenseId/payroll', CostPayrollPage, 'UF-18'],
   ['44 혜택 성과', '/sales/promotions', PromotionPerformancePage, 'UF-08'],
   ['51 설정', '/settings', SettingsPage, 'UF-02'],
   ['52 매장 정보', '/settings/store', StoreInfoPage, 'UF-02'],
