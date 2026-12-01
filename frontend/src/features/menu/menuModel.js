@@ -290,6 +290,23 @@ export function trendSummary(trends) {
   }
 }
 
+const seoulClock = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+
+/** 트렌드 조회 시각 → '11월 30일 10:00 조회' (한국 시간) */
+export function fetchedAtText(timestamp) {
+  if (!timestamp) return ''
+  const date = new Date(timestamp)
+  const [, month, day] = koreaToday(date).split('-').map(Number)
+  return `${month}월 ${day}일 ${seoulClock.format(date)} 조회`
+}
+
+/** 추천 판매가로 판 원가율 안내. 100원 단위 반올림으로 목표와 다를 때만 그 이유를 붙인다 */
+export function suggestedCostRateNote(detail) {
+  if (detail?.suggestedCostRate == null) return ''
+  const rate = Number(detail.suggestedCostRate)
+  return Number(detail.targetCostRate) === rate ? '' : '100원 단위로 반올림해서 목표와 조금 달라요'
+}
+
 /** 계절 판단에 쓴 날짜(YYYY-MM-DD) → 계절 이름 */
 export function seasonOf(date) {
   if (!date) return null

@@ -38,7 +38,7 @@ export default function RecipeEditor({ rows, onChange, delta = false }) {
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2">
               <label className="min-w-0 text-caption text-ink-sub">{delta ? '증감량' : '사용량'}{row.unit ? ` (${unitLabel(row.unit)})` : ''}
-                <input aria-label={'재료 ' + (index + 1) + ' 수량'} type="number" step="0.001" min={delta ? undefined : '0.001'} value={row.quantity} onChange={(event) => update(index, { quantity: event.target.value })} className={inputClass} />
+                <input aria-label={'재료 ' + (index + 1) + ' 수량'} type="number" step="0.001" min={delta ? undefined : '0.001'} value={row.quantity} onChange={(event) => update(index, { quantity: event.target.value, ...(row.draftUnit && row.itemId != null ? { note: '' } : {}) })} className={inputClass} />
               </label>
               <label className="min-w-0 text-caption text-ink-sub">쓰는 주문
                 <select aria-label={'재료 ' + (index + 1) + ' 주문 유형'} value={row.appliesTo ?? 'ALL'} onChange={(event) => update(index, { appliesTo: event.target.value })} className={inputClass}>

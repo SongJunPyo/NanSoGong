@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  aiFailureMessage, groupByTemperature, rowsFromSuggestion, seasonOf, suggestionDraft, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
+  aiFailureMessage, draftUnitNote, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
   sameRecipe, toMenuRequest, validateMenuDraft, validateRecipeRows,
 } from './menuModel.js'
 
@@ -152,24 +152,21 @@ test('트렌드 근거는 키워드마다 12주 전 · 최근 · 최고 상대 �
   assert.equal(seasonOf(null), null)
 })
 
-test('목표 원가율: 두 자리 이내 값은 부동소수 오차 없이 통과하고, 범위 · 자릿수 밖은 막는다', async () => {
-  const { targetCostRateError } = await import('./menuModel.js')
+test('목표 원가율: 두 자리 이내 값은 부동소수 오차 없이 통과하고, 범위 · 자릿수 밖은 막는다', () => {
   for (const ok of ['20.1', '20.15', '0.29', '0.01', '30', '100', '100.00', ' 25.5 ']) assert.equal(targetCostRateError(ok), '', ok)
   // 0.01 ~ 100 사이 두 자리 값 10,000개 모두 통과 (예전 검사식은 1,146개를 막았다)
   for (let cents = 1; cents <= 10000; cents += 1) assert.equal(targetCostRateError((cents / 100).toFixed(2)), '')
   for (const bad of ['', '0', '0.00', '-1', '100.01', '101', '20.123', '1e1', 'abc', '1000', null]) assert.notEqual(targetCostRateError(bad), '', String(bad))
 })
 
-test('신메뉴 추천 실패 문구는 레시피 초안 문구와 따로 쓴다', async () => {
-  const { newMenuFailureMessage } = await import('./menuModel.js')
+test('신메뉴 추천 실패 문구는 레시피 초안 문구와 따로 쓴다', () => {
   assert.match(newMenuFailureMessage('INSUFFICIENT_DATA'), /신메뉴/)
   assert.match(newMenuFailureMessage('GENERATION_FAILED'), /다시 추천받아/)
   assert.doesNotMatch(newMenuFailureMessage('GENERATION_FAILED'), /재료를 직접 입력/)
   assert.match(newMenuFailureMessage('UNKNOWN'), /신메뉴를 추천하지 못했어요/)
 })
 
-test('새 재료 줄은 AI 초안 수량 · 단위를 기억하고, 단위가 다른 품목을 고르면 안내를 남긴다', async () => {
-  const { draftUnitNote, rowsFromSuggestion } = await import('./menuModel.js')
+test('새 재료 줄은 AI 초안 수량 · 단위를 기억하고, 단위가 다른 품목을 고르면 안내를 남긴다', () => {
   const [found, fresh] = rowsFromSuggestion({ lines: [
     { itemId: 3, itemName: '우유', quantity: 200, unit: 'ML', ok: true, reason: null },
     { itemId: null, itemName: '연유', quantity: 1, unit: 'L', ok: true, reason: 'NEW_ITEM' },
@@ -181,8 +178,17 @@ test('새 재료 줄은 AI 초안 수량 · 단위를 기억하고, 단위가 �
   assert.equal(draftUnitNote(found, { unit: 'G' }), '')
 })
 
-test('트렌드 요약은 조회 시각을 함께 준다', async () => {
-  const { trendSummary } = await import('./menuModel.js')
+test('트렌드 요약은 조회 시각을 함께 준다', () => {
   assert.equal(trendSummary({ available: true, fetchedAt: '2026-11-30T01:00:00Z', results: [] }).fetchedAt, '2026-11-30T01:00:00Z')
   assert.equal(trendSummary({ available: true, results: [] }).fetchedAt, null)
+})
+
+test('트렌드 조회 시각은 한국 시간으로, 원가율 반올림 안내는 목표와 다를 때만', () => {
+  assert.equal(fetchedAtText('2026-11-30T01:00:00Z'), '11월 30일 10:00 조회')
+  assert.equal(fetchedAtText('2026-11-30T15:05:00Z'), '12월 1일 00:05 조회')
+  assert.equal(fetchedAtText(null), '')
+  assert.equal(suggestedCostRateNote({ suggestedCostRate: 30, targetCostRate: 30 }), '')
+  assert.equal(suggestedCostRateNote({ suggestedCostRate: '30.0', targetCostRate: '30.00' }), '')
+  assert.match(suggestedCostRateNote({ suggestedCostRate: 29.6, targetCostRate: 30 }), /반올림/)
+  assert.equal(suggestedCostRateNote({ suggestedCostRate: null, targetCostRate: 30 }), '')
 })
