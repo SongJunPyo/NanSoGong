@@ -178,6 +178,17 @@ public class Suggestion {
         status = SuggestionStatus.NEEDS_FIX;
     }
 
+    /**
+     * 사장님 결정을 반영한다 (#226). 검토 대기 · 보류 버전만 결정할 수 있다 (보류는 결정이 아니라 다시 결정할 수 있다, #192).
+     * 상태 · 최신 버전 확인은 부르는 쪽(ApprovalService)이 업무 키를 잠근 뒤 한다
+     */
+    public void decide(ApprovalDecision decision) {
+        if (status != SuggestionStatus.PENDING && status != SuggestionStatus.ON_HOLD) {
+            throw new IllegalStateException("검토 대기 · 보류 버전만 결정할 수 있습니다: " + status);
+        }
+        status = decision.suggestionStatus();
+    }
+
     /** 아직 결정 전인 버전이면 새 버전으로 대체됨 처리 (승인 · 반려 등 결정된 버전은 그대로 둔다) */
     public void supersedeIfUndecided() {
         if (status == SuggestionStatus.PENDING || status == SuggestionStatus.ON_HOLD || status == SuggestionStatus.NEEDS_FIX) {
