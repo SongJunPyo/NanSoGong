@@ -19,6 +19,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -31,7 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 라떼: 12-01 · 12-02 · 12-04 예측 (12-03 없음), 12-02 는 upper 없음, 11-30 · 12-05 는 범위 밖
  *       12-01 에는 다른 버전(other-v9) 예측도 있다
  * 아메리카노: 12-01 예측 / 요청하지 않은 메뉴(케이크): 12-01 예측 / 옆 가게 라떼: 12-01 예측
- * 설정 버전 = demo-seasonal-v1 (application.yml)
+ * 모두 data_as_of = AS_OF. 설정 버전 = demo-seasonal-v1 (application.yml)
  */
 @SpringBootTest
 @Import(TestcontainersConfig.class)
@@ -41,6 +43,7 @@ class AgentForecastServiceTest {
     static final String VERSION = "demo-seasonal-v1";
     static final LocalDate FROM = LocalDate.of(2026, 12, 1);
     static final LocalDate TO = LocalDate.of(2026, 12, 4);
+    static final Instant AS_OF = Instant.parse("2026-11-30T20:00:00Z");
 
     @Autowired AgentForecastService agentForecastService;
     @Autowired MemberRepository memberRepository;
@@ -59,31 +62,40 @@ class AgentForecastServiceTest {
         cakeId = menu(storeId, "케이크");
         otherMenuId = menu(otherStoreId, "옆 가게 라떼");
 
-        forecast(latteId, "2026-11-30", "30.00", "40.00", VERSION);
-        forecast(latteId, "2026-12-01", "40.00", "50.00", VERSION);
-        forecast(latteId, "2026-12-01", "99.00", "120.00", "other-v9");
-        forecast(latteId, "2026-12-02", "35.50", null, VERSION);
-        forecast(latteId, "2026-12-04", "0.00", "3.00", VERSION);
-        forecast(latteId, "2026-12-05", "45.00", "55.00", VERSION);
-        forecast(americanoId, "2026-12-01", "20.00", "25.00", VERSION);
-        forecast(cakeId, "2026-12-01", "5.00", "8.00", VERSION);
-        forecast(otherMenuId, "2026-12-01", "70.00", "80.00", VERSION);
+        forecast(latteId, "2026-11-30", "30.00", "40.00", VERSION, AS_OF);
+        forecast(latteId, "2026-12-01", "40.00", "50.00", VERSION, AS_OF);
+        forecast(latteId, "2026-12-01", "99.00", "120.00", "other-v9", AS_OF);
+        forecast(latteId, "2026-12-02", "35.50", null, VERSION, AS_OF);
+        forecast(latteId, "2026-12-04", "0.00", "3.00", VERSION, AS_OF);
+        forecast(latteId, "2026-12-05", "45.00", "55.00", VERSION, AS_OF);
+        forecast(americanoId, "2026-12-01", "20.00", "25.00", VERSION, AS_OF);
+        forecast(cakeId, "2026-12-01", "5.00", "8.00", VERSION, AS_OF);
+        forecast(otherMenuId, "2026-12-01", "70.00", "80.00", VERSION, AS_OF);
     }
 
     @Test
     void 설정한_버전의_요청_메뉴_예측만_메뉴_날짜_순으로_준다() {
         List<DailyForecast> result = agentForecastService.dailyForecasts(storeId, List.of(americanoId, latteId, otherMenuId), FROM, TO);
 
-        assertThat(result).usingRecursiveFieldByFieldElementComparator(RecursiveComparisonConfiguration.builder()
-                        .withComparatorForType(BigDecimal::compareTo, BigDecimal.class).build())
-                .containsExactly(
-                // 12-03 은 예측이 없어 빠진다 (0으로 채우지 않는다). 12-02 는 upper 가 비어 null
-                row(latteId, "2026-12-01", "40.00", "50.00"),
-                row(latteId, "2026-12-02", "35.50", null),
-                row(latteId, "2026-12-04", "0.00", "3.00"),
-                row(americanoId, "2026-12-01", "20.00", "25.00"));
+        // 12-03 은 예측이 없어 빠진다 (0으로 채우지 않는다). 12-02 는 upper 가 비어 null
+        assertSame(result,
+                row(latteId, "2026-12-01", "40.00", "50.00", AS_OF),
+                row(latteId, "2026-12-02", "35.50", null, AS_OF),
+                row(latteId, "2026-12-04", "0.00", "3.00", AS_OF),
+                row(americanoId, "2026-12-01", "20.00", "25.00", AS_OF));
         // 순서 보장 확인: 라떼가 아메리카노보다 먼저 만들어져 번호가 작다
         assertThat(latteId).isLessThan(americanoId);
+    }
+
+    @Test
+    void 같은_날_예측이_여러_번_쌓이면_data_as_of_가_가장_늦은_것만_준다() {
+        Instant later = AS_OF.plusSeconds(86_400);
+        forecast(latteId, "2026-12-01", "42.00", "52.00", VERSION, later);
+        forecast(latteId, "2026-12-01", "38.00", "48.00", VERSION, AS_OF.minusSeconds(86_400));
+        forecast(latteId, "2026-12-01", "77.00", "88.00", "other-v9", later.plusSeconds(3_600));   // 다른 버전이 더 늦어도 영향 없음
+
+        assertSame(agentForecastService.dailyForecasts(storeId, List.of(latteId), FROM, FROM),
+                row(latteId, "2026-12-01", "42.00", "52.00", later));
     }
 
     @Test
@@ -92,15 +104,23 @@ class AgentForecastServiceTest {
         assertThat(agentForecastService.dailyForecasts(storeId, List.of(latteId), LocalDate.of(2027, 1, 1), LocalDate.of(2027, 1, 7))).isEmpty();
     }
 
-    private DailyForecast row(Long menuId, String date, String predicted, String upper) {
-        return new DailyForecast(menuId, LocalDate.parse(date), new BigDecimal(predicted),
-                upper == null ? null : new BigDecimal(upper), VERSION, null);
+    // 수량은 equals 대신 compareTo 로 비교한다 (backend.md 돈 · 수량)
+    private static void assertSame(List<DailyForecast> actual, DailyForecast... expected) {
+        assertThat(actual).usingRecursiveFieldByFieldElementComparator(RecursiveComparisonConfiguration.builder()
+                        .withComparatorForType(BigDecimal::compareTo, BigDecimal.class).build())
+                .containsExactly(expected);
     }
 
-    private void forecast(Long menuId, String date, String predicted, String upper, String version) {
-        jdbc.update("INSERT INTO demand_forecast (store_id, menu_id, target_date, predicted_qty, upper_qty, model_version) "
-                        + "SELECT store_id, ?, ?, ?, ?, ? FROM menu WHERE menu_id = ?",
-                menuId, LocalDate.parse(date), new BigDecimal(predicted), upper == null ? null : new BigDecimal(upper), version, menuId);
+    private DailyForecast row(Long menuId, String date, String predicted, String upper, Instant dataAsOf) {
+        return new DailyForecast(menuId, LocalDate.parse(date), new BigDecimal(predicted),
+                upper == null ? null : new BigDecimal(upper), VERSION, dataAsOf);
+    }
+
+    private void forecast(Long menuId, String date, String predicted, String upper, String version, Instant dataAsOf) {
+        jdbc.update("INSERT INTO demand_forecast (store_id, menu_id, target_date, predicted_qty, upper_qty, model_version, data_as_of) "
+                        + "SELECT store_id, ?, ?, ?, ?, ?, ? FROM menu WHERE menu_id = ?",
+                menuId, LocalDate.parse(date), new BigDecimal(predicted), upper == null ? null : new BigDecimal(upper), version,
+                Timestamp.from(dataAsOf), menuId);
     }
 
     private Long newStore() {

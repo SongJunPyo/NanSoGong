@@ -33,13 +33,9 @@ public class AgentForecastService {
         if (menuIds.isEmpty()) {
             return List.of();
         }
-        // data_as_of 칸은 #100 에서 추가한다. 그 전에는 UNIQUE (menu_id, target_date, model_version) 라 (메뉴, 날짜)마다 한 줄이고 dataAsOf 는 null
-        return demandForecastRepository
-                .findByStoreIdAndModelVersionAndMenuIdInAndTargetDateBetweenOrderByMenuIdAscTargetDateAsc(
-                        storeId, props.forecast().modelVersion(), menuIds, from, to)
-                .stream()
+        return demandForecastRepository.findLatest(storeId, props.forecast().modelVersion(), menuIds, from, to).stream()
                 .map(f -> new DailyForecast(f.getMenuId(), f.getTargetDate(), f.getPredictedQty(), f.getUpperQty(),
-                        f.getModelVersion(), null))
+                        f.getModelVersion(), f.getDataAsOf()))
                 .toList();
     }
 }
