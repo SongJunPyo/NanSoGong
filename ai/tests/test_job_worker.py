@@ -7,7 +7,7 @@ from app.jobs.handlers import JobStart, NewMenuSuggestHandler, RecipeDraftHandle
 from app.jobs.worker import LEASE, MAX_ATTEMPTS, Worker
 from app.models.job import JobAccept, JobErrorCode, JobStatus, JobType, ReportStatus
 from tests.conftest import expire_lease
-from tests.fakes import BAD_DRAFT, CONTEXT, GOOD_DRAFT, INVALID, VALID, FakeSpring, FakeWriter
+from tests.fakes import BAD_DRAFT, CONTEXT, GOOD_DRAFT, INVALID, NEW_MENU_DRAFT, VALID, FakeSpring, FakeWriter
 from tests.test_new_menu_graph import ENOUGH_CONTEXT
 
 
@@ -80,7 +80,7 @@ def run_new_menu_job(registry, checkpointer, spring, writer):
 
 def test_new_menu_job_saves_suggestion(registry, checkpointer):
     spring = FakeSpring([VALID], context=ENOUGH_CONTEXT)
-    writer = FakeWriter([GOOD_DRAFT])
+    writer = FakeWriter([NEW_MENU_DRAFT])
 
     job = run_new_menu_job(registry, checkpointer, spring, writer)
 

@@ -3,7 +3,7 @@
 from decimal import Decimal
 
 from app.models.job import JobReport
-from app.models.new_menu import MenuSuggestContext
+from app.models.new_menu import MenuSuggestContext, NewMenuDraft
 from app.models.recipe import (
     ContextItem,
     ContextMenu,
@@ -30,6 +30,11 @@ GOOD_DRAFT = RecipeDraft(
         RecipeLineDraft(item_id=2, item_name="우유", quantity=Decimal("200"), unit="ML"),
     ],
     description="딸기청과 우유로 만드는 기본 딸기라떼",
+)
+
+# 신메뉴 후보: 레시피 초안 + 분류 · 추천 이유 · 검색어 (분류 "커피" 는 CONTEXT 에 없어 정리 단계에서 비워진다)
+NEW_MENU_DRAFT = NewMenuDraft(
+    **GOOD_DRAFT.model_dump(), category="커피", reason="우유를 쓰는 메뉴가 잘 팔려요", keywords=["딸기라떼"]
 )
 
 BAD_DRAFT = RecipeDraft(
@@ -101,11 +106,13 @@ class FakeWriter:
 
     def __init__(self, drafts: list[RecipeDraft | Exception]):
         self._drafts = list(drafts)
+        self.previouses: list[RecipeDraft | None] = []      # 수정 요청과 함께 받은 이전 초안
         self.feedbacks: list[RecipeValidation | None] = []
         self.focuses: list[str | None] = []
         self.todays: list = []
 
     def write(self, menu_name, context, previous=None, validation=None, focus=None, today=None) -> RecipeDraft:
+        self.previouses.append(previous)
         self.feedbacks.append(validation)
         self.focuses.append(focus)
         self.todays.append(today)

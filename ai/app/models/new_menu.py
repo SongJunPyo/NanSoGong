@@ -8,11 +8,12 @@
 """
 
 from datetime import date
+from typing import Annotated
 
-from pydantic import Field
+from pydantic import Field, StringConstraints
 
 from app.models.base import CamelModel
-from app.models.recipe import ContextMenu, RecipeContext
+from app.models.recipe import ContextMenu, RecipeContext, RecipeDraft
 
 
 class SuggestMenu(ContextMenu):
@@ -47,3 +48,22 @@ class MenuSuggestContext(RecipeContext):
     sales: SalesSummary | None = None           # 받은 날이 하나도 없으면 null
     # 부족한 자료 코드: SALES_NOT_RECEIVED · SALES_PARTIAL · MISSING_UNIT_COST · STOCK_NOT_PROVIDED
     data_gaps: list[str] = []
+
+
+class NewMenuDraft(RecipeDraft):
+    """LLM 이 만드는 신메뉴 후보 (구조화 출력 스키마). 레시피 초안에 분류 · 추천 이유 · 검색어를 더한 모양.
+
+    제안 payload 로 그대로 저장된다 (contracts/new-menu/suggestion.request.json). 가격 · 원가 칸은 일부러 없다.
+    분류 · 검색어는 받은 뒤 코드가 한 번 더 정리한다 (graphs/recipe.py tidy_candidate).
+    """
+
+    category: str | None = Field(
+        default=None, description="이미 있는 메뉴의 분류 중 이 메뉴에 맞는 것을 그대로 적는다. 맞는 분류가 없으면 null"
+    )
+    # 비어 있으면 형식 오류(GENERATION_FAILED). 길이는 막지 않고 받은 뒤 자른다 (JSONB 에만 저장돼 DB 칸 제한이 없다)
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] = Field(
+        description="이 메뉴를 추천하는 이유 한두 문장"
+    )
+    keywords: list[str] = Field(
+        default=[], description="사람들이 이 메뉴를 찾을 때 쓸 검색어 1~5개 (메뉴 이름, 비슷한 메뉴 이름)"
+    )
