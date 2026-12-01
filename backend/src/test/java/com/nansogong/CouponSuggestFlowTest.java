@@ -202,6 +202,18 @@ class CouponSuggestFlowTest {
     }
 
     @Test
+    void 사전점검_할인할_여유가_있는_메뉴가_없으면_NO_DISCOUNTABLE_MENU() throws Exception {
+        // 라떼 판매가를 원가(950) 아래로 → 할인 상한 0. 크로플은 원가 모름, 아메리카노는 제외 메뉴 → 할인할 수 있는 메뉴가 없다
+        Menu latte = menus.findById(latteId).orElseThrow();
+        latte.update("카페라떼", "커피", new BigDecimal("900"), null);
+        menus.save(latte);
+        call(get(url("/coupon-context")))
+                .andExpect(jsonPath("$.menus[0].maxUnitDiscount").value(0))
+                .andExpect(jsonPath("$.precheck.ok").value(false))
+                .andExpect(jsonPath("$.precheck.issues[*].code").value(contains("NO_DISCOUNTABLE_MENU")));
+    }
+
+    @Test
     void 검증_통과_계산값() throws Exception {
         LocalDate from = today.plusDays(1);
         call(post(url("/coupon-conditions/validate")), condition(Map.of("menuIds", List.of(latteId), "discountValue", "500",
