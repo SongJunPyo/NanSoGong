@@ -144,6 +144,12 @@ POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통�
 - `approval` 은 결정마다 한 행이다 (보류 뒤 승인이면 두 행). 승인일 때만 `approved_scope` 에 그 버전의 `payload` 사본을 둔다. Java: `Approval` · `ApprovalDecision` (#226)
 - `execution` Java: `Execution` · `ExecutionOperation` · `ExecutionStatus` (`WAITING_AUTH` · `CHECKING` 포함). 쿠폰 POS 등록의 `idempotency_key` 는 `COUPON_CREATE:{업무 키}` 다 (승인한 업무당 하나, #226).
 
+### 쿠폰 사용 장부
+
+- `coupon_redemption`은 기존 표를 읽기만 한다. `integration_id` · `external_event_id` 유일 키는 재전송 기준이고, `original_coupon_redemption_id`는 취소/환불의 원 사용 기록이다. 의미와 집계는 [쿠폰 업무 규칙](domain.md#쿠폰)을 따른다.
+- nullable인 coupon_id(쿠폰 매칭 전) · sales_order_id(주문 연결 미확보) · order_amount를 0이나 임의의 참조로 채우지 않는다. 쿠폰의 매장 · POS 연동 · POS 코드와 기록의 범위를 함께 확인한다.
+- 현재 사용 장부에는 수집 완료 범위나 실제/데모를 보증하는 칸 계약이 없다. 일반 판매의 동기화 시각을 쿠폰 장부의 완료 시각으로 사용하지 않는다. 스키마·기존 마이그레이션은 변경하지 않는다.
+
 ## AI 작업 기록 (`ai_job`)
 
 AI 작업의 **기준 기록**은 Spring 업무 DB의 `ai_job` 표다. 칸은 [표 설계 설명](../pjt_source/store-agent-db-desc.md#ai_job)에 있다.
