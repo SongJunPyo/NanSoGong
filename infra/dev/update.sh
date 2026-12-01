@@ -9,6 +9,7 @@
 #
 # AI 서비스(ai-api)는 ECR nansogong-ai 에 이미지가 생긴 뒤부터 함께 띄운다
 #   (이미지가 아직 없어도 서버 · 화면 배포는 실패하지 않는다)
+# AI 워커(ai-worker)는 거기에 더해 비밀 AI_DB_PASSWORD 가 있을 때 띄운다. 워커가 실패해도 서버 · 화면은 그대로 돈다
 #
 # 하는 일
 #   1) git pull: docker-compose*.yml · 목업(mock/mappings) 변경을 받는다
@@ -71,23 +72,62 @@ if grep -q '^AI_TAG=' "$TAGS_FILE"; then
   SERVICES+=(ai-api)
   PROFILES=ai
 fi
-export COMPOSE_PROFILES="$PROFILES"
+
+SECRET=$(aws secretsmanager get-secret-value --region "$REGION" --secret-id nansogong/dev --query SecretString --output text)
+
+# AI 워커는 AI 이미지 + 비밀 AI_DB_PASSWORD 가 모두 있을 때만 켠다 (ai-worker 프로필: ai-db-init → ai-migrate → ai-worker)
+#   작업 저장소는 서버와 같은 온프레미스 DB 의 ai 스키마. 주소는 DB_URL(jdbc:postgresql://<주소>:<포트>/<DB>[?옵션])에서 뽑는다
+WORKER=""
+AI_DB_ENV=""
+AI_DB_PASSWORD=$(jq -r '.AI_DB_PASSWORD // empty' <<< "$SECRET")
+if [ "$PROFILES" = ai ] && [ -n "$AI_DB_PASSWORD" ]; then
+  WORKER=yes
+  DB_URL=$(jq -r '.DB_URL // empty' <<< "$SECRET")
+  HOSTPORT_DB=${DB_URL#jdbc:postgresql://}; HOSTPORT_DB=${HOSTPORT_DB%%\?*}
+  AI_DB_HOST=${HOSTPORT_DB%%:*}
+  AI_DB_PORT=${HOSTPORT_DB#*:}; AI_DB_PORT=${AI_DB_PORT%%/*}
+  AI_DB_NAME=${HOSTPORT_DB#*/}
+  AI_DB_USER=$(jq -r '.AI_DB_USER // "ai_app"' <<< "$SECRET")
+  AI_DB_ENV=$(printf 'AI_DB_HOST=%s\nAI_DB_PORT=%s\nAI_DB_NAME=%s\nAI_DB_USER=%s\nAI_DATABASE_URL=postgresql://%s:%s@%s:%s/%s' \
+    "$AI_DB_HOST" "$AI_DB_PORT" "$AI_DB_NAME" "$AI_DB_USER" \
+    "$AI_DB_USER" "$AI_DB_PASSWORD" "$AI_DB_HOST" "$AI_DB_PORT" "$AI_DB_NAME")
+elif [ "$PROFILES" = ai ]; then
+  echo "ℹ️ 비밀 nansogong/dev 에 AI_DB_PASSWORD 가 없어서 AI 워커는 띄우지 않습니다 (infra/secrets/README.md)"
+fi
 
 {
-  aws secretsmanager get-secret-value --region "$REGION" --secret-id nansogong/dev \
-      --query SecretString --output text | jq -r 'to_entries[] | "\(.key)=\(.value)"'
+  jq -r 'to_entries[] | "\(.key)=\(.value)"' <<< "$SECRET"
+  if [ -n "$AI_DB_ENV" ]; then echo "$AI_DB_ENV"; fi     # 비밀 다음에 쓴다 → 같은 키가 있으면 이 값이 이긴다
   echo "ECR_REGISTRY=$REGISTRY"
-  echo "COMPOSE_PROFILES=$PROFILES"     # EC2 에서 손으로 docker compose ps · logs 를 칠 때도 같은 구성이 보이게
+  # EC2 에서 손으로 docker compose ps · logs 를 칠 때도 같은 구성이 보이게
+  if [ -n "$WORKER" ]; then echo "COMPOSE_PROFILES=ai,ai-worker"; else echo "COMPOSE_PROFILES=$PROFILES"; fi
   cat "$TAGS_FILE"
 } > .env.tmp
 chmod 600 .env.tmp && mv .env.tmp .env
 
 # 3) 이미지 받기 → 다시 띄우기 (바뀐 컨테이너만 교체된다)
+#    서버 · 화면 · AI API 를 먼저 띄운다. 꺼진 프로필(ai-worker)의 컨테이너는 --remove-orphans 가 지우지 않는다
 aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "$REGISTRY" > /dev/null
+export COMPOSE_PROFILES="$PROFILES"
 "${COMPOSE[@]}" pull --quiet "${SERVICES[@]}"
 "${COMPOSE[@]}" up -d --no-build --remove-orphans
 "${COMPOSE[@]}" restart prometheus > /dev/null     # git 으로 바뀐 수집 설정을 다시 읽는다
+
+# 4) AI 워커: 실패해도 서버 · 화면은 그대로 둔다 (Python 장애가 일반 업무를 막지 않는다)
+#    AI 이미지를 배포할 때(update.sh ai <태그>)만 워커 실패를 배포 실패로 알린다
+WORKER_FAILED=""
+if [ -n "$WORKER" ]; then
+  export COMPOSE_PROFILES=ai,ai-worker
+  if ! { "${COMPOSE[@]}" pull --quiet ai-db-init ai-migrate ai-worker \
+         && "${COMPOSE[@]}" up -d --no-build ai-worker; }; then
+    WORKER_FAILED=yes
+    echo "🚨 AI 워커를 띄우지 못했습니다. 원인: docker compose logs ai-db-init ai-migrate ai-worker (CloudWatch /nansogong/dev 의 ai-setup · ai-worker 스트림)"
+  fi
+fi
 docker image prune -f > /dev/null
 
 "${COMPOSE[@]}" ps
+if [ -n "$WORKER_FAILED" ] && [ "${1:-}" = ai ]; then
+  exit 1
+fi
 echo "✅ dev 갱신 완료 ($(tr '\n' ' ' < "$TAGS_FILE"))"

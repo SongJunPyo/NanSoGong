@@ -33,6 +33,11 @@ WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'ai_user') \gexec
 
 SELECT format('ALTER ROLE %I WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD %L', :'ai_user', :'ai_password') \gexec
 
+-- 슈퍼유저가 아닌 관리자(RDS 마스터 계정 등)는 계정을 만들 수 있어도 그 계정을 스키마 소유자로 지정하려면 SET 권한이 있어야 한다
+--   PostgreSQL 16 이상: 계정을 만든 관리자는 ADMIN 권한을 받으므로 자기 자신에게 멤버십을 줄 수 있다. 슈퍼유저 · 이미 멤버면 건너뛴다
+SELECT format('GRANT %I TO CURRENT_USER', :'ai_user')
+WHERE NOT pg_has_role(current_user, :'ai_user', 'SET') \gexec
+
 SELECT format('CREATE SCHEMA IF NOT EXISTS ai AUTHORIZATION %I', :'ai_user') \gexec
 SELECT format('ALTER SCHEMA ai OWNER TO %I', :'ai_user') \gexec
 

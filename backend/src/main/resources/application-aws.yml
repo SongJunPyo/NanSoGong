@@ -46,15 +46,15 @@ app:
     access-key: ${SENS_ACCESS_KEY:}
     secret-key: ${SENS_SECRET_KEY:}
     from: ${SENS_FROM:}
-  # 🤖 Python AI 워커 → Spring 내부 API(/internal/**) 토큰. 워커를 배포하기 전이라 비어 있어도 서버는 뜬다 (/internal/** 만 401)
-  #    워커를 AWS 에 배포할 때 Secrets Manager 에 넣고, 그때 기본값(:)을 빼서 빠지면 서버가 뜨지 않게 바꾼다
+  # 🤖 Python AI 워커 → Spring 내부 API(/internal/**) 토큰. 비밀 nansogong/prod 에서 온다. 없으면 서버가 뜨지 않는다
   internal:
-    token: ${INTERNAL_API_TOKEN:}
-  # 🧠 Spring → Python AI 서비스 호출. 이 파일은 prod(aws, prod)만 읽고 prod 에는 아직 ai-api 가 없어서 주소 · 토큰 모두 기본값을 비운다
-  #    비어 있으면 서버는 뜨고 AI 작업 요청만 "AI 서비스 미설정" 503. 워커를 AWS 에 배포할 때 기본값(:)을 빼서 빠지면 서버가 뜨지 않게 바꾼다
+    token: ${INTERNAL_API_TOKEN}
+  # 🧠 Spring → Python AI 서비스 호출. 이 파일은 prod(aws, prod)만 읽는다
+  #    주소는 배포 스크립트(infra/codedeploy/scripts/start.sh)가 같은 서버의 컨테이너 주소로 넣고, 토큰은 비밀 nansogong/prod 에서 온다
+  #    둘 중 하나라도 없으면 서버가 뜨지 않는다 (배포 실패 → 자동 롤백)
   ai-service:
-    base-url: ${AI_SERVICE_URL:}
-    token: ${AI_SERVICE_TOKEN:}
+    base-url: ${AI_SERVICE_URL}
+    token: ${AI_SERVICE_TOKEN}
     forecast-read-timeout: 30s
   crypto:
     credential-key: ${CREDENTIAL_ENCRYPTION_KEY}

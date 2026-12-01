@@ -32,7 +32,7 @@
 > 💡 **개발 환경은 이미지가 아니라 이 저장소로 공유합니다.**
 > PostgreSQL · Redis 버전은 `docker-compose.yml`, Java 버전은 `backend/build.gradle`(toolchain), Gradle 버전은 `backend/gradlew`,
 > Node 버전은 `.nvmrc`, npm 패키지 버전은 `frontend/package-lock.json` 이 고정합니다.
-> AWS ECR 에는 **배포용 이미지**(서버 · dev 화면 · dev AI 서비스, arm64)만 Actions 가 올립니다.
+> AWS ECR 에는 **배포용 이미지**(서버 · dev 화면 · AI 서비스, arm64)만 Actions 가 올립니다.
 
 ## 규칙 · 설계 · 진행 상황
 
@@ -289,8 +289,9 @@ git switch -c <내 이름> && git push -u origin <내 이름>
 
 | 워크플로 | PR | `dev` 머지 | `main` 머지 |
 |---|---|---|---|
-| `backend.yml` | 테스트 | 테스트 → arm64 이미지 빌드 → ECR → dev EC2 갱신 (SSM) | 테스트 → (같은 이미지 재사용) → 승인 → CodeDeploy 로 prod ASG 한 대씩 교체 |
+| `backend.yml` | 테스트 | 테스트 → arm64 이미지 빌드 → ECR → dev EC2 갱신 (SSM) | 테스트 → (같은 이미지 재사용) → 승인 → CodeDeploy 로 prod ASG 한 대씩 교체 (서버 · AI 이미지 짝으로) |
 | `frontend.yml` | lint + build | nginx 화면 이미지 빌드 → ECR → dev EC2 갱신 (SSM) | build → 승인 → prod S3 · CloudFront |
+| `ai.yml` | pytest | pytest → arm64 이미지 빌드 → ECR → dev EC2 갱신 (AI API · 워커) | pytest → (같은 이미지 재사용) → 승인 → CodeDeploy 로 prod ASG 한 대씩 교체 (서버 · AI 이미지 짝으로) |
 
 AWS 키는 저장하지 않습니다. Actions 가 OIDC 로 역할을 잠깐 빌려 씁니다 (역할은 CloudFormation 스택이 만든다: [`infra/README.md`](infra/README.md)).
 

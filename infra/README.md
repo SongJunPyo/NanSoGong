@@ -2,7 +2,7 @@
 
 | | dev (작게) | prod |
 |---|---|---|
-| 구성 | EC2 t4g.medium **1대**에서 docker compose (화면 nginx · 서버 · Redis · 목업 · AI 서비스 · Prometheus · Grafana) + DB 는 팀 공용 온프레미스 PostgreSQL 17 | CloudFront · S3 · ALB · WAF · ASG(Graviton 2대) · RDS Multi-AZ · ElastiCache 2노드 · NAT 2개 · KMS 키 |
+| 구성 | EC2 t4g.medium **1대**에서 docker compose (화면 nginx · 서버 · Redis · 목업 · AI API · AI 워커 · Prometheus · Grafana) + DB 는 팀 공용 온프레미스 PostgreSQL 17 | CloudFront · S3 · ALB · WAF · ASG(Graviton 2대, 서버마다 Spring · AI API · AI 워커 컨테이너) · RDS Multi-AZ · ElastiCache 2노드 · NAT 2개 · KMS 키 |
 | 템플릿 (스택) | `cloudformation/dev.yml` (`nansogong-dev`) | `cloudformation/prod.yml` (`nansogong-prod`, 스택 하나) |
 | 배포 시점 | `dev` 머지 | `main` 머지 + 승인 |
 | 배포 방식 | Actions → SSM Run Command → `dev/update.sh` (ECR 이미지로 compose 갱신) | Actions → CodeDeploy (`codedeploy/appspec.yml`, 한 대씩 교체 · 실패 시 자동 롤백) |
@@ -24,11 +24,11 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 | `cloudformation/prod.yml` | prod 전체를 스택 하나로. ① 네트워크: VPC, public · private · data 서브넷 (각 2개 가용 영역), NAT 2개, 보안 그룹 (CloudFront → ALB → 서버 → RDS · Redis) ② 데이터: RDS PostgreSQL 17 Multi-AZ (timezone=Asia/Seoul), ElastiCache Redis 7.1 2노드(TLS), DB 비밀번호 자동 생성 ③ 앱: ALB(HTTPS) · WAF · ASG(t4g, arm64) · CodeDeploy · S3(화면 · 배포 묶음) · CloudFront · Route 53 · CloudWatch 알람, 배포 역할 `nansogong-deploy-prod` |
 | `cloudformation/dev.yml` | dev EC2 1대 (Docker · compose 설치, 고정 IP, SSM 접속, ECR · `nansogong/dev` 읽기 권한), 배포 역할 `nansogong-deploy-dev` |
 | `secrets/` | 서버 비밀값(API 키 · JWT 등)을 콘솔에서 넣는 방법과 붙여넣을 JSON 틀 (`secrets/README.md`) |
-| `codedeploy/` | prod 배포 설명서(`appspec.yml`)와 단계별 스크립트 (끄기 → 이미지 받기 → 비밀값으로 실행 → 헬스체크) |
+| `codedeploy/` | prod 배포 설명서(`appspec.yml`)와 단계별 스크립트 (끄기 → 이미지 받기 → 비밀값으로 실행 → 헬스체크). `deploy-prod.sh` 는 Actions 가 서버 · AI 이미지를 짝으로 묶어 배포를 시작하는 스크립트 |
 | `dev/update.sh` | dev EC2 에서 최신 설정 · 이미지로 compose 다시 띄우기 |
 | `dev/run-remote.sh` | Actions 가 dev EC2 의 `update.sh` 를 SSM 으로 원격 실행 |
 | `demo-data/` | 발표용 데모 데이터 SQL 과 넣기 스크립트 (`demo-data/README.md`) |
-| `ai-db/init.sh` | AI 작업 저장소(Postgres `ai` 스키마)와 Python 전용 계정 만들기. 지금은 내 PC(`local`)만 (`docs/rules/db.md` AI 작업 저장소) |
+| `ai-db/init.sh` | AI 작업 저장소(Postgres `ai` 스키마)와 Python 전용 계정 만들기. 내 PC `local`, prod `aws`(배포 때 `start.sh` 가 실행). dev 는 compose 의 `ai-db-init` (`docs/rules/db.md` AI 작업 저장소) |
 
 ### GitHub Actions 역할 (스택이 만든다)
 
@@ -83,12 +83,15 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
    이미지가 이미 있으면 EC2 에서 바로 `bash /opt/nansogong/infra/dev/update.sh`
    AI 서비스(FastAPI)는 `ai` 워크플로를 같은 방법으로 실행하면 함께 뜬다. 이미지가 없으면 건너뛰므로 서버 · 화면 배포에는 영향이 없다
    (확인: EC2 에서 `cd /opt/nansogong && docker compose -f docker-compose.yml -f docker-compose.dev.yml exec app wget -qO- http://ai-api:8000/health`)
+   AI 워커는 비밀 `nansogong/dev` 에 `AI_SERVICE_TOKEN` · `INTERNAL_API_TOKEN` · `AI_DB_PASSWORD` 를 넣으면 다음 `update.sh` 부터 함께 뜬다. 온프레미스 DB 에 `ai` 스키마 · `ai_app` 계정을 자동으로 만든다 (`DB_USER` 에 `CREATEROLE` 권한 필요)
+   워커가 실패해도 서버 · 화면은 그대로 돈다. 확인: `docker compose -f docker-compose.yml -f docker-compose.dev.yml ps ai-worker`, 실패 이유: 같은 명령의 `logs ai-db-init ai-migrate ai-worker`
 6. 스택 출력 `Url`(`http://<고정 IP>`) 에서 화면, `http://<고정 IP>/api/ping` 에서 연결 확인. 이후 `dev` 머지마다 자동 갱신
 7. 데모 데이터: dev 는 팀 공용 온프레미스 DB 라 `load.sh` 를 쓰지 않는다 ([`demo-data/README.md`](demo-data/README.md))
 
 ## prod 만들기 (약 1~2시간)
 
 1. 비밀값 `nansogong/prod`: [`secrets/README.md`](secrets/README.md) 대로 (`secrets/prod.example.json`). DB · Redis 값은 넣지 않는다
+   - AI 키 `AI_SERVICE_TOKEN` · `INTERNAL_API_TOKEN` · `AI_DB_PASSWORD` 가 없으면 서버가 뜨지 않아 배포가 실패한다. RDS 의 `ai` 스키마 · `ai_app` 계정은 배포 때 자동으로 만든다
 2. 스택 `nansogong-prod` (`prod.yml`, 40~50분: RDS Multi-AZ 20~30분 + CloudFront 10~20분)
    - 입력: `Environment=prod`, `DomainName=<도메인>`, `ApiDomainName=api.<도메인>`, `HostedZoneId`(드롭다운), `AlbCertificateArn=<서울 인증서>`, `CloudFrontCertificateArn=<버지니아 인증서>`, `AlarmEmail=<메일>`. 나머지는 기본값
    - 만들기 전 확인: VPC > 관리형 접두사 목록에서 `com.amazonaws.global.cloudfront.origin-facing` 의 ID 가 `CloudFrontPrefixListId` 기본값(`pl-22a6434b`)과 같은지
@@ -154,7 +157,7 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 
 | | dev | prod |
 |---|---|---|
-| CloudWatch 로그 그룹 | `/nansogong/dev` (app · web · ai-api, 7일) | `/nansogong/prod/api` (14일) |
+| CloudWatch 로그 그룹 | `/nansogong/dev` (app · web · ai-api · ai-worker · ai-setup, 7일) | `/nansogong/prod/api` (서버마다 스트림 `<호스트>` · `<호스트>-ai-api` · `-ai-worker` · `-ai-setup`, 14일) |
 | 켜기 | 비밀 `nansogong/dev/opensearch` 를 만들고 dev 스택 `EnableOpenSearch=true` | 비밀 `nansogong/prod/opensearch` 를 만들고 prod 스택 `EnableOpenSearch=true` + `OpenSearchAllowedCidr` |
 | 접속 | 스택 출력 `OpenSearchDashboardsUrl` (HTTPS, `AllowedCidr` 의 IP 만) | 같다 (`OpenSearchAllowedCidr` 의 IP 만) |
 | 만드는 시간 | 15~30분 | 같다 |
@@ -325,3 +328,6 @@ prod 서버는 private 서브넷에 있고 SSH(22)를 열지 않는다. 내 PC �
 - ALB 는 CloudFront 에서 오는 요청만 받는다 (보안 그룹 = CloudFront 관리형 접두사 목록). `api.<도메인>` 으로 직접 접속하면 연결되지 않는 것이 정상
 - POS · 거래처 · 마이데이터는 MVP 에서 목업이다. prod 에서 목업(WireMock)을 어디에 띄울지는 아직 정하지 않았다 → 정한 뒤 `POS_BASE_URL` 등을 `nansogong/prod` 에 넣는다 (넣지 않으면 서버가 뜨지 않는다)
 - prod 의 Prometheus · Grafana 는 `EnableMonitoring=true` 일 때만 생긴다. 알람 · 로그는 CloudWatch 로 본다
+- prod 는 서버 · AI 이미지를 항상 짝으로 배포한다 (`codedeploy/deploy-prod.sh`). 태그는 그 커밋의 `backend` · `ai` 폴더 지문이라, ECR 에 없으면(dev 에서 그 워크플로가 안 돌았으면) `pull.sh` 가 실패하고 자동 롤백된다
+- 🚨 AI 를 넣기 전 버전으로 롤백되면 그 버전의 스크립트는 AI 컨테이너를 모르므로 `nansogong-ai-api` · `nansogong-ai-worker` 가 남는다. 앱 서버에 접속해서 `docker rm -f nansogong-ai-api nansogong-ai-worker` 로 지운다
+- t4g.small(2GB) 한 대에 서버(JVM) · AI API(256MB 제한) · AI 워커(384MB 제한)가 함께 뜬다. 메모리가 모자라면(컨테이너가 OOM 으로 재시작) `InstanceType` 을 t4g.medium 으로 올리고 인스턴스 새로 고침
