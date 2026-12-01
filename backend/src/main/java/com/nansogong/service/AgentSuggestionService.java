@@ -50,6 +50,9 @@ public class AgentSuggestionService {
     /** 재고 부족 알림의 업무 키 앞부분. 품목마다 하나의 업무 (STOCK_ALERT:{itemId}) */
     static final String STOCK_ALERT_KEY_PREFIX = "STOCK_ALERT:";
 
+    /** 주간 재고 정비 알림의 업무 키 앞부분. 주마다 하나의 업무 (STOCK_COUNT:{그 주 월요일}) */
+    static final String STOCK_COUNT_KEY_PREFIX = "STOCK_COUNT:";
+
     private static final EnumSet<SuggestionStatus> UNDECIDED =
             EnumSet.of(SuggestionStatus.PENDING, SuggestionStatus.ON_HOLD, SuggestionStatus.NEEDS_FIX);
 
@@ -312,6 +315,30 @@ public class AgentSuggestionService {
         }
         Object previous = before == null ? null : before.get("expectedDepletionDate");
         return previous == null || next.toString().compareTo(previous.toString()) < 0;
+    }
+
+    /**
+     * 주간 재고 정비 알림 저장 (UF-11 1단계). 서버 규칙(InventoryCountReminderJob: 매주 월요일 09:00 · 서버 시작 때)이 부른다.
+     * 재고 부족 알림과 같은 STOCK_ALERT 유형이고 긴급도는 NORMAL 이다. 트랜잭션은 부르는 쪽에 묶인다.
+     * - 업무 키 STOCK_COUNT:{그 주 월요일}. 그 주 알림이 이미 있으면(상태와 관계없이) 만들지 않는다: 한 주에 한 번 고정
+     * - 새로 만들면 지난주들의 결정 전 정비 알림을 만료(EXPIRED)로 닫는다
+     *
+     * @return 새로 만들었으면 true, 그 주 알림이 이미 있으면 false
+     */
+    @Transactional
+    public boolean saveCountReminder(Long storeId, LocalDate weekStart, String title, String summary,
+                                     Map<String, Object> payload, Map<String, Object> evidence) {
+        String workflowKey = STOCK_COUNT_KEY_PREFIX + weekStart;
+        suggestionRepository.lockWorkflow(storeId, workflowKey);
+        if (suggestionRepository.findFirstByStoreIdAndWorkflowKeyOrderByVersionDesc(storeId, workflowKey).isPresent()) {
+            return false;
+        }
+        suggestionRepository.findByStoreIdAndSuggestionTypeAndStatusIn(storeId, SuggestionType.STOCK_ALERT, UNDECIDED).stream()
+                .filter(s -> s.getWorkflowKey().startsWith(STOCK_COUNT_KEY_PREFIX))
+                .forEach(Suggestion::expireIfUndecided);
+        suggestionRepository.save(Suggestion.createByRule(storeId, workflowKey, 1, null, SuggestionType.STOCK_ALERT,
+                SuggestionUrgency.NORMAL, DEFAULT_PRIORITY, title, summary, payload, evidence, weekStart));
+        return true;
     }
 
     /**
