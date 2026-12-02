@@ -17,6 +17,7 @@ import com.nansogong.model.IntegrationStatus;
 import com.nansogong.model.SuggestionType;
 import com.nansogong.repository.CouponRepository;
 import lombok.RequiredArgsConstructor;
+import jakarta.validation.Validator;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,7 +30,7 @@ import java.util.Map;
 /**
  * 쿠폰 추천안 승인 · 보류 · 반려 (구현-2-8 ①, #226). UF-07 5단계 · UF-19.
  * 한 트랜잭션: 업무 키 잠금 · 결정 가능 확인(에이전트) → 승인이면 POS 연동 · 현재 조건 재검증 → 결정 기록(에이전트) → 쿠폰 · 실행 요청.
- * - 승인 · POS 반영 · 실제 사용은 다른 상태다. 승인하면 쿠폰은 PENDING(반영 대기)이고, POS 등록은 #227 이 실행한다
+ * - 승인 · POS 반영 · 실제 사용은 다른 상태다. 승인하면 쿠폰은 PENDING(반영 대기)이고, POS 등록은 CouponPosSyncService 가 실행한다 (#227)
  * - 같은 결정을 두 번 보내면(동시 포함) 처음 결과를 돌려준다 (업무 키 잠금 뒤 확인 · coupon.workflow_key · execution.idempotency_key UNIQUE)
  * - POS 연동이 없는 매장은 승인 전에 409 (coupon.integration_id 가 NOT NULL, UF-07 "연결되지 않은 경우 사유와 보완 경로 안내").
  *   #226 "정해야 할 것" (가)안으로 만들었다 — 결정이 바뀌면 여기를 고친다
@@ -44,6 +45,7 @@ public class CouponApprovalService {
     private final CouponSuggestService couponSuggestService;
     private final CouponRepository couponRepository;
     private final JsonMapper jsonMapper;
+    private final Validator validator;
 
     /** @return 결정 결과와, 이번 요청이 새로 결정했는지(false = 같은 결정을 다시 보냄) */
     public record Decided(CouponDecisionResponse response, boolean created) {}
@@ -95,14 +97,26 @@ public class CouponApprovalService {
                         "POS 가 연결되지 않아 쿠폰을 등록할 수 없어요. POS 연동을 먼저 해 주세요"));
     }
 
-    /** 제안 payload(검증 요청과 같은 모양) → 조건. 읽을 수 없으면 승인할 수 없다 */
+    /**
+     * 제안 payload(검증 요청과 같은 모양) → 조건. 읽을 수 없거나 형식 규칙(@NotBlank · @Size 등, 검증 API 의 @Valid 와 같은 규칙)에
+     * 맞지 않으면 승인할 수 없다 (#226 리뷰: convertValue 는 Bean Validation 을 거치지 않는다)
+     */
     private CouponConditionRequest conditionOf(AgentSuggestionResponse suggestion) {
+        CouponConditionRequest condition;
         try {
-            return jsonMapper.convertValue(suggestion.payload(), CouponConditionRequest.class);
+            condition = jsonMapper.convertValue(suggestion.payload(), CouponConditionRequest.class);
         } catch (RuntimeException e) {
-            throw new CouponException(HttpStatus.CONFLICT, "COUPON_SUGGESTION_NOT_APPROVABLE",
-                    "추천안 조건을 읽을 수 없어 승인할 수 없어요. 새로 추천받아 주세요");
+            throw notApprovable();
         }
+        if (condition == null || !validator.validate(condition).isEmpty()) {
+            throw notApprovable();
+        }
+        return condition;
+    }
+
+    private static CouponException notApprovable() {
+        return new CouponException(HttpStatus.CONFLICT, "COUPON_SUGGESTION_NOT_APPROVABLE",
+                "추천안 조건을 읽을 수 없어 승인할 수 없어요. 새로 추천받아 주세요");
     }
 
     private CouponResponse couponOf(ApprovalDecision decision, String workflowKey) {
