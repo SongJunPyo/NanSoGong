@@ -67,6 +67,7 @@
 | 메뉴 | `MenuCostService.recordManualCost(storeId, itemId, unitCost, effectiveFrom)` | 직접 입력 단가(`MANUAL`) 한 줄을 `item_cost` 에 추가. 값이 비었거나 · 단가가 음수 · `DECIMAL(19,4)` 를 넘거나 · 이 매장 품목이 아니면 400, 같은 품목 · 같은 적용 시각이 이미 있으면 409 (동시에 저장해 DB 에서 겹쳐도 409) |
 | 재고 | `InventoryDeductService.deductForSale(salesOrderItemId)` | `resolve` → `usageOf` × 판매 수량 → 장부 기록(이미 취소된 수량은 환원까지) → `deduct_status` 변경. `DONE` 이면 아무것도 하지 않는다 |
 | 재고 | `InventoryDeductService.applyCancel(salesOrderItemId)` | `DONE` 인 판매의 늘어난 취소 수량만큼 환원 행 추가. 새로 썼으면 true |
+| 재고 | `InventoryCostService.lastCostChangedAt(storeId, Collection<Long> salesOrderItemIds)` | 판매 항목들의 판매 차감(`SALE`) · 취소 환원(`CANCEL`) 장부 중 가장 늦은 생성 시각(`created_at`) → `Instant` (#289, 매출 AI 분석의 자료 변경 판단용). 발생 시각(`occurred_at`)이 과거인 지연 반영도 잡는다. 빈 목록 · 해당 매장 장부 없음은 `null`. 다른 매장 · 다른 유형은 제외한다. 중복 번호를 제거하고 1,000개씩 나눠 조회한다. 읽기만 하며 매장 권한은 부르는 쪽이 확인한다 |
 | 재고 | `InventoryCostService.saleCosts(storeId, List<InventorySaleCostQuery>)` | 판매 항목별 재료 원가 (#146, 원가율 · 예상 이익용) → `Map<salesOrderItemId, InventorySaleCost>` (`cost` · `status`). 입력은 `DONE` 인 판매의 번호 · 판매 수량 · 지금 누적 취소 수량. 이 매장 장부의 판매 차감 · 취소 환원 행으로 위에서부터 판정한다: ① 판매 차감 행 없음 → 전부 취소된 판매면 `CONFIRMED` 0, 아니면 결과에서 뺀다 ② 수량이 0 이 아닌 판매 차감 행에 단가 없음 → `NO_UNIT_COST` ③ 누적 취소 > 장부에 환원한 누적 취소(가장 큰 `CANCEL:{id}:{n}`) → `CANCEL_PENDING` ④ 그 밖 → `CONFIRMED`, 원가 = −Σ(`qty_delta` × `unit_cost`) 반올림 전. ②③ 은 원가 null. 개수 제한 없이 받고 1,000개씩 나눠 조회한다. 읽기만 한다 |
 | 재고 | `InventoryStockService.recordReceipt(storeId, itemId, receiptItemId, qty, unitCost, occurredAt)` | 입고 확정 트랜잭션 안에서 장부에 `RECEIPT` +qty(관리 단위)와 관리 단위 단가 `unitCost`(없으면 null)를 기록 → `InventoryTransactionResponse`. 키 `RECEIPT:{receiptItemId}`, 같은 키면 처음 기록을 돌려준다. qty ≤ 0 · 소수 넷째 자리 이상 · 단가 음수 · `DECIMAL(19,4)` 초과 · 다른 매장 품목이면 400. 사용 중지 · 초기 재고 없는 품목도 받는다. **부르는 쪽 트랜잭션 안에서만** (밖이면 `IllegalTransactionStateException`) ([발주 · 입고](#직접-발주--입고-확정)) |
 | 재고 | `InventoryStockService.getStockSummaries(memberId, storeId, name, active, statuses, pageable)` | 매장 권한 확인 후 필터에 맞는 `Page<InventoryStockSummaryResponse>`. 추정 재고 · 기준점 · 최근 변동 시각은 기존 재고 계산을 따른다. `REPEATABLE_READ` 읽기 전용 트랜잭션에서 계산하고 필터 뒤 페이지를 자른다. 홈은 확인 대상을 우선순위로 정렬하려고 전체 필터 결과를 서버 안에서 받아 최종 페이지를 자른다 |
@@ -298,7 +299,7 @@
 
 7. 예) 우유 (1팩 = 1,000ml, 목표 116,000): 추정 20,000 · 12팩 주문에 0팩 도착 → 입고 예정 12,000 → 필요 84,000 → 84팩. 10팩 도착(정상 8 · 파손 1 · 오배송 1) 뒤에는 추정 28,000 · 입고 예정 2,000 → 86팩.
 8. **도착 예정일이 지난 입고 예정**도 입고 예정에 넣는다 (실제로 오고 있을 수 있다. 빼면 같은 부족분으로 또 주문이 나갈 수 있다). 대신 `INCOMING_OVERDUE` 로 알려 사장님이 확인하게 한다. 도착 예정일이 없는 발주는 판단하지 않는다.
-   - **지금 한계**: 잔량 닫기 · 발주 취소 API 가 아직 없다 (#162 P7). 그래서 잘못 등록한 발주나 끝내 오지 않은 수량이 입고 예정에 계속 남고, 그 품목은 `COVERED_BY_INCOMING`(필요량 0)으로 보일 수 있다. P7 이 생기기 전까지는 `INCOMING_OVERDUE` 가 붙은 품목을 거래처에 확인해야 한다. 도착 예정일이 없는 발주는 이 신호도 없다.
+   - 끝내 안 올 수량은 사장님이 [안 온 수량 정리 · 발주 취소](#직접-발주--입고-확정)(13 · 14)를 해야 입고 예정에서 빠진다. 정리하지 않으면 아직 오는 중으로 계속 세어서, 그 품목은 `COVERED_BY_INCOMING`(필요량 0)으로 보일 수 있다. `INCOMING_OVERDUE` 가 붙은 품목은 거래처에 확인하고 정리한다. 도착 예정일이 없는 발주는 이 신호도 없다.
 9. "언제까지 발주"(소진 예상일 − 배송 기간)는 아직 없다. 지금은 `SHORTAGE` 면 지금 발주다. 소진 예상일은 #118 2단계에서 더한다. 목표 확보 수량이 아직 산정 전인 품목은 `NO_TARGET` 이다 (예측으로 기준을 만드는 것은 #118).
 
 ## 주문 · 결제 · 입고 결과
@@ -312,7 +313,7 @@
 
 ## 직접 발주 · 입고 확정
 
-UF-13 직접 주문 등록, UF-14 1 ~ 3단계다. API는 `POST /api/stores/{storeId}/purchase-orders`(직접 발주 등록) · `GET …/purchase-orders`(목록, `?status=`) · `GET …/purchase-orders/{id}`(상세) · `POST …/purchase-orders/{id}/receipts`(입고 확정)다. 모두 `checkOwner` 를 먼저 한다.
+UF-13 직접 주문 등록, UF-14 1 ~ 3단계와 끝내 안 온 수량의 정리다. 아래에서 **품목(줄)** 은 발주 안의 품목 한 개(`purchase_order_item`)다. API는 `POST /api/stores/{storeId}/purchase-orders`(직접 발주 등록) · `GET …/purchase-orders`(목록, `?status=`) · `GET …/purchase-orders/{id}`(상세) · `POST …/purchase-orders/{id}/receipts`(입고 확정) · `POST …/purchase-orders/{id}/lines/{lineId}/close`(안 온 수량 정리) · `POST …/purchase-orders/{id}/cancel`(발주 취소)다. 모두 `checkOwner` 를 먼저 한다.
 
 1. 수량 단위: 발주 · 입고는 **구매 단위**(팩), 재고는 **관리 단위**(ml). 재고에 더할 양 = `normal_qty` × `units_per_order` (소수 셋째 자리 반올림). 환산은 발주 쪽이 하고 `recordReceipt` 는 관리 단위로 받는다.
 2. `units_per_order` · `purchase_unit` 은 발주 등록 때 받은 값, 없으면 품목의 `pack_size` · `purchase_unit` 사본이다. 둘 다 없으면 400. 발주 당시 값을 남겨서 나중에 포장이 바뀌어도 그 발주의 환산은 그대로다.
@@ -321,16 +322,27 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계다. API는 `POST /api/stores/{stor
 5. 직접 발주 상태: 발주 `REQUESTED`, 줄 `ORDERED`, 결제 `UNKNOWN` (밖에서 주문 · 결제했지만 앱이 확인하지 않음, 확인 없이 `PAID` 금지). `approval_id` 는 NULL. 금액은 서버가 계산한다: 줄 금액 = 수량 × 단가(원 단위 아래 둘째 자리 반올림), `subtotal` = 줄 금액 합, `total_amount` = `subtotal` + 배송비. 주문 시각이 없으면 지금, 미래면 400.
 6. 입고 확정 중복 방지: `Idempotency-Key` 헤더 → 줄마다 `receipt_item.idempotency_key = RECEIPT:{키}:{purchaseOrderItemId}`, 장부 키 `RECEIPT:{receiptItemId}`. 같은 키 · 같은 줄로 다시 보내면 처음 입고 확인으로 결과를 돌려준다 (`replayed = true`, 줄 상태 · 남은 수량은 지금 값). 같은 키를 다른 내용으로 쓰면 409: 이 발주에서 그 키로 확정한 줄 전체와 요청 줄이 정확히 같고, 줄마다 도착 · 정상 · 파손 · 오배송 수량도 같아야 재요청이다 (예: [A, B] 확정 뒤 [A], [A] 확정 뒤 [B], 정상 8 → 9 는 모두 409). 도착 시각 · 소비기한 · 메모는 비교하지 않는다. 화면은 수량을 고치면 새 키를 만들고, 같은 키는 응답을 받지 못해 똑같이 다시 보낼 때만 쓴다. 헤더가 없으면 서버가 키를 만든다.
 7. 검증: `arrived = normal + damaged + wrong` (파손 · 오배송이 없으면 0), 도착 > 0, 나머지는 0 이상, `arrived ≤ 남은 수량(주문 − 이전 도착 합)`, 도착 시각은 미래 아님. 같은 줄을 두 번 넣거나 다른 발주의 줄이면 400. 한 번에 여러 줄이면 하나라도 틀리면 전부 400 이고 아무것도 저장하지 않는다.
-8. 상태 갱신: 줄은 도착 합 = 주문 → `RECEIVED`, 일부 → `PARTIALLY_RECEIVED`. 발주는 모든 줄 `RECEIVED` → `RECEIVED`, 아니면 `PARTIALLY_RECEIVED`. 파손 · 오배송도 "도착"으로 센다 (정정 · 보류 수량 후속 전환은 범위 밖). `RECEIVED` · `CLOSED` · `CANCELED` 발주와 `RECEIVED` · `REJECTED` · `CLOSED_REMAINING` 줄은 더 받지 않는다 (400).
+8. 상태 갱신: 품목은 도착 합 = 주문 → `RECEIVED`, 일부 → `PARTIALLY_RECEIVED`. 발주는 입고 확정 · 안 온 수량 정리 뒤 같은 규칙으로 다시 정한다: 모든 품목이 끝났으면 전부 다 받았을 때 `RECEIVED`, 하나라도 정리(`CLOSED_REMAINING`) · 거절됐으면 `CLOSED`. 아직 받을 품목이 있고 받은 품목도 있으면 `PARTIALLY_RECEIVED`, 그 밖에는 그대로 (아무것도 안 받은 품목 하나만 정리하면 `REQUESTED` 유지). 파손 · 오배송도 "도착"으로 센다 (정정 · 보류 수량 후속 전환은 범위 밖). `RECEIVED` · `CLOSED` · `CANCELED` 발주와 `RECEIVED` · `REJECTED` · `CLOSED_REMAINING` 품목은 더 받지 않는다 (400).
 9. 장부 발생 시각은 `arrived_at`, 없으면 `confirmed_at` 이다 (`arrived_at` 칸에도 같은 값을 넣는다).
 10. 입고 확정은 발주 행을 `FOR UPDATE` 로 잠근 뒤 재요청 확인 · 남은 수량 검사를 한다. 동시에 두 번 확정해도 남은 수량을 넘지 않고, 같은 키의 재요청은 앞 요청의 결과를 본다.
 11. 정상 수량이 0 인 줄은 입고 확인만 남기고 재고 반영을 건너뛴다. 사용 중지 · 초기 재고 없는 품목도 받는다 (장부는 남기고, 기준점 이전 기록은 계산에서 빠진다: [재고 계산](#재고-계산) 3).
 12. 입고 장부 단가(`inventory_transaction.unit_cost`) = 발주 단가(`unit_price`) ÷ `units_per_order` (관리 단위 1당, 소수 넷째 자리 반올림). 예) 우유 1팩(1000ml) 2,500원 → 2.5. 단가 이력(`item_cost`)에 입고 단가(`RECEIPT_PRICE`)를 남기는 것은 아직 하지 않는다 (메뉴 쪽 계약이 `MANUAL` 만 있다, [#72](https://github.com/SongJunPyo/NanSoGong/issues/72)). 소비기한(`expiry_date`)은 저장만 한다 (입고분별 잔량 관리는 범위 밖).
 
+13. **안 온 수량 정리** (#244): 다 오지 않은 품목을 "남은 수량은 안 받는다"로 끝낸다. 예) 우유 12팩 중 10팩 도착, 2팩은 품절 → 2팩 정리. 품목 `CLOSED_REMAINING` · `closed_at` · `close_reason`(이유 필수, 255자, 앞뒤 공백 제거). 이미 받은 수량 · 재고는 그대로이고 장부를 남기지 않는다. 정리한 수량은 입고 예정에서 빠져 [발주 필요량](#발주-필요량)에 다시 잡힌다.
+    - 정리할 수 있는 품목: `ORDERED` · `ACCEPTED` · `PARTIALLY_RECEIVED`. 다 받은 품목(`RECEIVED`) · 거절된 품목은 409. 이미 정리한 품목이면 바꾸지 않고 그대로 200 (처음 이유 · 시각 유지).
+    - 전송 전(`READY_TO_SEND`) 발주는 409 다. 정리한 품목도 그대로 전송되면 주문은 나가는데 입고는 막힌다. 고칠 게 있으면 발주를 취소한다 (14).
+    - 아무것도 안 온 발주의 품목을 모두 정리해도 `CANCELED` 가 아니라 `CLOSED` 다 (주문은 했지만 안 옴). 그 뒤 취소는 409 다. 잘못 등록한 발주는 정리 대신 취소를 쓴다 (14).
+    - 상세 · 입고 확정 응답의 정리한 품목은 `remainingQty`(더 받을 수량) 0 이다 (입고 확정 재요청도 지금 상태로 0). 상세는 `closedAt` · `closeReason` 도 준다. 안 온 수량은 주문 − `arrivedQty` 다.
+14. **발주 취소** (#244): 잘못 등록한 직접 발주(`order_method = MANUAL`)나 전송 전(`READY_TO_SEND`) 발주를 `CANCELED` 로 끝낸다. 실제 거래처 · 쇼핑몰 주문을 취소하지 않는다 (자동 취소는 [현재 범위 밖](#현재-범위-밖)).
+    - 이미 보낸 `API` · `BROWSER` 주문은 400 (거래처에서 취소한 뒤 안 온 수량을 정리한다). 도착한 수량이 하나라도 있으면 409 (안 온 수량을 정리한다). 끝난 발주(`RECEIVED` · `CLOSED`, 품목을 모두 정리한 발주 포함)는 409, 이미 취소된 발주는 그대로 200.
+    - 아직 받을 품목을 모두 정리한다. `close_reason` 은 `발주 취소` 또는 `발주 취소: {이유}` (이유는 선택, 240자). 발주 표에 취소 이유 칸이 없어서 품목 칸에 남긴다.
+15. 결과 불명(`NEEDS_CHECK`) 발주는 안 온 수량 정리 · 취소 모두 409 다. 실제로 오고 있을 수 있어서, 정리하면 같은 부족분으로 또 주문이 나갈 수 있다. 주문 결과를 먼저 확인한다.
+16. 안 온 수량 정리 · 취소는 입고 확정과 같은 발주 행 잠금(`FOR UPDATE`)을 잡는다. 동시에 들어와도 차례로 처리되어 받을 수량을 넘지 않는다 (입고가 먼저면 다 받은 품목이라 정리 409, 정리가 먼저면 입고 400).
+
 ## 쿠폰
 
 - 쿠폰 조건은 AI가 제안하고, 서버가 예산 · 마진 · 제외 조건 · 재고 · 기존 쿠폰과의 충돌을 검증한다.
-- 정해진 횟수 안에서 고쳐도 맞지 않으면 보류한다.
+- 정해진 횟수 안에서 고쳐도 맞지 않으면 보류하고 사유를 안내한다. AI가 다른 목표(차순위 목적)로 바꿔 다시 만들지 않는다. 다른 목표는 사장님이 다시 추천 요청 · 운영 설정 목표 변경으로 검토한다 (#250).
 - **운영 설정** (`GET` · `PUT /api/stores/{storeId}/coupons/settings`, #149): 목표 · 월 예산 · 제외 메뉴 · 제외 시간대 · 재조정 한도를 매장마다 하나 저장하고 다음 추천부터 다시 쓴다. 저장은 통째로 바꾼다.
   - 목표 `goal` (#258): 쿠폰 조건 칸 기준이다. **목표 = AI 가 주로 고르는 칸이고, 다른 칸을 막지 않는다** (예: `SLOW_HOURS` 인데 메뉴 지정 가능). 근거 자료와 함께 [계약](../../contracts/coupon-suggest/README.md#목표-goal-258)에 있다
     - `SLOW_HOURS`(한가한 시간대 매출 → `timeRanges`, 근거 시간대별 판매) · `SLOW_DAYS`(한가한 요일 매출 → `daysOfWeek`, 근거 요일별 판매) · `SLOW_MENUS`(덜 팔리는 메뉴 판매 → `menuIds`, 근거 메뉴별 판매 수량)

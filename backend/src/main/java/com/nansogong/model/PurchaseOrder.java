@@ -105,9 +105,25 @@ public class PurchaseOrder {
         return order;
     }
 
-    /** 입고 확정 뒤 줄 상태로 발주 상태를 다시 정한다: 모든 줄을 다 받았으면 RECEIVED, 아니면 PARTIALLY_RECEIVED */
-    public void applyReceipt(Collection<PurchaseOrderLineStatus> lineStatuses) {
-        boolean allReceived = lineStatuses.stream().allMatch(s -> s == PurchaseOrderLineStatus.RECEIVED);
-        this.status = allReceived ? PurchaseOrderStatus.RECEIVED : PurchaseOrderStatus.PARTIALLY_RECEIVED;
+    /**
+     * 줄 상태로 발주 상태를 다시 정한다 (입고 확정 · 잔량 닫기 뒤, #244).
+     * <ul>
+     *   <li>모든 줄이 끝났으면: 전부 다 받았으면 RECEIVED, 하나라도 닫힘 · 거절이면 CLOSED</li>
+     *   <li>남은 줄이 있고, 받은 줄(RECEIVED · PARTIALLY_RECEIVED)이 있으면 PARTIALLY_RECEIVED</li>
+     *   <li>그 밖에는 그대로 (예: 아무것도 안 받은 줄 하나만 닫았으면 REQUESTED 유지)</li>
+     * </ul>
+     */
+    public void refreshStatus(Collection<PurchaseOrderLineStatus> lineStatuses) {
+        if (lineStatuses.stream().allMatch(PurchaseOrderLineStatus::isFinished)) {
+            boolean allReceived = lineStatuses.stream().allMatch(s -> s == PurchaseOrderLineStatus.RECEIVED);
+            this.status = allReceived ? PurchaseOrderStatus.RECEIVED : PurchaseOrderStatus.CLOSED;
+        } else if (lineStatuses.stream().anyMatch(s -> s == PurchaseOrderLineStatus.RECEIVED || s == PurchaseOrderLineStatus.PARTIALLY_RECEIVED)) {
+            this.status = PurchaseOrderStatus.PARTIALLY_RECEIVED;
+        }
+    }
+
+    /** 발주 취소 (#244). 줄은 부르는 쪽이 모두 닫는다. 허용 조건(직접 발주 · 전송 전, 도착 0)은 부르는 쪽이 확인한다 */
+    public void cancel() {
+        this.status = PurchaseOrderStatus.CANCELED;
     }
 }
