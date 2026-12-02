@@ -30,12 +30,18 @@ function HeaderIcon({ to, label, icon: Icon, count = 0, countLabel }) {
 }
 
 /** 상단 헤더 — Figma 'HF/Header' (뒤로가기 · 제목 · 설정 버튼). 바탕은 연한 파랑(woori-tint) */
-export function Header({ title, eyebrow, back = true, backTo, settings = false, actions }) {
+export function Header({ title, subtitle, eyebrow, back = true, backTo, settings = false, actions }) {
   const navigate = useNavigate()
   const pendingPromotions = usePendingPromotions().length
+  const heading = subtitle ? (
+    <span className="flex min-w-0 items-center gap-2 sm:gap-3">
+      <span className="shrink-0">{title}</span>
+      <span className="min-w-0 truncate border-l border-ink-mute/40 pl-2 text-caption font-normal text-ink-sub sm:pl-3 sm:text-label">{subtitle}</span>
+    </span>
+  ) : title
   return (
     <header
-      className={`sticky top-0 z-30 flex min-w-0 items-center gap-2 bg-woori-tint px-4 sm:px-5 lg:border-b lg:border-woori-blue/10 lg:px-8 ${
+      className={`sticky top-0 z-30 flex min-w-0 items-center gap-1 bg-woori-tint px-4 sm:gap-2 sm:px-5 lg:border-b lg:border-woori-blue/10 lg:px-8 ${
         eyebrow ? 'min-h-[60px] py-2 lg:min-h-20' : 'h-[60px] lg:h-20'
       }`}
     >
@@ -44,14 +50,10 @@ export function Header({ title, eyebrow, back = true, backTo, settings = false, 
           <ChevronLeft size={24} strokeWidth={2.2} />
         </button>
       )}
-      {eyebrow ? (
-        <div className="flex min-w-0 flex-col">
-          {eyebrow}
-          <h1 className="truncate text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px]">{title}</h1>
-        </div>
-      ) : (
-        <h1 className="truncate text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px]">{title}</h1>
-      )}
+      <div className="flex min-w-0 flex-col">
+        {eyebrow}
+        <h1 className="truncate text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px]">{heading}</h1>
+      </div>
       {(actions || settings) && (
         <div className="relative ml-auto flex shrink-0 items-center gap-0 sm:gap-2">
           {/* 휴대폰은 아이콘 사이 간격을 0 으로 (아이콘마다 누르는 영역 44px 은 그대로) — 제목이 잘리지 않게 */}
@@ -71,11 +73,11 @@ export function Header({ title, eyebrow, back = true, backTo, settings = false, 
 
 // also: 이 경로에서도 탭을 켠다 (같은 탭 묶음의 다른 화면)
 const TABS = [
-  { to: '/', label: '홈', icon: Home, end: true },
-  { to: '/inventory', label: '재고', icon: Package, also: ['/orders', '/receiving'] }, // 재고 탭 안의 발주 목록 · 입고 확인에서도 켠다
-  { to: '/menu', label: '메뉴', icon: Coffee },
-  { to: '/sales', label: '매출', icon: BarChart3 },
-  { to: '/finance', label: '금융', icon: Wallet },
+  { to: '/', label: '홈', subtitle: '오늘의 매장 운영', icon: Home, end: true },
+  { to: '/inventory', label: '재고', subtitle: '우리 매장 재고 관리', icon: Package, also: ['/orders', '/receiving'] }, // 재고 탭 안의 발주 목록 · 입고 확인에서도 켠다
+  { to: '/menu', label: '메뉴', subtitle: '우리 매장 메뉴 관리', icon: Coffee },
+  { to: '/sales', label: '매출', subtitle: '우리 매장 매출 관리', icon: BarChart3 },
+  { to: '/finance', label: '금융', subtitle: '우리 매장 자금 관리', icon: Wallet },
 ]
 
 /** 하단 탭바 — Figma 'HF/TabBar' */
@@ -151,10 +153,11 @@ export function DesktopNav() {
  * @param {string} backTo 뒤로가기를 이전 화면 대신 이 주소로 (예: 등록을 마친 결과 화면 → 홈)
  */
 export function Screen({ title, eyebrow, back = true, backTo, settings = false, tab = false, center = false, wide = false, compact = false, fit = false, headerActions, children }) {
+  const subtitle = tab ? TABS.find((item) => item.label === title)?.subtitle : undefined
   return (
     <div className={`flex min-h-dvh flex-col bg-white ${fit ? 'lg:h-dvh' : ''}`}>
       <Header
-        title={title} eyebrow={eyebrow} back={back} backTo={backTo} settings={settings || tab}
+        title={title} subtitle={subtitle} eyebrow={eyebrow} back={back} backTo={backTo} settings={settings || tab}
         actions={headerActions ?? (tab ? <HeaderNotifications /> : undefined)}
       />
       <main

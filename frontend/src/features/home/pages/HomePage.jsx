@@ -24,7 +24,7 @@ function HomeContent({ scope }) {
   const weather = data?.weather.available ? data.weather.data : null
   const canRead = Boolean(scope.memberId && scope.storeId)
 
-  return <Screen title="오늘의 매장 운영" eyebrow={<StoreSwitcher />} headerActions={<><HomeDate weather={weather} /><HeaderNotifications /></>} back={false} settings tab wide compact>
+  return <Screen title="홈" eyebrow={<StoreSwitcher />} headerActions={<><HomeDate weather={weather} /><HeaderNotifications /></>} back={false} settings tab wide compact>
     {!canRead ? <p className="rounded-card border border-line p-5 text-label text-ink-sub">{scope.memberId ? '매장을 먼저 선택해 주세요.' : '로그인 후 홈 정보를 확인할 수 있어요.'}</p>
       : <>
         <StoreLine />
