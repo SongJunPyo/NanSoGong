@@ -15,7 +15,7 @@ export const home = {
   approvals: [
     { title: '발주 승인', value: '3개 품목 145,800원', to: '/orders/recommendation' }, // purchase/mock 의 orderRecommendation.total
     { title: '오늘 도착한 입고 확인', value: '2개 품목', to: '/receiving' }, // 입고 확인 화면의 DELIVERY
-    { title: '프로모션 승인', value: '1건', to: '/promotions/latte-set' },
+    { title: '프로모션 승인', value: '1건', to: '/promotions' },
   ],
   results: [
     { title: '우유 10개 발주 전송', value: '성공', to: '/results' },
