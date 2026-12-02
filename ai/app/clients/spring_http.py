@@ -13,11 +13,17 @@ from pydantic import BaseModel
 
 from app.clients.spring import SpringRejected
 from app.models.coupon import CouponCondition, CouponContext, CouponValidation
-from app.models.executor import LookupProductResult
+from app.models.executor import LookupProductResult, SearchProductsResult
 from app.models.job import JobReport
 from app.models.menu_improve import MenuImproveContext
 from app.models.new_menu import MenuSuggestContext, TrendRequest, TrendResult
-from app.models.purchase import ProductLookupRequest, PurchaseContext, PurchasePlan, PurchaseValidation
+from app.models.purchase import (
+    ProductLookupRequest,
+    ProductSearchRequest,
+    PurchaseContext,
+    PurchasePlan,
+    PurchaseValidation,
+)
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
 from app.models.suggestion import SavedSuggestion, SuggestionSave
 from app.security import INTERNAL_TOKEN_HEADER
@@ -76,6 +82,10 @@ class HttpSpringClient:
     def lookup_product(self, job_id: int, request: ProductLookupRequest) -> LookupProductResult:
         response = self._send("POST", f"/internal/ai-jobs/{job_id}/purchase-lookups", request, timeout=LOOKUP_TIMEOUT)
         return LookupProductResult.model_validate(response.json())
+
+    def search_products(self, job_id: int, request: ProductSearchRequest) -> SearchProductsResult:
+        response = self._send("POST", f"/internal/ai-jobs/{job_id}/purchase-lookups", request, timeout=LOOKUP_TIMEOUT)
+        return SearchProductsResult.model_validate(response.json())
 
     def validate_purchase_plan(self, job_id: int, plan: PurchasePlan) -> PurchaseValidation:
         response = self._send("POST", f"/internal/ai-jobs/{job_id}/purchase-plans/validate", plan)

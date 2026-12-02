@@ -14,7 +14,7 @@ from app.clients.spring import SpringRejected
 from app.clients.spring_http import HttpSpringClient
 from app.models.coupon import CouponCondition
 from app.models.job import JobReport, ReportStatus
-from app.models.purchase import ProductLookupRequest, PurchasePlan
+from app.models.purchase import ProductLookupRequest, ProductSearchRequest, PurchasePlan
 from app.models.suggestion import SuggestionSave
 from app.security import INTERNAL_TOKEN_HEADER
 from tests.fakes import GOOD_DRAFT
@@ -177,6 +177,22 @@ def test_product_lookup_is_posted_as_contract_with_longer_timeout():
     assert json.loads(seen[0].content) == request
     assert seen[0].extensions["timeout"]["read"] == 60.0       # Spring 이 실행기 결과를 기다리는 동안 끊지 않게
     assert result.data.product_id == "P-1001" and result.data.in_stock is True
+
+
+def test_product_search_is_posted_to_the_same_path_as_lookup():
+    request = purchase_example("search.request.json")
+    lookup_result = purchase_example("result.lookup-product.succeeded.json", "executor")
+    products = [{"productId": "P-2001", "name": "원두 1kg", "sellerName": "라마바 로스터리", "price": 24500, "shippingFee": 2500, "inStock": True}]
+    body = {**lookup_result, "type": "SEARCH_PRODUCTS", "data": {"keyword": request["payload"]["keyword"], "products": products}}
+    client, seen = client_with(answer(body=body))
+
+    result = client.search_products(7, ProductSearchRequest.model_validate(request))
+
+    assert seen[0].method == "POST"
+    assert seen[0].url.path == "/internal/ai-jobs/7/purchase-lookups"
+    assert json.loads(seen[0].content) == request
+    assert seen[0].extensions["timeout"]["read"] == 60.0
+    assert result.data.products[0].product_id == "P-2001"
 
 
 def test_purchase_plan_is_sent_as_contract_and_validation_is_read():

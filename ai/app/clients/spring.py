@@ -8,11 +8,17 @@
 from typing import Protocol
 
 from app.models.coupon import CouponCondition, CouponContext, CouponValidation
-from app.models.executor import LookupProductResult
+from app.models.executor import LookupProductResult, SearchProductsResult
 from app.models.job import JobReport
 from app.models.menu_improve import MenuImproveContext
 from app.models.new_menu import MenuSuggestContext, TrendResult
-from app.models.purchase import ProductLookupRequest, PurchaseContext, PurchasePlan, PurchaseValidation
+from app.models.purchase import (
+    ProductLookupRequest,
+    ProductSearchRequest,
+    PurchaseContext,
+    PurchasePlan,
+    PurchaseValidation,
+)
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
 from app.models.suggestion import SavedSuggestion, SuggestionSave
 
@@ -62,6 +68,10 @@ class SpringClient(Protocol):
 
         Spring 이 주문 방식(API · BROWSER)에 맞게 처리하고 결과를 받을 때까지 기다렸다가 돌려준다 (계약 README 가정).
         """
+        ...
+
+    def search_products(self, job_id: int, request: ProductSearchRequest) -> SearchProductsResult:
+        """POST /internal/ai-jobs/{jobId}/purchase-lookups (같은 거래처 안에서 검색). 조회와 같은 주소 · 같은 기다림이다."""
         ...
 
     def validate_purchase_plan(self, job_id: int, plan: PurchasePlan) -> PurchaseValidation:

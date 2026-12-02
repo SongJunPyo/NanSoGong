@@ -1,6 +1,6 @@
-"""발주 제안 테스트용 가짜 Spring 과 계약 예시 값. 네트워크 · 실제 쇼핑몰 없이 그래프를 돌린다.
+"""발주 제안 테스트용 가짜 Spring · 가짜 선택기와 계약 예시 값. 네트워크 · 실제 쇼핑몰 · 과금 없이 그래프를 돌린다.
 
-맥락 · 검증 결과는 계약 예시(contracts/purchase-suggest/)를, 상품 조회 결과는 실행기 계약 예시
+맥락 · 검증 결과는 계약 예시(contracts/purchase-suggest/)를, 상품 조회 · 검색 결과는 실행기 계약 예시
 (contracts/executor/result.lookup-product.succeeded.json)를 바탕으로 만든다.
 """
 
@@ -9,9 +9,17 @@ from pathlib import Path
 from typing import Any
 
 from app.graphs.purchase import build_purchase_graph
-from app.models.executor import LookupProductResult
+from app.models.executor import LookupProductResult, SearchProductsResult
 from app.models.job import JobReport
-from app.models.purchase import ProductLookupRequest, PurchaseContext, PurchasePlan, PurchaseValidation
+from app.models.purchase import (
+    CandidateView,
+    ProductLookupRequest,
+    ProductSearchRequest,
+    PurchaseContext,
+    PurchasePlan,
+    PurchaseValidation,
+    Substitutes,
+)
 from app.models.suggestion import SavedSuggestion, SuggestionSave
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
@@ -37,6 +45,7 @@ INVALID = PurchaseValidation.model_validate(load("validate.invalid.response.json
 START_INPUT = {"job_id": 1, "workflow_key": "purchase:store:1:supplier:3:0"}
 
 LOOKUP_EXAMPLE = load("result.lookup-product.succeeded.json", "executor")
+COFFEE_KEYWORD = CONTEXT.items[0].purchase_config.search_keyword          # 원두 구매 설정의 검색어
 
 
 def lookup(product_id: str, **data: Any) -> LookupProductResult:
@@ -49,6 +58,24 @@ def lookup(product_id: str, **data: Any) -> LookupProductResult:
 def failed(status: str, error_code: str) -> LookupProductResult:
     """실패한 조회 결과 (NEEDS_AUTH · FAILED). data 는 없다."""
     return LookupProductResult.model_validate({**LOOKUP_EXAMPLE, "status": status, "errorCode": error_code, "data": None})
+
+
+def summary(product_id: str, name: str = "원두 1kg", in_stock: bool = True) -> dict:
+    """검색 결과의 상품 한 줄 (ProductSummary). 포장 · 옵션 · 도착 예정일은 없다."""
+    return {"productId": product_id, "name": name, "sellerName": "라마바 로스터리", "price": 24500, "shippingFee": 2500, "inStock": in_stock}
+
+
+def search(keyword: str, *products: dict) -> SearchProductsResult:
+    """성공한 검색 결과."""
+    return SearchProductsResult.model_validate(
+        {**LOOKUP_EXAMPLE, "type": "SEARCH_PRODUCTS", "data": {"keyword": keyword, "products": list(products)}}
+    )
+
+
+def search_failed(status: str, error_code: str) -> SearchProductsResult:
+    return SearchProductsResult.model_validate(
+        {**LOOKUP_EXAMPLE, "type": "SEARCH_PRODUCTS", "status": status, "errorCode": error_code, "data": None}
+    )
 
 
 # 원두 1kg (계약 예시 그대로, 옵션 OPT-WHOLE 하나) · 우유 1L × 10개 = 10000ml
@@ -68,18 +95,24 @@ OUT_OF_STOCK = {"inStock": False, "expectedDeliveryDate": None}
 
 
 class FakeSpring:
-    """products 에 넣은 상품 코드별 조회 결과와 validations 의 검증 결과를 차례로 돌려주고, 받은 요청을 기록한다."""
+    """상품 코드별 조회 결과 · 검색어별 검색 결과 · 차례대로 줄 검증 결과를 돌려주고, 받은 요청을 기록한다.
+
+    searches 에 없는 검색어는 결과 0개로 답한다.
+    """
 
     def __init__(
         self,
         products: dict[str, LookupProductResult],
         validations: list[PurchaseValidation],
         context: PurchaseContext = CONTEXT,
+        searches: dict[str, SearchProductsResult] | None = None,
     ):
         self._products = products
         self._validations = list(validations)
         self._context = context
+        self._searches = searches or {}
         self.looked_up: list[str] = []
+        self.searched: list[str] = []
         self.validated: list[PurchasePlan] = []
         self.saved: list[SuggestionSave] = []
         self.reports: list[tuple[int, JobReport]] = []      # 워커 테스트용 진행 보고 기록
@@ -94,6 +127,11 @@ class FakeSpring:
         self.looked_up.append(request.payload.product_id)
         return self._products[request.payload.product_id]
 
+    def search_products(self, job_id: int, request: ProductSearchRequest) -> SearchProductsResult:
+        keyword = request.payload.keyword
+        self.searched.append(keyword)
+        return self._searches.get(keyword) or search(keyword)
+
     def validate_purchase_plan(self, job_id: int, plan: PurchasePlan) -> PurchaseValidation:
         self.validated.append(plan)
         return self._validations.pop(0)
@@ -103,5 +141,22 @@ class FakeSpring:
         return SavedSuggestion(suggestion_id=700, version=1)
 
 
-def run(spring: FakeSpring) -> dict:
-    return build_purchase_graph(spring).invoke(dict(START_INPUT))
+class FakePicker:
+    """picks 에 넣은 답(상품 번호 목록 또는 예외)을 차례로 돌려주고, 받은 품목 · 후보를 기록한다."""
+
+    def __init__(self, picks: list[Any] | None = None):
+        self._picks = list(picks or [])
+        self.asked: list[tuple[str, list[str]]] = []        # (품목명, 후보 상품 번호들)
+        self.received: list[tuple[Substitutes | None, list[CandidateView]]] = []   # 받은 대체 조건 · 후보 그대로
+
+    def pick(self, item_name: str, substitutes: Substitutes | None, candidates: list[CandidateView]) -> list[str]:
+        self.asked.append((item_name, [c.product_id for c in candidates]))
+        self.received.append((substitutes, candidates))
+        result = self._picks.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+
+def run(spring: FakeSpring, picker: FakePicker | None = None) -> dict:
+    return build_purchase_graph(spring, picker or FakePicker()).invoke(dict(START_INPUT))

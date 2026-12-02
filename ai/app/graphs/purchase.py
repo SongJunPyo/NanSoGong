@@ -1,18 +1,25 @@
 """발주 제안 그래프 (#39). docs/rules/ai.md 발주 제안, contracts/purchase-suggest/README.md.
 
-    START ─(이미 끝난 작업)──────────────────────────────────────────→ END
-      └→ load_context → check_item ─(로그인 필요 · 조회 오류)───────────→ END  LOOKUP_STOPPED (저장 안 함)
-                          ↺ (필요량이 있는 품목마다 한 번씩)
-                          └→ make_plan ─(계획에 넣을 품목 없음)────────→ END  NO_PLAN (저장 안 함)
-                                └→ validate ─(실패)──────────────────→ END  VALIDATION_FAILED (저장 안 함)
+    START ─(이미 끝난 작업)────────────────────────────────────────────→ END
+      └→ load_context → check_item ─(지정 상품 사용 가능 · 계획에서 뺌)─┐
+                          ↑  │ (품절 · 상품 없음 · 지정 안 함 = 확인된 사유)   │
+                          │  └→ search_alternative → pick_candidates → lookup_candidate ↺ (후보마다, 최대 3번)
+                          └──(다음 품목)──────────────────────────────┘
+                          └→ make_plan ─(계획에 넣을 품목 없음)──────────→ END  NO_PLAN (저장 안 함)
+                                └→ validate ─(실패)────────────────────→ END  VALIDATION_FAILED (저장 안 함)
                                       └─(통과)→ save → END  SAVED (PENDING)
+    조회 · 검색 어디서든 로그인 필요 · 조회 오류면 → END  LOOKUP_STOPPED (저장 안 함)
 
-지금 버전은 지정 상품 흐름만 한다. 대안 탐색(품절 · 상품 없음 · 가격 기준 초과 · 도착 늦음)은 다음 단계다.
-- LLM 을 부르지 않는다. 지정 상품은 고를 것이 없어서 코드 규칙으로 계획을 만든다.
-- 수량 · 금액 · 가격 기준 · 도착일은 Spring 검증 API 가 다시 계산한다. Python 이 계산한 주문 수량도 Spring 이 대조한다.
-- 로그인 필요 · 조회 오류는 품절이 아니다. 대안을 찾지 않고 작업을 멈춘다 (docs/rules/domain.md 발주 · 구매 3).
-- 상품 조회는 품목마다 한 단계씩 한다. 조회 하나가 최대 1분까지 걸릴 수 있어, 단계마다 체크포인트 · 작업 기한 연장이 되게 한다
-  (한 단계에 몰면 품목이 많을 때 작업 기한 5분을 넘겨 다른 워커가 같은 작업을 가져가고, 재시도 때 앞 품목을 다시 조회한다).
+지금 버전은 검증 전에 확인된 사유(품절 · 상품 없음 · 지정 상품 없음)까지 대안을 찾는다.
+검증에서 떨어진 사유(가격 기준 초과 · 도착 늦음)의 대안 탐색은 다음 단계다.
+- 대안은 사유가 확인된 품목만, 같은 거래처(쇼핑몰) 안에서 찾는다. 로그인 필요 · 조회 오류는 품절이 아니다.
+  대안을 찾지 않고 작업을 멈춘다 (docs/rules/domain.md 발주 · 구매 3).
+- 후보 고르기만 선택기(LLM)가 한다: 검색 결과의 상품명 · 판매자를 보고 이 품목으로 쓸 수 있는 상품을 고른다. 가격은 보여 주지 않는다.
+  선택기 답은 믿지 않는다: 검색 결과에 없는 번호 · 품절 · 지정 상품은 버리고, 조회는 품목당 MAX_CANDIDATE_LOOKUPS 번까지만 한다.
+- 싼 것 고르기는 코드가 한다: 다시 조회한 후보 중 쓸 수 있는 것(필요일 · 최대 가격 안)에서 배송비를 포함한 총비용이 가장 싼 것.
+  한 주문에 같은 상품이 두 줄 들어가지 않게, 다른 품목의 지정 상품 · 이미 계획한 상품은 후보에서 뺀다.
+- 수량 · 금액 · 가격 기준 · 도착일 · 대체 허용 조건은 Spring 검증 API 가 다시 계산한다.
+- 조회 · 검색 · 후보 고르기는 한 번에 한 단계씩 한다. 호출 하나가 최대 1분까지 걸릴 수 있어, 단계마다 체크포인트 · 작업 기한 연장이 되게 한다.
 - 검증을 통과한 계획만 저장한다. 쿠폰과 달리 보류(NEEDS_FIX) 제안을 만들지 않는다 (승인할 수 없는 제안을 남기지 않는다).
 - 같은 jobId(thread)로 다시 실행해도, 이미 끝난 작업이면 아무것도 하지 않는다 (중복 저장 방지).
 """
@@ -20,28 +27,41 @@
 from datetime import UTC, datetime
 from decimal import ROUND_CEILING, Decimal
 from enum import StrEnum
-from typing import Any, TypedDict
+from typing import Any, Protocol, TypedDict
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
 from app.clients.spring import SpringClient
-from app.models.executor import LookupProductPayload, LookupProductResult, Product, ResultErrorCode, ResultStatus
+from app.models.executor import (
+    LookupProductPayload,
+    LookupProductResult,
+    Product,
+    ResultErrorCode,
+    ResultStatus,
+    SearchProductsPayload,
+)
 from app.models.purchase import (
+    Alternative,
+    CandidateView,
     PlanItem,
     ProductLookupRequest,
+    ProductSearchRequest,
     PurchaseContext,
     PurchaseContextItem,
     PurchasePayload,
     PurchasePlan,
     PurchaseValidation,
+    Substitutes,
 )
 from app.models.suggestion import SuggestionSave
 from app.tracing import TRACE_ID_KEY
 
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
 GRAPH_VERSION = "purchase-suggest/1"
+MAX_CANDIDATE_LOOKUPS = 3                       # 품목 하나의 대안 후보를 다시 조회하는 횟수 한도
+MAX_KEYWORD_LENGTH = 100                        # 실행기 SEARCH_PRODUCTS 검색어 길이 한도 (SearchProductsPayload)
 
 # 상품 포장 단위(실행기 packUnit, 쇼핑몰마다 표기가 다를 수 있다) → 품목 관리 단위로 바꾸는 배수
 UNIT_FACTORS: dict[str, dict[str, Decimal]] = {
@@ -59,16 +79,40 @@ class PurchaseOutcome(StrEnum):
 
 
 class CheckOutcome(StrEnum):
-    """품목마다 지정 상품을 확인한 결과 (evidence.checks[].outcome, 계약 README 제안 저장)."""
+    """품목마다 지정 상품을 확인한 결과 (evidence.checks[].outcome, 계약 README 제안 저장).
+
+    planned 와 함께 읽는다: 위 세 사유(SEARCHABLE)는 planned=true 면 대안 상품으로 계획했고, false 면 쓸 수 있는 대안이 없었다.
+    """
 
     OK = "OK"
     OUT_OF_STOCK = "OUT_OF_STOCK"                   # 조회 성공 · 품절
     PRODUCT_NOT_FOUND = "PRODUCT_NOT_FOUND"         # 상품 없음 · 거래 중단
-    NO_DESIGNATED_PRODUCT = "NO_DESIGNATED_PRODUCT"  # 지정 상품을 정하지 않음 (검색은 다음 단계)
+    NO_DESIGNATED_PRODUCT = "NO_DESIGNATED_PRODUCT"  # 지정 상품을 정하지 않아 검색으로 고른다
     DESIGNATED_URL_ONLY = "DESIGNATED_URL_ONLY"     # 주소만 있음. 주소로 조회할 방법이 정해지기 전까지 검색으로 바꿔 사지 않는다
     UNIT_UNKNOWN = "UNIT_UNKNOWN"                   # 상품 포장 단위를 품목 관리 단위로 바꿀 수 없음
     OPTION_UNKNOWN = "OPTION_UNKNOWN"               # 살 옵션을 정할 수 없음 (설정한 옵션이 없고 상품 옵션이 여럿)
     PRODUCT_DATA_INVALID = "PRODUCT_DATA_INVALID"   # 조회 결과를 계획에 쓸 수 없음 (다른 상품 번호 · 빈 이름 · 빈 판매자)
+
+
+# 대안을 찾아도 되는 확인된 사유 (계약 alternative.reason 중 검증 전에 아는 것)
+SEARCHABLE = frozenset({CheckOutcome.OUT_OF_STOCK, CheckOutcome.PRODUCT_NOT_FOUND, CheckOutcome.NO_DESIGNATED_PRODUCT})
+# 대안 찾기 단계(state.alt.stage) → 그 단계를 하는 노드
+ALT_STAGES = {"SEARCH": "search_alternative", "PICK": "pick_candidates", "LOOKUP": "lookup_candidate"}
+
+
+class CandidatePickError(Exception):
+    """선택기가 형식에 맞는 답을 주지 않았다 (모델 검사 실패 · 응답 없음 · 거절). 그 품목만 대안 없이 넘어간다."""
+
+
+class CandidatePicker(Protocol):
+    """검색 결과에서 이 품목으로 쓸 수 있는 상품을 고르는 쪽. 실제로는 LLM, 테스트에서는 정해진 번호를 돌려주는 가짜."""
+
+    def pick(self, item_name: str, substitutes: Substitutes | None, candidates: list[CandidateView]) -> list[str]:
+        """쓸 수 있는 상품의 productId 를 잘 맞는 순서로. 없으면 빈 목록. 형식 오류면 CandidatePickError.
+
+        받는 것은 품목명 · 대체 허용 조건 · 후보의 상품명 · 판매자뿐이다. 가격 · 수량 · 가격 기준은 넘기지 않는다.
+        """
+        ...
 
 
 class PurchaseState(TypedDict, total=False):
@@ -81,6 +125,9 @@ class PurchaseState(TypedDict, total=False):
     context: dict[str, Any]
     checks: list[dict[str, Any]]                # 필요량이 있는 품목마다 { itemId, productRef, outcome, planned }. 확인한 순서
     lines: list[dict[str, Any]]                 # 계획에 넣을 줄 (PlanItem JSON)
+    # 지금 대안을 찾는 품목 (없으면 None):
+    # { itemId, reason, designatedRef, stage: SEARCH · PICK · LOOKUP, found: [CandidateView], candidates: [productId], lines: [PlanItem] }
+    alt: dict[str, Any] | None
     plan: dict[str, Any]                        # 검증에 보낼 계획 (계획에 넣을 줄이 있을 때만)
     validation: dict[str, Any]
     stop_reason: str                            # LOOKUP_STOPPED 일 때 실행기 결과 코드 (로그 · 디버깅용)
@@ -112,6 +159,31 @@ def needed_items(context: PurchaseContext) -> list[PurchaseContextItem]:
     return [item for item in context.items if item.need_qty is not None and item.need_qty > 0]
 
 
+def search_keyword(item: PurchaseContextItem) -> str:
+    """구매 설정의 검색어, 비어 있으면 품목명 (계약 흐름 2). 둘 다 비면 빈 문자열 (검색하지 않는다)."""
+    configured = (item.purchase_config.search_keyword if item.purchase_config else None) or ""
+    return (configured.strip() or item.name.strip())[:MAX_KEYWORD_LENGTH]
+
+
+def lowest_total_cost(lines: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """필요량을 채우는 총비용(수량 × 가격 + 배송비)이 가장 싼 줄. 같으면 먼저 온(선택기가 더 맞다고 한) 줄.
+
+    수량은 이미 상품 포장을 관리 단위로 바꿔 올림한 값이다 (docs/rules/domain.md 발주 · 구매 4: 배송비를 포함한 총비용으로 비교).
+    """
+    return min(lines, key=lambda line: line["qty"] * line["unitPrice"] + line["shippingFee"], default=None)
+
+
+def fits_item(item: PurchaseContextItem, line: PlanItem) -> bool:
+    """대안 후보가 품목의 필요일 · 최대 가격 안인지 미리 본다 (모르는 기준은 보지 않는다).
+
+    Spring 검증이 같은 것을 다시 본다. 여기서 미리 거르는 것은, 맞지 않는 대안 하나 때문에 계획 전체가 검증에서 떨어지지 않게 하려는 것이다.
+    """
+    if item.needed_by is not None and line.expected_arrival > item.needed_by:
+        return False
+    max_price = item.purchase_config.max_unit_price if item.purchase_config else None
+    return max_price is None or line.unit_price / line.units_per_order <= max_price
+
+
 def build_title(context: PurchaseContext, plan: PurchasePlan) -> str:
     """예) 쿠팡 발주 (원두 외 1개)"""
     names = {item.item_id: item.name for item in context.items}
@@ -120,10 +192,11 @@ def build_title(context: PurchaseContext, plan: PurchasePlan) -> str:
     return f"{context.supplier.name} 발주 ({first} 외 {rest}개)" if rest else f"{context.supplier.name} 발주 ({first})"
 
 
-OUTCOME_TEXT = {
+# 지정 상품을 쓰지 못한 이유 (요약 문장용)
+REASON_TEXT = {
     CheckOutcome.OUT_OF_STOCK: "지정 상품 품절",
     CheckOutcome.PRODUCT_NOT_FOUND: "지정 상품 없음",
-    CheckOutcome.NO_DESIGNATED_PRODUCT: "지정 상품 없음 (구매 설정 필요)",
+    CheckOutcome.NO_DESIGNATED_PRODUCT: "지정 상품을 정하지 않음",
     CheckOutcome.DESIGNATED_URL_ONLY: "지정 상품 주소만 있음",
     CheckOutcome.UNIT_UNKNOWN: "상품 포장 단위 확인 필요",
     CheckOutcome.OPTION_UNKNOWN: "상품 옵션 확인 필요",
@@ -132,17 +205,66 @@ OUTCOME_TEXT = {
 
 
 def build_summary(context: PurchaseContext, checks: list[dict[str, Any]]) -> str | None:
-    """계획에서 빠진 품목과 이유. 빠진 품목이 없으면 None. 예) 이번 발주에서 빠진 품목: 바닐라 시럽 (지정 상품 품절)"""
+    """대안으로 고른 품목과 계획에서 빠진 품목. 둘 다 없으면 None.
+
+    예) 대안 상품으로 고른 품목: 원두 (지정 상품 품절) / 이번 발주에서 빠진 품목: 우유 (지정 상품 없음, 대안 없음)
+    """
     names = {item.item_id: item.name for item in context.items}
-    missing = [f"{names[c['itemId']]} ({OUTCOME_TEXT[CheckOutcome(c['outcome'])]})" for c in checks if not c["planned"]]
-    return f"이번 발주에서 빠진 품목: {', '.join(missing)}" if missing else None
+    replaced, missing = [], []
+    for check in checks:
+        outcome = CheckOutcome(check["outcome"])
+        if outcome == CheckOutcome.OK:
+            continue
+        text = REASON_TEXT[outcome]
+        if check["planned"]:
+            replaced.append(f"{names[check['itemId']]} ({text})")
+        else:
+            missing.append(f"{names[check['itemId']]} ({text}{', 대안 없음' if outcome in SEARCHABLE else ''})")
+    parts = []
+    if replaced:
+        parts.append(f"대안 상품으로 고른 품목: {', '.join(replaced)}")
+    if missing:
+        parts.append(f"이번 발주에서 빠진 품목: {', '.join(missing)}")
+    return " / ".join(parts) or None
 
 
-def build_purchase_graph(spring: SpringClient, checkpointer=None):
-    """그래프를 조립한다. spring 을 밖에서 넣어 주므로 테스트에서 가짜로 바꿀 수 있다."""
+def build_payload(plan: PurchasePlan, validation: PurchaseValidation) -> PurchasePayload:
+    """검증을 통과한 계획 + Spring 이 계산한 줄 금액 · 총액. Spring 계산이 계획 줄과 맞지 않으면 저장하지 않는다."""
+    if validation.calculated is None:
+        raise ValueError("검증을 통과했는데 Spring 계산 금액이 없습니다")
+    amounts = {line.item_id: line.line_amount for line in validation.calculated.items}
+    missing = [line.item_id for line in plan.items if line.item_id not in amounts]
+    if missing:
+        raise ValueError(f"Spring 계산 금액에 계획 품목이 빠졌습니다: {missing}")
+    return PurchasePayload(
+        supplier_id=plan.supplier_id,
+        items=[line.model_dump() | {"line_amount": amounts[line.item_id]} for line in plan.items],
+        total_amount=validation.calculated.total_amount,
+    )
+
+
+def build_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpointer=None):
+    """그래프를 조립한다. spring · picker 를 밖에서 넣어 주므로 테스트에서 가짜로 바꿀 수 있다."""
+
+    def item_of(state: PurchaseState, item_id: int) -> PurchaseContextItem:
+        return next(item for item in PurchaseContext.model_validate(state["context"]).items if item.item_id == item_id)
+
+    def stopped(result) -> dict:
+        """로그인 필요 · 조회 오류: 품절이 아니다. 대안을 찾지 않고 작업을 멈춘다."""
+        return {"outcome": PurchaseOutcome.LOOKUP_STOPPED.value, "stop_reason": result.error_code.value}
+
+    def finish_alt(state: PurchaseState, alt: dict[str, Any]) -> dict:
+        """대안 찾기를 끝낸다: 쓸 수 있는 후보가 있으면 가장 싼 것을 계획에 넣고, 없으면 품목을 뺀다."""
+        best = lowest_total_cost(alt["lines"])
+        check = _check(alt["itemId"], alt["designatedRef"], CheckOutcome(alt["reason"]), planned=best is not None)
+        lines = [*state["lines"], best] if best else state["lines"]
+        return {"checks": [*state["checks"], check], "lines": lines, "alt": None}
+
+    # ---------- 노드 ----------
 
     def load_context(state: PurchaseState) -> dict:
-        return {"context": spring.get_purchase_context(state["job_id"]).model_dump(mode="json"), "checks": [], "lines": []}
+        context = spring.get_purchase_context(state["job_id"])
+        return {"context": context.model_dump(mode="json"), "checks": [], "lines": [], "alt": None}
 
     def check_item(state: PurchaseState) -> dict:
         """아직 확인하지 않은 다음 품목 하나의 지정 상품을 확인한다."""
@@ -150,14 +272,73 @@ def build_purchase_graph(spring: SpringClient, checkpointer=None):
         config = item.purchase_config
         ref = config.product_ref if config else None
         if ref is None:
-            outcome = CheckOutcome.DESIGNATED_URL_ONLY if config and config.product_url else CheckOutcome.NO_DESIGNATED_PRODUCT
-            return {"checks": [*state["checks"], _check(item, None, outcome, planned=False)]}
+            if config and config.product_url:
+                check = _check(item.item_id, None, CheckOutcome.DESIGNATED_URL_ONLY, planned=False)
+                return {"checks": [*state["checks"], check]}
+            return {"alt": _new_alt(item, CheckOutcome.NO_DESIGNATED_PRODUCT, None)}
         result = spring.lookup_product(state["job_id"], ProductLookupRequest(payload=LookupProductPayload(product_id=ref)))
-        outcome, line = _check_one(item, ref, result)
-        if outcome is None:                     # 로그인 필요 · 조회 오류: 품절이 아니다. 대안을 찾지 않고 멈춘다
-            return {"outcome": PurchaseOutcome.LOOKUP_STOPPED.value, "stop_reason": result.error_code.value}
+        outcome, line = _line_from_lookup(item, ref, result, wanted_option=config.option_id, alternative=None)
+        if outcome is None:
+            return stopped(result)
+        if outcome in SEARCHABLE:
+            return {"alt": _new_alt(item, outcome, ref)}
         lines = [*state["lines"], line.model_dump(mode="json")] if line else state["lines"]
-        return {"checks": [*state["checks"], _check(item, ref, outcome, planned=line is not None)], "lines": lines}
+        return {"checks": [*state["checks"], _check(item.item_id, ref, outcome, planned=line is not None)], "lines": lines}
+
+    def search_alternative(state: PurchaseState) -> dict:
+        """같은 거래처 안에서 검색한다. 재고가 있고, 지정 상품 · 이미 계획한 상품이 아닌 것만 후보다."""
+        alt = state["alt"]
+        keyword = search_keyword(item_of(state, alt["itemId"]))
+        if not keyword:                         # 검색어도 품목명도 비었다: 찾을 수 없다
+            return finish_alt(state, alt)
+        result = spring.search_products(state["job_id"], ProductSearchRequest(payload=SearchProductsPayload(keyword=keyword)))
+        if result.status != ResultStatus.SUCCEEDED:
+            return stopped(result)
+        # 한 주문에 같은 상품이 두 줄이면 실행기 PLACE_ORDER 가 거절한다. 다른 품목의 지정 상품 · 이미 계획한 상품은 후보에서 뺀다
+        context = PurchaseContext.model_validate(state["context"])
+        taken = {item.purchase_config.product_ref for item in context.items if item.purchase_config}
+        taken |= {line["productRef"] for line in state["lines"]}
+        found = [
+            CandidateView(product_id=p.product_id, name=p.name, seller_name=p.seller_name)
+            for p in result.data.products
+            if p.in_stock and p.product_id not in taken
+        ]
+        if not found:
+            return finish_alt(state, alt)
+        return {"alt": alt | {"stage": "PICK", "found": [p.model_dump(mode="json") for p in found]}}
+
+    def pick_candidates(state: PurchaseState) -> dict:
+        """선택기(LLM)에게 쓸 수 있는 상품을 고르게 한다. 답은 검색 결과에 있는 번호만, 한도까지만 받는다."""
+        alt = state["alt"]
+        item = item_of(state, alt["itemId"])
+        found = [CandidateView.model_validate(p) for p in alt["found"]]
+        try:
+            picked = picker.pick(item.name, item.purchase_config.substitutes if item.purchase_config else None, found)
+        except CandidatePickError:
+            return finish_alt(state, alt)       # 이 품목만 대안 없이 넘어간다
+        allowed = {p.product_id for p in found}
+        picked = [pid for pid in picked if isinstance(pid, str)] if isinstance(picked, list) else []
+        candidates = list(dict.fromkeys(pid for pid in picked if pid in allowed))[:MAX_CANDIDATE_LOOKUPS]
+        if not candidates:
+            return finish_alt(state, alt)
+        return {"alt": alt | {"stage": "LOOKUP", "candidates": candidates}}
+
+    def lookup_candidate(state: PurchaseState) -> dict:
+        """다음 후보 하나를 다시 조회한다 (검색 결과에는 포장 · 옵션 · 도착 예정일이 없다)."""
+        alt = state["alt"]
+        product_id, *rest = alt["candidates"]
+        item = item_of(state, alt["itemId"])
+        result = spring.lookup_product(
+            state["job_id"], ProductLookupRequest(payload=LookupProductPayload(product_id=product_id))
+        )
+        alternative = Alternative(reason=alt["reason"], designated_product_ref=alt["designatedRef"])
+        outcome, line = _line_from_lookup(item, product_id, result, wanted_option=None, alternative=alternative)
+        if outcome is None:
+            return stopped(result)
+        # 쓸 수 없는 후보(그사이 품절 · 옵션 여럿 · 단위 모름 · 필요일보다 늦음 · 최대 가격 초과)는 건너뛴다
+        usable = line is not None and fits_item(item, line)
+        alt = alt | {"candidates": rest, "lines": [*alt["lines"], line.model_dump(mode="json")] if usable else alt["lines"]}
+        return {"alt": alt} if rest else finish_alt(state, alt)
 
     def make_plan(state: PurchaseState) -> dict:
         if not state["lines"]:
@@ -206,9 +387,12 @@ def build_purchase_graph(spring: SpringClient, checkpointer=None):
     def skip_if_done(state: PurchaseState) -> str:
         return END if state.get("outcome") else ENTRY_NODE
 
-    def next_item_or_plan(state: PurchaseState) -> str:
+    def next_step(state: PurchaseState) -> str:
+        """품목 확인 · 대안 찾기 단계들이 함께 쓰는 갈림길."""
         if state.get("outcome"):                # 로그인 필요 · 조회 오류로 멈춤
             return END
+        if state.get("alt"):                    # 대안을 찾는 중인 품목이 있으면 그 단계로
+            return ALT_STAGES[state["alt"]["stage"]]
         remaining = len(needed_items(PurchaseContext.model_validate(state["context"]))) - len(state["checks"])
         return "check_item" if remaining > 0 else "make_plan"
 
@@ -219,13 +403,17 @@ def build_purchase_graph(spring: SpringClient, checkpointer=None):
     builder = StateGraph(PurchaseState)
     builder.add_node(ENTRY_NODE, load_context)
     builder.add_node("check_item", check_item)
+    builder.add_node("search_alternative", search_alternative)
+    builder.add_node("pick_candidates", pick_candidates)
+    builder.add_node("lookup_candidate", lookup_candidate)
     builder.add_node("make_plan", make_plan)
     builder.add_node("validate", validate)
     builder.add_node("save", save)
 
+    item_steps = ["check_item", *ALT_STAGES.values(), "make_plan", END]
     builder.add_conditional_edges(START, skip_if_done, [ENTRY_NODE, END])
-    builder.add_conditional_edges(ENTRY_NODE, next_item_or_plan, ["check_item", "make_plan", END])
-    builder.add_conditional_edges("check_item", next_item_or_plan, ["check_item", "make_plan", END])
+    for node in (ENTRY_NODE, "check_item", *ALT_STAGES.values()):
+        builder.add_conditional_edges(node, next_step, item_steps)
     builder.add_conditional_edges("make_plan", stop_or("validate"), ["validate", END])
     builder.add_conditional_edges("validate", stop_or("save"), ["save", END])
     builder.add_edge("save", END)
@@ -233,42 +421,39 @@ def build_purchase_graph(spring: SpringClient, checkpointer=None):
     return builder.compile(checkpointer=checkpointer)
 
 
-def build_payload(plan: PurchasePlan, validation: PurchaseValidation) -> PurchasePayload:
-    """검증을 통과한 계획 + Spring 이 계산한 줄 금액 · 총액. Spring 계산이 계획 줄과 맞지 않으면 저장하지 않는다."""
-    if validation.calculated is None:
-        raise ValueError("검증을 통과했는데 Spring 계산 금액이 없습니다")
-    amounts = {line.item_id: line.line_amount for line in validation.calculated.items}
-    missing = [line.item_id for line in plan.items if line.item_id not in amounts]
-    if missing:
-        raise ValueError(f"Spring 계산 금액에 계획 품목이 빠졌습니다: {missing}")
-    return PurchasePayload(
-        supplier_id=plan.supplier_id,
-        items=[line.model_dump() | {"line_amount": amounts[line.item_id]} for line in plan.items],
-        total_amount=validation.calculated.total_amount,
-    )
+def _check(item_id: int, ref: str | None, outcome: CheckOutcome, planned: bool) -> dict[str, Any]:
+    return {"itemId": item_id, "productRef": ref, "outcome": outcome.value, "planned": planned}
 
 
-def _check(item: PurchaseContextItem, ref: str | None, outcome: CheckOutcome, planned: bool) -> dict[str, Any]:
-    return {"itemId": item.item_id, "productRef": ref, "outcome": outcome.value, "planned": planned}
+def _new_alt(item: PurchaseContextItem, reason: CheckOutcome, designated_ref: str | None) -> dict[str, Any]:
+    return {"itemId": item.item_id, "reason": reason.value, "designatedRef": designated_ref, "stage": "SEARCH", "lines": []}
 
 
-def _check_one(
-    item: PurchaseContextItem, ref: str, result: LookupProductResult
+def _line_from_lookup(
+    item: PurchaseContextItem,
+    product_id: str,
+    result: LookupProductResult,
+    wanted_option: str | None,
+    alternative: Alternative | None,
 ) -> tuple[CheckOutcome | None, PlanItem | None]:
-    """지정 상품 조회 결과 하나 → (확인 결과, 계획 줄). 멈춰야 하는 결과(로그인 필요 · 조회 오류)면 (None, None)."""
+    """상품 조회 결과 하나 → (확인 결과, 계획 줄). 멈춰야 하는 결과(로그인 필요 · 조회 오류)면 (None, None).
+
+    지정 상품이면 alternative 가 None 이고 wanted_option 은 구매 설정의 옵션이다.
+    대안 후보면 alternative 에 사유를 넣고, 옵션은 상품 옵션이 하나뿐일 때만 정한다 (구매 설정의 옵션은 지정 상품 것이다).
+    """
     if result.status == ResultStatus.FAILED and result.error_code == ResultErrorCode.PRODUCT_NOT_FOUND:
         return CheckOutcome.PRODUCT_NOT_FOUND, None
     if result.status != ResultStatus.SUCCEEDED:
         return None, None
     product = result.data
-    if product.product_id != ref:               # 조회한 상품과 다른 상품이면 지정 상품으로 계획하지 않는다
+    if product.product_id != product_id:        # 조회한 상품과 다른 상품이면 계획하지 않는다
         return CheckOutcome.PRODUCT_DATA_INVALID, None
     if not product.in_stock:
         return CheckOutcome.OUT_OF_STOCK, None
     per_order = units_per_order(product, item.unit)
     if per_order is None:
         return CheckOutcome.UNIT_UNKNOWN, None
-    option_id = pick_option(product, item.purchase_config.option_id)
+    option_id = pick_option(product, wanted_option)
     if option_id is None:
         return CheckOutcome.OPTION_UNKNOWN, None
     try:
@@ -284,8 +469,8 @@ def _check_one(
             shipping_fee=product.shipping_fee,
             expected_arrival=product.expected_delivery_date,
             checked_at=result.finished_at,
-            alternative=None,
+            alternative=alternative,
         )
-    except ValidationError:                     # 빈 이름 · 빈 판매자: 이 품목만 빼고 나머지는 계속한다
+    except ValidationError:                     # 빈 이름 · 빈 판매자: 이 상품만 빼고 계속한다
         return CheckOutcome.PRODUCT_DATA_INVALID, None
     return CheckOutcome.OK, line

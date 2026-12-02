@@ -99,6 +99,14 @@ class ProductSearchRequest(CamelModel):
     payload: SearchProductsPayload
 
 
+class CandidateView(CamelModel):
+    """대안 후보를 고르는 쪽(LLM)에 보여 주는 상품. 가격 · 배송비는 일부러 넣지 않는다 (싼 것 고르기는 코드가 한다)."""
+
+    product_id: str
+    name: str
+    seller_name: str
+
+
 # ---------- Python → Spring: 계획 (= 검증 요청 = 제안 payload 의 바탕) ----------
 
 

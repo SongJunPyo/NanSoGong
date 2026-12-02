@@ -1,7 +1,8 @@
-"""발주 제안 그래프 흐름 테스트 (가짜 Spring). 실제 쇼핑몰 · 실제 Spring 은 부르지 않는다.
+"""발주 제안 그래프 흐름 테스트 (가짜 Spring · 가짜 선택기). 실제 쇼핑몰 · 실제 Spring · 실제 모델은 부르지 않는다.
 
-지금은 지정 상품 흐름만 있다. 대안 탐색은 다음 단계에서 테스트를 더한다.
-가짜 Spring 과 계약 예시 값은 tests/purchase_fakes.py 에 있다.
+지정 상품 흐름과, 검증 전에 확인된 사유(품절 · 상품 없음 · 지정 상품 없음)의 대안 탐색까지 있다.
+검증에서 떨어진 사유(가격 기준 초과 · 도착 늦음)의 대안 탐색은 다음 단계에서 테스트를 더한다.
+가짜 Spring · 선택기와 계약 예시 값은 tests/purchase_fakes.py 에 있다.
 """
 
 from datetime import datetime
@@ -10,19 +11,24 @@ from decimal import Decimal
 import pytest
 
 from app.graphs.purchase import (
+    MAX_CANDIDATE_LOOKUPS,
+    CandidatePickError,
     CheckOutcome,
     PurchaseOutcome,
     build_payload,
     build_purchase_graph,
     build_summary,
+    lowest_total_cost,
     order_qty,
     pick_option,
+    search_keyword,
     units_per_order,
 )
 from app.models.executor import Product
 from app.models.purchase import PurchaseContext, PurchasePlan
 from tests.purchase_fakes import (
     COFFEE,
+    COFFEE_KEYWORD,
     CONTEXT,
     INVALID,
     MILK,
@@ -30,21 +36,26 @@ from tests.purchase_fakes import (
     START_INPUT,
     VALID,
     VALID_MILK_ONLY,
+    FakePicker,
     FakeSpring,
     failed,
     load,
     lookup,
     run,
+    search,
+    search_failed,
+    summary,
 )
 
 
 def test_designated_products_in_stock_are_validated_and_saved_without_search():
-    spring = FakeSpring({"P-1001": COFFEE, "P-1002": MILK}, [VALID])
+    spring, picker = FakeSpring({"P-1001": COFFEE, "P-1002": MILK}, [VALID]), FakePicker()
 
-    result = run(spring)
+    result = run(spring, picker)
 
     assert result["outcome"] == PurchaseOutcome.SAVED and result["suggestion_id"] == 700
     assert spring.looked_up == ["P-1001", "P-1002"]                    # 필요량 모름(시럽)은 조회하지 않는다
+    assert spring.searched == [] and picker.asked == []                # 주 거래처 상품이 맞으면 대안을 찾지 않는다
     plan = spring.validated[0]
     assert plan.supplier_id == 3
     coffee, milk = plan.items
@@ -71,16 +82,17 @@ def test_designated_products_in_stock_are_validated_and_saved_without_search():
     assert datetime.fromisoformat(context["generatedAt"]).tzinfo is not None
 
 
-def test_out_of_stock_item_is_left_out_and_the_rest_is_saved():
-    spring = FakeSpring({"P-1001": lookup("P-1001", **OUT_OF_STOCK), "P-1002": MILK}, [VALID_MILK_ONLY])
+def test_out_of_stock_item_without_any_candidate_is_left_out_and_the_rest_is_saved():
+    spring, picker = FakeSpring({"P-1001": lookup("P-1001", **OUT_OF_STOCK), "P-1002": MILK}, [VALID_MILK_ONLY]), FakePicker()
 
-    result = run(spring)
+    result = run(spring, picker)
 
     assert result["outcome"] == PurchaseOutcome.SAVED
+    assert spring.searched == [COFFEE_KEYWORD] and picker.asked == []   # 검색 결과가 없으면 선택기를 부르지 않는다
     assert [line.item_id for line in spring.validated[0].items] == [22]
     saved = spring.saved[0]
     assert saved.title == "쿠팡 발주 (우유)"
-    assert saved.summary == "이번 발주에서 빠진 품목: 원두 (지정 상품 품절)"
+    assert saved.summary == "이번 발주에서 빠진 품목: 원두 (지정 상품 품절, 대안 없음)"
     assert saved.evidence["checks"][0] == {"itemId": 21, "productRef": "P-1001", "outcome": "OUT_OF_STOCK", "planned": False}
     assert [line["itemId"] for line in saved.payload["items"]] == [22]
     assert saved.payload["items"][0]["lineAmount"] == "234000" and saved.payload["totalAmount"] == "234000"
@@ -106,6 +118,7 @@ def test_login_or_lookup_error_stops_without_treating_it_as_out_of_stock(status,
 
     assert result["outcome"] == PurchaseOutcome.LOOKUP_STOPPED and result["stop_reason"] == code
     assert spring.looked_up == ["P-1001"]                               # 다음 품목도 보지 않고 멈춘다
+    assert spring.searched == []                                        # 품절이 아니므로 대안을 찾지 않는다
     assert spring.validated == [] and spring.saved == []                 # 승인할 수 있는 제안을 만들지 않는다
 
 
@@ -147,13 +160,16 @@ def test_url_only_designated_product_is_not_replaced_by_search():
     }
 
 
-def test_item_without_designated_product_is_left_for_search():
+def test_item_without_designated_product_is_searched_without_lookup():
     context = with_config(product_ref=None)
     spring = FakeSpring({"P-1002": MILK}, [VALID_MILK_ONLY], context=context)
 
     run(spring)
 
-    assert spring.saved[0].evidence["checks"][0]["outcome"] == "NO_DESIGNATED_PRODUCT"
+    assert spring.searched == [COFFEE_KEYWORD] and spring.looked_up == ["P-1002"]
+    assert spring.saved[0].evidence["checks"][0] == {
+        "itemId": 21, "productRef": None, "outcome": "NO_DESIGNATED_PRODUCT", "planned": False,
+    }
 
 
 @pytest.mark.parametrize(
@@ -178,13 +194,16 @@ def test_unusable_lookup_leaves_only_that_item_out(coffee, context, expected):
     assert [line["itemId"] for line in spring.saved[0].payload["items"]] == [22]
 
 
+def steps_of(spring: FakeSpring, picker: FakePicker) -> list[str]:
+    graph = build_purchase_graph(spring, picker)
+    return [next(iter(update)) for update in graph.stream(dict(START_INPUT), stream_mode="updates")]
+
+
 def test_each_lookup_is_its_own_step():
     # 조회마다 체크포인트 · 작업 기한 연장이 되도록 품목마다 한 단계씩 지난다
     spring = FakeSpring({"P-1001": COFFEE, "P-1002": MILK}, [VALID])
 
-    steps = [next(iter(update)) for update in build_purchase_graph(spring).stream(dict(START_INPUT), stream_mode="updates")]
-
-    assert steps == ["load_context", "check_item", "check_item", "make_plan", "validate", "save"]
+    assert steps_of(spring, FakePicker()) == ["load_context", "check_item", "check_item", "make_plan", "validate", "save"]
 
 
 def test_no_needed_items_ends_without_lookup():
@@ -249,15 +268,310 @@ def test_summary_lists_only_missing_items():
         {"itemId": 21, "productRef": "P-1001", "outcome": CheckOutcome.PRODUCT_NOT_FOUND.value, "planned": False},
         {"itemId": 22, "productRef": "P-1002", "outcome": CheckOutcome.OK.value, "planned": True},
     ]
-    assert build_summary(CONTEXT, checks) == "이번 발주에서 빠진 품목: 원두 (지정 상품 없음)"
+    assert build_summary(CONTEXT, checks) == "이번 발주에서 빠진 품목: 원두 (지정 상품 없음, 대안 없음)"
     assert build_summary(CONTEXT, checks[1:]) is None
+    checks[0]["planned"] = True                         # 같은 사유인데 대안을 골랐다
+    checks.append({"itemId": 23, "productRef": "P-1003", "outcome": CheckOutcome.UNIT_UNKNOWN.value, "planned": False})
+    assert build_summary(CONTEXT, checks) == (
+        "대안 상품으로 고른 품목: 원두 (지정 상품 없음) / 이번 발주에서 빠진 품목: 바닐라 시럽 (상품 포장 단위 확인 필요)"
+    )
 
 
-def test_config_none_purchase_item_with_need_is_left_for_search():
+def test_item_without_purchase_config_is_searched_by_item_name():
     coffee = CONTEXT.items[0].model_copy(update={"purchase_config": None})
     context = CONTEXT.model_copy(update={"items": [coffee, *CONTEXT.items[1:]]})
     spring = FakeSpring({"P-1002": MILK}, [VALID_MILK_ONLY], context=context)
 
     run(spring)
 
+    assert spring.searched == ["원두"]
     assert spring.saved[0].evidence["checks"][0]["outcome"] == "NO_DESIGNATED_PRODUCT"
+
+
+# ---------- 대안 탐색 (품절 · 상품 없음 · 지정 상품 없음) ----------
+
+SOLD_OUT_COFFEE = lookup("P-1001", **OUT_OF_STOCK)
+# 대안 후보 (원두 9,500g 필요): 1kg 24,500원 × 10 + 배송비 2,500 = 247,500원 · 500g 11,000원 × 19 + 배송비 3,000 = 212,000원
+ALT_1KG = lookup(
+    "P-2001", name="브라질 산토스 원두 1kg", sellerName="라마바 로스터리", price=24500, shippingFee=2500,
+    expectedDeliveryDate="2026-12-04",
+)
+ALT_500G = lookup("P-2002", name="브라질 산토스 원두 500g", sellerName="사아자 커피", packQty=500, price=11000)
+
+
+def coffee_search(*products: dict) -> dict:
+    return {COFFEE_KEYWORD: search(COFFEE_KEYWORD, *products)}
+
+
+def test_out_of_stock_designated_product_is_replaced_by_the_cheapest_usable_candidate():
+    spring = FakeSpring(
+        {"P-1001": SOLD_OUT_COFFEE, "P-1002": MILK, "P-2001": ALT_1KG, "P-2002": ALT_500G},
+        [VALID],
+        searches=coffee_search(summary("P-1001"), summary("P-2001"), summary("P-2002"), summary("P-2003", in_stock=False)),
+    )
+    picker = FakePicker([["P-2001", "P-2002"]])
+
+    result = run(spring, picker)
+
+    assert result["outcome"] == PurchaseOutcome.SAVED
+    assert spring.searched == [COFFEE_KEYWORD]
+    assert picker.asked == [("원두", ["P-2001", "P-2002"])]             # 지정 상품 · 품절 후보는 선택기에 보여 주지 않는다
+    substitutes, candidates = picker.received[0]
+    assert substitutes == CONTEXT.items[0].purchase_config.substitutes  # 대체 허용 조건은 넘긴다
+    assert set(candidates[0].model_dump()) == {"productId", "name", "sellerName"}   # 가격 · 배송비는 선택기에 넘기지 않는다
+    assert spring.looked_up == ["P-1001", "P-2001", "P-2002", "P-1002"]  # 고른 후보는 다시 조회한다 (포장 · 옵션 · 도착일)
+    coffee, milk = spring.validated[0].items
+    assert (coffee.product_ref, coffee.qty, coffee.units_per_order) == ("P-2002", 19, Decimal(500))   # 총비용이 더 싼 500g, ⌈9500 ÷ 500⌉
+    assert (coffee.alternative.reason, coffee.alternative.designated_product_ref) == ("OUT_OF_STOCK", "P-1001")
+    assert coffee.checked_at == ALT_500G.finished_at and milk.alternative is None
+    saved = spring.saved[0]
+    assert saved.evidence["checks"][0] == {"itemId": 21, "productRef": "P-1001", "outcome": "OUT_OF_STOCK", "planned": True}
+    assert saved.payload["items"][0]["alternative"] == {"reason": "OUT_OF_STOCK", "designatedProductRef": "P-1001"}
+    assert saved.title == "쿠팡 발주 (원두 외 1개)"
+    assert saved.summary == "대안 상품으로 고른 품목: 원두 (지정 상품 품절)"
+
+
+def test_product_not_found_is_also_replaced():
+    spring = FakeSpring(
+        {"P-1001": failed("FAILED", "PRODUCT_NOT_FOUND"), "P-1002": MILK, "P-2001": ALT_1KG},
+        [VALID],
+        searches=coffee_search(summary("P-2001")),
+    )
+
+    run(spring, FakePicker([["P-2001"]]))
+
+    coffee = spring.validated[0].items[0]
+    assert (coffee.product_ref, coffee.alternative.reason) == ("P-2001", "PRODUCT_NOT_FOUND")
+
+
+def test_item_without_designated_product_is_planned_from_search_by_item_name():
+    context = with_config(product_ref=None, search_keyword=None)       # 검색어도 없으면 품목명으로 찾는다
+    spring = FakeSpring(
+        {"P-1002": MILK, "P-2001": ALT_1KG}, [VALID], context=context, searches={"원두": search("원두", summary("P-2001"))}
+    )
+
+    run(spring, FakePicker([["P-2001"]]))
+
+    assert spring.searched == ["원두"]
+    coffee = spring.validated[0].items[0]
+    assert (coffee.alternative.reason, coffee.alternative.designated_product_ref) == ("NO_DESIGNATED_PRODUCT", None)
+    assert spring.saved[0].evidence["checks"][0] == {
+        "itemId": 21, "productRef": None, "outcome": "NO_DESIGNATED_PRODUCT", "planned": True,
+    }
+
+
+def test_picker_answer_is_filtered_and_capped():
+    products = {"P-1001": SOLD_OUT_COFFEE, "P-1002": MILK} | {
+        f"P-200{n}": lookup(f"P-200{n}", name=f"원두 {n}") for n in range(1, 6)
+    }
+    spring = FakeSpring(products, [VALID], searches=coffee_search(*[summary(f"P-200{n}") for n in range(1, 6)]))
+    picker = FakePicker([["P-9999", "P-1001", {"productId": "P-2005"}, None, "P-2001", "P-2001", "P-2002", "P-2003", "P-2004"]])
+
+    run(spring, picker)
+
+    # 검색 결과에 없는 번호 · 지정 상품 · 글자가 아닌 값 · 중복은 버리고, 조회는 한도까지만
+    assert MAX_CANDIDATE_LOOKUPS == 3
+    assert spring.looked_up == ["P-1001", "P-2001", "P-2002", "P-2003", "P-1002"]
+
+
+@pytest.mark.parametrize("answer", [CandidatePickError("형식 오류"), [], ["P-9999"], None, "P-2001", [["P-2001"]]])
+def test_no_usable_pick_leaves_only_that_item_out(answer):
+    spring = FakeSpring(
+        {"P-1001": SOLD_OUT_COFFEE, "P-1002": MILK}, [VALID_MILK_ONLY], searches=coffee_search(summary("P-2001"))
+    )
+
+    result = run(spring, FakePicker([answer]))
+
+    assert result["outcome"] == PurchaseOutcome.SAVED                    # 선택기가 실패해도 작업 전체를 실패시키지 않는다
+    assert spring.looked_up == ["P-1001", "P-1002"]                     # 후보를 조회하지 않는다
+    assert spring.saved[0].evidence["checks"][0] == {
+        "itemId": 21, "productRef": "P-1001", "outcome": "OUT_OF_STOCK", "planned": False,
+    }
+
+
+def test_unusable_candidates_are_skipped():
+    two_options = [{"optionId": "A", "optionName": "홀빈"}, {"optionId": "B", "optionName": "분쇄"}]
+    spring = FakeSpring(
+        {
+            "P-1001": SOLD_OUT_COFFEE,
+            "P-1002": MILK,
+            "P-2001": lookup("P-2001", **OUT_OF_STOCK),                 # 그사이 품절
+            "P-2002": lookup("P-2002", options=two_options),            # 옵션이 여럿
+            "P-2003": lookup("P-2003"),
+        },
+        [VALID],
+        searches=coffee_search(summary("P-2001"), summary("P-2002"), summary("P-2003")),
+    )
+
+    run(spring, FakePicker([["P-2001", "P-2002", "P-2003"]]))
+
+    assert spring.validated[0].items[0].product_ref == "P-2003"          # 옵션이 여럿인 후보는 짐작해서 사지 않는다
+
+
+def test_all_candidates_unusable_leaves_the_item_out():
+    spring = FakeSpring(
+        {"P-1001": SOLD_OUT_COFFEE, "P-1002": MILK, "P-2001": lookup("P-2001", packUnit="봉")},
+        [VALID_MILK_ONLY],
+        searches=coffee_search(summary("P-2001")),
+    )
+
+    run(spring, FakePicker([["P-2001"]]))
+
+    assert spring.saved[0].summary == "이번 발주에서 빠진 품목: 원두 (지정 상품 품절, 대안 없음)"
+
+
+@pytest.mark.parametrize(("status", "code"), [("NEEDS_AUTH", "SESSION_EXPIRED"), ("FAILED", "LOOKUP_ERROR")])
+def test_search_error_stops_the_job(status, code):
+    spring = FakeSpring(
+        {"P-1001": SOLD_OUT_COFFEE, "P-1002": MILK}, [VALID], searches={COFFEE_KEYWORD: search_failed(status, code)}
+    )
+    picker = FakePicker()
+
+    result = run(spring, picker)
+
+    assert result["outcome"] == PurchaseOutcome.LOOKUP_STOPPED and result["stop_reason"] == code
+    assert picker.asked == [] and spring.validated == [] and spring.saved == []
+
+
+def test_candidate_lookup_error_stops_the_job():
+    spring = FakeSpring(
+        {"P-1001": SOLD_OUT_COFFEE, "P-1002": MILK, "P-2001": failed("NEEDS_AUTH", "AUTH_REQUIRED"), "P-2002": ALT_500G},
+        [VALID],
+        searches=coffee_search(summary("P-2001"), summary("P-2002")),
+    )
+
+    result = run(spring, FakePicker([["P-2001", "P-2002"]]))
+
+    assert result["outcome"] == PurchaseOutcome.LOOKUP_STOPPED and result["stop_reason"] == "AUTH_REQUIRED"
+    assert spring.looked_up == ["P-1001", "P-2001"] and spring.saved == []
+
+
+def test_candidate_that_is_gone_is_skipped_not_stopped():
+    spring = FakeSpring(
+        {"P-1001": SOLD_OUT_COFFEE, "P-1002": MILK, "P-2001": failed("FAILED", "PRODUCT_NOT_FOUND"), "P-2002": ALT_500G},
+        [VALID],
+        searches=coffee_search(summary("P-2001"), summary("P-2002")),
+    )
+
+    result = run(spring, FakePicker([["P-2001", "P-2002"]]))
+
+    assert result["outcome"] == PurchaseOutcome.SAVED
+    assert spring.validated[0].items[0].product_ref == "P-2002"
+
+
+def test_search_pick_and_each_candidate_lookup_are_their_own_steps():
+    spring = FakeSpring(
+        {"P-1001": SOLD_OUT_COFFEE, "P-1002": MILK, "P-2001": ALT_1KG, "P-2002": ALT_500G},
+        [VALID],
+        searches=coffee_search(summary("P-2001"), summary("P-2002")),
+    )
+
+    assert steps_of(spring, FakePicker([["P-2001", "P-2002"]])) == [
+        "load_context",
+        "check_item", "search_alternative", "pick_candidates", "lookup_candidate", "lookup_candidate",   # 원두
+        "check_item",                                                                                     # 우유
+        "make_plan", "validate", "save",
+    ]
+
+
+def test_search_keyword_falls_back_to_item_name_and_is_cut_to_the_limit():
+    coffee = CONTEXT.items[0]
+    assert search_keyword(coffee) == COFFEE_KEYWORD
+    assert search_keyword(coffee.model_copy(update={"purchase_config": None})) == "원두"
+    long_config = coffee.purchase_config.model_copy(update={"search_keyword": "가" * 150})
+    assert search_keyword(coffee.model_copy(update={"purchase_config": long_config})) == "가" * 100
+
+
+def test_lowest_total_cost_includes_shipping_and_prefers_earlier_line_on_tie():
+    lines = [
+        {"productRef": "A", "qty": 10, "unitPrice": 20000, "shippingFee": 0},       # 200,000원
+        {"productRef": "B", "qty": 20, "unitPrice": 9000, "shippingFee": 30000},    # 낱개는 싸지만 배송비까지 210,000원
+        {"productRef": "C", "qty": 10, "unitPrice": 19700, "shippingFee": 3000},    # 200,000원 (같으면 먼저 온 A)
+    ]
+    assert lowest_total_cost(lines)["productRef"] == "A"
+    assert lowest_total_cost([]) is None
+
+
+def test_shipping_fee_changes_which_candidate_is_chosen():
+    # 500g 은 1g 당 더 싸지만 배송비 50,000원이면 총비용 259,000원 > 1kg 247,500원
+    spring = FakeSpring(
+        {"P-1001": SOLD_OUT_COFFEE, "P-1002": MILK, "P-2001": ALT_1KG,
+         "P-2002": lookup("P-2002", packQty=500, price=11000, shippingFee=50000)},
+        [VALID],
+        searches=coffee_search(summary("P-2001"), summary("P-2002")),
+    )
+
+    run(spring, FakePicker([["P-2002", "P-2001"]]))
+
+    assert spring.validated[0].items[0].product_ref == "P-2001"
+
+
+def test_candidate_that_is_late_or_over_the_price_limit_is_skipped():
+    # 원두: 12-05 까지 필요, 1g 당 최대 26원. 늦게 오는 후보 · 비싼 후보는 미리 거른다 (Spring 검증에서 계획 전체가 떨어지지 않게)
+    spring = FakeSpring(
+        {
+            "P-1001": SOLD_OUT_COFFEE,
+            "P-1002": MILK,
+            "P-2001": lookup("P-2001", price=9000, expectedDeliveryDate="2026-12-06"),   # 싸지만 늦다
+            "P-2002": lookup("P-2002", price=27000),                                      # 1g 당 27원
+            "P-2003": lookup("P-2003", price=25000, expectedDeliveryDate="2026-12-05"),
+        },
+        [VALID],
+        searches=coffee_search(summary("P-2001"), summary("P-2002"), summary("P-2003")),
+    )
+
+    run(spring, FakePicker([["P-2001", "P-2002", "P-2003"]]))
+
+    assert spring.validated[0].items[0].product_ref == "P-2003"
+
+
+def test_products_used_by_other_items_are_not_offered_as_candidates():
+    # 한 주문에 같은 상품이 두 줄이면 실행기가 주문을 거절한다. 우유의 지정 상품(P-1002)은 원두 대안 후보가 될 수 없다
+    spring = FakeSpring(
+        {"P-1001": SOLD_OUT_COFFEE, "P-1002": MILK, "P-2001": ALT_1KG},
+        [VALID],
+        searches=coffee_search(summary("P-1002"), summary("P-2001")),
+    )
+    picker = FakePicker([["P-1002", "P-2001"]])
+
+    run(spring, picker)
+
+    assert picker.asked == [("원두", ["P-2001"])]
+    assert [line.product_ref for line in spring.validated[0].items] == ["P-2001", "P-1002"]
+
+
+def test_already_planned_alternative_is_not_offered_to_the_next_item():
+    # 지정 상품이 없는 두 품목이 같은 상품을 고르지 못하게 한다
+    items = [
+        item.model_copy(update={"purchase_config": None, "unit": "G", "need_qty": Decimal(1000), "needed_by": None})
+        for item in CONTEXT.items[:2]
+    ]
+    context = CONTEXT.model_copy(update={"items": items})
+    spring = FakeSpring(
+        {"P-2001": ALT_1KG, "P-2002": ALT_500G},
+        [VALID],
+        context=context,
+        searches={"원두": search("원두", summary("P-2001")), "우유": search("우유", summary("P-2001"), summary("P-2002"))},
+    )
+    picker = FakePicker([["P-2001"], ["P-2002"]])
+
+    run(spring, picker)
+
+    assert picker.asked == [("원두", ["P-2001"]), ("우유", ["P-2002"])]
+    assert [line.product_ref for line in spring.validated[0].items] == ["P-2001", "P-2002"]
+
+
+def test_blank_keyword_and_name_skip_the_search():
+    blank = CONTEXT.items[0].model_copy(update={"name": " "})
+    blank_config = blank.purchase_config.model_copy(update={"search_keyword": "  "})
+    coffee = blank.model_copy(update={"purchase_config": blank_config})
+    assert search_keyword(coffee) == ""
+    assert search_keyword(coffee.model_copy(update={"name": "원두"})) == "원두"      # 검색어가 공백이면 품목명으로
+
+    context = CONTEXT.model_copy(update={"items": [coffee, *CONTEXT.items[1:]]})
+    spring = FakeSpring({"P-1001": SOLD_OUT_COFFEE, "P-1002": MILK}, [VALID_MILK_ONLY], context=context)
+
+    result = run(spring)
+
+    assert result["outcome"] == PurchaseOutcome.SAVED and spring.searched == []
+    assert spring.saved[0].evidence["checks"][0]["planned"] is False

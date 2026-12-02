@@ -50,6 +50,14 @@ Python(`ai/tests/test_purchase_contracts.py`)이 이 파일들로 모양을 검�
 | `NEEDS_AUTH` | 로그인 필요. **거래 불가가 아니다** | 하지 않는다. 작업을 멈춘다 |
 | `FAILED` · `LOOKUP_ERROR` · `EXPIRED` | 조회 실패 (실행기 오프라인 포함). 품절이 아니다 | 하지 않는다. 작업을 멈춘다 |
 
+### 대안 후보를 고르는 방법 (Python)
+
+1. 검색 결과에서 재고가 있는 것만 후보다. 이 작업 품목들의 지정 상품과 이미 계획에 넣은 상품은 후보에서 뺀다 (한 주문에 같은 상품 · 옵션이 두 줄이면 실행기 `PLACE_ORDER` 가 거절한다). 후보가 없거나 검색어 · 품목명이 모두 비었으면 그 품목은 계획에서 뺀다.
+2. LLM(선택기)이 후보의 상품명 · 판매자를 보고 이 품목으로 쓸 수 있는 상품을 고른다. LLM 에는 품목명 · 대체 허용 조건 · 후보의 상품 번호 · 상품명 · 판매자만 보내고 **가격 · 배송비 · 수량 · 가격 기준은 보내지 않는다.**
+3. LLM 답은 믿지 않는다: 검색 결과에 없는 번호 · 글자가 아닌 값 · 중복은 버리고, 품목당 **최대 3개**만 `LOOKUP_PRODUCT` 로 다시 조회한다. LLM 이 형식에 맞지 않게 답하면 그 품목만 계획에서 뺀다 (작업은 계속한다).
+4. 다시 조회한 후보 중 쓸 수 있는 것에서 **배송비를 포함한 총비용(`qty` × `price` + `shippingFee`)이 가장 싼 것**을 코드가 고른다 ([도메인 규칙 발주 · 구매](../../docs/rules/domain.md#발주--구매) 4). 쓸 수 있는 것 = 재고 있음 · 단위를 바꿀 수 있음 · 옵션이 하나뿐 · 도착 예정일이 `neededBy` 이내 · 관리 단위 1당 가격이 `maxUnitPrice` 이하 (모르는 기준은 보지 않는다. Spring 검증이 같은 것을 다시 본다). 구매 설정의 `optionId` 는 지정 상품 것이라 대안에는 쓰지 않는다.
+5. 후보를 조회하다 로그인 필요 · 조회 오류가 나면 지정 상품과 같이 작업을 멈춘다. 후보가 그사이 품절 · 없어졌으면 그 후보만 건너뛴다.
+
 - 🚨 가정: `purchase-lookups` 는 Spring 이 결과를 받을 때까지 기다렸다가 돌려준다 (동기). 실행기 전달 방식이 미정이라, 기다리다 시간이 넘으면 `FAILED` · `LOOKUP_ERROR` 로 준다. `API` 거래처는 `commandId` 를 Spring 이 만든다.
 - 로그인 대기 뒤 재개(`WAITING_AUTH`)는 발주 실행(#40)에서 정한다. 발주 제안은 첫 버전에서 작업을 실패로 끝내고 사장님이 다시 시작한다.
 
@@ -100,7 +108,7 @@ Python(`ai/tests/test_purchase_contracts.py`)이 이 파일들로 모양을 검�
 - `payload` = 검증을 통과한 계획 + Spring 이 계산한 `items[].lineAmount` · `totalAmount`.
 - `evidence`
   - `needs`: 품목별 필요량 근거 (맥락 값 사본)
-  - `checks`: 필요량이 있는 품목마다 지정 상품 확인 결과 `{ itemId, productRef, outcome, planned }`. `outcome` 은 `OK` · 위 `alternative.reason` 코드 · `DESIGNATED_URL_ONLY` · `NO_CANDIDATE`(검색 · 대안 후보 없음) · `UNIT_UNKNOWN`(상품 포장 단위를 품목 관리 단위로 바꿀 수 없음) · `OPTION_UNKNOWN`(살 옵션을 정할 수 없음) · `PRODUCT_DATA_INVALID`(조회 결과를 계획에 쓸 수 없음: 요청과 다른 `productId` · 빈 상품명 · 빈 판매자). `planned` 는 계획에 넣었는지
+  - `checks`: 필요량이 있는 품목마다 지정 상품 확인 결과 `{ itemId, productRef, outcome, planned }`. `outcome` 은 **지정 상품**을 확인한 결과다: `OK` · 위 `alternative.reason` 코드 · `DESIGNATED_URL_ONLY` · `UNIT_UNKNOWN`(상품 포장 단위를 품목 관리 단위로 바꿀 수 없음) · `OPTION_UNKNOWN`(살 옵션을 정할 수 없음) · `PRODUCT_DATA_INVALID`(조회 결과를 계획에 쓸 수 없음: 요청과 다른 `productId` · 빈 상품명 · 빈 판매자). `planned` 는 계획에 넣었는지다. `outcome` 이 `alternative.reason` 코드일 때 `planned: true` 면 대안 상품으로 계획했고, `false` 면 쓸 수 있는 대안이 없었다 (따로 `NO_CANDIDATE` 코드를 두지 않는다)
   - `validation`: 통과한 검증 응답
 - 저장은 검증 통과(`PENDING`)만 합니다. 쿠폰과 달리 보류(`NEEDS_FIX`) 제안을 만들지 않습니다.
 
