@@ -15,34 +15,6 @@ export function previousMonth(date) {
 
 const DOW = ['일', '월', '화', '수', '목', '금', '토']
 const dowOf = (date) => new Date(date + 'T12:00:00Z').getUTCDay()
-const addDays = (date, n) => new Date(Date.parse(date + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10)
-
-/**
- * 월말까지 예상 매출 (시연 모델) — 요일별 최근 4주 평균 매출로 남은 날을 채운다
- *   하한 · 상한 = 같은 요일 매출의 최솟값 · 최댓값 (같은 요일 표본이 하나면 ±10%)
- *   TODO 실제 서비스: 수요 예측 모델(ml/) 결과를 받아 그린다
- * @param days 실제 일별 매출 [{ date, amount }] (날짜 오름차순)
- * @param monthEnd 'YYYY-MM-DD' 예측할 마지막 날
- * @returns { actual, forecast: [{ date, amount, lower, upper }], actualTotal, forecastTotal, total }
- */
-export function forecastMonthEnd(days, monthEnd) {
-  const sorted = days.toSorted((a, b) => a.date.localeCompare(b.date))
-  const last = sorted.at(-1).date
-  const recent = sorted.filter((d) => d.date > addDays(last, -28))
-  const byDow = Array.from({ length: 7 }, (_, dow) => recent.filter((d) => dowOf(d.date) === dow).map((d) => d.amount))
-  const all = recent.map((d) => d.amount)
-  const forecast = []
-  for (let date = addDays(last, 1); date <= monthEnd; date = addDays(date, 1)) {
-    const same = byDow[dowOf(date)].length ? byDow[dowOf(date)] : all
-    const amount = Math.round(same.reduce((s, v) => s + v, 0) / same.length / 100) * 100
-    const lower = same.length > 1 ? Math.min(...same) : Math.round(amount * 0.9)
-    const upper = same.length > 1 ? Math.max(...same) : Math.round(amount * 1.1)
-    forecast.push({ date, amount, lower: Math.min(lower, amount), upper: Math.max(upper, amount) })
-  }
-  const actualTotal = sorted.reduce((s, d) => s + d.amount, 0)
-  const forecastTotal = forecast.reduce((s, d) => s + d.amount, 0)
-  return { actual: sorted, forecast, actualTotal, forecastTotal, total: actualTotal + forecastTotal }
-}
 
 /** '2,000,000원' 같은 금액 글자 → 숫자 */
 export const amountOf = (text) => (typeof text === 'number' ? text : Number(String(text).replace(/[^\d-]/g, '')) || 0)
@@ -50,7 +22,7 @@ export const amountOf = (text) => (typeof text === 'number' ? text : Number(Stri
 /**
  * AI 원인 분석 · 운영 제안의 근거 숫자 (시연) — 화면 문장은 이 숫자로 만든다
  *   change: 지난달 같은 기간 대비 증감률 · weakest: 하루 평균 매출이 가장 낮은 요일
- *   laborRatio · fixedRatio: 인건비 · 고정비(임대료 + 인건비)가 예상 매출에서 차지하는 비율
+ *   laborRatio · fixedRatio: 인건비 · 고정비(임대료 + 인건비)가 시연 기간 매출에서 차지하는 비율
  */
 export function salesInsights({ days, comparisonDays, costs, revenue }) {
   const n = Math.min(days.length, comparisonDays.length)

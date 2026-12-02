@@ -21,7 +21,7 @@ import org.springframework.web.server.ResponseStatusException;
  * 공용 BusinessException · GlobalExceptionHandler 구현 전 임시. 생기면 그 계약으로 합치고 지운다 (backend.md 예외).
  */
 @Slf4j
-@RestControllerAdvice(assignableTypes = {SalesSummaryController.class, SalesCashflowController.class})
+@RestControllerAdvice(assignableTypes = {SalesSummaryController.class, SalesCashflowController.class, SalesForecastController.class})
 public class SalesExceptionHandler {
 
     /** 기간 오류 · 매장 권한 등. 서비스가 넣은 사유를 그대로 보여 준다 */
