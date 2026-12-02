@@ -103,7 +103,7 @@ function SuggestCard({ suggest }) {
           추천이 도착했어요. <Link to={`/promotions/${suggestionId}`} className="text-woori-deep underline">바로 보기</Link>
         </p>
       )}
-      <Button onClick={suggest.start} disabled={running}>{running ? '추천 만드는 중…' : job || error ? '다시 추천받기' : 'AI 추천 받기'}</Button>
+      <Button onClick={() => suggest.start()} disabled={running}>{running ? '추천 만드는 중…' : job || error ? '다시 추천받기' : 'AI 추천 받기'}</Button>
     </Card>
   )
 }
