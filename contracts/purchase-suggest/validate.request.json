@@ -1,0 +1,33 @@
+{
+  "supplierId": 3,
+  "items": [
+    {
+      "itemId": 21,
+      "productRef": "P-2001",
+      "productName": "브라질 산토스 원두 1kg",
+      "optionId": "OPT-WHOLE",
+      "sellerName": "라마바 로스터리",
+      "qty": 10,
+      "unitsPerOrder": "1000",
+      "unitPrice": 24500,
+      "shippingFee": 2500,
+      "expectedArrival": "2026-12-04",
+      "checkedAt": "2026-12-02T10:00:06+09:00",
+      "alternative": { "reason": "OUT_OF_STOCK", "designatedProductRef": "P-1001" }
+    },
+    {
+      "itemId": 22,
+      "productRef": "P-1002",
+      "productName": "우유 1L x 10개",
+      "optionId": "OPT-DEFAULT",
+      "sellerName": "가나다 유업",
+      "qty": 9,
+      "unitsPerOrder": "10000",
+      "unitPrice": 26000,
+      "shippingFee": 0,
+      "expectedArrival": "2026-12-03",
+      "checkedAt": "2026-12-02T10:00:02+09:00",
+      "alternative": null
+    }
+  ]
+}
