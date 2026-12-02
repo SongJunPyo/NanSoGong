@@ -133,3 +133,41 @@ test('다시 추천 HTTP: 본문 { request } (앞뒤 공백 제거), 빈 문구 
   assert.doesNotThrow(() => api.regenerate(11, 41, '가'.repeat(300)))
   assert.throws(() => api.regenerate(11, null, '줄여 주세요'), /추천을 선택/)
 })
+
+test('POS 반영 결과: 서버 상태 그대로 완료 · 대기 · 확인 중 · 직접 확인 · 실패 · 미지원을 나눈다', async () => {
+  const { posSyncView } = await import('./promotionModel.js')
+  const kind = (sync) => posSyncView(sync).kind
+  assert.equal(kind({ posSyncStatus: 'SYNCED' }), 'done')
+  assert.equal(kind({ posSyncStatus: 'PENDING' }), 'waiting')
+  assert.equal(kind({ posSyncStatus: 'CHECKING', manualCheckNeeded: false }), 'waiting')
+  assert.equal(kind({ posSyncStatus: 'CHECKING', manualCheckNeeded: true }), 'manual')
+  assert.equal(kind({ posSyncStatus: 'FAILED' }), 'failed')
+  assert.equal(kind({ posSyncStatus: 'FAILED', retryable: true }), 'failed')
+  assert.equal(kind({ posSyncStatus: 'FAILED', retryable: false }), 'blocked')   // 기간 만료 · 조건 변경: 다시 보내도 같다
+  assert.equal(kind({ posSyncStatus: 'UNSUPPORTED' }), 'unsupported')
+  assert.deepEqual([posSyncView({ posSyncStatus: 'SYNCED' }).current, posSyncView({ posSyncStatus: 'FAILED' }).failAt], [3, 2])
+})
+
+test('POS 반영 HTTP: 결과 조회 GET · 재시도 POST · 다시 확인 POST', async () => {
+  const calls = []
+  const transport = createApiTransport({ base: '/api', getSession: () => ({ accessToken: 'test-only', sessionEpoch: 1 }),
+    fetcher: async (url, options) => { calls.push({ url, options }); return { ok: true, status: 200, json: async () => ({ posSyncStatus: 'PENDING' }) } } })
+  const api = createCouponApi(transport.request)
+  await api.getPosSync(11, 7)
+  await api.retryPosSync(11, 7)
+  await api.recheckPosSync(11, 7)
+  assert.deepEqual(calls.map((c) => [c.options.method ?? 'GET', c.url]), [
+    ['GET', '/api/stores/11/coupons/7/pos-sync'],
+    ['POST', '/api/stores/11/coupons/7/sync-retries'],
+    ['POST', '/api/stores/11/coupons/7/sync-checks'],
+  ])
+  assert.throws(() => api.recheckPosSync(11, ''), /쿠폰을 선택/)
+  assert.throws(() => api.retryPosSync(11, null), /쿠폰을 선택/)
+})
+
+test('POS 반영 시각은 한국 시간 날짜 · 시각만 ("기준" 없이), 없으면 null', async () => {
+  const { posSyncedAtText } = await import('./promotionModel.js')
+  assert.equal(posSyncedAtText('2026-12-02T07:03:00Z'), '12월 2일 16:03')
+  assert.equal(posSyncedAtText('2026-12-02T15:30:00Z'), '12월 3일 00:30')   // 한국 날짜로 넘어간다
+  assert.equal(posSyncedAtText(null), null)
+})

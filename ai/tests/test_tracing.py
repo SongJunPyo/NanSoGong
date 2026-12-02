@@ -11,13 +11,14 @@ from langsmith import Client
 from pydantic import SecretStr
 
 from app.config import Settings
-from app.jobs.handlers import NewMenuSuggestHandler, RecipeDraftHandler
+from app.jobs.handlers import NewMenuSuggestHandler, PurchaseSuggestHandler, RecipeDraftHandler
 from app.jobs.worker import Worker
 from app.models.job import JobAccept, JobType
 from app.models.new_menu import MenuSuggestContext, TrendResult
 from app.models.recipe import ContextItem, RecipeContext
 from app.tracing import REDACTED, Tracing, make_client, mask, tracing_from_settings
 from app.worker import missing_settings
+from tests import purchase_fakes
 from tests.fakes import GOOD_DRAFT, NEW_MENU_DRAFT, VALID, FakeSpring, FakeWriter
 
 PHONE = "010-1234-5678"
@@ -38,12 +39,14 @@ def test_mask_removes_values_under_sensitive_keys_in_any_spelling():
         "deliveryAddress": "d",
         "refresh_token": "t",
         "nested": [{"cookie": "c", "menuName": "딸기라떼"}],
+        "sellerName": "s",
+        "seller_name": "s",
     }
 
     masked = mask(data)
 
     for key in ("password", "apiKey", "api_key", "Authorization", "phoneNumber", "businessNumber",
-                "deliveryAddress", "refresh_token"):
+                "deliveryAddress", "refresh_token", "sellerName", "seller_name"):
         assert masked[key] == REDACTED, key
     assert masked["nested"] == [{"cookie": REDACTED, "menuName": "딸기라떼"}]
 
@@ -252,3 +255,26 @@ def test_nothing_sensitive_reaches_langsmith_from_new_menu_job(registry, checkpo
     sent = json.dumps(client.sent, ensure_ascii=False)
     assert "단골" in sent and "문의" in sent                       # 맥락 · 트렌드가 실제로 추적됐다
     assert PHONE not in sent
+
+
+def test_seller_names_do_not_reach_langsmith_from_purchase_job(registry, checkpointer, recording):
+    # 발주 제안은 상품 조회 결과 · 계획 · 제안에 판매자 이름이 지나간다 (개인 판매자면 실명일 수 있다)
+    tracing, client = recording
+    registry.accept(
+        JobAccept(job_id=9, job_type=JobType.PURCHASE_SUGGEST, workflow_key="purchase:store:1:supplier:3:0", input={})
+    )
+    spring = purchase_fakes.FakeSpring(
+        {"P-1001": purchase_fakes.COFFEE, "P-1002": purchase_fakes.MILK}, [purchase_fakes.VALID]
+    )
+    handlers = {JobType.PURCHASE_SUGGEST: PurchaseSuggestHandler(spring, purchase_fakes.FakePicker())}
+
+    Worker(registry, handlers, spring, checkpointer, "worker-a", tracing).run_once()
+    tracing.flush()
+
+    sellers = {item["sellerName"] for item in spring.saved[0].payload["items"]}
+    assert sellers == {purchase_fakes.COFFEE.data.seller_name, "가나다 유업"}      # 제안에는 그대로 저장된다
+    sent = json.dumps(client.sent, ensure_ascii=False)
+    assert "우유 1L x 10개" in sent                                # 노드 입출력이 실제로 추적됐다
+    assert not any(seller in sent for seller in sellers)
+    root = next(run for run in client.sent if run.get("parent_run_id") is None and run.get("tags"))
+    assert (root["name"], root["tags"]) == ("PURCHASE_SUGGEST", ["purchase-suggest"])

@@ -20,7 +20,7 @@ export const home = {
   results: [
     { title: '우유 10개 발주 전송', value: '성공', to: '/results' },
     { title: '컵 500개 발주', value: '부분 성공', to: '/results' },
-    { title: '라떼 세트 POS 반영', value: '반영 완료', to: '/promotions/latte-set/result' },
+    { title: '라떼 세트 POS 반영', value: '반영 완료', to: '/sales/promotions' },
   ],
   calendar: [
     { d: '19', w: 'sun', t: '입고' },

@@ -1,0 +1,4 @@
+{
+  "type": "LOOKUP_PRODUCT",
+  "payload": { "productId": "P-1001" }
+}

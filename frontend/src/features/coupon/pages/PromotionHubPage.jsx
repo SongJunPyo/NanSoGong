@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronRight, Cloud, CloudRain, CloudSnow, RotateCw, SlidersHorizontal, Sparkles, Sun } from 'lucide-react'
+import BenefitsTabs from '@/features/coupon/components/BenefitsTabs'
 import { Screen } from '@/components/common/layout'
 import { Button, Card, Eyebrow, H1, H2, KV, P, Pill } from '@/components/common/ui'
 import { AgentSteps } from '@/components/ui/agent-steps'
@@ -18,7 +19,7 @@ import { weatherSummary } from '@/utils/weather'
 const WEATHER_ICON = { sun: [Sun, 'text-weather-sun'], rain: [CloudRain, 'text-weather-rain'], cloud: [Cloud, 'text-weather-cloud'], snow: [CloudSnow, 'text-weather-cloud'] }
 
 /**
- * 14-0 프로모션 (UF-07) — 상단 '프로모션' 아이콘으로 연다
+ * 혜택 만들기 (UF-07) — 하단 혜택 탭으로 연다
  *   결정 전 AI 쿠폰 추천(승인 대기 · 보완 필요 · 보류) 목록 + [AI 추천 받기] (작업 진행은 서버 단계 그대로)
  *   추천 기준(목표 · 예산 · 제외 메뉴 · 시간대)을 바꾸는 운영 설정은 그다음
  * 매장 · 로그인이 바뀌면 진행 중이던 작업 표시를 버리고 새로 그린다
@@ -26,7 +27,8 @@ const WEATHER_ICON = { sun: [Sun, 'text-weather-sun'], rain: [CloudRain, 'text-w
 export default function PromotionHubPage() {
   const { memberId, sessionEpoch, storeId } = useCouponReadScope()
   return (
-    <Screen title="프로모션">
+    <Screen title="혜택" back={false} tab wide compact>
+      <BenefitsTabs />
       {!memberId ? <Card><P>로그인 후 프로모션 추천을 볼 수 있어요.</P><Link to="/login" className="font-bold text-woori-deep underline">로그인하기</Link></Card>
         : !storeId ? <Card><P>프로모션 추천을 볼 매장을 선택해 주세요.</P><Link to="/" className="font-bold text-woori-deep underline">홈에서 매장 선택</Link></Card>
           : <PromotionHub key={`${memberId}:${sessionEpoch}:${storeId}`} />}
@@ -72,7 +74,7 @@ function PromotionHub() {
       </Card>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button variant="text" to="/sales/promotions">진행 중 · 지난 혜택 성과 보기 ›</Button>
+        <Button variant="text" to="/benefits/performance">진행 중 · 지난 혜택 성과 보기 ›</Button>
         <button type="button" disabled={list.isFetching} onClick={() => list.refetch()} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-label font-medium text-ink-sub hover:text-ink focus-visible:outline-2 focus-visible:outline-woori-blue disabled:opacity-50">
           <RotateCw size={15} aria-hidden="true" />{list.isFetching ? '새로고침 중…' : '목록 새로고침'}
         </button>
