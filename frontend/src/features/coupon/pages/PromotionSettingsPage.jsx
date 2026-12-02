@@ -139,6 +139,7 @@ function SettingsForm({ settings }) {
         <SegmentedControl label="재조정 한도" size="sm" value={form.readjustLimit} onChange={set('readjustLimit')}
           items={[{ value: 1, label: '1회' }, { value: 2, label: '2회' }]} />
         <P tone="mute" small>추천 조건이 마진 · 예산 검증을 통과하지 못하면 AI가 이 횟수까지 고쳐요. 그래도 안 되면 보류로 알려 드려요.</P>
+        <FieldError text={errors.readjustLimit} />
       </div>
 
       {save.error && <p role="alert" className="text-label text-danger">{save.error.message}</p>}
