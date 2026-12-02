@@ -2,7 +2,7 @@
 
 AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수요 예측)을 만들 때 지킬 규칙입니다. 구성 요소와 Spring · Python 경계는 [아키텍처](architecture.md), 발주 · 쿠폰 · 메뉴의 업무 규칙은 [도메인 규칙](domain.md)에 있습니다.
 
-> **AI 흐름은 Python · LangGraph로 만듭니다** (최상위 `ai/`). 지금은 작업 접수 · 워커 · 레시피 초안 흐름(신메뉴 추천 모드 포함) · 메뉴 개선 추천 흐름(가짜 Spring · 가짜 LLM 테스트까지) · 쿠폰 제안 흐름(로컬에서 실제 Spring 내부 API · 가짜 LLM 으로 작업 시작부터 검토 대기 · 보류 저장, 승인까지 확인) · 수요예측 API(LightGBM `lgbm-v2`) · Spring 내부 API 클라이언트 · LangSmith 추적 틀 · JSON 로그까지 있고, 신메뉴 추천은 로컬에서 실제 Spring 내부 API · 실제 OpenAI 모델로 작업 시작부터 제안 저장 · 화면 상세 조회까지 이어서 돌려 봤습니다. 실제 Claude 호출 · 실제 LangSmith 추적 확인은 아직입니다. Spring은 레시피 초안 · 신메뉴 추천 · 메뉴 개선 추천(사장님 요청 · 매일 05:00 자동) · 쿠폰 제안 작업 시작, 작업 조회 · 제안 조회 API, Spring → Python 접수 호출(`AgentJobStartService`), 수요예측 입력 집계 · 호출 · 재시도 · 응답 검증 · 저장(`AgentForecastInputService` · `AgentForecastRunService` · `AgentForecastClient` · `AgentForecastService`. 매일 도는 스케줄러는 아직), 신메뉴 추천 맥락 · 트렌드 내부 API, 쿠폰 맥락 · 조건 검증 내부 API까지 있습니다. 작업 취소는 아직 없습니다. 백엔드의 `ai/` 패키지와 Spring AI 의존성 · 설정은 비어 있는 틀로만 남아 있습니다. 같은 업무의 AI 호출을 Java와 Python 양쪽에 만들지 않습니다.
+> **AI 흐름은 Python · LangGraph로 만듭니다** (최상위 `ai/`). 지금은 작업 접수 · 워커 · 레시피 초안 흐름(신메뉴 추천 모드 포함) · 메뉴 개선 추천 흐름(가짜 Spring · 가짜 LLM 테스트까지) · 쿠폰 제안 흐름(로컬에서 실제 Spring 내부 API · 가짜 LLM 으로 작업 시작부터 검토 대기 · 보류 저장, 승인까지 확인) · 수요예측 API(LightGBM `lgbm-v2`) · Spring 내부 API 클라이언트 · LangSmith 추적 틀 · JSON 로그까지 있고, 신메뉴 추천은 로컬에서 실제 Spring 내부 API · 실제 OpenAI 모델로 작업 시작부터 제안 저장 · 화면 상세 조회까지 이어서 돌려 봤습니다. 실제 Claude 호출 · 실제 LangSmith 추적 확인은 아직입니다. Spring은 레시피 초안 · 신메뉴 추천 · 메뉴 개선 추천(사장님 요청 · 매일 05:00 자동) · 쿠폰 제안 작업 시작, 작업 조회 · 제안 조회 API, Spring → Python 접수 호출(`AgentJobStartService`), 수요예측 입력 집계 · 호출 · 재시도 · 응답 검증 · 저장(`AgentForecastInputService` · `AgentForecastRunService` · `AgentForecastClient` · `AgentForecastService`, 매일 04:00 자동 `AgentForecastJob`), 신메뉴 추천 맥락 · 트렌드 내부 API, 쿠폰 맥락 · 조건 검증 내부 API까지 있습니다. 작업 취소는 아직 없습니다. 백엔드의 `ai/` 패키지와 Spring AI 의존성 · 설정은 비어 있는 틀로만 남아 있습니다. 같은 업무의 AI 호출을 Java와 Python 양쪽에 만들지 않습니다.
 
 ## 기본 원칙
 
@@ -145,7 +145,7 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 ## 수요 예측
 
 - `ml/` 에서 학습 · 검증한 모델 버전을 FastAPI가 불러와 예측한다. 요청마다 학습하지 않는다.
-- Spring `@Scheduled`(ShedLock)가 매장 단위로 Python `/forecast` 를 부르고, Spring이 검증한 뒤 `demand_forecast` 에 저장한다. Python이 업무 DB에 직접 쓰지 않는다.
+- Spring 정기 작업(`AgentForecastJob`, 매일 04:00 KST, ShedLock)이 매장 단위로 Python `/forecast` 를 부르고, Spring이 검증한 뒤 `demand_forecast` 에 저장한다. 04:30 재고 운영 기준 산정이 새 예측을 읽도록 그 앞에 돈다. 한 매장이 실패해도 다른 매장은 계속하고, AI 서비스 주소 · 토큰이 없으면 돌지 않는다. Python 이 연결 실패 · 시간 초과로 3개 매장 연속 응답하지 않으면 나머지 매장은 다음 날로 넘긴다 (마지막 예측 유지). Python이 업무 DB에 직접 쓰지 않는다.
 - `/forecast` 는 작업(`ai_job`)이 아니라 바로 계산해서 돌려주는 API다. 오류 코드는 `contracts/forecast/` 에 있다.
 - 예측기는 공통 틀(`ai/app/forecast/predictor.py`) 뒤에 둔다. 서버는 `lgbm-v2`(`lightgbm_predictor.py`)를 쓴다 (`routes.load_predictor`). 임시 예측기 `placeholder-ma` (같은 요일 최근 4주 평균)는 비교용으로 코드에만 남긴다.
 - 예측기 결과도 믿지 않는다. 메뉴 순서 · 개수, 예측 기간의 모든 날, 수량 범위가 계약에 맞지 않으면 오류로 돌려준다.

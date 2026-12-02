@@ -85,8 +85,11 @@ app:
 
   # 📈 수요 예측 (#126). 발주 · 재고 계산이 읽는 예측 버전 (demand_forecast.model_version)
   #    demo-seasonal-v1 = 데모 데이터(infra/demo-data/90_forecast.sql)가 넣는 버전. 실제 모델로 바꿀 때 이 값을 고친다
+  #    auto-job-enabled = 매일 04:00 KST 모든 매장 예측 저장 (AgentForecastJob, #93). AI 서비스가 설정되지 않았으면 돌지 않는다.
+  #    false 면 작업을 등록하지 않는다. 테스트는 src/test/resources/config/application.yml 에서 끈다
   forecast:
     model-version: demo-seasonal-v1
+    auto-job-enabled: true
 
   session:
     cookie-secure: ${AUTH_COOKIE_SECURE:false}  # 로컬 HTTP만 false. HTTPS에서는 true

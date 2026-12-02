@@ -1,5 +1,6 @@
 package com.nansogong.service;
 
+import com.nansogong.common.AppProperties;
 import com.nansogong.service.AgentForecastClient.ForecastRequest;
 import com.nansogong.service.AgentForecastClient.MenuSales;
 import com.nansogong.service.AgentForecastInputService.ForecastMenu;
@@ -8,14 +9,16 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
- * 한 매장 수요 예측 실행 (#93 · #100): 입력 집계 → Python /forecast → 검증 · 저장.
+ * 수요 예측 실행 (#93 · #100): 매장마다 입력 집계 → Python /forecast → 검증 · 저장.
  * Python 을 기다리는 동안 DB 트랜잭션을 잡지 않는다 (집계 · 저장이 각자 짧은 트랜잭션).
  * 실패하면 저장하지 않고 마지막 예측을 유지한다. 로그에 판매량을 넣지 않는다.
  */
@@ -27,10 +30,64 @@ public class AgentForecastRunService {
     /** 500 · 503 · 연결 실패일 때 첫 호출 포함 최대 호출 수 · 간격 (계약: 짧게 몇 번) */
     static final int MAX_ATTEMPTS = 3;
     static final Duration RETRY_DELAY = Duration.ofSeconds(1);
+    /** 연결 실패 · 시간 초과(AI_SERVICE_UNAVAILABLE)로 끝난 매장이 이만큼 이어지면 그 회차를 멈춘다 */
+    static final int MAX_UNAVAILABLE_IN_ROW = 3;
 
     private final AgentForecastInputService inputService;
     private final AgentForecastClient client;
     private final AgentForecastService forecastService;
+    private final StoreService storeService;   // 매장 목록 · 정기 휴무는 매장 쪽 service 로만
+    private final MenuService menuService;     // 예측할 기본 메뉴는 메뉴 쪽 service 로만
+    private final AppProperties props;
+
+    /** stores: 확인한 매장 수, saved: 저장까지 간 매장 수, failed: 호출 실패 · 응답 거절 · 처리 중 오류가 난 매장 수 */
+    public record RunAllResult(int stores, int saved, int failed) {}
+
+    /**
+     * 모든 매장을 차례로 실행한다 (AgentForecastJob 이 매일 부른다). 한 매장이 실패해도 다음 매장은 계속한다.
+     * AI 서비스가 설정되지 않았으면 부르지 않는다 (매장마다 실패 로그만 쌓이지 않게).
+     * Python 이 연속으로 응답하지 않거나 서버가 멈추는 중이면 나머지 매장은 건너뛴다 (마지막 예측 유지, 다음 날 다시 한다).
+     *
+     * @param clock 매장마다 집계 시각(dataAsOf)을 새로 읽는다 (앞 매장을 처리하는 동안 시간이 지나므로)
+     */
+    public RunAllResult runAll(Clock clock) {
+        if (!props.aiService().configured()) {
+            log.info("수요 예측: AI 서비스가 설정되지 않아 건너뜀");
+            return new RunAllResult(0, 0, 0);
+        }
+        int stores = 0;
+        int saved = 0;
+        int failed = 0;
+        int unavailableInRow = 0;
+        for (Map.Entry<Long, List<String>> store : storeService.closedDaysByStore().entrySet()) {
+            if (Thread.currentThread().isInterrupted()) {
+                log.info("수요 예측: 서버가 멈추는 중이라 나머지 매장은 다음 회차에 한다");
+                break;
+            }
+            if (unavailableInRow >= MAX_UNAVAILABLE_IN_ROW) {
+                // 매장마다 시간 초과까지 기다리면 잠금 시간 · 04:30 재고 운영 기준을 넘길 수 있다
+                log.warn("수요 예측: Python 이 {}번 연속 응답하지 않아 나머지 매장은 다음 회차에 한다", unavailableInRow);
+                break;
+            }
+            stores++;
+            Long storeId = store.getKey();
+            try {
+                List<ForecastMenu> menus = menuService.forecastMenus(storeId).stream()
+                        .map(menu -> new ForecastMenu(menu.menuId(), menu.category())).toList();
+                RunResult result = run(storeId, menus, store.getValue(), Instant.now(clock));
+                unavailableInRow = AgentAiClient.UNAVAILABLE.equals(result.errorCode()) ? unavailableInRow + 1 : 0;
+                switch (result.outcome()) {
+                    case SAVED -> saved++;
+                    case CALL_FAILED, REJECTED -> failed++;
+                    case NO_REQUEST, ALREADY_SAVED -> { }
+                }
+            } catch (RuntimeException e) {
+                log.warn("수요 예측 실패 (마지막 예측 유지): storeId={}", storeId, e);
+                failed++;
+            }
+        }
+        return new RunAllResult(stores, saved, failed);
+    }
 
     /** savedRows 는 SAVED 일 때 저장한 행 수 (모든 메뉴가 INSUFFICIENT_DATA 면 0), errorCode 는 CALL_FAILED 일 때만 */
     public record RunResult(RunOutcome outcome, int savedRows, String errorCode) {}

@@ -11,9 +11,12 @@ import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.PosMenuMappingRepository;
 import com.nansogong.repository.StoreRepository;
 import com.nansogong.service.AgentForecastInputService.ForecastMenu;
+import com.nansogong.service.AgentForecastJob;
 import com.nansogong.service.AgentForecastRunService;
+import com.nansogong.service.AgentForecastRunService.RunAllResult;
 import com.nansogong.service.AgentForecastRunService.RunOutcome;
 import com.nansogong.service.AgentForecastRunService.RunResult;
+import net.javacrumbs.shedlock.core.LockProvider;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,6 +42,11 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * 한 매장 수요 예측 실행 (#93 · #100) 흐름: 판매(SQL) → 입력 집계 → 가짜 Python /forecast → 검증 · 저장.
@@ -75,6 +83,7 @@ class AgentForecastRunFlowTest {
     @Autowired MenuRepository menuRepository;
     @Autowired PosMenuMappingRepository mappingRepository;
     @Autowired JdbcTemplate jdbc;
+    @Autowired LockProvider lockProvider;
 
     Long storeId, posId, latteId, cakeId;
     List<ForecastMenu> menus;
@@ -194,6 +203,18 @@ class AgentForecastRunFlowTest {
 
         assertThat(runService.run(newStoreId, menus, List.of(), NOW).outcome()).isEqualTo(RunOutcome.NO_REQUEST);
         assertThat(AI.calls.get()).isZero();
+    }
+
+    @Test
+    void 같은_회차를_다시_돌려도_잠금이_남아_있어_한_번만_돈다() {
+        // 실제 runAll 은 같은 DB 의 다른 테스트 매장까지 돌아서, 여기서는 잠금만 본다 (runAll 은 AgentForecastRunServiceTest)
+        AgentForecastRunService fake = mock(AgentForecastRunService.class);
+        when(fake.runAll(any())).thenReturn(new RunAllResult(1, 1, 0));
+        String lock = "agentForecastTest-" + UUID.randomUUID();
+
+        assertThat(new AgentForecastJob(fake, lockProvider, lock).runLocked()).contains(new RunAllResult(1, 1, 0));
+        assertThat(new AgentForecastJob(fake, lockProvider, lock).runLocked()).isEmpty();   // 일이 일찍 끝나도 잠금 유지
+        verify(fake, times(1)).runAll(any());
     }
 
     /** 라떼 = latteOk 면 예측 기간 14일 OK, 아니면 INSUFFICIENT_DATA. 케이크는 늘 INSUFFICIENT_DATA */
