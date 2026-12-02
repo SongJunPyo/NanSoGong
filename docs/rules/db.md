@@ -172,7 +172,7 @@ AI 작업의 **기준 기록**은 Spring 업무 DB의 `ai_job` 표다. 칸은 [�
 - 같은 순번 검사가 먼저다. 끝난 작업이라도 마지막 보고와 순번이 같으면 중복으로 보고 그대로 돌려준다 (`applied=false`).
 - **끝난 작업(`SUCCEEDED` · `FAILED` · `CANCELED` · `SUPERSEDED`)에 온 새 순번 보고는 모두 거절한다.** 늦게 온 보고가 끝난 작업을 되살리지 않게 한다.
 - 제안을 만드는 작업(레시피 초안 · 신메뉴 추천 · 발주 제안 · 쿠폰 제안)은 제안을 저장하기 전에 `SUCCEEDED` 로 끝낼 수 없다 (409). 화면에 "완료"인데 결과가 없는 상태를 막는다.
-- 분석 작업(`OPERATIONS_ANALYSIS`)은 제안 대신 `ai_job.result` 에 결과를 저장한다. 결과를 저장하기 전에는 `SUCCEEDED` 로 끝낼 수 없다 (409, #247). 안의 모양은 `request_params.scope` 별로 정한다 (매출 `SALES`: [계약](../../contracts/sales-analysis/README.md)). 결과는 한 번만 저장하고, 같은 작업이 다시 보내면 처음 값을 돌려준다.
+- 분석 작업(`OPERATIONS_ANALYSIS`)은 제안 대신 `ai_job.result` 에 결과를 저장한다. 결과를 저장하기 전에는 `SUCCEEDED` 로 끝낼 수 없다 (409, #247). 안의 모양은 `request_params.scope` 별로 정한다 (매출 `SALES`: [계약](../../contracts/sales-analysis/README.md), 홈 `HOME`: [계약](../../contracts/home-analysis/README.md)). 결과는 한 번만 저장하고, 같은 작업이 다시 보내면 처음 값을 돌려준다.
 - 보고 반영과 만료 처리는 조건부로 갱신한다 (`WHERE status IN (진행 중) AND last_report_seq < :seq`). 스케줄러와 늦은 보고가 동시에 와도 한쪽만 반영된다.
 - 작업에 이미 `suggestion_id` 가 있으면, 같은 작업의 제안 저장 요청은 새 버전을 만들지 않고 기존 제안을 돌려준다 (응답 유실 후 재시도로 제안이 두 번 생기는 것을 막는다).
 - `suggestion_id` · `execution_id` 를 연결할 때 그 행의 `store_id` 가 `ai_job.store_id` 와 같은지 서비스에서 확인한다. DB FK는 매장까지 확인하지 않는다.

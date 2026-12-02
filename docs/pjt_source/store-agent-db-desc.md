@@ -981,7 +981,7 @@ v1.1 대비: pos_line_id → line_no, refunded_qty → canceled_quantity, invent
 | `request_params` | JSONB |  | N | `'{}'` | 작업 요청 조건 사본. 예: {"menuName":"딸기라떼"}. 키는 camelCase, 비밀값 · 개인정보는 넣지 않음 |
 | `suggestion_id` | BIGINT | FK→suggestion | Y |  | 작업 결과로 저장된 제안 버전. 제안을 만들지 않은 작업은 NULL |
 | `execution_id` | BIGINT | FK→execution | Y |  | 실행 작업(PURCHASE_EXECUTE)이 처리한 외부 실행. 다른 작업은 NULL |
-| `result` | JSONB |  | Y |  | 분석 작업 결과 (OPERATIONS_ANALYSIS). 키는 camelCase, 모양은 contracts/sales-analysis/. 제안 작업 · 끝나기 전이면 NULL |
+| `result` | JSONB |  | Y |  | 분석 작업 결과 (OPERATIONS_ANALYSIS). 키는 camelCase, 모양은 scope 별로 contracts/sales-analysis/ · contracts/home-analysis/. 제안 작업 · 끝나기 전이면 NULL |
 | `error_code` | VARCHAR(50) |  | Y |  | 실패 코드. 예: VALIDATION_FAILED, GENERATION_FAILED, TIMED_OUT |
 | `error_msg` | VARCHAR(500) |  | Y |  | 사용자 안내 오류 |
 | `langsmith_trace_id` | VARCHAR(64) |  | Y |  | AI 추적 연결값. 서비스 원본이나 FK가 아님 |
