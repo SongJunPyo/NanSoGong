@@ -17,7 +17,7 @@ public record CouponContextResponse(
         SalesPeriod salesPeriod,
         List<Menu> menus,
         List<SalesHourSales> salesByHour,          // salesPeriod 동안 한국 시간 0 ~ 23시별 24줄. 판매를 받지 못했으면 null
-        List<WeekdaySales> salesByWeekday,         // 요일별 7줄. 첫 버전은 집계가 없어 항상 null
+        List<WeekdaySales> salesByWeekday,         // 요일별 (월 → 일). 받은 날이 없는 요일은 줄이 없다. 판매를 받지 못했으면 null (#258)
         List<ActiveCoupon> activeCoupons,
         Budget budget,
         Precheck precheck,
@@ -38,8 +38,8 @@ public record CouponContextResponse(
     public record Menu(Long menuId, String name, String category, BigDecimal price, BigDecimal unitCost,
                        BigDecimal maxUnitDiscount, Long recentSalesQty) {}
 
-    /** 요일별 판매 (MON ~ SUN) */
-    public record WeekdaySales(CouponDayOfWeek dayOfWeek, long orders, BigDecimal salesAmount) {}
+    /** 요일별 판매 (MON ~ SUN). days는 받은 날 수, averageOrders는 하루 평균 주문 수(소수 둘째 자리 반올림)다 */
+    public record WeekdaySales(CouponDayOfWeek dayOfWeek, long orders, BigDecimal salesAmount, int days, BigDecimal averageOrders) {}
 
     /**
      * 진행 중 · 예정 쿠폰

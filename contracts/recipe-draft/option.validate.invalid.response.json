@@ -1,0 +1,11 @@
+{
+  "valid": false,
+  "lines": [
+    { "ok": false, "reason": "OVER_DEDUCTED", "itemId": 2, "normalizedQty": -250.000, "unit": "ML", "unitCost": 2.5 },
+    { "ok": false, "reason": "ITEM_NOT_FOUND", "itemId": null, "normalizedQty": null, "unit": null, "unitCost": null },
+    { "ok": false, "reason": "INVALID_QTY", "itemId": 1, "normalizedQty": null, "unit": "G", "unitCost": 25 }
+  ],
+  "reasons": [],
+  "totalCost": null,
+  "missingCosts": []
+}

@@ -108,11 +108,13 @@ def test_trend_response_goes_back_out_unchanged(name):
 
 def test_suggestion_payload_has_same_fields_as_python_candidate():
     example = load("suggestion.request.json")
+    # keywords 는 LLM 후보 칸이 아니라 추천 전에 조회한 검색어를 저장할 때 코드가 붙인다 (#182)
+    drafted = {k: v for k, v in example["payload"].items() if k != "keywords"}
 
-    candidate = NewMenuDraft.model_validate(example["payload"])
+    candidate = NewMenuDraft.model_validate(drafted)
 
-    assert set(example["payload"]) == json_names(NewMenuDraft)
-    assert candidate.model_dump(mode="json") == example["payload"]
+    assert set(example["payload"]) == json_names(NewMenuDraft) | {"keywords"}
+    assert candidate.model_dump(mode="json") == drafted
     # Python 이 실제로 보내는 칸과 같아야 한다 (status 는 쿠폰 보류에서만 보내므로 신메뉴 요청에는 없다)
     assert set(SuggestionSave.model_validate(example).model_dump(mode="json")) == set(example)
 

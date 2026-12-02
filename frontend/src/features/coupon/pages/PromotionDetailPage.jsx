@@ -7,6 +7,7 @@ import {
   CHANGE_SOURCE_LABEL, SETTINGS_ISSUES, SUGGESTION_STATUS_LABEL, SUGGESTION_STATUS_TONE, benefitText, budgetAfterText, calculatedOf, canDecide,
   isPrecheckHold, issuesOf, limitText, marginText, menuText, money, periodText, scheduleText,
 } from '@/features/coupon/promotionModel'
+import { canEdit } from '@/features/coupon/promotionEditModel'
 
 /** 14 프로모션 추천 (UF-07 3) — 주소의 id 는 추천(제안) 번호 */
 export default function PromotionDetailPage() {
@@ -98,6 +99,7 @@ function PromotionDetail({ id }) {
       )}
 
       {canDecide(s) && <Button to={`/promotions/${s.suggestionId}/approve`}>발행 여부 결정</Button>}
+      {canEdit(s) && <Button variant="outline" to={`/promotions/${s.suggestionId}/edit`}>조건 수정</Button>}
       {s.status === 'APPROVED' && <P tone="mute">승인한 추천이에요. POS 반영 상태는 혜택 성과에서 확인할 수 있어요.</P>}
       {s.status === 'REJECTED' && <P tone="mute">반려한 추천이에요. 새 추천은 프로모션 화면에서 받을 수 있어요.</P>}
       {s.status === 'SUPERSEDED' && <P tone="mute">더 새로운 버전이 있어요. 프로모션 화면에서 최신 추천을 확인해 주세요.</P>}

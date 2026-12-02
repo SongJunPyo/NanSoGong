@@ -47,6 +47,15 @@ public interface SuggestionRepository extends JpaRepository<Suggestion, Long> {
     @Query("select s.workflowKey from Suggestion s where s.id = :id and s.storeId = :storeId and s.suggestionType = :type")
     Optional<String> findWorkflowKey(@Param("id") Long id, @Param("storeId") Long storeId, @Param("type") SuggestionType type);
 
+    /**
+     * 업무 키가 prefix 로 시작하고 상태가 맞는 제안의 업무 키들 (엔티티를 읽지 않는다 → 키마다 잠근 뒤 읽게).
+     * 주간 재고 정비 알림이 지난주 결정 전 알림을 닫을 때 쓴다
+     */
+    @Query("select distinct s.workflowKey from Suggestion s where s.storeId = :storeId and s.suggestionType = :type "
+            + "and s.status in :statuses and s.workflowKey like concat(:prefix, '%') order by s.workflowKey")
+    List<String> findWorkflowKeysByPrefix(@Param("storeId") Long storeId, @Param("type") SuggestionType type,
+                                          @Param("statuses") Collection<SuggestionStatus> statuses, @Param("prefix") String prefix);
+
     /** 이 유형에서 가장 최근(번호가 큰) 제안 하나 (쿠폰 제안 업무 키, #151) */
     Optional<Suggestion> findFirstByStoreIdAndSuggestionTypeAndStatusInOrderByIdDesc(Long storeId, SuggestionType type, Collection<SuggestionStatus> statuses);
 

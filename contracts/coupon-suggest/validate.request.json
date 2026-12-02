@@ -1,6 +1,6 @@
 {
   "name": "평일 오후 라떼 500원 할인",
-  "goal": "OFF_PEAK_SALES",
+  "goal": "SLOW_HOURS",
   "menuIds": [10],
   "discountType": "AMOUNT",
   "discountValue": "500",

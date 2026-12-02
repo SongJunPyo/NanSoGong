@@ -1,0 +1,10 @@
+{
+  "valid": true,
+  "lines": [
+    { "ok": true, "reason": null, "itemId": 2, "normalizedQty": -200.000, "unit": "ML", "unitCost": 2.5 },
+    { "ok": true, "reason": "NEW_ITEM", "itemId": null, "normalizedQty": 200.000, "unit": "ML", "unitCost": null }
+  ],
+  "reasons": [],
+  "totalCost": null,
+  "missingCosts": []
+}

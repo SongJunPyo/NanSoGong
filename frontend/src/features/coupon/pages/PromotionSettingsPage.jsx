@@ -20,7 +20,7 @@ export default function PromotionSettingsPage() {
     <Screen title="프로모션 운영 설정">
       <Eyebrow>AI가 프로모션을 추천할 때 지켜요</Eyebrow>
       <Label>목표</Label>
-      <Chips items={['비수기 매출', '재방문', '신규 고객']} />
+      <Chips items={['한가한 시간대 매출', '한가한 요일 매출', '덜 팔리는 메뉴 판매']} />
       <Field label="월 예산" defaultValue="300,000원" />
       <Field label="제외 메뉴" defaultValue="시즌 음료" />
       <Field label="제외 시간대" defaultValue="12:00 – 13:00 (점심 피크)" />
