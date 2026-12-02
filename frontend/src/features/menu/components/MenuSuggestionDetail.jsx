@@ -36,8 +36,9 @@ function Evidence({ detail }) {
         {!trends ? <p className="text-caption text-ink-sub">트렌드를 조회하지 않았어요.</p>
           : !trends.available ? <p className="text-caption text-ink-sub">트렌드를 조회하지 못해 매장 자료로만 추천했어요{trends.reason === 'NOT_CONFIGURED' ? ' (검색 API 미설정)' : ''}.</p>
             : <>
-              {trends.rows.map((row) => <p key={row.keyword} className="rounded-lg bg-surface-muted px-3 py-2 text-caption text-ink"><strong>{row.keyword}</strong> · 12주 전 {row.first ?? '—'} → 최근 주 {row.latest ?? '—'} · 12주 최고 {row.peak ?? '—'}</p>)}
-              <p className="text-caption text-ink-sub">{trends.startDate} ~ {trends.endDate} 주별 상대 관심도(0~100)예요. 검색 횟수나 예상 판매량이 아니에요.{trends.fetchedAt ? ` ${fetchedAtText(trends.fetchedAt)}.` : ''}{trends.mock ? ' 지금은 예시 데이터예요.' : ''}</p>
+              {detail.keywords?.length > 0 && <p className="text-caption text-ink-sub">추천 전에 살펴본 검색어예요. 추천 메뉴 이름과 다를 수 있어요.</p>}
+              {trends.rows.map((row) => <p key={row.keyword} className="rounded-lg bg-surface-muted px-3 py-2 text-caption text-ink"><strong>{row.keyword}</strong> · 12주 전 {row.first ?? '자료 적음'} → 최근 주 {row.latest ?? '자료 적음'} · 12주 최고 {row.peak ?? '—'}{trends.totalWeeks ? ` · 자료 있는 주 ${row.weeks}/${trends.totalWeeks}주` : ''}</p>)}
+              <p className="text-caption text-ink-sub">{trends.startDate} ~ {trends.endDate} 주별 상대 관심도(0~100)예요. 검색 횟수나 예상 판매량이 아니에요. 검색이 적은 주는 자료가 없어요.{trends.fetchedAt ? ` ${fetchedAtText(trends.fetchedAt)}.` : ''}{trends.mock ? ' 지금은 예시 데이터예요.' : ''}</p>
               {source && <p className="text-caption text-ink-sub"><a href={source.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1 font-bold text-woori-deep underline">{source.label}<ExternalLink size={13} aria-hidden="true" /><span className="sr-only">(새 탭에서 열림)</span></a> · 위 검색어와 기간으로 직접 조회하면 같은 추이를 볼 수 있어요.</p>}
             </>}
       </Section>
