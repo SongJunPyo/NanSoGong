@@ -40,6 +40,15 @@ export function formatProfitWon(amount) {
   return isKnown(amount) ? `${won(Math.round(Number(amount)))}원` : '확인 불가'
 }
 
+/** 요약도 서버 상태를 보존한다. 재조회 실패 때 남은 이전 금액을 현재 값으로 안내하지 않는다. */
+export function profitSummaryText({ data, isPending = false, isError = false }) {
+  if (isError) return '예상 이익을 불러오지 못했어요.'
+  if (isPending) return '예상 이익을 조회 중이에요.'
+  if (!data || !['CONFIRMED', 'EXPENSES_UNCONFIRMED'].includes(data.status) || !isKnown(data.expectedProfit)) return '예상 이익을 확인할 수 없어요.'
+  const note = data.status === 'EXPENSES_UNCONFIRMED' ? ' · 입력된 비용 기준' : ''
+  return `예상 이익은 ${formatProfitWon(data.expectedProfit)}입니다.${note}`
+}
+
 /** 비율(%). null 은 '—', 음수(손실)는 '−' 를 붙여 그대로 보여 준다 */
 export function formatProfitPercent(rate) {
   if (!isKnown(rate)) return '—'
