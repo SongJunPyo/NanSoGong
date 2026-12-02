@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
@@ -64,6 +65,18 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
             GROUP BY 1
             """, nativeQuery = true)
     List<SalesSum> sumByKoreanHour(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to);
+
+    /**
+     * 기간(영업일) 판매 중 주문 · 판매 줄이 마지막으로 바뀐 시각 (#247 매출 분석 자료 기준 시각).
+     * 새 판매 · 늦게 들어온 취소 · 재고 차감 상태 변경이 모두 updated_at 을 바꾼다. 판매가 없으면 null
+     */
+    @Query(value = """
+            SELECT GREATEST(MAX(so.updated_at), MAX(soi.updated_at))
+            FROM sales_order so
+            LEFT JOIN sales_order_item soi ON soi.sales_order_id = so.sales_order_id
+            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to
+            """, nativeQuery = true)
+    Instant findLastChangedAt(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to);
 
     /** 매장의 첫 판매 영업일 (받은 범위의 시작). 판매가 없으면 null */
     @Query(value = "SELECT to_char(MIN(business_date), 'YYYY-MM-DD') FROM sales_order WHERE store_id = :storeId", nativeQuery = true)
