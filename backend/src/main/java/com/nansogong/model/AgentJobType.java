@@ -19,4 +19,9 @@ public enum AgentJobType {
             case PURCHASE_EXECUTE, OPERATIONS_ANALYSIS -> null;
         };
     }
+
+    /** 제안 대신 ai_job.result 에 결과를 저장하는 작업인지 (#247). 결과를 저장하기 전에는 완료(SUCCEEDED)로 끝낼 수 없다 */
+    public boolean savesResult() {
+        return this == OPERATIONS_ANALYSIS;
+    }
 }

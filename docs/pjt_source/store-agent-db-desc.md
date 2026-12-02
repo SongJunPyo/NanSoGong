@@ -3,7 +3,7 @@
 2026-11-24 · v1.1 설계 + 11/24 계약 반영 · 9개 도메인 · 32개 표 (27개 + `ai_job` + `expense_confirmation` + `menu_category` · `menu_price_history` · `menu_setting`) · PostgreSQL 17 기준
 
 > 📌 **기준은 SQL 입니다.** 이 문서는 [store-agent-db.sql](store-agent-db.sql) 을 사람이 읽기 쉽게 옮긴 것입니다.
-> 같은 SQL 이 Flyway 마이그레이션 [`V202611241000__create_store_agent_schema.sql`](../../backend/src/main/resources/db/migration/V202611241000__create_store_agent_schema.sql)(27개 표)과 그 뒤 마이그레이션(`V202611261001__enforce_unique_store_business_number.sql` 사업자번호 UQ, `V202611262100__create_ai_job.sql` `ai_job`, `V202611271730__make_suggestion_version_unique_per_store.sql` 제안 버전 UQ, `V202611302100__add_expense_management.sql` 비용 재시도·처리 이력 및 월별 확인, `V202611302200__extend_menu_category_season_history.sql` 메뉴 카테고리 · 시즌 · 삭제 · 가격 기록, `V202611302300__create_menu_setting.sql` 메뉴 설정, `V202612011400__add_menu_improve_suggest.sql` 그룹별 목표 원가율 · 메뉴 개선 추천 작업 종류)에 나눠 있습니다.
+> 같은 SQL 이 Flyway 마이그레이션 [`V202611241000__create_store_agent_schema.sql`](../../backend/src/main/resources/db/migration/V202611241000__create_store_agent_schema.sql)(27개 표)과 그 뒤 마이그레이션(`V202611261001__enforce_unique_store_business_number.sql` 사업자번호 UQ, `V202611262100__create_ai_job.sql` `ai_job`, `V202611271730__make_suggestion_version_unique_per_store.sql` 제안 버전 UQ, `V202611302100__add_expense_management.sql` 비용 재시도·처리 이력 및 월별 확인, `V202611302200__extend_menu_category_season_history.sql` 메뉴 카테고리 · 시즌 · 삭제 · 가격 기록, `V202611302300__create_menu_setting.sql` 메뉴 설정, `V202612011400__add_menu_improve_suggest.sql` 그룹별 목표 원가율 · 메뉴 개선 추천 작업 종류, `V202612021200__add_ai_job_result.sql` 분석 작업 결과 칸)에 나눠 있습니다.
 > 표를 바꿀 때는 **새 마이그레이션 → `store-agent-db.sql` → 이 문서** 순서로 같이 고칩니다 (머지된 마이그레이션은 고치지 않음).
 > v1.1 원본 설계(MySQL 8, 복수형 표 이름)는 git 기록에서 볼 수 있습니다.
 
@@ -964,7 +964,7 @@ v1.1 대비: pos_line_id → line_no, refunded_qty → canceled_quantity, invent
 
 ### `ai_job` — AI 작업 기준 기록 (Spring 이 만들고 Python 보고로 갱신)
 
-마이그레이션: `V202611262100__create_ai_job.sql`
+마이그레이션: `V202611262100__create_ai_job.sql`, `V202612021200__add_ai_job_result.sql` (`result`)
 
 관계: store N:1 · member N:1 (requested_by_member_id) · suggestion N:1 · execution N:1
 
@@ -981,6 +981,7 @@ v1.1 대비: pos_line_id → line_no, refunded_qty → canceled_quantity, invent
 | `request_params` | JSONB |  | N | `'{}'` | 작업 요청 조건 사본. 예: {"menuName":"딸기라떼"}. 키는 camelCase, 비밀값 · 개인정보는 넣지 않음 |
 | `suggestion_id` | BIGINT | FK→suggestion | Y |  | 작업 결과로 저장된 제안 버전. 제안을 만들지 않은 작업은 NULL |
 | `execution_id` | BIGINT | FK→execution | Y |  | 실행 작업(PURCHASE_EXECUTE)이 처리한 외부 실행. 다른 작업은 NULL |
+| `result` | JSONB |  | Y |  | 분석 작업 결과 (OPERATIONS_ANALYSIS). 키는 camelCase, 모양은 contracts/sales-analysis/. 제안 작업 · 끝나기 전이면 NULL |
 | `error_code` | VARCHAR(50) |  | Y |  | 실패 코드. 예: VALIDATION_FAILED, GENERATION_FAILED, TIMED_OUT |
 | `error_msg` | VARCHAR(500) |  | Y |  | 사용자 안내 오류 |
 | `langsmith_trace_id` | VARCHAR(64) |  | Y |  | AI 추적 연결값. 서비스 원본이나 FK가 아님 |

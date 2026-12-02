@@ -609,7 +609,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
    - 202 · 200 → 접수됨
    - 400 · 401 · 409 → 다시 보내도 같아서 바로 `FAILED`. `error_code` 는 응답의 `code` (`INVALID_JOB_INPUT` 등, JSON 이 아니면 `AI_HTTP_{상태}`)
    - 503 · 그 밖의 5xx · 연결 실패 · 시간 초과 → 같은 `jobId` 로 한 번 더 보낸다 (같은 내용 재전송은 Python 이 기존 작업을 돌려줘서 안전). 그래도 안 되면 `FAILED` (`AI_SERVICE_UNAVAILABLE` 또는 응답의 `code`)
-   - 주소 · 토큰(`app.ai-service`)이 비어 있으면 부르지 않고 `FAILED`(`AI_SERVICE_NOT_CONFIGURED`) · 503 ("AI 서비스가 설정되지 않았어요"). prod 는 아직 비어 있다
+   - 주소 · 토큰(`app.ai-service`)이 비어 있으면 부르지 않고 `FAILED`(`AI_SERVICE_NOT_CONFIGURED`) · 503 ("AI 서비스가 설정되지 않았어요"). prod 는 배포 스크립트(`infra/codedeploy/scripts/start.sh`)가 주소를, 비밀 `nansogong/prod` 가 토큰을 넣는다
 8. 시간 초과 뒤 실패로 닫았는데 Python 이 실제로는 접수했을 수 있다. 그 작업은 워커의 첫 단계(맥락 조회)에서 끝난 작업이라 409 로 거절돼 LLM 을 부르기 전에 멈추고, 보고도 거절된다 ([DB 규칙](db.md#ai-작업-기록-ai_job)). 그래서 Python 에 취소를 따로 보내지 않는다. 닫기 전에 이미 보고가 왔으면(`last_report_seq > 0`) 닫지 않고 202 로 그 작업을 돌려준다. 작업을 시작할 때 같은 업무의 진행 중 작업이 기한을 넘겼으면(정리 작업이 아직 닫지 않았으면) `FAILED`(`TIMED_OUT`)로 닫고 새로 만든다.
 9. **만료 정리 작업**(`AgentJobExpireJob`, 1분마다 · 매분 15초, #113): 진행 중(`PENDING` · `RUNNING` · `WAITING_AUTH`)이고 기한이 지난 작업을 `FAILED` · `TIMED_OUT` 으로 닫는다. 닫으면 진행 중 유일 인덱스가 풀려 같은 업무를 다시 시작할 수 있다.
    - 기한이 오래된 것부터 한 번에 100개, 남으면 같은 회차에 이어서 (최대 10번). 묶음마다 따로 커밋한다.
@@ -630,6 +630,18 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 - 관측된 변화를 확정된 인과 효과로 단정하지 않는다. 실제 결과와 사용자 수정 이력은 다음 제안의 참고 자료일 뿐, 효과가 입증됐다는 뜻이 아니다.
 - 승인되지 않은 쿠폰 · 메뉴로 예상한 수요는 시나리오로 따로 표시한다. 확정 수요나 구매 허가로 쓰지 않는다.
 - 부족한 재료를 더 소모하는 쿠폰은 조정하거나 보류한다.
+
+### 매출 AI 원인 분석 · 운영 제안 (#247)
+
+매출 분석 화면(#215)의 "AI 원인 분석" · "매출에 따른 운영 제안"이다. 칸 · 흐름은 [계약](../../contracts/sales-analysis/README.md)에 있다.
+
+1. 작업은 기존 `OPERATIONS_ANALYSIS` 하나에 `request_params.scope` 로 업무를 나눈다 (매출 `SALES`, 홈은 #165 에서 `HOME`). 원인 분석과 운영 제안은 작업 하나로 만든다.
+2. 시작 `POST /api/stores/{storeId}/agent/sales-analysis` (`AgentAnalysisController`): 새로 시작하면 202, 같은 기간 · 비교 기간이 진행 중이면 그 작업을 200. 기간 규칙은 매출 보기와 같다 (양 끝 포함 최대 366일, 비교 기간은 둘 다 넣거나 둘 다 뺀다). 오류는 `{ code, message }`: 기간 · 형식 `400 INVALID_REQUEST`, 남의 매장 `403 FORBIDDEN`.
+3. 업무 키 `sales-analysis:{from}-{to}:{compareFrom}-{compareTo}` (`yyyyMMdd`, 비교 기간이 없으면 `:none`). 비교 기간이 다르면 다른 업무다.
+4. 분석은 **새 제안을 만들지 않는다.** 운영 제안은 이 매장의 기존 제안을 `suggestionId` 로만 가리키고, 새 발주 · 쿠폰이 필요하면 `suggestionId: null` 로 이동 안내만 한다. 근무 · 가격 · 발주 · 쿠폰을 자동으로 바꾸지 않는다.
+5. 결과 저장 때는 가리키는 제안이 이 매장 · 같은 유형인지만 본다. 상태는 보지 않는다 (분석 도중 승인될 수 있다). 조회 `GET …/agent/sales-analysis?from=&to=&compareFrom=&compareTo=` 가 그 제안의 지금 상태를 함께 준다.
+6. 다시 분석해도 이전 결과를 지우지 않는다. 조회는 같은 업무 키의 가장 최근 완료 결과와 진행 중 작업을 함께 준다. 새 결과가 나오기 전까지(실패해도) 이전 결과를 보여 준다.
+7. 아직 없음: 맥락 내부 API `GET /internal/ai-jobs/{jobId}/sales-analysis-context` 와 조회의 오래된 결과 표시(`stale`). 매출 쪽 `SalesAnalysisContextService.context` · `dataAsOf` 가 들어온 뒤 붙이고 [도메인 사이 메서드 계약](#도메인-사이-메서드-계약)에 적는다. Python 그래프는 #43.
 
 ## 사업자 진위확인
 
