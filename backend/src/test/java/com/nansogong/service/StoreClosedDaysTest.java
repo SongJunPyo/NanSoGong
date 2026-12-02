@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -40,6 +41,21 @@ class StoreClosedDaysTest {
                 .containsEntry(1L, List.of())
                 .containsEntry(2L, List.of())
                 .containsEntry(3L, List.of("sun", "mon"));
+    }
+
+    @Test
+    void nullElementsAreSkippedWithoutChangingStoredValuesOrOtherStores() {
+        List<String> days = Arrays.asList("sun", null, "MON");
+        Store mixed = store(1L, days);
+        Store onlyNulls = store(2L, Arrays.asList(null, null));
+        Store other = store(3L, List.of("fri"));
+        when(stores.findAll()).thenReturn(List.of(mixed, onlyNulls, other));
+
+        assertThat(service.closedDaysByStore())
+                .containsEntry(1L, List.of("sun", "MON"))
+                .containsEntry(2L, List.of())
+                .containsEntry(3L, List.of("fri"));
+        assertThat(days).containsExactly("sun", null, "MON");
     }
 
     @Test

@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -31,6 +32,7 @@ class StoreClosedDaysFlowTest {
     @Autowired StoreRepository storeRepository;
     @Autowired MemberRepository memberRepository;
     @Autowired EntityManager entityManager;
+    @Autowired JdbcTemplate jdbc;
 
     private Long ownerId;
     private Long otherOwnerId;
@@ -63,6 +65,25 @@ class StoreClosedDaysFlowTest {
                 .containsEntry(unsetStoreId, List.of())
                 .containsEntry(emptyStoreId, List.of());
         assertThat(storeRepository.findById(unsetStoreId).orElseThrow().getClosedDays()).isNull();
+    }
+
+    @Test
+    void filtersNullElementsFromLegacyJsonWithoutLosingOtherStores() {
+        jdbc.update("UPDATE store SET closed_days = CAST(? AS jsonb) WHERE store_id = ?",
+                "[\"sun\", null]", otherStoreId);
+        jdbc.update("UPDATE store SET closed_days = CAST(? AS jsonb) WHERE store_id = ?",
+                "[null, null]", emptyStoreId);
+        entityManager.clear();
+
+        assertThat(stores.closedDaysByStore())
+                .containsEntry(storeId, List.of("mon", "wed"))
+                .containsEntry(otherStoreId, List.of("sun"))
+                .containsEntry(unsetStoreId, List.of())
+                .containsEntry(emptyStoreId, List.of());
+        entityManager.flush();
+        entityManager.clear();
+        assertThat(storeRepository.findById(otherStoreId).orElseThrow().getClosedDays())
+                .containsExactly("sun", null);
     }
 
     @Test

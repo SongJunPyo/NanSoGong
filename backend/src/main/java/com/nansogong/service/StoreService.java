@@ -16,10 +16,12 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -54,14 +56,14 @@ public class StoreService {
 
     /**
      * 수요예측 스케줄러용 전체 매장 정기 휴무 요일 (#268). 회원 권한 확인 없이 서버 내부에서만 호출한다.
-     * 저장된 mon~sun 값을 유지하며, null · 빈 값은 빈 목록이다. 반환값을 바꿔 DB 원본이 바뀌지 않게 복사한다.
+     * null 요소를 제외한 저장값을 그대로 반환하며, null · 빈 목록은 빈 목록이다. 반환값은 DB 원본과 분리한다.
      */
     @Transactional(readOnly = true)
     public Map<Long, List<String>> closedDaysByStore() {
-        Map<Long, List<String>> result = new LinkedHashMap<>();
+        Map<Long, List<String>> result = new HashMap<>();
         for (Store store : storeRepository.findAll()) {
             List<String> days = store.getClosedDays();
-            result.put(store.getId(), days == null ? List.of() : List.copyOf(days));
+            result.put(store.getId(), days == null ? List.of() : days.stream().filter(Objects::nonNull).toList());
         }
         return Map.copyOf(result);
     }
