@@ -75,6 +75,11 @@ MAX_CANDIDATE_LOOKUPS = 3                       # 품목 하나의 대안 후보
 MAX_KEYWORD_LENGTH = 100                        # 실행기 SEARCH_PRODUCTS 검색어 길이 한도 (SearchProductsPayload)
 MAX_CANDIDATES_SHOWN = 20                       # 품목 하나의 검색 결과 중 선택기(LLM)에 보여 주는 후보 수 한도
 MAX_PROMPT_TEXT = 200                           # 프롬프트에 넣는 글 한 칸의 글자 수 한도 (쇼핑몰 상품명은 규격이 끝에 오는 일이 많아 넉넉히 둔다)
+TITLE_MAX = 200                                 # 제안 제목 길이 한도 (Spring AgentSuggestionSaveRequest @Size). 넘으면 저장이 400 이다
+SUMMARY_MAX = 500                               # 제안 요약 길이 한도 (같은 곳)
+TITLE_NAME_MAX = 80                             # 제목에 쓰는 거래처명 · 품목명 길이 한도 (둘 다 한도까지 써도 제목이 TITLE_MAX 안이다)
+SUMMARY_NAME_MAX = 40                           # 요약에 쓰는 품목명 길이 한도 (가장 긴 사유여도 묶음마다 한 품목은 들어간다)
+ELLIPSIS = "…"
 NOT_SET = "정하지 않음"
 STORAGE_LABELS = {"ROOM": "실온", "REFRIGERATED": "냉장", "FROZEN": "냉동"}   # 보관 방식 코드 → 프롬프트에 쓰는 말
 
@@ -215,12 +220,43 @@ def fits_item(item: PurchaseContextItem, line: PlanItem) -> bool:
     return max_price is None or line.unit_price / line.units_per_order <= max_price
 
 
+def text_length(text: str) -> int:
+    """Spring(@Size)이 세는 글자 수. Java 는 이모지처럼 기본 평면 밖 글자를 2 로 센다 (Python len 은 1)."""
+    return sum(2 if ord(char) > 0xFFFF else 1 for char in text)
+
+
+def shorten(text: str, limit: int) -> str:
+    """limit 안이면 그대로, 넘으면 끝을 잘라 … 를 붙인다 (… 를 넣어 limit 이하). 글자를 반으로 자르지 않는다."""
+    if text_length(text) <= limit:
+        return text
+    kept, used = [], text_length(ELLIPSIS)
+    for char in text:
+        used += text_length(char)
+        if used > limit:
+            break
+        kept.append(char)
+    return "".join(kept).rstrip() + ELLIPSIS
+
+
+def list_within(label: str, entries: list[str], budget: int) -> str:
+    """'label: 가, 나 외 2개'. budget 안에 드는 만큼만 앞에서부터 나열하고 나머지는 개수로 줄인다 (첫 항목은 항상 쓴다)."""
+    shown = len(entries)
+    while True:
+        text = f"{label}: {', '.join(entries[:shown])}"
+        if shown < len(entries):
+            text += f" 외 {len(entries) - shown}개"
+        if shown == 1 or text_length(text) <= budget:
+            return text
+        shown -= 1
+
+
 def build_title(context: PurchaseContext, plan: PurchasePlan) -> str:
-    """예) 쿠팡 발주 (원두 외 1개)"""
+    """예) 쿠팡 발주 (원두 외 1개). 긴 거래처명 · 품목명은 줄여 제목 한도(TITLE_MAX) 안에 맞춘다."""
     names = {item.item_id: item.name for item in context.items}
-    first = names[plan.items[0].item_id]
+    supplier = shorten(context.supplier.name, TITLE_NAME_MAX)
+    first = shorten(names[plan.items[0].item_id], TITLE_NAME_MAX)
     rest = len(plan.items) - 1
-    return f"{context.supplier.name} 발주 ({first} 외 {rest}개)" if rest else f"{context.supplier.name} 발주 ({first})"
+    return f"{supplier} 발주 ({first} 외 {rest}개)" if rest else f"{supplier} 발주 ({first})"
 
 
 # 지정 상품을 쓰지 못한 이유 (요약 문장용)
@@ -235,14 +271,19 @@ REASON_TEXT = {
     CheckOutcome.OPTION_UNKNOWN: "상품 옵션 확인 필요",
     CheckOutcome.PRODUCT_DATA_INVALID: "상품 정보 확인 필요",
 }
+REPLACED_LABEL = "대안 상품으로 고른 품목"
+MISSING_LABEL = "이번 발주에서 빠진 품목"
+SUMMARY_SEPARATOR = " / "
 
 
 def build_summary(context: PurchaseContext, checks: list[dict[str, Any]]) -> str | None:
     """대안으로 고른 품목과 계획에서 빠진 품목. 둘 다 없으면 None.
 
     예) 대안 상품으로 고른 품목: 원두 (지정 상품 품절) / 이번 발주에서 빠진 품목: 우유 (지정 상품 없음, 대안 없음)
+
+    요약 한도(SUMMARY_MAX)를 넘으면 뒤쪽 품목을 '외 N개'로 줄인다. 품목마다의 결과는 줄이지 않고 evidence.checks 에 다 남는다.
     """
-    names = {item.item_id: item.name for item in context.items}
+    names = {item.item_id: shorten(item.name, SUMMARY_NAME_MAX) for item in context.items}
     replaced, missing = [], []
     for check in checks:
         outcome = CheckOutcome(check["outcome"])
@@ -255,12 +296,18 @@ def build_summary(context: PurchaseContext, checks: list[dict[str, Any]]) -> str
             missing.append(f"{names[check['itemId']]} ({text}, 찾은 대안이 조건에 맞지 않음)")
         else:
             missing.append(f"{names[check['itemId']]} ({text}{', 대안 없음' if outcome in SEARCHABLE else ''})")
-    parts = []
-    if replaced:
-        parts.append(f"대안 상품으로 고른 품목: {', '.join(replaced)}")
-    if missing:
-        parts.append(f"이번 발주에서 빠진 품목: {', '.join(missing)}")
-    return " / ".join(parts) or None
+    if not replaced and not missing:
+        return None
+    if not missing:
+        return list_within(REPLACED_LABEL, replaced, SUMMARY_MAX)
+    if not replaced:
+        return list_within(MISSING_LABEL, missing, SUMMARY_MAX)
+    # 둘 다 있으면: 고른 품목 몫은 절반까지 잡아 두고, 빠진 품목(주문되지 않는 것)을 먼저 채운 뒤 남는 자리를 고른 품목에 준다
+    room = SUMMARY_MAX - text_length(SUMMARY_SEPARATOR)
+    reserved = min(text_length(list_within(REPLACED_LABEL, replaced, room)), room // 2)
+    missing_text = list_within(MISSING_LABEL, missing, room - reserved)
+    replaced_text = list_within(REPLACED_LABEL, replaced, room - text_length(missing_text))
+    return replaced_text + SUMMARY_SEPARATOR + missing_text
 
 
 def _one_line(text: str) -> str:

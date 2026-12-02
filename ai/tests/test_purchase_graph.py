@@ -5,6 +5,7 @@
 가짜 Spring · 선택기와 계약 예시 값은 tests/purchase_fakes.py 에 있다.
 """
 
+import re
 from datetime import datetime
 from decimal import Decimal
 
@@ -15,6 +16,8 @@ from app.graphs.purchase import (
     MAX_CANDIDATE_LOOKUPS,
     MAX_CANDIDATES_SHOWN,
     MAX_VALIDATIONS,
+    SUMMARY_MAX,
+    TITLE_MAX,
     CandidatePickError,
     CheckOutcome,
     LlmCandidatePicker,
@@ -23,10 +26,14 @@ from app.graphs.purchase import (
     build_pick_prompt,
     build_purchase_graph,
     build_summary,
+    build_title,
     by_total_cost,
+    list_within,
     order_qty,
     pick_option,
     search_keyword,
+    shorten,
+    text_length,
     units_per_order,
 )
 from app.models.executor import Product
@@ -282,6 +289,146 @@ def test_summary_lists_only_missing_items():
     assert build_summary(CONTEXT, checks) == (
         "대안 상품으로 고른 품목: 원두 (지정 상품 없음) / 이번 발주에서 빠진 품목: 바닐라 시럽 (상품 포장 단위 확인 필요)"
     )
+
+
+# ---------- 제목 · 요약 길이 (Spring 저장 API 는 제목 200자 · 요약 500자를 넘으면 400 이다) ----------
+
+PLAN = PurchasePlan.model_validate(load("validate.request.json"))       # 원두(21) · 우유(22) 두 줄
+LONG_NAMES = [f"{n}번 {'품' * 100}" for n in range(1, 21)]              # 품목 20개, 이름마다 100자를 넘는다
+
+
+def renamed(supplier: str, items: dict[int, str]) -> PurchaseContext:
+    """계약 예시 맥락에서 거래처명 · 품목명만 바꾼다."""
+    return CONTEXT.model_copy(update={
+        "supplier": CONTEXT.supplier.model_copy(update={"name": supplier}),
+        "items": [item.model_copy(update={"name": items.get(item.item_id, item.name)}) for item in CONTEXT.items],
+    })
+
+
+def items_named(names: list[str]) -> PurchaseContext:
+    """이름마다 품목 하나 (품목 번호는 1 부터)."""
+    items = [CONTEXT.items[0].model_copy(update={"item_id": n, "name": name}) for n, name in enumerate(names, start=1)]
+    return CONTEXT.model_copy(update={"items": items})
+
+
+def checked(item_ids, outcome: CheckOutcome, planned: bool, **extra) -> list[dict]:
+    return [{"itemId": n, "productRef": f"P-{n}", "outcome": outcome.value, "planned": planned, **extra} for n in item_ids]
+
+
+def test_text_length_counts_like_spring():
+    assert text_length("원두 1kg") == 6
+    assert len("🍰") == 1 and text_length("🍰") == 2      # Java 는 이모지를 2 로 센다
+
+
+@pytest.mark.parametrize(
+    ("text", "limit", "expected"),
+    [
+        ("가" * 10, 10, "가" * 10),              # 딱 맞으면 그대로
+        ("가" * 11, 10, "가" * 9 + "…"),         # 1자 넘으면 … 를 넣어 10자
+        ("🍰" * 5, 10, "🍰" * 5),               # 이모지 5개 = 10자
+        ("🍰" * 6, 10, "🍰" * 4 + "…"),         # 이모지를 반으로 자르지 않는다 (9자)
+        ("원두 블렌드", 4, "원두…"),             # 자른 끝의 공백은 뗀다
+    ],
+)
+def test_shorten_cuts_only_over_the_limit(text, limit, expected):
+    assert shorten(text, limit) == expected
+    assert text_length(shorten(text, limit)) <= limit
+
+
+def test_list_within_drops_trailing_entries_at_the_budget():
+    entries = ["가 (x)", "나 (x)", "다 (x)"]
+    full, two, one = "빠짐: 가 (x), 나 (x), 다 (x)", "빠짐: 가 (x), 나 (x) 외 1개", "빠짐: 가 (x) 외 2개"
+    assert list_within("빠짐", entries, len(full)) == full           # 딱 맞으면 다 쓴다
+    assert list_within("빠짐", entries, len(full) - 1) == two        # 1자 모자라면 뒤에서부터 줄인다
+    assert list_within("빠짐", entries, len(two)) == two
+    assert list_within("빠짐", entries, len(two) - 1) == one
+    assert list_within("빠짐", entries, 1) == one                    # 첫 항목은 항상 쓴다
+
+
+def test_title_fits_the_limit_with_the_longest_names():
+    # 거래처명 · 품목명은 100자까지 등록된다. 줄이지 않으면 100 + 5 + 100 + 6 = 211자다
+    title = build_title(renamed("거" * 100, {21: "품" * 100}), PLAN)
+
+    assert title == "거" * 79 + "… 발주 (" + "품" * 79 + "… 외 1개)"
+    assert text_length(title) <= TITLE_MAX
+
+
+def test_title_keeps_names_that_fit():
+    title = build_title(renamed("거" * 80, {21: "품" * 80}), PLAN)
+
+    assert title == "거" * 80 + " 발주 (" + "품" * 80 + " 외 1개)"
+
+
+def test_title_with_emoji_names_fits_the_limit_as_spring_counts():
+    title = build_title(renamed("🍰" * 100, {21: "🍩" * 100}), PLAN)
+
+    assert title == "🍰" * 39 + "… 발주 (" + "🍩" * 39 + "… 외 1개)"
+    assert text_length(title) <= TITLE_MAX
+
+
+def test_summary_shortens_a_long_list_to_fit_the_limit():
+    # 가장 긴 사유 문장으로 품목 20개가 모두 빠졌다
+    checks = checked(range(1, 21), CheckOutcome.ARRIVAL_TOO_LATE, planned=False, rejectedCode="PRICE_LIMIT_EXCEEDED")
+
+    text = build_summary(items_named(LONG_NAMES), checks)
+
+    assert text_length(text) <= SUMMARY_MAX
+    first = "1번 " + "품" * 36 + "… (지정 상품이 필요일까지 오지 않음, 찾은 대안이 조건에 맞지 않음)"       # 품목명은 40자까지
+    assert text.startswith(f"이번 발주에서 빠진 품목: {first}, 2번 ")
+    assert text.count("번 품") == 5 and text.endswith(" 외 15개")       # 5개까지 들어가고 6개째는 한도를 넘는다
+
+
+def test_summary_with_emoji_names_fits_the_limit_as_spring_counts():
+    checks = checked(range(1, 21), CheckOutcome.OUT_OF_STOCK, planned=False)
+
+    text = build_summary(items_named(["🍰" * 50] * 20), checks)
+
+    assert text_length(text) <= SUMMARY_MAX and re.search(r" 외 \d+개$", text)
+
+
+def test_summary_keeps_both_parts_within_the_limit():
+    checks = checked(range(1, 11), CheckOutcome.OUT_OF_STOCK, planned=True) + checked(
+        range(11, 21), CheckOutcome.OUT_OF_STOCK, planned=False
+    )
+
+    text = build_summary(items_named(LONG_NAMES), checks)
+
+    replaced, missing = text.split(" / ")
+    assert text_length(text) <= SUMMARY_MAX
+    assert replaced.startswith("대안 상품으로 고른 품목: 1번 ") and re.search(r" 외 \d+개$", replaced)
+    assert missing.startswith("이번 발주에서 빠진 품목: 11번 ") and re.search(r" 외 \d+개$", missing)
+
+
+def test_summary_gives_unused_room_to_the_other_part():
+    # 빠진 품목이 짧으면 고른 품목이 절반보다 많이 쓴다
+    checks = checked(range(1, 11), CheckOutcome.OUT_OF_STOCK, planned=True) + checked(
+        [11], CheckOutcome.PRODUCT_NOT_FOUND, planned=False
+    )
+
+    text = build_summary(items_named([*LONG_NAMES[:10], "우유"]), checks)
+
+    replaced, missing = text.split(" / ")
+    assert missing == "이번 발주에서 빠진 품목: 우유 (지정 상품 없음, 대안 없음)"
+    assert text_length(replaced) > SUMMARY_MAX // 2 and text_length(text) <= SUMMARY_MAX
+    assert replaced.count("번 품") == 8 and replaced.endswith(" 외 2개")
+
+
+def test_long_names_are_saved_within_the_limits_and_evidence_keeps_every_item():
+    context = renamed("거" * 100, {21: "원" * 100, 22: "우" * 100})
+    spring = FakeSpring({"P-1001": lookup("P-1001", **OUT_OF_STOCK), "P-1002": MILK}, [VALID_MILK_ONLY], context=context)
+
+    result = run(spring)
+
+    assert result["outcome"] == PurchaseOutcome.SAVED
+    saved = spring.saved[0]
+    assert saved.title == "거" * 79 + "… 발주 (" + "우" * 79 + "…)"
+    assert saved.summary == "이번 발주에서 빠진 품목: " + "원" * 39 + "… (지정 상품 품절, 대안 없음)"
+    assert text_length(saved.title) <= TITLE_MAX and text_length(saved.summary) <= SUMMARY_MAX
+    # 줄이는 것은 제목 · 요약뿐이다. 품목마다의 결과는 그대로 남는다
+    assert saved.evidence["checks"] == [
+        {"itemId": 21, "productRef": "P-1001", "outcome": "OUT_OF_STOCK", "planned": False},
+        {"itemId": 22, "productRef": "P-1002", "outcome": "OK", "planned": True},
+    ]
 
 
 def test_item_without_purchase_config_is_searched_by_item_name():

@@ -120,6 +120,7 @@ Python(`ai/tests/test_purchase_contracts.py`)이 이 파일들로 모양을 검�
 
 ## 제안 저장 `suggestion.request.json`
 
+- `title` 은 200자, `summary` 는 500자 이내로 보냅니다 (Spring 저장 API 한도. 글자 수는 Spring 과 같게 이모지를 2자로 센다). 제목은 거래처명 · 품목명을 80자까지만 쓰고 넘으면 끝을 `…` 로 줄입니다. 요약은 품목명을 40자까지만 쓰고, 한도 안에 드는 품목까지만 나열한 뒤 나머지를 `외 N개` 로 줄입니다. 품목마다의 결과는 줄이지 않고 `evidence.checks` 에 다 남습니다.
 - `payload` = 검증을 통과한 계획 + Spring 이 계산한 `items[].lineAmount` · `totalAmount`.
 - `evidence`
   - `needs`: 품목별 필요량 근거 (맥락 값 사본)
