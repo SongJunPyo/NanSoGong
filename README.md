@@ -14,7 +14,7 @@
 
 ```
 .
-├── .github/             # workflows/ = GitHub Actions(backend.yml · frontend.yml · ai.yml), PR · 이슈 템플릿
+├── .github/             # workflows/ = GitHub Actions(backend.yml · frontend.yml · ai.yml · deploy-prod.yml), PR · 이슈 템플릿
 ├── ai/                  # 🧠 AI 서비스 (Python · FastAPI). 지금은 /health · /metrics 틀만 (ai/README.md)
 ├── backend/             # Spring Boot 서버 (build.gradle · gradlew · Dockerfile · src)
 │   └── src/             #   계층별 패키지(controller · service · repository · model · dto · exception · ai · common), resources/db/migration = Flyway SQL, api.http = 요청 모음
@@ -290,9 +290,9 @@ git switch -c <내 이름> && git push -u origin <내 이름>
 | 워크플로 | PR | `dev` 머지 | `main` 머지 |
 |---|---|---|---|
 | `backend.yml` | 테스트 | 테스트 → arm64 이미지 빌드 → ECR → dev EC2 갱신 (SSM) | 테스트 → 이미지 빌드 (dev 에서 만든 것이 있으면 건너뜀) |
-| `frontend.yml` | lint + build | nginx 화면 이미지 빌드 → ECR → dev EC2 갱신 (SSM) | build → 승인 → prod S3 · CloudFront |
+| `frontend.yml` | lint + build | nginx 화면 이미지 빌드 → ECR → dev EC2 갱신 (SSM) | lint + build 확인 |
 | `ai.yml` | pytest | pytest → arm64 이미지 빌드 → ECR → dev EC2 갱신 (AI API · 워커) | pytest → 이미지 빌드 (dev 에서 만든 것이 있으면 건너뜀) |
-| `deploy-prod.yml` | — | — | main 최신의 서버 · AI 이미지가 ECR 에 생길 때까지 대기 → 승인 → CodeDeploy 로 prod ASG 한 대씩 교체 (서버 · AI 짝으로, 머지당 1번) |
+| `deploy-prod.yml` | — | — | 마지막 prod 배포와 비교해 바뀐 것만: 서버 · AI 이미지 대기 · 화면 빌드 → 승인 1번 → CodeDeploy(서버 · AI 짝) → 화면 S3 · CloudFront |
 
 AWS 키는 저장하지 않습니다. Actions 가 OIDC 로 역할을 잠깐 빌려 씁니다 (역할은 CloudFormation 스택이 만든다: [`infra/README.md`](infra/README.md)).
 
@@ -313,7 +313,7 @@ AWS 키는 저장하지 않습니다. Actions 가 OIDC 로 역할을 잠깐 빌�
 
 `prod` 환경에는 **Required reviewers** 와 **Deployment branches: `main` 만** 을 설정한다.
 
-롤백: 문제 커밋을 `git revert` 해서 `main` 에 머지한다 (아래 [브랜치 전략](#브랜치-전략)의 핫픽스 흐름). 되돌린 코드는 예전과 지문이 같아서 빌드 없이 예전 이미지로 배포된다. `deploy-prod` 는 항상 `main` 최신을 배포하므로 예전 실행을 Re-run 해도 롤백되지 않는다. 급하면 CodeDeploy 콘솔에서 예전 성공 배포의 개정을 다시 배포하고 바로 revert 한다 ([`infra/README.md`](infra/README.md#주의)). CodeDeploy 는 배포가 실패하면 직전 버전으로 자동 롤백한다
+롤백: 문제 커밋을 `git revert` 해서 `main` 에 머지한다 (서버 · AI · 화면 모두, 위 [브랜치 전략](#브랜치-전략)의 핫픽스 흐름). 되돌린 서버 · AI 코드는 예전과 지문이 같아서 빌드 없이 예전 이미지로 배포된다. `deploy-prod` 는 항상 `main` 최신을 배포하므로 예전 실행을 Re-run 해도 롤백되지 않는다. 급하면 CodeDeploy 콘솔에서 예전 성공 배포의 개정을 다시 배포하고 바로 revert 한다 ([`infra/README.md`](infra/README.md#주의)). CodeDeploy 는 배포가 실패하면 직전 버전으로 자동 롤백한다
 
 AWS 쪽 준비 · 생성 · 삭제(CloudFormation, IAM 역할, Secrets Manager, 데모 데이터)는 [`infra/README.md`](infra/README.md) 를 본다.
 

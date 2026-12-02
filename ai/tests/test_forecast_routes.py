@@ -137,8 +137,9 @@ def test_missing_day_is_rejected_not_guessed(client):
 
 def test_max_daily_qty_is_forecast_and_over_max_is_rejected(client):
     body = load("forecast.request.json")
+    body["storeId"] = 999                           # 학습에 없는 매장 → 기준값(같은 요일 평균 · 최솟값 · 최댓값)
     for d in body["menus"][0]["dailySales"]:
-        d["qty"] = MAX_DAILY_QTY                    # 상한 그대로면 예측 수량도 DECIMAL(10,2) 에 들어간다
+        d["qty"] = MAX_DAILY_QTY                    # 기준값은 상한 그대로면 예측 수량도 DECIMAL(10,2) 에 들어간다
 
     response = post(client, body)
 
@@ -155,7 +156,7 @@ def test_max_daily_qty_is_forecast_and_over_max_is_rejected(client):
 
 def test_too_short_history_is_rejected(client):
     body = load("forecast.request.json")
-    body["historyFrom"] = "2026-11-22"              # 7일 (임시 예측기는 14일 필요)
+    body["historyFrom"] = "2026-11-22"              # 7일 (lgbm-v2 는 28일 필요)
     for menu in body["menus"]:
         menu["dailySales"] = [d for d in menu["dailySales"] if d["date"] >= "2026-11-22"]
     body["calendar"] = [d for d in body["calendar"] if d["date"] >= "2026-11-22"]
@@ -171,14 +172,29 @@ def test_too_short_history_is_rejected(client):
 
 def test_unreceived_days_are_not_counted_as_zero(client):
     body = load("forecast.request.json")
+    body["storeId"] = 999                           # 기준값(같은 요일 평균)으로 계산을 눈으로 확인한다
     sales = {d["date"]: d for d in body["menus"][0]["dailySales"]}
-    for monday in ("2026-11-02", "2026-11-09", "2026-11-16"):
-        sales[monday]["qty"] = None                 # 월요일 4번 중 3번 미수신 → 기록 1개뿐
+    for monday in ("2026-11-02", "2026-11-09"):
+        sales[monday]["qty"] = None                 # 월요일 4번 중 2번 미수신 → 남은 기록은 11-16 의 52, 11-23 의 50
 
     response = post(client, body)
 
     assert response.status_code == 200
-    # 0 으로 채워 평균을 깎지 않고, 기록이 부족하니 예측하지 않는다
+    monday = response.json()["menus"][0]["forecasts"][1]
+    # 미수신을 0 으로 채우면 (0 + 0 + 52 + 50) / 4 = 25.5 가 된다. 받은 날만 평균한다
+    assert (monday["targetDate"], monday["predictedQty"], monday["lowerQty"]) == ("2026-11-30", "51.00", "50.00")
+
+
+def test_weekday_with_one_record_is_insufficient_for_baseline(client):
+    body = load("forecast.request.json")
+    body["storeId"] = 999
+    sales = {d["date"]: d for d in body["menus"][0]["dailySales"]}
+    for monday in ("2026-11-02", "2026-11-09", "2026-11-16"):
+        sales[monday]["qty"] = None                 # 월요일 기록 1개 → 기준값은 같은 요일 2번 이상 필요
+
+    response = post(client, body)
+
+    assert response.status_code == 200
     assert response.json()["menus"][0] == {"menuId": 10, "status": "INSUFFICIENT_DATA", "forecasts": []}
 
 

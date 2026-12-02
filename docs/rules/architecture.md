@@ -95,7 +95,7 @@ ml/에서 학습 · 검증
   | 서로 부르는 주소 | `http://ai-api:8000` · `http://app:8080` | `http://nansogong-ai-api:8000` · `http://nansogong-api:8080` (도커 네트워크 `nansogong`) |
   | 작업 저장소 | 온프레미스 DB의 `ai` 스키마 | RDS의 `ai` 스키마 |
   | 워커 수 | 1개 | 앱 서버 수만큼 (ASG 2~4대) |
-  | 배포 | `infra/dev/update.sh` | `.github/workflows/deploy-prod.yml` → `infra/codedeploy/deploy-prod.sh` (main 최신의 서버 · AI 이미지를 짝으로, 머지당 1번) |
+  | 배포 | `infra/dev/update.sh` | `.github/workflows/deploy-prod.yml` → `infra/codedeploy/deploy-prod.sh` (main 최신 기준, 마지막 배포와 달라진 것만. 서버 · AI 이미지 짝 → 화면 순서, 머지당 승인 1번) |
 
 - 서버에는 브라우저를 두지 않는다.
 - Python API · DB · Redis 포트를 인터넷에 공개하지 않는다. 내부 요청에는 서비스 인증과 작업 범위 검증을 적용한다. 워커는 ALB를 거치지 않고 같은 서버의 Spring을 부른다.

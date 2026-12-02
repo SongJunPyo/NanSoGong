@@ -1,38 +1,47 @@
-# 🚀 prod 서버 · AI 배포 (CodeDeploy) — main 에 머지될 때마다 한 번
+# 🚀 prod 배포 (서버 · AI = CodeDeploy, 화면 = S3 + CloudFront) — main 에 머지될 때마다 한 번
 #
-#   backend.yml · ai.yml 은 main 에서 테스트 · 이미지 빌드만 한다. prod 배포는 이 워크플로 하나가 맡는다
-#   → backend · ai 를 함께 바꾼 머지도 승인 1번 · 배포 1번 (화면은 frontend.yml 이 따로 S3 에 올린다)
+#   backend.yml · ai.yml · frontend.yml 은 main 에서 테스트 · 빌드 확인만 한다. prod 배포는 이 워크플로 하나가 맡는다
+#   → 서버 · AI · 화면을 함께 바꾼 머지도 승인 1번, 순서는 항상 서버 · AI → 화면
 #
-#   1) images : main 최신 커밋의 backend · ai 폴더 지문(tree 해시)으로 이미지 태그를 정하고
-#               두 이미지가 ECR 에 생길 때까지 기다린다 (최대 30분)
-#               각 워크플로는 테스트를 통과해야 빌드한다 → 이미지가 있으면 그 코드는 테스트를 통과한 것
-#   2) deploy : 승인 → 그 이미지 쌍으로 CodeDeploy (한 대씩 교체, 실패하면 자동 롤백)
-#               승인을 기다리는 동안 main 에 새 backend · ai 코드가 들어왔으면 건너뛴다 (그 커밋의 실행이 배포한다)
+#   1) prepare : main 최신의 서버 · 화면 지문을 GitHub 배포 기록(마지막 성공)과 비교해서 바뀐 것만 배포한다
+#                서버 · AI 가 바뀌었으면 두 이미지가 ECR 에 생길 때까지 기다린다 (최대 30분. 이미지 = 그 코드의 테스트 통과)
+#                화면이 바뀌었으면 lint · build 를 여기서 한 번 하고 결과물(dist)을 넘긴다 (승인 뒤에는 올리기만)
+#   2) deploy  : 승인 → 서버 · AI CodeDeploy (한 대씩 교체, 실패하면 자동 롤백) → 화면 S3 업로드 · 캐시 비우기
+#                → 성공한 것만 GitHub 배포 기록(Environments > prod 의 deploy:servers · deploy:web)에 남긴다
+#                승인을 기다리는 동안 main 에 새 서버 · 화면 코드가 들어왔으면 건너뛴다 (그 커밋의 실행이 배포한다)
 #
 #   🔁 롤백 = 문제 커밋을 git revert 해서 main 에 머지 (README 핫픽스 흐름). 예전 실행을 Re-run 해도 main 최신이 배포된다
-#      급하면 CodeDeploy 콘솔에서 예전 성공 배포의 개정을 다시 배포하고, 바로 revert 한다 (infra/README.md)
+#      서버 · AI 가 급하면 CodeDeploy 콘솔에서 예전 성공 배포의 개정을 다시 배포하고, 바로 revert 한다 (infra/README.md)
+#   🔁 Run workflow(force) = 기록과 상관없이 서버 · 화면을 다시 배포 (비밀값을 바꾼 뒤, prod 스택을 다시 만든 뒤)
 #
 # 필요한 값 (자세한 건 infra/README.md)
 #   Variables (저장소 공통)  AWS_BUILD_ROLE_ARN   ← ECR 이미지 조회(DescribeImages)에만 쓴다
-#   Environments > prod     AWS_DEPLOY_ROLE_ARN, CODEDEPLOY_APP, CODEDEPLOY_GROUP, ARTIFACT_BUCKET (Required reviewers)
-#   값을 넣기 전에는 "건너뜀" 으로 끝난다
+#   Environments > prod     AWS_DEPLOY_ROLE_ARN, CODEDEPLOY_APP, CODEDEPLOY_GROUP, ARTIFACT_BUCKET, WEB_BUCKET, CF_DISTRIBUTION_ID (Required reviewers)
+#   값을 넣기 전에는 그 부분이 "건너뜀" 으로 끝난다
 name: deploy-prod
 
 on:
   push:
     branches: [main]
-    paths:                                     # 서버 · AI 이미지나 서버에서 도는 배포 스크립트가 바뀐 push 에서만
+    paths:                                     # 서버 · AI 이미지, 서버에서 도는 배포 스크립트, 화면이 바뀐 push 에서만
       - 'backend/**'
       - 'ai/**'
+      - 'frontend/**'
       - 'infra/codedeploy/**'
       - 'infra/ai-db/**'
       - 'infra/demo-data/**'
       - '.github/workflows/deploy-prod.yml'
-  workflow_dispatch:      # Actions 탭에서 손으로 (main 최신을 다시 배포: 비밀값을 바꾼 뒤 · 이미지를 다시 만든 뒤)
+  workflow_dispatch:                           # Actions 탭에서 손으로 (main 최신을 다시 배포)
+    inputs:
+      force:
+        description: '기록과 상관없이 서버 · 화면을 모두 다시 배포'
+        type: boolean
+        default: true
 
 permissions:
   id-token: write         # OIDC: AWS 키 없이 역할로 들어간다
   contents: read
+  deployments: write      # GitHub 배포 기록 읽기 · 쓰기 (무엇이 prod 에 깔려 있는지)
 
 # 한 번에 하나만 돈다. 기다리는 실행이 있는데 새 실행이 오면 기다리던 것은 취소된다 (새 실행도 main 최신을 배포하므로 잃는 것이 없다)
 concurrency: { group: deploy-prod, cancel-in-progress: false }
@@ -41,43 +50,116 @@ env:
   AWS_REGION: ap-northeast-2
 
 jobs:
-  images:
-    if: github.ref_name == 'main' && vars.AWS_BUILD_ROLE_ARN != ''
+  prepare:
+    if: github.ref_name == 'main'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     outputs:
+      server_needed: ${{ steps.plan.outputs.server_needed }}
+      web_needed: ${{ steps.plan.outputs.web_needed }}
+      server_fp: ${{ steps.plan.outputs.server_fp }}
+      web_fp: ${{ steps.plan.outputs.web_fp }}
       api_tag: ${{ steps.wait.outputs.api_tag }}
       ai_tag: ${{ steps.wait.outputs.ai_tag }}
     steps:
       - uses: actions/checkout@v4
         with: { ref: main }                                  # 이 실행을 만든 커밋이 아니라 main 최신
-      - uses: aws-actions/configure-aws-credentials@v4
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
+        run: bash infra/codedeploy/deploy-prod.sh plan
+
+      # 서버 · AI: 두 이미지가 ECR 에 생길 때까지 대기
+      - if: steps.plan.outputs.server_needed == 'true' && vars.AWS_BUILD_ROLE_ARN == ''
+        run: echo "저장소 변수 AWS_BUILD_ROLE_ARN 이 아직 없어서 서버 · AI 배포를 건너뜁니다"
+      - if: steps.plan.outputs.server_needed == 'true' && vars.AWS_BUILD_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_BUILD_ROLE_ARN }}     # ECR 조회만 쓴다
           aws-region: ${{ env.AWS_REGION }}
       - id: wait
+        if: steps.plan.outputs.server_needed == 'true' && vars.AWS_BUILD_ROLE_ARN != ''
         run: bash infra/codedeploy/deploy-prod.sh wait-images
 
+      # 화면: lint · build 를 한 번 하고 결과물을 deploy 잡에 넘긴다
+      - if: steps.plan.outputs.web_needed == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - if: steps.plan.outputs.web_needed == 'true'
+        working-directory: frontend
+        run: npm ci && npm run lint && npm run build
+        env:
+          VITE_API_BASE: /api       # 화면이 API 를 "지금 주소의 /api" 로 부른다 (CloudFront 가 /api/* 를 ALB 로 보낸다)
+          VITE_APP_ENV: prod
+      - if: steps.plan.outputs.web_needed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: frontend/dist
+          retention-days: 7         # 승인이 며칠 늦어져도 deploy 잡이 받을 수 있게
+
   deploy:
-    needs: images
+    needs: prepare
+    # 실제로 배포할 것이 있을 때만 승인을 요청한다 (서버 · AI 는 이미지 확인까지 끝난 경우만)
+    if: (needs.prepare.outputs.server_needed == 'true' && needs.prepare.outputs.api_tag != '') || needs.prepare.outputs.web_needed == 'true'
     runs-on: ubuntu-latest
-    environment: prod                                        # 여기서 승인을 기다린다
+    environment: prod                                        # 여기서 승인을 기다린다 (1번)
+    env:
+      SERVER: ${{ needs.prepare.outputs.server_needed == 'true' && needs.prepare.outputs.api_tag != '' && vars.CODEDEPLOY_APP != '' }}
+      WEB: ${{ needs.prepare.outputs.web_needed == 'true' && vars.WEB_BUCKET != '' }}
     steps:
-      - if: vars.CODEDEPLOY_APP == ''
-        run: echo "prod 환경 변수 CODEDEPLOY_APP 이 아직 없어서 배포를 건너뜁니다"
-      - if: vars.CODEDEPLOY_APP != ''
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with: { ref: main }                                  # 승인 뒤의 main 최신 (배포 스크립트 · appspec 도 최신)
-      - if: vars.CODEDEPLOY_APP != ''
+      - id: tip
+        env:
+          SERVER_FP: ${{ needs.prepare.outputs.server_fp }}
+          WEB_FP: ${{ needs.prepare.outputs.web_fp }}
+        run: bash infra/codedeploy/deploy-prod.sh check-tip
+      - if: steps.tip.outputs.stale == 'false' && env.SERVER != 'true' && needs.prepare.outputs.server_needed == 'true'
+        run: echo "prod 환경 변수 CODEDEPLOY_APP(또는 저장소 변수 AWS_BUILD_ROLE_ARN)이 아직 없어서 서버 · AI 배포를 건너뜁니다"
+      - if: steps.tip.outputs.stale == 'false' && env.WEB != 'true' && needs.prepare.outputs.web_needed == 'true'
+        run: echo "prod 환경 변수 WEB_BUCKET 이 아직 없어서 화면 배포를 건너뜁니다"
+      - if: steps.tip.outputs.stale == 'false' && (env.SERVER == 'true' || env.WEB == 'true')
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}    # prod 전용 역할
           aws-region: ${{ env.AWS_REGION }}
-      - if: vars.CODEDEPLOY_APP != ''
+
+      # 1) 서버 · AI 먼저 (새 API 를 부르는 화면이 서버보다 먼저 올라가지 않게)
+      - if: steps.tip.outputs.stale == 'false' && env.SERVER == 'true'
         env:
-          API_TAG: ${{ needs.images.outputs.api_tag }}
-          AI_TAG: ${{ needs.images.outputs.ai_tag }}
+          API_TAG: ${{ needs.prepare.outputs.api_tag }}
+          AI_TAG: ${{ needs.prepare.outputs.ai_tag }}
           CODEDEPLOY_APP: ${{ vars.CODEDEPLOY_APP }}
           CODEDEPLOY_GROUP: ${{ vars.CODEDEPLOY_GROUP }}
           ARTIFACT_BUCKET: ${{ vars.ARTIFACT_BUCKET }}
         run: bash infra/codedeploy/deploy-prod.sh deploy
+      - if: steps.tip.outputs.stale == 'false' && env.SERVER == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TASK: deploy:servers
+          FINGERPRINT: ${{ needs.prepare.outputs.server_fp }}
+        run: bash infra/codedeploy/deploy-prod.sh record
+
+      # 2) 화면 (서버 · AI 배포가 실패하면 여기까지 오지 않는다)
+      - if: steps.tip.outputs.stale == 'false' && env.WEB == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web-dist
+      - if: steps.tip.outputs.stale == 'false' && env.WEB == 'true'
+        env:
+          WEB_BUCKET: ${{ vars.WEB_BUCKET }}
+          CF_DISTRIBUTION_ID: ${{ vars.CF_DISTRIBUTION_ID }}
+          DIST: web-dist
+        run: bash infra/codedeploy/deploy-prod.sh web
+      - if: steps.tip.outputs.stale == 'false' && env.WEB == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TASK: deploy:web
+          FINGERPRINT: ${{ needs.prepare.outputs.web_fp }}
+        run: bash infra/codedeploy/deploy-prod.sh record

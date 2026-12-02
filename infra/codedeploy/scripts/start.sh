@@ -6,7 +6,7 @@
 #                            + SPRING_PROFILES_ACTIVE=aws,<env> · AI_SERVICE_URL
 #   /etc/nansogong/ai.env   =  AI 컨테이너가 쓰는 키만 (JWT · DB 관리자 계정 같은 다른 비밀은 넘기지 않는다)
 #                            + AI_DATABASE_URL (RDS 의 ai 스키마 전용 계정 ai_app) · SPRING_BASE_URL
-#   비밀값을 바꿨으면 배포를 다시 하면 반영된다 (Actions 에서 Re-run)
+#   비밀값을 바꿨으면 배포를 다시 하면 반영된다 (Actions 의 deploy-prod 를 Run workflow, force)
 #
 #   컨테이너 3개가 도커 네트워크 nansogong 안에서 이름으로 서로 부른다 (AI 포트는 서버 밖으로 열지 않는다)
 #     nansogong-api (8080, ALB 가 부른다) ──→ nansogong-ai-api:8000      (작업 접수 · 조회, X-Internal-Token = AI_SERVICE_TOKEN)
