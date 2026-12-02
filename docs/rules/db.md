@@ -67,8 +67,9 @@ PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추�
 - `item.pack_size` 는 구매 단위 1개가 관리 단위로 얼마인지를 담는다 (원두 1봉 = `1000` G).
 - 단가는 항상 **관리 단위 1당 가격**이다 (원두 1g당 25원). 단가 이력은 `item_cost`, 현재 단가 캐시는 `item.unit_cost` 에 둔다.
 - `integration` 칸
-  - 계약 칸: `store_id`, `provider` (`TOSS_PLACE` · `OPEN_BANKING` · `SUPPLIER`), `status`, `external_store_id`, `auth_ref`, `last_synced_at`, `last_error`
-  - 설계 칸: `external_user_ref`, `token_expires_at`, `data_scope`, `capabilities`, `connected_at`, `disconnected_at`, `sync_state`
+  - 계약 칸: `store_id`, `provider` (`TOSS_PLACE` · `OPEN_BANKING` · `SUPPLIER`), `status`, `external_store_id`, `auth_ref`, `last_synced_at`, `last_error`, `sync_state.order.completeThrough`
+  - `sync_state`는 JSON 객체다. 판매 완료일은 `{"order":{"completeThrough":"YYYY-MM-DD"}}` 모양의 한국 날짜 문자열로 저장한다 (#296). 없으면 완료일 미확인이다. 기존의 다른 종류·키는 보존한다. 조회·기록 규칙은 [판매 수집 완료일](domain.md#판매-수집-완료일)에 있다. 기존 JSONB 칸을 매핑하므로 표 구조 변경은 없다.
+  - 설계 칸: `external_user_ref`, `token_expires_at`, `data_scope`, `capabilities`, `connected_at`, `disconnected_at`, `sync_state`의 나머지 키
 - **인증값 원문(키 · 토큰 · 로그인 세션)은 DB에 넣지 않는다.** `auth_ref` 에는 저장 위치의 참조만 넣는다.
 - 재로그인 · 재인증이 필요하면 `integration.status = EXPIRED` 로 표시한다.
 
