@@ -77,7 +77,7 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 | 키 | 뜻 |
 |---|---|
 | `name` | 쿠폰 이름 (1 ~ 100자, `coupon.name`) |
-| `goal` | 이 쿠폰의 목적 (`SLOW_HOURS` · `SLOW_DAYS` · `SLOW_MENUS`, 아래 목표 표). 보통 `couponSettings.goal` 과 같다. 달라도 Spring 은 거절하지 않고 그대로 저장한다 (차순위 목적 검토 자리) |
+| `goal` | 이 쿠폰의 목적 (`SLOW_HOURS` · `SLOW_DAYS` · `SLOW_MENUS`, 아래 목표 표). 보통 `couponSettings.goal` 과 같다. 달라도 Spring 은 거절하지 않고 그대로 저장한다 (사장님 재생성 요청으로 목표가 바뀔 수 있다. AI 가 스스로 목표를 바꾸지는 않는다, #250) |
 | `menuIds` | 적용 메뉴 (1개 이상, 서로 다른 번호, 맥락 `menus` 의 번호) |
 | `discountType` · `discountValue` | `AMOUNT` 면 메뉴 1개당 할인액(원, 정수), `RATE` 면 할인율(%, 1 ~ 99) |
 | `validFrom` · `validTo` | 운영 기간 (둘 다 포함) |
