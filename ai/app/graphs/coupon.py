@@ -143,7 +143,9 @@ def _regenerate_text(context: CouponContext, request: str | None, names: dict[in
         condition = json.dumps(payload, ensure_ascii=False) if payload else "(조건 없음: 조건을 만들기 전에 사전 점검에서 보류됨)"
         evidence = base.evidence or {}
         issues = _issue_lines(evidence.get("issues") or (evidence.get("validation") or {}).get("issues") or [], names)
-    return render("coupon-regenerate", base_label=label, base_condition=condition, base_issues=issues, request=request)
+    # 요청에 """ 가 있으면 따옴표 칸이 그 자리에서 닫힌다 → 큰따옴표 하나로 바꿔 요청을 데이터 칸 안에 가둔다 (#290 리뷰)
+    quoted = request.replace('"""', '"')
+    return render("coupon-regenerate", base_label=label, base_condition=condition, base_issues=issues, request=quoted)
 
 
 def build_prompt(
@@ -176,7 +178,7 @@ def build_prompt(
         for c in context.active_coupons
     ) or "(없음)"
     feedback = ""
-    if previous is not None and validation is not None:
+    if previous is not None and validation is not None:   # 고치는 단계: 재생성 부분 뒤에 둬서 '검증 문제를 고친다'가 마지막 지시가 되게 한다
         problems = "\n".join(
             f"- {i.code}{f' ({names.get(i.menu_id, i.menu_id)})' if i.menu_id is not None else ''}: {i.message}"
             for i in validation.issues
