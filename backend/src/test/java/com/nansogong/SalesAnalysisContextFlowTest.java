@@ -328,8 +328,11 @@ class SalesAnalysisContextFlowTest {
                 Member.create("k" + UUID.randomUUID().toString().substring(0, 20), "hash", "테스트", "010-0000-0000")).getId();
     }
 
+    /**
+     * 사업자번호는 매장마다 달라야 한다 (uq_store_biz_reg_no). 이 테스트는 트랜잭션 없이 커밋해서 다른 테스트와 같은 DB 에 남으므로,
+     * 다른 테스트의 "%09d%d" · "%010d"(0 으로 시작) 와 겹치지 않게 9 로 시작하고 회원 번호로 고유하게 만든다
+     */
     private Long newStore(Long ownerId) {
-        long seq = storeRepository.count() + 1;
-        return storeRepository.save(Store.create(ownerId, "%09d%d".formatted(ownerId, seq % 10), "분석카페", "테스트", LocalDate.of(2026, 1, 1))).getId();
+        return storeRepository.save(Store.create(ownerId, "9%09d".formatted(ownerId), "분석카페", "테스트", LocalDate.of(2026, 1, 1))).getId();
     }
 }
