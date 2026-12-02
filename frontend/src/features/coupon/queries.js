@@ -34,6 +34,28 @@ function useCouponAgentScope() {
   return { ...scope, ready: Boolean(scope.memberId && scope.storeId), root: ['coupon', 'agent', scope.memberId, scope.sessionEpoch, scope.storeId] }
 }
 
+/** 쿠폰 운영 설정 (UF-07 1단계). 화면에 들어올 때마다 새로 읽는다 */
+export function useCouponSettings() {
+  const scope = useCouponAgentScope()
+  return useQuery({
+    queryKey: [...scope.root, 'settings'],
+    queryFn: ({ signal }) => couponHttp.getSettings(scope.storeId, { signal }),
+    enabled: scope.ready,
+    staleTime: 0,
+    retry: false,
+  })
+}
+
+/** 운영 설정 저장 (통째로 바꾼다). 성공하면 저장 결과를 캐시에 넣는다. 다음 AI 추천부터 쓰이므로 추천 목록은 그대로 둔다 */
+export function useSaveCouponSettings() {
+  const scope = useCouponAgentScope()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (settings) => couponHttp.saveSettings(scope.storeId, settings),
+    onSuccess: (saved) => client.setQueryData([...scope.root, 'settings'], saved),
+  })
+}
+
 /** 결정 전 쿠폰 추천 (승인 대기 · 보완 필요 · 보류). 서버 정렬 그대로 */
 export function useCouponSuggestions() {
   const scope = useCouponAgentScope()
