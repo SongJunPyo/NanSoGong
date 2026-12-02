@@ -13,6 +13,18 @@ test('일·주·월은 한국 어제까지 1·7·28일이며 연도·윤년 경�
   assert.deepEqual(menuSalesRange('month', new Date('2024-03-01T00:00:00Z')), { from: '2024-02-02', to: '2024-02-29' })
 })
 
+test('한국 자정을 지나면 같은 일·주·월 선택도 새 어제까지로 이동한다', () => {
+  const before = new Date('2026-12-01T14:59:59Z')
+  const after = new Date('2026-12-01T15:00:01Z')
+  for (const period of ['day', 'week', 'month']) {
+    const previous = menuSalesRange(period, before)
+    const next = menuSalesRange(period, after)
+    assert.equal(previous.to, '2026-11-30')
+    assert.equal(next.to, '2026-12-01')
+    assert.notEqual(next.from, previous.from)
+  }
+})
+
 test('판매 미수신은 확인 불가이고 실제 0은 0개다', () => {
   assert.equal(menuSalesQuantity(null), '확인 불가')
   assert.equal(menuSalesQuantity(undefined), '확인 불가')

@@ -30,6 +30,11 @@ function SalesMenuContent() {
   const query = useMenuAnalysis(range, 'ALL')
   const data = query.data
   const selectPeriod = (value) => { setPeriod(value); setRange(menuSalesRange(value)) }
+  const refresh = () => {
+    const next = menuSalesRange(period)
+    if (next.from !== range.from || next.to !== range.to) setRange(next)
+    else query.refetch()
+  }
 
   return <>
     <div className="grid gap-3 xl:grid-cols-[1fr_minmax(0,24rem)_1fr] xl:items-center">
@@ -38,9 +43,9 @@ function SalesMenuContent() {
     </div>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div><H2>메뉴별 판매</H2><P tone="mute" small>일·주·월은 어제까지 최근 1·7·28일이에요.</P><P tone="mute" small>분석 {formatSalesDate(range.from, true)} – {formatSalesDate(range.to, true)}</P></div>
-      <button type="button" disabled={query.isFetching} aria-busy={query.isFetching} onClick={() => query.refetch()} className="min-h-11 rounded-input border border-line px-3 text-label font-bold text-woori-deep disabled:opacity-50">{query.isFetching ? '새로고침 중…' : '새로고침'}</button>
+      <button type="button" disabled={query.isFetching} aria-busy={query.isFetching} onClick={refresh} className="min-h-11 rounded-input border border-line px-3 text-label font-bold text-woori-deep disabled:opacity-50">{query.isFetching ? '새로고침 중…' : '새로고침'}</button>
     </div>
-    {query.isError && <Card tone="warn"><p role="alert" className="text-label text-danger">{query.error.message}{data && ' · 이전 조회 결과를 표시하고 있어요.'}</p><button type="button" disabled={query.isFetching} onClick={() => query.refetch()} className="min-h-11 self-start rounded-input border border-line px-3 text-label font-bold text-woori-deep disabled:opacity-50">다시 불러오기</button></Card>}
+    {query.isError && <Card tone="warn"><p role="alert" className="text-label text-danger">{query.error.message}{data && ' · 이전 조회 결과를 표시하고 있어요.'}</p><button type="button" disabled={query.isFetching} onClick={refresh} className="min-h-11 self-start rounded-input border border-line px-3 text-label font-bold text-woori-deep disabled:opacity-50">다시 불러오기</button></Card>}
     {!data && !query.isError && <p role="status" className="py-8 text-center text-label text-ink-sub">메뉴별 판매를 불러오고 있어요…</p>}
     {data && <div aria-busy={query.isFetching} className="flex min-w-0 flex-col gap-4">
       <P tone="mute" small>비교 {formatSalesDate(data.previousFrom, true)} – {formatSalesDate(data.previousTo, true)} · 바로 앞 같은 길이의 기간과 비교해요.</P>
@@ -62,5 +67,5 @@ function SalesMenuContent() {
 }
 
 function Ranking({ rows, emptyMessage }) {
-  return rows.length ? <ol className="divide-y divide-line">{rows.map((row) => <li key={row.menuId} className="py-3"><p className="break-words text-label font-bold text-ink">{row.rank != null && `${row.rank}. `}{row.name}</p><p className="mt-1 text-label text-ink-sub">{menuSalesQuantity(row.quantity)} · {changeText(row.changeRate)}</p></li>)}</ol> : <P tone="mute" small>{emptyMessage}</P>
+  return rows.length ? <ol className="divide-y divide-line">{rows.map((row) => <li key={row.menuId} className="py-3"><p className="break-words text-label font-bold text-ink">{row.name}</p><p className="mt-1 text-label text-ink-sub">{row.rank != null && `전체 판매량 ${row.rank}위 · `}{menuSalesQuantity(row.quantity)} · {changeText(row.changeRate)}</p></li>)}</ol> : <P tone="mute" small>{emptyMessage}</P>
 }
