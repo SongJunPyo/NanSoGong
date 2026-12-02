@@ -1,0 +1,67 @@
+{
+  "workflowKey": "purchase:store:1:supplier:3:0",
+  "suggestionType": "PURCHASE",
+  "title": "쿠팡 발주 (원두 외 1개)",
+  "summary": "원두는 지정 상품이 품절이라 같은 쇼핑몰의 다른 판매자 상품으로 골랐어요",
+  "payload": {
+    "supplierId": 3,
+    "items": [
+      {
+        "itemId": 21,
+        "productRef": "P-2001",
+        "productName": "브라질 산토스 원두 1kg",
+        "optionId": "OPT-WHOLE",
+        "sellerName": "라마바 로스터리",
+        "qty": 10,
+        "unitsPerOrder": "1000",
+        "unitPrice": 24500,
+        "shippingFee": 2500,
+        "expectedArrival": "2026-12-04",
+        "checkedAt": "2026-12-02T10:00:06+09:00",
+        "alternative": { "reason": "OUT_OF_STOCK", "designatedProductRef": "P-1001" },
+        "lineAmount": "245000"
+      },
+      {
+        "itemId": 22,
+        "productRef": "P-1002",
+        "productName": "우유 1L x 10개",
+        "optionId": "OPT-DEFAULT",
+        "sellerName": "가나다 유업",
+        "qty": 9,
+        "unitsPerOrder": "10000",
+        "unitPrice": 26000,
+        "shippingFee": 0,
+        "expectedArrival": "2026-12-03",
+        "checkedAt": "2026-12-02T10:00:02+09:00",
+        "alternative": null,
+        "lineAmount": "234000"
+      }
+    ],
+    "totalAmount": "481500"
+  },
+  "evidence": {
+    "needs": [
+      { "itemId": 21, "estimatedQty": "2500", "incomingQty": "0", "targetQty": "12000", "needQty": "9500", "reasons": [] },
+      { "itemId": 22, "estimatedQty": "20000", "incomingQty": "12000", "targetQty": "116000", "needQty": "84000", "reasons": [] },
+      { "itemId": 23, "estimatedQty": null, "incomingQty": "0", "targetQty": "2000", "needQty": null, "reasons": ["NOT_INITIALIZED"] }
+    ],
+    "checks": [
+      { "itemId": 21, "productRef": "P-1001", "outcome": "OUT_OF_STOCK", "planned": true },
+      { "itemId": 22, "productRef": "P-1002", "outcome": "OK", "planned": true }
+    ],
+    "validation": {
+      "valid": true,
+      "issues": [],
+      "calculated": {
+        "items": [
+          { "itemId": 21, "lineAmount": "245000", "pricePerUnit": "24.5" },
+          { "itemId": 22, "lineAmount": "234000", "pricePerUnit": "2.6" }
+        ],
+        "shippingFeeTotal": "2500",
+        "totalAmount": "481500"
+      }
+    }
+  },
+  "generationContext": { "jobId": 51, "graphVersion": "purchase-suggest/1", "generatedAt": "2026-12-02T01:00:08+00:00" },
+  "langsmithTraceId": null
+}
