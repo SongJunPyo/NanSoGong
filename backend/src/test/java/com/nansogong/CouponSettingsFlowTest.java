@@ -72,14 +72,14 @@ class CouponSettingsFlowTest {
                 .andExpect(jsonPath("$.readjustLimit").value(2));
 
         // 같은 메뉴를 두 번 보내면 한 번만 저장한다
-        call(put(url(store)), body("REVISIT", 300000, List.of(latteId, latteId), List.of(range("12:00", "13:00")), 1))
+        call(put(url(store)), body("SLOW_MENUS", 300000, List.of(latteId, latteId), List.of(range("12:00", "13:00")), 1))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.configured").value(true))
                 .andExpect(jsonPath("$.excludedMenuIds", contains((int) latteId)));
 
         call(get(url(store))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.configured").value(true))
-                .andExpect(jsonPath("$.goal").value("REVISIT"))
+                .andExpect(jsonPath("$.goal").value("SLOW_MENUS"))
                 .andExpect(jsonPath("$.monthlyBudget").value(300000))
                 .andExpect(jsonPath("$.excludedHours[0].start").value("12:00"))
                 .andExpect(jsonPath("$.excludedHours[0].end").value("13:00"))
@@ -88,37 +88,37 @@ class CouponSettingsFlowTest {
         // DB 에는 camelCase 키 · "HH:mm" 문자열로 들어간다 (Python 맥락 · 데모 데이터와 같은 모양)
         String raw = jdbc.queryForObject("SELECT coupon_settings::text FROM store WHERE store_id = ?", String.class, store.getId());
         var saved = JSON.readTree(raw);
-        assertThat(saved.path("goal").asString()).isEqualTo("REVISIT");
+        assertThat(saved.path("goal").asString()).isEqualTo("SLOW_MENUS");
         assertThat(saved.path("excludedHours").get(0).path("start").asString()).isEqualTo("12:00");
         assertThat(saved.path("readjustLimit").asInt()).isEqualTo(1);
     }
 
     @Test void otherStoreIsForbidden() throws Exception {
         call(get(url(otherStore))).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
-        call(put(url(otherStore)), body("REVISIT", 1000, List.of(), List.of(), 2)).andExpect(status().isForbidden());
+        call(put(url(otherStore)), body("SLOW_MENUS", 1000, List.of(), List.of(), 2)).andExpect(status().isForbidden());
         assertThat(jdbc.queryForObject("SELECT coupon_settings IS NULL FROM store WHERE store_id = ?", Boolean.class, otherStore.getId())).isTrue();
     }
 
     @Test void invalidInputIsRejected() throws Exception {
         // 다른 매장 메뉴 · 옵션 메뉴 · 없는 메뉴
         for (long menuId : new long[]{otherMenuId, shotId, 999_999L}) {
-            call(put(url(store)), body("REVISIT", 1000, List.of(menuId), List.of(), 2))
+            call(put(url(store)), body("SLOW_MENUS", 1000, List.of(menuId), List.of(), 2))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("COUPON_EXCLUDED_MENU_INVALID"));
         }
         // 시간 역순 · 같은 시각
-        call(put(url(store)), body("REVISIT", 1000, List.of(), List.of(range("13:00", "12:00")), 2))
+        call(put(url(store)), body("SLOW_MENUS", 1000, List.of(), List.of(range("13:00", "12:00")), 2))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("COUPON_SETTINGS_INVALID"));
-        call(put(url(store)), body("REVISIT", 1000, List.of(), List.of(range("12:00", "12:00")), 2))
+        call(put(url(store)), body("SLOW_MENUS", 1000, List.of(), List.of(range("12:00", "12:00")), 2))
                 .andExpect(status().isBadRequest());
         // 예산 음수 · 소수 · 재조정 한도 0 · 3 · 없는 목표
-        call(put(url(store)), body("REVISIT", -1, List.of(), List.of(), 2)).andExpect(status().isBadRequest());
-        call(put(url(store)), body("REVISIT", new BigDecimal("1000.5"), List.of(), List.of(), 2)).andExpect(status().isBadRequest());
-        call(put(url(store)), body("REVISIT", 1000, List.of(), List.of(), 0)).andExpect(status().isBadRequest());
-        call(put(url(store)), body("REVISIT", 1000, List.of(), List.of(), 3)).andExpect(status().isBadRequest());
+        call(put(url(store)), body("SLOW_MENUS", -1, List.of(), List.of(), 2)).andExpect(status().isBadRequest());
+        call(put(url(store)), body("SLOW_MENUS", new BigDecimal("1000.5"), List.of(), List.of(), 2)).andExpect(status().isBadRequest());
+        call(put(url(store)), body("SLOW_MENUS", 1000, List.of(), List.of(), 0)).andExpect(status().isBadRequest());
+        call(put(url(store)), body("SLOW_MENUS", 1000, List.of(), List.of(), 3)).andExpect(status().isBadRequest());
         call(put(url(store)), body("BIG_SALE", 1000, List.of(), List.of(), 2))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("COUPON_SETTINGS_INVALID"));
         // 제외 시간대 6개
-        call(put(url(store)), body("REVISIT", 1000, List.of(), List.of(range("01:00", "02:00"), range("02:00", "03:00"),
+        call(put(url(store)), body("SLOW_MENUS", 1000, List.of(), List.of(range("01:00", "02:00"), range("02:00", "03:00"),
                 range("03:00", "04:00"), range("04:00", "05:00"), range("05:00", "06:00"), range("06:00", "07:00")), 2))
                 .andExpect(status().isBadRequest());
 

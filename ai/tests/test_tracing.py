@@ -203,7 +203,7 @@ def test_root_run_carries_tag_and_job_metadata(registry, checkpointer, recording
     assert root["name"] == "RECIPE_DRAFT"
     assert root["tags"] == ["recipe"]
     metadata = root["extra"]["metadata"]
-    assert (metadata["jobId"], metadata["workflowKey"], metadata["graphVersion"]) == (7, "MENU:7", "recipe-draft/8")
+    assert (metadata["jobId"], metadata["workflowKey"], metadata["graphVersion"]) == (7, "MENU:7", "recipe-draft/9")
 
 
 def test_nothing_sensitive_reaches_langsmith(registry, checkpointer, recording, monkeypatch):
