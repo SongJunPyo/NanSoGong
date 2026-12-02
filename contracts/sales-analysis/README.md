@@ -1,6 +1,6 @@
 # 매출 AI 원인 분석 · 운영 제안 계약 예시 (#247)
 
-Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS`, `scope: SALES`)에서 주고받는 JSON 예시입니다. Java(`SalesAnalysisContractTest`)가 이 파일로 모양을 검증합니다. Python 계약 테스트는 그래프(#43)를 만들 때 추가합니다.
+Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS`, `scope: SALES`)에서 주고받는 JSON 예시입니다. Java(`SalesAnalysisContractTest`)와 Python(`ai/tests/test_sales_analysis_contracts.py`)이 이 파일로 모양을 검증합니다. Python 은 `sales` 안쪽 묶음(`period` · `sales` · `profit` 등)의 칸을 보지 않습니다 (받은 그대로 프롬프트에 넣는다).
 칸 이름 · 모양을 바꿀 때는 이 파일을 먼저 고치고, 양쪽 테스트가 모두 통과해야 합니다. 키 · 숫자 · `null` 규칙은 [레시피 초안 계약](../recipe-draft/README.md)과 같습니다.
 
 | 파일 | API | Java 타입 |

@@ -14,6 +14,7 @@ from app.clients.spring import SpringRejected
 from app.clients.spring_http import HttpSpringClient
 from app.models.coupon import CouponCondition
 from app.models.job import JobReport, ReportStatus
+from app.models.sales_analysis import SalesAnalysisResult
 from app.models.suggestion import SuggestionSave
 from app.security import INTERNAL_TOKEN_HEADER
 from tests.fakes import GOOD_DRAFT
@@ -48,6 +49,11 @@ COUPON_CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "coupon-s
 
 def coupon_example(name: str) -> dict:
     return json.loads((COUPON_CONTRACTS / name).read_text(encoding="utf-8"))
+
+
+def sales_analysis_example(name: str) -> dict:
+    path = Path(__file__).resolve().parents[2] / "contracts" / "sales-analysis" / name
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def client_with(handler) -> tuple[HttpSpringClient, list[httpx.Request]]:
@@ -149,6 +155,29 @@ def test_coupon_condition_is_sent_as_contract_and_validation_is_read():
     assert seen[0].url.path == "/internal/ai-jobs/7/coupon-conditions/validate"
     assert json.loads(seen[0].content) == request          # 칸 이름 camelCase · 금액은 문자열("500")
     assert validation.valid is False and validation.issues[0].code == "LOW_MARGIN"
+
+
+def test_sales_analysis_context_is_read_from_its_own_path():
+    # 매출 AI 분석 맥락 (계약 예시 모양은 test_sales_analysis_contracts.py)
+    client, seen = client_with(answer(body=sales_analysis_example("context.response.json")))
+
+    context = client.get_sales_analysis_context(7)
+
+    assert seen[0].method == "GET"
+    assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/sales-analysis-context"
+    assert context.sales.missing == ["EXPENSE_UNCONFIRMED", "COMPARE_EXPENSE_UNCONFIRMED"]
+    assert context.pending_suggestions[0].suggestion_id == 123
+
+
+def test_analysis_result_is_sent_as_contract():
+    request = sales_analysis_example("result.request.json")
+    client, seen = client_with(answer(body=request))        # Spring 은 저장한 결과를 그대로 돌려준다
+
+    client.save_analysis_result(7, SalesAnalysisResult.model_validate(request))
+
+    assert seen[0].method == "POST"
+    assert seen[0].url.path == "/internal/ai-jobs/7/analysis-result"
+    assert json.loads(seen[0].content) == request          # from · comparePeriod · suggestionId null 까지 예시 그대로
 
 
 def test_report_body():
