@@ -13,16 +13,16 @@
 #
 #   지문 (같으면 다시 배포하지 않는다)
 #     서버 = backend · ai · infra/codedeploy · infra/ai-db · infra/demo-data 폴더 내용 → 이미지와 서버에서 도는 배포 스크립트
-#     화면 = frontend 폴더 내용. 🚨 빌드 환경변수(deploy-prod.yml 의 VITE_*)만 바꿨을 때는 Run workflow(force)로 다시 배포한다
+#     화면 = frontend 폴더 + deploy-prod.yml 내용 (빌드 환경변수 VITE_* 가 이 워크플로 안에 있다 → 그것만 바꿔도 다시 배포된다)
 #   서버 · AI 이미지는 항상 같은 커밋의 짝으로 배포한다 (Spring ↔ Python 내부 API 계약이 맞게)
 #   묶음 = appspec · scripts + image.env(서버 · AI 이미지 주소) + demo-data + ai-db(AI 작업 저장소 준비)
 set -euo pipefail
 MODE=${1:?"사용법: $0 plan|wait-images|check-tip|deploy|web|record"}
 cd "$(dirname "$0")/../.."
 
-tag_of()    { echo "tree-$(git rev-parse "HEAD:$1" | cut -c1-12)"; }   # backend.yml · ai.yml · frontend.yml 의 build 와 같은 규칙
+tag_of()    { echo "tree-$(git rev-parse "HEAD:$1" | cut -c1-12)"; }   # 이미지 태그. backend.yml · ai.yml 의 build 와 같은 규칙
 server_fp() { git rev-parse HEAD:backend HEAD:ai HEAD:infra/codedeploy HEAD:infra/ai-db HEAD:infra/demo-data | sha1sum | cut -c1-12; }
-web_fp()    { tag_of frontend; }
+web_fp()    { echo "web-$(git rev-parse HEAD:frontend HEAD:.github/workflows/deploy-prod.yml | sha1sum | cut -c1-12)"; }
 
 # GitHub 배포 기록에서 그 작업(task)의 마지막 "성공" 지문. 없거나 못 읽으면 빈 값 (→ 배포한다)
 #   최신 상태가 아니라 "성공한 적이 있는지"로 본다: GitHub 는 같은 환경에 새 배포가 성공하면 예전 기록에 inactive 상태를 덧붙인다

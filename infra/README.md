@@ -333,7 +333,8 @@ prod 서버는 private 서브넷에 있고 SSH(22)를 열지 않는다. 내 PC �
   - GitHub 배포 기록(Environments > prod 의 `deploy:servers` · `deploy:web`, 마지막 성공)의 지문과 비교해서 바뀐 쪽만 배포한다. 화면만 바꾼 머지는 CodeDeploy 없이 화면만 올린다
   - 서버 · AI 는 이미지 짝(`backend` · `ai` 폴더 지문)이 ECR 에 생길 때까지 최대 30분 기다린 뒤 승인을 받는다. 화면은 승인 전에 lint · build 를 해 두고 승인 뒤 올리기만 한다
   - 승인을 기다리는 동안 main 에 새 서버 · 화면 코드가 들어오면 그 실행은 건너뛰고 새 실행이 배포한다
-  - Run workflow(force) 는 기록과 상관없이 모두 다시 배포한다 (비밀값을 바꾼 뒤, 화면 빌드 환경변수 `VITE_*` 를 바꾼 뒤)
+  - 화면 지문에는 `deploy-prod.yml` 도 들어간다 (빌드 환경변수 `VITE_*` 가 그 안에 있다). 그것만 바꿔도 화면이 다시 배포된다
+  - Run workflow(force) 는 기록과 상관없이 모두 다시 배포한다 (비밀값을 바꾼 뒤, prod 스택을 다시 만든 뒤)
   - 🚨 CodeDeploy 콘솔로 급히 되돌린 것은 GitHub 배포 기록에 남지 않는다. 그 뒤 화면만 바꾼 머지는 서버를 다시 배포하지 않으므로, 콘솔 롤백 뒤에는 반드시 revert 를 머지한다
   - 30분 안에 이미지가 생기지 않으면: main 의 `backend` · `ai` 워크플로 실패(테스트 · 빌드)를 확인한다. 워크플로가 돌지 않았다면(ECR 정리 규칙으로 오래된 이미지가 지워진 경우) 그 워크플로를 main 으로 Run workflow 한 뒤 `deploy-prod` 를 다시 실행한다
 - 🔁 prod 롤백: 문제 커밋을 `git revert` 해서 main 에 머지한다 (서버 · AI · 화면 모두, README 핫픽스 흐름). 예전 실행을 Re-run 해도 main 최신이 배포되므로 롤백이 아니다

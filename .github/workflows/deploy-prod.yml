@@ -12,7 +12,7 @@
 #
 #   🔁 롤백 = 문제 커밋을 git revert 해서 main 에 머지 (README 핫픽스 흐름). 예전 실행을 Re-run 해도 main 최신이 배포된다
 #      서버 · AI 가 급하면 CodeDeploy 콘솔에서 예전 성공 배포의 개정을 다시 배포하고, 바로 revert 한다 (infra/README.md)
-#   🔁 Run workflow(force) = 기록과 상관없이 서버 · 화면을 다시 배포 (비밀값을 바꾼 뒤, 화면 빌드 환경변수를 바꾼 뒤 등)
+#   🔁 Run workflow(force) = 기록과 상관없이 서버 · 화면을 다시 배포 (비밀값을 바꾼 뒤, prod 스택을 다시 만든 뒤)
 #
 # 필요한 값 (자세한 건 infra/README.md)
 #   Variables (저장소 공통)  AWS_BUILD_ROLE_ARN   ← ECR 이미지 조회(DescribeImages)에만 쓴다
@@ -100,7 +100,7 @@ jobs:
         with:
           name: web-dist
           path: frontend/dist
-          retention-days: 1
+          retention-days: 7         # 승인이 며칠 늦어져도 deploy 잡이 받을 수 있게
 
   deploy:
     needs: prepare
