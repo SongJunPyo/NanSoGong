@@ -55,6 +55,8 @@
 | 매출 | `SalesAnalysisContextService.context(memberId, storeId, from, to, compareFrom, compareTo)` · `dataAsOf(storeId, from, to, compareFrom, compareTo)` | 매출 AI 원인 분석 · 운영 제안 맥락 `SalesAnalysisContextResponse` (#247). 에이전트가 작업 행의 매장 · 요청자 · 기간으로 부른다. `context` 는 매장 권한 · 기간 검사(`getSummary` 와 같은 규칙) 후 두 기간의 매출(`getSummary` DAY) · 요일별 하루 평균(`sumByWeekday`) · 원가 · 비용 · 예상 이익(`SalesProfitService.getProfit`, 비용 건별 내역 · 메모 제외)과 증감(매출 집계 8 규칙, 요일별은 반올림한 평균끼리, 원가율 · 이익률은 %p 차이, 비교 쪽 예상 이익이 음수면 증감률 `null`)을 한 트랜잭션(`REPEATABLE_READ`)에서 준다. 부족한 자료 `missing`: `SALES_NOT_RECEIVED` · `MATERIAL_COST_UNCONFIRMED` · `EXPENSE_UNCONFIRMED` 와 비교 기간의 `COMPARE_…` (받지 못한 날짜는 `period.notReceivedDates`). `dataAsOf` 는 맥락 숫자를 바꿀 수 있는 자료가 마지막으로 바뀐 시각(한국 offset)이다: 두 기간 판매 주문 · 줄 `updated_at`, 매장 비용 `updated_at`(기간 무관), 비용 확인 시각, 기간 끝까지 받지 못했으면 POS 마지막 동기화 시각. 자료가 하나도 없으면 `context` 는 읽은 시각, `dataAsOf` 메서드는 `null`(오래되지 않음으로 본다). 늘어난 취소의 재고 환원 · 비용 확인 되돌리기는 반영하지 못한다. `dataAsOf` 의 매장 권한 · 기간 검사는 부르는 쪽이 한다 |
 | 연동 | `IntegrationService.checkPosIntegration(storeId, integrationId)` | 이 매장의 POS 연동(`TOSS_PLACE`)이 아니면(없음 · 다른 매장 · 다른 종류) 400. `status` 는 보지 않는다 (연결 해제 후 데이터 보존 범위 미정) |
 | 연동 | `IntegrationService.getConnections(storeId, IntegrationProvider)` | 매장의 그 종류 연동들의 연결 상태 `List<IntegrationConnectionResponse>` (번호 · 종류 · 상태 · 마지막 동기화 시각, 번호 순). 없으면 빈 목록. 매장 권한은 부르는 쪽이 확인한다 |
+| 연동 | `IntegrationService.salesCompleteThrough(storeId)` | 매장 판매 수집 완료일 → `Optional<LocalDate>` (한국 날짜, #296). 해제하지 않은 모든 POS의 완료일 중 가장 이른 날이다. 대상 없음 · 하나라도 미확인이면 empty. 매장 권한은 부르는 쪽이 확인한다 ([판매 수집 완료일](#판매-수집-완료일)) |
+| 연동 | `IntegrationService.recordSalesCompleteThrough(storeId, integrationId, completeThrough)` | 모든 판매 페이지의 수신·저장 커밋을 확인한 수집기가 완료일을 기록한다 (#296). 같은 매장 POS만, 한국 날짜 어제까지. 연동 행을 잠그는 별도 트랜잭션으로 기록하며 같은 날·오래된 완료일은 건너뛴다. 다른 수집 상태와 마지막 동기화 시각은 바꾸지 않는다 ([판매 수집 완료일](#판매-수집-완료일)) |
 | 메뉴 | `MenuService.resolve(storeId, integrationId, posMenuCode, List<String> optionCodes)` | 그 POS 연동의 연결로 코드 → `menuId` 와 옵션별 `menuId` (못 찾으면 null) |
 | 메뉴 | `MenuService.resolveBaseMenus(storeId, integrationId, Collection<String> posMenuCodes)` | 지금 **기본 메뉴 연결**로 POS 메뉴 코드 여러 개 → `Map<posMenuCode, menuId>` (쿼리 한 번, #99 수요예측 입력). 기본 메뉴 연결 = 옵션 코드 `""` · `MAPPED` · 연결된 메뉴가 이 매장의 기본 메뉴. 연결 안 됨 · 제외 · 옵션 연결 · 없는 코드는 빠진다 (옵션까지 세면 두 번 센다). 판매 중지 메뉴도 넣는다. 기간 집계는 판매에 저장된 `menu_id` 가 아니라 이 메서드로 지금 연결 기준으로 센다 ([매출 집계](#매출-집계) 와 같은 기준). 연동 확인은 부르는 쪽 (`checkPosIntegration`) |
 | 메뉴 | `MenuService.forecastMenus(storeId)` | 수요예측 대상 기본 메뉴 `List<MenuForecastTarget>` (메뉴 번호 · 분류, 번호 순, #267 수요예측 스케줄러용). 옵션 · 삭제 · 판매 중지(`INACTIVE`) 는 빼고 품절(`SOLD_OUT`) 은 넣는다 — `RecipeService.baseUsageByMenu` 와 같은 범위다 (둘 다 `MenuRepository.findOperatingBaseMenus`, #274. 레시피 유무는 보지 않음). 분류를 넣지 않은 메뉴는 `null`. 메뉴가 없으면 빈 목록. 매장 권한은 부르는 쪽이 확인한다 |
@@ -478,6 +480,17 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
 8. 앱 메뉴에 연결되지 않은 POS 코드는 `unlinked` 로 따로 준다 (기준 기간 판매량 · 매출 · 마지막 POS 이름). 기본 메뉴 행이 `EXCLUDED` 면 제외, 그 밖은 미연결이다. 순위 · 합계 · 인기 · 부진에는 넣지 않고, 카테고리 · 상위 분류로 거르면 빈 목록이다.
 9. 오류는 `{ code, message }` 다. 시작일이 종료일보다 늦으면 `400 INVALID_PERIOD`, 366일을 넘으면 `400 PERIOD_TOO_LONG`, `from` · `to` 없음 · 형식 오류는 `400 INVALID_REQUEST`, 남의 매장은 `403 FORBIDDEN` 이다 (`MenuAnalysisExceptionHandler`).
 10. 아직 하지 않은 것: 출시 직후 메뉴 제외(대신 7의 `NO_PREVIOUS_SALES`). 날씨별 판매는 하지 않는다 ([현재 범위 밖](#현재-범위-밖)).
+
+## 판매 수집 완료일
+
+수요 예측이 덜 받은 판매를 0으로 보지 않도록 연동 도메인이 제공하는 서버 내부 계약이다 (#296).
+
+1. `integration.sync_state.order.completeThrough`는 해당 연동에서 판매를 빠짐없이 받은 마지막 한국 날짜다. 판매가 없던 날도 확인한 연속된 수집 범위에 포함한다. 날짜 모양은 [DB 계약](db.md#품목--연동)을 따른다.
+2. 매장 완료일은 해제하지 않은 모든 POS(`TOSS_PLACE`, 상태 `CONNECTED` · `ERROR` · `EXPIRED`)의 완료일 중 가장 이른 날이다. `DISCONNECTED` · 금융 · 공급처 연동은 제외한다. 대상이 없거나 하나라도 완료일이 없거나 잘못됐거나 오늘·미래 날짜면 `Optional.empty()`다. `last_synced_at`이나 판매 건수로 추정하지 않는다.
+3. 기록 메서드는 수집기가 해당 날까지 모든 페이지를 받고 모든 판매 저장이 커밋된 뒤에만 부른다. 일부 페이지만 받았거나 저장이 실패했으면 완료일을 갱신하지 않는다. 일반 판매 저장 호출만으로 수집 완료를 알 수 없다.
+4. 기록은 `REQUIRES_NEW` 트랜잭션에서 연동 행을 잠그고 최신 값을 읽어 처리한다. 호출하는 쪽은 판매 저장을 먼저 커밋하고 연동 행 잠금을 잡지 않는다. 확인된 완료일은 역행하지 않으며 같은 날짜·오래된 날짜로 다시 불러도 변경하지 않는다. 기존 값이 잘못됐거나 오늘·미래면 확인된 과거 완료일로 교체할 수 있다.
+5. 다른 매장·없는 연동·POS가 아닌 연동은 `400 INTEGRATION_INVALID_POS`, 완료일이 null·오늘·미래면 `400 INTEGRATION_INVALID_COMPLETE_THROUGH`다. 매장 소유권은 호출하는 쪽이 확인한다. 해제 후 늦게 끝난 수집의 완료 기록도 받지만 매장 완료일 집계에서는 제외한다.
+6. 기존 `sync_state`의 다른 수집 종류와 `order`의 다른 키를 보존한다. `last_synced_at`과 연동 상태는 바꾸지 않는다. 실제 POS 판매 수집기와 수요 예측 입력의 호출 연결은 별도이며, 현재 이 기록 메서드를 자동으로 부르는 수집기는 없다.
 
 ## POS 메뉴 연결
 

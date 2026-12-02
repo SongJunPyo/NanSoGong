@@ -12,13 +12,21 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.UpdateTimestamp;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
 
 /**
  * POS · 공급처 · 금융 연동 (integration 표). 인증값 원문은 DB 에 넣지 않고 auth_ref(참조 이름)만 둔다.
- * JSONB 칸(data_scope, capabilities, sync_state)은 쓰는 기능을 만들 때 추가한다. sync_state 는 DB 기본값 '{}' 이 채운다.
+ * sync_state.order.completeThrough 는 판매를 빠짐없이 받은 마지막 한국 날짜다 (#296).
+ * 다른 수집 종류와 order 안의 나머지 상태는 보존한다. data_scope · capabilities 는 아직 매핑하지 않는다.
  */
 @Entity
 @Table(name = "integration")
@@ -60,6 +68,10 @@ public class Integration {
 
     private Instant lastSyncedAt;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(nullable = false, columnDefinition = "jsonb")
+    private Map<String, Object> syncState = new HashMap<>();
+
     @Column(columnDefinition = "text")
     private String lastError;
 
@@ -70,6 +82,31 @@ public class Integration {
     @UpdateTimestamp
     @Column(nullable = false)
     private Instant updatedAt;
+
+    /** 완료일이 없거나 날짜 모양이 잘못됐으면 모르는 것으로 본다. 동기화 시각으로 추정하지 않는다 */
+    public Optional<LocalDate> salesCompleteThrough() {
+        if (syncState == null || !(syncState.get("order") instanceof Map<?, ?> order)
+                || !(order.get("completeThrough") instanceof String date)) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(LocalDate.parse(date));
+        } catch (DateTimeParseException e) {
+            return Optional.empty();
+        }
+    }
+
+    /** 연동 서비스가 완료일을 검증하고 행을 잠근 뒤 부른다. 다른 수집 상태 · order의 다른 키는 그대로 둔다 */
+    public void recordSalesCompleteThrough(LocalDate completeThrough) {
+        Map<String, Object> next = syncState == null ? new HashMap<>() : new HashMap<>(syncState);
+        Map<String, Object> order = new HashMap<>();
+        if (next.get("order") instanceof Map<?, ?> previous) {
+            previous.forEach((key, value) -> order.put((String) key, value));
+        }
+        order.put("completeThrough", completeThrough.toString());
+        next.put("order", order);
+        syncState = next;
+    }
 
     /** 연동 등록 (POS 연결 등) */
     public static Integration connect(Long storeId, IntegrationProvider provider, String externalStoreId, String authRef) {
