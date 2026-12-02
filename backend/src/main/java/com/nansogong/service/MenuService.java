@@ -2,6 +2,7 @@ package com.nansogong.service;
 
 import com.nansogong.dto.MenuCategoryRequest;
 import com.nansogong.dto.MenuCategoryResponse;
+import com.nansogong.dto.MenuForecastTarget;
 import com.nansogong.dto.MenuOptionRequest;
 import com.nansogong.dto.MenuOptionResponse;
 import com.nansogong.dto.MenuPosCandidate;
@@ -285,6 +286,22 @@ public class MenuService {
         return posMenuMappingRepository.findMappedBaseMenus(storeId, integrationId, codes).stream()
                 .collect(Collectors.toMap(PosMenuMappingRepository.BaseMenuCode::getPosMenuCode,
                         PosMenuMappingRepository.BaseMenuCode::getMenuId));
+    }
+
+    /**
+     * 수요예측 스케줄러(#267, `AgentForecastInputService.build`)가 부른다: 예측할 기본 메뉴와 분류(모델 피처).
+     * 옵션 · 삭제된 메뉴 · 판매 중지(INACTIVE)는 빼고 품절(SOLD_OUT)은 넣는다. 레시피 유무는 보지 않는다
+     * — 재고 운영 기준이 이 예측에 메뉴별 사용량을 곱하므로 {@code RecipeService.baseUsageByMenu} 와 범위를 맞춘다.
+     * 서버 안 스케줄러가 부르는 함수라 checkOwner 를 하지 않는다 (매장 권한은 부르는 쪽이 확인한다).
+     *
+     * @return 메뉴 번호 순. 분류를 넣지 않은 메뉴는 category 가 null 이고, 대상 메뉴가 없으면 빈 목록
+     */
+    @Transactional(readOnly = true)
+    public List<MenuForecastTarget> forecastMenus(Long storeId) {
+        return menuRepository.findByStoreIdAndMenuTypeOrderByIdAsc(storeId, MenuType.MENU).stream()
+                .filter(menu -> menu.getSaleStatus() != MenuSaleStatus.INACTIVE && !menu.isDeleted())
+                .map(menu -> new MenuForecastTarget(menu.getId(), menu.getCategory()))
+                .toList();
     }
 
     /**
