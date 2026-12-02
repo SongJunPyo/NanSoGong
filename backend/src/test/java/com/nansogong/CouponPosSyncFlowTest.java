@@ -84,6 +84,7 @@ class CouponPosSyncFlowTest {
     @Autowired ItemCostRepository costs;
     @Autowired RecipeItemRepository recipes;
     @Autowired CouponPosSyncService syncService;
+    @Autowired com.nansogong.service.ApprovalService approvalService;
     @Autowired JdbcTemplate jdbc;
 
     MockMvc mvc;
@@ -271,19 +272,32 @@ class CouponPosSyncFlowTest {
     }
 
     @Test
-    void 다른_회차가_이미_정리한_실행은_결과를_덮지_않는다() throws Exception {
+    void 이미_끝난_실행에는_결과를_반영하지_않는다() throws Exception {
+        // 서버가 여러 대이거나 회차가 늦게 끝나도 잠근 뒤 지금 상태를 보고 건너뛴다 (#294 리뷰): 결과 반영 메서드를 직접 부른다
         Coupon c = approvedCoupon(today(), today().plusDays(7));
-        POS.mode.set(FakePosCoupons.Mode.DOWN);
-        Instant t = Instant.now();
-        syncService.runOnce(t);                                              // CHECKING
-        jdbc.update("UPDATE execution SET exec_status = 'SUCCEEDED', external_ref = 'C-OTHER' WHERE idempotency_key = ?", c.key);
-        jdbc.update("UPDATE coupon SET pos_sync_status = 'SYNCED', pos_coupon_code = 'C-OTHER' WHERE coupon_id = ?", c.couponId);
+        long id = jdbc.queryForObject("SELECT execution_id FROM execution WHERE idempotency_key = ?", Long.class, c.key);
+        jdbc.update("UPDATE execution SET exec_status = 'SUCCEEDED', external_ref = 'C-DONE', resolved_at = now() WHERE execution_id = ?", id);
+        Instant now = Instant.now();
 
-        syncService.runOnce(t.plus(Duration.ofMinutes(2)));
-
-        owner(get(syncUrl(c))).andExpect(jsonPath("$.posSyncStatus").value("SYNCED")).andExpect(jsonPath("$.posCouponCode").value("C-OTHER"));
+        assertThat(approvalService.failExecution(id, "늦게 온 실패", now, true)).isFalse();
+        assertThat(approvalService.markExecutionChecking(id, "늦게 온 결과 모름")).isFalse();
+        assertThat(approvalService.succeedExecution(id, "C-LATE", now)).isFalse();
+        assertThat(approvalService.recordExecutionCheck(id, now, "늦게 온 조회")).isFalse();
+        assertThat(approvalService.recordScopeCheck(id, Map.of("valid", false))).isFalse();
         assertThat(exec(c, "exec_status")).isEqualTo("SUCCEEDED");
-        assertThat(POS.gets.get()).isZero();
+        assertThat(exec(c, "external_ref")).isEqualTo("C-DONE");
+        assertThat(exec(c, "error_msg")).isNull();
+
+        // 실패로 끝난 실행도 마찬가지: 늦게 온 성공이 덮지 않는다 (재시도로 PENDING 이 된 뒤에만 다시 보낸다)
+        jdbc.update("UPDATE execution SET exec_status = 'FAILED', external_ref = NULL WHERE execution_id = ?", id);
+        assertThat(approvalService.succeedExecution(id, "C-LATE", now)).isFalse();
+        assertThat(exec(c, "exec_status")).isEqualTo("FAILED");
+
+        // 진행 중(CHECKING)이면 반영한다
+        jdbc.update("UPDATE execution SET exec_status = 'CHECKING' WHERE execution_id = ?", id);
+        assertThat(approvalService.succeedExecution(id, "C-OK", now)).isTrue();
+        assertThat(exec(c, "exec_status")).isEqualTo("SUCCEEDED");
+        assertThat(exec(c, "external_ref")).isEqualTo("C-OK");
     }
 
     @Test
