@@ -12,6 +12,7 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.UpdateTimestamp;
 import org.hibernate.type.SqlTypes;
@@ -27,9 +28,11 @@ import java.util.Optional;
  * POS · 공급처 · 금융 연동 (integration 표). 인증값 원문은 DB 에 넣지 않고 auth_ref(참조 이름)만 둔다.
  * sync_state.order.completeThrough 는 판매를 빠짐없이 받은 마지막 한국 날짜다 (#296).
  * 다른 수집 종류와 order 안의 나머지 상태는 보존한다. data_scope · capabilities 는 아직 매핑하지 않는다.
+ * DynamicUpdate: 다른 칸을 수정할 때 그사이 커밋된 sync_state를 읽어 둔 옛 값으로 덮어쓰지 않는다.
  */
 @Entity
 @Table(name = "integration")
+@DynamicUpdate
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Integration {

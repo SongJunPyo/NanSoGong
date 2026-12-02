@@ -20,6 +20,7 @@ import java.util.Optional;
 
 /**
  * 연동 (POS · 공급처 · 금융). POS 확인 · 연결 상태 조회 · 판매 수집 완료일 조회와 기록을 제공한다.
+ * TODO: checkPosIntegration의 기존 ResponseStatusException을 업무 예외로 옮긴다 (기존 오류 응답 계약 확인 후).
  */
 @Service
 @RequiredArgsConstructor
@@ -62,6 +63,7 @@ public class IntegrationService {
      * 같은 날짜 · 더 오래된 날짜는 건너뛴다. 매장 권한은 부르는 쪽이 확인한다.
      * 별도 트랜잭션에서 최신 연동 행을 잠근다. 호출 전 읽었던 엔티티나 늦게 끝난 수집으로 완료일이 역행하지 않게 한다.
      * 호출 전 판매 저장을 커밋해야 하며, 호출하는 쪽에서 연동 행 잠금을 잡지 않는다.
+     * 잠금 획득 시도마다 최대 3초 기다린다. 시간 초과면 기록을 롤백하고 잠금 예외를 호출자에게 전달한다.
      * 실제 POS 판매 수집기는 아직 없어 자동 호출되지 않는다.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -70,6 +72,7 @@ public class IntegrationService {
         if (completeThrough == null || !completeThrough.isBefore(today)) {
             throw new IntegrationSalesSyncException("INTEGRATION_INVALID_COMPLETE_THROUGH", "판매 수집 완료일은 한국 날짜로 어제까지 지정할 수 있습니다");
         }
+        integrationRepository.useSalesCompletionLockTimeout();
         Integration integration = integrationRepository.findByIdAndStoreIdForUpdate(integrationId, storeId)
                 .orElseThrow(() -> new IntegrationSalesSyncException("INTEGRATION_INVALID_POS", "이 매장의 POS 연동이 아닙니다"));
         if (integration.getProvider() != IntegrationProvider.TOSS_PLACE) {

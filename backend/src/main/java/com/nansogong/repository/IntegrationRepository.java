@@ -19,6 +19,10 @@ public interface IntegrationRepository extends JpaRepository<Integration, Long> 
     /** 이 매장의 연동 하나 (다른 매장 연동이면 비어 있음) */
     Optional<Integration> findByIdAndStoreId(Long integrationId, Long storeId);
 
+    /** 완료일 기록 트랜잭션에만 잠금 대기 3초를 적용한다. 커밋·롤백 뒤에는 커넥션에 남지 않는다 */
+    @Query(value = "select set_config('lock_timeout', '3s', true)", nativeQuery = true)
+    String useSalesCompletionLockTimeout();
+
     /** 수집 완료일을 기록할 연동. 늦게 끝난 수집이 앞선 완료일을 덮지 않도록 같은 행의 기록을 직렬화한다 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select i from Integration i where i.id = :integrationId and i.storeId = :storeId")

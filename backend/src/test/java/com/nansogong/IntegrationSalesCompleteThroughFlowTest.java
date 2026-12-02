@@ -18,8 +18,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -27,6 +29,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -94,6 +97,53 @@ class IntegrationSalesCompleteThroughFlowTest {
 
         assertThat(service.salesCompleteThrough(storeId)).contains(yesterday);
         assertThat(integrations.findById(posId).orElseThrow().getUpdatedAt()).isEqualTo(changedAt);
+    }
+
+    @Test
+    void 먼저_읽은_연동의_다른_칸을_저장해도_새로_커밋된_완료일을_덮어쓰지_않는다() {
+        service.recordSalesCompleteThrough(storeId, posId, yesterday.minusDays(2));
+        Instant syncedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
+
+        new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+            Integration stale = integrations.findById(posId).orElseThrow();
+            service.recordSalesCompleteThrough(storeId, posId, yesterday);   // 안쪽 트랜잭션은 새 완료일을 커밋한다
+            // 수집기가 먼저 읽어 둔 엔티티의 동기화 시각을 바꾸는 상황을 재현한다
+            ReflectionTestUtils.setField(stale, "lastSyncedAt", syncedAt);
+        });
+
+        assertThat(service.salesCompleteThrough(storeId)).contains(yesterday);
+        assertThat(integrations.findById(posId).orElseThrow().getLastSyncedAt()).isEqualTo(syncedAt);
+    }
+
+    @Test
+    void 연동_행이_잠겨_있으면_대기를_끝내고_완료일을_유지하며_잠금_해제_후_재시도할_수_있다() throws Exception {
+        service.recordSalesCompleteThrough(storeId, posId, yesterday.minusDays(2));
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        var worker = Executors.newSingleThreadExecutor();
+        try {
+            var holder = worker.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+                // 수집기가 동기화 시각을 고쳤지만 아직 커밋하지 않은 행 잠금을 재현한다
+                jdbc.update("UPDATE integration SET last_synced_at = now() WHERE integration_id = ?", posId);
+                locked.countDown();
+                await(release);   // 대기 제한이 빠져도 10초 뒤 풀려 테스트가 무한히 멈추지 않게 한다
+            }));
+            try {
+                await(locked);
+                assertThatThrownBy(() -> service.recordSalesCompleteThrough(storeId, posId, yesterday))
+                        .isInstanceOf(PessimisticLockingFailureException.class);
+                assertThat(service.salesCompleteThrough(storeId)).contains(yesterday.minusDays(2));
+            } finally {
+                release.countDown();
+                holder.get(10, TimeUnit.SECONDS);
+            }
+        } finally {
+            release.countDown();
+            worker.shutdownNow();
+        }
+
+        service.recordSalesCompleteThrough(storeId, posId, yesterday);
+        assertThat(service.salesCompleteThrough(storeId)).contains(yesterday);
     }
 
     @ParameterizedTest
