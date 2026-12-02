@@ -38,6 +38,15 @@ export function createCouponApi(request) {
     },
     getSuggestion: (storeId, suggestionId, { signal } = {}) =>
       request(`${store(storeId)}/agent/suggestions/${id(suggestionId, '조회할 추천을 선택해 주세요.')}`, { signal }),
+    /**
+     * 조건 직접 수정 (#194): 고친 조건 전체 + 수정 이유(선택, 500자). 통과하면 새 버전(201), 검증 실패는 422 (err.details.validation)
+     */
+    editSuggestion: (storeId, suggestionId, { condition, changeReason = null }) => {
+      const text = changeReason?.trim() ? changeReason.trim() : null
+      if (text && text.length > 500) throw new Error('수정 이유는 500자까지 적을 수 있어요.')
+      return request(`${store(storeId)}/coupons/suggestions/${id(suggestionId, '고칠 추천을 선택해 주세요.')}/edits`,
+        { method: 'POST', body: JSON.stringify({ condition, changeReason: text }) })
+    },
     /** decision: APPROVED · ON_HOLD · REJECTED. reason 은 선택 (500자) */
     decide: (storeId, suggestionId, { decision, reason = null }) => {
       if (!['APPROVED', 'ON_HOLD', 'REJECTED'].includes(decision)) throw new Error('결정을 다시 선택해 주세요.')

@@ -102,6 +102,19 @@ export function useCouponSuggest() {
 }
 
 /**
+ * 조건 직접 수정 (POST …/coupons/suggestions/{id}/edits, #194). 통과하면 새 버전(OWNER_EDITED)을 돌려준다.
+ * 검증 실패(422)는 저장되지 않으므로 다시 읽지 않는다. 그 밖에는 추천 목록 · 고친 추천을 다시 읽는다.
+ */
+export function useCouponEdit(suggestionId) {
+  const scope = useCouponAgentScope()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ condition, changeReason }) => couponHttp.editSuggestion(scope.storeId, suggestionId, { condition, changeReason }),
+    onSettled: (_data, error) => error?.status === 422 ? undefined : client.invalidateQueries({ queryKey: scope.root }),
+  })
+}
+
+/**
  * 승인 · 보류 · 반려 (POST …/coupons/suggestions/{id}/decisions). 같은 결정을 다시 보내면 서버가 처음 결과를 돌려준다.
  * 성공하면 이 추천 · 추천 목록 · 쿠폰 조회(승인하면 쿠폰이 생긴다)를 다시 읽는다. 다른 매장 · 로그인으로 바뀐 뒤의 응답은 캐시에 넣지 않는다.
  */
