@@ -77,7 +77,8 @@ Python 흐름은 아직 없다 (Spring 쪽만 있다). 그동안은 Python 이 �
 | 검증 · 수정 | Spring 검증에 실패하면 실패 문장과 계산 값(메뉴별 할인액 · 최대 할인 부담 · 남는 예산)을 주고 다시 만든다. 수정 한도는 `min(readjustLimit, 2)`. 실패가 고칠 수 없는 코드(`NO_COUPON_SETTINGS`)뿐이면 수정 없이 보류한다 |
 | 형식 오류 | 첫 생성에서 나면 저장 없이 `FAILED`(`GENERATION_FAILED`). 수정 중에 나면 직전 조건으로 보류(`NEEDS_FIX`) 저장 |
 | 결과 | `suggestion`(`COUPON`). 검증 통과는 `PENDING`(제목 = 쿠폰 이름, 요약 = `reason`), 한도까지 실패하면 `NEEDS_FIX`(`stage: VALIDATION`, 마지막 조건). 보류도 제안을 저장했으므로 작업은 `SUCCEEDED` 다. `evidence` = `stage` · `issues` · `validation` · `revisions` |
-| 아직 없음 | 요일별 판매(Spring이 아직 `null`), 재고 충돌 검증(`STOCK_CONFLICT`), 재생성 입력(구현-2-7) |
+| 재생성 | 사장님 요청 문구(작업 입력 `request`)와 기준 제안(맥락 `baseSuggestion`)으로 다시 만든다 (#195). Spring 쪽(시작 · 맥락 · 저장)은 있고, **Python 이 이 둘을 프롬프트에 넣는 부분은 아직**이다 |
+| 아직 없음 | 요일별 판매(Spring이 아직 `null`), 재고 충돌 검증(`STOCK_CONFLICT`), 재생성 입력의 프롬프트 반영(Python) |
 
 ## 공통 작업 순서
 

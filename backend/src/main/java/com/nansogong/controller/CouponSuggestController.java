@@ -5,6 +5,7 @@ import com.nansogong.dto.AgentSuggestionResponse;
 import com.nansogong.dto.CouponDecisionRequest;
 import com.nansogong.dto.CouponDecisionResponse;
 import com.nansogong.dto.CouponEditRequest;
+import com.nansogong.dto.CouponRegenerateRequest;
 import com.nansogong.service.AgentJobStartService;
 import com.nansogong.service.CouponApprovalService;
 import com.nansogong.service.CouponSuggestService;
@@ -22,7 +23,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * AI 쿠폰(프로모션) 제안 — 시작 (구현-2-6 ③, #151) · 직접 수정 (구현-2-7 ①, #194) · 승인 · 보류 · 반려 (구현-2-8 ①, #226). 진행 · 결과는 공통 API 로 본다:
+ * AI 쿠폰(프로모션) 제안 — 시작 (구현-2-6 ③, #151) · 직접 수정 (구현-2-7 ①, #194) · 재생성 요청 (구현-2-7 ②, #195) · 승인 · 보류 · 반려 (구현-2-8 ①, #226). 진행 · 결과는 공통 API 로 본다:
  * GET /api/stores/{storeId}/agent/jobs/{jobId} → SUCCEEDED 면 suggestionId 로 /agent/suggestions/{suggestionId}
  */
 @RestController
@@ -48,6 +49,17 @@ public class CouponSuggestController {
                                                         @PathVariable Long suggestionId, @Valid @RequestBody CouponEditRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(couponSuggestService.edit(Long.valueOf(jwt.getSubject()), storeId, suggestionId, request));
+    }
+
+    @PostMapping("/suggestions/{suggestionId}/regenerations")
+    @Operation(summary = "쿠폰 추천안 재생성 요청",
+            description = "바꾸고 싶은 점(request, 1 ~ 300자)과 이 추천안으로 AI 가 새 버전(REGENERATE_REQUESTED)을 만듭니다. 새로 시작하면 202, "
+                    + "같은 업무가 진행 중이면 그 작업을 200 으로 줍니다. 최신 버전의 검토 대기 · 보완 필요 · 보류만 요청할 수 있습니다 (아니면 409).")
+    public ResponseEntity<AgentJobResponse> regenerate(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                                       @PathVariable Long suggestionId, @Valid @RequestBody CouponRegenerateRequest request) {
+        AgentJobStartService.Started started = couponSuggestService.regenerate(Long.valueOf(jwt.getSubject()), storeId, suggestionId,
+                request.request());
+        return ResponseEntity.status(started.created() ? HttpStatus.ACCEPTED : HttpStatus.OK).body(started.job());
     }
 
     @PostMapping("/suggestions/{suggestionId}/decisions")
