@@ -15,8 +15,9 @@ import org.springframework.web.server.ResponseStatusException;
 /**
  * 매출 AI 분석 API(AgentAnalysisController) 오류를 { code, message } 로 응답한다 (#247). 코드는 매출 조회(SalesExceptionHandler)와 같다:
  * 기간 · 값 오류 400 INVALID_REQUEST, 남의 매장 403 FORBIDDEN, 그 밖 500 INTERNAL_ERROR.
- * Python 접수 실패(AgentJobStartService)는 503 · 500 에 REQUEST_FAILED 로, 사유 문장은 서비스가 넣은 것을 그대로 준다.
- * 공용 BusinessException · GlobalExceptionHandler 구현 전 임시. 생기면 그 계약으로 합치고 지운다 (backend.md 예외).
+ * 이 API 의 업무 오류(AgentAnalysisException)는 GlobalExceptionHandler 가 먼저 받는다. 여기서는 그 밖의 것만 받는다:
+ * 매장 권한(StoreService.checkOwner) · Python 접수 실패(AgentJobStartService, 503 · 500 → REQUEST_FAILED)의 ResponseStatusException,
+ * 본문 · 값 형식 오류, 예상하지 못한 오류. 넓은 처리가 GlobalExceptionHandler 로 옮겨 가면 지운다 (backend.md 예외).
  */
 @Slf4j
 @RestControllerAdvice(assignableTypes = AgentAnalysisController.class)

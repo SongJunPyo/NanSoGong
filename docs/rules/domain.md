@@ -653,7 +653,9 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 4. 분석은 **새 제안을 만들지 않는다.** 운영 제안은 이 매장의 기존 제안을 `suggestionId` 로만 가리키고, 새 발주 · 쿠폰이 필요하면 `suggestionId: null` 로 이동 안내만 한다. 근무 · 가격 · 발주 · 쿠폰을 자동으로 바꾸지 않는다.
 5. 결과 저장 때는 가리키는 제안이 이 매장 · 같은 유형인지만 본다. 상태는 보지 않는다 (분석 도중 승인될 수 있다). 조회 `GET …/agent/sales-analysis?from=&to=&compareFrom=&compareTo=` 가 그 제안의 지금 상태를 함께 준다.
 6. 다시 분석해도 이전 결과를 지우지 않는다. 조회는 같은 업무 키의 가장 최근 완료 결과와 진행 중 작업을 함께 준다. 새 결과가 나오기 전까지(실패해도) 이전 결과를 보여 준다.
-7. 아직 없음: 맥락 내부 API `GET /internal/ai-jobs/{jobId}/sales-analysis-context` 와 조회의 오래된 결과 표시(`stale`). 매출 쪽 `SalesAnalysisContextService.context` · `dataAsOf` 가 들어온 뒤 붙이고 [도메인 사이 메서드 계약](#도메인-사이-메서드-계약)에 적는다. Python 그래프는 #43.
+7. 맥락 내부 API `GET /internal/ai-jobs/{jobId}/sales-analysis-context`: 운영 분석 · `scope: SALES` · 진행 중 · 요청자가 있는 작업만 (아니면 409, 없으면 404). 작업 행의 매장 · 요청자 · 기간으로 매출 쪽 `SalesAnalysisContextService.context`([도메인 사이 메서드 계약](#도메인-사이-메서드-계약))를 부른 값(`sales`)에 이 매장의 검토 대기 제안(발주 · 쿠폰 · 메뉴, 사장님 제안 목록 순서(긴급도 → 표시 순서 → 최근)로 20개까지, `pendingSuggestions`)을 붙인다.
+8. 조회의 `stale`: 매출 쪽 `dataAsOf`(지금 자료 기준 시각)가 `result.dataAsOf` 보다 늦으면 `true`. `dataAsOf` 가 `null`(자료가 하나도 없음)이거나 결과가 없으면 `false`. 결과 저장 때 `dataAsOf` 를 지금 값과 대조하지 않는다: 분석 도중 판매가 들어오면 저장이 거절되기 때문이다. 그런 결과는 저장된 뒤 `stale` 로 보인다.
+9. 운영 분석 업무 오류는 `AgentAnalysisException`(`{ code, message }`): `400 INVALID_REQUEST` · `404 AGENT_JOB_NOT_FOUND` · `409 AGENT_JOB_CONFLICT`. Python 그래프는 #43.
 
 ## 사업자 진위확인
 
