@@ -1,5 +1,6 @@
 package com.nansogong.dto;
 
+import com.nansogong.model.SalesAnalysisMissing;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -19,7 +20,7 @@ import java.util.List;
  * @param comparePeriod 비교 기간. 작업에 비교 기간이 없으면 null
  * @param causes        관측된 변화와 함께 나타난 요인. 인과를 단정하지 않는다 (domain.md 운영 분석)
  * @param actions       운영 제안. 새 제안을 만들지 않고 이미 있는 제안을 suggestionId 로만 가리킨다
- * @param missing       부족한 자료 코드 (맥락의 missing 그대로)
+ * @param missing       부족한 자료 코드 (맥락의 missing 그대로). 모르는 코드는 400
  */
 public record AgentSalesAnalysisResult(
         @NotNull OffsetDateTime dataAsOf,
@@ -27,7 +28,7 @@ public record AgentSalesAnalysisResult(
         @Valid Period comparePeriod,
         @NotNull @Size(max = 5) List<@NotNull @Valid Cause> causes,
         @NotNull @Size(max = 5) List<@NotNull @Valid Action> actions,
-        @NotNull @Size(max = 50) List<@NotBlank @Size(max = 100) String> missing
+        @NotNull @Size(max = 50) List<@NotNull SalesAnalysisMissing> missing
 ) {
     public record Period(@NotNull LocalDate from, @NotNull LocalDate to) {}
 

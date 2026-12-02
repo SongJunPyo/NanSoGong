@@ -411,7 +411,8 @@ def build_prompt(
 
     if menu_name is None:
         today = today or datetime.now(KST).date()
-        # Spring 은 STOCK_NOT_PROVIDED 를 아직 항상 보낸다 (#234). 재고를 아는 품목이 있으면 "재고를 아는 품목이 없다" 안내와 맞지 않아 뺀다
+        # Spring 은 STOCK_NOT_PROVIDED 를 사용 중 품목의 stock 이 모두 None 일 때만 보낸다 (#234).
+        # 이 skip 은 그 규칙 전의 Spring 응답 · 이미 저장된 과거 추천을 다시 읽을 때를 위한 방어로 남긴다
         skip = {"STOCK_NOT_PROVIDED"} if any(i.stock is not None for i in context.items) else set()
         gaps = "\n".join(
             f"- {GAP_MESSAGES[code]}" for code in context.data_gaps if code in GAP_MESSAGES and code not in skip

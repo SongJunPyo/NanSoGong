@@ -11,7 +11,7 @@ const withRo = (word) => {
   return `${word}${jong === 0 || jong === 8 ? '로' : '으로'}`
 }
 
-/** 홈 제목 위 매장 이름 — 누르면 내 매장 중에서 고른다 (매장마다 화면 데이터가 따로 보인다) */
+/** 공통 헤더의 매장 이름 — 누르면 내 매장 중에서 고른다 (매장마다 화면 데이터가 따로 보인다) */
 export default function StoreSwitcher() {
   const { data: stores = [] } = useMyStores()
   const storeId = useStoreSelection((s) => s.storeId)

@@ -40,6 +40,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
@@ -108,10 +109,19 @@ class NewMenuSuggestFlowTest {
                 .andExpect(jsonPath("$.menus[1].saleStatus").value("INACTIVE"))
                 .andExpect(jsonPath("$.menus[1].deleted").value(false))
                 .andExpect(jsonPath("$.sales").value(nullValue()))                       // 판매를 받은 날이 없다 (0 이 아님)
-                .andExpect(jsonPath("$.dataGaps").value(contains("SALES_NOT_RECEIVED", "STOCK_NOT_PROVIDED")));   // Python 이 재고를 쓰기 전까지 계속 온다 (#221)
+                .andExpect(jsonPath("$.dataGaps").value(contains("SALES_NOT_RECEIVED")));   // 원두 재고를 아니 STOCK_NOT_PROVIDED 는 오지 않는다 (#234)
 
         Long recipeJob = job(AgentJobType.RECIPE_DRAFT, "recipe-draft:menu:1");
         internal(get(url(recipeJob, "/menu-suggest-context"))).andExpect(status().isConflict());   // 신메뉴 추천 작업만
+    }
+
+    @Test
+    void 맥락은_재고를_아는_품목이_하나도_없으면_STOCK_NOT_PROVIDED_를_보낸다() throws Exception {
+        Long jobId = job(AgentJobType.NEW_MENU_SUGGEST);   // 기준점을 넣지 않는다 → 품목 3개 모두 stock = null
+        internal(get(url(jobId, "/menu-suggest-context")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].stock").value(everyItem(nullValue())))
+                .andExpect(jsonPath("$.dataGaps").value(contains("SALES_NOT_RECEIVED", "STOCK_NOT_PROVIDED")));
     }
 
     @Test

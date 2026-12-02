@@ -8,6 +8,8 @@ import com.nansogong.model.Integration;
 import com.nansogong.model.IntegrationProvider;
 import com.nansogong.model.InventoryItem;
 import com.nansogong.model.InventorySaleCostStatus;
+import com.nansogong.model.InventoryTransaction;
+import com.nansogong.model.InventoryTransactionType;
 import com.nansogong.model.ItemCost;
 import com.nansogong.model.ItemCostSource;
 import com.nansogong.model.ItemType;
@@ -25,6 +27,7 @@ import com.nansogong.model.SalesOrderStatus;
 import com.nansogong.model.Store;
 import com.nansogong.repository.IntegrationRepository;
 import com.nansogong.repository.InventoryItemRepository;
+import com.nansogong.repository.InventoryTransactionRepository;
 import com.nansogong.repository.ItemCostRepository;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.MenuRepository;
@@ -41,11 +44,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -72,6 +78,8 @@ class InventoryCostFlowTest {
     @Autowired PosMenuMappingRepository mappingRepository;
     @Autowired RecipeItemRepository recipeItemRepository;
     @Autowired InventoryItemRepository inventoryItemRepository;
+    @Autowired InventoryTransactionRepository inventoryTransactionRepository;
+    @Autowired JdbcTemplate jdbc;
     @Autowired ItemCostRepository itemCostRepository;
     @Autowired SalesOrderRepository salesOrderRepository;
     @Autowired SalesOrderItemRepository salesOrderItemRepository;
@@ -139,16 +147,52 @@ class InventoryCostFlowTest {
         cost(milkId, "2.5");
         cost(beanId, "25");
         Long id = save("B-1", 3, 0);
+        assertThat(inventoryCostService.lastCostChangedAt(storeId, List.of(id))).isNull();
         inventoryDeductService.deductForSale(id);
+        // 과거에 만든 차감 장부로 고정한다. 발생 시각과 생성 시각을 혼동하지 않는지 확인한다
+        jdbc.update("UPDATE inventory_transaction SET created_at = ? WHERE sales_order_item_id = ?",
+                Timestamp.from(ORDERED), id);
 
         save("B-1", 3, 1);   // 1잔 취소 수신
         assertThat(costs(storeId, new InventorySaleCostQuery(id, 3, 1)).get(id).status())
                 .isEqualTo(InventorySaleCostStatus.CANCEL_PENDING);
+        assertThat(inventoryCostService.lastCostChangedAt(storeId, List.of(id))).isEqualTo(ORDERED);
 
         assertThat(inventoryDeductService.applyCancel(id)).isTrue();
         InventorySaleCost after = costs(storeId, new InventorySaleCostQuery(id, 3, 1)).get(id);
         assertThat(after.status()).isEqualTo(InventorySaleCostStatus.CONFIRMED);
         assertThat(after.cost()).isEqualByComparingTo("1900");   // 남은 2잔
+        Instant cancelCreatedAt = inventoryTransactionRepository
+                .findBySalesOrderItemIdAndTxnTypeOrderById(id, InventoryTransactionType.CANCEL).stream()
+                .map(InventoryTransaction::getCreatedAt).max(Comparator.naturalOrder()).orElseThrow();
+        assertThat(inventoryCostService.lastCostChangedAt(storeId, List.of(id)))
+                .isEqualTo(cancelCreatedAt).isAfter(ORDERED).isAfter(CANCELED);
+        // 같은 취소를 다시 처리해도 새 장부가 생기지 않아 변경 시각도 유지된다
+        assertThat(inventoryDeductService.applyCancel(id)).isFalse();
+        assertThat(inventoryCostService.lastCostChangedAt(storeId, List.of(id))).isEqualTo(cancelCreatedAt);
+    }
+
+    @Test
+    void 원가_변경_시각은_다른_유형과_다른_판매_항목의_장부를_제외한다() {
+        cost(milkId, "2.5");
+        cost(beanId, "25");
+        Long id = save("CHANGED-1", 1, 0);
+        inventoryDeductService.deductForSale(id);
+        Instant changedAt = inventoryCostService.lastCostChangedAt(storeId, List.of(id));
+        Instant later = changedAt.plusSeconds(3600);
+        // 같은 판매 번호가 붙은 다른 유형도 제외해야 한다
+        jdbc.update("""
+                INSERT INTO inventory_transaction (store_id, item_id, txn_type, qty_delta, sales_order_item_id,
+                                                   occurred_at, recorded_at, created_at, idempotency_key)
+                VALUES (?, ?, 'LOSS', -1, ?, ?, ?, ?, ?)
+                """, storeId, milkId, id, Timestamp.from(later), Timestamp.from(later), Timestamp.from(later),
+                "TEST-LOSS:" + UUID.randomUUID());
+        Long other = save("CHANGED-2", 1, 0);
+        inventoryDeductService.deductForSale(other);
+        jdbc.update("UPDATE inventory_transaction SET created_at = ? WHERE sales_order_item_id = ?",
+                Timestamp.from(later), other);
+
+        assertThat(inventoryCostService.lastCostChangedAt(storeId, List.of(id))).isEqualTo(changedAt);
     }
 
     @Test
@@ -187,6 +231,8 @@ class InventoryCostFlowTest {
                 Store.create(otherMemberId, "%09d1".formatted(otherMemberId), "남의카페", "테스트", LocalDate.of(2026, 1, 1))).getId();
 
         assertThat(costs(otherStoreId, new InventorySaleCostQuery(id, 1, 0))).isEmpty();
+        assertThat(inventoryCostService.lastCostChangedAt(otherStoreId, List.of(id))).isNull();
+        assertThat(inventoryCostService.lastCostChangedAt(storeId, List.of(pending, -1L))).isNull();
         assertThat(costs(storeId, new InventorySaleCostQuery(pending, 1, 0), new InventorySaleCostQuery(-1L, 1, 0)))
                 .isEmpty();
     }
@@ -211,5 +257,8 @@ class InventoryCostFlowTest {
 
         assertThat(result).containsOnlyKeys(first, last);
         assertThat(result.get(last).cost()).isEqualByComparingTo("950");
+        assertThat(inventoryCostService.lastCostChangedAt(storeId,
+                queries.stream().map(InventorySaleCostQuery::salesOrderItemId).toList()))
+                .isEqualTo(inventoryCostService.lastCostChangedAt(storeId, List.of(first, last)));
     }
 }

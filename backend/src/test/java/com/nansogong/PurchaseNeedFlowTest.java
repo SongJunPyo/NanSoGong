@@ -248,7 +248,7 @@ class PurchaseNeedFlowTest {
         assertThat(num(milk.get("overdueIncomingQty"))).isEqualByComparingTo("95000");
         assertThat(purchaseOrderService.overdueIncomingQtyOf(storeId, List.of(milkId))).containsEntry(milkId, new BigDecimal("95000.000"));
 
-        // 취소 · 잔량 닫기가 생기기 전까지는 DB 로 끝내 본다: 끝난 줄은 입고 예정에서도 지난 양에서도 빠진다
+        // 끝난 줄은 입고 예정에서도 지난 양에서도 빠진다 (정리 API 흐름은 PurchaseOrderCloseFlowTest, 여기서는 DB 로 끝낸다)
         jdbc.update("update purchase_order_item set line_status = 'CLOSED_REMAINING' where purchase_order_id = ?", late);
         milk = needOf(milkId);
         assertThat(num(milk.get("overdueIncomingQty"))).isEqualByComparingTo("0");

@@ -17,7 +17,7 @@ import java.util.List;
  * @param menus    모든 기본 메뉴. 판매 중지 · 삭제 메뉴도 넣는다 (같은 이름을 다시 추천하지 않게)
  * @param sales    어제까지 최근 28일과 그 앞 28일의 인기 · 부진 메뉴. 받은 날이 하나도 없으면 null
  * @param dataGaps 부족한 자료 코드: SALES_NOT_RECEIVED · SALES_PARTIAL · MISSING_UNIT_COST · STOCK_NOT_PROVIDED
- *                 (STOCK_NOT_PROVIDED 는 Python 이 재고를 아직 쓰지 않아 지금은 항상 온다, #221)
+ *                 (STOCK_NOT_PROVIDED 는 사용 중 품목의 stock 이 모두 null 일 때만 온다. 일부만 null 이면 Python 이 품목별로 "재고 모름" 을 표시한다, #234)
  */
 public record MenuSuggestContextResponse(
         List<Item> items,

@@ -16,6 +16,15 @@ const checkMonth = (month) => {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month ?? '')) throw new Error('올바른 달을 선택해 주세요.')
 }
 
+/** 매출 AI 분석 주소. 비교 기간은 둘 다 넣거나 둘 다 뺀다 (서버 400 을 보내기 전에 막는다) */
+const analysisPath = (storeId, { from, to, compareFrom, compareTo }) => {
+  if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
+  checkRange({ from, to })
+  if (Boolean(compareFrom) !== Boolean(compareTo)) throw new Error('비교 기간의 시작일과 종료일을 함께 정해 주세요.')
+  if (compareFrom) checkRange({ from: compareFrom, to: compareTo }, '비교 기간: ')
+  return `/stores/${encodeURIComponent(storeId)}/agent/sales-analysis`
+}
+
 /**
  * 매출(POS 판매일 기준)과 입출금(금융 거래일 기준)은 따로 조회하고 합산하지 않는다.
  * 받지 못한 날의 null 은 서버 응답 그대로 둔다 (0원으로 바꾸지 않는다).
@@ -70,6 +79,25 @@ export function createSalesApi(request) {
       const base = storePath(storeId)
       checkRange({ from, to })
       return request(`${base}/profit?${new URLSearchParams({ from, to })}`, { signal })
+    },
+    // AI 원인 분석 · 운영 제안 (#247 · #215). 운영 분석 작업을 시작하고, 같은 기간 · 비교 기간의 저장 결과를 읽는다
+    startSalesAnalysis: (storeId, period) => request(analysisPath(storeId, period), {
+      method: 'POST',
+      body: JSON.stringify({ from: period.from, to: period.to, compareFrom: period.compareFrom ?? null, compareTo: period.compareTo ?? null }),
+    }),
+    getSalesAnalysis: (storeId, period, { signal } = {}) => {
+      const path = analysisPath(storeId, period)
+      const params = new URLSearchParams({ from: period.from, to: period.to })
+      if (period.compareFrom) {
+        params.set('compareFrom', period.compareFrom)
+        params.set('compareTo', period.compareTo)
+      }
+      return request(`${path}?${params}`, { signal })
+    },
+    getSalesAnalysisJob: (storeId, jobId, { signal } = {}) => {
+      if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
+      if (!jobId) throw new Error('조회할 분석 작업이 없어요.')
+      return request(`/stores/${encodeURIComponent(storeId)}/agent/jobs/${encodeURIComponent(jobId)}`, { signal })
     },
     getCashflow: (storeId, range, { signal } = {}) => request(`${path(storeId, range)}?${new URLSearchParams({ from: range.from, to: range.to })}`, { signal }),
     getCashflowTransactions: (storeId, range, { page = 0, size = CASHFLOW_PAGE_SIZE, signal } = {}) => {
