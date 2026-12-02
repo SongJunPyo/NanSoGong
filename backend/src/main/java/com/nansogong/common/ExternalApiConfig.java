@@ -84,6 +84,15 @@ public class ExternalApiConfig {
         return builder.clone().baseUrl(ext.supplierBaseUrl()).build();
     }
 
+    @Bean  // 목업 쇼핑몰 (발주 제안 상품 확인, #305). 실행기 연결 전 임시로 Spring 이 직접 조회한다. 주소가 비면 부르는 쪽이 막는다
+    RestClient shopRestClient() {
+        RestClient.Builder b = builder.clone();
+        if (ext.shopBaseUrl() != null && !ext.shopBaseUrl().isBlank()) {
+            b.baseUrl(ext.shopBaseUrl());
+        }
+        return b.build();
+    }
+
     @Bean    // 마이데이터 (구현-1-8)
     RestClient mydataRestClient() {
         return builder.clone().baseUrl(ext.mydataBaseUrl()).build();

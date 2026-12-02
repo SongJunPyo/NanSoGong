@@ -6,7 +6,7 @@
 #   DB_URL  REDIS_HOST  REDIS_SSL=true   ← prod 스택(infra/cloudformation/prod.yml)이 RDS · ElastiCache 주소로 채운다
 #   DB_USER  DB_PASSWORD                 ← prod 스택이 만든 비밀 nansogong/prod/db
 #   JWT_SECRET  CREDENTIAL_ENCRYPTION_KEY  ANTHROPIC_API_KEY  DATA_GO_KR_SERVICE_KEY  NAVER_CLIENT_ID  NAVER_CLIENT_SECRET
-#   POS_BASE_URL  SUPPLIER_BASE_URL  MYDATA_BASE_URL  VERIFICATION_MODE  CORS_ALLOWED_ORIGINS=https://<도메인>
+#   POS_BASE_URL  SUPPLIER_BASE_URL  SHOP_BASE_URL  MYDATA_BASE_URL  VERIFICATION_MODE  CORS_ALLOWED_ORIGINS=https://<도메인>
 #   (목록 전체는 infra/secrets/README.md 의 키 목록)
 spring:
   datasource:
@@ -72,6 +72,7 @@ app:
     naver-client-secret: ${NAVER_CLIENT_SECRET}
     pos-base-url: ${POS_BASE_URL}         # MVP 목업 서버 주소 (AWS 에 목업을 어디에 띄울지 정한 뒤 입력)
     supplier-base-url: ${SUPPLIER_BASE_URL}
+    shop-base-url: ${SHOP_BASE_URL:}      # 목업 쇼핑몰 주소. 비우면 쇼핑몰 거래처 상품 확인은 조회 오류(LOOKUP_ERROR)로 답한다
     mydata-base-url: ${MYDATA_BASE_URL}
 
 logging:
