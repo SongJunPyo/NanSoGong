@@ -66,6 +66,28 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
             """, nativeQuery = true)
     List<SalesSum> sumByKoreanHour(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to);
 
+    /** 주문 영업일의 수신된 결제 기록. 판매 줄을 조인하지 않아 결제 금액을 중복 집계하지 않는다. */
+    @Query(value = """
+            SELECT p.method AS "method",
+                   COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'APPROVED'), 0) AS "approvedAmount",
+                   COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'CANCELED'), 0) AS "canceledAmount",
+                   COUNT(*) FILTER (WHERE p.status = 'APPROVED') AS "approvedCount",
+                   COUNT(*) FILTER (WHERE p.status = 'CANCELED') AS "canceledCount"
+            FROM sales_payment p
+            JOIN sales_order so ON so.sales_order_id = p.sales_order_id
+            WHERE so.store_id = :storeId AND p.store_id = :storeId AND so.business_date = :date
+            GROUP BY p.method ORDER BY p.method
+            """, nativeQuery = true)
+    List<PaymentSum> sumPaymentsByMethod(@Param("storeId") Long storeId, @Param("date") LocalDate date);
+
+    interface PaymentSum {
+        String getMethod();
+        BigDecimal getApprovedAmount();
+        BigDecimal getCanceledAmount();
+        long getApprovedCount();
+        long getCanceledCount();
+    }
+
     /**
      * 기간(영업일) 판매 중 주문 · 판매 줄이 마지막으로 바뀐 시각 (#247 매출 분석 자료 기준 시각).
      * 새 판매 · 늦게 들어온 취소 · 재고 차감 상태 변경이 모두 updated_at 을 바꾼다. 판매가 없으면 null

@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { Card, HeadRow, Pill, P } from '@/components/common/ui'
 import { WeekHeader } from './CalendarParts'
 import { cashflowDayKnown, cashflowDayLabel, cashflowMonthCells, shiftCashflowMonth } from '@/utils/cashflow'
-import { formatCalendarDate, formatCalendarMonth, formatCashflowAmount, formatCashflowCompact } from '@/utils/format'
+import { formatCalendarDate, formatCalendarMonth, formatCashflowAmount, formatCashflowCompact, todayDateKey } from '@/utils/format'
 
 export default function SalesCashflowCalendar({ data, range, month, onMonthChange, selected, onSelect }) {
   const records = new Map(data.days.map((day) => [day.date, day]))
@@ -10,10 +10,10 @@ export default function SalesCashflowCalendar({ data, range, month, onMonthChang
     <Card tone="line" gap="gap-4" pad="p-3 sm:p-5">
       <HeadRow title="입출금 캘린더" size="text-base"><Pill>금융 거래일 기준</Pill></HeadRow>
       <div className="flex items-center justify-between gap-2">
-        <button type="button" aria-label="이전 달" disabled={month <= range.from.slice(0, 7)} onClick={() => onMonthChange(shiftCashflowMonth(month, -1))}
+        <button type="button" aria-label="이전 달" disabled={month <= '1000-01'} onClick={() => onMonthChange(shiftCashflowMonth(month, -1))}
           className="flex size-11 items-center justify-center rounded-input text-ink disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-woori-blue"><ChevronLeft size={20} /></button>
         <p aria-live="polite" className="text-label font-bold text-ink">{formatCalendarMonth(`${month}-01`)}</p>
-        <button type="button" aria-label="다음 달" disabled={month >= range.to.slice(0, 7)} onClick={() => onMonthChange(shiftCashflowMonth(month, 1))}
+        <button type="button" aria-label="다음 달" disabled={month >= todayDateKey().slice(0, 7)} onClick={() => onMonthChange(shiftCashflowMonth(month, 1))}
           className="flex size-11 items-center justify-center rounded-input text-ink disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-woori-blue"><ChevronRight size={20} /></button>
       </div>
       <WeekHeader />
@@ -39,7 +39,7 @@ export default function SalesCashflowCalendar({ data, range, month, onMonthChang
           )
         })}
       </div>
-      <P tone="mute" small>달력 금액은 만원 단위예요. 날짜를 누르면 정확한 금액과 거래 내역을 볼 수 있어요. 미수신은 0원이 아니에요.</P>
+      <P tone="mute" small>달력 금액은 만원 단위예요. 날짜를 누르면 정확한 금액과 거래 내역을 볼 수 있어요. 조회 기간 밖의 달로 이동하면 그 달을 새로 조회해요. 미수신은 0원이 아니에요.</P>
     </Card>
   )
 }

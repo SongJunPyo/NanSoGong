@@ -26,7 +26,8 @@ public record AppProperties(
         Internal internal,         // 일부러 @NotNull·@NotBlank 없음: 토큰이 비어도 서버는 뜨고, /internal/** 만 401 이 된다
         @Valid @NotNull Inventory inventory,
         @Valid @NotNull AiService aiService,
-        @Valid @NotNull Forecast forecast
+        @Valid @NotNull Forecast forecast,
+        @Valid @NotNull Coupon coupon
 ) {
     public record Cors(@NotNull List<String> allowedOrigins) {}
 
@@ -64,6 +65,9 @@ public record AppProperties(
     // policyJobEnabled = 재고 운영 기준 매일 산정 작업(InventoryPolicyJob), countReminderJobEnabled = 주간 재고 정비 알림 작업(InventoryCountReminderJob)
     // 등록 여부. 작업은 @ConditionalOnProperty 로 같은 키를 읽는다
     public record Inventory(boolean deductJobEnabled, boolean stockAlertJobEnabled, boolean policyJobEnabled, boolean countReminderJobEnabled) {}
+
+    // 쿠폰 (#227): posSyncJobEnabled = 승인한 쿠폰의 POS 등록 · 결과 확인 작업(CouponPosSyncJob) 등록 여부. 작업은 @ConditionalOnProperty 로 같은 키를 읽는다
+    public record Coupon(boolean posSyncJobEnabled) {}
 
     // 수요 예측 (#126): 발주 · 재고 계산이 읽는 demand_forecast 의 model_version
     // autoJobEnabled = 매일 수요 예측 저장 작업(AgentForecastJob, #93)
