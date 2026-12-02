@@ -19,6 +19,7 @@
 --    - V202611302300__create_menu_setting.sql                   menu_setting 표 (목표 원가율) → 파일 끝
 --    - V202612011150__add_demand_forecast_data_as_of.sql        demand_forecast data_as_of 칸 · UQ 변경 → demand_forecast 표 안에 반영
 --    - V202612011400__add_menu_improve_suggest.sql              menu_setting 그룹별 목표 원가율 · ai_job.job_type 에 MENU_IMPROVE_SUGGEST → 각 표 안에 반영
+--    - V202612021200__add_ai_job_result.sql                     ai_job.result (분석 작업 결과) 칸 → ai_job 표 안에 반영
 
 -- 🚨 마이그레이션은 머지 후 절대 고치지 않습니다. 표를 바꿀 때는 새 마이그레이션 파일을 추가하고, 이 설계 문서에도 같은 변경을 반영합니다.
 --
@@ -1179,6 +1180,7 @@ CREATE TABLE ai_job (
   request_params          JSONB NOT NULL DEFAULT '{}',
   suggestion_id           BIGINT REFERENCES suggestion (suggestion_id),
   execution_id            BIGINT REFERENCES execution (execution_id),
+  result                  JSONB,
   error_code              VARCHAR(50),
   error_msg               VARCHAR(500),
   langsmith_trace_id      VARCHAR(64),
@@ -1214,6 +1216,7 @@ COMMENT ON COLUMN ai_job.last_report_seq IS '마지막으로 반영한 보고 �
 COMMENT ON COLUMN ai_job.request_params IS '작업 요청 조건 사본. 예: {"menuName":"딸기라떼"}. 키는 camelCase, 비밀값 · 개인정보는 넣지 않음';
 COMMENT ON COLUMN ai_job.suggestion_id IS '작업 결과로 저장된 제안 버전. 제안을 만들지 않은 작업은 NULL';
 COMMENT ON COLUMN ai_job.execution_id IS '실행 작업(PURCHASE_EXECUTE)이 처리한 외부 실행. 다른 작업은 NULL';
+COMMENT ON COLUMN ai_job.result IS '분석 작업 결과 (OPERATIONS_ANALYSIS). 키는 camelCase, 모양은 contracts/sales-analysis/. 제안 작업 · 끝나기 전이면 NULL';
 COMMENT ON COLUMN ai_job.error_code IS '실패 코드. 예: VALIDATION_FAILED, GENERATION_FAILED, TIMED_OUT';
 COMMENT ON COLUMN ai_job.error_msg IS '사용자 안내 오류';
 COMMENT ON COLUMN ai_job.langsmith_trace_id IS 'AI 추적 연결값. 서비스 원본이나 FK가 아님';

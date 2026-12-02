@@ -1,0 +1,240 @@
+package com.nansogong.service;
+
+import com.nansogong.dto.AgentJobResponse;
+import com.nansogong.dto.AgentSalesAnalysisResponse;
+import com.nansogong.dto.AgentSalesAnalysisResult;
+import com.nansogong.dto.AgentSalesAnalysisStartRequest;
+import com.nansogong.model.AgentJob;
+import com.nansogong.model.AgentJobStatus;
+import com.nansogong.model.AgentJobType;
+import com.nansogong.model.Suggestion;
+import com.nansogong.model.SuggestionStatus;
+import com.nansogong.model.SuggestionType;
+import com.nansogong.repository.AgentJobRepository;
+import com.nansogong.repository.SuggestionRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/**
+ * 운영 분석 작업 (OPERATIONS_ANALYSIS, #247). 작업 하나에 request_params.scope 로 업무를 나눈다: 매출 분석 SALES (홈 HOME 은 #165).
+ * 제안을 만들지 않고 결과를 ai_job.result 에 저장한다. 결과는 승인 없이 보여 주기만 한다 (발주 · 쿠폰을 자동 실행하지 않는다).
+ * 계약: contracts/sales-analysis/, 규칙: docs/rules/domain.md "운영 분석".
+ *
+ * 아직 없음 (매출 쪽 SalesAnalysisContextService 가 들어온 뒤 붙인다, #247):
+ * - 맥락 내부 API GET /internal/ai-jobs/{jobId}/sales-analysis-context
+ * - 조회 응답의 stale (지금 자료 기준 시각 &gt; result.dataAsOf), 저장 때 dataAsOf 를 맥락 값과 대조하기
+ */
+@Service
+@RequiredArgsConstructor
+public class AgentAnalysisService {
+
+    /** request_params.scope 값 */
+    static final String SCOPE_SALES = "SALES";
+    /** 한 번에 분석할 수 있는 최대 일수 (매출 보기와 같음) */
+    static final int MAX_DAYS = 366;
+
+    private static final DateTimeFormatter KEY_DATE = DateTimeFormatter.BASIC_ISO_DATE;   // yyyyMMdd
+    private static final Set<AgentJobStatus> ACTIVE = EnumSet.of(AgentJobStatus.PENDING, AgentJobStatus.RUNNING, AgentJobStatus.WAITING_AUTH);
+    private static final TypeReference<Map<String, Object>> MAP = new TypeReference<>() {};
+
+    private final StoreService storeService;
+    private final AgentJobStartService agentJobStartService;
+    private final AgentJobRepository agentJobRepository;
+    private final SuggestionRepository suggestionRepository;
+    private final JsonMapper jsonMapper;
+
+    /**
+     * 매출 분석 시작. 같은 기간 · 비교 기간이 진행 중이면 그 작업을 돌려준다 (created = false).
+     * 트랜잭션 밖에서 부른다 (AgentJobStartService.start 가 Python 접수를 트랜잭션 밖에서 한다).
+     */
+    public AgentJobStartService.Started startSales(Long memberId, Long storeId, AgentSalesAnalysisStartRequest request) {
+        storeService.checkOwner(memberId, storeId);
+        SalesPeriods periods = SalesPeriods.of(request.from(), request.to(), request.compareFrom(), request.compareTo());
+        Map<String, Object> params = periods.requestParams();
+        return agentJobStartService.start(storeId, memberId, AgentJobType.OPERATIONS_ANALYSIS, periods.workflowKey(), params, params);
+    }
+
+    /**
+     * Python 이 분석 결과를 저장한다. 작업 행을 잠근 뒤 확인한다.
+     * - 이미 결과가 있으면 새로 저장하지 않고 처음 결과를 돌려준다 (응답 유실 후 재시도. 끝난 작업이어도 같다)
+     * - 운영 분석 작업 · 진행 중 · scope SALES 가 아니면 409
+     * - 기간 · 비교 기간이 작업과 다르면 400
+     * - 운영 제안: REVIEW 는 suggestionId 없이, 나머지는 있으면 이 매장 · 같은 유형의 제안이어야 한다 (400). 상태는 보지 않는다
+     *   (분석 도중 사장님이 승인하면 저장이 거절되기 때문. 지금 상태는 조회 API 가 준다)
+     */
+    @Transactional
+    public AgentSalesAnalysisResult saveResult(Long jobId, AgentSalesAnalysisResult result) {
+        AgentJob job = agentJobRepository.findByIdForUpdate(jobId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "AI 작업을 찾을 수 없습니다"));
+        if (job.hasResult()) {
+            return toResult(job.getResult());
+        }
+        requireActiveSalesJob(job);
+
+        SalesPeriods periods = SalesPeriods.from(job.getRequestParams());
+        AgentSalesAnalysisResult.Period expectedCompare = periods.compareFrom() == null ? null
+                : new AgentSalesAnalysisResult.Period(periods.compareFrom(), periods.compareTo());
+        if (!new AgentSalesAnalysisResult.Period(periods.from(), periods.to()).equals(result.period())
+                || !Objects.equals(expectedCompare, result.comparePeriod())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "결과의 기간 · 비교 기간이 작업과 다릅니다");
+        }
+        checkActions(job.getStoreId(), result.actions());
+
+        job.saveResult(jsonMapper.convertValue(result, MAP));
+        return result;
+    }
+
+    /** 화면의 매출 분석 결과 조회: 같은 업무 키의 가장 최근 완료 결과 + 진행 중 작업 */
+    @Transactional(readOnly = true)
+    public AgentSalesAnalysisResponse salesResult(Long memberId, Long storeId, LocalDate from, LocalDate to,
+                                                  LocalDate compareFrom, LocalDate compareTo) {
+        storeService.checkOwner(memberId, storeId);
+        String key = SalesPeriods.of(from, to, compareFrom, compareTo).workflowKey();
+        AgentJobResponse running = agentJobRepository
+                .findFirstByStoreIdAndJobTypeAndWorkflowKeyAndStatusInOrderByIdDesc(storeId, AgentJobType.OPERATIONS_ANALYSIS, key, ACTIVE)
+                .map(job -> AgentJobResponse.from(job, Instant.now()))   // 기한이 지났는데 정리 전이면 FAILED · TIMED_OUT 으로 보인다
+                .orElse(null);
+        // 완료(SUCCEEDED)는 결과를 저장해야만 될 수 있다 (AgentJobService.report)
+        return agentJobRepository
+                .findFirstByStoreIdAndJobTypeAndWorkflowKeyAndStatusInOrderByIdDesc(storeId, AgentJobType.OPERATIONS_ANALYSIS, key,
+                        EnumSet.of(AgentJobStatus.SUCCEEDED))
+                .filter(AgentJob::hasResult)
+                .map(done -> new AgentSalesAnalysisResponse(view(storeId, toResult(done.getResult())), done.getId(), done.getFinishedAt(), running))
+                .orElseGet(() -> new AgentSalesAnalysisResponse(null, null, null, running));
+    }
+
+    private void requireActiveSalesJob(AgentJob job) {
+        if (job.getJobType() != AgentJobType.OPERATIONS_ANALYSIS) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "운영 분석 작업이 아닙니다: " + job.getJobType());
+        }
+        if (!job.isActive()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 끝난 작업입니다: " + job.getStatus());
+        }
+        if (!SCOPE_SALES.equals(job.getRequestParams() == null ? null : job.getRequestParams().get("scope"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "매출 분석 작업이 아닙니다");
+        }
+    }
+
+    private void checkActions(Long storeId, List<AgentSalesAnalysisResult.Action> actions) {
+        for (AgentSalesAnalysisResult.Action action : actions) {
+            if (action.suggestionId() == null) {
+                continue;
+            }
+            SuggestionType expected = suggestionTypeOf(action.type());
+            if (expected == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "자료 확인(REVIEW) 제안은 suggestionId 를 넣지 않습니다");
+            }
+            boolean linkable = suggestionRepository.findById(action.suggestionId())
+                    .filter(s -> s.getStoreId().equals(storeId) && s.getSuggestionType() == expected)
+                    .isPresent();
+            if (!linkable) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "이 매장의 " + expected + " 제안이 아닙니다: " + action.suggestionId());
+            }
+        }
+    }
+
+    /** 운영 제안 종류 → 가리킬 수 있는 제안 유형. REVIEW 는 가리킬 제안이 없다 */
+    static SuggestionType suggestionTypeOf(AgentSalesAnalysisResult.ActionType type) {
+        return switch (type) {
+            case PURCHASE -> SuggestionType.PURCHASE;
+            case COUPON -> SuggestionType.COUPON;
+            case MENU -> SuggestionType.MENU;
+            case REVIEW -> null;
+        };
+    }
+
+    private AgentSalesAnalysisResponse.Result view(Long storeId, AgentSalesAnalysisResult result) {
+        List<Long> ids = result.actions().stream().map(AgentSalesAnalysisResult.Action::suggestionId).filter(Objects::nonNull).toList();
+        Map<Long, SuggestionStatus> statuses = suggestionRepository.findAllById(ids).stream()
+                .filter(s -> s.getStoreId().equals(storeId))
+                .collect(Collectors.toMap(Suggestion::getId, Suggestion::getStatus));
+        List<AgentSalesAnalysisResponse.Action> actions = result.actions().stream()
+                .map(a -> new AgentSalesAnalysisResponse.Action(a.type(), a.title(), a.reason(), a.suggestionId(),
+                        a.suggestionId() == null ? null : statuses.get(a.suggestionId())))
+                .toList();
+        return new AgentSalesAnalysisResponse.Result(result.dataAsOf(), result.period(), result.comparePeriod(),
+                result.causes(), actions, result.missing());
+    }
+
+    private AgentSalesAnalysisResult toResult(Map<String, Object> stored) {
+        return jsonMapper.convertValue(stored, AgentSalesAnalysisResult.class);
+    }
+
+    /**
+     * 매출 분석 기간 · 비교 기간. 규칙은 매출 보기와 같다: 시작 ≤ 끝, 양 끝 포함 최대 366일, 비교 기간은 둘 다 지정하거나 둘 다 생략.
+     * 업무 키: sales-analysis:{from}-{to}:{compareFrom}-{compareTo} (yyyyMMdd, 비교 기간이 없으면 :none). 최대 50자 (db.md 64자 이내)
+     */
+    record SalesPeriods(LocalDate from, LocalDate to, LocalDate compareFrom, LocalDate compareTo) {
+
+        static SalesPeriods of(LocalDate from, LocalDate to, LocalDate compareFrom, LocalDate compareTo) {
+            if (from == null || to == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "분석 기간(from · to)을 넣어 주세요");
+            }
+            check(from, to, "분석");
+            if ((compareFrom == null) != (compareTo == null)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "비교 기간은 compareFrom · compareTo 를 함께 넣거나 함께 빼 주세요");
+            }
+            if (compareFrom != null) {
+                check(compareFrom, compareTo, "비교");
+            }
+            return new SalesPeriods(from, to, compareFrom, compareTo);
+        }
+
+        /** 작업 행의 request_params 에서 다시 읽는다 (Spring 이 시작할 때 넣은 값) */
+        static SalesPeriods from(Map<String, Object> params) {
+            try {
+                return of(date(params, "from"), date(params, "to"), date(params, "compareFrom"), date(params, "compareTo"));
+            } catch (RuntimeException e) {   // 시작 때 검사한 값이라 여기서 틀리면 작업 행이 잘못된 것
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "작업 입력의 기간이 올바르지 않습니다");
+            }
+        }
+
+        String workflowKey() {
+            String compare = compareFrom == null ? "none" : compareFrom.format(KEY_DATE) + "-" + compareTo.format(KEY_DATE);
+            return "sales-analysis:" + from.format(KEY_DATE) + "-" + to.format(KEY_DATE) + ":" + compare;
+        }
+
+        /** request_params = Python 작업 입력: { scope, from, to, compareFrom, compareTo } (날짜는 yyyy-MM-dd, 비교 기간이 없으면 null) */
+        Map<String, Object> requestParams() {
+            Map<String, Object> params = new LinkedHashMap<>();
+            params.put("scope", SCOPE_SALES);
+            params.put("from", from.toString());
+            params.put("to", to.toString());
+            params.put("compareFrom", compareFrom == null ? null : compareFrom.toString());
+            params.put("compareTo", compareTo == null ? null : compareTo.toString());
+            return params;
+        }
+
+        private static void check(LocalDate from, LocalDate to, String what) {
+            if (from.isAfter(to)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, what + " 시작일이 종료일보다 늦습니다");
+            }
+            if (ChronoUnit.DAYS.between(from, to) + 1 > MAX_DAYS) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, what + " 기간은 " + MAX_DAYS + "일까지입니다");
+            }
+        }
+
+        private static LocalDate date(Map<String, Object> params, String name) {
+            Object value = params.get(name);
+            return value == null ? null : LocalDate.parse(value.toString());
+        }
+    }
+}
