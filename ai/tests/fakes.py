@@ -32,10 +32,8 @@ GOOD_DRAFT = RecipeDraft(
     description="딸기청과 우유로 만드는 기본 딸기라떼",
 )
 
-# 신메뉴 후보: 레시피 초안 + 분류 · 추천 이유 · 검색어 (분류 "커피" 는 CONTEXT 에 없어 정리 단계에서 비워진다)
-NEW_MENU_DRAFT = NewMenuDraft(
-    **GOOD_DRAFT.model_dump(), category="커피", reason="우유를 쓰는 메뉴가 잘 팔려요", keywords=["딸기라떼"]
-)
+# 신메뉴 후보: 레시피 초안 + 분류 · 추천 이유 (분류 "커피" 는 CONTEXT 에 없어 정리 단계에서 비워진다)
+NEW_MENU_DRAFT = NewMenuDraft(**GOOD_DRAFT.model_dump(), category="커피", reason="우유를 쓰는 메뉴가 잘 팔려요")
 
 BAD_DRAFT = RecipeDraft(
     menu_name="딸기라떼",
@@ -111,16 +109,21 @@ class FakeWriter:
     """drafts 에 넣은 초안을 차례로 돌려준다. 예외를 넣어 두면 그 차례에 예외를 던진다.
 
     받은 수정 요청(검증 결과) · 사장님 추천 방향(focus) · 기준 날짜(today)를 기록한다.
+    신메뉴 검색어 고르기에는 keywords 를 돌려준다 (예외를 넣으면 던진다). 부른 횟수는 keyword_calls 에 센다.
     """
 
-    def __init__(self, drafts: list[RecipeDraft | Exception]):
+    def __init__(self, drafts: list[RecipeDraft | Exception], keywords: list[str] | Exception | None = None):
         self._drafts = list(drafts)
+        self._keywords = ["뱅쇼", "유자차"] if keywords is None else keywords
+        self.keyword_calls = 0
         self.previouses: list[RecipeDraft | None] = []      # 수정 요청과 함께 받은 이전 초안
         self.feedbacks: list[RecipeValidation | None] = []
         self.focuses: list[str | None] = []
         self.todays: list = []
+        self.trendses: list = []                            # 초안을 쓸 때 받은 트렌드 응답
 
-    def write(self, menu_name, context, previous=None, validation=None, focus=None, today=None) -> RecipeDraft:
+    def write(self, menu_name, context, previous=None, validation=None, focus=None, today=None, trends=None) -> RecipeDraft:
+        self.trendses.append(trends)
         self.previouses.append(previous)
         self.feedbacks.append(validation)
         self.focuses.append(focus)
@@ -129,3 +132,9 @@ class FakeWriter:
         if isinstance(next_draft, Exception):
             raise next_draft
         return next_draft
+
+    def pick_keywords(self, context, focus, today) -> list[str]:
+        self.keyword_calls += 1
+        if isinstance(self._keywords, Exception):
+            raise self._keywords
+        return self._keywords

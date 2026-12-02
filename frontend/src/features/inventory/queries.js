@@ -21,13 +21,13 @@ function useInventoryScope() {
   return { memberId, epoch, storeId, ready: Boolean(memberId && storeId), root: ['inventory-server', memberId, epoch, storeId] }
 }
 
-/** 재고 현황 목록. statuses 는 탭 조건 (비면 전체). 사용 중 품목만이 기본 */
-export function useStockSummaries({ name = '', statuses = [], active = true } = {}) {
+/** 재고 현황 목록. statuses 는 탭 조건 (비면 전체). 사용 중 품목만이 기본. enabled = false 면 읽지 않는다 (헤더 알림이 주간 정비 알림이 있을 때만) */
+export function useStockSummaries({ name = '', statuses = [], active = true, enabled = true } = {}) {
   const scope = useInventoryScope()
   return useQuery({
     queryKey: [...scope.root, 'stocks', { name: name.trim(), statuses: [...statuses].sort(), active }],
     queryFn: ({ signal }) => inventoryApi.getStockSummaries(scope.storeId, { name, statuses, active, size: STOCK_PAGE_SIZE }, { signal }),
-    enabled: scope.ready,
+    enabled: scope.ready && enabled,
     staleTime: 30000,
   })
 }
