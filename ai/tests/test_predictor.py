@@ -1,16 +1,13 @@
 """임시 이동평균 예측기 계산 규칙 (#37). 외부 의존 없이 계산만 확인한다."""
 
-import json
 from datetime import date, timedelta
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
 
 from app.forecast.moving_average import MODEL_VERSION, MovingAveragePredictor
-from app.models.forecast import MAX_TARGET_DAYS, ForecastRequest, ForecastResponse, ForecastStatus
+from app.models.forecast import MAX_TARGET_DAYS, ForecastRequest, ForecastStatus
 
-CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "forecast"
 MONDAY = date(2026, 11, 2)
 
 predictor = MovingAveragePredictor()
@@ -57,17 +54,6 @@ def weeks(*mondays: int | None, other: int | None = 1) -> list[int | None]:
 def test_predictor_declares_version_and_min_history():
     assert predictor.model_version == MODEL_VERSION == "placeholder-ma"
     assert predictor.min_history_days == 14
-
-
-def test_contract_example_request_gives_contract_example_response():
-    request = ForecastRequest.model_validate(json.loads((CONTRACTS / "forecast.request.json").read_text("utf-8")))
-    expected = json.loads((CONTRACTS / "forecast.response.json").read_text("utf-8"))
-
-    response = ForecastResponse(
-        model_version=predictor.model_version, data_as_of=request.data_as_of, menus=predictor.predict(request)
-    )
-
-    assert response.model_dump(mode="json") == expected
 
 
 def test_mean_of_same_weekday_with_min_and_max():

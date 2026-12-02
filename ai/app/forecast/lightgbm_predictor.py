@@ -4,7 +4,7 @@
 - 분석 기간은 28일(D − 27 ~ D)이 필요하다 (#201). 메뉴별 받은 날이 14일 미만이면 그 메뉴는 INSUFFICIENT_DATA
 - 학습에 없는 매장 · 메뉴는 기준값(같은 요일 최근 평균)으로 예측하고 drivers.method = BASELINE 으로 구분한다 (#201)
 - 요청의 menus[].category · calendar(휴무 · 일정)를 모델 입력으로 넘긴다 (#201). 일정은 그날 하루짜리로 넘긴다
-- 서버가 쓰는 예측기(routes.load_predictor)로 바꾸는 것은 따로 한다 (설정 app.forecast.model-version 순서 · 이미지 확인)
+- 서버가 쓰는 예측기다 (routes.load_predictor). 발주 · 재고가 읽는 버전(Spring app.forecast.model-version)은 이 버전 예측이 저장된 뒤 바꾼다
 """
 
 from decimal import ROUND_HALF_UP, Decimal
