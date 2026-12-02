@@ -37,7 +37,7 @@ function UsageCard({ item, range, open, onToggle }) {
     <div className="flex flex-wrap items-start justify-between gap-2"><h3 className="min-w-0 text-body font-bold text-ink">{coupon.name}</h3><Pill tone={periodStatus === 'RUNNING' ? 'deep' : 'gray'}>{COUPON_PERIOD_STATUSES[periodStatus] ?? '기간 상태 확인 필요'}</Pill></div>
     <dl className="flex flex-col gap-2 text-caption">
       <div className="flex flex-wrap justify-between gap-2"><dt className="flex items-center gap-1 text-ink-sub"><CalendarDays size={13} aria-hidden="true" />운영 기간</dt><dd>{rangeText(coupon.validFrom, coupon.validTo)}</dd></div>
-      <div className="flex flex-wrap justify-between gap-2"><dt className="text-ink-sub">POS 등록</dt><dd>{COUPON_POS_STATUSES[coupon.posSyncStatus] ?? '확인 필요'}</dd></div>
+      <div className="flex flex-wrap justify-between gap-2"><dt className="text-ink-sub">POS 등록</dt><dd className="flex items-center gap-2">{COUPON_POS_STATUSES[coupon.posSyncStatus] ?? '확인 필요'}<Link to={`/promotions/coupons/${coupon.couponId}`} className="font-bold text-woori-deep underline">결과 보기</Link></dd></div>
     </dl>
     <Pill tone="gray">{COUPON_USAGE_STATUSES[usage.status] ?? '사용 현황 확인 필요'}</Pill>
     <dl className="grid grid-cols-2 gap-x-4 gap-y-5 rounded-input bg-woori-tint p-4">

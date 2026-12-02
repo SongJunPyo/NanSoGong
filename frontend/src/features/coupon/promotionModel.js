@@ -32,6 +32,22 @@ export const POS_SYNC_LABEL = {
   UNSUPPORTED: 'POS 미지원',
 }
 
+export const POS_SYNC_STEPS = ['승인', '반영 요청', '반영 완료', '사용 집계']
+
+/**
+ * POS 반영 결과(#227) → 화면 표시. 상태는 서버 값 그대로 쓰고 문구 · 단계만 정한다.
+ * kind: done(완료) · waiting(대기 · 확인 중, 자동으로 다시 읽음) · manual(직접 확인 필요) · failed(재시도 가능) · unsupported(조건을 바꿔야 함)
+ */
+export function posSyncView(sync) {
+  const status = sync?.posSyncStatus
+  if (status === 'SYNCED') return { kind: 'done', title: 'POS에 프로모션이\n등록됐어요', current: 3, failAt: -1 }
+  if (status === 'FAILED') return { kind: 'failed', title: 'POS 등록에 실패했어요', current: 2, failAt: 2 }
+  if (status === 'UNSUPPORTED') return { kind: 'unsupported', title: 'POS가 이 조건을\n지원하지 않아요', current: 2, failAt: 2 }
+  if (status === 'CHECKING' && sync.manualCheckNeeded) return { kind: 'manual', title: 'POS에서 등록 여부를\n확인해 주세요', current: 1, failAt: -1 }
+  if (status === 'CHECKING') return { kind: 'waiting', title: 'POS 등록 결과를\n확인하고 있어요', current: 1, failAt: -1 }
+  return { kind: 'waiting', title: 'POS에 등록하고 있어요', current: 1, failAt: -1 }
+}
+
 /** 승인 · 보류는 결정 전 상태에서만. 보완 필요는 조건이 검증을 통과하지 못해 승인할 수 없다 (domain.md 쿠폰 추천안 결정) */
 export const canDecide = (suggestion) => ['PENDING', 'ON_HOLD'].includes(suggestion?.status)
 export const canHold = (suggestion) => suggestion?.status === 'PENDING'

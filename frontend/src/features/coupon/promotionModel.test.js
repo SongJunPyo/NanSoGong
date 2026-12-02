@@ -133,3 +133,29 @@ test('다시 추천 HTTP: 본문 { request } (앞뒤 공백 제거), 빈 문구 
   assert.doesNotThrow(() => api.regenerate(11, 41, '가'.repeat(300)))
   assert.throws(() => api.regenerate(11, null, '줄여 주세요'), /추천을 선택/)
 })
+
+test('POS 반영 결과: 서버 상태 그대로 완료 · 대기 · 확인 중 · 직접 확인 · 실패 · 미지원을 나눈다', async () => {
+  const { posSyncView } = await import('./promotionModel.js')
+  const kind = (sync) => posSyncView(sync).kind
+  assert.equal(kind({ posSyncStatus: 'SYNCED' }), 'done')
+  assert.equal(kind({ posSyncStatus: 'PENDING' }), 'waiting')
+  assert.equal(kind({ posSyncStatus: 'CHECKING', manualCheckNeeded: false }), 'waiting')
+  assert.equal(kind({ posSyncStatus: 'CHECKING', manualCheckNeeded: true }), 'manual')
+  assert.equal(kind({ posSyncStatus: 'FAILED' }), 'failed')
+  assert.equal(kind({ posSyncStatus: 'UNSUPPORTED' }), 'unsupported')
+  assert.deepEqual([posSyncView({ posSyncStatus: 'SYNCED' }).current, posSyncView({ posSyncStatus: 'FAILED' }).failAt], [3, 2])
+})
+
+test('POS 반영 HTTP: 결과 조회 GET · 재시도 POST', async () => {
+  const calls = []
+  const transport = createApiTransport({ base: '/api', getSession: () => ({ accessToken: 'test-only', sessionEpoch: 1 }),
+    fetcher: async (url, options) => { calls.push({ url, options }); return { ok: true, status: 200, json: async () => ({ posSyncStatus: 'PENDING' }) } } })
+  const api = createCouponApi(transport.request)
+  await api.getPosSync(11, 7)
+  await api.retryPosSync(11, 7)
+  assert.deepEqual(calls.map((c) => [c.options.method ?? 'GET', c.url]), [
+    ['GET', '/api/stores/11/coupons/7/pos-sync'],
+    ['POST', '/api/stores/11/coupons/7/sync-retries'],
+  ])
+  assert.throws(() => api.retryPosSync(11, null), /쿠폰을 선택/)
+})

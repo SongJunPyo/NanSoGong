@@ -76,7 +76,7 @@ function PromotionApprove({ id }) {
       <Card tone="line">
         <H2>승인하면</H2>
         <P tone="ink">지금 원가 · 예산 · 진행 중인 쿠폰으로 조건을 다시 검증한 뒤, 쿠폰을 POS 반영 대기로 만들어요. 검증에 실패하면 아무것도 저장하지 않아요.</P>
-        <P tone="mute" small>POS 등록 실행은 아직 준비 중이에요. 보류 · 반려하면 POS 에 보내지 않아요.</P>
+        <P tone="mute" small>승인하면 1분 안에 POS에 등록하고, 결과 화면에서 확인할 수 있어요. 보류 · 반려하면 POS 에 보내지 않아요.</P>
       </Card>
       <Field label="보류 · 반려 이유 (선택)" placeholder="예: 다음 주에 시즌 메뉴를 바꿀 예정이에요" value={reason}
         onChange={(e) => setReason(e.target.value)} maxLength={500} />
@@ -108,8 +108,9 @@ function Approved({ result }) {
           <Pill tone={coupon?.posSyncStatus === 'SYNCED' ? 'ok' : 'amber'}>{POS_SYNC_LABEL[coupon?.posSyncStatus] ?? '확인 불가'}</Pill>
         </div>
       </Card>
-      <P tone="mute" small>POS 등록 실행은 아직 준비 중이라 반영 대기로 남아 있어요. 승인 기록은 저장됐어요.</P>
-      <Button to="/sales/promotions">혜택 성과 보기</Button>
+      <P tone="mute" small>승인한 조건 그대로 1분 안에 POS에 등록해요. 결과 화면에서 진행을 볼 수 있어요.</P>
+      {coupon?.couponId && <Button to={`/promotions/coupons/${coupon.couponId}`}>POS 반영 결과 보기</Button>}
+      <Button variant="outline" to="/sales/promotions">혜택 성과 보기</Button>
       <Button variant="outline" to="/promotions">프로모션 목록으로</Button>
     </>
   )

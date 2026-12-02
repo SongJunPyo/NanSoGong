@@ -27,6 +27,13 @@ export function createCouponApi(request) {
     return encodeURIComponent(value)
   }
   return {
+    // ---- 승인한 쿠폰의 POS 반영 (#227). 등록 자체는 서버 작업이 1분마다 한다 ----
+    getPosSync: (storeId, couponId, { signal } = {}) =>
+      request(`${store(storeId)}/coupons/${id(couponId, '조회할 쿠폰을 선택해 주세요.')}/pos-sync`, { signal }),
+    /** 실패(FAILED)한 등록만 같은 요청 · 같은 키로 다시 보낸다 (202) */
+    retryPosSync: (storeId, couponId) =>
+      request(`${store(storeId)}/coupons/${id(couponId, '다시 보낼 쿠폰을 선택해 주세요.')}/sync-retries`, { method: 'POST' }),
+
     // ---- 쿠폰 운영 설정 (#149 · #163). 저장은 통째로 바꾼다 ----
     getSettings: (storeId, { signal } = {}) => request(`${store(storeId)}/coupons/settings`, { signal }),
     saveSettings: (storeId, settings) => request(`${store(storeId)}/coupons/settings`, { method: 'PUT', body: JSON.stringify(settings) }),

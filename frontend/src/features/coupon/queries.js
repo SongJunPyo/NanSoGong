@@ -6,18 +6,6 @@ import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { couponReadScopeKey, promotionsQueryOptions, promotionPerformanceQueryOptions, promotionRedemptionsQueryOptions } from './coupon-read-queries'
 import { JOB_FINISHED, OPEN_STATUSES } from './promotionModel'
-import * as mock from './mock'
-
-// TODO 서버 API가 생기면 queryFn 을 api.js 함수로 바꾼다 (화면 코드는 그대로)
-//   예) queryFn: () => getInventory(storeId)
-// queryKey 에 storeId 를 넣어 매장별로 캐시를 나눈다 (useStoreSelection 주석 참고)
-const useMockQuery = (key, data) => {
-  const storeId = useStoreSelection((s) => s.storeId)
-  return useQuery({ queryKey: [...key, storeId], queryFn: async () => data, initialData: data })
-}
-
-/** POS 반영 결과(16-1 · 16-2) 화면만 쓰는 목업. POS 등록 실행(#227)이 생기면 서버 쿠폰 조회로 바꾼다 */
-export const usePromotion = () => useMockQuery(['coupon', 'promotion'], mock.promotion)
 
 export function useCouponReadScope() {
   const memberId = useAuthStore((s) => s.user?.memberId)
@@ -32,6 +20,37 @@ export function useCouponReadScope() {
 function useCouponAgentScope() {
   const scope = useCouponReadScope()
   return { ...scope, ready: Boolean(scope.memberId && scope.storeId), root: ['coupon', 'agent', scope.memberId, scope.sessionEpoch, scope.storeId] }
+}
+
+/**
+ * 승인한 쿠폰의 POS 반영 결과 (#227). 반영 대기 · 결과 확인 중이면 5초마다 다시 읽는다 (서버 작업이 1분마다 등록 · 확인한다).
+ * 완료 · 실패 · 미지원 · 직접 확인이 필요하면 멈춘다
+ */
+export function useCouponPosSync(couponId) {
+  const scope = useCouponAgentScope()
+  return useQuery({
+    queryKey: [...scope.root, 'pos-sync', String(couponId)],
+    queryFn: ({ signal }) => couponHttp.getPosSync(scope.storeId, couponId, { signal }),
+    enabled: scope.ready && Boolean(couponId),
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: (query) => {
+      const data = query.state.data
+      if (query.state.status === 'error' || !data || data.manualCheckNeeded) return false
+      return ['PENDING', 'CHECKING'].includes(data.posSyncStatus) ? 5000 : false
+    },
+  })
+}
+
+/** POS 등록 재시도 (FAILED 만). 성공하면 응답으로 결과 캐시를 바꾸고 쿠폰 조회를 다시 읽는다 */
+export function useRetryPosSync(couponId) {
+  const scope = useCouponAgentScope()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => couponHttp.retryPosSync(scope.storeId, couponId),
+    onSuccess: (result) => client.setQueryData([...scope.root, 'pos-sync', String(couponId)], result),
+    onSettled: () => { client.invalidateQueries({ queryKey: couponReadScopeKey(scope) }) },
+  })
 }
 
 /** 쿠폰 운영 설정 (UF-07 1단계). 화면에 들어올 때마다 새로 읽는다 */
