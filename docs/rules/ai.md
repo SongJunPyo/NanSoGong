@@ -70,7 +70,7 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 
 | 항목 | 규칙 |
 |---|---|
-| 맥락 | `coupon-context` 를 읽는다: 운영 설정(목표 · 월 예산 · 제외 메뉴 · 제외 시간대 · 수정 한도), 메뉴(판매가 · 1개당 할인 상한 `maxUnitDiscount` · 최근 판매 수량), 시간대별 판매, 진행 중 쿠폰, 이번 달 예산, 사전 점검 |
+| 맥락 | `coupon-context` 를 읽는다: 운영 설정(목표 · 월 예산 · 제외 메뉴 · 제외 시간대 · 수정 한도), 메뉴(판매가 · 1개당 할인 상한 `maxUnitDiscount` · 최근 판매 수량), 시간대별 · 요일별 판매, 진행 중 쿠폰, 이번 달 예산, 사전 점검 |
 | 사전 점검 | `precheck.ok` 가 `false` 면 LLM을 부르지 않고 보류 제안(`NEEDS_FIX`, `stage: PRECHECK`, `payload: {}`, 제목 `쿠폰 제안 보류`)을 저장한다 |
 | LLM 입력 | 운영 설정, 메뉴표(할인 상한. 모르면 "모름", 0원이면 "할인 불가", 제외 메뉴 표시), 시간대 · 요일별 판매(없으면 "자료 없음", 일부 날짜만 받았으면 "일부 자료"), 진행 중 쿠폰(대상 불명 · 전체 메뉴 표시), 기준 날짜(한국 날짜). 원가 원본은 보내지 않는다 |
 | LLM 출력 | 쿠폰 조건 1개(`CouponCondition`) = 검증 요청 = 제안 `payload`. Spring이 400으로 거절할 형식(메뉴 · 요일 중복, 할인율 1 ~ 99 밖, 원 미만 정액, 기간 · 시간 역순, 메뉴 50개 · 시간대 5개 초과)은 Python 모델이 형식 오류로 먼저 잡는다 |
@@ -78,7 +78,9 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 | 형식 오류 | 첫 생성에서 나면 저장 없이 `FAILED`(`GENERATION_FAILED`). 수정 중에 나면 직전 조건으로 보류(`NEEDS_FIX`) 저장 |
 | 결과 | `suggestion`(`COUPON`). 검증 통과는 `PENDING`(제목 = 쿠폰 이름, 요약 = `reason`), 한도까지 실패하면 `NEEDS_FIX`(`stage: VALIDATION`, 마지막 조건). 보류도 제안을 저장했으므로 작업은 `SUCCEEDED` 다. `evidence` = `stage` · `issues` · `validation` · `revisions` |
 | 재생성 | 사장님 요청 문구(작업 입력 `request`)와 기준 제안(맥락 `baseSuggestion`)으로 다시 만든다 (#195). Spring 쪽(시작 · 맥락 · 저장)은 있고, **Python 이 이 둘을 프롬프트에 넣는 부분은 아직**이다 |
-| 아직 없음 | 요일별 판매(Spring이 아직 `null`), 재고 충돌 검증(`STOCK_CONFLICT`), 재생성 입력의 프롬프트 반영(Python) |
+| 목표 | `SLOW_HOURS` · `SLOW_DAYS` · `SLOW_MENUS` (#258). 목표 = AI 가 주로 고르는 칸(`timeRanges` · `daysOfWeek` · `menuIds`)이고 다른 칸을 막지 않는다 ([계약](../../contracts/coupon-suggest/README.md#목표-goal-258)). |
+| 판매 비교 | `SLOW_HOURS`는 `timeRanges`, `SLOW_DAYS`는 `daysOfWeek`, `SLOW_MENUS`는 `recentSalesQty`가 낮은 `menuIds`를 중심으로 고른다. 요일은 Spring이 계산한 `averageOrders`로 비교하고 합계로 비교하지 않는다. 주문 0인 시간·요일은 고르지 않고, 평균이 모르면 요일을 추측하지 않는다. 다른 조건 칸은 함께 정할 수 있다 |
+| 아직 없음 | 재고 충돌 검증(`STOCK_CONFLICT`), 재생성 입력의 프롬프트 반영(Python) |
 
 ## 공통 작업 순서
 

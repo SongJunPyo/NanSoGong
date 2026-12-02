@@ -36,7 +36,7 @@
 |---|---|---|
 | 매장 | `StoreService.checkOwner(memberId, storeId)` | 내 매장이 아니면 403 |
 | 매장 | `StoreService.closedDaysByStore()` | 수요예측 스케줄러용 전체 매장 번호 → 정기 휴무 요일 `Map<Long, List<String>>` (#268). `store.closed_days`에서 null 요소만 제외하고 저장된 값을 그대로 준다. null · 빈 목록 · null 요소뿐인 목록은 빈 목록, 매장이 없으면 빈 Map이다. 회원 번호 · `checkOwner` 없이 서버 내부에서만 호출하며 외부 요청의 매장 권한은 호출자가 확인한다. 반환 Map · 목록은 변경할 수 없다 |
-| 쿠폰 | `CouponSuggestService.context(memberId, storeId)` · `validate(memberId, storeId, CouponConditionRequest)` | 쿠폰 제안 맥락 · 조건 검증 (#150). 에이전트(`AgentJobService`)가 작업 행의 매장 · 요청자로 부른다. 메뉴 목록 · 원가는 `MenuService.getMenus` · `MenuCostService.getCost`(요청자 권한 확인 포함), 판매는 `SalesSummaryService.sumByPosMenu` + `MenuService.resolveBaseMenus`, 시간대별 판매는 `SalesSummaryService.sumByHour` 로 읽는다 |
+| 쿠폰 | `CouponSuggestService.context(memberId, storeId)` · `validate(memberId, storeId, CouponConditionRequest)` | 쿠폰 제안 맥락 · 조건 검증 (#150). 에이전트(`AgentJobService`)가 작업 행의 매장 · 요청자로 부른다. 메뉴 목록 · 원가는 `MenuService.getMenus` · `MenuCostService.getCost`(요청자 권한 확인 포함), 판매는 `SalesSummaryService.sumByPosMenu` + `MenuService.resolveBaseMenus`, 시간대별 · 요일별 판매는 `SalesSummaryService.sumByHour` · `sumByWeekday` 로 읽는다. 요일별 비교는 받은 날 수로 나눈 하루 평균 주문 수(소수 둘째 자리 반올림)로 한다 |
 | 매장 | `StoreService.getCouponSettings(storeId)` · `replaceCouponSettings(storeId, Map)` | 쿠폰 운영 설정 원본 JSON(`store.coupon_settings`)을 읽기 · 통째로 바꾸기 (#149). 저장한 적이 없으면 빈 값. 매장 권한 · 구조 검증은 부르는 쪽(쿠폰)이 한다 |
 | 홈 | `HomeReadService.overview(memberId, storeId)` | 권한 확인 후 한국 날짜의 매장명 · 오늘 매출/지난주 같은 요일 비교 · 날씨 → `HomeOverviewResponse`. 출처별 실패와 미수신을 보존한다 ([홈 통합 조회](backend.md#홈-통합-조회)) |
 | 홈 | `HomeReadService.briefing(memberId, storeId, inventoryPage, inventorySize, receivingPage, receivingSize)` | 재고 확인 대상 · 미입고 발주를 독립된 페이지로 조회하고 서버 사실 요약 → `HomeBriefingResponse`. `NO_THRESHOLD`만인 품목은 조치 대상에서 제외한다. AI 생성 · 제안 저장 · 외부 실행은 하지 않는다 |
@@ -49,6 +49,7 @@
 | 매출 | `SalesService.findItemIdsByDeductStatus(status, afterId, limit)` | 차감 상태별 판매 항목 번호 중 `afterId` 보다 큰 것을 번호 순으로 `limit` 개 (차감 작업이 끝까지 넘겨 보는 용도, 잠그지 않음) |
 | 매출 | `SalesService.findDeductedItemsWithCancel(updatedSince, afterId, limit)` | `DONE` 이고 취소가 있으며 그 뒤에 바뀐 항목 중 번호가 `afterId` 보다 큰 것 → `SalesCanceledItem` (번호 · 누적 취소 수량). 번호 순. 다음 페이지는 마지막 번호를 `afterId` 로 (처음은 0) |
 | 매출 | `SalesSummaryService.sumByHour(storeId, from, to)` | 기간 판매를 한국 시간 0 ~ 23시별 `SalesHourSales`(시 · 주문 수 · 매출) 24줄로 (#150 쿠폰 제안 맥락, 매출 보기 `groupBy=HOUR` 와 같은 기준). 기간에 받은 날이 하나도 없으면 null. 매장 권한 · 기간 검사는 부르는 쪽이 한다 |
+| 매출 | `SalesSummaryService.sumByWeekday(storeId, from, to)` | 기간 판매를 요일별 `SalesWeekdaySales`(요일 · 주문 수 · 매출 · 받은 날 수) 로 월 → 일 (#258 쿠폰 제안 맥락, 매출 보기와 같은 기준). 받은 날만 더하고, 받은 날이 없는 요일은 줄이 없다. 기간에 받은 날이 하나도 없으면 null. 매장 권한 · 기간 검사는 부르는 쪽이 한다 |
 | 매출 | `SalesSummaryService.sumByPosMenu(storeId, from, to)` | 기간 판매를 (POS 연동, POS 메뉴 코드)별로 → `SalesMenuSales` (판매량 Σ(수량 − 취소 수량) · 매출(반올림 전, [매출 집계](#매출-집계) 1) · 마지막 POS 이름) + 받은 범위 · 기간 중 받은 날 수 (#116 메뉴 분석). 옵션은 줄 안이라 따로 세지 않는다. 매장 권한 · 기간 검사는 부르는 쪽이 한다 |
 | 매출 | `SalesSummaryService.getSummary(memberId, storeId, from, to, groupBy, compareFrom, compareTo)` | 매장 권한 · 조회/비교 기간(최대 366일) 검증 후 `SalesSummaryResponse`. `compareFrom` · `compareTo`는 함께 지정하거나 함께 생략한다. 미수신 `null` · 비교 결과 · 수집 범위 · 연동 상태를 보존하며 홈·쿠폰이 재집계하지 않는다. 쿠폰의 전후 비교는 DAY로 각각 읽고 매장 전체 관측임을 안내한다. 읽기 전용 트랜잭션이다 |
 | 연동 | `IntegrationService.checkPosIntegration(storeId, integrationId)` | 이 매장의 POS 연동(`TOSS_PLACE`)이 아니면(없음 · 다른 매장 · 다른 종류) 400. `status` 는 보지 않는다 (연결 해제 후 데이터 보존 범위 미정) |
@@ -329,7 +330,9 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계다. API는 `POST /api/stores/{stor
 - 쿠폰 조건은 AI가 제안하고, 서버가 예산 · 마진 · 제외 조건 · 재고 · 기존 쿠폰과의 충돌을 검증한다.
 - 정해진 횟수 안에서 고쳐도 맞지 않으면 보류한다.
 - **운영 설정** (`GET` · `PUT /api/stores/{storeId}/coupons/settings`, #149): 목표 · 월 예산 · 제외 메뉴 · 제외 시간대 · 재조정 한도를 매장마다 하나 저장하고 다음 추천부터 다시 쓴다. 저장은 통째로 바꾼다.
-  - 목표 `goal`: `OFF_PEAK_SALES`(비수기 · 한가한 시간대 매출) · `REVISIT`(재방문) · `NEW_CUSTOMER`(신규 고객)
+  - 목표 `goal` (#258): 쿠폰 조건 칸 기준이다. **목표 = AI 가 주로 고르는 칸이고, 다른 칸을 막지 않는다** (예: `SLOW_HOURS` 인데 메뉴 지정 가능). 근거 자료와 함께 [계약](../../contracts/coupon-suggest/README.md#목표-goal-258)에 있다
+    - `SLOW_HOURS`(한가한 시간대 매출 → `timeRanges`, 근거 시간대별 판매) · `SLOW_DAYS`(한가한 요일 매출 → `daysOfWeek`, 근거 요일별 판매) · `SLOW_MENUS`(덜 팔리는 메뉴 판매 → `menuIds`, 근거 메뉴별 판매 수량)
+    - 재방문 · 신규 고객은 손님을 고르는 조건 칸 · 손님 단위 자료가 없어 뺐다. 생기면 다시 추가한다
   - 월 예산 `monthlyBudget`: 0 이상 원 단위 정수. 제외 메뉴 `excludedMenuIds`: 이 매장 **기본 메뉴**만 (옵션 · 다른 매장 · 없는 메뉴는 400 `COUPON_EXCLUDED_MENU_INVALID`), 중복은 하나로 50개까지
   - 제외 시간대 `excludedHours`: `[{start, end}]` 한국 시간 `HH:mm`, 시작 < 끝 (자정을 넘으면 두 구간), 5개까지. 재조정 한도 `readjustLimit`: 1 ~ 2
   - 저장한 적이 없으면 `configured: false` 와 기본값(재조정 한도 2)을 준다. 예전 값이 규칙과 다르면(목표가 한글 문장인 데모 값 등) 그 칸만 비워서 준다

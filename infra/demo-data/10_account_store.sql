@@ -19,13 +19,13 @@ SELECT m.member_id, v.biz_reg_no, v.name, m.name, current_date - 1200, 'VERIFIED
 FROM (VALUES
   ('demo-office', '1000000001', '모닝컵', '카페', '서울특별시 중구 을지로 100',
    '{"mon":["07:00","20:00"],"tue":["07:00","20:00"],"wed":["07:00","20:00"],"thu":["07:00","20:00"],"fri":["07:00","20:00"],"sat":["10:00","18:00"],"sun":["10:00","18:00"]}',
-   '{"goal":"한가한 시간대 매출","monthlyBudget":300000,"excludedMenuIds":[],"excludedHours":[],"readjustLimit":1}'),
+   '{"goal":"SLOW_HOURS","monthlyBudget":300000,"excludedMenuIds":[],"excludedHours":[],"readjustLimit":1}'),
   ('demo-campus', '1000000002', '공강커피', '카페', '서울특별시 서대문구 연세로 100',
    '{"mon":["09:00","23:00"],"tue":["09:00","23:00"],"wed":["09:00","23:00"],"thu":["09:00","23:00"],"fri":["09:00","23:00"],"sat":["09:00","23:00"],"sun":["09:00","23:00"]}',
-   '{"goal":"한가한 시간대 매출","monthlyBudget":200000,"excludedMenuIds":[],"excludedHours":[],"readjustLimit":1}'),
+   '{"goal":"SLOW_HOURS","monthlyBudget":200000,"excludedMenuIds":[],"excludedHours":[],"readjustLimit":1}'),
   ('demo-home', '1000000003', '오후의 디저트', '디저트카페', '서울특별시 노원구 상계로 100',
    '{"mon":["10:00","22:00"],"tue":["10:00","22:00"],"wed":["10:00","22:00"],"thu":["10:00","22:00"],"fri":["10:00","22:00"],"sat":["10:00","22:00"],"sun":["10:00","22:00"]}',
-   '{"goal":"평일 매출","monthlyBudget":300000,"excludedMenuIds":[],"excludedHours":[],"readjustLimit":1}')
+   '{"goal":"SLOW_DAYS","monthlyBudget":300000,"excludedMenuIds":[],"excludedHours":[],"readjustLimit":1}')
 ) AS v(login_id, biz_reg_no, name, category, address, open_hours, coupon_settings)
 JOIN member m ON m.login_id = v.login_id;
 

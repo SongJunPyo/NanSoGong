@@ -126,9 +126,27 @@ class CouponSuggestFlowTest {
         sale("O3", today.minusDays(5), "A1", 4000, 4, 0);
         sale("O4", today.minusDays(29), "L1", 4500, 9, 0);
 
-        settings("{\"goal\":\"OFF_PEAK_SALES\",\"monthlyBudget\":100000,\"excludedMenuIds\":[" + americanoId
+        settings("{\"goal\":\"SLOW_HOURS\",\"monthlyBudget\":100000,\"excludedMenuIds\":[" + americanoId
                 + "],\"excludedHours\":[{\"start\":\"12:00\",\"end\":\"13:00\"}],\"readjustLimit\":2}");
         jobId = job(storeId, memberId, AgentJobType.COUPON_SUGGEST);
+    }
+
+    @Test
+    void 요일마다_받은_날_수가_달라도_하루_평균으로_비교한다() throws Exception {
+        jdbc.update("DELETE FROM sales_order_item WHERE store_id = ?", storeId);
+        jdbc.update("DELETE FROM sales_order WHERE store_id = ?", storeId);
+        sale("FIRST", today.minusDays(10), "L1", 4500, 1, 0);
+        sale("SAME", today.minusDays(3), "L1", 4500, 1, 0);
+        sale("ONCE", today.minusDays(6), "L1", 4500, 1, 0);
+
+        call(get(url("/coupon-context")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.salesPeriod.receivedDays").value(10))
+                .andExpect(jsonPath("$.salesByWeekday[?(@.dayOfWeek == '" + day(today.minusDays(10)) + "')].days").value(contains(2)))
+                .andExpect(jsonPath("$.salesByWeekday[?(@.dayOfWeek == '" + day(today.minusDays(10)) + "')].orders").value(contains(2)))
+                .andExpect(jsonPath("$.salesByWeekday[?(@.dayOfWeek == '" + day(today.minusDays(10)) + "')].averageOrders").value(contains(1.0)))
+                .andExpect(jsonPath("$.salesByWeekday[?(@.dayOfWeek == '" + day(today.minusDays(6)) + "')].days").value(contains(1)))
+                .andExpect(jsonPath("$.salesByWeekday[?(@.dayOfWeek == '" + day(today.minusDays(6)) + "')].averageOrders").value(contains(1.0)));
     }
 
     @Test
@@ -144,7 +162,7 @@ class CouponSuggestFlowTest {
 
         call(get(url("/coupon-context"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.couponSettings.configured").value(true))
-                .andExpect(jsonPath("$.couponSettings.goal").value("OFF_PEAK_SALES"))
+                .andExpect(jsonPath("$.couponSettings.goal").value("SLOW_HOURS"))
                 .andExpect(jsonPath("$.couponSettings.excludedHours[0].start").value("12:00"))
                 .andExpect(jsonPath("$.couponSettings.readjustLimit").value(2))
                 .andExpect(jsonPath("$.salesPeriod.from").value(today.minusDays(28).toString()))
@@ -169,7 +187,14 @@ class CouponSuggestFlowTest {
                 .andExpect(jsonPath("$.salesByHour[10].hour").value(10))
                 .andExpect(jsonPath("$.salesByHour[10].orders").value(3))                // 기간 안 주문 3건 모두 10시
                 .andExpect(jsonPath("$.salesByHour[0].orders").value(0))
-                .andExpect(jsonPath("$.salesByWeekday").value(nullValue()))
+                // 요일별 (#258): 28일을 다 받았으니 7줄 월 → 일. 3일 전 · 10일 전은 같은 요일이라 더한다
+                .andExpect(jsonPath("$.salesByWeekday.length()").value(7))
+                .andExpect(jsonPath("$.salesByWeekday[0].dayOfWeek").value("MON"))
+                .andExpect(jsonPath("$.salesByWeekday[0].days").value(4))
+                .andExpect(jsonPath("$.salesByWeekday[6].dayOfWeek").value("SUN"))
+                .andExpect(jsonPath("$.salesByWeekday[?(@.dayOfWeek == '" + day(today.minusDays(3)) + "')].orders").value(contains(2)))
+                .andExpect(jsonPath("$.salesByWeekday[?(@.dayOfWeek == '" + day(today.minusDays(5)) + "')].orders").value(contains(1)))
+                .andExpect(jsonPath("$.salesByWeekday[?(@.dayOfWeek == '" + day(today.minusDays(1)) + "')].orders").value(contains(0)))
                 .andExpect(jsonPath("$.budget.month").value(YearMonth.from(today).toString()))
                 .andExpect(jsonPath("$.budget.usedAmount").value(50000))      // 20,000 + 데모 30,000 (실패 쿠폰 제외)
                 .andExpect(jsonPath("$.budget.remainingAmount").value(50000))
@@ -191,6 +216,7 @@ class CouponSuggestFlowTest {
                 .andExpect(jsonPath("$.menus[0].recentSalesQty").value(nullValue()))   // 판매를 받지 못함 ≠ 0
                 .andExpect(jsonPath("$.salesPeriod.receivedDays").value(0))
                 .andExpect(jsonPath("$.salesByHour").value(nullValue()))
+                .andExpect(jsonPath("$.salesByWeekday").value(nullValue()))   // 받지 못함 ≠ 0
                 .andExpect(jsonPath("$.precheck.ok").value(false))
                 .andExpect(jsonPath("$.precheck.issues[*].code").value(contains("NO_COUPON_SETTINGS", "COST_UNKNOWN", "NO_SALES_DATA")));
 
@@ -322,7 +348,7 @@ class CouponSuggestFlowTest {
                 YearMonth.from(from).equals(YearMonth.from(today)) ? nullValue() : org.hamcrest.Matchers.anything()));
 
         // 월 예산이 비면 검증에서도 NO_COUPON_SETTINGS
-        settings("{\"goal\":\"REVISIT\",\"excludedMenuIds\":[],\"excludedHours\":[],\"readjustLimit\":2}");
+        settings("{\"goal\":\"SLOW_MENUS\",\"excludedMenuIds\":[],\"excludedHours\":[],\"readjustLimit\":2}");
         call(post(url("/coupon-conditions/validate")), condition(Map.of("validFrom", from.plusDays(20).toString(), "validTo", from.plusDays(20).toString())))
                 .andExpect(jsonPath("$.issues[0].code").value("NO_COUPON_SETTINGS"))
                 .andExpect(jsonPath("$.valid").value(false));
@@ -426,7 +452,7 @@ class CouponSuggestFlowTest {
     /** 기본 조건 후보 (라떼 500원, 평일 14~17시, 30장) 위에 바꿀 칸만 덮어쓴다 */
     private String condition(Map<String, Object> override) {
         Map<String, Object> body = new HashMap<>(Map.of(
-                "name", "평일 오후 라떼 500원 할인", "goal", "OFF_PEAK_SALES", "menuIds", List.of(latteId),
+                "name", "평일 오후 라떼 500원 할인", "goal", "SLOW_HOURS", "menuIds", List.of(latteId),
                 "discountType", "AMOUNT", "discountValue", "500",
                 "timeRanges", List.of(Map.of("start", "14:00", "end", "17:00")),
                 "daysOfWeek", List.of("MON", "TUE", "WED", "THU", "FRI"),
@@ -446,4 +472,10 @@ class CouponSuggestFlowTest {
     private ResultActions call(MockHttpServletRequestBuilder request, String body) throws Exception {
         return call(request.contentType(MediaType.APPLICATION_JSON).content(body));
     }
+
+    /** 한국 날짜의 요일 → 계약 요일 코드 (MON ~ SUN) */
+    private static String day(LocalDate date) {
+        return com.nansogong.model.CouponDayOfWeek.from(date.getDayOfWeek()).name();
+    }
+
 }

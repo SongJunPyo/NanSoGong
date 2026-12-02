@@ -95,7 +95,7 @@ class CouponSuggestEditFlowTest {
         recipes.save(RecipeItem.create(storeId, latteId, milk, new BigDecimal("200"), RecipeAppliesTo.ALL, RecipeSource.OWNER, since));
         recipes.save(RecipeItem.create(storeId, latteId, bean, new BigDecimal("18"), RecipeAppliesTo.ALL, RecipeSource.OWNER, since));
         jdbc.update("UPDATE store SET coupon_settings = ?::jsonb WHERE store_id = ?",
-                "{\"goal\":\"OFF_PEAK_SALES\",\"monthlyBudget\":100000,\"excludedMenuIds\":[],\"excludedHours\":[],\"readjustLimit\":2}", storeId);
+                "{\"goal\":\"SLOW_HOURS\",\"monthlyBudget\":100000,\"excludedMenuIds\":[],\"excludedHours\":[],\"readjustLimit\":2}", storeId);
         from = LocalDate.now(KST).plusDays(2);
     }
 
@@ -219,7 +219,7 @@ class CouponSuggestEditFlowTest {
     }
 
     private Map<String, Object> condition(String name, String discount) {
-        return Map.ofEntries(Map.entry("name", name), Map.entry("goal", "OFF_PEAK_SALES"), Map.entry("menuIds", List.of(latteId)),
+        return Map.ofEntries(Map.entry("name", name), Map.entry("goal", "SLOW_HOURS"), Map.entry("menuIds", List.of(latteId)),
                 Map.entry("discountType", "AMOUNT"), Map.entry("discountValue", discount),
                 Map.entry("validFrom", from.toString()), Map.entry("validTo", from.plusDays(6).toString()),
                 Map.entry("timeRanges", List.of(Map.of("start", "14:00", "end", "17:00"))),

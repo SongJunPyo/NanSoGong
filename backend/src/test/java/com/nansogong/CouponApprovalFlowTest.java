@@ -101,7 +101,7 @@ class CouponApprovalFlowTest {
         recipes.save(RecipeItem.create(storeId, latteId, milk, new BigDecimal("200"), RecipeAppliesTo.ALL, RecipeSource.OWNER, since));
         recipes.save(RecipeItem.create(storeId, latteId, bean, new BigDecimal("18"), RecipeAppliesTo.ALL, RecipeSource.OWNER, since));
         jdbc.update("UPDATE store SET coupon_settings = ?::jsonb WHERE store_id = ?",
-                "{\"goal\":\"OFF_PEAK_SALES\",\"monthlyBudget\":100000,\"excludedMenuIds\":[],\"excludedHours\":[],\"readjustLimit\":2}", storeId);
+                "{\"goal\":\"SLOW_HOURS\",\"monthlyBudget\":100000,\"excludedMenuIds\":[],\"excludedHours\":[],\"readjustLimit\":2}", storeId);
         from = LocalDate.now(KST).plusDays(2);
         posId = jdbc.queryForObject("""
                 INSERT INTO integration (store_id, provider, status, external_store_id, auth_ref, connected_at)
@@ -258,7 +258,7 @@ class CouponApprovalFlowTest {
     private Map<String, Object> condition(LocalDate start, String discount, int issueQty) {
         Map<String, Object> c = new HashMap<>();
         c.put("name", "평일 오후 라떼 " + discount + "원 할인");
-        c.put("goal", "OFF_PEAK_SALES");
+        c.put("goal", "SLOW_HOURS");
         c.put("menuIds", List.of(latteId));
         c.put("discountType", "AMOUNT");
         c.put("discountValue", discount);
