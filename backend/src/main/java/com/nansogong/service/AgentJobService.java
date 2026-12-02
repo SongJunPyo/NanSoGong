@@ -220,10 +220,10 @@ public class AgentJobService {
     /** 쿠폰 추천안 재생성 작업의 입력 (#195). Spring 이 시작할 때 request_params 에 넣는다 */
     record Regeneration(Long baseSuggestionId, String request) {}
 
-    /** 재생성 작업이면 그 입력, 아니면 null (request_params 에 baseSuggestionId 가 없음) */
+    /** 쿠폰 재생성 작업이면 그 입력, 아니면 null. 쿠폰 제안 작업에서만 읽는다 (다른 작업이 같은 이름의 키를 넣어도 재생성으로 보지 않게) */
     static Regeneration regenerationOf(AgentJob job) {
         Map<String, Object> params = job.getRequestParams();
-        if (params == null || params.get("baseSuggestionId") == null) {
+        if (job.getJobType() != AgentJobType.COUPON_SUGGEST || params == null || params.get("baseSuggestionId") == null) {
             return null;
         }
         if (!(params.get("baseSuggestionId") instanceof Number id) || !(params.get("request") instanceof String request)) {

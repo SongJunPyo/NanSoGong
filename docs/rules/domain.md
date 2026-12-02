@@ -303,7 +303,8 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계다. API는 `POST /api/stores/{stor
   - 같은 업무 키로 AI 작업(재추천)이 도는 중이면 409 ("AI 가 다시 추천하는 중이에요"). 뒤에 저장되는 AI 결과가 고친 버전을 대체하기 때문이다. 화면은 진행 중인 작업이 있으면 수정 버튼을 끈다
   - 최신 여부 · 상태 · 승인 여부 · 진행 중 작업은 업무 키를 잠근 뒤 다시 확인한다 (진행 중 작업은 작업 행을 잠그지 않고 본다 — AI 저장은 작업 행 → 업무 키 순서로 잠근다)
 - **추천안 재생성 요청** (`POST /api/stores/{storeId}/coupons/suggestions/{suggestionId}/regenerations`, #195): 바꾸고 싶은 점(`request`, 1 ~ 300자)으로 AI 가 새 버전을 만든다. 요청 자연어는 LLM 이 해석하고, 계산 · 검증은 처음 추천과 같다.
-  - 기준 제안과 **같은 업무 키**로 `COUPON_SUGGEST` 작업을 시작한다. 새로 시작하면 202, 같은 업무가 진행 중이면 그 작업을 200 (#151 과 같음). 작업 입력 · `request_params` = `{ baseSuggestionId, request }`
+  - 기준 제안과 **같은 업무 키**로 `COUPON_SUGGEST` 작업을 시작한다 (202). 작업 입력 · `request_params` = `{ baseSuggestionId, request }`
+  - 같은 업무 키로 AI 작업(처음 추천 · 다른 재생성)이 진행 중이면 409 `COUPON_SUGGESTION_JOB_RUNNING` ("AI 가 다시 추천하는 중이에요"). 그 작업을 돌려주면 새 요청 문구가 어디에도 남지 않기 때문이다 (직접 수정과 같음)
   - 요청할 수 있는 것은 그 업무의 **최신 버전**이고 검토 대기 · 보완 필요(두 단계 모두) · 사장님 보류(결정이 아니다, 직접 수정과 같음)인 쿠폰 추천안. 승인 · 반려 · 대체 · 옛 버전은 409, 지금 쿠폰 업무 키(마지막 결정 이후)가 아닌 제안은 409 `COUPON_SUGGESTION_NOT_REGENERABLE`. 없는 제안 · 다른 매장 제안은 404, 형식 오류는 400
   - 맥락(`coupon-context`)의 `baseSuggestion` = 기준 제안 `{ suggestionId, version, status, payload, evidence }`. 재생성이 아니면 `null`
   - 저장(`saveFromJob`)할 때 **Spring 이 작업 행(`request_params`)으로** 부모 = 기준 제안, `change_source = REGENERATE_REQUESTED`, `change_reason` = 요청 문구를 채운다 (Python 저장 요청에는 넣지 않는다). 기준 제안이 같은 매장 · 업무 키 · 유형이 아니면 400. 결정 전 버전은 대체됨

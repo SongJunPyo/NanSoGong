@@ -1,5 +1,6 @@
 package com.nansogong.service;
 
+import com.nansogong.dto.AgentJobResponse;
 import com.nansogong.dto.AgentSuggestionResponse;
 import com.nansogong.dto.CouponConditionRequest;
 import com.nansogong.dto.CouponEditRequest;
@@ -109,9 +110,10 @@ public class CouponSuggestService {
      * 쿠폰 추천안 재생성 (구현-2-7 ②, #195). "이렇게 바꿔서 다시 추천해 줘" 요청 문구와 기준 제안으로 같은 업무 키의 AI 작업을 시작한다.
      * - 기준 제안: 그 업무의 최신 버전 · 검토 대기 · 보완 필요 · 보류 (AgentSuggestionService.checkRegenerable)
      * - 지금 쿠폰 업무 키(마지막 결정 이후)의 제안이어야 한다. 결정 전 옛 업무의 제안이면 409
-     * - 작업 입력 · request_params = { baseSuggestionId, request }. 같은 업무가 진행 중이면 그 작업 (created = false)
+     * - 작업 입력 · request_params = { baseSuggestionId, request }
+     * - 같은 업무 키로 AI 작업이 진행 중이면 409 (그 작업을 돌려주면 요청 문구가 어디에도 남지 않는다, #255 리뷰. 직접 수정과 같음)
      */
-    public AgentJobStartService.Started regenerate(Long memberId, Long storeId, Long suggestionId, String request) {
+    public AgentJobResponse regenerate(Long memberId, Long storeId, Long suggestionId, String request) {
         storeService.checkOwner(memberId, storeId);
         String key = agentSuggestionService.checkRegenerable(storeId, suggestionId, SuggestionType.COUPON);
         String current = workflowKey(storeId, agentSuggestionService.latestDecidedId(storeId, SuggestionType.COUPON).orElse(null));
@@ -119,7 +121,12 @@ public class CouponSuggestService {
             throw new CouponException(HttpStatus.CONFLICT, "COUPON_SUGGESTION_NOT_REGENERABLE", "이미 끝난 추천 흐름의 추천안이에요. 새로 추천받아 주세요");
         }
         Map<String, Object> input = Map.of("baseSuggestionId", suggestionId, "request", request.strip());
-        return agentJobStartService.start(storeId, memberId, AgentJobType.COUPON_SUGGEST, key, input, input);
+        // 진행 중인 작업이 있으면 start 가 새로 만들지 않고 그 작업을 돌려준다 (동시 요청 포함) → 요청 문구를 버리지 않게 409
+        AgentJobStartService.Started started = agentJobStartService.start(storeId, memberId, AgentJobType.COUPON_SUGGEST, key, input, input);
+        if (!started.created()) {
+            throw new CouponException(HttpStatus.CONFLICT, "COUPON_SUGGESTION_JOB_RUNNING", "AI 가 다시 추천하는 중이에요. 끝난 뒤 요청해 주세요");
+        }
+        return started.job();
     }
 
     /** 판매 중인 기본 메뉴 */

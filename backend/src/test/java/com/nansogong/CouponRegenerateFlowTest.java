@@ -94,9 +94,10 @@ class CouponRegenerateFlowTest {
         assertThat(sent.get("input").get("request").asString()).isEqualTo(REQUEST);
         int calls = AI.calls.get();
 
-        // 진행 중이면 그 작업을 200 (Python 을 다시 부르지 않는다)
-        assertThat(jobId(regenerate(base, "다른 요청").andExpect(status().isOk()))).isEqualTo(jobId);
+        // 진행 중이면 409: 그 작업을 돌려주면 새 요청 문구가 어디에도 남지 않는다 (Python 을 다시 부르지 않는다)
+        regenerate(base, "다른 요청").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("COUPON_SUGGESTION_JOB_RUNNING"));
         assertThat(AI.calls.get()).isEqualTo(calls);
+        assertThat(agentJobRepository.findById(jobId).orElseThrow().getRequestParams()).containsEntry("request", REQUEST);
 
         // 맥락에 기준 제안이 들어간다
         internal(get("/internal/ai-jobs/" + jobId + "/coupon-context"))
@@ -121,6 +122,30 @@ class CouponRegenerateFlowTest {
         long jobId = jobId(user(post("/api/stores/" + storeId + "/coupons/suggestion-jobs")).andExpect(status().isAccepted()));
         internal(get("/internal/ai-jobs/" + jobId + "/coupon-context")).andExpect(jsonPath("$.baseSuggestion").isEmpty());
         owner(save(jobId)).andExpect(jsonPath("$.changeSource").value("AI_GENERATED")).andExpect(jsonPath("$.changeReason").isEmpty());
+    }
+
+    @Test
+    void 처음_추천_작업이_도는_중에도_재생성은_409이고_작업을_만들지_않는다() throws Exception {
+        long base = firstSuggestion();
+        long running = startJob();                                             // 결정 전이라 같은 업무 키 (다시 추천받기)
+        int calls = AI.calls.get();
+
+        regenerate(base, REQUEST).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("COUPON_SUGGESTION_JOB_RUNNING"));
+        assertThat(AI.calls.get()).isEqualTo(calls);
+        assertThat(agentJobRepository.findById(running).orElseThrow().getRequestParams()).doesNotContainKey("request");
+    }
+
+    @Test
+    void 쿠폰이_아닌_작업은_같은_이름의_입력이_있어도_재생성으로_저장하지_않는다() throws Exception {
+        long recipeJob = agentJobRepository.save(AgentJob.create(storeId, memberId, AgentJobType.RECIPE_DRAFT, "recipe:" + UUID.randomUUID(),
+                Map.of("baseSuggestionId", 1L, "request", "섞이면 안 되는 문구"), Instant.now().plus(Duration.ofMinutes(10)))).getId();
+        AgentJob job = agentJobRepository.findById(recipeJob).orElseThrow();
+        String body = JSON.writeValueAsString(Map.of("workflowKey", job.getWorkflowKey(), "suggestionType", "MENU",
+                "title", "레시피 초안", "payload", Map.of(), "evidence", Map.of()));
+        String result = internal(post("/internal/ai-jobs/" + recipeJob + "/suggestions").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andReturn().getResponse().getContentAsString();
+        owner(JSON.readTree(result).get("suggestionId").asLong())
+                .andExpect(jsonPath("$.changeSource").value("AI_GENERATED")).andExpect(jsonPath("$.changeReason").isEmpty());
     }
 
     @Test

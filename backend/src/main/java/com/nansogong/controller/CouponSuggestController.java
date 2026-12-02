@@ -53,13 +53,12 @@ public class CouponSuggestController {
 
     @PostMapping("/suggestions/{suggestionId}/regenerations")
     @Operation(summary = "쿠폰 추천안 재생성 요청",
-            description = "바꾸고 싶은 점(request, 1 ~ 300자)과 이 추천안으로 AI 가 새 버전(REGENERATE_REQUESTED)을 만듭니다. 새로 시작하면 202, "
-                    + "같은 업무가 진행 중이면 그 작업을 200 으로 줍니다. 최신 버전의 검토 대기 · 보완 필요 · 보류만 요청할 수 있습니다 (아니면 409).")
+            description = "바꾸고 싶은 점(request, 1 ~ 300자)과 이 추천안으로 AI 가 새 버전(REGENERATE_REQUESTED)을 만듭니다. 시작하면 202. "
+                    + "같은 업무로 AI 작업이 진행 중이면 409(COUPON_SUGGESTION_JOB_RUNNING). 최신 버전의 검토 대기 · 보완 필요 · 보류만 요청할 수 있습니다 (아니면 409).")
     public ResponseEntity<AgentJobResponse> regenerate(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                        @PathVariable Long suggestionId, @Valid @RequestBody CouponRegenerateRequest request) {
-        AgentJobStartService.Started started = couponSuggestService.regenerate(Long.valueOf(jwt.getSubject()), storeId, suggestionId,
-                request.request());
-        return ResponseEntity.status(started.created() ? HttpStatus.ACCEPTED : HttpStatus.OK).body(started.job());
+        return ResponseEntity.status(HttpStatus.ACCEPTED)
+                .body(couponSuggestService.regenerate(Long.valueOf(jwt.getSubject()), storeId, suggestionId, request.request()));
     }
 
     @PostMapping("/suggestions/{suggestionId}/decisions")
