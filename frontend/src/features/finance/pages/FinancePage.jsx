@@ -16,7 +16,7 @@ export default function FinancePage() {
   const storeId = useStoreSelection((state) => state.storeId)
   return <Screen title="금융" back={false} tab wide compact>
     <FinanceTabs />
-    <div className="flex flex-wrap items-center gap-2"><Pill>시연 데이터</Pill><p className="text-caption text-ink-sub">CODEF 연동 예정 · 실제 계좌 내역이 아닌 설명용 예시예요.</p></div>
+    <div className="flex flex-wrap items-center gap-2"><Pill>저장된 입출금</Pill><p className="text-caption text-ink-sub">연동 수신 기록 기준 · 실제 은행 자동 수집 검증 전이에요.</p></div>
     {memberId && storeId ? <FinanceContent key={`${memberId}:${epoch}:${storeId}`} /> : <Card><P>자금 화면을 볼 매장을 먼저 선택해 주세요.</P><Link to="/" className="font-bold text-woori-deep">홈에서 매장 선택</Link></Card>}
   </Screen>
 }
@@ -41,7 +41,7 @@ function FinanceContent() {
       <Divider />
       <div className="flex items-center gap-3"><CreditCard size={21} className="shrink-0 text-ink-sub" aria-hidden="true" /><ListRow title="사업자 카드 혜택" onClick={() => openGuide('card')} /></div>
     </Card>
-    <p className="text-caption leading-relaxed text-ink-sub">대출 상품은 우리은행 공식 사이트에서 확인해요. 계좌 연결·맞춤 추천은 준비 중이에요. 자금 예시는 실제 매출과 합산하지 않아요.</p>
+    <p className="text-caption leading-relaxed text-ink-sub">대출 상품은 우리은행 공식 사이트에서 확인해요. 계좌 연결·맞춤 추천은 준비 중이에요. 입출금은 금융 거래일 기준이며 POS 매출과 합산하지 않아요.</p>
     <FinanceGuideSheet guide={guide} onClose={closeGuide} />
   </>
 }
