@@ -135,7 +135,9 @@ public class MenuSuggestService {
         if (items.stream().anyMatch(i -> i.unitCost() == null)) {
             gaps.add("MISSING_UNIT_COST");
         }
-        gaps.add("STOCK_NOT_PROVIDED");   // 재고 수량은 items.stock 으로 주지만 Python 이 아직 쓰지 않는다. Python 이 쓰게 되면 규칙을 바꾼다 (#221)
+        if (items.stream().allMatch(i -> i.stock() == null)) {
+            gaps.add("STOCK_NOT_PROVIDED");   // 재고 기준점이 있는 품목이 하나도 없다. 일부만 없으면 Python 이 품목별로 "재고 모름" 을 표시한다 (#234)
+        }
         return new MenuSuggestContextResponse(items, menuRows, sales, gaps);
     }
 

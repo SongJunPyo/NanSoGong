@@ -36,6 +36,15 @@ export const POS_SYNC_LABEL = {
 export const canDecide = (suggestion) => ['PENDING', 'ON_HOLD'].includes(suggestion?.status)
 export const canHold = (suggestion) => suggestion?.status === 'PENDING'
 
+/**
+ * 다시 추천 요청(#195): 쿠폰 추천의 검토 대기 · 보완 필요 · 보류. 최신 버전인지 · 지금 업무 키인지 · 진행 중 작업은 서버가 409 로 막는다
+ */
+export const canRegenerate = (suggestion) => suggestion?.suggestionType === 'COUPON' && OPEN_STATUSES.includes(suggestion.status)
+
+/** 바꾸고 싶은 점 예시 (누르면 입력 칸에 넣는다). 목표 · 조건 칸 기준 (#258) */
+export const REGENERATE_EXAMPLES = ['할인을 조금 줄여 주세요', '다른 시간대로 바꿔 주세요', '한가한 요일로 바꿔 주세요', '덜 팔리는 메뉴로 바꿔 주세요']
+export const REGENERATE_MAX = 300
+
 // ---- AI 작업 진행 (서버 currentStep 그대로, ai/app/graphs/coupon.py 노드 이름) ----
 
 export const JOB_FINISHED = ['SUCCEEDED', 'FAILED', 'CANCELED', 'SUPERSEDED']

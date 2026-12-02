@@ -1,6 +1,7 @@
 package com.nansogong.repository;
 
 import com.nansogong.model.AgentJob;
+import com.nansogong.model.AgentJobStatus;
 import com.nansogong.model.AgentJobType;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -10,6 +11,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.Optional;
 
 public interface AgentJobRepository extends JpaRepository<AgentJob, Long> {
@@ -41,6 +43,10 @@ public interface AgentJobRepository extends JpaRepository<AgentJob, Long> {
             + " com.nansogong.model.AgentJobStatus.WAITING_AUTH)")
     Optional<AgentJob> findActiveForUpdate(@Param("storeId") Long storeId, @Param("jobType") AgentJobType jobType,
                                            @Param("workflowKey") String workflowKey);
+
+    /** 같은 매장 · 작업 종류 · 업무 키에서 이 상태들 중 가장 최근 작업 (잠그지 않는다, #247 분석 결과 조회) */
+    Optional<AgentJob> findFirstByStoreIdAndJobTypeAndWorkflowKeyAndStatusInOrderByIdDesc(
+            Long storeId, AgentJobType jobType, String workflowKey, Collection<AgentJobStatus> statuses);
 
     /**
      * 기한이 지난 진행 중 작업을 FAILED · TIMED_OUT 으로 닫는다 (#113, 기한이 오래된 것부터 limit 개).

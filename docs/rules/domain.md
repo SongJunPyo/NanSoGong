@@ -50,7 +50,7 @@
 | 매출 | `SalesService.findDeductedItemsWithCancel(updatedSince, afterId, limit)` | `DONE` 이고 취소가 있으며 그 뒤에 바뀐 항목 중 번호가 `afterId` 보다 큰 것 → `SalesCanceledItem` (번호 · 누적 취소 수량). 번호 순. 다음 페이지는 마지막 번호를 `afterId` 로 (처음은 0) |
 | 매출 | `SalesSummaryService.sumByHour(storeId, from, to)` | 기간 판매를 한국 시간 0 ~ 23시별 `SalesHourSales`(시 · 주문 수 · 매출) 24줄로 (#150 쿠폰 제안 맥락, 매출 보기 `groupBy=HOUR` 와 같은 기준). 기간에 받은 날이 하나도 없으면 null. 매장 권한 · 기간 검사는 부르는 쪽이 한다 |
 | 매출 | `SalesSummaryService.sumByWeekday(storeId, from, to)` | 기간 판매를 요일별 `SalesWeekdaySales`(요일 · 주문 수 · 매출 · 받은 날 수) 로 월 → 일 (#258 쿠폰 제안 맥락, 매출 보기와 같은 기준). 받은 날만 더하고, 받은 날이 없는 요일은 줄이 없다. 기간에 받은 날이 하나도 없으면 null. 매장 권한 · 기간 검사는 부르는 쪽이 한다 |
-| 매출 | `SalesSummaryService.sumByPosMenu(storeId, from, to)` | 기간 판매를 (POS 연동, POS 메뉴 코드)별로 → `SalesMenuSales` (판매량 Σ(수량 − 취소 수량) · 매출(반올림 전, [매출 집계](#매출-집계) 1) · 마지막 POS 이름) + 받은 범위 · 기간 중 받은 날 수 (#116 메뉴 분석). 옵션은 줄 안이라 따로 세지 않는다. 매장 권한 · 기간 검사는 부르는 쪽이 한다 |
+| 매출 | `SalesSummaryService.sumByPosMenu(storeId, from, to)` | 기간 판매를 (POS 연동, POS 메뉴 코드)별로 → `SalesMenuSales` (판매량 Σ(수량 − 취소 수량) · 매출(반올림 전, [매출 집계](#매출-집계) 1) · 마지막 POS 이름) + 받은 범위 · 기간 중 받은 날 수 (#116 메뉴 분석. #100 수요예측 입력은 하루씩 불러 날마다 받았는지 · 판매량을 본다). 옵션은 줄 안이라 따로 세지 않는다. 매장 권한 · 기간 검사는 부르는 쪽이 한다 |
 | 매출 | `SalesSummaryService.getSummary(memberId, storeId, from, to, groupBy, compareFrom, compareTo)` | 매장 권한 · 조회/비교 기간(최대 366일) 검증 후 `SalesSummaryResponse`. `compareFrom` · `compareTo`는 함께 지정하거나 함께 생략한다. 미수신 `null` · 비교 결과 · 수집 범위 · 연동 상태를 보존하며 홈·쿠폰이 재집계하지 않는다. 쿠폰의 전후 비교는 DAY로 각각 읽고 매장 전체 관측임을 안내한다. 읽기 전용 트랜잭션이다 |
 | 매출 | `SalesAnalysisContextService.context(memberId, storeId, from, to, compareFrom, compareTo)` · `dataAsOf(storeId, from, to, compareFrom, compareTo)` | 매출 AI 원인 분석 · 운영 제안 맥락 `SalesAnalysisContextResponse` (#247). 에이전트가 작업 행의 매장 · 요청자 · 기간으로 부른다. `context` 는 매장 권한 · 기간 검사(`getSummary` 와 같은 규칙) 후 두 기간의 매출(`getSummary` DAY) · 요일별 하루 평균(`sumByWeekday`) · 원가 · 비용 · 예상 이익(`SalesProfitService.getProfit`, 비용 건별 내역 · 메모 제외)과 증감(매출 집계 8 규칙, 요일별은 반올림한 평균끼리, 원가율 · 이익률은 %p 차이, 비교 쪽 예상 이익이 음수면 증감률 `null`)을 한 트랜잭션(`REPEATABLE_READ`)에서 준다. 부족한 자료 `missing`: `SALES_NOT_RECEIVED` · `MATERIAL_COST_UNCONFIRMED` · `EXPENSE_UNCONFIRMED` 와 비교 기간의 `COMPARE_…` (받지 못한 날짜는 `period.notReceivedDates`). `dataAsOf` 는 맥락 숫자를 바꿀 수 있는 자료가 마지막으로 바뀐 시각(한국 offset)이다: 두 기간 판매 주문 · 줄 `updated_at`, 매장 비용 `updated_at`(기간 무관), 비용 확인 시각, 기간 끝까지 받지 못했으면 POS 마지막 동기화 시각. 자료가 하나도 없으면 `context` 는 읽은 시각, `dataAsOf` 메서드는 `null`(오래되지 않음으로 본다). 늘어난 취소의 재고 환원 · 비용 확인 되돌리기는 반영하지 못한다. `dataAsOf` 의 매장 권한 · 기간 검사는 부르는 쪽이 한다 |
 | 연동 | `IntegrationService.checkPosIntegration(storeId, integrationId)` | 이 매장의 POS 연동(`TOSS_PLACE`)이 아니면(없음 · 다른 매장 · 다른 종류) 400. `status` 는 보지 않는다 (연결 해제 후 데이터 보존 범위 미정) |
@@ -417,7 +417,7 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
 
 1. 작업은 `NEW_MENU_SUGGEST`, 업무 키 `new-menu:store:{storeId}` 로 시작한다 (매장당 진행 중 하나, 같은 업무가 진행 중이면 그 작업을 200). 입력은 `focus`(선택, 앞뒤 공백을 지운 100자 안, 비면 `null`)뿐이다.
 2. **한 작업 = 후보 1개 = `MENU` 제안 1개.** 제안 버전마다 다른 후보라서 목록에는 대체됨(`SUPERSEDED`) 버전도 넣는다.
-3. 맥락(`menu-suggest-context`)은 사용 중 품목 · 단가(모르면 `null`), 모든 기본 메뉴(판매 중지 · 삭제 포함)와 지금 레시피, 어제까지 최근 28일 vs 그 앞 28일의 인기 · 부진([메뉴 분석](#메뉴-분석) 재사용, 받은 날이 없으면 `null`), 부족한 자료 코드(`dataGaps`)다. 품목마다 지금 추정 재고(`stock`, [`InventoryStockService.currentStocks`](#도메인-사이-메서드-계약), 기준점이 없으면 `null`)도 준다. `STOCK_NOT_PROVIDED` 는 지금 항상 온다 (재고가 모두 `null` 일 때만 보내도록 바꾼다, #234). AI 는 재고를 아는 품목이 하나라도 있으면 이 코드의 안내를 LLM 에 넣지 않는다.
+3. 맥락(`menu-suggest-context`)은 사용 중 품목 · 단가(모르면 `null`), 모든 기본 메뉴(판매 중지 · 삭제 포함)와 지금 레시피, 어제까지 최근 28일 vs 그 앞 28일의 인기 · 부진([메뉴 분석](#메뉴-분석) 재사용, 받은 날이 없으면 `null`), 부족한 자료 코드(`dataGaps`)다. 품목마다 지금 추정 재고(`stock`, [`InventoryStockService.currentStocks`](#도메인-사이-메서드-계약), 기준점이 없으면 `null`)도 준다. `STOCK_NOT_PROVIDED` 는 사용 중 품목의 `stock` 이 **모두** `null` 일 때만 온다 (#234). 일부만 `null` 이면 코드가 오지 않고, AI 가 그 품목만 "재고 모름" 으로 표시한다. 음수 재고도 제공된 것으로 본다 (모름이 아니라 확인 필요다). 사용 중 품목이 0개면 코드를 보낸다 (`allMatch` 는 빈 목록에서 `true`, 어차피 3개 미만이라 AI 가 `INSUFFICIENT_DATA` 로 끝낸다). 단가(`MISSING_UNIT_COST`, 하나라도 없으면)와 기준이 다른 이유는 재고는 품목마다 따로 표시할 수 있기 때문이다.
 4. 트렌드(`trends`)는 AI 가 추천 **전에** 고른 방향 키워드 1 ~ 5개를 네이버 데이터랩에서 주별로 조회한다 (`MenuSearchTrendService`, #182). 기간은 오늘 전의 가장 가까운 일요일에 끝나는 12주(월 ~ 일)다. 주 중간에서 자르면 첫 주 · 마지막 주가 며칠짜리 조각이라 관심도가 떨어진 것처럼 보인다. 키가 없거나 외부 오류면 HTTP 200 · `available: false` 로 주고 추천은 계속한다. AI 는 조회 결과를 보고 메뉴를 추천하고, 추천 이유 글에는 트렌드를 숫자 없이 방향만 쓴다. 관심도 숫자(0 ~ 100 상대 검색 관심도)는 화면이 `evidence.trends` 로 따로 보여 준다.
 5. 금액은 서버가 상세를 줄 때 지금 품목 · 단가로 다시 검증 · 계산한다. AI 가 만든 금액은 쓰지 않는다.
    - 원가 상태 `costStatus`: `COMPLETE` · `NEW_ITEMS`(새 재료) · `MISSING_COST`(단가 없음) · `INVALID`(재료 연결 · 단위 문제). `COMPLETE` 가 아니면 원가 · 추천 판매가는 `null` 이다.
@@ -609,7 +609,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
    - 202 · 200 → 접수됨
    - 400 · 401 · 409 → 다시 보내도 같아서 바로 `FAILED`. `error_code` 는 응답의 `code` (`INVALID_JOB_INPUT` 등, JSON 이 아니면 `AI_HTTP_{상태}`)
    - 503 · 그 밖의 5xx · 연결 실패 · 시간 초과 → 같은 `jobId` 로 한 번 더 보낸다 (같은 내용 재전송은 Python 이 기존 작업을 돌려줘서 안전). 그래도 안 되면 `FAILED` (`AI_SERVICE_UNAVAILABLE` 또는 응답의 `code`)
-   - 주소 · 토큰(`app.ai-service`)이 비어 있으면 부르지 않고 `FAILED`(`AI_SERVICE_NOT_CONFIGURED`) · 503 ("AI 서비스가 설정되지 않았어요"). prod 는 아직 비어 있다
+   - 주소 · 토큰(`app.ai-service`)이 비어 있으면 부르지 않고 `FAILED`(`AI_SERVICE_NOT_CONFIGURED`) · 503 ("AI 서비스가 설정되지 않았어요"). prod 는 배포 스크립트(`infra/codedeploy/scripts/start.sh`)가 주소를, 비밀 `nansogong/prod` 가 토큰을 넣는다
 8. 시간 초과 뒤 실패로 닫았는데 Python 이 실제로는 접수했을 수 있다. 그 작업은 워커의 첫 단계(맥락 조회)에서 끝난 작업이라 409 로 거절돼 LLM 을 부르기 전에 멈추고, 보고도 거절된다 ([DB 규칙](db.md#ai-작업-기록-ai_job)). 그래서 Python 에 취소를 따로 보내지 않는다. 닫기 전에 이미 보고가 왔으면(`last_report_seq > 0`) 닫지 않고 202 로 그 작업을 돌려준다. 작업을 시작할 때 같은 업무의 진행 중 작업이 기한을 넘겼으면(정리 작업이 아직 닫지 않았으면) `FAILED`(`TIMED_OUT`)로 닫고 새로 만든다.
 9. **만료 정리 작업**(`AgentJobExpireJob`, 1분마다 · 매분 15초, #113): 진행 중(`PENDING` · `RUNNING` · `WAITING_AUTH`)이고 기한이 지난 작업을 `FAILED` · `TIMED_OUT` 으로 닫는다. 닫으면 진행 중 유일 인덱스가 풀려 같은 업무를 다시 시작할 수 있다.
    - 기한이 오래된 것부터 한 번에 100개, 남으면 같은 회차에 이어서 (최대 10번). 묶음마다 따로 커밋한다.
@@ -630,6 +630,18 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 - 관측된 변화를 확정된 인과 효과로 단정하지 않는다. 실제 결과와 사용자 수정 이력은 다음 제안의 참고 자료일 뿐, 효과가 입증됐다는 뜻이 아니다.
 - 승인되지 않은 쿠폰 · 메뉴로 예상한 수요는 시나리오로 따로 표시한다. 확정 수요나 구매 허가로 쓰지 않는다.
 - 부족한 재료를 더 소모하는 쿠폰은 조정하거나 보류한다.
+
+### 매출 AI 원인 분석 · 운영 제안 (#247)
+
+매출 분석 화면(#215)의 "AI 원인 분석" · "매출에 따른 운영 제안"이다. 칸 · 흐름은 [계약](../../contracts/sales-analysis/README.md)에 있다.
+
+1. 작업은 기존 `OPERATIONS_ANALYSIS` 하나에 `request_params.scope` 로 업무를 나눈다 (매출 `SALES`, 홈은 #165 에서 `HOME`). 원인 분석과 운영 제안은 작업 하나로 만든다.
+2. 시작 `POST /api/stores/{storeId}/agent/sales-analysis` (`AgentAnalysisController`): 새로 시작하면 202, 같은 기간 · 비교 기간이 진행 중이면 그 작업을 200. 기간 규칙은 매출 보기와 같다 (양 끝 포함 최대 366일, 비교 기간은 둘 다 넣거나 둘 다 뺀다). 오류는 `{ code, message }`: 기간 · 형식 `400 INVALID_REQUEST`, 남의 매장 `403 FORBIDDEN`.
+3. 업무 키 `sales-analysis:{from}-{to}:{compareFrom}-{compareTo}` (`yyyyMMdd`, 비교 기간이 없으면 `:none`). 비교 기간이 다르면 다른 업무다.
+4. 분석은 **새 제안을 만들지 않는다.** 운영 제안은 이 매장의 기존 제안을 `suggestionId` 로만 가리키고, 새 발주 · 쿠폰이 필요하면 `suggestionId: null` 로 이동 안내만 한다. 근무 · 가격 · 발주 · 쿠폰을 자동으로 바꾸지 않는다.
+5. 결과 저장 때는 가리키는 제안이 이 매장 · 같은 유형인지만 본다. 상태는 보지 않는다 (분석 도중 승인될 수 있다). 조회 `GET …/agent/sales-analysis?from=&to=&compareFrom=&compareTo=` 가 그 제안의 지금 상태를 함께 준다.
+6. 다시 분석해도 이전 결과를 지우지 않는다. 조회는 같은 업무 키의 가장 최근 완료 결과와 진행 중 작업을 함께 준다. 새 결과가 나오기 전까지(실패해도) 이전 결과를 보여 준다.
+7. 아직 없음: 맥락 내부 API `GET /internal/ai-jobs/{jobId}/sales-analysis-context` 와 조회의 오래된 결과 표시(`stale`). 매출 쪽 `SalesAnalysisContextService.context` · `dataAsOf` 가 들어온 뒤 붙이고 [도메인 사이 메서드 계약](#도메인-사이-메서드-계약)에 적는다. Python 그래프는 #43.
 
 ## 사업자 진위확인
 

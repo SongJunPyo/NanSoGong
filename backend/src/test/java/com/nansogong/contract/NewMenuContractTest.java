@@ -56,7 +56,8 @@ class NewMenuContractTest {
         assertThat(parsed.items().get(0).unitCost()).isNull();                               // 모르는 단가는 null (0 아님)
         assertThat(parsed.items().get(0).stock()).isNull();                                  // 기준점 없는 재고는 null (0 아님)
         assertThat(parsed.items().get(2).stock()).isEqualByComparingTo("1200.5");
-        assertThat(parsed.dataGaps()).contains("STOCK_NOT_PROVIDED");
+        // 우유 · 원두 재고를 아므로 STOCK_NOT_PROVIDED 는 오지 않는다. 단가는 하나라도 없으면 온다 (#234)
+        assertThat(parsed.dataGaps()).contains("MISSING_UNIT_COST").doesNotContain("STOCK_NOT_PROVIDED");
 
         // Java 가 직접 만든 응답도 같은 모양 (null 칸도 키가 있다)
         MenuSuggestContextResponse made = new MenuSuggestContextResponse(
@@ -66,7 +67,7 @@ class NewMenuContractTest {
                 new MenuSuggestContextResponse.Sales(LocalDate.of(2026, 11, 2), LocalDate.of(2026, 11, 29), LocalDate.of(2026, 10, 5),
                         LocalDate.of(2026, 11, 1), true, true,
                         List.of(new MenuSuggestContextResponse.SalesMenu(10L, "카페라떼", "커피", 320L, new BigDecimal("12.5"))), List.of()),
-                List.of("STOCK_NOT_PROVIDED"));
+                List.of("MISSING_UNIT_COST"));
         assertSameShape("java", objectMapper.readTree(json), objectMapper.valueToTree(made));
     }
 

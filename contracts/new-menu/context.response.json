@@ -37,5 +37,5 @@
     "popular": [ { "menuId": 10, "menuName": "카페라떼", "category": "커피", "quantity": 320, "changeRate": 12.5 } ],
     "poor": [ { "menuId": 11, "menuName": "바닐라라떼", "category": "커피", "quantity": 80, "changeRate": -30.0 } ]
   },
-  "dataGaps": [ "MISSING_UNIT_COST", "STOCK_NOT_PROVIDED" ]
+  "dataGaps": [ "MISSING_UNIT_COST" ]
 }

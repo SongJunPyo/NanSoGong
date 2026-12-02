@@ -1,0 +1,59 @@
+package com.nansogong.dto;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.List;
+
+/**
+ * 매출 AI 원인 분석 · 운영 제안 결과 (#247, scope SALES). Python 이 POST /internal/ai-jobs/{jobId}/analysis-result 로 보내고,
+ * Spring 이 검증한 뒤 ai_job.result 에 이 모양 그대로 저장한다. 예시: contracts/sales-analysis/result.request.json
+ * 개수 · 글자 수 한도는 화면 팝업에 맞춘 값이다 (가정, 화면 연결 #215 에서 바뀔 수 있다).
+ *
+ * @param dataAsOf      맥락에 반영된 매출 · 비용 자료의 기준 시각 (맥락 응답 값 그대로). 오래된 결과(stale) 판단에 쓴다
+ * @param period        분석 기간. 작업을 시작할 때의 기간과 같아야 한다
+ * @param comparePeriod 비교 기간. 작업에 비교 기간이 없으면 null
+ * @param causes        관측된 변화와 함께 나타난 요인. 인과를 단정하지 않는다 (domain.md 운영 분석)
+ * @param actions       운영 제안. 새 제안을 만들지 않고 이미 있는 제안을 suggestionId 로만 가리킨다
+ * @param missing       부족한 자료 코드 (맥락의 missing 그대로)
+ */
+public record AgentSalesAnalysisResult(
+        @NotNull OffsetDateTime dataAsOf,
+        @NotNull @Valid Period period,
+        @Valid Period comparePeriod,
+        @NotNull @Size(max = 5) List<@NotNull @Valid Cause> causes,
+        @NotNull @Size(max = 5) List<@NotNull @Valid Action> actions,
+        @NotNull @Size(max = 50) List<@NotBlank @Size(max = 100) String> missing
+) {
+    public record Period(@NotNull LocalDate from, @NotNull LocalDate to) {}
+
+    /**
+     * @param observed 화면에 보일 한 문장. 숫자는 맥락 값만 쓴다 (Python 이 검사)
+     * @param basis    무엇과 비교했는지 · 어느 자료인지
+     */
+    public record Cause(
+            @NotBlank @Size(max = 200) String observed,
+            @NotBlank @Size(max = 200) String basis,
+            @NotNull CauseKind kind
+    ) {}
+
+    /** OBSERVED 서버 수치로 확인한 변화 / POSSIBLE 함께 나타난 요인 (원인으로 단정하지 않음) */
+    public enum CauseKind { OBSERVED, POSSIBLE }
+
+    /**
+     * @param suggestionId 가리키는 이 매장의 제안. 새 제안이 필요하면 null (화면은 해당 메뉴로 이동만 안내한다). REVIEW 는 항상 null
+     */
+    public record Action(
+            @NotNull ActionType type,
+            @NotBlank @Size(max = 100) String title,
+            @NotBlank @Size(max = 300) String reason,
+            Long suggestionId
+    ) {}
+
+    /** PURCHASE 발주 · COUPON 쿠폰 · MENU 메뉴 · REVIEW 자료 확인 · 보완 (가리킬 제안이 없다) */
+    public enum ActionType { PURCHASE, COUPON, MENU, REVIEW }
+}
