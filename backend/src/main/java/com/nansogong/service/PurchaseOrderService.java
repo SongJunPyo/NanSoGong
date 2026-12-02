@@ -185,13 +185,13 @@ public class PurchaseOrderService {
         PurchaseOrder order = lockOrder(storeId, purchaseOrderId);
         List<PurchaseOrderItem> lines = purchaseOrderItemRepository.findByPurchaseOrderIdOrderById(order.getId());
         PurchaseOrderItem line = lines.stream().filter(l -> l.getId().equals(lineId)).findFirst()
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "이 발주의 줄을 찾을 수 없습니다: " + lineId));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "이 발주에서 해당 품목을 찾을 수 없습니다: " + lineId));
         if (line.getLineStatus() == PurchaseOrderLineStatus.CLOSED_REMAINING) {
             return detail(order);
         }
         requireNotUnknown(order);
         if (line.getLineStatus().isFinished()) {
-            throw conflict("이미 끝난 줄은 닫을 수 없습니다 (" + line.getLineStatus() + "): " + lineId);
+            throw conflict("이미 다 받았거나 끝난 품목이라 정리할 수 없습니다 (" + line.getLineStatus() + "): " + lineId);
         }
         line.closeRemaining(reason.strip(), Instant.now());
         order.refreshStatus(lines.stream().map(PurchaseOrderItem::getLineStatus).toList());
@@ -219,14 +219,14 @@ public class PurchaseOrderService {
             throw conflict("끝난 발주는 취소할 수 없습니다 (" + order.getStatus() + "): " + order.getId());
         }
         if (order.getOrderMethod() != PurchaseOrderChannel.MANUAL && order.getStatus() != PurchaseOrderStatus.READY_TO_SEND) {
-            throw badRequest("이미 보낸 주문은 앱에서 취소할 수 없습니다. 거래처에서 취소한 뒤 남은 줄을 닫아 주세요: " + order.getId());
+            throw badRequest("이미 보낸 주문은 앱에서 취소할 수 없습니다. 거래처에서 취소한 뒤 안 온 수량을 정리해 주세요: " + order.getId());
         }
         List<PurchaseOrderItem> lines = purchaseOrderItemRepository.findByPurchaseOrderIdOrderById(order.getId());
         boolean anyArrived = !lines.isEmpty() && purchaseReceiptItemRepository
                 .sumByPurchaseOrderItemIds(lines.stream().map(PurchaseOrderItem::getId).toList()).stream()
                 .anyMatch(sum -> sum.getArrivedQty() != null && sum.getArrivedQty().signum() > 0);
         if (anyArrived) {
-            throw conflict("이미 도착한 수량이 있어 취소할 수 없습니다. 남은 줄을 닫아 주세요: " + order.getId());
+            throw conflict("이미 도착한 수량이 있어 취소할 수 없습니다. 안 온 수량을 정리해 주세요: " + order.getId());
         }
         String note = blankToNull(reason);
         String closeReason = note == null ? CANCEL_REASON : CANCEL_REASON + ": " + note;
@@ -246,7 +246,7 @@ public class PurchaseOrderService {
     /** 결과 불명 발주는 닫거나 취소하지 않는다 (먼저 거래처 주문 내역을 확인한다) */
     private static void requireNotUnknown(PurchaseOrder order) {
         if (order.getStatus() == PurchaseOrderStatus.NEEDS_CHECK) {
-            throw conflict("주문 결과를 먼저 확인해 주세요. 결과가 불명확한 발주는 닫거나 취소할 수 없습니다: " + order.getId());
+            throw conflict("주문 결과를 먼저 확인해 주세요. 결과가 불명확한 발주는 정리하거나 취소할 수 없습니다: " + order.getId());
         }
     }
 
