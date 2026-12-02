@@ -9,7 +9,7 @@ import SalesCashflowCalendar from '@/features/sales/components/SalesCashflowCale
 import SalesCashflowTransactions from '@/features/sales/components/SalesCashflowTransactions'
 import SalesTabs from '@/features/sales/components/SalesTabs'
 import { useCashflow } from '@/features/sales/queries'
-import { cashflowConnectionNotice, cashflowDayKnown, cashflowDayLabel, cashflowDefaultRange, cashflowMonthRange } from '@/utils/cashflow'
+import { cashflowConnectionNotice, cashflowDayKnown, cashflowDayLabel, cashflowDefaultRange, cashflowMonthRange, cashflowMonthSelection } from '@/utils/cashflow'
 import { formatCalendarDate, formatCashflowAmount, formatCashflowSyncedAt } from '@/utils/format'
 import { formatSalesDate } from '@/features/sales/analytics'
 import { useAuthStore } from '@/store/useAuthStore'
@@ -43,7 +43,7 @@ function CashflowContent() {
   }
   const changeMonth = (next) => {
     if (next < range.from.slice(0, 7) || next > range.to.slice(0, 7)) changeRange(cashflowMonthRange(next))
-    else { setMonth(next); setSelected(next === range.to.slice(0, 7) ? range.to : `${next}-01`) }
+    else { setMonth(next); setSelected(cashflowMonthSelection(next, range)) }
   }
   const data = query.data
   const day = data?.days.find((record) => record.date === selected)

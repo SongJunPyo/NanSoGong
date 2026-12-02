@@ -4,13 +4,13 @@ import { Modal } from '@/components/ui/modal'
 import { formatSalesDate, salesDateRangeLabel } from '@/features/sales/analytics'
 import { cashflowRangeError } from '@/utils/cashflow'
 
-export default function SalesDateRange({ range, onChange, availableFrom, availableTo, cashflow = false, usageNote }) {
+export default function SalesDateRange({ range, onChange, availableFrom, availableTo, cashflow = false, usageNote, validateRange = cashflowRangeError, description }) {
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState(range)
   const trigger = useRef(null)
-  // 조회 가능 기간을 주지 않으면 서버와 같은 기준(최대 366일)으로만 확인한다
+  // 기본은 서버와 같은 최대 366일이다. 화면별 validateRange로 더 좁게 제한할 수 있다.
   const limited = Boolean(availableFrom && availableTo)
-  const error = cashflowRangeError(draft)
+  const error = validateRange(draft)
     || (limited && (draft.from < availableFrom || draft.to > availableTo) ? '조회 가능한 기간 안에서 선택해 주세요.' : '')
 
   const changeOpen = (next) => {
@@ -35,7 +35,7 @@ export default function SalesDateRange({ range, onChange, availableFrom, availab
         open={open}
         onOpenChange={changeOpen}
         title="조회 기간 지정"
-        description={limited ? `조회 가능한 기간: ${formatSalesDate(availableFrom, true)} – ${formatSalesDate(availableTo, true)}` : '시작일과 종료일을 포함해 최대 366일까지 조회할 수 있어요.'}
+        description={description ?? (limited ? `조회 가능한 기간: ${formatSalesDate(availableFrom, true)} – ${formatSalesDate(availableTo, true)}` : '시작일과 종료일을 포함해 최대 366일까지 조회할 수 있어요.')}
         confirmLabel="적용하기"
         confirmDisabled={Boolean(error)}
         onConfirm={() => {

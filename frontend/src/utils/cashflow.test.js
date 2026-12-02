@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cashflowConnectionNotice, cashflowDayKnown, cashflowDayLabel, cashflowDefaultRange, cashflowMonthCells, cashflowMonthRange, cashflowRangeError, shiftCashflowMonth } from './cashflow.js'
+import { cashflowConnectionNotice, cashflowDayKnown, cashflowDayLabel, cashflowDefaultRange, cashflowMonthCells, cashflowMonthRange, cashflowMonthSelection, cashflowRangeError, shiftCashflowMonth } from './cashflow.js'
 import { formatCashflowAmount, formatCashflowCompact, formatCashflowSyncedAt, formatCashflowTime } from './format.js'
 
 test('한국 시간의 월 시작일과 오늘을 초기 기간으로 사용한다', () => {
@@ -21,6 +21,14 @@ test('기간 양 끝을 포함해 최대 366일과 윤년·실제 날짜를 검�
   assert.match(cashflowRangeError({ from: '2026-11-30', to: '2026-11-29' }), /빠를/)
   assert.match(cashflowRangeError({ from: '2026-02-29', to: '2026-03-01' }), /올바른/)
   assert.match(cashflowRangeError({ from: '', to: '' }), /모두/)
+})
+
+test('부분 월로 이동해도 선택 날짜가 조회 범위를 벗어나지 않는다', () => {
+  const range = { from: '2026-10-15', to: '2026-12-02' }
+  assert.equal(cashflowMonthSelection('2026-10', range), range.from)
+  assert.equal(cashflowMonthSelection('2026-11', range), '2026-11-01')
+  assert.equal(cashflowMonthSelection('2026-12', range), range.to)
+  assert.equal(cashflowMonthSelection('2026-11', { from: '2026-11-15', to: '2026-11-20' }), '2026-11-20')
 })
 
 test('미수신과 실제 0원·음수 순입출금·소액을 구분한다', () => {

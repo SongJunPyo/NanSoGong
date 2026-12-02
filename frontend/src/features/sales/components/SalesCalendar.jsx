@@ -71,7 +71,8 @@ function SalesDayDetail({ date, expenseDay, unconfirmed }) {
       <p className="mb-3 text-label font-bold text-woori-deep">{formatSalesDate(date)} ({weekdayOf(date)}) 상세 매출</p>
       {query.isLoading ? <SalesLoading label="상세 매출을 조회 중이에요" />
         : query.isError ? <InlineError>{query.error.message}</InlineError>
-          : data && (data.totals.salesAmount == null ? <p className="text-caption text-ink-sub">{salesDayLabel(date, data)} · 이 날 매출을 확인할 수 없어요.</p> : <>
+          : data && <>
+            {data.totals.salesAmount == null ? <p className="text-caption text-ink-sub">{salesDayLabel(date, data)} · 이 날 매출을 확인할 수 없어요.</p> : <>
             <dl className="grid grid-cols-3 gap-2 sm:gap-5">
               {[['매출액', formatSalesWon(data.totals.salesAmount)], ['주문 수', formatSalesCount(data.totals.orderCount)], ['객단가', formatSalesWon(data.totals.averageOrderValue)]].map(([label, value]) => (
                 <div key={label}><dt className="mb-1 text-caption text-ink-sub">{label}</dt><dd className="num text-[13px] font-bold text-ink sm:text-lg">{value}</dd></div>
@@ -81,7 +82,6 @@ function SalesDayDetail({ date, expenseDay, unconfirmed }) {
               <Compare label="전일 대비" comparison={data.previousDay} />
               <Compare label="지난주 같은 요일 대비" comparison={data.sameWeekdayLastWeek} />
             </div>
-            <SalesDayPayments payments={data.payments} />
             {hours.length > 0 && (
               <ol aria-label="시간대별 매출" className="mt-4 flex flex-col gap-1.5 border-t border-woori-deep/10 pt-3">
                 {hours.map((hour) => (
@@ -93,7 +93,9 @@ function SalesDayDetail({ date, expenseDay, unconfirmed }) {
                 ))}
               </ol>
             )}
-          </>)}
+            </>}
+            <SalesDayPayments payments={data.payments} />
+          </>}
       <SalesDayExpenses day={expenseDay} unconfirmed={unconfirmed} />
     </div>
   )

@@ -1,20 +1,19 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowLeftRight, ArrowUpRight } from 'lucide-react'
+import { ArrowLeftRight, ArrowUpRight, Info } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Card, P } from '@/components/common/ui'
 import { InlineError } from '@/components/ui/inline-error'
 import { salesDateRangeLabel } from '@/features/sales/analytics'
 import { useSalesPeriod } from '@/features/sales/queries'
 import {
-  SALES_PRESETS, formatSalesChangeAmount, formatSalesCount, formatSalesRate, formatSalesWon,
-  salesChangeDirection, salesComparisonRange, salesConnectionNotice, salesDefaultGroupBy, salesPresetRange, salesReceivedLabel, salesTrendNotice,
+  formatSalesChangeAmount, formatSalesCount, formatSalesRate, formatSalesWon,
+  salesChangeDirection, salesComparisonRange, salesConnectionNotice, salesDefaultRange, salesOverviewRangeError, salesReceivedLabel,
 } from '@/features/sales/salesModel'
 import SalesTabs from '@/features/sales/components/SalesTabs'
 import SalesTrend from '@/features/sales/components/SalesTrend'
 import SalesCalendar from '@/features/sales/components/SalesCalendar'
 import SalesDateRange from '@/features/sales/components/SalesDateRange'
-import SalesViewControl from '@/features/sales/components/SalesViewControl'
 import SalesLoading from '@/features/sales/components/SalesLoading'
 import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
@@ -37,19 +36,11 @@ export default function SalesPage() {
 }
 
 function SalesContent() {
-  const [preset, setPreset] = useState('month')
-  const [range, setRange] = useState(() => salesPresetRange('month', todayDateKey()))
-  const [groupBy, setGroupBy] = useState(() => salesDefaultGroupBy(range, 'month'))
-  const compare = salesComparisonRange(range, preset)
-  const requestedGroup = salesTrendNotice(range, groupBy, preset) ? salesDefaultGroupBy(range, preset) : groupBy
-  const query = useSalesPeriod({ ...range, groupBy: requestedGroup, compareFrom: compare.from, compareTo: compare.to })
+  const [range, setRange] = useState(() => salesDefaultRange(todayDateKey()))
+  const [groupBy, setGroupBy] = useState('DAY')
+  const compare = salesComparisonRange(range, 'custom')
+  const query = useSalesPeriod({ ...range, groupBy, compareFrom: compare.from, compareTo: compare.to })
   const data = query.data
-  const changeRange = (next, nextPreset) => {
-    setPreset(nextPreset)
-    setRange(next)
-    setGroupBy(salesDefaultGroupBy(next, nextPreset))
-  }
-
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -60,10 +51,12 @@ function SalesContent() {
       </div>
       {query.isFetching && <SalesLoading compact label="선택한 기간의 매출을 조회 중이에요" />}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="w-full sm:w-72">
-          <SalesViewControl label="조회 기간" value={preset} onChange={(value) => changeRange(salesPresetRange(value, todayDateKey()), value)} items={SALES_PRESETS} />
-        </div>
-        <SalesDateRange range={range} onChange={(next) => changeRange(next, 'custom')} />
+        <SalesDateRange range={range} onChange={setRange} validateRange={salesOverviewRangeError}
+          description="시작일과 종료일을 포함해 최대 29일까지 조회할 수 있어요. 30일 이상은 매출 캘린더에서 확인해 주세요." />
+        <details className="relative text-caption text-ink-sub">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1 rounded-input px-2 focus-visible:outline-2 focus-visible:outline-woori-blue"><Info size={16} aria-hidden="true" />30일 이상 조회 안내</summary>
+          <p className="absolute left-0 z-10 mt-1 w-60 rounded-input border border-line bg-white p-3 shadow-lg">30일 이상은 입력할 수 없어요. 아래 매출 캘린더에서 월별 매출을 확인해 주세요.</p>
+        </details>
       </div>
       {query.isError ? <Card tone="warn">
         <InlineError>{query.error.message}</InlineError>
@@ -72,7 +65,7 @@ function SalesContent() {
         {data && salesConnectionNotice(data.connections) && <Card tone="amber"><P>{salesConnectionNotice(data.connections)}</P><Link to="/settings/integrations" className="min-h-11 content-center font-bold text-woori-deep">연동 관리</Link></Card>}
         <SalesHero data={data} range={range} loading={query.isLoading} />
         <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[1.15fr_1fr]">
-          <SalesTrend data={data} range={range} preset={preset} groupBy={groupBy} onGroupByChange={setGroupBy} loading={query.isLoading} />
+          <SalesTrend data={data} groupBy={groupBy} onGroupByChange={setGroupBy} loading={query.isLoading} />
           <SalesCalendar key={range.to.slice(0, 7)} initialMonth={range.to.slice(0, 7)} showStatus={false} />
         </div>
       </>}
