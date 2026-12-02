@@ -51,7 +51,10 @@ public class InventoryCountReminderService {
     private final InventoryStockService inventoryStockService;
     private final AgentSuggestionService agentSuggestionService;
 
-    /** 한 회차 결과. created = 새로 만든 알림 수, skipped = 이미 있거나 셀 품목이 없는 매장 수, failed = 실패한 매장 수 */
+    /**
+     * 한 회차 결과. created = 새로 만든 알림 수, skipped = 그 주 알림이 이미 있거나 초기 재고가 있는 사용 중 품목이 없는 매장 수,
+     * failed = 실패한 매장 수. 셀 품목이 없어도 알림은 만들어서 created 로 센다
+     */
     public record Result(int created, int skipped, int failed) {
     }
 
