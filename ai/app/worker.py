@@ -33,12 +33,14 @@ from app.graphs.coupon import LlmConditionWriter
 from app.graphs.menu_improve import LlmImproveWriter
 from app.graphs.purchase import LlmCandidatePicker
 from app.graphs.recipe import LlmDraftWriter
+from app.graphs.sales_analysis import LlmAnalysisWriter
 from app.jobs.handlers import (
     CouponSuggestHandler,
     MenuImproveSuggestHandler,
     NewMenuSuggestHandler,
     PurchaseSuggestHandler,
     RecipeDraftHandler,
+    SalesAnalysisHandler,
 )
 from app.jobs.registry import JobRegistry
 from app.jobs.worker import Worker
@@ -144,6 +146,7 @@ def build_worker(settings: Settings) -> tuple[Worker, Callable[[], None]]:
         JobType.MENU_IMPROVE_SUGGEST: MenuImproveSuggestHandler(spring, LlmImproveWriter(chat_model, format_errors)),
         JobType.COUPON_SUGGEST: CouponSuggestHandler(spring, LlmConditionWriter(chat_model, format_errors)),
         JobType.PURCHASE_SUGGEST: PurchaseSuggestHandler(spring, LlmCandidatePicker(chat_model, format_errors)),
+        JobType.OPERATIONS_ANALYSIS: SalesAnalysisHandler(spring, LlmAnalysisWriter(chat_model, format_errors)),
     }
     owner = f"{socket.gethostname()}-{os.getpid()}"[:64]
     tracing = tracing_from_settings(settings)

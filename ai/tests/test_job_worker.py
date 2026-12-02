@@ -5,6 +5,7 @@ import pytest
 from app.clients.spring import SpringRejected
 from app.graphs.coupon import ConditionGenerationError
 from app.graphs.menu_improve import ImproveGenerationError
+from app.graphs.sales_analysis import MAX_REVISIONS
 from app.jobs.handlers import (
     CouponSuggestHandler,
     JobStart,
@@ -12,10 +13,11 @@ from app.jobs.handlers import (
     NewMenuSuggestHandler,
     PurchaseSuggestHandler,
     RecipeDraftHandler,
+    SalesAnalysisHandler,
 )
 from app.jobs.worker import LEASE, MAX_ATTEMPTS, Worker
 from app.models.job import JobAccept, JobErrorCode, JobStatus, JobType, ReportStatus
-from tests import coupon_fakes, menu_improve_fakes, purchase_fakes
+from tests import coupon_fakes, menu_improve_fakes, purchase_fakes, sales_analysis_fakes
 from tests.conftest import expire_lease
 from tests.fakes import BAD_DRAFT, CONTEXT, GOOD_DRAFT, INVALID, NEW_MENU_DRAFT, VALID, FakeSpring, FakeWriter
 from tests.test_new_menu_graph import ENOUGH_CONTEXT
@@ -304,6 +306,62 @@ def test_menu_improve_context_409_ends_job_as_spring_rejected(registry, checkpoi
     assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.SPRING_REJECTED
     assert job.attempts == 1 and writer.rejected_names == []          # LLM 을 부르지 않는다
     assert spring.saved == []
+
+
+def run_sales_analysis_job(registry, checkpointer, spring, writer):
+    """매출 AI 분석 작업을 접수(입력은 계약 예시) → 워커 한 번 실행."""
+    job_input = sales_analysis_fakes.load("job.input.json")
+    registry.accept(
+        JobAccept(job_id=1, job_type=JobType.OPERATIONS_ANALYSIS, workflow_key="sales-analysis:20261101-20261130", input=job_input)
+    )
+    handlers = {JobType.OPERATIONS_ANALYSIS: SalesAnalysisHandler(spring, writer)}
+    Worker(registry, handlers, spring, checkpointer, "worker-a").run_once()
+    return registry.get(1)
+
+
+def test_sales_analysis_job_saves_result_and_reports_each_step(registry, checkpointer):
+    spring = sales_analysis_fakes.FakeSpring()
+    writer = sales_analysis_fakes.FakeWriter([sales_analysis_fakes.GOOD])
+
+    job = run_sales_analysis_job(registry, checkpointer, spring, writer)
+
+    assert job.status == JobStatus.SUCCEEDED
+    saved = spring.results[0].model_dump(mode="json")
+    assert saved["period"] == {"from": "2026-11-01", "to": "2026-11-30"}      # 작업 입력의 기간
+    assert saved["comparePeriod"] == {"from": "2026-10-01", "to": "2026-10-31"}
+    assert sent(spring) == [
+        (1, "LOAD_CONTEXT", ReportStatus.RUNNING),
+        (2, "GENERATE", ReportStatus.RUNNING),
+        (3, "CHECK", ReportStatus.RUNNING),
+        (4, "SAVE", ReportStatus.RUNNING),
+        (5, "SAVE", ReportStatus.SUCCEEDED),
+    ]
+    assert spring.reports[-1][1].suggestion_id is None                # 분석은 제안을 만들지 않는다 (결과는 ai_job.result)
+
+
+def test_sales_analysis_with_unknown_numbers_ends_job_as_failed_without_saving(registry, checkpointer):
+    spring = sales_analysis_fakes.FakeSpring()
+    writer = sales_analysis_fakes.FakeWriter([sales_analysis_fakes.BAD_NUMBER] * (MAX_REVISIONS + 1))
+
+    job = run_sales_analysis_job(registry, checkpointer, spring, writer)
+
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.VALIDATION_FAILED
+    assert job.attempts == 1 and spring.results == []                 # 작업을 다시 받지 않고 끝낸다
+    last = spring.reports[-1][1]
+    assert (last.step, last.status, last.error_code) == ("CHECK", ReportStatus.FAILED, "VALIDATION_FAILED")
+
+
+@pytest.mark.parametrize("status", [404, 409])
+def test_sales_analysis_context_refusal_ends_job_as_spring_rejected(registry, checkpointer, status):
+    # 없는 작업(404) · 진행 중인 매출 분석 작업이 아님(409)
+    spring = sales_analysis_fakes.FakeSpring(SpringRejected(f"GET .../sales-analysis-context → {status}"))
+    writer = sales_analysis_fakes.FakeWriter([])
+
+    job = run_sales_analysis_job(registry, checkpointer, spring, writer)
+
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.SPRING_REJECTED
+    assert job.attempts == 1 and writer.calls == []                   # LLM 을 부르지 않는다
+    assert spring.results == []
 
 
 def test_nothing_to_do_returns_false(registry, checkpointer):

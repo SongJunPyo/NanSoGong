@@ -25,6 +25,7 @@ from app.models.purchase import (
     PurchaseValidation,
 )
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
+from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisResult
 from app.models.suggestion import SavedSuggestion, SuggestionSave
 from app.security import INTERNAL_TOKEN_HEADER
 
@@ -90,6 +91,14 @@ class HttpSpringClient:
     def validate_purchase_plan(self, job_id: int, plan: PurchasePlan) -> PurchaseValidation:
         response = self._send("POST", f"/internal/ai-jobs/{job_id}/purchase-plans/validate", plan)
         return PurchaseValidation.model_validate(response.json())
+
+    def get_sales_analysis_context(self, job_id: int) -> SalesAnalysisContext:
+        response = self._send("GET", f"/internal/ai-jobs/{job_id}/sales-analysis-context")
+        return SalesAnalysisContext.model_validate(response.json())
+
+    def save_analysis_result(self, job_id: int, result: SalesAnalysisResult) -> None:
+        # 응답(저장된 결과)은 쓰지 않는다. 다시 보내면 처음 저장한 결과가 200 으로 온다
+        self._send("POST", f"/internal/ai-jobs/{job_id}/analysis-result", result)
 
     def save_suggestion(self, job_id: int, suggestion: SuggestionSave) -> SavedSuggestion:
         response = self._send("POST", f"/internal/ai-jobs/{job_id}/suggestions", suggestion)
