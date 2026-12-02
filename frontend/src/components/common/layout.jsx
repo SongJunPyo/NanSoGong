@@ -1,6 +1,7 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { BadgePercent, BarChart3, Bell, ChevronLeft, Coffee, Home, Package, Settings } from 'lucide-react'
+import { BadgePercent, BarChart3, ChevronLeft, Coffee, Home, Package, Settings } from 'lucide-react'
 import { usePendingPromotions } from '@/features/coupon/queries'
+import { HeaderNotifications } from '@/components/home/HomeNotifications'
 
 /** 헤더 오른쪽 아이콘 — 마우스를 올리면 살짝 커지고 아래에 이름이 뜬다 */
 function HeaderIcon({ to, label, icon: Icon, count = 0, countLabel }) {
@@ -25,20 +26,6 @@ function HeaderIcon({ to, label, icon: Icon, count = 0, countLabel }) {
         {label}
       </span>
     </Link>
-  )
-}
-
-/**
- * 알림 버튼 자리 — 알림 API 가 연결되기 전까지 모든 탭에서 '연결 준비 중'으로 둔다 (#197 리뷰).
- * 목업 알림 · 읽지 않음 배지를 보여 주지 않는다 (홈은 준비 중인데 다른 탭은 알림이 있는 것처럼 보이지 않게).
- * 알림 API 가 생기면 이 자리를 실제 알림(components/home/HomeNotifications.jsx)으로 바꾼다
- */
-export function NotificationsPending() {
-  return (
-    <button type="button" disabled title="알림 기능은 연결 준비 중이에요" aria-label="알림 연결 준비 중"
-      className="flex size-11 items-center justify-center text-ink-mute">
-      <Bell size={22} aria-hidden="true" />
-    </button>
   )
 }
 
@@ -167,7 +154,7 @@ export function Screen({ title, eyebrow, back = true, backTo, settings = false, 
     <div className={`flex min-h-dvh flex-col bg-white ${fit ? 'lg:h-dvh' : ''}`}>
       <Header
         title={title} eyebrow={eyebrow} back={back} backTo={backTo} settings={settings || tab}
-        actions={headerActions ?? (tab ? <NotificationsPending /> : undefined)}
+        actions={headerActions ?? (tab ? <HeaderNotifications /> : undefined)}
       />
       <main
         className={`mx-auto flex w-full min-w-0 flex-1 flex-col gap-4 px-screen pt-2 md:px-6 lg:px-8 ${compact ? 'lg:gap-4 lg:pt-4 lg:pb-6' : 'lg:gap-6 lg:pt-6 lg:pb-10'} ${wide ? 'max-w-6xl' : 'max-w-3xl'} ${fit ? 'lg:min-h-0 lg:max-w-none' : ''} ${tab ? 'pb-[calc(112px+env(safe-area-inset-bottom))]' : 'pb-7'} ${
