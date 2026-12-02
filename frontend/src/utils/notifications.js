@@ -18,22 +18,25 @@ export function isWeeklyCount(suggestion) {
 
 /**
  * 주간 정비 알림의 품목별 확인 여부. 알림이 생긴 뒤 실사(COUNT)를 등록한 품목은 확인한 것으로 본다.
- * stocks = 재고 현황 줄들 (모르면 null → 아무것도 확인 안 함으로)
+ * stocks = 재고 현황 줄들. 아직 못 받았거나 실패해서 null 이면 known = false (확인 여부를 모른다: '0개 확인'으로 보이지 않게)
  */
 export function weeklyProgress(suggestion, stocks) {
+  const known = Array.isArray(stocks)
   const createdAt = new Date(suggestion.createdAt).getTime()
   const byId = new Map((stocks ?? []).map((row) => [row.itemId, row]))
   const items = (suggestion.payload?.items ?? []).map((line) => {
     const stock = byId.get(line.itemId)
-    const done = Boolean(stock && stock.baseType === 'COUNT' && new Date(stock.baseAt).getTime() >= createdAt)
+    const done = known ? Boolean(stock && stock.baseType === 'COUNT' && new Date(stock.baseAt).getTime() >= createdAt) : null
     return { itemId: line.itemId, itemName: line.itemName, reason: line.reason, done }
   })
-  return { items, done: items.filter((item) => item.done).length, total: items.length }
+  return { known, items, done: known ? items.filter((item) => item.done).length : null, total: items.length }
 }
 
 export function notificationLink(suggestion, progress) {
   if (isWeeklyCount(suggestion)) {
-    const next = progress?.items.find((item) => !item.done)
+    if (!progress?.total) return '/inventory'
+    if (!progress.known) return '/inventory/adjust'   // 어느 품목을 셌는지 모르면 실사 화면에서 직접 고른다
+    const next = progress.items.find((item) => !item.done)
     return next ? `/inventory/adjust?item=${next.itemId}` : '/inventory'
   }
   if (suggestion.suggestionType === 'STOCK_ALERT') {
@@ -42,25 +45,32 @@ export function notificationLink(suggestion, progress) {
   return TYPE_LINKS[suggestion.suggestionType] ?? '/'
 }
 
-/** 예) "원두 · 우유 · 컵 · 3개 중 1개 확인" (셀 품목이 없으면 서버 요약 그대로) */
-export function weeklyDescription(suggestion, progress) {
+/**
+ * 예) "원두 · 우유 · 컵 · 3개 중 1개 확인" (셀 품목이 없으면 서버 요약 그대로).
+ * 재고를 못 받았으면 "… · 확인 상태를 불러오는 중이에요" / 실패면 "… · 확인 상태를 불러오지 못했어요"
+ */
+export function weeklyDescription(suggestion, progress, { stocksError = false } = {}) {
   if (!progress.total) return suggestion.summary ?? ''
   const names = progress.items.map((item) => item.itemName).join(' · ')
   const more = suggestion.payload?.candidateCount > progress.total ? ` 외 ${suggestion.payload.candidateCount - progress.total}개` : ''
+  if (!progress.known) return `${names}${more} · ${stocksError ? '확인 상태를 불러오지 못했어요' : '확인 상태를 불러오는 중이에요'}`
   return progress.done === progress.total
     ? `${names}${more} · ${progress.total}개 모두 확인했어요`
     : `${names}${more} · ${progress.total}개 중 ${progress.done}개 확인`
 }
 
-/** 제안 한 건 → 알림 패널 한 줄 { id, severity, title, description, createdAt, to, read } */
-export function toNotification(suggestion, { readIds = [], stocks = null } = {}) {
+/**
+ * 제안 한 건 → 알림 패널 한 줄 { id, severity, title, description, createdAt, to, read }.
+ * stocks = 재고 현황 줄들 (모르면 null), stocksError = 재고 조회가 실패했는지
+ */
+export function toNotification(suggestion, { readIds = [], stocks = null, stocksError = false } = {}) {
   const weekly = isWeeklyCount(suggestion)
   const progress = weekly ? weeklyProgress(suggestion, stocks) : null
   return {
     id: suggestion.suggestionId,
     severity: SEVERITY_BY_URGENCY[suggestion.urgency] ?? 'normal',
     title: suggestion.title,
-    description: weekly ? weeklyDescription(suggestion, progress) : (suggestion.summary ?? ''),
+    description: weekly ? weeklyDescription(suggestion, progress, { stocksError }) : (suggestion.summary ?? ''),
     createdAt: suggestion.createdAt,
     to: notificationLink(suggestion, progress),
     read: readIds.includes(suggestion.suggestionId),
@@ -94,7 +104,7 @@ export function saveNotificationState(storage, key, state) {
   }
 }
 
-/** 지금 목록에 없는 번호(닫힌 · 대체된 알림)는 버린다. 목록을 아직 모르면(null) 그대로 */
+/** 지금 목록에 없는 번호(닫힌 · 대체된 알림)는 버린다. 목록을 아직 모르거나 끝까지 못 읽었으면(null) 그대로 */
 export function pruneNotificationState(state, currentIds) {
   if (!currentIds) return state
   const alive = new Set(currentIds)

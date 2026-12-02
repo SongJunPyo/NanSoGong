@@ -55,7 +55,7 @@ export function useHomeNotifications() {
 
   const notifications = suggestions
     .filter((s) => !state.hidden.includes(s.suggestionId))
-    .map((s) => toNotification(s, { readIds: state.read, stocks: stocks.data?.content ?? null }))
+    .map((s) => toNotification(s, { readIds: state.read, stocks: stocks.isSuccess ? (stocks.data?.content ?? []) : null, stocksError: stocks.isError }))
   const unreadCount = notifications.filter((notification) => !notification.read).length
 
   const markRead = (ids) => update((current) => ({ ...current, read: [...new Set([...current.read, ...ids])] }))

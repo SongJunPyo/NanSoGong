@@ -31,13 +31,14 @@ test('주간 정비 알림: 알림 뒤에 실사한 품목만 확인으로 세�
   assert.equal(row.read, true)
 })
 
-test('주간 정비 알림: 다 셌으면 재고 화면으로 · 재고를 모르면 아무것도 확인 안 함 · 셀 품목이 없으면 서버 요약', () => {
+test('주간 정비 알림: 다 셌으면 재고 화면으로 · 셀 품목이 없으면 서버 요약', () => {
   const all = [12, 11, 2].map((itemId) => ({ itemId, baseType: 'COUNT', baseAt: '2026-12-01T00:00:00Z' }))
   const done = toNotification(weekly, { stocks: all })
   assert.equal(done.description, '원두 · 우유 · 컵 외 4개 · 3개 모두 확인했어요')
   assert.equal(done.to, '/inventory')
 
-  assert.equal(toNotification(weekly).to, '/inventory/adjust?item=12')
+  // 재고에 없는 품목(사용 중지 등)은 셌다고 보지 않는다
+  assert.equal(toNotification(weekly, { stocks: [] }).description, '원두 · 우유 · 컵 외 4개 · 3개 중 0개 확인')
 
   const empty = { ...weekly, summary: '꼭 확인할 품목은 없어요', payload: { kind: 'WEEKLY_COUNT', items: [], candidateCount: 0 } }
   assert.equal(toNotification(empty).description, '꼭 확인할 품목은 없어요')
@@ -78,4 +79,16 @@ test('읽음 · 지움 저장: 깨진 값 · 저장 차단에도 빈 상태로 �
 
   assert.deepEqual(pruneNotificationState({ read: [1, 2], hidden: [3] }, [2, 3]), { read: [2], hidden: [3] })
   assert.deepEqual(pruneNotificationState({ read: [1], hidden: [] }, null), { read: [1], hidden: [] })
+})
+
+test('주간 정비 알림: 재고를 못 받았으면(조회 중 · 실패) "0개 확인"으로 보이지 않고 실사 화면에서 직접 고르게 한다', () => {
+  const loading = toNotification(weekly)
+  assert.equal(loading.description, '원두 · 우유 · 컵 외 4개 · 확인 상태를 불러오는 중이에요')
+  assert.equal(loading.to, '/inventory/adjust')
+  assert.equal(weeklyProgress(weekly, null).known, false)
+  assert.equal(weeklyProgress(weekly, null).done, null)
+
+  const failed = toNotification(weekly, { stocks: null, stocksError: true })
+  assert.equal(failed.description, '원두 · 우유 · 컵 외 4개 · 확인 상태를 불러오지 못했어요')
+  assert.equal(failed.to, '/inventory/adjust')
 })
