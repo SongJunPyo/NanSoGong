@@ -1,9 +1,11 @@
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { useAuthStore } from '@/store/useAuthStore'
 import * as salesApi from '@/api/sales'
 import { cashflowQueryOptions, cashflowTransactionsQueryOptions } from './cashflow-queries'
-import { salesCalendarExpensesQueryOptions, salesCalendarQueryOptions, salesDayQueryOptions, salesForecastQueryOptions, salesProfitQueryOptions, salesSummaryQueryOptions } from './sales-queries'
+import { salesAnalysisJobQueryOptions, salesAnalysisQueryOptions, salesCalendarExpensesQueryOptions, salesCalendarQueryOptions, salesDayQueryOptions, salesForecastQueryOptions, salesProfitQueryOptions, salesSummaryQueryOptions } from './sales-queries'
+import { ANALYSIS_JOB_FINISHED } from './salesAnalysisModel'
 import * as mock from './mock'
 import { expenseBanksQueryOptions, expenseConfirmationsQueryOptions, expenseDetailQueryOptions, expenseDuplicatesQueryOptions, expenseListQueryOptions, expenseMutationOptions, sameExpenseScope } from './expense-queries'
 
@@ -53,6 +55,39 @@ export function useSalesProfit(range) {
 
 export function useSalesForecast(range) {
   return useQuery(salesForecastQueryOptions(salesApi, useCashflowScope(), range))
+}
+
+/**
+ * 매출 AI 원인 분석 · 운영 제안 (#215). 결과를 읽고, 시작한 작업(또는 다시 들어왔을 때의 진행 중 작업)을 2초마다 조회한다.
+ * 작업이 끝나는 순간 한 번만 결과를 다시 읽는다. 기간이 바뀌면 지켜보던 작업을 놓는다 (다른 기간 결과와 섞지 않는다)
+ */
+export function useSalesAnalysis(period) {
+  const scope = useCashflowScope()
+  const client = useQueryClient()
+  const analysisOptions = salesAnalysisQueryOptions(salesApi, scope, period)
+  const analysis = useQuery(analysisOptions)
+  const periodKey = analysisOptions.queryKey.join('|')
+  const [watched, setWatched] = useState({ periodKey, jobId: null })
+  const startedJobId = watched.periodKey === periodKey ? watched.jobId : null
+  const jobId = startedJobId ?? analysis.data?.runningJob?.jobId ?? null
+  const start = useMutation({
+    mutationFn: () => salesApi.startSalesAnalysis(scope.storeId, period),
+    onSuccess: (job) => setWatched({ periodKey, jobId: job.jobId }),
+  })
+  const job = useQuery(salesAnalysisJobQueryOptions(salesApi, scope, jobId, ANALYSIS_JOB_FINISHED))
+  const jobStatus = job.data?.status
+  useEffect(() => {
+    if (ANALYSIS_JOB_FINISHED.includes(jobStatus)) client.invalidateQueries({ queryKey: analysisOptions.queryKey })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 끝난 순간 한 번만 (기간 키가 바뀌면 jobId 도 바뀐다)
+  }, [jobStatus, jobId])
+  return {
+    analysis,
+    job: jobId ? (job.data ?? (startedJobId ? start.data : analysis.data?.runningJob)) : null,
+    jobError: job.error,
+    startError: start.error,
+    starting: start.isPending,
+    start: () => { start.reset(); start.mutate() },
+  }
 }
 
 export const useExpenses = (params) => useQuery(expenseListQueryOptions(salesApi, useCashflowScope(), params))
