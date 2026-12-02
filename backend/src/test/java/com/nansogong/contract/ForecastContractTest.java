@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -63,7 +64,7 @@ class ForecastContractTest {
     void 응답_예시를_읽는다() throws Exception {
         ForecastResponse response = objectMapper.readValue(read("forecast.response.json"), ForecastResponse.class);
 
-        assertThat(response.modelVersion()).isEqualTo("placeholder-ma");
+        assertThat(response.modelVersion()).isEqualTo("lgbm-v2");
         assertThat(response.dataAsOf()).isEqualTo(Instant.parse("2026-11-28T18:00:00Z"));
         assertThat(response.menus()).hasSize(2);
 
@@ -71,10 +72,13 @@ class ForecastContractTest {
         assertThat(response.menus().get(0).status()).isEqualTo("OK");
         assertThat(first.targetDate()).isEqualTo(LocalDate.of(2026, 11, 29));
         // Python 은 Decimal 을 "39.50" 처럼 문자열로 보낸다 → BigDecimal 로 받아져야 한다
-        assertThat(first.predictedQty()).isEqualByComparingTo("38.50");
-        assertThat(first.lowerQty()).isEqualByComparingTo("35.00");
-        assertThat(first.upperQty()).isEqualByComparingTo("41.00");
-        assertThat(first.drivers()).isEqualTo(Map.of("method", "BASELINE", "weekday", "SUN", "sampleDays", 4));
+        assertThat(first.predictedQty()).isEqualByComparingTo("37.46");
+        assertThat(first.lowerQty()).isEqualByComparingTo("22.57");
+        assertThat(first.upperQty()).isEqualByComparingTo("55.62");
+        // drivers 는 JSONB 로 그대로 저장한다. 안쪽 객체(factors) · 목록(scheduleIds)도 읽혀야 한다
+        assertThat(first.drivers()).containsEntry("method", "MODEL").containsEntry("trainedUntil", "2026-11-23")
+                .containsEntry("scheduleIds", List.of()).containsKey("factors");
+        assertThat(response.menus().get(0).forecasts().get(1).drivers()).containsEntry("scheduleIds", List.of(12));
 
         assertThat(response.menus().get(1).status()).isEqualTo("INSUFFICIENT_DATA");
         assertThat(response.menus().get(1).forecasts()).isEmpty();

@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import ValidationError
 
 from app.errors import AppError
-from app.forecast.moving_average import MovingAveragePredictor
+from app.forecast.lightgbm_predictor import LightGbmPredictor
 from app.forecast.predictor import Predictor
 from app.models.forecast import ForecastRequest, ForecastResponse, ForecastStatus
 from app.security import require_internal_token
@@ -27,8 +27,11 @@ router = APIRouter(prefix="/forecast", tags=["수요예측"], dependencies=[Depe
 
 
 def load_predictor() -> Predictor:
-    """지금 쓰는 예측기. 서버가 뜰 때(main.py lifespan) 한 번 부른다. 실제 모델이 오면 여기만 바꾼다."""
-    return MovingAveragePredictor()
+    """지금 쓰는 예측기 (lgbm-v2). 서버가 뜰 때(main.py lifespan) 한 번 부른다. 예측기를 바꿀 때는 여기만 바꾼다.
+
+    임시 예측기(moving_average.MovingAveragePredictor, placeholder-ma)는 비교 · 대체용으로 남겨 둔다.
+    """
+    return LightGbmPredictor()
 
 
 def get_predictor(request: Request) -> Predictor:
