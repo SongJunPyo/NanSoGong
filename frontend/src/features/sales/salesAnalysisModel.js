@@ -78,6 +78,16 @@ export const causeKind = (kind) => CAUSE_KIND[kind] ?? CAUSE_KIND.POSSIBLE
 const ACTION_TYPE_LABEL = { PURCHASE: '발주', COUPON: '프로모션', MENU: '메뉴', REVIEW: '자료 확인' }
 export const actionTypeLabel = (type) => ACTION_TYPE_LABEL[type] ?? '운영 제안'
 
+/** 현재 보고서의 표시 필터다. 서버의 생성 기준·알림 수신 설정을 바꾸지 않는다. */
+export const ANALYSIS_ACTION_CATEGORIES = [
+  { value: 'ALL', label: '전체' },
+  ...Object.entries(ACTION_TYPE_LABEL).map(([value, label]) => ({ value, label })),
+]
+
+export function filterAnalysisActions(actions, category = 'ALL') {
+  return category === 'ALL' ? actions : actions.filter((action) => action.type === category)
+}
+
 const SUGGESTION_STATUS_LABEL = {
   PENDING: '검토 대기', ON_HOLD: '보류', REJECTED: '반려', APPROVED: '승인됨', ACKNOWLEDGED: '확인 완료',
   NEEDS_FIX: '보완 필요', EXPIRED: '만료', SUPERSEDED: '새 버전으로 바뀜',
