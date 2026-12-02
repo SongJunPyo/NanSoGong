@@ -20,7 +20,7 @@ import java.time.Instant;
 /**
  * 발주 줄 (purchase_order_item 표). 수량 · 단가는 **구매 단위**(팩)다. 재고(관리 단위, ml)로 바꿀 때는
  * 발주 당시 사본인 unitsPerOrder 를 곱한다 (나중에 품목의 포장 크기가 바뀌어도 이 발주의 환산은 그대로).
- * product_options · closed_at · close_reason 은 옵션 사본 · 잔량 종료 기능을 만들 때 매핑한다.
+ * product_options 는 옵션 사본 기능을 만들 때 매핑한다. closed_at · close_reason 은 잔량 닫기 · 발주 취소(#244)가 쓴다.
  */
 @Entity
 @Table(name = "purchase_order_item")
@@ -71,6 +71,13 @@ public class PurchaseOrderItem {
     @Column(nullable = false, length = 20)
     private PurchaseOrderLineStatus lineStatus;
 
+    /** 잔량을 닫은 시각 (CLOSED_REMAINING). 닫지 않았으면 null */
+    private Instant closedAt;
+
+    /** 잔량을 닫은 이유. 예) 품절, 발주 취소: 잘못 등록 */
+    @Column(length = 255)
+    private String closeReason;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -95,6 +102,19 @@ public class PurchaseOrderItem {
         line.purchaseUnit = purchaseUnit.strip();
         line.lineStatus = PurchaseOrderLineStatus.ORDERED;
         return line;
+    }
+
+    /**
+     * 남은 수량을 더 받지 않고 줄을 끝낸다 (CLOSED_REMAINING, #244). 이미 받은 수량 · 재고는 그대로다.
+     * 끝난 줄(RECEIVED · REJECTED · CLOSED_REMAINING)이면 IllegalStateException: 부르는 쪽이 먼저 확인한다
+     */
+    public void closeRemaining(String reason, Instant at) {
+        if (lineStatus.isFinished()) {
+            throw new IllegalStateException("이미 끝난 줄입니다: " + id + " (" + lineStatus + ")");
+        }
+        this.lineStatus = PurchaseOrderLineStatus.CLOSED_REMAINING;
+        this.closedAt = at;
+        this.closeReason = reason;
     }
 
     /** 이번 입고까지 도착 합계로 줄 상태를 정한다: 주문 수량에 닿으면 RECEIVED, 아니면 PARTIALLY_RECEIVED */

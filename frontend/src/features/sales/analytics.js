@@ -13,39 +13,6 @@ export function previousMonth(date) {
   return shifted.toISOString().slice(0, 10)
 }
 
-const DOW = ['일', '월', '화', '수', '목', '금', '토']
-const dowOf = (date) => new Date(date + 'T12:00:00Z').getUTCDay()
-
-/** '2,000,000원' 같은 금액 글자 → 숫자 */
-export const amountOf = (text) => (typeof text === 'number' ? text : Number(String(text).replace(/[^\d-]/g, '')) || 0)
-
-/**
- * AI 원인 분석 · 운영 제안의 근거 숫자 (시연) — 화면 문장은 이 숫자로 만든다
- *   change: 지난달 같은 기간 대비 증감률 · weakest: 하루 평균 매출이 가장 낮은 요일
- *   laborRatio · fixedRatio: 인건비 · 고정비(임대료 + 인건비)가 시연 기간 매출에서 차지하는 비율
- */
-export function salesInsights({ days, comparisonDays, costs, revenue }) {
-  const n = Math.min(days.length, comparisonDays.length)
-  const now = days.slice(0, n).reduce((s, d) => s + d.amount, 0)
-  const before = comparisonDays.slice(0, n).reduce((s, d) => s + d.amount, 0)
-  const change = before ? (now - before) / before * 100 : null
-  const avgByDow = Array.from({ length: 7 }, (_, dow) => {
-    const list = days.filter((d) => dowOf(d.date) === dow)
-    return list.length ? { dow, label: DOW[dow], average: Math.round(list.reduce((s, d) => s + d.amount, 0) / list.length) } : null
-  }).filter(Boolean)
-  const weakest = avgByDow.toSorted((a, b) => a.average - b.average)[0]
-  const strongest = avgByDow.toSorted((a, b) => b.average - a.average)[0]
-  const cost = (title) => amountOf(costs.find((c) => c.title === title)?.value ?? 0)
-  const labor = cost('인건비')
-  const rent = cost('임대료')
-  return {
-    change, weakest, strongest,
-    labor, rent,
-    laborRatio: revenue ? labor / revenue * 100 : null,
-    fixedRatio: revenue ? (labor + rent) / revenue * 100 : null,
-  }
-}
-
 /**
  * 부드러운 곡선 경로 (monotone cubic) — 점과 점 사이를 곡선으로 잇되, 이웃한 두 값보다 위 · 아래로 튀어나가지 않는다
  *   (단순 곡선은 실제로 없던 최고 · 최저점을 그려서 매출을 잘못 읽게 만든다)

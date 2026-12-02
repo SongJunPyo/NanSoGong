@@ -25,6 +25,7 @@ import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -157,6 +158,8 @@ class AgentSalesAnalysisFlowTest {
         saveResult(jobId, result("x", "COUPON", 999_999L)).andExpect(status().isBadRequest());         // 없는 제안
         saveResult(jobId, result("", "COUPON", null)).andExpect(status().isBadRequest());              // 빈 문장
         saveResult(jobId, result("x".repeat(201), "COUPON", null)).andExpect(status().isBadRequest()); // 글자 수 한도
+        saveResult(jobId, result("x", "COUPON", null).replace("\"SALES_NOT_RECEIVED\"", "\"NO_SUCH_CODE\""))
+                .andExpect(status().isBadRequest());                                                  // 모르는 부족 자료 코드
         assertThat(agentJobRepository.findById(jobId).orElseThrow().hasResult()).isFalse();
 
         // 사장님이 이미 결정한 제안이어도 연결은 된다 (상태는 조회 때 지금 값을 준다)
@@ -171,6 +174,36 @@ class AgentSalesAnalysisFlowTest {
         long home = job(AgentJobType.OPERATIONS_ANALYSIS, Map.of("scope", "HOME"));
         saveResult(home, result("x", "COUPON", null)).andExpect(status().isConflict());
         saveResult(999_999L, result("x", "COUPON", null)).andExpect(status().isNotFound());
+    }
+
+    // ---- 맥락 (Python 이 읽는다) ----
+
+    @Test
+    void 맥락은_매출_맥락에_이_매장의_검토_대기_제안을_붙이고_진행_중인_매출_분석_작업만_준다() throws Exception {
+        long pending = couponSuggestion(storeId);
+        long approved = couponSuggestion(storeId);
+        jdbc.update("UPDATE suggestion SET status = 'APPROVED' WHERE suggestion_id = ?", approved);
+        couponSuggestion(newStore(newMember()));                       // 다른 매장 제안은 빠진다
+        long jobId = jobId(start(NOVEMBER_WITH_OCTOBER).andExpect(status().isAccepted()));
+
+        context(jobId).andExpect(status().isOk())
+                .andExpect(jsonPath("$.sales.period.from").value("2026-11-01"))
+                .andExpect(jsonPath("$.sales.comparePeriod.to").value("2026-10-31"))
+                .andExpect(jsonPath("$.sales.dataAsOf").isNotEmpty())   // 자료가 없으면 읽은 시각
+                .andExpect(jsonPath("$.pendingSuggestions.length()").value(1))
+                .andExpect(jsonPath("$.pendingSuggestions[0].suggestionId").value(pending))
+                .andExpect(jsonPath("$.pendingSuggestions[0].suggestionType").value("COUPON"));
+
+        // 운영 분석이 아니거나 매출 분석이 아니면 409, 없는 작업은 404
+        context(job(AgentJobType.COUPON_SUGGEST, Map.of())).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("AGENT_JOB_CONFLICT"));
+        context(job(AgentJobType.OPERATIONS_ANALYSIS, Map.of("scope", "HOME"))).andExpect(status().isConflict());
+        context(999_999L).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("AGENT_JOB_NOT_FOUND"));
+
+        // 끝난 작업은 409
+        saveResult(jobId, result("x", "COUPON", pending)).andExpect(status().isOk());
+        report(jobId, 1, "SUCCEEDED").andExpect(status().isOk());
+        context(jobId).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AGENT_JOB_CONFLICT"));
     }
 
     // ---- 조회 ----
@@ -194,7 +227,7 @@ class AgentSalesAnalysisFlowTest {
                 .andExpect(jsonPath("$.result.causes[0].kind").value("OBSERVED"))
                 .andExpect(jsonPath("$.result.actions[0].suggestionId").value(coupon))
                 .andExpect(jsonPath("$.result.actions[0].suggestionStatus").value("APPROVED"))   // 분석 뒤 바뀐 지금 상태
-                .andExpect(jsonPath("$.result.missing[0]").value("POS_NOT_RECEIVED:2026-11-12"))
+                .andExpect(jsonPath("$.result.missing[0]").value("SALES_NOT_RECEIVED"))
                 .andExpect(jsonPath("$.runningJob").value(nullValue()));
 
         // 다시 분석: 진행 중에는 이전 결과 + 진행 중 작업
@@ -210,6 +243,30 @@ class AgentSalesAnalysisFlowTest {
                 .andExpect(jsonPath("$.result").value(nullValue()));
     }
 
+    @Test
+    void 결과를_만든_뒤_매출_비용_자료가_바뀌면_stale() throws Exception {
+        long jobId = jobId(start(NOVEMBER_WITH_OCTOBER).andExpect(status().isAccepted()));
+        saveResult(jobId, result("주말 매출이 줄었습니다", "COUPON", null)).andExpect(status().isOk());   // dataAsOf 2026-12-01T09:00+09:00
+        report(jobId, 1, "SUCCEEDED").andExpect(status().isOk());
+
+        // 자료가 하나도 없으면 지금 기준 시각이 null → 오래되지 않음
+        query().andExpect(jsonPath("$.resultJobId").value(jobId)).andExpect(jsonPath("$.stale").value(false));
+
+        // 결과보다 먼저 바뀐 자료는 오래됨이 아니다
+        jdbc.update("""
+                INSERT INTO expense (store_id, category, amount, period_start, period_end, source, allocation, status, updated_at)
+                VALUES (?, 'RENT', 300000, DATE '2026-11-01', DATE '2026-11-30', 'MANUAL', 'EVEN', 'APPLIED', ?)
+                """, storeId, Timestamp.from(Instant.parse("2026-12-01T08:00:00+09:00")));
+        query().andExpect(jsonPath("$.stale").value(false));
+
+        // 결과 뒤에 바뀌면 오래됨
+        jdbc.update("UPDATE expense SET updated_at = ? WHERE store_id = ?", Timestamp.from(Instant.parse("2026-12-01T10:00:00+09:00")), storeId);
+        query().andExpect(jsonPath("$.stale").value(true)).andExpect(jsonPath("$.resultJobId").value(jobId));
+
+        // 결과가 없으면 false
+        user(get(base).param("from", "2026-11-01").param("to", "2026-11-30")).andExpect(jsonPath("$.stale").value(false));
+    }
+
     // ---- 도우미 ----
 
     private static final String NOVEMBER_WITH_OCTOBER =
@@ -223,7 +280,7 @@ class AgentSalesAnalysisFlowTest {
                   "comparePeriod": { "from": "2026-10-01", "to": "2026-10-31" },
                   "causes": [ { "observed": "%s", "basis": "10월 같은 요일 평균 대비", "kind": "OBSERVED" } ],
                   "actions": [ { "type": "%s", "title": "주말 쿠폰 검토", "reason": "주말 매출 감소", "suggestionId": %s } ],
-                  "missing": ["POS_NOT_RECEIVED:2026-11-12"] }
+                  "missing": ["SALES_NOT_RECEIVED"] }
                 """.formatted(observed, actionType, suggestionId);
     }
 
@@ -238,6 +295,10 @@ class AgentSalesAnalysisFlowTest {
 
     private ResultActions saveResult(long jobId, String body) throws Exception {
         return internal(post("/internal/ai-jobs/" + jobId + "/analysis-result").contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private ResultActions context(long jobId) throws Exception {
+        return internal(get("/internal/ai-jobs/" + jobId + "/sales-analysis-context"));
     }
 
     private ResultActions report(long jobId, int seq, String status) throws Exception {
