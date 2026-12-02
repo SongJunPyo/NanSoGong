@@ -238,6 +238,14 @@ public class InventoryItemNotFoundException extends BusinessException {
 - AI 호출은 mock으로 바꾼다.
 - 실행: `cd backend && ./gradlew test`. 커밋 전 최소 확인: `./gradlew compileJava`
 
+## 데모 금융 상품 후보 조회
+
+- `GET /api/stores/{storeId}/sales/finance-guidance?days=7&purpose=OPERATING&prerequisite=UNKNOWN`은 소유권 확인 후 독립 데모 자금을 계산한다. `days`는 7·30, `purpose`는 `OPERATING`·`INTERIOR`·`REFINANCE`, 용도 조건 `prerequisite`는 `UNKNOWN`·`MET`·`NOT_MET`다. 조건 선택은 시연 가정이며 실제 자격 확인이 아니다.
+- 응답은 `{ source: "DEMO", method: "RULES", asOfDate, days, purpose, prerequisite, projection, candidates, candidateReason, notices }`다. `projection`은 `status`, 시작·운영 기준·정산 합계·지출 합계·마지막·최저 잔액, 최저 날짜·첫 부족 날짜·부족액·여유액·날짜별 `points`를 제공한다. 누락·날짜 불일치는 `UNAVAILABLE`와 null이며 후보를 주지 않는다.
+- 후보는 상품 ID·이름·용도·설명·`evidence`(필요 날짜·최저 날짜·부족액·운영 기준·용도)·미확인 조건·공식 URL·`checkedOn`을 포함한다. 후보 없음 사유는 `SCENARIO_INCOMPLETE`·`NO_SHORTFALL`·`PURPOSE_REQUIREMENT_NOT_MET`·`NO_MATCHING_PRODUCT`다. 금리·개인 승인 한도·가입 가능 여부는 제공하지 않는다.
+- 산식·입력 경계는 [금융 안내 시연 기준](domain.md#금융-안내-시연-기준)을 따른다. `SalesFinanceScenarioService`는 같은 시연 금액을 한국 오늘의 상대 날짜로 제공하고, `SalesFinanceCalculator`는 BigDecimal로 계산한다. `SalesFinanceProductCatalog`는 공식 설명을 수동 확인한 목록이며 요청 중 은행·CODEF·AI를 호출하거나 DB에 거래를 저장하지 않는다.
+- 잘못된 조건은 `400 SALES_FINANCE_INVALID_REQUEST`, 다른 매장은 `403`, 일시 DB 장애는 `503 UNAVAILABLE`다. 기존 매출 오류 응답 모양을 따른다.
+
 ## 저장 계좌 조회 · 집계 설정
 
 저장 계좌 관리는 `SalesBankAccountService`가 담당한다. 업무 규칙은 [저장 계좌 조회·집계 설정](domain.md#저장-계좌-조회--집계-설정)을 따른다.
