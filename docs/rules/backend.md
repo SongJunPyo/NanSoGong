@@ -246,6 +246,11 @@ public class InventoryItemNotFoundException extends BusinessException {
 - 산식·입력 경계는 [금융 안내 시연 기준](domain.md#금융-안내-시연-기준)을 따른다. `SalesFinanceScenarioService`는 같은 시연 금액을 한국 오늘의 상대 날짜로 제공하고, `SalesFinanceCalculator`는 BigDecimal로 계산한다. `SalesFinanceProductCatalog`는 공식 설명을 수동 확인한 목록이며 요청 중 은행·CODEF·AI를 호출하거나 DB에 거래를 저장하지 않는다.
 - 잘못된 조건은 `400 SALES_FINANCE_INVALID_REQUEST`, 다른 매장은 `403`, 일시 DB 장애는 `503 UNAVAILABLE`다. 기존 매출 오류 응답 모양을 따른다.
 
+## 저장 입출금 출처
+
+- 기존 `sales/cashflow` 응답은 `origin: { source, demoThrough }`를 추가한다. 출처 조회는 `IntegrationService.financialOrigin(storeId)` 계약을 사용하며 sales가 다른 도메인의 repository를 읽지 않는다. 업무 경계는 [금융 수신 계약과 데모 분리](domain.md#금융-수신-계약과-데모-분리)를 따른다.
+- `DEMO`는 명시된 시연 저장 기록, `STORED_UNVERIFIED`는 출처 누락·혼합·실제 수집 미검증이다. 실제 금융 수집을 뜻하는 응답 코드는 제공하지 않는다. 금액·미수신 null·연동 상태·마지막 동기화 판단은 기존 API 계약을 유지한다.
+
 ## 저장 계좌 조회 · 집계 설정
 
 저장 계좌 관리는 `SalesBankAccountService`가 담당한다. 업무 규칙은 [저장 계좌 조회·집계 설정](domain.md#저장-계좌-조회--집계-설정)을 따른다.
