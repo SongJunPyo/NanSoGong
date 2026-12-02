@@ -243,7 +243,7 @@ export const DATA_GAP_LABEL = {
   SALES_NOT_RECEIVED: '최근 28일 판매 자료를 받지 못해 판매 근거 없이 추천했어요.',
   SALES_PARTIAL: '판매 자료를 다 받지 못한 날이 있어 판매 변화 근거가 불완전해요.',
   MISSING_UNIT_COST: '단가가 없는 재고 품목이 있어 원가를 계산하지 못할 수 있어요.',
-  STOCK_NOT_PROVIDED: '재고 수량은 아직 추천 근거에 쓰지 않았어요.',
+  STOCK_NOT_PROVIDED: '재고 수량을 알 수 없어 재고를 추천 근거에 쓰지 않았어요.',
 }
 
 /** 추천 상세의 원가 상태 (서버 costStatus) */

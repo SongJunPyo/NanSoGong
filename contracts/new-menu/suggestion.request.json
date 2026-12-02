@@ -39,7 +39,7 @@
     },
     "stock": null,
     "trends": null,
-    "dataGaps": [ "MISSING_UNIT_COST", "STOCK_NOT_PROVIDED" ],
+    "dataGaps": [ "MISSING_UNIT_COST" ],
     "baseDate": "2026-11-30",
     "focus": "겨울에 파는 따뜻한 음료"
   },

@@ -39,9 +39,13 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 | `SALES_NOT_RECEIVED` | 최근 28일 판매를 하루도 받지 못함 (`sales: null`) |
 | `SALES_PARTIAL` | 최근 또는 비교 28일 중 받지 못한 날이 있음 (증감률 · 인기 · 부진이 비어 있을 수 있음) |
 | `MISSING_UNIT_COST` | 단가가 확인되지 않은 사용 중 품목이 있음 (원가 · 추천 판매가를 계산하지 못할 수 있음) |
-| `STOCK_NOT_PROVIDED` | 재고를 아는 품목이 없음. 지금은 항상 온다. 사용 중 품목의 `stock` 이 모두 `null` 일 때만 보내도록 바꾼다 (#234). Python 은 `stock` 을 아는 품목이 하나라도 있으면 이 코드의 안내를 LLM 에 넣지 않는다 |
+| `STOCK_NOT_PROVIDED` | 재고를 아는 품목이 없음. 사용 중 품목의 `stock` 이 **모두** `null` 일 때만 온다 (#234). 일부만 `null` 이면 코드가 오지 않고, Python 이 그 품목만 "재고 확인 필요" 로 표시한다 |
 
 - 사용 중 품목이 3개 미만이면 Python 이 AI 를 부르지 않고 `FAILED(INSUFFICIENT_DATA)` 로 끝낸다 (Spring 은 맥락을 그대로 준다).
+- `STOCK_NOT_PROVIDED` 판정 규칙:
+  - **음수 재고도 "제공됨"** 으로 본다 (코드를 보내지 않는다). 장부가 실제보다 많이 빠지면 음수일 수 있고, 그건 "모름" 이 아니라 "확인 필요" 다.
+  - **사용 중 품목이 0개면 코드를 보낸다** (`allMatch` 는 빈 목록에서 `true`). 어차피 3개 미만이라 Python 이 `INSUFFICIENT_DATA` 로 끝낸다.
+  - `MISSING_UNIT_COST` 와 기준이 다르다: 단가는 **하나라도** 없으면(`anyMatch`) 보내고, 재고는 **모두** 없을 때(`allMatch`) 만 보낸다. 단가가 없으면 원가 · 추천 판매가 계산이 막히지만, 재고는 Python 이 품목마다 따로 "재고 확인 필요" 를 표시할 수 있기 때문이다.
 
 ## 트렌드 `trends.*.json`
 
