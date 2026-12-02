@@ -35,5 +35,5 @@ Python AI 워커 ↔ Spring 내부 API 가 주고받는 JSON 예시입니다. Ja
 - `OVER_DEDUCTED`: 기본 레시피와 더하면 음수가 되는 줄 (`ok: false`). 레시피 저장 때 하는 음수 검사와 같은 기준이다.
 - 빼는 줄(음수)이 매장 품목이 아니면 `NEW_ITEM` 이 아니라 실패(`ITEM_NOT_FOUND`)다. 새 재료는 더하는 줄에만 쓴다.
 - AI 는 `appliesTo: ALL` 줄만 만든다 (초안 줄에 `appliesTo` 칸이 없다).
-- Python 이 Spring 검증 뒤 더 보는 것: 빼는 줄은 기본 레시피에 있는 품목이어야 한다.
+- Python 이 Spring 검증 뒤 더 보는 것: 빼는 줄은 기본 레시피의 `ALL` 줄에 있는 품목이어야 한다 (주문 유형 전용 줄은 뺄 수 없다).
 - 지금은 Python 모델 · 테스트만 이 예시를 읽는다. Spring 이 옵션 초안을 구현할 때 `RecipeDraftContractTest` 도 같은 파일을 읽게 해 주세요.
