@@ -18,7 +18,7 @@ export default function FinancePage() {
   const memberId = useAuthStore((state) => state.user?.memberId)
   const epoch = useAuthStore((state) => state.sessionEpoch)
   const storeId = useStoreSelection((state) => state.storeId)
-  return <Screen title={<span className="flex min-w-0 items-center gap-2 sm:gap-3"><span className="shrink-0">금융</span><span className="min-w-0 truncate border-l border-ink-mute/40 pl-2 text-caption font-normal text-ink-sub sm:pl-3 sm:text-label">우리 매장 자금 관리</span></span>} back={false} tab wide compact>
+  return <Screen title="금융" back={false} tab wide compact>
     <div className="flex flex-wrap items-center gap-2 text-caption text-ink-sub"><Pill>예시 화면</Pill><span>설명용 예시 금액이에요. 실제 계좌·예측 데이터가 아니에요.</span></div>
     {memberId && storeId ? <FinanceContent key={`${memberId}:${epoch}:${storeId}`} />
       : <Card tone="line"><P>금융 화면을 볼 매장을 먼저 선택해 주세요.</P><Link to="/" className="min-h-11 content-center font-bold text-woori-deep">홈에서 매장 선택</Link></Card>}
