@@ -152,13 +152,6 @@ test('트렌드 근거는 키워드마다 12주 전 · 최근 · 최고 상대 �
   assert.equal(seasonOf(null), null)
 })
 
-test('옵션 초안은 수량 안내를 "0이 아닌 값"으로, 기본 메뉴 초안은 "0보다 큰 값"으로 한다 (#220)', () => {
-  const suggestion = { payload: { lines: [{ itemName: '우유', quantity: '0', unit: 'ML' }] }, evidence: { lines: [{ ok: false, reason: 'INVALID_QTY', itemId: 2, unit: 'ML' }] } }
-  assert.match(recipeRowsFromSuggestion(suggestion, { delta: true })[0].note, /0이 아닌 값/)
-  assert.match(recipeRowsFromSuggestion(suggestion)[0].note, /0보다 큰 값/)
-  assert.match(aiFailureMessage('BASE_MENU_NOT_FOUND'), /기본 메뉴를 먼저 확인/)
-})
-
 test('목표 원가율: 두 자리 이내 값은 부동소수 오차 없이 통과하고, 범위 · 자릿수 밖은 막는다', () => {
   for (const ok of ['20.1', '20.15', '0.29', '0.01', '30', '100', '100.00', ' 25.5 ']) assert.equal(targetCostRateError(ok), '', ok)
   // 0.01 ~ 100 사이 두 자리 값 10,000개 모두 통과 (예전 검사식은 1,146개를 막았다)
@@ -255,4 +248,11 @@ test('트렌드 출처 링크는 실제로 조회한 네이버 데이터랩 값�
   assert.equal(trendSourceLink({ available: false, reason: 'UNAVAILABLE', source: 'NAVER_DATALAB' }), null)
   assert.equal(trendSourceLink({ ...real, source: 'OTHER' }), null)
   assert.equal(trendSourceLink(null), null)                                             // 조회하지 않음
+})
+
+test('옵션 초안은 수량 안내를 "0이 아닌 값"으로, 기본 메뉴 초안은 "0보다 큰 값"으로 한다 (#220)', () => {
+  const suggestion = { payload: { lines: [{ itemName: '우유', quantity: '0', unit: 'ML' }] }, evidence: { lines: [{ ok: false, reason: 'INVALID_QTY', itemId: 2, unit: 'ML' }] } }
+  assert.match(recipeRowsFromSuggestion(suggestion, { delta: true })[0].note, /0이 아닌 값/)
+  assert.match(recipeRowsFromSuggestion(suggestion)[0].note, /0보다 큰 값/)
+  assert.match(aiFailureMessage('BASE_MENU_NOT_FOUND'), /기본 메뉴를 먼저 확인/)
 })
