@@ -12,6 +12,7 @@ import com.nansogong.dto.CouponValidateResponse;
 import com.nansogong.dto.MenuCostResponse;
 import com.nansogong.dto.MenuResponse;
 import com.nansogong.dto.SalesMenuSales;
+import com.nansogong.dto.SalesWeekdaySales;
 import com.nansogong.model.AgentJobType;
 import com.nansogong.model.Coupon;
 import com.nansogong.model.CouponDayOfWeek;
@@ -190,7 +191,7 @@ public class CouponSuggestService {
                 menus.stream().map(m -> new CouponContextResponse.Menu(m.id(), m.name(), m.category(), m.price(), costs.get(m.id()),
                         maxUnitDiscount(m.price(), costs.get(m.id())), sold == null ? null : sold.getOrDefault(m.id(), 0L))).toList(),
                 salesSummaryService.sumByHour(storeId, salesFrom, salesTo),
-                null,   // 요일별 판매 집계는 아직 없다 (계약상 null = 자료 없음)
+                weekdaySales(storeId, salesFrom, salesTo),
                 liveCoupons(storeId, today, prices).stream().map(c -> new CouponContextResponse.ActiveCoupon(c.coupon().getId(),
                         c.coupon().getName(), c.coupon().getValidFrom(), c.coupon().getValidTo(), c.menuIds(), c.days(), c.times())).toList(),
                 budget,
@@ -431,6 +432,14 @@ public class CouponSuggestService {
     }
 
     // ---- 다른 도메인 읽기 ----
+
+    /** 요일별 판매 (SLOW_DAYS 목표의 근거, #258). 받지 못했으면 null, 받은 날이 없는 요일은 줄이 없다 */
+    private List<CouponContextResponse.WeekdaySales> weekdaySales(Long storeId, LocalDate from, LocalDate to) {
+        List<SalesWeekdaySales> rows = salesSummaryService.sumByWeekday(storeId, from, to);
+        return rows == null ? null : rows.stream()
+                .map(r -> new CouponContextResponse.WeekdaySales(CouponDayOfWeek.from(r.dayOfWeek()), r.orders(), r.salesAmount()))
+                .toList();
+    }
 
     /** 판매 중인 기본 메뉴 (삭제 · 판매 중지 · 옵션 제외, 품절은 포함) */
     private List<StoreMenu> storeMenus(Long memberId, Long storeId) {

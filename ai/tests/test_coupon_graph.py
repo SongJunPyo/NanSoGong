@@ -209,14 +209,14 @@ def test_prompt_shows_caps_and_unknowns_instead_of_zero():
     prompt = build_prompt(CONTEXT, today=date(2026, 12, 1))
 
     assert "기준 날짜: 2026-12-01" in prompt
-    assert "OFF_PEAK_SALES" in prompt and "한가한 시간대 매출" in prompt
+    assert "SLOW_HOURS" in prompt and "한가한 시간대 매출" in prompt
     assert "10 | 카페라떼 | 커피 | 4,500원 | 1,575원 | 240개 | " in prompt     # 할인 상한은 Spring 이 준 값 그대로
     assert "13 | 딸기라떼 | 커피 | 5,500원 | 모름 | 모름 | " in prompt         # 원가 · 판매를 모르면 0 이 아니라 모름
     assert "12 | 아메리카노 | 커피 | 4,000원 | 1,550원 | 610개 | 제외" in prompt
     assert "월 예산: 100,000원 (이번 달 2026-12 남은 예산: 70,000원)" in prompt
     assert "제외 시간대: 12:00~13:00" in prompt
     assert "14시 | 18 | 81,000원" in prompt
-    assert "요일별 판매 (2026-11-03 ~ 2026-11-30, 요일 | 주문 수 | 매출)\n(자료 없음)" in prompt   # 첫 버전은 요일별이 null
+    assert "요일별 판매 (2026-11-03 ~ 2026-11-30, 요일 | 주문 수 | 매출)\nMON | 58 | 259,000원" in prompt   # 계약 예시의 요일별 (#258)
     assert "일만 받은 일부 자료" not in prompt                               # 28일을 모두 받았다
     assert "주말 아침 아메리카노 | 2026-12-05 ~ 2026-12-06 | 아메리카노 | SAT, SUN | 08:00~11:00" in prompt
     assert "1350" not in prompt and "1,350" not in prompt                   # 원가 원본은 보내지 않는다

@@ -17,7 +17,7 @@ from app.models.base import CamelModel
 from app.models.recipe import DraftName
 
 # Spring CouponGoal 과 같은 값
-CouponGoal = Literal["OFF_PEAK_SALES", "REVISIT", "NEW_CUSTOMER"]
+CouponGoal = Literal["SLOW_HOURS", "SLOW_DAYS", "SLOW_MENUS"]   # 쿠폰 조건 칸 기준 (#258)
 
 # 쿠폰을 쓸 수 있는 요일 (#175 리뷰)
 DayOfWeek = Literal["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
@@ -117,7 +117,7 @@ class CouponContext(CamelModel):
     sales_period: SalesPeriod | None = None
     menus: list[CouponMenu]
     sales_by_hour: list[HourSales] | None = None        # 0 ~ 23시 24줄. 판매를 받지 못했으면 None
-    sales_by_weekday: list[WeekdaySales] | None = None  # 첫 버전은 항상 None (요일별 집계 없음)
+    sales_by_weekday: list[WeekdaySales] | None = None  # 요일별 (월 → 일, 받은 날이 없는 요일은 빠짐). 판매를 받지 못했으면 None
     active_coupons: list[ActiveCoupon] = []
     budget: CouponBudget
     precheck: CouponPrecheck

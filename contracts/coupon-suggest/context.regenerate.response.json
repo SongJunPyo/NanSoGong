@@ -1,7 +1,7 @@
 {
   "couponSettings": {
     "configured": true,
-    "goal": "OFF_PEAK_SALES",
+    "goal": "SLOW_HOURS",
     "monthlyBudget": 100000,
     "excludedMenuIds": [12],
     "excludedHours": [
@@ -42,7 +42,15 @@
     { "hour": 22, "orders": 0, "salesAmount": 0 },
     { "hour": 23, "orders": 0, "salesAmount": 0 }
   ],
-  "salesByWeekday": null,
+  "salesByWeekday": [
+    { "dayOfWeek": "MON", "orders": 58, "salesAmount": 259000 },
+    { "dayOfWeek": "TUE", "orders": 55, "salesAmount": 246000 },
+    { "dayOfWeek": "WED", "orders": 52, "salesAmount": 233500 },
+    { "dayOfWeek": "THU", "orders": 54, "salesAmount": 242000 },
+    { "dayOfWeek": "FRI", "orders": 60, "salesAmount": 268500 },
+    { "dayOfWeek": "SAT", "orders": 45, "salesAmount": 201000 },
+    { "dayOfWeek": "SUN", "orders": 40, "salesAmount": 181000 }
+  ],
   "activeCoupons": [
     { "couponId": 7, "name": "주말 아침 아메리카노", "validFrom": "2026-12-05", "validTo": "2026-12-06", "menuIds": [12], "daysOfWeek": ["SAT", "SUN"], "timeRanges": [{ "start": "08:00", "end": "11:00" }] }
   ],
@@ -54,7 +62,7 @@
     "status": "PENDING",
     "payload": {
       "name": "평일 오후 라떼 500원 할인",
-      "goal": "OFF_PEAK_SALES",
+      "goal": "SLOW_HOURS",
       "menuIds": [
         10
       ],

@@ -9,7 +9,7 @@ import {
 
 // contracts/coupon-suggest/suggestion.pending.request.json 의 모양
 const payload = {
-  name: '평일 오후 라떼 500원', goal: 'OFF_PEAK_SALES', menuIds: [10, 11], discountType: 'AMOUNT', discountValue: '500',
+  name: '평일 오후 라떼 500원', goal: 'SLOW_HOURS', menuIds: [10, 11], discountType: 'AMOUNT', discountValue: '500',
   validFrom: '2026-12-01', validTo: '2026-12-14', timeRanges: [{ start: '14:00', end: '17:00' }],
   daysOfWeek: ['MON', 'TUE', 'WED', 'THU', 'FRI'], issueQty: 30, usageLimitQty: null, reason: '한가한 오후 방문을 늘립니다',
 }

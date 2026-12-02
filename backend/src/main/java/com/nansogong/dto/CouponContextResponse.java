@@ -17,7 +17,7 @@ public record CouponContextResponse(
         SalesPeriod salesPeriod,
         List<Menu> menus,
         List<SalesHourSales> salesByHour,          // salesPeriod 동안 한국 시간 0 ~ 23시별 24줄. 판매를 받지 못했으면 null
-        List<WeekdaySales> salesByWeekday,         // 요일별 7줄. 첫 버전은 집계가 없어 항상 null
+        List<WeekdaySales> salesByWeekday,         // 요일별 (월 → 일). 받은 날이 없는 요일은 줄이 없다. 판매를 받지 못했으면 null (#258)
         List<ActiveCoupon> activeCoupons,
         Budget budget,
         Precheck precheck,

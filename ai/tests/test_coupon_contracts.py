@@ -56,7 +56,8 @@ def test_context_example_has_same_fields_as_python_models():
     for key, model in [
         ("menus", CouponMenu),
         ("activeCoupons", ActiveCoupon),
-        ("salesByHour", HourSales),                                     # salesByWeekday 는 첫 버전 예시가 null 이라 빠진다
+        ("salesByHour", HourSales),
+        ("salesByWeekday", WeekdaySales),
     ]:
         assert example[key] and all(set(row) == json_names(model) for row in example[key])
     hours = example["couponSettings"]["excludedHours"]
@@ -82,11 +83,12 @@ def test_max_unit_discount_is_half_of_unit_profit_rounded_down():
             assert menu.max_unit_discount == ((menu.price - menu.unit_cost) / 2).to_integral_value(rounding="ROUND_FLOOR")
 
 
-def test_sales_by_hour_has_24_rows_and_weekday_is_not_provided_yet():
+def test_sales_by_hour_has_24_rows_and_weekday_rows_mon_to_sun():
     context = CouponContext.model_validate(load("context.response.json"))
 
     assert [row.hour for row in context.sales_by_hour] == list(range(24))
-    assert context.sales_by_weekday is None                             # 첫 버전은 요일별 집계가 없다 (= 자료 없음)
+    assert [row.day_of_week for row in context.sales_by_weekday] == ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]   # #258
+    assert sum(r.orders for r in context.sales_by_weekday) == sum(r.orders for r in context.sales_by_hour)   # 같은 기간 · 같은 주문
     assert context.sales_period.received_days == 28
 
 

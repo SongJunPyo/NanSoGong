@@ -6,7 +6,7 @@ import { canEdit, changeReasonText, conditionFromForm, formFromPayload, rejected
 
 // contracts/coupon-suggest/validate.request.json 의 모양 (Python 은 금액을 문자열로 보낸다)
 const payload = {
-  name: '평일 오후 라떼 500원', goal: 'OFF_PEAK_SALES', menuIds: [10], discountType: 'AMOUNT', discountValue: '500',
+  name: '평일 오후 라떼 500원', goal: 'SLOW_HOURS', menuIds: [10], discountType: 'AMOUNT', discountValue: '500',
   validFrom: '2026-12-01', validTo: '2026-12-14', timeRanges: [{ start: '14:00', end: '17:00' }],
   daysOfWeek: ['MON', 'TUE', 'WED', 'THU', 'FRI'], issueQty: 30, usageLimitQty: null, reason: '한가한 오후 방문을 늘립니다',
 }

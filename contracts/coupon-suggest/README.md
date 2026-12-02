@@ -19,6 +19,19 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 - 재생성 결과도 같은 저장 API 로 보냅니다. 부모 · `REGENERATE_REQUESTED` · `change_reason` 은 Spring 이 작업 행으로 채우므로 저장 요청에 넣지 않습니다.
 - 첫 버전 범위 밖: 최소 주문 금액(`coupon.conditions` 의 "최소 주문"), 1인당 사용 한도 (POS 가 손님을 구분하는지 확인 전).
 
+## 목표 (`goal`, #258)
+
+목표 하나 = AI 가 **주로** 고르는 조건 칸 하나 = 근거 자료 하나입니다. 다른 칸을 막지는 않습니다 (예: `SLOW_HOURS` 인데 메뉴를 지정해도 된다).
+
+| 코드 | 화면 이름 | AI 가 주로 고르는 칸 | 근거 자료 (맥락) |
+|---|---|---|---|
+| `SLOW_HOURS` | 한가한 시간대 매출 | `timeRanges` | `salesByHour` |
+| `SLOW_DAYS` | 한가한 요일 매출 | `daysOfWeek` | `salesByWeekday` |
+| `SLOW_MENUS` | 덜 팔리는 메뉴 판매 | `menuIds` | `menus[].recentSalesQty` |
+
+- 재방문 · 신규 고객은 손님을 고르는 조건 칸 · 손님 단위 자료가 없어 뺐습니다. 자료가 생기면 다시 추가합니다.
+- 예전 코드는 Flyway(`V202612021600`)가 옮겼습니다: `OFF_PEAK_SALES` → `SLOW_HOURS`, `REVISIT` · `NEW_CUSTOMER` 설정은 비움(다시 고른다), 그 목표의 결정 전 제안은 만료.
+
 ## 흐름
 
 1. Python 이 `coupon-context` 로 매장 맥락을 읽는다.
@@ -38,7 +51,7 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 | `menus[].maxUnitDiscount` | 1개당 할인할 수 있는 최대 금액 = (`price` − `unitCost`) × 50%, 원 미만 버림 (마진이 없으면 0). 원가를 모르면 `null`. 50% 는 Spring 상수(`MAX_DISCOUNT_SHARE_OF_MARGIN`) 한 곳에만 있다 |
 | `menus[].recentSalesQty` | `salesPeriod` 동안의 판매 수량. 받지 못했으면 `null` (판매 0 과 다르다) |
 | `salesByHour` | `salesPeriod` 동안 한국 시간 0 ~ 23시별 `{ hour, orders, salesAmount }` 24줄 (매출 보기 `groupBy=HOUR` 와 같은 기준). 판매를 받지 못했으면 `null` |
-| `salesByWeekday` | 요일별 `{ dayOfWeek, orders, salesAmount }` 7줄 (`MON` ~ `SUN`). **첫 버전은 집계가 없어 항상 `null`** (= 자료 없음) |
+| `salesByWeekday` | `salesPeriod` 동안 요일별 `{ dayOfWeek, orders, salesAmount }` (`MON` → `SUN`, 받은 날만 더한 합. 28일이면 요일마다 4번). 그 기간에 받은 날이 없는 요일은 줄이 없다. 판매를 받지 못했으면 `null` (#258) |
 | `activeCoupons` | 기간 충돌을 피하는 데 쓰는 쿠폰. 승인된 쿠폰(`coupon` 행) 중 `validTo` ≥ 오늘이고 `pos_sync_status` 가 `PENDING` · `SYNCED` · `CHECKING` 인 것. 승인 대기 제안은 넣지 않는다 (동시 승인은 승인 API 가 다시 검증한다). `menuIds` 가 **`null` 이면 대상 불명**(예전 쿠폰이 "음료 전체"처럼 글로만 적음 → 충돌 판단에서 뺀다), 빈 목록이면 매장 전체 메뉴. `daysOfWeek` 가 빈 목록이면 매일, `timeRanges` 가 빈 목록이면 하루 종일 |
 | `budget` | **이번 달**(`month`) 예산 사용액 · 남은 금액. 월 예산이 없거나, 할인 부담을 계산할 수 없는 쿠폰이 있으면 둘 다 `null`. 검증은 후보의 `validFrom` 달 기준이라 이 달과 다를 수 있다 |
 | `precheck` | 사전 점검 결과. `ok: false` 면 `issues` 가 하나 이상이다 |
@@ -64,7 +77,7 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 | 키 | 뜻 |
 |---|---|
 | `name` | 쿠폰 이름 (1 ~ 100자, `coupon.name`) |
-| `goal` | 이 쿠폰의 목적. 보통 `couponSettings.goal` 과 같다. 달라도 Spring 은 거절하지 않고 그대로 저장한다 (차순위 목적 검토 자리) |
+| `goal` | 이 쿠폰의 목적 (`SLOW_HOURS` · `SLOW_DAYS` · `SLOW_MENUS`, 아래 목표 표). 보통 `couponSettings.goal` 과 같다. 달라도 Spring 은 거절하지 않고 그대로 저장한다 (차순위 목적 검토 자리) |
 | `menuIds` | 적용 메뉴 (1개 이상, 서로 다른 번호, 맥락 `menus` 의 번호) |
 | `discountType` · `discountValue` | `AMOUNT` 면 메뉴 1개당 할인액(원, 정수), `RATE` 면 할인율(%, 1 ~ 99) |
 | `validFrom` · `validTo` | 운영 기간 (둘 다 포함) |

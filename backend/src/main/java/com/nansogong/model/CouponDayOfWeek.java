@@ -9,4 +9,8 @@ public enum CouponDayOfWeek {
     public DayOfWeek toDayOfWeek() {
         return DayOfWeek.of(ordinal() + 1);
     }
+
+    public static CouponDayOfWeek from(DayOfWeek day) {
+        return values()[day.getValue() - 1];
+    }
 }
