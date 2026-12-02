@@ -145,11 +145,31 @@ test('트렌드 근거는 키워드마다 12주 전 · 최근 · 최고 상대 �
   assert.deepEqual(trendSummary({ available: false, reason: 'NOT_CONFIGURED' }), { available: false, reason: 'NOT_CONFIGURED', rows: [] })
   const summary = trendSummary({ available: true, mock: true, startDate: '2026-09-07', endDate: '2026-11-29',
     results: [{ keyword: '뱅쇼', data: [{ period: '2026-09-07', ratio: 12.5 }, { period: '2026-10-05', ratio: 100 }, { period: '2026-11-23', ratio: 64 }] }] })
-  assert.deepEqual(summary.rows, [{ keyword: '뱅쇼', first: 12.5, latest: 64, peak: 100 }])
+  assert.deepEqual(summary.rows, [{ keyword: '뱅쇼', first: 12.5, latest: 64, peak: 100, weeks: 3 }])
+  assert.equal(summary.totalWeeks, 12)
   assert.equal(summary.mock, true)
   assert.equal(seasonOf('2026-12-01'), '겨울')
   assert.equal(seasonOf('2026-04-10'), '봄')
   assert.equal(seasonOf(null), null)
+})
+
+test('트렌드 요약은 첫 주 · 최근 주에 자료가 없으면 다른 주 값을 쓰지 않고 null (#272)', () => {
+  // 계약 예시(contracts/new-menu/suggestion.request.json)의 뱅쇼: 자료가 11-23 한 주뿐
+  const summary = trendSummary({ available: true, startDate: '2026-09-07', endDate: '2026-11-29', results: [
+    { keyword: '뱅쇼', data: [{ period: '2026-11-23', ratio: 41.5 }] },
+    { keyword: '딸기라떼', data: [{ period: '2026-09-07', ratio: 20 }, { period: '2026-10-05', ratio: 100 }] },   // 마지막 주 자료 없음
+    { keyword: '없음', data: [] },
+  ] })
+  assert.deepEqual(summary.rows, [
+    { keyword: '뱅쇼', first: null, latest: 41.5, peak: 41.5, weeks: 1 },
+    { keyword: '딸기라떼', first: 20, latest: null, peak: 100, weeks: 2 },
+    { keyword: '없음', first: null, latest: null, peak: null, weeks: 0 },
+  ])
+  assert.equal(summary.totalWeeks, 12)
+  // 기간이 주 단위로 나누어떨어지지 않아도 endDate 가 든 주를 최근 주로 본다 (09-07 ~ 11-25 → 11-23 주)
+  const short = trendSummary({ available: true, startDate: '2026-09-07', endDate: '2026-11-25', results: [{ keyword: '뱅쇼', data: [{ period: '2026-11-23', ratio: 7 }] }] })
+  assert.equal(short.rows[0].latest, 7)
+  assert.equal(short.totalWeeks, 12)
 })
 
 test('목표 원가율: 두 자리 이내 값은 부동소수 오차 없이 통과하고, 범위 · 자릿수 밖은 막는다', () => {

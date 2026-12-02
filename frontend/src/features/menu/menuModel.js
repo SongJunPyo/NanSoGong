@@ -277,15 +277,30 @@ export function suggestionDraft(detail, categories) {
   return { ...emptyMenuDraft(category), name: detail?.menuName ?? '', price: detail?.suggestedPrice == null ? '' : Number(detail.suggestedPrice) }
 }
 
-/** 트렌드 근거 요약: 키워드마다 12주 전 · 최근 주 · 12주 최고 상대 관심도 (0~100, 검색 횟수가 아니다) */
+/**
+ * 트렌드 근거 요약: 검색어마다 첫 주 · 마지막 주 · 최고 상대 관심도와 자료가 있는 주 수 (#272).
+ * 네이버 응답은 검색이 적은 주를 빼고 준다. 그래서 첫 자료 · 마지막 자료를 첫 주 · 최근 주로 보지 않고,
+ * 그 주(startDate · endDate 가 든 주)의 자료가 없으면 null('자료 적음')로 둔다. 주는 startDate 부터 7일씩이다
+ */
 export function trendSummary(trends) {
   if (!trends) return null
   if (!trends.available) return { available: false, reason: trends.reason, rows: [] }
+  const totalWeeks = trends.startDate && trends.endDate ? Math.floor((daysBetween(trends.startDate, trends.endDate) - 1) / 7) + 1 : null
+  const lastWeek = totalWeeks ? addDays(trends.startDate, 7 * (totalWeeks - 1)) : null
   return {
     available: true, mock: Boolean(trends.mock), startDate: trends.startDate, endDate: trends.endDate, fetchedAt: trends.fetchedAt ?? null,
+    totalWeeks,
     rows: (trends.results ?? []).map((result) => {
-      const ratios = (result.data ?? []).map((point) => Number(point.ratio))
-      return { keyword: result.keyword, first: ratios[0] ?? null, latest: ratios.at(-1) ?? null, peak: ratios.length ? Math.max(...ratios) : null }
+      const data = result.data ?? []
+      const ratioOf = (period) => {
+        const point = period ? data.find((entry) => entry.period === period) : null
+        return point ? Number(point.ratio) : null
+      }
+      const ratios = data.map((point) => Number(point.ratio))
+      return {
+        keyword: result.keyword, first: ratioOf(trends.startDate), latest: ratioOf(lastWeek),
+        peak: ratios.length ? Math.max(...ratios) : null, weeks: data.length,
+      }
     }),
   }
 }
