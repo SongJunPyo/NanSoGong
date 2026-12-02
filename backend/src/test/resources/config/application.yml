@@ -7,6 +7,9 @@ app:
     # 재고 부족 알림 작업(InventoryStockAlertJob)도 끈다: 다른 테스트의 매장에 알림(suggestion)을 만들어 버린다.
     # 알림 규칙은 InventoryStockAlertFlowTest 가 InventoryStockAlertService 를 직접 불러 확인한다.
     stock-alert-job-enabled: false
+    # 재고 운영 기준 산정 작업(InventoryPolicyJob)도 끈다: 서버 시작 때 다른 테스트 품목의 기준을 덮어쓴다.
+    # 규칙은 InventoryPolicyFlowTest 가 InventoryPolicyService 를 직접 불러 확인한다.
+    policy-job-enabled: false
   menu:
     # 메뉴 개선 정기 자동 추천(MenuImproveAutoJob)도 끈다. 규칙은 MenuImproveAutoFlowTest 가 MenuImproveAutoService 를 직접 불러 확인한다
     improve-auto-job-enabled: false

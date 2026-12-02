@@ -60,9 +60,9 @@ public record AppProperties(
         @Override public String toString() { return "AiService[redacted]"; }
     }
 
-    // 재고: deductJobEnabled = 판매 재고 차감 작업(InventoryDeductJob), stockAlertJobEnabled = 재고 부족 알림 작업(InventoryStockAlertJob)
-    // 등록 여부. 작업은 @ConditionalOnProperty 로 같은 키를 읽는다
-    public record Inventory(boolean deductJobEnabled, boolean stockAlertJobEnabled) {}
+    // 재고: deductJobEnabled = 판매 재고 차감 작업(InventoryDeductJob), stockAlertJobEnabled = 재고 부족 알림 작업(InventoryStockAlertJob),
+    // policyJobEnabled = 재고 운영 기준 매일 산정 작업(InventoryPolicyJob) 등록 여부. 작업은 @ConditionalOnProperty 로 같은 키를 읽는다
+    public record Inventory(boolean deductJobEnabled, boolean stockAlertJobEnabled, boolean policyJobEnabled) {}
 
     // 수요 예측 (#126): 발주 · 재고 계산이 읽는 demand_forecast 의 model_version
     public record Forecast(@NotBlank String modelVersion) {}

@@ -127,6 +127,8 @@ export const useUpdateSupplier = () =>
  * 품목 저장 → (공급처를 보냈으면) 구매 설정 저장. 둘은 따로 요청이라 품목만 저장되고 공급처가 실패할 수 있다:
  * 그때는 오류를 던지지 않고 { item, supplierError } 로 돌려준다 (화면이 품목을 다시 만들지 않게 새 번호로 이어 간다).
  * supplier: { supplierId } 이미 있는 거래처 | { shopName } 쇼핑몰 (없으면 BROWSER 거래처로 만든다) | { supplierId: null } 주 거래처 없음
+ *   + leadTimeDays (선택): 그 거래처의 배송 기간을 이 값으로 바꾼다 (null = 모름). 거래처 값이라 같은 거래처의 다른 품목에도 적용된다.
+ *     구매 설정보다 먼저 저장해서, 서버가 주 거래처 저장 직후 다시 계산하는 운영 기준이 새 배송 기간을 쓴다 (#118 보완)
  */
 export function useSaveInventoryItem() {
   const scope = useInventoryScope()
@@ -137,7 +139,12 @@ export function useSaveInventoryItem() {
       const item = itemId ? await inventoryApi.updateItem(storeId, itemId, itemBody) : await inventoryApi.createItem(storeId, itemBody)
       if (!supplier) return { item }
       try {
-        const defaultSupplierId = supplier.shopName ? await shopSupplierId(storeId, supplier.shopName) : supplier.supplierId
+        const target = supplier.shopName ? await shopSupplier(storeId, supplier.shopName, supplier.leadTimeDays) : supplier.current ?? null
+        const defaultSupplierId = supplier.shopName ? target.id : supplier.supplierId
+        if (target && supplier.leadTimeDays !== undefined && (target.leadTimeDays ?? null) !== supplier.leadTimeDays) {
+          const { name, orderChannel, contact } = target
+          await purchaseApi.updateSupplier(storeId, target.id, { name, orderChannel, contact, leadTimeDays: supplier.leadTimeDays })
+        }
         await inventoryApi.updatePurchaseSetting(storeId, item.id, { defaultSupplierId, purchaseConfig })
         return { item }
       } catch (supplierError) {
@@ -148,16 +155,18 @@ export function useSaveInventoryItem() {
   })
 }
 
-/** 쇼핑몰 거래처 번호. 같은 이름이 있으면 그 거래처, 없으면 쇼핑몰(BROWSER)로 만든다. 동시에 만들어져 409 면 다시 찾는다 */
-async function shopSupplierId(storeId, shopName) {
+/**
+ * 쇼핑몰 거래처. 같은 이름이 있으면 그 거래처, 없으면 쇼핑몰(BROWSER)로 만든다 (배송 기간을 함께). 동시에 만들어져 409 면 다시 찾는다
+ */
+async function shopSupplier(storeId, shopName, leadTimeDays) {
   const find = async () => {
     const page = await purchaseApi.getSuppliers(storeId, { name: shopName, size: SUPPLIER_PAGE_SIZE })
-    return page?.content?.find((s) => s.name === shopName)?.id ?? null
+    return page?.content?.find((s) => s.name === shopName) ?? null
   }
   const found = await find()
   if (found) return found
   try {
-    return (await purchaseApi.createSupplier(storeId, { name: shopName, orderChannel: 'BROWSER' })).id
+    return await purchaseApi.createSupplier(storeId, { name: shopName, orderChannel: 'BROWSER', leadTimeDays: leadTimeDays ?? null })
   } catch (err) {
     const again = err?.status === 409 ? await find() : null
     if (again) return again

@@ -52,6 +52,11 @@ public class InventoryItemService {
     private final ObjectProvider<MenuCostService> menuCostService;
     /** 주 거래처 확인 · 이름 (발주 쪽 계약). 발주 쪽은 이 서비스를 부르지만 거래처 서비스는 부르지 않아 순환하지 않는다 */
     private final PurchaseSupplierService purchaseSupplierService;
+    /**
+     * 재고 운영 기준 다시 계산 (#118 보완). 기준 산정이 레시피(메뉴) 쪽을 부르고 레시피가 이 서비스를 불러서 쓸 때 꺼낸다.
+     * 새 품목 · 주 거래처가 바뀌면 커밋 뒤 그 매장 기준을 바로 다시 계산한다 (다음 날 04:30 까지 '산정 전'으로 두지 않게)
+     */
+    private final ObjectProvider<InventoryPolicyService> inventoryPolicyService;
 
     /** 관리 단위 단가 칸 DECIMAL(19,4) */
     private static final int UNIT_COST_SCALE = 4;
@@ -69,6 +74,7 @@ public class InventoryItemService {
                 request.purchaseUnit(), request.packSize());
         inventoryItemRepository.saveAndFlush(item);   // 응답에 생성 시각을 채우려고 바로 저장한다 (단가 이력에도 품목 번호가 필요)
         applyPackPrice(item, request.packPrice());
+        inventoryPolicyService.getObject().refreshAfterCommit(storeId);
         log.info("품목 등록 storeId={} itemId={}", storeId, item.getId());
         return InventoryItemResponse.from(item);
     }
@@ -151,8 +157,12 @@ public class InventoryItemService {
         } else if (config != null && config.hasProduct()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "지정 상품을 넣으려면 주 거래처를 먼저 정해 주세요");
         }
+        boolean supplierChanged = !java.util.Objects.equals(item.getDefaultSupplierId(), supplierId);
         item.changePurchaseSetting(supplierId, config);
         inventoryItemRepository.flush();
+        if (supplierChanged) {
+            inventoryPolicyService.getObject().refreshAfterCommit(storeId);
+        }
         log.info("품목 구매 설정 storeId={} itemId={} supplierId={}", storeId, itemId, supplierId);
         return InventoryPurchaseSettingResponse.of(item, supplier);
     }
