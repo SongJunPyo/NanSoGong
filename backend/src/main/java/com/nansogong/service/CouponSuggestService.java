@@ -202,6 +202,22 @@ public class CouponSuggestService {
     /** 조건 후보를 계산 · 검증한다. 저장하지 않는다 */
     @Transactional(readOnly = true)
     public CouponValidateResponse validate(Long memberId, Long storeId, CouponConditionRequest request) {
+        return validate(memberId, storeId, request, null);
+    }
+
+    /**
+     * 승인한 쿠폰을 POS 에 보내기 직전 다시 검증한다 (#227, UF-19 실행 직전 조건 변경). 승인 때와 같은 계산이지만:
+     * - 이 쿠폰 자신은 진행 쿠폰 · 예산 사용액에서 뺀다 (이미 승인돼 coupon 행이 있다 → 빼지 않으면 자기와 충돌 · 예산 이중 계산)
+     * - 시작일이 지난 것(PAST_PERIOD)은 보지 않는다 (운영 중에 다시 보내는 경우. 종료일이 지났는지는 부르는 쪽이 따로 본다)
+     */
+    @Transactional(readOnly = true)
+    public CouponValidateResponse revalidateApproved(Long memberId, Long storeId, CouponConditionRequest request, Long couponId) {
+        CouponValidateResponse result = validate(memberId, storeId, request, couponId);
+        List<CouponIssue> issues = result.issues().stream().filter(i -> i.code() != CouponIssueCode.PAST_PERIOD).toList();
+        return new CouponValidateResponse(issues.isEmpty(), issues, result.calculated());
+    }
+
+    private CouponValidateResponse validate(Long memberId, Long storeId, CouponConditionRequest request, Long excludeCouponId) {
         checkShape(request);
         LocalDate today = LocalDate.now(KST);
         CouponSettingsResponse settings = couponSettingsService.forStore(storeId);
@@ -258,7 +274,7 @@ public class CouponSuggestService {
         BigDecimal remainingAfter = null;
         if (settings.monthlyBudget() != null) {
             YearMonth month = YearMonth.from(request.validFrom());
-            BigDecimal used = usedIn(storeId, month, prices);
+            BigDecimal used = usedIn(storeId, month, prices, excludeCouponId);
             if (used == null) {
                 issues.add(new CouponIssue(CouponIssueCode.BUDGET_UNKNOWN, null,
                         month.getMonthValue() + "월에 시작한 쿠폰 중 할인 부담을 계산할 수 없는 쿠폰이 있어 예산을 확인할 수 없어요"));
@@ -272,6 +288,7 @@ public class CouponSuggestService {
         }
 
         for (LiveCoupon live : liveCoupons(storeId, today, prices)) {
+            if (live.coupon().getId().equals(excludeCouponId)) continue;
             Long hit = conflict(request, live);
             if (hit != null) {
                 Coupon c = live.coupon();
@@ -499,9 +516,14 @@ public class CouponSuggestService {
      * 쿠폰은 시작한 달에 전액 잡는다 (지난달 시작해 이어지는 쿠폰은 지난달 예산). 하나라도 계산할 수 없으면 null
      */
     private BigDecimal usedIn(Long storeId, YearMonth month, Map<Long, BigDecimal> prices) {
+        return usedIn(storeId, month, prices, null);
+    }
+
+    /** excludeCouponId: 세지 않을 쿠폰 (보내기 직전 재검증의 자기 자신). 없으면 null */
+    private BigDecimal usedIn(Long storeId, YearMonth month, Map<Long, BigDecimal> prices, Long excludeCouponId) {
         BigDecimal sum = BigDecimal.ZERO;
         for (Coupon c : couponRepository.findByStoreIdAndValidFromBetween(storeId, month.atDay(1), month.atEndOfMonth())) {
-            if (!c.getPosSyncStatus().isLive()) continue;
+            if (!c.getPosSyncStatus().isLive() || c.getId().equals(excludeCouponId)) continue;
             BigDecimal burden = parse(c, prices).burden();
             if (burden == null) return null;
             sum = sum.add(burden);
