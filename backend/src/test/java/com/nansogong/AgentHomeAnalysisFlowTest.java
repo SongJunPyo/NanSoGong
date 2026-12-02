@@ -31,9 +31,16 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasItem;
@@ -59,6 +66,8 @@ class AgentHomeAnalysisFlowTest {
     static final String INTERNAL = "home-analysis-internal-token";
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final FakeAiService AI = new FakeAiService();
+    /** 재시도 가능한 접수 실패(503)는 같은 작업으로 두 번 보낸다 (AgentJobStartService.SUBMIT_ATTEMPTS) */
+    private static final int FAIL_REPLIES_PER_JOB = 2;
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -137,13 +146,44 @@ class AgentHomeAnalysisFlowTest {
 
         AI.reply(503, "UNAVAILABLE");
         AI.reply(503, "UNAVAILABLE");
-        start(true).andExpect(status().isServiceUnavailable());
+        start(true).andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("REQUEST_FAILED"))
+                .andExpect(jsonPath("$.message").value("AI 서비스에 연결하지 못했어요. 잠시 후 다시 시도해 주세요"));
+    }
+
+    @Test
+    void 자동_시작이_동시에_와도_작업은_하나이고_첫_작업이_접수에_실패해도_다시_만들지_않는다() throws Exception {
+        int requests = 6;
+        for (int i = 0; i < requests * FAIL_REPLIES_PER_JOB; i++) {
+            AI.reply(503, "UNAVAILABLE");                                // 몇 번 접수하든 모두 실패
+        }
+        CyclicBarrier ready = new CyclicBarrier(requests);
+        ExecutorService pool = Executors.newFixedThreadPool(requests);
+        try {
+            List<Future<Integer>> statuses = new ArrayList<>();
+            for (int i = 0; i < requests; i++) {
+                statuses.add(pool.submit(() -> {
+                    ready.await(10, TimeUnit.SECONDS);
+                    return start(false).andReturn().getResponse().getStatus();
+                }));
+            }
+            for (Future<Integer> s : statuses) {
+                assertThat(s.get(30, TimeUnit.SECONDS)).isEqualTo(200);   // 자동 시작의 접수 실패는 200 (failedJob)
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ai_job WHERE store_id = ? AND workflow_key = ?", Long.class,
+                storeId, key(today))).isEqualTo(1L);
+        assertThat(AI.calls.get()).isEqualTo(FAIL_REPLIES_PER_JOB);   // 한 작업의 접수 시도만
     }
 
     @Test
     void 남의_매장은_403() throws Exception {
         Long other = newMember();
-        mvc.perform(post(base).with(jwt().jwt(j -> j.subject(String.valueOf(other))))).andExpect(status().isForbidden());
+        mvc.perform(post(base).with(jwt().jwt(j -> j.subject(String.valueOf(other))))).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"))
+                .andExpect(jsonPath("$.message").isNotEmpty());
         assertThat(AI.calls.get()).isZero();
     }
 
