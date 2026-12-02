@@ -3,7 +3,7 @@ import { RefreshCw } from 'lucide-react'
 import { Skeleton } from '@/components/ui/loading'
 import { homeComparisonLabel, homeSectionError, homeTimestamp } from '@/features/home/homeModel'
 import { formatSalesCount, formatSalesRate, formatSalesWon, salesConnectionNotice, salesReceivedLabel } from '@/features/sales/salesModel'
-import { weatherNow } from '@/features/weather/weatherView'
+import { weatherNow } from '@/utils/weather'
 
 export default function HomeSalesCard({ home }) {
   const data = home.isError ? null : home.data

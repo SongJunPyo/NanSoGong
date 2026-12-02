@@ -3,7 +3,8 @@ import { BadgePercent, BarChart3, ChevronLeft, Coffee, Home, Package, Settings, 
 import { usePendingPromotions } from '@/features/coupon/queries'
 import { HeaderNotifications } from '@/components/home/HomeNotifications'
 import HeaderContext from '@/components/common/HeaderContext'
-import StoreSwitcher from '@/features/home/components/StoreSwitcher'
+import StoreSwitcher from '@/components/common/StoreSwitcher'
+import { activeTabForPath, tabMatchesPath } from '@/utils/navigation'
 
 /** 헤더 오른쪽 아이콘 — 마우스를 올리면 살짝 커지고 아래에 이름이 뜬다 */
 function HeaderIcon({ to, label, icon: Icon, count = 0, countLabel }) {
@@ -36,6 +37,11 @@ export function Header({ title, subtitle, eyebrow, back = true, backTo, settings
   const navigate = useNavigate()
   const pendingPromotions = usePendingPromotions().length
   const storeHeader = Boolean(subtitle && eyebrow)
+  const backButton = back && (
+    <button type="button" aria-label="뒤로" onClick={() => (backTo ? navigate(backTo, { replace: true }) : navigate(-1))} className="-ml-1 p-1 text-ink">
+      <ChevronLeft size={24} strokeWidth={2.2} />
+    </button>
+  )
   const heading = subtitle ? (
     <span className="flex min-w-0 items-center gap-2 sm:gap-3">
       <span className="shrink-0">{title}</span>
@@ -48,13 +54,9 @@ export function Header({ title, subtitle, eyebrow, back = true, backTo, settings
         eyebrow ? 'min-h-[60px] py-2 lg:min-h-20' : 'h-[60px] lg:h-20'
       }`}
     >
-      {back && (
-        <button type="button" aria-label="뒤로" onClick={() => (backTo ? navigate(backTo, { replace: true }) : navigate(-1))} className="-ml-1 p-1 text-ink">
-          <ChevronLeft size={24} strokeWidth={2.2} />
-        </button>
-      )}
+      {!storeHeader && backButton}
       <div className={`min-w-0 flex-col ${storeHeader ? 'contents sm:flex' : 'flex'}`}>
-        {eyebrow && <div className="min-w-0">{eyebrow}</div>}
+        {eyebrow && <div className="flex min-w-0 items-center gap-1">{storeHeader && backButton}<div className="min-w-0">{eyebrow}</div></div>}
         <h1 className={`truncate text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px] ${storeHeader ? 'col-span-2 row-start-2 sm:col-auto sm:row-auto' : ''}`}>{heading}</h1>
       </div>
       {(actions || settings) && (
@@ -76,7 +78,7 @@ export function Header({ title, subtitle, eyebrow, back = true, backTo, settings
 
 // also: 이 경로에서도 탭을 켠다 (같은 탭 묶음의 다른 화면)
 const TABS = [
-  { to: '/', label: '홈', subtitle: '오늘의 매장 운영', icon: Home, end: true },
+  { to: '/', label: '홈', subtitle: '오늘의 매장 운영', icon: Home, end: true, also: ['/home/calm'] },
   { to: '/inventory', label: '재고', subtitle: '우리 매장 재고 관리', icon: Package, also: ['/orders', '/receiving'] }, // 재고 탭 안의 발주 목록 · 입고 확인에서도 켠다
   { to: '/menu', label: '메뉴', subtitle: '우리 매장 메뉴 관리', icon: Coffee },
   { to: '/sales', label: '매출', subtitle: '우리 매장 매출 관리', icon: BarChart3 },
@@ -95,7 +97,7 @@ export function TabBar() {
           end={end}
           className={({ isActive }) =>
             `flex flex-col items-center justify-center gap-[3px] text-[11px] ${
-              isActive || also?.includes(pathname) ? 'font-bold text-woori-deep' : 'text-ink-mute'
+              isActive || tabMatchesPath({ to, also }, pathname) ? 'font-bold text-woori-deep' : 'text-ink-mute'
             }`
           }
         >
@@ -129,7 +131,7 @@ export function DesktopNav() {
             end={end}
             className={({ isActive }) =>
               `flex items-center gap-3 rounded-input px-4 py-3.5 text-body font-bold transition-colors focus-visible:outline-2 focus-visible:outline-woori-blue ${
-                isActive || also?.includes(pathname) ? 'bg-woori-tint text-woori-deep' : 'text-ink-sub hover:bg-surface-muted hover:text-ink'
+                isActive || tabMatchesPath({ to, also }, pathname) ? 'bg-woori-tint text-woori-deep' : 'text-ink-sub hover:bg-surface-muted hover:text-ink'
               }`
             }
           >
@@ -156,7 +158,8 @@ export function DesktopNav() {
  * @param {string} backTo 뒤로가기를 이전 화면 대신 이 주소로 (예: 등록을 마친 결과 화면 → 홈)
  */
 export function Screen({ title, eyebrow, back = true, backTo, settings = false, tab = false, center = false, wide = false, compact = false, fit = false, headerActions, children }) {
-  const primaryTab = tab ? TABS.find((item) => item.label === title) : undefined
+  const { pathname } = useLocation()
+  const primaryTab = tab ? activeTabForPath(TABS, pathname) : undefined
   return (
     <div className={`flex min-h-dvh flex-col bg-white ${fit ? 'lg:h-dvh' : ''}`}>
       <Header

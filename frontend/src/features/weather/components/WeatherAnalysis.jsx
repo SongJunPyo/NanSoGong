@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { RotateCw } from 'lucide-react'
 import { useDemandByWeather, useWeatherNow } from '@/features/weather/queries'
-import { weatherSummary } from '@/features/weather/weatherView'
+import { weatherSummary } from '@/utils/weather'
 import WeatherDetail from '@/features/weather/components/WeatherDetail'
 import { AgentSteps } from '@/components/ui/agent-steps'
 import AiThinking from '@/components/common/AiThinking'

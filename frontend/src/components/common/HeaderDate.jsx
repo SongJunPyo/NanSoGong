@@ -1,6 +1,6 @@
 import { Cloud, CloudOff, CloudRain, CloudSnow, LoaderCircle, Sun } from 'lucide-react'
 import { formatStoreDate } from '@/utils/format'
-import { weatherNow } from '@/features/weather/weatherView'
+import { weatherNow } from '@/utils/weather'
 
 const ICON = {
   sun: { icon: Sun, color: 'text-weather-sun' },
@@ -9,8 +9,8 @@ const ICON = {
   snow: { icon: CloudSnow, color: 'text-weather-cloud' },
 }
 
-/** 주요 탭에서 같은 홈 예보를 재사용하고 미수신을 빈칸이나 가짜 날씨로 바꾸지 않는다. */
-export default function HomeDate({ weather, pending = false, error, onRetry }) {
+/** 주요 탭에서 같은 매장 예보를 재사용하고 미수신을 빈칸이나 가짜 날씨로 바꾸지 않는다. */
+export default function HeaderDate({ weather, pending = false, error, onRetry }) {
   return (
     <span className="flex shrink-0 flex-col items-end leading-tight sm:flex-row sm:items-center sm:gap-2">
       <span className="num text-[13px] font-bold whitespace-nowrap text-ink sm:text-[17px] lg:text-[18px]">{formatStoreDate()}</span>

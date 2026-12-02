@@ -1,5 +1,5 @@
 /**
- * 백엔드 날씨 예보(WeatherResponse.forecast) → 화면 표시값
+ * 공통 날씨 예보 표시: WeatherResponse.forecast → 화면 표시값
  *   하늘(sky): CLEAR 맑음 · PARTLY_CLOUDY 구름 많음 · CLOUDY 흐림
  *   강수 형태(precipitationType): NONE 없음 · RAIN 비 · RAIN_AND_SNOW 비/눈 · SNOW 눈 · SHOWERS 소나기 — 비 · 눈이 오면 하늘보다 먼저 쓴다
  * @returns { kind: 'sun' | 'cloud' | 'rain' | 'snow', label, temp: '8°', rain: 강수확률(%), at: 'HH시' } 또는 null

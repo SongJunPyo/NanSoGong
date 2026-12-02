@@ -1,21 +1,22 @@
 import { HeaderNotifications } from '@/components/home/HomeNotifications'
-import HomeDate from '@/features/home/components/HomeDate'
-import { homeSectionError } from '@/features/home/homeModel'
-import { useHome, useHomeScope } from '@/features/home/queries'
+import HeaderDate from '@/components/common/HeaderDate'
+import { useStoreWeather } from '@/hooks/useStoreWeather'
+import { useAuthStore } from '@/store/useAuthStore'
+import { useStoreSelection } from '@/store/useStoreSelection'
 
-/** 모든 주요 탭이 홈과 같은 조회 캐시·날짜·날씨·알림을 사용한다. */
+/** 모든 주요 탭이 같은 날짜·날씨·알림을 사용하며 날씨는 홈 통합 조회와 독립된다. */
 export default function HeaderContext() {
-  const scope = useHomeScope()
-  const home = useHome()
-  const data = home.isError ? null : home.data
-  const weather = data?.weather?.available ? data.weather.data : null
-  const ready = Boolean(scope.memberId && scope.storeId)
+  const memberId = useAuthStore((state) => state.user?.memberId)
+  const storeId = useStoreSelection((state) => state.storeId)
+  const query = useStoreWeather()
+  const weather = query.isError ? null : query.data
+  const ready = Boolean(memberId && storeId)
   const error = !ready ? '매장을 먼저 선택해 주세요.'
-    : home.isError ? home.error.message
-      : data && !weather?.forecast ? homeSectionError(data.weather, '날씨 예보를 확인하지 못했어요.') : null
+    : query.isError ? query.error.message
+      : !query.isPending && !weather?.forecast ? '날씨 예보를 확인하지 못했어요.' : null
 
   return <>
-    <HomeDate weather={weather} pending={ready && (home.isPending || (home.isFetching && Boolean(error)))} error={error} onRetry={ready ? () => home.refetch() : undefined} />
+    <HeaderDate weather={weather} pending={ready && (query.isPending || (query.isFetching && Boolean(error)))} error={error} onRetry={ready ? () => query.refetch() : undefined} />
     <HeaderNotifications />
   </>
 }
