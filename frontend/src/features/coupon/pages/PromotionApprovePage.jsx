@@ -96,6 +96,10 @@ function PromotionApprove({ id }) {
 
 function Approved({ result }) {
   const coupon = result.coupon
+  const navigate = useNavigate()
+  // 승인 완료는 승인 응답으로만 그린다. 다시 들어오면 "결정할 수 없는 추천" 카드가 나오므로
+  // 이 화면 기록을 바꿔치기해서, 다음 화면의 뒤로가기가 승인 전 화면(추천 상세 등)으로 가게 한다
+  const go = (to) => () => navigate(to, { replace: true })
   return (
     <>
       <Eyebrow>승인 완료</Eyebrow>
@@ -109,9 +113,9 @@ function Approved({ result }) {
         </div>
       </Card>
       <P tone="mute" small>승인한 조건 그대로 1분 안에 POS에 등록해요. 결과 화면에서 진행을 볼 수 있어요.</P>
-      {coupon?.couponId && <Button to={`/promotions/coupons/${coupon.couponId}`}>POS 반영 결과 보기</Button>}
-      <Button variant="outline" to="/sales/promotions">혜택 성과 보기</Button>
-      <Button variant="outline" to="/promotions">프로모션 목록으로</Button>
+      {coupon?.couponId && <Button onClick={go(`/promotions/coupons/${coupon.couponId}`)}>POS 반영 결과 보기</Button>}
+      <Button variant="outline" onClick={go('/sales/promotions')}>혜택 성과 보기</Button>
+      <Button variant="outline" onClick={go('/promotions')}>프로모션 목록으로</Button>
     </>
   )
 }
