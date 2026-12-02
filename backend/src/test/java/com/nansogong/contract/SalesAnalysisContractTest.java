@@ -1,7 +1,10 @@
 package com.nansogong.contract;
 
 import com.nansogong.TestcontainersConfig;
+import com.nansogong.dto.AgentSalesAnalysisContextResponse;
 import com.nansogong.dto.AgentSalesAnalysisResult;
+import com.nansogong.model.SalesAnalysisMissing;
+import com.nansogong.model.SuggestionType;
 import com.nansogong.service.AgentAnalysisServiceContract;
 import jakarta.validation.Validator;
 import org.junit.jupiter.api.Test;
@@ -43,6 +46,21 @@ class SalesAnalysisContractTest {
                 .containsExactly(AgentSalesAnalysisResult.CauseKind.OBSERVED, AgentSalesAnalysisResult.CauseKind.POSSIBLE);
         assertThat(parsed.actions().get(1).type()).isEqualTo(AgentSalesAnalysisResult.ActionType.REVIEW);
         assertThat(parsed.actions().get(1).suggestionId()).isNull();   // REVIEW 는 제안을 가리키지 않는다
+    }
+
+    @Test
+    void 맥락_예시는_Java_타입과_같은_모양이고_부족한_자료_코드는_정해진_것만_쓴다() throws Exception {
+        String json = read("context.response.json");
+        AgentSalesAnalysisContextResponse parsed = objectMapper.readValue(json, AgentSalesAnalysisContextResponse.class);   // 모르는 코드면 실패
+        assertSameShape("context", objectMapper.readTree(json), objectMapper.valueToTree(parsed));
+        assertThat(parsed.sales().missing()).containsExactly(SalesAnalysisMissing.EXPENSE_UNCONFIRMED, SalesAnalysisMissing.COMPARE_EXPENSE_UNCONFIRMED);
+        assertThat(parsed.pendingSuggestions().get(0).suggestionType()).isEqualTo(SuggestionType.COUPON);
+    }
+
+    @Test
+    void 결과의_부족한_자료는_맥락의_코드를_그대로_옮긴다() throws Exception {
+        AgentSalesAnalysisResult parsed = objectMapper.readValue(read("result.request.json"), AgentSalesAnalysisResult.class);
+        assertThat(parsed.missing()).containsExactly(SalesAnalysisMissing.SALES_NOT_RECEIVED);
     }
 
     @Test

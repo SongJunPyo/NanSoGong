@@ -1,7 +1,9 @@
 package com.nansogong.controller;
 
 import com.nansogong.dto.PurchaseNeedResponse;
+import com.nansogong.dto.PurchaseOrderCancelRequest;
 import com.nansogong.dto.PurchaseOrderCreateRequest;
+import com.nansogong.dto.PurchaseOrderLineCloseRequest;
 import com.nansogong.dto.PurchaseOrderResponse;
 import com.nansogong.dto.PurchaseOrderSummaryResponse;
 import com.nansogong.dto.PurchaseReceiptRequest;
@@ -31,7 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
-/** 발주 · 입고: 직접 발주 등록 · 목록 · 상세 · 입고 확정 (UF-13 직접 주문 등록, UF-14 1 ~ 3) · 발주 필요 목록 (UF-12 1단계) */
+/** 발주 · 입고: 직접 발주 등록 · 목록 · 상세 · 입고 확정 (UF-13 직접 주문 등록, UF-14 1 ~ 3) · 발주 필요 목록 (UF-12 1단계) · 줄 잔량 닫기 · 발주 취소 (#244) */
 @RestController
 @RequestMapping("/api/stores/{storeId}/purchase-orders")
 @RequiredArgsConstructor
@@ -75,6 +77,28 @@ public class PurchaseOrderController {
     public PurchaseOrderResponse order(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                        @PathVariable Long purchaseOrderId) {
         return purchaseOrderService.getOrder(memberId(jwt), storeId, purchaseOrderId);
+    }
+
+    /**
+     * 줄 잔량 닫기: 다 오지 않은 줄을 더 받지 않고 끝낸다 (이유 필수). 입고 예정에서 빠진다.
+     * 이미 닫힌 줄이면 그대로 200. 결과 불명 발주 · 다 받은 줄은 409
+     */
+    @PostMapping("/{purchaseOrderId}/lines/{lineId}/close")
+    public PurchaseOrderResponse closeLine(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                           @PathVariable Long purchaseOrderId, @PathVariable Long lineId,
+                                           @Valid @RequestBody PurchaseOrderLineCloseRequest request) {
+        return purchaseOrderService.closeLine(memberId(jwt), storeId, purchaseOrderId, lineId, request.reason());
+    }
+
+    /**
+     * 발주 취소: 잘못 등록한 직접 발주 · 전송 전 발주를 기록에서 끝낸다 (실제 주문 취소가 아니다). 도착한 수량이 있으면 409,
+     * 이미 보낸 API · 쇼핑몰 주문은 400. 본문은 비워도 된다
+     */
+    @PostMapping("/{purchaseOrderId}/cancel")
+    public PurchaseOrderResponse cancel(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                        @PathVariable Long purchaseOrderId,
+                                        @Valid @RequestBody(required = false) PurchaseOrderCancelRequest request) {
+        return purchaseOrderService.cancel(memberId(jwt), storeId, purchaseOrderId, request == null ? null : request.reason());
     }
 
     /**

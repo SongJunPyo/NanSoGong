@@ -60,6 +60,16 @@ public interface InventoryTransactionRepository extends JpaRepository<InventoryT
     List<InventoryTransaction> findByStoreIdAndSalesOrderItemIdInAndTxnTypeIn(
             Long storeId, Collection<Long> salesOrderItemIds, Collection<InventoryTransactionType> txnTypes);
 
+    /** 판매 항목들의 원가 장부 마지막 생성 시각. 발생 시각이 과거인 지연 차감 · 환원도 새 변경으로 잡는다 */
+    @Query("""
+            select max(t.createdAt) from InventoryTransaction t
+            where t.storeId = :storeId and t.salesOrderItemId in :salesOrderItemIds
+              and t.txnType in :txnTypes
+            """)
+    Instant findLastCostChangedAt(@Param("storeId") Long storeId,
+                                  @Param("salesOrderItemIds") Collection<Long> salesOrderItemIds,
+                                  @Param("txnTypes") Collection<InventoryTransactionType> txnTypes);
+
     /** keys 중 이미 장부에 있는 키 (품목 무관, 중복 가능). 취소 환원을 이미 반영했는지 잠그기 전에 한 번에 확인한다 */
     @Query("select t.idempotencyKey from InventoryTransaction t where t.idempotencyKey in :keys")
     List<String> findIdempotencyKeysIn(@Param("keys") Collection<String> keys);

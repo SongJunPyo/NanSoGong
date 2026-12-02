@@ -24,7 +24,7 @@ on:
     paths: ['backend/**', 'infra/codedeploy/**', 'infra/demo-data/**', '.github/workflows/backend.yml']   # 서버 관련이 바뀐 push 에서만
   pull_request:
     branches: [main, dev]
-    paths: ['backend/**', 'infra/codedeploy/**', 'infra/demo-data/**', '.github/workflows/backend.yml']
+    paths: ['backend/**', 'infra/codedeploy/**', 'infra/demo-data/**', '.github/workflows/backend.yml', 'contracts/**']   # 계약 예시만 바꾼 PR 에서도 계약 테스트가 돌게 (#275). push 에는 넣지 않는다: dev 재배포가 일어나서
   workflow_dispatch:      # Actions 탭에서 손으로 실행 (dev 또는 main 을 골라서)
 
 permissions:

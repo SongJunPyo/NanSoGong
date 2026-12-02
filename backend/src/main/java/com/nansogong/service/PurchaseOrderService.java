@@ -5,6 +5,7 @@ import com.nansogong.dto.PurchaseOrderCreateRequest;
 import com.nansogong.dto.PurchaseOrderResponse;
 import com.nansogong.dto.PurchaseOrderSummaryResponse;
 import com.nansogong.model.PurchaseOrder;
+import com.nansogong.model.PurchaseOrderChannel;
 import com.nansogong.model.PurchaseOrderItem;
 import com.nansogong.model.PurchaseOrderLineStatus;
 import com.nansogong.model.PurchaseOrderStatus;
@@ -40,7 +41,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 직접 발주 등록 · 조회 (UF-13 직접 주문 등록, 구현-3-9 ~ 3-14 중 최소 범위).
+ * 직접 발주 등록 · 조회 · 줄 잔량 닫기 · 발주 취소 (UF-13 직접 주문 등록, UF-14 미입고 잔량, 구현-3-9 ~ 3-14 중 최소 범위).
  * 사장님이 밖에서 이미 주문한 내용을 남긴다: 발주 REQUESTED · 줄 ORDERED · 결제 UNKNOWN (앱이 결제를 확인하지 않음).
  * 모든 메서드는 맨 앞에서 StoreService.checkOwner 로 내 매장인지 확인한다 (남의 매장이면 403).
  * 품목은 재고 도메인 계약(InventoryItemService.validateSameStore · getItemsByIds)으로만 읽는다.
@@ -58,6 +59,8 @@ public class PurchaseOrderService {
     private static final int WORKFLOW_KEY_LENGTH = 64;
     /** DECIMAL(19,2) 의 정수 자리 수 */
     private static final int MONEY_INTEGER_DIGITS = 17;
+    /** 발주 취소로 닫은 줄의 close_reason 앞말 */
+    private static final String CANCEL_REASON = "발주 취소";
     /** 관리 단위 수량 소수 자리 (DECIMAL(19,3)) */
     private static final int QTY_SCALE = 3;
     /** 도착 예정일(날짜)을 비교하는 기준 시간대 */
@@ -144,7 +147,7 @@ public class PurchaseOrderService {
 
     /**
      * 입고 예정 가운데 발주의 도착 예정일이 오늘(한국 날짜)보다 앞인 양 (관리 단위). 계약: 발주 필요량이 부른다 (#222).
-     * 다 오지 않았는데 도착 예정일이 지났다 = 안 올 수도 있는 양이다. 사장님이 확인하고 잔량 닫기 · 취소(#162 P7)로 정리한다.
+     * 다 오지 않았는데 도착 예정일이 지났다 = 안 올 수도 있는 양이다. 사장님이 확인하고 안 온 수량 정리(closeLine) · 발주 취소(cancel)로 끝낸다.
      * 도착 예정일이 없는 발주는 넣지 않는다. 그런 양이 없는 품목은 빠진다. 매장 권한은 부르는 쪽이 확인한다
      */
     @Transactional(readOnly = true)
@@ -166,6 +169,94 @@ public class PurchaseOrderService {
 
     private static BigDecimal qty(BigDecimal value) {
         return value.setScale(QTY_SCALE, RoundingMode.HALF_UP);
+    }
+
+    /**
+     * 발주 줄 잔량 닫기 (#244, UF-14 미입고 잔량의 끝): 줄을 CLOSED_REMAINING 으로 끝내고 발주 상태를 다시 정한다.
+     * 이미 받은 수량 · 재고는 그대로다. 닫힌 줄은 입고 예정(incomingQtyOf)에서 빠져 발주 필요량에 다시 잡힌다.
+     * - 이미 닫힌 줄이면 아무것도 바꾸지 않고 지금 상세를 돌려준다 (두 번 눌러도 같은 결과, 처음 이유 · 시각 유지)
+     * - 결과 불명(NEEDS_CHECK) 발주는 409: 실제로 오고 있을 수 있다 (닫으면 같은 부족분으로 또 주문이 나갈 수 있다)
+     * - 다 받은 줄 · 거절된 줄은 409, 전송 전(READY_TO_SEND) 발주는 409 (취소만 된다), 없거나 다른 매장 발주 · 다른 발주의 줄은 404
+     * - 아무것도 안 온 발주의 줄을 모두 닫아도 CANCELED 가 아니라 CLOSED 다 (주문했지만 안 옴. 잘못 등록이면 취소를 쓴다)
+     * 입고 확정과 같은 발주 행 잠금(FOR UPDATE)을 잡아서, 동시에 들어온 입고와 섞이지 않는다.
+     */
+    @Transactional
+    public PurchaseOrderResponse closeLine(Long memberId, Long storeId, Long purchaseOrderId, Long lineId, String reason) {
+        storeService.checkOwner(memberId, storeId);
+        PurchaseOrder order = lockOrder(storeId, purchaseOrderId);
+        List<PurchaseOrderItem> lines = purchaseOrderItemRepository.findByPurchaseOrderIdOrderById(order.getId());
+        PurchaseOrderItem line = lines.stream().filter(l -> l.getId().equals(lineId)).findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "이 발주에서 해당 품목을 찾을 수 없습니다: " + lineId));
+        if (line.getLineStatus() == PurchaseOrderLineStatus.CLOSED_REMAINING) {
+            return detail(order);
+        }
+        requireNotUnknown(order);
+        if (order.getStatus() == PurchaseOrderStatus.READY_TO_SEND) {
+            // 정리한 품목도 그대로 전송되면 주문은 나가는데 입고는 막힌다. 전송 전에는 취소하고 다시 제안 · 승인한다
+            throw conflict("아직 보내지 않은 발주는 품목을 정리할 수 없습니다. 발주를 취소해 주세요: " + order.getId());
+        }
+        if (line.getLineStatus().isFinished()) {
+            throw conflict("이미 다 받았거나 끝난 품목이라 정리할 수 없습니다 (" + line.getLineStatus() + "): " + lineId);
+        }
+        line.closeRemaining(reason.strip(), Instant.now());
+        order.refreshStatus(lines.stream().map(PurchaseOrderItem::getLineStatus).toList());
+        purchaseOrderRepository.flush();
+        log.info("발주 줄 잔량 닫기 storeId={} purchaseOrderId={} lineId={} status={}", storeId, order.getId(), lineId, order.getStatus());
+        return detail(order);
+    }
+
+    /**
+     * 발주 취소 (#244): 잘못 등록한 직접 발주(MANUAL) · 전송 전(READY_TO_SEND) 발주를 CANCELED 로 끝내고 모든 줄을 닫는다.
+     * 실제 거래처 · 쇼핑몰 주문을 취소하지 않는다 (자동 취소는 범위 밖). 이미 보낸 API · BROWSER 주문은 400.
+     * - 이미 취소된 발주면 그대로 돌려준다
+     * - 결과 불명(NEEDS_CHECK) 409, 끝난 발주(RECEIVED · CLOSED) 409, 도착한 수량이 있으면 409 (남은 줄을 닫는다)
+     * 줄의 close_reason 은 "발주 취소" 또는 "발주 취소: {이유}"
+     */
+    @Transactional
+    public PurchaseOrderResponse cancel(Long memberId, Long storeId, Long purchaseOrderId, String reason) {
+        storeService.checkOwner(memberId, storeId);
+        PurchaseOrder order = lockOrder(storeId, purchaseOrderId);
+        if (order.getStatus() == PurchaseOrderStatus.CANCELED) {
+            return detail(order);
+        }
+        requireNotUnknown(order);
+        if (order.getStatus().isFinished()) {
+            throw conflict("끝난 발주는 취소할 수 없습니다 (" + order.getStatus() + "): " + order.getId());
+        }
+        if (order.getOrderMethod() != PurchaseOrderChannel.MANUAL && order.getStatus() != PurchaseOrderStatus.READY_TO_SEND) {
+            throw badRequest("이미 보낸 주문은 앱에서 취소할 수 없습니다. 거래처에서 취소한 뒤 안 온 수량을 정리해 주세요: " + order.getId());
+        }
+        List<PurchaseOrderItem> lines = purchaseOrderItemRepository.findByPurchaseOrderIdOrderById(order.getId());
+        boolean anyArrived = !lines.isEmpty() && purchaseReceiptItemRepository
+                .sumByPurchaseOrderItemIds(lines.stream().map(PurchaseOrderItem::getId).toList()).stream()
+                .anyMatch(sum -> sum.getArrivedQty() != null && sum.getArrivedQty().signum() > 0);
+        if (anyArrived) {
+            throw conflict("이미 도착한 수량이 있어 취소할 수 없습니다. 안 온 수량을 정리해 주세요: " + order.getId());
+        }
+        String note = blankToNull(reason);
+        String closeReason = note == null ? CANCEL_REASON : CANCEL_REASON + ": " + note;
+        Instant now = Instant.now();
+        lines.stream().filter(line -> !line.getLineStatus().isFinished()).forEach(line -> line.closeRemaining(closeReason, now));
+        order.cancel();
+        purchaseOrderRepository.flush();
+        log.info("발주 취소 storeId={} purchaseOrderId={}", storeId, order.getId());
+        return detail(order);
+    }
+
+    private PurchaseOrder lockOrder(Long storeId, Long purchaseOrderId) {
+        return purchaseOrderRepository.findByIdAndStoreIdForUpdate(purchaseOrderId, storeId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "발주를 찾을 수 없습니다: " + purchaseOrderId));
+    }
+
+    /** 결과 불명 발주는 닫거나 취소하지 않는다 (먼저 거래처 주문 내역을 확인한다) */
+    private static void requireNotUnknown(PurchaseOrder order) {
+        if (order.getStatus() == PurchaseOrderStatus.NEEDS_CHECK) {
+            throw conflict("주문 결과를 먼저 확인해 주세요. 결과가 불명확한 발주는 정리하거나 취소할 수 없습니다: " + order.getId());
+        }
+    }
+
+    private static ResponseStatusException conflict(String message) {
+        return new ResponseStatusException(HttpStatus.CONFLICT, message);
     }
 
     /** 발주 상세 (줄별 주문 · 도착 · 정상 · 남은 수량). 없거나 다른 매장 발주면 404 */

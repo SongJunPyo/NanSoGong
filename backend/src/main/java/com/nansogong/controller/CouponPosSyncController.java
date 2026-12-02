@@ -30,10 +30,18 @@ public class CouponPosSyncController {
         return couponPosSyncService.status(Long.valueOf(jwt.getSubject()), storeId, couponId);
     }
 
+    @PostMapping("/sync-checks")
+    @Operation(summary = "쿠폰 POS 등록 다시 확인",
+            description = "결과를 모르는(CHECKING) 등록을 다음 작업 회차에 POS 에 다시 조회합니다 (조회 횟수를 0 으로, 202). "
+                    + "자동 확인이 멈춘 뒤(manualCheckNeeded)에도 쓸 수 있습니다. 확인 중이 아니면 409 COUPON_POS_NOT_CHECKING.")
+    public ResponseEntity<CouponPosSyncResponse> recheck(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long couponId) {
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(couponPosSyncService.recheck(Long.valueOf(jwt.getSubject()), storeId, couponId));
+    }
+
     @PostMapping("/sync-retries")
     @Operation(summary = "쿠폰 POS 등록 재시도",
-            description = "실패(FAILED)한 등록만 같은 요청 · 같은 Idempotency-Key 로 다시 보냅니다 (다음 작업 회차, 202). "
-                    + "확인 중(CHECKING) · 이미 등록 · 대기 중 · POS 미지원은 409.")
+            description = "다시 보낼 만한 실패(FAILED)만 같은 요청 · 같은 Idempotency-Key 로 다시 보냅니다 (다음 작업 회차, 202). 아니면 409: "
+                    + "COUPON_POS_CHECKING · COUPON_POS_ALREADY_SYNCED · COUPON_POS_ALREADY_PENDING · COUPON_POS_UNSUPPORTED · COUPON_POS_NOT_RETRYABLE(기간 만료 · 조건 변경).")
     public ResponseEntity<CouponPosSyncResponse> retry(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long couponId) {
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(couponPosSyncService.retry(Long.valueOf(jwt.getSubject()), storeId, couponId));
     }

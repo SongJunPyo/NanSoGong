@@ -13,7 +13,7 @@ import {
   marginText, menuText, money, periodText, scheduleText,
 } from '@/features/coupon/promotionModel'
 import { useWeatherNow } from '@/features/weather/queries'
-import { weatherSummary } from '@/features/weather/weatherView'
+import { weatherSummary } from '@/utils/weather'
 
 const WEATHER_ICON = { sun: [Sun, 'text-weather-sun'], rain: [CloudRain, 'text-weather-rain'], cloud: [Cloud, 'text-weather-cloud'], snow: [CloudSnow, 'text-weather-cloud'] }
 

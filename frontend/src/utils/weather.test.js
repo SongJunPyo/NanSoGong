@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { weatherNow, weatherSummary, weatherView } from './weatherView.js'
+import { weatherNow, weatherSummary, weatherView } from './weather.js'
 
 const f = (over) => ({ forecastAt: '2026-11-30T15:00:00+09:00', temperatureC: 7.6, sky: 'CLEAR', precipitationType: 'NONE', precipitationProbability: 10, ...over })
 

@@ -11,7 +11,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +35,25 @@ public class InventoryCostService {
             List.of(InventoryTransactionType.SALE, InventoryTransactionType.CANCEL);
 
     private final InventoryTransactionRepository inventoryTransactionRepository;
+
+    /**
+     * 판매 항목들의 판매 차감 · 취소 환원 장부가 마지막으로 생긴 시각 (#289).
+     * 발생 시각이 아니라 생성 시각(createdAt)을 쓴다. 빈 목록 · 이 매장의 해당 장부 없음은 null.
+     * 개수 제한 없이 받고 CHUNK_SIZE 개씩 나눠 조회한다. 매장 권한은 부르는 쪽이 확인한다.
+     */
+    @Transactional(readOnly = true)
+    public Instant lastCostChangedAt(Long storeId, Collection<Long> salesOrderItemIds) {
+        List<Long> ids = salesOrderItemIds.stream().distinct().toList();
+        Instant latest = null;
+        for (int from = 0; from < ids.size(); from += CHUNK_SIZE) {
+            List<Long> chunk = ids.subList(from, Math.min(from + CHUNK_SIZE, ids.size()));
+            Instant changedAt = inventoryTransactionRepository.findLastCostChangedAt(storeId, chunk, SALE_TYPES);
+            if (changedAt != null && (latest == null || changedAt.isAfter(latest))) {
+                latest = changedAt;
+            }
+        }
+        return latest;
+    }
 
     /**
      * 판매 항목별 재료 원가 → Map&lt;salesOrderItemId, InventorySaleCost&gt;.

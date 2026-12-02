@@ -2,6 +2,7 @@ package com.nansogong.controller;
 
 import com.nansogong.dto.AgentJobReportRequest;
 import com.nansogong.dto.AgentJobReportResponse;
+import com.nansogong.dto.AgentSalesAnalysisContextResponse;
 import com.nansogong.dto.AgentSalesAnalysisResult;
 import com.nansogong.dto.AgentSuggestionSaveRequest;
 import com.nansogong.dto.AgentSuggestionSavedResponse;
@@ -91,6 +92,12 @@ public class AgentInternalController {
     @PostMapping("/suggestions")
     public AgentSuggestionSavedResponse saveSuggestion(@PathVariable Long jobId, @Valid @RequestBody AgentSuggestionSaveRequest request) {
         return agentSuggestionService.saveFromJob(jobId, request);
+    }
+
+    /** #247 운영 분석(매출) 맥락 (contracts/sales-analysis/context.response.json): 매출 · 원가 · 비용 · 증감 · 부족한 자료 + 검토 대기 제안 */
+    @GetMapping("/sales-analysis-context")
+    public AgentSalesAnalysisContextResponse salesAnalysisContext(@PathVariable Long jobId) {
+        return agentAnalysisService.salesContext(jobId);
     }
 
     /**

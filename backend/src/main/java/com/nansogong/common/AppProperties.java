@@ -70,7 +70,8 @@ public record AppProperties(
     public record Coupon(boolean posSyncJobEnabled) {}
 
     // 수요 예측 (#126): 발주 · 재고 계산이 읽는 demand_forecast 의 model_version
-    public record Forecast(@NotBlank String modelVersion) {}
+    // autoJobEnabled = 매일 수요 예측 저장 작업(AgentForecastJob, #93)
+    public record Forecast(@NotBlank String modelVersion, boolean autoJobEnabled) {}
 
     public record Sens(@NotBlank String baseUrl, String serviceId, String accessKey, String secretKey, String from) {
         @Override public String toString() { return "Sens[redacted]"; }
