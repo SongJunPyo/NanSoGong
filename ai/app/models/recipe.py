@@ -15,7 +15,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, field_validator
 
 from app.models.base import CamelModel
 
@@ -32,6 +32,9 @@ DraftName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1
 
 class RecipeJobInput(CamelModel):
     menu_name: DraftName                                        # 사장님이 요청한 메뉴 이름 (초안의 메뉴 이름으로 고정). 공백뿐이면 접수에서 400
+    # 옵션 메뉴 초안이면 옵션이 붙는 기본 메뉴 이름 (#220). 있으면 옵션 모드. 예시: contracts/recipe-draft/option.job.input.json
+    # 없으면 내보내지 않는다: 저장된 작업 입력이 예전과 같아야 같은 작업 재전송이 409(JOB_CONFLICT)가 되지 않는다
+    base_menu_name: DraftName | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class NewMenuJobInput(CamelModel):
@@ -56,9 +59,26 @@ class ContextMenu(CamelModel):
     name: str
 
 
+class BaseRecipeLine(CamelModel):
+    item_id: int
+    item_name: str
+    unit: Unit
+    quantity: Decimal
+    applies_to: str                             # ALL · DINE_IN · TAKEOUT_DELIVERY (Spring RecipeAppliesTo)
+
+
+class BaseMenu(CamelModel):
+    """옵션 메뉴 초안에서 옵션이 붙는 기본 메뉴와 지금 레시피 (#220). 판매 중지된 기본 메뉴도 온다."""
+
+    menu_id: int
+    name: str
+    recipe: list[BaseRecipeLine] = []
+
+
 class RecipeContext(CamelModel):
     items: list[ContextItem]
     menus: list[ContextMenu] = []
+    base_menu: BaseMenu | None = None           # 옵션 메뉴 초안일 때만. 아니면 null
 
 
 # ---------- LLM 이 만드는 초안 (구조화 출력 스키마) ----------
@@ -89,6 +109,25 @@ class RecipeDraft(CamelModel):
     )
 
 
+class OptionLineDraft(RecipeLineDraft):
+    """옵션 초안 줄: 기본 레시피 대비 증감량 (#220). 음수(빼는 양)를 허용하고 0 만 막는다."""
+
+    quantity: Decimal = Field(description="기본 레시피에 더하는 양은 양수, 빼는 양은 음수. 0 은 쓰지 않는다")
+
+    @field_validator("quantity")
+    @classmethod
+    def not_zero(cls, value: Decimal) -> Decimal:
+        if value == 0:
+            raise ValueError("옵션 증감량은 0 이 아니어야 합니다")
+        return value
+
+
+class OptionDraft(RecipeDraft):
+    """옵션 메뉴 레시피 초안. 모양은 RecipeDraft 와 같고 줄의 수량만 음수를 허용한다 (Spring 옵션 레시피 저장과 같음)."""
+
+    lines: list[OptionLineDraft] = Field(min_length=1, description="기본 레시피에서 바뀌는 재료 목록")
+
+
 # ---------- Spring → Python: 초안 검증 결과 ----------
 
 
@@ -101,7 +140,8 @@ class RecipeReason(StrEnum):
     DUPLICATE_ITEM = "DUPLICATE_ITEM"           # 같은 품목이 앞줄에 이미 있음 (두 번째 줄에 붙는다)
     UNKNOWN_UNIT = "UNKNOWN_UNIT"               # 모르는 단위
     UNIT_MISMATCH = "UNIT_MISMATCH"             # 품목 관리 단위로 바꿀 수 없음. 이때 unit 에 품목 단위가 온다
-    INVALID_QTY = "INVALID_QTY"                 # 소수 3자리 반올림 후 0 이하
+    INVALID_QTY = "INVALID_QTY"                 # 소수 3자리 반올림 후 0 이하 (옵션 초안은 0)
+    OVER_DEDUCTED = "OVER_DEDUCTED"             # 옵션 초안: 기본 레시피와 더하면 음수가 되는 줄 (#220)
     NEW_ITEM = "NEW_ITEM"                       # 매장에 없는 새 재료. ok=true 로 온다 (문제가 아니라 표시)
 
 

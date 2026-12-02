@@ -69,7 +69,10 @@ class RecipeDraftHandler:
 
     def initial_state(self, start: JobStart) -> dict[str, Any]:
         job_input = RecipeJobInput.model_validate(start.input)
-        return {"job_id": start.job_id, "workflow_key": start.workflow_key, "menu_name": job_input.menu_name}
+        return {
+            "job_id": start.job_id, "workflow_key": start.workflow_key, "menu_name": job_input.menu_name,
+            "base_menu_name": job_input.base_menu_name,     # 있으면 옵션 메뉴 초안 (#220)
+        }
 
     def result(self, state: dict[str, Any]) -> JobResult:
         outcome = state.get("outcome")
@@ -81,6 +84,8 @@ class RecipeDraftHandler:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.GENERATION_FAILED.value)
         if outcome == RecipeOutcome.INSUFFICIENT_DATA:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.INSUFFICIENT_DATA.value)
+        if outcome == RecipeOutcome.BASE_MENU_NOT_FOUND:
+            return JobResult(JobStatus.FAILED, error_code=JobErrorCode.BASE_MENU_NOT_FOUND.value)
         raise ValueError(f"레시피 그래프가 결과 없이 끝났습니다: {outcome!r}")
 
 

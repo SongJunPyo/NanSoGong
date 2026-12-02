@@ -1,0 +1,8 @@
+{
+  "menuName": "오트밀크 변경",
+  "lines": [
+    { "itemId": 2, "itemName": "우유", "quantity": "-200", "unit": "ML" },
+    { "itemId": null, "itemName": "오트밀크", "quantity": "200", "unit": "ML" }
+  ],
+  "description": "우유를 오트밀크로 바꿉니다."
+}
