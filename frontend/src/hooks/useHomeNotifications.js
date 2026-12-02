@@ -31,7 +31,7 @@ export function useHomeNotifications() {
   const ready = Boolean(memberId && storeId)
   const query = useQuery({
     queryKey: ['notifications', memberId, epoch, storeId],
-    queryFn: ({ signal }) => notificationApi.getOpenSuggestions(storeId, { signal }),
+    queryFn: ({ signal }) => notificationApi.getAllOpenSuggestions(storeId, { signal }),
     enabled: ready,
     refetchInterval: REFRESH_MS,
   })
@@ -44,8 +44,9 @@ export function useHomeNotifications() {
   const [saved, setSaved] = useState(() => ({ key, ...loadNotificationState(browserStorage(), key) }))
   const state = saved.key === key ? saved : { key, ...loadNotificationState(browserStorage(), key) }
   // 바꿀 때 지금 목록에 없는 번호(닫힌 · 새 버전으로 바뀐 알림)는 버린다 (저장 값이 계속 쌓이지 않게).
+  // 목록을 끝까지 읽었을 때만 (최대 쪽 수에서 멈췄으면 뒤쪽 알림의 읽음 · 지움을 지우지 않게)
   // 되돌리기는 토스트가 늦게 부르므로 그때의 목록을 모른다 → 버리지 않는다
-  const currentIds = query.isSuccess ? suggestions.map((s) => s.suggestionId) : null
+  const currentIds = query.isSuccess && query.data.complete ? suggestions.map((s) => s.suggestionId) : null
   const update = (change, { prune = true } = {}) => setSaved((prev) => {
     const base = prev.key === key ? prev : { key, ...loadNotificationState(browserStorage(), key) }
     const next = pruneNotificationState(change(base), prune ? currentIds : null)
