@@ -19,7 +19,7 @@ on:
     paths: ['ai/**', 'infra/ai-db/**', '.github/workflows/ai.yml']          # AI 서비스 · 작업 저장소 준비가 바뀐 push 에서만
   pull_request:
     branches: [main, dev]
-    paths: ['ai/**', 'infra/ai-db/**', '.github/workflows/ai.yml']
+    paths: ['ai/**', 'infra/ai-db/**', '.github/workflows/ai.yml', 'contracts/**']   # 계약 예시만 바꾼 PR 에서도 계약 테스트가 돌게 (#275). push 에는 넣지 않는다: dev 재배포가 일어나서
   workflow_dispatch:
 
 permissions:
