@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from app.clients.spring import SpringRejected
 from app.models.coupon import CouponCondition, CouponContext, CouponValidation
+from app.models.home_analysis import HomeAnalysisContext, HomeAnalysisResult
 from app.models.job import JobReport
 from app.models.menu_improve import MenuImproveContext
 from app.models.new_menu import MenuSuggestContext, TrendRequest, TrendResult
@@ -73,6 +74,14 @@ class HttpSpringClient:
     def save_analysis_result(self, job_id: int, result: SalesAnalysisResult) -> None:
         # 응답(저장된 결과)은 쓰지 않는다. 다시 보내면 처음 저장한 결과가 200 으로 온다
         self._send("POST", f"/internal/ai-jobs/{job_id}/analysis-result", result)
+
+    def get_home_analysis_context(self, job_id: int) -> HomeAnalysisContext:
+        response = self._send("GET", f"/internal/ai-jobs/{job_id}/home-analysis-context")
+        return HomeAnalysisContext.model_validate(response.json())
+
+    def save_home_analysis_result(self, job_id: int, result: HomeAnalysisResult) -> None:
+        # 응답(저장된 결과)은 쓰지 않는다. 다시 보내면 처음 저장한 결과가 200 으로 온다
+        self._send("POST", f"/internal/ai-jobs/{job_id}/home-analysis-result", result)
 
     def save_suggestion(self, job_id: int, suggestion: SuggestionSave) -> SavedSuggestion:
         response = self._send("POST", f"/internal/ai-jobs/{job_id}/suggestions", suggestion)

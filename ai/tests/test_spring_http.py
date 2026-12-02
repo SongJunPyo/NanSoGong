@@ -13,6 +13,7 @@ import pytest
 from app.clients.spring import SpringRejected
 from app.clients.spring_http import HttpSpringClient
 from app.models.coupon import CouponCondition
+from app.models.home_analysis import HomeAnalysisResult
 from app.models.job import JobReport, ReportStatus
 from app.models.sales_analysis import SalesAnalysisResult
 from app.models.suggestion import SuggestionSave
@@ -53,6 +54,11 @@ def coupon_example(name: str) -> dict:
 
 def sales_analysis_example(name: str) -> dict:
     path = Path(__file__).resolve().parents[2] / "contracts" / "sales-analysis" / name
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def home_analysis_example(name: str) -> dict:
+    path = Path(__file__).resolve().parents[2] / "contracts" / "home-analysis" / name
     return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -178,6 +184,29 @@ def test_analysis_result_is_sent_as_contract():
     assert seen[0].method == "POST"
     assert seen[0].url.path == "/internal/ai-jobs/7/analysis-result"
     assert json.loads(seen[0].content) == request          # from · comparePeriod · suggestionId null 까지 예시 그대로
+
+
+def test_home_analysis_context_is_read_from_its_own_path():
+    # 홈 AI 운영 분석 맥락 (계약 예시 모양은 test_home_analysis_contracts.py)
+    client, seen = client_with(answer(body=home_analysis_example("context.response.json")))
+
+    context = client.get_home_analysis_context(7)
+
+    assert seen[0].method == "GET"
+    assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/home-analysis-context"
+    assert context.home.missing == ["INVENTORY_NOT_INITIALIZED"]
+    assert context.pending_suggestions[1].status == "NEEDS_FIX"
+
+
+def test_home_analysis_result_is_sent_as_contract():
+    request = home_analysis_example("result.request.json")
+    client, seen = client_with(answer(body=request))        # Spring 은 저장한 결과를 그대로 돌려준다
+
+    client.save_home_analysis_result(7, HomeAnalysisResult.model_validate(request))
+
+    assert seen[0].method == "POST"
+    assert seen[0].url.path == "/internal/ai-jobs/7/home-analysis-result"
+    assert json.loads(seen[0].content) == request          # businessDate · suggestionId null · relatedSuggestionId null 까지 예시 그대로
 
 
 def test_report_body():

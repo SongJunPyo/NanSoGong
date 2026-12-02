@@ -19,7 +19,7 @@ MAX_ACTIONS = 5
 
 
 def _text(max_length: int):
-    """앞뒤 공백을 뗀 1 ~ max_length 자 글 (Spring @NotBlank · @Size 와 같은 조건)."""
+    """앞뒤 공백을 뗀 1 ~ max_length 자 글 (Spring @NotBlank · @Size 와 같은 조건). 홈 분석 모델(home_analysis.py)도 같이 쓴다."""
     return Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=max_length)]
 
 
