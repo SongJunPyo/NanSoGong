@@ -1,6 +1,7 @@
 package com.nansogong.service;
 
 import com.nansogong.dto.InventoryItemResponse;
+import com.nansogong.dto.PurchaseOrderResponse;
 import com.nansogong.dto.PurchaseReceiptRequest;
 import com.nansogong.dto.PurchaseReceiptResponse;
 import com.nansogong.model.ItemUnit;
@@ -203,7 +204,7 @@ public class PurchaseReceiptService {
                     PurchaseOrderItem line = lines.get(receipt.getPurchaseOrderItemId());
                     InventoryItemResponse item = items.get(line.getItemId());
                     ItemUnit unit = item == null ? null : item.unit();
-                    BigDecimal remaining = line.getQuantity().subtract(arrived.getOrDefault(line.getId(), BigDecimal.ZERO));
+                    BigDecimal remaining = PurchaseOrderResponse.Line.remaining(line, arrived.getOrDefault(line.getId(), BigDecimal.ZERO));
                     return PurchaseReceiptResponse.Line.of(receipt, line.getItemId(), stockQty(receipt, line), unit,
                             line.getLineStatus(), remaining);
                 })

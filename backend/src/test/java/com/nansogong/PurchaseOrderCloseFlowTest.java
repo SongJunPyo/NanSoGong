@@ -253,6 +253,48 @@ class PurchaseOrderCloseFlowTest {
     }
 
     @Test
+    void 입고_확정_재요청_응답도_정리한_품목은_남은_수량_0() throws Exception {
+        Long orderId = order(milkId, 12);
+        Long milkLine = lineOf(orderId, milkId);
+        String key = UUID.randomUUID().toString();
+        String body = """
+                {"lines": [{"purchaseOrderItemId": %d, "arrivedQty": 10, "normalQty": 10, "arrivedAt": "%s"}]}"""
+                .formatted(milkLine, kst(t0.plusSeconds(3600)));
+        call(post(ordersUrl + "/" + orderId + "/receipts").header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.lines[0].remainingQty").value(2));
+        close(orderId, milkLine, "품절").andExpect(status().isOk());
+
+        // 같은 키로 다시 보내면 처음 입고 확인 + 지금 상태. 남은 수량은 상세와 같이 0
+        call(post(ordersUrl + "/" + orderId + "/receipts").header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().is2xxSuccessful())
+                .andExpect(jsonPath("$.replayed").value(true))
+                .andExpect(jsonPath("$.lines[0].lineStatus").value("CLOSED_REMAINING"))
+                .andExpect(jsonPath("$.lines[0].remainingQty").value(0));
+        call(get(ordersUrl + "/" + orderId)).andExpect(jsonPath("$.lines[0].remainingQty").value(0));
+    }
+
+    @Test
+    void 전송_전_발주는_품목을_정리할_수_없고_취소만_된다() throws Exception {
+        Long orderId = order(milkId, 5, beanId, 3);
+        jdbc.update("update purchase_order set order_method = 'API', status = 'READY_TO_SEND' where purchase_order_id = ?", orderId);
+
+        close(orderId, lineOf(orderId, milkId), "품절").andExpect(status().isConflict());
+        assertThat(lineStatus(lineOf(orderId, milkId))).isEqualTo("ORDERED");
+        assertThat(orderStatus(orderId)).isEqualTo("READY_TO_SEND");
+        cancel(orderId, null).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELED"));
+    }
+
+    @Test
+    void 아무것도_안_온_발주의_품목을_모두_정리하면_CANCELED_가_아니라_CLOSED() throws Exception {
+        Long orderId = order(milkId, 5);
+        close(orderId, lineOf(orderId, milkId), "거래처 사정").andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CLOSED"));
+        cancel(orderId, null).andExpect(status().isConflict());                      // 끝난 발주
+        assertThat(orderStatus(orderId)).isEqualTo("CLOSED");
+    }
+
+    @Test
     void 결과_불명_발주는_닫거나_취소할_수_없다() throws Exception {
         Long orderId = order(milkId, 5);
         jdbc.update("update purchase_order set status = 'NEEDS_CHECK' where purchase_order_id = ?", orderId);

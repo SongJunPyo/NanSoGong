@@ -147,7 +147,7 @@ public class PurchaseOrderService {
 
     /**
      * 입고 예정 가운데 발주의 도착 예정일이 오늘(한국 날짜)보다 앞인 양 (관리 단위). 계약: 발주 필요량이 부른다 (#222).
-     * 다 오지 않았는데 도착 예정일이 지났다 = 안 올 수도 있는 양이다. 사장님이 확인하고 잔량 닫기 · 취소(#162 P7)로 정리한다.
+     * 다 오지 않았는데 도착 예정일이 지났다 = 안 올 수도 있는 양이다. 사장님이 확인하고 안 온 수량 정리(closeLine) · 발주 취소(cancel)로 끝낸다.
      * 도착 예정일이 없는 발주는 넣지 않는다. 그런 양이 없는 품목은 빠진다. 매장 권한은 부르는 쪽이 확인한다
      */
     @Transactional(readOnly = true)
@@ -176,7 +176,8 @@ public class PurchaseOrderService {
      * 이미 받은 수량 · 재고는 그대로다. 닫힌 줄은 입고 예정(incomingQtyOf)에서 빠져 발주 필요량에 다시 잡힌다.
      * - 이미 닫힌 줄이면 아무것도 바꾸지 않고 지금 상세를 돌려준다 (두 번 눌러도 같은 결과, 처음 이유 · 시각 유지)
      * - 결과 불명(NEEDS_CHECK) 발주는 409: 실제로 오고 있을 수 있다 (닫으면 같은 부족분으로 또 주문이 나갈 수 있다)
-     * - 다 받은 줄 · 거절된 줄은 409, 없거나 다른 매장 발주 · 다른 발주의 줄은 404
+     * - 다 받은 줄 · 거절된 줄은 409, 전송 전(READY_TO_SEND) 발주는 409 (취소만 된다), 없거나 다른 매장 발주 · 다른 발주의 줄은 404
+     * - 아무것도 안 온 발주의 줄을 모두 닫아도 CANCELED 가 아니라 CLOSED 다 (주문했지만 안 옴. 잘못 등록이면 취소를 쓴다)
      * 입고 확정과 같은 발주 행 잠금(FOR UPDATE)을 잡아서, 동시에 들어온 입고와 섞이지 않는다.
      */
     @Transactional
@@ -190,6 +191,10 @@ public class PurchaseOrderService {
             return detail(order);
         }
         requireNotUnknown(order);
+        if (order.getStatus() == PurchaseOrderStatus.READY_TO_SEND) {
+            // 정리한 품목도 그대로 전송되면 주문은 나가는데 입고는 막힌다. 전송 전에는 취소하고 다시 제안 · 승인한다
+            throw conflict("아직 보내지 않은 발주는 품목을 정리할 수 없습니다. 발주를 취소해 주세요: " + order.getId());
+        }
         if (line.getLineStatus().isFinished()) {
             throw conflict("이미 다 받았거나 끝난 품목이라 정리할 수 없습니다 (" + line.getLineStatus() + "): " + lineId);
         }

@@ -73,7 +73,8 @@ public record PurchaseOrderResponse(
                     wrongQty, remaining(line, arrivedQty), line.getClosedAt(), line.getCloseReason());
         }
 
-        private static BigDecimal remaining(PurchaseOrderItem line, BigDecimal arrivedQty) {
+        /** 더 받을 수 있는 수량. 정리(CLOSED_REMAINING) · 거절된 품목은 0. 입고 확정 응답도 같은 규칙을 쓴다 */
+        public static BigDecimal remaining(PurchaseOrderItem line, BigDecimal arrivedQty) {
             if (line.getLineStatus() == PurchaseOrderLineStatus.CLOSED_REMAINING || line.getLineStatus() == PurchaseOrderLineStatus.REJECTED) {
                 return BigDecimal.ZERO;
             }
