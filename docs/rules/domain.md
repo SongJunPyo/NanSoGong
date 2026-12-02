@@ -94,6 +94,7 @@
 | 에이전트 | `AgentSuggestionService.saveStockAlert(storeId, itemId, SuggestionUrgency, title, summary, payload, evidence)` | 재고 부족 알림 저장 (#142, 서버 규칙). 업무 키 `STOCK_ALERT:{itemId}`. 결정 전 최신 알림과 긴급도가 같고 소진 예상일(`payload.expectedDepletionDate`)이 당겨지지 않았으면 새 버전을 만들지 않고 그 번호를 준다. 긴급도가 바뀌거나 소진 예상일이 앞당겨지거나 처음 생기면 새 버전 · 결정 전 이전 버전 `SUPERSEDED` (소진 예상일이 미뤄지거나 없어진 것은 새 버전 사유가 아니다). 부르는 쪽 트랜잭션에 묶인다 |
 | 에이전트 | `AgentSuggestionService.expireStockAlert(storeId, itemId)` | 부족이 풀린 품목의 결정 전 알림을 `EXPIRED` 로 닫는다. 닫은 수를 준다. 결정된 알림은 그대로 |
 | 에이전트 | `AgentSuggestionService.undecidedStockAlertItemIds(storeId)` | 결정 전 재고 부족 알림이 걸린 품목 번호들. 업무 키가 `STOCK_ALERT:{itemId}` 가 아닌 알림은 뺀다 |
+| 에이전트 | `AgentSuggestionService.saveCountReminder(storeId, weekStart, title, summary, payload, evidence)` | 주간 재고 정비 알림 저장 (서버 규칙). 유형 `STOCK_ALERT` · 긴급도 `NORMAL` · 업무 키 `STOCK_COUNT:{월요일}`. 그 주 알림이 이미 있으면 만들지 않고 `false`. 새로 만들면 지난주들의 결정 전 정비 알림을 `EXPIRED` 로 닫는다. 부르는 쪽 트랜잭션에 묶인다 |
 | 에이전트 | `AgentForecastService.dailyForecasts(storeId, Collection<Long> menuIds, from, to)` | 메뉴별 일 예측 (#126, 재고 운영 기준용) → `List<DailyForecast(menuId, targetDate, predictedQty, upperQty, modelVersion, dataAsOf)>` 메뉴 · 날짜 순. 버전은 설정 `app.forecast.model-version`. 날짜는 양 끝 포함. 예측이 없는 날 · 메뉴 · 다른 매장 메뉴는 빠진다 (0으로 채우지 않는다). `upperQty` 는 비어 있으면 null. (메뉴, 날짜)마다 `data_as_of` 가 가장 늦은 행 하나 (#100). 매장 권한은 부르는 쪽이 확인한다 |
 | 메뉴 | `RecipeDraftService.validate(memberId, storeId, RecipeDraftValidateRequest)` | AI 초안 검증 (#35 ②): 줄마다 품목 찾기 · 관리 단위로 변환 · 현재 단가. 결과는 요청과 같은 순서 · 개수, 문제는 `reason` 코드. 매장에 없는 재료는 `NEW_ITEM`(ok) 으로 통과. 단가가 없거나 새 재료가 있으면 `totalCost` 는 null. 저장하지 않는다 ([계약 예시](../../contracts/recipe-draft/README.md)) |
 
@@ -199,6 +200,27 @@
 5. `change_source` 는 첫 버전 `AI_GENERATED`, 이후 `REANALYZED` 다. 서버 규칙용 값이 표에 없어서다. 서버 규칙인지는 `evidence.source` 로 구분한다.
 6. 품목마다 따로 커밋한다. 한 품목 · 매장이 실패해도 나머지는 반영되고, 실패한 것은 다음 회차에 다시 맞춰진다.
 7. 운영 기준이 매일 바뀌면(위 [재고 계산](#재고-계산) 17) 다음 10분 회차에 알림도 따라 바뀐다. 아직 없는 것: 알림 확인(`ACKNOWLEDGED`) 처리 · 알림에서 발주 추천으로 이동은 후속이다.
+
+## 주간 재고 정비 알림
+
+일주일 단위 재고 실사 · 정비 알림이다 (UF-11 1단계). 재고 부족 알림과 같은 `suggestion` 의 `STOCK_ALERT` 로 저장해서 같은 목록 API(`GET …/agent/suggestions`)로 읽는다. LLM 이 아니라 서버 규칙이다 (`InventoryCountReminderService`).
+
+1. **매주 월요일 09:00** (Asia/Seoul) 그리고 **서버가 켜질 때 한 번**(`InventoryCountReminderJob`) 품목이 있는 모든 매장에 그 주 알림을 하나 만든다. 요일 · 시각은 고정이다 (알림 설정은 [범위 밖](#현재-범위-밖)). 서버가 켜질 때는 놓친 그 주 알림을 채운다. `app.inventory.count-reminder-job-enabled=false` 면 등록하지 않는다 (테스트는 끈다).
+2. 정비 주는 월요일 09:00 에 바뀐다. 월요일 08:59 는 아직 지난주다. 업무 키는 `STOCK_COUNT:{그 주 월요일 YYYY-MM-DD}` 이고 `business_date` 도 그 월요일이다.
+3. 한 주에 하나다. 그 주 알림이 이미 있으면 상태와 관계없이 만들지 않는다. 새 주 알림을 만들 때 지난주들의 결정 전 정비 알림을 `EXPIRED` 로 닫는다. 재고 부족 알림 작업은 업무 키가 `STOCK_ALERT:{itemId}` 인 것만 닫으므로 정비 알림을 건드리지 않는다.
+4. 사용 중이고 초기 재고가 있는 품목에서 **먼저 셀 품목을 최대 5개** 고른다. 순서는 사유 → 마지막 실사(초기 재고 포함)가 오래된 순 → 이름 순이다.
+
+    | 사유 (`reason`) | 조건 |
+    |---|---|
+    | `CHECK_NEEDED` | 추정 재고가 음수 (기록이 어긋났다) |
+    | `SHORTAGE` | 부족 (발주 전에 실제 수량 확인) |
+    | `NOT_COUNTED` | 마지막 실사가 7일보다 오래됨 |
+
+5. 셀 품목이 없어도 알림은 만든다 (정비 시간 안내는 매주 고정). 초기 재고가 있는 사용 중 품목이 하나도 없는 매장은 건너뛴다.
+6. 제목은 "이번 주 재고 정비할 시간이에요", 긴급도는 `NORMAL` 이다. 요약은 "추정 재고와 실제 수량이 다를 수 있는 품목 3개만 확인하면 돼요" (5개보다 많으면 "확인할 품목 8개 중 먼저 볼 5개를 골랐어요", 없으면 "꼭 확인할 품목은 없어요. …").
+   - `payload`: `kind`(`WEEKLY_COUNT`) · `weekStart` · `items`(`itemId` · `itemName` · `reason` · `baseAt`) · `candidateCount`(5개로 자르기 전 수)
+   - `evidence`: `source`(`SERVER_RULE`) · `rule` · `judgedAt`
+7. 고른 품목은 그 주 동안 바뀌지 않는다. 어느 품목을 이미 셌는지는 화면이 재고 현황(`baseType` · `baseAt`)과 알림 생성 시각을 비교해 보여 준다. 다 셌을 때 알림을 확인(`ACKNOWLEDGED`)으로 닫는 처리는 후속이다.
 
 ## 품목 구매 단가
 
@@ -616,7 +638,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 
 | 기능 | 비고 |
 |---|---|
-| 운영 일정 (`schedule` 표) · 알림 설정 | 화면은 목업만 |
+| 운영 일정 (`schedule` 표) · 알림 설정 | 화면은 목업만. 주간 재고 정비 알림은 매주 월요일 09:00 고정 ([주간 재고 정비 알림](#주간-재고-정비-알림)) |
 | 콤보 · 세트 메뉴 | 판매로 들어오면 `NEEDS_FIX` 로 둔다 |
 | 메뉴 분석의 날씨별 판매 (구현-4-4) | 날짜별 날씨를 저장하지 않는다. 메뉴 분석은 기간 · 분류별 판매량 · 매출 · 증감만 본다 |
 | 포괄 위임 주문 (한도 · 품목 · 주기 위임, 패스키 위임장) | 주문은 건별 승인만 |
