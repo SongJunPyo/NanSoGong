@@ -114,7 +114,7 @@ POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통�
 
 | 표.칸 | 타입 · 값 | 담는 것 |
 |---|---|---|
-| `item.purchase_config` | JSONB | 기본 거래처 구매 설정: 기본 상품 코드 · URL, 옵션, 관리 단위당 최대 가격, 허용 가격 상승률, 비교 기준, 대체 허용 브랜드 · 용량 · 보관 방식 |
+| `item.purchase_config` | JSONB | 기본 거래처 구매 설정: 기본 상품 코드 · URL, 옵션, 쇼핑몰 검색어, 관리 단위당 최대 가격, 허용 가격 상승률, 대체 허용 브랜드 · 규격 · 보관 방식. 키 · 검증은 [domain.md 거래처 · 품목 구매 설정](domain.md#거래처--품목-구매-설정) 7 |
 | `supplier.order_channel` | `API` · `BROWSER` · `MANUAL` (기본 `MANUAL`) | 거래처 주문 방식 |
 | `purchase_order.order_method` | `BROWSER` 포함 | 주문 방식 |
 | `purchase_order.payment_status` | `PENDING` · `PAID` · `FAILED` · `UNKNOWN` · `NOT_REQUIRED` (기본 `PENDING`) | 주문 상태(`status`)와 별개인 결제 상태 |
@@ -141,7 +141,14 @@ POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통�
 - `suggestion.status` 에는 "생성 중" · "생성 실패" 코드가 없다. `payload` · `evidence` 는 NOT NULL이라 결과 전에는 행을 만들 수 없다. **생성 중 · 실패 상태는 `ai_job.status` 로 본다** ([AI 작업 기록](#ai-작업-기록-ai_job)). `PENDING`(검토 대기)을 "생성 중"으로 같이 쓰지 않는다. 쿠폰 제안의 보류(사전 점검 · 검증 실패)는 `NEEDS_FIX` 로 저장한다 — 결과가 있는 보류라 생성 실패와 다르고, 승인할 수 없다 (#151).
 - `execution.approval_id` 는 필수다. 생성 작업을 넣으려고 가짜 승인을 만들지 않는다.
 - `suggestion` · `execution` 에는 `lease_owner` · `lease_expires_at` 칸이 없다. 여러 워커 처리 · 장애 후 자동 인계를 만들 때만 따로 검토한다. 없는 칸을 있다고 가정하지 않는다. AI 작업 단위의 처리 기한은 `ai_job.expires_at` 이 맡는다 ([AI 작업 기록](#ai-작업-기록-ai_job)).
-- Java 코드에는 `EXPIRED` · `WAITING_AUTH` · `CHECKING` 이 아직 없다. 구현할 때 이 이름을 그대로 쓴다.
+- `approval` 은 결정마다 한 행이다 (보류 뒤 승인이면 두 행). 승인일 때만 `approved_scope` 에 그 버전의 `payload` 사본을 둔다. Java: `Approval` · `ApprovalDecision` (#226)
+- `execution` Java: `Execution` · `ExecutionOperation` · `ExecutionStatus` (`WAITING_AUTH` · `CHECKING` 포함). 쿠폰 POS 등록의 `idempotency_key` 는 `COUPON_CREATE:{업무 키}` 다 (승인한 업무당 하나, #226).
+
+### 쿠폰 사용 장부
+
+- `coupon_redemption`은 기존 표를 읽기만 한다. `integration_id` · `external_event_id` 유일 키는 재전송 기준이고, `original_coupon_redemption_id`는 취소/환불의 원 사용 기록이다. 의미와 집계는 [쿠폰 업무 규칙](domain.md#쿠폰)을 따른다.
+- nullable인 coupon_id(쿠폰 매칭 전) · sales_order_id(주문 연결 미확보) · order_amount를 0이나 임의의 참조로 채우지 않는다. 쿠폰의 매장 · POS 연동 · POS 코드와 기록의 범위를 함께 확인한다.
+- 현재 사용 장부에는 수집 완료 범위나 실제/데모를 보증하는 칸 계약이 없다. 일반 판매의 동기화 시각을 쿠폰 장부의 완료 시각으로 사용하지 않는다. 스키마·기존 마이그레이션은 변경하지 않는다.
 
 ## AI 작업 기록 (`ai_job`)
 
@@ -190,9 +197,16 @@ Python 작업 등록부와 LangGraph 체크포인트는 업무 표와 **스키�
 | `ai.checkpoints` 등 | LangGraph 체크포인트 (`thread_id` = `jobId`) | `PostgresSaver.setup()` (버전은 `ai/requirements.txt`) |
 
 - 칸은 `ai/app/db/migrations/` 의 SQL 파일에 있다. 이미 적용된 파일은 고치지 않고, 바꿀 내용은 다음 번호 파일로 만든다.
-- 계정 · `ai` 스키마(소유자 = Python 계정) · 권한은 인프라 DB 초기화 스크립트 [`infra/ai-db/init.sh`](../../infra/ai-db/init.sh)가 만든다. 비밀번호는 환경변수(`AI_DB_PASSWORD`)로만 넘기고 SQL · 명령줄 · 서버 로그에 남기지 않는다. 지금은 내 PC(`local`)만 있고 dev · prod는 AI 워커를 배포할 때 추가한다. Flyway는 `ai` 스키마를 다루지 않는다.
-- 표 생성 · 업그레이드는 배포 명령 `python -m app.db.migrate` 가 한다. 서버 · 워커는 실행 중에 표를 만들지 않는다.
+- 계정 · `ai` 스키마(소유자 = Python 계정) · 권한은 인프라 DB 초기화 스크립트 [`infra/ai-db/init.sh`](../../infra/ai-db/init.sh)가 만든다. 비밀번호는 환경변수(`AI_DB_PASSWORD`)로만 넘기고 SQL · 명령줄 · 서버 로그에 남기지 않는다. Flyway는 `ai` 스키마를 다루지 않는다.
+
+  | 환경 | 실행 | 관리자 계정 |
+  |---|---|---|
+  | local | `bash infra/ai-db/init.sh local` 또는 compose `ai-db-init` | compose의 postgres 계정 |
+  | dev | `infra/dev/update.sh` 때마다 compose `ai-db-init` | `nansogong/dev`의 `DB_USER` (`CREATEROLE` 필요) |
+  | prod | 배포 때마다 `infra/ai-db/init.sh aws` (CodeDeploy `start.sh`) | RDS 마스터 계정 (`nansogong/prod/db`) |
+- 표 생성 · 업그레이드는 배포 명령 `python -m app.db.migrate` 가 한다. 서버 · 워커는 실행 중에 표를 만들지 않는다. prod는 앱 서버마다 배포 때 실행하고, 같은 때 실행돼도 잠금(advisory lock)으로 한 번만 적용된다.
 - Python 계정에는 업무 표 쓰기 권한을 주지 않는다. 업무 데이터는 Spring 내부 API로만 바꾼다.
+- 반대로 Spring 계정도 `ai` 스키마를 쓰지 않는다. 관리자 계정(dev `DB_USER` · prod RDS 마스터)은 Spring도 쓰므로, 초기화 스크립트가 주는 Python 계정 멤버십은 `INHERIT FALSE, SET TRUE`(스키마 소유자 지정용)로만 준다.
 - 등록부 상태 이름은 Spring `ai_job` 과 같은 것만 쓴다 (`PENDING` · `RUNNING` · `SUCCEEDED` · `FAILED` · `CANCELED`). 기준 기록은 `ai_job` 이고, 화면 · Spring은 등록부를 직접 보지 않는다.
 - 같은 `jobId` 는 한 번만 접수한다. 같은 내용으로 다시 오면 기존 작업을 돌려주고, 내용이 다르면 거절한다.
 - 선점은 `FOR UPDATE SKIP LOCKED` 로 한다. 처리 · 보고 · 끝내기는 그 워커가 기한(`lease_expires_at`) 안에 잡고 있을 때만 반영한다. 기한이 지나면 다른 워커가 회수해서 체크포인트에서 이어 간다. 시도 한도를 넘으면 `RETRY_EXHAUSTED` 로 끝낸다.

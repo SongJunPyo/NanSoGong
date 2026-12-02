@@ -6,9 +6,11 @@ import com.nansogong.dto.PurchaseOrderResponse;
 import com.nansogong.dto.PurchaseOrderSummaryResponse;
 import com.nansogong.model.PurchaseOrder;
 import com.nansogong.model.PurchaseOrderItem;
+import com.nansogong.model.PurchaseOrderLineStatus;
 import com.nansogong.model.PurchaseOrderStatus;
 import com.nansogong.model.PurchaseSupplier;
 import com.nansogong.repository.PurchaseOrderItemRepository;
+import com.nansogong.repository.PurchaseOrderItemRepository.ItemIncomingQty;
 import com.nansogong.repository.PurchaseOrderRepository;
 import com.nansogong.repository.PurchaseReceiptItemRepository;
 import com.nansogong.repository.PurchaseReceiptItemRepository.LineReceiptSum;
@@ -25,10 +27,14 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -52,6 +58,10 @@ public class PurchaseOrderService {
     private static final int WORKFLOW_KEY_LENGTH = 64;
     /** DECIMAL(19,2) 의 정수 자리 수 */
     private static final int MONEY_INTEGER_DIGITS = 17;
+    /** 관리 단위 수량 소수 자리 (DECIMAL(19,3)) */
+    private static final int QTY_SCALE = 3;
+    /** 도착 예정일(날짜)을 비교하는 기준 시간대 */
+    private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
     private final StoreService storeService;
     private final InventoryItemService inventoryItemService;
@@ -117,6 +127,45 @@ public class PurchaseOrderService {
                 : purchaseSupplierRepository.findByStoreIdAndIdIn(storeId, supplierIds).stream()
                         .collect(Collectors.toMap(PurchaseSupplier::getId, PurchaseSupplier::getName));
         return orders.map(order -> PurchaseOrderSummaryResponse.of(order, supplierNames.get(order.getSupplierId())));
+    }
+
+    /**
+     * 품목별 입고 예정 수량 (관리 단위, 소수 셋째 자리). 계약: 재고 현황 · 발주 필요량이 부른다 (#222).
+     * 열린 발주 줄의 (주문 − 도착 합) × units_per_order. 줄 RECEIVED · REJECTED · CLOSED_REMAINING,
+     * 발주 RECEIVED · CLOSED · CANCELED 는 뺀다. 결과 불명(NEEDS_CHECK) 발주는 넣는다 (빼면 같은 부족분으로 또 주문이 나갈 수 있다).
+     * 입고 예정이 없거나 다른 매장 품목은 결과에서 빠진다 (0 으로 채우지 않는다). 매장 권한은 부르는 쪽이 확인한다.
+     * 부르는 쪽 트랜잭션 안에서 돌아서, 재고 계산과 같은 읽기 시점을 볼 수 있다.
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, BigDecimal> incomingQtyOf(Long storeId, Collection<Long> itemIds) {
+        return incomingRows(storeId, itemIds).stream()
+                .collect(Collectors.toMap(ItemIncomingQty::getItemId, row -> qty(row.getQty())));
+    }
+
+    /**
+     * 입고 예정 가운데 발주의 도착 예정일이 오늘(한국 날짜)보다 앞인 양 (관리 단위). 계약: 발주 필요량이 부른다 (#222).
+     * 다 오지 않았는데 도착 예정일이 지났다 = 안 올 수도 있는 양이다. 사장님이 확인하고 잔량 닫기 · 취소(#162 P7)로 정리한다.
+     * 도착 예정일이 없는 발주는 넣지 않는다. 그런 양이 없는 품목은 빠진다. 매장 권한은 부르는 쪽이 확인한다
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, BigDecimal> overdueIncomingQtyOf(Long storeId, Collection<Long> itemIds) {
+        return incomingRows(storeId, itemIds).stream()
+                .filter(row -> row.getOverdueQty() != null && row.getOverdueQty().signum() > 0)
+                .collect(Collectors.toMap(ItemIncomingQty::getItemId, row -> qty(row.getOverdueQty())));
+    }
+
+    private List<ItemIncomingQty> incomingRows(Long storeId, Collection<Long> itemIds) {
+        if (itemIds == null || itemIds.isEmpty()) {
+            return List.of();
+        }
+        List<String> finishedLines = Arrays.stream(PurchaseOrderLineStatus.values()).filter(PurchaseOrderLineStatus::isFinished).map(Enum::name).toList();
+        List<String> finishedOrders = Arrays.stream(PurchaseOrderStatus.values()).filter(PurchaseOrderStatus::isFinished).map(Enum::name).toList();
+        return purchaseOrderItemRepository.sumIncomingByItemIds(storeId, Set.copyOf(itemIds), finishedLines, finishedOrders,
+                LocalDate.now(KST));
+    }
+
+    private static BigDecimal qty(BigDecimal value) {
+        return value.setScale(QTY_SCALE, RoundingMode.HALF_UP);
     }
 
     /** 발주 상세 (줄별 주문 · 도착 · 정상 · 남은 수량). 없거나 다른 매장 발주면 404 */

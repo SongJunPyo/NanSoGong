@@ -1,121 +1,351 @@
-import { useEffect } from 'react'
-import { Link, useLocation, useParams } from 'react-router-dom'
-import { CloudRain, Pencil } from 'lucide-react'
+import { useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { Pencil } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
-import { Button, ButtonRow, Card, Eyebrow, H2, KV } from '@/components/common/ui'
-import StockBar from '@/features/inventory/components/StockBar'
-import { useInventory } from '@/features/inventory/queries'
-import { ITEM_UNITS } from '@/features/inventory/mock'
-import { STATES, emptyText, incomingText, isExpiredLot, qtyText, reasonText, stockInfo } from '@/features/inventory/stock'
+import { Button, ButtonRow, Card, Eyebrow, H2, KV, P } from '@/components/common/ui'
+import StockLevelBar from '@/features/inventory/components/StockLevelBar'
+import { useInventoryItem, useItemTransactions, usePurchaseSetting, useStockCounts, useStockSummary } from '@/features/inventory/queries'
+import { orderMethodOf, telHref, withRo } from '@/features/inventory/orderMethod'
+import {
+  COUNT_TYPE_LABEL, ITEM_TYPE_LABEL, STOCK_STATUS, TXN_TYPE_LABEL, UNIT_LABEL, policyAction, statusHint,
+  baseText, formatNumber, formatQty, formatStockTime, hasPack, signedQty, stockQtyParts, thresholdText,
+} from '@/features/inventory/display'
 import { won } from '@/lib/format'
 
-const shortDate = (iso) => iso?.slice(5).replace('-', '.')
 const SUB = 'text-[#4B5563]'
 
-/** 22 품목 상세 (UF-10 3 · UF-09 6) — 목록에서 뺀 숫자 · 입고분 · 실사 · 폐기 · 수정을 여기서 */
+/**
+ * 22 품목 상세 (UF-10 3 · UF-09 6) — 목록에서 뺀 숫자 · 최근 실사 · 장부 이력 · 실사 · 폐기 · 수정을 여기서
+ *   품목 정보(단가 · 포장)는 GET /{id}, 재고 숫자 · 상태 · 기준은 재고 현황 목록의 그 품목 줄 (#178 정할 것 8)
+ *   입고분(소비기한)별 목록은 서버가 관리하지 않아서 최근 실사 + 장부 이력으로 대신한다 (#178 정할 것 4)
+ */
 export default function ItemDetailPage() {
   const { id } = useParams()
-  const { data: items } = useInventory()
-  const item = items.find((i) => i.id === id)
-  const { hash } = useLocation()
-  // 재고 카드의 [먼저 쓸 입고분 보기] → 입고분 목록으로 바로 내려간다
-  useEffect(() => {
-    if (hash === '#lots') document.getElementById('lots')?.scrollIntoView({ block: 'start' })
-  }, [hash])
+  const itemId = Number(id)
+  const item = useInventoryItem(itemId)
+  const stock = useStockSummary(itemId)
 
-  if (!item) {
+  if (!Number.isInteger(itemId) || itemId <= 0 || item.isError) {
     return (
       <Screen title="품목">
-        <p role="status" className="py-10 text-center text-label text-ink-sub">품목을 찾을 수 없어요.</p>
+        <p role="status" className="py-10 text-center text-label text-ink-sub">{item.error?.message ?? '품목을 찾을 수 없어요.'}</p>
+      </Screen>
+    )
+  }
+  if (item.isPending) {
+    return (
+      <Screen title="품목">
+        <p role="status" className="py-10 text-center text-label text-ink-sub">품목을 불러오는 중이에요</p>
       </Screen>
     )
   }
 
-  const info = stockInfo(item)
-  const unit = ITEM_UNITS.find((u) => u.value === item.unit)?.label ?? ''
-  const low = info.state === 'low'
-  const lots = [...(item.lots ?? [])].filter((lot) => lot.qty > 0).sort((a, b) => (a.expiresAt ?? '9').localeCompare(b.expiresAt ?? '9'))
+  const data = item.data
+  const row = stock.data
+  const status = row?.status
+  const notInitialized = status === 'NOT_INITIALIZED'
 
   return (
     <Screen
-      title={item.name}
+      title={data.name}
       headerActions={
-        <Link
-          to={`/inventory/items/${item.id}/edit`}
-          aria-label="품목 수정"
-          className="inline-flex size-10 items-center justify-center rounded-lg text-ink hover:bg-white/80"
-        >
-          <Pencil size={20} />
-        </Link>
+        data.active ? (
+          <Link
+            to={`/inventory/items/${itemId}/edit`}
+            aria-label="품목 수정"
+            className="inline-flex size-10 items-center justify-center rounded-lg text-ink hover:bg-white/80"
+          >
+            <Pencil size={20} />
+          </Link>
+        ) : undefined
       }
     >
-      <Card>
-        <div className="flex items-center gap-2">
-          <Eyebrow>지금 남은 양</Eyebrow>
-          <span className={`ml-auto rounded-md px-2 py-1 text-[13px] leading-none font-bold ${STATES[info.state].badge}`}>
-            <span aria-hidden="true">{STATES[info.state].mark}</span> {STATES[info.state].label}
-          </span>
-        </div>
-        <div className="flex items-baseline gap-1.5">
-          <span className="num text-[30px] font-bold text-ink">{qtyText(info.left)}</span>
-        </div>
-        {(reasonText(info) || item.incoming) && (
-          <p className={`text-label ${info.state === 'incoming' ? 'font-bold text-woori-deep' : 'text-ink-sub'}`}>
-            {item.incoming ? incomingText(item.incoming) : reasonText(info)}
-          </p>
-        )}
-        <StockBar item={item} info={info} />
-      </Card>
-
-      <Card tone="line">
-        <H2>운영 기준</H2>
-        {info.safe != null && <KV label="적정 재고" value={qtyText(info.safe)} />}
-        {item.packSize > 1 && <KV label="1개에 든 양" value={`${won(item.packSize)}${unit}`} />}
-        {info.perDay != null && <KV label="하루 평균 사용" value={qtyText(Math.round(info.perDay * 10) / 10)} />}
-        {info.daysLeft != null && <KV label="다 떨어지는 때" value={emptyText(info.daysLeft)} tone={low ? 'warn' : 'ink'} />}
-        <KV label="최근 실사" value="11.15" />
-        {item.id === 'milk' && (
-          <p className="flex items-center gap-1.5 text-[13px] font-medium text-woori-blue">
-            <CloudRain size={18} className="text-weather-rain" /> 비 오는 날은 기준을 18% 높여 계산해요
-          </p>
-        )}
-      </Card>
-
-      {item.lots?.length > 0 && (
-        <Card tone="line">
-          <h2 id="lots" className="scroll-mt-24 text-h2 font-bold text-ink">
-            입고분별 남은 양 · 소비기한 빠른 순
-          </h2>
-          {lots.map((lot) => {
-            const expired = isExpiredLot(lot)
-            const first = lot.id === info.expiringLot?.id
-            return (
-              <div key={lot.id} className={`flex items-center gap-2 rounded-lg ${first || expired ? '-mx-2 px-2 py-1.5' : ''} ${expired ? 'bg-danger-bg' : first ? 'bg-warning-bg' : ''}`}>
-                <span className={`text-label ${SUB}`}>
-                  {shortDate(lot.receivedAt)} 입고{lot.expiresAt ? ` · ~${shortDate(lot.expiresAt)}` : ''}
-                </span>
-                {expired && <span className="rounded-md bg-white px-1.5 py-0.5 text-[12px] font-bold text-danger">기한 지남</span>}
-                {first && !expired && <span className="rounded-md bg-white px-1.5 py-0.5 text-[12px] font-bold text-amber-800">먼저 쓰기</span>}
-                <span className="num ml-auto text-label font-bold text-ink">{qtyText(lot.qty)}</span>
-              </div>
-            )
-          })}
-        </Card>
+      {!data.active && (
+        <p role="status" className="rounded-input bg-surface-muted px-4 py-3 text-label font-medium text-ink-sub">
+          사용을 중지한 품목이에요. 기록만 볼 수 있어요.
+        </p>
       )}
 
-      {/* 상태에 맞는 행동만 — 임박 · 입고 예정 · 여유 품목에는 발주를 권하지 않는다 */}
-      <ButtonRow>
-        <Button variant="outline" to={`/inventory/adjust?item=${item.id}`}>
-          실사 등록
-        </Button>
-        {low ? (
-          <Button to={`/orders/recommendation?items=${item.id}`}>{item.draft ? `AI 발주안 · ${qtyText(item.draft.qty)}` : '발주 추천'}</Button>
-        ) : (
-          <Button variant={info.state === 'expiring' ? 'primary' : 'outline'} to={`/inventory/adjust/discard?item=${item.id}`}>
-            폐기 등록
+      <StockCard stock={stock} row={row} />
+
+      {/* 상태에 맞는 행동만. 초기 재고가 없으면 실사 · 폐기를 할 수 없다 (서버 400) */}
+      {data.active && notInitialized && (
+        <Button to={`/inventory/items/${itemId}/initial-stock`}>초기 재고 입력</Button>
+      )}
+      {data.active && row && !notInitialized && (
+        <ButtonRow>
+          <Button variant={status === 'CHECK_NEEDED' ? 'primary' : 'outline'} to={`/inventory/adjust?item=${itemId}`}>
+            실사 등록
           </Button>
-        )}
-      </ButtonRow>
+          <Button variant="outline" to={`/inventory/adjust/discard?item=${itemId}`}>
+            폐기 · 손실 등록
+          </Button>
+        </ButtonRow>
+      )}
+
+      {data.active && <OrderMethodCard itemId={itemId} itemName={data.name} shortage={status === 'SHORTAGE'} />}
+
+      <Card tone="line">
+        <H2>품목 정보 · 운영 기준</H2>
+        <KV label="종류 · 분류" value={[ITEM_TYPE_LABEL[data.itemType], data.category].filter(Boolean).join(' · ')} />
+        <KV label="관리 단위" value={UNIT_LABEL[data.unit] ?? data.unit} />
+        {hasPack(data) && <KV label="구매 단위" value={`1${data.purchaseUnit} = ${formatQty(data.packSize, data.unit)}`} />}
+        <KV label="구매 단가" value={packPriceText(data)} />
+        <KV label="관리 단위 단가" value={unitCostText(data)} />
+        {row && <KV label="발주 검토 기준" value={thresholdText(row.reorderPoint, row.unit)} />}
+        {row && <KV label="목표 확보 수량" value={thresholdText(row.targetQty, row.unit)} />}
+      </Card>
+
+      <StockCountsCard itemId={itemId} unit={data.unit} />
+      <TransactionsCard itemId={itemId} unit={data.unit} />
     </Screen>
   )
 }
+
+const LINK_BTN = 'inline-flex h-[52px] w-full items-center justify-center rounded-button px-4 text-base font-bold transition active:scale-[.98]'
+
+/**
+ * 주문 방법 (#189 · domain.md "거래처 · 품목 구매 설정" 10) — 부족하면 위에 강조해서 보여 준다
+ *   단골 가게 → 전화 걸기 / 쇼핑몰 → 상품 열기 또는 검색 열기 / 연동 거래처 → 앱 주문 (준비 중) / 없음 → 공급처 정하기
+ *   쇼핑몰 검색은 검색 화면을 열 뿐이다. 용량을 환산해 가장 싼 상품을 고르는 것은 발주 추천(#162 P3)에서
+ */
+function OrderMethodCard({ itemId, itemName, shortage }) {
+  const setting = usePurchaseSetting(itemId)
+  const editTo = `/inventory/items/${itemId}/edit`
+  if (setting.isPending) return null
+  if (setting.isError) {
+    return (
+      <Card tone="line">
+        <H2>주문 방법</H2>
+        <p className="text-label text-danger">{setting.error.message}</p>
+      </Card>
+    )
+  }
+  const method = orderMethodOf(setting.data, itemName)
+  const primary = `${LINK_BTN} ${shortage ? 'bg-woori-deep text-white' : 'bg-woori-tint text-woori-deep'}`
+
+  return (
+    <Card tone={shortage ? 'amber' : 'line'}>
+      <H2>주문 방법</H2>
+      {shortage && <P tone="ink">재고가 부족해요. 이렇게 주문해 보세요.</P>}
+
+      {method.kind === 'none' && (
+        <>
+          <P>주로 사는 곳을 정해 두면 부족할 때 주문 방법을 알려 드려요.</P>
+          <Button variant="outline" to={editTo}>
+            공급처 정하기
+          </Button>
+        </>
+      )}
+
+      {method.kind === 'store' && (
+        <>
+          <KV label="단골 가게" value={method.name} />
+          {method.phone ? (
+            <a href={telHref(method.phone)} className={primary}>
+              전화하기 · {method.phone}
+            </a>
+          ) : (
+            <>
+              <P>전화번호가 없어요.</P>
+              <Button variant="outline" to={editTo}>
+                전화번호 추가
+              </Button>
+            </>
+          )}
+        </>
+      )}
+
+      {method.kind === 'api' && (
+        <>
+          <KV label="연동 거래처" value={method.name} />
+          <P small>앱에서 바로 주문하는 기능은 준비 중이에요.</P>
+        </>
+      )}
+
+      {method.kind === 'product' && (
+        <>
+          <KV label="쇼핑몰" value={method.shop} />
+          <a href={method.url} target="_blank" rel="noopener noreferrer" className={primary}>
+            {method.shop}에서 상품 열기
+          </a>
+        </>
+      )}
+
+      {method.kind === 'search' && (
+        <>
+          <KV label="쇼핑몰" value={method.shop} />
+          {method.url ? (
+            <>
+              <a href={method.url} target="_blank" rel="noopener noreferrer" className={primary}>
+                {method.shop}에서 '{method.keyword}' 찾기
+              </a>
+              <P small>
+                {`'${method.keyword}'${withRo(method.keyword).slice(method.keyword.length)} 검색한 화면이 열려요. 용량을 비교해 가장 싼 상품을 골라 주는 기능은 발주 추천에서 준비 중이에요.`}
+              </P>
+            </>
+          ) : (
+            <P small>이 쇼핑몰은 검색 주소를 몰라요. 품목 수정에서 상품 주소를 넣어 주세요.</P>
+          )}
+        </>
+      )}
+    </Card>
+  )
+}
+
+/** 구매 단가: '박스당 24,000원'. 없으면 '입력 전' */
+function packPriceText(item) {
+  if (item.packPrice === null || item.packPrice === undefined) return '입력 전'
+  return `${hasPack(item) ? `${item.purchaseUnit}당 ` : ''}${won(Number(item.packPrice))}원`
+}
+
+/** 관리 단위 단가 (원가 계산 기준): '1개당 800원', 'g당 12.5원'. 없으면 '입력 전' */
+function unitCostText(item) {
+  if (item.unitCost === null || item.unitCost === undefined) return '입력 전'
+  const unitLabel = UNIT_LABEL[item.unit] ?? ''
+  return `${item.unit === 'EA' ? '1' : ''}${unitLabel}당 ${formatNumber(item.unitCost, 2)}원`
+}
+
+/** 지금 남은 양 — 서버 추정 재고 · 상태 · 계산 기준 */
+function StockCard({ stock, row }) {
+  if (stock.isError) {
+    return (
+      <Card>
+        <Eyebrow>지금 남은 양</Eyebrow>
+        <p className="text-label text-danger">{stock.error.message}</p>
+      </Card>
+    )
+  }
+  if (stock.isPending || !row) {
+    return (
+      <Card>
+        <Eyebrow>지금 남은 양</Eyebrow>
+        <p className={`text-label ${SUB}`}>{stock.isPending ? '재고를 불러오는 중이에요' : '재고 정보를 찾을 수 없어요.'}</p>
+      </Card>
+    )
+  }
+  const s = STOCK_STATUS[row.status]
+  const parts = stockQtyParts(row)
+  return (
+    <Card>
+      <div className="flex items-center gap-2">
+        <Eyebrow>지금 남은 양 (추정)</Eyebrow>
+        {s && (
+          <span className={`ml-auto rounded-md px-2 py-1 text-[13px] leading-none font-bold ${s.badge}`}>
+            <span aria-hidden="true">{s.mark}</span> {s.label}
+          </span>
+        )}
+      </div>
+      <p className="num text-[30px] font-bold text-ink">
+        {parts ? parts.main : '수량 모름'}
+        {parts?.sub && <span className={`ml-1.5 text-[16px] font-medium ${SUB}`}>{parts.sub}</span>}
+      </p>
+      {statusHint(row) && <p className="text-label text-ink-sub">{statusHint(row)}</p>}
+      {policyAction(row) && (
+        <div>
+          <Button variant="text" to={policyAction(row).to}>{policyAction(row).label}</Button>
+        </div>
+      )}
+      <p className={`text-[13px] ${SUB}`}>
+        {baseText(row)}
+        {row.lastChangedAt && ` · 마지막 변동 ${formatStockTime(row.lastChangedAt)}`}
+      </p>
+      <StockLevelBar row={row} />
+    </Card>
+  )
+}
+
+/** 이전 · 다음 쪽 (서버 페이지) */
+function Pager({ page, data, onChange }) {
+  if (!data || data.totalPages <= 1) return null
+  return (
+    <div className="flex items-center justify-between pt-1">
+      <button type="button" disabled={page === 0} onClick={() => onChange(page - 1)}
+        className="min-h-11 rounded-lg px-3 text-label font-medium text-woori-deep disabled:text-ink-mute">
+        이전
+      </button>
+      <span className={`num text-caption ${SUB}`}>{page + 1} / {data.totalPages}</span>
+      <button type="button" disabled={data.last} onClick={() => onChange(page + 1)}
+        className="min-h-11 rounded-lg px-3 text-label font-medium text-woori-deep disabled:text-ink-mute">
+        다음
+      </button>
+    </div>
+  )
+}
+
+/** 최근 실사 (초기 재고 포함). 실사는 장부 추정과의 차이를 함께 보여 준다. 응답에 단위가 없어서 품목의 unit 을 받는다 */
+function StockCountsCard({ itemId, unit }) {
+  const [page, setPage] = useState(0)
+  const counts = useStockCounts(itemId, page)
+  const rows = counts.data?.content ?? []
+  return (
+    <Card tone="line">
+      <H2>최근 실사</H2>
+      {counts.isError ? (
+        <p className="text-label text-danger">{counts.error.message}</p>
+      ) : counts.isPending ? (
+        <p className={`text-label ${SUB}`}>불러오는 중이에요</p>
+      ) : rows.length === 0 ? (
+        <p className={`text-label ${SUB}`}>아직 실사 기록이 없어요.</p>
+      ) : (
+        <ul className="flex flex-col divide-y divide-line">
+          {rows.map((c) => {
+            const diff = Number(c.difference)
+            return (
+              <li key={c.id} className="flex flex-col gap-0.5 py-2.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-label font-medium text-ink">{COUNT_TYPE_LABEL[c.countType] ?? c.countType}</span>
+                  <span className={`text-caption ${SUB}`}>{formatStockTime(c.countedAt)}</span>
+                  <span className="num ml-auto text-label font-bold text-ink">{formatQty(c.countedQty, unit)}</span>
+                </div>
+                {c.countType === 'COUNT' && Number.isFinite(diff) && (
+                  <p className={`num text-caption ${diff === 0 ? SUB : 'font-medium text-amber-800'}`}>
+                    {diff === 0 ? '장부와 같아요' : `장부보다 ${signedQty(diff, unit)} (장부 ${formatQty(c.estimatedQty, unit)})`}
+                  </p>
+                )}
+                {c.memo && <p className={`text-caption ${SUB}`}>{c.memo}</p>}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      <Pager page={page} data={counts.data} onChange={setPage} />
+    </Card>
+  )
+}
+
+/** 장부 이력 — 판매 · 취소 · 입고 · 폐기 · 손실 (최근 발생 순) */
+function TransactionsCard({ itemId, unit }) {
+  const [page, setPage] = useState(0)
+  const txns = useItemTransactions(itemId, page)
+  const rows = txns.data?.content ?? []
+  return (
+    <Card tone="line">
+      <H2>재고 변동 기록</H2>
+      {txns.isError ? (
+        <p className="text-label text-danger">{txns.error.message}</p>
+      ) : txns.isPending ? (
+        <p className={`text-label ${SUB}`}>불러오는 중이에요</p>
+      ) : rows.length === 0 ? (
+        <p className={`text-label ${SUB}`}>아직 변동 기록이 없어요.</p>
+      ) : (
+        <ul className="flex flex-col divide-y divide-line">
+          {rows.map((t) => (
+            <li key={t.id} className="flex items-center gap-2 py-2.5">
+              <span className="w-16 shrink-0 text-label font-medium text-ink">{TXN_TYPE_LABEL[t.txnType] ?? t.txnType}</span>
+              <span className={`min-w-0 flex-1 truncate text-caption ${SUB}`}>
+                {formatStockTime(t.occurredAt)}
+                {t.memo && ` · ${t.memo}`}
+              </span>
+              <span className={`num shrink-0 text-label font-bold ${Number(t.qtyDelta) < 0 ? 'text-ink' : 'text-woori-deep'}`}>
+                {signedQty(t.qtyDelta, unit)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Pager page={page} data={txns.data} onChange={setPage} />
+    </Card>
+  )
+}
+

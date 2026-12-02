@@ -22,7 +22,7 @@ export const useOrderRecommendation = () => {
   })
 }
 
-/** 발주 승인 — 끝나면 추천 · 발주 목록 · 재고(입고 예정)를 다시 불러온다 */
+/** 발주 승인 — 끝나면 추천 · 발주 목록을 다시 불러온다 */
 export const useApproveRecommendation = () => {
   const storeId = useStoreSelection((s) => s.storeId)
   const queryClient = useQueryClient()
@@ -31,7 +31,6 @@ export const useApproveRecommendation = () => {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['purchase', 'orderRecommendation', storeId] })
       queryClient.invalidateQueries({ queryKey: ['purchase', 'orders', storeId] })
-      queryClient.invalidateQueries({ queryKey: ['inventory', 'inventory', storeId] })
     },
   })
 }
@@ -41,7 +40,7 @@ export const useOrders = () => {
   return useQuery({ queryKey: ['purchase', 'orders', storeId], queryFn: () => getOrders(storeId), initialData: mock.orders, initialDataUpdatedAt: 0 })
 }
 
-/** 직접 주문 등록 (26-1) — 끝나면 발주 목록 · 재고(입고 예정)를 다시 불러온다 */
+/** 직접 주문 등록 (26-1) — 끝나면 발주 목록을 다시 불러온다 */
 export const useRegisterDirectOrder = () => {
   const storeId = useStoreSelection((s) => s.storeId)
   const queryClient = useQueryClient()
@@ -49,7 +48,6 @@ export const useRegisterDirectOrder = () => {
     mutationFn: ({ requestId, orderId, detail }) => registerDirectOrder(storeId, requestId, orderId, detail),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['purchase', 'orders', storeId] })
-      queryClient.invalidateQueries({ queryKey: ['inventory', 'inventory', storeId] })
     },
   })
 }
@@ -60,14 +58,13 @@ export const useDeliveries = () => {
   return useQuery({ queryKey: ['purchase', 'deliveries', storeId], queryFn: () => getDeliveries(storeId) })
 }
 
-/** 입고 확정 — 끝나면 재고 · 발주 목록 · 입고 줄을 다시 불러온다 */
+/** 입고 확정 — 끝나면 발주 목록 · 입고 줄을 다시 불러온다 (실제 재고 반영은 #162 입고 API 연결 때) */
 export const useConfirmDelivery = () => {
   const storeId = useStoreSelection((s) => s.storeId)
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ requestId, lines }) => confirmDelivery(storeId, requestId, lines),
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['inventory', 'inventory', storeId] })
       queryClient.invalidateQueries({ queryKey: ['purchase', 'orders', storeId] })
       queryClient.invalidateQueries({ queryKey: ['purchase', 'deliveries', storeId] })
     },

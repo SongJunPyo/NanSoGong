@@ -18,11 +18,12 @@ from app.models.new_menu import (
     NewMenuDraft,
     SalesMenu,
     SalesSummary,
+    SuggestItem,
     SuggestMenu,
     TrendRequest,
     TrendResult,
 )
-from app.models.recipe import ContextItem, NewMenuJobInput, RecipeValidation
+from app.models.recipe import NewMenuJobInput, RecipeValidation
 from app.models.suggestion import SuggestionSave
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "new-menu"
@@ -58,7 +59,7 @@ def test_context_response_fields_are_all_known_to_python():
     # Python 이 모르는 칸 이름은 조용히 버려지므로, 일부러 안 받는 칸 말고는 모두 모델에 있어야 한다
     assert set(example) <= json_names(MenuSuggestContext)
     for item in example["items"]:
-        assert set(item) - IGNORED_ITEM_FIELDS <= json_names(ContextItem)
+        assert set(item) - IGNORED_ITEM_FIELDS <= json_names(SuggestItem)
     for menu in example["menus"]:
         assert set(menu) - IGNORED_MENU_FIELDS <= json_names(SuggestMenu)
     assert set(example["sales"]) <= json_names(SalesSummary)
@@ -107,11 +108,13 @@ def test_trend_response_goes_back_out_unchanged(name):
 
 def test_suggestion_payload_has_same_fields_as_python_candidate():
     example = load("suggestion.request.json")
+    # keywords 는 LLM 후보 칸이 아니라 추천 전에 조회한 검색어를 저장할 때 코드가 붙인다 (#182)
+    drafted = {k: v for k, v in example["payload"].items() if k != "keywords"}
 
-    candidate = NewMenuDraft.model_validate(example["payload"])
+    candidate = NewMenuDraft.model_validate(drafted)
 
-    assert set(example["payload"]) == json_names(NewMenuDraft)
-    assert candidate.model_dump(mode="json") == example["payload"]
+    assert set(example["payload"]) == json_names(NewMenuDraft) | {"keywords"}
+    assert candidate.model_dump(mode="json") == drafted
     # Python 이 실제로 보내는 칸과 같아야 한다 (status 는 쿠폰 보류에서만 보내므로 신메뉴 요청에는 없다)
     assert set(SuggestionSave.model_validate(example).model_dump(mode="json")) == set(example)
 

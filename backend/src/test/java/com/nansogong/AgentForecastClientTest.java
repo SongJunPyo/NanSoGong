@@ -2,7 +2,9 @@ package com.nansogong;
 
 import com.nansogong.common.AppProperties;
 import com.nansogong.service.AgentForecastClient;
+import com.nansogong.service.AgentForecastClient.CalendarDay;
 import com.nansogong.service.AgentForecastClient.DailySales;
+import com.nansogong.service.AgentForecastClient.DaySchedule;
 import com.nansogong.service.AgentForecastClient.ForecastRequest;
 import com.nansogong.service.AgentForecastClient.MenuSales;
 import com.nansogong.service.AgentForecastClient.Result;
@@ -59,10 +61,13 @@ class AgentForecastClientTest {
     @Autowired AppProperties props;
     @Autowired JsonMapper jsonMapper;
 
-    // 라떼: 11-01 3잔, 11-02 기록 없음(null) / 분석 11-01 ~ 11-02, 예측 11-03
+    // 라떼: 11-01 3잔, 11-02 기록 없음(null) / 분석 11-01 ~ 11-02, 예측 11-03 (시험 일정)
     final ForecastRequest request = new ForecastRequest(1L, Instant.parse("2026-11-02T18:00:00Z"),
             LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 2), LocalDate.of(2026, 11, 3), LocalDate.of(2026, 11, 3),
-            List.of(new MenuSales(10L, List.of(new DailySales(LocalDate.of(2026, 11, 1), 3), new DailySales(LocalDate.of(2026, 11, 2), null)))));
+            List.of(new MenuSales(10L, "커피", List.of(new DailySales(LocalDate.of(2026, 11, 1), 3), new DailySales(LocalDate.of(2026, 11, 2), null)))),
+            List.of(new CalendarDay(LocalDate.of(2026, 11, 1), false, List.of()),
+                    new CalendarDay(LocalDate.of(2026, 11, 2), false, List.of()),
+                    new CalendarDay(LocalDate.of(2026, 11, 3), false, List.of(new DaySchedule(12L, "EXAM", null)))));
 
     @BeforeEach
     void setUp() {
@@ -79,7 +84,7 @@ class AgentForecastClientTest {
         assertThat(result.errorCode()).isNull();
         assertThat(result.response().menus()).extracting(m -> m.menuId() + ":" + m.status())
                 .containsExactly("10:OK", "11:INSUFFICIENT_DATA");
-        assertThat(result.response().menus().get(0).forecasts().get(0).predictedQty()).isEqualByComparingTo("39.50");
+        assertThat(result.response().menus().get(0).forecasts().get(0).predictedQty()).isEqualByComparingTo("37.46");
 
         assertThat(AI.paths).containsExactly("/forecast");
         assertThat(AI.tokens).containsExactly(TOKEN);
@@ -117,7 +122,7 @@ class AgentForecastClientTest {
     void 나노초_시각은_마이크로초로_잘라_보낸다() throws Exception {
         // Windows 의 Instant.now() 는 소수 7자리가 될 수 있다. 저장 · 응답 비교와 같은 마이크로초 값으로 보낸다
         ForecastRequest nanos = new ForecastRequest(1L, Instant.parse("2026-11-02T18:00:00.123456789Z"), request.historyFrom(),
-                request.historyTo(), request.targetFrom(), request.targetTo(), request.menus());
+                request.historyTo(), request.targetFrom(), request.targetTo(), request.menus(), request.calendar());
         AI.replies.add(new FakeAiService.Reply(200, Files.readString(Path.of("..", "contracts", "forecast", "forecast.response.json"))));
 
         client.forecast(nanos);

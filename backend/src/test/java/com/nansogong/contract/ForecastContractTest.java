@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -41,9 +42,12 @@ class ForecastContractTest {
 
         assertThat(request.dataAsOf()).isEqualTo(Instant.parse("2026-11-28T18:00:00Z"));   // +09:00 시각
         assertThat(request.menus()).hasSize(2);
-        assertThat(request.menus().get(0).dailySales()).hasSize(14);
-        assertThat(request.menus().get(0).dailySales().get(9).qty()).isNull();      // 11-24 기록 없음
-        assertThat(request.menus().get(1).dailySales().get(9).qty()).isZero();      // 11-24 안 팔림 (null 과 다르다)
+        assertThat(request.menus().get(0).category()).isEqualTo("커피");
+        assertThat(request.menus().get(0).dailySales()).hasSize(28);                 // 분석 기간 28일 (#201)
+        assertThat(request.menus().get(0).dailySales().get(23).qty()).isNull();     // 11-24 기록 없음
+        assertThat(request.menus().get(1).dailySales().get(23).qty()).isZero();     // 11-24 안 팔림 (null 과 다르다)
+        assertThat(request.calendar()).hasSize(30);                                  // 분석 28일 + 예측 2일
+        assertThat(request.calendar().get(29).schedules().get(0).type()).isEqualTo("EXAM");
 
         JsonNode sent = objectMapper.valueToTree(request);
         assertSameShape("request", objectMapper.readTree(read("forecast.request.json")), sent);
@@ -51,13 +55,16 @@ class ForecastContractTest {
         JsonNode noRecord = sent.get("menus").get(1).get("dailySales").get(0);
         assertThat(noRecord.has("qty")).isTrue();
         assertThat(noRecord.get("qty").isNull()).isTrue();
+        // 첫날은 일정이 없어 일정 모양은 마지막 날로 본다. expectedImpact 도 null 칸으로 꼭 보낸다
+        assertSameShape("request.calendar[29]", objectMapper.readTree(read("forecast.request.json")).get("calendar").get(29),
+                sent.get("calendar").get(29));
     }
 
     @Test
     void 응답_예시를_읽는다() throws Exception {
         ForecastResponse response = objectMapper.readValue(read("forecast.response.json"), ForecastResponse.class);
 
-        assertThat(response.modelVersion()).isEqualTo("placeholder-ma");
+        assertThat(response.modelVersion()).isEqualTo("lgbm-v2");
         assertThat(response.dataAsOf()).isEqualTo(Instant.parse("2026-11-28T18:00:00Z"));
         assertThat(response.menus()).hasSize(2);
 
@@ -65,10 +72,13 @@ class ForecastContractTest {
         assertThat(response.menus().get(0).status()).isEqualTo("OK");
         assertThat(first.targetDate()).isEqualTo(LocalDate.of(2026, 11, 29));
         // Python 은 Decimal 을 "39.50" 처럼 문자열로 보낸다 → BigDecimal 로 받아져야 한다
-        assertThat(first.predictedQty()).isEqualByComparingTo("39.50");
-        assertThat(first.lowerQty()).isEqualByComparingTo("38.00");
-        assertThat(first.upperQty()).isEqualByComparingTo("41.00");
-        assertThat(first.drivers()).isEqualTo(Map.of("weekday", "SUN", "sampleDays", 2));
+        assertThat(first.predictedQty()).isEqualByComparingTo("37.46");
+        assertThat(first.lowerQty()).isEqualByComparingTo("22.57");
+        assertThat(first.upperQty()).isEqualByComparingTo("55.62");
+        // drivers 는 JSONB 로 그대로 저장한다. 안쪽 객체(factors) · 목록(scheduleIds)도 읽혀야 한다
+        assertThat(first.drivers()).containsEntry("method", "MODEL").containsEntry("trainedUntil", "2026-11-23")
+                .containsEntry("scheduleIds", List.of()).containsKey("factors");
+        assertThat(response.menus().get(0).forecasts().get(1).drivers()).containsEntry("scheduleIds", List.of(12));
 
         assertThat(response.menus().get(1).status()).isEqualTo("INSUFFICIENT_DATA");
         assertThat(response.menus().get(1).forecasts()).isEmpty();

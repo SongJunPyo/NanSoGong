@@ -65,6 +65,13 @@ class AgentStockAlertSaveTest {
                 Map.of("source", "SERVER_RULE"));
     }
 
+    /** 소진 예상일을 담은 알림 (#118). depletion 이 null 이면 payload 에 소진 예상일 칸이 없다 */
+    private Long saveWithDepletion(SuggestionUrgency urgency, String depletion) {
+        Map<String, Object> payload = new java.util.HashMap<>(Map.of("itemId", MILK, "itemName", "우유", "unit", "ML"));
+        payload.put("expectedDepletionDate", depletion);
+        return agentSuggestionService.saveStockAlert(storeId, MILK, urgency, "우유 부족", "추정 재고", payload, Map.of("source", "SERVER_RULE"));
+    }
+
     private List<Suggestion> versions(Long store) {
         entityManager.flush();
         entityManager.clear();
@@ -118,6 +125,27 @@ class AgentStockAlertSaveTest {
         assertThat(v2.getParentSuggestionId()).isEqualTo(first);
         assertThat(v2.getUrgency()).isEqualTo(SuggestionUrgency.URGENT);
         assertThat(v2.getChangeSource()).isEqualTo(SuggestionChangeSource.REANALYZED);
+    }
+
+    @Test
+    void 소진_예상일이_당겨지면_긴급도가_같아도_새_버전이고_미뤄지면_그대로다() {
+        Long first = saveWithDepletion(SuggestionUrgency.WARNING, "2026-12-10");
+        assertThat(saveWithDepletion(SuggestionUrgency.WARNING, "2026-12-12")).isEqualTo(first);   // 미뤄짐 → 그대로
+        assertThat(saveWithDepletion(SuggestionUrgency.WARNING, null)).isEqualTo(first);           // 모르게 됨 → 그대로
+        assertThat(saveWithDepletion(SuggestionUrgency.WARNING, "2026-12-10")).isEqualTo(first);   // 같음 → 그대로
+
+        Long earlier = saveWithDepletion(SuggestionUrgency.WARNING, "2026-12-08");                  // 당겨짐 → 새 버전
+        assertThat(earlier).isNotEqualTo(first);
+        List<Suggestion> all = versions(storeId);
+        assertThat(all).extracting(Suggestion::getStatus).containsExactly(SuggestionStatus.SUPERSEDED, SuggestionStatus.PENDING);
+        assertThat(all.get(1).getPayload()).containsEntry("expectedDepletionDate", "2026-12-08");
+    }
+
+    @Test
+    void 소진_예상일이_없던_알림에_처음_생기면_새_버전이다() {
+        Long first = save(storeId, SuggestionUrgency.WARNING, "18000");   // #118 전 알림 (소진 예상일 칸 없음)
+        assertThat(saveWithDepletion(SuggestionUrgency.WARNING, "2026-12-10")).isNotEqualTo(first);
+        assertThat(versions(storeId)).hasSize(2);
     }
 
     @Test

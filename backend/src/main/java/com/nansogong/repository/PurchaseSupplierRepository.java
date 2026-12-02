@@ -1,6 +1,8 @@
 package com.nansogong.repository;
 
 import com.nansogong.model.PurchaseSupplier;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.Collection;
@@ -17,4 +19,13 @@ public interface PurchaseSupplierRepository extends JpaRepository<PurchaseSuppli
 
     /** 목록 응답에 거래처 이름을 붙일 때 */
     List<PurchaseSupplier> findByStoreIdAndIdIn(Long storeId, Collection<Long> ids);
+
+    /** 거래처 관리 목록. name 은 부분 검색 (빈 문자열이면 전체) */
+    Page<PurchaseSupplier> findByStoreIdAndNameContainingIgnoreCase(Long storeId, String name, Pageable pageable);
+
+    /** 등록할 때 같은 이름이 있는지 (앞뒤 공백을 지운 이름으로 부른다) */
+    boolean existsByStoreIdAndName(Long storeId, String name);
+
+    /** 수정할 때 다른 거래처가 같은 이름을 쓰는지 */
+    boolean existsByStoreIdAndNameAndIdNot(Long storeId, String name, Long supplierId);
 }

@@ -136,11 +136,12 @@ const BTN = {
   text: 'h-9 bg-transparent px-0 text-woori-blue',
 }
 /** 버튼 — Figma 'HF/Button' (Primary | Secondary | Outline | Text) */
-export function Button({ variant = 'primary', to, onClick, full = true, className, children, type = 'button' }) {
+export function Button({ variant = 'primary', to, onClick, full = true, className, children, type = 'button', disabled = false }) {
   const cls = cx(
     'inline-flex h-[52px] items-center justify-center rounded-button px-4 text-base font-bold transition active:scale-[.98]',
     BTN[variant],
     full && variant !== 'text' && 'w-full',
+    disabled && 'pointer-events-none opacity-50',
     className,
   )
   if (to)
@@ -150,7 +151,7 @@ export function Button({ variant = 'primary', to, onClick, full = true, classNam
       </Link>
     )
   return (
-    <button type={type} onClick={onClick} className={cls}>
+    <button type={type} onClick={onClick} disabled={disabled} className={cls}>
       {children}
     </button>
   )

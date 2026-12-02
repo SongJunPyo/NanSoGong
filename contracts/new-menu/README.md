@@ -15,9 +15,10 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 ## 흐름
 
 1. 화면이 `POST /api/stores/{storeId}/menus/new-menu-suggestions` 로 작업을 시작한다. 작업 종류 `NEW_MENU_SUGGEST`, 업무 키 `new-menu:store:{storeId}` (매장당 진행 중 작업 하나).
-2. Python 이 `menu-suggest-context` 로 매장 맥락을 읽는다.
-3. 후보 1개 + 레시피 초안을 만들고, 기존 `recipe-drafts/validate` 로 검증 · 수정한다.
-4. 검증을 통과하면 후보의 검색 키워드(최대 5개)로 `trends` 를 조회한다. 조회하지 못해도(`available: false`) 추천은 계속한다.
+2. Python 이 `menu-suggest-context` 로 매장 맥락을 읽는다. 사용 중 품목이 3개 미만이면 여기서 끝낸다 (아래 맥락 절).
+3. AI 가 추천 전에 살펴볼 방향 검색어(최대 5개, 예: "뱅쇼")를 고르고, Python 이 정리해 `trends` 를 한 번 조회한다 (#182).
+   - 검색어를 고르는 AI 호출이 형식 오류거나, 정리 뒤 남는 검색어가 없거나, `trends` 호출이 실패하면(400 · 시간 초과 · 5xx) 작업을 실패시키지 않고 `keywords: []` · `trends: null` 로 계속한다. `available: false` 응답은 조회를 시도한 것이라 `keywords` 를 남긴다.
+4. 트렌드 결과까지 보고 후보 1개 + 레시피 초안을 만들고, 기존 `recipe-drafts/validate` 로 검증 · 수정한다. 수정 때 트렌드를 다시 조회하지 않는다.
 5. 기존 `suggestions` 로 `MENU` 제안 1개를 저장한다. **한 작업 = 후보 1개 = 제안 1개.**
 
 ## 작업 입력 `job.input.json`
@@ -28,6 +29,7 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 ## 맥락 `context.response.json`
 
 - `items`: 레시피 초안 맥락과 같다. 사용 중 품목 · 관리 단위 · 현재 단가 (확인되지 않았으면 `unitCost` · `costSource` 가 `null`. 0 이 아니다).
+  - `stock`: 지금 추정 재고 (관리 단위, 재고 화면의 추정 재고와 같은 값). 기준점(초기 재고 · 실사)이 없으면 `null` 이다 (0 이 아니다). 장부가 실제보다 많이 빠졌으면 음수일 수 있다. Python 은 LLM 입력에만 쓴다 (음수는 "재고 확인 필요", `null` 은 "재고 모름". #233).
 - `menus`: 이 매장의 **모든 기본 메뉴**다. 판매 중지(`saleStatus: INACTIVE`) · 삭제(`deleted: true`) 메뉴도 넣는다 (같은 이름을 다시 추천하지 않게). `recipe` 는 지금 레시피 (없으면 빈 목록).
 - `sales`: 메뉴 분석(#116)으로 **어제까지 최근 28일**(`from` ~ `to`)과 바로 앞 28일을 비교한 인기 · 부진 메뉴 (각 최대 3개). 받은 날이 하나도 없으면 `sales` 자체가 `null` 이다.
   - `changeRate` 는 두 기간을 모두 받았을 때만 숫자이고, 아니면 `null` 이다. 판매 0 과 받지 못함은 다르다.
@@ -38,7 +40,7 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 | `SALES_NOT_RECEIVED` | 최근 28일 판매를 하루도 받지 못함 (`sales: null`) |
 | `SALES_PARTIAL` | 최근 또는 비교 28일 중 받지 못한 날이 있음 (증감률 · 인기 · 부진이 비어 있을 수 있음) |
 | `MISSING_UNIT_COST` | 단가가 확인되지 않은 사용 중 품목이 있음 (원가 · 추천 판매가를 계산하지 못할 수 있음) |
-| `STOCK_NOT_PROVIDED` | 재고 수량은 아직 맥락에 넣지 않음 (지금은 항상 온다. 재고 활용 근거를 쓰지 않는다) |
+| `STOCK_NOT_PROVIDED` | 재고를 아는 품목이 없음. 지금은 항상 온다. 사용 중 품목의 `stock` 이 모두 `null` 일 때만 보내도록 바꾼다 (#234). Python 은 `stock` 을 아는 품목이 하나라도 있으면 이 코드의 안내를 LLM 에 넣지 않는다 |
 
 - 사용 중 품목이 3개 미만이면 Python 이 AI 를 부르지 않고 `FAILED(INSUFFICIENT_DATA)` 로 끝낸다 (Spring 은 맥락을 그대로 준다).
 
@@ -47,7 +49,7 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 - 요청 `keywords`: 1 ~ 5개, 각 1 ~ 100자, 서로 다른 값. 어기면 400.
 - Spring 이 네이버 데이터랩을 부른다: **오늘 전의 가장 가까운 일요일에 끝나는 12주 · 주별**(`timeUnit: week`, 월 ~ 일), 키워드마다 한 묶음. 주 중간에서 자르지 않아 조각 주가 없다.
 - `ratio` 는 0 ~ 100 **상대 검색 관심도**다. 검색 횟수 · 판매량이 아니다. 한 번에 조회한 키워드끼리만 비교할 수 있다.
-- `mock: true` 면 목업 응답이다 (로컬 · 개발). 화면은 '예시 데이터'로 표시한다.
+- `mock: true` 면 목업 응답이다 (로컬 · 개발). 화면은 '예시 데이터'로 표시한다. 목업은 어떤 검색어든 첫 주만 100 이라 Python 은 트렌드 자료 없음으로 본다 ([ai.md 신메뉴 추천](../../docs/rules/ai.md#신메뉴-추천)).
 - 조회하지 못하면 `available: false` 와 `reason`(`NOT_CONFIGURED` 키 미설정 · `UNAVAILABLE` 외부 오류 · 응답 이상)을 주고 `results` 는 빈 목록이다. **HTTP 는 200** 이다 (추천은 트렌드 없이 계속).
 
 ## 제안 저장 `suggestion.request.json`
@@ -60,8 +62,8 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 |---|---|
 | `menuName` · `lines` · `description` | 레시피 초안과 같은 모양 (`lines` 는 `recipe-drafts/validate` 요청 줄과 같다) |
 | `category` | 맥락 `menus` 의 분류 중 하나 (없으면 `null`) |
-| `reason` | 추천 이유 글. 트렌드를 받기 전에 쓰므로 트렌드를 언급하지 않는다 |
-| `keywords` | 트렌드를 조회한 검색어 (조회하지 않았으면 빈 목록) |
+| `reason` | 추천 이유 글. 트렌드는 조회한 검색어만, 숫자 없이 방향만 쓴다 (예: "최근 '딸기라떼' 검색 관심이 오르는 중이에요"). 트렌드 자료가 없으면([ai.md 신메뉴 추천](../../docs/rules/ai.md#신메뉴-추천)의 "트렌드" 행) 트렌드를 쓰지 않는다 |
+| `keywords` | 추천 **전에** 트렌드를 조회한 방향 검색어 (메뉴 이름과 다를 수 있다. AI 출력이 아니라 Python 이 붙인다). 조회하지 않았거나 호출이 실패했으면 빈 목록 |
 
 - 판매가 · 원가 · 마진 칸은 넣지 않는다. **Spring 이 화면에 보여 줄 때 계산한다** (추천 판매가 = 원가 ÷ 매장의 목표 원가율, 100원 단위 반올림. 원가를 모르면 계산 불가).
 

@@ -7,6 +7,7 @@ import SalesDateRange from '@/features/sales/components/SalesDateRange'
 import { useExpenseActions, useExpenses } from '@/features/sales/queries'
 import { EXPENSE_ALLOCATIONS, EXPENSE_CATEGORIES, EXPENSE_STATUSES, expenseSaveMessage, formatExpenseAmount } from '@/features/sales/expenseModel'
 import { cashflowDefaultRange, cashflowRangeError } from '@/utils/cashflow'
+import { canSplitPayroll } from '@/features/sales/expenseReviewModel'
 
 function ExpenseRow({ expense, disabled, onStatus }) {
   const candidate = expense.status === 'DUPLICATE_CANDIDATE'
@@ -16,9 +17,10 @@ function ExpenseRow({ expense, disabled, onStatus }) {
     <p className="text-caption text-ink-sub">{expense.periodStart} ~ {expense.periodEnd} · {EXPENSE_ALLOCATIONS[expense.allocation]}</p>
     {expense.bankDate && <p className="text-caption text-ink-sub">연결된 출금일: {expense.bankDate}</p>}
     {expense.memo && <p className="break-words text-label">{expense.memo}</p>}
-    {candidate && <div className="rounded-input bg-warning-bg p-3 text-caption text-warning"><p>중복 후보는 예상 이익 계산에 반영하지 않아요.</p><Link to={`/sales/costs/classify?expenseId=${expense.expenseId}`} className="mt-1 inline-flex min-h-11 items-center font-bold underline">거래 분류 · 중복 확인 안내 (현재 시연)</Link></div>}
+    {candidate && <div className="rounded-input bg-warning-bg p-3 text-caption text-warning"><p>중복 후보는 예상 이익 계산에 반영하지 않아요.</p><Link to={`/sales/costs/classify?expenseId=${expense.expenseId}`} className="mt-1 inline-flex min-h-11 items-center font-bold underline">중복 비용 확인하기</Link></div>}
     {expense.duplicateOfExpenseId && <p className="text-caption text-ink-sub">기존 비용 #{expense.duplicateOfExpenseId}에 연결해 제외된 기록이에요.</p>}
     <div className="flex flex-wrap gap-2">
+      {canSplitPayroll(expense) && <Link to={`/sales/costs/${expense.expenseId}/payroll`} className="inline-flex min-h-11 items-center rounded-input border border-line px-3 text-label font-bold text-woori-deep">급여 합계 나누기</Link>}
       {!expense.duplicateOfExpenseId && <>
         <Link to={`/sales/costs/${expense.expenseId}/edit`} className="inline-flex min-h-11 items-center rounded-input border border-line px-3 text-label font-bold text-woori-deep">수정</Link>
         <button disabled={disabled} onClick={() => onStatus(expense.expenseId, expense.status === 'EXCLUDED' ? 'APPLIED' : 'EXCLUDED')} className="min-h-11 rounded-input border border-line px-3 text-label font-bold text-woori-deep disabled:opacity-40">{expense.status === 'EXCLUDED' ? '다시 반영 요청' : '계산에서 제외'}</button>
@@ -52,7 +54,7 @@ function ManageContent() {
     finally { lock.current = false }
   }
   return <>
-    <div className="flex flex-wrap gap-2"><Link to="/sales/costs/new" className="inline-flex min-h-11 items-center rounded-input bg-woori-deep px-4 text-label font-bold text-white">비용 추가</Link><Link to="/sales/costs" className="inline-flex min-h-11 items-center rounded-input border border-line px-4 text-label font-bold text-woori-deep">예상 이익 확인</Link></div>
+    <div className="flex flex-wrap gap-2"><Link to="/sales/costs/new" className="inline-flex min-h-11 items-center rounded-input bg-woori-deep px-4 text-label font-bold text-white">비용 추가</Link><Link to="/sales/costs/classify" className="inline-flex min-h-11 items-center rounded-input border border-line px-4 text-label font-bold text-woori-deep">거래 분류 · 중복 확인</Link><Link to="/sales/costs" className="inline-flex min-h-11 items-center rounded-input border border-line px-4 text-label font-bold text-woori-deep">예상 이익 확인</Link></div>
     <p className="text-caption text-ink-sub">금액은 배분 전 비용 원본이에요. 적용 기간이 조회 기간과 겹치는 비용을 보여 줘요. 재료 구매 대금은 운영 비용에 다시 넣지 않아요.</p>
     {notice && <p role="status" className="rounded-input bg-woori-tint p-3 text-label text-woori-deep">{notice}</p>}
     <InlineError>{error}</InlineError>

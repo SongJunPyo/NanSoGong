@@ -8,12 +8,18 @@
 """
 
 from datetime import date
+from decimal import Decimal
 from typing import Annotated
 
 from pydantic import ConfigDict, Field, StringConstraints
 
 from app.models.base import CamelModel
-from app.models.recipe import ContextMenu, RecipeContext, RecipeDraft
+from app.models.recipe import ContextItem, ContextMenu, RecipeContext, RecipeDraft
+
+
+class SuggestItem(ContextItem):
+    # 지금 추정 재고 (관리 단위). 기준점(초기 재고 · 실사)이 없으면 null, 장부가 실제보다 많이 빠졌으면 음수일 수 있다
+    stock: Decimal | None = None
 
 
 class SuggestMenu(ContextMenu):
@@ -44,6 +50,7 @@ class SalesSummary(CamelModel):
 
 
 class MenuSuggestContext(RecipeContext):
+    items: list[SuggestItem]
     menus: list[SuggestMenu] = []               # 모든 기본 메뉴. 판매 중지 · 삭제 메뉴도 온다 (같은 이름을 다시 추천하지 않게)
     sales: SalesSummary | None = None           # 받은 날이 하나도 없으면 null
     # 부족한 자료 코드: SALES_NOT_RECEIVED · SALES_PARTIAL · MISSING_UNIT_COST · STOCK_NOT_PROVIDED
@@ -68,11 +75,18 @@ class TrendResult(CamelModel):
     available: bool
 
 
-class NewMenuDraft(RecipeDraft):
-    """LLM 이 만드는 신메뉴 후보 (구조화 출력 스키마). 레시피 초안에 분류 · 추천 이유 · 검색어를 더한 모양.
+class TrendKeywords(CamelModel):
+    """신메뉴 추천 전에 LLM 이 고르는 트렌드 검색어 (구조화 출력 스키마, #182). 받은 뒤 코드가 정리한다 (tidy_keywords)."""
 
-    제안 payload 로 그대로 저장된다 (contracts/new-menu/suggestion.request.json). 가격 · 원가 칸은 일부러 없다.
-    분류 · 검색어는 받은 뒤 코드가 한 번 더 정리한다 (graphs/recipe.py tidy_candidate).
+    keywords: list[str] = Field(description="트렌드를 살펴볼 메뉴 · 재료 · 계절 검색어 1~5개")
+
+
+class NewMenuDraft(RecipeDraft):
+    """LLM 이 만드는 신메뉴 후보 (구조화 출력 스키마). 레시피 초안에 분류 · 추천 이유를 더한 모양.
+
+    제안 payload 로 저장된다 (contracts/new-menu/suggestion.request.json). 가격 · 원가 칸은 일부러 없다.
+    payload 의 keywords 는 LLM 이 여기서 쓰지 않는다. 추천 전에 조회한 검색어를 저장할 때 코드가 붙인다.
+    분류는 받은 뒤 코드가 한 번 더 정리한다 (graphs/recipe.py tidy_candidate).
     """
 
     category: str | None = Field(
@@ -81,7 +95,4 @@ class NewMenuDraft(RecipeDraft):
     # 비어 있으면 형식 오류(GENERATION_FAILED). 길이는 막지 않고 받은 뒤 자른다 (JSONB 에만 저장돼 DB 칸 제한이 없다)
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] = Field(
         description="이 메뉴를 추천하는 이유 한두 문장"
-    )
-    keywords: list[str] = Field(
-        default=[], description="사람들이 이 메뉴를 찾을 때 쓸 검색어 1~5개 (메뉴 이름, 비슷한 메뉴 이름)"
     )

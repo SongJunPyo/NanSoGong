@@ -52,7 +52,15 @@ public class InventoryItemNotFoundException extends BusinessException {
 }
 ```
 
-공용 `BusinessException` · `GlobalExceptionHandler` 가 생기기 전에는 도메인별 오류 변환기(`@RestControllerAdvice(assignableTypes = …)`)로 `{ code, message }` 를 응답한다: 인증 · 매장(`AuthExceptionHandler`), 날씨, 홈, 재고(`InventoryExceptionHandler`), 발주(`PurchaseExceptionHandler`), 메뉴 분석(`MenuAnalysisExceptionHandler`), 메뉴 · 레시피 · 신메뉴 · 메뉴 개선 추천(`MenuExceptionHandler`), 연동 목록 · POS 메뉴 연결(`IntegrationExceptionHandler`), 비용(`ExpenseExceptionHandler`), 원가율 · 비용 구성 · 예상 이익(`SalesCostExceptionHandler`). 공용 처리가 생기면 그 계약으로 합치고 지운다.
+공용 `BusinessException` · `GlobalExceptionHandler` · `dto/ErrorResponse` 는 **구현되어 있다**. 다만 아직 `BusinessException` 만 받는다.
+
+- **새 기능은 도메인별 오류 변환기를 만들지 않는다.** 업무 예외를 `BusinessException` 상속으로 만들면 `GlobalExceptionHandler` 가 `{ code, message }` 로 응답한다.
+- **좁은 처리는 맨 앞, 넓은 처리는 16개를 지운 뒤.** Spring 은 `@ExceptionHandler` 를 advice 단위로 찾아 **맞는 메서드가 있는 첫 advice** 를 쓴다 (메서드 구체성은 advice 경계를 넘지 않는다).
+  - `GlobalExceptionHandler` 는 `@Order(Ordered.HIGHEST_PRECEDENCE)` 로 맨 앞에 선다. `BusinessException` 은 `ResponseStatusException` 의 하위라, 맨 앞이 아니면 도메인별 변환기의 `ResponseStatusException` 핸들러가 먼저 잡아 예외가 들고 온 코드가 그 변환기 코드로 덮인다.
+  - 맨 앞에 서도 기존 응답은 바뀌지 않는다. 맞는 메서드가 없는 예외는 다음 advice 로 넘어가기 때문이다.
+  - 🚨 그래서 `GlobalExceptionHandler` 에 `ResponseStatusException` · 값 형식 오류 · `Exception` 같은 **넓은 처리를 더하지 않는다.** 맨 앞에서 넓게 받으면 아래 16개의 응답을 모두 가로채 도메인 코드(`EXPENSE_INVALID_REQUEST` 등)가 공용 코드로 바뀐다 (실제로 전체 테스트 37개가 깨졌다).
+- 아래 도메인별 변환기 16개는 공용 처리가 생기기 전에 만든 것으로, **공용 처리로 옮기면서 하나씩 지운다** (담당자 브랜치가 머지된 뒤에 지운다): 인증 · 매장(`AuthExceptionHandler`), 날씨, 홈, 재고(`InventoryExceptionHandler`), 발주(`PurchaseExceptionHandler`), 메뉴 분석(`MenuAnalysisExceptionHandler`), 메뉴 · 레시피 · 신메뉴 · 메뉴 개선 추천(`MenuExceptionHandler`), 연동 목록 · POS 메뉴 연결(`IntegrationExceptionHandler`), 비용(`ExpenseExceptionHandler`), 원가율 · 비용 구성 · 예상 이익(`SalesCostExceptionHandler`) · 쿠폰 사용 현황 · 성과(`CouponPerformanceExceptionHandler`), 매출 조회 · 입출금 조회(`SalesExceptionHandler`).
+- 16개를 모두 지운 뒤에 값 형식 · 필수 값 · `@Valid` · 저장소 일시 오류 · 그 밖의 오류를 `GlobalExceptionHandler` 로 옮긴다.
 
 ## Python 서비스용 내부 API
 
@@ -281,3 +289,32 @@ public class InventoryItemNotFoundException extends BusinessException {
 - 입고 예정일 조회는 미입고 발주를 100개씩 최대 1,000개 읽는다. 초과하거나 조회 중 건수/페이지 중복이 바뀌면 해당 출처를 `HOME_CALENDAR_LIMIT_EXCEEDED` · `HOME_CALENDAR_DATA_CHANGED`로 미확보 처리한다. 일부 발주만 받아 놓고 전체 일정처럼 표시하지 않는다.
 - 연도는 1000~9999, 월은 1~12, 반경은 1~20000m, 페이지는 0 이상, 크기는 1~100이다. 입력 오류는 `400 HOME_INVALID_REQUEST`, 권한은 `403 FORBIDDEN`, 전체 조회의 DB 장애는 `503 HOME_UNAVAILABLE`, 예상하지 못한 오류는 `500 HOME_INTERNAL_ERROR`다. 오류 본문은 `{ code, message }`이며 공급자 · DB 예외 원문을 노출하지 않는다.
 - 공개 홈 API는 사용자 JWT 전용이다. AI 워커의 내부 인증 · 작업 범위 · 요약 저장은 별도 계약으로 연결하며 공개 응답 전체를 LLM 입력으로 전달하지 않는다. 프론트의 호출 교체는 이 백엔드 계약과 별도다.
+
+
+## 예상 매출 조회
+
+- `GET /api/stores/{storeId}/sales/forecast?from=&to=`는 `SalesForecastService`가 제공한다. 산식·누락·경계·반올림은 [예상 매출](domain.md#예상-매출)을 따른다. 기간은 0001~9999년, 양 끝 포함 최대 366일이다. 오류는 기존 `SalesExceptionHandler`의 `{code,message}`다.
+- 응답은 `{storeId,from,to,today,asOf,actualThrough,status,priceAsOf,modelVersions,actual,forecast,totals,coverage,limitations,assumptions}`다. status는 COMPLETE·PARTIAL·UNAVAILABLE이며 요청 범위의 확보 상태다.
+- 날짜 행은 `{date,amount,receivedAmount,expectedMenus,receivedMenus,missingMenuIds,oldestDataAsOf,latestDataAsOf,dataAgeDays}`다. 실제 행의 메뉴/예측 메타데이터는 비워 둔다.
+- totals는 `{actualAmount,forecastAmount,total,receivedActualAmount,receivedForecastAmount}`다. 앞 세 값은 전체가 확보됐을 때만 주고 뒤 두 값은 확보 부분의 합이다. 구간이 아예 없으면 합산 기준값 0을 주며 화면은 구간 없음을 안내한다.
+- coverage는 `{actualDays,receivedActualDays,forecastDays,completeForecastDays,expectedMenus,availableForecastFrom,availableForecastTo}`다. availableForecastFrom/To는 일부 메뉴라도 있는 날짜의 최솟값/최댓값이며 사이 날짜가 모두 확보됐다는 뜻은 아니다.
+- limitations는 GROSS_CURRENT_PRICE_ESTIMATE·AGGREGATE_UNCERTAINTY_NOT_AVAILABLE·LATEST_RUN_STATUS_NOT_AVAILABLE·ACTUAL_SALES_NOT_FULLY_RECEIVED·NO_ON_SALE_MENUS·EARLIER_DATA_INCLUDED·MIXED_DATA_AS_OF·FORECAST_NOT_FULLY_AVAILABLE 중 해당 항목이다. 하한·상한 필드는 제공하지 않는다.
+
+## 쿠폰 사용 현황 · 성과 조회
+
+모든 경로의 기준은 `/api/stores/{storeId}/coupons`다. `CouponPerformanceService`는 매장 소유권을 먼저 확인하고 REPEATABLE_READ로 조회한다. 집계 · 수집 신뢰 범위 · 비교 기간의 업무 기준은 [쿠폰 업무 규칙](domain.md#쿠폰)을 따른다.
+
+| API | 요청 · 응답 |
+|---|---|
+| `GET /api/stores/{storeId}/coupons?from=&to=&status=&page=0&size=20` | `status`는 선택한 UPCOMING · RUNNING · ENDED다. `{storeId,from,to,today,asOf,coupons: Page<CouponPerformanceItem>}`. 운영 시작일 · 번호 내림차순 |
+| `GET /{couponId}/performance?from=&to=` | `{storeId,from,to,asOf,item,comparison}`. 같은 매장의 쿠폰만 |
+| `GET /{couponId}/redemptions?from=&to=&page=0&size=20` | `{storeId,couponId,from,to,asOf,source,complete,events: Page<CouponRedemptionRecord>}`. 발생 시각 · 번호 내림차순 |
+
+- from · to는 양 끝 포함 최대 366일, 0001~9999년이다. page는 0 이상, size는 1~100이다.
+- `CouponPerformanceItem`은 기존 `CouponResponse`, approvalId · integrationId · periodStatus · conditions · conditionsReadable · usage다. 조건이 객체 외 모양이면 conditions는 빈 객체, conditionsReadable은 false다.
+- `usage`의 고정 상태는 `scope=RECORDED_EVENTS_ONLY`, `collectionStatus=NOT_CONNECTED`, `provenance=UNVERIFIED`, `complete=false`, `realPosVerified=false`다. status는 NO_RECORDS · RECORDED_ONLY · PARTIAL · INCONSISTENT이며 missingReasons는 문자열 배열이다.
+- `usage` 수치 필드는 recordedUseEvents · recordedReversalEvents · useCount · discountAmount · appliedSales · issuedCount · usageRate · conversionRate다. 두 이벤트 수 외의 수치와 lastReceivedAt은 nullable이다. 복수 USE의 미확정 사유는 `MULTIPLE_USES_PER_ORDER_UNCONFIRMED`다.
+- `comparison`은 basis · comparable · before · during · salesChange · orderChange · limitations다. basis는 `STORE_BUSINESS_DATE_EQUAL_CALENDAR_DAYS`다. before · during은 `{from,to,calendarDays,receivedDays,complete,inProgress,orderCount,salesAmount}`다. 응답 최상위 from · to와 비교 창의 from · to를 구분한다.
+- limitations는 비교 조건을 나타내는 문자열 배열이다. 오늘 이후 제외는 `TODAY_AND_FUTURE_EXCLUDED`, 전·중 기간 간격은 `NON_ADJACENT_BASELINE`, 비교 운영일 없음은 `NO_OPERATING_DAYS_IN_RANGE`, 매출 미수신은 `SALES_NOT_FULLY_RECEIVED`다. 비교 창·증감 필드는 nullable이다.
+- 집계 기록이 한 요청에 100,000건을 넘으면 기간/페이지 크기 축소를 요청하는 503을 준다.
+- 오류는 조회 전용 `{code,message}`다. 기간/형식/페이지는 `400 COUPON_INVALID_REQUEST`, 남의 매장은 `403 FORBIDDEN`, 없는/다른 매장 쿠폰은 `404 COUPON_NOT_FOUND`, 일시 DB 장애는 `503 COUPON_UNAVAILABLE`, 집계 상한은 `503 COUPON_USAGE_RECORD_LIMIT`, 그 밖은 `500 COUPON_INTERNAL_ERROR`다. 오류 원문 · 원본 거래 · 인증 정보는 응답이나 로그에 넣지 않는다.

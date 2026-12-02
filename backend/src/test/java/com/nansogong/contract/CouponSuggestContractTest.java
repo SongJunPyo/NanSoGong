@@ -53,7 +53,7 @@ class CouponSuggestContractTest {
     void 검증_요청_예시를_읽을_수_있고_규칙도_통과한다() throws Exception {
         CouponConditionRequest request = objectMapper.readValue(read("validate.request.json"), CouponConditionRequest.class);
 
-        assertThat(request.goal()).isEqualTo(CouponGoal.OFF_PEAK_SALES);
+        assertThat(request.goal()).isEqualTo(CouponGoal.SLOW_HOURS);
         assertThat(request.menuIds()).containsExactly(10L);
         assertThat(request.discountType()).isEqualTo(CouponDiscountType.AMOUNT);
         // Python 은 Decimal 을 "500" 처럼 문자열로 보낸다 → BigDecimal 로 받아져야 한다
@@ -93,13 +93,13 @@ class CouponSuggestContractTest {
     @Test
     void 맥락_응답이_예시와_같은_모양으로_나간다() throws Exception {
         CouponContextResponse response = new CouponContextResponse(
-                new CouponSettingsResponse(true, CouponGoal.OFF_PEAK_SALES, new BigDecimal("100000"), List.of(12L),
+                new CouponSettingsResponse(true, CouponGoal.SLOW_HOURS, new BigDecimal("100000"), List.of(12L),
                         List.of(new CouponTimeRange(LocalTime.of(12, 0), LocalTime.of(13, 0))), 2),
                 new CouponContextResponse.SalesPeriod(LocalDate.of(2026, 11, 3), LocalDate.of(2026, 11, 30), 28),
                 List.of(new CouponContextResponse.Menu(10L, "카페라떼", "커피", new BigDecimal("4500"), new BigDecimal("1350.00"),
                         new BigDecimal("1575"), 240L)),
                 List.of(new SalesHourSales(0, 0, BigDecimal.ZERO)),
-                null,
+                List.of(new CouponContextResponse.WeekdaySales(CouponDayOfWeek.MON, 58, new BigDecimal("259000"), 4, new BigDecimal("14.50"))),
                 List.of(new CouponContextResponse.ActiveCoupon(7L, "주말 아침 아메리카노", LocalDate.of(2026, 12, 5), LocalDate.of(2026, 12, 6),
                         List.of(12L), List.of(CouponDayOfWeek.SAT, CouponDayOfWeek.SUN),
                         List.of(new CouponTimeRange(LocalTime.of(8, 0), LocalTime.of(11, 0))))),
@@ -115,11 +115,33 @@ class CouponSuggestContractTest {
         assertThat(parsed.menus().get(3).unitCost()).isNull();
         assertThat(parsed.menus().get(3).maxUnitDiscount()).isNull();
         assertThat(parsed.salesByHour()).hasSize(24);
-        assertThat(parsed.salesByWeekday()).isNull();
+        // 요일별 (#258): 월 → 일, 시간대별과 같은 기간이라 주문 수 합이 같다
+        assertThat(parsed.salesByWeekday()).extracting(CouponContextResponse.WeekdaySales::dayOfWeek).containsExactly(CouponDayOfWeek.values());
+        assertThat(parsed.salesByWeekday().stream().mapToLong(CouponContextResponse.WeekdaySales::orders).sum())
+                .isEqualTo(parsed.salesByHour().stream().mapToLong(SalesHourSales::orders).sum());
         assertThat(parsed.salesPeriod().receivedDays()).isEqualTo(28);
         assertThat(objectMapper.valueToTree(response).path("couponSettings").path("excludedHours").get(0).path("start").asString())
                 .isEqualTo("12:00");
         assertThat(objectMapper.valueToTree(response).path("budget").path("month").asString()).isEqualTo("2026-12");
+    }
+
+    @Test
+    void 재생성_맥락과_작업_입력_예시() throws Exception {
+        // 재생성 맥락(#195)은 baseSuggestion 만 채워진다. Java 로 읽고 다시 내보내도 같은 모양
+        String name = "context.regenerate.response.json";
+        CouponContextResponse parsed = objectMapper.readValue(read(name), CouponContextResponse.class);
+        assertSameShape(name, objectMapper.readTree(read(name)), objectMapper.valueToTree(parsed));
+        assertThat(parsed.baseSuggestion().keySet()).containsExactlyInAnyOrder("suggestionId", "version", "status", "payload", "evidence");
+        assertThat(keys(objectMapper.readTree(read(name)))).isEqualTo(keys(objectMapper.readTree(read("context.response.json"))));
+        // 기준 제안의 payload 는 검증 요청과 같은 모양이다
+        CouponConditionRequest condition = objectMapper.convertValue(parsed.baseSuggestion().get("payload"), CouponConditionRequest.class);
+        assertThat(validator.validate(condition)).isEmpty();
+
+        // 작업 입력 (POST /jobs 의 input): CouponSuggestService.regenerate 가 보내는 키
+        JsonNode input = objectMapper.readTree(read("job.regenerate.input.json"));
+        assertThat(keys(input)).isEqualTo(Set.of("baseSuggestionId", "request"));
+        assertThat(input.get("baseSuggestionId").isIntegralNumber()).isTrue();
+        assertThat(input.get("request").isString()).isTrue();
     }
 
     @Test

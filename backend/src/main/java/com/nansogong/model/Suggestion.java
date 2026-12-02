@@ -167,6 +167,12 @@ public class Suggestion {
         return s;
     }
 
+    /** 방금 만든 AI 버전이 사장님 재생성 요청(#195)으로 만든 것임을 남긴다. 요청 문구가 change_reason 이 된다 */
+    public void markRegenerated(String request) {
+        this.changeSource = SuggestionChangeSource.REGENERATE_REQUESTED;
+        this.changeReason = request;
+    }
+
     /**
      * 방금 만든 AI 버전을 보완 필요(NEEDS_FIX)로 둔다 (#151 쿠폰 제안 보류: 사전 점검 · 검증 실패).
      * 승인할 수 없는 상태다. 막 만든 검토 대기(PENDING) 버전에만 쓴다
@@ -176,6 +182,17 @@ public class Suggestion {
             throw new IllegalStateException("검토 대기 버전만 보완 필요로 둘 수 있습니다: " + status);
         }
         status = SuggestionStatus.NEEDS_FIX;
+    }
+
+    /**
+     * 사장님 결정을 반영한다 (#226). 검토 대기 · 보류 버전만 결정할 수 있다 (보류는 결정이 아니라 다시 결정할 수 있다, #192).
+     * 상태 · 최신 버전 확인은 부르는 쪽(ApprovalService)이 업무 키를 잠근 뒤 한다
+     */
+    public void decide(ApprovalDecision decision) {
+        if (status != SuggestionStatus.PENDING && status != SuggestionStatus.ON_HOLD) {
+            throw new IllegalStateException("검토 대기 · 보류 버전만 결정할 수 있습니다: " + status);
+        }
+        status = decision.suggestionStatus();
     }
 
     /** 아직 결정 전인 버전이면 새 버전으로 대체됨 처리 (승인 · 반려 등 결정된 버전은 그대로 둔다) */

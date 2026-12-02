@@ -1,0 +1,77 @@
+import { cashflowRangeError } from '../utils/cashflow.js'
+
+export const COUPON_PAGE_SIZE = 10
+
+/**
+ * 쿠폰 HTTP 계약: AI 추천 시작 · 진행 · 결정 (#151 · #226) + 사용 현황 · 성과 조회 (#212).
+ * 조회는 #212의 계약만 사용한다. 사용 한도나 발행 계획으로 실적을 만들어 채우지 않는다.
+ */
+export function createCouponApi(request) {
+  const path = (storeId, range, couponId) => {
+    if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
+    const error = cashflowRangeError(range)
+    if (error) throw new Error(error)
+    const base = `/stores/${encodeURIComponent(storeId)}/coupons`
+    return couponId == null ? base : `${base}/${encodeURIComponent(couponId)}`
+  }
+  const pageParams = (range, page, size) => {
+    if (!Number.isInteger(page) || page < 0 || !Number.isInteger(size) || size < 1 || size > 100) throw new Error('조회 페이지를 확인해 주세요.')
+    return new URLSearchParams({ from: range.from, to: range.to, page, size })
+  }
+  const store = (storeId) => {
+    if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
+    return `/stores/${encodeURIComponent(storeId)}`
+  }
+  const id = (value, message) => {
+    if (value == null || value === '') throw new Error(message)
+    return encodeURIComponent(value)
+  }
+  return {
+    // ---- AI 쿠폰 추천 · 결정 (#151 · #226). 진행 · 결과는 공통 AI 작업 · 제안 조회로 읽는다 ----
+    startSuggestion: (storeId) => request(`${store(storeId)}/coupons/suggestion-jobs`, { method: 'POST' }),
+    getAgentJob: (storeId, jobId, { signal } = {}) => request(`${store(storeId)}/agent/jobs/${id(jobId, '조회할 작업이 없어요.')}`, { signal }),
+    /** 쿠폰 추천 목록 (서버 정렬 그대로). statuses 를 비우면 대체된 옛 버전만 빼고 모두 */
+    getSuggestions: (storeId, { statuses = [], size = 20 } = {}, { signal } = {}) => {
+      const params = new URLSearchParams({ type: 'COUPON', page: 0, size })
+      statuses.forEach((status) => params.append('status', status))
+      return request(`${store(storeId)}/agent/suggestions?${params}`, { signal })
+    },
+    getSuggestion: (storeId, suggestionId, { signal } = {}) =>
+      request(`${store(storeId)}/agent/suggestions/${id(suggestionId, '조회할 추천을 선택해 주세요.')}`, { signal }),
+    /**
+     * 조건 직접 수정 (#194): 고친 조건 전체 + 수정 이유(선택, 500자). 통과하면 새 버전(201), 검증 실패는 422 (err.details.validation)
+     */
+    editSuggestion: (storeId, suggestionId, { condition, changeReason = null }) => {
+      const text = changeReason?.trim() ? changeReason.trim() : null
+      if (text && text.length > 500) throw new Error('수정 이유는 500자까지 적을 수 있어요.')
+      return request(`${store(storeId)}/coupons/suggestions/${id(suggestionId, '고칠 추천을 선택해 주세요.')}/edits`,
+        { method: 'POST', body: JSON.stringify({ condition, changeReason: text }) })
+    },
+    /** decision: APPROVED · ON_HOLD · REJECTED. reason 은 선택 (500자) */
+    decide: (storeId, suggestionId, { decision, reason = null }) => {
+      if (!['APPROVED', 'ON_HOLD', 'REJECTED'].includes(decision)) throw new Error('결정을 다시 선택해 주세요.')
+      const text = reason?.trim() ? reason.trim() : null
+      if (text && text.length > 500) throw new Error('이유는 500자까지 적을 수 있어요.')
+      return request(`${store(storeId)}/coupons/suggestions/${id(suggestionId, '결정할 추천을 선택해 주세요.')}/decisions`,
+        { method: 'POST', body: JSON.stringify({ decision, reason: text }) })
+    },
+
+    getPromotions: (storeId, { from, to, status = '', page = 0, size = COUPON_PAGE_SIZE }, { signal } = {}) => {
+      const base = path(storeId, { from, to })
+      const params = pageParams({ from, to }, page, size)
+      if (status) {
+        if (!['UPCOMING', 'RUNNING', 'ENDED'].includes(status)) throw new Error('혜택 상태를 다시 선택해 주세요.')
+        params.set('status', status)
+      }
+      return request(`${base}?${params}`, { signal })
+    },
+    getPromotionPerformance: (storeId, couponId, range, { signal } = {}) => {
+      if (!couponId) throw new Error('조회할 혜택을 선택해 주세요.')
+      return request(`${path(storeId, range, couponId)}/performance?${new URLSearchParams({ from: range.from, to: range.to })}`, { signal })
+    },
+    getPromotionRedemptions: (storeId, couponId, range, { page = 0, size = COUPON_PAGE_SIZE, signal } = {}) => {
+      if (!couponId) throw new Error('조회할 혜택을 선택해 주세요.')
+      return request(`${path(storeId, range, couponId)}/redemptions?${pageParams(range, page, size)}`, { signal })
+    },
+  }
+}

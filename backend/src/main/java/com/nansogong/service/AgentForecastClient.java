@@ -46,16 +46,25 @@ public class AgentForecastClient {
 
     /**
      * 예측 요청 (forecast.request.json). menus 는 1개 이상, dailySales 는 historyFrom ~ historyTo 의 모든 날.
+     * calendar 는 historyFrom ~ targetTo 의 모든 날 (#201). targetTo 는 historyTo + 14일 이내.
      * dataAsOf 는 마이크로초까지만 둔다 (Python · PostgreSQL 정밀도. 저장 · 응답 비교와 같은 값이 되게)
      */
     public record ForecastRequest(Long storeId, Instant dataAsOf, LocalDate historyFrom, LocalDate historyTo,
-                                  LocalDate targetFrom, LocalDate targetTo, List<MenuSales> menus) {
+                                  LocalDate targetFrom, LocalDate targetTo, List<MenuSales> menus,
+                                  List<CalendarDay> calendar) {
         public ForecastRequest {
             dataAsOf = dataAsOf == null ? null : dataAsOf.truncatedTo(ChronoUnit.MICROS);
         }
     }
 
-    public record MenuSales(Long menuId, List<DailySales> dailySales) {}
+    /** category = menu.category (없으면 null, 칸은 꼭 보낸다) */
+    public record MenuSales(Long menuId, String category, List<DailySales> dailySales) {}
+
+    /** closed = 정기 휴무(store.closed_days) 또는 임시휴무(TEMP_CLOSURE) 일정이 있는 날. schedules 는 숨긴 일정을 뺀 그날 일정 */
+    public record CalendarDay(LocalDate date, boolean closed, List<DaySchedule> schedules) {}
+
+    /** type = schedule.schedule_type, expectedImpact = schedule.expected_impact (없으면 null) */
+    public record DaySchedule(Long scheduleId, String type, String expectedImpact) {}
 
     /** qty: 판매 수량 − 취소 수량. null = 그날 판매 기록을 받지 못함 (0 과 다르다) */
     public record DailySales(LocalDate date, Integer qty) {}

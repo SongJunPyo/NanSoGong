@@ -1,11 +1,9 @@
 """쿠폰 제안 그래프 흐름 테스트 (가짜 Spring · 가짜 작성기). 실제 모델 · 실제 Spring 은 부르지 않는다.
 
-가짜 Spring 은 계약 예시(contracts/coupon-suggest/)를 그대로 돌려준다. 실제 Spring 과의 연결은 #170 에서 확인한다.
+가짜 Spring · 작성기와 계약 예시 값은 tests/coupon_fakes.py 에 있다.
 """
 
-import json
 from datetime import date, datetime
-from pathlib import Path
 
 import pytest
 from langchain_core.exceptions import ModelRefusalError, OutputParserException
@@ -21,71 +19,20 @@ from app.graphs.coupon import (
     build_prompt,
 )
 from app.models.coupon import CouponCondition, CouponContext, CouponValidation, WeekdaySales
-from app.models.suggestion import SavedSuggestion, SuggestionSave
-
-CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "coupon-suggest"
-
-
-def load(name: str) -> dict:
-    return json.loads((CONTRACTS / name).read_text(encoding="utf-8"))
-
-
-CONTEXT = CouponContext.model_validate(load("context.response.json"))
-CONDITION = CouponCondition.model_validate(load("validate.request.json"))
-VALID = CouponValidation.model_validate(load("validate.valid.response.json"))
-INVALID = CouponValidation.model_validate(load("validate.invalid.response.json"))
-
-PRECHECK_ISSUES = [{"code": "NO_COUPON_SETTINGS", "menuId": None, "message": "쿠폰 운영 설정을 먼저 저장해 주세요"}]
-BLOCKED_CONTEXT = CouponContext.model_validate(
-    {**load("context.response.json"), "precheck": {"ok": False, "issues": PRECHECK_ISSUES}}
+from app.models.suggestion import SuggestionSave
+from tests.coupon_fakes import (
+    BLOCKED_CONTEXT,
+    CONDITION,
+    CONTEXT,
+    INVALID,
+    PRECHECK_ISSUES,
+    START_INPUT,
+    VALID,
+    FakeSpring,
+    FakeWriter,
+    load,
+    run,
 )
-
-START_INPUT = {"job_id": 1, "workflow_key": "coupon:store:1"}
-
-
-class FakeSpring:
-    """validations 에 넣은 검증 결과를 차례로 돌려주고, 받은 검증 · 저장 요청을 기록한다."""
-
-    def __init__(self, validations: list[CouponValidation], context: CouponContext = CONTEXT):
-        self._context = context
-        self._validations = list(validations)
-        self.validated: list[CouponCondition] = []
-        self.saved: list[SuggestionSave] = []
-
-    def get_coupon_context(self, job_id: int) -> CouponContext:
-        return self._context
-
-    def validate_coupon(self, job_id: int, condition: CouponCondition) -> CouponValidation:
-        self.validated.append(condition)
-        return self._validations.pop(0)
-
-    def save_suggestion(self, job_id: int, suggestion: SuggestionSave) -> SavedSuggestion:
-        self.saved.append(suggestion)
-        return SavedSuggestion(suggestion_id=500, version=1)
-
-
-class FakeWriter:
-    """conditions 에 넣은 조건을 차례로 돌려준다. 예외를 넣어 두면 그 차례에 던진다.
-
-    받은 수정 요청(직전 조건 · 검증 결과)을 기록한다.
-    """
-
-    def __init__(self, conditions: list[CouponCondition | Exception]):
-        self._conditions = list(conditions)
-        self.calls = 0
-        self.feedbacks: list[tuple[CouponCondition | None, CouponValidation | None]] = []
-
-    def write(self, context, previous=None, validation=None, today=None) -> CouponCondition:
-        self.calls += 1
-        self.feedbacks.append((previous, validation))
-        result = self._conditions.pop(0)
-        if isinstance(result, Exception):
-            raise result
-        return result
-
-
-def run(spring: FakeSpring, writer: FakeWriter) -> dict:
-    return build_coupon_graph(spring, writer).invoke(dict(START_INPUT))
 
 
 def test_valid_condition_is_saved_as_pending():
@@ -262,14 +209,14 @@ def test_prompt_shows_caps_and_unknowns_instead_of_zero():
     prompt = build_prompt(CONTEXT, today=date(2026, 12, 1))
 
     assert "기준 날짜: 2026-12-01" in prompt
-    assert "OFF_PEAK_SALES" in prompt and "한가한 시간대 매출" in prompt
+    assert "SLOW_HOURS" in prompt and "한가한 시간대 매출" in prompt
     assert "10 | 카페라떼 | 커피 | 4,500원 | 1,575원 | 240개 | " in prompt     # 할인 상한은 Spring 이 준 값 그대로
     assert "13 | 딸기라떼 | 커피 | 5,500원 | 모름 | 모름 | " in prompt         # 원가 · 판매를 모르면 0 이 아니라 모름
     assert "12 | 아메리카노 | 커피 | 4,000원 | 1,550원 | 610개 | 제외" in prompt
     assert "월 예산: 100,000원 (이번 달 2026-12 남은 예산: 70,000원)" in prompt
     assert "제외 시간대: 12:00~13:00" in prompt
     assert "14시 | 18 | 81,000원" in prompt
-    assert "요일별 판매 (2026-11-03 ~ 2026-11-30, 요일 | 주문 수 | 매출)\n(자료 없음)" in prompt   # 첫 버전은 요일별이 null
+    assert "요일별 판매 (2026-11-03 ~ 2026-11-30, 요일 | 주문 수 합계 | 매출 합계 | 받은 날 수 | 하루 평균 주문 수)\nMON | 58 | 259,000원 | 4 | 14.50" in prompt   # 계약 예시의 요일별 (#258)
     assert "일만 받은 일부 자료" not in prompt                               # 28일을 모두 받았다
     assert "주말 아침 아메리카노 | 2026-12-05 ~ 2026-12-06 | 아메리카노 | SAT, SUN | 08:00~11:00" in prompt
     assert "1350" not in prompt and "1,350" not in prompt                   # 원가 원본은 보내지 않는다
@@ -282,15 +229,15 @@ def test_prompt_says_no_data_when_breakdown_is_missing():
     prompt = build_prompt(context, today=date(2026, 12, 1))
 
     assert "시간대별 판매 (2026-11-03 ~ 2026-11-30, 시 | 주문 수 | 매출)\n(자료 없음)" in prompt
-    assert "요일별 판매 (2026-11-03 ~ 2026-11-30, 요일 | 주문 수 | 매출)\n(자료 없음)" in prompt
+    assert "요일별 판매 (2026-11-03 ~ 2026-11-30, 요일 | 주문 수 합계 | 매출 합계 | 받은 날 수 | 하루 평균 주문 수)\n(자료 없음)" in prompt
 
 
 def test_prompt_shows_weekday_sales_when_provided():
-    rows = [WeekdaySales(day_of_week="SAT", orders=192, sales_amount=873600)]
+    rows = [WeekdaySales(day_of_week="SAT", orders=192, sales_amount=873600, days=4, average_orders="48.00")]
 
     prompt = build_prompt(CONTEXT.model_copy(update={"sales_by_weekday": rows}), today=date(2026, 12, 1))
 
-    assert "SAT | 192 | 873,600원" in prompt
+    assert "SAT | 192 | 873,600원 | 4 | 48.00" in prompt
 
 
 def test_prompt_treats_empty_coupon_menus_as_whole_store():
@@ -393,3 +340,37 @@ def test_llm_writer_treats_provider_format_errors_as_generation_error():
 def test_llm_writer_lets_network_errors_through_for_retry():
     with pytest.raises(TimeoutError):
         LlmConditionWriter(_FakeChatModel(TimeoutError("응답 없음"))).write(CONTEXT)
+
+
+@pytest.mark.parametrize("goal", ["SLOW_HOURS", "SLOW_DAYS", "SLOW_MENUS"])
+def test_prompt_uses_goal_code_and_gives_rules_for_each_target(goal):
+    settings = CONTEXT.coupon_settings.model_copy(update={"goal": goal})
+    prompt = build_prompt(CONTEXT.model_copy(update={"coupon_settings": settings}))
+
+    assert f"목표 코드({goal})" in prompt
+    assert "SLOW_HOURS 는 timeRanges 중심" in prompt
+    assert "SLOW_DAYS 는 daysOfWeek 중심" in prompt
+    assert "SLOW_MENUS 는 menuIds 중심" in prompt
+    assert "주문이 0인 시간과 요일" in prompt
+    assert "주문 수 합계로 비교하지 않습니다" in prompt
+
+
+def test_prompt_preserves_unequal_weekday_sample_sizes_and_spring_averages():
+    rows = [
+        WeekdaySales(day_of_week="MON", orders=20, sales_amount=90000, days=1, average_orders="20.00"),
+        WeekdaySales(day_of_week="TUE", orders=30, sales_amount=135000, days=2, average_orders="15.00"),
+        WeekdaySales(day_of_week="SUN", orders=0, sales_amount=0, days=2, average_orders="0.00"),
+    ]
+    prompt = build_prompt(CONTEXT.model_copy(update={"sales_by_weekday": rows}))
+
+    assert "MON | 20 | 90,000원 | 1 | 20.00" in prompt
+    assert "TUE | 30 | 135,000원 | 2 | 15.00" in prompt
+    assert "SUN | 0 | 0원 | 2 | 0.00" in prompt
+
+
+def test_prompt_does_not_invent_average_for_old_weekday_checkpoint():
+    rows = [WeekdaySales(day_of_week="MON", orders=20, sales_amount=90000)]
+    prompt = build_prompt(CONTEXT.model_copy(update={"sales_by_weekday": rows}))
+
+    assert "MON | 20 | 90,000원 | 모름 | 모름" in prompt
+    assert "평균이 모름인 요일은 비교 근거로 쓰지 않습니다" in prompt

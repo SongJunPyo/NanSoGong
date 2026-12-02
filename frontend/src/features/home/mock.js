@@ -15,7 +15,7 @@ export const home = {
   approvals: [
     { title: '발주 승인', value: '3개 품목 145,800원', to: '/orders/recommendation' }, // purchase/mock 의 orderRecommendation.total
     { title: '오늘 도착한 입고 확인', value: '2개 품목', to: '/receiving' }, // 입고 확인 화면의 DELIVERY
-    { title: '프로모션 승인', value: '1건', to: '/promotions/latte-set' },
+    { title: '프로모션 승인', value: '1건', to: '/promotions' },
   ],
   results: [
     { title: '우유 10개 발주 전송', value: '성공', to: '/results' },
@@ -88,34 +88,3 @@ export const aiSummary = {
   priceCompared: 3, // 가격을 비교한 판매처 수
   minutesSaved: 40, // 아낀 시간(분, 추정)
 }
-
-// 알림 = 이미 일어난 일의 기록 (시간순, 최근 것이 위). 브리핑의 '할 일'과 겹치지 않게 실행 결과만 둔다
-//   result : success(성공) · done(완료) · partial(부분 성공) · check(확인 필요) — 색은 utils/home.js 의 HOME_RESULTS
-//   severity: 'urgent' 이고 읽지 않았으면 패널 맨 위에 고정한다
-// 알림 API 계약이 정해지면 api/home.js만 실제 request() 호출로 교체한다.
-export const homeNotifications = [
-  {
-    id: 'milk-order-sent', severity: 'normal', result: 'success', read: false,
-    title: '우유 10개 발주를 ○○유통에 보냈어요',
-    description: '11.20에 입고됐어요.',
-    createdAt: '2026-11-24T15:40:00+09:00', to: '/orders/o1',
-  },
-  {
-    id: 'cup-order-partial', severity: 'warning', result: 'partial', read: false,
-    title: '컵 500개 중 300개만 전송됐어요',
-    description: '나머지 200개는 쿠팡에서 직접 주문해야 해요.',
-    createdAt: '2026-11-24T15:42:00+09:00', to: '/orders/o1',
-  },
-  {
-    id: 'latte-pos-done', severity: 'normal', result: 'done', read: true,
-    title: '라떼 세트 프로모션이 POS에 반영됐어요',
-    description: '11.20부터 11.26까지 운영해요.',
-    createdAt: '2026-11-24T16:03:00+09:00', to: '/promotions/latte-set/result',
-  },
-  {
-    id: 'receiving-check', severity: 'warning', result: 'check', read: false,
-    title: '오늘 도착한 입고 3개 품목을 확인해 주세요',
-    description: '확인한 수량만 재고에 더해요.',
-    createdAt: '2026-11-25T10:05:00+09:00', to: '/receiving',
-  },
-]

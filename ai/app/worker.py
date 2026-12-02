@@ -29,8 +29,10 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from app.clients.spring_http import HttpSpringClient
 from app.config import AiProvider, Settings, get_settings
 from app.db.pool import make_pool
+from app.graphs.coupon import LlmConditionWriter
+from app.graphs.menu_improve import LlmImproveWriter
 from app.graphs.recipe import LlmDraftWriter
-from app.jobs.handlers import NewMenuSuggestHandler, RecipeDraftHandler
+from app.jobs.handlers import CouponSuggestHandler, MenuImproveSuggestHandler, NewMenuSuggestHandler, RecipeDraftHandler
 from app.jobs.registry import JobRegistry
 from app.jobs.worker import Worker
 from app.logs import configure_logging
@@ -127,10 +129,13 @@ def build_worker(settings: Settings) -> tuple[Worker, Callable[[], None]]:
     pool = make_pool(settings.ai_database_url.get_secret_value())
     spring = HttpSpringClient(settings.spring_base_url, settings.internal_api_token.get_secret_value())
     chat_model = build_chat_model(settings)
-    writer = LlmDraftWriter(chat_model, FORMAT_ERRORS[settings.ai_provider])
+    format_errors = FORMAT_ERRORS[settings.ai_provider]
+    writer = LlmDraftWriter(chat_model, format_errors)
     handlers = {
         JobType.RECIPE_DRAFT: RecipeDraftHandler(spring, writer),
         JobType.NEW_MENU_SUGGEST: NewMenuSuggestHandler(spring, writer),
+        JobType.MENU_IMPROVE_SUGGEST: MenuImproveSuggestHandler(spring, LlmImproveWriter(chat_model, format_errors)),
+        JobType.COUPON_SUGGEST: CouponSuggestHandler(spring, LlmConditionWriter(chat_model, format_errors)),
     }
     owner = f"{socket.gethostname()}-{os.getpid()}"[:64]
     tracing = tracing_from_settings(settings)

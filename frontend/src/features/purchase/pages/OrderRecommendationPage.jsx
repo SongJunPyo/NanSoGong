@@ -10,7 +10,7 @@ import SwipeToRemove from '@/features/purchase/components/SwipeToRemove'
 import { useApproveRecommendation, useOrderRecommendation } from '@/features/purchase/queries'
 import { pendingRecItems } from '@/features/purchase/approval'
 import { recOrderPath } from '@/api/purchase'
-import { useInventory } from '@/features/inventory/queries'
+import { itemNames } from '@/features/purchase/mock'
 import { toast } from '@/components/ui/toast'
 import { Tooltip } from '@/components/ui/tooltip'
 import { ButtonLoading } from '@/components/ui/loading'
@@ -89,8 +89,7 @@ function RecommendationScreen() {
   }
   const notPicked = pending.filter((it) => removed.includes(it.id))
   // 재고에서 골랐지만 이번 AI 추천에 없는 품목 — 조용히 빠지지 않게 알려 준다
-  const { data: stock } = useInventory()
-  const notInRec = (focus ?? []).filter((id) => !r.items.some((it) => it.id === id)).map((id) => stock.find((i) => i.id === id)?.name ?? id)
+  const notInRec = (focus ?? []).filter((id) => !r.items.some((it) => it.id === id)).map((id) => itemNames[id] ?? id)
   const add = (it) => setRemoved((ids) => ids.filter((id) => id !== it.id))
 
   // 모든 품목을 승인한 추천 — 다시 들어와도 승인 버튼을 보여 주지 않는다 (같은 발주를 또 보내지 않게)

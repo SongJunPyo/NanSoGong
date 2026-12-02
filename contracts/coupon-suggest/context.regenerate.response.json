@@ -1,0 +1,114 @@
+{
+  "couponSettings": {
+    "configured": true,
+    "goal": "SLOW_HOURS",
+    "monthlyBudget": 100000,
+    "excludedMenuIds": [12],
+    "excludedHours": [
+      { "start": "12:00", "end": "13:00" }
+    ],
+    "readjustLimit": 2
+  },
+  "salesPeriod": { "from": "2026-11-03", "to": "2026-11-30", "receivedDays": 28 },
+  "menus": [
+    { "menuId": 10, "name": "카페라떼", "category": "커피", "price": 4500, "unitCost": 1350, "maxUnitDiscount": 1575, "recentSalesQty": 240 },
+    { "menuId": 11, "name": "휘낭시에", "category": "디저트", "price": 3500, "unitCost": 1200, "maxUnitDiscount": 1150, "recentSalesQty": 90 },
+    { "menuId": 12, "name": "아메리카노", "category": "커피", "price": 4000, "unitCost": 900, "maxUnitDiscount": 1550, "recentSalesQty": 610 },
+    { "menuId": 13, "name": "딸기라떼", "category": "커피", "price": 5500, "unitCost": null, "maxUnitDiscount": null, "recentSalesQty": null }
+  ],
+  "salesByHour": [
+    { "hour": 0, "orders": 0, "salesAmount": 0 },
+    { "hour": 1, "orders": 0, "salesAmount": 0 },
+    { "hour": 2, "orders": 0, "salesAmount": 0 },
+    { "hour": 3, "orders": 0, "salesAmount": 0 },
+    { "hour": 4, "orders": 0, "salesAmount": 0 },
+    { "hour": 5, "orders": 0, "salesAmount": 0 },
+    { "hour": 6, "orders": 0, "salesAmount": 0 },
+    { "hour": 7, "orders": 12, "salesAmount": 54000 },
+    { "hour": 8, "orders": 48, "salesAmount": 214000 },
+    { "hour": 9, "orders": 41, "salesAmount": 182500 },
+    { "hour": 10, "orders": 22, "salesAmount": 98500 },
+    { "hour": 11, "orders": 25, "salesAmount": 112000 },
+    { "hour": 12, "orders": 63, "salesAmount": 281000 },
+    { "hour": 13, "orders": 51, "salesAmount": 229500 },
+    { "hour": 14, "orders": 18, "salesAmount": 81000 },
+    { "hour": 15, "orders": 16, "salesAmount": 72500 },
+    { "hour": 16, "orders": 17, "salesAmount": 76000 },
+    { "hour": 17, "orders": 24, "salesAmount": 108500 },
+    { "hour": 18, "orders": 19, "salesAmount": 85500 },
+    { "hour": 19, "orders": 8, "salesAmount": 36000 },
+    { "hour": 20, "orders": 0, "salesAmount": 0 },
+    { "hour": 21, "orders": 0, "salesAmount": 0 },
+    { "hour": 22, "orders": 0, "salesAmount": 0 },
+    { "hour": 23, "orders": 0, "salesAmount": 0 }
+  ],
+  "salesByWeekday": [
+    { "dayOfWeek": "MON", "orders": 58, "salesAmount": 259000, "days": 4, "averageOrders": 14.50 },
+    { "dayOfWeek": "TUE", "orders": 55, "salesAmount": 246000, "days": 4, "averageOrders": 13.75 },
+    { "dayOfWeek": "WED", "orders": 52, "salesAmount": 233500, "days": 4, "averageOrders": 13.00 },
+    { "dayOfWeek": "THU", "orders": 54, "salesAmount": 242000, "days": 4, "averageOrders": 13.50 },
+    { "dayOfWeek": "FRI", "orders": 60, "salesAmount": 268500, "days": 4, "averageOrders": 15.00 },
+    { "dayOfWeek": "SAT", "orders": 45, "salesAmount": 201000, "days": 4, "averageOrders": 11.25 },
+    { "dayOfWeek": "SUN", "orders": 40, "salesAmount": 181000, "days": 4, "averageOrders": 10.00 }
+  ],
+  "activeCoupons": [
+    { "couponId": 7, "name": "주말 아침 아메리카노", "validFrom": "2026-12-05", "validTo": "2026-12-06", "menuIds": [12], "daysOfWeek": ["SAT", "SUN"], "timeRanges": [{ "start": "08:00", "end": "11:00" }] }
+  ],
+  "budget": { "month": "2026-12", "usedAmount": 30000, "remainingAmount": 70000 },
+  "precheck": { "ok": true, "issues": [] },
+  "baseSuggestion": {
+    "suggestionId": 41,
+    "version": 1,
+    "status": "PENDING",
+    "payload": {
+      "name": "평일 오후 라떼 500원 할인",
+      "goal": "SLOW_HOURS",
+      "menuIds": [
+        10
+      ],
+      "discountType": "AMOUNT",
+      "discountValue": "500",
+      "validFrom": "2026-12-07",
+      "validTo": "2026-12-13",
+      "timeRanges": [
+        {
+          "start": "14:00",
+          "end": "17:00"
+        }
+      ],
+      "daysOfWeek": [
+        "MON",
+        "TUE",
+        "WED",
+        "THU",
+        "FRI"
+      ],
+      "issueQty": 30,
+      "usageLimitQty": null,
+      "reason": "평일 오후 2시부터 5시까지 한가한 시간대에 가장 많이 팔리는 카페라떼로 방문을 늘립니다"
+    },
+    "evidence": {
+      "stage": null,
+      "issues": [],
+      "validation": {
+        "valid": true,
+        "issues": [],
+        "calculated": {
+          "menus": [
+            {
+              "menuId": 10,
+              "price": 4500,
+              "discountAmount": 500,
+              "couponPrice": 4000,
+              "unitCost": 1350,
+              "marginRate": 66.3
+            }
+          ],
+          "maxDiscountAmount": 15000,
+          "budgetRemainingAfter": 55000
+        }
+      },
+      "revisions": 0
+    }
+  }
+}

@@ -3,7 +3,11 @@ package com.nansogong.service;
 import com.nansogong.dto.InventoryItemCreateRequest;
 import com.nansogong.dto.InventoryItemResponse;
 import com.nansogong.dto.InventoryItemUpdateRequest;
+import com.nansogong.dto.InventoryPurchaseSettingRequest;
+import com.nansogong.dto.InventoryPurchaseSettingResponse;
+import com.nansogong.dto.PurchaseSupplierResponse;
 import com.nansogong.model.InventoryItem;
+import com.nansogong.model.InventoryPurchaseConfig;
 import com.nansogong.repository.InventoryItemRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -20,6 +24,7 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -28,6 +33,7 @@ import java.util.stream.Collectors;
  * 재고 품목 등록 · 수정 · 조회 · 사용 중지 (구현-3-1, UF-09).
  * 화면용 메서드는 맨 앞에서 StoreService.checkOwner 로 내 매장인지 확인한다 (남의 매장이면 403, docs/rules/db.md 매장 분리).
  * 구매 단가(packPrice)를 받으면 관리 단위 단가로 바꿔 단가 이력(메뉴 쪽 MenuCostService.recordManualCost)에 남기고 item.unit_cost 사본을 갱신한다 (#91).
+ * 품목 구매 설정(주 거래처 · 구매 설정, #189)의 거래처는 발주 쪽 계약(PurchaseSupplierService.getSuppliersByIds)으로만 확인한다.
  *
  * TODO(예외): 공용 BusinessException · GlobalExceptionHandler 가 생기면 ResponseStatusException 을
  *   InventoryItemNotFoundException · InventoryItemDuplicateNameException 같은 업무 예외로 바꾼다.
@@ -44,6 +50,13 @@ public class InventoryItemService {
      * 서버가 뜨지 않는다. 쓸 때 꺼낸다.
      */
     private final ObjectProvider<MenuCostService> menuCostService;
+    /** 주 거래처 확인 · 이름 (발주 쪽 계약). 발주 쪽은 이 서비스를 부르지만 거래처 서비스는 부르지 않아 순환하지 않는다 */
+    private final PurchaseSupplierService purchaseSupplierService;
+    /**
+     * 재고 운영 기준 다시 계산 (#118 보완). 기준 산정이 레시피(메뉴) 쪽을 부르고 레시피가 이 서비스를 불러서 쓸 때 꺼낸다.
+     * 새 품목 · 주 거래처가 바뀌면 커밋 뒤 그 매장 기준을 바로 다시 계산한다 (다음 날 04:30 까지 '산정 전'으로 두지 않게)
+     */
+    private final ObjectProvider<InventoryPolicyService> inventoryPolicyService;
 
     /** 관리 단위 단가 칸 DECIMAL(19,4) */
     private static final int UNIT_COST_SCALE = 4;
@@ -61,6 +74,7 @@ public class InventoryItemService {
                 request.purchaseUnit(), request.packSize());
         inventoryItemRepository.saveAndFlush(item);   // 응답에 생성 시각을 채우려고 바로 저장한다 (단가 이력에도 품목 번호가 필요)
         applyPackPrice(item, request.packPrice());
+        inventoryPolicyService.getObject().refreshAfterCommit(storeId);
         log.info("품목 등록 storeId={} itemId={}", storeId, item.getId());
         return InventoryItemResponse.from(item);
     }
@@ -112,6 +126,47 @@ public class InventoryItemService {
         log.info("품목 사용 중지 storeId={} itemId={}", storeId, itemId);
     }
 
+    /** 품목 구매 설정 (주 거래처 + 구매 설정). 없거나 다른 매장 품목이면 404 */
+    @Transactional(readOnly = true)
+    public InventoryPurchaseSettingResponse getPurchaseSetting(Long memberId, Long storeId, Long itemId) {
+        storeService.checkOwner(memberId, storeId);
+        InventoryItem item = find(storeId, itemId);
+        Long supplierId = item.getDefaultSupplierId();
+        PurchaseSupplierResponse supplier = supplierId == null ? null
+                : purchaseSupplierService.getSuppliersByIds(storeId, List.of(supplierId)).get(supplierId);
+        return InventoryPurchaseSettingResponse.of(item, supplier);
+    }
+
+    /**
+     * 품목 구매 설정 저장 (통째로, 비운 칸은 지운다). 주 거래처는 이 매장 거래처여야 한다 (아니면 400).
+     * 지정 상품(코드 · 주소 · 옵션)은 주 거래처가 있어야 한다 (없으면 400). 사용 중지 품목도 저장할 수 있다.
+     */
+    @Transactional
+    public InventoryPurchaseSettingResponse updatePurchaseSetting(Long memberId, Long storeId, Long itemId,
+                                                                  InventoryPurchaseSettingRequest request) {
+        storeService.checkOwner(memberId, storeId);
+        InventoryItem item = find(storeId, itemId);
+        Long supplierId = request.defaultSupplierId();
+        InventoryPurchaseConfig config = request.purchaseConfig() == null ? null : request.purchaseConfig().toModel();
+        PurchaseSupplierResponse supplier = null;
+        if (supplierId != null) {
+            supplier = purchaseSupplierService.getSuppliersByIds(storeId, List.of(supplierId)).get(supplierId);
+            if (supplier == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "이 매장의 거래처가 아닙니다: " + supplierId);
+            }
+        } else if (config != null && config.hasProduct()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "지정 상품을 넣으려면 주 거래처를 먼저 정해 주세요");
+        }
+        boolean supplierChanged = !java.util.Objects.equals(item.getDefaultSupplierId(), supplierId);
+        item.changePurchaseSetting(supplierId, config);
+        inventoryItemRepository.flush();
+        if (supplierChanged) {
+            inventoryPolicyService.getObject().refreshAfterCommit(storeId);
+        }
+        log.info("품목 구매 설정 storeId={} itemId={} supplierId={}", storeId, itemId, supplierId);
+        return InventoryPurchaseSettingResponse.of(item, supplier);
+    }
+
     // ─── 다른 도메인이 부르는 메서드 (docs/rules/domain.md 도메인 사이 메서드 계약) ───
     // 부르는 쪽이 이미 checkOwner 로 매장 권한을 확인했다고 보고, 여기서는 품목이 그 매장 것인지만 본다.
 
@@ -148,6 +203,21 @@ public class InventoryItemService {
         }
         return inventoryItemRepository.findByStoreIdAndIdIn(storeId, ids).stream()
                 .collect(Collectors.toMap(InventoryItem::getId, InventoryItemResponse::from));
+    }
+
+    /**
+     * 품목들의 주 거래처 번호 (발주 필요량이 부른다, #222). itemId → supplierId.
+     * 주 거래처가 없는 품목 · 없거나 다른 매장 품목은 빠진다 (예외 없음)
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, Long> defaultSupplierIdsOf(Long storeId, Collection<Long> itemIds) {
+        Set<Long> ids = distinctIds(itemIds);
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return inventoryItemRepository.findByStoreIdAndIdIn(storeId, ids).stream()
+                .filter(item -> item.getDefaultSupplierId() != null)
+                .collect(Collectors.toMap(InventoryItem::getId, InventoryItem::getDefaultSupplierId));
     }
 
     /** 구매 단가는 포장 규격이 있어야 관리 단위 단가로 바꿀 수 있다. 없으면 400 */

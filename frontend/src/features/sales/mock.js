@@ -80,22 +80,6 @@ export const salesSummary = {
   },
 }
 
-// 41-3 메뉴별 판매 — 기간별 인기 · 부진 메뉴 (화면 확인용 예시 값)
-export const menuSales = {
-  day: {
-    top: [['아이스 아메리카노', 31, '+4잔'], ['카페라떼', 18, '+2잔'], ['바닐라 라떼', 12, '+5잔']],
-    low: [['시즌 음료', 1, '−3잔'], ['치즈케이크', 2, '−2잔']],
-  },
-  week: {
-    top: [['아이스 아메리카노', 212, '+12잔'], ['카페라떼', 140, '+3잔'], ['바닐라 라떼', 96, '+10잔']],
-    low: [['시즌 음료', 12, '−8잔'], ['치즈케이크', 15, '−4잔']],
-  },
-  month: {
-    top: [['아이스 아메리카노', 846, '+41잔'], ['카페라떼', 571, '+18잔'], ['바닐라 라떼', 402, '+37잔']],
-    low: [['시즌 음료', 58, '−39잔'], ['치즈케이크', 61, '−12잔']],
-  },
-}
-
 // 매출 현황 전용 예시 계약. 기존 일별 매출과 월 요약의 합계를 보존한다.
 // 시간별 실측 자료가 없어 화면 검증용으로만 배분한다. API 전환 시 이 배분은 제거하고
 // 서버가 집계한 한국 영업일별·시간별 POS 매출/주문 건수로 대체해야 한다.
@@ -134,39 +118,3 @@ export const salesAnalytics = {
   days: dailyRecords,
   comparisonDays: comparisonAmounts.map((amount, index) => ({ date: `2026-10-${String(index + 1).padStart(2, '0')}`, amount })),
 }
-
-export const costForecast = {
-  period: '11월 월말 추정', revenue: 12840000, estimatedCost: 3338400, operatingCost: 5620000,
-  reviews: [
-    { id: 'labor-1115', title: '11.15 출금 · 김○○', source: '우리은행 · 계좌이체', reason: '인건비인지 확인해 주세요', amount: 850000 },
-    { id: 'utility-1110', title: '11.10 출금 · 관리비', source: '우리은행 · 자동이체', reason: '직접 입력한 공과금과 중복일 수 있어요', amount: 120000 },
-  ],
-}
-
-export const promotionPerformance = [
-  {
-    id: 'latte-set', name: '비 오는 오후, 라떼와 휘낭시에', status: 'active', approvedAt: '2026-11-19',
-    from: '2026-11-20', to: '2026-11-26', used: 12, limit: 30, issued: null, discount: 12000, sales: 84000,
-    updatedAt: '11.20 18:00', cancellationCount: 1,
-    before: { from: '2026-11-06', to: '2026-11-19', orders: 9, menuSales: 100 },
-    after: { from: '2026-11-20', to: '2026-11-20', orders: 14, menuSales: 124 },
-    expectedLift: 6,
-    history: [
-      { id: '2041', date: '11.20 14:32', status: '사용' },
-      { id: '2057', date: '11.20 15:10', status: '사용' },
-      { id: '2063', date: '11.20 16:05', status: '취소' },
-    ],
-  },
-  {
-    id: 'morning-coffee', name: '아침을 여는 아메리카노', status: 'ended', approvedAt: '2026-11-05',
-    from: '2026-11-06', to: '2026-11-12', used: 32, limit: 40, issued: 40, discount: 16000, sales: 128000,
-    updatedAt: '11.12 21:00', cancellationCount: 0,
-    before: { from: '2026-10-23', to: '2026-11-05', orders: 10, menuSales: 100 },
-    after: { from: '2026-11-06', to: '2026-11-12', orders: 13, menuSales: 118 },
-    expectedLift: 4,
-    history: [
-      { id: '1870', date: '11.12 08:32', status: '사용' },
-      { id: '1882', date: '11.12 09:10', status: '사용' },
-    ],
-  },
-]

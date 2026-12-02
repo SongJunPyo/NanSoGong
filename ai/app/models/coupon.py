@@ -17,7 +17,7 @@ from app.models.base import CamelModel
 from app.models.recipe import DraftName
 
 # Spring CouponGoal 과 같은 값
-CouponGoal = Literal["OFF_PEAK_SALES", "REVISIT", "NEW_CUSTOMER"]
+CouponGoal = Literal["SLOW_HOURS", "SLOW_DAYS", "SLOW_MENUS"]   # 쿠폰 조건 칸 기준 (#258)
 
 # 쿠폰을 쓸 수 있는 요일 (#175 리뷰)
 DayOfWeek = Literal["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
@@ -35,6 +35,10 @@ class TimeRange(CamelModel):
         if self.start >= self.end:              # "HH:mm" 은 글자 비교가 곧 시각 비교다
             raise ValueError("시간대는 시작이 끝보다 빨라야 합니다 (자정을 넘으면 두 구간으로 나눈다)")
         return self
+
+
+class CouponJobInput(CamelModel):
+    """쿠폰 제안(COUPON_SUGGEST) 작업 입력. 지금은 빈 객체 (계약 README). 재생성 입력은 구현-2-7 에서 더한다."""
 
 
 # ---------- Spring → Python: 쿠폰 조건을 만들 때 참고할 매장 정보 ----------
@@ -87,6 +91,8 @@ class WeekdaySales(CamelModel):
     day_of_week: DayOfWeek
     orders: int
     sales_amount: Decimal
+    days: int | None = Field(default=None, gt=0)  # 옛 체크포인트에는 없음. 모르는 값은 0으로 채우지 않는다
+    average_orders: Decimal | None = Field(default=None, ge=0)  # Spring 계산. 없으면 요일별 비교 근거로 쓰지 않는다
 
 
 class CouponBudget(CamelModel):
@@ -113,7 +119,7 @@ class CouponContext(CamelModel):
     sales_period: SalesPeriod | None = None
     menus: list[CouponMenu]
     sales_by_hour: list[HourSales] | None = None        # 0 ~ 23시 24줄. 판매를 받지 못했으면 None
-    sales_by_weekday: list[WeekdaySales] | None = None  # 첫 버전은 항상 None (요일별 집계 없음)
+    sales_by_weekday: list[WeekdaySales] | None = None  # 요일별 (월 → 일, 받은 날이 없는 요일은 빠짐). 판매를 받지 못했으면 None
     active_coupons: list[ActiveCoupon] = []
     budget: CouponBudget
     precheck: CouponPrecheck
@@ -130,13 +136,13 @@ class CouponCondition(CamelModel):
     name: DraftName = Field(description="쿠폰 이름 (100자 이내)")
     goal: CouponGoal = Field(description="이 쿠폰의 목적. 운영 설정의 목표와 같은 값")
     menu_ids: list[Annotated[int, Field(gt=0)]] = Field(
-        min_length=1, description="적용 메뉴의 menuId 목록. 메뉴 목록에 있는 번호만 쓰고 같은 번호를 두 번 쓰지 않는다"
+        min_length=1, max_length=50, description="적용 메뉴의 menuId 목록. 메뉴 목록에 있는 번호만 쓰고 같은 번호를 두 번 쓰지 않는다"
     )
     discount_type: Literal["AMOUNT", "RATE"] = Field(description="AMOUNT 는 정액(원), RATE 는 정률(%)")
     discount_value: Decimal = Field(gt=0, description="AMOUNT 면 메뉴 1개당 할인액(원), RATE 면 할인율(1 ~ 99)")
     valid_from: date = Field(description="운영 시작일 YYYY-MM-DD")
     valid_to: date = Field(description="운영 종료일 YYYY-MM-DD (이 날까지 포함)")
-    time_ranges: list[TimeRange] = Field(default=[], description="쓸 수 있는 시간대. 하루 종일이면 빈 목록")
+    time_ranges: list[TimeRange] = Field(default=[], max_length=5, description="쓸 수 있는 시간대. 하루 종일이면 빈 목록")
     days_of_week: list[DayOfWeek] = Field(default=[], description="쓸 수 있는 요일 (MON ~ SUN). 매일이면 빈 목록")
     issue_qty: int = Field(ge=1, description="발행 수량")
     usage_limit_qty: int | None = Field(

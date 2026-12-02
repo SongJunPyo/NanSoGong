@@ -37,7 +37,7 @@ GRAPH_VERSION = "coupon-suggest/1"
 MAX_REVISIONS = 2                               # 수정 한도의 코드 최대값 (#145 "#41 과 맞춘 내용" 2)
 HELD_TITLE = "쿠폰 제안 보류"                    # 사전 점검에서 막혀 쿠폰 이름이 없을 때의 제목
 KST = timezone(timedelta(hours=9))              # 기준 날짜용. 한국은 서머타임이 없어 고정 +9 로 충분하다
-GOAL_LABELS = {"OFF_PEAK_SALES": "한가한 시간대 매출", "REVISIT": "재방문", "NEW_CUSTOMER": "신규 고객"}
+GOAL_LABELS = {"SLOW_HOURS": "한가한 시간대 매출", "SLOW_DAYS": "한가한 요일 매출", "SLOW_MENUS": "덜 팔리는 메뉴 판매"}   # #258
 NO_DATA = "(자료 없음)"
 # 조건을 바꿔도 풀리지 않는 검증 실패 (#187 리뷰). BUDGET_UNKNOWN 은 시작 달을 옮기면 풀릴 수 있어 넣지 않는다
 UNFIXABLE_CODES = frozenset({"NO_COUPON_SETTINGS"})
@@ -132,7 +132,12 @@ def build_prompt(
         for m in context.menus
     ) or "(없음)"
     by_hour = "\n".join(f"{r.hour}시 | {r.orders} | {_won(r.sales_amount)}" for r in context.sales_by_hour or []) or NO_DATA
-    by_weekday = "\n".join(f"{r.day_of_week} | {r.orders} | {_won(r.sales_amount)}" for r in context.sales_by_weekday or []) or NO_DATA
+    by_weekday = "\n".join(
+        f"{r.day_of_week} | {r.orders} | {_won(r.sales_amount)} | "
+        f"{r.days if r.days is not None else '모름'} | "
+        f"{format(r.average_orders, '.2f') if r.average_orders is not None else '모름'}"
+        for r in context.sales_by_weekday or []
+    ) or NO_DATA
     coupons = "\n".join(
         f"{c.name} | {c.valid_from} ~ {c.valid_to} | "
         f"{_coupon_menus(c.menu_ids, names)} | "

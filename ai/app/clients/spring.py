@@ -9,6 +9,7 @@ from typing import Protocol
 
 from app.models.coupon import CouponCondition, CouponContext, CouponValidation
 from app.models.job import JobReport
+from app.models.menu_improve import MenuImproveContext
 from app.models.new_menu import MenuSuggestContext, TrendResult
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
 from app.models.suggestion import SavedSuggestion, SuggestionSave
@@ -32,6 +33,10 @@ class SpringClient(Protocol):
 
     def get_trends(self, job_id: int, keywords: list[str]) -> TrendResult:
         """POST /internal/ai-jobs/{jobId}/trends (신메뉴 추천). 조회하지 못해도 200 · available=false 로 온다"""
+        ...
+
+    def get_menu_improve_context(self, job_id: int) -> MenuImproveContext:
+        """GET /internal/ai-jobs/{jobId}/menu-improve-context (메뉴 개선 추천). 원가를 계산할 수 없게 됐으면 409"""
         ...
 
     def validate_recipe(self, job_id: int, draft: RecipeDraft) -> RecipeValidation:

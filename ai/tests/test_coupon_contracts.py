@@ -27,6 +27,8 @@ from app.models.coupon import (
     TimeRange,
     WeekdaySales,
 )
+from app.models.suggestion import SuggestionSave
+from tests.coupon_fakes import BLOCKED_CONTEXT, CONDITION, VALID, FakeSpring, FakeWriter, run
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "coupon-suggest"
 
@@ -54,7 +56,8 @@ def test_context_example_has_same_fields_as_python_models():
     for key, model in [
         ("menus", CouponMenu),
         ("activeCoupons", ActiveCoupon),
-        ("salesByHour", HourSales),                                     # salesByWeekday 는 첫 버전 예시가 null 이라 빠진다
+        ("salesByHour", HourSales),
+        ("salesByWeekday", WeekdaySales),
     ]:
         assert example[key] and all(set(row) == json_names(model) for row in example[key])
     hours = example["couponSettings"]["excludedHours"]
@@ -80,21 +83,25 @@ def test_max_unit_discount_is_half_of_unit_profit_rounded_down():
             assert menu.max_unit_discount == ((menu.price - menu.unit_cost) / 2).to_integral_value(rounding="ROUND_FLOOR")
 
 
-def test_sales_by_hour_has_24_rows_and_weekday_is_not_provided_yet():
+def test_sales_by_hour_has_24_rows_and_weekday_rows_mon_to_sun():
     context = CouponContext.model_validate(load("context.response.json"))
 
     assert [row.hour for row in context.sales_by_hour] == list(range(24))
-    assert context.sales_by_weekday is None                             # 첫 버전은 요일별 집계가 없다 (= 자료 없음)
+    assert [row.day_of_week for row in context.sales_by_weekday] == ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]   # #258
+    assert sum(r.orders for r in context.sales_by_weekday) == sum(r.orders for r in context.sales_by_hour)   # 같은 기간 · 같은 주문
     assert context.sales_period.received_days == 28
 
 
-def test_weekday_row_shape_matches_readme():
-    # 예시가 null 이라 칸 이름을 README 모양({ dayOfWeek, orders, salesAmount })으로 확인한다.
-    # Spring 이 요일별 집계를 채우면 context.response.json 에 실제 줄을 넣고 위 칸 이름 비교에 더한다
-    row = {"dayOfWeek": "MON", "orders": 0, "salesAmount": 0}
+def test_old_weekday_checkpoint_has_unknown_sample_size_and_average():
+    row = WeekdaySales.model_validate({"dayOfWeek": "MON", "orders": 0, "salesAmount": 0})
 
-    assert set(row) == json_names(WeekdaySales)
-    assert WeekdaySales.model_validate(row).model_dump(mode="json")["dayOfWeek"] == "MON"
+    assert row.days is None and row.average_orders is None
+
+
+@pytest.mark.parametrize("days", [0, -1])
+def test_weekday_sample_size_must_be_positive(days):
+    with pytest.raises(ValidationError):
+        WeekdaySales.model_validate({"dayOfWeek": "MON", "orders": 0, "salesAmount": 0, "days": days})
 
 
 def test_context_without_sales_breakdown_still_reads_as_unknown():
@@ -134,6 +141,8 @@ def test_validate_request_is_exactly_what_python_sends():
         {"discountValue": "499.5"},             # 정액은 원 단위
         {"validFrom": "2026-12-13", "validTo": "2026-12-07"},
         {"timeRanges": [{"start": "22:00", "end": "02:00"}]},   # 자정을 넘는 구간
+        {"menuIds": list(range(1, 52))},        # Spring @Size(max = 50)
+        {"timeRanges": [{"start": f"{h:02d}:00", "end": f"{h:02d}:30"} for h in range(9, 15)]},   # 6개, Spring @Size(max = 5)
     ],
 )
 def test_condition_rejects_values_spring_would_reject(change):
@@ -166,6 +175,30 @@ def test_invalid_response_without_calculation_still_gives_issues():
     example = {**load("validate.invalid.response.json"), "calculated": None}
 
     assert CouponValidation.model_validate(example).issues
+
+
+@pytest.mark.parametrize("name", ["suggestion.pending.request.json", "suggestion.precheck.request.json"])
+def test_suggestion_save_example_is_exactly_what_python_sends(name):
+    example = load(name)
+
+    assert SuggestionSave.model_validate(example).model_dump(mode="json") == example
+
+
+def test_graph_sends_the_same_fields_as_save_examples():
+    # 예시만 맞고 그래프가 다른 모양을 보내면 안 되므로, 가짜 Spring 으로 그래프를 돌려 실제 저장 요청을 비교한다
+    pending, held = FakeSpring([VALID]), FakeSpring([], context=BLOCKED_CONTEXT)
+    run(pending, FakeWriter([CONDITION]))
+    run(held, FakeWriter([]))
+
+    for spring, name in [(pending, "suggestion.pending.request.json"), (held, "suggestion.precheck.request.json")]:
+        sent, example = spring.saved[0].model_dump(mode="json"), load(name)
+        assert set(sent) == set(example)
+        assert set(sent["evidence"]) == set(example["evidence"])
+        assert set(sent["evidence"]["validation"] or {}) == set(example["evidence"]["validation"] or {})   # 보류는 둘 다 null
+        assert set(sent["generationContext"]) == set(example["generationContext"])
+        assert set(sent["payload"]) == set(example["payload"])         # 사전 점검 보류는 둘 다 {}
+        assert (sent["status"], sent["evidence"]["stage"]) == (example["status"], example["evidence"]["stage"])
+    assert held.saved[0].title == load("suggestion.precheck.request.json")["title"]
 
 
 def test_valid_response_numbers_are_decimal():
