@@ -4,10 +4,17 @@ import pytest
 
 from app.clients.spring import SpringRejected
 from app.graphs.coupon import ConditionGenerationError
-from app.jobs.handlers import CouponSuggestHandler, JobStart, NewMenuSuggestHandler, RecipeDraftHandler
+from app.graphs.menu_improve import ImproveGenerationError
+from app.jobs.handlers import (
+    CouponSuggestHandler,
+    JobStart,
+    MenuImproveSuggestHandler,
+    NewMenuSuggestHandler,
+    RecipeDraftHandler,
+)
 from app.jobs.worker import LEASE, MAX_ATTEMPTS, Worker
 from app.models.job import JobAccept, JobErrorCode, JobStatus, JobType, ReportStatus
-from tests import coupon_fakes
+from tests import coupon_fakes, menu_improve_fakes
 from tests.conftest import expire_lease
 from tests.fakes import BAD_DRAFT, CONTEXT, GOOD_DRAFT, INVALID, NEW_MENU_DRAFT, VALID, FakeSpring, FakeWriter
 from tests.test_new_menu_graph import ENOUGH_CONTEXT
@@ -151,6 +158,58 @@ def test_coupon_generation_failure_ends_job_as_failed_without_saving(registry, c
     assert job.attempts == 1 and spring.saved == []              # 재시도하지 않고 바로 실패
     last = spring.reports[-1][1]
     assert (last.status, last.error_code) == (ReportStatus.FAILED, "GENERATION_FAILED")
+
+
+def run_menu_improve_job(registry, checkpointer, spring, writer):
+    """메뉴 개선 추천 작업을 접수(입력은 menuId) → 워커 한 번 실행."""
+    registry.accept(
+        JobAccept(job_id=1, job_type=JobType.MENU_IMPROVE_SUGGEST, workflow_key="menu-improve:menu:10", input={"menuId": 10})
+    )
+    handlers = {JobType.MENU_IMPROVE_SUGGEST: MenuImproveSuggestHandler(spring, writer)}
+    Worker(registry, handlers, spring, checkpointer, "worker-a").run_once()
+    return registry.get(1)
+
+
+def test_menu_improve_job_saves_suggestion_and_reports_each_step(registry, checkpointer):
+    spring = menu_improve_fakes.FakeSpring()
+
+    job = run_menu_improve_job(registry, checkpointer, spring, menu_improve_fakes.FakeWriter([menu_improve_fakes.DRAFT]))
+
+    assert job.status == JobStatus.SUCCEEDED
+    saved = spring.saved[0]
+    assert (saved.workflow_key, saved.payload["menuId"]) == ("menu-improve:menu:10", 10)   # 작업 입력의 menuId
+    assert sent(spring) == [
+        (1, "LOAD_CONTEXT", ReportStatus.RUNNING),
+        (2, "GENERATE", ReportStatus.RUNNING),
+        (3, "CHECK_NAME", ReportStatus.RUNNING),
+        (4, "SAVE", ReportStatus.RUNNING),
+        (5, "SAVE", ReportStatus.SUCCEEDED),
+    ]
+    assert spring.reports[-1][1].suggestion_id == 500
+
+
+def test_menu_improve_generation_failure_ends_job_as_failed_without_saving(registry, checkpointer):
+    spring = menu_improve_fakes.FakeSpring()
+    writer = menu_improve_fakes.FakeWriter([ImproveGenerationError("깨진 JSON")])
+
+    job = run_menu_improve_job(registry, checkpointer, spring, writer)
+
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.GENERATION_FAILED
+    assert job.attempts == 1 and spring.saved == []                  # 재시도(LLM 재호출) 없이 끝난다
+    last = spring.reports[-1][1]
+    assert (last.step, last.status, last.error_code) == ("GENERATE", ReportStatus.FAILED, "GENERATION_FAILED")
+
+
+def test_menu_improve_context_409_ends_job_as_spring_rejected(registry, checkpointer):
+    # 작업을 시작한 뒤 원가를 계산할 수 없게 됨 (레시피 · 단가가 지워짐). 화면에 실패 안내를 띄우지 않는다 (#137)
+    spring = menu_improve_fakes.FakeSpring(SpringRejected("GET .../menu-improve-context → 409"))
+    writer = menu_improve_fakes.FakeWriter([])
+
+    job = run_menu_improve_job(registry, checkpointer, spring, writer)
+
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.SPRING_REJECTED
+    assert job.attempts == 1 and writer.rejected_names == []          # LLM 을 부르지 않는다
+    assert spring.saved == []
 
 
 def test_nothing_to_do_returns_false(registry, checkpointer):

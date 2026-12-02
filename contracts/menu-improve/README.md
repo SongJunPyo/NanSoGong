@@ -1,6 +1,6 @@
 # 메뉴 개선 추천 내부 API 계약 예시 (#185 · 결정 #122)
 
-Python AI 워커 ↔ Spring 이 메뉴 개선 추천(`MENU_IMPROVE_SUGGEST`)에서 주고받는 JSON 예시입니다. Java(`MenuImproveContractTest`)가 이 파일로 모양을 검증합니다. Python 계약 테스트도 같은 파일을 읽게 붙여 주세요.
+Python AI 워커 ↔ Spring 이 메뉴 개선 추천(`MENU_IMPROVE_SUGGEST`)에서 주고받는 JSON 예시입니다. Java(`MenuImproveContractTest`) · Python(`test_menu_improve_contracts.py`) 계약 테스트가 이 파일로 모양을 검증합니다.
 칸 이름 · 모양을 바꿀 때는 이 파일을 먼저 고치고, 양쪽 테스트가 모두 통과해야 합니다. 키 · 숫자 · `null` 규칙은 [레시피 초안 계약](../recipe-draft/README.md)과 같습니다.
 
 | 파일 | API | Java 타입 |
@@ -48,6 +48,7 @@ Python AI 워커 ↔ Spring 이 메뉴 개선 추천(`MENU_IMPROVE_SUGGEST`)에�
 ## 제안 저장 `suggestion.request.json`
 
 `suggestionType: MENU`, `workflowKey: menu-improve:menu:{menuId}`, 제목 `메뉴 개선 추천: <지금 메뉴 이름>`.
+`summary` 는 AI 가 쓰지 않는다. Python 이 후보 이유(`target.reasons`)로 만든 한 줄이고, 이유가 없으면 `null` 이다.
 
 **`payload`** (AI 가 만든 것)
 
