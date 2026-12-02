@@ -33,6 +33,8 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -236,6 +238,7 @@ public class InventoryStockService {
      */
     private List<InventoryStockSummaryResponse> summariesOf(Long storeId, List<InventoryItem> items) {
         Instant asOf = Instant.now();
+        ZonedDateTime now = asOf.atZone(ZoneId.of("Asia/Seoul"));   // 소진 예상일을 셀 지금 (#118)
         Map<Long, BigDecimal> incomingByItem = purchaseOrderService.incomingQtyOf(storeId, items.stream().map(InventoryItem::getId).toList());
         Map<Long, InventoryStockCount> baseByItem = inventoryStockCountRepository.findLatestBasesByStoreId(storeId, asOf).stream()
                 .collect(Collectors.toMap(InventoryStockCount::getItemId, Function.identity()));
@@ -245,9 +248,13 @@ public class InventoryStockService {
                 .collect(Collectors.toMap(ItemLastChange::getItemId, ItemLastChange::getLastAt));
 
         return items.stream()
-                .map(item -> InventoryStockSummaryResponse.of(item, baseByItem.get(item.getId()),
-                        changeByItem.getOrDefault(item.getId(), BigDecimal.ZERO),
-                        incomingByItem.getOrDefault(item.getId(), BigDecimal.ZERO), lastChangeByItem.get(item.getId())))
+                .map(item -> {
+                    InventoryStockCount base = baseByItem.get(item.getId());
+                    BigDecimal estimated = InventoryStockSummaryResponse.estimatedQty(base, changeByItem.getOrDefault(item.getId(), BigDecimal.ZERO));
+                    return InventoryStockSummaryResponse.of(item, base, estimated,
+                            incomingByItem.getOrDefault(item.getId(), BigDecimal.ZERO), lastChangeByItem.get(item.getId()),
+                            InventoryPolicyCalculator.depletionDate(estimated, item.getPolicyBasis(), now));
+                })
                 .toList();
     }
 

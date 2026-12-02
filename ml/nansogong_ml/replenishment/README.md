@@ -76,6 +76,7 @@ bash ml/run.sh simulate      # 5. 테스트 90일 발주 시뮬레이션
 - **발주 검토 기준 `reorder_point` = D(L + E) + SS(L + E)**, E = `REORDER_EXTRA_DAYS` (매일 점검 = 1). 다음 점검 · 도착까지 버틸 양이다
 - **목표 확보 수량 `target_qty` = D(L + R) + SS(L + R)**
 - 실제 계산 · 저장은 Spring 이 한다: [`InventoryPolicyCalculator`](../../../backend/src/main/java/com/nansogong/service/InventoryPolicyCalculator.java). **`policy_basis` 키는 그 클래스가 기준이다** (여유 재고는 검토 기준 · 목표 기준을 따로 남기고, 계산하지 못하면 `reason` 을 남긴다)
+- 매일 계산 · 저장: [`InventoryPolicyService`](../../../backend/src/main/java/com/nansogong/service/InventoryPolicyService.java) (예측 · 레시피 · 배송 기간을 모아 품목마다 계산, 예측 버전 · 기준 시각을 근거에 더함) · [`InventoryPolicyJob`](../../../backend/src/main/java/com/nansogong/service/InventoryPolicyJob.java) (매일 04:30 KST + 서버 시작 때). 규칙은 [domain.md 재고 계산](../../../docs/rules/domain.md#재고-계산) 17
   - 입고 예정(`incoming` · `incomingWithinLead`)은 넣지 않는다. 발주 쪽 필요량 계산(4장)에서 쓴다
   - 이 폴더 `policy.py` 가 출력하는 근거 JSON 은 실험용 예시다
 

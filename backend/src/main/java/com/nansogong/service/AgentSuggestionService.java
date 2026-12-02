@@ -53,6 +53,9 @@ public class AgentSuggestionService {
     private static final EnumSet<SuggestionStatus> UNDECIDED =
             EnumSet.of(SuggestionStatus.PENDING, SuggestionStatus.ON_HOLD, SuggestionStatus.NEEDS_FIX);
 
+    /** 재생성을 요청할 수 있는 상태 (#195). 사장님 보류는 결정이 아니라서 직접 수정(#194)과 같이 넣는다 */
+    private static final EnumSet<SuggestionStatus> REGENERABLE = UNDECIDED;
+
     private final AgentJobRepository agentJobRepository;
     private final SuggestionRepository suggestionRepository;
     private final StoreService storeService;
@@ -183,6 +186,16 @@ public class AgentSuggestionService {
         String workflowKey = job.getWorkflowKey();
         suggestionRepository.lockWorkflow(storeId, workflowKey);   // 다른 작업이 같은 업무 키로 동시에 저장하면 버전이 겹친다
         Optional<Suggestion> latest = suggestionRepository.findFirstByStoreIdAndWorkflowKeyOrderByVersionDesc(storeId, workflowKey);
+        // 재생성 작업(#195)이면 부모는 기준 제안, 아니면 최신 버전. 재생성 정보는 Python 요청이 아니라 작업 행(request_params)에서 읽는다
+        AgentJobService.Regeneration regeneration = AgentJobService.regenerationOf(job);
+        Long parentId = latest.map(Suggestion::getId).orElse(null);
+        if (regeneration != null) {
+            parentId = suggestionRepository.findById(regeneration.baseSuggestionId())
+                    .filter(base -> base.getStoreId().equals(storeId) && base.getWorkflowKey().equals(workflowKey)
+                            && base.getSuggestionType() == expected)
+                    .map(Suggestion::getId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "재생성 기준 제안이 이 작업의 업무와 다릅니다"));
+        }
         suggestionRepository.findByStoreIdAndWorkflowKeyAndStatusIn(storeId, workflowKey,
                         EnumSet.of(SuggestionStatus.PENDING, SuggestionStatus.ON_HOLD, SuggestionStatus.NEEDS_FIX))
                 .forEach(Suggestion::supersedeIfUndecided);
@@ -190,10 +203,13 @@ public class AgentSuggestionService {
         Suggestion suggestion = suggestionRepository.save(Suggestion.createByAi(
                 storeId, workflowKey,
                 latest.map(s -> s.getVersion() + 1).orElse(1),
-                latest.map(Suggestion::getId).orElse(null),
+                parentId,
                 expected, DEFAULT_PRIORITY, request.title(), request.summary(),
                 request.payload(), request.evidence(), request.generationContext(),
                 LocalDate.now(KST), request.langsmithTraceId()));
+        if (regeneration != null) {
+            suggestion.markRegenerated(regeneration.request());
+        }
         if (status == SuggestionStatus.NEEDS_FIX) {
             suggestion.markNeedsFix();
         }
@@ -265,6 +281,36 @@ public class AgentSuggestionService {
         return AgentSuggestionResponse.from(saved);
     }
 
+    /**
+     * 재생성(#195)할 수 있는 제안인지 본다. 매장 권한은 부르는 쪽이 확인한다. 통과하면 그 제안의 업무 키를 돌려준다.
+     * - 없거나 다른 매장 · 다른 유형이면 404
+     * - 그 업무의 최신 버전이 아니면 409 (옛 버전으로 다시 만들지 않는다)
+     * - 검토 대기 · 보완 필요 · 보류만 (승인 · 반려 · 대체 · 만료는 409)
+     * 잠그지 않는다: 작업이 도는 사이 결정되거나 고쳐지면 저장(saveFromJob)이 결정 전 버전을 대체한다
+     */
+    @Transactional(readOnly = true)
+    public String checkRegenerable(Long storeId, Long suggestionId, SuggestionType type) {
+        Suggestion s = suggestionRepository.findById(suggestionId)
+                .filter(found -> found.getStoreId().equals(storeId) && found.getSuggestionType() == type)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "제안을 찾을 수 없어요"));
+        Suggestion latest = suggestionRepository.findFirstByStoreIdAndWorkflowKeyOrderByVersionDesc(storeId, s.getWorkflowKey()).orElseThrow();
+        if (!latest.getId().equals(s.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "더 새로운 버전이 있어요. 최신 추천안으로 다시 요청해 주세요");
+        }
+        if (!REGENERABLE.contains(s.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "검토 대기 · 보완 필요 · 보류인 추천안만 다시 추천받을 수 있어요: " + s.getStatus());
+        }
+        return s.getWorkflowKey();
+    }
+
+    /** 같은 매장 · 업무 키 · 유형의 제안 한 버전 (재생성 맥락의 기준 제안, #195). 없거나 다르면 빈 값. 매장 권한은 부르는 쪽이 확인한다 */
+    @Transactional(readOnly = true)
+    public Optional<AgentSuggestionResponse> findInWorkflow(Long storeId, Long suggestionId, String workflowKey, SuggestionType type) {
+        return suggestionRepository.findById(suggestionId)
+                .filter(s -> s.getStoreId().equals(storeId) && s.getWorkflowKey().equals(workflowKey) && s.getSuggestionType() == type)
+                .map(AgentSuggestionResponse::from);
+    }
+
     /** 이 유형에서 가장 최근에 결정된(승인 · 반려) 제안 번호. 없으면 빈 값 (쿠폰 제안 업무 키, #151). 매장 권한은 부르는 쪽이 확인한다 */
     @Transactional(readOnly = true)
     public Optional<Long> latestDecidedId(Long storeId, SuggestionType type) {
@@ -276,8 +322,9 @@ public class AgentSuggestionService {
     /**
      * 재고 부족 알림 저장 (#142). AI 작업 없이 서버 규칙(InventoryStockAlertJob: 10분마다 · 서버 시작 때)이 부른다. 트랜잭션은 부르는 쪽에 묶인다.
      * - 업무 키 STOCK_ALERT:{itemId}. 버전 · 잠금 · 결정 전 이전 버전 대체(SUPERSEDED)는 saveFromJob 과 같다
-     * - 결정 전 최신 알림과 긴급도가 같으면 새 버전을 만들지 않고 그 알림을 둔다 (매일 · 매시간 같은 알림이 쌓이지 않게).
-     *   추정 재고 숫자만 바뀐 것은 새 버전 사유가 아니다. 최신 재고는 재고 현황이 보여 준다
+     * - 결정 전 최신 알림과 긴급도가 같고 소진 예상일(payload.expectedDepletionDate)이 당겨지지 않았으면 새 버전을 만들지 않고 그 알림을 둔다
+     *   (매일 · 10분마다 같은 알림이 쌓이지 않게). 추정 재고 숫자만 바뀐 것 · 소진일이 미뤄진 것은 새 버전 사유가 아니다.
+     *   소진 예상일이 앞당겨졌거나 처음 생기면 새 버전이다 (#118). 최신 재고는 재고 현황이 보여 준다
      * - 최신이 만료(EXPIRED) · 결정된 버전이면 새 부족으로 보고 새 버전을 만든다.
      *   확인(ACKNOWLEDGED) 처리가 생기면 "확인한 알림은 풀리기 전까지 다시 만들지 않는다" 규칙을 그때 정한다
      *
@@ -289,7 +336,8 @@ public class AgentSuggestionService {
         String workflowKey = STOCK_ALERT_KEY_PREFIX + itemId;
         suggestionRepository.lockWorkflow(storeId, workflowKey);
         Optional<Suggestion> latest = suggestionRepository.findFirstByStoreIdAndWorkflowKeyOrderByVersionDesc(storeId, workflowKey);
-        if (latest.isPresent() && UNDECIDED.contains(latest.get().getStatus()) && latest.get().getUrgency() == urgency) {
+        if (latest.isPresent() && UNDECIDED.contains(latest.get().getStatus()) && latest.get().getUrgency() == urgency
+                && !depletionMovedEarlier(latest.get().getPayload(), payload)) {
             return latest.get().getId();
         }
         suggestionRepository.findByStoreIdAndWorkflowKeyAndStatusIn(storeId, workflowKey, UNDECIDED)
@@ -300,6 +348,16 @@ public class AgentSuggestionService {
                 latest.map(Suggestion::getId).orElse(null),
                 SuggestionType.STOCK_ALERT, urgency, DEFAULT_PRIORITY, title, summary, payload, evidence,
                 LocalDate.now(KST))).getId();
+    }
+
+    /** 재고 부족 알림의 소진 예상일(YYYY-MM-DD 글자)이 이전 버전보다 앞당겨졌거나 새로 생겼나 */
+    private static boolean depletionMovedEarlier(Map<String, Object> before, Map<String, Object> after) {
+        Object next = after == null ? null : after.get("expectedDepletionDate");
+        if (next == null) {
+            return false;
+        }
+        Object previous = before == null ? null : before.get("expectedDepletionDate");
+        return previous == null || next.toString().compareTo(previous.toString()) < 0;
     }
 
     /**

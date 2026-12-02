@@ -1,0 +1,362 @@
+package com.nansogong;
+
+import com.jayway.jsonpath.JsonPath;
+import com.nansogong.dto.InventoryItemCreateRequest;
+import com.nansogong.dto.InventoryPurchaseSettingRequest;
+import com.nansogong.dto.InventoryStockCountRequest;
+import com.nansogong.dto.PurchaseSupplierUpdateRequest;
+import com.nansogong.model.InventoryItem;
+import com.nansogong.model.ItemType;
+import com.nansogong.model.ItemUnit;
+import com.nansogong.model.Member;
+import com.nansogong.model.Menu;
+import com.nansogong.model.MenuSource;
+import com.nansogong.model.PurchaseOrderChannel;
+import com.nansogong.model.PurchaseSupplier;
+import com.nansogong.model.RecipeAppliesTo;
+import com.nansogong.model.Store;
+import com.nansogong.model.Suggestion;
+import com.nansogong.model.SuggestionUrgency;
+import com.nansogong.repository.InventoryItemRepository;
+import com.nansogong.repository.MemberRepository;
+import com.nansogong.repository.MenuRepository;
+import com.nansogong.repository.PurchaseSupplierRepository;
+import com.nansogong.repository.StoreRepository;
+import com.nansogong.repository.SuggestionRepository;
+import com.nansogong.service.InventoryItemService;
+import com.nansogong.service.InventoryPolicyService;
+import com.nansogong.service.PurchaseSupplierService;
+import com.nansogong.service.InventoryStockAlertService;
+import com.nansogong.service.InventoryStockService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+
+import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * 재고 운영 기준 매일 산정 흐름 (#118 2단계): 레시피 · 예측 · 배송 기간 → 산정 → 재고 현황 상태 · 소진 예상일 · 근거 → 부족 알림.
+ * 실제 DB(Testcontainers)에서 산정 작업이 하는 그대로(매장 단위 커밋) InventoryPolicyService.refresh 를 부른다.
+ *
+ * 라떼 1잔 = 우유 200ml · 생크림 50ml, 예측 하루 40잔 (상한 50잔), 14일 치. ○○유통 배송 2일.
+ *   우유  하루 8,000ml → 발주 검토 기준 3일 치 24,000 + √3 × 2,000 = 27,464.102 / 목표 9일 치 72,000 + 3 × 2,000 = 78,000
+ *         추정 16,000 → 부족. 오늘 남은 몫(남은 시간 비율 × 8,000) → 내일 8,000 → 모레 0 이하 (오늘 + 2일)
+ *         → 지금 주문해도 배송 2일 안에 떨어지므로 알림은 긴급
+ *   생크림 하루 2,000ml → 발주 검토 기준 6,000 + √3 × 500 = 6,866.025. 추정 50,000 → 여유
+ * 기준을 정하지 못하는 품목: 원두(주 거래처 없음) · 컵(쓰는 메뉴 없음) · 시럽(배송 기간 모름) · 케이크(예측 없는 메뉴만 씀)
+ */
+@SpringBootTest
+@Import(TestcontainersConfig.class)
+class InventoryPolicyFlowTest {
+
+    static final ZoneId KST = ZoneId.of("Asia/Seoul");
+    static final String VERSION = "demo-seasonal-v1";   // app.forecast.model-version (application.yml)
+
+    @Autowired WebApplicationContext context;
+    @Autowired InventoryPolicyService inventoryPolicyService;
+    @Autowired InventoryStockService inventoryStockService;
+    @Autowired InventoryStockAlertService inventoryStockAlertService;
+    @Autowired InventoryItemService inventoryItemService;
+    @Autowired PurchaseSupplierService purchaseSupplierService;
+    @Autowired InventoryItemRepository inventoryItemRepository;
+    @Autowired PurchaseSupplierRepository purchaseSupplierRepository;
+    @Autowired MemberRepository memberRepository;
+    @Autowired StoreRepository storeRepository;
+    @Autowired MenuRepository menuRepository;
+    @Autowired SuggestionRepository suggestionRepository;
+    @Autowired JdbcTemplate jdbc;
+
+    MockMvc mockMvc;
+    Long memberId, storeId;
+    Long milk, cream, bean, cup, syrup, cake;
+    LocalDate today;
+
+    @BeforeEach
+    void setUp() {
+        mockMvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        today = LocalDate.now(KST);
+        memberId = newMember();
+        storeId = newStore(memberId);
+
+        Long fast = supplier(storeId, "○○유통", 2);
+        Long unknown = supplier(storeId, "배송모름상회", null);
+        milk = item(storeId, "우유", ItemUnit.ML, fast);
+        cream = item(storeId, "생크림", ItemUnit.ML, fast);
+        bean = item(storeId, "원두", ItemUnit.G, null);
+        cup = item(storeId, "컵", ItemUnit.EA, fast);
+        syrup = item(storeId, "시럽", ItemUnit.ML, unknown);
+        cake = item(storeId, "케이크", ItemUnit.EA, fast);
+
+        Long latte = menu(storeId, "라떼");
+        Long syrupLatte = menu(storeId, "바닐라라떼");
+        Long cakeMenu = menu(storeId, "케이크");
+        recipe(latte, milk, "200");
+        recipe(latte, cream, "50");
+        recipe(latte, bean, "18");
+        recipe(syrupLatte, syrup, "10");
+        recipe(cakeMenu, cake, "1");
+        forecast(latte, 14, "40", "50");
+        forecast(syrupLatte, 14, "10", "12");
+        // 케이크 메뉴는 예측이 없다
+
+        initial(milk, "16000");
+        initial(cream, "50000");
+        initial(bean, "5000");
+        initial(cup, "300");
+        initial(syrup, "1000");
+        initial(cake, "10");
+    }
+
+    @Test
+    void 레시피_예측_배송_기간으로_기준을_정하고_재고_현황이_부족과_여유를_나눈다() throws Exception {
+        InventoryPolicyService.RefreshResult result = inventoryPolicyService.refresh(storeId);
+        assertThat(result.calculated()).isEqualTo(2);       // 우유 · 생크림
+        assertThat(result.notCalculated()).isEqualTo(4);
+
+        Map<Long, Map<String, Object>> rows = stocks();
+        // 우유: 부족, 소진 예상 오늘 + 2일, 근거
+        Map<String, Object> milkRow = rows.get(milk);
+        assertThat(milkRow).containsEntry("status", "SHORTAGE").containsEntry("expectedDepletionDate", today.plusDays(2).toString());
+        assertThat(num(milkRow, "reorderPoint")).isEqualByComparingTo("27464.102");
+        assertThat(num(milkRow, "targetQty")).isEqualByComparingTo("78000");
+        Map<String, Object> policy = map(milkRow, "policy");
+        assertThat(policy).containsEntry("reason", null).containsEntry("leadTimeDays", 2).containsEntry("reviewDays", 7)
+                .containsEntry("reorderExtraDays", 1).containsEntry("forecastFrom", today.toString())
+                .containsEntry("forecastModelVersion", VERSION).containsEntry("menusWithoutForecast", List.of());
+        assertThat(num(policy, "expectedUseReorderDays")).isEqualByComparingTo("24000");
+        assertThat(num(policy, "safetyStockTargetDays")).isEqualByComparingTo("6000");
+        assertThat(policy.get("forecastDataAsOf")).isNotNull();
+        assertThat(policy.get("calculatedAt")).isNotNull();
+
+        // 생크림: 여유, 14일 안에 떨어지지 않는다 (하루 2,000 × 14 = 28,000 < 50,000)
+        Map<String, Object> creamRow = rows.get(cream);
+        assertThat(creamRow).containsEntry("status", "ENOUGH").containsEntry("expectedDepletionDate", null);
+        assertThat(num(creamRow, "reorderPoint")).isEqualByComparingTo("6866.025");
+
+        // 기준을 정하지 못한 품목: 비우고 사유. 0 으로 두지 않아 부족 여부를 판단하지 않는다
+        assertThat(rows.get(bean)).containsEntry("status", "NO_THRESHOLD").containsEntry("reorderPoint", null);
+        assertThat(map(rows.get(bean), "policy")).containsEntry("reason", "NO_SUPPLIER");
+        assertThat(map(rows.get(cup), "policy")).containsEntry("reason", "NO_USAGE");
+        assertThat(map(rows.get(syrup), "policy")).containsEntry("reason", "NO_LEAD_TIME");
+        assertThat(rows.get(cake)).containsEntry("status", "NO_THRESHOLD");
+        assertThat(map(rows.get(cake), "policy")).containsEntry("reason", "NO_FORECAST");
+        assertThat((List<?>) map(rows.get(cake), "policy").get("menusWithoutForecast")).hasSize(1);
+    }
+
+    @Test
+    void 두_번_돌려도_같은_기준이고_다른_매장_품목은_그대로다() {
+        Long otherMember = newMember();
+        Long otherStore = newStore(otherMember);
+        Long otherMilk = item(otherStore, "옆 가게 우유", ItemUnit.ML, supplier(otherStore, "옆유통", 1));
+        InventoryItem preset = inventoryItemRepository.findById(otherMilk).orElseThrow();
+        preset.applyPolicy(new BigDecimal("1000"), new BigDecimal("5000"), Map.of("method", "preset"));
+        inventoryItemRepository.saveAndFlush(preset);
+
+        Instant first = Instant.now();
+        inventoryPolicyService.refresh(storeId, first);
+        Map<String, Object> once = policyRow(milk);
+        inventoryPolicyService.refresh(storeId, first.plus(1, ChronoUnit.MINUTES));
+        Map<String, Object> twice = policyRow(milk);
+
+        assertThat((BigDecimal) twice.get("reorder_point")).isEqualByComparingTo((BigDecimal) once.get("reorder_point"));
+        assertThat((BigDecimal) twice.get("target_qty")).isEqualByComparingTo((BigDecimal) once.get("target_qty"));
+        assertThat((String) twice.get("basis")).isNotEqualTo(once.get("basis"));   // 산정 시각만 다르다
+
+        Map<String, Object> other = policyRow(otherMilk);
+        assertThat((BigDecimal) other.get("reorder_point")).isEqualByComparingTo("1000");
+        assertThat((String) other.get("basis")).contains("preset");
+    }
+
+    @Test
+    void 사용_중지_품목은_건드리지_않는다() {
+        InventoryItem stopped = inventoryItemRepository.findById(milk).orElseThrow();
+        stopped.applyPolicy(new BigDecimal("1"), new BigDecimal("2"), Map.of("method", "before"));
+        stopped.deactivate();
+        inventoryItemRepository.saveAndFlush(stopped);
+
+        inventoryPolicyService.refresh(storeId);
+
+        assertThat((BigDecimal) policyRow(milk).get("reorder_point")).isEqualByComparingTo("1");
+    }
+
+    @Test
+    void 산정한_기준으로_부족_알림이_소진_예상일과_함께_긴급으로_생긴다() {
+        inventoryPolicyService.refresh(storeId);
+
+        inventoryStockAlertService.refresh(storeId);
+
+        List<Suggestion> milkAlerts = alerts(milk);
+        assertThat(milkAlerts).hasSize(1);
+        Suggestion alert = milkAlerts.get(0);
+        // 재고는 남아 있지만(16,000ml) 오늘 주문해도 배송 2일 안에 떨어진다 → 긴급, 제목은 '부족'
+        assertThat(alert.getUrgency()).isEqualTo(SuggestionUrgency.URGENT);
+        assertThat(alert.getTitle()).isEqualTo("우유 재고 부족");
+        assertThat(alert.getSummary()).endsWith("%d월 %d일 소진 예상".formatted(today.plusDays(2).getMonthValue(), today.plusDays(2).getDayOfMonth()));
+        assertThat(alert.getPayload()).containsEntry("expectedDepletionDate", today.plusDays(2).toString()).containsEntry("leadTimeDays", 2);
+        assertThat(alert.getEvidence()).containsKey("policyBasis");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> basis = (Map<String, Object>) alert.getEvidence().get("policyBasis");
+        assertThat(basis).containsEntry("leadTimeDays", 2).containsEntry("forecastModelVersion", VERSION).containsKey("forecastDataAsOf");
+        // 여유 · 기준 없는 품목은 알림이 없다
+        assertThat(alerts(cream)).isEmpty();
+        assertThat(alerts(bean)).isEmpty();
+    }
+
+    @Test
+    void 기준이_없는_품목만_다시_계산하고_같은_사유면_근거를_그대로_둔다() {
+        inventoryPolicyService.refresh(storeId);
+        Map<String, Object> milkBefore = policyRow(milk);
+        Map<String, Object> cupBefore = policyRow(cup);
+        assertThat(policyRow(syrup).get("reorder_point")).isNull();   // 배송 기간 모름
+
+        // 사장님이 거래처 배송 기간을 채웠다 (10분 회차가 잡는다)
+        jdbc.update("update supplier set lead_time_days = 1 where supplier_id = (select default_supplier_id from item where item_id = ?)", syrup);
+
+        // 자동 산정이 꺼져 있으면(테스트 설정) 10분 회차도 계산하지 않는다
+        assertThat(inventoryPolicyService.refreshUncalculated(storeId)).isEqualTo(new InventoryPolicyService.RefreshResult(0, 0));
+        assertThat(policyRow(syrup).get("reorder_point")).isNull();
+
+        withAutoRefresh(() -> inventoryPolicyService.refreshUncalculated(storeId));
+
+        assertThat(policyRow(syrup).get("reorder_point")).isNotNull();
+        assertThat(policyRow(milk).get("basis")).isEqualTo(milkBefore.get("basis"));   // 기준 있는 품목은 매일 회차까지 그대로
+        assertThat(policyRow(cup).get("basis")).isEqualTo(cupBefore.get("basis"));     // 같은 사유(NO_USAGE)면 산정 시각도 그대로
+    }
+
+    @Test
+    void 품목_등록_주_거래처_배송_기간을_저장하면_커밋_뒤_바로_다시_계산한다() {
+        withAutoRefresh(() -> {
+            Long fast = inventoryItemRepository.findById(milk).orElseThrow().getDefaultSupplierId();
+            Long unknown = inventoryItemRepository.findById(syrup).orElseThrow().getDefaultSupplierId();
+
+            // 새 품목 등록 → 그 매장 전체를 바로 계산 (새 품목은 쓰는 레시피가 없어 사유가 남는다)
+            Long lemon = inventoryItemService.create(memberId, storeId,
+                    new InventoryItemCreateRequest("레몬청", ItemType.INGREDIENT, null, ItemUnit.ML, null, null, null)).id();
+            assertThat((String) policyRow(lemon).get("basis")).contains("NO_USAGE");
+            assertThat(policyRow(milk).get("reorder_point")).isNotNull();
+            assertThat((String) policyRow(bean).get("basis")).contains("NO_SUPPLIER");
+
+            // 주 거래처 지정 → 원두 기준이 생긴다
+            inventoryItemService.updatePurchaseSetting(memberId, storeId, bean, new InventoryPurchaseSettingRequest(fast, null));
+            assertThat(policyRow(bean).get("reorder_point")).isNotNull();
+
+            // 거래처 배송 기간 입력 → 시럽 기준이 생긴다
+            purchaseSupplierService.update(memberId, storeId, unknown,
+                    new PurchaseSupplierUpdateRequest("배송모름상회", PurchaseOrderChannel.MANUAL, null, 1));
+            assertThat(policyRow(syrup).get("reorder_point")).isNotNull();
+        });
+    }
+
+    // ---- 준비 도우미 ----
+
+    /** 자동 산정을 켜고 돌린다 (테스트 설정 app.inventory.policy-job-enabled=false 라 서비스가 읽어 둔 값만 잠시 바꾼다) */
+    private void withAutoRefresh(Runnable body) {
+        InventoryPolicyService target = AopTestUtils.getUltimateTargetObject(inventoryPolicyService);
+        ReflectionTestUtils.setField(target, "autoRefresh", true);
+        try {
+            body.run();
+        } finally {
+            ReflectionTestUtils.setField(target, "autoRefresh", false);
+        }
+    }
+
+    private Long newMember() {
+        return memberRepository.save(Member.create("p" + UUID.randomUUID().toString().substring(0, 20), "hash", "사장", "010-0000-0000")).getId();
+    }
+
+    private Long newStore(Long owner) {
+        return storeRepository.save(Store.create(owner, "%09d7".formatted(owner), "기준카페", "사장", LocalDate.of(2026, 1, 1))).getId();
+    }
+
+    private Long supplier(Long store, String name, Integer leadTimeDays) {
+        Long id = purchaseSupplierRepository.saveAndFlush(PurchaseSupplier.register(store, name, PurchaseOrderChannel.MANUAL, null, null)).getId();
+        jdbc.update("update supplier set lead_time_days = ? where supplier_id = ?", leadTimeDays, id);
+        return id;
+    }
+
+    private Long item(Long store, String name, ItemUnit unit, Long supplierId) {
+        Long id = inventoryItemRepository.saveAndFlush(InventoryItem.create(store, name, ItemType.INGREDIENT, null, unit, null, null)).getId();
+        jdbc.update("update item set default_supplier_id = ? where item_id = ?", supplierId, id);
+        return id;
+    }
+
+    private Long menu(Long store, String name) {
+        return menuRepository.save(Menu.create(store, name, "커피", new BigDecimal("4500"), MenuSource.POS)).getId();
+    }
+
+    private void recipe(Long menuId, Long itemId, String qty) {
+        jdbc.update("INSERT INTO recipe_item (store_id, menu_id, item_id, quantity, applies_to, source, valid_from) "
+                        + "SELECT store_id, ?, ?, ?, ?, 'OWNER', ? FROM menu WHERE menu_id = ?",
+                menuId, itemId, new BigDecimal(qty), RecipeAppliesTo.ALL.name(), Timestamp.from(Instant.parse("2025-01-01T00:00:00Z")), menuId);
+    }
+
+    /** 오늘부터 days 일 같은 예측 */
+    private void forecast(Long menuId, int days, String predicted, String upper) {
+        Timestamp dataAsOf = Timestamp.from(Instant.now().minus(1, ChronoUnit.HOURS));
+        for (int i = 0; i < days; i++) {
+            jdbc.update("INSERT INTO demand_forecast (store_id, menu_id, target_date, predicted_qty, upper_qty, model_version, data_as_of) "
+                            + "SELECT store_id, ?, ?, ?, ?, ?, ? FROM menu WHERE menu_id = ?",
+                    menuId, today.plusDays(i), new BigDecimal(predicted), new BigDecimal(upper), VERSION, dataAsOf, menuId);
+        }
+    }
+
+    private void initial(Long itemId, String qty) {
+        inventoryStockService.setInitialStock(memberId, storeId, itemId,
+                new InventoryStockCountRequest(new BigDecimal(qty), OffsetDateTime.now().minusHours(1), null));
+    }
+
+    /** 재고 현황 목록 (GET /stocks) → 품목 번호별 한 줄 */
+    private Map<Long, Map<String, Object>> stocks() throws Exception {
+        String json = mockMvc.perform(get("/api/stores/" + storeId + "/inventory-items/stocks").param("size", "50")
+                        .with(jwt().jwt(j -> j.subject(String.valueOf(memberId)))))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        List<Map<String, Object>> content = JsonPath.read(json, "$.content");
+        Map<Long, Map<String, Object>> rows = new HashMap<>();
+        content.forEach(row -> rows.put(((Number) row.get("itemId")).longValue(), row));
+        return rows;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> map(Map<String, Object> row, String key) {
+        return (Map<String, Object>) row.get(key);
+    }
+
+    private static BigDecimal num(Map<String, Object> row, String key) {
+        return new BigDecimal(row.get(key).toString());
+    }
+
+    private Map<String, Object> policyRow(Long itemId) {
+        return jdbc.queryForMap("select reorder_point, target_qty, policy_basis::text as basis from item where item_id = ?", itemId);
+    }
+
+    private List<Suggestion> alerts(Long itemId) {
+        return suggestionRepository.findAll().stream()
+                .filter(s -> s.getStoreId().equals(storeId) && s.getWorkflowKey().equals("STOCK_ALERT:" + itemId))
+                .toList();
+    }
+}

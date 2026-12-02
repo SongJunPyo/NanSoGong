@@ -1,12 +1,14 @@
 # 🚀 CodeDeploy 배포 설명서 (prod ASG 의 EC2 마다 실행된다)
-#   GitHub Actions(backend.yml)가 이 폴더 + image.env(이번에 배포할 이미지) + demo-data 를 zip 으로 묶어 S3 에 올리고 배포를 시작한다
+#   GitHub Actions(deploy-prod.yml)가 deploy-prod.sh 로 이 파일 · scripts + image.env(이번에 배포할 서버 · AI 이미지)
+#   + demo-data + ai-db 를 zip 으로 묶어 S3 에 올리고 배포를 시작한다
+#   서버마다 컨테이너 3개: nansogong-api(Spring) · nansogong-ai-api(FastAPI) · nansogong-ai-worker(LangGraph)
 #   CodeDeploy 가 EC2 한 대씩: ALB 에서 빼기 → 아래 순서 실행 → 헬스체크 통과 → ALB 에 다시 넣기
 #   중간에 실패하면 배포가 멈추고 직전 버전으로 자동 롤백된다 (infra/cloudformation/app.yml 의 DeploymentGroup)
 #
-#   ApplicationStop  : 지금 떠 있는 서버 컨테이너 끄기 (🚨 이 단계만 "직전 버전" 의 스크립트로 실행된다)
-#   AfterInstall     : ECR 에서 새 이미지 받기
-#   ApplicationStart : Secrets Manager + 인프라 주소로 환경변수 파일을 만들고 컨테이너 실행
-#   ValidateService  : /actuator/health 가 UP 이 될 때까지 기다리기 (최대 5분)
+#   ApplicationStop  : 지금 떠 있는 컨테이너 끄기. 워커는 지금 작업을 끝낼 시간(40초)을 준다 (🚨 이 단계만 "직전 버전" 의 스크립트로 실행된다)
+#   AfterInstall     : ECR 에서 새 이미지 받기 (서버 · AI · postgres)
+#   ApplicationStart : Secrets Manager + 인프라 주소로 환경변수 파일을 만들고 서버 실행 → AI 작업 저장소 준비 · 표 올리기 → AI 실행
+#   ValidateService  : 서버 /actuator/health UP + AI API healthy + 워커가 떠 있을 때까지 기다리기 (최대 5분)
 version: 0.0
 os: linux
 files:
@@ -16,7 +18,7 @@ file_exists_behavior: OVERWRITE
 hooks:
   ApplicationStop:
     - location: scripts/stop.sh
-      timeout: 60
+      timeout: 90
       runas: root
   AfterInstall:
     - location: scripts/pull.sh
@@ -24,7 +26,7 @@ hooks:
       runas: root
   ApplicationStart:
     - location: scripts/start.sh
-      timeout: 120
+      timeout: 300                    # AI 작업 저장소 준비 · 표 올리기 포함
       runas: root
   ValidateService:
     - location: scripts/validate.sh

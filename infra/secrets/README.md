@@ -29,17 +29,18 @@
 | `JWT_SECRET` | 필수 | 필수 | 로그인 토큰 서명 키 (`openssl rand -base64 48`) |
 | `CREDENTIAL_ENCRYPTION_KEY` | 필수 | 필수 | 연동 인증 정보 암호화 키 (`openssl rand -base64 32`) |
 | `ANTHROPIC_API_KEY` | 필수 | 필수 | AI 호출 |
-| `DB_URL` · `DB_USER` · `DB_PASSWORD` | 필수 (팀 공용 온프레미스 DB) | 넣지 않음 (prod 스택이 RDS 를 연결) | 예: `jdbc:postgresql://<DB 주소>:<포트>/nansogong`. 🚨 `localhost` 금지 (EC2 자신을 가리킨다). 비밀번호에 `$` · `#` · 공백 · 따옴표를 쓰지 않는다 (`.env` 로 옮길 때 깨진다) |
+| `DB_URL` · `DB_USER` · `DB_PASSWORD` | 필수 (팀 공용 온프레미스 DB) | 넣지 않음 (prod 스택이 RDS 를 연결) | 예: `jdbc:postgresql://<DB 주소>:<포트>/nansogong`. 🚨 `localhost` 금지 (EC2 자신을 가리킨다). 비밀번호에 `$` · `#` · 공백 · 따옴표를 쓰지 않는다 (`.env` 로 옮길 때 깨진다). AI 워커를 띄우면 `DB_USER` 로 `ai_app` 계정 · `ai` 스키마를 만들므로 `CREATEROLE` 권한이 필요하다 |
 | `POS_BASE_URL` · `SUPPLIER_BASE_URL` · `MYDATA_BASE_URL` | 넣지 않음 (compose 에 들어 있음) | 필수 (없으면 서버가 뜨지 않는다) | 목업 주소 |
 | `SENS_SERVICE_ID` · `SENS_ACCESS_KEY` · `SENS_SECRET_KEY` · `SENS_FROM` | 실제 SMS 사용 시 필수 | 실제 SMS 사용 시 필수 | SENS 서비스 ID·NCP 인증키·등록 발신번호. 앱 컨테이너에도 환경변수 전달 필요 |
 | `AUTH_COOKIE_SECURE` · `AUTH_COOKIE_SAME_SITE` | 현재 HTTP `false` · `Lax` | HTTPS `true` · `Lax` | `None`은 `Secure=true` 필수 |
 | `CORS_ALLOWED_ORIGINS` | 프록시로 여는 실제 화면 Origin 필수 | 필수 `https://<도메인>` | scheme·host·port를 정확히 지정. 여러 개는 쉼표 구분, 끝의 `/` 제외 |
-| `INTERNAL_API_TOKEN` | AI 워커 연동 시 필수 | AI 워커 연동 시 필수 | Python 워커 → Spring 내부 API(`/internal/**`, `X-Internal-Token`) 토큰 (`openssl rand -base64 48`, dev 와 prod 는 다른 값). 없으면 `/internal/**` 만 401 |
+| `INTERNAL_API_TOKEN` | AI 워커를 띄울 때 필수 | 필수 (없으면 서버가 뜨지 않는다) | Python 워커 → Spring 내부 API(`/internal/**`, `X-Internal-Token`) 토큰 (`openssl rand -base64 48`, dev 와 prod 는 다른 값). dev 는 없으면 `/internal/**` 만 401 |
 | `GRAFANA_ADMIN_PASSWORD` | 필수 (없으면 dev 배포가 멈춘다) | `nansogong/prod` 가 아니라 **별도 비밀 `nansogong/prod/monitoring`** (`prod-monitoring.example.json`) | Grafana `admin` 비밀번호 (`openssl rand -hex 16`) |
 | `OPENSEARCH_MASTER_PASSWORD` | `EnableOpenSearch=true` 일 때 **별도 비밀 `nansogong/dev/opensearch`** (`dev-opensearch.example.json`) | `EnableOpenSearch=true` 일 때 **별도 비밀 `nansogong/prod/opensearch`** (`prod-opensearch.example.json`) | OpenSearch Dashboards `admin` 비밀번호. 스택을 만들 때 CloudFormation 이 읽는다 (서버는 읽지 않는다). 대문자 · 소문자 · 숫자 · 특수문자 모두 필요: `echo "Os-$(openssl rand -hex 12)A"` |
-| `AI_SERVICE_TOKEN` · `AI_DATABASE_URL` | 아직 넣지 않음 (AI 워커 dev 배포 때) | 아직 없음 | AI 서비스(ai-api) 작업 API. 토큰은 Spring → Python 호출용으로 `INTERNAL_API_TOKEN` 과 다른 값이고 Spring(app)도 같은 값을 쓴다, 주소는 ai 스키마 전용 계정(`ai_app`). 없으면 작업 API 만 401 · 503. dev 주소 모양이 정해지면 틀 파일에도 넣는다 |
-| `AI_SERVICE_URL` | 넣지 않음 (compose 기본값 `http://ai-api:8000`) | 아직 없음 | Spring → AI 서비스(ai-api) 주소. prod 는 비어 있어서 AI 작업 요청만 503 ("AI 서비스 미설정") |
-| `LANGSMITH_TRACING` · `LANGSMITH_API_KEY` · `LANGSMITH_PROJECT` | 아직 넣지 않음 (AI 워커 dev 배포 때, 프로젝트 `nansogong-dev`) | 아직 없음 | AI 워커의 LangSmith 추적. dev 의 ai-api 는 받지 않는다 |
+| `AI_SERVICE_TOKEN` | AI 워커를 띄울 때 필수 | 필수 (없으면 서버가 뜨지 않는다) | Spring → AI 서비스(ai-api) 작업 API 토큰 (`openssl rand -base64 48`). 🚨 `INTERNAL_API_TOKEN` 과 다른 값 (방향별 토큰). Spring(app) · ai-api 가 같은 값을 쓴다 |
+| `AI_DB_PASSWORD` | AI 워커를 띄울 때 필수 (없으면 워커만 뜨지 않는다) | 필수 (없으면 배포가 실패하고 롤백된다) | AI 작업 저장소(ai 스키마) 전용 계정 `ai_app` 의 비밀번호. 🚨 주소에 그대로 들어가므로 영문 · 숫자만: `openssl rand -hex 24`. 계정 · 스키마는 배포 때 자동으로 만든다 (dev: compose 의 `ai-db-init`, prod: `infra/ai-db/init.sh aws`) |
+| `AI_DATABASE_URL` · `AI_SERVICE_URL` | 넣지 않음 | 넣지 않음 | 배포 스크립트가 만든다 (dev: `infra/dev/update.sh`, prod: `infra/codedeploy/scripts/start.sh`). 작업 저장소 주소 = 서버 DB 주소 + `ai_app` + `AI_DB_PASSWORD`. AI 서비스 주소 = dev `http://ai-api:8000`, prod `http://nansogong-ai-api:8000` |
+| `LANGSMITH_TRACING` · `LANGSMITH_API_KEY` · `LANGSMITH_PROJECT` | 선택 (프로젝트 `nansogong-dev`) | 선택 (프로젝트 `nansogong-prod`) | AI 워커의 LangSmith 추적. 켜려면 `LANGSMITH_TRACING=true` + 키. 넣지 않으면 추적하지 않는다 |
 | `AI_PROVIDER` · `OPENAI_API_KEY` · `OPENAI_MODEL` | 넣지 않음 (내 PC 테스트 전용) | 넣지 않음 | AI 워커를 OpenAI 로 돌릴 때만 (`ai/README.md`). 없으면 기본 Claude |
 | `AI_MODEL` · `DATA_GO_KR_SERVICE_KEY` · `VERIFICATION_MODE` | 선택 | 선택 | 필요할 때만 행 추가 |
 | `KAKAO_BASE_URL` · `KAKAO_REST_API_KEY` | 실제 날씨 연동 시 설정 | 실제 날씨 연동 시 설정 | 주소 `https://dapi.kakao.com`, 카카오 REST API 키. JavaScript 키·Admin 키는 사용하지 않음 |

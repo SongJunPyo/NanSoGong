@@ -283,6 +283,15 @@ public class InventoryItemNotFoundException extends BusinessException {
 - 공개 홈 API는 사용자 JWT 전용이다. AI 워커의 내부 인증 · 작업 범위 · 요약 저장은 별도 계약으로 연결하며 공개 응답 전체를 LLM 입력으로 전달하지 않는다. 프론트의 호출 교체는 이 백엔드 계약과 별도다.
 
 
+## 예상 매출 조회
+
+- `GET /api/stores/{storeId}/sales/forecast?from=&to=`는 `SalesForecastService`가 제공한다. 산식·누락·경계·반올림은 [예상 매출](domain.md#예상-매출)을 따른다. 기간은 0001~9999년, 양 끝 포함 최대 366일이다. 오류는 기존 `SalesExceptionHandler`의 `{code,message}`다.
+- 응답은 `{storeId,from,to,today,asOf,actualThrough,status,priceAsOf,modelVersions,actual,forecast,totals,coverage,limitations,assumptions}`다. status는 COMPLETE·PARTIAL·UNAVAILABLE이며 요청 범위의 확보 상태다.
+- 날짜 행은 `{date,amount,receivedAmount,expectedMenus,receivedMenus,missingMenuIds,oldestDataAsOf,latestDataAsOf,dataAgeDays}`다. 실제 행의 메뉴/예측 메타데이터는 비워 둔다.
+- totals는 `{actualAmount,forecastAmount,total,receivedActualAmount,receivedForecastAmount}`다. 앞 세 값은 전체가 확보됐을 때만 주고 뒤 두 값은 확보 부분의 합이다. 구간이 아예 없으면 합산 기준값 0을 주며 화면은 구간 없음을 안내한다.
+- coverage는 `{actualDays,receivedActualDays,forecastDays,completeForecastDays,expectedMenus,availableForecastFrom,availableForecastTo}`다. availableForecastFrom/To는 일부 메뉴라도 있는 날짜의 최솟값/최댓값이며 사이 날짜가 모두 확보됐다는 뜻은 아니다.
+- limitations는 GROSS_CURRENT_PRICE_ESTIMATE·AGGREGATE_UNCERTAINTY_NOT_AVAILABLE·LATEST_RUN_STATUS_NOT_AVAILABLE·ACTUAL_SALES_NOT_FULLY_RECEIVED·NO_ON_SALE_MENUS·EARLIER_DATA_INCLUDED·MIXED_DATA_AS_OF·FORECAST_NOT_FULLY_AVAILABLE 중 해당 항목이다. 하한·상한 필드는 제공하지 않는다.
+
 ## 쿠폰 사용 현황 · 성과 조회
 
 모든 경로의 기준은 `/api/stores/{storeId}/coupons`다. `CouponPerformanceService`는 매장 소유권을 먼저 확인하고 REPEATABLE_READ로 조회한다. 집계 · 수집 신뢰 범위 · 비교 기간의 업무 기준은 [쿠폰 업무 규칙](domain.md#쿠폰)을 따른다.
