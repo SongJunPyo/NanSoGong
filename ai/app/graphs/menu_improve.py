@@ -4,11 +4,11 @@
       └→ load_context → generate ─(형식 오류)─────────────────→ END  GENERATION_FAILED (저장 안 함)
                           ↑   └→ check_name ─(겹치지 않음)→ save → END  SAVED
                           └──────────┤(겹침, 처음: 겹친 이름을 알려 주고 다시)
-                                     └(겹침, 다시 만든 뒤에도)→ 새 이름만 null → save
+                                     └(겹침, 다시 만든 뒤에도)───────────→ END  GENERATION_FAILED (저장 안 함)
 
 - 맥락이 409(원가를 계산할 수 없게 됨)면 SpringRejected 가 그대로 올라가 작업 실행기가 SPRING_REJECTED 로 끝낸다.
-- 이름을 다시 만들다 형식 오류가 나도 GENERATION_FAILED 다. 첫 글은 겹친 이름을 전제로 썼을 수 있어
-  이름만 지워 저장하면 글과 이름이 어긋난다. 정기 작업이 다음 날 다시 시도한다.
+- 이름을 다시 만들다 형식 오류가 나거나 다시 만든 이름도 겹치면 GENERATION_FAILED 다. 글은 겹친 이름을
+  전제로 썼을 수 있어 이름만 지워 저장하면 글과 이름이 어긋난다. 정기 작업이 다음 날 다시 시도한다.
 - evidence 는 맥락 값을 그대로 옮긴다. summary 는 후보 이유로 코드가 만든다 (LLM 이 쓰지 않은 사실만).
 - 같은 jobId(thread)로 다시 실행해도, 이미 끝난 작업이면 아무것도 하지 않는다 (중복 저장 방지).
 - 숫자는 Spring 이 계산한 값을 옮겨 적기만 한다. 단가 상승률 같은 새 숫자를 코드도 LLM 도 만들지 않는다.
@@ -171,7 +171,7 @@ class LlmImproveWriter:
 
 class ImproveOutcome(StrEnum):
     SAVED = "SAVED"                             # 제안 저장
-    GENERATION_FAILED = "GENERATION_FAILED"     # LLM 이 형식에 맞는 추천을 주지 못함 → 저장 안 함
+    GENERATION_FAILED = "GENERATION_FAILED"     # LLM 이 형식에 맞는 추천을 주지 못함 · 다시 만든 이름도 겹침 → 저장 안 함
 
 
 class ImproveState(TypedDict, total=False):
@@ -185,7 +185,6 @@ class ImproveState(TypedDict, total=False):
     context: dict[str, Any]
     draft: dict[str, Any]
     rejected_name: str                          # 처음 만든 새 이름이 겹쳤을 때 그 이름 (다시 만들 때 알려 준다)
-    name_dropped: bool                          # 다시 만들어도 겹쳐 새 이름을 null 로 바꿨는지
     outcome: str
     suggestion_id: int
 
@@ -236,7 +235,7 @@ def build_menu_improve_graph(spring: SpringClient, writer: ImproveWriter, checkp
             return {}
         if state.get("rejected_name") is None:
             return {"rejected_name": name}      # 한 번 다시 만든다
-        return {"draft": {**state["draft"], "suggestedName": None}, "name_dropped": True}
+        return {"outcome": ImproveOutcome.GENERATION_FAILED.value}
 
     def save(state: ImproveState, config: RunnableConfig) -> dict:
         context = state["context"]
@@ -248,7 +247,6 @@ def build_menu_improve_graph(spring: SpringClient, writer: ImproveWriter, checkp
             "jobId": state["job_id"],
             "graphVersion": GRAPH_VERSION,
             "renamed": state.get("rejected_name") is not None,     # 이름이 겹쳐 한 번 다시 만들었는지
-            "nameDropped": state.get("name_dropped", False),
             "generatedAt": datetime.now(UTC).isoformat(),          # 기준 시각 (offset 이 붙은 ISO 8601)
         }
         saved = spring.save_suggestion(
@@ -276,7 +274,9 @@ def build_menu_improve_graph(spring: SpringClient, writer: ImproveWriter, checkp
         return END if state.get("outcome") else "check_name"
 
     def after_check(state: ImproveState) -> str:
-        # 겹친 이름이 그대로면 아직 다시 만들지 않은 것이다 (다시 만든 뒤에도 겹치면 check_name 이 null 로 바꾼다)
+        if state.get("outcome"):                # 다시 만든 뒤에도 겹침
+            return END
+        # 겹친 이름이 그대로면 아직 다시 만들지 않은 것이다
         return "generate" if taken_name(state["draft"]["suggestedName"], state["context"]) else "save"
 
     builder = StateGraph(ImproveState)
@@ -288,7 +288,7 @@ def build_menu_improve_graph(spring: SpringClient, writer: ImproveWriter, checkp
     builder.add_conditional_edges(START, skip_if_done, [ENTRY_NODE, END])
     builder.add_edge(ENTRY_NODE, "generate")
     builder.add_conditional_edges("generate", after_generate, ["check_name", END])
-    builder.add_conditional_edges("check_name", after_check, ["generate", "save"])
+    builder.add_conditional_edges("check_name", after_check, ["generate", "save", END])
     builder.add_edge("save", END)
 
     return builder.compile(checkpointer=checkpointer)

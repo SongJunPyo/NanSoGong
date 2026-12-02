@@ -37,7 +37,7 @@ def test_draft_is_saved_with_context_as_evidence():
     assert saved.status is None                                         # 메뉴 개선은 승인 대기가 없다 (Spring 기본)
     context = saved.generation_context
     assert context["jobId"] == 1 and context["graphVersion"] == GRAPH_VERSION
-    assert (context["renamed"], context["nameDropped"]) == (False, False)
+    assert context["renamed"] is False
     assert datetime.fromisoformat(context["generatedAt"]).tzinfo is not None   # 기준 시각은 offset 포함
 
 
@@ -68,7 +68,6 @@ def test_taken_name_is_written_again_once(taken):
     assert writer.rejected_names == [None, taken]                       # 다시 쓸 때 겹친 이름을 알려 준다
     assert spring.saved[0].payload["suggestedName"] == "고소한 우유 라떼"
     assert spring.saved[0].generation_context["renamed"] is True
-    assert spring.saved[0].generation_context["nameDropped"] is False
 
 
 def test_english_name_differing_only_in_case_is_taken():
@@ -80,17 +79,15 @@ def test_english_name_differing_only_in_case_is_taken():
     assert writer.rejected_names == [None, "vanillalatte"]
 
 
-def test_name_still_taken_after_rewrite_is_dropped():
+def test_name_still_taken_after_rewrite_fails_without_saving():
+    # 글이 겹친 이름을 전제로 썼을 수 있어, 이름만 지워 저장하지 않는다
     spring, writer = FakeSpring(), FakeWriter([draft_named("아메리카노"), draft_named("딸기라떼")])
 
     result = run(spring, writer)
 
-    assert result["outcome"] == ImproveOutcome.SAVED
+    assert result["outcome"] == ImproveOutcome.GENERATION_FAILED
     assert len(writer.rejected_names) == 2                              # LLM 은 최대 두 번만 부른다
-    saved = spring.saved[0]
-    assert saved.payload["suggestedName"] is None
-    assert saved.payload["direction"] == DRAFT.direction                # 다시 쓴 글을 그대로 쓴다
-    assert saved.generation_context["nameDropped"] is True
+    assert spring.saved == []
 
 
 def test_format_error_while_rewriting_fails_without_saving():
