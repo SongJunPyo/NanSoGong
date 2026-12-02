@@ -22,7 +22,7 @@ export const amountOf = (text) => (typeof text === 'number' ? text : Number(Stri
 /**
  * AI 원인 분석 · 운영 제안의 근거 숫자 (시연) — 화면 문장은 이 숫자로 만든다
  *   change: 지난달 같은 기간 대비 증감률 · weakest: 하루 평균 매출이 가장 낮은 요일
- *   laborRatio · fixedRatio: 인건비 · 고정비(임대료 + 인건비)가 예상 매출에서 차지하는 비율
+ *   laborRatio · fixedRatio: 인건비 · 고정비(임대료 + 인건비)가 시연 기간 매출에서 차지하는 비율
  */
 export function salesInsights({ days, comparisonDays, costs, revenue }) {
   const n = Math.min(days.length, comparisonDays.length)

@@ -77,7 +77,7 @@ export default function CostsPage() {
           <div className="flex flex-col gap-3 pb-4">
             <Finding icon={insight.change !== null && insight.change < 0 ? TrendingDown : TrendingUp} title={insight.change === null ? '지난달과 비교할 자료가 없어요' : `지난달 같은 기간보다 매출이 ${pct(insight.change)} ${insight.change < 0 ? '줄었어요' : '늘었어요'}`} detail={`${range} 기준`} />
             <Finding icon={CalendarDays} title={`${insight.weakest.label}요일 매출이 가장 낮아요`} detail={`하루 평균 ${won(insight.weakest.average)}원 · 가장 높은 ${insight.strongest.label}요일의 ${Math.round((insight.weakest.average / insight.strongest.average) * 100)}%`} />
-            <Finding icon={Users} title={`인건비가 예상 매출의 ${pct(insight.laborRatio)}예요`} detail={`임대료까지 합친 고정비는 ${pct(insight.fixedRatio)} · 매출이 적은 날에도 그대로 나가요`} tone="amber" />
+            <Finding icon={Users} title={`인건비가 시연 기간 매출의 ${pct(insight.laborRatio)}예요`} detail={`임대료까지 합친 고정비는 시연 기간 매출의 ${pct(insight.fixedRatio)} · 매출이 적은 날에도 그대로 나가요`} tone="amber" />
             <Button onClick={() => setAi('plan-run')}>매출에 따른 운영 제안 보기 ›</Button>
           </div>
         )}
