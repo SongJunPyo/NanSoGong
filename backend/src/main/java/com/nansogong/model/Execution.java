@@ -17,11 +17,12 @@ import org.hibernate.annotations.UpdateTimestamp;
 import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.Map;
 
 /**
  * 승인 뒤 외부 실행 한 건 (execution 표). 같은 idempotency_key 는 한 번만 만든다 (UNIQUE).
- * 지금은 쿠폰 POS 등록(COUPON_CREATE) 요청을 PENDING 으로 만들기만 한다 (#226). 실행 · 결과 반영은 #227
+ * 쿠폰 POS 등록(COUPON_CREATE): 승인이 PENDING 으로 만들고 (#226), POS 쿠폰 동기화 작업이 실행 · 결과 반영 · 확인한다 (#227)
  */
 @Entity
 @Table(name = "execution")
@@ -57,6 +58,22 @@ public class Execution {
     @Column(nullable = false)
     private Map<String, Object> requestBody;
 
+    /** 실행 중 기록 (#227): checkCount = CHECKING 결과 조회 횟수 */
+    @JdbcTypeCode(SqlTypes.JSON)
+    private Map<String, Object> runtimeContext;
+
+    /** 외부 결과 번호 (쿠폰이면 POS 쿠폰 코드) */
+    @Column(length = 100)
+    private String externalRef;
+
+    /** 실패 · 확인 필요 사유 (사장님에게 보여 줄 수 있는 문장, 외부 원문 응답은 넣지 않는다) */
+    @Column(length = 500)
+    private String errorMsg;
+
+    private Instant executedAt;
+    private Instant lastCheckedAt;
+    private Instant resolvedAt;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -75,5 +92,64 @@ public class Execution {
         e.status = ExecutionStatus.PENDING;
         e.requestBody = requestBody;
         return e;
+    }
+
+    // ---- 실행 상태 (#227). 부르는 쪽이 지금 상태를 확인한 뒤 부른다 ----
+
+    /** 외부 호출 직전: PENDING → RUNNING */
+    public void start(Instant now) {
+        status = ExecutionStatus.RUNNING;
+        executedAt = now;
+        errorMsg = null;
+    }
+
+    /** 외부 등록 확인: → SUCCEEDED */
+    public void succeed(String externalRef, Instant now) {
+        status = ExecutionStatus.SUCCEEDED;
+        this.externalRef = externalRef;
+        errorMsg = null;
+        resolvedAt = now;
+    }
+
+    /** 등록되지 않은 것이 확실한 실패: → FAILED (같은 키로 다시 보낼 수 있다) */
+    public void fail(String message, Instant now) {
+        status = ExecutionStatus.FAILED;
+        errorMsg = trim(message);
+        resolvedAt = now;
+    }
+
+    /** 결과를 모름 (시간 초과 · 연결 끊김 · 5xx): → CHECKING. 확인 전에는 다시 보내지 않는다 */
+    public void markChecking(String message) {
+        status = ExecutionStatus.CHECKING;
+        errorMsg = trim(message);
+    }
+
+    /** CHECKING 결과 조회를 한 번 했다. 조회 횟수를 돌려준다 */
+    public int recordCheck(Instant now, String message) {
+        int count = checkCount() + 1;
+        Map<String, Object> context = runtimeContext == null ? new HashMap<>() : new HashMap<>(runtimeContext);
+        context.put("checkCount", count);
+        runtimeContext = context;
+        lastCheckedAt = now;
+        errorMsg = trim(message);
+        return count;
+    }
+
+    public int checkCount() {
+        return runtimeContext != null && runtimeContext.get("checkCount") instanceof Number n ? n.intValue() : 0;
+    }
+
+    /** 실패한 실행을 같은 키로 다시 보낸다: FAILED → PENDING (확인 횟수 · 사유는 지운다) */
+    public void retry() {
+        status = ExecutionStatus.PENDING;
+        errorMsg = null;
+        resolvedAt = null;
+        executedAt = null;
+        lastCheckedAt = null;
+        runtimeContext = null;
+    }
+
+    private static String trim(String message) {
+        return message == null || message.length() <= 500 ? message : message.substring(0, 500);
     }
 }
