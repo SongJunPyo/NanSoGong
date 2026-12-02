@@ -102,6 +102,22 @@ export function useCouponSuggest() {
 }
 
 /**
+ * 조건 직접 수정 (POST …/coupons/suggestions/{id}/edits, #194). 통과하면 새 버전(OWNER_EDITED)을 돌려준다.
+ * onSaved(새 버전)를 **다시 읽기 전에** 부른다: 고친 추천을 다시 읽으면 SUPERSEDED 가 되어 폼이 사라지므로,
+ * 이동이 폼의 콜백에 묶여 있으면 저장은 됐는데 이동하지 못한다 (#266 리뷰). 다시 읽기는 기다리지 않는다.
+ * 검증 실패(422)는 저장되지 않으므로 다시 읽지 않는다.
+ */
+export function useCouponEdit(suggestionId, { onSaved } = {}) {
+  const scope = useCouponAgentScope()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ condition, changeReason }) => couponHttp.editSuggestion(scope.storeId, suggestionId, { condition, changeReason }),
+    onSuccess: (saved) => { onSaved?.(saved) },
+    onSettled: (_data, error) => { if (error?.status !== 422) client.invalidateQueries({ queryKey: scope.root }) },
+  })
+}
+
+/**
  * 승인 · 보류 · 반려 (POST …/coupons/suggestions/{id}/decisions). 같은 결정을 다시 보내면 서버가 처음 결과를 돌려준다.
  * 성공하면 이 추천 · 추천 목록 · 쿠폰 조회(승인하면 쿠폰이 생긴다)를 다시 읽는다. 다른 매장 · 로그인으로 바뀐 뒤의 응답은 캐시에 넣지 않는다.
  */
