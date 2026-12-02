@@ -6,12 +6,16 @@
                           │  └→ search_alternative → pick_candidates → lookup_candidate ↺ (후보마다, 최대 3번)
                           └──(다음 품목)──────────────────────────────┘
                           └→ make_plan ─(계획에 넣을 품목 없음)──────────→ END  NO_PLAN (저장 안 함)
-                                └→ validate ─(실패)────────────────────→ END  VALIDATION_FAILED (저장 안 함)
-                                      └─(통과)→ save → END  SAVED (PENDING)
+                                └→ validate ─(통과)→ save → END  SAVED (PENDING)
+                                      └─(실패)→ revise ─(고칠 수 없음 · 검증 3번째)─→ END  VALIDATION_FAILED (저장 안 함)
+                                                  └─(고침)→ 대안 찾기(search_alternative …) 또는 make_plan → validate
+                                                            (고치고 나서 남은 줄이 없으면 make_plan 에서 NO_PLAN)
     조회 · 검색 어디서든 로그인 필요 · 조회 오류면 → END  LOOKUP_STOPPED (저장 안 함)
 
-지금 버전은 검증 전에 확인된 사유(품절 · 상품 없음 · 지정 상품 없음)까지 대안을 찾는다.
-검증에서 떨어진 사유(가격 기준 초과 · 도착 늦음)의 대안 탐색은 다음 단계다.
+대안을 찾는 확인된 사유는 둘로 나뉜다: 상품 조회에서 아는 것(품절 · 상품 없음 · 지정 상품 없음)과
+Spring 검증에서 아는 것(지정 상품이 가격 기준 초과 · 도착 늦음). 뒤쪽은 revise 가 검증 결과를 보고 대안 찾기로 보낸다.
+- 검증에서 대안 줄이 떨어지면(가격 · 도착 · 대체 조건) 조회해 둔 다음 후보로 바꾼다. 그 밖의 검증 실패는 고치지 않고 실패로 끝낸다.
+  검증은 MAX_VALIDATIONS 번까지만 부른다.
 - 대안은 사유가 확인된 품목만, 같은 거래처(쇼핑몰) 안에서 찾는다. 로그인 필요 · 조회 오류는 품절이 아니다.
   대안을 찾지 않고 작업을 멈춘다 (docs/rules/domain.md 발주 · 구매 3).
 - 후보 고르기만 선택기(LLM)가 한다: 검색 결과의 상품명을 보고 이 품목으로 쓸 수 있는 상품을 고른다. 가격 · 판매자는 보여 주지 않는다.
@@ -92,21 +96,34 @@ class PurchaseOutcome(StrEnum):
 class CheckOutcome(StrEnum):
     """품목마다 지정 상품을 확인한 결과 (evidence.checks[].outcome, 계약 README 제안 저장).
 
-    planned 와 함께 읽는다: 위 세 사유(SEARCHABLE)는 planned=true 면 대안 상품으로 계획했고, false 면 쓸 수 있는 대안이 없었다.
+    planned 와 함께 읽는다: 대안을 찾는 사유(SEARCHABLE)는 planned=true 면 대안 상품으로 계획했고, false 면 쓸 수 있는 대안이 없었다.
     """
 
     OK = "OK"
     OUT_OF_STOCK = "OUT_OF_STOCK"                   # 조회 성공 · 품절
     PRODUCT_NOT_FOUND = "PRODUCT_NOT_FOUND"         # 상품 없음 · 거래 중단
     NO_DESIGNATED_PRODUCT = "NO_DESIGNATED_PRODUCT"  # 지정 상품을 정하지 않아 검색으로 고른다
+    PRICE_LIMIT_EXCEEDED = "PRICE_LIMIT_EXCEEDED"   # 지정 상품이 Spring 검증에서 가격 기준을 넘음
+    ARRIVAL_TOO_LATE = "ARRIVAL_TOO_LATE"           # 지정 상품이 Spring 검증에서 필요일까지 못 옴
     DESIGNATED_URL_ONLY = "DESIGNATED_URL_ONLY"     # 주소만 있음. 주소로 조회할 방법이 정해지기 전까지 검색으로 바꿔 사지 않는다
     UNIT_UNKNOWN = "UNIT_UNKNOWN"                   # 상품 포장 단위를 품목 관리 단위로 바꿀 수 없음
     OPTION_UNKNOWN = "OPTION_UNKNOWN"               # 살 옵션을 정할 수 없음 (설정한 옵션이 없고 상품 옵션이 여럿)
     PRODUCT_DATA_INVALID = "PRODUCT_DATA_INVALID"   # 조회 결과를 계획에 쓸 수 없음 (다른 상품 번호 · 빈 이름 · 빈 판매자)
 
 
-# 대안을 찾아도 되는 확인된 사유 (계약 alternative.reason 중 검증 전에 아는 것)
-SEARCHABLE = frozenset({CheckOutcome.OUT_OF_STOCK, CheckOutcome.PRODUCT_NOT_FOUND, CheckOutcome.NO_DESIGNATED_PRODUCT})
+# 대안을 찾아도 되는 확인된 사유 (계약 alternative.reason). 앞 셋은 상품 조회에서, 뒤 둘은 Spring 검증에서 안다
+SEARCHABLE = frozenset({
+    CheckOutcome.OUT_OF_STOCK,
+    CheckOutcome.PRODUCT_NOT_FOUND,
+    CheckOutcome.NO_DESIGNATED_PRODUCT,
+    CheckOutcome.PRICE_LIMIT_EXCEEDED,
+    CheckOutcome.ARRIVAL_TOO_LATE,
+})
+# 검증에서 떨어졌을 때 고칠 수 있는 코드 (계약 README 검증 실패 뒤). 그 밖의 코드 · 품목 번호 없는 문제는 작업을 실패로 끝낸다
+#   지정 상품 줄: 확인된 사유가 되어 대안을 찾는다 / 대안 줄: 그 대안을 버리고 조회해 둔 다음 후보로 바꾼다
+REVISABLE_DESIGNATED = frozenset({"PRICE_LIMIT_EXCEEDED", "ARRIVAL_TOO_LATE"})
+REVISABLE_ALTERNATIVE = REVISABLE_DESIGNATED | {"SUBSTITUTE_NOT_ALLOWED"}
+MAX_VALIDATIONS = 3                             # 한 작업에서 Spring 검증을 부르는 횟수 한도
 # 대안 찾기 단계(state.alt.stage) → 그 단계를 하는 노드
 ALT_STAGES = {"SEARCH": "search_alternative", "PICK": "pick_candidates", "LOOKUP": "lookup_candidate"}
 
@@ -139,8 +156,11 @@ class PurchaseState(TypedDict, total=False):
     # 지금 대안을 찾는 품목 (없으면 None):
     # { itemId, reason, designatedRef, stage: SEARCH · PICK · LOOKUP, found: [CandidateView], candidates: [productId], lines: [PlanItem] }
     alt: dict[str, Any] | None
+    queue: list[dict[str, Any]]                 # 검증에서 떨어져 대안을 찾아야 하는 품목들 (alt 와 같은 모양, 차례로 alt 가 된다)
+    spares: dict[str, list[dict[str, Any]]]     # 품목 번호(글자) → 조회해 두고 쓰지 않은 대안 줄 (총비용이 싼 순서)
     plan: dict[str, Any]                        # 검증에 보낼 계획 (계획에 넣을 줄이 있을 때만)
-    validation: dict[str, Any]
+    validation: dict[str, Any]                  # 마지막 검증 결과
+    validations: int                            # 검증을 부른 횟수
     stop_reason: str                            # LOOKUP_STOPPED 일 때 실행기 결과 코드 (로그 · 디버깅용)
     outcome: str
     suggestion_id: int
@@ -176,12 +196,12 @@ def search_keyword(item: PurchaseContextItem) -> str:
     return (configured.strip() or item.name.strip())[:MAX_KEYWORD_LENGTH]
 
 
-def lowest_total_cost(lines: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """필요량을 채우는 총비용(수량 × 가격 + 배송비)이 가장 싼 줄. 같으면 먼저 온(선택기가 더 맞다고 한) 줄.
+def by_total_cost(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """필요량을 채우는 총비용(수량 × 가격 + 배송비)이 싼 순서. 같으면 먼저 온(선택기가 더 맞다고 한) 줄이 앞이다.
 
     수량은 이미 상품 포장을 관리 단위로 바꿔 올림한 값이다 (docs/rules/domain.md 발주 · 구매 4: 배송비를 포함한 총비용으로 비교).
     """
-    return min(lines, key=lambda line: line["qty"] * line["unitPrice"] + line["shippingFee"], default=None)
+    return sorted(lines, key=lambda line: line["qty"] * line["unitPrice"] + line["shippingFee"])
 
 
 def fits_item(item: PurchaseContextItem, line: PlanItem) -> bool:
@@ -208,6 +228,8 @@ REASON_TEXT = {
     CheckOutcome.OUT_OF_STOCK: "지정 상품 품절",
     CheckOutcome.PRODUCT_NOT_FOUND: "지정 상품 없음",
     CheckOutcome.NO_DESIGNATED_PRODUCT: "지정 상품을 정하지 않음",
+    CheckOutcome.PRICE_LIMIT_EXCEEDED: "지정 상품이 가격 기준을 넘음",
+    CheckOutcome.ARRIVAL_TOO_LATE: "지정 상품이 필요일까지 오지 않음",
     CheckOutcome.DESIGNATED_URL_ONLY: "지정 상품 주소만 있음",
     CheckOutcome.UNIT_UNKNOWN: "상품 포장 단위 확인 필요",
     CheckOutcome.OPTION_UNKNOWN: "상품 옵션 확인 필요",
@@ -229,6 +251,8 @@ def build_summary(context: PurchaseContext, checks: list[dict[str, Any]]) -> str
         text = REASON_TEXT[outcome]
         if check["planned"]:
             replaced.append(f"{names[check['itemId']]} ({text})")
+        elif check.get("rejectedCode"):         # 대안을 찾았지만 Spring 검증에서 떨어졌다 ("대안 없음"과 구분한다)
+            missing.append(f"{names[check['itemId']]} ({text}, 찾은 대안이 조건에 맞지 않음)")
         else:
             missing.append(f"{names[check['itemId']]} ({text}{', 대안 없음' if outcome in SEARCHABLE else ''})")
     parts = []
@@ -319,17 +343,30 @@ def build_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpoi
         return {"outcome": PurchaseOutcome.LOOKUP_STOPPED.value, "stop_reason": result.error_code.value}
 
     def finish_alt(state: PurchaseState, alt: dict[str, Any]) -> dict:
-        """대안 찾기를 끝낸다: 쓸 수 있는 후보가 있으면 가장 싼 것을 계획에 넣고, 없으면 품목을 뺀다."""
-        best = lowest_total_cost(alt["lines"])
+        """대안 찾기를 끝낸다: 쓸 수 있는 후보가 있으면 가장 싼 것을 계획에 넣고, 없으면 품목을 뺀다.
+
+        쓰지 않은 후보는 버리지 않고 남겨 둔다 (검증에서 이 대안이 떨어지면 다시 조회하지 않고 다음 후보를 쓴다).
+        검증에서 떨어져 기다리는 품목(queue)이 있으면 다음 품목의 대안 찾기를 시작한다.
+        """
+        best, *spare = by_total_cost(alt["lines"]) or [None]
         check = _check(alt["itemId"], alt["designatedRef"], CheckOutcome(alt["reason"]), planned=best is not None)
-        lines = [*state["lines"], best] if best else state["lines"]
-        return {"checks": [*state["checks"], check], "lines": lines, "alt": None}
+        queue = state["queue"]
+        return {
+            "checks": _put_check(state["checks"], check),
+            "lines": [*state["lines"], best] if best else state["lines"],
+            "spares": state["spares"] | {str(alt["itemId"]): spare},
+            "alt": queue[0] if queue else None,
+            "queue": queue[1:],
+        }
 
     # ---------- 노드 ----------
 
     def load_context(state: PurchaseState) -> dict:
         context = spring.get_purchase_context(state["job_id"])
-        return {"context": context.model_dump(mode="json"), "checks": [], "lines": [], "alt": None}
+        return {
+            "context": context.model_dump(mode="json"),
+            "checks": [], "lines": [], "alt": None, "queue": [], "spares": {}, "validations": 0,
+        }
 
     def check_item(state: PurchaseState) -> dict:
         """아직 확인하지 않은 다음 품목 하나의 지정 상품을 확인한다."""
@@ -340,13 +377,13 @@ def build_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpoi
             if config and config.product_url:
                 check = _check(item.item_id, None, CheckOutcome.DESIGNATED_URL_ONLY, planned=False)
                 return {"checks": [*state["checks"], check]}
-            return {"alt": _new_alt(item, CheckOutcome.NO_DESIGNATED_PRODUCT, None)}
+            return {"alt": _new_alt(item.item_id, CheckOutcome.NO_DESIGNATED_PRODUCT, None)}
         result = spring.lookup_product(state["job_id"], ProductLookupRequest(payload=LookupProductPayload(product_id=ref)))
         outcome, line = _line_from_lookup(item, ref, result, wanted_option=config.option_id, alternative=None)
         if outcome is None:
             return stopped(result)
         if outcome in SEARCHABLE:
-            return {"alt": _new_alt(item, outcome, ref)}
+            return {"alt": _new_alt(item.item_id, outcome, ref)}
         lines = [*state["lines"], line.model_dump(mode="json")] if line else state["lines"]
         return {"checks": [*state["checks"], _check(item.item_id, ref, outcome, planned=line is not None)], "lines": lines}
 
@@ -413,15 +450,61 @@ def build_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpoi
     def make_plan(state: PurchaseState) -> dict:
         if not state["lines"]:
             return {"outcome": PurchaseOutcome.NO_PLAN.value}
-        plan = PurchasePlan(supplier_id=state["context"]["supplier"]["supplierId"], items=state["lines"])
+        # 줄 순서는 맥락의 품목 순서로 맞춘다 (대안으로 바꾼 줄이 뒤로 밀리지 않게)
+        order = {item["itemId"]: index for index, item in enumerate(state["context"]["items"])}
+        lines = sorted(state["lines"], key=lambda line: order[line["itemId"]])
+        plan = PurchasePlan(supplier_id=state["context"]["supplier"]["supplierId"], items=lines)
         return {"plan": plan.model_dump(mode="json")}
 
     def validate(state: PurchaseState) -> dict:
         validation = spring.validate_purchase_plan(state["job_id"], PurchasePlan.model_validate(state["plan"]))
-        result: dict[str, Any] = {"validation": validation.model_dump(mode="json")}
-        if not validation.valid:
-            result["outcome"] = PurchaseOutcome.VALIDATION_FAILED.value
-        return result
+        return {"validation": validation.model_dump(mode="json"), "validations": state["validations"] + 1}
+
+    def revise(state: PurchaseState) -> dict:
+        """검증에서 떨어진 계획을 고친다. 고칠 수 없으면 작업을 실패로 끝낸다 (저장하지 않는다).
+
+        - 지정 상품 줄이 가격 기준 초과 · 도착 늦음: 확인된 사유다. 그 품목의 대안을 찾는다 (queue → alt)
+        - 대안 줄이 가격 기준 초과 · 도착 늦음 · 대체 조건 위반: 조회해 둔 다음 후보로 바꾼다. 없으면 품목을 뺀다
+        - 그 밖의 코드 · 품목 번호 없는 문제 · 검증 횟수 한도: 실패. 대안으로 풀 수 있는 문제가 아니다
+        """
+        issues = state["validation"]["issues"]
+        lines = {line["itemId"]: line for line in state["lines"]}
+        fixable = bool(issues) and all(
+            issue["itemId"] in lines
+            and issue["code"] in (REVISABLE_ALTERNATIVE if lines[issue["itemId"]]["alternative"] else REVISABLE_DESIGNATED)
+            for issue in issues
+        )
+        if not fixable or state["validations"] >= MAX_VALIDATIONS:
+            logger.warning(
+                "발주 제안 작업 %s: 검증 %s번째 실패로 끝냄 (%s)",
+                state["job_id"], state["validations"], sorted({issue["code"] for issue in issues}),
+            )
+            return {"outcome": PurchaseOutcome.VALIDATION_FAILED.value}
+
+        first_code: dict[int, str] = {}         # 품목마다 첫 문제의 코드 (문제 목록 순서)
+        for issue in issues:
+            first_code.setdefault(issue["itemId"], issue["code"])
+        checks, spares, queue = state["checks"], dict(state["spares"]), []
+        # 떨어진 줄을 먼저 모두 뺀다. 남은 줄(통과한 줄 + 아래에서 바꿔 넣은 줄)이 쓰는 상품만 "이미 쓰는 상품"이다
+        rejected = {item_id: lines.pop(item_id) for item_id in first_code}
+        for item_id, code in first_code.items():
+            if rejected[item_id]["alternative"] is None:
+                queue.append(_new_alt(item_id, CheckOutcome(code), rejected[item_id]["productRef"]))
+                continue
+            used = {line["productRef"] for line in lines.values()}     # 다른 품목이 쓰는 상품은 다음 후보로 쓰지 않는다
+            rest = [spare for spare in spares.get(str(item_id), []) if spare["productRef"] not in used]
+            spares[str(item_id)] = rest[1:]
+            if rest:
+                lines[item_id] = rest[0]
+            else:                               # 대안이 검증에서 떨어졌고 바꿀 후보도 없다: 품목을 빼고 그 코드를 남긴다
+                checks = [
+                    check | {"planned": False, "rejectedCode": code} if check["itemId"] == item_id else check
+                    for check in checks
+                ]
+        return {
+            "lines": list(lines.values()), "checks": checks, "spares": spares,
+            "alt": queue[0] if queue else None, "queue": queue[1:],
+        }
 
     def save(state: PurchaseState, config: RunnableConfig) -> dict:
         context = PurchaseContext.model_validate(state["context"])
@@ -443,6 +526,7 @@ def build_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpoi
                 generation_context={
                     "jobId": state["job_id"],
                     "graphVersion": GRAPH_VERSION,
+                    "validations": state["validations"],            # 검증을 부른 횟수 (1 = 한 번에 통과)
                     "generatedAt": datetime.now(UTC).isoformat(),   # 기준 시각 (offset 이 붙은 ISO 8601)
                 },
                 # 워커가 넣어 준 이번 실행의 LangSmith 루트 실행 ID (추적을 끄면 없음)
@@ -458,8 +542,8 @@ def build_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpoi
         return END if state.get("outcome") else ENTRY_NODE
 
     def next_step(state: PurchaseState) -> str:
-        """품목 확인 · 대안 찾기 단계들이 함께 쓰는 갈림길."""
-        if state.get("outcome"):                # 로그인 필요 · 조회 오류로 멈춤
+        """품목 확인 · 대안 찾기 · 계획 고치기 단계들이 함께 쓰는 갈림길."""
+        if state.get("outcome"):                # 로그인 필요 · 조회 오류로 멈춤, 또는 고칠 수 없는 검증 실패
             return END
         if state.get("alt"):                    # 대안을 찾는 중인 품목이 있으면 그 단계로
             return ALT_STAGES[state["alt"]["stage"]]
@@ -478,14 +562,15 @@ def build_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpoi
     builder.add_node("lookup_candidate", lookup_candidate)
     builder.add_node("make_plan", make_plan)
     builder.add_node("validate", validate)
+    builder.add_node("revise", revise)
     builder.add_node("save", save)
 
     item_steps = ["check_item", *ALT_STAGES.values(), "make_plan", END]
     builder.add_conditional_edges(START, skip_if_done, [ENTRY_NODE, END])
-    for node in (ENTRY_NODE, "check_item", *ALT_STAGES.values()):
+    for node in (ENTRY_NODE, "check_item", *ALT_STAGES.values(), "revise"):
         builder.add_conditional_edges(node, next_step, item_steps)
     builder.add_conditional_edges("make_plan", stop_or("validate"), ["validate", END])
-    builder.add_conditional_edges("validate", stop_or("save"), ["save", END])
+    builder.add_conditional_edges("validate", lambda state: "save" if state["validation"]["valid"] else "revise", ["save", "revise"])
     builder.add_edge("save", END)
 
     return builder.compile(checkpointer=checkpointer)
@@ -495,8 +580,15 @@ def _check(item_id: int, ref: str | None, outcome: CheckOutcome, planned: bool) 
     return {"itemId": item_id, "productRef": ref, "outcome": outcome.value, "planned": planned}
 
 
-def _new_alt(item: PurchaseContextItem, reason: CheckOutcome, designated_ref: str | None) -> dict[str, Any]:
-    return {"itemId": item.item_id, "reason": reason.value, "designatedRef": designated_ref, "stage": "SEARCH", "lines": []}
+def _put_check(checks: list[dict[str, Any]], check: dict[str, Any]) -> list[dict[str, Any]]:
+    """그 품목의 확인 결과가 이미 있으면 바꾸고(검증 뒤 대안), 없으면 끝에 더한다."""
+    if any(existing["itemId"] == check["itemId"] for existing in checks):
+        return [check if existing["itemId"] == check["itemId"] else existing for existing in checks]
+    return [*checks, check]
+
+
+def _new_alt(item_id: int, reason: CheckOutcome, designated_ref: str | None) -> dict[str, Any]:
+    return {"itemId": item_id, "reason": reason.value, "designatedRef": designated_ref, "stage": "SEARCH", "lines": []}
 
 
 def _line_from_lookup(

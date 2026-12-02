@@ -14,6 +14,7 @@ from langchain_core.exceptions import ModelRefusalError, OutputParserException
 from app.graphs.purchase import (
     MAX_CANDIDATE_LOOKUPS,
     MAX_CANDIDATES_SHOWN,
+    MAX_VALIDATIONS,
     CandidatePickError,
     CheckOutcome,
     LlmCandidatePicker,
@@ -22,7 +23,7 @@ from app.graphs.purchase import (
     build_pick_prompt,
     build_purchase_graph,
     build_summary,
-    lowest_total_cost,
+    by_total_cost,
     order_qty,
     pick_option,
     search_keyword,
@@ -43,6 +44,7 @@ from tests.purchase_fakes import (
     FakePicker,
     FakeSpring,
     failed,
+    invalid,
     load,
     lookup,
     run,
@@ -83,6 +85,7 @@ def test_designated_products_in_stock_are_validated_and_saved_without_search():
     assert saved.evidence["validation"] == VALID.model_dump(mode="json")
     context = saved.generation_context
     assert context["jobId"] == 1 and context["graphVersion"] == "purchase-suggest/1"
+    assert context["validations"] == 1                                  # 한 번에 통과
     assert datetime.fromisoformat(context["generatedAt"]).tzinfo is not None
 
 
@@ -486,14 +489,14 @@ def test_search_keyword_falls_back_to_item_name_and_is_cut_to_the_limit():
     assert search_keyword(coffee.model_copy(update={"purchase_config": long_config})) == "가" * 100
 
 
-def test_lowest_total_cost_includes_shipping_and_prefers_earlier_line_on_tie():
+def test_by_total_cost_includes_shipping_and_keeps_earlier_line_first_on_tie():
     lines = [
-        {"productRef": "A", "qty": 10, "unitPrice": 20000, "shippingFee": 0},       # 200,000원
         {"productRef": "B", "qty": 20, "unitPrice": 9000, "shippingFee": 30000},    # 낱개는 싸지만 배송비까지 210,000원
-        {"productRef": "C", "qty": 10, "unitPrice": 19700, "shippingFee": 3000},    # 200,000원 (같으면 먼저 온 A)
+        {"productRef": "A", "qty": 10, "unitPrice": 20000, "shippingFee": 0},       # 200,000원
+        {"productRef": "C", "qty": 10, "unitPrice": 19700, "shippingFee": 3000},    # 200,000원 (같으면 먼저 온 A 가 앞)
     ]
-    assert lowest_total_cost(lines)["productRef"] == "A"
-    assert lowest_total_cost([]) is None
+    assert [line["productRef"] for line in by_total_cost(lines)] == ["A", "C", "B"]
+    assert by_total_cost([]) == []
 
 
 def test_shipping_fee_changes_which_candidate_is_chosen():
@@ -590,6 +593,189 @@ def test_only_the_first_candidates_are_shown_to_the_picker():
 
     assert MAX_CANDIDATES_SHOWN == 20
     assert picker.asked[0][1] == [f"P-3{n:03d}" for n in range(20)]     # 검색 결과가 많아도 앞에서 20개만 (비용 한도)
+
+
+# ---------- 검증에서 떨어진 뒤 계획 고치기 ----------
+
+
+@pytest.mark.parametrize(
+    ("code", "reason_text"),
+    [("PRICE_LIMIT_EXCEEDED", "지정 상품이 가격 기준을 넘음"), ("ARRIVAL_TOO_LATE", "지정 상품이 필요일까지 오지 않음")],
+)
+def test_designated_product_rejected_by_validation_is_replaced_and_validated_again(code, reason_text):
+    spring = FakeSpring(
+        {"P-1001": COFFEE, "P-1002": MILK, "P-2001": ALT_1KG},
+        [invalid((code, 21)), VALID],
+        searches=coffee_search(summary("P-2001")),
+    )
+    picker = FakePicker([["P-2001"]])
+
+    result = run(spring, picker)
+
+    assert result["outcome"] == PurchaseOutcome.SAVED
+    first, second = spring.validated
+    assert [line.product_ref for line in first.items] == ["P-1001", "P-1002"]
+    assert [line.product_ref for line in second.items] == ["P-2001", "P-1002"]      # 줄 순서는 품목 순서 그대로
+    coffee = second.items[0]
+    assert (coffee.alternative.reason, coffee.alternative.designated_product_ref) == (code, "P-1001")
+    saved = spring.saved[0]
+    assert saved.evidence["checks"][0] == {"itemId": 21, "productRef": "P-1001", "outcome": code, "planned": True}
+    assert saved.summary == f"대안 상품으로 고른 품목: 원두 ({reason_text})"
+    assert saved.evidence["validation"] == VALID.model_dump(mode="json")              # 근거에는 통과한 검증 결과
+    assert saved.generation_context["validations"] == 2
+
+
+def test_two_rejected_designated_products_are_searched_in_issue_order():
+    milk_alt = lookup(
+        "P-3001", name="우유 1L x 10개 (다른 판매자)", options=[{"optionId": "D", "optionName": "기본"}],
+        packQty=10000, packUnit="ml", price=25000, shippingFee=0,
+    )
+    spring = FakeSpring(
+        {"P-1001": COFFEE, "P-1002": MILK, "P-2001": ALT_1KG, "P-3001": milk_alt},
+        [invalid(("ARRIVAL_TOO_LATE", 22), ("PRICE_LIMIT_EXCEEDED", 21)), VALID],
+        searches=coffee_search(summary("P-2001")) | {"우유": search("우유", summary("P-3001", name="우유 1L x 10개"))},
+    )
+    picker = FakePicker([["P-3001"], ["P-2001"]])
+
+    assert steps_of(spring, picker) == [
+        "load_context", "check_item", "check_item", "make_plan", "validate",
+        "revise",
+        "search_alternative", "pick_candidates", "lookup_candidate",      # 우유 (문제 목록의 첫 품목)
+        "search_alternative", "pick_candidates", "lookup_candidate",      # 원두
+        "make_plan", "validate", "save",
+    ]
+    assert spring.searched == ["우유", COFFEE_KEYWORD]
+    coffee, milk = spring.validated[1].items
+    assert (coffee.product_ref, coffee.alternative.reason) == ("P-2001", "PRICE_LIMIT_EXCEEDED")
+    assert (milk.product_ref, milk.alternative.reason) == ("P-3001", "ARRIVAL_TOO_LATE")
+
+
+def test_rejected_alternative_is_replaced_by_the_next_looked_up_candidate_without_searching_again():
+    spring = FakeSpring(
+        {"P-1001": SOLD_OUT_COFFEE, "P-1002": MILK, "P-2001": ALT_1KG, "P-2002": ALT_500G},
+        [invalid(("SUBSTITUTE_NOT_ALLOWED", 21)), VALID],
+        searches=coffee_search(summary("P-2001"), summary("P-2002")),
+    )
+    picker = FakePicker([["P-2001", "P-2002"]])
+
+    result = run(spring, picker)
+
+    assert result["outcome"] == PurchaseOutcome.SAVED
+    first, second = spring.validated
+    assert first.items[0].product_ref == "P-2002" and second.items[0].product_ref == "P-2001"   # 총비용 다음으로 싼 후보
+    assert second.items[0].alternative.reason == "OUT_OF_STOCK"
+    assert spring.searched == [COFFEE_KEYWORD] and len(picker.asked) == 1                         # 검색 · LLM 을 다시 부르지 않는다
+    assert spring.looked_up == ["P-1001", "P-2001", "P-2002", "P-1002"]                           # 조회도 다시 하지 않는다
+    assert spring.saved[0].evidence["checks"][0]["planned"] is True
+
+
+def test_rejected_alternative_without_another_candidate_is_dropped_and_the_rest_is_saved():
+    spring = FakeSpring(
+        {"P-1001": SOLD_OUT_COFFEE, "P-1002": MILK, "P-2001": ALT_1KG},
+        [invalid(("PRICE_LIMIT_EXCEEDED", 21)), VALID_MILK_ONLY],
+        searches=coffee_search(summary("P-2001")),
+    )
+
+    result = run(spring, FakePicker([["P-2001"]]))
+
+    assert result["outcome"] == PurchaseOutcome.SAVED
+    assert [line.item_id for line in spring.validated[1].items] == [22]
+    saved = spring.saved[0]
+    # 대안을 찾았지만 검증에서 떨어진 것은 "대안 없음"과 구분해 남긴다
+    assert saved.evidence["checks"][0] == {
+        "itemId": 21, "productRef": "P-1001", "outcome": "OUT_OF_STOCK", "planned": False, "rejectedCode": "PRICE_LIMIT_EXCEEDED",
+    }
+    assert saved.summary == "이번 발주에서 빠진 품목: 원두 (지정 상품 품절, 찾은 대안이 조건에 맞지 않음)"
+
+
+def test_two_rejected_alternatives_can_swap_to_a_candidate_the_other_one_frees():
+    # 원두: P-2001 사용 · 남은 후보 P-2002 / 우유: P-2002 사용 · 남은 후보 없음. 둘 다 떨어지면 우유가 놓은 P-2002 를 원두가 쓸 수 있다
+    items = [
+        item.model_copy(update={"purchase_config": None, "unit": "G", "need_qty": Decimal(1000), "needed_by": None})
+        for item in CONTEXT.items[:2]
+    ]
+    spring = FakeSpring(
+        {"P-2001": lookup("P-2001", price=10000), "P-2002": lookup("P-2002", price=20000)},
+        [invalid(("SUBSTITUTE_NOT_ALLOWED", 21), ("PRICE_LIMIT_EXCEEDED", 22)), VALID],
+        context=CONTEXT.model_copy(update={"items": items}),
+        searches={"원두": search("원두", summary("P-2001"), summary("P-2002")), "우유": search("우유", summary("P-2002"))},
+    )
+
+    result = run(spring, FakePicker([["P-2001", "P-2002"], ["P-2002"]]))
+
+    assert result["outcome"] == PurchaseOutcome.SAVED
+    assert [(line.item_id, line.product_ref) for line in spring.validated[1].items] == [(21, "P-2002")]
+    assert spring.saved[0].evidence["checks"][1]["rejectedCode"] == "PRICE_LIMIT_EXCEEDED"   # 우유는 바꿀 후보가 없어 빠진다
+
+
+def test_next_candidate_already_used_by_another_item_is_not_reused():
+    # 원두 대안: P-2001(싸다) → 남은 후보 P-2002. 우유가 그 P-2002 를 대안으로 썼다면, 원두는 P-2002 로 바꿀 수 없다
+    items = [
+        item.model_copy(update={"purchase_config": None, "unit": "G", "need_qty": Decimal(1000), "needed_by": None})
+        for item in CONTEXT.items[:2]
+    ]
+    spring = FakeSpring(
+        {"P-2001": lookup("P-2001", price=10000), "P-2002": lookup("P-2002", price=20000)},
+        [invalid(("SUBSTITUTE_NOT_ALLOWED", 21)), VALID_MILK_ONLY],
+        context=CONTEXT.model_copy(update={"items": items}),
+        searches={"원두": search("원두", summary("P-2001"), summary("P-2002")), "우유": search("우유", summary("P-2002"))},
+    )
+
+    result = run(spring, FakePicker([["P-2001", "P-2002"], ["P-2002"]]))
+
+    assert result["outcome"] == PurchaseOutcome.SAVED
+    assert [(line.item_id, line.product_ref) for line in spring.validated[0].items] == [(21, "P-2001"), (22, "P-2002")]
+    assert [(line.item_id, line.product_ref) for line in spring.validated[1].items] == [(22, "P-2002")]
+
+
+@pytest.mark.parametrize(
+    "issues",
+    [
+        [("QTY_MISMATCH", 21)],                                     # 계산이 어긋남: 대안으로 풀 문제가 아니다
+        [("PRODUCT_MISMATCH", 22)],
+        [("SOMETHING_NEW", 21)],                                    # 모르는 코드
+        [("SUBSTITUTE_NOT_ALLOWED", 21)],                           # 지정 상품 줄에는 맞지 않는 코드
+        [("PRICE_LIMIT_EXCEEDED", None)],                           # 품목 번호가 없다
+        [("PRICE_LIMIT_EXCEEDED", 99)],                             # 계획에 없는 품목
+        [("PRICE_LIMIT_EXCEEDED", 21), ("QTY_MISMATCH", 22)],       # 고칠 수 있는 것과 없는 것이 섞임
+        [],                                                         # 실패인데 문제 목록이 비었다
+    ],
+)
+def test_unfixable_validation_failure_ends_without_saving(issues):
+    spring, picker = FakeSpring({"P-1001": COFFEE, "P-1002": MILK}, [invalid(*issues)]), FakePicker()
+
+    result = run(spring, picker)
+
+    assert result["outcome"] == PurchaseOutcome.VALIDATION_FAILED
+    assert len(spring.validated) == 1 and spring.saved == []             # 다시 검증하지도, 저장하지도 않는다
+    assert spring.searched == [] and picker.asked == []
+
+
+def test_validation_is_called_at_most_three_times():
+    spring = FakeSpring(
+        {"P-1001": COFFEE, "P-1002": MILK, "P-2001": lookup("P-2001"), "P-2002": lookup("P-2002"), "P-2003": lookup("P-2003")},
+        [invalid(("PRICE_LIMIT_EXCEEDED", 21)), invalid(("SUBSTITUTE_NOT_ALLOWED", 21)), invalid(("SUBSTITUTE_NOT_ALLOWED", 21))],
+        searches=coffee_search(summary("P-2001"), summary("P-2002"), summary("P-2003")),
+    )
+
+    result = run(spring, FakePicker([["P-2001", "P-2002", "P-2003"]]))
+
+    assert MAX_VALIDATIONS == 3
+    assert result["outcome"] == PurchaseOutcome.VALIDATION_FAILED          # 남은 후보가 있어도 한도에서 멈춘다
+    assert len(spring.validated) == 3 and spring.saved == []
+
+
+def test_nothing_left_after_revising_ends_as_no_plan():
+    items = [CONTEXT.items[0], *[item.model_copy(update={"need_qty": None}) for item in CONTEXT.items[1:]]]
+    spring = FakeSpring(
+        {"P-1001": COFFEE}, [invalid(("ARRIVAL_TOO_LATE", 21))], context=CONTEXT.model_copy(update={"items": items})
+    )
+
+    result = run(spring)                                                # 검색 결과 0개 → 대안 없음
+
+    assert result["outcome"] == PurchaseOutcome.NO_PLAN
+    assert result["checks"] == [{"itemId": 21, "productRef": "P-1001", "outcome": "ARRIVAL_TOO_LATE", "planned": False}]
+    assert len(spring.validated) == 1 and spring.saved == []
 
 
 # ---------- 실제 선택기 (LLM). 가짜 모델로만 확인한다 ----------

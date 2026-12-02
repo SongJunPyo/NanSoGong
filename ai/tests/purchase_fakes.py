@@ -41,7 +41,18 @@ VALID_MILK_ONLY = PurchaseValidation.model_validate({
         "totalAmount": 234000,
     },
 })
-INVALID = PurchaseValidation.model_validate(load("validate.invalid.response.json"))
+INVALID = PurchaseValidation.model_validate(load("validate.invalid.response.json"))   # 원두 가격 기준 초과 + 우유 수량 불일치
+
+
+def invalid(*issues: tuple[str, int | None]) -> PurchaseValidation:
+    """(코드, 품목 번호) 문제들로 떨어진 검증 결과."""
+    return PurchaseValidation.model_validate({
+        "valid": False,
+        "issues": [{"code": code, "itemId": item_id, "message": "테스트"} for code, item_id in issues],
+        "calculated": None,
+    })
+
+
 START_INPUT = {"job_id": 1, "workflow_key": "purchase:store:1:supplier:3:0"}
 
 LOOKUP_EXAMPLE = load("result.lookup-product.succeeded.json", "executor")

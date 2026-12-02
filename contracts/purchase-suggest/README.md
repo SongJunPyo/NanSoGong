@@ -37,7 +37,7 @@ Python(`ai/tests/test_purchase_contracts.py`)이 이 파일들로 모양을 검�
 2. 필요량(`needQty`)이 0 보다 큰 품목마다 지정 상품(`purchaseConfig.productRef`)을 `LOOKUP_PRODUCT` 로 확인한다. 지정 상품이 없으면 `searchKeyword`(없으면 품목명)로 `SEARCH_PRODUCTS` 한다.
 3. 검색 결과(`ProductSummary`)에는 도착 예정일 · 포장 · 옵션이 없다. 고른 후보는 **`LOOKUP_PRODUCT` 로 다시 조회**하고, 계획에는 그 조회 결과의 값을 쓴다.
 4. 계획을 `purchase-plans/validate` 로 검증한다. 지정 상품이 가격 기준 초과 · 도착 늦음으로 실패하면 그것도 확인된 사유다.
-5. 사유가 **확인된** 품목만 같은 거래처에서 대안을 찾아(2 ~ 3 과 같은 방법) 다시 검증한다. 횟수 한도는 그래프 코드에 둔다.
+5. 사유가 **확인된** 품목만 같은 거래처에서 대안을 찾아(2 ~ 3 과 같은 방법) 다시 검증한다. 고르는 방법 · 횟수 한도는 아래 [대안 후보를 고르는 방법](#대안-후보를-고르는-방법-python) · [검증에서 떨어진 뒤](#검증에서-떨어진-뒤-python)에 있다.
 6. 통과하면 `PENDING` 제안으로 저장한다. 통과하지 못한 계획은 저장하지 않는다 (승인할 수 없다).
 
 ### 상품 조회 결과를 Python 이 다루는 방법
@@ -60,6 +60,20 @@ Python(`ai/tests/test_purchase_contracts.py`)이 이 파일들로 모양을 검�
 
 - 🚨 가정: `purchase-lookups` 는 Spring 이 결과를 받을 때까지 기다렸다가 돌려준다 (동기). 실행기 전달 방식이 미정이라, 기다리다 시간이 넘으면 `FAILED` · `LOOKUP_ERROR` 로 준다. `API` 거래처는 `commandId` 를 Spring 이 만든다.
 - 로그인 대기 뒤 재개(`WAITING_AUTH`)는 발주 실행(#40)에서 정한다. 발주 제안은 첫 버전에서 작업을 실패로 끝내고 사장님이 다시 시작한다.
+
+### 검증에서 떨어진 뒤 (Python)
+
+`validate` 가 `valid: false` 면 Python 은 `issues` 를 보고 계획을 고쳐 다시 검증한다. **검증은 한 작업에 최대 3번**이고, 그 안에 통과하지 못하면 저장하지 않고 작업을 실패(`VALIDATION_FAILED`)로 끝낸다. 고치고 나서 계획에 남은 줄이 없으면 다시 검증하지 않고 "넣을 품목 없음"(`NO_PLAN`)으로 끝낸다 (역시 저장하지 않는다).
+
+| 걸린 줄 | `issues[].code` | Python 이 하는 일 |
+|---|---|---|
+| 지정 상품 줄 (`alternative: null`) | `PRICE_LIMIT_EXCEEDED` · `ARRIVAL_TOO_LATE` | 확인된 사유다. 그 품목의 대안을 찾아(위 방법, 품목당 검색 · LLM 1번) 줄을 바꾼다. `checks` 의 `outcome` 은 그 코드가 된다 |
+| 대안 줄 | `PRICE_LIMIT_EXCEEDED` · `ARRIVAL_TOO_LATE` · `SUBSTITUTE_NOT_ALLOWED` | 그 대안을 버리고, 이미 조회해 둔 후보 중 총비용이 다음으로 싼 것으로 바꾼다 (다시 검색 · 조회하지 않는다). 남은 후보가 없으면 그 품목을 계획에서 빼고, `checks` 에 `planned: false` 와 떨어진 코드 `rejectedCode` 를 남긴다 |
+| 그 밖 | 다른 코드 (`QTY_MISMATCH` · `PRODUCT_MISMATCH` · `ALTERNATIVE_UNCONFIRMED` · 모르는 코드 등), `itemId` 가 없거나 계획에 없는 품목, `issues` 가 빈 실패 | 고치지 않고 작업을 실패로 끝낸다. 한 문제라도 여기에 들면 전체가 실패다 |
+
+- 그래서 위 세 코드는 **`itemId` 를 꼭 넣어** 주세요. 한 품목에 문제가 여럿이면 Python 은 목록에서 먼저 나온 코드를 사유로 쓴다.
+- **Spring 에 확인할 것**: 다시 보낸 계획의 대안 줄은 사유가 `PRICE_LIMIT_EXCEEDED` · `ARRIVAL_TOO_LATE` 일 수 있다. 이때 지정 상품은 품절이 아니다. Spring 은 이 사유를 지정 상품의 마지막 조회 결과를 가격 · 도착 기준에 다시 대어 확인해야 한다 (품절이 아니라고 `ALTERNATIVE_UNCONFIRMED` 로 거절하면 이 흐름이 통과할 수 없다).
+- 제안 `generationContext.validations` 에 검증을 부른 횟수를 남긴다 (1 = 한 번에 통과). `evidence.validation` 은 통과한 마지막 검증 결과다.
 
 ## 맥락 `context.response.json`
 
@@ -108,7 +122,7 @@ Python(`ai/tests/test_purchase_contracts.py`)이 이 파일들로 모양을 검�
 - `payload` = 검증을 통과한 계획 + Spring 이 계산한 `items[].lineAmount` · `totalAmount`.
 - `evidence`
   - `needs`: 품목별 필요량 근거 (맥락 값 사본)
-  - `checks`: 필요량이 있는 품목마다 지정 상품 확인 결과 `{ itemId, productRef, outcome, planned }`. `outcome` 은 **지정 상품**을 확인한 결과다: `OK` · 위 `alternative.reason` 코드 · `DESIGNATED_URL_ONLY` · `UNIT_UNKNOWN`(상품 포장 단위를 품목 관리 단위로 바꿀 수 없음) · `OPTION_UNKNOWN`(살 옵션을 정할 수 없음) · `PRODUCT_DATA_INVALID`(조회 결과를 계획에 쓸 수 없음: 요청과 다른 `productId` · 빈 상품명 · 빈 판매자). `planned` 는 계획에 넣었는지다. `outcome` 이 `alternative.reason` 코드일 때 `planned: true` 면 대안 상품으로 계획했고, `false` 면 쓸 수 있는 대안이 없었다 (따로 `NO_CANDIDATE` 코드를 두지 않는다)
+  - `checks`: 필요량이 있는 품목마다 지정 상품 확인 결과 `{ itemId, productRef, outcome, planned }`. `outcome` 은 **지정 상품**을 확인한 결과다: `OK` · 위 `alternative.reason` 코드 · `DESIGNATED_URL_ONLY` · `UNIT_UNKNOWN`(상품 포장 단위를 품목 관리 단위로 바꿀 수 없음) · `OPTION_UNKNOWN`(살 옵션을 정할 수 없음) · `PRODUCT_DATA_INVALID`(조회 결과를 계획에 쓸 수 없음: 요청과 다른 `productId` · 빈 상품명 · 빈 판매자). `planned` 는 계획에 넣었는지다. `outcome` 이 `alternative.reason` 코드일 때 `planned: true` 면 대안 상품으로 계획했고, `false` 면 쓸 수 있는 대안이 없었다 (따로 `NO_CANDIDATE` 코드를 두지 않는다). 대안을 찾았지만 Spring 검증에서 떨어져 뺐을 때만 `rejectedCode`(떨어진 검증 코드) 칸이 더 붙는다
   - `validation`: 통과한 검증 응답
 - 저장은 검증 통과(`PENDING`)만 합니다. 쿠폰과 달리 보류(`NEEDS_FIX`) 제안을 만들지 않습니다.
 
