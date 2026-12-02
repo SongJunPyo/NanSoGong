@@ -28,10 +28,11 @@ Python(`ai/tests/test_forecast_models.py`)과 Spring(`backend/.../contract/Forec
   | 그 메뉴의 첫 판매일(지금 연결 기준) 전 | 출시 전이라 예측에 쓸 기록이 없다 |
 
   - 두 이유를 한 `null` 로 합칩니다. 모델이 "출시 전"과 "기록 없음"을 구분해야 하면 칸을 추가합니다.
-  - 한 매장에 POS 연동이 둘 이상일 때 어느 연동의 수집 시작 · `completeThrough` 를 기준으로 할지는 **미정**입니다 ([아키텍처 미정 사항](../../docs/rules/architecture.md#미정-사항)).
+  - 한 매장에 POS 연동이 둘 이상일 때 어느 연동의 수집 시작 · `completeThrough` 를 기준으로 할지는 **미정**입니다 ([아키텍처 미정 사항](../../docs/rules/architecture.md#미정-사항)). 지금 Spring 은 매출 조회의 받은 범위와 같이, 매장 전체의 첫 판매일과 연결된 연동 중 가장 이른 마지막 동기화 시각을 씁니다 (가정).
 - **`historyTo` 는 `completeThrough`(판매를 다 받은 마지막 날, 연동의 `sync_state`) 이하**입니다. 다 받지 못한 날을 분석 기간에 넣으면 늦게 들어올 판매가 0 으로 굳기 때문입니다.
   - 그래서 `historyTo` 와 `targetFrom` 사이에 빈 날이 생길 수 있습니다 (예: 어제 판매를 다 받지 못했으면 `historyTo` = 그저께, `targetFrom` = 오늘). Python 은 빈 날을 허용합니다.
   - 빈 날만큼 예측 기간이 짧아집니다 (예측 끝 날짜는 `historyTo` + 14일 이내, 아래). 판매 수집이 14일 넘게 멈추면 예측할 날이 없습니다.
+  - **지금 Spring 은 `completeThrough` 대신 POS 마지막 동기화 날짜(한국)의 전날을 `historyTo` 로 씁니다.** 판매 수집 코드가 `sync_state.completeThrough` 를 아직 기록하지 않기 때문입니다 (데모 데이터만 채움). 동기화한 당일은 판매가 덜 들어왔을 수 있어 넣지 않습니다. 수집 코드가 `completeThrough` 를 기록하면 그 값으로 바꿉니다.
 - `dailySales` 는 `historyFrom` ~ `historyTo` 의 **모든 날을 한 번씩** 담습니다 (순서는 상관없음). 빠지거나 겹치면 400.
 - **분석 기간은 28일**(`historyTo` 포함 28일)입니다. 모델의 과거 판매 피처가 가장 멀리 보는 날이 데이터 마지막 날의 27일 전입니다. Python 이 받는 최소 길이는 예측기가 정하고(`lgbm-v2` 28일, 임시 예측기 `placeholder-ma` 14일), 최대는 1096일입니다.
 - 예측 기간은 `historyTo` 다음 날 이후이고, **예측 끝 날짜(`targetTo`)는 `historyTo` + 14일 이내**입니다. 모델이 데이터 마지막 날 다음 14일만 예측하기 때문입니다. 빈 날이 생기면 그만큼 예측 기간이 짧아집니다. 넘으면 400.
@@ -41,6 +42,7 @@ Python(`ai/tests/test_forecast_models.py`)과 Spring(`backend/.../contract/Forec
   - `schedules`: 그날 걸린 매장 일정 `{ scheduleId, type, expectedImpact }`. 숨긴 일정은 보내지 않습니다. 모델은 예측 기간 날의 일정만 씁니다 (`EXAM` · `VACATION` · `LOCAL_EVENT` · `OTHER` 의 `INCREASE` / `DECREASE`). 쓰지 않는 일정(`UNKNOWN` · 빈 `OTHER`)은 보내도 무시합니다. `scheduleId` 는 예측 근거 `drivers.scheduleIds` 에 남습니다.
   - 일정이 걸린 날은 `schedule.start_at` ~ `end_at` 의 한국 시간 날짜입니다. **`end_at` 은 끝을 포함하지 않는 시각**이라(종일 일정은 마지막 날의 다음 날 00:00), Spring 은 `end_at` 이 00:00 이면 그 날을 넣지 않습니다. 예: 12-01 00:00 ~ 12-03 00:00 종일 일정 → 12-01 · 12-02.
   - `TEMP_CLOSURE` 일정이 걸린 날은 `closed: true` 이고, 그 일정도 `schedules` 에 넣습니다 (휴무일 예측의 근거 `scheduleIds`).
+  - **지금 Spring 에는 매장 일정(`schedule`) 코드가 없어 `schedules` 는 늘 빈 목록이고, 임시휴무도 `closed` 에 넣지 않습니다.** `closed` 는 정기 휴무 요일만 반영합니다. 일정 코드가 생기면 위 규칙대로 채웁니다.
 - `dataAsOf` 는 **Spring 이 이 입력 판매량을 집계한 시각**(오프셋 포함 ISO 8601)이고, 응답에 그대로 돌아옵니다. 실행마다 새 값이라, 메뉴 연결이 바뀌거나 늦게 들어온 판매가 있으면 다음 실행의 예측에 반영됩니다. 저장할 때 예측을 구분하는 값으로 씁니다 ([AI 규칙 수요 예측](../../docs/rules/ai.md#수요-예측)).
 - `storeId` · `menuId` 는 모델 피처입니다. 학습에 없던 매장 · 메뉴는 모델 대신 기준값으로 예측합니다 (응답 `drivers.method`). 로그 · 추적에도 씁니다.
 
@@ -89,7 +91,7 @@ Python(`ai/tests/test_forecast_models.py`)과 Spring(`backend/.../contract/Forec
 | 500 | `INTERNAL_ERROR` | 그 밖의 서버 오류 | 함 |
 | — | — | 연결 실패 · 시간 초과 (응답을 받지 못함) | 함. 예측은 저장하지 않는 계산이라 다시 보내도 문제가 없다 |
 
-- 재시도 횟수 · 간격은 Spring 설정으로 정하고, 짧게(몇 번) 둡니다. `FORECAST_FAILED` 중 "예측기 결과가 계약에 맞지 않음"은 같은 입력이면 다시 보내도 같게 실패합니다. 재시도해도 실패하면 마지막 예측을 유지하고 다음 예약 실행을 기다립니다.
+- 재시도는 짧게 몇 번만 합니다. 지금 Spring 은 첫 호출을 포함해 최대 3번, 1초 간격입니다 (`AgentForecastRunService` 의 상수). `FORECAST_FAILED` 중 "예측기 결과가 계약에 맞지 않음"은 같은 입력이면 다시 보내도 같게 실패합니다. 재시도해도 실패하면 마지막 예측을 유지하고 다음 예약 실행을 기다립니다.
 - Spring 이 직접 만드는 코드 (`AgentForecastClient`). 응답에 쓸 수 있는 `code`(50자 이하 글자)가 없을 때 씁니다.
 
   | 코드 | 언제 | 재시도 |
