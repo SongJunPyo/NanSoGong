@@ -8,13 +8,14 @@ import { salesDateRangeLabel } from '@/features/sales/analytics'
 import { useSalesPeriod } from '@/features/sales/queries'
 import {
   SALES_PRESETS, formatSalesChangeAmount, formatSalesCount, formatSalesRate, formatSalesWon,
-  salesChangeDirection, salesComparisonRange, salesConnectionNotice, salesDefaultGroupBy, salesPresetRange, salesReceivedLabel,
+  salesChangeDirection, salesComparisonRange, salesConnectionNotice, salesDefaultGroupBy, salesPresetRange, salesReceivedLabel, salesTrendNotice,
 } from '@/features/sales/salesModel'
 import SalesTabs from '@/features/sales/components/SalesTabs'
 import SalesTrend from '@/features/sales/components/SalesTrend'
 import SalesCalendar from '@/features/sales/components/SalesCalendar'
 import SalesDateRange from '@/features/sales/components/SalesDateRange'
 import SalesViewControl from '@/features/sales/components/SalesViewControl'
+import SalesLoading from '@/features/sales/components/SalesLoading'
 import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { todayDateKey } from '@/utils/format'
@@ -38,14 +39,15 @@ export default function SalesPage() {
 function SalesContent() {
   const [preset, setPreset] = useState('month')
   const [range, setRange] = useState(() => salesPresetRange('month', todayDateKey()))
-  const [groupBy, setGroupBy] = useState(() => salesDefaultGroupBy(range))
+  const [groupBy, setGroupBy] = useState(() => salesDefaultGroupBy(range, 'month'))
   const compare = salesComparisonRange(range, preset)
-  const query = useSalesPeriod({ ...range, groupBy, compareFrom: compare.from, compareTo: compare.to })
+  const requestedGroup = salesTrendNotice(range, groupBy, preset) ? salesDefaultGroupBy(range, preset) : groupBy
+  const query = useSalesPeriod({ ...range, groupBy: requestedGroup, compareFrom: compare.from, compareTo: compare.to })
   const data = query.data
   const changeRange = (next, nextPreset) => {
     setPreset(nextPreset)
     setRange(next)
-    setGroupBy(salesDefaultGroupBy(next))
+    setGroupBy(salesDefaultGroupBy(next, nextPreset))
   }
 
   return (
@@ -56,6 +58,7 @@ function SalesContent() {
           <ArrowLeftRight size={17} aria-hidden="true" />입출금 보기
         </Link>
       </div>
+      {query.isFetching && <SalesLoading compact label="선택한 기간의 매출을 조회 중이에요" />}
       <div className="flex flex-wrap items-center gap-2">
         <div className="w-full sm:w-72">
           <SalesViewControl label="조회 기간" value={preset} onChange={(value) => changeRange(salesPresetRange(value, todayDateKey()), value)} items={SALES_PRESETS} />
@@ -69,7 +72,7 @@ function SalesContent() {
         {data && salesConnectionNotice(data.connections) && <Card tone="amber"><P>{salesConnectionNotice(data.connections)}</P><Link to="/settings/integrations" className="min-h-11 content-center font-bold text-woori-deep">연동 관리</Link></Card>}
         <SalesHero data={data} range={range} loading={query.isLoading} />
         <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[1.15fr_1fr]">
-          <SalesTrend data={data} groupBy={groupBy} onGroupByChange={setGroupBy} loading={query.isLoading} />
+          <SalesTrend data={data} range={range} preset={preset} groupBy={groupBy} onGroupByChange={setGroupBy} loading={query.isLoading} />
           <SalesCalendar key={range.to.slice(0, 7)} initialMonth={range.to.slice(0, 7)} showStatus={false} />
         </div>
       </>}

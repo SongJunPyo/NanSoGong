@@ -1,10 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cashflowConnectionNotice, cashflowDayKnown, cashflowDayLabel, cashflowDefaultRange, cashflowMonthCells, cashflowRangeError, shiftCashflowMonth } from './cashflow.js'
+import { cashflowConnectionNotice, cashflowDayKnown, cashflowDayLabel, cashflowDefaultRange, cashflowMonthCells, cashflowMonthRange, cashflowRangeError, shiftCashflowMonth } from './cashflow.js'
 import { formatCashflowAmount, formatCashflowCompact, formatCashflowSyncedAt, formatCashflowTime } from './format.js'
 
 test('한국 시간의 월 시작일과 오늘을 초기 기간으로 사용한다', () => {
   assert.deepEqual(cashflowDefaultRange(new Date('2026-11-30T15:01:00Z')), { from: '2026-12-01', to: '2026-12-01' })
+})
+
+test('조회 범위 밖 월 이동은 월 전체를 조회하고 현재 달은 오늘까지만 조회한다', () => {
+  assert.deepEqual(cashflowMonthRange('2026-11', '2026-12-02'), { from: '2026-11-01', to: '2026-11-30' })
+  assert.deepEqual(cashflowMonthRange('2026-12', '2026-12-02'), { from: '2026-12-01', to: '2026-12-02' })
+  assert.deepEqual(cashflowMonthRange('2024-02', '2026-12-02'), { from: '2024-02-01', to: '2024-02-29' })
+  assert.deepEqual(cashflowMonthRange(shiftCashflowMonth('2026-01', -1), '2026-12-02'), { from: '2025-12-01', to: '2025-12-31' })
 })
 
 test('기간 양 끝을 포함해 최대 366일과 윤년·실제 날짜를 검증한다', () => {

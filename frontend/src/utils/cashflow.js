@@ -9,6 +9,14 @@ export function cashflowDefaultRange(now = new Date()) {
   return { from: `${to.slice(0, 7)}-01`, to }
 }
 
+/** 조회 범위 밖 달로 이동하면 그 달을 새로 조회한다. 현재 달은 오늘까지만 본다. */
+export function cashflowMonthRange(monthKey, today = todayDateKey()) {
+  const from = `${monthKey}-01`
+  const last = new Date(`${from}T00:00:00Z`)
+  last.setUTCMonth(last.getUTCMonth() + 1, 0)
+  return { from, to: last.toISOString().slice(0, 10) < today ? last.toISOString().slice(0, 10) : today }
+}
+
 export function cashflowRangeError({ from, to }) {
   if (!from || !to) return '시작일과 종료일을 모두 선택해 주세요.'
   const validDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value)

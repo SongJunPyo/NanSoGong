@@ -2,8 +2,9 @@ import { useId, useState } from 'react'
 import { Clock3, TrendingUp } from 'lucide-react'
 import { Card, H2 } from '@/components/common/ui'
 import { won } from '@/lib/format'
-import { SALES_GROUP_BY_ITEMS, formatSalesCount, formatSalesWon, salesBucketLabel, salesGapPath, trimSalesHours } from '@/features/sales/salesModel'
+import { SALES_GROUP_BY_ITEMS, formatSalesCount, formatSalesWon, salesBucketLabel, salesGapPath, salesTrendNotice, trimSalesHours } from '@/features/sales/salesModel'
 import SalesViewControl from '@/features/sales/components/SalesViewControl'
+import SalesLoading from '@/features/sales/components/SalesLoading'
 
 const METRICS = [{ value: 'salesAmount', label: '금액' }, { value: 'orderCount', label: '건수' }]
 const formatMetric = (value, metric) => (metric === 'salesAmount' ? formatSalesWon(value) : formatSalesCount(value))
@@ -123,10 +124,11 @@ function PeriodSales({ buckets, groupBy, metric }) {
 }
 
 /** 매출 추이 (UF-17 2단계). trend 는 서버가 groupBy 단위로 묶은 값이다. */
-export default function SalesTrend({ data, groupBy, onGroupByChange, loading }) {
+export default function SalesTrend({ data, range, preset, groupBy, onGroupByChange, loading }) {
   const [metric, setMetric] = useState('salesAmount')
   const buckets = data?.trend ?? []
   const empty = !buckets.some((bucket) => known(bucket.salesAmount))
+  const notice = salesTrendNotice(range, groupBy, preset)
   return (
     <Card tone="line" gap="gap-4" pad="p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -134,7 +136,8 @@ export default function SalesTrend({ data, groupBy, onGroupByChange, loading }) 
         <div className="w-32"><SalesViewControl label="매출 추이 표시 기준" value={metric} onChange={setMetric} items={METRICS} /></div>
       </div>
       <SalesViewControl label="매출 추이 단위" value={groupBy} onChange={onGroupByChange} items={SALES_GROUP_BY_ITEMS} />
-      {loading ? <p role="status" className="py-16 text-center text-label text-ink-sub">추이를 불러오고 있어요.</p>
+      {notice ? <p role="status" className="rounded-input bg-woori-tint p-5 text-label text-ink-sub">{notice}</p>
+        : loading ? <SalesLoading label="매출 추이를 조회 중이에요" />
         : empty ? <p role="status" className="py-16 text-center text-label text-ink-sub">선택한 기간에 받은 판매 자료가 없어요.</p>
           : groupBy === 'HOUR' ? <HourlySales buckets={buckets} metric={metric} />
             : <PeriodSales key={`${data.from}-${data.to}-${groupBy}`} buckets={buckets} groupBy={groupBy} metric={metric} />}

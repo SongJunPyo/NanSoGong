@@ -46,13 +46,25 @@ export function salesComparisonRange(range, preset) {
   return { from: addDays(range.from, -length), to: addDays(range.from, -1) }
 }
 
-/** 기간 길이에 맞는 추이 단위: 하루면 시간, 두 달 안이면 일, 반년 안이면 주, 그 밖은 월 */
-export function salesDefaultGroupBy({ from, to }) {
+/** 이번 주·이번 달은 선택 의도를 따르고, 직접 지정은 실제 조회 일수로 정한다. */
+export function salesDefaultGroupBy({ from, to }, preset = 'custom') {
+  if (preset === 'week') return 'DAY'
+  if (preset === 'month') return 'WEEK'
   const days = daysBetween(from, to) + 1
   if (days <= 1) return 'HOUR'
-  if (days <= 62) return 'DAY'
-  if (days <= 186) return 'WEEK'
-  return 'MONTH'
+  if (days <= 7) return 'DAY'
+  return from.slice(0, 7) === to.slice(0, 7) ? 'WEEK' : 'MONTH'
+}
+
+export function salesTrendNotice({ from, to }, groupBy, preset = 'custom') {
+  const days = daysBetween(from, to) + 1
+  if (groupBy === 'HOUR' && (days !== 1 || preset === 'week' || preset === 'month')) return '시간대별 매출 추이를 보려면 하루만 설정해 주세요.'
+  if (groupBy === 'DAY' && preset === 'month') return '이번 달 매출은 주별 추이로 확인해 주세요. 일별 추이는 2~7일을 직접 설정해 주세요.'
+  if (groupBy === 'DAY' && days < 2 && preset !== 'week') return '일별 매출 추이를 보려면 최소 2일을 설정해 주세요.'
+  if (groupBy === 'DAY' && days > 7) return '8일 이상 조회할 때는 주별 또는 월별 매출 추이로 확인해 주세요.'
+  if (groupBy === 'WEEK' && days < 7 && preset !== 'month') return '주별 매출 추이를 보려면 일주일(7일) 이상 설정해 주세요.'
+  if (groupBy === 'MONTH' && from.slice(0, 7) === to.slice(0, 7)) return '월별 매출 추이를 보려면 다른 월을 포함해 설정해 주세요.'
+  return ''
 }
 
 const isKnown = (value) => value != null && Number.isFinite(Number(value))
