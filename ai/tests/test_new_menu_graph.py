@@ -238,7 +238,7 @@ def test_new_menu_prompt_has_sales_gaps_and_off_sale_mark():
     assert "- 카페라떼 | 320개 | +12.5%" in prompt             # 숫자는 Spring 이 준 값 그대로
     assert "- 바닐라라떼 | 80개 | -30.0%" in prompt
     assert GAP_MESSAGES["MISSING_UNIT_COST"] in prompt
-    assert GAP_MESSAGES["STOCK_NOT_PROVIDED"] not in prompt   # 우유 재고를 안다. 코드가 와도 "재고를 아는 품목이 없다" 안내는 넣지 않는다 (#234 전)
+    assert GAP_MESSAGES["STOCK_NOT_PROVIDED"] not in prompt   # 우유 재고를 아니 Spring 이 코드를 보내지 않는다 (#234)
     assert GAP_MESSAGES["SALES_NOT_RECEIVED"] not in prompt   # 오지 않은 코드의 안내는 넣지 않는다
     assert "2 | 우유 | ML | 4800 ML\n" in prompt and "4500" not in prompt   # 품목 줄은 재고에서 끝난다. 단가 · 판매가는 LLM 에 보내지 않는다
 
@@ -435,7 +435,7 @@ def test_trends_are_fetched_before_drafting_and_attached_to_evidence():
     assert evidence["valid"] is True and len(evidence["lines"]) == 2   # 검증 결과 칸은 그대로 있다 (#78)
     # 나머지 근거는 맥락 값 그대로
     assert evidence["sales"] == CONTRACT_CONTEXT.model_dump(mode="json")["sales"]
-    assert evidence["dataGaps"] == ["MISSING_UNIT_COST", "STOCK_NOT_PROVIDED"]
+    assert evidence["dataGaps"] == ["MISSING_UNIT_COST"]
     assert evidence["stock"] is None
 
 
