@@ -53,6 +53,16 @@ export function useRetryPosSync(couponId) {
   })
 }
 
+/** POS 등록 다시 확인 (CHECKING 만, UF-20 4). 성공하면 응답으로 결과 캐시를 바꾼다 → 확인 중이라 5초마다 다시 읽기가 이어진다 */
+export function useRecheckPosSync(couponId) {
+  const scope = useCouponAgentScope()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => couponHttp.recheckPosSync(scope.storeId, couponId),
+    onSuccess: (result) => client.setQueryData([...scope.root, 'pos-sync', String(couponId)], result),
+  })
+}
+
 /** 쿠폰 운영 설정 (UF-07 1단계). 화면에 들어올 때마다 새로 읽는다 */
 export function useCouponSettings() {
   const scope = useCouponAgentScope()

@@ -36,11 +36,13 @@ export const POS_SYNC_STEPS = ['승인', '반영 요청', '반영 완료', '사�
 
 /**
  * POS 반영 결과(#227) → 화면 표시. 상태는 서버 값 그대로 쓰고 문구 · 단계만 정한다.
- * kind: done(완료) · waiting(대기 · 확인 중, 자동으로 다시 읽음) · manual(직접 확인 필요) · failed(재시도 가능) · unsupported(조건을 바꿔야 함)
+ * kind: done(완료) · waiting(대기 · 확인 중, 자동으로 다시 읽음) · manual(직접 확인 필요, 다시 확인 가능) · failed(재시도 가능)
+ *       · blocked(기간 만료 · 조건 변경 — 다시 보내도 같아 새로 추천) · unsupported(POS 미지원 — 조건을 바꿔야 함)
  */
 export function posSyncView(sync) {
   const status = sync?.posSyncStatus
   if (status === 'SYNCED') return { kind: 'done', title: 'POS에 프로모션이\n등록됐어요', current: 3, failAt: -1 }
+  if (status === 'FAILED' && sync.retryable === false) return { kind: 'blocked', title: 'POS에 등록하지\n않았어요', current: 2, failAt: 2 }
   if (status === 'FAILED') return { kind: 'failed', title: 'POS 등록에 실패했어요', current: 2, failAt: 2 }
   if (status === 'UNSUPPORTED') return { kind: 'unsupported', title: 'POS가 이 조건을\n지원하지 않아요', current: 2, failAt: 2 }
   if (status === 'CHECKING' && sync.manualCheckNeeded) return { kind: 'manual', title: 'POS에서 등록 여부를\n확인해 주세요', current: 1, failAt: -1 }
