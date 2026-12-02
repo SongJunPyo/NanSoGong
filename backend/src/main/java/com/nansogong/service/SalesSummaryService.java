@@ -11,6 +11,7 @@ import com.nansogong.dto.SalesSummaryResponse.Bucket;
 import com.nansogong.dto.SalesSummaryResponse.Change;
 import com.nansogong.dto.SalesSummaryResponse.Comparison;
 import com.nansogong.dto.SalesSummaryResponse.Totals;
+import com.nansogong.dto.SalesWeekdaySales;
 import com.nansogong.model.IntegrationProvider;
 import com.nansogong.repository.SalesOrderRepository;
 import com.nansogong.repository.SalesOrderRepository.SalesSum;
@@ -30,6 +31,7 @@ import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -84,6 +86,28 @@ public class SalesSummaryService {
         }
         return hours(storeId, period).stream()
                 .map(b -> new SalesHourSales(b.hour(), b.orderCount(), b.salesAmount()))
+                .toList();
+    }
+
+    /**
+     * 쿠폰 제안 맥락(#258, 쿠폰 쪽)이 부른다: 기간 판매를 요일별로 (월 → 일, 매출 보기와 같은 기준).
+     * 받은 날만 더하고, 그 기간에 받은 날이 없는 요일은 줄을 만들지 않는다 (판매 0 과 구분).
+     * 기간에 받은 날이 하나도 없으면 null. 서버 안에서 부르는 함수라 checkOwner · 기간 검사는 부르는 쪽이 한다.
+     */
+    @Transactional(readOnly = true)
+    public List<SalesWeekdaySales> sumByWeekday(Long storeId, LocalDate from, LocalDate to) {
+        Period period = period(storeId, from, to, received(storeId));
+        if (period.total() == null) {
+            return null;
+        }
+        Map<DayOfWeek, Sum> byDay = new EnumMap<>(DayOfWeek.class);
+        for (DayValue day : period.days()) {
+            if (day.sum() != null) {
+                byDay.merge(day.date().getDayOfWeek(), day.sum(), Sum::plus);
+            }
+        }
+        return byDay.entrySet().stream()
+                .map(e -> new SalesWeekdaySales(e.getKey(), e.getValue().orders(), won(e.getValue().sales())))
                 .toList();
     }
 
