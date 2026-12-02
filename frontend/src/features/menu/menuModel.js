@@ -277,7 +277,6 @@ export function suggestionDraft(detail, categories) {
   return { ...emptyMenuDraft(category), name: detail?.menuName ?? '', price: detail?.suggestedPrice == null ? '' : Number(detail.suggestedPrice) }
 }
 
-/** 트렌드 근거 요약: 키워드마다 12주 전 · 최근 주 · 12주 최고 상대 관심도 (0~100, 검색 횟수가 아니다) */
 /**
  * 트렌드 근거 요약: 검색어마다 첫 주 · 마지막 주 · 최고 상대 관심도와 자료가 있는 주 수 (#272).
  * 네이버 응답은 검색이 적은 주를 빼고 준다. 그래서 첫 자료 · 마지막 자료를 첫 주 · 최근 주로 보지 않고,
