@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -59,6 +60,7 @@ class InventoryCountReminderFlowTest {
     @Autowired StoreRepository storeRepository;
     @Autowired SuggestionRepository suggestionRepository;
     @Autowired EntityManager entityManager;
+    @Autowired JdbcTemplate jdbc;
 
     Long memberId, storeId;
     int storeSeq;
@@ -161,6 +163,25 @@ class InventoryCountReminderFlowTest {
         assertThat(reminders).extracting(Suggestion::getWorkflowKey)
                 .containsExactly("STOCK_COUNT:" + thisWeek, "STOCK_COUNT:" + thisWeek.plusWeeks(1));
         assertThat(reminders).extracting(Suggestion::getStatus).containsExactly(SuggestionStatus.EXPIRED, SuggestionStatus.PENDING);
+    }
+
+    @Test
+    void 지난주_결정_전_알림은_모두_닫고_확인한_알림은_그대로_둔다() {
+        Long cup = item(storeId, "컵", null);
+        initial(storeId, cup, "500", Duration.ofDays(30));
+        inventoryCountReminderService.refresh(storeId, now.minus(Duration.ofDays(21)));   // 3주 전
+        inventoryCountReminderService.refresh(storeId, now.minus(Duration.ofDays(14)));   // 2주 전 (3주 전을 닫음)
+        inventoryCountReminderService.refresh(storeId, now.minus(Duration.ofDays(7)));    // 지난주 (2주 전을 닫음)
+        entityManager.flush();
+        // 3주 전은 사장님이 확인했고(나중에 생길 확인 처리), 2주 전은 아직 결정 전으로 남아 있었다고 둔다
+        jdbc.update("update suggestion set status = 'ACKNOWLEDGED' where store_id = ? and workflow_key = ?", storeId, "STOCK_COUNT:" + thisWeek.minusWeeks(3));
+        jdbc.update("update suggestion set status = 'PENDING' where store_id = ? and workflow_key = ?", storeId, "STOCK_COUNT:" + thisWeek.minusWeeks(2));
+        entityManager.clear();
+
+        assertThat(inventoryCountReminderService.refresh(storeId, now)).isTrue();
+
+        assertThat(reminders(storeId)).extracting(Suggestion::getStatus).containsExactly(
+                SuggestionStatus.ACKNOWLEDGED, SuggestionStatus.EXPIRED, SuggestionStatus.EXPIRED, SuggestionStatus.PENDING);
     }
 
     @Test

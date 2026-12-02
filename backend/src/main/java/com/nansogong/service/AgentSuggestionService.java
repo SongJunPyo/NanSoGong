@@ -367,7 +367,7 @@ public class AgentSuggestionService {
      * 주간 재고 정비 알림 저장 (UF-11 1단계). 서버 규칙(InventoryCountReminderJob: 매주 월요일 09:00 · 서버 시작 때)이 부른다.
      * 재고 부족 알림과 같은 STOCK_ALERT 유형이고 긴급도는 NORMAL 이다. 트랜잭션은 부르는 쪽에 묶인다.
      * - 업무 키 STOCK_COUNT:{그 주 월요일}. 그 주 알림이 이미 있으면(상태와 관계없이) 만들지 않는다: 한 주에 한 번 고정
-     * - 새로 만들면 지난주들의 결정 전 정비 알림을 만료(EXPIRED)로 닫는다
+     * - 새로 만들면 지난주들의 결정 전 정비 알림을 만료(EXPIRED)로 닫는다. 지난주 업무 키도 하나씩 잠근 뒤 읽어서 닫는다
      *
      * @return 새로 만들었으면 true, 그 주 알림이 이미 있으면 false
      */
@@ -379,9 +379,13 @@ public class AgentSuggestionService {
         if (suggestionRepository.findFirstByStoreIdAndWorkflowKeyOrderByVersionDesc(storeId, workflowKey).isPresent()) {
             return false;
         }
-        suggestionRepository.findByStoreIdAndSuggestionTypeAndStatusIn(storeId, SuggestionType.STOCK_ALERT, UNDECIDED).stream()
-                .filter(s -> s.getWorkflowKey().startsWith(STOCK_COUNT_KEY_PREFIX))
-                .forEach(Suggestion::expireIfUndecided);
+        // 지난주 알림도 업무 키마다 먼저 잠그고 읽어서 닫는다 (expireStockAlert · 승인과 같은 순서: 사장님 결정과 겹쳐도 덮어쓰지 않게).
+        // 키만 먼저 읽어서 잠그기 전의 옛 상태가 영속성 컨텍스트에 남지 않게 한다. 잠금 순서는 이번 주 → 지난주들(이름 순)
+        for (String oldKey : suggestionRepository.findWorkflowKeysByPrefix(storeId, SuggestionType.STOCK_ALERT, UNDECIDED, STOCK_COUNT_KEY_PREFIX)) {
+            suggestionRepository.lockWorkflow(storeId, oldKey);
+            suggestionRepository.findByStoreIdAndWorkflowKeyAndStatusIn(storeId, oldKey, UNDECIDED)
+                    .forEach(Suggestion::expireIfUndecided);
+        }
         suggestionRepository.save(Suggestion.createByRule(storeId, workflowKey, 1, null, SuggestionType.STOCK_ALERT,
                 SuggestionUrgency.NORMAL, DEFAULT_PRIORITY, title, summary, payload, evidence, weekStart));
         return true;
