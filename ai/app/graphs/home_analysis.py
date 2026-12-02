@@ -1,8 +1,22 @@
-"""홈 AI 운영 분석 (#298, 작업 OPERATIONS_ANALYSIS · scope HOME) 의 출력 검사. contracts/home-analysis/README.md.
+"""홈 AI 운영 분석 그래프 (#298, 작업 OPERATIONS_ANALYSIS · scope HOME). contracts/home-analysis/README.md.
 
-지금은 LLM 출력 검사(draft_problems)만 있다. 그래프 · 프롬프트는 다음 단위에서 이 파일에 더한다.
+    START ─(이미 끝난 작업)──────────────────────────────→ END
+      └→ load_context → generate ─(형식 오류)──────────────→ END  GENERATION_FAILED (저장 안 함)
+                          ↑   └→ check ─(통과)────→ save → END  SAVED
+                          └────────┤(문제 있음, 한도 남음: 문제를 알려 주고 다시)
+                                   └(문제 있음, 한도 다 씀)──────→ END  VALIDATION_FAILED (저장 안 함)
 
-출력 검사: Spring 에 저장하기 전에 본다. 문제 문장은 LLM 에 돌려줘 다시 쓰게 하는 데 쓴다.
+매출 분석 그래프(app/graphs/sales_analysis.py)와 단계 · 끝나는 곳이 같다. 결과 종류(AnalysisOutcome) · 형식 오류(AnalysisGenerationError)도 그쪽 것을 쓴다.
+- 숫자(매출 · 재고 · 증감)는 Spring 이 계산해 맥락으로 준다. 쓰는 쪽(HomeAnalysisWriter)은 요약 · 처리할 일 · 제안 충돌 글만 쓴다.
+  지금은 쓰는 쪽의 약속만 있다. 프롬프트 · 실제 LLM 작성기는 아직 없다.
+- 결과는 제안이 아니라 ai_job.result 에 저장한다 (home-analysis-result). 기준 시각 · 부족한 자료는 맥락 값, 기준 날짜는 작업 입력 값을 코드가 옮긴다.
+- 분석은 새 제안을 만들지 않는다. 결정 대기 제안을 suggestionId 로 가리키기만 한다. 충돌 표시는 승인을 막지 않는다.
+- 부족한 자료(missing)가 있어도 쓰는 쪽을 부른다. 읽지 못한 묶음은 null 그대로 넘긴다 (0 으로 바꾸지 않는다).
+- 다시 쓰기 한도(MAX_REVISIONS)를 다 써도 검사에 걸리면 아무것도 저장하지 않고 실패로 끝낸다 (걸린 항목만 빼고 저장하지 않는다).
+- 맥락 · 저장이 400 · 404 · 409 면 SpringRejected 가 그대로 올라가 작업 실행기가 SPRING_REJECTED 로 끝낸다.
+- 같은 jobId(thread)로 다시 실행해도, 이미 끝난 작업이면 아무것도 하지 않는다. 저장을 다시 보내도 Spring 이 처음 결과를 돌려준다.
+
+출력 검사 (draft_problems): Spring 에 저장하기 전에 본다. 문제 문장은 쓰는 쪽에 돌려줘 다시 쓰게 하는 데 쓴다.
 - 문장(summary · tasks 의 title · reason · conflicts 의 reason) 속 숫자 · 날짜는 맥락에 있는 값만 쓴다.
   규칙은 매출 분석과 같다 (app/graphs/sales_analysis.py: 값으로 비교, 반올림 · 단위를 바꾼 값은 없는 숫자)
   - 맥락 home 의 모든 값과 결정 대기 제안의 제목 · 요약 · 기준일을 본다
@@ -19,11 +33,20 @@
   - UTC 로 온 시각(sales.syncedUntil)은 적힌 날짜 그대로 본다 (한국 날짜와 하루 다를 수 있다)
 """
 
-from typing import Any
+from typing import Any, Protocol, TypedDict
 
+from langgraph.graph import END, START, StateGraph
+
+from app.clients.spring import SpringClient
 from app.graphs import sales_analysis
-from app.graphs.sales_analysis import unknown_numbers
-from app.models.home_analysis import HomeAnalysisDraft
+from app.graphs.sales_analysis import AnalysisGenerationError, AnalysisOutcome, unknown_numbers
+from app.models.home_analysis import HomeAnalysisContext, HomeAnalysisDraft, HomeAnalysisResult
+
+ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
+GRAPH_VERSION = "home-analysis/1"
+MAX_REVISIONS = 2                               # 검사에 걸렸을 때 다시 쓰게 하는 횟수 (매출 분석과 같다)
+
+# ---------- 출력 검사 ----------
 
 # 제안을 가리킬 수 있는 할 일 유형 (= 제안 유형). 나머지(RECEIVING · INVENTORY · REVIEW)는 가리킬 제안이 없다
 LINKABLE_TASK_TYPES = frozenset({"PURCHASE", "COUPON", "MENU"})
@@ -91,3 +114,96 @@ def draft_problems(draft: HomeAnalysisDraft, context: dict[str, Any]) -> list[st
         elif related not in pending:
             problems.append(f"제안 충돌 {i}: 결정 대기 제안 목록에 없는 relatedSuggestionId {related}")
     return problems
+
+
+# ---------- 그래프 ----------
+
+
+class HomeAnalysisWriter(Protocol):
+    """요약 · 처리할 일 · 제안 충돌을 쓰는 쪽. 실제로는 LLM, 테스트에서는 정해진 결과를 돌려주는 가짜.
+
+    previous · problems: 앞에서 쓴 결과와 검사에서 나온 문제. 있으면 그 문제를 고쳐 다시 쓰게 한다.
+    형식에 맞는 결과를 내지 못하면 AnalysisGenerationError 를 던진다.
+    """
+
+    def write(
+        self,
+        context: HomeAnalysisContext,
+        previous: HomeAnalysisDraft | None = None,
+        problems: list[str] | None = None,
+    ) -> HomeAnalysisDraft: ...
+
+
+class HomeAnalysisState(TypedDict, total=False):
+    """그래프가 단계마다 주고받는 값. 체크포인트(DB)에 저장되므로 Pydantic 객체 대신 JSON 으로 바꾼 dict 를 담는다."""
+
+    # 시작할 때 넣는 값
+    job_id: int
+    business_date: str                          # 작업 입력의 기준 날짜 (yyyy-MM-dd). Spring 이 결과의 날짜와 대조한다
+    # 단계를 지나며 채워지는 값
+    context: dict[str, Any]
+    draft: dict[str, Any]
+    problems: list[str]                         # 마지막 검사에서 나온 문제. 빈 목록이면 통과
+    revisions: int
+    outcome: str
+
+
+def build_home_analysis_graph(spring: SpringClient, writer: HomeAnalysisWriter, checkpointer=None):
+    """그래프를 조립한다. spring · writer 를 밖에서 넣어 주므로 테스트에서 가짜로 바꿀 수 있다."""
+
+    def load_context(state: HomeAnalysisState) -> dict:
+        context = spring.get_home_analysis_context(state["job_id"])
+        return {"context": context.model_dump(mode="json"), "revisions": 0}
+
+    def generate(state: HomeAnalysisState) -> dict:
+        problems = state.get("problems")        # 있으면 다시 쓰는 차례다
+        previous = HomeAnalysisDraft.model_validate(state["draft"]) if problems else None
+        try:
+            draft = writer.write(HomeAnalysisContext.model_validate(state["context"]), previous, problems or None)
+        except AnalysisGenerationError:
+            return {"outcome": AnalysisOutcome.GENERATION_FAILED.value}
+        return {"draft": draft.model_dump(mode="json"), "revisions": state["revisions"] + (1 if problems else 0)}
+
+    def check(state: HomeAnalysisState) -> dict:
+        problems = draft_problems(HomeAnalysisDraft.model_validate(state["draft"]), state["context"])
+        if problems and state["revisions"] >= MAX_REVISIONS:
+            return {"problems": problems, "outcome": AnalysisOutcome.VALIDATION_FAILED.value}
+        return {"problems": problems}
+
+    def save(state: HomeAnalysisState) -> dict:
+        home = state["context"]["home"]
+        result = HomeAnalysisResult.model_validate({
+            **state["draft"],
+            "dataAsOf": home["dataAsOf"],
+            "businessDate": state["business_date"],     # 맥락이 아니라 작업 입력의 날짜 (다르면 Spring 400)
+            "missing": home["missing"],
+        })
+        spring.save_home_analysis_result(state["job_id"], result)
+        return {"outcome": AnalysisOutcome.SAVED.value}
+
+    # ---------- 갈림길 (다음에 갈 노드 이름을 돌려준다) ----------
+
+    def skip_if_done(state: HomeAnalysisState) -> str:
+        return END if state.get("outcome") else ENTRY_NODE
+
+    def after_generate(state: HomeAnalysisState) -> str:
+        return END if state.get("outcome") else "check"
+
+    def after_check(state: HomeAnalysisState) -> str:
+        if state.get("outcome"):                # 한도를 다 쓰고도 문제가 남음
+            return END
+        return "generate" if state["problems"] else "save"
+
+    builder = StateGraph(HomeAnalysisState)
+    builder.add_node(ENTRY_NODE, load_context)
+    builder.add_node("generate", generate)
+    builder.add_node("check", check)
+    builder.add_node("save", save)
+
+    builder.add_conditional_edges(START, skip_if_done, [ENTRY_NODE, END])
+    builder.add_edge(ENTRY_NODE, "generate")
+    builder.add_conditional_edges("generate", after_generate, ["check", END])
+    builder.add_conditional_edges("check", after_check, ["generate", "save", END])
+    builder.add_edge("save", END)
+
+    return builder.compile(checkpointer=checkpointer)
