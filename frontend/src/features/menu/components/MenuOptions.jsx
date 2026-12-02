@@ -32,7 +32,7 @@ function OptionForm({ menu, option, initialRows, onDone }) {
   // AI 초안이 오면 편집기에 채운다 (같은 제안은 한 번만, MenuForm 과 같은 방식)
   if (aiDraft.suggestion && aiDraft.suggestion.suggestionId !== suggestionId) {
     setSuggestionId(aiDraft.suggestion.suggestionId)
-    setRows(recipeRowsFromSuggestion(aiDraft.suggestion))
+    setRows(recipeRowsFromSuggestion(aiDraft.suggestion, { delta: true }))
   }
   const save = async (event) => {
     event.preventDefault()

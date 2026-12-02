@@ -30,6 +30,7 @@ export const AI_FAILURE_MESSAGE = {
   TIMED_OUT: 'AI 응답이 늦어 작업을 멈췄어요. 잠시 후 다시 시도해 주세요.',
   AI_SERVICE_NOT_CONFIGURED: 'AI 서비스가 아직 설정되지 않았어요. 재료를 직접 입력해 주세요.',
   AI_SERVICE_UNAVAILABLE: 'AI 서비스에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.',
+  BASE_MENU_NOT_FOUND: '옵션이 붙은 기본 메뉴를 찾지 못했어요. 기본 메뉴를 먼저 확인해 주세요.',   // 옵션 초안 (#220)
 }
 export const aiFailureMessage = (code) => AI_FAILURE_MESSAGE[code] ?? '초안을 만들지 못했어요. 잠시 후 다시 시도하거나 재료를 직접 입력해 주세요.'
 
@@ -68,6 +69,9 @@ export const DRAFT_LINE_NOTE = {
   OVER_DEDUCTED: '기본 레시피 사용량보다 많이 빼요. 빼는 양을 줄여 주세요.',              // 옵션 초안 (#220)
   NOT_IN_BASE_RECIPE: '기본 레시피의 모든 주문 재료가 아니라서 뺄 수 없어요.',            // 옵션 초안 (#220, Python 검사)
 }
+
+/** 옵션 초안(기본 대비 증감량)에서 기본 메뉴와 다르게 안내하는 줄 (음수가 정상이라 "0보다 큰 값"이 아니다) */
+const OPTION_DRAFT_LINE_NOTE = { ...DRAFT_LINE_NOTE, INVALID_QTY: '사용량이 올바르지 않아요. 0이 아닌 값으로 입력해 주세요.' }
 
 export const COST_STATUS_LABEL = { COMPLETE: '계산 완료', MISSING_COST: '단가 보완 필요', NO_RECIPE: '레시피 등록 필요' }
 export const NEW_DAYS = 7
@@ -178,7 +182,8 @@ export const recipeRowsFromResponse = (recipe) => (recipe?.items ?? []).map((lin
  * 사용량 · 단위는 서버가 관리 단위로 바꾼 값(normalizedQty · unit)이 있으면 그 값을 쓴다 (새 재료 NEW_ITEM 도 G · ML · EA 로 바꿔 온다).
  * 그래야 새 재료를 품목으로 등록해 고른 뒤에도 0.2 L 가 0.2 ML 로 저장되지 않는다. 매장 품목을 찾지 못한 줄은 품목을 비워 둔다.
  */
-export function recipeRowsFromSuggestion(suggestion) {
+export function recipeRowsFromSuggestion(suggestion, { delta = false } = {}) {
+  const notes = delta ? OPTION_DRAFT_LINE_NOTE : DRAFT_LINE_NOTE
   const lines = suggestion?.payload?.lines ?? []
   const checks = suggestion?.evidence?.lines ?? []
   return lines.map((line, index) => {
@@ -190,7 +195,7 @@ export function recipeRowsFromSuggestion(suggestion) {
       unit: check.unit ?? line.unit,
       quantity: Number(check.normalizedQty ?? line.quantity),
       appliesTo: 'ALL',
-      note: found ? '' : DRAFT_LINE_NOTE[check.reason] ?? '재고 품목을 골라 주세요.',
+      note: found ? '' : notes[check.reason] ?? '재고 품목을 골라 주세요.',
     }
   })
 }

@@ -247,6 +247,19 @@ class RecipeDraftRequestFlowTest {
     }
 
     @Test
+    void 기본_메뉴를_찾을_수_없는_옵션은_404_Python은_부르지_않는다() throws Exception {
+        // 옵션의 기본 메뉴가 이 매장 메뉴가 아니다 → 복구할 수 없는 메뉴라 409 "복구해 주세요"가 아니라 404
+        Long otherMember = memberRepository.save(Member.create("r" + UUID.randomUUID().toString().substring(0, 20), "hash", "옆", "010-0000-0001")).getId();
+        Long otherStore = storeRepository.save(Store.create(otherMember, "%09d4".formatted(otherMember), "옆카페", "옆", LocalDate.of(2026, 1, 1))).getId();
+        Long otherBase = menuRepository.save(Menu.create(otherStore, "옆메뉴", "음료", new BigDecimal("5000"), MenuSource.MANUAL)).getId();
+        Long orphan = menuRepository.save(Menu.createOption(storeId, otherBase, "엉뚱한 옵션", new BigDecimal("500"), MenuSource.MANUAL)).getId();
+
+        request(orphan).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("옵션의 기본 메뉴를 찾을 수 없어요"));
+        assertThat(AI.calls.get()).isZero();
+    }
+
+    @Test
     void 다른_매장_메뉴_404_남의_매장_403_Python은_부르지_않는다() throws Exception {
         Long otherMember = memberRepository.save(Member.create("r" + UUID.randomUUID().toString().substring(0, 20), "hash", "옆", "010-0000-0001")).getId();
         Long otherStore = storeRepository.save(Store.create(otherMember, "%09d3".formatted(otherMember), "옆카페", "옆", LocalDate.of(2026, 1, 1))).getId();

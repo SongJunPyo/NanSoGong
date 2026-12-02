@@ -134,7 +134,10 @@ public class RecipeDraftService {
         Menu menu = menuRepository.findByIdAndStoreId(menuId, storeId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "메뉴를 찾을 수 없습니다"));
         Menu base = menu.isOption() ? optionBase(storeId, menu) : menu;
-        if (base == null || menu.isDeleted() || base.isDeleted()) {
+        if (base == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "옵션의 기본 메뉴를 찾을 수 없어요");
+        }
+        if (menu.isDeleted() || base.isDeleted()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "삭제된 메뉴예요. 메뉴 기록에서 먼저 복구해 주세요");
         }
         if (!menu.isOption()) {
