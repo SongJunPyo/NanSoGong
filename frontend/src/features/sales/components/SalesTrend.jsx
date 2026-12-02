@@ -1,9 +1,10 @@
 import { useId, useState } from 'react'
-import { Clock3, TrendingUp } from 'lucide-react'
+import { CalendarDays, Clock3, TrendingUp } from 'lucide-react'
 import { Card, H2 } from '@/components/common/ui'
 import { won } from '@/lib/format'
 import { SALES_GROUP_BY_ITEMS, formatSalesCount, formatSalesWon, salesBucketLabel, salesGapPath, trimSalesHours } from '@/features/sales/salesModel'
 import SalesViewControl from '@/features/sales/components/SalesViewControl'
+import SalesLoading from '@/features/sales/components/SalesLoading'
 
 const METRICS = [{ value: 'salesAmount', label: '금액' }, { value: 'orderCount', label: '건수' }]
 const formatMetric = (value, metric) => (metric === 'salesAmount' ? formatSalesWon(value) : formatSalesCount(value))
@@ -133,13 +134,15 @@ export default function SalesTrend({ data, groupBy, onGroupByChange, loading }) 
         <H2><span className="flex items-center gap-2"><TrendingUp size={19} className="text-woori-blue" aria-hidden="true" />매출 추이</span></H2>
         <div className="w-32"><SalesViewControl label="매출 추이 표시 기준" value={metric} onChange={setMetric} items={METRICS} /></div>
       </div>
-      <SalesViewControl label="매출 추이 단위" value={groupBy} onChange={onGroupByChange} items={SALES_GROUP_BY_ITEMS} />
-      {loading ? <p role="status" className="py-16 text-center text-label text-ink-sub">추이를 불러오고 있어요.</p>
+      <SalesViewControl label="매출 추이 단위" value={groupBy} onChange={onGroupByChange} items={SALES_GROUP_BY_ITEMS.map((item) => ({ ...item,
+        label: <span className="flex items-center justify-center gap-2">{item.value === 'HOUR' ? <Clock3 size={17} aria-hidden="true" /> : <CalendarDays size={17} aria-hidden="true" />}{item.label}</span>,
+      }))} />
+      {loading ? <SalesLoading label="매출 추이를 조회 중이에요" />
         : empty ? <p role="status" className="py-16 text-center text-label text-ink-sub">선택한 기간에 받은 판매 자료가 없어요.</p>
           : groupBy === 'HOUR' ? <HourlySales buckets={buckets} metric={metric} />
             : <PeriodSales key={`${data.from}-${data.to}-${groupBy}`} buckets={buckets} groupBy={groupBy} metric={metric} />}
       <p className="border-t border-line pt-3 text-caption text-ink-sub">
-        매출은 할인을 뺀 결제 금액에서 취소분을 뺀 순매출이에요.{groupBy === 'HOUR' ? ' 시간대는 기간 동안의 합계예요.' : groupBy === 'WEEK' ? ' 주는 월요일에 시작하고, 기간 앞뒤 주는 기간 안 날짜만 더해요.' : ''}
+        매출은 할인을 뺀 결제 금액에서 취소분을 뺀 순매출이에요.{groupBy === 'HOUR' ? ' 시간대는 선택한 기간 동안의 시간별 합계예요.' : ' 날짜는 선택한 기간의 일별 매출이에요.'}
       </p>
     </Card>
   )

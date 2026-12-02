@@ -2,6 +2,7 @@ import { won } from '../../lib/format.js'
 import { formatCashflowSyncedAt } from '../../utils/format.js'
 import { formatSalesDate, previousMonth } from './analytics.js'
 import { EXPENSE_CATEGORIES } from './expenseModel.js'
+import { cashflowRangeError } from '../../utils/cashflow.js'
 
 /**
  * 매출 보기 · 캘린더 화면 계산 (UF-17 1 ~ 4단계).
@@ -11,32 +12,24 @@ const DAY_MS = 86400000
 const addDays = (date, n) => new Date(Date.parse(`${date}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10)
 const daysBetween = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS)
 
-export const SALES_PRESETS = [
-  { value: 'today', label: '오늘' },
-  { value: 'week', label: '이번 주' },
-  { value: 'month', label: '이번 달' },
-]
-
 export const SALES_GROUP_BY_ITEMS = [
-  { value: 'HOUR', label: '시간' },
-  { value: 'DAY', label: '일' },
-  { value: 'WEEK', label: '주' },
-  { value: 'MONTH', label: '월' },
+  { value: 'HOUR', label: '시간대' },
+  { value: 'DAY', label: '날짜' },
 ]
 
-/** 오늘 · 이번 주(월요일 시작) · 이번 달. today 는 한국 날짜 'YYYY-MM-DD' */
-export function salesPresetRange(preset, today) {
-  if (preset === 'today') return { from: today, to: today }
-  if (preset === 'week') {
-    const weekday = (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7
-    return { from: addDays(today, -weekday), to: today }
-  }
-  return { from: `${today.slice(0, 7)}-01`, to: today }
+/** 한국 오늘을 포함한 최근 7일. 월·연도 경계에서도 정확히 7일이다. */
+export function salesDefaultRange(today) {
+  return { from: addDays(today, -6), to: today }
+}
+
+/** 매출 현황 화면만 최대 29일로 제한한다. 다른 조회 API의 366일 계약은 유지한다. */
+export function salesOverviewRangeError(range) {
+  return cashflowRangeError(range, { maxDays: 29, limitMessage: '30일 이상은 입력할 수 없어요. 매출 캘린더에서 확인해 주세요.' })
 }
 
 /**
  * 비교 기간 기본값 (domain.md 매출 집계 12 에서 화면이 정한다).
- * 오늘 → 어제, 이번 주 → 지난주 같은 요일까지, 이번 달 → 지난달 같은 날까지, 직접 지정 → 바로 앞 같은 길이.
+ * 분석 화면의 오늘·주·월 비교를 지원한다. 매출 현황·직접 지정은 바로 앞 같은 길이다.
  */
 export function salesComparisonRange(range, preset) {
   if (preset === 'today') return { from: addDays(range.from, -1), to: addDays(range.to, -1) }
@@ -44,15 +37,6 @@ export function salesComparisonRange(range, preset) {
   if (preset === 'month') return { from: previousMonth(range.from), to: previousMonth(range.to) }
   const length = daysBetween(range.from, range.to) + 1
   return { from: addDays(range.from, -length), to: addDays(range.from, -1) }
-}
-
-/** 기간 길이에 맞는 추이 단위: 하루면 시간, 두 달 안이면 일, 반년 안이면 주, 그 밖은 월 */
-export function salesDefaultGroupBy({ from, to }) {
-  const days = daysBetween(from, to) + 1
-  if (days <= 1) return 'HOUR'
-  if (days <= 62) return 'DAY'
-  if (days <= 186) return 'WEEK'
-  return 'MONTH'
 }
 
 const isKnown = (value) => value != null && Number.isFinite(Number(value))

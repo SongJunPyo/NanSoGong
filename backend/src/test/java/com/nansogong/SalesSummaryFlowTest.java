@@ -268,6 +268,52 @@ class SalesSummaryFlowTest {
     }
 
     /** 주문 1건과 줄들. 영업일은 주문 시각의 한국 날짜 */
+    @Test
+    void 결제_수단은_분할_승인과_취소_기록을_별도로_집계하고_판매줄_수로_증식하지_않는다() throws Exception {
+        payment("A", "CARD", "6000", "APPROVED");
+        payment("A", "CASH", "7000", "APPROVED");
+        payment("B", "CARD", "5000", "CANCELED");
+        call(get(base + "/days/2026-11-02"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totals.salesAmount").value(17500))
+                .andExpect(jsonPath("$.payments.available").value(true))
+                .andExpect(jsonPath("$.payments.basis").value("STORED_POS_PAYMENT_RECORDS"))
+                .andExpect(jsonPath("$.payments.methods", hasSize(2)))
+                .andExpect(jsonPath("$.payments.methods[0].method").value("CARD"))
+                .andExpect(jsonPath("$.payments.methods[0].approvedAmount").value(6000))
+                .andExpect(jsonPath("$.payments.methods[0].canceledAmount").value(5000))
+                .andExpect(jsonPath("$.payments.methods[0].approvedCount").value(1))
+                .andExpect(jsonPath("$.payments.methods[0].canceledCount").value(1))
+                .andExpect(jsonPath("$.payments.methods[1].method").value("CASH"))
+                .andExpect(jsonPath("$.payments.methods[1].approvedAmount").value(7000));
+    }
+
+    @Test
+    void 결제_기록_미수신과_수신된_0원을_구분하고_다른_매장_결제는_섞이지_않는다() throws Exception {
+        call(get(base + "/days/2026-11-02"))
+                .andExpect(jsonPath("$.payments.available").value(false))
+                .andExpect(jsonPath("$.payments.methods", hasSize(0)));
+        payment("C", "EASY_PAY", "0", "APPROVED");
+        jdbc.update("""
+                INSERT INTO sales_payment (store_id,sales_order_id,external_payment_id,method,amount,approved_at,status)
+                SELECT store_id,sales_order_id,'OTHER-STORE-PAYMENT','CARD',99999,ordered_at,'APPROVED'
+                FROM sales_order WHERE external_order_id='X'
+                """);
+        call(get(base + "/days/2026-11-02"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payments.methods", hasSize(1)))
+                .andExpect(jsonPath("$.payments.methods[0].method").value("EASY_PAY"))
+                .andExpect(jsonPath("$.payments.methods[0].approvedAmount").value(0));
+    }
+
+    private void payment(String order, String method, String amount, String status) {
+        jdbc.update("""
+                INSERT INTO sales_payment (store_id,sales_order_id,external_payment_id,method,amount,approved_at,status)
+                SELECT store_id,sales_order_id,?, ?, ?,ordered_at,?
+                FROM sales_order WHERE store_id=? AND external_order_id=?
+                """, order + "-" + method, method, new BigDecimal(amount), status, storeId, order);
+    }
+
     private void order(Long store, Long integrationId, String externalId, String orderedAt, String canceledAt, Line... lines) {
         OffsetDateTime ordered = OffsetDateTime.parse(orderedAt);
         BigDecimal total = BigDecimal.ZERO;
