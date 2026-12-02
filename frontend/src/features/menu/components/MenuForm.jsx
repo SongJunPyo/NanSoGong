@@ -4,19 +4,12 @@ import { ButtonLoading } from '@/components/ui/loading'
 import { toast } from '@/components/ui/toast'
 import { useMenuActions, useMenuCategories, useRecipe, useRecipeDraft } from '@/features/menu/queries'
 import {
-  SIZES, TEMPERATURES, aiFailureMessage, categoryOf, draftFromMenu, emptyMenuDraft, recipeRowsFromResponse, recipeRowsFromSuggestion,
+  RECIPE_DRAFT_STATUS, SIZES, TEMPERATURES, aiFailureMessage, categoryOf, draftFromMenu, emptyMenuDraft, recipeRowsFromResponse, recipeRowsFromSuggestion,
   sameRecipe, toMenuRequest, toRecipeItems, validateMenuDraft, validateRecipeRows,
 } from '@/features/menu/menuModel'
 import { CategoryCreator, MenuPriceField, MenuSelect, MenuTextField } from './MenuFields'
 import RecipeEditor from './RecipeEditor'
 import MenuCostSummary from './MenuCostSummary'
-
-const DRAFT_STATUS = {
-  STARTING: 'AI 레시피 초안을 요청하고 있어요…',
-  PENDING: 'AI 작업을 접수했어요. 곧 시작해요…',
-  RUNNING: 'AI가 매장 재료로 레시피 초안을 만들고 있어요…',
-  WAITING_AUTH: 'AI 작업이 확인을 기다리고 있어요.',
-}
 
 /**
  * 메뉴 등록 · 수정 폼 (UF-15 1~4단계). 메뉴 정보를 먼저 저장하고, 레시피가 바뀌었으면 이어서 레시피를 저장한다.
@@ -124,7 +117,7 @@ function MenuFormBody({ initial, categories: list, initialRows, defaultCategory 
           <ButtonLoading loading={aiDraft.running} loadingText="AI가 만드는 중..." disabled={!menuId || busy} full={false} variant="secondary" className="min-h-11 text-label" onClick={aiDraft.start}><Sparkles size={15} aria-hidden="true" />AI 레시피 초안 받기</ButtonLoading>
         </div>
         {!menuId && <p className="text-caption text-ink-sub">메뉴를 먼저 저장하면 AI 레시피 초안을 받을 수 있어요.</p>}
-        {DRAFT_STATUS[aiDraft.status] && <p role="status" className="text-caption text-woori-blue">{DRAFT_STATUS[aiDraft.status]}</p>}
+        {RECIPE_DRAFT_STATUS[aiDraft.status] && <p role="status" className="text-caption text-woori-blue">{RECIPE_DRAFT_STATUS[aiDraft.status]}</p>}
         {aiDraft.status === 'FAILED' && <p role="alert" className="text-caption text-danger">{aiFailureMessage(aiDraft.job?.errorCode)}</p>}
         {aiDraft.error && <p role="alert" className="text-caption text-danger">{aiDraft.error.message}</p>}
         {suggestionId && <p className="rounded-lg bg-woori-tint p-3 text-caption text-woori-deep">AI 레시피 초안이에요. 재료 · 사용량 · 품목 연결을 확인하고 고친 뒤 저장해 주세요. 저장 전에는 재고 차감에 쓰지 않아요.</p>}

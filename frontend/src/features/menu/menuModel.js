@@ -14,6 +14,14 @@ export const EXCLUDED_REASON_LABEL = {
   NOT_RECEIVED: '판매 자료를 다 받지 못함',
   NO_PREVIOUS_SALES: '비교 기간 판매 없음',
 }
+/** AI 레시피 초안 진행 상태 → 안내 (메뉴 · 옵션 폼이 같이 쓴다) */
+export const RECIPE_DRAFT_STATUS = {
+  STARTING: 'AI 레시피 초안을 요청하고 있어요…',
+  PENDING: 'AI 작업을 접수했어요. 곧 시작해요…',
+  RUNNING: 'AI가 매장 재료로 레시피 초안을 만들고 있어요…',
+  WAITING_AUTH: 'AI 작업이 확인을 기다리고 있어요.',
+}
+
 /** AI 작업 실패 코드(ai_job.error_code) → 사장님 안내 (서버 · Python 계약의 코드. 모르는 코드는 일반 안내) */
 export const AI_FAILURE_MESSAGE = {
   INSUFFICIENT_DATA: '재고 품목이 3개보다 적어서 초안을 만들 수 없어요. 재고에서 품목을 먼저 등록해 주세요.',
@@ -57,6 +65,8 @@ export const DRAFT_LINE_NOTE = {
   UNKNOWN_UNIT: '알 수 없는 단위예요. 품목을 고르고 사용량을 다시 확인해 주세요.',
   UNIT_MISMATCH: '품목의 관리 단위와 맞지 않는 단위예요. 품목과 사용량을 다시 확인해 주세요.',
   INVALID_QTY: '사용량이 올바르지 않아요. 0보다 큰 값으로 입력해 주세요.',
+  OVER_DEDUCTED: '기본 레시피 사용량보다 많이 빼요. 빼는 양을 줄여 주세요.',              // 옵션 초안 (#220)
+  NOT_IN_BASE_RECIPE: '기본 레시피의 모든 주문 재료가 아니라서 뺄 수 없어요.',            // 옵션 초안 (#220, Python 검사)
 }
 
 export const COST_STATUS_LABEL = { COMPLETE: '계산 완료', MISSING_COST: '단가 보완 필요', NO_RECIPE: '레시피 등록 필요' }

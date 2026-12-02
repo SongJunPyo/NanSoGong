@@ -89,7 +89,8 @@ class RecipeDraftContractTest {
                 List.of(new RecipeContextResponse.Item(3L, "딸기퓨레", ItemUnit.ML, null, null),
                         new RecipeContextResponse.Item(2L, "우유", ItemUnit.ML, new BigDecimal("2.5"), ItemCostSource.MANUAL)),
                 List.of(new RecipeContextResponse.Menu(10L, "카페라떼", "커피", new BigDecimal("4500"), List.of(
-                        new RecipeContextResponse.Line(1L, "원두", ItemUnit.G, new BigDecimal("18"), RecipeAppliesTo.ALL)))));
+                        new RecipeContextResponse.Line(1L, "원두", ItemUnit.G, new BigDecimal("18"), RecipeAppliesTo.ALL)))),
+                null);   // 기본 메뉴 초안이면 baseMenu 는 null (옵션 초안 예시는 option.context.response.json, #220)
 
         JsonNode expected = objectMapper.readTree(read("context.response.json"));
         assertSameShape("context.response", expected, objectMapper.valueToTree(response));

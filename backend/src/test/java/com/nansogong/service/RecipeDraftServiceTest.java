@@ -12,6 +12,7 @@ import com.nansogong.model.Member;
 import com.nansogong.model.Menu;
 import com.nansogong.model.MenuSaleStatus;
 import com.nansogong.model.MenuSource;
+import com.nansogong.model.RecipeAppliesTo;
 import com.nansogong.model.Store;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.MenuRepository;
@@ -49,7 +50,7 @@ class RecipeDraftServiceTest {
     @Autowired MenuRepository menuRepository;
     @Autowired JdbcTemplate jdbc;
 
-    Long memberId, storeId, latteId;
+    Long memberId, storeId, latteId, shotId, stoppedShotId;
     Long beanId, milkId, pureeId, oldSyrupId, otherStoreItemId;
 
     @BeforeEach
@@ -72,11 +73,12 @@ class RecipeDraftServiceTest {
         recipeService.saveRecipe(memberId, storeId, latteId, new RecipeSaveRequest(List.of(
                 new RecipeSaveRequest.Line(beanId, new BigDecimal("18"), null),
                 new RecipeSaveRequest.Line(milkId, new BigDecimal("200"), null))));
-        menuRepository.save(Menu.createOption(storeId, latteId, "샷 추가", new BigDecimal("500"), MenuSource.MANUAL));   // 옵션은 맥락에서 빠진다
+        shotId = menuRepository.save(Menu.createOption(storeId, latteId, "샷 추가", new BigDecimal("500"), MenuSource.MANUAL)).getId();   // 옵션은 맥락에서 빠진다
         // JDBC 로 바꾸면 같은 트랜잭션에 이미 올라온 Menu 객체에는 반영되지 않아서, 엔티티 메서드로 판매 중지한다
         Menu stopped = Menu.create(storeId, "단종메뉴", "커피", new BigDecimal("3000"), MenuSource.MANUAL);
         stopped.changeSaleStatus(MenuSaleStatus.INACTIVE);
         menuRepository.save(stopped);
+        stoppedShotId = menuRepository.save(Menu.createOption(storeId, stopped.getId(), "시럽 추가", new BigDecimal("300"), MenuSource.MANUAL)).getId();
 
         jdbc.update("UPDATE item SET is_active = false WHERE item_id = ?", oldSyrupId);   // 레시피에 넣은 뒤가 아니라 처음부터 중지
     }
@@ -245,7 +247,70 @@ class RecipeDraftServiceTest {
                 new RecipeDraftValidateRequest("라떼", List.of(line(null, "우유", "200", "ML")))));
     }
 
+    // ---- 옵션 메뉴 초안 (#220) ----
+
+    @Test
+    void 옵션_초안_맥락에는_기본_메뉴와_지금_레시피가_baseMenu_로_나온다() {
+        RecipeContextResponse option = recipeDraftService.context(memberId, storeId, shotId);
+        assertThat(option.baseMenu().menuId()).isEqualTo(latteId);
+        assertThat(option.baseMenu().name()).isEqualTo("카페라떼");
+        assertThat(option.baseMenu().recipe())
+                .extracting(RecipeContextResponse.Line::itemId, RecipeContextResponse.Line::appliesTo)
+                .containsExactlyInAnyOrder(
+                        org.assertj.core.groups.Tuple.tuple(beanId, RecipeAppliesTo.ALL),
+                        org.assertj.core.groups.Tuple.tuple(milkId, RecipeAppliesTo.ALL));
+        assertThat(option.menus()).extracting(RecipeContextResponse.Menu::name).containsExactly("카페라떼");   // menus 는 그대로
+
+        // 판매 중지된 기본 메뉴도 준다 (menus 에는 빠진다)
+        assertThat(recipeDraftService.context(memberId, storeId, stoppedShotId).baseMenu().name()).isEqualTo("단종메뉴");
+        // 기본 메뉴 초안 · 신메뉴 추천이면 null
+        assertThat(recipeDraftService.context(memberId, storeId, latteId).baseMenu()).isNull();
+        assertThat(recipeDraftService.context(memberId, storeId).baseMenu()).isNull();
+    }
+
+    @Test
+    void 옵션_초안은_빼는_양을_음수로_받고_새_재료는_더하는_줄에만_쓴다() {
+        RecipeDraftValidateResponse result = validateOption(
+                line(milkId, "우유", "-200", "ML"),           // 기본 레시피 200 을 모두 뺀다 → 0 이라 통과
+                line(null, "오트밀크", "200", "ML"));          // 새 재료 더하기
+
+        assertThat(result.valid()).isTrue();
+        assertThat(result.lines().get(0).ok()).isTrue();
+        assertThat(result.lines().get(0).normalizedQty()).isEqualByComparingTo("-200");
+        assertThat(result.lines().get(1).reason()).isEqualTo(Reason.NEW_ITEM);
+
+        RecipeDraftValidateResponse removeNew = validateOption(line(null, "바닐라시럽", "-10", "ML"));
+        assertThat(removeNew.lines().get(0).reason()).isEqualTo(Reason.ITEM_NOT_FOUND);   // 매장에 없는 재료는 뺄 수 없다
+        assertThat(removeNew.valid()).isFalse();
+    }
+
+    @Test
+    void 옵션_초안이_기본_레시피보다_많이_빼면_OVER_DEDUCTED_0_이면_INVALID_QTY() {
+        RecipeDraftValidateResponse result = validateOption(
+                line(milkId, "우유", "-250", "ML"),           // 기본 200 − 250 < 0
+                line(beanId, "원두", "0", "G"),
+                line(pureeId, "딸기퓨레", "-5", "ML"));        // 기본 레시피에 없는 매장 품목을 빼면 0 − 5 < 0
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.lines()).extracting(RecipeDraftValidateResponse.Line::reason)
+                .containsExactly(Reason.OVER_DEDUCTED, Reason.INVALID_QTY, Reason.OVER_DEDUCTED);
+        assertThat(result.lines().get(0).normalizedQty()).isEqualByComparingTo("-250");   // 고칠 때 보라고 값은 남긴다
+        assertThat(result.lines().get(0).unitCost()).isEqualByComparingTo("2.5");
+        assertThat(result.totalCost()).isNull();
+    }
+
+    @Test
+    void 기본_메뉴_초안은_음수를_그대로_INVALID_QTY_로_본다() {
+        RecipeDraftValidateResponse result = recipeDraftService.validate(memberId, storeId, latteId,
+                new RecipeDraftValidateRequest("카페라떼", List.of(line(milkId, "우유", "-10", "ML"))));
+        assertThat(result.lines().get(0).reason()).isEqualTo(Reason.INVALID_QTY);
+    }
+
     // ---- 도우미 ----
+
+    private RecipeDraftValidateResponse validateOption(RecipeDraftValidateRequest.Line... lines) {
+        return recipeDraftService.validate(memberId, storeId, shotId, new RecipeDraftValidateRequest("오트밀크 변경", List.of(lines)));
+    }
 
     private RecipeDraftValidateResponse validate(RecipeDraftValidateRequest.Line... lines) {
         return recipeDraftService.validate(memberId, storeId, new RecipeDraftValidateRequest("딸기라떼", List.of(lines)));

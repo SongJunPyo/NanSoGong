@@ -41,7 +41,8 @@ public record RecipeDraftValidateResponse(
         DUPLICATE_ITEM,   // 같은 품목이 초안에 두 번 나옴 (레시피 저장 규칙과 같음)
         UNKNOWN_UNIT,     // G · KG · ML · L · EA 가 아닌 단위
         UNIT_MISMATCH,    // 품목 관리 단위로 바꿀 수 없음 (예: 우유(ML)에 G)
-        INVALID_QTY,      // 사용량이 0 이하
+        INVALID_QTY,      // 사용량이 0 이하 (옵션 메뉴 초안은 0)
+        OVER_DEDUCTED,    // 옵션 메뉴 초안(#220): 기본 레시피와 더하면 음수가 되는 줄 (레시피 저장의 음수 검사와 같은 기준)
         NEW_ITEM          // 문제가 아니라 표시: 매장에 없는 새 재료 (ok = true). 실제 레시피 저장은 품목을 등록한 뒤에만 된다
     }
 }
