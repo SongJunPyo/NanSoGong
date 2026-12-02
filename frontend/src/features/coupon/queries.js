@@ -103,14 +103,17 @@ export function useCouponSuggest() {
 
 /**
  * 조건 직접 수정 (POST …/coupons/suggestions/{id}/edits, #194). 통과하면 새 버전(OWNER_EDITED)을 돌려준다.
- * 검증 실패(422)는 저장되지 않으므로 다시 읽지 않는다. 그 밖에는 추천 목록 · 고친 추천을 다시 읽는다.
+ * onSaved(새 버전)를 **다시 읽기 전에** 부른다: 고친 추천을 다시 읽으면 SUPERSEDED 가 되어 폼이 사라지므로,
+ * 이동이 폼의 콜백에 묶여 있으면 저장은 됐는데 이동하지 못한다 (#266 리뷰). 다시 읽기는 기다리지 않는다.
+ * 검증 실패(422)는 저장되지 않으므로 다시 읽지 않는다.
  */
-export function useCouponEdit(suggestionId) {
+export function useCouponEdit(suggestionId, { onSaved } = {}) {
   const scope = useCouponAgentScope()
   const client = useQueryClient()
   return useMutation({
     mutationFn: ({ condition, changeReason }) => couponHttp.editSuggestion(scope.storeId, suggestionId, { condition, changeReason }),
-    onSettled: (_data, error) => error?.status === 422 ? undefined : client.invalidateQueries({ queryKey: scope.root }),
+    onSuccess: (saved) => { onSaved?.(saved) },
+    onSettled: (_data, error) => { if (error?.status !== 422) client.invalidateQueries({ queryKey: scope.root }) },
   })
 }
 

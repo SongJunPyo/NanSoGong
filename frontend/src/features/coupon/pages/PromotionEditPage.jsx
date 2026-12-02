@@ -29,6 +29,14 @@ export default function PromotionEditPage() {
 
 function PromotionEdit({ id }) {
   const query = useCouponSuggestion(id)
+  const navigate = useNavigate()
+  // 저장 · 이동은 폼보다 위에 둔다: 저장 뒤 다시 읽은 추천이 대체됨(SUPERSEDED)이면 폼이 사라지기 때문이다
+  const edit = useCouponEdit(id, {
+    onSaved: (saved) => {
+      toast('고친 조건으로 새 버전을 저장했어요')
+      navigate(`/promotions/${saved.suggestionId}`, { replace: true })
+    },
+  })
   const s = query.data
   if (query.isError && !s)
     return (
@@ -38,6 +46,7 @@ function PromotionEdit({ id }) {
       </Card>
     )
   if (!s) return <p role="status" className="py-8 text-center text-label text-ink-sub">추천을 불러오고 있어요…</p>
+  if (edit.isSuccess) return <p role="status" className="py-8 text-center text-label text-ink-sub">새 버전으로 이동하고 있어요…</p>
   if (!canEdit(s))
     return (
       <Card tone="line">
@@ -48,12 +57,10 @@ function PromotionEdit({ id }) {
       </Card>
     )
   // 처음 읽은 내용으로 폼을 만든다 (다시 읽혀도 작성 중인 입력을 덮지 않는다)
-  return <EditForm suggestion={s} />
+  return <EditForm suggestion={s} edit={edit} />
 }
 
-function EditForm({ suggestion }) {
-  const navigate = useNavigate()
-  const edit = useCouponEdit(suggestion.suggestionId)
+function EditForm({ suggestion, edit }) {
   const menus = useMenus()
   const [form, setForm] = useState(() => formFromPayload(suggestion.payload))
   const [errors, setErrors] = useState({})
@@ -71,12 +78,7 @@ function EditForm({ suggestion }) {
   const submit = () => {
     const result = conditionFromForm(form)
     if (result.errors) { setErrors(result.errors); return }
-    edit.mutate({ condition: result.condition, changeReason: changeReasonText(chip, reasonText) }, {
-      onSuccess: (saved) => {
-        toast('고친 조건으로 새 버전을 저장했어요')
-        navigate(`/promotions/${saved.suggestionId}`, { replace: true })
-      },
-    })
+    edit.mutate({ condition: result.condition, changeReason: changeReasonText(chip, reasonText) })
   }
 
   return (
