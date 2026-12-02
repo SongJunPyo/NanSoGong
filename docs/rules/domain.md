@@ -683,7 +683,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 6. 다시 분석해도 이전 결과를 지우지 않는다. 조회는 같은 업무 키의 가장 최근 완료 결과와 진행 중 작업을 함께 준다. 새 결과가 나오기 전까지(실패해도) 이전 결과를 보여 준다.
 7. 맥락 내부 API `GET /internal/ai-jobs/{jobId}/sales-analysis-context`: 운영 분석 · `scope: SALES` · 진행 중 · 요청자가 있는 작업만 (아니면 409, 없으면 404). 작업 행의 매장 · 요청자 · 기간으로 매출 쪽 `SalesAnalysisContextService.context`([도메인 사이 메서드 계약](#도메인-사이-메서드-계약))를 부른 값(`sales`)에 이 매장의 검토 대기 제안(발주 · 쿠폰 · 메뉴, 사장님 제안 목록 순서(긴급도 → 표시 순서 → 최근)로 20개까지, `pendingSuggestions`)을 붙인다.
 8. 조회의 `stale`: 매출 쪽 `dataAsOf`(지금 자료 기준 시각)가 `result.dataAsOf` 보다 늦으면 `true`. `dataAsOf` 가 `null`(자료가 하나도 없음)이거나 결과가 없으면 `false`. 결과 저장 때 `dataAsOf` 를 지금 값과 대조하지 않는다: 분석 도중 판매가 들어오면 저장이 거절되기 때문이다. 그런 결과는 저장된 뒤 `stale` 로 보인다.
-9. 운영 분석 업무 오류는 `AgentAnalysisException`(`{ code, message }`): `400 INVALID_REQUEST` · `404 AGENT_JOB_NOT_FOUND` · `409 AGENT_JOB_CONFLICT`. Python 그래프는 #43.
+9. 운영 분석 업무 오류는 `AgentAnalysisException`(`{ code, message }`): `400 INVALID_REQUEST` · `404 AGENT_JOB_NOT_FOUND` · `409 AGENT_JOB_CONFLICT`. Python 그래프의 흐름 · 출력 검사는 [AI 규칙 매출 AI 분석](ai.md#매출-ai-분석)에 있다.
 
 ## 사업자 진위확인
 

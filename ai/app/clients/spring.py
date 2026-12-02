@@ -12,6 +12,7 @@ from app.models.job import JobReport
 from app.models.menu_improve import MenuImproveContext
 from app.models.new_menu import MenuSuggestContext, TrendResult
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
+from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisResult
 from app.models.suggestion import SavedSuggestion, SuggestionSave
 
 
@@ -49,6 +50,17 @@ class SpringClient(Protocol):
 
     def validate_coupon(self, job_id: int, condition: CouponCondition) -> CouponValidation:
         """POST /internal/ai-jobs/{jobId}/coupon-conditions/validate"""
+        ...
+
+    def get_sales_analysis_context(self, job_id: int) -> SalesAnalysisContext:
+        """GET /internal/ai-jobs/{jobId}/sales-analysis-context (매출 AI 분석). 진행 중인 매출 분석 작업이 아니면 409"""
+        ...
+
+    def save_analysis_result(self, job_id: int, result: SalesAnalysisResult) -> None:
+        """POST /internal/ai-jobs/{jobId}/analysis-result (매출 AI 분석 결과 → ai_job.result).
+
+        같은 작업이 다시 보내면 Spring 이 처음 저장한 결과를 200 으로 돌려준다 (다시 보내도 안전하다).
+        """
         ...
 
     def save_suggestion(self, job_id: int, suggestion: SuggestionSave) -> SavedSuggestion:

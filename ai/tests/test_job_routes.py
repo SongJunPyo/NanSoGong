@@ -92,6 +92,26 @@ def test_job_type_without_graph_is_rejected(client):
     assert response.json()["code"] == "UNSUPPORTED_JOB_TYPE"
 
 
+SALES_ANALYSIS_INPUT = {"scope": "SALES", "from": "2026-11-01", "to": "2026-11-30", "compareFrom": None, "compareTo": None}
+
+
+def test_sales_analysis_job_is_accepted(client, registry):
+    response = client.post("/jobs", json=body(job_type="OPERATIONS_ANALYSIS", **SALES_ANALYSIS_INPUT), headers=AUTH)
+
+    assert response.status_code == 202
+    assert registry.get(1).input == SALES_ANALYSIS_INPUT
+
+
+def test_home_analysis_job_is_not_accepted_yet(client):
+    # 운영 분석은 매출(SALES)만 받는다. 홈(HOME)은 #298
+    home = {**SALES_ANALYSIS_INPUT, "scope": "HOME"}
+
+    response = client.post("/jobs", json=body(job_type="OPERATIONS_ANALYSIS", **home), headers=AUTH)
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "INVALID_JOB_INPUT"
+
+
 def test_wrong_input_is_rejected_without_echoing_it(client):
     response = client.post("/jobs", json=body(menuName=""), headers=AUTH)
 
