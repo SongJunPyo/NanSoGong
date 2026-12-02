@@ -35,6 +35,7 @@
 | 제공 도메인 | 메서드 | 입력 → 출력 |
 |---|---|---|
 | 매장 | `StoreService.checkOwner(memberId, storeId)` | 내 매장이 아니면 403 |
+| 매장 | `StoreService.closedDaysByStore()` | 수요예측 스케줄러용 전체 매장 번호 → 정기 휴무 요일 `Map<Long, List<String>>` (#268). `store.closed_days`에서 null 요소만 제외하고 저장된 값을 그대로 준다. null · 빈 목록 · null 요소뿐인 목록은 빈 목록, 매장이 없으면 빈 Map이다. 회원 번호 · `checkOwner` 없이 서버 내부에서만 호출하며 외부 요청의 매장 권한은 호출자가 확인한다. 반환 Map · 목록은 변경할 수 없다 |
 | 쿠폰 | `CouponSuggestService.context(memberId, storeId)` · `validate(memberId, storeId, CouponConditionRequest)` | 쿠폰 제안 맥락 · 조건 검증 (#150). 에이전트(`AgentJobService`)가 작업 행의 매장 · 요청자로 부른다. 메뉴 목록 · 원가는 `MenuService.getMenus` · `MenuCostService.getCost`(요청자 권한 확인 포함), 판매는 `SalesSummaryService.sumByPosMenu` + `MenuService.resolveBaseMenus`, 시간대별 판매는 `SalesSummaryService.sumByHour` 로 읽는다 |
 | 매장 | `StoreService.getCouponSettings(storeId)` · `replaceCouponSettings(storeId, Map)` | 쿠폰 운영 설정 원본 JSON(`store.coupon_settings`)을 읽기 · 통째로 바꾸기 (#149). 저장한 적이 없으면 빈 값. 매장 권한 · 구조 검증은 부르는 쪽(쿠폰)이 한다 |
 | 홈 | `HomeReadService.overview(memberId, storeId)` | 권한 확인 후 한국 날짜의 매장명 · 오늘 매출/지난주 같은 요일 비교 · 날씨 → `HomeOverviewResponse`. 출처별 실패와 미수신을 보존한다 ([홈 통합 조회](backend.md#홈-통합-조회)) |
