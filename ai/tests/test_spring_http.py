@@ -14,6 +14,7 @@ from app.clients.spring import SpringRejected
 from app.clients.spring_http import HttpSpringClient
 from app.models.coupon import CouponCondition
 from app.models.job import JobReport, ReportStatus
+from app.models.purchase import ProductLookupRequest, PurchasePlan
 from app.models.suggestion import SuggestionSave
 from app.security import INTERNAL_TOKEN_HEADER
 from tests.fakes import GOOD_DRAFT
@@ -149,6 +150,45 @@ def test_coupon_condition_is_sent_as_contract_and_validation_is_read():
     assert seen[0].url.path == "/internal/ai-jobs/7/coupon-conditions/validate"
     assert json.loads(seen[0].content) == request          # 칸 이름 camelCase · 금액은 문자열("500")
     assert validation.valid is False and validation.issues[0].code == "LOW_MARGIN"
+
+
+def purchase_example(name: str, folder: str = "purchase-suggest") -> dict:
+    return json.loads((COUPON_CONTRACTS.parent / folder / name).read_text(encoding="utf-8"))
+
+
+def test_purchase_context_is_read_from_its_own_path():
+    client, seen = client_with(answer(body=purchase_example("context.response.json")))
+
+    context = client.get_purchase_context(7)
+
+    assert seen[0].method == "GET"
+    assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/purchase-context"
+    assert context.supplier.supplier_id == 3 and len(context.items) == 3
+
+
+def test_product_lookup_is_posted_as_contract_with_longer_timeout():
+    request = purchase_example("lookup.request.json")
+    client, seen = client_with(answer(body=purchase_example("result.lookup-product.succeeded.json", "executor")))
+
+    result = client.lookup_product(7, ProductLookupRequest.model_validate(request))
+
+    assert seen[0].method == "POST"
+    assert seen[0].url.path == "/internal/ai-jobs/7/purchase-lookups"
+    assert json.loads(seen[0].content) == request
+    assert seen[0].extensions["timeout"]["read"] == 60.0       # Spring 이 실행기 결과를 기다리는 동안 끊지 않게
+    assert result.data.product_id == "P-1001" and result.data.in_stock is True
+
+
+def test_purchase_plan_is_sent_as_contract_and_validation_is_read():
+    request = purchase_example("validate.request.json")
+    client, seen = client_with(answer(body=purchase_example("validate.invalid.response.json")))
+
+    validation = client.validate_purchase_plan(7, PurchasePlan.model_validate(request))
+
+    assert seen[0].url.path == "/internal/ai-jobs/7/purchase-plans/validate"
+    assert json.loads(seen[0].content) == request          # 칸 이름 camelCase · 상품 1개에 든 양은 문자열("1000")
+    assert seen[0].extensions["timeout"]["read"] == 10.0
+    assert validation.valid is False and validation.issues[0].code == "PRICE_LIMIT_EXCEEDED"
 
 
 def test_report_body():

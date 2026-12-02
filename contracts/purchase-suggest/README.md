@@ -69,9 +69,9 @@ Python(`ai/tests/test_purchase_contracts.py`)이 이 파일들로 모양을 검�
 | 키 | 뜻 |
 |---|---|
 | `supplierId` | 맥락의 거래처. 다르면 Spring 이 거절한다 |
-| `items[].productRef` · `productName` · `optionId` · `sellerName` | 고른 상품 (`LOOKUP_PRODUCT` 결과의 `productId` · `name` · 옵션 · `sellerName`). 옵션은 필수다 (실행기 `PLACE_ORDER` 가 옵션을 받는다) |
-| `items[].qty` | 주문 수량 (그 상품 개수, 1 이상 정수) |
-| `items[].unitsPerOrder` | 상품 1개에 든 양 (**품목 관리 단위**). 조회 결과의 `packQty` · `packUnit` 을 품목 단위로 바꾼 값. 예) 우유 1L × 10개 = 10000 (ml). 품목 `packSize` 와 다를 수 있다 |
+| `items[].productRef` · `productName` · `optionId` · `sellerName` | 고른 상품 (`LOOKUP_PRODUCT` 결과의 `productId` · `name` · 옵션 · `sellerName`). 옵션은 필수다 (실행기 `PLACE_ORDER` 가 옵션을 받는다). 옵션 = 구매 설정의 `optionId`(상품에 있어야 한다), 설정이 없으면 상품 옵션이 하나뿐일 때만 그것. 정할 수 없으면 계획에서 뺀다 (`OPTION_UNKNOWN`) |
+| `items[].qty` | 주문 수량 (그 상품 개수, 1 이상 정수) = ⌈`needQty` ÷ `unitsPerOrder`⌉ |
+| `items[].unitsPerOrder` | 상품 1개에 든 양 (**품목 관리 단위**). 조회 결과의 `packQty` · `packUnit` 을 품목 단위로 바꾼 값. 예) 우유 1L × 10개 = 10000 (ml). 품목 `packSize` 와 다를 수 있다. Python 이 아는 `packUnit` (대소문자 · 앞뒤 공백 무시): `G` ← `g` · `kg`, `ML` ← `ml` · `l`, `EA` ← `ea` · `개`. 그 밖이면 계획에서 뺀다 (`UNIT_UNKNOWN`). 🚨 가정: 실행기 `packUnit` 표기는 아직 정해지지 않았다 |
 | `items[].unitPrice` · `shippingFee` · `expectedArrival` · `checkedAt` | 조회 결과의 가격 · 배송비 · 도착 예정일 · 조회 시각 |
 | `items[].alternative` | 지정 상품을 쓰지 않았으면 `{ reason, designatedProductRef }`, 지정 상품이면 `null` |
 
@@ -100,7 +100,7 @@ Python(`ai/tests/test_purchase_contracts.py`)이 이 파일들로 모양을 검�
 - `payload` = 검증을 통과한 계획 + Spring 이 계산한 `items[].lineAmount` · `totalAmount`.
 - `evidence`
   - `needs`: 품목별 필요량 근거 (맥락 값 사본)
-  - `checks`: 필요량이 있는 품목마다 지정 상품 확인 결과 `{ itemId, productRef, outcome, planned }`. `outcome` 은 `OK` · 위 `alternative.reason` 코드 · `DESIGNATED_URL_ONLY` · `NO_CANDIDATE`(검색 · 대안 후보 없음). `planned` 는 계획에 넣었는지
+  - `checks`: 필요량이 있는 품목마다 지정 상품 확인 결과 `{ itemId, productRef, outcome, planned }`. `outcome` 은 `OK` · 위 `alternative.reason` 코드 · `DESIGNATED_URL_ONLY` · `NO_CANDIDATE`(검색 · 대안 후보 없음) · `UNIT_UNKNOWN`(상품 포장 단위를 품목 관리 단위로 바꿀 수 없음) · `OPTION_UNKNOWN`(살 옵션을 정할 수 없음) · `PRODUCT_DATA_INVALID`(조회 결과를 계획에 쓸 수 없음: 요청과 다른 `productId` · 빈 상품명 · 빈 판매자). `planned` 는 계획에 넣었는지
   - `validation`: 통과한 검증 응답
 - 저장은 검증 통과(`PENDING`)만 합니다. 쿠폰과 달리 보류(`NEEDS_FIX`) 제안을 만들지 않습니다.
 

@@ -8,9 +8,11 @@
 from typing import Protocol
 
 from app.models.coupon import CouponCondition, CouponContext, CouponValidation
+from app.models.executor import LookupProductResult
 from app.models.job import JobReport
 from app.models.menu_improve import MenuImproveContext
 from app.models.new_menu import MenuSuggestContext, TrendResult
+from app.models.purchase import ProductLookupRequest, PurchaseContext, PurchasePlan, PurchaseValidation
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
 from app.models.suggestion import SavedSuggestion, SuggestionSave
 
@@ -49,6 +51,21 @@ class SpringClient(Protocol):
 
     def validate_coupon(self, job_id: int, condition: CouponCondition) -> CouponValidation:
         """POST /internal/ai-jobs/{jobId}/coupon-conditions/validate"""
+        ...
+
+    def get_purchase_context(self, job_id: int) -> PurchaseContext:
+        """GET /internal/ai-jobs/{jobId}/purchase-context (발주 제안, contracts/purchase-suggest/)"""
+        ...
+
+    def lookup_product(self, job_id: int, request: ProductLookupRequest) -> LookupProductResult:
+        """POST /internal/ai-jobs/{jobId}/purchase-lookups (상품 하나 조회). 응답은 실행기 결과 모양 그대로.
+
+        Spring 이 주문 방식(API · BROWSER)에 맞게 처리하고 결과를 받을 때까지 기다렸다가 돌려준다 (계약 README 가정).
+        """
+        ...
+
+    def validate_purchase_plan(self, job_id: int, plan: PurchasePlan) -> PurchaseValidation:
+        """POST /internal/ai-jobs/{jobId}/purchase-plans/validate"""
         ...
 
     def save_suggestion(self, job_id: int, suggestion: SuggestionSave) -> SavedSuggestion:
