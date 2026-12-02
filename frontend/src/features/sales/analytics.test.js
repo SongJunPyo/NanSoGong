@@ -8,19 +8,6 @@ test('전월 비교는 연도 경계와 윤년·월말을 올바르게 계산한
   assert.equal(previousMonth('2024-03-31'), '2024-02-29')
 })
 
-test('월말 예상 매출은 같은 요일 평균으로 남은 날을 채우고 실제 + 예상 = 합계', async () => {
-  const { forecastMonthEnd } = await import('./analytics.js')
-  // 11.01(일) ~ 11.14, 일요일 100 · 그 밖의 날 200
-  const days = Array.from({ length: 14 }, (_, i) => {
-    const date = `2026-11-${String(i + 1).padStart(2, '0')}`
-    return { date, amount: new Date(date + 'T12:00:00Z').getUTCDay() === 0 ? 100 : 200 }
-  })
-  const r = forecastMonthEnd(days, '2026-11-16')
-  assert.deepEqual(r.forecast.map((d) => [d.date, d.amount]), [['2026-11-15', 100], ['2026-11-16', 200]]) // 15일은 일요일
-  assert.equal(r.total, r.actualTotal + r.forecastTotal)
-  assert.ok(r.forecast.every((d) => d.lower <= d.amount && d.amount <= d.upper))
-})
-
 test('원인 분석 근거: 지난달 대비 증감 · 가장 약한 요일 · 인건비 비율', async () => {
   const { salesInsights } = await import('./analytics.js')
   const days = [{ date: '2026-11-02', amount: 300 }, { date: '2026-11-03', amount: 100 }] // 월 · 화

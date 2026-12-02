@@ -235,7 +235,12 @@ class InventoryPolicyFlowTest {
 
         // 사장님이 거래처 배송 기간을 채웠다 (10분 회차가 잡는다)
         jdbc.update("update supplier set lead_time_days = 1 where supplier_id = (select default_supplier_id from item where item_id = ?)", syrup);
-        inventoryPolicyService.refreshUncalculated(storeId);
+
+        // 자동 산정이 꺼져 있으면(테스트 설정) 10분 회차도 계산하지 않는다
+        assertThat(inventoryPolicyService.refreshUncalculated(storeId)).isEqualTo(new InventoryPolicyService.RefreshResult(0, 0));
+        assertThat(policyRow(syrup).get("reorder_point")).isNull();
+
+        withAutoRefresh(() -> inventoryPolicyService.refreshUncalculated(storeId));
 
         assertThat(policyRow(syrup).get("reorder_point")).isNotNull();
         assertThat(policyRow(milk).get("basis")).isEqualTo(milkBefore.get("basis"));   // 기준 있는 품목은 매일 회차까지 그대로
@@ -244,9 +249,7 @@ class InventoryPolicyFlowTest {
 
     @Test
     void 품목_등록_주_거래처_배송_기간을_저장하면_커밋_뒤_바로_다시_계산한다() {
-        InventoryPolicyService target = AopTestUtils.getUltimateTargetObject(inventoryPolicyService);
-        ReflectionTestUtils.setField(target, "autoRefresh", true);   // 테스트 설정은 자동 산정을 끈다
-        try {
+        withAutoRefresh(() -> {
             Long fast = inventoryItemRepository.findById(milk).orElseThrow().getDefaultSupplierId();
             Long unknown = inventoryItemRepository.findById(syrup).orElseThrow().getDefaultSupplierId();
 
@@ -265,12 +268,21 @@ class InventoryPolicyFlowTest {
             purchaseSupplierService.update(memberId, storeId, unknown,
                     new PurchaseSupplierUpdateRequest("배송모름상회", PurchaseOrderChannel.MANUAL, null, 1));
             assertThat(policyRow(syrup).get("reorder_point")).isNotNull();
+        });
+    }
+
+    // ---- 준비 도우미 ----
+
+    /** 자동 산정을 켜고 돌린다 (테스트 설정 app.inventory.policy-job-enabled=false 라 서비스가 읽어 둔 값만 잠시 바꾼다) */
+    private void withAutoRefresh(Runnable body) {
+        InventoryPolicyService target = AopTestUtils.getUltimateTargetObject(inventoryPolicyService);
+        ReflectionTestUtils.setField(target, "autoRefresh", true);
+        try {
+            body.run();
         } finally {
             ReflectionTestUtils.setField(target, "autoRefresh", false);
         }
     }
-
-    // ---- 준비 도우미 ----
 
     private Long newMember() {
         return memberRepository.save(Member.create("p" + UUID.randomUUID().toString().substring(0, 20), "hash", "사장", "010-0000-0000")).getId();

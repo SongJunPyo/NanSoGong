@@ -6,12 +6,10 @@ import com.nansogong.model.InventoryStockCountType;
 import com.nansogong.model.InventoryStockStatus;
 import com.nansogong.model.ItemType;
 import com.nansogong.model.ItemUnit;
-import com.nansogong.service.InventoryPolicyCalculator;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZonedDateTime;
 
 /**
  * 재고 현황 목록의 품목 한 줄 (구현-3-4, UF-10).
@@ -53,19 +51,22 @@ public record InventoryStockSummaryResponse(
     }
 
     /**
-     * @param base            asOf 시각의 가장 최근 기준점 (없으면 null)
-     * @param changeSinceBase 기준 이후 변동 합 (기준점이 없으면 무시)
-     * @param incomingQty     입고 예정 (없으면 0)
-     * @param now             소진 예상일을 셀 지금 (Asia/Seoul)
+     * @param base                  asOf 시각의 가장 최근 기준점 (없으면 null)
+     * @param estimatedQty          추정 재고 = 기준점 + 그 뒤 변동 합 (기준점이 없으면 null, {@link #estimatedQty})
+     * @param incomingQty           입고 예정 (없으면 0)
+     * @param expectedDepletionDate 소진 예상일 (service 가 계산, 모르면 null)
      */
-    public static InventoryStockSummaryResponse of(InventoryItem item, InventoryStockCount base, BigDecimal changeSinceBase,
-                                                   BigDecimal incomingQty, Instant lastChangedAt, ZonedDateTime now) {
-        BigDecimal estimated = base == null ? null : base.getCountedQty().add(changeSinceBase);
+    public static InventoryStockSummaryResponse of(InventoryItem item, InventoryStockCount base, BigDecimal estimatedQty,
+                                                   BigDecimal incomingQty, Instant lastChangedAt, LocalDate expectedDepletionDate) {
         return new InventoryStockSummaryResponse(item.getId(), item.getName(), item.getItemType(), item.getCategory(),
                 item.getUnit(), item.getPurchaseUnit(), item.getPackSize(), item.isActive(),
-                InventoryStockStatus.of(estimated, item.getReorderPoint()), estimated, incomingQty, item.getReorderPoint(), item.getTargetQty(),
+                InventoryStockStatus.of(estimatedQty, item.getReorderPoint()), estimatedQty, incomingQty, item.getReorderPoint(), item.getTargetQty(),
                 base == null ? null : base.getCountType(), base == null ? null : base.getCountedAt(), lastChangedAt,
-                InventoryPolicyCalculator.depletionDate(estimated, item.getPolicyBasis(), now),
-                InventoryPolicySummary.from(item.getPolicyBasis()));
+                expectedDepletionDate, InventoryPolicySummary.from(item.getPolicyBasis()));
+    }
+
+    /** 추정 재고: 기준점 수량 + 기준 이후 변동 합. 기준점이 없으면 null (수량을 모른다) */
+    public static BigDecimal estimatedQty(InventoryStockCount base, BigDecimal changeSinceBase) {
+        return base == null ? null : base.getCountedQty().add(changeSinceBase);
     }
 }

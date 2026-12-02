@@ -1,13 +1,14 @@
 package com.nansogong.service;
 
+import com.nansogong.common.AppProperties;
 import com.nansogong.model.InventoryItem;
 import com.nansogong.repository.InventoryItemRepository;
 import com.nansogong.service.InventoryPolicyCalculator.DailyForecast;
 import com.nansogong.service.InventoryPolicyCalculator.Reason;
 import com.nansogong.service.InventoryPolicyCalculator.Result;
+import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -57,10 +58,18 @@ public class InventoryPolicyService {
     private final AgentForecastService agentForecastService;
     private final PurchaseSupplierService purchaseSupplierService;
     private final PlatformTransactionManager transactionManager;
+    private final AppProperties appProperties;
 
-    /** 자동 산정을 켜는지 (매일 작업과 같은 설정. 테스트는 꺼서 다른 테스트 품목의 기준을 바꾸지 않는다) */
-    @Value("${app.inventory.policy-job-enabled:true}")
+    /**
+     * 자동 산정을 켜는지 (AppProperties.Inventory.policyJobEnabled: 매일 작업과 같은 설정). 꺼져 있으면 저장 뒤 · 10분마다 다시 계산도 하지 않는다.
+     * 테스트 설정은 꺼서 다른 테스트 품목의 기준을 바꾸지 않는다 (자동 산정을 확인하는 테스트만 켠다)
+     */
     private boolean autoRefresh;
+
+    @PostConstruct
+    void readSettings() {
+        autoRefresh = appProperties.inventory().policyJobEnabled();
+    }
 
     /** 한 매장 결과. calculated = 기준을 정한 품목 수, notCalculated = 사유를 남기고 비운 품목 수 */
     public record RefreshResult(int calculated, int notCalculated) {
@@ -87,9 +96,13 @@ public class InventoryPolicyService {
     /**
      * 아직 기준이 없는 품목만 다시 계산한다 (산정 전이거나 근거에 사유가 있는 품목). 기준이 있는 품목은 매일 회차까지 그대로 둔다.
      * 다시 계산해도 같은 사유면 근거를 바꾸지 않는다 (10분마다 돌아도 산정 시각만 바뀌는 쓰기가 생기지 않게).
+     * 자동 산정이 꺼져 있으면 하지 않는다 (0 · 0).
      */
     @Transactional
     public RefreshResult refreshUncalculated(Long storeId) {
+        if (!autoRefresh) {
+            return new RefreshResult(0, 0);
+        }
         return refresh(storeId, Instant.now(), true);
     }
 

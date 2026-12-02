@@ -248,9 +248,13 @@ public class InventoryStockService {
                 .collect(Collectors.toMap(ItemLastChange::getItemId, ItemLastChange::getLastAt));
 
         return items.stream()
-                .map(item -> InventoryStockSummaryResponse.of(item, baseByItem.get(item.getId()),
-                        changeByItem.getOrDefault(item.getId(), BigDecimal.ZERO),
-                        incomingByItem.getOrDefault(item.getId(), BigDecimal.ZERO), lastChangeByItem.get(item.getId()), now))
+                .map(item -> {
+                    InventoryStockCount base = baseByItem.get(item.getId());
+                    BigDecimal estimated = InventoryStockSummaryResponse.estimatedQty(base, changeByItem.getOrDefault(item.getId(), BigDecimal.ZERO));
+                    return InventoryStockSummaryResponse.of(item, base, estimated,
+                            incomingByItem.getOrDefault(item.getId(), BigDecimal.ZERO), lastChangeByItem.get(item.getId()),
+                            InventoryPolicyCalculator.depletionDate(estimated, item.getPolicyBasis(), now));
+                })
                 .toList();
     }
 

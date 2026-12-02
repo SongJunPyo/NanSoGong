@@ -90,7 +90,7 @@
 | 메뉴 | `MenuImproveCheckService.checkSuggestion(storeId, jobMenuId, payload)` | 메뉴 개선 추천 제안 저장 전 마지막 확인 (#185, 에이전트 제안 저장이 부른다): 작업의 메뉴와 다름 · 개선 방향 없음 또는 1000자 초과 · 새 이름이 빈 글 · 100자 초과 · 지금 이름 또는 다른 기본 메뉴 이름과 같음이면 400 ([메뉴 개선 추천](#메뉴-개선-추천) 5). 메뉴 표만 읽는다 |
 | 에이전트 | `AgentSuggestionService.findByWorkflow(storeId, workflowKey, SuggestionType)` | 같은 업무 키 · 유형의 제안 버전 전부 (최근 것부터). 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `AgentSuggestionService.lockForMenuAdd(storeId, suggestionId, workflowKey, SuggestionType)` · `markMenuAdded(storeId, suggestionId, menuId)` | 메뉴 추가 전 제안 행 잠금 · `added_menu_id` 기록 (#133). 부르는 쪽 트랜잭션 안에서만. 없거나 다른 매장 · 업무 키 · 유형이면 404, 이미 추가했으면 409 |
-| 에이전트 | `AgentSuggestionService.saveStockAlert(storeId, itemId, SuggestionUrgency, title, summary, payload, evidence)` | 재고 부족 알림 저장 (#142, 서버 규칙). 업무 키 `STOCK_ALERT:{itemId}`. 결정 전 최신 알림과 긴급도가 같으면 새 버전을 만들지 않고 그 번호를 준다. 다르면 새 버전 · 결정 전 이전 버전 `SUPERSEDED`. 부르는 쪽 트랜잭션에 묶인다 |
+| 에이전트 | `AgentSuggestionService.saveStockAlert(storeId, itemId, SuggestionUrgency, title, summary, payload, evidence)` | 재고 부족 알림 저장 (#142, 서버 규칙). 업무 키 `STOCK_ALERT:{itemId}`. 결정 전 최신 알림과 긴급도가 같고 소진 예상일(`payload.expectedDepletionDate`)이 당겨지지 않았으면 새 버전을 만들지 않고 그 번호를 준다. 긴급도가 바뀌거나 소진 예상일이 앞당겨지거나 처음 생기면 새 버전 · 결정 전 이전 버전 `SUPERSEDED` (소진 예상일이 미뤄지거나 없어진 것은 새 버전 사유가 아니다). 부르는 쪽 트랜잭션에 묶인다 |
 | 에이전트 | `AgentSuggestionService.expireStockAlert(storeId, itemId)` | 부족이 풀린 품목의 결정 전 알림을 `EXPIRED` 로 닫는다. 닫은 수를 준다. 결정된 알림은 그대로 |
 | 에이전트 | `AgentSuggestionService.undecidedStockAlertItemIds(storeId)` | 결정 전 재고 부족 알림이 걸린 품목 번호들. 업무 키가 `STOCK_ALERT:{itemId}` 가 아닌 알림은 뺀다 |
 | 에이전트 | `AgentSuggestionService.saveCountReminder(storeId, weekStart, title, summary, payload, evidence)` | 주간 재고 정비 알림 저장 (서버 규칙). 유형 `STOCK_ALERT` · 긴급도 `NORMAL` · 업무 키 `STOCK_COUNT:{월요일}`. 그 주 알림이 이미 있으면 만들지 않고 `false`. 새로 만들면 지난주들의 결정 전 정비 알림을 `EXPIRED` 로 닫는다. 부르는 쪽 트랜잭션에 묶인다 |
@@ -332,7 +332,7 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계다. API는 `POST /api/stores/{stor
   - 월 예산 `monthlyBudget`: 0 이상 원 단위 정수. 제외 메뉴 `excludedMenuIds`: 이 매장 **기본 메뉴**만 (옵션 · 다른 매장 · 없는 메뉴는 400 `COUPON_EXCLUDED_MENU_INVALID`), 중복은 하나로 50개까지
   - 제외 시간대 `excludedHours`: `[{start, end}]` 한국 시간 `HH:mm`, 시작 < 끝 (자정을 넘으면 두 구간), 5개까지. 재조정 한도 `readjustLimit`: 1 ~ 2
   - 저장한 적이 없으면 `configured: false` 와 기본값(재조정 한도 2)을 준다. 예전 값이 규칙과 다르면(목표가 한글 문장인 데모 값 등) 그 칸만 비워서 준다
-- **제안 시작** (`POST /api/stores/{storeId}/coupons/suggestion-jobs`, #151): `AgentJobStartService.start` 로 `COUPON_SUGGEST` 작업을 시작한다. 새로 시작하면 202, 같은 업무가 진행 중이면 그 작업을 200. 작업 입력은 빈 객체다. 설정 · 원가 · 판매가 부족해도 시작하고, 사전 점검 보류(`NEEDS_FIX`)로 사유를 보여 준다.
+- **제안 시작** (`POST /api/stores/{storeId}/coupons/suggestion-jobs`, #151): `AgentJobStartService.start` 로 `COUPON_SUGGEST` 작업을 시작한다. 새로 시작하면 202, 같은 업무가 진행 중이면 그 작업을 200. 작업 입력은 빈 객체다 (재생성은 아래). 설정 · 원가 · 판매가 부족해도 시작하고, 사전 점검 보류(`NEEDS_FIX`)로 사유를 보여 준다.
   - 업무 키 = `coupon:store:{storeId}:{가장 최근에 결정된(승인 · 반려) 쿠폰 제안 번호, 없으면 0}`. 결정 전에는 같은 키라 두 번 눌러도 작업 하나, 다시 추천받으면 같은 업무의 새 버전(옛 버전은 대체됨). 결정하면 다음 추천은 새 키라 승인 쿠폰의 `coupon.workflow_key`(전역 UNIQUE)와 겹치지 않는다
   - 결과 제안: 검증 통과는 `PENDING`(승인 가능), 사전 점검 · 검증 실패는 `NEEDS_FIX`(승인 불가, `evidence.stage` · `evidence.issues` 가 사유 · 보완 항목)
 - **추천안 직접 수정** (`POST /api/stores/{storeId}/coupons/suggestions/{suggestionId}/edits`, #194): 고친 조건 전체(`condition`, 검증 요청 모양)와 수정 이유(`changeReason`, 선택)를 받아 조건 검증과 같은 계산으로 다시 검증한다. AI 를 부르지 않는다.
@@ -341,6 +341,12 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계다. API는 `POST /api/stores/{stor
   - 고칠 수 있는 것은 그 업무의 **최신 버전**이고 검토 대기 · 보완 필요(`VALIDATION`) · 사장님 보류(`ON_HOLD`, 결정이 아니다)인 쿠폰 추천안. 사전 점검 보류(`PRECHECK`, 조건 없음) · 승인 · 반려 · 대체 · 옛 버전, 같은 업무 키에 승인 버전이 있으면 409
   - 같은 업무 키로 AI 작업(재추천)이 도는 중이면 409 ("AI 가 다시 추천하는 중이에요"). 뒤에 저장되는 AI 결과가 고친 버전을 대체하기 때문이다. 화면은 진행 중인 작업이 있으면 수정 버튼을 끈다
   - 최신 여부 · 상태 · 승인 여부 · 진행 중 작업은 업무 키를 잠근 뒤 다시 확인한다 (진행 중 작업은 작업 행을 잠그지 않고 본다 — AI 저장은 작업 행 → 업무 키 순서로 잠근다)
+- **추천안 재생성 요청** (`POST /api/stores/{storeId}/coupons/suggestions/{suggestionId}/regenerations`, #195): 바꾸고 싶은 점(`request`, 1 ~ 300자)으로 AI 가 새 버전을 만든다. 요청 자연어는 LLM 이 해석하고, 계산 · 검증은 처음 추천과 같다.
+  - 기준 제안과 **같은 업무 키**로 `COUPON_SUGGEST` 작업을 시작한다 (202). 작업 입력 · `request_params` = `{ baseSuggestionId, request }`
+  - 같은 업무 키로 AI 작업(처음 추천 · 다른 재생성)이 진행 중이면 409 `COUPON_SUGGESTION_JOB_RUNNING` ("AI 가 다시 추천하는 중이에요"). 그 작업을 돌려주면 새 요청 문구가 어디에도 남지 않기 때문이다 (직접 수정과 같음)
+  - 요청할 수 있는 것은 그 업무의 **최신 버전**이고 검토 대기 · 보완 필요(두 단계 모두) · 사장님 보류(결정이 아니다, 직접 수정과 같음)인 쿠폰 추천안. 승인 · 반려 · 대체 · 옛 버전은 409, 지금 쿠폰 업무 키(마지막 결정 이후)가 아닌 제안은 409 `COUPON_SUGGESTION_NOT_REGENERABLE`. 없는 제안 · 다른 매장 제안은 404, 형식 오류는 400
+  - 맥락(`coupon-context`)의 `baseSuggestion` = 기준 제안 `{ suggestionId, version, status, payload, evidence }`. 재생성이 아니면 `null`
+  - 저장(`saveFromJob`)할 때 **Spring 이 작업 행(`request_params`)으로** 부모 = 기준 제안, `change_source = REGENERATE_REQUESTED`, `change_reason` = 요청 문구를 채운다 (Python 저장 요청에는 넣지 않는다). 기준 제안이 같은 매장 · 업무 키 · 유형이 아니면 400. 결정 전 버전은 대체됨
 - **추천안 결정** (`POST /api/stores/{storeId}/coupons/suggestions/{suggestionId}/decisions`, #226): `decision`(`APPROVED` · `ON_HOLD` · `REJECTED`) · `reason`(선택, 500자). 새로 결정하면 201, 같은 결정을 다시 보내면(동시 포함) 처음 결과를 200.
   - 결정할 수 있는 것은 그 업무의 **최신 버전**이고 검토 대기 · 보류(결정이 아니라 다시 결정할 수 있다)인 쿠폰 추천안. 보완 필요 · 반려 · 대체 · 옛 버전, 같은 업무 키에 승인 버전이 있으면(승인일 때), 같은 업무 키로 AI 작업이 진행 중이면 409. 업무 키를 잠근 뒤 확인한다
   - 승인은 **현재 조건으로 다시 검증**한다 (조건 검증과 같은 계산). 실패하면 아무것도 저장하지 않고 422 `{ code: COUPON_CONDITION_INVALID, message, validation }`
@@ -525,6 +531,18 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 7. 확인은 매장 · 한국 기준월 · 5개 비용 분류별로 저장한다. UNCONFIRMED(미확인), CONFIRMED(입력 확인), NOT_APPLICABLE(해당 없음)으로 구분한다. 기록 없음과 다음 달은 미확인이다. 양수 APPLIED 비용이 있으면 해당 없음으로 확인할 수 없다. 0원 비용 행을 확인 상태 대신 만들지 않는다.
 8. 비용 추가 · 수정 · 제외 · 연결 · 분류 변경 시 영향을 받는 원래/바뀐 월 · 분류의 확인을 같은 트랜잭션에서 해제한다. 사용자 확인은 모든 비용의 자동 수집 완료를 보장하는 표시가 아니다. 미확인 항목은 분석 응답에도 보존한다.
 9. 비용 API · 오류 · 조회 응답은 [운영 비용 API](backend.md#운영-비용-등록--관리)를 따른다. `ExpenseService.getPeriod(memberId, storeId, from, to)`는 APPLIED 비용 원본과 조회에 걸친 월별 확인 · 미확인 목록을 `ExpensePeriodResponse`로 제공한다. 다른 도메인은 비용 repository를 직접 사용하지 않는다. 원가 장부 조회 · 원가 반영률 · 예상 이익 계산은 이 계약에 포함하지 않는다.
+
+## 예상 매출
+
+저장된 수요예측을 현재 판매가로 환산한다. 공개 응답은 [예상 매출 조회](backend.md#예상-매출-조회)를 따른다.
+
+1. 매장 소유권 확인 후 메뉴는 `MenuService.getMenus`, 수요는 `AgentForecastService.dailyForecasts`, 실제 매출은 `SalesSummaryService.getSummary(DAY)`로 읽는다. 예측 생성·스케줄러를 호출하거나 다른 도메인 표를 직접 읽지 않는다.
+2. 삭제되지 않고 `ON_SALE`인 기본 메뉴만 대상으로 한다. 품절·판매 중지·옵션은 제외한다. 예상 판매액 = 저장된 예측 수량 × 조회 시점 현재 판매가다. 할인·취소·옵션은 미반영이다. 현재 가격이 바뀌면 환산액도 바뀐다.
+3. 한국 어제까지는 실제 매출, 오늘부터는 저장된 예측으로 나눈다. 오늘 실제 누적을 예측에 더하지 않는다. 과거 실제 매출은 현재 판매가로 재계산하지 않는다.
+4. 예측이 없는 메뉴·날짜는 null이며 0으로 채우거나 월말까지 늘리지 않는다. 전체 메뉴가 확보돼야 그날 예상액을 준다. 확보된 부분의 금액은 별도로 준다. 실제 미수신이나 예측 누락이 있으면 기간 전체 합계도 null이다.
+5. 날짜별 표시액은 원 단위 반올림한다. 기간 예상액은 반올림 전 값을 더한 뒤 한 번만 반올림한다. 날짜 표시액 합과 기간 합계가 다를 수 있다. 매출·가격·예측은 같은 `REPEATABLE_READ` 조회로 읽는다.
+6. 날짜별 가장 오래된/최근 `dataAsOf`, 한국 날짜 기준 경과 일수, 모델 버전을 보존한다. 이전 날짜 자료와 같은 날의 혼합 시각을 알린다. 경과 일수만으로 예측을 폐기하지 않는다. 최신 생성의 실패·자료 부족 원인은 현 계약에서 구분할 수 없음을 알린다.
+7. 메뉴별 상한을 합쳐 매장 매출의 신뢰구간으로 만들지 않는다. 현 조회 계약은 합산 불확실성 범위와 모델/기준값 구분을 제공하지 않는다. 학습 모델만의 예측이라고 단정하지 않는다.
 
 ## 원가율 · 비용 구성
 
