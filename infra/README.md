@@ -110,7 +110,8 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
    | `WEB_BUCKET` | `WebBucket` |
    | `CF_DISTRIBUTION_ID` | `DistributionId` |
 
-4. `dev` → `main` 머지 → Actions 의 `deploy-prod` 에서 승인 → CodeDeploy 첫 배포 → 화면 S3 업로드 (첫 배포는 기록이 없어서 서버 · 화면 모두 배포)
+4. Actions 의 `deploy-prod` 를 **Run workflow (force 켜짐)** → 승인 → CodeDeploy 첫 배포 → 화면 S3 업로드
+   - 🚨 스택을 지웠다가 다시 만든 경우에도 반드시 force 로 실행한다. GitHub 배포 기록은 예전 스택에 배포한 것이 남아 있어서, 그냥 main 머지만 하면 "바뀐 것 없음"으로 보고 새 스택에 아무것도 깔지 않는다 (서버는 비어 있고 화면 버킷도 비어 있다)
 5. 데모 데이터: EC2 > prod 서버 한 대 > 연결 > Session Manager → `sudo bash /opt/nansogong/deploy/demo-data/load.sh aws`
 6. 확인
    - `https://<도메인>` 접속 · 로그인
