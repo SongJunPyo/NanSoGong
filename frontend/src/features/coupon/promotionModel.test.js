@@ -106,3 +106,30 @@ test('추천 HTTP: 시작 → 작업 조회 → 결정 전 목록 · 한 건 →
   assert.throws(() => api.getSuggestion(null, 41), /매장/)
   assert.equal(calls.length, 6)
 })
+
+test('다시 추천 요청: 쿠폰 추천의 검토 대기 · 보완 필요 · 보류만, 결정 · 대체 · 다른 유형은 아니다', async () => {
+  const { canRegenerate } = await import('./promotionModel.js')
+  const coupon = (status) => ({ suggestionType: 'COUPON', status })
+  assert.equal(canRegenerate(coupon('PENDING')), true)
+  assert.equal(canRegenerate(coupon('NEEDS_FIX')), true)
+  assert.equal(canRegenerate(coupon('ON_HOLD')), true)
+  for (const status of ['APPROVED', 'REJECTED', 'SUPERSEDED', 'EXPIRED']) assert.equal(canRegenerate(coupon(status)), false)
+  assert.equal(canRegenerate({ suggestionType: 'MENU', status: 'PENDING' }), false)
+  assert.equal(canRegenerate(undefined), false)
+})
+
+test('다시 추천 HTTP: 본문 { request } (앞뒤 공백 제거), 빈 문구 · 301자는 보내기 전에 막는다', async () => {
+  const calls = []
+  const transport = createApiTransport({ base: '/api', getSession: () => ({ accessToken: 'test-only', sessionEpoch: 1 }),
+    fetcher: async (url, options) => { calls.push({ url, options }); return { ok: true, status: 202, json: async () => ({ jobId: 9, status: 'PENDING' }) } } })
+  const api = createCouponApi(transport.request)
+
+  assert.deepEqual(await api.regenerate(11, 41, '  주말 오후로 바꿔 주세요 '), { jobId: 9, status: 'PENDING' })
+  assert.equal(calls[0].url, '/api/stores/11/coupons/suggestions/41/regenerations')
+  assert.equal(calls[0].options.method, 'POST')
+  assert.deepEqual(JSON.parse(calls[0].options.body), { request: '주말 오후로 바꿔 주세요' })
+  assert.throws(() => api.regenerate(11, 41, '   '), /바꾸고 싶은 점을 적어/)
+  assert.throws(() => api.regenerate(11, 41, '가'.repeat(301)), /300자/)
+  assert.doesNotThrow(() => api.regenerate(11, 41, '가'.repeat(300)))
+  assert.throws(() => api.regenerate(11, null, '줄여 주세요'), /추천을 선택/)
+})

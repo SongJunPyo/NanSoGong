@@ -1,11 +1,16 @@
-import { Link, useParams } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { RotateCw } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Button, Card, Eyebrow, H1, H2, KV, P, Pill } from '@/components/common/ui'
-import { useCouponReadScope, useCouponSuggestion } from '@/features/coupon/queries'
+import { AgentSteps } from '@/components/ui/agent-steps'
+import { toast } from '@/components/ui/toast'
+import { useCouponReadScope, useCouponRegenerate, useCouponSuggestion } from '@/features/coupon/queries'
 import { useMenuNames } from '@/features/coupon/useMenuNames'
 import {
-  CHANGE_SOURCE_LABEL, SETTINGS_ISSUES, SUGGESTION_STATUS_LABEL, SUGGESTION_STATUS_TONE, benefitText, budgetAfterText, calculatedOf, canDecide,
+  CHANGE_SOURCE_LABEL, REGENERATE_EXAMPLES, REGENERATE_MAX, SETTINGS_ISSUES, SUGGESTION_STATUS_LABEL, SUGGESTION_STATUS_TONE, benefitText, budgetAfterText, calculatedOf, canDecide,
   isPrecheckHold, issuesOf, limitText, marginText, menuText, money, periodText, scheduleText,
+  canRegenerate, jobFailureMessage, jobSteps,
 } from '@/features/coupon/promotionModel'
 import { canEdit } from '@/features/coupon/promotionEditModel'
 
@@ -24,6 +29,14 @@ export default function PromotionDetailPage() {
 function PromotionDetail({ id }) {
   const query = useCouponSuggestion(id)
   const menuNames = useMenuNames()
+  // 다시 추천은 이 단계에 둔다: 새 버전이 저장되면 이 추천은 대체됨(SUPERSEDED)이 되어 요청 칸이 사라지지만, 진행 · 이동은 계속돼야 한다
+  const regen = useCouponRegenerate(id)
+  const navigate = useNavigate()
+  useEffect(() => {
+    if (!regen.suggestionId) return
+    toast('요청을 반영한 새 추천이 도착했어요')
+    navigate(`/promotions/${regen.suggestionId}`)
+  }, [regen.suggestionId, navigate])
   const s = query.data
 
   if (query.isError && !s)
@@ -98,6 +111,7 @@ function PromotionDetail({ id }) {
         </>
       )}
 
+      {(canRegenerate(s) || regen.job || regen.running || regen.error) && <RegenerateCard regen={regen} open={canRegenerate(s)} />}
       {canDecide(s) && <Button to={`/promotions/${s.suggestionId}/approve`}>발행 여부 결정</Button>}
       {canEdit(s) && <Button variant="outline" to={`/promotions/${s.suggestionId}/edit`}>조건 수정</Button>}
       {s.status === 'APPROVED' && <P tone="mute">승인한 추천이에요. POS 반영 상태는 혜택 성과에서 확인할 수 있어요.</P>}
@@ -105,5 +119,46 @@ function PromotionDetail({ id }) {
       {s.status === 'SUPERSEDED' && <P tone="mute">더 새로운 버전이 있어요. 프로모션 화면에서 최신 추천을 확인해 주세요.</P>}
       <Button variant="outline" to="/promotions">프로모션 목록으로</Button>
     </>
+  )
+}
+
+/**
+ * 다시 추천 요청 (#195): 바꾸고 싶은 점을 적으면 AI 가 이 추천을 바탕으로 새 버전을 만든다.
+ * 진행 단계는 서버 currentStep 그대로. 끝나면 위에서 새 추천으로 이동한다. 같은 업무로 AI 가 도는 중이면 서버 409 문구를 보여 준다
+ */
+function RegenerateCard({ regen, open }) {
+  const [wish, setWish] = useState('')
+  const { job, running, error } = regen
+  const failed = job && !running && job.status !== 'SUCCEEDED'
+  const text = wish.trim()
+  return (
+    <Card tone="line">
+      <div className="flex items-center gap-2">
+        <RotateCw size={18} aria-hidden="true" className="text-woori-blue" />
+        <H2>{running ? 'AI가 요청을 반영해 다시 추천하고 있어요' : '바꿔서 다시 추천받기'}</H2>
+      </div>
+      {(running || job) && <AgentSteps steps={jobSteps(job ?? { status: 'PENDING' })} />}
+      {error && <p role="alert" className="text-label text-danger">{error.message}</p>}
+      {failed && <p role="alert" className="text-label text-danger">{jobFailureMessage(job)}</p>}
+      {open && !running && (
+        <>
+          <P tone="mute" small>이 추천을 바탕으로 바꾸고 싶은 점을 적어 주세요. 할인 상한 · 예산 · 제외 메뉴 · 제외 시간대는 그대로 지켜요.</P>
+          <div className="flex flex-wrap gap-2">
+            {REGENERATE_EXAMPLES.map((example) => (
+              <button key={example} type="button" onClick={() => setWish(example)}
+                className="min-h-9 rounded-chip bg-surface-muted px-3.5 py-2 text-[13px] font-medium text-ink-sub hover:text-ink">{example}</button>
+            ))}
+          </div>
+          <label className="flex flex-col gap-1">
+            <span className="sr-only">바꾸고 싶은 점</span>
+            <textarea rows={3} maxLength={REGENERATE_MAX} value={wish} onChange={(e) => setWish(e.target.value)}
+              placeholder="예: 주말 오후로 바꾸고 할인은 조금 줄여 주세요"
+              className="w-full rounded-input bg-surface-muted p-4 text-body text-ink outline-none focus:ring-2 focus:ring-woori-blue" />
+            <span className="num self-end text-caption text-ink-mute">{wish.length}/{REGENERATE_MAX}</span>
+          </label>
+          <Button variant="outline" onClick={() => regen.start(text)} disabled={!text}>이 요청으로 다시 추천받기</Button>
+        </>
+      )}
+    </Card>
   )
 }

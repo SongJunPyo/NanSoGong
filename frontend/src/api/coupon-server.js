@@ -42,6 +42,14 @@ export function createCouponApi(request) {
     },
     getSuggestion: (storeId, suggestionId, { signal } = {}) =>
       request(`${store(storeId)}/agent/suggestions/${id(suggestionId, '조회할 추천을 선택해 주세요.')}`, { signal }),
+    /** 다시 추천 요청 (#195): 바꾸고 싶은 점 1 ~ 300자. 새 AI 작업(202)을 돌려준다 */
+    regenerate: (storeId, suggestionId, wish) => {
+      const text = wish?.trim() ?? ''
+      if (!text) throw new Error('바꾸고 싶은 점을 적어 주세요.')
+      if (text.length > 300) throw new Error('바꾸고 싶은 점은 300자까지 적을 수 있어요.')
+      return request(`${store(storeId)}/coupons/suggestions/${id(suggestionId, '다시 추천받을 추천을 선택해 주세요.')}/regenerations`,
+        { method: 'POST', body: JSON.stringify({ request: text }) })
+    },
     /**
      * 조건 직접 수정 (#194): 고친 조건 전체 + 수정 이유(선택, 500자). 통과하면 새 버전(201), 검증 실패는 422 (err.details.validation)
      */
