@@ -86,10 +86,19 @@ def test_unknown_input_fields_are_dropped(client, registry):
 
 
 def test_job_type_without_graph_is_rejected(client):
-    response = client.post("/jobs", json=body(job_type="PURCHASE_SUGGEST"), headers=AUTH)
+    response = client.post("/jobs", json=body(job_type="PURCHASE_EXECUTE"), headers=AUTH)
 
     assert response.status_code == 400
     assert response.json()["code"] == "UNSUPPORTED_JOB_TYPE"
+
+
+def test_purchase_suggest_job_is_accepted_with_empty_input(client, registry):
+    job = {"jobId": 1, "jobType": "PURCHASE_SUGGEST", "workflowKey": "purchase:store:1:supplier:3:0", "input": {}}
+
+    response = client.post("/jobs", json=job, headers=AUTH)
+
+    assert response.status_code == 202
+    assert registry.get(1).input == {}
 
 
 def test_wrong_input_is_rejected_without_echoing_it(client):

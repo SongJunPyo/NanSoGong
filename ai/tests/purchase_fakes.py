@@ -108,7 +108,7 @@ OUT_OF_STOCK = {"inStock": False, "expectedDeliveryDate": None}
 class FakeSpring:
     """상품 코드별 조회 결과 · 검색어별 검색 결과 · 차례대로 줄 검증 결과를 돌려주고, 받은 요청을 기록한다.
 
-    searches 에 없는 검색어는 결과 0개로 답한다.
+    searches 에 없는 검색어는 결과 0개로 답한다. products 값이 예외면 그 상품을 조회할 때 던진다.
     """
 
     def __init__(
@@ -136,7 +136,10 @@ class FakeSpring:
 
     def lookup_product(self, job_id: int, request: ProductLookupRequest) -> LookupProductResult:
         self.looked_up.append(request.payload.product_id)
-        return self._products[request.payload.product_id]
+        result = self._products[request.payload.product_id]
+        if isinstance(result, BaseException):                # 워커가 조회 도중 죽는 경우를 흉내 낸다
+            raise result
+        return result
 
     def search_products(self, job_id: int, request: ProductSearchRequest) -> SearchProductsResult:
         keyword = request.payload.keyword

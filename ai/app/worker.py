@@ -31,8 +31,15 @@ from app.config import AiProvider, Settings, get_settings
 from app.db.pool import make_pool
 from app.graphs.coupon import LlmConditionWriter
 from app.graphs.menu_improve import LlmImproveWriter
+from app.graphs.purchase import LlmCandidatePicker
 from app.graphs.recipe import LlmDraftWriter
-from app.jobs.handlers import CouponSuggestHandler, MenuImproveSuggestHandler, NewMenuSuggestHandler, RecipeDraftHandler
+from app.jobs.handlers import (
+    CouponSuggestHandler,
+    MenuImproveSuggestHandler,
+    NewMenuSuggestHandler,
+    PurchaseSuggestHandler,
+    RecipeDraftHandler,
+)
 from app.jobs.registry import JobRegistry
 from app.jobs.worker import Worker
 from app.logs import configure_logging
@@ -136,6 +143,7 @@ def build_worker(settings: Settings) -> tuple[Worker, Callable[[], None]]:
         JobType.NEW_MENU_SUGGEST: NewMenuSuggestHandler(spring, writer),
         JobType.MENU_IMPROVE_SUGGEST: MenuImproveSuggestHandler(spring, LlmImproveWriter(chat_model, format_errors)),
         JobType.COUPON_SUGGEST: CouponSuggestHandler(spring, LlmConditionWriter(chat_model, format_errors)),
+        JobType.PURCHASE_SUGGEST: PurchaseSuggestHandler(spring, LlmCandidatePicker(chat_model, format_errors)),
     }
     owner = f"{socket.gethostname()}-{os.getpid()}"[:64]
     tracing = tracing_from_settings(settings)

@@ -30,7 +30,11 @@ AlternativeReason = Literal[
 ]
 
 
-# ---------- Spring → Python: 맥락 ----------
+# ---------- Spring → Python: 작업 입력 · 맥락 ----------
+
+
+class PurchaseJobInput(CamelModel):
+    """발주 제안(PURCHASE_SUGGEST) 작업 입력. 칸이 없다 ({}). 거래처 · 품목은 Spring 이 작업 행에 두고 맥락으로 준다 (계약 README)."""
 
 
 class PurchaseSupplier(CamelModel):

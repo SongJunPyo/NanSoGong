@@ -4,6 +4,7 @@
 JOB_INPUTS 에 없는 종류는 접수 API 가 400 UNSUPPORTED_JOB_TYPE 으로 거절한다.
 """
 
+import logging
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -11,12 +12,15 @@ from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel
 
 from app.clients.spring import SpringClient
-from app.graphs import coupon, menu_improve
+from app.graphs import coupon, menu_improve, purchase
 from app.graphs.recipe import ENTRY_NODE, GRAPH_VERSION, DraftWriter, RecipeOutcome, build_recipe_graph
 from app.models.coupon import CouponJobInput
 from app.models.job import JobErrorCode, JobStatus, JobType
 from app.models.menu_improve import MenuImproveJobInput
+from app.models.purchase import PurchaseJobInput
 from app.models.recipe import NewMenuJobInput, RecipeJobInput
+
+logger = logging.getLogger(__name__)
 
 # 작업 종류 → 입력 모델. 접수할 때 이 모델로 검사한다
 JOB_INPUTS: dict[JobType, type[BaseModel]] = {
@@ -24,6 +28,7 @@ JOB_INPUTS: dict[JobType, type[BaseModel]] = {
     JobType.NEW_MENU_SUGGEST: NewMenuJobInput,
     JobType.MENU_IMPROVE_SUGGEST: MenuImproveJobInput,
     JobType.COUPON_SUGGEST: CouponJobInput,
+    JobType.PURCHASE_SUGGEST: PurchaseJobInput,
 }
 
 
@@ -154,3 +159,37 @@ class CouponSuggestHandler:
             # Spring 은 제안 없는 SUCCEEDED 를 409 로 막는다 (#187 리뷰)
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.GENERATION_FAILED.value)
         raise ValueError(f"쿠폰 그래프가 결과 없이 끝났습니다: {outcome!r}")
+
+
+class PurchaseSuggestHandler:
+    """발주 제안: 거래처 하나의 발주 계획 (#39). 입력은 빈 객체고, 거래처 · 품목은 그래프가 맥락에서 읽는다."""
+
+    entry_node = purchase.ENTRY_NODE
+    graph_version = purchase.GRAPH_VERSION
+    trace_tag = "purchase-suggest"
+
+    def __init__(self, spring: SpringClient, picker: purchase.CandidatePicker):
+        self._spring = spring
+        self._picker = picker
+
+    def build_graph(self, checkpointer) -> CompiledStateGraph:
+        return purchase.build_purchase_graph(self._spring, self._picker, checkpointer=checkpointer)
+
+    def initial_state(self, start: JobStart) -> dict[str, Any]:
+        return {"job_id": start.job_id, "workflow_key": start.workflow_key}
+
+    def result(self, state: dict[str, Any]) -> JobResult:
+        outcome = state.get("outcome")
+        if outcome == purchase.PurchaseOutcome.SAVED:
+            return JobResult(JobStatus.SUCCEEDED, suggestion_id=state["suggestion_id"])
+        if outcome == purchase.PurchaseOutcome.VALIDATION_FAILED:
+            return JobResult(JobStatus.FAILED, error_code=JobErrorCode.VALIDATION_FAILED.value)
+        # 조회 중단(로그인 필요 · 조회 오류) · 넣을 품목 없음은 전용 실패 코드가 없다. 어느 쪽인지와 그 이유는 이 로그에만 남는다 (코드만)
+        if outcome == purchase.PurchaseOutcome.LOOKUP_STOPPED:
+            logger.warning("작업 %s: 상품 조회가 멈춰 발주 제안을 만들지 못함 (%s)", state["job_id"], state.get("stop_reason"))
+            return JobResult(JobStatus.FAILED, error_code=JobErrorCode.GENERATION_FAILED.value)
+        if outcome == purchase.PurchaseOutcome.NO_PLAN:
+            checks = [(c["itemId"], c["outcome"], c.get("rejectedCode")) for c in state.get("checks", [])]
+            logger.warning("작업 %s: 발주 계획에 넣을 품목이 없음 (품목 · 확인 결과 · 검증에서 떨어진 코드: %s)", state["job_id"], checks)
+            return JobResult(JobStatus.FAILED, error_code=JobErrorCode.GENERATION_FAILED.value)
+        raise ValueError(f"발주 제안 그래프가 결과 없이 끝났습니다: {outcome!r}")

@@ -13,6 +13,7 @@ Python(`ai/tests/test_purchase_contracts.py`)이 이 파일들로 모양을 검�
 | `suggestion.request.json` | `POST /internal/ai-jobs/{jobId}/suggestions` 요청 (`suggestionType: PURCHASE`) | `SuggestionSave` (payload = `PurchasePayload`) |
 
 - 작업 입력(`POST /jobs` 의 `input`)은 빈 객체 `{}` 입니다. 거래처 · 품목은 Spring 이 작업 행에 두고 맥락으로 줍니다.
+- 작업 결과: 제안을 저장하면 `SUCCEEDED` 입니다. 저장하지 못하면 `FAILED` 이고 발주 제안에서 나오는 실패 코드(`ai_job.error_code`)는 둘입니다 (모든 작업 공통 코드는 [ai/README](../../ai/README.md#작업-api-spring--python)). 검증을 통과하지 못하면 `VALIDATION_FAILED`, 조회가 멈췄거나(로그인 필요 · 조회 오류) 계획에 넣을 품목이 없으면 `GENERATION_FAILED` 입니다. 🚨 조회 중단과 넣을 품목 없음은 전용 코드가 없어 `ai_job` 만으로는 구분되지 않습니다 (Python 로그에만 남는다). 구분하려면 새 코드를 함께 정해야 합니다.
 - 금액 · 수량: Spring 은 숫자로 내보내고, Python 은 Decimal 을 **문자열**(`"10000"`)로 보냅니다. 양쪽 모두 둘 다 받습니다. 단, 상품 조회에서 온 값(`unitPrice` · `shippingFee`)은 실행기 계약대로 원 단위 정수입니다.
 - 날짜는 한국 날짜 `YYYY-MM-DD`(숫자는 날짜로 읽지 않는다), 시각은 오프셋이 있는 ISO 8601 입니다.
 
@@ -58,7 +59,7 @@ Python(`ai/tests/test_purchase_contracts.py`)이 이 파일들로 모양을 검�
 4. 다시 조회한 후보 중 쓸 수 있는 것에서 **배송비를 포함한 총비용(`qty` × `price` + `shippingFee`)이 가장 싼 것**을 코드가 고른다 ([도메인 규칙 발주 · 구매](../../docs/rules/domain.md#발주--구매) 4). 쓸 수 있는 것 = 재고 있음 · 단위를 바꿀 수 있음 · 옵션이 하나뿐 · 도착 예정일이 `neededBy` 이내 · 관리 단위 1당 가격이 `maxUnitPrice` 이하 (모르는 기준은 보지 않는다. Spring 검증이 같은 것을 다시 본다). 구매 설정의 `optionId` 는 지정 상품 것이라 대안에는 쓰지 않는다.
 5. 후보를 조회하다 로그인 필요 · 조회 오류가 나면 지정 상품과 같이 작업을 멈춘다. 후보가 그사이 품절 · 없어졌으면 그 후보만 건너뛴다.
 
-- 🚨 가정: `purchase-lookups` 는 Spring 이 결과를 받을 때까지 기다렸다가 돌려준다 (동기). 실행기 전달 방식이 미정이라, 기다리다 시간이 넘으면 `FAILED` · `LOOKUP_ERROR` 로 준다. `API` 거래처는 `commandId` 를 Spring 이 만든다.
+- 🚨 가정: `purchase-lookups` 는 Spring 이 결과를 받을 때까지 기다렸다가 돌려준다 (동기). 실행기 전달 방식이 미정이라, 기다리다 시간이 넘으면 `FAILED` · `LOOKUP_ERROR` 로 준다. Python 은 조회 · 검색 응답을 **60초**까지 기다리므로 Spring 은 그 전에 답해 주세요 (넘으면 Python 은 조회 중단이 아니라 통신 오류로 보고 같은 조회를 다시 보낸다). `API` 거래처는 `commandId` 를 Spring 이 만든다.
 - 로그인 대기 뒤 재개(`WAITING_AUTH`)는 발주 실행(#40)에서 정한다. 발주 제안은 첫 버전에서 작업을 실패로 끝내고 사장님이 다시 시작한다.
 
 ### 검증에서 떨어진 뒤 (Python)
