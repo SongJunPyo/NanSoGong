@@ -11,14 +11,14 @@ import { formatCalendarDate } from '@/utils/format'
 import FinanceFlowChart from '../components/FinanceFlowChart'
 import FinanceGuideSheet from '../components/FinanceGuideSheet'
 import FinanceBankLink from '../components/FinanceBankLink'
-import { FINANCE_PERIODS, financeProjection, formatFinanceAmount } from '../financeModel'
+import { FINANCE_PERIODS, financeProjection, formatFinanceAmount, formatFinanceDate } from '../financeModel'
 import { useFinancePreview } from '../queries'
 
 export default function FinancePage() {
   const memberId = useAuthStore((state) => state.user?.memberId)
   const epoch = useAuthStore((state) => state.sessionEpoch)
   const storeId = useStoreSelection((state) => state.storeId)
-  return <Screen title={<span className="flex min-w-0 items-center gap-2 sm:gap-3"><span className="shrink-0">금융</span><span className="min-w-0 truncate border-l border-ink-mute/40 pl-2 text-[11px] font-normal text-ink-sub sm:pl-3 sm:text-label">우리 매장 자금 관리</span></span>} back={false} tab wide compact>
+  return <Screen title={<span className="flex min-w-0 items-center gap-2 sm:gap-3"><span className="shrink-0">금융</span><span className="min-w-0 truncate border-l border-ink-mute/40 pl-2 text-caption font-normal text-ink-sub sm:pl-3 sm:text-label">우리 매장 자금 관리</span></span>} back={false} tab wide compact>
     <div className="flex flex-wrap items-center gap-2 text-caption text-ink-sub"><Pill>예시 화면</Pill><span>설명용 예시 금액이에요. 실제 계좌·예측 데이터가 아니에요.</span></div>
     {memberId && storeId ? <FinanceContent key={`${memberId}:${epoch}:${storeId}`} />
       : <Card tone="line"><P>금융 화면을 볼 매장을 먼저 선택해 주세요.</P><Link to="/" className="min-h-11 content-center font-bold text-woori-deep">홈에서 매장 선택</Link></Card>}
@@ -34,6 +34,7 @@ function FinanceContent() {
   if (query.isError) return <Card tone="line"><InlineError>{query.error.message}</InlineError><Button variant="outline" onClick={() => query.refetch()}>다시 보기</Button></Card>
   const preview = query.data
   const projection = financeProjection(preview)
+  const hasShortfall = projection.shortfall > 0
   const openGuide = (next) => {
     guideTrigger.current = document.activeElement
     setGuide(next)
@@ -51,18 +52,18 @@ function FinanceContent() {
         <FinanceSummary preview={preview} projection={projection} />
         <section aria-labelledby="finance-flow-title" className="rounded-card border border-line p-[18px]">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <h2 id="finance-flow-title" className="text-h2 font-bold text-ink">앞으로의 자금 흐름</h2>
+            <div><h2 id="finance-flow-title" className="text-h2 font-bold text-ink">예시 자금 흐름</h2><p className="mt-1 text-caption text-ink-sub">예시 기준일 {formatFinanceDate(preview.asOfDate)}</p></div>
             <div className="w-32"><SegmentedControl label="자금 흐름 예시 기간" items={FINANCE_PERIODS} value={days} onChange={setDays} /></div>
           </div>
           <FinanceFlowChart key={days} projection={projection} operatingMinimum={preview.operatingMinimum} />
           <p className="mt-1 text-caption text-ink-sub">마우스를 올리거나 그래프를 터치하면 날짜별 금액을 볼 수 있어요.</p>
-          <div className="mt-4 flex flex-col gap-2 rounded-card border border-line border-l-4 border-l-warning p-4">
-            <div><Pill tone="amber">자금 확인</Pill></div>
-            <p className="text-body font-bold text-ink">{formatCalendarDate(projection.lowest.date)}, 운영자금 {formatFinanceAmount(projection.shortfall)}이 부족할 수 있어요</p>
-            <P>예상 잔액 {formatFinanceAmount(projection.lowest.balance)} · 운영 기준 {formatFinanceAmount(preview.operatingMinimum)}</P>
+          <div className={`mt-4 flex flex-col gap-2 rounded-card border border-line border-l-4 p-4 ${hasShortfall ? 'border-l-warning' : 'border-l-success'}`}>
+            <div><Pill tone={hasShortfall ? 'amber' : 'ok'}>{hasShortfall ? '자금 확인' : '기준 충족'}</Pill></div>
+            <p className="text-body font-bold text-ink">{hasShortfall ? `${formatCalendarDate(projection.lowest.date)}, 운영자금 ${formatFinanceAmount(projection.shortfall)}이 부족할 수 있어요` : '조회 기간에는 운영 기준 이상으로 유지돼요.'}</p>
+            <P>최저 예상 잔액 {formatFinanceAmount(projection.lowest.balance)} · 운영 기준 {formatFinanceAmount(preview.operatingMinimum)}</P>
           </div>
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-caption text-ink-sub">2026년 {formatCalendarDate(preview.asOfDate)} 기준 예시</p>
+            <p className="text-caption text-ink-sub">예시 기준일 {formatFinanceDate(preview.asOfDate)}</p>
             <button type="button" onClick={() => openGuide('flow')} className="inline-flex min-h-11 items-center gap-1 rounded-input text-label font-bold text-woori-deep focus-visible:outline-2 focus-visible:outline-woori-blue">일자별 예정 내역<ChevronRight size={16} aria-hidden="true" /></button>
           </div>
         </section>
@@ -88,7 +89,7 @@ function FinanceContent() {
 function FinanceSummary({ preview, projection }) {
   return <Card tone="tint" gap="gap-4" pad="p-5">
     <div className="flex flex-wrap items-start justify-between gap-2">
-      <div><H2>{preview.days}일 뒤 예상 잔액</H2><p className="num mt-1 text-display font-bold text-ink">{formatFinanceAmount(projection.finalBalance)}</p></div>
+      <div><H2>{formatFinanceDate(projection.points.at(-1).date)} 예상 잔액</H2><p className="mt-1 text-caption text-ink-sub">예시 기준일 {formatFinanceDate(preview.asOfDate)} · {preview.days}일 후</p><p className="num mt-1 text-display font-bold text-ink">{formatFinanceAmount(projection.finalBalance)}</p></div>
     </div>
     <dl className="grid grid-cols-3 border-t border-woori-blue/15 pt-4">
       {[['현재 잔액', formatFinanceAmount(preview.openingBalance)], ['정산 예정', formatFinanceAmount(projection.settlement, true)], ['지출 예정', formatFinanceAmount(-projection.expense)]].map(([label, amount]) => <div key={label} className="min-w-0 px-1 text-center first:pl-0 last:pr-0 [&+div]:border-l [&+div]:border-woori-blue/15"><dt className="text-caption text-ink-sub">{label}</dt><dd className="num mt-1 break-words text-body font-bold text-ink sm:text-h2">{amount}</dd></div>)}

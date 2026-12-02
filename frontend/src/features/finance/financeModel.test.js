@@ -1,7 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { getFinancePreview } from '../../api/finance.js'
-import { financePointIndex, financeProjection, formatFinanceAmount } from './financeModel.js'
+import { financePointIndex, financeProjection, formatFinanceAmount, formatFinanceDate } from './financeModel.js'
+
+test('고정 예시의 기준일과 대상 날짜를 연도까지 명확히 표시한다', async () => {
+  const week = financeProjection(await getFinancePreview(7))
+  const month = financeProjection(await getFinancePreview(30))
+  assert.equal(formatFinanceDate('2026-12-02'), '2026년 12월 2일')
+  assert.equal(formatFinanceDate(week.points.at(-1).date), '2026년 12월 9일')
+  assert.equal(formatFinanceDate(month.points.at(-1).date), '2027년 1월 1일')
+})
 
 test('그래프 위치를 가장 가까운 날짜로 맞추고 양끝 밖은 범위 안에 둔다', () => {
   assert.equal(financePointIndex(3 / 7, 8), 3)
@@ -53,6 +61,9 @@ test('음수 잔액과 기준 이상인 예시는 부족 금액을 올바르게 
   assert.equal(negative.shortfall, 1200000)
   const enough = financeProjection({ ...base, entries: [{ date: '2026-12-03', settlement: 200000, expense: 0 }] })
   assert.equal(enough.shortfall, 0)
+  const equal = financeProjection({ ...base, entries: [{ date: '2026-12-03', settlement: 200000, expense: 200000 }] })
+  assert.equal(equal.lowest.balance, base.operatingMinimum)
+  assert.equal(equal.shortfall, 0)
 })
 
 test('표시 금액은 0·음수·소액·미확보를 구분한다', () => {

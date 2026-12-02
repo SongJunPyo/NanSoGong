@@ -1,4 +1,4 @@
-import { financePreview } from '../features/finance/mock.js'
+import { financePreview } from './finance-mock.js'
 
 /** 화면 검토용 로컬 예시. 금융 서버·금융사 API를 호출하지 않는다. */
 export async function getFinancePreview(days = 7) {
