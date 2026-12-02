@@ -164,3 +164,10 @@ test('POS 반영 HTTP: 결과 조회 GET · 재시도 POST · 다시 확인 POST
   assert.throws(() => api.recheckPosSync(11, ''), /쿠폰을 선택/)
   assert.throws(() => api.retryPosSync(11, null), /쿠폰을 선택/)
 })
+
+test('POS 반영 시각은 한국 시간 날짜 · 시각만 ("기준" 없이), 없으면 null', async () => {
+  const { posSyncedAtText } = await import('./promotionModel.js')
+  assert.equal(posSyncedAtText('2026-12-02T07:03:00Z'), '12월 2일 16:03')
+  assert.equal(posSyncedAtText('2026-12-02T15:30:00Z'), '12월 3일 00:30')   // 한국 날짜로 넘어간다
+  assert.equal(posSyncedAtText(null), null)
+})

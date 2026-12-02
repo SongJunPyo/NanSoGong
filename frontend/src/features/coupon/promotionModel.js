@@ -1,6 +1,6 @@
 // AI 쿠폰 추천(제안) 화면 표시 규칙 — 서버 코드 · 값을 한글 문구로 바꾸기만 한다. 계산 · 판단은 서버(검증 결과)를 쓴다.
 // 모양: contracts/coupon-suggest/README.md (payload = 쿠폰 조건, evidence = stage · issues · validation · revisions)
-import { formatCashflowAmount } from '../../utils/format.js'
+import { formatCalendarDate, formatCashflowAmount, formatCashflowTime, todayDateKey } from '../../utils/format.js'
 
 /** 추천 목록에 보여 줄 상태 (결정 전) */
 export const OPEN_STATUSES = ['PENDING', 'NEEDS_FIX', 'ON_HOLD']
@@ -33,6 +33,12 @@ export const POS_SYNC_LABEL = {
 }
 
 export const POS_SYNC_STEPS = ['승인', '반영 요청', '반영 완료', '사용 집계']
+
+/** POS 반영 시각 — 한국 시간 "12월 2일 16:03" (수신 기준 시각이 아니라 등록된 시각이라 "기준"을 붙이지 않는다). 없으면 null */
+export function posSyncedAtText(timestamp) {
+  if (!timestamp) return null
+  return `${formatCalendarDate(todayDateKey(new Date(timestamp)))} ${formatCashflowTime(timestamp)}`
+}
 
 /**
  * POS 반영 결과(#227) → 화면 표시. 상태는 서버 값 그대로 쓰고 문구 · 단계만 정한다.
