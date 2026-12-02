@@ -1,0 +1,30 @@
+import { won } from '../../lib/format.js'
+import { formatCashflowAmount } from '../../utils/format.js'
+
+export const FINANCE_PERIODS = [{ value: 7, label: '7일' }, { value: 30, label: '30일' }]
+
+/** 목업 안 숫자끼리 일치시키는 예시 계산이다. 실제 예측이나 금융 추천 산식이 아니다. */
+export function financeProjection(preview) {
+  let balance = preview.openingBalance
+  let settlement = 0
+  let expense = 0
+  const points = [{ date: preview.asOfDate, balance, settlement: 0, expense: 0 }]
+  for (const entry of preview.entries) {
+    settlement += entry.settlement
+    expense += entry.expense
+    balance += entry.settlement - entry.expense
+    points.push({ ...entry, balance })
+  }
+  const lowest = points.reduce((best, point) => point.balance < best.balance ? point : best)
+  return {
+    points, settlement, expense, finalBalance: balance, lowest,
+    shortfall: Math.max(0, preview.operatingMinimum - lowest.balance),
+  }
+}
+
+export function formatFinanceAmount(amount, signed = false) {
+  if (amount == null || !Number.isFinite(amount)) return '—'
+  return amount !== 0 && amount % 10000 === 0
+    ? `${won(amount / 10000, signed)}만원`
+    : formatCashflowAmount(amount, signed)
+}

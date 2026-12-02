@@ -71,6 +71,7 @@ import LockScreenPage from '@/features/store/pages/LockScreenPage'
 
 const SignupBusinessPage = lazy(() => import('@/features/auth/pages/SignupBusinessPage'))
 const StoreSetupPage = lazy(() => import('@/components/store/StoreSetupPage'))
+const FinancePage = lazy(() => import('@/features/finance/pages/FinancePage'))
 
 export const ROUTES = [
   ['01 로그인', '/login', LoginPage, 'UF-01'],
@@ -133,6 +134,7 @@ export const ROUTES = [
   ['43-4 비용 수정', '/sales/costs/:expenseId/edit', CostEditPage, 'UF-18'],
   ['43-5 급여 합계 나누기', '/sales/costs/:expenseId/payroll', CostPayrollPage, 'UF-18'],
   ['44 혜택 성과', '/sales/promotions', PromotionPerformancePage, 'UF-08'],
+  ['45 금융', '/finance', FinancePage, '목업'],
   ['51 설정', '/settings', SettingsPage, 'UF-02'],
   ['52 매장 정보', '/settings/store', StoreInfoPage, 'UF-02'],
   ['52-1 회원 정보', '/settings/member', MemberInfoPage, 'UF-02'],

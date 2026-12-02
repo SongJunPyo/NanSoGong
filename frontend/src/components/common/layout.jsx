@@ -1,5 +1,5 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { BadgePercent, BarChart3, ChevronLeft, Coffee, Home, Package, Settings } from 'lucide-react'
+import { BadgePercent, BarChart3, ChevronLeft, Coffee, Home, Package, Settings, Wallet } from 'lucide-react'
 import { usePendingPromotions } from '@/features/coupon/queries'
 import { HeaderNotifications } from '@/components/home/HomeNotifications'
 
@@ -75,13 +75,14 @@ const TABS = [
   { to: '/inventory', label: '재고', icon: Package, also: ['/orders', '/receiving'] }, // 재고 탭 안의 발주 목록 · 입고 확인에서도 켠다
   { to: '/menu', label: '메뉴', icon: Coffee },
   { to: '/sales', label: '매출', icon: BarChart3 },
+  { to: '/finance', label: '금융', icon: Wallet },
 ]
 
 /** 하단 탭바 — Figma 'HF/TabBar' */
 export function TabBar() {
   const { pathname } = useLocation()
   return (
-    <nav aria-label="모바일 주요 메뉴" className="fixed inset-x-0 bottom-0 z-20 grid h-[calc(84px+env(safe-area-inset-bottom))] w-full grid-cols-4 border-t border-line bg-white pb-[calc(24px+env(safe-area-inset-bottom))] lg:hidden">
+    <nav aria-label="모바일 주요 메뉴" className="fixed inset-x-0 bottom-0 z-20 grid h-[calc(84px+env(safe-area-inset-bottom))] w-full grid-cols-5 border-t border-line bg-white pb-[calc(24px+env(safe-area-inset-bottom))] lg:hidden">
       {TABS.map(({ to, label, icon: Icon, end, also }) => (
         <NavLink
           key={to}
