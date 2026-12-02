@@ -238,6 +238,19 @@ public class InventoryItemNotFoundException extends BusinessException {
 - AI 호출은 mock으로 바꾼다.
 - 실행: `cd backend && ./gradlew test`. 커밋 전 최소 확인: `./gradlew compileJava`
 
+## 저장 계좌 조회 · 집계 설정
+
+저장 계좌 관리는 `SalesBankAccountService`가 담당한다. 업무 규칙은 [저장 계좌 조회·집계 설정](domain.md#저장-계좌-조회--집계-설정)을 따른다.
+
+| 요청 | 응답 |
+|---|---|
+| `GET /api/stores/{storeId}/sales/bank-accounts?page=&size=` | `{ source: "STORED_RECORDS", accounts: Page<SalesBankAccountResponse>, connections: IntegrationConnectionResponse[] }`. 기본 20개·최대 100개이며 계좌 ID 오름차순이다. 포함/제외·해지 계좌를 모두 조회한다 |
+| `PATCH /api/stores/{storeId}/sales/bank-accounts/{accountId}` | `{ included: boolean }` → `SalesBankAccountResponse`. 포함 여부를 원하는 값으로 저장한다 |
+
+- 계좌 응답 칸은 `accountId`, `institutionName`, `accountMask`, `alias`, `included`, `status`다. 계좌 식별자 원문·인증 참조·잔액·잔액 시각은 응답에 넣지 않는다. 연동 상태는 기존 서비스 응답을 재사용한다.
+- 오류는 `{ code, message }`다. 잘못된 설정·JSON·100개 초과 페이지 크기는 `400 INVALID_REQUEST`, 남의 매장은 `403 FORBIDDEN`, 소유 매장에서 찾을 수 없는 계좌는 `404 SALES_BANK_ACCOUNT_NOT_FOUND`, DB 일시 장애는 `503 UNAVAILABLE`다.
+- API는 서버 저장 자료를 조회·설정하며 외부 은행이나 CODEF를 호출하지 않는다. 테이블 구조는 바꾸지 않는다.
+
 ## 운영 비용 등록 · 관리
 
 - 비용 API의 기본 경로는 `/api/stores/{storeId}/sales/expenses`다. 모든 service 진입에서 `StoreService.checkOwner`를 확인한다. 비용 원본 · 반영 상태 · 월별 확인을 제공하며 원가율 · 예상 이익 수치 계산과 프론트 변경은 포함하지 않는다.
