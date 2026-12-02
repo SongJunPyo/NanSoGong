@@ -31,7 +31,7 @@
     },
     "revisions": 0
   },
-  "generationContext": { "jobId": 31, "graphVersion": "coupon-suggest/1", "revisions": 0, "generatedAt": "2026-12-01T05:10:00+00:00" },
+  "generationContext": { "jobId": 31, "graphVersion": "coupon-suggest/2", "revisions": 0, "generatedAt": "2026-12-01T05:10:00+00:00" },
   "langsmithTraceId": null,
   "status": "PENDING"
 }
