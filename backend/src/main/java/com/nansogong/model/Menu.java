@@ -174,4 +174,12 @@ public class Menu {
     public boolean isOption() {
         return menuType == MenuType.OPTION;
     }
+
+    /**
+     * 운영 중인 메뉴인지: 삭제되지 않았고 판매 중지(INACTIVE)가 아니다. 품절(SOLD_OUT)은 운영 중이다 (#274).
+     * 재고 운영 기준 · 수요예측 대상 · AI 맥락이 같은 기준을 쓴다 (MenuRepository.findOperatingBaseMenus)
+     */
+    public boolean isOperating() {
+        return !isDeleted() && saleStatus != MenuSaleStatus.INACTIVE;
+    }
 }

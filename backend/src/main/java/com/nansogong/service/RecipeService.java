@@ -5,8 +5,6 @@ import com.nansogong.dto.OptionQty;
 import com.nansogong.dto.RecipeResponse;
 import com.nansogong.dto.RecipeSaveRequest;
 import com.nansogong.model.Menu;
-import com.nansogong.model.MenuSaleStatus;
-import com.nansogong.model.MenuType;
 import com.nansogong.model.RecipeAppliesTo;
 import com.nansogong.model.RecipeItem;
 import com.nansogong.model.RecipeSource;
@@ -203,8 +201,7 @@ public class RecipeService {
      */
     @Transactional(readOnly = true)
     public Map<Long, Map<Long, BigDecimal>> baseUsageByMenu(Long storeId, Instant at) {
-        List<Long> menuIds = menuRepository.findByStoreIdAndMenuTypeOrderByIdAsc(storeId, MenuType.MENU).stream()
-                .filter(menu -> menu.getSaleStatus() != MenuSaleStatus.INACTIVE && !menu.isDeleted())
+        List<Long> menuIds = menuRepository.findOperatingBaseMenus(storeId).stream()
                 .map(Menu::getId)
                 .toList();
         return baseUsageOf(menuIds, at);

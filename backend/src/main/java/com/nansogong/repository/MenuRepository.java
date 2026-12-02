@@ -17,6 +17,14 @@ public interface MenuRepository extends JpaRepository<Menu, Long> {
     /** 매장의 기본 메뉴 목록 또는 옵션 목록 (번호 순) */
     List<Menu> findByStoreIdAndMenuTypeOrderByIdAsc(Long storeId, MenuType menuType);
 
+    /**
+     * 매장의 운영 중인 기본 메뉴 (메뉴 번호 순, #274): 옵션 · 삭제 · 판매 중지(INACTIVE) 는 빼고 품절(SOLD_OUT) 은 넣는다 (Menu.isOperating).
+     * 재고 운영 기준(RecipeService.baseUsageByMenu) · 수요예측 대상(MenuService.forecastMenus) 이 같은 범위를 쓰도록 한 곳에 둔다
+     */
+    default List<Menu> findOperatingBaseMenus(Long storeId) {
+        return findByStoreIdAndMenuTypeOrderByIdAsc(storeId, MenuType.MENU).stream().filter(Menu::isOperating).toList();
+    }
+
     /** 기본 메뉴에 붙은 옵션 목록 */
     List<Menu> findByParentMenuIdOrderByIdAsc(Long parentMenuId);
 
