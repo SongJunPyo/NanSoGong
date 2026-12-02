@@ -8,6 +8,7 @@ from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
 from app.config import AiProvider, Settings
+from app.jobs.handlers import JOB_INPUTS
 from app.jobs.worker import LEASE, Worker
 from app.worker import build_chat_model, build_worker, missing_settings, model_call_worst_seconds, run_forever
 
@@ -118,6 +119,7 @@ def test_build_worker_wires_parts_without_calling_outside(ai_db_url):
     worker, close = build_worker(settings)
     try:
         assert isinstance(worker, Worker)
+        assert set(worker._handlers) == set(JOB_INPUTS)        # 접수하는 종류는 모두 워커가 처리할 수 있다
         assert worker.run_once() is False                      # 등록부가 비어 있으면 Spring · Claude 를 부르지 않는다
     finally:
         close()

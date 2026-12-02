@@ -37,6 +37,7 @@ _SENSITIVE_KEYS = frozenset({
     "businessnumber", "businessregistrationnumber", "bizno",
     "address", "deliveryaddress", "shippingaddress", "receiveraddress",
     "ownername", "membername", "receivername", "recipientname",
+    "sellername",                               # 쇼핑몰 판매자. 개인 판매자면 실명일 수 있다 (발주 제안 상품 조회 · 계획)
 })
 _SENSITIVE_SUFFIXES = ("password", "token", "apikey", "secret")
 _EXCLUDED_KEYS = frozenset({"auth"})            # 인증 구간 값 (위 '인증 구간 제외 틀')
