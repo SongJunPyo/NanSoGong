@@ -1,18 +1,17 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowLeftRight, ArrowUpRight, Info } from 'lucide-react'
+import { ArrowUpRight, Info } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Card, P } from '@/components/common/ui'
 import { InlineError } from '@/components/ui/inline-error'
 import { salesDateRangeLabel } from '@/features/sales/analytics'
 import { useSalesPeriod } from '@/features/sales/queries'
 import {
-  formatSalesChangeAmount, formatSalesCount, formatSalesRate, formatSalesWon,
+  formatSalesChangeAmount, formatSalesRate, formatSalesWon,
   salesChangeDirection, salesComparisonRange, salesConnectionNotice, salesDefaultRange, salesOverviewRangeError, salesReceivedLabel,
 } from '@/features/sales/salesModel'
 import SalesTabs from '@/features/sales/components/SalesTabs'
 import SalesTrend from '@/features/sales/components/SalesTrend'
-import SalesCalendar from '@/features/sales/components/SalesCalendar'
 import SalesDateRange from '@/features/sales/components/SalesDateRange'
 import SalesLoading from '@/features/sales/components/SalesLoading'
 import { useAuthStore } from '@/store/useAuthStore'
@@ -25,7 +24,7 @@ export default function SalesPage() {
   const epoch = useAuthStore((state) => state.sessionEpoch)
   const storeId = useStoreSelection((state) => state.storeId)
   return (
-    <Screen title="매출" back={false} tab wide compact>
+    <Screen title="금융" back={false} tab wide compact>
       <SalesTabs />
       {!memberId ? <Card><P>로그인 후 매출을 조회할 수 있어요.</P><Link to="/login" className="font-bold text-woori-deep">로그인하기</Link></Card>
         : !storeId ? <Card><P>매출을 조회할 매장을 먼저 선택해 주세요.</P><Link to="/" className="font-bold text-woori-deep">홈에서 매장 선택</Link></Card>
@@ -45,9 +44,6 @@ function SalesContent() {
     <>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div><h2 className="text-h2 font-bold text-ink">매출 현황</h2><p className="mt-1 text-label text-ink-sub">얼마나 팔렸는지, 언제 바빴는지 확인해요.</p></div>
-        <Link to="/sales/cashflow" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-input border border-line bg-white px-4 text-label font-bold text-woori-deep hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">
-          <ArrowLeftRight size={17} aria-hidden="true" />입출금 보기
-        </Link>
       </div>
       {query.isFetching && <SalesLoading compact label="선택한 기간의 매출을 조회 중이에요" />}
       <div className="flex flex-wrap items-center gap-2">
@@ -55,7 +51,7 @@ function SalesContent() {
           description="시작일과 종료일을 포함해 최대 29일까지 조회할 수 있어요. 30일 이상은 매출 캘린더에서 확인해 주세요." />
         <details className="relative text-caption text-ink-sub">
           <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1 rounded-input px-2 focus-visible:outline-2 focus-visible:outline-woori-blue"><Info size={16} aria-hidden="true" />30일 이상 조회 안내</summary>
-          <p className="absolute left-0 z-10 mt-1 w-60 rounded-input border border-line bg-white p-3 shadow-lg">30일 이상은 입력할 수 없어요. 아래 매출 캘린더에서 월별 매출을 확인해 주세요.</p>
+          <p className="absolute left-0 z-10 mt-1 w-60 rounded-input border border-line bg-white p-3 shadow-lg">30일 이상은 입력할 수 없어요. <Link to="/sales/calendar" className="font-bold text-woori-deep underline">매출 캘린더</Link>에서 월별 매출을 확인해 주세요.</p>
         </details>
       </div>
       {query.isError ? <Card tone="warn">
@@ -64,10 +60,7 @@ function SalesContent() {
       </Card> : <>
         {data && salesConnectionNotice(data.connections) && <Card tone="amber"><P>{salesConnectionNotice(data.connections)}</P><Link to="/settings/integrations" className="min-h-11 content-center font-bold text-woori-deep">연동 관리</Link></Card>}
         <SalesHero data={data} range={range} loading={query.isLoading} />
-        <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[1.15fr_1fr]">
-          <SalesTrend data={data} groupBy={groupBy} onGroupByChange={setGroupBy} loading={query.isLoading} />
-          <SalesCalendar key={range.to.slice(0, 7)} initialMonth={range.to.slice(0, 7)} showStatus={false} />
-        </div>
+        <SalesTrend data={data} groupBy={groupBy} onGroupByChange={setGroupBy} loading={query.isLoading} />
       </>}
     </>
   )
@@ -79,19 +72,13 @@ function SalesHero({ data, range, loading }) {
   const direction = salesChangeDirection(comparison?.salesAmount)
   const value = (formatted) => (loading ? '…' : formatted)
   return (
-    <section aria-label="매출 요약" aria-busy={loading} className="bg-hero grid gap-4 rounded-hero px-5 py-4 text-white sm:grid-cols-[1.5fr_1fr_1fr] sm:items-center lg:grid-cols-[1.5fr_1fr_1fr_1.3fr]">
+    <section aria-label="매출 요약" aria-busy={loading} className="bg-hero grid gap-4 rounded-hero px-5 py-4 text-white sm:grid-cols-[1.5fr_1fr] sm:items-center">
       <div>
         <h3 className="text-caption font-medium text-[#d9ebfa]">총 매출 · {salesDateRangeLabel(range)}</h3>
         <p className="num mt-1 text-[28px] leading-tight font-bold lg:text-[32px]">{value(formatSalesWon(totals?.salesAmount))}</p>
         <p className="mt-1 text-caption text-[#d9ebfa]">{data ? salesReceivedLabel(data) : '매장(POS) 판매'}</p>
       </div>
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:col-span-2 lg:col-span-2">
-        {[['주문 수', formatSalesCount(totals?.orderCount)], ['객단가', formatSalesWon(totals?.averageOrderValue)],
-          ['할인액', formatSalesWon(totals?.discountAmount)], ['취소액', formatSalesWon(totals?.canceledAmount)]].map(([label, text]) => (
-          <div key={label} className="border-l border-white/25 pl-4"><dt className="text-caption text-[#d9ebfa]">{label}</dt><dd className="num mt-1 text-lg font-bold">{value(text)}</dd></div>
-        ))}
-      </dl>
-      <div className="sm:col-span-3 lg:col-span-1 lg:justify-self-end">
+      <div className="sm:justify-self-end">
         <p className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1.5 text-label font-bold">
           {direction !== 0 && <ArrowUpRight size={17} aria-hidden="true" className={direction < 0 ? 'rotate-90' : undefined} />}
           {value(formatSalesRate(comparison?.salesAmount))}

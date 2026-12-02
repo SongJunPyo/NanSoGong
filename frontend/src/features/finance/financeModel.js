@@ -40,3 +40,9 @@ export function formatFinanceAmount(amount, signed = false) {
     ? `${won(amount / 10000, signed)}만원`
     : formatCashflowAmount(amount, signed)
 }
+
+/** 좁은 달력 칸에서는 큰 금액만 만원 단위로 줄인다. 상세에는 원 단위를 쓴다. */
+export function financeCalendarAmount(amount, direction) {
+  const sign = direction === 'OUT' ? '−' : '+'
+  return `${sign}${amount >= 100000 ? `${won(amount / 10000)}만` : won(amount)}`
+}
