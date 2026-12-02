@@ -28,7 +28,8 @@ public record SalesCashflowResponse(
         LocalDate receivedFrom,
         Instant syncedUntil,
         List<IntegrationConnectionResponse> connections,
-        List<Day> days
+        List<Day> days,
+        IntegrationFinancialOriginResponse origin
 ) {
     /** 하루치. 받지 못한 날(수집 시작 전 · 마지막 동기화 이후 · 미연동)은 세 금액이 모두 null */
     @Schema(name = "SalesCashflowDay")   // Swagger 이름 (Day 가 다른 응답과 겹치지 않게)

@@ -35,6 +35,7 @@
 | 제공 도메인 | 메서드 | 입력 → 출력 |
 |---|---|---|
 | 매장 | `StoreService.checkOwner(memberId, storeId)` | 내 매장이 아니면 403 |
+| 연동 | `IntegrationService.financialOrigin(storeId)` | 저장 금융 출처 → `IntegrationFinancialOriginResponse`. 호출자가 소유권을 확인한다. 모든 금융 연동의 명시적 `financeData` 메타데이터가 유효한 DEMO일 때만 DEMO이며, 누락·혼합·빈 목록은 `STORED_UNVERIFIED`다. 실제 은행 수집 완료나 현재 잔액을 보증하지 않는다 |
 | 매장 | `StoreService.closedDaysByStore()` | 수요예측 스케줄러용 전체 매장 번호 → 정기 휴무 요일 `Map<Long, List<String>>` (#268). `store.closed_days`에서 null 요소만 제외하고 저장된 값을 그대로 준다. null · 빈 목록 · null 요소뿐인 목록은 빈 목록, 매장이 없으면 빈 Map이다. 회원 번호 · `checkOwner` 없이 서버 내부에서만 호출하며 외부 요청의 매장 권한은 호출자가 확인한다. 반환 Map · 목록은 변경할 수 없다 |
 | 쿠폰 | `CouponSuggestService.context(memberId, storeId)` · `validate(memberId, storeId, CouponConditionRequest)` | 쿠폰 제안 맥락 · 조건 검증 (#150). 에이전트(`AgentJobService`)가 작업 행의 매장 · 요청자로 부른다. 메뉴 목록 · 원가는 `MenuService.getMenus` · `MenuCostService.getCost`(요청자 권한 확인 포함), 판매는 `SalesSummaryService.sumByPosMenu` + `MenuService.resolveBaseMenus`, 시간대별 · 요일별 판매는 `SalesSummaryService.sumByHour` · `sumByWeekday` 로 읽는다. 요일별 비교는 받은 날 수로 나눈 하루 평균 주문 수(소수 둘째 자리 반올림)로 한다 |
 | 매장 | `StoreService.getCouponSettings(storeId)` · `replaceCouponSettings(storeId, Map)` | 쿠폰 운영 설정 원본 JSON(`store.coupon_settings`)을 읽기 · 통째로 바꾸기 (#149). 저장한 적이 없으면 빈 값. 매장 권한 · 구조 검증은 부르는 쪽(쿠폰)이 한다 |
@@ -691,6 +692,15 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 - 최종 가입 시 서버에서 사업자 목록 전체를 재확인하고 회원 1개와 사업자별 매장을 한 트랜잭션으로 저장한다. 중복 아이디·사업자번호, 진위 불일치·휴업·폐업, 인증 증명 오류에는 가입을 거절한다. 사업자번호는 다른 계정에도 중복 등록할 수 없다.
 - 회원 인증 도메인은 매장 저장·소유권 검사를 `StoreService`로 호출한다. 주기적인 사업자 상태 갱신은 별도 기능이다.
 - API 계약은 [백엔드 규칙](backend.md#국세청-사업자-진위확인), 화면의 연결 범위는 [프론트 규칙](frontend.md#회원가입의-사업자-진위확인)을 따른다.
+
+## 금융 수신 계약과 데모 분리
+
+- 현재 금융 화면은 DB 저장 기록을 읽는다. 실제 CODEF 인증·토큰 발급·계좌 등록·은행 수집기는 구현하지 않는다. 계좌 상태 `CONNECTED`나 수신 시각만으로 실제 은행 수집 성공을 표시하지 않는다.
+- 출처 표시는 [금융 출처 메타데이터](db.md#금융-출처-메타데이터)를 사용한다. 시연 기간은 은행 수집 완료 범위를 확장하지 않으며 미래 시연 거래도 실제 거래로 표시하지 않는다. 실제·데모 출처가 섞이거나 확인되지 않으면 `STORED_UNVERIFIED`로 안내한다.
+- 수집 구현 전 제공자는 은행 상품 코드·호출 환경·동의/인증·호출 한도, 불변 거래 식별자, 페이지 전체 완료와 정정/취소 규격을 확정한다. 실제 은행 자료는 데모 계좌에 저장하지 않는다. 계좌·원본 거래 저장은 연동 수집 책임이며 비용 분류·반영은 sales 서비스 책임이다.
+- 원본 수신은 매장·계좌·제공자 거래 식별자 범위에서 중복을 막는다. 금액·날짜·상대 이름만으로 다른 거래를 합치거나 월세·급여로 확정하지 않는다. 정정/취소는 원본 연결을 보존하며 실제 제공자의 계약 전에는 임의 삭제·음수 변환하지 않는다.
+- 수집 완료일은 모든 페이지와 저장 성공을 확인한 뒤 갱신하는 계약이 필요하다. 현재 입출금의 `syncedUntil` 규칙은 [입출금 조회](#입출금-조회)를 유지하며, 실제 수집기 도입 전 계좌별 완료일로 추정해 바꾸지 않는다. 부분 실패·미연동·인증 만료·해제·오류를 0건 성공으로 바꾸지 않는다.
+- 인증 원문·실제 계좌번호·비밀번호·토큰은 응답·로그·AI 입력에 넣지 않는다. 실제 수집기 규격과 비밀값 보관·사용자 동의 검증은 별도 후속 계약 전까지 미구현이다.
 
 ## 현재 범위 밖
 
