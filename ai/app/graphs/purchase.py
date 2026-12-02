@@ -14,7 +14,7 @@
 검증에서 떨어진 사유(가격 기준 초과 · 도착 늦음)의 대안 탐색은 다음 단계다.
 - 대안은 사유가 확인된 품목만, 같은 거래처(쇼핑몰) 안에서 찾는다. 로그인 필요 · 조회 오류는 품절이 아니다.
   대안을 찾지 않고 작업을 멈춘다 (docs/rules/domain.md 발주 · 구매 3).
-- 후보 고르기만 선택기(LLM)가 한다: 검색 결과의 상품명 · 판매자를 보고 이 품목으로 쓸 수 있는 상품을 고른다. 가격은 보여 주지 않는다.
+- 후보 고르기만 선택기(LLM)가 한다: 검색 결과의 상품명을 보고 이 품목으로 쓸 수 있는 상품을 고른다. 가격 · 판매자는 보여 주지 않는다.
   선택기 답은 믿지 않는다: 검색 결과에 없는 번호 · 품절 · 지정 상품은 버리고, 조회는 품목당 MAX_CANDIDATE_LOOKUPS 번까지만 한다.
 - 싼 것 고르기는 코드가 한다: 다시 조회한 후보 중 쓸 수 있는 것(필요일 · 최대 가격 안)에서 배송비를 포함한 총비용이 가장 싼 것.
   한 주문에 같은 상품이 두 줄 들어가지 않게, 다른 품목의 지정 상품 · 이미 계획한 상품은 후보에서 뺀다.
@@ -24,11 +24,14 @@
 - 같은 jobId(thread)로 다시 실행해도, 이미 끝난 작업이면 아무것도 하지 않는다 (중복 저장 방지).
 """
 
+import logging
 from datetime import UTC, datetime
 from decimal import ROUND_CEILING, Decimal
 from enum import StrEnum
 from typing import Any, Protocol, TypedDict
 
+from langchain_core.exceptions import ModelRefusalError, OutputParserException
+from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
@@ -44,6 +47,7 @@ from app.models.executor import (
 )
 from app.models.purchase import (
     Alternative,
+    CandidatePick,
     CandidateView,
     PlanItem,
     ProductLookupRequest,
@@ -56,12 +60,19 @@ from app.models.purchase import (
     Substitutes,
 )
 from app.models.suggestion import SuggestionSave
+from app.prompts import render
 from app.tracing import TRACE_ID_KEY
+
+logger = logging.getLogger(__name__)
 
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
 GRAPH_VERSION = "purchase-suggest/1"
 MAX_CANDIDATE_LOOKUPS = 3                       # 품목 하나의 대안 후보를 다시 조회하는 횟수 한도
 MAX_KEYWORD_LENGTH = 100                        # 실행기 SEARCH_PRODUCTS 검색어 길이 한도 (SearchProductsPayload)
+MAX_CANDIDATES_SHOWN = 20                       # 품목 하나의 검색 결과 중 선택기(LLM)에 보여 주는 후보 수 한도
+MAX_PROMPT_TEXT = 200                           # 프롬프트에 넣는 글 한 칸의 글자 수 한도 (쇼핑몰 상품명은 규격이 끝에 오는 일이 많아 넉넉히 둔다)
+NOT_SET = "정하지 않음"
+STORAGE_LABELS = {"ROOM": "실온", "REFRIGERATED": "냉장", "FROZEN": "냉동"}   # 보관 방식 코드 → 프롬프트에 쓰는 말
 
 # 상품 포장 단위(실행기 packUnit, 쇼핑몰마다 표기가 다를 수 있다) → 품목 관리 단위로 바꾸는 배수
 UNIT_FACTORS: dict[str, dict[str, Decimal]] = {
@@ -110,7 +121,7 @@ class CandidatePicker(Protocol):
     def pick(self, item_name: str, substitutes: Substitutes | None, candidates: list[CandidateView]) -> list[str]:
         """쓸 수 있는 상품의 productId 를 잘 맞는 순서로. 없으면 빈 목록. 형식 오류면 CandidatePickError.
 
-        받는 것은 품목명 · 대체 허용 조건 · 후보의 상품명 · 판매자뿐이다. 가격 · 수량 · 가격 기준은 넘기지 않는다.
+        받는 것은 품목명 · 대체 허용 조건 · 후보의 상품 번호 · 상품명뿐이다. 가격 · 수량 · 가격 기준 · 판매자는 넘기지 않는다.
         """
         ...
 
@@ -228,6 +239,60 @@ def build_summary(context: PurchaseContext, checks: list[dict[str, Any]]) -> str
     return " / ".join(parts) or None
 
 
+def _one_line(text: str) -> str:
+    """프롬프트 한 칸에 넣을 수 있게: 줄바꿈 · 칸 구분자(|)를 공백으로 바꾸고 길이를 자른다."""
+    return " ".join(text.replace("|", " ").split())[:MAX_PROMPT_TEXT]
+
+
+def table_safe(product_id: str) -> bool:
+    """상품 번호를 프롬프트 표에 그대로 넣어도 되는지. 번호는 답과 그대로 맞춰 봐야 해서 고쳐 쓰지 않는다."""
+    return not any(char in product_id for char in "\r\n|")
+
+
+def build_pick_prompt(item_name: str, substitutes: Substitutes | None, candidates: list[CandidateView]) -> str:
+    """대안 후보 고르기 프롬프트 (prompts/purchase-pick.md). 가격 · 배송비 · 수량 · 판매자는 넣지 않는다."""
+
+    def condition(values: list[str] | None) -> str:
+        return ", ".join(_one_line(value) for value in values) if values else NOT_SET
+
+    storage_types = substitutes.storage_types if substitutes else None
+    return render(
+        "purchase-pick",
+        max_picks=str(MAX_CANDIDATE_LOOKUPS),
+        item_name=_one_line(item_name),
+        brands=condition(substitutes.brands if substitutes else None),
+        specs=condition(substitutes.specs if substitutes else None),
+        storage_types=condition([STORAGE_LABELS[value] for value in storage_types] if storage_types else None),
+        candidates="\n".join(f"{c.product_id} | {_one_line(c.name)}" for c in candidates),
+    )
+
+
+class LlmCandidatePicker:
+    """LLM 구조화 출력으로 CandidatePick 을 받는다. 테스트에서는 쓰지 않는다 (실제 모델 = 과금).
+
+    쿠폰 LlmConditionWriter 와 같은 방식: 형식 오류 · 모델 거절만 CandidatePickError 로 바꾸고,
+    네트워크 · API 오류는 그대로 올려서 작업 실행기가 재시도한다. format_errors 는 회사 SDK 별 형식 실패 오류다.
+    """
+
+    def __init__(self, chat_model: BaseChatModel, format_errors: tuple[type[Exception], ...] = ()):
+        self._structured = chat_model.with_structured_output(CandidatePick, method="json_schema")
+        # ValueError: 구조화 출력 파서가 결과를 못 찾을 때 (ValidationError · OutputParserException 도 ValueError 다)
+        self._format_errors = (ValueError, OutputParserException, ModelRefusalError, *format_errors)
+
+    def pick(self, item_name: str, substitutes: Substitutes | None, candidates: list[CandidateView]) -> list[str]:
+        candidates = [c for c in candidates if table_safe(c.product_id)]
+        if not candidates:
+            return []                           # 보여 줄 후보가 없으면 모델을 부르지 않는다 (과금)
+        prompt = build_pick_prompt(item_name, substitutes, candidates)   # 프롬프트 파일 오류가 형식 오류로 숨지 않게 try 밖에서 만든다
+        try:
+            picked = self._structured.invoke(prompt)
+        except self._format_errors as exc:
+            raise CandidatePickError("모델 출력이 후보 선택 형식에 맞지 않습니다") from exc
+        if not isinstance(picked, CandidatePick):   # 응답 없음(None) · 모델 객체가 아닌 값
+            raise CandidatePickError("모델이 후보 선택을 돌려주지 않았습니다")
+        return picked.product_ids
+
+
 def build_payload(plan: PurchasePlan, validation: PurchaseValidation) -> PurchasePayload:
     """검증을 통과한 계획 + Spring 이 계산한 줄 금액 · 총액. Spring 계산이 계획 줄과 맞지 않으면 저장하지 않는다."""
     if validation.calculated is None:
@@ -299,10 +364,10 @@ def build_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpoi
         taken = {item.purchase_config.product_ref for item in context.items if item.purchase_config}
         taken |= {line["productRef"] for line in state["lines"]}
         found = [
-            CandidateView(product_id=p.product_id, name=p.name, seller_name=p.seller_name)
+            CandidateView(product_id=p.product_id, name=p.name)
             for p in result.data.products
-            if p.in_stock and p.product_id not in taken
-        ]
+            if p.in_stock and p.product_id not in taken and table_safe(p.product_id)
+        ][:MAX_CANDIDATES_SHOWN]                # 보여 줄 수 있는 후보 중 앞에서 이만큼만 선택기에 보여 준다 (비용 한도)
         if not found:
             return finish_alt(state, alt)
         return {"alt": alt | {"stage": "PICK", "found": [p.model_dump(mode="json") for p in found]}}
@@ -314,8 +379,13 @@ def build_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpoi
         found = [CandidateView.model_validate(p) for p in alt["found"]]
         try:
             picked = picker.pick(item.name, item.purchase_config.substitutes if item.purchase_config else None, found)
-        except CandidatePickError:
-            return finish_alt(state, alt)       # 이 품목만 대안 없이 넘어간다
+        except CandidatePickError as exc:
+            # 이 품목만 대안 없이 넘어간다. 모델 설정 문제로 매번 실패해도 알 수 있게 오류 종류를 남긴다 (프롬프트 · 응답은 남기지 않는다)
+            logger.warning(
+                "발주 제안 작업 %s: 품목 %s 의 대안 후보 선택 실패 (%s)",
+                state["job_id"], alt["itemId"], type(exc.__cause__ or exc).__name__,
+            )
+            return finish_alt(state, alt)
         allowed = {p.product_id for p in found}
         picked = [pid for pid in picked if isinstance(pid, str)] if isinstance(picked, list) else []
         candidates = list(dict.fromkeys(pid for pid in picked if pid in allowed))[:MAX_CANDIDATE_LOOKUPS]
