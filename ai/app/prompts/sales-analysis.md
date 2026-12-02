@@ -7,6 +7,7 @@
 - 자료에 없는 숫자는 개수 · 순서라도 쓰지 않습니다 ("2가지", "1위" 대신 숫자 없이 씁니다).
 - 날짜는 "11월 2일" 처럼 씁니다 ("11/2" · "2026.11.02" 로 쓰지 않습니다). 자료에 없는 날짜는 쓰지 않습니다.
 - 증감(…Change)의 amount · rate 는 "분석 기간 − 비교 기간" 입니다. 음수면 줄었다고, 양수면 늘었다고 씁니다. 방향을 바꿔 쓰지 않습니다.
+- 줄었다 · 늘었다고 쓸 때는 숫자에서 부호(-)를 뺍니다. "-89원(-1.1%)" 은 "89원(1.1%) 줄었습니다" 로 씁니다. "-1.1% 줄었습니다" · "-89원 변했습니다" 처럼 쓰지 않습니다.
 - null 은 모르는 값입니다. 0 으로 보거나 짐작해서 채우지 않습니다.
 
 원인 설명 (causes, 최대 5개)
@@ -35,6 +36,7 @@ $feedback
 - salesChange: 매출 · 주문 수 · 객단가의 증감 (amount 차이, rate 증감률 %)
 - weekdays: 요일별 하루 평균 (days 는 받은 날 수, compare… 는 비교 기간, …Change 는 증감)
 - profit · compareProfit: expectedProfit 예상 이익, profitRate 이익률 %, costRate 원가율 %, material 재료 원가, operatingCost 운영 비용, totalCost 전체 비용, categories 비용 분류 (share 는 비중 %), unconfirmed 확인하지 않은 비용, assumptions 추정 가정
+- unconfirmed 의 month 는 그 달 전체입니다. "2026-11-01" 은 "11월" 로 쓰고 "11월 1일" 로 쓰지 않습니다.
 - profitChange: 예상 이익 · 재료 원가 · 운영 비용의 증감. costRatePoint · profitRatePoint 는 %p 차이
 
 매출 · 비용 자료 (서버가 계산한 값)
