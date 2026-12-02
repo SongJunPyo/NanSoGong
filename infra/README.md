@@ -110,7 +110,7 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
    | `WEB_BUCKET` | `WebBucket` |
    | `CF_DISTRIBUTION_ID` | `DistributionId` |
 
-4. `dev` → `main` 머지 → Actions 에서 승인 (`deploy-prod`: 서버 · AI, `frontend`: 화면) → CodeDeploy 첫 배포 + 화면 S3 업로드
+4. `dev` → `main` 머지 → Actions 의 `deploy-prod` 에서 승인 → CodeDeploy 첫 배포 → 화면 S3 업로드 (첫 배포는 기록이 없어서 서버 · 화면 모두 배포)
 5. 데모 데이터: EC2 > prod 서버 한 대 > 연결 > Session Manager → `sudo bash /opt/nansogong/deploy/demo-data/load.sh aws`
 6. 확인
    - `https://<도메인>` 접속 · 로그인
@@ -328,9 +328,14 @@ prod 서버는 private 서브넷에 있고 SSH(22)를 열지 않는다. 내 PC �
 - ALB 는 CloudFront 에서 오는 요청만 받는다 (보안 그룹 = CloudFront 관리형 접두사 목록). `api.<도메인>` 으로 직접 접속하면 연결되지 않는 것이 정상
 - POS · 거래처 · 마이데이터는 MVP 에서 목업이다. prod 에서 목업(WireMock)을 어디에 띄울지는 아직 정하지 않았다 → 정한 뒤 `POS_BASE_URL` 등을 `nansogong/prod` 에 넣는다 (넣지 않으면 서버가 뜨지 않는다)
 - prod 의 Prometheus · Grafana 는 `EnableMonitoring=true` 일 때만 생긴다. 알람 · 로그는 CloudWatch 로 본다
-- prod 는 `deploy-prod.yml` 하나가 배포한다. 항상 **main 최신 커밋**의 서버 · AI 이미지 짝을 쓰고(`backend` · `ai` 폴더 지문), 두 이미지가 ECR 에 생길 때까지 최대 30분 기다린 뒤 승인을 받는다. 승인을 기다리는 동안 main 에 새 서버 · AI 코드가 들어오면 그 실행은 건너뛰고 새 실행이 배포한다
+- prod 는 `deploy-prod.yml` 하나가 배포한다 (서버 · AI · 화면, 승인 1번). 항상 **main 최신 커밋**을 쓰고, 순서는 서버 · AI → 화면이다
+  - GitHub 배포 기록(Environments > prod 의 `deploy:servers` · `deploy:web`, 마지막 성공)의 지문과 비교해서 바뀐 쪽만 배포한다. 화면만 바꾼 머지는 CodeDeploy 없이 화면만 올린다
+  - 서버 · AI 는 이미지 짝(`backend` · `ai` 폴더 지문)이 ECR 에 생길 때까지 최대 30분 기다린 뒤 승인을 받는다. 화면은 승인 전에 lint · build 를 해 두고 승인 뒤 올리기만 한다
+  - 승인을 기다리는 동안 main 에 새 서버 · 화면 코드가 들어오면 그 실행은 건너뛰고 새 실행이 배포한다
+  - Run workflow(force) 는 기록과 상관없이 모두 다시 배포한다 (비밀값을 바꾼 뒤, 화면 빌드 환경변수 `VITE_*` 를 바꾼 뒤)
+  - 🚨 CodeDeploy 콘솔로 급히 되돌린 것은 GitHub 배포 기록에 남지 않는다. 그 뒤 화면만 바꾼 머지는 서버를 다시 배포하지 않으므로, 콘솔 롤백 뒤에는 반드시 revert 를 머지한다
   - 30분 안에 이미지가 생기지 않으면: main 의 `backend` · `ai` 워크플로 실패(테스트 · 빌드)를 확인한다. 워크플로가 돌지 않았다면(ECR 정리 규칙으로 오래된 이미지가 지워진 경우) 그 워크플로를 main 으로 Run workflow 한 뒤 `deploy-prod` 를 다시 실행한다
-- 🔁 prod 롤백: 문제 커밋을 `git revert` 해서 main 에 머지한다 (README 핫픽스 흐름). 예전 실행을 Re-run 해도 main 최신이 배포되므로 롤백이 아니다
+- 🔁 prod 롤백: 문제 커밋을 `git revert` 해서 main 에 머지한다 (서버 · AI · 화면 모두, README 핫픽스 흐름). 예전 실행을 Re-run 해도 main 최신이 배포되므로 롤백이 아니다
   - 급할 때: CodeDeploy > 배포 에서 예전 성공 배포(설명에 `api tree-… ai tree-…`)의 개정으로 다시 배포 → 몇 분 안에 돌아간다. 🚨 곧바로 revert 도 머지한다. 안 하면 다음 배포가 문제 버전을 다시 깐다
   - ai 스키마 표 변경은 롤백해도 되돌아가지 않는다
 - AI 작업 저장소 준비(계정 · 스키마 · 표) 실패는 CodeDeploy 배포 상세의 ApplicationStart 로그와 CloudWatch `/nansogong/prod/api` 의 `<호스트>-ai-setup` 스트림에서 본다
