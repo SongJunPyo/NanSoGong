@@ -41,7 +41,8 @@ class SalesForecastFlowTest {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
         owner = members.save(Member.create("forecast" + UUID.randomUUID().toString().substring(0, 15), "hash", "검증", "01000000000")).getId();
         today = LocalDate.now(ZoneId.of("Asia/Seoul"));
-        store = stores.save(Store.create(owner, "%010d".formatted(owner), "예측카페", "검증", today.minusYears(1))).getId();
+        // 사업자번호는 유일하다. 다른 테스트의 "%09dN" (0 으로 시작) 과 겹치지 않게 8 로 시작한다
+        store = stores.save(Store.create(owner, "8%09d".formatted(owner), "예측카페", "검증", today.minusYears(1))).getId();
         a = menus.save(Menu.create(store, "커피", "음료", new BigDecimal("1000"), MenuSource.MANUAL)).getId();
         b = menus.save(Menu.create(store, "라떼", "음료", new BigDecimal("2000"), MenuSource.MANUAL)).getId();
         path = "/api/stores/" + store + "/sales/forecast";
