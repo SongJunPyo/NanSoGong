@@ -52,7 +52,15 @@ public class InventoryItemNotFoundException extends BusinessException {
 }
 ```
 
-공용 `BusinessException` · `GlobalExceptionHandler` 가 생기기 전에는 도메인별 오류 변환기(`@RestControllerAdvice(assignableTypes = …)`)로 `{ code, message }` 를 응답한다: 인증 · 매장(`AuthExceptionHandler`), 날씨, 홈, 재고(`InventoryExceptionHandler`), 발주(`PurchaseExceptionHandler`), 메뉴 분석(`MenuAnalysisExceptionHandler`), 메뉴 · 레시피 · 신메뉴 · 메뉴 개선 추천(`MenuExceptionHandler`), 연동 목록 · POS 메뉴 연결(`IntegrationExceptionHandler`), 비용(`ExpenseExceptionHandler`), 원가율 · 비용 구성 · 예상 이익(`SalesCostExceptionHandler`) · 쿠폰 사용 현황 · 성과(`CouponPerformanceExceptionHandler`), 매출 조회 · 입출금 조회(`SalesExceptionHandler`). 공용 처리가 생기면 그 계약으로 합치고 지운다.
+공용 `BusinessException` · `GlobalExceptionHandler` · `dto/ErrorResponse` 는 **구현되어 있다**. 다만 아직 `BusinessException` 만 받는다.
+
+- **새 기능은 도메인별 오류 변환기를 만들지 않는다.** 업무 예외를 `BusinessException` 상속으로 만들면 `GlobalExceptionHandler` 가 `{ code, message }` 로 응답한다.
+- **좁은 처리는 맨 앞, 넓은 처리는 16개를 지운 뒤.** Spring 은 `@ExceptionHandler` 를 advice 단위로 찾아 **맞는 메서드가 있는 첫 advice** 를 쓴다 (메서드 구체성은 advice 경계를 넘지 않는다).
+  - `GlobalExceptionHandler` 는 `@Order(Ordered.HIGHEST_PRECEDENCE)` 로 맨 앞에 선다. `BusinessException` 은 `ResponseStatusException` 의 하위라, 맨 앞이 아니면 도메인별 변환기의 `ResponseStatusException` 핸들러가 먼저 잡아 예외가 들고 온 코드가 그 변환기 코드로 덮인다.
+  - 맨 앞에 서도 기존 응답은 바뀌지 않는다. 맞는 메서드가 없는 예외는 다음 advice 로 넘어가기 때문이다.
+  - 🚨 그래서 `GlobalExceptionHandler` 에 `ResponseStatusException` · 값 형식 오류 · `Exception` 같은 **넓은 처리를 더하지 않는다.** 맨 앞에서 넓게 받으면 아래 16개의 응답을 모두 가로채 도메인 코드(`EXPENSE_INVALID_REQUEST` 등)가 공용 코드로 바뀐다 (실제로 전체 테스트 37개가 깨졌다).
+- 아래 도메인별 변환기 16개는 공용 처리가 생기기 전에 만든 것으로, **공용 처리로 옮기면서 하나씩 지운다** (담당자 브랜치가 머지된 뒤에 지운다): 인증 · 매장(`AuthExceptionHandler`), 날씨, 홈, 재고(`InventoryExceptionHandler`), 발주(`PurchaseExceptionHandler`), 메뉴 분석(`MenuAnalysisExceptionHandler`), 메뉴 · 레시피 · 신메뉴 · 메뉴 개선 추천(`MenuExceptionHandler`), 연동 목록 · POS 메뉴 연결(`IntegrationExceptionHandler`), 비용(`ExpenseExceptionHandler`), 원가율 · 비용 구성 · 예상 이익(`SalesCostExceptionHandler`) · 쿠폰 사용 현황 · 성과(`CouponPerformanceExceptionHandler`), 매출 조회 · 입출금 조회(`SalesExceptionHandler`).
+- 16개를 모두 지운 뒤에 값 형식 · 필수 값 · `@Valid` · 저장소 일시 오류 · 그 밖의 오류를 `GlobalExceptionHandler` 로 옮긴다.
 
 ## Python 서비스용 내부 API
 
