@@ -39,9 +39,12 @@ test('검증 값: 가장 낮은 마진율, 원가 모르는 메뉴 · 예산 초
   assert.equal(marginText({ menus: [{ marginRate: 40 }, { marginRate: null }] }), '40.0% (일부 메뉴 원가 모름)')
   assert.equal(marginText({ menus: [{ marginRate: null }] }), '확인 불가')
   assert.equal(marginText(null), '확인 불가')
-  assert.equal(budgetAfterText(calculated), '55,000원 남음')
-  assert.equal(budgetAfterText({ budgetRemainingAfter: -20000 }), '20,000원 초과')
-  assert.equal(budgetAfterText({ budgetRemainingAfter: null }), '월 예산 없음')
+  assert.equal(budgetAfterText({ issues: [], calculated }), '55,000원 남음')
+  assert.equal(budgetAfterText({ issues: [{ code: 'OVER_BUDGET' }], calculated: { budgetRemainingAfter: -20000 } }), '20,000원 초과')
+  assert.equal(budgetAfterText({ issues: [], calculated: { budgetRemainingAfter: null } }), '월 예산 없음')
+  // 예산은 있지만 기존 쿠폰의 할인 부담을 계산하지 못함 → 월 예산 없음이 아니다 (PR 리뷰)
+  assert.equal(budgetAfterText({ issues: [{ code: 'BUDGET_UNKNOWN', message: '예산을 확인할 수 없어요' }], calculated: { budgetRemainingAfter: null } }), '예산 확인 불가')
+  assert.equal(budgetAfterText(null), '확인 불가')
 })
 
 test('결정: 승인 대기 · 보류만 결정, 보류는 승인 대기에서만. 보완 필요는 승인할 수 없다', () => {

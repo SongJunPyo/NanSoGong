@@ -142,9 +142,16 @@ export function marginText(calculated) {
   return known.length < rates.length ? `${text} (일부 메뉴 원가 모름)` : known.length > 1 ? `최저 ${text}` : text
 }
 
-export function budgetAfterText(calculated) {
-  const value = calculated?.budgetRemainingAfter
-  if (value == null) return '월 예산 없음'
+/**
+ * 검증 결과(evidence.validation)의 남는 예산. budgetRemainingAfter 가 null 인 경우는 둘이다 (CouponSuggestService.validate):
+ * BUDGET_UNKNOWN(예산은 있지만 기존 쿠폰의 할인 부담을 계산하지 못함) → 확인 불가, 그 밖(월 예산 없음)
+ */
+export function budgetAfterText(validation) {
+  const value = validation?.calculated?.budgetRemainingAfter
+  if (value == null) {
+    if (!validation?.calculated) return '확인 불가'
+    return (validation.issues ?? []).some((issue) => issue.code === 'BUDGET_UNKNOWN') ? '예산 확인 불가' : '월 예산 없음'
+  }
   return Number(value) < 0 ? `${money(-Number(value))} 초과` : `${money(value)} 남음`
 }
 

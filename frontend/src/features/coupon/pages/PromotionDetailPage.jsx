@@ -91,7 +91,7 @@ function PromotionDetail({ id }) {
             ))}
             <KV label="최대 할인 부담" value={calculated ? money(calculated.maxDiscountAmount) : '확인 불가'} />
             <KV label="예상 마진율" value={marginText(calculated)} tone="deep" />
-            <KV label="월 예산" value={budgetAfterText(calculated)} />
+            <KV label="월 예산" value={budgetAfterText(s.evidence?.validation)} />
             <P tone="mute" small>추천을 만들 때 서버가 검증한 값이에요. 승인할 때 지금 원가 · 예산으로 다시 검증해요.</P>
           </Card>
         </>

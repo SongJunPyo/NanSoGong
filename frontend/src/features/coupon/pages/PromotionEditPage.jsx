@@ -2,7 +2,6 @@ import { Screen } from '@/components/common/layout'
 import { Button, Card, Chips, Eyebrow, Field, H1, H2, KV, Label } from '@/components/common/ui'
 import PromotionNameField from '@/features/coupon/components/PromotionNameField'
 
-const ID = 'latte-set'
 
 /** 15 프로모션 조건 수정 (UF-07 4 · UF-19 2A 수정 이유) */
 export default function PromotionEditPage() {
@@ -26,7 +25,7 @@ export default function PromotionEditPage() {
         <KV label="최대 할인 부담" value="30,000원" />
         <KV label="예상 마진율" value="54%" tone="deep" />
       </Card>
-      <Button to={`/promotions/${ID}`}>이 조건으로 다시 검토</Button>
+      <Button to="/promotions">이 조건으로 다시 검토</Button>
     </Screen>
   )
 }
