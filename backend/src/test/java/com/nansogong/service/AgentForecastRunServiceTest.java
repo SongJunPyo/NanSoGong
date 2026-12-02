@@ -63,20 +63,24 @@ class AgentForecastRunServiceTest {
         closedDays.put(2L, List.of("mon"));   // 저장
         closedDays.put(3L, List.of());        // Python 호출 실패
         closedDays.put(4L, List.of());        // 판매를 받은 적 없음 → 부르지 않음
+        closedDays.put(5L, List.of());        // 모든 메뉴가 INSUFFICIENT_DATA → 저장한 행 0 이라 저장 매장으로 세지 않음
         when(stores.closedDaysByStore()).thenReturn(closedDays);
         when(menus.forecastMenus(anyLong())).thenReturn(List.of(new MenuForecastTarget(10L, "커피"), new MenuForecastTarget(11L, null)));
         when(menus.forecastMenus(1L)).thenThrow(new IllegalStateException("DB 오류"));
 
-        ForecastRequest saved = request(2L), failed = request(3L);
+        ForecastRequest saved = request(2L), failed = request(3L), empty = request(5L);
         when(input.build(eq(2L), any(), any(), any())).thenReturn(Optional.of(saved));
         when(input.build(eq(3L), any(), any(), any())).thenReturn(Optional.of(failed));
         when(input.build(eq(4L), any(), any(), any())).thenReturn(Optional.empty());
+        when(input.build(eq(5L), any(), any(), any())).thenReturn(Optional.of(empty));
         ForecastResponse response = new ForecastResponse("lgbm-v2", NOW, List.of());
         when(client.forecast(saved)).thenReturn(new AgentForecastClient.Result(response, false, null));
+        when(client.forecast(empty)).thenReturn(new AgentForecastClient.Result(response, false, null));
         when(client.forecast(failed)).thenReturn(new AgentForecastClient.Result(null, false, "BAD_REQUEST"));   // 4xx: 다시 보내지 않음
         when(forecasts.saveForecasts(eq(2L), any(), any(), any(), any(), eq(response))).thenReturn(new SaveResult(SaveOutcome.SAVED, 28));
+        when(forecasts.saveForecasts(eq(5L), any(), any(), any(), any(), eq(response))).thenReturn(new SaveResult(SaveOutcome.SAVED, 0));
 
-        assertThat(service.runAll(CLOCK)).isEqualTo(new RunAllResult(4, 1, 2));
+        assertThat(service.runAll(CLOCK)).isEqualTo(new RunAllResult(5, 1, 2));
         verify(input).build(2L, List.of(new ForecastMenu(10L, "커피"), new ForecastMenu(11L, null)), List.of("mon"), NOW);
         verify(input).build(eq(4L), any(), eq(List.of()), eq(NOW));
     }
@@ -116,6 +120,27 @@ class AgentForecastRunServiceTest {
     }
 
     @Test
+    void 남은_시간에_매장_하나를_다_마칠_수_없으면_멈춘다() {
+        configured();   // 매장 하나 최악 = 3번 × (연결 3초 + 응답 30초) + 재시도 간격 2초 = 101초, 한 회차 25분
+        Map<Long, List<String>> closedDays = new LinkedHashMap<>();
+        for (long id = 1; id <= 4; id++) {
+            closedDays.put(id, List.of());
+            when(input.build(eq(id), any(), any(), any())).thenReturn(Optional.of(request(id)));
+        }
+        when(stores.closedDaysByStore()).thenReturn(closedDays);
+        when(menus.forecastMenus(anyLong())).thenReturn(List.of(new MenuForecastTarget(10L, "커피")));
+        MovingClock clock = new MovingClock(NOW);
+        when(client.forecast(any())).thenAnswer(inv -> {
+            clock.now = clock.now.plus(Duration.ofMinutes(12));   // 느리지만 정상인 응답
+            return new AgentForecastClient.Result(null, false, "FORECAST_FAILED");
+        });
+
+        // 1번 0분 → 12분, 2번 12분 → 24분, 3번은 24분 + 101초 > 25분이라 시작하지 않는다
+        assertThat(service.runAll(clock)).isEqualTo(new RunAllResult(2, 0, 2));
+        verify(client, times(2)).forecast(any());
+    }
+
+    @Test
     void 서버가_멈추는_중이면_매장을_더_보지_않는다() {
         configured();
         when(stores.closedDaysByStore()).thenReturn(Map.of(1L, List.of()));
@@ -130,6 +155,22 @@ class AgentForecastRunServiceTest {
 
     private void configured() {
         when(props.aiService()).thenReturn(new AppProperties.AiService("http://ai", "token", Duration.ofSeconds(30)));
+        AppProperties.External external = mock(AppProperties.External.class);
+        when(external.connectTimeout()).thenReturn(Duration.ofSeconds(3));
+        when(props.external()).thenReturn(external);
+    }
+
+    /** 테스트에서 시간을 직접 옮기는 시계 */
+    static final class MovingClock extends Clock {
+        Instant now;
+
+        MovingClock(Instant now) {
+            this.now = now;
+        }
+
+        @Override public ZoneOffset getZone() { return ZoneOffset.UTC; }
+        @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+        @Override public Instant instant() { return now; }
     }
 
     private static ForecastRequest request(Long storeId) {
