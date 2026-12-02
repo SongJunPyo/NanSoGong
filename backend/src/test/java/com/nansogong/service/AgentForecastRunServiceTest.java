@@ -99,6 +99,23 @@ class AgentForecastRunServiceTest {
     }
 
     @Test
+    void Python_을_부르지_않은_매장은_연속_횟수를_끊지_않는다() {
+        configured();
+        Map<Long, List<String>> closedDays = new LinkedHashMap<>();
+        for (long id = 1; id <= 6; id++) {
+            closedDays.put(id, List.of());
+            // 홀수 매장은 Python 을 부르고, 짝수 매장은 판매를 받은 적 없어 부르지 않는다
+            when(input.build(eq(id), any(), any(), any())).thenReturn(id % 2 == 1 ? Optional.of(request(id)) : Optional.empty());
+        }
+        when(stores.closedDaysByStore()).thenReturn(closedDays);
+        when(menus.forecastMenus(anyLong())).thenReturn(List.of(new MenuForecastTarget(10L, "커피")));
+        when(client.forecast(any())).thenReturn(new AgentForecastClient.Result(null, false, AgentAiClient.UNAVAILABLE));
+
+        assertThat(service.runAll(CLOCK)).isEqualTo(new RunAllResult(5, 0, 3));   // 1 · 3 · 5 실패 뒤 6 은 보지 않는다
+        verify(client, times(3)).forecast(any());
+    }
+
+    @Test
     void 서버가_멈추는_중이면_매장을_더_보지_않는다() {
         configured();
         when(stores.closedDaysByStore()).thenReturn(Map.of(1L, List.of()));

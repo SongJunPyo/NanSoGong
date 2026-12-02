@@ -75,7 +75,11 @@ public class AgentForecastRunService {
                 List<ForecastMenu> menus = menuService.forecastMenus(storeId).stream()
                         .map(menu -> new ForecastMenu(menu.menuId(), menu.category())).toList();
                 RunResult result = run(storeId, menus, store.getValue(), Instant.now(clock));
-                unavailableInRow = AgentAiClient.UNAVAILABLE.equals(result.errorCode()) ? unavailableInRow + 1 : 0;
+                if (AgentAiClient.UNAVAILABLE.equals(result.errorCode())) {
+                    unavailableInRow++;
+                } else if (result.outcome() != RunOutcome.NO_REQUEST) {
+                    unavailableInRow = 0;   // Python 이 응답했을 때만. 부르지 않은 매장은 세지 않는다
+                }
                 switch (result.outcome()) {
                     case SAVED -> saved++;
                     case CALL_FAILED, REJECTED -> failed++;
