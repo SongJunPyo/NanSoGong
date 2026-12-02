@@ -1,8 +1,22 @@
 package com.nansogong;
 
+import com.nansogong.model.InventoryItem;
+import com.nansogong.model.ItemCost;
+import com.nansogong.model.ItemCostSource;
+import com.nansogong.model.ItemType;
+import com.nansogong.model.ItemUnit;
 import com.nansogong.model.Member;
+import com.nansogong.model.Menu;
+import com.nansogong.model.MenuSource;
+import com.nansogong.model.RecipeAppliesTo;
+import com.nansogong.model.RecipeItem;
+import com.nansogong.model.RecipeSource;
 import com.nansogong.model.Store;
+import com.nansogong.repository.InventoryItemRepository;
+import com.nansogong.repository.ItemCostRepository;
 import com.nansogong.repository.MemberRepository;
+import com.nansogong.repository.MenuRepository;
+import com.nansogong.repository.RecipeItemRepository;
 import com.nansogong.repository.StoreRepository;
 import com.nansogong.service.CouponPosSyncService;
 import org.junit.jupiter.api.AfterAll;
@@ -21,12 +35,14 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.math.BigDecimal;
 import java.sql.Date;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -63,11 +79,15 @@ class CouponPosSyncFlowTest {
     @Autowired WebApplicationContext context;
     @Autowired MemberRepository memberRepository;
     @Autowired StoreRepository storeRepository;
+    @Autowired MenuRepository menus;
+    @Autowired InventoryItemRepository items;
+    @Autowired ItemCostRepository costs;
+    @Autowired RecipeItemRepository recipes;
     @Autowired CouponPosSyncService syncService;
     @Autowired JdbcTemplate jdbc;
 
     MockMvc mvc;
-    Long memberId, storeId, posId;
+    Long memberId, storeId, posId, latteId;
 
     @BeforeEach
     void setUp() {
@@ -81,6 +101,17 @@ class CouponPosSyncFlowTest {
                 INSERT INTO integration (store_id, provider, status, external_store_id, auth_ref, connected_at)
                 VALUES (?, 'TOSS_PLACE', 'CONNECTED', ?, 'test/ref', now()) RETURNING integration_id
                 """, Long.class, storeId, "TP-" + UUID.randomUUID());
+        // 보내기 직전 재검증(승인 때와 같은 계산)을 통과하는 매장: 라떼 원가 950 → 1개 할인 상한 1,775, 운영 설정 저장
+        latteId = menus.save(Menu.create(storeId, "카페라떼", "커피", new BigDecimal("4500"), MenuSource.POS)).getId();
+        Instant since = Instant.parse("2020-01-01T00:00:00Z");
+        Long milk = items.save(InventoryItem.create(storeId, "우유", ItemType.INGREDIENT, null, ItemUnit.ML, null, null)).getId();
+        Long bean = items.save(InventoryItem.create(storeId, "원두", ItemType.INGREDIENT, null, ItemUnit.G, null, null)).getId();
+        costs.save(ItemCost.create(storeId, milk, new BigDecimal("2.5"), since, ItemCostSource.MANUAL, null));
+        costs.save(ItemCost.create(storeId, bean, new BigDecimal("25"), since, ItemCostSource.MANUAL, null));
+        recipes.save(RecipeItem.create(storeId, latteId, milk, new BigDecimal("200"), RecipeAppliesTo.ALL, RecipeSource.OWNER, since));
+        recipes.save(RecipeItem.create(storeId, latteId, bean, new BigDecimal("18"), RecipeAppliesTo.ALL, RecipeSource.OWNER, since));
+        jdbc.update("UPDATE store SET coupon_settings = ?::jsonb WHERE store_id = ?",
+                "{\"goal\":\"SLOW_HOURS\",\"monthlyBudget\":100000,\"excludedMenuIds\":[],\"excludedHours\":[],\"readjustLimit\":2}", storeId);
     }
 
     @Test
@@ -130,14 +161,14 @@ class CouponPosSyncFlowTest {
         owner(post(retryUrl(c))).andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.posSyncStatus").value("PENDING"))
                 .andExpect(jsonPath("$.executionStatus").value("PENDING"));
-        owner(post(retryUrl(c))).andExpect(status().isConflict());           // 이미 대기 중
+        owner(post(retryUrl(c))).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("COUPON_POS_ALREADY_PENDING"));
 
         POS.mode.set(FakePosCoupons.Mode.OK);
         syncService.runOnce(Instant.now());
 
         assertThat(POS.postedKeys).containsExactly(c.key, c.key);            // 같은 실행 · 같은 키
         owner(get(syncUrl(c))).andExpect(jsonPath("$.posSyncStatus").value("SYNCED"));
-        owner(post(retryUrl(c))).andExpect(status().isConflict());           // 이미 등록
+        owner(post(retryUrl(c))).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("COUPON_POS_ALREADY_SYNCED"));
     }
 
     @Test
@@ -151,7 +182,7 @@ class CouponPosSyncFlowTest {
         owner(get(syncUrl(c))).andExpect(jsonPath("$.posSyncStatus").value("CHECKING"))
                 .andExpect(jsonPath("$.executionStatus").value("CHECKING"))
                 .andExpect(jsonPath("$.retryable").value(false));
-        owner(post(retryUrl(c))).andExpect(status().isConflict());            // 확인 중에는 재시도 막음
+        owner(post(retryUrl(c))).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("COUPON_POS_CHECKING"));
 
         syncService.runOnce(first.plusSeconds(10));                          // 확인 간격(1분) 전: 조회도 다시 등록도 안 함
         assertThat(POS.posts.get()).isEqualTo(1);
@@ -197,13 +228,69 @@ class CouponPosSyncFlowTest {
         owner(get(syncUrl(c))).andExpect(jsonPath("$.posSyncStatus").value("CHECKING"))
                 .andExpect(jsonPath("$.checkCount").value(10))
                 .andExpect(jsonPath("$.manualCheckNeeded").value(true))
-                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("POS 에서 이 쿠폰이 등록됐는지 직접 확인")));
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("POS 에서 이 쿠폰이 등록됐는지 직접 확인")))
+                .andExpect(jsonPath("$.recheckable").value(true));
+
+        // POS 가 살아났다 → 사장님 "다시 확인" (UF-20 4): 횟수를 0 으로 돌려 다음 회차에 다시 조회
+        POS.lookupDown.set(false);
+        POS.registered.put(c.key, "C-LATER");
+        owner(post(checkUrl(c))).andExpect(status().isAccepted()).andExpect(jsonPath("$.checkCount").value(0))
+                .andExpect(jsonPath("$.manualCheckNeeded").value(false));
+        syncService.runOnce(t.plus(Duration.ofMinutes(30)));
+        owner(get(syncUrl(c))).andExpect(jsonPath("$.posSyncStatus").value("SYNCED")).andExpect(jsonPath("$.posCouponCode").value("C-LATER"));
+        assertThat(POS.posts.get()).isEqualTo(1);
+        owner(post(checkUrl(c))).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("COUPON_POS_NOT_CHECKING"));
+    }
+
+    @Test
+    void 보내기_직전_조건이_바뀌었으면_보내지_않고_FAILED_대조_결과를_남기고_재시도는_409() throws Exception {
+        Coupon c = approvedCoupon(today(), today().plusDays(7));
+        jdbc.update("UPDATE menu SET sale_status = 'INACTIVE' WHERE menu_id = ?", latteId);   // 승인 뒤 대상 메뉴를 판매 중지
+
+        syncService.runOnce(Instant.now());
+
+        assertThat(POS.posts.get()).isZero();
+        owner(get(syncUrl(c))).andExpect(jsonPath("$.posSyncStatus").value("FAILED"))
+                .andExpect(jsonPath("$.retryable").value(false))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("승인한 뒤 조건이 바뀌어")));
+        assertThat(jdbc.queryForObject("SELECT scope_check ->> 'valid' FROM execution WHERE idempotency_key = ?", String.class, c.key)).isEqualTo("false");
+        assertThat(jdbc.queryForObject("SELECT scope_check -> 'issues' -> 0 ->> 'code' FROM execution WHERE idempotency_key = ?", String.class, c.key))
+                .isEqualTo("UNKNOWN_MENU");
+        owner(post(retryUrl(c))).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("COUPON_POS_NOT_RETRYABLE"));
+    }
+
+    @Test
+    void 보내기_직전_재검증은_자기_쿠폰을_빼고_보고_통과하면_대조_결과를_남긴다() throws Exception {
+        // 예산 100,000 · 최대 부담 15,000 · 같은 메뉴 · 기간 · 시간대 — 자기 자신과 충돌하거나 예산을 두 번 세면 막힌다
+        Coupon c = approvedCoupon(today(), today().plusDays(7));
+
+        syncService.runOnce(Instant.now());
+
+        owner(get(syncUrl(c))).andExpect(jsonPath("$.posSyncStatus").value("SYNCED"));
+        assertThat(jdbc.queryForObject("SELECT scope_check ->> 'valid' FROM execution WHERE idempotency_key = ?", String.class, c.key)).isEqualTo("true");
+    }
+
+    @Test
+    void 다른_회차가_이미_정리한_실행은_결과를_덮지_않는다() throws Exception {
+        Coupon c = approvedCoupon(today(), today().plusDays(7));
+        POS.mode.set(FakePosCoupons.Mode.DOWN);
+        Instant t = Instant.now();
+        syncService.runOnce(t);                                              // CHECKING
+        jdbc.update("UPDATE execution SET exec_status = 'SUCCEEDED', external_ref = 'C-OTHER' WHERE idempotency_key = ?", c.key);
+        jdbc.update("UPDATE coupon SET pos_sync_status = 'SYNCED', pos_coupon_code = 'C-OTHER' WHERE coupon_id = ?", c.couponId);
+
+        syncService.runOnce(t.plus(Duration.ofMinutes(2)));
+
+        owner(get(syncUrl(c))).andExpect(jsonPath("$.posSyncStatus").value("SYNCED")).andExpect(jsonPath("$.posCouponCode").value("C-OTHER"));
+        assertThat(exec(c, "exec_status")).isEqualTo("SUCCEEDED");
+        assertThat(POS.gets.get()).isZero();
     }
 
     @Test
     void 서버가_POS_호출_중_멈춘_RUNNING은_조회로_정리한다() throws Exception {
+        // 멈춘 실행 기준(15분)은 한 회차 최대 시간 · 작업 잠금(12분)보다 길다. 그보다 짧으면 아직 보내는 중일 수 있어 집지 않는다
         Coupon c = approvedCoupon(today(), today().plusDays(7));
-        jdbc.update("UPDATE execution SET exec_status = 'RUNNING', executed_at = now() - interval '10 minutes' WHERE idempotency_key = ?", c.key);
+        jdbc.update("UPDATE execution SET exec_status = 'RUNNING', executed_at = now() - interval '20 minutes' WHERE idempotency_key = ?", c.key);
         POS.registered.put(c.key, "C-STUCK");                                // 멈추기 전에 POS 는 등록했다
 
         syncService.runOnce(Instant.now());
@@ -217,14 +304,21 @@ class CouponPosSyncFlowTest {
         Coupon expired = approvedCoupon(today().minusDays(10), today().minusDays(1));
         syncService.runOnce(Instant.now());
         owner(get(syncUrl(expired))).andExpect(jsonPath("$.posSyncStatus").value("FAILED"))
-                .andExpect(jsonPath("$.message").value("운영 기간이 지나 POS 에 등록하지 않았어요. 새로 추천받아 주세요"));
+                .andExpect(jsonPath("$.message").value("운영 기간이 지나 POS 에 등록하지 않았어요. 새로 추천받아 주세요"))
+                .andExpect(jsonPath("$.retryable").value(false));                // 다시 보내도 같은 결과
+        owner(post(retryUrl(expired))).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("COUPON_POS_NOT_RETRYABLE"));
 
         Coupon c = approvedCoupon(today(), today().plusDays(7));
         jdbc.update("UPDATE integration SET status = 'DISCONNECTED' WHERE integration_id = ?", posId);
         syncService.runOnce(Instant.now());
         owner(get(syncUrl(c))).andExpect(jsonPath("$.posSyncStatus").value("FAILED"))
-                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("POS 연동이 끊겨")));
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("POS 연동이 끊겨")))
+                .andExpect(jsonPath("$.retryable").value(true));                 // 연동을 다시 잇고 재시도할 수 있다
         assertThat(POS.posts.get()).isZero();
+        jdbc.update("UPDATE integration SET status = 'CONNECTED' WHERE integration_id = ?", posId);
+        owner(post(retryUrl(c))).andExpect(status().isAccepted());
+        syncService.runOnce(Instant.now());
+        owner(get(syncUrl(c))).andExpect(jsonPath("$.posSyncStatus").value("SYNCED"));
     }
 
     @Test
@@ -257,10 +351,17 @@ class CouponPosSyncFlowTest {
         Map<String, Object> conditions = new LinkedHashMap<>();
         conditions.put("name", name);
         conditions.put("goal", "SLOW_HOURS");
-        conditions.put("validFrom", from.toString());
-        conditions.put("validTo", to.toString());
+        conditions.put("menuIds", List.of(latteId));
         conditions.put("discountType", "AMOUNT");
         conditions.put("discountValue", 500);
+        conditions.put("validFrom", from.toString());
+        conditions.put("validTo", to.toString());
+        conditions.put("timeRanges", List.of(Map.of("start", "14:00", "end", "17:00")));
+        conditions.put("daysOfWeek", List.of());
+        conditions.put("issueQty", 30);
+        conditions.put("usageLimitQty", null);
+        conditions.put("reason", "한가한 오후 방문을 늘립니다");
+        conditions.put("maxDiscountAmount", 15000);
         String conditionsJson = JSON.writeValueAsString(conditions);
         Long couponId = jdbc.queryForObject("""
                 INSERT INTO coupon (store_id, approval_id, integration_id, name, conditions, valid_from, valid_to, issue_qty, pos_sync_status, workflow_key)
@@ -283,6 +384,10 @@ class CouponPosSyncFlowTest {
 
     private String syncUrl(Coupon c) {
         return "/api/stores/" + storeId + "/coupons/" + c.couponId + "/pos-sync";
+    }
+
+    private String checkUrl(Coupon c) {
+        return "/api/stores/" + storeId + "/coupons/" + c.couponId + "/sync-checks";
     }
 
     private String retryUrl(Coupon c) {

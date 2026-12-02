@@ -106,18 +106,20 @@ public class ApprovalService {
                 .getId();
     }
 
-    // ---- 쿠폰 POS 등록 실행 (#227). 쿠폰 쪽(CouponPosSyncService)이 부른다. 아래는 각자 트랜잭션이거나 부르는 쪽 트랜잭션에 묶인다 ----
+    // ---- 쿠폰 POS 등록 실행 (#227). 쿠폰 쪽(CouponPosSyncService)이 부른다 ----
+    // 결과 반영 메서드는 실행 행을 잠근 뒤 지금 상태를 보고, 이미 다른 회차 · 서버가 끝낸 실행이면 바꾸지 않고 false 를 돌려준다
+    // (서버가 여러 대일 때 한쪽이 보내는 중인 실행을 다른 쪽이 조회해 SUCCEEDED 를 FAILED 로 덮지 않게, #294 리뷰)
 
     /** 보낼 쿠폰 POS 등록(PENDING)을 잡아 RUNNING 으로 바꾼다. 커밋 뒤에 외부를 부른다 (다른 회차 · 서버가 다시 집지 않게) */
     @Transactional
     public List<ApprovalExecution> claimCouponCreates(int limit, Instant now) {
         List<Execution> picked = executionRepository.lockPendingCouponCreates(limit);
         picked.forEach(e -> e.start(now));
-        return picked.stream().map(ApprovalExecution::from).toList();
+        return picked.stream().map(this::view).toList();
     }
 
     /**
-     * 결과를 확인할 쿠폰 POS 등록: CHECKING(확인 maxChecks 회 미만, 마지막 확인이 checkedBefore 전) · RUNNING 인 채로 startedBefore 보다 오래됨.
+     * 결과를 확인할 쿠폰 POS 등록: CHECKING(확인 maxChecks 회 미만, 마지막 확인 · 보낸 시각이 checkedBefore 전) · RUNNING 인 채로 startedBefore 보다 오래됨.
      * 오래된 RUNNING 은 여기서 CHECKING 으로 바꾼다 (POS 호출 중 서버가 멈춤 → 보냈는지 모른다)
      */
     @Transactional
@@ -125,58 +127,103 @@ public class ApprovalService {
         List<Execution> picked = executionRepository.lockCouponCreatesToCheck(checkedBefore, startedBefore, maxChecks, limit);
         picked.stream().filter(e -> e.getStatus() == ExecutionStatus.RUNNING)
                 .forEach(e -> e.markChecking("POS 호출 중 서버가 멈춰 등록 여부를 확인하고 있어요"));
-        return picked.stream().map(ApprovalExecution::from).toList();
+        return picked.stream().map(this::view).toList();
     }
 
-    /** 외부 등록 확인 → SUCCEEDED */
+    /** 보내기 직전 대조 결과를 남긴다 (RUNNING 일 때만). @return 남겼는지 */
     @Transactional
-    public void succeedExecution(Long executionId, String externalRef, Instant now) {
-        lock(executionId).succeed(externalRef, now);
+    public boolean recordScopeCheck(Long executionId, Map<String, Object> result) {
+        Execution e = lock(executionId);
+        if (e.getStatus() != ExecutionStatus.RUNNING) return false;
+        e.recordScopeCheck(result);
+        return true;
     }
 
-    /** 등록되지 않은 것이 확실한 실패 → FAILED (같은 키로 재시도할 수 있다) */
+    /** 외부 등록 확인 → SUCCEEDED (RUNNING · CHECKING 일 때만). @return 바꿨는지 */
     @Transactional
-    public void failExecution(Long executionId, String message, Instant now) {
-        lock(executionId).fail(message, now);
+    public boolean succeedExecution(Long executionId, String externalRef, Instant now) {
+        Execution e = lock(executionId);
+        if (!inFlight(e)) return false;
+        e.succeed(externalRef, now);
+        return true;
     }
 
-    /** 결과를 모름 → CHECKING */
+    /** 등록되지 않은 것이 확실한 실패 → FAILED (RUNNING · CHECKING 일 때만). retryable = false 면 다시 보내도 같은 결과. @return 바꿨는지 */
     @Transactional
-    public void markExecutionChecking(Long executionId, String message) {
-        lock(executionId).markChecking(message);
+    public boolean failExecution(Long executionId, String message, Instant now, boolean retryable) {
+        Execution e = lock(executionId);
+        if (!inFlight(e)) return false;
+        e.fail(message, now, retryable);
+        return true;
     }
 
-    /** CHECKING 결과 조회를 한 번 했다 (아직 모름). 조회 횟수를 돌려준다 */
+    /** 결과를 모름 → CHECKING (RUNNING · CHECKING 일 때만). @return 바꿨는지 */
     @Transactional
-    public int recordExecutionCheck(Long executionId, Instant now, String message) {
-        return lock(executionId).recordCheck(now, message);
+    public boolean markExecutionChecking(Long executionId, String message) {
+        Execution e = lock(executionId);
+        if (!inFlight(e)) return false;
+        e.markChecking(message);
+        return true;
+    }
+
+    /** CHECKING 결과 조회를 한 번 했다 (아직 모름 · 조회 중 오류). CHECKING 이 아니면 세지 않는다. @return 바꿨는지 */
+    @Transactional
+    public boolean recordExecutionCheck(Long executionId, Instant now, String message) {
+        Execution e = lock(executionId);
+        if (e.getStatus() != ExecutionStatus.CHECKING) return false;
+        e.recordCheck(now, message);
+        return true;
     }
 
     /** 이 쿠폰의 POS 등록 실행 (없으면 빈 값). 매장 권한은 부르는 쪽이 확인한다 */
     @Transactional(readOnly = true)
     public Optional<ApprovalExecution> couponCreateOf(Long storeId, Long couponId) {
         return executionRepository.findFirstByStoreIdAndCouponIdAndOperationOrderByIdDesc(storeId, couponId, ExecutionOperation.COUPON_CREATE)
-                .map(ApprovalExecution::from);
+                .map(this::view);
     }
 
     /**
      * 실패한 쿠폰 POS 등록을 같은 실행 · 같은 키로 다시 보낼 수 있게 PENDING 으로 되돌린다. 부르는 쪽 트랜잭션 안에서만 (쿠폰 상태와 같이 바꾼다).
-     * 실행이 없으면 404, FAILED 가 아니면 409 (CHECKING 은 확인 중, SUCCEEDED 는 이미 등록)
+     * 상태별 안내 · 코드는 부르는 쪽이 미리 나눈다. 여기는 잠근 뒤 다시 확인한다: 실행이 없으면 404, 다시 보낼 수 있는 FAILED 가 아니면 409
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public ApprovalExecution retryCouponCreate(Long storeId, Long couponId) {
+        Execution e = lockCouponCreate(storeId, couponId);
+        if (e.getStatus() != ExecutionStatus.FAILED || !e.retryable()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "다시 보낼 수 없는 상태예요: " + e.getStatus());
+        }
+        e.retry();
+        return view(e);
+    }
+
+    /**
+     * 사장님 "다시 확인" (UF-20 4): 결과를 모르는(CHECKING) 등록의 조회 횟수를 0 으로 돌려 다음 회차에 다시 조회한다.
+     * 자동 확인을 멈춘 뒤(POS 가 오래 응답하지 않다가 살아남)에도 빠져나올 수 있게 한다. 부르는 쪽 트랜잭션 안에서만. CHECKING 이 아니면 409
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ApprovalExecution recheckCouponCreate(Long storeId, Long couponId) {
+        Execution e = lockCouponCreate(storeId, couponId);
+        if (e.getStatus() != ExecutionStatus.CHECKING) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "결과를 확인 중인 등록이 아니에요: " + e.getStatus());
+        }
+        e.resetChecks("사장님 요청으로 POS 에 다시 확인하고 있어요");
+        return view(e);
+    }
+
+    private Execution lockCouponCreate(Long storeId, Long couponId) {
         Long id = executionRepository.findFirstByStoreIdAndCouponIdAndOperationOrderByIdDesc(storeId, couponId, ExecutionOperation.COUPON_CREATE)
                 .map(Execution::getId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "POS 등록 요청을 찾을 수 없어요"));
-        Execution e = lock(id);
-        switch (e.getStatus()) {
-            case FAILED -> e.retry();
-            case CHECKING, RUNNING -> throw new ResponseStatusException(HttpStatus.CONFLICT, "POS 등록 결과를 확인하는 중이에요. 확인이 끝난 뒤 다시 시도해 주세요");
-            case SUCCEEDED -> throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 POS 에 등록된 쿠폰이에요");
-            case PENDING -> throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 POS 등록을 기다리고 있어요");
-            default -> throw new ResponseStatusException(HttpStatus.CONFLICT, "다시 시도할 수 없는 상태예요: " + e.getStatus());
-        }
-        return ApprovalExecution.from(e);
+        return lock(id);
+    }
+
+    private static boolean inFlight(Execution e) {
+        return e.getStatus() == ExecutionStatus.RUNNING || e.getStatus() == ExecutionStatus.CHECKING;
+    }
+
+    private ApprovalExecution view(Execution e) {
+        Long approvedBy = approvalRepository.findById(e.getApprovalId()).map(Approval::getDecidedByMemberId).orElse(null);
+        return ApprovalExecution.from(e, approvedBy);
     }
 
     private Execution lock(Long executionId) {

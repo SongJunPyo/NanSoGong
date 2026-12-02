@@ -22,7 +22,8 @@ public class CouponPosSyncJob {
     private final CouponPosSyncService couponPosSyncService;
 
     @Scheduled(cron = "30 * * * * *", zone = "Asia/Seoul")   // 판매 차감(0초) · AI 작업 정리(15초)와 겹치지 않게 30초
-    @SchedulerLock(name = "couponPosSync", lockAtMostFor = "PT5M")
+    // 잠금은 한 회차 최대 시간(약 9분: 보내기 · 조회 각 20건 × 13초)보다 길게. 멈춘 실행 기준(STUCK_RUNNING 15분)은 이보다 길다
+    @SchedulerLock(name = "couponPosSync", lockAtMostFor = "PT12M")
     public void run() {
         int handled = couponPosSyncService.runOnce(Instant.now());
         if (handled > 0) {

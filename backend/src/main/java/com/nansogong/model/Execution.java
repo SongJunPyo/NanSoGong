@@ -58,7 +58,11 @@ public class Execution {
     @Column(nullable = false)
     private Map<String, Object> requestBody;
 
-    /** 실행 중 기록 (#227): checkCount = CHECKING 결과 조회 횟수 */
+    /** 보내기 직전 승인 범위 · 현재 조건 대조 결과 (#227, db.md "실행 직전 조건 변경"): { checkedAt, valid, issues } */
+    @JdbcTypeCode(SqlTypes.JSON)
+    private Map<String, Object> scopeCheck;
+
+    /** 실행 중 기록 (#227): checkCount = CHECKING 결과 조회 횟수, retryable = false 면 다시 보내도 같은 결과인 실패 */
     @JdbcTypeCode(SqlTypes.JSON)
     private Map<String, Object> runtimeContext;
 
@@ -111,11 +115,32 @@ public class Execution {
         resolvedAt = now;
     }
 
-    /** 등록되지 않은 것이 확실한 실패: → FAILED (같은 키로 다시 보낼 수 있다) */
-    public void fail(String message, Instant now) {
+    /** 등록되지 않은 것이 확실한 실패: → FAILED. retryable = false 면 다시 보내도 같은 결과다 (기간 만료 · 조건 변경) */
+    public void fail(String message, Instant now, boolean retryable) {
         status = ExecutionStatus.FAILED;
         errorMsg = trim(message);
         resolvedAt = now;
+        Map<String, Object> context = runtimeContext == null ? new HashMap<>() : new HashMap<>(runtimeContext);
+        context.put("retryable", retryable);
+        runtimeContext = context;
+    }
+
+    public boolean retryable() {
+        return runtimeContext == null || !Boolean.FALSE.equals(runtimeContext.get("retryable"));
+    }
+
+    /** 보내기 직전 대조 결과를 남긴다 */
+    public void recordScopeCheck(Map<String, Object> result) {
+        scopeCheck = result;
+    }
+
+    /** 사장님 "다시 확인" (UF-20 4): 조회 횟수를 0 으로 돌려 다음 회차에 다시 조회한다. CHECKING 일 때만 부른다 */
+    public void resetChecks(String message) {
+        Map<String, Object> context = runtimeContext == null ? new HashMap<>() : new HashMap<>(runtimeContext);
+        context.put("checkCount", 0);
+        runtimeContext = context;
+        lastCheckedAt = null;              // 확인 간격은 마지막 확인(없으면 보낸 시각)부터 센다 → 보낸 지 오래라 다음 회차에 바로 조회
+        errorMsg = trim(message);
     }
 
     /** 결과를 모름 (시간 초과 · 연결 끊김 · 5xx): → CHECKING. 확인 전에는 다시 보내지 않는다 */
