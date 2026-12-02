@@ -31,7 +31,7 @@ def test_draft_is_saved_with_context_as_evidence():
     assert (saved.workflow_key, saved.suggestion_type, saved.title) == (
         example["workflowKey"], "MENU", "메뉴 개선 추천: 카페라떼",
     )
-    assert saved.summary == "원가율이 목표를 넘고 1개당 이익이 줄었어요"
+    assert saved.summary == example["summary"]                         # 후보 이유로 코드가 만든 한 줄
     assert saved.payload == example["payload"]                         # menuId 는 작업 입력 값
     assert saved.evidence == example["evidence"]                       # 맥락 값 그대로
     assert saved.status is None                                         # 메뉴 개선은 승인 대기가 없다 (Spring 기본)

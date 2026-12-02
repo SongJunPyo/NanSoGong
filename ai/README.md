@@ -1,7 +1,7 @@
 # ai — AI 서비스 (Python · FastAPI)
 
 Spring 이 부르는 **내부용 AI 서버**입니다. Spring 이 작업(`jobId`)을 넘기면 접수만 하고 바로 답하고, 워커가 LangGraph 그래프를 돌려 진행 · 결과를 Spring 에 보고합니다.
-지금 붙어 있는 작업은 레시피 초안(`RECIPE_DRAFT`) · 신메뉴 추천(`NEW_MENU_SUGGEST`) · 메뉴 개선 추천(`MENU_IMPROVE_SUGGEST`) · 쿠폰 제안(`COUPON_SUGGEST`)입니다. 메뉴 개선 추천은 가짜 Spring · 가짜 LLM 테스트까지 확인했습니다. 쿠폰 제안은 실제 Spring 내부 API 와 가짜 LLM 으로 이어서 돌려 봤습니다 (검토 대기 · 사전 점검 보류 · 검증 보류 저장, 저장한 제안 승인). 레시피 초안은 실제 Spring 내부 API(PR #56)와 가짜 LLM 으로 이어서 돌려 봤습니다 (정상 · 검증 실패 · 401 뒤 재시도). 신메뉴 추천은 실제 Spring 내부 API 와 실제 OpenAI(`gpt-5-nano`)로 정상 2건(조건 없음 · 조건 있음)을 돌려 봤습니다 (그때 입력 칸 이름은 지금의 `focus` 가 아니라 `condition`). 실제 Claude 호출과 실제 LangSmith 추적은 아직 확인하지 않았습니다. Spring 은 레시피 초안 · 신메뉴 추천 · 쿠폰 제안 작업을 시작해 Python 을 부릅니다 (`AgentJobStartService`).
+지금 붙어 있는 작업은 레시피 초안(`RECIPE_DRAFT`) · 신메뉴 추천(`NEW_MENU_SUGGEST`) · 메뉴 개선 추천(`MENU_IMPROVE_SUGGEST`) · 쿠폰 제안(`COUPON_SUGGEST`)입니다. 메뉴 개선 추천은 가짜 Spring · 가짜 LLM 테스트까지 확인했습니다. 쿠폰 제안은 실제 Spring 내부 API 와 가짜 LLM 으로 이어서 돌려 봤습니다 (검토 대기 · 사전 점검 보류 · 검증 보류 저장, 저장한 제안 승인). 레시피 초안은 실제 Spring 내부 API(PR #56)와 가짜 LLM 으로 이어서 돌려 봤습니다 (정상 · 검증 실패 · 401 뒤 재시도). 신메뉴 추천은 실제 Spring 내부 API 와 실제 OpenAI(`gpt-5-nano`)로 정상 2건(조건 없음 · 조건 있음)을 돌려 봤습니다 (그때 입력 칸 이름은 지금의 `focus` 가 아니라 `condition`). 실제 Claude 호출과 실제 LangSmith 추적은 아직 확인하지 않았습니다. Spring 은 레시피 초안 · 신메뉴 추천 · 메뉴 개선 추천(사장님 요청 · 매일 05:00 자동) · 쿠폰 제안 작업을 시작해 Python 을 부릅니다 (`AgentJobStartService`).
 수요예측 API(`POST /forecast`)도 있습니다. 작업이 아니라 바로 계산해서 돌려주고, 지금은 임시 예측기(`placeholder-ma`)입니다.
 
 ## 실행 명령

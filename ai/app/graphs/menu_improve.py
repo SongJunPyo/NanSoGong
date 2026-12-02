@@ -12,7 +12,8 @@
 - evidence 는 맥락 값을 그대로 옮긴다. summary 는 후보 이유로 코드가 만든다 (LLM 이 쓰지 않은 사실만).
 - 같은 jobId(thread)로 다시 실행해도, 이미 끝난 작업이면 아무것도 하지 않는다 (중복 저장 방지).
 - 숫자는 Spring 이 계산한 값을 옮겨 적기만 한다. 단가 상승률 같은 새 숫자를 코드도 LLM 도 만들지 않는다.
-- 판매가 금액은 LLM 에 보내지 않는다 (글에 판매가를 쓰지 않게. 화면이 참고 판매가를 따로 보여 준다).
+- 판매가 칸은 LLM 에 보내지 않는다 (글에 판매가를 쓰지 않게. 화면이 참고 판매가를 따로 보여 준다).
+  원가 + 이익으로 셈할 수는 있지만, 프롬프트가 새로 계산하지 말라고 막는다.
   지금 / 비교 시점 판매가가 다르면 "바뀜" 이라는 사실만 알린다.
 - 판매량 · 매출은 맥락에 없고 보내지도 않는다 (판매 부진은 쿠폰 추천이 다룬다).
 - 모르는 값은 0 이 아니라 "모름" · "비교 자료 없음" 으로 적는다 (LLM 이 짐작하지 않게).
@@ -47,6 +48,7 @@ EVIDENCE_KEYS = ("baseDate", "comparedDate", "target", "lines")   # 맥락에서
 NO_COMPARISON = "비교 자료 없음"
 UNIT_LABELS = {"G": "g", "ML": "ml", "EA": "개"}
 COST_GROUP_LABELS = {"DRINK": "음료 (우유 없음)", "MILK_DRINK": "우유 든 음료", "DESSERT": "디저트 · 푸드"}
+# 10% = Spring MenuImproveTargetService.PROFIT_DROP_PERCENT. 그 값이 바뀌면 같이 고친다
 REASON_LABELS = {
     "COST_RATE_OVER_TARGET": "지금 원가율이 목표 원가율보다 높음",
     "PROFIT_DROPPED": "1개당 이익이 비교 시점보다 10% 이상 줄어듦",
@@ -112,7 +114,7 @@ def _profit_change(context: MenuImproveContext) -> str:
 
 
 def build_prompt(context: MenuImproveContext, rejected_name: str | None = None) -> str:
-    """LLM 에 보낼 글. 판매가 금액은 넣지 않는다."""
+    """LLM 에 보낼 글. 판매가 칸은 넣지 않는다."""
     target = context.target
     price_changed = target.previous_price is not None and target.previous_price != target.price
     target_rate = _rate(target.target_cost_rate)
@@ -190,7 +192,10 @@ class ImproveState(TypedDict, total=False):
 
 
 def taken_name(name: str | None, context: dict[str, Any]) -> bool:
-    """새 이름이 지금 이름이나 기존 메뉴 이름과 같은지 (띄어쓰기 · 영문 대소문자 무시, Spring 과 같은 기준)."""
+    """새 이름이 지금 이름이나 기존 메뉴 이름과 같은지 (띄어쓰기 · 영문 대소문자 무시, Spring 과 거의 같은 기준).
+
+    전각 공백 같은 특수 공백 · 일부 외국어 대소문자(ß 등)는 Spring(RecipeDraftService.sameNameKey)과 다르게 볼 수 있다.
+    """
     if name is None:
         return False
     key = _plain(name)
@@ -210,6 +215,7 @@ def improve_summary(reasons: list[str]) -> str | None:
     if cost_over:
         return "원가율이 목표를 넘었어요"
     if profit_dropped:
+        # 28일 = Spring MenuImproveTargetService.COMPARE_DAYS. 그 값이 바뀌면 같이 고친다
         return "1개당 이익이 28일 전보다 줄었어요"
     return None
 

@@ -17,7 +17,10 @@ from app.models.recipe import DraftName, Unit
 # Spring 이 계산해서 주는 금액 · 비율 · 수량. 받은 모양(정수 · 소수) 그대로 다시 보낸다
 Amount = int | float
 
-DIRECTION_MAX_LENGTH = 1000                     # Spring MenuImproveCheckService 와 같은 한도 (넘으면 400)
+# Spring MenuImproveCheckService 와 같은 한도 (넘으면 400). 단 Python 은 글자 수, Spring 은 UTF-16 단위로 세어
+# 이모지가 많으면 여기는 통과하고 Spring 이 400 을 줄 수 있다 (프롬프트가 600자 이내를 요청해 실제로는 드물다).
+# 새 이름(DraftName, 100자)도 같다
+DIRECTION_MAX_LENGTH = 1000
 
 
 # ---------- Spring → Python: 작업 입력 (POST /jobs 의 input) ----------
