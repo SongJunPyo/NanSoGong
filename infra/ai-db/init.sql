@@ -1,5 +1,6 @@
 -- 🧠 AI 작업 저장소(ai 스키마)와 Python 전용 계정 (#34 ④, docs/rules/db.md "AI 작업 저장소")
---   infra/ai-db/init.sh 가 관리자(슈퍼유저) 계정으로 실행한다. 직접 실행하지 않는다
+--   관리자 계정(슈퍼유저 또는 CREATEROLE 이 있는 계정: RDS 마스터 · dev DB_USER)으로 실행한다. 직접 실행하지 않는다
+--   실행하는 곳: 내 PC infra/ai-db/init.sh local · compose ai-db-init, dev compose ai-db-init, prod infra/ai-db/init.sh aws
 --   psql 변수: ai_user (계정 이름, init.sh 가 -v 로 넘긴다) · ai_password (환경변수 AI_DB_PASSWORD 를 \getenv 로 읽는다)
 --
 --   만드는 것
@@ -22,16 +23,41 @@
   SELECT 1 / 0 AS "AI_DB_PASSWORD 없음";
 \endif
 
+-- 로그 설정 두 개는 슈퍼유저(또는 SET 권한을 받은 계정)만 바꿀 수 있다
+--   RDS 마스터 · dev DB_USER 처럼 슈퍼유저가 아닌 관리자는 권한이 없으면 건너뛴다 (SET 에서 실패하지 않게)
+--   🚨 건너뛰면 서버 설정 log_statement 가 ddl · mod · all 일 때 아래 ALTER ROLE ... PASSWORD 가 서버 로그에 남을 수 있다
+--      → DB 관리자가 log_statement = none 인지 확인한다 (RDS 기본 파라미터 그룹은 none)
+SELECT has_parameter_privilege('log_statement', 'SET')
+   AND has_parameter_privilege('log_min_error_statement', 'SET') AS can_hide_log \gset
+
 BEGIN;
 
--- 이 트랜잭션 안에서는 문장을 서버 로그에 쓰지 않는다 (ALTER ROLE ... PASSWORD 가 평문으로 남지 않게)
-SET LOCAL log_statement = 'none';
-SET LOCAL log_min_error_statement = 'panic';
+\if :can_hide_log
+  -- 이 트랜잭션 안에서는 문장을 서버 로그에 쓰지 않는다 (ALTER ROLE ... PASSWORD 가 평문으로 남지 않게)
+  SET LOCAL log_statement = 'none';
+  SET LOCAL log_min_error_statement = 'panic';
+\else
+  \echo 'ℹ️ 로그 설정을 바꿀 권한이 없어 건너뜁니다 (서버 log_statement 가 none 인지 DB 관리자 확인)'
+\endif
 
 SELECT format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE', :'ai_user')
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'ai_user') \gexec
 
-SELECT format('ALTER ROLE %I WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD %L', :'ai_user', :'ai_password') \gexec
+-- SUPERUSER · CREATEDB · CREATEROLE 속성은 슈퍼유저만 바꿀 수 있다 (PostgreSQL 16 이상은 NOSUPERUSER 를 적기만 해도 거절)
+--   슈퍼유저가 아닌 관리자는 로그인 · 비밀번호만 맞춘다. 그런 관리자는 슈퍼유저 계정을 만들 수 없고, 위 CREATE ROLE 이 세 속성을 끈 채로 만든다
+--   🚨 슈퍼유저가 아닌 관리자는 자기가 만든 계정(ADMIN 권한)만 바꿀 수 있다. 다른 관리자가 먼저 만든 계정이면 여기서 멈춘다
+SELECT CASE WHEN (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
+            THEN format('ALTER ROLE %I WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD %L', :'ai_user', :'ai_password')
+            ELSE format('ALTER ROLE %I WITH LOGIN PASSWORD %L', :'ai_user', :'ai_password')
+       END \gexec
+
+-- 슈퍼유저가 아닌 관리자(RDS 마스터 계정 등)는 계정을 만들 수 있어도 그 계정을 스키마 소유자로 지정하려면 SET 권한이 있어야 한다
+--   PostgreSQL 16 이상: 계정을 만든 관리자는 ADMIN 권한을 받으므로 자기 자신에게 멤버십을 줄 수 있다. 슈퍼유저는 건너뛴다
+--   INHERIT FALSE: 관리자가 ai 계정의 권한을 물려받지 않는다. dev 의 DB_USER · prod 의 RDS 마스터는 Spring 도 쓰는 계정이라,
+--   물려받으면 Spring 이 ai 스키마 표를 바로 읽고 바꿀 수 있게 된다 (docs/rules/db.md: ai 스키마는 Python 계정만 쓴다)
+--   SET TRUE: 스키마 소유자 지정에만 쓴다. 다시 실행하면 "이미 멤버" 안내만 나오고 결과는 같다
+SELECT format('GRANT %I TO CURRENT_USER WITH INHERIT FALSE, SET TRUE', :'ai_user')
+WHERE NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) \gexec
 
 SELECT format('CREATE SCHEMA IF NOT EXISTS ai AUTHORIZATION %I', :'ai_user') \gexec
 SELECT format('ALTER SCHEMA ai OWNER TO %I', :'ai_user') \gexec

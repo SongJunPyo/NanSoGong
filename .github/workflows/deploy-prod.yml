@@ -1,0 +1,83 @@
+# 🚀 prod 서버 · AI 배포 (CodeDeploy) — main 에 머지될 때마다 한 번
+#
+#   backend.yml · ai.yml 은 main 에서 테스트 · 이미지 빌드만 한다. prod 배포는 이 워크플로 하나가 맡는다
+#   → backend · ai 를 함께 바꾼 머지도 승인 1번 · 배포 1번 (화면은 frontend.yml 이 따로 S3 에 올린다)
+#
+#   1) images : main 최신 커밋의 backend · ai 폴더 지문(tree 해시)으로 이미지 태그를 정하고
+#               두 이미지가 ECR 에 생길 때까지 기다린다 (최대 30분)
+#               각 워크플로는 테스트를 통과해야 빌드한다 → 이미지가 있으면 그 코드는 테스트를 통과한 것
+#   2) deploy : 승인 → 그 이미지 쌍으로 CodeDeploy (한 대씩 교체, 실패하면 자동 롤백)
+#               승인을 기다리는 동안 main 에 새 backend · ai 코드가 들어왔으면 건너뛴다 (그 커밋의 실행이 배포한다)
+#
+#   🔁 롤백 = 문제 커밋을 git revert 해서 main 에 머지 (README 핫픽스 흐름). 예전 실행을 Re-run 해도 main 최신이 배포된다
+#      급하면 CodeDeploy 콘솔에서 예전 성공 배포의 개정을 다시 배포하고, 바로 revert 한다 (infra/README.md)
+#
+# 필요한 값 (자세한 건 infra/README.md)
+#   Variables (저장소 공통)  AWS_BUILD_ROLE_ARN   ← ECR 이미지 조회(DescribeImages)에만 쓴다
+#   Environments > prod     AWS_DEPLOY_ROLE_ARN, CODEDEPLOY_APP, CODEDEPLOY_GROUP, ARTIFACT_BUCKET (Required reviewers)
+#   값을 넣기 전에는 "건너뜀" 으로 끝난다
+name: deploy-prod
+
+on:
+  push:
+    branches: [main]
+    paths:                                     # 서버 · AI 이미지나 서버에서 도는 배포 스크립트가 바뀐 push 에서만
+      - 'backend/**'
+      - 'ai/**'
+      - 'infra/codedeploy/**'
+      - 'infra/ai-db/**'
+      - 'infra/demo-data/**'
+      - '.github/workflows/deploy-prod.yml'
+  workflow_dispatch:      # Actions 탭에서 손으로 (main 최신을 다시 배포: 비밀값을 바꾼 뒤 · 이미지를 다시 만든 뒤)
+
+permissions:
+  id-token: write         # OIDC: AWS 키 없이 역할로 들어간다
+  contents: read
+
+# 한 번에 하나만 돈다. 기다리는 실행이 있는데 새 실행이 오면 기다리던 것은 취소된다 (새 실행도 main 최신을 배포하므로 잃는 것이 없다)
+concurrency: { group: deploy-prod, cancel-in-progress: false }
+
+env:
+  AWS_REGION: ap-northeast-2
+
+jobs:
+  images:
+    if: github.ref_name == 'main' && vars.AWS_BUILD_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      api_tag: ${{ steps.wait.outputs.api_tag }}
+      ai_tag: ${{ steps.wait.outputs.ai_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main }                                  # 이 실행을 만든 커밋이 아니라 main 최신
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_BUILD_ROLE_ARN }}     # ECR 조회만 쓴다
+          aws-region: ${{ env.AWS_REGION }}
+      - id: wait
+        run: bash infra/codedeploy/deploy-prod.sh wait-images
+
+  deploy:
+    needs: images
+    runs-on: ubuntu-latest
+    environment: prod                                        # 여기서 승인을 기다린다
+    steps:
+      - if: vars.CODEDEPLOY_APP == ''
+        run: echo "prod 환경 변수 CODEDEPLOY_APP 이 아직 없어서 배포를 건너뜁니다"
+      - if: vars.CODEDEPLOY_APP != ''
+        uses: actions/checkout@v4
+        with: { ref: main }                                  # 승인 뒤의 main 최신 (배포 스크립트 · appspec 도 최신)
+      - if: vars.CODEDEPLOY_APP != ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}    # prod 전용 역할
+          aws-region: ${{ env.AWS_REGION }}
+      - if: vars.CODEDEPLOY_APP != ''
+        env:
+          API_TAG: ${{ needs.images.outputs.api_tag }}
+          AI_TAG: ${{ needs.images.outputs.ai_tag }}
+          CODEDEPLOY_APP: ${{ vars.CODEDEPLOY_APP }}
+          CODEDEPLOY_GROUP: ${{ vars.CODEDEPLOY_GROUP }}
+          ARTIFACT_BUCKET: ${{ vars.ARTIFACT_BUCKET }}
+        run: bash infra/codedeploy/deploy-prod.sh deploy

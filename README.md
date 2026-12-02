@@ -32,7 +32,7 @@
 > 💡 **개발 환경은 이미지가 아니라 이 저장소로 공유합니다.**
 > PostgreSQL · Redis 버전은 `docker-compose.yml`, Java 버전은 `backend/build.gradle`(toolchain), Gradle 버전은 `backend/gradlew`,
 > Node 버전은 `.nvmrc`, npm 패키지 버전은 `frontend/package-lock.json` 이 고정합니다.
-> AWS ECR 에는 **배포용 이미지**(서버 · dev 화면 · dev AI 서비스, arm64)만 Actions 가 올립니다.
+> AWS ECR 에는 **배포용 이미지**(서버 · dev 화면 · AI 서비스, arm64)만 Actions 가 올립니다.
 
 ## 규칙 · 설계 · 진행 상황
 
@@ -289,8 +289,10 @@ git switch -c <내 이름> && git push -u origin <내 이름>
 
 | 워크플로 | PR | `dev` 머지 | `main` 머지 |
 |---|---|---|---|
-| `backend.yml` | 테스트 | 테스트 → arm64 이미지 빌드 → ECR → dev EC2 갱신 (SSM) | 테스트 → (같은 이미지 재사용) → 승인 → CodeDeploy 로 prod ASG 한 대씩 교체 |
+| `backend.yml` | 테스트 | 테스트 → arm64 이미지 빌드 → ECR → dev EC2 갱신 (SSM) | 테스트 → 이미지 빌드 (dev 에서 만든 것이 있으면 건너뜀) |
 | `frontend.yml` | lint + build | nginx 화면 이미지 빌드 → ECR → dev EC2 갱신 (SSM) | build → 승인 → prod S3 · CloudFront |
+| `ai.yml` | pytest | pytest → arm64 이미지 빌드 → ECR → dev EC2 갱신 (AI API · 워커) | pytest → 이미지 빌드 (dev 에서 만든 것이 있으면 건너뜀) |
+| `deploy-prod.yml` | — | — | main 최신의 서버 · AI 이미지가 ECR 에 생길 때까지 대기 → 승인 → CodeDeploy 로 prod ASG 한 대씩 교체 (서버 · AI 짝으로, 머지당 1번) |
 
 AWS 키는 저장하지 않습니다. Actions 가 OIDC 로 역할을 잠깐 빌려 씁니다 (역할은 CloudFormation 스택이 만든다: [`infra/README.md`](infra/README.md)).
 
@@ -311,7 +313,7 @@ AWS 키는 저장하지 않습니다. Actions 가 OIDC 로 역할을 잠깐 빌�
 
 `prod` 환경에는 **Required reviewers** 와 **Deployment branches: `main` 만** 을 설정한다.
 
-롤백: Actions 에서 예전 성공 실행(`main`)을 열어 **Re-run all jobs** (이미지가 ECR 에 있으므로 빌드 없이 그 버전으로 다시 배포한다). CodeDeploy 는 배포가 실패하면 직전 버전으로 자동 롤백한다
+롤백: 문제 커밋을 `git revert` 해서 `main` 에 머지한다 (아래 [브랜치 전략](#브랜치-전략)의 핫픽스 흐름). 되돌린 코드는 예전과 지문이 같아서 빌드 없이 예전 이미지로 배포된다. `deploy-prod` 는 항상 `main` 최신을 배포하므로 예전 실행을 Re-run 해도 롤백되지 않는다. 급하면 CodeDeploy 콘솔에서 예전 성공 배포의 개정을 다시 배포하고 바로 revert 한다 ([`infra/README.md`](infra/README.md#주의)). CodeDeploy 는 배포가 실패하면 직전 버전으로 자동 롤백한다
 
 AWS 쪽 준비 · 생성 · 삭제(CloudFormation, IAM 역할, Secrets Manager, 데모 데이터)는 [`infra/README.md`](infra/README.md) 를 본다.
 

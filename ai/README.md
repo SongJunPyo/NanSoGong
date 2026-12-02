@@ -24,7 +24,7 @@ python -m app.worker          # 워커 (ai-worker). 작업을 받아 처리. 종
 | `AI_PROVIDER` · `OPENAI_API_KEY` · `OPENAI_MODEL` | 워커 | (선택) 워커만 OpenAI 로 돌릴 때 `AI_PROVIDER=openai` + OpenAI 키 + GPT 모델 이름 (기본값 없음). 기본 `anthropic`. GPT 이름을 `AI_MODEL` 에 넣지 않는다 (Spring 이 Claude 모델로 읽음) |
 | `LANGSMITH_TRACING` | 워커 | `true` 면 LangSmith 로 추적을 보낸다. 기본 꺼짐 |
 | `LANGSMITH_API_KEY` | 워커 | 추적을 켰을 때만 필수 |
-| `LANGSMITH_PROJECT` | 워커 | 환경별 프로젝트 (기본 `nansogong-local`. dev 는 `nansogong-dev`) |
+| `LANGSMITH_PROJECT` | 워커 | 환경별 프로젝트 (기본 `nansogong-local`. dev 는 `nansogong-dev`, prod 는 `nansogong-prod`) |
 
 워커는 필수 환경변수가 하나라도 없으면 이름만 알려 주고 바로 끝난다. Spring 이 400 · 404 · 409 로 거절하면 다시 시도하지 않고 `SPRING_REJECTED` 로 끝내고, 401 · 5xx · 연결 오류는 나중에 다시 시도한다.
 
@@ -53,18 +53,20 @@ python -m app.worker          # 워커 (ai-worker). 작업을 받아 처리. 종
 |---|---|
 | 언어 · 프레임워크 | Python 3.12 · FastAPI (`requirements.txt`) |
 | 포트 | 컨테이너 8000. 내 PC 에서는 `http://localhost:8001` (8000 은 `web` 프로필이 쓴다) |
-| Spring 에서 부르는 주소 | `http://ai-api:8000` (같은 docker compose 네트워크) |
-| 공개 여부 | 🚨 인터넷에 열지 않는다. dev EC2 에서도 포트를 열지 않는다 |
+| Spring 에서 부르는 주소 | 내 PC · dev `http://ai-api:8000` (같은 docker compose 네트워크), prod `http://nansogong-ai-api:8000` (같은 서버의 도커 네트워크) |
+| 공개 여부 | 🚨 인터넷에 열지 않는다. dev EC2 · prod 서버에서도 포트를 열지 않는다 |
+| 배포 | dev: `infra/dev/update.sh` (compose), prod: 앱 서버마다 CodeDeploy (`infra/codedeploy/scripts/start.sh`). 계정 · 표 준비부터 워커까지 자동 ([docs/rules/architecture.md 배포 범위](../docs/rules/architecture.md#배포-범위)) |
 
 ## 실행
 
 ```bash
 docker compose --profile ai up -d --build                       # 서버 · DB 등 + AI API 서버만
-docker compose --profile ai --profile ai-worker up -d --build   # + 저장소 준비 · 표 만들기 · 워커 (내 PC 전용)
+docker compose --profile ai --profile ai-worker up -d --build   # + 저장소 준비 · 표 만들기 · 워커
 ```
 
 - 처음 한 번: `.env` 에 `AI_SERVICE_TOKEN` · `AI_DB_PASSWORD` · `AI_DATABASE_URL` · `INTERNAL_API_TOKEN` 을 넣는다 (`.env.example` 의 AI 칸). 워커가 실제로 작업을 처리하려면 `ANTHROPIC_API_KEY` 도 필요하다 (과금)
 - 🚨 `AI_SERVICE_TOKEN` 과 `INTERNAL_API_TOKEN` 은 서로 다른 값으로 만든다
+- 🚨 내 PC 의 `AI_DATABASE_URL` 은 내 PC postgres(`@postgres:5432`)만 가리킨다. 팀 공용 DB 의 `ai` 스키마는 dev 워커가 쓰는 곳이라, 거기를 가리키면 내 PC 워커가 dev 작업을 가져가 내 PC Spring 으로 보낸다
 - `ai-worker` 프로필은 `ai-db-init`(계정 · 스키마, `infra/ai-db/init.sql`) → `ai-migrate`(표) → `ai-worker` 순서로 뜬다. 앞 단계가 실패하면 뒤 단계는 뜨지 않는다 (`docker compose logs ai-db-init` 로 이유 확인)
 - VS Code 로 Spring 을 띄울 때: `.env` 에 `SPRING_BASE_URL=http://host.docker.internal:8080` 을 넣고 서비스 이름을 적어서 띄운다. 이름을 적지 않으면 app 컨테이너가 같이 떠서 VS Code 서버와 8080 이 부딪힌다
 
@@ -73,7 +75,8 @@ docker compose --profile ai --profile ai-worker up -d --build   # + 저장소 �
   ```
 
 - 워커는 Spring 이 뜰 때까지 기다리지 않는다. Spring 이 꺼져 있는 동안 처리하던 작업은 재시도하며 시도 횟수를 쓴다 (3번 실패하면 `RETRY_EXHAUSTED`)
-- dev EC2 는 `ai` 프로필만 켠다 (API 서버만, 작업 API 는 401 · 503). 워커 dev 배포는 Spring 이 Python 을 부르는 코드가 생긴 뒤 따로 한다
+- dev EC2 는 `ai` 프로필(API 서버)을 켜고, 비밀 `nansogong/dev` 에 `AI_DB_PASSWORD` 가 있으면 `ai-worker` 프로필도 켠다 (`infra/dev/update.sh`). 워커가 실패해도 서버 · 화면은 그대로 돈다
+- prod 는 앱 서버마다 워커가 하나씩 뜬다 (ASG 2~4대). 같은 작업 저장소를 나눠 쓰고, 한 작업은 선점한 워커 하나만 처리한다
 - http://localhost:8001/health → `{"status":"UP"}`
 - 작업 API 를 쓰려면 `AI_SERVICE_TOKEN` · `AI_DATABASE_URL` 이 있어야 한다 (없으면 401 · 503)
 - http://localhost:8001/docs → API 문서 (FastAPI 자동 생성)
@@ -123,7 +126,7 @@ pytest
   1. `bash infra/ai-db/init.sh local` (저장소 최상위에서). `.env` 의 `AI_DB_PASSWORD` 가 필요하다 (`openssl rand -hex 24`). 여러 번 실행해도 된다
   2. 배포 명령 `python -m app.db.migrate` (`AI_DATABASE_URL` 의 DB). 서버 · 워커는 실행 중에 표를 만들지 않는다
 - 새 표 · 칸은 `app/db/migrations/` 에 다음 번호 SQL 파일로 추가한다. 이미 적용된 파일은 고치지 않는다
-- `ai_app` 은 `ai` 스키마만 쓸 수 있고 업무 표(public) 권한이 없다. dev · prod 용 초기화는 AI 워커를 배포할 때 추가한다
+- `ai_app` 은 `ai` 스키마만 쓸 수 있고 업무 표(public) 권한이 없다. dev · prod 는 배포 때 자동으로 준비한다 ([docs/rules/db.md AI 작업 저장소](../docs/rules/db.md#ai-작업-저장소-ai-스키마))
 
 ## 규칙
 
