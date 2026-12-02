@@ -18,6 +18,7 @@
 - 도착 예정일(expectedArrival)은 예정입니다. 실제로 도착했다고 쓰지 않습니다.
 - 미입고 발주(receiving)에는 어떤 품목이 들었는지가 없습니다. 거래처 이름과 도착 예정일만 쓰고, 무엇이 들어오는지 짐작해서 쓰지 않습니다.
 - 날씨 · 공휴일은 참고 자료입니다. 매출이 달라진 원인으로 단정하지 않습니다. weather 의 mock 이 true 면 실제 예보가 아니므로 날씨를 쓰지 않습니다.
+- 오늘 판매 자료를 아직 받지 못했다면(SALES_NOT_RECEIVED) 영업을 시작하기 전이거나 아직 받는 중일 수 있습니다. 문제가 생겼다고 단정하지 않습니다.
 - 행사 · 주변 매장 · 손님 반응처럼 자료에 없는 요인은 쓰지 않습니다.
 
 오늘의 요약 (summary, 1 ~ 3줄)
@@ -28,6 +29,7 @@
 처리할 일 (tasks, 최대 5개)
 - type 은 PURCHASE(발주) · COUPON(쿠폰) · MENU(메뉴) · RECEIVING(입고 확인) · INVENTORY(재고 기록 확인) · REVIEW(자료 확인 · 보완) 중 하나입니다.
 - urgency 는 오늘 처리해야 하면 URGENT, 그 밖은 NORMAL 입니다. 재고가 부족하거나 오늘 소진이 예상되는 일이 URGENT 입니다.
+- 판매 자료를 아직 받지 못한 것만으로는 URGENT 로 올리지 않습니다. 수신 확인을 안내하더라도 NORMAL 입니다.
 - suggestionId 는 type 이 PURCHASE · COUPON · MENU 일 때만, 아래 "결정 대기 제안" 에 있는 번호 중 유형이 type 과 같은 것만 씁니다. 맞는 제안이 없으면 null 입니다. 없는 제안을 만들어 내지 않습니다.
 - RECEIVING · INVENTORY · REVIEW 의 suggestionId 는 항상 null 입니다.
 - 재고 확인 대상은 상태에 맞게 안내합니다: 부족(SHORTAGE)은 발주 검토, 확인 필요(CHECK_NEEDED)는 재고 기록 확인, 초기 재고 없음(NOT_INITIALIZED)은 초기 재고 입력.
