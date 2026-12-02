@@ -1,10 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cashflowConnectionNotice, cashflowDayKnown, cashflowDayLabel, cashflowDefaultRange, cashflowMonthCells, cashflowRangeError, shiftCashflowMonth } from './cashflow.js'
+import { cashflowConnectionNotice, cashflowDayKnown, cashflowDayLabel, cashflowDefaultRange, cashflowMonthCells, cashflowMonthRange, cashflowMonthSelection, cashflowRangeError, shiftCashflowMonth } from './cashflow.js'
 import { formatCashflowAmount, formatCashflowCompact, formatCashflowSyncedAt, formatCashflowTime } from './format.js'
 
 test('한국 시간의 월 시작일과 오늘을 초기 기간으로 사용한다', () => {
   assert.deepEqual(cashflowDefaultRange(new Date('2026-11-30T15:01:00Z')), { from: '2026-12-01', to: '2026-12-01' })
+})
+
+test('조회 범위 밖 월 이동은 월 전체를 조회하고 현재 달은 오늘까지만 조회한다', () => {
+  assert.deepEqual(cashflowMonthRange('2026-11', '2026-12-02'), { from: '2026-11-01', to: '2026-11-30' })
+  assert.deepEqual(cashflowMonthRange('2026-12', '2026-12-02'), { from: '2026-12-01', to: '2026-12-02' })
+  assert.deepEqual(cashflowMonthRange('2024-02', '2026-12-02'), { from: '2024-02-01', to: '2024-02-29' })
+  assert.deepEqual(cashflowMonthRange(shiftCashflowMonth('2026-01', -1), '2026-12-02'), { from: '2025-12-01', to: '2025-12-31' })
 })
 
 test('기간 양 끝을 포함해 최대 366일과 윤년·실제 날짜를 검증한다', () => {
@@ -14,6 +21,14 @@ test('기간 양 끝을 포함해 최대 366일과 윤년·실제 날짜를 검�
   assert.match(cashflowRangeError({ from: '2026-11-30', to: '2026-11-29' }), /빠를/)
   assert.match(cashflowRangeError({ from: '2026-02-29', to: '2026-03-01' }), /올바른/)
   assert.match(cashflowRangeError({ from: '', to: '' }), /모두/)
+})
+
+test('부분 월로 이동해도 선택 날짜가 조회 범위를 벗어나지 않는다', () => {
+  const range = { from: '2026-10-15', to: '2026-12-02' }
+  assert.equal(cashflowMonthSelection('2026-10', range), range.from)
+  assert.equal(cashflowMonthSelection('2026-11', range), '2026-11-01')
+  assert.equal(cashflowMonthSelection('2026-12', range), range.to)
+  assert.equal(cashflowMonthSelection('2026-11', { from: '2026-11-15', to: '2026-11-20' }), '2026-11-20')
 })
 
 test('미수신과 실제 0원·음수 순입출금·소액을 구분한다', () => {

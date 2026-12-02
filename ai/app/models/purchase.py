@@ -30,7 +30,11 @@ AlternativeReason = Literal[
 ]
 
 
-# ---------- Spring → Python: 맥락 ----------
+# ---------- Spring → Python: 작업 입력 · 맥락 ----------
+
+
+class PurchaseJobInput(CamelModel):
+    """발주 제안(PURCHASE_SUGGEST) 작업 입력. 칸이 없다 ({}). 거래처 · 품목은 Spring 이 작업 행에 두고 맥락으로 준다 (계약 README)."""
 
 
 class PurchaseSupplier(CamelModel):
@@ -97,6 +101,23 @@ class ProductLookupRequest(CamelModel):
 class ProductSearchRequest(CamelModel):
     type: Literal[CommandType.SEARCH_PRODUCTS] = CommandType.SEARCH_PRODUCTS
     payload: SearchProductsPayload
+
+
+class CandidateView(CamelModel):
+    """대안 후보를 고르는 쪽(LLM)에 보여 주는 상품.
+
+    가격 · 배송비는 일부러 넣지 않는다 (싼 것 고르기는 코드가 한다).
+    판매자도 넣지 않는다: 개인 판매자는 실명일 수 있어 프롬프트 · 추적에 남기지 않는다 (AGENTS.md 4-1).
+    """
+
+    product_id: str
+    name: str
+
+
+class CandidatePick(CamelModel):
+    """LLM 이 고른 대안 후보 (구조화 출력). 잘 맞는 순서의 상품 번호다. 맞는 상품이 없으면 빈 목록."""
+
+    product_ids: list[str]
 
 
 # ---------- Python → Spring: 계획 (= 검증 요청 = 제안 payload 의 바탕) ----------

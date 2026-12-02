@@ -76,3 +76,31 @@ export function salesProfitQueryOptions(api, scope, range) {
     retry: false,
   }
 }
+
+/**
+ * 매출 AI 분석 결과 (#215). 같은 기간 · 비교 기간의 최근 완료 결과 · 진행 중 작업 · stale.
+ * 회원 · 세션 · 매장 · 기간 · 비교 기간별로 나눠 다른 매장 · 다른 기간 결과를 섞지 않는다
+ */
+export function salesAnalysisQueryOptions(api, scope, period) {
+  const { memberId, sessionEpoch, storeId } = scope
+  const { from, to, compareFrom = null, compareTo = null } = period
+  return {
+    queryKey: ['sales', 'analysis', memberId, sessionEpoch, storeId, from, to, compareFrom, compareTo],
+    queryFn: ({ signal }) => api.getSalesAnalysis(storeId, period, { signal }),
+    enabled: Boolean(memberId && storeId),
+    retry: false,
+  }
+}
+
+/** 매출 AI 분석 작업 하나의 진행 (GET …/agent/jobs/{jobId}). 끝나거나 조회에 실패하면 더 묻지 않는다 */
+export function salesAnalysisJobQueryOptions(api, scope, jobId, finished) {
+  const { memberId, sessionEpoch, storeId } = scope
+  return {
+    queryKey: ['sales', 'analysis-job', memberId, sessionEpoch, storeId, jobId],
+    queryFn: ({ signal }) => api.getSalesAnalysisJob(storeId, jobId, { signal }),
+    enabled: Boolean(memberId && storeId && jobId),
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: (query) => (query.state.status === 'error' || finished.includes(query.state.data?.status) ? false : 2000),
+  }
+}

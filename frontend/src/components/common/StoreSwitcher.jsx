@@ -31,7 +31,7 @@ export default function StoreSwitcher() {
         aria-label={`매장 바꾸기, 지금 ${name}`}
         className="-my-3 -ml-1 flex max-w-full items-center gap-0.5 rounded-md px-1 py-3 text-label font-bold text-woori-blue hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-woori-blue"
       >
-        <span className="truncate">{name}</span>
+        <span className="whitespace-normal break-words text-left">{name}</span>
         <ChevronDown size={16} aria-hidden="true" className="shrink-0" />
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>

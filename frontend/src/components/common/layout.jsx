@@ -1,10 +1,9 @@
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { BadgePercent, BarChart3, ChevronLeft, Coffee, Home, Package, Settings, Wallet } from 'lucide-react'
-import { usePendingPromotions } from '@/features/coupon/queries'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Ticket, ChevronLeft, Coffee, Home, Package, Settings, Wallet } from 'lucide-react'
 import { HeaderNotifications } from '@/components/home/HomeNotifications'
 import HeaderContext from '@/components/common/HeaderContext'
 import StoreSwitcher from '@/components/common/StoreSwitcher'
-import { activeTabForPath, tabMatchesPath } from '@/utils/navigation'
+import { activeTabForPath } from '@/utils/navigation'
 
 /** 헤더 오른쪽 아이콘 — 마우스를 올리면 살짝 커지고 아래에 이름이 뜬다 */
 function HeaderIcon({ to, label, icon: Icon, count = 0, countLabel }) {
@@ -35,7 +34,6 @@ function HeaderIcon({ to, label, icon: Icon, count = 0, countLabel }) {
 /** 상단 헤더 — Figma 'HF/Header' (뒤로가기 · 제목 · 설정 버튼). 바탕은 연한 파랑(woori-tint) */
 export function Header({ title, subtitle, eyebrow, back = true, backTo, settings = false, actions }) {
   const navigate = useNavigate()
-  const pendingPromotions = usePendingPromotions().length
   const storeHeader = Boolean(subtitle && eyebrow)
   const backButton = back && (
     <button type="button" aria-label="뒤로" onClick={() => (backTo ? navigate(backTo, { replace: true }) : navigate(-1))} className="-ml-1 p-1 text-ink">
@@ -51,7 +49,7 @@ export function Header({ title, subtitle, eyebrow, back = true, backTo, settings
   return (
     <header
       className={`sticky top-0 z-30 min-w-0 items-center gap-1 bg-woori-tint px-4 sm:gap-2 sm:px-5 lg:border-b lg:border-woori-blue/10 lg:px-8 ${storeHeader ? 'grid grid-cols-[minmax(0,1fr)_auto] sm:flex' : 'flex'} ${
-        eyebrow ? 'min-h-[60px] py-2 lg:min-h-20' : 'h-[60px] lg:h-20'
+        storeHeader ? 'min-h-[94px] py-2 sm:min-h-20' : eyebrow ? 'min-h-[60px] py-2 lg:min-h-20' : 'h-[60px] lg:h-20'
       }`}
     >
       {!storeHeader && backButton}
@@ -65,8 +63,6 @@ export function Header({ title, subtitle, eyebrow, back = true, backTo, settings
           {actions}
           {settings && (
             <>
-              {/* 프로모션 — 에이전트 추천을 먼저 보여 주고, 운영 설정은 그 화면에서 연다 */}
-              <HeaderIcon to="/promotions" label="프로모션" icon={BadgePercent} count={pendingPromotions} countLabel="승인 대기" />
               <HeaderIcon to="/settings" label="설정" icon={Settings} />
             </>
           )}
@@ -78,32 +74,33 @@ export function Header({ title, subtitle, eyebrow, back = true, backTo, settings
 
 // also: 이 경로에서도 탭을 켠다 (같은 탭 묶음의 다른 화면)
 const TABS = [
-  { to: '/', label: '홈', subtitle: '오늘의 매장 운영', icon: Home, end: true, also: ['/home/calm'] },
-  { to: '/inventory', label: '재고', subtitle: '우리 매장 재고 관리', icon: Package, also: ['/orders', '/receiving'] }, // 재고 탭 안의 발주 목록 · 입고 확인에서도 켠다
+  { to: '/inventory', label: '재고', subtitle: '우리 매장 재고 관리', icon: Package, also: ['/orders', '/receiving'] },
   { to: '/menu', label: '메뉴', subtitle: '우리 매장 메뉴 관리', icon: Coffee },
-  { to: '/sales', label: '매출', subtitle: '우리 매장 매출 관리', icon: BarChart3 },
-  { to: '/finance', label: '금융', subtitle: '우리 매장 자금 관리', icon: Wallet },
+  { to: '/', label: '홈', subtitle: '오늘의 매장 운영', icon: Home, also: ['/home/calm'] },
+  { to: '/finance', label: '금융', subtitle: '우리 매장 자금 관리', icon: Wallet, also: ['/sales'] },
+  { to: '/benefits', label: '혜택', subtitle: '우리 매장 혜택 관리', icon: Ticket, also: ['/promotions', '/sales/promotions'] },
 ]
 
 /** 하단 탭바 — Figma 'HF/TabBar' */
 export function TabBar() {
   const { pathname } = useLocation()
+  const active = activeTabForPath(TABS, pathname)
   return (
     <nav aria-label="모바일 주요 메뉴" className="fixed inset-x-0 bottom-0 z-20 grid h-[calc(84px+env(safe-area-inset-bottom))] w-full grid-cols-5 border-t border-line bg-white pb-[calc(24px+env(safe-area-inset-bottom))] lg:hidden">
-      {TABS.map(({ to, label, icon: Icon, end, also }) => (
-        <NavLink
+      {TABS.map(({ to, label, icon: Icon }) => (
+        <Link
           key={to}
           to={to}
-          end={end}
-          className={({ isActive }) =>
+          aria-current={active?.to === to ? 'page' : undefined}
+          className={
             `flex flex-col items-center justify-center gap-[3px] text-[11px] ${
-              isActive || tabMatchesPath({ to, also }, pathname) ? 'font-bold text-woori-deep' : 'text-ink-mute'
+              active?.to === to ? 'font-bold text-woori-deep' : 'text-ink-mute'
             }`
           }
         >
           <Icon size={24} strokeWidth={1.8} />
           {label}
-        </NavLink>
+        </Link>
       ))}
     </nav>
   )
@@ -112,6 +109,7 @@ export function TabBar() {
 /** PC에서는 주요 메뉴를 왼쪽에 고정해 상세 화면에서도 이동할 수 있게 한다. */
 export function DesktopNav() {
   const { pathname } = useLocation()
+  const active = activeTabForPath(TABS, pathname)
   return (
     <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col border-r border-line bg-white p-6 lg:flex">
       <Link to="/" className="mb-10 flex items-center gap-3 rounded-lg focus-visible:outline-2 focus-visible:outline-woori-blue">
@@ -124,20 +122,20 @@ export function DesktopNav() {
         </span>
       </Link>
       <nav aria-label="주요 메뉴" className="flex flex-col gap-2">
-        {TABS.map(({ to, label, icon: Icon, end, also }) => (
-          <NavLink
+        {TABS.map(({ to, label, icon: Icon }) => (
+          <Link
             key={to}
             to={to}
-            end={end}
-            className={({ isActive }) =>
+            aria-current={active?.to === to ? 'page' : undefined}
+            className={
               `flex items-center gap-3 rounded-input px-4 py-3.5 text-body font-bold transition-colors focus-visible:outline-2 focus-visible:outline-woori-blue ${
-                isActive || tabMatchesPath({ to, also }, pathname) ? 'bg-woori-tint text-woori-deep' : 'text-ink-sub hover:bg-surface-muted hover:text-ink'
+                active?.to === to ? 'bg-woori-tint text-woori-deep' : 'text-ink-sub hover:bg-surface-muted hover:text-ink'
               }`
             }
           >
             <Icon size={22} aria-hidden="true" />
             {label}
-          </NavLink>
+          </Link>
         ))}
       </nav>
     </aside>

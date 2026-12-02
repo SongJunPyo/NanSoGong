@@ -270,6 +270,11 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 - 중복 재판정 시점과 별개 비용 확인 유지 조건은 [운영 비용 규칙](domain.md#운영-비용-등록--확인)을 따른다. 은행 거래 응답의 category · categorySource는 기존 BankTransaction enum을 사용하며 JSON 코드는 유지한다. 예상하지 못한 오류는 예외 종류와 스택 맨 위 코드 위치만 기록한다.
 
+## 하루 결제 수단 조회
+
+- `GET /api/stores/{storeId}/sales/days/{date}`는 기존 하루 매출 응답에 `payments: { available, basis, methods }`를 추가한다. `basis`는 `STORED_POS_PAYMENT_RECORDS`다. `methods`는 `{ method, approvedAmount, canceledAmount, approvedCount, canceledCount }` 목록이다. 금액은 저장된 결제 금액의 소수 자릿수를 보존한다.
+- 주문의 한국 영업일과 같은 매장의 `sales_payment`를 수단별로 조회한다. 결제 기록이 없으면 `available=false, methods=[]`이며 0원으로 채우지 않는다. 결제 행이 실제 0원이면 기록으로 표시한다. 업무상 해석은 [매출 집계](domain.md#매출-집계)를 따른다.
+
 ## 홈 통합 조회
 
 `HomeReadService`는 기존 매장 · 매출 · 재고 · 발주 · 날씨 · 공휴일 · 행사 service의 조회 결과만 조합한다. 다른 도메인의 repository를 읽거나 제안 · 승인 · 실행 · 재고를 저장하지 않는다. 모든 진입에서 매장 소유권을 먼저 확인하고, 외부 API를 기다리며 DB 트랜잭션을 유지하지 않는다.

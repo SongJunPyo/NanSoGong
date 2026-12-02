@@ -5,16 +5,19 @@ import pytest
 from app.clients.spring import SpringRejected
 from app.graphs.coupon import ConditionGenerationError
 from app.graphs.menu_improve import ImproveGenerationError
+from app.graphs.sales_analysis import MAX_REVISIONS
 from app.jobs.handlers import (
     CouponSuggestHandler,
     JobStart,
     MenuImproveSuggestHandler,
     NewMenuSuggestHandler,
+    PurchaseSuggestHandler,
     RecipeDraftHandler,
+    SalesAnalysisHandler,
 )
 from app.jobs.worker import LEASE, MAX_ATTEMPTS, Worker
 from app.models.job import JobAccept, JobErrorCode, JobStatus, JobType, ReportStatus
-from tests import coupon_fakes, menu_improve_fakes
+from tests import coupon_fakes, menu_improve_fakes, purchase_fakes, sales_analysis_fakes
 from tests.conftest import expire_lease
 from tests.fakes import BAD_DRAFT, CONTEXT, GOOD_DRAFT, INVALID, NEW_MENU_DRAFT, VALID, FakeSpring, FakeWriter
 from tests.test_new_menu_graph import ENOUGH_CONTEXT
@@ -160,6 +163,99 @@ def test_coupon_generation_failure_ends_job_as_failed_without_saving(registry, c
     assert (last.status, last.error_code) == (ReportStatus.FAILED, "GENERATION_FAILED")
 
 
+def purchase_worker(registry, checkpointer, spring, owner="worker-a") -> Worker:
+    handlers = {JobType.PURCHASE_SUGGEST: PurchaseSuggestHandler(spring, purchase_fakes.FakePicker())}
+    return Worker(registry, handlers, spring, checkpointer, owner)
+
+
+def run_purchase_job(registry, checkpointer, spring):
+    """발주 제안 작업을 접수(입력은 빈 객체) → 워커 한 번 실행."""
+    registry.accept(
+        JobAccept(job_id=1, job_type=JobType.PURCHASE_SUGGEST, workflow_key="purchase:store:1:supplier:3:0", input={})
+    )
+    purchase_worker(registry, checkpointer, spring).run_once()
+    return registry.get(1)
+
+
+BOTH_PRODUCTS = {"P-1001": purchase_fakes.COFFEE, "P-1002": purchase_fakes.MILK}
+
+
+def test_purchase_job_saves_pending_suggestion_and_reports_each_step(registry, checkpointer):
+    spring = purchase_fakes.FakeSpring(BOTH_PRODUCTS, [purchase_fakes.VALID])
+
+    job = run_purchase_job(registry, checkpointer, spring)
+
+    assert job.status == JobStatus.SUCCEEDED and job.attempts == 1
+    assert spring.saved[0].status == "PENDING" and spring.saved[0].workflow_key == "purchase:store:1:supplier:3:0"
+    assert sent(spring) == [
+        (1, "LOAD_CONTEXT", ReportStatus.RUNNING),
+        (2, "CHECK_ITEM", ReportStatus.RUNNING),               # 품목마다 한 단계 (원두 · 우유)
+        (3, "CHECK_ITEM", ReportStatus.RUNNING),
+        (4, "MAKE_PLAN", ReportStatus.RUNNING),
+        (5, "VALIDATE", ReportStatus.RUNNING),
+        (6, "SAVE", ReportStatus.RUNNING),
+        (7, "SAVE", ReportStatus.SUCCEEDED),
+    ]
+    assert spring.reports[-1][1].suggestion_id == 700
+
+
+def test_purchase_job_stopped_by_login_fails_once_without_retry(registry, checkpointer, caplog):
+    products = {"P-1001": purchase_fakes.failed("NEEDS_AUTH", "AUTH_REQUIRED")}
+
+    with caplog.at_level("WARNING", logger="app.jobs.handlers"):
+        job = run_purchase_job(registry, checkpointer, spring := purchase_fakes.FakeSpring(products, []))
+
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.GENERATION_FAILED
+    assert job.attempts == 1                                   # 오류 재시도가 아니라 바로 실패로 끝난다
+    assert spring.looked_up == ["P-1001"] and spring.saved == []    # 뒤 품목은 조회하지 않았다
+    assert "AUTH_REQUIRED" in caplog.text                      # 실패 코드로는 구분되지 않는 멈춘 사유를 로그에 남긴다
+
+
+def test_purchase_job_with_nothing_to_plan_fails_without_saving(registry, checkpointer, caplog):
+    out = purchase_fakes.OUT_OF_STOCK
+    products = {"P-1001": purchase_fakes.lookup("P-1001", **out), "P-1002": purchase_fakes.lookup("P-1002", **out)}
+    spring = purchase_fakes.FakeSpring(products, [])           # 둘 다 품절이고 검색 결과도 없다
+
+    with caplog.at_level("WARNING", logger="app.jobs.handlers"):
+        job = run_purchase_job(registry, checkpointer, spring)
+
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.GENERATION_FAILED
+    assert spring.validated == [] and spring.saved == []
+    assert "(21, 'OUT_OF_STOCK', None)" in caplog.text and "(22, 'OUT_OF_STOCK', None)" in caplog.text   # 품목별 이유는 로그에
+
+
+def test_purchase_job_failing_validation_ends_as_validation_failed(registry, checkpointer):
+    spring = purchase_fakes.FakeSpring(BOTH_PRODUCTS, [purchase_fakes.INVALID])    # 고칠 수 없는 문제(수량 불일치) 포함
+
+    job = run_purchase_job(registry, checkpointer, spring)
+
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.VALIDATION_FAILED
+    assert job.attempts == 1 and spring.saved == []
+    last = spring.reports[-1][1]
+    assert (last.status, last.error_code) == (ReportStatus.FAILED, "VALIDATION_FAILED")
+
+
+def test_purchase_job_resumes_without_looking_up_checked_items_again(registry, checkpointer, pool):
+    registry.accept(
+        JobAccept(job_id=1, job_type=JobType.PURCHASE_SUGGEST, workflow_key="purchase:store:1:supplier:3:0", input={})
+    )
+    dying_spring = purchase_fakes.FakeSpring({"P-1001": purchase_fakes.COFFEE, "P-1002": WorkerCrash()}, [])
+
+    with pytest.raises(WorkerCrash):
+        purchase_worker(registry, checkpointer, dying_spring).run_once()   # 우유 조회 도중 워커 프로세스가 죽었다
+    expire_lease(pool, 1)
+
+    spring = purchase_fakes.FakeSpring(BOTH_PRODUCTS, [purchase_fakes.VALID])
+    purchase_worker(registry, checkpointer, spring, owner="worker-b").run_once()
+
+    job = registry.get(1)
+    assert job.status == JobStatus.SUCCEEDED and job.attempts == 2
+    assert dying_spring.looked_up == ["P-1001", "P-1002"]
+    assert spring.looked_up == ["P-1002"]                      # 끝낸 원두 조회는 다시 하지 않았다
+    assert len(spring.saved) == 1
+    assert [item.product_ref for item in spring.validated[0].items] == ["P-1001", "P-1002"]   # 죽기 전 원두 결과가 계획에 있다
+
+
 def run_menu_improve_job(registry, checkpointer, spring, writer):
     """메뉴 개선 추천 작업을 접수(입력은 menuId) → 워커 한 번 실행."""
     registry.accept(
@@ -210,6 +306,62 @@ def test_menu_improve_context_409_ends_job_as_spring_rejected(registry, checkpoi
     assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.SPRING_REJECTED
     assert job.attempts == 1 and writer.rejected_names == []          # LLM 을 부르지 않는다
     assert spring.saved == []
+
+
+def run_sales_analysis_job(registry, checkpointer, spring, writer):
+    """매출 AI 분석 작업을 접수(입력은 계약 예시) → 워커 한 번 실행."""
+    job_input = sales_analysis_fakes.load("job.input.json")
+    registry.accept(
+        JobAccept(job_id=1, job_type=JobType.OPERATIONS_ANALYSIS, workflow_key="sales-analysis:20261101-20261130", input=job_input)
+    )
+    handlers = {JobType.OPERATIONS_ANALYSIS: SalesAnalysisHandler(spring, writer)}
+    Worker(registry, handlers, spring, checkpointer, "worker-a").run_once()
+    return registry.get(1)
+
+
+def test_sales_analysis_job_saves_result_and_reports_each_step(registry, checkpointer):
+    spring = sales_analysis_fakes.FakeSpring()
+    writer = sales_analysis_fakes.FakeWriter([sales_analysis_fakes.GOOD])
+
+    job = run_sales_analysis_job(registry, checkpointer, spring, writer)
+
+    assert job.status == JobStatus.SUCCEEDED
+    saved = spring.results[0].model_dump(mode="json")
+    assert saved["period"] == {"from": "2026-11-01", "to": "2026-11-30"}      # 작업 입력의 기간
+    assert saved["comparePeriod"] == {"from": "2026-10-01", "to": "2026-10-31"}
+    assert sent(spring) == [
+        (1, "LOAD_CONTEXT", ReportStatus.RUNNING),
+        (2, "GENERATE", ReportStatus.RUNNING),
+        (3, "CHECK", ReportStatus.RUNNING),
+        (4, "SAVE", ReportStatus.RUNNING),
+        (5, "SAVE", ReportStatus.SUCCEEDED),
+    ]
+    assert spring.reports[-1][1].suggestion_id is None                # 분석은 제안을 만들지 않는다 (결과는 ai_job.result)
+
+
+def test_sales_analysis_with_unknown_numbers_ends_job_as_failed_without_saving(registry, checkpointer):
+    spring = sales_analysis_fakes.FakeSpring()
+    writer = sales_analysis_fakes.FakeWriter([sales_analysis_fakes.BAD_NUMBER] * (MAX_REVISIONS + 1))
+
+    job = run_sales_analysis_job(registry, checkpointer, spring, writer)
+
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.VALIDATION_FAILED
+    assert job.attempts == 1 and spring.results == []                 # 작업을 다시 받지 않고 끝낸다
+    last = spring.reports[-1][1]
+    assert (last.step, last.status, last.error_code) == ("CHECK", ReportStatus.FAILED, "VALIDATION_FAILED")
+
+
+@pytest.mark.parametrize("status", [404, 409])
+def test_sales_analysis_context_refusal_ends_job_as_spring_rejected(registry, checkpointer, status):
+    # 없는 작업(404) · 진행 중인 매출 분석 작업이 아님(409)
+    spring = sales_analysis_fakes.FakeSpring(SpringRejected(f"GET .../sales-analysis-context → {status}"))
+    writer = sales_analysis_fakes.FakeWriter([])
+
+    job = run_sales_analysis_job(registry, checkpointer, spring, writer)
+
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.SPRING_REJECTED
+    assert job.attempts == 1 and writer.calls == []                   # LLM 을 부르지 않는다
+    assert spring.results == []
 
 
 def test_nothing_to_do_returns_false(registry, checkpointer):

@@ -76,7 +76,7 @@ function PromotionApprove({ id }) {
       <Card tone="line">
         <H2>승인하면</H2>
         <P tone="ink">지금 원가 · 예산 · 진행 중인 쿠폰으로 조건을 다시 검증한 뒤, 쿠폰을 POS 반영 대기로 만들어요. 검증에 실패하면 아무것도 저장하지 않아요.</P>
-        <P tone="mute" small>POS 등록 실행은 아직 준비 중이에요. 보류 · 반려하면 POS 에 보내지 않아요.</P>
+        <P tone="mute" small>승인하면 1분 안에 POS에 등록하고, 결과 화면에서 확인할 수 있어요. 보류 · 반려하면 POS 에 보내지 않아요.</P>
       </Card>
       <Field label="보류 · 반려 이유 (선택)" placeholder="예: 다음 주에 시즌 메뉴를 바꿀 예정이에요" value={reason}
         onChange={(e) => setReason(e.target.value)} maxLength={500} />
@@ -96,6 +96,10 @@ function PromotionApprove({ id }) {
 
 function Approved({ result }) {
   const coupon = result.coupon
+  const navigate = useNavigate()
+  // 승인 완료는 승인 응답으로만 그린다. 다시 들어오면 "결정할 수 없는 추천" 카드가 나오므로
+  // 이 화면 기록을 바꿔치기해서, 다음 화면의 뒤로가기가 승인 전 화면(추천 상세 등)으로 가게 한다
+  const go = (to) => () => navigate(to, { replace: true })
   return (
     <>
       <Eyebrow>승인 완료</Eyebrow>
@@ -108,9 +112,10 @@ function Approved({ result }) {
           <Pill tone={coupon?.posSyncStatus === 'SYNCED' ? 'ok' : 'amber'}>{POS_SYNC_LABEL[coupon?.posSyncStatus] ?? '확인 불가'}</Pill>
         </div>
       </Card>
-      <P tone="mute" small>POS 등록 실행은 아직 준비 중이라 반영 대기로 남아 있어요. 승인 기록은 저장됐어요.</P>
-      <Button to="/sales/promotions">혜택 성과 보기</Button>
-      <Button variant="outline" to="/promotions">프로모션 목록으로</Button>
+      <P tone="mute" small>승인한 조건 그대로 1분 안에 POS에 등록해요. 결과 화면에서 진행을 볼 수 있어요.</P>
+      {coupon?.couponId && <Button onClick={go(`/promotions/coupons/${coupon.couponId}`)}>POS 반영 결과 보기</Button>}
+      <Button variant="outline" onClick={go('/sales/promotions')}>혜택 성과 보기</Button>
+      <Button variant="outline" onClick={go('/promotions')}>프로모션 목록으로</Button>
     </>
   )
 }

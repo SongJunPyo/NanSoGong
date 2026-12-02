@@ -1,5 +1,6 @@
 package com.nansogong.dto;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -19,5 +20,12 @@ public record SalesDayResponse(
         List<SalesSummaryResponse.Bucket> hours,
         LocalDate receivedFrom,
         Instant syncedUntil,
-        List<IntegrationConnectionResponse> connections
-) {}
+        List<IntegrationConnectionResponse> connections,
+        Payments payments
+) {
+    /** 결제 기록 기준이다. 판매 순매출·수집 완료·부분 환불 반영액을 뜻하지 않는다. */
+    public record Payments(boolean available, String basis, List<PaymentMethod> methods) {}
+
+    public record PaymentMethod(String method, BigDecimal approvedAmount, BigDecimal canceledAmount,
+                                long approvedCount, long canceledCount) {}
+}

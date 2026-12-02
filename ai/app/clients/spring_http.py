@@ -13,15 +13,26 @@ from pydantic import BaseModel
 
 from app.clients.spring import SpringRejected
 from app.models.coupon import CouponCondition, CouponContext, CouponValidation
+from app.models.executor import LookupProductResult, SearchProductsResult
 from app.models.job import JobReport
 from app.models.menu_improve import MenuImproveContext
 from app.models.new_menu import MenuSuggestContext, TrendRequest, TrendResult
+from app.models.purchase import (
+    ProductLookupRequest,
+    ProductSearchRequest,
+    PurchaseContext,
+    PurchasePlan,
+    PurchaseValidation,
+)
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
+from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisResult
 from app.models.suggestion import SavedSuggestion, SuggestionSave
 from app.security import INTERNAL_TOKEN_HEADER
 
 REJECTED_STATUSES = frozenset({400, 404, 409})
 DEFAULT_TIMEOUT = httpx.Timeout(10.0)
+# 상품 조회는 Spring 이 실행기 결과를 기다렸다가 답한다. 그 기다리는 시간(미정)보다 길게 잡는다는 가정이다 (계약 README)
+LOOKUP_TIMEOUT = httpx.Timeout(60.0)
 
 
 class HttpSpringClient:
@@ -65,6 +76,30 @@ class HttpSpringClient:
         response = self._send("POST", f"/internal/ai-jobs/{job_id}/coupon-conditions/validate", condition)
         return CouponValidation.model_validate(response.json())
 
+    def get_purchase_context(self, job_id: int) -> PurchaseContext:
+        response = self._send("GET", f"/internal/ai-jobs/{job_id}/purchase-context")
+        return PurchaseContext.model_validate(response.json())
+
+    def lookup_product(self, job_id: int, request: ProductLookupRequest) -> LookupProductResult:
+        response = self._send("POST", f"/internal/ai-jobs/{job_id}/purchase-lookups", request, timeout=LOOKUP_TIMEOUT)
+        return LookupProductResult.model_validate(response.json())
+
+    def search_products(self, job_id: int, request: ProductSearchRequest) -> SearchProductsResult:
+        response = self._send("POST", f"/internal/ai-jobs/{job_id}/purchase-lookups", request, timeout=LOOKUP_TIMEOUT)
+        return SearchProductsResult.model_validate(response.json())
+
+    def validate_purchase_plan(self, job_id: int, plan: PurchasePlan) -> PurchaseValidation:
+        response = self._send("POST", f"/internal/ai-jobs/{job_id}/purchase-plans/validate", plan)
+        return PurchaseValidation.model_validate(response.json())
+
+    def get_sales_analysis_context(self, job_id: int) -> SalesAnalysisContext:
+        response = self._send("GET", f"/internal/ai-jobs/{job_id}/sales-analysis-context")
+        return SalesAnalysisContext.model_validate(response.json())
+
+    def save_analysis_result(self, job_id: int, result: SalesAnalysisResult) -> None:
+        # 응답(저장된 결과)은 쓰지 않는다. 다시 보내면 처음 저장한 결과가 200 으로 온다
+        self._send("POST", f"/internal/ai-jobs/{job_id}/analysis-result", result)
+
     def save_suggestion(self, job_id: int, suggestion: SuggestionSave) -> SavedSuggestion:
         response = self._send("POST", f"/internal/ai-jobs/{job_id}/suggestions", suggestion)
         return SavedSuggestion.model_validate(response.json())
@@ -73,9 +108,11 @@ class HttpSpringClient:
         # 같은 seq 를 다시 보내면 Spring 이 applied=false 로 답한다 (오류 아님). 응답 본문은 쓰지 않는다
         self._send("POST", f"/internal/ai-jobs/{job_id}/reports", report)
 
-    def _send(self, method: str, path: str, body: BaseModel | None = None) -> httpx.Response:
+    def _send(
+        self, method: str, path: str, body: BaseModel | None = None, timeout: httpx.Timeout = DEFAULT_TIMEOUT
+    ) -> httpx.Response:
         json = body.model_dump(mode="json") if body is not None else None
-        response = self._http.request(method, path, json=json)
+        response = self._http.request(method, path, json=json, timeout=timeout)
         if response.status_code in REJECTED_STATUSES:
             raise SpringRejected(f"{method} {path} → {response.status_code}")
         response.raise_for_status()

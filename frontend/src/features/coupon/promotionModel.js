@@ -1,6 +1,6 @@
 // AI 쿠폰 추천(제안) 화면 표시 규칙 — 서버 코드 · 값을 한글 문구로 바꾸기만 한다. 계산 · 판단은 서버(검증 결과)를 쓴다.
 // 모양: contracts/coupon-suggest/README.md (payload = 쿠폰 조건, evidence = stage · issues · validation · revisions)
-import { formatCashflowAmount } from '../../utils/format.js'
+import { formatCalendarDate, formatCashflowAmount, formatCashflowTime, todayDateKey } from '../../utils/format.js'
 
 /** 추천 목록에 보여 줄 상태 (결정 전) */
 export const OPEN_STATUSES = ['PENDING', 'NEEDS_FIX', 'ON_HOLD']
@@ -30,6 +30,30 @@ export const POS_SYNC_LABEL = {
   CHECKING: 'POS 반영 확인 중',
   FAILED: 'POS 반영 실패',
   UNSUPPORTED: 'POS 미지원',
+}
+
+export const POS_SYNC_STEPS = ['승인', '반영 요청', '반영 완료', '사용 집계']
+
+/** POS 반영 시각 — 한국 시간 "12월 2일 16:03" (수신 기준 시각이 아니라 등록된 시각이라 "기준"을 붙이지 않는다). 없으면 null */
+export function posSyncedAtText(timestamp) {
+  if (!timestamp) return null
+  return `${formatCalendarDate(todayDateKey(new Date(timestamp)))} ${formatCashflowTime(timestamp)}`
+}
+
+/**
+ * POS 반영 결과(#227) → 화면 표시. 상태는 서버 값 그대로 쓰고 문구 · 단계만 정한다.
+ * kind: done(완료) · waiting(대기 · 확인 중, 자동으로 다시 읽음) · manual(직접 확인 필요, 다시 확인 가능) · failed(재시도 가능)
+ *       · blocked(기간 만료 · 조건 변경 — 다시 보내도 같아 새로 추천) · unsupported(POS 미지원 — 조건을 바꿔야 함)
+ */
+export function posSyncView(sync) {
+  const status = sync?.posSyncStatus
+  if (status === 'SYNCED') return { kind: 'done', title: 'POS에 프로모션이\n등록됐어요', current: 3, failAt: -1 }
+  if (status === 'FAILED' && sync.retryable === false) return { kind: 'blocked', title: 'POS에 등록하지\n않았어요', current: 2, failAt: 2 }
+  if (status === 'FAILED') return { kind: 'failed', title: 'POS 등록에 실패했어요', current: 2, failAt: 2 }
+  if (status === 'UNSUPPORTED') return { kind: 'unsupported', title: 'POS가 이 조건을\n지원하지 않아요', current: 2, failAt: 2 }
+  if (status === 'CHECKING' && sync.manualCheckNeeded) return { kind: 'manual', title: 'POS에서 등록 여부를\n확인해 주세요', current: 1, failAt: -1 }
+  if (status === 'CHECKING') return { kind: 'waiting', title: 'POS 등록 결과를\n확인하고 있어요', current: 1, failAt: -1 }
+  return { kind: 'waiting', title: 'POS에 등록하고 있어요', current: 1, failAt: -1 }
 }
 
 /** 승인 · 보류는 결정 전 상태에서만. 보완 필요는 조건이 검증을 통과하지 못해 승인할 수 없다 (domain.md 쿠폰 추천안 결정) */

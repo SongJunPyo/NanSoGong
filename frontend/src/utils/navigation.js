@@ -4,4 +4,17 @@ export function tabMatchesPath(tab, pathname) {
     pathname === path || (path !== '/' && pathname.startsWith(`${path}/`)))
 }
 
-export const activeTabForPath = (tabs, pathname) => tabs.find((tab) => tabMatchesPath(tab, pathname))
+/** 별칭이 겹치면 더 구체적인 경로의 탭 하나만 선택한다. */
+export function activeTabForPath(tabs, pathname) {
+  let active
+  let longest = -1
+  for (const tab of tabs) {
+    for (const path of [tab.to, ...(tab.also ?? [])]) {
+      if (path.length > longest && tabMatchesPath({ to: path }, pathname)) {
+        active = tab
+        longest = path.length
+      }
+    }
+  }
+  return active
+}
