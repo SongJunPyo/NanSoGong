@@ -21,7 +21,6 @@ import com.nansogong.exception.MenuSearchTrendException;
 import com.nansogong.model.AgentJobType;
 import com.nansogong.model.Menu;
 import com.nansogong.model.MenuCategory;
-import com.nansogong.model.MenuSaleStatus;
 import com.nansogong.model.MenuSource;
 import com.nansogong.model.MenuType;
 import com.nansogong.model.RecipeItem;
@@ -258,8 +257,7 @@ public class MenuSuggestService {
         if (category == null) {
             return null;
         }
-        List<BigDecimal> prices = menuRepository.findByStoreIdAndMenuTypeOrderByIdAsc(storeId, MenuType.MENU).stream()
-                .filter(m -> !m.isDeleted() && m.getSaleStatus() != MenuSaleStatus.INACTIVE)
+        List<BigDecimal> prices = menuRepository.findOperatingBaseMenus(storeId).stream()
                 .filter(m -> m.getCategory() != null && m.getCategory().equalsIgnoreCase(category))
                 .map(Menu::getPrice)
                 .toList();

@@ -96,7 +96,7 @@ public class MenuAnalysisService {
                 .filter(menu -> category == null || category.equalsIgnoreCase(menu.getCategory()))   // 카테고리 이름은 대소문자를 구분하지 않는다
                 .filter(menu -> groupCategories == null
                         || menu.getCategory() != null && groupCategories.contains(menu.getCategory().toLowerCase(Locale.ROOT)))
-                .filter(menu -> (menu.getSaleStatus() != MenuSaleStatus.INACTIVE && !menu.isDeleted())
+                .filter(menu -> menu.isOperating()
                         || now.containsKey(menu.getId()) || before.containsKey(menu.getId()))   // 비활성 · 삭제 메뉴는 판매가 있을 때만
                 .toList();
 

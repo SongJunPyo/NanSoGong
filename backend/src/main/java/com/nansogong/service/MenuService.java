@@ -298,8 +298,7 @@ public class MenuService {
      */
     @Transactional(readOnly = true)
     public List<MenuForecastTarget> forecastMenus(Long storeId) {
-        return menuRepository.findByStoreIdAndMenuTypeOrderByIdAsc(storeId, MenuType.MENU).stream()
-                .filter(menu -> menu.getSaleStatus() != MenuSaleStatus.INACTIVE && !menu.isDeleted())
+        return menuRepository.findOperatingBaseMenus(storeId).stream()
                 .map(menu -> new MenuForecastTarget(menu.getId(), menu.getCategory()))
                 .toList();
     }

@@ -9,7 +9,6 @@ import com.nansogong.model.AgentJobType;
 import com.nansogong.model.ItemCost;
 import com.nansogong.model.ItemUnit;
 import com.nansogong.model.Menu;
-import com.nansogong.model.MenuSaleStatus;
 import com.nansogong.model.MenuType;
 import com.nansogong.model.RecipeItem;
 import com.nansogong.repository.ItemCostRepository;
@@ -168,8 +167,7 @@ public class RecipeDraftService {
                 .map(RecipeItem::getItemId).collect(Collectors.toSet());
         Map<Long, InventoryItemResponse> recipeItems = inventoryItemService.getItemsByIds(storeId, recipeItemIds);
 
-        List<RecipeContextResponse.Menu> menus = menuRepository.findByStoreIdAndMenuTypeOrderByIdAsc(storeId, MenuType.MENU).stream()
-                .filter(m -> m.getSaleStatus() != MenuSaleStatus.INACTIVE && !m.isDeleted())
+        List<RecipeContextResponse.Menu> menus = menuRepository.findOperatingBaseMenus(storeId).stream()
                 .map(m -> toContextMenu(m, recipeByMenu.getOrDefault(m.getId(), List.of()), recipeItems))
                 .toList();
         return new RecipeContextResponse(items, menus);
