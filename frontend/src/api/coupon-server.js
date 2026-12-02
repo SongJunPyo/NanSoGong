@@ -27,6 +27,10 @@ export function createCouponApi(request) {
     return encodeURIComponent(value)
   }
   return {
+    // ---- 쿠폰 운영 설정 (#149 · #163). 저장은 통째로 바꾼다 ----
+    getSettings: (storeId, { signal } = {}) => request(`${store(storeId)}/coupons/settings`, { signal }),
+    saveSettings: (storeId, settings) => request(`${store(storeId)}/coupons/settings`, { method: 'PUT', body: JSON.stringify(settings) }),
+
     // ---- AI 쿠폰 추천 · 결정 (#151 · #226). 진행 · 결과는 공통 AI 작업 · 제안 조회로 읽는다 ----
     startSuggestion: (storeId) => request(`${store(storeId)}/coupons/suggestion-jobs`, { method: 'POST' }),
     getAgentJob: (storeId, jobId, { signal } = {}) => request(`${store(storeId)}/agent/jobs/${id(jobId, '조회할 작업이 없어요.')}`, { signal }),
