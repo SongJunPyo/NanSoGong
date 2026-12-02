@@ -220,6 +220,21 @@ public class InventoryItemService {
                 .collect(Collectors.toMap(InventoryItem::getId, InventoryItem::getDefaultSupplierId));
     }
 
+    /**
+     * 품목들의 구매 설정 (발주 제안 맥락 · 검증이 부른다, #305). itemId → purchase_config.
+     * 설정이 없는 품목 · 없거나 다른 매장 품목은 빠진다 (예외 없음). 매장 권한은 부르는 쪽이 확인한다
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, InventoryPurchaseConfig> purchaseConfigsOf(Long storeId, Collection<Long> itemIds) {
+        Set<Long> ids = distinctIds(itemIds);
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return inventoryItemRepository.findByStoreIdAndIdIn(storeId, ids).stream()
+                .filter(item -> item.getPurchaseConfig() != null)
+                .collect(Collectors.toMap(InventoryItem::getId, InventoryItem::getPurchaseConfig));
+    }
+
     /** 구매 단가는 포장 규격이 있어야 관리 단위 단가로 바꿀 수 있다. 없으면 400 */
     private void requirePackSizeForPrice(BigDecimal packPrice, BigDecimal packSize) {
         if (packPrice != null && packSize == null) {
