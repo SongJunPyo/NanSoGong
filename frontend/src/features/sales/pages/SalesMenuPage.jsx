@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
-import { Card, H2, P, Segmented } from '@/components/common/ui'
+import { Card, H2, P } from '@/components/common/ui'
 import { SegmentedControl } from '@/components/ui/segmented-control'
-import { SALES_TAB_LABELS, SALES_TABS } from '@/features/sales/constants'
+import FinanceTabs from '@/features/finance/components/FinanceTabs'
 import { useMenuAnalysis } from '@/features/menu/queries'
 import { EXCLUDED_REASON_LABEL, changeText } from '@/features/menu/menuModel'
 import { MENU_SALES_PERIODS, menuSalesEmptyMessage, menuSalesQuantity, menuSalesRange } from '@/features/sales/menuSalesModel'
@@ -17,7 +17,8 @@ export default function SalesMenuPage() {
   const memberId = useAuthStore((state) => state.user?.memberId)
   const epoch = useAuthStore((state) => state.sessionEpoch)
   const storeId = useStoreSelection((state) => state.storeId)
-  return <Screen title="매출" back={false} tab wide>
+  return <Screen title="금융" back={false} tab wide>
+    <FinanceTabs />
     {!memberId ? <Card><P>로그인 후 메뉴별 판매를 조회할 수 있어요.</P><Link to="/login">로그인하기</Link></Card>
       : !storeId ? <Card><P>메뉴별 판매를 조회할 매장을 선택해 주세요.</P><Link to="/">홈에서 매장 선택</Link></Card>
         : <SalesMenuContent key={`${memberId}:${epoch}:${storeId}`} />}
@@ -37,8 +38,7 @@ function SalesMenuContent() {
   }
 
   return <>
-    <div className="grid gap-3 xl:grid-cols-[1fr_minmax(0,24rem)_1fr] xl:items-center">
-      <div className="mx-auto w-full md:max-w-sm xl:col-start-2"><Segmented items={SALES_TAB_LABELS} active={0} links={SALES_TABS} /></div>
+    <div className="flex justify-end">
       <div className="w-full md:w-52 md:justify-self-end"><SegmentedControl label="기간" size="sm" value={period} onChange={selectPeriod} items={MENU_SALES_PERIODS} /></div>
     </div>
     <div className="flex flex-wrap items-center justify-between gap-2">

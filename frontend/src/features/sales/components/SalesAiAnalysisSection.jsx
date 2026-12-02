@@ -1,16 +1,16 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { CircleAlert, Sparkles } from 'lucide-react'
-import { Button, Card, H2, P, Pill } from '@/components/common/ui'
+import { Sparkles } from 'lucide-react'
+import { Button, Card, P } from '@/components/common/ui'
 import { Spinner } from '@/components/ui/loading'
 import { InlineError } from '@/components/ui/inline-error'
 import AiThinking from '@/components/common/AiThinking'
+import { SalesAnalysisReport } from './SalesAnalysisDetails'
 import SalesDateRange from '@/features/sales/components/SalesDateRange'
 import { useSalesAnalysis } from '@/features/sales/queries'
 import { salesDateRangeLabel } from '@/features/sales/analytics'
 import {
-  actionLink, actionTypeLabel, analysisPeriod, analysisView, causeKind, formatAnalysisAsOf, formatAnalysisFinishedAt, jobProgressLabel, missingLabels,
-  suggestionStatusLabel,
+  analysisPeriod, analysisView, jobProgressLabel,
 } from '@/features/sales/salesAnalysisModel'
 import { cashflowDefaultRange } from '@/utils/cashflow'
 import { todayDateKey } from '@/utils/format'
@@ -78,62 +78,7 @@ function AnalysisContent() {
         </Card>
       )}
       {view.kind === 'empty' && !busy && <Card tone="line"><P>이 기간은 아직 AI 분석 결과가 없어요. 위 버튼으로 분석해 보세요.</P></Card>}
-      {view.kind === 'result' && <AnalysisResult result={view.result} finishedAt={view.finishedAt} stale={view.stale} rerunning={busy} />}
+      {view.kind === 'result' && <SalesAnalysisReport result={view.result} finishedAt={view.finishedAt} stale={view.stale} rerunning={busy} />}
     </section>
-  )
-}
-
-function AnalysisResult({ result, finishedAt, stale, rerunning }) {
-  const missing = missingLabels(result.missing)
-  return (
-    <div className="flex flex-col gap-3">
-      {stale && (
-        <Card tone="amber" gap="gap-1" pad="p-4">
-          <p className="flex items-start gap-2 text-label font-bold text-ink"><CircleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-warning" />분석한 뒤 매출 · 비용 자료가 바뀌었어요</p>
-          <p className="pl-6 text-caption text-ink-sub">{rerunning ? '새 분석이 끝나면 지금 자료로 바뀌어요.' : '지금 자료로 보려면 다시 분석해 주세요.'}</p>
-        </Card>
-      )}
-
-      <Card tone="line" gap="gap-2.5" pad="p-4 sm:p-5">
-        <H2>원인 분석</H2>
-        {result.causes.length === 0 ? <P>설명할 만한 변화를 찾지 못했어요.</P> : result.causes.map((cause, index) => {
-          const kind = causeKind(cause.kind)
-          // 원인에는 서버 id 가 없다. 같은 문구가 두 번 와도 겹치지 않게 순서를 섞는다
-          return (
-            <Card key={`${index}:${cause.kind}:${cause.observed}`} tone={kind.tone} gap="gap-1" pad="p-4">
-              <Pill tone={cause.kind === 'OBSERVED' ? 'blue' : 'gray'}>{kind.label}</Pill>
-              <p className="text-body font-bold text-ink">{cause.observed}</p>
-              <p className="text-caption text-ink-sub">{cause.basis}</p>
-            </Card>
-          )
-        })}
-      </Card>
-
-      <Card tone="line" gap="gap-2.5" pad="p-4 sm:p-5">
-        <H2>매출에 따른 운영 제안</H2>
-        {result.actions.length === 0 ? <P>지금 권할 운영 제안이 없어요.</P> : result.actions.map((action, index) => {
-          const link = actionLink(action)
-          const status = suggestionStatusLabel(action.suggestionStatus)
-          return (
-            <Card key={`${index}:${action.type}:${action.title}`} tone="line" gap="gap-1.5" pad="p-4">
-              <div className="flex flex-wrap gap-1.5"><Pill tone="deep">{actionTypeLabel(action.type)}</Pill>{status && <Pill tone="gray">{status}</Pill>}</div>
-              <p className="text-body font-bold text-ink">{action.title}</p>
-              <p className="text-caption text-ink-sub">{action.reason}</p>
-              {link && <Link to={link.to} className="min-h-11 self-start content-center rounded-lg px-1 text-label font-bold text-woori-deep hover:underline focus-visible:outline-2 focus-visible:outline-woori-blue">{link.label} ›</Link>}
-            </Card>
-          )
-        })}
-        <p className="text-caption text-ink-sub">AI 제안은 참고용이에요. 발주 · 프로모션 · 메뉴는 각 화면에서 사장님이 확인하고 정해요.</p>
-      </Card>
-
-      {missing.length > 0 && (
-        <Card tone="amber" gap="gap-1.5" pad="p-4">
-          <p className="text-label font-bold text-ink">분석에 부족했던 자료</p>
-          <ul className="flex list-disc flex-col gap-1 pl-5 text-caption text-ink-sub">{missing.map((line) => <li key={line}>{line}</li>)}</ul>
-          <Link to="/sales/costs/manage" className="min-h-11 self-start content-center text-label font-bold text-woori-deep hover:underline">비용 관리 · 월별 확인 ›</Link>
-        </Card>
-      )}
-      <p className="text-caption text-ink-sub">{[finishedAt && formatAnalysisFinishedAt(finishedAt), formatAnalysisAsOf(result.dataAsOf)].filter(Boolean).join(' · ')}. 관측된 변화를 정리한 것이며 원인이나 효과를 확정하지 않아요.</p>
-    </div>
   )
 }
