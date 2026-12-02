@@ -4,7 +4,7 @@ import { QueryClient } from '@tanstack/react-query'
 import { createSalesApi } from './sales-server.js'
 import { createApiTransport } from './auth-transport.js'
 import { cashflowQueryOptions, cashflowTransactionsQueryOptions } from '../features/sales/cashflow-queries.js'
-import { salesCalendarExpensesQueryOptions, salesCalendarQueryOptions, salesCostsQueryOptions, salesDayQueryOptions, salesProfitQueryOptions, salesSummaryQueryOptions } from '../features/sales/sales-queries.js'
+import { salesAnalysisJobQueryOptions, salesAnalysisQueryOptions, salesCalendarExpensesQueryOptions, salesCalendarQueryOptions, salesCostsQueryOptions, salesDayQueryOptions, salesProfitQueryOptions, salesSummaryQueryOptions } from '../features/sales/sales-queries.js'
 
 const range = { from: '2026-11-01', to: '2026-11-30' }
 const scope = { memberId: 7, sessionEpoch: 2, storeId: 11 }
@@ -185,4 +185,53 @@ test('재무 캘린더 운영 비용: 달로 조회하고, 비용을 고치면 �
   assert.equal(salesCalendarExpensesQueryOptions(api, scope, null).enabled, false)
   assert.throws(() => createSalesApi(() => assert.fail('잘못된 달은 보내지 않음')).getSalesCalendarExpenses(11, '2026-13'), /달/)
   assert.throws(() => createSalesApi(() => assert.fail('매장이 없으면 보내지 않음')).getSalesCalendarExpenses(null, '2026-11'), /매장/)
+})
+
+test('매출 AI 분석 HTTP 흐름: 시작 → 작업 조회 → 결과 조회, 비교 기간을 함께 보내고 stale · 제안 상태를 그대로 둔다', async () => {
+  const calls = []
+  const period = { from: '2026-11-01', to: '2026-11-30', compareFrom: '2026-10-01', compareTo: '2026-10-30' }
+  const job = { jobId: 41, jobType: 'OPERATIONS_ANALYSIS', status: 'SUCCEEDED', currentStep: null, errorCode: null }
+  const analysis = { result: { dataAsOf: '2026-12-01T09:00:00+09:00', period: { from: '2026-11-01', to: '2026-11-30' }, comparePeriod: { from: '2026-10-01', to: '2026-10-30' },
+    causes: [{ observed: '주말 매출이 줄었습니다', basis: '10월 같은 요일 평균 대비', kind: 'OBSERVED' }],
+    actions: [{ type: 'COUPON', title: '평일 쿠폰 검토', reason: '평일 매출 감소', suggestionId: 123, suggestionStatus: 'APPROVED' }], missing: ['SALES_NOT_RECEIVED'] },
+  resultJobId: 41, resultFinishedAt: '2026-12-01T00:05:00Z', runningJob: null, stale: true }
+  const transport = createApiTransport({ base: '/api', getSession: () => ({ accessToken: 'test-access', sessionEpoch: 2 }),
+    fetcher: async (url, options) => {
+      calls.push({ url, options })
+      const body = options.method === 'POST' ? { ...job, status: 'PENDING' } : url.includes('/agent/jobs/') ? job : analysis
+      return { ok: true, status: options.method === 'POST' ? 202 : 200, json: async () => body }
+    } })
+  const api = createSalesApi(transport.request)
+  const cache = new QueryClient()
+  try {
+    assert.equal((await api.startSalesAnalysis(11, period)).jobId, 41)
+    assert.equal(calls[0].url, '/api/stores/11/agent/sales-analysis')
+    assert.deepEqual(JSON.parse(calls[0].options.body), period)
+    assert.equal((await cache.fetchQuery(salesAnalysisJobQueryOptions(api, scope, 41, ['SUCCEEDED']))).status, 'SUCCEEDED')
+    assert.equal(calls[1].url, '/api/stores/11/agent/jobs/41')
+    assert.deepEqual(await cache.fetchQuery(salesAnalysisQueryOptions(api, scope, period)), analysis)
+    assert.equal(calls[2].url, '/api/stores/11/agent/sales-analysis?from=2026-11-01&to=2026-11-30&compareFrom=2026-10-01&compareTo=2026-10-30')
+  } finally { cache.clear() }
+})
+
+test('매출 AI 분석: 캐시는 회원 · 세션 · 매장 · 기간 · 비교 기간별, 잘못된 기간 · 반쪽 비교 기간은 보내지 않는다', () => {
+  const api = createSalesApi(() => assert.fail('잘못된 입력으로 요청하면 안 됨'))
+  const period = { from: '2026-11-01', to: '2026-11-30', compareFrom: '2026-10-01', compareTo: '2026-10-30' }
+  const base = salesAnalysisQueryOptions(api, scope, period)
+  for (const changed of [{ memberId: 8 }, { sessionEpoch: 3 }, { storeId: 12 }]) {
+    assert.notDeepEqual(salesAnalysisQueryOptions(api, { ...scope, ...changed }, period).queryKey, base.queryKey)
+  }
+  assert.notDeepEqual(salesAnalysisQueryOptions(api, scope, { ...period, compareFrom: '2026-10-02' }).queryKey, base.queryKey)
+  assert.equal(salesAnalysisQueryOptions(api, { ...scope, storeId: null }, period).enabled, false)
+  assert.equal(salesAnalysisJobQueryOptions(api, scope, null, []).enabled, false)
+  assert.throws(() => api.startSalesAnalysis(11, { from: '2026-11-30', to: '2026-11-01' }))
+  assert.throws(() => api.getSalesAnalysis(11, { ...period, compareTo: null }), /함께/)
+  assert.throws(() => api.startSalesAnalysis(null, period), /매장/)
+})
+
+test('매출 AI 분석 시작 실패(미연결 503)는 서버 문구를 그대로 준다', async () => {
+  const transport = createApiTransport({ base: '/api', getSession: () => ({ accessToken: 'test-access', sessionEpoch: 2 }),
+    fetcher: async () => ({ ok: false, status: 503, json: async () => ({ code: 'REQUEST_FAILED', message: 'AI 서비스에 연결하지 못했어요' }) }) })
+  await assert.rejects(createSalesApi(transport.request).startSalesAnalysis(11, { from: '2026-11-01', to: '2026-11-30' }),
+    { message: 'AI 서비스에 연결하지 못했어요', status: 503 })
 })

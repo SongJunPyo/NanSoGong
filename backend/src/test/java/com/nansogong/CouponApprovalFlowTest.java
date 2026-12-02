@@ -220,6 +220,21 @@ class CouponApprovalFlowTest {
     }
 
     @Test
+    void 조건이_형식_규칙에_맞지_않으면_승인할_수_없다_409() throws Exception {
+        // #226 리뷰: 저장된 payload 를 CouponConditionRequest 로 읽을 때도 @NotBlank · @Size 같은 형식 규칙을 본다
+        Map<String, Object> blankName = condition(from, "500");
+        blankName.put("name", "  ");
+        Long id = suggestion("coupon:store:" + storeId + ":0", 1, "PENDING", blankName);
+        decide(id, "APPROVED", null).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("COUPON_SUGGESTION_NOT_APPROVABLE"));
+
+        Map<String, Object> noMenus = condition(from, "500");
+        noMenus.put("menuIds", List.of());
+        Long empty = suggestion("coupon:store:" + storeId + ":m", 1, "PENDING", noMenus);
+        decide(empty, "APPROVED", null).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("COUPON_SUGGESTION_NOT_APPROVABLE"));
+        assertThat(counts()).containsExactly(0, 0, 0);
+    }
+
+    @Test
     void POS_연동이_없으면_승인은_409_보류는_된다() throws Exception {
         jdbc.update("UPDATE integration SET status = 'DISCONNECTED' WHERE integration_id = ?", posId);
         Long id = suggestion("coupon:store:" + storeId + ":0", 1, "PENDING", condition(from, "500"));

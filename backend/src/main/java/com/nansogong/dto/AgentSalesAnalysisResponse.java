@@ -1,5 +1,6 @@
 package com.nansogong.dto;
 
+import com.nansogong.model.SalesAnalysisMissing;
 import com.nansogong.model.SuggestionStatus;
 
 import java.time.Instant;
@@ -14,12 +15,14 @@ import java.util.List;
  * @param resultJobId      그 결과를 만든 작업
  * @param resultFinishedAt 그 작업이 끝난 시각
  * @param runningJob       진행 중 작업. 없으면 null. 진행 상태는 GET …/agent/jobs/{jobId} 로 본다
+ * @param stale            결과가 오래됨: 결과를 만든 뒤 매출 · 비용 자료가 바뀌었다 (지금 자료 기준 시각 &gt; result.dataAsOf). 결과가 없으면 false
  */
 public record AgentSalesAnalysisResponse(
         Result result,
         Long resultJobId,
         Instant resultFinishedAt,
-        AgentJobResponse runningJob
+        AgentJobResponse runningJob,
+        boolean stale
 ) {
     /** 저장된 결과 + 운영 제안마다 그 제안의 지금 상태 */
     public record Result(
@@ -28,7 +31,7 @@ public record AgentSalesAnalysisResponse(
             AgentSalesAnalysisResult.Period comparePeriod,
             List<AgentSalesAnalysisResult.Cause> causes,
             List<Action> actions,
-            List<String> missing
+            List<SalesAnalysisMissing> missing
     ) {}
 
     /**

@@ -67,8 +67,9 @@ PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추�
 - `item.pack_size` 는 구매 단위 1개가 관리 단위로 얼마인지를 담는다 (원두 1봉 = `1000` G).
 - 단가는 항상 **관리 단위 1당 가격**이다 (원두 1g당 25원). 단가 이력은 `item_cost`, 현재 단가 캐시는 `item.unit_cost` 에 둔다.
 - `integration` 칸
-  - 계약 칸: `store_id`, `provider` (`TOSS_PLACE` · `OPEN_BANKING` · `SUPPLIER`), `status`, `external_store_id`, `auth_ref`, `last_synced_at`, `last_error`
-  - 설계 칸: `external_user_ref`, `token_expires_at`, `data_scope`, `capabilities`, `connected_at`, `disconnected_at`, `sync_state`
+  - 계약 칸: `store_id`, `provider` (`TOSS_PLACE` · `OPEN_BANKING` · `SUPPLIER`), `status`, `external_store_id`, `auth_ref`, `last_synced_at`, `last_error`, `sync_state.order.completeThrough`
+  - `sync_state`는 JSON 객체다. 판매 완료일은 `{"order":{"completeThrough":"YYYY-MM-DD"}}` 모양의 한국 날짜 문자열로 저장한다 (#296). 없으면 완료일 미확인이다. 기존의 다른 종류·키는 보존한다. 조회·기록 규칙은 [판매 수집 완료일](domain.md#판매-수집-완료일)에 있다. 기존 JSONB 칸을 매핑하므로 표 구조 변경은 없다.
+  - 설계 칸: `external_user_ref`, `token_expires_at`, `data_scope`, `capabilities`, `connected_at`, `disconnected_at`, `sync_state`의 나머지 키
 - **인증값 원문(키 · 토큰 · 로그인 세션)은 DB에 넣지 않는다.** `auth_ref` 에는 저장 위치의 참조만 넣는다.
 - 재로그인 · 재인증이 필요하면 `integration.status = EXPIRED` 로 표시한다.
 
@@ -121,7 +122,7 @@ POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통�
 | `purchase_order.paid_amount` · `paid_at` | `DECIMAL(19,2)` · `TIMESTAMPTZ` | 결제 완료가 확인된 금액 · 시각 |
 | `purchase_order_item.product_options` | JSONB | 주문할 때 선택한 상품 옵션 사본 (옵션 코드, 용량, 묶음 구성, 냉장 · 멸균) |
 | `suggestion.generation_context` | JSONB | 승인 **전** 제안을 만드는 동안의 진행 · 복구 정보 (작업 참조와 생성 요약) |
-| `execution.runtime_context` | JSONB | 승인 **후** 외부 실행의 진행 · 복구 정보 |
+| `execution.runtime_context` | JSONB | 승인 **후** 외부 실행의 진행 · 복구 정보. 쿠폰 POS 등록(#227): `checkCount`(결과 확인 중 조회 횟수) · `retryable`(`false` 면 다시 보내도 같은 결과인 실패 — 기간 만료 · 조건 변경) |
 | `execution.exec_status` | `WAITING_AUTH` (인증 대기) · `CHECKING` (외부 결과 확인 중) 포함 | 실행 상태 |
 | `execution.operation` | `PURCHASE_ORDER_SEND` · `COUPON_CREATE` · `COUPON_UPDATE` | 지금 지원하는 실행 종류 |
 
@@ -143,6 +144,9 @@ POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통�
 - `suggestion` · `execution` 에는 `lease_owner` · `lease_expires_at` 칸이 없다. 여러 워커 처리 · 장애 후 자동 인계를 만들 때만 따로 검토한다. 없는 칸을 있다고 가정하지 않는다. AI 작업 단위의 처리 기한은 `ai_job.expires_at` 이 맡는다 ([AI 작업 기록](#ai-작업-기록-ai_job)).
 - `approval` 은 결정마다 한 행이다 (보류 뒤 승인이면 두 행). 승인일 때만 `approved_scope` 에 그 버전의 `payload` 사본을 둔다. Java: `Approval` · `ApprovalDecision` (#226)
 - `execution` Java: `Execution` · `ExecutionOperation` · `ExecutionStatus` (`WAITING_AUTH` · `CHECKING` 포함). 쿠폰 POS 등록의 `idempotency_key` 는 `COUPON_CREATE:{업무 키}` 다 (승인한 업무당 하나, #226).
+- 쿠폰 POS 등록 실행 (#227): `PENDING` → 잡을 때 `RUNNING`(`executed_at`) → 결과에 따라 `SUCCEEDED`(`external_ref` = POS 쿠폰 코드 · `resolved_at`) · `FAILED`(`error_msg` · `resolved_at`) · `CHECKING`(`error_msg`, 조회마다 `last_checked_at` · `runtime_context.checkCount`). 재시도는 같은 행을 `PENDING` 으로 되돌린다 (같은 키).
+  - **`scope_check` 는 보내기 직전에 꼭 남긴다**: `{ checkedAt, valid, issues: [{ code, menuId, message }] }` (승인 때와 같은 현재 조건 재검증, 자기 쿠폰은 뺀다). 조건을 읽을 수 없으면 `{ valid: false, reason: "UNREADABLE_CONDITION" }`. 기간 만료로 막히면 재검증 전이라 남지 않는다
+  - 결과 반영은 행을 잠근 뒤 아직 `RUNNING` · `CHECKING` 일 때만 한다 (서버 여러 대 · 늦은 회차가 끝난 결과를 덮지 않게)
 
 ### 쿠폰 사용 장부
 

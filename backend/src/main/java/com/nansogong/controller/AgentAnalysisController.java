@@ -47,7 +47,7 @@ public class AgentAnalysisController {
     @GetMapping
     @Operation(summary = "매출 AI 분석 결과",
             description = "같은 기간 · 비교 기간의 가장 최근 완료 결과(result, 없으면 null)와 진행 중 작업(runningJob)을 줍니다. "
-                    + "다시 분석하는 동안이나 새 분석이 실패해도 이전 결과를 계속 줍니다. actions[].suggestionStatus 는 가리키는 제안의 지금 상태입니다.")
+                    + "다시 분석하는 동안이나 새 분석이 실패해도 이전 결과를 계속 줍니다. actions[].suggestionStatus 는 가리키는 제안의 지금 상태입니다. stale 은 결과를 만든 뒤 매출 · 비용 자료가 바뀌었으면 true 입니다.")
     public AgentSalesAnalysisResponse result(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                              @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                                              @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
