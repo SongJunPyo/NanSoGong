@@ -77,14 +77,14 @@ public class AgentJobService {
     @Transactional(readOnly = true)
     public RecipeContextResponse recipeContext(Long jobId) {
         AgentJob job = requireRecipeJob(jobId);
-        return recipeDraftService.context(job.getRequestedByMemberId(), job.getStoreId());
+        return recipeDraftService.context(job.getRequestedByMemberId(), job.getStoreId(), draftMenuIdOf(job));
     }
 
     /** #35 ② 레시피 초안 검증 */
     @Transactional(readOnly = true)
     public RecipeDraftValidateResponse validateRecipeDraft(Long jobId, RecipeDraftValidateRequest request) {
         AgentJob job = requireRecipeJob(jobId);
-        return recipeDraftService.validate(job.getRequestedByMemberId(), job.getStoreId(), request);
+        return recipeDraftService.validate(job.getRequestedByMemberId(), job.getStoreId(), draftMenuIdOf(job), request);
     }
 
     /**
@@ -206,6 +206,13 @@ public class AgentJobService {
         }
         // 정기 자동 추천(#193)은 요청자가 없다. 매장은 작업 행으로 정한다
         return menuImproveTargetService.context(job.getStoreId(), menuIdOf(job));
+    }
+
+    /** 레시피 초안 작업의 대상 메뉴 (옵션이면 옵션 모드, #220). 신메뉴 추천 작업 · 메뉴 번호가 없는 예전 작업은 null */
+    static Long draftMenuIdOf(AgentJob job) {
+        Object value = job.getJobType() != AgentJobType.RECIPE_DRAFT || job.getRequestParams() == null
+                ? null : job.getRequestParams().get("menuId");
+        return value instanceof Number number ? number.longValue() : null;
     }
 
     /** 메뉴 개선 추천 작업의 대상 메뉴 (작업 입력 request_params.menuId, Spring 이 시작할 때 넣는다) */

@@ -269,3 +269,10 @@ test('트렌드 출처 링크는 실제로 조회한 네이버 데이터랩 값�
   assert.equal(trendSourceLink({ ...real, source: 'OTHER' }), null)
   assert.equal(trendSourceLink(null), null)                                             // 조회하지 않음
 })
+
+test('옵션 초안은 수량 안내를 "0이 아닌 값"으로, 기본 메뉴 초안은 "0보다 큰 값"으로 한다 (#220)', () => {
+  const suggestion = { payload: { lines: [{ itemName: '우유', quantity: '0', unit: 'ML' }] }, evidence: { lines: [{ ok: false, reason: 'INVALID_QTY', itemId: 2, unit: 'ML' }] } }
+  assert.match(recipeRowsFromSuggestion(suggestion, { delta: true })[0].note, /0이 아닌 값/)
+  assert.match(recipeRowsFromSuggestion(suggestion)[0].note, /0보다 큰 값/)
+  assert.match(aiFailureMessage('BASE_MENU_NOT_FOUND'), /기본 메뉴를 먼저 확인/)
+})

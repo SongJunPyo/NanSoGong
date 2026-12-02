@@ -1,29 +1,42 @@
 import { useRef, useState } from 'react'
-import { Pencil, Plus } from 'lucide-react'
+import { Pencil, Plus, Sparkles } from 'lucide-react'
 import { Card, H2, Pill } from '@/components/common/ui'
 import { Sheet } from '@/components/ui/sheet'
 import { ButtonLoading } from '@/components/ui/loading'
 import { toast } from '@/components/ui/toast'
-import { useMenuActions, useRecipe, useRecipes } from '@/features/menu/queries'
-import { previewOptions, recipeRowsFromResponse, sameRecipe, toRecipeItems, unitLabel, validateRecipeRows } from '@/features/menu/menuModel'
+import { useMenuActions, useRecipe, useRecipeDraft, useRecipes } from '@/features/menu/queries'
+import {
+  RECIPE_DRAFT_STATUS, aiFailureMessage, previewOptions, recipeRowsFromResponse, recipeRowsFromSuggestion, sameRecipe, toRecipeItems,
+  unitLabel, validateRecipeRows,
+} from '@/features/menu/menuModel'
 import { won } from '@/lib/format'
 import { MenuPriceField, MenuSelect, MenuTextField } from './MenuFields'
 import RecipeEditor from './RecipeEditor'
 
 const OPTION_STATE = { ON_SALE: { label: '사용 중', tone: 'ok' }, SOLD_OUT: { label: '품절', tone: 'amber' }, INACTIVE: { label: '사용 중지', tone: 'gray' } }
 
-/** 옵션 추가 · 수정 폼. 옵션 정보를 저장한 뒤 레시피(기본 대비 증감량)가 바뀌었으면 이어서 저장한다 */
+/**
+ * 옵션 추가 · 수정 폼. 옵션 정보를 저장한 뒤 레시피(기본 대비 증감량)가 바뀌었으면 이어서 저장한다.
+ * AI 레시피 초안(#220)은 저장된 옵션에만 요청할 수 있다. 초안을 보고 저장하면 레시피에 그 제안 번호를 남긴다
+ */
 function OptionForm({ menu, option, initialRows, onDone }) {
   const [name, setName] = useState(option?.name ?? '')
   const [price, setPrice] = useState(option ? Number(option.price) : 0)
   const [rows, setRows] = useState(initialRows)
   const [optionId, setOptionId] = useState(option?.id ?? null)
+  const [suggestionId, setSuggestionId] = useState(null)
   const [error, setError] = useState('')
   const lock = useRef(false)
   const action = useMenuActions()
+  const aiDraft = useRecipeDraft(optionId)
+  // AI 초안이 오면 편집기에 채운다 (같은 제안은 한 번만, MenuForm 과 같은 방식)
+  if (aiDraft.suggestion && aiDraft.suggestion.suggestionId !== suggestionId) {
+    setSuggestionId(aiDraft.suggestion.suggestionId)
+    setRows(recipeRowsFromSuggestion(aiDraft.suggestion, { delta: true }))
+  }
   const save = async (event) => {
     event.preventDefault()
-    if (lock.current) return
+    if (lock.current || aiDraft.running) return
     const changed = !sameRecipe(rows, initialRows)
     const message = !name.trim() ? '옵션명을 입력해 주세요.' : price === '' || !Number.isSafeInteger(Number(price)) || Number(price) < 0 ? '추가 금액은 0 이상의 정수로 입력해 주세요.' : changed ? validateRecipeRows(rows, { delta: true }) : ''
     if (message) { setError(message); return }
@@ -35,7 +48,7 @@ function OptionForm({ menu, option, initialRows, onDone }) {
       savedId = saved.id
       setOptionId(saved.id)
       if (changed) {
-        try { await action.mutateAsync((api, storeId) => api.saveRecipe(storeId, savedId, { items: toRecipeItems(rows) })) }
+        try { await action.mutateAsync((api, storeId) => api.saveRecipe(storeId, savedId, { items: toRecipeItems(rows), suggestionId })) }
         catch (err) { setError('옵션은 저장했어요. 레시피는 저장하지 못했어요: ' + err.message); return }
       }
       toast('옵션을 저장했어요.')
@@ -47,11 +60,19 @@ function OptionForm({ menu, option, initialRows, onDone }) {
     <form onSubmit={save} noValidate className="flex flex-col gap-4 pb-3">
       <p className="text-caption text-ink-sub">기본 메뉴: <strong className="text-ink">{menu.name}</strong></p>
       <div className="grid grid-cols-2 gap-3"><MenuTextField label="옵션명" value={name} maxLength={100} onChange={(event) => setName(event.target.value)} placeholder="예: 샷 추가" /><MenuPriceField label="추가 금액" value={price} onChange={setPrice} /></div>
-      <h3 className="text-label font-bold text-ink">레시피 변경 (기본 레시피 대비)</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-label font-bold text-ink">레시피 변경 (기본 레시피 대비)</h3>
+        <ButtonLoading loading={aiDraft.running} loadingText="AI가 만드는 중..." disabled={!optionId || action.isPending} full={false} variant="secondary" className="min-h-11 text-label" onClick={aiDraft.start}><Sparkles size={15} aria-hidden="true" />AI 초안 받기</ButtonLoading>
+      </div>
+      {!optionId && <p className="text-caption text-ink-sub">옵션을 먼저 저장하면 AI 레시피 초안을 받을 수 있어요.</p>}
+      {RECIPE_DRAFT_STATUS[aiDraft.status] && <p role="status" className="text-caption text-woori-blue">{RECIPE_DRAFT_STATUS[aiDraft.status]}</p>}
+      {aiDraft.status === 'FAILED' && <p role="alert" className="text-caption text-danger">{aiFailureMessage(aiDraft.job?.errorCode)}</p>}
+      {aiDraft.error && <p role="alert" className="text-caption text-danger">{aiDraft.error.message}</p>}
+      {suggestionId && <p className="rounded-lg bg-woori-tint p-3 text-caption text-woori-deep">AI 초안이에요. 빼는 재료는 음수, 더하는 재료는 양수예요. 확인하고 고친 뒤 저장해 주세요. 저장 전에는 재고 차감에 쓰지 않아요.</p>}
       <RecipeEditor delta rows={rows} onChange={setRows} />
       <p className="text-caption text-ink-sub">재료를 모두 지우고 저장하면 이 옵션은 재료를 바꾸지 않아요.</p>
       {error && <p role="alert" className="text-caption text-danger">{error}</p>}
-      <div className="grid grid-cols-2 gap-2"><button type="button" disabled={action.isPending} onClick={onDone} className="rounded-input border border-line text-label font-bold text-ink">취소</button><ButtonLoading type="submit" loading={action.isPending} loadingText="저장 중...">옵션 저장</ButtonLoading></div>
+      <div className="grid grid-cols-2 gap-2"><button type="button" disabled={action.isPending} onClick={onDone} className="rounded-input border border-line text-label font-bold text-ink">취소</button><ButtonLoading type="submit" loading={action.isPending} loadingText="저장 중..." disabled={aiDraft.running}>옵션 저장</ButtonLoading></div>
     </form>
   )
 }
