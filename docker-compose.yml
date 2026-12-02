@@ -136,7 +136,7 @@ services:
   # 🧠 (선택) AI 서비스 (ai/Dockerfile, ai/README.md). 같은 이미지로 API 서버 · 표 만들기 · 워커를 띄운다
   #    Spring(app) 은 http://ai-api:8000 으로 부른다. 내 PC 에서는 http://localhost:8001 (8000 은 web 프로필이 쓴다)
   #    토큰 두 개는 서로 다른 값을 쓴다: AI_SERVICE_TOKEN(Spring → Python) · INTERNAL_API_TOKEN(Python → Spring). 값은 .env
-  #    ai 프로필은 AWS dev EC2 도 켠다 (API 서버만). 아래 ai-worker 프로필은 내 PC 전용이다
+  #    AWS dev EC2 도 ai · ai-worker 프로필을 켠다 (docker-compose.dev.yml · infra/dev/update.sh). prod 는 compose 가 아니라 CodeDeploy (infra/codedeploy)
   ai-api:
     build: ./ai
     image: nansogong-ai:local
@@ -149,8 +149,8 @@ services:
       AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-}
       AI_DATABASE_URL: ${AI_DATABASE_URL:-}
 
-  # 🧠 (선택, 내 PC 전용) ai-worker 프로필: ① 저장소 준비 → ② 표 만들기 → ③ 워커 순서로 뜬다
-  #    dev EC2 에는 아직 띄우지 않는다 (Spring 이 Python 을 부르는 코드가 생기면 dev 배포를 따로 한다)
+  # 🧠 (선택) ai-worker 프로필: ① 저장소 준비 → ② 표 만들기 → ③ 워커 순서로 뜬다
+  #    dev EC2 는 docker-compose.dev.yml 이 온프레미스 DB · ECR 이미지로 바꿔서 띄운다
   #    ① ai-db-init: postgres 컨테이너에 Python 전용 계정(ai_app) · ai 스키마 (infra/ai-db/init.sql). 여러 번 해도 결과가 같다
   ai-db-init:
     image: postgres:17-alpine

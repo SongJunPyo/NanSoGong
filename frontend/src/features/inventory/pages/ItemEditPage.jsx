@@ -13,13 +13,16 @@ import {
   useCreateSupplier, useInventoryItem, usePurchaseSetting, useSaveInventoryItem, useSuppliers, useUpdateSupplier,
 } from '@/features/inventory/queries'
 import { ITEM_CATEGORIES, ITEM_UNITS, PACK_LABELS, UNIT_LABEL } from '@/features/inventory/display'
-import { SHOPS, isPhone, isWebUrl, nextPurchaseConfig, shopFromUrl, supplierKind, withRo } from '@/features/inventory/orderMethod'
+import {
+  SHOPS, isPhone, isWebUrl, leadTimeProblem, nextPurchaseConfig, parseLeadTime, shopFromUrl, supplierKind, withRo,
+} from '@/features/inventory/orderMethod'
 
 const ITEM_NAME_ERROR_ID = 'item-name-error'
 const PACK_ERROR_ID = 'pack-size-error'
 const PRICE_ERROR_ID = 'pack-price-error'
 const PRODUCT_URL_ERROR_ID = 'product-url-error'
 const SHEET_ERROR_ID = 'supplier-sheet-error'
+const LEAD_TIME_ERROR_ID = 'lead-time-error'
 
 const inputCls =
   'h-[52px] w-full min-w-0 rounded-input bg-surface-muted px-4 text-body font-medium text-ink outline-none placeholder:font-normal placeholder:text-ink-mute focus:ring-2 focus:ring-woori-blue'
@@ -195,7 +198,7 @@ function ItemForm({ title, item, setting }) {
 
   const saveItem = () => {
     setTriedSave(true)
-    if (!itemName.trim() || packSizeError || packPriceError || supplier.productUrlError) return
+    if (!itemName.trim() || packSizeError || packPriceError || supplier.productUrlError || supplier.leadTimeError) return
     const itemBody = {
       name: itemName.trim(),
       itemType,
@@ -349,6 +352,18 @@ function useSupplierChoice(setting) {
   const productUrlError =
     tab !== 'online' || productUrl.trim() === '' ? '' : !isWebUrl(productUrl) ? 'http:// 또는 https:// 로 시작하는 주소를 넣어 주세요' : ''
 
+  // 배송 기간 (#118 보완): 고른 공급처의 값. 거래처 값이라 그 거래처의 다른 품목에도 적용된다. 공급처를 바꿔도 입력한 값은 거래처별로 기억한다
+  const suppliers = useSuppliers()
+  const list = suppliers.data ?? []
+  const leadTarget = tab === 'online'
+    ? (shopName ? (list.find((s) => s.name === shopName) ?? { name: shopName }) : null)
+    : (list.find((s) => s.id === regularId) ?? null)
+  const leadKey = leadTarget ? (leadTarget.id ?? `new:${leadTarget.name}`) : null
+  const [leadTimeEdits, setLeadTimeEdits] = useState({})
+  const leadTimeText = leadKey == null ? '' : (leadTimeEdits[leadKey] ?? (leadTarget.leadTimeDays == null ? '' : String(leadTarget.leadTimeDays)))
+  const setLeadTimeText = (text) => setLeadTimeEdits((edits) => ({ ...edits, [leadKey]: text }))
+  const leadTimeError = leadKey == null ? '' : leadTimeProblem(leadTimeText)
+
   // 상품 주소를 붙여 넣으면 쇼핑몰을 짐작해서 골라 준다 (쿠팡 · 네이버 주소일 때만)
   const setProductUrl = (text) => {
     setProductUrlText(text)
@@ -363,12 +378,18 @@ function useSupplierChoice(setting) {
     const supplierChanged = online ? !(currentKind === 'online' && current.name === shopName) : regularId !== (current?.id ?? null)
     const purchaseConfig = nextPurchaseConfig(config, { supplierChanged, ...(online ? { productUrl, searchKeyword } : {}) })
     if (isNew && !supplier.shopName && !supplier.supplierId && !(online && searchKeyword.trim())) return {}
+    // 배송 기간은 고친 거래처가 있을 때만 보낸다 (새 쇼핑몰은 만들 때 함께)
+    if (leadKey != null && (leadTimeEdits[leadKey] !== undefined || !leadTarget.id)) {
+      supplier.leadTimeDays = parseLeadTime(leadTimeText)
+      if (leadTarget.id && !online) supplier.current = leadTarget
+    }
     return { supplier, purchaseConfig }
   }
 
   return {
     tab, setTab, regularId, setRegularId, shopName, setShopName,
     productUrl, setProductUrl, productUrlError, searchKeyword, setSearchKeyword, toSave,
+    leadTarget, leadTimeText, setLeadTimeText, leadTimeError,
   }
 }
 
@@ -454,6 +475,27 @@ function SupplierCard({ choice, itemName, showErrors }) {
                   : `상품 주소를 비우면, 부족할 때 ${choice.shopName}에서 품목명으로 찾아 드려요.`}
           </p>
         </>
+      )}
+
+      {choice.leadTarget && (
+        <div className="flex flex-col">
+          <TextField
+            label={`배송 기간 (일) · ${choice.leadTarget.name}`}
+            value={choice.leadTimeText}
+            onChange={choice.setLeadTimeText}
+            placeholder="예: 1 (당일이면 0)"
+            maxLength={3}
+            inputMode="numeric"
+            invalid={showErrors && !!choice.leadTimeError}
+            errorId={LEAD_TIME_ERROR_ID}
+          />
+          <InlineError id={LEAD_TIME_ERROR_ID}>{showErrors ? choice.leadTimeError : ''}</InlineError>
+          <p className="text-caption text-ink-sub">
+            {choice.leadTimeText.trim() === ''
+              ? '주문하고 받기까지 며칠 걸리나요? 비워 두면 언제 주문해야 할지(발주 검토 기준)를 계산하지 못해요.'
+              : `주문하고 받기까지 걸리는 날이에요. ${choice.leadTarget.name}에서 사는 다른 품목에도 함께 적용돼요.`}
+          </p>
+        </div>
       )}
 
       <SupplierSheet

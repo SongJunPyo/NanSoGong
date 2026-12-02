@@ -3,7 +3,7 @@ import { useStoreSelection } from '@/store/useStoreSelection'
 import { useAuthStore } from '@/store/useAuthStore'
 import * as salesApi from '@/api/sales'
 import { cashflowQueryOptions, cashflowTransactionsQueryOptions } from './cashflow-queries'
-import { salesCalendarExpensesQueryOptions, salesCalendarQueryOptions, salesDayQueryOptions, salesProfitQueryOptions, salesSummaryQueryOptions } from './sales-queries'
+import { salesCalendarExpensesQueryOptions, salesCalendarQueryOptions, salesDayQueryOptions, salesForecastQueryOptions, salesProfitQueryOptions, salesSummaryQueryOptions } from './sales-queries'
 import * as mock from './mock'
 import { expenseBanksQueryOptions, expenseConfirmationsQueryOptions, expenseDetailQueryOptions, expenseDuplicatesQueryOptions, expenseListQueryOptions, expenseMutationOptions, sameExpenseScope } from './expense-queries'
 
@@ -51,6 +51,10 @@ export function useSalesProfit(range) {
   return useQuery(salesProfitQueryOptions(salesApi, useCashflowScope(), range))
 }
 
+export function useSalesForecast(range) {
+  return useQuery(salesForecastQueryOptions(salesApi, useCashflowScope(), range))
+}
+
 export const useExpenses = (params) => useQuery(expenseListQueryOptions(salesApi, useCashflowScope(), params))
 export const useExpense = (id) => useQuery(expenseDetailQueryOptions(salesApi, useCashflowScope(), id))
 export const useExpenseConfirmations = (month) => useQuery(expenseConfirmationsQueryOptions(salesApi, useCashflowScope(), month))
@@ -66,5 +70,4 @@ export function useExpenseActions() {
 }
 export const useCosts = () => useMockQuery(['sales', 'costs'], mock.costs)
 export const useSalesSummary = () => useMockQuery(['sales', 'salesSummary'], mock.salesSummary)
-export const useMenuSales = () => useMockQuery(['sales', 'menuSales'], mock.menuSales)
 export const useSalesAnalytics = () => useMockQuery(['sales', 'analytics'], mock.salesAnalytics)

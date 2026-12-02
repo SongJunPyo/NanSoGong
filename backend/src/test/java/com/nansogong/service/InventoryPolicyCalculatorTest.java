@@ -2,14 +2,18 @@ package com.nansogong.service;
 
 import com.nansogong.service.InventoryPolicyCalculator.DailyForecast;
 import com.nansogong.service.InventoryPolicyCalculator.Result;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -269,5 +273,78 @@ class InventoryPolicyCalculatorTest {
     @Test
     void 배송_기간이_음수면_잘못_부른_것이다() {
         assertThatThrownBy(() -> latte(daily(14, "40", "50"), -1)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    // ---- 날별 예상 소모 · 소진 예상일 (#118 Step 5) ----
+
+    @Test
+    void 근거에_기준일부터_날별_예상_소모를_최대_14일_남긴다() {
+        assertThat(latte(daily(20, "40", "50"), 2).basis().get("dailyUse")).asInstanceOf(InstanceOfAssertFactories.LIST)
+                .hasSize(14).allSatisfy(use -> assertThat((BigDecimal) use).isEqualByComparingTo("8000"));
+        // 예측이 10일뿐이면 10일 치 (기준은 L + R = 9일이면 정할 수 있다)
+        Result tenDays = latte(daily(10, "40", "50"), 2);
+        assertThat(tenDays.calculated()).isTrue();
+        assertThat(tenDays.basis().get("dailyUse")).asInstanceOf(InstanceOfAssertFactories.LIST).hasSize(10);
+        // 기준을 정하지 못했으면 남기지 않는다
+        assertThat(latte(daily(3, "40", "50"), 2).basis()).doesNotContainKey("dailyUse");
+    }
+
+    /** 그날 00:00 (한국): 오늘 몫을 하루 치 다 뺀다 */
+    static ZonedDateTime at(LocalDate day) {
+        return day.atStartOfDay(ZoneId.of("Asia/Seoul"));
+    }
+
+    /** forecastFrom 부터 날별 예상 소모 (DB JSON 에서 읽은 것처럼 숫자 타입을 섞는다) */
+    static Map<String, Object> basisWithUse(Object... uses) {
+        return Map.of("forecastFrom", FROM.toString(), "dailyUse", List.of(uses));
+    }
+
+    @Test
+    void 소진_예상일은_추정_재고에서_오늘부터_날마다_빼서_0_이하가_되는_날() {
+        Map<String, Object> basis = basisWithUse(8000, 8000.0, "8000", new BigDecimal("8000"), 8000);
+        // 20,000 → 12-01 12,000 → 12-02 4,000 → 12-03 -4,000: 12-03
+        assertThat(InventoryPolicyCalculator.depletionDate(new BigDecimal("20000"), basis, at(FROM))).isEqualTo(LocalDate.of(2026, 12, 3));
+        // 딱 0 이 되는 날도 그날이다
+        assertThat(InventoryPolicyCalculator.depletionDate(new BigDecimal("16000"), basis, at(FROM))).isEqualTo(LocalDate.of(2026, 12, 2));
+        // 하루 지나 다시 보면 지난날은 빼지 않고 오늘부터 센다: 12-02 부터 20,000 → 12-04
+        assertThat(InventoryPolicyCalculator.depletionDate(new BigDecimal("20000"), basis, at(FROM.plusDays(1)))).isEqualTo(LocalDate.of(2026, 12, 4));
+    }
+
+    @Test
+    void 오늘은_남은_시간_비율만큼만_뺀다() {
+        Map<String, Object> basis = basisWithUse(8000, 8000, 8000);
+        // 18:00 (6시간 = 1/4 남음): 오늘 2,000 → 10,000 남음 → 내일 2,000 → 모레 0 이하
+        ZonedDateTime evening = FROM.atTime(18, 0).atZone(ZoneId.of("Asia/Seoul"));
+        assertThat(InventoryPolicyCalculator.depletionDate(new BigDecimal("12000"), basis, evening)).isEqualTo(LocalDate.of(2026, 12, 3));
+        // 같은 재고라도 00:00 이면 오늘 8,000 → 내일 0: 하루 이르다
+        assertThat(InventoryPolicyCalculator.depletionDate(new BigDecimal("12000"), basis, at(FROM))).isEqualTo(LocalDate.of(2026, 12, 2));
+        // 남은 몫보다 재고가 적으면 오늘
+        assertThat(InventoryPolicyCalculator.depletionDate(new BigDecimal("1500"), basis, evening)).isEqualTo(FROM);
+    }
+
+    @Test
+    void 재고가_0_이하면_예측과_관계없이_오늘() {
+        assertThat(InventoryPolicyCalculator.depletionDate(BigDecimal.ZERO, null, at(FROM))).isEqualTo(FROM);
+        assertThat(InventoryPolicyCalculator.depletionDate(new BigDecimal("-3"), Map.of(), at(FROM))).isEqualTo(FROM);
+    }
+
+    @Test
+    void 소진_예상일을_모르면_null() {
+        BigDecimal stock = new BigDecimal("20000");
+        // 기준점이 없다 (추정 재고 없음)
+        assertThat(InventoryPolicyCalculator.depletionDate(null, basisWithUse(8000), at(FROM))).isNull();
+        // 예상 소모 0: 줄지 않는다
+        assertThat(InventoryPolicyCalculator.depletionDate(stock, basisWithUse(0, 0, 0), at(FROM))).isNull();
+        // 예측 기간 안에 소진되지 않는다
+        assertThat(InventoryPolicyCalculator.depletionDate(stock, basisWithUse(1000, 1000, 1000), at(FROM))).isNull();
+        // 산정 전 · 산정 실패 · 예전 모양(데모 데이터) 근거
+        assertThat(InventoryPolicyCalculator.depletionDate(stock, null, at(FROM))).isNull();
+        assertThat(InventoryPolicyCalculator.depletionDate(stock, Map.of("reason", "NO_FORECAST", "forecastFrom", "2026-12-01"), at(FROM))).isNull();
+        assertThat(InventoryPolicyCalculator.depletionDate(stock, Map.of("basis", "최근 28일 평균 사용량", "dailyUsage", 8000), at(FROM))).isNull();
+        // 오늘이 예측 기간을 지났다 · 기준일 전이다
+        assertThat(InventoryPolicyCalculator.depletionDate(stock, basisWithUse(8000, 8000, 8000), at(FROM.plusDays(3)))).isNull();
+        assertThat(InventoryPolicyCalculator.depletionDate(stock, basisWithUse(8000, 8000, 8000), at(FROM.minusDays(1)))).isNull();
+        // 읽을 수 없는 값
+        assertThat(InventoryPolicyCalculator.depletionDate(stock, basisWithUse("abc", 8000, 8000), at(FROM))).isNull();
     }
 }

@@ -2,7 +2,7 @@
 
 AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수요 예측)을 만들 때 지킬 규칙입니다. 구성 요소와 Spring · Python 경계는 [아키텍처](architecture.md), 발주 · 쿠폰 · 메뉴의 업무 규칙은 [도메인 규칙](domain.md)에 있습니다.
 
-> **AI 흐름은 Python · LangGraph로 만듭니다** (최상위 `ai/`). 지금은 작업 접수 · 워커 · 레시피 초안 흐름(신메뉴 추천 모드 포함) · 메뉴 개선 추천 흐름(가짜 Spring · 가짜 LLM 테스트까지) · 쿠폰 제안 흐름(로컬에서 실제 Spring 내부 API · 가짜 LLM 으로 작업 시작부터 검토 대기 · 보류 저장, 승인까지 확인) · 수요예측 API(임시 예측기) · Spring 내부 API 클라이언트 · LangSmith 추적 틀 · JSON 로그까지 있고, 신메뉴 추천은 로컬에서 실제 Spring 내부 API · 실제 OpenAI 모델로 작업 시작부터 제안 저장 · 화면 상세 조회까지 이어서 돌려 봤습니다. 실제 Claude 호출 · 실제 LangSmith 추적 확인은 아직입니다. Spring은 레시피 초안 · 신메뉴 추천 · 메뉴 개선 추천(사장님 요청 · 매일 05:00 자동) · 쿠폰 제안 작업 시작, 작업 조회 · 제안 조회 API, Spring → Python 접수 호출(`AgentJobStartService`), 수요예측 호출 · 응답 검증 · 저장(`AgentForecastClient` · `AgentForecastService`. 스케줄러 · 입력 집계는 아직), 신메뉴 추천 맥락 · 트렌드 내부 API, 쿠폰 맥락 · 조건 검증 내부 API까지 있습니다. 작업 취소는 아직 없습니다. 백엔드의 `ai/` 패키지와 Spring AI 의존성 · 설정은 비어 있는 틀로만 남아 있습니다. 같은 업무의 AI 호출을 Java와 Python 양쪽에 만들지 않습니다.
+> **AI 흐름은 Python · LangGraph로 만듭니다** (최상위 `ai/`). 지금은 작업 접수 · 워커 · 레시피 초안 흐름(신메뉴 추천 모드 포함) · 메뉴 개선 추천 흐름(가짜 Spring · 가짜 LLM 테스트까지) · 쿠폰 제안 흐름(로컬에서 실제 Spring 내부 API · 가짜 LLM 으로 작업 시작부터 검토 대기 · 보류 저장, 승인까지 확인) · 수요예측 API(LightGBM `lgbm-v2`) · Spring 내부 API 클라이언트 · LangSmith 추적 틀 · JSON 로그까지 있고, 신메뉴 추천은 로컬에서 실제 Spring 내부 API · 실제 OpenAI 모델로 작업 시작부터 제안 저장 · 화면 상세 조회까지 이어서 돌려 봤습니다. 실제 Claude 호출 · 실제 LangSmith 추적 확인은 아직입니다. Spring은 레시피 초안 · 신메뉴 추천 · 메뉴 개선 추천(사장님 요청 · 매일 05:00 자동) · 쿠폰 제안 작업 시작, 작업 조회 · 제안 조회 API, Spring → Python 접수 호출(`AgentJobStartService`), 수요예측 호출 · 응답 검증 · 저장(`AgentForecastClient` · `AgentForecastService`. 스케줄러 · 입력 집계는 아직), 신메뉴 추천 맥락 · 트렌드 내부 API, 쿠폰 맥락 · 조건 검증 내부 API까지 있습니다. 작업 취소는 아직 없습니다. 백엔드의 `ai/` 패키지와 Spring AI 의존성 · 설정은 비어 있는 틀로만 남아 있습니다. 같은 업무의 AI 호출을 Java와 Python 양쪽에 만들지 않습니다.
 
 ## 기본 원칙
 
@@ -76,7 +76,8 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 | 검증 · 수정 | Spring 검증에 실패하면 실패 문장과 계산 값(메뉴별 할인액 · 최대 할인 부담 · 남는 예산)을 주고 다시 만든다. 수정 한도는 `min(readjustLimit, 2)`. 실패가 고칠 수 없는 코드(`NO_COUPON_SETTINGS`)뿐이면 수정 없이 보류한다 |
 | 형식 오류 | 첫 생성에서 나면 저장 없이 `FAILED`(`GENERATION_FAILED`). 수정 중에 나면 직전 조건으로 보류(`NEEDS_FIX`) 저장 |
 | 결과 | `suggestion`(`COUPON`). 검증 통과는 `PENDING`(제목 = 쿠폰 이름, 요약 = `reason`), 한도까지 실패하면 `NEEDS_FIX`(`stage: VALIDATION`, 마지막 조건). 보류도 제안을 저장했으므로 작업은 `SUCCEEDED` 다. `evidence` = `stage` · `issues` · `validation` · `revisions` |
-| 아직 없음 | 요일별 판매(Spring이 아직 `null`), 재고 충돌 검증(`STOCK_CONFLICT`), 재생성 입력(구현-2-7) |
+| 재생성 | 사장님 요청 문구(작업 입력 `request`)와 기준 제안(맥락 `baseSuggestion`)으로 다시 만든다 (#195). Spring 쪽(시작 · 맥락 · 저장)은 있고, **Python 이 이 둘을 프롬프트에 넣는 부분은 아직**이다 |
+| 아직 없음 | 요일별 판매(Spring이 아직 `null`), 재고 충돌 검증(`STOCK_CONFLICT`), 재생성 입력의 프롬프트 반영(Python) |
 
 ## 공통 작업 순서
 
@@ -129,7 +130,7 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 - `ml/` 에서 학습 · 검증한 모델 버전을 FastAPI가 불러와 예측한다. 요청마다 학습하지 않는다.
 - Spring `@Scheduled`(ShedLock)가 매장 단위로 Python `/forecast` 를 부르고, Spring이 검증한 뒤 `demand_forecast` 에 저장한다. Python이 업무 DB에 직접 쓰지 않는다.
 - `/forecast` 는 작업(`ai_job`)이 아니라 바로 계산해서 돌려주는 API다. 오류 코드는 `contracts/forecast/` 에 있다.
-- 예측기는 공통 틀(`ai/app/forecast/predictor.py`) 뒤에 둔다. 지금은 임시 예측기 `placeholder-ma` (같은 요일 최근 4주 평균)이고, 실제 발주 판단용 정확도가 아니다. 모델이 오면 같은 틀의 예측기로 바꾼다.
+- 예측기는 공통 틀(`ai/app/forecast/predictor.py`) 뒤에 둔다. 서버는 `lgbm-v2`(`lightgbm_predictor.py`)를 쓴다 (`routes.load_predictor`). 임시 예측기 `placeholder-ma` (같은 요일 최근 4주 평균)는 비교용으로 코드에만 남긴다.
 - 예측기 결과도 믿지 않는다. 메뉴 순서 · 개수, 예측 기간의 모든 날, 수량 범위가 계약에 맞지 않으면 오류로 돌려준다.
 - 입력은 POS 판매 기반 **메뉴별 일별 판매량(28일) + 메뉴 분류 + 날짜별 휴무 · 매장 일정**이다 (원본 주문이 아니다, #201). 요일 · 공휴일 등 날짜 특성은 Python이 날짜로 만든다. 모양 · 기간은 `contracts/forecast/` 에 적는다.
 - **날씨는 모델 입력이 아니다.** LangGraph가 Spring 조회 API로 받아 LLM 프롬프트 맥락으로만 쓴다. 공휴일 · 매장 일정 · 휴무는 모델 입력이다.

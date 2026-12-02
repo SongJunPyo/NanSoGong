@@ -7,7 +7,7 @@ import StockLevelBar from '@/features/inventory/components/StockLevelBar'
 import { useInventoryItem, useItemTransactions, usePurchaseSetting, useStockCounts, useStockSummary } from '@/features/inventory/queries'
 import { orderMethodOf, telHref, withRo } from '@/features/inventory/orderMethod'
 import {
-  COUNT_TYPE_LABEL, ITEM_TYPE_LABEL, STOCK_STATUS, TXN_TYPE_LABEL, UNIT_LABEL,
+  COUNT_TYPE_LABEL, ITEM_TYPE_LABEL, STOCK_STATUS, TXN_TYPE_LABEL, UNIT_LABEL, policyAction, statusHint,
   baseText, formatNumber, formatQty, formatStockTime, hasPack, signedQty, stockQtyParts, thresholdText,
 } from '@/features/inventory/display'
 import { won } from '@/lib/format'
@@ -240,7 +240,12 @@ function StockCard({ stock, row }) {
         {parts ? parts.main : '수량 모름'}
         {parts?.sub && <span className={`ml-1.5 text-[16px] font-medium ${SUB}`}>{parts.sub}</span>}
       </p>
-      {s?.hint && <p className="text-label text-ink-sub">{s.hint}</p>}
+      {statusHint(row) && <p className="text-label text-ink-sub">{statusHint(row)}</p>}
+      {policyAction(row) && (
+        <div>
+          <Button variant="text" to={policyAction(row).to}>{policyAction(row).label}</Button>
+        </div>
+      )}
       <p className={`text-[13px] ${SUB}`}>
         {baseText(row)}
         {row.lastChangedAt && ` · 마지막 변동 ${formatStockTime(row.lastChangedAt)}`}

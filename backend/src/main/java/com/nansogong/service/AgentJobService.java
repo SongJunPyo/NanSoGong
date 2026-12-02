@@ -26,6 +26,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.EnumSet;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -139,7 +140,9 @@ public class AgentJobService {
     @Transactional(readOnly = true)
     public CouponContextResponse couponContext(Long jobId) {
         AgentJob job = requireCouponJob(jobId);
-        return couponSuggestService.context(job.getRequestedByMemberId(), job.getStoreId());
+        Regeneration regeneration = regenerationOf(job);
+        return couponSuggestService.context(job.getRequestedByMemberId(), job.getStoreId(), job.getWorkflowKey(),
+                regeneration == null ? null : regeneration.baseSuggestionId());
     }
 
     /** #150 쿠폰 조건 후보 검증 (contracts/coupon-suggest/validate.*.json). 저장하지 않는다 */
@@ -212,6 +215,21 @@ public class AgentJobService {
             return number.longValue();
         }
         throw new ResponseStatusException(HttpStatus.CONFLICT, "작업 입력에 메뉴 번호가 없습니다");
+    }
+
+    /** 쿠폰 추천안 재생성 작업의 입력 (#195). Spring 이 시작할 때 request_params 에 넣는다 */
+    record Regeneration(Long baseSuggestionId, String request) {}
+
+    /** 쿠폰 재생성 작업이면 그 입력, 아니면 null. 쿠폰 제안 작업에서만 읽는다 (다른 작업이 같은 이름의 키를 넣어도 재생성으로 보지 않게) */
+    static Regeneration regenerationOf(AgentJob job) {
+        Map<String, Object> params = job.getRequestParams();
+        if (job.getJobType() != AgentJobType.COUPON_SUGGEST || params == null || params.get("baseSuggestionId") == null) {
+            return null;
+        }
+        if (!(params.get("baseSuggestionId") instanceof Number id) || !(params.get("request") instanceof String request)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "재생성 작업 입력이 올바르지 않습니다");
+        }
+        return new Regeneration(id.longValue(), request);
     }
 
     private AgentJobReportResponse toResponse(AgentJob job, boolean applied) {

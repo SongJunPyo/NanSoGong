@@ -123,6 +123,25 @@ class CouponSuggestContractTest {
     }
 
     @Test
+    void 재생성_맥락과_작업_입력_예시() throws Exception {
+        // 재생성 맥락(#195)은 baseSuggestion 만 채워진다. Java 로 읽고 다시 내보내도 같은 모양
+        String name = "context.regenerate.response.json";
+        CouponContextResponse parsed = objectMapper.readValue(read(name), CouponContextResponse.class);
+        assertSameShape(name, objectMapper.readTree(read(name)), objectMapper.valueToTree(parsed));
+        assertThat(parsed.baseSuggestion().keySet()).containsExactlyInAnyOrder("suggestionId", "version", "status", "payload", "evidence");
+        assertThat(keys(objectMapper.readTree(read(name)))).isEqualTo(keys(objectMapper.readTree(read("context.response.json"))));
+        // 기준 제안의 payload 는 검증 요청과 같은 모양이다
+        CouponConditionRequest condition = objectMapper.convertValue(parsed.baseSuggestion().get("payload"), CouponConditionRequest.class);
+        assertThat(validator.validate(condition)).isEmpty();
+
+        // 작업 입력 (POST /jobs 의 input): CouponSuggestService.regenerate 가 보내는 키
+        JsonNode input = objectMapper.readTree(read("job.regenerate.input.json"));
+        assertThat(keys(input)).isEqualTo(Set.of("baseSuggestionId", "request"));
+        assertThat(input.get("baseSuggestionId").isIntegralNumber()).isTrue();
+        assertThat(input.get("request").isString()).isTrue();
+    }
+
+    @Test
     void 제안_저장_예시를_읽을_수_있고_상태가_들어온다() throws Exception {
         AgentSuggestionSaveRequest pending = objectMapper.readValue(read("suggestion.pending.request.json"), AgentSuggestionSaveRequest.class);
         assertThat(pending.status()).isEqualTo(SuggestionStatus.PENDING);
