@@ -50,7 +50,6 @@ def action(type_: str = "COUPON", suggestion_id: int | None = 123, title: str = 
         "2026년 10월 26일 ~ 27일과 비교했습니다",           # 연 · 월 일 짝 · 일만 따로
         "2026-11-02 ~ 2026-11-03 기간입니다",
         "10월보다 11월 매출이 낮습니다",
-        "100일 동안",                                       # 날짜가 아니라 일수: 숫자 값 100 이 있으면 통과
         "라떼 500원 할인 쿠폰이 검토 대기 중입니다",        # 검토 대기 제안 제목의 숫자
     ],
 )
@@ -71,6 +70,7 @@ def test_values_from_the_context_pass(text):
         ("11월 12일 매출이 낮습니다", ["11월 12일"]),       # 맥락에 없는 날짜
         ("11월 26일 매출이 낮습니다", ["11월 26일"]),       # 11월 · 26일이 각각 있어도 그 날짜는 없다
         ("9월보다 줄었습니다", ["9월"]),
+        ("100일에 매출이 가장 낮았습니다", ["100일"]),      # 100 은 비율 값이다. 일수 · 날짜가 아니면 "N일" 로 못 쓴다
         ("2026-11-12 매출이 낮습니다", ["2026-11-12"]),
         ("2026-13-45 매출이 낮습니다", ["2026-13-45"]),     # 없는 날짜
         ("매출이 26% 줄었습니다", ["26"]),                  # 26 은 날짜(10-26)에만 있다 → 비율로는 쓸 수 없다
@@ -82,6 +82,15 @@ def test_values_from_the_context_pass(text):
 )
 def test_values_not_in_the_context_are_reported_as_written(text, unknown):
     assert unknown_numbers(text, ALLOWED) == unknown
+
+
+def test_day_count_can_be_written_with_the_day_unit():
+    # 일수 칸(days · receivedDays · compareDays)의 값은 날짜에 없어도 "N일" 로 쓸 수 있다
+    period = {**CONTEXT["sales"]["period"], "days": 30, "receivedDays": 28}
+    allowed = allowed_keys({**CONTEXT, "sales": {**CONTEXT["sales"], "period": period}})
+
+    assert unknown_numbers("30일 가운데 28일 치 판매 자료를 받았습니다", allowed) == []
+    assert unknown_numbers("30일 가운데 29일 치", allowed) == ["29일"]
 
 
 def test_thousands_comma_is_not_confused_with_a_list_comma():

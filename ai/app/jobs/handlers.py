@@ -11,12 +11,13 @@ from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel
 
 from app.clients.spring import SpringClient
-from app.graphs import coupon, menu_improve
+from app.graphs import coupon, menu_improve, sales_analysis
 from app.graphs.recipe import ENTRY_NODE, GRAPH_VERSION, DraftWriter, RecipeOutcome, build_recipe_graph
 from app.models.coupon import CouponJobInput
 from app.models.job import JobErrorCode, JobStatus, JobType
 from app.models.menu_improve import MenuImproveJobInput
 from app.models.recipe import NewMenuJobInput, RecipeJobInput
+from app.models.sales_analysis import SalesAnalysisJobInput
 
 # 작업 종류 → 입력 모델. 접수할 때 이 모델로 검사한다
 JOB_INPUTS: dict[JobType, type[BaseModel]] = {
@@ -24,6 +25,8 @@ JOB_INPUTS: dict[JobType, type[BaseModel]] = {
     JobType.NEW_MENU_SUGGEST: NewMenuJobInput,
     JobType.MENU_IMPROVE_SUGGEST: MenuImproveJobInput,
     JobType.COUPON_SUGGEST: CouponJobInput,
+    # 운영 분석은 지금 매출(scope SALES)만 받는다. 홈(HOME, #298)은 입력 검사에서 400 INVALID_JOB_INPUT 이다
+    JobType.OPERATIONS_ANALYSIS: SalesAnalysisJobInput,
 }
 
 
@@ -154,3 +157,40 @@ class CouponSuggestHandler:
             # Spring 은 제안 없는 SUCCEEDED 를 409 로 막는다 (#187 리뷰)
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.GENERATION_FAILED.value)
         raise ValueError(f"쿠폰 그래프가 결과 없이 끝났습니다: {outcome!r}")
+
+
+class SalesAnalysisHandler:
+    """운영 분석(OPERATIONS_ANALYSIS) 중 매출 분석(scope SALES, #297). 제안을 만들지 않아 suggestion_id 가 없다."""
+
+    entry_node = sales_analysis.ENTRY_NODE
+    graph_version = sales_analysis.GRAPH_VERSION
+    trace_tag = "sales-analysis"
+
+    def __init__(self, spring: SpringClient, writer: sales_analysis.AnalysisWriter):
+        self._spring = spring
+        self._writer = writer
+
+    def build_graph(self, checkpointer) -> CompiledStateGraph:
+        return sales_analysis.build_sales_analysis_graph(self._spring, self._writer, checkpointer=checkpointer)
+
+    def initial_state(self, start: JobStart) -> dict[str, Any]:
+        # 기간은 받은 글자 그대로 결과에 옮긴다 (Spring 이 작업 입력의 기간과 대조한다)
+        job_input = SalesAnalysisJobInput.model_validate(start.input).model_dump(mode="json")
+        compare = None
+        if job_input["compareFrom"] and job_input["compareTo"]:
+            compare = {"from": job_input["compareFrom"], "to": job_input["compareTo"]}
+        return {
+            "job_id": start.job_id,
+            "period": {"from": job_input["from"], "to": job_input["to"]},
+            "compare_period": compare,
+        }
+
+    def result(self, state: dict[str, Any]) -> JobResult:
+        outcome = state.get("outcome")
+        if outcome == sales_analysis.AnalysisOutcome.SAVED:
+            return JobResult(JobStatus.SUCCEEDED)
+        if outcome == sales_analysis.AnalysisOutcome.GENERATION_FAILED:
+            return JobResult(JobStatus.FAILED, error_code=JobErrorCode.GENERATION_FAILED.value)
+        if outcome == sales_analysis.AnalysisOutcome.VALIDATION_FAILED:
+            return JobResult(JobStatus.FAILED, error_code=JobErrorCode.VALIDATION_FAILED.value)
+        raise ValueError(f"매출 분석 그래프가 결과 없이 끝났습니다: {outcome!r}")

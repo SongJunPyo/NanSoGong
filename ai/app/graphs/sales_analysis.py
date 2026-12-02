@@ -1,11 +1,26 @@
-"""매출 AI 원인 분석 · 운영 제안 (#297, 작업 OPERATIONS_ANALYSIS · scope SALES). contracts/sales-analysis/README.md.
+"""매출 AI 원인 분석 · 운영 제안 그래프 (#297, 작업 OPERATIONS_ANALYSIS · scope SALES). contracts/sales-analysis/README.md.
 
-지금은 LLM 출력 검사만 있다 (그래프는 이 파일에 이어서 붙인다).
+    START ─(이미 끝난 작업)──────────────────────────────→ END
+      └→ load_context → generate ─(형식 오류)──────────────→ END  GENERATION_FAILED (저장 안 함)
+                          ↑   └→ check ─(통과)────→ save → END  SAVED
+                          └────────┤(문제 있음, 한도 남음: 문제를 알려 주고 다시)
+                                   └(문제 있음, 한도 다 씀)──────→ END  VALIDATION_FAILED (저장 안 함)
+
+- 숫자(매출 · 비용 · 증감률)는 Spring 이 계산해 맥락으로 준다. LLM 은 원인 설명(causes) · 운영 제안(actions) 글만 쓴다.
+- 결과는 제안이 아니라 ai_job.result 에 저장한다 (analysis-result). 기준 시각 · 부족한 자료는 맥락 값, 기간은 작업 입력 값을 코드가 옮긴다.
+- 분석은 새 제안을 만들지 않는다. 검토 대기 제안을 suggestionId 로 가리키기만 한다.
+- 다시 쓰기 한도(MAX_REVISIONS)는 코드가 정한다. 한도를 다 써도 검사에 걸리면 아무것도 저장하지 않고 실패로 끝낸다
+  (걸린 항목만 빼고 나머지를 저장하지 않는다).
+- 글자 수 · 개수 한도를 넘거나 REVIEW 가 제안을 가리킨 출력은 형식 오류라 다시 쓰지 않고 GENERATION_FAILED 다 (다른 그래프와 같다).
+- 맥락이 409 · 404 면 SpringRejected 가 그대로 올라가 작업 실행기가 SPRING_REJECTED 로 끝낸다 (LLM 을 부르지 않는다).
+- 같은 jobId(thread)로 다시 실행해도, 이미 끝난 작업이면 아무것도 하지 않는다. 저장을 다시 보내도 Spring 이 처음 결과를 돌려준다.
+- 부족한 자료(missing)가 있어도 LLM 을 부른다. 프롬프트가 그 사실을 밝히고 REVIEW 로 보완을 안내하게 한다.
+- 맥락의 매출 · 비용 자료는 받은 그대로(JSON) 프롬프트에 넣는다. 원본 거래 · 개인정보는 Spring 이 맥락에 넣지 않는다.
 
 출력 검사 (draft_problems): Spring 에 저장하기 전에 본다. 문제 문장은 LLM 에 돌려줘 다시 쓰게 하는 데 쓴다.
 - 문장 속 숫자는 맥락에 있는 값만 쓴다. 값으로 비교한다 (부호 · 쉼표 · 소수 표기 차이는 같은 숫자로 본다: -25.0 = 25%)
 - 날짜는 맥락에 있는 날짜만 쓴다: "2026-11-02" · "11월 2일" (월 · 일을 짝으로 본다) · "11월" · "2일" · "2026년".
-  날짜의 연 · 월 · 일은 날짜 단위가 붙었을 때만 통한다.
+  날짜의 연 · 월 · 일은 날짜 단위가 붙었을 때만 통한다. "N일" 은 날짜의 일이거나 일수 칸(days 등)의 값일 때만 통한다.
   한 달 치 맥락에는 1 ~ 30일이 다 있어서, 구분하지 않으면 지어낸 "15%" 가 15일 때문에 통과한다
 - 반올림한 값("약 63%") · 단위를 바꾼 값("2만원" · "3천원" · "4배")은 맥락에 없는 숫자로 본다
 - 검토 대기 제안의 제목 · 요약에 적힌 숫자 · 날짜는 적힌 그대로 인용할 수 있다 ("1만원 할인")
@@ -16,11 +31,33 @@
   - "11/2" · "2026.11.02" 같은 날짜 표기는 맞는 날짜여도 없는 숫자로 본다 (프롬프트가 표기를 정한다)
 """
 
+import json
 import re
 from decimal import Decimal
-from typing import Any
+from enum import StrEnum
+from typing import Any, Protocol, TypedDict
 
-from app.models.sales_analysis import SalesAnalysisDraft
+from langchain_core.exceptions import ModelRefusalError, OutputParserException
+from langchain_core.language_models import BaseChatModel
+from langgraph.graph import END, START, StateGraph
+
+from app.clients.spring import SpringClient
+from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisDraft, SalesAnalysisResult
+from app.prompts import render
+
+ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
+GRAPH_VERSION = "sales-analysis/1"
+MAX_REVISIONS = 2                               # 검사에 걸렸을 때 다시 쓰게 하는 횟수 (쿠폰 제안과 같다)
+NONE = "(없음)"
+DAY_COUNT_NAMES = frozenset({"days", "receivedDays", "compareDays"})    # 맥락에서 일수를 담은 칸
+# 부족한 자료 코드의 뜻 (계약 README). 비교 기간 코드는 앞에 COMPARE_ 가 붙는다
+MISSING_LABELS = {
+    "SALES_NOT_RECEIVED": "판매 자료를 받지 못한 날이 있음",
+    "MATERIAL_COST_UNCONFIRMED": "원가를 알 수 없는 판매가 있음 (재료 원가 · 원가율 · 예상 이익을 모름)",
+    "EXPENSE_UNCONFIRMED": "비용 입력을 확인하지 않은 분류가 있음 (입력된 비용만 반영됨)",
+}
+
+# ---------- 출력 검사 ----------
 
 # 맥락의 날짜 · 시각 값 ("2026-11-02" · "2026-11-04T09:10:00+09:00")
 DATE_VALUE = re.compile(r"(\d{4}-\d{2}-\d{2})(?:T.*)?")
@@ -56,16 +93,16 @@ def _date_parts(key: tuple) -> set[tuple]:
     return set()
 
 
-def _leaves(value: Any):
-    """dict · list 안쪽의 값들 (키는 보지 않는다)."""
+def _leaves(value: Any, name: str | None = None):
+    """dict · list 안쪽의 값들을 (그 값이 들어 있던 칸 이름, 값) 으로."""
     if isinstance(value, dict):
-        for child in value.values():
-            yield from _leaves(child)
+        for key, child in value.items():
+            yield from _leaves(child, key)
     elif isinstance(value, list):
         for child in value:
-            yield from _leaves(child)
+            yield from _leaves(child, name)
     else:
-        yield value
+        yield name, value
 
 
 def allowed_keys(context: dict[str, Any]) -> set[tuple]:
@@ -75,12 +112,14 @@ def allowed_keys(context: dict[str, Any]) -> set[tuple]:
     suggestionId 는 넣지 않는다 (번호가 금액 · 비율로 통과하지 않게).
     """
     allowed: set[tuple] = set()
-    quoted = [s.get(key) for s in context["pendingSuggestions"] for key in ("title", "summary", "businessDate")]
-    for leaf in [*_leaves(context["sales"]), *quoted]:
+    quoted = [(None, s.get(key)) for s in context["pendingSuggestions"] for key in ("title", "summary", "businessDate")]
+    for name, leaf in [*_leaves(context["sales"]), *quoted]:
         if leaf is None or isinstance(leaf, bool):
             continue
         if isinstance(leaf, int | float):
             allowed.add(("number", abs(Decimal(str(leaf))), None))
+            if name in DAY_COUNT_NAMES:         # 일수는 "2일" 로도 쓸 수 있다. 다른 숫자(주문 15건)는 "15일" 로 못 쓴다
+                allowed.add(("number", leaf, "일"))
             continue
         # 날짜 · 시각 값은 날짜 부분만 본다 (시각의 시 · 분이 숫자로 통하지 않게). 그 밖의 글은 적힌 그대로
         date_value = DATE_VALUE.fullmatch(leaf)
@@ -92,14 +131,7 @@ def allowed_keys(context: dict[str, Any]) -> set[tuple]:
 
 def unknown_numbers(text: str, allowed: set[tuple]) -> list[str]:
     """글에 적힌 숫자 · 날짜 중 쓸 수 없는 것 (적힌 그대로, 적힌 순서). 빈 목록이면 통과."""
-    unknown: list[str] = []
-    for written, key in _tokens(text):
-        if key in allowed:
-            continue
-        if key[0] == "number" and key[2] == "일" and ("number", key[1], None) in allowed:
-            continue                            # 날짜가 아니라 일수 ("2일 동안")
-        unknown.append(written)
-    return unknown
+    return [written for written, key in _tokens(text) if key not in allowed]
 
 
 def draft_problems(draft: SalesAnalysisDraft, context: dict[str, Any]) -> list[str]:
@@ -129,3 +161,171 @@ def draft_problems(draft: SalesAnalysisDraft, context: dict[str, Any]) -> list[s
                 f"type {action.type} 과 맞지 않음"
             )
     return problems
+
+
+# ---------- 프롬프트 · LLM ----------
+
+
+class AnalysisGenerationError(Exception):
+    """LLM 이 형식에 맞는 결과를 돌려주지 않았다 (모델 검사 실패 · 응답 없음 · 거절)."""
+
+
+class AnalysisWriter(Protocol):
+    """원인 설명 · 운영 제안을 쓰는 쪽. 실제로는 LLM, 테스트에서는 정해진 결과를 돌려주는 가짜.
+
+    previous · problems: 앞에서 쓴 결과와 검사에서 나온 문제. 있으면 그 문제를 고쳐 다시 쓰게 한다.
+    """
+
+    def write(
+        self,
+        context: SalesAnalysisContext,
+        previous: SalesAnalysisDraft | None = None,
+        problems: list[str] | None = None,
+    ) -> SalesAnalysisDraft: ...
+
+
+def _missing_line(code: str) -> str:
+    compare = code.startswith("COMPARE_")
+    label = MISSING_LABELS.get(code.removeprefix("COMPARE_"))
+    if label is None:                           # 모르는 코드는 뜻을 짐작하지 않고 코드만 보여 준다
+        return f"- {code}"
+    return f"- {code}: {'비교' if compare else '분석'} 기간에 {label}"
+
+
+def build_prompt(
+    context: SalesAnalysisContext,
+    previous: SalesAnalysisDraft | None = None,
+    problems: list[str] | None = None,
+) -> str:
+    """LLM 에 보낼 글. 매출 · 비용 자료는 받은 숫자 그대로 묶음마다 한 줄씩 넣는다 (null 은 모르는 값)."""
+    # 기준 시각은 넣지 않는다 (글에 쓸 일이 없고, 시 · 분을 쓰면 검사에 걸린다). 부족한 자료는 뜻을 붙여 따로 넣는다
+    figures = context.sales.model_dump(mode="json", exclude={"data_as_of", "missing"})
+    # 제목 · 요약의 줄바꿈은 빈칸으로 바꾼다 (제안 하나가 여러 줄로 보이지 않게)
+    suggestions = "\n".join(
+        f"{s.suggestion_id} | {s.suggestion_type} | {' '.join(s.title.split())} | "
+        f"{' '.join((s.summary or '').split())} | {s.business_date or ''}"
+        for s in context.pending_suggestions
+    )
+    feedback = ""
+    if previous is not None and problems:
+        feedback = render(
+            "sales-analysis-feedback",
+            previous=previous.model_dump_json(),
+            problems="\n".join(f"- {problem}" for problem in problems),
+        )
+    return render(
+        "sales-analysis",
+        feedback=feedback,
+        figures="\n".join(f"{key}: {json.dumps(value, ensure_ascii=False)}" for key, value in figures.items()),
+        missing="\n".join(_missing_line(code) for code in context.sales.missing) or NONE,
+        suggestions=suggestions or NONE,
+    )
+
+
+class LlmAnalysisWriter:
+    """LLM 구조화 출력으로 SalesAnalysisDraft 를 받는다. 테스트에서는 쓰지 않는다 (실제 모델 = 과금).
+
+    메뉴 개선 LlmImproveWriter 와 같은 방식: 형식 오류 · 모델 거절만 AnalysisGenerationError 로 바꾸고,
+    네트워크 · API 오류는 그대로 올려서 작업 실행기가 재시도한다. format_errors 는 회사 SDK 별 형식 실패 오류다.
+    """
+
+    def __init__(self, chat_model: BaseChatModel, format_errors: tuple[type[Exception], ...] = ()):
+        self._structured = chat_model.with_structured_output(SalesAnalysisDraft, method="json_schema")
+        # ValueError: 구조화 출력 파서가 결과를 못 찾을 때 (ValidationError · OutputParserException 도 ValueError 다)
+        self._format_errors = (ValueError, OutputParserException, ModelRefusalError, *format_errors)
+
+    def write(self, context, previous=None, problems=None) -> SalesAnalysisDraft:
+        prompt = build_prompt(context, previous, problems)    # 프롬프트 파일 오류가 형식 오류로 숨지 않게 try 밖에서 만든다
+        try:
+            draft = self._structured.invoke(prompt)
+        except self._format_errors as exc:
+            raise AnalysisGenerationError("모델 출력이 매출 분석 형식에 맞지 않습니다") from exc
+        if draft is None:
+            raise AnalysisGenerationError("모델이 매출 분석 결과를 돌려주지 않았습니다")
+        return draft
+
+
+# ---------- 그래프 ----------
+
+
+class AnalysisOutcome(StrEnum):
+    SAVED = "SAVED"                             # 결과를 ai_job.result 에 저장
+    GENERATION_FAILED = "GENERATION_FAILED"     # LLM 이 형식에 맞는 결과를 주지 못함 → 저장 안 함
+    VALIDATION_FAILED = "VALIDATION_FAILED"     # 한도까지 다시 써도 맥락에 없는 숫자 · 제안 번호가 남음 → 저장 안 함
+
+
+class AnalysisState(TypedDict, total=False):
+    """그래프가 단계마다 주고받는 값. 체크포인트(DB)에 저장되므로 Pydantic 객체 대신 JSON 으로 바꾼 dict 를 담는다."""
+
+    # 시작할 때 넣는 값 (기간은 작업 입력 그대로: Spring 이 결과의 기간과 대조한다)
+    job_id: int
+    period: dict[str, str]                      # { "from", "to" }
+    compare_period: dict[str, str] | None       # 비교 기간이 없으면 None
+    # 단계를 지나며 채워지는 값
+    context: dict[str, Any]
+    draft: dict[str, Any]
+    problems: list[str]                         # 마지막 검사에서 나온 문제. 빈 목록이면 통과
+    revisions: int
+    outcome: str
+
+
+def build_sales_analysis_graph(spring: SpringClient, writer: AnalysisWriter, checkpointer=None):
+    """그래프를 조립한다. spring · writer 를 밖에서 넣어 주므로 테스트에서 가짜로 바꿀 수 있다."""
+
+    def load_context(state: AnalysisState) -> dict:
+        context = spring.get_sales_analysis_context(state["job_id"])
+        return {"context": context.model_dump(mode="json"), "revisions": 0}
+
+    def generate(state: AnalysisState) -> dict:
+        problems = state.get("problems")        # 있으면 다시 쓰는 차례다
+        previous = SalesAnalysisDraft.model_validate(state["draft"]) if problems else None
+        try:
+            draft = writer.write(SalesAnalysisContext.model_validate(state["context"]), previous, problems or None)
+        except AnalysisGenerationError:
+            return {"outcome": AnalysisOutcome.GENERATION_FAILED.value}
+        return {"draft": draft.model_dump(mode="json"), "revisions": state["revisions"] + (1 if problems else 0)}
+
+    def check(state: AnalysisState) -> dict:
+        problems = draft_problems(SalesAnalysisDraft.model_validate(state["draft"]), state["context"])
+        if problems and state["revisions"] >= MAX_REVISIONS:
+            return {"problems": problems, "outcome": AnalysisOutcome.VALIDATION_FAILED.value}
+        return {"problems": problems}
+
+    def save(state: AnalysisState) -> dict:
+        sales = state["context"]["sales"]
+        result = SalesAnalysisResult.model_validate({
+            **state["draft"],
+            "dataAsOf": sales["dataAsOf"],
+            "period": state["period"],
+            "comparePeriod": state.get("compare_period"),
+            "missing": sales["missing"],
+        })
+        spring.save_analysis_result(state["job_id"], result)
+        return {"outcome": AnalysisOutcome.SAVED.value}
+
+    # ---------- 갈림길 (다음에 갈 노드 이름을 돌려준다) ----------
+
+    def skip_if_done(state: AnalysisState) -> str:
+        return END if state.get("outcome") else ENTRY_NODE
+
+    def after_generate(state: AnalysisState) -> str:
+        return END if state.get("outcome") else "check"
+
+    def after_check(state: AnalysisState) -> str:
+        if state.get("outcome"):                # 한도를 다 쓰고도 문제가 남음
+            return END
+        return "generate" if state["problems"] else "save"
+
+    builder = StateGraph(AnalysisState)
+    builder.add_node(ENTRY_NODE, load_context)
+    builder.add_node("generate", generate)
+    builder.add_node("check", check)
+    builder.add_node("save", save)
+
+    builder.add_conditional_edges(START, skip_if_done, [ENTRY_NODE, END])
+    builder.add_edge(ENTRY_NODE, "generate")
+    builder.add_conditional_edges("generate", after_generate, ["check", END])
+    builder.add_conditional_edges("check", after_check, ["generate", "save", END])
+    builder.add_edge("save", END)
+
+    return builder.compile(checkpointer=checkpointer)
