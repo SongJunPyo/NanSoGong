@@ -1,7 +1,8 @@
 // HTTP 경계를 주입해 Refresh 경합·이전 세션 응답·CSRF 실패를 실제 타이머 없이 검증한다.
 export function createApiTransport({ base, fetcher, getSession, renewToken, expireSession, cookieLock = (work) => work() }) {
   let refreshFlight = null
-  const error = (message, status, code) => Object.assign(new Error(message), { status, code })
+  // details: 오류 응답 본문 그대로 (예: 쿠폰 조건 수정 422 의 validation). 없으면 undefined
+  const error = (message, status, code, details) => Object.assign(new Error(message), { status, code, details })
   const unchanged = (epoch) => getSession().sessionEpoch === epoch
   const checkSession = (epoch) => { if (!unchanged(epoch)) throw error('로그인 상태가 바뀌었어요. 다시 시도해 주세요.', undefined, 'SESSION_CHANGED') }
   async function send(path, options, epoch) {
@@ -14,7 +15,7 @@ export function createApiTransport({ base, fetcher, getSession, renewToken, expi
     return { response, body }
   }
   function requireOk({ response, body }) {
-    if (!response.ok) throw error(body?.message ?? `요청 실패 (${response.status})`, response.status, body?.code)
+    if (!response.ok) throw error(body?.message ?? `요청 실패 (${response.status})`, response.status, body?.code, body ?? undefined)
     return body
   }
   async function cookieRequest(path, epoch, options = {}) {

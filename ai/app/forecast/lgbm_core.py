@@ -125,7 +125,7 @@ def gap_for(days_ahead: int) -> int:
 
 
 def _frame(store: StoreInput, menus: list[MenuInput]) -> pd.DataFrame:
-    """메뉴 × 날짜(분석 시작 ~ 마지막 예측일, 빈 날 없이). qty: 판매(미수신 · 빈 날 · 예측일 = NaN), closed: 휴무 이유"""
+    """메뉴 × 날짜(분석 시작 ~ 마지막 예측일, 빈 날 없이). qty: 판매(미수신 · 빈 날 · 예측일 = NaN), closed: 휴무일이면 True"""
     last = max(store.targets)
     dates = pd.date_range(store.history_from, last, freq="D")
     rows = []

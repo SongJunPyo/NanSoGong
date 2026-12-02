@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { baseText, cleanDecimalInput, formatQty, formatStockTime, hasPack, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty } from './display.js'
+import { baseText, cleanDecimalInput, formatQty, formatStockTime, hasPack, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint } from './display.js'
 
 test('시각 글자: 한국 시간, 올해가 아니면 연도를 붙인다', () => {
   const now = new Date('2026-12-01T03:00:00Z')
@@ -80,4 +80,19 @@ test('기본 시각: 초기 재고를 넣고 같은 분에 실사 · 폐기해�
   assert.ok(new Date(initial) < new Date(count), `${initial} < ${count}`)
   assert.ok(new Date(count) < new Date(discard), `${count} < ${discard}`)
   assert.equal(new Date(count).getSeconds(), 40)
+})
+
+test('기준 산정 전: 사유별 안내와 채우러 갈 곳 (#118 policy.reason)', () => {
+  const row = (reason, extra = {}) => ({ itemId: 43, status: 'NO_THRESHOLD', policy: reason === undefined ? null : { reason }, ...extra })
+  assert.match(statusHint(row('NO_USAGE')), /레시피가 없어/)
+  assert.deepEqual(policyAction(row('NO_USAGE')), { to: '/menu', label: '메뉴 레시피에 넣으러 가기' })
+  assert.deepEqual(policyAction(row('NO_SUPPLIER')), { to: '/inventory/items/43/edit', label: '공급처 정하러 가기' })
+  assert.deepEqual(policyAction(row('NO_LEAD_TIME')), { to: '/inventory/items/43/edit', label: '배송 기간 입력하러 가기' })
+  assert.match(statusHint(row('NO_FORECAST')), /판매 예측이 아직 없어요/)
+  assert.equal(policyAction(row('NO_FORECAST')), null)
+  assert.equal(statusHint(row(undefined)), '발주 검토 기준을 아직 계산하지 않았어요')
+  assert.equal(statusHint(row('SOMETHING_NEW')), '발주 검토 기준을 아직 계산하지 않았어요')
+  // 다른 상태는 상태 설명 그대로, 갈 곳 없음
+  assert.equal(statusHint({ status: 'SHORTAGE', policy: { reason: null } }), '발주 검토 기준 이하예요')
+  assert.equal(policyAction({ itemId: 1, status: 'ENOUGH', policy: { reason: 'NO_USAGE' } }), null)
 })

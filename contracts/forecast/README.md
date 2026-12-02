@@ -33,7 +33,7 @@ Python(`ai/tests/test_forecast_models.py`)과 Spring(`backend/.../contract/Forec
   - 그래서 `historyTo` 와 `targetFrom` 사이에 빈 날이 생길 수 있습니다 (예: 어제 판매를 다 받지 못했으면 `historyTo` = 그저께, `targetFrom` = 오늘). Python 은 빈 날을 허용합니다.
   - 빈 날만큼 예측 기간이 짧아집니다 (예측 끝 날짜는 `historyTo` + 14일 이내, 아래). 판매 수집이 14일 넘게 멈추면 예측할 날이 없습니다.
 - `dailySales` 는 `historyFrom` ~ `historyTo` 의 **모든 날을 한 번씩** 담습니다 (순서는 상관없음). 빠지거나 겹치면 400.
-- **분석 기간은 28일**(`historyTo` 포함 28일)입니다. 모델의 과거 판매 피처가 가장 멀리 보는 날이 데이터 마지막 날의 27일 전입니다. Python 이 받는 최소 길이는 예측기가 정하고(`placeholder-ma` 14일), 최대는 1096일입니다.
+- **분석 기간은 28일**(`historyTo` 포함 28일)입니다. 모델의 과거 판매 피처가 가장 멀리 보는 날이 데이터 마지막 날의 27일 전입니다. Python 이 받는 최소 길이는 예측기가 정하고(`lgbm-v2` 28일, 임시 예측기 `placeholder-ma` 14일), 최대는 1096일입니다.
 - 예측 기간은 `historyTo` 다음 날 이후이고, **예측 끝 날짜(`targetTo`)는 `historyTo` + 14일 이내**입니다. 모델이 데이터 마지막 날 다음 14일만 예측하기 때문입니다. 빈 날이 생기면 그만큼 예측 기간이 짧아집니다. 넘으면 400.
 - `menus[].category` 는 `menu.category` 입니다 (분류 피처). 비어 있으면 `null` 이고, 칸은 꼭 보냅니다.
 - `calendar` 는 `historyFrom` ~ `targetTo` 의 **모든 날을 한 번씩** 담습니다 (빈 날 포함, 순서는 상관없음). 빠지거나 겹치면 400.
@@ -57,7 +57,7 @@ Python(`ai/tests/test_forecast_models.py`)과 Spring(`backend/.../contract/Forec
   - `method` 는 꼭 있습니다: `MODEL`(학습한 모델) · `BASELINE`(기준값 = 같은 요일 최근 평균). 하한 · 상한의 뜻이 방식마다 달라서 줄마다 구분합니다.
   - `BASELINE` 이면 이유 `reason` 을 담을 수 있습니다: `NOT_IN_MODEL`(학습에 없던 매장 · 메뉴). 임시 예측기는 이유 없이 `BASELINE` 입니다.
   - `MODEL` 이면 학습 기준일 `trainedUntil`(학습 데이터의 마지막 날)을 담습니다.
-  - 그 밖의 키(`scheduleIds` · 영향 요인 등)는 예측기마다 다릅니다 (예시는 임시 이동평균의 키). `lgbm-v2` 의 키는 아래와 같습니다.
+  - 그 밖의 키(`scheduleIds` · 영향 요인 등)는 예측기마다 다릅니다. 예시는 서버가 쓰는 `lgbm-v2` 의 응답이고, 키는 아래와 같습니다.
 
     | 키 | 언제 | 뜻 |
     |---|---|---|
@@ -69,7 +69,7 @@ Python(`ai/tests/test_forecast_models.py`)과 Spring(`backend/.../contract/Forec
     | `scheduleIds` | 모든 줄 | 그날 걸린 일정 번호 (없으면 빈 목록) |
     | `dataUntil` | 모든 줄 | 이번 예측에 쓴 판매의 마지막 날 (`historyTo`) |
     | `trainedUntil` | `MODEL` | 모델 학습 데이터의 마지막 날 |
-- `modelVersion` 은 30자 이내입니다 (`demand_forecast.model_version`). 피처 구성이 같은 동안 고정 이름입니다 (예: `lgbm-v2`). 다시 학습해도 이름을 바꾸지 않고 `drivers.trainedUntil` 로 구분합니다. 임시 예측기는 `placeholder-ma`.
+- `modelVersion` 은 30자 이내입니다 (`demand_forecast.model_version`). 피처 구성이 같은 동안 고정 이름입니다 (예: `lgbm-v2`). 다시 학습해도 이름을 바꾸지 않고 `drivers.trainedUntil` 로 구분합니다. 임시 예측기는 `placeholder-ma` (서버는 `lgbm-v2` 를 쓰고, 임시 예측기는 코드에만 남아 있다).
 - 예측 자체가 실패하면 수요 0 이 아니라 오류 응답(`{ code, message }`)을 돌려줍니다.
 
 ## 호출 · 오류
@@ -82,7 +82,7 @@ Python(`ai/tests/test_forecast_models.py`)과 Spring(`backend/.../contract/Forec
 | 상태 | `code` | 언제 | 재시도 |
 |---|---|---|---|
 | 400 | `INVALID_REQUEST` | 칸이 빠졌거나, 기간 순서가 틀렸거나, `targetTo` 가 `historyTo` + 14일을 넘거나, `dailySales` · `calendar` 에 빠진 날 · 겹친 날이 있거나, `qty` 가 0 ~ 99,999,999 정수가 아님 | 안 함. 요청을 만드는 쪽 오류다 |
-| 400 | `HISTORY_TOO_SHORT` | 분석 기간이 예측기가 필요한 일수보다 짧음 (`placeholder-ma` 는 14일) | 안 함. 분석 기간 설정을 고친다 |
+| 400 | `HISTORY_TOO_SHORT` | 분석 기간이 예측기가 필요한 일수보다 짧음 (`lgbm-v2` 는 28일) | 안 함. 분석 기간 설정을 고친다 |
 | 401 | `INVALID_INTERNAL_TOKEN` | 내부 토큰이 없거나 틀림 | 안 함. 토큰 설정을 고친다 |
 | 500 | `FORECAST_FAILED` | 예측기가 실패했거나, 예측기 결과가 이 계약에 맞지 않음 | 함 |
 | 503 | `FORECAST_NOT_READY` | 서버가 뜰 때 예측기(모델)를 불러오지 못함 | 함 |

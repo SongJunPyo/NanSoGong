@@ -64,7 +64,7 @@ export default function SuggestionsPage() {
         <Eyebrow>02 오후 방문 늘리기</Eyebrow>
         <H2>{'비 오는 오후, 라떼 세트\n프로모션 어때요?'}</H2>
         <P>최근 2주 평일 14–17시 주문이 하루 9건으로, 직전 2주보다 25% 줄었어요.</P>
-        <Button variant="outline" to="/promotions/latte-set">
+        <Button variant="outline" to="/promotions">
           프로모션 추천 보기
         </Button>
       </Card>

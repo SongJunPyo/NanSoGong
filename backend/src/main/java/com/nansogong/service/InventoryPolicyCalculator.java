@@ -4,7 +4,10 @@ import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.time.Duration;
 import java.time.LocalDate;
+import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -23,6 +26,8 @@ import java.util.Map;
  * 데이터가 없으면 0으로 계산하지 않고 두 수량을 비운 채 사유를 돌려준다 (domain.md 발주 · 구매 1).
  * 필요한 기간에 예측이 하루도 없는 메뉴(신메뉴 · 예측 부족 등)는 빼고 계산하고 근거 menusWithoutForecast 에 남긴다.
  * 예측이 있다가 중간에 끊긴 메뉴는 빼지 않는다: 끊긴 날까지만 이어진 것으로 본다.
+ * 계산했으면 근거 dailyUse 에 기준일부터의 날별 예상 소모(최대 {@link #DEPLETION_DAYS}일)를 남긴다: 재고 현황이 읽을 때마다
+ * 지금 추정 재고에서 빼서 소진 예상일을 구한다 ({@link #depletionDate}, 구현-3-8).
  */
 public final class InventoryPolicyCalculator {
 
@@ -30,6 +35,8 @@ public final class InventoryPolicyCalculator {
     public static final int REVIEW_DAYS = 7;
     /** E: 다음 점검까지 날 수 (매일 점검 = 1). 발주 검토 기준은 (L + E)일 치 */
     public static final int REORDER_EXTRA_DAYS = 1;
+    /** 소진 예상일을 찾는 최대 날 수 (데모 · 모델 예측 기간 14일). 이 안에 0이 되지 않으면 소진 예상일을 비운다 */
+    public static final int DEPLETION_DAYS = 14;
 
     private static final int QTY_SCALE = 3;   // item.reorder_point · target_qty 는 DECIMAL(19,3)
     private static final MathContext SQRT_CONTEXT = MathContext.DECIMAL64;
@@ -119,7 +126,7 @@ public final class InventoryPolicyCalculator {
             return Result.notCalculated(Reason.NO_FORECAST, calculatedAt, details);
         }
 
-        List<BigDecimal[]> days = dailyUse(usage, forecastsByMenu, from, requiredDays);
+        List<BigDecimal[]> days = dailyUse(usage, forecastsByMenu, from, Math.max(requiredDays, DEPLETION_DAYS));
         if (days.size() < requiredDays) {
             details.put("requiredDays", requiredDays);
             details.put("availableDays", days.size());
@@ -144,9 +151,77 @@ public final class InventoryPolicyCalculator {
         basis.put("reorderPoint", reorderPoint);
         basis.put("targetQty", targetQty);
         basis.put("safetyMethod", "rss");
+        basis.put("dailyUse", days.stream().map(day -> scale(day[0])).limit(DEPLETION_DAYS).toList());
         basis.putAll(details);
         basis.put("calculatedAt", calculatedAt.toString());
         return new Result(reorderPoint, targetQty, basis);
+    }
+
+    /**
+     * 소진 예상일: 지금 추정 재고에서 오늘부터 날마다 예상 소모(근거 dailyUse)를 빼서 0 이하가 되는 날 (구현-3-8).
+     * - 추정 재고가 0 이하 → 오늘 (예측과 관계없이 이미 없다)
+     * - 근거에 날별 예상 소모가 없거나(산정 전 · 산정 실패 · 예전 모양) 오늘이 그 기간 밖 → null (모른다)
+     * - 기간 안에 0 이 되지 않음 (예상 소모 0 포함) → null
+     * 오늘은 남은 시간 비율만큼만 뺀다: 추정 재고에는 오늘 지금까지 팔린 양이 이미 빠져 있다 (하루 치를 다 빼면 밤에는 소진일이 하루 당겨진다).
+     * 하루 중 판매가 고르게 일어난다고 본다 (영업시간은 보지 않는다).
+     *
+     * @param estimatedQty 지금 추정 재고 (기준점이 없으면 null → null)
+     * @param basis        품목의 policy_basis (DB JSON 이라 숫자 타입이 섞여 있을 수 있다)
+     * @param now          지금 (Asia/Seoul). 날짜가 오늘, 자정까지 남은 비율이 오늘 뺄 몫이다
+     */
+    public static LocalDate depletionDate(BigDecimal estimatedQty, Map<String, Object> basis, ZonedDateTime now) {
+        LocalDate today = now.toLocalDate();
+        if (estimatedQty == null) {
+            return null;
+        }
+        if (estimatedQty.signum() <= 0) {
+            return today;
+        }
+        if (basis == null || !(basis.get("dailyUse") instanceof List<?> dailyUse) || !(basis.get("forecastFrom") instanceof String fromText)) {
+            return null;
+        }
+        LocalDate from;
+        try {
+            from = LocalDate.parse(fromText);
+        } catch (RuntimeException e) {
+            return null;
+        }
+        long offset = ChronoUnit.DAYS.between(from, today);
+        if (offset < 0) {
+            return null;
+        }
+        // 오늘 남은 시간 비율 (0 ~ 1): 자정까지 남은 초 ÷ 하루
+        long secondsLeft = Duration.between(now, today.plusDays(1).atStartOfDay(now.getZone())).getSeconds();
+        BigDecimal todayLeft = BigDecimal.valueOf(secondsLeft).divide(BigDecimal.valueOf(86_400), 6, RoundingMode.HALF_UP);
+        BigDecimal remaining = estimatedQty;
+        for (int i = (int) Math.min(offset, dailyUse.size()); i < dailyUse.size(); i++) {
+            BigDecimal use = number(dailyUse.get(i));
+            if (use == null) {
+                return null;
+            }
+            if (i == offset) {
+                use = use.multiply(todayLeft);
+            }
+            remaining = remaining.subtract(use);
+            if (remaining.signum() <= 0) {
+                return from.plusDays(i);
+            }
+        }
+        return null;
+    }
+
+    private static BigDecimal number(Object value) {
+        if (value instanceof BigDecimal decimal) {
+            return decimal;
+        }
+        if (value instanceof Number || value instanceof String) {
+            try {
+                return new BigDecimal(value.toString());
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        return null;
     }
 
     /**

@@ -12,8 +12,8 @@
       { "itemId": null, "itemName": "생크림", "quantity": "20", "unit": "G" }
     ],
     "description": "우유에 딸기퓨레를 넣고 생크림을 올린다",
-    "reason": "카페라떼 판매가 늘고 있고, 판매 중지한 딸기라떼의 재료를 다시 쓸 수 있어요",
-    "keywords": [ "딸기라떼", "딸기크림라떼" ]
+    "reason": "카페라떼 판매가 늘고 있고, 최근 '딸기라떼' 검색 관심이 오르는 중이에요. 판매 중지한 딸기라떼의 재료를 다시 쓸 수 있어요",
+    "keywords": [ "딸기라떼", "뱅쇼" ]
   },
   "evidence": {
     "valid": true,
@@ -38,7 +38,20 @@
       "poor": []
     },
     "stock": null,
-    "trends": null,
+    "trends": {
+      "available": true,
+      "reason": null,
+      "source": "NAVER_DATALAB",
+      "mock": false,
+      "fetchedAt": "2026-11-30T03:00:00Z",
+      "startDate": "2026-09-07",
+      "endDate": "2026-11-29",
+      "timeUnit": "week",
+      "results": [
+        { "keyword": "딸기라떼", "data": [ { "period": "2026-09-07", "ratio": 20 }, { "period": "2026-11-23", "ratio": 100 } ] },
+        { "keyword": "뱅쇼", "data": [ { "period": "2026-11-23", "ratio": 41.5 } ] }
+      ]
+    },
     "dataGaps": [ "MISSING_UNIT_COST" ],
     "baseDate": "2026-11-30",
     "focus": "겨울에 파는 따뜻한 음료"

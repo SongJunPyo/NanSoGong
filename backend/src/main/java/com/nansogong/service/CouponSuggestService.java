@@ -1,5 +1,6 @@
 package com.nansogong.service;
 
+import com.nansogong.dto.AgentJobResponse;
 import com.nansogong.dto.AgentSuggestionResponse;
 import com.nansogong.dto.CouponConditionRequest;
 import com.nansogong.dto.CouponEditRequest;
@@ -105,6 +106,29 @@ public class CouponSuggestService {
         return agentJobStartService.start(storeId, memberId, AgentJobType.COUPON_SUGGEST, key, Map.of(), Map.of());
     }
 
+    /**
+     * 쿠폰 추천안 재생성 (구현-2-7 ②, #195). "이렇게 바꿔서 다시 추천해 줘" 요청 문구와 기준 제안으로 같은 업무 키의 AI 작업을 시작한다.
+     * - 기준 제안: 그 업무의 최신 버전 · 검토 대기 · 보완 필요 · 보류 (AgentSuggestionService.checkRegenerable)
+     * - 지금 쿠폰 업무 키(마지막 결정 이후)의 제안이어야 한다. 결정 전 옛 업무의 제안이면 409
+     * - 작업 입력 · request_params = { baseSuggestionId, request }
+     * - 같은 업무 키로 AI 작업이 진행 중이면 409 (그 작업을 돌려주면 요청 문구가 어디에도 남지 않는다, #255 리뷰. 직접 수정과 같음)
+     */
+    public AgentJobResponse regenerate(Long memberId, Long storeId, Long suggestionId, String request) {
+        storeService.checkOwner(memberId, storeId);
+        String key = agentSuggestionService.checkRegenerable(storeId, suggestionId, SuggestionType.COUPON);
+        String current = workflowKey(storeId, agentSuggestionService.latestDecidedId(storeId, SuggestionType.COUPON).orElse(null));
+        if (!key.equals(current)) {
+            throw new CouponException(HttpStatus.CONFLICT, "COUPON_SUGGESTION_NOT_REGENERABLE", "이미 끝난 추천 흐름의 추천안이에요. 새로 추천받아 주세요");
+        }
+        Map<String, Object> input = Map.of("baseSuggestionId", suggestionId, "request", request.strip());
+        // 진행 중인 작업이 있으면 start 가 새로 만들지 않고 그 작업을 돌려준다 (동시 요청 포함) → 요청 문구를 버리지 않게 409
+        AgentJobStartService.Started started = agentJobStartService.start(storeId, memberId, AgentJobType.COUPON_SUGGEST, key, input, input);
+        if (!started.created()) {
+            throw new CouponException(HttpStatus.CONFLICT, "COUPON_SUGGESTION_JOB_RUNNING", "AI 가 다시 추천하는 중이에요. 끝난 뒤 요청해 주세요");
+        }
+        return started.job();
+    }
+
     /** 판매 중인 기본 메뉴 */
     private record StoreMenu(Long id, String name, String category, BigDecimal price) {}
 
@@ -117,6 +141,16 @@ public class CouponSuggestService {
 
     @Transactional(readOnly = true)
     public CouponContextResponse context(Long memberId, Long storeId) {
+        return context(memberId, storeId, null, null);
+    }
+
+    /**
+     * @param workflowKey      작업의 업무 키 (재생성 기준 제안을 찾을 때만 쓴다)
+     * @param baseSuggestionId 재생성 작업의 기준 제안 (#195). 아니면 null → baseSuggestion = null
+     */
+    @Transactional(readOnly = true)
+    public CouponContextResponse context(Long memberId, Long storeId, String workflowKey, Long baseSuggestionId) {
+        Map<String, Object> baseSuggestion = baseSuggestionId == null ? null : baseSuggestion(storeId, workflowKey, baseSuggestionId);
         LocalDate today = LocalDate.now(KST);
         CouponSettingsResponse settings = couponSettingsService.forStore(storeId);
         List<StoreMenu> menus = storeMenus(memberId, storeId);
@@ -161,7 +195,7 @@ public class CouponSuggestService {
                         c.coupon().getName(), c.coupon().getValidFrom(), c.coupon().getValidTo(), c.menuIds(), c.days(), c.times())).toList(),
                 budget,
                 new CouponContextResponse.Precheck(issues.isEmpty(), List.copyOf(issues)),
-                null);   // 재생성(baseSuggestion)은 구현-2-7 에서 작업 입력과 함께 채운다
+                baseSuggestion);
     }
 
     /** 조건 후보를 계산 · 검증한다. 저장하지 않는다 */
@@ -381,6 +415,19 @@ public class CouponSuggestService {
 
     private static CouponIssue noSettings() {
         return new CouponIssue(CouponIssueCode.NO_COUPON_SETTINGS, null, "프로모션 운영 설정에서 목표와 월 예산을 저장해 주세요");
+    }
+
+    /** 재생성 맥락의 기준 제안 { suggestionId, version, status, payload, evidence } (#195). 시작 때 확인했으므로 없으면 작업 입력이 잘못된 것 */
+    private Map<String, Object> baseSuggestion(Long storeId, String workflowKey, Long suggestionId) {
+        AgentSuggestionResponse base = agentSuggestionService.findInWorkflow(storeId, suggestionId, workflowKey, SuggestionType.COUPON)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "재생성 기준 제안을 찾을 수 없습니다"));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("suggestionId", base.suggestionId());
+        result.put("version", base.version());
+        result.put("status", base.status().name());
+        result.put("payload", base.payload());
+        result.put("evidence", base.evidence());
+        return result;
     }
 
     // ---- 다른 도메인 읽기 ----

@@ -10,10 +10,13 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 | `validate.valid.response.json` | 위 API 응답 — 통과 | `CouponValidateResponse` |
 | `suggestion.pending.request.json` · `suggestion.precheck.request.json` | `POST /internal/ai-jobs/{jobId}/suggestions` 요청 — 검증 통과 · 사전 점검 보류 (검증 실패 보류는 `stage: VALIDATION` 에 마지막 조건 · 응답) | `AgentSuggestionSaveRequest` |
 | `validate.invalid.response.json` | 위 API 응답 — 실패 (마진 미달 · 할인액 ≥ 판매가 · 원가 모름 · 예산 초과) | `CouponValidateResponse` |
+| `job.regenerate.input.json` | Spring → Python `POST /jobs` 의 `input` — 재생성 작업 (#195) | `CouponSuggestService.regenerate` 의 `Map` |
+| `context.regenerate.response.json` | 재생성 작업의 `coupon-context` 응답 (`baseSuggestion` 만 다르다) | `CouponContextResponse` |
 
 - 금액 · 수량: Spring 은 숫자로 내보내고, Python 은 Decimal 을 **문자열**(`"500"`)로 보냅니다. 양쪽 모두 둘 다 받습니다.
 - 날짜(`validFrom` · `validTo` · `from` · `to`)는 한국 날짜 `YYYY-MM-DD`, 시간대(`start` · `end`)는 한국 시간 `HH:mm` 입니다 (설정 API 의 `CouponTimeRange` 와 같다). 요일은 `MON` ~ `SUN` 입니다.
-- 작업 입력(`POST /jobs` 의 `input`)은 지금 빈 객체 `{}` 입니다. 재생성 입력(`baseSuggestionId` · 요청 문구)은 구현-2-7 이슈에서 더합니다.
+- 작업 입력(`POST /jobs` 의 `input`)은 처음 추천이면 빈 객체 `{}`, 재생성(#195)이면 `{ baseSuggestionId, request }` 입니다 (`job.regenerate.input.json`). `request` 는 사장님이 바꾸고 싶은 점(1 ~ 300자)이고, 기준 제안 내용은 맥락의 `baseSuggestion` 으로 읽습니다.
+- 재생성 결과도 같은 저장 API 로 보냅니다. 부모 · `REGENERATE_REQUESTED` · `change_reason` 은 Spring 이 작업 행으로 채우므로 저장 요청에 넣지 않습니다.
 - 첫 버전 범위 밖: 최소 주문 금액(`coupon.conditions` 의 "최소 주문"), 1인당 사용 한도 (POS 가 손님을 구분하는지 확인 전).
 
 ## 흐름

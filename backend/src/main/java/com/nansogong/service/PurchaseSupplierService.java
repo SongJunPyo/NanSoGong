@@ -8,6 +8,7 @@ import com.nansogong.repository.PurchaseOrderRepository;
 import com.nansogong.repository.PurchaseSupplierRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -18,6 +19,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -38,6 +40,10 @@ public class PurchaseSupplierService {
     private final PurchaseSupplierRepository purchaseSupplierRepository;
     /** 직접 발주 등록과 같은 매장 잠금(lockManualOrder)을 쓰려고 받는다: 이름으로 거래처를 만드는 두 경로가 겹치지 않게 */
     private final PurchaseOrderRepository purchaseOrderRepository;
+    /**
+     * 배송 기간을 바꾸면 재고 운영 기준을 다시 계산한다 (재고 쪽 계약, #118 보완). 기준 산정이 이 서비스(leadTimeDaysOf)를 불러서 쓸 때 꺼낸다
+     */
+    private final ObjectProvider<InventoryPolicyService> inventoryPolicyService;
 
     /** 거래처 목록. name 은 부분 검색 (없으면 전체) */
     public Page<PurchaseSupplierResponse> getSuppliers(Long memberId, Long storeId, String name, Pageable pageable) {
@@ -84,8 +90,12 @@ public class PurchaseSupplierService {
         if (!supplier.getName().equals(name) && purchaseSupplierRepository.existsByStoreIdAndNameAndIdNot(storeId, name, supplierId)) {
             throw duplicateName(name);
         }
+        boolean leadTimeChanged = !Objects.equals(supplier.getLeadTimeDays(), request.leadTimeDays());
         supplier.update(name, request.orderChannel(), blankToNull(request.contact()), request.leadTimeDays());
         purchaseSupplierRepository.flush();   // 응답에 수정 시각을 채우려고 바로 반영한다
+        if (leadTimeChanged) {
+            inventoryPolicyService.getObject().refreshAfterCommit(storeId);
+        }
         log.info("거래처 수정 storeId={} supplierId={}", storeId, supplierId);
         return PurchaseSupplierResponse.from(supplier);
     }
