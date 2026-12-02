@@ -7,8 +7,9 @@
                                    └(문제 있음, 한도 다 씀)──────→ END  VALIDATION_FAILED (저장 안 함)
 
 매출 분석 그래프(app/graphs/sales_analysis.py)와 단계 · 끝나는 곳이 같다. 결과 종류(AnalysisOutcome) · 형식 오류(AnalysisGenerationError)도 그쪽 것을 쓴다.
-- 숫자(매출 · 재고 · 증감)는 Spring 이 계산해 맥락으로 준다. 쓰는 쪽(HomeAnalysisWriter)은 요약 · 처리할 일 · 제안 충돌 글만 쓴다.
-  지금은 쓰는 쪽의 약속만 있다. 프롬프트 · 실제 LLM 작성기는 아직 없다.
+- 숫자(매출 · 재고 · 증감)는 Spring 이 계산해 맥락으로 준다. 쓰는 쪽(HomeAnalysisWriter, 실제로는 LLM)은 요약 · 처리할 일 · 제안 충돌 글만 쓴다.
+- 맥락의 오늘 자료는 받은 그대로(JSON) 프롬프트에 넣는다 (prompts/home-analysis.md). 번호 칸 · 기준 시각 · 매출 수집 시각은 넣지 않는다.
+  사장님 이름 · 연락처 · 주소는 Spring 이 맥락에 넣지 않는다.
 - 결과는 제안이 아니라 ai_job.result 에 저장한다 (home-analysis-result). 기준 시각 · 부족한 자료는 맥락 값, 기준 날짜는 작업 입력 값을 코드가 옮긴다.
 - 분석은 새 제안을 만들지 않는다. 결정 대기 제안을 suggestionId 로 가리키기만 한다. 충돌 표시는 승인을 막지 않는다.
 - 부족한 자료(missing)가 있어도 쓰는 쪽을 부른다. 읽지 못한 묶음은 null 그대로 넘긴다 (0 으로 바꾸지 않는다).
@@ -33,18 +34,37 @@
   - UTC 로 온 시각(sales.syncedUntil)은 적힌 날짜 그대로 본다 (한국 날짜와 하루 다를 수 있다)
 """
 
+import json
 from typing import Any, Protocol, TypedDict
 
+from langchain_core.exceptions import ModelRefusalError, OutputParserException
+from langchain_core.language_models import BaseChatModel
 from langgraph.graph import END, START, StateGraph
 
 from app.clients.spring import SpringClient
 from app.graphs import sales_analysis
-from app.graphs.sales_analysis import AnalysisGenerationError, AnalysisOutcome, unknown_numbers
+from app.graphs.sales_analysis import NONE, AnalysisGenerationError, AnalysisOutcome, unknown_numbers
 from app.models.home_analysis import HomeAnalysisContext, HomeAnalysisDraft, HomeAnalysisResult
+from app.prompts import render
 
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
 GRAPH_VERSION = "home-analysis/1"
 MAX_REVISIONS = 2                               # 검사에 걸렸을 때 다시 쓰게 하는 횟수 (매출 분석과 같다)
+# 프롬프트에 보여 주는 맥락 home 의 칸 (이 순서). 기준 시각(dataAsOf)은 넣지 않고, 부족한 자료(missing)는 뜻을 붙여 따로 넣는다
+PROMPT_BUNDLES = ("businessDate", "sales", "inventory", "receiving", "weather", "upcomingHolidays")
+# 프롬프트에서 빼는 sales 칸. syncedUntil 은 UTC 시각이라 한국 날짜와 하루 다를 수 있다 (오전에는 전날 날짜로 보인다)
+HIDDEN_SALES_KEYS = frozenset({"syncedUntil"})
+# 부족한 자료 코드의 뜻 (계약 README 부족한 자료 코드)
+MISSING_LABELS = {
+    "SALES_UNAVAILABLE": "매출을 읽지 못함 (sales 가 null)",
+    "SALES_NOT_RECEIVED": "오늘 판매 자료를 아직 받지 못함 (오늘 매출 · 주문 수가 null)",
+    "COMPARE_SALES_NOT_RECEIVED": "지난주 같은 요일 판매 자료가 없음 (비교 값 · 증감이 null)",
+    "INVENTORY_UNAVAILABLE": "재고를 읽지 못함 (inventory 가 null)",
+    "INVENTORY_NOT_INITIALIZED": "초기 재고가 없는 품목이 있음 (그 품목의 추정 재고가 null)",
+    "RECEIVING_UNAVAILABLE": "미입고 발주를 읽지 못함 (receiving 이 null)",
+    "WEATHER_UNAVAILABLE": "날씨를 읽지 못함 (weather 가 null)",
+    "HOLIDAY_UNAVAILABLE": "공휴일을 읽지 못함 (upcomingHolidays 가 null)",
+}
 
 # ---------- 출력 검사 ----------
 
@@ -116,7 +136,7 @@ def draft_problems(draft: HomeAnalysisDraft, context: dict[str, Any]) -> list[st
     return problems
 
 
-# ---------- 그래프 ----------
+# ---------- 프롬프트 · LLM ----------
 
 
 class HomeAnalysisWriter(Protocol):
@@ -132,6 +152,72 @@ class HomeAnalysisWriter(Protocol):
         previous: HomeAnalysisDraft | None = None,
         problems: list[str] | None = None,
     ) -> HomeAnalysisDraft: ...
+
+
+def _missing_line(code: str) -> str:
+    label = MISSING_LABELS.get(code)
+    return f"- {code}: {label}" if label else f"- {code}"       # 모르는 코드는 뜻을 짐작하지 않고 코드만 보여 준다
+
+
+def build_prompt(
+    context: HomeAnalysisContext,
+    previous: HomeAnalysisDraft | None = None,
+    problems: list[str] | None = None,
+) -> str:
+    """LLM 에 보낼 글. 오늘 자료는 받은 값 그대로 묶음마다 한 줄씩 넣는다 (null 은 모르는 값 · 읽지 못한 묶음).
+
+    문장에 쓰면 출력 검사에 걸리는 것은 보여 주지 않는다: 번호 칸(itemId · purchaseOrderId) · 기준 시각 · 매출 수집 시각.
+    """
+    home = _without_ids(context.home.model_dump(mode="json"))
+    if home["sales"] is not None:
+        home["sales"] = {key: value for key, value in home["sales"].items() if key not in HIDDEN_SALES_KEYS}
+    # 제목 · 요약의 줄바꿈은 빈칸으로 바꾼다 (제안 하나가 여러 줄로 보이지 않게)
+    suggestions = "\n".join(
+        f"{s.suggestion_id} | {s.suggestion_type} | {s.status} | {' '.join(s.title.split())} | "
+        f"{' '.join((s.summary or '').split())} | {s.business_date or ''}"
+        for s in context.pending_suggestions
+    )
+    feedback = ""
+    if previous is not None and problems:
+        feedback = render(
+            "home-analysis-feedback",
+            previous=previous.model_dump_json(),
+            problems="\n".join(f"- {problem}" for problem in problems),
+        )
+    return render(
+        "home-analysis",
+        feedback=feedback,
+        figures="\n".join(f"{key}: {json.dumps(home[key], ensure_ascii=False)}" for key in PROMPT_BUNDLES),
+        missing="\n".join(_missing_line(code) for code in context.home.missing) or NONE,
+        suggestions=suggestions or NONE,
+    )
+
+
+class LlmHomeAnalysisWriter:
+    """LLM 구조화 출력으로 HomeAnalysisDraft 를 받는다. 테스트에서는 쓰지 않는다 (실제 모델 = 과금).
+
+    매출 분석 LlmAnalysisWriter 와 같은 방식: 형식 오류 · 모델 거절만 AnalysisGenerationError 로 바꾸고,
+    네트워크 · API 오류는 그대로 올려서 작업 실행기가 재시도한다. format_errors 는 회사 SDK 별 형식 실패 오류다.
+    """
+
+    def __init__(self, chat_model: BaseChatModel, format_errors: tuple[type[Exception], ...] = ()):
+        self._structured = chat_model.with_structured_output(HomeAnalysisDraft, method="json_schema")
+        # ValueError: 구조화 출력 파서가 결과를 못 찾을 때 (ValidationError · OutputParserException 도 ValueError 다)
+        self._format_errors = (ValueError, OutputParserException, ModelRefusalError, *format_errors)
+
+    def write(self, context, previous=None, problems=None) -> HomeAnalysisDraft:
+        prompt = build_prompt(context, previous, problems)    # 프롬프트 파일 오류가 형식 오류로 숨지 않게 try 밖에서 만든다
+        try:
+            draft = self._structured.invoke(prompt)
+        except self._format_errors as exc:
+            raise AnalysisGenerationError("모델 출력이 홈 분석 형식에 맞지 않습니다") from exc
+        if draft is None:
+            raise AnalysisGenerationError("모델이 홈 분석 결과를 돌려주지 않았습니다")
+        return draft
+
+
+# ---------- 그래프 ----------
+
 
 
 class HomeAnalysisState(TypedDict, total=False):
