@@ -8,16 +8,6 @@ test('전월 비교는 연도 경계와 윤년·월말을 올바르게 계산한
   assert.equal(previousMonth('2024-03-31'), '2024-02-29')
 })
 
-test('원인 분석 근거: 지난달 대비 증감 · 가장 약한 요일 · 인건비 비율', async () => {
-  const { salesInsights } = await import('./analytics.js')
-  const days = [{ date: '2026-11-02', amount: 300 }, { date: '2026-11-03', amount: 100 }] // 월 · 화
-  const r = salesInsights({ days, comparisonDays: [{ amount: 200 }, { amount: 200 }], costs: [{ title: '인건비', value: '1,000원' }, { title: '임대료', value: '500원' }], revenue: 4000 })
-  assert.equal(r.change, 0)
-  assert.equal(r.weakest.label, '화')
-  assert.equal(r.laborRatio, 25)
-  assert.equal(r.fixedRatio, 37.5)
-})
-
 test('예상 매출 곡선은 점을 지나고, 꼭짓점에서 값보다 튀어나가지 않는다', async () => {
   const { curveSalesPath } = await import('./analytics.js')
   const path = curveSalesPath([{ x: 0, y: 10 }, { x: 10, y: 30 }, { x: 20, y: 5 }])

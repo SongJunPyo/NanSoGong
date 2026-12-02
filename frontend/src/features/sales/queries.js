@@ -121,6 +121,4 @@ export function useExpenseActions() {
   const mutation = useMutation(expenseMutationOptions(salesApi, scope, client, currentScope))
   return { ...mutation, isCurrent: () => sameExpenseScope(scope, currentScope()) }
 }
-export const useCosts = () => useMockQuery(['sales', 'costs'], mock.costs)
 export const useSalesSummary = () => useMockQuery(['sales', 'salesSummary'], mock.salesSummary)
-export const useSalesAnalytics = () => useMockQuery(['sales', 'analytics'], mock.salesAnalytics)
