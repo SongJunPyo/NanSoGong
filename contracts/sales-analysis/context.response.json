@@ -1,0 +1,103 @@
+{
+  "sales": {
+    "dataAsOf": "2026-11-04T09:10:00+09:00",
+    "period": { "from": "2026-11-02", "to": "2026-11-03", "days": 2, "receivedDays": 2, "notReceivedDates": [] },
+    "comparePeriod": { "from": "2026-10-26", "to": "2026-10-27", "days": 2, "receivedDays": 2, "notReceivedDates": [] },
+    "sales": {
+      "totals": { "salesAmount": 15000, "orderCount": 2, "averageOrderValue": 7500, "discountAmount": 0, "canceledAmount": 5000 },
+      "daily": [
+        { "date": "2026-11-02", "salesAmount": 15000, "orderCount": 2 },
+        { "date": "2026-11-03", "salesAmount": 0, "orderCount": 0 }
+      ]
+    },
+    "compareSales": {
+      "totals": { "salesAmount": 20000, "orderCount": 1, "averageOrderValue": 20000, "discountAmount": 0, "canceledAmount": 0 },
+      "daily": [
+        { "date": "2026-10-26", "salesAmount": 20000, "orderCount": 1 },
+        { "date": "2026-10-27", "salesAmount": 0, "orderCount": 0 }
+      ]
+    },
+    "salesChange": {
+      "salesAmount": { "amount": -5000, "rate": -25.0 },
+      "orderCount": { "amount": 1, "rate": 100.0 },
+      "averageOrderValue": { "amount": -12500, "rate": -62.5 }
+    },
+    "weekdays": [
+      {
+        "dayOfWeek": "MONDAY", "days": 1, "averageSales": 15000, "averageOrders": 2.00,
+        "compareDays": 1, "compareAverageSales": 20000, "compareAverageOrders": 1.00,
+        "averageSalesChange": { "amount": -5000, "rate": -25.0 },
+        "averageOrdersChange": { "amount": 1.00, "rate": 100.0 }
+      },
+      {
+        "dayOfWeek": "TUESDAY", "days": 1, "averageSales": 0, "averageOrders": 0.00,
+        "compareDays": 1, "compareAverageSales": 0, "compareAverageOrders": 0.00,
+        "averageSalesChange": { "amount": 0, "rate": null },
+        "averageOrdersChange": { "amount": 0.00, "rate": null }
+      }
+    ],
+    "profit": {
+      "status": "EXPENSES_UNCONFIRMED",
+      "missing": ["EXPENSE_UNCONFIRMED"],
+      "salesAmount": 15000,
+      "expectedProfit": -12850,
+      "profitRate": null,
+      "costRate": 19.0,
+      "material": {
+        "amount": 2850, "confirmedAmount": 2850, "share": 10.2, "coverageRate": 100.0,
+        "confirmedQuantity": 3, "targetQuantity": 3, "missingItems": {}
+      },
+      "operatingCost": 25000,
+      "totalCost": 27850,
+      "categories": [
+        { "category": "RENT", "amount": 20000, "share": 71.8, "confirmed": true },
+        { "category": "PAYROLL", "amount": 0, "share": 0.0, "confirmed": true },
+        { "category": "FEE", "amount": 0, "share": 0.0, "confirmed": false },
+        { "category": "UTILITY", "amount": 0, "share": 0.0, "confirmed": false },
+        { "category": "OTHER", "amount": 5000, "share": 18.0, "confirmed": true }
+      ],
+      "unconfirmed": [
+        { "month": "2026-11-01", "category": "FEE" },
+        { "month": "2026-11-01", "category": "UTILITY" }
+      ],
+      "assumptions": [
+        "재료 원가는 판매 수량 × 레시피 사용량 × 판매 시점 단가로 추정한 값입니다",
+        "예상 이익은 매출에서 추정 원가와 운영 비용을 뺀 추정값이며, 통장 입출금(순입출금)과 다릅니다"
+      ]
+    },
+    "compareProfit": {
+      "status": "EXPENSES_UNCONFIRMED",
+      "missing": ["EXPENSE_UNCONFIRMED"],
+      "salesAmount": 20000,
+      "expectedProfit": 16200,
+      "profitRate": null,
+      "costRate": 19.0,
+      "material": {
+        "amount": 3800, "confirmedAmount": 3800, "share": 100.0, "coverageRate": 100.0,
+        "confirmedQuantity": 4, "targetQuantity": 4, "missingItems": {}
+      },
+      "operatingCost": 0,
+      "totalCost": 3800,
+      "categories": [
+        { "category": "RENT", "amount": 0, "share": 0.0, "confirmed": false }
+      ],
+      "unconfirmed": [
+        { "month": "2026-10-01", "category": "RENT" }
+      ],
+      "assumptions": [
+        "재료 원가는 판매 수량 × 레시피 사용량 × 판매 시점 단가로 추정한 값입니다"
+      ]
+    },
+    "profitChange": {
+      "expectedProfit": { "amount": -29050, "rate": -179.3 },
+      "materialCost": { "amount": -950, "rate": -25.0 },
+      "operatingCost": { "amount": 25000, "rate": null },
+      "costRatePoint": 0.0,
+      "profitRatePoint": null
+    },
+    "missing": ["EXPENSE_UNCONFIRMED", "COMPARE_EXPENSE_UNCONFIRMED"]
+  },
+  "pendingSuggestions": [
+    { "suggestionId": 123, "suggestionType": "COUPON", "title": "평일 오후 라떼 500원 할인", "summary": "한가한 오후 방문을 늘립니다", "businessDate": "2026-11-04" }
+  ]
+}
