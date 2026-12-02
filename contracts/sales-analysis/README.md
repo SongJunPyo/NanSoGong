@@ -34,7 +34,7 @@ Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS
 | `actions[]` | 최대 5개. `type` · `title` (1 ~ 100자) · `reason` (1 ~ 300자) · `suggestionId` |
 | `actions[].type` | `PURCHASE` · `COUPON` · `MENU` · `REVIEW`(자료 확인 · 보완) |
 | `actions[].suggestionId` | 맥락으로 받은 이 매장의 제안 번호. 새 제안이 필요하면 `null` (분석은 제안을 새로 만들지 않는다). `REVIEW` 는 항상 `null` |
-| `missing[]` | 부족한 자료 코드. 맥락의 `missing` 을 그대로 옮긴다 (최대 50개, 1 ~ 100자) |
+| `missing[]` | 부족한 자료 코드. 맥락의 `missing` 을 그대로 옮긴다 (최대 50개). [아래 코드](#부족한-자료-코드-missing)가 아니면 400 |
 
 - 개수 · 글자 수 한도는 화면 팝업 크기에 맞춘 가정이다. 화면 연결(#215)에서 바꿀 수 있다.
 - 문장 속 숫자는 **맥락에 있는 값만** 쓴다 (증감률 등은 Spring 이 계산해 맥락에 넣는다). Python 이 저장 전에 검사한다. 절약 시간 · 효과 수치를 만들지 않는다.
@@ -53,7 +53,7 @@ Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS
 - 운영 분석 · `scope: SALES` · 진행 중 · 요청자가 있는 작업만 읽을 수 있다 (아니면 `409 AGENT_JOB_CONFLICT`, 작업이 없으면 `404 AGENT_JOB_NOT_FOUND`).
 - `sales`: 매출 쪽 맥락 그대로다. 두 기간의 매출 · 일별 · 요일별 하루 평균, 원가 · 비용 · 예상 이익, 증감(금액 · 증감률 · %p), 부족한 자료. 증감률 · 비율은 Spring 이 계산한 값이고, 문장 속 숫자는 이 값만 쓴다. 칸 뜻은 [domain.md 도메인 사이 메서드 계약](../../docs/rules/domain.md#도메인-사이-메서드-계약)의 매출 `SalesAnalysisContextService` 행에 있다.
 - `sales.dataAsOf`: 결과의 `dataAsOf` 에 그대로 옮긴다. 자료가 하나도 없는 매장이면 맥락을 읽은 시각이다.
-- `pendingSuggestions[]`: 이 매장의 검토 대기(`PENDING`) 발주 · 쿠폰 · 메뉴 제안, 최근 것부터 최대 20개. 결과의 `actions[].suggestionId` 는 이 번호만 쓴다.
+- `pendingSuggestions[]`: 이 매장의 검토 대기(`PENDING`) 발주 · 쿠폰 · 메뉴 제안, 사장님 제안 목록 순서(긴급도 → 표시 순서 → 최근)로 최대 20개. 결과의 `actions[].suggestionId` 는 이 번호만 쓴다.
 
 ## 부족한 자료 코드 (`missing`)
 

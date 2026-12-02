@@ -60,7 +60,7 @@ class SalesAnalysisContractTest {
     @Test
     void 결과의_부족한_자료는_맥락의_코드를_그대로_옮긴다() throws Exception {
         AgentSalesAnalysisResult parsed = objectMapper.readValue(read("result.request.json"), AgentSalesAnalysisResult.class);
-        assertThat(parsed.missing()).allSatisfy(code -> assertThat(SalesAnalysisMissing.valueOf(code)).isNotNull());
+        assertThat(parsed.missing()).containsExactly(SalesAnalysisMissing.SALES_NOT_RECEIVED);
     }
 
     @Test

@@ -158,6 +158,8 @@ class AgentSalesAnalysisFlowTest {
         saveResult(jobId, result("x", "COUPON", 999_999L)).andExpect(status().isBadRequest());         // 없는 제안
         saveResult(jobId, result("", "COUPON", null)).andExpect(status().isBadRequest());              // 빈 문장
         saveResult(jobId, result("x".repeat(201), "COUPON", null)).andExpect(status().isBadRequest()); // 글자 수 한도
+        saveResult(jobId, result("x", "COUPON", null).replace("\"SALES_NOT_RECEIVED\"", "\"NO_SUCH_CODE\""))
+                .andExpect(status().isBadRequest());                                                  // 모르는 부족 자료 코드
         assertThat(agentJobRepository.findById(jobId).orElseThrow().hasResult()).isFalse();
 
         // 사장님이 이미 결정한 제안이어도 연결은 된다 (상태는 조회 때 지금 값을 준다)

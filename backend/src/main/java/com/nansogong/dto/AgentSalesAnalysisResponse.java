@@ -1,5 +1,6 @@
 package com.nansogong.dto;
 
+import com.nansogong.model.SalesAnalysisMissing;
 import com.nansogong.model.SuggestionStatus;
 
 import java.time.Instant;
@@ -30,7 +31,7 @@ public record AgentSalesAnalysisResponse(
             AgentSalesAnalysisResult.Period comparePeriod,
             List<AgentSalesAnalysisResult.Cause> causes,
             List<Action> actions,
-            List<String> missing
+            List<SalesAnalysisMissing> missing
     ) {}
 
     /**

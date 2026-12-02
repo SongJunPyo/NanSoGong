@@ -18,6 +18,7 @@ import com.nansogong.repository.SuggestionRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
@@ -62,7 +63,7 @@ public class AgentAnalysisService {
     private final SalesAnalysisContextService salesAnalysisContextService;   // 매출 쪽 계약 (domain.md 도메인 사이 메서드 계약)
     private final JsonMapper jsonMapper;
 
-    /** 맥락에 붙이는 검토 대기 제안 수 (최근 것부터) */
+    /** 맥락에 붙이는 검토 대기 제안 수 (사장님 제안 목록 순서: 긴급도 → 표시 순서 → 최근) */
     static final int PENDING_SUGGESTION_LIMIT = 20;
     private static final Set<SuggestionType> ACTION_TYPES = EnumSet.of(SuggestionType.PURCHASE, SuggestionType.COUPON, SuggestionType.MENU);
 
@@ -142,8 +143,10 @@ public class AgentAnalysisService {
     /**
      * Python 이 읽는 매출 분석 맥락 (#247): 작업 행의 매장 · 요청자 · 기간으로 매출 쪽 맥락을 읽고, 이 매장의 검토 대기 제안을 붙인다.
      * 운영 분석 · scope SALES · 진행 중 · 요청자가 있는 작업만 (아니면 409, 없으면 404)
+     * 격리 수준은 매출 쪽 context 와 같게 둔다: 안쪽 트랜잭션이 여기에 합류하면 안쪽 격리 수준은 무시되므로,
+     * 숫자와 dataAsOf 를 한 스냅숏에서 읽게 바깥에서 REPEATABLE_READ 를 연다 (아니면 그 사이 저장된 판매로 stale 이 켜지지 않는다)
      */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AgentSalesAnalysisContextResponse salesContext(Long jobId) {
         AgentJob job = agentJobRepository.findById(jobId).orElseThrow(AgentAnalysisException::jobNotFound);
         requireSalesJob(job);
