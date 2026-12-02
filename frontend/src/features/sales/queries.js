@@ -68,8 +68,12 @@ export function useSalesAnalysis(period) {
   const analysis = useQuery(analysisOptions)
   const periodKey = analysisOptions.queryKey.join('|')
   const [watched, setWatched] = useState({ periodKey, jobId: null })
-  const startedJobId = watched.periodKey === periodKey ? watched.jobId : null
-  const jobId = startedJobId ?? analysis.data?.runningJob?.jobId ?? null
+  const watchedJobId = watched.periodKey === periodKey ? watched.jobId : null
+  // 다시 들어왔을 때 서버가 준 진행 중 작업도 지켜보는 작업으로 기억한다. 끝난 뒤 결과를 다시 읽으면 runningJob 이 비어
+  // 실패 문구가 사라지기 때문이다 (렌더 중 조건부 갱신: 같은 작업이면 다시 부르지 않는다)
+  const runningJobId = analysis.data?.runningJob?.jobId ?? null
+  if (!watchedJobId && runningJobId) setWatched({ periodKey, jobId: runningJobId })
+  const jobId = watchedJobId ?? runningJobId
   const start = useMutation({
     mutationFn: () => salesApi.startSalesAnalysis(scope.storeId, period),
     onSuccess: (job) => setWatched({ periodKey, jobId: job.jobId }),
@@ -82,7 +86,7 @@ export function useSalesAnalysis(period) {
   }, [jobStatus, jobId])
   return {
     analysis,
-    job: jobId ? (job.data ?? (startedJobId ? start.data : analysis.data?.runningJob)) : null,
+    job: jobId ? (job.data ?? (start.data?.jobId === jobId ? start.data : analysis.data?.runningJob)) : null,
     jobError: job.error,
     startError: start.error,
     starting: start.isPending,

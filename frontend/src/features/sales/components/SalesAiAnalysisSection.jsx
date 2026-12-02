@@ -45,7 +45,7 @@ function AnalysisContent() {
         <SalesDateRange range={range} onChange={setRange} />
       </div>
       <p className="text-caption text-ink-sub">
-        {salesDateRangeLabel(period)} 을 {salesDateRangeLabel({ from: period.compareFrom, to: period.compareTo })} 과 비교해요. 서버가 계산한 매출 · 원가 · 비용으로 분석하고, 근무 · 가격 · 발주 · 쿠폰을 자동으로 바꾸지 않아요.
+        분석 {salesDateRangeLabel(period)} · 비교 {salesDateRangeLabel({ from: period.compareFrom, to: period.compareTo })}. 서버가 계산한 매출 · 원가 · 비용으로 분석하고, 근무 · 가격 · 발주 · 쿠폰을 자동으로 바꾸지 않아요.
       </p>
       <div className="grid gap-2 sm:grid-cols-2">
         <Button onClick={start} disabled={busy || view.kind === 'loading'}>
@@ -70,19 +70,19 @@ function AnalysisContent() {
         </Card>
       )}
       {view.kind === 'empty' && !busy && <Card tone="line"><P>이 기간은 아직 AI 분석 결과가 없어요. 위 버튼으로 분석해 보세요.</P></Card>}
-      {view.kind === 'result' && <AnalysisResult result={view.result} finishedAt={view.finishedAt} stale={view.stale} />}
+      {view.kind === 'result' && <AnalysisResult result={view.result} finishedAt={view.finishedAt} stale={view.stale} rerunning={busy} />}
     </section>
   )
 }
 
-function AnalysisResult({ result, finishedAt, stale }) {
+function AnalysisResult({ result, finishedAt, stale, rerunning }) {
   const missing = missingLabels(result.missing)
   return (
     <div className="flex flex-col gap-3">
       {stale && (
         <Card tone="amber" gap="gap-1" pad="p-4">
           <p className="flex items-start gap-2 text-label font-bold text-ink"><CircleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-warning" />분석한 뒤 매출 · 비용 자료가 바뀌었어요</p>
-          <p className="pl-6 text-caption text-ink-sub">지금 자료로 보려면 다시 분석해 주세요.</p>
+          <p className="pl-6 text-caption text-ink-sub">{rerunning ? '새 분석이 끝나면 지금 자료로 바뀌어요.' : '지금 자료로 보려면 다시 분석해 주세요.'}</p>
         </Card>
       )}
 
@@ -124,7 +124,7 @@ function AnalysisResult({ result, finishedAt, stale }) {
           <Link to="/sales/costs/manage" className="min-h-11 self-start content-center text-label font-bold text-woori-deep hover:underline">비용 관리 · 월별 확인 ›</Link>
         </Card>
       )}
-      <p className="text-caption text-ink-sub">{formatAnalysisAsOf(result.dataAsOf)}으로 분석했어요{finishedAt ? ` (${formatAnalysisFinishedAt(finishedAt)})` : ''} · 관측된 변화를 정리한 것이며 원인이나 효과를 확정하지 않아요.</p>
+      <p className="text-caption text-ink-sub">{[finishedAt && formatAnalysisFinishedAt(finishedAt), formatAnalysisAsOf(result.dataAsOf)].filter(Boolean).join(' · ')}. 관측된 변화를 정리한 것이며 원인이나 효과를 확정하지 않아요.</p>
     </div>
   )
 }
