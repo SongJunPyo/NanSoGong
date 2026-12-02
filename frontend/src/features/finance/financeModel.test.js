@@ -1,7 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { getFinancePreview } from '../../api/finance.js'
-import { financeProjection, formatFinanceAmount } from './financeModel.js'
+import { financePointIndex, financeProjection, formatFinanceAmount } from './financeModel.js'
+
+test('그래프 위치를 가장 가까운 날짜로 맞추고 양끝 밖은 범위 안에 둔다', () => {
+  assert.equal(financePointIndex(3 / 7, 8), 3)
+  assert.equal(financePointIndex(0.5, 31), 15)
+  assert.equal(financePointIndex(-1, 8), 0)
+  assert.equal(financePointIndex(2, 8), 7)
+  assert.equal(financePointIndex(0.5, 1), 0)
+  assert.equal(financePointIndex(0.5, 0), null)
+  assert.equal(financePointIndex(Number.NaN, 8), 0)
+})
 
 test('7일 예시의 정산·지출·잔액과 부족 시점이 서로 일치한다', async () => {
   const preview = await getFinancePreview(7)

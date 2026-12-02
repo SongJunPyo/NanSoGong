@@ -3,6 +3,13 @@ import { formatCashflowAmount } from '../../utils/format.js'
 
 export const FINANCE_PERIODS = [{ value: 7, label: '7일' }, { value: 30, label: '30일' }]
 
+/** 그래프의 양끝 밖을 가리켜도 가장 가까운 날짜 안에서 고른다. */
+export function financePointIndex(position, count) {
+  if (count < 1) return null
+  if (!Number.isFinite(position)) return 0
+  return Math.max(0, Math.min(count - 1, Math.round(position * (count - 1))))
+}
+
 /** 목업 안 숫자끼리 일치시키는 예시 계산이다. 실제 예측이나 금융 추천 산식이 아니다. */
 export function financeProjection(preview) {
   let balance = preview.openingBalance

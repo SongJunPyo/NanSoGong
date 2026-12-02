@@ -2,9 +2,10 @@ import { Button, Card, KV, P, Pill } from '@/components/common/ui'
 import { Sheet } from '@/components/ui/sheet'
 import { formatCalendarDate } from '@/utils/format'
 import { formatFinanceAmount } from '../financeModel'
+import FinanceBankLink from './FinanceBankLink'
 
 const GUIDES = {
-  loan: { title: '운영자금 대출 안내', description: '정산 전에 필요한 자금을 준비하는 화면 예시예요.', heading: '자금이 필요한 시점을 먼저 확인해요', body: '정산 예정일과 발주·월세 등 지출 예정일을 함께 보여주고, 필요한 시점에 대출 상품을 비교할 수 있도록 구성할 예정이에요.', pending: '실제 대출 상품 조회와 신청은 준비 중이에요.' },
+  loan: { title: '운영자금 대출 안내', description: '정산 전에 필요한 자금을 준비하는 화면 예시예요.', heading: '자금이 필요한 시점을 먼저 확인해요', body: '자금이 부족한 날짜와 금액을 확인하고, 우리은행 공식 사이트에서 대출 상품을 살펴볼 수 있어요.', pending: '상품 정보와 신청 절차는 우리은행 공식 사이트에서 확인해 주세요.' },
   surplus: { title: '단기 운용 상품 안내', description: '다음 지출일까지 남는 자금을 살펴보는 화면 예시예요.', heading: '운영에 쓸 돈을 남기고 여유자금을 확인해요', body: '예정된 발주·운영 비용과 자금이 필요한 날짜를 확인한 뒤, CMA 등 단기 운용 상품을 살펴볼 수 있도록 구성할 예정이에요.', pending: '실제 상품 정보·수익률 조회와 가입은 준비 중이에요.' },
   account: { title: '정산 계좌 연결', description: '매출 정산금을 받는 계좌를 관리하는 화면 예시예요.', heading: '정산 예정액과 입금 일정을 한곳에서', body: '정산 계좌를 연결하면 현재 잔액과 앞으로 들어올 정산금을 함께 확인하는 흐름으로 구성할 예정이에요.', pending: '계좌 연결과 잔액 조회는 준비 중이에요.' },
   card: { title: '사업자 카드 혜택', description: '매장 운영 지출에 맞는 카드를 살펴보는 화면 예시예요.', heading: '매장 운영 지출에 맞는 혜택을 살펴봐요', body: '발주·공과금 등 운영 지출 항목을 바탕으로 사업자 카드의 혜택을 비교할 수 있도록 구성할 예정이에요.', pending: '실제 카드 상품 조회와 신청은 준비 중이에요.' },
@@ -30,6 +31,7 @@ export default function FinanceGuideSheet({ guide, onClose, preview, projection 
         <P>{detail.body}</P>
         {guide === 'loan' && <Card tone="tint"><KV label="자금 확인일 예시" value={formatCalendarDate(projection.lowest.date)} /><KV label="운영 기준보다 부족한 금액" value={formatFinanceAmount(projection.shortfall)} /></Card>}
         <p className="rounded-input bg-surface-muted p-3 text-label text-ink-sub">{detail.pending}</p>
+        {guide === 'loan' && <FinanceBankLink />}
       </>}
     </div>}
   </Sheet>
