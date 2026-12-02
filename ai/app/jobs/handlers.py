@@ -139,8 +139,11 @@ class CouponSuggestHandler:
         return coupon.build_coupon_graph(self._spring, self._writer, checkpointer=checkpointer)
 
     def initial_state(self, start: JobStart) -> dict[str, Any]:
-        CouponJobInput.model_validate(start.input)
-        return {"job_id": start.job_id, "workflow_key": start.workflow_key}
+        job_input = CouponJobInput.model_validate(start.input)
+        state = {"job_id": start.job_id, "workflow_key": start.workflow_key}
+        if job_input.request is not None:       # 재생성(#195). 기준 제안 내용은 맥락(baseSuggestion)에서 읽는다
+            state["regenerate_request"] = job_input.request
+        return state
 
     def result(self, state: dict[str, Any]) -> JobResult:
         outcome = state.get("outcome")
