@@ -1,5 +1,7 @@
 package com.nansogong.controller;
 
+import com.nansogong.dto.AgentHomeAnalysisContextResponse;
+import com.nansogong.dto.AgentHomeAnalysisResult;
 import com.nansogong.dto.AgentJobReportRequest;
 import com.nansogong.dto.AgentJobReportResponse;
 import com.nansogong.dto.AgentSalesAnalysisContextResponse;
@@ -17,6 +19,7 @@ import com.nansogong.dto.RecipeDraftValidateRequest;
 import com.nansogong.dto.RecipeDraftValidateResponse;
 import com.nansogong.dto.MenuImproveContextResponse;
 import com.nansogong.service.AgentAnalysisService;
+import com.nansogong.service.AgentHomeAnalysisService;
 import com.nansogong.service.AgentJobService;
 import com.nansogong.service.AgentSuggestionService;
 import io.swagger.v3.oas.annotations.Hidden;
@@ -32,7 +35,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * Python AI 워커가 부르는 내부 API (#34 · #35). X-Internal-Token 으로만 들어온다 (사용자 JWT 불가, SecurityConfig).
  * 모든 경로는 jobId 아래 → 매장 · 사용자는 ai_job 행에서 정한다.
- * 계약 예시: contracts/recipe-draft/ · contracts/new-menu/ · contracts/coupon-suggest/ · contracts/sales-analysis/
+ * 계약 예시: contracts/recipe-draft/ · contracts/new-menu/ · contracts/coupon-suggest/ · contracts/sales-analysis/ · contracts/home-analysis/
  */
 @Hidden   // 사장님용 Swagger 에는 보이지 않게
 @RestController
@@ -43,6 +46,7 @@ public class AgentInternalController {
     private final AgentJobService agentJobService;
     private final AgentSuggestionService agentSuggestionService;
     private final AgentAnalysisService agentAnalysisService;
+    private final AgentHomeAnalysisService agentHomeAnalysisService;
 
     @GetMapping("/recipe-context")
     public RecipeContextResponse recipeContext(@PathVariable Long jobId) {
@@ -107,5 +111,20 @@ public class AgentInternalController {
     @PostMapping("/analysis-result")
     public AgentSalesAnalysisResult saveAnalysisResult(@PathVariable Long jobId, @Valid @RequestBody AgentSalesAnalysisResult request) {
         return agentAnalysisService.saveResult(jobId, request);
+    }
+
+    /** #165 운영 분석(홈) 맥락 (contracts/home-analysis/context.response.json): 오늘 매출 · 재고 확인 대상 · 미입고 발주 · 날씨 · 공휴일 · 부족한 자료 + 결정 대기 제안 */
+    @GetMapping("/home-analysis-context")
+    public AgentHomeAnalysisContextResponse homeAnalysisContext(@PathVariable Long jobId) {
+        return agentHomeAnalysisService.context(jobId);
+    }
+
+    /**
+     * #165 운영 분석(홈) 결과 저장 (contracts/home-analysis/result.request.json). 같은 작업이 다시 보내면 처음 저장한 결과를 돌려준다.
+     * 결과를 저장해야 완료(SUCCEEDED) 보고를 받는다
+     */
+    @PostMapping("/home-analysis-result")
+    public AgentHomeAnalysisResult saveHomeAnalysisResult(@PathVariable Long jobId, @Valid @RequestBody AgentHomeAnalysisResult request) {
+        return agentHomeAnalysisService.saveResult(jobId, request);
     }
 }

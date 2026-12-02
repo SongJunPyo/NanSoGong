@@ -48,6 +48,13 @@ public interface AgentJobRepository extends JpaRepository<AgentJob, Long> {
     Optional<AgentJob> findFirstByStoreIdAndJobTypeAndWorkflowKeyAndStatusInOrderByIdDesc(
             Long storeId, AgentJobType jobType, String workflowKey, Collection<AgentJobStatus> statuses);
 
+    /** 같은 매장 · 작업 종류 · 업무 키의 작업이 상태와 상관없이 하나라도 있는지 (#165 홈 분석: 하루 한 번만 자동 시작) */
+    boolean existsByStoreIdAndJobTypeAndWorkflowKey(Long storeId, AgentJobType jobType, String workflowKey);
+
+    /** 업무 키가 이 접두사로 시작하는 작업 중 이 상태들의 가장 최근 작업 (#165 홈 분석: 날짜와 상관없이 마지막 결과) */
+    Optional<AgentJob> findFirstByStoreIdAndJobTypeAndWorkflowKeyStartingWithAndStatusInOrderByIdDesc(
+            Long storeId, AgentJobType jobType, String workflowKeyPrefix, Collection<AgentJobStatus> statuses);
+
     /**
      * 기한이 지난 진행 중 작업을 FAILED · TIMED_OUT 으로 닫는다 (#113, 기한이 오래된 것부터 limit 개).
      * 조건부 갱신이라 늦게 온 보고와 동시에 와도 한쪽만 반영된다 (db.md): 보고가 행을 잠그고 있으면 건너뛰고(SKIP LOCKED),
