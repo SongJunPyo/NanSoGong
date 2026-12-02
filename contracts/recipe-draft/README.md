@@ -36,4 +36,5 @@ Python AI 워커 ↔ Spring 내부 API 가 주고받는 JSON 예시입니다. Ja
 - 빼는 줄(음수)이 매장 품목이 아니면 `NEW_ITEM` 이 아니라 실패(`ITEM_NOT_FOUND`)다. 새 재료는 더하는 줄에만 쓴다.
 - AI 는 `appliesTo: ALL` 줄만 만든다 (초안 줄에 `appliesTo` 칸이 없다).
 - Python 이 Spring 검증 뒤 더 보는 것: 빼는 줄은 기본 레시피의 `ALL` 줄에 있는 품목이어야 한다 (주문 유형 전용 줄은 뺄 수 없다).
+- 옵션 작업인데 맥락의 `baseMenu` 가 `null` 이면 Python 은 AI 를 부르지 않고 작업을 `FAILED`(`BASE_MENU_NOT_FOUND`)로 끝낸다. 안내 문구는 화면이 실패 코드로 정한다.
 - 지금은 Python 모델 · 테스트만 이 예시를 읽는다. Spring 이 옵션 초안을 구현할 때 `RecipeDraftContractTest` 도 같은 파일을 읽게 해 주세요.

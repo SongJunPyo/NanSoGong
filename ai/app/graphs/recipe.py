@@ -4,7 +4,7 @@
       └→ load_context ─(신메뉴)→ pick_keywords ─(매장 품목 부족)─────────→ END  INSUFFICIENT_DATA
            │                          └→ fetch_trends ┐
            └→ generate_draft ←────────────────────────┘
-                   │ ─(옵션: 맥락에 기본 메뉴 없음)─────────────────────→ END  INSUFFICIENT_DATA
+                   │ ─(옵션: 맥락에 기본 메뉴 없음)─────────────────────→ END  BASE_MENU_NOT_FOUND
                    │ ─(초안 형식 오류)─────────────────────────────────→ END  GENERATION_FAILED
                    └→ validate ─(통과)───────────────────→ save → END  SAVED
                                  ↑   ├─(실패, 수정 2회 미만)→ revise ┐
@@ -70,7 +70,8 @@ class RecipeOutcome(StrEnum):
     SAVED = "SAVED"                             # 검증 통과 → 제안 저장
     VALIDATION_FAILED = "VALIDATION_FAILED"     # 수정 한도까지 고쳐도 검증 실패 → 저장 안 함
     GENERATION_FAILED = "GENERATION_FAILED"     # LLM 이 형식에 맞는 초안을 주지 못함 → 저장 안 함
-    INSUFFICIENT_DATA = "INSUFFICIENT_DATA"     # 신메뉴: 매장 품목이 MIN_ITEMS 보다 적음 / 옵션: 맥락에 기본 메뉴가 없음 → LLM 을 부르지 않고 저장 안 함
+    INSUFFICIENT_DATA = "INSUFFICIENT_DATA"     # 신메뉴: 매장 품목이 MIN_ITEMS 보다 적음 → LLM 을 부르지 않고 저장 안 함
+    BASE_MENU_NOT_FOUND = "BASE_MENU_NOT_FOUND" # 옵션: 맥락에 기본 메뉴가 없음 → LLM 을 부르지 않고 저장 안 함
 
 
 class RecipeState(TypedDict, total=False):
@@ -133,8 +134,16 @@ NO_STORE_ITEM = "NO_STORE_ITEM"
 TREND_WITHOUT_DATA = "TREND_WITHOUT_DATA"
 # 옵션 모드에서 Python 이 붙이는 줄 문제 코드: 빼는 줄(음수)이 기본 레시피에 없는 품목
 NOT_IN_BASE_RECIPE = "NOT_IN_BASE_RECIPE"
-# 옵션 모드의 INVALID_QTY 는 "0" 이라는 뜻이다 (음수는 된다). 기본 메뉴 문장("0 보다 큰 값")을 쓰면 빼는 줄을 더하는 줄로 바꿀 수 있다
-OPTION_INVALID_QTY_MESSAGE = "증감량이 0 입니다. 더하는 양은 양수, 빼는 양은 음수로, 소수 셋째 자리까지 적어도 0 이 아닌 값으로 적으세요"
+# 옵션 모드에서 기본 메뉴 문장 대신 쓰는 문장.
+# INVALID_QTY 는 "0" 이라는 뜻이다 (음수는 된다). 기본 메뉴 문장("0 보다 큰 값")을 쓰면 빼는 줄을 더하는 줄로 바꿀 수 있다.
+# ITEM_NOT_FOUND: 빼는 줄은 itemId 를 비워도 새 재료가 되지 않고 다시 ITEM_NOT_FOUND 다 (계약). 기본 메뉴 문장("itemId 를 비우세요")을 따르면 같은 실패가 반복된다
+OPTION_REASON_MESSAGES: dict[str, str] = {
+    RecipeReason.INVALID_QTY: "증감량이 0 입니다. 더하는 양은 양수, 빼는 양은 음수로, 소수 셋째 자리까지 적어도 0 이 아닌 값으로 적으세요",
+    RecipeReason.ITEM_NOT_FOUND: (
+        "itemId 가 매장 품목 목록에 없습니다. 빼는 줄은 기본 레시피 표의 itemId 를, 더하는 줄은 매장 품목 목록의 itemId 를 쓰세요. "
+        "itemId 를 비우는 것은 목록에 없는 새 재료를 더하는 줄뿐입니다"
+    ),
+}
 APPLIES_TO_TEXT = {"ALL": "모든 주문", "DINE_IN": "매장 식사만", "TAKEOUT_DELIVERY": "포장 · 배달만"}
 TREND_WORDS = ("검색", "트렌드")                 # 트렌드 자료가 없는데 추천 이유에 이 말이 있으면 고치게 한다 ("관심"은 트렌드와 상관없이도 쓰여 뺀다, #180)
 
@@ -180,8 +189,12 @@ def mark_option_lines(draft: OptionDraft, validation: RecipeValidation, base_men
 
     AI 옵션 줄은 모든 주문에 적용되므로, 포장 · 배달만 쓰는 컵 같은 주문 유형 전용 줄은 뺄 수 없다.
     품목은 검증 결과의 itemId 로 본다 (이름만 적은 재료도 Spring 이 매장 품목으로 찾아 준다).
-    검증 결과는 초안과 같은 순서 · 같은 개수로 온다 (#35 계약). 개수가 다르면 이 검사를 건너뛰지 않고 오류로 멈춘다.
+    검증 결과는 초안과 같은 순서 · 같은 개수로 온다 (#35 계약). 개수가 다를 때:
+    이미 실패한 결과(예: 줄 없이 초안 전체 사유만)는 어차피 수정으로 가므로 그대로 둔다 (빼는 줄은 다음 검증에서 본다).
+    통과한 결과는 빼는 줄을 확인할 수 없어 저장하지 않고 오류로 멈춘다.
     """
+    if not validation.valid and len(validation.lines) != len(draft.lines):
+        return validation
     base_ids = {line.item_id for line in base_menu.recipe if line.applies_to == "ALL"}
     lines = [
         check.model_copy(update={"ok": False, "reason": NOT_IN_BASE_RECIPE})
@@ -351,14 +364,13 @@ def reason_text(code: str | None, unit: str | None = None, option: bool = False)
         return "사유 없음"
     if code == RecipeReason.UNIT_MISMATCH and unit:
         return f"단위가 품목 관리 단위와 다릅니다. {unit} 단위로 바꿔 적으세요"
-    if code == RecipeReason.INVALID_QTY and option:
-        return OPTION_INVALID_QTY_MESSAGE
+    if option and code in OPTION_REASON_MESSAGES:
+        return OPTION_REASON_MESSAGES[code]
     return REASON_MESSAGES.get(code, code)
 
 
-def describe_problems(previous: RecipeDraft, validation: RecipeValidation) -> list[str]:
-    """검증 결과를 LLM 이 고칠 수 있는 문장 목록으로 바꾼다."""
-    option = isinstance(previous, OptionDraft)
+def describe_problems(previous: RecipeDraft, validation: RecipeValidation, option: bool = False) -> list[str]:
+    """검증 결과를 LLM 이 고칠 수 있는 문장 목록으로 바꾼다. option 이면 옵션 문장을 쓴다."""
     problems = [reason_text(code, option=option) for code in validation.reasons]
     # 검증 결과는 초안과 같은 순서 · 같은 개수로 온다는 약속. 개수가 다르면 재료 이름을 붙이지 않는다
     same_shape = len(validation.lines) == len(previous.lines)
@@ -394,7 +406,7 @@ def build_prompt(
         feedback = render(
             "recipe-feedback",
             previous_draft=previous.model_dump_json(exclude_none=True),
-            problems="\n".join(f"- {p}" for p in describe_problems(previous, validation)),
+            problems="\n".join(f"- {p}" for p in describe_problems(previous, validation, option)),
         )
 
     if menu_name is None:
@@ -521,7 +533,7 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         if is_option(state) and state["context"].get("baseMenu") is None:
             # 기본 레시피 없이는 빼는 줄을 만들 수 없다. Spring 이 옵션 맥락(baseMenu)을 주지 않으면 LLM 을 부르지 않는다
             logger.warning("작업 %s: 옵션 초안인데 맥락에 기본 메뉴가 없다", state["job_id"])
-            return {"outcome": RecipeOutcome.INSUFFICIENT_DATA.value}
+            return {"outcome": RecipeOutcome.BASE_MENU_NOT_FOUND.value}
         return {**write_draft(state), "revisions": 0}
 
     def validate(state: RecipeState) -> dict:
@@ -605,7 +617,7 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         return END if state.get("outcome") else "fetch_trends"
 
     def stop_if_finished(state: RecipeState) -> str:
-        # 초안 형식 오류(GENERATION_FAILED) 면 여기서 끝낸다
+        # 초안 형식 오류(GENERATION_FAILED) · 옵션 기본 메뉴 없음(BASE_MENU_NOT_FOUND) 이면 여기서 끝낸다
         return END if state.get("outcome") else "validate"
 
     def after_validate(state: RecipeState) -> str:

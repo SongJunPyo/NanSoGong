@@ -8,9 +8,11 @@ import json
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
+
 from app.graphs.recipe import (
     NOT_IN_BASE_RECIPE,
-    OPTION_INVALID_QTY_MESSAGE,
+    OPTION_REASON_MESSAGES,
     REASON_MESSAGES,
     LlmDraftWriter,
     RecipeOutcome,
@@ -18,6 +20,7 @@ from app.graphs.recipe import (
     build_recipe_graph,
 )
 from app.jobs.handlers import JobStart, RecipeDraftHandler
+from app.models.job import JobErrorCode
 from app.models.recipe import (
     OptionDraft,
     OptionLineDraft,
@@ -67,8 +70,34 @@ def test_option_without_base_menu_in_context_ends_without_llm():
 
     result = run(spring, writer)
 
-    assert result["outcome"] == RecipeOutcome.INSUFFICIENT_DATA       # 기본 레시피 없이는 빼는 줄을 만들 수 없다
+    # 기본 레시피 없이는 빼는 줄을 만들 수 없다. 품목 부족(INSUFFICIENT_DATA)과 화면 안내가 달라 코드를 나눈다
+    assert result["outcome"] == RecipeOutcome.BASE_MENU_NOT_FOUND
     assert writer.feedbacks == [] and spring.validated == [] and spring.saved == []
+    job_result = RecipeDraftHandler(spring, writer).result(result)
+    assert job_result.error_code == JobErrorCode.BASE_MENU_NOT_FOUND
+
+
+def test_failed_validation_with_only_whole_draft_reasons_goes_to_revision():
+    # 줄 없이 초안 전체 사유만 온 실패 결과는 빼는 줄 검사 없이 수정으로 간다 (기본 메뉴 초안과 같다)
+    whole_only = RecipeValidation(valid=False, lines=[], reasons=["TOO_MANY_LINES"])
+    spring = FakeSpring([whole_only, OPTION_VALID], context=OPTION_CONTEXT)
+    writer = FakeWriter([OPTION_DRAFT, OPTION_DRAFT])
+
+    result = run(spring, writer)
+
+    assert result["outcome"] == RecipeOutcome.SAVED
+    assert writer.feedbacks[1] == whole_only
+
+
+def test_passed_validation_with_different_line_count_stops_instead_of_saving_unchecked():
+    # 통과했는데 줄 수가 다르면 어느 줄이 빼는 줄인지 맞출 수 없다. 기본 레시피에 없는 품목을 빼는 초안이 검사 없이 저장되지 않게 멈춘다
+    short = OPTION_VALID.model_copy(update={"lines": OPTION_VALID.lines[:1]})
+    spring = FakeSpring([short], context=OPTION_CONTEXT)
+    writer = FakeWriter([OPTION_DRAFT])
+
+    with pytest.raises(ValueError):
+        run(spring, writer)
+    assert spring.saved == []
 
 
 def test_removing_an_item_not_in_base_recipe_is_sent_back():
@@ -123,8 +152,13 @@ def test_option_feedback_uses_option_sentences():
     prompt = build_prompt("오트밀크 변경", OPTION_CONTEXT, previous=OPTION_DRAFT, validation=checks, option=True)
 
     assert f"우유: {REASON_MESSAGES[RecipeReason.OVER_DEDUCTED]}" in prompt
-    assert f"오트밀크: {OPTION_INVALID_QTY_MESSAGE}" in prompt         # 0 이라는 뜻. "0 보다 큰 값"으로 고치게 하지 않는다
+    assert f"오트밀크: {OPTION_REASON_MESSAGES[RecipeReason.INVALID_QTY]}" in prompt   # 0 이라는 뜻. "0 보다 큰 값"으로 고치게 하지 않는다
     assert "0 보다 큰 값" not in prompt
+    # 빼는 줄은 itemId 를 비워도 새 재료가 되지 않는다. "itemId 를 비우세요"만 따르면 같은 실패가 반복된다
+    missing = RecipeValidation(valid=False, lines=[RecipeLineCheck(ok=False, reason=RecipeReason.ITEM_NOT_FOUND), checks.lines[1]])
+    missing_prompt = build_prompt("오트밀크 변경", OPTION_CONTEXT, previous=OPTION_DRAFT, validation=missing, option=True)
+    assert f"우유: {OPTION_REASON_MESSAGES[RecipeReason.ITEM_NOT_FOUND]}" in missing_prompt
+    assert REASON_MESSAGES[RecipeReason.ITEM_NOT_FOUND] not in missing_prompt
     whole = checks.model_copy(update={"lines": [], "reasons": [RecipeReason.INVALID_QTY]})   # 초안 전체 사유로 와도 같다
     assert "0 보다 큰 값" not in build_prompt("오트밀크 변경", OPTION_CONTEXT, previous=OPTION_DRAFT, validation=whole, option=True)
     base = build_prompt("딸기라떼", OPTION_CONTEXT, previous=BAD_DRAFT, validation=checks)

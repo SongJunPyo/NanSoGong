@@ -84,6 +84,8 @@ class RecipeDraftHandler:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.GENERATION_FAILED.value)
         if outcome == RecipeOutcome.INSUFFICIENT_DATA:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.INSUFFICIENT_DATA.value)
+        if outcome == RecipeOutcome.BASE_MENU_NOT_FOUND:
+            return JobResult(JobStatus.FAILED, error_code=JobErrorCode.BASE_MENU_NOT_FOUND.value)
         raise ValueError(f"레시피 그래프가 결과 없이 끝났습니다: {outcome!r}")
 
 
