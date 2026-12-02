@@ -101,13 +101,15 @@ public class SalesSummaryService {
             return null;
         }
         Map<DayOfWeek, Sum> byDay = new EnumMap<>(DayOfWeek.class);
+        Map<DayOfWeek, Integer> days = new EnumMap<>(DayOfWeek.class);
         for (DayValue day : period.days()) {
             if (day.sum() != null) {
                 byDay.merge(day.date().getDayOfWeek(), day.sum(), Sum::plus);
+                days.merge(day.date().getDayOfWeek(), 1, Integer::sum);
             }
         }
         return byDay.entrySet().stream()
-                .map(e -> new SalesWeekdaySales(e.getKey(), e.getValue().orders(), won(e.getValue().sales())))
+                .map(e -> new SalesWeekdaySales(e.getKey(), e.getValue().orders(), won(e.getValue().sales()), days.get(e.getKey())))
                 .toList();
     }
 

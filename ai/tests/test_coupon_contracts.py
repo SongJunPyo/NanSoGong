@@ -92,13 +92,16 @@ def test_sales_by_hour_has_24_rows_and_weekday_rows_mon_to_sun():
     assert context.sales_period.received_days == 28
 
 
-def test_weekday_row_shape_matches_readme():
-    # 예시가 null 이라 칸 이름을 README 모양({ dayOfWeek, orders, salesAmount })으로 확인한다.
-    # Spring 이 요일별 집계를 채우면 context.response.json 에 실제 줄을 넣고 위 칸 이름 비교에 더한다
-    row = {"dayOfWeek": "MON", "orders": 0, "salesAmount": 0}
+def test_old_weekday_checkpoint_has_unknown_sample_size_and_average():
+    row = WeekdaySales.model_validate({"dayOfWeek": "MON", "orders": 0, "salesAmount": 0})
 
-    assert set(row) == json_names(WeekdaySales)
-    assert WeekdaySales.model_validate(row).model_dump(mode="json")["dayOfWeek"] == "MON"
+    assert row.days is None and row.average_orders is None
+
+
+@pytest.mark.parametrize("days", [0, -1])
+def test_weekday_sample_size_must_be_positive(days):
+    with pytest.raises(ValidationError):
+        WeekdaySales.model_validate({"dayOfWeek": "MON", "orders": 0, "salesAmount": 0, "days": days})
 
 
 def test_context_without_sales_breakdown_still_reads_as_unknown():

@@ -99,7 +99,7 @@ class CouponSuggestContractTest {
                 List.of(new CouponContextResponse.Menu(10L, "카페라떼", "커피", new BigDecimal("4500"), new BigDecimal("1350.00"),
                         new BigDecimal("1575"), 240L)),
                 List.of(new SalesHourSales(0, 0, BigDecimal.ZERO)),
-                List.of(new CouponContextResponse.WeekdaySales(CouponDayOfWeek.MON, 58, new BigDecimal("259000"))),
+                List.of(new CouponContextResponse.WeekdaySales(CouponDayOfWeek.MON, 58, new BigDecimal("259000"), 4, new BigDecimal("14.50"))),
                 List.of(new CouponContextResponse.ActiveCoupon(7L, "주말 아침 아메리카노", LocalDate.of(2026, 12, 5), LocalDate.of(2026, 12, 6),
                         List.of(12L), List.of(CouponDayOfWeek.SAT, CouponDayOfWeek.SUN),
                         List.of(new CouponTimeRange(LocalTime.of(8, 0), LocalTime.of(11, 0))))),

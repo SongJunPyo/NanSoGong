@@ -12,6 +12,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.util.UUID;
 
@@ -35,13 +36,15 @@ class CouponGoalMigrationTest {
     void 옛_목표를_새_코드로_옮기고_옮길_수_없는_결정_전_제안은_만료한다() throws Exception {
         Long offPeak = store("OFF_PEAK_SALES");
         Long revisit = store("REVISIT");
-        Long korean = store("한가한 시간대 매출");     // 코드가 아닌 예전 데모 값은 건드리지 않는다 (설정 읽기가 비운다)
+        Long korean = store("한가한 시간대 매출");
+        Long weekday = store("평일 매출");
 
         long pending = suggestion(offPeak, "PENDING", "OFF_PEAK_SALES");
         long needsFix = suggestion(offPeak, "NEEDS_FIX", "OFF_PEAK_SALES");
         long approved = suggestion(offPeak, "APPROVED", "OFF_PEAK_SALES");        // 승인된 기록은 그대로
         long newCustomer = suggestion(revisit, "ON_HOLD", "NEW_CUSTOMER");
         long rejected = suggestion(revisit, "REJECTED", "REVISIT");
+        long koreanPending = suggestion(weekday, "PENDING", "평일 매출");
 
         jdbc.execute(Files.readString(MIGRATION));
 
@@ -50,7 +53,9 @@ class CouponGoalMigrationTest {
                 Boolean.class, revisit)).isTrue();
         assertThat(jdbc.queryForObject("SELECT (coupon_settings ->> 'monthlyBudget')::int FROM store WHERE store_id = ?", Integer.class, revisit))
                 .isEqualTo(100000);                                                // 다른 설정은 그대로
-        assertThat(goal(korean)).isEqualTo("한가한 시간대 매출");
+        assertThat(goal(korean)).isEqualTo("SLOW_HOURS");
+        assertThat(goal(weekday)).isEqualTo("SLOW_DAYS");
+        assertThat(payloadGoal(koreanPending)).isEqualTo("SLOW_DAYS");
 
         assertThat(payloadGoal(pending)).isEqualTo("SLOW_HOURS");
         assertThat(payloadGoal(needsFix)).isEqualTo("SLOW_HOURS");
@@ -58,22 +63,38 @@ class CouponGoalMigrationTest {
         assertThat(status(newCustomer)).isEqualTo("EXPIRED");
         assertThat(payloadGoal(newCustomer)).isEqualTo("NEW_CUSTOMER");
         assertThat(status(rejected)).isEqualTo("REJECTED");
+        Timestamp old = Timestamp.from(java.time.Instant.parse("2000-01-01T00:00:00Z"));
+        for (long id : new long[]{pending, needsFix, newCustomer, koreanPending}) {
+            assertThat(updatedAt("suggestion", "suggestion_id", id)).isAfter(old);
+        }
+        assertThat(updatedAt("suggestion", "suggestion_id", approved)).isEqualTo(old);
+        assertThat(updatedAt("suggestion", "suggestion_id", rejected)).isEqualTo(old);
+        for (long id : new long[]{offPeak, revisit, korean, weekday}) {
+            assertThat(updatedAt("store", "store_id", id)).isAfter(old);
+        }
+        Timestamp first = updatedAt("suggestion", "suggestion_id", pending);
+        jdbc.execute(Files.readString(MIGRATION));
+        assertThat(updatedAt("suggestion", "suggestion_id", pending)).isEqualTo(first);
     }
 
     private Long store(String goal) {
         Long memberId = members.save(Member.create("g" + UUID.randomUUID().toString().substring(0, 20), "hash", "사장", "01000000000")).getId();
         Long storeId = stores.save(Store.create(memberId, "%09d7".formatted(memberId), "목표카페", "사장", LocalDate.of(2026, 1, 1))).getId();
-        jdbc.update("UPDATE store SET coupon_settings = jsonb_build_object('goal', ?::text, 'monthlyBudget', 100000) WHERE store_id = ?", goal, storeId);
+        jdbc.update("UPDATE store SET coupon_settings = jsonb_build_object('goal', ?::text, 'monthlyBudget', 100000), updated_at = '2000-01-01T00:00:00Z' WHERE store_id = ?", goal, storeId);
         return storeId;
     }
 
     private long suggestion(Long storeId, String status, String goal) {
         return jdbc.queryForObject("""
                 INSERT INTO suggestion (store_id, workflow_key, version, change_source, suggestion_type, urgency_level, priority, title,
-                                        payload, evidence, status, business_date)
-                VALUES (?, ?, 1, 'AI_GENERATED', 'COUPON', 'NORMAL', 100, '쿠폰', jsonb_build_object('goal', ?::text, 'name', '쿠폰'), '{}'::jsonb, ?, current_date)
+                                        payload, evidence, status, business_date, updated_at)
+                VALUES (?, ?, 1, 'AI_GENERATED', 'COUPON', 'NORMAL', 100, '쿠폰', jsonb_build_object('goal', ?::text, 'name', '쿠폰'), '{}'::jsonb, ?, current_date, '2000-01-01T00:00:00Z')
                 RETURNING suggestion_id
                 """, Long.class, storeId, "coupon:test:" + UUID.randomUUID(), goal, status);
+    }
+
+    private Timestamp updatedAt(String table, String key, long id) {
+        return jdbc.queryForObject("SELECT updated_at FROM " + table + " WHERE " + key + " = ?", Timestamp.class, id);
     }
 
     private String goal(Long storeId) {

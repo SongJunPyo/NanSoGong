@@ -132,7 +132,12 @@ def build_prompt(
         for m in context.menus
     ) or "(없음)"
     by_hour = "\n".join(f"{r.hour}시 | {r.orders} | {_won(r.sales_amount)}" for r in context.sales_by_hour or []) or NO_DATA
-    by_weekday = "\n".join(f"{r.day_of_week} | {r.orders} | {_won(r.sales_amount)}" for r in context.sales_by_weekday or []) or NO_DATA
+    by_weekday = "\n".join(
+        f"{r.day_of_week} | {r.orders} | {_won(r.sales_amount)} | "
+        f"{r.days if r.days is not None else '모름'} | "
+        f"{format(r.average_orders, '.2f') if r.average_orders is not None else '모름'}"
+        for r in context.sales_by_weekday or []
+    ) or NO_DATA
     coupons = "\n".join(
         f"{c.name} | {c.valid_from} ~ {c.valid_to} | "
         f"{_coupon_menus(c.menu_ids, names)} | "

@@ -216,7 +216,7 @@ def test_prompt_shows_caps_and_unknowns_instead_of_zero():
     assert "월 예산: 100,000원 (이번 달 2026-12 남은 예산: 70,000원)" in prompt
     assert "제외 시간대: 12:00~13:00" in prompt
     assert "14시 | 18 | 81,000원" in prompt
-    assert "요일별 판매 (2026-11-03 ~ 2026-11-30, 요일 | 주문 수 | 매출)\nMON | 58 | 259,000원" in prompt   # 계약 예시의 요일별 (#258)
+    assert "요일별 판매 (2026-11-03 ~ 2026-11-30, 요일 | 주문 수 합계 | 매출 합계 | 받은 날 수 | 하루 평균 주문 수)\nMON | 58 | 259,000원 | 4 | 14.50" in prompt   # 계약 예시의 요일별 (#258)
     assert "일만 받은 일부 자료" not in prompt                               # 28일을 모두 받았다
     assert "주말 아침 아메리카노 | 2026-12-05 ~ 2026-12-06 | 아메리카노 | SAT, SUN | 08:00~11:00" in prompt
     assert "1350" not in prompt and "1,350" not in prompt                   # 원가 원본은 보내지 않는다
@@ -229,15 +229,15 @@ def test_prompt_says_no_data_when_breakdown_is_missing():
     prompt = build_prompt(context, today=date(2026, 12, 1))
 
     assert "시간대별 판매 (2026-11-03 ~ 2026-11-30, 시 | 주문 수 | 매출)\n(자료 없음)" in prompt
-    assert "요일별 판매 (2026-11-03 ~ 2026-11-30, 요일 | 주문 수 | 매출)\n(자료 없음)" in prompt
+    assert "요일별 판매 (2026-11-03 ~ 2026-11-30, 요일 | 주문 수 합계 | 매출 합계 | 받은 날 수 | 하루 평균 주문 수)\n(자료 없음)" in prompt
 
 
 def test_prompt_shows_weekday_sales_when_provided():
-    rows = [WeekdaySales(day_of_week="SAT", orders=192, sales_amount=873600)]
+    rows = [WeekdaySales(day_of_week="SAT", orders=192, sales_amount=873600, days=4, average_orders="48.00")]
 
     prompt = build_prompt(CONTEXT.model_copy(update={"sales_by_weekday": rows}), today=date(2026, 12, 1))
 
-    assert "SAT | 192 | 873,600원" in prompt
+    assert "SAT | 192 | 873,600원 | 4 | 48.00" in prompt
 
 
 def test_prompt_treats_empty_coupon_menus_as_whole_store():
@@ -340,3 +340,37 @@ def test_llm_writer_treats_provider_format_errors_as_generation_error():
 def test_llm_writer_lets_network_errors_through_for_retry():
     with pytest.raises(TimeoutError):
         LlmConditionWriter(_FakeChatModel(TimeoutError("응답 없음"))).write(CONTEXT)
+
+
+@pytest.mark.parametrize("goal", ["SLOW_HOURS", "SLOW_DAYS", "SLOW_MENUS"])
+def test_prompt_uses_goal_code_and_gives_rules_for_each_target(goal):
+    settings = CONTEXT.coupon_settings.model_copy(update={"goal": goal})
+    prompt = build_prompt(CONTEXT.model_copy(update={"coupon_settings": settings}))
+
+    assert f"목표 코드({goal})" in prompt
+    assert "SLOW_HOURS 는 timeRanges 중심" in prompt
+    assert "SLOW_DAYS 는 daysOfWeek 중심" in prompt
+    assert "SLOW_MENUS 는 menuIds 중심" in prompt
+    assert "주문이 0인 시간과 요일" in prompt
+    assert "주문 수 합계로 비교하지 않습니다" in prompt
+
+
+def test_prompt_preserves_unequal_weekday_sample_sizes_and_spring_averages():
+    rows = [
+        WeekdaySales(day_of_week="MON", orders=20, sales_amount=90000, days=1, average_orders="20.00"),
+        WeekdaySales(day_of_week="TUE", orders=30, sales_amount=135000, days=2, average_orders="15.00"),
+        WeekdaySales(day_of_week="SUN", orders=0, sales_amount=0, days=2, average_orders="0.00"),
+    ]
+    prompt = build_prompt(CONTEXT.model_copy(update={"sales_by_weekday": rows}))
+
+    assert "MON | 20 | 90,000원 | 1 | 20.00" in prompt
+    assert "TUE | 30 | 135,000원 | 2 | 15.00" in prompt
+    assert "SUN | 0 | 0원 | 2 | 0.00" in prompt
+
+
+def test_prompt_does_not_invent_average_for_old_weekday_checkpoint():
+    rows = [WeekdaySales(day_of_week="MON", orders=20, sales_amount=90000)]
+    prompt = build_prompt(CONTEXT.model_copy(update={"sales_by_weekday": rows}))
+
+    assert "MON | 20 | 90,000원 | 모름 | 모름" in prompt
+    assert "평균이 모름인 요일은 비교 근거로 쓰지 않습니다" in prompt

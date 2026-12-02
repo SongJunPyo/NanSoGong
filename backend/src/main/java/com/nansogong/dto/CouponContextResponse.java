@@ -38,8 +38,8 @@ public record CouponContextResponse(
     public record Menu(Long menuId, String name, String category, BigDecimal price, BigDecimal unitCost,
                        BigDecimal maxUnitDiscount, Long recentSalesQty) {}
 
-    /** 요일별 판매 (MON ~ SUN) */
-    public record WeekdaySales(CouponDayOfWeek dayOfWeek, long orders, BigDecimal salesAmount) {}
+    /** 요일별 판매 (MON ~ SUN). days는 받은 날 수, averageOrders는 하루 평균 주문 수(소수 둘째 자리 반올림)다 */
+    public record WeekdaySales(CouponDayOfWeek dayOfWeek, long orders, BigDecimal salesAmount, int days, BigDecimal averageOrders) {}
 
     /**
      * 진행 중 · 예정 쿠폰

@@ -51,7 +51,7 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 | `menus[].maxUnitDiscount` | 1개당 할인할 수 있는 최대 금액 = (`price` − `unitCost`) × 50%, 원 미만 버림 (마진이 없으면 0). 원가를 모르면 `null`. 50% 는 Spring 상수(`MAX_DISCOUNT_SHARE_OF_MARGIN`) 한 곳에만 있다 |
 | `menus[].recentSalesQty` | `salesPeriod` 동안의 판매 수량. 받지 못했으면 `null` (판매 0 과 다르다) |
 | `salesByHour` | `salesPeriod` 동안 한국 시간 0 ~ 23시별 `{ hour, orders, salesAmount }` 24줄 (매출 보기 `groupBy=HOUR` 와 같은 기준). 판매를 받지 못했으면 `null` |
-| `salesByWeekday` | `salesPeriod` 동안 요일별 `{ dayOfWeek, orders, salesAmount }` (`MON` → `SUN`, 받은 날만 더한 합. 28일이면 요일마다 4번). 그 기간에 받은 날이 없는 요일은 줄이 없다. 판매를 받지 못했으면 `null` (#258) |
+| `salesByWeekday` | `salesPeriod` 동안 요일별 `{ dayOfWeek, orders, salesAmount, days, averageOrders }` (`MON` → `SUN`, 받은 날만 더한 합. 28일이면 요일마다 4번). days는 받은 날 수, averageOrders는 주문 수 ÷ days를 소수 둘째 자리 반올림(HALF_UP)한 하루 평균이다. 요일 비교는 합계가 아니라 이 평균을 쓴다. 그 기간에 받은 날이 없는 요일은 줄이 없다. 판매를 받지 못했으면 `null` (#258) |
 | `activeCoupons` | 기간 충돌을 피하는 데 쓰는 쿠폰. 승인된 쿠폰(`coupon` 행) 중 `validTo` ≥ 오늘이고 `pos_sync_status` 가 `PENDING` · `SYNCED` · `CHECKING` 인 것. 승인 대기 제안은 넣지 않는다 (동시 승인은 승인 API 가 다시 검증한다). `menuIds` 가 **`null` 이면 대상 불명**(예전 쿠폰이 "음료 전체"처럼 글로만 적음 → 충돌 판단에서 뺀다), 빈 목록이면 매장 전체 메뉴. `daysOfWeek` 가 빈 목록이면 매일, `timeRanges` 가 빈 목록이면 하루 종일 |
 | `budget` | **이번 달**(`month`) 예산 사용액 · 남은 금액. 월 예산이 없거나, 할인 부담을 계산할 수 없는 쿠폰이 있으면 둘 다 `null`. 검증은 후보의 `validFrom` 달 기준이라 이 달과 다를 수 있다 |
 | `precheck` | 사전 점검 결과. `ok: false` 면 `issues` 가 하나 이상이다 |
@@ -140,3 +140,16 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 - `evidence.issues` 가 화면의 보류 사유 · 보완 항목이다. `code` 와 `message` 는 Spring 이 준 값 그대로다.
 - 예시: `suggestion.pending.request.json` · `suggestion.precheck.request.json` (Java `CouponSuggestContractTest` 가 읽는다)
 - 사장님이 직접 고친 버전(`OWNER_EDITED`, #194)도 `payload` 는 같은 조건 모양이고 `evidence` 는 `PENDING` 행과 같다. 다만 Spring 이 만든 값이라 금액이 문자열이 아니라 숫자(`"discountValue": 700`)다. 읽는 쪽은 둘 다 받는다
+
+
+## 목표 코드 변경 배포
+
+이 절은 `V202612021600__reclassify_coupon_goal.sql`로 목표를 바꾸는 배포에 적용한다. Spring과 Python API·워커는 같은 변경이 포함된 이미지로 교체한다. 구버전과 신버전을 섞어 서비스하지 않는다.
+
+1. 신규 쿠폰 제안·재생성 요청을 유지보수로 차단한다. 기존 작업의 내부 조회·보고는 허용한다.
+2. 기존 `COUPON_SUGGEST` 작업을 구버전 서비스로 끝낸다. Spring `ai_job`과 Python 등록부 양쪽에 대기·실행·재시도 작업이 남아 있으면 배포를 진행하지 않는다. 기존 작업을 확인 없이 삭제하거나 새 워커로 재개하지 않는다.
+3. 기존 AI 워커를 정상 종료하고 Python API와 Spring을 중지한다. 구버전 워커가 종료된 것을 확인한 뒤 새 Spring을 시작해 Flyway를 적용한다. 그 다음 같은 변경의 Python API·워커를 시작한다.
+4. 마이그레이션 후 재개 대상인 구버전 쿠폰 작업이 없는지 확인한다. 완료된 작업의 체크포인트는 보존하고 새 작업에서 재사용하지 않는다. 남아 있으면 신규 요청을 열지 않고 원인을 확인한다. 새 작업은 새 jobId로 시작한다.
+5. 쿠폰 설정 조회와 가짜 모델을 사용한 제안 저장·승인 확인 후 신규 요청 차단을 해제한다. 자동 배포만으로 위 작업 정리가 보장된다고 가정하지 않는다.
+
+옛 설정의 `OFF_PEAK_SALES`와 `한가한 시간대 매출`은 `SLOW_HOURS`, `평일 매출`은 `SLOW_DAYS`로 옮긴다. `REVISIT`·`NEW_CUSTOMER`는 목표를 비우므로 사용자가 다시 고른다. 결정 전 제안도 변환하거나 만료하고 수정 시각을 갱신한다. 승인된 조건 기록은 그대로 둔다. 이미 공용 DB에 적용된 마이그레이션은 수정하지 않는다 ([DB 규칙](../../docs/rules/db.md#표-만들기--바꾸기-flyway)).

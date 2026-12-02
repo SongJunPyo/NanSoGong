@@ -91,6 +91,8 @@ class WeekdaySales(CamelModel):
     day_of_week: DayOfWeek
     orders: int
     sales_amount: Decimal
+    days: int | None = Field(default=None, gt=0)  # 옛 체크포인트에는 없음. 모르는 값은 0으로 채우지 않는다
+    average_orders: Decimal | None = Field(default=None, ge=0)  # Spring 계산. 없으면 요일별 비교 근거로 쓰지 않는다
 
 
 class CouponBudget(CamelModel):

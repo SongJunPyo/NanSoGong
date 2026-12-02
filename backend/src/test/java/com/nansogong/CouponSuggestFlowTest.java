@@ -132,6 +132,24 @@ class CouponSuggestFlowTest {
     }
 
     @Test
+    void 요일마다_받은_날_수가_달라도_하루_평균으로_비교한다() throws Exception {
+        jdbc.update("DELETE FROM sales_order_item WHERE store_id = ?", storeId);
+        jdbc.update("DELETE FROM sales_order WHERE store_id = ?", storeId);
+        sale("FIRST", today.minusDays(10), "L1", 4500, 1, 0);
+        sale("SAME", today.minusDays(3), "L1", 4500, 1, 0);
+        sale("ONCE", today.minusDays(6), "L1", 4500, 1, 0);
+
+        call(get(url("/coupon-context")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.salesPeriod.receivedDays").value(10))
+                .andExpect(jsonPath("$.salesByWeekday[?(@.dayOfWeek == '" + day(today.minusDays(10)) + "')].days").value(contains(2)))
+                .andExpect(jsonPath("$.salesByWeekday[?(@.dayOfWeek == '" + day(today.minusDays(10)) + "')].orders").value(contains(2)))
+                .andExpect(jsonPath("$.salesByWeekday[?(@.dayOfWeek == '" + day(today.minusDays(10)) + "')].averageOrders").value(contains(1.0)))
+                .andExpect(jsonPath("$.salesByWeekday[?(@.dayOfWeek == '" + day(today.minusDays(6)) + "')].days").value(contains(1)))
+                .andExpect(jsonPath("$.salesByWeekday[?(@.dayOfWeek == '" + day(today.minusDays(6)) + "')].averageOrders").value(contains(1.0)));
+    }
+
+    @Test
     void 맥락_설정_메뉴_원가_판매_진행쿠폰_예산_사전점검() throws Exception {
         // 이번 달 시작 · 진행 중 쿠폰 (아메리카노, 최대 부담 200 × 100 = 20,000)
         coupon("이번달 아메리카노", today, today.plusDays(5), "{\"menuIds\":[" + americanoId + "],\"discountType\":\"AMOUNT\",\"discountValue\":200,\"daysOfWeek\":[\"SAT\",\"SUN\"]}",
@@ -172,6 +190,7 @@ class CouponSuggestFlowTest {
                 // 요일별 (#258): 28일을 다 받았으니 7줄 월 → 일. 3일 전 · 10일 전은 같은 요일이라 더한다
                 .andExpect(jsonPath("$.salesByWeekday.length()").value(7))
                 .andExpect(jsonPath("$.salesByWeekday[0].dayOfWeek").value("MON"))
+                .andExpect(jsonPath("$.salesByWeekday[0].days").value(4))
                 .andExpect(jsonPath("$.salesByWeekday[6].dayOfWeek").value("SUN"))
                 .andExpect(jsonPath("$.salesByWeekday[?(@.dayOfWeek == '" + day(today.minusDays(3)) + "')].orders").value(contains(2)))
                 .andExpect(jsonPath("$.salesByWeekday[?(@.dayOfWeek == '" + day(today.minusDays(5)) + "')].orders").value(contains(1)))

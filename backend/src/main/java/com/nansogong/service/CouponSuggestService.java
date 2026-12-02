@@ -437,7 +437,8 @@ public class CouponSuggestService {
     private List<CouponContextResponse.WeekdaySales> weekdaySales(Long storeId, LocalDate from, LocalDate to) {
         List<SalesWeekdaySales> rows = salesSummaryService.sumByWeekday(storeId, from, to);
         return rows == null ? null : rows.stream()
-                .map(r -> new CouponContextResponse.WeekdaySales(CouponDayOfWeek.from(r.dayOfWeek()), r.orders(), r.salesAmount()))
+                .map(r -> new CouponContextResponse.WeekdaySales(CouponDayOfWeek.from(r.dayOfWeek()), r.orders(), r.salesAmount(),
+                        r.days(), BigDecimal.valueOf(r.orders()).divide(BigDecimal.valueOf(r.days()), 2, RoundingMode.HALF_UP)))
                 .toList();
     }
 
