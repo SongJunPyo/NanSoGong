@@ -15,7 +15,7 @@ const HOLD = [
     sub: '11.17 보류 · 할인 부담 20,000원',
     state: '기간 지남',
     warn: true,
-    to: '/promotions/latte-set',
+    to: '/promotions',
   },
   { kind: '정정 요청', title: '원두 오배송 1개', sub: '11.15 보류', state: '거래처 연락 대기', to: '/corrections/new' },
 ]

@@ -81,6 +81,20 @@ def test_menu_suggest_context_is_read_from_its_own_path():
     assert context.menus[0].category == "커피"
 
 
+def test_menu_improve_context_is_read_from_its_own_path():
+    # 메뉴 개선 맥락 (계약 예시 모양은 test_menu_improve_contracts.py)
+    body = json.loads(
+        (Path(__file__).resolve().parents[2] / "contracts" / "menu-improve" / "context.response.json").read_text(encoding="utf-8")
+    )
+    client, seen = client_with(answer(body=body))
+
+    context = client.get_menu_improve_context(7)
+
+    assert seen[0].method == "GET"
+    assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/menu-improve-context"
+    assert context.target.menu_id == 10 and context.menu_names[0] == "카페라떼"
+
+
 def test_trends_are_posted_with_keywords_and_kept_as_received():
     body = {"available": False, "reason": "UNAVAILABLE", "source": "NAVER_DATALAB", "results": []}
     client, seen = client_with(answer(body=body))

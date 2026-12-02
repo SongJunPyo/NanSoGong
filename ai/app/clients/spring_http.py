@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from app.clients.spring import SpringRejected
 from app.models.coupon import CouponCondition, CouponContext, CouponValidation
 from app.models.job import JobReport
+from app.models.menu_improve import MenuImproveContext
 from app.models.new_menu import MenuSuggestContext, TrendRequest, TrendResult
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
 from app.models.suggestion import SavedSuggestion, SuggestionSave
@@ -47,6 +48,10 @@ class HttpSpringClient:
     def get_trends(self, job_id: int, keywords: list[str]) -> TrendResult:
         response = self._send("POST", f"/internal/ai-jobs/{job_id}/trends", TrendRequest(keywords=keywords))
         return TrendResult.model_validate(response.json())
+
+    def get_menu_improve_context(self, job_id: int) -> MenuImproveContext:
+        response = self._send("GET", f"/internal/ai-jobs/{job_id}/menu-improve-context")
+        return MenuImproveContext.model_validate(response.json())
 
     def validate_recipe(self, job_id: int, draft: RecipeDraft) -> RecipeValidation:
         response = self._send("POST", f"/internal/ai-jobs/{job_id}/recipe-drafts/validate", draft)
