@@ -103,7 +103,7 @@ public class PurchaseReceiptService {
             PurchaseOrderItem line = lines.get(receipt.getPurchaseOrderItemId());
             line.applyReceipt(arrivedSoFar.getOrDefault(line.getId(), BigDecimal.ZERO).add(receipt.getArrivedQty()));
         }
-        order.applyReceipt(lines.values().stream().map(PurchaseOrderItem::getLineStatus).toList());
+        order.refreshStatus(lines.values().stream().map(PurchaseOrderItem::getLineStatus).toList());
 
         for (PurchaseReceiptItem receipt : receipts) {
             PurchaseOrderItem line = lines.get(receipt.getPurchaseOrderItemId());

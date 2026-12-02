@@ -40,7 +40,9 @@ public record PurchaseOrderResponse(
     /**
      * @param unit         품목의 관리 단위 (재고에 더할 때 단위)
      * @param arrivedQty   지금까지 도착 합 (정상 + 파손 + 오배송)
-     * @param remainingQty 더 받을 수 있는 수량 = 주문 − 도착 합
+     * @param remainingQty 더 받을 수 있는 수량 = 주문 − 도착 합. 닫힌 줄(CLOSED_REMAINING) · 거절된 줄은 0
+     * @param closedAt     잔량을 닫은 시각 (닫지 않았으면 null)
+     * @param closeReason  잔량을 닫은 이유 (발주 취소면 "발주 취소…")
      */
     @Schema(name = "PurchaseOrderLine")
     public record Line(
@@ -59,14 +61,23 @@ public record PurchaseOrderResponse(
             BigDecimal normalQty,
             BigDecimal damagedQty,
             BigDecimal wrongQty,
-            BigDecimal remainingQty
+            BigDecimal remainingQty,
+            Instant closedAt,
+            String closeReason
     ) {
         public static Line of(PurchaseOrderItem line, InventoryItemResponse item, BigDecimal arrivedQty, BigDecimal normalQty,
                               BigDecimal damagedQty, BigDecimal wrongQty) {
             return new Line(line.getId(), line.getItemId(), item == null ? null : item.name(), item == null ? null : item.unit(),
                     line.getProductName(), line.getProductRef(), line.getPurchaseUnit(), line.getQuantity(),
                     line.getUnitsPerOrder(), line.getUnitPrice(), line.getLineStatus(), arrivedQty, normalQty, damagedQty,
-                    wrongQty, line.getQuantity().subtract(arrivedQty));
+                    wrongQty, remaining(line, arrivedQty), line.getClosedAt(), line.getCloseReason());
+        }
+
+        private static BigDecimal remaining(PurchaseOrderItem line, BigDecimal arrivedQty) {
+            if (line.getLineStatus() == PurchaseOrderLineStatus.CLOSED_REMAINING || line.getLineStatus() == PurchaseOrderLineStatus.REJECTED) {
+                return BigDecimal.ZERO;
+            }
+            return line.getQuantity().subtract(arrivedQty);
         }
     }
 }
