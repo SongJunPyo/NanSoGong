@@ -43,6 +43,7 @@
 | `LANGSMITH_TRACING` · `LANGSMITH_API_KEY` · `LANGSMITH_PROJECT` | 선택 (프로젝트 `nansogong-dev`) | 선택 (프로젝트 `nansogong-prod`) | AI 워커의 LangSmith 추적. 켜려면 `LANGSMITH_TRACING=true` + 키. 넣지 않으면 추적하지 않는다 |
 | `AI_PROVIDER` · `OPENAI_API_KEY` · `OPENAI_MODEL` | 넣지 않음 (내 PC 테스트 전용) | 넣지 않음 | AI 워커를 OpenAI 로 돌릴 때만 (`ai/README.md`). 없으면 기본 Claude |
 | `AI_MODEL` · `DATA_GO_KR_SERVICE_KEY` · `VERIFICATION_MODE` | 선택 | 선택 | 필요할 때만 행 추가 |
+| `FORECAST_MODEL_VERSION` | 선택 | 선택 | 발주 · 재고 · 예상 매출이 읽는 수요 예측 버전. 없으면 데모 데이터 버전 `demo-seasonal-v1`. 🚨 `lgbm-v2` 는 그 환경에서 매일 04:00 수요 예측 작업이 `lgbm-v2` 를 한 번 저장한 뒤에만 넣는다 (먼저 넣으면 예측이 비어 보인다, [AI 규칙 수요 예측](../../docs/rules/ai.md#수요-예측)) |
 | `KAKAO_BASE_URL` · `KAKAO_REST_API_KEY` | 실제 날씨 연동 시 설정 | 실제 날씨 연동 시 설정 | 주소 `https://dapi.kakao.com`, 카카오 REST API 키. JavaScript 키·Admin 키는 사용하지 않음 |
 | `KMA_BASE_URL` · `KMA_SERVICE_KEY` | 실제 날씨 연동 시 설정 | 실제 날씨 연동 시 설정 | 주소 `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0`, 일반 인증키 원본(Decoding). 기존 국세청 `DATA_GO_KR_SERVICE_KEY`와 분리 |
 | `HOLIDAY_BASE_URL` | 실제 공휴일 연동 시 설정 | 실제 공휴일 연동 시 설정 | 주소 `https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService`. 인증키는 기존 `DATA_GO_KR_SERVICE_KEY`(특일 정보 활용 승인 필요)를 함께 쓴다. 없으면 dev 는 목업 |
