@@ -4,14 +4,25 @@ import com.nansogong.dto.InventorySaleCost;
 import com.nansogong.dto.InventorySaleCostQuery;
 import com.nansogong.model.InventorySaleCostStatus;
 import com.nansogong.model.InventoryTransaction;
+import com.nansogong.model.InventoryTransactionType;
+import com.nansogong.repository.InventoryTransactionRepository;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.LongStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
 /**
  * 판매 항목 재료 원가 판정 (InventoryCostService.judge, #146). DB 없이 장부 행만 만들어 확인한다.
@@ -21,6 +32,42 @@ class InventoryCostServiceTest {
 
     static final Long STORE = 1L, MILK = 10L, BEAN = 11L, ITEM = 100L;
     static final Instant AT = Instant.parse("2026-11-26T23:30:00Z");
+
+    final InventoryTransactionRepository repository = mock(InventoryTransactionRepository.class);
+    final InventoryCostService service = new InventoryCostService(repository);
+
+    @Test
+    void 변경_시각은_빈_목록이면_DB를_조회하지_않고_null이다() {
+        assertThat(service.lastCostChangedAt(STORE, List.of())).isNull();
+        verifyNoInteractions(repository);
+    }
+
+    @Test
+    void 변경_시각은_장부가_없으면_null이다() {
+        when(repository.findLastCostChangedAt(STORE, List.of(ITEM),
+                List.of(InventoryTransactionType.SALE, InventoryTransactionType.CANCEL))).thenReturn(null);
+
+        assertThat(service.lastCostChangedAt(STORE, List.of(ITEM))).isNull();
+    }
+
+    @Test
+    void 변경_시각은_중복을_빼고_천_개씩_조회한_결과_중_최신이다() {
+        List<Long> uniqueIds = LongStream.rangeClosed(1, 2001).boxed().toList();
+        List<Long> ids = new ArrayList<>(uniqueIds);
+        ids.addAll(uniqueIds);   // 중복 때문에 불필요한 묶음을 더 조회하지 않는다
+        List<InventoryTransactionType> types = List.of(InventoryTransactionType.SALE, InventoryTransactionType.CANCEL);
+        Instant latest = AT.plusSeconds(60);
+        when(repository.findLastCostChangedAt(eq(STORE), anyCollection(), eq(types)))
+                .thenReturn(AT, latest, null);
+
+        assertThat(service.lastCostChangedAt(STORE, ids)).isEqualTo(latest);
+
+        verify(repository).findLastCostChangedAt(STORE, uniqueIds.subList(0, 1000), types);
+        verify(repository).findLastCostChangedAt(STORE, uniqueIds.subList(1000, 2000), types);
+        verify(repository).findLastCostChangedAt(STORE, uniqueIds.subList(2000, 2001), types);
+        verifyNoMoreInteractions(repository);
+        assertThat(ids).hasSize(4002);   // 부르는 쪽 목록은 바꾸지 않는다
+    }
 
     private static InventoryTransaction sale(Long itemId, String qty, String unitCost) {
         return InventoryTransaction.sale(STORE, itemId, ITEM, new BigDecimal(qty), unitCost == null ? null : new BigDecimal(unitCost), AT);
