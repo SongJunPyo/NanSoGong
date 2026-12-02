@@ -194,8 +194,9 @@ class AgentInternalApiFlowTest {
         report(recipe, 1, "SUCCEEDED", "").andExpect(status().isConflict());
         assertThat(agentJobRepository.findById(recipe).orElseThrow().isActive()).isTrue();   // 그대로 진행 중 → 제안 저장 가능
 
-        Long analysis = job(AgentJobType.OPERATIONS_ANALYSIS, "analysis:1");                 // 제안을 만들지 않는 작업은 그냥 완료
-        report(analysis, 1, "SUCCEEDED", "").andExpect(status().isOk());
+        Long analysis = job(AgentJobType.OPERATIONS_ANALYSIS, "analysis:1");                 // 분석 작업도 결과(ai_job.result) 없이는 완료 불가 (#247)
+        report(analysis, 1, "SUCCEEDED", "").andExpect(status().isConflict());
+        report(analysis, 1, "FAILED", "\"errorCode\": \"GENERATION_FAILED\",").andExpect(status().isOk());   // 실패는 결과 없이 끝낼 수 있다
     }
 
     // ---- 제안 저장 ----

@@ -1,0 +1,289 @@
+package com.nansogong;
+
+import com.nansogong.model.AgentJob;
+import com.nansogong.model.AgentJobType;
+import com.nansogong.model.Member;
+import com.nansogong.model.Store;
+import com.nansogong.repository.AgentJobRepository;
+import com.nansogong.repository.MemberRepository;
+import com.nansogong.repository.StoreRepository;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * 매출 AI 원인 분석 · 운영 제안 (#247). Python 은 가짜 서버(FakeAiService)라 실제 모델 호출은 없다.
+ * 시작 → (Python 대신) 내부 API 로 결과 저장 · 완료 보고 → 사장님 조회 API 로 결과를 본다.
+ */
+@SpringBootTest(properties = {"app.internal.token=" + AgentSalesAnalysisFlowTest.INTERNAL, "app.inventory.deduct-job-enabled=false"})
+@Import(TestcontainersConfig.class)
+class AgentSalesAnalysisFlowTest {
+
+    static final String TOKEN = "sales-analysis-ai-service-token";
+    static final String INTERNAL = "sales-analysis-internal-token";
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final FakeAiService AI = new FakeAiService();
+    private static final String KEY = "sales-analysis:20261101-20261130:20261001-20261031";
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        registry.add("app.ai-service.base-url", AI::baseUrl);
+        registry.add("app.ai-service.token", () -> TOKEN);
+    }
+
+    @AfterAll
+    static void stop() {
+        AI.stop();
+    }
+
+    @Autowired WebApplicationContext context;
+    @Autowired MemberRepository memberRepository;
+    @Autowired StoreRepository storeRepository;
+    @Autowired AgentJobRepository agentJobRepository;
+    @Autowired JdbcTemplate jdbc;
+
+    MockMvc mvc;
+    Long memberId, storeId;
+    String base;
+
+    @BeforeEach
+    void setUp() {
+        AI.reset();
+        mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        memberId = newMember();
+        storeId = newStore(memberId);
+        base = "/api/stores/" + storeId + "/agent/sales-analysis";
+    }
+
+    // ---- 시작 ----
+
+    @Test
+    void 시작하면_202_Python에_운영_분석_작업을_넘기고_같은_기간이_진행_중이면_그_작업을_200으로() throws Exception {
+        long jobId = jobId(start(NOVEMBER_WITH_OCTOBER).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.jobType").value("OPERATIONS_ANALYSIS"))
+                .andExpect(jsonPath("$.status").value("PENDING")));
+        assertThat(AI.calls.get()).isEqualTo(1);
+        JsonNode sent = JSON.readTree(AI.bodies.get(0));
+        assertThat(sent.get("jobType").asString()).isEqualTo("OPERATIONS_ANALYSIS");
+        assertThat(sent.get("workflowKey").asString()).isEqualTo(KEY);
+        assertThat(sent.get("input").get("scope").asString()).isEqualTo("SALES");
+        assertThat(sent.get("input").get("compareTo").asString()).isEqualTo("2026-10-31");
+        AgentJob job = agentJobRepository.findById(jobId).orElseThrow();
+        assertThat(job.getRequestParams()).containsEntry("scope", "SALES").containsEntry("from", "2026-11-01");
+
+        assertThat(jobId(start(NOVEMBER_WITH_OCTOBER).andExpect(status().isOk()))).isEqualTo(jobId);
+        assertThat(AI.calls.get()).isEqualTo(1);
+
+        // 비교 기간이 다르면 다른 업무
+        long noCompare = jobId(start("{\"from\":\"2026-11-01\",\"to\":\"2026-11-30\"}").andExpect(status().isAccepted()));
+        assertThat(agentJobRepository.findById(noCompare).orElseThrow().getWorkflowKey()).isEqualTo("sales-analysis:20261101-20261130:none");
+    }
+
+    @Test
+    void 기간_규칙을_어기면_400_INVALID_REQUEST_남의_매장은_403_FORBIDDEN() throws Exception {
+        start("{\"from\":\"2026-11-30\",\"to\":\"2026-11-01\"}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        start("{\"from\":\"2025-01-01\",\"to\":\"2026-01-02\"}").andExpect(status().isBadRequest());       // 367일
+        start("{\"from\":\"2026-11-01\",\"to\":\"2026-11-30\",\"compareFrom\":\"2026-10-01\"}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        start("{\"to\":\"2026-11-30\"}").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        start("{\"from\":\"2026-13-01\",\"to\":\"2026-11-30\"}").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        user(get(base).param("from", "2026-11-01")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+
+        Long other = newMember();
+        mvc.perform(post(base).with(jwt().jwt(j -> j.subject(String.valueOf(other))))
+                        .contentType(MediaType.APPLICATION_JSON).content(NOVEMBER_WITH_OCTOBER))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mvc.perform(get(base).param("from", "2026-11-01").param("to", "2026-11-30").with(jwt().jwt(j -> j.subject(String.valueOf(other)))))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        assertThat(AI.calls.get()).isZero();
+    }
+
+    // ---- 결과 저장 · 완료 ----
+
+    @Test
+    void 결과를_저장해야_완료되고_다시_보내면_처음_결과를_돌려준다() throws Exception {
+        long jobId = jobId(start(NOVEMBER_WITH_OCTOBER).andExpect(status().isAccepted()));
+        report(jobId, 1, "SUCCEEDED").andExpect(status().isConflict());   // 결과 없이 완료 불가
+
+        saveResult(jobId, result("주말 매출이 줄었습니다", "COUPON", null)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.causes[0].observed").value("주말 매출이 줄었습니다"));
+        saveResult(jobId, result("다른 문장", "COUPON", null)).andExpect(status().isOk())    // 응답 유실 후 재시도 → 처음 값
+                .andExpect(jsonPath("$.causes[0].observed").value("주말 매출이 줄었습니다"));
+        report(jobId, 1, "SUCCEEDED").andExpect(status().isOk());
+        saveResult(jobId, result("끝난 뒤", "COUPON", null)).andExpect(status().isOk())        // 끝난 뒤 재시도도 처음 값
+                .andExpect(jsonPath("$.causes[0].observed").value("주말 매출이 줄었습니다"));
+    }
+
+    @Test
+    void 기간이_다르거나_제안_연결이_틀리면_400이고_저장되지_않는다() throws Exception {
+        long jobId = jobId(start(NOVEMBER_WITH_OCTOBER).andExpect(status().isAccepted()));
+        long coupon = couponSuggestion(storeId);
+        long otherStoreCoupon = couponSuggestion(newStore(newMember()));
+
+        saveResult(jobId, result("x", "COUPON", null).replace("\"2026-10-31\"", "\"2026-10-30\"")).andExpect(status().isBadRequest());
+        saveResult(jobId, result("x", "REVIEW", coupon)).andExpect(status().isBadRequest());           // REVIEW 는 제안을 가리키지 않는다
+        saveResult(jobId, result("x", "MENU", coupon)).andExpect(status().isBadRequest());             // 유형이 다름
+        saveResult(jobId, result("x", "COUPON", otherStoreCoupon)).andExpect(status().isBadRequest()); // 다른 매장
+        saveResult(jobId, result("x", "COUPON", 999_999L)).andExpect(status().isBadRequest());         // 없는 제안
+        saveResult(jobId, result("", "COUPON", null)).andExpect(status().isBadRequest());              // 빈 문장
+        saveResult(jobId, result("x".repeat(201), "COUPON", null)).andExpect(status().isBadRequest()); // 글자 수 한도
+        assertThat(agentJobRepository.findById(jobId).orElseThrow().hasResult()).isFalse();
+
+        // 사장님이 이미 결정한 제안이어도 연결은 된다 (상태는 조회 때 지금 값을 준다)
+        jdbc.update("UPDATE suggestion SET status = 'APPROVED' WHERE suggestion_id = ?", coupon);
+        saveResult(jobId, result("x", "COUPON", coupon)).andExpect(status().isOk());
+    }
+
+    @Test
+    void 운영_분석이_아니거나_매출_분석이_아니면_409() throws Exception {
+        long coupon = job(AgentJobType.COUPON_SUGGEST, Map.of());
+        saveResult(coupon, result("x", "COUPON", null)).andExpect(status().isConflict());
+        long home = job(AgentJobType.OPERATIONS_ANALYSIS, Map.of("scope", "HOME"));
+        saveResult(home, result("x", "COUPON", null)).andExpect(status().isConflict());
+        saveResult(999_999L, result("x", "COUPON", null)).andExpect(status().isNotFound());
+    }
+
+    // ---- 조회 ----
+
+    @Test
+    void 조회는_최근_완료_결과와_진행_중_작업을_주고_다시_분석이_실패해도_이전_결과를_유지한다() throws Exception {
+        query().andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value(nullValue()))
+                .andExpect(jsonPath("$.runningJob").value(nullValue()));
+
+        long coupon = couponSuggestion(storeId);
+        long first = jobId(start(NOVEMBER_WITH_OCTOBER).andExpect(status().isAccepted()));
+        saveResult(first, result("주말 매출이 줄었습니다", "COUPON", coupon)).andExpect(status().isOk());
+        report(first, 1, "SUCCEEDED").andExpect(status().isOk());
+        jdbc.update("UPDATE suggestion SET status = 'APPROVED' WHERE suggestion_id = ?", coupon);
+
+        query().andExpect(status().isOk())
+                .andExpect(jsonPath("$.resultJobId").value(first))
+                .andExpect(jsonPath("$.result.period.from").value("2026-11-01"))
+                .andExpect(jsonPath("$.result.comparePeriod.to").value("2026-10-31"))
+                .andExpect(jsonPath("$.result.causes[0].kind").value("OBSERVED"))
+                .andExpect(jsonPath("$.result.actions[0].suggestionId").value(coupon))
+                .andExpect(jsonPath("$.result.actions[0].suggestionStatus").value("APPROVED"))   // 분석 뒤 바뀐 지금 상태
+                .andExpect(jsonPath("$.result.missing[0]").value("POS_NOT_RECEIVED:2026-11-12"))
+                .andExpect(jsonPath("$.runningJob").value(nullValue()));
+
+        // 다시 분석: 진행 중에는 이전 결과 + 진행 중 작업
+        long second = jobId(start(NOVEMBER_WITH_OCTOBER).andExpect(status().isAccepted()));
+        query().andExpect(jsonPath("$.resultJobId").value(first)).andExpect(jsonPath("$.runningJob.jobId").value(second));
+
+        // 실패해도 이전 결과
+        report(second, 1, "FAILED", "GENERATION_FAILED").andExpect(status().isOk());
+        query().andExpect(jsonPath("$.resultJobId").value(first)).andExpect(jsonPath("$.runningJob").value(nullValue()));
+
+        // 다른 비교 기간은 다른 업무라 결과가 없다
+        user(get(base).param("from", "2026-11-01").param("to", "2026-11-30")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value(nullValue()));
+    }
+
+    // ---- 도우미 ----
+
+    private static final String NOVEMBER_WITH_OCTOBER =
+            "{\"from\":\"2026-11-01\",\"to\":\"2026-11-30\",\"compareFrom\":\"2026-10-01\",\"compareTo\":\"2026-10-31\"}";
+
+    /** contracts/sales-analysis/result.request.json 과 같은 모양 */
+    private static String result(String observed, String actionType, Long suggestionId) {
+        return """
+                { "dataAsOf": "2026-12-01T09:00:00+09:00",
+                  "period": { "from": "2026-11-01", "to": "2026-11-30" },
+                  "comparePeriod": { "from": "2026-10-01", "to": "2026-10-31" },
+                  "causes": [ { "observed": "%s", "basis": "10월 같은 요일 평균 대비", "kind": "OBSERVED" } ],
+                  "actions": [ { "type": "%s", "title": "주말 쿠폰 검토", "reason": "주말 매출 감소", "suggestionId": %s } ],
+                  "missing": ["POS_NOT_RECEIVED:2026-11-12"] }
+                """.formatted(observed, actionType, suggestionId);
+    }
+
+    private ResultActions start(String body) throws Exception {
+        return user(post(base).contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private ResultActions query() throws Exception {
+        return user(get(base).param("from", "2026-11-01").param("to", "2026-11-30")
+                .param("compareFrom", "2026-10-01").param("compareTo", "2026-10-31"));
+    }
+
+    private ResultActions saveResult(long jobId, String body) throws Exception {
+        return internal(post("/internal/ai-jobs/" + jobId + "/analysis-result").contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private ResultActions report(long jobId, int seq, String status) throws Exception {
+        return internal(post("/internal/ai-jobs/" + jobId + "/reports").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"seq\":" + seq + ",\"status\":\"" + status + "\",\"step\":\"SAVE\"}"));
+    }
+
+    private ResultActions report(long jobId, int seq, String status, String errorCode) throws Exception {
+        return internal(post("/internal/ai-jobs/" + jobId + "/reports").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"seq\":" + seq + ",\"status\":\"" + status + "\",\"step\":\"ANALYZE\",\"errorCode\":\"" + errorCode + "\"}"));
+    }
+
+    /** 그 매장의 검토 대기 쿠폰 제안 하나 (쿠폰 제안 작업을 만들어 내부 API 로 저장) */
+    private long couponSuggestion(Long store) throws Exception {
+        Long owner = storeRepository.findById(store).orElseThrow().getMemberId();
+        long jobId = agentJobRepository.save(AgentJob.create(store, owner, AgentJobType.COUPON_SUGGEST, "coupon:" + UUID.randomUUID(),
+                Map.of(), Instant.now().plus(Duration.ofMinutes(10)))).getId();
+        String key = agentJobRepository.findById(jobId).orElseThrow().getWorkflowKey();
+        String saved = internal(post("/internal/ai-jobs/" + jobId + "/suggestions").contentType(MediaType.APPLICATION_JSON).content("""
+                { "workflowKey": "%s", "suggestionType": "COUPON", "title": "주말 쿠폰", "payload": { "name": "주말 쿠폰" }, "evidence": {} }
+                """.formatted(key))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return JSON.readTree(saved).get("suggestionId").asLong();
+    }
+
+    private long job(AgentJobType type, Map<String, Object> params) {
+        return agentJobRepository.save(AgentJob.create(storeId, memberId, type, type.name().toLowerCase() + ":" + UUID.randomUUID(), params,
+                Instant.now().plus(Duration.ofMinutes(10)))).getId();
+    }
+
+    private Long newMember() {
+        return memberRepository.save(Member.create("a" + UUID.randomUUID().toString().substring(0, 20), "hash", "사장", "010-0000-0000")).getId();
+    }
+
+    private Long newStore(Long member) {
+        return storeRepository.save(Store.create(member, "%09d4".formatted(member), "분석카페", "사장", LocalDate.of(2026, 1, 1))).getId();
+    }
+
+    private long jobId(ResultActions result) throws Exception {
+        return JSON.readTree(result.andReturn().getResponse().getContentAsString()).get("jobId").asLong();
+    }
+
+    private ResultActions internal(MockHttpServletRequestBuilder request) throws Exception {
+        return mvc.perform(request.header("X-Internal-Token", INTERNAL));
+    }
+
+    private ResultActions user(MockHttpServletRequestBuilder request) throws Exception {
+        return mvc.perform(request.with(jwt().jwt(j -> j.subject(String.valueOf(memberId)))));
+    }
+}

@@ -87,15 +87,15 @@ export function useCouponSuggestion(suggestionId) {
 }
 
 /**
- * AI 쿠폰 추천 작업: 시작(POST …/coupons/suggestion-jobs) → 작업 진행을 2초마다 조회 → 끝나면 추천 목록을 다시 읽는다.
- * 같은 업무가 진행 중이면 서버가 그 작업을 돌려준다 (200). 상태 · 단계는 서버 값 그대로 쓴다.
+ * AI 작업 하나를 시작하고 끝날 때까지 2초마다 조회한다 (추천 받기 · 다시 추천 요청이 같이 쓴다).
+ * 끝난 상태로 바뀌는 순간 한 번만 추천 목록 · 추천 한 건을 다시 읽는다. 상태 · 단계는 서버 값 그대로 쓴다.
  */
-export function useCouponSuggest() {
+function useCouponJob(startJob) {
   const scope = useCouponAgentScope()
   const client = useQueryClient()
   const [jobId, setJobId] = useState(null)
   const start = useMutation({
-    mutationFn: () => couponHttp.startSuggestion(scope.storeId),
+    mutationFn: (args) => startJob(scope.storeId, args),
     onSuccess: (job) => setJobId(job.jobId),
   })
   const job = useQuery({
@@ -103,8 +103,10 @@ export function useCouponSuggest() {
     queryFn: async ({ signal }) => {
       const before = client.getQueryData([...scope.root, 'agent-job', jobId])
       const data = await couponHttp.getAgentJob(scope.storeId, jobId, { signal })
-      // 끝난 상태로 바뀔 때 한 번만 목록을 다시 읽는다
-      if (JOB_FINISHED.includes(data.status) && !JOB_FINISHED.includes(before?.status)) client.invalidateQueries({ queryKey: [...scope.root, 'suggestions'] })
+      if (JOB_FINISHED.includes(data.status) && !JOB_FINISHED.includes(before?.status)) {
+        client.invalidateQueries({ queryKey: [...scope.root, 'suggestions'] })
+        client.invalidateQueries({ queryKey: [...scope.root, 'suggestion'] })   // 기준 제안이 대체됨(SUPERSEDED)으로 바뀐다
+      }
       return data
     },
     enabled: scope.ready && Boolean(jobId),
@@ -118,10 +120,22 @@ export function useCouponSuggest() {
     starting: start.isPending,
     running: start.isPending || (Boolean(jobId) && !job.isError && !JOB_FINISHED.includes(job.data?.status ?? 'PENDING')),
     suggestionId: job.data?.status === 'SUCCEEDED' ? job.data.suggestionId : null,
-    start: () => { setJobId(null); start.mutate() },
+    start: (args) => { setJobId(null); start.mutate(args) },
     reset: () => { setJobId(null); start.reset() },
   }
 }
+
+/**
+ * AI 쿠폰 추천 작업 (POST …/coupons/suggestion-jobs). 같은 업무가 진행 중이면 서버가 그 작업을 돌려준다 (200).
+ */
+export const useCouponSuggest = () => useCouponJob((storeId) => couponHttp.startSuggestion(storeId))
+
+/**
+ * 다시 추천 요청 (POST …/coupons/suggestions/{id}/regenerations, #195). 사장님 요청 문구로 같은 업무의 새 버전을 만든다.
+ * 같은 업무로 AI 작업이 돌고 있으면 서버가 409(COUPON_SUGGESTION_JOB_RUNNING)로 막는다 (요청 문구를 버리지 않게).
+ */
+export const useCouponRegenerate = (suggestionId) =>
+  useCouponJob((storeId, wish) => couponHttp.regenerate(storeId, suggestionId, wish))
 
 /**
  * 조건 직접 수정 (POST …/coupons/suggestions/{id}/edits, #194). 통과하면 새 버전(OWNER_EDITED)을 돌려준다.
