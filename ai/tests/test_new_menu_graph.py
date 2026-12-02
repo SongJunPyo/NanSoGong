@@ -19,6 +19,7 @@ from app.graphs.recipe import (
     MENU_NAME_TAKEN,
     NO_STORE_ITEM,
     TOO_MANY_NEW_ITEMS,
+    TREND_WITHOUT_DATA,
     DraftGenerationError,
     LlmDraftWriter,
     RecipeOutcome,
@@ -32,6 +33,7 @@ from app.graphs.recipe import (
     sales_text,
     tidy_candidate,
     tidy_keywords,
+    trends_text,
 )
 from app.clients.spring import SpringRejected
 from app.models.new_menu import MenuSuggestContext, NewMenuDraft, SuggestMenu, TrendKeywords, TrendResult
@@ -523,3 +525,71 @@ def test_evidence_lists_store_items_and_new_items_from_validation():
     evidence = spring.saved[0].evidence
     assert evidence["usedItems"] == [{"itemId": 2, "itemName": "우유"}]
     assert evidence["newItems"] == [{"itemName": "생크림", "quantity": "20", "unit": "G"}]
+
+
+# ---------- 트렌드 표 · 추천 이유 검사 (#182 B-2) ----------
+
+TRENDS_JSON = TRENDS.model_dump(mode="json")
+NO_DATA = "(트렌드 자료 없음)"
+
+
+def test_trend_table_lists_each_keyword_with_weeks_that_have_data():
+    one_empty = {**TRENDS_JSON, "results": [*TRENDS_JSON["results"], {"keyword": "쌍화차", "data": []}]}
+
+    text = trends_text(one_empty)
+
+    assert "기간: 2026-09-07 ~ 2026-11-29" in text
+    assert "- 뱅쇼 | 2주 | 2026-09-07 12.5, 2026-11-23 100\n" in text   # 값은 응답 그대로, 빠진 주는 날짜로 알 수 있다
+    assert text.endswith("- 쌍화차 | 0주 | 자료 없음")
+
+
+@pytest.mark.parametrize(
+    "trends",
+    [
+        None,                                                                    # 조회 안 함 · 호출 실패
+        {"available": False, "reason": "NOT_CONFIGURED", "results": []},
+        {**TRENDS_JSON, "mock": True},                                           # 목업은 어떤 검색어든 첫 주만 100
+        {**TRENDS_JSON, "results": [{"keyword": "뱅쇼", "data": []}]},            # 모든 검색어 자료 없음
+    ],
+)
+def test_four_cases_count_as_no_trend_data(trends):
+    assert trends_text(trends) == NO_DATA
+
+
+def test_draft_and_revision_prompts_get_the_same_trends():
+    spring = FakeSpring([VALID, VALID], context=CONTRACT_CONTEXT)
+    spring.trends = TRENDS
+    taken = FRESH_DRAFT.model_copy(update={"menu_name": "카페라떼"})          # 이름 중복 → 수정 단계로
+    writer = FakeWriter([taken, FRESH_DRAFT])
+
+    run(spring, writer)
+
+    assert writer.trendses == [TRENDS_JSON, TRENDS_JSON]                       # 수정 때 다시 조회하지 않는다
+    assert len(spring.trend_requests) == 1
+    prompt = build_prompt(None, CONTRACT_CONTEXT, today=date(2026, 11, 30), trends=TRENDS_JSON)
+    assert "검색 트렌드 (검색어 |" in prompt and "- 유자차 | 2주 | 2026-09-07 30, 2026-11-23 64.2" in prompt
+    assert NO_DATA in build_prompt(None, CONTRACT_CONTEXT, today=date(2026, 11, 30))
+
+
+def test_trend_talk_without_trend_data_is_sent_back():
+    trend_talk = FRESH_DRAFT.model_copy(update={"reason": "최근 뱅쇼 검색 관심이 오르는 중이에요"})
+    spring = FakeSpring([VALID, VALID], context=CONTRACT_CONTEXT)           # 기본 트렌드 답: available=false
+    writer = FakeWriter([trend_talk, FRESH_DRAFT])
+
+    result = run(spring, writer)
+
+    assert result["outcome"] == RecipeOutcome.SAVED
+    assert writer.feedbacks[1].reasons == [TREND_WITHOUT_DATA]
+    assert spring.saved[0].payload["reason"] == FRESH_DRAFT.reason
+
+
+@pytest.mark.parametrize("trends, sent_back", [(TRENDS, False), (TRENDS.model_copy(update={"mock": True}), True)])
+def test_trend_talk_is_allowed_only_with_real_trend_data(trends, sent_back):
+    trend_talk = FRESH_DRAFT.model_copy(update={"reason": "요즘 뱅쇼 트렌드라 겨울에 잘 맞아요"})
+    spring = FakeSpring([VALID, VALID], context=CONTRACT_CONTEXT)
+    spring.trends = trends
+    writer = FakeWriter([trend_talk, FRESH_DRAFT])
+
+    run(spring, writer)
+
+    assert (len(writer.feedbacks) == 2) is sent_back

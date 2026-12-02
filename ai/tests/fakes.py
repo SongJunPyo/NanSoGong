@@ -120,8 +120,10 @@ class FakeWriter:
         self.feedbacks: list[RecipeValidation | None] = []
         self.focuses: list[str | None] = []
         self.todays: list = []
+        self.trendses: list = []                            # 초안을 쓸 때 받은 트렌드 응답
 
-    def write(self, menu_name, context, previous=None, validation=None, focus=None, today=None) -> RecipeDraft:
+    def write(self, menu_name, context, previous=None, validation=None, focus=None, today=None, trends=None) -> RecipeDraft:
+        self.trendses.append(trends)
         self.previouses.append(previous)
         self.feedbacks.append(validation)
         self.focuses.append(focus)

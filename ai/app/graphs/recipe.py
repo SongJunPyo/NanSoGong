@@ -19,6 +19,7 @@
   계절 판단 기준 날짜는 load_context 에서 한 번 정해 수정 단계도 같은 날짜를 쓴다.
   신메뉴는 추천 전에 LLM 이 검색어를 고르고(pick_keywords) 코드가 정리한 뒤 트렌드를 조회한다 (#182).
   검색어 형식 오류 · 트렌드 호출 실패면 검색어 · 트렌드 없이 추천을 계속한다. 두 단계는 체크포인트에 남아 재시도 때 다시 부르지 않는다.
+  초안 · 수정 프롬프트에 트렌드 표를 넣는다. 트렌드 자료가 없는데 추천 이유에 트렌드를 쓰면 수정을 요청한다 (TREND_WITHOUT_DATA).
   신메뉴 후보는 분류 · 추천 이유까지 낸다 (NewMenuDraft). 분류는 코드가 정리하고, 검증에는 레시피 초안 칸(이름 · 재료 · 설명)만 보낸다.
   근거의 숫자(판매 분석 · 트렌드 · 검증 결과)는 Spring 이 준 값을 그대로 옮긴다. LLM 이 만들지 않는다.
 """
@@ -113,6 +114,7 @@ class DraftWriter(Protocol):
         validation: RecipeValidation | None = None,
         focus: str | None = None,
         today: date | None = None,
+        trends: dict[str, Any] | None = None,
     ) -> RecipeDraft: ...
 
 
@@ -120,6 +122,8 @@ class DraftWriter(Protocol):
 MENU_NAME_TAKEN = "MENU_NAME_TAKEN"
 TOO_MANY_NEW_ITEMS = "TOO_MANY_NEW_ITEMS"
 NO_STORE_ITEM = "NO_STORE_ITEM"
+TREND_WITHOUT_DATA = "TREND_WITHOUT_DATA"
+TREND_WORDS = ("검색", "트렌드")                 # 트렌드 자료가 없는데 추천 이유에 이 말이 있으면 고치게 한다 ("관심"은 트렌드와 상관없이도 쓰여 뺀다, #180)
 
 
 # Spring 검증 코드 → LLM 이 무엇을 고칠지 알 수 있는 문장. NEW_ITEM 은 ok 줄에만 와서 여기에 없다
@@ -134,6 +138,7 @@ REASON_MESSAGES: dict[str, str] = {
     MENU_NAME_TAKEN: "이미 있는 메뉴와 이름이 같습니다. 다른 이름의 새 메뉴를 추천하세요",
     TOO_MANY_NEW_ITEMS: f"매장에 없는 새 재료가 너무 많습니다. 새 재료는 {MAX_NEW_ITEMS}개까지만 쓰고 나머지는 매장 품목으로 바꾸거나 빼세요",
     NO_STORE_ITEM: "매장 품목을 하나도 쓰지 않았습니다. 매장 품목 목록의 재료를 하나 이상 쓰세요",
+    TREND_WITHOUT_DATA: "검색 트렌드 자료가 없습니다. 추천 이유(reason)에 검색 · 트렌드를 쓰지 말고 주어진 자료만 근거로 쓰세요",
 }
 
 
@@ -153,6 +158,34 @@ def new_menu_problems(draft: RecipeDraft, validation: RecipeValidation, context:
     if all(check.reason == RecipeReason.NEW_ITEM for check in validation.lines):
         problems.append(NO_STORE_ITEM)
     return problems
+
+
+def usable_trends(trends: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """LLM 에 보여 줄 트렌드 결과. "트렌드 자료 없음"이면 빈 목록 (#180).
+
+    없음(조회 안 함 · 호출 실패) · available=false · 목업(mock=true, 어떤 검색어든 첫 주만 100) · 모든 검색어 자료 없음.
+    """
+    if not trends or not trends.get("available") or trends.get("mock"):
+        return []
+    results = trends.get("results") or []
+    return results if any(r.get("data") for r in results) else []
+
+
+def trends_text(trends: dict[str, Any] | None) -> str:
+    """신메뉴 프롬프트의 검색 트렌드 표. 값은 Spring 응답 그대로. 검색이 적은 주는 응답에서 빠지므로 있는 주만 날짜와 함께 적는다."""
+    results = usable_trends(trends)
+    if not results:
+        return "(트렌드 자료 없음)"
+    head = (
+        f"기간: {trends.get('startDate')} ~ {trends.get('endDate')}, 주별 상대 검색 관심도 0~100 "
+        "(검색 횟수가 아니다. 이 표의 검색어끼리만 비교한다)"
+    )
+    rows = [
+        f"- {r['keyword']} | {len(r.get('data') or [])}주 | "
+        + (", ".join(f"{d['period']} {d['ratio']}" for d in r.get("data") or []) or "자료 없음")
+        for r in results
+    ]
+    return "\n".join([head, *rows])
 
 
 def new_menu_evidence(state: RecipeState) -> dict[str, Any]:
@@ -298,11 +331,12 @@ def build_prompt(
     validation: RecipeValidation | None = None,
     focus: str | None = None,
     today: date | None = None,
+    trends: dict[str, Any] | None = None,
 ) -> str:
     """LLM 에 보낼 글을 만든다. 단가 · 원가는 넣지 않는다 (필요한 정보만 보낸다).
 
     menu_name 이 없으면 신메뉴 추천. 계절에 맞게 추천하도록 기준 날짜(today, 없으면 오늘 한국 날짜)를 넣는다.
-    신메뉴 추천의 context 는 MenuSuggestContext 다 (메뉴 분류 · 판매 분석 · 부족한 자료 안내를 더 넣는다).
+    신메뉴 추천의 context 는 MenuSuggestContext 다 (메뉴 분류 · 판매 분석 · 검색 트렌드 · 부족한 자료 안내를 더 넣는다).
     """
     items = "\n".join(f"{i.item_id} | {i.name} | {i.unit}" for i in context.items) or "(없음)"
     menus = "\n".join(f"- {m.name}" for m in context.menus) or "(없음)"
@@ -326,7 +360,7 @@ def build_prompt(
         return render(
             "new-menu", focus=focus or "(없음)", max_new_items=str(MAX_NEW_ITEMS),
             today=f"{today.isoformat()} ({today.month}월)", items=items, menus=menu_lines(context.menus),
-            sales=sales_text(context.sales), data_gaps=gaps, feedback=feedback,
+            sales=sales_text(context.sales), trends=trends_text(trends), data_gaps=gaps, feedback=feedback,
         )
     return render("recipe-draft", menu_name=menu_name, items=items, menus=menus, feedback=feedback)
 
@@ -357,10 +391,10 @@ class LlmDraftWriter:
         # ValueError: 구조화 출력 파서가 결과를 못 찾을 때 (ValidationError · OutputParserException 도 ValueError 다)
         self._format_errors = (ValueError, OutputParserException, ModelRefusalError, *format_errors)
 
-    def write(self, menu_name, context, previous=None, validation=None, focus=None, today=None) -> RecipeDraft:
-        structured = self._structured_new_menu if menu_name is None else self._structured   # 신메뉴는 분류 · 이유 · 검색어까지 받는다
+    def write(self, menu_name, context, previous=None, validation=None, focus=None, today=None, trends=None) -> RecipeDraft:
+        structured = self._structured_new_menu if menu_name is None else self._structured   # 신메뉴는 분류 · 이유까지 받는다
         try:
-            draft = structured.invoke(build_prompt(menu_name, context, previous, validation, focus, today))
+            draft = structured.invoke(build_prompt(menu_name, context, previous, validation, focus, today, trends))
         except self._format_errors as exc:
             raise DraftGenerationError("모델 출력이 초안 형식에 맞지 않습니다") from exc
         if draft is None:
@@ -387,7 +421,8 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         base_date = state.get("base_date")
         today = date.fromisoformat(base_date) if base_date else None   # 없으면(이전 체크포인트) 프롬프트가 오늘로 정한다
         try:
-            draft = writer.write(menu_name, context, focus=state.get("focus"), today=today, **feedback)
+            # 수정 단계도 처음 받은 트렌드를 그대로 본다 (다시 조회하지 않는다)
+            draft = writer.write(menu_name, context, focus=state.get("focus"), today=today, trends=state.get("trends"), **feedback)
         except DraftGenerationError:
             return {"outcome": RecipeOutcome.GENERATION_FAILED.value}
         if menu_name is None:
@@ -427,6 +462,9 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         validation = spring.validate_recipe(state["job_id"], draft)
         if state.get("menu_name") is None:
             problems = new_menu_problems(draft, validation, RecipeContext.model_validate(state["context"]))
+            # 추천 이유는 검증 요청에 없는 칸이라 상태의 후보에서 읽는다
+            if not usable_trends(state.get("trends")) and any(w in state["draft"]["reason"] for w in TREND_WORDS):
+                problems.append(TREND_WITHOUT_DATA)
             if problems:
                 validation = validation.model_copy(update={"valid": False, "reasons": [*validation.reasons, *problems]})
         return {"validation": validation.model_dump(mode="json")}
