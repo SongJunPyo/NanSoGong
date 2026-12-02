@@ -19,7 +19,9 @@ from app.graphs.home_analysis import (
     build_prompt,
 )
 from app.graphs.sales_analysis import AnalysisGenerationError, AnalysisOutcome
+from app.jobs.handlers import HomeAnalysisHandler, JobStart
 from app.models.home_analysis import HomeAnalysisDraft
+from app.models.job import JobErrorCode, JobStatus
 from tests.home_analysis_fakes import (
     BAD_NUMBER,
     BAD_NUMBER_PROBLEMS,
@@ -187,6 +189,48 @@ def test_running_the_same_job_again_saves_once():
     graph.invoke(dict(START_INPUT), config)                             # 워커가 같은 작업을 다시 받은 경우
 
     assert len(spring.results) == 1 and spring.context_calls == 1 and len(writer.calls) == 1
+
+
+# ---------- 작업 입력 → 그래프, 그래프 → 작업 결과 ----------
+
+
+def test_handler_starts_the_graph_with_the_business_date_of_the_job_input():
+    handler = HomeAnalysisHandler(FakeSpring(), FakeWriter([]))
+
+    state = handler.initial_state(JobStart(job_id=7, workflow_key="home-analysis:20261202", input=load("job.input.json")))
+
+    assert state == {"job_id": 7, "business_date": "2026-12-02"}
+
+
+def test_handler_state_runs_the_graph_to_the_contract_result():
+    # 핸들러가 만든 시작 값으로 그래프를 돌리면 계약 예시와 같은 결과가 저장된다 (그래프가 읽는 칸 이름이 맞는지)
+    spring = FakeSpring()
+    handler = HomeAnalysisHandler(spring, FakeWriter([GOOD]))
+
+    state = handler.build_graph(None).invoke(handler.initial_state(JobStart(1, "home-analysis:20261202", load("job.input.json"))))
+
+    assert handler.result(state).status == JobStatus.SUCCEEDED
+    assert spring.results[0].model_dump(mode="json") == load("result.request.json")
+
+
+@pytest.mark.parametrize(
+    ("outcome", "status", "error_code"),
+    [
+        (AnalysisOutcome.SAVED, JobStatus.SUCCEEDED, None),
+        (AnalysisOutcome.GENERATION_FAILED, JobStatus.FAILED, JobErrorCode.GENERATION_FAILED),
+        (AnalysisOutcome.VALIDATION_FAILED, JobStatus.FAILED, JobErrorCode.VALIDATION_FAILED),
+    ],
+)
+def test_handler_turns_outcome_into_job_result(outcome, status, error_code):
+    result = HomeAnalysisHandler(FakeSpring(), FakeWriter([])).result({"outcome": outcome.value})
+
+    assert (result.status, result.error_code) == (status, error_code)
+    assert result.suggestion_id is None                                 # 분석은 제안을 만들지 않는다
+
+
+def test_handler_refuses_a_graph_that_ended_without_outcome():
+    with pytest.raises(ValueError):
+        HomeAnalysisHandler(FakeSpring(), FakeWriter([])).result({})
 
 
 # ---------- 프롬프트 ----------

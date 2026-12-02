@@ -34,7 +34,7 @@ class AnalysisPeriod(CamelModel):
 class SalesAnalysisJobInput(CamelModel):
     """예시: contracts/sales-analysis/job.input.json. 기간 규칙(시작 ≤ 끝, 최대 366일)은 Spring 시작 API 가 검사한다."""
 
-    scope: Literal["SALES"]                     # HOME(#298)은 아직 받지 않는다 (이 모델 검사에서 걸린다)
+    scope: Literal["SALES"]                     # HOME 은 HomeAnalysisJobInput 이다 (접수가 scope 로 고른다: handlers.py)
     from_: date = Field(alias="from")
     to: date
     compare_from: date | None = None            # 비교 기간이 없으면 둘 다 null
