@@ -33,9 +33,11 @@ export default function SalesAiAnalysisSection() {
 
 function AnalysisContent() {
   const [range, setRange] = useState(cashflowDefaultRange)
-  const period = analysisPeriod(range, todayDateKey())
-  const { analysis, job, startError, starting, start } = useSalesAnalysis(period)
-  const view = analysisView({ data: analysis.data, isLoading: analysis.isLoading, error: analysis.error, job, startError })
+  // 오늘 날짜는 화면을 열 때 한 번만 정한다 (자정을 넘겨도 기간 · 쿼리 키가 렌더마다 바뀌지 않게)
+  const [today] = useState(() => todayDateKey())
+  const period = analysisPeriod(range, today)
+  const { analysis, job, jobError, overdue, startError, starting, start, recheck } = useSalesAnalysis(period)
+  const view = analysisView({ data: analysis.data, isLoading: analysis.isLoading, error: analysis.error, job, startError, jobError, overdue })
   const busy = starting || Boolean(view.running)
 
   return (
@@ -60,7 +62,13 @@ function AnalysisContent() {
           <p className="text-caption text-ink-sub">보통 1분 안에 끝나요. 이 화면을 나가도 분석은 계속돼요.{view.kind === 'result' ? ' 끝나기 전까지 아래 이전 결과를 보여 줘요.' : ''}</p>
         </Card>
       )}
-      {view.failure && !busy && <Card tone="warn" gap="gap-1" pad="p-4"><InlineError>{view.failure}</InlineError>{view.kind === 'result' && <p className="text-caption text-ink-sub">아래는 이전 분석 결과예요.</p>}</Card>}
+      {view.lost && !busy && (
+        <Card tone="warn" gap="gap-2" pad="p-4">
+          <InlineError>{view.lost}</InlineError>
+          <button type="button" onClick={recheck} className="min-h-11 self-start rounded-input border border-line bg-white px-3 font-bold text-woori-deep">다시 확인</button>
+        </Card>
+      )}
+      {view.failure && !busy &&<Card tone="warn" gap="gap-1" pad="p-4"><InlineError>{view.failure}</InlineError>{view.kind === 'result' && <p className="text-caption text-ink-sub">아래는 이전 분석 결과예요.</p>}</Card>}
 
       {view.kind === 'loading' && <Card><Spinner showLabel label="AI 분석 결과를 불러오고 있어요" /></Card>}
       {view.kind === 'error' && (
@@ -88,10 +96,11 @@ function AnalysisResult({ result, finishedAt, stale, rerunning }) {
 
       <Card tone="line" gap="gap-2.5" pad="p-4 sm:p-5">
         <H2>원인 분석</H2>
-        {result.causes.length === 0 ? <P>설명할 만한 변화를 찾지 못했어요.</P> : result.causes.map((cause) => {
+        {result.causes.length === 0 ? <P>설명할 만한 변화를 찾지 못했어요.</P> : result.causes.map((cause, index) => {
           const kind = causeKind(cause.kind)
+          // 원인에는 서버 id 가 없다. 같은 문구가 두 번 와도 겹치지 않게 순서를 섞는다
           return (
-            <Card key={`${cause.kind}:${cause.observed}`} tone={kind.tone} gap="gap-1" pad="p-4">
+            <Card key={`${index}:${cause.kind}:${cause.observed}`} tone={kind.tone} gap="gap-1" pad="p-4">
               <Pill tone={cause.kind === 'OBSERVED' ? 'blue' : 'gray'}>{kind.label}</Pill>
               <p className="text-body font-bold text-ink">{cause.observed}</p>
               <p className="text-caption text-ink-sub">{cause.basis}</p>
@@ -102,11 +111,11 @@ function AnalysisResult({ result, finishedAt, stale, rerunning }) {
 
       <Card tone="line" gap="gap-2.5" pad="p-4 sm:p-5">
         <H2>매출에 따른 운영 제안</H2>
-        {result.actions.length === 0 ? <P>지금 권할 운영 제안이 없어요.</P> : result.actions.map((action) => {
+        {result.actions.length === 0 ? <P>지금 권할 운영 제안이 없어요.</P> : result.actions.map((action, index) => {
           const link = actionLink(action)
           const status = suggestionStatusLabel(action.suggestionStatus)
           return (
-            <Card key={`${action.type}:${action.title}`} tone="line" gap="gap-1.5" pad="p-4">
+            <Card key={`${index}:${action.type}:${action.title}`} tone="line" gap="gap-1.5" pad="p-4">
               <div className="flex flex-wrap gap-1.5"><Pill tone="deep">{actionTypeLabel(action.type)}</Pill>{status && <Pill tone="gray">{status}</Pill>}</div>
               <p className="text-body font-bold text-ink">{action.title}</p>
               <p className="text-caption text-ink-sub">{action.reason}</p>

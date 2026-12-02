@@ -5,7 +5,7 @@ import { useAuthStore } from '@/store/useAuthStore'
 import * as salesApi from '@/api/sales'
 import { cashflowQueryOptions, cashflowTransactionsQueryOptions } from './cashflow-queries'
 import { salesAnalysisJobQueryOptions, salesAnalysisQueryOptions, salesCalendarExpensesQueryOptions, salesCalendarQueryOptions, salesDayQueryOptions, salesForecastQueryOptions, salesProfitQueryOptions, salesSummaryQueryOptions } from './sales-queries'
-import { ANALYSIS_JOB_FINISHED } from './salesAnalysisModel'
+import { ANALYSIS_JOB_FINISHED, ANALYSIS_JOB_WAIT_MS } from './salesAnalysisModel'
 import * as mock from './mock'
 import { expenseBanksQueryOptions, expenseConfirmationsQueryOptions, expenseDetailQueryOptions, expenseDuplicatesQueryOptions, expenseListQueryOptions, expenseMutationOptions, sameExpenseScope } from './expense-queries'
 
@@ -78,19 +78,33 @@ export function useSalesAnalysis(period) {
     mutationFn: () => salesApi.startSalesAnalysis(scope.storeId, period),
     onSuccess: (job) => setWatched({ periodKey, jobId: job.jobId }),
   })
-  const job = useQuery(salesAnalysisJobQueryOptions(salesApi, scope, jobId, ANALYSIS_JOB_FINISHED))
+  // 한 작업을 ANALYSIS_JOB_WAIT_MS 넘게 지켜봐도 끝나지 않으면 조회를 멈춘다. '다시 확인'하면 처음부터 다시 잰다
+  const [overdueJobId, setOverdueJobId] = useState(null)
+  const [waitRound, setWaitRound] = useState(0)
+  const overdue = Boolean(jobId) && overdueJobId === jobId
+  const jobOptions = salesAnalysisJobQueryOptions(salesApi, scope, jobId, ANALYSIS_JOB_FINISHED)
+  const job = useQuery(overdue ? { ...jobOptions, refetchInterval: false } : jobOptions)
   const jobStatus = job.data?.status
+  const jobFinished = ANALYSIS_JOB_FINISHED.includes(jobStatus)
   useEffect(() => {
-    if (ANALYSIS_JOB_FINISHED.includes(jobStatus)) client.invalidateQueries({ queryKey: analysisOptions.queryKey })
+    if (jobFinished) client.invalidateQueries({ queryKey: analysisOptions.queryKey })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 끝난 순간 한 번만 (기간 키가 바뀌면 jobId 도 바뀐다)
   }, [jobStatus, jobId])
+  useEffect(() => {
+    if (!jobId || jobFinished) return undefined
+    const timer = setTimeout(() => setOverdueJobId(jobId), ANALYSIS_JOB_WAIT_MS)
+    return () => clearTimeout(timer)
+  }, [jobId, jobFinished, waitRound])
   return {
     analysis,
     job: jobId ? (job.data ?? (start.data?.jobId === jobId ? start.data : analysis.data?.runningJob)) : null,
     jobError: job.error,
+    overdue,
     startError: start.error,
     starting: start.isPending,
     start: () => { start.reset(); start.mutate() },
+    // 작업 조회 실패 · 시간 초과 뒤 다시 확인. 조회가 성공하면 2초 조회가 다시 이어진다
+    recheck: () => { setOverdueJobId(null); setWaitRound((round) => round + 1); job.refetch() },
   }
 }
 

@@ -36,6 +36,18 @@ test('진행 중: 이 화면에서 시작한 작업, 없으면 다시 들어왔�
   assert.equal(analysisView({ data: { result: null, runningJob: { jobId: 9, status: 'FAILED', errorCode: 'TIMED_OUT' } } }).running, null)
 })
 
+test('작업 조회 실패 · 기다린 시간 초과면 진행 중으로 보지 않고 다시 확인 문구를 준다', () => {
+  const job = { jobId: 10, status: 'RUNNING' }
+  const failed = analysisView({ data: { result, runningJob: null }, job, jobError: new Error('네트워크 오류') })
+  assert.equal(failed.running, null)
+  assert.match(failed.lost, /진행 상태를 확인하지 못했어요/)
+  assert.equal(failed.kind, 'result')
+  assert.match(analysisView({ data: { result: null }, job, overdue: true }).lost, /오래 걸려/)
+  // 끝난 작업이면 조회 실패여도 lost 가 아니다
+  assert.equal(analysisView({ data: { result }, job: { jobId: 10, status: 'SUCCEEDED' }, jobError: new Error('x') }).lost, '')
+  assert.equal(analysisView({ data: { result }, job }).running, job)
+})
+
 test('지켜본 작업이 실패하면 이전 결과는 두고 실패 문구를 보여 준다', () => {
   const view = analysisView({ data: { result, runningJob: null }, job: { jobId: 10, status: 'FAILED', errorCode: 'TIMED_OUT' } })
   assert.equal(view.kind, 'result')

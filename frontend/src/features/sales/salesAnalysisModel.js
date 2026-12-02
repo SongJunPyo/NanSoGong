@@ -8,6 +8,9 @@ import { salesComparisonRange } from './salesModel.js'
 
 export const ANALYSIS_JOB_FINISHED = ['SUCCEEDED', 'FAILED', 'CANCELED', 'SUPERSEDED']
 
+/** 화면이 작업을 지켜보는 최대 시간. 넘으면 조회를 멈추고 '다시 확인'을 보여 준다 (서버가 작업을 끝내지 않는 경우 대비) */
+export const ANALYSIS_JOB_WAIT_MS = 5 * 60 * 1000
+
 /**
  * 분석 기간 + 비교 기간. 매출 보기와 같은 규칙이다: 이번 달(1일 ~ 오늘)이면 지난달 같은 날까지, 그 밖은 바로 앞 같은 길이.
  * today 는 한국 날짜 'YYYY-MM-DD'
@@ -23,13 +26,18 @@ export function analysisPeriod(range, today) {
  * - result: 저장된 결과 (진행 중이어도 · 새 분석이 실패해도 이전 결과를 계속 보여 준다)
  * - running: 진행 중 작업 (이 화면에서 시작했거나, 다시 들어왔을 때 서버가 준 runningJob)
  * - failure: 이 화면에서 지켜본 작업이 성공 없이 끝났을 때의 문구
+ * - lost: 진행 중인 작업의 상태를 확인하지 못했을 때의 문구 (작업 조회 실패 · 기다린 시간 초과). 이때는 진행 중으로 보지 않는다
  * kind: 'loading' | 'error' | 'empty' | 'result'
  */
-export function analysisView({ data, isLoading, error, job, startError }) {
-  const running = isRunning(job) || (!job && isRunning(data?.runningJob)) ? (job ?? data.runningJob) : null
+export function analysisView({ data, isLoading, error, job, startError, jobError, overdue }) {
+  const active = isRunning(job) || (!job && isRunning(data?.runningJob)) ? (job ?? data.runningJob) : null
+  const lost = !active ? ''
+    : overdue ? '분석이 예상보다 오래 걸려 진행 상태를 확인하지 못했어요.'
+      : jobError ? '진행 상태를 확인하지 못했어요.' : ''
+  const running = lost ? null : active
   const failure = startError ? startError.message
     : job && ANALYSIS_JOB_FINISHED.includes(job.status) && job.status !== 'SUCCEEDED' ? jobFailureMessage(job) : ''
-  const base = { running, failure, stale: Boolean(data?.result && data.stale) }
+  const base = { running, lost, failure, stale: Boolean(data?.result && data.stale) }
   if (isLoading) return { ...base, kind: 'loading' }
   if (error) return { ...base, kind: 'error', message: error.message }
   if (!data?.result) return { ...base, kind: 'empty' }
