@@ -122,18 +122,18 @@ class PosMenuAutoSyncFlowTest {
     void 정기_작업은_새_코드만_추가하고_기존_연결은_그대로_둔다() {
         Long posId = commit(this::posIntegration);
         posMenuMappingService.syncWithoutOwnerCheck(storeId, posId);
-        jdbc.update("UPDATE pos_menu_mapping SET status = 'EXCLUDED' WHERE integration_id = ? AND pos_menu_code = 'M005'", posId);
+        jdbc.update("UPDATE pos_menu_mapping SET status = 'EXCLUDED' WHERE integration_id = ? AND pos_menu_code = '크로플'", posId);
 
         POS.items.set(FakeTossPlace.MOCK_ITEMS.replace(
                 "{\"id\":\"M005\"", FakeTossPlace.item("M006", "새 메뉴") + ",{\"id\":\"M005\""));
-        assertThat(POS.items.get()).contains("M006");   // 목업 모양이 바뀌면 여기서 알 수 있게
+        assertThat(POS.items.get()).contains("새 메뉴");   // 목업 모양이 바뀌면 여기서 알 수 있게
 
         posMenuMappingService.syncAll();
 
         assertThat(rows(posId)).isEqualTo(MOCK_ROWS + 1);
-        assertThat(jdbc.queryForObject("SELECT status FROM pos_menu_mapping WHERE integration_id = ? AND pos_menu_code = 'M005'", String.class, posId))
+        assertThat(jdbc.queryForObject("SELECT status FROM pos_menu_mapping WHERE integration_id = ? AND pos_menu_code = '크로플'", String.class, posId))
                 .isEqualTo("EXCLUDED");
-        assertThat(jdbc.queryForObject("SELECT status FROM pos_menu_mapping WHERE integration_id = ? AND pos_menu_code = 'M006'", String.class, posId))
+        assertThat(jdbc.queryForObject("SELECT status FROM pos_menu_mapping WHERE integration_id = ? AND pos_menu_code = '새 메뉴'", String.class, posId))
                 .isEqualTo("UNMAPPED");
     }
 

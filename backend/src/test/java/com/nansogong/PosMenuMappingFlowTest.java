@@ -127,41 +127,56 @@ class PosMenuMappingFlowTest {
         JsonNode list = list("");
         assertThat(list.at("/counts/unmapped").asInt()).isEqualTo(8);
         assertThat(list.at("/mappings/totalElements").asInt()).isEqualTo(8);
-        JsonNode first = list.at("/mappings/content/0");
-        assertThat(first.get("posMenuCode").asString()).isEqualTo("M001");
-        assertThat(first.get("posOptionCode").asString()).isEmpty();               // 기본 메뉴가 그 메뉴의 옵션보다 앞
-        assertThat(row(list, "M001", "O001").get("posMenuName").asString()).isEqualTo("아메리카노");
+        // 코드(= 이름) 순이고, 기본 메뉴가 그 메뉴의 옵션보다 앞
+        assertThat(list.at("/mappings/content/0/posMenuCode").asString()).isEqualTo("말차라떼");
+        assertThat(list.at("/mappings/content/2/posMenuCode").asString()).isEqualTo("아메리카노");
+        assertThat(list.at("/mappings/content/2/posOptionCode").asString()).isEmpty();
+        assertThat(list.at("/mappings/content/3/posOptionCode").asString()).isEqualTo("추가:사이즈업");
+        assertThat(row(list, "아메리카노", "추가:샷 추가").get("posMenuName").asString()).isEqualTo("아메리카노");
 
-        map(row(list, "M001", ""), americanoId).andExpect(status().isOk());
+        map(row(list, "아메리카노", ""), americanoId).andExpect(status().isOk());
 
         sync().andExpect(status().isOk())
                 .andExpect(jsonPath("$.added").value(0))
                 .andExpect(jsonPath("$.renamed").value(0))
                 .andExpect(jsonPath("$.total").value(8));
         assertThat(rowCount()).isEqualTo(8);
-        assertThat(row(list(""), "M001", "").get("status").asString()).isEqualTo("MAPPED");
+        assertThat(row(list(""), "아메리카노", "").get("status").asString()).isEqualTo("MAPPED");
     }
 
     @Test
-    void POS_이름이_바뀌면_이름만_고치고_새_메뉴는_더하고_사라진_메뉴는_남긴다() throws Exception {
+    void 토스에서_이름이_바뀌면_새_미연결_행이_생기고_옛_행과_사라진_메뉴는_남는다() throws Exception {
         sync();
-        map(row(list(""), "M001", ""), americanoId);
+        map(row(list(""), "아메리카노", ""), americanoId);
 
+        // 코드가 이름이라 이름을 바꾸면 다른 메뉴로 본다 (토스 주문에 상품 id 가 없어서)
         POS.items.set(FakeTossPlace.items(
-                FakeTossPlace.item("M001", "아메리카노 (ICE)", FakeTossPlace.choice("O001", "샷 추가")),
-                FakeTossPlace.item("M006", "아인슈페너")));
+                FakeTossPlace.item("1", "아메리카노 (ICE)", FakeTossPlace.choice("11", "샷 추가")),
+                FakeTossPlace.item("6", "아인슈페너")));
         sync().andExpect(status().isOk())
-                .andExpect(jsonPath("$.added").value(1))
-                .andExpect(jsonPath("$.renamed").value(1))
+                .andExpect(jsonPath("$.added").value(3))
+                .andExpect(jsonPath("$.renamed").value(0))
                 .andExpect(jsonPath("$.total").value(3));
 
         JsonNode list = list("");
-        assertThat(rowCount()).isEqualTo(9);                                         // 사라진 M002 ~ M005 · O002 · O003 도 남는다
-        JsonNode americano = row(list, "M001", "");
-        assertThat(americano.get("posName").asString()).isEqualTo("아메리카노 (ICE)");
-        assertThat(americano.get("status").asString()).isEqualTo("MAPPED");          // 연결은 그대로
+        assertThat(rowCount()).isEqualTo(11);                                        // 옛 8행도 남는다
+        JsonNode americano = row(list, "아메리카노", "");
+        assertThat(americano.get("status").asString()).isEqualTo("MAPPED");          // 옛 행 연결은 그대로
         assertThat(americano.get("menuId").asLong()).isEqualTo(americanoId);
-        assertThat(row(list, "M006", "").get("status").asString()).isEqualTo("UNMAPPED");
+        assertThat(row(list, "아메리카노 (ICE)", "").get("status").asString()).isEqualTo("UNMAPPED");
+        assertThat(row(list, "아메리카노 (ICE)", "추가:샷 추가").get("posName").asString()).isEqualTo("샷 추가");
+        assertThat(row(list, "아인슈페너", "").get("status").asString()).isEqualTo("UNMAPPED");
+    }
+
+    @Test
+    void 같은_이름의_상품은_한_메뉴로_합치고_옵션을_모은다() throws Exception {
+        POS.items.set(FakeTossPlace.items(
+                FakeTossPlace.item("1", "아메리카노", FakeTossPlace.choice("11", "샷 추가")),
+                FakeTossPlace.item("2", " 아메리카노 ", FakeTossPlace.choice("12", "샷 추가"), FakeTossPlace.choice("13", "사이즈업"))));
+        sync().andExpect(status().isOk())
+                .andExpect(jsonPath("$.added").value(3))
+                .andExpect(jsonPath("$.total").value(3));
+        assertThat(posName("아메리카노", "추가:사이즈업")).isEqualTo("사이즈업");
     }
 
     @Test
@@ -172,17 +187,14 @@ class PosMenuMappingFlowTest {
         }
         POS.catalogStatus.set(200);
 
-        POS.items.set(FakeTossPlace.items(FakeTossPlace.item("M001", "아메리카노"), FakeTossPlace.item("M001", "아이스 아메리카노")));
-        sync().andExpect(status().isBadGateway());                                   // 같은 상품 코드 두 번
-
-        POS.items.set(FakeTossPlace.items(FakeTossPlace.item("M001", "가".repeat(101))));
+        POS.items.set(FakeTossPlace.items(FakeTossPlace.item("1", "가".repeat(101))));
         sync().andExpect(status().isBadGateway());                                   // 이름 100자 초과: 일부만 저장하지 않는다
 
-        POS.items.set(FakeTossPlace.items(FakeTossPlace.item("M001", "아메리카노", FakeTossPlace.choice(" ", "샷"))));
-        sync().andExpect(status().isBadGateway());                                   // 빈 선택지 코드
+        POS.items.set(FakeTossPlace.items(FakeTossPlace.item("1", "아메리카노", FakeTossPlace.choice("11", " "))));
+        sync().andExpect(status().isBadGateway());                                   // 빈 선택지 이름
 
-        POS.items.set(FakeTossPlace.items(FakeTossPlace.item("M001", "아메리카노", FakeTossPlace.choice("O001", "샷"), FakeTossPlace.choice("O001", "샷 2"))));
-        sync().andExpect(status().isBadGateway());                                   // 한 상품 안에서 같은 선택지 코드 두 번
+        POS.items.set(FakeTossPlace.items(FakeTossPlace.item("1", "아메리카노", FakeTossPlace.choice("11", "샷".repeat(98)))));
+        sync().andExpect(status().isBadGateway());                                   // 옵션 코드 "추가:" + 선택지 이름이 100자 초과
 
         POS.rawCatalog.set("{\"resultType\":\"FAIL\",\"error\":{\"errorCode\":\"5000\",\"reason\":\"x\"}}");
         sync().andExpect(status().isBadGateway());                                   // 200 인데 SUCCESS 가 아님
@@ -200,7 +212,7 @@ class PosMenuMappingFlowTest {
     void 카탈로그는_모든_페이지를_읽고_판매_중지_상품과_여러_옵션_그룹의_선택지도_넣는다() throws Exception {
         StringBuilder items = new StringBuilder("[");
         for (int i = 1; i <= 150; i++) {
-            items.append(i == 1 ? "" : ",").append(FakeTossPlace.item("P" + i, "상품 " + i));
+            items.append(i == 1 ? "" : ",").append(FakeTossPlace.item(String.valueOf(i), "상품 " + i));
         }
         items.append(",{\"id\":\"P151\",\"title\":\"품절 라떼\",\"state\":\"SOLD_OUT\",\"enabled\":false,\"options\":["
                 + "{\"id\":\"G1\",\"title\":\"온도\",\"choices\":[{\"id\":\"C1\",\"title\":\"ICE\"},{\"id\":\"C2\",\"title\":\"HOT\"}]},"
@@ -211,9 +223,9 @@ class PosMenuMappingFlowTest {
                 .andExpect(jsonPath("$.added").value(151 + 3))
                 .andExpect(jsonPath("$.total").value(151 + 3));
         assertThat(POS.calls.get()).isEqualTo(2);                                     // 100개 + 51개
-        assertThat(posName("P151", "")).isEqualTo("품절 라떼");
-        assertThat(posName("P151", "C2")).isEqualTo("HOT");                          // 옵션 이름은 선택지 이름
-        assertThat(posName("P151", "C3")).isEqualTo("샷");
+        assertThat(posName("품절 라떼", "")).isEqualTo("품절 라떼");
+        assertThat(posName("품절 라떼", "온도:HOT")).isEqualTo("HOT");               // 옵션 코드 = 그룹:선택지, 이름 = 선택지
+        assertThat(posName("품절 라떼", "추가:샷")).isEqualTo("샷");
     }
 
     // ---- 목록 · 후보 ----
@@ -223,24 +235,24 @@ class PosMenuMappingFlowTest {
         sync();
         JsonNode list = list("?status=UNMAPPED");
 
-        JsonNode latte = row(list, "M002", "");
+        JsonNode latte = row(list, "카페라떼", "");
         assertThat(latte.at("/candidates/0/menuId").asLong()).isEqualTo(latteId);   // 띄어쓰기를 빼고 같은 이름이라 1.0
         assertThat(latte.at("/candidates/0/score").decimalValue()).isEqualByComparingTo("1.000");
-        assertThat(row(list, "M003", "").at("/candidates/0/menuId").asLong()).isEqualTo(matchaId);
-        assertThat(row(list, "M005", "").get("candidates")).isEmpty();             // 크로플은 비활성이라 후보에서 빠진다
-        assertThat(row(list, "M001", "O001").get("candidates")).isEmpty();         // POS 메뉴가 연결 전이면 옵션 후보 없음
+        assertThat(row(list, "말차라떼", "").at("/candidates/0/menuId").asLong()).isEqualTo(matchaId);
+        assertThat(row(list, "크로플", "").get("candidates")).isEmpty();             // 크로플은 비활성이라 후보에서 빠진다
+        assertThat(row(list, "아메리카노", "추가:샷 추가").get("candidates")).isEmpty();         // POS 메뉴가 연결 전이면 옵션 후보 없음
 
-        map(row(list, "M001", ""), americanoId);
-        map(row(list, "M002", ""), latteId);
+        map(row(list, "아메리카노", ""), americanoId);
+        map(row(list, "카페라떼", ""), latteId);
         list = list("");
 
-        assertThat(row(list, "M001", "O001").at("/candidates/0/menuId").asLong()).isEqualTo(shotId);   // 아메리카노의 옵션 중에서만
-        assertThat(row(list, "M001", "O002").at("/candidates/0/menuId").asLong()).isEqualTo(sizeUpId); // '사이즈업' ↔ '사이즈 업'
-        assertThat(row(list, "M001", "").get("recipeReady").asBoolean()).isTrue();
-        assertThat(row(list, "M002", "").get("recipeReady").asBoolean()).isFalse(); // 연결해도 레시피가 없으면 차감되지 않는다
-        assertThat(row(list, "M002", "").get("menuName").asString()).isEqualTo("카페 라떼");
-        assertThat(row(list, "M001", "O001").get("recipeReady").isNull()).isTrue();
-        assertThat(row(list, "M001", "").get("candidates")).isEmpty();              // 연결한 행에는 후보를 주지 않는다
+        assertThat(row(list, "아메리카노", "추가:샷 추가").at("/candidates/0/menuId").asLong()).isEqualTo(shotId);   // 아메리카노의 옵션 중에서만
+        assertThat(row(list, "아메리카노", "추가:사이즈업").at("/candidates/0/menuId").asLong()).isEqualTo(sizeUpId); // '사이즈업' ↔ '사이즈 업'
+        assertThat(row(list, "아메리카노", "").get("recipeReady").asBoolean()).isTrue();
+        assertThat(row(list, "카페라떼", "").get("recipeReady").asBoolean()).isFalse(); // 연결해도 레시피가 없으면 차감되지 않는다
+        assertThat(row(list, "카페라떼", "").get("menuName").asString()).isEqualTo("카페 라떼");
+        assertThat(row(list, "아메리카노", "추가:샷 추가").get("recipeReady").isNull()).isTrue();
+        assertThat(row(list, "아메리카노", "").get("candidates")).isEmpty();              // 연결한 행에는 후보를 주지 않는다
 
         assertThat(list.at("/counts/mapped").asInt()).isEqualTo(2);
         assertThat(list.at("/counts/unmapped").asInt()).isEqualTo(6);
@@ -254,18 +266,18 @@ class PosMenuMappingFlowTest {
     void 연결하면_resolve_가_앱_메뉴를_주고_제외한_옵션은_EXCLUDED() throws Exception {
         sync();
         JsonNode list = list("");
-        map(row(list, "M001", ""), americanoId).andExpect(jsonPath("$.mapping.menuName").value("아메리카노"));
-        map(row(list, "M001", "O001"), shotId).andExpect(jsonPath("$.mapping.status").value("MAPPED"));
-        change(row(list, "M001", "O002"), "{\"status\":\"EXCLUDED\"}").andExpect(jsonPath("$.mapping.status").value("EXCLUDED"));
-        change(row(list, "M005", ""), "{\"status\":\"EXCLUDED\"}").andExpect(status().isOk());
+        map(row(list, "아메리카노", ""), americanoId).andExpect(jsonPath("$.mapping.menuName").value("아메리카노"));
+        map(row(list, "아메리카노", "추가:샷 추가"), shotId).andExpect(jsonPath("$.mapping.status").value("MAPPED"));
+        change(row(list, "아메리카노", "추가:사이즈업"), "{\"status\":\"EXCLUDED\"}").andExpect(jsonPath("$.mapping.status").value("EXCLUDED"));
+        change(row(list, "크로플", ""), "{\"status\":\"EXCLUDED\"}").andExpect(status().isOk());
 
-        ResolvedMenu americano = menuService.resolve(storeId, posId, "M001", List.of("O001", "O002"));
+        ResolvedMenu americano = menuService.resolve(storeId, posId, "아메리카노", List.of("추가:샷 추가", "추가:사이즈업"));
         assertThat(americano.menuId()).isEqualTo(americanoId);
         assertThat(americano.options()).extracting(ResolvedMenu.ResolvedOption::menuId).containsExactly(shotId, null);
         assertThat(americano.options()).extracting(ResolvedMenu.ResolvedOption::status)
                 .containsExactly(PosMappingStatus.MAPPED, PosMappingStatus.EXCLUDED);
         assertThat(americano.complete()).isTrue();
-        assertThat(menuService.resolve(storeId, posId, "M005", List.of()).status()).isEqualTo(PosMappingStatus.EXCLUDED);
+        assertThat(menuService.resolve(storeId, posId, "크로플", List.of()).status()).isEqualTo(PosMappingStatus.EXCLUDED);
 
         mockMvc.perform(as(get("/api/stores/" + storeId + "/menus"), memberId))
                 .andExpect(jsonPath("$[?(@.id == " + americanoId + ")].posConnected").value(true))
@@ -276,24 +288,24 @@ class PosMenuMappingFlowTest {
     void 기본_메뉴_연결을_바꾸거나_풀면_옵션_연결은_미연결로_제외는_그대로() throws Exception {
         sync();
         JsonNode list = list("");
-        map(row(list, "M001", ""), americanoId);
-        map(row(list, "M001", "O001"), shotId);
-        change(row(list, "M001", "O002"), "{\"status\":\"EXCLUDED\"}");
+        map(row(list, "아메리카노", ""), americanoId);
+        map(row(list, "아메리카노", "추가:샷 추가"), shotId);
+        change(row(list, "아메리카노", "추가:사이즈업"), "{\"status\":\"EXCLUDED\"}");
 
-        long shotRowId = row(list, "M001", "O001").get("mappingId").asLong();
-        map(row(list, "M001", ""), americanoId).andExpect(jsonPath("$.resetOptionMappingIds", hasSize(0)));   // 같은 메뉴로 다시: 그대로
-        map(row(list, "M001", ""), latteId)
+        long shotRowId = row(list, "아메리카노", "추가:샷 추가").get("mappingId").asLong();
+        map(row(list, "아메리카노", ""), americanoId).andExpect(jsonPath("$.resetOptionMappingIds", hasSize(0)));   // 같은 메뉴로 다시: 그대로
+        map(row(list, "아메리카노", ""), latteId)
                 .andExpect(jsonPath("$.resetOptionMappingIds", hasSize(1)))
                 .andExpect(jsonPath("$.resetOptionMappingIds[0]").value(shotRowId));   // 화면이 바로 이 옵션 연결로 이어 준다
 
         list = list("");
-        assertThat(row(list, "M001", "O001").get("status").asString()).isEqualTo("UNMAPPED");
-        assertThat(row(list, "M001", "O002").get("status").asString()).isEqualTo("EXCLUDED");
+        assertThat(row(list, "아메리카노", "추가:샷 추가").get("status").asString()).isEqualTo("UNMAPPED");
+        assertThat(row(list, "아메리카노", "추가:사이즈업").get("status").asString()).isEqualTo("EXCLUDED");
 
-        map(row(list, "M001", ""), americanoId);
-        map(row(list, "M001", "O001"), shotId);
-        change(row(list, "M001", ""), "{\"status\":\"UNMAPPED\"}").andExpect(jsonPath("$.resetOptionMappingIds", hasSize(1)));
-        ResolvedMenu unmapped = menuService.resolve(storeId, posId, "M001", List.of("O001"));
+        map(row(list, "아메리카노", ""), americanoId);
+        map(row(list, "아메리카노", "추가:샷 추가"), shotId);
+        change(row(list, "아메리카노", ""), "{\"status\":\"UNMAPPED\"}").andExpect(jsonPath("$.resetOptionMappingIds", hasSize(1)));
+        ResolvedMenu unmapped = menuService.resolve(storeId, posId, "아메리카노", List.of("추가:샷 추가"));
         assertThat(unmapped.status()).isEqualTo(PosMappingStatus.UNMAPPED);
         assertThat(unmapped.complete()).isFalse();                                   // 판매 차감은 NEEDS_FIX
     }
@@ -302,8 +314,8 @@ class PosMenuMappingFlowTest {
     void 옵션_연결_규칙과_요청_검증은_400_그대로() throws Exception {
         sync();
         JsonNode list = list("");
-        JsonNode americanoRow = row(list, "M001", "");
-        JsonNode shotRow = row(list, "M001", "O001");
+        JsonNode americanoRow = row(list, "아메리카노", "");
+        JsonNode shotRow = row(list, "아메리카노", "추가:샷 추가");
 
         map(shotRow, shotId).andExpect(status().isBadRequest());                     // POS 메뉴가 아직 연결 전
         map(americanoRow, americanoId);
@@ -321,8 +333,8 @@ class PosMenuMappingFlowTest {
         map(americanoRow, theirMenu).andExpect(status().isBadRequest());             // 남의 매장 메뉴
 
         JsonNode after = list("");
-        assertThat(row(after, "M001", "").get("menuId").asLong()).isEqualTo(americanoId);
-        assertThat(row(after, "M001", "O001").get("status").asString()).isEqualTo("UNMAPPED");
+        assertThat(row(after, "아메리카노", "").get("menuId").asLong()).isEqualTo(americanoId);
+        assertThat(row(after, "아메리카노", "추가:샷 추가").get("status").asString()).isEqualTo("UNMAPPED");
     }
 
     @Test
@@ -344,7 +356,7 @@ class PosMenuMappingFlowTest {
     @Test
     void 연결을_해제한_POS_연동은_불러오기_409_연결_수정은_된다() throws Exception {
         sync();
-        JsonNode americanoRow = row(list(""), "M001", "");
+        JsonNode americanoRow = row(list(""), "아메리카노", "");
         jdbc.update("UPDATE integration SET status = 'DISCONNECTED', disconnected_at = now() WHERE integration_id = ?", posId);
         entityManager.clear();   // 테스트는 한 트랜잭션이라 앞에서 읽은 연동 엔티티 대신 DB 의 해제 상태를 읽게 한다
         POS.calls.set(0);
@@ -360,7 +372,7 @@ class PosMenuMappingFlowTest {
     @Test
     void 남의_매장은_403_POS_가_아닌_연동은_400_다른_연동의_행은_404() throws Exception {
         sync();
-        Long mappingId = row(list(""), "M001", "").get("mappingId").asLong();
+        Long mappingId = row(list(""), "아메리카노", "").get("mappingId").asLong();
         POS.calls.set(0);
 
         Long intruder = newMember();
@@ -382,7 +394,7 @@ class PosMenuMappingFlowTest {
         mockMvc.perform(as(put("/api/stores/" + storeId + "/integrations/" + secondPosId + "/pos-menu-mappings/" + mappingId), memberId)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"EXCLUDED\"}"))
                 .andExpect(status().isNotFound());                                   // 다른 POS 연동의 행
-        assertThat(row(list(""), "M001", "").get("status").asString()).isEqualTo("UNMAPPED");
+        assertThat(row(list(""), "아메리카노", "").get("status").asString()).isEqualTo("UNMAPPED");
     }
 
     // ---- 도우미 ----
