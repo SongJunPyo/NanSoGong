@@ -244,7 +244,9 @@ public class InventoryItemNotFoundException extends BusinessException {
 - 응답은 `{ source: "DEMO", method: "RULES", asOfDate, days, purpose, prerequisite, projection, candidates, candidateReason, notices }`다. `projection`은 `status`, 시작·운영 기준·정산 합계·지출 합계·마지막·최저 잔액, 최저 날짜·첫 부족 날짜·부족액·여유액·날짜별 `points`를 제공한다. 누락·날짜 불일치는 `UNAVAILABLE`와 null이며 후보를 주지 않는다.
 - 후보는 상품 ID·이름·용도·설명·`evidence`(필요 날짜·최저 날짜·부족액·운영 기준·용도)·미확인 조건·공식 URL·`checkedOn`을 포함한다. 후보 없음 사유는 `SCENARIO_INCOMPLETE`·`NO_SHORTFALL`·`PURPOSE_REQUIREMENT_NOT_MET`·`NO_MATCHING_PRODUCT`다. 금리·개인 승인 한도·가입 가능 여부는 제공하지 않는다.
 - 산식·입력 경계는 [금융 안내 시연 기준](domain.md#금융-안내-시연-기준)을 따른다. `SalesFinanceScenarioService`는 같은 시연 금액을 한국 오늘의 상대 날짜로 제공하고, `SalesFinanceCalculator`는 BigDecimal로 계산한다. `SalesFinanceProductCatalog`는 공식 설명을 수동 확인한 목록이며 요청 중 은행·CODEF·AI를 호출하거나 DB에 거래를 저장하지 않는다.
-- 잘못된 조건은 `400 SALES_FINANCE_INVALID_REQUEST`, 다른 매장은 `403`, 일시 DB 장애는 `503 UNAVAILABLE`다. 기존 매출 오류 응답 모양을 따른다.
+- 조건은 controller의 `@Valid @ModelAttribute SalesFinanceGuidanceRequest`로 바인딩한다. 기간은 7·30으로 검증하고 용도·시연 조건은 enum으로 받는다. 바인딩·검증 오류는 `400 SALES_FINANCE_INVALID_REQUEST`다. service는 검증된 조건을 사용하며 요청 문자열 목록을 다시 검사하지 않는다.
+- 날짜·기간·행 누락 등 시나리오 검증은 `SalesFinanceCalculator` 한 곳에서 요청 기준일·기간과 함께 수행한다. 필수 조건 불충족의 후보 제외는 service만 담당하고 catalog는 용도만 비교한다.
+- `SalesFinanceGuidanceException`은 `BusinessException`으로 400·403·503을 전달하고 `GlobalExceptionHandler`만 `{ code, message }`로 변환한다. `SalesExceptionHandler`의 적용 대상에는 이 controller를 넣지 않는다. 다른 매장은 `403 FORBIDDEN`, 소유권 조회의 일시 DB·트랜잭션 시작 장애는 `503 UNAVAILABLE`이며, 소유권을 확인하지 못한 상태에서 가짜 안내를 반환하지 않는다. 계산·후보 선택 자체는 DB 트랜잭션을 열지 않는다.
 
 ## 저장 입출금 출처
 

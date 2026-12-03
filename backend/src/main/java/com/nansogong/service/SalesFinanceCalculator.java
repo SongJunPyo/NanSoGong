@@ -15,8 +15,8 @@ public final class SalesFinanceCalculator {
     public record Scenario(String source, LocalDate asOfDate, int days, BigDecimal openingBalance,
             BigDecimal operatingMinimum, List<Entry> entries) {}
 
-    public static Projection calculate(Scenario scenario) {
-        if (!complete(scenario)) return unavailable();
+    public static Projection calculate(Scenario scenario, LocalDate asOfDate, int days) {
+        if (!complete(scenario, asOfDate, days)) return unavailable();
         BigDecimal balance = scenario.openingBalance();
         BigDecimal minimum = balance;
         BigDecimal settlements = BigDecimal.ZERO;
@@ -38,8 +38,9 @@ public final class SalesFinanceCalculator {
                 minimum.subtract(scenario.operatingMinimum()).max(BigDecimal.ZERO), List.copyOf(points));
     }
 
-    private static boolean complete(Scenario s) {
-        if (s == null || !"DEMO".equals(s.source()) || s.asOfDate() == null || (s.days() != 7 && s.days() != 30)
+    private static boolean complete(Scenario s, LocalDate asOfDate, int days) {
+        if (s == null || !"DEMO".equals(s.source()) || asOfDate == null || !asOfDate.equals(s.asOfDate())
+                || (days != 7 && days != 30) || s.days() != days
                 || s.openingBalance() == null || s.operatingMinimum() == null || s.operatingMinimum().signum() < 0
                 || s.entries() == null || s.entries().size() != s.days()) return false;
         for (int i = 0; i < s.days(); i++) {

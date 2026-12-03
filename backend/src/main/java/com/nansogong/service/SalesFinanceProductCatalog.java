@@ -2,6 +2,7 @@ package com.nansogong.service;
 
 import com.nansogong.dto.SalesFinanceGuidanceResponse.Candidate;
 import com.nansogong.dto.SalesFinanceGuidanceResponse.Evidence;
+import com.nansogong.dto.SalesFinanceGuidanceRequest.Purpose;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -21,11 +22,10 @@ public class SalesFinanceProductCatalog {
             new Product("P020006795", "우리 사장님 대출(갈아타기)", "REFINANCE", "기존 사업자 대출을 다른 대출로 옮기는 용도의 상품이에요.",
                     List.of("타 금융기관의 개인사업자 무담보 신용대출 및 12개월 이상 이용 여부", "사업기간·신고소득·신용평가 등 나머지 조건")));
 
-    public List<Candidate> candidates(String purpose, String prerequisite, Evidence evidence) {
-        if ("NOT_MET".equals(prerequisite)) return List.of();
-        return PRODUCTS.stream().filter(product -> product.purpose().equals(purpose)).map(product -> {
+    public List<Candidate> candidates(Purpose purpose, Evidence evidence) {
+        return PRODUCTS.stream().filter(product -> product.purpose().equals(purpose.name())).map(product -> {
             List<String> unknown = new ArrayList<>(product.conditions());
-            // MET은 사용자가 선택한 시연 조건일 뿐 은행이 자격을 확인했다는 뜻이 아니다.
+            // 후보로 선택해도 실제 가입 자격은 은행 확인이 필요하다.
             unknown.add("실제 가입 가능 여부·금리·개인 한도·실행 가능 시점은 은행 확인 필요");
             return new Candidate(product.id(), product.name(), product.purpose(), product.summary(), evidence,
                     List.copyOf(unknown), DETAIL + product.id(), CHECKED_ON);

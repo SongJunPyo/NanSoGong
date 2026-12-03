@@ -6,6 +6,7 @@ export function financeGuidanceQueryOptions(api, scope, { days, purpose, prerequ
     queryFn: async ({ signal }) => {
       const result = await api.getFinanceGuidance(scope.storeId, { days, purpose, prerequisite, signal })
       if (result?.source !== 'DEMO' || result.method !== 'RULES' || result.days !== days || result.purpose !== purpose || result.prerequisite !== prerequisite || !result.asOfDate || !result.projection || !Array.isArray(result.candidates)) throw new Error('금융 안내 자료를 확인할 수 없어요. 다시 조회해 주세요.')
+      if (result.asOfDate !== today) throw new Error('금융 안내 기준일이 달라요. 기기의 날짜·시간을 확인하고 다시 조회해 주세요.')
       return result
     },
     enabled: Boolean(enabled && scope.memberId && scope.storeId),

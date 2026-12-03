@@ -1,10 +1,14 @@
 package com.nansogong.controller;
 
 import com.nansogong.dto.SalesFinanceGuidanceResponse;
+import com.nansogong.dto.SalesFinanceGuidanceRequest;
+import com.nansogong.exception.SalesFinanceGuidanceException;
 import com.nansogong.service.SalesFinanceGuidanceService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.validation.BindingResult;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -15,8 +19,8 @@ public class SalesFinanceGuidanceController {
 
     @GetMapping
     public SalesFinanceGuidanceResponse get(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
-            @RequestParam(defaultValue = "7") String days, @RequestParam(defaultValue = "OPERATING") String purpose,
-            @RequestParam(defaultValue = "UNKNOWN") String prerequisite) {
-        return guidance.get(Long.valueOf(jwt.getSubject()), storeId, days, purpose, prerequisite);
+            @Valid @ModelAttribute SalesFinanceGuidanceRequest request, BindingResult errors) {
+        if (errors.hasErrors()) throw new SalesFinanceGuidanceException();
+        return guidance.get(Long.valueOf(jwt.getSubject()), storeId, request);
     }
 }

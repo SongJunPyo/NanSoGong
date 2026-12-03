@@ -46,3 +46,15 @@ test('공식 상품 주소만 허용하고 외부 주소·스크립트·다른 �
   assert.equal(financeProductUrl(good), good.sourceUrl)
   for (const sourceUrl of ['javascript:alert(1)', 'https://example.com', 'https://spot.wooribank.com.evil.com/pot/Dream?PRD_CD=P020006667', 'https://spot.wooribank.com/pot/Dream?PRD_CD=P020006795']) assert.equal(financeProductUrl({ ...good, sourceUrl }), null)
 })
+
+test('응답 기준일이 캐시 기준일과 다르면 전날·다음 날 자료를 저장하지 않는다', async () => {
+  const client = new QueryClient()
+  try {
+    for (const asOfDate of ['2026-12-02', '2026-12-04']) {
+      const api = createFinanceApi(async () => ({ ...result, asOfDate }))
+      const options = financeGuidanceQueryOptions(api, scope, conditions, today)
+      await assert.rejects(client.fetchQuery(options), /기준일이 달라요/)
+      assert.equal(client.getQueryData(options.queryKey), undefined)
+    }
+  } finally { client.clear() }
+})
