@@ -1,6 +1,7 @@
 package com.nansogong.repository;
 
 import com.nansogong.model.ItemCost;
+import com.nansogong.model.ItemCostSource;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -36,4 +37,8 @@ public interface ItemCostRepository extends JpaRepository<ItemCost, Long> {
 
     /** 같은 품목에 같은 적용 시각 단가가 있는지 (UNIQUE (item_id, effective_from)) */
     boolean existsByItemIdAndEffectiveFrom(Long itemId, Instant effectiveFrom);
+
+    /** 이미 기록한 근거 레코드 (입고 단가면 입고 품목 번호). 같은 입고를 두 번 기록하지 않게 한다 */
+    @Query("SELECT c.refId FROM ItemCost c WHERE c.source = :source AND c.refId IN :refIds")
+    List<Long> findRefIds(@Param("source") ItemCostSource source, @Param("refIds") Collection<Long> refIds);
 }

@@ -16,6 +16,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -218,6 +219,19 @@ public class InventoryItemService {
         return inventoryItemRepository.findByStoreIdAndIdIn(storeId, ids).stream()
                 .filter(item -> item.getDefaultSupplierId() != null)
                 .collect(Collectors.toMap(InventoryItem::getId, InventoryItem::getDefaultSupplierId));
+    }
+
+    /**
+     * 단가 이력에 새 최신값을 남긴 쪽이 같은 트랜잭션에서 현재 단가 사본(item.unit_cost)을 맞춘다
+     * (#314, MenuCostService.recordReceiptCosts 가 입고 단가를 남긴 뒤 부른다). 이 매장 품목만 바꾼다. checkOwner 를 하지 않는다.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void changeUnitCosts(Long storeId, Map<Long, BigDecimal> unitCosts) {
+        if (unitCosts.isEmpty()) {
+            return;
+        }
+        inventoryItemRepository.findByStoreIdAndIdIn(storeId, unitCosts.keySet())
+                .forEach(item -> item.changeUnitCost(unitCosts.get(item.getId())));
     }
 
     /** 구매 단가는 포장 규격이 있어야 관리 단위 단가로 바꿀 수 있다. 없으면 400 */

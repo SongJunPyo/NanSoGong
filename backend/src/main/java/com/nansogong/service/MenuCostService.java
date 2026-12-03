@@ -4,6 +4,7 @@ import com.nansogong.dto.InventoryItemResponse;
 import com.nansogong.dto.MenuCostResponse;
 import com.nansogong.dto.MenuCostResponse.Line;
 import com.nansogong.dto.MenuCostResponse.Status;
+import com.nansogong.dto.ReceiptCostLine;
 import com.nansogong.model.ItemCost;
 import com.nansogong.model.ItemCostSource;
 import com.nansogong.model.Menu;
@@ -13,6 +14,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -78,13 +80,7 @@ public class MenuCostService {
         if (itemId == null || unitCost == null || effectiveFrom == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "품목 · 단가 · 적용 시각은 비울 수 없습니다");
         }
-        if (unitCost.signum() < 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "단가는 0 이상이어야 합니다");
-        }
-        BigDecimal normalized = unitCost.stripTrailingZeros();
-        if (normalized.scale() > UNIT_COST_SCALE || normalized.precision() - normalized.scale() > UNIT_COST_INTEGER_DIGITS) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "단가는 소수 넷째 자리 · 정수 15자리까지입니다");
-        }
+        validateUnitCost(unitCost);
         inventoryItemService.validateSameStore(storeId, List.of(itemId));   // 없거나 다른 매장 품목이면 400
         Instant from = effectiveFrom.truncatedTo(ChronoUnit.MICROS);
         if (itemCostRepository.existsByItemIdAndEffectiveFrom(itemId, from)) {
@@ -96,6 +92,74 @@ public class MenuCostService {
             itemCostRepository.saveAndFlush(ItemCost.create(storeId, itemId, unitCost, from, ItemCostSource.MANUAL, null));
         } catch (DataIntegrityViolationException e) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "같은 적용 시각의 단가가 이미 있습니다");
+        }
+    }
+
+    /**
+     * 입고 단가(RECEIPT_PRICE)를 item_cost 에 남긴다 (#314. 발주 입고 확정이 같은 트랜잭션에서 확정 한 번에 한 번 부른다).
+     * 적용 시작은 입고 확정 시각 at 이다 (도착 시각이 아니다: 지난 시점 원가 · 이미 쓴 판매 차감 단가가 바뀌지 않게).
+     * - 같은 품목 줄이 여러 개면 qty 가중 평균 한 줄로 남기고 ref_id 는 가장 작은 입고 품목 번호다.
+     * - 이미 기록한 입고 품목(ref_id)은 건너뛴다 (재시도).
+     * - 같은 품목에 같은 시각 단가(직접 입력 등)가 이미 있으면 1마이크로초씩 뒤로 밀어 입고 단가가 쓰이게 한다 (적용 시작이 늦은 것이 이긴다).
+     * 남긴 단가로 품목 현재 단가 사본(item.unit_cost)도 같은 트랜잭션에서 맞춘다 (InventoryItemService.changeUnitCosts).
+     * 사본이 옛 값이면 품목 수정에서 그 값을 다시 넣었을 때 이력이 남지 않기 때문이다. checkOwner 를 하지 않는다.
+     *
+     * @throws ResponseStatusException 400: 값이 비었거나 · 단가 음수 · DECIMAL(19,4) 초과 · qty ≤ 0 · 이 매장 품목이 아닐 때
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void recordReceiptCosts(Long storeId, List<ReceiptCostLine> lines, Instant at) {
+        if (lines == null || lines.isEmpty()) {
+            return;
+        }
+        if (at == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "적용 시각은 비울 수 없습니다");
+        }
+        for (ReceiptCostLine line : lines) {
+            if (line.itemId() == null || line.receiptItemId() == null || line.unitCost() == null || line.qty() == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "품목 · 입고 품목 · 단가 · 수량은 비울 수 없습니다");
+            }
+            if (line.qty().signum() <= 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "수량은 0 보다 커야 합니다");
+            }
+            validateUnitCost(line.unitCost());
+        }
+        inventoryItemService.validateSameStore(storeId, lines.stream().map(ReceiptCostLine::itemId).distinct().toList());
+
+        Set<Long> recorded = new HashSet<>(itemCostRepository.findRefIds(ItemCostSource.RECEIPT_PRICE,
+                lines.stream().map(ReceiptCostLine::receiptItemId).toList()));
+        Map<Long, List<ReceiptCostLine>> byItem = lines.stream()
+                .filter(line -> !recorded.contains(line.receiptItemId()))
+                .collect(Collectors.groupingBy(ReceiptCostLine::itemId, TreeMap::new, Collectors.toList()));
+        Instant from = at.truncatedTo(ChronoUnit.MICROS);
+        List<ItemCost> rows = new ArrayList<>();
+        byItem.forEach((itemId, group) -> {
+            BigDecimal amount = BigDecimal.ZERO;
+            BigDecimal qty = BigDecimal.ZERO;
+            for (ReceiptCostLine line : group) {
+                amount = amount.add(line.unitCost().multiply(line.qty()));
+                qty = qty.add(line.qty());
+            }
+            BigDecimal unitCost = amount.divide(qty, UNIT_COST_SCALE, RoundingMode.HALF_UP);
+            Long refId = group.stream().map(ReceiptCostLine::receiptItemId).min(Long::compare).orElseThrow();
+            Instant effectiveFrom = from;
+            while (itemCostRepository.existsByItemIdAndEffectiveFrom(itemId, effectiveFrom)) {
+                effectiveFrom = effectiveFrom.plus(1, ChronoUnit.MICROS);
+            }
+            rows.add(ItemCost.create(storeId, itemId, unitCost, effectiveFrom, ItemCostSource.RECEIPT_PRICE, refId));
+        });
+        itemCostRepository.saveAllAndFlush(rows);
+        inventoryItemService.changeUnitCosts(storeId,
+                rows.stream().collect(Collectors.toMap(ItemCost::getItemId, ItemCost::getUnitCost)));
+    }
+
+    /** 단가 칸 DECIMAL(19,4) 에 들어가는 0 이상 값인지. 아니면 400 */
+    private static void validateUnitCost(BigDecimal unitCost) {
+        if (unitCost.signum() < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "단가는 0 이상이어야 합니다");
+        }
+        BigDecimal normalized = unitCost.stripTrailingZeros();
+        if (normalized.scale() > UNIT_COST_SCALE || normalized.precision() - normalized.scale() > UNIT_COST_INTEGER_DIGITS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "단가는 소수 넷째 자리 · 정수 15자리까지입니다");
         }
     }
 
