@@ -91,17 +91,16 @@ public interface InventoryTransactionRepository extends JpaRepository<InventoryT
     List<Object[]> sumDailyUseByStore(@Param("storeId") Long storeId, @Param("from") Instant from, @Param("to") Instant to);
 
     /**
-     * 매장 품목마다 from 이후 첫 판매 차감 발생 시각 (#327: 그 전 날은 소모 0 이 아니라 기록이 없는 날).
-     * 표본 창 하루 앞부터만 본다 (전체 기간을 훑지 않게): from 보다 앞이면 창 전부터 팔린 품목이다
+     * 매장 품목마다 첫 판매 차감 발생 시각 (#327: 그 전 날은 소모 0 이 아니라 기록이 없는 날).
+     * 전체 기간에서 찾는다: 창 앞 하루만 보면 띄엄띄엄 팔리는 품목(그날 판매 없음)을 창 안에서 처음 팔린 품목으로 잘못 본다
      */
     @Query("""
             select t.itemId as itemId, min(t.occurredAt) as firstAt
             from InventoryTransaction t
             where t.storeId = :storeId and t.txnType = com.nansogong.model.InventoryTransactionType.SALE
-              and t.occurredAt >= :from
             group by t.itemId
             """)
-    List<ItemFirstSale> findFirstSaleByStoreId(@Param("storeId") Long storeId, @Param("from") Instant from);
+    List<ItemFirstSale> findFirstSaleByStoreId(@Param("storeId") Long storeId);
 
     interface ItemQtySum {
         Long getItemId();

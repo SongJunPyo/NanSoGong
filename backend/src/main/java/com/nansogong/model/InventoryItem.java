@@ -185,12 +185,12 @@ public class InventoryItem {
         }
     }
 
-    /** 여유 일수 (0 ~ 7) */
     /** 하루 예상 사용량을 바꾼다 (부족 기준 설정 API). null 이면 지운다. 자동 기준은 다음 산정 때 바뀐다 */
     public void changeExpectedDailyUse(BigDecimal expectedDailyUse) {
         this.expectedDailyUse = expectedDailyUse;
     }
 
+    /** 여유 일수 (0 ~ 7) */
     public int getReorderBufferDays() {
         return reorderBufferDays;
     }

@@ -20,6 +20,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.util.AopTestUtils;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
@@ -30,7 +31,10 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
@@ -42,7 +46,7 @@ import static org.mockito.Mockito.verify;
 @Import(TestcontainersConfig.class)
 class InventoryPolicyLockAndCostTest {
 
-    @Autowired InventoryItemRepository inventoryItemRepository;
+    @MockitoSpyBean InventoryItemRepository inventoryItemRepository;
     @Autowired MemberRepository memberRepository;
     @Autowired StoreRepository storeRepository;
     @Autowired InventoryPolicyService inventoryPolicyService;
@@ -96,6 +100,54 @@ class InventoryPolicyLockAndCostTest {
         }
 
         verify(inventoryTransactionRepository, never()).sumDailyUseByStore(any(), any(), any());
+    }
+
+    @Test
+    void 십분_회차는_레시피에_없는_품목만_있으면_잠그지도_과거_자료를_읽지도_않는다() {
+        Long cup = item("컵");
+        jdbc.update("update item set policy_basis = '{\"reason\":\"NO_USAGE\"}'::jsonb where item_id = ?", cup);
+        clearInvocations(inventoryTransactionRepository, inventoryItemRepository);
+
+        assertThat(withAutoRefresh(() -> inventoryPolicyService.refreshUncalculated(storeId)))
+                .isEqualTo(new InventoryPolicyService.RefreshResult(0, 1));
+
+        verify(inventoryTransactionRepository, never()).sumDailyUseByStore(any(), any(), any());
+        verify(inventoryItemRepository, never()).findActiveByStoreIdForUpdate(any());
+        verify(inventoryItemRepository, never()).findByStoreIdAndIdInForUpdate(any(), any());
+    }
+
+    @Test
+    void 십분_회차는_잠근_뒤_DB_의_지금_설정으로_계산한다() {
+        // 자동 · 판매 기록 부족 · 하루 예상 사용량 있음 → 10분 회차가 다시 계산할 품목
+        Long syrup = item("시럽");
+        jdbc.update("update item set expected_daily_use = 2, reorder_point = 777, policy_basis = '{\"reason\":\"NOT_ENOUGH_HISTORY\"}'::jsonb where item_id = ?", syrup);
+        // 회차가 품목을 고른 직후 사장님이 직접 지정 5,000 으로 저장하고 커밋했다
+        doAnswer(invocation -> {
+            // 스파이한 JPA 저장소는 실제 메서드를 부를 수 없어 같은 목록을 다른 조회로 읽는다
+            List<InventoryItem> read = inventoryItemRepository.findByStoreIdAndActiveAndNameContainingIgnoreCase(
+                    storeId, true, "", org.springframework.data.domain.Pageable.unpaged()).getContent();
+            TransactionTemplate owner = new TransactionTemplate(transactionManager);
+            owner.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            owner.executeWithoutResult(status -> jdbc.update(
+                    "update item set reorder_mode = 'MANUAL', manual_reorder_point = 5000, reorder_point = 5000 where item_id = ?", syrup));
+            return read;
+        }).when(inventoryItemRepository).findByStoreIdAndActiveAndNameContainingIgnoreCaseOrderByNameAscIdAsc(any(), anyBoolean(), anyString());
+
+        withAutoRefresh(() -> inventoryPolicyService.refreshUncalculated(storeId));
+
+        Map<String, Object> row = jdbc.queryForMap("select reorder_mode, manual_reorder_point, reorder_point from item where item_id = ?", syrup);
+        assertThat(row.get("reorder_mode")).isEqualTo("MANUAL");
+        assertThat((BigDecimal) row.get("reorder_point")).isEqualByComparingTo("5000");   // 옛 자동 상태로 덮지 않는다
+    }
+
+    private <T> T withAutoRefresh(java.util.function.Supplier<T> body) {
+        InventoryPolicyService target = AopTestUtils.getUltimateTargetObject(inventoryPolicyService);
+        ReflectionTestUtils.setField(target, "autoRefresh", true);
+        try {
+            return body.get();
+        } finally {
+            ReflectionTestUtils.setField(target, "autoRefresh", false);
+        }
     }
 
     private Long item(String name) {

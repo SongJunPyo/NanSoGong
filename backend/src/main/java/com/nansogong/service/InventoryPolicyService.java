@@ -54,7 +54,8 @@ import java.util.stream.Collectors;
  * 언제 계산하나 (domain.md 재고 계산 17):
  *   - 매일 04:30 · 서버 시작 때 매장 전체 (InventoryPolicyJob)
  *   - 품목 등록 · 주문 방법(주 거래처) 저장 · 거래처 배송 기간 수정 · 메뉴 레시피 저장 · 부족 기준 설정 직후 그 매장 전체 ({@link #refreshAfterCommit})
- *   - 10분마다 아직 기준이 없는 품목만 (InventoryStockAlertJob → {@link #refreshUncalculated}): 레시피 · 예측이 새로 생긴 품목을 잡는다
+ *   - 10분마다 아직 기준이 없고 다시 계산하면 바뀔 수 있는 품목만 그 품목만 잠가서 (InventoryStockAlertJob → {@link #refreshUncalculated}):
+ *     저장 뒤 계산이 실패한 품목 · 레시피가 새로 생긴 품목 · 하루 예상 사용량이 생긴 품목을 잡는다
  */
 @Slf4j
 @Service
@@ -114,7 +115,7 @@ public class InventoryPolicyService {
     /** 계산 시각을 받는다 (테스트용 · 기준일 = at 의 한국 날짜) */
     @Transactional
     public RefreshResult refresh(Long storeId, Instant at) {
-        return refresh(storeId, at, false);
+        return refresh(storeId, at, null);
     }
 
     /**
@@ -122,12 +123,34 @@ public class InventoryPolicyService {
      * 다시 계산해도 같은 사유면 근거를 바꾸지 않는다 (10분마다 돌아도 산정 시각만 바뀌는 쓰기가 생기지 않게).
      * 자동 산정이 꺼져 있으면 하지 않는다 (0 · 0).
      */
-    @Transactional
     public RefreshResult refreshUncalculated(Long storeId) {
         if (!autoRefresh) {
             return new RefreshResult(0, 0);
         }
-        return refresh(storeId, Instant.now(), true);
+        Instant at = Instant.now();
+        // 1) 잠그지 않고 다시 계산할 품목만 고른다 (따로 끝내는 읽기 트랜잭션: 여기서 읽은 품목이 2)의 영속성 컨텍스트에 남지 않게)
+        TransactionTemplate read = new TransactionTemplate(transactionManager);
+        read.setReadOnly(true);
+        read.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        Candidates candidates = read.execute(status -> {
+            List<InventoryItem> active = inventoryItemRepository.findByStoreIdAndActiveAndNameContainingIgnoreCaseOrderByNameAscIdAsc(storeId, true, "");
+            Set<Long> used = usedItemIds(storeId, at);
+            List<Long> ids = active.stream().filter(item -> mayChange(item, used)).map(InventoryItem::getId).toList();
+            return new Candidates(ids, (int) active.stream().filter(InventoryPolicyService::hasPolicy).count(), active.size());
+        });
+        if (candidates.ids().isEmpty()) {
+            return new RefreshResult(candidates.withPolicy(), candidates.active() - candidates.withPolicy());
+        }
+        // 2) 그 품목만 잠그고 DB 의 지금 값으로 계산한다 (잠금 사이에 사장님이 바꾼 설정 · 기준을 옛 값으로 덮지 않는다)
+        TransactionTemplate write = new TransactionTemplate(transactionManager);
+        write.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        RefreshResult done = write.execute(status -> refresh(storeId, at, candidates.ids()));
+        int others = candidates.withPolicy();
+        return new RefreshResult(done.calculated() + others, candidates.active() - done.calculated() - others);
+    }
+
+    /** 10분 회차가 고른 품목. withPolicy = 이미 기준이 있는 사용 중 품목 수, active = 사용 중 품목 수 */
+    private record Candidates(List<Long> ids, int withPolicy, int active) {
     }
 
     /**
@@ -142,7 +165,7 @@ public class InventoryPolicyService {
             try {
                 TransactionTemplate tx = new TransactionTemplate(transactionManager);
                 tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-                tx.executeWithoutResult(status -> refresh(storeId, Instant.now(), false));
+                tx.executeWithoutResult(status -> refresh(storeId, Instant.now(), null));
             } catch (RuntimeException e) {
                 log.warn("저장 뒤 재고 운영 기준 산정 실패 (다음 회차에 맞춘다): storeId={}", storeId, e);
             }
@@ -159,24 +182,24 @@ public class InventoryPolicyService {
         }
     }
 
-    private RefreshResult refresh(Long storeId, Instant at, boolean onlyUncalculated) {
+    /**
+     * onlyIds = null 이면 매장의 사용 중 품목 전체, 아니면 그 품목만 (10분 회차) 잠그고 계산한다.
+     * 10분 회차는 잠근 뒤 다시 확인해서 그 사이 기준이 생기거나 바뀔 일이 없어진 품목은 건드리지 않는다
+     */
+    private RefreshResult refresh(Long storeId, Instant at, List<Long> onlyIds) {
+        boolean onlyUncalculated = onlyIds != null;
         LocalDate from = LocalDate.ofInstant(at, KST);
-        if (onlyUncalculated) {
-            // 10분 회차: 계산할 품목이 없으면 잠그지도, 과거 자료를 읽지도 않는다
-            List<InventoryItem> active = inventoryItemRepository.findByStoreIdAndActiveAndNameContainingIgnoreCaseOrderByNameAscIdAsc(storeId, true, "");
-            if (active.stream().allMatch(InventoryPolicyService::hasPolicy)) {
-                return new RefreshResult(active.size(), 0);
-            }
-        }
-        List<InventoryItem> items = inventoryItemRepository.findActiveByStoreIdForUpdate(storeId);
-        if (items.isEmpty()) {
-            return new RefreshResult(0, 0);
-        }
-
         // 품목 → (메뉴 → 메뉴 1개당 사용량)
         Map<Long, Map<Long, BigDecimal>> usageByItem = new HashMap<>();
         recipeService.baseUsageByMenu(storeId, at).forEach((menuId, usage) -> usage.forEach((itemId, qty) ->
                 usageByItem.computeIfAbsent(itemId, k -> new TreeMap<>()).put(menuId, qty)));
+        List<InventoryItem> items = onlyUncalculated
+                ? inventoryItemRepository.findByStoreIdAndIdInForUpdate(storeId, onlyIds).stream()
+                        .filter(item -> item.isActive() && mayChange(item, usageByItem.keySet())).toList()
+                : inventoryItemRepository.findActiveByStoreIdForUpdate(storeId);
+        if (items.isEmpty()) {
+            return new RefreshResult(0, 0);
+        }
 
         Set<Long> supplierIds = items.stream().map(InventoryItem::getDefaultSupplierId).filter(Objects::nonNull).collect(Collectors.toSet());
         Map<Long, PurchaseLeadTime> leadTimes = purchaseSupplierService.leadTimesOf(storeId, supplierIds);
@@ -205,10 +228,6 @@ public class InventoryPolicyService {
 
         int calculated = 0;
         for (InventoryItem item : items) {
-            if (onlyUncalculated && hasPolicy(item)) {
-                calculated++;
-                continue;
-            }
             Map<Long, BigDecimal> usage = usageByItem.getOrDefault(item.getId(), Map.of());
             PurchaseLeadTime known = item.getDefaultSupplierId() == null ? null : leadTimes.get(item.getDefaultSupplierId());
             int leadTime = known == null ? DEFAULT_LEAD_TIME_DAYS : known.days();
@@ -389,8 +408,8 @@ public class InventoryPolicyService {
                     .put(row[1] instanceof java.sql.Date date ? date.toLocalDate() : (LocalDate) row[1], (BigDecimal) row[2]);
         }
         Map<Long, LocalDate> firstSale = new HashMap<>();
-        // 창 하루 앞부터만 본다: 그때 이미 팔렸으면 첫 판매일이 창 시작 전이라 표본은 창 시작부터다
-        inventoryTransactionRepository.findFirstSaleByStoreId(storeId, firstStart.minusDays(1).atStartOfDay(KST).toInstant())
+        // 첫 판매일이 창 시작 전이면 표본은 창 시작부터다
+        inventoryTransactionRepository.findFirstSaleByStoreId(storeId)
                 .forEach(f -> firstSale.put(f.getItemId(), LocalDate.ofInstant(f.getFirstAt(), KST)));
         Map<LocalDate, Map<Long, Map<LocalDate, BigDecimal>>> runs = new HashMap<>();
         agentForecastService.forecastsByStartDay(storeId, menuIds, firstStart, lastComplete).forEach((start, forecasts) -> {
@@ -498,6 +517,37 @@ public class InventoryPolicyService {
     /** 기준이 있는 품목: 근거가 있고 사유가 없다 (데모 데이터처럼 예전 모양 근거도 기준이 있는 것으로 본다) */
     private static boolean hasPolicy(InventoryItem item) {
         return item.getPolicyBasis() != null && !item.getPolicyBasis().isEmpty() && item.getPolicyBasis().get("reason") == null;
+    }
+
+    /**
+     * 10분 회차에서 다시 계산하면 결과가 바뀔 수 있는 품목인가. usedItems = 기본 레시피가 쓰는 품목.
+     * 산정 전 → 예. 기준 있음 → 아니오 (매일 회차까지 그대로).
+     * NO_USAGE → 지금은 레시피가 쓰면 예. NOT_ENOUGH_HISTORY → 하루 예상 사용량이 있으면 예 (그 값으로 정해진다).
+     * 판매 일수 · 표본은 하루에 한 번 늘어서 매일 회차가 맞춘다. 그 밖의 사유(옛 사유)는 예
+     */
+    private static boolean mayChange(InventoryItem item, Set<Long> usedItems) {
+        Map<String, Object> basis = item.getPolicyBasis();
+        if (basis == null || basis.isEmpty()) {
+            return true;
+        }
+        Object reason = basis.get("reason");
+        if (reason == null) {
+            return false;
+        }
+        if (Reason.NO_USAGE.name().equals(reason)) {
+            return usedItems.contains(item.getId());
+        }
+        if (InventoryReorderPointCalculator.REASON_NOT_ENOUGH_HISTORY.equals(reason)) {
+            return item.getExpectedDailyUse() != null;
+        }
+        return true;
+    }
+
+    /** 기본 레시피가 쓰는 품목 번호들 */
+    private Set<Long> usedItemIds(Long storeId, Instant at) {
+        Set<Long> used = new HashSet<>();
+        recipeService.baseUsageByMenu(storeId, at).values().forEach(usage -> used.addAll(usage.keySet()));
+        return used;
     }
 
     /** 읽은 예측의 모델 버전 · 데이터 기준 시각 (가장 늦은 값). 예측이 없으면 빈 맵 */

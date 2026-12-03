@@ -427,7 +427,6 @@ public class MenuService {
         }
     }
 
-    /** 시즌 · 사이즈 · 온도를 요청대로 바꾼다 (같은 값은 한 번만, 고른 순서대로) */
     /**
      * 메뉴별 하루 예상 판매량 (#327 후속, 재고 부족 기준이 예측 없는 메뉴 몫을 채울 때 부른다). 값이 없는 메뉴 · 없거나 다른 매장 메뉴는 빠진다.
      * 매장 권한은 부르는 쪽이 확인한다. 읽기만 한다
@@ -446,6 +445,7 @@ public class MenuService {
         return result;
     }
 
+    /** 시즌 · 사이즈 · 온도를 요청대로 바꾼다 (같은 값은 한 번만, 고른 순서대로) */
     private static void applyDetails(Menu menu, MenuRequest request) {
         menu.changeSeason(request.seasonStartMonth(), request.seasonEndMonth());
         List<String> sizes = request.sizes() == null ? List.of()

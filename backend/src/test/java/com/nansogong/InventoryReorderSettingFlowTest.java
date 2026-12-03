@@ -191,6 +191,14 @@ class InventoryReorderSettingFlowTest {
                 .andExpect(jsonPath("$.policy.method").value("OWNER_ESTIMATE"))
                 .andExpect(jsonPath("$.policy.expectedDailyUse").value(6000));
 
+        // 직접 지정 중에 예상 사용량을 2,000 으로 바꿔 저장(다시 계산 안 함) → 같은 값으로 자동에 돌아오면 새 값으로 다시 계산한다
+        withAutoRefresh(() -> {
+            putSetting("{\"mode\":\"MANUAL\",\"bufferDays\":1,\"manualReorderPoint\":5000,\"expectedDailyUse\":2000}").andExpect(status().isOk());
+            putSetting("{\"mode\":\"AUTO\",\"bufferDays\":1,\"expectedDailyUse\":2000}").andExpect(status().isOk());
+        });
+        // 2,000ml × 3일 × 1.5 = 9,000 (옛 6,000 근거의 27,000 이 아니다)
+        assertThat((BigDecimal) row().get("reorder_point")).isEqualByComparingTo("9000");
+
         // 비우면 다시 기준 산정 전
         withAutoRefresh(() -> putSetting("{\"mode\":\"AUTO\",\"bufferDays\":1,\"expectedDailyUse\":null}").andExpect(status().isOk()));
         assertThat(row().get("reorder_point")).isNull();

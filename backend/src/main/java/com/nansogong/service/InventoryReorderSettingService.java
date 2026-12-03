@@ -15,7 +15,7 @@ import org.springframework.web.server.ResponseStatusException;
 /**
  * 품목 부족 기준(발주 검토 기준) 설정 조회 · 저장 (#327, UF-09 ~ 11 · 구현-3-3 · 3-4).
  * 최종 기준(item.reorder_point): 직접 지정이면 그 수량, 자동이면 매일 산정한 자동 기준 (InventoryItem.changeReorderSetting).
- * 저장은 품목 행을 잠그고 바꾼다: 매일 산정(InventoryPolicyService)도 같은 행을 잠그므로 둘이 겹쳐도 직접 지정값이 덮어써지지 않는다.
+ * 저장은 품목 행을 잠그고 바꾼다: 기준 산정(InventoryPolicyService)도 같은 행을 잠근 뒤 DB 의 지금 값으로 계산하므로 둘이 겹쳐도 직접 지정값이 덮어써지지 않는다.
  */
 @Slf4j
 @Service
@@ -35,7 +35,7 @@ public class InventoryReorderSettingService {
 
     /**
      * 설정 저장. MANUAL 이면 수량 필수 · AUTO 면 수량 없음 (어기면 400). 사용 중지 품목은 409.
-     * 자동으로 저장할 때 여유 일수가 저장된 값 · 마지막 계산 근거와 다르거나 하루 예상 사용량이 바뀌면 커밋 뒤 그 매장 기준을 다시 계산한다.
+     * 자동으로 저장할 때 직접 지정에서 돌아오거나, 여유 일수가 저장된 값 · 마지막 계산 근거와 다르거나, 하루 예상 사용량이 바뀌면 커밋 뒤 그 매장 기준을 다시 계산한다.
      */
     @Transactional
     public InventoryReorderSettingResponse updateSetting(Long memberId, Long storeId, Long itemId, InventoryReorderSettingRequest request) {
@@ -53,8 +53,9 @@ public class InventoryReorderSettingService {
         // 자동으로 저장할 때 여유 일수가 저장된 값이나 지금 근거(마지막 계산에 쓴 값)와 다르면 다시 계산한다.
         // 직접 지정 중에 여유 일수만 바꿔 두고 자동으로 돌아오는 경우도 잡는다
         // 하루 예상 사용량이 바뀌어도 다시 계산한다 (처음 시작하는 품목의 자동 기준이 이 값으로 정해진다)
+        // 직접 지정에서 자동으로 돌아올 때는 늘 다시 계산한다: 직접 지정 중에 바꿔 둔 값은 저장값과 같아도 근거에는 아직 없다
         boolean recalculate = request.mode() == InventoryReorderMode.AUTO
-                && (item.getReorderBufferDays() != request.bufferDays() || !Integer.valueOf(request.bufferDays()).equals(basisBufferDays(item))
+                && (item.getReorderMode() == InventoryReorderMode.MANUAL || item.getReorderBufferDays() != request.bufferDays() || !Integer.valueOf(request.bufferDays()).equals(basisBufferDays(item))
                 || !sameQty(item.getExpectedDailyUse(), request.expectedDailyUse()));
         item.changeReorderSetting(request.mode(), request.bufferDays(), request.manualReorderPoint());
         item.changeExpectedDailyUse(request.expectedDailyUse());

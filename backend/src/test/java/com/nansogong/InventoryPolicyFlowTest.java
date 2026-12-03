@@ -454,6 +454,25 @@ class InventoryPolicyFlowTest {
         assertThat(basis(vanilla)).containsEntry("method", "EARLY_MAX_USE").containsEntry("salesDays", 10);
     }
 
+    @Test
+    void 창_전에_팔린_품목은_창_안에서_뜸했어도_처음_시작하는_품목으로_보지_않는다() {
+        Long fast = inventoryItemRepository.findById(milk).orElseThrow().getDefaultSupplierId();
+        Long seasonal = item(storeId, "시즌시럽", ItemUnit.ML, fast);
+        Long newMenu = menu(storeId, "시즌라떼");
+        recipe(newMenu, seasonal, "10");
+        sales(seasonal, 10, "100");
+        // 120일 전에도 팔았다 (표본 창 시작 하루 전에는 판매 없음)
+        jdbc.update("""
+                INSERT INTO inventory_transaction (store_id, item_id, txn_type, qty_delta, occurred_at, recorded_at, idempotency_key)
+                SELECT store_id, item_id, 'SALE', -100, ?, now(), 'OLD:' || item_id FROM item WHERE item_id = ?
+                """, Timestamp.from(today.minusDays(120).atTime(12, 0).atZone(KST).toInstant()), seasonal);
+
+        inventoryPolicyService.refresh(storeId);
+
+        // 표본은 창 시작부터 (판매 없는 날은 0) → 28개 이상이라 과거 실제 소모로 정한다
+        assertThat(basis(seasonal)).containsEntry("method", "ACTUAL_USAGE").doesNotContainKey("reason");
+    }
+
     // ---- 준비 도우미 ----
 
     /** 자동 산정을 켜고 돌린다 (테스트 설정 app.inventory.policy-job-enabled=false 라 서비스가 읽어 둔 값만 잠시 바꾼다) */
