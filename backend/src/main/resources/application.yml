@@ -123,8 +123,10 @@ app:
 
   # 🍽️ 메뉴: 메뉴 개선 정기 자동 추천 (MenuImproveAutoJob: 매일 05:00 KST, #193). AI 서비스가 설정되지 않았으면 돌지 않는다
   #    false 면 작업을 등록하지 않는다. 테스트는 src/test/resources/config/application.yml 에서 끈다
+  #    POS 메뉴 정기 불러오기 (PosMenuSyncJob: 매일 03:40 KST, 해제하지 않은 모든 POS 연동, #312)
   menu:
     improve-auto-job-enabled: true
+    pos-sync-job-enabled: true
   # 🎟️ 쿠폰: 승인한 쿠폰의 POS 등록 · 결과 확인 작업(CouponPosSyncJob, 1분마다, #227).
   #    false 면 작업을 등록하지 않는다. 테스트는 src/test/resources/config/application.yml 에서 끈다
   coupon:
