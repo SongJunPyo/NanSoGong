@@ -76,6 +76,16 @@ test('구매 설정: 주소 · 본문 (빠진 칸은 null 로 보내 지운다)'
   assert.equal(calls[2].options.body, '{"defaultSupplierId":null,"purchaseConfig":null}')
 })
 
+test('부족 기준 설정: 하루 예상 사용량까지 본문에 넣고, 빠진 칸은 null 로 보낸다', async () => {
+  const { api, calls } = setup()
+  await api.updateReorderSetting(11, 3, { mode: 'AUTO', bufferDays: 2, expectedDailyUse: 6000 })
+  await api.updateReorderSetting(11, 3, { mode: 'MANUAL', bufferDays: 1, manualReorderPoint: 5000 })
+  assert.equal(calls[0].url, '/api/stores/11/inventory-items/3/reorder-setting')
+  assert.equal(calls[0].options.method, 'PUT')
+  assert.equal(calls[0].options.body, '{"mode":"AUTO","bufferDays":2,"manualReorderPoint":null,"expectedDailyUse":6000}')
+  assert.equal(calls[1].options.body, '{"mode":"MANUAL","bufferDays":1,"manualReorderPoint":5000,"expectedDailyUse":null}')
+})
+
 test('키 없는 폐기 · 손실, 매장 없음은 요청하지 않고 서버 오류 문구는 그대로 넘긴다', async () => {
   const message = '초기 재고가 이미 있습니다. 수량을 고치려면 실사를 등록하세요: 3'
   const { api, calls } = setup(() => ({ status: 409, body: { code: 'CONFLICT', message } }))
