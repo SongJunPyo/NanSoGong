@@ -238,7 +238,16 @@ public class InventoryItemNotFoundException extends BusinessException {
 - AI 호출은 mock으로 바꾼다.
 - 실행: `cd backend && ./gradlew test`. 커밋 전 최소 확인: `./gradlew compileJava`
 
+## 매장 자금 계획 조회 · 계산
+
+- `POST /api/stores/{storeId}/sales/funds-plan`은 소유권 확인 후 REPEATABLE_READ에서 정산 예정·등록 비용·월 매출·저장된 매출 예측을 읽어 계산한다. 은행 잔액·거래·비용 원본은 변경하지 않는다. 잔액을 URL에 넣지 않는다.
+- 입력은 `days`(7·30), 선택적 `openingBalance`, `operatingMinimum`(기본 0), `reservePercentage`(0~100), 함께 넣는 `depositDelayDays`(0~14)·`receiptPercentage`(0~100), `expenseDates[{expenseId,paymentDate}]`, `additionalExpenses[{label,date,amount}]`다. 결제일은 한국 오늘부터 30일 안이며 비용 번호는 해당 매장의 현재 미결제 비용만 허용한다. 금액은 BigDecimal, 입력 오류는 `400 SALES_FUNDS_INVALID_REQUEST`다.
+- 응답 `source=STORE_RECORDS`는 `asOfDate`·`through`·`days`·`fetchedAt`·`includedAccounts`, `settlements`(오늘·이번 주 남은 예정액/건수·확인할 정산 건수·일자/채널별 내역), `expenses`·`undatedExpenses`, `monthSales`·`receivedSalesDays`·`reserveAmount`·`parkingAmount`, `forecastSales`·`missingForecastDays`, `projection`·`registeredProjection`, 일자별 `calendar`, `notices`를 제공한다.
+- `projection`은 입력 잔액·운영 기준·최저 잔액/날짜·최초 부족일·부족액·여유액·마지막 잔액을 제공한다. 잔액 미입력은 `NEEDS_BALANCE`, 필요한 매출 예측 누락은 `FORECAST_INCOMPLETE`와 null이다. `registeredProjection`은 정산·지출만 반영한 별도 계산이다. 산식과 수신/결제일 경계는 [매장 자금 계획](domain.md#매장-자금-계획)을 따른다.
+
 ## 데모 금융 상품 후보 조회
+
+이전 화면의 호환 API다. 현재 자금 화면에서는 호출하지 않는다.
 
 - `GET /api/stores/{storeId}/sales/finance-guidance?days=7&purpose=OPERATING&prerequisite=UNKNOWN`은 소유권 확인 후 독립 데모 자금을 계산한다. `days`는 7·30, `purpose`는 `OPERATING`·`INTERIOR`·`REFINANCE`, 용도 조건 `prerequisite`는 `UNKNOWN`·`MET`·`NOT_MET`다. 조건 선택은 시연 가정이며 실제 자격 확인이 아니다.
 - 응답은 `{ source: "DEMO", method: "RULES", asOfDate, days, purpose, prerequisite, projection, candidates, candidateReason, notices }`다. `projection`은 `status`, 시작·운영 기준·정산 합계·지출 합계·마지막·최저 잔액, 최저 날짜·첫 부족 날짜·부족액·여유액·날짜별 `points`를 제공한다. 누락·날짜 불일치는 `UNAVAILABLE`와 null이며 후보를 주지 않는다.
@@ -294,6 +303,13 @@ public class InventoryItemNotFoundException extends BusinessException {
 - 충돌은 `409`이며 `EXPENSE_REQUEST_KEY_REUSED`, `EXPENSE_BANK_ALREADY_LINKED`, `EXPENSE_BANK_LINK_CONFLICT`, `EXPENSE_DUPLICATE_MISMATCH`, `EXPENSE_NOT_CANDIDATE`, `EXPENSE_ALREADY_REPLACED`, `EXPENSE_PAYROLL_ALREADY_REPLACED`, `EXPENSE_PAYROLL_SPLIT_NOT_ALLOWED`, `EXPENSE_POSITIVE_COST_EXISTS` 등 사유 코드를 준다. DB 일시 장애는 `503 EXPENSE_UNAVAILABLE`, 그 밖은 `500 EXPENSE_INTERNAL_ERROR`다. DB 예외 원문 · 금융 적요 · 비용 메모를 오류 로그나 응답에 넣지 않는다.
 
 - 중복 재판정 시점과 별개 비용 확인 유지 조건은 [운영 비용 규칙](domain.md#운영-비용-등록--확인)을 따른다. 은행 거래 응답의 category · categorySource는 기존 BankTransaction enum을 사용하며 JSON 코드는 유지한다. 예상하지 못한 오류는 예외 종류와 스택 맨 위 코드 위치만 기록한다.
+
+## 기간 결제·환불 합계
+
+- `GET /api/stores/{storeId}/sales/summary`의 `payments`는 `{ basis, totals, comparison }`이다. 기존 매출 합계·추이·비교 계약은 유지한다. `basis=STORED_POS_PAYMENT_RECORDS`이며 날짜는 원 주문의 한국 영업일이다. 기준·비교 기간과 매출은 같은 `REPEATABLE_READ` 스냅샷으로 읽는다.
+- `totals`는 `{ status, paymentAmount, refundAmount, recordCount, orderCount, coveredOrderCount }`다. `paymentAmount`는 현재 `APPROVED` 결제 합계, `refundAmount`는 `CANCELED` 결제 합계다. 합계 후 원 단위 반올림한다. 주문·항목의 기본값 `refunded_amount`나 판매 취소액으로 대체하지 않는다. 판매 항목을 조인하지 않으며 주문·결제의 매장을 모두 제한한다.
+- 기록이 없으면 `NOT_RECEIVED`, 결제 기록 없는 주문이 있으면 `PARTIAL`, 부분 환불 주문·음수 결제·취소 시각 누락/역전·전액 환불 주문에 승인 결제가 남아 있으면 `UNVERIFIED`다. 이때 두 금액은 null이다. 그 밖은 `RECEIVED`이며 실제 0원 기록과 미수신을 구분한다. 주문이 없는 날도 결제 수집 완료 근거가 없으므로 0원으로 확정하지 않는다. `RECEIVED`는 저장 기록의 조회 가능 상태이며 전체 결제 수집 완료나 분할 결제 누락 없음을 보증하지 않는다.
+- `comparison`은 비교 기간을 주었을 때만 `{ from, to, totals, paymentAmount, refundAmount }`다. 두 증감 필드는 기존 `Change { amount, rate }` 규칙을 사용한다. 어느 한쪽이 미확인이면 증감도 null이다. 실제 POS 주문별 결제 조회·취소 갱신 연결과 검증은 수집기에서 수행한다. 공급자 필드는 [토스플레이스 결제 API](https://docs.tossplace.com/reference/open-api/payment.html)의 `id`, `orderId`, `state`, `amount`, `approvedAt`, `cancelledAt`를 기준으로 하며 판매 저장만으로 결제 행을 생성했다고 보지 않는다.
 
 ## 하루 결제 수단 조회
 
