@@ -147,6 +147,10 @@ app:
     naver-client-id: ${NAVER_CLIENT_ID:mock-id}
     naver-client-secret: ${NAVER_CLIENT_SECRET:mock-secret}
     pos-base-url: ${POS_BASE_URL:http://localhost:${MOCK_PORT:8089}/pos/v1}              # MVP: POS 시뮬레이터
+    # 토스플레이스 Open API (#351). 로컬은 목업, 진짜는 https://open-api.tossplace.com/api-public/openapi/v1 + 앱 키 두 개
+    tossplace-base-url: ${TOSSPLACE_BASE_URL:http://localhost:${MOCK_PORT:8089}/tossplace/api-public/openapi/v1}
+    tossplace-access-key: ${TOSSPLACE_ACCESS_KEY:}
+    tossplace-access-secret: ${TOSSPLACE_ACCESS_SECRET:}
     supplier-base-url: ${SUPPLIER_BASE_URL:http://localhost:${MOCK_PORT:8089}/supplier/v1}
     shop-base-url: ${SHOP_BASE_URL:http://localhost:${MOCK_PORT:8089}/shop/v1}          # 목업 쇼핑몰 (발주 제안 상품 확인, 실행기 연결 전 임시)
     mydata-base-url: ${MYDATA_BASE_URL:http://localhost:${MOCK_PORT:8089}/mydata/v1}

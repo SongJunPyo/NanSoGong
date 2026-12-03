@@ -30,6 +30,17 @@ public interface IntegrationRepository extends JpaRepository<Integration, Long> 
     Optional<Integration> findByIdAndStoreIdForUpdate(@Param("integrationId") Long integrationId,
                                                     @Param("storeId") Long storeId);
 
+    /**
+     * 한 종류 · 외부 매장 ID 의 연동 (UNIQUE (provider, external_store_id) 라 많아야 하나, 해제한 것 포함).
+     * 토스 POS 연결(#351)이 같은 가맹점을 동시에 연결하지 못하게 행을 잠근다
+     */
+    Optional<Integration> findByProviderAndExternalStoreId(IntegrationProvider provider, String externalStoreId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select i from Integration i where i.provider = :provider and i.externalStoreId = :externalStoreId")
+    Optional<Integration> findByProviderAndExternalStoreIdForUpdate(@Param("provider") IntegrationProvider provider,
+                                                                   @Param("externalStoreId") String externalStoreId);
+
     /** 매장의 한 종류 연동들 (번호 순). 예: 금융(OPEN_BANKING) 연동 상태 */
     List<Integration> findByStoreIdAndProviderOrderByIdAsc(Long storeId, IntegrationProvider provider);
 

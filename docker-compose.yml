@@ -102,6 +102,10 @@ services:
       NAVER_CLIENT_ID: ${NAVER_CLIENT_ID:-mock-id}
       NAVER_CLIENT_SECRET: ${NAVER_CLIENT_SECRET:-mock-secret}
       POS_BASE_URL: http://mock:8080/pos/v1
+      # 토스플레이스 Open API (#351). 비워 두면 목업. 진짜를 쓰려면 .env 에 주소와 앱 키 두 개를 넣는다
+      TOSSPLACE_BASE_URL: ${TOSSPLACE_BASE_URL:-http://mock:8080/tossplace/api-public/openapi/v1}
+      TOSSPLACE_ACCESS_KEY: ${TOSSPLACE_ACCESS_KEY:-}
+      TOSSPLACE_ACCESS_SECRET: ${TOSSPLACE_ACCESS_SECRET:-}
       SUPPLIER_BASE_URL: http://mock:8080/supplier/v1
       SHOP_BASE_URL: http://mock:8080/shop/v1
       MYDATA_BASE_URL: http://mock:8080/mydata/v1
