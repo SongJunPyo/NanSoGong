@@ -469,14 +469,15 @@ public class CouponSuggestService {
         return result;
     }
 
-    /** 메뉴별 지금 원가 (레시피 · 단가가 다 있을 때만). 모르는 메뉴는 map 에 없다 */
+    /**
+     * 메뉴별 지금 원가 (레시피 · 단가가 다 있을 때만). 모르는 메뉴는 map 에 없다.
+     * 메뉴 원가 일괄 조회(MenuCostService.getCosts, #225)로 한 번에 읽는다. 매장 권한도 거기서 한 번만 확인한다
+     */
     private Map<Long, BigDecimal> costs(Long memberId, Long storeId, Collection<Long> menuIds) {
-        Instant now = Instant.now();
         Map<Long, BigDecimal> result = new HashMap<>();
-        for (Long menuId : menuIds) {
-            MenuCostResponse cost = menuCostService.getCost(memberId, storeId, menuId, now);
+        menuCostService.getCosts(memberId, storeId, menuIds, Instant.now()).forEach((menuId, cost) -> {
             if (cost.status() == MenuCostResponse.Status.COMPLETE) result.put(menuId, cost.cost());
-        }
+        });
         return result;
     }
 
