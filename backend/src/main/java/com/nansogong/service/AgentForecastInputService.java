@@ -28,10 +28,10 @@ import java.util.stream.Stream;
  * 수요 예측 입력 집계 (#100): 한 매장의 Python /forecast 요청을 만든다. 모양은 contracts/forecast/README.md 요청.
  * <ul>
  *   <li>판매량은 매출 도메인 sumByPosMenu 를 하루씩 불러, 지금 기본 메뉴 연결(MenuService.resolveBaseMenus)로 묶는다</li>
- *   <li>historyTo = 마지막 동기화 날짜(한국)의 전날. 동기화한 당일은 판매가 덜 들어왔을 수 있다.
- *       계약의 completeThrough(integration.sync_state)는 판매 수집 코드가 아직 기록하지 않아(데모 데이터만 채움) 대신 쓴다</li>
+ *   <li>historyTo = 마지막 동기화 날짜(한국)의 전날과 판매 수집 완료일(IntegrationService.salesCompleteThrough) 중 이른 날 (#296).
+ *       동기화한 당일은 판매가 덜 들어왔을 수 있다. 완료일을 모르는 매장은 요청을 만들지 않는다 (덜 받은 판매를 0 으로 보내지 않는다)</li>
  *   <li>POS 연동이 여럿이면 매장 전체의 첫 판매일 · 연결된 연동 중 가장 이른 동기화 시각을 쓴다 (매출 조회의 받은 범위와 같다).
- *       어느 연동을 기준으로 할지는 미정이라 가정이다 (architecture.md 미정 사항)</li>
+ *       수집 시작을 어느 연동 기준으로 할지는 미정이라 가정이다 (architecture.md 미정 사항)</li>
  *   <li>qty null = 그날 판매를 받지 못함, 또는 그 메뉴의 첫 판매일(지금 연결 기준, 전부 취소된 판매는 빼고) 전</li>
  *   <li>매장 일정은 Spring 에 아직 없어 schedules 는 빈 목록이다 (임시휴무도 아직 반영하지 않는다)</li>
  * </ul>
@@ -47,12 +47,14 @@ public class AgentForecastInputService {
 
     private final SalesSummaryService salesSummaryService;
     private final MenuService menuService;
+    private final IntegrationService integrationService;
 
     /** 예측할 기본 메뉴. category = menu.category (없으면 null) */
     public record ForecastMenu(Long menuId, String category) {}
 
     /**
-     * 요청을 만든다. 기본 메뉴가 없거나 · 판매를 한 번도 받지 않았거나 · 동기화가 14일 넘게 멈춰 예측할 날이 없으면 empty.
+     * 요청을 만든다. 기본 메뉴가 없거나 · 판매를 한 번도 받지 않았거나 · 수집 완료일을 모르거나 ·
+     * 수집이 14일 넘게 멈춰 예측할 날이 없으면 empty.
      * 하루씩 여러 번 읽는 동안 판매가 새로 들어와 섞이지 않게 한 시점의 DB 로 읽는다.
      *
      * @param menus      메뉴 번호가 겹치면 IllegalArgumentException (겹치면 Python 이 400 을 준다)
@@ -72,7 +74,12 @@ public class AgentForecastInputService {
         if (range.syncedUntil() == null) {
             return Optional.empty();
         }
-        LocalDate historyTo = LocalDate.ofInstant(range.syncedUntil(), KST).minusDays(1);
+        Optional<LocalDate> complete = integrationService.salesCompleteThrough(storeId);
+        if (complete.isEmpty()) {
+            return Optional.empty();
+        }
+        LocalDate dayBeforeSync = LocalDate.ofInstant(range.syncedUntil(), KST).minusDays(1);
+        LocalDate historyTo = complete.get().isBefore(dayBeforeSync) ? complete.get() : dayBeforeSync;
         LocalDate historyFrom = historyTo.minusDays(HISTORY_DAYS - 1);
         // 부르는 쪽이 now 를 잡은 뒤에 동기화가 돌면 historyTo 가 오늘일 수 있다. 예측은 historyTo 다음 날부터
         LocalDate targetFrom = today.isAfter(historyTo) ? today : historyTo.plusDays(1);
