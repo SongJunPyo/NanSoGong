@@ -14,9 +14,11 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 /**
@@ -33,6 +35,7 @@ public class PurchaseSuggestService {
     private final PurchaseNeedService purchaseNeedService;
     private final AgentJobStartService agentJobStartService;      // AI 작업 시작은 에이전트 쪽 service 로만
     private final AgentSuggestionService agentSuggestionService;
+    private final AgentJobService agentJobService;
 
     /** 업무 키 앞부분: purchase:store:{매장}:supplier:{거래처}: (끝의 ':' 까지 넣어 거래처 3 과 30 이 섞이지 않게) */
     static String workflowKeyPrefix(Long storeId, Long supplierId) {
@@ -52,7 +55,8 @@ public class PurchaseSuggestService {
 
     /**
      * 시작. itemIds 가 없으면 발주 필요 목록에서 필요량이 있는 품목 전부, 있으면 그 품목들 (없거나 다른 매장 · 사용 중지 품목이면 404).
-     * 같은 거래처 작업이 진행 중이면 새로 만들지 않고 그 작업을 준다 (created = false). 남의 매장이면 403.
+     * 같은 거래처 작업이 진행 중이면 새로 만들지 않고 그 작업을 준다 (created = false). 이번에 고른 품목 중 그 작업에 없는 것은
+     * skipped(JOB_IN_PROGRESS)에 넣는다. 남의 매장이면 403.
      * Python 에 넘기지 못하면 AgentJobStartService 가 503 · 500 을 던진다 — 그 전에 시작한 거래처 작업은 남고, 다시 누르면 그 작업을 준다
      */
     public PurchaseSuggestStartResponse start(Long memberId, Long storeId, PurchaseSuggestStartRequest request) {
@@ -89,6 +93,13 @@ public class PurchaseSuggestService {
             AgentJobStartService.Started started = agentJobStartService.start(storeId, memberId, AgentJobType.PURCHASE_SUGGEST,
                     workflowKey(storeId, supplierId), params, Map.of());
             jobs.add(new PurchaseSuggestStartResponse.Job(supplierId, items.get(0).supplierName(), started.created(), started.job()));
+            if (!started.created()) {
+                // 진행 중인 작업은 그때 고른 품목만 다룬다 → 이번에 새로 고른 품목이 조용히 빠지지 않게 알린다
+                Set<Long> covered = new HashSet<>(agentJobService.purchaseItemIdsOf(started.job().jobId()));
+                items.stream().filter(need -> !covered.contains(need.itemId()))
+                        .forEach(need -> skipped.add(new PurchaseSuggestStartResponse.Skipped(need.itemId(), need.name(),
+                                PurchaseSuggestSkipReason.JOB_IN_PROGRESS, need.reasons())));
+            }
         });
         return new PurchaseSuggestStartResponse(List.copyOf(jobs), List.copyOf(skipped));
     }

@@ -14,6 +14,8 @@ import java.math.RoundingMode;
 import java.text.DecimalFormat;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -50,6 +52,7 @@ final class PurchasePlanValidator {
             issues.add(issue(PurchasePlanIssueCode.SUPPLIER_MISMATCH, null, "이 작업의 거래처가 아니에요"));
         }
         Set<Long> seen = new HashSet<>();
+        Map<List<String>, String> products = new HashMap<>();   // [상품 코드, 옵션] → 먼저 고른 품목 이름
         List<PurchaseValidateResponse.LineCalc> calcs = new ArrayList<>();
         BigDecimal lineSum = BigDecimal.ZERO;
         BigDecimal shippingSum = BigDecimal.ZERO;
@@ -65,6 +68,12 @@ final class PurchasePlanValidator {
                 issues.add(issue(PurchasePlanIssueCode.ITEM_NOT_IN_JOB, line.itemId(),
                         item == null ? "이 발주 추천에 없는 품목이에요" : item.name() + "을(를) 두 번 넣었어요"));
                 continue;
+            }
+            // 한 주문에 같은 상품 · 옵션은 한 줄만 (실행기 PLACE_ORDER 계약). 둘째 줄에 붙인다
+            String first = products.putIfAbsent(Arrays.asList(line.productRef(), line.optionId()), item.name());
+            if (first != null) {
+                issues.add(issue(PurchasePlanIssueCode.DUPLICATE_PRODUCT, line.itemId(),
+                        item.name() + "의 상품(" + line.productRef() + ")은 " + first + "에서 이미 골랐어요"));
             }
             checkLine(in, item, line, pricePerUnit, issues);
         }

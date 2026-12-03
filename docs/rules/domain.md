@@ -108,6 +108,7 @@
 | 에이전트 | `ApprovalService.record(storeId, suggestionId, memberId, ApprovalDecision, reason, approvedScope)` · `createCouponExecution(storeId, approvalId, couponId, idempotencyKey, requestBody)` | 결정 기록 · 제안 상태 변경 → `ApprovalRecord` / 쿠폰 POS 등록 실행 요청(`COUPON_CREATE` · `PENDING`, 같은 키면 그 실행 번호). 둘 다 `lockForDecision` 뒤 같은 트랜잭션에서만 |
 | 에이전트 | `AgentSuggestionService.latestDecidedId(storeId, SuggestionType)` | 그 유형에서 가장 최근에 결정된(승인 · 반려) 제안 번호 `Optional<Long>` (#151 쿠폰 제안 업무 키). 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `AgentSuggestionService.latestDecidedId(storeId, SuggestionType, workflowKeyPrefix)` | 업무 키가 그 앞부분으로 시작하는 제안 가운데 가장 최근에 결정된(승인 · 반려) 번호 `Optional<Long>` (#305 발주 제안: 거래처별 업무 키). 매장 권한은 부르는 쪽이 확인한다 |
+| 에이전트 | `AgentJobService.purchaseItemIdsOf(jobId)` | 발주 제안 작업이 맡은 품목 번호 (`request_params.itemIds`, 끝난 작업도). 없거나 발주 제안 작업이 아니면 빈 목록 (#305 시작 때 진행 중 작업에 없는 품목을 `JOB_IN_PROGRESS` 로 알린다). 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `AgentSuggestionService.list(memberId, storeId, types, statuses, pageable)` | 사장님 제안 목록 (#142) → `Page<AgentSuggestionResponse>`. 매장 권한 확인 후 긴급도 → 표시 순서 → 최근 순. 홈 브리핑이 결정 대기(`PENDING` · `NEEDS_FIX`) 5개를 읽는다
 | 에이전트 | `AgentHomeAnalysisService.view(memberId, storeId)` | 홈 AI 운영 분석 조회 (#165) → `AgentHomeAnalysisResponse`. 매장 권한 확인 후 가장 최근 완료 결과 · 오늘 진행 중 · 오늘 실패 작업 · 오래됨(`DATE_PASSED` · `DATA_CHANGED`). 작업을 시작하지 않는다. 홈 브리핑의 `aiAnalysis` 가 부른다 ([홈 AI 운영 분석](#홈-ai-운영-분석-165))
 | 메뉴 | `MenuImproveCheckService.checkSuggestion(storeId, jobMenuId, payload)` | 메뉴 개선 추천 제안 저장 전 마지막 확인 (#185, 에이전트 제안 저장이 부른다): 작업의 메뉴와 다름 · 개선 방향 없음 또는 1000자 초과 · 새 이름이 빈 글 · 100자 초과 · 지금 이름 또는 다른 기본 메뉴 이름과 같음이면 400 ([메뉴 개선 추천](#메뉴-개선-추천) 5). 메뉴 표만 읽는다 |
@@ -326,14 +327,14 @@ AI 가 거래처 하나에서 살 상품 · 수량을 고르고, Spring 이 다�
 
 1. **시작** `POST /api/stores/{storeId}/purchase-orders/suggestion-jobs` (본문 `{ itemIds }` 선택, `PurchaseSuggestService`): 본문이 없으면 [발주 필요량](#발주-필요량) 목록에서 필요량이 0 보다 큰 품목 전부, 있으면 그 품목들 (없거나 다른 매장 · 사용 중지 품목이면 404). 재고 부족 알림의 "발주 검토"는 그 품목 하나를 보낸다.
    - **거래처 하나 = 작업 하나 = 제안 하나** (승인 뒤 발주 하나). 품목을 주 거래처별로 나눠 작업을 시작한다 (거래처 번호 순). 작업 행 `request_params = { supplierId, itemIds }`, 작업 입력은 `{}`.
-   - 작업에 넣지 않은 품목은 `skipped` 에 사유와 함께 준다: `NO_NEED`(필요량 null · 0, 발주 필요량 사유는 `needReasons`) · `NO_SUPPLIER` · `MANUAL_SUPPLIER`(단골 가게는 온라인으로 확인할 수 없다 → 필요 목록 + 직접 발주).
-   - 새로 시작한 작업이 하나라도 있으면 202, 아니면 200. 같은 거래처 작업이 진행 중이면 그 작업을 준다 (`created: false`). Python 에 넘기지 못하면 503 · 500 이고, 그 전에 시작한 거래처 작업은 남는다 (다시 누르면 그 작업을 준다).
+   - 작업에 넣지 않은 품목은 `skipped` 에 사유와 함께 준다: `NO_NEED`(필요량 null · 0, 발주 필요량 사유는 `needReasons`) · `NO_SUPPLIER` · `MANUAL_SUPPLIER`(단골 가게는 온라인으로 확인할 수 없다 → 필요 목록 + 직접 발주) · `JOB_IN_PROGRESS`(아래 진행 중 작업에 없는 품목).
+   - 새로 시작한 작업이 하나라도 있으면 202, 아니면 200. 같은 거래처 작업이 진행 중이면 그 작업을 준다 (`created: false`). 진행 중 작업은 그때 고른 품목만 다루므로, 이번에 고른 품목 중 그 작업에 없는 것은 `skipped` 에 `JOB_IN_PROGRESS` 로 준다 (작업이 끝난 뒤 다시 추천받는다). Python 에 넘기지 못하면 503 · 500 이고, 그 전에 시작한 거래처 작업은 남는다 (다시 누르면 그 작업을 준다).
 2. **업무 키** = `purchase:store:{storeId}:supplier:{supplierId}:{그 거래처에서 가장 최근에 결정(승인 · 반려)된 발주 제안 번호, 없으면 0}`. 결정 전에 다시 추천받으면 같은 업무의 새 버전(옛 버전은 대체됨), 결정하면 그 거래처의 다음 추천은 새 키다 (같은 거래처에 하루 두 번 발주할 수 있다). 다른 거래처의 결정으로는 바뀌지 않는다 (매장 전체 번호를 쓰면 한 거래처에 결정 전 제안이 둘 생겨 두 번 주문될 수 있다).
 3. **맥락** `GET /internal/ai-jobs/{jobId}/purchase-context`: 거래처(연락처는 넣지 않는다) · 품목별 필요량(맥락 때 다시 계산) · 구매 설정 · `neededBy`(지금은 항상 null, #118 2단계). 거래처가 없거나 `MANUAL` 로 바뀌었으면 409. 작업 품목 중 지금 주 거래처가 이 거래처가 아닌 품목은 빼고, 남은 품목이 없으면 409.
 4. **상품 확인** `POST /internal/ai-jobs/{jobId}/purchase-lookups` (`LOOKUP_PRODUCT` · `SEARCH_PRODUCTS`, `PurchaseProductLookupService`): Spring 이 주문 방식대로 조회하고 [실행기 결과 모양](../../contracts/executor/README.md#결과)으로 동기 응답한다. 조회 실패도 200 + 상태다.
    - `BROWSER`: 목업 쇼핑몰(`SHOP_BASE_URL`, `…/shop/v1`)을 Spring 이 직접 조회한다. 🚨 가정: 실행기 명령 전달 방식이 미정이라 그 전까지 임시로 쓴다 ([architecture.md 미정 사항](architecture.md#미정-사항)). 주소가 비면 `LOOKUP_ERROR`.
-   - `API`: 거래처 서버 상품 목록(`/supplier/v1/products`)에서 `sku` 로 찾는다. 옵션이 없는 상품이라 `options: []`, 판매자 = 응답의 거래처 이름, 도착 예정일 = 오늘(한국) + 상품 `leadTimeDays`. 검색은 이름에 검색어가 들어간 상품 (띄어쓰기 · 대소문자 무시). 거래처 연동(`integration_id`)은 아직 보지 않는다 (목업 거래처 하나).
-   - 응답 → 결과: 200 성공 (품절도 성공 + `inStock: false`, 이때 도착 예정일은 null) · 401 `NEEDS_AUTH`(`AUTH_REQUIRED` · `SESSION_EXPIRED`) · 상품 하나 404 `FAILED` · `PRODUCT_NOT_FOUND` · 그 밖 · 시간 초과(연결 3초 · 응답 10초) · 필수 칸 없음 `FAILED` · `LOOKUP_ERROR`. `commandId` 는 Spring 이 만든다. 시각은 초 단위.
+   - `API`: 거래처 서버 상품 목록(`/supplier/v1/products`)에서 `sku` 로 찾는다. 옵션이 없는 상품이라 `options: []`, 판매자 = 응답의 거래처 이름, 도착 예정일 = 오늘(한국) + 상품 `leadTimeDays`. 검색은 이름에 검색어가 들어간 상품 (띄어쓰기 · 대소문자 무시). 🚨 한계: 거래처 서버 주소가 하나(`SUPPLIER_BASE_URL`)이고 거래처 행과 거래처 서버를 잇는 연동(`integration_id`)을 아직 보지 않아, 매장의 `API` 거래처는 모두 같은 상품 목록을 본다. `API` 거래처가 둘 이상이면 다른 거래처 상품이 그 거래처 제안에 들어갈 수 있다. 발주 실행(P5)에서 주문 보내기와 함께 연동으로 잇는다.
+   - 응답 → 결과: 200 성공 (품절도 성공 + `inStock: false`, 이때 도착 예정일은 null) · 401 `NEEDS_AUTH`(`AUTH_REQUIRED` · `SESSION_EXPIRED`) · 상품 하나 404 `FAILED` · `PRODUCT_NOT_FOUND` · 그 밖 · 시간 초과(연결 3초 · 응답 10초) · 필수 칸 없음 · 요청과 다른 `productId` `FAILED` · `LOOKUP_ERROR`. `commandId` 는 Spring 이 만든다. 시각은 초 단위.
    - 상품 하나 조회 결과(실패 포함)는 Redis `purchase:lookup:{jobId}:{productId}` 에 1시간 남긴다 (그 상품의 마지막 결과). 검색 결과는 남기지 않는다. 검증 · 저장이 이 기록과 대조한다.
 5. **검증** `POST /internal/ai-jobs/{jobId}/purchase-plans/validate` (`PurchasePlanValidator`): 형식 오류는 400, 내용 문제는 200 + `issues`. 저장하지 않는다. 실패 코드는 품목 줄이면 항상 `itemId` 가 있다.
 
@@ -347,6 +348,7 @@ AI 가 거래처 하나에서 살 상품 · 수량을 고르고, Spring 이 다�
    | `QTY_MISMATCH` | `qty` ≠ ⌈필요량 ÷ `unitsPerOrder`⌉. 거래처 최소 주문 수량은 보지 않는다 |
    | `PRICE_LIMIT_EXCEEDED` | 관리 단위 1당 가격(`unitPrice` ÷ `unitsPerOrder`, 소수 넷째 자리 HALF_UP) > `maxUnitPrice`, 또는 같은 거래처 · 같은 품목 마지막 발주(`lastUnitPricesOf`) × (1 + `allowedPriceIncreaseRate`) 초과. 이력이 없으면 상승률은 보지 않는다 |
    | `ARRIVAL_TOO_LATE` | `expectedArrival` > `neededBy` (`neededBy` 가 null 이면 보지 않는다) |
+   | `DUPLICATE_PRODUCT` | 다른 품목 줄이 이미 고른 상품 · 옵션 (옵션 `null` 끼리도 같다). 둘째 줄에 붙는다. 한 주문에 같은 상품 · 옵션은 한 줄만 ([실행기 `PLACE_ORDER`](../../contracts/executor/README.md)) |
    | `ALTERNATIVE_UNCONFIRMED` | 아래 9 |
    | `SUBSTITUTE_NOT_ALLOWED` | 아래 9 |
 

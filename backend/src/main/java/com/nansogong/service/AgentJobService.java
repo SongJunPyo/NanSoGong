@@ -199,6 +199,18 @@ public class AgentJobService {
         return purchasePlanService.validate(job.getId(), job.getStoreId(), target.supplierId(), target.itemIds(), request);
     }
 
+    /**
+     * #305 발주 제안 작업이 맡은 품목 번호 (작업 행 request_params.itemIds). 시작 요청이 진행 중인 작업을 돌려받았을 때
+     * 그 작업에 없는 품목을 알리려고 발주 쪽이 부른다. 끝난 작업이어도 준다. 없거나 발주 제안 작업이 아니면 빈 목록
+     */
+    @Transactional(readOnly = true)
+    public List<Long> purchaseItemIdsOf(Long jobId) {
+        return agentJobRepository.findById(jobId)
+                .filter(job -> job.getJobType() == AgentJobType.PURCHASE_SUGGEST)
+                .map(job -> purchaseTargetOf(job).itemIds())
+                .orElse(List.of());
+    }
+
     /** 발주 제안 작업이고 진행 중이어야 한다 */
     private AgentJob requirePurchaseJob(Long jobId) {
         AgentJob job = agentJobRepository.findById(jobId)

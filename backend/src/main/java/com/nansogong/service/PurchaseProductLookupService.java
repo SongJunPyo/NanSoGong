@@ -36,7 +36,9 @@ import java.util.UUID;
  *   🚨 가정: 실행기 명령 전달 방식이 미정이라 실행기 대신 임시로 부른다 (docs/rules/architecture.md 미정 사항). 실행기가 생기면 이 자리를 바꾼다
  * - API(연동 거래처): 거래처 서버 상품 목록(/products)에서 찾아 바꾼다. 옵션이 없는 상품이라 options 는 빈 목록,
  *   도착 예정일 = 오늘(한국) + 상품 배송 기간 (품절이면 null), 판매자 = 응답의 거래처 이름
- * 응답 상태 → 결과: 200 성공 · 404 PRODUCT_NOT_FOUND · 401 NEEDS_AUTH · 그 밖 · 시간 초과 · 모양 오류 LOOKUP_ERROR (품절이 아니다).
+ *   🚨 한계: 거래처 서버 주소가 하나라 매장의 API 거래처는 모두 같은 목록을 본다 (거래처 ↔ 서버 연결 integration_id 미사용).
+ *   API 거래처가 둘 이상이면 다른 거래처 상품이 섞일 수 있다. 발주 실행(P5)에서 주문 보내기와 함께 연동으로 잇는다
+ * 응답 상태 → 결과: 200 성공 · 404 PRODUCT_NOT_FOUND · 401 NEEDS_AUTH · 그 밖 · 시간 초과 · 모양 오류 · 요청과 다른 productId 는 LOOKUP_ERROR (품절이 아니다).
  * 상품 하나 조회 결과는 Redis 에 작업별로 남겨 검증이 계획 줄 · 대안 사유와 대조한다 (검색 결과는 남기지 않는다: 계획은 상품 조회 값만 쓴다).
  */
 @Slf4j
@@ -95,7 +97,14 @@ public class PurchaseProductLookupService {
         try {
             PurchaseLookupResponse.Product product = read(shop.get().uri("/products/{productId}", productId)
                     .retrieve().body(String.class), PurchaseLookupResponse.Product.class);
-            return wellFormed(product) ? succeeded(withoutArrivalIfOutOfStock(product)) : failed("LOOKUP_ERROR");
+            if (!wellFormed(product)) {
+                return failed("LOOKUP_ERROR");
+            }
+            if (!productId.equals(product.productId())) {   // 다른 상품 결과를 이 상품 조회로 남기지 않는다
+                log.warn("쇼핑몰이 요청과 다른 상품을 돌려줌");
+                return failed("LOOKUP_ERROR");
+            }
+            return succeeded(withoutArrivalIfOutOfStock(product));
         } catch (RestClientResponseException e) {
             return fromError(e, true);
         } catch (RestClientException e) {

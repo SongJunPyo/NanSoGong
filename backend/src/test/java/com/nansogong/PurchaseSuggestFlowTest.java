@@ -178,6 +178,34 @@ class PurchaseSuggestFlowTest {
         mvc.perform(post(start).with(jwt().jwt(j -> j.subject(String.valueOf(other))))).andExpect(status().isForbidden());
     }
 
+    @Test
+    void 같은_거래처_작업이_진행_중이면_그_작업에_없는_품목은_JOB_IN_PROGRESS_로_알린다() throws Exception {
+        Long creamId = item("생크림", ItemUnit.ML, "1000", "3000", "10000", "1000", coupangId, null);
+        long job = startFor(milkId);
+
+        // 진행 중인 쿠팡 작업(우유)을 돌려주고, 새로 고른 생크림은 빠졌다고 알린다 (새 작업 없음)
+        user(post(start).contentType(MediaType.APPLICATION_JSON).content("{\"itemIds\":[" + milkId + "," + creamId + "]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.jobs.length()").value(1))
+                .andExpect(jsonPath("$.jobs[0].created").value(false))
+                .andExpect(jsonPath("$.jobs[0].job.jobId").value(job))
+                .andExpect(jsonPath("$.skipped.length()").value(1))
+                .andExpect(jsonPath("$.skipped[0].itemId").value(creamId))
+                .andExpect(jsonPath("$.skipped[0].reason").value("JOB_IN_PROGRESS"));
+        assertThat(AI.calls.get()).isEqualTo(1);
+
+        // 작업에 있는 품목만 다시 고르면 건너뛴 품목이 없다
+        user(post(start).contentType(MediaType.APPLICATION_JSON).content("{\"itemIds\":[" + milkId + "]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.skipped.length()").value(0));
+
+        // 작업이 끝나면(여기서는 실패) 같은 업무 키로 두 품목을 새로 시작한다
+        jdbc.update("UPDATE ai_job SET status = 'FAILED', error_code = 'TEST', finished_at = now() WHERE ai_job_id = ?", job);
+        long next = startFor(milkId, creamId);
+        assertThat(((List<?>) agentJobRepository.findById(next).orElseThrow().getRequestParams().get("itemIds")).stream()
+                .map(id -> ((Number) id).longValue()).toList()).containsExactlyInAnyOrder(milkId, creamId);
+    }
+
     // ---- 쇼핑몰 거래처 전체 흐름 ----
 
     @Test
@@ -245,6 +273,12 @@ class PurchaseSuggestFlowTest {
         lookup(job, "P-1002").andExpect(jsonPath("$.status").value("NEEDS_AUTH")).andExpect(jsonPath("$.errorCode").value("SESSION_EXPIRED"));
         MALL.on("/shop/v1/products/P-1002", 503, "{\"code\":\"LOOKUP_ERROR\",\"message\":\"오류\"}");
         lookup(job, "P-1002").andExpect(jsonPath("$.status").value("FAILED")).andExpect(jsonPath("$.errorCode").value("LOOKUP_ERROR"));
+        // 요청과 다른 상품을 돌려주면 그 상품 결과로 남기지 않는다 (조회 오류)
+        MALL.on("/shop/v1/products/P-1002", 200, """
+                {"productId":"P-9999","name":"다른 우유","sellerName":"가나다 유업","options":[{"optionId":"OPT-DEFAULT","optionName":"기본"}],
+                 "packQty":10000,"packUnit":"ml","price":1000,"shippingFee":0,"expectedDeliveryDate":"%s","inStock":true}""".formatted(TODAY.plusDays(1)));
+        lookup(job, "P-1002").andExpect(jsonPath("$.status").value("FAILED")).andExpect(jsonPath("$.errorCode").value("LOOKUP_ERROR"))
+                .andExpect(jsonPath("$.data").isEmpty());
         MALL.on("/shop/v1/products/P-1002", 200, """
                 {"productId":"P-1002","name":"우유 1L x 10개","sellerName":"가나다 유업","options":[{"optionId":"OPT-DEFAULT","optionName":"기본"}],
                  "packQty":10000,"packUnit":"ml","price":26000,"shippingFee":0,"expectedDeliveryDate":null,"inStock":false}""");
@@ -339,8 +373,9 @@ class PurchaseSuggestFlowTest {
         return id;
     }
 
-    private long startFor(Long itemId) throws Exception {
-        String body = user(post(start).contentType(MediaType.APPLICATION_JSON).content("{\"itemIds\":[" + itemId + "]}"))
+    private long startFor(Long... itemIds) throws Exception {
+        String ids = String.join(",", java.util.Arrays.stream(itemIds).map(String::valueOf).toList());
+        String body = user(post(start).contentType(MediaType.APPLICATION_JSON).content("{\"itemIds\":[" + ids + "]}"))
                 .andReturn().getResponse().getContentAsString();
         return jobIdAt(body, 0);
     }

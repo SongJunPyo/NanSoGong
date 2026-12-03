@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 /**
  * 발주 계획 검사 · 계산 (#305). DB 없이 맥락 · 조회 기록 · 이력 단가만으로 판단한다.
@@ -29,6 +30,7 @@ class PurchasePlanValidatorTest {
 
     static final long SUPPLIER = 3L;
     static final long MILK = 22L;
+    static final long LATTE_MILK = 23L;
     static final OffsetDateTime CHECKED = OffsetDateTime.of(2026, 12, 2, 10, 0, 2, 0, ZoneOffset.ofHours(9));
     static final LocalDate ARRIVAL = LocalDate.of(2026, 12, 3);
 
@@ -75,11 +77,26 @@ class PurchasePlanValidatorTest {
     }
 
     PurchaseValidateResponse validate(long supplierId, PurchasePlanRequest.Line... lines) {
-        var item = new PurchaseContextResponse.Item(MILK, "우유", ItemUnit.ML, "팩", new BigDecimal("1000"), new BigDecimal("20000"),
+        var inputs = new PurchasePlanValidator.Inputs(SUPPLIER, Map.of(MILK, item(MILK, "우유")), lastPrices, checks::get);
+        return PurchasePlanValidator.validate(inputs, new PurchasePlanRequest(supplierId, List.of(lines)));
+    }
+
+    PurchaseContextResponse.Item item(long itemId, String name) {
+        return new PurchaseContextResponse.Item(itemId, name, ItemUnit.ML, "팩", new BigDecimal("1000"), new BigDecimal("20000"),
                 new BigDecimal("12000"), new BigDecimal("116000"), needQty, needQty == null ? null : needQty.divide(new BigDecimal("1000")),
                 List.of(), neededBy, config);
-        var inputs = new PurchasePlanValidator.Inputs(SUPPLIER, Map.of(MILK, item), lastPrices, checks::get);
-        return PurchasePlanValidator.validate(inputs, new PurchasePlanRequest(supplierId, List.of(lines)));
+    }
+
+    /** 우유 + 라떼용 우유 두 품목 작업 */
+    PurchaseValidateResponse validateWithLatteMilk(PurchasePlanRequest.Line... lines) {
+        var inputs = new PurchasePlanValidator.Inputs(SUPPLIER, Map.of(MILK, item(MILK, "우유"), LATTE_MILK, item(LATTE_MILK, "라떼용 우유")),
+                lastPrices, checks::get);
+        return PurchasePlanValidator.validate(inputs, new PurchasePlanRequest(SUPPLIER, List.of(lines)));
+    }
+
+    static PurchasePlanRequest.Line latteLine(String ref, String option, PurchasePlanRequest.Alternative alternative) {
+        return new PurchasePlanRequest.Line(LATTE_MILK, ref, "우유 1L", option, "가나다 유업", 84, new BigDecimal("1000"),
+                new BigDecimal("2600"), new BigDecimal("3000"), ARRIVAL, CHECKED, alternative);
     }
 
     static List<PurchasePlanIssueCode> codes(PurchaseValidateResponse r) {
@@ -301,6 +318,24 @@ class PurchasePlanValidatorTest {
         assertThat(codes(validate(milkLine(9), other))).containsExactly(PurchasePlanIssueCode.ITEM_NOT_IN_JOB);
         assertThat(codes(validate(milkLine(9), milkLine(9)))).containsExactly(PurchasePlanIssueCode.ITEM_NOT_IN_JOB);
         assertThat(codes(validate(7L, milkLine(9)))).containsExactly(PurchasePlanIssueCode.SUPPLIER_MISMATCH);
+    }
+
+    @Test
+    void 다른_품목이_같은_상품_옵션을_고르면_둘째_줄에_DUPLICATE_PRODUCT() {
+        config = null;
+        var alt = new PurchasePlanRequest.Alternative(PurchaseAlternativeReason.NO_DESIGNATED_PRODUCT, null);
+        looked(product("A-200", "우유 1L", 1000, "ml", 2600, 3000, true, List.of()));   // 옵션 없는 상품: null 끼리도 같은 옵션
+        PurchaseValidateResponse r = validateWithLatteMilk(line("A-200", "우유 1L", null, 84, "1000", 2600, 3000, alt),
+                latteLine("A-200", null, alt));
+        assertThat(r.valid()).isFalse();
+        assertThat(r.issues()).extracting(PurchaseValidateResponse.Issue::code, PurchaseValidateResponse.Issue::itemId)
+                .containsExactly(tuple(PurchasePlanIssueCode.DUPLICATE_PRODUCT, LATTE_MILK));
+
+        // 같은 상품이라도 옵션이 다르면 다른 줄이다
+        looked(product("A-300", "우유 1L", 1000, "ml", 2600, 3000, true,
+                List.of(new PurchaseLookupResponse.Option("OPT-A", "일반"), new PurchaseLookupResponse.Option("OPT-B", "저지방"))));
+        assertThat(validateWithLatteMilk(line("A-300", "우유 1L", "OPT-A", 84, "1000", 2600, 3000, alt),
+                latteLine("A-300", "OPT-B", alt)).valid()).isTrue();
     }
 
     @Test

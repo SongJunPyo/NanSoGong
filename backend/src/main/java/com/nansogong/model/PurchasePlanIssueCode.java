@@ -8,8 +8,10 @@ package com.nansogong.model;
  * / QTY_MISMATCH 주문 수량 ≠ ⌈필요량 ÷ 상품 1개의 양⌉ / PRICE_LIMIT_EXCEEDED 관리 단위당 최대 가격 · 허용 상승률 초과
  * / ARRIVAL_TOO_LATE 필요일보다 늦게 옴 / SUBSTITUTE_NOT_ALLOWED 대안이 대체 허용 조건에 맞지 않음
  * / ALTERNATIVE_UNCONFIRMED 지정 상품이 아닌데 확인된 사유가 없음 (또는 지정 상품 · 옵션과 다름)
+ * / DUPLICATE_PRODUCT 다른 품목 줄이 이미 고른 상품 · 옵션 (한 주문에 같은 상품 · 옵션이 두 줄이면 실행기 PLACE_ORDER 가 거절한다)
  */
 public enum PurchasePlanIssueCode {
     ITEM_NOT_IN_JOB, SUPPLIER_MISMATCH, PRODUCT_MISMATCH, PACK_UNIT_UNKNOWN, NO_NEED, QTY_MISMATCH,
-    PRICE_LIMIT_EXCEEDED, ARRIVAL_TOO_LATE, SUBSTITUTE_NOT_ALLOWED, ALTERNATIVE_UNCONFIRMED
+    PRICE_LIMIT_EXCEEDED, ARRIVAL_TOO_LATE, SUBSTITUTE_NOT_ALLOWED, ALTERNATIVE_UNCONFIRMED,
+    DUPLICATE_PRODUCT
 }
