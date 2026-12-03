@@ -48,7 +48,7 @@ function PromotionHub() {
       <Eyebrow>AI 추천 · 승인 대기 {list.data ? `${pending}건` : '확인 중'}</Eyebrow>
       <H1>{'에이전트가 추천한\n프로모션이에요'}</H1>
 
-      <SuggestCard suggest={suggest} />
+      <div id="ai-benefit-recommendations" tabIndex={-1} className="scroll-mt-32 outline-none"><SuggestCard suggest={suggest} /></div>
 
       {list.isError && (
         <Card tone="warn">

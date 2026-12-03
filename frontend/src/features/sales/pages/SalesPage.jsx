@@ -62,7 +62,7 @@ function SalesContent() {
       </Card> : <>
         {data && salesConnectionNotice(data.connections) && <Card tone="amber"><P>{salesConnectionNotice(data.connections)}</P><Link to="/settings/integrations" className="min-h-11 content-center font-bold text-woori-deep">연동 관리</Link></Card>}
         <SalesHero data={data} range={range} loading={query.isLoading} />
-        <SalesAiSummaryCard key={`${range.from}:${range.to}`} period={{ ...range, compareFrom: compare.from, compareTo: compare.to }} />
+        <div id="ai-sales-analysis" tabIndex={-1} className="scroll-mt-32 outline-none"><SalesAiSummaryCard key={`${range.from}:${range.to}`} period={{ ...range, compareFrom: compare.from, compareTo: compare.to }} /></div>
         <SalesTrend data={data} groupBy={groupBy} onGroupByChange={setGroupBy} loading={query.isLoading} />
       </>}
     </>

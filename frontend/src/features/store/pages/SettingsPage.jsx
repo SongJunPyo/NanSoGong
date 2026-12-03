@@ -3,6 +3,8 @@ import { Card, ListRow, P } from '@/components/common/ui'
 import { useMyMember, useMyStores, useLogout } from '@/hooks/useAuthSession'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import AuthButton from '@/components/auth/AuthButton'
+import { Switch } from '@/components/ui/switch'
+import { useAiAssistantStore } from '@/store/useAiAssistantStore'
 
 const Group = ({ title, children }) => (
   <>
@@ -20,6 +22,8 @@ export default function SettingsPage() {
   const storeId = useStoreSelection(state => state.storeId)
   const store = stores.data?.find(item => item.storeId === storeId)
   const logout = useLogout()
+  const isAssistantEnabled = useAiAssistantStore((state) => state.isAssistantEnabled)
+  const setAssistantEnabled = useAiAssistantStore((state) => state.setAssistantEnabled)
   return (
     <Screen title="설정">
       <Card>
@@ -42,6 +46,9 @@ export default function SettingsPage() {
       <Group title="운영">
         <ListRow title="알림 설정" to="/settings/notifications" />
         <ListRow title="운영 일정 관리" to="/schedule/new" />
+      </Group>
+      <Group title="환경설정">
+        <Switch label="AI 기능 도우미" description="마스코트가 필요한 AI 화면을 안내해요. 이 기기에만 저장되며 AI 기능은 그대로 사용할 수 있어요." checked={isAssistantEnabled} onCheckedChange={setAssistantEnabled} />
       </Group>
       <Group title="보안">
         <ListRow title="민감 정보 잠금" value="켜짐" to="/settings/lock" />
