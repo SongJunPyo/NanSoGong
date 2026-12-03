@@ -14,6 +14,8 @@
 - 분석은 새 제안을 만들지 않는다. 결정 대기 제안을 suggestionId 로 가리키기만 한다. 충돌 표시는 승인을 막지 않는다.
 - 부족한 자료(missing)가 있어도 쓰는 쪽을 부른다. 읽지 못한 묶음은 null 그대로 넘긴다 (0 으로 바꾸지 않는다).
 - 다시 쓰기 한도(MAX_REVISIONS)를 다 써도 검사에 걸리면 아무것도 저장하지 않고 실패로 끝낸다 (걸린 항목만 빼고 저장하지 않는다).
+- 같은 제안 충돌이 두 번 나오면 검사에 올리지 않고 뒤의 것을 지운다 (without_repeated_conflicts). 틀린 내용이 아니라 같은 줄이 겹친 것이고,
+  홈 분석은 하루 한 번만 자동으로 시작해서 이것 때문에 요약 · 처리할 일까지 저장하지 못하면 안 된다.
 - 맥락 · 저장이 400 · 404 · 409 면 SpringRejected 가 그대로 올라가 작업 실행기가 SPRING_REJECTED 로 끝낸다.
 - 같은 jobId(thread)로 다시 실행해도, 이미 끝난 작업이면 아무것도 하지 않는다. 저장을 다시 보내도 Spring 이 처음 결과를 돌려준다.
 
@@ -28,7 +30,8 @@
   DUPLICATE 는 겹치는 다른 제안 번호가 있어야 하고, STOCK_SHORTAGE 는 relatedSuggestionId 가 null 이다
   (이 둘은 Spring 이 보지 않는다. 화면이 뜻을 알 수 없는 충돌을 저장하지 않으려고 여기서 본다)
 - 한계
-  - 숫자가 맥락에 있는지만 본다. 다른 항목에 붙인 숫자 · 반대로 쓴 증감 방향은 통과한다 (매출 분석과 같다)
+  - 숫자가 맥락에 있는지와 증감 방향(오늘 매출 · 주문 수의 증감, 확실할 때만)만 본다. 다른 항목에 붙인 숫자는 통과한다 (매출 분석과 같다)
+  - 증감 방향 검사는 "늘었다 · 줄었다" 꼴만 본다. 홈 프롬프트가 쓰게 하는 "많아요 · 적어요" 는 보지 않는다 (어느 날 기준인지 코드가 알 수 없다)
   - 충돌이 실제로 맞는지(그 제안이 부족한 재료를 쓰는지, 두 제안이 정말 겹치는지)는 보지 않는다
   - 맥락에 일수 칸이 없어 "7일 안" 같은 일수는 그 일(日)이 맥락 날짜에 있을 때만 통과한다
   - UTC 로 온 시각(sales.syncedUntil)은 적힌 날짜 그대로 본다 (한국 날짜와 하루 다를 수 있다)
@@ -43,12 +46,12 @@ from langgraph.graph import END, START, StateGraph
 
 from app.clients.spring import SpringClient
 from app.graphs import sales_analysis
-from app.graphs.sales_analysis import NONE, AnalysisGenerationError, AnalysisOutcome, unknown_numbers
+from app.graphs.sales_analysis import NONE, AnalysisGenerationError, AnalysisOutcome, unknown_numbers, wrong_directions
 from app.models.home_analysis import HomeAnalysisContext, HomeAnalysisDraft, HomeAnalysisResult
 from app.prompts import render
 
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "home-analysis/1"
+GRAPH_VERSION = "home-analysis/3"               # 2: 같은 제안 충돌은 한 번만 (프롬프트 지시 · 뒤의 것 지우기) / 3: 증감 방향 검사 (#346)
 MAX_REVISIONS = 2                               # 검사에 걸렸을 때 다시 쓰게 하는 횟수 (매출 분석과 같다)
 # 프롬프트에 보여 주는 맥락 home 의 칸 (이 순서). 기준 시각(dataAsOf)은 넣지 않고, 부족한 자료(missing)는 뜻을 붙여 따로 넣는다
 PROMPT_BUNDLES = ("businessDate", "sales", "inventory", "receiving", "weather", "upcomingHolidays")
@@ -82,30 +85,39 @@ def _without_ids(value: Any) -> Any:
     return value
 
 
-def allowed_keys(context: dict[str, Any]) -> set[tuple]:
-    """문장에 쓸 수 있는 숫자 · 날짜의 키. context 는 맥락 응답 JSON 모양이다 (model_dump(mode="json")).
+def _sales_shaped(context: dict[str, Any]) -> dict[str, Any]:
+    """매출 분석의 검사는 맥락의 sales 묶음 아래를 읽는다. 홈 묶음을 그 자리에 넣어 같은 규칙을 쓴다."""
+    return {"sales": _without_ids(context["home"]), "pendingSuggestions": context["pendingSuggestions"]}
 
-    매출 분석의 allowed_keys 는 맥락의 sales 묶음 아래를 읽는다. 홈 묶음을 그 자리에 넣어 같은 규칙을 쓴다.
-    """
-    return sales_analysis.allowed_keys({
-        "sales": _without_ids(context["home"]),
-        "pendingSuggestions": context["pendingSuggestions"],
-    })
+
+def allowed_keys(context: dict[str, Any]) -> set[tuple]:
+    """문장에 쓸 수 있는 숫자 · 날짜의 키. context 는 맥락 응답 JSON 모양이다 (model_dump(mode="json"))."""
+    return sales_analysis.allowed_keys(_sales_shaped(context))
+
+
+def change_signs(context: dict[str, Any]) -> dict:
+    """방향을 알 수 있는 증감 값 (오늘 매출 · 주문 수의 증감). 규칙은 매출 분석 change_signs 와 같다."""
+    return sales_analysis.change_signs(_sales_shaped(context))
 
 
 def draft_problems(draft: HomeAnalysisDraft, context: dict[str, Any]) -> list[str]:
     """이 출력을 저장하면 안 되는 이유들. 빈 목록이면 통과."""
     allowed = allowed_keys(context)
+    signs = change_signs(context)
     pending = {s["suggestionId"]: s["suggestionType"] for s in context["pendingSuggestions"]}
     problems: list[str] = []
 
     texts = [(f"요약 {i}", line) for i, line in enumerate(draft.summary, 1)]
-    texts += [(f"처리할 일 {i}", f"{task.title} {task.reason}") for i, task in enumerate(draft.tasks, 1)]
+    # 칸은 줄바꿈으로 잇는다 (앞 칸 끝의 숫자에 뒤 칸 첫 낱말이 붙어 증감 방향으로 읽히지 않게)
+    texts += [(f"처리할 일 {i}", f"{task.title}\n{task.reason}") for i, task in enumerate(draft.tasks, 1)]
     texts += [(f"제안 충돌 {i}", conflict.reason) for i, conflict in enumerate(draft.conflicts, 1)]
     for label, text in texts:
         unknown = unknown_numbers(text, allowed)
         if unknown:
             problems.append(f"{label}: 받은 자료에 없는 숫자 {', '.join(unknown)}")
+        wrong = wrong_directions(text, signs)
+        if wrong:
+            problems.append(f"{label}: 증감 방향이 자료와 반대인 숫자 {', '.join(wrong)}")
 
     for i, task in enumerate(draft.tasks, 1):
         if task.suggestion_id is None:
@@ -134,6 +146,20 @@ def draft_problems(draft: HomeAnalysisDraft, context: dict[str, Any]) -> list[st
         elif related not in pending:
             problems.append(f"제안 충돌 {i}: 결정 대기 제안 목록에 없는 relatedSuggestionId {related}")
     return problems
+
+
+def without_repeated_conflicts(draft: HomeAnalysisDraft) -> HomeAnalysisDraft:
+    """같은 제안 충돌이 두 번 나오면 앞의 것만 남긴다.
+
+    - DUPLICATE: 두 제안의 쌍이 같으면 같은 충돌이다. 번호 순서를 바꾼 것도 같다(frozenset). 뒤의 것의 reason 은 버린다 (같은 겹침의 설명이다)
+    - STOCK_SHORTAGE: 제안과 reason 이 모두 같을 때만 같은 충돌이다. reason 이 다르면 다른 재료일 수 있어 둘 다 남긴다
+    """
+    first: dict[tuple, Any] = {}
+    for conflict in draft.conflicts:
+        pair = frozenset((conflict.suggestion_id, conflict.related_suggestion_id))
+        same = pair if conflict.kind == "DUPLICATE" else (conflict.suggestion_id, conflict.reason)
+        first.setdefault((conflict.kind, same), conflict)       # 이미 있는 키면 넣지 않는다 = 앞의 것만 남는다
+    return draft.model_copy(update={"conflicts": list(first.values())})
 
 
 # ---------- 프롬프트 · LLM ----------
@@ -248,6 +274,7 @@ def build_home_analysis_graph(spring: SpringClient, writer: HomeAnalysisWriter, 
             draft = writer.write(HomeAnalysisContext.model_validate(state["context"]), previous, problems or None)
         except AnalysisGenerationError:
             return {"outcome": AnalysisOutcome.GENERATION_FAILED.value}
+        draft = without_repeated_conflicts(draft)
         return {"draft": draft.model_dump(mode="json"), "revisions": state["revisions"] + (1 if problems else 0)}
 
     def check(state: HomeAnalysisState) -> dict:

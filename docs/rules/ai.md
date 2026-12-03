@@ -2,7 +2,7 @@
 
 AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수요 예측)을 만들 때 지킬 규칙입니다. 구성 요소와 Spring · Python 경계는 [아키텍처](architecture.md), 발주 · 쿠폰 · 메뉴의 업무 규칙은 [도메인 규칙](domain.md)에 있습니다.
 
-> **AI 흐름은 Python · LangGraph로 만듭니다** (최상위 `ai/`). 지금은 작업 접수 · 워커 · 레시피 초안 흐름(신메뉴 추천 모드 포함) · 메뉴 개선 추천 흐름(가짜 Spring · 가짜 LLM 테스트까지) · 쿠폰 제안 흐름(로컬에서 실제 Spring 내부 API · 가짜 LLM 으로 작업 시작부터 검토 대기 · 보류 저장, 승인까지 확인) · 매출 AI 분석 흐름(로컬에서 실제 Spring 내부 API · 실제 Claude `claude-haiku-5-5` 로 작업 시작부터 결과 저장 · 조회까지 확인) · 수요예측 API(LightGBM `lgbm-v2`) · Spring 내부 API 클라이언트 · LangSmith 추적 틀 · JSON 로그까지 있고, 신메뉴 추천은 로컬에서 실제 Spring 내부 API · 실제 OpenAI 모델로 작업 시작부터 제안 저장 · 화면 상세 조회까지 이어서 돌려 봤습니다. 실제 Claude 호출은 매출 AI 분석에서만 확인했고, 실제 LangSmith 추적 확인은 아직입니다. Spring은 레시피 초안 · 신메뉴 추천 · 메뉴 개선 추천(사장님 요청 · 매일 05:00 자동) · 쿠폰 제안 · 매출 AI 분석 작업 시작, 작업 조회 · 제안 조회 · 매출 분석 결과 조회 API, Spring → Python 접수 호출(`AgentJobStartService`), 수요예측 입력 집계 · 호출 · 재시도 · 응답 검증 · 저장(`AgentForecastInputService` · `AgentForecastRunService` · `AgentForecastClient` · `AgentForecastService`, 매일 04:00 자동 `AgentForecastJob`), 신메뉴 추천 맥락 · 트렌드 내부 API, 쿠폰 맥락 · 조건 검증 내부 API, 매출 분석 맥락 · 결과 저장 내부 API까지 있습니다. 작업 취소는 아직 없습니다. 백엔드의 `ai/` 패키지와 Spring AI 의존성 · 설정은 비어 있는 틀로만 남아 있습니다. 같은 업무의 AI 호출을 Java와 Python 양쪽에 만들지 않습니다.
+> **AI 흐름은 Python · LangGraph로 만듭니다** (최상위 `ai/`). 지금은 작업 접수 · 워커 · 레시피 초안 흐름(신메뉴 추천 모드 포함) · 메뉴 개선 추천 흐름(가짜 Spring · 가짜 LLM 테스트까지) · 쿠폰 제안 흐름(로컬에서 실제 Spring 내부 API · 가짜 LLM 으로 작업 시작부터 검토 대기 · 보류 저장, 승인까지 확인) · 매출 AI 분석 흐름(로컬에서 실제 Spring 내부 API · 실제 Claude `claude-haiku-5-5` 로 작업 시작부터 결과 저장 · 조회까지 확인) · 홈 AI 운영 분석 흐름(로컬에서 실제 Spring 내부 API · 실제 Claude `claude-haiku-5-5` 로 작업 시작부터 결과 저장 · 홈 브리핑 조회까지 확인) · 발주 제안 흐름(가짜 Spring · 가짜 선택기 테스트까지) · 수요예측 API(LightGBM `lgbm-v2`) · Spring 내부 API 클라이언트 · LangSmith 추적 틀 · JSON 로그까지 있고, 신메뉴 추천은 로컬에서 실제 Spring 내부 API · 실제 OpenAI 모델로 작업 시작부터 제안 저장 · 화면 상세 조회까지 이어서 돌려 봤습니다. 실제 Claude 호출은 매출 AI 분석 · 홈 AI 운영 분석에서만 확인했고, 실제 LangSmith 추적 확인은 아직입니다. Spring은 레시피 초안 · 신메뉴 추천 · 메뉴 개선 추천(사장님 요청 · 매일 05:00 자동) · 쿠폰 제안 · 매출 AI 분석 · 홈 AI 운영 분석(홈 화면이 진입할 때 부르면 하루 한 번 시작 · 다시 분석. 화면 연결 전) 작업 시작, 작업 조회 · 제안 조회 · 매출 분석 결과 조회 · 홈 분석 결과 조회(홈 브리핑 `aiAnalysis`) API, Spring → Python 접수 호출(`AgentJobStartService`), 수요예측 입력 집계 · 호출 · 재시도 · 응답 검증 · 저장(`AgentForecastInputService` · `AgentForecastRunService` · `AgentForecastClient` · `AgentForecastService`, 매일 04:00 자동 `AgentForecastJob`), 레시피 초안 맥락 · 검증 내부 API, 메뉴 개선 맥락 내부 API, 신메뉴 추천 맥락 · 트렌드 내부 API, 쿠폰 맥락 · 조건 검증 내부 API, 매출 분석 · 홈 분석 맥락 · 결과 저장 내부 API까지 있습니다. 작업 취소는 아직 없습니다. 백엔드의 `ai/` 패키지와 Spring AI 의존성 · 설정은 비어 있는 틀로만 남아 있습니다. 같은 업무의 AI 호출을 Java와 Python 양쪽에 만들지 않습니다.
 
 ## 기본 원칙
 
@@ -48,8 +48,8 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 | Python 추가 검사 | Spring 검증 뒤 기존 메뉴와 이름이 같거나(띄어쓰기 · 영문 대소문자 무시), 새 재료(`NEW_ITEM`)가 2개를 넘거나, 매장 품목으로 연결된 재료가 하나도 없거나, 트렌드 자료가 없는데 `reason` 에 "검색" · "트렌드"가 있으면(`TREND_WITHOUT_DATA`) 수정을 요청한다. 수정 때는 메뉴 이름도 바꿀 수 있다 |
 | 기준 날짜 | 작업 시작 때 한 번 정해 수정 단계도 같은 날짜를 쓴다 |
 | 트렌드 | 고른 검색어로 초안 전에 `trends` 를 한 번 조회한다 (최근 12주 상대 검색 관심도). 검색어가 없으면 부르지 않는다. 호출이 실패하면(오류 종류만 경고 로그) `keywords: []` · `trends: null` 로 계속한다. 트렌드 자료 없음 = `null` · `available: false` · `mock: true`(목업은 어떤 검색어든 첫 주만 100) · 모든 검색어 자료 없음이다. 이때 LLM 에는 "트렌드 자료 없음"으로 알리고 `evidence.trends` 에는 응답 그대로 둔다. 검색어 · 트렌드는 체크포인트에 남아 수정 · 재시도 때 다시 부르지 않는다 |
-| 결과 | `suggestion`(`MENU`), 제목 `신메뉴 추천: <메뉴 이름>`, `payload` = 정리한 LLM 출력 + `keywords`(조회한 검색어). `evidence` = 검증 결과 칸(레시피 초안과 같은 모양) + `usedItems` · `newItems`(검증 결과에서) · `sales` · `dataGaps`(맥락 그대로) · `trends`(응답 그대로, 조회하지 않았거나 실패하면 `null`) · `stock`(지금은 항상 `null`. 재고는 LLM 입력에만 쓴다) · `baseDate` · `focus`. 근거의 숫자는 Spring이 준 값을 옮겨 적는다. LLM 이 만들지 않는다 |
-| 아직 없음 | 재고 근거(`evidence.stock`) · 날씨 |
+| 결과 | `suggestion`(`MENU`), 제목 `신메뉴 추천: <메뉴 이름>`, `payload` = 정리한 LLM 출력 + `keywords`(조회한 검색어). `evidence` = 검증 결과 칸(레시피 초안과 같은 모양) + `usedItems` · `newItems`(검증 결과에서) · `sales` · `dataGaps`(맥락 그대로) · `trends`(응답 그대로, 조회하지 않았거나 실패하면 `null`) · `stock`(레시피에 쓴 매장 품목의 맥락 재고 그대로. 모르면 `null`, 음수도 그대로. 재고를 아는 품목이 하나도 없거나 넣을 줄이 없으면 칸 전체가 `null`) · `baseDate` · `focus`. 근거의 숫자는 Spring이 준 값을 옮겨 적는다. LLM 이 만들지 않는다 |
+| 아직 없음 | 날씨. 재고 근거(`evidence.stock`)는 저장만 하고 화면에는 아직 나오지 않는다 (Spring 응답 · 화면에 칸이 없다) |
 
 ### 옵션 레시피 초안
 
@@ -104,21 +104,23 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 |---|---|
 | 작업 입력 | `scope` · `from` · `to` · `compareFrom` · `compareTo`. 운영 분석은 접수가 `scope` 로 입력 모양을 고른다 (`SALES` 는 이 모양, `HOME` 은 [홈 AI 운영 분석](#홈-ai-운영-분석)). `scope` 가 없거나 모르는 값이거나 그 `scope` 의 칸이 맞지 않으면 접수에서 400 `INVALID_JOB_INPUT` 이다 |
 | 맥락 | `sales-analysis-context` 를 한 번 읽는다: Spring이 계산한 두 기간의 매출 · 요일별 평균 · 비용 · 예상 이익 · 증감, 부족한 자료 코드(`missing`), 검토 대기 제안 목록. 404 · 409 면 LLM 을 부르지 않고 `FAILED`(`SPRING_REJECTED`)로 끝낸다 |
+| 맥락 조회 대기 | Python HTTP 클라이언트는 매출 맥락 조회에서 다음 응답 데이터 조각을 받을 때까지 최대 60초 기다린다 (`read` 제한). 전체 응답 시간의 상한은 아니다. 연결·전송·풀 대기는 각각 기본 10초를 유지한다. 상품 조회(`lookup_product` · `search_products`)는 예외로 `LOOKUP_TIMEOUT`을 사용해 연결·읽기·전송·풀 대기를 각각 60초로 둔다. 그 밖의 내부 요청(결과 저장·진행 보고 등)은 기본 10초를 따른다. 시간 초과를 가짜 맥락이나 분석 성공으로 바꾸지 않는다 |
 | LLM 입력 | 맥락 `sales` 의 묶음을 받은 값 그대로(JSON) 넣는다. 코드가 새 숫자(차이 · 비율 · 합계)를 계산해 넣지 않는다. 부족한 자료는 코드별 안내 문장으로, 검토 대기 제안은 번호 · 유형 · 제목 · 요약 · 기준일 표로 넣는다. `dataAsOf` 는 보내지 않는다. 부족한 자료가 있어도 LLM 을 부른다 (그 사실을 밝히고 `REVIEW` 로 보완을 안내하게 한다) |
 | LLM 출력 | `SalesAnalysisDraft`: 원인 설명 `causes` · 운영 제안 `actions`. 계약의 개수 · 글자 수 한도와 `REVIEW` 의 `suggestionId: null` 은 Python 모델이 형식 오류로 잡는다 |
 | 코드가 채움 | 결과의 `dataAsOf` · `missing` 은 맥락 값, `period` · `comparePeriod` 는 작업 입력 값을 코드가 옮긴다. LLM 이 쓰지 않는다 |
 | 숫자 검사 | 문장(`observed` · `basis` · `title` · `reason`)에 적힌 숫자는 맥락 `sales` 에 있는 값이어야 한다. 값으로 비교한다 (부호 · 쉼표 · 소수 표기 차이는 같은 숫자: `-25.0` = "25%"). 반올림한 값("약 63%")과 단위를 바꾼 값("2만원" · "3천원" · "2배")은 없는 숫자로 본다. 제안 번호와 기준 시각의 시 · 분은 숫자로 쓸 수 없다 |
 | 날짜 검사 | 맥락에 있는 날짜만 쓴다: `2026-11-02` · "11월 2일"(월 · 일을 짝으로 본다) · "11월" · "2일" · "2026년". 날짜의 연 · 월 · 일은 날짜 단위가 붙었을 때만 통한다 (10월의 10 이 "10%" 로 통하지 않는다). "N일" 은 날짜의 일이거나 일수 칸(`days` · `receivedDays` · `compareDays`)의 값일 때만 통한다 |
 | 제안 인용 | 검토 대기 제안의 제목 · 요약에 적힌 숫자 · 날짜는 적힌 그대로 쓸 수 있다 ("1만원 할인") |
+| 증감 방향 검사 | 증감 값 바로 뒤에 자료와 반대인 낱말이 붙으면 걸린다 (`-25.0` 인데 "25% 늘었습니다"). 확실할 때만 잡는다: 증감 값(이름이 `Change` 로 끝나는 칸 아래의 `amount` · `rate`, 이름이 `RatePoint` 로 끝나는 칸) 중 부호가 하나로만 나오고 다른 칸 · 제안 글에는 없는 값이어야 하고, 일어났다고 말하는 과거형(늘었 · 증가했 · 올랐 · 상승했 / 줄었 · 감소했 · 떨어졌 · 내렸 · 하락했 + "…습니다 · …어요 · …고 · …지만 · …다")이 숫자 바로 뒤(단위 · "이나" 같은 정도 표현만 사이에 둠)에 있어야 한다. 보지 않는 것: "많다 · 적다"(어느 기간 기준인지에 따라 방향이 뒤집힌다), 명사 · 목표 · 가정 · 부정 꼴("25% 증가가 필요" · "늘었다면" · "증가한 것은 아닙니다"), 같은 문장의 숫자 앞에 뜻을 뒤집는 낱말(손실 · 적자 · 감소 · 증가 · 폭 등)이 있는 문장("적자가 … 늘었습니다"), 숫자에 부호를 붙여 쓴 문장. 칸(`observed` 와 `basis`, `title` 과 `reason`)을 넘어서 붙여 읽지 않는다 |
 | 제안 번호 검사 | `suggestionId` 는 맥락의 검토 대기 제안 번호여야 하고 `type` 이 그 제안의 유형과 같아야 한다 (어기면 Spring 저장이 400 이라 먼저 잡는다) |
 | 다시 쓰기 | 검사에 걸리면 직전 출력과 문제 목록을 주고 다시 쓰게 한다. 한도는 `MAX_REVISIONS` = 2 (LLM 호출은 한 번 실행에 최대 3번). 한도까지 걸리면 저장 없이 `FAILED`(`VALIDATION_FAILED`). 걸린 항목만 빼고 저장하지 않는다 |
 | 형식 오류 | 다시 쓰지 않고 저장 없이 `FAILED`(`GENERATION_FAILED`) |
 | 결과 | `analysis-result` 로 저장한 뒤 `SUCCEEDED` 를 보고한다 (제안 번호 없음). 저장이 400 · 404 · 409 면 `SPRING_REJECTED` |
-| 검사가 못 잡는 것 | 숫자가 맥락에 있는지만 본다. 맥락의 숫자를 다른 항목에 붙인 문장, 증감 방향을 반대로 쓴 문장, 분석 기간 밖이지만 맥락에 있는 날짜(자료 기준 시각 · 제안 기준일)는 통과한다. 프롬프트 규칙으로만 막는다. "11/2" · "2026.11.02" 같은 표기는 맞는 날짜여도 없는 숫자로 본다 (프롬프트가 표기를 정한다) |
+| 검사가 못 잡는 것 | 숫자가 맥락에 있는지와 위의 증감 방향만 본다. 맥락의 숫자를 다른 항목에 붙인 문장, 증감 방향 검사가 보지 않는 문장(같은 값이 다른 칸에도 있을 때 포함), 분석 기간 밖이지만 맥락에 있는 날짜(자료 기준 시각 · 제안 기준일)는 통과한다. 프롬프트 규칙으로만 막는다. "11/2" · "2026.11.02" 같은 표기는 맞는 날짜여도 없는 숫자로 본다 (프롬프트가 표기를 정한다) |
 
 ### 홈 AI 운영 분석
 
-홈 "오늘의 운영 브리핑"의 AI 요약 · 처리할 일 · 제안 충돌 글을 쓴다 (`ai/app/graphs/home_analysis.py`, 작업 `OPERATIONS_ANALYSIS` · `scope: HOME`, 업무 규칙은 [도메인 규칙 홈 AI 운영 분석](domain.md#홈-ai-운영-분석-165)). 흐름(`load_context → generate → check → save`) · 결과 저장 위치(`ai_job.result`) · 숫자 · 날짜 검사 방식 · 다시 쓰기 한도 · 형식 오류 처리는 [매출 AI 분석](#매출-ai-분석)과 같다. 아래에는 다른 점만 적는다. Spring과 주고받는 모양은 [홈 분석 계약 예시](../../contracts/home-analysis/README.md)를 따른다.
+홈 "오늘의 운영 브리핑"의 AI 요약 · 처리할 일 · 제안 충돌 글을 쓴다 (`ai/app/graphs/home_analysis.py`, 작업 `OPERATIONS_ANALYSIS` · `scope: HOME`, 업무 규칙은 [도메인 규칙 홈 AI 운영 분석](domain.md#홈-ai-운영-분석-165)). 흐름(`load_context → generate → check → save`) · 결과 저장 위치(`ai_job.result`) · 숫자 · 날짜 · 증감 방향 검사 방식 · 다시 쓰기 한도 · 형식 오류 처리는 [매출 AI 분석](#매출-ai-분석)과 같다. 아래에는 다른 점만 적는다. Spring과 주고받는 모양은 [홈 분석 계약 예시](../../contracts/home-analysis/README.md)를 따른다.
 
 | 항목 | 규칙 |
 |---|---|
@@ -130,9 +132,9 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 | 코드가 채움 | 결과의 `dataAsOf` · `missing` 은 맥락 값, `businessDate` 는 작업 입력 값을 코드가 옮긴다. LLM 이 쓰지 않는다 |
 | 숫자 · 날짜 검사 | 문장(`summary` · `title` · `reason`)에 적힌 숫자 · 날짜는 맥락 `home` 에 있는 값이어야 한다. 이름이 `Id` 로 끝나는 번호 칸의 값은 숫자로 쓸 수 없다. 맥락에 일수 칸이 없어서 "N일" 은 날짜의 일일 때만 통한다 ("7일 안" 같은 일수는 걸린다) |
 | 처리할 일 검사 | `suggestionId` 는 `type` 이 `PURCHASE` · `COUPON` · `MENU` 일 때만 쓸 수 있고, 맥락의 결정 대기 제안 번호이면서 유형이 `type` 과 같아야 한다 (어기면 Spring 저장이 400 이라 먼저 잡는다) |
-| 제안 충돌 검사 | `suggestionId` · `relatedSuggestionId` 는 결정 대기 제안 번호여야 한다 (어기면 Spring 400). `DUPLICATE` 는 자기 자신이 아닌 `relatedSuggestionId` 가 있어야 하고, `STOCK_SHORTAGE` 는 `relatedSuggestionId` 가 `null` 이다 (이 둘은 Spring 이 보지 않는다. 뜻을 알 수 없는 충돌을 저장하지 않으려고 Python 이 본다) |
+| 제안 충돌 검사 | `suggestionId` · `relatedSuggestionId` 는 결정 대기 제안 번호여야 한다 (어기면 Spring 400). `DUPLICATE` 는 자기 자신이 아닌 `relatedSuggestionId` 가 있어야 하고, `STOCK_SHORTAGE` 는 `relatedSuggestionId` 가 `null` 이다 (이 둘은 Spring 이 보지 않는다. 뜻을 알 수 없는 충돌을 저장하지 않으려고 Python 이 본다). 같은 충돌이 두 번 나오면 검사에 올리지 않고 코드가 뒤의 것을 지운다: `DUPLICATE` 는 두 제안의 쌍이 같을 때(순서만 바꾼 것 포함), `STOCK_SHORTAGE` 는 제안과 `reason` 이 모두 같을 때. 다시 쓰게 하지 않는 것은 하루 한 번 자동 분석이 같은 줄 하나로 실패하지 않게 하기 위해서다 |
 | 결과 | `home-analysis-result` 로 저장한 뒤 `SUCCEEDED` 를 보고한다 (제안 번호 없음). 저장이 400 · 404 · 409 면 `SPRING_REJECTED` |
-| 검사가 못 잡는 것 | 매출 AI 분석의 한계에 더해, 충돌이 실제로 맞는지(그 제안이 부족한 재료를 쓰는지, 두 제안이 정말 겹치는지)는 보지 않는다. 아래는 프롬프트 규칙으로만 막는다: 영업 중인 오늘 매출의 증감률로 단정하지 않기, 추정 재고 · 도착 예정일을 확정처럼 쓰지 않기, 날씨 · 공휴일을 매출 원인으로 단정하지 않기(목업 날씨 `mock: true` 는 쓰지 않기), 읽지 못한 자료(`…_UNAVAILABLE`)를 처리할 일로 만들지 않기 |
+| 검사가 못 잡는 것 | 매출 AI 분석의 한계에 더해, 충돌이 실제로 맞는지(그 제안이 부족한 재료를 쓰는지, 두 제안이 정말 겹치는지)는 보지 않는다. 증감 방향 검사는 "늘었다 · 줄었다" 꼴만 봐서, 홈 프롬프트가 쓰게 하는 "많아요 · 적어요" 로 방향을 반대로 쓴 문장은 통과한다. 아래는 프롬프트 규칙으로만 막는다: 영업 중인 오늘 매출의 증감률로 단정하지 않기, 추정 재고 · 도착 예정일을 확정처럼 쓰지 않기, 날씨 · 공휴일을 매출 원인으로 단정하지 않기(목업 날씨 `mock: true` 는 쓰지 않기), 읽지 못한 자료(`…_UNAVAILABLE`)를 처리할 일로 만들지 않기 |
 
 ## 공통 작업 순서
 
@@ -192,14 +194,14 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 - 모델(`lgbm-v2`)은 학습에 있던 매장 · 메뉴만 예측한다. 학습에 없던 매장 · 메뉴는 기준값(같은 요일 최근 평균)으로 예측하고, 줄마다 `drivers.method`(`MODEL` · `BASELINE`)로 구분한다. 새 매장 · 메뉴를 모델에 넣는 정기 재학습은 미정이다.
 - `model_version` 은 피처 구성이 같은 동안 고정 이름이다 (피처가 바뀌면 `v3`). 다시 학습해도 이름을 바꾸지 않고 학습 기준일은 `drivers.trainedUntil` 에 둔다.
 - 응답에는 예측 기간 · 수량 · 모델 버전 · 데이터 기준 시각을 넣는다. Spring이 검증 · 저장하고 발주량 계산에 쓴다.
-- 입력 판매량은 지금의 POS 메뉴 연결 기준으로 센다. 판매 기록을 받지 못한 날(`null`)의 기준, `historyTo ≤ completeThrough` 규칙과 지금 그 대신 쓰는 기준(마지막 동기화 날짜의 전날), 아직 비어 있는 매장 일정은 [계약](../../contracts/forecast/README.md#요청)에 있다.
+- 입력 판매량은 지금의 POS 메뉴 연결 기준으로 센다. 판매 기록을 받지 못한 날(`null`)의 기준, `historyTo ≤ completeThrough` 규칙(판매 수집 완료일을 모르는 매장은 예측하지 않는다), 아직 비어 있는 매장 일정은 [계약](../../contracts/forecast/README.md#요청)에 있다.
 - `demand_forecast` 는 추가만 하는 표다. 예측을 실행할 때마다 **새 행**으로 저장하고, 기존 행을 고치지 않는다. 행은 (메뉴, 예측 날짜, `model_version`, `data_as_of`)로 구분한다. `data_as_of` 는 요청의 `dataAsOf`(Spring이 입력 판매량을 집계한 시각)다.
   - 같은 `data_as_of` 로 다시 오면 건너뛴다 (재시도로 같은 결과가 두 번 온 경우).
   - 예측을 쓸 때는 (메뉴, 예측 날짜, `model_version`)마다 `data_as_of` 가 가장 늦은 행을 고른다.
   - `INSUFFICIENT_DATA` · 오류면 저장하지 않는다.
 - Python 장애 시 마지막 예측을 유지하고 기준 시각(`data_as_of`)을 표시한다. 발주 계산이 쓰는 예측 버전은 Spring 설정 `app.forecast.model-version` 으로 고른다 (환경변수 `FORECAST_MODEL_VERSION`, 없으면 데모 데이터 버전 `demo-seasonal-v1`).
   - 응답의 `modelVersion` 이 설정과 달라도 저장한다 (경고 로그). 버전을 바꿀 때는 그 환경의 `demand_forecast` 에 새 버전(`model_version`) 행이 예측할 매장마다 있는지 확인한 뒤 환경변수를 바꾸고 서버를 다시 띄운다. 04:00 작업 로그의 "저장 N곳"은 행을 1개 이상 새로 저장한 매장 수라 참고만 한다 (어느 매장인지 · 어느 버전인지는 행으로 확인한다).
-  - 🚨 지금은 `lgbm-v2` 로 바꾸지 않는다. 입력 기간이 `completeThrough` 가 아니라 마지막 동기화 날짜의 전날까지라, 덜 받은 판매가 0 으로 들어갈 수 있다 ([계약](../../contracts/forecast/README.md#요청)). 연동 도메인이 수집 완료일 조회를 주고 Spring 이 그 기준으로 바꾼 뒤(완료일을 모르는 매장은 건너뜀)에 바꾼다. 그 전까지 저장되는 `lgbm-v2` 예측은 읽는 곳이 없다 설정을 먼저 바꾸면 새 버전 예측이 없어 재고 · 발주가 예측을 읽지 못한다.
+  - 설정을 바꾸기 전까지 저장되는 `lgbm-v2` 예측은 읽는 곳이 없다. 설정을 먼저 바꾸면 새 버전 예측이 없는 매장은 재고 · 발주가 예측을 읽지 못한다.
 
 ## 프롬프트 · 추적 · 비용
 

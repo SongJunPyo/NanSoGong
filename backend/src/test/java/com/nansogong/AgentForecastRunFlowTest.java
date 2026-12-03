@@ -51,7 +51,7 @@ import static org.mockito.Mockito.when;
 /**
  * 한 매장 수요 예측 실행 (#93 · #100) 흐름: 판매(SQL) → 입력 집계 → 가짜 Python /forecast → 검증 · 저장.
  *
- * 지금 = 한국 12-02 12:00, POS 마지막 동기화 = 한국 12-02 10:00 → 분석 11-04 ~ 12-01, 예측 12-02 ~ 12-15
+ * 지금 = 한국 12-02 12:00, POS 마지막 동기화 = 한국 12-02 10:00, 판매 수집 완료일 = 12-01 → 분석 11-04 ~ 12-01, 예측 12-02 ~ 12-15
  * 라떼(L1): 11-01 1잔(기간 전), 11-20 3잔 / 케이크(C1): 11-25 2개가 첫 판매 / X: 연결 안 된 코드 5개
  */
 @SpringBootTest
@@ -92,7 +92,7 @@ class AgentForecastRunFlowTest {
     void setUp() {
         AI.reset();
         storeId = newStore();
-        posId = newPos(storeId, Instant.parse("2026-12-02T01:00:00Z"));
+        posId = newPos(storeId, Instant.parse("2026-12-02T01:00:00Z"), "2026-12-01");
         latteId = menu("라떼", "커피");
         cakeId = menu("케이크", "디저트");
         map("L1", latteId);
@@ -199,7 +199,31 @@ class AgentForecastRunFlowTest {
     @Test
     void 판매를_받은_적_없는_매장은_부르지_않는다() {
         Long newStoreId = newStore();
-        newPos(newStoreId, null);
+        newPos(newStoreId, null, "2026-12-01");
+
+        assertThat(runService.run(newStoreId, menus, List.of(), NOW).outcome()).isEqualTo(RunOutcome.NO_REQUEST);
+        assertThat(AI.calls.get()).isZero();
+    }
+
+    @Test
+    void 완료일이_동기화_전날보다_이르면_완료일까지만_보낸다() {
+        jdbc.update("""
+                UPDATE integration SET sync_state = '{"order":{"completeThrough":"2026-11-30"}}'::jsonb WHERE integration_id = ?
+                """, posId);
+        AI.reply(400, "INVALID_REQUEST");   // 보낸 요청만 본다
+
+        runService.run(storeId, menus, List.of(), NOW);
+
+        JsonNode sent = JSON.readTree(AI.bodies.getFirst());
+        assertThat(sent.get("historyFrom").asString()).isEqualTo("2026-11-03");
+        assertThat(sent.get("historyTo").asString()).isEqualTo("2026-11-30");
+        assertThat(sent.get("targetTo").asString()).isEqualTo("2026-12-14");
+    }
+
+    @Test
+    void 판매_수집_완료일을_모르는_매장은_부르지_않는다() {
+        Long newStoreId = newStore();
+        newPos(newStoreId, Instant.parse("2026-12-02T01:00:00Z"), null);
 
         assertThat(runService.run(newStoreId, menus, List.of(), NOW).outcome()).isEqualTo(RunOutcome.NO_REQUEST);
         assertThat(AI.calls.get()).isZero();
@@ -252,12 +276,17 @@ class AgentForecastRunFlowTest {
         return storeRepository.save(Store.create(memberId, "%09d7".formatted(memberId), "예측카페", "사장", LocalDate.of(2026, 1, 1))).getId();
     }
 
-    Long newPos(Long store, Instant lastSyncedAt) {
+    /**
+     * completeThrough = 판매 수집 완료일 (sync_state.order.completeThrough). null 이면 넣지 않는다 (완료일 모름).
+     * IntegrationService 가 실제 시계로 오늘 · 미래 완료일을 걸러서, 실제 오늘보다 앞선 날짜만 읽힌다
+     */
+    Long newPos(Long store, Instant lastSyncedAt, String completeThrough) {
         return jdbc.queryForObject("""
-                INSERT INTO integration (store_id, provider, status, external_store_id, auth_ref, connected_at, last_synced_at)
-                VALUES (?, 'TOSS_PLACE', 'CONNECTED', ?, 'test/ref', ?, ?) RETURNING integration_id
+                INSERT INTO integration (store_id, provider, status, external_store_id, auth_ref, connected_at, last_synced_at, sync_state)
+                VALUES (?, 'TOSS_PLACE', 'CONNECTED', ?, 'test/ref', ?, ?, ?::jsonb) RETURNING integration_id
                 """, Long.class, store, "TP-" + UUID.randomUUID(), Timestamp.from(Instant.parse("2026-01-01T00:00:00Z")),
-                lastSyncedAt == null ? null : Timestamp.from(lastSyncedAt));
+                lastSyncedAt == null ? null : Timestamp.from(lastSyncedAt),
+                completeThrough == null ? "{}" : "{\"order\":{\"completeThrough\":\"%s\"}}".formatted(completeThrough));
     }
 
     Long menu(String name, String category) {

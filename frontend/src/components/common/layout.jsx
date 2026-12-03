@@ -81,6 +81,11 @@ const TABS = [
   { to: '/benefits', label: '혜택', subtitle: '우리 매장 혜택 관리', icon: Ticket, also: ['/promotions', '/sales/promotions'] },
 ]
 
+const DESKTOP_TABS = [
+  ...TABS.filter(({ to }) => to === '/'),
+  ...TABS.filter(({ to }) => to !== '/'),
+]
+
 /** 하단 탭바 — Figma 'HF/TabBar' */
 export function TabBar() {
   const { pathname } = useLocation()
@@ -122,7 +127,7 @@ export function DesktopNav() {
         </span>
       </Link>
       <nav aria-label="주요 메뉴" className="flex flex-col gap-2">
-        {TABS.map(({ to, label, icon: Icon }) => (
+        {DESKTOP_TABS.map(({ to, label, icon: Icon }) => (
           <Link
             key={to}
             to={to}

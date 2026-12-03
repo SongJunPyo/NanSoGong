@@ -1,0 +1,144 @@
+package com.nansogong.service;
+
+import com.nansogong.common.AppProperties;
+import com.nansogong.exception.IntegrationWebhookException;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Service;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.Map;
+import java.util.TreeSet;
+
+/**
+ * 토스플레이스 웹훅 수신 1단계 (#353): 서명 확인 → 같은 이벤트는 한 번만 → 종류 · 칸 이름 구조만 로그 → 2xx.
+ * 받은 이벤트로 연동 · 메뉴 · 판매를 바꾸는 처리는 아직 없다 (#351 · #344 · #352 뒤 2단계).
+ * 본문 값은 저장 · 로그하지 않는다 (매장 · 주문 이벤트에 사업자번호 · 전화번호가 들어 있을 수 있다).
+ */
+@Slf4j
+@Service
+public class IntegrationWebhookService {
+
+    /** 토스는 최소 한 번 보내고 재시도 기간을 문서에 적지 않았다. 이 기간 안에 다시 온 같은 이벤트는 건너뛴다 */
+    static final Duration DEDUP_TTL = Duration.ofDays(7);
+    static final String DEDUP_KEY_PREFIX = "integration:webhook:tossplace:";
+    /** 토스 이벤트는 크지 않다. 이보다 큰 본문은 서명 확인 전에 413 */
+    static final int MAX_BODY_BYTES = 1024 * 1024;
+    private static final int MAX_WEBHOOK_ID_LENGTH = 100;
+    private static final int MAX_SHAPE_PATHS = 300;
+
+    public enum Result { RECEIVED, DUPLICATE }
+
+    private final AppProperties props;
+    private final StringRedisTemplate redis;
+    private final JsonMapper json;
+    private final Clock clock;
+
+    @Autowired
+    public IntegrationWebhookService(AppProperties props, StringRedisTemplate redis, JsonMapper json) {
+        this(props, redis, json, Clock.systemUTC());
+    }
+
+    IntegrationWebhookService(AppProperties props, StringRedisTemplate redis, JsonMapper json, Clock clock) {
+        this.props = props;
+        this.redis = redis;
+        this.json = json;
+        this.clock = clock;
+    }
+
+    /**
+     * @param webhookId   x-toss-webhook-id (이벤트 ID, 재시도해도 같다)
+     * @param deliveryId  x-toss-delivery-id (보낼 때마다 새 값, 로그용)
+     * @param timestamp   x-toss-timestamp (epoch 밀리초)
+     * @param signature   x-toss-signature ("v1=<hex>")
+     * @param body        원문 본문 (서명을 이 바이트로 확인한다)
+     */
+    public Result receive(String webhookId, String deliveryId, String timestamp, String signature, byte[] body) {
+        String secret = props.tossplace() == null ? null : props.tossplace().webhookSecret();
+        if (secret == null || secret.isBlank()) {
+            log.warn("토스플레이스 웹훅 secret 이 없어 받지 않음 (TOSSPLACE_WEBHOOK_SECRET)");
+            throw IntegrationWebhookException.notConfigured();
+        }
+        if (!IntegrationWebhookSignature.verify(secret, timestamp, signature, body, clock.instant())) {
+            log.warn("토스플레이스 웹훅 서명 확인 실패 deliveryId={}", safe(deliveryId));
+            throw IntegrationWebhookException.invalidSignature();
+        }
+
+        JsonNode event;
+        try {
+            event = json.readTree(body);
+        } catch (JacksonException e) {
+            throw IntegrationWebhookException.invalidPayload("웹훅 본문이 JSON 이 아닙니다");
+        }
+        String id = text(event, "id");
+        String type = text(event, "type");
+        if (id == null || type == null) throw IntegrationWebhookException.invalidPayload("웹훅 본문에 id · type 이 없습니다");
+        if (id.length() > MAX_WEBHOOK_ID_LENGTH) throw IntegrationWebhookException.invalidPayload("웹훅 id 가 너무 깁니다");
+        if (webhookId != null && !webhookId.isBlank() && !webhookId.equals(id)) {
+            throw IntegrationWebhookException.invalidPayload("웹훅 id 가 헤더와 다릅니다");
+        }
+        JsonNode merchant = event.get("merchantId");
+        String merchantId = merchant != null && merchant.isIntegralNumber() ? String.valueOf(merchant.asLong()) : null;
+
+        Boolean first = redis.opsForValue().setIfAbsent(DEDUP_KEY_PREFIX + id, type, DEDUP_TTL);
+        if (!Boolean.TRUE.equals(first)) {
+            log.info("토스플레이스 웹훅 중복 건너뜀 type={} webhookId={} deliveryId={}", type, id, safe(deliveryId));
+            return Result.DUPLICATE;
+        }
+        log.info("토스플레이스 웹훅 받음 type={} webhookId={} deliveryId={} merchantId={} createdAt={} shape={}",
+                type, id, safe(deliveryId), merchantId, text(event, "createdAt"), shape(event));
+        return Result.RECEIVED;
+    }
+
+    /**
+     * 본문을 상한(1MB)까지만 읽는다. 로그인 없이 여는 주소라 서명을 확인하기 전에 큰 본문을 메모리에 올리지 않게 한다.
+     * Content-Length 가 넘으면 읽지 않고 413, 길이가 없으면(chunked) 읽으면서 세다가 넘으면 413.
+     */
+    public byte[] readBody(long contentLength, InputStream in) throws IOException {
+        if (contentLength > MAX_BODY_BYTES) throw IntegrationWebhookException.tooLarge();
+        byte[] body = in.readNBytes(MAX_BODY_BYTES + 1);
+        if (body.length > MAX_BODY_BYTES) throw IntegrationWebhookException.tooLarge();
+        return body;
+    }
+
+    /** 칸 이름 구조만 (값 없음). 예: [app, createdAt, data.item.id, data.item.options[].name, id, merchantId, type] */
+    static TreeSet<String> shape(JsonNode node) {
+        TreeSet<String> paths = new TreeSet<>();
+        collect(node, "", paths);
+        return paths;
+    }
+
+    private static void collect(JsonNode node, String path, TreeSet<String> paths) {
+        if (paths.size() >= MAX_SHAPE_PATHS) return;
+        if (node.isObject()) {
+            if (node.isEmpty() && !path.isEmpty()) paths.add(path + "{}");
+            for (Map.Entry<String, JsonNode> e : node.properties()) {
+                collect(e.getValue(), path.isEmpty() ? e.getKey() : path + "." + e.getKey(), paths);
+            }
+        } else if (node.isArray()) {
+            if (node.isEmpty()) paths.add(path + "[]");
+            for (JsonNode child : node) collect(child, path + "[]", paths);
+        } else if (!path.isEmpty()) {
+            paths.add(path);
+        }
+    }
+
+    private static String text(JsonNode node, String field) {
+        JsonNode v = node.get(field);
+        return v != null && v.isString() && !v.asString().isBlank() ? v.asString() : null;
+    }
+
+    /** 헤더 값은 로그에 넣기 전에 길이 · 줄바꿈을 정리한다 (로그 위조 막기) */
+    private static String safe(String header) {
+        if (header == null) return null;
+        String s = header.replaceAll("[\\r\\n]", "");
+        return s.length() > MAX_WEBHOOK_ID_LENGTH ? s.substring(0, MAX_WEBHOOK_ID_LENGTH) : s;
+    }
+}

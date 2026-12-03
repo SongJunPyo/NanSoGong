@@ -46,7 +46,9 @@ public record MenuAnalysisResponse(
      * @param revenueShare   메뉴 행 매출 합 중 비중 % (소수 첫째 자리). 합이 0 이면 null
      * @param eligible       인기 · 부진 대상인지
      * @param excludedReason 대상이 아니면 이유: DELETED(삭제된 메뉴) · NOT_ON_SALE(판매 중지) · OFF_SEASON(기간이 시즌 판매 기간 밖에 걸침)
-     *                       · NOT_RECEIVED(받지 못한 날이 있음) · NO_PREVIOUS_SALES(비교 기간 판매 없음)
+     *                       · NOT_RECEIVED(받지 못한 날이 있음) · RECENTLY_LAUNCHED(비교 기간이 첫 판매 후 14일 안에 걸침)
+     *                       · NO_PREVIOUS_SALES(비교 기간 판매 없음)
+     * @param firstSoldDate  첫 판매 영업일 (지금 연결된 POS 코드 기준, 모두 취소된 줄 제외). 판매 기록이 없으면 null
      */
     @Schema(name = "MenuAnalysisRow")
     public record Row(
@@ -61,7 +63,8 @@ public record MenuAnalysisResponse(
             BigDecimal changeRate,
             BigDecimal revenueShare,
             boolean eligible,
-            String excludedReason
+            String excludedReason,
+            LocalDate firstSoldDate
     ) {}
 
     /** @param status UNMAPPED(미연결) · EXCLUDED(제외, 재고 안 씀) */

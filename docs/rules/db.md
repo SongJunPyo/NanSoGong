@@ -73,6 +73,12 @@ PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추�
 - **인증값 원문(키 · 토큰 · 로그인 세션)은 DB에 넣지 않는다.** `auth_ref` 에는 저장 위치의 참조만 넣는다.
 - 재로그인 · 재인증이 필요하면 `integration.status = EXPIRED` 로 표시한다.
 
+### 금융 출처 메타데이터
+
+- `integration.sync_state.financeData`는 `{ "source": "DEMO", "demoThrough": "YYYY-MM-DD" }`인 시연 출처 표시용 객체다. 서버·데모 적재기만 기록하고 다른 `sync_state` 키를 보존한다. 신규 칸이나 스키마 변경은 없다.
+- `demoThrough`는 시연 시나리오의 마지막 날짜이며 미래 날짜도 허용한다. `last_synced_at` 또는 실제 수집 `completeThrough`를 미래로 올리지 않는다. 출처·날짜 누락·잘못된 날짜·다른 출처 혼합은 미검증으로 처리한다.
+- 입출금 중복은 기존 `UNIQUE(bank_account_id, external_txn_id)`로 차단한다. 시연 보완 스크립트는 시연 회원·금융 연동·주 계좌만 대상으로 하고 기존 거래·운영 비용·POS 매출을 삭제하거나 다시 만들지 않는다.
+
 ### 판매 항목 `sales_order_item`
 
 POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통째로** 보관합니다.
