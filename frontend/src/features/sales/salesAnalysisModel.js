@@ -11,14 +11,48 @@ export const ANALYSIS_JOB_FINISHED = ['SUCCEEDED', 'FAILED', 'CANCELED', 'SUPERS
 /** 화면이 작업을 지켜보는 최대 시간. 넘으면 조회를 멈추고 '다시 확인'을 보여 준다 (서버가 작업을 끝내지 않는 경우 대비) */
 export const ANALYSIS_JOB_WAIT_MS = 5 * 60 * 1000
 
+const DAY_MS = 24 * 60 * 60 * 1000
+const yesterdayOf = (today) => new Date(Date.parse(`${today}T00:00:00Z`) - DAY_MS).toISOString().slice(0, 10)
+
+/** AI 분석 기본 기간: 어제가 든 달의 1일 ~ 어제 (매월 1일이면 지난달 전체). today 는 한국 날짜 'YYYY-MM-DD' */
+export function analysisDefaultRange(today) {
+  const yesterday = yesterdayOf(today)
+  return { from: `${yesterday.slice(0, 7)}-01`, to: yesterday }
+}
+
 /**
- * 분석 기간 + 비교 기간. 매출 보기와 같은 규칙이다: 이번 달(1일 ~ 오늘)이면 지난달 같은 날까지, 그 밖은 바로 앞 같은 길이.
- * today 는 한국 날짜 'YYYY-MM-DD'
+ * 분석은 어제까지만 한다 (서버도 오늘이 든 기간은 400). 오늘은 판매가 아직 다 들어오지 않아 매출이 줄어든 것처럼 보인다.
+ * 고른 기간이 오늘에 걸치면 끝을 어제로 자른다. 기간이 통째로 오늘 이후면 null (분석할 수 없음)
+ */
+export function endedRange(range, today) {
+  const yesterday = yesterdayOf(today)
+  if (range.from > yesterday) return null
+  return { from: range.from, to: range.to > yesterday ? yesterday : range.to }
+}
+
+/**
+ * 분석 기간 + 비교 기간 (어제까지로 자른 뒤). 매출 보기와 같은 규칙이다: 이번 달(1일 ~ 어제)이면 지난달 같은 날까지,
+ * 그 밖은 바로 앞 같은 길이. 분석할 수 없으면 null
  */
 export function analysisPeriod(range, today) {
-  const preset = range.to === today && range.from === `${today.slice(0, 7)}-01` ? 'month' : 'custom'
-  const compare = salesComparisonRange(range, preset)
-  return { from: range.from, to: range.to, compareFrom: compare.from, compareTo: compare.to }
+  const ended = endedRange(range, today)
+  if (!ended) return null
+  const { from: monthStart, to: yesterday } = analysisDefaultRange(today)
+  const preset = ended.to === yesterday && ended.from === monthStart ? 'month' : 'custom'
+  const compare = salesComparisonRange(ended, preset)
+  return { ...ended, compareFrom: compare.from, compareTo: compare.to }
+}
+
+/**
+ * 이미 비교 기간이 정해진 기간(매출 탭 요약 카드)을 어제까지로 자른다. 자르지 않아도 되면 그대로,
+ * 잘랐으면 비교 기간을 바로 앞 같은 길이로 다시 잡는다. 분석할 수 없으면 null
+ */
+export function endedPeriod(period, today) {
+  const ended = endedRange(period, today)
+  if (!ended) return null
+  if (ended.to === period.to) return period
+  const compare = salesComparisonRange(ended, 'custom')
+  return { ...ended, compareFrom: compare.from, compareTo: compare.to }
 }
 
 /**

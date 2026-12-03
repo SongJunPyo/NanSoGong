@@ -26,6 +26,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.EnumSet;
@@ -51,6 +52,8 @@ public class AgentAnalysisService {
     static final String SCOPE_SALES = "SALES";
     /** 한 번에 분석할 수 있는 최대 일수 (매출 보기와 같음) */
     static final int MAX_DAYS = 366;
+    /** "오늘"을 정하는 시간대 (판매의 영업일과 같은 한국 날짜) */
+    private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Seoul");
 
     private static final DateTimeFormatter KEY_DATE = DateTimeFormatter.BASIC_ISO_DATE;   // yyyyMMdd
     private static final Set<AgentJobStatus> ACTIVE = EnumSet.of(AgentJobStatus.PENDING, AgentJobStatus.RUNNING, AgentJobStatus.WAITING_AUTH);
@@ -73,7 +76,8 @@ public class AgentAnalysisService {
      */
     public AgentJobStartService.Started startSales(Long memberId, Long storeId, AgentSalesAnalysisStartRequest request) {
         storeService.checkOwner(memberId, storeId);
-        SalesPeriods periods = SalesPeriods.of(request.from(), request.to(), request.compareFrom(), request.compareTo());
+        SalesPeriods periods = SalesPeriods.of(request.from(), request.to(), request.compareFrom(), request.compareTo())
+                .requireEnded(LocalDate.now(BUSINESS_ZONE));
         Map<String, Object> params = periods.requestParams();
         return agentJobStartService.start(storeId, memberId, AgentJobType.OPERATIONS_ANALYSIS, periods.workflowKey(), params, params);
     }
@@ -115,7 +119,7 @@ public class AgentAnalysisService {
     public AgentSalesAnalysisResponse salesResult(Long memberId, Long storeId, LocalDate from, LocalDate to,
                                                   LocalDate compareFrom, LocalDate compareTo) {
         storeService.checkOwner(memberId, storeId);
-        SalesPeriods periods = SalesPeriods.of(from, to, compareFrom, compareTo);
+        SalesPeriods periods = SalesPeriods.of(from, to, compareFrom, compareTo).requireEnded(LocalDate.now(BUSINESS_ZONE));
         String key = periods.workflowKey();
         AgentJobResponse running = agentJobRepository
                 .findFirstByStoreIdAndJobTypeAndWorkflowKeyAndStatusInOrderByIdDesc(storeId, AgentJobType.OPERATIONS_ANALYSIS, key, ACTIVE)
@@ -252,6 +256,18 @@ public class AgentAnalysisService {
             } catch (RuntimeException e) {   // 시작 때 검사한 값이라 여기서 틀리면 작업 행이 잘못된 것
                 throw AgentAnalysisException.conflict("작업 입력의 기간이 올바르지 않습니다");
             }
+        }
+
+        /**
+         * 분석 기간 · 비교 기간은 어제(한국 날짜)까지만이다 (#215). 오늘은 판매가 아직 다 들어오지 않아 매출이 줄어든 것처럼 보인다.
+         * 시작 · 조회에서만 본다. 작업 입력에서 다시 읽을 때(from)는 보지 않는다 (시작한 날이 지나면 늘 어제 이전이다)
+         */
+        SalesPeriods requireEnded(LocalDate today) {
+            LocalDate last = compareTo != null && compareTo.isAfter(to) ? compareTo : to;
+            if (!last.isBefore(today)) {
+                throw AgentAnalysisException.invalid("분석 기간 · 비교 기간은 어제(" + today.minusDays(1) + ")까지만 넣을 수 있습니다");
+            }
+            return this;
         }
 
         String workflowKey() {

@@ -75,6 +75,11 @@ app:
   internal:
     token: ${INTERNAL_API_TOKEN:}
 
+  # 🧾 토스플레이스 웹훅 서명 secret (#353). 개발자센터 웹훅 설정의 "서명 정보(Secret Key)". 앱 키와 다른 값이다
+  #    비어 있으면 서버는 뜨고 POST /api/webhooks/tossplace 만 503 (토스가 나중에 다시 보낼 수 있다)
+  tossplace:
+    webhook-secret: ${TOSSPLACE_WEBHOOK_SECRET:}
+
   # 🧠 Spring → Python AI 서비스(ai-api) 호출 (#82). 내 PC 는 docker compose --profile ai (8001)
   #    주소나 토큰이 비어 있으면 서버는 뜨고, AI 작업 요청만 "AI 서비스 미설정" 503 이 된다
   #    토큰은 ai-api 와 같은 AI_SERVICE_TOKEN (INTERNAL_API_TOKEN 과 다른 값, 방향별 토큰)
@@ -118,8 +123,10 @@ app:
 
   # 🍽️ 메뉴: 메뉴 개선 정기 자동 추천 (MenuImproveAutoJob: 매일 05:00 KST, #193). AI 서비스가 설정되지 않았으면 돌지 않는다
   #    false 면 작업을 등록하지 않는다. 테스트는 src/test/resources/config/application.yml 에서 끈다
+  #    POS 메뉴 정기 불러오기 (PosMenuSyncJob: 매일 03:40 KST, 해제하지 않은 모든 POS 연동, #312)
   menu:
     improve-auto-job-enabled: true
+    pos-sync-job-enabled: true
   # 🎟️ 쿠폰: 승인한 쿠폰의 POS 등록 · 결과 확인 작업(CouponPosSyncJob, 1분마다, #227).
   #    false 면 작업을 등록하지 않는다. 테스트는 src/test/resources/config/application.yml 에서 끈다
   coupon:

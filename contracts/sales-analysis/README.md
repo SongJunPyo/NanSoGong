@@ -19,9 +19,9 @@ Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS
 
 ## 작업 입력 `job.input.json`
 
-- `scope`: 항상 `SALES`. 홈 운영 분석(#165)은 `HOME` 으로 따로 정한다.
+- `scope`: 항상 `SALES`. 홈 운영 분석은 `HOME` ([홈 분석 계약](../home-analysis/README.md)).
 - `from` · `to` · `compareFrom` · `compareTo`: 시작 요청의 기간 그대로 (`yyyy-MM-dd`). 비교 기간이 없으면 둘 다 `null`.
-- 기간 규칙은 매출 보기와 같다: 시작 ≤ 끝, 양 끝 포함 최대 366일, 비교 기간은 둘 다 넣거나 둘 다 뺀다. 어기면 시작 API 가 `400 INVALID_REQUEST`.
+- 기간 규칙은 매출 보기와 같다: 시작 ≤ 끝, 양 끝 포함 최대 366일, 비교 기간은 둘 다 넣거나 둘 다 뺀다. 두 기간 모두 어제(한국 날짜)까지만이다 (작업 입력에 오늘은 들지 않는다). 어기면 시작 API 가 `400 INVALID_REQUEST`.
 
 ## 결과 `result.request.json`
 
@@ -52,6 +52,7 @@ Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS
 
 - 운영 분석 · `scope: SALES` · 진행 중 · 요청자가 있는 작업만 읽을 수 있다 (아니면 `409 AGENT_JOB_CONFLICT`, 작업이 없으면 `404 AGENT_JOB_NOT_FOUND`).
 - `sales`: 매출 쪽 맥락 그대로다. 두 기간의 매출 · 일별 · 요일별 하루 평균, 원가 · 비용 · 예상 이익, 증감(금액 · 증감률 · %p), 부족한 자료. 증감률 · 비율은 Spring 이 계산한 값이고, 문장 속 숫자는 이 값만 쓴다. 칸 뜻은 [domain.md 도메인 사이 메서드 계약](../../docs/rules/domain.md#도메인-사이-메서드-계약)의 매출 `SalesAnalysisContextService` 행에 있다.
+- 증감 칸의 이름 · 모양은 Python 의 증감 방향 검사가 그대로 읽는다 (`-25.0` 인데 "25% 늘었습니다"를 잡는다): 이름이 `Change` 로 끝나는 칸 아래의 `amount` · `rate`, 이름이 `RatePoint` 로 끝나는 칸. 증감 칸을 더하거나 이름 · 안쪽 모양을 바꾸면 같은 PR 에서 Python 검사(`ai/app/graphs/sales_analysis.py` 의 `_numbers`)도 고친다. 이 이름 규칙을 따르는 칸이 바뀌면 Python 테스트가 걸리지만, 다른 이름으로 더한 증감 칸은 테스트도 검사도 알지 못한다.
 - `sales.dataAsOf`: 결과의 `dataAsOf` 에 그대로 옮긴다. 자료가 하나도 없는 매장이면 맥락을 읽은 시각이다.
 - `pendingSuggestions[]`: 이 매장의 검토 대기(`PENDING`) 발주 · 쿠폰 · 메뉴 제안, 사장님 제안 목록 순서(긴급도 → 표시 순서 → 최근)로 최대 20개. 결과의 `actions[].suggestionId` 는 이 번호만 쓴다.
 

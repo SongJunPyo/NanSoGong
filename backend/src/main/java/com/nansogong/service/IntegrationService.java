@@ -1,6 +1,8 @@
 package com.nansogong.service;
 
 import com.nansogong.dto.IntegrationConnectionResponse;
+import com.nansogong.dto.IntegrationFinancialOriginResponse;
+import com.nansogong.dto.PosIntegrationRef;
 import com.nansogong.exception.IntegrationSalesSyncException;
 import com.nansogong.model.Integration;
 import com.nansogong.model.IntegrationProvider;
@@ -108,6 +110,39 @@ public class IntegrationService {
     public List<IntegrationConnectionResponse> getConnections(Long storeId, IntegrationProvider provider) {
         return integrationRepository.findByStoreIdAndProviderOrderByIdAsc(storeId, provider).stream()
                 .map(IntegrationConnectionResponse::from)
+                .toList();
+    }
+
+    /** 저장 금융 기록의 표시용 출처. 호출자가 소유권을 확인한다. 은행 연결 상태로 실제 수집을 추정하지 않는다. */
+    @Transactional(readOnly = true)
+    public IntegrationFinancialOriginResponse financialOrigin(Long storeId) {
+        var records = integrationRepository.findByStoreIdAndProviderOrderByIdAsc(storeId, IntegrationProvider.OPEN_BANKING);
+        LocalDate through = null;
+        if (records.isEmpty()) return new IntegrationFinancialOriginResponse("STORED_UNVERIFIED", null);
+        for (Integration record : records) {
+            if (record.getSyncState() == null || !(record.getSyncState().get("financeData") instanceof java.util.Map<?, ?> data)
+                    || !"DEMO".equals(data.get("source")) || !(data.get("demoThrough") instanceof String date)) {
+                return new IntegrationFinancialOriginResponse("STORED_UNVERIFIED", null);
+            }
+            try {
+                LocalDate day = LocalDate.parse(date);
+                if (!day.toString().equals(date)) return new IntegrationFinancialOriginResponse("STORED_UNVERIFIED", null);
+                through = through == null || day.isBefore(through) ? day : through;
+            } catch (java.time.format.DateTimeParseException exception) {
+                return new IntegrationFinancialOriginResponse("STORED_UNVERIFIED", null);
+            }
+        }
+        return new IntegrationFinancialOriginResponse("DEMO", through);
+    }
+
+    /**
+     * POS 메뉴 자동 불러오기(#312)가 돌 POS 연동: 모든 매장의 TOSS_PLACE 연동 중 해제(DISCONNECTED)하지 않은 것, 번호 순.
+     * 요청자가 없는 정기 작업용이라 매장 권한을 확인하지 않는다.
+     */
+    @Transactional(readOnly = true)
+    public List<PosIntegrationRef> getPosIntegrationsToSync() {
+        return integrationRepository.findByProviderAndStatusNotOrderByIdAsc(IntegrationProvider.TOSS_PLACE, IntegrationStatus.DISCONNECTED).stream()
+                .map(i -> new PosIntegrationRef(i.getStoreId(), i.getId()))
                 .toList();
     }
 

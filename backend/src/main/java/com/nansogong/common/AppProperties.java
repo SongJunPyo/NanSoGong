@@ -27,7 +27,8 @@ public record AppProperties(
         @Valid @NotNull Inventory inventory,
         @Valid @NotNull AiService aiService,
         @Valid @NotNull Forecast forecast,
-        @Valid @NotNull Coupon coupon
+        @Valid @NotNull Coupon coupon,
+        Tossplace tossplace        // 일부러 @NotNull 없음: secret 이 비어도 서버는 뜨고, 웹훅만 503 이 된다
 ) {
     public record Cors(@NotNull List<String> allowedOrigins) {}
 
@@ -50,6 +51,11 @@ public record AppProperties(
     // Python AI 워커 → Spring /internal/** 토큰 (환경변수 INTERNAL_API_TOKEN)
     public record Internal(String token) {
         @Override public String toString() { return "Internal[redacted]"; }
+    }
+
+    // 토스플레이스 웹훅 서명 secret (#353, 환경변수 TOSSPLACE_WEBHOOK_SECRET). 앱 키(x-access-key · x-secret-key)와 다른 값이다
+    public record Tossplace(String webhookSecret) {
+        @Override public String toString() { return "Tossplace[redacted]"; }
     }
 
     // Spring → Python AI 서비스 (#82). baseUrl · token 은 일부러 @NotBlank 없음: 비어도 서버는 뜨고 AI 작업 요청만 503

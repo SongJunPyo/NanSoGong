@@ -1,42 +1,58 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { getFinanceCalendar } from './finance.js'
-import { cashflowMonthCells, shiftCashflowMonth } from '../utils/cashflow.js'
-import { financeCalendarAmount } from '../features/finance/financeModel.js'
+import { QueryClient } from '@tanstack/react-query'
+import { createSalesApi } from './sales-server.js'
+import { cashflowQueryOptions, cashflowTransactionsQueryOptions } from '../features/sales/cashflow-queries.js'
+import { cashflowDayKnown, cashflowMonthCells, shiftCashflowMonth } from '../utils/cashflow.js'
+import { financeCalendarAmount, financeCalendarRange } from '../features/finance/financeModel.js'
 
-test('시연 캘린더 월 이동 → 날짜 선택 → 원 단위 내역과 입출금 합계 확인', async () => {
-  const december = await getFinanceCalendar('2026-12')
-  assert.equal(december.source, 'MOCK')
-  const rentDay = december.days.find((day) => day.date === '2026-12-05')
-  assert.ok(cashflowMonthCells(december.month).includes(rentDay.date))
-  assert.equal(rentDay.outAmount, 1800000)
-  assert.ok(rentDay.transactions.some((item) => item.description === '월세 예시' && item.amount === 1800000))
-  assert.ok(rentDay.inAmount > 0) // 같은 날의 입·출금을 서로 상쇄하지 않는다.
-  for (const day of december.days) {
-    assert.equal(day.inAmount, day.transactions.filter((item) => item.direction === 'IN').reduce((sum, item) => sum + item.amount, 0))
-    assert.equal(day.outAmount, day.transactions.filter((item) => item.direction === 'OUT').reduce((sum, item) => sum + item.amount, 0))
-  }
-  const november = await getFinanceCalendar(shiftCashflowMonth(december.month, -1))
-  assert.equal(november.days.length, 30)
-  assert.ok(november.days.every((day) => day.date.startsWith('2026-11-')))
-  assert.equal((await getFinanceCalendar(shiftCashflowMonth(december.month, 1))).days[0].date, '2027-01-01')
+const scope = { memberId: 7, sessionEpoch: 2, storeId: 11 }
+
+test('금융 캘린더 월 조회 → 날짜 상세 → 다음 거래 페이지: 기존 서버 입출금 계약과 null·0 보존', async () => {
+  const calls = []
+  const response = { ...financeCalendarRange('2026-11'), inAmount: 10000, outAmount: 12000, netAmount: -2000,
+    receivedFrom: '2026-11-01', syncedUntil: '2026-11-02T09:00:00Z', connections: [{ status: 'CONNECTED' }],
+    days: [{ date: '2026-11-01', inAmount: 10000, outAmount: 12000, netAmount: -2000 },
+      { date: '2026-11-02', inAmount: 0, outAmount: 0, netAmount: 0 },
+      { date: '2026-11-03', inAmount: null, outAmount: null, netAmount: null }] }
+  const transactions = { content: [{ id: 99, direction: 'OUT', amount: 12000, timePrecision: 'DATE', date: '2026-11-01', category: 'NEEDS_CHECK', account: { accountMask: '100-***-0001' } }], totalPages: 2, number: 1 }
+  const api = createSalesApi(async (path) => { calls.push(path); return path.includes('/transactions?') ? transactions : response })
+  const cache = new QueryClient()
+  try {
+    const monthly = await cache.fetchQuery(cashflowQueryOptions(api, scope, financeCalendarRange('2026-11')))
+    assert.deepEqual(monthly, response)
+    assert.equal(cashflowDayKnown(monthly.days[1]), true)
+    assert.equal(cashflowDayKnown(monthly.days[2]), false)
+    const selected = monthly.days[0]
+    assert.ok(cashflowMonthCells('2026-11').includes(selected.date))
+    assert.equal(financeCalendarAmount(selected.inAmount, 'IN'), '+10,000')
+    assert.equal(financeCalendarAmount(selected.outAmount, 'OUT'), '−12,000')
+    const detail = await cache.fetchQuery(cashflowTransactionsQueryOptions(api, scope, selected.date, 1))
+    assert.equal(detail.content[0].amount, 12000)
+    assert.equal(detail.content[0].timePrecision, 'DATE')
+    assert.equal(detail.content[0].account.accountMask, '100-***-0001')
+    const monthParams = new URL(calls[0], 'https://test.invalid').searchParams
+    assert.deepEqual([monthParams.get('from'), monthParams.get('to')], ['2026-11-01', '2026-11-30'])
+    const params = new URL(calls[1], 'https://test.invalid').searchParams
+    assert.deepEqual([params.get('from'), params.get('to'), params.get('page')], ['2026-11-01', '2026-11-01', '1'])
+  } finally { cache.clear() }
 })
 
-test('윤년·거래 없는 날·독립된 재조회와 잘못된 월을 처리한다', async () => {
-  assert.equal((await getFinanceCalendar('2028-02')).days.length, 29)
-  assert.equal((await getFinanceCalendar('2027-02')).days.length, 28)
-  const one = await getFinanceCalendar('2026-12')
-  const empty = one.days.find((day) => day.date === '2026-12-07')
-  assert.deepEqual([empty.inAmount, empty.outAmount, empty.transactions.length], [0, 0, 0])
-  one.days[0].transactions[0].amount = 1
-  assert.notEqual((await getFinanceCalendar('2026-12')).days[0].transactions[0].amount, 1)
-  for (const month of ['2026-13', '2026-2', '1899-12', '2101-01', null]) {
-    await assert.rejects(getFinanceCalendar(month), RangeError)
+test('월·회원·세션·매장 키 분리와 실패 전달: 합성 거래나 0원으로 채우지 않는다', async () => {
+  const month = financeCalendarRange('2026-12')
+  const api = createSalesApi(async () => { throw new Error('조회할 수 없어요') })
+  const current = cashflowQueryOptions(api, scope, month)
+  for (const other of [{ ...scope, memberId: 8 }, { ...scope, sessionEpoch: 3 }, { ...scope, storeId: 12 }]) {
+    assert.notDeepEqual(current.queryKey, cashflowQueryOptions(api, other, month).queryKey)
   }
+  assert.notDeepEqual(current.queryKey, cashflowQueryOptions(api, scope, financeCalendarRange('2026-11')).queryKey)
+  await assert.rejects(current.queryFn({}), /조회할 수 없어요/)
 })
 
-test('달력 부호와 큰 금액 축약은 입출금의 의미를 유지한다', () => {
-  assert.equal(financeCalendarAmount(12000, 'OUT'), '−12,000')
-  assert.equal(financeCalendarAmount(10000, 'IN'), '+10,000')
+test('월 전체 범위는 연도·윤년·미래 월에도 끝날까지 조회하고 잘못된 월은 차단한다', () => {
+  assert.deepEqual(financeCalendarRange('2028-02'), { from: '2028-02-01', to: '2028-02-29' })
+  assert.equal(financeCalendarRange('2027-02').to, '2027-02-28')
+  assert.equal(financeCalendarRange(shiftCashflowMonth('2026-12', 1)).to, '2027-01-31')
+  for (const month of ['2026-13', '2026-2', '1899-12', '2101-01', null]) assert.throws(() => financeCalendarRange(month), RangeError)
   assert.equal(financeCalendarAmount(1800000, 'OUT'), '−180만')
 })
