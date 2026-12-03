@@ -16,7 +16,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 홈 AI 운영 분석 시작 (#165). 운영 분석 작업(OPERATIONS_ANALYSIS, scope HOME)을 시작한다. 결과는 홈 브리핑(GET …/home/briefing)의 aiAnalysis 로 본다.
- * 오류는 { code, message }: 남의 매장 403 FORBIDDEN. 다시 분석(refresh=true)의 AI 접수 실패는 503 · 500.
+ * 오류는 { code, message } (AgentAnalysisException → GlobalExceptionHandler): 남의 매장 403 FORBIDDEN.
+ * 다시 분석(refresh=true)의 AI 접수 실패는 503 · 500 REQUEST_FAILED.
  */
 @RestController
 @RequestMapping("/api/stores/{storeId}/agent/home-analysis")

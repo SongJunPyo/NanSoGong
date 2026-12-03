@@ -48,6 +48,15 @@ public interface AgentJobRepository extends JpaRepository<AgentJob, Long> {
     Optional<AgentJob> findFirstByStoreIdAndJobTypeAndWorkflowKeyAndStatusInOrderByIdDesc(
             Long storeId, AgentJobType jobType, String workflowKey, Collection<AgentJobStatus> statuses);
 
+    /**
+     * 같은 매장 · 작업 종류 · 업무 키의 작업 시작을 한 번에 하나씩 하도록 잠근다 (트랜잭션이 끝나면 저절로 풀림, #165 PR #308 리뷰).
+     * 상태와 상관없이 "작업이 없을 때만 시작"을 확인할 때 쓴다. 잠글 행이 없을 수 있어 advisory lock 을 쓴다.
+     * 제안 업무 키 잠금(SuggestionRepository.lockWorkflow)과 겹치지 않게 'AI_JOB:' 과 작업 종류를 앞에 붙인다.
+     */
+    @Query(value = "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('AI_JOB:' || :jobType || ':' || CAST(:storeId AS text)"
+            + " || ':' || :workflowKey, 0))) AS l", nativeQuery = true)
+    Integer lockWorkflow(@Param("storeId") Long storeId, @Param("jobType") String jobType, @Param("workflowKey") String workflowKey);
+
     /** 같은 매장 · 작업 종류 · 업무 키의 작업이 상태와 상관없이 하나라도 있는지 (#165 홈 분석: 하루 한 번만 자동 시작) */
     boolean existsByStoreIdAndJobTypeAndWorkflowKey(Long storeId, AgentJobType jobType, String workflowKey);
 

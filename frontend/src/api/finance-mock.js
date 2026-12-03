@@ -25,29 +25,3 @@ export function financePreview(days) {
       .map(([date, settlement, expense]) => ({ date, settlement, expense })),
   }
 }
-
-/** 월 이동을 검토하기 위한 합성 입출금이다. 실제 CODEF 응답이나 매장 거래가 아니다. */
-export function financeCalendar(month) {
-  const start = new Date(`${month}-01T00:00:00Z`)
-  const end = new Date(start)
-  end.setUTCMonth(end.getUTCMonth() + 1, 0)
-  return {
-    source: 'MOCK', month,
-    days: Array.from({ length: end.getUTCDate() }, (_, index) => {
-      const day = index + 1
-      const date = `${month}-${String(day).padStart(2, '0')}`
-      const transactions = []
-      const add = (direction, amount, description) => transactions.push({ id: `${date}-${transactions.length}`, direction, amount, description })
-      if (day % 7 !== 0) add('IN', 48000 + day % 5 * 12000, '카드 매출 정산 예시')
-      if (day % 3 === 0) add('OUT', 12000 + day % 4 * 7000, '재료 구매 예시')
-      if (day === 5) add('OUT', 1800000, '월세 예시')
-      if (day === 10) add('OUT', 2100000, '인건비 예시')
-      if (day === 25) add('OUT', 120000, '공과금 예시')
-      return {
-        date, transactions,
-        inAmount: transactions.filter((item) => item.direction === 'IN').reduce((sum, item) => sum + item.amount, 0),
-        outAmount: transactions.filter((item) => item.direction === 'OUT').reduce((sum, item) => sum + item.amount, 0),
-      }
-    }),
-  }
-}

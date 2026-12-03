@@ -79,22 +79,33 @@ public class AgentHomeAnalysisService {
     /**
      * 홈 분석 시작. 트랜잭션 밖에서 부른다 (AgentJobStartService.start 가 Python 접수를 트랜잭션 밖에서 한다).
      * 자동 시작이 접수에 실패하면(AI 미설정 · 연결 실패) 오류를 내지 않고 실패한 작업(failedJob)이 담긴 조회 결과를 준다:
-     * AI 가 없어도 홈은 정상이어야 한다. 다시 분석(refresh)의 접수 실패는 그대로 503 · 500 이다.
+     * AI 가 없어도 홈은 정상이어야 한다. 다시 분석(refresh)의 접수 실패는 503 · 500 REQUEST_FAILED, 남의 매장은 403 FORBIDDEN
+     * ({ code, message }, AgentAnalysisException 으로 바꿔 GlobalExceptionHandler 가 응답한다. PR #308 리뷰).
+     * 자동 시작의 "오늘 작업 없음" 확인과 작업 생성은 업무 키 잠금 안에서 한다 (AgentJobStartService.startIfNone):
+     * 동시에 들어와 첫 작업이 접수에 실패해도 두 번째 요청이 새 작업을 만들지 않는다.
      */
     public Started start(Long memberId, Long storeId, boolean refresh) {
-        storeService.checkOwner(memberId, storeId);
+        try {
+            storeService.checkOwner(memberId, storeId);
+        } catch (ResponseStatusException e) {
+            throw AgentAnalysisException.from(e);
+        }
         LocalDate today = today();
         String key = workflowKey(today);
+        // 잠금 없이 먼저 본다 (홈 진입마다 잠그지 않게). 최종 확인은 startIfNone 이 잠근 뒤 다시 한다
         if (!refresh && agentJobRepository.existsByStoreIdAndJobTypeAndWorkflowKey(storeId, AgentJobType.OPERATIONS_ANALYSIS, key)) {
             return new Started(view(memberId, storeId), false);
         }
         Map<String, Object> params = requestParams(today);
         boolean created;
         try {
-            created = agentJobStartService.start(storeId, memberId, AgentJobType.OPERATIONS_ANALYSIS, key, params, params).created();
+            created = refresh
+                    ? agentJobStartService.start(storeId, memberId, AgentJobType.OPERATIONS_ANALYSIS, key, params, params).created()
+                    : agentJobStartService.startIfNone(storeId, memberId, AgentJobType.OPERATIONS_ANALYSIS, key, params, params)
+                            .map(AgentJobStartService.Started::created).orElse(false);
         } catch (ResponseStatusException e) {
             if (refresh) {
-                throw e;
+                throw AgentAnalysisException.from(e);
             }
             log.info("홈 분석 자동 시작 접수 실패 ({}): storeId={}", e.getStatusCode(), storeId);
             created = false;

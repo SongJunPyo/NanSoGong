@@ -8,13 +8,14 @@ import { salesDateRangeLabel } from '@/features/sales/analytics'
 import { useSalesPeriod } from '@/features/sales/queries'
 import {
   formatSalesChangeAmount, formatSalesRate, formatSalesWon,
-  salesChangeDirection, salesComparisonRange, salesConnectionNotice, salesDefaultRange, salesOverviewRangeError, salesReceivedLabel,
+  salesChangeDirection, salesComparisonRange, salesConnectionNotice, salesDefaultRange, salesOverviewRangeError,
 } from '@/features/sales/salesModel'
 import SalesTabs from '@/features/sales/components/SalesTabs'
 import SalesTrend from '@/features/sales/components/SalesTrend'
 import SalesDateRange from '@/features/sales/components/SalesDateRange'
 import SalesLoading from '@/features/sales/components/SalesLoading'
 import SalesAiSummaryCard from '@/features/sales/components/SalesAiSummaryCard'
+import SalesProfitSummary from '@/features/sales/components/SalesProfitSummary'
 import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { todayDateKey } from '@/utils/format'
@@ -78,7 +79,7 @@ function SalesHero({ data, range, loading }) {
       <div>
         <h3 className="text-caption font-medium text-[#d9ebfa]">총 매출 · {salesDateRangeLabel(range)}</h3>
         <p className="num mt-1 text-[28px] leading-tight font-bold lg:text-[32px]">{value(formatSalesWon(totals?.salesAmount))}</p>
-        <p className="mt-1 text-caption text-[#d9ebfa]">{data ? salesReceivedLabel(data) : '매장(POS) 판매'}</p>
+        <SalesProfitSummary key={`${range.from}:${range.to}`} range={range} sales={data} />
       </div>
       <div className="sm:justify-self-end">
         <p className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1.5 text-label font-bold">
