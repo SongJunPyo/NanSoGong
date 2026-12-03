@@ -21,7 +21,7 @@ import org.springframework.web.server.ResponseStatusException;
  * 공용 BusinessException · GlobalExceptionHandler 구현 전 임시. 생기면 그 계약으로 합치고 지운다 (재고 InventoryExceptionHandler 와 같은 규칙).
  */
 @Slf4j
-@RestControllerAdvice(assignableTypes = {PurchaseOrderController.class, PurchaseSupplierController.class})
+@RestControllerAdvice(assignableTypes = {PurchaseOrderController.class, PurchaseSupplierController.class, PurchaseSuggestController.class})
 public class PurchaseExceptionHandler {
 
     private static final String INVALID_INPUT = "입력값을 확인해 주세요";

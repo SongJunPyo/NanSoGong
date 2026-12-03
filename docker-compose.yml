@@ -107,6 +107,7 @@ services:
       TOSSPLACE_ACCESS_KEY: ${TOSSPLACE_ACCESS_KEY:-}
       TOSSPLACE_ACCESS_SECRET: ${TOSSPLACE_ACCESS_SECRET:-}
       SUPPLIER_BASE_URL: http://mock:8080/supplier/v1
+      SHOP_BASE_URL: http://mock:8080/shop/v1
       MYDATA_BASE_URL: http://mock:8080/mydata/v1
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-no-key}
       # 🤖 Python AI 워커 → Spring 내부 API(/internal/**) 토큰. 비어 있으면 내부 API 는 모두 401 (일반 기능은 영향 없음)

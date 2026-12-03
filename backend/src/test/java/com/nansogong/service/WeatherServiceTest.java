@@ -23,7 +23,7 @@ class WeatherServiceTest {
                 "http://localhost/holiday", "http://localhost/naver", "mock", "mock", "http://localhost/pos",
                 "http://localhost/supplier", "http://localhost/mydata", Duration.ofSeconds(3), Duration.ofSeconds(10),
                 "http://localhost:8089/kakao", "kakao-key", "kma-key", "http://localhost:8089/tour",
-                "http://localhost:8089/tossplace/api-public/openapi/v1", null, null);
+                "http://localhost:8089/tossplace/api-public/openapi/v1", null, null, null);
         var props = mock(AppProperties.class);
         when(props.external()).thenReturn(ext);
         var service = new WeatherService(stores, locations, forecasts, props);

@@ -85,12 +85,15 @@
 | 재고 | `InventoryStockService.currentStocks(storeId, Collection<Long> itemIds)` | 품목별 지금 추정 재고(관리 단위) `Map<itemId, BigDecimal>`. 재고 현황 목록의 `estimatedQty` 와 같은 값이다. 기준점(초기 재고 · 실사)이 없는 품목 · 없거나 다른 매장 품목은 빠진다 (0으로 채우지 않는다). 장부가 실제보다 많이 빠졌으면 음수일 수 있다(`CHECK_NEEDED`). 사용 중지 품목도 기준점이 있으면 준다. 품목 수와 관계없이 쿼리 하나라 부르는 쪽 트랜잭션 격리 수준과 관계없이 한 시점의 수량이다. 매장 권한은 부르는 쪽이 확인한다 |
 | 재고 | `InventoryStockService.activeStockSummaries(storeId)` | 사용 중 품목의 재고 현황 줄 `List<InventoryStockSummaryResponse>` (추정 재고 · 입고 예정 · 상태 · 발주 검토 기준 · 목표 확보 수량 · 포장 규격). 재고 현황 목록과 같은 계산, 이름 순. 매장 권한은 부르는 쪽이 확인한다 (#142 · #222) |
 | 재고 | `InventoryItemService.defaultSupplierIdsOf(storeId, Collection<Long> itemIds)` | 품목별 주 거래처 번호 `Map<itemId, supplierId>`. 주 거래처가 없는 품목 · 없거나 다른 매장 품목은 빠진다 (#222) |
+| 재고 | `InventoryItemService.purchaseConfigsOf(storeId, Collection<Long> itemIds)` | 품목별 구매 설정 `Map<itemId, InventoryPurchaseConfig>` (#305 발주 제안). 설정이 없는 품목 · 없거나 다른 매장 품목은 빠진다. 매장 권한은 부르는 쪽이 확인한다 |
 | 발주 | `PurchaseSupplierService.getSuppliersByIds(storeId, Collection<Long> supplierIds)` | 거래처 정보 `Map<supplierId, PurchaseSupplierResponse>` (이름 · 출처 · 주문 방식 · 연락처 · 배송 기간). 없거나 다른 매장 거래처 · null id 는 빠진다. 매장 권한은 부르는 쪽이 확인한다 (#189) |
 | 발주 | `PurchaseSupplierService.leadTimeDaysOf(storeId, Collection<Long> supplierIds)` | 거래처별 배송 기간(주문부터 도착까지 기본 일수) `Map<supplierId, Integer>`. 없거나 다른 매장 거래처 · 값이 비었거나 음수인 거래처는 빠진다 (0일로 보지 않는다). 매장 권한은 부르는 쪽이 확인한다 |
 | 재고 | `InventoryPolicyService.refreshAfterCommit(storeId)` | 그 매장 재고 운영 기준을 지금 트랜잭션 커밋 뒤 다시 계산한다 (따로 커밋, 실패해도 부르는 쪽 저장은 그대로, 자동 계산이 꺼져 있으면 안 함). 거래처 배송 기간을 바꾸면 발주 쪽이 부른다 |
 | 발주 | `PurchaseOrderService.incomingQtyOf(storeId, Collection<Long> itemIds)` | 품목별 입고 예정(관리 단위) `Map<itemId, BigDecimal>`. 계산은 [발주 필요량](#발주-필요량) 2. 입고 예정이 없거나 다른 매장 품목은 빠진다 (0으로 채우지 않는다). 부르는 쪽 트랜잭션 안에서 읽는다. 매장 권한은 부르는 쪽이 확인한다 (#222) |
 | 발주 | `PurchaseOrderService.overdueIncomingQtyOf(storeId, Collection<Long> itemIds)` | 입고 예정 가운데 발주의 도착 예정일이 오늘(한국 날짜)보다 앞인 양 `Map<itemId, BigDecimal>` (관리 단위). 도착 예정일이 없는 발주는 넣지 않는다. 그런 양이 없는 품목은 빠진다. 매장 권한은 부르는 쪽이 확인한다 (#222) |
 | 발주 | `PurchaseNeedService.needsOf(storeId, Collection<Long> itemIds)` | 고른 품목의 발주 필요량 `List<PurchaseNeedResponse>` (발주 제안 맥락용). 상태와 관계없이 계산한다 (여유면 필요량 0). 사용 중지 · 없거나 다른 매장 품목 · null id 는 빠진다. 이름 순. 매장 권한은 부르는 쪽이 확인한다 (#222) |
+| 발주 | `PurchasePlanService.context(storeId, supplierId, itemIds)` · `lookup(jobId, storeId, supplierId, PurchaseLookupRequest)` · `validate(jobId, storeId, supplierId, itemIds, PurchasePlanRequest)` · `checkSuggestion(jobId, storeId, supplierId, itemIds, payload)` | 발주 제안 맥락 · 상품 확인 · 계획 검증 · 저장 전 확인 (#305). 에이전트(`AgentJobService` · 제안 저장)가 작업 행의 매장 · `request_params`(`supplierId` · `itemIds`)로 부른다. 규칙은 [발주 제안](#발주-제안). `checkSuggestion` 은 다시 검증해 실패하거나 줄 금액 · 총액이 다르면 400 (부르는 쪽 트랜잭션에 묶인다). 이 클래스는 에이전트 service 를 부르지 않는다 (순환 방지) |
+| 발주 | `PurchaseOrderService.lastUnitPricesOf(storeId, supplierId, Collection<Long> itemIds)` | 같은 거래처에서 품목마다 가장 최근 발주 줄의 관리 단위당 단가(`unit_price` ÷ `units_per_order`, 소수 넷째 자리 HALF_UP) `Map<itemId, BigDecimal>` (#305 가격 상승률 기준). 취소한 발주는 뺀다. 최근 = 주문 시각(없으면 만든 시각) → 줄 번호. 산 적이 없는 품목은 빠진다. 매장 권한은 부르는 쪽이 확인한다 |
 | 발주 | `PurchaseOrderService.getOrders(memberId, storeId, statuses, pageable)` | 매장 권한 확인 후 `Page<PurchaseOrderSummaryResponse>`. 상태 필터가 비면 전체, 정렬은 `pageable`을 따른다. 읽기 전용 트랜잭션이다. 홈은 미입고·부분입고 상태만 읽고 `expectedArrival`을 실제 도착일로 단정하지 않는다 |
 | 메뉴 | `RecipeDraftService.context(memberId, storeId, draftMenuId)` | AI 레시피 초안 맥락 (#35 ①): 사용 중 품목과 현재 단가(확인되지 않으면 null), 기본 메뉴(옵션 · 판매 중지 제외)별 지금 레시피. `draftMenuId` 가 옵션 메뉴면 그 기본 메뉴와 지금 레시피를 `baseMenu` 로 준다 (#220, 판매 중지여도). 아니면 `baseMenu` 는 null. 에이전트는 레시피 초안 작업의 `request_params.menuId` 를 넘긴다 (신메뉴 추천은 null) |
 | 메뉴 | `MenuSearchTrendService.search(memberId, storeId, MenuSearchTrendRequest)` | 인증된 회원의 매장 권한을 확인하고 메뉴 후보 키워드의 상대 검색 관심도를 조회한다. 결과는 `MenuSearchTrendResponse`이며 원천·목업 여부·수집 시각·조회 기간을 포함한다. AI 제안 생성·메뉴 저장은 하지 않는다 |
@@ -104,6 +107,8 @@
 | 연동 | `PosCouponClient.register(body, idempotencyKey)` · `find(idempotencyKey)` | POS 쿠폰 등록 · 같은 키 조회 (#227) → `Result(outcome, posCouponId, message)`. `REGISTERED` · `UNSUPPORTED`(422) · `REJECTED`(그 밖의 4xx) · `NOT_FOUND`(조회) · `UNKNOWN`(시간 초과 · 연결 끊김 · 5xx · 읽을 수 없는 응답). 원본 응답은 문장 · 로그에 넣지 않는다 |
 | 에이전트 | `ApprovalService.record(storeId, suggestionId, memberId, ApprovalDecision, reason, approvedScope)` · `createCouponExecution(storeId, approvalId, couponId, idempotencyKey, requestBody)` | 결정 기록 · 제안 상태 변경 → `ApprovalRecord` / 쿠폰 POS 등록 실행 요청(`COUPON_CREATE` · `PENDING`, 같은 키면 그 실행 번호). 둘 다 `lockForDecision` 뒤 같은 트랜잭션에서만 |
 | 에이전트 | `AgentSuggestionService.latestDecidedId(storeId, SuggestionType)` | 그 유형에서 가장 최근에 결정된(승인 · 반려) 제안 번호 `Optional<Long>` (#151 쿠폰 제안 업무 키). 매장 권한은 부르는 쪽이 확인한다 |
+| 에이전트 | `AgentSuggestionService.latestDecidedId(storeId, SuggestionType, workflowKeyPrefix)` | 업무 키가 그 앞부분으로 시작하는 제안 가운데 가장 최근에 결정된(승인 · 반려) 번호 `Optional<Long>` (#305 발주 제안: 거래처별 업무 키). 매장 권한은 부르는 쪽이 확인한다 |
+| 에이전트 | `AgentJobService.purchaseItemIdsOf(jobId)` | 발주 제안 작업이 맡은 품목 번호 (`request_params.itemIds`, 끝난 작업도). 없거나 발주 제안 작업이 아니면 빈 목록 (#305 시작 때 진행 중 작업에 없는 품목을 `JOB_IN_PROGRESS` 로 알린다). 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `AgentSuggestionService.list(memberId, storeId, types, statuses, pageable)` | 사장님 제안 목록 (#142) → `Page<AgentSuggestionResponse>`. 매장 권한 확인 후 긴급도 → 표시 순서 → 최근 순. 홈 브리핑이 결정 대기(`PENDING` · `NEEDS_FIX`) 5개를 읽는다
 | 에이전트 | `AgentHomeAnalysisService.view(memberId, storeId)` | 홈 AI 운영 분석 조회 (#165) → `AgentHomeAnalysisResponse`. 매장 권한 확인 후 가장 최근 완료 결과 · 오늘 진행 중 · 오늘 실패 작업 · 오래됨(`DATE_PASSED` · `DATA_CHANGED`). 작업을 시작하지 않는다. 홈 브리핑의 `aiAnalysis` 가 부른다 ([홈 AI 운영 분석](#홈-ai-운영-분석-165))
 | 메뉴 | `MenuImproveCheckService.checkSuggestion(storeId, jobMenuId, payload)` | 메뉴 개선 추천 제안 저장 전 마지막 확인 (#185, 에이전트 제안 저장이 부른다): 작업의 메뉴와 다름 · 개선 방향 없음 또는 1000자 초과 · 새 이름이 빈 글 · 100자 초과 · 지금 이름 또는 다른 기본 메뉴 이름과 같음이면 400 ([메뉴 개선 추천](#메뉴-개선-추천) 5). 메뉴 표만 읽는다 |
@@ -263,7 +268,7 @@
 6. 주 거래처는 같은 매장 거래처여야 한다 (아니면 400). 확인은 발주 쪽 계약 `getSuppliersByIds` 로 한다. 지정 상품(`productRef` · `productUrl` · `optionId`)은 주 거래처가 있어야 한다 (없으면 400). 검색어(`searchKeyword`)는 지정 상품이 아니라 주 거래처 없이도 저장된다.
 7. `purchase_config` 키 (DTO 로 고정 · 검증): `productRef`(100자) · `productUrl`(http · https, 대소문자 무관, 500자) · `optionId`(100자) · `searchKeyword`(100자, 쇼핑몰에서 찾을 검색어. 비우면 품목명) · `maxUnitPrice`(관리 단위 1당 최대 가격, 0 이상, 소수 넷째 자리까지) · `allowedPriceIncreaseRate`(0 ~ 1, 0.1 = 10%) · `substitutes`(`brands` · `specs` · `storageTypes`(`ROOM` · `REFRIGERATED` · `FROZEN`), 목록마다 20개 · 이름 50자까지). 문자열은 앞뒤 공백을 지우고, 빈 문자열 · 빈 목록은 비운 것으로 본다. 목록 안의 빈 값(`brands: [""]`)은 400이다. 모든 칸이 비면 설정을 지운다. 예) 우유: 상품 P-1001 · 1ml 당 최대 3원 · 가격 상승 10% 까지 · 대체는 규격 1L · 냉장만.
 8. 지금은 저장 · 조회만 한다. 포장 규격은 `purchase_config` 에 두지 않는다. 구매 수량 계산은 품목의 `pack_size` 만 쓴다.
-9. 읽을 때 모르는 키는 버린다. 예전 모양(데모 데이터의 `maxUnitCost` · `compareBy` 등)이 남아 있어도 품목을 읽는 API 가 깨지지 않게 하려는 것이다. 이 API 로 다시 저장하면 지금 키만 남는다. `substitutes` 가 없으면 대체 조건을 정하지 않은 것이다 (대안을 어떻게 판단할지는 발주 제안에서 정한다).
+9. 읽을 때 모르는 키는 버린다. 예전 모양(데모 데이터의 `maxUnitCost` · `compareBy` 등)이 남아 있어도 품목을 읽는 API 가 깨지지 않게 하려는 것이다. 이 API 로 다시 저장하면 지금 키만 남는다. `substitutes` 가 없으면 대체 조건을 정하지 않은 것이다 (대안 판단은 [발주 제안](#발주-제안) 9).
 10. **주문 방법**은 주 거래처의 주문 방식과 구매 설정으로 정해진다. 새 칸을 두지 않는다. 구매 설정 응답에 거래처 연락처(`contact`)도 준다.
 
     | 주 거래처 | 구매 설정 | 재고가 부족할 때 | 예 |
@@ -315,6 +320,48 @@
 8. **도착 예정일이 지난 입고 예정**도 입고 예정에 넣는다 (실제로 오고 있을 수 있다. 빼면 같은 부족분으로 또 주문이 나갈 수 있다). 대신 `INCOMING_OVERDUE` 로 알려 사장님이 확인하게 한다. 도착 예정일이 없는 발주는 판단하지 않는다.
    - 끝내 안 올 수량은 사장님이 [안 온 수량 정리 · 발주 취소](#직접-발주--입고-확정)(13 · 14)를 해야 입고 예정에서 빠진다. 정리하지 않으면 아직 오는 중으로 계속 세어서, 그 품목은 `COVERED_BY_INCOMING`(필요량 0)으로 보일 수 있다. `INCOMING_OVERDUE` 가 붙은 품목은 거래처에 확인하고 정리한다. 도착 예정일이 없는 발주는 이 신호도 없다.
 9. "언제까지 발주"(소진 예상일 − 배송 기간)는 아직 없다. 지금은 `SHORTAGE` 면 지금 발주다. 소진 예상일은 #118 2단계에서 더한다. 목표 확보 수량이 아직 산정 전인 품목은 `NO_TARGET` 이다 (예측으로 기준을 만드는 것은 #118).
+
+## 발주 제안
+
+AI 가 거래처 하나에서 살 상품 · 수량을 고르고, Spring 이 다시 계산 · 대조해 통과한 계획만 제안으로 저장한다 (구현-3-8 · 3-9, UF-12 1 ~ 4단계, #305). Python 그래프는 #39, 주고받는 모양은 [발주 제안 계약](../../contracts/purchase-suggest/README.md)이다. 승인(P4) · 주문(P5)은 아직 없다.
+
+1. **시작** `POST /api/stores/{storeId}/purchase-orders/suggestion-jobs` (본문 `{ itemIds }` 선택, `PurchaseSuggestService`): 본문이 없으면 [발주 필요량](#발주-필요량) 목록에서 필요량이 0 보다 큰 품목 전부, 있으면 그 품목들 (없거나 다른 매장 · 사용 중지 품목이면 404). 재고 부족 알림의 "발주 검토"는 그 품목 하나를 보낸다.
+   - **거래처 하나 = 작업 하나 = 제안 하나** (승인 뒤 발주 하나). 품목을 주 거래처별로 나눠 작업을 시작한다 (거래처 번호 순). 작업 행 `request_params = { supplierId, itemIds }`, 작업 입력은 `{}`.
+   - 작업에 넣지 않은 품목은 `skipped` 에 사유와 함께 준다: `NO_NEED`(필요량 null · 0, 발주 필요량 사유는 `needReasons`) · `NO_SUPPLIER` · `MANUAL_SUPPLIER`(단골 가게는 온라인으로 확인할 수 없다 → 필요 목록 + 직접 발주) · `JOB_IN_PROGRESS`(아래 진행 중 작업에 없는 품목).
+   - 새로 시작한 작업이 하나라도 있으면 202, 아니면 200. 같은 거래처 작업이 진행 중이면 그 작업을 준다 (`created: false`). 진행 중 작업은 그때 고른 품목만 다루므로, 이번에 고른 품목 중 그 작업에 없는 것은 `skipped` 에 `JOB_IN_PROGRESS` 로 준다 (작업이 끝난 뒤 다시 추천받는다). Python 에 넘기지 못하면 503 · 500 이고, 그 전에 시작한 거래처 작업은 남는다 (다시 누르면 그 작업을 준다).
+2. **업무 키** = `purchase:store:{storeId}:supplier:{supplierId}:{그 거래처에서 가장 최근에 결정(승인 · 반려)된 발주 제안 번호, 없으면 0}`. 결정 전에 다시 추천받으면 같은 업무의 새 버전(옛 버전은 대체됨), 결정하면 그 거래처의 다음 추천은 새 키다 (같은 거래처에 하루 두 번 발주할 수 있다). 다른 거래처의 결정으로는 바뀌지 않는다 (매장 전체 번호를 쓰면 한 거래처에 결정 전 제안이 둘 생겨 두 번 주문될 수 있다).
+3. **맥락** `GET /internal/ai-jobs/{jobId}/purchase-context`: 거래처(연락처는 넣지 않는다) · 품목별 필요량(맥락 때 다시 계산) · 구매 설정 · `neededBy`(지금은 항상 null, #118 2단계). 거래처가 없거나 `MANUAL` 로 바뀌었으면 409. 작업 품목 중 지금 주 거래처가 이 거래처가 아닌 품목은 빼고, 남은 품목이 없으면 409.
+4. **상품 확인** `POST /internal/ai-jobs/{jobId}/purchase-lookups` (`LOOKUP_PRODUCT` · `SEARCH_PRODUCTS`, `PurchaseProductLookupService`): Spring 이 주문 방식대로 조회하고 [실행기 결과 모양](../../contracts/executor/README.md#결과)으로 동기 응답한다. 조회 실패도 200 + 상태다.
+   - `BROWSER`: 목업 쇼핑몰(`SHOP_BASE_URL`, `…/shop/v1`)을 Spring 이 직접 조회한다. 🚨 가정: 실행기 명령 전달 방식이 미정이라 그 전까지 임시로 쓴다 ([architecture.md 미정 사항](architecture.md#미정-사항)). 주소가 비면 `LOOKUP_ERROR`.
+   - `API`: 거래처 서버 상품 목록(`/supplier/v1/products`)에서 `sku` 로 찾는다. 옵션이 없는 상품이라 `options: []`, 판매자 = 응답의 거래처 이름, 도착 예정일 = 오늘(한국) + 상품 `leadTimeDays`. 검색은 이름에 검색어가 들어간 상품 (띄어쓰기 · 대소문자 무시). 🚨 한계: 거래처 서버 주소가 하나(`SUPPLIER_BASE_URL`)이고 거래처 행과 거래처 서버를 잇는 연동(`integration_id`)을 아직 보지 않아, 매장의 `API` 거래처는 모두 같은 상품 목록을 본다. `API` 거래처가 둘 이상이면 다른 거래처 상품이 그 거래처 제안에 들어갈 수 있다. 발주 실행(P5)에서 주문 보내기와 함께 연동으로 잇는다.
+   - 응답 → 결과: 200 성공 (품절도 성공 + `inStock: false`, 이때 도착 예정일은 null) · 401 `NEEDS_AUTH`(`AUTH_REQUIRED` · `SESSION_EXPIRED`) · 상품 하나 404 `FAILED` · `PRODUCT_NOT_FOUND` · 그 밖 · 시간 초과(연결 3초 · 응답 10초) · 필수 칸 없음 · 요청과 다른 `productId` `FAILED` · `LOOKUP_ERROR`. `commandId` 는 Spring 이 만든다. 시각은 초 단위.
+   - 상품 하나 조회 결과(실패 포함)는 Redis `purchase:lookup:{jobId}:{productId}` 에 1시간 남긴다 (그 상품의 마지막 결과). 검색 결과는 남기지 않는다. 검증 · 저장이 이 기록과 대조한다.
+5. **검증** `POST /internal/ai-jobs/{jobId}/purchase-plans/validate` (`PurchasePlanValidator`): 형식 오류는 400, 내용 문제는 200 + `issues`. 저장하지 않는다. 실패 코드는 품목 줄이면 항상 `itemId` 가 있다.
+
+   | 코드 | 언제 |
+   |---|---|
+   | `SUPPLIER_MISMATCH` | 계획 거래처가 작업의 거래처가 아님 (`itemId` 없음) |
+   | `ITEM_NOT_IN_JOB` | 맥락에 없는 품목 · 같은 품목 두 번 (그 줄은 더 보지 않는다) |
+   | `PRODUCT_MISMATCH` | 이 작업에서 조회하지 않은 상품 · 주문할 수 없는 상품(조회 실패 · 품절) · 조회 결과와 다른 상품명 · 판매자 · 가격 · 배송비 · 도착 예정일 · 조회 시각(`checkedAt` = 결과 `finishedAt`) · 옵션 · 포장 수량. 옵션은 상품에 옵션이 있으면 그중 하나, 없으면 `null` 이어야 한다 |
+   | `PACK_UNIT_UNKNOWN` | 상품 포장(`packUnit`)을 품목 관리 단위로 못 바꿈. `G` ← `g` ×1 · `kg` ×1000, `ML` ← `ml` ×1 · `l` ×1000, `EA` ← `ea` · `개` ×1 (대소문자 · 앞뒤 공백 무시). `unitsPerOrder` = `packQty` × 배수 |
+   | `NO_NEED` | 필요량이 null · 0 인 품목 |
+   | `QTY_MISMATCH` | `qty` ≠ ⌈필요량 ÷ `unitsPerOrder`⌉. 거래처 최소 주문 수량은 보지 않는다 |
+   | `PRICE_LIMIT_EXCEEDED` | 관리 단위 1당 가격(`unitPrice` ÷ `unitsPerOrder`, 소수 넷째 자리 HALF_UP) > `maxUnitPrice`, 또는 같은 거래처 · 같은 품목 마지막 발주(`lastUnitPricesOf`) × (1 + `allowedPriceIncreaseRate`) 초과. 이력이 없으면 상승률은 보지 않는다 |
+   | `ARRIVAL_TOO_LATE` | `expectedArrival` > `neededBy` (`neededBy` 가 null 이면 보지 않는다) |
+   | `DUPLICATE_PRODUCT` | 다른 품목 줄이 이미 고른 상품 · 옵션 (옵션 `null` 끼리도 같다). 둘째 줄에 붙는다. 한 주문에 같은 상품 · 옵션은 한 줄만 ([실행기 `PLACE_ORDER`](../../contracts/executor/README.md)) |
+   | `ALTERNATIVE_UNCONFIRMED` | 아래 9 |
+   | `SUBSTITUTE_NOT_ALLOWED` | 아래 9 |
+
+6. 계산 (`calculated`, 계획 값으로): 줄 금액 = `qty` × `unitPrice`, 총액 = 줄 금액 합 + 배송비 합. 🚨 가정: 배송비는 줄마다 한 번 센다 (같은 판매자 묶음 배송은 아직 반영하지 않는다).
+7. **저장** (기존 `POST /internal/ai-jobs/{jobId}/suggestions`, `suggestionType: PURCHASE`): 저장 전에 payload 를 다시 검증한다(`checkSuggestion`). 통과하고 `items[].lineAmount` · `totalAmount` 가 Spring 계산과 같아야 한다 (아니면 400, 저장 안 함). `PENDING` 만 받는다 (보류 `NEEDS_FIX` 없음). 그사이 필요량이 바뀌면 `QTY_MISMATCH` 로 저장이 거절될 수 있다.
+8. 숫자 · 날짜 모양은 계약을 따른다: Spring 은 숫자, Python 은 Decimal 을 문자열로 보낸다 (둘 다 받는다).
+9. **지정 상품 · 대안** ([발주 · 구매](#발주--구매) 2 ~ 4):
+   - 대안이 아니면(`alternative: null`) 상품이 구매 설정의 `productRef` 여야 하고, 설정에 `optionId` 가 있으면 그 옵션이어야 한다. 지정 상품 코드가 없으면 대안 사유 `NO_DESIGNATED_PRODUCT` 를 적어야 한다.
+   - `NO_DESIGNATED_PRODUCT` 는 지정 상품(코드 · 주소)이 없을 때만 된다. 주소만 있는 지정 상품도 지정 상품이다 (그런 품목은 Python 이 계획에서 뺀다).
+   - 그 밖의 사유는 `designatedProductRef` 가 설정의 `productRef` 와 같고, **이 작업의 지정 상품 조회 기록**으로 확인돼야 한다: `OUT_OF_STOCK` = 성공 · 재고 없음, `PRODUCT_NOT_FOUND` = `PRODUCT_NOT_FOUND`, `PRICE_LIMIT_EXCEEDED` = 지정 상품을 5 의 가격 기준에 대면 넘음, `ARRIVAL_TOO_LATE` = 지정 상품 도착 예정일 > `neededBy`. 로그인 필요 · 조회 오류는 사유가 아니다. 아니면 `ALTERNATIVE_UNCONFIRMED`.
+   - 대체 허용 조건(`substitutes`)이 없으면 제한 없음 (주문마다 사장님이 승인한다). 있으면 조회 결과에 브랜드 · 규격 · 보관 칸이 없어 **상품 이름으로** 본다: `brands` · `specs` 는 목록 중 하나가 이름에 있어야 하고(띄어쓰기 · 대소문자 무시), `storageTypes` 는 이름의 `냉장` · `냉동` · `상온`/`실온`. 확인할 수 없으면 `SUBSTITUTE_NOT_ALLOWED`.
+   - 대안은 같은 거래처 안에서만이다. 대안으로 샀다고 주 거래처를 바꾸지 않는다.
+10. 예) 쿠팡 · 우유(필요 96,000ml): 지정 상품 P-1002(1L × 10개 = 10,000ml, 26,000원) 조회 → 10개 = 260,000원 → 검증 통과 → 제안 저장. P-1002 가 품절로 조회됐으면 같은 쇼핑몰의 냉장 우유 1L 상품을 사유 `OUT_OF_STOCK` 으로 고를 수 있다.
 
 ## 주문 · 결제 · 입고 결과
 

@@ -49,6 +49,6 @@ class IntegrationTossPlaceClientTest {
         return new AppProperties.External("k", "http://localhost/nts", "http://localhost/kma", "http://localhost/holiday",
                 "http://localhost/naver", "mock", "mock", "http://localhost/pos", "http://localhost/supplier", "http://localhost/mydata",
                 Duration.ofSeconds(3), Duration.ofSeconds(10), "http://localhost/kakao", null, null, "http://localhost/tour",
-                baseUrl, key, secret);
+                baseUrl, key, secret, null);
     }
 }

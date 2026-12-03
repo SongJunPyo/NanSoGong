@@ -222,6 +222,21 @@ public class InventoryItemService {
     }
 
     /**
+     * 품목들의 구매 설정 (발주 제안 맥락 · 검증이 부른다, #305). itemId → purchase_config.
+     * 설정이 없는 품목 · 없거나 다른 매장 품목은 빠진다 (예외 없음). 매장 권한은 부르는 쪽이 확인한다
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, InventoryPurchaseConfig> purchaseConfigsOf(Long storeId, Collection<Long> itemIds) {
+        Set<Long> ids = distinctIds(itemIds);
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return inventoryItemRepository.findByStoreIdAndIdIn(storeId, ids).stream()
+                .filter(item -> item.getPurchaseConfig() != null)
+                .collect(Collectors.toMap(InventoryItem::getId, InventoryItem::getPurchaseConfig));
+    }
+
+    /**
      * validateSameStore 와 같지만 품목 행을 트랜잭션 끝까지 잠근다 (id 순, #314).
      * 단가 이력을 남기고 사본을 맞추는 동안 다른 단가 저장이 사본을 끼어들어 바꾸지 못하게 한다. checkOwner 를 하지 않는다.
      *
