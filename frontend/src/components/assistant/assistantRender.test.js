@@ -7,7 +7,8 @@ import { MemoryRouter } from 'react-router-dom'
 import { createServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { salesComparisonRange, salesDefaultRange } from '../../features/sales/salesModel.js'
+import { salesDefaultRange } from '../../features/sales/salesModel.js'
+import { overviewComparison } from '../../features/sales/overviewModel.js'
 import { todayDateKey } from '../../utils/format.js'
 
 let server
@@ -48,10 +49,10 @@ test('금융 직접 진입의 실제 도우미 렌더러는 말풍선 없이 작
 
 test('매출 조회가 실패해도 도우미의 목적지 앵커와 오류·재조회 경로를 유지한다', () => {
   const range = salesDefaultRange(todayDateKey())
-  const compare = salesComparisonRange(range, 'custom')
+  const compare = overviewComparison(range, 'DAY')
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } })
   try {
-    client.getQueryCache().build(client, { queryKey: ['sales', 'summary', 999, 1, 999, range.from, range.to, 'DAY', compare.from, compare.to] })
+    client.getQueryCache().build(client, { queryKey: ['sales', 'summary', 999, 1, 999, range.from, range.to, 'HOUR', compare.from, compare.to] })
       .setState({ status: 'error', error: new Error('매출 조회 실패'), data: undefined })
     const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(MemoryRouter, { initialEntries: ['/finance'] }, createElement(SalesPage))))
     assert.equal((html.match(/id="ai-sales-analysis"/g) ?? []).length, 1)
