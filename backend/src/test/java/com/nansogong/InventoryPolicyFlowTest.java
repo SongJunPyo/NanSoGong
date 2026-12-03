@@ -7,6 +7,7 @@ import com.nansogong.dto.InventoryStockCountRequest;
 import com.nansogong.dto.PurchaseSupplierUpdateRequest;
 import com.nansogong.model.InventoryItem;
 import com.nansogong.model.ItemType;
+import com.nansogong.model.InventoryReorderMode;
 import com.nansogong.model.ItemUnit;
 import com.nansogong.model.Member;
 import com.nansogong.model.Menu;
@@ -41,6 +42,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.math.BigDecimal;
+import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -59,15 +61,16 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 재고 운영 기준 매일 산정 흐름 (#118 2단계): 레시피 · 예측 · 배송 기간 → 산정 → 재고 현황 상태 · 소진 예상일 · 근거 → 부족 알림.
+ * 재고 운영 기준 매일 산정 흐름 (#118 2단계 · #327): 레시피 · 예측 · 배송 기간 · 과거 장부 → 산정 → 재고 현황 상태 · 소진 예상일 · 근거 → 부족 알림.
  * 실제 DB(Testcontainers)에서 산정 작업이 하는 그대로(매장 단위 커밋) InventoryPolicyService.refresh 를 부른다.
  *
- * 라떼 1잔 = 우유 200ml · 생크림 50ml, 예측 하루 40잔 (상한 50잔), 14일 치. ○○유통 배송 2일.
- *   우유  하루 8,000ml → 발주 검토 기준 3일 치 24,000 + √3 × 2,000 = 27,464.102 / 목표 9일 치 72,000 + 3 × 2,000 = 78,000
- *         추정 16,000 → 부족. 오늘 남은 몫(남은 시간 비율 × 8,000) → 내일 8,000 → 모레 0 이하 (오늘 + 2일)
- *         → 지금 주문해도 배송 2일 안에 떨어지므로 알림은 긴급
- *   생크림 하루 2,000ml → 발주 검토 기준 6,000 + √3 × 500 = 6,866.025. 추정 50,000 → 여유
- * 기준을 정하지 못하는 품목: 원두(주 거래처 없음) · 컵(쓰는 메뉴 없음) · 시럽(배송 기간 모름) · 케이크(예측 없는 메뉴만 씀)
+ * 라떼 1잔 = 우유 200ml · 생크림 50ml · 원두 18g, 지금 예측 하루 40잔 (상한 50잔), 14일 치. ○○유통 배송 2일, 여유 1일 → 보호 기간 3일.
+ * 과거 30일: 날마다 라떼 40잔이 팔렸고(장부), 그날 새벽 예측은 37잔이었다 → 기간마다 3잔 × 3일 만큼 예측보다 더 팔렸다.
+ *   우유  발주 검토 기준 = 3일 예상 소모 24,000 + 오차 95% 분위수 1,800 (= 3잔 × 200 × 3일) = 25,800 (예측 오차 표본 28개)
+ *         목표 9일 치 72,000 + 3 × 2,000 = 78,000 (목표 확보 수량은 따로 계산)
+ *         추정 16,000 → 부족. 오늘 남은 몫(남은 시간 비율 × 8,000) → 내일 8,000 → 모레 0 이하 (오늘 + 2일) → 알림은 긴급
+ *   생크림 6,000 + 450 = 6,450. 추정 50,000 → 여유
+ * 기준을 정하지 못하는 품목: 원두(주 거래처 없음) · 컵(쓰는 메뉴 없음) · 시럽(배송 기간 모름) · 케이크(예측도 과거 장부도 없음)
  */
 @SpringBootTest
 @Import(TestcontainersConfig.class)
@@ -93,6 +96,7 @@ class InventoryPolicyFlowTest {
     MockMvc mockMvc;
     Long memberId, storeId;
     Long milk, cream, bean, cup, syrup, cake;
+    Long latte, cakeMenu;
     LocalDate today;
 
     @BeforeEach
@@ -122,6 +126,16 @@ class InventoryPolicyFlowTest {
         forecast(latte, 14, "40", "50");
         forecast(syrupLatte, 14, "10", "12");
         // 케이크 메뉴는 예측이 없다
+        this.latte = latte;
+        this.cakeMenu = cakeMenu;
+
+        // 과거 30일: 실제 판매(장부) · 그날 새벽 예측
+        pastRuns(latte, "37", "45");
+        pastRuns(syrupLatte, "9", "11");
+        pastSales(milk, "8000");
+        pastSales(cream, "2000");
+        pastSales(bean, "720");
+        pastSales(syrup, "100");
 
         initial(milk, "16000");
         initial(cream, "50000");
@@ -141,30 +155,89 @@ class InventoryPolicyFlowTest {
         // 우유: 부족, 소진 예상 오늘 + 2일, 근거
         Map<String, Object> milkRow = rows.get(milk);
         assertThat(milkRow).containsEntry("status", "SHORTAGE").containsEntry("expectedDepletionDate", today.plusDays(2).toString());
-        assertThat(num(milkRow, "reorderPoint")).isEqualByComparingTo("27464.102");
+        assertThat(num(milkRow, "reorderPoint")).isEqualByComparingTo("25800");
         assertThat(num(milkRow, "targetQty")).isEqualByComparingTo("78000");
         Map<String, Object> policy = map(milkRow, "policy");
         assertThat(policy).containsEntry("reason", null).containsEntry("leadTimeDays", 2).containsEntry("reviewDays", 7)
-                .containsEntry("reorderExtraDays", 1).containsEntry("forecastFrom", today.toString())
+                .containsEntry("forecastFrom", today.toString())
                 .containsEntry("forecastModelVersion", VERSION).containsEntry("menusWithoutForecast", List.of());
-        assertThat(num(policy, "expectedUseReorderDays")).isEqualByComparingTo("24000");
         assertThat(num(policy, "safetyStockTargetDays")).isEqualByComparingTo("6000");
+        Map<String, Object> basis = basis(milk);
+        assertThat(basis).containsEntry("method", "FORECAST_ERROR").containsEntry("protectionDays", 3).containsEntry("bufferDays", 1)
+                .containsEntry("sampleCount", 28).containsEntry("sampleFrom", today.minusDays(30).toString())
+                .containsEntry("sampleTo", today.minusDays(3).toString()).containsEntry("usageScope", "BASE_RECIPE")
+                .containsEntry("errorInSample", true)
+                .doesNotContainKeys("reorderExtraDays", "expectedUseReorderDays", "safetyStockReorderDays", "reorderPoint");
+        assertThat(num(basis, "autoReorderPoint")).isEqualByComparingTo("25800");
+        assertThat(num(basis, "expectedUse")).isEqualByComparingTo("24000");
+        assertThat(num(basis, "errorP95")).isEqualByComparingTo("1800");
         assertThat(policy.get("forecastDataAsOf")).isNotNull();
         assertThat(policy.get("calculatedAt")).isNotNull();
 
         // 생크림: 여유, 14일 안에 떨어지지 않는다 (하루 2,000 × 14 = 28,000 < 50,000)
         Map<String, Object> creamRow = rows.get(cream);
         assertThat(creamRow).containsEntry("status", "ENOUGH").containsEntry("expectedDepletionDate", null);
-        assertThat(num(creamRow, "reorderPoint")).isEqualByComparingTo("6866.025");
+        assertThat(num(creamRow, "reorderPoint")).isEqualByComparingTo("6450");
 
         // 기준을 정하지 못한 품목: 비우고 사유. 0 으로 두지 않아 부족 여부를 판단하지 않는다
         assertThat(rows.get(bean)).containsEntry("status", "NO_THRESHOLD").containsEntry("reorderPoint", null);
         assertThat(map(rows.get(bean), "policy")).containsEntry("reason", "NO_SUPPLIER");
         assertThat(map(rows.get(cup), "policy")).containsEntry("reason", "NO_USAGE");
         assertThat(map(rows.get(syrup), "policy")).containsEntry("reason", "NO_LEAD_TIME");
-        assertThat(rows.get(cake)).containsEntry("status", "NO_THRESHOLD");
-        assertThat(map(rows.get(cake), "policy")).containsEntry("reason", "NO_FORECAST");
-        assertThat((List<?>) map(rows.get(cake), "policy").get("menusWithoutForecast")).hasSize(1);
+        assertThat(rows.get(cake)).containsEntry("status", "NO_THRESHOLD").containsEntry("reorderPoint", null);
+        assertThat(map(rows.get(cake), "policy")).containsEntry("reason", "NOT_ENOUGH_HISTORY");
+        assertThat(basis(cake)).containsEntry("missingMenus", List.of(cakeMenu.intValue())).containsEntry("sampleCount", 0);
+    }
+
+    @Test
+    void 추정_재고가_기준과_같으면_부족이다() throws Exception {
+        inventoryPolicyService.refresh(storeId);
+        inventoryStockService.recordCount(memberId, storeId, milk,
+                new InventoryStockCountRequest(new BigDecimal("25800.001"), OffsetDateTime.now().minusMinutes(20), null));
+        assertThat(stocks().get(milk)).containsEntry("status", "ENOUGH");
+
+        inventoryStockService.recordCount(memberId, storeId, milk,
+                new InventoryStockCountRequest(new BigDecimal("25800"), OffsetDateTime.now().minusMinutes(10), null));
+        assertThat(stocks().get(milk)).containsEntry("status", "SHORTAGE");
+    }
+
+    @Test
+    void 쓰는_메뉴_하나라도_지금_예측이_없으면_예측_오차로_확정하지_않는다() {
+        Long newMenu = menu(storeId, "우유푸딩");
+        recipe(newMenu, milk, "100");   // 예측이 없는 메뉴가 우유를 쓴다
+
+        inventoryPolicyService.refresh(storeId);
+
+        Map<String, Object> basis = basis(milk);
+        assertThat(basis).containsEntry("method", "ACTUAL_USAGE").containsEntry("missingMenus", List.of(newMenu.intValue()))
+                .doesNotContainKey("expectedUse");
+        // 과거 3일 실제 소모 24,000 (날마다 같다) → 95% 분위수 24,000
+        assertThat((BigDecimal) policyRow(milk).get("reorder_point")).isEqualByComparingTo("24000");
+    }
+
+    @Test
+    void 목표_확보_수량을_못_구해도_부족_기준은_따로_정한다() {
+        // 지금 예측이 5일 치뿐: 목표(배송 2 + 검토 7 = 9일)는 못 구하고, 부족 기준(3일)은 구한다
+        jdbc.update("DELETE FROM demand_forecast WHERE menu_id = ? AND target_date >= ?", latte, today.plusDays(5));
+
+        inventoryPolicyService.refresh(storeId);
+
+        Map<String, Object> row = policyRow(milk);
+        assertThat(row.get("target_qty")).isNull();
+        assertThat((BigDecimal) row.get("reorder_point")).isEqualByComparingTo("25800");
+        assertThat(basis(milk)).containsEntry("targetReason", "FORECAST_TOO_SHORT").doesNotContainKey("reason");
+    }
+
+    @Test
+    void 직접_지정한_기준은_다시_계산해도_그대로다() {
+        InventoryItem manual = inventoryItemRepository.findById(bean).orElseThrow();   // 주 거래처가 없어 자동 기준을 못 정한다
+        manual.changeReorderSetting(InventoryReorderMode.MANUAL, 1, new BigDecimal("5000"));
+        inventoryItemRepository.saveAndFlush(manual);
+
+        inventoryPolicyService.refresh(storeId);
+
+        assertThat((BigDecimal) policyRow(bean).get("reorder_point")).isEqualByComparingTo("5000");
+        assertThat(basis(bean)).containsEntry("reason", "NO_SUPPLIER");
     }
 
     @Test
@@ -322,6 +395,33 @@ class InventoryPolicyFlowTest {
                             + "SELECT store_id, ?, ?, ?, ?, ?, ? FROM menu WHERE menu_id = ?",
                     menuId, today.plusDays(i), new BigDecimal(predicted), new BigDecimal(upper), VERSION, dataAsOf, menuId);
         }
+    }
+
+    /** 과거 30일(오늘 − 30 ~ 어제) 날마다 그날 새벽 04:00 실행: 그날부터 14일 같은 예측 */
+    private void pastRuns(Long menuId, String predicted, String upper) {
+        jdbc.update("""
+                INSERT INTO demand_forecast (store_id, menu_id, target_date, predicted_qty, upper_qty, model_version, data_as_of)
+                SELECT m.store_id, m.menu_id, d::date + k, ?, ?, ?, (d::date + time '04:00') AT TIME ZONE 'Asia/Seoul'
+                FROM menu m, generate_series(?::date, ?::date, interval '1 day') AS d, generate_series(0, 13) AS k
+                WHERE m.menu_id = ?
+                """, new BigDecimal(predicted), new BigDecimal(upper), VERSION,
+                Date.valueOf(today.minusDays(30)), Date.valueOf(today.minusDays(1)), menuId);
+    }
+
+    /** 과거 30일(오늘 − 30 ~ 어제) 날마다 낮 12시 판매 차감 한 줄 (관리 단위) */
+    private void pastSales(Long itemId, String dailyQty) {
+        jdbc.update("""
+                INSERT INTO inventory_transaction (store_id, item_id, txn_type, qty_delta, occurred_at, recorded_at, idempotency_key)
+                SELECT i.store_id, i.item_id, 'SALE', ?, (d::date + time '12:00') AT TIME ZONE 'Asia/Seoul', now(), 'HIST:' || d::date
+                FROM item i, generate_series(?::date, ?::date, interval '1 day') AS d
+                WHERE i.item_id = ?
+                """, new BigDecimal(dailyQty).negate(), Date.valueOf(today.minusDays(30)), Date.valueOf(today.minusDays(1)), itemId);
+    }
+
+    /** 품목의 policy_basis (DB JSON 그대로) */
+    private Map<String, Object> basis(Long itemId) {
+        String json = jdbc.queryForObject("select policy_basis::text from item where item_id = ?", String.class, itemId);
+        return JsonPath.read(json, "$");
     }
 
     private void initial(Long itemId, String qty) {
