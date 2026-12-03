@@ -126,6 +126,14 @@ def test_opposite_direction_is_reported_with_where_it_is():
     assert draft_problems(bad, CONTEXT) == ["요약 1: 증감 방향이 자료와 반대인 숫자 458,000(자료에서는 줄어든 값)"]
 
 
+def test_amount_and_rate_in_parentheses_are_both_checked():
+    # 매출 분석과 같은 검사 (#366): 금액(비율) 꼴은 두 숫자 모두 본다
+    assert draft_problems(draft(["오늘 매출이 지난주 같은 요일보다 458,000원(71.6%) 줄었어요"]), CONTEXT) == []
+    assert draft_problems(draft(["오늘 매출이 지난주 같은 요일보다 458,000원(71.6%) 늘었어요"]), CONTEXT) == [
+        "요약 1: 증감 방향이 자료와 반대인 숫자 458,000(자료에서는 줄어든 값), 71.6(자료에서는 줄어든 값)",
+    ]
+
+
 # ---------- 출력 전체 ----------
 
 
