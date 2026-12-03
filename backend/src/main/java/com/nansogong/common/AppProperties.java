@@ -111,9 +111,10 @@ public record AppProperties(
         public boolean tourMock() { return isMock(tourBaseUrl, "/tour"); }
         public boolean naverMock() { return isMock(naverDatalabBaseUrl, "/naver/v1/datalab"); }
         public boolean tossplaceMock() { return isMock(tossplaceBaseUrl, "/tossplace/api-public/openapi/v1"); }
-        /** 키 두 개가 다 있어야 토스를 부른다 (목업은 키 없이도 부른다) */
+        /** 키 두 개가 다 있어야 토스를 부른다 (목업은 키 없이도 부른다). 실제 주소는 https 일 때만 키를 실어 보낸다 */
         public boolean tossplaceConfigured() {
-            return tossplaceMock() || (tossplaceAccessKey != null && !tossplaceAccessKey.isBlank()
+            return tossplaceMock() || (tossplaceBaseUrl.startsWith("https://")
+                    && tossplaceAccessKey != null && !tossplaceAccessKey.isBlank()
                     && tossplaceAccessSecret != null && !tossplaceAccessSecret.isBlank());
         }
 

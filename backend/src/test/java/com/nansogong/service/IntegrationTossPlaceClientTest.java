@@ -32,6 +32,20 @@ class IntegrationTossPlaceClientTest {
     }
 
     @Test
+    void 실제_주소가_http면_키가_있어도_토스를_부르지_않고_503() {
+        RestClient toss = mock(RestClient.class);
+        var client = new IntegrationTossPlaceClient(toss, JsonMapper.builder().build(),
+                props("http://open-api.tossplace.com/api-public/openapi/v1", "a", "b"));
+
+        assertThatThrownBy(() -> client.checkMerchant("42"))
+                .isInstanceOfSatisfying(IntegrationConnectException.class, e -> {
+                    assertThat(e.getStatusCode().value()).isEqualTo(503);
+                    assertThat(e.getCode()).isEqualTo("INTEGRATION_TOSS_NOT_CONFIGURED");
+                });
+        verifyNoInteractions(toss);
+    }
+
+    @Test
     void 목업_주소는_키가_없어도_설정된_것으로_본다() {
         assertThat(ext("http://localhost:8089/tossplace/api-public/openapi/v1", null, null).tossplaceConfigured()).isTrue();
         assertThat(ext("http://mock:8080/tossplace/api-public/openapi/v1", null, null).tossplaceMock()).isTrue();
