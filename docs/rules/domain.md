@@ -86,13 +86,18 @@
 | 재고 | `InventoryStockService.currentStocks(storeId, Collection<Long> itemIds)` | 품목별 지금 추정 재고(관리 단위) `Map<itemId, BigDecimal>`. 재고 현황 목록의 `estimatedQty` 와 같은 값이다. 기준점(초기 재고 · 실사)이 없는 품목 · 없거나 다른 매장 품목은 빠진다 (0으로 채우지 않는다). 장부가 실제보다 많이 빠졌으면 음수일 수 있다(`CHECK_NEEDED`). 사용 중지 품목도 기준점이 있으면 준다. 품목 수와 관계없이 쿼리 하나라 부르는 쪽 트랜잭션 격리 수준과 관계없이 한 시점의 수량이다. 매장 권한은 부르는 쪽이 확인한다 |
 | 재고 | `InventoryStockService.activeStockSummaries(storeId)` | 사용 중 품목의 재고 현황 줄 `List<InventoryStockSummaryResponse>` (추정 재고 · 입고 예정 · 상태 · 발주 검토 기준 · 목표 확보 수량 · 포장 규격). 재고 현황 목록과 같은 계산, 이름 순. 매장 권한은 부르는 쪽이 확인한다 (#142 · #222) |
 | 재고 | `InventoryItemService.defaultSupplierIdsOf(storeId, Collection<Long> itemIds)` | 품목별 주 거래처 번호 `Map<itemId, supplierId>`. 주 거래처가 없는 품목 · 없거나 다른 매장 품목은 빠진다 (#222) |
+| 재고 | `InventoryItemService.purchaseConfigsOf(storeId, Collection<Long> itemIds)` | 품목별 구매 설정 `Map<itemId, InventoryPurchaseConfig>` (#305 발주 제안). 설정이 없는 품목 · 없거나 다른 매장 품목은 빠진다. 매장 권한은 부르는 쪽이 확인한다 |
 | 발주 | `PurchaseSupplierService.getSuppliersByIds(storeId, Collection<Long> supplierIds)` | 거래처 정보 `Map<supplierId, PurchaseSupplierResponse>` (이름 · 출처 · 주문 방식 · 연락처 · 배송 기간). 없거나 다른 매장 거래처 · null id 는 빠진다. 매장 권한은 부르는 쪽이 확인한다 (#189) |
 | 발주 | `PurchaseSupplierService.leadTimeDaysOf(storeId, Collection<Long> supplierIds)` | 거래처별 배송 기간(주문부터 도착까지 기본 일수) `Map<supplierId, Integer>`. 없거나 다른 매장 거래처 · 값이 비었거나 음수인 거래처는 빠진다 (0일로 보지 않는다). 매장 권한은 부르는 쪽이 확인한다 |
-| 재고 | `InventoryPolicyService.refreshAfterCommit(storeId)` | 그 매장 재고 운영 기준을 지금 트랜잭션 커밋 뒤 다시 계산한다 (따로 커밋, 실패해도 부르는 쪽 저장은 그대로, 자동 계산이 꺼져 있으면 안 함). 거래처 배송 기간을 바꾸면 발주 쪽이 부른다 |
+| 발주 | `PurchaseSupplierService.leadTimesOf(storeId, Collection<Long> supplierIds)` | 거래처별 배송 기간과 출처 `Map<supplierId, PurchaseLeadTime(days, source, orderCount)>` (재고 운영 기준용). 거래처에 넣은 값(`MANUAL`)이 먼저고, 없으면 최근 10건 발주의 주문일 → 그 발주 첫 입고 도착일 일수(한국 날짜)의 중앙값(`RECEIPTS`, 가운데가 둘이면 올림). 아직 입고가 없거나 도착이 주문보다 이른 발주는 세지 않는다. 둘 다 없거나 다른 매장 거래처는 빠진다 (기본값은 부르는 쪽이 정한다). 매장 권한은 부르는 쪽이 확인한다 |
+| 재고 | `InventoryPolicyService.refreshAfterCommit(storeId)` | 그 매장 재고 운영 기준을 지금 트랜잭션 커밋 뒤 다시 계산한다 (따로 커밋, 실패해도 부르는 쪽 저장은 그대로, 자동 계산이 꺼져 있으면 안 함). 거래처 배송 기간을 바꾸면 발주 쪽이, 기본 메뉴 레시피를 저장하면 메뉴 쪽(`RecipeService`)이 부른다 |
 | 발주 | `PurchaseOrderService.incomingQtyOf(storeId, Collection<Long> itemIds)` | 품목별 입고 예정(관리 단위) `Map<itemId, BigDecimal>`. 계산은 [발주 필요량](#발주-필요량) 2. 입고 예정이 없거나 다른 매장 품목은 빠진다 (0으로 채우지 않는다). 부르는 쪽 트랜잭션 안에서 읽는다. 매장 권한은 부르는 쪽이 확인한다 (#222) |
 | 발주 | `PurchaseOrderService.overdueIncomingQtyOf(storeId, Collection<Long> itemIds)` | 입고 예정 가운데 발주의 도착 예정일이 오늘(한국 날짜)보다 앞인 양 `Map<itemId, BigDecimal>` (관리 단위). 도착 예정일이 없는 발주는 넣지 않는다. 그런 양이 없는 품목은 빠진다. 매장 권한은 부르는 쪽이 확인한다 (#222) |
 | 발주 | `PurchaseNeedService.needsOf(storeId, Collection<Long> itemIds)` | 고른 품목의 발주 필요량 `List<PurchaseNeedResponse>` (발주 제안 맥락용). 상태와 관계없이 계산한다 (여유면 필요량 0). 사용 중지 · 없거나 다른 매장 품목 · null id 는 빠진다. 이름 순. 매장 권한은 부르는 쪽이 확인한다 (#222) |
+| 발주 | `PurchasePlanService.context(storeId, supplierId, itemIds)` · `lookup(jobId, storeId, supplierId, PurchaseLookupRequest)` · `validate(jobId, storeId, supplierId, itemIds, PurchasePlanRequest)` · `checkSuggestion(jobId, storeId, supplierId, itemIds, payload)` | 발주 제안 맥락 · 상품 확인 · 계획 검증 · 저장 전 확인 (#305). 에이전트(`AgentJobService` · 제안 저장)가 작업 행의 매장 · `request_params`(`supplierId` · `itemIds`)로 부른다. 규칙은 [발주 제안](#발주-제안). `checkSuggestion` 은 다시 검증해 실패하거나 줄 금액 · 총액이 다르면 400 (부르는 쪽 트랜잭션에 묶인다). 이 클래스는 에이전트 service 를 부르지 않는다 (순환 방지) |
+| 발주 | `PurchaseOrderService.lastUnitPricesOf(storeId, supplierId, Collection<Long> itemIds)` | 같은 거래처에서 품목마다 가장 최근 발주 줄의 관리 단위당 단가(`unit_price` ÷ `units_per_order`, 소수 넷째 자리 HALF_UP) `Map<itemId, BigDecimal>` (#305 가격 상승률 기준). 취소한 발주는 뺀다. 최근 = 주문 시각(없으면 만든 시각) → 줄 번호. 산 적이 없는 품목은 빠진다. 매장 권한은 부르는 쪽이 확인한다 |
 | 발주 | `PurchaseOrderService.getOrders(memberId, storeId, statuses, pageable)` | 매장 권한 확인 후 `Page<PurchaseOrderSummaryResponse>`. 상태 필터가 비면 전체, 정렬은 `pageable`을 따른다. 읽기 전용 트랜잭션이다. 홈은 미입고·부분입고 상태만 읽고 `expectedArrival`을 실제 도착일로 단정하지 않는다 |
+| 메뉴 | `MenuService.expectedDailySalesOf(storeId, Collection<Long> menuIds)` | 메뉴별 하루 예상 판매량 `Map<menuId, Integer>` (`menu.expected_daily_sales`, 신메뉴 등록 · 메뉴 수정에서 사장님이 넣는 값, 재고 부족 기준용). 값이 없는 메뉴 · 없거나 다른 매장 메뉴는 빠진다. 매장 권한은 부르는 쪽이 확인한다 |
 | 메뉴 | `RecipeDraftService.context(memberId, storeId, draftMenuId)` | AI 레시피 초안 맥락 (#35 ①): 사용 중 품목과 현재 단가(확인되지 않으면 null), 기본 메뉴(옵션 · 판매 중지 제외)별 지금 레시피. `draftMenuId` 가 옵션 메뉴면 그 기본 메뉴와 지금 레시피를 `baseMenu` 로 준다 (#220, 판매 중지여도). 아니면 `baseMenu` 는 null. 에이전트는 레시피 초안 작업의 `request_params.menuId` 를 넘긴다 (신메뉴 추천은 null) |
 | 메뉴 | `MenuSearchTrendService.search(memberId, storeId, MenuSearchTrendRequest)` | 인증된 회원의 매장 권한을 확인하고 메뉴 후보 키워드의 상대 검색 관심도를 조회한다. 결과는 `MenuSearchTrendResponse`이며 원천·목업 여부·수집 시각·조회 기간을 포함한다. AI 제안 생성·메뉴 저장은 하지 않는다 |
 | 에이전트 | `AgentJobStartService.start(storeId, memberId, jobType, workflowKey, requestParams, input)` | AI 작업 시작 (#82) → `Started(AgentJobResponse, created)`. 같은 매장 · 종류 · 업무 키로 진행 중인 작업이 있으면 새로 만들지 않고 그 작업(`created=false`). 작업 행을 먼저 커밋하고 트랜잭션 밖에서 Python `POST /jobs` 에 넘긴다. 접수가 안 되면 작업을 `FAILED`(`error_code`)로 닫고 503(다시 하면 될 수 있음) · 500(Python 이 거절). 그사이 보고가 왔으면 닫지 않고 그 작업을 돌려준다. **트랜잭션 밖에서** 부른다. 매장 권한 · 대상 확인은 부르는 쪽이 한다. 발주 실행(`PURCHASE_EXECUTE`)은 받지 않는다 |
@@ -105,6 +110,8 @@
 | 연동 | `PosCouponClient.register(body, idempotencyKey)` · `find(idempotencyKey)` | POS 쿠폰 등록 · 같은 키 조회 (#227) → `Result(outcome, posCouponId, message)`. `REGISTERED` · `UNSUPPORTED`(422) · `REJECTED`(그 밖의 4xx) · `NOT_FOUND`(조회) · `UNKNOWN`(시간 초과 · 연결 끊김 · 5xx · 읽을 수 없는 응답). 원본 응답은 문장 · 로그에 넣지 않는다 |
 | 에이전트 | `ApprovalService.record(storeId, suggestionId, memberId, ApprovalDecision, reason, approvedScope)` · `createCouponExecution(storeId, approvalId, couponId, idempotencyKey, requestBody)` | 결정 기록 · 제안 상태 변경 → `ApprovalRecord` / 쿠폰 POS 등록 실행 요청(`COUPON_CREATE` · `PENDING`, 같은 키면 그 실행 번호). 둘 다 `lockForDecision` 뒤 같은 트랜잭션에서만 |
 | 에이전트 | `AgentSuggestionService.latestDecidedId(storeId, SuggestionType)` | 그 유형에서 가장 최근에 결정된(승인 · 반려) 제안 번호 `Optional<Long>` (#151 쿠폰 제안 업무 키). 매장 권한은 부르는 쪽이 확인한다 |
+| 에이전트 | `AgentSuggestionService.latestDecidedId(storeId, SuggestionType, workflowKeyPrefix)` | 업무 키가 그 앞부분으로 시작하는 제안 가운데 가장 최근에 결정된(승인 · 반려) 번호 `Optional<Long>` (#305 발주 제안: 거래처별 업무 키). 매장 권한은 부르는 쪽이 확인한다 |
+| 에이전트 | `AgentJobService.purchaseItemIdsOf(jobId)` | 발주 제안 작업이 맡은 품목 번호 (`request_params.itemIds`, 끝난 작업도). 없거나 발주 제안 작업이 아니면 빈 목록 (#305 시작 때 진행 중 작업에 없는 품목을 `JOB_IN_PROGRESS` 로 알린다). 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `AgentSuggestionService.list(memberId, storeId, types, statuses, pageable)` | 사장님 제안 목록 (#142) → `Page<AgentSuggestionResponse>`. 매장 권한 확인 후 긴급도 → 표시 순서 → 최근 순. 홈 브리핑이 결정 대기(`PENDING` · `NEEDS_FIX`) 5개를 읽는다
 | 에이전트 | `AgentHomeAnalysisService.view(memberId, storeId)` | 홈 AI 운영 분석 조회 (#165) → `AgentHomeAnalysisResponse`. 매장 권한 확인 후 가장 최근 완료 결과 · 오늘 진행 중 · 오늘 실패 작업 · 오래됨(`DATE_PASSED` · `DATA_CHANGED`). 작업을 시작하지 않는다. 홈 브리핑의 `aiAnalysis` 가 부른다 ([홈 AI 운영 분석](#홈-ai-운영-분석-165))
 | 메뉴 | `MenuImproveCheckService.checkSuggestion(storeId, jobMenuId, payload)` | 메뉴 개선 추천 제안 저장 전 마지막 확인 (#185, 에이전트 제안 저장이 부른다): 작업의 메뉴와 다름 · 개선 방향 없음 또는 1000자 초과 · 새 이름이 빈 글 · 100자 초과 · 지금 이름 또는 다른 기본 메뉴 이름과 같음이면 400 ([메뉴 개선 추천](#메뉴-개선-추천) 5). 메뉴 표만 읽는다 |
@@ -115,9 +122,11 @@
 | 에이전트 | `AgentSuggestionService.undecidedStockAlertItemIds(storeId)` | 결정 전 재고 부족 알림이 걸린 품목 번호들. 업무 키가 `STOCK_ALERT:{itemId}` 가 아닌 알림은 뺀다 |
 | 에이전트 | `AgentSuggestionService.saveCountReminder(storeId, weekStart, title, summary, payload, evidence)` | 주간 재고 정비 알림 저장 (서버 규칙). 유형 `STOCK_ALERT` · 긴급도 `NORMAL` · 업무 키 `STOCK_COUNT:{월요일}`. 그 주 알림이 이미 있으면 만들지 않고 `false`. 새로 만들면 지난주들의 결정 전 정비 알림을 `EXPIRED` 로 닫는다. 부르는 쪽 트랜잭션에 묶인다 |
 | 에이전트 | `AgentForecastService.dailyForecasts(storeId, Collection<Long> menuIds, from, to)` | 메뉴별 일 예측 (#126, 재고 운영 기준용) → `List<DailyForecast(menuId, targetDate, predictedQty, upperQty, modelVersion, dataAsOf)>` 메뉴 · 날짜 순. 버전은 설정 `app.forecast.model-version`. 날짜는 양 끝 포함. 예측이 없는 날 · 메뉴 · 다른 매장 메뉴는 빠진다 (0으로 채우지 않는다). `upperQty` 는 비어 있으면 null. (메뉴, 날짜)마다 `data_as_of` 가 가장 늦은 행 하나 (#100). 매장 권한은 부르는 쪽이 확인한다 |
+| 에이전트 | `AgentForecastInputService.recentSales(storeId, Collection<Long> menuIds, from, to)` | 메뉴별 from ~ to(한국 날짜) 판매 `Map<menuId, MenuRecentSales(firstSaleDay, soldBefore, maxDailyQty)>` (재고 부족 기준이 예측 없는 메뉴 몫을 채울 때). 예측 요청과 같은 방식(`SalesSummaryService.sumByPosMenu` 하루씩 + `MenuService.resolveBaseMenus`)으로 센다. 받지 못한 날은 건너뛴다. `soldBefore` = 기간 전에도 팔림(그때 `firstSaleDay` 는 null). 팔린 적 없는 메뉴는 빠진다. 날 수만큼 매출을 읽는다 (재고는 14일). 매장 권한은 부르는 쪽이 확인한다 |
+| 에이전트 | `AgentForecastService.forecastsByStartDay(storeId, Collection<Long> menuIds, firstDay, lastDay)` | 시작일별 "그날 전에 만든" 예측 (#356, 재고 부족 기준의 예측 오차 표본 #327) → `Map<LocalDate, List<DailyForecast>>`. 시작일 d 마다 `data_as_of` 의 한국 날짜가 d 이하인 실행 중 가장 늦은 실행의 d ~ d + 13 예측. 그런 실행이 없는 d 는 키가 없다. 버전은 설정 `app.forecast.model-version`. 실행에 없는 메뉴 · 날은 빠진다 (0으로 채우지 않는다). 매장 권한은 부르는 쪽이 확인한다 |
 | 메뉴 | `RecipeDraftService.validate(memberId, storeId, draftMenuId, RecipeDraftValidateRequest)` | AI 초안 검증 (#35 ②): 줄마다 품목 찾기 · 관리 단위로 변환 · 현재 단가. 결과는 요청과 같은 순서 · 개수, 문제는 `reason` 코드. 매장에 없는 재료는 `NEW_ITEM`(ok) 으로 통과. 단가가 없거나 새 재료가 있으면 `totalCost` 는 null. 저장하지 않는다 ([계약 예시](../../contracts/recipe-draft/README.md)). `draftMenuId` 가 옵션 메뉴면 옵션 모드다 (#220): 0 이 아니면 통과(빼는 양은 음수), 빼는 줄이 매장 품목이 아니면 `ITEM_NOT_FOUND`, 지금 기본 레시피와 더해 음수가 되는 줄은 `OVER_DEDUCTED`(레시피 저장의 음수 검사와 같은 계산, 초안 줄은 `ALL`) |
 
-- 재고의 품목 메서드 · `recordReceipt` · `currentStocks` 는 부르는 쪽이 `checkOwner` 를 이미 했다고 보고 매장 권한을 다시 확인하지 않는다. 재고 쪽은 발주 표를 직접 읽지 않는다 (입고는 발주 쪽이 환산한 수량을 넘기고, 배송 기간은 `leadTimeDaysOf`, 입고 예정은 `incomingQtyOf` 로 받는다).
+- 재고의 품목 메서드 · `recordReceipt` · `currentStocks` 는 부르는 쪽이 `checkOwner` 를 이미 했다고 보고 매장 권한을 다시 확인하지 않는다. 재고 쪽은 발주 표를 직접 읽지 않는다 (입고는 발주 쪽이 환산한 수량을 넘기고, 배송 기간은 `leadTimesOf`, 입고 예정은 `incomingQtyOf` 로 받는다).
 - 판매 저장·재고 차감용 매출 메서드는 서버 안에서만 부른다 (`checkOwner` 없음). `saveOrders` 의 `storeId` · `integrationId` 는 수집 작업이 연동 정보로 정한 값이다. 재고 쪽은 판매 Entity · Repository 를 직접 쓰지 않고 `getItemForDeduct` · `markDeductStatus` · `findItemIdsByDeductStatus` · `findDeductedItemsWithCancel` 만 부른다.
 - 단가 이력(`item_cost`)은 메뉴 쪽이 관리한다. 품목 등록 · 수정 API는 구매 단가가 바뀌었을 때만 같은 트랜잭션에서 `recordManualCost` 를 부르고, 현재 단가 사본(`item.unit_cost`)은 품목 쪽이 갱신한다. 입고 확정이 입고 단가(`RECEIPT_PRICE`)를 남기면 같은 트랜잭션에서 품목 행을 잠그고 사본을 이력의 최신값으로 맞춘다 (`lockSameStore` · `changeUnitCosts`). 확정이 늦게 끝나는 사이 더 나중 직접 입력 단가가 저장됐으면 사본은 그 값으로 남는다. 사본이 옛 값이면 품목 수정에서 그 값을 다시 넣었을 때 이력이 남지 않기 때문이다. 두 단가 메서드도 매장 권한은 부르는 쪽이 확인한다.
 - POS 메뉴 연결(`pos_menu_mapping`)은 연동마다 따로 있다. 한 매장에 POS 연동이 둘이면 같은 코드가 연동마다 다른 메뉴일 수 있어서 `resolve` 에 판매를 받은 `integrationId` 를 넘긴다. 판매 저장은 맨 앞에서 `checkPosIntegration` 을 한 번 부르고, 판매 줄마다 다시 확인하지 않는다. 연결 행을 만들고 고치는 일은 [POS 메뉴 연결](#pos-메뉴-연결)이 맡고, 앱 메뉴는 `findPosTargets` · `findSimilarMenus` 로만 읽는다 (매장 권한은 POS 메뉴 연결이 확인한다).
@@ -181,23 +190,58 @@
     | 추정 재고 ≤ `reorder_point` | `SHORTAGE` |
     | 그 외 | `ENOUGH` |
 
-17. 운영 기준(`reorder_point` 발주 검토 기준 · `target_qty` 목표 확보 수량 · `policy_basis` 근거)은 **서버가 매일 계산**한다 (구현-3-3, `InventoryPolicyService`). LLM 이 아니라 코드 계산이고, 사용자 입력 API 로 바꾸지 않는다.
-    - 언제: 사용 중 품목만 바꾸고, 매장마다 따로 커밋한다 (실패한 매장 · 품목은 마지막 기준 유지). `app.inventory.policy-job-enabled=false` 면 아래 자동 계산을 모두 하지 않는다 (테스트는 끈다).
+17. 운영 기준(`reorder_point` 발주 검토 기준 · `target_qty` 목표 확보 수량 · `policy_basis` 근거)은 **서버가 매일 계산**한다 (구현-3-3, `InventoryPolicyService`). LLM 이 아니라 코드 계산이다. 사장님은 품목마다 발주 검토 기준을 직접 정하거나 여유 일수를 바꿀 수 있다 (18).
+    - 언제: 사용 중 품목만 바꾸고, 매장마다 따로 커밋한다 (실패한 매장 · 품목은 마지막 기준 유지). 계산하는 동안 그 매장의 사용 중 품목 행을 잠근다 (설정 저장과 겹쳐도 직접 지정값을 덮어쓰지 않게). `app.inventory.policy-job-enabled=false` 면 아래 자동 계산을 모두 하지 않는다 (테스트는 끈다).
 
         | 때 | 대상 |
         |---|---|
         | 매일 04:30 (Asia/Seoul) · 서버가 켜질 때 (`InventoryPolicyJob`, 켜질 때는 재고 부족 알림보다 먼저) | 모든 매장 · 모든 사용 중 품목 |
-        | 품목 등록 · 주 거래처 변경(구매 설정 저장) · 거래처 배송 기간 변경이 **커밋된 직후** (`refreshAfterCommit`, 따로 커밋. 실패해도 저장은 그대로) | 그 매장 모든 사용 중 품목 |
-        | 10분마다 재고 부족 알림 회차 앞 (`refreshUncalculated`) | 기준이 없는 품목만 (산정 전 · 사유 있음). 레시피 · 예측이 새로 생긴 품목을 잡는다. 사유가 그대로면 근거를 바꾸지 않는다 |
+        | 품목 등록 · 주 거래처 변경(구매 설정 저장) · 거래처 배송 기간 변경 · 기본 메뉴 레시피 저장 · 자동 모드 여유 일수 · 하루 예상 사용량 변경 · 직접 지정에서 자동으로 전환이 **커밋된 직후** (`refreshAfterCommit`, 따로 커밋. 실패해도 저장은 그대로) | 그 매장 모든 사용 중 품목 |
+        | 10분마다 재고 부족 알림 회차 앞 (`refreshUncalculated`) | 기준이 없고 다시 계산하면 바뀔 수 있는 품목만, 그 품목만 잠그고 DB 의 지금 값으로 계산한다: 산정 전 · `NO_USAGE` 인데 지금은 레시피가 쓰는 품목 · `NOT_ENOUGH_HISTORY` 인데 하루 예상 사용량이 있는 품목. 판매 일수 · 표본은 하루에 한 번 늘어 매일 회차가 맞춘다. 고를 품목이 없으면 잠그지도 과거 자료를 읽지도 않는다. 사유가 그대로면 근거를 바꾸지 않는다 |
 
-      기준이 있는 품목의 레시피를 바꾼 것은 다음 매일 회차에 반영된다 (레시피 저장은 메뉴 도메인이라 저장 직후 계산을 부르지 않는다).
-    - 입력: 기본 메뉴별 품목 사용량(`RecipeService.baseUsageByMenu`: 기본 레시피 `ALL` 행만, 옵션 미포함) × 그 메뉴들의 날별 예측(`AgentForecastService.dailyForecasts`, 버전은 `app.forecast.model-version`), 주 거래처 배송 기간 L (`leadTimeDaysOf`). 기준일은 계산하는 날(한국 날짜)이다.
-    - 공식 (`InventoryPolicyCalculator`, `ml/nansogong_ml/replenishment/README.md` 3장): 날별 예상 소모 = Σ 메뉴 예측 × 사용량, 날별 상한 차이 = Σ 메뉴 (상한 − 예측) × 사용량, 여유 재고 SS(n) = √(앞 n일 상한 차이²의 합). `reorder_point` = (L + 1)일 예상 소모 + SS(L + 1), `target_qty` = (L + 7)일 예상 소모 + SS(L + 7). 소수 셋째 자리에서 반올림한다.
-      예) 라떼 1잔 우유 200ml, 예측 하루 40잔 · 상한 50잔, 배송 2일 → `reorder_point` 24,000 + 3,464.102 = 27,464.102ml, `target_qty` 72,000 + 6,000 = 78,000ml
-    - 정하지 못하면 두 기준을 **비우고**(0 이 아니다 → `NO_THRESHOLD`) `policy_basis.reason` 에 사유를 남긴다: `NO_USAGE`(쓰는 메뉴 레시피 없음) · `NO_SUPPLIER`(주 거래처 없음) · `NO_LEAD_TIME`(배송 기간 모름) · `NO_FORECAST`(쓰는 메뉴 모두 필요한 기간에 예측 없음) · `FORECAST_TOO_SHORT`(예측이 L + 7일보다 짧게 이어짐). 필요한 기간에 예측이 하루도 없는 메뉴는 빼고 계산하고 `menusWithoutForecast` 에 남긴다. 예측이 중간에 끊기면 끊긴 날까지만 본다.
-    - 근거 `policy_basis` (camelCase): 예상 소모 · 여유 재고(L + 1 · L + 7일) · `leadTimeDays` · `reviewDays` · `reorderExtraDays` · `forecastFrom` · `forecastModelVersion` · `forecastDataAsOf` · `dailyUse`(기준일부터 날별 예상 소모, 최대 14일) · `calculatedAt`. 재고 현황 응답의 `policy` 로 요약해 보여 준다. 데모 데이터에 미리 넣은 예전 모양(`basis` · `dailyUsage`)은 작업이 처음 돌 때 덮어쓴다.
+      입고 확정으로 배송 기간 추정값이 바뀐 것 · 메뉴 판매 상태(판매 중지 ↔ 판매 중)를 바꾼 것은 다음 매일 회차에 반영된다.
+    - **발주 검토 기준(부족 기준) 자동값** (`InventoryReorderPointCalculator`, #327). 기준일은 계산하는 날(한국 날짜)이다.
+
+        ```text
+        보호 기간 n   = 주 거래처 배송 기간 L (leadTimesOf) + 품목 여유 일수 B (item.reorder_buffer_days, 기본 1)
+        L            = 거래처에 넣은 값 → 없으면 최근 입고 기록 중앙값 → 둘 다 없거나 주 거래처가 없으면 1일 (가정)
+        예상 소모 E(n) = Σ 메뉴: n일 예측이 다 있으면 Σ 날 예측 × 1개 기본 사용량
+                            하루라도 비면 (예측 없는 메뉴) 하루 판매 추정 × 1개 기본 사용량 × n × 1.5
+                     하루 판매 추정 = 최근 14일 하루 최대 판매량 → 판매 없으면 메뉴 하루 예상 판매량(menu.expected_daily_sales)
+                     둘 다 없는 메뉴가 하나라도 있으면 E(n) 없음 (근거 missingMenus)
+        과거 표본 d   = 시작일 d 부터 n일: 실제 소모 A(재고 장부 판매 − 취소) · 그 기간 시작 전에 만든 예측의 예상 소모 F
+        ① 예측 표본(F 가 있는 표본) 28개 이상 · E(n) 있음 → FORECAST_ERROR: E(n) + max(0, 95% 분위수(A − F))
+        ② 아니면 실제 표본 28개 이상                       → ACTUAL_USAGE:   95% 분위수(A) + 채운 신메뉴 몫
+        처음 시작하는 품목 (표본 28개 전)
+        ③ 판매 기록 7일 이상                               → EARLY_MAX_USE:  지금까지 하루 최대 소모 × n
+        ④ 아니면 하루 예상 사용량 U 있음 (item.expected_daily_use) → OWNER_ESTIMATE: U × n × 1.5
+        ⑤ 모두 아니면 미산정 (reason NOT_ENOUGH_HISTORY)
+        ```
+
+      표본이 28개가 되면 ① · ② 로 저절로 바뀐다. 판매 기록 일수 = max(오늘 − 90일, 첫 판매 차감일) ~ 마지막 완료일 (판매 없는 날 포함, 근거 `salesDays`). 첫 판매 차감일은 전체 기간에서 찾는다 (창 앞에 팔린 적 있으면 창 안에서 뜸해도 처음 시작하는 품목이 아니다).
+      배송 기간이 가정(1일)이면 근거 `leadTimeSource: DEFAULT`, 입고 기록이면 `RECEIPTS` · `leadTimeOrderCount`, 거래처 값이면 `MANUAL`. 화면 ⓘ 에 "가정" · "최근 입고 N번" 으로 보여 준다.
+
+      예) 우유: 배송 2일 + 여유 1일 = 3일, 3일 예상 소모 24,000ml, 과거 오차 95% 분위수 1,800ml → 25,800ml
+      - 사용량은 기본 메뉴 레시피(`RecipeService.baseUsageByMenu`: 기본 레시피 `ALL` 행만)다. 옵션 · 주문 유형 사용량은 예상 소모에 넣지 않는다 (#313 결정 전, 근거 `usageScope: BASE_RECIPE`). 실제 소모(장부)에는 옵션이 들어 있어 그 차이는 오차에 들어간다.
+      - 지금 예측은 `AgentForecastService.dailyForecasts`, 과거 표본의 예측은 `AgentForecastService.forecastsByStartDay`(시작일 d 이전에 만든 가장 늦은 실행, 과거 기준일 백필은 [ai.md 수요 예측](ai.md#수요-예측))다. 버전은 둘 다 `app.forecast.model-version`.
+      - 표본 시작일 = max(오늘 − 90일, 그 품목의 첫 판매 차감일) ~ 마지막 완료일 − n + 1. 마지막 완료일 = 어제와 판매 수집 완료일(`IntegrationService.salesCompleteThrough`) 중 이른 날 (완료일을 모르면 어제). 기간 안에 소모가 없는 날은 0 으로 센다. 분위수는 선형 보간(type 7)이고 소수 셋째 자리에서 반올림한다.
+      - 예측 없는 메뉴(예: 판매 14일 전 신메뉴 밤라떼)는 그 메뉴 몫만 채운다 (근거 `filledMenus`: 메뉴 · 하루 판매 추정 · 출처 `SALES` · `OWNER` · 첫 판매일). 채울 값도 없는 메뉴가 **하나라도** 있으면 E(n)을 구하지 않는다 (메뉴를 빼고 계산하지 않는다, 근거 `missingMenus`). 화면은 "메뉴에 하루 예상 판매량을 넣으면 반영해요"라고 안내한다.
+      - 표본도 그 기간 예측이 하나라도 비면 예측 표본이 아니다. 다만 예측 없는 신메뉴(기간 전에 팔린 적 없음)는 첫 판매일 전에 끝나는 기간이면 0 으로 센다 (출시 전이라 실제도 0). 출시 뒤 기간은 오차 표본에서 빠진다. 그래서 오차 표본이 28개 아래로 줄면 ②로 넘어가고, 과거 기록에 거의 없는 신메뉴 몫(근거 `newMenuUse`)을 더한다. 출시 뒤 실제 소모가 표본에 조금 들어가 겹칠 수 있다 (넉넉한 쪽). n 이 14일(모델 예측 길이)보다 길면 E(n)을 구하지 않는다 (근거 `horizonExceeded`).
+      - 과거 기준일 예측은 모델 학습 기간과 겹칠 수 있어 오차가 실제보다 작게 나올 수 있다 (근거 `errorInSample`). 95% 는 초기 운영 기준이고 실제 소모가 기준을 넘는 빈도로 검증한다.
+    - **목표 확보 수량** (`InventoryPolicyCalculator`, `ml/nansogong_ml/replenishment/README.md` 3장)은 발주 검토 기준과 **따로** 계산한다 (목표를 못 구해도 발주 검토 기준은 정한다): 날별 예상 소모 = Σ 메뉴 예측 × 사용량, 날별 상한 차이 = Σ 메뉴 (상한 − 예측) × 사용량, 여유 재고 SS(n) = √(앞 n일 상한 차이²의 합). `target_qty` = (L + 7)일 예상 소모 + SS(L + 7). 필요한 기간에 예측이 하루도 없는 메뉴는 빼고 계산하고 `menusWithoutForecast` 에 남긴다. 예측이 중간에 끊기면 끊긴 날까지만 본다. 못 정하면 비우고 근거 `targetReason`(`NO_FORECAST` · `FORECAST_TOO_SHORT`)을 남긴다.
+      예) 라떼 1잔 우유 200ml, 예측 하루 40잔 · 상한 50잔, 배송 2일 → `target_qty` 72,000 + 6,000 = 78,000ml
+    - 정하지 못하면 기준을 **비우고**(0 이 아니다 → `NO_THRESHOLD`) `policy_basis.reason` 에 사유를 남긴다: `NO_USAGE`(쓰는 메뉴 레시피 없음) · `NOT_ENOUGH_HISTORY`(판매 기록 7일 미만이고 하루 예상 사용량도 없음). `NO_SUPPLIER` · `NO_LEAD_TIME` 은 배송 기간 기본값(1일) 전의 예전 근거에만 남아 있다.
+    - 근거 `policy_basis` (camelCase): `method` · `autoReorderPoint` · `protectionDays` · `leadTimeDays` · `leadTimeSource` · `filledMenus` · `newMenuUse` · `leadTimeOrderCount` · `bufferDays` · `salesDays` · `maxDailyUse` · `expectedDailyUse` · `safetyFactor` · `expectedUse` · `errorP95` · `actualUseP95` · `sampleCount` · `sampleFrom` · `sampleTo` · `usageScope` · `errorInSample` · `horizonExceeded` · `missingMenus` · 목표 수량 근거(`targetQty` · `expectedUseTargetDays` · `safetyStockTargetDays` · `reviewDays` · `menusWithoutForecast` · `targetReason`) · `forecastFrom` · `forecastModelVersion` · `forecastDataAsOf` · `dailyUse`(기준일부터 날별 예상 소모, 최대 14일) · `calculatedAt`. 재고 현황 응답의 `policy` 로 요약해 보여 준다. 데모 데이터에 미리 넣은 예전 모양(`basis` · `dailyUsage`)은 작업이 처음 돌 때 덮어쓴다.
     - **소진 예상일** (재고 현황 `expectedDepletionDate`, 구현-3-8): 읽을 때마다 지금 추정 재고에서 오늘부터 `dailyUse` 를 하루씩 빼서 0 이하가 되는 날. 추정 재고가 0 이하면 오늘이다. 예상 소모를 모르거나(산정 전 · 실패) 14일 안에 떨어지지 않으면 비운다. 입고 예정은 넣지 않는다.
     - 소비기한은 입고분(`receipt_item`) 기능이 생긴 뒤 재고 현황에 더한다.
+18. **품목 부족 기준 설정** (#327, `GET` · `PUT /api/stores/{storeId}/inventory-items/{itemId}/reorder-setting`, `InventoryReorderSettingService`)
+    - 모드: `AUTO`(17의 자동값) · `MANUAL`(사장님이 정한 수량, `item.manual_reorder_point`). 최종 기준 `reorder_point` = `MANUAL` 이면 직접 지정 수량, `AUTO` 면 자동값. 재고 현황 · 홈 · 부족 알림 · 발주 검토가 모두 이 값을 쓴다 (16).
+    - 매일 계산은 직접 지정값을 덮어쓰지 않는다. 자동값과 근거(`policy_basis.autoReorderPoint`)는 직접 지정 중에도 계속 갱신하고, `AUTO` 로 돌아가면 그 최신 자동값을 바로 쓴다 (없으면 `NO_THRESHOLD`). 돌아가면 직접 지정 수량은 지운다.
+    - 여유 일수 0 ~ 7 (기본 1). 직접 지정 중에도 저장해 두고 자동으로 돌아가면 쓴다. 자동 모드에서 바꾸면 커밋 뒤 그 매장을 다시 계산한다. 직접 지정에서 자동으로 돌아올 때는 값이 같아도 늘 다시 계산한다 (직접 지정 중에 바꾼 하루 예상 사용량 · 여유 일수는 근거에 아직 없다).
+    - 하루 예상 사용량 `expectedDailyUse` (관리 단위, 0 보다 큼, `item.expected_daily_use`): 판매 기록 7일 미만 품목의 자동값(17 ④)에 쓴다. 통째로 바꾸는 PUT 이라 보내지 않으면 지운다. 자동 모드에서 바뀌면 커밋 뒤 다시 계산한다. 화면은 기준 산정 전(판매 기록 부족) · 값이 있음 · 지금 이 값으로 계산 중일 때만 입력 칸을 보여 주고, 사유 안내 '하루 예상 사용량 넣기'가 품목 상세(`?reorder=1`)의 기준 바꾸기 시트를 연다.
+    - 수량은 관리 단위다. 화면은 구매 단위(팩)로 받아 바꿔 보낸다 (예: 1팩 = 1,000ml, "5팩" → 5,000).
+    - 검증: `MANUAL` 인데 수량 없음 · `AUTO` 인데 수량 있음 · 여유 일수 범위 밖 · 음수 · 하루 예상 사용량 0 이하 → 400. 다른 매장 403, 없는 품목 404, 사용 중지 품목 저장 409 (조회는 된다).
+    - 재고 현황 응답 줄에 `reorderMode` 를 준다.
 
 ## 재고 부족 알림
 
@@ -264,7 +308,7 @@
 6. 주 거래처는 같은 매장 거래처여야 한다 (아니면 400). 확인은 발주 쪽 계약 `getSuppliersByIds` 로 한다. 지정 상품(`productRef` · `productUrl` · `optionId`)은 주 거래처가 있어야 한다 (없으면 400). 검색어(`searchKeyword`)는 지정 상품이 아니라 주 거래처 없이도 저장된다.
 7. `purchase_config` 키 (DTO 로 고정 · 검증): `productRef`(100자) · `productUrl`(http · https, 대소문자 무관, 500자) · `optionId`(100자) · `searchKeyword`(100자, 쇼핑몰에서 찾을 검색어. 비우면 품목명) · `maxUnitPrice`(관리 단위 1당 최대 가격, 0 이상, 소수 넷째 자리까지) · `allowedPriceIncreaseRate`(0 ~ 1, 0.1 = 10%) · `substitutes`(`brands` · `specs` · `storageTypes`(`ROOM` · `REFRIGERATED` · `FROZEN`), 목록마다 20개 · 이름 50자까지). 문자열은 앞뒤 공백을 지우고, 빈 문자열 · 빈 목록은 비운 것으로 본다. 목록 안의 빈 값(`brands: [""]`)은 400이다. 모든 칸이 비면 설정을 지운다. 예) 우유: 상품 P-1001 · 1ml 당 최대 3원 · 가격 상승 10% 까지 · 대체는 규격 1L · 냉장만.
 8. 지금은 저장 · 조회만 한다. 포장 규격은 `purchase_config` 에 두지 않는다. 구매 수량 계산은 품목의 `pack_size` 만 쓴다.
-9. 읽을 때 모르는 키는 버린다. 예전 모양(데모 데이터의 `maxUnitCost` · `compareBy` 등)이 남아 있어도 품목을 읽는 API 가 깨지지 않게 하려는 것이다. 이 API 로 다시 저장하면 지금 키만 남는다. `substitutes` 가 없으면 대체 조건을 정하지 않은 것이다 (대안을 어떻게 판단할지는 발주 제안에서 정한다).
+9. 읽을 때 모르는 키는 버린다. 예전 모양(데모 데이터의 `maxUnitCost` · `compareBy` 등)이 남아 있어도 품목을 읽는 API 가 깨지지 않게 하려는 것이다. 이 API 로 다시 저장하면 지금 키만 남는다. `substitutes` 가 없으면 대체 조건을 정하지 않은 것이다 (대안 판단은 [발주 제안](#발주-제안) 9).
 10. **주문 방법**은 주 거래처의 주문 방식과 구매 설정으로 정해진다. 새 칸을 두지 않는다. 구매 설정 응답에 거래처 연락처(`contact`)도 준다.
 
     | 주 거래처 | 구매 설정 | 재고가 부족할 때 | 예 |
@@ -316,6 +360,48 @@
 8. **도착 예정일이 지난 입고 예정**도 입고 예정에 넣는다 (실제로 오고 있을 수 있다. 빼면 같은 부족분으로 또 주문이 나갈 수 있다). 대신 `INCOMING_OVERDUE` 로 알려 사장님이 확인하게 한다. 도착 예정일이 없는 발주는 판단하지 않는다.
    - 끝내 안 올 수량은 사장님이 [안 온 수량 정리 · 발주 취소](#직접-발주--입고-확정)(13 · 14)를 해야 입고 예정에서 빠진다. 정리하지 않으면 아직 오는 중으로 계속 세어서, 그 품목은 `COVERED_BY_INCOMING`(필요량 0)으로 보일 수 있다. `INCOMING_OVERDUE` 가 붙은 품목은 거래처에 확인하고 정리한다. 도착 예정일이 없는 발주는 이 신호도 없다.
 9. "언제까지 발주"(소진 예상일 − 배송 기간)는 아직 없다. 지금은 `SHORTAGE` 면 지금 발주다. 소진 예상일은 #118 2단계에서 더한다. 목표 확보 수량이 아직 산정 전인 품목은 `NO_TARGET` 이다 (예측으로 기준을 만드는 것은 #118).
+
+## 발주 제안
+
+AI 가 거래처 하나에서 살 상품 · 수량을 고르고, Spring 이 다시 계산 · 대조해 통과한 계획만 제안으로 저장한다 (구현-3-8 · 3-9, UF-12 1 ~ 4단계, #305). Python 그래프는 #39, 주고받는 모양은 [발주 제안 계약](../../contracts/purchase-suggest/README.md)이다. 승인(P4) · 주문(P5)은 아직 없다.
+
+1. **시작** `POST /api/stores/{storeId}/purchase-orders/suggestion-jobs` (본문 `{ itemIds }` 선택, `PurchaseSuggestService`): 본문이 없으면 [발주 필요량](#발주-필요량) 목록에서 필요량이 0 보다 큰 품목 전부, 있으면 그 품목들 (없거나 다른 매장 · 사용 중지 품목이면 404). 재고 부족 알림의 "발주 검토"는 그 품목 하나를 보낸다.
+   - **거래처 하나 = 작업 하나 = 제안 하나** (승인 뒤 발주 하나). 품목을 주 거래처별로 나눠 작업을 시작한다 (거래처 번호 순). 작업 행 `request_params = { supplierId, itemIds }`, 작업 입력은 `{}`.
+   - 작업에 넣지 않은 품목은 `skipped` 에 사유와 함께 준다: `NO_NEED`(필요량 null · 0, 발주 필요량 사유는 `needReasons`) · `NO_SUPPLIER` · `MANUAL_SUPPLIER`(단골 가게는 온라인으로 확인할 수 없다 → 필요 목록 + 직접 발주) · `JOB_IN_PROGRESS`(아래 진행 중 작업에 없는 품목).
+   - 새로 시작한 작업이 하나라도 있으면 202, 아니면 200. 같은 거래처 작업이 진행 중이면 그 작업을 준다 (`created: false`). 진행 중 작업은 그때 고른 품목만 다루므로, 이번에 고른 품목 중 그 작업에 없는 것은 `skipped` 에 `JOB_IN_PROGRESS` 로 준다 (작업이 끝난 뒤 다시 추천받는다). Python 에 넘기지 못하면 503 · 500 이고, 그 전에 시작한 거래처 작업은 남는다 (다시 누르면 그 작업을 준다).
+2. **업무 키** = `purchase:store:{storeId}:supplier:{supplierId}:{그 거래처에서 가장 최근에 결정(승인 · 반려)된 발주 제안 번호, 없으면 0}`. 결정 전에 다시 추천받으면 같은 업무의 새 버전(옛 버전은 대체됨), 결정하면 그 거래처의 다음 추천은 새 키다 (같은 거래처에 하루 두 번 발주할 수 있다). 다른 거래처의 결정으로는 바뀌지 않는다 (매장 전체 번호를 쓰면 한 거래처에 결정 전 제안이 둘 생겨 두 번 주문될 수 있다).
+3. **맥락** `GET /internal/ai-jobs/{jobId}/purchase-context`: 거래처(연락처는 넣지 않는다) · 품목별 필요량(맥락 때 다시 계산) · 구매 설정 · `neededBy`(지금은 항상 null, #118 2단계). 거래처가 없거나 `MANUAL` 로 바뀌었으면 409. 작업 품목 중 지금 주 거래처가 이 거래처가 아닌 품목은 빼고, 남은 품목이 없으면 409.
+4. **상품 확인** `POST /internal/ai-jobs/{jobId}/purchase-lookups` (`LOOKUP_PRODUCT` · `SEARCH_PRODUCTS`, `PurchaseProductLookupService`): Spring 이 주문 방식대로 조회하고 [실행기 결과 모양](../../contracts/executor/README.md#결과)으로 동기 응답한다. 조회 실패도 200 + 상태다.
+   - `BROWSER`: 목업 쇼핑몰(`SHOP_BASE_URL`, `…/shop/v1`)을 Spring 이 직접 조회한다. 🚨 가정: 실행기 명령 전달 방식이 미정이라 그 전까지 임시로 쓴다 ([architecture.md 미정 사항](architecture.md#미정-사항)). 주소가 비면 `LOOKUP_ERROR`.
+   - `API`: 거래처 서버 상품 목록(`/supplier/v1/products`)에서 `sku` 로 찾는다. 옵션이 없는 상품이라 `options: []`, 판매자 = 응답의 거래처 이름, 도착 예정일 = 오늘(한국) + 상품 `leadTimeDays`. 검색은 이름에 검색어가 들어간 상품 (띄어쓰기 · 대소문자 무시). 🚨 한계: 거래처 서버 주소가 하나(`SUPPLIER_BASE_URL`)이고 거래처 행과 거래처 서버를 잇는 연동(`integration_id`)을 아직 보지 않아, 매장의 `API` 거래처는 모두 같은 상품 목록을 본다. `API` 거래처가 둘 이상이면 다른 거래처 상품이 그 거래처 제안에 들어갈 수 있다. 발주 실행(P5)에서 주문 보내기와 함께 연동으로 잇는다.
+   - 응답 → 결과: 200 성공 (품절도 성공 + `inStock: false`, 이때 도착 예정일은 null) · 401 `NEEDS_AUTH`(`AUTH_REQUIRED` · `SESSION_EXPIRED`) · 상품 하나 404 `FAILED` · `PRODUCT_NOT_FOUND` · 그 밖 · 시간 초과(연결 3초 · 응답 10초) · 필수 칸 없음 · 요청과 다른 `productId` `FAILED` · `LOOKUP_ERROR`. `commandId` 는 Spring 이 만든다. 시각은 초 단위.
+   - 상품 하나 조회 결과(실패 포함)는 Redis `purchase:lookup:{jobId}:{productId}` 에 1시간 남긴다 (그 상품의 마지막 결과). 검색 결과는 남기지 않는다. 검증 · 저장이 이 기록과 대조한다.
+5. **검증** `POST /internal/ai-jobs/{jobId}/purchase-plans/validate` (`PurchasePlanValidator`): 형식 오류는 400, 내용 문제는 200 + `issues`. 저장하지 않는다. 실패 코드는 품목 줄이면 항상 `itemId` 가 있다.
+
+   | 코드 | 언제 |
+   |---|---|
+   | `SUPPLIER_MISMATCH` | 계획 거래처가 작업의 거래처가 아님 (`itemId` 없음) |
+   | `ITEM_NOT_IN_JOB` | 맥락에 없는 품목 · 같은 품목 두 번 (그 줄은 더 보지 않는다) |
+   | `PRODUCT_MISMATCH` | 이 작업에서 조회하지 않은 상품 · 주문할 수 없는 상품(조회 실패 · 품절) · 조회 결과와 다른 상품명 · 판매자 · 가격 · 배송비 · 도착 예정일 · 조회 시각(`checkedAt` = 결과 `finishedAt`) · 옵션 · 포장 수량. 옵션은 상품에 옵션이 있으면 그중 하나, 없으면 `null` 이어야 한다 |
+   | `PACK_UNIT_UNKNOWN` | 상품 포장(`packUnit`)을 품목 관리 단위로 못 바꿈. `G` ← `g` ×1 · `kg` ×1000, `ML` ← `ml` ×1 · `l` ×1000, `EA` ← `ea` · `개` ×1 (대소문자 · 앞뒤 공백 무시). `unitsPerOrder` = `packQty` × 배수 |
+   | `NO_NEED` | 필요량이 null · 0 인 품목 |
+   | `QTY_MISMATCH` | `qty` ≠ ⌈필요량 ÷ `unitsPerOrder`⌉. 거래처 최소 주문 수량은 보지 않는다 |
+   | `PRICE_LIMIT_EXCEEDED` | 관리 단위 1당 가격(`unitPrice` ÷ `unitsPerOrder`, 소수 넷째 자리 HALF_UP) > `maxUnitPrice`, 또는 같은 거래처 · 같은 품목 마지막 발주(`lastUnitPricesOf`) × (1 + `allowedPriceIncreaseRate`) 초과. 이력이 없으면 상승률은 보지 않는다 |
+   | `ARRIVAL_TOO_LATE` | `expectedArrival` > `neededBy` (`neededBy` 가 null 이면 보지 않는다) |
+   | `DUPLICATE_PRODUCT` | 다른 품목 줄이 이미 고른 상품 · 옵션 (옵션 `null` 끼리도 같다). 둘째 줄에 붙는다. 한 주문에 같은 상품 · 옵션은 한 줄만 ([실행기 `PLACE_ORDER`](../../contracts/executor/README.md)) |
+   | `ALTERNATIVE_UNCONFIRMED` | 아래 9 |
+   | `SUBSTITUTE_NOT_ALLOWED` | 아래 9 |
+
+6. 계산 (`calculated`, 계획 값으로): 줄 금액 = `qty` × `unitPrice`, 총액 = 줄 금액 합 + 배송비 합. 🚨 가정: 배송비는 줄마다 한 번 센다 (같은 판매자 묶음 배송은 아직 반영하지 않는다).
+7. **저장** (기존 `POST /internal/ai-jobs/{jobId}/suggestions`, `suggestionType: PURCHASE`): 저장 전에 payload 를 다시 검증한다(`checkSuggestion`). 통과하고 `items[].lineAmount` · `totalAmount` 가 Spring 계산과 같아야 한다 (아니면 400, 저장 안 함). `PENDING` 만 받는다 (보류 `NEEDS_FIX` 없음). 그사이 필요량이 바뀌면 `QTY_MISMATCH` 로 저장이 거절될 수 있다.
+8. 숫자 · 날짜 모양은 계약을 따른다: Spring 은 숫자, Python 은 Decimal 을 문자열로 보낸다 (둘 다 받는다).
+9. **지정 상품 · 대안** ([발주 · 구매](#발주--구매) 2 ~ 4):
+   - 대안이 아니면(`alternative: null`) 상품이 구매 설정의 `productRef` 여야 하고, 설정에 `optionId` 가 있으면 그 옵션이어야 한다. 지정 상품 코드가 없으면 대안 사유 `NO_DESIGNATED_PRODUCT` 를 적어야 한다.
+   - `NO_DESIGNATED_PRODUCT` 는 지정 상품(코드 · 주소)이 없을 때만 된다. 주소만 있는 지정 상품도 지정 상품이다 (그런 품목은 Python 이 계획에서 뺀다).
+   - 그 밖의 사유는 `designatedProductRef` 가 설정의 `productRef` 와 같고, **이 작업의 지정 상품 조회 기록**으로 확인돼야 한다: `OUT_OF_STOCK` = 성공 · 재고 없음, `PRODUCT_NOT_FOUND` = `PRODUCT_NOT_FOUND`, `PRICE_LIMIT_EXCEEDED` = 지정 상품을 5 의 가격 기준에 대면 넘음, `ARRIVAL_TOO_LATE` = 지정 상품 도착 예정일 > `neededBy`. 로그인 필요 · 조회 오류는 사유가 아니다. 아니면 `ALTERNATIVE_UNCONFIRMED`.
+   - 대체 허용 조건(`substitutes`)이 없으면 제한 없음 (주문마다 사장님이 승인한다). 있으면 조회 결과에 브랜드 · 규격 · 보관 칸이 없어 **상품 이름으로** 본다: `brands` · `specs` 는 목록 중 하나가 이름에 있어야 하고(띄어쓰기 · 대소문자 무시), `storageTypes` 는 이름의 `냉장` · `냉동` · `상온`/`실온`. 확인할 수 없으면 `SUBSTITUTE_NOT_ALLOWED`.
+   - 대안은 같은 거래처 안에서만이다. 대안으로 샀다고 주 거래처를 바꾸지 않는다.
+10. 예) 쿠팡 · 우유(필요 96,000ml): 지정 상품 P-1002(1L × 10개 = 10,000ml, 26,000원) 조회 → 10개 = 260,000원 → 검증 통과 → 제안 저장. P-1002 가 품절로 조회됐으면 같은 쇼핑몰의 냉장 우유 1L 상품을 사유 `OUT_OF_STOCK` 으로 고를 수 있다.
 
 ## 주문 · 결제 · 입고 결과
 
@@ -522,6 +608,30 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
 5. 다른 매장·없는 연동·POS가 아닌 연동은 `400 INTEGRATION_INVALID_POS`, 완료일이 null·오늘·미래면 `400 INTEGRATION_INVALID_COMPLETE_THROUGH`다. 매장 소유권은 호출하는 쪽이 확인한다. 해제 후 늦게 끝난 수집의 완료 기록도 받지만 매장 완료일 집계에서는 제외한다.
 6. 기존 `sync_state`의 다른 수집 종류와 `order`의 다른 키를 보존한다. `last_synced_at`과 연동 상태는 바꾸지 않는다. `Integration`은 바뀐 칸만 UPDATE해 먼저 읽어 둔 엔티티의 다른 칸을 저장해도 그사이 커밋된 완료일을 덮지 않는다. 조회는 수요 예측 입력(`AgentForecastInputService.build`)이 부른다. 실제 POS 판매 수집기의 기록 호출 연결은 별도이며, 현재 이 기록 메서드를 자동으로 부르는 수집기는 없다.
 
+## 토스 POS 연결 · 해제
+
+사장님이 토스플레이스 가맹점을 매장에 연결하고 해제한다 (UF-03 1 · 2 · 8단계, #351). 토스 Open API 는 앱 하나의 키(`x-access-key` · `x-secret-key`)로 모든 가맹점을 부르고, 가맹점이 토스에서 우리 앱을 "사용"으로 켜야 그 가맹점을 부를 수 있다. 그래서 연동에는 가맹점 ID(`merchantId`)만 둔다.
+
+1. 연결: `POST /api/stores/{storeId}/integrations/toss-place` `{ merchantId }` → 201 `IntegrationConnectionResponse`. 내 매장만(`checkOwner`). `merchantId` 는 토스 매장 ID 숫자(18자리까지, 0으로 시작하지 않음)이고, POS 로그인용 매장고유번호 10자리와 다른 값이다. 모양이 틀리면 400.
+2. 토스 `GET /merchants/{merchantId}` 로 확인한다. DB 트랜잭션 밖에서 부르고, 실패하면 아무것도 저장하지 않는다.
+   | 토스 응답 | 우리 응답 |
+   |---|---|
+   | 200, `resultType` `SUCCESS`, `success.id` = `merchantId` | 저장 |
+   | 403 (앱 사용 안 켬, `4030`) | 403 `INTEGRATION_TOSS_APP_NOT_ENABLED` "토스 POS 에서 난소공 앱 사용을 켜 주세요" |
+   | 404 · 400 | 404 `INTEGRATION_TOSS_MERCHANT_NOT_FOUND` "가맹점 ID 를 확인해 주세요" |
+   | 연결 실패 · 5xx · 401 · 429 · 응답 모양이 틀림 · 다른 가맹점 정보 | 503 `INTEGRATION_TOSS_UNAVAILABLE` |
+   | (앱 키 미설정) | 503 `INTEGRATION_TOSS_NOT_CONFIGURED`. 서버는 뜬다 |
+   - 매장 정보의 사업자번호 · 대표자 · 전화번호는 읽지 않는다 (저장 · 로그 · 응답 금지). 토스 응답 원문 · 키는 오류 · 로그에 넣지 않는다.
+3. 저장: `external_store_id` = `merchantId`, `auth_ref` = `env:TOSSPLACE_ACCESS_KEY` (앱 키가 있는 위치. 연동마다 저장할 비밀값이 없다).
+   - 해제하지 않은 같은 `merchantId` 연동이 있으면 이 매장 · 다른 매장 모두 409 `INTEGRATION_TOSS_ALREADY_CONNECTED` 이고 토스를 부르지 않는다.
+   - **이 매장이 해제한 같은 `merchantId` 행이 있으면 새 행을 만들지 않고 그 행을 다시 연결한다** (`CONNECTED`, `connected_at` 새로, `disconnected_at` 비움). `integration_id` 가 그대로라 지난 판매 · POS 메뉴 연결이 이어진다. `UNIQUE (provider, external_store_id)` 가 해제한 행에도 걸리기 때문이다. 다른 매장이 해제한 `merchantId` 는 409.
+   - 같은 가맹점을 동시에 연결하면 하나만 저장되고 나머지는 409.
+4. 저장과 같은 트랜잭션에서 `PosIntegrationConnectedEvent` 를 발행한다 → 커밋 뒤 POS 메뉴를 한 번 불러온다 ([POS 메뉴 연결](#pos-메뉴-연결) 10). 응답은 불러오기가 끝난 뒤 간다. 불러오기가 실패해도 연결은 그대로다.
+5. 해제: `POST /api/stores/{storeId}/integrations/{integrationId}/disconnect` → 200. 내 매장의 토스 연동만 (다른 매장 연동 번호는 404, 다른 종류는 400 `INTEGRATION_NOT_TOSS_PLACE`). `status` = `DISCONNECTED`, `disconnected_at` 을 남긴다. 행 · 지난 판매 · POS 메뉴 연결은 지우지 않는다. 이미 해제했으면 그대로 200.
+   - 해제하면 POS 메뉴 정기 불러오기 · [판매 수집 완료일](#판매-수집-완료일) 계산에서 빠진다.
+6. 화면: 설정 > 연동 관리(`/settings/integrations`)의 토스 POS 카드. 해제하지 않은 연동이 없으면 가맹점 ID 를 넣어 연결하고, 연결되면 POS 메뉴 연결 화면으로 이어 준다. 연결돼 있으면 상태 · 가맹점 ID · 최근 동기화와 해제 버튼을 보여 준다.
+7. 토스 호출은 `tossPlaceRestClient` 다 (주소 `app.external.tossplace-base-url`, 키 `TOSSPLACE_ACCESS_KEY` · `TOSSPLACE_ACCESS_SECRET`). 로컬은 목업이고 목업에는 가짜 키만 보낸다. 시뮬레이터용 `posRestClient`(메뉴 · 쿠폰)는 따로 두고, 기능마다 토스로 옮긴 뒤(#344 메뉴, #352 판매, 쿠폰) 없앤다.
+
 ## POS 메뉴 연결
 
 POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 · 6단계). 주소는 `/api/stores/{storeId}/integrations/{integrationId}/pos-menu-mappings` 이고, 연결은 POS 연동마다 따로 있다.
@@ -542,7 +652,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
    - 한 페이지 후보는 쿼리 한 번으로 찾고, 목록 한 페이지는 최대 100행이다 (요청의 `size` 가 더 커도).
 9. 연결된 기본 메뉴에는 지금 레시피가 있는지(`recipeReady`)를 함께 준다. 연결해도 레시피가 없으면 판매가 `NEEDS_FIX` 가 된다.
 10. MVP 는 POS 시뮬레이터라 불러오기에 매장 구분 · 인증을 보내지 않는다 (토스플레이스 Open API 로 바꾸는 일은 #344). 버튼 말고도 자동으로 불러온다 (#312):
-    - **연동 직후**: POS 연동을 연결하는 쪽이 연결 트랜잭션 안에서 `PosIntegrationConnectedEvent(storeId, integrationId)` 를 발행하면, 커밋된 뒤 한 번 불러온다 (롤백하면 안 부른다). 아직 운영 코드에 발행하는 곳은 없다 (연동 연결 · 토스 앱 설치 웹훅을 만들 때 붙인다).
+    - **연동 직후**: POS 연동을 연결하는 쪽이 연결 트랜잭션 안에서 `PosIntegrationConnectedEvent(storeId, integrationId)` 를 발행하면, 커밋된 뒤 한 번 불러온다 (롤백하면 안 부른다). [토스 POS 연결](#토스-pos-연결--해제)이 발행한다 (해제한 연동을 다시 연결할 때도).
     - **매일 03:40**: 해제(`DISCONNECTED`)하지 않은 모든 POS 연동을 불러온다 (`PosMenuSyncJob`). 정기 작업 스레드를 붙잡지 않게 전용 스레드에서 돌고, 서버가 여러 대여도 같은 회차는 한 번만 돈다 (ShedLock `posMenuSync`, 일찍 끝나도 30분 잠금 유지, 최대 50분). `app.menu.pos-sync-job-enabled` (기본 `true`)로 끄고 켠다.
     - 요청자가 없어서 회원 권한은 확인하지 않고(`syncWithoutOwnerCheck`), 나머지 규칙(1 ~ 3)은 버튼과 같다. 실패하면 그 연동만 건너뛰고 로그만 남긴다 (아무것도 저장하지 않음, 연결은 그대로). 다음 연동은 계속하고, 다음 날 다시 부른다.
 11. 화면은 `/settings/integrations/pos-menus` 다 (#155). POS 연동은 `GET /api/stores/{storeId}/integrations?provider=TOSS_PLACE` 로 고른다 (연결 상태 · 마지막 동기화 시각만, 인증 참조는 주지 않는다). 메뉴 관리 · 메뉴 분석의 'POS 미연결' 안내에서 이 화면으로 이어진다. 오류는 `{ code, message }` 다.

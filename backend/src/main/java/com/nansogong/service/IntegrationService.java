@@ -1,18 +1,23 @@
 package com.nansogong.service;
 
 import com.nansogong.dto.IntegrationConnectionResponse;
+import com.nansogong.dto.PosIntegrationConnectedEvent;
 import com.nansogong.dto.IntegrationFinancialOriginResponse;
 import com.nansogong.dto.PosIntegrationRef;
+import com.nansogong.exception.IntegrationConnectException;
 import com.nansogong.exception.IntegrationSalesSyncException;
 import com.nansogong.model.Integration;
 import com.nansogong.model.IntegrationProvider;
 import com.nansogong.model.IntegrationStatus;
 import com.nansogong.repository.IntegrationRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
@@ -21,7 +26,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 연동 (POS · 공급처 · 금융). POS 확인 · 연결 상태 조회 · 판매 수집 완료일 조회와 기록을 제공한다.
+ * 연동 (POS · 공급처 · 금융). 토스 POS 연결 · 해제, POS 확인 · 연결 상태 조회 · 판매 수집 완료일 조회와 기록을 제공한다.
  * TODO: checkPosIntegration의 기존 ResponseStatusException을 업무 예외로 옮긴다 (기존 오류 응답 계약 확인 후).
  */
 @Service
@@ -30,8 +35,76 @@ public class IntegrationService {
 
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
+    /**
+     * 토스 연동의 auth_ref. 토스는 앱 하나의 키 쌍으로 모든 가맹점을 불러서 연동마다 저장할 비밀값이 없다.
+     * 키 원문은 환경 변수(.env · Secrets)에만 있고, 여기에는 그 위치만 적는다 (auth_ref 는 NOT NULL)
+     */
+    static final String TOSS_PLACE_AUTH_REF = "env:TOSSPLACE_ACCESS_KEY";
+
     private final IntegrationRepository integrationRepository;
     private final StoreService storeService;
+    private final IntegrationTossPlaceClient tossPlaceClient;
+    private final ApplicationEventPublisher events;
+    private final TransactionTemplate transactionTemplate;
+
+    /**
+     * 토스 POS 연결 (#351, UF-03 1 · 2단계). 내 매장만.
+     * 1. 해제하지 않은 같은 가맹점 연동이 있으면 토스를 부르지 않고 409 (이 매장 · 다른 매장 모두)
+     * 2. 토스 GET /merchants/{merchantId} 로 확인한다. 트랜잭션 밖에서 부른다. 실패하면 아무것도 저장하지 않는다
+     * 3. 저장: 이 매장이 해제한 같은 가맹점 행이 있으면 그 행을 다시 연결하고(지난 판매 · 메뉴 연결이 이어진다), 없으면 새 행.
+     *    다른 매장이 해제한 가맹점이면 409 (UNIQUE (provider, external_store_id) 라 새 행을 만들 수 없다)
+     * 4. 같은 트랜잭션에서 PosIntegrationConnectedEvent 를 발행한다 → 커밋 뒤 POS 메뉴를 한 번 불러온다 (#312)
+     *
+     * @param merchantId 토스 매장 ID 숫자 (요청 DTO 가 모양을 확인했다)
+     */
+    public IntegrationConnectionResponse connectTossPlace(Long memberId, Long storeId, String merchantId) {
+        storeService.checkOwner(memberId, storeId);
+        boolean taken = integrationRepository.findByProviderAndExternalStoreId(IntegrationProvider.TOSS_PLACE, merchantId)
+                .filter(i -> i.getStatus() != IntegrationStatus.DISCONNECTED || !i.getStoreId().equals(storeId)).isPresent();
+        if (taken) {
+            throw IntegrationConnectException.alreadyConnected();
+        }
+        tossPlaceClient.checkMerchant(merchantId);
+        try {
+            return transactionTemplate.execute(tx -> {
+                Integration integration = integrationRepository
+                        .findByProviderAndExternalStoreIdForUpdate(IntegrationProvider.TOSS_PLACE, merchantId)
+                        .map(existing -> reconnect(existing, storeId))
+                        .orElseGet(() -> integrationRepository.saveAndFlush(
+                                Integration.connect(storeId, IntegrationProvider.TOSS_PLACE, merchantId, TOSS_PLACE_AUTH_REF)));
+                events.publishEvent(new PosIntegrationConnectedEvent(storeId, integration.getId()));
+                return IntegrationConnectionResponse.from(integration);
+            });
+        } catch (DataIntegrityViolationException e) {
+            throw IntegrationConnectException.alreadyConnected();   // 같은 가맹점을 동시에 연결해 다른 요청이 먼저 저장했다
+        }
+    }
+
+    /** 잠근 기존 행: 이 매장이 해제한 것만 다시 연결한다 (토스 확인 사이에 다른 요청이 연결했을 수 있어 다시 본다) */
+    private Integration reconnect(Integration existing, Long storeId) {
+        if (existing.getStatus() != IntegrationStatus.DISCONNECTED || !existing.getStoreId().equals(storeId)) {
+            throw IntegrationConnectException.alreadyConnected();
+        }
+        existing.reconnect();
+        return existing;
+    }
+
+    /**
+     * 토스 POS 연결 해제 (#351, UF-03 8단계). 내 매장의 토스 연동만. 상태를 DISCONNECTED 로 바꾸고 해제 시각을 남긴다.
+     * 행 · 지난 판매 · POS 메뉴 연결은 지우지 않는다. 해제하면 정기 메뉴 불러오기 · 판매 수집 완료일 계산에서 빠진다.
+     * 이미 해제했으면 그대로 돌려준다 (같은 요청을 두 번 보내도 결과가 같다).
+     */
+    @Transactional
+    public IntegrationConnectionResponse disconnect(Long memberId, Long storeId, Long integrationId) {
+        storeService.checkOwner(memberId, storeId);
+        Integration integration = integrationRepository.findByIdAndStoreIdForUpdate(integrationId, storeId)
+                .orElseThrow(IntegrationConnectException::notFound);
+        if (integration.getProvider() != IntegrationProvider.TOSS_PLACE) {
+            throw IntegrationConnectException.notTossPlace();
+        }
+        integration.disconnect();
+        return IntegrationConnectionResponse.from(integration);
+    }
 
     /**
      * 매장 판매 수집 완료일 (#296, 서버 내부 수요 예측용).

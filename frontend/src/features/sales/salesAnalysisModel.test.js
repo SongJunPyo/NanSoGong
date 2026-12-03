@@ -82,6 +82,7 @@ test('운영 제안 이동: 기존 제안이면 그 제안, 아니면 목록. �
   assert.deepEqual(actionLink({ type: 'COUPON', suggestionId: null }).to, '/promotions')
   assert.equal(actionLink({ type: 'PURCHASE', suggestionId: 5 }).to, '/orders/recommendation')
   assert.equal(actionLink({ type: 'MENU', suggestionId: null }).to, '/menu/recommendations')
+  assert.equal(actionLink({ type: 'MENU', suggestionId: 179 }).to, '/menu/recommendations?suggestionId=179')
   assert.equal(actionLink({ type: 'REVIEW', suggestionId: null }), null)
   assert.equal(suggestionStatusLabel('APPROVED'), '승인됨')
   assert.equal(suggestionStatusLabel(null), '')

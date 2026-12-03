@@ -40,7 +40,8 @@ public record MenuResponse(
         Instant deletedAt,
         Instant createdAt,
         List<PriceChange> priceHistory,
-        List<MenuOptionResponse> options
+        List<MenuOptionResponse> options,
+        Integer expectedDailySales     // 하루 예상 판매량 (개 · 잔). 예측 없는 신메뉴의 재고 부족 기준에 쓴다. 없으면 null
 ) {
     @Schema(name = "MenuPriceChange")
     public record PriceChange(BigDecimal beforePrice, BigDecimal afterPrice, Instant changedAt) {
@@ -55,6 +56,6 @@ public record MenuResponse(
                 menu.getSeasonStartMonth(), menu.getSeasonEndMonth(),
                 menu.getSizes().stream().map(MenuSize::valueOf).toList(),
                 menu.getTemperatures().stream().map(MenuTemperature::valueOf).toList(),
-                menu.getDeletedAt(), menu.getCreatedAt(), priceHistory, options);
+                menu.getDeletedAt(), menu.getCreatedAt(), priceHistory, options, menu.getExpectedDailySales());
     }
 }
