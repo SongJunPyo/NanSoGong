@@ -19,8 +19,21 @@ def load(name: str) -> dict:
     return json.loads((CONTRACTS / name).read_text(encoding="utf-8"))
 
 
+def change_fields(value, path: tuple[str, ...] = ()) -> set[str]:
+    """맥락에서 증감 칸에 든 값의 경로 (목록의 순번은 뺀다). 매출 · 홈 검사 테스트가 계약 예시의 증감 칸 목록을 지키는 데 쓴다.
+
+    증감 방향 검사와 같은 이름 규칙으로 찾는다: 이름이 Change 로 끝나는 칸 아래의 모든 값, 이름이 RatePoint 로 끝나는 칸.
+    """
+    if isinstance(value, dict):
+        return set().union(*(change_fields(child, (*path, key)) for key, child in value.items()))
+    if isinstance(value, list):
+        return set().union(*(change_fields(child, path) for child in value))
+    found = any(part.endswith("Change") for part in path) or path[-1].endswith("RatePoint")
+    return {".".join(path)} if found else set()
+
+
 CONTEXT = SalesAnalysisContext.model_validate(load("context.response.json"))
-PERIOD = {"from": "2026-11-02", "to": "2026-11-03"}
+PERIOD ={"from": "2026-11-02", "to": "2026-11-03"}
 COMPARE_PERIOD = {"from": "2026-10-26", "to": "2026-10-27"}
 START_INPUT = {"job_id": 1, "period": PERIOD, "compare_period": COMPARE_PERIOD}
 

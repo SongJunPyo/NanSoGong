@@ -3,6 +3,8 @@ package com.nansogong.service;
 import com.nansogong.dto.MenuPosCandidate;
 import com.nansogong.dto.MenuPosTarget;
 import com.nansogong.dto.MenuSimilarQuery;
+import com.nansogong.dto.PosIntegrationConnectedEvent;
+import com.nansogong.dto.PosIntegrationRef;
 import com.nansogong.dto.PosMenuMappingListResponse;
 import com.nansogong.dto.PosMenuMappingResponse;
 import com.nansogong.dto.PosMenuMappingUpdateRequest;
@@ -23,7 +25,9 @@ import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -60,6 +64,9 @@ public class PosMenuMappingService {
     private final PosMenuClient posMenuClient;
     private final PosMenuMappingRepository mappingRepository;
     private final TransactionTemplate tx;
+    /** 자동 불러오기 저장용 새 트랜잭션. 연동 연결 이벤트는 연결 트랜잭션이 커밋된 뒤(AFTER_COMMIT)에 받는데,
+     *  그때는 끝난 트랜잭션이 아직 묶여 있어서 기본 전파(REQUIRED)면 거기에 붙어 저장이 커밋되지 않는다 */
+    private final TransactionTemplate autoTx;
 
     public PosMenuMappingService(StoreService storeService, IntegrationService integrationService, MenuService menuService,
                                  PosMenuClient posMenuClient, PosMenuMappingRepository mappingRepository,
@@ -70,6 +77,8 @@ public class PosMenuMappingService {
         this.posMenuClient = posMenuClient;
         this.mappingRepository = mappingRepository;
         this.tx = new TransactionTemplate(transactionManager);
+        this.autoTx = new TransactionTemplate(transactionManager);
+        this.autoTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     /**
@@ -80,6 +89,18 @@ public class PosMenuMappingService {
      */
     public PosMenuSyncResponse sync(Long memberId, Long storeId, Long integrationId) {
         storeService.checkOwner(memberId, storeId);
+        return sync(storeId, integrationId, tx);
+    }
+
+    /**
+     * 요청자가 없는 자동 불러오기(연동 직후 · 정기 작업, #312)용. 회원 권한 확인을 빼고, 저장은 항상 새 트랜잭션으로 한다.
+     * 나머지는 {@link #sync} 와 같다 (예외도 같다).
+     */
+    public PosMenuSyncResponse syncWithoutOwnerCheck(Long storeId, Long integrationId) {
+        return sync(storeId, integrationId, autoTx);
+    }
+
+    private PosMenuSyncResponse sync(Long storeId, Long integrationId, TransactionTemplate saveTx) {
         integrationService.checkPosIntegration(storeId, integrationId);
         boolean disconnected = integrationService.getConnections(storeId, IntegrationProvider.TOSS_PLACE).stream()
                 .anyMatch(c -> c.integrationId().equals(integrationId) && c.status() == IntegrationStatus.DISCONNECTED);
@@ -87,7 +108,49 @@ public class PosMenuMappingService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "연결을 해제한 POS 연동은 메뉴를 불러올 수 없어요");
         }
         List<PosMenu> menus = posMenuClient.fetchMenus();
-        return tx.execute(status -> save(storeId, integrationId, menus));
+        return saveTx.execute(status -> save(storeId, integrationId, menus));
+    }
+
+    /**
+     * POS 연동을 연결한 직후 한 번 불러온다 (#312). 연결 트랜잭션이 커밋된 뒤에 돌고, 트랜잭션 밖에서 발행하면 바로 돈다.
+     * 실패해도 연결은 그대로 두고 로그만 남긴다 (다음 날 정기 작업이 다시 불러온다).
+     */
+    @TransactionalEventListener(fallbackExecution = true)
+    public void onPosIntegrationConnected(PosIntegrationConnectedEvent event) {
+        syncQuietly(new PosIntegrationRef(event.storeId(), event.integrationId()));
+    }
+
+    /** 정기 작업(PosMenuSyncJob) 한 회차: 해제하지 않은 모든 POS 연동을 불러온다 */
+    public SyncAllResult syncAll() {
+        return syncEach(integrationService.getPosIntegrationsToSync());
+    }
+
+    /** 연동마다 따로 불러온다. 한 연동이 실패해도 다음 연동은 계속한다 (실패는 로그만, 그 연동은 아무것도 저장하지 않는다) */
+    public SyncAllResult syncEach(List<PosIntegrationRef> targets) {
+        int failed = 0;
+        for (PosIntegrationRef target : targets) {
+            if (!syncQuietly(target)) {
+                failed++;
+            }
+        }
+        return new SyncAllResult(targets.size(), targets.size() - failed, failed);
+    }
+
+    /** 정기 작업 한 회차 결과: 대상 연동 수 · 성공 · 실패 */
+    public record SyncAllResult(int integrations, int synced, int failed) {}
+
+    private boolean syncQuietly(PosIntegrationRef target) {
+        try {
+            syncWithoutOwnerCheck(target.storeId(), target.integrationId());
+            return true;
+        } catch (ResponseStatusException e) {
+            log.warn("POS 메뉴 자동 불러오기 실패: storeId={}, integrationId={}, status={}, 이유={}",
+                    target.storeId(), target.integrationId(), e.getStatusCode().value(), e.getReason());
+            return false;
+        } catch (RuntimeException e) {
+            log.warn("POS 메뉴 자동 불러오기 실패: storeId={}, integrationId={}", target.storeId(), target.integrationId(), e);
+            return false;
+        }
     }
 
     private PosMenuSyncResponse save(Long storeId, Long integrationId, List<PosMenu> menus) {

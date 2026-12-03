@@ -1,19 +1,37 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  actionLink, analysisPeriod, analysisView, causeKind, jobFailureMessage, missingLabels, suggestionStatusLabel,
+  actionLink, analysisDefaultRange, analysisPeriod, analysisView, causeKind, endedPeriod, jobFailureMessage, missingLabels, suggestionStatusLabel,
 } from './salesAnalysisModel.js'
 
 const result = { dataAsOf: '2026-12-01T09:00:00+09:00', causes: [], actions: [], missing: [] }
 
-test('분석 비교 기간: 이번 달은 지난달 같은 날까지, 직접 지정은 바로 앞 같은 길이', () => {
-  assert.deepEqual(analysisPeriod({ from: '2026-12-01', to: '2026-12-02' }, '2026-12-02'),
+test('분석 비교 기간: 이번 달(1일 ~ 어제)은 지난달 같은 날까지, 직접 지정은 바로 앞 같은 길이', () => {
+  assert.deepEqual(analysisPeriod({ from: '2026-12-01', to: '2026-12-02' }, '2026-12-03'),
     { from: '2026-12-01', to: '2026-12-02', compareFrom: '2026-11-01', compareTo: '2026-11-02' })
-  assert.deepEqual(analysisPeriod({ from: '2026-11-01', to: '2026-11-30' }, '2026-12-02'),
+  assert.deepEqual(analysisPeriod({ from: '2026-11-01', to: '2026-11-30' }, '2026-12-03'),
     { from: '2026-11-01', to: '2026-11-30', compareFrom: '2026-10-02', compareTo: '2026-10-31' })
   // 3월 31일까지의 이번 달 → 2월 말일로 맞춘다
-  assert.deepEqual(analysisPeriod({ from: '2026-03-01', to: '2026-03-31' }, '2026-03-31'),
+  assert.deepEqual(analysisPeriod({ from: '2026-03-01', to: '2026-03-31' }, '2026-04-01'),
     { from: '2026-03-01', to: '2026-03-31', compareFrom: '2026-02-01', compareTo: '2026-02-28' })
+})
+
+test('분석은 어제까지만: 기본 기간은 1일 ~ 어제(1일이면 지난달 전체), 오늘에 걸치면 어제로 자르고 오늘뿐이면 null', () => {
+  assert.deepEqual(analysisDefaultRange('2026-12-03'), { from: '2026-12-01', to: '2026-12-02' })
+  assert.deepEqual(analysisDefaultRange('2027-01-01'), { from: '2026-12-01', to: '2026-12-31' })
+  // 1일 ~ 오늘을 고르면 1일 ~ 어제로 자르고, 이번 달 규칙(지난달 같은 날)으로 비교한다
+  assert.deepEqual(analysisPeriod({ from: '2026-12-01', to: '2026-12-03' }, '2026-12-03'),
+    { from: '2026-12-01', to: '2026-12-02', compareFrom: '2026-11-01', compareTo: '2026-11-02' })
+  assert.equal(analysisPeriod({ from: '2026-12-03', to: '2026-12-03' }, '2026-12-03'), null)
+  assert.equal(analysisPeriod({ from: '2026-12-01', to: '2026-12-01' }, '2026-12-01'), null)
+})
+
+test('요약 카드 기간: 어제까지면 그대로, 오늘에 걸치면 어제까지 자르고 비교 기간을 바로 앞 같은 길이로, 오늘뿐이면 null', () => {
+  const week = { from: '2026-11-20', to: '2026-11-26', compareFrom: '2026-11-13', compareTo: '2026-11-19' }
+  assert.equal(endedPeriod(week, '2026-12-03'), week)
+  assert.deepEqual(endedPeriod({ from: '2026-11-27', to: '2026-12-03', compareFrom: '2026-11-20', compareTo: '2026-11-26' }, '2026-12-03'),
+    { from: '2026-11-27', to: '2026-12-02', compareFrom: '2026-11-21', compareTo: '2026-11-26' })
+  assert.equal(endedPeriod({ from: '2026-12-03', to: '2026-12-03', compareFrom: '2026-12-02', compareTo: '2026-12-02' }, '2026-12-03'), null)
 })
 
 test('결과가 없으면 empty, 있으면 result 와 stale 을 그대로', () => {

@@ -35,6 +35,7 @@
 | `AUTH_COOKIE_SECURE` · `AUTH_COOKIE_SAME_SITE` | 현재 HTTP `false` · `Lax` | HTTPS `true` · `Lax` | `None`은 `Secure=true` 필수 |
 | `CORS_ALLOWED_ORIGINS` | 프록시로 여는 실제 화면 Origin 필수 | 필수 `https://<도메인>` | scheme·host·port를 정확히 지정. 여러 개는 쉼표 구분, 끝의 `/` 제외 |
 | `INTERNAL_API_TOKEN` | AI 워커를 띄울 때 필수 | 필수 (없으면 서버가 뜨지 않는다) | Python 워커 → Spring 내부 API(`/internal/**`, `X-Internal-Token`) 토큰 (`openssl rand -base64 48`, dev 와 prod 는 다른 값). dev 는 없으면 `/internal/**` 만 401 |
+| `TOSSPLACE_WEBHOOK_SECRET` | 토스 웹훅을 받을 때 필수 (없으면 웹훅만 503) | 토스 웹훅을 받을 때 필수 (없으면 웹훅만 503) | 토스플레이스 웹훅 서명 secret (#353). 토스 개발자센터 > 내 애플리케이션 > 웹훅 설정의 "서명 정보(Secret Key)". 앱 키와 다른 값이다 |
 | `GRAFANA_ADMIN_PASSWORD` | 필수 (없으면 dev 배포가 멈춘다) | `nansogong/prod` 가 아니라 **별도 비밀 `nansogong/prod/monitoring`** (`prod-monitoring.example.json`) | Grafana `admin` 비밀번호 (`openssl rand -hex 16`) |
 | `OPENSEARCH_MASTER_PASSWORD` | `EnableOpenSearch=true` 일 때 **별도 비밀 `nansogong/dev/opensearch`** (`dev-opensearch.example.json`) | `EnableOpenSearch=true` 일 때 **별도 비밀 `nansogong/prod/opensearch`** (`prod-opensearch.example.json`) | OpenSearch Dashboards `admin` 비밀번호. 스택을 만들 때 CloudFormation 이 읽는다 (서버는 읽지 않는다). 대문자 · 소문자 · 숫자 · 특수문자 모두 필요: `echo "Os-$(openssl rand -hex 12)A"` |
 | `AI_SERVICE_TOKEN` | AI 워커를 띄울 때 필수 | 필수 (없으면 서버가 뜨지 않는다) | Spring → AI 서비스(ai-api) 작업 API 토큰 (`openssl rand -base64 48`). 🚨 `INTERNAL_API_TOKEN` 과 다른 값 (방향별 토큰). Spring(app) · ai-api 가 같은 값을 쓴다 |
@@ -48,6 +49,8 @@
 | `KMA_BASE_URL` · `KMA_SERVICE_KEY` | 실제 날씨 연동 시 설정 | 실제 날씨 연동 시 설정 | 주소 `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0`, 일반 인증키 원본(Decoding). 기존 국세청 `DATA_GO_KR_SERVICE_KEY`와 분리 |
 | `HOLIDAY_BASE_URL` | 실제 공휴일 연동 시 설정 | 실제 공휴일 연동 시 설정 | 주소 `https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService`. 인증키는 기존 `DATA_GO_KR_SERVICE_KEY`(특일 정보 활용 승인 필요)를 함께 쓴다. 없으면 dev 는 목업 |
 | `TOUR_BASE_URL` | 실제 행사 연동 시 설정 | 실제 행사 연동 시 설정 | 주소 `https://apis.data.go.kr/B551011/KorService2`. TourAPI 활용 승인을 받은 기존 `DATA_GO_KR_SERVICE_KEY`와 카카오 주소·REST API 키를 함께 설정. 없으면 dev 는 목업 |
+| `TOSSPLACE_BASE_URL` | 실제 토스 POS 연동 시 필수 (없으면 목업) | 넣지 않음 (기본값이 실제 주소) | 주소 `https://open-api.tossplace.com/api-public/openapi/v1`. 🚨 dev 는 compose 기본값이 목업이라 키만 넣으면 계속 목업으로 간다. 키 두 개와 함께 넣는다 |
+| `TOSSPLACE_ACCESS_KEY` · `TOSSPLACE_ACCESS_SECRET` | 실제 토스 POS 연동 시 설정 (`TOSSPLACE_BASE_URL` 과 함께, 없으면 목업) | 토스 POS 연동 시 필수 (없으면 토스 POS 연결 등만 503) | 토스플레이스 Open API 앱 키 쌍 (#351, 헤더 `x-access-key` · `x-secret-key`). 웹훅 서명 secret 과 다른 값 |
 | `NAVER_DATALAB_BASE_URL` · `NAVER_CLIENT_ID` · `NAVER_CLIENT_SECRET` | 실제 검색어 트렌드 연동 시 설정 | 실제 검색어 트렌드 연동 시 설정 | 주소 `https://naverapihub.apigw.ntruss.com/search-trend/v1`, NAVER API HUB Application의 Client ID·Client Secret. 기존 Developers 키와 구분. 키가 있어도 목업에는 가짜 값만 전달 |
 
 - 값이 없는 키는 **빈 값으로 두지 말고 아예 넣지 않습니다** (빈 값도 그대로 환경변수로 들어간다)

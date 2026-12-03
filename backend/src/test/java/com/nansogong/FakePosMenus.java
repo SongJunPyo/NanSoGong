@@ -25,6 +25,8 @@ final class FakePosMenus {
     final AtomicReference<String> body = new AtomicReference<>(MOCK_MENUS);
     final AtomicInteger status = new AtomicInteger(200);
     final AtomicInteger calls = new AtomicInteger();
+    /** 이 수만큼 다음 요청은 503 으로 답한다 (한 연동만 실패시킬 때) */
+    final AtomicInteger failNext = new AtomicInteger();
     private final HttpServer server;
 
     FakePosMenus() {
@@ -35,9 +37,10 @@ final class FakePosMenus {
         }
         server.createContext("/pos/v1/menus", exchange -> {
             calls.incrementAndGet();
+            boolean fail = failNext.getAndUpdate(n -> Math.max(0, n - 1)) > 0;
             byte[] bytes = body.get().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
-            exchange.sendResponseHeaders(status.get(), bytes.length);
+            exchange.sendResponseHeaders(fail ? 503 : status.get(), bytes.length);
             exchange.getResponseBody().write(bytes);
             exchange.close();
         });
@@ -54,6 +57,7 @@ final class FakePosMenus {
         body.set(MOCK_MENUS);
         status.set(200);
         calls.set(0);
+        failNext.set(0);
     }
 
     void stop() {

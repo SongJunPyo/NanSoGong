@@ -6,13 +6,30 @@ import { InlineError } from '@/components/ui/inline-error'
 import { Spinner } from '@/components/ui/loading'
 import { useSalesAnalysis } from '../queries'
 import { salesDateRangeLabel } from '../analytics'
-import { ANALYSIS_ACTION_CATEGORIES, analysisView, causeKind, formatAnalysisAsOf, formatAnalysisFinishedAt, jobProgressLabel, missingLabels } from '../salesAnalysisModel'
+import { ANALYSIS_ACTION_CATEGORIES, analysisView, causeKind, endedPeriod, formatAnalysisAsOf, formatAnalysisFinishedAt, jobProgressLabel, missingLabels } from '../salesAnalysisModel'
 import { SalesAnalysisActions, SalesAnalysisReport } from './SalesAnalysisDetails'
+import { todayDateKey } from '@/utils/format'
 
 const textButton = 'inline-flex min-h-11 items-center gap-1 rounded-lg px-1 text-caption font-bold text-woori-deep hover:underline focus-visible:outline-2 focus-visible:outline-woori-blue disabled:opacity-40'
 
-/** 총매출과 같은 기간·비교 기간의 저장된 AI 결과만 요약한다. 자동 생성하지 않는다. */
+/**
+ * 총매출과 같은 기간·비교 기간의 저장된 AI 결과만 요약한다. 자동 생성하지 않는다.
+ * AI 분석은 어제까지만 한다 (오늘은 매출이 아직 다 들어오지 않았다): 기간이 오늘에 걸치면 어제까지로 자른다.
+ */
 export default function SalesAiSummaryCard({ period }) {
+  // 오늘 날짜는 카드를 열 때 한 번만 정한다 (자정을 넘겨도 쿼리 키가 렌더마다 바뀌지 않게)
+  const [today] = useState(() => todayDateKey())
+  const ended = endedPeriod(period, today)
+  if (!ended) {
+    return <Card tone="line" gap="gap-2" pad="p-4 sm:p-5" className="border-l-4 border-l-woori-blue">
+      <h2 className="flex items-center gap-2 text-h2 font-bold text-ink"><Sparkles size={19} aria-hidden="true" className="text-woori-blue" />AI 매출 분석</h2>
+      <p className="text-label text-ink-sub">오늘 매출은 아직 다 들어오지 않아 AI 분석은 어제까지의 기간으로 할 수 있어요.</p>
+    </Card>
+  }
+  return <SummaryCard period={ended} clipped={ended !== period} />
+}
+
+function SummaryCard({ period, clipped }) {
   const { analysis, job, jobError, overdue, startError, starting, start, recheck } = useSalesAnalysis(period)
   const view = analysisView({ data: analysis.data, isLoading: analysis.isLoading, error: analysis.error, job, startError, jobError, overdue })
   const busy = starting || Boolean(view.running)
@@ -29,7 +46,7 @@ export default function SalesAiSummaryCard({ period }) {
   return <>
     <Card tone="line" gap="gap-3" pad="p-4 sm:p-5" className="border-l-4 border-l-woori-blue">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <div><h2 className="flex items-center gap-2 text-h2 font-bold text-ink"><Sparkles size={19} aria-hidden="true" className="text-woori-blue" />AI 매출 분석</h2><p className="mt-1 text-caption text-ink-sub">{salesDateRangeLabel(period)} 기준</p></div>
+        <div><h2 className="flex items-center gap-2 text-h2 font-bold text-ink"><Sparkles size={19} aria-hidden="true" className="text-woori-blue" />AI 매출 분석</h2><p className="mt-1 text-caption text-ink-sub">{salesDateRangeLabel(period)} 기준{clipped && ' · 오늘은 집계 중이라 어제까지'}</p></div>
         {result && <button type="button" className={textButton} disabled={busy} onClick={start}>{busy ? '분석 중…' : '다시 분석하기'}</button>}
       </div>
       {view.kind === 'loading' && <Spinner showLabel label="AI 매출 분석을 불러오는 중이에요" />}
