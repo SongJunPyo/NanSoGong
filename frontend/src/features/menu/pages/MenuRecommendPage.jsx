@@ -91,7 +91,7 @@ function MenuRecommendContent() {
       <MenuTabs />
       <div><p className="mb-1 flex items-center gap-1.5 text-caption font-bold text-woori-blue"><Sparkles size={15} aria-hidden="true" />매장 재료 · 판매 · 검색 트렌드 기반</p><h2 className="text-h2 font-bold text-ink">AI 신메뉴 추천</h2><p className="mt-2 text-label text-ink-sub">지금 가진 재료를 우선 쓰는 신메뉴와 레시피 초안을 추천받고, 확인한 뒤 바로 메뉴로 추가해요.</p></div>
 
-      <Card tone="line" gap="gap-4" pad="p-4 sm:p-5">
+      <div id="ai-menu-recommendations" tabIndex={-1} className="scroll-mt-32 outline-none"><Card tone="line" gap="gap-4" pad="p-4 sm:p-5">
         <H2>추천받기</H2>
         <label className="flex flex-col gap-1.5 text-caption font-medium text-ink-sub">원하는 방향 (선택, 100자)
           <input value={focus} maxLength={100} onChange={(event) => setFocus(event.target.value)} placeholder="예: 겨울에 판매할 따뜻한 음료" className="h-11 rounded-input border border-line bg-surface-muted px-3 text-label text-ink outline-none focus:ring-2 focus:ring-woori-blue" />
@@ -102,7 +102,7 @@ function MenuRecommendContent() {
         {failed && <div role="alert" className="flex flex-col gap-1 rounded-input bg-danger-bg p-3 text-caption text-danger"><p>{newMenuFailureMessage(suggest.job?.errorCode)}</p>{suggest.job?.errorCode === 'INSUFFICIENT_DATA' && <Link to="/inventory/items/new/edit" className="font-bold underline">재고 품목 등록하러 가기</Link>}</div>}
         {suggest.error && <p role="alert" className="text-caption text-danger">{suggest.error.message}</p>}
         <TargetCostRate />
-      </Card>
+      </Card></div>
 
       <section aria-labelledby="menu-suggestion-list" className="flex flex-col gap-3">
         <h2 id="menu-suggestion-list" className="text-h2 font-bold text-ink">받은 추천</h2>

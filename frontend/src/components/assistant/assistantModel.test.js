@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { createJSONStorage } from 'zustand/middleware'
+import { AI_FEATURES, assistantFeatureForPath, assistantReducer, initialAssistantState } from './assistantModel.js'
+import { createAiAssistantStore } from '../../store/useAiAssistantStore.js'
+
+const home = () => initialAssistantState({ pathname: '/', key: 'home' })
+
+test('홈 최초 안내와 다른 화면 최초 진입의 접힘을 구분한다', () => {
+  assert.equal(home().isBubbleOpen, true)
+  assert.equal(home().mode, 'welcome')
+  assert.equal(initialAssistantState({ pathname: '/finance', key: 'sales' }).isBubbleOpen, false)
+})
+
+test('다섯 기능 선택 → 목적지 안내 → 닫기: AI 실행 없이 정확한 탭과 영역으로 이동한다', () => {
+  assert.deepEqual(AI_FEATURES.map((feature) => feature.to), [
+    '/orders#order-recommendation', '/menu/recommendations#ai-menu-recommendations',
+    '/finance#ai-sales-analysis', '/#ai-operations', '/benefits#ai-benefit-recommendations',
+  ])
+  for (const feature of AI_FEATURES) {
+    const selected = assistantReducer(home(), { type: 'SELECT', featureId: feature.id })
+    assert.equal(selected.isBubbleOpen, false)
+    const arrived = assistantReducer(selected, { type: 'ARRIVE', key: feature.id, pathname: feature.to.split('#')[0], guidedTarget: feature.id })
+    assert.equal(arrived.activeGuidedFeature, feature.id)
+    assert.equal(arrived.isBubbleOpen, true)
+    assert.equal(arrived.mode, 'guidance')
+    assert.equal(arrived.pendingGuidedFeature, null)
+    const closed = assistantReducer(arrived, { type: 'CLOSE' })
+    assert.equal(closed.isBubbleOpen, false)
+    assert.equal(closed.activeGuidedFeature, null)
+  }
+})
+
+test('직접 탭 이동은 홈을 포함해 자동으로 열지 않고 직접 마스코트를 누를 때만 연다', () => {
+  let state = assistantReducer(home(), { type: 'ARRIVE', key: 'direct', pathname: '/finance' })
+  assert.equal(state.isBubbleOpen, false)
+  state = assistantReducer(state, { type: 'OPEN', pathname: '/finance' })
+  assert.equal(state.isBubbleOpen, true)
+  assert.equal(state.activeGuidedFeature, 'SALES')
+  state = assistantReducer(state, { type: 'ARRIVE', key: 'back-home', pathname: '/' })
+  assert.equal(state.isBubbleOpen, false)
+  assert.equal(assistantReducer(state, { type: 'OPEN', pathname: '/' }).mode, 'picker')
+})
+
+test('뒤로가기·새로고침의 오래된 guidedTarget이나 잘못된 목적지로 자동 안내하지 않는다', () => {
+  let state = assistantReducer(home(), { type: 'SELECT', featureId: 'MENU' })
+  state = assistantReducer(state, { type: 'ARRIVE', key: 'menu', pathname: '/menu/recommendations', guidedTarget: 'MENU' })
+  state = assistantReducer(state, { type: 'ARRIVE', key: 'sales', pathname: '/finance' })
+  assert.equal(assistantReducer(state, { type: 'ARRIVE', key: 'menu', pathname: '/menu/recommendations', guidedTarget: 'MENU' }).isBubbleOpen, false)
+  const fresh = initialAssistantState({ pathname: '/menu/recommendations', key: 'fresh' })
+  assert.equal(assistantReducer(fresh, { type: 'ARRIVE', key: 'fresh', pathname: '/menu/recommendations', guidedTarget: 'MENU' }).isBubbleOpen, false)
+  const pending = assistantReducer(home(), { type: 'SELECT', featureId: 'MENU' })
+  assert.equal(assistantReducer(pending, { type: 'ARRIVE', key: 'wrong', pathname: '/finance', guidedTarget: 'MENU' }).isBubbleOpen, false)
+})
+
+test('같은 화면 경유도 한 번만 안내하고 닫은 뒤 재렌더로 다시 열지 않는다', () => {
+  const pending = assistantReducer(home(), { type: 'SELECT', featureId: 'OPERATIONS' })
+  const arrived = assistantReducer(pending, { type: 'ARRIVE', key: 'same-home', pathname: '/', guidedTarget: 'OPERATIONS' })
+  assert.equal(arrived.activeGuidedFeature, 'OPERATIONS')
+  const closed = assistantReducer(arrived, { type: 'CLOSE' })
+  assert.equal(assistantReducer(closed, { type: 'ARRIVE', key: 'same-home', pathname: '/', guidedTarget: 'OPERATIONS' }).isBubbleOpen, false)
+})
+
+test('탭 별칭과 구체적인 혜택 경로를 우선하며 잘못된 기능 선택은 무시한다', () => {
+  for (const [path, id] of [['/inventory', 'ORDER'], ['/receiving', 'ORDER'], ['/orders/5', 'ORDER'], ['/menu/41/edit', 'MENU'], ['/finance/funds', 'SALES'], ['/sales/costs', 'SALES'], ['/home/calm', 'OPERATIONS'], ['/sales/promotions', 'BENEFITS'], ['/promotions/15', 'BENEFITS']]) {
+    assert.equal(assistantFeatureForPath(path)?.id, id)
+  }
+  assert.equal(assistantFeatureForPath('/settings'), undefined)
+  const state = home()
+  assert.equal(assistantReducer(state, { type: 'SELECT', featureId: 'UNKNOWN' }), state)
+})
+
+test('OFF와 회원·세션·매장 초기화는 경유 상태를 남기지 않는다', () => {
+  const pending = assistantReducer(home(), { type: 'SELECT', featureId: 'MENU' })
+  const disabled = assistantReducer(pending, { type: 'ENABLED', enabled: false, pathname: '/' })
+  assert.equal(disabled.isBubbleOpen, false)
+  assert.equal(disabled.pendingGuidedFeature, null)
+  assert.equal(assistantReducer(disabled, { type: 'ENABLED', enabled: true, pathname: '/menu' }).isBubbleOpen, false)
+  const nextScope = initialAssistantState({ pathname: '/menu/recommendations', key: 'same' })
+  assert.equal(nextScope.activeGuidedFeature, null)
+  assert.equal(nextScope.isBubbleOpen, false)
+})
+
+test('기기 설정은 새 저장소에서도 OFF를 유지하고 ON으로 바꿀 수 있으며 표시 선호만 저장한다', () => {
+  const records = new Map()
+  const storage = createJSONStorage(() => ({ getItem: (key) => records.get(key) ?? null, setItem: (key, value) => records.set(key, value), removeItem: (key) => records.delete(key) }))
+  const first = createAiAssistantStore(storage)
+  assert.equal(first.getState().isAssistantEnabled, true)
+  first.getState().setAssistantEnabled(false)
+  const saved = JSON.parse(records.get('nansogong-ai-assistant'))
+  assert.deepEqual(saved.state, { isAssistantEnabled: false })
+  const second = createAiAssistantStore(storage)
+  assert.equal(second.getState().isAssistantEnabled, false)
+  second.getState().setAssistantEnabled(true)
+  assert.equal(createAiAssistantStore(storage).getState().isAssistantEnabled, true)
+})
