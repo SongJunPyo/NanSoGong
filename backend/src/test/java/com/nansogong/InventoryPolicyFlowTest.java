@@ -13,6 +13,7 @@ import com.nansogong.model.ItemUnit;
 import com.nansogong.model.Member;
 import com.nansogong.model.Menu;
 import com.nansogong.model.MenuSource;
+import com.nansogong.model.PosMenuMapping;
 import com.nansogong.model.PurchaseOrder;
 import com.nansogong.model.PurchaseOrderChannel;
 import com.nansogong.model.PurchaseOrderItem;
@@ -25,6 +26,7 @@ import com.nansogong.model.SuggestionUrgency;
 import com.nansogong.repository.InventoryItemRepository;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.MenuRepository;
+import com.nansogong.repository.PosMenuMappingRepository;
 import com.nansogong.repository.PurchaseOrderItemRepository;
 import com.nansogong.repository.PurchaseOrderRepository;
 import com.nansogong.repository.PurchaseReceiptItemRepository;
@@ -104,6 +106,7 @@ class InventoryPolicyFlowTest {
     @Autowired PurchaseOrderRepository purchaseOrderRepository;
     @Autowired PurchaseOrderItemRepository purchaseOrderItemRepository;
     @Autowired PurchaseReceiptItemRepository purchaseReceiptItemRepository;
+    @Autowired PosMenuMappingRepository posMenuMappingRepository;
     @Autowired JdbcTemplate jdbc;
 
     MockMvc mockMvc;
@@ -228,6 +231,44 @@ class InventoryPolicyFlowTest {
                 .doesNotContainKey("expectedUse");
         // 과거 3일 실제 소모 24,000 (날마다 같다) → 95% 분위수 24,000
         assertThat((BigDecimal) policyRow(milk).get("reorder_point")).isEqualByComparingTo("24000");
+    }
+
+    @Test
+    void 예측_없는_신메뉴는_사장님_하루_예상_판매량으로_그_몫만_채운다() {
+        Long chestnut = menu(storeId, "밤라떼");
+        recipe(chestnut, milk, "100");
+        jdbc.update("update menu set expected_daily_sales = 15 where menu_id = ?", chestnut);
+
+        inventoryPolicyService.refresh(storeId);
+
+        // 3일 예상 소모 = 라떼 예측 24,000 + 밤라떼 15잔 × 100ml × 3일 × 1.5 = 30,750. 오차 1,800 → 32,550
+        Map<String, Object> basis = basis(milk);
+        assertThat(basis).containsEntry("method", "FORECAST_ERROR").containsEntry("sampleCount", 28).doesNotContainKey("missingMenus");
+        assertThat(num(basis, "expectedUse")).isEqualByComparingTo("30750");
+        assertThat((BigDecimal) policyRow(milk).get("reorder_point")).isEqualByComparingTo("32550");
+        assertThat(basis.get("filledMenus")).isEqualTo(List.of(Map.of("menuId", chestnut.intValue(), "dailyQty", 15, "source", "OWNER")));
+    }
+
+    @Test
+    void 출시_후_팔린_신메뉴는_하루_최대_판매량으로_채우고_출시_뒤_기간은_오차_표본에서_뺀다() {
+        Long chestnut = menu(storeId, "밤라떼");
+        recipe(chestnut, milk, "100");
+        jdbc.update("update menu set expected_daily_sales = 15 where menu_id = ?", chestnut);   // 실제 판매가 있으면 쓰지 않는다
+        Long pos = pos(storeId);
+        mapPos(pos, "B1", chestnut);
+        posSale(pos, "B1", today.minusDays(3), 4);
+        posSale(pos, "B1", today.minusDays(2), 6);
+
+        inventoryPolicyService.refresh(storeId);
+
+        // 출시(오늘 − 3) 뒤에 끝나는 기간 3개는 오차 표본에서 빠진다 → 예측 표본 25개 < 28 → 과거 실제 소모로
+        // 과거 실제 3일 소모 24,000 + 과거에 없던 밤라떼 몫 6잔 × 100ml × 3일 × 1.5 = 2,700 → 26,700
+        Map<String, Object> basis = basis(milk);
+        assertThat(basis).containsEntry("method", "ACTUAL_USAGE");
+        assertThat(num(basis, "newMenuUse")).isEqualByComparingTo("2700");
+        assertThat((BigDecimal) policyRow(milk).get("reorder_point")).isEqualByComparingTo("26700");
+        assertThat(basis.get("filledMenus")).isEqualTo(List.of(
+                Map.of("menuId", chestnut.intValue(), "dailyQty", 6, "source", "SALES", "firstSaleDay", today.minusDays(3).toString())));
     }
 
     @Test
@@ -485,6 +526,37 @@ class InventoryPolicyFlowTest {
                 FROM item i, generate_series(?::date, ?::date, interval '1 day') AS d
                 WHERE i.item_id = ?
                 """, new BigDecimal(dailyQty).negate(), Date.valueOf(today.minusDays(30)), Date.valueOf(today.minusDays(1)), itemId);
+    }
+
+    /** POS 연동 (판매 수집 완료일 = 어제) */
+    private Long pos(Long store) {
+        return jdbc.queryForObject("""
+                INSERT INTO integration (store_id, provider, status, external_store_id, auth_ref, connected_at, last_synced_at, sync_state)
+                VALUES (?, 'TOSS_PLACE', 'CONNECTED', ?, 'test/ref', now() - interval '60 days', now(), jsonb_build_object('order', jsonb_build_object('completeThrough', ?::text)))
+                RETURNING integration_id
+                """, Long.class, store, "TP-" + UUID.randomUUID(), today.minusDays(1).toString());
+    }
+
+    private void mapPos(Long pos, String code, Long menuId) {
+        PosMenuMapping mapping = PosMenuMapping.unmapped(storeId, pos, code, "", code);
+        mapping.mapTo(menuId);
+        posMenuMappingRepository.save(mapping);
+    }
+
+    /** POS 주문 1건 · 줄 1개 (낮 12시) */
+    private void posSale(Long pos, String code, LocalDate day, int qty) {
+        Instant at = day.atTime(12, 0).atZone(KST).toInstant();
+        BigDecimal amount = BigDecimal.valueOf(5000L * qty);
+        Long orderId = jdbc.queryForObject("""
+                INSERT INTO sales_order (store_id, integration_id, external_order_id, ordered_at, business_date, total_amount,
+                                         discount_amount, status, received_at, raw_payload)
+                VALUES (?, ?, ?, ?, ?, ?, 0, 'COMPLETED', ?, '{}'::jsonb) RETURNING sales_order_id
+                """, Long.class, storeId, pos, code + day, Timestamp.from(at), Date.valueOf(day), amount, Timestamp.from(at));
+        jdbc.update("""
+                INSERT INTO sales_order_item (store_id, sales_order_id, line_no, pos_menu_code, menu_name, quantity, canceled_quantity,
+                                              unit_price, discount_amount, amount)
+                VALUES (?, ?, 1, ?, ?, ?, 0, 5000, 0, ?)
+                """, storeId, orderId, code, code, qty, amount);
     }
 
     /** 최근 days 일(오늘 − days ~ 어제) 날마다 낮 12시 판매 차감 한 줄 */

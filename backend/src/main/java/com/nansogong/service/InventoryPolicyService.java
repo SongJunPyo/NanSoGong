@@ -27,6 +27,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -75,6 +76,8 @@ public class InventoryPolicyService {
     private final InventoryItemRepository inventoryItemRepository;
     private final RecipeService recipeService;
     private final AgentForecastService agentForecastService;
+    private final AgentForecastInputService agentForecastInputService;   // 예측 없는 메뉴의 최근 판매 (에이전트 계약 recentSales)
+    private final MenuService menuService;                               // 메뉴 하루 예상 판매량 (메뉴 계약 expectedDailySalesOf)
     private final PurchaseSupplierService purchaseSupplierService;
     private final IntegrationService integrationService;              // 판매 수집 완료일 (연동 계약 salesCompleteThrough)
     private final InventoryTransactionRepository inventoryTransactionRepository;
@@ -192,6 +195,13 @@ public class InventoryPolicyService {
         }
         Map<String, Object> forecastSource = forecastSource(rows);
         History history = history(storeId, from, menuIds);
+        Map<Long, Fill> fills = fills(storeId, menuIds, forecastsByMenu, from, history.lastComplete());
+        Map<Long, LocalDate> newMenus = new HashMap<>();   // 예측 없는 신메뉴 → 첫 판매일 (아직 안 팔렸으면 null)
+        fills.forEach((menuId, fill) -> {
+            if (fill.isNew()) {
+                newMenus.put(menuId, fill.firstSaleDay());
+            }
+        });
 
         int calculated = 0;
         for (InventoryItem item : items) {
@@ -209,12 +219,12 @@ public class InventoryPolicyService {
                 basis.putAll(Result.notCalculated(Reason.NO_USAGE, at).basis());
             } else {
                 int protectionDays = leadTime + item.getReorderBufferDays();
-                List<Long> missingMenus = new ArrayList<>();
-                BigDecimal expectedUse = protectionDays > InventoryReorderPointCalculator.MAX_FORECAST_DAYS
-                        ? null : expectedUse(usage, forecastsByMenu, from, protectionDays, missingMenus);
+                ExpectedUse expected = protectionDays > InventoryReorderPointCalculator.MAX_FORECAST_DAYS
+                        ? ExpectedUse.NONE : expectedUse(usage, forecastsByMenu, from, protectionDays, fills);
+                List<Long> missingMenus = expected.missingMenus();
                 InventoryReorderPointCalculator.Result reorder = InventoryReorderPointCalculator.calculate(
-                        protectionDays, expectedUse, history.samples(item.getId(), usage, protectionDays),
-                        history.early(item.getId(), item.getExpectedDailyUse()));
+                        protectionDays, expected.total(), history.samples(item.getId(), usage, protectionDays, newMenus),
+                        history.early(item.getId(), item.getExpectedDailyUse()), expected.newMenuUse());
                 autoReorderPoint = reorder.autoReorderPoint();
                 basis.putAll(reorder.basis());
                 basis.put("leadTimeDays", leadTime);
@@ -232,6 +242,9 @@ public class InventoryPolicyService {
                 }
                 if (!missingMenus.isEmpty()) {
                     basis.put("missingMenus", missingMenus);
+                }
+                if (!expected.filledMenus().isEmpty()) {
+                    basis.put("filledMenus", expected.filledMenus());
                 }
                 // 목표 확보 수량 · 날별 예상 소모는 부족 기준과 따로 계산한다: 목표를 못 구해도 부족 기준은 정한다
                 Result target = InventoryPolicyCalculator.calculate(usage, forecastsByMenu, from, leadTime, at);
@@ -260,28 +273,104 @@ public class InventoryPolicyService {
     }
 
     /**
-     * 오늘부터 days 일 예상 소모 = Σ 날 Σ 메뉴 예측 × 메뉴 1개 사용량. 쓰는 메뉴 중 하나라도 그 기간에 쓸 수 있는 예측이 빈 날이 있으면
-     * null 이고 그 메뉴들을 missingMenus 에 넣는다 (메뉴를 빼고 계산하지 않는다, #327)
+     * 예측 없는 메뉴 몫을 채우는 재료 (#327 후속). 메뉴 하나 = 하루 판매 추정 · 출처 · 첫 판매일 · 신메뉴인가.
+     * SALES = 최근 14일(마지막 완료일까지) 하루 최대 판매량, OWNER = 메뉴의 하루 예상 판매량 (사장님 입력)
      */
-    private static BigDecimal expectedUse(Map<Long, BigDecimal> usage, Map<Long, Map<LocalDate, DailyForecast>> forecastsByMenu,
-                                          LocalDate from, int days, List<Long> missingMenus) {
+    record Fill(int dailyQty, String source, LocalDate firstSaleDay, boolean isNew) {
+        Map<String, Object> basis(Long menuId) {
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("menuId", menuId);
+            map.put("dailyQty", dailyQty);
+            map.put("source", source);
+            if (firstSaleDay != null) {
+                map.put("firstSaleDay", firstSaleDay.toString());
+            }
+            return map;
+        }
+    }
+
+    /** 보호 기간 예상 소모. total = null 이면 채우지 못한 메뉴(missingMenus)가 있어 구하지 못했다. newMenuUse = 채운 신메뉴 몫 */
+    record ExpectedUse(BigDecimal total, List<Long> missingMenus, List<Map<String, Object>> filledMenus, BigDecimal newMenuUse) {
+        static final ExpectedUse NONE = new ExpectedUse(null, List.of(), List.of(), BigDecimal.ZERO);
+    }
+
+    /** 앞 14일 중 지금 예측이 하루라도 빈 메뉴의 채울 값. 그런 메뉴가 없으면 다른 도메인을 부르지 않는다 */
+    private Map<Long, Fill> fills(Long storeId, Set<Long> menuIds, Map<Long, Map<LocalDate, DailyForecast>> forecastsByMenu,
+                                  LocalDate from, LocalDate lastComplete) {
+        Set<Long> candidates = new HashSet<>();
+        for (Long menuId : menuIds) {
+            Map<LocalDate, DailyForecast> forecasts = forecastsByMenu.getOrDefault(menuId, Map.of());
+            for (int i = 0; i < InventoryReorderPointCalculator.MAX_FORECAST_DAYS; i++) {
+                DailyForecast f = forecasts.get(from.plusDays(i));
+                if (f == null || f.predictedQty() == null || f.predictedQty().signum() < 0) {
+                    candidates.add(menuId);
+                    break;
+                }
+            }
+        }
+        if (candidates.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, AgentForecastInputService.MenuRecentSales> recent = agentForecastInputService.recentSales(storeId, candidates,
+                lastComplete.minusDays(InventoryReorderPointCalculator.MAX_FORECAST_DAYS - 1L), lastComplete);
+        Map<Long, Integer> owner = menuService.expectedDailySalesOf(storeId, candidates);
+        Map<Long, Fill> fills = new HashMap<>();
+        for (Long menuId : candidates) {
+            AgentForecastInputService.MenuRecentSales r = recent.get(menuId);
+            if (r != null && r.maxDailyQty() > 0) {
+                fills.put(menuId, new Fill(r.maxDailyQty(), "SALES", r.firstSaleDay(), !r.soldBefore()));
+            } else if (owner.containsKey(menuId)) {
+                fills.put(menuId, new Fill(owner.get(menuId), "OWNER", null, r == null));
+            }
+        }
+        return fills;
+    }
+
+    /**
+     * 오늘부터 days 일 예상 소모 = Σ 메뉴 (그 기간 예측이 다 있으면 Σ 날 예측 × 1개 사용량,
+     * 하루라도 비면 채울 값 × 1개 사용량 × days × {@link InventoryReorderPointCalculator#OWNER_SAFETY_FACTOR}).
+     * 채울 값도 없는 메뉴가 하나라도 있으면 total = null 이고 그 메뉴들을 missingMenus 에 넣는다 (메뉴를 빼고 계산하지 않는다, #327)
+     */
+    private static ExpectedUse expectedUse(Map<Long, BigDecimal> usage, Map<Long, Map<LocalDate, DailyForecast>> forecastsByMenu,
+                                           LocalDate from, int days, Map<Long, Fill> fills) {
         BigDecimal total = BigDecimal.ZERO;
+        BigDecimal newMenuUse = BigDecimal.ZERO;
+        List<Long> missing = new ArrayList<>();
+        List<Map<String, Object>> filled = new ArrayList<>();
         for (Map.Entry<Long, BigDecimal> menu : usage.entrySet()) {
             if (menu.getValue() == null || menu.getValue().signum() <= 0) {
                 continue;
             }
             Map<LocalDate, DailyForecast> forecasts = forecastsByMenu.getOrDefault(menu.getKey(), Map.of());
+            BigDecimal part = BigDecimal.ZERO;
+            boolean complete = true;
             for (int i = 0; i < days; i++) {
                 DailyForecast f = forecasts.get(from.plusDays(i));
                 if (f == null || f.predictedQty() == null || f.predictedQty().signum() < 0) {
-                    missingMenus.add(menu.getKey());
+                    complete = false;
                     break;
                 }
-                total = total.add(f.predictedQty().multiply(menu.getValue()));
+                part = part.add(f.predictedQty().multiply(menu.getValue()));
             }
+            if (complete) {
+                total = total.add(part);
+                continue;
+            }
+            Fill fill = fills.get(menu.getKey());
+            if (fill == null) {
+                missing.add(menu.getKey());
+                continue;
+            }
+            BigDecimal add = menu.getValue().multiply(BigDecimal.valueOf(fill.dailyQty())).multiply(BigDecimal.valueOf(days))
+                    .multiply(InventoryReorderPointCalculator.OWNER_SAFETY_FACTOR);
+            total = total.add(add);
+            if (fill.isNew()) {
+                newMenuUse = newMenuUse.add(add);
+            }
+            filled.add(fill.basis(menu.getKey()));
         }
-        missingMenus.sort(null);
-        return missingMenus.isEmpty() ? total : null;
+        missing.sort(null);
+        return new ExpectedUse(missing.isEmpty() ? total : null, missing, filled, newMenuUse);
     }
 
     /**
@@ -324,7 +413,7 @@ public class InventoryPolicyService {
          * 품목의 같은 길이(days) 과거 기간 표본. 시작일 = max(표본 시작, 그 품목 첫 판매일) ~ 마지막 완료일 − days + 1.
          * 실제 = 그 기간 소모 합 (소모가 없는 날은 0). 예측 = 시작일 실행의 Σ 예측 × 사용량 (쓰는 메뉴 · 날 하나라도 비면 null)
          */
-        List<InventoryReorderPointCalculator.Sample> samples(Long itemId, Map<Long, BigDecimal> usage, int days) {
+        List<InventoryReorderPointCalculator.Sample> samples(Long itemId, Map<Long, BigDecimal> usage, int days, Map<Long, LocalDate> newMenus) {
             LocalDate first = firstSale.get(itemId);
             if (first == null) {
                 return List.of();
@@ -338,7 +427,7 @@ public class InventoryPolicyService {
                 for (int i = 0; i < days; i++) {
                     actual = actual.add(use.getOrDefault(d.plusDays(i), BigDecimal.ZERO));
                 }
-                samples.add(new InventoryReorderPointCalculator.Sample(d, actual, forecast(runs.get(d), usage, d, days)));
+                samples.add(new InventoryReorderPointCalculator.Sample(d, actual, forecast(runs.get(d), usage, d, days, newMenus)));
             }
             return samples;
         }
@@ -366,7 +455,12 @@ public class InventoryPolicyService {
             return new InventoryReorderPointCalculator.Early((int) days, max, expectedDailyUse);
         }
 
-        private static BigDecimal forecast(Map<Long, Map<LocalDate, BigDecimal>> run, Map<Long, BigDecimal> usage, LocalDate start, int days) {
+        /**
+         * 시작일 실행의 Σ 예측 × 사용량. 예측이 하루라도 빈 메뉴가 있으면 null (예측 표본이 아니다).
+         * 다만 예측 없는 신메뉴는 첫 판매일 전에 끝나는 기간이면 0 으로 센다 (출시 전이라 실제도 0 이다). 출시 뒤 기간은 null
+         */
+        private static BigDecimal forecast(Map<Long, Map<LocalDate, BigDecimal>> run, Map<Long, BigDecimal> usage, LocalDate start, int days,
+                                           Map<Long, LocalDate> newMenus) {
             if (run == null) {
                 return null;
             }
@@ -376,12 +470,25 @@ public class InventoryPolicyService {
                     continue;
                 }
                 Map<LocalDate, BigDecimal> byDate = run.getOrDefault(menu.getKey(), Map.of());
+                BigDecimal part = BigDecimal.ZERO;
+                boolean complete = true;
                 for (int i = 0; i < days; i++) {
                     BigDecimal qty = byDate.get(start.plusDays(i));
                     if (qty == null) {
-                        return null;
+                        complete = false;
+                        break;
                     }
-                    total = total.add(qty.multiply(menu.getValue()));
+                    part = part.add(qty.multiply(menu.getValue()));
+                }
+                if (complete) {
+                    total = total.add(part);
+                    continue;
+                }
+                LocalDate firstSale = newMenus.get(menu.getKey());
+                boolean beforeLaunch = newMenus.containsKey(menu.getKey())
+                        && (firstSale == null || start.plusDays(days - 1L).isBefore(firstSale));
+                if (!beforeLaunch) {
+                    return null;
                 }
             }
             return total;

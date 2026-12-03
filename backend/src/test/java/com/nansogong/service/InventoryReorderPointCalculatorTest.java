@@ -103,6 +103,21 @@ class InventoryReorderPointCalculatorTest {
         assertThat(result.basis()).containsEntry("reason", "NOT_ENOUGH_HISTORY").containsEntry("sampleCount", 27);
     }
 
+    @Test
+    void 실제_소모로_넘어가면_과거_기록에_없는_신메뉴_몫을_더한다() {
+        List<Sample> samples = IntStream.rangeClosed(1, 30)
+                .mapToObj(i -> new Sample(DAY1.plusDays(i), BigDecimal.valueOf(24000), null))
+                .toList();
+
+        Result result = InventoryReorderPointCalculator.calculate(3, null, samples,
+                InventoryReorderPointCalculator.Early.NONE, new BigDecimal("2700"));
+
+        assertThat(result.autoReorderPoint()).isEqualByComparingTo("26700.000");
+        assertThat(result.basis()).containsEntry("method", "ACTUAL_USAGE");
+        assertThat((BigDecimal) result.basis().get("actualUseP95")).isEqualByComparingTo("24000");
+        assertThat((BigDecimal) result.basis().get("newMenuUse")).isEqualByComparingTo("2700");
+    }
+
     // ---- 처음 시작하는 품목 (판매 기록이 표본 28개만큼 쌓이기 전) ----
 
     @Test

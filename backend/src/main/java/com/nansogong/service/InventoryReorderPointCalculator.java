@@ -17,7 +17,7 @@ import java.util.Objects;
  *   ① 예측 표본이 {@value #MIN_SAMPLES}개 이상이고 지금 예상 소모 E(n)가 있으면 (FORECAST_ERROR)
  *        자동 기준 = E(n) + max(0, 95% 분위수(실제 − 예측))
  *   ② 아니면 실제 소모 표본이 {@value #MIN_SAMPLES}개 이상이면 (ACTUAL_USAGE, #327 임시 기준)
- *        자동 기준 = 95% 분위수(실제)
+ *        자동 기준 = 95% 분위수(실제) + 예측 없는 신메뉴 몫 (부르는 쪽이 채운 양, 과거 기록에 없어서)
  *   처음 시작하는 품목 (표본이 {@value #MIN_SAMPLES}개가 되기 전):
  *   ③ 판매 기록이 {@value #MIN_EARLY_DAYS}일 이상이면 (EARLY_MAX_USE)
  *        자동 기준 = 지금까지 하루 최대 소모 × 보호 기간 (보수적으로)
@@ -93,6 +93,14 @@ public final class InventoryReorderPointCalculator {
 
     /** early: 처음 시작하는 품목의 재료 (표본이 모자랄 때만 쓴다) */
     public static Result calculate(int protectionDays, BigDecimal expectedUse, List<Sample> samples, Early early) {
+        return calculate(protectionDays, expectedUse, samples, early, null);
+    }
+
+    /**
+     * newMenuUse: 예측 없는 신메뉴 몫 (부르는 쪽이 채운 양). ② 과거 실제 소모로 넘어가면 더한다 (과거 기록에 그 메뉴 소모가 거의 없다).
+     * ① 은 부르는 쪽이 이미 expectedUse 에 넣었으므로 더하지 않는다. null 이면 0
+     */
+    public static Result calculate(int protectionDays, BigDecimal expectedUse, List<Sample> samples, Early early, BigDecimal newMenuUse) {
         Map<String, Object> basis = new LinkedHashMap<>();
         basis.put("protectionDays", protectionDays);
         List<Sample> withForecast = samples.stream().filter(s -> s.forecast() != null).toList();
@@ -108,10 +116,15 @@ public final class InventoryReorderPointCalculator {
             return new Result(auto, basis);
         }
         if (samples.size() >= MIN_SAMPLES) {
-            BigDecimal auto = scale(quantile(samples.stream().map(Sample::actual).toList(), QUANTILE));
+            BigDecimal p95 = scale(quantile(samples.stream().map(Sample::actual).toList(), QUANTILE));
+            boolean addNew = newMenuUse != null && newMenuUse.signum() > 0;
+            BigDecimal auto = addNew ? scale(p95.add(newMenuUse)) : p95;
             basis.put("method", Method.ACTUAL_USAGE.name());
             basis.put("autoReorderPoint", auto);
-            basis.put("actualUseP95", auto);
+            basis.put("actualUseP95", p95);
+            if (addNew) {
+                basis.put("newMenuUse", scale(newMenuUse));
+            }
             putSamples(basis, samples);
             return new Result(auto, basis);
         }

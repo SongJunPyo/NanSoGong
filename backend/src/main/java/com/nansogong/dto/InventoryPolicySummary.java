@@ -45,6 +45,8 @@ import java.util.Map;
  * @param maxDailyUse            EARLY_MAX_USE: 그 기간 하루 최대 소모
  * @param expectedDailyUse       OWNER_ESTIMATE: 사장님 하루 예상 사용량
  * @param safetyFactor           OWNER_ESTIMATE: 여유 배수 (1.5)
+ * @param filledMenus            예측이 없어 몫을 채운 메뉴 (하루 판매 추정 × 1개 사용량 × 보호 기간 × 1.5). 없으면 빈 목록
+ * @param newMenuUse             ACTUAL_USAGE 에 더한 예측 없는 신메뉴 몫 (과거 기록에 없어서)
  */
 public record InventoryPolicySummary(
         String reason,
@@ -80,8 +82,19 @@ public record InventoryPolicySummary(
         Integer salesDays,
         BigDecimal maxDailyUse,
         BigDecimal expectedDailyUse,
-        BigDecimal safetyFactor
+        BigDecimal safetyFactor,
+        List<FilledMenu> filledMenus,
+        BigDecimal newMenuUse
 ) {
+    /**
+     * 몫을 채운 메뉴 하나.
+     *
+     * @param source       SALES = 최근 14일 하루 최대 판매량, OWNER = 메뉴의 하루 예상 판매량
+     * @param firstSaleDay SALES 신메뉴의 첫 판매일 (없으면 null)
+     */
+    public record FilledMenu(Long menuId, Integer dailyQty, String source, LocalDate firstSaleDay) {
+    }
+
     /** 근거가 없으면 (산정 전) null */
     public static InventoryPolicySummary from(Map<String, Object> basis) {
         if (basis == null || basis.isEmpty()) {
@@ -123,7 +136,19 @@ public record InventoryPolicySummary(
                 integer(basis.get("salesDays")),
                 decimal(basis.get("maxDailyUse")),
                 decimal(basis.get("expectedDailyUse")),
-                decimal(basis.get("safetyFactor")));
+                decimal(basis.get("safetyFactor")),
+                filledMenus(basis.get("filledMenus")),
+                decimal(basis.get("newMenuUse")));
+    }
+
+    private static List<FilledMenu> filledMenus(Object value) {
+        if (!(value instanceof List<?> rows)) {
+            return List.of();
+        }
+        return rows.stream().filter(Map.class::isInstance).map(Map.class::cast)
+                .map(row -> new FilledMenu(integer(row.get("menuId")) == null ? null : decimal(row.get("menuId")).longValue(),
+                        integer(row.get("dailyQty")), text(row.get("source")), date(row.get("firstSaleDay"))))
+                .toList();
     }
 
     private static List<Long> ids(Object value) {
