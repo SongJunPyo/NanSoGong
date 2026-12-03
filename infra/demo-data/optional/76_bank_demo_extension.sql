@@ -11,7 +11,9 @@ JOIN integration i ON i.store_id=s.store_id AND i.provider='OPEN_BANKING' AND i.
 JOIN bank_account a ON a.store_id=s.store_id AND a.integration_id=i.integration_id AND a.is_primary=true;
 
 DO $$ BEGIN
-    IF (SELECT count(*) FROM finance_demo_store) <> 3 OR (SELECT count(DISTINCT store_id) FROM finance_demo_store) <> 3 THEN
+    IF (SELECT count(*) FROM finance_demo_store) <> 3
+       OR (SELECT count(DISTINCT store_id) FROM finance_demo_store) <> 3
+       OR (SELECT count(DISTINCT code) FROM finance_demo_store) <> 3 THEN
         RAISE EXCEPTION '세 시연 매장과 각 매장의 주 금융 계좌가 확인되어야 합니다';
     END IF;
 END $$;
@@ -51,11 +53,16 @@ JOIN (VALUES
 ) x(code,day,category,amount,label) ON x.code=d.code;
 
 -- 기존 정산 예정액이 없는 날짜는 임의 금액으로 채우지 않는다. 시연 원천부터 확인한다.
+-- 생성 예정·기존 거래 모두 자금 캘린더 집계에 포함한 계좌만 날짜별 근거로 인정한다.
 DO $$ BEGIN
     IF EXISTS (
         SELECT 1 FROM finance_demo_store d CROSS JOIN generate_series(DATE '2026-11-24',DATE '2026-12-31',INTERVAL '1 day') day
-        WHERE NOT EXISTS (SELECT 1 FROM finance_demo_entry e WHERE e.store_id=d.store_id AND e.txn_at::date=day::date)
-          AND NOT EXISTS (SELECT 1 FROM bank_transaction t WHERE t.store_id=d.store_id AND t.txn_at::date=day::date)
+        WHERE NOT EXISTS (SELECT 1 FROM finance_demo_entry e
+                          JOIN bank_account a ON a.bank_account_id=e.bank_account_id AND a.store_id=e.store_id
+                          WHERE e.store_id=d.store_id AND a.is_included AND e.txn_at::date=day::date)
+          AND NOT EXISTS (SELECT 1 FROM bank_transaction t
+                          JOIN bank_account a ON a.bank_account_id=t.bank_account_id AND a.store_id=t.store_id
+                          WHERE t.store_id=d.store_id AND a.is_included AND t.txn_at::date=day::date)
     ) THEN RAISE EXCEPTION '기간 안에 정산·출금 근거가 없는 날짜가 있습니다'; END IF;
 END $$;
 

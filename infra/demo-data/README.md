@@ -39,6 +39,7 @@ CROSS JOIN menu m WHERE m.store_id = 9001;
 
 - `optional/76_bank_demo_extension.sql`은 세 시연 회원(`demo-office`·`demo-campus`·`demo-home`)의 주 금융 계좌에 2026-11-24~2026-12-31 예시 거래를 추가한다. 정산은 기존 `sales_payment.expected_deposit_amount`의 날짜·카드사별 합계이며 월세·급여·공과금·POS 이용료는 파일에 명시한 시연 일정이다.
 - 전체 초기화 없이 이 파일만 `psql -v ON_ERROR_STOP=1 --single-transaction -f infra/demo-data/optional/76_bank_demo_extension.sql`로 실행한다. 기본 `load.sh`는 이 하위 폴더를 실행하지 않는다. 기존 12월 전체 판매 시연 데이터가 있는 환경에서만 명시적으로 실행한다. 연결 정보는 기존 환경 설정을 사용하며 세 매장·주 계좌나 날짜별 근거가 없으면 실패한다. 임의 금액으로 채우지 않는다.
+- 시연 회원 코드·매장 ID·선택 행이 각각 3개여야 하며 회원마다 매장과 주 계좌가 하나씩 선택되어야 한다. 날짜별 근거는 생성 예정 거래와 기존 거래 모두 `bank_account.is_included=true`인 계좌만 인정한다. 제외 계좌의 거래로 누락 날짜를 채운 것으로 보지 않으며 포함 설정 자체는 바꾸지 않는다.
 - `UNIQUE(bank_account_id, external_txn_id)`로 재실행 중복을 막는다. 기존 거래·운영 비용·매출·대사 결과를 삭제하거나 변경하지 않는다. 계좌 잔액·실제 수신 시각·기존 수집 완료일도 바꾸지 않는다.
 - [금융 출처 메타데이터](../../docs/rules/db.md#금융-출처-메타데이터)를 추가하여 미래 날짜도 시연 자료임을 밝힌다. 실제 CODEF·은행 수집 성공이나 미래의 실제 매출로 표시하지 않는다. 기존 API는 거래가 있는 날짜를 표시하고 거래 없는 미수신 날짜는 계속 null로 둔다.
 
