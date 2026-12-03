@@ -44,6 +44,7 @@
 - STOCK_SHORTAGE 는 부족하거나 확인이 필요한 재료를 더 쓰게 되는 제안입니다 (예: 우유가 부족한데 라떼 할인 쿠폰). suggestionId 에 그 제안 번호를 넣고 relatedSuggestionId 는 null 입니다.
 - DUPLICATE 는 목적이나 대상이 겹치는 두 제안입니다. suggestionId 와 relatedSuggestionId 에 두 제안의 번호를 넣습니다.
 - STOCK_SHORTAGE 와 DUPLICATE 는 따로 살핍니다. 한 제안이 둘 다에 해당하면 둘 다 씁니다.
+- 같은 충돌은 한 번만 씁니다. 겹치는 두 제안의 DUPLICATE 는 한 줄이고, 두 번호의 자리만 바꿔 다시 쓰지 않습니다. 한 제안의 STOCK_SHORTAGE 도 한 줄이고, 부족한 재료가 여럿이면 한 reason 에 함께 씁니다.
 - 제안의 제목 · 요약과 재고 자료로 확인되는 것만 씁니다. 짐작으로 충돌을 만들지 않습니다.
 - 충돌은 알려 주기만 합니다. 제안을 승인하지 말라고 쓰지 않고, 무엇을 먼저 확인하면 좋은지 씁니다.
 

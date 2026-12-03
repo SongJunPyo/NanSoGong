@@ -4,6 +4,7 @@ import com.nansogong.dto.IntegrationConnectionResponse;
 import com.nansogong.dto.SalesCalendarResponse;
 import com.nansogong.dto.SalesDayResponse;
 import com.nansogong.dto.SalesHourSales;
+import com.nansogong.dto.SalesMenuFirstSale;
 import com.nansogong.dto.SalesMenuSales;
 import com.nansogong.dto.SalesGroupBy;
 import com.nansogong.dto.SalesSummaryResponse;
@@ -72,6 +73,17 @@ public class SalesSummaryService {
                         row.getQuantity(), row.getSalesAmount()))
                 .toList();
         return new SalesMenuSales(received.from(), received.syncedUntil(), receivedDays, period.days().size(), menus);
+    }
+
+    /**
+     * 메뉴 분석(#311, 메뉴 쪽)이 부른다: 매장의 (POS 연동, POS 메뉴 코드)별 첫 판매 영업일. 모두 취소된 줄은 판매로 보지 않는다.
+     * 판매가 있는 코드만 나온다. 서버 안에서 부르는 함수라 checkOwner 는 부르는 쪽이 한다.
+     */
+    @Transactional(readOnly = true)
+    public List<SalesMenuFirstSale> firstSoldByPosMenu(Long storeId) {
+        return salesOrderRepository.findFirstSoldByPosMenuCode(storeId).stream()
+                .map(row -> new SalesMenuFirstSale(row.getIntegrationId(), row.getPosMenuCode(), LocalDate.parse(row.getFirstSoldDate())))
+                .toList();
     }
 
     /**

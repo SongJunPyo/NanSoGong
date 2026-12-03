@@ -32,7 +32,7 @@ import static org.mockito.Mockito.when;
 /**
  * AgentForecastInputService.build (#100): 예측 요청의 기간 · 판매량 · null · 휴무 달력.
  *
- * 지금 = 한국 12-02 12:00, 마지막 동기화 = 한국 12-02 10:00
+ * 지금 = 한국 12-02 12:00, 마지막 동기화 = 한국 12-02 10:00, 판매 수집 완료일 = 12-01
  * → 분석 기간 11-04 ~ 12-01 (28일), 예측 기간 12-02 ~ 12-15
  * 연결: 연동 1 의 "L1" · "L2" 와 연동 2 의 "L9" → 라떼(10), 연동 1 "C1" → 케이크(20), "X" 는 연결 안 됨
  */
@@ -47,14 +47,17 @@ class AgentForecastInputServiceTest {
 
     final SalesSummaryService sales = mock(SalesSummaryService.class);
     final MenuService menus = mock(MenuService.class);
-    final AgentForecastInputService service = new AgentForecastInputService(sales, menus);
+    final IntegrationService integrations = mock(IntegrationService.class);
+    final AgentForecastInputService service = new AgentForecastInputService(sales, menus, integrations);
 
     /** 날짜별 판매 줄. 가짜 sumByPosMenu 가 기간 안의 줄을 (연동, 코드)별로 더한다 */
     final Map<LocalDate, List<SalesMenuSales.Line>> salesByDay = new HashMap<>();
     Instant syncedUntil = Instant.parse("2026-12-02T01:00:00Z");
+    LocalDate completeThrough = TO;   // null = 완료일 모름
 
     @BeforeEach
     void setUp() {
+        when(integrations.salesCompleteThrough(STORE)).thenAnswer(inv -> Optional.ofNullable(completeThrough));
         when(sales.sumByPosMenu(eq(STORE), any(), any())).thenAnswer(inv -> fakeSum(inv.getArgument(1), inv.getArgument(2)));
         when(menus.resolveBaseMenus(eq(STORE), eq(1L), anyCollection())).thenReturn(Map.of("L1", LATTE, "L2", LATTE, "C1", CAKE));
         when(menus.resolveBaseMenus(eq(STORE), eq(2L), anyCollection())).thenReturn(Map.of("L9", LATTE));
@@ -182,9 +185,45 @@ class AgentForecastInputServiceTest {
     }
 
     @Test
+    void 완료일이_동기화_전날보다_이르면_분석은_완료일까지다() {
+        completeThrough = LocalDate.of(2026, 11, 30);   // 12-01 판매는 아직 다 받지 못함
+
+        ForecastRequest request = service.build(STORE, MENUS, List.of(), NOW).orElseThrow();
+
+        assertThat(request.historyFrom()).isEqualTo(LocalDate.of(2026, 11, 3));
+        assertThat(request.historyTo()).isEqualTo(LocalDate.of(2026, 11, 30));
+        assertThat(request.targetFrom()).isEqualTo(TODAY);                        // 12-01 은 빈 날
+        assertThat(request.targetTo()).isEqualTo(LocalDate.of(2026, 12, 14));     // 빈 날만큼 예측이 짧아진다
+    }
+
+    @Test
+    void 완료일이_동기화_전날보다_늦으면_분석은_동기화_전날까지다() {
+        syncedUntil = Instant.parse("2026-11-30T01:00:00Z");   // 한국 11-30, 완료일은 12-01
+
+        assertThat(service.build(STORE, MENUS, List.of(), NOW).orElseThrow().historyTo()).isEqualTo(LocalDate.of(2026, 11, 29));
+    }
+
+    @Test
+    void 완료일을_모르면_만들지_않는다() {
+        completeThrough = null;
+        assertThat(service.build(STORE, MENUS, List.of(), NOW)).isEmpty();
+    }
+
+    @Test
+    void 완료일이_14일_전이면_오늘_하루만_예측하고_그보다_오래면_만들지_않는다() {
+        completeThrough = LocalDate.of(2026, 11, 18);   // 예측 끝 12-02 = 오늘
+        ForecastRequest request = service.build(STORE, MENUS, List.of(), NOW).orElseThrow();
+        assertThat(request.targetFrom()).isEqualTo(TODAY);
+        assertThat(request.targetTo()).isEqualTo(TODAY);
+
+        completeThrough = LocalDate.of(2026, 11, 17);
+        assertThat(service.build(STORE, MENUS, List.of(), NOW)).isEmpty();
+    }
+
+    @Test
     void 기본_메뉴가_없으면_판매를_읽지_않고_만들지_않는다() {
         assertThat(service.build(STORE, List.of(), List.of(), NOW)).isEqualTo(Optional.empty());
-        verifyNoInteractions(sales, menus);
+        verifyNoInteractions(sales, menus, integrations);
     }
 
     void sell(LocalDate day, Long integrationId, String code, long quantity) {

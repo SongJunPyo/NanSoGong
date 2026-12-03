@@ -10,9 +10,8 @@ import SalesDateRange from '@/features/sales/components/SalesDateRange'
 import { useSalesAnalysis } from '@/features/sales/queries'
 import { salesDateRangeLabel } from '@/features/sales/analytics'
 import {
-  analysisPeriod, analysisView, jobProgressLabel,
+  analysisDefaultRange, analysisPeriod, analysisView, jobProgressLabel,
 } from '@/features/sales/salesAnalysisModel'
-import { cashflowDefaultRange } from '@/utils/cashflow'
 import { todayDateKey } from '@/utils/format'
 import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
@@ -32,13 +31,11 @@ export default function SalesAiAnalysisSection() {
 }
 
 function AnalysisContent() {
-  const [range, setRange] = useState(cashflowDefaultRange)
   // 오늘 날짜는 화면을 열 때 한 번만 정한다 (자정을 넘겨도 기간 · 쿼리 키가 렌더마다 바뀌지 않게)
   const [today] = useState(() => todayDateKey())
+  const [range, setRange] = useState(() => analysisDefaultRange(today))
   const period = analysisPeriod(range, today)
-  const { analysis, job, jobError, overdue, startError, starting, start, recheck } = useSalesAnalysis(period)
-  const view = analysisView({ data: analysis.data, isLoading: analysis.isLoading, error: analysis.error, job, startError, jobError, overdue })
-  const busy = starting || Boolean(view.running)
+  const clipped = Boolean(period) && period.to !== range.to
 
   return (
     <section aria-labelledby="sales-ai-analysis" className="flex flex-col gap-3">
@@ -46,8 +43,21 @@ function AnalysisContent() {
         <h3 id="sales-ai-analysis" className="text-h2 font-bold text-ink">AI 원인 분석 · 운영 제안</h3>
         <SalesDateRange range={range} onChange={setRange} />
       </div>
+      {period ? <AnalysisBody period={period} clipped={clipped} />
+        : <Card tone="line"><P>오늘 매출은 아직 다 들어오지 않아 분석할 수 없어요. 어제까지의 기간을 골라 주세요.</P></Card>}
+    </section>
+  )
+}
+
+function AnalysisBody({ period, clipped }) {
+  const { analysis, job, jobError, overdue, startError, starting, start, recheck } = useSalesAnalysis(period)
+  const view = analysisView({ data: analysis.data, isLoading: analysis.isLoading, error: analysis.error, job, startError, jobError, overdue })
+  const busy = starting || Boolean(view.running)
+
+  return (
+    <>
       <p className="text-caption text-ink-sub">
-        분석 {salesDateRangeLabel(period)} · 비교 {salesDateRangeLabel({ from: period.compareFrom, to: period.compareTo })}. 서버가 계산한 매출 · 원가 · 비용으로 분석하고, 근무 · 가격 · 발주 · 쿠폰을 자동으로 바꾸지 않아요.
+        분석 {salesDateRangeLabel(period)} · 비교 {salesDateRangeLabel({ from: period.compareFrom, to: period.compareTo })}.{clipped ? ' 오늘은 매출이 아직 다 들어오지 않아 어제까지 분석해요.' : ''} 서버가 계산한 매출 · 원가 · 비용으로 분석하고, 근무 · 가격 · 발주 · 쿠폰을 자동으로 바꾸지 않아요.
       </p>
       <div className="grid gap-2 sm:grid-cols-2">
         <Button onClick={start} disabled={busy || view.kind === 'loading'}>
@@ -79,6 +89,6 @@ function AnalysisContent() {
       )}
       {view.kind === 'empty' && !busy && <Card tone="line"><P>이 기간은 아직 AI 분석 결과가 없어요. 위 버튼으로 분석해 보세요.</P></Card>}
       {view.kind === 'result' && <SalesAnalysisReport result={view.result} finishedAt={view.finishedAt} stale={view.stale} rerunning={busy} />}
-    </section>
+    </>
   )
 }

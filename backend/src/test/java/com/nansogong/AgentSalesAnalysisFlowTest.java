@@ -29,6 +29,7 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Map;
 import java.util.UUID;
 
@@ -119,6 +120,14 @@ class AgentSalesAnalysisFlowTest {
         start("{\"to\":\"2026-11-30\"}").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         start("{\"from\":\"2026-13-01\",\"to\":\"2026-11-30\"}").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         user(get(base).param("from", "2026-11-01")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        // 오늘(한국 날짜)이 든 기간은 시작 · 조회 모두 400: 오늘은 판매가 아직 다 들어오지 않았다
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+        start("{\"from\":\"" + today.minusDays(6) + "\",\"to\":\"" + today + "\"}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        start("{\"from\":\"" + today.minusDays(6) + "\",\"to\":\"" + today.minusDays(1) + "\",\"compareFrom\":\"" + today
+                + "\",\"compareTo\":\"" + today.plusDays(6) + "\"}").andExpect(status().isBadRequest());
+        user(get(base).param("from", today.minusDays(6).toString()).param("to", today.toString()))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
 
         Long other = newMember();
         mvc.perform(post(base).with(jwt().jwt(j -> j.subject(String.valueOf(other))))

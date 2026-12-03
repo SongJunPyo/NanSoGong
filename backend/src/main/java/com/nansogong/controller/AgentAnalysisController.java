@@ -37,7 +37,8 @@ public class AgentAnalysisController {
     @PostMapping
     @Operation(summary = "매출 AI 분석 시작",
             description = "새로 시작하면 202, 같은 기간 · 비교 기간이 진행 중이면 그 작업을 200 으로 줍니다. 진행은 GET …/agent/jobs/{jobId} 로 봅니다. "
-                    + "기간은 양 끝 포함 최대 366일, compareFrom · compareTo 는 함께 넣거나 함께 뺍니다.")
+                    + "기간은 양 끝 포함 최대 366일, compareFrom · compareTo 는 함께 넣거나 함께 뺍니다. "
+                    + "두 기간 모두 어제(한국 날짜)까지만 됩니다 (오늘이 들면 400, 조회도 같음).")
     public ResponseEntity<AgentJobResponse> start(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                   @Valid @RequestBody AgentSalesAnalysisStartRequest request) {
         AgentJobStartService.Started started = agentAnalysisService.startSales(memberId(jwt), storeId, request);

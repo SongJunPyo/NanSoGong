@@ -35,6 +35,7 @@
 | `AUTH_COOKIE_SECURE` · `AUTH_COOKIE_SAME_SITE` | 현재 HTTP `false` · `Lax` | HTTPS `true` · `Lax` | `None`은 `Secure=true` 필수 |
 | `CORS_ALLOWED_ORIGINS` | 프록시로 여는 실제 화면 Origin 필수 | 필수 `https://<도메인>` | scheme·host·port를 정확히 지정. 여러 개는 쉼표 구분, 끝의 `/` 제외 |
 | `INTERNAL_API_TOKEN` | AI 워커를 띄울 때 필수 | 필수 (없으면 서버가 뜨지 않는다) | Python 워커 → Spring 내부 API(`/internal/**`, `X-Internal-Token`) 토큰 (`openssl rand -base64 48`, dev 와 prod 는 다른 값). dev 는 없으면 `/internal/**` 만 401 |
+| `TOSSPLACE_WEBHOOK_SECRET` | 토스 웹훅을 받을 때 필수 (없으면 웹훅만 503) | 토스 웹훅을 받을 때 필수 (없으면 웹훅만 503) | 토스플레이스 웹훅 서명 secret (#353). 토스 개발자센터 > 내 애플리케이션 > 웹훅 설정의 "서명 정보(Secret Key)". 앱 키와 다른 값이다 |
 | `GRAFANA_ADMIN_PASSWORD` | 필수 (없으면 dev 배포가 멈춘다) | `nansogong/prod` 가 아니라 **별도 비밀 `nansogong/prod/monitoring`** (`prod-monitoring.example.json`) | Grafana `admin` 비밀번호 (`openssl rand -hex 16`) |
 | `OPENSEARCH_MASTER_PASSWORD` | `EnableOpenSearch=true` 일 때 **별도 비밀 `nansogong/dev/opensearch`** (`dev-opensearch.example.json`) | `EnableOpenSearch=true` 일 때 **별도 비밀 `nansogong/prod/opensearch`** (`prod-opensearch.example.json`) | OpenSearch Dashboards `admin` 비밀번호. 스택을 만들 때 CloudFormation 이 읽는다 (서버는 읽지 않는다). 대문자 · 소문자 · 숫자 · 특수문자 모두 필요: `echo "Os-$(openssl rand -hex 12)A"` |
 | `AI_SERVICE_TOKEN` | AI 워커를 띄울 때 필수 | 필수 (없으면 서버가 뜨지 않는다) | Spring → AI 서비스(ai-api) 작업 API 토큰 (`openssl rand -base64 48`). 🚨 `INTERNAL_API_TOKEN` 과 다른 값 (방향별 토큰). Spring(app) · ai-api 가 같은 값을 쓴다 |
@@ -43,7 +44,7 @@
 | `LANGSMITH_TRACING` · `LANGSMITH_API_KEY` · `LANGSMITH_PROJECT` | 선택 (프로젝트 `nansogong-dev`) | 선택 (프로젝트 `nansogong-prod`) | AI 워커의 LangSmith 추적. 켜려면 `LANGSMITH_TRACING=true` + 키. 넣지 않으면 추적하지 않는다 |
 | `AI_PROVIDER` · `OPENAI_API_KEY` · `OPENAI_MODEL` | 넣지 않음 (내 PC 테스트 전용) | 넣지 않음 | AI 워커를 OpenAI 로 돌릴 때만 (`ai/README.md`). 없으면 기본 Claude |
 | `AI_MODEL` · `DATA_GO_KR_SERVICE_KEY` · `VERIFICATION_MODE` | 선택 | 선택 | 필요할 때만 행 추가 |
-| `FORECAST_MODEL_VERSION` | 선택 | 선택 | 발주 · 재고 · 예상 매출이 읽는 수요 예측 버전. 없으면 데모 데이터 버전 `demo-seasonal-v1`. 🚨 지금은 `lgbm-v2` 를 넣지 않는다 (입력 판매 수집 완료일 기준 적용 전). 적용 뒤에도 그 환경의 `demand_forecast` 에 `model_version = 'lgbm-v2'` 행이 있는지 확인한 뒤에만 넣는다 (먼저 넣으면 예측이 비어 보인다, [AI 규칙 수요 예측](../../docs/rules/ai.md#수요-예측)) |
+| `FORECAST_MODEL_VERSION` | 선택 | 선택 | 발주 · 재고 · 예상 매출이 읽는 수요 예측 버전. 없으면 데모 데이터 버전 `demo-seasonal-v1`. 🚨 `lgbm-v2` 는 그 환경의 `demand_forecast` 에 `model_version = 'lgbm-v2'` 행이 예측할 매장마다 있는지 확인한 뒤에만 넣는다 (먼저 넣으면 예측이 비어 보인다, [AI 규칙 수요 예측](../../docs/rules/ai.md#수요-예측)) |
 | `KAKAO_BASE_URL` · `KAKAO_REST_API_KEY` | 실제 날씨 연동 시 설정 | 실제 날씨 연동 시 설정 | 주소 `https://dapi.kakao.com`, 카카오 REST API 키. JavaScript 키·Admin 키는 사용하지 않음 |
 | `KMA_BASE_URL` · `KMA_SERVICE_KEY` | 실제 날씨 연동 시 설정 | 실제 날씨 연동 시 설정 | 주소 `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0`, 일반 인증키 원본(Decoding). 기존 국세청 `DATA_GO_KR_SERVICE_KEY`와 분리 |
 | `HOLIDAY_BASE_URL` | 실제 공휴일 연동 시 설정 | 실제 공휴일 연동 시 설정 | 주소 `https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService`. 인증키는 기존 `DATA_GO_KR_SERVICE_KEY`(특일 정보 활용 승인 필요)를 함께 쓴다. 없으면 dev 는 목업 |
