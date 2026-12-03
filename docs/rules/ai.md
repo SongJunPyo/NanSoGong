@@ -104,6 +104,7 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 |---|---|
 | 작업 입력 | `scope` · `from` · `to` · `compareFrom` · `compareTo`. 운영 분석은 접수가 `scope` 로 입력 모양을 고른다 (`SALES` 는 이 모양, `HOME` 은 [홈 AI 운영 분석](#홈-ai-운영-분석)). `scope` 가 없거나 모르는 값이거나 그 `scope` 의 칸이 맞지 않으면 접수에서 400 `INVALID_JOB_INPUT` 이다 |
 | 맥락 | `sales-analysis-context` 를 한 번 읽는다: Spring이 계산한 두 기간의 매출 · 요일별 평균 · 비용 · 예상 이익 · 증감, 부족한 자료 코드(`missing`), 검토 대기 제안 목록. 404 · 409 면 LLM 을 부르지 않고 `FAILED`(`SPRING_REJECTED`)로 끝낸다 |
+| 맥락 조회 대기 | Python HTTP 클라이언트는 매출 맥락 조회의 응답을 최대 60초 기다린다. 연결·전송·풀 대기는 기본 10초를 유지한다. 결과 저장·진행 보고 등 다른 내부 요청은 기본 10초를 따른다. 시간 초과를 가짜 맥락이나 분석 성공으로 바꾸지 않는다 |
 | LLM 입력 | 맥락 `sales` 의 묶음을 받은 값 그대로(JSON) 넣는다. 코드가 새 숫자(차이 · 비율 · 합계)를 계산해 넣지 않는다. 부족한 자료는 코드별 안내 문장으로, 검토 대기 제안은 번호 · 유형 · 제목 · 요약 · 기준일 표로 넣는다. `dataAsOf` 는 보내지 않는다. 부족한 자료가 있어도 LLM 을 부른다 (그 사실을 밝히고 `REVIEW` 로 보완을 안내하게 한다) |
 | LLM 출력 | `SalesAnalysisDraft`: 원인 설명 `causes` · 운영 제안 `actions`. 계약의 개수 · 글자 수 한도와 `REVIEW` 의 `suggestionId: null` 은 Python 모델이 형식 오류로 잡는다 |
 | 코드가 채움 | 결과의 `dataAsOf` · `missing` 은 맥락 값, `period` · `comparePeriod` 는 작업 입력 값을 코드가 옮긴다. LLM 이 쓰지 않는다 |
