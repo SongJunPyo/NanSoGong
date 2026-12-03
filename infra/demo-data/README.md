@@ -23,6 +23,9 @@ prod 서버에는 CodeDeploy 가 배포할 때마다 이 폴더를 함께 깔아
   - 고정 ID 를 쓰고 `INSERT ... ON CONFLICT (id) DO NOTHING`
   - 또는 파일 맨 위에서 데모 매장의 데이터를 지우고 다시 넣기 (`DELETE FROM ... WHERE store_id = 9001`)
 - 데모 계정 · 매장은 진짜 데이터와 섞이지 않게 눈에 띄는 고정 ID (예: 매장 `9001`, 사장님 계정 `demo@nansogong.local`)
+- 🚨 **데모 매장 번호는 1 · 2 · 3, 기본 메뉴 번호는 1 ~ 23 으로 고정합니다** (`10_account_store.sql` · `30_menu_recipe.sql`, #348). 수요 예측 모델(`lgbm-v2`)이 매장 · 메뉴 번호를 피처로 쓰고, 학습 때 본 번호가 이것이기 때문입니다 (`ai/models/lgbm-v2/meta.json`). 번호가 다르면 모델 대신 같은 요일 평균(`BASELINE`)으로 예측합니다.
+  - 그 번호를 데모가 아닌 행이 쓰고 있는 DB에서는 넣기가 실패합니다 (그 파일은 취소). 그 DB에서는 모델이 데모 매장을 알아보지 못합니다.
+  - 넣은 뒤 자동 번호 카운터를 `max(id)` 로 맞춥니다. 사장님이 새로 만드는 매장 · 메뉴는 그 뒤 번호를 받습니다.
 - 비밀번호는 평문이 아니라 BCrypt 해시로 넣습니다 (서버의 `PasswordEncoder` 로 만든 값)
 - 매출은 `generate_series` 로 최근 N주치를 만들면 날짜가 늘 "최근" 으로 유지됩니다
 
