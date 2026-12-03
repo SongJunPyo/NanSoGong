@@ -10,8 +10,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
-import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Collection;
 import java.util.List;
@@ -37,6 +37,8 @@ public class AgentForecastBackfillService {
      */
     public static final int MAX_DAYS_PER_RUN = BACKFILL_DAYS + 1;
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
+    /** 데모 데이터(infra/demo-data/90_forecast.sql)가 넣는 예측 버전. Python 실행이 아니라 빠진 날을 셀 때 세지 않는다 */
+    static final String DEMO_VERSION = "demo-seasonal-v1";
 
     private final AgentForecastRunService runService;
     private final DemandForecastRepository demandForecastRepository;
@@ -44,25 +46,38 @@ public class AgentForecastBackfillService {
     private final MenuService menuService;     // 예측할 기본 메뉴는 메뉴 쪽 service 로만
     private final AppProperties props;
 
-    /** 모든 매장을 한 회차 채운다 (AgentForecastBackfillJob). 한 매장이 실패해도 다음 매장은 계속한다. 돌려주는 값은 저장한 실행 수 */
+    /**
+     * 모든 매장을 한 회차 채운다 (AgentForecastBackfillJob). 한 매장이 실패해도 다음 매장은 계속한다. 돌려주는 값은 저장한 실행 수.
+     * Python 에 닿지 않으면(AI_SERVICE_UNAVAILABLE) 회차 전체를 멈춘다: 매장마다 시간 초과 × 재시도를 기다리면 잠금 시간을 넘긴다.
+     * 마지막 기준일 = 오늘, 다만 04시 전이면 어제 (dataAsOf 가 아직 오지 않은 시각이 되지 않게)
+     */
     public int backfillAll(Clock clock) {
         if (!props.aiService().configured()) {
             return 0;
         }
-        LocalDate today = LocalDate.now(clock.withZone(KST));
+        LocalDateTime now = LocalDateTime.now(clock.withZone(KST));
+        LocalDate lastDay = now.getHour() < AgentForecastInputService.BACKFILL_HOUR ? now.toLocalDate().minusDays(1) : now.toLocalDate();
         int saved = 0;
         for (Map.Entry<Long, List<String>> store : storeService.closedDaysByStore().entrySet()) {
             if (Thread.currentThread().isInterrupted()) {
                 break;
             }
             try {
-                saved += backfill(store.getKey(), menus(store.getKey()), store.getValue(), today, MAX_DAYS_PER_RUN);
+                Progress progress = backfill(store.getKey(), menus(store.getKey()), store.getValue(), lastDay, MAX_DAYS_PER_RUN);
+                saved += progress.saved();
+                if (progress.unavailable()) {
+                    log.warn("수요 예측 백필: Python 에 닿지 않아 나머지 매장은 다음 회차에 한다");
+                    break;
+                }
             } catch (RuntimeException e) {
                 log.warn("수요 예측 백필 실패 (다음 회차에 다시 한다): storeId={}", store.getKey(), e);
             }
         }
         return saved;
     }
+
+    /** 한 매장 결과. unavailable = Python 에 닿지 않아 멈춤 */
+    private record Progress(int saved, boolean unavailable) {}
 
     /**
      * 한 매장의 빠진 기준일을 오래된 날부터 최대 maxDays 번 예측해 저장한다. 돌려주는 값은 행을 1개 이상 저장한 실행 수.
@@ -72,21 +87,23 @@ public class AgentForecastBackfillService {
         if (!props.aiService().configured()) {
             return 0;
         }
-        return backfill(storeId, menus(storeId), storeService.closedDaysByStore().getOrDefault(storeId, List.of()), today, maxDays);
+        return backfill(storeId, menus(storeId), storeService.closedDaysByStore().getOrDefault(storeId, List.of()), today, maxDays).saved();
     }
 
-    private int backfill(Long storeId, List<ForecastMenu> menus, Collection<String> closedDays, LocalDate today, int maxDays) {
+    private Progress backfill(Long storeId, List<ForecastMenu> menus, Collection<String> closedDays, LocalDate today, int maxDays) {
         if (menus.isEmpty()) {
-            return 0;
+            return new Progress(0, false);
         }
+        boolean unavailable = false;
         int saved = 0;
         int called = 0;
         for (LocalDate d = today.minusDays(BACKFILL_DAYS); !d.isAfter(today) && called < maxDays; d = d.plusDays(1)) {
             if (Thread.currentThread().isInterrupted()) {
                 break;
             }
-            Instant asOf = d.atTime(AgentForecastInputService.BACKFILL_HOUR, 0).atZone(KST).toInstant();
-            if (demandForecastRepository.existsByStoreIdAndDataAsOf(storeId, asOf)) {
+            // 그 한국 날짜에 실행이 있으면 (백필 04:00 · 매일 작업의 실제 실행 시각) 채운 날이다
+            if (demandForecastRepository.existsByStoreIdAndModelVersionNotAndDataAsOfGreaterThanEqualAndDataAsOfLessThan(storeId, DEMO_VERSION,
+                    d.atStartOfDay(KST).toInstant(), d.plusDays(1).atStartOfDay(KST).toInstant())) {
                 continue;
             }
             RunResult result = runService.runAsOf(storeId, menus, closedDays, d);
@@ -95,6 +112,7 @@ public class AgentForecastBackfillService {
             }
             called++;
             if (result.outcome() == RunOutcome.CALL_FAILED) {
+                unavailable = AgentAiClient.UNAVAILABLE.equals(result.errorCode());
                 log.warn("수요 예측 백필 멈춤 (다음 회차에 이어서): storeId={} 기준일 {} code={}", storeId, d, result.errorCode());
                 break;
             }
@@ -105,7 +123,7 @@ public class AgentForecastBackfillService {
         if (called > 0) {
             log.info("수요 예측 백필 storeId={} 호출 {}일 저장 {}일", storeId, called, saved);
         }
-        return saved;
+        return new Progress(saved, unavailable);
     }
 
     private List<ForecastMenu> menus(Long storeId) {
