@@ -38,6 +38,12 @@ export function createInventoryApi(request) {
     updatePurchaseSetting: (storeId, itemId, { defaultSupplierId = null, purchaseConfig = null }) =>
       request(`${item(storeId, itemId)}/purchase-setting`, json('PUT', { defaultSupplierId, purchaseConfig })),
 
+    // 부족 기준(발주 검토 기준) 설정 (#327): 자동 / 직접 지정 · 여유 일수 · 자동 기준과 근거
+    getReorderSetting: (storeId, itemId, { signal } = {}) => request(`${item(storeId, itemId)}/reorder-setting`, { signal }),
+    /** 통째로 바꾼다. manualReorderPoint 는 관리 단위 (MANUAL 일 때만, AUTO 면 null) */
+    updateReorderSetting: (storeId, itemId, { mode, bufferDays, manualReorderPoint = null }) =>
+      request(`${item(storeId, itemId)}/reorder-setting`, json('PUT', { mode, bufferDays, manualReorderPoint })),
+
     // 재고 현황 · 기록
     /** 품목별 추정 재고 · 상태. 서버가 이름 순으로 준다 (sort 는 쓰지 않는다). statuses 가 비면 상태와 관계없이 전체 */
     getStockSummaries: (storeId, { name, active, statuses, page, size } = {}, { signal } = {}) =>

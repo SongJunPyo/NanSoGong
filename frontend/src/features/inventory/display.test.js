@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { baseText, cleanDecimalInput, formatQty, formatStockTime, hasPack, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint } from './display.js'
+import { baseText, cleanDecimalInput, formatQty, formatStockTime, hasPack, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint, reorderBasisLines, reorderSettingBody, REORDER_MODE_LABEL } from './display.js'
 
 test('시각 글자: 한국 시간, 올해가 아니면 연도를 붙인다', () => {
   const now = new Date('2026-12-01T03:00:00Z')
@@ -95,4 +95,56 @@ test('기준 산정 전: 사유별 안내와 채우러 갈 곳 (#118 policy.reas
   // 다른 상태는 상태 설명 그대로, 갈 곳 없음
   assert.equal(statusHint({ status: 'SHORTAGE', policy: { reason: null } }), '발주 검토 기준 이하예요')
   assert.equal(policyAction({ itemId: 1, status: 'ENOUGH', policy: { reason: 'NO_USAGE' } }), null)
+})
+
+// ---- 부족 기준 설정 · 근거 (#327) ----
+
+test('부족 기준 저장 본문: 팩으로 입력하면 관리 단위로 바꿔 보낸다', () => {
+  assert.deepEqual(reorderSettingBody({ mode: 'MANUAL', bufferDays: 1, qty: { packs: '1.5', base: '' } }, milk),
+    { mode: 'MANUAL', bufferDays: 1, manualReorderPoint: 1500 })
+  assert.deepEqual(reorderSettingBody({ mode: 'MANUAL', bufferDays: 2, qty: { packs: '', base: '750' } }, { unit: 'G' }),
+    { mode: 'MANUAL', bufferDays: 2, manualReorderPoint: 750 })
+})
+
+test('부족 기준 저장 본문: 자동이면 수량을 보내지 않고, 잘못된 수량이면 null', () => {
+  assert.deepEqual(reorderSettingBody({ mode: 'AUTO', bufferDays: 3, qty: { packs: '5', base: '' } }, milk),
+    { mode: 'AUTO', bufferDays: 3, manualReorderPoint: null })
+  assert.equal(reorderSettingBody({ mode: 'MANUAL', bufferDays: 1, qty: { packs: '-1', base: '' } }, milk), null)
+  assert.equal(reorderSettingBody({ mode: 'MANUAL', bufferDays: 1, qty: { packs: '', base: '' } }, milk), null)
+  assert.equal(REORDER_MODE_LABEL.MANUAL, '직접 지정')
+})
+
+const errorPolicy = {
+  reason: null, method: 'FORECAST_ERROR', protectionDays: 3, leadTimeDays: 2, bufferDays: 1,
+  expectedUse: 24000, errorP95: 1800, sampleCount: 28, sampleFrom: '2026-11-04', sampleTo: '2026-12-01',
+  usageScope: 'BASE_RECIPE', errorInSample: true, forecastModelVersion: 'lgbm-v2', calculatedAt: '2026-12-02T19:30:00Z',
+  missingMenus: [],
+}
+const text = (lines) => lines.map((l) => `${l.label}: ${l.value}`).join('\n')
+
+test('근거 ⓘ: 예측 오차 방식이면 보호 기간 · 예상 소모 · 오차 · 표본 · 범위를 보여 준다', () => {
+  const lines = text(reorderBasisLines({ unit: 'ML', reorderMode: 'AUTO', reorderPoint: 25800, policy: errorPolicy }))
+  assert.match(lines, /기준: 자동 25,800ml/)
+  assert.match(lines, /보호 기간: 배송 2일 \+ 여유 1일 = 3일/)
+  assert.match(lines, /예상 소모: 24,000ml/)
+  assert.match(lines, /예측 오차 95%: \+1,800ml/)
+  assert.match(lines, /표본: 28개 \(11월 4일 ~ 12월 1일 시작\)/)
+  assert.match(lines, /옵션 · 주문 유형 사용량 미반영/)
+  assert.match(lines, /예측 버전: lgbm-v2/)
+})
+
+test('근거 ⓘ: 실제 소모 방식 · 직접 지정이면 그에 맞게 보여 준다', () => {
+  const policy = { ...errorPolicy, method: 'ACTUAL_USAGE', expectedUse: null, errorP95: null, actualUseP95: 24000, autoReorderPoint: 24000, errorInSample: false }
+  const lines = text(reorderBasisLines({ unit: 'ML', mode: 'MANUAL', reorderPoint: 5000, policy }))
+  assert.match(lines, /기준: 직접 지정 5,000ml/)
+  assert.match(lines, /자동 계산값: 24,000ml/)
+  assert.match(lines, /과거 실제 소모 95%: 24,000ml/)
+  assert.doesNotMatch(lines, /예측 오차/)
+})
+
+test('근거 ⓘ: 기준을 정하지 못했으면 사유만 보여 준다', () => {
+  const lines = reorderBasisLines({ unit: 'ML', reorderMode: 'AUTO', reorderPoint: null, policy: { reason: 'NOT_ENOUGH_HISTORY', sampleCount: 3 } })
+  assert.equal(lines.length, 1)
+  assert.equal(lines[0].label, '기준 산정 전')
+  assert.match(lines[0].value, /판매 기록이 아직 적어/)
 })
