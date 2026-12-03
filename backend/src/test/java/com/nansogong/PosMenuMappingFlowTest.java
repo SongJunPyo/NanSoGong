@@ -181,14 +181,26 @@ class PosMenuMappingFlowTest {
 
     @Test
     void POS_가_실패하면_503_응답이_틀리면_502_아무것도_저장하지_않는다() throws Exception {
-        for (int failure : new int[]{500, 403, 429, 401}) {                           // 토스 장애 · 앱 사용 꺼짐 · 호출 제한 · 키 문제
+        for (int failure : new int[]{500, 429, 401}) {                                // 토스 장애 · 호출 제한 · 키 문제
             POS.catalogStatus.set(failure);
-            sync().andExpect(status().isServiceUnavailable());
+            sync().andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.code").value("POS_MENU_UNAVAILABLE"));
         }
+        POS.catalogStatus.set(403);                                                   // 앱 사용 꺼짐은 따로 알려 준다
+        sync().andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("POS_MENU_TOSS_APP_NOT_ENABLED"))
+                .andExpect(jsonPath("$.message").value("토스 POS 에서 난소공 앱 사용이 꺼져 있어 메뉴를 불러오지 못했어요"));
         POS.catalogStatus.set(200);
 
         POS.items.set(FakeTossPlace.items(FakeTossPlace.item("1", "가".repeat(101))));
-        sync().andExpect(status().isBadGateway());                                   // 이름 100자 초과: 일부만 저장하지 않는다
+        sync().andExpect(status().isBadGateway())                                    // 이름 100자 초과: 일부만 저장하지 않는다
+                .andExpect(jsonPath("$.code").value("POS_MENU_INVALID_RESPONSE"));
+
+        for (String group : new String[]{"{\"id\":\"G1\",\"title\":\"추가\"}",            // 옵션 그룹의 choices 누락 · null · 배열 아님
+                "{\"id\":\"G1\",\"title\":\"추가\",\"choices\":null}", "{\"id\":\"G1\",\"title\":\"추가\",\"choices\":{}}"}) {
+            POS.items.set("[{\"id\":\"1\",\"title\":\"아메리카노\",\"options\":[" + group + "]}]");
+            sync().andExpect(status().isBadGateway());
+        }
 
         POS.items.set(FakeTossPlace.items(FakeTossPlace.item("1", "아메리카노", FakeTossPlace.choice("11", " "))));
         sync().andExpect(status().isBadGateway());                                   // 빈 선택지 이름
@@ -222,10 +234,37 @@ class PosMenuMappingFlowTest {
         sync().andExpect(status().isOk())
                 .andExpect(jsonPath("$.added").value(151 + 3))
                 .andExpect(jsonPath("$.total").value(151 + 3));
-        assertThat(POS.calls.get()).isEqualTo(2);                                     // 100개 + 51개
+        assertThat(POS.calls.get()).isEqualTo(3);                                     // 100개 + 51개 + 빈 페이지
         assertThat(posName("품절 라떼", "")).isEqualTo("품절 라떼");
         assertThat(posName("품절 라떼", "온도:HOT")).isEqualTo("HOT");               // 옵션 코드 = 그룹:선택지, 이름 = 선택지
         assertThat(posName("품절 라떼", "추가:샷")).isEqualTo("샷");
+    }
+
+    @Test
+    void 토스가_한_번에_100개보다_적게_줘도_빈_페이지까지_읽는다() throws Exception {
+        StringBuilder items = new StringBuilder("[");
+        for (int i = 1; i <= 120; i++) {
+            items.append(i == 1 ? "" : ",").append(FakeTossPlace.item(String.valueOf(i), "상품 " + i));
+        }
+        POS.items.set(items.append("]").toString());
+        POS.maxPageSize.set(50);                                                      // size=100 을 보내도 50개씩 준다
+
+        sync().andExpect(status().isOk()).andExpect(jsonPath("$.total").value(120));
+        assertThat(POS.calls.get()).isEqualTo(4);                                     // 50 + 50 + 20 + 빈 페이지
+    }
+
+    @Test
+    void 구분자가_든_이름도_서로_다른_옵션_코드가_되고_choices_빈_배열과_options_없음은_된다() throws Exception {
+        POS.items.set("[{\"id\":\"1\",\"title\":\"아메리카노\",\"options\":["
+                + "{\"id\":\"G1\",\"title\":\"추가:샷\",\"choices\":[{\"id\":\"C1\",\"title\":\"더블\"}]},"
+                + "{\"id\":\"G2\",\"title\":\"추가\",\"choices\":[{\"id\":\"C2\",\"title\":\"샷:더블\"}]},"
+                + "{\"id\":\"G3\",\"title\":\"빈 그룹\",\"choices\":[]}]},"
+                + "{\"id\":\"2\",\"title\":\"크로플\"}]");
+
+        sync().andExpect(status().isOk()).andExpect(jsonPath("$.total").value(4));  // 메뉴 2 + 선택지 2
+        assertThat(posName("아메리카노", "추가\\:샷:더블")).isEqualTo("더블");
+        assertThat(posName("아메리카노", "추가:샷\\:더블")).isEqualTo("샷:더블");
+        assertThat(posName("크로플", "")).isEqualTo("크로플");
     }
 
     // ---- 목록 · 후보 ----

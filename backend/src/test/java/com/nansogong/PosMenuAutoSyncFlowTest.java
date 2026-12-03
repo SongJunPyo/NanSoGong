@@ -88,7 +88,7 @@ class PosMenuAutoSyncFlowTest {
         });
 
         assertThat(rows(posId)).isEqualTo(MOCK_ROWS);
-        assertThat(POS.calls.get()).isEqualTo(1);
+        assertThat(POS.calls.get()).isEqualTo(2);   // 상품 1페이지 + 끝을 알리는 빈 페이지
     }
 
     @Test

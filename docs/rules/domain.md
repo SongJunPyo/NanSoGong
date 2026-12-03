@@ -55,6 +55,7 @@
 | 매출 | `SalesSummaryService.getSummary(memberId, storeId, from, to, groupBy, compareFrom, compareTo)` | 매장 권한 · 조회/비교 기간(최대 366일) 검증 후 `SalesSummaryResponse`. `compareFrom` · `compareTo`는 함께 지정하거나 함께 생략한다. 미수신 `null` · 비교 결과 · 수집 범위 · 연동 상태를 보존하며 홈·쿠폰이 재집계하지 않는다. 쿠폰의 전후 비교는 DAY로 각각 읽고 매장 전체 관측임을 안내한다. 읽기 전용 트랜잭션이다 |
 | 매출 | `SalesAnalysisContextService.context(memberId, storeId, from, to, compareFrom, compareTo)` · `dataAsOf(storeId, from, to, compareFrom, compareTo)` | 매출 AI 원인 분석 · 운영 제안 맥락 `SalesAnalysisContextResponse` (#247). 에이전트가 작업 행의 매장 · 요청자 · 기간으로 부른다 (홈 `HomeAnalysisContextService` 는 `dataAsOf` 만 부른다). `context` 는 매장 권한 · 기간 검사(`getSummary` 와 같은 규칙) 후 두 기간의 매출(`getSummary` DAY) · 요일별 하루 평균(`sumByWeekday`) · 원가 · 비용 · 예상 이익(`SalesProfitService.getProfit`, 비용 건별 내역 · 메모 제외)과 증감(매출 집계 8 규칙, 요일별은 반올림한 평균끼리, 원가율 · 이익률은 %p 차이, 비교 쪽 예상 이익이 음수면 증감률 `null`)을 한 트랜잭션(`REPEATABLE_READ`)에서 준다. 부족한 자료 `missing`: `SALES_NOT_RECEIVED` · `MATERIAL_COST_UNCONFIRMED` · `EXPENSE_UNCONFIRMED` 와 비교 기간의 `COMPARE_…` (받지 못한 날짜는 `period.notReceivedDates`). `dataAsOf` 는 맥락 숫자를 바꿀 수 있는 자료가 마지막으로 바뀐 시각(한국 offset)이다: 두 기간 판매 주문 · 줄 `updated_at`, 매장 비용 `updated_at`(기간 무관), 비용 확인 시각, 기간 끝까지 받지 못했으면 POS 마지막 동기화 시각. 자료가 하나도 없으면 `context` 는 읽은 시각, `dataAsOf` 메서드는 `null`(오래되지 않음으로 본다). 늘어난 취소의 재고 환원 · 비용 확인 되돌리기는 반영하지 못한다. `dataAsOf` 의 매장 권한 · 기간 검사는 부르는 쪽이 한다 |
 | 연동 | `IntegrationService.checkPosIntegration(storeId, integrationId)` | 이 매장의 POS 연동(`TOSS_PLACE`)이 아니면(없음 · 다른 매장 · 다른 종류) 400. `status` 는 보지 않는다 (연결 해제 후 데이터 보존 범위 미정) |
+| 연동 | `IntegrationService.getPosConnection(storeId, integrationId)` | 이 매장의 POS 연동 하나의 연결 상태 `IntegrationConnectionResponse` (상태 · 가맹점 ID 등, POS 메뉴 불러오기가 부른다). 확인은 `checkPosIntegration` 과 같아서 아니면 400. `status` 는 보지 않는다 (해제 여부는 부르는 쪽이 판단). 매장 권한은 부르는 쪽이 확인한다 |
 | 연동 | `IntegrationService.getConnections(storeId, IntegrationProvider)` | 매장의 그 종류 연동들의 연결 상태 `List<IntegrationConnectionResponse>` (번호 · 종류 · 상태 · 마지막 동기화 시각, 번호 순). 없으면 빈 목록. 매장 권한은 부르는 쪽이 확인한다 |
 | 연동 | `IntegrationService.salesCompleteThrough(storeId)` | 매장 판매 수집 완료일 → `Optional<LocalDate>` (한국 날짜, #296). 해제하지 않은 모든 POS의 완료일 중 가장 이른 날이다. 대상 없음 · 하나라도 미확인이면 empty. 매장 권한은 부르는 쪽이 확인한다 ([판매 수집 완료일](#판매-수집-완료일)) |
 | 연동 | `IntegrationService.recordSalesCompleteThrough(storeId, integrationId, completeThrough)` | 모든 판매 페이지의 수신·저장 커밋을 확인한 수집기가 완료일을 기록한다 (#296). 같은 매장 POS만, 한국 날짜 어제까지. 연동 행을 잠그는 별도 트랜잭션으로 기록하며 같은 날·오래된 완료일은 건너뛴다. 다른 수집 상태와 마지막 동기화 시각은 바꾸지 않는다 ([판매 수집 완료일](#판매-수집-완료일)) |
@@ -541,16 +542,20 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 1. 연결 행은 **POS 메뉴 불러오기**(`POST …/sync`)와 **판매 저장**이 만든다.
    - 불러오기: 토스 카탈로그 상품(`GET /merchants/{merchantId}/catalog/items`, #344)마다 기본 메뉴 행(옵션 코드 `""`)을, 옵션 선택지마다 (메뉴 코드, 옵션 코드) 행을 둔다.
      - **코드는 이름이다.** 토스 주문 응답에는 상품 · 선택지 id 가 없고 이름(`title`)과 비어 있을 수 있는 `code` 만 와서, 판매 수집(#352)이 같은 코드를 만들 수 있는 값이 이름뿐이다.
-     - 상품 `title` → 메뉴 코드 · 이름. 상품 안 `options[]`(옵션 그룹, 예: 온도)의 `choices[]`(선택지, 예: ICE) 하나하나가 옵션이다: 옵션 코드 = `그룹 이름:선택지 이름`(예: `온도:ICE`), 이름 = 선택지 이름. 판매 쪽 주문에 그룹이 없으면 선택지 이름만 코드로 쓴다.
+     - 상품 `title` → 메뉴 코드 · 이름. 상품 안 `options[]`(옵션 그룹, 예: 온도)의 `choices[]`(선택지, 예: ICE) 하나하나가 옵션이다: 옵션 코드 = `그룹 이름:선택지 이름`(예: `온도:ICE`), 이름 = 선택지 이름 (화면은 코드를 함께 보여 줘서 그룹을 구분한다).
+     - 이름 안의 `\` · `:` 는 `\\` · `\:` 로 바꿔 넣는다. 다른 조합이 같은 코드가 되지 않게 한다 (`추가:샷` + `더블` → `추가\:샷:더블`, `추가` + `샷:더블` → `추가:샷\:더블`). 판매 수집도 같은 함수(`PosMenuClient.optionCode`)를 쓴다.
+     - 카탈로그 옵션에는 그룹이 늘 있어서 그룹 없이 선택지 이름만으로는 코드를 만들지 않는다. 주문에 그룹이 없을 때의 처리는 실제 주문 응답을 보고 판매 수집(#352)이 정한다.
      - 이름은 앞뒤 공백만 뺀다. 같은 이름의 상품이 여럿이면 한 메뉴로 합치고 옵션을 모은다 (판매에서 구분할 수 없다). 한 메뉴 안 같은 옵션 코드는 하나만 둔다.
      - 토스에서 이름을 바꾸면 새 코드라 미연결 행이 새로 생긴다. 옛 행 · 연결 · 지난 판매는 그대로다.
      - `merchantId` 는 연동의 `external_store_id` 다. 없으면 409.
-     - 페이지(`page` 1부터, `size` 100)를 받은 상품이 100개보다 적을 때까지 읽는다. 100페이지를 넘으면 502.
+     - 페이지(`page` 1부터, `size` 100)를 빈 페이지가 올 때까지 읽는다 (토스가 한 번에 100개보다 적게 줘도 빠지지 않게). 상품이 든 페이지가 100개를 넘으면 502.
+     - 상품의 `options` 는 없어도 된다. 있는 옵션 그룹의 `choices` 는 토스 계약상 꼭 있는 배열이라 없거나 `null` · 배열이 아니면 502 (빈 배열은 된다).
      - 판매 중지(`SOLD_OUT`) · `enabled=false` 상품 · 선택지도 넣는다 (지난 판매가 그 코드를 쓸 수 있다).
    - 판매 저장: 연결되지 않은 메뉴 · 옵션 코드를 만나면 판매 당시 이름으로 미연결 행을 추가한다 (옵션 이름이 없으면 코드). POS 메뉴 목록에 없고 판매에만 나온 코드도 화면에서 연결할 수 있게 한다. 이미 있는 행은 건드리지 않는다.
 2. 새 코드는 `UNMAPPED` 로 추가한다. 이미 있는 행은 POS 이름만 바꾸고 연결 상태 · 메뉴는 그대로 둔다. POS 에서 사라진 메뉴의 행은 지우지 않는다 (지난 판매가 그 코드를 쓴다). 같은 코드를 동시에 불러와도 행은 한 번만 생긴다.
-3. POS 호출이 실패하면 503, 응답 모양이 틀리면(`resultType` 이 `SUCCESS` 아님, 이름 누락, 이름 · 만든 코드 100자 초과) 502 이고 아무것도 저장하지 않는다 (모든 페이지를 받은 뒤에 저장한다). POS 호출은 DB 트랜잭션 밖에서 한다.
-   - 토스 403(앱 사용 꺼짐) · 429(호출 제한) · 401 · 5xx · 연결 실패 · 앱 키 미설정은 모두 503 "잠시 후 다시" 다.
+3. POS 호출이 실패하면 503 `POS_MENU_UNAVAILABLE`, 응답 모양이 틀리면(`resultType` 이 `SUCCESS` 아님, 이름 · 옵션 그룹의 `choices` 누락, 이름 · 만든 코드 100자 초과) 502 `POS_MENU_INVALID_RESPONSE` 이고 아무것도 저장하지 않는다 (모든 페이지를 받은 뒤에 저장한다). POS 호출은 DB 트랜잭션 밖에서 한다.
+   - 토스 403(앱 사용 꺼짐)은 503 `POS_MENU_TOSS_APP_NOT_ENABLED` "토스 POS 에서 난소공 앱 사용이 꺼져 있어 메뉴를 불러오지 못했어요" 다.
+   - 429(호출 제한) · 401 · 5xx · 연결 실패 · 앱 키 미설정은 503 `POS_MENU_UNAVAILABLE` "잠시 후 다시" 다.
    - 연결을 해제한(`DISCONNECTED`) POS 연동은 불러오기를 막는다 (409). 연결 수정은 해제한 뒤에도 된다 (지난 판매의 `NEEDS_FIX` 를 고칠 때 필요).
    - 불러오기가 이름만 바꿀 때 그사이 커밋된 연결을 덮어쓰지 않게, 연결 행은 바뀐 칸만 저장한다 (`@DynamicUpdate`).
 4. 기본 메뉴 행은 앱 기본 메뉴에만, 옵션 행은 **그 POS 메뉴가 연결된 앱 메뉴의 옵션**에만 연결한다. POS 메뉴가 연결 전이면 옵션은 연결할 수 없다 (제외는 된다). 옵션 과다 차감 막기([메뉴 · 레시피](#메뉴--레시피))가 같은 기본 메뉴의 옵션끼리만 따지기 때문이다.

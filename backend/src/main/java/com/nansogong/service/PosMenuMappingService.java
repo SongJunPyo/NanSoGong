@@ -11,7 +11,6 @@ import com.nansogong.dto.PosMenuMappingResponse;
 import com.nansogong.dto.PosMenuMappingUpdateRequest;
 import com.nansogong.dto.PosMenuMappingUpdateResponse;
 import com.nansogong.dto.PosMenuSyncResponse;
-import com.nansogong.model.IntegrationProvider;
 import com.nansogong.model.IntegrationStatus;
 import com.nansogong.model.PosMappingStatus;
 import com.nansogong.model.PosMenuMapping;
@@ -102,9 +101,7 @@ public class PosMenuMappingService {
     }
 
     private PosMenuSyncResponse sync(Long storeId, Long integrationId, TransactionTemplate saveTx) {
-        integrationService.checkPosIntegration(storeId, integrationId);
-        IntegrationConnectionResponse connection = integrationService.getConnections(storeId, IntegrationProvider.TOSS_PLACE).stream()
-                .filter(c -> c.integrationId().equals(integrationId)).findFirst().orElseThrow();
+        IntegrationConnectionResponse connection = integrationService.getPosConnection(storeId, integrationId);
         if (connection.status() == IntegrationStatus.DISCONNECTED) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "연결을 해제한 POS 연동은 메뉴를 불러올 수 없어요");
         }

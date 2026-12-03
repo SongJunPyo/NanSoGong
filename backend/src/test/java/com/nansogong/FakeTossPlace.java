@@ -46,6 +46,8 @@ final class FakeTossPlace {
     /** 있으면 page 와 상관없이 이 본문을 그대로 준다 (모양이 틀린 응답) */
     final AtomicReference<String> rawCatalog = new AtomicReference<>();
     final AtomicInteger catalogStatus = new AtomicInteger(200);
+    /** 요청의 size 보다 작으면 한 페이지에 이만큼만 준다 (토스가 size 를 줄여 주는 경우) */
+    final AtomicInteger maxPageSize = new AtomicInteger(Integer.MAX_VALUE);
     /** 카탈로그 요청 수 (페이지마다 하나) */
     final AtomicInteger calls = new AtomicInteger();
     /** 이 수만큼 다음 카탈로그 요청은 503 으로 답한다 (한 연동만 실패시킬 때) */
@@ -91,6 +93,7 @@ final class FakeTossPlace {
         items.set(MOCK_ITEMS);
         rawCatalog.set(null);
         catalogStatus.set(200);
+        maxPageSize.set(Integer.MAX_VALUE);
         calls.set(0);
         failNext.set(0);
         lastAccessKey.set(null);
@@ -152,7 +155,7 @@ final class FakeTossPlace {
         }
         Map<String, String> query = query(exchange.getRequestURI().getRawQuery());
         int page = Integer.parseInt(query.getOrDefault("page", "1"));
-        int size = Integer.parseInt(query.getOrDefault("size", "100"));
+        int size = Math.min(maxPageSize.get(), Integer.parseInt(query.getOrDefault("size", "100")));
         JsonNode all = JSON.readTree(items.get());
         ArrayNode slice = JSON.createArrayNode();
         for (int i = (page - 1) * size; i < Math.min(all.size(), page * size); i++) {
