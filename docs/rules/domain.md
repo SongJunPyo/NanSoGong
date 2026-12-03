@@ -540,6 +540,19 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 10. MVP 는 POS 시뮬레이터라 불러오기에 매장 구분 · 인증을 보내지 않는다. 연동 직후 자동 불러오기 · 주기적 불러오기는 아직 없다 (사장님이 버튼으로 부른다).
 11. 화면은 `/settings/integrations/pos-menus` 다 (#155). POS 연동은 `GET /api/stores/{storeId}/integrations?provider=TOSS_PLACE` 로 고른다 (연결 상태 · 마지막 동기화 시각만, 인증 참조는 주지 않는다). 메뉴 관리 · 메뉴 분석의 'POS 미연결' 안내에서 이 화면으로 이어진다. 오류는 `{ code, message }` 다.
 
+## 토스플레이스 웹훅 수신
+
+토스플레이스가 보내는 웹훅(앱 설치/해제 · 매장 · 카탈로그 · 주문 · 결제)을 받는다 (#353). 주소는 `POST /api/webhooks/tossplace` 이고, 로그인 없이 받는 대신 서명으로 토스가 보낸 것인지 확인한다. 형식은 [토스 웹훅 문서](https://docs.tossplace.com/reference/open-api/webhook.html)를 따른다.
+
+1. 서명: `x-toss-signature` = `v1=` + hex(HMAC-SHA256(웹훅 secret, `{x-toss-timestamp}.{원문 본문}`)). secret 은 토스 개발자센터 웹훅 설정의 "서명 정보"(환경변수 `TOSSPLACE_WEBHOOK_SECRET`)로, 앱 키(`x-access-key` · `x-secret-key`)와 다른 값이다.
+   - 서명이 틀리거나 없거나, `x-toss-timestamp`(epoch 밀리초)가 지금과 5분 넘게 차이 나면 401 (`INTEGRATION_WEBHOOK_INVALID_SIGNATURE`).
+   - secret 이 설정되지 않았으면 503 (`INTEGRATION_WEBHOOK_NOT_CONFIGURED`). 서버는 뜬다.
+2. 서명은 맞는데 본문이 JSON 이 아니거나 `id` · `type` 이 없거나, `id` 가 `x-toss-webhook-id` 와 다르면 400 (`INTEGRATION_WEBHOOK_INVALID_PAYLOAD`).
+3. 토스는 같은 이벤트를 두 번 이상 보낼 수 있다(최소 한 번 전달). 이벤트 `id` 를 Redis 에 7일 기억해서 같은 이벤트는 한 번만 받는다. 다시 온 이벤트도 200 으로 답한다. 이벤트 순서는 보장되지 않는다.
+4. 모르는 이벤트 종류도 200 으로 받는다 (토스가 실패로 보고 다시 보내지 않게).
+5. **지금은 받기만 한다.** 받은 이벤트로 연동 · 메뉴 · 판매를 바꾸지 않는다. 로그에는 종류 · 이벤트 ID · 전달 ID · `merchantId` · 칸 이름 구조(값 없음)만 남긴다. 본문 값은 저장 · 로그하지 않는다 (매장 · 주문 이벤트에 사업자번호 · 전화번호가 있을 수 있다).
+6. 아직 하지 않은 것: 앱 설치 → 연동 연결 · 해제 (#351), 카탈로그 → [POS 메뉴 연결](#pos-메뉴-연결) 다시 불러오기 (#312 · #344), 주문 → 판매 수집 (#352).
+
 ## 매출 집계
 
 매출 탭의 매출 보기(UF-17 1 ~ 4단계) · 홈 "오늘 매출"(UF-05) · 메뉴별 판매(구현-4-4)가 같이 쓰는 기준이다 ([#52](https://github.com/SongJunPyo/NanSoGong/issues/52)). API는 `GET /api/stores/{storeId}/sales/summary`(기간 합계 · 추이 · 비교) · `…/sales/calendar`(한 달) · `…/sales/days/{date}`(하루 상세)다. 입출금(금융 거래일 기준)과는 합산하지 않는다.

@@ -1,0 +1,26 @@
+package com.nansogong.exception;
+
+import org.springframework.http.HttpStatus;
+
+/** 토스플레이스 웹훅 수신 오류 (#353). 토스는 2xx 가 아니면 실패로 보고 다시 보낼 수 있다 */
+public class IntegrationWebhookException extends BusinessException {
+
+    private IntegrationWebhookException(HttpStatus status, String code, String message) {
+        super(status, code, message);
+    }
+
+    /** 서명 · 시각 확인 실패. 다시 보내도 같으니 401 */
+    public static IntegrationWebhookException invalidSignature() {
+        return new IntegrationWebhookException(HttpStatus.UNAUTHORIZED, "INTEGRATION_WEBHOOK_INVALID_SIGNATURE", "웹훅 서명을 확인할 수 없습니다");
+    }
+
+    /** 서명은 맞지만 본문 모양이 다르다 */
+    public static IntegrationWebhookException invalidPayload(String message) {
+        return new IntegrationWebhookException(HttpStatus.BAD_REQUEST, "INTEGRATION_WEBHOOK_INVALID_PAYLOAD", message);
+    }
+
+    /** 서명 secret 이 설정되지 않았다. 503 이면 토스가 나중에 다시 보낼 수 있다 */
+    public static IntegrationWebhookException notConfigured() {
+        return new IntegrationWebhookException(HttpStatus.SERVICE_UNAVAILABLE, "INTEGRATION_WEBHOOK_NOT_CONFIGURED", "웹훅 수신이 설정되지 않았습니다");
+    }
+}
