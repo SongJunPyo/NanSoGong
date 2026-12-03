@@ -11,8 +11,8 @@ API 키가 없어도, 실제 POS · 거래처가 없어도 팀원 모두가 같�
 | `/holiday/getRestDeInfo` | 특일 정보(공휴일) | 구현-2-5 | 공공데이터포털 `apis.data.go.kr/B090041/openapi/service/SpcdeInfoService` |
 | `/tour/searchFestival2` | 한국관광공사 주변 행사 조회 원천 | 구현-2-5 | 공공데이터포털 `apis.data.go.kr/B551011/KorService2` |
 | `/naver/v1/datalab/search` | 네이버 데이터랩 검색어 트렌드 | 구현-4-5 | NAVER API HUB `naverapihub.apigw.ntruss.com/search-trend/v1/search` |
-| `/pos/v1/menus`, `/pos/v1/orders`, `/pos/v1/coupons` | POS 시뮬레이터 (메뉴 · 주문 · 쿠폰 등록). 서버의 메뉴 불러오기는 토스 메뉴로 옮겼고, `/pos/v1/menus` 는 연결 상태 확인(`/api/ping`)만 쓴다 | 구현-1-7, 1-9, UF-07 | MVP 는 목업 |
-| `/tossplace/api-public/openapi/v1/merchants/{merchantId}`, `…/catalog/items?page=&size=` | 토스플레이스 Open API 매장 조회 · 토스 메뉴 목록 (헤더 `x-access-key` · `x-secret-key` 필요). 메뉴 목록은 1페이지에 메뉴 5개(`M001` ~ `M005`, 시뮬레이터 메뉴와 같은 코드), 2페이지부터 빈 목록 | UF-03, 구현-1-14, #351, #344 | `open-api.tossplace.com/api-public/openapi/v1` |
+| `/pos/v1/menus`, `/pos/v1/orders`, `/pos/v1/coupons` | POS 시뮬레이터 (메뉴 · 주문 · 쿠폰 등록). 서버의 메뉴 불러오기는 토스 카탈로그로 옮겼고, `/pos/v1/menus` 는 연결 상태 확인(`/api/ping`)만 쓴다 | 구현-1-7, 1-9, UF-07 | MVP 는 목업 |
+| `/tossplace/api-public/openapi/v1/merchants/{merchantId}`, `…/catalog/items?page=&size=` | 토스플레이스 Open API 매장 조회 · 카탈로그 상품 (헤더 `x-access-key` · `x-secret-key` 필요). 카탈로그는 1페이지에 상품 5개(`M001` ~ `M005`, 시뮬레이터 메뉴와 같은 코드), 2페이지부터 빈 목록 | UF-03, 구현-1-14, #351, #344 | `open-api.tossplace.com/api-public/openapi/v1` |
 | `/supplier/v1/products`, `/orders`, `/claims` | 가상 거래처 (품목 · 발주 · 정정 요청) | 구현-1-10, 3-9, 3-11, 3-14 | MVP 는 목업 |
 | `/mydata/v1/transactions` | 마이데이터 계좌 거래내역 | 구현-1-8 | MVP 는 목업 |
 | `/shop/v1/products`, `/shop/v1/orders` | 목업 쇼핑몰 (상품 조회 · 검색 · 주문 · 주문 내역). 실행기가 조작할 쇼핑몰 | #38, 구현-3-9 ~ 3-14 | 쿠팡 (실행기 방식 미정) |
