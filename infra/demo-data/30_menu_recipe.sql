@@ -9,8 +9,9 @@ FROM (VALUES ('A', 'demo-office'), ('B', 'demo-campus'), ('C', 'demo-home')) AS 
 JOIN member m ON m.login_id = v.login_id JOIN store s ON s.member_id = m.member_id
 JOIN integration i ON i.store_id = s.store_id AND i.provider = 'TOSS_PLACE';
 
-CREATE TEMP TABLE demo_menu (code text, pos_code text, name text, category text, price numeric, spec text, parent_name text);
-INSERT INTO demo_menu VALUES
+-- ord = 적은 순서. 기본 메뉴 번호(menu_id)를 이 순서대로 1 ~ 23 으로 고정한다 (아래 INSERT)
+CREATE TEMP TABLE demo_menu (code text, pos_code text, name text, category text, price numeric, spec text, parent_name text, ord serial);
+INSERT INTO demo_menu (code, pos_code, name, category, price, spec, parent_name) VALUES
 ('A', 'M001', '아메리카노',     '커피',     4000, NULL,   NULL),
 ('A', 'M002', '카페라떼',       '커피',     4500, NULL,   NULL),
 ('A', 'M003', '바닐라라떼',     '커피',     5000, NULL,   NULL),
@@ -38,9 +39,18 @@ INSERT INTO demo_menu VALUES
 ('C', 'M008', '마카롱',         '디저트',   2800, NULL,   NULL),
 ('C', 'O001', '휘핑 추가',      '옵션',      500, NULL,   '크로플');
 
-INSERT INTO menu (store_id, name, category, price, spec, sale_status, source, menu_type, parent_menu_id, created_at, updated_at)
-SELECT d.store_id, x.name, x.category, x.price, x.spec, 'ON_SALE', 'POS', 'MENU', NULL, current_date - 1096, now()
+-- 🚨 기본 메뉴 번호는 1 ~ 23 으로 고정한다 (A 1~8 · B 9~15 · C 16~23): 수요 예측 모델(lgbm-v2)이 메뉴 번호를 피처로 쓰고,
+--    학습 때 본 번호가 1 ~ 23 이다 (ai/models/lgbm-v2/meta.json). 옵션 메뉴는 피처가 아니라 자동 번호 그대로
+INSERT INTO menu (menu_id, store_id, name, category, price, spec, sale_status, source, menu_type, parent_menu_id, created_at, updated_at)
+OVERRIDING SYSTEM VALUE
+SELECT row_number() OVER (ORDER BY x.ord), d.store_id, x.name, x.category, x.price, x.spec, 'ON_SALE', 'POS', 'MENU', NULL,
+       current_date - 1096, now()
 FROM demo_menu x JOIN demo_s d ON d.code = x.code WHERE x.parent_name IS NULL;
+
+-- 직접 넣은 번호와 현재 카운터 중 큰 값으로 맞춘다 (옵션 메뉴 · 새 메뉴가 옛 번호를 다시 받지 않게)
+SELECT setval(pg_get_serial_sequence('menu', 'menu_id'),
+              GREATEST((SELECT max(menu_id) FROM menu),
+                       COALESCE(pg_sequence_last_value(pg_get_serial_sequence('menu', 'menu_id')::regclass), 0)));
 
 -- 메뉴가 쓰는 카테고리의 상위 분류 (메뉴 목록 · 분석의 음료 / 푸드 거르기). 시즌 카테고리는 없다
 INSERT INTO menu_category (store_id, name, menu_group, seasonal)

@@ -113,6 +113,7 @@ Python(`ai/tests/test_purchase_contracts.py`)이 이 파일들로 모양을 검�
 | `ARRIVAL_TOO_LATE` | `expectedArrival` > `neededBy` |
 | `SUBSTITUTE_NOT_ALLOWED` | 대안 상품이 대체 허용 조건(브랜드 · 규격 · 보관)에 맞지 않음 |
 | `ALTERNATIVE_UNCONFIRMED` | 대안 사유가 확인되지 않음 (예: 이 작업에서 처리한 지정 상품 조회가 품절이 아니었음) |
+| `DUPLICATE_PRODUCT` | 다른 품목 줄이 이미 고른 상품 · 옵션 (실행기 `PLACE_ORDER` 는 같은 상품 · 옵션 두 줄을 거절한다). 둘째 줄에 붙는다 |
 
 - 코드는 Python 이 문자열로 받습니다 (모르는 코드가 와도 결과 전체를 버리지 않는다). `message` 는 사장님에게 그대로 보여 줄 수 있는 문장입니다.
 - `calculated` 는 계산할 수 있을 때만 주고, 아니면 `null` 입니다. 총액 = 줄 금액 합 + 배송비 합.

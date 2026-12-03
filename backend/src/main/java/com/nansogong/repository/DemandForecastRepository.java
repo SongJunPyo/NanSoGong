@@ -25,6 +25,25 @@ public interface DemandForecastRepository extends JpaRepository<DemandForecast, 
                                     @Param("menuIds") Collection<Long> menuIds,
                                     @Param("from") LocalDate from, @Param("to") LocalDate to);
 
+    /**
+     * 매장 · 예측 버전 · 메뉴들의, 집계 시각이 asOfFrom 이상 asOfTo 미만인 실행의 모든 예측 (#356 시작일별 예측).
+     * 실행(dataAsOf) · 메뉴 · 날짜 순
+     */
+    @Query("select f from DemandForecast f where f.storeId = :storeId and f.modelVersion = :modelVersion"
+            + " and f.menuId in :menuIds and f.dataAsOf >= :asOfFrom and f.dataAsOf < :asOfTo"
+            + " order by f.dataAsOf, f.menuId, f.targetDate")
+    List<DemandForecast> findRuns(@Param("storeId") Long storeId, @Param("modelVersion") String modelVersion,
+                                  @Param("menuIds") Collection<Long> menuIds,
+                                  @Param("asOfFrom") Instant asOfFrom, @Param("asOfTo") Instant asOfTo);
+
     /** 이 예측 실행(매장 · 버전 · 집계 시각)을 이미 저장했는가 */
     boolean existsByStoreIdAndModelVersionAndDataAsOf(Long storeId, String modelVersion, Instant dataAsOf);
+
+    /**
+     * 이 매장에 [from, to) 사이 집계 시각의 예측 실행이 있는가 (#356 백필: 기준일 d 의 한국 날짜 하루 안).
+     * 매일 04시 작업은 dataAsOf 를 실제 실행 시각으로 저장하므로 시각이 아니라 날짜로 본다.
+     * excludedVersion(데모 데이터 버전)의 행은 Python 실행이 아니라 세지 않는다. 응답 버전은 부르기 전에는 모른다
+     */
+    boolean existsByStoreIdAndModelVersionNotAndDataAsOfGreaterThanEqualAndDataAsOfLessThan(
+            Long storeId, String excludedVersion, Instant from, Instant to);
 }
