@@ -347,6 +347,31 @@ class CouponSuggestFlowTest {
     }
 
     @Test
+    void 발주_검토_기준_이하는_입고_예정을_더해도_부족할_때만_STOCK_CONFLICT() throws Exception {
+        LocalDate from = today.plusDays(1);
+        Long milk = itemId("우유");
+        String latte = condition(Map.of("menuIds", List.of(latteId), "validFrom", from.toString(), "validTo", from.toString()));
+        // 우유 3,000ml · 발주 검토 기준 5,000ml → 0 이 아니어도 기준 이하라 부족 (가장 흔한 SHORTAGE). 원두는 재고를 몰라 판단하지 않는다
+        stockCounts.save(InventoryStockCount.initial(storeId, milk, new BigDecimal("3000"), Instant.now().minus(Duration.ofHours(1)), null));
+        jdbc.update("UPDATE item SET reorder_point = 5000 WHERE item_id = ?", milk);
+        call(post(url("/coupon-conditions/validate")), latte)
+                .andExpect(jsonPath("$.issues[*].code").value(contains("STOCK_CONFLICT")))
+                .andExpect(jsonPath("$.issues[0].message").value(org.hamcrest.Matchers.startsWith("카페라떼에 쓰는 우유의 재고가")));
+
+        // 1L 2팩(2,000ml) 입고 예정 → 3,000 + 2,000 = 5,000 은 아직 기준 이하라 충돌
+        Long supplier = jdbc.queryForObject("INSERT INTO supplier (store_id, name, source) VALUES (?, '○○유통', 'REGISTERED') RETURNING supplier_id",
+                Long.class, storeId);
+        incoming(supplier, milk, 2);
+        call(post(url("/coupon-conditions/validate")), latte)
+                .andExpect(jsonPath("$.issues[*].code").value(contains("STOCK_CONFLICT")));
+
+        // 1팩 더 → 6,000 > 5,000 이면 이미 발주한 재료라 충돌이 아니다
+        incoming(supplier, milk, 1);
+        call(post(url("/coupon-conditions/validate")), latte)
+                .andExpect(jsonPath("$.valid").value(true));
+    }
+
+    @Test
     void 기간_충돌은_요일_시간대까지_겹칠_때만_대상_불명_쿠폰은_보지_않는다() throws Exception {
         LocalDate from = today.plusDays(1);
         LocalDate to = from.plusDays(13);   // 2주 → 모든 요일이 들어간다 (실행 날짜와 무관)
@@ -485,6 +510,18 @@ class CouponSuggestFlowTest {
                                     pos_sync_status, workflow_key)
                 VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?)
                 """, storeId, approvalId, posId, name, conditions, Date.valueOf(from), Date.valueOf(to), issueQty, usageLimit, posStatus, key);
+    }
+
+    /** 아직 도착하지 않은 발주 한 줄 (1L 팩 × packs, 관리 단위 ml) */
+    private void incoming(Long supplierId, Long itemId, int packs) {
+        Long order = jdbc.queryForObject("""
+                INSERT INTO purchase_order (store_id, supplier_id, order_method, status, subtotal, total_amount, ordered_at, workflow_key)
+                VALUES (?, ?, 'MANUAL', 'REQUESTED', 0, 0, now(), ?) RETURNING purchase_order_id
+                """, Long.class, storeId, supplierId, "test-po:" + UUID.randomUUID());
+        jdbc.update("""
+                INSERT INTO purchase_order_item (store_id, purchase_order_id, item_id, quantity, units_per_order, unit_price, product_name, purchase_unit)
+                VALUES (?, ?, ?, ?, 1000, 2500, '우유 1L', '팩')
+                """, storeId, order, itemId, packs);
     }
 
     private Long itemId(String name) {

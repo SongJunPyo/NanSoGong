@@ -46,7 +46,6 @@ import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -77,11 +76,6 @@ public class CouponSuggestService {
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
     private static final BigDecimal MAX_RATE = BigDecimal.valueOf(99);
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
-    /**
-     * 재고 충돌(STOCK_CONFLICT)로 보는 재료 상태: 부족(0 이거나 발주 검토 기준 이하) · 확인 필요(추정 재고 음수).
-     * 재고를 모르거나(NOT_INITIALIZED) 기준이 없는(NO_THRESHOLD) 재료는 부족한지 판단할 수 없어 충돌로 보지 않는다
-     */
-    static final Set<InventoryStockStatus> STOCK_CONFLICT_STATUSES = EnumSet.of(InventoryStockStatus.SHORTAGE, InventoryStockStatus.CHECK_NEEDED);
     /** 재고 충돌 문장에 이름을 적는 재료 수 (나머지는 "외 N개") */
     private static final int STOCK_CONFLICT_NAMES = 3;
 
@@ -502,7 +496,7 @@ public class CouponSuggestService {
     }
 
     /**
-     * 재고 충돌 (STOCK_CONFLICT): 메뉴의 지금 레시피 재료 중 재고 상태가 부족 · 확인 필요인 재료 이름 (이름 순).
+     * 재고 충돌 (STOCK_CONFLICT): 메뉴의 지금 레시피 재료 중 {@link #isStockConflict} 인 재료 이름 (이름 순).
      * 충돌이 없는 메뉴 · 레시피가 없는 메뉴는 map 에 없다. 사용 중지된 재료(재고 현황에 없음)는 보지 않는다.
      * 메뉴 1개당 사용량은 메뉴 도메인(RecipeService.baseUsageByMenu), 재료 상태는 재고 현황 목록과 같은 값(InventoryStockService.activeStockSummaries)
      */
@@ -516,13 +510,27 @@ public class CouponSuggestService {
         for (Long menuId : menuIds) {
             List<String> names = usage.getOrDefault(menuId, Map.of()).keySet().stream()
                     .map(stocks::get)
-                    .filter(s -> s != null && STOCK_CONFLICT_STATUSES.contains(s.status()))
+                    .filter(s -> s != null && isStockConflict(s))
                     .map(InventoryStockSummaryResponse::name)
                     .sorted()
                     .toList();
             if (!names.isEmpty()) result.put(menuId, names);
         }
         return result;
+    }
+
+    /**
+     * 재료 하나가 재고 충돌인지.
+     * - 확인 필요(CHECK_NEEDED: 추정 재고 음수): 기록이 맞지 않아 입고 예정과 상관없이 충돌
+     * - 부족(SHORTAGE): 추정 재고 + 입고 예정으로 다시 판정해도 부족일 때만 충돌 (발주 검토 기준 이하는 발주 주기마다 생겨,
+     *   이미 발주한 재료로 쿠폰 승인을 막지 않는다). 입고 예정은 재고 현황 목록과 같은 값(도착 예정일이 지난 양도 들어 있다)
+     * - 재고를 모르거나(NOT_INITIALIZED) 기준이 없는(NO_THRESHOLD) 재료는 부족한지 판단할 수 없어 충돌이 아니다
+     */
+    static boolean isStockConflict(InventoryStockSummaryResponse s) {
+        if (s.status() == InventoryStockStatus.CHECK_NEEDED) return true;
+        if (s.status() != InventoryStockStatus.SHORTAGE) return false;
+        BigDecimal incoming = s.incomingQty() == null ? BigDecimal.ZERO : s.incomingQty();
+        return InventoryStockStatus.of(s.estimatedQty().add(incoming), s.reorderPoint()) == InventoryStockStatus.SHORTAGE;
     }
 
     /** "우유" · "우유, 원두" · "우유, 원두, 시럽 외 2개" */

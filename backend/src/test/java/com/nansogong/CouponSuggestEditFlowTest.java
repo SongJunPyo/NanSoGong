@@ -3,6 +3,7 @@ package com.nansogong;
 import com.nansogong.model.AgentJob;
 import com.nansogong.model.AgentJobType;
 import com.nansogong.model.InventoryItem;
+import com.nansogong.model.InventoryStockCount;
 import com.nansogong.model.ItemCost;
 import com.nansogong.model.ItemCostSource;
 import com.nansogong.model.ItemType;
@@ -18,6 +19,7 @@ import com.nansogong.model.Suggestion;
 import com.nansogong.model.SuggestionType;
 import com.nansogong.repository.AgentJobRepository;
 import com.nansogong.repository.InventoryItemRepository;
+import com.nansogong.repository.InventoryStockCountRepository;
 import com.nansogong.repository.ItemCostRepository;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.MenuRepository;
@@ -72,6 +74,7 @@ class CouponSuggestEditFlowTest {
     @Autowired InventoryItemRepository items;
     @Autowired ItemCostRepository costs;
     @Autowired RecipeItemRepository recipes;
+    @Autowired InventoryStockCountRepository stockCounts;
     @Autowired SuggestionRepository suggestions;
     @Autowired AgentJobRepository jobs;
     @Autowired JdbcTemplate jdbc;
@@ -162,6 +165,21 @@ class CouponSuggestEditFlowTest {
                 .andExpect(jsonPath("$.validation.valid").value(false))
                 .andExpect(jsonPath("$.validation.issues[0].code").value("LOW_MARGIN"))      // 3,000 > 1,775
                 .andExpect(jsonPath("$.validation.calculated.menus[0].discountAmount").value(3000));
+        assertThat(versions()).isEqualTo(1);
+        owner(base).andExpect(jsonPath("$.status").value("PENDING"));
+    }
+
+    @Test
+    void 재고가_부족한_재료를_쓰는_메뉴로_고치면_422_STOCK_CONFLICT() throws Exception {
+        // 우유 재고 0 (부족). 원두는 재고를 몰라 판단하지 않는다
+        Long milk = jdbc.queryForObject("SELECT item_id FROM item WHERE store_id = ? AND name = '우유'", Long.class, storeId);
+        stockCounts.save(InventoryStockCount.initial(storeId, milk, BigDecimal.ZERO, Instant.now().minus(Duration.ofHours(1)), null));
+        Long base = suggestion("coupon:store:" + storeId + ":0", 1, "PENDING", Map.of());
+        edit(base, condition("라떼 500원", "500"), null).andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.code").value("COUPON_CONDITION_INVALID"))
+                .andExpect(jsonPath("$.validation.issues.length()").value(1))
+                .andExpect(jsonPath("$.validation.issues[0].code").value("STOCK_CONFLICT"))
+                .andExpect(jsonPath("$.validation.issues[0].menuId").value(latteId));
         assertThat(versions()).isEqualTo(1);
         owner(base).andExpect(jsonPath("$.status").value("PENDING"));
     }
