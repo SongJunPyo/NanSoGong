@@ -108,6 +108,7 @@ class MenuCostTest {
         Long newMenu = menuRepository.save(Menu.create(storeId, "신메뉴", "커피", new BigDecimal("5000"), MenuSource.MANUAL)).getId();
 
         assertThat(menuCostService.getCost(memberId, storeId, newMenu, null).status()).isEqualTo(Status.NO_RECIPE);
+        assertThat(menuCostService.getCost(memberId, storeId, newMenu, null).takeout()).isNull();
     }
 
     @Test
@@ -218,16 +219,51 @@ class MenuCostTest {
     }
 
     @Test
-    void 포장_전용_재료는_지금은_원가에서_빠진다() {
-        // usageOf 와 같은 기준: 주문 유형(매장/포장)을 받기 전까지 applies_to = ALL 만 계산
+    void 원가는_매장_기준이고_포장_원가는_따로_준다() {
+        // #357: 매장 기준 = ALL + 매장 줄, 포장 · 배달 = ALL + 포장 · 배달 줄
         Long holderId = item("컵홀더", "EA");
+        Long coasterId = item("코스터", "EA");
         recipe(americanoId, holderId, "1", START, RecipeAppliesTo.TAKEOUT_DELIVERY);
+        recipe(americanoId, coasterId, "1", START, RecipeAppliesTo.DINE_IN);
         cost(holderId, "50", START);
+        cost(coasterId, "10", START);
 
         MenuCostResponse r = menuCostService.getCost(memberId, storeId, americanoId, null);
 
-        assertThat(r.cost()).isEqualByComparingTo("772");             // 컵홀더 50원 안 더해짐
-        assertThat(r.lines()).extracting(MenuCostResponse.Line::itemId).doesNotContain(holderId);
+        assertThat(r.cost()).isEqualByComparingTo("782");             // 772 + 코스터 10, 컵홀더 빠짐
+        assertThat(r.lines()).extracting(MenuCostResponse.Line::itemId).contains(coasterId).doesNotContain(holderId);
+        assertThat(r.takeout().status()).isEqualTo(Status.COMPLETE);
+        assertThat(r.takeout().cost()).isEqualByComparingTo("822");   // 772 + 컵홀더 50, 코스터 빠짐
+        assertThat(r.takeout().costRate()).isEqualByComparingTo("18.3");
+        assertThat(r.takeout().grossProfit()).isEqualByComparingTo("3678");
+    }
+
+    @Test
+    void 포장_전용_재료에만_단가가_없으면_포장_원가만_MISSING_COST() {
+        Long lidId = item("뚜껑", "EA");
+        recipe(americanoId, lidId, "1", START, RecipeAppliesTo.TAKEOUT_DELIVERY);
+
+        MenuCostResponse r = menuCostService.getCost(memberId, storeId, americanoId, null);
+
+        assertThat(r.status()).isEqualTo(Status.COMPLETE);
+        assertThat(r.cost()).isEqualByComparingTo("772");
+        assertThat(r.takeout().status()).isEqualTo(Status.MISSING_COST);
+        assertThat(r.takeout().cost()).isNull();
+        assertThat(r.takeout().missingCostItemIds()).containsExactly(lidId);
+    }
+
+    @Test
+    void 포장_전용_줄만_있는_옵션은_매장_NO_RECIPE_여도_포장_원가를_준다() {
+        Long optionId = menuRepository.save(Menu.createOption(storeId, americanoId, "슬리브 추가", new BigDecimal("300"), MenuSource.POS)).getId();
+        Long sleeveId = item("슬리브", "EA");
+        recipe(optionId, sleeveId, "1", START, RecipeAppliesTo.TAKEOUT_DELIVERY);
+        cost(sleeveId, "30", START);
+
+        MenuCostResponse r = menuCostService.getCost(memberId, storeId, optionId, null);
+
+        assertThat(r.status()).isEqualTo(Status.NO_RECIPE);
+        assertThat(r.takeout().status()).isEqualTo(Status.COMPLETE);
+        assertThat(r.takeout().cost()).isEqualByComparingTo("30");
     }
 
     // ---- 도우미 ----

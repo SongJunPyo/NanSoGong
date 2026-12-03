@@ -113,10 +113,20 @@ public record AppProperties(
         public boolean tourMock() { return isMock(tourBaseUrl, "/tour"); }
         public boolean naverMock() { return isMock(naverDatalabBaseUrl, "/naver/v1/datalab"); }
         public boolean tossplaceMock() { return isMock(tossplaceBaseUrl, "/tossplace/api-public/openapi/v1"); }
-        /** 키 두 개가 다 있어야 토스를 부른다 (목업은 키 없이도 부른다) */
+        /**
+         * 키 두 개가 다 있어야 토스를 부른다 (목업은 키 없이도 부른다).
+         * 키는 https 이거나 이 PC 안(loopback, 테스트용 가짜 서버) 주소일 때만 실어 보낸다
+         */
         public boolean tossplaceConfigured() {
-            return tossplaceMock() || (tossplaceAccessKey != null && !tossplaceAccessKey.isBlank()
+            return tossplaceMock() || (keySafe(tossplaceBaseUrl)
+                    && tossplaceAccessKey != null && !tossplaceAccessKey.isBlank()
                     && tossplaceAccessSecret != null && !tossplaceAccessSecret.isBlank());
+        }
+
+        private static boolean keySafe(String baseUrl) {
+            URI uri = URI.create(baseUrl);
+            return "https".equalsIgnoreCase(uri.getScheme())
+                    || ("http".equalsIgnoreCase(uri.getScheme()) && List.of("localhost", "127.0.0.1", "::1", "[::1]").contains(uri.getHost()));
         }
 
         private static boolean isMock(String baseUrl, String path) {

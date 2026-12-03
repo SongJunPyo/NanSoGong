@@ -168,11 +168,27 @@ public class IntegrationService {
      */
     @Transactional(readOnly = true)
     public void checkPosIntegration(Long storeId, Long integrationId) {
+        findPosIntegration(storeId, integrationId);
+    }
+
+    /**
+     * 이 매장의 POS 연동 하나의 연결 상태 (상태 · 가맹점 ID 등). POS 메뉴 불러오기(#344)가 부른다.
+     * 확인은 {@link #checkPosIntegration} 과 같고 status 는 보지 않는다 (해제 여부는 부르는 쪽이 판단). 매장 권한은 부르는 쪽이 확인한다.
+     *
+     * @throws ResponseStatusException 400: 연동이 없거나 다른 매장 것이거나 POS 연동(TOSS_PLACE)이 아닐 때
+     */
+    @Transactional(readOnly = true)
+    public IntegrationConnectionResponse getPosConnection(Long storeId, Long integrationId) {
+        return IntegrationConnectionResponse.from(findPosIntegration(storeId, integrationId));
+    }
+
+    private Integration findPosIntegration(Long storeId, Long integrationId) {
         Integration integration = integrationRepository.findByIdAndStoreId(integrationId, storeId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "이 매장의 연동이 아닙니다: " + integrationId));
         if (integration.getProvider() != IntegrationProvider.TOSS_PLACE) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "POS 연동이 아닙니다: " + integrationId);
         }
+        return integration;
     }
 
     /**
