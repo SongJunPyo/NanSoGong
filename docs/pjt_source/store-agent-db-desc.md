@@ -461,6 +461,7 @@ v1.1 대비: provider_type·provider_name → provider (계약 코드), external
 | `menu_type` | VARCHAR(10) |  | N | `'MENU'` | MENU 기본 메뉴 / OPTION 옵션 |
 | `parent_menu_id` | BIGINT | FK→menu | Y |  | 옵션이면 소속 기본 메뉴. 기본 메뉴는 NULL |
 | `season_start_month` · `season_end_month` | SMALLINT |  | Y |  | 시즌 판매 시작 · 종료 월 (1~12, 해를 넘길 수 있음). 시즌 메뉴가 아니면 NULL (V202611302200) |
+| `expected_daily_sales` | INTEGER |  | Y |  | 사장님이 넣은 하루 예상 판매량 (개 · 잔). 예측 없는 신메뉴의 재고 부족 기준 계산에 쓴다. NULL이면 모름 (CHECK > 0, V202612031730) |
 | `sizes` | VARCHAR(10)[] |  | N | `'{}'` | 판매 사이즈 SMALL / REGULAR / LARGE (V202611302200) |
 | `temperatures` | VARCHAR(10)[] |  | N | `'{}'` | 지원 온도 HOT / ICE (V202611302200) |
 | `deleted_at` | TIMESTAMPTZ |  | Y |  | 삭제 시각. 행은 지우지 않는다 (V202611302200) |

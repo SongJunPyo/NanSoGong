@@ -194,6 +194,7 @@ CREATE TABLE menu (
   sizes              VARCHAR(10)[] NOT NULL DEFAULT '{}',
   temperatures       VARCHAR(10)[] NOT NULL DEFAULT '{}',
   deleted_at         TIMESTAMPTZ,
+  expected_daily_sales INTEGER CONSTRAINT ck_menu_expected_daily_sales CHECK (expected_daily_sales > 0),
   CONSTRAINT ck_menu_season CHECK (
     (season_start_month IS NULL AND season_end_month IS NULL)
     OR (season_start_month BETWEEN 1 AND 12 AND season_end_month BETWEEN 1 AND 12)),
@@ -216,6 +217,7 @@ COMMENT ON COLUMN menu.created_at IS '생성 시각';
 COMMENT ON COLUMN menu.updated_at IS '수정 시각 (앱에서 갱신)';
 COMMENT ON COLUMN menu.season_start_month IS '시즌 판매 시작 월 (1~12). 시즌 메뉴가 아니면 NULL';
 COMMENT ON COLUMN menu.season_end_month IS '시즌 판매 종료 월 (1~12). 시작 월보다 작으면 해를 넘긴다 (12월~4월)';
+COMMENT ON COLUMN menu.expected_daily_sales IS '사장님이 넣은 하루 예상 판매량 (개 · 잔). 예측 없는 신메뉴의 재고 부족 기준 계산에 쓴다. NULL이면 모름';
 COMMENT ON COLUMN menu.sizes IS '판매 사이즈: SMALL / REGULAR / LARGE. 없으면 빈 배열';
 COMMENT ON COLUMN menu.temperatures IS '지원 온도: HOT / ICE. 없으면 빈 배열';
 COMMENT ON COLUMN menu.deleted_at IS '삭제 시각. NULL 이면 삭제되지 않음. 복구하면 다시 NULL';
