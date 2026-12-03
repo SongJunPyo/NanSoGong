@@ -130,7 +130,7 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 | 코드가 채움 | 결과의 `dataAsOf` · `missing` 은 맥락 값, `businessDate` 는 작업 입력 값을 코드가 옮긴다. LLM 이 쓰지 않는다 |
 | 숫자 · 날짜 검사 | 문장(`summary` · `title` · `reason`)에 적힌 숫자 · 날짜는 맥락 `home` 에 있는 값이어야 한다. 이름이 `Id` 로 끝나는 번호 칸의 값은 숫자로 쓸 수 없다. 맥락에 일수 칸이 없어서 "N일" 은 날짜의 일일 때만 통한다 ("7일 안" 같은 일수는 걸린다) |
 | 처리할 일 검사 | `suggestionId` 는 `type` 이 `PURCHASE` · `COUPON` · `MENU` 일 때만 쓸 수 있고, 맥락의 결정 대기 제안 번호이면서 유형이 `type` 과 같아야 한다 (어기면 Spring 저장이 400 이라 먼저 잡는다) |
-| 제안 충돌 검사 | `suggestionId` · `relatedSuggestionId` 는 결정 대기 제안 번호여야 한다 (어기면 Spring 400). `DUPLICATE` 는 자기 자신이 아닌 `relatedSuggestionId` 가 있어야 하고, `STOCK_SHORTAGE` 는 `relatedSuggestionId` 가 `null` 이다 (이 둘은 Spring 이 보지 않는다. 뜻을 알 수 없는 충돌을 저장하지 않으려고 Python 이 본다) |
+| 제안 충돌 검사 | `suggestionId` · `relatedSuggestionId` 는 결정 대기 제안 번호여야 한다 (어기면 Spring 400). `DUPLICATE` 는 자기 자신이 아닌 `relatedSuggestionId` 가 있어야 하고, `STOCK_SHORTAGE` 는 `relatedSuggestionId` 가 `null` 이다. 같은 충돌은 한 번만 쓴다: `DUPLICATE` 는 두 제안의 쌍마다 하나(순서만 바꾼 것 포함), `STOCK_SHORTAGE` 는 제안마다 하나 (이 셋은 Spring 이 보지 않는다. 뜻을 알 수 없는 충돌 · 같은 충돌 두 줄을 저장하지 않으려고 Python 이 본다) |
 | 결과 | `home-analysis-result` 로 저장한 뒤 `SUCCEEDED` 를 보고한다 (제안 번호 없음). 저장이 400 · 404 · 409 면 `SPRING_REJECTED` |
 | 검사가 못 잡는 것 | 매출 AI 분석의 한계에 더해, 충돌이 실제로 맞는지(그 제안이 부족한 재료를 쓰는지, 두 제안이 정말 겹치는지)는 보지 않는다. 아래는 프롬프트 규칙으로만 막는다: 영업 중인 오늘 매출의 증감률로 단정하지 않기, 추정 재고 · 도착 예정일을 확정처럼 쓰지 않기, 날씨 · 공휴일을 매출 원인으로 단정하지 않기(목업 날씨 `mock: true` 는 쓰지 않기), 읽지 못한 자료(`…_UNAVAILABLE`)를 처리할 일로 만들지 않기 |
 

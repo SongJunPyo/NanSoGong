@@ -176,6 +176,23 @@ def test_duplicate_conflict_needs_another_pending_suggestion():
     assert problems(999) == ["제안 충돌 1: 결정 대기 제안 목록에 없는 relatedSuggestionId 999"]
 
 
+def test_the_same_conflict_is_written_only_once():
+    def problems(*conflicts):
+        return draft_problems(draft(conflicts=conflicts), CONTEXT)
+
+    again = ["제안 충돌 2: 앞에 쓴 충돌과 같음. 번호를 바꾸지 말고 이 충돌을 빼고, 필요한 내용은 앞 충돌의 reason 에 합침"]
+    assert problems(conflict("DUPLICATE", 123, 124), conflict("DUPLICATE", 124, 123)) == again     # 순서만 바꾼 쌍
+    assert problems(conflict("DUPLICATE", 123, 124), conflict("DUPLICATE", 123, 124)) == again
+    assert problems(conflict("STOCK_SHORTAGE", 123), conflict("STOCK_SHORTAGE", 123)) == again
+    # 종류가 다르거나 제안이 다르면 다른 충돌이다
+    assert problems(conflict("STOCK_SHORTAGE", 123), conflict("DUPLICATE", 123, 124), conflict("STOCK_SHORTAGE", 124)) == []
+    # STOCK_SHORTAGE 는 relatedSuggestionId 를 쓰지 않으므로 그 칸으로 같은 충돌을 가리지 않는다
+    assert problems(conflict("STOCK_SHORTAGE", 123, 124), conflict("STOCK_SHORTAGE", 124, 123)) == [
+        "제안 충돌 1: STOCK_SHORTAGE 는 relatedSuggestionId 를 쓰지 않음 (null)",
+        "제안 충돌 2: STOCK_SHORTAGE 는 relatedSuggestionId 를 쓰지 않음 (null)",
+    ]
+
+
 def test_every_problem_is_reported_together():
     # LLM 이 한 번에 고치도록 걸린 것을 모두 돌려준다
     context = {**CONTEXT, "pendingSuggestions": [*CONTEXT["pendingSuggestions"], MENU_SUGGESTION]}

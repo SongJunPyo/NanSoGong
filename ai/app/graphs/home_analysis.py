@@ -25,8 +25,9 @@
 - 처리할 일의 suggestionId: 결정 대기 제안 목록에 있고 유형이 같아야 한다. RECEIVING · INVENTORY · REVIEW 는 null
   (어기면 Spring 저장이 400 이라 먼저 잡는다)
 - 제안 충돌의 suggestionId · relatedSuggestionId: 결정 대기 제안 목록에 있어야 한다 (어기면 Spring 400).
-  DUPLICATE 는 겹치는 다른 제안 번호가 있어야 하고, STOCK_SHORTAGE 는 relatedSuggestionId 가 null 이다
-  (이 둘은 Spring 이 보지 않는다. 화면이 뜻을 알 수 없는 충돌을 저장하지 않으려고 여기서 본다)
+  DUPLICATE 는 겹치는 다른 제안 번호가 있어야 하고, STOCK_SHORTAGE 는 relatedSuggestionId 가 null 이다.
+  같은 충돌은 한 번만 쓴다: DUPLICATE 는 두 제안의 쌍마다 하나(순서만 바꾼 것도 같다), STOCK_SHORTAGE 는 제안마다 하나
+  (이 셋은 Spring 이 보지 않는다. 화면이 뜻을 알 수 없는 충돌 · 같은 충돌 두 줄을 저장하지 않으려고 여기서 본다)
 - 한계
   - 숫자가 맥락에 있는지만 본다. 다른 항목에 붙인 숫자 · 반대로 쓴 증감 방향은 통과한다 (매출 분석과 같다)
   - 충돌이 실제로 맞는지(그 제안이 부족한 재료를 쓰는지, 두 제안이 정말 겹치는지)는 보지 않는다
@@ -120,8 +121,15 @@ def draft_problems(draft: HomeAnalysisDraft, context: dict[str, Any]) -> list[st
                 f"type {task.type} 과 맞지 않음"
             )
 
+    seen: set[tuple] = set()
     for i, conflict in enumerate(draft.conflicts, 1):
         related = conflict.related_suggestion_id
+        # 같은 충돌: DUPLICATE 는 두 번호의 순서를 바꿔도 같고(frozenset), STOCK_SHORTAGE 는 제안 하나에 하나다
+        ids = frozenset((conflict.suggestion_id, related)) if conflict.kind == "DUPLICATE" else conflict.suggestion_id
+        if (conflict.kind, ids) in seen:
+            # 다시 쓰기 안내는 "목록의 번호로 고친다" 라서, 번호만 바꿔 없는 충돌을 만들지 않게 빼라고 적는다
+            problems.append(f"제안 충돌 {i}: 앞에 쓴 충돌과 같음. 번호를 바꾸지 말고 이 충돌을 빼고, 필요한 내용은 앞 충돌의 reason 에 합침")
+        seen.add((conflict.kind, ids))
         if conflict.suggestion_id not in pending:
             problems.append(f"제안 충돌 {i}: 결정 대기 제안 목록에 없는 suggestionId {conflict.suggestion_id}")
         if conflict.kind == "STOCK_SHORTAGE":
