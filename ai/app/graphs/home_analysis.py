@@ -14,6 +14,8 @@
 - 분석은 새 제안을 만들지 않는다. 결정 대기 제안을 suggestionId 로 가리키기만 한다. 충돌 표시는 승인을 막지 않는다.
 - 부족한 자료(missing)가 있어도 쓰는 쪽을 부른다. 읽지 못한 묶음은 null 그대로 넘긴다 (0 으로 바꾸지 않는다).
 - 다시 쓰기 한도(MAX_REVISIONS)를 다 써도 검사에 걸리면 아무것도 저장하지 않고 실패로 끝낸다 (걸린 항목만 빼고 저장하지 않는다).
+- 같은 제안 충돌이 두 번 나오면 검사에 올리지 않고 뒤의 것을 지운다 (without_repeated_conflicts). 틀린 내용이 아니라 같은 줄이 겹친 것이고,
+  홈 분석은 하루 한 번만 자동으로 시작해서 이것 때문에 요약 · 처리할 일까지 저장하지 못하면 안 된다.
 - 맥락 · 저장이 400 · 404 · 409 면 SpringRejected 가 그대로 올라가 작업 실행기가 SPRING_REJECTED 로 끝낸다.
 - 같은 jobId(thread)로 다시 실행해도, 이미 끝난 작업이면 아무것도 하지 않는다. 저장을 다시 보내도 Spring 이 처음 결과를 돌려준다.
 
@@ -25,9 +27,8 @@
 - 처리할 일의 suggestionId: 결정 대기 제안 목록에 있고 유형이 같아야 한다. RECEIVING · INVENTORY · REVIEW 는 null
   (어기면 Spring 저장이 400 이라 먼저 잡는다)
 - 제안 충돌의 suggestionId · relatedSuggestionId: 결정 대기 제안 목록에 있어야 한다 (어기면 Spring 400).
-  DUPLICATE 는 겹치는 다른 제안 번호가 있어야 하고, STOCK_SHORTAGE 는 relatedSuggestionId 가 null 이다.
-  같은 충돌은 한 번만 쓴다: DUPLICATE 는 두 제안의 쌍마다 하나(순서만 바꾼 것도 같다), STOCK_SHORTAGE 는 제안마다 하나
-  (이 셋은 Spring 이 보지 않는다. 화면이 뜻을 알 수 없는 충돌 · 같은 충돌 두 줄을 저장하지 않으려고 여기서 본다)
+  DUPLICATE 는 겹치는 다른 제안 번호가 있어야 하고, STOCK_SHORTAGE 는 relatedSuggestionId 가 null 이다
+  (이 둘은 Spring 이 보지 않는다. 화면이 뜻을 알 수 없는 충돌을 저장하지 않으려고 여기서 본다)
 - 한계
   - 숫자가 맥락에 있는지만 본다. 다른 항목에 붙인 숫자 · 반대로 쓴 증감 방향은 통과한다 (매출 분석과 같다)
   - 충돌이 실제로 맞는지(그 제안이 부족한 재료를 쓰는지, 두 제안이 정말 겹치는지)는 보지 않는다
@@ -49,7 +50,7 @@ from app.models.home_analysis import HomeAnalysisContext, HomeAnalysisDraft, Hom
 from app.prompts import render
 
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "home-analysis/1"
+GRAPH_VERSION = "home-analysis/2"               # 2: 같은 제안 충돌은 한 번만 (프롬프트 지시 · 뒤의 것 지우기)
 MAX_REVISIONS = 2                               # 검사에 걸렸을 때 다시 쓰게 하는 횟수 (매출 분석과 같다)
 # 프롬프트에 보여 주는 맥락 home 의 칸 (이 순서). 기준 시각(dataAsOf)은 넣지 않고, 부족한 자료(missing)는 뜻을 붙여 따로 넣는다
 PROMPT_BUNDLES = ("businessDate", "sales", "inventory", "receiving", "weather", "upcomingHolidays")
@@ -121,15 +122,8 @@ def draft_problems(draft: HomeAnalysisDraft, context: dict[str, Any]) -> list[st
                 f"type {task.type} 과 맞지 않음"
             )
 
-    seen: set[tuple] = set()
     for i, conflict in enumerate(draft.conflicts, 1):
         related = conflict.related_suggestion_id
-        # 같은 충돌: DUPLICATE 는 두 번호의 순서를 바꿔도 같고(frozenset), STOCK_SHORTAGE 는 제안 하나에 하나다
-        ids = frozenset((conflict.suggestion_id, related)) if conflict.kind == "DUPLICATE" else conflict.suggestion_id
-        if (conflict.kind, ids) in seen:
-            # 다시 쓰기 안내는 "목록의 번호로 고친다" 라서, 번호만 바꿔 없는 충돌을 만들지 않게 빼라고 적는다
-            problems.append(f"제안 충돌 {i}: 앞에 쓴 충돌과 같음. 번호를 바꾸지 말고 이 충돌을 빼고, 필요한 내용은 앞 충돌의 reason 에 합침")
-        seen.add((conflict.kind, ids))
         if conflict.suggestion_id not in pending:
             problems.append(f"제안 충돌 {i}: 결정 대기 제안 목록에 없는 suggestionId {conflict.suggestion_id}")
         if conflict.kind == "STOCK_SHORTAGE":
@@ -142,6 +136,20 @@ def draft_problems(draft: HomeAnalysisDraft, context: dict[str, Any]) -> list[st
         elif related not in pending:
             problems.append(f"제안 충돌 {i}: 결정 대기 제안 목록에 없는 relatedSuggestionId {related}")
     return problems
+
+
+def without_repeated_conflicts(draft: HomeAnalysisDraft) -> HomeAnalysisDraft:
+    """같은 제안 충돌이 두 번 나오면 앞의 것만 남긴다.
+
+    - DUPLICATE: 두 제안의 쌍이 같으면 같은 충돌이다. 번호 순서를 바꾼 것도 같다(frozenset). 뒤의 것의 reason 은 버린다 (같은 겹침의 설명이다)
+    - STOCK_SHORTAGE: 제안과 reason 이 모두 같을 때만 같은 충돌이다. reason 이 다르면 다른 재료일 수 있어 둘 다 남긴다
+    """
+    first: dict[tuple, Any] = {}
+    for conflict in draft.conflicts:
+        pair = frozenset((conflict.suggestion_id, conflict.related_suggestion_id))
+        same = pair if conflict.kind == "DUPLICATE" else (conflict.suggestion_id, conflict.reason)
+        first.setdefault((conflict.kind, same), conflict)       # 이미 있는 키면 넣지 않는다 = 앞의 것만 남는다
+    return draft.model_copy(update={"conflicts": list(first.values())})
 
 
 # ---------- 프롬프트 · LLM ----------
@@ -256,6 +264,7 @@ def build_home_analysis_graph(spring: SpringClient, writer: HomeAnalysisWriter, 
             draft = writer.write(HomeAnalysisContext.model_validate(state["context"]), previous, problems or None)
         except AnalysisGenerationError:
             return {"outcome": AnalysisOutcome.GENERATION_FAILED.value}
+        draft = without_repeated_conflicts(draft)
         return {"draft": draft.model_dump(mode="json"), "revisions": state["revisions"] + (1 if problems else 0)}
 
     def check(state: HomeAnalysisState) -> dict:

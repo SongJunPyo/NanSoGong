@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from app.graphs.home_analysis import allowed_keys, draft_problems
+from app.graphs.home_analysis import allowed_keys, draft_problems, without_repeated_conflicts
 from app.graphs.sales_analysis import unknown_numbers
 from app.models.home_analysis import HomeAnalysisContext, HomeAnalysisDraft
 
@@ -176,21 +176,23 @@ def test_duplicate_conflict_needs_another_pending_suggestion():
     assert problems(999) == ["제안 충돌 1: 결정 대기 제안 목록에 없는 relatedSuggestionId 999"]
 
 
-def test_the_same_conflict_is_written_only_once():
-    def problems(*conflicts):
-        return draft_problems(draft(conflicts=conflicts), CONTEXT)
+def test_repeated_conflicts_keep_only_the_first():
+    def kept(*conflicts):
+        left = without_repeated_conflicts(draft(conflicts=conflicts)).conflicts
+        return [(c.kind, c.suggestion_id, c.related_suggestion_id, c.reason) for c in left]
 
-    again = ["제안 충돌 2: 앞에 쓴 충돌과 같음. 번호를 바꾸지 말고 이 충돌을 빼고, 필요한 내용은 앞 충돌의 reason 에 합침"]
-    assert problems(conflict("DUPLICATE", 123, 124), conflict("DUPLICATE", 124, 123)) == again     # 순서만 바꾼 쌍
-    assert problems(conflict("DUPLICATE", 123, 124), conflict("DUPLICATE", 123, 124)) == again
-    assert problems(conflict("STOCK_SHORTAGE", 123), conflict("STOCK_SHORTAGE", 123)) == again
-    # 종류가 다르거나 제안이 다르면 다른 충돌이다
-    assert problems(conflict("STOCK_SHORTAGE", 123), conflict("DUPLICATE", 123, 124), conflict("STOCK_SHORTAGE", 124)) == []
-    # STOCK_SHORTAGE 는 relatedSuggestionId 를 쓰지 않으므로 그 칸으로 같은 충돌을 가리지 않는다
-    assert problems(conflict("STOCK_SHORTAGE", 123, 124), conflict("STOCK_SHORTAGE", 124, 123)) == [
-        "제안 충돌 1: STOCK_SHORTAGE 는 relatedSuggestionId 를 쓰지 않음 (null)",
-        "제안 충돌 2: STOCK_SHORTAGE 는 relatedSuggestionId 를 쓰지 않음 (null)",
-    ]
+    first = {**conflict("DUPLICATE", 123, 124), "reason": "둘 다 우유를 다뤄요"}
+    assert kept(first, conflict("DUPLICATE", 124, 123)) == [("DUPLICATE", 123, 124, "둘 다 우유를 다뤄요")]    # 순서만 바꾼 쌍
+    assert kept(first, conflict("DUPLICATE", 123, 124)) == [("DUPLICATE", 123, 124, "둘 다 우유를 다뤄요")]
+    assert len(kept(conflict("STOCK_SHORTAGE", 123), conflict("STOCK_SHORTAGE", 123))) == 1
+    # STOCK_SHORTAGE 는 reason 이 다르면 다른 재료일 수 있어 둘 다 남긴다
+    assert len(kept(conflict("STOCK_SHORTAGE", 123), {**conflict("STOCK_SHORTAGE", 123), "reason": "원두도 더 써요"})) == 2
+    # 종류가 다르거나 제안이 다르면 다른 충돌이라 모두 남는다 (순서 그대로)
+    different = [conflict("STOCK_SHORTAGE", 123), conflict("DUPLICATE", 123, 124), conflict("STOCK_SHORTAGE", 124)]
+    assert [c[:3] for c in kept(*different)] == [("STOCK_SHORTAGE", 123, None), ("DUPLICATE", 123, 124), ("STOCK_SHORTAGE", 124, None)]
+    # STOCK_SHORTAGE 는 relatedSuggestionId 를 쓰지 않으므로 그 칸으로 같은 충돌을 가리지 않는다 (둘 다 남아 검사에 걸린다)
+    assert len(kept(conflict("STOCK_SHORTAGE", 123, 124), conflict("STOCK_SHORTAGE", 124, 123))) == 2
+    assert kept() == []
 
 
 def test_every_problem_is_reported_together():
