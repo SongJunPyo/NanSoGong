@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { ChevronRight, Sparkles } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Card, H2, Pill } from '@/components/common/ui'
@@ -14,6 +14,8 @@ import { koreaToday, newMenuFailureMessage, targetCostRateError } from '@/featur
 import MenuTabs from '@/features/menu/components/MenuTabs'
 import MenuSuggestionDetail from '@/features/menu/components/MenuSuggestionDetail'
 import MenuImproveSection from '@/features/menu/components/MenuImproveSection'
+import MenuLinkedSuggestion from '@/features/menu/components/MenuLinkedSuggestion'
+import { withoutMenuSuggestion } from '@/features/menu/menuSuggestionReviewModel'
 
 const RUNNING_TEXT = {
   STARTING: '추천을 요청하고 있어요…',
@@ -56,7 +58,15 @@ export default function MenuRecommendPage() {
   const memberId = useAuthStore((state) => state.user?.memberId)
   const epoch = useAuthStore((state) => state.sessionEpoch)
   const storeId = useStoreSelection((state) => state.storeId)
-  return <MenuRecommendContent key={`${memberId}:${epoch}:${storeId}`} />
+  const [searchParams, setSearchParams] = useSearchParams()
+  const location = useLocation()
+  const scope = `${memberId}:${epoch}:${storeId}`
+  return <>
+    <MenuRecommendContent key={scope} />
+    {searchParams.has('suggestionId') && <MenuLinkedSuggestion key={location.key} rawId={searchParams.get('suggestionId')} scope={scope} storeId={storeId} onClose={() => {
+      setSearchParams(withoutMenuSuggestion(searchParams), { replace: true })
+    }} />}
+  </>
 }
 
 /**

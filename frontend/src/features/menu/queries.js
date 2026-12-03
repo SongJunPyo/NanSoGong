@@ -3,6 +3,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { menuApi } from '@/api/menu'
+import { loadMenuSuggestionReview } from './menuSuggestionReviewModel'
 
 // ---- 서버 메뉴 API (메뉴 관리 · 메뉴 분석 · AI 신메뉴 추천) ----
 // 캐시는 회원 · 세션 · 매장으로 나눈다. 다른 매장 · 이전 로그인의 자료를 보여 주지 않는다.
@@ -136,6 +137,18 @@ export function useRecipeDraft(menuId) {
 }
 
 // ---- AI 신메뉴 추천 (UF-16 2~5단계) ----
+
+/** 목록에 없는 과거 형식도 공통 제안 조회의 매장 권한 검사를 거쳐 원문을 읽는다. */
+export function useMenuSuggestionReview(suggestionId) {
+  const scope = useMenuScope()
+  return useQuery({
+    queryKey: [...scope.root, 'suggestion-review', suggestionId],
+    queryFn: ({ signal }) => loadMenuSuggestionReview(menuApi, scope.storeId, suggestionId, { signal }),
+    enabled: scope.ready && Boolean(suggestionId),
+    retry: false,
+    staleTime: 0,
+  })
+}
 
 export function useNewMenuSuggestions() {
   const scope = useMenuScope()

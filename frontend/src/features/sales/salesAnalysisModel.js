@@ -122,12 +122,7 @@ export function filterAnalysisActions(actions, category = 'ALL') {
   return category === 'ALL' ? actions : actions.filter((action) => action.type === category)
 }
 
-const SUGGESTION_STATUS_LABEL = {
-  PENDING: '검토 대기', ON_HOLD: '보류', REJECTED: '반려', APPROVED: '승인됨', ACKNOWLEDGED: '확인 완료',
-  NEEDS_FIX: '보완 필요', EXPIRED: '만료', SUPERSEDED: '새 버전으로 바뀜',
-}
-/** 가리키는 제안의 지금 상태. 제안이 없으면 '' */
-export const suggestionStatusLabel = (status) => (status ? SUGGESTION_STATUS_LABEL[status] ?? status : '')
+export { suggestionStatusLabel } from '../../utils/suggestion.js'
 
 /**
  * 운영 제안 → 검토 화면. 기존 제안을 가리키면 그 제안으로, 아니면 그 기능의 목록으로 보낸다 (분석은 제안을 새로 만들지 않는다).
@@ -136,7 +131,7 @@ export const suggestionStatusLabel = (status) => (status ? SUGGESTION_STATUS_LAB
 export function actionLink({ type, suggestionId }) {
   if (type === 'COUPON') return suggestionId ? { to: `/promotions/${suggestionId}`, label: '이 프로모션 검토하기' } : { to: '/promotions', label: '프로모션 추천 보기' }
   if (type === 'PURCHASE') return { to: '/orders/recommendation', label: suggestionId ? '이 발주 추천 검토하기' : '발주 추천 보기' }
-  if (type === 'MENU') return { to: '/menu/recommendations', label: suggestionId ? '이 메뉴 추천 검토하기' : '메뉴 추천 보기' }
+  if (type === 'MENU') return { to: suggestionId ? `/menu/recommendations?suggestionId=${encodeURIComponent(suggestionId)}` : '/menu/recommendations', label: suggestionId ? '이 메뉴 추천 검토하기' : '메뉴 추천 보기' }
   return null
 }
 
