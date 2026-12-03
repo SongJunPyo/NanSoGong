@@ -273,8 +273,12 @@ CREATE TABLE item (
   reorder_point        DECIMAL(19,3),
   target_qty           DECIMAL(19,3),
   policy_basis         JSONB,
+  reorder_mode         VARCHAR(10) NOT NULL DEFAULT 'AUTO' CHECK (reorder_mode IN ('AUTO', 'MANUAL')),
+  reorder_buffer_days  SMALLINT NOT NULL DEFAULT 1 CHECK (reorder_buffer_days BETWEEN 0 AND 7),
+  manual_reorder_point DECIMAL(19,3) CHECK (manual_reorder_point >= 0),
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at           TIMESTAMPTZ NOT NULL DEFAULT now()
+  updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT ck_item_reorder_manual CHECK ((reorder_mode = 'MANUAL') = (manual_reorder_point IS NOT NULL))
 );
 
 COMMENT ON TABLE item IS '재고 품목 (원재료·포장재)';
@@ -290,9 +294,12 @@ COMMENT ON COLUMN item.unit_cost IS '현재 관리 단위 1당 원가 캐시 (it
 COMMENT ON COLUMN item.default_supplier_id IS '기본 공급처 (주 거래처)';
 COMMENT ON COLUMN item.purchase_config IS '기본 거래처 구매 설정: 기본 상품 코드·URL, 옵션, 관리 단위당 최대 가격, 허용 가격 상승률, 비교 기준, 대체 허용 브랜드·용량·보관 방식. 예: A우유 1L 우선, 가격 기준을 넘으면 냉장 우유만 대체 허용. 내부 구조는 백엔드 DTO 로 고정·검증, 키는 camelCase';
 COMMENT ON COLUMN item.is_active IS '사용 여부';
-COMMENT ON COLUMN item.reorder_point IS '현재 발주 검토 기준 수량. NULL이면 미산정';
+COMMENT ON COLUMN item.reorder_point IS '현재 발주 검토 기준(최종 부족 기준) 수량. MANUAL 이면 manual_reorder_point, AUTO 면 자동 기준. NULL이면 미산정';
 COMMENT ON COLUMN item.target_qty IS '현재 목표 확보 수량';
 COMMENT ON COLUMN item.policy_basis IS '현재 기준의 근거 요약·산정 시각·사용자가 확인한 값. 실행 로그 아님. 키는 camelCase';
+COMMENT ON COLUMN item.reorder_mode IS '부족 기준 모드 AUTO 자동 산정 / MANUAL 사장님 직접 지정';
+COMMENT ON COLUMN item.reorder_buffer_days IS '자동 산정 보호 기간의 여유 일수 (주 거래처 배송 기간 + 이 값). 0 ~ 7, 기본 1';
+COMMENT ON COLUMN item.manual_reorder_point IS '사장님이 직접 정한 부족 기준 (관리 단위). MANUAL 일 때만 있다';
 COMMENT ON COLUMN item.created_at IS '생성 시각';
 COMMENT ON COLUMN item.updated_at IS '수정 시각 (앱에서 갱신)';
 

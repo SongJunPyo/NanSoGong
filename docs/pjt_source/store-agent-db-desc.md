@@ -529,9 +529,12 @@ v1.1 대비: provider_type·provider_name → provider (계약 코드), external
 | `default_supplier_id` | BIGINT | FK→supplier | Y |  | 기본 공급처 (주 거래처) |
 | `purchase_config` | JSONB |  | Y |  | 기본 거래처 구매 설정: 기본 상품 코드·URL, 옵션, 관리 단위당 최대 가격, 허용 가격 상승률, 비교 기준, 대체 허용 브랜드·용량·보관 방식. 예: A우유 1L 우선, 가격 기준을 넘으면 냉장 우유만 대체 허용. 내부 구조는 백엔드 DTO 로 고정·검증, 키는 camelCase |
 | `is_active` | BOOLEAN |  | N | `TRUE` | 사용 여부 |
-| `reorder_point` | DECIMAL(19,3) |  | Y |  | 현재 발주 검토 기준 수량. NULL이면 미산정 |
+| `reorder_point` | DECIMAL(19,3) |  | Y |  | 현재 발주 검토 기준(최종 부족 기준) 수량. MANUAL 이면 manual_reorder_point, AUTO 면 자동 기준. NULL이면 미산정 |
 | `target_qty` | DECIMAL(19,3) |  | Y |  | 현재 목표 확보 수량 |
 | `policy_basis` | JSONB |  | Y |  | 현재 기준의 근거 요약·산정 시각·사용자가 확인한 값. 실행 로그 아님. 키는 camelCase |
+| `reorder_mode` | VARCHAR(10) | AUTO | N |  | 부족 기준 모드 AUTO 자동 산정 / MANUAL 사장님 직접 지정 (#327) |
+| `reorder_buffer_days` | SMALLINT | 1 | N |  | 자동 산정 보호 기간의 여유 일수 (주 거래처 배송 기간 + 이 값). 0 ~ 7 |
+| `manual_reorder_point` | DECIMAL(19,3) |  | Y |  | 사장님이 직접 정한 부족 기준 (관리 단위). MANUAL 일 때만 있다 (CHECK ck_item_reorder_manual) |
 
 제약: CHECK(`pack_size > 0`) · 공통 칸: created_at, updated_at
 

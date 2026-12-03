@@ -181,23 +181,46 @@
     | 추정 재고 ≤ `reorder_point` | `SHORTAGE` |
     | 그 외 | `ENOUGH` |
 
-17. 운영 기준(`reorder_point` 발주 검토 기준 · `target_qty` 목표 확보 수량 · `policy_basis` 근거)은 **서버가 매일 계산**한다 (구현-3-3, `InventoryPolicyService`). LLM 이 아니라 코드 계산이고, 사용자 입력 API 로 바꾸지 않는다.
-    - 언제: 사용 중 품목만 바꾸고, 매장마다 따로 커밋한다 (실패한 매장 · 품목은 마지막 기준 유지). `app.inventory.policy-job-enabled=false` 면 아래 자동 계산을 모두 하지 않는다 (테스트는 끈다).
+17. 운영 기준(`reorder_point` 발주 검토 기준 · `target_qty` 목표 확보 수량 · `policy_basis` 근거)은 **서버가 매일 계산**한다 (구현-3-3, `InventoryPolicyService`). LLM 이 아니라 코드 계산이다. 사장님은 품목마다 발주 검토 기준을 직접 정하거나 여유 일수를 바꿀 수 있다 (18).
+    - 언제: 사용 중 품목만 바꾸고, 매장마다 따로 커밋한다 (실패한 매장 · 품목은 마지막 기준 유지). 계산하는 동안 그 매장의 사용 중 품목 행을 잠근다 (설정 저장과 겹쳐도 직접 지정값을 덮어쓰지 않게). `app.inventory.policy-job-enabled=false` 면 아래 자동 계산을 모두 하지 않는다 (테스트는 끈다).
 
         | 때 | 대상 |
         |---|---|
         | 매일 04:30 (Asia/Seoul) · 서버가 켜질 때 (`InventoryPolicyJob`, 켜질 때는 재고 부족 알림보다 먼저) | 모든 매장 · 모든 사용 중 품목 |
-        | 품목 등록 · 주 거래처 변경(구매 설정 저장) · 거래처 배송 기간 변경이 **커밋된 직후** (`refreshAfterCommit`, 따로 커밋. 실패해도 저장은 그대로) | 그 매장 모든 사용 중 품목 |
-        | 10분마다 재고 부족 알림 회차 앞 (`refreshUncalculated`) | 기준이 없는 품목만 (산정 전 · 사유 있음). 레시피 · 예측이 새로 생긴 품목을 잡는다. 사유가 그대로면 근거를 바꾸지 않는다 |
+        | 품목 등록 · 주 거래처 변경(구매 설정 저장) · 거래처 배송 기간 변경 · 자동 모드 여유 일수 변경이 **커밋된 직후** (`refreshAfterCommit`, 따로 커밋. 실패해도 저장은 그대로) | 그 매장 모든 사용 중 품목 |
+        | 10분마다 재고 부족 알림 회차 앞 (`refreshUncalculated`) | 기준이 없는 품목만 (산정 전 · 사유 있음). 레시피 · 예측 · 장부가 새로 생긴 품목을 잡는다. 사유가 그대로면 근거를 바꾸지 않는다 |
 
       기준이 있는 품목의 레시피를 바꾼 것은 다음 매일 회차에 반영된다 (레시피 저장은 메뉴 도메인이라 저장 직후 계산을 부르지 않는다).
-    - 입력: 기본 메뉴별 품목 사용량(`RecipeService.baseUsageByMenu`: 기본 레시피 `ALL` 행만, 옵션 미포함) × 그 메뉴들의 날별 예측(`AgentForecastService.dailyForecasts`, 버전은 `app.forecast.model-version`), 주 거래처 배송 기간 L (`leadTimeDaysOf`). 기준일은 계산하는 날(한국 날짜)이다.
-    - 공식 (`InventoryPolicyCalculator`, `ml/nansogong_ml/replenishment/README.md` 3장): 날별 예상 소모 = Σ 메뉴 예측 × 사용량, 날별 상한 차이 = Σ 메뉴 (상한 − 예측) × 사용량, 여유 재고 SS(n) = √(앞 n일 상한 차이²의 합). `reorder_point` = (L + 1)일 예상 소모 + SS(L + 1), `target_qty` = (L + 7)일 예상 소모 + SS(L + 7). 소수 셋째 자리에서 반올림한다.
-      예) 라떼 1잔 우유 200ml, 예측 하루 40잔 · 상한 50잔, 배송 2일 → `reorder_point` 24,000 + 3,464.102 = 27,464.102ml, `target_qty` 72,000 + 6,000 = 78,000ml
-    - 정하지 못하면 두 기준을 **비우고**(0 이 아니다 → `NO_THRESHOLD`) `policy_basis.reason` 에 사유를 남긴다: `NO_USAGE`(쓰는 메뉴 레시피 없음) · `NO_SUPPLIER`(주 거래처 없음) · `NO_LEAD_TIME`(배송 기간 모름) · `NO_FORECAST`(쓰는 메뉴 모두 필요한 기간에 예측 없음) · `FORECAST_TOO_SHORT`(예측이 L + 7일보다 짧게 이어짐). 필요한 기간에 예측이 하루도 없는 메뉴는 빼고 계산하고 `menusWithoutForecast` 에 남긴다. 예측이 중간에 끊기면 끊긴 날까지만 본다.
-    - 근거 `policy_basis` (camelCase): 예상 소모 · 여유 재고(L + 1 · L + 7일) · `leadTimeDays` · `reviewDays` · `reorderExtraDays` · `forecastFrom` · `forecastModelVersion` · `forecastDataAsOf` · `dailyUse`(기준일부터 날별 예상 소모, 최대 14일) · `calculatedAt`. 재고 현황 응답의 `policy` 로 요약해 보여 준다. 데모 데이터에 미리 넣은 예전 모양(`basis` · `dailyUsage`)은 작업이 처음 돌 때 덮어쓴다.
+    - **발주 검토 기준(부족 기준) 자동값** (`InventoryReorderPointCalculator`, #327). 기준일은 계산하는 날(한국 날짜)이다.
+
+        ```text
+        보호 기간 n   = 주 거래처 배송 기간 L (leadTimeDaysOf) + 품목 여유 일수 B (item.reorder_buffer_days, 기본 1)
+        예상 소모 E(n) = 오늘부터 n일 Σ 메뉴 예측 × 메뉴 1개 기본 사용량
+        과거 표본 d   = 시작일 d 부터 n일: 실제 소모 A(재고 장부 판매 − 취소) · 그 기간 시작 전에 만든 예측의 예상 소모 F
+        ① 예측 표본(F 가 있는 표본) 28개 이상 · E(n) 있음 → FORECAST_ERROR: E(n) + max(0, 95% 분위수(A − F))
+        ② 아니면 실제 표본 28개 이상                       → ACTUAL_USAGE:   95% 분위수(A)
+        ③ 둘 다 아니면 미산정 (reason NOT_ENOUGH_HISTORY)
+        ```
+
+      예) 우유: 배송 2일 + 여유 1일 = 3일, 3일 예상 소모 24,000ml, 과거 오차 95% 분위수 1,800ml → 25,800ml
+      - 사용량은 기본 메뉴 레시피(`RecipeService.baseUsageByMenu`: 기본 레시피 `ALL` 행만)다. 옵션 · 주문 유형 사용량은 예상 소모에 넣지 않는다 (#313 결정 전, 근거 `usageScope: BASE_RECIPE`). 실제 소모(장부)에는 옵션이 들어 있어 그 차이는 오차에 들어간다.
+      - 지금 예측은 `AgentForecastService.dailyForecasts`, 과거 표본의 예측은 `AgentForecastService.forecastsByStartDay`(시작일 d 이전에 만든 가장 늦은 실행, 과거 기준일 백필은 [ai.md 수요 예측](ai.md#수요-예측))다. 버전은 둘 다 `app.forecast.model-version`.
+      - 표본 시작일 = max(오늘 − 90일, 그 품목의 첫 판매 차감일) ~ 마지막 완료일 − n + 1. 마지막 완료일 = 어제와 판매 수집 완료일(`IntegrationService.salesCompleteThrough`) 중 이른 날 (완료일을 모르면 어제). 기간 안에 소모가 없는 날은 0 으로 센다. 분위수는 선형 보간(type 7)이고 소수 셋째 자리에서 반올림한다.
+      - 쓰는 메뉴 중 **하나라도** n일 중 지금 예측이 빈 날이 있으면 E(n)을 구하지 않는다 (메뉴를 빼고 계산하지 않는다, 근거 `missingMenus`). 표본도 그 기간 예측이 하나라도 비면 예측 표본이 아니다. n 이 14일(모델 예측 길이)보다 길면 E(n)을 구하지 않는다 (근거 `horizonExceeded`).
+      - 과거 기준일 예측은 모델 학습 기간과 겹칠 수 있어 오차가 실제보다 작게 나올 수 있다 (근거 `errorInSample`). 95% 는 초기 운영 기준이고 실제 소모가 기준을 넘는 빈도로 검증한다.
+    - **목표 확보 수량** (`InventoryPolicyCalculator`, `ml/nansogong_ml/replenishment/README.md` 3장)은 발주 검토 기준과 **따로** 계산한다 (목표를 못 구해도 발주 검토 기준은 정한다): 날별 예상 소모 = Σ 메뉴 예측 × 사용량, 날별 상한 차이 = Σ 메뉴 (상한 − 예측) × 사용량, 여유 재고 SS(n) = √(앞 n일 상한 차이²의 합). `target_qty` = (L + 7)일 예상 소모 + SS(L + 7). 필요한 기간에 예측이 하루도 없는 메뉴는 빼고 계산하고 `menusWithoutForecast` 에 남긴다. 예측이 중간에 끊기면 끊긴 날까지만 본다. 못 정하면 비우고 근거 `targetReason`(`NO_FORECAST` · `FORECAST_TOO_SHORT`)을 남긴다.
+      예) 라떼 1잔 우유 200ml, 예측 하루 40잔 · 상한 50잔, 배송 2일 → `target_qty` 72,000 + 6,000 = 78,000ml
+    - 정하지 못하면 기준을 **비우고**(0 이 아니다 → `NO_THRESHOLD`) `policy_basis.reason` 에 사유를 남긴다: `NO_USAGE`(쓰는 메뉴 레시피 없음) · `NO_SUPPLIER`(주 거래처 없음) · `NO_LEAD_TIME`(배송 기간 모름) · `NOT_ENOUGH_HISTORY`(과거 표본 28개 미만).
+    - 근거 `policy_basis` (camelCase): `method` · `autoReorderPoint` · `protectionDays` · `leadTimeDays` · `bufferDays` · `expectedUse` · `errorP95` · `actualUseP95` · `sampleCount` · `sampleFrom` · `sampleTo` · `usageScope` · `errorInSample` · `horizonExceeded` · `missingMenus` · 목표 수량 근거(`targetQty` · `expectedUseTargetDays` · `safetyStockTargetDays` · `reviewDays` · `menusWithoutForecast` · `targetReason`) · `forecastFrom` · `forecastModelVersion` · `forecastDataAsOf` · `dailyUse`(기준일부터 날별 예상 소모, 최대 14일) · `calculatedAt`. 재고 현황 응답의 `policy` 로 요약해 보여 준다. 데모 데이터에 미리 넣은 예전 모양(`basis` · `dailyUsage`)은 작업이 처음 돌 때 덮어쓴다.
     - **소진 예상일** (재고 현황 `expectedDepletionDate`, 구현-3-8): 읽을 때마다 지금 추정 재고에서 오늘부터 `dailyUse` 를 하루씩 빼서 0 이하가 되는 날. 추정 재고가 0 이하면 오늘이다. 예상 소모를 모르거나(산정 전 · 실패) 14일 안에 떨어지지 않으면 비운다. 입고 예정은 넣지 않는다.
     - 소비기한은 입고분(`receipt_item`) 기능이 생긴 뒤 재고 현황에 더한다.
+18. **품목 부족 기준 설정** (#327, `GET` · `PUT /api/stores/{storeId}/inventory-items/{itemId}/reorder-setting`, `InventoryReorderSettingService`)
+    - 모드: `AUTO`(17의 자동값) · `MANUAL`(사장님이 정한 수량, `item.manual_reorder_point`). 최종 기준 `reorder_point` = `MANUAL` 이면 직접 지정 수량, `AUTO` 면 자동값. 재고 현황 · 홈 · 부족 알림 · 발주 검토가 모두 이 값을 쓴다 (16).
+    - 매일 계산은 직접 지정값을 덮어쓰지 않는다. 자동값과 근거(`policy_basis.autoReorderPoint`)는 직접 지정 중에도 계속 갱신하고, `AUTO` 로 돌아가면 그 최신 자동값을 바로 쓴다 (없으면 `NO_THRESHOLD`). 돌아가면 직접 지정 수량은 지운다.
+    - 여유 일수 0 ~ 7 (기본 1). 직접 지정 중에도 저장해 두고 자동으로 돌아가면 쓴다. 자동 모드에서 바꾸면 커밋 뒤 그 매장을 다시 계산한다.
+    - 수량은 관리 단위다. 화면은 구매 단위(팩)로 받아 바꿔 보낸다 (예: 1팩 = 1,000ml, "5팩" → 5,000).
+    - 검증: `MANUAL` 인데 수량 없음 · `AUTO` 인데 수량 있음 · 여유 일수 범위 밖 · 음수 → 400. 다른 매장 403, 없는 품목 404, 사용 중지 품목 저장 409 (조회는 된다).
+    - 재고 현황 응답 줄에 `reorderMode` 를 준다.
 
 ## 재고 부족 알림
 
