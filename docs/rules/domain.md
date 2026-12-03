@@ -13,7 +13,7 @@
 |---|---|---|---|---|
 | 회원 · 인증 | `Auth…`, `Member…` | `/api/auth/**`, `/api/me` | UF-01, 02 | 구현-1-1, 1-3, 1-4, 1-5, 7-1, 7-2 |
 | 매장 | `Store…` | `/api/stores/**` | UF-01, 02 | 구현-1-2, 1-6 |
-| 연동 | `Integration…`, `Pos…` | `/api/stores/{storeId}/integrations/**` | UF-03, 04 | 구현-1-7 ~ 1-12, 1-14 |
+| 연동 | `Integration…`, `Pos…` | `/api/stores/{storeId}/integrations/**`, `/api/webhooks/tossplace` | UF-03, 04 | 구현-1-7 ~ 1-12, 1-14 |
 | 날씨 | `Weather…` | `/api/stores/{storeId}/weather` | UF-02, 05 | 구현-1-13 |
 | 홈 | `Home…` | `/api/stores/{storeId}/home/**` | UF-05, 06 | 구현-2-1 ~ 2-5 |
 | 쿠폰 | `Coupon…` | `/api/stores/{storeId}/coupons/**` | UF-07, 08 | 구현-2-6 ~ 2-8, 5-6 |
@@ -518,6 +518,30 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
 5. 다른 매장·없는 연동·POS가 아닌 연동은 `400 INTEGRATION_INVALID_POS`, 완료일이 null·오늘·미래면 `400 INTEGRATION_INVALID_COMPLETE_THROUGH`다. 매장 소유권은 호출하는 쪽이 확인한다. 해제 후 늦게 끝난 수집의 완료 기록도 받지만 매장 완료일 집계에서는 제외한다.
 6. 기존 `sync_state`의 다른 수집 종류와 `order`의 다른 키를 보존한다. `last_synced_at`과 연동 상태는 바꾸지 않는다. `Integration`은 바뀐 칸만 UPDATE해 먼저 읽어 둔 엔티티의 다른 칸을 저장해도 그사이 커밋된 완료일을 덮지 않는다. 조회는 수요 예측 입력(`AgentForecastInputService.build`)이 부른다. 실제 POS 판매 수집기의 기록 호출 연결은 별도이며, 현재 이 기록 메서드를 자동으로 부르는 수집기는 없다.
 
+## 토스 POS 연결 · 해제
+
+사장님이 토스플레이스 가맹점을 매장에 연결하고 해제한다 (UF-03 1 · 2 · 8단계, #351). 토스 Open API 는 앱 하나의 키(`x-access-key` · `x-secret-key`)로 모든 가맹점을 부르고, 가맹점이 토스에서 우리 앱을 "사용"으로 켜야 그 가맹점을 부를 수 있다. 그래서 연동에는 가맹점 ID(`merchantId`)만 둔다.
+
+1. 연결: `POST /api/stores/{storeId}/integrations/toss-place` `{ merchantId }` → 201 `IntegrationConnectionResponse`. 내 매장만(`checkOwner`). `merchantId` 는 토스 매장 ID 숫자(18자리까지, 0으로 시작하지 않음)이고, POS 로그인용 매장고유번호 10자리와 다른 값이다. 모양이 틀리면 400.
+2. 토스 `GET /merchants/{merchantId}` 로 확인한다. DB 트랜잭션 밖에서 부르고, 실패하면 아무것도 저장하지 않는다.
+   | 토스 응답 | 우리 응답 |
+   |---|---|
+   | 200, `resultType` `SUCCESS`, `success.id` = `merchantId` | 저장 |
+   | 403 (앱 사용 안 켬, `4030`) | 403 `INTEGRATION_TOSS_APP_NOT_ENABLED` "토스 POS 에서 난소공 앱 사용을 켜 주세요" |
+   | 404 · 400 | 404 `INTEGRATION_TOSS_MERCHANT_NOT_FOUND` "가맹점 ID 를 확인해 주세요" |
+   | 연결 실패 · 5xx · 401 · 429 · 응답 모양이 틀림 · 다른 가맹점 정보 | 503 `INTEGRATION_TOSS_UNAVAILABLE` |
+   | (앱 키 미설정) | 503 `INTEGRATION_TOSS_NOT_CONFIGURED`. 서버는 뜬다 |
+   - 매장 정보의 사업자번호 · 대표자 · 전화번호는 읽지 않는다 (저장 · 로그 · 응답 금지). 토스 응답 원문 · 키는 오류 · 로그에 넣지 않는다.
+3. 저장: `external_store_id` = `merchantId`, `auth_ref` = `env:TOSSPLACE_ACCESS_KEY` (앱 키가 있는 위치. 연동마다 저장할 비밀값이 없다).
+   - 해제하지 않은 같은 `merchantId` 연동이 있으면 이 매장 · 다른 매장 모두 409 `INTEGRATION_TOSS_ALREADY_CONNECTED` 이고 토스를 부르지 않는다.
+   - **이 매장이 해제한 같은 `merchantId` 행이 있으면 새 행을 만들지 않고 그 행을 다시 연결한다** (`CONNECTED`, `connected_at` 새로, `disconnected_at` 비움). `integration_id` 가 그대로라 지난 판매 · POS 메뉴 연결이 이어진다. `UNIQUE (provider, external_store_id)` 가 해제한 행에도 걸리기 때문이다. 다른 매장이 해제한 `merchantId` 는 409.
+   - 같은 가맹점을 동시에 연결하면 하나만 저장되고 나머지는 409.
+4. 저장과 같은 트랜잭션에서 `PosIntegrationConnectedEvent` 를 발행한다 → 커밋 뒤 POS 메뉴를 한 번 불러온다 ([POS 메뉴 연결](#pos-메뉴-연결) 10). 응답은 불러오기가 끝난 뒤 간다. 불러오기가 실패해도 연결은 그대로다.
+5. 해제: `POST /api/stores/{storeId}/integrations/{integrationId}/disconnect` → 200. 내 매장의 토스 연동만 (다른 매장 연동 번호는 404, 다른 종류는 400 `INTEGRATION_NOT_TOSS_PLACE`). `status` = `DISCONNECTED`, `disconnected_at` 을 남긴다. 행 · 지난 판매 · POS 메뉴 연결은 지우지 않는다. 이미 해제했으면 그대로 200.
+   - 해제하면 POS 메뉴 정기 불러오기 · [판매 수집 완료일](#판매-수집-완료일) 계산에서 빠진다.
+6. 화면: 설정 > 연동 관리(`/settings/integrations`)의 토스 POS 카드. 해제하지 않은 연동이 없으면 가맹점 ID 를 넣어 연결하고, 연결되면 POS 메뉴 연결 화면으로 이어 준다. 연결돼 있으면 상태 · 가맹점 ID · 최근 동기화와 해제 버튼을 보여 준다.
+7. 토스 호출은 `tossPlaceRestClient` 다 (주소 `app.external.tossplace-base-url`, 키 `TOSSPLACE_ACCESS_KEY` · `TOSSPLACE_ACCESS_SECRET`). 로컬은 목업이고 목업에는 가짜 키만 보낸다. 시뮬레이터용 `posRestClient`(메뉴 · 쿠폰)는 따로 두고, 기능마다 토스로 옮긴 뒤(#344 메뉴, #352 판매, 쿠폰) 없앤다.
+
 ## POS 메뉴 연결
 
 POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 · 6단계). 주소는 `/api/stores/{storeId}/integrations/{integrationId}/pos-menu-mappings` 이고, 연결은 POS 연동마다 따로 있다.
@@ -537,8 +561,25 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 8. 목록의 미연결 행에는 이름이 비슷한 앱 메뉴 후보를 최대 3개 준다 (`pg_trgm` 유사도, 띄어쓰기를 빼고 비교, 비활성 메뉴 제외). 옵션 행은 그 POS 메뉴가 연결된 앱 메뉴의 옵션 중에서만 찾는다. 후보는 제안이고, 연결은 사장님이 고른다.
    - 한 페이지 후보는 쿼리 한 번으로 찾고, 목록 한 페이지는 최대 100행이다 (요청의 `size` 가 더 커도).
 9. 연결된 기본 메뉴에는 지금 레시피가 있는지(`recipeReady`)를 함께 준다. 연결해도 레시피가 없으면 판매가 `NEEDS_FIX` 가 된다.
-10. MVP 는 POS 시뮬레이터라 불러오기에 매장 구분 · 인증을 보내지 않는다. 연동 직후 자동 불러오기 · 주기적 불러오기는 아직 없다 (사장님이 버튼으로 부른다).
+10. MVP 는 POS 시뮬레이터라 불러오기에 매장 구분 · 인증을 보내지 않는다 (토스플레이스 Open API 로 바꾸는 일은 #344). 버튼 말고도 자동으로 불러온다 (#312):
+    - **연동 직후**: POS 연동을 연결하는 쪽이 연결 트랜잭션 안에서 `PosIntegrationConnectedEvent(storeId, integrationId)` 를 발행하면, 커밋된 뒤 한 번 불러온다 (롤백하면 안 부른다). [토스 POS 연결](#토스-pos-연결--해제)이 발행한다 (해제한 연동을 다시 연결할 때도).
+    - **매일 03:40**: 해제(`DISCONNECTED`)하지 않은 모든 POS 연동을 불러온다 (`PosMenuSyncJob`). 정기 작업 스레드를 붙잡지 않게 전용 스레드에서 돌고, 서버가 여러 대여도 같은 회차는 한 번만 돈다 (ShedLock `posMenuSync`, 일찍 끝나도 30분 잠금 유지, 최대 50분). `app.menu.pos-sync-job-enabled` (기본 `true`)로 끄고 켠다.
+    - 요청자가 없어서 회원 권한은 확인하지 않고(`syncWithoutOwnerCheck`), 나머지 규칙(1 ~ 3)은 버튼과 같다. 실패하면 그 연동만 건너뛰고 로그만 남긴다 (아무것도 저장하지 않음, 연결은 그대로). 다음 연동은 계속하고, 다음 날 다시 부른다.
 11. 화면은 `/settings/integrations/pos-menus` 다 (#155). POS 연동은 `GET /api/stores/{storeId}/integrations?provider=TOSS_PLACE` 로 고른다 (연결 상태 · 마지막 동기화 시각만, 인증 참조는 주지 않는다). 메뉴 관리 · 메뉴 분석의 'POS 미연결' 안내에서 이 화면으로 이어진다. 오류는 `{ code, message }` 다.
+
+## 토스플레이스 웹훅 수신
+
+토스플레이스가 보내는 웹훅(앱 설치/해제 · 매장 · 카탈로그 · 주문 · 결제)을 받는다 (#353). 주소는 `POST /api/webhooks/tossplace` 이고, 로그인 없이 받는 대신 서명으로 토스가 보낸 것인지 확인한다. 형식은 [토스 웹훅 문서](https://docs.tossplace.com/reference/open-api/webhook.html)를 따른다.
+
+1. 서명: `x-toss-signature` = `v1=` + hex(HMAC-SHA256(웹훅 secret, `{x-toss-timestamp}.{원문 본문}`)). secret 은 토스 개발자센터 웹훅 설정의 "서명 정보"(환경변수 `TOSSPLACE_WEBHOOK_SECRET`)로, 앱 키(`x-access-key` · `x-secret-key`)와 다른 값이다.
+   - 서명이 틀리거나 없거나, `x-toss-timestamp`(epoch 밀리초)가 지금과 5분 넘게 차이 나면 401 (`INTEGRATION_WEBHOOK_INVALID_SIGNATURE`).
+   - secret 이 설정되지 않았으면 503 (`INTEGRATION_WEBHOOK_NOT_CONFIGURED`). 서버는 뜬다.
+   - 본문은 1MB 까지만 받는다. 서명을 확인하기 전에 `Content-Length` 로 먼저 보고, 길이가 없으면 읽으면서 센다. 넘으면 413 (`INTEGRATION_WEBHOOK_TOO_LARGE`).
+2. 서명은 맞는데 본문이 JSON 이 아니거나 `id` · `type` 이 없거나, `id` 가 `x-toss-webhook-id` 와 다르면 400 (`INTEGRATION_WEBHOOK_INVALID_PAYLOAD`).
+3. 토스는 같은 이벤트를 두 번 이상 보낼 수 있다(최소 한 번 전달). 이벤트 `id` 를 Redis 에 7일 기억해서 같은 이벤트는 한 번만 받는다. 다시 온 이벤트도 200 으로 답한다. 이벤트 순서는 보장되지 않는다.
+4. 모르는 이벤트 종류도 200 으로 받는다 (토스가 실패로 보고 다시 보내지 않게).
+5. **지금은 받기만 한다.** 받은 이벤트로 연동 · 메뉴 · 판매를 바꾸지 않는다. 로그에는 종류 · 이벤트 ID · 전달 ID · `merchantId` · 칸 이름 구조(값 없음)만 남긴다. 본문 값은 저장 · 로그하지 않는다 (매장 · 주문 이벤트에 사업자번호 · 전화번호가 있을 수 있다).
+6. 아직 하지 않은 것: 앱 설치 → 연동 연결 · 해제 (#351), 카탈로그 → [POS 메뉴 연결](#pos-메뉴-연결) 다시 불러오기 (#312 · #344), 주문 → 판매 수집 (#352).
 
 ## 매출 집계
 
@@ -695,7 +736,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 매출 분석 화면(#215)의 "AI 원인 분석" · "매출에 따른 운영 제안"이다. 칸 · 흐름은 [계약](../../contracts/sales-analysis/README.md)에 있다.
 
 1. 작업은 기존 `OPERATIONS_ANALYSIS` 하나에 `request_params.scope` 로 업무를 나눈다 (매출 `SALES`, 홈 `HOME` — [홈 AI 운영 분석](#홈-ai-운영-분석-165)). 원인 분석과 운영 제안은 작업 하나로 만든다.
-2. 시작 `POST /api/stores/{storeId}/agent/sales-analysis` (`AgentAnalysisController`): 새로 시작하면 202, 같은 기간 · 비교 기간이 진행 중이면 그 작업을 200. 기간 규칙은 매출 보기와 같다 (양 끝 포함 최대 366일, 비교 기간은 둘 다 넣거나 둘 다 뺀다). 오류는 `{ code, message }`: 기간 · 형식 `400 INVALID_REQUEST`, 남의 매장 `403 FORBIDDEN`.
+2. 시작 `POST /api/stores/{storeId}/agent/sales-analysis` (`AgentAnalysisController`): 새로 시작하면 202, 같은 기간 · 비교 기간이 진행 중이면 그 작업을 200. 기간 규칙은 매출 보기와 같다 (양 끝 포함 최대 366일, 비교 기간은 둘 다 넣거나 둘 다 뺀다). 여기에 더해 분석 기간 · 비교 기간은 **어제(한국 날짜)까지만** 된다: 오늘은 판매가 아직 다 들어오지 않아 매출이 줄어든 것처럼 보이기 때문이다. 시작 · 조회 모두 오늘이 들면 400 이다 (작업 입력을 다시 읽을 때는 보지 않는다). 화면은 기본 기간을 어제까지로 두고, 오늘이 든 기간을 고르면 어제까지로 잘라 보낸다. 오류는 `{ code, message }`: 기간 · 형식 `400 INVALID_REQUEST`, 남의 매장 `403 FORBIDDEN`.
 3. 업무 키 `sales-analysis:{from}-{to}:{compareFrom}-{compareTo}` (`yyyyMMdd`, 비교 기간이 없으면 `:none`). 비교 기간이 다르면 다른 업무다.
 4. 분석은 **새 제안을 만들지 않는다.** 운영 제안은 이 매장의 기존 제안을 `suggestionId` 로만 가리키고, 새 발주 · 쿠폰이 필요하면 `suggestionId: null` 로 이동 안내만 한다. 근무 · 가격 · 발주 · 쿠폰을 자동으로 바꾸지 않는다.
 5. 결과 저장 때는 가리키는 제안이 이 매장 · 같은 유형인지만 본다. 상태는 보지 않는다 (분석 도중 승인될 수 있다). 조회 `GET …/agent/sales-analysis?from=&to=&compareFrom=&compareTo=` 가 그 제안의 지금 상태를 함께 준다.

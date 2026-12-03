@@ -49,6 +49,9 @@ app:
   # 🤖 Python AI 워커 → Spring 내부 API(/internal/**) 토큰. 비밀 nansogong/prod 에서 온다. 없으면 서버가 뜨지 않는다
   internal:
     token: ${INTERNAL_API_TOKEN}
+  # 🧾 토스플레이스 웹훅 서명 secret (#353). 없어도 서버는 뜨고 웹훅만 503
+  tossplace:
+    webhook-secret: ${TOSSPLACE_WEBHOOK_SECRET:}
   # 🧠 Spring → Python AI 서비스 호출. 이 파일은 prod(aws, prod)만 읽는다
   #    주소는 배포 스크립트(infra/codedeploy/scripts/start.sh)가 같은 서버의 컨테이너 주소로 넣고, 토큰은 비밀 nansogong/prod 에서 온다
   #    둘 중 하나라도 없으면 서버가 뜨지 않는다 (배포 실패 → 자동 롤백)
@@ -71,6 +74,10 @@ app:
     naver-client-id: ${NAVER_CLIENT_ID}
     naver-client-secret: ${NAVER_CLIENT_SECRET}
     pos-base-url: ${POS_BASE_URL}         # MVP 목업 서버 주소 (AWS 에 목업을 어디에 띄울지 정한 뒤 입력)
+    # 토스플레이스 Open API (#351). 키가 없어도 서버는 뜨고, 토스 POS 연결 등 토스를 부르는 기능만 503
+    tossplace-base-url: ${TOSSPLACE_BASE_URL:https://open-api.tossplace.com/api-public/openapi/v1}
+    tossplace-access-key: ${TOSSPLACE_ACCESS_KEY:}
+    tossplace-access-secret: ${TOSSPLACE_ACCESS_SECRET:}
     supplier-base-url: ${SUPPLIER_BASE_URL}
     mydata-base-url: ${MYDATA_BASE_URL}
 

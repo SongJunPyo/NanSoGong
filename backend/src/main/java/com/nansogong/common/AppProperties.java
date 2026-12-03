@@ -27,7 +27,8 @@ public record AppProperties(
         @Valid @NotNull Inventory inventory,
         @Valid @NotNull AiService aiService,
         @Valid @NotNull Forecast forecast,
-        @Valid @NotNull Coupon coupon
+        @Valid @NotNull Coupon coupon,
+        Tossplace tossplace        // 일부러 @NotNull 없음: secret 이 비어도 서버는 뜨고, 웹훅만 503 이 된다
 ) {
     public record Cors(@NotNull List<String> allowedOrigins) {}
 
@@ -50,6 +51,11 @@ public record AppProperties(
     // Python AI 워커 → Spring /internal/** 토큰 (환경변수 INTERNAL_API_TOKEN)
     public record Internal(String token) {
         @Override public String toString() { return "Internal[redacted]"; }
+    }
+
+    // 토스플레이스 웹훅 서명 secret (#353, 환경변수 TOSSPLACE_WEBHOOK_SECRET). 앱 키(x-access-key · x-secret-key)와 다른 값이다
+    public record Tossplace(String webhookSecret) {
+        @Override public String toString() { return "Tossplace[redacted]"; }
     }
 
     // Spring → Python AI 서비스 (#82). baseUrl · token 은 일부러 @NotBlank 없음: 비어도 서버는 뜨고 AI 작업 요청만 503
@@ -93,12 +99,23 @@ public record AppProperties(
             @NotBlank String kakaoBaseUrl,
             String kakaoRestApiKey,
             String kmaServiceKey,
-            @NotBlank String tourBaseUrl
+            @NotBlank String tourBaseUrl,
+            // 토스플레이스 Open API (#351). 키는 앱 하나의 키 쌍(x-access-key · x-secret-key)이라 모든 가맹점에 같은 값을 쓴다.
+            // 키는 일부러 @NotBlank 없음: 비어도 서버는 뜨고, 토스를 부르는 기능만 503
+            @NotBlank String tossplaceBaseUrl,
+            String tossplaceAccessKey,
+            String tossplaceAccessSecret
     ) {
         public boolean kakaoMock() { return isMock(kakaoBaseUrl, "/kakao"); }
         public boolean kmaMock() { return isMock(kmaBaseUrl, "/kma"); }
         public boolean tourMock() { return isMock(tourBaseUrl, "/tour"); }
         public boolean naverMock() { return isMock(naverDatalabBaseUrl, "/naver/v1/datalab"); }
+        public boolean tossplaceMock() { return isMock(tossplaceBaseUrl, "/tossplace/api-public/openapi/v1"); }
+        /** 키 두 개가 다 있어야 토스를 부른다 (목업은 키 없이도 부른다) */
+        public boolean tossplaceConfigured() {
+            return tossplaceMock() || (tossplaceAccessKey != null && !tossplaceAccessKey.isBlank()
+                    && tossplaceAccessSecret != null && !tossplaceAccessSecret.isBlank());
+        }
 
         private static boolean isMock(String baseUrl, String path) {
             URI uri = URI.create(baseUrl);
