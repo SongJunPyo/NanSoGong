@@ -10,6 +10,8 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Map;
@@ -27,6 +29,8 @@ public class IntegrationWebhookService {
     /** 토스는 최소 한 번 보내고 재시도 기간을 문서에 적지 않았다. 이 기간 안에 다시 온 같은 이벤트는 건너뛴다 */
     static final Duration DEDUP_TTL = Duration.ofDays(7);
     static final String DEDUP_KEY_PREFIX = "integration:webhook:tossplace:";
+    /** 토스 이벤트는 크지 않다. 이보다 큰 본문은 서명 확인 전에 413 */
+    static final int MAX_BODY_BYTES = 1024 * 1024;
     private static final int MAX_WEBHOOK_ID_LENGTH = 100;
     private static final int MAX_SHAPE_PATHS = 300;
 
@@ -91,6 +95,17 @@ public class IntegrationWebhookService {
         log.info("토스플레이스 웹훅 받음 type={} webhookId={} deliveryId={} merchantId={} createdAt={} shape={}",
                 type, id, safe(deliveryId), merchantId, text(event, "createdAt"), shape(event));
         return Result.RECEIVED;
+    }
+
+    /**
+     * 본문을 상한(1MB)까지만 읽는다. 로그인 없이 여는 주소라 서명을 확인하기 전에 큰 본문을 메모리에 올리지 않게 한다.
+     * Content-Length 가 넘으면 읽지 않고 413, 길이가 없으면(chunked) 읽으면서 세다가 넘으면 413.
+     */
+    public byte[] readBody(long contentLength, InputStream in) throws IOException {
+        if (contentLength > MAX_BODY_BYTES) throw IntegrationWebhookException.tooLarge();
+        byte[] body = in.readNBytes(MAX_BODY_BYTES + 1);
+        if (body.length > MAX_BODY_BYTES) throw IntegrationWebhookException.tooLarge();
+        return body;
     }
 
     /** 칸 이름 구조만 (값 없음). 예: [app, createdAt, data.item.id, data.item.options[].name, id, merchantId, type] */

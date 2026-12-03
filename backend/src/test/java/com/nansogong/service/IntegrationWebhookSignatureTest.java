@@ -71,6 +71,20 @@ class IntegrationWebhookSignatureTest {
     }
 
     @Test
+    void 본문은_1MB_까지만_읽는다() throws Exception {
+        var service = new IntegrationWebhookService(props(SECRET), null, JsonMapper.builder().build());
+        int max = IntegrationWebhookService.MAX_BODY_BYTES;
+
+        assertThat(service.readBody(max, new java.io.ByteArrayInputStream(new byte[max]))).hasSize(max);
+        assertThat(service.readBody(-1, new java.io.ByteArrayInputStream(BODY))).isEqualTo(BODY);     // 길이 없음(chunked)
+        assertThatThrownBy(() -> service.readBody(max + 1L, new java.io.ByteArrayInputStream(new byte[0])))   // 길이만 보고 막음
+                .isInstanceOf(IntegrationWebhookException.class)
+                .satisfies(e -> assertThat(((IntegrationWebhookException) e).getStatusCode().value()).isEqualTo(413));
+        assertThatThrownBy(() -> service.readBody(-1, new java.io.ByteArrayInputStream(new byte[max + 1])))  // 길이 없으면 읽으면서 셈
+                .isInstanceOf(IntegrationWebhookException.class);
+    }
+
+    @Test
     void secret_이_없으면_503() {
         var service = new IntegrationWebhookService(props(null), null, JsonMapper.builder().build());
 

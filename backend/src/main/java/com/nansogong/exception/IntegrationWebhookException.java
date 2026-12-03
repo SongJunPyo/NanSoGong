@@ -19,6 +19,11 @@ public class IntegrationWebhookException extends BusinessException {
         return new IntegrationWebhookException(HttpStatus.BAD_REQUEST, "INTEGRATION_WEBHOOK_INVALID_PAYLOAD", message);
     }
 
+    /** 본문이 상한보다 크다. 서명을 확인하기 전에 막는다 */
+    public static IntegrationWebhookException tooLarge() {
+        return new IntegrationWebhookException(HttpStatus.valueOf(413), "INTEGRATION_WEBHOOK_TOO_LARGE", "웹훅 본문이 너무 큽니다");
+    }
+
     /** 서명 secret 이 설정되지 않았다. 503 이면 토스가 나중에 다시 보낼 수 있다 */
     public static IntegrationWebhookException notConfigured() {
         return new IntegrationWebhookException(HttpStatus.SERVICE_UNAVAILABLE, "INTEGRATION_WEBHOOK_NOT_CONFIGURED", "웹훅 수신이 설정되지 않았습니다");

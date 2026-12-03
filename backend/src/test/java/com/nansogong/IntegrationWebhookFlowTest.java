@@ -97,6 +97,17 @@ class IntegrationWebhookFlowTest {
     }
 
     @Test
+    void 본문이_1MB_를_넘으면_서명_확인_전에_413() throws Exception {
+        String id = UUID.randomUUID().toString();
+        String big = event(id, "_test.v1").replace("\"data\":{", "\"data\":{\"pad\":\"" + "a".repeat(1024 * 1024) + "\",");
+
+        send(id, big, now(), null)          // 서명은 맞지만 크기에서 먼저 막는다
+                .andExpect(status().isPayloadTooLarge())
+                .andExpect(jsonPath("$.code").value("INTEGRATION_WEBHOOK_TOO_LARGE"));
+        assertThat(redis.hasKey("integration:webhook:tossplace:" + id)).isFalse();
+    }
+
+    @Test
     void 열어_둔_것은_웹훅_POST_하나뿐() throws Exception {
         mvc.perform(post("/api/webhooks/other").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isUnauthorized());

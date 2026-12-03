@@ -13,7 +13,7 @@
 |---|---|---|---|---|
 | 회원 · 인증 | `Auth…`, `Member…` | `/api/auth/**`, `/api/me` | UF-01, 02 | 구현-1-1, 1-3, 1-4, 1-5, 7-1, 7-2 |
 | 매장 | `Store…` | `/api/stores/**` | UF-01, 02 | 구현-1-2, 1-6 |
-| 연동 | `Integration…`, `Pos…` | `/api/stores/{storeId}/integrations/**` | UF-03, 04 | 구현-1-7 ~ 1-12, 1-14 |
+| 연동 | `Integration…`, `Pos…` | `/api/stores/{storeId}/integrations/**`, `/api/webhooks/tossplace` | UF-03, 04 | 구현-1-7 ~ 1-12, 1-14 |
 | 날씨 | `Weather…` | `/api/stores/{storeId}/weather` | UF-02, 05 | 구현-1-13 |
 | 홈 | `Home…` | `/api/stores/{storeId}/home/**` | UF-05, 06 | 구현-2-1 ~ 2-5 |
 | 쿠폰 | `Coupon…` | `/api/stores/{storeId}/coupons/**` | UF-07, 08 | 구현-2-6 ~ 2-8, 5-6 |
@@ -547,6 +547,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 1. 서명: `x-toss-signature` = `v1=` + hex(HMAC-SHA256(웹훅 secret, `{x-toss-timestamp}.{원문 본문}`)). secret 은 토스 개발자센터 웹훅 설정의 "서명 정보"(환경변수 `TOSSPLACE_WEBHOOK_SECRET`)로, 앱 키(`x-access-key` · `x-secret-key`)와 다른 값이다.
    - 서명이 틀리거나 없거나, `x-toss-timestamp`(epoch 밀리초)가 지금과 5분 넘게 차이 나면 401 (`INTEGRATION_WEBHOOK_INVALID_SIGNATURE`).
    - secret 이 설정되지 않았으면 503 (`INTEGRATION_WEBHOOK_NOT_CONFIGURED`). 서버는 뜬다.
+   - 본문은 1MB 까지만 받는다. 서명을 확인하기 전에 `Content-Length` 로 먼저 보고, 길이가 없으면 읽으면서 센다. 넘으면 413 (`INTEGRATION_WEBHOOK_TOO_LARGE`).
 2. 서명은 맞는데 본문이 JSON 이 아니거나 `id` · `type` 이 없거나, `id` 가 `x-toss-webhook-id` 와 다르면 400 (`INTEGRATION_WEBHOOK_INVALID_PAYLOAD`).
 3. 토스는 같은 이벤트를 두 번 이상 보낼 수 있다(최소 한 번 전달). 이벤트 `id` 를 Redis 에 7일 기억해서 같은 이벤트는 한 번만 받는다. 다시 온 이벤트도 200 으로 답한다. 이벤트 순서는 보장되지 않는다.
 4. 모르는 이벤트 종류도 200 으로 받는다 (토스가 실패로 보고 다시 보내지 않게).
