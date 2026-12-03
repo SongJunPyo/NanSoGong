@@ -1,6 +1,6 @@
 # 신메뉴 추천 내부 API 계약 예시 (#133 · #132)
 
-Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주고받는 JSON 예시입니다. Java(`NewMenuContractTest`)가 이 파일로 모양을 검증합니다. Python 계약 테스트도 같은 파일을 읽게 붙여 주세요 (#132).
+Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주고받는 JSON 예시입니다. Java(`NewMenuContractTest`)와 Python(`ai/tests/test_new_menu_contracts.py`)이 이 파일로 모양을 검증합니다.
 칸 이름 · 모양을 바꿀 때는 이 파일을 먼저 고치고, 양쪽 테스트가 모두 통과해야 합니다. 키 · 숫자 · `null` 규칙은 [레시피 초안 계약](../recipe-draft/README.md)과 같습니다.
 
 | 파일 | API | Java 타입 |
