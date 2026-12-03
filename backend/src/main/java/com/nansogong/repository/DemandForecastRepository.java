@@ -38,4 +38,7 @@ public interface DemandForecastRepository extends JpaRepository<DemandForecast, 
 
     /** 이 예측 실행(매장 · 버전 · 집계 시각)을 이미 저장했는가 */
     boolean existsByStoreIdAndModelVersionAndDataAsOf(Long storeId, String modelVersion, Instant dataAsOf);
+
+    /** 이 매장 · 집계 시각의 예측 실행이 (버전과 관계없이) 있는가 (#356 백필: 응답 버전을 부르기 전에는 모른다) */
+    boolean existsByStoreIdAndDataAsOf(Long storeId, Instant dataAsOf);
 }

@@ -115,6 +115,16 @@ class AgentForecastAsOfFlowTest {
     }
 
     @Test
+    void 받은_날이_14일이_안_되는_기준일은_요청을_만들지_않는다() {
+        // 첫 판매 10-20 → 11-02 기준이면 받은 날 13일 (Python 이 INSUFFICIENT_DATA 로 답해 저장되지 않고, 백필이 매시간 다시 부르게 된다)
+        assertThat(inputService.buildAsOf(storeId, menus, List.of(), LocalDate.of(2026, 11, 2))).isEmpty();
+        assertThat(inputService.buildAsOf(storeId, menus, List.of(), LocalDate.of(2026, 11, 3))).isPresent();
+        // 수집 완료일(12-01) 뒤라 받은 날이 14일이 안 된다: 12-16 기준 → 분석 11-18 ~ 12-15 중 완료 11-18 ~ 12-01 = 14일
+        assertThat(inputService.buildAsOf(storeId, menus, List.of(), LocalDate.of(2026, 12, 16))).isPresent();
+        assertThat(inputService.buildAsOf(storeId, menus, List.of(), LocalDate.of(2026, 12, 17))).isEmpty();
+    }
+
+    @Test
     void 기준일_실행은_그날_04시를_dataAsOf_로_저장한다() {
         AI.responder.set(ForecastTestData::okResponse);
 

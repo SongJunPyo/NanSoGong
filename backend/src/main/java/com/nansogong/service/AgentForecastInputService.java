@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -45,6 +46,8 @@ public class AgentForecastInputService {
     static final int MAX_TARGET_DAYS = 14;   // targetTo ≤ historyTo + 14 (모델이 데이터 마지막 날 다음 14일만 예측)
     /** 기준일 요청의 dataAsOf 시각 (매일 예측 작업 AgentForecastJob 04:00 과 같다) */
     static final int BACKFILL_HOUR = 4;
+    /** Python 이 메뉴를 예측하는 최소 받은 날 수 (contracts/forecast: 14일 미만이면 INSUFFICIENT_DATA) */
+    static final int MIN_RECEIVED_DAYS = 14;
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
     private final SalesSummaryService salesSummaryService;
@@ -93,7 +96,7 @@ public class AgentForecastInputService {
      * 기준일 startDay 의 요청 (#356 과거 예측 백필): 그날 새벽 매일 작업이 돌았다면 보냈을 입력.
      * historyTo = startDay − 1, 분석 28일, 예측 startDay ~ startDay + 13, dataAsOf = startDay 04:00 (한국).
      * 판매 수집 완료일(마지막 동기화 전날과 salesCompleteThrough 중 이른 날) 뒤의 날은 받지 못한 날(null)로 보낸다.
-     * 기본 메뉴가 없거나 · 판매 기록이 없거나 · 첫 판매일이 historyTo 뒤거나 · 완료일을 모르면 empty.
+     * 기본 메뉴가 없거나 · 판매 기록이 없거나 · 완료일을 모르거나 · 분석 기간 중 받은 날이 14일 미만이면 empty.
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Optional<ForecastRequest> buildAsOf(Long storeId, List<ForecastMenu> menus, Collection<String> closedDays, LocalDate startDay) {
@@ -111,8 +114,16 @@ public class AgentForecastInputService {
         }
         LocalDate dayBeforeSync = LocalDate.ofInstant(range.syncedUntil(), KST).minusDays(1);
         LocalDate completeTo = complete.get().isBefore(dayBeforeSync) ? complete.get() : dayBeforeSync;
+        LocalDate historyFrom = historyTo.minusDays(HISTORY_DAYS - 1);
+        // 받은 날(첫 판매일 ~ 수집 완료일 ∩ 분석 기간)이 14일 미만이면 Python 이 INSUFFICIENT_DATA 로 답해 저장되지 않는다.
+        // 그런 날을 보내면 백필이 빠진 날로 보고 매번 다시 부르므로 요청을 만들지 않는다
+        LocalDate receivedFrom = range.receivedFrom().isAfter(historyFrom) ? range.receivedFrom() : historyFrom;
+        LocalDate receivedTo = completeTo.isBefore(historyTo) ? completeTo : historyTo;
+        if (receivedTo.isBefore(receivedFrom) || ChronoUnit.DAYS.between(receivedFrom, receivedTo) + 1 < MIN_RECEIVED_DAYS) {
+            return Optional.empty();
+        }
         Instant dataAsOf = startDay.atTime(BACKFILL_HOUR, 0).atZone(KST).toInstant();
-        return Optional.of(request(storeId, menus, closedDays, dataAsOf, historyTo.minusDays(HISTORY_DAYS - 1), historyTo,
+        return Optional.of(request(storeId, menus, closedDays, dataAsOf, historyFrom, historyTo,
                 startDay, startDay.plusDays(MAX_TARGET_DAYS - 1), range, completeTo));
     }
 
