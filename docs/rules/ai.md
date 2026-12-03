@@ -199,6 +199,12 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
   - 같은 `data_as_of` 로 다시 오면 건너뛴다 (재시도로 같은 결과가 두 번 온 경우).
   - 예측을 쓸 때는 (메뉴, 예측 날짜, `model_version`)마다 `data_as_of` 가 가장 늦은 행을 고른다.
   - `INSUFFICIENT_DATA` · 오류면 저장하지 않는다.
+- **과거 기준일 백필** (`AgentForecastBackfillJob` · `AgentForecastBackfillService`, #356): 재고 부족 기준([domain.md 재고 계산](domain.md#재고-계산))이 "기간이 시작되기 전에 만든 예측"의 오차를 쓰도록, 과거 날마다 그날 새벽에 만들었을 예측을 채운다.
+  - 기준일 d = 오늘 − 90일 ~ 오늘. 입력 판매 d − 28 ~ d − 1, 예측 d ~ d + 13, `dataAsOf` = d 04:00 (한국) (`AgentForecastInputService.buildAsOf`). 판매 수집 완료일 뒤의 날은 받지 못한 날(`null`)로 보낸다. 분석 기간 중 받은 날이 14일 미만이거나, 기록 있는 날(`qty` 있음)이 14일 이상인 메뉴가 하나도 없거나(Python 이 모두 `INSUFFICIENT_DATA` 로 답함), 완료일을 모르면 그 기준일은 요청하지 않는다. 마지막 기준일은 오늘이고, 04시 전이면 어제다.
+  - 그 매장에 `dataAsOf` 의 한국 날짜가 d 인 실행이 이미 있으면 건너뛴다 (매일 04시 작업은 실제 실행 시각으로 저장한다. 데모 데이터 버전 `demo-seasonal-v1` 행은 Python 실행이 아니라 세지 않는다). 서버 시작 1분 뒤와 그 뒤 1시간마다, 매장마다 오래된 날부터 91일(기간 전체)을 한 번에 채운다 (데모 매장 3곳이면 몇 분). Python 호출이 실패하면 그 매장의 회차를 멈추고 다음 회차에 이어서 한다. Python 에 닿지 않으면(`AI_SERVICE_UNAVAILABLE`) 회차 전체를 멈춘다. 전용 스레드 · ShedLock(`agentForecastBackfill`)으로 돈다.
+  - 매일 예측 작업과 같은 설정(`app.forecast.auto-job-enabled`)으로 켜고 끈다. AI 서비스 주소 · 토큰이 없으면 돌지 않는다.
+  - 학습 기간과 겹치는 과거 기준일은 모델이 이미 본 데이터라 오차가 실제보다 작게 나올 수 있다 (재고 근거 `errorInSample`).
+  - 시작일별 예측은 `AgentForecastService.forecastsByStartDay` 로 읽는다 ([domain.md 도메인 사이 메서드 계약](domain.md#도메인-사이-메서드-계약)).
 - Python 장애 시 마지막 예측을 유지하고 기준 시각(`data_as_of`)을 표시한다. 발주 계산이 쓰는 예측 버전은 Spring 설정 `app.forecast.model-version` 으로 고른다 (환경변수 `FORECAST_MODEL_VERSION`, 없으면 데모 데이터 버전 `demo-seasonal-v1`).
   - 응답의 `modelVersion` 이 설정과 달라도 저장한다 (경고 로그). 버전을 바꿀 때는 그 환경의 `demand_forecast` 에 새 버전(`model_version`) 행이 예측할 매장마다 있는지 확인한 뒤 환경변수를 바꾸고 서버를 다시 띄운다. 04:00 작업 로그의 "저장 N곳"은 행을 1개 이상 새로 저장한 매장 수라 참고만 한다 (어느 매장인지 · 어느 버전인지는 행으로 확인한다).
   - 설정을 바꾸기 전까지 저장되는 `lgbm-v2` 예측은 읽는 곳이 없다. 설정을 먼저 바꾸면 새 버전 예측이 없는 매장은 재고 · 발주가 예측을 읽지 못한다.
