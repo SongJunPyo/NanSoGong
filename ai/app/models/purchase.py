@@ -1,6 +1,6 @@
 """발주 제안(PURCHASE_SUGGEST)에서 Spring 과 주고받는 데이터 모양 (#39 계약 초안).
 
-예시 JSON: contracts/purchase-suggest/ (Spring 쪽 #162 P3 리뷰 전 초안이다. 칸이 바뀌면 예시 → 이 파일 순서로 고친다)
+예시 JSON: contracts/purchase-suggest/ (Spring 쪽 #305 와 맞춘 모양이다. 칸이 바뀌면 예시 → 이 파일 순서로 고친다)
 - 필요량 · 주문 수량 · 금액 · 가격 기준 · 도착일 · 대체 조건 검사는 Spring 이 한다. Python 은 어떤 상품을 몇 개 살지 계획만 만든다
 - 상품 조회 · 검색 응답은 실행기 결과 모양(app/models/executor.py 의 LookupProductResult · SearchProductsResult) 그대로다
 - 모르는 값은 0 이 아니라 None 이다. 검증 사유 코드는 모르는 코드가 와도 결과 전체를 버리지 않도록 str 로 받는다
