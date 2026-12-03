@@ -41,13 +41,20 @@ export function formatFinanceAmount(amount, signed = false) {
     : formatCashflowAmount(amount, signed)
 }
 
-/** 좁은 달력은 만원 단위로 반올림한다. 소액·미수신을 구분하고 정확한 금액은 상세에 둔다. */
+const CALENDAR_UNITS = [{ value: 10000, label: '만' }, { value: 100000000, label: '억' }, { value: 1000000000000, label: '조' }, { value: 10000000000000000, label: '경' }]
+
+/** 달력 전용 축약. 반올림으로 다음 단위에 도달하면 올리고 정확한 금액은 상세에 둔다. */
 export function financeCalendarAmount(amount, direction) {
-  if (amount == null || !Number.isFinite(Number(amount)) || Number(amount) < 0) return '—'
-  if (Number(amount) === 0) return '0'
+  if (!Number.isFinite(amount) || amount < 0) return '—'
+  if (amount === 0) return '0'
   const sign = direction === 'OUT' ? '−' : '+'
-  if (amount >= 100000000) return `${sign}${won(Math.round(amount / 10000000) / 10)}억`
-  return `${sign}${amount >= 100000 ? `${won(Math.round(amount / 10000))}만` : won(amount)}`
+  if (amount < 100000) return `${sign}${won(amount)}`
+  let index = 0
+  while (index < CALENDAR_UNITS.length - 1 && Math.round(amount / CALENDAR_UNITS[index].value) >= 10000) index++
+  const unit = CALENDAR_UNITS[index]
+  const value = amount / unit.value
+  const precision = index > 0 && value < 100 ? 10 : 1
+  return `${sign}${Math.round(value * precision) / precision}${unit.label}`
 }
 
 /** 미래 날짜도 포함한 월 전체를 조회한다. 미수신/0 판단은 서버가 한다. */

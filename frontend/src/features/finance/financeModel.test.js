@@ -87,7 +87,20 @@ test('좁은 달력 금액: 원 단위 소액과 실제 0·미수신을 구분�
   assert.equal(financeCalendarAmount(1, 'OUT'), '−1')
   assert.equal(financeCalendarAmount(105000000, 'IN'), '+1.1억')
   assert.equal(financeCalendarAmount(0, 'IN'), '0')
-  for (const value of [null, undefined, NaN, Infinity, -1]) assert.equal(financeCalendarAmount(value, 'IN'), '—')
+  for (const value of [null, undefined, NaN, Infinity, -1, '', ' ', '100000', true, false, [], {}]) assert.equal(financeCalendarAmount(value, 'IN'), '—')
+})
+
+test('달력의 반올림이 다음 단위에 닿으면 올리고 큰 금액도 숫자와 단위를 짧게 유지한다', () => {
+  assert.equal(financeCalendarAmount(99994999, 'IN'), '+9999만')
+  assert.equal(financeCalendarAmount(99995000, 'IN'), '+1억')
+  assert.equal(financeCalendarAmount(99995000, 'OUT'), '−1억')
+  assert.equal(financeCalendarAmount(100000000, 'IN'), '+1억')
+  assert.equal(financeCalendarAmount(999949999999, 'IN'), '+9999억')
+  assert.equal(financeCalendarAmount(999950000000, 'IN'), '+1조')
+  assert.equal(financeCalendarAmount(9999500000000000, 'IN'), '+1경')
+  for (const amount of [100000, 99994999, 100000000, 105000000, 999949999999, 1000000000000, Number.MAX_SAFE_INTEGER, 100000000000000000]) {
+    for (const direction of ['IN', 'OUT']) assert.ok(financeCalendarAmount(amount, direction).length <= 6)
+  }
 })
 
 test('지원하지 않는 기간은 거절하고 예시 객체는 조회마다 분리한다', async () => {
