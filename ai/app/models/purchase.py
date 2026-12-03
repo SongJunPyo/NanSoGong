@@ -1,6 +1,6 @@
 """발주 제안(PURCHASE_SUGGEST)에서 Spring 과 주고받는 데이터 모양 (#39 계약 초안).
 
-예시 JSON: contracts/purchase-suggest/ (Spring 쪽 #162 P3 리뷰 전 초안이다. 칸이 바뀌면 예시 → 이 파일 순서로 고친다)
+예시 JSON: contracts/purchase-suggest/ (Spring 쪽 #305 와 맞춘 모양이다. 칸이 바뀌면 예시 → 이 파일 순서로 고친다)
 - 필요량 · 주문 수량 · 금액 · 가격 기준 · 도착일 · 대체 조건 검사는 Spring 이 한다. Python 은 어떤 상품을 몇 개 살지 계획만 만든다
 - 상품 조회 · 검색 응답은 실행기 결과 모양(app/models/executor.py 의 LookupProductResult · SearchProductsResult) 그대로다
 - 모르는 값은 0 이 아니라 None 이다. 검증 사유 코드는 모르는 코드가 와도 결과 전체를 버리지 않도록 str 로 받는다
@@ -138,7 +138,9 @@ class PlanItem(CamelModel):
     item_id: int = Field(gt=0)
     product_ref: str = Field(min_length=1)      # 조회 결과의 productId
     product_name: str = Field(min_length=1)
-    option_id: str = Field(min_length=1)        # 실행기 PLACE_ORDER 가 옵션을 꼭 받는다 (OrderLine)
+    # 상품에 옵션이 없으면 None (연동 거래처 상품은 options: []). 있으면 그중 하나 (Spring PRODUCT_MISMATCH 와 같은 기준)
+    # 🚨 실행기 PLACE_ORDER(OrderLine)는 아직 옵션을 꼭 받는다. 브라우저 거래처의 옵션 없는 상품 주문은 발주 실행(P5)에서 정한다
+    option_id: str | None = Field(default=..., min_length=1)
     seller_name: SellerName
     qty: int = Field(ge=1, strict=True)         # 그 상품 개수. 짐작하지 않도록 정수만 받는다
     units_per_order: Decimal = Field(gt=0)      # 상품 1개에 든 양 (품목 관리 단위). 품목 pack_size 와 다를 수 있다
