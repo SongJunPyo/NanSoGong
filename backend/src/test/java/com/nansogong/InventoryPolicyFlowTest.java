@@ -4,6 +4,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.nansogong.dto.InventoryItemCreateRequest;
 import com.nansogong.dto.InventoryPurchaseSettingRequest;
 import com.nansogong.dto.InventoryStockCountRequest;
+import com.nansogong.dto.RecipeSaveRequest;
 import com.nansogong.dto.PurchaseSupplierUpdateRequest;
 import com.nansogong.model.InventoryItem;
 import com.nansogong.model.ItemType;
@@ -33,6 +34,7 @@ import com.nansogong.repository.SuggestionRepository;
 import com.nansogong.service.InventoryItemService;
 import com.nansogong.service.InventoryPolicyService;
 import com.nansogong.service.PurchaseSupplierService;
+import com.nansogong.service.RecipeService;
 import com.nansogong.service.InventoryStockAlertService;
 import com.nansogong.service.InventoryStockService;
 import org.junit.jupiter.api.BeforeEach;
@@ -91,6 +93,7 @@ class InventoryPolicyFlowTest {
     @Autowired InventoryStockService inventoryStockService;
     @Autowired InventoryStockAlertService inventoryStockAlertService;
     @Autowired InventoryItemService inventoryItemService;
+    @Autowired RecipeService recipeService;
     @Autowired PurchaseSupplierService purchaseSupplierService;
     @Autowired InventoryItemRepository inventoryItemRepository;
     @Autowired PurchaseSupplierRepository purchaseSupplierRepository;
@@ -356,6 +359,21 @@ class InventoryPolicyFlowTest {
                     new PurchaseSupplierUpdateRequest("배송모름상회", PurchaseOrderChannel.MANUAL, null, 3));
             assertThat(basis(syrup)).containsEntry("leadTimeSource", "MANUAL").containsEntry("leadTimeDays", 3);
         });
+    }
+
+    @Test
+    void 메뉴_레시피를_저장하면_커밋_뒤_바로_다시_계산한다() {
+        inventoryPolicyService.refresh(storeId);
+        assertThat(basis(cup)).containsEntry("reason", "NO_USAGE");
+        jdbc.update("update item set expected_daily_use = 30 where item_id = ?", cup);
+        Long newMenu = menu(storeId, "아이스티");
+
+        withAutoRefresh(() -> recipeService.saveRecipe(memberId, storeId, newMenu,
+                new RecipeSaveRequest(List.of(new RecipeSaveRequest.Line(cup, BigDecimal.ONE, null)))));
+
+        // 10분 회차를 기다리지 않고 바로: 컵 30개 × 보호 기간 3일 × 1.5 = 135
+        assertThat(basis(cup)).containsEntry("method", "OWNER_ESTIMATE").doesNotContainKey("reason");
+        assertThat((BigDecimal) policyRow(cup).get("reorder_point")).isEqualByComparingTo("135");
     }
 
     @Test
