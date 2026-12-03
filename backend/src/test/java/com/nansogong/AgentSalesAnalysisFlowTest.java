@@ -278,6 +278,60 @@ class AgentSalesAnalysisFlowTest {
 
     // ---- 도우미 ----
 
+    @Test
+    void 원인진단_완료후_선택한주제만_별도작업으로_생성하고_조회한다() throws Exception {
+        String diagnosisInput = NOVEMBER_WITH_OCTOBER.replace("}", ",\"stage\":\"DIAGNOSIS\"}");
+        long diagnosis = jobId(start(diagnosisInput).andExpect(status().isAccepted()));
+        assertThat(jobId(start(diagnosisInput).andExpect(status().isOk()))).isEqualTo(diagnosis);
+        saveResult(diagnosis, result("확인된 변화", "MENU", null)).andExpect(status().isBadRequest());
+        String diagnosisResult = stageResult("[{\"observed\":\"확인된 변화\",\"basis\":\"매출 자료\",\"kind\":\"OBSERVED\"}]", "[]");
+        saveResult(diagnosis, diagnosisResult).andExpect(status().isOk());
+        String actionsInput = actionsInput(diagnosis, "MENU");
+        start(actionsInput).andExpect(status().isBadRequest()); // 결과 저장만으로 완료 진단이 되지 않는다.
+        report(diagnosis, 1, "SUCCEEDED").andExpect(status().isOk());
+        long actions = jobId(start(actionsInput).andExpect(status().isAccepted()));
+        assertThat(jobId(start(actionsInput).andExpect(status().isOk()))).isEqualTo(actions);
+        context(actions).andExpect(status().isOk()).andExpect(jsonPath("$.workflow.stage").value("ACTIONS"))
+                .andExpect(jsonPath("$.workflow.diagnosisJobId").value(diagnosis))
+                .andExpect(jsonPath("$.workflow.diagnosisCauses[0].observed").value("확인된 변화"))
+                .andExpect(jsonPath("$.workflow.actionTypes[0]").value("MENU"));
+        saveResult(actions, stageResult("[]", "[{\"type\":\"COUPON\",\"title\":\"선택하지 않은 제안\",\"reason\":\"확인\"}]"))
+                .andExpect(status().isBadRequest());
+        saveResult(actions, stageResult("[]", "[{\"type\":\"MENU\",\"title\":\"메뉴를 검토해요\",\"reason\":\"진단 참고\"}]"))
+                .andExpect(status().isOk());
+        report(actions, 1, "SUCCEEDED").andExpect(status().isOk());
+        user(get(base).param("from", "2026-11-01").param("to", "2026-11-30")
+                .param("compareFrom", "2026-10-01").param("compareTo", "2026-10-31")
+                .param("stage", "ACTIONS").param("actionTypes", "MENU").param("diagnosisJobId", Long.toString(diagnosis)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.resultJobId").value(actions))
+                .andExpect(jsonPath("$.result.actions[0].type").value("MENU"));
+        query().andExpect(jsonPath("$.resultJobId").value(nullValue())); // 기존 COMBINED 결과와 섞이지 않는다.
+    }
+
+    @Test
+    void 원인진단의_매장기간_검증과_주제필수_규칙을_지킨다() throws Exception {
+        long diagnosis = jobId(start(NOVEMBER_WITH_OCTOBER.replace("}", ",\"stage\":\"DIAGNOSIS\"}")).andExpect(status().isAccepted()));
+        saveResult(diagnosis, stageResult("[]", "[]")).andExpect(status().isOk());
+        report(diagnosis, 1, "SUCCEEDED").andExpect(status().isOk());
+        start(actionsInput(diagnosis, "MENU").replace("2026-11-01", "2026-11-02")).andExpect(status().isBadRequest());
+        start(actionsInput(diagnosis, "MENU").replace("[\"MENU\"]", "[]")).andExpect(status().isBadRequest());
+        start(actionsInput(diagnosis, "REVIEW")).andExpect(status().isBadRequest());
+        long other = storeRepository.save(Store.create(memberId, "%09d5".formatted(memberId), "다른 매장", "사장", LocalDate.of(2026, 1, 1))).getId();
+        user(post("/api/stores/" + other + "/agent/sales-analysis").contentType(MediaType.APPLICATION_JSON)
+                .content(actionsInput(diagnosis, "MENU"))).andExpect(status().isBadRequest());
+    }
+
+    private static String actionsInput(long diagnosis, String topic) {
+        return NOVEMBER_WITH_OCTOBER.replace("}", ",\"stage\":\"ACTIONS\",\"actionTypes\":[\"" + topic + "\"],\"diagnosisJobId\":" + diagnosis + "}");
+    }
+
+    private static String stageResult(String causes, String actions) {
+        return """
+                {"dataAsOf":"2026-12-01T09:00:00+09:00","period":{"from":"2026-11-01","to":"2026-11-30"},
+                 "comparePeriod":{"from":"2026-10-01","to":"2026-10-31"},"causes":%s,"actions":%s,"missing":[]}
+                """.formatted(causes, actions);
+    }
+
     private static final String NOVEMBER_WITH_OCTOBER =
             "{\"from\":\"2026-11-01\",\"to\":\"2026-11-30\",\"compareFrom\":\"2026-10-01\",\"compareTo\":\"2026-10-31\"}";
 

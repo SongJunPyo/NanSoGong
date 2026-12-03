@@ -6,6 +6,8 @@ import com.nansogong.dto.SalesDayResponse;
 import com.nansogong.dto.SalesHourSales;
 import com.nansogong.dto.SalesMenuFirstSale;
 import com.nansogong.dto.SalesMenuSales;
+import com.nansogong.dto.SalesPaymentSummaryResponse;
+import com.nansogong.dto.SalesPaymentSummaryResponse.Status;
 import com.nansogong.dto.SalesGroupBy;
 import com.nansogong.dto.SalesSummaryResponse;
 import com.nansogong.dto.SalesSummaryResponse.Bucket;
@@ -146,7 +148,33 @@ public class SalesSummaryService {
         List<Bucket> trend = groupBy == SalesGroupBy.HOUR ? hours(current, hourSums) : buckets(current, groupBy);
         Comparison comparison = compareFrom == null ? null : compare(current, period(storeId, compareFrom, compareTo, received));
         return new SalesSummaryResponse(from, to, groupBy, totals(current.total()), comparison, trend,
-                received.from(), received.syncedUntil(), received.connections(), overview(storeId, current, hourSums));
+                received.from(), received.syncedUntil(), received.connections(), overview(storeId, current, hourSums),
+                paymentSummary(storeId, from, to, compareFrom, compareTo));
+    }
+
+    private SalesPaymentSummaryResponse paymentSummary(Long storeId, LocalDate from, LocalDate to,
+                                                       LocalDate compareFrom, LocalDate compareTo) {
+        var current = paymentTotals(storeId, from, to);
+        SalesPaymentSummaryResponse.Comparison comparison = null;
+        if (compareFrom != null) {
+            var previous = paymentTotals(storeId, compareFrom, compareTo);
+            comparison = new SalesPaymentSummaryResponse.Comparison(compareFrom, compareTo, previous,
+                    change(current.paymentAmount(), previous.paymentAmount()),
+                    change(current.refundAmount(), previous.refundAmount()));
+        }
+        return new SalesPaymentSummaryResponse("STORED_POS_PAYMENT_RECORDS", current, comparison);
+    }
+
+    private SalesPaymentSummaryResponse.Totals paymentTotals(Long storeId, LocalDate from, LocalDate to) {
+        var row = salesOrderRepository.sumPaymentsByPeriod(storeId, from, to);
+        Status status = row.getRecordCount() == 0 ? Status.NOT_RECEIVED
+                : row.getCoveredOrderCount() < row.getOrderCount() ? Status.PARTIAL
+                : row.getUnverifiedCount() > 0 ? Status.UNVERIFIED : Status.RECEIVED;
+        // 기본값 0인 주문 refunded_amount나 판매 취소 수량으로 실제 결제 취소액을 추정하지 않는다.
+        return new SalesPaymentSummaryResponse.Totals(status,
+                status == Status.RECEIVED ? won(row.getPaymentAmount()) : null,
+                status == Status.RECEIVED ? won(row.getRefundAmount()) : null,
+                row.getRecordCount(), row.getOrderCount(), row.getCoveredOrderCount());
     }
 
     private SalesSummaryResponse.Overview overview(Long storeId, Period period, Map<Integer, Sum> hourSums) {

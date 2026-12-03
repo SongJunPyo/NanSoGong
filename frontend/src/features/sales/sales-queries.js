@@ -85,7 +85,7 @@ export function salesAnalysisQueryOptions(api, scope, period) {
   const { memberId, sessionEpoch, storeId } = scope
   const { from, to, compareFrom = null, compareTo = null } = period
   return {
-    queryKey: ['sales', 'analysis', memberId, sessionEpoch, storeId, from, to, compareFrom, compareTo],
+    queryKey: ['sales', 'analysis', memberId, sessionEpoch, storeId, from, to, compareFrom, compareTo, ...(period.stage ? [period.stage, [...new Set(period.actionTypes ?? [])].sort().join(','), period.diagnosisJobId ?? null] : [])],
     queryFn: ({ signal }) => api.getSalesAnalysis(storeId, period, { signal }),
     enabled: Boolean(memberId && storeId),
     retry: false,

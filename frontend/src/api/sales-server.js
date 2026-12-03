@@ -83,7 +83,10 @@ export function createSalesApi(request) {
     // AI 원인 분석 · 운영 제안 (#247 · #215). 운영 분석 작업을 시작하고, 같은 기간 · 비교 기간의 저장 결과를 읽는다
     startSalesAnalysis: (storeId, period) => request(analysisPath(storeId, period), {
       method: 'POST',
-      body: JSON.stringify({ from: period.from, to: period.to, compareFrom: period.compareFrom ?? null, compareTo: period.compareTo ?? null }),
+      body: JSON.stringify({ from: period.from, to: period.to, compareFrom: period.compareFrom ?? null, compareTo: period.compareTo ?? null,
+        ...(period.stage ? { stage: period.stage } : {}),
+        ...(period.stage === 'ACTIONS' ? { actionTypes: [...new Set(period.actionTypes ?? [])].sort(), diagnosisJobId: period.diagnosisJobId } : {}),
+      }),
     }),
     getSalesAnalysis: (storeId, period, { signal } = {}) => {
       const path = analysisPath(storeId, period)
@@ -91,6 +94,11 @@ export function createSalesApi(request) {
       if (period.compareFrom) {
         params.set('compareFrom', period.compareFrom)
         params.set('compareTo', period.compareTo)
+      }
+      if (period.stage) params.set('stage', period.stage)
+      if (period.stage === 'ACTIONS') {
+        params.set('actionTypes', [...new Set(period.actionTypes ?? [])].sort().join(','))
+        params.set('diagnosisJobId', String(period.diagnosisJobId))
       }
       return request(`${path}?${params}`, { signal })
     },

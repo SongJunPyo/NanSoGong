@@ -108,7 +108,7 @@ def test_sales_analysis_job_is_accepted(client, registry):
     response = client.post("/jobs", json=body(job_type="OPERATIONS_ANALYSIS", **SALES_ANALYSIS_INPUT), headers=AUTH)
 
     assert response.status_code == 202
-    assert registry.get(1).input == SALES_ANALYSIS_INPUT
+    assert registry.get(1).input == {**SALES_ANALYSIS_INPUT, "stage": "COMBINED", "actionTypes": [], "diagnosisJobId": None}
 
 
 HOME_ANALYSIS_INPUT = {"scope": "HOME", "businessDate": "2026-12-02"}

@@ -304,6 +304,13 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 `HomeReadService`는 기존 매장 · 매출 · 재고 · 발주 · 날씨 · 공휴일 · 행사 service의 조회 결과만 조합한다. 다른 도메인의 repository를 읽거나 제안 · 승인 · 실행 · 재고를 저장하지 않는다. 모든 진입에서 매장 소유권을 먼저 확인하고, 외부 API를 기다리며 DB 트랜잭션을 유지하지 않는다.
 
+## 기간 결제·환불 합계
+
+- `GET /api/stores/{storeId}/sales/summary`의 `payments`는 `{ basis, totals, comparison }`이다. 기존 매출 합계·추이·비교 계약은 유지한다. `basis=STORED_POS_PAYMENT_RECORDS`이며 날짜는 원 주문의 한국 영업일이다. 기준·비교 기간과 매출은 같은 `REPEATABLE_READ` 스냅샷으로 읽는다.
+- `totals`는 `{ status, paymentAmount, refundAmount, recordCount, orderCount, coveredOrderCount }`다. `paymentAmount`는 현재 `APPROVED` 결제 합계, `refundAmount`는 `CANCELED` 결제 합계다. 합계 후 원 단위 반올림한다. 주문·항목의 기본값 `refunded_amount`나 판매 취소액으로 대체하지 않는다. 판매 항목을 조인하지 않으며 주문·결제의 매장을 모두 제한한다.
+- 기록이 없으면 `NOT_RECEIVED`, 결제 기록 없는 주문이 있으면 `PARTIAL`, 부분 환불 주문·음수 결제·취소 시각 누락/역전·전액 환불 주문에 승인 결제가 남아 있으면 `UNVERIFIED`다. 이때 두 금액은 null이다. 그 밖은 `RECEIVED`이며 실제 0원 기록과 미수신을 구분한다. 주문이 없는 날도 결제 수집 완료 근거가 없으므로 0원으로 확정하지 않는다. `RECEIVED`는 저장 기록의 조회 가능 상태이며 전체 결제 수집 완료나 분할 결제 누락 없음을 보증하지 않는다.
+- `comparison`은 비교 기간을 주었을 때만 `{ from, to, totals, paymentAmount, refundAmount }`다. 두 증감 필드는 기존 `Change { amount, rate }` 규칙을 사용한다. 어느 한쪽이 미확인이면 증감도 null이다. 실제 POS 주문별 결제 조회·취소 갱신 연결과 검증은 수집기에서 수행한다. 공급자 필드는 [토스플레이스 결제 API](https://docs.tossplace.com/reference/open-api/payment.html)의 `id`, `orderId`, `state`, `amount`, `approvedAt`, `cancelledAt`를 기준으로 하며 판매 저장만으로 결제 행을 생성했다고 보지 않는다.
+
 | API | 응답과 기준 |
 |---|---|
 | `GET /api/stores/{storeId}/home` | `{ storeId, storeName, businessDate, timezone, fetchedAt, comparisonBasis, sales, weather }`. 한국 기준 오늘 매출과 지난주 같은 요일 하루 전체를 비교한다. `comparisonBasis=SAME_WEEKDAY_LAST_WEEK_FULL_DAY`이며 오늘은 진행 중이다. 매출은 기존 `SalesSummaryResponse`, 날씨는 예보 원천 · 목업 여부 · 발표/예보/수집 시각을 가진 기존 `WeatherResponse`를 보존한다 |
@@ -353,3 +360,10 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 - 기존 `sales/cashflow` 응답은 `origin: { source, demoThrough }`를 추가한다. 출처 조회는 `IntegrationService.financialOrigin(storeId)` 계약을 사용하며 sales가 다른 도메인의 repository를 읽지 않는다. 업무 경계는 [금융 수신 계약과 데모 분리](domain.md#금융-수신-계약과-데모-분리)를 따른다.
 - `DEMO`는 명시된 시연 저장 기록, `STORED_UNVERIFIED`는 출처 누락·혼합·실제 수집 미검증이다. 실제 금융 수집을 뜻하는 응답 코드는 제공하지 않는다. 금액·미수신 null·연동 상태·마지막 동기화 판단은 기존 API 계약을 유지한다.
+
+## 매출 진단 · 주제별 운영 제안
+
+- `POST/GET /api/stores/{storeId}/agent/sales-analysis`는 기존 기간에 선택적 `stage`·`actionTypes`·`diagnosisJobId`를 받는다. 생략은 기존 COMBINED다. DIAGNOSIS는 주제·기준 진단을 받지 않으며 ACTIONS는 PURCHASE·COUPON·MENU 중 하나 이상과 완료된 원인 진단 번호가 필수다.
+- 매장 소유권을 먼저 확인한다. 기준 진단은 같은 요청자·매장·분석/비교 기간이며 SUCCEEDED·결과 저장된 DIAGNOSIS여야 한다. 다른 매장·기간·단계·미완료 진단으로 운영 제안을 만들거나 조회하지 않는다.
+- 업무 키와 JSON 칸·검증은 [매출 분석 계약](../../contracts/sales-analysis/README.md#흐름)을 따른다. `request_params`에 검증된 단계·주제·기준 진단을 저장하며 SQL 칸을 추가하지 않는다. 내부 맥락의 `workflow`는 Spring이 작업 행과 원인 결과에서 채운다.
+- 저장은 기존 내부 결과 API를 쓴다. 원인 단계는 원인 세 개 이하·제안 빈 배열, 운영 제안 단계는 원인 빈 배열·선택한 유형과 REVIEW만 허용한다. 기존 제안의 매장·유형 검증과 결과 한 번 저장·이전 결과 보존은 유지한다.

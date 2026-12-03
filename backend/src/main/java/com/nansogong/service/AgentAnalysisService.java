@@ -6,6 +6,7 @@ import com.nansogong.dto.AgentSalesAnalysisContextResponse;
 import com.nansogong.dto.AgentSalesAnalysisResult;
 import com.nansogong.dto.SalesAnalysisContextResponse;
 import com.nansogong.dto.AgentSalesAnalysisStartRequest;
+import com.nansogong.dto.AgentSalesAnalysisStage;
 import com.nansogong.exception.AgentAnalysisException;
 import com.nansogong.model.AgentJob;
 import com.nansogong.model.AgentJobStatus;
@@ -78,8 +79,11 @@ public class AgentAnalysisService {
         storeService.checkOwner(memberId, storeId);
         SalesPeriods periods = SalesPeriods.of(request.from(), request.to(), request.compareFrom(), request.compareTo())
                 .requireEnded(LocalDate.now(BUSINESS_ZONE));
+        SalesWorkflow workflow = SalesWorkflow.of(request.stage(), request.actionTypes(), request.diagnosisJobId());
+        requireDiagnosis(memberId, storeId, periods, workflow);
         Map<String, Object> params = periods.requestParams();
-        return agentJobStartService.start(storeId, memberId, AgentJobType.OPERATIONS_ANALYSIS, periods.workflowKey(), params, params);
+        workflow.addParams(params);
+        return agentJobStartService.start(storeId, memberId, AgentJobType.OPERATIONS_ANALYSIS, workflow.key(periods), params, params);
     }
 
     /**
@@ -108,6 +112,15 @@ public class AgentAnalysisService {
                 || !Objects.equals(expectedCompare, result.comparePeriod())) {
             throw AgentAnalysisException.invalid("결과의 기간 · 비교 기간이 작업과 다릅니다");
         }
+        SalesWorkflow workflow = SalesWorkflow.from(job.getRequestParams());
+        requireDiagnosis(job.getRequestedByMemberId(), job.getStoreId(), periods, workflow);
+        if (workflow.stage() == AgentSalesAnalysisStage.DIAGNOSIS && (result.causes().size() > 3 || !result.actions().isEmpty())) {
+            throw AgentAnalysisException.invalid("원인 진단은 원인 세 개 이하만 저장합니다");
+        }
+        if (workflow.stage() == AgentSalesAnalysisStage.ACTIONS && (!result.causes().isEmpty() || result.actions().stream()
+                .anyMatch(a -> a.type() != AgentSalesAnalysisResult.ActionType.REVIEW && !workflow.actionTypes().contains(a.type())))) {
+            throw AgentAnalysisException.invalid("선택한 주제의 운영 제안만 저장할 수 있습니다");
+        }
         checkActions(job.getStoreId(), result.actions());
 
         job.saveResult(jsonMapper.convertValue(result, MAP));
@@ -118,9 +131,18 @@ public class AgentAnalysisService {
     @Transactional(readOnly = true)
     public AgentSalesAnalysisResponse salesResult(Long memberId, Long storeId, LocalDate from, LocalDate to,
                                                   LocalDate compareFrom, LocalDate compareTo) {
+        return salesResult(memberId, storeId, from, to, compareFrom, compareTo, null, null, null);
+    }
+
+    @Transactional(readOnly = true)
+    public AgentSalesAnalysisResponse salesResult(Long memberId, Long storeId, LocalDate from, LocalDate to,
+                                                  LocalDate compareFrom, LocalDate compareTo, AgentSalesAnalysisStage stage,
+                                                  List<AgentSalesAnalysisResult.ActionType> actionTypes, Long diagnosisJobId) {
         storeService.checkOwner(memberId, storeId);
         SalesPeriods periods = SalesPeriods.of(from, to, compareFrom, compareTo).requireEnded(LocalDate.now(BUSINESS_ZONE));
-        String key = periods.workflowKey();
+        SalesWorkflow workflow = SalesWorkflow.of(stage, actionTypes, diagnosisJobId);
+        requireDiagnosis(memberId, storeId, periods, workflow);
+        String key = workflow.key(periods);
         AgentJobResponse running = agentJobRepository
                 .findFirstByStoreIdAndJobTypeAndWorkflowKeyAndStatusInOrderByIdDesc(storeId, AgentJobType.OPERATIONS_ANALYSIS, key, ACTIVE)
                 .map(job -> AgentJobResponse.from(job, Instant.now()))   // 기한이 지났는데 정리 전이면 FAILED · TIMED_OUT 으로 보인다
@@ -166,7 +188,75 @@ public class AgentAnalysisService {
                 .map(s -> new AgentSalesAnalysisContextResponse.PendingSuggestion(s.getId(), s.getSuggestionType(), s.getTitle(),
                         s.getSummary(), s.getBusinessDate()))
                 .getContent();
-        return new AgentSalesAnalysisContextResponse(sales, pending);
+        SalesWorkflow workflow = SalesWorkflow.from(job.getRequestParams());
+        AgentSalesAnalysisResult diagnosis = requireDiagnosis(job.getRequestedByMemberId(), job.getStoreId(), p, workflow);
+        return new AgentSalesAnalysisContextResponse(sales, pending,
+                new AgentSalesAnalysisContextResponse.Workflow(workflow.stage(), workflow.actionTypes(), workflow.diagnosisJobId(),
+                        diagnosis == null ? List.of() : diagnosis.causes()));
+    }
+
+    /** 제안은 같은 사장님·매장·기간의 완료된 원인 진단에만 연결한다. */
+    private AgentSalesAnalysisResult requireDiagnosis(Long memberId, Long storeId, SalesPeriods periods, SalesWorkflow workflow) {
+        if (workflow.stage() != AgentSalesAnalysisStage.ACTIONS) return null;
+        AgentJob parent = agentJobRepository.findById(workflow.diagnosisJobId())
+                .filter(j -> j.getStoreId().equals(storeId) && Objects.equals(j.getRequestedByMemberId(), memberId)
+                        && j.getJobType() == AgentJobType.OPERATIONS_ANALYSIS && j.getStatus() == AgentJobStatus.SUCCEEDED && j.hasResult())
+                .orElseThrow(() -> AgentAnalysisException.invalid("완료된 원인 진단을 확인할 수 없습니다"));
+        requireSalesJob(parent);
+        if (!SalesPeriods.from(parent.getRequestParams()).equals(periods)
+                || SalesWorkflow.from(parent.getRequestParams()).stage() != AgentSalesAnalysisStage.DIAGNOSIS) {
+            throw AgentAnalysisException.invalid("이 분석 기간의 원인 진단이 아닙니다");
+        }
+        return toResult(parent.getResult());
+    }
+
+    record SalesWorkflow(AgentSalesAnalysisStage stage, List<AgentSalesAnalysisResult.ActionType> actionTypes, Long diagnosisJobId) {
+        static SalesWorkflow of(AgentSalesAnalysisStage stage, List<AgentSalesAnalysisResult.ActionType> types, Long parent) {
+            AgentSalesAnalysisStage actual = stage == null ? AgentSalesAnalysisStage.COMBINED : stage;
+            EnumSet<AgentSalesAnalysisResult.ActionType> selected = EnumSet.noneOf(AgentSalesAnalysisResult.ActionType.class);
+            if (types != null) {
+                if (types.size() > 3 || types.stream().anyMatch(t -> t == null || t == AgentSalesAnalysisResult.ActionType.REVIEW)) {
+                    throw AgentAnalysisException.invalid("제안 주제는 발주·프로모션·메뉴 중에서 선택해 주세요");
+                }
+                selected.addAll(types);
+            }
+            if (actual == AgentSalesAnalysisStage.ACTIONS) {
+                if (selected.isEmpty() || parent == null || parent <= 0) {
+                    throw AgentAnalysisException.invalid("원인 진단과 보고 싶은 제안 주제를 선택해 주세요");
+                }
+            } else if (!selected.isEmpty() || parent != null) {
+                throw AgentAnalysisException.invalid("운영 제안 단계에서만 주제와 원인 진단을 지정할 수 있습니다");
+            }
+            return new SalesWorkflow(actual, List.copyOf(selected), parent);
+        }
+
+        static SalesWorkflow from(Map<String, Object> params) {
+            try {
+                AgentSalesAnalysisStage stage = params.get("stage") == null ? null : AgentSalesAnalysisStage.valueOf(params.get("stage").toString());
+                List<AgentSalesAnalysisResult.ActionType> types = params.get("actionTypes") instanceof List<?> values
+                        ? values.stream().map(v -> AgentSalesAnalysisResult.ActionType.valueOf(v.toString())).toList() : List.of();
+                Long parent = params.get("diagnosisJobId") == null ? null : Long.valueOf(params.get("diagnosisJobId").toString());
+                return of(stage, types, parent);
+            } catch (RuntimeException exception) {
+                throw AgentAnalysisException.conflict("분석 작업의 단계·주제 정보가 올바르지 않습니다");
+            }
+        }
+
+        String key(SalesPeriods periods) {
+            if (stage == AgentSalesAnalysisStage.COMBINED) return periods.workflowKey();
+            if (stage == AgentSalesAnalysisStage.DIAGNOSIS) return periods.workflowKey() + ":d";
+            // 기준 진단 버전과 정규화된 주제가 같으면 같은 업무다. 최댓값도 64자 이하다.
+            return "sales-actions:" + diagnosisJobId + ":" + actionTypes.stream().map(t -> t.name().substring(0, 1)).collect(Collectors.joining());
+        }
+
+        void addParams(Map<String, Object> params) {
+            if (stage == AgentSalesAnalysisStage.COMBINED) return;
+            params.put("stage", stage.name());
+            if (stage == AgentSalesAnalysisStage.ACTIONS) {
+                params.put("actionTypes", actionTypes.stream().map(Enum::name).toList());
+                params.put("diagnosisJobId", diagnosisJobId);
+            }
+        }
     }
 
     private void requireSalesJob(AgentJob job) {

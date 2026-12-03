@@ -107,6 +107,36 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
     }
 
     /**
+     * 원 주문 영업일 기준 결제 합계. 판매 항목을 조인하지 않아 분할 결제를 중복 합산하지 않는다.
+     * 주문이 있어도 결제 기록이 없을 수 있으므로, 수신된 주문 수와 불완전 기록도 함께 반환한다.
+     */
+    @Query(value = """
+            SELECT COUNT(DISTINCT so.sales_order_id) AS "orderCount",
+                   COUNT(DISTINCT p.sales_order_id) AS "coveredOrderCount",
+                   COUNT(p.sales_payment_id) AS "recordCount",
+                   COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'APPROVED'), 0) AS "paymentAmount",
+                   COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'CANCELED'), 0) AS "refundAmount",
+                   COUNT(*) FILTER (WHERE p.amount < 0
+                       OR (p.status = 'CANCELED' AND (p.canceled_at IS NULL OR p.canceled_at < p.approved_at))
+                       OR so.status = 'PARTIALLY_REFUNDED'
+                       OR (so.status = 'REFUNDED' AND p.status = 'APPROVED')) AS "unverifiedCount"
+            FROM sales_order so
+            LEFT JOIN sales_payment p ON p.sales_order_id = so.sales_order_id AND p.store_id = :storeId
+            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to
+            """, nativeQuery = true)
+    PeriodPaymentSum sumPaymentsByPeriod(@Param("storeId") Long storeId, @Param("from") LocalDate from,
+                                        @Param("to") LocalDate to);
+
+    interface PeriodPaymentSum {
+        long getOrderCount();
+        long getCoveredOrderCount();
+        long getRecordCount();
+        BigDecimal getPaymentAmount();
+        BigDecimal getRefundAmount();
+        long getUnverifiedCount();
+    }
+
+    /**
      * 기간(영업일) 판매 중 주문 · 판매 줄이 마지막으로 바뀐 시각 (#247 매출 분석 자료 기준 시각).
      * 새 판매 · 늦게 들어온 취소 · 재고 차감 상태 변경이 모두 updated_at 을 바꾼다. 판매가 없으면 null
      */

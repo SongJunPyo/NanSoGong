@@ -102,10 +102,11 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 
 | 항목 | 규칙 |
 |---|---|
-| 작업 입력 | `scope` · `from` · `to` · `compareFrom` · `compareTo`. 운영 분석은 접수가 `scope` 로 입력 모양을 고른다 (`SALES` 는 이 모양, `HOME` 은 [홈 AI 운영 분석](#홈-ai-운영-분석)). `scope` 가 없거나 모르는 값이거나 그 `scope` 의 칸이 맞지 않으면 접수에서 400 `INVALID_JOB_INPUT` 이다 |
+| 작업 입력 | `scope` · `from` · `to` · `compareFrom` · `compareTo`와 선택적 `stage` · `actionTypes` · `diagnosisJobId`. 단계 생략은 COMBINED, DIAGNOSIS는 원인만, ACTIONS는 선택 주제와 기준 진단이 필수다. 운영 분석은 접수가 `scope` 로 입력 모양을 고른다 (`SALES` 는 이 모양, `HOME` 은 [홈 AI 운영 분석](#홈-ai-운영-분석)). `scope` 가 없거나 모르는 값이거나 그 `scope` 의 칸이 맞지 않으면 접수에서 400 `INVALID_JOB_INPUT` 이다 |
 | 맥락 | `sales-analysis-context` 를 한 번 읽는다: Spring이 계산한 두 기간의 매출 · 요일별 평균 · 비용 · 예상 이익 · 증감, 부족한 자료 코드(`missing`), 검토 대기 제안 목록. 404 · 409 면 LLM 을 부르지 않고 `FAILED`(`SPRING_REJECTED`)로 끝낸다 |
 | 맥락 조회 대기 | Python HTTP 클라이언트는 매출 맥락 조회에서 다음 응답 데이터 조각을 받을 때까지 최대 60초 기다린다 (`read` 제한). 전체 응답 시간의 상한은 아니다. 연결·전송·풀 대기는 각각 기본 10초를 유지한다. 상품 조회(`lookup_product` · `search_products`)는 예외로 `LOOKUP_TIMEOUT`을 사용해 연결·읽기·전송·풀 대기를 각각 60초로 둔다. 그 밖의 내부 요청(결과 저장·진행 보고 등)은 기본 10초를 따른다. 시간 초과를 가짜 맥락이나 분석 성공으로 바꾸지 않는다 |
 | LLM 입력 | 맥락 `sales` 의 묶음을 받은 값 그대로(JSON) 넣는다. 코드가 새 숫자(차이 · 비율 · 합계)를 계산해 넣지 않는다. 부족한 자료는 코드별 안내 문장으로, 검토 대기 제안은 번호 · 유형 · 제목 · 요약 · 기준일 표로 넣는다. `dataAsOf` 는 보내지 않는다. 부족한 자료가 있어도 LLM 을 부른다 (그 사실을 밝히고 `REVIEW` 로 보완을 안내하게 한다) |
+| 단계별 생성 | 맥락의 `workflow`는 Spring이 채운 단계·주제·기준 진단이다. DIAGNOSIS는 `sales-diagnosis.md`로 원인 최대 세 개·빈 actions, ACTIONS는 `sales-actions.md`로 빈 causes·선택한 주제의 제안과 필요한 REVIEW를 작성한다. 이전 원인은 참고만 하며 수치는 현재 맥락만 사용한다. COMBINED는 `sales-analysis-task.md`로 기존 통합 출력을 유지한다. 단계·선택 유형을 어기면 재작성 검사 대상이다 |
 | LLM 출력 | `SalesAnalysisDraft`: 원인 설명 `causes` · 운영 제안 `actions`. 계약의 개수 · 글자 수 한도와 `REVIEW` 의 `suggestionId: null` 은 Python 모델이 형식 오류로 잡는다 |
 | 코드가 채움 | 결과의 `dataAsOf` · `missing` 은 맥락 값, `period` · `comparePeriod` 는 작업 입력 값을 코드가 옮긴다. LLM 이 쓰지 않는다 |
 | 숫자 검사 | 문장(`observed` · `basis` · `title` · `reason`)에 적힌 숫자는 맥락 `sales` 에 있는 값이어야 한다. 값으로 비교한다 (부호 · 쉼표 · 소수 표기 차이는 같은 숫자: `-25.0` = "25%"). 반올림한 값("약 63%")과 단위를 바꾼 값("2만원" · "3천원" · "2배")은 없는 숫자로 본다. 제안 번호와 기준 시각의 시 · 분은 숫자로 쓸 수 없다 |

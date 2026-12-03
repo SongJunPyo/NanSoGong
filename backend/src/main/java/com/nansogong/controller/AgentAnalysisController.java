@@ -2,6 +2,9 @@ package com.nansogong.controller;
 
 import com.nansogong.dto.AgentJobResponse;
 import com.nansogong.dto.AgentSalesAnalysisResponse;
+import com.nansogong.dto.AgentSalesAnalysisStage;
+import com.nansogong.dto.AgentSalesAnalysisResult;
+import java.util.List;
 import com.nansogong.dto.AgentSalesAnalysisStartRequest;
 import com.nansogong.service.AgentAnalysisService;
 import com.nansogong.service.AgentJobStartService;
@@ -53,8 +56,11 @@ public class AgentAnalysisController {
                                              @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                                              @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
                                              @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate compareFrom,
-                                             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate compareTo) {
-        return agentAnalysisService.salesResult(memberId(jwt), storeId, from, to, compareFrom, compareTo);
+                                             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate compareTo,
+                                             @RequestParam(required = false) AgentSalesAnalysisStage stage,
+                                             @RequestParam(required = false) List<AgentSalesAnalysisResult.ActionType> actionTypes,
+                                             @RequestParam(required = false) Long diagnosisJobId) {
+        return agentAnalysisService.salesResult(memberId(jwt), storeId, from, to, compareFrom, compareTo, stage, actionTypes, diagnosisJobId);
     }
 
     private Long memberId(Jwt jwt) {

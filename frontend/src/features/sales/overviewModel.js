@@ -54,7 +54,8 @@ export function overviewChangeText(change, label) {
 /** 오늘 하루는 AI 서버가 받지 않는다. 기본 일간 화면에서는 어제까지 최근 7일을 분석한다. */
 export function overviewAnalysisPeriod(range, mode, today) {
   const ended = endedRange(range, today) ?? { from: overviewAddDays(today, -7), to: overviewAddDays(today, -1) }
-  const compare = overviewComparison(ended, mode === 'DAY' ? 'WEEK' : mode)
+  const singleDay = mode === 'DAY' || range.from === range.to
+  const compare = overviewComparison(ended, singleDay && range.to < today ? 'DAY' : 'CUSTOM')
   return { ...ended, compareFrom: compare.from, compareTo: compare.to }
 }
 

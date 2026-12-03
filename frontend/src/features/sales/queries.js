@@ -62,11 +62,11 @@ export function useSalesForecast(range) {
  * 매출 AI 원인 분석 · 운영 제안 (#215). 결과를 읽고, 시작한 작업(또는 다시 들어왔을 때의 진행 중 작업)을 2초마다 조회한다.
  * 작업이 끝나는 순간 한 번만 결과를 다시 읽는다. 기간이 바뀌면 지켜보던 작업을 놓는다 (다른 기간 결과와 섞지 않는다)
  */
-export function useSalesAnalysis(period) {
+export function useSalesAnalysis(period, enabled = true) {
   const scope = useCashflowScope()
   const client = useQueryClient()
   const analysisOptions = salesAnalysisQueryOptions(salesApi, scope, period)
-  const analysis = useQuery(analysisOptions)
+  const analysis = useQuery({ ...analysisOptions, enabled: analysisOptions.enabled && enabled })
   const periodKey = analysisOptions.queryKey.join('|')
   const [watched, setWatched] = useState({ periodKey, jobId: null })
   const watchedJobId = watched.periodKey === periodKey ? watched.jobId : null
@@ -103,7 +103,7 @@ export function useSalesAnalysis(period) {
     overdue,
     startError: start.error,
     starting: start.isPending,
-    start: () => { start.reset(); start.mutate() },
+    start: () => { if (enabled) { start.reset(); start.mutate() } },
     // 작업 조회 실패 · 시간 초과 뒤 다시 확인. 조회가 성공하면 2초 조회가 다시 이어진다
     recheck: () => { setOverdueJobId(null); setWaitRound((round) => round + 1); job.refetch() },
   }

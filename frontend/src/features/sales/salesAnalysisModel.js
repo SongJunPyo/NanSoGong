@@ -110,6 +110,13 @@ export const CAUSE_KIND = {
 }
 export const causeKind = (kind) => CAUSE_KIND[kind] ?? CAUSE_KIND.POSSIBLE
 
+export function analysisIntro(mode) {
+  if (mode === 'TODAY') return '어제까지 최근 7일치를 묶어 분석해 드릴게요.'
+  if (mode === 'DAY') return '일주일 전 같은 요일과 비교해 분석해 드릴게요.'
+  return '바로 직전 같은 기간과 비교해 분석해 드릴게요.'
+}
+
+
 const ACTION_TYPE_LABEL = { PURCHASE: '발주', COUPON: '프로모션', MENU: '메뉴', REVIEW: '자료 확인' }
 export const actionTypeLabel = (type) => ACTION_TYPE_LABEL[type] ?? '운영 제안'
 

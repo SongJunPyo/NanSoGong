@@ -25,8 +25,15 @@ public record SalesSummaryResponse(
         LocalDate receivedFrom,
         Instant syncedUntil,
         List<IntegrationConnectionResponse> connections,
-        Overview overview
+        Overview overview,
+        SalesPaymentSummaryResponse payments
 ) {
+    public SalesSummaryResponse(LocalDate from, LocalDate to, SalesGroupBy groupBy, Totals totals,
+                                Comparison comparison, List<Bucket> trend, LocalDate receivedFrom,
+                                Instant syncedUntil, List<IntegrationConnectionResponse> connections, Overview overview) {
+        this(from, to, groupBy, totals, comparison, trend, receivedFrom, syncedUntil, connections, overview, null);
+    }
+
     /** 기존 내부 호출의 생성 계약을 유지한다. 확장 자료가 없으면 미확인이다. */
     public SalesSummaryResponse(LocalDate from, LocalDate to, SalesGroupBy groupBy, Totals totals,
                                 Comparison comparison, List<Bucket> trend, LocalDate receivedFrom,

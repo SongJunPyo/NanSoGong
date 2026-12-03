@@ -11,11 +11,25 @@ Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS
 
 ## 흐름
 
-1. 사장님이 매출 분석 화면에서 `POST /api/stores/{storeId}/agent/sales-analysis` 로 시작한다. 새로 시작하면 202, 같은 기간 · 비교 기간이 진행 중이면 그 작업을 200. 업무 키 `sales-analysis:{from}-{to}:{compareFrom}-{compareTo}` (날짜 `yyyyMMdd`, 비교 기간이 없으면 끝이 `:none`, 50자).
-2. Python 이 `sales-analysis-context` 로 매출 · 비용 · 예상 이익 · 부족한 자료와 이 매장의 검토 대기 제안 목록을 읽는다.
-3. 원인 설명(`causes`)과 운영 제안(`actions`)을 만들어 `analysis-result` 로 저장한다. **한 작업 = 결과 1개.** 원인 분석과 운영 제안을 작업 하나로 만든다.
-4. 결과를 저장한 뒤 `SUCCEEDED` 로 보고한다. 결과 없이 `SUCCEEDED` 를 보내면 409 다.
-5. 화면은 `GET /api/stores/{storeId}/agent/sales-analysis?from=&to=&compareFrom=&compareTo=` 로 결과를 본다: `{ result, resultJobId, resultFinishedAt, runningJob, stale }`.
+1. 시작·조회는 기존 `…/agent/sales-analysis` API를 쓰며 단계·주제·기준 진단을 함께 보낸다. 새 작업은 202, 같은 업무가 진행 중이면 그 작업을 200으로 돌려준다.
+2. `stage: DIAGNOSIS`는 원인 최대 세 개만 생성한다. `actions`는 빈 배열이다. 키는 기존 기간 키 뒤에 `:d`를 붙이며 최대 52자다.
+3. 사장님은 발주·프로모션·메뉴 중 보고 싶은 주제를 복수 선택하고 확인한다. 전체는 세 주제 모두다. 선택·확인만으로 AI를 호출하지 않는다.
+4. `stage: ACTIONS`와 `actionTypes`·`diagnosisJobId`로 운영 제안을 별도 요청한다. 같은 사장님·매장·기간의 완료된 DIAGNOSIS만 기준으로 사용할 수 있다. `causes`는 빈 배열이며 선택 주제의 제안과 필요한 REVIEW만 저장한다.
+5. 제안 키는 `sales-actions:{diagnosisJobId}:{주제 약자}`다. 주제는 PURCHASE·COUPON·MENU 순으로 정규화한 P·C·M이며 기준 진단 버전과 주제가 같으면 같은 업무다. 키는 64자 이하다.
+6. 단계 생략 또는 `COMBINED`는 기존 기간 키와 통합 결과를 유지한다. 단계·주제가 다른 결과를 서로 재사용하지 않는다.
+7. Python은 맥락의 `workflow`로 단계·선택 주제·기준 진단을 읽고 생성·수치 검사 후 결과를 저장한다. 결과 없이 SUCCEEDED로 보고할 수 없다.
+8. 조회 GET에도 POST와 같은 단계·주제·기준 진단을 넣는다. 응답 모양은 기존 `{ result, resultJobId, resultFinishedAt, runningJob, stale }`다. 결과가 없으면 null이며 화면은 실제 작업 상태만 표시한다.
+
+### 단계별 작업 입력
+
+| 칸 | 계약 |
+|---|---|
+| `stage` | COMBINED(생략 기본값), DIAGNOSIS, ACTIONS |
+| `actionTypes` | ACTIONS에만 필수. PURCHASE·COUPON·MENU 중 하나 이상, 최대 세 개. 중복을 제거하고 enum 순서로 정규화한다 |
+| `diagnosisJobId` | ACTIONS에만 필수인 양수. 같은 사장님·매장·분석/비교 기간이며 완료·결과 저장된 DIAGNOSIS 작업이어야 한다 |
+| `workflow` | 맥락 응답의 `{ stage, actionTypes, diagnosisJobId, diagnosisCauses }`. Spring이 저장된 작업·진단에서 채우며 브라우저가 원인 문장을 보내지 않는다 |
+
+`diagnosis-job.input.json`과 `actions-job.input.json`은 새 두 단계 입력 예시다. 통합 입력 예시는 `job.input.json`을 유지한다.
 
 ## 작업 입력 `job.input.json`
 
