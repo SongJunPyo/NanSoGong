@@ -111,11 +111,29 @@ def test_sales_analysis_job_is_accepted(client, registry):
     assert registry.get(1).input == SALES_ANALYSIS_INPUT
 
 
-def test_home_analysis_job_is_not_accepted_yet(client):
-    # 운영 분석은 매출(SALES)만 받는다. 홈(HOME)은 #298
-    home = {**SALES_ANALYSIS_INPUT, "scope": "HOME"}
+HOME_ANALYSIS_INPUT = {"scope": "HOME", "businessDate": "2026-12-02"}
 
-    response = client.post("/jobs", json=body(job_type="OPERATIONS_ANALYSIS", **home), headers=AUTH)
+
+def test_home_analysis_job_is_accepted(client, registry):
+    # 운영 분석은 scope 로 입력 모양이 갈린다: SALES 는 기간, HOME 은 기준 날짜
+    response = client.post("/jobs", json=body(job_type="OPERATIONS_ANALYSIS", **HOME_ANALYSIS_INPUT), headers=AUTH)
+
+    assert response.status_code == 202
+    assert registry.get(1).input == HOME_ANALYSIS_INPUT
+
+
+@pytest.mark.parametrize(
+    "job_input",
+    [
+        {"scope": "HOME"},                                              # 기준 날짜 없음
+        {**SALES_ANALYSIS_INPUT, "scope": "HOME"},                      # HOME 인데 매출 분석의 칸만 있음
+        {**HOME_ANALYSIS_INPUT, "scope": "SALES"},                      # SALES 인데 기간 없음
+        {**HOME_ANALYSIS_INPUT, "scope": "INVENTORY"},                  # 모르는 scope
+        {"businessDate": "2026-12-02"},                                 # scope 없음
+    ],
+)
+def test_operations_analysis_input_must_match_its_scope(client, job_input):
+    response = client.post("/jobs", json=body(job_type="OPERATIONS_ANALYSIS", **job_input), headers=AUTH)
 
     assert response.status_code == 400
     assert response.json()["code"] == "INVALID_JOB_INPUT"

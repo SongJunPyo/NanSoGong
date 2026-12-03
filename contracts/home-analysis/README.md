@@ -1,6 +1,6 @@
 # 홈 AI 운영 분석 계약 예시 (#165)
 
-Python AI 워커 ↔ Spring 이 홈 운영 분석(운영 분석 `OPERATIONS_ANALYSIS`, `scope: HOME`)에서 주고받는 JSON 예시입니다. Java(`HomeAnalysisContractTest`)가 이 파일로 모양을 검증합니다. Python 계약 테스트는 홈 그래프(#298)를 만들 때 추가합니다.
+Python AI 워커 ↔ Spring 이 홈 운영 분석(운영 분석 `OPERATIONS_ANALYSIS`, `scope: HOME`)에서 주고받는 JSON 예시입니다. Java(`HomeAnalysisContractTest`)와 Python(`ai/tests/test_home_analysis_contracts.py`)이 이 파일로 모양을 검증합니다. Python 은 `home` 안쪽 묶음(`sales` · `inventory` · `receiving` · `weather` · `upcomingHolidays`)의 모양을 다시 정의하지 않고 받은 그대로 프롬프트에 넣습니다 ([AI 규칙 홈 AI 운영 분석](../../docs/rules/ai.md#홈-ai-운영-분석)).
 칸 이름 · 모양을 바꿀 때는 이 파일을 먼저 고치고, 양쪽 테스트가 모두 통과해야 합니다. 키 · 숫자 · `null` 규칙은 [레시피 초안 계약](../recipe-draft/README.md)과 같고, 작업 · 결과 저장 방식은 [매출 분석 계약](../sales-analysis/README.md)과 같습니다.
 
 | 파일 | API | Java 타입 |

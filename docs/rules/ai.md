@@ -19,7 +19,7 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 
 | 기능 | 처리 흐름 | 끝나는 곳 |
 |---|---|---|
-| 운영 분석 | 데이터 품질 확인 → 매출 · 재고 · 예측 조회 → 필요한 분석 → 제안 충돌 검증 → 요약 | 요약은 승인 없이 표시. 발주 · 쿠폰을 자동 실행하지 않는다. 결과는 제안이 아니라 `ai_job.result` 에 저장한다 (매출 `scope: SALES` 는 [매출 AI 분석](#매출-ai-분석). 홈 `scope: HOME` 은 아직 없다) |
+| 운영 분석 | 데이터 품질 확인 → 매출 · 재고 · 예측 조회 → 필요한 분석 → 제안 충돌 검증 → 요약 | 요약은 승인 없이 표시. 발주 · 쿠폰을 자동 실행하지 않는다. 결과는 제안이 아니라 `ai_job.result` 에 저장한다 (매출 `scope: SALES` 는 [매출 AI 분석](#매출-ai-분석), 홈 `scope: HOME` 은 [홈 AI 운영 분석](#홈-ai-운영-분석)) |
 | 발주 제안 | 필요량 계산 → 주 거래처 확인 → 조건부 대안 탐색 → 비용 · 배송 조건 검증 → 제안 저장 | 검증된 제안만 저장. 실패 · 미완성 결과는 승인할 수 없다. 주고받는 모양은 [발주 제안 계약 초안](../../contracts/purchase-suggest/README.md) (Spring 리뷰 전). 그래프(`ai/app/graphs/purchase.py`)는 지정 상품 흐름과 품절 · 상품 없음 · 지정 상품 없음의 대안 탐색, LLM 후보 선택기, 검증 실패 뒤 계획 고치기까지 있다 (가짜 Spring · 가짜 모델 테스트, 규칙은 [계약 README](../../contracts/purchase-suggest/README.md#대안-후보를-고르는-방법-python)). 워커에도 등록했다 (작업 `PURCHASE_SUGGEST`). Spring 쪽 내부 API · 실제 모델 확인은 아직 |
 | 발주 실행 | 승인 확인 → 기존 주문 확인 → 주문 준비 → 실제 조건 대조 → 주문 → 결과 확인 | 인증이 필요하면 중단 · 재개. 결과가 불명확하면 `CHECKING` |
 | 쿠폰 제안 | 조건 생성 → 손익 · 예산 · 재고 검증 → 제한된 수정 → 제안 저장 | 검증 실패도 보류(`NEEDS_FIX`) 제안으로 저장한다. 승인 뒤 POS 등록은 Spring이 별도 실행으로 처리한다 ([쿠폰 제안](#쿠폰-제안), [도메인 규칙 쿠폰](domain.md#쿠폰)) |
@@ -102,7 +102,7 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 
 | 항목 | 규칙 |
 |---|---|
-| 작업 입력 | `scope` · `from` · `to` · `compareFrom` · `compareTo`. `scope` 가 `SALES` 가 아니면 접수에서 400 `INVALID_JOB_INPUT` 이다 |
+| 작업 입력 | `scope` · `from` · `to` · `compareFrom` · `compareTo`. 운영 분석은 접수가 `scope` 로 입력 모양을 고른다 (`SALES` 는 이 모양, `HOME` 은 [홈 AI 운영 분석](#홈-ai-운영-분석)). `scope` 가 없거나 모르는 값이거나 그 `scope` 의 칸이 맞지 않으면 접수에서 400 `INVALID_JOB_INPUT` 이다 |
 | 맥락 | `sales-analysis-context` 를 한 번 읽는다: Spring이 계산한 두 기간의 매출 · 요일별 평균 · 비용 · 예상 이익 · 증감, 부족한 자료 코드(`missing`), 검토 대기 제안 목록. 404 · 409 면 LLM 을 부르지 않고 `FAILED`(`SPRING_REJECTED`)로 끝낸다 |
 | LLM 입력 | 맥락 `sales` 의 묶음을 받은 값 그대로(JSON) 넣는다. 코드가 새 숫자(차이 · 비율 · 합계)를 계산해 넣지 않는다. 부족한 자료는 코드별 안내 문장으로, 검토 대기 제안은 번호 · 유형 · 제목 · 요약 · 기준일 표로 넣는다. `dataAsOf` 는 보내지 않는다. 부족한 자료가 있어도 LLM 을 부른다 (그 사실을 밝히고 `REVIEW` 로 보완을 안내하게 한다) |
 | LLM 출력 | `SalesAnalysisDraft`: 원인 설명 `causes` · 운영 제안 `actions`. 계약의 개수 · 글자 수 한도와 `REVIEW` 의 `suggestionId: null` 은 Python 모델이 형식 오류로 잡는다 |
@@ -115,7 +115,24 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 | 형식 오류 | 다시 쓰지 않고 저장 없이 `FAILED`(`GENERATION_FAILED`) |
 | 결과 | `analysis-result` 로 저장한 뒤 `SUCCEEDED` 를 보고한다 (제안 번호 없음). 저장이 400 · 404 · 409 면 `SPRING_REJECTED` |
 | 검사가 못 잡는 것 | 숫자가 맥락에 있는지만 본다. 맥락의 숫자를 다른 항목에 붙인 문장, 증감 방향을 반대로 쓴 문장, 분석 기간 밖이지만 맥락에 있는 날짜(자료 기준 시각 · 제안 기준일)는 통과한다. 프롬프트 규칙으로만 막는다. "11/2" · "2026.11.02" 같은 표기는 맞는 날짜여도 없는 숫자로 본다 (프롬프트가 표기를 정한다) |
-| 아직 없음 | 홈 운영 분석(`scope: HOME`) |
+
+### 홈 AI 운영 분석
+
+홈 "오늘의 운영 브리핑"의 AI 요약 · 처리할 일 · 제안 충돌 글을 쓴다 (`ai/app/graphs/home_analysis.py`, 작업 `OPERATIONS_ANALYSIS` · `scope: HOME`, 업무 규칙은 [도메인 규칙 홈 AI 운영 분석](domain.md#홈-ai-운영-분석-165)). 흐름(`load_context → generate → check → save`) · 결과 저장 위치(`ai_job.result`) · 숫자 · 날짜 검사 방식 · 다시 쓰기 한도 · 형식 오류 처리는 [매출 AI 분석](#매출-ai-분석)과 같다. 아래에는 다른 점만 적는다. Spring과 주고받는 모양은 [홈 분석 계약 예시](../../contracts/home-analysis/README.md)를 따른다.
+
+| 항목 | 규칙 |
+|---|---|
+| 작업 입력 | `scope` · `businessDate` (시작한 한국 날짜) |
+| 작업 연결 | 작업 종류가 매출 분석과 같아서 접수는 `scope` 로 입력 모델을, 워커는 `scope` 로 핸들러를 고른다 (`ai/app/jobs/handlers.py` 의 `OperationsAnalysisJobInput` · `ScopedHandlers`). LangSmith 태그는 `home-analysis` |
+| 맥락 | `home-analysis-context` 를 한 번 읽는다: 오늘 매출과 지난주 같은 요일 매출 · 증감, 재고 확인 대상, 미입고 발주, 날씨, 공휴일, 부족한 자료 코드(`missing`), 결정 대기 제안 목록. 읽지 못한 묶음은 `null` 이고 0 으로 바꾸지 않는다. 404 · 409 면 LLM 을 부르지 않고 `FAILED`(`SPRING_REJECTED`)로 끝낸다 |
+| LLM 입력 | 맥락 `home` 의 `businessDate` · `sales` · `inventory` · `receiving` · `weather` · `upcomingHolidays` 를 받은 값 그대로(JSON) 넣는다. 문장에 쓰면 검사에 걸리는 값은 넣지 않는다: 번호 칸(`itemId` · `purchaseOrderId`) · `dataAsOf` · `sales.syncedUntil` (UTC 시각이라 한국 날짜와 하루 다를 수 있다). 부족한 자료는 코드별 안내 문장으로, 결정 대기 제안은 번호 · 유형 · 상태 · 제목 · 요약 · 기준일 표로 넣는다. 부족한 자료가 있어도 LLM 을 부른다 |
+| LLM 출력 | `HomeAnalysisDraft`: 요약 `summary` · 처리할 일 `tasks` · 제안 충돌 `conflicts`. 계약의 개수 · 글자 수 한도와 선택지 값(`type` · `urgency` · `kind`)은 Python 모델이 형식 오류로 잡는다 |
+| 코드가 채움 | 결과의 `dataAsOf` · `missing` 은 맥락 값, `businessDate` 는 작업 입력 값을 코드가 옮긴다. LLM 이 쓰지 않는다 |
+| 숫자 · 날짜 검사 | 문장(`summary` · `title` · `reason`)에 적힌 숫자 · 날짜는 맥락 `home` 에 있는 값이어야 한다. 이름이 `Id` 로 끝나는 번호 칸의 값은 숫자로 쓸 수 없다. 맥락에 일수 칸이 없어서 "N일" 은 날짜의 일일 때만 통한다 ("7일 안" 같은 일수는 걸린다) |
+| 처리할 일 검사 | `suggestionId` 는 `type` 이 `PURCHASE` · `COUPON` · `MENU` 일 때만 쓸 수 있고, 맥락의 결정 대기 제안 번호이면서 유형이 `type` 과 같아야 한다 (어기면 Spring 저장이 400 이라 먼저 잡는다) |
+| 제안 충돌 검사 | `suggestionId` · `relatedSuggestionId` 는 결정 대기 제안 번호여야 한다 (어기면 Spring 400). `DUPLICATE` 는 자기 자신이 아닌 `relatedSuggestionId` 가 있어야 하고, `STOCK_SHORTAGE` 는 `relatedSuggestionId` 가 `null` 이다 (이 둘은 Spring 이 보지 않는다. 뜻을 알 수 없는 충돌을 저장하지 않으려고 Python 이 본다) |
+| 결과 | `home-analysis-result` 로 저장한 뒤 `SUCCEEDED` 를 보고한다 (제안 번호 없음). 저장이 400 · 404 · 409 면 `SPRING_REJECTED` |
+| 검사가 못 잡는 것 | 매출 AI 분석의 한계에 더해, 충돌이 실제로 맞는지(그 제안이 부족한 재료를 쓰는지, 두 제안이 정말 겹치는지)는 보지 않는다. 아래는 프롬프트 규칙으로만 막는다: 영업 중인 오늘 매출의 증감률로 단정하지 않기, 추정 재고 · 도착 예정일을 확정처럼 쓰지 않기, 날씨 · 공휴일을 매출 원인으로 단정하지 않기(목업 날씨 `mock: true` 는 쓰지 않기), 읽지 못한 자료(`…_UNAVAILABLE`)를 처리할 일로 만들지 않기 |
 
 ## 공통 작업 순서
 

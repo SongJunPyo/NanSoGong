@@ -8,16 +8,18 @@ from app.graphs.menu_improve import ImproveGenerationError
 from app.graphs.sales_analysis import MAX_REVISIONS
 from app.jobs.handlers import (
     CouponSuggestHandler,
+    HomeAnalysisHandler,
     JobStart,
     MenuImproveSuggestHandler,
     NewMenuSuggestHandler,
     PurchaseSuggestHandler,
     RecipeDraftHandler,
     SalesAnalysisHandler,
+    ScopedHandlers,
 )
 from app.jobs.worker import LEASE, MAX_ATTEMPTS, Worker
 from app.models.job import JobAccept, JobErrorCode, JobStatus, JobType, ReportStatus
-from tests import coupon_fakes, menu_improve_fakes, purchase_fakes, sales_analysis_fakes
+from tests import coupon_fakes, home_analysis_fakes, menu_improve_fakes, purchase_fakes, sales_analysis_fakes
 from tests.conftest import expire_lease
 from tests.fakes import BAD_DRAFT, CONTEXT, GOOD_DRAFT, INVALID, NEW_MENU_DRAFT, VALID, FakeSpring, FakeWriter
 from tests.test_new_menu_graph import ENOUGH_CONTEXT
@@ -358,6 +360,88 @@ def test_sales_analysis_context_refusal_ends_job_as_spring_rejected(registry, ch
     writer = sales_analysis_fakes.FakeWriter([])
 
     job = run_sales_analysis_job(registry, checkpointer, spring, writer)
+
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.SPRING_REJECTED
+    assert job.attempts == 1 and writer.calls == []                   # LLM 을 부르지 않는다
+    assert spring.results == []
+
+
+def run_home_analysis_job(registry, checkpointer, spring, writer):
+    """홈 AI 운영 분석 작업을 접수(입력은 계약 예시) → 워커 한 번 실행. 워커에는 실제처럼 scope 묶음을 넘긴다."""
+    registry.accept(
+        JobAccept(
+            job_id=1, job_type=JobType.OPERATIONS_ANALYSIS, workflow_key="home-analysis:20261202",
+            input=home_analysis_fakes.load("job.input.json"),
+        )
+    )
+    # 매출 쪽은 불리면 안 된다: 가짜 작성기에 결과가 없어 부르면 바로 오류가 난다
+    sales = SalesAnalysisHandler(sales_analysis_fakes.FakeSpring(), sales_analysis_fakes.FakeWriter([]))
+    handlers = {JobType.OPERATIONS_ANALYSIS: ScopedHandlers({"SALES": sales, "HOME": HomeAnalysisHandler(spring, writer)})}
+    Worker(registry, handlers, spring, checkpointer, "worker-a").run_once()
+    return registry.get(1)
+
+
+def test_home_analysis_job_saves_result_and_reports_each_step(registry, checkpointer):
+    spring = home_analysis_fakes.FakeSpring()
+    writer = home_analysis_fakes.FakeWriter([home_analysis_fakes.GOOD])
+
+    job = run_home_analysis_job(registry, checkpointer, spring, writer)
+
+    assert job.status == JobStatus.SUCCEEDED
+    assert spring.results[0].model_dump(mode="json") == home_analysis_fakes.load("result.request.json")
+    assert sent(spring) == [
+        (1, "LOAD_CONTEXT", ReportStatus.RUNNING),
+        (2, "GENERATE", ReportStatus.RUNNING),
+        (3, "CHECK", ReportStatus.RUNNING),
+        (4, "SAVE", ReportStatus.RUNNING),
+        (5, "SAVE", ReportStatus.SUCCEEDED),
+    ]
+    assert spring.reports[-1][1].suggestion_id is None                # 분석은 제안을 만들지 않는다 (결과는 ai_job.result)
+
+
+def test_sales_analysis_job_goes_to_the_sales_handler_of_the_scoped_handlers(registry, checkpointer):
+    # 같은 작업 종류(OPERATIONS_ANALYSIS)여도 입력의 scope 가 SALES 면 매출 그래프로 간다
+    sales_spring = sales_analysis_fakes.FakeSpring()
+    home_spring, home_writer = home_analysis_fakes.FakeSpring(), home_analysis_fakes.FakeWriter([])
+    registry.accept(
+        JobAccept(
+            job_id=1, job_type=JobType.OPERATIONS_ANALYSIS, workflow_key="sales-analysis:20261101-20261130",
+            input=sales_analysis_fakes.load("job.input.json"),
+        )
+    )
+    handlers = {
+        JobType.OPERATIONS_ANALYSIS: ScopedHandlers({
+            "SALES": SalesAnalysisHandler(sales_spring, sales_analysis_fakes.FakeWriter([sales_analysis_fakes.GOOD])),
+            "HOME": HomeAnalysisHandler(home_spring, home_writer),
+        })
+    }
+
+    Worker(registry, handlers, sales_spring, checkpointer, "worker-a").run_once()
+
+    assert registry.get(1).status == JobStatus.SUCCEEDED
+    assert len(sales_spring.results) == 1
+    assert home_spring.context_calls == 0 and home_writer.calls == []  # 홈 쪽은 부르지 않는다
+
+
+def test_home_analysis_with_unknown_numbers_ends_job_as_failed_without_saving(registry, checkpointer):
+    spring = home_analysis_fakes.FakeSpring()
+    writer = home_analysis_fakes.FakeWriter([home_analysis_fakes.BAD_NUMBER] * (MAX_REVISIONS + 1))
+
+    job = run_home_analysis_job(registry, checkpointer, spring, writer)
+
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.VALIDATION_FAILED
+    assert job.attempts == 1 and spring.results == []                 # 작업을 다시 받지 않고 끝낸다
+    last = spring.reports[-1][1]
+    assert (last.step, last.status, last.error_code) == ("CHECK", ReportStatus.FAILED, "VALIDATION_FAILED")
+
+
+@pytest.mark.parametrize("status", [404, 409])
+def test_home_analysis_context_refusal_ends_job_as_spring_rejected(registry, checkpointer, status):
+    # 없는 작업(404) · 진행 중인 홈 분석 작업이 아님(409)
+    spring = home_analysis_fakes.FakeSpring(SpringRejected(f"GET .../home-analysis-context → {status}"))
+    writer = home_analysis_fakes.FakeWriter([])
+
+    job = run_home_analysis_job(registry, checkpointer, spring, writer)
 
     assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.SPRING_REJECTED
     assert job.attempts == 1 and writer.calls == []                   # LLM 을 부르지 않는다

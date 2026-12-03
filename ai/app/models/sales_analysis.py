@@ -19,7 +19,7 @@ MAX_ACTIONS = 5
 
 
 def _text(max_length: int):
-    """앞뒤 공백을 뗀 1 ~ max_length 자 글 (Spring @NotBlank · @Size 와 같은 조건)."""
+    """앞뒤 공백을 뗀 1 ~ max_length 자 글 (Spring @NotBlank · @Size 와 같은 조건). 홈 분석 모델(home_analysis.py)도 같이 쓴다."""
     return Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=max_length)]
 
 
@@ -34,7 +34,7 @@ class AnalysisPeriod(CamelModel):
 class SalesAnalysisJobInput(CamelModel):
     """예시: contracts/sales-analysis/job.input.json. 기간 규칙(시작 ≤ 끝, 최대 366일)은 Spring 시작 API 가 검사한다."""
 
-    scope: Literal["SALES"]                     # HOME(#298)은 아직 받지 않는다 (이 모델 검사에서 걸린다)
+    scope: Literal["SALES"]                     # HOME 은 HomeAnalysisJobInput 이다 (접수가 scope 로 고른다: handlers.py)
     from_: date = Field(alias="from")
     to: date
     compare_from: date | None = None            # 비교 기간이 없으면 둘 다 null
