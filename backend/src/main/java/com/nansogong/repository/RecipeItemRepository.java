@@ -35,4 +35,16 @@ public interface RecipeItemRepository extends JpaRepository<RecipeItem, Long> {
     List<RecipeItem> findValidAt(@Param("menuIds") Collection<Long> menuIds,
                                  @Param("appliesTo") RecipeAppliesTo appliesTo,
                                  @Param("at") Instant at);
+
+    /** findValidAt 과 같고 적용 주문 유형을 여러 개 받는다 (#357: ALL + 그 주문 유형 줄) */
+    @Query("""
+            select r from RecipeItem r
+            where r.menuId in :menuIds
+              and r.appliesTo in :appliesTo
+              and r.validFrom <= :at
+              and (r.validTo is null or r.validTo > :at)
+            """)
+    List<RecipeItem> findValidAtIn(@Param("menuIds") Collection<Long> menuIds,
+                                   @Param("appliesTo") Collection<RecipeAppliesTo> appliesTo,
+                                   @Param("at") Instant at);
 }

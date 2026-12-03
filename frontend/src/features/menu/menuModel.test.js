@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   aiFailureMessage, categoryGroupText, improveEmptyMessage, raisedLines, costGroupLabel, profitChangeLine, targetRateText, draftUnitNote, groupCostRatesError, groupCostRatesForm, rateText, toGroupCostRates, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSourceLink, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
-  sameRecipe, toMenuRequest, validateMenuDraft, validateRecipeRows, emptyMenuDraft, draftFromMenu,
+  costNotice, sameRecipe, takeoutCostText, toMenuRequest, validateMenuDraft, validateRecipeRows, emptyMenuDraft, draftFromMenu,
 } from './menuModel.js'
 
 const categories = [
@@ -288,4 +288,37 @@ test('옵션 초안은 수량 안내를 "0이 아닌 값"으로, 기본 메뉴 �
   assert.match(recipeRowsFromSuggestion(suggestion, { delta: true })[0].note, /0이 아닌 값/)
   assert.match(recipeRowsFromSuggestion(suggestion)[0].note, /0보다 큰 값/)
   assert.match(aiFailureMessage('BASE_MENU_NOT_FOUND'), /기본 메뉴를 먼저 확인/)
+})
+
+test('포장 · 배달 원가는 매장과 다를 때만 한 줄로 보여 준다 (#357)', () => {
+  const line = (itemId, itemName) => ({ itemId, itemName })
+  const base = { status: 'COMPLETE', cost: '772.00', missingCostItemIds: [], lines: [line(1, '원두'), line(2, '컵')] }
+  assert.equal(takeoutCostText({ ...base, takeout: null }), '')
+  assert.equal(takeoutCostText({ ...base, takeout: { status: 'COMPLETE', cost: '772.00', costRate: '17.2', grossProfit: '3728.00', lines: [], missingCostItemIds: [] } }), '')
+  assert.equal(takeoutCostText({ ...base, takeout: { status: 'COMPLETE', cost: '852.00', costRate: '18.9', grossProfit: '3648.00', lines: [], missingCostItemIds: [] } }),
+    '포장 · 배달 원가 852원 · 원가율 18.9% · 1개당 이익 3,648원')
+  const lid = { status: 'MISSING_COST', cost: null, lines: [line(1, '원두'), line(3, '뚜껑')], missingCostItemIds: [3] }
+  assert.equal(takeoutCostText({ ...base, takeout: lid }), '포장 · 배달 원가: 단가가 없는 품목 뚜껑')
+  // 매장 기준에서 이미 알려 준 품목은 다시 알리지 않는다
+  assert.equal(takeoutCostText({ ...base, status: 'MISSING_COST', missingCostItemIds: [3], takeout: lid }), '')
+  // 매장 원가를 못 구해도 포장 원가가 계산됐으면 보여 준다 (매장 전용 재료 단가 없음 · 포장 전용 줄만 있는 옵션)
+  const done = { status: 'COMPLETE', cost: '772.00', costRate: '17.2', grossProfit: '3728.00', lines: [], missingCostItemIds: [] }
+  assert.equal(takeoutCostText({ ...base, status: 'MISSING_COST', cost: null, missingCostItemIds: [4], takeout: done }),
+    '포장 · 배달 원가 772원 · 원가율 17.2% · 1개당 이익 3,728원')
+  assert.equal(takeoutCostText({ ...base, status: 'NO_RECIPE', cost: null, takeout: { ...done, cost: '30.00', costRate: '10.0', grossProfit: '270.00' } }),
+    '포장 · 배달 원가 30원 · 원가율 10.0% · 1개당 이익 270원')
+  assert.equal(takeoutCostText({ ...base, takeout: { ...done, cost: '5200.00', costRate: '115.6', grossProfit: '-700.00' } }),
+    '포장 · 배달 원가 5,200원 · 원가율 115.6% · 1개당 이익 −700원')
+})
+
+test('포장 · 배달 전용 줄만 있는 옵션은 레시피 등록을 안내하지 않는다', () => {
+  const line = (itemId, itemName) => ({ itemId, itemName })
+  const none = { status: 'NO_RECIPE', cost: null, lines: [], missingCostItemIds: [] }
+  assert.deepEqual(costNotice({ ...none, takeout: null }), { title: '원가 레시피 등록 필요', text: '레시피를 등록하면 원가를 계산해요.' })
+  assert.deepEqual(costNotice({ ...none, takeout: { ...none } }), { title: '원가 레시피 등록 필요', text: '레시피를 등록하면 원가를 계산해요.' })
+  const sleeve = { status: 'COMPLETE', cost: '30.00', lines: [line(5, '슬리브')], missingCostItemIds: [] }
+  assert.deepEqual(costNotice({ ...none, takeout: sleeve }), { title: '포장 · 배달 전용 레시피', text: '매장 주문에는 쓰는 재료가 없어요.' })
+  assert.deepEqual(costNotice({ ...none, takeout: { ...sleeve, status: 'MISSING_COST', missingCostItemIds: [5] } }).title, '포장 · 배달 전용 레시피')
+  const missing = { status: 'MISSING_COST', cost: null, lines: [line(1, '원두'), line(2, '컵')], missingCostItemIds: [2], takeout: sleeve }
+  assert.deepEqual(costNotice(missing), { title: '원가 단가 보완 필요', text: '단가가 없는 품목: 컵 · 재고 품목에서 단가를 입력해 주세요.' })
 })
