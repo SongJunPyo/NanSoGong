@@ -252,6 +252,20 @@ class MenuCostTest {
         assertThat(r.takeout().missingCostItemIds()).containsExactly(lidId);
     }
 
+    @Test
+    void 포장_전용_줄만_있는_옵션은_매장_NO_RECIPE_여도_포장_원가를_준다() {
+        Long optionId = menuRepository.save(Menu.createOption(storeId, americanoId, "슬리브 추가", new BigDecimal("300"), MenuSource.POS)).getId();
+        Long sleeveId = item("슬리브", "EA");
+        recipe(optionId, sleeveId, "1", START, RecipeAppliesTo.TAKEOUT_DELIVERY);
+        cost(sleeveId, "30", START);
+
+        MenuCostResponse r = menuCostService.getCost(memberId, storeId, optionId, null);
+
+        assertThat(r.status()).isEqualTo(Status.NO_RECIPE);
+        assertThat(r.takeout().status()).isEqualTo(Status.COMPLETE);
+        assertThat(r.takeout().cost()).isEqualByComparingTo("30");
+    }
+
     // ---- 도우미 ----
 
     private Long item(String name, String unit) {

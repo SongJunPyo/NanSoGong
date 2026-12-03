@@ -238,8 +238,8 @@ public class MenuCostService {
                                            Map<Long, InventoryItemResponse> items, Map<Long, BigDecimal> unitCosts, Instant asOf) {
         Calc dineIn = calc(menu, dineInUsage, items, unitCosts);
         Calc takeout = calc(menu, takeoutUsage, items, unitCosts);
-        // 기본 레시피는 ALL 줄이 있어야 저장되므로, 매장 기준이 NO_RECIPE 면 포장도 레시피가 없다
-        MenuCostResponse.Takeout takeoutCost = dineIn.status() == Status.NO_RECIPE ? null
+        // 매장 · 포장 모두 레시피가 없을 때만 null. 옵션은 ALL 줄 없이 포장 전용 줄만 있을 수 있다 (매장 NO_RECIPE · 포장 COMPLETE)
+        MenuCostResponse.Takeout takeoutCost = dineIn.status() == Status.NO_RECIPE && takeout.status() == Status.NO_RECIPE ? null
                 : new MenuCostResponse.Takeout(takeout.cost(), takeout.costRate(), takeout.grossProfit(), takeout.status(),
                         takeout.lines(), takeout.missing());
         return new MenuCostResponse(menu.getId(), menu.getName(), menu.getPrice(), dineIn.cost(), dineIn.costRate(),

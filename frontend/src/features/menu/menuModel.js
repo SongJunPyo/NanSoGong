@@ -1,5 +1,6 @@
 // 서버 메뉴 API 응답(MenuResponse · RecipeResponse · MenuCostResponse · MenuAnalysisResponse)을 화면에 맞게 바꾸는 순수 함수.
 // 상태 코드 → 한글 표시, 입력 검증, 요청 본문 만들기. 서버가 다시 검증하므로 여기 검사는 빨리 알려 주는 용도다.
+import { won } from '../../lib/format.js'
 
 export const GROUPS = [{ value: 'ALL', label: '전체' }, { value: 'DRINK', label: '음료' }, { value: 'FOOD', label: '푸드' }]
 export const SIZES = [{ value: 'SMALL', label: 'Small' }, { value: 'REGULAR', label: 'Regular' }, { value: 'LARGE', label: 'Large' }]
@@ -89,11 +90,12 @@ export function takeoutCostText(cost) {
     const extra = takeout.lines.filter((line) => takeout.missingCostItemIds.includes(line.itemId) && !already.includes(line.itemId))
     return extra.length ? '포장 · 배달 원가: 단가가 없는 품목 ' + extra.map((line) => line.itemName).join(', ') : ''
   }
-  if (takeout.status !== 'COMPLETE' || cost.status !== 'COMPLETE') return ''
-  if (Number(takeout.cost) === Number(cost.cost)) return ''
-  const won = (value) => Math.round(Number(value)).toLocaleString('ko-KR') + '원'
+  if (takeout.status !== 'COMPLETE') return ''
+  // 매장 원가를 못 구해도(단가 없음 · 레시피 없음) 포장 원가는 보여 준다. 둘 다 계산됐고 같을 때만 숨긴다
+  if (cost.status === 'COMPLETE' && Number(takeout.cost) === Number(cost.cost)) return ''
+  const amount = (value) => won(Math.round(Number(value))) + '원'
   const rate = takeout.costRate == null ? '' : ' · 원가율 ' + Number(takeout.costRate).toFixed(1) + '%'
-  return '포장 · 배달 원가 ' + won(takeout.cost) + rate + ' · 1개당 이익 ' + won(takeout.grossProfit)
+  return '포장 · 배달 원가 ' + amount(takeout.cost) + rate + ' · 1개당 이익 ' + amount(takeout.grossProfit)
 }
 export const NEW_DAYS = 7
 

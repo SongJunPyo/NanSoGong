@@ -288,4 +288,12 @@ test('포장 · 배달 원가는 매장과 다를 때만 한 줄로 보여 준�
   assert.equal(takeoutCostText({ ...base, takeout: lid }), '포장 · 배달 원가: 단가가 없는 품목 뚜껑')
   // 매장 기준에서 이미 알려 준 품목은 다시 알리지 않는다
   assert.equal(takeoutCostText({ ...base, status: 'MISSING_COST', missingCostItemIds: [3], takeout: lid }), '')
+  // 매장 원가를 못 구해도 포장 원가가 계산됐으면 보여 준다 (매장 전용 재료 단가 없음 · 포장 전용 줄만 있는 옵션)
+  const done = { status: 'COMPLETE', cost: '772.00', costRate: '17.2', grossProfit: '3728.00', lines: [], missingCostItemIds: [] }
+  assert.equal(takeoutCostText({ ...base, status: 'MISSING_COST', cost: null, missingCostItemIds: [4], takeout: done }),
+    '포장 · 배달 원가 772원 · 원가율 17.2% · 1개당 이익 3,728원')
+  assert.equal(takeoutCostText({ ...base, status: 'NO_RECIPE', cost: null, takeout: { ...done, cost: '30.00', costRate: '10.0', grossProfit: '270.00' } }),
+    '포장 · 배달 원가 30원 · 원가율 10.0% · 1개당 이익 270원')
+  assert.equal(takeoutCostText({ ...base, takeout: { ...done, cost: '5200.00', costRate: '115.6', grossProfit: '-700.00' } }),
+    '포장 · 배달 원가 5,200원 · 원가율 115.6% · 1개당 이익 −700원')
 })
