@@ -1,7 +1,8 @@
 """예측기 공통 틀.
 
-POST /forecast 는 예측기가 무엇인지 모른 채 이 틀만 부른다. 지금은 임시 이동평균(moving_average.py)이고,
-모델 담당이 학습한 모델(LightGBM)이 오면 같은 틀의 예측기를 하나 더 만들어 바꿔 끼운다.
+POST /forecast 는 예측기가 무엇인지 모른 채 이 틀만 부른다. 지금은 LightGBM lgbm-v2 (lightgbm_predictor.py)이고,
+임시 이동평균(moving_average.py)은 비교용으로 코드에만 남겨 둔다 (모델을 못 읽어도 대신 쓰지 않는다. /forecast 가 503 이다).
+어느 예측기를 쓸지는 routes.load_predictor 가 정한다.
 """
 
 from typing import Protocol
