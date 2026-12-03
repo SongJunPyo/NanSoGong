@@ -48,6 +48,7 @@
 | `KMA_BASE_URL` · `KMA_SERVICE_KEY` | 실제 날씨 연동 시 설정 | 실제 날씨 연동 시 설정 | 주소 `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0`, 일반 인증키 원본(Decoding). 기존 국세청 `DATA_GO_KR_SERVICE_KEY`와 분리 |
 | `HOLIDAY_BASE_URL` | 실제 공휴일 연동 시 설정 | 실제 공휴일 연동 시 설정 | 주소 `https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService`. 인증키는 기존 `DATA_GO_KR_SERVICE_KEY`(특일 정보 활용 승인 필요)를 함께 쓴다. 없으면 dev 는 목업 |
 | `TOUR_BASE_URL` | 실제 행사 연동 시 설정 | 실제 행사 연동 시 설정 | 주소 `https://apis.data.go.kr/B551011/KorService2`. TourAPI 활용 승인을 받은 기존 `DATA_GO_KR_SERVICE_KEY`와 카카오 주소·REST API 키를 함께 설정. 없으면 dev 는 목업 |
+| `TOSSPLACE_ACCESS_KEY` · `TOSSPLACE_ACCESS_SECRET` | 실제 토스 POS 연동 시 설정 (없으면 목업) | 토스 POS 연동 시 필수 (없으면 토스 POS 연결 등만 503) | 토스플레이스 Open API 앱 키 쌍 (#351, 헤더 `x-access-key` · `x-secret-key`). 주소는 `TOSSPLACE_BASE_URL`, prod 기본값 `https://open-api.tossplace.com/api-public/openapi/v1`. 웹훅 서명 secret 과 다른 값 |
 | `NAVER_DATALAB_BASE_URL` · `NAVER_CLIENT_ID` · `NAVER_CLIENT_SECRET` | 실제 검색어 트렌드 연동 시 설정 | 실제 검색어 트렌드 연동 시 설정 | 주소 `https://naverapihub.apigw.ntruss.com/search-trend/v1`, NAVER API HUB Application의 Client ID·Client Secret. 기존 Developers 키와 구분. 키가 있어도 목업에는 가짜 값만 전달 |
 
 - 값이 없는 키는 **빈 값으로 두지 말고 아예 넣지 않습니다** (빈 값도 그대로 환경변수로 들어간다)

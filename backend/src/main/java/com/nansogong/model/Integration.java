@@ -111,6 +111,25 @@ public class Integration {
         syncState = next;
     }
 
+    /**
+     * 해제한 연동을 같은 매장이 다시 연결한다 (#351). 같은 행을 살려서 지난 판매 · POS 메뉴 연결이 같은 integration_id 로 이어진다.
+     * 오류 · 동기화 기록(last_error, sync_state, last_synced_at)은 그대로 둔다
+     */
+    public void reconnect() {
+        status = IntegrationStatus.CONNECTED;
+        connectedAt = Instant.now();
+        disconnectedAt = null;
+    }
+
+    /** 연결 해제 (#351). 행 · 지난 판매는 지우지 않는다. 이미 해제했으면 그대로 */
+    public void disconnect() {
+        if (status == IntegrationStatus.DISCONNECTED) {
+            return;
+        }
+        status = IntegrationStatus.DISCONNECTED;
+        disconnectedAt = Instant.now();
+    }
+
     /** 연동 등록 (POS 연결 등) */
     public static Integration connect(Long storeId, IntegrationProvider provider, String externalStoreId, String authRef) {
         Integration integration = new Integration();
