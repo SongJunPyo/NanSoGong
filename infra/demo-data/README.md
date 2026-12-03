@@ -24,7 +24,9 @@ prod 서버에는 CodeDeploy 가 배포할 때마다 이 폴더를 함께 깔아
   - 또는 파일 맨 위에서 데모 매장의 데이터를 지우고 다시 넣기 (`DELETE FROM ... WHERE store_id = 9001`)
 - 데모 계정 · 매장은 진짜 데이터와 섞이지 않게 눈에 띄는 고정 ID (예: 매장 `9001`, 사장님 계정 `demo@nansogong.local`)
 - 🚨 **데모 매장 번호는 1 · 2 · 3, 기본 메뉴 번호는 1 ~ 23 으로 고정합니다** (`10_account_store.sql` · `30_menu_recipe.sql`, #348). 수요 예측 모델(`lgbm-v2`)이 매장 · 메뉴 번호를 피처로 쓰고, 학습 때 본 번호가 이것이기 때문입니다 (`ai/models/lgbm-v2/meta.json`). 번호가 다르면 모델 대신 같은 요일 평균(`BASELINE`)으로 예측합니다.
-  - 그 번호를 데모가 아닌 행이 쓰고 있는 DB에서는 넣기가 실패합니다 (그 파일은 취소). 그 DB에서는 모델이 데모 매장을 알아보지 못합니다.
+  - 🚨 그 번호를 데모가 아닌 행이 쓰고 있는 DB에서는 `10_account_store.sql` · `30_menu_recipe.sql` 이 실패하고 `load.sh` 가 **거기서 멈춥니다**. 그때는 `00_reset.sql` 이 이미 데모 데이터를 지운 뒤라 **데모 데이터가 모두 없는 상태**가 됩니다. 넣기 전에 그 DB의 `store` 1 ~ 3 · `menu` 1 ~ 23 이 비어 있거나 데모 것인지 확인합니다:
+    `SELECT store_id FROM store WHERE store_id <= 3 AND member_id NOT IN (SELECT member_id FROM member WHERE login_id LIKE 'demo-%');` (메뉴도 같은 방법). 비어 있지 않으면 넣지 말고 팀과 상의합니다.
+  - 모델이 번호를 알아보는지는 넣은 뒤 예측 응답의 `drivers.method` 가 `MODEL` 인지로 확인합니다. 번호와 메뉴의 짝(1번 = 모닝컵 아메리카노 …)은 빈 DB에 넣었을 때의 순서와 같게 고정했습니다.
   - 넣은 뒤 자동 번호 카운터를 `max(id)` 로 맞춥니다. 사장님이 새로 만드는 매장 · 메뉴는 그 뒤 번호를 받습니다.
 - 비밀번호는 평문이 아니라 BCrypt 해시로 넣습니다 (서버의 `PasswordEncoder` 로 만든 값)
 - 매출은 `generate_series` 로 최근 N주치를 만들면 날짜가 늘 "최근" 으로 유지됩니다
