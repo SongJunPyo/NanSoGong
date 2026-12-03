@@ -52,6 +52,7 @@
 | 매출 | `SalesSummaryService.sumByHour(storeId, from, to)` | 기간 판매를 한국 시간 0 ~ 23시별 `SalesHourSales`(시 · 주문 수 · 매출) 24줄로 (#150 쿠폰 제안 맥락, 매출 보기 `groupBy=HOUR` 와 같은 기준). 기간에 받은 날이 하나도 없으면 null. 매장 권한 · 기간 검사는 부르는 쪽이 한다 |
 | 매출 | `SalesSummaryService.sumByWeekday(storeId, from, to)` | 기간 판매를 요일별 `SalesWeekdaySales`(요일 · 주문 수 · 매출 · 받은 날 수) 로 월 → 일 (#258 쿠폰 제안 맥락, 매출 보기와 같은 기준). 받은 날만 더하고, 받은 날이 없는 요일은 줄이 없다. 기간에 받은 날이 하나도 없으면 null. 매장 권한 · 기간 검사는 부르는 쪽이 한다 |
 | 매출 | `SalesSummaryService.sumByPosMenu(storeId, from, to)` | 기간 판매를 (POS 연동, POS 메뉴 코드)별로 → `SalesMenuSales` (판매량 Σ(수량 − 취소 수량) · 매출(반올림 전, [매출 집계](#매출-집계) 1) · 마지막 POS 이름) + 받은 범위 · 기간 중 받은 날 수 (#116 메뉴 분석. #100 수요예측 입력은 하루씩 불러 날마다 받았는지 · 판매량을 본다). 옵션은 줄 안이라 따로 세지 않는다. 매장 권한 · 기간 검사는 부르는 쪽이 한다 |
+| 매출 | `SalesSummaryService.firstSoldByPosMenu(storeId)` | (POS 연동, POS 메뉴 코드)별 첫 판매 영업일 → `SalesMenuFirstSale` 목록 (#311 메뉴 분석의 출시 직후 제외). 모두 취소된 줄(수량 = 취소 수량)은 판매로 보지 않는다. 판매가 있는 코드만 나온다. 매장 권한 검사는 부르는 쪽이 한다 |
 | 매출 | `SalesSummaryService.getSummary(memberId, storeId, from, to, groupBy, compareFrom, compareTo)` | 매장 권한 · 조회/비교 기간(최대 366일) 검증 후 `SalesSummaryResponse`. `compareFrom` · `compareTo`는 함께 지정하거나 함께 생략한다. 미수신 `null` · 비교 결과 · 수집 범위 · 연동 상태를 보존하며 홈·쿠폰이 재집계하지 않는다. 쿠폰의 전후 비교는 DAY로 각각 읽고 매장 전체 관측임을 안내한다. 읽기 전용 트랜잭션이다 |
 | 매출 | `SalesAnalysisContextService.context(memberId, storeId, from, to, compareFrom, compareTo)` · `dataAsOf(storeId, from, to, compareFrom, compareTo)` | 매출 AI 원인 분석 · 운영 제안 맥락 `SalesAnalysisContextResponse` (#247). 에이전트가 작업 행의 매장 · 요청자 · 기간으로 부른다 (홈 `HomeAnalysisContextService` 는 `dataAsOf` 만 부른다). `context` 는 매장 권한 · 기간 검사(`getSummary` 와 같은 규칙) 후 두 기간의 매출(`getSummary` DAY) · 요일별 하루 평균(`sumByWeekday`) · 원가 · 비용 · 예상 이익(`SalesProfitService.getProfit`, 비용 건별 내역 · 메모 제외)과 증감(매출 집계 8 규칙, 요일별은 반올림한 평균끼리, 원가율 · 이익률은 %p 차이, 비교 쪽 예상 이익이 음수면 증감률 `null`)을 한 트랜잭션(`REPEATABLE_READ`)에서 준다. 부족한 자료 `missing`: `SALES_NOT_RECEIVED` · `MATERIAL_COST_UNCONFIRMED` · `EXPENSE_UNCONFIRMED` 와 비교 기간의 `COMPARE_…` (받지 못한 날짜는 `period.notReceivedDates`). `dataAsOf` 는 맥락 숫자를 바꿀 수 있는 자료가 마지막으로 바뀐 시각(한국 offset)이다: 두 기간 판매 주문 · 줄 `updated_at`, 매장 비용 `updated_at`(기간 무관), 비용 확인 시각, 기간 끝까지 받지 못했으면 POS 마지막 동기화 시각. 자료가 하나도 없으면 `context` 는 읽은 시각, `dataAsOf` 메서드는 `null`(오래되지 않음으로 본다). 늘어난 취소의 재고 환원 · 비용 확인 되돌리기는 반영하지 못한다. `dataAsOf` 의 매장 권한 · 기간 검사는 부르는 쪽이 한다 |
 | 연동 | `IntegrationService.checkPosIntegration(storeId, integrationId)` | 이 매장의 POS 연동(`TOSS_PLACE`)이 아니면(없음 · 다른 매장 · 다른 종류) 400. `status` 는 보지 않는다 (연결 해제 후 데이터 보존 범위 미정) |
@@ -493,10 +494,13 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
 5. 증감률 = (기준 − 비교) ÷ 비교 × 100 (소수 첫째 자리). **기준 · 비교 기간을 모두 받았을 때만** 계산한다. 어느 한쪽이라도 받지 못한 날이 있거나 비교 기간 판매가 0 이면 `null`. 매출 비중은 메뉴 행 매출 합 중 비중이다 (분류로 거르면 거른 메뉴 기준).
 6. **받지 못한 날은 0 이 아니다** (매출 집계 10). 기준 기간에 받은 날이 하나도 없으면 판매량 · 매출 · 합계 · 순위는 `null`, 비교 기간도 같다. 두 기간을 모두 받았는지(`received` · `previousReceived`)와 받은 범위를 함께 준다.
 7. **인기 메뉴** = 대상 중 판매량 상위 3개(판매량 0 제외), **부진 메뉴** = 대상 중 증감률이 음수인 것을 많이 줄어든 순으로 3개.
-   - 대상(`eligible`)이 아닌 이유(`excludedReason`, 앞에서부터 본다): `DELETED`(삭제됨) · `NOT_ON_SALE`(비활성) · `OFF_SEASON`(기준 기간이 걸친 달 중 시즌 판매 기간 밖인 달이 있음) · `NOT_RECEIVED`(기준 또는 비교 기간에 받지 못한 날이 있음) · `NO_PREVIOUS_SALES`(비교 기간 판매 없음, 신메뉴 등). 품절(`SOLD_OUT`)은 대상이다.
+   - 대상(`eligible`)이 아닌 이유(`excludedReason`, 앞에서부터 본다): `DELETED`(삭제됨) · `NOT_ON_SALE`(비활성) · `OFF_SEASON`(기준 기간이 걸친 달 중 시즌 판매 기간 밖인 달이 있음) · `NOT_RECEIVED`(기준 또는 비교 기간에 받지 못한 날이 있음) · `RECENTLY_LAUNCHED`(출시 직후, 아래) · `NO_PREVIOUS_SALES`(비교 기간 판매 없음. 판매 기록 첫 14일 안에 처음 팔린 메뉴 · 비교 기간에만 안 팔린 시즌 메뉴 등). 품절(`SOLD_OUT`)은 대상이다.
+   - **출시 직후**(#311): 비교 기간 시작일이 첫 판매일 + 14일보다 앞이면(비교 기간에 첫 판매일 ~ +13일이 걸리면) 대상이 아니다. 출시 초반에 몰린 판매와 비교해 부진으로 잡히거나 증감률이 튀지 않게 하려는 것이다.
+   - 첫 판매일 = 그 메뉴에 **지금 연결된** POS 코드들의 첫 판매 영업일 중 가장 이른 날 (모두 취소된 줄은 빼고, 매출 쪽 `firstSoldByPosMenu`). 응답 행의 `firstSoldDate` 로 준다 (판매 기록이 없으면 `null`).
+   - 판매 기록 첫 14일 안(매장 첫 판매 영업일 ~ +13일)에 처음 팔린 메뉴는 출시 직후로 보지 않는다. POS 를 연결하기 전부터 팔던 메뉴인지 알 수 없어서다.
 8. 앱 메뉴에 연결되지 않은 POS 코드는 `unlinked` 로 따로 준다 (기준 기간 판매량 · 매출 · 마지막 POS 이름). 기본 메뉴 행이 `EXCLUDED` 면 제외, 그 밖은 미연결이다. 순위 · 합계 · 인기 · 부진에는 넣지 않고, 카테고리 · 상위 분류로 거르면 빈 목록이다.
 9. 오류는 `{ code, message }` 다. 시작일이 종료일보다 늦으면 `400 INVALID_PERIOD`, 366일을 넘으면 `400 PERIOD_TOO_LONG`, `from` · `to` 없음 · 형식 오류는 `400 INVALID_REQUEST`, 남의 매장은 `403 FORBIDDEN` 이다 (`MenuAnalysisExceptionHandler`).
-10. 아직 하지 않은 것: 출시 직후 메뉴 제외(대신 7의 `NO_PREVIOUS_SALES`). 날씨별 판매는 하지 않는다 ([현재 범위 밖](#현재-범위-밖)).
+10. 날씨별 판매는 하지 않는다 ([현재 범위 밖](#현재-범위-밖)).
 
 ## 판매 수집 완료일
 
