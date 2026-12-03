@@ -36,9 +36,10 @@ export default function ReorderSettingSheet({ open, onOpenChange, itemId }) {
     >
       {setting.isError && <p className="text-label text-danger">{setting.error.message}</p>}
       {setting.isPending && <p role="status" className="py-6 text-center text-label text-ink-sub">불러오는 중이에요</p>}
-      {/* 열 때마다 저장된 값으로 새로 채운다 (key) */}
+      {/* 열 때만 그린다: 열 때마다 저장된 값으로 새로 채운다. 저장 뒤 다시 읽어도 폼을 새로 그리지 않는다
+          (새로 그리면 저장 결과 콜백 — 닫기 · 알림 — 이 사라진다) */}
       {open && setting.data && (
-        <ReorderSettingForm key={`${setting.dataUpdatedAt}`} itemId={itemId} data={setting.data} onSaved={() => onOpenChange(false)} />
+        <ReorderSettingForm itemId={itemId} data={setting.data} onSaved={() => onOpenChange(false)} />
       )}
     </Sheet>
   )
