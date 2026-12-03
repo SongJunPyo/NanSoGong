@@ -1,0 +1,136 @@
+package com.nansogong.service;
+
+import com.nansogong.dto.AgentSuggestionResponse;
+import com.nansogong.dto.ApprovalRecord;
+import com.nansogong.dto.PurchaseDecisionRequest;
+import com.nansogong.dto.PurchaseDecisionResponse;
+import com.nansogong.dto.PurchaseOrderResponse;
+import com.nansogong.dto.PurchaseSuggestionPayload;
+import com.nansogong.dto.PurchaseSupplierResponse;
+import com.nansogong.model.ApprovalDecision;
+import com.nansogong.model.PurchaseOrderChannel;
+import com.nansogong.model.SuggestionType;
+import jakarta.validation.Validator;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 발주 추천안 승인 · 보류 · 반려 (#400, 구현-3-10 · 3-11 · 6-3 · 6-4, UF-12 5 ~ 6단계). 쿠폰 결정(CouponApprovalService)과 같은 순서다.
+ * 한 트랜잭션: 업무 키 잠금 · 결정 가능 확인(에이전트) → 승인이면 거래처 · payload 확인 → 결정 기록 + 승인 범위(에이전트) → 발주(READY_TO_SEND).
+ * - 승인 때 상품을 다시 조회하지 않는다. 가격 · 재고 · 판매자 · 도착일이 바뀐 것은 실제 주문(P5)이 주문 직전에 승인 범위와 대조한다
+ * - 필요량이 그사이 바뀌어도 막지 않는다 (사장님이 보고 정한 수량)
+ * - 같은 결정을 두 번 보내면(동시 포함) 처음 결과를 돌려준다 (업무 키 잠금 뒤 확인 · purchase_order.workflow_key UNIQUE)
+ */
+@Service
+@RequiredArgsConstructor
+public class PurchaseApprovalService {
+
+    private final StoreService storeService;
+    private final ApprovalService approvalService;               // 결정 기록은 에이전트 · 승인 쪽 service 로만
+    private final PurchaseSupplierService purchaseSupplierService;
+    private final PurchaseOrderService purchaseOrderService;
+    private final JsonMapper jsonMapper;
+    private final Validator validator;
+
+    /** @return 결정 결과와, 이번 요청이 새로 결정했는지 (false = 같은 결정을 다시 보냄) */
+    public record Decided(PurchaseDecisionResponse response, boolean created) {}
+
+    @Transactional
+    public Decided decide(Long memberId, Long storeId, Long suggestionId, PurchaseDecisionRequest request) {
+        storeService.checkOwner(memberId, storeId);
+        ApprovalDecision decision = request.decision();
+        // 이 트랜잭션에서 제안을 처음 읽는 호출이어야 한다 (잠근 뒤의 상태를 보려고)
+        ApprovalService.Decidable target = approvalService.lockForDecision(storeId, suggestionId, SuggestionType.PURCHASE, decision);
+        AgentSuggestionResponse suggestion = target.suggestion();
+        if (target.repeated() != null) {
+            PurchaseOrderResponse order = decision == ApprovalDecision.APPROVED
+                    ? purchaseOrderService.findByWorkflowKey(storeId, suggestion.workflowKey()).orElse(null) : null;
+            return new Decided(response(suggestionId, target.repeated(), order), false);
+        }
+        String reason = request.reason() == null || request.reason().isBlank() ? null : request.reason().strip();
+        if (decision != ApprovalDecision.APPROVED) {
+            return new Decided(response(suggestionId, approvalService.record(storeId, suggestionId, memberId, decision, reason, null), null), true);
+        }
+
+        PurchaseSuggestionPayload payload = payloadOf(jsonMapper, validator, suggestion.payload());
+        PurchaseSupplierResponse supplier = purchaseSupplierService.getSuppliersByIds(storeId, List.of(payload.supplierId()))
+                .get(payload.supplierId());
+        if (supplier == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "추천안의 거래처가 없어졌어요. 새로 추천받아 주세요");
+        }
+        if (supplier.orderChannel() == PurchaseOrderChannel.MANUAL) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "거래처가 단골 가게(직접 주문)로 바뀌어 승인할 수 없어요. 직접 발주로 등록해 주세요");
+        }
+        ApprovalRecord record = approvalService.record(storeId, suggestionId, memberId, decision, reason, approvedScope(payload));
+        List<PurchaseOrderService.ApprovedLine> lines = payload.items().stream()
+                .map(l -> new PurchaseOrderService.ApprovedLine(l.itemId(), l.qty(), l.unitsPerOrder(), l.unitPrice(), l.shippingFee(),
+                        l.productName(), l.productRef(), l.optionId(), l.expectedArrival()))
+                .toList();
+        PurchaseOrderResponse order = purchaseOrderService.createApproved(storeId, supplier.id(), supplier.orderChannel(),
+                record.approvalId(), suggestion.workflowKey(), lines);
+        return new Decided(response(suggestionId, record, order), true);
+    }
+
+    /**
+     * 승인 범위 (approval.approved_scope). 실제 주문(P5)이 주문 직전에 이것과 대조한다: 실행기 PLACE_ORDER 칸과 같다 (contracts/executor).
+     * deliverBy = 그 줄의 도착 예정일, maxTotalAmount = 제안 총액 (상품 + 배송비)
+     */
+    static Map<String, Object> approvedScope(PurchaseSuggestionPayload payload) {
+        List<Map<String, Object>> items = payload.items().stream().map(l -> {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("itemId", l.itemId());
+            item.put("productRef", l.productRef());
+            item.put("optionId", l.optionId());
+            item.put("sellerName", l.sellerName());
+            item.put("qty", l.qty());
+            item.put("unitPrice", l.unitPrice());
+            item.put("deliverBy", l.expectedArrival().toString());
+            return item;
+        }).toList();
+        Map<String, Object> scope = new LinkedHashMap<>();
+        scope.put("supplierId", payload.supplierId());
+        scope.put("items", items);
+        scope.put("maxTotalAmount", payload.totalAmount());
+        return scope;
+    }
+
+    /**
+     * 제안 payload → 발주 제안 모양 (승인 · 수정이 쓴다). 읽을 수 없거나 형식 규칙에 맞지 않거나(예전 모양 데모 제안 등) 같은 품목이 두 번이면 409.
+     * convertValue 는 Bean Validation 을 거치지 않아 직접 확인한다 (쿠폰 #226 리뷰와 같음)
+     */
+    static PurchaseSuggestionPayload payloadOf(JsonMapper jsonMapper, Validator validator, Map<String, Object> raw) {
+        PurchaseSuggestionPayload payload;
+        try {
+            payload = jsonMapper.convertValue(raw, PurchaseSuggestionPayload.class);
+        } catch (RuntimeException e) {
+            throw notApprovable();
+        }
+        if (payload == null || !validator.validate(payload).isEmpty()) {
+            throw notApprovable();
+        }
+        Set<Long> seen = new HashSet<>();
+        if (!payload.items().stream().allMatch(l -> seen.add(l.itemId()))) {
+            throw notApprovable();
+        }
+        return payload;
+    }
+
+    private static ResponseStatusException notApprovable() {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "추천안 내용을 읽을 수 없어요. 새로 추천받아 주세요");
+    }
+
+    private static PurchaseDecisionResponse response(Long suggestionId, ApprovalRecord record, PurchaseOrderResponse order) {
+        return new PurchaseDecisionResponse(suggestionId, record.decision(), record.decision().suggestionStatus(), record.approvalId(),
+                record.reason(), record.decidedAt(), order);
+    }
+}
