@@ -1,6 +1,6 @@
 # DB 규칙
 
-PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추측하지 말고 [전체 표 구조](../pjt_source/store-agent-db.sql)를 봅니다. 32개 표의 현재 스키마입니다. 처음 27개 표는 `V202611241000__create_store_agent_schema.sql`, 그 뒤 변경은 이후 마이그레이션(`V202611261001` 사업자번호 UQ, `V202611262100` `ai_job`, `V202611271730` 제안 버전 UQ, `V202611302100` 비용 재시도·처리 이력 및 `expense_confirmation`, `V202611302200` 메뉴 카테고리 · 시즌 · 삭제 · 가격 기록, `V202611302300` 메뉴 설정, `V202612011150` 수요 예측 `data_as_of` · UQ, `V202612011700` 수요 예측 실행 확인 인덱스, `V202612011400` 그룹별 목표 원가율 · 메뉴 개선 추천 작업 종류)에 있습니다. 설명은 [표 설계 설명](../pjt_source/store-agent-db-desc.md)에 있습니다.
+PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추측하지 말고 [전체 표 구조](../pjt_source/store-agent-db.sql)를 봅니다. 32개 표의 현재 스키마입니다. 처음 27개 표는 `V202611241000__create_store_agent_schema.sql`, 그 뒤 변경은 이후 마이그레이션(`V202611261001` 사업자번호 UQ, `V202611262100` `ai_job`, `V202611271730` 제안 버전 UQ, `V202611302100` 비용 재시도·처리 이력 및 `expense_confirmation`, `V202611302200` 메뉴 카테고리 · 시즌 · 삭제 · 가격 기록, `V202611302300` 메뉴 설정, `V202612011150` 수요 예측 `data_as_of` · UQ, `V202612011700` 수요 예측 실행 확인 인덱스, `V202612011400` 그룹별 목표 원가율 · 메뉴 개선 추천 작업 종류, `V202612031150` 품목 부족 기준 설정 칸, `V202612031258` 재고 장부 매장 · 발생 시각 인덱스)에 있습니다. 설명은 [표 설계 설명](../pjt_source/store-agent-db-desc.md)에 있습니다.
 
 - 업무 규칙(차감 계산 · 결제 상태 전이 등)은 [도메인 규칙](domain.md)에 씁니다.
 - AI 작업 상태 저장 방식은 [AI 규칙](ai.md#상태-저장--재개)에 씁니다.
@@ -66,6 +66,7 @@ PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추�
 - `item.unit` 값은 `G` · `ML` · `EA` 3개뿐이다.
 - `item.pack_size` 는 구매 단위 1개가 관리 단위로 얼마인지를 담는다 (원두 1봉 = `1000` G).
 - 단가는 항상 **관리 단위 1당 가격**이다 (원두 1g당 25원). 단가 이력은 `item_cost`, 현재 단가 캐시는 `item.unit_cost` 에 둔다.
+- 부족 기준(발주 검토 기준) 칸 (#327): `item.reorder_point` 는 **최종 기준**이다. `reorder_mode`(`AUTO` · `MANUAL`, 기본 `AUTO`) · `reorder_buffer_days`(`SMALLINT` 0 ~ 7, 기본 1) · `manual_reorder_point`(`DECIMAL(19,3)`, `MANUAL` 일 때만 있음 — CHECK `ck_item_reorder_manual`). 자동값은 `policy_basis.autoReorderPoint` 에 둔다. `expected_daily_use`(`DECIMAL(19,3)`, 0 보다 큼 — CHECK `ck_item_expected_daily_use`, NULL 이면 모름)는 판매 기록 7일 미만 품목의 자동값에 쓰는 사장님 하루 예상 사용량이다. 계산 · 우선순위는 [domain.md 재고 계산](domain.md#재고-계산) 17 · 18. 메뉴 쪽 `menu.expected_daily_sales`(`INTEGER`, 0 보다 큼 — CHECK `ck_menu_expected_daily_sales`, NULL 이면 모름)는 예측 없는 신메뉴 몫을 채울 때 쓰는 하루 예상 판매량(개 · 잔)이다.
 - `integration` 칸
   - 계약 칸: `store_id`, `provider` (`TOSS_PLACE` · `OPEN_BANKING` · `SUPPLIER`), `status`, `external_store_id`, `auth_ref`, `last_synced_at`, `last_error`, `sync_state.order.completeThrough`
   - `sync_state`는 JSON 객체다. 판매 완료일은 `{"order":{"completeThrough":"YYYY-MM-DD"}}` 모양의 한국 날짜 문자열로 저장한다 (#296). 없으면 완료일 미확인이다. 기존의 다른 종류·키는 보존한다. 조회·기록 규칙은 [판매 수집 완료일](domain.md#판매-수집-완료일)에 있다. 기존 JSONB 칸을 매핑하므로 표 구조 변경은 없다.

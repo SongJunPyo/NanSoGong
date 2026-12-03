@@ -89,6 +89,11 @@ function SuggestionBody({ menuId, suggestionId }) {
   )
 }
 
+/** 링크가 지정한 버전은 목록 캐시와 무관하게 직접 읽는다. 다른 버전으로 대신하지 않는다. */
+export function MenuImproveSuggestionDetail({ menuId, suggestionId }) {
+  return <div className="flex flex-col gap-4 pb-4"><SuggestionBody key={suggestionId} menuId={menuId} suggestionId={suggestionId} /></div>
+}
+
 /**
  * 한 메뉴의 개선 추천 (UF-16 3단계, #138): 받은 추천 중 하나를 골라 확인된 사실 · AI 제안 · 참고 판매가를 본다.
  * 승인 · 보류 · 반려가 없다. 수정은 '메뉴 수정하기'로 메뉴 관리(UF-15)에서 한다.

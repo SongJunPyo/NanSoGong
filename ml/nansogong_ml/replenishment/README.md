@@ -3,6 +3,8 @@
 수요 예측(메뉴별 판매량)을 재료 소모량으로 바꾸고, 재고 · 입고 예정 · 배송 기간을 반영해 **발주 검토 기준 · 목표 확보 수량 · 추천 발주 수량**을 계산한다.
 
 > 🚨 **미리보기용 계산이다.** 팀 규칙상 발주 필요량은 Spring이 계산한다 ([domain.md 발주 · 구매](../../../docs/rules/domain.md#발주--구매)). 이 문서는 Spring(`InventoryStockService` 주변)으로 옮길 때 쓰는 공식 정리다.
+> 🚨 서버(Spring)의 `item.reorder_point`(발주 검토 기준)는 이제 이 문서의 D(L + E) + SS(L + E) 가 아니라 **보호 기간 예상 소모 + 과거 예측 오차 95% 분위수**로 계산한다 (#327, [domain.md 재고 계산](../../../docs/rules/domain.md#재고-계산) 17). 목표 확보 수량은 이 문서 공식 그대로다.
+>
 > DB는 읽기만 한다. `item.reorder_point` · `target_qty` · `policy_basis` 와 `purchase_order` 에 쓰지 않는다. 발주 생성은 사장님 승인(UF-19) 흐름이 한다.
 
 ```bash

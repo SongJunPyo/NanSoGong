@@ -51,7 +51,8 @@ from app.models.home_analysis import HomeAnalysisContext, HomeAnalysisDraft, Hom
 from app.prompts import render
 
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "home-analysis/3"               # 2: 같은 제안 충돌은 한 번만 (프롬프트 지시 · 뒤의 것 지우기) / 3: 증감 방향 검사 (#346)
+# 2: 같은 제안 충돌은 한 번만 (프롬프트 지시 · 뒤의 것 지우기) / 3: 증감 방향 검사 (#346) / 4: "금액(비율) 늘었습니다" 꼴도 검사 (#366)
+GRAPH_VERSION = "home-analysis/4"
 MAX_REVISIONS = 2                               # 검사에 걸렸을 때 다시 쓰게 하는 횟수 (매출 분석과 같다)
 # 프롬프트에 보여 주는 맥락 home 의 칸 (이 순서). 기준 시각(dataAsOf)은 넣지 않고, 부족한 자료(missing)는 뜻을 붙여 따로 넣는다
 PROMPT_BUNDLES = ("businessDate", "sales", "inventory", "receiving", "weather", "upcomingHolidays")

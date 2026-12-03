@@ -104,7 +104,8 @@ public record AppProperties(
             // 키는 일부러 @NotBlank 없음: 비어도 서버는 뜨고, 토스를 부르는 기능만 503
             @NotBlank String tossplaceBaseUrl,
             String tossplaceAccessKey,
-            String tossplaceAccessSecret
+            String tossplaceAccessSecret,
+            String shopBaseUrl                // 목업 쇼핑몰 (발주 제안 상품 확인, #305). 비어 있으면 쇼핑몰 조회를 하지 않는다
     ) {
         public boolean kakaoMock() { return isMock(kakaoBaseUrl, "/kakao"); }
         public boolean kmaMock() { return isMock(kmaBaseUrl, "/kma"); }

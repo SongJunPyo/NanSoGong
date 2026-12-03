@@ -15,7 +15,8 @@ export const STOCK_STATUS = {
 
 /**
  * '기준 산정 전'의 사유별 안내 (#118: 재고 현황 policy.reason). 무엇을 채우면 기준이 생기는지 알려 주고, 채울 곳이 있으면 그리로 보낸다.
- * 기준은 품목 · 공급처를 저장하면 바로, 레시피 · 예측이 생기면 10분 안에, 그 밖에는 매일 새벽에 다시 계산한다
+ * 기준은 품목 · 공급처 · 메뉴 레시피 · 하루 예상 사용량을 저장하면 바로, 예측이 생기면 10분 안에, 그 밖에는 매일 새벽에 다시 계산한다.
+ * 배송 기간을 모르면 1일로 가정해서 계산하므로 NO_SUPPLIER · NO_LEAD_TIME 은 예전 근거에만 남아 있다
  */
 export const POLICY_REASONS = {
   NO_USAGE: { hint: '이 품목을 쓰는 메뉴 레시피가 없어 하루 사용량을 몰라요', action: () => ({ to: '/menu', label: '메뉴 레시피에 넣으러 가기' }) },
@@ -23,6 +24,10 @@ export const POLICY_REASONS = {
   NO_LEAD_TIME: { hint: '공급처 배송 기간을 몰라 언제 주문해야 할지 몰라요', action: (id) => ({ to: `/inventory/items/${id}/edit`, label: '배송 기간 입력하러 가기' }) },
   NO_FORECAST: { hint: '이 품목을 쓰는 메뉴의 판매 예측이 아직 없어요. 예측이 생기면 계산해요', action: null },
   FORECAST_TOO_SHORT: { hint: '판매 예측 기간이 짧아 기준을 정하지 못했어요', action: null },
+  NOT_ENOUGH_HISTORY: {
+    hint: '판매 기록이 7일 미만이에요. 하루 예상 사용량을 넣으면 바로 계산해요',
+    action: (id) => ({ to: `/inventory/items/${id}?reorder=1`, label: '하루 예상 사용량 넣기' }),
+  },
 }
 const NOT_CALCULATED_HINT = '발주 검토 기준을 아직 계산하지 않았어요'
 
@@ -174,4 +179,100 @@ export function formatStockTime(iso, now = new Date()) {
 export function baseText(row) {
   if (!row?.baseAt) return '초기 재고 입력 전'
   return `${formatStockTime(row.baseAt)} ${COUNT_TYPE_LABEL[row.baseType] ?? ''} 기준`.replace(/\s+/g, ' ').trim()
+}
+
+// ---- 부족 기준(발주 검토 기준) 설정 · 근거 (#327) ----
+
+export const REORDER_MODE_LABEL = { AUTO: '자동', MANUAL: '직접 지정' }
+
+/** 'YYYY-MM-DD' → '11월 4일' */
+function dayText(isoDate) {
+  const [, month, day] = String(isoDate ?? '').split('-').map(Number)
+  return month && day ? `${month}월 ${day}일` : ''
+}
+
+/**
+ * 기준값 옆 ⓘ 에 보여 줄 근거 줄 [{ label, value }].
+ * row = 재고 현황 줄(reorderMode) 또는 설정 응답(mode). 둘 다 reorderPoint · unit · policy 를 가진다.
+ * 자동 기준을 정하지 못했고 직접 지정도 아니면 사유 한 줄만 준다
+ */
+export function reorderBasisLines(row) {
+  const mode = row?.reorderMode ?? row?.mode ?? 'AUTO'
+  const policy = row?.policy ?? null
+  const unit = row?.unit
+  const qty = (value) => formatQty(value, unit, 1)
+  if (mode !== 'MANUAL' && (row?.reorderPoint === null || row?.reorderPoint === undefined)) {
+    return [{ label: '기준 산정 전', value: POLICY_REASONS[policy?.reason]?.hint ?? NOT_CALCULATED_HINT }]
+  }
+  const lines = [{ label: '기준', value: `${REORDER_MODE_LABEL[mode] ?? mode} ${qty(row.reorderPoint)}` }]
+  const auto = policy?.autoReorderPoint ?? row?.autoReorderPoint
+  if (mode === 'MANUAL' && auto !== null && auto !== undefined) lines.push({ label: '자동 계산값', value: qty(auto) })
+  if (!policy || policy.reason) return lines
+  if (policy.protectionDays !== null && policy.protectionDays !== undefined) {
+    const leadNote = LEAD_TIME_NOTE[policy.leadTimeSource] ?? ''
+    lines.push({ label: '보호 기간', value: `배송 ${policy.leadTimeDays}일${leadNote} + 여유 ${policy.bufferDays}일 = ${policy.protectionDays}일` })
+  }
+  if (policy.leadTimeSource === 'DEFAULT') {
+    lines.push({ label: '배송 기간', value: '몰라서 1일로 가정했어요. 거래처에 넣거나 입고가 쌓이면 바뀌어요' })
+  } else if (policy.leadTimeSource === 'RECEIPTS') {
+    lines.push({ label: '배송 기간', value: `최근 입고 ${policy.leadTimeOrderCount}번의 가운데 값이에요` })
+  }
+  if (policy.method === 'FORECAST_ERROR') {
+    lines.push({ label: '예상 소모', value: qty(policy.expectedUse) })
+    lines.push({ label: '예측 오차 95%', value: `+${qty(policy.errorP95)}` })
+  } else if (policy.method === 'ACTUAL_USAGE') {
+    lines.push({ label: '과거 실제 소모 95%', value: qty(policy.actualUseP95) })
+  } else if (policy.method === 'EARLY_MAX_USE') {
+    lines.push({ label: '하루 최대 소모', value: qty(policy.maxDailyUse) })
+    lines.push({ label: '판매 기록', value: `${policy.salesDays}일 · 4주쯤 쌓이면 예측으로 계산해요` })
+  } else if (policy.method === 'OWNER_ESTIMATE') {
+    lines.push({ label: '하루 예상 사용량', value: `${qty(policy.expectedDailyUse)} × 여유 ${policy.safetyFactor}배` })
+    lines.push({ label: '판매 기록', value: `${policy.salesDays}일 · 7일 쌓이면 실제 판매로 계산해요` })
+  }
+  if (policy.sampleCount) {
+    const range = policy.sampleFrom && policy.sampleTo ? ` (${dayText(policy.sampleFrom)} ~ ${dayText(policy.sampleTo)} 시작)` : ''
+    lines.push({ label: '표본', value: `${policy.sampleCount}개${range}` })
+  }
+  if (policy.forecastModelVersion) lines.push({ label: '예측 버전', value: policy.forecastModelVersion })
+  if (policy.usageScope === 'BASE_RECIPE') lines.push({ label: '사용량 범위', value: '기본 레시피만 (옵션 · 주문 유형 사용량 미반영)' })
+  if (policy.filledMenus?.length) {
+    const parts = policy.filledMenus.map((m) => `하루 ${m.dailyQty}개(${FILL_SOURCE_LABEL[m.source] ?? m.source})`)
+    lines.push({ label: '예측 없는 메뉴', value: `${parts.join(' · ')} × 1.5배로 채웠어요` })
+  }
+  if (policy.newMenuUse) lines.push({ label: '신메뉴 몫', value: `+${qty(policy.newMenuUse)}` })
+  if (policy.missingMenus?.length) {
+    const how = policy.method === 'ACTUAL_USAGE' ? ' (과거 실제 소모로 계산)' : ''
+    lines.push({ label: '예측 없는 메뉴', value: `${policy.missingMenus.length}개${how} · 메뉴에 하루 예상 판매량을 넣으면 반영해요` })
+  }
+  if (policy.errorInSample) lines.push({ label: '참고', value: '과거 예측이 학습 기간과 겹쳐 오차가 작게 나올 수 있어요' })
+  if (policy.calculatedAt) lines.push({ label: '계산 시각', value: formatStockTime(policy.calculatedAt) })
+  return lines
+}
+
+/** 예측 없는 메뉴를 채운 값의 출처 (근거 filledMenus[].source) */
+const FILL_SOURCE_LABEL = { SALES: '출시 후 최대 판매', OWNER: '사장님 예상' }
+
+/** 배송 기간 출처 표시 (근거 leadTimeSource). 거래처에 넣은 값(MANUAL)은 따로 표시하지 않는다 */
+const LEAD_TIME_NOTE = { DEFAULT: '(가정)', RECEIPTS: '(입고 기록)' }
+
+/** 하루 예상 사용량 입력(팩 + 관리 단위) → 관리 단위. 비었으면 null, 0 이하 · 잘못된 값이면 NaN (서버는 0 보다 큰 값만 받는다) */
+export function expectedDailyUseValue(expected, item) {
+  const empty = !expected || ((expected.packs ?? '') === '' && (expected.base ?? '') === '')
+  if (empty) return null
+  const value = toBaseQty(expected, item?.packSize)
+  return value === null || value <= 0 ? NaN : value
+}
+
+/**
+ * 부족 기준 저장 본문 (PUT reorder-setting). 직접 지정 수량은 구매 단위(팩) + 관리 단위 입력을 관리 단위로 바꾼다 (toBaseQty).
+ * 자동이면 수량을 보내지 않는다. 직접 지정인데 수량이 비었거나 잘못됐으면 null (화면이 저장을 막는다).
+ * 하루 예상 사용량(expected)은 모드와 관계없이 보낸다 (통째로 바꾸는 PUT: 안 보내면 지워진다). 잘못된 값이면 null
+ */
+export function reorderSettingBody({ mode, bufferDays, qty, expected }, item) {
+  const expectedDailyUse = expectedDailyUseValue(expected, item)
+  if (Number.isNaN(expectedDailyUse)) return null
+  if (mode !== 'MANUAL') return { mode, bufferDays, manualReorderPoint: null, expectedDailyUse }
+  const empty = !qty || ((qty.packs ?? '') === '' && (qty.base ?? '') === '')
+  const value = empty ? null : toBaseQty(qty, item?.packSize)
+  return value === null ? null : { mode, bufferDays, manualReorderPoint: value, expectedDailyUse }
 }

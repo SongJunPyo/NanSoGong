@@ -31,6 +31,7 @@
 | `ANTHROPIC_API_KEY` | 필수 | 필수 | AI 호출 |
 | `DB_URL` · `DB_USER` · `DB_PASSWORD` | 필수 (팀 공용 온프레미스 DB) | 넣지 않음 (prod 스택이 RDS 를 연결) | 예: `jdbc:postgresql://<DB 주소>:<포트>/nansogong`. 🚨 `localhost` 금지 (EC2 자신을 가리킨다). 비밀번호에 `$` · `#` · 공백 · 따옴표를 쓰지 않는다 (`.env` 로 옮길 때 깨진다). AI 워커를 띄우면 `DB_USER` 로 `ai_app` 계정 · `ai` 스키마를 만들므로 `CREATEROLE` 권한이 필요하다 |
 | `POS_BASE_URL` · `SUPPLIER_BASE_URL` · `MYDATA_BASE_URL` | 넣지 않음 (compose 에 들어 있음) | 필수 (없으면 서버가 뜨지 않는다) | 목업 주소 |
+| `SHOP_BASE_URL` | 넣지 않음 (compose 에 들어 있음) | 선택 (없으면 쇼핑몰 거래처 발주 제안의 상품 확인이 조회 오류로 끝난다) | 목업 쇼핑몰 주소 (`…/shop/v1`) |
 | `SENS_SERVICE_ID` · `SENS_ACCESS_KEY` · `SENS_SECRET_KEY` · `SENS_FROM` | 실제 SMS 사용 시 필수 | 실제 SMS 사용 시 필수 | SENS 서비스 ID·NCP 인증키·등록 발신번호. 앱 컨테이너에도 환경변수 전달 필요 |
 | `AUTH_COOKIE_SECURE` · `AUTH_COOKIE_SAME_SITE` | 현재 HTTP `false` · `Lax` | HTTPS `true` · `Lax` | `None`은 `Secure=true` 필수 |
 | `CORS_ALLOWED_ORIGINS` | 프록시로 여는 실제 화면 Origin 필수 | 필수 `https://<도메인>` | scheme·host·port를 정확히 지정. 여러 개는 쉼표 구분, 끝의 `/` 제외 |
@@ -44,7 +45,7 @@
 | `LANGSMITH_TRACING` · `LANGSMITH_API_KEY` · `LANGSMITH_PROJECT` | 선택 (프로젝트 `nansogong-dev`) | 선택 (프로젝트 `nansogong-prod`) | AI 워커의 LangSmith 추적. 켜려면 `LANGSMITH_TRACING=true` + 키. 넣지 않으면 추적하지 않는다 |
 | `AI_PROVIDER` · `OPENAI_API_KEY` · `OPENAI_MODEL` | 넣지 않음 (내 PC 테스트 전용) | 넣지 않음 | AI 워커를 OpenAI 로 돌릴 때만 (`ai/README.md`). 없으면 기본 Claude |
 | `AI_MODEL` · `DATA_GO_KR_SERVICE_KEY` · `VERIFICATION_MODE` | 선택 | 선택 | 필요할 때만 행 추가 |
-| `FORECAST_MODEL_VERSION` | 선택 | 선택 | 발주 · 재고 · 예상 매출이 읽는 수요 예측 버전. 없으면 데모 데이터 버전 `demo-seasonal-v1`. 🚨 `lgbm-v2` 는 그 환경의 `demand_forecast` 에 `model_version = 'lgbm-v2'` 행이 예측할 매장마다 있는지 확인한 뒤에만 넣는다 (먼저 넣으면 예측이 비어 보인다, [AI 규칙 수요 예측](../../docs/rules/ai.md#수요-예측)) |
+| `FORECAST_MODEL_VERSION` | 선택 | 선택 | 발주 · 재고 · 예상 매출이 읽는 수요 예측 버전. 없으면 데모 데이터 버전 `demo-seasonal-v1`. 🚨 `lgbm-v2` 는 그 환경의 `demand_forecast` 에 `model_version = 'lgbm-v2'` 행이 예측할 매장마다 있는지 확인한 뒤에만 넣는다 (먼저 넣으면 예측이 비어 보인다, [AI 규칙 수요 예측](../../docs/rules/ai.md#수요-예측)). 바꾸는 순서: AI 서비스를 띄운다 → 과거 기준일 백필(`AgentForecastBackfillJob`, 서버 시작 1분 뒤 한 번에)이 매장마다 91일 치를 채운다 (데모 매장 3곳이면 몇 분) → 값을 넣는다 → 서버를 다시 띄워 재고 기준을 다시 계산한다 (재고 부족 기준의 예측 오차 표본, #327) |
 | `KAKAO_BASE_URL` · `KAKAO_REST_API_KEY` | 실제 날씨 연동 시 설정 | 실제 날씨 연동 시 설정 | 주소 `https://dapi.kakao.com`, 카카오 REST API 키. JavaScript 키·Admin 키는 사용하지 않음 |
 | `KMA_BASE_URL` · `KMA_SERVICE_KEY` | 실제 날씨 연동 시 설정 | 실제 날씨 연동 시 설정 | 주소 `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0`, 일반 인증키 원본(Decoding). 기존 국세청 `DATA_GO_KR_SERVICE_KEY`와 분리 |
 | `HOLIDAY_BASE_URL` | 실제 공휴일 연동 시 설정 | 실제 공휴일 연동 시 설정 | 주소 `https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService`. 인증키는 기존 `DATA_GO_KR_SERVICE_KEY`(특일 정보 활용 승인 필요)를 함께 쓴다. 없으면 dev 는 목업 |

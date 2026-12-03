@@ -157,6 +157,21 @@ public class PurchaseOrderService {
                 .collect(Collectors.toMap(ItemIncomingQty::getItemId, row -> qty(row.getOverdueQty())));
     }
 
+    /**
+     * 같은 거래처 · 같은 품목의 마지막 발주 단가 (관리 단위 1당, 소수 넷째 자리 HALF_UP). 계약: 발주 제안 검증의 가격 상승률 기준 (#305,
+     * domain.md 발주 · 구매 5 "같은 거래처의 이력으로"). 취소한 발주는 뺀다. 그 거래처에서 산 적이 없는 품목은 빠진다. 매장 권한은 부르는 쪽이 확인한다
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, BigDecimal> lastUnitPricesOf(Long storeId, Long supplierId, Collection<Long> itemIds) {
+        if (supplierId == null || itemIds == null || itemIds.isEmpty()) {
+            return Map.of();
+        }
+        return purchaseOrderItemRepository.findLastUnitPrices(storeId, supplierId, Set.copyOf(itemIds)).stream()
+                .filter(row -> row.getUnitPrice() != null)
+                .collect(Collectors.toMap(PurchaseOrderItemRepository.ItemUnitPrice::getItemId,
+                        row -> row.getUnitPrice().setScale(4, RoundingMode.HALF_UP)));
+    }
+
     private List<ItemIncomingQty> incomingRows(Long storeId, Collection<Long> itemIds) {
         if (itemIds == null || itemIds.isEmpty()) {
             return List.of();
