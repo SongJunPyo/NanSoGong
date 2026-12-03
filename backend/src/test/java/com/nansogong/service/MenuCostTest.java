@@ -111,6 +111,31 @@ class MenuCostTest {
     }
 
     @Test
+    void 일괄_원가는_메뉴마다_getCost_와_같고_없는_메뉴는_빠진다() {
+        Long newMenu = menuRepository.save(Menu.create(storeId, "신메뉴", "커피", new BigDecimal("5000"), MenuSource.POS)).getId();
+        Long otherMember = memberRepository.save(Member.create("cost-other", "hash", "남", "010-0000-0002")).getId();
+        Long otherStore = storeRepository.save(Store.create(otherMember, "1230000096", "남의카페", "남", LocalDate.of(2023, 1, 1))).getId();
+        Long otherMenu = menuRepository.save(Menu.create(otherStore, "남의 메뉴", "커피", new BigDecimal("4000"), MenuSource.POS)).getId();
+
+        Instant at = Instant.parse("2025-08-01T00:00:00Z");
+        var r = menuCostService.getCosts(memberId, storeId, java.util.List.of(newMenu, americanoId, otherMenu, 999_999L, americanoId), at);
+
+        assertThat(r.keySet()).containsExactly(newMenu, americanoId);   // 받은 순서, 중복 · 없는 · 다른 매장 메뉴 제외
+        assertThat(r.get(americanoId)).isEqualTo(menuCostService.getCost(memberId, storeId, americanoId, at));
+        assertThat(r.get(newMenu).status()).isEqualTo(Status.NO_RECIPE);
+        assertThat(menuCostService.getCosts(memberId, storeId, java.util.List.of(), null)).isEmpty();
+    }
+
+    @Test
+    void 일괄_원가도_남의_매장이면_403() {
+        Long stranger = memberRepository.save(Member.create("cost-stranger2", "hash", "남", "010-0000-0003")).getId();
+
+        assertThatThrownBy(() -> menuCostService.getCosts(stranger, storeId, java.util.List.of(americanoId), null))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
+    }
+
+    @Test
     void 남의_매장이면_403() {
         Long stranger = memberRepository.save(Member.create("cost-stranger", "hash", "남", "010-0000-0001")).getId();
 
