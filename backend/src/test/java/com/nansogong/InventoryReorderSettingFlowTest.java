@@ -159,6 +159,15 @@ class InventoryReorderSettingFlowTest {
 
         Map<String, Object> basis = JsonPath.read((String) row().get("basis"), "$");
         assertThat(basis).containsEntry("protectionDays", 5).containsEntry("bufferDays", 3);
+
+        // 직접 지정 탭에서 여유 일수 1일로 저장(다시 계산 안 함) → 자동으로 돌아가면 근거(3일)와 설정(1일)이 다르니 다시 계산한다
+        withAutoRefresh(() -> {
+            putSetting("{\"mode\":\"MANUAL\",\"bufferDays\":1,\"manualReorderPoint\":5000}").andExpect(status().isOk());
+            putSetting("{\"mode\":\"AUTO\",\"bufferDays\":1}").andExpect(status().isOk());
+        });
+
+        Map<String, Object> after = JsonPath.read((String) row().get("basis"), "$");
+        assertThat(after).containsEntry("protectionDays", 3).containsEntry("bufferDays", 1);
     }
 
     @Test

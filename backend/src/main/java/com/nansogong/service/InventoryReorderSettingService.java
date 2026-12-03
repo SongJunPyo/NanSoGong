@@ -35,7 +35,7 @@ public class InventoryReorderSettingService {
 
     /**
      * 설정 저장. MANUAL 이면 수량 필수 · AUTO 면 수량 없음 (어기면 400). 사용 중지 품목은 409.
-     * 자동 모드에서 여유 일수가 바뀌면 커밋 뒤 그 매장 기준을 다시 계산한다 (보호 기간이 바뀐다).
+     * 자동으로 저장할 때 여유 일수가 저장된 값 · 마지막 계산 근거와 다르면 커밋 뒤 그 매장 기준을 다시 계산한다 (보호 기간이 바뀐다).
      */
     @Transactional
     public InventoryReorderSettingResponse updateSetting(Long memberId, Long storeId, Long itemId, InventoryReorderSettingRequest request) {
@@ -50,7 +50,10 @@ public class InventoryReorderSettingService {
         if (!item.isActive()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "사용을 중지한 품목은 부족 기준을 바꿀 수 없습니다");
         }
-        boolean recalculate = request.mode() == InventoryReorderMode.AUTO && item.getReorderBufferDays() != request.bufferDays();
+        // 자동으로 저장할 때 여유 일수가 저장된 값이나 지금 근거(마지막 계산에 쓴 값)와 다르면 다시 계산한다.
+        // 직접 지정 중에 여유 일수만 바꿔 두고 자동으로 돌아오는 경우도 잡는다
+        boolean recalculate = request.mode() == InventoryReorderMode.AUTO
+                && (item.getReorderBufferDays() != request.bufferDays() || !Integer.valueOf(request.bufferDays()).equals(basisBufferDays(item)));
         item.changeReorderSetting(request.mode(), request.bufferDays(), request.manualReorderPoint());
         inventoryItemRepository.flush();
         if (recalculate) {
@@ -58,6 +61,12 @@ public class InventoryReorderSettingService {
         }
         log.info("품목 부족 기준 설정 storeId={} itemId={} mode={} bufferDays={}", storeId, itemId, request.mode(), request.bufferDays());
         return InventoryReorderSettingResponse.of(item);
+    }
+
+    /** 마지막 계산 근거의 여유 일수 (DB JSON 이라 숫자 타입이 섞인다). 없으면 null */
+    private static Integer basisBufferDays(InventoryItem item) {
+        Object value = item.getPolicyBasis() == null ? null : item.getPolicyBasis().get("bufferDays");
+        return value instanceof Number n ? n.intValue() : null;
     }
 
     private static ResponseStatusException notFound(Long itemId) {

@@ -720,6 +720,8 @@ CREATE TABLE inventory_transaction (
   created_at                         TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (idempotency_key, item_id)
 );
+
+CREATE INDEX idx_inventory_transaction_store_occurred ON inventory_transaction (store_id, occurred_at);
 -- 판매 항목별 장부 조회(재료 원가 · 취소 환원)용 (V202611302000)
 CREATE INDEX idx_inventory_transaction_sales_order_item ON inventory_transaction (sales_order_item_id);
 

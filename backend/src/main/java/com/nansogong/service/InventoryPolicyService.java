@@ -151,6 +151,13 @@ public class InventoryPolicyService {
 
     private RefreshResult refresh(Long storeId, Instant at, boolean onlyUncalculated) {
         LocalDate from = LocalDate.ofInstant(at, KST);
+        if (onlyUncalculated) {
+            // 10분 회차: 계산할 품목이 없으면 잠그지도, 과거 자료를 읽지도 않는다
+            List<InventoryItem> active = inventoryItemRepository.findByStoreIdAndActiveAndNameContainingIgnoreCaseOrderByNameAscIdAsc(storeId, true, "");
+            if (active.stream().allMatch(InventoryPolicyService::hasPolicy)) {
+                return new RefreshResult(active.size(), 0);
+            }
+        }
         List<InventoryItem> items = inventoryItemRepository.findActiveByStoreIdForUpdate(storeId);
         if (items.isEmpty()) {
             return new RefreshResult(0, 0);
@@ -283,7 +290,8 @@ public class InventoryPolicyService {
                     .put(row[1] instanceof java.sql.Date date ? date.toLocalDate() : (LocalDate) row[1], (BigDecimal) row[2]);
         }
         Map<Long, LocalDate> firstSale = new HashMap<>();
-        inventoryTransactionRepository.findFirstSaleByStoreId(storeId)
+        // 창 하루 앞부터만 본다: 그때 이미 팔렸으면 첫 판매일이 창 시작 전이라 표본은 창 시작부터다
+        inventoryTransactionRepository.findFirstSaleByStoreId(storeId, firstStart.minusDays(1).atStartOfDay(KST).toInstant())
                 .forEach(f -> firstSale.put(f.getItemId(), LocalDate.ofInstant(f.getFirstAt(), KST)));
         Map<LocalDate, Map<Long, Map<LocalDate, BigDecimal>>> runs = new HashMap<>();
         agentForecastService.forecastsByStartDay(storeId, menuIds, firstStart, lastComplete).forEach((start, forecasts) -> {
