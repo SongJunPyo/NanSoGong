@@ -11,7 +11,7 @@ API 키가 없어도, 실제 POS · 거래처가 없어도 팀원 모두가 같�
 | `/holiday/getRestDeInfo` | 특일 정보(공휴일) | 구현-2-5 | 공공데이터포털 `apis.data.go.kr/B090041/openapi/service/SpcdeInfoService` |
 | `/tour/searchFestival2` | 한국관광공사 주변 행사 조회 원천 | 구현-2-5 | 공공데이터포털 `apis.data.go.kr/B551011/KorService2` |
 | `/naver/v1/datalab/search` | 네이버 데이터랩 검색어 트렌드 | 구현-4-5 | NAVER API HUB `naverapihub.apigw.ntruss.com/search-trend/v1/search` |
-| `/pos/v1/menus`, `/pos/v1/orders`, `/pos/v1/coupons` | POS (메뉴 · 주문 · 쿠폰 등록) | 구현-1-7, 1-9, 1-14, UF-07 | MVP 는 목업 (토스플레이스 · 페이히어는 향후) |
+| `/pos/v1/menus`, `/pos/v1/orders` | POS (메뉴 · 주문) | 구현-1-7, 1-9, 1-14 | MVP 는 목업 (토스플레이스 · 페이히어는 향후). 쿠폰은 POS 등록 대신 토스 POS 플러그인이 받아 간다 (#393) |
 | `/tossplace/api-public/openapi/v1/merchants/{merchantId}` | 토스플레이스 Open API 매장 조회 (헤더 `x-access-key` · `x-secret-key` 필요) | UF-03, #351 | `open-api.tossplace.com/api-public/openapi/v1` |
 | `/supplier/v1/products`, `/orders`, `/claims` | 가상 거래처 (품목 · 발주 · 정정 요청) | 구현-1-10, 3-9, 3-11, 3-14 | MVP 는 목업 |
 | `/mydata/v1/transactions` | 마이데이터 계좌 거래내역 | 구현-1-8 | MVP 는 목업 |

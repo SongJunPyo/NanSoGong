@@ -27,7 +27,7 @@ export const CHANGE_SOURCE_LABEL = {
 export const POS_SYNC_LABEL = {
   PENDING: 'POS 반영 대기',
   SYNCED: 'POS 반영 완료',
-  CHECKING: 'POS 반영 확인 중',
+  CHECKING: 'POS 반영 대기',
   FAILED: 'POS 반영 실패',
   UNSUPPORTED: 'POS 미지원',
 }
@@ -41,9 +41,10 @@ export function posSyncedAtText(timestamp) {
 }
 
 /**
- * POS 반영 결과(#227) → 화면 표시. 상태는 서버 값 그대로 쓰고 문구 · 단계만 정한다.
- * kind: done(완료) · waiting(대기 · 확인 중, 자동으로 다시 읽음) · manual(직접 확인 필요, 다시 확인 가능) · failed(재시도 가능)
- *       · blocked(기간 만료 · 조건 변경 — 다시 보내도 같아 새로 추천) · unsupported(POS 미지원 — 조건을 바꿔야 함)
+ * POS 반영 결과(#227 · #393) → 화면 표시. 상태는 서버 값 그대로 쓰고 문구 · 단계만 정한다.
+ * POS 반영 = 토스 POS 의 난소공 플러그인이 쿠폰을 받아 감. 보내기 전 확인을 통과하면 실행이 CHECKING(플러그인 대기)이 된다.
+ * kind: done(완료) · waiting(확인 · 플러그인 대기, 자동으로 다시 읽음) · failed(재시도 가능)
+ *       · blocked(기간 만료 · 조건 변경 — 다시 보내도 같아 새로 추천) · unsupported(예전 POS 등록 방식의 미지원)
  */
 export function posSyncView(sync) {
   const status = sync?.posSyncStatus
@@ -51,9 +52,8 @@ export function posSyncView(sync) {
   if (status === 'FAILED' && sync.retryable === false) return { kind: 'blocked', title: 'POS에 등록하지\n않았어요', current: 2, failAt: 2 }
   if (status === 'FAILED') return { kind: 'failed', title: 'POS 등록에 실패했어요', current: 2, failAt: 2 }
   if (status === 'UNSUPPORTED') return { kind: 'unsupported', title: 'POS가 이 조건을\n지원하지 않아요', current: 2, failAt: 2 }
-  if (status === 'CHECKING' && sync.manualCheckNeeded) return { kind: 'manual', title: 'POS에서 등록 여부를\n확인해 주세요', current: 1, failAt: -1 }
-  if (status === 'CHECKING') return { kind: 'waiting', title: 'POS 등록 결과를\n확인하고 있어요', current: 1, failAt: -1 }
-  return { kind: 'waiting', title: 'POS에 등록하고 있어요', current: 1, failAt: -1 }
+  if (status === 'CHECKING' || sync?.executionStatus === 'CHECKING') return { kind: 'waiting', title: 'POS가 쿠폰을\n받아 가기를 기다려요', current: 1, failAt: -1 }
+  return { kind: 'waiting', title: 'POS에 보내기 전에\n조건을 확인하고 있어요', current: 1, failAt: -1 }
 }
 
 /** 승인 · 보류는 결정 전 상태에서만. 보완 필요는 조건이 검증을 통과하지 못해 승인할 수 없다 (domain.md 쿠폰 추천안 결정) */

@@ -1000,7 +1000,7 @@ COMMENT ON COLUMN coupon.valid_to IS '운영 종료일';
 COMMENT ON COLUMN coupon.issue_qty IS '발행 수량';
 COMMENT ON COLUMN coupon.usage_limit_qty IS '사용 한도';
 COMMENT ON COLUMN coupon.pos_sync_status IS 'PENDING 반영대기 / SYNCED 반영완료 / FAILED 실패 / CHECKING 결과확인중 / UNSUPPORTED 미지원';
-COMMENT ON COLUMN coupon.pos_coupon_code IS 'POS의 쿠폰·프로모션 식별자 (integration_id와 묶어서 UQ). 사용 내역 매칭에 사용. 토스플레이스는 할인정책 ID(discountPolicyId), 신규 생성 미지원 시 NULL';
+COMMENT ON COLUMN coupon.pos_coupon_code IS 'POS의 쿠폰 식별자 (integration_id와 묶어서 UQ). 사용 내역 매칭에 사용. 토스 POS 플러그인 방식(#393)은 NSG-{coupon_id}, 플러그인이 받아 가기 전에는 NULL';
 COMMENT ON COLUMN coupon.pos_synced_at IS '반영 완료 확인 시각';
 COMMENT ON COLUMN coupon.workflow_key IS '한 쿠폰 업무의 키. 버전 변경에도 동일 쿠폰 유지';
 COMMENT ON COLUMN coupon.created_at IS '생성 시각';
@@ -1083,7 +1083,7 @@ COMMENT ON TABLE coupon_redemption IS 'POS 쿠폰 사용 내역 (사용·취소�
 COMMENT ON COLUMN coupon_redemption.coupon_redemption_id IS '사용 내역 ID';
 COMMENT ON COLUMN coupon_redemption.store_id IS '매장. 부모 행과 같은 값 (매장 분리 확인용, AGENTS.md 3-2)';
 COMMENT ON COLUMN coupon_redemption.integration_id IS '수집한 POS';
-COMMENT ON COLUMN coupon_redemption.external_event_id IS 'POS 이벤트 식별자 (integration_id와 묶어서 UQ). 중복 수집 방지';
+COMMENT ON COLUMN coupon_redemption.external_event_id IS 'POS 이벤트 식별자 (integration_id와 묶어서 UQ). 중복 수집 방지. POS 플러그인 사용 기록(#393)은 plugin-order:{토스 주문 ID}';
 COMMENT ON COLUMN coupon_redemption.pos_coupon_code IS 'POS가 보낸 쿠폰 식별자';
 COMMENT ON COLUMN coupon_redemption.coupon_id IS '매칭된 쿠폰 (매칭 전이면 NULL)';
 COMMENT ON COLUMN coupon_redemption.sales_order_id IS '적용 주문 (연결할 수 있을 때, v1.1 order_id)';

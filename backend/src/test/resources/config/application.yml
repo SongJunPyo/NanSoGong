@@ -3,6 +3,8 @@ app:
   tossplace:
     # 웹훅 서명 확인용 테스트 값 (IntegrationWebhookFlowTest 가 같은 값으로 서명한다)
     webhook-secret: test-webhook-secret
+    # POS 플러그인 공용 키 테스트 값 (CouponPosSyncFlowTest 가 X-Plugin-Key 로 보낸다)
+    plugin-key: test-plugin-key
   inventory:
     # 판매 재고 차감 작업(InventoryDeductJob)을 끈다: 1분마다 돌면 다른 테스트가 확인하는 PENDING 상태를 바꿔 버린다.
     # 작업 자체는 InventoryDeductFlowTest 가 직접 만들어 확인한다.
@@ -22,7 +24,7 @@ app:
     # POS 메뉴 정기 불러오기(PosMenuSyncJob)도 끈다. 규칙은 PosMenuAutoSyncFlowTest 가 PosMenuMappingService 를 직접 불러 확인한다
     pos-sync-job-enabled: false
   coupon:
-    # 쿠폰 POS 등록 작업(CouponPosSyncJob)도 끈다: 1분마다 돌면 쿠폰 승인 테스트가 확인하는 PENDING 실행을 POS 로 보내 버린다.
+    # 쿠폰 POS 반영 작업(CouponPosSyncJob)도 끈다: 1분마다 돌면 쿠폰 승인 테스트가 확인하는 PENDING 실행을 플러그인 대기로 바꿔 버린다.
     # 규칙은 CouponPosSyncFlowTest 가 CouponPosSyncService 를 직접 불러 확인한다
     pos-sync-job-enabled: false
   forecast:

@@ -166,15 +166,6 @@ public class ApprovalService {
         return true;
     }
 
-    /** CHECKING 결과 조회를 한 번 했다 (아직 모름 · 조회 중 오류). CHECKING 이 아니면 세지 않는다. @return 바꿨는지 */
-    @Transactional
-    public boolean recordExecutionCheck(Long executionId, Instant now, String message) {
-        Execution e = lock(executionId);
-        if (e.getStatus() != ExecutionStatus.CHECKING) return false;
-        e.recordCheck(now, message);
-        return true;
-    }
-
     /** 이 쿠폰의 POS 등록 실행 (없으면 빈 값). 매장 권한은 부르는 쪽이 확인한다 */
     @Transactional(readOnly = true)
     public Optional<ApprovalExecution> couponCreateOf(Long storeId, Long couponId) {
@@ -193,20 +184,6 @@ public class ApprovalService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "다시 보낼 수 없는 상태예요: " + e.getStatus());
         }
         e.retry();
-        return view(e);
-    }
-
-    /**
-     * 사장님 "다시 확인" (UF-20 4): 결과를 모르는(CHECKING) 등록의 조회 횟수를 0 으로 돌려 다음 회차에 다시 조회한다.
-     * 자동 확인을 멈춘 뒤(POS 가 오래 응답하지 않다가 살아남)에도 빠져나올 수 있게 한다. 부르는 쪽 트랜잭션 안에서만. CHECKING 이 아니면 409
-     */
-    @Transactional(propagation = Propagation.MANDATORY)
-    public ApprovalExecution recheckCouponCreate(Long storeId, Long couponId) {
-        Execution e = lockCouponCreate(storeId, couponId);
-        if (e.getStatus() != ExecutionStatus.CHECKING) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "결과를 확인 중인 등록이 아니에요: " + e.getStatus());
-        }
-        e.resetChecks("사장님 요청으로 POS 에 다시 확인하고 있어요");
         return view(e);
     }
 

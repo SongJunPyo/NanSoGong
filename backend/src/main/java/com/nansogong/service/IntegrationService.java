@@ -220,6 +220,17 @@ public class IntegrationService {
     }
 
     /**
+     * 토스 POS 플러그인(#393)이 보낸 가맹점 ID 의 연결된(CONNECTED) 토스 연동. 없거나 해제 · 오류 상태면 빈 값.
+     * 플러그인 키로 들어온 요청이라 요청자가 없어 매장 권한을 확인하지 않는다 (매장은 이 연동으로만 정해진다).
+     */
+    @Transactional(readOnly = true)
+    public Optional<PosIntegrationRef> findConnectedTossPlace(String merchantId) {
+        return integrationRepository.findByProviderAndExternalStoreId(IntegrationProvider.TOSS_PLACE, merchantId)
+                .filter(i -> i.getStatus() == IntegrationStatus.CONNECTED)
+                .map(i -> new PosIntegrationRef(i.getStoreId(), i.getId()));
+    }
+
+    /**
      * 화면용 연동 목록 (#155 POS 메뉴 연결 화면이 POS 연동을 고를 때). 내 매장만 (checkOwner). 인증값 · 참조는 주지 않는다.
      *
      * @param provider 비우면 모든 종류

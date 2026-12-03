@@ -95,6 +95,6 @@ class IntegrationWebhookSignatureTest {
 
     private static AppProperties props(String secret) {
         return new AppProperties(null, null, null, null, null, null, null, null, null, null, null, null,
-                new AppProperties.Tossplace(secret));
+                new AppProperties.Tossplace(secret, null));
     }
 }

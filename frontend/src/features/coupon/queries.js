@@ -23,8 +23,8 @@ function useCouponAgentScope() {
 }
 
 /**
- * 승인한 쿠폰의 POS 반영 결과 (#227). 반영 대기 · 결과 확인 중이면 5초마다 다시 읽는다 (서버 작업이 1분마다 등록 · 확인한다).
- * 완료 · 실패 · 미지원 · 직접 확인이 필요하면 멈춘다
+ * 승인한 쿠폰의 POS 반영 결과 (#227 · #393). 반영 대기면 5초마다 다시 읽는다 (서버 작업이 1분마다 확인하고, POS 플러그인이 받아 가면 완료).
+ * 완료 · 실패 · 미지원이면 멈춘다
  */
 export function useCouponPosSync(couponId) {
   const scope = useCouponAgentScope()
@@ -36,7 +36,7 @@ export function useCouponPosSync(couponId) {
     refetchOnWindowFocus: false,
     refetchInterval: (query) => {
       const data = query.state.data
-      if (query.state.status === 'error' || !data || data.manualCheckNeeded) return false
+      if (query.state.status === 'error' || !data) return false
       return ['PENDING', 'CHECKING'].includes(data.posSyncStatus) ? 5000 : false
     },
   })
@@ -50,16 +50,6 @@ export function useRetryPosSync(couponId) {
     mutationFn: () => couponHttp.retryPosSync(scope.storeId, couponId),
     onSuccess: (result) => client.setQueryData([...scope.root, 'pos-sync', String(couponId)], result),
     onSettled: () => { client.invalidateQueries({ queryKey: couponReadScopeKey(scope) }) },
-  })
-}
-
-/** POS 등록 다시 확인 (CHECKING 만, UF-20 4). 성공하면 응답으로 결과 캐시를 바꾼다 → 확인 중이라 5초마다 다시 읽기가 이어진다 */
-export function useRecheckPosSync(couponId) {
-  const scope = useCouponAgentScope()
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: () => couponHttp.recheckPosSync(scope.storeId, couponId),
-    onSuccess: (result) => client.setQueryData([...scope.root, 'pos-sync', String(couponId)], result),
   })
 }
 

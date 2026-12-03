@@ -21,7 +21,7 @@ import java.time.LocalDate;
 
 /**
  * 승인된 쿠폰과 POS 반영 상태 (coupon 표). 쿠폰 제안 맥락 · 검증(#150)이 진행 쿠폰 · 예산 사용액을 읽는다.
- * 승인(구현-2-8 ①, #226)이 PENDING(POS 반영 대기)으로 만든다. POS 등록 · 결과 반영은 #227.
+ * 승인(구현-2-8 ①, #226)이 PENDING(POS 반영 대기)으로 만든다. POS 반영은 #227 · #393 (POS 플러그인이 받아 가면 SYNCED).
  * conditions 는 승인한 최종 조건 사본(JSON). 키 모양은 아직 확정 전이라 JSON 글자 그대로 받고, 읽는 쪽(CouponSuggestService)이 너그럽게 해석한다
  *   (객체가 아닌 값 · 예전 데모 모양이 있어도 조회 전체가 실패하지 않게).
  */
@@ -103,26 +103,16 @@ public class Coupon {
 
     // ---- POS 반영 상태 (#227). 실행(execution) 상태와 같이 바꾼다 ----
 
-    /** POS 등록 확인 */
+    /** POS 반영 확인 (#393: 플러그인이 받아 감) */
     public void markSynced(String posCouponCode, Instant at) {
         posSyncStatus = CouponPosSyncStatus.SYNCED;
         this.posCouponCode = posCouponCode;
         posSyncedAt = at;
     }
 
-    /** POS 가 이 조건을 지원하지 않음 (422). 재시도로 풀리지 않는다 */
-    public void markUnsupported() {
-        posSyncStatus = CouponPosSyncStatus.UNSUPPORTED;
-    }
-
     /** 등록되지 않은 것이 확실한 실패. 재시도할 수 있다 */
     public void markFailed() {
         posSyncStatus = CouponPosSyncStatus.FAILED;
-    }
-
-    /** 등록됐는지 모름. 확인 전에는 다시 보내지 않는다 */
-    public void markChecking() {
-        posSyncStatus = CouponPosSyncStatus.CHECKING;
     }
 
     /** 재시도: 다시 POS 반영 대기 */
