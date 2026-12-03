@@ -37,7 +37,10 @@
       "popular": [ { "menuId": 10, "menuName": "카페라떼", "category": "커피", "quantity": 320, "changeRate": 12.5 } ],
       "poor": []
     },
-    "stock": null,
+    "stock": [
+      { "itemId": 2, "itemName": "우유", "stock": 4800, "unit": "ML" },
+      { "itemId": 3, "itemName": "딸기퓨레", "stock": null, "unit": "ML" }
+    ],
     "trends": {
       "available": true,
       "reason": null,

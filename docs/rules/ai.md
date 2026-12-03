@@ -48,8 +48,8 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 | Python 추가 검사 | Spring 검증 뒤 기존 메뉴와 이름이 같거나(띄어쓰기 · 영문 대소문자 무시), 새 재료(`NEW_ITEM`)가 2개를 넘거나, 매장 품목으로 연결된 재료가 하나도 없거나, 트렌드 자료가 없는데 `reason` 에 "검색" · "트렌드"가 있으면(`TREND_WITHOUT_DATA`) 수정을 요청한다. 수정 때는 메뉴 이름도 바꿀 수 있다 |
 | 기준 날짜 | 작업 시작 때 한 번 정해 수정 단계도 같은 날짜를 쓴다 |
 | 트렌드 | 고른 검색어로 초안 전에 `trends` 를 한 번 조회한다 (최근 12주 상대 검색 관심도). 검색어가 없으면 부르지 않는다. 호출이 실패하면(오류 종류만 경고 로그) `keywords: []` · `trends: null` 로 계속한다. 트렌드 자료 없음 = `null` · `available: false` · `mock: true`(목업은 어떤 검색어든 첫 주만 100) · 모든 검색어 자료 없음이다. 이때 LLM 에는 "트렌드 자료 없음"으로 알리고 `evidence.trends` 에는 응답 그대로 둔다. 검색어 · 트렌드는 체크포인트에 남아 수정 · 재시도 때 다시 부르지 않는다 |
-| 결과 | `suggestion`(`MENU`), 제목 `신메뉴 추천: <메뉴 이름>`, `payload` = 정리한 LLM 출력 + `keywords`(조회한 검색어). `evidence` = 검증 결과 칸(레시피 초안과 같은 모양) + `usedItems` · `newItems`(검증 결과에서) · `sales` · `dataGaps`(맥락 그대로) · `trends`(응답 그대로, 조회하지 않았거나 실패하면 `null`) · `stock`(지금은 항상 `null`. 재고는 LLM 입력에만 쓴다) · `baseDate` · `focus`. 근거의 숫자는 Spring이 준 값을 옮겨 적는다. LLM 이 만들지 않는다 |
-| 아직 없음 | 재고 근거(`evidence.stock`) · 날씨 |
+| 결과 | `suggestion`(`MENU`), 제목 `신메뉴 추천: <메뉴 이름>`, `payload` = 정리한 LLM 출력 + `keywords`(조회한 검색어). `evidence` = 검증 결과 칸(레시피 초안과 같은 모양) + `usedItems` · `newItems`(검증 결과에서) · `sales` · `dataGaps`(맥락 그대로) · `trends`(응답 그대로, 조회하지 않았거나 실패하면 `null`) · `stock`(레시피에 쓴 매장 품목의 맥락 재고 그대로. 모르면 `null`, 음수도 그대로. 재고를 아는 품목이 하나도 없거나 넣을 줄이 없으면 칸 전체가 `null`) · `baseDate` · `focus`. 근거의 숫자는 Spring이 준 값을 옮겨 적는다. LLM 이 만들지 않는다 |
+| 아직 없음 | 날씨. 재고 근거(`evidence.stock`)는 저장만 하고 화면에는 아직 나오지 않는다 (Spring 응답 · 화면에 칸이 없다) |
 
 ### 옵션 레시피 초안
 
