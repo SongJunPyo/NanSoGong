@@ -24,6 +24,7 @@ import java.util.Map;
  * @param forecastModelVersion   읽은 예측의 모델 버전
  * @param forecastDataAsOf       읽은 예측의 데이터 기준 시각 (예측 쪽에 없으면 null)
  * @param method                 발주 검토 기준을 정한 방법 (#327): FORECAST_ERROR(예상 소모 + 예측 오차 95%) · ACTUAL_USAGE(과거 실제 소모 95%)
+ *                               · EARLY_MAX_USE(판매 7일 이상, 하루 최대 소모 × 보호 기간) · OWNER_ESTIMATE(사장님 하루 예상 × 보호 기간 × 1.5)
  * @param autoReorderPoint       매일 산정한 자동 기준 (직접 지정 중에도 갱신된다. 자동으로 돌아가면 이 값을 쓴다)
  * @param protectionDays         보호 기간 = 배송 기간 + 여유 일수
  * @param bufferDays             여유 일수
@@ -38,6 +39,12 @@ import java.util.Map;
  * @param horizonExceeded        보호 기간이 모델 예측 길이(14일)를 넘어 예측으로 계산하지 못함
  * @param missingMenus           지금 예측이 비어 예상 소모를 구하지 못하게 한 메뉴 번호 (없으면 빈 목록)
  * @param targetReason           목표 확보 수량을 정하지 못한 사유 (NO_FORECAST · FORECAST_TOO_SHORT). 정했으면 null
+ * @param leadTimeSource         배송 기간 출처: MANUAL(거래처에 넣은 값) · RECEIPTS(최근 입고 기록 중앙값) · DEFAULT(모름, 기본 1일 가정)
+ * @param leadTimeOrderCount     RECEIPTS 일 때 계산에 쓴 발주 수
+ * @param salesDays              처음 시작하는 품목: 첫 판매일부터 마지막 완료일까지 날 수 (EARLY_MAX_USE · OWNER_ESTIMATE · NOT_ENOUGH_HISTORY)
+ * @param maxDailyUse            EARLY_MAX_USE: 그 기간 하루 최대 소모
+ * @param expectedDailyUse       OWNER_ESTIMATE: 사장님 하루 예상 사용량
+ * @param safetyFactor           OWNER_ESTIMATE: 여유 배수 (1.5)
  */
 public record InventoryPolicySummary(
         String reason,
@@ -67,7 +74,13 @@ public record InventoryPolicySummary(
         boolean errorInSample,
         boolean horizonExceeded,
         List<Long> missingMenus,
-        String targetReason
+        String targetReason,
+        String leadTimeSource,
+        Integer leadTimeOrderCount,
+        Integer salesDays,
+        BigDecimal maxDailyUse,
+        BigDecimal expectedDailyUse,
+        BigDecimal safetyFactor
 ) {
     /** 근거가 없으면 (산정 전) null */
     public static InventoryPolicySummary from(Map<String, Object> basis) {
@@ -104,7 +117,13 @@ public record InventoryPolicySummary(
                 Boolean.TRUE.equals(basis.get("errorInSample")),
                 Boolean.TRUE.equals(basis.get("horizonExceeded")),
                 ids(basis.get("missingMenus")),
-                text(basis.get("targetReason")));
+                text(basis.get("targetReason")),
+                text(basis.get("leadTimeSource")),
+                integer(basis.get("leadTimeOrderCount")),
+                integer(basis.get("salesDays")),
+                decimal(basis.get("maxDailyUse")),
+                decimal(basis.get("expectedDailyUse")),
+                decimal(basis.get("safetyFactor")));
     }
 
     private static List<Long> ids(Object value) {

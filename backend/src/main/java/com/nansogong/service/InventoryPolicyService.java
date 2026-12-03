@@ -1,6 +1,7 @@
 package com.nansogong.service;
 
 import com.nansogong.common.AppProperties;
+import com.nansogong.dto.PurchaseLeadTime;
 import com.nansogong.model.InventoryItem;
 import com.nansogong.repository.InventoryItemRepository;
 import com.nansogong.repository.InventoryTransactionRepository;
@@ -22,6 +23,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -38,9 +40,11 @@ import java.util.stream.Collectors;
  * 매장 하나에서:
  *   기본 메뉴별 품목 사용량 (메뉴 계약 RecipeService.baseUsageByMenu, #129)
  *   → 그 메뉴들의 날별 예측 (에이전트 계약 AgentForecastService.dailyForecasts, #126. 버전은 app.forecast.model-version)
- *   → 품목의 주 거래처 배송 기간 (발주 계약 PurchaseSupplierService.leadTimeDaysOf)
+ *   → 품목의 주 거래처 배송 기간 (발주 계약 PurchaseSupplierService.leadTimesOf: 거래처에 넣은 값 → 최근 입고 기록 중앙값.
+ *      둘 다 없거나 주 거래처가 없으면 기본 {@value #DEFAULT_LEAD_TIME_DAYS}일, 근거 leadTimeSource = DEFAULT 로 "가정"임을 남긴다)
  *   → 발주 검토 기준(부족 기준, #327): 보호 기간(배송 + 품목 여유 일수) 예상 소모 + 과거 예측 오차 95% 분위수
- *      (InventoryReorderPointCalculator. 과거 표본 = 재고 장부 실제 소모 · AgentForecastService.forecastsByStartDay)
+ *      (InventoryReorderPointCalculator. 과거 표본 = 재고 장부 실제 소모 · AgentForecastService.forecastsByStartDay).
+ *      표본이 모자란 새 품목은 판매 7일 이상이면 하루 최대 소모, 아니면 사장님 하루 예상 사용량(item.expected_daily_use)으로 정한다
  *   → 목표 확보 수량 · 날별 예상 소모 (InventoryPolicyCalculator, 부족 기준과 따로)
  *   → item.applyPolicy (직접 지정 품목은 최종 기준을 바꾸지 않고 근거만 바꾼다)
  * 사용 중 품목만 바꾼다 (사용 중지 품목은 재고 현황 · 알림에서 빠지므로 마지막 값을 그대로 둔다).
@@ -48,7 +52,7 @@ import java.util.stream.Collectors;
  * 같은 입력이면 같은 기준이 나온다 (근거의 calculatedAt 만 다르다).
  * 언제 계산하나 (domain.md 재고 계산 17):
  *   - 매일 04:30 · 서버 시작 때 매장 전체 (InventoryPolicyJob)
- *   - 품목 등록 · 주문 방법(주 거래처) 저장 · 거래처 배송 기간 수정 직후 그 매장 전체 ({@link #refreshAfterCommit})
+ *   - 품목 등록 · 주문 방법(주 거래처) 저장 · 거래처 배송 기간 수정 · 메뉴 레시피 저장 · 부족 기준 설정 직후 그 매장 전체 ({@link #refreshAfterCommit})
  *   - 10분마다 아직 기준이 없는 품목만 (InventoryStockAlertJob → {@link #refreshUncalculated}): 레시피 · 예측이 새로 생긴 품목을 잡는다
  */
 @Slf4j
@@ -61,6 +65,9 @@ public class InventoryPolicyService {
     static final int SAMPLE_DAYS = 90;
     /** 예상 소모가 반영한 사용량 범위: 기본 레시피만 (옵션 · 주문 유형 미반영, #313 결정 전) */
     static final String USAGE_SCOPE = "BASE_RECIPE";
+    /** 배송 기간을 모를 때(거래처 값 · 입고 기록 · 주 거래처 없음) 쓰는 기본값 (#327 후속, 팀 합의) */
+    static final int DEFAULT_LEAD_TIME_DAYS = 1;
+    static final String LEAD_TIME_DEFAULT = "DEFAULT";
     /** 목표 확보 수량 계산(InventoryPolicyCalculator)의 근거 중 남기는 키. 옛 발주 검토 기준 키(reorderPoint 등)는 남기지 않는다 */
     static final Set<String> TARGET_KEYS = Set.of("targetQty", "expectedUseTargetDays", "safetyStockTargetDays", "reviewDays",
             "dailyUse", "forecastFrom", "menusWithoutForecast", "safetyMethod", "requiredDays", "availableDays");
@@ -169,10 +176,11 @@ public class InventoryPolicyService {
                 usageByItem.computeIfAbsent(itemId, k -> new TreeMap<>()).put(menuId, qty)));
 
         Set<Long> supplierIds = items.stream().map(InventoryItem::getDefaultSupplierId).filter(Objects::nonNull).collect(Collectors.toSet());
-        Map<Long, Integer> leadTimes = purchaseSupplierService.leadTimeDaysOf(storeId, supplierIds);
+        Map<Long, PurchaseLeadTime> leadTimes = purchaseSupplierService.leadTimesOf(storeId, supplierIds);
 
         // 가장 긴 배송 기간 + 정기 검토 · 여유 일수 상한까지, 그리고 소진 예상일을 볼 날 수만큼 예측을 한 번에 읽는다
-        int maxLead = leadTimes.values().stream().max(Comparator.naturalOrder()).orElse(0);
+        int maxLead = leadTimes.values().stream().map(PurchaseLeadTime::days).max(Comparator.naturalOrder()).orElse(0);
+        maxLead = Math.max(maxLead, DEFAULT_LEAD_TIME_DAYS);
         int horizon = Math.max(maxLead + Math.max(InventoryPolicyCalculator.REVIEW_DAYS, InventoryReorderPointCalculator.MAX_BUFFER_DAYS),
                 InventoryPolicyCalculator.DEPLETION_DAYS);
         Set<Long> menuIds = usageByItem.values().stream().flatMap(m -> m.keySet().stream()).collect(Collectors.toSet());
@@ -192,26 +200,28 @@ public class InventoryPolicyService {
                 continue;
             }
             Map<Long, BigDecimal> usage = usageByItem.getOrDefault(item.getId(), Map.of());
-            Integer leadTime = item.getDefaultSupplierId() == null ? null : leadTimes.get(item.getDefaultSupplierId());
+            PurchaseLeadTime known = item.getDefaultSupplierId() == null ? null : leadTimes.get(item.getDefaultSupplierId());
+            int leadTime = known == null ? DEFAULT_LEAD_TIME_DAYS : known.days();
             BigDecimal autoReorderPoint = null;
             BigDecimal targetQty = null;
             Map<String, Object> basis = new LinkedHashMap<>();
             if (usage.isEmpty()) {
                 basis.putAll(Result.notCalculated(Reason.NO_USAGE, at).basis());
-            } else if (item.getDefaultSupplierId() == null) {
-                basis.putAll(Result.notCalculated(Reason.NO_SUPPLIER, at).basis());
-            } else if (leadTime == null) {
-                basis.putAll(Result.notCalculated(Reason.NO_LEAD_TIME, at).basis());
             } else {
                 int protectionDays = leadTime + item.getReorderBufferDays();
                 List<Long> missingMenus = new ArrayList<>();
                 BigDecimal expectedUse = protectionDays > InventoryReorderPointCalculator.MAX_FORECAST_DAYS
                         ? null : expectedUse(usage, forecastsByMenu, from, protectionDays, missingMenus);
                 InventoryReorderPointCalculator.Result reorder = InventoryReorderPointCalculator.calculate(
-                        protectionDays, expectedUse, history.samples(item.getId(), usage, protectionDays));
+                        protectionDays, expectedUse, history.samples(item.getId(), usage, protectionDays),
+                        history.early(item.getId(), item.getExpectedDailyUse()));
                 autoReorderPoint = reorder.autoReorderPoint();
                 basis.putAll(reorder.basis());
                 basis.put("leadTimeDays", leadTime);
+                basis.put("leadTimeSource", known == null ? LEAD_TIME_DEFAULT : known.source().name());
+                if (known != null && known.source() == PurchaseLeadTime.Source.RECEIPTS) {
+                    basis.put("leadTimeOrderCount", known.orderCount());
+                }
                 basis.put("bufferDays", item.getReorderBufferDays());
                 basis.put("usageScope", USAGE_SCOPE);
                 if (InventoryReorderPointCalculator.Method.FORECAST_ERROR.name().equals(reorder.basis().get("method"))) {
@@ -331,6 +341,29 @@ public class InventoryPolicyService {
                 samples.add(new InventoryReorderPointCalculator.Sample(d, actual, forecast(runs.get(d), usage, d, days)));
             }
             return samples;
+        }
+
+        /**
+         * 처음 시작하는 품목의 재료: 판매 기록 일수 = max(표본 시작, 첫 판매일) ~ 마지막 완료일 (판매 없는 날 포함),
+         * 그 기간 하루 최대 소모. 판매가 없으면 (0, null)
+         */
+        InventoryReorderPointCalculator.Early early(Long itemId, BigDecimal expectedDailyUse) {
+            LocalDate first = firstSale.get(itemId);
+            if (first == null) {
+                return new InventoryReorderPointCalculator.Early(0, null, expectedDailyUse);
+            }
+            LocalDate start = first.isAfter(firstStart) ? first : firstStart;
+            long days = ChronoUnit.DAYS.between(start, lastComplete) + 1;
+            if (days <= 0) {
+                return new InventoryReorderPointCalculator.Early(0, null, expectedDailyUse);
+            }
+            BigDecimal max = BigDecimal.ZERO;
+            for (Map.Entry<LocalDate, BigDecimal> day : dailyUse.getOrDefault(itemId, Map.of()).entrySet()) {
+                if (!day.getKey().isBefore(start) && !day.getKey().isAfter(lastComplete) && day.getValue().compareTo(max) > 0) {
+                    max = day.getValue();
+                }
+            }
+            return new InventoryReorderPointCalculator.Early((int) days, max, expectedDailyUse);
         }
 
         private static BigDecimal forecast(Map<Long, Map<LocalDate, BigDecimal>> run, Map<Long, BigDecimal> usage, LocalDate start, int days) {

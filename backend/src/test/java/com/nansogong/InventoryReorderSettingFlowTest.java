@@ -171,7 +171,36 @@ class InventoryReorderSettingFlowTest {
     }
 
     @Test
+    void 판매_기록이_없는_품목은_하루_예상_사용량을_넣으면_바로_기준이_생긴다() throws Exception {
+        // 신메뉴 라떼가 우유를 쓴다 + 배송 2일 거래처. 판매 기록이 없어 지금은 기준 산정 전
+        Long supplierId = purchaseSupplierRepository.saveAndFlush(
+                PurchaseSupplier.register(storeId, "○○유통", PurchaseOrderChannel.MANUAL, null, 2)).getId();
+        jdbc.update("update item set default_supplier_id = ? where item_id = ?", supplierId, milkId);
+        Long latte = menuRepository.save(Menu.create(storeId, "라떼", "커피", new BigDecimal("4500"), MenuSource.POS)).getId();
+        jdbc.update("INSERT INTO recipe_item (store_id, menu_id, item_id, quantity, applies_to, source, valid_from) VALUES (?, ?, ?, 200, ?, 'OWNER', ?)",
+                storeId, latte, milkId, RecipeAppliesTo.ALL.name(), Timestamp.from(Instant.parse("2025-01-01T00:00:00Z")));
+        callAs(memberId, get(url)).andExpect(jsonPath("$.expectedDailyUse").value(nullValue()));
+
+        withAutoRefresh(() -> putSetting("{\"mode\":\"AUTO\",\"bufferDays\":1,\"expectedDailyUse\":6000}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.expectedDailyUse").value(6000)));
+
+        // 6,000ml × 보호 기간 3일 × 1.5 = 27,000
+        assertThat((BigDecimal) row().get("reorder_point")).isEqualByComparingTo("27000");
+        assertThat((Map<String, Object>) JsonPath.read((String) row().get("basis"), "$")).containsEntry("method", "OWNER_ESTIMATE");
+        callAs(memberId, get(url)).andExpect(jsonPath("$.expectedDailyUse").value(6000))
+                .andExpect(jsonPath("$.policy.method").value("OWNER_ESTIMATE"))
+                .andExpect(jsonPath("$.policy.expectedDailyUse").value(6000));
+
+        // 비우면 다시 기준 산정 전
+        withAutoRefresh(() -> putSetting("{\"mode\":\"AUTO\",\"bufferDays\":1,\"expectedDailyUse\":null}").andExpect(status().isOk()));
+        assertThat(row().get("reorder_point")).isNull();
+        assertThat((String) row().get("basis")).contains("NOT_ENOUGH_HISTORY");
+    }
+
+    @Test
     void 잘못된_값은_400() throws Exception {
+        putSetting("{\"mode\":\"AUTO\",\"bufferDays\":1,\"expectedDailyUse\":0}").andExpect(status().isBadRequest());
+        putSetting("{\"mode\":\"AUTO\",\"bufferDays\":1,\"expectedDailyUse\":-5}").andExpect(status().isBadRequest());
         putSetting("{\"mode\":\"AUTO\",\"bufferDays\":8}").andExpect(status().isBadRequest());
         putSetting("{\"mode\":\"AUTO\",\"bufferDays\":-1}").andExpect(status().isBadRequest());
         putSetting("{\"mode\":\"MANUAL\",\"bufferDays\":1}").andExpect(status().isBadRequest());

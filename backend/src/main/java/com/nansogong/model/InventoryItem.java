@@ -27,7 +27,7 @@ import java.util.Map;
  * 재고 운영 기준(#118)은 주 거래처로 배송 기간을 찾는다.
  * unit_cost 는 item_cost 단가 이력의 최신값 사본이다: 이력과 같은 트랜잭션에서 changeUnitCost 로만 바꾼다 (InventoryItemService).
  * 운영 기준(reorder_point · target_qty · policy_basis)은 매일 산정 작업이 applyPolicy 로, 부족 기준 설정(reorder_mode · reorder_buffer_days ·
- * manual_reorder_point)은 설정 API 가 changeReorderSetting 으로만 바꾼다 (구현-3-3, #118 · #327). 품목 등록 · 수정 API 로는 받지 않는다.
+ * manual_reorder_point · expected_daily_use)은 설정 API 가 changeReorderSetting · changeExpectedDailyUse 로만 바꾼다 (구현-3-3, #118 · #327). 품목 등록 · 수정 API 로는 받지 않는다.
  * DynamicUpdate: 바뀐 칸만 UPDATE 한다. 품목 수정(잠금 없이 읽음)과 운영 기준 산정이 겹쳐도 서로의 칸을 옛 값으로 덮어쓰지 않게 한다.
  * 삭제하지 않고 비활성으로 바꾼다: 재고 장부 · 실사 · 레시피가 item_id 를 참조한다.
  * 관리 단위(unit)는 등록 후 바꾸지 않는다: 이미 쌓인 레시피 · 재고 수량의 의미가 달라진다.
@@ -104,6 +104,10 @@ public class InventoryItem {
     /** 사장님이 직접 정한 부족 기준 (관리 단위). MANUAL 일 때만 있다 */
     @Column(precision = 19, scale = 3)
     private BigDecimal manualReorderPoint;
+
+    /** 사장님이 넣은 하루 예상 사용량 (관리 단위). 판매 기록이 7일 미만인 품목의 자동 기준에 쓴다 (#327 후속). null 이면 모름 */
+    @Column(precision = 19, scale = 3)
+    private BigDecimal expectedDailyUse;
 
     /** 지금 기준의 근거 (예상 소모 · 여유 재고 · 배송 기간 · 산정 시각, 못 정했으면 reason). 키는 camelCase */
     @JdbcTypeCode(SqlTypes.JSON)
@@ -182,6 +186,11 @@ public class InventoryItem {
     }
 
     /** 여유 일수 (0 ~ 7) */
+    /** 하루 예상 사용량을 바꾼다 (부족 기준 설정 API). null 이면 지운다. 자동 기준은 다음 산정 때 바뀐다 */
+    public void changeExpectedDailyUse(BigDecimal expectedDailyUse) {
+        this.expectedDailyUse = expectedDailyUse;
+    }
+
     public int getReorderBufferDays() {
         return reorderBufferDays;
     }

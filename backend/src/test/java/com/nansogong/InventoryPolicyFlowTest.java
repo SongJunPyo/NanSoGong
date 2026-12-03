@@ -12,7 +12,10 @@ import com.nansogong.model.ItemUnit;
 import com.nansogong.model.Member;
 import com.nansogong.model.Menu;
 import com.nansogong.model.MenuSource;
+import com.nansogong.model.PurchaseOrder;
 import com.nansogong.model.PurchaseOrderChannel;
+import com.nansogong.model.PurchaseOrderItem;
+import com.nansogong.model.PurchaseReceiptItem;
 import com.nansogong.model.PurchaseSupplier;
 import com.nansogong.model.RecipeAppliesTo;
 import com.nansogong.model.Store;
@@ -21,6 +24,9 @@ import com.nansogong.model.SuggestionUrgency;
 import com.nansogong.repository.InventoryItemRepository;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.MenuRepository;
+import com.nansogong.repository.PurchaseOrderItemRepository;
+import com.nansogong.repository.PurchaseOrderRepository;
+import com.nansogong.repository.PurchaseReceiptItemRepository;
 import com.nansogong.repository.PurchaseSupplierRepository;
 import com.nansogong.repository.StoreRepository;
 import com.nansogong.repository.SuggestionRepository;
@@ -70,7 +76,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *         목표 9일 치 72,000 + 3 × 2,000 = 78,000 (목표 확보 수량은 따로 계산)
  *         추정 16,000 → 부족. 오늘 남은 몫(남은 시간 비율 × 8,000) → 내일 8,000 → 모레 0 이하 (오늘 + 2일) → 알림은 긴급
  *   생크림 6,000 + 450 = 6,450. 추정 50,000 → 여유
- * 기준을 정하지 못하는 품목: 원두(주 거래처 없음) · 컵(쓰는 메뉴 없음) · 시럽(배송 기간 모름) · 케이크(예측도 과거 장부도 없음)
+ * 배송 기간을 모르는 품목은 기본 1일로 계산한다: 원두(주 거래처 없음) · 시럽(거래처에 배송 기간 없음 · 입고 기록 없음)
+ * 기준을 정하지 못하는 품목: 컵(쓰는 메뉴 없음) · 케이크(예측도 과거 장부도 없음)
  */
 @SpringBootTest
 @Import(TestcontainersConfig.class)
@@ -91,6 +98,9 @@ class InventoryPolicyFlowTest {
     @Autowired StoreRepository storeRepository;
     @Autowired MenuRepository menuRepository;
     @Autowired SuggestionRepository suggestionRepository;
+    @Autowired PurchaseOrderRepository purchaseOrderRepository;
+    @Autowired PurchaseOrderItemRepository purchaseOrderItemRepository;
+    @Autowired PurchaseReceiptItemRepository purchaseReceiptItemRepository;
     @Autowired JdbcTemplate jdbc;
 
     MockMvc mockMvc;
@@ -148,8 +158,8 @@ class InventoryPolicyFlowTest {
     @Test
     void 레시피_예측_배송_기간으로_기준을_정하고_재고_현황이_부족과_여유를_나눈다() throws Exception {
         InventoryPolicyService.RefreshResult result = inventoryPolicyService.refresh(storeId);
-        assertThat(result.calculated()).isEqualTo(2);       // 우유 · 생크림
-        assertThat(result.notCalculated()).isEqualTo(4);
+        assertThat(result.calculated()).isEqualTo(4);       // 우유 · 생크림 · 원두 · 시럽
+        assertThat(result.notCalculated()).isEqualTo(2);
 
         Map<Long, Map<String, Object>> rows = stocks();
         // 우유: 부족, 소진 예상 오늘 + 2일, 근거
@@ -166,7 +176,7 @@ class InventoryPolicyFlowTest {
         assertThat(basis).containsEntry("method", "FORECAST_ERROR").containsEntry("protectionDays", 3).containsEntry("bufferDays", 1)
                 .containsEntry("sampleCount", 28).containsEntry("sampleFrom", today.minusDays(30).toString())
                 .containsEntry("sampleTo", today.minusDays(3).toString()).containsEntry("usageScope", "BASE_RECIPE")
-                .containsEntry("errorInSample", true)
+                .containsEntry("errorInSample", true).containsEntry("leadTimeSource", "MANUAL")
                 .doesNotContainKeys("reorderExtraDays", "expectedUseReorderDays", "safetyStockReorderDays", "reorderPoint");
         assertThat(num(basis, "autoReorderPoint")).isEqualByComparingTo("25800");
         assertThat(num(basis, "expectedUse")).isEqualByComparingTo("24000");
@@ -180,10 +190,12 @@ class InventoryPolicyFlowTest {
         assertThat(num(creamRow, "reorderPoint")).isEqualByComparingTo("6450");
 
         // 기준을 정하지 못한 품목: 비우고 사유. 0 으로 두지 않아 부족 여부를 판단하지 않는다
-        assertThat(rows.get(bean)).containsEntry("status", "NO_THRESHOLD").containsEntry("reorderPoint", null);
-        assertThat(map(rows.get(bean), "policy")).containsEntry("reason", "NO_SUPPLIER");
+        // 배송 기간을 모르면 기본 1일로 계산하고 근거에 "가정"(DEFAULT)이라고 남긴다
+        assertThat(rows.get(bean).get("reorderPoint")).isNotNull();
+        assertThat(basis(bean)).containsEntry("leadTimeDays", 1).containsEntry("leadTimeSource", "DEFAULT").containsEntry("protectionDays", 2)
+                .doesNotContainKey("reason");
+        assertThat(basis(syrup)).containsEntry("leadTimeDays", 1).containsEntry("leadTimeSource", "DEFAULT").doesNotContainKey("reason");
         assertThat(map(rows.get(cup), "policy")).containsEntry("reason", "NO_USAGE");
-        assertThat(map(rows.get(syrup), "policy")).containsEntry("reason", "NO_LEAD_TIME");
         assertThat(rows.get(cake)).containsEntry("status", "NO_THRESHOLD").containsEntry("reorderPoint", null);
         assertThat(map(rows.get(cake), "policy")).containsEntry("reason", "NOT_ENOUGH_HISTORY");
         assertThat(basis(cake)).containsEntry("missingMenus", List.of(cakeMenu.intValue())).containsEntry("sampleCount", 0);
@@ -230,14 +242,14 @@ class InventoryPolicyFlowTest {
 
     @Test
     void 직접_지정한_기준은_다시_계산해도_그대로다() {
-        InventoryItem manual = inventoryItemRepository.findById(bean).orElseThrow();   // 주 거래처가 없어 자동 기준을 못 정한다
+        InventoryItem manual = inventoryItemRepository.findById(cup).orElseThrow();   // 쓰는 메뉴가 없어 자동 기준을 못 정한다
         manual.changeReorderSetting(InventoryReorderMode.MANUAL, 1, new BigDecimal("5000"));
         inventoryItemRepository.saveAndFlush(manual);
 
         inventoryPolicyService.refresh(storeId);
 
-        assertThat((BigDecimal) policyRow(bean).get("reorder_point")).isEqualByComparingTo("5000");
-        assertThat(basis(bean)).containsEntry("reason", "NO_SUPPLIER");
+        assertThat((BigDecimal) policyRow(cup).get("reorder_point")).isEqualByComparingTo("5000");
+        assertThat(basis(cup)).containsEntry("reason", "NO_USAGE");
     }
 
     @Test
@@ -304,18 +316,20 @@ class InventoryPolicyFlowTest {
         inventoryPolicyService.refresh(storeId);
         Map<String, Object> milkBefore = policyRow(milk);
         Map<String, Object> cupBefore = policyRow(cup);
-        assertThat(policyRow(syrup).get("reorder_point")).isNull();   // 배송 기간 모름
+        assertThat(policyRow(cake).get("reorder_point")).isNull();   // 판매 기록 없음
 
-        // 사장님이 거래처 배송 기간을 채웠다 (10분 회차가 잡는다)
-        jdbc.update("update supplier set lead_time_days = 1 where supplier_id = (select default_supplier_id from item where item_id = ?)", syrup);
+        // 하루 예상 사용량이 채워졌다 (10분 회차가 잡는다)
+        jdbc.update("update item set expected_daily_use = 2 where item_id = ?", cake);
 
         // 자동 산정이 꺼져 있으면(테스트 설정) 10분 회차도 계산하지 않는다
         assertThat(inventoryPolicyService.refreshUncalculated(storeId)).isEqualTo(new InventoryPolicyService.RefreshResult(0, 0));
-        assertThat(policyRow(syrup).get("reorder_point")).isNull();
+        assertThat(policyRow(cake).get("reorder_point")).isNull();
 
         withAutoRefresh(() -> inventoryPolicyService.refreshUncalculated(storeId));
 
-        assertThat(policyRow(syrup).get("reorder_point")).isNotNull();
+        // 2개 × 보호 기간 3일 × 1.5 = 9
+        assertThat((BigDecimal) policyRow(cake).get("reorder_point")).isEqualByComparingTo("9");
+        assertThat(basis(cake)).containsEntry("method", "OWNER_ESTIMATE");
         assertThat(policyRow(milk).get("basis")).isEqualTo(milkBefore.get("basis"));   // 기준 있는 품목은 매일 회차까지 그대로
         assertThat(policyRow(cup).get("basis")).isEqualTo(cupBefore.get("basis"));     // 같은 사유(NO_USAGE)면 산정 시각도 그대로
     }
@@ -331,17 +345,54 @@ class InventoryPolicyFlowTest {
                     new InventoryItemCreateRequest("레몬청", ItemType.INGREDIENT, null, ItemUnit.ML, null, null, null)).id();
             assertThat((String) policyRow(lemon).get("basis")).contains("NO_USAGE");
             assertThat(policyRow(milk).get("reorder_point")).isNotNull();
-            assertThat((String) policyRow(bean).get("basis")).contains("NO_SUPPLIER");
+            assertThat(basis(bean)).containsEntry("leadTimeSource", "DEFAULT").containsEntry("leadTimeDays", 1);
 
-            // 주 거래처 지정 → 원두 기준이 생긴다
+            // 주 거래처 지정 → 원두는 그 거래처 배송 기간(2일)으로 다시 계산
             inventoryItemService.updatePurchaseSetting(memberId, storeId, bean, new InventoryPurchaseSettingRequest(fast, null));
-            assertThat(policyRow(bean).get("reorder_point")).isNotNull();
+            assertThat(basis(bean)).containsEntry("leadTimeSource", "MANUAL").containsEntry("leadTimeDays", 2);
 
-            // 거래처 배송 기간 입력 → 시럽 기준이 생긴다
+            // 거래처 배송 기간 입력 → 시럽은 기본 1일 대신 넣은 3일
             purchaseSupplierService.update(memberId, storeId, unknown,
-                    new PurchaseSupplierUpdateRequest("배송모름상회", PurchaseOrderChannel.MANUAL, null, 1));
-            assertThat(policyRow(syrup).get("reorder_point")).isNotNull();
+                    new PurchaseSupplierUpdateRequest("배송모름상회", PurchaseOrderChannel.MANUAL, null, 3));
+            assertThat(basis(syrup)).containsEntry("leadTimeSource", "MANUAL").containsEntry("leadTimeDays", 3);
         });
+    }
+
+    @Test
+    void 거래처에_배송_기간이_없으면_입고_기록으로_추정한다() {
+        Long unknown = inventoryItemRepository.findById(syrup).orElseThrow().getDefaultSupplierId();
+        // 배송모름상회에 주문해서 3일 뒤 받았다
+        Instant orderedAt = today.minusDays(10).atTime(10, 0).atZone(KST).toInstant();
+        PurchaseOrder order = purchaseOrderRepository.save(PurchaseOrder.manual(storeId, unknown, new BigDecimal("10000"), null,
+                orderedAt, null, null, "TEST:" + UUID.randomUUID()));
+        PurchaseOrderItem line = purchaseOrderItemRepository.save(PurchaseOrderItem.ordered(storeId, order.getId(), syrup,
+                BigDecimal.ONE, new BigDecimal("1000"), new BigDecimal("10000"), "시럽 1L", null, "병"));
+        Instant arrivedAt = orderedAt.plus(3, ChronoUnit.DAYS);
+        purchaseReceiptItemRepository.save(PurchaseReceiptItem.confirm(line, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO,
+                arrivedAt, null, arrivedAt, "TEST:" + UUID.randomUUID(), null));
+
+        inventoryPolicyService.refresh(storeId);
+
+        assertThat(basis(syrup)).containsEntry("leadTimeDays", 3).containsEntry("leadTimeSource", "RECEIPTS")
+                .containsEntry("leadTimeOrderCount", 1).containsEntry("protectionDays", 4);
+    }
+
+    @Test
+    void 판매_7일_이상_표본_28개_전이면_하루_최대_소모로_정한다() {
+        Long fast = inventoryItemRepository.findById(milk).orElseThrow().getDefaultSupplierId();
+        Long vanilla = item(storeId, "바닐라빈", ItemUnit.G, fast);
+        Long newMenu = menu(storeId, "바닐라빈라떼");
+        recipe(newMenu, vanilla, "5");
+        // 10일 전부터 팔기 시작: 하루 500g, 하루만 900g
+        sales(vanilla, 10, "500");
+        jdbc.update("update inventory_transaction set qty_delta = -900 where item_id = ? and occurred_at = (select min(occurred_at) from inventory_transaction where item_id = ?)",
+                vanilla, vanilla);
+
+        inventoryPolicyService.refresh(storeId);
+
+        // 하루 최대 900 × 보호 기간 3일 = 2,700
+        assertThat((BigDecimal) policyRow(vanilla).get("reorder_point")).isEqualByComparingTo("2700");
+        assertThat(basis(vanilla)).containsEntry("method", "EARLY_MAX_USE").containsEntry("salesDays", 10);
     }
 
     // ---- 준비 도우미 ----
@@ -416,6 +467,16 @@ class InventoryPolicyFlowTest {
                 FROM item i, generate_series(?::date, ?::date, interval '1 day') AS d
                 WHERE i.item_id = ?
                 """, new BigDecimal(dailyQty).negate(), Date.valueOf(today.minusDays(30)), Date.valueOf(today.minusDays(1)), itemId);
+    }
+
+    /** 최근 days 일(오늘 − days ~ 어제) 날마다 낮 12시 판매 차감 한 줄 */
+    private void sales(Long itemId, int days, String dailyQty) {
+        jdbc.update("""
+                INSERT INTO inventory_transaction (store_id, item_id, txn_type, qty_delta, occurred_at, recorded_at, idempotency_key)
+                SELECT i.store_id, i.item_id, 'SALE', ?, (d::date + time '12:00') AT TIME ZONE 'Asia/Seoul', now(), 'NEW:' || i.item_id || ':' || d::date
+                FROM item i, generate_series(?::date, ?::date, interval '1 day') AS d
+                WHERE i.item_id = ?
+                """, new BigDecimal(dailyQty).negate(), Date.valueOf(today.minusDays(days)), Date.valueOf(today.minusDays(1)), itemId);
     }
 
     /** 품목의 policy_basis (DB JSON 그대로) */

@@ -35,7 +35,7 @@ public class InventoryReorderSettingService {
 
     /**
      * 설정 저장. MANUAL 이면 수량 필수 · AUTO 면 수량 없음 (어기면 400). 사용 중지 품목은 409.
-     * 자동으로 저장할 때 여유 일수가 저장된 값 · 마지막 계산 근거와 다르면 커밋 뒤 그 매장 기준을 다시 계산한다 (보호 기간이 바뀐다).
+     * 자동으로 저장할 때 여유 일수가 저장된 값 · 마지막 계산 근거와 다르거나 하루 예상 사용량이 바뀌면 커밋 뒤 그 매장 기준을 다시 계산한다.
      */
     @Transactional
     public InventoryReorderSettingResponse updateSetting(Long memberId, Long storeId, Long itemId, InventoryReorderSettingRequest request) {
@@ -52,9 +52,12 @@ public class InventoryReorderSettingService {
         }
         // 자동으로 저장할 때 여유 일수가 저장된 값이나 지금 근거(마지막 계산에 쓴 값)와 다르면 다시 계산한다.
         // 직접 지정 중에 여유 일수만 바꿔 두고 자동으로 돌아오는 경우도 잡는다
+        // 하루 예상 사용량이 바뀌어도 다시 계산한다 (처음 시작하는 품목의 자동 기준이 이 값으로 정해진다)
         boolean recalculate = request.mode() == InventoryReorderMode.AUTO
-                && (item.getReorderBufferDays() != request.bufferDays() || !Integer.valueOf(request.bufferDays()).equals(basisBufferDays(item)));
+                && (item.getReorderBufferDays() != request.bufferDays() || !Integer.valueOf(request.bufferDays()).equals(basisBufferDays(item))
+                || !sameQty(item.getExpectedDailyUse(), request.expectedDailyUse()));
         item.changeReorderSetting(request.mode(), request.bufferDays(), request.manualReorderPoint());
+        item.changeExpectedDailyUse(request.expectedDailyUse());
         inventoryItemRepository.flush();
         if (recalculate) {
             inventoryPolicyService.refreshAfterCommit(storeId);
@@ -67,6 +70,11 @@ public class InventoryReorderSettingService {
     private static Integer basisBufferDays(InventoryItem item) {
         Object value = item.getPolicyBasis() == null ? null : item.getPolicyBasis().get("bufferDays");
         return value instanceof Number n ? n.intValue() : null;
+    }
+
+    /** 수량이 같은가 (소수 자릿수 차이 무시, 둘 다 null 이면 같다) */
+    private static boolean sameQty(java.math.BigDecimal a, java.math.BigDecimal b) {
+        return a == null ? b == null : b != null && a.compareTo(b) == 0;
     }
 
     private static ResponseStatusException notFound(Long itemId) {
