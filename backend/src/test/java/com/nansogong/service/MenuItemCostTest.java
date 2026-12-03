@@ -1,10 +1,12 @@
 package com.nansogong.service;
 
 import com.nansogong.TestcontainersConfig;
+import com.nansogong.dto.ReceiptCostLine;
 import com.nansogong.model.ItemCost;
 import com.nansogong.model.ItemCostSource;
 import com.nansogong.model.Member;
 import com.nansogong.model.Store;
+import com.nansogong.repository.InventoryItemRepository;
 import com.nansogong.repository.ItemCostRepository;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.StoreRepository;
@@ -28,7 +30,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** 품목 단가 이력 계약 메서드 (#72): unitCostsAt · recordManualCost */
+/** 품목 단가 이력 계약 메서드 (#72, #314): unitCostsAt · recordManualCost · recordReceiptCosts */
 @SpringBootTest
 @Import(TestcontainersConfig.class)
 @Transactional
@@ -38,6 +40,7 @@ class MenuItemCostTest {
     @Autowired MemberRepository memberRepository;
     @Autowired StoreRepository storeRepository;
     @Autowired ItemCostRepository itemCostRepository;
+    @Autowired InventoryItemRepository inventoryItemRepository;
     @Autowired JdbcTemplate jdbc;
 
     static final Instant START = Instant.parse("2024-01-01T00:00:00Z");
@@ -156,7 +159,118 @@ class MenuItemCostTest {
         assertThat(menuCostService.unitCostsAt(storeId, List.of(syrupId), Instant.now()).get(syrupId)).isEqualByComparingTo("10");
     }
 
+    // ---- recordReceiptCosts (#314) ----
+
+    static final Instant RECEIVED = Instant.parse("2026-11-30T09:00:00.123456789Z");
+
+    @Test
+    void 입고_단가는_확정_시각부터_쓰이고_지난_시점은_그대로() {
+        menuCostService.recordReceiptCosts(storeId, List.of(receipt(beanId, 101L, "40", "1000")), RECEIVED);
+
+        Instant from = RECEIVED.truncatedTo(ChronoUnit.MICROS);
+        assertThat(menuCostService.unitCostsAt(storeId, List.of(beanId), from.minusNanos(1000)).get(beanId)).isEqualByComparingTo("34");
+        assertThat(menuCostService.unitCostsAt(storeId, List.of(beanId), from).get(beanId)).isEqualByComparingTo("40");
+
+        ItemCost saved = itemCostRepository.findFirstByItemIdAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(beanId, Instant.now()).orElseThrow();
+        assertThat(saved.getSource()).isEqualTo(ItemCostSource.RECEIPT_PRICE);
+        assertThat(saved.getRefId()).isEqualTo(101L);
+        assertThat(saved.getStoreId()).isEqualTo(storeId);
+        assertThat(saved.getEffectiveFrom()).isEqualTo(from);
+        // 품목 현재 단가 사본도 맞춘다
+        assertThat(inventoryItemRepository.findById(beanId).orElseThrow().getUnitCost()).isEqualByComparingTo("40");
+    }
+
+    @Test
+    void 같은_품목_여러_줄은_수량_가중_평균_한_줄() {
+        // (40 × 1000 + 46 × 500) / 1500 = 42
+        menuCostService.recordReceiptCosts(storeId, List.of(
+                receipt(beanId, 202L, "46", "500"),
+                receipt(beanId, 201L, "40", "1000"),
+                receipt(cupId, 203L, "170", "50")), RECEIVED);
+
+        assertThat(menuCostService.unitCostsAt(storeId, List.of(beanId, cupId), Instant.now()))
+                .satisfies(costs -> {
+                    assertThat(costs.get(beanId)).isEqualByComparingTo("42");
+                    assertThat(costs.get(cupId)).isEqualByComparingTo("170");
+                });
+        assertThat(receiptRows(beanId)).containsExactly(201L);   // 한 줄, ref_id 는 가장 작은 입고 품목
+    }
+
+    @Test
+    void 같은_입고_품목은_두_번_기록하지_않는다() {
+        menuCostService.recordReceiptCosts(storeId, List.of(receipt(beanId, 301L, "40", "1000")), RECEIVED);
+        menuCostService.recordReceiptCosts(storeId, List.of(receipt(beanId, 301L, "99", "1000")), RECEIVED.plusSeconds(60));
+
+        assertThat(receiptRows(beanId)).containsExactly(301L);
+        assertThat(menuCostService.unitCostsAt(storeId, List.of(beanId), Instant.now()).get(beanId)).isEqualByComparingTo("40");
+    }
+
+    @Test
+    void 같은_품목_여러_줄_묶음을_다시_넘겨도_두_번_기록하지_않는다() {
+        menuCostService.recordReceiptCosts(storeId, List.of(
+                receipt(beanId, 601L, "40", "1000"),
+                receipt(beanId, 602L, "46", "500")), RECEIVED);
+        // 같은 묶음 재호출 (순서 바뀜, 다른 품목 새 줄과 함께). 묶음의 602 가 새로 기록되면 안 된다
+        menuCostService.recordReceiptCosts(storeId, List.of(
+                receipt(beanId, 602L, "46", "500"),
+                receipt(beanId, 601L, "40", "1000"),
+                receipt(cupId, 603L, "170", "50")), RECEIVED.plusSeconds(60));
+
+        assertThat(receiptRows(beanId)).containsExactly(601L);
+        assertThat(receiptRows(cupId)).containsExactly(603L);   // 새 품목 묶음은 기록된다
+        assertThat(menuCostService.unitCostsAt(storeId, List.of(beanId), Instant.now()).get(beanId)).isEqualByComparingTo("42");
+    }
+
+    @Test
+    void 확정보다_나중_직접_입력_단가가_먼저_저장돼_있으면_사본은_그_값을_유지한다() {
+        // 확정(RECEIVED)이 늦게 끝나는 사이 1분 뒤 시각의 직접 입력 50 이 먼저 저장됨
+        jdbc.update("UPDATE item SET unit_cost = 50 WHERE item_id = ?", beanId);
+        menuCostService.recordManualCost(storeId, beanId, new BigDecimal("50"), RECEIVED.plusSeconds(60));
+
+        menuCostService.recordReceiptCosts(storeId, List.of(receipt(beanId, 701L, "40", "1000")), RECEIVED);
+
+        assertThat(receiptRows(beanId)).containsExactly(701L);   // 이력에는 남는다
+        assertThat(menuCostService.unitCostsAt(storeId, List.of(beanId), Instant.now()).get(beanId)).isEqualByComparingTo("50");
+        assertThat(inventoryItemRepository.findById(beanId).orElseThrow().getUnitCost()).isEqualByComparingTo("50");
+    }
+
+    @Test
+    void 같은_시각에_직접_입력_단가가_있으면_입고_단가가_쓰인다() {
+        menuCostService.recordManualCost(storeId, beanId, new BigDecimal("38"), RECEIVED);
+        menuCostService.recordReceiptCosts(storeId, List.of(receipt(beanId, 401L, "40", "1000")), RECEIVED);
+
+        assertThat(menuCostService.unitCostsAt(storeId, List.of(beanId), Instant.now()).get(beanId)).isEqualByComparingTo("40");
+        assertThat(itemCostRepository.findFirstByItemIdAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(beanId, Instant.now())
+                .orElseThrow().getEffectiveFrom()).isEqualTo(RECEIVED.truncatedTo(ChronoUnit.MICROS).plus(1, ChronoUnit.MICROS));
+    }
+
+    @Test
+    void 입고_단가_값이_잘못되면_400_아무것도_저장_안_됨() {
+        long before = itemCostRepository.count();
+        assertStatus(HttpStatus.BAD_REQUEST, () -> menuCostService.recordReceiptCosts(storeId,
+                List.of(receipt(beanId, 501L, "40", "1000"), receipt(otherItemId, 502L, "40", "1000")), RECEIVED));
+        assertStatus(HttpStatus.BAD_REQUEST, () -> menuCostService.recordReceiptCosts(storeId, List.of(receipt(beanId, 503L, "40", "0")), RECEIVED));
+        assertStatus(HttpStatus.BAD_REQUEST, () -> menuCostService.recordReceiptCosts(storeId, List.of(receipt(beanId, 504L, "-1", "10")), RECEIVED));
+        assertStatus(HttpStatus.BAD_REQUEST, () -> menuCostService.recordReceiptCosts(storeId, List.of(receipt(beanId, 505L, "40", "10")), null));
+        assertThat(itemCostRepository.count()).isEqualTo(before);
+    }
+
+    @Test
+    void 입고_줄이_없으면_아무것도_안_한다() {
+        long before = itemCostRepository.count();
+        menuCostService.recordReceiptCosts(storeId, List.of(), RECEIVED);
+        assertThat(itemCostRepository.count()).isEqualTo(before);
+    }
+
     // ---- 도우미 ----
+
+    private static ReceiptCostLine receipt(Long itemId, Long receiptItemId, String unitCost, String qty) {
+        return new ReceiptCostLine(itemId, receiptItemId, new BigDecimal(unitCost), new BigDecimal(qty));
+    }
+
+    private List<Long> receiptRows(Long itemId) {
+        return jdbc.queryForList("SELECT ref_id FROM item_cost WHERE item_id = ? AND source = 'RECEIPT_PRICE'", Long.class, itemId);
+    }
 
     private Long item(Long store, String name, String unit) {
         return jdbc.queryForObject(

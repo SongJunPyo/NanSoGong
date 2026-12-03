@@ -20,6 +20,8 @@ public class SalesFinanceScenarioService {
             long expense = i <= 7 ? firstWeek[i - 1][1] : (i == 28 ? 1650000 : 250000);
             entries.add(new Entry(today.plusDays(i), BigDecimal.valueOf(settlement), BigDecimal.valueOf(expense)));
         }
-        return new Scenario("DEMO", today, days, BigDecimal.valueOf(3200000), BigDecimal.valueOf(1000000), List.copyOf(entries));
+        // 7일 부족·30일 여유를 각각 살펴보는 독립 예시다. 같은 예측의 기간 연장이 아니다.
+        long openingBalance = days == 30 ? 4000000 : 3200000;
+        return new Scenario("DEMO", today, days, BigDecimal.valueOf(openingBalance), BigDecimal.valueOf(1000000), List.copyOf(entries));
     }
 }

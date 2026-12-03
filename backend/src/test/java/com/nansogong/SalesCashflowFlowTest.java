@@ -46,6 +46,7 @@ class SalesCashflowFlowTest {
     @Autowired MemberRepository memberRepository;
     @Autowired StoreRepository storeRepository;
     @Autowired JdbcTemplate jdbc;
+    @Autowired jakarta.persistence.EntityManager entityManager;
 
     MockMvc mockMvc;
     Long memberId, storeId;
@@ -71,6 +72,28 @@ class SalesCashflowFlowTest {
         newTxn(mainAccountId, "2026-11-03T00:00:00+09:00", "DATE", "OUT", "50000", "RENT", "임대료");           // 날짜만 받은 거래
         newTxn(excludedAccountId, "2026-11-01T11:00:00+09:00", "TIME", "IN", "999999", "OTHER", "개인 입금");
         newTxn(closedAccountId, "2026-11-01T12:00:00+09:00", "TIME", "IN", "5000", "OTHER", "옛 통장 입금");
+    }
+
+    @Test
+    void 시연_출처와_시연_기간을_은행_수집_완료일과_분리하고_혼합이면_미검증으로_돌린다() throws Exception {
+        call(get(url).param("from", "2026-11-01").param("to", "2026-11-05"))
+                .andExpect(jsonPath("$.origin.source").value("STORED_UNVERIFIED"));
+        jdbc.update("UPDATE integration SET sync_state=jsonb_set(sync_state,'{financeData}',?::jsonb) WHERE integration_id=?",
+                "{\"source\":\"DEMO\",\"demoThrough\":\"2026-12-31\"}", finId);
+        entityManager.clear();
+        call(get(url).param("from", "2026-11-01").param("to", "2026-11-05"))
+                .andExpect(jsonPath("$.origin.source").value("DEMO"))
+                .andExpect(jsonPath("$.origin.demoThrough").value("2026-12-31"))
+                .andExpect(jsonPath("$.days[4].inAmount").value(nullValue()));
+        jdbc.update("UPDATE integration SET sync_state=jsonb_set(sync_state,'{financeData,demoThrough}','\"bad-date\"'::jsonb) WHERE integration_id=?", finId);
+        entityManager.clear();
+        call(get(url).param("from", "2026-11-01").param("to", "2026-11-05"))
+                .andExpect(jsonPath("$.origin.source").value("STORED_UNVERIFIED"));
+        jdbc.update("UPDATE integration SET sync_state=jsonb_set(sync_state,'{financeData,demoThrough}','\"2026-12-31\"'::jsonb) WHERE integration_id=?", finId);
+        entityManager.clear();
+        newIntegration(storeId, "DISCONNECTED", null);
+        call(get(url).param("from", "2026-11-01").param("to", "2026-11-05"))
+                .andExpect(jsonPath("$.origin.source").value("STORED_UNVERIFIED"));
     }
 
     @Test

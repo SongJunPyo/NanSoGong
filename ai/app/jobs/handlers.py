@@ -2,19 +2,22 @@
 
 새 작업 종류를 붙일 때: 입력 모델을 JOB_INPUTS 에 넣고, JobHandler 를 하나 만들어 워커에 넘긴다.
 JOB_INPUTS 에 없는 종류는 접수 API 가 400 UNSUPPORTED_JOB_TYPE 으로 거절한다.
+작업 종류 하나가 입력의 scope 로 업무를 나누면 (운영 분석: SALES · HOME) 입력 모델은 scope 로 고르는 묶음으로,
+핸들러는 ScopedHandlers 로 묶어 넘긴다.
 """
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Annotated, Any, Protocol
 
 from langgraph.graph.state import CompiledStateGraph
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, RootModel
 
 from app.clients.spring import SpringClient
-from app.graphs import coupon, menu_improve, purchase, sales_analysis
+from app.graphs import coupon, home_analysis, menu_improve, purchase, sales_analysis
 from app.graphs.recipe import ENTRY_NODE, GRAPH_VERSION, DraftWriter, RecipeOutcome, build_recipe_graph
 from app.models.coupon import CouponJobInput
+from app.models.home_analysis import HomeAnalysisJobInput
 from app.models.job import JobErrorCode, JobStatus, JobType
 from app.models.menu_improve import MenuImproveJobInput
 from app.models.purchase import PurchaseJobInput
@@ -23,6 +26,16 @@ from app.models.sales_analysis import SalesAnalysisJobInput
 
 logger = logging.getLogger(__name__)
 
+
+class OperationsAnalysisJobInput(
+    RootModel[Annotated[SalesAnalysisJobInput | HomeAnalysisJobInput, Field(discriminator="scope")]]
+):
+    """운영 분석 작업 입력. scope 값으로 모양이 정해진다: SALES 매출 분석(기간) · HOME 홈 분석(기준 날짜).
+
+    scope 가 없거나 모르는 값이면, 또는 그 scope 의 칸이 맞지 않으면 검사에서 걸린다 (접수 400 INVALID_JOB_INPUT).
+    """
+
+
 # 작업 종류 → 입력 모델. 접수할 때 이 모델로 검사한다
 JOB_INPUTS: dict[JobType, type[BaseModel]] = {
     JobType.RECIPE_DRAFT: RecipeJobInput,
@@ -30,8 +43,7 @@ JOB_INPUTS: dict[JobType, type[BaseModel]] = {
     JobType.MENU_IMPROVE_SUGGEST: MenuImproveJobInput,
     JobType.COUPON_SUGGEST: CouponJobInput,
     JobType.PURCHASE_SUGGEST: PurchaseJobInput,
-    # 운영 분석은 지금 매출(scope SALES)만 받는다. 홈(HOME, #298)은 입력 검사에서 400 INVALID_JOB_INPUT 이다
-    JobType.OPERATIONS_ANALYSIS: SalesAnalysisJobInput,
+    JobType.OPERATIONS_ANALYSIS: OperationsAnalysisJobInput,
 }
 
 
@@ -61,6 +73,24 @@ class JobHandler(Protocol):
     def initial_state(self, start: JobStart) -> dict[str, Any]: ...
 
     def result(self, state: dict[str, Any]) -> JobResult: ...
+
+
+class ScopedHandlers:
+    """작업 종류 하나가 입력의 scope 로 업무를 나눌 때 쓰는 묶음: scope → 핸들러 (운영 분석: SALES · HOME).
+
+    접수가 scope 를 이미 검사했으므로 (JOB_INPUTS) 여기서 모르는 scope 가 오는 일은 없다. 온다면 KeyError 로 드러난다.
+    """
+
+    def __init__(self, by_scope: dict[str, JobHandler]):
+        self._by_scope = dict(by_scope)
+
+    def for_input(self, job_input: dict[str, Any]) -> JobHandler:
+        return self._by_scope[job_input["scope"]]
+
+
+def select_handler(entry: "JobHandler | ScopedHandlers", job_input: dict[str, Any]) -> JobHandler:
+    """작업 종류에 연결된 것이 묶음이면 입력의 scope 로 핸들러를 고른다. 아니면 그 핸들러 그대로."""
+    return entry.for_input(job_input) if isinstance(entry, ScopedHandlers) else entry
 
 
 class RecipeDraftHandler:
@@ -233,3 +263,33 @@ class SalesAnalysisHandler:
         if outcome == sales_analysis.AnalysisOutcome.VALIDATION_FAILED:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.VALIDATION_FAILED.value)
         raise ValueError(f"매출 분석 그래프가 결과 없이 끝났습니다: {outcome!r}")
+
+
+class HomeAnalysisHandler:
+    """운영 분석(OPERATIONS_ANALYSIS) 중 홈 분석(scope HOME, #298). 제안을 만들지 않아 suggestion_id 가 없다."""
+
+    entry_node = home_analysis.ENTRY_NODE
+    graph_version = home_analysis.GRAPH_VERSION
+    trace_tag = "home-analysis"
+
+    def __init__(self, spring: SpringClient, writer: home_analysis.HomeAnalysisWriter):
+        self._spring = spring
+        self._writer = writer
+
+    def build_graph(self, checkpointer) -> CompiledStateGraph:
+        return home_analysis.build_home_analysis_graph(self._spring, self._writer, checkpointer=checkpointer)
+
+    def initial_state(self, start: JobStart) -> dict[str, Any]:
+        # 기준 날짜는 받은 글자 그대로 결과에 옮긴다 (Spring 이 작업 입력의 날짜와 대조한다)
+        job_input = HomeAnalysisJobInput.model_validate(start.input).model_dump(mode="json")
+        return {"job_id": start.job_id, "business_date": job_input["businessDate"]}
+
+    def result(self, state: dict[str, Any]) -> JobResult:
+        outcome = state.get("outcome")              # 결과 종류는 매출 분석과 같은 것을 쓴다
+        if outcome == sales_analysis.AnalysisOutcome.SAVED:
+            return JobResult(JobStatus.SUCCEEDED)
+        if outcome == sales_analysis.AnalysisOutcome.GENERATION_FAILED:
+            return JobResult(JobStatus.FAILED, error_code=JobErrorCode.GENERATION_FAILED.value)
+        if outcome == sales_analysis.AnalysisOutcome.VALIDATION_FAILED:
+            return JobResult(JobStatus.FAILED, error_code=JobErrorCode.VALIDATION_FAILED.value)
+        raise ValueError(f"홈 분석 그래프가 결과 없이 끝났습니다: {outcome!r}")

@@ -123,7 +123,8 @@ class SalesBankAccountFlowTest {
     @Test
     void 잘못된_요청은_400이며_기존_설정을_바꾸지_않는다() throws Exception {
         for (String body : new String[]{"{}", "{\"included\":null}", "{\"included\":\"wrong\"}", "{"}) {
-            call(change(mainId, body)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+            call(change(mainId, body)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                    .andExpect(jsonPath("$.message").value("요청 본문과 입력값을 확인해 주세요"));
         }
         call(get(url).param("size", "101")).andExpect(status().isBadRequest());
         assertEquals(true, jdbc.queryForObject("SELECT is_included FROM bank_account WHERE bank_account_id=?", Boolean.class, mainId));

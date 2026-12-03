@@ -115,7 +115,7 @@ public class AgentForecastRunService {
     public record RunResult(RunOutcome outcome, int savedRows, String errorCode) {}
 
     public enum RunOutcome {
-        NO_REQUEST,      // 기본 메뉴 없음 · 판매를 받은 적 없음 · 동기화가 멈춰 예측할 날 없음 (부르지 않음)
+        NO_REQUEST,      // 기본 메뉴 없음 · 판매를 받은 적 없음 · 수집 완료일 모름 · 수집이 멈춰 예측할 날 없음 (부르지 않음)
         SAVED,
         ALREADY_SAVED,   // 같은 실행(dataAsOf)을 이미 저장함
         REJECTED,        // 응답이 계약에 어긋나 저장하지 않음

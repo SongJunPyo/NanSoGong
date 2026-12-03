@@ -6,6 +6,7 @@ import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.StoreRepository;
 import com.nansogong.service.SalesFinanceCalculator.Scenario;
 import com.nansogong.service.SalesFinanceScenarioService;
+import com.nansogong.service.StoreService;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.UUID;
@@ -17,6 +18,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,6 +43,7 @@ class SalesFinanceGuidanceFlowTest {
     @Autowired StoreRepository stores;
     @Autowired JdbcTemplate jdbc;
     @MockitoBean SalesFinanceScenarioService scenarios;
+    @MockitoSpyBean StoreService ownership;
     MockMvc mvc;
     Long owner, store;
     String url;
@@ -69,22 +73,32 @@ class SalesFinanceGuidanceFlowTest {
     }
 
     @Test void 잘못된_조건은_400_다른_매장은_403_비로그인은_401이다() throws Exception {
-        for (String query : new String[]{"days=8", "days=x", "purpose=OTHER", "prerequisite=true"}) {
+        for (String query : new String[]{"days=8", "days=x", "days=-1", "days=31", "purpose=OTHER", "prerequisite=true"}) {
             mvc.perform(get(url + "?" + query).with(jwt().jwt(j -> j.subject(owner.toString()))))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("SALES_FINANCE_INVALID_REQUEST"));
         }
         mvc.perform(get(url).with(jwt().jwt(j -> j.subject(Long.toString(owner + 10000)))))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
         mvc.perform(get(url)).andExpect(status().isUnauthorized());
     }
 
     @Test void 용도별_후보와_필수조건_불일치를_구분한다() throws Exception {
-        mvc.perform(get(url).param("days", "30").param("purpose", "REFINANCE").with(jwt().jwt(j -> j.subject(owner.toString()))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.projection.points", hasSize(31)))
+        mvc.perform(get(url).param("days", "7").param("purpose", "REFINANCE").with(jwt().jwt(j -> j.subject(owner.toString()))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.projection.points", hasSize(8)))
                 .andExpect(jsonPath("$.candidates[0].productId").value("P020006795"));
         mvc.perform(get(url).param("purpose", "INTERIOR").param("prerequisite", "NOT_MET").with(jwt().jwt(j -> j.subject(owner.toString()))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.candidates", hasSize(0)))
                 .andExpect(jsonPath("$.candidateReason").value("PURPOSE_REQUIREMENT_NOT_MET"));
+    }
+
+    @Test void 삼십일_실제_시연은_여유자금과_대출후보_없음을_보여준다() throws Exception {
+        mvc.perform(get(url).param("days", "30").param("purpose", "INTERIOR").with(jwt().jwt(j -> j.subject(owner.toString()))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.projection.points", hasSize(31)))
+                .andExpect(jsonPath("$.projection.minimumBalance").value(1600000))
+                .andExpect(jsonPath("$.projection.shortfall").value(0))
+                .andExpect(jsonPath("$.projection.surplus").value(600000))
+                .andExpect(jsonPath("$.candidateReason").value("NO_SHORTFALL"))
+                .andExpect(jsonPath("$.candidates", hasSize(0)));
     }
 
     @Test void 누락_시나리오는_null_여유자금은_부족경고와_대출후보가_없다() throws Exception {
@@ -102,8 +116,11 @@ class SalesFinanceGuidanceFlowTest {
     }
 
     @Test void 조회_실패는_503이며_가짜_성공으로_바꾸지_않는다() throws Exception {
-        when(scenarios.get(any(), anyInt())).thenThrow(new DataAccessResourceFailureException("test-only"));
-        mvc.perform(get(url).with(jwt().jwt(j -> j.subject(owner.toString()))))
-                .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("UNAVAILABLE"));
+        for (RuntimeException error : new RuntimeException[]{new DataAccessResourceFailureException("test-only"),
+                new CannotCreateTransactionException("test-only")}) {
+            doThrow(error).when(ownership).checkOwner(owner, store);
+            mvc.perform(get(url).with(jwt().jwt(j -> j.subject(owner.toString()))))
+                    .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("UNAVAILABLE"));
+        }
     }
 }

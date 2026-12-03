@@ -1,0 +1,53 @@
+{
+  "home": {
+    "businessDate": "2026-12-02",
+    "timezone": "Asia/Seoul",
+    "dataAsOf": "2026-12-02T10:40:00+09:00",
+    "sales": {
+      "comparisonBasis": "SAME_WEEKDAY_LAST_WEEK_FULL_DAY",
+      "compareDate": "2026-11-25",
+      "salesAmount": 182000,
+      "orderCount": 31,
+      "compareSalesAmount": 640000,
+      "compareOrderCount": 102,
+      "salesChange": { "amount": -458000, "rate": -71.6 },
+      "orderCountChange": { "amount": -71, "rate": -69.6 },
+      "syncedUntil": "2026-12-02T01:40:00Z"
+    },
+    "inventory": {
+      "checkCount": 3,
+      "shortageCount": 1,
+      "checkNeededCount": 1,
+      "notInitializedCount": 1,
+      "items": [
+        { "itemId": 11, "name": "우유", "status": "SHORTAGE", "unit": "ML", "estimatedQty": 1800, "reorderPoint": 5000, "incomingQty": 12000, "expectedDepletionDate": "2026-12-02" },
+        { "itemId": 12, "name": "원두", "status": "CHECK_NEEDED", "unit": "G", "estimatedQty": 2100, "reorderPoint": 2000, "incomingQty": 0, "expectedDepletionDate": "2026-12-04" },
+        { "itemId": 13, "name": "바닐라 시럽", "status": "NOT_INITIALIZED", "unit": "ML", "estimatedQty": null, "reorderPoint": null, "incomingQty": 0, "expectedDepletionDate": null }
+      ]
+    },
+    "receiving": {
+      "openCount": 1,
+      "orders": [
+        { "purchaseOrderId": 501, "supplierName": "서울유업", "status": "SHIPPING", "expectedArrival": "2026-12-03" }
+      ]
+    },
+    "weather": {
+      "source": "KMA",
+      "mock": true,
+      "kind": "FORECAST",
+      "forecastAt": "2026-12-02T12:00:00+09:00",
+      "temperatureC": 3.5,
+      "sky": "CLOUDY",
+      "precipitationType": "NONE",
+      "precipitationProbability": 20
+    },
+    "upcomingHolidays": [
+      { "date": "2026-12-06", "name": "예시 공휴일" }
+    ],
+    "missing": ["INVENTORY_NOT_INITIALIZED"]
+  },
+  "pendingSuggestions": [
+    { "suggestionId": 123, "suggestionType": "COUPON", "status": "PENDING", "title": "라떼 평일 할인 쿠폰", "summary": "평일 오후 라떼 10% 할인", "businessDate": "2026-12-01" },
+    { "suggestionId": 124, "suggestionType": "PURCHASE", "status": "NEEDS_FIX", "title": "우유 발주", "summary": "서울유업 우유 12L", "businessDate": "2026-12-02" }
+  ]
+}

@@ -35,7 +35,7 @@ function GuidanceContent() {
   const available = projection?.status === 'AVAILABLE'
   return <div className="flex flex-col gap-4 pb-5">
     <div className="flex flex-wrap gap-2"><Pill>독립 데모 시나리오</Pill><Pill tone="gray">규칙 기반 후보</Pill></div>
-    <P small>실제 자금 캘린더·계좌 포함 설정과 관계없는 공통 예시예요.</P>
+    <P small>실제 자금 캘린더·계좌 포함 설정과 관계없는 예시예요. 7일은 부족자금, 30일은 여유자금을 살펴보는 서로 다른 시연 조건이에요.</P>
     <fieldset className="flex flex-wrap gap-2"><legend className="mb-2 text-caption font-bold text-ink">살펴볼 기간</legend>{FINANCE_PERIODS.map((period) => <button key={period.value} type="button" aria-pressed={days === period.value} className={`${button} ${days === period.value ? 'bg-woori-tint' : ''}`} onClick={() => setDays(period.value)}>{period.label}</button>)}</fieldset>
     <label className="flex flex-col gap-2 text-caption font-bold text-ink">자금 용도<select className="min-h-11 w-full rounded-input border border-line bg-white px-3 text-label font-normal" value={purpose} onChange={(event) => { setPurpose(event.target.value); setPrerequisite('UNKNOWN') }}>{PURPOSES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
     <label className="flex flex-col gap-2 text-caption font-bold text-ink">시연 조건 · {PREREQUISITES[purpose]}<select className="min-h-11 w-full rounded-input border border-line bg-white px-3 text-label font-normal" value={prerequisite} onChange={(event) => setPrerequisite(event.target.value)}><option value="UNKNOWN">확인하지 않음 · 은행 확인 필요</option><option value="MET">맞는 상황으로 시연</option><option value="NOT_MET">맞지 않는 상황으로 시연</option></select></label>

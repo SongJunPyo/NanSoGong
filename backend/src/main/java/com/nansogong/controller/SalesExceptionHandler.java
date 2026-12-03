@@ -23,12 +23,12 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
  * 공용 BusinessException · GlobalExceptionHandler 구현 전 임시. 생기면 그 계약으로 합치고 지운다 (backend.md 예외).
  */
 @Slf4j
-@RestControllerAdvice(assignableTypes = {SalesSummaryController.class, SalesCashflowController.class, SalesForecastController.class, SalesBankAccountController.class, SalesFinanceGuidanceController.class})
+@RestControllerAdvice(assignableTypes = {SalesSummaryController.class, SalesCashflowController.class, SalesForecastController.class, SalesBankAccountController.class})
 public class SalesExceptionHandler {
 
     @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class})
-    public ResponseEntity<SalesError> invalidAccountInput(Exception exception) {
-        return ResponseEntity.badRequest().body(new SalesError("INVALID_REQUEST", "집계 포함 여부(included)를 true 또는 false로 보내 주세요"));
+    public ResponseEntity<SalesError> invalidBody(Exception exception) {
+        return ResponseEntity.badRequest().body(new SalesError("INVALID_REQUEST", "요청 본문과 입력값을 확인해 주세요"));
     }
 
     /** 기간 오류 · 매장 권한 등. 서비스가 넣은 사유를 그대로 보여 준다 */

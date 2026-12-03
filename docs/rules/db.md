@@ -73,6 +73,12 @@ PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추�
 - **인증값 원문(키 · 토큰 · 로그인 세션)은 DB에 넣지 않는다.** `auth_ref` 에는 저장 위치의 참조만 넣는다.
 - 재로그인 · 재인증이 필요하면 `integration.status = EXPIRED` 로 표시한다.
 
+### 금융 출처 메타데이터
+
+- `integration.sync_state.financeData`는 `{ "source": "DEMO", "demoThrough": "YYYY-MM-DD" }`인 시연 출처 표시용 객체다. 서버·데모 적재기만 기록하고 다른 `sync_state` 키를 보존한다. 신규 칸이나 스키마 변경은 없다.
+- `demoThrough`는 시연 시나리오의 마지막 날짜이며 미래 날짜도 허용한다. `last_synced_at` 또는 실제 수집 `completeThrough`를 미래로 올리지 않는다. 출처·날짜 누락·잘못된 날짜·다른 출처 혼합은 미검증으로 처리한다.
+- 입출금 중복은 기존 `UNIQUE(bank_account_id, external_txn_id)`로 차단한다. 시연 보완 스크립트는 시연 회원·금융 연동·주 계좌만 대상으로 하고 기존 거래·운영 비용·POS 매출을 삭제하거나 다시 만들지 않는다.
+
 ### 판매 항목 `sales_order_item`
 
 POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통째로** 보관합니다.
@@ -176,7 +182,7 @@ AI 작업의 **기준 기록**은 Spring 업무 DB의 `ai_job` 표다. 칸은 [�
 - 같은 순번 검사가 먼저다. 끝난 작업이라도 마지막 보고와 순번이 같으면 중복으로 보고 그대로 돌려준다 (`applied=false`).
 - **끝난 작업(`SUCCEEDED` · `FAILED` · `CANCELED` · `SUPERSEDED`)에 온 새 순번 보고는 모두 거절한다.** 늦게 온 보고가 끝난 작업을 되살리지 않게 한다.
 - 제안을 만드는 작업(레시피 초안 · 신메뉴 추천 · 발주 제안 · 쿠폰 제안)은 제안을 저장하기 전에 `SUCCEEDED` 로 끝낼 수 없다 (409). 화면에 "완료"인데 결과가 없는 상태를 막는다.
-- 분석 작업(`OPERATIONS_ANALYSIS`)은 제안 대신 `ai_job.result` 에 결과를 저장한다. 결과를 저장하기 전에는 `SUCCEEDED` 로 끝낼 수 없다 (409, #247). 안의 모양은 `request_params.scope` 별로 정한다 (매출 `SALES`: [계약](../../contracts/sales-analysis/README.md)). 결과는 한 번만 저장하고, 같은 작업이 다시 보내면 처음 값을 돌려준다.
+- 분석 작업(`OPERATIONS_ANALYSIS`)은 제안 대신 `ai_job.result` 에 결과를 저장한다. 결과를 저장하기 전에는 `SUCCEEDED` 로 끝낼 수 없다 (409, #247). 안의 모양은 `request_params.scope` 별로 정한다 (매출 `SALES`: [계약](../../contracts/sales-analysis/README.md), 홈 `HOME`: [계약](../../contracts/home-analysis/README.md)). 결과는 한 번만 저장하고, 같은 작업이 다시 보내면 처음 값을 돌려준다.
 - 보고 반영과 만료 처리는 조건부로 갱신한다 (`WHERE status IN (진행 중) AND last_report_seq < :seq`). 스케줄러와 늦은 보고가 동시에 와도 한쪽만 반영된다.
 - 작업에 이미 `suggestion_id` 가 있으면, 같은 작업의 제안 저장 요청은 새 버전을 만들지 않고 기존 제안을 돌려준다 (응답 유실 후 재시도로 제안이 두 번 생기는 것을 막는다).
 - `suggestion_id` · `execution_id` 를 연결할 때 그 행의 `store_id` 가 `ai_job.store_id` 와 같은지 서비스에서 확인한다. DB FK는 매장까지 확인하지 않는다.
