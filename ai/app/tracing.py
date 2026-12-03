@@ -3,7 +3,8 @@
 - 켜고 끄기: LANGSMITH_TRACING (기본 꺼짐). pytest · CI 에서는 끈다 (tests/conftest.py).
 - 환경별 프로젝트: LANGSMITH_PROJECT (예: nansogong-local · nansogong-dev).
 - 민감정보: 공용 Client(hide_inputs · hide_outputs = mask) 하나로 보내기 전에 지운다.
-  실행 환경 정보(OS · 환경변수 등)도 보내지 않는다 (omit_traced_runtime_info).
+  LangSmith SDK 가 붙이는 실행 환경 정보(환경변수 · 호스트 · 도커 · git 정보)도 보내지 않는다 (omit_traced_runtime_info).
+  LangChain 추적기가 붙이는 다섯 가지는 올라간다 (extra.runtime: 라이브러리 이름 · 버전, OS 종류 · 커널 버전, Python 버전. #366 에서 확인).
 - 작업 한 번 실행 = 루트 실행 하나. 루트 실행 ID 를 여기서 정해(run_id) Spring 보고의 langsmithTraceId 로 보낸다.
   재시도 · 재시작하면 새 루트 실행이 생기고, Spring ai_job 에는 마지막 실행 ID 가 남는다.
 - 인증 구간 제외 틀: 입력 · 출력 · 상태의 `auth` 키나 `secret_` 로 시작하는 키는 값을 통째로 뺀다.
