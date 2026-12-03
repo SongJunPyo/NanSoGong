@@ -21,7 +21,7 @@ Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS
 
 - `scope`: 항상 `SALES`. 홈 운영 분석은 `HOME` ([홈 분석 계약](../home-analysis/README.md)).
 - `from` · `to` · `compareFrom` · `compareTo`: 시작 요청의 기간 그대로 (`yyyy-MM-dd`). 비교 기간이 없으면 둘 다 `null`.
-- 기간 규칙은 매출 보기와 같다: 시작 ≤ 끝, 양 끝 포함 최대 366일, 비교 기간은 둘 다 넣거나 둘 다 뺀다. 어기면 시작 API 가 `400 INVALID_REQUEST`.
+- 기간 규칙은 매출 보기와 같다: 시작 ≤ 끝, 양 끝 포함 최대 366일, 비교 기간은 둘 다 넣거나 둘 다 뺀다. 두 기간 모두 어제(한국 날짜)까지만이다 (작업 입력에 오늘은 들지 않는다). 어기면 시작 API 가 `400 INVALID_REQUEST`.
 
 ## 결과 `result.request.json`
 
