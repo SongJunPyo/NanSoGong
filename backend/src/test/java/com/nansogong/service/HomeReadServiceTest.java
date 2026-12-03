@@ -33,9 +33,11 @@ class HomeReadServiceTest {
     private final PurchaseOrderService orders = mock(PurchaseOrderService.class);
     private final HomeHolidayService holidays = mock(HomeHolidayService.class);
     private final HomeEventService events = mock(HomeEventService.class);
+    private final AgentHomeAnalysisService analysis = mock(AgentHomeAnalysisService.class);
+    private final AgentSuggestionService suggestions = mock(AgentSuggestionService.class);
     private final Instant now = Instant.parse("2026-12-31T15:00:00Z");
     private final HomeReadService homes = new HomeReadService(stores, sales, weather, stock, orders, holidays, events,
-            Clock.fixed(now, ZoneOffset.UTC));
+            analysis, suggestions, Clock.fixed(now, ZoneOffset.UTC));
 
     @BeforeEach void defaults() {
         when(stores.getMine(1L, 2L)).thenReturn(new StoreResponse(2L, 1L, "private", "가게", "private", null, null, null,
@@ -50,6 +52,35 @@ class HomeReadServiceTest {
                 2L, "TOUR_API", true, 2027, 1, 3000, now.minusSeconds(30), 0, new PageImpl<>(List.of())));
         when(orders.getOrders(anyLong(), anyLong(), any(), any())).thenReturn(new PageImpl<>(List.of()));
         when(stock.getStockSummaries(anyLong(), anyLong(), any(), any(), any(), any())).thenReturn(new PageImpl<>(List.of()));
+        when(analysis.view(1L, 2L)).thenReturn(new AgentHomeAnalysisResponse(LocalDate.of(2027, 1, 1), null, null, null, null, null, false, null));
+        when(suggestions.list(anyLong(), anyLong(), any(), any(), any())).thenReturn(new PageImpl<>(List.of()));
+    }
+
+    @Test void briefingFillsAiAnalysisAndWaitingSuggestions() {
+        var result = homes.briefing(1L, 2L, 0, 20, 0, 20);
+        assertThat(result.aiAnalysis().available()).isTrue();
+        assertThat(result.aiAnalysis().data().result()).isNull();
+        assertThat(result.suggestions().available()).isTrue();
+        assertThat(result.summarySource()).isEqualTo("SERVER_DATA");
+        verify(suggestions).list(eq(1L), eq(2L), isNull(),
+                eq(java.util.EnumSet.of(com.nansogong.model.SuggestionStatus.PENDING, com.nansogong.model.SuggestionStatus.NEEDS_FIX)),
+                eq(PageRequest.of(0, HomeReadService.SUGGESTION_SIZE)));
+    }
+
+    @Test void aiAnalysisFailureOnlyHidesThatSection() {
+        when(analysis.view(1L, 2L)).thenThrow(new IllegalStateException("저장된 결과를 읽지 못함"));
+        var result = homes.briefing(1L, 2L, 0, 20, 0, 20);
+        assertThat(result.aiAnalysis().available()).isFalse();
+        assertThat(result.aiAnalysis().error().code()).isEqualTo("HOME_AI_ANALYSIS_UNAVAILABLE");
+        assertThat(result.aiAnalysis().error().message()).doesNotContain("저장된 결과");
+        assertThat(result.inventory().available()).isTrue();
+        assertThat(result.receiving().available()).isTrue();
+        assertThat(result.suggestions().available()).isTrue();
+    }
+
+    @Test void aiAnalysisPermissionFailureIsNotHidden() {
+        when(analysis.view(1L, 2L)).thenThrow(new ResponseStatusException(HttpStatus.FORBIDDEN));
+        assertThatThrownBy(() -> homes.briefing(1L, 2L, 0, 20, 0, 20)).isInstanceOf(ResponseStatusException.class);
     }
 
     @Test void usesTheKoreanDateAndLastWeeksFullDayAcrossTheYearBoundary() {
@@ -115,8 +146,10 @@ class HomeReadServiceTest {
         assertThat(result.dataSummary()).hasSize(2);
         assertThat(result.dataSummary().getFirst()).doesNotContain("0개");
         assertThat(result.summarySource()).isEqualTo("SERVER_DATA");
-        assertThat(result.aiAnalysis().available()).isFalse();
-        assertThat(result.suggestions().available()).isFalse();
+        assertThat(result.dataSummary()).noneMatch(line -> line.contains("AI"));
+        // AI 결과는 서버 요약과 섞지 않고 따로 준다 (#165). 재고 조회 실패가 그 칸을 막지 않는다
+        assertThat(result.aiAnalysis().available()).isTrue();
+        assertThat(result.suggestions().available()).isTrue();
     }
 
     @Test void anInventoryTransactionFailurePreservesTheReceivingSection() {

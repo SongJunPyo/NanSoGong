@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { getFinancePreview } from '../../api/finance.js'
+import { getFinancePreview } from '../../api/finance-server.js'
 import { financePointIndex, financeProjection, formatFinanceAmount, formatFinanceDate } from './financeModel.js'
 
 test('고정 예시의 기준일과 대상 날짜를 연도까지 명확히 표시한다', async () => {
