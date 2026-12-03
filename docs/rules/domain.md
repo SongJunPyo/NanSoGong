@@ -68,6 +68,7 @@
 | 메뉴 | `RecipeService.usageOf(menuId, List<OptionQty> options, at)` | **메뉴 1개 기준** 품목별 사용량 `Map<itemId, BigDecimal>` |
 | 메뉴 | `RecipeService.baseUsageByMenu(storeId, at)` | 매장 **기본 메뉴별 1개당** 품목 사용량 `Map<menuId, Map<itemId, BigDecimal>>` (메뉴 번호 순, #129 재고 운영 기준용). 메뉴마다 `usageOf(menuId, List.of(), at)` 를 부른 것과 같다: `at` 시점 레시피 · `applies_to = ALL` 행만 · 0 이 된 품목 빠짐. 옵션 메뉴 · 판매 중지(`INACTIVE`) · 삭제된 메뉴(`deleted_at`) · 기본 레시피가 없는 메뉴는 빠지고 품절(`SOLD_OUT`)은 들어간다 (대상은 `MenuService.forecastMenus` 와 같은 `MenuRepository.findOperatingBaseMenus`, #274). 쿼리는 메뉴 수와 관계없이 두 번. 매장 권한은 부르는 쪽이 확인한다 |
 | 메뉴 | `MenuCostService.unitCostsAt(storeId, Collection<Long> itemIds, at)` | 품목별로 `at` 이하 가장 최근 관리 단위 단가 `Map<itemId, BigDecimal>`. 단가 기록이 없거나 다른 매장 품목은 빠진다. 미래부터 적용되는 단가는 쓰지 않는다 |
+| 메뉴 | `MenuCostService.getCosts(memberId, storeId, Collection<Long> menuIds, at)` | 메뉴 번호 여러 개의 원가 `Map<menuId, MenuCostResponse>` (받은 순서, #337 쿠폰 제안용). 매장 권한은 한 번만 확인하고(남의 매장 403), 메뉴마다 `getCost` 와 같은 결과다. 없는 메뉴 · 다른 매장 메뉴는 404 대신 빠진다. 쿼리는 메뉴 수와 관계없이 메뉴 · 레시피 · 품목 · 단가 한 번씩이다 |
 | 메뉴 | `MenuCostService.recordManualCost(storeId, itemId, unitCost, effectiveFrom)` | 직접 입력 단가(`MANUAL`) 한 줄을 `item_cost` 에 추가. 값이 비었거나 · 단가가 음수 · `DECIMAL(19,4)` 를 넘거나 · 이 매장 품목이 아니면 400, 같은 품목 · 같은 적용 시각이 이미 있으면 409 (동시에 저장해 DB 에서 겹쳐도 409) |
 | 재고 | `InventoryDeductService.deductForSale(salesOrderItemId)` | `resolve` → `usageOf` × 판매 수량 → 장부 기록(이미 취소된 수량은 환원까지) → `deduct_status` 변경. `DONE` 이면 아무것도 하지 않는다 |
 | 재고 | `InventoryDeductService.applyCancel(salesOrderItemId)` | `DONE` 인 판매의 늘어난 취소 수량만큼 환원 행 추가. 새로 썼으면 true |
