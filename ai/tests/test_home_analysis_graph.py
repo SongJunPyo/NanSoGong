@@ -109,6 +109,30 @@ def test_conflict_between_pending_suggestions_is_saved():
     assert saved == [conflict(), duplicate]
 
 
+def test_repeated_conflict_is_saved_once_without_writing_again():
+    # 같은 충돌이 두 번 나와도 다시 쓰게 하지 않는다 (하루 한 번 자동 분석이 이것 때문에 실패하지 않게). 앞의 것만 저장한다
+    duplicate = conflict("DUPLICATE", suggestion_id=123, related=124)
+    swapped = {**conflict("DUPLICATE", suggestion_id=124, related=123), "reason": "같은 겹침을 다르게 쓴 문장"}
+    spring, writer = FakeSpring(), FakeWriter([draft(conflicts=[duplicate, swapped, conflict(), conflict()])])
+
+    state = run(spring, writer)
+
+    assert state["outcome"] == AnalysisOutcome.SAVED and state["revisions"] == 0
+    assert writer.calls == [(None, None)]
+    assert spring.results[0].model_dump(mode="json")["conflicts"] == [duplicate, conflict()]
+
+
+def test_repeated_conflict_is_removed_from_the_draft_shown_when_writing_again():
+    # 다른 문제로 다시 쓸 때 앞 결과에도 같은 충돌은 한 번만 보인다
+    repeated = draft(["오늘 매출이 37% 줄었어요"], conflicts=[conflict(), conflict()])
+    spring, writer = FakeSpring(), FakeWriter([repeated, GOOD])
+
+    state = run(spring, writer)
+
+    assert state["outcome"] == AnalysisOutcome.SAVED and state["revisions"] == 1
+    assert len(writer.calls[1][0].conflicts) == 1 and writer.calls[1][1] == BAD_NUMBER_PROBLEMS
+
+
 def test_conflict_pointing_outside_the_pending_list_is_written_again():
     spring, writer = FakeSpring(), FakeWriter([draft(conflicts=[conflict(suggestion_id=999)]), GOOD])
 
