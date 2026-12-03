@@ -1,8 +1,10 @@
 package com.nansogong;
 
+import com.nansogong.dto.CouponConditionRequest;
 import com.nansogong.model.AgentJob;
 import com.nansogong.model.AgentJobType;
 import com.nansogong.model.InventoryItem;
+import com.nansogong.model.InventoryStockCount;
 import com.nansogong.model.ItemCost;
 import com.nansogong.model.ItemCostSource;
 import com.nansogong.model.ItemType;
@@ -18,12 +20,14 @@ import com.nansogong.model.RecipeSource;
 import com.nansogong.model.Store;
 import com.nansogong.repository.AgentJobRepository;
 import com.nansogong.repository.InventoryItemRepository;
+import com.nansogong.repository.InventoryStockCountRepository;
 import com.nansogong.repository.ItemCostRepository;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.PosMenuMappingRepository;
 import com.nansogong.repository.RecipeItemRepository;
 import com.nansogong.repository.StoreRepository;
+import com.nansogong.service.CouponSuggestService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,6 +54,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.empty;
@@ -82,6 +87,8 @@ class CouponSuggestFlowTest {
     @Autowired RecipeItemRepository recipes;
     @Autowired PosMenuMappingRepository mappings;
     @Autowired AgentJobRepository jobs;
+    @Autowired InventoryStockCountRepository stockCounts;
+    @Autowired CouponSuggestService couponSuggestService;
 
     LocalDate today;
     Long memberId, storeId, posId, latteId, croffleId, americanoId, shotId, retiredId;
@@ -304,6 +311,42 @@ class CouponSuggestFlowTest {
     }
 
     @Test
+    void 재고가_부족하거나_확인이_필요한_재료를_쓰는_메뉴는_STOCK_CONFLICT() throws Exception {
+        LocalDate from = today.plusDays(1);
+        Long milk = itemId("우유"), bean = itemId("원두");
+        // 재고를 모르는 재료(초기 재고 없음)는 부족한지 판단할 수 없어 충돌이 아니다 → 지금은 모든 재료가 모름
+        call(post(url("/coupon-conditions/validate")), condition(Map.of("menuIds", List.of(latteId), "validFrom", from.toString(), "validTo", from.toString())))
+                .andExpect(jsonPath("$.valid").value(true));
+
+        // 우유 0 (부족) · 원두 1,000g (발주 검토 기준 없음 = 판단 불가, 충돌 아님)
+        Instant counted = Instant.now().minus(Duration.ofHours(1));
+        stockCounts.save(InventoryStockCount.initial(storeId, milk, BigDecimal.ZERO, counted, null));
+        stockCounts.save(InventoryStockCount.initial(storeId, bean, new BigDecimal("1000"), counted, null));
+        call(post(url("/coupon-conditions/validate")), condition(Map.of("menuIds", List.of(latteId, croffleId),
+                "validFrom", from.toString(), "validTo", from.toString())))
+                .andExpect(jsonPath("$.valid").value(false))
+                .andExpect(jsonPath("$.issues[?(@.code == 'STOCK_CONFLICT')].menuId").value(contains(latteId.intValue())))   // 크로플(생지 모름)은 아니다
+                .andExpect(jsonPath("$.issues[?(@.code == 'STOCK_CONFLICT')].message").value(contains(
+                        "카페라떼에 쓰는 우유의 재고가 부족하거나 확인이 필요해요. 재고를 확인하거나 다른 메뉴로 바꿔 주세요")));
+
+        // 원두가 장부상 음수(확인 필요)가 되면 함께 적는다
+        jdbc.update("""
+                INSERT INTO inventory_transaction (store_id, item_id, txn_type, qty_delta, occurred_at, recorded_at, idempotency_key)
+                VALUES (?, ?, 'LOSS', -1500, ?, ?, ?)
+                """, storeId, bean, Timestamp.from(Instant.now()), Timestamp.from(Instant.now()), "TEST-LOSS:" + UUID.randomUUID());
+        call(post(url("/coupon-conditions/validate")), condition(Map.of("menuIds", List.of(latteId), "validFrom", from.toString(), "validTo", from.toString())))
+                .andExpect(jsonPath("$.issues[*].code").value(contains("STOCK_CONFLICT")))
+                .andExpect(jsonPath("$.issues[0].message").value(org.hamcrest.Matchers.startsWith("카페라떼에 쓰는 우유, 원두의 재고가")));
+
+        // 보내기 직전 재검증은 재고를 보지 않는다 (승인한 쿠폰을 재시도 불가 실패로 만들지 않는다)
+        CouponConditionRequest request = JSON.readValue(condition(Map.of("menuIds", List.of(latteId), "validFrom", from.toString(),
+                "validTo", from.toString())), CouponConditionRequest.class);
+        assertThat(couponSuggestService.revalidateApproved(memberId, storeId, request, -1L).valid()).isTrue();
+        assertThat(couponSuggestService.validate(memberId, storeId, request).issues())
+                .extracting(i -> i.code().name()).containsExactly("STOCK_CONFLICT");
+    }
+
+    @Test
     void 기간_충돌은_요일_시간대까지_겹칠_때만_대상_불명_쿠폰은_보지_않는다() throws Exception {
         LocalDate from = today.plusDays(1);
         LocalDate to = from.plusDays(13);   // 2주 → 모든 요일이 들어간다 (실행 날짜와 무관)
@@ -442,6 +485,10 @@ class CouponSuggestFlowTest {
                                     pos_sync_status, workflow_key)
                 VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?)
                 """, storeId, approvalId, posId, name, conditions, Date.valueOf(from), Date.valueOf(to), issueQty, usageLimit, posStatus, key);
+    }
+
+    private Long itemId(String name) {
+        return jdbc.queryForObject("SELECT item_id FROM item WHERE store_id = ? AND name = ?", Long.class, storeId, name);
     }
 
     private Long job(Long store, Long member, AgentJobType type) {

@@ -9,6 +9,7 @@ import com.nansogong.dto.CouponIssue;
 import com.nansogong.dto.CouponSettingsResponse;
 import com.nansogong.dto.CouponTimeRange;
 import com.nansogong.dto.CouponValidateResponse;
+import com.nansogong.dto.InventoryStockSummaryResponse;
 import com.nansogong.dto.MenuCostResponse;
 import com.nansogong.dto.MenuResponse;
 import com.nansogong.dto.SalesMenuSales;
@@ -18,6 +19,7 @@ import com.nansogong.model.Coupon;
 import com.nansogong.model.CouponDayOfWeek;
 import com.nansogong.model.CouponDiscountType;
 import com.nansogong.model.CouponIssueCode;
+import com.nansogong.model.InventoryStockStatus;
 import com.nansogong.model.SuggestionStatus;
 import com.nansogong.exception.CouponEditRejectedException;
 import com.nansogong.exception.CouponException;
@@ -44,6 +46,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -58,7 +61,7 @@ import java.util.Set;
  * <ul>
  *   <li>할인액 · 적용 가격 · 마진 · 최대 할인 부담 · 예산은 모두 여기서 계산한다. AI 는 조건 후보만 만든다</li>
  *   <li>모르는 값(원가 · 판매 · 예산 · 대상 메뉴)은 0 이 아니라 null. 계산할 수 없으면 실패 코드로 알리고 임의 값으로 채우지 않는다</li>
- *   <li>다른 도메인은 service 로만 읽는다: 메뉴 목록 · 원가(메뉴), 판매(매출), 운영 설정(쿠폰 ← 매장)</li>
+ *   <li>다른 도메인은 service 로만 읽는다: 메뉴 목록 · 원가 · 레시피 재료(메뉴), 재고 상태(재고), 판매(매출), 운영 설정(쿠폰 ← 매장)</li>
  *   <li>매장 · 사장님은 부르는 쪽(AgentJobService)이 ai_job 행에서 정해 넘긴다</li>
  * </ul>
  */
@@ -74,11 +77,20 @@ public class CouponSuggestService {
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
     private static final BigDecimal MAX_RATE = BigDecimal.valueOf(99);
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
+    /**
+     * 재고 충돌(STOCK_CONFLICT)로 보는 재료 상태: 부족(0 이거나 발주 검토 기준 이하) · 확인 필요(추정 재고 음수).
+     * 재고를 모르거나(NOT_INITIALIZED) 기준이 없는(NO_THRESHOLD) 재료는 부족한지 판단할 수 없어 충돌로 보지 않는다
+     */
+    static final Set<InventoryStockStatus> STOCK_CONFLICT_STATUSES = EnumSet.of(InventoryStockStatus.SHORTAGE, InventoryStockStatus.CHECK_NEEDED);
+    /** 재고 충돌 문장에 이름을 적는 재료 수 (나머지는 "외 N개") */
+    private static final int STOCK_CONFLICT_NAMES = 3;
 
     private final CouponSettingsService couponSettingsService;
     private final CouponRepository couponRepository;
     private final MenuService menuService;                   // 메뉴는 service 로만 부른다
     private final MenuCostService menuCostService;
+    private final RecipeService recipeService;               // 메뉴별 재료 사용량 (메뉴 도메인)
+    private final InventoryStockService inventoryStockService;   // 재료 재고 상태는 재고 service 로만 부른다
     private final SalesSummaryService salesSummaryService;   // 매출은 service 로만 부른다
     private final JsonMapper jsonMapper;
     private final StoreService storeService;
@@ -209,11 +221,14 @@ public class CouponSuggestService {
      * 승인한 쿠폰을 POS 에 보내기 직전 다시 검증한다 (#227, UF-19 실행 직전 조건 변경). 승인 때와 같은 계산이지만:
      * - 이 쿠폰 자신은 진행 쿠폰 · 예산 사용액에서 뺀다 (이미 승인돼 coupon 행이 있다 → 빼지 않으면 자기와 충돌 · 예산 이중 계산)
      * - 시작일이 지난 것(PAST_PERIOD)은 보지 않는다 (운영 중에 다시 보내는 경우. 종료일이 지났는지는 부르는 쪽이 따로 본다)
+     * - 재고 충돌(STOCK_CONFLICT)은 보지 않는다. 재고는 판매 · 입고로 수시로 바뀐다. 승인 때 본 재고가 보내기 직전에 잠깐 부족해졌다고
+     *   이미 승인한 쿠폰을 다시 보낼 수 없는 실패(재시도 불가)로 만들지 않는다 (재고는 추천 검증 · 직접 수정 · 승인 때 본다)
      */
     @Transactional(readOnly = true)
     public CouponValidateResponse revalidateApproved(Long memberId, Long storeId, CouponConditionRequest request, Long couponId) {
         CouponValidateResponse result = validate(memberId, storeId, request, couponId);
-        List<CouponIssue> issues = result.issues().stream().filter(i -> i.code() != CouponIssueCode.PAST_PERIOD).toList();
+        List<CouponIssue> issues = result.issues().stream()
+                .filter(i -> i.code() != CouponIssueCode.PAST_PERIOD && i.code() != CouponIssueCode.STOCK_CONFLICT).toList();
         return new CouponValidateResponse(issues.isEmpty(), issues, result.calculated());
     }
 
@@ -225,6 +240,7 @@ public class CouponSuggestService {
         storeMenus(memberId, storeId).forEach(m -> menus.put(m.id(), m));
         // 원가는 요청한 메뉴만 계산한다 (메뉴마다 원가 계산 쿼리가 돈다)
         Map<Long, BigDecimal> costs = costs(memberId, storeId, request.menuIds().stream().filter(menus::containsKey).toList());
+        Map<Long, List<String>> shortItems = stockConflicts(storeId, request.menuIds().stream().filter(menus::containsKey).toList());
         Set<Long> excluded = new HashSet<>(settings.excludedMenuIds());
 
         List<CouponIssue> issues = new ArrayList<>();
@@ -259,6 +275,11 @@ public class CouponSuggestService {
             } else if (couponPrice != null && discount.compareTo(maxUnit) > 0) {
                 issues.add(new CouponIssue(CouponIssueCode.LOW_MARGIN, menuId,
                         menu.name() + "은(는) 1개에 " + maxUnit.toPlainString() + "원까지만 할인할 수 있어요 (마진의 절반)"));
+            }
+            List<String> shortNames = shortItems.get(menuId);
+            if (shortNames != null) {
+                issues.add(new CouponIssue(CouponIssueCode.STOCK_CONFLICT, menuId, menu.name() + "에 쓰는 " + names(shortNames)
+                        + "의 재고가 부족하거나 확인이 필요해요. 재고를 확인하거나 다른 메뉴로 바꿔 주세요"));
             }
             BigDecimal margin = couponPrice == null || cost == null ? null : marginRate(couponPrice, cost);
             calcs.add(new CouponValidateResponse.MenuCalc(menuId, price, discount, couponPrice, cost, margin));
@@ -478,6 +499,36 @@ public class CouponSuggestService {
             if (cost.status() == MenuCostResponse.Status.COMPLETE) result.put(menuId, cost.cost());
         }
         return result;
+    }
+
+    /**
+     * 재고 충돌 (STOCK_CONFLICT): 메뉴의 지금 레시피 재료 중 재고 상태가 부족 · 확인 필요인 재료 이름 (이름 순).
+     * 충돌이 없는 메뉴 · 레시피가 없는 메뉴는 map 에 없다. 사용 중지된 재료(재고 현황에 없음)는 보지 않는다.
+     * 메뉴 1개당 사용량은 메뉴 도메인(RecipeService.baseUsageByMenu), 재료 상태는 재고 현황 목록과 같은 값(InventoryStockService.activeStockSummaries)
+     */
+    private Map<Long, List<String>> stockConflicts(Long storeId, Collection<Long> menuIds) {
+        if (menuIds.isEmpty()) return Map.of();
+        Map<Long, Map<Long, BigDecimal>> usage = recipeService.baseUsageByMenu(storeId, Instant.now());
+        if (menuIds.stream().noneMatch(usage::containsKey)) return Map.of();   // 레시피가 있는 메뉴가 없으면 재고를 읽지 않는다
+        Map<Long, InventoryStockSummaryResponse> stocks = new HashMap<>();
+        inventoryStockService.activeStockSummaries(storeId).forEach(s -> stocks.put(s.itemId(), s));
+        Map<Long, List<String>> result = new HashMap<>();
+        for (Long menuId : menuIds) {
+            List<String> names = usage.getOrDefault(menuId, Map.of()).keySet().stream()
+                    .map(stocks::get)
+                    .filter(s -> s != null && STOCK_CONFLICT_STATUSES.contains(s.status()))
+                    .map(InventoryStockSummaryResponse::name)
+                    .sorted()
+                    .toList();
+            if (!names.isEmpty()) result.put(menuId, names);
+        }
+        return result;
+    }
+
+    /** "우유" · "우유, 원두" · "우유, 원두, 시럽 외 2개" */
+    private static String names(List<String> names) {
+        String shown = String.join(", ", names.subList(0, Math.min(names.size(), STOCK_CONFLICT_NAMES)));
+        return names.size() > STOCK_CONFLICT_NAMES ? shown + " 외 " + (names.size() - STOCK_CONFLICT_NAMES) + "개" : shown;
     }
 
     private static Map<Long, BigDecimal> prices(Collection<StoreMenu> menus) {
