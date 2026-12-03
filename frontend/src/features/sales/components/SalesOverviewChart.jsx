@@ -36,7 +36,7 @@ export default function SalesOverviewChart({ data, trend, view, loading, error, 
           </div>
         </div>
       </div>
-      <table className="sr-only"><caption>{average ? '평균 매출 추이' : '매출 추이'}</caption><thead><tr><th>기간</th><th>매출</th><th>주문</th></tr></thead><tbody>{buckets.map((bucket, index) => <tr key={index}><td>{bucket.label}</td><td>{formatSalesWon(bucket.salesAmount)}</td><td>{formatSalesCount(bucket.orderCount)}</td></tr>)}</tbody></table>
+      <div className="sr-only"><table><caption>{average ? '평균 매출 추이' : '매출 추이'}</caption><thead><tr><th>기간</th><th>매출</th><th>주문</th></tr></thead><tbody>{buckets.map((bucket, index) => <tr key={index}><td>{bucket.label}</td><td>{formatSalesWon(bucket.salesAmount)}</td><td>{formatSalesCount(bucket.orderCount)}</td></tr>)}</tbody></table></div>
     </>}
   </section>
 }
