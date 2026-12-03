@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { baseText, cleanDecimalInput, formatQty, formatStockTime, hasPack, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint, reorderBasisLines, reorderSettingBody, REORDER_MODE_LABEL } from './display.js'
+import { baseText, cleanDecimalInput, formatQty, formatStockTime, hasPack, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint, reorderBasisLines, reorderSettingBody, expectedDailyUseValue, REORDER_MODE_LABEL } from './display.js'
 
 test('시각 글자: 한국 시간, 올해가 아니면 연도를 붙인다', () => {
   const now = new Date('2026-12-01T03:00:00Z')
@@ -101,14 +101,14 @@ test('기준 산정 전: 사유별 안내와 채우러 갈 곳 (#118 policy.reas
 
 test('부족 기준 저장 본문: 팩으로 입력하면 관리 단위로 바꿔 보낸다', () => {
   assert.deepEqual(reorderSettingBody({ mode: 'MANUAL', bufferDays: 1, qty: { packs: '1.5', base: '' } }, milk),
-    { mode: 'MANUAL', bufferDays: 1, manualReorderPoint: 1500 })
+    { mode: 'MANUAL', bufferDays: 1, manualReorderPoint: 1500, expectedDailyUse: null })
   assert.deepEqual(reorderSettingBody({ mode: 'MANUAL', bufferDays: 2, qty: { packs: '', base: '750' } }, { unit: 'G' }),
-    { mode: 'MANUAL', bufferDays: 2, manualReorderPoint: 750 })
+    { mode: 'MANUAL', bufferDays: 2, manualReorderPoint: 750, expectedDailyUse: null })
 })
 
 test('부족 기준 저장 본문: 자동이면 수량을 보내지 않고, 잘못된 수량이면 null', () => {
   assert.deepEqual(reorderSettingBody({ mode: 'AUTO', bufferDays: 3, qty: { packs: '5', base: '' } }, milk),
-    { mode: 'AUTO', bufferDays: 3, manualReorderPoint: null })
+    { mode: 'AUTO', bufferDays: 3, manualReorderPoint: null, expectedDailyUse: null })
   assert.equal(reorderSettingBody({ mode: 'MANUAL', bufferDays: 1, qty: { packs: '-1', base: '' } }, milk), null)
   assert.equal(reorderSettingBody({ mode: 'MANUAL', bufferDays: 1, qty: { packs: '', base: '' } }, milk), null)
   assert.equal(REORDER_MODE_LABEL.MANUAL, '직접 지정')
@@ -146,5 +146,41 @@ test('근거 ⓘ: 기준을 정하지 못했으면 사유만 보여 준다', () 
   const lines = reorderBasisLines({ unit: 'ML', reorderMode: 'AUTO', reorderPoint: null, policy: { reason: 'NOT_ENOUGH_HISTORY', sampleCount: 3 } })
   assert.equal(lines.length, 1)
   assert.equal(lines[0].label, '기준 산정 전')
-  assert.match(lines[0].value, /판매 기록이 아직 적어/)
+  assert.match(lines[0].value, /판매 기록이 7일 미만이에요/)
+  assert.deepEqual(policyAction({ status: 'NO_THRESHOLD', itemId: 7, policy: { reason: 'NOT_ENOUGH_HISTORY' } }),
+    { to: '/inventory/items/7?reorder=1', label: '하루 예상 사용량 넣기' })
+})
+
+test('근거 ⓘ: 배송 기간을 모르면 1일 가정, 입고 기록이면 몇 번 기준인지 보여 준다', () => {
+  const assumed = text(reorderBasisLines({ unit: 'ML', reorderMode: 'AUTO', reorderPoint: 100,
+    policy: { ...errorPolicy, leadTimeDays: 1, protectionDays: 2, leadTimeSource: 'DEFAULT' } }))
+  assert.match(assumed, /보호 기간: 배송 1일\(가정\) \+ 여유 1일 = 2일/)
+  assert.match(assumed, /배송 기간: 몰라서 1일로 가정했어요/)
+  const learned = text(reorderBasisLines({ unit: 'ML', reorderMode: 'AUTO', reorderPoint: 100,
+    policy: { ...errorPolicy, leadTimeDays: 3, protectionDays: 4, leadTimeSource: 'RECEIPTS', leadTimeOrderCount: 5 } }))
+  assert.match(learned, /배송 3일\(입고 기록\)/)
+  assert.match(learned, /최근 입고 5번의 가운데 값/)
+  assert.doesNotMatch(text(reorderBasisLines({ unit: 'ML', reorderMode: 'AUTO', reorderPoint: 25800, policy: { ...errorPolicy, leadTimeSource: 'MANUAL' } })), /가정|입고 기록/)
+})
+
+test('근거 ⓘ: 처음 시작하는 품목은 하루 최대 소모 · 사장님 예상으로 계산한 것을 보여 준다', () => {
+  const early = text(reorderBasisLines({ unit: 'G', reorderMode: 'AUTO', reorderPoint: 2700,
+    policy: { method: 'EARLY_MAX_USE', protectionDays: 3, leadTimeDays: 2, bufferDays: 1, maxDailyUse: 900, salesDays: 10 } }))
+  assert.match(early, /하루 최대 소모: 900g/)
+  assert.match(early, /판매 기록: 10일/)
+  const owner = text(reorderBasisLines({ unit: 'ML', reorderMode: 'AUTO', reorderPoint: 27000,
+    policy: { method: 'OWNER_ESTIMATE', protectionDays: 3, leadTimeDays: 2, bufferDays: 1, expectedDailyUse: 6000, safetyFactor: 1.5, salesDays: 0 } }))
+  assert.match(owner, /하루 예상 사용량: 6,000ml × 여유 1.5배/)
+  assert.match(owner, /판매 기록: 0일/)
+})
+
+test('하루 예상 사용량 입력: 비면 null, 팩도 관리 단위로, 0 이하 · 잘못된 값은 NaN', () => {
+  const milk = { unit: 'ML', purchaseUnit: '팩', packSize: 1000 }
+  assert.equal(expectedDailyUseValue({ packs: '', base: '' }, milk), null)
+  assert.equal(expectedDailyUseValue(undefined, milk), null)
+  assert.equal(expectedDailyUseValue({ packs: '6', base: '' }, milk), 6000)
+  assert.ok(Number.isNaN(expectedDailyUseValue({ packs: '', base: '0' }, milk)))
+  assert.ok(Number.isNaN(expectedDailyUseValue({ packs: '-1', base: '' }, milk)))
+  assert.deepEqual(reorderSettingBody({ mode: 'AUTO', bufferDays: 1, qty: null, expected: { packs: '', base: '500' } }, milk),
+    { mode: 'AUTO', bufferDays: 1, manualReorderPoint: null, expectedDailyUse: 500 })
 })

@@ -6,15 +6,14 @@ import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Sheet } from '@/components/ui/sheet'
 import { toast } from '@/components/ui/toast'
 import StockQtyInput from '@/features/inventory/components/StockQtyInput'
-import { REORDER_MODE_LABEL, hasPack, reorderSettingBody, thresholdText, toPackCount } from '@/features/inventory/display'
+import { REORDER_MODE_LABEL, expectedDailyUseValue, hasPack, reorderSettingBody, thresholdText, toPackCount } from '@/features/inventory/display'
 import { useReorderSetting, useSaveReorderSetting } from '@/features/inventory/queries'
 
 const MODES = Object.entries(REORDER_MODE_LABEL).map(([value, label]) => ({ value, label }))
 const MAX_BUFFER_DAYS = 7
 
-/** 저장된 직접 지정 수량 → 입력 칸 값. 포장 규격이 있고 딱 떨어지면 팩으로, 아니면 관리 단위로 */
-function qtyInput(setting) {
-  const qty = setting?.manualReorderPoint
+/** 저장된 수량 → 입력 칸 값. 포장 규격이 있고 딱 떨어지면 팩으로, 아니면 관리 단위로 */
+function qtyInput(qty, setting) {
   if (qty === null || qty === undefined) return { packs: '', base: '' }
   if (hasPack(setting) && Number(qty) % Number(setting.packSize) === 0) return { packs: toPackCount(qty, setting.packSize), base: '' }
   return { packs: '', base: String(Number(qty)) }
@@ -24,6 +23,8 @@ function qtyInput(setting) {
  * 발주 검토 기준 바꾸기 (#327) — 품목 상세에서 연다
  *   자동: 배송 기간 + 여유 일수 동안 쓸 양 + 예측이 빗나갈 몫. 여유 일수(0 ~ 7일)만 바꾼다
  *   직접 지정: "5팩 이하면 부족" 처럼 수량을 정한다 (서버에는 관리 단위로 보낸다). 매일 계산이 덮어쓰지 않는다
+ *   하루 예상 사용량: 판매 기록이 7일 미만인 품목은 이 값 × 보호 기간 × 1.5 로 자동 기준을 정한다 (#327 후속).
+ *     기준 산정 전(판매 기록 부족)이거나 이미 넣은 값이 있거나 지금 이 값으로 계산 중일 때만 보여 준다
  */
 export default function ReorderSettingSheet({ open, onOpenChange, itemId }) {
   const setting = useReorderSetting(itemId, { enabled: open })
@@ -47,7 +48,13 @@ export default function ReorderSettingSheet({ open, onOpenChange, itemId }) {
 
 function ReorderSettingForm({ itemId, data, onSaved }) {
   const save = useSaveReorderSetting()
-  const [form, setForm] = useState(() => ({ mode: data.mode, bufferDays: data.bufferDays, qty: qtyInput(data) }))
+  const [form, setForm] = useState(() => ({
+    mode: data.mode,
+    bufferDays: data.bufferDays,
+    qty: qtyInput(data.manualReorderPoint, data),
+    expected: qtyInput(data.expectedDailyUse, data),
+  }))
+  const showExpected = data.expectedDailyUse != null || data.policy?.reason === 'NOT_ENOUGH_HISTORY' || data.policy?.method === 'OWNER_ESTIMATE'
   const [error, setError] = useState('')
   const change = (patch) => {
     setForm((prev) => ({ ...prev, ...patch }))
@@ -55,6 +62,10 @@ function ReorderSettingForm({ itemId, data, onSaved }) {
   }
 
   const submit = () => {
+    if (Number.isNaN(expectedDailyUseValue(form.expected, data))) {
+      setError('하루 예상 사용량은 0보다 크게 넣어 주세요')
+      return
+    }
     const body = reorderSettingBody(form, data)
     if (!body) {
       setError('직접 정할 수량을 입력해 주세요')
@@ -91,6 +102,16 @@ function ReorderSettingForm({ itemId, data, onSaved }) {
             지금 자동 계산값: <b className="text-ink">{thresholdText(data.autoReorderPoint, data.unit)}</b>
             {data.bufferDays !== form.bufferDays && ' (저장하면 다시 계산해요)'}
           </p>
+          {showExpected && (
+            <div className="mt-3 flex flex-col gap-2">
+              <label htmlFor="reorder-expected" className="text-label font-bold text-ink">하루 예상 사용량</label>
+              <p className="text-caption text-ink-sub">
+                판매 기록이 7일 쌓이기 전에는 이 값으로 계산해요 (보호 기간 × 1.5배). 예: 라떼 1잔에 우유 200ml, 하루 30잔이면 6,000ml
+              </p>
+              <StockQtyInput id="reorder-expected" item={data} value={form.expected} onChange={(expected) => change({ expected })}
+                invalid={Boolean(error)} errorId="reorder-error" />
+            </div>
+          )}
         </div>
       ) : (
         <div className="flex flex-col gap-2">

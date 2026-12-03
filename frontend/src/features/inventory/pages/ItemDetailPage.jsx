@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Pencil } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Button, ButtonRow, Card, Eyebrow, H2, KV, P } from '@/components/common/ui'
@@ -26,7 +26,16 @@ export default function ItemDetailPage() {
   const itemId = Number(id)
   const item = useInventoryItem(itemId)
   const stock = useStockSummary(itemId)
-  const [reorderOpen, setReorderOpen] = useState(false)
+  // 기준 바꾸기 시트는 주소(?reorder=1)로도 연다: '하루 예상 사용량 넣기' 안내가 이 화면으로 보낸다
+  const [searchParams, setSearchParams] = useSearchParams()
+  const reorderOpen = searchParams.get('reorder') === '1'
+  const setReorderOpen = (open) =>
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      if (open) next.set('reorder', '1')
+      else next.delete('reorder')
+      return next
+    }, { replace: true })
 
   if (!Number.isInteger(itemId) || itemId <= 0 || item.isError) {
     return (
