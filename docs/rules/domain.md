@@ -695,7 +695,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 매출 분석 화면(#215)의 "AI 원인 분석" · "매출에 따른 운영 제안"이다. 칸 · 흐름은 [계약](../../contracts/sales-analysis/README.md)에 있다.
 
 1. 작업은 기존 `OPERATIONS_ANALYSIS` 하나에 `request_params.scope` 로 업무를 나눈다 (매출 `SALES`, 홈 `HOME` — [홈 AI 운영 분석](#홈-ai-운영-분석-165)). 원인 분석과 운영 제안은 작업 하나로 만든다.
-2. 시작 `POST /api/stores/{storeId}/agent/sales-analysis` (`AgentAnalysisController`): 새로 시작하면 202, 같은 기간 · 비교 기간이 진행 중이면 그 작업을 200. 기간 규칙은 매출 보기와 같다 (양 끝 포함 최대 366일, 비교 기간은 둘 다 넣거나 둘 다 뺀다). 오류는 `{ code, message }`: 기간 · 형식 `400 INVALID_REQUEST`, 남의 매장 `403 FORBIDDEN`.
+2. 시작 `POST /api/stores/{storeId}/agent/sales-analysis` (`AgentAnalysisController`): 새로 시작하면 202, 같은 기간 · 비교 기간이 진행 중이면 그 작업을 200. 기간 규칙은 매출 보기와 같다 (양 끝 포함 최대 366일, 비교 기간은 둘 다 넣거나 둘 다 뺀다). 여기에 더해 분석 기간 · 비교 기간은 **어제(한국 날짜)까지만** 된다: 오늘은 판매가 아직 다 들어오지 않아 매출이 줄어든 것처럼 보이기 때문이다. 시작 · 조회 모두 오늘이 들면 400 이다 (작업 입력을 다시 읽을 때는 보지 않는다). 화면은 기본 기간을 어제까지로 두고, 오늘이 든 기간을 고르면 어제까지로 잘라 보낸다. 오류는 `{ code, message }`: 기간 · 형식 `400 INVALID_REQUEST`, 남의 매장 `403 FORBIDDEN`.
 3. 업무 키 `sales-analysis:{from}-{to}:{compareFrom}-{compareTo}` (`yyyyMMdd`, 비교 기간이 없으면 `:none`). 비교 기간이 다르면 다른 업무다.
 4. 분석은 **새 제안을 만들지 않는다.** 운영 제안은 이 매장의 기존 제안을 `suggestionId` 로만 가리키고, 새 발주 · 쿠폰이 필요하면 `suggestionId: null` 로 이동 안내만 한다. 근무 · 가격 · 발주 · 쿠폰을 자동으로 바꾸지 않는다.
 5. 결과 저장 때는 가리키는 제안이 이 매장 · 같은 유형인지만 본다. 상태는 보지 않는다 (분석 도중 승인될 수 있다). 조회 `GET …/agent/sales-analysis?from=&to=&compareFrom=&compareTo=` 가 그 제안의 지금 상태를 함께 준다.
