@@ -25,6 +25,17 @@ public interface DemandForecastRepository extends JpaRepository<DemandForecast, 
                                     @Param("menuIds") Collection<Long> menuIds,
                                     @Param("from") LocalDate from, @Param("to") LocalDate to);
 
+    /**
+     * 매장 · 예측 버전 · 메뉴들의, 집계 시각이 asOfFrom 이상 asOfTo 미만인 실행의 모든 예측 (#356 시작일별 예측).
+     * 실행(dataAsOf) · 메뉴 · 날짜 순
+     */
+    @Query("select f from DemandForecast f where f.storeId = :storeId and f.modelVersion = :modelVersion"
+            + " and f.menuId in :menuIds and f.dataAsOf >= :asOfFrom and f.dataAsOf < :asOfTo"
+            + " order by f.dataAsOf, f.menuId, f.targetDate")
+    List<DemandForecast> findRuns(@Param("storeId") Long storeId, @Param("modelVersion") String modelVersion,
+                                  @Param("menuIds") Collection<Long> menuIds,
+                                  @Param("asOfFrom") Instant asOfFrom, @Param("asOfTo") Instant asOfTo);
+
     /** 이 예측 실행(매장 · 버전 · 집계 시각)을 이미 저장했는가 */
     boolean existsByStoreIdAndModelVersionAndDataAsOf(Long storeId, String modelVersion, Instant dataAsOf);
 }

@@ -43,6 +43,8 @@ public class AgentForecastInputService {
 
     static final int HISTORY_DAYS = 28;
     static final int MAX_TARGET_DAYS = 14;   // targetTo ≤ historyTo + 14 (모델이 데이터 마지막 날 다음 14일만 예측)
+    /** 기준일 요청의 dataAsOf 시각 (매일 예측 작업 AgentForecastJob 04:00 과 같다) */
+    static final int BACKFILL_HOUR = 4;
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
     private final SalesSummaryService salesSummaryService;
@@ -63,11 +65,8 @@ public class AgentForecastInputService {
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Optional<ForecastRequest> build(Long storeId, List<ForecastMenu> menus, Collection<String> closedDays, Instant now) {
-        if (menus.isEmpty()) {
-            return Optional.empty();   // menus 가 비면 Python 이 400 을 준다
-        }
-        if (menus.stream().map(ForecastMenu::menuId).distinct().count() != menus.size()) {
-            throw new IllegalArgumentException("예측 메뉴 번호가 겹침: storeId=" + storeId);
+        if (!validMenus(storeId, menus)) {
+            return Optional.empty();
         }
         LocalDate today = LocalDate.ofInstant(now, KST);
         SalesMenuSales range = salesSummaryService.sumByPosMenu(storeId, today, today);   // 받은 범위(첫 판매일 · 마지막 동기화)만 쓴다
@@ -87,7 +86,51 @@ public class AgentForecastInputService {
         if (targetTo.isBefore(targetFrom)) {
             return Optional.empty();
         }
+        return Optional.of(request(storeId, menus, closedDays, now, historyFrom, historyTo, targetFrom, targetTo, range, historyTo));
+    }
 
+    /**
+     * 기준일 startDay 의 요청 (#356 과거 예측 백필): 그날 새벽 매일 작업이 돌았다면 보냈을 입력.
+     * historyTo = startDay − 1, 분석 28일, 예측 startDay ~ startDay + 13, dataAsOf = startDay 04:00 (한국).
+     * 판매 수집 완료일(마지막 동기화 전날과 salesCompleteThrough 중 이른 날) 뒤의 날은 받지 못한 날(null)로 보낸다.
+     * 기본 메뉴가 없거나 · 판매 기록이 없거나 · 첫 판매일이 historyTo 뒤거나 · 완료일을 모르면 empty.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Optional<ForecastRequest> buildAsOf(Long storeId, List<ForecastMenu> menus, Collection<String> closedDays, LocalDate startDay) {
+        if (!validMenus(storeId, menus)) {
+            return Optional.empty();
+        }
+        LocalDate historyTo = startDay.minusDays(1);
+        SalesMenuSales range = salesSummaryService.sumByPosMenu(storeId, historyTo, historyTo);
+        if (range.syncedUntil() == null || range.receivedFrom() == null || range.receivedFrom().isAfter(historyTo)) {
+            return Optional.empty();
+        }
+        Optional<LocalDate> complete = integrationService.salesCompleteThrough(storeId);
+        if (complete.isEmpty()) {
+            return Optional.empty();
+        }
+        LocalDate dayBeforeSync = LocalDate.ofInstant(range.syncedUntil(), KST).minusDays(1);
+        LocalDate completeTo = complete.get().isBefore(dayBeforeSync) ? complete.get() : dayBeforeSync;
+        Instant dataAsOf = startDay.atTime(BACKFILL_HOUR, 0).atZone(KST).toInstant();
+        return Optional.of(request(storeId, menus, closedDays, dataAsOf, historyTo.minusDays(HISTORY_DAYS - 1), historyTo,
+                startDay, startDay.plusDays(MAX_TARGET_DAYS - 1), range, completeTo));
+    }
+
+    /** 메뉴가 없으면 false (Python 이 400 을 준다). 메뉴 번호가 겹치면 IllegalArgumentException */
+    private static boolean validMenus(Long storeId, List<ForecastMenu> menus) {
+        if (menus.isEmpty()) {
+            return false;
+        }
+        if (menus.stream().map(ForecastMenu::menuId).distinct().count() != menus.size()) {
+            throw new IllegalArgumentException("예측 메뉴 번호가 겹침: storeId=" + storeId);
+        }
+        return true;
+    }
+
+    /** 요청 본문. completeTo 뒤의 날은 판매를 받지 못한 날(null)로 둔다 */
+    private ForecastRequest request(Long storeId, List<ForecastMenu> menus, Collection<String> closedDays, Instant dataAsOf,
+                                    LocalDate historyFrom, LocalDate historyTo, LocalDate targetFrom, LocalDate targetTo,
+                                    SalesMenuSales range, LocalDate completeTo) {
         List<LocalDate> dates = historyFrom.datesUntil(historyTo.plusDays(1)).toList();
         List<SalesMenuSales> daily = dates.stream().map(day -> salesSummaryService.sumByPosMenu(storeId, day, day)).toList();
         // 분석 기간 전에 팔린 메뉴는 기간 첫날부터 기록이 있는 메뉴다
@@ -102,7 +145,7 @@ public class AgentForecastInputService {
         for (int i = 0; i < dates.size(); i++) {
             Map<Long, Long> qty = qtyByMenu(daily.get(i).menus(), menuByCode);
             sold.addAll(soldMenus(qty));
-            boolean received = daily.get(i).receivedDays() > 0;
+            boolean received = daily.get(i).receivedDays() > 0 && !dates.get(i).isAfter(completeTo);
             for (ForecastMenu menu : menus) {
                 Integer q = received && sold.contains(menu.menuId())
                         ? Math.toIntExact(qty.getOrDefault(menu.menuId(), 0L)) : null;
@@ -115,7 +158,7 @@ public class AgentForecastInputService {
         List<CalendarDay> calendar = historyFrom.datesUntil(targetTo.plusDays(1))
                 .map(day -> new CalendarDay(day, closedDays != null && closedDays.contains(dayCode(day)), List.of()))
                 .toList();
-        return Optional.of(new ForecastRequest(storeId, now, historyFrom, historyTo, targetFrom, targetTo, menuSales, calendar));
+        return new ForecastRequest(storeId, dataAsOf, historyFrom, historyTo, targetFrom, targetTo, menuSales, calendar);
     }
 
     /** 판매량이 0 보다 큰 메뉴. 전부 취소된 판매만 있는 날은 첫 판매일로 보지 않는다 */
