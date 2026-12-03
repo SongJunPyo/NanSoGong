@@ -2,6 +2,7 @@ package com.nansogong.repository;
 
 import com.nansogong.model.Integration;
 import com.nansogong.model.IntegrationProvider;
+import com.nansogong.model.IntegrationStatus;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -34,4 +35,7 @@ public interface IntegrationRepository extends JpaRepository<Integration, Long> 
 
     /** 매장의 모든 연동 (번호 순, 화면의 연동 목록) */
     List<Integration> findByStoreIdOrderByIdAsc(Long storeId);
+
+    /** 모든 매장의 한 종류 연동 중 상태가 status 가 아닌 것 (번호 순). 예: 해제하지 않은 POS 연동 (POS 메뉴 자동 불러오기 #312) */
+    List<Integration> findByProviderAndStatusNotOrderByIdAsc(IntegrationProvider provider, IntegrationStatus status);
 }

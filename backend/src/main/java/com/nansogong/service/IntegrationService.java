@@ -1,6 +1,7 @@
 package com.nansogong.service;
 
 import com.nansogong.dto.IntegrationConnectionResponse;
+import com.nansogong.dto.PosIntegrationRef;
 import com.nansogong.exception.IntegrationSalesSyncException;
 import com.nansogong.model.Integration;
 import com.nansogong.model.IntegrationProvider;
@@ -108,6 +109,17 @@ public class IntegrationService {
     public List<IntegrationConnectionResponse> getConnections(Long storeId, IntegrationProvider provider) {
         return integrationRepository.findByStoreIdAndProviderOrderByIdAsc(storeId, provider).stream()
                 .map(IntegrationConnectionResponse::from)
+                .toList();
+    }
+
+    /**
+     * POS 메뉴 자동 불러오기(#312)가 돌 POS 연동: 모든 매장의 TOSS_PLACE 연동 중 해제(DISCONNECTED)하지 않은 것, 번호 순.
+     * 요청자가 없는 정기 작업용이라 매장 권한을 확인하지 않는다.
+     */
+    @Transactional(readOnly = true)
+    public List<PosIntegrationRef> getPosIntegrationsToSync() {
+        return integrationRepository.findByProviderAndStatusNotOrderByIdAsc(IntegrationProvider.TOSS_PLACE, IntegrationStatus.DISCONNECTED).stream()
+                .map(i -> new PosIntegrationRef(i.getStoreId(), i.getId()))
                 .toList();
     }
 
