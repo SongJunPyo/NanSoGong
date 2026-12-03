@@ -1,0 +1,23 @@
+import { formatSalesCount } from '../salesModel'
+
+const TYPES = { DINE_IN: { label: '매장', color: '#cbd0d7' }, TAKEOUT: { label: '포장', color: '#2879f5' }, DELIVERY: { label: '배달', color: '#20b58b' }, UNKNOWN: { label: '미확인', color: '#a68ce3' } }
+
+export default function SalesOrderTypes({ data, loading }) {
+  const types = data?.overview?.orderTypes
+  const visible = (types ?? []).filter((type) => type.orderCount > 0)
+  const end = Math.min(100, visible.reduce((sum, type) => sum + Number(type.share), 0))
+  const segments = visible.map((type, index) => {
+    const start = Math.min(100, visible.slice(0, index).reduce((sum, entry) => sum + Number(entry.share), 0))
+    return `${TYPES[type.type]?.color ?? '#a68ce3'} ${start}% ${Math.min(100, start + Number(type.share))}%`
+  })
+  return <section aria-label="판매 유형" className="flex min-w-0 flex-col gap-3 rounded-card bg-surface-muted p-5">
+    <h3 className="text-label font-bold text-ink">판매 유형</h3>
+    {loading ? <p role="status" className="text-caption text-ink-sub">조회 중…</p>
+      : !types?.length ? <p className="text-caption text-ink-sub">판매 유형을 확인할 수 없어요.</p>
+        : <div className="flex flex-wrap items-center justify-between gap-4">
+          <ul className="flex min-w-0 flex-col gap-2 text-caption">{types.filter((type) => type.orderCount > 0 || ['DINE_IN', 'TAKEOUT'].includes(type.type)).map((type) => <li key={type.type} className="flex items-center gap-2"><span className="size-3 shrink-0 rounded" style={{ backgroundColor: TYPES[type.type]?.color ?? '#a68ce3' }} /><span>{TYPES[type.type]?.label ?? '미확인'} <span className="num font-bold">{type.share}% · {formatSalesCount(type.orderCount)}</span></span></li>)}</ul>
+          <div role="img" aria-label={segments.length ? types.filter((type) => type.orderCount > 0).map((type) => `${TYPES[type.type]?.label ?? '미확인'} ${type.share}%`).join(', ') : '주문 없음'} className="grid size-24 shrink-0 place-items-center rounded-full sm:size-28" style={{ background: segments.length ? `conic-gradient(${segments.join(', ')}, #e5e7eb ${end}% 100%)` : '#e5e7eb' }}><div className="size-16 rounded-full bg-surface-muted sm:size-[76px]" /></div>
+        </div>}
+    {data?.overview && data.overview.receivedDays < Math.round((Date.parse(data.to) - Date.parse(data.from)) / 86400000) + 1 && <p className="text-caption text-ink-sub">받은 주문 내역 기준이에요.</p>}
+  </section>
+}

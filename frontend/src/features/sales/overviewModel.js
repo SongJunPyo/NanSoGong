@@ -1,0 +1,85 @@
+import { won } from '../../lib/format.js'
+import { previousMonth, salesDateRangeLabel } from './analytics.js'
+import { endedRange } from './salesAnalysisModel.js'
+import { salesOverviewRangeError } from './salesModel.js'
+
+export const OVERVIEW_PERIODS = [{ value: 'DAY', label: '일간' }, { value: 'WEEK', label: '주간' }, { value: 'MONTH', label: '월간' }, { value: 'YEAR', label: '연간' }]
+const date = (key) => new Date(`${key}T00:00:00Z`)
+const key = (value) => value.toISOString().slice(0, 10)
+export const overviewAddDays = (value, days) => key(new Date(date(value).getTime() + days * 86400000))
+const min = (a, b) => a < b ? a : b
+const monthStart = (value, offset = 0) => { const d = date(value); return key(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + offset, 1))) }
+const previousYear = (value) => { const d = date(value); const last = new Date(Date.UTC(d.getUTCFullYear() - 1, d.getUTCMonth() + 1, 0)).getUTCDate(); return key(new Date(Date.UTC(d.getUTCFullYear() - 1, d.getUTCMonth(), Math.min(d.getUTCDate(), last)))) }
+
+export function overviewRange(mode, anchor, today) {
+  if (mode === 'WEEK') {
+    const from = overviewAddDays(anchor, -((date(anchor).getUTCDay() + 6) % 7))
+    return { from, to: min(overviewAddDays(from, 6), today) }
+  }
+  if (mode === 'MONTH') return { from: monthStart(anchor), to: min(overviewAddDays(monthStart(anchor, 1), -1), today) }
+  if (mode === 'YEAR') return { from: `${anchor.slice(0, 4)}-01-01`, to: min(`${anchor.slice(0, 4)}-12-31`, today) }
+  return { from: anchor, to: anchor }
+}
+
+export function overviewShift(range, mode, step, today) {
+  const days = Math.round((date(range.to) - date(range.from)) / 86400000) + 1
+  const anchor = mode === 'MONTH' ? monthStart(range.from, step)
+    : mode === 'YEAR' ? `${Number(range.from.slice(0, 4)) + step}-01-01`
+      : overviewAddDays(range.from, step * (mode === 'WEEK' ? 7 : mode === 'CUSTOM' ? days : 1))
+  if (anchor > today) return null
+  return mode === 'CUSTOM' ? { from: anchor, to: min(overviewAddDays(anchor, days - 1), today) } : overviewRange(mode, anchor, today)
+}
+
+export function overviewComparison(range, mode) {
+  if (mode === 'DAY' || mode === 'WEEK') return { from: overviewAddDays(range.from, -7), to: overviewAddDays(range.to, -7) }
+  if (mode === 'MONTH') return { from: previousMonth(range.from), to: previousMonth(range.to) }
+  if (mode === 'YEAR') return { from: previousYear(range.from), to: previousYear(range.to) }
+  const days = Math.round((date(range.to) - date(range.from)) / 86400000) + 1
+  return { from: overviewAddDays(range.from, -days), to: overviewAddDays(range.from, -1) }
+}
+
+export function overviewComparisonLabel(range, mode, today) {
+  if (mode === 'DAY') return `지난주 ${['일', '월', '화', '수', '목', '금', '토'][date(range.from).getUTCDay()]}요일${range.to === today ? ' 하루 전체' : ''}`
+  return ({ WEEK: '지난주 같은 기간', MONTH: '지난달 같은 기간', YEAR: '지난해 같은 기간' })[mode] ?? `직전 ${salesDateRangeLabel(overviewComparison(range, mode))}`
+}
+
+export function overviewChangeText(change, label) {
+  if (change?.amount == null) return '비교할 매출 자료가 아직 없어요.'
+  const amount = Number(change.amount)
+  if (!Number.isFinite(amount)) return '비교할 매출 자료를 확인할 수 없어요.'
+  if (amount === 0) return `실매출이 ${label}와 같아요.`
+  return `실매출이 ${label}보다 ${won(Math.abs(amount))}원 ${amount > 0 ? '높아요' : '낮아요'}.`
+}
+
+/** 오늘 하루는 AI 서버가 받지 않는다. 기본 일간 화면에서는 어제까지 최근 7일을 분석한다. */
+export function overviewAnalysisPeriod(range, mode, today) {
+  const ended = endedRange(range, today) ?? { from: overviewAddDays(today, -7), to: overviewAddDays(today, -1) }
+  const compare = overviewComparison(ended, mode === 'DAY' ? 'WEEK' : mode)
+  return { ...ended, compareFrom: compare.from, compareTo: compare.to }
+}
+
+export function overviewChartOptions(mode) {
+  if (mode === 'DAY') return [{ value: 'HOUR', label: '시간대별' }, { value: 'DAY', label: '일별' }]
+  const average = [{ value: 'WEEKDAY', label: '요일별 평균' }, { value: 'HOUR_AVERAGE', label: '시간대별 평균' }]
+  if (mode === 'WEEK') return [{ value: 'WEEK', label: '주별' }, ...average]
+  if (mode === 'MONTH') return [{ value: 'MONTH', label: '월별' }, ...average]
+  if (mode === 'YEAR') return [{ value: 'YEAR', label: '연도별' }, { value: 'MONTH', label: '월별' }, ...average]
+  return [{ value: 'DAY', label: '일별' }, { value: 'HOUR', label: '시간대별' }, { value: 'WEEK', label: '주별' }, { value: 'MONTH', label: '월별' }]
+}
+
+export function overviewTrendParams(range, mode, view) {
+  if (view === 'WEEK') return { from: overviewAddDays(overviewRange('WEEK', range.to, range.to).from, -35), to: range.to, groupBy: 'WEEK' }
+  if (view === 'MONTH') return { from: mode === 'YEAR' ? range.from : monthStart(range.to, -7), to: range.to, groupBy: 'MONTH' }
+  if (view === 'DAY' && mode === 'DAY') return { from: overviewAddDays(range.to, -6), to: range.to, groupBy: 'DAY' }
+  return { ...range, groupBy: view === 'HOUR' ? 'HOUR' : 'DAY' }
+}
+
+export function overviewRangeError(range, today) {
+  return salesOverviewRangeError(range) || (range.to > today ? '오늘까지의 날짜를 선택해 주세요.' : '')
+}
+
+/** 한 달력에서 두 번 클릭한다. 두 번째가 더 이르면 양끝을 바꿔 정상 범위로 만든다. */
+export function selectOverviewDate(selection, clicked) {
+  if (selection.next !== 'to') return { from: clicked, to: clicked, next: 'to' }
+  return { from: min(selection.from, clicked), to: selection.from > clicked ? selection.from : clicked, next: 'from' }
+}

@@ -24,8 +24,25 @@ public record SalesSummaryResponse(
         List<Bucket> trend,
         LocalDate receivedFrom,
         Instant syncedUntil,
-        List<IntegrationConnectionResponse> connections
+        List<IntegrationConnectionResponse> connections,
+        Overview overview
 ) {
+    /** 기존 내부 호출의 생성 계약을 유지한다. 확장 자료가 없으면 미확인이다. */
+    public SalesSummaryResponse(LocalDate from, LocalDate to, SalesGroupBy groupBy, Totals totals,
+                                Comparison comparison, List<Bucket> trend, LocalDate receivedFrom,
+                                Instant syncedUntil, List<IntegrationConnectionResponse> connections) {
+        this(from, to, groupBy, totals, comparison, trend, receivedFrom, syncedUntil, connections, null);
+    }
+
+    public record Overview(List<OrderType> orderTypes, List<AverageBucket> weekdayAverages,
+                           List<AverageBucket> hourAverages, int receivedDays) {}
+
+    public record OrderType(String type, long orderCount, BigDecimal share) {}
+
+    /** 수신된 날짜만 분모로 쓴다. 날짜가 없으면 평균은 null이다. 주문 평균은 소수 첫째 자리다. */
+    public record AverageBucket(Integer weekday, Integer hour, BigDecimal salesAmount,
+                                BigDecimal orderCount, int receivedDays) {}
+
     /**
      * 매출 합계. 금액은 원 단위 반올림.
      *

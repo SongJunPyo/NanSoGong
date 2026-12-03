@@ -38,6 +38,24 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
     // 매출액 = 줄 금액 × 남은 수량 비율 (취소 수량만큼 뺀다). 반올림하지 않은 합계를 돌려주고, 원 단위 반올림은 서비스가 한다.
     // 주문 건수 = 남은 수량이 있는 줄이 하나라도 있는 주문 (모든 줄이 전부 취소된 주문은 빼고, 부분 취소 주문은 센다).
 
+    /** 판매 유형도 줄 개수가 아닌 주문 수다. 전부 취소된 주문은 제외한다. */
+    @Query(value = """
+            SELECT so.order_type AS "orderType", COUNT(*) AS "orderCount"
+            FROM sales_order so
+            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to
+              AND EXISTS (SELECT 1 FROM sales_order_item i
+                          WHERE i.sales_order_id = so.sales_order_id AND i.store_id = :storeId
+                            AND i.quantity > i.canceled_quantity)
+            GROUP BY so.order_type
+            """, nativeQuery = true)
+    List<OrderTypeCount> countByOrderType(@Param("storeId") Long storeId, @Param("from") LocalDate from,
+                                        @Param("to") LocalDate to);
+
+    interface OrderTypeCount {
+        String getOrderType();
+        long getOrderCount();
+    }
+
     /** 영업일(business_date)별 합계. 판매가 한 건이라도 있는 날만 나온다 (전부 취소된 날 포함) */
     @Query(value = """
             SELECT to_char(so.business_date, 'YYYY-MM-DD') AS "bucket",

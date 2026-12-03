@@ -14,12 +14,14 @@ import com.nansogong.dto.SalesSummaryResponse.Comparison;
 import com.nansogong.dto.SalesSummaryResponse.Totals;
 import com.nansogong.dto.SalesWeekdaySales;
 import com.nansogong.model.IntegrationProvider;
+import com.nansogong.model.SalesOrderType;
 import com.nansogong.repository.SalesOrderRepository;
 import com.nansogong.repository.SalesOrderRepository.SalesSum;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
@@ -126,7 +128,7 @@ public class SalesSummaryService {
     }
 
     /** 기간 매출 · 추이 · (비교 기간을 주면) 증감 */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public SalesSummaryResponse getSummary(Long memberId, Long storeId, LocalDate from, LocalDate to, SalesGroupBy groupBy,
                                            LocalDate compareFrom, LocalDate compareTo) {
         storeService.checkOwner(memberId, storeId);
@@ -140,10 +142,43 @@ public class SalesSummaryService {
 
         Received received = received(storeId);
         Period current = period(storeId, from, to, received);
-        List<Bucket> trend = groupBy == SalesGroupBy.HOUR ? hours(storeId, current) : buckets(current, groupBy);
+        Map<Integer, Sum> hourSums = hourSums(storeId, current);
+        List<Bucket> trend = groupBy == SalesGroupBy.HOUR ? hours(current, hourSums) : buckets(current, groupBy);
         Comparison comparison = compareFrom == null ? null : compare(current, period(storeId, compareFrom, compareTo, received));
         return new SalesSummaryResponse(from, to, groupBy, totals(current.total()), comparison, trend,
-                received.from(), received.syncedUntil(), received.connections());
+                received.from(), received.syncedUntil(), received.connections(), overview(storeId, current, hourSums));
+    }
+
+    private SalesSummaryResponse.Overview overview(Long storeId, Period period, Map<Integer, Sum> hourSums) {
+        int receivedDays = (int) period.days().stream().filter(day -> day.sum() != null).count();
+        List<SalesSummaryResponse.OrderType> types = List.of();
+        if (period.total() != null) {
+            Map<String, Long> counts = salesOrderRepository.countByOrderType(storeId, period.from(), period.to()).stream()
+                    .collect(Collectors.toMap(row -> row.getOrderType(), row -> row.getOrderCount()));
+            long total = period.total().orders();
+            types = java.util.Arrays.stream(SalesOrderType.values()).map(type -> {
+                long count = counts.getOrDefault(type.name(), 0L);
+                BigDecimal share = total == 0 ? BigDecimal.ZERO
+                        : BigDecimal.valueOf(count).multiply(HUNDRED).divide(BigDecimal.valueOf(total), 1, RoundingMode.HALF_UP);
+                return new SalesSummaryResponse.OrderType(type.name(), count, share);
+            }).toList();
+        }
+        List<SalesSummaryResponse.AverageBucket> weekdays = IntStream.rangeClosed(1, 7).mapToObj(weekday -> {
+            List<DayValue> days = period.days().stream()
+                    .filter(day -> day.date().getDayOfWeek().getValue() == weekday && day.sum() != null).toList();
+            Sum sum = days.stream().map(DayValue::sum).reduce(Sum.ZERO, Sum::plus);
+            return average(weekday, null, sum, days.size());
+        }).toList();
+        List<SalesSummaryResponse.AverageBucket> hours = IntStream.range(0, 24)
+                .mapToObj(hour -> average(null, hour, hourSums.getOrDefault(hour, Sum.ZERO), receivedDays)).toList();
+        return new SalesSummaryResponse.Overview(types, weekdays, hours, receivedDays);
+    }
+
+    private static SalesSummaryResponse.AverageBucket average(Integer weekday, Integer hour, Sum sum, int days) {
+        BigDecimal divisor = BigDecimal.valueOf(Math.max(1, days));
+        return new SalesSummaryResponse.AverageBucket(weekday, hour,
+                days == 0 ? null : sum.sales().divide(divisor, 0, RoundingMode.HALF_UP),
+                days == 0 ? null : BigDecimal.valueOf(sum.orders()).divide(divisor, 1, RoundingMode.HALF_UP), days);
     }
 
     /** 한 달 캘린더: 1일 ~ 말일 매출 · 건수 · 월 누적 */
@@ -255,11 +290,19 @@ public class SalesSummaryService {
 
     /** 0 ~ 23시. 기간에 받은 날이 하나도 없으면 모두 null, 있으면 판매 없는 시간은 0 */
     private List<Bucket> hours(Long storeId, Period period) {
+        return hours(period, hourSums(storeId, period));
+    }
+
+    private Map<Integer, Sum> hourSums(Long storeId, Period period) {
+        if (period.total() == null) return Map.of();
+        return salesOrderRepository.sumByKoreanHour(storeId, period.from(), period.to()).stream()
+                .collect(Collectors.toMap(row -> Integer.parseInt(row.getBucket()), Sum::of));
+    }
+
+    private static List<Bucket> hours(Period period, Map<Integer, Sum> byHour) {
         if (period.total() == null) {
             return IntStream.range(0, 24).mapToObj(hour -> bucket(null, hour, null)).toList();
         }
-        Map<Integer, Sum> byHour = salesOrderRepository.sumByKoreanHour(storeId, period.from(), period.to()).stream()
-                .collect(Collectors.toMap(row -> Integer.parseInt(row.getBucket()), Sum::of));
         return IntStream.range(0, 24).mapToObj(hour -> bucket(null, hour, byHour.getOrDefault(hour, Sum.ZERO))).toList();
     }
 

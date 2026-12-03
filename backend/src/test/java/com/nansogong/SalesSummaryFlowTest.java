@@ -84,6 +84,42 @@ class SalesSummaryFlowTest {
     // ---- 기간 매출 ----
 
     @Test
+    void 판매유형은_취소를_제외한_주문수이며_여러줄과_다른매장을_중복집계하지_않는다() throws Exception {
+        jdbc.update("UPDATE sales_order SET order_type='DINE_IN' WHERE store_id=? AND external_order_id='A'", storeId);
+        jdbc.update("UPDATE sales_order SET order_type='TAKEOUT' WHERE store_id=? AND external_order_id='C'", storeId);
+        jdbc.update("UPDATE sales_order SET order_type='DELIVERY' WHERE store_id=? AND external_order_id='D'", storeId);
+        jdbc.update("UPDATE sales_order SET order_type='UNKNOWN' WHERE store_id=? AND external_order_id='B'", storeId);
+        call(get(base + "/summary").param("from", "2026-11-01").param("to", "2026-11-05"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.overview.orderTypes[0].type").value("DINE_IN"))
+                .andExpect(jsonPath("$.overview.orderTypes[0].orderCount").value(1))
+                .andExpect(jsonPath("$.overview.orderTypes[0].share").value(33.3))
+                .andExpect(jsonPath("$.overview.orderTypes[1].orderCount").value(1))
+                .andExpect(jsonPath("$.overview.orderTypes[2].orderCount").value(1))
+                .andExpect(jsonPath("$.overview.orderTypes[3].orderCount").value(0));
+        jdbc.update("UPDATE sales_order SET order_type='UNKNOWN' WHERE store_id=? AND external_order_id='D'", storeId);
+        call(get(base + "/summary").param("from", "2026-11-03").param("to", "2026-11-03"))
+                .andExpect(jsonPath("$.overview.orderTypes[3].orderCount").value(1))
+                .andExpect(jsonPath("$.overview.orderTypes[3].share").value(100));
+    }
+
+    @Test
+    void 평균은_수신된날만_나누며_실제0과_미수신을_구분한다() throws Exception {
+        call(get(base + "/summary").param("from", "2026-11-01").param("to", "2026-11-05"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.overview.receivedDays").value(3))
+                .andExpect(jsonPath("$.overview.hourAverages[9].salesAmount").value(2833))
+                .andExpect(jsonPath("$.overview.hourAverages[9].orderCount").value(0.3))
+                .andExpect(jsonPath("$.overview.weekdayAverages[0].salesAmount").value(17500))
+                .andExpect(jsonPath("$.overview.weekdayAverages[2].salesAmount").value(0))
+                .andExpect(jsonPath("$.overview.weekdayAverages[3].salesAmount").value(nullValue()));
+        call(get(base + "/summary").param("from", "2026-11-06").param("to", "2026-11-07"))
+                .andExpect(jsonPath("$.overview.orderTypes", hasSize(0)))
+                .andExpect(jsonPath("$.overview.hourAverages[0].salesAmount").value(nullValue()))
+                .andExpect(jsonPath("$.overview.receivedDays").value(0));
+    }
+
+    @Test
     void 기간_합계는_취소를_비율로_빼고_전부_취소된_주문은_건수에서_뺀다() throws Exception {
         call(get(base + "/summary").param("from", "2026-11-01").param("to", "2026-11-05"))
                 .andExpect(status().isOk())

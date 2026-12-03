@@ -10,6 +10,7 @@ export const ANALYSIS_JOB_FINISHED = ['SUCCEEDED', 'FAILED', 'CANCELED', 'SUPERS
 
 /** 화면이 작업을 지켜보는 최대 시간. 넘으면 조회를 멈추고 '다시 확인'을 보여 준다 (서버가 작업을 끝내지 않는 경우 대비) */
 export const ANALYSIS_JOB_WAIT_MS = 5 * 60 * 1000
+export const ANALYSIS_PENDING_WAIT_MS = 60 * 1000
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const yesterdayOf = (today) => new Date(Date.parse(`${today}T00:00:00Z`) - DAY_MS).toISOString().slice(0, 10)
@@ -66,7 +67,7 @@ export function endedPeriod(period, today) {
 export function analysisView({ data, isLoading, error, job, startError, jobError, overdue }) {
   const active = isRunning(job) || (!job && isRunning(data?.runningJob)) ? (job ?? data.runningJob) : null
   const lost = !active ? ''
-    : overdue ? '분석이 예상보다 오래 걸려 진행 상태를 확인하지 못했어요.'
+    : overdue ? active.status === 'PENDING' ? '아직 분석이 시작되지 않았어요. 진행 상태를 다시 확인해 주세요.' : '분석이 예상보다 오래 걸려 진행 상태를 확인하지 못했어요.'
       : jobError ? '진행 상태를 확인하지 못했어요.' : ''
   const running = lost ? null : active
   const failure = startError ? startError.message
@@ -82,7 +83,7 @@ const isRunning = (job) => Boolean(job) && !ANALYSIS_JOB_FINISHED.includes(job.s
 
 /** 진행 표시. 단계 이름은 Python 그래프(#297)가 정하기 전이라 상태만 보여 준다 */
 export function jobProgressLabel(job) {
-  if (!job || job.status === 'PENDING') return 'AI 분석을 접수했어요'
+  if (!job || job.status === 'PENDING') return 'AI 분석을 접수했어요 · 시작을 기다리고 있어요'
   return 'AI가 매출 · 비용 자료를 분석하고 있어요'
 }
 

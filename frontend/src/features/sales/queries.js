@@ -5,7 +5,7 @@ import { useAuthStore } from '@/store/useAuthStore'
 import * as salesApi from '@/api/sales'
 import { cashflowQueryOptions, cashflowTransactionsQueryOptions } from './cashflow-queries'
 import { salesAnalysisJobQueryOptions, salesAnalysisQueryOptions, salesCalendarExpensesQueryOptions, salesCalendarQueryOptions, salesDayQueryOptions, salesForecastQueryOptions, salesProfitQueryOptions, salesSummaryQueryOptions } from './sales-queries'
-import { ANALYSIS_JOB_FINISHED, ANALYSIS_JOB_WAIT_MS } from './salesAnalysisModel'
+import { ANALYSIS_JOB_FINISHED, ANALYSIS_JOB_WAIT_MS, ANALYSIS_PENDING_WAIT_MS } from './salesAnalysisModel'
 import * as mock from './mock'
 import { expenseBanksQueryOptions, expenseConfirmationsQueryOptions, expenseDetailQueryOptions, expenseDuplicatesQueryOptions, expenseListQueryOptions, expenseMutationOptions, sameExpenseScope } from './expense-queries'
 
@@ -33,8 +33,9 @@ export function useCashTransactions(date, page, enabled) {
   return useQuery(cashflowTransactionsQueryOptions(salesApi, useCashflowScope(), date, page, enabled))
 }
 
-export function useSalesPeriod(params) {
-  return useQuery(salesSummaryQueryOptions(salesApi, useCashflowScope(), params))
+export function useSalesPeriod(params, enabled = true) {
+  const options = salesSummaryQueryOptions(salesApi, useCashflowScope(), params)
+  return useQuery({ ...options, enabled: options.enabled && enabled })
 }
 
 export function useSalesCalendar(month) {
@@ -84,7 +85,7 @@ export function useSalesAnalysis(period) {
   const overdue = Boolean(jobId) && overdueJobId === jobId
   const jobOptions = salesAnalysisJobQueryOptions(salesApi, scope, jobId, ANALYSIS_JOB_FINISHED)
   const job = useQuery(overdue ? { ...jobOptions, refetchInterval: false } : jobOptions)
-  const jobStatus = job.data?.status
+  const jobStatus = job.data?.status ?? (start.data?.jobId === jobId ? start.data.status : analysis.data?.runningJob?.status)
   const jobFinished = ANALYSIS_JOB_FINISHED.includes(jobStatus)
   useEffect(() => {
     if (jobFinished) client.invalidateQueries({ queryKey: analysisOptions.queryKey })
@@ -92,9 +93,9 @@ export function useSalesAnalysis(period) {
   }, [jobStatus, jobId])
   useEffect(() => {
     if (!jobId || jobFinished) return undefined
-    const timer = setTimeout(() => setOverdueJobId(jobId), ANALYSIS_JOB_WAIT_MS)
+    const timer = setTimeout(() => setOverdueJobId(jobId), jobStatus === 'PENDING' ? ANALYSIS_PENDING_WAIT_MS : ANALYSIS_JOB_WAIT_MS)
     return () => clearTimeout(timer)
-  }, [jobId, jobFinished, waitRound])
+  }, [jobId, jobFinished, jobStatus, waitRound])
   return {
     analysis,
     job: jobId ? (job.data ?? (start.data?.jobId === jobId ? start.data : analysis.data?.runningJob)) : null,
