@@ -49,6 +49,22 @@ public interface AgentJobRepository extends JpaRepository<AgentJob, Long> {
             Long storeId, AgentJobType jobType, String workflowKey, Collection<AgentJobStatus> statuses);
 
     /**
+     * 같은 매장 · 작업 종류 · 업무 키의 작업 시작을 한 번에 하나씩 하도록 잠근다 (트랜잭션이 끝나면 저절로 풀림, #165 PR #308 리뷰).
+     * 상태와 상관없이 "작업이 없을 때만 시작"을 확인할 때 쓴다. 잠글 행이 없을 수 있어 advisory lock 을 쓴다.
+     * 제안 업무 키 잠금(SuggestionRepository.lockWorkflow)과 겹치지 않게 'AI_JOB:' 과 작업 종류를 앞에 붙인다.
+     */
+    @Query(value = "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('AI_JOB:' || :jobType || ':' || CAST(:storeId AS text)"
+            + " || ':' || :workflowKey, 0))) AS l", nativeQuery = true)
+    Integer lockWorkflow(@Param("storeId") Long storeId, @Param("jobType") String jobType, @Param("workflowKey") String workflowKey);
+
+    /** 같은 매장 · 작업 종류 · 업무 키의 작업이 상태와 상관없이 하나라도 있는지 (#165 홈 분석: 하루 한 번만 자동 시작) */
+    boolean existsByStoreIdAndJobTypeAndWorkflowKey(Long storeId, AgentJobType jobType, String workflowKey);
+
+    /** 업무 키가 이 접두사로 시작하는 작업 중 이 상태들의 가장 최근 작업 (#165 홈 분석: 날짜와 상관없이 마지막 결과) */
+    Optional<AgentJob> findFirstByStoreIdAndJobTypeAndWorkflowKeyStartingWithAndStatusInOrderByIdDesc(
+            Long storeId, AgentJobType jobType, String workflowKeyPrefix, Collection<AgentJobStatus> statuses);
+
+    /**
      * 기한이 지난 진행 중 작업을 FAILED · TIMED_OUT 으로 닫는다 (#113, 기한이 오래된 것부터 limit 개).
      * 조건부 갱신이라 늦게 온 보고와 동시에 와도 한쪽만 반영된다 (db.md): 보고가 행을 잠그고 있으면 건너뛰고(SKIP LOCKED),
      * 보고가 기한을 늘렸으면 바깥 조건에서 빠진다. 발주 실행(PURCHASE_EXECUTE)은 실패로 닫지 않는다.

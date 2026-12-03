@@ -1,5 +1,7 @@
 package com.nansogong.service;
 
+import com.nansogong.dto.AgentHomeAnalysisResponse;
+import com.nansogong.dto.AgentSuggestionResponse;
 import com.nansogong.dto.HomeBriefingResponse;
 import com.nansogong.dto.HomeCalendarResponse;
 import com.nansogong.dto.HomeDataSection;
@@ -13,6 +15,8 @@ import com.nansogong.exception.HomeReadException;
 import com.nansogong.exception.WeatherLookupException;
 import com.nansogong.model.InventoryStockStatus;
 import com.nansogong.model.PurchaseOrderStatus;
+import com.nansogong.model.SuggestionStatus;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.domain.Page;
@@ -32,11 +36,13 @@ import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.function.Supplier;
 
 /** 홈 조회만 조합한다. 외부 호출 중 트랜잭션을 유지하거나 다른 도메인의 Entity/Repository를 읽지 않는다. */
+@Slf4j
 @Service
 public class HomeReadService {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
@@ -46,6 +52,9 @@ public class HomeReadService {
             InventoryStockStatus.SHORTAGE, InventoryStockStatus.NOT_INITIALIZED);
     private static final Sort ORDER_SORT = Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"));
     private static final int CALENDAR_ORDER_LIMIT = 1_000;
+    /** 브리핑의 운영 제안 칸에 넣는 결정 대기 제안 수. 전체는 제안 목록(GET …/agent/suggestions)에서 본다 */
+    static final int SUGGESTION_SIZE = 5;
+    private static final EnumSet<SuggestionStatus> WAITING_OWNER = EnumSet.of(SuggestionStatus.PENDING, SuggestionStatus.NEEDS_FIX);
 
     private final StoreService stores;
     private final SalesSummaryService sales;
@@ -54,20 +63,25 @@ public class HomeReadService {
     private final PurchaseOrderService orders;
     private final HomeHolidayService holidays;
     private final HomeEventService events;
+    private final AgentHomeAnalysisService analysis;      // 에이전트 쪽 계약: 홈 AI 운영 분석 조회 (#165)
+    private final AgentSuggestionService suggestions;     // 에이전트 쪽 계약: 사장님 제안 목록 (#142)
     private final Clock clock;
 
     @Autowired
     public HomeReadService(StoreService stores, SalesSummaryService sales, WeatherService weather,
                            InventoryStockService stock, PurchaseOrderService orders,
-                           HomeHolidayService holidays, HomeEventService events) {
-        this(stores, sales, weather, stock, orders, holidays, events, Clock.systemUTC());
+                           HomeHolidayService holidays, HomeEventService events,
+                           AgentHomeAnalysisService analysis, AgentSuggestionService suggestions) {
+        this(stores, sales, weather, stock, orders, holidays, events, analysis, suggestions, Clock.systemUTC());
     }
 
     HomeReadService(StoreService stores, SalesSummaryService sales, WeatherService weather,
                     InventoryStockService stock, PurchaseOrderService orders,
-                    HomeHolidayService holidays, HomeEventService events, Clock clock) {
+                    HomeHolidayService holidays, HomeEventService events,
+                    AgentHomeAnalysisService analysis, AgentSuggestionService suggestions, Clock clock) {
         this.stores = stores; this.sales = sales; this.weather = weather; this.stock = stock;
-        this.orders = orders; this.holidays = holidays; this.events = events; this.clock = clock;
+        this.orders = orders; this.holidays = holidays; this.events = events;
+        this.analysis = analysis; this.suggestions = suggestions; this.clock = clock;
     }
 
     public HomeOverviewResponse overview(Long memberId, Long storeId) {
@@ -98,8 +112,25 @@ public class HomeReadService {
         summary.add(receiving.available() ? "입고가 완료되지 않은 발주가 " + receiving.data().getTotalElements() + "건이에요. 실제 도착 후 입고를 확인해 주세요."
                 : "입고 대기 현황을 확인하지 못했어요.");
         return new HomeBriefingResponse(storeId, fetchedAt.atZone(SEOUL).toLocalDate(), fetchedAt, "SERVER_DATA", List.copyOf(summary),
-                inventory, receiving, HomeDataSection.unavailable("AI_ANALYSIS_NOT_CONNECTED", "AI 운영 분석은 연결 준비 중이에요"),
-                HomeDataSection.unavailable("SUGGESTION_LIST_NOT_CONNECTED", "운영 제안 목록은 연결 준비 중이에요"));
+                inventory, receiving, aiAnalysis(memberId, storeId),
+                load(() -> suggestions.list(memberId, storeId, null, WAITING_OWNER, PageRequest.of(0, SUGGESTION_SIZE)),
+                        "HOME_SUGGESTION_UNAVAILABLE", "운영 제안 목록을 불러올 수 없어요"));
+    }
+
+    /**
+     * 홈 AI 운영 분석 칸 (#165). 결과가 없거나 AI 가 연결되지 않았어도 칸은 available 이다 (result · failedJob 으로 구분한다).
+     * 조회 자체가 실패하면 그 칸만 unavailable 이고 홈의 다른 칸은 그대로 준다. 권한 실패는 감추지 않는다.
+     */
+    private HomeDataSection<AgentHomeAnalysisResponse> aiAnalysis(Long memberId, Long storeId) {
+        try {
+            return HomeDataSection.available(analysis.view(memberId, storeId));
+        } catch (ResponseStatusException error) {
+            if (error.getStatusCode().value() == 401 || error.getStatusCode().value() == 403) throw error;
+            log.warn("홈 AI 운영 분석 조회 실패: storeId={}", storeId, error);
+        } catch (RuntimeException error) {   // 저장된 결과를 읽지 못하는 경우 등. AI 쪽 문제로 홈이 실패하지 않게 한다
+            log.warn("홈 AI 운영 분석 조회 실패: storeId={}", storeId, error);
+        }
+        return HomeDataSection.unavailable("HOME_AI_ANALYSIS_UNAVAILABLE", "AI 운영 분석을 불러올 수 없어요");
     }
 
     public HomeCalendarResponse calendar(Long memberId, Long storeId, int year, int month, int radiusMeters, int page, int size) {
