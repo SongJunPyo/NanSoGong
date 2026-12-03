@@ -41,10 +41,13 @@ export function formatFinanceAmount(amount, signed = false) {
     : formatCashflowAmount(amount, signed)
 }
 
-/** 좁은 달력 칸에서는 큰 금액만 만원 단위로 줄인다. 상세에는 원 단위를 쓴다. */
+/** 좁은 달력은 만원 단위로 반올림한다. 소액·미수신을 구분하고 정확한 금액은 상세에 둔다. */
 export function financeCalendarAmount(amount, direction) {
+  if (amount == null || !Number.isFinite(Number(amount)) || Number(amount) < 0) return '—'
+  if (Number(amount) === 0) return '0'
   const sign = direction === 'OUT' ? '−' : '+'
-  return `${sign}${amount >= 100000 ? `${won(amount / 10000)}만` : won(amount)}`
+  if (amount >= 100000000) return `${sign}${won(Math.round(amount / 10000000) / 10)}억`
+  return `${sign}${amount >= 100000 ? `${won(Math.round(amount / 10000))}만` : won(amount)}`
 }
 
 /** 미래 날짜도 포함한 월 전체를 조회한다. 미수신/0 판단은 서버가 한다. */
