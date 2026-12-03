@@ -14,6 +14,7 @@ import pytest
 
 from app.graphs.sales_analysis import allowed_keys, change_signs, draft_problems, unknown_numbers, wrong_directions
 from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisDraft
+from tests.sales_analysis_fakes import change_fields
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "contracts" / "sales-analysis" / "context.response.json"
 # 그래프 상태와 같은 모양: 모델을 한 번 거친 JSON
@@ -145,9 +146,19 @@ def test_only_change_values_with_one_meaning_have_a_known_direction():
         "객단가가 12,500원 올라야 비교 기간 수준으로 돌아갑니다",
         "매출 25% 증가가 필요합니다",
         "매출이 25% 늘어야 비교 기간 수준입니다",
-        # 숫자 앞에 뜻을 뒤집는 낱말이 있으면 보지 않는다 (적자가 늘었다 = 이익이 줄었다)
+        # 가정 · 조건 · 부정 · 물음은 일어난 변화가 아니다
+        "객단가가 12,500원 증가한다면 비교 기간 수준을 회복합니다",
+        "매출이 25% 늘어난다면 회복됩니다",
+        "매출이 25% 늘었다면 좋았을 것입니다",
+        "객단가가 12,500원 올랐어야 비교 기간 수준입니다",
+        "매출이 25% 증가한 것은 아닙니다",
+        "매출이 25% 늘었다고 보기 어렵습니다",
+        "매출이 25% 늘었는지 확인이 필요합니다",
+        # 같은 문장의 숫자 앞에 뜻을 뒤집는 낱말이 있으면 보지 않는다 (적자가 늘었다 = 이익이 줄었다)
         "예상 이익 적자 폭이 29,050원 늘었습니다",
+        "적자가 비교 기간과 견주어 보면 29,050원 늘었습니다",
         "매출 감소 폭이 25% 늘었습니다",
+        "매출 증감률이 -25.0% 증가했습니다",                # 부호를 붙여 쓴 것은 방향이 아니라 표기 문제다 (프롬프트가 막는다)
     ],
 )
 def test_direction_like_the_data_or_unclear_passes(text):
@@ -162,6 +173,7 @@ def test_direction_like_the_data_or_unclear_passes(text):
         ("객단가가 62.5%나 올랐습니다", ["62.5(자료에서는 줄어든 값)"]),
         ("예상 이익이 29,050원 늘었고 179.3% 상승했습니다", ["29,050(자료에서는 줄어든 값)", "179.3(자료에서는 줄어든 값)"]),
         ("주문 수는 100% 줄었지만 매출은 25% 늘었습니다", [DOWN_25]),     # 숫자마다 바로 뒤 낱말을 본다. 100 은 방향을 모른다
+        ("적자가 났습니다. 매출은 25% 늘었어요", [DOWN_25]),              # 뜻을 뒤집는 낱말은 같은 문장 안에서만 본다
     ],
 )
 def test_direction_opposite_to_the_data_is_reported_as_written(text, wrong):
@@ -174,6 +186,30 @@ def test_value_that_went_up_cannot_be_written_as_going_down():
     assert signs == {Decimal("3"): 1, Decimal("8.3"): 1}
     assert wrong_directions("주문이 3건, 8.3% 줄었습니다", signs) == ["8.3(자료에서는 늘어난 값)"]     # 3 뒤에는 숫자가 먼저 온다
     assert wrong_directions("주문이 8.3% 늘었습니다", signs) == []
+
+
+def test_other_numbers_under_a_change_field_are_not_changes():
+    # Change 안에 증감이 아닌 숫자(일수 등)가 생겨도 증감으로 보지 않는다. 증감 값과 같은 숫자면 그 값도 방향을 모른다
+    change = {"amount": 3, "rate": 8.3, "compareDays": 7}
+
+    assert change_signs({**CONTEXT, "sales": {"salesChange": {"orderCount": change}}}) == {Decimal("3"): 1, Decimal("8.3"): 1}
+    assert Decimal("3") not in change_signs({**CONTEXT, "sales": {"salesChange": {"orderCount": {**change, "compareDays": 3}}}})
+
+
+def test_contract_example_has_only_the_change_fields_the_direction_check_knows():
+    # 이름이 Change · RatePoint 로 끝나는 칸이 늘거나 안쪽 모양이 바뀌면 여기서 걸린다. 그때는 증감 방향 검사(_numbers)를 같이 고친다.
+    # 다른 이름으로 더한 증감 칸은 여기서도 모른다 (계약 README 에 이름 규칙을 적어 두었다).
+    # 예시 파일의 칸 이름이 Spring 응답 타입과 같은지는 Java 계약 테스트(SalesAnalysisContractTest)가 확인한다
+    changes = [
+        "salesChange.salesAmount", "salesChange.orderCount", "salesChange.averageOrderValue",
+        "weekdays.averageSalesChange", "weekdays.averageOrdersChange",
+        "profitChange.expectedProfit", "profitChange.materialCost", "profitChange.operatingCost",
+    ]
+
+    assert change_fields(CONTEXT["sales"]) == {
+        *(f"{change}.{value}" for change in changes for value in ("amount", "rate")),
+        "profitChange.costRatePoint", "profitChange.profitRatePoint",
+    }
 
 
 def test_number_in_a_pending_suggestion_has_no_known_direction():
@@ -194,7 +230,14 @@ def test_opposite_direction_is_reported_with_where_it_is():
 
 def test_direction_word_in_the_next_field_is_not_attached_to_the_number():
     # observed 가 숫자로 끝나고 basis 가 방향 낱말로 시작해도 한 문장으로 읽지 않는다
-    split = draft(causes=[cause("객단가 변화율은 62.5%", "상승한 주문 수와 함께 본 값입니다")])
+    split = draft(causes=[cause("객단가 변화율은 62.5%", "올랐습니다만 주문 수와 함께 봐야 합니다")])
+
+    assert draft_problems(split, CONTEXT) == []
+
+
+def test_month_and_day_in_different_fields_are_not_read_as_one_date():
+    # 10월 · 2일(일수)은 각각 맥락에 있다. 칸이 달라서 "10월 2일"(맥락에 없는 날짜)로 읽지 않는다
+    split = draft(causes=[cause("매출이 높았던 달은 10월", "2일 치 판매 자료 기준")])
 
     assert draft_problems(split, CONTEXT) == []
 

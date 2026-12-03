@@ -25,7 +25,7 @@
 - 반올림한 값("약 63%") · 단위를 바꾼 값("2만원" · "3천원" · "4배")은 맥락에 없는 숫자로 본다
 - 검토 대기 제안의 제목 · 요약에 적힌 숫자 · 날짜는 적힌 그대로 인용할 수 있다 ("1만원 할인")
 - 증감 방향을 자료와 반대로 쓴 숫자를 잡는다 (#346: -25.0 인데 "25% 늘었습니다"). 확실할 때만 잡는다 (잘못 잡으면 분석 전체가 실패할 수 있다):
-  증감 칸(이름이 Change · RatePoint 로 끝나는 칸 아래)에서 부호가 하나로만 나오고 다른 칸 · 제안 글에는 없는 값
+  증감 값(이름이 Change 로 끝나는 칸 아래의 amount · rate, 이름이 RatePoint 로 끝나는 칸) 중 부호가 하나로만 나오고 다른 칸 · 제안 글에는 없는 값
   바로 뒤에 반대쪽 낱말(늘었 · 증가했 · 올랐 / 줄었 · 감소했 · 떨어졌 …)이 붙었을 때
 - 한계 (숫자가 맥락에 있는지와 위의 증감 방향만 본다. 그 밖의 뜻은 보지 않는다)
   - 맥락에 있는 숫자를 다른 항목에 붙인 문장 (매출 증감률을 이익 증감률로, 건수 3 을 "3%" 로)
@@ -69,7 +69,7 @@ DATE_VALUE = re.compile(r"(\d{4}-\d{2}-\d{2})(?:T.*)?")
 TOKEN = re.compile(
     r"(?<!\d)(?:"
     r"(?P<iso>\d{4}-\d{2}-\d{2})"
-    r"|(?P<month>\d{1,2})월\s*(?P<day>\d{1,2})일"
+    r"|(?P<month>\d{1,2})월[ \t]*(?P<day>\d{1,2})일"                      # 줄바꿈은 건너뛰지 않는다 (칸을 줄바꿈으로 잇는다)
     r"|(?P<number>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?P<unit>[년월일만천억배])?"    # 쉼표는 천 단위 자리에만
     r")(?!\d)"
 )
@@ -138,33 +138,44 @@ def unknown_numbers(text: str, allowed: set[tuple]) -> list[str]:
     return [written for written, key in _tokens(text) if key not in allowed]
 
 
-# 숫자 바로 뒤에 붙은 "일어난 변화" 낱말만 그 숫자의 방향으로 본다: "25% 줄었습니다" · "5,000원이나 늘어난"
-# - 사이에는 단위와 정도 표현만 둔다. 조사 · 쉼표 · 줄바꿈이 끼면 다른 항목 이야기일 수 있다 ("25%는 주문 증가에도 …")
+# 숫자 바로 뒤에 붙은 "일어났다" 고 말하는 낱말만 그 숫자의 방향으로 본다: "25% 줄었습니다" · "5,000원이나 늘었고"
+# - 사이에는 단위와 정도 표현만 둔다. 조사 · 쉼표 · 줄바꿈이 끼면 다른 항목 이야기일 수 있다 ("25%는 주문이 늘었는데도 …")
+# - 과거형이 문장을 맺거나 잇는 꼴만 본다 (…습니다 · …어요 · …고 · …지만 · …다). 가정 · 조건 · 물음은 보지 않는다
+#   ("늘었다면" · "올랐어야" · "늘었는지" · "늘었다고 보기 어렵습니다"), 꾸미는 꼴도 보지 않는다 ("증가한다면" · "증가한 것은 아닙니다")
 # - 넣지 않는 낱말: "많다 · 적다" (어느 기간 기준인지에 따라 뒤집힌다: "지난주가 458,000원 많았어요"),
 #   명사 · 목표 꼴 ("25% 증가가 필요합니다" · "12,500원 올라야")
 DIRECTION_AFTER = re.compile(
     r"(?:%p|%|원|건|개)?(?:이나|나|가량|정도|씩)?[ \t]*(?:"
-    r"(?P<up>늘었|늘어났|늘어난|증가했|증가한|올랐|상승했|상승한)"
-    r"|(?P<down>줄었|줄어들었|줄어든|감소했|감소한|떨어졌|떨어진|내렸|하락했|하락한))"
+    r"(?P<up>늘었|늘어났|증가했|증가하였|올랐|상승했)"
+    r"|(?P<down>줄었|줄어들었|감소했|감소하였|떨어졌|내렸|하락했)"
+    r")(?:습니다|어요|고|지만|으며|으나|는데|다(?=[\s.,!]|$))"
 )
-# 숫자 앞 가까이에 이 낱말이 있으면 뜻이 뒤집힐 수 있어 보지 않는다: "적자 폭이 29,050원 늘었습니다" · "감소 폭이 25% 늘었습니다"
-REVERSING_BEFORE = re.compile(r"손실|적자|감소|하락|증가|상승|폭")
-REVERSING_WINDOW = 12
+# 같은 문장의 숫자 앞에 이 낱말이 있으면 뜻이 뒤집힐 수 있어 보지 않는다: "적자가 비교 기간보다 29,050원 늘었습니다" · "감소 폭이 25% 늘었습니다"
+REVERSING_BEFORE = re.compile(r"손실|적자|마이너스|감소|하락|증가|상승|폭")
+SENTENCE_START = re.compile(r"[.!?]\s|\n")           # "25.0" 의 소수점은 문장 끝이 아니다
 
 
-def _numbers(value: Any, in_change: bool = False):
-    """dict · list 안쪽의 숫자를 (증감 칸 아래인지, 값) 으로. 증감 칸은 이름이 Change · RatePoint 로 끝난다 (reorderPoint 는 증감이 아니다). 글에 적힌 숫자도 센다."""
+CHANGE_VALUE_NAMES = frozenset({"amount", "rate"})      # 증감 칸 안에서 증감 값을 담는 칸 (Spring SalesSummaryResponse.Change)
+
+
+def _numbers(value: Any, name: str | None = None, in_change: bool = False):
+    """dict · list 안쪽의 숫자를 (증감 값인지, 값) 으로. 글에 적힌 숫자도 센다 (증감 값이 아니다).
+
+    증감 값은 둘뿐이다: 이름이 Change 로 끝나는 칸 아래의 amount · rate, 이름이 RatePoint 로 끝나는 칸 (reorderPoint 는 아니다).
+    Change 아래에 다른 숫자(일수 등)가 생겨도 증감으로 보지 않는다. 계약 예시의 증감 칸 목록은 테스트가 지킨다.
+    """
     if isinstance(value, dict):
         for key, child in value.items():
-            yield from _numbers(child, in_change or key.endswith(("Change", "RatePoint")))
+            yield from _numbers(child, key, in_change or key.endswith("Change"))
     elif isinstance(value, list):
         for child in value:
-            yield from _numbers(child, in_change)
+            yield from _numbers(child, name, in_change)
     elif isinstance(value, str):
         if not DATE_VALUE.fullmatch(value):         # 날짜의 연 · 월 · 일은 단위 없이 쓸 수 없는 숫자라 세지 않는다
             yield from ((False, key[1]) for _, key in _tokens(value) if key[0] == "number" and key[2] is None)
     elif isinstance(value, int | float) and not isinstance(value, bool):
-        yield in_change, Decimal(str(value))
+        is_change = (in_change and name in CHANGE_VALUE_NAMES) or (name or "").endswith("RatePoint")
+        yield is_change, Decimal(str(value))
 
 
 def change_signs(context: dict[str, Any]) -> dict[Decimal, int]:
@@ -175,8 +186,8 @@ def change_signs(context: dict[str, Any]) -> dict[Decimal, int]:
     """
     seen: dict[Decimal, set[int]] = {}
     quoted = [s.get(key) for s in context["pendingSuggestions"] for key in ("title", "summary")]
-    for in_change, number in _numbers([context["sales"], quoted]):
-        sign = (number > 0) - (number < 0) if in_change else 0     # 0: 증감이 아닌 곳에 있는 값 · 증감 0
+    for is_change, number in _numbers([context["sales"], quoted]):
+        sign = (number > 0) - (number < 0) if is_change else 0     # 0: 증감이 아닌 곳에 있는 값 · 증감 0
         seen.setdefault(abs(number), set()).add(sign)
     return {number: next(iter(signs)) for number, signs in seen.items() if signs in ({1}, {-1})}
 
@@ -194,8 +205,11 @@ def wrong_directions(text: str, signs: dict[Decimal, int]) -> list[str]:
         said = DIRECTION_AFTER.match(text, match.end())
         if sign is None or said is None or (said["up"] is not None) == (sign > 0):
             continue
-        if not REVERSING_BEFORE.search(text, max(0, match.start() - REVERSING_WINDOW), match.start()):
-            wrong.append(f"{match[0]}(자료에서는 {'늘어난' if sign > 0 else '줄어든'} 값)")
+        before = text[:match.start()]
+        sentence = before[max((end.end() for end in SENTENCE_START.finditer(before)), default=0):]
+        if before.endswith(("-", "−")) or REVERSING_BEFORE.search(sentence):    # "-25% 증가했습니다" 는 부호 표기 문제다
+            continue
+        wrong.append(f"{match[0]}(자료에서는 {'늘어난' if sign > 0 else '줄어든'} 값)")
     return wrong
 
 
