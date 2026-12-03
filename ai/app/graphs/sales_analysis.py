@@ -24,9 +24,13 @@
   한 달 치 맥락에는 1 ~ 30일이 다 있어서, 구분하지 않으면 지어낸 "15%" 가 15일 때문에 통과한다
 - 반올림한 값("약 63%") · 단위를 바꾼 값("2만원" · "3천원" · "4배")은 맥락에 없는 숫자로 본다
 - 검토 대기 제안의 제목 · 요약에 적힌 숫자 · 날짜는 적힌 그대로 인용할 수 있다 ("1만원 할인")
-- 한계 (숫자가 맥락에 있는지만 본다. 뜻은 보지 않는다)
+- 증감 방향을 자료와 반대로 쓴 숫자를 잡는다 (#346: -25.0 인데 "25% 늘었습니다"). 확실할 때만 잡는다 (잘못 잡으면 분석 전체가 실패할 수 있다):
+  증감 칸(이름이 Change · RatePoint 로 끝나는 칸 아래)에서 부호가 하나로만 나오고 다른 칸 · 제안 글에는 없는 값
+  바로 뒤에 반대쪽 낱말(늘었 · 증가했 · 올랐 / 줄었 · 감소했 · 떨어졌 …)이 붙었을 때
+- 한계 (숫자가 맥락에 있는지와 위의 증감 방향만 본다. 그 밖의 뜻은 보지 않는다)
   - 맥락에 있는 숫자를 다른 항목에 붙인 문장 (매출 증감률을 이익 증감률로, 건수 3 을 "3%" 로)
-  - 증감 방향을 반대로 쓴 문장 (-25.0 인데 "25% 늘었습니다")
+  - 증감 방향 검사가 넘기는 문장: 같은 값이 다른 칸에도 있을 때, 낱말이 숫자에서 떨어져 있거나 앞에 있을 때("증가율 25%"),
+    목록에 없는 낱말로 썼을 때("25% 많아요" · "25% 증가"), 숫자 앞에 뜻을 뒤집는 낱말이 있을 때("적자 폭이 …")
   - 기간 밖 날짜: 자료 기준 시각 · 비용 미확인 달(1일) · 제안 기준일도 맥락의 날짜라 통과한다
   - "11/2" · "2026.11.02" 같은 날짜 표기는 맞는 날짜여도 없는 숫자로 본다 (프롬프트가 표기를 정한다)
 """
@@ -46,7 +50,7 @@ from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisDraft, 
 from app.prompts import render
 
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "sales-analysis/1"
+GRAPH_VERSION = "sales-analysis/2"              # 2: 증감 방향 검사 (#346)
 MAX_REVISIONS = 2                               # 검사에 걸렸을 때 다시 쓰게 하는 횟수 (쿠폰 제안과 같다)
 NONE = "(없음)"
 DAY_COUNT_NAMES = frozenset({"days", "receivedDays", "compareDays"})    # 맥락에서 일수를 담은 칸
@@ -134,21 +138,87 @@ def unknown_numbers(text: str, allowed: set[tuple]) -> list[str]:
     return [written for written, key in _tokens(text) if key not in allowed]
 
 
+# 숫자 바로 뒤에 붙은 "일어난 변화" 낱말만 그 숫자의 방향으로 본다: "25% 줄었습니다" · "5,000원이나 늘어난"
+# - 사이에는 단위와 정도 표현만 둔다. 조사 · 쉼표 · 줄바꿈이 끼면 다른 항목 이야기일 수 있다 ("25%는 주문 증가에도 …")
+# - 넣지 않는 낱말: "많다 · 적다" (어느 기간 기준인지에 따라 뒤집힌다: "지난주가 458,000원 많았어요"),
+#   명사 · 목표 꼴 ("25% 증가가 필요합니다" · "12,500원 올라야")
+DIRECTION_AFTER = re.compile(
+    r"(?:%p|%|원|건|개)?(?:이나|나|가량|정도|씩)?[ \t]*(?:"
+    r"(?P<up>늘었|늘어났|늘어난|증가했|증가한|올랐|상승했|상승한)"
+    r"|(?P<down>줄었|줄어들었|줄어든|감소했|감소한|떨어졌|떨어진|내렸|하락했|하락한))"
+)
+# 숫자 앞 가까이에 이 낱말이 있으면 뜻이 뒤집힐 수 있어 보지 않는다: "적자 폭이 29,050원 늘었습니다" · "감소 폭이 25% 늘었습니다"
+REVERSING_BEFORE = re.compile(r"손실|적자|감소|하락|증가|상승|폭")
+REVERSING_WINDOW = 12
+
+
+def _numbers(value: Any, in_change: bool = False):
+    """dict · list 안쪽의 숫자를 (증감 칸 아래인지, 값) 으로. 증감 칸은 이름이 Change · RatePoint 로 끝난다 (reorderPoint 는 증감이 아니다). 글에 적힌 숫자도 센다."""
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield from _numbers(child, in_change or key.endswith(("Change", "RatePoint")))
+    elif isinstance(value, list):
+        for child in value:
+            yield from _numbers(child, in_change)
+    elif isinstance(value, str):
+        if not DATE_VALUE.fullmatch(value):         # 날짜의 연 · 월 · 일은 단위 없이 쓸 수 없는 숫자라 세지 않는다
+            yield from ((False, key[1]) for _, key in _tokens(value) if key[0] == "number" and key[2] is None)
+    elif isinstance(value, int | float) and not isinstance(value, bool):
+        yield in_change, Decimal(str(value))
+
+
+def change_signs(context: dict[str, Any]) -> dict[Decimal, int]:
+    """방향을 알 수 있는 증감 값(부호를 뗀 값) → 1 늘어남 · -1 줄어듦. context 는 allowed_keys 와 같은 모양이다.
+
+    증감 칸에서 부호가 하나로만 나오고, 다른 칸 · 검토 대기 제안 글에는 없는 값만 넣는다.
+    같은 숫자가 다른 뜻으로도 있으면 문장의 숫자가 어느 쪽인지 알 수 없다 (증감 -5000 과 취소 금액 5000).
+    """
+    seen: dict[Decimal, set[int]] = {}
+    quoted = [s.get(key) for s in context["pendingSuggestions"] for key in ("title", "summary")]
+    for in_change, number in _numbers([context["sales"], quoted]):
+        sign = (number > 0) - (number < 0) if in_change else 0     # 0: 증감이 아닌 곳에 있는 값 · 증감 0
+        seen.setdefault(abs(number), set()).add(sign)
+    return {number: next(iter(signs)) for number, signs in seen.items() if signs in ({1}, {-1})}
+
+
+def wrong_directions(text: str, signs: dict[Decimal, int]) -> list[str]:
+    """증감 방향을 자료와 반대로 쓴 숫자 (적힌 그대로 + 자료의 방향, 적힌 순서). 빈 목록이면 통과.
+
+    방향을 알 수 있는 값(signs) 바로 뒤에 반대쪽 낱말이 붙었을 때만 잡는다. 애매하면 넘긴다 (DIRECTION_AFTER · REVERSING_BEFORE).
+    """
+    wrong = []
+    for match in TOKEN.finditer(text):
+        if not match["number"] or match["unit"]:    # 날짜 · 단위(일 · 만 · 배 …)가 붙은 숫자는 증감 값이 아니다
+            continue
+        sign = signs.get(Decimal(match["number"].replace(",", "")))
+        said = DIRECTION_AFTER.match(text, match.end())
+        if sign is None or said is None or (said["up"] is not None) == (sign > 0):
+            continue
+        if not REVERSING_BEFORE.search(text, max(0, match.start() - REVERSING_WINDOW), match.start()):
+            wrong.append(f"{match[0]}(자료에서는 {'늘어난' if sign > 0 else '줄어든'} 값)")
+    return wrong
+
+
 def draft_problems(draft: SalesAnalysisDraft, context: dict[str, Any]) -> list[str]:
     """이 출력을 저장하면 안 되는 이유들. 빈 목록이면 통과.
 
     suggestionId 가 목록에 없거나 유형이 다르면 Spring 이 400 으로 거절해 작업이 실패하므로 여기서 먼저 잡는다.
     """
     allowed = allowed_keys(context)
+    signs = change_signs(context)
     pending = {s["suggestionId"]: s["suggestionType"] for s in context["pendingSuggestions"]}
     problems: list[str] = []
 
-    texts = [(f"원인 {i}", f"{cause.observed} {cause.basis}") for i, cause in enumerate(draft.causes, 1)]
-    texts += [(f"운영 제안 {i}", f"{action.title} {action.reason}") for i, action in enumerate(draft.actions, 1)]
+    # 칸은 줄바꿈으로 잇는다 (앞 칸 끝의 숫자에 뒤 칸 첫 낱말이 붙어 증감 방향으로 읽히지 않게)
+    texts = [(f"원인 {i}", f"{cause.observed}\n{cause.basis}") for i, cause in enumerate(draft.causes, 1)]
+    texts += [(f"운영 제안 {i}", f"{action.title}\n{action.reason}") for i, action in enumerate(draft.actions, 1)]
     for label, text in texts:
         unknown = unknown_numbers(text, allowed)
         if unknown:
             problems.append(f"{label}: 받은 자료에 없는 숫자 {', '.join(unknown)}")
+        wrong = wrong_directions(text, signs)
+        if wrong:
+            problems.append(f"{label}: 증감 방향이 자료와 반대인 숫자 {', '.join(wrong)}")
 
     for i, action in enumerate(draft.actions, 1):
         if action.suggestion_id is None:
