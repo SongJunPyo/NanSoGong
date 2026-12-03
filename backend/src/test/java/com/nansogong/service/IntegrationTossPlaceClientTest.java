@@ -51,6 +51,9 @@ class IntegrationTossPlaceClientTest {
         assertThat(ext("http://mock:8080/tossplace/api-public/openapi/v1", null, null).tossplaceMock()).isTrue();
         assertThat(ext("https://open-api.tossplace.com/api-public/openapi/v1", "a", " ").tossplaceConfigured()).isFalse();
         assertThat(ext("https://open-api.tossplace.com/api-public/openapi/v1", "a", "b").tossplaceConfigured()).isTrue();
+        assertThat(ext("http://open-api.tossplace.com/api-public/openapi/v1", "a", "b").tossplaceConfigured()).isFalse();
+        assertThat(ext("http://mock:8080/api-public/openapi/v1", "a", "b").tossplaceConfigured()).isFalse();      // 목업 경로가 아니면 http 는 이 PC 안만
+        assertThat(ext("http://127.0.0.1:9999/api-public/openapi/v1", "a", "b").tossplaceConfigured()).isTrue(); // 테스트용 가짜 서버
     }
 
     private static AppProperties props(String baseUrl, String key, String secret) {
