@@ -32,7 +32,8 @@ Python(`ai/tests/test_forecast_models.py`)과 Spring(`backend/.../contract/Forec
 - **`historyTo` 는 `completeThrough`(판매를 다 받은 마지막 날, 연동의 `sync_state`) 이하**입니다. 다 받지 못한 날을 분석 기간에 넣으면 늦게 들어올 판매가 0 으로 굳기 때문입니다.
   - 그래서 `historyTo` 와 `targetFrom` 사이에 빈 날이 생길 수 있습니다 (예: 어제 판매를 다 받지 못했으면 `historyTo` = 그저께, `targetFrom` = 오늘). Python 은 빈 날을 허용합니다.
   - 빈 날만큼 예측 기간이 짧아집니다 (예측 끝 날짜는 `historyTo` + 14일 이내, 아래). 판매 수집이 14일 넘게 멈추면 예측할 날이 없습니다.
-  - **지금 Spring 예측 입력은 POS 마지막 동기화 날짜(한국)의 전날을 `historyTo`로 씁니다.** 연동 도메인은 `sync_state.order.completeThrough` 조회·기록 계약을 제공하지만 실제 POS 판매 수집기와 예측 입력의 호출은 아직 연결되지 않았습니다. 연결할 때 `historyTo = min(동기화 날짜의 전날, completeThrough)`로 바꾸고, 완료일을 모르는 매장은 예측하지 않습니다 (#296).
+  - **Spring 예측 입력은 `historyTo = min(POS 마지막 동기화 날짜(한국)의 전날, completeThrough)` 를 씁니다.** 동기화한 당일은 판매가 덜 들어왔을 수 있어 넣지 않습니다. 완료일은 `IntegrationService.salesCompleteThrough` 로 읽고, 완료일을 모르는 매장은 예측하지 않습니다 (#296).
+  - 실제 POS 판매 수집기는 아직 완료일을 기록하지 않습니다 (데모 데이터만 채움). 그래서 지금은 완료일이 들어 있는 매장만 예측합니다.
 - `dailySales` 는 `historyFrom` ~ `historyTo` 의 **모든 날을 한 번씩** 담습니다 (순서는 상관없음). 빠지거나 겹치면 400.
 - **분석 기간은 28일**(`historyTo` 포함 28일)입니다. 모델의 과거 판매 피처가 가장 멀리 보는 날이 데이터 마지막 날의 27일 전입니다. Python 이 받는 최소 길이는 예측기가 정하고(`lgbm-v2` 28일, 임시 예측기 `placeholder-ma` 14일), 최대는 1096일입니다.
 - 예측 기간은 `historyTo` 다음 날 이후이고, **예측 끝 날짜(`targetTo`)는 `historyTo` + 14일 이내**입니다. 모델이 데이터 마지막 날 다음 14일만 예측하기 때문입니다. 빈 날이 생기면 그만큼 예측 기간이 짧아집니다. 넘으면 400.

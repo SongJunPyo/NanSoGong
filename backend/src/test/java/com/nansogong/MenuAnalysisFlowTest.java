@@ -52,6 +52,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *   라떼 (커피):       M002. 기준 4잔 중 1 취소 → 3잔 (15000) / 비교 6잔 → −50%
  *   크로플 (디저트):   M003. 기준 2개 할인 600 (9000) / 비교 3개 → −33.3%
  *   신메뉴 (커피):     M006. 기준 3잔 (18000) / 비교 없음 → NO_PREVIOUS_SALES
+ *                      (첫 판매 11-22 는 판매 기록 첫 14일(11-11 ~ 11-24) 안이라 출시일로 보지 않는다 → RECENTLY_LAUNCHED 아님)
  *   녹차 (음료):       판매 없음 → 0
  *   단종 (커피, 비활성): 판매 없음 → 행에 없음
  *   M004 쇼핑백: 제외(EXCLUDED) 10개 1000 / M005 시즌 음료: 연결 행 없음(미연결) 1잔 5500
@@ -141,6 +142,9 @@ class MenuAnalysisFlowTest {
                 .andExpect(jsonPath("$.menus[1].eligible").value(false))
                 .andExpect(jsonPath("$.menus[1].excludedReason").value("NO_PREVIOUS_SALES"))
                 .andExpect(jsonPath("$.menus[1].changeRate").value(nullValue()))
+                .andExpect(jsonPath("$.menus[1].firstSoldDate").value("2026-11-22"))
+                .andExpect(jsonPath("$.menus[0].firstSoldDate").value("2026-11-11"))      // 두 코드 중 이른 날 (A1 은 11-19)
+                .andExpect(jsonPath("$.menus[4].firstSoldDate").value(nullValue()))       // 판매 기록 없음
                 .andExpect(jsonPath("$.menus[4].quantity").value(0))
                 .andExpect(jsonPath("$.menus[4].excludedReason").value("NO_PREVIOUS_SALES"))
                 .andExpect(jsonPath("$.popular[*].name").value(contains("아메리카노", "라떼", "크로플")))
@@ -151,6 +155,41 @@ class MenuAnalysisFlowTest {
                 .andExpect(jsonPath("$.unlinked[1].status").value("UNMAPPED"))
                 .andExpect(jsonPath("$.unlinked[1].posName").value("시즌 음료"))
                 .andExpect(jsonPath("$.unlinked[1].revenue").value(5500));
+    }
+
+    /**
+     * 출시 직후 (#311). 판매 기록은 11-11 부터라 11-25 이후 첫 판매만 출시일로 본다.
+     *   말차 (커피): M007. 11-20 판매는 모두 취소(판매 아님) → 첫 판매 11-25. 12-08 · 12-09 · 12-10 에 1잔씩
+     *   12-09 하루 분석 → 비교 12-08 < 11-25 + 14일(12-09) → RECENTLY_LAUNCHED / 12-10 하루 분석 → 비교 12-09 → 대상
+     */
+    @Test
+    void 비교_기간이_첫_판매_후_14일_안에_걸리면_출시_직후로_대상이_아니다() throws Exception {
+        jdbc.update("UPDATE integration SET last_synced_at = ? WHERE integration_id IN (?, ?)",
+                Timestamp.from(OffsetDateTime.parse("2026-12-31T23:00:00+09:00").toInstant()), pos1, pos2);
+        Long matchaId = menu("말차", "커피");
+        map(pos1, "M007", matchaId);
+        sale(pos1, "L0", "2026-11-20T10:00:00+09:00", "M007", "말차", 6000, 1, 1, 0);   // 모두 취소
+        sale(pos1, "L1", "2026-11-25T10:00:00+09:00", "M007", "말차", 6000, 2, 0, 0);
+        sale(pos1, "L2", "2026-12-08T10:00:00+09:00", "M007", "말차", 6000, 1, 0, 0);
+        sale(pos1, "L3", "2026-12-09T10:00:00+09:00", "M007", "말차", 6000, 1, 0, 0);
+        sale(pos1, "L4", "2026-12-10T10:00:00+09:00", "M007", "말차", 6000, 1, 0, 0);
+
+        analyze("2026-12-09", "2026-12-09")
+                .andExpect(jsonPath("$.menus[?(@.name == '말차')].firstSoldDate").value(contains("2026-11-25")))
+                .andExpect(jsonPath("$.menus[?(@.name == '말차')].eligible").value(contains(false)))
+                .andExpect(jsonPath("$.menus[?(@.name == '말차')].excludedReason").value(contains("RECENTLY_LAUNCHED")))
+                .andExpect(jsonPath("$.popular").value(empty()));
+        analyze("2026-12-10", "2026-12-10")
+                .andExpect(jsonPath("$.menus[?(@.name == '말차')].eligible").value(contains(true)))
+                .andExpect(jsonPath("$.popular[*].name").value(contains("말차")));
+
+        // 지금 연결 기준: M007 을 라떼에 연결하면 라떼의 첫 판매일은 두 코드 중 이른 11-12 → 출시 직후가 아니다
+        mappingRepository.findByIntegrationIdAndPosMenuCodeAndPosOptionCode(pos1, "M007", "").orElseThrow().mapTo(latteId);
+        mappingRepository.flush();
+        analyze("2026-12-09", "2026-12-09")
+                .andExpect(jsonPath("$.menus[?(@.name == '라떼')].firstSoldDate").value(contains("2026-11-12")))
+                .andExpect(jsonPath("$.menus[?(@.name == '라떼')].eligible").value(contains(true)))
+                .andExpect(jsonPath("$.menus[?(@.name == '말차')].firstSoldDate").value(contains(nullValue())));
     }
 
     @Test

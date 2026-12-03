@@ -351,3 +351,8 @@ public class InventoryItemNotFoundException extends BusinessException {
 - limitations는 비교 조건을 나타내는 문자열 배열이다. 오늘 이후 제외는 `TODAY_AND_FUTURE_EXCLUDED`, 전·중 기간 간격은 `NON_ADJACENT_BASELINE`, 비교 운영일 없음은 `NO_OPERATING_DAYS_IN_RANGE`, 매출 미수신은 `SALES_NOT_FULLY_RECEIVED`다. 비교 창·증감 필드는 nullable이다.
 - 집계 기록이 한 요청에 100,000건을 넘으면 기간/페이지 크기 축소를 요청하는 503을 준다.
 - 오류는 조회 전용 `{code,message}`다. 기간/형식/페이지는 `400 COUPON_INVALID_REQUEST`, 남의 매장은 `403 FORBIDDEN`, 없는/다른 매장 쿠폰은 `404 COUPON_NOT_FOUND`, 일시 DB 장애는 `503 COUPON_UNAVAILABLE`, 집계 상한은 `503 COUPON_USAGE_RECORD_LIMIT`, 그 밖은 `500 COUPON_INTERNAL_ERROR`다. 오류 원문 · 원본 거래 · 인증 정보는 응답이나 로그에 넣지 않는다.
+
+## 저장 입출금 출처
+
+- 기존 `sales/cashflow` 응답은 `origin: { source, demoThrough }`를 추가한다. 출처 조회는 `IntegrationService.financialOrigin(storeId)` 계약을 사용하며 sales가 다른 도메인의 repository를 읽지 않는다. 업무 경계는 [금융 수신 계약과 데모 분리](domain.md#금융-수신-계약과-데모-분리)를 따른다.
+- `DEMO`는 명시된 시연 저장 기록, `STORED_UNVERIFIED`는 출처 누락·혼합·실제 수집 미검증이다. 실제 금융 수집을 뜻하는 응답 코드는 제공하지 않는다. 금액·미수신 null·연동 상태·마지막 동기화 판단은 기존 API 계약을 유지한다.

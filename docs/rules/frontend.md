@@ -261,3 +261,7 @@ frontend/src/
 
 - `cd frontend && npm run lint && npm run build`
 - 패키지 설치는 `npm ci`. lock 파일을 바꿀 때만 `npm install` 후 lock을 커밋한다.
+
+## 금융 기록 출처 표시
+
+- 캘린더와 날짜별 거래 상세 Sheet는 같은 `financeOriginNotice`로 출처를 안내한다. `origin.source=DEMO`에만 시연 자료·미래 예시 안내와 `demoThrough`를 표시한다. 출처 누락·혼합은 실제 은행 수집 미검증으로 안내하며 연결 상태나 거래 금액으로 실제 자료를 추정하지 않는다. 상세 내역의 로딩·오류·빈 목록에도 출처 안내를 유지한다. 상품 후보의 독립 시연 자금과 저장 입출금 출처는 별개다.

@@ -121,6 +121,26 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
             """, nativeQuery = true)
     List<MenuSum> sumByPosMenuCode(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to);
 
+    /**
+     * (POS 연동, POS 메뉴 코드)별 첫 판매 영업일 'YYYY-MM-DD' (#311 메뉴 분석의 출시 직후 제외).
+     * 모두 취소된 줄(quantity = canceled_quantity)은 판매로 보지 않는다. 판매가 있는 코드만 나온다
+     */
+    @Query(value = """
+            SELECT so.integration_id AS "integrationId", soi.pos_menu_code AS "posMenuCode",
+                   to_char(MIN(so.business_date), 'YYYY-MM-DD') AS "firstSoldDate"
+            FROM sales_order so
+            JOIN sales_order_item soi ON soi.sales_order_id = so.sales_order_id
+            WHERE so.store_id = :storeId AND soi.quantity > soi.canceled_quantity
+            GROUP BY so.integration_id, soi.pos_menu_code
+            """, nativeQuery = true)
+    List<MenuFirstSold> findFirstSoldByPosMenuCode(@Param("storeId") Long storeId);
+
+    interface MenuFirstSold {
+        Long getIntegrationId();
+        String getPosMenuCode();
+        String getFirstSoldDate();
+    }
+
     interface MenuSum {
         Long getIntegrationId();
         String getPosMenuCode();
