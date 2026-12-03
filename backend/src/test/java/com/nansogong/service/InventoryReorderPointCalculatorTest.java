@@ -103,6 +103,58 @@ class InventoryReorderPointCalculatorTest {
         assertThat(result.basis()).containsEntry("reason", "NOT_ENOUGH_HISTORY").containsEntry("sampleCount", 27);
     }
 
+    // ---- 처음 시작하는 품목 (판매 기록이 표본 28개만큼 쌓이기 전) ----
+
+    @Test
+    void 판매_7일_이상이고_표본이_모자라면_하루_최대_소모에_보호_기간을_곱한다() {
+        List<Sample> samples = IntStream.rangeClosed(1, 8)
+                .mapToObj(i -> new Sample(DAY1.plusDays(i), BigDecimal.valueOf(1500), null))
+                .toList();
+
+        Result result = InventoryReorderPointCalculator.calculate(3, null, samples,
+                new InventoryReorderPointCalculator.Early(7, new BigDecimal("820"), new BigDecimal("500")));
+
+        // 820 × 3일 = 2,460 (사장님 예상보다 실제 판매 기록이 먼저다)
+        assertThat(result.autoReorderPoint()).isEqualByComparingTo("2460.000");
+        assertThat(result.basis()).containsEntry("method", "EARLY_MAX_USE").containsEntry("salesDays", 7)
+                .doesNotContainKey("reason");
+        assertThat((BigDecimal) result.basis().get("maxDailyUse")).isEqualByComparingTo("820");
+    }
+
+    @Test
+    void 판매_6일이면_사장님_예상_하루_사용량에_보호_기간과_1_5배를_곱한다() {
+        Result result = InventoryReorderPointCalculator.calculate(3, null, List.of(),
+                new InventoryReorderPointCalculator.Early(6, new BigDecimal("820"), new BigDecimal("500")));
+
+        // 500 × 3일 × 1.5 = 2,250
+        assertThat(result.autoReorderPoint()).isEqualByComparingTo("2250.000");
+        assertThat(result.basis()).containsEntry("method", "OWNER_ESTIMATE").containsEntry("salesDays", 6);
+        assertThat((BigDecimal) result.basis().get("expectedDailyUse")).isEqualByComparingTo("500");
+        assertThat((BigDecimal) result.basis().get("safetyFactor")).isEqualByComparingTo("1.5");
+    }
+
+    @Test
+    void 판매_6일이고_사장님_예상도_없으면_미산정이다() {
+        Result result = InventoryReorderPointCalculator.calculate(3, null, List.of(),
+                new InventoryReorderPointCalculator.Early(6, new BigDecimal("820"), null));
+
+        assertThat(result.autoReorderPoint()).isNull();
+        assertThat(result.basis()).containsEntry("reason", "NOT_ENOUGH_HISTORY").containsEntry("salesDays", 6);
+    }
+
+    @Test
+    void 표본이_28개면_초기_단계보다_과거_실제_소모가_먼저다() {
+        List<Sample> samples = IntStream.rangeClosed(1, 28)
+                .mapToObj(i -> new Sample(DAY1.plusDays(i), BigDecimal.valueOf(50), null))
+                .toList();
+
+        Result result = InventoryReorderPointCalculator.calculate(3, null, samples,
+                new InventoryReorderPointCalculator.Early(30, new BigDecimal("900"), new BigDecimal("500")));
+
+        assertThat(result.basis()).containsEntry("method", "ACTUAL_USAGE");
+        assertThat(result.autoReorderPoint()).isEqualByComparingTo("50.000");
+    }
+
     @Test
     void 결과는_소수_셋째_자리에서_반올림한다() {
         List<Sample> samples = IntStream.rangeClosed(1, 28)

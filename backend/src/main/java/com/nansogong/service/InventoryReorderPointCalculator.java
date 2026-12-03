@@ -18,7 +18,13 @@ import java.util.Objects;
  *        자동 기준 = E(n) + max(0, 95% 분위수(실제 − 예측))
  *   ② 아니면 실제 소모 표본이 {@value #MIN_SAMPLES}개 이상이면 (ACTUAL_USAGE, #327 임시 기준)
  *        자동 기준 = 95% 분위수(실제)
- *   ③ 둘 다 아니면 미산정 (reason NOT_ENOUGH_HISTORY)
+ *   처음 시작하는 품목 (표본이 {@value #MIN_SAMPLES}개가 되기 전):
+ *   ③ 판매 기록이 {@value #MIN_EARLY_DAYS}일 이상이면 (EARLY_MAX_USE)
+ *        자동 기준 = 지금까지 하루 최대 소모 × 보호 기간 (보수적으로)
+ *   ④ 아니면 사장님이 넣은 하루 예상 사용량이 있으면 (OWNER_ESTIMATE)
+ *        자동 기준 = 하루 예상 사용량 × 보호 기간 × {@link #OWNER_SAFETY_FACTOR}
+ *   ⑤ 모두 아니면 미산정 (reason NOT_ENOUGH_HISTORY)
+ * 표본이 {@value #MIN_SAMPLES}개가 되면 ① · ② 로 저절로 바뀐다.
  * </pre>
  * 분위수는 선형 보간(type 7)이다. 수량은 소수 셋째 자리에서 반올림한다 (item.reorder_point DECIMAL(19,3)).
  */
@@ -32,6 +38,11 @@ public final class InventoryReorderPointCalculator {
     /** 여유 일수 상한 (item.reorder_buffer_days CHECK) */
     public static final int MAX_BUFFER_DAYS = 7;
 
+    /** 처음 시작하는 품목: 하루 최대 소모로 계산하기 시작하는 판매 기록 일수 */
+    public static final int MIN_EARLY_DAYS = 7;
+    /** 사장님 예상 하루 사용량에 곱하는 여유 배수 (예상이 빗나갈 몫) */
+    public static final BigDecimal OWNER_SAFETY_FACTOR = new BigDecimal("1.5");
+
     public static final String REASON_NOT_ENOUGH_HISTORY = "NOT_ENOUGH_HISTORY";
 
     private static final int QTY_SCALE = 3;
@@ -42,7 +53,20 @@ public final class InventoryReorderPointCalculator {
 
     public enum Method {
         FORECAST_ERROR,   // 예상 소모 + 예측 오차 95% 분위수
-        ACTUAL_USAGE      // 과거 실제 소모 95% 분위수 (예측 표본이 모자랄 때)
+        ACTUAL_USAGE,     // 과거 실제 소모 95% 분위수 (예측 표본이 모자랄 때)
+        EARLY_MAX_USE,    // 처음 시작: 판매 7일 이상, 하루 최대 소모 × 보호 기간
+        OWNER_ESTIMATE    // 처음 시작: 사장님 예상 하루 사용량 × 보호 기간 × 1.5
+    }
+
+    /**
+     * 처음 시작하는 품목의 재료 (관리 단위).
+     *
+     * @param salesDays        그 품목 첫 판매일부터 마지막 완료일까지 날 수 (판매 없는 날 포함). 판매가 없으면 0
+     * @param maxDailyUse      그 기간 하루 최대 소모. 판매가 없으면 null
+     * @param expectedDailyUse 사장님이 넣은 하루 예상 사용량 (item.expected_daily_use). 없으면 null
+     */
+    public record Early(int salesDays, BigDecimal maxDailyUse, BigDecimal expectedDailyUse) {
+        public static final Early NONE = new Early(0, null, null);
     }
 
     /**
@@ -64,6 +88,11 @@ public final class InventoryReorderPointCalculator {
      * @param samples        과거 같은 길이 기간의 표본 (시작일 순서는 상관없다)
      */
     public static Result calculate(int protectionDays, BigDecimal expectedUse, List<Sample> samples) {
+        return calculate(protectionDays, expectedUse, samples, Early.NONE);
+    }
+
+    /** early: 처음 시작하는 품목의 재료 (표본이 모자랄 때만 쓴다) */
+    public static Result calculate(int protectionDays, BigDecimal expectedUse, List<Sample> samples, Early early) {
         Map<String, Object> basis = new LinkedHashMap<>();
         basis.put("protectionDays", protectionDays);
         List<Sample> withForecast = samples.stream().filter(s -> s.forecast() != null).toList();
@@ -86,8 +115,27 @@ public final class InventoryReorderPointCalculator {
             putSamples(basis, samples);
             return new Result(auto, basis);
         }
+        BigDecimal days = BigDecimal.valueOf(protectionDays);
+        if (early.salesDays() >= MIN_EARLY_DAYS && early.maxDailyUse() != null) {
+            BigDecimal auto = scale(early.maxDailyUse().multiply(days));
+            basis.put("method", Method.EARLY_MAX_USE.name());
+            basis.put("autoReorderPoint", auto);
+            basis.put("salesDays", early.salesDays());
+            basis.put("maxDailyUse", scale(early.maxDailyUse()));
+            return new Result(auto, basis);
+        }
+        if (early.expectedDailyUse() != null) {
+            BigDecimal auto = scale(early.expectedDailyUse().multiply(days).multiply(OWNER_SAFETY_FACTOR));
+            basis.put("method", Method.OWNER_ESTIMATE.name());
+            basis.put("autoReorderPoint", auto);
+            basis.put("salesDays", early.salesDays());
+            basis.put("expectedDailyUse", scale(early.expectedDailyUse()));
+            basis.put("safetyFactor", OWNER_SAFETY_FACTOR);
+            return new Result(auto, basis);
+        }
         basis.put("reason", REASON_NOT_ENOUGH_HISTORY);
         basis.put("sampleCount", samples.size());
+        basis.put("salesDays", early.salesDays());
         return new Result(null, basis);
     }
 
