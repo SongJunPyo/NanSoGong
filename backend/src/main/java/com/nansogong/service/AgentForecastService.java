@@ -95,7 +95,7 @@ public class AgentForecastService {
         Instant asOfFrom = firstDay.minusDays(FORECAST_DAYS - 1L).atStartOfDay(KST).toInstant();   // d − 13 실행까지 d 를 예측한다
         Instant asOfTo = lastDay.plusDays(1).atStartOfDay(KST).toInstant();
         TreeMap<Instant, List<DailyForecast>> runs = new TreeMap<>();
-        for (DemandForecast f : demandForecastRepository.findRuns(storeId, props.forecast().modelVersion(), menuIds, asOfFrom, asOfTo)) {
+        for (DemandForecastRepository.RunRow f : demandForecastRepository.findRuns(storeId, props.forecast().modelVersion(), menuIds, asOfFrom, asOfTo)) {
             runs.computeIfAbsent(f.getDataAsOf(), k -> new ArrayList<>()).add(new DailyForecast(f.getMenuId(), f.getTargetDate(),
                     f.getPredictedQty(), f.getUpperQty(), f.getModelVersion(), f.getDataAsOf()));
         }

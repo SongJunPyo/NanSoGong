@@ -8,13 +8,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
-import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 토스플레이스 Open API (#351, docs.tossplace.com/reference/open-api/common.html). tossPlaceRestClient 를 쓴다 (앱 키 헤더는 거기서 붙인다).
- * 응답은 { resultType: SUCCESS, success } 또는 { resultType: FAIL, error: { errorCode, reason } }.
+ * 응답 해석은 {@link TossPlaceResponses} 를 함께 쓴다.
  * 토스 응답 원문 · 주소 · 키는 오류 메시지 · 로그에 넣지 않는다.
  * 매장 정보의 사업자번호 · 대표자 · 전화번호는 읽지 않는다 (저장 · 로그 · 응답 금지).
  */
@@ -62,23 +61,7 @@ public class IntegrationTossPlaceClient {
     }
 
     private JsonNode success(byte[] body) {
-        if (body == null || body.length == 0) {
-            throw IntegrationConnectException.unavailable();
-        }
-        JsonNode root;
-        try {
-            root = json.readTree(body);
-        } catch (JacksonException e) {
-            throw IntegrationConnectException.unavailable();
-        }
-        if (root == null || !root.isObject()) {
-            throw IntegrationConnectException.unavailable();
-        }
-        JsonNode resultType = root.get("resultType");
-        JsonNode success = root.get("success");
-        if (resultType == null || !"SUCCESS".equals(resultType.asString()) || success == null || !success.isObject()) {
-            throw IntegrationConnectException.unavailable();
-        }
-        return success;
+        return TossPlaceResponses.success(json, body).filter(JsonNode::isObject)
+                .orElseThrow(IntegrationConnectException::unavailable);
     }
 }

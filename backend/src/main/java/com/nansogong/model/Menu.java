@@ -69,6 +69,9 @@ public class Menu {
 
     private Short seasonEndMonth;
 
+    /** 하루 예상 판매량 (개 · 잔). 예측 없는 신메뉴의 재고 부족 기준에 쓴다 (#327 후속). null 이면 모름 */
+    private Integer expectedDailySales;
+
     @JdbcTypeCode(SqlTypes.ARRAY)
     @Column(nullable = false, columnDefinition = "varchar(10)[]")
     private List<String> sizes = new ArrayList<>();
@@ -125,6 +128,11 @@ public class Menu {
     /** 판매중 / 품절 / 비활성. 메뉴는 지우지 않고 INACTIVE 로 둔다 (지난 매출이 이 메뉴를 가리키고 있어서) */
     public void changeSaleStatus(MenuSaleStatus saleStatus) {
         this.saleStatus = saleStatus;
+    }
+
+    /** 하루 예상 판매량을 바꾼다. null 이면 지운다. 값 검사는 요청 DTO 에서 한다 */
+    public void changeExpectedDailySales(Integer expectedDailySales) {
+        this.expectedDailySales = expectedDailySales;
     }
 
     /** 시즌 판매 기간 (시작 · 종료 월). 시즌 메뉴가 아니면 둘 다 null. 값 검사는 서비스에서 한다 */

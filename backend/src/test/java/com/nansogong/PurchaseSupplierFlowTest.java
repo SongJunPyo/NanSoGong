@@ -1,16 +1,23 @@
 package com.nansogong;
 
 import com.jayway.jsonpath.JsonPath;
+import com.nansogong.dto.PurchaseLeadTime;
 import com.nansogong.dto.PurchaseSupplierResponse;
 import com.nansogong.model.InventoryItem;
 import com.nansogong.model.ItemType;
 import com.nansogong.model.ItemUnit;
 import com.nansogong.model.Member;
+import com.nansogong.model.PurchaseOrder;
 import com.nansogong.model.PurchaseOrderChannel;
+import com.nansogong.model.PurchaseOrderItem;
+import com.nansogong.model.PurchaseReceiptItem;
 import com.nansogong.model.PurchaseSupplier;
 import com.nansogong.model.Store;
 import com.nansogong.repository.InventoryItemRepository;
 import com.nansogong.repository.MemberRepository;
+import com.nansogong.repository.PurchaseOrderItemRepository;
+import com.nansogong.repository.PurchaseOrderRepository;
+import com.nansogong.repository.PurchaseReceiptItemRepository;
 import com.nansogong.repository.PurchaseSupplierRepository;
 import com.nansogong.repository.StoreRepository;
 import com.nansogong.service.PurchaseSupplierService;
@@ -28,7 +35,10 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -61,6 +71,9 @@ class PurchaseSupplierFlowTest {
     @Autowired InventoryItemRepository inventoryItemRepository;
     @Autowired PurchaseSupplierRepository purchaseSupplierRepository;
     @Autowired PurchaseSupplierService purchaseSupplierService;
+    @Autowired PurchaseOrderRepository purchaseOrderRepository;
+    @Autowired PurchaseOrderItemRepository purchaseOrderItemRepository;
+    @Autowired PurchaseReceiptItemRepository purchaseReceiptItemRepository;
     @Autowired JdbcTemplate jdbc;
 
     MockMvc mockMvc;
@@ -291,5 +304,65 @@ class PurchaseSupplierFlowTest {
         assertThat(found.get(milk).orderChannel()).isEqualTo(PurchaseOrderChannel.MANUAL);
         assertThat(purchaseSupplierService.getSuppliersByIds(storeId, List.of())).isEmpty();
         assertThat(purchaseSupplierService.getSuppliersByIds(storeId, null)).isEmpty();
+    }
+
+    // ---- 배송 기간 추정 (#327 후속): 직접 입력 > 최근 입고 기록 중앙값 ----
+
+    static final ZoneId KST = ZoneId.of("Asia/Seoul");
+    static final LocalDate D = LocalDate.of(2026, 10, 1);
+
+    @Test
+    void 배송_기간은_직접_입력이_먼저고_없으면_최근_입고_기록의_중앙값이다() throws Exception {
+        Long typed = registered("입력유통");
+        jdbc.update("update supplier set lead_time_days = 3 where supplier_id = ?", typed);
+        Long learned = registered("기록유통");
+        Long none = registered("기록없음상회");
+        Long item = inventoryItemRepository.save(InventoryItem.create(storeId, "우유", ItemType.INGREDIENT, null, ItemUnit.ML, null, null)).getId();
+
+        // 기록유통: 2일 · 1일(밤 11시 주문 → 다음 날 아침, 한국 날짜로 센다) · 4일(두 번 나눠 받으면 첫 도착)
+        order(learned, item, at(D, 10), at(D.plusDays(2), 9));
+        order(learned, item, at(D.plusDays(10), 23), at(D.plusDays(11), 9));
+        order(learned, item, at(D.plusDays(20), 10), at(D.plusDays(24), 9), at(D.plusDays(27), 9));
+        order(learned, item, at(D.plusDays(30), 10));            // 아직 안 온 주문은 세지 않는다
+        order(typed, item, at(D, 10), at(D.plusDays(1), 9));     // 직접 입력이 있으면 기록보다 먼저다
+
+        Map<Long, PurchaseLeadTime> leadTimes = purchaseSupplierService.leadTimesOf(storeId, List.of(typed, learned, none));
+
+        assertThat(leadTimes.get(typed)).isEqualTo(new PurchaseLeadTime(3, PurchaseLeadTime.Source.MANUAL, 0));
+        assertThat(leadTimes.get(learned)).isEqualTo(new PurchaseLeadTime(2, PurchaseLeadTime.Source.RECEIPTS, 3));
+        assertThat(leadTimes).doesNotContainKey(none);   // 둘 다 없으면 모른다 (기본값은 부르는 쪽이 정한다)
+        // 다른 매장에서는 이 거래처를 읽지 못한다
+        assertThat(purchaseSupplierService.leadTimesOf(newStore(memberId, 2), List.of(learned))).isEmpty();
+    }
+
+    @Test
+    void 입고_기록은_최근_10건만_보고_가운데가_둘이면_올린다() throws Exception {
+        Long learned = registered("기록유통");
+        Long item = inventoryItemRepository.save(InventoryItem.create(storeId, "우유", ItemType.INGREDIENT, null, ItemUnit.ML, null, null)).getId();
+        order(learned, item, at(D, 10), at(D.plusDays(1), 10));   // 가장 오래된 1일 (11번째라 빠진다)
+        for (int i = 1; i <= 10; i++) {
+            LocalDate day = D.plusDays(i * 5L);
+            order(learned, item, at(day, 10), at(day.plusDays(i <= 5 ? 1 : 2), 10));   // 1일 다섯 번 · 2일 다섯 번
+        }
+
+        // 최근 10건 중앙값 = (1 + 2) / 2 = 1.5 → 2일 (모자라지 않게 올린다). 11건을 다 보면 1일이 된다
+        assertThat(purchaseSupplierService.leadTimesOf(storeId, List.of(learned)).get(learned))
+                .isEqualTo(new PurchaseLeadTime(2, PurchaseLeadTime.Source.RECEIPTS, 10));
+    }
+
+    private static Instant at(LocalDate day, int hour) {
+        return LocalDateTime.of(day, java.time.LocalTime.of(hour, 0)).atZone(KST).toInstant();
+    }
+
+    /** 직접 발주 한 건 (줄 하나) + 도착 시각마다 입고 확정 한 줄 */
+    private void order(Long supplierId, Long itemId, Instant orderedAt, Instant... arrivals) {
+        PurchaseOrder order = purchaseOrderRepository.save(PurchaseOrder.manual(storeId, supplierId, new BigDecimal("10000"), null,
+                orderedAt, null, null, "TEST:" + UUID.randomUUID()));
+        PurchaseOrderItem line = purchaseOrderItemRepository.save(PurchaseOrderItem.ordered(storeId, order.getId(), itemId,
+                BigDecimal.ONE, new BigDecimal("1000"), new BigDecimal("10000"), "우유 1L", null, "팩"));
+        for (Instant arrivedAt : arrivals) {
+            purchaseReceiptItemRepository.save(PurchaseReceiptItem.confirm(line, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO,
+                    arrivedAt, null, arrivedAt, "TEST:" + UUID.randomUUID(), null));
+        }
     }
 }

@@ -11,6 +11,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Long> {
@@ -42,4 +43,33 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
     @Query(value = "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('PURCHASE_MANUAL:' || CAST(:storeId AS text), 0))) AS l",
             nativeQuery = true)
     Integer lockManualOrder(@Param("storeId") Long storeId);
+
+    /**
+     * 거래처별 최근 발주의 배송 일수 (#327 후속, 배송 기간 추정). 발주 하나 = 주문일 → 그 발주 첫 입고의 도착일 (둘 다 한국 날짜).
+     * 주문 시각이 없거나 아직 입고가 없는 발주 · 도착이 주문보다 이른(잘못 넣은) 발주는 뺀다. 거래처마다 주문 시각이 늦은 순서로 limit 건까지.
+     */
+    @Query(value = """
+            SELECT t.supplier_id AS supplierId, t.days AS days FROM (
+                SELECT o.supplier_id,
+                       CAST((r.first_arrived AT TIME ZONE 'Asia/Seoul') AS date) - CAST((o.ordered_at AT TIME ZONE 'Asia/Seoul') AS date) AS days,
+                       row_number() OVER (PARTITION BY o.supplier_id ORDER BY o.ordered_at DESC, o.purchase_order_id DESC) AS rn
+                FROM purchase_order o
+                JOIN (SELECT oi.purchase_order_id, min(ri.arrived_at) AS first_arrived
+                      FROM receipt_item ri
+                      JOIN purchase_order_item oi ON oi.purchase_order_item_id = ri.purchase_order_item_id
+                      WHERE ri.store_id = :storeId
+                      GROUP BY oi.purchase_order_id) r ON r.purchase_order_id = o.purchase_order_id
+                WHERE o.store_id = :storeId AND o.supplier_id IN (:supplierIds)
+                  AND o.ordered_at IS NOT NULL AND r.first_arrived >= o.ordered_at
+            ) t
+            WHERE t.rn <= :limit
+            """, nativeQuery = true)
+    List<SupplierLeadDays> findRecentLeadDays(@Param("storeId") Long storeId, @Param("supplierIds") Collection<Long> supplierIds,
+                                              @Param("limit") int limit);
+
+    interface SupplierLeadDays {
+        Long getSupplierId();
+
+        Integer getDays();
+    }
 }

@@ -23,6 +23,30 @@ import java.util.Map;
  * @param menusWithoutForecast   예측이 없어 계산에서 뺀 메뉴 번호 (없으면 빈 목록)
  * @param forecastModelVersion   읽은 예측의 모델 버전
  * @param forecastDataAsOf       읽은 예측의 데이터 기준 시각 (예측 쪽에 없으면 null)
+ * @param method                 발주 검토 기준을 정한 방법 (#327): FORECAST_ERROR(예상 소모 + 예측 오차 95%) · ACTUAL_USAGE(과거 실제 소모 95%)
+ *                               · EARLY_MAX_USE(판매 7일 이상, 하루 최대 소모 × 보호 기간) · OWNER_ESTIMATE(사장님 하루 예상 × 보호 기간 × 1.5)
+ * @param autoReorderPoint       매일 산정한 자동 기준 (직접 지정 중에도 갱신된다. 자동으로 돌아가면 이 값을 쓴다)
+ * @param protectionDays         보호 기간 = 배송 기간 + 여유 일수
+ * @param bufferDays             여유 일수
+ * @param expectedUse            보호 기간 예상 소모 (FORECAST_ERROR)
+ * @param errorP95               과거 같은 길이 기간 예측 오차의 95% 분위수, 0 이상 (FORECAST_ERROR)
+ * @param actualUseP95           과거 같은 길이 기간 실제 소모의 95% 분위수 (ACTUAL_USAGE)
+ * @param sampleCount            쓴 과거 표본 수
+ * @param sampleFrom             표본 첫 시작일
+ * @param sampleTo               표본 마지막 시작일
+ * @param usageScope             예상 소모가 반영한 사용량 범위 (BASE_RECIPE = 기본 레시피만, 옵션 · 주문 유형 미반영)
+ * @param errorInSample          과거 예측이 모델 학습 기간과 겹쳐 오차가 실제보다 작을 수 있음
+ * @param horizonExceeded        보호 기간이 모델 예측 길이(14일)를 넘어 예측으로 계산하지 못함
+ * @param missingMenus           지금 예측이 비어 예상 소모를 구하지 못하게 한 메뉴 번호 (없으면 빈 목록)
+ * @param targetReason           목표 확보 수량을 정하지 못한 사유 (NO_FORECAST · FORECAST_TOO_SHORT). 정했으면 null
+ * @param leadTimeSource         배송 기간 출처: MANUAL(거래처에 넣은 값) · RECEIPTS(최근 입고 기록 중앙값) · DEFAULT(모름, 기본 1일 가정)
+ * @param leadTimeOrderCount     RECEIPTS 일 때 계산에 쓴 발주 수
+ * @param salesDays              처음 시작하는 품목: 첫 판매일부터 마지막 완료일까지 날 수 (EARLY_MAX_USE · OWNER_ESTIMATE · NOT_ENOUGH_HISTORY)
+ * @param maxDailyUse            EARLY_MAX_USE: 그 기간 하루 최대 소모
+ * @param expectedDailyUse       OWNER_ESTIMATE: 사장님 하루 예상 사용량
+ * @param safetyFactor           OWNER_ESTIMATE: 여유 배수 (1.5)
+ * @param filledMenus            예측이 없어 몫을 채운 메뉴 (하루 판매 추정 × 1개 사용량 × 보호 기간 × 1.5). 없으면 빈 목록
+ * @param newMenuUse             ACTUAL_USAGE 에 더한 예측 없는 신메뉴 몫 (과거 기록에 없어서)
  */
 public record InventoryPolicySummary(
         String reason,
@@ -37,8 +61,40 @@ public record InventoryPolicySummary(
         BigDecimal safetyStockTargetDays,
         List<Long> menusWithoutForecast,
         String forecastModelVersion,
-        Instant forecastDataAsOf
+        Instant forecastDataAsOf,
+        String method,
+        BigDecimal autoReorderPoint,
+        Integer protectionDays,
+        Integer bufferDays,
+        BigDecimal expectedUse,
+        BigDecimal errorP95,
+        BigDecimal actualUseP95,
+        Integer sampleCount,
+        LocalDate sampleFrom,
+        LocalDate sampleTo,
+        String usageScope,
+        boolean errorInSample,
+        boolean horizonExceeded,
+        List<Long> missingMenus,
+        String targetReason,
+        String leadTimeSource,
+        Integer leadTimeOrderCount,
+        Integer salesDays,
+        BigDecimal maxDailyUse,
+        BigDecimal expectedDailyUse,
+        BigDecimal safetyFactor,
+        List<FilledMenu> filledMenus,
+        BigDecimal newMenuUse
 ) {
+    /**
+     * 몫을 채운 메뉴 하나.
+     *
+     * @param source       SALES = 최근 14일 하루 최대 판매량, OWNER = 메뉴의 하루 예상 판매량
+     * @param firstSaleDay SALES 신메뉴의 첫 판매일 (없으면 null)
+     */
+    public record FilledMenu(Long menuId, Integer dailyQty, String source, LocalDate firstSaleDay) {
+    }
+
     /** 근거가 없으면 (산정 전) null */
     public static InventoryPolicySummary from(Map<String, Object> basis) {
         if (basis == null || basis.isEmpty()) {
@@ -59,7 +115,46 @@ public record InventoryPolicySummary(
                         ? ids.stream().map(InventoryPolicySummary::decimal).filter(java.util.Objects::nonNull).map(BigDecimal::longValue).toList()
                         : List.of(),
                 text(basis.get("forecastModelVersion")),
-                instant(basis.get("forecastDataAsOf")));
+                instant(basis.get("forecastDataAsOf")),
+                text(basis.get("method")),
+                decimal(basis.get("autoReorderPoint")),
+                integer(basis.get("protectionDays")),
+                integer(basis.get("bufferDays")),
+                decimal(basis.get("expectedUse")),
+                decimal(basis.get("errorP95")),
+                decimal(basis.get("actualUseP95")),
+                integer(basis.get("sampleCount")),
+                date(basis.get("sampleFrom")),
+                date(basis.get("sampleTo")),
+                text(basis.get("usageScope")),
+                Boolean.TRUE.equals(basis.get("errorInSample")),
+                Boolean.TRUE.equals(basis.get("horizonExceeded")),
+                ids(basis.get("missingMenus")),
+                text(basis.get("targetReason")),
+                text(basis.get("leadTimeSource")),
+                integer(basis.get("leadTimeOrderCount")),
+                integer(basis.get("salesDays")),
+                decimal(basis.get("maxDailyUse")),
+                decimal(basis.get("expectedDailyUse")),
+                decimal(basis.get("safetyFactor")),
+                filledMenus(basis.get("filledMenus")),
+                decimal(basis.get("newMenuUse")));
+    }
+
+    private static List<FilledMenu> filledMenus(Object value) {
+        if (!(value instanceof List<?> rows)) {
+            return List.of();
+        }
+        return rows.stream().filter(Map.class::isInstance).map(Map.class::cast)
+                .map(row -> new FilledMenu(integer(row.get("menuId")) == null ? null : decimal(row.get("menuId")).longValue(),
+                        integer(row.get("dailyQty")), text(row.get("source")), date(row.get("firstSaleDay"))))
+                .toList();
+    }
+
+    private static List<Long> ids(Object value) {
+        return value instanceof List<?> ids
+                ? ids.stream().map(InventoryPolicySummary::decimal).filter(java.util.Objects::nonNull).map(BigDecimal::longValue).toList()
+                : List.of();
     }
 
     // DB JSON 에서 읽은 값이라 타입이 섞여 있을 수 있다 (Integer · Double · String). 읽을 수 없으면 null

@@ -5,7 +5,10 @@ import com.nansogong.dto.InventoryItemResponse;
 import com.nansogong.dto.InventoryItemUpdateRequest;
 import com.nansogong.dto.InventoryPurchaseSettingRequest;
 import com.nansogong.dto.InventoryPurchaseSettingResponse;
+import com.nansogong.dto.InventoryReorderSettingRequest;
+import com.nansogong.dto.InventoryReorderSettingResponse;
 import com.nansogong.service.InventoryItemService;
+import com.nansogong.service.InventoryReorderSettingService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -32,6 +35,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class InventoryItemController {
 
     private final InventoryItemService inventoryItemService;
+    private final InventoryReorderSettingService inventoryReorderSettingService;
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -76,6 +80,21 @@ public class InventoryItemController {
                                                                   @PathVariable Long itemId,
                                                                   @Valid @RequestBody InventoryPurchaseSettingRequest request) {
         return inventoryItemService.updatePurchaseSetting(memberId(jwt), storeId, itemId, request);
+    }
+
+    /** 품목 부족 기준(발주 검토 기준) 설정: 자동 / 직접 지정 · 여유 일수 · 자동 기준과 근거 (#327) */
+    @GetMapping("/{itemId}/reorder-setting")
+    public InventoryReorderSettingResponse reorderSetting(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                                          @PathVariable Long itemId) {
+        return inventoryReorderSettingService.getSetting(memberId(jwt), storeId, itemId);
+    }
+
+    /** 품목 부족 기준 설정 저장 (통째로 바꾼다). 직접 지정 수량은 관리 단위 */
+    @PutMapping("/{itemId}/reorder-setting")
+    public InventoryReorderSettingResponse updateReorderSetting(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                                                @PathVariable Long itemId,
+                                                                @Valid @RequestBody InventoryReorderSettingRequest request) {
+        return inventoryReorderSettingService.updateSetting(memberId(jwt), storeId, itemId, request);
     }
 
     /** 사용 중지 */

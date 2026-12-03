@@ -37,7 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * 토스 POS 연결 · 해제 흐름 (#351): 토스 매장 확인 → 저장 · 연결 이벤트 → 커밋 뒤 POS 메뉴 불러오기, 실패 시 저장 안 함, 중복 409, 해제 · 다시 연결.
- * 토스는 가짜 HTTP 서버(FakeTossPlace), POS 메뉴는 FakePosMenus (커밋된 목업 메뉴 5개 · 옵션 3개 = 8행).
+ * 토스는 가짜 HTTP 서버(FakeTossPlace): 매장 조회와 카탈로그 (커밋된 목업 상품 5개 · 옵션 선택지 3개 = 8행).
  * 연결 이벤트가 커밋 뒤에 돌아서 @Transactional 없이 커밋한다. 테스트마다 다른 merchantId 를 쓴다.
  */
 @SpringBootTest
@@ -45,7 +45,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class IntegrationTossPlaceConnectFlowTest {
 
     private static final FakeTossPlace TOSS = new FakeTossPlace();
-    private static final FakePosMenus POS = new FakePosMenus();
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final int MOCK_ROWS = 8;
     /** 테스트 사이에 겹치지 않는 merchantId (403 · 404 · 500 은 가짜 서버의 실패 번호) */
@@ -53,16 +52,12 @@ class IntegrationTossPlaceConnectFlowTest {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
-        registry.add("app.external.tossplace-base-url", TOSS::baseUrl);
-        registry.add("app.external.tossplace-access-key", () -> FakeTossPlace.ACCESS_KEY);
-        registry.add("app.external.tossplace-access-secret", () -> FakeTossPlace.SECRET_KEY);
-        registry.add("app.external.pos-base-url", POS::baseUrl);
+        TOSS.register(registry);
     }
 
     @AfterAll
     static void stop() {
         TOSS.stop();
-        POS.stop();
     }
 
     @Autowired WebApplicationContext context;
@@ -77,7 +72,6 @@ class IntegrationTossPlaceConnectFlowTest {
     @BeforeEach
     void setUp() {
         TOSS.reset();
-        POS.reset();
         mockMvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
         memberId = newMember();
         storeId = newStore(memberId);
@@ -97,7 +91,7 @@ class IntegrationTossPlaceConnectFlowTest {
         assertThat(body).doesNotContain("0000000000", "대표", "0200000000", "테스트 카페");
         long id = JSON.readTree(body).get("integrationId").asLong();
 
-        assertThat(TOSS.calls.get()).isEqualTo(1);
+        assertThat(TOSS.merchantCalls.get()).isEqualTo(1);
         assertThat(TOSS.lastAccessKey.get()).isEqualTo(FakeTossPlace.ACCESS_KEY);
         assertThat(TOSS.lastSecretKey.get()).isEqualTo(FakeTossPlace.SECRET_KEY);
         Map<String, Object> row = jdbc.queryForMap("SELECT store_id, status, external_store_id, auth_ref FROM integration WHERE integration_id = ?", id);
@@ -118,11 +112,11 @@ class IntegrationTossPlaceConnectFlowTest {
                 .andExpect(jsonPath("$.code").value("INTEGRATION_TOSS_UNAVAILABLE"));
 
         String wrong = nextMerchant();
-        TOSS.bodies.put(wrong, "{\"resultType\":\"SUCCESS\",\"success\":{\"id\":1}}");   // 다른 가맹점 정보
+        TOSS.merchantBodies.put(wrong, "{\"resultType\":\"SUCCESS\",\"success\":{\"id\":1}}");   // 다른 가맹점 정보
         connect(storeId, memberId, wrong).andExpect(status().isServiceUnavailable());
 
         assertThat(integrationCount(storeId)).isZero();
-        assertThat(POS.calls.get()).isZero();
+        assertThat(TOSS.calls.get()).isZero();
     }
 
     @Test
@@ -136,7 +130,7 @@ class IntegrationTossPlaceConnectFlowTest {
         Long otherMember = newMember();
         connect(newStore(otherMember), otherMember, merchantId).andExpect(status().isConflict());
 
-        assertThat(TOSS.calls.get()).isZero();
+        assertThat(TOSS.merchantCalls.get()).isZero();
         assertThat(integrationCount(storeId)).isEqualTo(1);
     }
 
@@ -176,7 +170,7 @@ class IntegrationTossPlaceConnectFlowTest {
         // 남의 매장 연동 번호를 내 매장 주소로 보내도 해제되지 않는다
         mockMvc.perform(as(post(base(newStore(intruder)) + "/" + id + "/disconnect"), intruder)).andExpect(status().isNotFound());
 
-        assertThat(TOSS.calls.get()).isZero();
+        assertThat(TOSS.merchantCalls.get()).isZero();
         assertThat(jdbc.queryForObject("SELECT status FROM integration WHERE integration_id = ?", String.class, id)).isEqualTo("CONNECTED");
     }
 
@@ -185,7 +179,7 @@ class IntegrationTossPlaceConnectFlowTest {
         for (String bad : new String[]{"", "abc", "012", "1".repeat(19), "12 34"}) {
             connect(storeId, memberId, bad).andExpect(status().isBadRequest());
         }
-        assertThat(TOSS.calls.get()).isZero();
+        assertThat(TOSS.merchantCalls.get()).isZero();
     }
 
     @Test

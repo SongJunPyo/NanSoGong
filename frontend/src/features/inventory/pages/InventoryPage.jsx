@@ -7,6 +7,7 @@ import StockLevelBar from '@/features/inventory/components/StockLevelBar'
 import InventoryTabs from '@/features/inventory/components/InventoryTabs'
 import InventoryHeader from '@/features/inventory/components/InventoryHeader'
 import PullToRefresh from '@/features/inventory/components/PullToRefresh'
+import ReorderBasisTip from '@/features/inventory/components/ReorderBasisTip'
 import { useDeactivateInventoryItem, useStockSummaries } from '@/features/inventory/queries'
 import {
   STOCK_STATUS, STOCK_TABS, baseText, formatStockTime, policyAction, sortByStatus, statusHint, stockQtyParts, thresholdText,
@@ -47,6 +48,12 @@ function reasonText(row) {
     return `검토 기준 ${thresholdText(row.reorderPoint, row.unit)} 이하`
   }
   return statusHint(row)
+}
+
+/** 직접 지정한 기준이면 '직접' 표시 (#327) */
+function ManualMark({ row }) {
+  if (row.reorderMode !== 'MANUAL') return null
+  return <span className="shrink-0 rounded bg-woori-tint px-1.5 py-0.5 text-[11px] font-bold text-woori-deep">직접</span>
 }
 
 const matchesName = (row, keyword) => !keyword || row.name.toLowerCase().includes(keyword.toLowerCase())
@@ -325,7 +332,14 @@ function ItemCard({ row, onDeactivate, inactive }) {
         <p className="num text-[24px] leading-tight font-bold text-ink">
           <QtyText row={row} />
         </p>
-        {reason && <p className={`text-[13px] ${SUB}`}>{reason}</p>}
+        <div className={`flex items-center gap-1 text-[13px] ${SUB}`}>
+          <span className="min-w-0">{reason || `검토 기준 ${thresholdText(row.reorderPoint, row.unit)}`}</span>
+          <ManualMark row={row} />
+          {/* 카드 전체가 링크라 그 위로 올려야 ⓘ 를 누를 수 있다 */}
+          <span className="relative z-10">
+            <ReorderBasisTip row={row} />
+          </span>
+        </div>
         <p className={`text-[12px] ${SUB}`}>{baseText(row)}</p>
       </div>
 
@@ -485,10 +499,14 @@ function InventoryTable({ groups, closed, onToggle, onDeactivate, inactive }) {
                         <StockLevelBar row={row} labels={false} />
                       </td>
                       <td className={`py-3 pr-2 text-label ${SUB}`}>
-                        <p className="truncate" title={reasonText(row) || undefined}>
-                          {reasonText(row) || '—'}
-                          {row.targetQty !== null && row.targetQty !== undefined && ` · 목표 ${thresholdText(row.targetQty, row.unit)}`}
-                        </p>
+                        <div className="flex min-w-0 items-center gap-1">
+                          <p className="min-w-0 truncate" title={reasonText(row) || undefined}>
+                            {reasonText(row) || '—'}
+                            {row.targetQty !== null && row.targetQty !== undefined && ` · 목표 ${thresholdText(row.targetQty, row.unit)}`}
+                          </p>
+                          <ManualMark row={row} />
+                          <ReorderBasisTip row={row} />
+                        </div>
                         <p className="truncate text-[12px]">{baseText(row)}</p>
                       </td>
                       <td className="py-3 pr-2 text-right">
