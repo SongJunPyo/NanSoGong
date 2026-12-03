@@ -174,26 +174,29 @@ class RecipeUsageTest {
     }
 
     @Test
-    void 기본_사용량도_주문_유형별로() {
-        assertThat(recipeService.baseUsageOf(List.of(americanoId), RecipeAppliesTo.TAKEOUT_DELIVERY, now).get(americanoId))
-                .containsOnlyKeys(beanId, cupId);
-        assertThat(recipeService.baseUsageOf(List.of(americanoId), RecipeAppliesTo.DINE_IN, now).get(americanoId))
-                .containsOnlyKeys(beanId);
+    void 주문_유형_없는_기본_사용량은_ALL_줄만() {
         assertThat(recipeService.baseUsageOf(List.of(americanoId), now).get(americanoId)).containsOnlyKeys(beanId);
     }
 
     @Test
-    void 매장_포장_기본_사용량을_한_번에_읽어도_따로_읽은_것과_같다() {
+    void 매장_포장_기본_사용량을_한_번에_읽는다() {
         Long mugWashId = item("머그 세척제", "ML");
         recipe(americanoId, mugWashId, "2", RecipeAppliesTo.DINE_IN, START);
-        List<Long> menuIds = List.of(americanoId, shotId);
+        Long noRecipe = menuRepository.save(Menu.create(storeId, "신메뉴", "커피", new BigDecimal("5000"), MenuSource.MANUAL)).getId();
 
-        Map<RecipeAppliesTo, Map<Long, Map<Long, BigDecimal>>> both = recipeService.baseUsageByOrderType(menuIds, now);
+        RecipeService.BaseUsageByOrderType both = recipeService.baseUsageByOrderType(List.of(americanoId, shotId, noRecipe), now);
 
-        assertThat(both.get(RecipeAppliesTo.DINE_IN)).isEqualTo(recipeService.baseUsageOf(menuIds, RecipeAppliesTo.DINE_IN, now));
-        assertThat(both.get(RecipeAppliesTo.TAKEOUT_DELIVERY)).isEqualTo(recipeService.baseUsageOf(menuIds, RecipeAppliesTo.TAKEOUT_DELIVERY, now));
-        assertThat(both.get(RecipeAppliesTo.DINE_IN).get(americanoId)).containsOnlyKeys(beanId, mugWashId);
-        assertThat(both.get(RecipeAppliesTo.TAKEOUT_DELIVERY).get(americanoId)).containsOnlyKeys(beanId, cupId);
+        assertThat(both.dineIn()).containsOnlyKeys(americanoId, shotId);   // 레시피 없는 메뉴는 빠진다
+        assertThat(both.dineIn().get(americanoId)).containsOnlyKeys(beanId, mugWashId);
+        assertThat(both.dineIn().get(americanoId).get(beanId)).isEqualByComparingTo("18");
+        assertThat(both.dineIn().get(americanoId).get(mugWashId)).isEqualByComparingTo("2");
+        assertThat(both.takeout()).containsOnlyKeys(americanoId, shotId);
+        assertThat(both.takeout().get(americanoId)).containsOnlyKeys(beanId, cupId);
+        assertThat(both.takeout().get(americanoId).get(beanId)).isEqualByComparingTo("18");
+        assertThat(both.takeout().get(americanoId).get(cupId)).isEqualByComparingTo("1");
+        assertThat(both.dineIn().get(shotId).get(beanId)).isEqualByComparingTo("9");
+        assertThat(both.takeout().get(shotId).get(beanId)).isEqualByComparingTo("9");
+        assertThat(recipeService.baseUsageByOrderType(List.of(), now)).isEqualTo(new RecipeService.BaseUsageByOrderType(Map.of(), Map.of()));
     }
 
     @Test

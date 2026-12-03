@@ -234,35 +234,33 @@ public class RecipeService {
      */
     @Transactional(readOnly = true)
     public Map<Long, Map<Long, BigDecimal>> baseUsageOf(Collection<Long> menuIds, Instant at) {
-        return baseUsageOf(menuIds, null, at);
-    }
-
-    /**
-     * baseUsageOf 와 같고, 레시피 주문 유형(DINE_IN · TAKEOUT_DELIVERY)의 전용 줄도 더한다 (#357, 매장 · 포장 원가).
-     * orderType 이 null 이거나 ALL 이면 ALL 줄만이다. 같은 패키지 테스트가 baseUsageByOrderType 과 비교하려고 package-private 로 둔다.
-     */
-    Map<Long, Map<Long, BigDecimal>> baseUsageOf(Collection<Long> menuIds, RecipeAppliesTo orderType, Instant at) {
         if (menuIds.isEmpty()) {
             return Map.of();
         }
-        return baseUsage(menuIds, findValidAt(menuIds, orderType, at));
+        return baseUsage(menuIds, findValidAt(menuIds, RecipeAppliesTo.ALL, at));
     }
 
     /**
-     * 매장(ALL + DINE_IN 줄) · 포장 · 배달(ALL + TAKEOUT_DELIVERY 줄) 기본 사용량을 레시피 쿼리 한 번으로 (#357, 원가 일괄 계산).
-     * baseUsageOf(menuIds, DINE_IN, at) · baseUsageOf(menuIds, TAKEOUT_DELIVERY, at) 를 각각 부른 결과와 같다.
+     * 매장 · 포장 · 배달 기본 사용량 (baseUsageByOrderType 결과). 값은 모두 menuId(받은 순서) → (itemId → 관리 단위 사용량)
      *
-     * @return DINE_IN · TAKEOUT_DELIVERY → (menuId → (itemId → 관리 단위 사용량))
+     * @param dineIn  ALL + DINE_IN 줄
+     * @param takeout ALL + TAKEOUT_DELIVERY 줄
+     */
+    public record BaseUsageByOrderType(Map<Long, Map<Long, BigDecimal>> dineIn, Map<Long, Map<Long, BigDecimal>> takeout) {}
+
+    /**
+     * 매장(ALL + DINE_IN 줄) · 포장 · 배달(ALL + TAKEOUT_DELIVERY 줄) 기본 사용량을 레시피 쿼리 한 번으로 (#357, 원가 일괄 계산).
+     * 각각 메뉴마다 usageOf(menuId, List.of(), DINE_IN · TAKEOUT, at) 를 부른 결과와 같다. 기본 레시피가 없는 메뉴는 빠진다.
      */
     @Transactional(readOnly = true)
-    public Map<RecipeAppliesTo, Map<Long, Map<Long, BigDecimal>>> baseUsageByOrderType(Collection<Long> menuIds, Instant at) {
+    public BaseUsageByOrderType baseUsageByOrderType(Collection<Long> menuIds, Instant at) {
         if (menuIds.isEmpty()) {
-            return Map.of(RecipeAppliesTo.DINE_IN, Map.of(), RecipeAppliesTo.TAKEOUT_DELIVERY, Map.of());
+            return new BaseUsageByOrderType(Map.of(), Map.of());
         }
         List<RecipeItem> rows = recipeItemRepository.findValidAtIn(menuIds, List.of(RecipeAppliesTo.values()), at);
-        return Map.of(
-                RecipeAppliesTo.DINE_IN, baseUsage(menuIds, rows.stream().filter(r -> r.getAppliesTo() != RecipeAppliesTo.TAKEOUT_DELIVERY).toList()),
-                RecipeAppliesTo.TAKEOUT_DELIVERY, baseUsage(menuIds, rows.stream().filter(r -> r.getAppliesTo() != RecipeAppliesTo.DINE_IN).toList()));
+        return new BaseUsageByOrderType(
+                baseUsage(menuIds, rows.stream().filter(r -> r.getAppliesTo() != RecipeAppliesTo.TAKEOUT_DELIVERY).toList()),
+                baseUsage(menuIds, rows.stream().filter(r -> r.getAppliesTo() != RecipeAppliesTo.DINE_IN).toList()));
     }
 
     /** 레시피 행 → menuId(받은 순서) → 기본 사용량. 행이 없는 메뉴는 빠진다 */
@@ -287,9 +285,9 @@ public class RecipeService {
 
     /**
      * 판매 주문 유형 → 레시피 주문 유형 (#313 결정 A). 매장 → DINE_IN, 포장 · 배달 → TAKEOUT_DELIVERY,
-     * 모름(UNKNOWN · null) → null (ALL 줄만 쓴다)
+     * 모름(UNKNOWN · null) → null (ALL 줄만 쓴다). usageOf 와 같은 패키지 테스트만 쓴다
      */
-    public static RecipeAppliesTo recipeTypeOf(SalesOrderType orderType) {
+    static RecipeAppliesTo recipeTypeOf(SalesOrderType orderType) {
         if (orderType == null) {
             return null;
         }

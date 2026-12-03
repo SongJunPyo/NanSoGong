@@ -12,17 +12,17 @@ export default function MenuCostSummary({ menuId }) {
   if (cost.isPending) return <p className="text-caption text-ink-sub">원가를 계산하고 있어요…</p>
   if (cost.error) return <p role="alert" className="text-caption text-danger">원가를 불러오지 못했어요. {cost.error.message}</p>
   const data = cost.data
+  const takeout = takeoutCostText(data)
   if (data.status !== 'COMPLETE') {
     const notice = costNotice(data)
     return (
       <div className="rounded-lg bg-white p-3 text-caption">
         <p className="font-bold text-warning">{notice.title}</p>
         <p className="mt-1 text-ink-sub">{notice.text}</p>
-        {takeoutCostText(data) && <p className="mt-1 text-ink-sub">{takeoutCostText(data)}</p>}
+        {takeout && <p className="mt-1 text-ink-sub">{takeout}</p>}
       </div>
     )
   }
-  const takeout = takeoutCostText(data)
   return (
     <div className="rounded-lg bg-white p-3 text-caption">
       <dl className="grid grid-cols-3 gap-2">

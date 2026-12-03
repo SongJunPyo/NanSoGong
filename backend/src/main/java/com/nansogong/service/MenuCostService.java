@@ -8,7 +8,6 @@ import com.nansogong.dto.ReceiptCostLine;
 import com.nansogong.model.ItemCost;
 import com.nansogong.model.ItemCostSource;
 import com.nansogong.model.Menu;
-import com.nansogong.model.RecipeAppliesTo;
 import com.nansogong.repository.ItemCostRepository;
 import com.nansogong.repository.MenuRepository;
 import lombok.RequiredArgsConstructor;
@@ -218,9 +217,9 @@ public class MenuCostService {
         Instant asOf = at == null ? Instant.now() : at;
         List<Long> menuIds = menus.stream().map(Menu::getId).toList();
         // 매장 기준(ALL + 매장 줄)과 포장 · 배달(ALL + 포장 · 배달 줄) 사용량 (#357)
-        Map<RecipeAppliesTo, Map<Long, Map<Long, BigDecimal>>> byType = recipeService.baseUsageByOrderType(menuIds, asOf);   // 레시피 쿼리 한 번
-        Map<Long, Map<Long, BigDecimal>> dineIn = byType.get(RecipeAppliesTo.DINE_IN);
-        Map<Long, Map<Long, BigDecimal>> takeout = byType.get(RecipeAppliesTo.TAKEOUT_DELIVERY);
+        RecipeService.BaseUsageByOrderType byType = recipeService.baseUsageByOrderType(menuIds, asOf);   // 레시피 쿼리 한 번
+        Map<Long, Map<Long, BigDecimal>> dineIn = byType.dineIn();
+        Map<Long, Map<Long, BigDecimal>> takeout = byType.takeout();
         Set<Long> itemIds = new HashSet<>();
         dineIn.values().forEach(usage -> itemIds.addAll(usage.keySet()));
         takeout.values().forEach(usage -> itemIds.addAll(usage.keySet()));
