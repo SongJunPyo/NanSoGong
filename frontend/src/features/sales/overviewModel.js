@@ -83,3 +83,11 @@ export function selectOverviewDate(selection, clicked) {
   if (selection.next !== 'to') return { from: clicked, to: clicked, next: 'to' }
   return { from: min(selection.from, clicked), to: selection.from > clicked ? selection.from : clicked, next: 'from' }
 }
+
+/** 미수신은 제외하고 최고값 한 칸만 고른다. 동률이면 앞선 시간대를 유지한다. */
+export function overviewPeakIndex(buckets, metric) {
+  return buckets.reduce((peak, bucket, index) => {
+    if (bucket[metric] == null || !Number.isFinite(Number(bucket[metric]))) return peak
+    return peak == null || Number(bucket[metric]) > Number(buckets[peak][metric]) ? index : peak
+  }, null)
+}

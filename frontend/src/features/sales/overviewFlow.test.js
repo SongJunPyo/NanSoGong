@@ -64,3 +64,13 @@ test('평균 그래프는 서버 평균값을 쓰고 연도별은 비교·현재
   assert.match(year, /2025년 —/)
   assert.match(year, /2026년 123,400원/)
 })
+
+test('시간대·시간대별 평균의 기본 강조는 최고값 한 막대이며 마지막 0원 막대는 회색이다', () => {
+  const buckets = [{ hour: 0, salesAmount: 2000, orderCount: 1 }, { hour: 1, salesAmount: 5000, orderCount: 2 }, { hour: 2, salesAmount: 0, orderCount: 0 }]
+  for (const view of ['HOUR', 'HOUR_AVERAGE']) {
+    const html = renderToStaticMarkup(createElement(Chart, { view, trend: { trend: buckets }, data: { overview: { hourAverages: buckets } } }))
+    assert.equal((html.match(/bg-\[#2879f5\]/g) ?? []).length, 1)
+    assert.match(html, /aria-label="01:00 5,000원"[^]*?data-chart-bar[^>]+bg-\[#2879f5\]/)
+    assert.match(html, /aria-label="02:00 0원"[^]*?data-chart-bar[^>]+bg-\[#d5d8dd\]/)
+  }
+})

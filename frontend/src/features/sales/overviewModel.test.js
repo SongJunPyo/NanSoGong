@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { overviewAnalysisPeriod, overviewChartOptions, overviewComparison, overviewComparisonLabel, overviewRange, overviewRangeError, overviewShift, overviewTrendParams, overviewChangeText, selectOverviewDate } from './overviewModel.js'
+import { overviewAnalysisPeriod, overviewChartOptions, overviewComparison, overviewComparisonLabel, overviewPeakIndex, overviewRange, overviewRangeError, overviewShift, overviewTrendParams, overviewChangeText, selectOverviewDate } from './overviewModel.js'
 
 const today = '2026-12-03'
 
@@ -56,4 +56,13 @@ test('주·월 추이는 별도의 이력을 조회하고 연간 평균 차트�
   assert.deepEqual(overviewTrendParams({ from: '2026-12-01', to: today }, 'MONTH', 'MONTH'), { from: '2026-05-01', to: today, groupBy: 'MONTH' })
   assert.ok(overviewChartOptions('YEAR').some((item) => item.value === 'WEEKDAY'))
   assert.ok(overviewChartOptions('MONTH').some((item) => item.value === 'HOUR_AVERAGE'))
+})
+
+test('시간대 최고값은 금액·건수를 따로 고르고 동률은 첫 칸 하나만 강조한다', () => {
+  const buckets = [{ salesAmount: null, orderCount: null }, { salesAmount: 3000, orderCount: 1 }, { salesAmount: 3000, orderCount: 4 }, { salesAmount: 0, orderCount: 0 }]
+  assert.equal(overviewPeakIndex(buckets, 'salesAmount'), 1)
+  assert.equal(overviewPeakIndex(buckets, 'orderCount'), 2)
+  assert.equal(overviewPeakIndex([{ salesAmount: 0 }, { salesAmount: 0 }], 'salesAmount'), 0)
+  assert.equal(overviewPeakIndex([{ salesAmount: null }, { salesAmount: NaN }], 'salesAmount'), null)
+  assert.equal(overviewPeakIndex([], 'salesAmount'), null)
 })
