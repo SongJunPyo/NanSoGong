@@ -36,19 +36,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * POS 메뉴 자동 불러오기 (#312): 연동 연결 이벤트로 직후 한 번, 정기 작업으로 매일 해제하지 않은 모든 POS 연동.
  * 연결 이벤트는 커밋된 뒤에 돌아서 @Transactional 없이 커밋한다.
- * POS 는 가짜 HTTP 서버(FakePosMenus)가 커밋된 목업 응답(메뉴 5개 · 옵션 3개 = 8행)을 돌려준다.
+ * POS 는 가짜 토스플레이스 서버(FakeTossPlace)가 커밋된 목업 카탈로그(메뉴 5개 · 옵션 선택지 3개 = 8행)를 돌려준다.
  * 정기 작업은 DB 의 모든 POS 연동을 돌아서, 결과 수가 아니라 이 테스트가 만든 연동의 행으로 확인한다.
  */
 @SpringBootTest
 @Import(TestcontainersConfig.class)
 class PosMenuAutoSyncFlowTest {
 
-    private static final FakePosMenus POS = new FakePosMenus();
+    private static final FakeTossPlace POS = new FakeTossPlace();
     private static final int MOCK_ROWS = 8;
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
-        registry.add("app.external.pos-base-url", POS::baseUrl);
+        POS.register(registry);
     }
 
     @AfterAll
@@ -88,12 +88,12 @@ class PosMenuAutoSyncFlowTest {
         });
 
         assertThat(rows(posId)).isEqualTo(MOCK_ROWS);
-        assertThat(POS.calls.get()).isEqualTo(1);
+        assertThat(POS.calls.get()).isEqualTo(2);   // 상품 1페이지 + 끝을 알리는 빈 페이지
     }
 
     @Test
     void 연동_직후_불러오기가_실패해도_연결은_그대로_남는다() {
-        POS.status.set(503);
+        POS.catalogStatus.set(503);
         Long posId = new TransactionTemplate(transactionManager).execute(status -> {
             Long id = posIntegration();
             events.publishEvent(new PosIntegrationConnectedEvent(storeId, id));
@@ -122,18 +122,18 @@ class PosMenuAutoSyncFlowTest {
     void 정기_작업은_새_코드만_추가하고_기존_연결은_그대로_둔다() {
         Long posId = commit(this::posIntegration);
         posMenuMappingService.syncWithoutOwnerCheck(storeId, posId);
-        jdbc.update("UPDATE pos_menu_mapping SET status = 'EXCLUDED' WHERE integration_id = ? AND pos_menu_code = 'M005'", posId);
+        jdbc.update("UPDATE pos_menu_mapping SET status = 'EXCLUDED' WHERE integration_id = ? AND pos_menu_code = '크로플'", posId);
 
-        POS.body.set(FakePosMenus.MOCK_MENUS.replace(
-                "{\"posMenuId\":\"M005\"", "{\"posMenuId\":\"M006\",\"name\":\"새 메뉴\",\"options\":[]},{\"posMenuId\":\"M005\""));
-        assertThat(POS.body.get()).contains("M006");   // 목업 모양이 바뀌면 여기서 알 수 있게
+        POS.items.set(FakeTossPlace.MOCK_ITEMS.replace(
+                "{\"id\":\"M005\"", FakeTossPlace.item("M006", "새 메뉴") + ",{\"id\":\"M005\""));
+        assertThat(POS.items.get()).contains("새 메뉴");   // 목업 모양이 바뀌면 여기서 알 수 있게
 
         posMenuMappingService.syncAll();
 
         assertThat(rows(posId)).isEqualTo(MOCK_ROWS + 1);
-        assertThat(jdbc.queryForObject("SELECT status FROM pos_menu_mapping WHERE integration_id = ? AND pos_menu_code = 'M005'", String.class, posId))
+        assertThat(jdbc.queryForObject("SELECT status FROM pos_menu_mapping WHERE integration_id = ? AND pos_menu_code = '크로플'", String.class, posId))
                 .isEqualTo("EXCLUDED");
-        assertThat(jdbc.queryForObject("SELECT status FROM pos_menu_mapping WHERE integration_id = ? AND pos_menu_code = 'M006'", String.class, posId))
+        assertThat(jdbc.queryForObject("SELECT status FROM pos_menu_mapping WHERE integration_id = ? AND pos_menu_code = '새 메뉴'", String.class, posId))
                 .isEqualTo("UNMAPPED");
     }
 

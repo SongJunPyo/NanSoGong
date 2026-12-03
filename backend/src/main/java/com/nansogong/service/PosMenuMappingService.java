@@ -1,5 +1,6 @@
 package com.nansogong.service;
 
+import com.nansogong.dto.IntegrationConnectionResponse;
 import com.nansogong.dto.MenuPosCandidate;
 import com.nansogong.dto.MenuPosTarget;
 import com.nansogong.dto.MenuSimilarQuery;
@@ -10,7 +11,6 @@ import com.nansogong.dto.PosMenuMappingResponse;
 import com.nansogong.dto.PosMenuMappingUpdateRequest;
 import com.nansogong.dto.PosMenuMappingUpdateResponse;
 import com.nansogong.dto.PosMenuSyncResponse;
-import com.nansogong.model.IntegrationProvider;
 import com.nansogong.model.IntegrationStatus;
 import com.nansogong.model.PosMappingStatus;
 import com.nansogong.model.PosMenuMapping;
@@ -101,13 +101,14 @@ public class PosMenuMappingService {
     }
 
     private PosMenuSyncResponse sync(Long storeId, Long integrationId, TransactionTemplate saveTx) {
-        integrationService.checkPosIntegration(storeId, integrationId);
-        boolean disconnected = integrationService.getConnections(storeId, IntegrationProvider.TOSS_PLACE).stream()
-                .anyMatch(c -> c.integrationId().equals(integrationId) && c.status() == IntegrationStatus.DISCONNECTED);
-        if (disconnected) {
+        IntegrationConnectionResponse connection = integrationService.getPosConnection(storeId, integrationId);
+        if (connection.status() == IntegrationStatus.DISCONNECTED) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "연결을 해제한 POS 연동은 메뉴를 불러올 수 없어요");
         }
-        List<PosMenu> menus = posMenuClient.fetchMenus();
+        if (connection.externalStoreId() == null || connection.externalStoreId().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "가맹점 ID 가 없는 POS 연동이에요. 토스 POS 를 다시 연결해 주세요");
+        }
+        List<PosMenu> menus = posMenuClient.fetchMenus(connection.externalStoreId());
         return saveTx.execute(status -> save(storeId, integrationId, menus));
     }
 
