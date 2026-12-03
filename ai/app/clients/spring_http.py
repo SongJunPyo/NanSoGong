@@ -32,6 +32,9 @@ from app.security import INTERNAL_TOKEN_HEADER
 
 REJECTED_STATUSES = frozenset({400, 404, 409})
 DEFAULT_TIMEOUT = httpx.Timeout(10.0)
+# 매출 맥락은 분석·비교 기간의 매출/원가/비용을 한 스냅샷에서 집계한다.
+# 연결·전송 제한은 유지하고 이 조회의 응답 대기만 늘린다.
+SALES_CONTEXT_TIMEOUT = httpx.Timeout(10.0, read=60.0)
 # 상품 조회는 Spring 이 실행기 결과를 기다렸다가 답한다. 그 기다리는 시간(미정)보다 길게 잡는다는 가정이다 (계약 README)
 LOOKUP_TIMEOUT = httpx.Timeout(60.0)
 
@@ -94,7 +97,7 @@ class HttpSpringClient:
         return PurchaseValidation.model_validate(response.json())
 
     def get_sales_analysis_context(self, job_id: int) -> SalesAnalysisContext:
-        response = self._send("GET", f"/internal/ai-jobs/{job_id}/sales-analysis-context")
+        response = self._send("GET", f"/internal/ai-jobs/{job_id}/sales-analysis-context", timeout=SALES_CONTEXT_TIMEOUT)
         return SalesAnalysisContext.model_validate(response.json())
 
     def save_analysis_result(self, job_id: int, result: SalesAnalysisResult) -> None:
