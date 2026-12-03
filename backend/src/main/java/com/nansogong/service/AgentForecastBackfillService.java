@@ -31,8 +31,11 @@ public class AgentForecastBackfillService {
 
     /** 오늘부터 이만큼 앞의 기준일까지 채운다 (재고 부족 기준의 오차 표본 기간과 같다) */
     public static final int BACKFILL_DAYS = 90;
-    /** 매장마다 한 회차에 Python 을 부르는 최대 기준일 수 (한 번 부르는 데 1 ~ 2초) */
-    public static final int MAX_DAYS_PER_RUN = 30;
+    /**
+     * 매장마다 한 회차에 Python 을 부르는 최대 기준일 수 (한 번 부르는 데 1 ~ 2초).
+     * 기간 전체(91일)라 첫 회차에 다 채운다: 데모 매장 3곳이면 몇 분, 잠금 상한(50분) 안이다
+     */
+    public static final int MAX_DAYS_PER_RUN = BACKFILL_DAYS + 1;
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
     private final AgentForecastRunService runService;

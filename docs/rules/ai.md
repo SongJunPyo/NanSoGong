@@ -201,7 +201,7 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
   - `INSUFFICIENT_DATA` · 오류면 저장하지 않는다.
 - **과거 기준일 백필** (`AgentForecastBackfillJob` · `AgentForecastBackfillService`, #356): 재고 부족 기준([domain.md 재고 계산](domain.md#재고-계산))이 "기간이 시작되기 전에 만든 예측"의 오차를 쓰도록, 과거 날마다 그날 새벽에 만들었을 예측을 채운다.
   - 기준일 d = 오늘 − 90일 ~ 오늘. 입력 판매 d − 28 ~ d − 1, 예측 d ~ d + 13, `dataAsOf` = d 04:00 (한국) (`AgentForecastInputService.buildAsOf`). 판매 수집 완료일 뒤의 날은 받지 못한 날(`null`)로 보낸다. 분석 기간 중 받은 날이 14일 미만이거나 완료일을 모르면 그 기준일은 요청하지 않는다.
-  - (매장, `dataAsOf`) 실행이 이미 있으면 건너뛴다. 서버 시작 1분 뒤와 그 뒤 1시간마다, 매장마다 오래된 날부터 30일씩 채운다. Python 호출이 실패하면 그 매장의 회차를 멈추고 다음 회차에 이어서 한다. 전용 스레드 · ShedLock(`agentForecastBackfill`)으로 돈다.
+  - (매장, `dataAsOf`) 실행이 이미 있으면 건너뛴다. 서버 시작 1분 뒤와 그 뒤 1시간마다, 매장마다 오래된 날부터 91일(기간 전체)을 한 번에 채운다 (데모 매장 3곳이면 몇 분). Python 호출이 실패하면 그 매장의 회차를 멈추고 다음 회차에 이어서 한다. 전용 스레드 · ShedLock(`agentForecastBackfill`)으로 돈다.
   - 매일 예측 작업과 같은 설정(`app.forecast.auto-job-enabled`)으로 켜고 끈다. AI 서비스 주소 · 토큰이 없으면 돌지 않는다.
   - 학습 기간과 겹치는 과거 기준일은 모델이 이미 본 데이터라 오차가 실제보다 작게 나올 수 있다 (재고 근거 `errorInSample`).
   - 시작일별 예측은 `AgentForecastService.forecastsByStartDay` 로 읽는다 ([domain.md 도메인 사이 메서드 계약](domain.md#도메인-사이-메서드-계약)).
