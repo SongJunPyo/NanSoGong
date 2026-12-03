@@ -74,6 +74,10 @@ app:
     naver-client-id: ${NAVER_CLIENT_ID}
     naver-client-secret: ${NAVER_CLIENT_SECRET}
     pos-base-url: ${POS_BASE_URL}         # MVP 목업 서버 주소 (AWS 에 목업을 어디에 띄울지 정한 뒤 입력)
+    # 토스플레이스 Open API (#351). 키가 없어도 서버는 뜨고, 토스 POS 연결 등 토스를 부르는 기능만 503
+    tossplace-base-url: ${TOSSPLACE_BASE_URL:https://open-api.tossplace.com/api-public/openapi/v1}
+    tossplace-access-key: ${TOSSPLACE_ACCESS_KEY:}
+    tossplace-access-secret: ${TOSSPLACE_ACCESS_SECRET:}
     supplier-base-url: ${SUPPLIER_BASE_URL}
     mydata-base-url: ${MYDATA_BASE_URL}
 
