@@ -8,10 +8,20 @@
 from typing import Protocol
 
 from app.models.coupon import CouponCondition, CouponContext, CouponValidation
+from app.models.executor import LookupProductResult, SearchProductsResult
+from app.models.home_analysis import HomeAnalysisContext, HomeAnalysisResult
 from app.models.job import JobReport
 from app.models.menu_improve import MenuImproveContext
 from app.models.new_menu import MenuSuggestContext, TrendResult
+from app.models.purchase import (
+    ProductLookupRequest,
+    ProductSearchRequest,
+    PurchaseContext,
+    PurchasePlan,
+    PurchaseValidation,
+)
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
+from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisResult
 from app.models.suggestion import SavedSuggestion, SuggestionSave
 
 
@@ -49,6 +59,47 @@ class SpringClient(Protocol):
 
     def validate_coupon(self, job_id: int, condition: CouponCondition) -> CouponValidation:
         """POST /internal/ai-jobs/{jobId}/coupon-conditions/validate"""
+        ...
+
+    def get_purchase_context(self, job_id: int) -> PurchaseContext:
+        """GET /internal/ai-jobs/{jobId}/purchase-context (발주 제안, contracts/purchase-suggest/)"""
+        ...
+
+    def lookup_product(self, job_id: int, request: ProductLookupRequest) -> LookupProductResult:
+        """POST /internal/ai-jobs/{jobId}/purchase-lookups (상품 하나 조회). 응답은 실행기 결과 모양 그대로.
+
+        Spring 이 주문 방식(API · BROWSER)에 맞게 처리하고 결과를 받을 때까지 기다렸다가 돌려준다 (계약 README 가정).
+        """
+        ...
+
+    def search_products(self, job_id: int, request: ProductSearchRequest) -> SearchProductsResult:
+        """POST /internal/ai-jobs/{jobId}/purchase-lookups (같은 거래처 안에서 검색). 조회와 같은 주소 · 같은 기다림이다."""
+        ...
+
+    def validate_purchase_plan(self, job_id: int, plan: PurchasePlan) -> PurchaseValidation:
+        """POST /internal/ai-jobs/{jobId}/purchase-plans/validate"""
+        ...
+
+    def get_sales_analysis_context(self, job_id: int) -> SalesAnalysisContext:
+        """GET /internal/ai-jobs/{jobId}/sales-analysis-context (매출 AI 분석). 진행 중인 매출 분석 작업이 아니면 409"""
+        ...
+
+    def save_analysis_result(self, job_id: int, result: SalesAnalysisResult) -> None:
+        """POST /internal/ai-jobs/{jobId}/analysis-result (매출 AI 분석 결과 → ai_job.result).
+
+        같은 작업이 다시 보내면 Spring 이 처음 저장한 결과를 200 으로 돌려준다 (다시 보내도 안전하다).
+        """
+        ...
+
+    def get_home_analysis_context(self, job_id: int) -> HomeAnalysisContext:
+        """GET /internal/ai-jobs/{jobId}/home-analysis-context (홈 AI 운영 분석). 진행 중인 홈 분석 작업이 아니면 409"""
+        ...
+
+    def save_home_analysis_result(self, job_id: int, result: HomeAnalysisResult) -> None:
+        """POST /internal/ai-jobs/{jobId}/home-analysis-result (홈 AI 운영 분석 결과 → ai_job.result).
+
+        같은 작업이 다시 보내면 Spring 이 처음 저장한 결과를 200 으로 돌려준다 (다시 보내도 안전하다).
+        """
         ...
 
     def save_suggestion(self, job_id: int, suggestion: SuggestionSave) -> SavedSuggestion:

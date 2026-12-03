@@ -69,18 +69,47 @@ public class AgentJobStartService {
      */
     public Started start(Long storeId, Long memberId, AgentJobType jobType, String workflowKey,
                          Map<String, Object> requestParams, Map<String, Object> input) {
+        return submit(create(storeId, memberId, jobType, workflowKey, requestParams, false), input);
+    }
+
+    /**
+     * 같은 매장 · 작업 종류 · 업무 키의 작업이 상태와 상관없이 하나도 없을 때만 시작한다 (#165 홈 분석: 하루 한 번 자동 시작).
+     * 이미 있으면 빈 값. 확인과 행 저장을 업무 키 잠금(AgentJobRepository.lockWorkflow)을 잡은 한 트랜잭션에서 한다:
+     * 동시에 와도 하나만 만들고, 먼저 만든 작업이 접수에 실패해 닫힌 뒤에 온 요청도 새로 만들지 않는다 (PR #308 리뷰).
+     * 접수 실패는 start 와 같다 (작업을 FAILED 로 닫고 503 · 500).
+     */
+    public Optional<Started> startIfNone(Long storeId, Long memberId, AgentJobType jobType, String workflowKey,
+                                         Map<String, Object> requestParams, Map<String, Object> input) {
+        return Optional.ofNullable(create(storeId, memberId, jobType, workflowKey, requestParams, true))
+                .map(started -> submit(started, input));
+    }
+
+    /** 행을 만든다 (진행 중이 있으면 그 작업). onlyIfNone 이면 잠근 뒤 작업이 하나라도 있으면 null */
+    private Started create(Long storeId, Long memberId, AgentJobType jobType, String workflowKey,
+                           Map<String, Object> requestParams, boolean onlyIfNone) {
         if (jobType == AgentJobType.PURCHASE_EXECUTE) {
             throw new IllegalArgumentException("발주 실행은 매장당 하나라 이 메서드로 시작하지 않는다");
         }
-        Started started;
         try {
-            started = tx.execute(s -> createOrGetActive(storeId, memberId, jobType, workflowKey, requestParams));
+            return tx.execute(s -> {
+                if (onlyIfNone) {
+                    agentJobRepository.lockWorkflow(storeId, jobType.name(), workflowKey);
+                    if (agentJobRepository.existsByStoreIdAndJobTypeAndWorkflowKey(storeId, jobType, workflowKey)) {
+                        return null;
+                    }
+                }
+                return createOrGetActive(storeId, memberId, jobType, workflowKey, requestParams);
+            });
         } catch (DataIntegrityViolationException e) {
             // 같은 업무를 동시에 시작해 유일 인덱스(uq_ai_job_active_workflow)에 막힘 → 먼저 만든 작업을 돌려준다
-            started = tx.execute(s -> agentJobRepository.findActiveForUpdate(storeId, jobType, workflowKey)
+            return tx.execute(s -> agentJobRepository.findActiveForUpdate(storeId, jobType, workflowKey)
                     .map(job -> new Started(AgentJobResponse.from(job), false))
                     .orElseThrow(() -> e));
         }
+    }
+
+    /** 새로 만든 작업을 Python 에 접수한다. 새로 만들지 않았으면 그대로 돌려준다 */
+    private Started submit(Started started, Map<String, Object> input) {
         if (!started.created()) {
             return started;
         }

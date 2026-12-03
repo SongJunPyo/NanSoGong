@@ -106,3 +106,68 @@ test('추천 HTTP: 시작 → 작업 조회 → 결정 전 목록 · 한 건 →
   assert.throws(() => api.getSuggestion(null, 41), /매장/)
   assert.equal(calls.length, 6)
 })
+
+test('다시 추천 요청: 쿠폰 추천의 검토 대기 · 보완 필요 · 보류만, 결정 · 대체 · 다른 유형은 아니다', async () => {
+  const { canRegenerate } = await import('./promotionModel.js')
+  const coupon = (status) => ({ suggestionType: 'COUPON', status })
+  assert.equal(canRegenerate(coupon('PENDING')), true)
+  assert.equal(canRegenerate(coupon('NEEDS_FIX')), true)
+  assert.equal(canRegenerate(coupon('ON_HOLD')), true)
+  for (const status of ['APPROVED', 'REJECTED', 'SUPERSEDED', 'EXPIRED']) assert.equal(canRegenerate(coupon(status)), false)
+  assert.equal(canRegenerate({ suggestionType: 'MENU', status: 'PENDING' }), false)
+  assert.equal(canRegenerate(undefined), false)
+})
+
+test('다시 추천 HTTP: 본문 { request } (앞뒤 공백 제거), 빈 문구 · 301자는 보내기 전에 막는다', async () => {
+  const calls = []
+  const transport = createApiTransport({ base: '/api', getSession: () => ({ accessToken: 'test-only', sessionEpoch: 1 }),
+    fetcher: async (url, options) => { calls.push({ url, options }); return { ok: true, status: 202, json: async () => ({ jobId: 9, status: 'PENDING' }) } } })
+  const api = createCouponApi(transport.request)
+
+  assert.deepEqual(await api.regenerate(11, 41, '  주말 오후로 바꿔 주세요 '), { jobId: 9, status: 'PENDING' })
+  assert.equal(calls[0].url, '/api/stores/11/coupons/suggestions/41/regenerations')
+  assert.equal(calls[0].options.method, 'POST')
+  assert.deepEqual(JSON.parse(calls[0].options.body), { request: '주말 오후로 바꿔 주세요' })
+  assert.throws(() => api.regenerate(11, 41, '   '), /바꾸고 싶은 점을 적어/)
+  assert.throws(() => api.regenerate(11, 41, '가'.repeat(301)), /300자/)
+  assert.doesNotThrow(() => api.regenerate(11, 41, '가'.repeat(300)))
+  assert.throws(() => api.regenerate(11, null, '줄여 주세요'), /추천을 선택/)
+})
+
+test('POS 반영 결과: 서버 상태 그대로 완료 · 대기 · 확인 중 · 직접 확인 · 실패 · 미지원을 나눈다', async () => {
+  const { posSyncView } = await import('./promotionModel.js')
+  const kind = (sync) => posSyncView(sync).kind
+  assert.equal(kind({ posSyncStatus: 'SYNCED' }), 'done')
+  assert.equal(kind({ posSyncStatus: 'PENDING' }), 'waiting')
+  assert.equal(kind({ posSyncStatus: 'CHECKING', manualCheckNeeded: false }), 'waiting')
+  assert.equal(kind({ posSyncStatus: 'CHECKING', manualCheckNeeded: true }), 'manual')
+  assert.equal(kind({ posSyncStatus: 'FAILED' }), 'failed')
+  assert.equal(kind({ posSyncStatus: 'FAILED', retryable: true }), 'failed')
+  assert.equal(kind({ posSyncStatus: 'FAILED', retryable: false }), 'blocked')   // 기간 만료 · 조건 변경: 다시 보내도 같다
+  assert.equal(kind({ posSyncStatus: 'UNSUPPORTED' }), 'unsupported')
+  assert.deepEqual([posSyncView({ posSyncStatus: 'SYNCED' }).current, posSyncView({ posSyncStatus: 'FAILED' }).failAt], [3, 2])
+})
+
+test('POS 반영 HTTP: 결과 조회 GET · 재시도 POST · 다시 확인 POST', async () => {
+  const calls = []
+  const transport = createApiTransport({ base: '/api', getSession: () => ({ accessToken: 'test-only', sessionEpoch: 1 }),
+    fetcher: async (url, options) => { calls.push({ url, options }); return { ok: true, status: 200, json: async () => ({ posSyncStatus: 'PENDING' }) } } })
+  const api = createCouponApi(transport.request)
+  await api.getPosSync(11, 7)
+  await api.retryPosSync(11, 7)
+  await api.recheckPosSync(11, 7)
+  assert.deepEqual(calls.map((c) => [c.options.method ?? 'GET', c.url]), [
+    ['GET', '/api/stores/11/coupons/7/pos-sync'],
+    ['POST', '/api/stores/11/coupons/7/sync-retries'],
+    ['POST', '/api/stores/11/coupons/7/sync-checks'],
+  ])
+  assert.throws(() => api.recheckPosSync(11, ''), /쿠폰을 선택/)
+  assert.throws(() => api.retryPosSync(11, null), /쿠폰을 선택/)
+})
+
+test('POS 반영 시각은 한국 시간 날짜 · 시각만 ("기준" 없이), 없으면 null', async () => {
+  const { posSyncedAtText } = await import('./promotionModel.js')
+  assert.equal(posSyncedAtText('2026-12-02T07:03:00Z'), '12월 2일 16:03')
+  assert.equal(posSyncedAtText('2026-12-02T15:30:00Z'), '12월 3일 00:30')   // 한국 날짜로 넘어간다
+  assert.equal(posSyncedAtText(null), null)
+})

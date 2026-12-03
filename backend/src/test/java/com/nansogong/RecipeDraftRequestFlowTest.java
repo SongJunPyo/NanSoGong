@@ -220,9 +220,47 @@ class RecipeDraftRequestFlowTest {
     }
 
     @Test
-    void 옵션_메뉴_400_다른_매장_메뉴_404_남의_매장_403_Python은_부르지_않는다() throws Exception {
-        request(shotId).andExpect(status().isBadRequest());
+    void 옵션_메뉴는_기본_메뉴_이름을_넣어_옵션_초안으로_시작한다() throws Exception {
+        long jobId = jobId(request(shotId).andExpect(status().isAccepted()));
 
+        JsonNode sent = JSON.readTree(AI.bodies.get(0));
+        assertThat(sent.get("workflowKey").asString()).isEqualTo("recipe-draft:menu:" + shotId);   // 업무 키는 옵션 메뉴 번호
+        assertThat(sent.at("/input/menuName").asString()).isEqualTo("샷 추가");
+        assertThat(sent.at("/input/baseMenuName").asString()).isEqualTo("딸기라떼");             // 있으면 옵션 모드 (#220)
+        assertThat(jdbc.queryForMap("SELECT request_params ->> 'menuId' AS menu_id, request_params ->> 'baseMenuId' AS base_id "
+                + "FROM ai_job WHERE ai_job_id = ?", jobId))
+                .containsEntry("menu_id", String.valueOf(shotId)).containsEntry("base_id", String.valueOf(latteId));
+
+        // 기본 메뉴 초안 입력에는 baseMenuName 이 없다 (Python 이 기본 메뉴 모드로 본다)
+        request(latteId).andExpect(status().isAccepted());
+        assertThat(JSON.readTree(AI.bodies.get(1)).at("/input").has("baseMenuName")).isFalse();
+    }
+
+    @Test
+    void 기본_메뉴가_삭제된_옵션은_409_Python은_부르지_않는다() throws Exception {
+        menuRepository.findById(latteId).ifPresent(menu -> {
+            menu.delete(Instant.now());
+            menuRepository.save(menu);
+        });
+        request(shotId).andExpect(status().isConflict());
+        assertThat(AI.calls.get()).isZero();
+    }
+
+    @Test
+    void 기본_메뉴를_찾을_수_없는_옵션은_404_Python은_부르지_않는다() throws Exception {
+        // 옵션의 기본 메뉴가 이 매장 메뉴가 아니다 → 복구할 수 없는 메뉴라 409 "복구해 주세요"가 아니라 404
+        Long otherMember = memberRepository.save(Member.create("r" + UUID.randomUUID().toString().substring(0, 20), "hash", "옆", "010-0000-0001")).getId();
+        Long otherStore = storeRepository.save(Store.create(otherMember, "%09d4".formatted(otherMember), "옆카페", "옆", LocalDate.of(2026, 1, 1))).getId();
+        Long otherBase = menuRepository.save(Menu.create(otherStore, "옆메뉴", "음료", new BigDecimal("5000"), MenuSource.MANUAL)).getId();
+        Long orphan = menuRepository.save(Menu.createOption(storeId, otherBase, "엉뚱한 옵션", new BigDecimal("500"), MenuSource.MANUAL)).getId();
+
+        request(orphan).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("옵션의 기본 메뉴를 찾을 수 없어요"));
+        assertThat(AI.calls.get()).isZero();
+    }
+
+    @Test
+    void 다른_매장_메뉴_404_남의_매장_403_Python은_부르지_않는다() throws Exception {
         Long otherMember = memberRepository.save(Member.create("r" + UUID.randomUUID().toString().substring(0, 20), "hash", "옆", "010-0000-0001")).getId();
         Long otherStore = storeRepository.save(Store.create(otherMember, "%09d3".formatted(otherMember), "옆카페", "옆", LocalDate.of(2026, 1, 1))).getId();
         Long otherMenu = menuRepository.save(Menu.create(otherStore, "옆메뉴", "음료", new BigDecimal("5000"), MenuSource.MANUAL)).getId();
@@ -274,7 +312,7 @@ class RecipeDraftRequestFlowTest {
 
     private AgentJobStartService startService(RestClient client, AppProperties.AiService ai) {
         AppProperties p = new AppProperties(props.cors(), props.jwt(), props.verification(), props.crypto(), props.external(),
-                props.session(), props.sens(), props.internal(), props.inventory(), ai, props.forecast());
+                props.session(), props.sens(), props.internal(), props.inventory(), ai, props.forecast(), props.coupon(), props.tossplace());
         return new AgentJobStartService(agentJobRepository, new AgentAiClient(client, p, JSON), transactionManager);
     }
 

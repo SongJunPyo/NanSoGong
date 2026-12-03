@@ -15,8 +15,11 @@
 - 기준 날짜는 LLM 을 부를 때마다 오늘(한국)이다. Spring 의 PAST_PERIOD 도 검증 시점의 오늘을 본다.
 - LLM 에는 메뉴별 할인 상한(Spring 계산) · 판매 집계만 보낸다. 원가 원본은 보내지 않는다.
 - 같은 jobId(thread)로 다시 실행해도, 이미 끝난 작업이면 아무것도 하지 않는다 (중복 저장 방지).
+- 재생성(#195): 작업 입력의 request(사장님 요청)와 맥락의 baseSuggestion(기준 제안)을 프롬프트에 넣는다.
+  사전 점검 · 검증 · 수정 한도 · 보류 저장은 처음 추천과 같다. 부모 · REGENERATE_REQUESTED 는 Spring 이 작업 행으로 채운다.
 """
 
+import json
 from datetime import UTC, date, datetime, timedelta, timezone
 from enum import StrEnum
 from typing import Any, Protocol, TypedDict
@@ -33,7 +36,7 @@ from app.prompts import render
 from app.tracing import TRACE_ID_KEY
 
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "coupon-suggest/1"
+GRAPH_VERSION = "coupon-suggest/2"              # 2: 재생성 요청 · 기준 제안을 프롬프트에 넣음 (#195)
 MAX_REVISIONS = 2                               # 수정 한도의 코드 최대값 (#145 "#41 과 맞춘 내용" 2)
 HELD_TITLE = "쿠폰 제안 보류"                    # 사전 점검에서 막혀 쿠폰 이름이 없을 때의 제목
 KST = timezone(timedelta(hours=9))              # 기준 날짜용. 한국은 서머타임이 없어 고정 +9 로 충분하다
@@ -55,6 +58,7 @@ class CouponState(TypedDict, total=False):
     # 시작할 때 넣는 값
     job_id: int
     workflow_key: str
+    regenerate_request: str                     # 재생성 작업이면 사장님 요청 문구 (#195). 처음 추천이면 없다
     # 단계를 지나며 채워지는 값
     context: dict[str, Any]
     condition: dict[str, Any]
@@ -78,6 +82,7 @@ class ConditionWriter(Protocol):
         previous: CouponCondition | None = None,
         validation: CouponValidation | None = None,
         today: date | None = None,
+        request: str | None = None,
     ) -> CouponCondition: ...
 
 
@@ -116,11 +121,39 @@ def _period_text(period) -> str:
     return f"{period.from_} ~ {period.to}{partial}"
 
 
+def _issue_lines(issues: list[dict[str, Any]], names: dict[int, str]) -> str:
+    lines = []
+    for issue in issues:
+        menu_id = issue.get("menuId")
+        menu = f" ({names.get(menu_id, menu_id)})" if menu_id is not None else ""
+        lines.append(f"- {issue.get('code', '?')}{menu}: {issue.get('message') or ''}")
+    return "\n".join(lines) or "- (없음)"
+
+
+def _regenerate_text(context: CouponContext, request: str | None, names: dict[int, str]) -> str:
+    """재생성(#195): 기준 제안 · 사장님 요청. 처음 추천이면 빈 글."""
+    if request is None:
+        return ""
+    base = context.base_suggestion
+    if base is None:                            # Spring 이 기준 제안을 주지 못함 → 요청만으로 만든다 (지어내지 않게 알린다)
+        label, condition, issues = "읽지 못함", "(이전 추천안을 읽지 못했습니다. 요청과 위 자료로 새로 만듭니다)", "- (모름)"
+    else:
+        label = f"{base.version}번째 버전, {base.status}"
+        payload = base.payload or {}
+        condition = json.dumps(payload, ensure_ascii=False) if payload else "(조건 없음: 조건을 만들기 전에 사전 점검에서 보류됨)"
+        evidence = base.evidence or {}
+        issues = _issue_lines(evidence.get("issues") or (evidence.get("validation") or {}).get("issues") or [], names)
+    # 요청에 """ 가 있으면 따옴표 칸이 그 자리에서 닫힌다 → 큰따옴표 하나로 바꿔 요청을 데이터 칸 안에 가둔다 (#290 리뷰)
+    quoted = request.replace('"""', '"')
+    return render("coupon-regenerate", base_label=label, base_condition=condition, base_issues=issues, request=quoted)
+
+
 def build_prompt(
     context: CouponContext,
     previous: CouponCondition | None = None,
     validation: CouponValidation | None = None,
     today: date | None = None,
+    request: str | None = None,
 ) -> str:
     """LLM 에 보낼 글. 모르는 값은 0 이 아니라 "모름" · "자료 없음"으로 적는다 (LLM 이 짐작하지 않게)."""
     settings = context.coupon_settings
@@ -145,7 +178,7 @@ def build_prompt(
         for c in context.active_coupons
     ) or "(없음)"
     feedback = ""
-    if previous is not None and validation is not None:
+    if previous is not None and validation is not None:   # 고치는 단계: 재생성 부분 뒤에 둬서 '검증 문제를 고친다'가 마지막 지시가 되게 한다
         problems = "\n".join(
             f"- {i.code}{f' ({names.get(i.menu_id, i.menu_id)})' if i.menu_id is not None else ''}: {i.message}"
             for i in validation.issues
@@ -166,6 +199,7 @@ def build_prompt(
     return render(
         "coupon-suggest",
         feedback=feedback,
+        regenerate=_regenerate_text(context, request, names),
         today=today.isoformat(),
         goal_code=settings.goal or "",
         goal=GOAL_LABELS.get(settings.goal, "모름"),
@@ -193,8 +227,8 @@ class LlmConditionWriter:
         # ValueError: 구조화 출력 파서가 결과를 못 찾을 때 (ValidationError · OutputParserException 도 ValueError 다)
         self._format_errors = (ValueError, OutputParserException, ModelRefusalError, *format_errors)
 
-    def write(self, context, previous=None, validation=None, today=None) -> CouponCondition:
-        prompt = build_prompt(context, previous, validation, today)   # 프롬프트 파일 오류가 형식 오류로 숨지 않게 try 밖에서 만든다
+    def write(self, context, previous=None, validation=None, today=None, request=None) -> CouponCondition:
+        prompt = build_prompt(context, previous, validation, today, request)   # 프롬프트 파일 오류가 형식 오류로 숨지 않게 try 밖에서 만든다
         try:
             condition = self._structured.invoke(prompt)
         except self._format_errors as exc:
@@ -215,7 +249,7 @@ def build_coupon_graph(spring: SpringClient, writer: ConditionWriter, checkpoint
 
     def generate_condition(state: CouponState) -> dict:
         try:
-            condition = writer.write(CouponContext.model_validate(state["context"]))
+            condition = writer.write(CouponContext.model_validate(state["context"]), request=state.get("regenerate_request"))
         except ConditionGenerationError:
             return {"outcome": CouponOutcome.GENERATION_FAILED.value}
         return {"condition": condition.model_dump(mode="json")}
@@ -226,6 +260,7 @@ def build_coupon_graph(spring: SpringClient, writer: ConditionWriter, checkpoint
                 CouponContext.model_validate(state["context"]),
                 previous=CouponCondition.model_validate(state["condition"]),
                 validation=CouponValidation.model_validate(state["validation"]),
+                request=state.get("regenerate_request"),   # 고칠 때도 사장님 요청을 잊지 않게
             )
         except ConditionGenerationError:
             return {"revise_failed": True}

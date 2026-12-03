@@ -12,8 +12,17 @@ export const EXCLUDED_REASON_LABEL = {
   NOT_ON_SALE: '판매 중지 메뉴',
   OFF_SEASON: '시즌 판매 기간 밖',
   NOT_RECEIVED: '판매 자료를 다 받지 못함',
+  RECENTLY_LAUNCHED: '출시 직후 (첫 판매 후 14일)',
   NO_PREVIOUS_SALES: '비교 기간 판매 없음',
 }
+/** AI 레시피 초안 진행 상태 → 안내 (메뉴 · 옵션 폼이 같이 쓴다) */
+export const RECIPE_DRAFT_STATUS = {
+  STARTING: 'AI 레시피 초안을 요청하고 있어요…',
+  PENDING: 'AI 작업을 접수했어요. 곧 시작해요…',
+  RUNNING: 'AI가 매장 재료로 레시피 초안을 만들고 있어요…',
+  WAITING_AUTH: 'AI 작업이 확인을 기다리고 있어요.',
+}
+
 /** AI 작업 실패 코드(ai_job.error_code) → 사장님 안내 (서버 · Python 계약의 코드. 모르는 코드는 일반 안내) */
 export const AI_FAILURE_MESSAGE = {
   INSUFFICIENT_DATA: '재고 품목이 3개보다 적어서 초안을 만들 수 없어요. 재고에서 품목을 먼저 등록해 주세요.',
@@ -22,6 +31,7 @@ export const AI_FAILURE_MESSAGE = {
   TIMED_OUT: 'AI 응답이 늦어 작업을 멈췄어요. 잠시 후 다시 시도해 주세요.',
   AI_SERVICE_NOT_CONFIGURED: 'AI 서비스가 아직 설정되지 않았어요. 재료를 직접 입력해 주세요.',
   AI_SERVICE_UNAVAILABLE: 'AI 서비스에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.',
+  BASE_MENU_NOT_FOUND: '옵션이 붙은 기본 메뉴를 찾지 못했어요. 기본 메뉴를 먼저 확인해 주세요.',   // 옵션 초안 (#220)
 }
 export const aiFailureMessage = (code) => AI_FAILURE_MESSAGE[code] ?? '초안을 만들지 못했어요. 잠시 후 다시 시도하거나 재료를 직접 입력해 주세요.'
 
@@ -57,7 +67,12 @@ export const DRAFT_LINE_NOTE = {
   UNKNOWN_UNIT: '알 수 없는 단위예요. 품목을 고르고 사용량을 다시 확인해 주세요.',
   UNIT_MISMATCH: '품목의 관리 단위와 맞지 않는 단위예요. 품목과 사용량을 다시 확인해 주세요.',
   INVALID_QTY: '사용량이 올바르지 않아요. 0보다 큰 값으로 입력해 주세요.',
+  OVER_DEDUCTED: '기본 레시피 사용량보다 많이 빼요. 빼는 양을 줄여 주세요.',              // 옵션 초안 (#220)
+  NOT_IN_BASE_RECIPE: '기본 레시피의 모든 주문 재료가 아니라서 뺄 수 없어요.',            // 옵션 초안 (#220, Python 검사)
 }
+
+/** 옵션 초안(기본 대비 증감량)에서 기본 메뉴와 다르게 안내하는 줄 (음수가 정상이라 "0보다 큰 값"이 아니다) */
+const OPTION_DRAFT_LINE_NOTE = { ...DRAFT_LINE_NOTE, INVALID_QTY: '사용량이 올바르지 않아요. 0이 아닌 값으로 입력해 주세요.' }
 
 export const COST_STATUS_LABEL = { COMPLETE: '계산 완료', MISSING_COST: '단가 보완 필요', NO_RECIPE: '레시피 등록 필요' }
 export const NEW_DAYS = 7
@@ -168,7 +183,8 @@ export const recipeRowsFromResponse = (recipe) => (recipe?.items ?? []).map((lin
  * 사용량 · 단위는 서버가 관리 단위로 바꾼 값(normalizedQty · unit)이 있으면 그 값을 쓴다 (새 재료 NEW_ITEM 도 G · ML · EA 로 바꿔 온다).
  * 그래야 새 재료를 품목으로 등록해 고른 뒤에도 0.2 L 가 0.2 ML 로 저장되지 않는다. 매장 품목을 찾지 못한 줄은 품목을 비워 둔다.
  */
-export function recipeRowsFromSuggestion(suggestion) {
+export function recipeRowsFromSuggestion(suggestion, { delta = false } = {}) {
+  const notes = delta ? OPTION_DRAFT_LINE_NOTE : DRAFT_LINE_NOTE
   const lines = suggestion?.payload?.lines ?? []
   const checks = suggestion?.evidence?.lines ?? []
   return lines.map((line, index) => {
@@ -180,7 +196,7 @@ export function recipeRowsFromSuggestion(suggestion) {
       unit: check.unit ?? line.unit,
       quantity: Number(check.normalizedQty ?? line.quantity),
       appliesTo: 'ALL',
-      note: found ? '' : DRAFT_LINE_NOTE[check.reason] ?? '재고 품목을 골라 주세요.',
+      note: found ? '' : notes[check.reason] ?? '재고 품목을 골라 주세요.',
     }
   })
 }
@@ -243,7 +259,8 @@ export const DATA_GAP_LABEL = {
   SALES_NOT_RECEIVED: '최근 28일 판매 자료를 받지 못해 판매 근거 없이 추천했어요.',
   SALES_PARTIAL: '판매 자료를 다 받지 못한 날이 있어 판매 변화 근거가 불완전해요.',
   MISSING_UNIT_COST: '단가가 없는 재고 품목이 있어 원가를 계산하지 못할 수 있어요.',
-  STOCK_NOT_PROVIDED: '재고 수량은 아직 추천 근거에 쓰지 않았어요.',
+  // #234 전 추천은 재고를 알아도 이 코드가 저장됐다. 저장된 기록에도 그대로 붙으므로 "재고를 몰랐다" 고 단정하지 않는다
+  STOCK_NOT_PROVIDED: '재고 수량이 추천 근거에 반영되지 않았을 수 있어요.',
 }
 
 /** 추천 상세의 원가 상태 (서버 costStatus) */
@@ -277,15 +294,30 @@ export function suggestionDraft(detail, categories) {
   return { ...emptyMenuDraft(category), name: detail?.menuName ?? '', price: detail?.suggestedPrice == null ? '' : Number(detail.suggestedPrice) }
 }
 
-/** 트렌드 근거 요약: 키워드마다 12주 전 · 최근 주 · 12주 최고 상대 관심도 (0~100, 검색 횟수가 아니다) */
+/**
+ * 트렌드 근거 요약: 검색어마다 첫 주 · 마지막 주 · 최고 상대 관심도와 자료가 있는 주 수 (#272).
+ * 네이버 응답은 검색이 적은 주를 빼고 준다. 그래서 첫 자료 · 마지막 자료를 첫 주 · 최근 주로 보지 않고,
+ * 그 주(startDate · endDate 가 든 주)의 자료가 없으면 null('자료 적음')로 둔다. 주는 startDate 부터 7일씩이다
+ */
 export function trendSummary(trends) {
   if (!trends) return null
   if (!trends.available) return { available: false, reason: trends.reason, rows: [] }
+  const totalWeeks = trends.startDate && trends.endDate ? Math.floor((daysBetween(trends.startDate, trends.endDate) - 1) / 7) + 1 : null
+  const lastWeek = totalWeeks ? addDays(trends.startDate, 7 * (totalWeeks - 1)) : null
   return {
     available: true, mock: Boolean(trends.mock), startDate: trends.startDate, endDate: trends.endDate, fetchedAt: trends.fetchedAt ?? null,
+    totalWeeks,
     rows: (trends.results ?? []).map((result) => {
-      const ratios = (result.data ?? []).map((point) => Number(point.ratio))
-      return { keyword: result.keyword, first: ratios[0] ?? null, latest: ratios.at(-1) ?? null, peak: ratios.length ? Math.max(...ratios) : null }
+      const data = result.data ?? []
+      const ratioOf = (period) => {
+        const point = period ? data.find((entry) => entry.period === period) : null
+        return point ? Number(point.ratio) : null
+      }
+      const ratios = data.map((point) => Number(point.ratio))
+      return {
+        keyword: result.keyword, first: ratioOf(trends.startDate), latest: ratioOf(lastWeek),
+        peak: ratios.length ? Math.max(...ratios) : null, weeks: data.length,
+      }
     }),
   }
 }

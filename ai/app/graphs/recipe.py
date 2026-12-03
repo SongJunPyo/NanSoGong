@@ -1,9 +1,10 @@
-"""레시피 초안 그래프 (#36) + 신메뉴 추천 모드 (#42). docs/rules/ai.md 메뉴 · 레시피.
+"""레시피 초안 그래프 (#36) + 신메뉴 추천 모드 (#42) + 옵션 메뉴 모드 (#220). docs/rules/ai.md 메뉴 · 레시피.
 
     START ─(이미 끝난 작업)─────────────────────────────────────────────→ END
       └→ load_context ─(신메뉴)→ pick_keywords ─(매장 품목 부족)─────────→ END  INSUFFICIENT_DATA
            │                          └→ fetch_trends ┐
            └→ generate_draft ←────────────────────────┘
+                   │ ─(옵션: 맥락에 기본 메뉴 없음)─────────────────────→ END  BASE_MENU_NOT_FOUND
                    │ ─(초안 형식 오류)─────────────────────────────────→ END  GENERATION_FAILED
                    └→ validate ─(통과)───────────────────→ save → END  SAVED
                                  ↑   ├─(실패, 수정 2회 미만)→ revise ┐
@@ -22,6 +23,8 @@
   초안 · 수정 프롬프트에 트렌드 표를 넣는다. 트렌드 자료가 없는데 추천 이유에 트렌드를 쓰면 수정을 요청한다 (TREND_WITHOUT_DATA).
   신메뉴 후보는 분류 · 추천 이유까지 낸다 (NewMenuDraft). 분류는 코드가 정리하고, 검증에는 레시피 초안 칸(이름 · 재료 · 설명)만 보낸다.
   근거의 숫자(판매 분석 · 트렌드 · 검증 결과)는 Spring 이 준 값을 그대로 옮긴다. LLM 이 만들지 않는다.
+- 옵션 모드 = 시작 값에 base_menu_name 이 있을 때 (옵션 메뉴의 레시피 초안). 초안은 기본 레시피 대비 증감량이다 (OptionDraft,
+  음수 허용 · 0 금지). 맥락의 기본 메뉴 레시피를 보고 만들고, Spring 검증 뒤 빼는 줄이 기본 레시피 품목인지 Python 이 더 본다.
 """
 
 import logging
@@ -37,6 +40,8 @@ from langgraph.graph import END, START, StateGraph
 from app.clients.spring import SpringClient
 from app.models.new_menu import MenuSuggestContext, NewMenuDraft, SalesSummary, SuggestItem, SuggestMenu, TrendKeywords
 from app.models.recipe import (
+    BaseMenu,
+    OptionDraft,
     RecipeContext,
     RecipeDraft,
     RecipeGenerationContext,
@@ -58,7 +63,7 @@ PHONE_DIGITS = 7                                # 신메뉴: 숫자가 이만큼
 REASON_MAX_LENGTH = 500                         # 신메뉴: 추천 이유가 이보다 길면 자른다 (길다고 작업을 실패시키지 않는다)
 KST = timezone(timedelta(hours=9))              # 신메뉴 기준 날짜용. 한국은 서머타임이 없어 고정 +9 로 충분하다
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "recipe-draft/9"                # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동) / 9: 신메뉴 검색어 · 트렌드를 추천 전에 조회 (#182)
+GRAPH_VERSION = "recipe-draft/10"             # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동) / 9: 신메뉴 검색어 · 트렌드를 추천 전에 조회 (#182) / 10: 옵션 메뉴 모드 (#220)
 
 
 class RecipeOutcome(StrEnum):
@@ -66,6 +71,7 @@ class RecipeOutcome(StrEnum):
     VALIDATION_FAILED = "VALIDATION_FAILED"     # 수정 한도까지 고쳐도 검증 실패 → 저장 안 함
     GENERATION_FAILED = "GENERATION_FAILED"     # LLM 이 형식에 맞는 초안을 주지 못함 → 저장 안 함
     INSUFFICIENT_DATA = "INSUFFICIENT_DATA"     # 신메뉴: 매장 품목이 MIN_ITEMS 보다 적음 → LLM 을 부르지 않고 저장 안 함
+    BASE_MENU_NOT_FOUND = "BASE_MENU_NOT_FOUND" # 옵션: 맥락에 기본 메뉴가 없음 → LLM 을 부르지 않고 저장 안 함
 
 
 class RecipeState(TypedDict, total=False):
@@ -80,6 +86,7 @@ class RecipeState(TypedDict, total=False):
     workflow_key: str
     menu_name: str                              # 없으면 신메뉴 추천 모드
     focus: str                                  # 신메뉴: 사장님이 적은 추천 방향 (없어도 된다)
+    base_menu_name: str | None                  # 있으면 옵션 메뉴 모드 (옵션이 붙는 기본 메뉴 이름)
     # 단계를 지나며 채워지는 값
     context: dict[str, Any]
     base_date: str                              # 신메뉴: 계절 판단 기준 날짜 (한국, ISO). 작업 시작 때 한 번 정한다
@@ -102,6 +109,7 @@ class DraftWriter(Protocol):
     menu_name 이 None 이면 신메뉴를 추천한다 (이름도 LLM 이 정한다).
     이때 context 는 MenuSuggestContext 로 받고, NewMenuDraft(분류 · 추천 이유 포함)를 돌려줘야 한다.
     pick_keywords 는 신메뉴 추천 전에 트렌드 검색어를 고른다. 형식 오류면 DraftGenerationError.
+    option 이 True 면 옵션 메뉴의 증감량 초안(OptionDraft)을 돌려줘야 한다. 이때 context.base_menu 가 있다.
     """
 
     def pick_keywords(self, context: MenuSuggestContext, focus: str | None, today: date) -> list[str]: ...
@@ -115,6 +123,7 @@ class DraftWriter(Protocol):
         focus: str | None = None,
         today: date | None = None,
         trends: dict[str, Any] | None = None,
+        option: bool = False,
     ) -> RecipeDraft: ...
 
 
@@ -123,6 +132,19 @@ MENU_NAME_TAKEN = "MENU_NAME_TAKEN"
 TOO_MANY_NEW_ITEMS = "TOO_MANY_NEW_ITEMS"
 NO_STORE_ITEM = "NO_STORE_ITEM"
 TREND_WITHOUT_DATA = "TREND_WITHOUT_DATA"
+# 옵션 모드에서 Python 이 붙이는 줄 문제 코드: 빼는 줄(음수)이 기본 레시피에 없는 품목
+NOT_IN_BASE_RECIPE = "NOT_IN_BASE_RECIPE"
+# 옵션 모드에서 기본 메뉴 문장 대신 쓰는 문장.
+# INVALID_QTY 는 "0" 이라는 뜻이다 (음수는 된다). 기본 메뉴 문장("0 보다 큰 값")을 쓰면 빼는 줄을 더하는 줄로 바꿀 수 있다.
+# ITEM_NOT_FOUND: 빼는 줄은 itemId 를 비워도 새 재료가 되지 않고 다시 ITEM_NOT_FOUND 다 (계약). 기본 메뉴 문장("itemId 를 비우세요")을 따르면 같은 실패가 반복된다
+OPTION_REASON_MESSAGES: dict[str, str] = {
+    RecipeReason.INVALID_QTY: "증감량이 0 입니다. 더하는 양은 양수, 빼는 양은 음수로, 소수 셋째 자리까지 적어도 0 이 아닌 값으로 적으세요",
+    RecipeReason.ITEM_NOT_FOUND: (
+        "itemId 가 매장 품목 목록에 없습니다. 빼는 줄은 기본 레시피 표의 itemId 를, 더하는 줄은 매장 품목 목록의 itemId 를 쓰세요. "
+        "itemId 를 비우는 것은 목록에 없는 새 재료를 더하는 줄뿐입니다"
+    ),
+}
+APPLIES_TO_TEXT = {"ALL": "모든 주문", "DINE_IN": "매장 식사만", "TAKEOUT_DELIVERY": "포장 · 배달만"}
 TREND_WORDS = ("검색", "트렌드")                 # 트렌드 자료가 없는데 추천 이유에 이 말이 있으면 고치게 한다 ("관심"은 트렌드와 상관없이도 쓰여 뺀다, #180)
 
 
@@ -135,6 +157,8 @@ REASON_MESSAGES: dict[str, str] = {
     RecipeReason.UNKNOWN_UNIT: "알 수 없는 단위입니다. G · ML · EA 중 하나로 적으세요",
     RecipeReason.UNIT_MISMATCH: "단위가 품목 관리 단위와 다릅니다. 품목의 단위로 바꿔 적으세요",
     RecipeReason.INVALID_QTY: "사용량이 0 이하입니다. 소수 셋째 자리까지 적어도 0 보다 큰 값으로 적으세요",
+    RecipeReason.OVER_DEDUCTED: "기본 레시피에 있는 양보다 많이 뺐습니다. 기본 레시피의 사용량 안에서 빼세요",
+    NOT_IN_BASE_RECIPE: "기본 레시피의 '모든 주문' 줄에 없는 재료는 뺄 수 없습니다. 빼는 줄(음수)에는 그 재료만 쓰세요",
     MENU_NAME_TAKEN: "이미 있는 메뉴와 이름이 같습니다. 다른 이름의 새 메뉴를 추천하세요",
     TOO_MANY_NEW_ITEMS: f"매장에 없는 새 재료가 너무 많습니다. 새 재료는 {MAX_NEW_ITEMS}개까지만 쓰고 나머지는 매장 품목으로 바꾸거나 빼세요",
     NO_STORE_ITEM: "매장 품목을 하나도 쓰지 않았습니다. 매장 품목 목록의 재료를 하나 이상 쓰세요",
@@ -158,6 +182,38 @@ def new_menu_problems(draft: RecipeDraft, validation: RecipeValidation, context:
     if all(check.reason == RecipeReason.NEW_ITEM for check in validation.lines):
         problems.append(NO_STORE_ITEM)
     return problems
+
+
+def mark_option_lines(draft: OptionDraft, validation: RecipeValidation, base_menu: BaseMenu) -> RecipeValidation:
+    """옵션 초안: Spring 이 통과시킨 빼는 줄(음수)이 기본 레시피의 모든 주문(ALL) 줄 품목이 아니면 NOT_IN_BASE_RECIPE 실패로 바꾼다.
+
+    AI 옵션 줄은 모든 주문에 적용되므로, 포장 · 배달만 쓰는 컵 같은 주문 유형 전용 줄은 뺄 수 없다.
+    품목은 검증 결과의 itemId 로 본다 (이름만 적은 재료도 Spring 이 매장 품목으로 찾아 준다).
+    검증 결과는 초안과 같은 순서 · 같은 개수로 온다 (#35 계약). 개수가 다를 때:
+    이미 실패한 결과(예: 줄 없이 초안 전체 사유만)는 어차피 수정으로 가므로 그대로 둔다 (빼는 줄은 다음 검증에서 본다).
+    통과한 결과는 빼는 줄을 확인할 수 없어 저장하지 않고 오류로 멈춘다.
+    """
+    if not validation.valid and len(validation.lines) != len(draft.lines):
+        return validation
+    base_ids = {line.item_id for line in base_menu.recipe if line.applies_to == "ALL"}
+    lines = [
+        check.model_copy(update={"ok": False, "reason": NOT_IN_BASE_RECIPE})
+        if line.quantity < 0 and check.ok and check.item_id not in base_ids
+        else check
+        for line, check in zip(draft.lines, validation.lines, strict=True)
+    ]
+    if lines == validation.lines:
+        return validation
+    return validation.model_copy(update={"valid": False, "lines": lines})
+
+
+def base_recipe_text(base_menu: BaseMenu) -> str:
+    """옵션 프롬프트의 기본 레시피 표. 사용량은 Spring 이 준 값 그대로 (끝자리 0 은 지운다)."""
+    return "\n".join(
+        f"{line.item_id} | {line.item_name} | {line.quantity.normalize():f} {line.unit} | "
+        + APPLIES_TO_TEXT.get(line.applies_to, line.applies_to)
+        for line in base_menu.recipe
+    ) or "(기본 레시피 없음)"
 
 
 def usable_trends(trends: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -302,25 +358,27 @@ def sales_text(sales: SalesSummary | None) -> str:
     )
 
 
-def reason_text(code: str | None, unit: str | None = None) -> str:
+def reason_text(code: str | None, unit: str | None = None, option: bool = False) -> str:
     """검증 코드를 문장으로 바꾼다. 모르는 코드는 그대로 둔다 (코드가 늘어도 수정 흐름이 멈추지 않게)."""
     if code is None:
         return "사유 없음"
     if code == RecipeReason.UNIT_MISMATCH and unit:
         return f"단위가 품목 관리 단위와 다릅니다. {unit} 단위로 바꿔 적으세요"
+    if option and code in OPTION_REASON_MESSAGES:
+        return OPTION_REASON_MESSAGES[code]
     return REASON_MESSAGES.get(code, code)
 
 
-def describe_problems(previous: RecipeDraft, validation: RecipeValidation) -> list[str]:
-    """검증 결과를 LLM 이 고칠 수 있는 문장 목록으로 바꾼다."""
-    problems = [reason_text(code) for code in validation.reasons]
+def describe_problems(previous: RecipeDraft, validation: RecipeValidation, option: bool = False) -> list[str]:
+    """검증 결과를 LLM 이 고칠 수 있는 문장 목록으로 바꾼다. option 이면 옵션 문장을 쓴다."""
+    problems = [reason_text(code, option=option) for code in validation.reasons]
     # 검증 결과는 초안과 같은 순서 · 같은 개수로 온다는 약속. 개수가 다르면 재료 이름을 붙이지 않는다
     same_shape = len(validation.lines) == len(previous.lines)
     for index, check in enumerate(validation.lines):
         if check.ok:
             continue
         name = previous.lines[index].item_name if same_shape else f"{index + 1}번째 검증 항목"
-        problems.append(f"{name}: {reason_text(check.reason, check.unit)}")
+        problems.append(f"{name}: {reason_text(check.reason, check.unit, option)}")
     return problems or ["(구체적인 사유 없음)"]
 
 
@@ -332,11 +390,13 @@ def build_prompt(
     focus: str | None = None,
     today: date | None = None,
     trends: dict[str, Any] | None = None,
+    option: bool = False,
 ) -> str:
     """LLM 에 보낼 글을 만든다. 단가 · 원가는 넣지 않는다 (필요한 정보만 보낸다).
 
     menu_name 이 없으면 신메뉴 추천. 계절에 맞게 추천하도록 기준 날짜(today, 없으면 오늘 한국 날짜)를 넣는다.
     신메뉴 추천의 context 는 MenuSuggestContext 다 (메뉴 분류 · 판매 분석 · 검색 트렌드 · 부족한 자료 안내를 더 넣는다).
+    option 이면 옵션 메뉴의 증감량 초안 (context.base_menu 의 기본 레시피를 함께 넣는다).
     """
     items = "\n".join(f"{i.item_id} | {i.name} | {i.unit}" for i in context.items) or "(없음)"
     menus = "\n".join(f"- {m.name}" for m in context.menus) or "(없음)"
@@ -346,12 +406,13 @@ def build_prompt(
         feedback = render(
             "recipe-feedback",
             previous_draft=previous.model_dump_json(exclude_none=True),
-            problems="\n".join(f"- {p}" for p in describe_problems(previous, validation)),
+            problems="\n".join(f"- {p}" for p in describe_problems(previous, validation, option)),
         )
 
     if menu_name is None:
         today = today or datetime.now(KST).date()
-        # Spring 은 STOCK_NOT_PROVIDED 를 아직 항상 보낸다 (#234). 재고를 아는 품목이 있으면 "재고를 아는 품목이 없다" 안내와 맞지 않아 뺀다
+        # Spring 은 STOCK_NOT_PROVIDED 를 사용 중 품목의 stock 이 모두 None 일 때만 보낸다 (#234).
+        # 이 skip 은 그 규칙 전의 Spring 응답 · 이미 저장된 과거 추천을 다시 읽을 때를 위한 방어로 남긴다
         skip = {"STOCK_NOT_PROVIDED"} if any(i.stock is not None for i in context.items) else set()
         gaps = "\n".join(
             f"- {GAP_MESSAGES[code]}" for code in context.data_gaps if code in GAP_MESSAGES and code not in skip
@@ -361,6 +422,11 @@ def build_prompt(
             "new-menu", focus=focus or "(없음)", max_new_items=str(MAX_NEW_ITEMS),
             today=f"{today.isoformat()} ({today.month}월)", items=items, menus=menu_lines(context.menus),
             sales=sales_text(context.sales), trends=trends_text(trends), data_gaps=gaps, feedback=feedback,
+        )
+    if option:
+        return render(
+            "recipe-option", menu_name=menu_name, base_menu_name=context.base_menu.name,
+            base_recipe=base_recipe_text(context.base_menu), items=items, feedback=feedback,
         )
     return render("recipe-draft", menu_name=menu_name, items=items, menus=menus, feedback=feedback)
 
@@ -388,13 +454,17 @@ class LlmDraftWriter:
         self._structured = chat_model.with_structured_output(RecipeDraft, method="json_schema")
         self._structured_new_menu = chat_model.with_structured_output(NewMenuDraft, method="json_schema")
         self._structured_keywords = chat_model.with_structured_output(TrendKeywords, method="json_schema")
+        self._structured_option = chat_model.with_structured_output(OptionDraft, method="json_schema")
         # ValueError: 구조화 출력 파서가 결과를 못 찾을 때 (ValidationError · OutputParserException 도 ValueError 다)
         self._format_errors = (ValueError, OutputParserException, ModelRefusalError, *format_errors)
 
-    def write(self, menu_name, context, previous=None, validation=None, focus=None, today=None, trends=None) -> RecipeDraft:
-        structured = self._structured_new_menu if menu_name is None else self._structured   # 신메뉴는 분류 · 이유까지 받는다
+    def write(
+        self, menu_name, context, previous=None, validation=None, focus=None, today=None, trends=None, option=False
+    ) -> RecipeDraft:
+        # 신메뉴는 분류 · 이유까지, 옵션은 음수 증감량을 받는다
+        structured = self._structured_new_menu if menu_name is None else self._structured_option if option else self._structured
         try:
-            draft = structured.invoke(build_prompt(menu_name, context, previous, validation, focus, today, trends))
+            draft = structured.invoke(build_prompt(menu_name, context, previous, validation, focus, today, trends, option))
         except self._format_errors as exc:
             raise DraftGenerationError("모델 출력이 초안 형식에 맞지 않습니다") from exc
         if draft is None:
@@ -414,6 +484,9 @@ class LlmDraftWriter:
 def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=None):
     """그래프를 조립한다. spring · writer 를 밖에서 넣어 주므로 테스트에서 가짜로 바꿀 수 있다."""
 
+    def is_option(state: RecipeState) -> bool:
+        return state.get("base_menu_name") is not None
+
     def write_draft(state: RecipeState, **feedback) -> dict:
         """초안을 받아 상태에 넣는다. 형식 오류면 GENERATION_FAILED 로 끝낸다."""
         menu_name = state.get("menu_name")         # None 이면 신메뉴 추천
@@ -422,7 +495,10 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         today = date.fromisoformat(base_date) if base_date else None   # 없으면(이전 체크포인트) 프롬프트가 오늘로 정한다
         try:
             # 수정 단계도 처음 받은 트렌드를 그대로 본다 (다시 조회하지 않는다)
-            draft = writer.write(menu_name, context, focus=state.get("focus"), today=today, trends=state.get("trends"), **feedback)
+            draft = writer.write(
+                menu_name, context, focus=state.get("focus"), today=today, trends=state.get("trends"),
+                option=is_option(state), **feedback,
+            )
         except DraftGenerationError:
             return {"outcome": RecipeOutcome.GENERATION_FAILED.value}
         if menu_name is None:
@@ -455,11 +531,18 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         return {"keywords": tidy_keywords(picked)}
 
     def generate_draft(state: RecipeState) -> dict:
+        if is_option(state) and state["context"].get("baseMenu") is None:
+            # 기본 레시피 없이는 빼는 줄을 만들 수 없다. Spring 이 옵션 맥락(baseMenu)을 주지 않으면 LLM 을 부르지 않는다
+            logger.warning("작업 %s: 옵션 초안인데 맥락에 기본 메뉴가 없다", state["job_id"])
+            return {"outcome": RecipeOutcome.BASE_MENU_NOT_FOUND.value}
         return {**write_draft(state), "revisions": 0}
 
     def validate(state: RecipeState) -> dict:
-        draft = RecipeDraft.model_validate(state["draft"])     # 신메뉴의 분류 · 이유 · 검색어는 여기서 빠진다 (검증에는 이름 · 재료 · 설명만 보낸다)
+        # 신메뉴의 분류 · 이유는 여기서 빠진다 (검증에는 이름 · 재료 · 설명만 보낸다). 옵션은 음수 수량을 그대로 보낸다
+        draft = (OptionDraft if is_option(state) else RecipeDraft).model_validate(state["draft"])
         validation = spring.validate_recipe(state["job_id"], draft)
+        if is_option(state):
+            validation = mark_option_lines(draft, validation, RecipeContext.model_validate(state["context"]).base_menu)
         if state.get("menu_name") is None:
             problems = new_menu_problems(draft, validation, RecipeContext.model_validate(state["context"]))
             # 추천 이유는 검증 요청에 없는 칸이라 상태의 후보에서 읽는다
@@ -470,7 +553,7 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         return {"validation": validation.model_dump(mode="json")}
 
     def revise(state: RecipeState) -> dict:
-        draft_model = NewMenuDraft if state.get("menu_name") is None else RecipeDraft
+        draft_model = NewMenuDraft if state.get("menu_name") is None else OptionDraft if is_option(state) else RecipeDraft
         update = write_draft(
             state,
             previous=draft_model.model_validate(state["draft"]),
@@ -493,7 +576,7 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
 
     def save(state: RecipeState, config: RunnableConfig) -> dict:
         new_menu = state.get("menu_name") is None
-        draft = RecipeDraft.model_validate(state["draft"])
+        draft = (OptionDraft if is_option(state) else RecipeDraft).model_validate(state["draft"])
         # 워커가 넣어 준 이번 실행의 LangSmith 루트 실행 ID (추적을 끄면 없음). 제안과 추적을 잇는다
         trace_id = config.get("configurable", {}).get(TRACE_ID_KEY)
         context = RecipeGenerationContext(
@@ -535,7 +618,7 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         return END if state.get("outcome") else "fetch_trends"
 
     def stop_if_finished(state: RecipeState) -> str:
-        # 초안 형식 오류(GENERATION_FAILED) 면 여기서 끝낸다
+        # 초안 형식 오류(GENERATION_FAILED) · 옵션 기본 메뉴 없음(BASE_MENU_NOT_FOUND) 이면 여기서 끝낸다
         return END if state.get("outcome") else "validate"
 
     def after_validate(state: RecipeState) -> str:

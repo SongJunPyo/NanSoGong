@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
@@ -65,6 +66,40 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
             """, nativeQuery = true)
     List<SalesSum> sumByKoreanHour(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to);
 
+    /** 주문 영업일의 수신된 결제 기록. 판매 줄을 조인하지 않아 결제 금액을 중복 집계하지 않는다. */
+    @Query(value = """
+            SELECT p.method AS "method",
+                   COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'APPROVED'), 0) AS "approvedAmount",
+                   COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'CANCELED'), 0) AS "canceledAmount",
+                   COUNT(*) FILTER (WHERE p.status = 'APPROVED') AS "approvedCount",
+                   COUNT(*) FILTER (WHERE p.status = 'CANCELED') AS "canceledCount"
+            FROM sales_payment p
+            JOIN sales_order so ON so.sales_order_id = p.sales_order_id
+            WHERE so.store_id = :storeId AND p.store_id = :storeId AND so.business_date = :date
+            GROUP BY p.method ORDER BY p.method
+            """, nativeQuery = true)
+    List<PaymentSum> sumPaymentsByMethod(@Param("storeId") Long storeId, @Param("date") LocalDate date);
+
+    interface PaymentSum {
+        String getMethod();
+        BigDecimal getApprovedAmount();
+        BigDecimal getCanceledAmount();
+        long getApprovedCount();
+        long getCanceledCount();
+    }
+
+    /**
+     * 기간(영업일) 판매 중 주문 · 판매 줄이 마지막으로 바뀐 시각 (#247 매출 분석 자료 기준 시각).
+     * 새 판매 · 늦게 들어온 취소 · 재고 차감 상태 변경이 모두 updated_at 을 바꾼다. 판매가 없으면 null
+     */
+    @Query(value = """
+            SELECT GREATEST(MAX(so.updated_at), MAX(soi.updated_at))
+            FROM sales_order so
+            LEFT JOIN sales_order_item soi ON soi.sales_order_id = so.sales_order_id
+            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to
+            """, nativeQuery = true)
+    Instant findLastChangedAt(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to);
+
     /** 매장의 첫 판매 영업일 (받은 범위의 시작). 판매가 없으면 null */
     @Query(value = "SELECT to_char(MIN(business_date), 'YYYY-MM-DD') FROM sales_order WHERE store_id = :storeId", nativeQuery = true)
     String findFirstBusinessDate(@Param("storeId") Long storeId);
@@ -85,6 +120,26 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
             GROUP BY so.integration_id, soi.pos_menu_code
             """, nativeQuery = true)
     List<MenuSum> sumByPosMenuCode(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to);
+
+    /**
+     * (POS 연동, POS 메뉴 코드)별 첫 판매 영업일 'YYYY-MM-DD' (#311 메뉴 분석의 출시 직후 제외).
+     * 모두 취소된 줄(quantity = canceled_quantity)은 판매로 보지 않는다. 판매가 있는 코드만 나온다
+     */
+    @Query(value = """
+            SELECT so.integration_id AS "integrationId", soi.pos_menu_code AS "posMenuCode",
+                   to_char(MIN(so.business_date), 'YYYY-MM-DD') AS "firstSoldDate"
+            FROM sales_order so
+            JOIN sales_order_item soi ON soi.sales_order_id = so.sales_order_id
+            WHERE so.store_id = :storeId AND soi.quantity > soi.canceled_quantity
+            GROUP BY so.integration_id, soi.pos_menu_code
+            """, nativeQuery = true)
+    List<MenuFirstSold> findFirstSoldByPosMenuCode(@Param("storeId") Long storeId);
+
+    interface MenuFirstSold {
+        Long getIntegrationId();
+        String getPosMenuCode();
+        String getFirstSoldDate();
+    }
 
     interface MenuSum {
         Long getIntegrationId();

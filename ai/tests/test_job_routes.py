@@ -86,10 +86,57 @@ def test_unknown_input_fields_are_dropped(client, registry):
 
 
 def test_job_type_without_graph_is_rejected(client):
-    response = client.post("/jobs", json=body(job_type="PURCHASE_SUGGEST"), headers=AUTH)
+    response = client.post("/jobs", json=body(job_type="PURCHASE_EXECUTE"), headers=AUTH)
 
     assert response.status_code == 400
     assert response.json()["code"] == "UNSUPPORTED_JOB_TYPE"
+
+
+def test_purchase_suggest_job_is_accepted_with_empty_input(client, registry):
+    job = {"jobId": 1, "jobType": "PURCHASE_SUGGEST", "workflowKey": "purchase:store:1:supplier:3:0", "input": {}}
+
+    response = client.post("/jobs", json=job, headers=AUTH)
+
+    assert response.status_code == 202
+    assert registry.get(1).input == {}
+
+
+SALES_ANALYSIS_INPUT = {"scope": "SALES", "from": "2026-11-01", "to": "2026-11-30", "compareFrom": None, "compareTo": None}
+
+
+def test_sales_analysis_job_is_accepted(client, registry):
+    response = client.post("/jobs", json=body(job_type="OPERATIONS_ANALYSIS", **SALES_ANALYSIS_INPUT), headers=AUTH)
+
+    assert response.status_code == 202
+    assert registry.get(1).input == SALES_ANALYSIS_INPUT
+
+
+HOME_ANALYSIS_INPUT = {"scope": "HOME", "businessDate": "2026-12-02"}
+
+
+def test_home_analysis_job_is_accepted(client, registry):
+    # 운영 분석은 scope 로 입력 모양이 갈린다: SALES 는 기간, HOME 은 기준 날짜
+    response = client.post("/jobs", json=body(job_type="OPERATIONS_ANALYSIS", **HOME_ANALYSIS_INPUT), headers=AUTH)
+
+    assert response.status_code == 202
+    assert registry.get(1).input == HOME_ANALYSIS_INPUT
+
+
+@pytest.mark.parametrize(
+    "job_input",
+    [
+        {"scope": "HOME"},                                              # 기준 날짜 없음
+        {**SALES_ANALYSIS_INPUT, "scope": "HOME"},                      # HOME 인데 매출 분석의 칸만 있음
+        {**HOME_ANALYSIS_INPUT, "scope": "SALES"},                      # SALES 인데 기간 없음
+        {**HOME_ANALYSIS_INPUT, "scope": "INVENTORY"},                  # 모르는 scope
+        {"businessDate": "2026-12-02"},                                 # scope 없음
+    ],
+)
+def test_operations_analysis_input_must_match_its_scope(client, job_input):
+    response = client.post("/jobs", json=body(job_type="OPERATIONS_ANALYSIS", **job_input), headers=AUTH)
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "INVALID_JOB_INPUT"
 
 
 def test_wrong_input_is_rejected_without_echoing_it(client):

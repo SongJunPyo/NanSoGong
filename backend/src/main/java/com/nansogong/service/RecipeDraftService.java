@@ -9,8 +9,8 @@ import com.nansogong.model.AgentJobType;
 import com.nansogong.model.ItemCost;
 import com.nansogong.model.ItemUnit;
 import com.nansogong.model.Menu;
-import com.nansogong.model.MenuSaleStatus;
 import com.nansogong.model.MenuType;
+import com.nansogong.model.RecipeAppliesTo;
 import com.nansogong.model.RecipeItem;
 import com.nansogong.repository.ItemCostRepository;
 import com.nansogong.repository.MenuRepository;
@@ -123,7 +123,8 @@ public class RecipeDraftService {
     }
 
     /**
-     * 기존 기본 메뉴의 AI 레시피 초안 요청 (#82, UF-04 3단계 · UF-15).
+     * 기존 메뉴의 AI 레시피 초안 요청 (#82, UF-04 3단계 · UF-15).
+     * 옵션 메뉴면 작업 입력에 기본 메뉴 이름(baseMenuName)을 넣어 옵션 모드로 시작한다 (#220, 기본 레시피 대비 증감량 초안).
      * 같은 메뉴의 초안이 진행 중이면 새로 만들지 않고 그 작업을 돌려준다. 결과는 작업 진행 · 제안 조회로 본다.
      * Python 호출이 있어 트랜잭션을 걸지 않는다 (작업 행은 AgentJobStartService 가 따로 커밋한다).
      */
@@ -131,15 +132,22 @@ public class RecipeDraftService {
         storeService.checkOwner(memberId, storeId);
         Menu menu = menuRepository.findByIdAndStoreId(menuId, storeId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "메뉴를 찾을 수 없습니다"));
-        if (menu.getMenuType() != MenuType.MENU) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "옵션 메뉴는 레시피 초안을 만들 수 없어요");
+        Menu base = menu.isOption() ? optionBase(storeId, menu) : menu;
+        if (base == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "옵션의 기본 메뉴를 찾을 수 없어요");
         }
-        if (menu.isDeleted()) {
+        if (menu.isDeleted() || base.isDeleted()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "삭제된 메뉴예요. 메뉴 기록에서 먼저 복구해 주세요");
         }
+        if (!menu.isOption()) {
+            return agentJobStartService.start(storeId, memberId, AgentJobType.RECIPE_DRAFT, draftWorkflowKey(menuId),
+                    Map.of("menuId", menuId, "menuName", menu.getName()),
+                    Map.of("menuName", menu.getName()));
+        }
+        // 옵션: 기본 메뉴 이름은 시작할 때의 값으로 넣는다 (기본 레시피는 Python 이 맥락을 읽을 때의 것)
         return agentJobStartService.start(storeId, memberId, AgentJobType.RECIPE_DRAFT, draftWorkflowKey(menuId),
-                Map.of("menuId", menuId, "menuName", menu.getName()),
-                Map.of("menuName", menu.getName()));
+                Map.of("menuId", menuId, "menuName", menu.getName(), "baseMenuId", base.getId(), "baseMenuName", base.getName()),
+                Map.of("menuName", menu.getName(), "baseMenuName", base.getName()));
     }
 
     /** 사용 중 품목과 현재 단가 (확인되지 않았으면 null). 레시피 초안 · 신메뉴 추천 맥락이 같이 쓴다 */
@@ -156,9 +164,19 @@ public class RecipeDraftService {
                 .toList();
     }
 
-    /** ① 매장의 사용 중 품목(현재 단가 포함)과 기본 메뉴별 지금 레시피 */
+    /** ① 기본 메뉴 초안 · 신메뉴 추천용 맥락 (baseMenu 없음) */
     @Transactional(readOnly = true)
     public RecipeContextResponse context(Long memberId, Long storeId) {
+        return context(memberId, storeId, null);
+    }
+
+    /**
+     * ① 매장의 사용 중 품목(현재 단가 포함)과 기본 메뉴별 지금 레시피.
+     * draftMenuId 가 옵션 메뉴면 옵션이 붙는 기본 메뉴와 그 지금 레시피를 baseMenu 로 함께 준다 (#220, 판매 중지여도 준다).
+     * 기본 메뉴 초안 · 신메뉴 추천(draftMenuId null)이거나 옵션의 기본 메뉴를 찾지 못하면 baseMenu 는 null
+     */
+    @Transactional(readOnly = true)
+    public RecipeContextResponse context(Long memberId, Long storeId, Long draftMenuId) {
         List<RecipeContextResponse.Item> items = contextItems(memberId, storeId);
 
         Map<Long, List<RecipeItem>> recipeByMenu = recipeItemRepository.findByStoreIdAndValidToIsNull(storeId).stream()
@@ -168,11 +186,17 @@ public class RecipeDraftService {
                 .map(RecipeItem::getItemId).collect(Collectors.toSet());
         Map<Long, InventoryItemResponse> recipeItems = inventoryItemService.getItemsByIds(storeId, recipeItemIds);
 
-        List<RecipeContextResponse.Menu> menus = menuRepository.findByStoreIdAndMenuTypeOrderByIdAsc(storeId, MenuType.MENU).stream()
-                .filter(m -> m.getSaleStatus() != MenuSaleStatus.INACTIVE && !m.isDeleted())
+        List<RecipeContextResponse.Menu> menus = menuRepository.findOperatingBaseMenus(storeId).stream()
                 .map(m -> toContextMenu(m, recipeByMenu.getOrDefault(m.getId(), List.of()), recipeItems))
                 .toList();
-        return new RecipeContextResponse(items, menus);
+        Menu draftMenu = draftMenu(storeId, draftMenuId);
+        Menu base = draftMenu != null && draftMenu.isOption() ? optionBase(storeId, draftMenu) : null;
+        RecipeContextResponse.BaseMenu baseMenu = null;
+        if (base != null) {
+            RecipeContextResponse.Menu view = toContextMenu(base, recipeByMenu.getOrDefault(base.getId(), List.of()), recipeItems);
+            baseMenu = new RecipeContextResponse.BaseMenu(base.getId(), base.getName(), view.recipe());
+        }
+        return new RecipeContextResponse(items, menus, baseMenu);
     }
 
     /**
@@ -181,8 +205,22 @@ public class RecipeDraftService {
      */
     @Transactional(readOnly = true)
     public RecipeDraftValidateResponse validate(Long memberId, Long storeId, RecipeDraftValidateRequest request) {
+        return validate(memberId, storeId, null, request);
+    }
+
+    /**
+     * ② 초안 검증. draftMenuId 가 옵션 메뉴면 옵션 모드다 (#220, 레시피 저장의 옵션 규칙과 같다):
+     * - 사용량은 0 이 아니면 된다 (빼는 양은 음수). 0 이면 INVALID_QTY
+     * - 빼는 줄(음수)은 매장 품목이어야 한다. 매장에 없는 재료면 NEW_ITEM 이 아니라 ITEM_NOT_FOUND
+     * - 지금 기본 레시피와 더해 음수가 되는 품목의 줄은 OVER_DEDUCTED (RecipeService 레시피 저장과 같은 계산).
+     *   초안 줄은 모든 주문(ALL)에 적용된다고 보고 계산한다
+     */
+    @Transactional(readOnly = true)
+    public RecipeDraftValidateResponse validate(Long memberId, Long storeId, Long draftMenuId, RecipeDraftValidateRequest request) {
         storeService.checkOwner(memberId, storeId);
         List<RecipeDraftValidateRequest.Line> lines = request.lines();
+        Menu draftMenu = draftMenu(storeId, draftMenuId);
+        boolean option = draftMenu != null && draftMenu.isOption();
 
         Set<Long> requestedIds = lines.stream().map(RecipeDraftValidateRequest.Line::itemId)
                 .filter(Objects::nonNull).collect(Collectors.toSet());
@@ -224,6 +262,8 @@ public class RecipeDraftService {
                     item = found.get(0);
                 } else if (inactiveNames.contains(key)) {
                     reason = Reason.ITEM_INACTIVE;          // 사용 중지 품목과 같은 이름 → 새 재료로 보지 않는다
+                } else if (option && line.quantity().signum() < 0) {
+                    reason = Reason.ITEM_NOT_FOUND;         // 옵션: 매장에 없는 재료는 뺄 수 없다 (새 재료는 더하는 줄에만)
                 } else {
                     newItem = true;                         // 매장에 없는 새 재료 (문제 아님)
                 }
@@ -244,7 +284,7 @@ public class RecipeDraftService {
             BigDecimal normalized = null;
             if (reason == null) {
                 normalized = line.quantity().multiply(conversion.factor()).setScale(3, RoundingMode.HALF_UP);   // 레시피 수량은 소수 3자리
-                if (normalized.signum() <= 0) {
+                if (option ? normalized.signum() == 0 : normalized.signum() <= 0) {
                     reason = Reason.INVALID_QTY;
                 }
             }
@@ -272,8 +312,43 @@ public class RecipeDraftService {
             results.add(new RecipeDraftValidateResponse.Line(true, null, item.id(), normalized, item.unit(), unitCost));
         }
 
+        if (option && markOverDeducted(results, optionBase(storeId, draftMenu))) {
+            allOk = false;
+        }
         BigDecimal totalCost = allOk && !hasNewItem && missingCosts.isEmpty() ? total.setScale(2, RoundingMode.HALF_UP) : null;
         return new RecipeDraftValidateResponse(allOk, results, List.of(), totalCost, missingCosts);
+    }
+
+    /**
+     * 옵션 초안에서 통과한 줄(매장 품목)을 지금 기본 레시피와 더해 음수가 되는 품목이면 OVER_DEDUCTED 로 바꾼다. 바꾼 줄이 있으면 true.
+     * 기본 메뉴를 찾지 못했으면(base null) 기본 레시피를 빈 것으로 본다 (빼는 줄은 모두 음수가 된다)
+     */
+    private boolean markOverDeducted(List<RecipeDraftValidateResponse.Line> results, Menu base) {
+        List<RecipeService.Portion> baseRecipe = base == null ? List.of()
+                : recipeItemRepository.findByMenuIdAndValidToIsNull(base.getId()).stream()
+                        .map(r -> new RecipeService.Portion(r.getItemId(), r.getQuantity(), r.getAppliesTo())).toList();
+        List<RecipeService.Portion> draft = results.stream()
+                .filter(l -> l.ok() && l.itemId() != null)
+                .map(l -> new RecipeService.Portion(l.itemId(), l.normalizedQty(), RecipeAppliesTo.ALL))
+                .toList();
+        Set<Long> over = RecipeService.overDeducted(baseRecipe, draft);
+        if (over.isEmpty()) {
+            return false;
+        }
+        results.replaceAll(l -> l.ok() && l.itemId() != null && over.contains(l.itemId())
+                ? new RecipeDraftValidateResponse.Line(false, Reason.OVER_DEDUCTED, l.itemId(), l.normalizedQty(), l.unit(), l.unitCost())
+                : l);
+        return true;
+    }
+
+    /** 초안 대상 메뉴 (이 매장 것만). 번호가 없거나 다른 매장 메뉴면 null (기본 메뉴 모드로 검증한다) */
+    private Menu draftMenu(Long storeId, Long draftMenuId) {
+        return draftMenuId == null ? null : menuRepository.findByIdAndStoreId(draftMenuId, storeId).orElse(null);
+    }
+
+    /** 옵션이 붙는 기본 메뉴 (판매 중지 · 삭제여도). 찾지 못하면 null */
+    private Menu optionBase(Long storeId, Menu option) {
+        return menuRepository.findByIdAndStoreId(option.getParentMenuId(), storeId).orElse(null);
     }
 
     private RecipeContextResponse.Menu toContextMenu(Menu menu, List<RecipeItem> recipe, Map<Long, InventoryItemResponse> items) {

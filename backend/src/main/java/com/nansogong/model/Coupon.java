@@ -100,4 +100,33 @@ public class Coupon {
         c.workflowKey = workflowKey;
         return c;
     }
+
+    // ---- POS 반영 상태 (#227). 실행(execution) 상태와 같이 바꾼다 ----
+
+    /** POS 등록 확인 */
+    public void markSynced(String posCouponCode, Instant at) {
+        posSyncStatus = CouponPosSyncStatus.SYNCED;
+        this.posCouponCode = posCouponCode;
+        posSyncedAt = at;
+    }
+
+    /** POS 가 이 조건을 지원하지 않음 (422). 재시도로 풀리지 않는다 */
+    public void markUnsupported() {
+        posSyncStatus = CouponPosSyncStatus.UNSUPPORTED;
+    }
+
+    /** 등록되지 않은 것이 확실한 실패. 재시도할 수 있다 */
+    public void markFailed() {
+        posSyncStatus = CouponPosSyncStatus.FAILED;
+    }
+
+    /** 등록됐는지 모름. 확인 전에는 다시 보내지 않는다 */
+    public void markChecking() {
+        posSyncStatus = CouponPosSyncStatus.CHECKING;
+    }
+
+    /** 재시도: 다시 POS 반영 대기 */
+    public void markPending() {
+        posSyncStatus = CouponPosSyncStatus.PENDING;
+    }
 }

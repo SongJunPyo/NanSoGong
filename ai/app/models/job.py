@@ -43,8 +43,9 @@ class JobErrorCode(StrEnum):
     """작업 실패 코드 (Spring ai_job.error_code 로 보고된다)."""
 
     VALIDATION_FAILED = "VALIDATION_FAILED"     # 수정 한도까지 고쳐도 Spring 검증 실패
-    GENERATION_FAILED = "GENERATION_FAILED"     # LLM 이 형식에 맞는 결과를 주지 못함
+    GENERATION_FAILED = "GENERATION_FAILED"     # LLM 이 형식에 맞는 결과를 주지 못함. 발주 제안은 조회 중단 · 넣을 품목 없음도
     INSUFFICIENT_DATA = "INSUFFICIENT_DATA"     # 신메뉴 추천에 필요한 매장 품목이 부족함 (품목 등록 안내)
+    BASE_MENU_NOT_FOUND = "BASE_MENU_NOT_FOUND" # 옵션 레시피 초안인데 Spring 맥락에 기본 메뉴(baseMenu)가 없음
     RETRY_EXHAUSTED = "RETRY_EXHAUSTED"         # 오류 · 워커 중단이 반복돼 시도 한도(MAX_ATTEMPTS)를 다 씀
     SPRING_REJECTED = "SPRING_REJECTED"         # Spring 이 400 · 404 · 409 로 거절 (끝난 작업 등). 재시도하지 않음
 

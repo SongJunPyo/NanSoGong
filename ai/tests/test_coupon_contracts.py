@@ -219,3 +219,34 @@ def test_invalid_response_keeps_unknown_values_as_none():
     assert validation.calculated.max_discount_amount == 30 * Decimal("3500")    # 발행 수량 × 가장 큰 할인액
     assert validation.calculated.budget_remaining_after == Decimal("-35000")
     assert next(issue for issue in validation.issues if issue.code == "OVER_BUDGET").menu_id is None
+
+
+# ---------- 재생성 (#195) ----------
+
+
+def test_regenerate_job_input_and_plain_input():
+    from app.models.coupon import CouponJobInput
+
+    example = load("job.regenerate.input.json")
+    job_input = CouponJobInput.model_validate(example)
+
+    assert set(example) == json_names(CouponJobInput)
+    assert job_input.base_suggestion_id == 41 and job_input.request == example["request"]
+    assert CouponJobInput.model_validate({}).request is None                # 처음 추천은 빈 객체
+    for bad in ({"request": "줄여 주세요"}, {"baseSuggestionId": 41}, {"baseSuggestionId": 41, "request": "  "},
+                {"baseSuggestionId": 41, "request": "가" * 301}, {"baseSuggestionId": 0, "request": "줄여 주세요"}):
+        with pytest.raises(ValidationError):
+            CouponJobInput.model_validate(bad)
+
+
+def test_regenerate_context_has_base_suggestion_with_same_fields():
+    from app.models.coupon import BaseSuggestion
+
+    example = load("context.regenerate.response.json")
+    context = CouponContext.model_validate(example)
+
+    assert set(example) == json_names(CouponContext)
+    assert set(example["baseSuggestion"]) == json_names(BaseSuggestion)
+    assert context.base_suggestion.suggestion_id == 41 and context.base_suggestion.status == "PENDING"
+    # 기준 제안의 조건은 검증 요청과 같은 모양이다
+    assert CouponCondition.model_validate(context.base_suggestion.payload).name == example["baseSuggestion"]["payload"]["name"]

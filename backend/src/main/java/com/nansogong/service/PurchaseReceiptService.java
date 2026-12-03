@@ -1,8 +1,10 @@
 package com.nansogong.service;
 
 import com.nansogong.dto.InventoryItemResponse;
+import com.nansogong.dto.PurchaseOrderResponse;
 import com.nansogong.dto.PurchaseReceiptRequest;
 import com.nansogong.dto.PurchaseReceiptResponse;
+import com.nansogong.dto.ReceiptCostLine;
 import com.nansogong.model.ItemUnit;
 import com.nansogong.model.PurchaseOrder;
 import com.nansogong.model.PurchaseOrderItem;
@@ -34,7 +36,8 @@ import java.util.stream.Collectors;
 
 /**
  * 입고 확정 (UF-14 1 ~ 3): 도착분을 정상 · 파손 · 오배송으로 나눠 남기고, **정상 수량만** 재고에 더한다.
- * 한 트랜잭션: 발주 잠금 → 검증 → 입고 확인 저장 → 줄 · 발주 상태 갱신 → 재고 장부 RECEIPT (InventoryStockService.recordReceipt).
+ * 한 트랜잭션: 발주 잠금 → 검증 → 입고 확인 저장 → 줄 · 발주 상태 갱신 → 재고 장부 RECEIPT (InventoryStockService.recordReceipt)
+ * → 단가 이력 RECEIPT_PRICE (MenuCostService.recordReceiptCosts).
  * 하나라도 틀리면 전부 400 이고 아무것도 저장하지 않는다. 정정 요청 · 보류 수량 후속 처리(UF-14 4 ~ 8)는 범위 밖이다.
  *
  * TODO(예외): 공용 BusinessException · GlobalExceptionHandler 가 생기면 ResponseStatusException 을 업무 예외로 바꾼다.
@@ -50,6 +53,7 @@ public class PurchaseReceiptService {
     private final StoreService storeService;
     private final InventoryItemService inventoryItemService;
     private final InventoryStockService inventoryStockService;
+    private final MenuCostService menuCostService;
     private final PurchaseOrderRepository purchaseOrderRepository;
     private final PurchaseOrderItemRepository purchaseOrderItemRepository;
     private final PurchaseReceiptItemRepository purchaseReceiptItemRepository;
@@ -103,16 +107,20 @@ public class PurchaseReceiptService {
             PurchaseOrderItem line = lines.get(receipt.getPurchaseOrderItemId());
             line.applyReceipt(arrivedSoFar.getOrDefault(line.getId(), BigDecimal.ZERO).add(receipt.getArrivedQty()));
         }
-        order.applyReceipt(lines.values().stream().map(PurchaseOrderItem::getLineStatus).toList());
+        order.refreshStatus(lines.values().stream().map(PurchaseOrderItem::getLineStatus).toList());
 
+        List<ReceiptCostLine> costs = new ArrayList<>();
         for (PurchaseReceiptItem receipt : receipts) {
             PurchaseOrderItem line = lines.get(receipt.getPurchaseOrderItemId());
             BigDecimal stockQty = stockQty(receipt, line);
             if (stockQty.signum() > 0) {   // 정상 수량이 0 인 줄은 입고 확인만 남기고 재고는 그대로
                 inventoryStockService.recordReceipt(storeId, line.getItemId(), receipt.getId(), stockQty, stockUnitCost(line),
                         receipt.getArrivedAt());
+                costs.add(new ReceiptCostLine(line.getItemId(), receipt.getId(), stockUnitCost(line), stockQty));
             }
         }
+        // 같은 단가를 단가 이력에 입고 단가로 남겨 메뉴 원가가 따라가게 한다 (#314). 적용 시작은 확정 시각
+        menuCostService.recordReceiptCosts(storeId, costs, confirmedAt);
         log.info("입고 확정 storeId={} purchaseOrderId={} lines={} status={}", storeId, order.getId(), receipts.size(), order.getStatus());
         return response(order, lines, receipts, false);
     }
@@ -203,7 +211,7 @@ public class PurchaseReceiptService {
                     PurchaseOrderItem line = lines.get(receipt.getPurchaseOrderItemId());
                     InventoryItemResponse item = items.get(line.getItemId());
                     ItemUnit unit = item == null ? null : item.unit();
-                    BigDecimal remaining = line.getQuantity().subtract(arrived.getOrDefault(line.getId(), BigDecimal.ZERO));
+                    BigDecimal remaining = PurchaseOrderResponse.Line.remaining(line, arrived.getOrDefault(line.getId(), BigDecimal.ZERO));
                     return PurchaseReceiptResponse.Line.of(receipt, line.getItemId(), stockQty(receipt, line), unit,
                             line.getLineStatus(), remaining);
                 })

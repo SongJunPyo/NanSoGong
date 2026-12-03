@@ -14,16 +14,22 @@ import java.util.List;
  *
  * @param items 사용 중인 품목만. 단가가 확인되지 않은 품목은 unitCost · costSource 가 null (AI 가 채우지 않는다)
  * @param menus 기본 메뉴(옵션 · 판매 중지 · 삭제 제외)와 지금 레시피
+ * @param baseMenu 옵션 메뉴 초안(#220)일 때 옵션이 붙는 기본 메뉴와 지금 레시피 (판매 중지여도 준다). 아니면 null.
+ *                 예시: contracts/recipe-draft/option.context.response.json
  */
 public record RecipeContextResponse(
         List<Item> items,
-        List<Menu> menus
+        List<Menu> menus,
+        BaseMenu baseMenu
 ) {
     @Schema(name = "RecipeContextItem")
     public record Item(Long itemId, String name, ItemUnit unit, BigDecimal unitCost, ItemCostSource costSource) {}
 
     @Schema(name = "RecipeContextMenu")
     public record Menu(Long menuId, String name, String category, BigDecimal price, List<Line> recipe) {}
+
+    @Schema(name = "RecipeContextBaseMenu")
+    public record BaseMenu(Long menuId, String name, List<Line> recipe) {}
 
     @Schema(name = "RecipeContextLine")
     public record Line(Long itemId, String itemName, ItemUnit unit, BigDecimal quantity, RecipeAppliesTo appliesTo) {}

@@ -22,6 +22,7 @@ import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 
@@ -88,6 +89,7 @@ public class SecurityConfig {
                 .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults()))     // Authorization: Bearer 토큰 검사
                 .authorizeHttpRequests(a -> a
                         .requestMatchers("/api/auth/**", "/api/ping").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/webhooks/tossplace").permitAll()   // 토스 웹훅: 로그인 대신 서명으로 확인한다 (#353)
                         .requestMatchers("/error").permitAll()                            // 에러 응답(400 · 409 등)이 401 로 가려지지 않게
                         .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/info").permitAll()   // 로드밸런서(ALB) 상태 확인용

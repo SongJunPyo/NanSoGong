@@ -13,7 +13,10 @@ import pytest
 from app.clients.spring import SpringRejected
 from app.clients.spring_http import HttpSpringClient
 from app.models.coupon import CouponCondition
+from app.models.home_analysis import HomeAnalysisResult
 from app.models.job import JobReport, ReportStatus
+from app.models.purchase import ProductLookupRequest, ProductSearchRequest, PurchasePlan
+from app.models.sales_analysis import SalesAnalysisResult
 from app.models.suggestion import SuggestionSave
 from app.security import INTERNAL_TOKEN_HEADER
 from tests.fakes import GOOD_DRAFT
@@ -48,6 +51,16 @@ COUPON_CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "coupon-s
 
 def coupon_example(name: str) -> dict:
     return json.loads((COUPON_CONTRACTS / name).read_text(encoding="utf-8"))
+
+
+def sales_analysis_example(name: str) -> dict:
+    path = Path(__file__).resolve().parents[2] / "contracts" / "sales-analysis" / name
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def home_analysis_example(name: str) -> dict:
+    path = Path(__file__).resolve().parents[2] / "contracts" / "home-analysis" / name
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def client_with(handler) -> tuple[HttpSpringClient, list[httpx.Request]]:
@@ -149,6 +162,107 @@ def test_coupon_condition_is_sent_as_contract_and_validation_is_read():
     assert seen[0].url.path == "/internal/ai-jobs/7/coupon-conditions/validate"
     assert json.loads(seen[0].content) == request          # 칸 이름 camelCase · 금액은 문자열("500")
     assert validation.valid is False and validation.issues[0].code == "LOW_MARGIN"
+
+
+def purchase_example(name: str, folder: str = "purchase-suggest") -> dict:
+    return json.loads((COUPON_CONTRACTS.parent / folder / name).read_text(encoding="utf-8"))
+
+
+def test_purchase_context_is_read_from_its_own_path():
+    client, seen = client_with(answer(body=purchase_example("context.response.json")))
+
+    context = client.get_purchase_context(7)
+
+    assert seen[0].method == "GET"
+    assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/purchase-context"
+    assert context.supplier.supplier_id == 3 and len(context.items) == 3
+
+
+def test_product_lookup_is_posted_as_contract_with_longer_timeout():
+    request = purchase_example("lookup.request.json")
+    client, seen = client_with(answer(body=purchase_example("result.lookup-product.succeeded.json", "executor")))
+
+    result = client.lookup_product(7, ProductLookupRequest.model_validate(request))
+
+    assert seen[0].method == "POST"
+    assert seen[0].url.path == "/internal/ai-jobs/7/purchase-lookups"
+    assert json.loads(seen[0].content) == request
+    assert seen[0].extensions["timeout"]["read"] == 60.0       # Spring 이 실행기 결과를 기다리는 동안 끊지 않게
+    assert result.data.product_id == "P-1001" and result.data.in_stock is True
+
+
+def test_product_search_is_posted_to_the_same_path_as_lookup():
+    request = purchase_example("search.request.json")
+    lookup_result = purchase_example("result.lookup-product.succeeded.json", "executor")
+    products = [{"productId": "P-2001", "name": "원두 1kg", "sellerName": "라마바 로스터리", "price": 24500, "shippingFee": 2500, "inStock": True}]
+    body = {**lookup_result, "type": "SEARCH_PRODUCTS", "data": {"keyword": request["payload"]["keyword"], "products": products}}
+    client, seen = client_with(answer(body=body))
+
+    result = client.search_products(7, ProductSearchRequest.model_validate(request))
+
+    assert seen[0].method == "POST"
+    assert seen[0].url.path == "/internal/ai-jobs/7/purchase-lookups"
+    assert json.loads(seen[0].content) == request
+    assert seen[0].extensions["timeout"]["read"] == 60.0
+    assert result.data.products[0].product_id == "P-2001"
+
+
+def test_purchase_plan_is_sent_as_contract_and_validation_is_read():
+    request = purchase_example("validate.request.json")
+    client, seen = client_with(answer(body=purchase_example("validate.invalid.response.json")))
+
+    validation = client.validate_purchase_plan(7, PurchasePlan.model_validate(request))
+
+    assert seen[0].url.path == "/internal/ai-jobs/7/purchase-plans/validate"
+    assert json.loads(seen[0].content) == request          # 칸 이름 camelCase · 상품 1개에 든 양은 문자열("1000")
+    assert seen[0].extensions["timeout"]["read"] == 10.0
+    assert validation.valid is False and validation.issues[0].code == "PRICE_LIMIT_EXCEEDED"
+
+
+def test_sales_analysis_context_is_read_from_its_own_path():
+    # 매출 AI 분석 맥락 (계약 예시 모양은 test_sales_analysis_contracts.py)
+    client, seen = client_with(answer(body=sales_analysis_example("context.response.json")))
+
+    context = client.get_sales_analysis_context(7)
+
+    assert seen[0].method == "GET"
+    assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/sales-analysis-context"
+    assert context.sales.missing == ["EXPENSE_UNCONFIRMED", "COMPARE_EXPENSE_UNCONFIRMED"]
+    assert context.pending_suggestions[0].suggestion_id == 123
+
+
+def test_analysis_result_is_sent_as_contract():
+    request = sales_analysis_example("result.request.json")
+    client, seen = client_with(answer(body=request))        # Spring 은 저장한 결과를 그대로 돌려준다
+
+    client.save_analysis_result(7, SalesAnalysisResult.model_validate(request))
+
+    assert seen[0].method == "POST"
+    assert seen[0].url.path == "/internal/ai-jobs/7/analysis-result"
+    assert json.loads(seen[0].content) == request          # from · comparePeriod · suggestionId null 까지 예시 그대로
+
+
+def test_home_analysis_context_is_read_from_its_own_path():
+    # 홈 AI 운영 분석 맥락 (계약 예시 모양은 test_home_analysis_contracts.py)
+    client, seen = client_with(answer(body=home_analysis_example("context.response.json")))
+
+    context = client.get_home_analysis_context(7)
+
+    assert seen[0].method == "GET"
+    assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/home-analysis-context"
+    assert context.home.missing == ["INVENTORY_NOT_INITIALIZED"]
+    assert context.pending_suggestions[1].status == "NEEDS_FIX"
+
+
+def test_home_analysis_result_is_sent_as_contract():
+    request = home_analysis_example("result.request.json")
+    client, seen = client_with(answer(body=request))        # Spring 은 저장한 결과를 그대로 돌려준다
+
+    client.save_home_analysis_result(7, HomeAnalysisResult.model_validate(request))
+
+    assert seen[0].method == "POST"
+    assert seen[0].url.path == "/internal/ai-jobs/7/home-analysis-result"
+    assert json.loads(seen[0].content) == request          # businessDate · suggestionId null · relatedSuggestionId null 까지 예시 그대로
 
 
 def test_report_body():

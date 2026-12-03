@@ -79,6 +79,14 @@ class RecipeSuggestionLinkFlowTest {
     }
 
     @Test
+    void 옵션_메뉴도_그_옵션의_초안이면_연결된다() throws Exception {
+        save(latteId, null).andExpect(status().isOk());   // 옵션 저장은 기본 레시피와 더해 음수인지 본다
+        Long draft = suggestion(storeId, SuggestionType.MENU, "recipe-draft:menu:" + shotId, 1);   // #220 옵션 초안
+        save(shotId, draft).andExpect(status().isOk()).andExpect(jsonPath("$.items[0].suggestionId").value(draft));
+        assertThat(openRows(shotId)).containsExactly(draft);
+    }
+
+    @Test
     void 제안_없이_저장하면_비어_있다() throws Exception {
         save(latteId, null).andExpect(status().isOk()).andExpect(jsonPath("$.items[0].suggestionId").value(nullValue()));
         assertThat(openRows(latteId)).containsExactly((Long) null);
@@ -113,7 +121,7 @@ class RecipeSuggestionLinkFlowTest {
         save(latteId, coupon).andExpect(status().isBadRequest());                 // MENU 제안이 아님
         save(latteId, otherMenu).andExpect(status().isBadRequest());              // 다른 메뉴의 초안
         save(latteId, 999_999_999L).andExpect(status().isBadRequest());           // 없는 번호
-        save(shotId, mine).andExpect(status().isBadRequest());                    // 옵션 메뉴
+        save(shotId, mine).andExpect(status().isBadRequest());                    // 옵션에 기본 메뉴의 초안
 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM recipe_item WHERE menu_id = ?", Long.class, latteId)).isEqualTo(before);
         assertThat(openRows(latteId)).containsExactly((Long) null);

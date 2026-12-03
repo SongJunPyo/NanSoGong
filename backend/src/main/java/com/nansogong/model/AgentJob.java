@@ -67,6 +67,10 @@ public class AgentJob {
 
     private Long executionId;
 
+    /** 분석 작업(OPERATIONS_ANALYSIS)의 결과 (#247). 제안 작업이거나 아직 저장 전이면 null */
+    @JdbcTypeCode(SqlTypes.JSON)
+    private Map<String, Object> result;
+
     @Column(length = 50)
     private String errorCode;
 
@@ -147,5 +151,14 @@ public class AgentJob {
     /** 작업 결과로 저장된 제안을 연결한다 */
     public void linkSuggestion(Long suggestionId) {
         this.suggestionId = suggestionId;
+    }
+
+    /** 분석 결과를 저장한다 (#247). 이미 저장했는지 · 진행 중인지는 부르는 쪽이 행을 잠근 뒤 확인한다 */
+    public void saveResult(Map<String, Object> result) {
+        this.result = new HashMap<>(result);
+    }
+
+    public boolean hasResult() {
+        return result != null;
     }
 }

@@ -121,8 +121,12 @@ class FakeWriter:
         self.focuses: list[str | None] = []
         self.todays: list = []
         self.trendses: list = []                            # 초안을 쓸 때 받은 트렌드 응답
+        self.options: list[bool] = []                       # 옵션 메뉴 초안으로 불렀는지
 
-    def write(self, menu_name, context, previous=None, validation=None, focus=None, today=None, trends=None) -> RecipeDraft:
+    def write(
+        self, menu_name, context, previous=None, validation=None, focus=None, today=None, trends=None, option=False
+    ) -> RecipeDraft:
+        self.options.append(option)
         self.trendses.append(trends)
         self.previouses.append(previous)
         self.feedbacks.append(validation)

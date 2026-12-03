@@ -1,0 +1,84 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { getFinancePreview } from '../../api/finance-server.js'
+import { financePointIndex, financeProjection, formatFinanceAmount, formatFinanceDate } from './financeModel.js'
+
+test('고정 예시의 기준일과 대상 날짜를 연도까지 명확히 표시한다', async () => {
+  const week = financeProjection(await getFinancePreview(7))
+  const month = financeProjection(await getFinancePreview(30))
+  assert.equal(formatFinanceDate('2026-12-02'), '2026년 12월 2일')
+  assert.equal(formatFinanceDate(week.points.at(-1).date), '2026년 12월 9일')
+  assert.equal(formatFinanceDate(month.points.at(-1).date), '2027년 1월 1일')
+})
+
+test('그래프 위치를 가장 가까운 날짜로 맞추고 양끝 밖은 범위 안에 둔다', () => {
+  assert.equal(financePointIndex(3 / 7, 8), 3)
+  assert.equal(financePointIndex(0.5, 31), 15)
+  assert.equal(financePointIndex(-1, 8), 0)
+  assert.equal(financePointIndex(2, 8), 7)
+  assert.equal(financePointIndex(0.5, 1), 0)
+  assert.equal(financePointIndex(0.5, 0), null)
+  assert.equal(financePointIndex(Number.NaN, 8), 0)
+})
+
+test('7일 예시의 정산·지출·잔액과 부족 시점이 서로 일치한다', async () => {
+  const preview = await getFinancePreview(7)
+  const result = financeProjection(preview)
+  assert.equal(preview.source, 'MOCK')
+  assert.equal(result.settlement, 2400000)
+  assert.equal(result.expense, 4100000)
+  assert.equal(result.finalBalance, 1500000)
+  assert.equal(result.finalBalance, preview.openingBalance + result.settlement - result.expense)
+  assert.equal(result.lowest.date, '2026-12-05')
+  assert.equal(result.lowest.balance, 800000)
+  assert.equal(result.shortfall, 200000)
+})
+
+test('30일 전환은 기간·예정 내역·합계가 함께 바뀐다', async () => {
+  const preview = await getFinancePreview(30)
+  const result = financeProjection(preview)
+  assert.equal(preview.entries.length, 30)
+  assert.equal(result.points.length, 31)
+  assert.equal(result.points.at(-1).date, '2027-01-01')
+  assert.equal(result.finalBalance, 2400000)
+  assert.equal(result.settlement, 10450000)
+  assert.equal(result.expense, 11250000)
+})
+
+test('예시의 날짜는 중복·누락 없이 하루씩 이어진다', async () => {
+  for (const days of [7, 30]) {
+    const result = financeProjection(await getFinancePreview(days))
+    for (let i = 1; i < result.points.length; i++) {
+      assert.equal(Date.parse(result.points[i].date) - Date.parse(result.points[i - 1].date), 86400000)
+    }
+  }
+})
+
+test('음수 잔액과 기준 이상인 예시는 부족 금액을 올바르게 구분한다', () => {
+  const base = { asOfDate: '2026-12-02', openingBalance: 1000000, operatingMinimum: 1000000 }
+  const negative = financeProjection({ ...base, entries: [{ date: '2026-12-03', settlement: 0, expense: 1200000 }] })
+  assert.equal(negative.finalBalance, -200000)
+  assert.equal(negative.shortfall, 1200000)
+  const enough = financeProjection({ ...base, entries: [{ date: '2026-12-03', settlement: 200000, expense: 0 }] })
+  assert.equal(enough.shortfall, 0)
+  const equal = financeProjection({ ...base, entries: [{ date: '2026-12-03', settlement: 200000, expense: 200000 }] })
+  assert.equal(equal.lowest.balance, base.operatingMinimum)
+  assert.equal(equal.shortfall, 0)
+})
+
+test('표시 금액은 0·음수·소액·미확보를 구분한다', () => {
+  assert.equal(formatFinanceAmount(1500000), '150만원')
+  assert.equal(formatFinanceAmount(2400000, true), '+240만원')
+  assert.equal(formatFinanceAmount(-4100000), '−410만원')
+  assert.equal(formatFinanceAmount(0), '0원')
+  assert.equal(formatFinanceAmount(1234), '1,234원')
+  assert.equal(formatFinanceAmount(null), '—')
+})
+
+test('지원하지 않는 기간은 거절하고 예시 객체는 조회마다 분리한다', async () => {
+  await assert.rejects(getFinancePreview(14), /7일 또는 30일/)
+  const first = await getFinancePreview(7)
+  first.entries[0].settlement = 0
+  const second = await getFinancePreview(7)
+  assert.equal(second.entries[0].settlement, 700000)
+})

@@ -1,0 +1,14 @@
+{
+  "dataAsOf": "2026-12-01T09:00:00+09:00",
+  "period": { "from": "2026-11-01", "to": "2026-11-30" },
+  "comparePeriod": { "from": "2026-10-01", "to": "2026-10-31" },
+  "causes": [
+    { "observed": "11월 매출이 10월보다 12.4% 줄었습니다", "basis": "10월 전체 매출 대비", "kind": "OBSERVED" },
+    { "observed": "비 온 날과 겹칩니다", "basis": "날씨 참고 자료", "kind": "POSSIBLE" }
+  ],
+  "actions": [
+    { "type": "COUPON", "title": "검토 대기 중인 평일 쿠폰 확인", "reason": "평일 매출 감소가 커서 이미 만든 쿠폰 제안을 먼저 검토합니다", "suggestionId": 123 },
+    { "type": "REVIEW", "title": "11월 12일 판매 기록 확인", "reason": "POS 판매 기록을 받지 못한 날이 있어 비교가 정확하지 않을 수 있습니다", "suggestionId": null }
+  ],
+  "missing": ["SALES_NOT_RECEIVED"]
+}

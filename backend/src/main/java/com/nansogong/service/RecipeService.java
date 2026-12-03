@@ -5,8 +5,6 @@ import com.nansogong.dto.OptionQty;
 import com.nansogong.dto.RecipeResponse;
 import com.nansogong.dto.RecipeSaveRequest;
 import com.nansogong.model.Menu;
-import com.nansogong.model.MenuSaleStatus;
-import com.nansogong.model.MenuType;
 import com.nansogong.model.RecipeAppliesTo;
 import com.nansogong.model.RecipeItem;
 import com.nansogong.model.RecipeSource;
@@ -70,7 +68,7 @@ public class RecipeService {
      * - 기본 메뉴에는 ALL 줄이 한 줄 이상 있어야 한다 (usageOf 가 ALL 줄만 읽는 동안)
      * - 기본 레시피 + 옵션 1개를 주문 유형별로 더해 음수가 되는 품목이 있으면 400 (옵션을 저장할 때도, 기본 레시피를 바꿀 때도)
      * AI 초안을 보고 저장하면(suggestionId) 새 행에 그 제안을 연결한다 (#83). 줄마다 출처는 그대로 OWNER (#78 결정).
-     * 없거나 다른 매장 제안 · MENU 제안이 아님 · 옵션 메뉴 · 다른 메뉴의 초안이면 400
+     * 없거나 다른 매장 제안 · MENU 제안이 아님 · 다른 메뉴의 초안이면 400. 옵션 메뉴도 그 옵션의 초안이면 연결한다 (#220)
      */
     @Transactional
     public RecipeResponse saveRecipe(Long memberId, Long storeId, Long menuId, RecipeSaveRequest request) {
@@ -103,9 +101,6 @@ public class RecipeService {
 
         Long suggestionId = request.suggestionId();
         if (suggestionId != null) {
-            if (menu.isOption()) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "옵션 레시피에는 AI 초안을 연결할 수 없어요");
-            }
             agentSuggestionService.checkLinkable(storeId, suggestionId, SuggestionType.MENU, linkWorkflowKey);
         }
 
@@ -206,8 +201,7 @@ public class RecipeService {
      */
     @Transactional(readOnly = true)
     public Map<Long, Map<Long, BigDecimal>> baseUsageByMenu(Long storeId, Instant at) {
-        List<Long> menuIds = menuRepository.findByStoreIdAndMenuTypeOrderByIdAsc(storeId, MenuType.MENU).stream()
-                .filter(menu -> menu.getSaleStatus() != MenuSaleStatus.INACTIVE && !menu.isDeleted())
+        List<Long> menuIds = menuRepository.findOperatingBaseMenus(storeId).stream()
                 .map(Menu::getId)
                 .toList();
         return baseUsageOf(menuIds, at);
@@ -250,7 +244,8 @@ public class RecipeService {
     }
 
     /** 레시피 한 줄을 검사용으로: 품목 · 사용량 · 적용 주문 유형 (저장 요청 줄과 저장된 행을 같은 모양으로 비교) */
-    private record Portion(Long itemId, BigDecimal quantity, RecipeAppliesTo appliesTo) {
+    /** 레시피 한 줄의 품목 · 양 · 적용 주문 (옵션 초안 검증 RecipeDraftService 도 쓴다) */
+    record Portion(Long itemId, BigDecimal quantity, RecipeAppliesTo appliesTo) {
         static Portion of(RecipeItem r) {
             return new Portion(r.getItemId(), r.getQuantity(), r.getAppliesTo());
         }
@@ -292,7 +287,7 @@ public class RecipeService {
     }
 
     /** 주문 유형마다 기본 + 옵션 사용량을 품목별로 더해 음수인 품목 (번호 순) */
-    private static Set<Long> overDeducted(List<Portion> base, List<Portion> option) {
+    static Set<Long> overDeducted(List<Portion> base, List<Portion> option) {
         Set<Long> over = new TreeSet<>();
         for (RecipeAppliesTo type : ORDER_TYPES) {
             Map<Long, BigDecimal> total = new HashMap<>();

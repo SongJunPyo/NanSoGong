@@ -13,7 +13,6 @@ import com.nansogong.model.MenuCategory;
 import com.nansogong.model.MenuCostGroup;
 import com.nansogong.model.MenuGroup;
 import com.nansogong.model.MenuPriceHistory;
-import com.nansogong.model.MenuSaleStatus;
 import com.nansogong.model.MenuType;
 import com.nansogong.repository.MenuCategoryRepository;
 import com.nansogong.repository.MenuPriceHistoryRepository;
@@ -279,7 +278,7 @@ public class MenuImproveTargetService {
     }
 
     private static boolean onSale(Menu menu) {
-        return !menu.isDeleted() && menu.getSaleStatus() != MenuSaleStatus.INACTIVE;
+        return menu.isOperating();
     }
 
     private static LocalDate today(Instant now) {

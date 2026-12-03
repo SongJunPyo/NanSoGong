@@ -15,7 +15,7 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 
 - 금액 · 수량: Spring 은 숫자로 내보내고, Python 은 Decimal 을 **문자열**(`"500"`)로 보냅니다. 양쪽 모두 둘 다 받습니다.
 - 날짜(`validFrom` · `validTo` · `from` · `to`)는 한국 날짜 `YYYY-MM-DD`, 시간대(`start` · `end`)는 한국 시간 `HH:mm` 입니다 (설정 API 의 `CouponTimeRange` 와 같다). 요일은 `MON` ~ `SUN` 입니다.
-- 작업 입력(`POST /jobs` 의 `input`)은 처음 추천이면 빈 객체 `{}`, 재생성(#195)이면 `{ baseSuggestionId, request }` 입니다 (`job.regenerate.input.json`). `request` 는 사장님이 바꾸고 싶은 점(1 ~ 300자)이고, 기준 제안 내용은 맥락의 `baseSuggestion` 으로 읽습니다.
+- 작업 입력(`POST /jobs` 의 `input`)은 처음 추천이면 빈 객체 `{}`, 재생성(#195)이면 `{ baseSuggestionId, request }` 입니다 (`job.regenerate.input.json`). `request` 는 사장님이 바꾸고 싶은 점(1 ~ 300자)이고, 기준 제안 내용은 맥락의 `baseSuggestion` 으로 읽습니다. 두 칸은 함께 오거나 함께 빠집니다 (하나만 오면 Python 이 작업 입력 오류로 받지 않는다).
 - 재생성 결과도 같은 저장 API 로 보냅니다. 부모 · `REGENERATE_REQUESTED` · `change_reason` 은 Spring 이 작업 행으로 채우므로 저장 요청에 넣지 않습니다.
 - 첫 버전 범위 밖: 최소 주문 금액(`coupon.conditions` 의 "최소 주문"), 1인당 사용 한도 (POS 가 손님을 구분하는지 확인 전).
 
@@ -55,7 +55,7 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 | `activeCoupons` | 기간 충돌을 피하는 데 쓰는 쿠폰. 승인된 쿠폰(`coupon` 행) 중 `validTo` ≥ 오늘이고 `pos_sync_status` 가 `PENDING` · `SYNCED` · `CHECKING` 인 것. 승인 대기 제안은 넣지 않는다 (동시 승인은 승인 API 가 다시 검증한다). `menuIds` 가 **`null` 이면 대상 불명**(예전 쿠폰이 "음료 전체"처럼 글로만 적음 → 충돌 판단에서 뺀다), 빈 목록이면 매장 전체 메뉴. `daysOfWeek` 가 빈 목록이면 매일, `timeRanges` 가 빈 목록이면 하루 종일 |
 | `budget` | **이번 달**(`month`) 예산 사용액 · 남은 금액. 월 예산이 없거나, 할인 부담을 계산할 수 없는 쿠폰이 있으면 둘 다 `null`. 검증은 후보의 `validFrom` 달 기준이라 이 달과 다를 수 있다 |
 | `precheck` | 사전 점검 결과. `ok: false` 면 `issues` 가 하나 이상이다 |
-| `baseSuggestion` | 재생성 작업일 때 이전 제안 `{ suggestionId, version, status, payload, evidence }`. 아니면 `null` |
+| `baseSuggestion` | 재생성 작업일 때 이전 제안 `{ suggestionId, version, status, payload, evidence }`. 아니면 `null`. `payload` 는 그때의 조건(사전 점검 보류였으면 빈 객체), `evidence` 는 그때의 `stage` · `issues` · `validation` |
 
 - 재고 수량은 넣지 않는다. 품목별 현재 재고 조회(#173)가 머지되면 맥락에 넣고 `STOCK_CONFLICT` 를 정의한다.
 
@@ -77,7 +77,7 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 | 키 | 뜻 |
 |---|---|
 | `name` | 쿠폰 이름 (1 ~ 100자, `coupon.name`) |
-| `goal` | 이 쿠폰의 목적 (`SLOW_HOURS` · `SLOW_DAYS` · `SLOW_MENUS`, 아래 목표 표). 보통 `couponSettings.goal` 과 같다. 달라도 Spring 은 거절하지 않고 그대로 저장한다 (차순위 목적 검토 자리) |
+| `goal` | 이 쿠폰의 목적 (`SLOW_HOURS` · `SLOW_DAYS` · `SLOW_MENUS`, 아래 목표 표). 보통 `couponSettings.goal` 과 같다. 달라도 Spring 은 거절하지 않고 그대로 저장한다 (사장님 재생성 요청으로 목표가 바뀔 수 있다. AI 가 스스로 목표를 바꾸지는 않는다, #250) |
 | `menuIds` | 적용 메뉴 (1개 이상, 서로 다른 번호, 맥락 `menus` 의 번호) |
 | `discountType` · `discountValue` | `AMOUNT` 면 메뉴 1개당 할인액(원, 정수), `RATE` 면 할인율(%, 1 ~ 99) |
 | `validFrom` · `validTo` | 운영 기간 (둘 다 포함) |

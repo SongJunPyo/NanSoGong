@@ -8,6 +8,8 @@ import com.nansogong.model.InventoryItem;
 import com.nansogong.model.InventoryStockCount;
 import com.nansogong.model.InventoryTransaction;
 import com.nansogong.model.InventoryTransactionType;
+import com.nansogong.model.ItemCost;
+import com.nansogong.model.ItemCostSource;
 import com.nansogong.model.ItemType;
 import com.nansogong.model.ItemUnit;
 import com.nansogong.model.Member;
@@ -26,6 +28,7 @@ import com.nansogong.repository.IntegrationRepository;
 import com.nansogong.repository.InventoryItemRepository;
 import com.nansogong.repository.InventoryStockCountRepository;
 import com.nansogong.repository.InventoryTransactionRepository;
+import com.nansogong.repository.ItemCostRepository;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.PosMenuMappingRepository;
@@ -69,6 +72,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -516,6 +520,65 @@ class PurchaseReceiptFlowTest {
     @Autowired RecipeItemRepository recipeItemRepository;
     @Autowired SalesOrderRepository salesOrderRepository;
     @Autowired SalesOrderItemRepository salesOrderItemRepository;
+
+    @Autowired ItemCostRepository itemCostRepository;
+
+    @Test
+    void 입고_확정하면_그_뒤_메뉴_원가에_입고_단가가_쓰이고_지난_시점은_그대로다() throws Exception {
+        // 라떼 1잔 = 우유 200ml. 사장님이 우유 1팩(1000ml) 2,000원 입력 → 2.0/ml
+        Long latteId = menuRepository.save(Menu.create(storeId, "카페라떼", "커피", new BigDecimal("5000"), MenuSource.POS)).getId();
+        recipeItemRepository.save(RecipeItem.create(storeId, latteId, milkId, new BigDecimal("200"), RecipeAppliesTo.ALL,
+                RecipeSource.OWNER, Instant.parse("2025-01-01T00:00:00Z")));
+        putMilkPackPrice("2000");
+        Instant beforeReceipt = Instant.now();
+        assertThat(latteCost(null)).isEqualByComparingTo("400");
+
+        // 2,500원 팩 3개 입고 (도착은 이틀 전으로 입력) → 2.5/ml
+        Instant arrivedAt = t0.plus(Duration.ofHours(2));
+        String key = UUID.randomUUID().toString();
+        Long orderId = milkOrder("3");
+        String lines = "[" + receiptLine(lineId(orderId, 0), "3", "3", "0", "0", arrivedAt) + "]";
+        postReceipt(orderId, key, lines).andExpect(status().isCreated());
+
+        assertThat(latteCost(null)).isEqualByComparingTo("500");               // 확정 뒤: 200 × 2.5
+        assertThat(latteCost(beforeReceipt)).isEqualByComparingTo("400");      // 확정 전 시점은 그대로
+        assertThat(receiptCosts(milkId)).singleElement().satisfies(c -> {
+            assertThat(c.getUnitCost()).isEqualByComparingTo("2.5");
+            assertThat(c.getRefId()).isEqualTo(receipts(lineId(orderId, 0)).getFirst().getId());
+            assertThat(c.getEffectiveFrom()).isAfter(beforeReceipt);          // 도착 시각이 아니라 확정 시각부터
+        });
+        assertThat(inventoryItemRepository.findById(milkId).orElseThrow().getUnitCost()).isEqualByComparingTo("2.5");   // 사본도 맞춘다
+
+        // 같은 키 재요청은 단가 이력을 늘리지 않는다
+        postReceipt(orderId, key, lines).andExpect(jsonPath("$.replayed").value(true));
+        assertThat(receiptCosts(milkId)).hasSize(1);
+
+        // 사장님이 다시 2,000원을 넣으면 직접 입력 단가가 다시 쓰인다 (사본이 2.5 라 이력이 남는다)
+        putMilkPackPrice("2000");
+        assertThat(latteCost(null)).isEqualByComparingTo("400");
+    }
+
+    private void putMilkPackPrice(String packPrice) throws Exception {
+        call(put("/api/stores/" + storeId + "/inventory-items/" + milkId).contentType(MediaType.APPLICATION_JSON).content("""
+                {"name": "우유", "itemType": "INGREDIENT", "purchaseUnit": "팩", "packSize": 1000, "packPrice": %s}
+                """.formatted(packPrice))).andExpect(status().isOk());
+    }
+
+    /** 라떼 원가 (at 이 없으면 지금) */
+    private BigDecimal latteCost(Instant at) throws Exception {
+        Long latteId = menuRepository.findAll().stream().filter(m -> m.getStoreId().equals(storeId)).findFirst().orElseThrow().getId();
+        MockHttpServletRequestBuilder request = get("/api/stores/" + storeId + "/menus/" + latteId + "/cost");
+        if (at != null) {
+            request.param("at", kst(at));
+        }
+        String body = call(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return new BigDecimal(JsonPath.read(body, "$.cost").toString());
+    }
+
+    private List<ItemCost> receiptCosts(Long itemId) {
+        return itemCostRepository.findAll().stream()
+                .filter(c -> c.getItemId().equals(itemId) && c.getSource() == ItemCostSource.RECEIPT_PRICE).toList();
+    }
 
     @Test
     void 초기_재고_판매_차감_입고를_거치면_재고_현황에_모두_반영된다() throws Exception {

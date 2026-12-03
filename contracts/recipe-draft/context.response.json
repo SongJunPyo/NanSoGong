@@ -15,5 +15,6 @@
         { "itemId": 2, "itemName": "우유", "unit": "ML", "quantity": 200, "appliesTo": "ALL" }
       ]
     }
-  ]
+  ],
+  "baseMenu": null
 }

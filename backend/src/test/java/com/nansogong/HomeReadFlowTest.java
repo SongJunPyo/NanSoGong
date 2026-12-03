@@ -142,8 +142,11 @@ class HomeReadFlowTest {
                 .andExpect(jsonPath("$.receiving.data.totalElements").value(1))
                 .andExpect(jsonPath("$.receiving.data.content[0].id").value(orderId))
                 .andExpect(jsonPath("$.summarySource").value("SERVER_DATA"))
-                .andExpect(jsonPath("$.aiAnalysis.available").value(false))
-                .andExpect(jsonPath("$.suggestions.available").value(false));
+                .andExpect(jsonPath("$.aiAnalysis.available").value(true))      // AI 결과가 없어도 칸은 정상 (#165)
+                .andExpect(jsonPath("$.aiAnalysis.data.result").value(nullValue()))
+                .andExpect(jsonPath("$.aiAnalysis.data.stale").value(false))
+                .andExpect(jsonPath("$.suggestions.available").value(true))
+                .andExpect(jsonPath("$.suggestions.data.totalElements").value(0));
         call(calendar()).andExpect(status().isOk()).andExpect(jsonPath("$.entries.totalElements").value(3))
                 .andExpect(jsonPath("$.complete").value(true));
 

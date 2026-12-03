@@ -6,7 +6,7 @@ import { Screen } from '@/components/common/layout'
 import { Card, H2, Pill } from '@/components/common/ui'
 import { InlineError } from '@/components/ui/inline-error'
 import { SkeletonCard } from '@/components/ui/loading'
-import SalesTabs from '@/features/sales/components/SalesTabs'
+import BenefitsTabs from '@/features/coupon/components/BenefitsTabs'
 import SalesViewControl from '@/features/sales/components/SalesViewControl'
 import SalesDateRange from '@/features/sales/components/SalesDateRange'
 import { formatSalesDate, salesDateRangeLabel } from '@/features/sales/analytics'
@@ -37,7 +37,7 @@ function UsageCard({ item, range, open, onToggle }) {
     <div className="flex flex-wrap items-start justify-between gap-2"><h3 className="min-w-0 text-body font-bold text-ink">{coupon.name}</h3><Pill tone={periodStatus === 'RUNNING' ? 'deep' : 'gray'}>{COUPON_PERIOD_STATUSES[periodStatus] ?? '기간 상태 확인 필요'}</Pill></div>
     <dl className="flex flex-col gap-2 text-caption">
       <div className="flex flex-wrap justify-between gap-2"><dt className="flex items-center gap-1 text-ink-sub"><CalendarDays size={13} aria-hidden="true" />운영 기간</dt><dd>{rangeText(coupon.validFrom, coupon.validTo)}</dd></div>
-      <div className="flex flex-wrap justify-between gap-2"><dt className="text-ink-sub">POS 등록</dt><dd>{COUPON_POS_STATUSES[coupon.posSyncStatus] ?? '확인 필요'}</dd></div>
+      <div className="flex flex-wrap justify-between gap-2"><dt className="text-ink-sub">POS 등록</dt><dd className="flex items-center gap-2">{COUPON_POS_STATUSES[coupon.posSyncStatus] ?? '확인 필요'}<Link to={`/promotions/coupons/${coupon.couponId}`} className="font-bold text-woori-deep underline">결과 보기</Link></dd></div>
     </dl>
     <Pill tone="gray">{COUPON_USAGE_STATUSES[usage.status] ?? '사용 현황 확인 필요'}</Pill>
     <dl className="grid grid-cols-2 gap-x-4 gap-y-5 rounded-input bg-woori-tint p-4">
@@ -129,8 +129,8 @@ function PerformanceContent({ scope }) {
 /** #213: 승인 쿠폰의 실제 조회 API만 연결한다. 추천·승인·POS 등록은 별도 흐름이다. */
 export default function PromotionPerformancePage() {
   const scope = useCouponReadScope()
-  return <Screen title="매출" back={false} tab wide compact>
-    <SalesTabs />
+  return <Screen title="혜택" back={false} tab wide compact>
+    <BenefitsTabs />
     <div><h2 className="text-h2 font-bold text-ink">혜택 성과</h2><p className="mt-1 text-label text-ink-sub">사용 실적과 운영 전후 변화를 함께 확인해요.</p></div>
     {!scope.memberId ? <Card><p>로그인 후 혜택을 조회할 수 있어요.</p><Link to="/login" className="font-bold text-woori-deep">로그인하기</Link></Card>
       : !scope.storeId ? <Card><p>혜택을 조회할 매장을 선택해 주세요.</p><Link to="/" className="font-bold text-woori-deep">홈에서 매장 선택</Link></Card>

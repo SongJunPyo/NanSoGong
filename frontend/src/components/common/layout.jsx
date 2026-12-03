@@ -1,7 +1,9 @@
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { BadgePercent, BarChart3, ChevronLeft, Coffee, Home, Package, Settings } from 'lucide-react'
-import { usePendingPromotions } from '@/features/coupon/queries'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Ticket, ChevronLeft, Coffee, Home, Package, Settings, Wallet } from 'lucide-react'
 import { HeaderNotifications } from '@/components/home/HomeNotifications'
+import HeaderContext from '@/components/common/HeaderContext'
+import StoreSwitcher from '@/components/common/StoreSwitcher'
+import { activeTabForPath } from '@/utils/navigation'
 
 /** 헤더 오른쪽 아이콘 — 마우스를 올리면 살짝 커지고 아래에 이름이 뜬다 */
 function HeaderIcon({ to, label, icon: Icon, count = 0, countLabel }) {
@@ -30,36 +32,37 @@ function HeaderIcon({ to, label, icon: Icon, count = 0, countLabel }) {
 }
 
 /** 상단 헤더 — Figma 'HF/Header' (뒤로가기 · 제목 · 설정 버튼). 바탕은 연한 파랑(woori-tint) */
-export function Header({ title, eyebrow, back = true, backTo, settings = false, actions }) {
+export function Header({ title, subtitle, eyebrow, back = true, backTo, settings = false, actions }) {
   const navigate = useNavigate()
-  const pendingPromotions = usePendingPromotions().length
+  const storeHeader = Boolean(subtitle && eyebrow)
+  const backButton = back && (
+    <button type="button" aria-label="뒤로" onClick={() => (backTo ? navigate(backTo, { replace: true }) : navigate(-1))} className="-ml-1 p-1 text-ink">
+      <ChevronLeft size={24} strokeWidth={2.2} />
+    </button>
+  )
+  const heading = subtitle ? (
+    <span className="flex min-w-0 items-center gap-2 sm:gap-3">
+      <span className="shrink-0">{title}</span>
+      <span className="min-w-0 truncate border-l border-ink-mute/40 pl-2 text-caption font-normal text-ink-sub sm:pl-3 sm:text-label">{subtitle}</span>
+    </span>
+  ) : title
   return (
     <header
-      className={`sticky top-0 z-30 flex min-w-0 items-center gap-2 bg-woori-tint px-4 sm:px-5 lg:border-b lg:border-woori-blue/10 lg:px-8 ${
-        eyebrow ? 'min-h-[60px] py-2 lg:min-h-20' : 'h-[60px] lg:h-20'
+      className={`sticky top-0 z-30 min-w-0 items-center gap-1 bg-woori-tint px-4 sm:gap-2 sm:px-5 lg:border-b lg:border-woori-blue/10 lg:px-8 ${storeHeader ? 'grid grid-cols-[minmax(0,1fr)_auto] sm:flex' : 'flex'} ${
+        storeHeader ? 'min-h-[94px] py-2 sm:min-h-20' : eyebrow ? 'min-h-[60px] py-2 lg:min-h-20' : 'h-[60px] lg:h-20'
       }`}
     >
-      {back && (
-        <button type="button" aria-label="뒤로" onClick={() => (backTo ? navigate(backTo, { replace: true }) : navigate(-1))} className="-ml-1 p-1 text-ink">
-          <ChevronLeft size={24} strokeWidth={2.2} />
-        </button>
-      )}
-      {eyebrow ? (
-        <div className="flex min-w-0 flex-col">
-          {eyebrow}
-          <h1 className="truncate text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px]">{title}</h1>
-        </div>
-      ) : (
-        <h1 className="truncate text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px]">{title}</h1>
-      )}
+      {!storeHeader && backButton}
+      <div className={`min-w-0 flex-col ${storeHeader ? 'contents sm:flex' : 'flex'}`}>
+        {eyebrow && <div className="flex min-w-0 items-center gap-1">{storeHeader && backButton}<div className="min-w-0">{eyebrow}</div></div>}
+        <h1 className={`truncate text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px] ${storeHeader ? 'col-span-2 row-start-2 sm:col-auto sm:row-auto' : ''}`}>{heading}</h1>
+      </div>
       {(actions || settings) && (
-        <div className="relative ml-auto flex shrink-0 items-center gap-0 sm:gap-2">
+        <div className="relative col-start-2 row-start-1 ml-auto flex shrink-0 items-center gap-0 sm:gap-2">
           {/* 휴대폰은 아이콘 사이 간격을 0 으로 (아이콘마다 누르는 영역 44px 은 그대로) — 제목이 잘리지 않게 */}
           {actions}
           {settings && (
             <>
-              {/* 프로모션 — 에이전트 추천을 먼저 보여 주고, 운영 설정은 그 화면에서 연다 */}
-              <HeaderIcon to="/promotions" label="프로모션" icon={BadgePercent} count={pendingPromotions} countLabel="승인 대기" />
               <HeaderIcon to="/settings" label="설정" icon={Settings} />
             </>
           )}
@@ -71,31 +74,38 @@ export function Header({ title, eyebrow, back = true, backTo, settings = false, 
 
 // also: 이 경로에서도 탭을 켠다 (같은 탭 묶음의 다른 화면)
 const TABS = [
-  { to: '/', label: '홈', icon: Home, end: true },
-  { to: '/inventory', label: '재고', icon: Package, also: ['/orders', '/receiving'] }, // 재고 탭 안의 발주 목록 · 입고 확인에서도 켠다
-  { to: '/menu', label: '메뉴', icon: Coffee },
-  { to: '/sales', label: '매출', icon: BarChart3 },
+  { to: '/inventory', label: '재고', subtitle: '우리 매장 재고 관리', icon: Package, also: ['/orders', '/receiving'] },
+  { to: '/menu', label: '메뉴', subtitle: '우리 매장 메뉴 관리', icon: Coffee },
+  { to: '/', label: '홈', subtitle: '오늘의 매장 운영', icon: Home, also: ['/home/calm'] },
+  { to: '/finance', label: '금융', subtitle: '우리 매장 자금 관리', icon: Wallet, also: ['/sales'] },
+  { to: '/benefits', label: '혜택', subtitle: '우리 매장 혜택 관리', icon: Ticket, also: ['/promotions', '/sales/promotions'] },
+]
+
+const DESKTOP_TABS = [
+  ...TABS.filter(({ to }) => to === '/'),
+  ...TABS.filter(({ to }) => to !== '/'),
 ]
 
 /** 하단 탭바 — Figma 'HF/TabBar' */
 export function TabBar() {
   const { pathname } = useLocation()
+  const active = activeTabForPath(TABS, pathname)
   return (
-    <nav aria-label="모바일 주요 메뉴" className="fixed inset-x-0 bottom-0 z-20 grid h-[calc(84px+env(safe-area-inset-bottom))] w-full grid-cols-4 border-t border-line bg-white pb-[calc(24px+env(safe-area-inset-bottom))] lg:hidden">
-      {TABS.map(({ to, label, icon: Icon, end, also }) => (
-        <NavLink
+    <nav aria-label="모바일 주요 메뉴" className="fixed inset-x-0 bottom-0 z-20 grid h-[calc(84px+env(safe-area-inset-bottom))] w-full grid-cols-5 border-t border-line bg-white pb-[calc(24px+env(safe-area-inset-bottom))] lg:hidden">
+      {TABS.map(({ to, label, icon: Icon }) => (
+        <Link
           key={to}
           to={to}
-          end={end}
-          className={({ isActive }) =>
+          aria-current={active?.to === to ? 'page' : undefined}
+          className={
             `flex flex-col items-center justify-center gap-[3px] text-[11px] ${
-              isActive || also?.includes(pathname) ? 'font-bold text-woori-deep' : 'text-ink-mute'
+              active?.to === to ? 'font-bold text-woori-deep' : 'text-ink-mute'
             }`
           }
         >
           <Icon size={24} strokeWidth={1.8} />
           {label}
-        </NavLink>
+        </Link>
       ))}
     </nav>
   )
@@ -104,6 +114,7 @@ export function TabBar() {
 /** PC에서는 주요 메뉴를 왼쪽에 고정해 상세 화면에서도 이동할 수 있게 한다. */
 export function DesktopNav() {
   const { pathname } = useLocation()
+  const active = activeTabForPath(TABS, pathname)
   return (
     <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col border-r border-line bg-white p-6 lg:flex">
       <Link to="/" className="mb-10 flex items-center gap-3 rounded-lg focus-visible:outline-2 focus-visible:outline-woori-blue">
@@ -116,20 +127,20 @@ export function DesktopNav() {
         </span>
       </Link>
       <nav aria-label="주요 메뉴" className="flex flex-col gap-2">
-        {TABS.map(({ to, label, icon: Icon, end, also }) => (
-          <NavLink
+        {DESKTOP_TABS.map(({ to, label, icon: Icon }) => (
+          <Link
             key={to}
             to={to}
-            end={end}
-            className={({ isActive }) =>
+            aria-current={active?.to === to ? 'page' : undefined}
+            className={
               `flex items-center gap-3 rounded-input px-4 py-3.5 text-body font-bold transition-colors focus-visible:outline-2 focus-visible:outline-woori-blue ${
-                isActive || also?.includes(pathname) ? 'bg-woori-tint text-woori-deep' : 'text-ink-sub hover:bg-surface-muted hover:text-ink'
+                active?.to === to ? 'bg-woori-tint text-woori-deep' : 'text-ink-sub hover:bg-surface-muted hover:text-ink'
               }`
             }
           >
             <Icon size={22} aria-hidden="true" />
             {label}
-          </NavLink>
+          </Link>
         ))}
       </nav>
     </aside>
@@ -150,11 +161,13 @@ export function DesktopNav() {
  * @param {string} backTo 뒤로가기를 이전 화면 대신 이 주소로 (예: 등록을 마친 결과 화면 → 홈)
  */
 export function Screen({ title, eyebrow, back = true, backTo, settings = false, tab = false, center = false, wide = false, compact = false, fit = false, headerActions, children }) {
+  const { pathname } = useLocation()
+  const primaryTab = tab ? activeTabForPath(TABS, pathname) : undefined
   return (
     <div className={`flex min-h-dvh flex-col bg-white ${fit ? 'lg:h-dvh' : ''}`}>
       <Header
-        title={title} eyebrow={eyebrow} back={back} backTo={backTo} settings={settings || tab}
-        actions={headerActions ?? (tab ? <HeaderNotifications /> : undefined)}
+        title={title} subtitle={primaryTab?.subtitle} eyebrow={eyebrow ?? (primaryTab ? <StoreSwitcher /> : undefined)} back={back} backTo={backTo} settings={settings || tab}
+        actions={headerActions ?? (primaryTab ? <HeaderContext /> : tab ? <HeaderNotifications /> : undefined)}
       />
       <main
         className={`mx-auto flex w-full min-w-0 flex-1 flex-col gap-4 px-screen pt-2 md:px-6 lg:px-8 ${compact ? 'lg:gap-4 lg:pt-4 lg:pb-6' : 'lg:gap-6 lg:pt-6 lg:pb-10'} ${wide ? 'max-w-6xl' : 'max-w-3xl'} ${fit ? 'lg:min-h-0 lg:max-w-none' : ''} ${tab ? 'pb-[calc(112px+env(safe-area-inset-bottom))]' : 'pb-7'} ${

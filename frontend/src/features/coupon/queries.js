@@ -6,18 +6,6 @@ import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { couponReadScopeKey, promotionsQueryOptions, promotionPerformanceQueryOptions, promotionRedemptionsQueryOptions } from './coupon-read-queries'
 import { JOB_FINISHED, OPEN_STATUSES } from './promotionModel'
-import * as mock from './mock'
-
-// TODO 서버 API가 생기면 queryFn 을 api.js 함수로 바꾼다 (화면 코드는 그대로)
-//   예) queryFn: () => getInventory(storeId)
-// queryKey 에 storeId 를 넣어 매장별로 캐시를 나눈다 (useStoreSelection 주석 참고)
-const useMockQuery = (key, data) => {
-  const storeId = useStoreSelection((s) => s.storeId)
-  return useQuery({ queryKey: [...key, storeId], queryFn: async () => data, initialData: data })
-}
-
-/** POS 반영 결과(16-1 · 16-2) 화면만 쓰는 목업. POS 등록 실행(#227)이 생기면 서버 쿠폰 조회로 바꾼다 */
-export const usePromotion = () => useMockQuery(['coupon', 'promotion'], mock.promotion)
 
 export function useCouponReadScope() {
   const memberId = useAuthStore((s) => s.user?.memberId)
@@ -32,6 +20,69 @@ export function useCouponReadScope() {
 function useCouponAgentScope() {
   const scope = useCouponReadScope()
   return { ...scope, ready: Boolean(scope.memberId && scope.storeId), root: ['coupon', 'agent', scope.memberId, scope.sessionEpoch, scope.storeId] }
+}
+
+/**
+ * 승인한 쿠폰의 POS 반영 결과 (#227). 반영 대기 · 결과 확인 중이면 5초마다 다시 읽는다 (서버 작업이 1분마다 등록 · 확인한다).
+ * 완료 · 실패 · 미지원 · 직접 확인이 필요하면 멈춘다
+ */
+export function useCouponPosSync(couponId) {
+  const scope = useCouponAgentScope()
+  return useQuery({
+    queryKey: [...scope.root, 'pos-sync', String(couponId)],
+    queryFn: ({ signal }) => couponHttp.getPosSync(scope.storeId, couponId, { signal }),
+    enabled: scope.ready && Boolean(couponId),
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: (query) => {
+      const data = query.state.data
+      if (query.state.status === 'error' || !data || data.manualCheckNeeded) return false
+      return ['PENDING', 'CHECKING'].includes(data.posSyncStatus) ? 5000 : false
+    },
+  })
+}
+
+/** POS 등록 재시도 (FAILED 만). 성공하면 응답으로 결과 캐시를 바꾸고 쿠폰 조회를 다시 읽는다 */
+export function useRetryPosSync(couponId) {
+  const scope = useCouponAgentScope()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => couponHttp.retryPosSync(scope.storeId, couponId),
+    onSuccess: (result) => client.setQueryData([...scope.root, 'pos-sync', String(couponId)], result),
+    onSettled: () => { client.invalidateQueries({ queryKey: couponReadScopeKey(scope) }) },
+  })
+}
+
+/** POS 등록 다시 확인 (CHECKING 만, UF-20 4). 성공하면 응답으로 결과 캐시를 바꾼다 → 확인 중이라 5초마다 다시 읽기가 이어진다 */
+export function useRecheckPosSync(couponId) {
+  const scope = useCouponAgentScope()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => couponHttp.recheckPosSync(scope.storeId, couponId),
+    onSuccess: (result) => client.setQueryData([...scope.root, 'pos-sync', String(couponId)], result),
+  })
+}
+
+/** 쿠폰 운영 설정 (UF-07 1단계). 화면에 들어올 때마다 새로 읽는다 */
+export function useCouponSettings() {
+  const scope = useCouponAgentScope()
+  return useQuery({
+    queryKey: [...scope.root, 'settings'],
+    queryFn: ({ signal }) => couponHttp.getSettings(scope.storeId, { signal }),
+    enabled: scope.ready,
+    staleTime: 0,
+    retry: false,
+  })
+}
+
+/** 운영 설정 저장 (통째로 바꾼다). 성공하면 저장 결과를 캐시에 넣는다. 다음 AI 추천부터 쓰이므로 추천 목록은 그대로 둔다 */
+export function useSaveCouponSettings() {
+  const scope = useCouponAgentScope()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (settings) => couponHttp.saveSettings(scope.storeId, settings),
+    onSuccess: (saved) => client.setQueryData([...scope.root, 'settings'], saved),
+  })
 }
 
 /** 결정 전 쿠폰 추천 (승인 대기 · 보완 필요 · 보류). 서버 정렬 그대로 */
@@ -65,15 +116,15 @@ export function useCouponSuggestion(suggestionId) {
 }
 
 /**
- * AI 쿠폰 추천 작업: 시작(POST …/coupons/suggestion-jobs) → 작업 진행을 2초마다 조회 → 끝나면 추천 목록을 다시 읽는다.
- * 같은 업무가 진행 중이면 서버가 그 작업을 돌려준다 (200). 상태 · 단계는 서버 값 그대로 쓴다.
+ * AI 작업 하나를 시작하고 끝날 때까지 2초마다 조회한다 (추천 받기 · 다시 추천 요청이 같이 쓴다).
+ * 끝난 상태로 바뀌는 순간 한 번만 추천 목록 · 추천 한 건을 다시 읽는다. 상태 · 단계는 서버 값 그대로 쓴다.
  */
-export function useCouponSuggest() {
+function useCouponJob(startJob) {
   const scope = useCouponAgentScope()
   const client = useQueryClient()
   const [jobId, setJobId] = useState(null)
   const start = useMutation({
-    mutationFn: () => couponHttp.startSuggestion(scope.storeId),
+    mutationFn: (args) => startJob(scope.storeId, args),
     onSuccess: (job) => setJobId(job.jobId),
   })
   const job = useQuery({
@@ -81,8 +132,10 @@ export function useCouponSuggest() {
     queryFn: async ({ signal }) => {
       const before = client.getQueryData([...scope.root, 'agent-job', jobId])
       const data = await couponHttp.getAgentJob(scope.storeId, jobId, { signal })
-      // 끝난 상태로 바뀔 때 한 번만 목록을 다시 읽는다
-      if (JOB_FINISHED.includes(data.status) && !JOB_FINISHED.includes(before?.status)) client.invalidateQueries({ queryKey: [...scope.root, 'suggestions'] })
+      if (JOB_FINISHED.includes(data.status) && !JOB_FINISHED.includes(before?.status)) {
+        client.invalidateQueries({ queryKey: [...scope.root, 'suggestions'] })
+        client.invalidateQueries({ queryKey: [...scope.root, 'suggestion'] })   // 기준 제안이 대체됨(SUPERSEDED)으로 바뀐다
+      }
       return data
     },
     enabled: scope.ready && Boolean(jobId),
@@ -96,10 +149,22 @@ export function useCouponSuggest() {
     starting: start.isPending,
     running: start.isPending || (Boolean(jobId) && !job.isError && !JOB_FINISHED.includes(job.data?.status ?? 'PENDING')),
     suggestionId: job.data?.status === 'SUCCEEDED' ? job.data.suggestionId : null,
-    start: () => { setJobId(null); start.mutate() },
+    start: (args) => { setJobId(null); start.mutate(args) },
     reset: () => { setJobId(null); start.reset() },
   }
 }
+
+/**
+ * AI 쿠폰 추천 작업 (POST …/coupons/suggestion-jobs). 같은 업무가 진행 중이면 서버가 그 작업을 돌려준다 (200).
+ */
+export const useCouponSuggest = () => useCouponJob((storeId) => couponHttp.startSuggestion(storeId))
+
+/**
+ * 다시 추천 요청 (POST …/coupons/suggestions/{id}/regenerations, #195). 사장님 요청 문구로 같은 업무의 새 버전을 만든다.
+ * 같은 업무로 AI 작업이 돌고 있으면 서버가 409(COUPON_SUGGESTION_JOB_RUNNING)로 막는다 (요청 문구를 버리지 않게).
+ */
+export const useCouponRegenerate = (suggestionId) =>
+  useCouponJob((storeId, wish) => couponHttp.regenerate(storeId, suggestionId, wish))
 
 /**
  * 조건 직접 수정 (POST …/coupons/suggestions/{id}/edits, #194). 통과하면 새 버전(OWNER_EDITED)을 돌려준다.

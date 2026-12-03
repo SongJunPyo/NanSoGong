@@ -66,10 +66,12 @@ class FakeWriter:
         self._conditions = list(conditions)
         self.calls = 0
         self.feedbacks: list[tuple[CouponCondition | None, CouponValidation | None]] = []
+        self.requests: list[str | None] = []     # 재생성 요청 문구 (#195). 처음 추천이면 None
 
-    def write(self, context, previous=None, validation=None, today=None) -> CouponCondition:
+    def write(self, context, previous=None, validation=None, today=None, request=None) -> CouponCondition:
         self.calls += 1
         self.feedbacks.append((previous, validation))
+        self.requests.append(request)
         result = self._conditions.pop(0)
         if isinstance(result, Exception):
             raise result

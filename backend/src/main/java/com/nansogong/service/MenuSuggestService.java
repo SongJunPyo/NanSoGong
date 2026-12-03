@@ -21,7 +21,6 @@ import com.nansogong.exception.MenuSearchTrendException;
 import com.nansogong.model.AgentJobType;
 import com.nansogong.model.Menu;
 import com.nansogong.model.MenuCategory;
-import com.nansogong.model.MenuSaleStatus;
 import com.nansogong.model.MenuSource;
 import com.nansogong.model.MenuType;
 import com.nansogong.model.RecipeItem;
@@ -136,7 +135,9 @@ public class MenuSuggestService {
         if (items.stream().anyMatch(i -> i.unitCost() == null)) {
             gaps.add("MISSING_UNIT_COST");
         }
-        gaps.add("STOCK_NOT_PROVIDED");   // 재고 수량은 items.stock 으로 주지만 Python 이 아직 쓰지 않는다. Python 이 쓰게 되면 규칙을 바꾼다 (#221)
+        if (items.stream().allMatch(i -> i.stock() == null)) {
+            gaps.add("STOCK_NOT_PROVIDED");   // 재고 기준점이 있는 품목이 하나도 없다. 일부만 없으면 Python 이 품목별로 "재고 모름" 을 표시한다 (#234)
+        }
         return new MenuSuggestContextResponse(items, menuRows, sales, gaps);
     }
 
@@ -258,8 +259,7 @@ public class MenuSuggestService {
         if (category == null) {
             return null;
         }
-        List<BigDecimal> prices = menuRepository.findByStoreIdAndMenuTypeOrderByIdAsc(storeId, MenuType.MENU).stream()
-                .filter(m -> !m.isDeleted() && m.getSaleStatus() != MenuSaleStatus.INACTIVE)
+        List<BigDecimal> prices = menuRepository.findOperatingBaseMenus(storeId).stream()
                 .filter(m -> m.getCategory() != null && m.getCategory().equalsIgnoreCase(category))
                 .map(Menu::getPrice)
                 .toList();

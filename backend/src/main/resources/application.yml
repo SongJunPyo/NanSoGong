@@ -75,6 +75,11 @@ app:
   internal:
     token: ${INTERNAL_API_TOKEN:}
 
+  # 🧾 토스플레이스 웹훅 서명 secret (#353). 개발자센터 웹훅 설정의 "서명 정보(Secret Key)". 앱 키와 다른 값이다
+  #    비어 있으면 서버는 뜨고 POST /api/webhooks/tossplace 만 503 (토스가 나중에 다시 보낼 수 있다)
+  tossplace:
+    webhook-secret: ${TOSSPLACE_WEBHOOK_SECRET:}
+
   # 🧠 Spring → Python AI 서비스(ai-api) 호출 (#82). 내 PC 는 docker compose --profile ai (8001)
   #    주소나 토큰이 비어 있으면 서버는 뜨고, AI 작업 요청만 "AI 서비스 미설정" 503 이 된다
   #    토큰은 ai-api 와 같은 AI_SERVICE_TOKEN (INTERNAL_API_TOKEN 과 다른 값, 방향별 토큰)
@@ -84,9 +89,13 @@ app:
     forecast-read-timeout: 30s   # 수요예측(/forecast)은 바로 계산해서 돌려줘서 따로 둔다. /jobs 는 다른 외부 API 와 같은 값
 
   # 📈 수요 예측 (#126). 발주 · 재고 계산이 읽는 예측 버전 (demand_forecast.model_version)
-  #    demo-seasonal-v1 = 데모 데이터(infra/demo-data/90_forecast.sql)가 넣는 버전. 실제 모델로 바꿀 때 이 값을 고친다
+  #    demo-seasonal-v1 = 데모 데이터(infra/demo-data/90_forecast.sql)가 넣는 버전. 실제 모델(lgbm-v2)로 바꿀 때는 환경변수
+  #    FORECAST_MODEL_VERSION 을 그 환경의 demand_forecast 에 lgbm-v2 행이 있는지 확인한 뒤에 넣는다 (infra/secrets/README.md)
+  #    auto-job-enabled = 매일 04:00 KST 모든 매장 예측 저장 (AgentForecastJob, #93). AI 서비스가 설정되지 않았으면 돌지 않는다.
+  #    false 면 작업을 등록하지 않는다. 테스트는 src/test/resources/config/application.yml 에서 끈다
   forecast:
-    model-version: demo-seasonal-v1
+    model-version: ${FORECAST_MODEL_VERSION:demo-seasonal-v1}
+    auto-job-enabled: true
 
   session:
     cookie-secure: ${AUTH_COOKIE_SECURE:false}  # 로컬 HTTP만 false. HTTPS에서는 true
@@ -116,6 +125,10 @@ app:
   #    false 면 작업을 등록하지 않는다. 테스트는 src/test/resources/config/application.yml 에서 끈다
   menu:
     improve-auto-job-enabled: true
+  # 🎟️ 쿠폰: 승인한 쿠폰의 POS 등록 · 결과 확인 작업(CouponPosSyncJob, 1분마다, #227).
+  #    false 면 작업을 등록하지 않는다. 테스트는 src/test/resources/config/application.yml 에서 끈다
+  coupon:
+    pos-sync-job-enabled: true
 
   # 🌐 외부 API. 로컬 기본값은 전부 목업 서버(docker compose 의 mock, 8089) → 키 없이 개발 가능
   #    진짜 API 로 바꾸려면 .env 에서 *_BASE_URL 과 키를 넣는다

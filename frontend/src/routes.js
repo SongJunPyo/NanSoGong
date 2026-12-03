@@ -19,7 +19,6 @@ import PromotionDetailPage from '@/features/coupon/pages/PromotionDetailPage'
 import PromotionEditPage from '@/features/coupon/pages/PromotionEditPage'
 import PromotionApprovePage from '@/features/coupon/pages/PromotionApprovePage'
 import PromotionResultPage from '@/features/coupon/pages/PromotionResultPage'
-import PromotionResultFailedPage from '@/features/coupon/pages/PromotionResultFailedPage'
 import ResultsPage from '@/features/agent/pages/ResultsPage'
 import ReapprovalPage from '@/features/agent/pages/ReapprovalPage'
 import RejectPage from '@/features/agent/pages/RejectPage'
@@ -71,6 +70,7 @@ import LockScreenPage from '@/features/store/pages/LockScreenPage'
 
 const SignupBusinessPage = lazy(() => import('@/features/auth/pages/SignupBusinessPage'))
 const StoreSetupPage = lazy(() => import('@/components/store/StoreSetupPage'))
+const FinancePage = lazy(() => import('@/features/finance/pages/FinancePage'))
 
 export const ROUTES = [
   ['01 로그인', '/login', LoginPage, 'UF-01'],
@@ -92,8 +92,7 @@ export const ROUTES = [
   ['14 프로모션 추천', '/promotions/:id', PromotionDetailPage, 'UF-07'],
   ['15 프로모션 조건 수정', '/promotions/:id/edit', PromotionEditPage, 'UF-07'],
   ['16 프로모션 발행 결정', '/promotions/:id/approve', PromotionApprovePage, 'UF-07'],
-  ['16-1 POS 반영 결과', '/promotions/:id/result', PromotionResultPage, 'UF-07'],
-  ['16-2 POS 반영 실패', '/promotions/:id/result-failed', PromotionResultFailedPage, 'UF-07'],
+  ['16-1 POS 반영 결과 (성공 · 실패 · 확인 중)', '/promotions/coupons/:id', PromotionResultPage, 'UF-07'],
   ['17 실행 결과', '/results', ResultsPage, 'UF-20'],
   ['18 재승인 요청', '/reapproval/:id', ReapprovalPage, 'UF-19'],
   ['18-1 반려 사유', '/reject', RejectPage, 'UF-19'],
@@ -133,6 +132,10 @@ export const ROUTES = [
   ['43-4 비용 수정', '/sales/costs/:expenseId/edit', CostEditPage, 'UF-18'],
   ['43-5 급여 합계 나누기', '/sales/costs/:expenseId/payroll', CostPayrollPage, 'UF-18'],
   ['44 혜택 성과', '/sales/promotions', PromotionPerformancePage, 'UF-08'],
+  ['45 금융 · 매출', '/finance', SalesPage, 'UF-17'],
+  ['45-1 금융 · 자금', '/finance/funds', FinancePage, '목업'],
+  ['46 혜택 만들기', '/benefits', PromotionHubPage, 'UF-07'],
+  ['46-1 혜택 성과', '/benefits/performance', PromotionPerformancePage, 'UF-08'],
   ['51 설정', '/settings', SettingsPage, 'UF-02'],
   ['52 매장 정보', '/settings/store', StoreInfoPage, 'UF-02'],
   ['52-1 회원 정보', '/settings/member', MemberInfoPage, 'UF-02'],

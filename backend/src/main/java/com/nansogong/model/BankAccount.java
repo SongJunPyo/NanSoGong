@@ -10,9 +10,11 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+import java.time.Instant;
+
 /**
  * 금융 연동 계좌 (bank_account 표).
- * 지금은 입출금 조회(#69)에 필요한 칸만 매핑했다. 계좌 등록 · 상태 · 잔액 칸은 쓰는 기능을 만들 때 추가한다.
+ * 저장된 계좌 조회·집계 포함 설정만 제공한다. 계좌 인증·등록·잔액 수집은 하지 않는다.
  * 해지한 계좌(status = CLOSED)도 지우지 않고 과거 거래를 보존한다.
  */
 @Entity
@@ -44,4 +46,16 @@ public class BankAccount {
     /** 입출금 조회 · 비용 중복 후보에 넣을지 (is_included) */
     @Column(name = "is_included", nullable = false)
     private boolean included;
+
+    @Column(nullable = false, length = 10)
+    private String status;
+
+    @Column(nullable = false)
+    private Instant updatedAt;
+
+    public void changeInclusion(boolean included) {
+        if (this.included == included) return;
+        this.included = included;
+        this.updatedAt = Instant.now();
+    }
 }

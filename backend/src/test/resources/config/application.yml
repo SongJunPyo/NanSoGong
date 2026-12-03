@@ -1,5 +1,8 @@
 # 테스트에서만 읽는 설정 (src/main/resources/application.yml 에 더해서 읽힌다)
 app:
+  tossplace:
+    # 웹훅 서명 확인용 테스트 값 (IntegrationWebhookFlowTest 가 같은 값으로 서명한다)
+    webhook-secret: test-webhook-secret
   inventory:
     # 판매 재고 차감 작업(InventoryDeductJob)을 끈다: 1분마다 돌면 다른 테스트가 확인하는 PENDING 상태를 바꿔 버린다.
     # 작업 자체는 InventoryDeductFlowTest 가 직접 만들어 확인한다.
@@ -16,3 +19,10 @@ app:
   menu:
     # 메뉴 개선 정기 자동 추천(MenuImproveAutoJob)도 끈다. 규칙은 MenuImproveAutoFlowTest 가 MenuImproveAutoService 를 직접 불러 확인한다
     improve-auto-job-enabled: false
+  coupon:
+    # 쿠폰 POS 등록 작업(CouponPosSyncJob)도 끈다: 1분마다 돌면 쿠폰 승인 테스트가 확인하는 PENDING 실행을 POS 로 보내 버린다.
+    # 규칙은 CouponPosSyncFlowTest 가 CouponPosSyncService 를 직접 불러 확인한다
+    pos-sync-job-enabled: false
+  forecast:
+    # 매일 수요 예측 저장(AgentForecastJob)도 끈다. 규칙은 AgentForecastRunFlowTest · AgentForecastRunServiceTest 가 AgentForecastRunService 를 직접 불러 확인한다
+    auto-job-enabled: false

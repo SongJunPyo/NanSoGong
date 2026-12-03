@@ -77,14 +77,14 @@ public class AgentJobService {
     @Transactional(readOnly = true)
     public RecipeContextResponse recipeContext(Long jobId) {
         AgentJob job = requireRecipeJob(jobId);
-        return recipeDraftService.context(job.getRequestedByMemberId(), job.getStoreId());
+        return recipeDraftService.context(job.getRequestedByMemberId(), job.getStoreId(), draftMenuIdOf(job));
     }
 
     /** #35 ② 레시피 초안 검증 */
     @Transactional(readOnly = true)
     public RecipeDraftValidateResponse validateRecipeDraft(Long jobId, RecipeDraftValidateRequest request) {
         AgentJob job = requireRecipeJob(jobId);
-        return recipeDraftService.validate(job.getRequestedByMemberId(), job.getStoreId(), request);
+        return recipeDraftService.validate(job.getRequestedByMemberId(), job.getStoreId(), draftMenuIdOf(job), request);
     }
 
     /**
@@ -93,6 +93,7 @@ public class AgentJobService {
      * - 끝난 작업(완료 · 실패 · 취소 · 대체)에 온 새 보고는 거절 (409)
      * - 순번이 작으면 순서가 뒤바뀐 보고라 거절 (409)
      * - 제안을 만드는 작업은 제안을 저장하기 전에 완료(SUCCEEDED)로 끝낼 수 없다 (409)
+     * - 분석 작업(OPERATIONS_ANALYSIS)도 결과(ai_job.result)를 저장하기 전에 완료로 끝낼 수 없다 (409, #247)
      */
     @Transactional
     public AgentJobReportResponse report(Long jobId, AgentJobReportRequest request) {
@@ -116,6 +117,9 @@ public class AgentJobService {
         }
         if (request.status() == AgentJobStatus.SUCCEEDED && job.getJobType().suggestionType() != null && job.getSuggestionId() == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "제안을 먼저 저장해 주세요 (제안 없이 완료할 수 없는 작업)");
+        }
+        if (request.status() == AgentJobStatus.SUCCEEDED && job.getJobType().savesResult() && !job.hasResult()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "분석 결과를 먼저 저장해 주세요 (결과 없이 완료할 수 없는 작업)");
         }
         Instant now = Instant.now();
         Duration extend = request.status() == AgentJobStatus.WAITING_AUTH ? AUTH_WAIT : timeoutOf(job.getJobType());
@@ -206,6 +210,13 @@ public class AgentJobService {
         }
         // 정기 자동 추천(#193)은 요청자가 없다. 매장은 작업 행으로 정한다
         return menuImproveTargetService.context(job.getStoreId(), menuIdOf(job));
+    }
+
+    /** 레시피 초안 작업의 대상 메뉴 (옵션이면 옵션 모드, #220). 신메뉴 추천 작업 · 메뉴 번호가 없는 예전 작업은 null */
+    static Long draftMenuIdOf(AgentJob job) {
+        Object value = job.getJobType() != AgentJobType.RECIPE_DRAFT || job.getRequestParams() == null
+                ? null : job.getRequestParams().get("menuId");
+        return value instanceof Number number ? number.longValue() : null;
     }
 
     /** 메뉴 개선 추천 작업의 대상 메뉴 (작업 입력 request_params.menuId, Spring 이 시작할 때 넣는다) */

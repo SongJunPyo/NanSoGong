@@ -37,8 +37,25 @@ class TimeRange(CamelModel):
         return self
 
 
+# 사장님이 적은 "이렇게 바꿔서 다시 추천해 줘" (Spring 이 1 ~ 300자로 받는다, #195)
+RegenerateRequest = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+
+
 class CouponJobInput(CamelModel):
-    """쿠폰 제안(COUPON_SUGGEST) 작업 입력. 지금은 빈 객체 (계약 README). 재생성 입력은 구현-2-7 에서 더한다."""
+    """쿠폰 제안(COUPON_SUGGEST) 작업 입력 (계약 README).
+
+    처음 추천이면 빈 객체 {}. 재생성(#195)이면 { baseSuggestionId, request } (contracts/coupon-suggest/job.regenerate.input.json).
+    기준 제안의 내용은 여기가 아니라 맥락의 baseSuggestion 으로 읽는다.
+    """
+
+    base_suggestion_id: int | None = Field(default=None, gt=0)
+    request: RegenerateRequest | None = None
+
+    @model_validator(mode="after")
+    def _both_or_neither(self):
+        if (self.base_suggestion_id is None) != (self.request is None):
+            raise ValueError("재생성 입력은 baseSuggestionId 와 request 를 함께 보내야 합니다")
+        return self
 
 
 # ---------- Spring → Python: 쿠폰 조건을 만들 때 참고할 매장 정보 ----------
@@ -114,6 +131,20 @@ class CouponPrecheck(CamelModel):
     issues: list[CouponIssue] = []
 
 
+class BaseSuggestion(CamelModel):
+    """재생성의 기준 제안 (맥락 baseSuggestion, #195). payload = 그때의 쿠폰 조건, evidence = 그때의 검증 · 보류 사유.
+
+    사전 점검 보류(NEEDS_FIX · PRECHECK)였으면 payload 가 비어 있다. 모양을 일부러 느슨하게(dict) 둔다:
+    예전 버전의 조건이 지금 CouponCondition 규칙에 맞지 않아도 재생성은 해야 하기 때문이다.
+    """
+
+    suggestion_id: int
+    version: int
+    status: str
+    payload: dict[str, Any] | None = None       # 비었거나 None 이면 이전 조건이 없다
+    evidence: dict[str, Any] | None = None
+
+
 class CouponContext(CamelModel):
     coupon_settings: CouponSettings
     sales_period: SalesPeriod | None = None
@@ -123,7 +154,7 @@ class CouponContext(CamelModel):
     active_coupons: list[ActiveCoupon] = []
     budget: CouponBudget
     precheck: CouponPrecheck
-    base_suggestion: dict[str, Any] | None = None   # 재생성 작업일 때 이전 제안. 모양은 구현-2-7 에서 정한다
+    base_suggestion: BaseSuggestion | None = None   # 재생성 작업일 때 기준 제안 (#195). 아니면 None
 
 
 # ---------- LLM 이 만드는 조건 후보 (구조화 출력 스키마 = 검증 요청 = 제안 payload) ----------

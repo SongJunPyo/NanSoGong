@@ -1,0 +1,18 @@
+{
+  "dataAsOf": "2026-12-02T10:40:00+09:00",
+  "businessDate": "2026-12-02",
+  "summary": [
+    "우유가 발주 검토 기준보다 적고 오늘 소진이 예상돼요",
+    "입고가 끝나지 않은 발주가 1건 있어요",
+    "바닐라 시럽은 초기 재고가 없어 추정 재고를 알 수 없어요"
+  ],
+  "tasks": [
+    { "type": "PURCHASE", "urgency": "URGENT", "title": "우유 발주 보완", "reason": "우유가 오늘 소진될 것으로 예상되고 보완이 필요한 발주 제안이 있어요", "suggestionId": 124 },
+    { "type": "RECEIVING", "urgency": "NORMAL", "title": "서울유업 입고 확인", "reason": "도착 예정일은 12월 3일이에요. 실제 도착 후 입고를 확인해 주세요", "suggestionId": null },
+    { "type": "INVENTORY", "urgency": "NORMAL", "title": "바닐라 시럽 초기 재고 입력", "reason": "초기 재고가 없어 부족 여부를 판단할 수 없어요", "suggestionId": null }
+  ],
+  "conflicts": [
+    { "kind": "STOCK_SHORTAGE", "suggestionId": 123, "relatedSuggestionId": null, "reason": "라떼 할인 쿠폰은 부족한 우유를 더 써요. 우유 입고 뒤에 검토해 주세요" }
+  ],
+  "missing": ["INVENTORY_NOT_INITIALIZED"]
+}

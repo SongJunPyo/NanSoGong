@@ -89,10 +89,49 @@ class RecipeDraftContractTest {
                 List.of(new RecipeContextResponse.Item(3L, "딸기퓨레", ItemUnit.ML, null, null),
                         new RecipeContextResponse.Item(2L, "우유", ItemUnit.ML, new BigDecimal("2.5"), ItemCostSource.MANUAL)),
                 List.of(new RecipeContextResponse.Menu(10L, "카페라떼", "커피", new BigDecimal("4500"), List.of(
-                        new RecipeContextResponse.Line(1L, "원두", ItemUnit.G, new BigDecimal("18"), RecipeAppliesTo.ALL)))));
+                        new RecipeContextResponse.Line(1L, "원두", ItemUnit.G, new BigDecimal("18"), RecipeAppliesTo.ALL)))),
+                null);   // 기본 메뉴 초안이면 baseMenu 는 null (옵션 초안 예시는 option.context.response.json, #220)
 
         JsonNode expected = objectMapper.readTree(read("context.response.json"));
         assertSameShape("context.response", expected, objectMapper.valueToTree(response));
+    }
+
+    // ---- 옵션 메뉴 초안 (#220): contracts/recipe-draft/option.*.json ----
+
+    @Test
+    void 옵션_검증_요청은_음수_수량을_그대로_받는다() throws Exception {
+        RecipeDraftValidateRequest request = objectMapper.readValue(read("option.validate.request.json"), RecipeDraftValidateRequest.class);
+        assertThat(request.lines().get(0).quantity()).isEqualByComparingTo("-200");   // 빼는 양 (Python 이 "-200" 문자열로 보낸다)
+        assertThat(request.lines().get(1).itemId()).isNull();
+        assertThat(validator.validate(request)).isEmpty();
+    }
+
+    @Test
+    void 옵션_검증_응답은_예시와_같은_모양이고_OVER_DEDUCTED_를_읽는다() throws Exception {
+        for (String name : List.of("option.validate.valid.response.json", "option.validate.invalid.response.json")) {
+            RecipeDraftValidateResponse parsed = objectMapper.readValue(read(name), RecipeDraftValidateResponse.class);
+            assertSameShape(name, objectMapper.readTree(read(name)), objectMapper.valueToTree(parsed));
+        }
+        RecipeDraftValidateResponse invalid = objectMapper.readValue(read("option.validate.invalid.response.json"), RecipeDraftValidateResponse.class);
+        assertThat(invalid.lines()).extracting(RecipeDraftValidateResponse.Line::reason)
+                .containsExactly(Reason.OVER_DEDUCTED, Reason.ITEM_NOT_FOUND, Reason.INVALID_QTY);
+        assertThat(invalid.lines().get(0).normalizedQty()).isEqualByComparingTo("-250");
+    }
+
+    @Test
+    void 옵션_맥락은_baseMenu_가_들어간_예시와_같은_모양으로_나간다() throws Exception {
+        RecipeContextResponse.Line bean = new RecipeContextResponse.Line(1L, "원두", ItemUnit.G, new BigDecimal("18"), RecipeAppliesTo.ALL);
+        RecipeContextResponse response = new RecipeContextResponse(
+                List.of(new RecipeContextResponse.Item(2L, "우유", ItemUnit.ML, new BigDecimal("2.5"), ItemCostSource.MANUAL)),
+                List.of(new RecipeContextResponse.Menu(10L, "카페라떼", "커피", new BigDecimal("4500"), List.of(bean))),
+                new RecipeContextResponse.BaseMenu(10L, "카페라떼", List.of(bean)));
+        assertSameShape("option.context.response", objectMapper.readTree(read("option.context.response.json")), objectMapper.valueToTree(response));
+    }
+
+    @Test
+    void 옵션_작업_입력은_menuName_과_baseMenuName_이다() throws Exception {
+        // RecipeDraftService.requestDraft 가 옵션 메뉴일 때 Python 에 보내는 input 과 같은 칸 (RecipeDraftRequestFlowTest 가 실제 값을 본다)
+        assertThat(keys(objectMapper.readTree(read("option.job.input.json")))).containsExactlyInAnyOrder("menuName", "baseMenuName");
     }
 
     // ---- 도우미 ----

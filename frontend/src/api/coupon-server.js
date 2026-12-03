@@ -27,6 +27,20 @@ export function createCouponApi(request) {
     return encodeURIComponent(value)
   }
   return {
+    // ---- 승인한 쿠폰의 POS 반영 (#227). 등록 자체는 서버 작업이 1분마다 한다 ----
+    getPosSync: (storeId, couponId, { signal } = {}) =>
+      request(`${store(storeId)}/coupons/${id(couponId, '조회할 쿠폰을 선택해 주세요.')}/pos-sync`, { signal }),
+    /** 실패(FAILED)한 등록만 같은 요청 · 같은 키로 다시 보낸다 (202) */
+    retryPosSync: (storeId, couponId) =>
+      request(`${store(storeId)}/coupons/${id(couponId, '다시 보낼 쿠폰을 선택해 주세요.')}/sync-retries`, { method: 'POST' }),
+    /** 결과 확인 중(CHECKING)인 등록을 다음 회차에 POS 에 다시 조회한다 (조회 횟수 0, 202) */
+    recheckPosSync: (storeId, couponId) =>
+      request(`${store(storeId)}/coupons/${id(couponId, '다시 확인할 쿠폰을 선택해 주세요.')}/sync-checks`, { method: 'POST' }),
+
+    // ---- 쿠폰 운영 설정 (#149 · #163). 저장은 통째로 바꾼다 ----
+    getSettings: (storeId, { signal } = {}) => request(`${store(storeId)}/coupons/settings`, { signal }),
+    saveSettings: (storeId, settings) => request(`${store(storeId)}/coupons/settings`, { method: 'PUT', body: JSON.stringify(settings) }),
+
     // ---- AI 쿠폰 추천 · 결정 (#151 · #226). 진행 · 결과는 공통 AI 작업 · 제안 조회로 읽는다 ----
     startSuggestion: (storeId) => request(`${store(storeId)}/coupons/suggestion-jobs`, { method: 'POST' }),
     getAgentJob: (storeId, jobId, { signal } = {}) => request(`${store(storeId)}/agent/jobs/${id(jobId, '조회할 작업이 없어요.')}`, { signal }),
@@ -38,6 +52,14 @@ export function createCouponApi(request) {
     },
     getSuggestion: (storeId, suggestionId, { signal } = {}) =>
       request(`${store(storeId)}/agent/suggestions/${id(suggestionId, '조회할 추천을 선택해 주세요.')}`, { signal }),
+    /** 다시 추천 요청 (#195): 바꾸고 싶은 점 1 ~ 300자. 새 AI 작업(202)을 돌려준다 */
+    regenerate: (storeId, suggestionId, wish) => {
+      const text = wish?.trim() ?? ''
+      if (!text) throw new Error('바꾸고 싶은 점을 적어 주세요.')
+      if (text.length > 300) throw new Error('바꾸고 싶은 점은 300자까지 적을 수 있어요.')
+      return request(`${store(storeId)}/coupons/suggestions/${id(suggestionId, '다시 추천받을 추천을 선택해 주세요.')}/regenerations`,
+        { method: 'POST', body: JSON.stringify({ request: text }) })
+    },
     /**
      * 조건 직접 수정 (#194): 고친 조건 전체 + 수정 이유(선택, 500자). 통과하면 새 버전(201), 검증 실패는 422 (err.details.validation)
      */

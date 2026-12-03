@@ -26,7 +26,9 @@ public record AppProperties(
         Internal internal,         // 일부러 @NotNull·@NotBlank 없음: 토큰이 비어도 서버는 뜨고, /internal/** 만 401 이 된다
         @Valid @NotNull Inventory inventory,
         @Valid @NotNull AiService aiService,
-        @Valid @NotNull Forecast forecast
+        @Valid @NotNull Forecast forecast,
+        @Valid @NotNull Coupon coupon,
+        Tossplace tossplace        // 일부러 @NotNull 없음: secret 이 비어도 서버는 뜨고, 웹훅만 503 이 된다
 ) {
     public record Cors(@NotNull List<String> allowedOrigins) {}
 
@@ -51,6 +53,11 @@ public record AppProperties(
         @Override public String toString() { return "Internal[redacted]"; }
     }
 
+    // 토스플레이스 웹훅 서명 secret (#353, 환경변수 TOSSPLACE_WEBHOOK_SECRET). 앱 키(x-access-key · x-secret-key)와 다른 값이다
+    public record Tossplace(String webhookSecret) {
+        @Override public String toString() { return "Tossplace[redacted]"; }
+    }
+
     // Spring → Python AI 서비스 (#82). baseUrl · token 은 일부러 @NotBlank 없음: 비어도 서버는 뜨고 AI 작업 요청만 503
     // forecastReadTimeout: 수요예측(/forecast)은 바로 계산해서 돌려줘서 응답 제한 시간을 따로 둔다
     public record AiService(String baseUrl, String token, @NotNull Duration forecastReadTimeout) {
@@ -65,8 +72,12 @@ public record AppProperties(
     // 등록 여부. 작업은 @ConditionalOnProperty 로 같은 키를 읽는다
     public record Inventory(boolean deductJobEnabled, boolean stockAlertJobEnabled, boolean policyJobEnabled, boolean countReminderJobEnabled) {}
 
+    // 쿠폰 (#227): posSyncJobEnabled = 승인한 쿠폰의 POS 등록 · 결과 확인 작업(CouponPosSyncJob) 등록 여부. 작업은 @ConditionalOnProperty 로 같은 키를 읽는다
+    public record Coupon(boolean posSyncJobEnabled) {}
+
     // 수요 예측 (#126): 발주 · 재고 계산이 읽는 demand_forecast 의 model_version
-    public record Forecast(@NotBlank String modelVersion) {}
+    // autoJobEnabled = 매일 수요 예측 저장 작업(AgentForecastJob, #93)
+    public record Forecast(@NotBlank String modelVersion, boolean autoJobEnabled) {}
 
     public record Sens(@NotBlank String baseUrl, String serviceId, String accessKey, String secretKey, String from) {
         @Override public String toString() { return "Sens[redacted]"; }

@@ -1,6 +1,7 @@
 package com.nansogong.service;
 
 import com.nansogong.dto.MenuAnalysisResponse;
+import com.nansogong.dto.SalesMenuFirstSale;
 import com.nansogong.dto.SalesMenuSales;
 import com.nansogong.exception.MenuAnalysisException;
 import com.nansogong.model.Menu;
@@ -38,6 +39,8 @@ import java.util.stream.Collectors;
  *   <li>판매는 매출 쪽 계약(SalesSummaryService.sumByPosMenu)으로 받는다. 판매 엔티티 · 저장소를 직접 쓰지 않는다</li>
  *   <li>POS 메뉴 코드를 지금 기본 메뉴 연결(MenuService.resolveBaseMenus)로 앱 메뉴에 묶는다 (매출 집계 11). 판매 줄의 menu_id 는 쓰지 않는다</li>
  *   <li>비교 기간은 바로 앞 같은 길이. 받지 못한 날을 0 으로 보지 않는다 (매출 집계 10). 증감률은 두 기간을 모두 받았을 때만 계산한다</li>
+ *   <li>출시 직후(#311): 비교 기간 시작일이 첫 판매일 + 14일보다 앞이면 대상이 아니다. 판매 기록 첫 14일 안에 처음 팔린 메뉴는
+ *       출시일인지 기록 시작 전부터 있던 메뉴인지 알 수 없어 출시 직후로 보지 않는다</li>
  *   <li>잘못된 기간은 MenuAnalysisException(code) → MenuAnalysisExceptionHandler 가 { code, message } 로 응답</li>
  * </ul>
  */
@@ -47,6 +50,8 @@ public class MenuAnalysisService {
 
     static final int MAX_DAYS = 366;
     static final int TOP = 3;
+    /** 첫 판매 후 이 일수 안의 판매가 비교 기간에 걸리면 출시 직후로 본다 (#311) */
+    static final int LAUNCH_DAYS = 14;
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
 
     private final StoreService storeService;
@@ -75,17 +80,22 @@ public class MenuAnalysisService {
         boolean hasPrevious = previous.receivedDays() > 0;
         boolean comparable = current.fullyReceived() && previous.fullyReceived();   // 증감률은 두 기간을 모두 받았을 때만
 
-        // POS 코드 → 앱 기본 메뉴 (연동마다, 기준 · 비교 기간 코드를 한 번에)
+        // POS 코드 → 앱 기본 메뉴 (연동마다, 기준 · 비교 기간 코드와 첫 판매일을 아는 코드를 한 번에)
+        List<SalesMenuFirstSale> firstSales = salesSummaryService.firstSoldByPosMenu(storeId);
         Map<Long, Set<String>> codesByIntegration = new HashMap<>();
         for (SalesMenuSales.Line line : concat(current.menus(), previous.menus())) {
             codesByIntegration.computeIfAbsent(line.integrationId(), k -> new HashSet<>()).add(line.posMenuCode());
         }
+        firstSales.forEach(f -> codesByIntegration.computeIfAbsent(f.integrationId(), k -> new HashSet<>()).add(f.posMenuCode()));
         Map<Long, Map<String, Long>> menuByCode = new HashMap<>();
         codesByIntegration.forEach((integrationId, codes) ->
                 menuByCode.put(integrationId, menuService.resolveBaseMenus(storeId, integrationId, codes)));
 
         Map<Long, Tally> now = tally(current.menus(), menuByCode);
         Map<Long, Tally> before = tally(previous.menus(), menuByCode);
+        Map<Long, LocalDate> firstSold = firstSoldByMenu(firstSales, menuByCode);
+        // 판매 기록 첫 14일 안의 첫 판매는 출시일로 보지 않는다 (기록 시작 전부터 있던 메뉴일 수 있다)
+        LocalDate launchKnownFrom = current.receivedFrom() == null ? null : current.receivedFrom().plusDays(LAUNCH_DAYS);
 
         // 상위 분류(음료 · 푸드)는 등록한 카테고리 이름으로 거른다 (등록하지 않은 카테고리의 메뉴는 분류로 거르면 빠진다)
         Set<String> groupCategories = group == null ? null : categoryRepository.findByStoreIdAndGroup(storeId, group).stream()
@@ -96,7 +106,7 @@ public class MenuAnalysisService {
                 .filter(menu -> category == null || category.equalsIgnoreCase(menu.getCategory()))   // 카테고리 이름은 대소문자를 구분하지 않는다
                 .filter(menu -> groupCategories == null
                         || menu.getCategory() != null && groupCategories.contains(menu.getCategory().toLowerCase(Locale.ROOT)))
-                .filter(menu -> (menu.getSaleStatus() != MenuSaleStatus.INACTIVE && !menu.isDeleted())
+                .filter(menu -> menu.isOperating()
                         || now.containsKey(menu.getId()) || before.containsKey(menu.getId()))   // 비활성 · 삭제 메뉴는 판매가 있을 때만
                 .toList();
 
@@ -123,17 +133,21 @@ public class MenuAnalysisService {
             }
             Long quantity = hasCurrent ? t.quantity : null;
             Long previousQuantity = hasPrevious ? b.quantity : null;
+            LocalDate first = firstSold.get(menu.getId());
+            boolean recentlyLaunched = first != null && launchKnownFrom != null && !first.isBefore(launchKnownFrom)
+                    && previousFrom.isBefore(first.plusDays(LAUNCH_DAYS));
             String reason = menu.isDeleted() ? "DELETED"
                     : menu.getSaleStatus() == MenuSaleStatus.INACTIVE ? "NOT_ON_SALE"
                     : !periodMonths.stream().allMatch(menu::isInSeason) ? "OFF_SEASON"
                     : !current.fullyReceived() || !previous.fullyReceived() ? "NOT_RECEIVED"
+                    : recentlyLaunched ? "RECENTLY_LAUNCHED"
                     : b.quantity == 0 ? "NO_PREVIOUS_SALES"
                     : null;
             rows.add(new MenuAnalysisResponse.Row(hasCurrent ? rank : null, menu.getId(), menu.getName(), menu.getCategory(),
                     menu.getSaleStatus(), quantity, hasCurrent ? won(t.revenue) : null, previousQuantity,
                     comparable ? rate(t.quantity - b.quantity, b.quantity) : null,
                     totalRaw == null ? null : rate(t.revenue, totalRaw),
-                    reason == null, reason));
+                    reason == null, reason, first));
         }
 
         List<MenuAnalysisResponse.Row> eligible = rows.stream().filter(MenuAnalysisResponse.Row::eligible).toList();
@@ -169,6 +183,18 @@ public class MenuAnalysisService {
             Long menuId = menuByCode.getOrDefault(line.integrationId(), Map.of()).get(line.posMenuCode());
             if (menuId != null) {
                 result.merge(menuId, new Tally(line.quantity(), line.salesAmount()), Tally::plus);
+            }
+        }
+        return result;
+    }
+
+    /** 앱 메뉴별 첫 판매일 = 지금 연결된 코드들의 첫 판매일 중 가장 이른 날. 연결 안 된 코드는 빠진다 */
+    private static Map<Long, LocalDate> firstSoldByMenu(List<SalesMenuFirstSale> firstSales, Map<Long, Map<String, Long>> menuByCode) {
+        Map<Long, LocalDate> result = new HashMap<>();
+        for (SalesMenuFirstSale f : firstSales) {
+            Long menuId = menuByCode.getOrDefault(f.integrationId(), Map.of()).get(f.posMenuCode());
+            if (menuId != null) {
+                result.merge(menuId, f.firstSoldDate(), (a, b) -> a.isBefore(b) ? a : b);
             }
         }
         return result;

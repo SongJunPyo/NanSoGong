@@ -40,13 +40,6 @@ export const cashTransactions = [
   { title: '이체 · 김○○', sub: '확인 필요', amount: -50000, check: true },
 ]
 
-export const costs = [
-  { title: '임대료', sub: '금융 연동 · 매월 5일', value: '2,000,000원' },
-  { title: '인건비', sub: '금융 연동 · 3건', value: '3,200,000원' },
-  { title: '카드 수수료', sub: '직접 입력', value: '180,000원' },
-  { title: '공과금', sub: '금융 연동', value: '240,000원' },
-]
-
 // 41 매출 — 기간 버튼(일·주·월·연)별 요약 (화면 확인용 예시 값)
 //   chart : 막대 값(만 원 단위), chartLabels : 막대 아래 이름, 마지막 막대가 이번 기간
 export const salesSummary = {
@@ -78,43 +71,4 @@ export const salesSummary = {
     compareLabel: '월별 매출',
     base: '2026.1.1–11.19 · 118,400,000원', compare: '—', diff: '—',
   },
-}
-
-// 매출 현황 전용 예시 계약. 기존 일별 매출과 월 요약의 합계를 보존한다.
-// 시간별 실측 자료가 없어 화면 검증용으로만 배분한다. API 전환 시 이 배분은 제거하고
-// 서버가 집계한 한국 영업일별·시간별 POS 매출/주문 건수로 대체해야 한다.
-function distribute(total, weights) {
-  const sum = weights.reduce((value, weight) => value + weight, 0)
-  const exact = weights.map((weight) => total * weight / sum)
-  const values = exact.map(Math.floor)
-  const remaining = total - values.reduce((value, amount) => value + amount, 0)
-  const order = exact.map((value, index) => ({ index, rest: value - values[index] })).toSorted((a, b) => b.rest - a.rest)
-  order.slice(0, remaining).forEach(({ index }) => { values[index]++ })
-  return values
-}
-
-const dailyAmounts = Object.values(salesByDay)
-const dailyOrders = distribute(salesSummary.month.orders, dailyAmounts)
-const hourWeights = [2, 4, 6, 8, 10, 9, 7, 6, 5, 7, 16, 8, 4, 2]
-const dailyRecords = dailyAmounts.map((amount, index) => {
-  const day = index + 1
-  const weights = hourWeights.map((weight, hour) => weight * (1 + ((day + hour) % 5 - 2) * 0.08))
-  const amounts = distribute(amount, weights)
-  const orders = distribute(dailyOrders[index], weights)
-  return {
-    date: `2026-11-${String(day).padStart(2, '0')}`,
-    amount,
-    orders: dailyOrders[index],
-    hours: amounts.map((value, hour) => ({ hour: hour + 8, amount: value, orders: orders[hour] })),
-  }
-})
-const comparisonAmounts = distribute(8003000, dailyAmounts.map((amount, index) => amount * (1 + (index % 3 - 1) * 0.06)))
-
-export const salesAnalytics = {
-  defaultRange: { from: '2026-11-01', to: '2026-11-19' },
-  availableFrom: '2026-11-01',
-  availableTo: '2026-11-19',
-  updatedAt: '2026-11-19T21:00:00+09:00',
-  days: dailyRecords,
-  comparisonDays: comparisonAmounts.map((amount, index) => ({ date: `2026-10-${String(index + 1).padStart(2, '0')}`, amount })),
 }

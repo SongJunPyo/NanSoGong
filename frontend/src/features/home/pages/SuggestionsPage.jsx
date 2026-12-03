@@ -4,7 +4,7 @@ import { Screen } from '@/components/common/layout'
 import { Button, Card, Eyebrow, H1, H2, KV, P } from '@/components/common/ui'
 import AiAnalysis from '@/components/common/AiAnalysis'
 import { useWeatherNow } from '@/features/weather/queries'
-import { weatherSummary } from '@/features/weather/weatherView'
+import { weatherSummary } from '@/utils/weather'
 
 // 이 화면을 이미 분석했으면 다시 들어와도(제안 상세에서 돌아올 때) 분석 과정을 또 보여 주지 않는다. 새로고침하면 다시
 let analyzedOnce = false

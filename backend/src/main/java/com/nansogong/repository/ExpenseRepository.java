@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
@@ -47,4 +48,8 @@ public interface ExpenseRepository extends JpaRepository<Expense, Long> {
 
     boolean existsByStoreIdAndCategoryAndStatusAndAmountGreaterThanAndPeriodStartLessThanEqualAndPeriodEndGreaterThanEqual(
             Long storeId, ExpenseCategory category, ExpenseStatus status, BigDecimal amount, LocalDate to, LocalDate from);
+
+    /** 매장 비용이 마지막으로 바뀐 시각 (#247 매출 분석 자료 기준 시각). 기간 · 상태와 상관없이 매장 전체를 본다. 비용이 없으면 null */
+    @Query("select max(e.updatedAt) from Expense e where e.storeId = :storeId")
+    Instant findLastChangedAt(@Param("storeId") Long storeId);
 }
