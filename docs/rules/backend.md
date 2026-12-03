@@ -262,6 +262,8 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 - 계좌 응답 칸은 `accountId`, `institutionName`, `accountMask`, `alias`, `included`, `status`다. 계좌 식별자 원문·인증 참조·잔액·잔액 시각은 응답에 넣지 않는다. 연동 상태는 기존 서비스 응답을 재사용한다.
 - 오류는 `{ code, message }`다. 잘못된 설정·JSON·100개 초과 페이지 크기는 `400 INVALID_REQUEST`, 남의 매장은 `403 FORBIDDEN`, 소유 매장에서 찾을 수 없는 계좌는 `404 SALES_BANK_ACCOUNT_NOT_FOUND`, DB 일시 장애는 `503 UNAVAILABLE`다.
+- `SalesExceptionHandler`의 본문 형식·검증 오류는 적용 대상 매출 API에 공통 안내 `요청 본문과 입력값을 확인해 주세요`를 반환한다.
+- `SalesCashflowService.getCashflow`는 REPEATABLE_READ로 최초 거래일과 날짜별 입출금 합계를 같은 스냅샷에서 조회한다. 조회 도중 계좌 포함 설정이 바뀌어도 한 응답에 섞이지 않는다. 외부 트랜잭션에 참여하면 그 격리 수준을 따르므로 호출 측에서도 필요한 격리 수준을 정한다.
 - API는 서버 저장 자료를 조회·설정하며 외부 은행이나 CODEF를 호출하지 않는다. 테이블 구조는 바꾸지 않는다.
 
 ## 운영 비용 등록 · 관리
