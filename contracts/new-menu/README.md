@@ -29,7 +29,7 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 ## 맥락 `context.response.json`
 
 - `items`: 레시피 초안 맥락과 같다. 사용 중 품목 · 관리 단위 · 현재 단가 (확인되지 않았으면 `unitCost` · `costSource` 가 `null`. 0 이 아니다).
-  - `stock`: 지금 추정 재고 (관리 단위, 재고 화면의 추정 재고와 같은 값). 기준점(초기 재고 · 실사)이 없으면 `null` 이다 (0 이 아니다). 장부가 실제보다 많이 빠졌으면 음수일 수 있다. Python 은 LLM 입력에만 쓴다 (음수는 "재고 확인 필요", `null` 은 "재고 모름". #233).
+  - `stock`: 지금 추정 재고 (관리 단위, 재고 화면의 추정 재고와 같은 값). 기준점(초기 재고 · 실사)이 없으면 `null` 이다 (0 이 아니다). 장부가 실제보다 많이 빠졌으면 음수일 수 있다. Python 은 LLM 입력(음수는 "재고 확인 필요", `null` 은 "재고 모름". #233)과 근거 `evidence.stock`(값 그대로. #365)에 쓴다.
 - `menus`: 이 매장의 **모든 기본 메뉴**다. 판매 중지(`saleStatus: INACTIVE`) · 삭제(`deleted: true`) 메뉴도 넣는다 (같은 이름을 다시 추천하지 않게). `recipe` 는 지금 레시피 (없으면 빈 목록).
 - `sales`: 메뉴 분석(#116)으로 **어제까지 최근 28일**(`from` ~ `to`)과 바로 앞 28일을 비교한 인기 · 부진 메뉴 (각 최대 3개). 받은 날이 하나도 없으면 `sales` 자체가 `null` 이다.
   - `changeRate` 는 두 기간을 모두 받았을 때만 숫자이고, 아니면 `null` 이다. 판매 0 과 받지 못함은 다르다.
@@ -79,7 +79,7 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 | `usedItems` | 레시피에 쓴 매장 품목 `[{ itemId, itemName }]` |
 | `newItems` | 매장에 없는 새 재료 `[{ itemName, quantity, unit }]` (2개까지) |
 | `sales` | 맥락의 `sales` 그대로 (없으면 `null`) |
-| `stock` | 재고 근거. 지금은 항상 `null` |
+| `stock` | 재고 근거 (#365): 레시피에 쓴 매장 품목의 추천 당시 재고 `[{ itemId, itemName, stock, unit }]`. `stock` · `unit` 은 맥락 `items[]` 값 그대로다 (모르면 `null`, 음수도 그대로). 재고를 아는 품목이 맥락에 하나도 없거나(`STOCK_NOT_PROVIDED`) 넣을 줄이 없으면 칸 전체가 `null` 이다 (빈 목록은 없다). 새 재료와 맥락에 없는 품목은 넣지 않는다. 이전에 저장한 제안은 `null` 이다. Spring 응답 · 화면은 아직 이 칸을 읽지 않는다. 보여 줄 때는 `null` 을 "재고 모름", 음수를 "재고 확인 필요"로 한다 (LLM 입력과 같은 규칙) |
 | `trends` | `trends` 응답 그대로 (조회하지 않았으면 `null`) |
 | `dataGaps` | 맥락의 `dataGaps` 그대로 |
 | `baseDate` | 계절 판단에 쓴 한국 날짜 `YYYY-MM-DD` (#147 리뷰, 화면이 계절 근거로 보여 준다) |
