@@ -68,11 +68,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class PosMenuMappingDeductFlowTest {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    private static final FakePosMenus POS = new FakePosMenus();
+    private static final FakeTossPlace POS = new FakeTossPlace();
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
-        registry.add("app.external.pos-base-url", POS::baseUrl);
+        POS.register(registry);
     }
 
     @AfterAll

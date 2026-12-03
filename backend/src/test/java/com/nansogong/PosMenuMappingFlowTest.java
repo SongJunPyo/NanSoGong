@@ -54,7 +54,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * POS 메뉴 연결 흐름 (#94): POS 메뉴 불러오기 → 미연결 목록 · 후보 → 연결 · 제외 → 판매 차감용 resolve 까지.
- * POS 는 가짜 HTTP 서버(FakePosMenus)가 커밋된 목업(mock/mappings/pos.json)의 응답을 그대로 돌려준다 (메뉴 5개 · 옵션 3개).
+ * POS 는 가짜 토스플레이스 서버(FakeTossPlace)가 커밋된 목업(mock/mappings/tossplace.json)의 카탈로그 상품을 그대로 돌려준다 (메뉴 5개 · 옵션 선택지 3개).
  * 판매 저장 → 차감까지는 커밋이 필요해서 PosMenuMappingDeductFlowTest 에 따로 둔다.
  */
 @SpringBootTest
@@ -63,11 +63,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class PosMenuMappingFlowTest {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    private static final FakePosMenus POS = new FakePosMenus();
+    private static final FakeTossPlace POS = new FakeTossPlace();
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
-        registry.add("app.external.pos-base-url", POS::baseUrl);
+        POS.register(registry);
     }
 
     @AfterAll
@@ -147,11 +147,9 @@ class PosMenuMappingFlowTest {
         sync();
         map(row(list(""), "M001", ""), americanoId);
 
-        POS.body.set("""
-                {"menus":[
-                  {"posMenuId":"M001","name":"아메리카노 (ICE)","options":[{"posOptionId":"O001","name":"샷 추가"}]},
-                  {"posMenuId":"M006","name":"아인슈페너"}
-                ]}""");
+        POS.items.set(FakeTossPlace.items(
+                FakeTossPlace.item("M001", "아메리카노 (ICE)", FakeTossPlace.choice("O001", "샷 추가")),
+                FakeTossPlace.item("M006", "아인슈페너")));
         sync().andExpect(status().isOk())
                 .andExpect(jsonPath("$.added").value(1))
                 .andExpect(jsonPath("$.renamed").value(1))
@@ -168,24 +166,54 @@ class PosMenuMappingFlowTest {
 
     @Test
     void POS_가_실패하면_503_응답이_틀리면_502_아무것도_저장하지_않는다() throws Exception {
-        POS.status.set(500);
-        sync().andExpect(status().isServiceUnavailable());
+        for (int failure : new int[]{500, 403, 429, 401}) {                           // 토스 장애 · 앱 사용 꺼짐 · 호출 제한 · 키 문제
+            POS.catalogStatus.set(failure);
+            sync().andExpect(status().isServiceUnavailable());
+        }
+        POS.catalogStatus.set(200);
 
-        POS.status.set(200);
-        POS.body.set("""
-                {"menus":[{"posMenuId":"M001","name":"아메리카노"},{"posMenuId":"M001","name":"아이스 아메리카노"}]}""");
-        sync().andExpect(status().isBadGateway());                                   // 같은 메뉴 코드 두 번
+        POS.items.set(FakeTossPlace.items(FakeTossPlace.item("M001", "아메리카노"), FakeTossPlace.item("M001", "아이스 아메리카노")));
+        sync().andExpect(status().isBadGateway());                                   // 같은 상품 코드 두 번
 
-        POS.body.set("{\"menus\":[{\"posMenuId\":\"M001\",\"name\":\"" + "가".repeat(101) + "\"}]}");
+        POS.items.set(FakeTossPlace.items(FakeTossPlace.item("M001", "가".repeat(101))));
         sync().andExpect(status().isBadGateway());                                   // 이름 100자 초과: 일부만 저장하지 않는다
 
-        POS.body.set("{\"menus\":[{\"posMenuId\":\"M001\",\"name\":\"아메리카노\",\"options\":[{\"posOptionId\":\" \",\"name\":\"샷\"}]}]}");
-        sync().andExpect(status().isBadGateway());                                   // 빈 옵션 코드
+        POS.items.set(FakeTossPlace.items(FakeTossPlace.item("M001", "아메리카노", FakeTossPlace.choice(" ", "샷"))));
+        sync().andExpect(status().isBadGateway());                                   // 빈 선택지 코드
 
-        POS.body.set("not json");
+        POS.items.set(FakeTossPlace.items(FakeTossPlace.item("M001", "아메리카노", FakeTossPlace.choice("O001", "샷"), FakeTossPlace.choice("O001", "샷 2"))));
+        sync().andExpect(status().isBadGateway());                                   // 한 상품 안에서 같은 선택지 코드 두 번
+
+        POS.rawCatalog.set("{\"resultType\":\"FAIL\",\"error\":{\"errorCode\":\"5000\",\"reason\":\"x\"}}");
+        sync().andExpect(status().isBadGateway());                                   // 200 인데 SUCCESS 가 아님
+
+        POS.rawCatalog.set("{\"resultType\":\"SUCCESS\",\"success\":{}}");
+        sync().andExpect(status().isBadGateway());                                   // 상품이 배열이 아님
+
+        POS.rawCatalog.set("not json");
         sync().andExpect(status().isBadGateway());
 
         assertThat(rowCount()).isZero();
+    }
+
+    @Test
+    void 카탈로그는_모든_페이지를_읽고_판매_중지_상품과_여러_옵션_그룹의_선택지도_넣는다() throws Exception {
+        StringBuilder items = new StringBuilder("[");
+        for (int i = 1; i <= 150; i++) {
+            items.append(i == 1 ? "" : ",").append(FakeTossPlace.item("P" + i, "상품 " + i));
+        }
+        items.append(",{\"id\":\"P151\",\"title\":\"품절 라떼\",\"state\":\"SOLD_OUT\",\"enabled\":false,\"options\":["
+                + "{\"id\":\"G1\",\"title\":\"온도\",\"choices\":[{\"id\":\"C1\",\"title\":\"ICE\"},{\"id\":\"C2\",\"title\":\"HOT\"}]},"
+                + "{\"id\":\"G2\",\"title\":\"추가\",\"choices\":[{\"id\":\"C3\",\"title\":\"샷\",\"state\":\"SOLD_OUT\",\"enabled\":false}]}]}");
+        POS.items.set(items.append("]").toString());
+
+        sync().andExpect(status().isOk())
+                .andExpect(jsonPath("$.added").value(151 + 3))
+                .andExpect(jsonPath("$.total").value(151 + 3));
+        assertThat(POS.calls.get()).isEqualTo(2);                                     // 100개 + 51개
+        assertThat(posName("P151", "")).isEqualTo("품절 라떼");
+        assertThat(posName("P151", "C2")).isEqualTo("HOT");                          // 옵션 이름은 선택지 이름
+        assertThat(posName("P151", "C3")).isEqualTo("샷");
     }
 
     // ---- 목록 · 후보 ----
@@ -299,11 +327,11 @@ class PosMenuMappingFlowTest {
 
     @Test
     void 목록_한_페이지는_최대_100행() throws Exception {
-        StringBuilder menus = new StringBuilder("{\"menus\":[");
+        StringBuilder menus = new StringBuilder("[");
         for (int i = 1; i <= 120; i++) {
-            menus.append(i == 1 ? "" : ",").append("{\"posMenuId\":\"N").append(String.format("%03d", i)).append("\",\"name\":\"신메뉴 ").append(i).append("\"}");
+            menus.append(i == 1 ? "" : ",").append(FakeTossPlace.item("N" + String.format("%03d", i), "신메뉴 " + i));
         }
-        POS.body.set(menus.append("]}").toString());
+        POS.items.set(menus.append("]").toString());
         sync().andExpect(jsonPath("$.added").value(120));
 
         mockMvc.perform(as(get(base).param("size", "2000"), memberId))
@@ -358,6 +386,11 @@ class PosMenuMappingFlowTest {
     }
 
     // ---- 도우미 ----
+
+    private String posName(String posMenuCode, String posOptionCode) {
+        return jdbc.queryForObject("SELECT pos_name FROM pos_menu_mapping WHERE integration_id = ? AND pos_menu_code = ? AND pos_option_code = ?",
+                String.class, posId, posMenuCode, posOptionCode);
+    }
 
     private ResultActions sync() throws Exception {
         return mockMvc.perform(as(post(base + "/sync"), memberId));

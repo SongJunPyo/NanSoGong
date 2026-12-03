@@ -15,6 +15,44 @@
       }
     },
     {
+      "name": "토스플레이스 카탈로그 상품 1페이지 (#344 POS 메뉴 불러오기). 코드 · 이름은 POS 시뮬레이터 메뉴(pos.json)와 같다. 실제 id 는 숫자 문자열",
+      "priority": 5,
+      "request": {
+        "method": "GET",
+        "urlPathPattern": "/tossplace/api-public/openapi/v1/merchants/[^/]+/catalog/items",
+        "queryParameters": { "page": { "equalTo": "1" } },
+        "headers": { "x-access-key": { "matches": ".+" }, "x-secret-key": { "matches": ".+" } }
+      },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Type": "application/json" },
+        "jsonBody": {
+          "resultType": "SUCCESS",
+          "success": [
+            {"id": "M001", "title": "아메리카노", "category": {"title": "커피"}, "state": "ON_SALE", "enabled": true, "price": {"priceType": "FIXED", "priceValue": 4500}, "options": [{"id": "G-M001", "title": "추가", "choices": [{"id": "O001", "title": "샷 추가", "state": "ON_SALE", "enabled": true, "priceValue": 500}, {"id": "O002", "title": "사이즈업", "state": "ON_SALE", "enabled": true, "priceValue": 700}]}]},
+            {"id": "M002", "title": "카페라떼", "category": {"title": "커피"}, "state": "ON_SALE", "enabled": true, "price": {"priceType": "FIXED", "priceValue": 5000}, "options": [{"id": "G-M002", "title": "우유", "choices": [{"id": "O003", "title": "오트밀크 변경", "state": "ON_SALE", "enabled": true, "priceValue": 600}]}]},
+            {"id": "M003", "title": "말차라떼", "category": {"title": "논커피"}, "state": "ON_SALE", "enabled": true, "price": {"priceType": "FIXED", "priceValue": 5500}, "options": []},
+            {"id": "M004", "title": "바닐라 크림 콜드브루", "category": {"title": "커피"}, "state": "ON_SALE", "enabled": true, "price": {"priceType": "FIXED", "priceValue": 5800}, "options": []},
+            {"id": "M005", "title": "크로플", "category": {"title": "디저트"}, "state": "SOLD_OUT", "enabled": true, "price": {"priceType": "FIXED", "priceValue": 4800}, "options": []}
+          ]
+        }
+      }
+    },
+    {
+      "name": "토스플레이스 카탈로그 상품 2페이지부터: 빈 목록 (마지막 페이지)",
+      "priority": 6,
+      "request": {
+        "method": "GET",
+        "urlPathPattern": "/tossplace/api-public/openapi/v1/merchants/[^/]+/catalog/items",
+        "headers": { "x-access-key": { "matches": ".+" }, "x-secret-key": { "matches": ".+" } }
+      },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Type": "application/json" },
+        "jsonBody": { "resultType": "SUCCESS", "success": [] }
+      }
+    },
+    {
       "name": "토스플레이스 인증 키 누락 → 401",
       "priority": 20,
       "request": { "method": "GET", "urlPathPattern": "/tossplace/api-public/openapi/v1/.*" },
