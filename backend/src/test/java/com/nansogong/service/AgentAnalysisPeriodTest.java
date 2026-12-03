@@ -42,6 +42,17 @@ class AgentAnalysisPeriodTest {
     }
 
     @Test
+    void 기간_비교_기간은_어제까지만_된다() {
+        LocalDate today = LocalDate.of(2026, 12, 3);
+        AgentAnalysisService.SalesPeriods.of(NOV_1, today.minusDays(1), null, null).requireEnded(today);   // 어제까지
+        assertThatThrownBy(() -> AgentAnalysisService.SalesPeriods.of(NOV_1, today, null, null).requireEnded(today))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode().value()).isEqualTo(400));
+        assertThatThrownBy(() -> AgentAnalysisService.SalesPeriods.of(NOV_1, NOV_30, today, today).requireEnded(today))   // 비교 기간도
+                .isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
     void 작업_입력에서_다시_읽으면_같은_기간이고_틀린_입력은_409() {
         var periods = AgentAnalysisService.SalesPeriods.of(NOV_1, NOV_30, null, null);
         assertThat(AgentAnalysisService.SalesPeriods.from(periods.requestParams())).isEqualTo(periods);

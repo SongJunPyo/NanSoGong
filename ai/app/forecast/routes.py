@@ -29,7 +29,7 @@ router = APIRouter(prefix="/forecast", tags=["수요예측"], dependencies=[Depe
 def load_predictor() -> Predictor:
     """지금 쓰는 예측기 (lgbm-v2). 서버가 뜰 때(main.py lifespan) 한 번 부른다. 예측기를 바꿀 때는 여기만 바꾼다.
 
-    임시 예측기(moving_average.MovingAveragePredictor, placeholder-ma)는 비교 · 대체용으로 남겨 둔다.
+    임시 예측기(moving_average.MovingAveragePredictor, placeholder-ma)는 비교용으로 코드에만 남겨 둔다.
     """
     return LightGbmPredictor()
 

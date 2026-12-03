@@ -1,0 +1,58 @@
+{
+  "mappings": [
+    {
+      "name": "토스플레이스 매장 조회 (#351 토스 POS 연결 확인). 숫자 merchantId 면 그 번호의 매장",
+      "priority": 10,
+      "request": {
+        "method": "GET",
+        "urlPathPattern": "/tossplace/api-public/openapi/v1/merchants/[0-9]+",
+        "headers": { "x-access-key": { "matches": ".+" }, "x-secret-key": { "matches": ".+" } }
+      },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Type": "application/json", "x-toss-event-id": "mock-event" },
+        "body": "{\"resultType\":\"SUCCESS\",\"success\":{\"id\":{{request.pathSegments.[5]}},\"name\":\"목업 카페\",\"businessNumber\":\"0000000000\",\"ownerName\":\"목업 대표\",\"displayName\":\"목업 카페\",\"phoneNumber\":\"0200000000\",\"address\":\"서울특별시 서초구 강남대로 459\",\"operatingHours\":[{\"dayOfWeek\":\"MONDAY\",\"openAt\":\"10:00:00\",\"closeAt\":\"22:00:00\"}]}}"
+      }
+    },
+    {
+      "name": "토스플레이스 인증 키 누락 → 401",
+      "priority": 20,
+      "request": { "method": "GET", "urlPathPattern": "/tossplace/api-public/openapi/v1/.*" },
+      "response": {
+        "status": 401,
+        "headers": { "Content-Type": "application/json" },
+        "jsonBody": { "resultType": "FAIL", "error": { "errorCode": "4010", "reason": "인증 정보가 올바르지 않습니다" } }
+      }
+    },
+    {
+      "name": "가맹점이 우리 앱을 '사용'으로 켜지 않음 → 403 4030 (merchantId 403)",
+      "priority": 1,
+      "request": { "method": "GET", "urlPath": "/tossplace/api-public/openapi/v1/merchants/403" },
+      "response": {
+        "status": 403,
+        "headers": { "Content-Type": "application/json" },
+        "jsonBody": { "resultType": "FAIL", "error": { "errorCode": "4030", "reason": "접근 권한이 없는 매장입니다" } }
+      }
+    },
+    {
+      "name": "없는 가맹점 → 404 (merchantId 404)",
+      "priority": 1,
+      "request": { "method": "GET", "urlPath": "/tossplace/api-public/openapi/v1/merchants/404" },
+      "response": {
+        "status": 404,
+        "headers": { "Content-Type": "application/json" },
+        "jsonBody": { "resultType": "FAIL", "error": { "errorCode": "4040", "reason": "매장을 찾을 수 없습니다" } }
+      }
+    },
+    {
+      "name": "토스 장애 → 500 (merchantId 500)",
+      "priority": 1,
+      "request": { "method": "GET", "urlPath": "/tossplace/api-public/openapi/v1/merchants/500" },
+      "response": {
+        "status": 500,
+        "headers": { "Content-Type": "application/json" },
+        "jsonBody": { "resultType": "FAIL", "error": { "errorCode": "5000", "reason": "일시적인 오류입니다" } }
+      }
+    }
+  ]
+}
