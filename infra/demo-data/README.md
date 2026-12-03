@@ -21,23 +21,38 @@ prod 서버에는 CodeDeploy 가 배포할 때마다 이 폴더를 함께 깔아
 - 파일 하나가 한 트랜잭션입니다. 중간에 실패하면 그 파일은 통째로 취소되고 멈춥니다
 - **여러 번 실행해도 결과가 같게** 씁니다 (리허설 중 다시 넣을 수 있게)
   - 고정 ID 를 쓰고 `INSERT ... ON CONFLICT (id) DO NOTHING`
-  - 또는 파일 맨 위에서 데모 매장의 데이터를 지우고 다시 넣기 (`DELETE FROM ... WHERE store_id = 9001`)
-- 데모 계정 · 매장은 진짜 데이터와 섞이지 않게 눈에 띄는 고정 ID (예: 매장 `9001`, 사장님 계정 `demo@nansogong.local`)
+  - 또는 파일 맨 위에서 데모 매장의 데이터를 지우고 다시 넣기 (`DELETE FROM ... WHERE store_id = 1`)
+- 데모 대상은 `member.login_id`가 `demo-office` · `demo-campus` · `demo-home`인 계정과 그 매장이다. `00_reset.sql`도 이 세 계정의 데이터만 지운다.
 - 🚨 **데모 매장 번호는 1 · 2 · 3, 기본 메뉴 번호는 1 ~ 23 으로 고정합니다** (`10_account_store.sql` · `30_menu_recipe.sql`, #348). 수요 예측 모델(`lgbm-v2`)이 매장 · 메뉴 번호를 피처로 쓰고, 학습 때 본 번호가 이것이기 때문입니다 (`ai/models/lgbm-v2/meta.json`). 번호가 다르면 모델 대신 같은 요일 평균(`BASELINE`)으로 예측합니다.
-  - 🚨 그 번호를 데모가 아닌 행이 쓰고 있는 DB에서는 `10_account_store.sql` · `30_menu_recipe.sql` 이 실패하고 `load.sh` 가 **거기서 멈춥니다**. 그때는 `00_reset.sql` 이 이미 데모 데이터를 지운 뒤라 **데모 데이터가 모두 없는 상태**가 됩니다. 넣기 전에 그 DB의 `store` 1 ~ 3 · `menu` 1 ~ 23 이 비어 있거나 데모 것인지 확인합니다:
-    `SELECT store_id FROM store WHERE store_id <= 3 AND member_id NOT IN (SELECT member_id FROM member WHERE login_id LIKE 'demo-%');` (메뉴도 같은 방법). 비어 있지 않으면 넣지 말고 팀과 상의합니다.
+  - 🚨 그 번호를 데모가 아닌 행이 쓰고 있는 DB에서는 `10_account_store.sql` · `30_menu_recipe.sql` 이 실패하고 `load.sh` 가 **거기서 멈춥니다**. 그때는 `00_reset.sql` 이 이미 데모 데이터를 지운 뒤라 **데모 데이터가 모두 없는 상태**가 됩니다. `00_reset.sql`을 실행하기 전에 아래 두 쿼리가 **모두 0줄**인지 확인한다. 결과가 있으면 적재를 멈추고, 기존 매장·메뉴 정리 또는 현재 번호로 모델 재학습 중 어느 쪽으로 진행할지 팀과 결정한다.
+
+    ```sql
+    SELECT store_id FROM store WHERE store_id <= 3
+      AND member_id NOT IN (
+        SELECT member_id FROM member
+        WHERE login_id IN ('demo-office', 'demo-campus', 'demo-home')
+      );
+
+    SELECT menu_id FROM menu WHERE menu_id <= 23
+      AND store_id NOT IN (
+        SELECT s.store_id FROM store s JOIN member m ON m.member_id = s.member_id
+        WHERE m.login_id IN ('demo-office', 'demo-campus', 'demo-home')
+      );
+    ```
+
+  - 사전 확인부터 전체 적재가 끝날 때까지 매장·메뉴 생성·변경 요청을 중지한다. 공용 DB는 팀과 작업 시간을 맞춘 뒤 진행한다.
   - 모델이 번호를 알아보는지는 넣은 뒤 예측 응답의 `drivers.method` 가 `MODEL` 인지로 확인합니다. 번호와 메뉴의 짝(1번 = 모닝컵 아메리카노 …)은 빈 DB에 넣었을 때의 순서와 같게 고정했습니다.
-  - 넣은 뒤 자동 번호 카운터를 `max(id)` 로 맞춥니다. 사장님이 새로 만드는 매장 · 메뉴는 그 뒤 번호를 받습니다.
+  - 넣은 뒤 자동 번호 카운터를 테이블의 최댓값과 현재 카운터 중 큰 값으로 맞춘다. 데모 초기화로 지운 번호도 새 매장·메뉴에 다시 발급하지 않는다.
 - 비밀번호는 평문이 아니라 BCrypt 해시로 넣습니다 (서버의 `PasswordEncoder` 로 만든 값)
 - 매출은 `generate_series` 로 최근 N주치를 만들면 날짜가 늘 "최근" 으로 유지됩니다
 
 ```sql
 -- 40_sales.sql 예시 (표 이름 · 컬럼은 실제 엔티티에 맞춘다)
-DELETE FROM sales WHERE store_id = 9001;
+DELETE FROM sales WHERE store_id = 1;
 INSERT INTO sales (store_id, menu_id, sold_at, quantity, amount)
-SELECT 9001, m.id, d + time '12:00', 10 + (random() * 20)::int, m.price * 10
+SELECT 1, m.id, d + time '12:00', 10 + (random() * 20)::int, m.price * 10
 FROM generate_series(current_date - 56, current_date - 1, interval '1 day') AS d
-CROSS JOIN menu m WHERE m.store_id = 9001;
+CROSS JOIN menu m WHERE m.store_id = 1;
 ```
 
 ## 11월 말·12월 자금 캘린더 보완

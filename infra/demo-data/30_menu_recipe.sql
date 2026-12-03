@@ -47,8 +47,10 @@ SELECT row_number() OVER (ORDER BY x.ord), d.store_id, x.name, x.category, x.pri
        current_date - 1096, now()
 FROM demo_menu x JOIN demo_s d ON d.code = x.code WHERE x.parent_name IS NULL;
 
--- 번호를 직접 넣었으니 자동 번호 카운터를 그 뒤로 올린다 (아래 옵션 메뉴 · 사장님이 새로 만드는 메뉴가 부딪히지 않게)
-SELECT setval(pg_get_serial_sequence('menu', 'menu_id'), (SELECT max(menu_id) FROM menu));
+-- 직접 넣은 번호와 현재 카운터 중 큰 값으로 맞춘다 (옵션 메뉴 · 새 메뉴가 옛 번호를 다시 받지 않게)
+SELECT setval(pg_get_serial_sequence('menu', 'menu_id'),
+              GREATEST((SELECT max(menu_id) FROM menu),
+                       COALESCE(pg_sequence_last_value(pg_get_serial_sequence('menu', 'menu_id')::regclass), 0)));
 
 -- 메뉴가 쓰는 카테고리의 상위 분류 (메뉴 목록 · 분석의 음료 / 푸드 거르기). 시즌 카테고리는 없다
 INSERT INTO menu_category (store_id, name, menu_group, seasonal)

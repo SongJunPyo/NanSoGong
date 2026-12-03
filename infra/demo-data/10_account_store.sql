@@ -32,8 +32,10 @@ FROM (VALUES
 ) AS v(store_id, login_id, biz_reg_no, name, category, address, open_hours, coupon_settings)
 JOIN member m ON m.login_id = v.login_id;
 
--- 번호를 직접 넣었으니 자동 번호 카운터를 그 뒤로 올린다 (빈 DB 에서 다음 회원가입 매장이 1번과 부딪히지 않게)
-SELECT setval(pg_get_serial_sequence('store', 'store_id'), (SELECT max(store_id) FROM store));
+-- 직접 넣은 번호와 현재 카운터 중 큰 값으로 맞춘다 (초기화로 지운 옛 번호를 다시 발급하지 않게)
+SELECT setval(pg_get_serial_sequence('store', 'store_id'),
+              GREATEST((SELECT max(store_id) FROM store),
+                       COALESCE(pg_sequence_last_value(pg_get_serial_sequence('store', 'store_id')::regclass), 0)));
 
 -- auth_ref 는 가짜 참조값 (인증 원문은 DB 에 넣지 않는다). 오픈뱅킹은 60일 뒤 토큰 만료 → 만료 안내 데모
 --   거래처 · 금융의 data_scope 코드와 sync_state 의 status 값은 가정 (스키마에 정해진 값 없음)
