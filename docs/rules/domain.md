@@ -699,7 +699,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 5. **제안 충돌 검증**: Python 이 맥락을 보고 충돌(`STOCK_SHORTAGE` 부족 재료를 더 쓰는 제안 · `DUPLICATE` 겹치는 제안)을 표시하고, Spring 은 가리킨 제안이 이 매장의 발주 · 쿠폰 · 메뉴 제안인지만 본다. 충돌 표시는 승인을 막지 않는다. 쿠폰 승인 때의 재고 충돌 검사는 쿠폰 쪽(#227)이 맡는다.
 6. 조회는 홈 브리핑 `aiAnalysis` (`AgentHomeAnalysisService.view`): 가장 최근 완료 결과(오늘 것이 아닐 수 있다), 오늘 진행 중 작업, 오늘 마지막 작업이 실패했고 그 뒤 결과가 없으면 실패 작업. 할 일은 `URGENT` 먼저 정렬하고, 가리킨 제안의 지금 상태(`suggestionStatus`)를 붙인다.
 7. 오래됨: 오늘 결과가 아니면 `DATE_PASSED`, 오늘 결과라도 홈 쪽 `dataAsOf` > `result.dataAsOf` 면 `DATA_CHANGED`. 화면은 "다시 분석"을 권하고 서버는 자동으로 다시 시작하지 않는다.
-8. AI 가 연결되지 않았거나 실패해도 홈 조회는 정상이다: `aiAnalysis` 는 `available: true` 에 결과 없음 · `failedJob` 으로 보이고, 조회 자체가 실패하면 그 칸만 `HOME_AI_ANALYSIS_UNAVAILABLE`. `dataSummary` 는 서버 사실 요약(`SERVER_DATA`) 그대로이고 AI 결과와 섞지 않는다. Python 그래프는 #298.
+8. AI 가 연결되지 않았거나 실패해도 홈 조회는 정상이다: `aiAnalysis` 는 `available: true` 에 결과 없음 · `failedJob` 으로 보이고, 조회 자체가 실패하면 그 칸만 `HOME_AI_ANALYSIS_UNAVAILABLE`. `dataSummary` 는 서버 사실 요약(`SERVER_DATA`) 그대로이고 AI 결과와 섞지 않는다. Python 그래프의 흐름 · 출력 검사는 [AI 규칙 홈 AI 운영 분석](ai.md#홈-ai-운영-분석)에 있다.
 
 ## 사업자 진위확인
 

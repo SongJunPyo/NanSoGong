@@ -60,7 +60,7 @@ def test_job_input_without_compare_period_is_accepted():
 
 @pytest.mark.parametrize("scope", ["HOME", None, "sales"])
 def test_job_input_of_other_scope_is_refused(scope):
-    # 홈 분석(#298)은 아직 받지 않는다
+    # 매출 분석 입력 모델은 SALES 만 받는다. HOME 은 HomeAnalysisJobInput 이 받는다 (접수가 scope 로 고른다)
     with pytest.raises(ValidationError):
         SalesAnalysisJobInput.model_validate({**load("job.input.json"), "scope": scope})
 
