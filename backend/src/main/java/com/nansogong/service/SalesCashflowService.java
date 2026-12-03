@@ -14,6 +14,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -49,8 +50,8 @@ public class SalesCashflowService {
     private final BankAccountRepository bankAccountRepository;
     private final BankTransactionRepository bankTransactionRepository;
 
-    /** 기간 합계 · 날짜별 입출금 · 금융 연동 상태 */
-    @Transactional(readOnly = true)
+    /** 최초 거래일과 날짜별 합계는 같은 계좌 포함 설정의 스냅샷으로 읽는다. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public SalesCashflowResponse getCashflow(Long memberId, Long storeId, LocalDate from, LocalDate to) {
         storeService.checkOwner(memberId, storeId);
         checkRange(from, to);

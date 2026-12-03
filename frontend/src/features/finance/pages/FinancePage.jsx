@@ -9,6 +9,7 @@ import FinanceTabs from '../components/FinanceTabs'
 import FinanceCashflowCalendar from '../components/FinanceCashflowCalendar'
 import FinanceGuideSheet from '../components/FinanceGuideSheet'
 import FinanceBankLink from '../components/FinanceBankLink'
+import FinanceAccountsSheet from '../components/FinanceAccountsSheet'
 
 export default function FinancePage() {
   const memberId = useAuthStore((state) => state.user?.memberId)
@@ -37,12 +38,13 @@ function FinanceContent() {
       <FinanceGuideCard label="여유자금 활용" title="단기 운용 상품 알아보기" description="다음 지출일까지 남는 자금 활용 · CMA 등" onClick={() => openGuide('surplus')} />
     </section>
     <Card tone="line" gap="gap-0" pad="px-[18px] py-1">
-      <div className="flex items-center gap-3"><Link2 size={21} className="shrink-0 text-ink-sub" aria-hidden="true" /><ListRow title="정산 계좌 연결" onClick={() => openGuide('account')} /></div>
+      <div className="flex items-center gap-3"><Link2 size={21} className="shrink-0 text-ink-sub" aria-hidden="true" /><ListRow title="정산 계좌 관리" onClick={() => openGuide('account')} /></div>
       <Divider />
       <div className="flex items-center gap-3"><CreditCard size={21} className="shrink-0 text-ink-sub" aria-hidden="true" /><ListRow title="사업자 카드 혜택" onClick={() => openGuide('card')} /></div>
     </Card>
     <p className="text-caption leading-relaxed text-ink-sub">대출 상품은 우리은행 공식 사이트에서 확인해요. 계좌 연결·맞춤 추천은 준비 중이에요. 입출금은 금융 거래일 기준이며 POS 매출과 합산하지 않아요.</p>
     <FinanceGuideSheet guide={guide} onClose={closeGuide} />
+    <FinanceAccountsSheet open={guide === 'account'} onClose={closeGuide} />
   </>
 }
 
