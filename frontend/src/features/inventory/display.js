@@ -235,7 +235,10 @@ export function reorderBasisLines(row) {
   }
   if (policy.forecastModelVersion) lines.push({ label: '예측 버전', value: policy.forecastModelVersion })
   if (policy.usageScope === 'BASE_RECIPE') lines.push({ label: '사용량 범위', value: '기본 레시피만 (옵션 · 주문 유형 사용량 미반영)' })
-  if (policy.missingMenus?.length) lines.push({ label: '예측 없는 메뉴', value: `${policy.missingMenus.length}개 (과거 실제 소모로 계산)` })
+  if (policy.missingMenus?.length) {
+    const how = policy.method === 'ACTUAL_USAGE' ? ' (과거 실제 소모로 계산)' : ''
+    lines.push({ label: '예측 없는 메뉴', value: `${policy.missingMenus.length}개${how}` })
+  }
   if (policy.errorInSample) lines.push({ label: '참고', value: '과거 예측이 학습 기간과 겹쳐 오차가 작게 나올 수 있어요' })
   if (policy.calculatedAt) lines.push({ label: '계산 시각', value: formatStockTime(policy.calculatedAt) })
   return lines

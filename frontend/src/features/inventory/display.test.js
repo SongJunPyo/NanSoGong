@@ -172,6 +172,11 @@ test('근거 ⓘ: 처음 시작하는 품목은 하루 최대 소모 · 사장�
     policy: { method: 'OWNER_ESTIMATE', protectionDays: 3, leadTimeDays: 2, bufferDays: 1, expectedDailyUse: 6000, safetyFactor: 1.5, salesDays: 0 } }))
   assert.match(owner, /하루 예상 사용량: 6,000ml × 여유 1.5배/)
   assert.match(owner, /판매 기록: 0일/)
+  // 예측 없는 메뉴가 있어도 사장님 예상으로 계산했으면 '과거 실제 소모로 계산'이라고 하지 않는다
+  const ownerMissing = text(reorderBasisLines({ unit: 'ML', reorderMode: 'AUTO', reorderPoint: 27000,
+    policy: { method: 'OWNER_ESTIMATE', protectionDays: 3, leadTimeDays: 2, bufferDays: 1, expectedDailyUse: 6000, safetyFactor: 1.5, salesDays: 0, missingMenus: [9] } }))
+  assert.match(ownerMissing, /예측 없는 메뉴: 1개/)
+  assert.doesNotMatch(ownerMissing, /과거 실제 소모로 계산/)
 })
 
 test('하루 예상 사용량 입력: 비면 null, 팩도 관리 단위로, 0 이하 · 잘못된 값은 NaN', () => {
