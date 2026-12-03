@@ -39,6 +39,11 @@ public interface DemandForecastRepository extends JpaRepository<DemandForecast, 
     /** 이 예측 실행(매장 · 버전 · 집계 시각)을 이미 저장했는가 */
     boolean existsByStoreIdAndModelVersionAndDataAsOf(Long storeId, String modelVersion, Instant dataAsOf);
 
-    /** 이 매장 · 집계 시각의 예측 실행이 (버전과 관계없이) 있는가 (#356 백필: 응답 버전을 부르기 전에는 모른다) */
-    boolean existsByStoreIdAndDataAsOf(Long storeId, Instant dataAsOf);
+    /**
+     * 이 매장에 [from, to) 사이 집계 시각의 예측 실행이 있는가 (#356 백필: 기준일 d 의 한국 날짜 하루 안).
+     * 매일 04시 작업은 dataAsOf 를 실제 실행 시각으로 저장하므로 시각이 아니라 날짜로 본다.
+     * excludedVersion(데모 데이터 버전)의 행은 Python 실행이 아니라 세지 않는다. 응답 버전은 부르기 전에는 모른다
+     */
+    boolean existsByStoreIdAndModelVersionNotAndDataAsOfGreaterThanEqualAndDataAsOfLessThan(
+            Long storeId, String excludedVersion, Instant from, Instant to);
 }

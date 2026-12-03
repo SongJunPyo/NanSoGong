@@ -24,6 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.math.BigDecimal;
 import java.sql.Date;
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
@@ -128,6 +129,51 @@ class AgentForecastBackfillFlowTest {
         assertThat(runs()).isEqualTo(7);
     }
 
+    @Test
+    void 매일_작업이_만든_실행도_그날_실행으로_보고_데모_예측은_세지_않는다() {
+        // 매일 04시 작업은 dataAsOf 를 실제 실행 시각(04:00 이후)으로 저장한다
+        saveRun(LocalDate.of(2026, 11, 30), LocalDate.of(2026, 11, 30).atTime(4, 0, 7).atZone(KST).toInstant(), "lgbm-v2");
+        // 데모 데이터(90_forecast.sql)의 예측은 Python 실행이 아니다: 백필이 채워야 한다
+        saveRun(LocalDate.of(2026, 11, 29), LocalDate.of(2026, 11, 29).atTime(5, 0).atZone(KST).toInstant(), "demo-seasonal-v1");
+
+        backfillService.backfill(storeId, TODAY, 200);
+
+        assertThat(AI.calls.get()).isEqualTo(90);
+        assertThat(targetFroms()).doesNotContain("2026-11-30").contains("2026-11-29");
+    }
+
+    @Test
+    void 오늘_04시_전에는_오늘_기준일을_만들지_않는다() {
+        backfillService.backfillAll(Clock.fixed(TODAY.atTime(3, 0).atZone(KST).toInstant(), KST));
+
+        List<String> mine = targetFromsOf(storeId);
+        assertThat(mine).doesNotContain("2026-12-03").contains("2026-12-02", "2026-09-03");
+        assertThat(mine).hasSize(91);   // 12-02 기준 91일 (09-03 ~ 12-02)
+    }
+
+    @Test
+    void AI_서비스에_닿지_않으면_회차_전체를_멈춘다() {
+        // 두 번째 매장도 판매가 있다. 첫 매장에서 Python 이 응답하지 않으면(5xx 본문 없음 = AI_SERVICE_UNAVAILABLE) 다음 매장은 부르지 않는다
+        Long other = ForecastTestData.newStore(memberRepository, storeRepository);
+        Long otherPos = ForecastTestData.newPos(jdbc, other, java.time.Instant.parse("2026-12-02T01:00:00Z"));
+        Long otherLatte = menuRepository.save(Menu.create(other, "라떼", "커피", new BigDecimal("5000"), MenuSource.POS)).getId();
+        PosMenuMapping m = PosMenuMapping.unmapped(other, otherPos, "L1", "", "L1");
+        m.mapTo(otherLatte);
+        mappingRepository.save(m);
+        LocalDate.of(2026, 7, 1).datesUntil(LocalDate.of(2026, 12, 2))
+                .forEach(d -> ForecastTestData.sale(jdbc, other, otherPos, "P" + d, d.atTime(10, 0).atZone(KST).toOffsetDateTime(), "L1", 1));
+        AI.responder.set(body -> new FakeAiService.Reply(502, "bad gateway"));
+
+        backfillService.backfillAll(Clock.fixed(TODAY.atTime(12, 0).atZone(KST).toInstant(), KST));
+
+        assertThat(AI.calls.get()).isEqualTo(3);   // 첫 매장 첫 기준일 3번 시도 뒤 멈춤
+    }
+
+    List<String> targetFromsOf(Long store) {
+        return AI.bodies.stream().map(JSON::readTree).filter(b -> b.get("storeId").asLong() == store)
+                .map(b -> b.get("targetFrom").asString()).toList();
+    }
+
     List<String> targetFroms() {
         return AI.bodies.stream().map(b -> JSON.readTree(b).get("targetFrom").asString()).toList();
     }
@@ -138,9 +184,13 @@ class AgentForecastBackfillFlowTest {
 
     /** 기준일 startDay 실행 하나 (dataAsOf = 그날 04:00) */
     void saveRun(LocalDate startDay) {
+        saveRun(startDay, startDay.atTime(4, 0).atZone(KST).toInstant(), "lgbm-v2");
+    }
+
+    void saveRun(LocalDate startDay, java.time.Instant dataAsOf, String version) {
         jdbc.update("""
                 INSERT INTO demand_forecast (store_id, menu_id, target_date, predicted_qty, lower_qty, upper_qty, model_version, data_as_of)
-                VALUES (?, ?, ?, 3, 1, 5, 'lgbm-v2', ?)
-                """, storeId, latteId, Date.valueOf(startDay), Timestamp.from(startDay.atTime(4, 0).atZone(KST).toInstant()));
+                VALUES (?, ?, ?, 3, 1, 5, ?, ?)
+                """, storeId, latteId, Date.valueOf(startDay), version, Timestamp.from(dataAsOf));
     }
 }

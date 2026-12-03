@@ -92,7 +92,7 @@ public class AgentForecastService {
             return Map.of();
         }
         // 첫 시작일 전에 만든 실행도 첫 시작일에 쓰일 수 있다: 예측 길이(14일)만큼 앞의 실행부터 읽는다
-        Instant asOfFrom = firstDay.minusDays(FORECAST_DAYS).atStartOfDay(KST).toInstant();
+        Instant asOfFrom = firstDay.minusDays(FORECAST_DAYS - 1L).atStartOfDay(KST).toInstant();   // d − 13 실행까지 d 를 예측한다
         Instant asOfTo = lastDay.plusDays(1).atStartOfDay(KST).toInstant();
         TreeMap<Instant, List<DailyForecast>> runs = new TreeMap<>();
         for (DemandForecast f : demandForecastRepository.findRuns(storeId, props.forecast().modelVersion(), menuIds, asOfFrom, asOfTo)) {

@@ -125,6 +125,25 @@ class AgentForecastAsOfFlowTest {
     }
 
     @Test
+    void 판매는_있지만_기록_14일인_메뉴가_없으면_요청을_만들지_않는다() {
+        // 매장은 POS 판매를 오래 받았지만 기본 메뉴에 연결되지 않은 코드뿐이다: Python 이 모든 메뉴를 INSUFFICIENT_DATA 로 답해
+        // 0행 저장 → 빈 기준일로 남아 백필이 매시간 다시 부르게 된다 (#383 리뷰)
+        Long store = ForecastTestData.newStore(memberRepository, storeRepository);
+        Long pos = ForecastTestData.newPos(jdbc, store, Instant.parse("2026-12-02T01:00:00Z"));
+        Long americano = menuRepository.save(Menu.create(store, "아메리카노", "커피", new BigDecimal("4000"), MenuSource.POS)).getId();
+        LocalDate.of(2026, 10, 1).datesUntil(LocalDate.of(2026, 12, 2))
+                .forEach(d -> ForecastTestData.sale(jdbc, store, pos, "X" + d, d.atTime(10, 0).atZone(KST).toOffsetDateTime(), "X1", 1));
+
+        assertThat(inputService.buildAsOf(store, List.of(new ForecastMenu(americano, "커피")), List.of(), LocalDate.of(2026, 11, 20))).isEmpty();
+
+        // 연결하면 그 코드의 지난 판매가 메뉴 기록이 된다 → 요청을 만든다
+        PosMenuMapping m = PosMenuMapping.unmapped(store, pos, "X1", "", "X1");
+        m.mapTo(americano);
+        mappingRepository.save(m);
+        assertThat(inputService.buildAsOf(store, List.of(new ForecastMenu(americano, "커피")), List.of(), LocalDate.of(2026, 11, 20))).isPresent();
+    }
+
+    @Test
     void 기준일_실행은_그날_04시를_dataAsOf_로_저장한다() {
         AI.responder.set(ForecastTestData::okResponse);
 

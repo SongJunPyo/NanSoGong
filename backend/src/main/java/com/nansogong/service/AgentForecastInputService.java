@@ -123,8 +123,13 @@ public class AgentForecastInputService {
             return Optional.empty();
         }
         Instant dataAsOf = startDay.atTime(BACKFILL_HOUR, 0).atZone(KST).toInstant();
-        return Optional.of(request(storeId, menus, closedDays, dataAsOf, historyFrom, historyTo,
-                startDay, startDay.plusDays(MAX_TARGET_DAYS - 1), range, completeTo));
+        ForecastRequest request = request(storeId, menus, closedDays, dataAsOf, historyFrom, historyTo,
+                startDay, startDay.plusDays(MAX_TARGET_DAYS - 1), range, completeTo);
+        // Python 은 메뉴마다 기록 있는 날(qty != null)이 14일 미만이면 INSUFFICIENT_DATA 다. 그런 메뉴뿐이면 0행 저장 → 빈 기준일로 남아
+        // 백필이 매번 다시 부른다 (판매는 있지만 기본 메뉴에 연결되지 않은 코드뿐인 매장 등)
+        boolean anyForecastable = request.menus().stream()
+                .anyMatch(m -> m.dailySales().stream().filter(day -> day.qty() != null).count() >= MIN_RECEIVED_DAYS);
+        return anyForecastable ? Optional.of(request) : Optional.empty();
     }
 
     /** 메뉴가 없으면 false (Python 이 400 을 준다). 메뉴 번호가 겹치면 IllegalArgumentException */
