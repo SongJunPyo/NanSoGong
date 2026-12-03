@@ -138,7 +138,9 @@ class PlanItem(CamelModel):
     item_id: int = Field(gt=0)
     product_ref: str = Field(min_length=1)      # 조회 결과의 productId
     product_name: str = Field(min_length=1)
-    option_id: str = Field(min_length=1)        # 실행기 PLACE_ORDER 가 옵션을 꼭 받는다 (OrderLine)
+    # 상품에 옵션이 없으면 None (연동 거래처 상품은 options: []). 있으면 그중 하나 (Spring PRODUCT_MISMATCH 와 같은 기준)
+    # 🚨 실행기 PLACE_ORDER(OrderLine)는 아직 옵션을 꼭 받는다. 브라우저 거래처의 옵션 없는 상품 주문은 발주 실행(P5)에서 정한다
+    option_id: str | None = Field(default=..., min_length=1)
     seller_name: SellerName
     qty: int = Field(ge=1, strict=True)         # 그 상품 개수. 짐작하지 않도록 정수만 받는다
     units_per_order: Decimal = Field(gt=0)      # 상품 1개에 든 양 (품목 관리 단위). 품목 pack_size 와 다를 수 있다

@@ -208,6 +208,50 @@ def test_unusable_lookup_leaves_only_that_item_out(coffee, context, expected):
     assert [line["itemId"] for line in spring.saved[0].payload["items"]] == [22]
 
 
+OPT_WHOLE = {"optionId": "OPT-WHOLE", "optionName": "홀빈"}
+OPT_GROUND = {"optionId": "OPT-GROUND", "optionName": "분쇄"}
+
+
+@pytest.mark.parametrize(
+    ("options", "configured", "expected"),
+    [
+        ([], None, None),                                   # 연동(API) 거래처 상품: options: [] → optionId null (#364)
+        ([OPT_WHOLE], None, "OPT-WHOLE"),                   # 옵션 하나: 설정이 없어도 그것
+        ([OPT_WHOLE, OPT_GROUND], "OPT-GROUND", "OPT-GROUND"),  # 옵션 여럿: 설정한 옵션
+    ],
+)
+def test_option_is_decided_from_product_options_and_config(options, configured, expected):
+    context = with_config(option_id=configured)
+    spring = FakeSpring({"P-1001": lookup("P-1001", options=options), "P-1002": MILK}, [VALID], context=context)
+
+    result = run(spring)
+
+    assert result["outcome"] == PurchaseOutcome.SAVED
+    assert spring.validated[0].items[0].option_id == expected
+    assert spring.validated[0].model_dump(mode="json")["items"][0]["optionId"] == expected   # null 도 칸을 빼지 않고 보낸다
+    assert spring.saved[0].payload["items"][0]["optionId"] == expected
+    assert spring.saved[0].evidence["checks"][0] == {"itemId": 21, "productRef": "P-1001", "outcome": "OK", "planned": True}
+
+
+@pytest.mark.parametrize(
+    ("options", "configured"),
+    [
+        ([OPT_WHOLE, OPT_GROUND], None),                    # 옵션 여럿인데 설정이 없음: 짐작하지 않는다
+        ([], "OPT-WHOLE"),                                  # 설정한 옵션이 옵션 없는 상품에 없음
+    ],
+)
+def test_undecidable_option_leaves_only_that_item_out(options, configured):
+    context = with_config(option_id=configured)
+    spring = FakeSpring({"P-1001": lookup("P-1001", options=options), "P-1002": MILK}, [VALID_MILK_ONLY], context=context)
+
+    result = run(spring)
+
+    assert result["outcome"] == PurchaseOutcome.SAVED
+    assert spring.searched == []                            # 옵션 문제는 대안을 찾는 사유가 아니다
+    assert spring.saved[0].evidence["checks"][0]["outcome"] == "OPTION_UNKNOWN"
+    assert [line["itemId"] for line in spring.saved[0].payload["items"]] == [22]
+
+
 def steps_of(spring: FakeSpring, picker: FakePicker) -> list[str]:
     graph = build_purchase_graph(spring, picker)
     return [next(iter(update)) for update in graph.stream(dict(START_INPUT), stream_mode="updates")]
@@ -269,12 +313,15 @@ def test_order_qty_rounds_up(need, per_order, expected):
 
 
 def test_pick_option():
+    none = product(options=[])
     one = product(options=[{"optionId": "A", "optionName": "a"}])
     two = product(options=[{"optionId": "A", "optionName": "a"}, {"optionId": "B", "optionName": "b"}])
-    assert pick_option(one, None) == "A"                # 설정이 없어도 하나뿐이면 그것
-    assert pick_option(two, None) is None               # 여럿이면 짐작하지 않는다
-    assert pick_option(two, "B") == "B"
-    assert pick_option(two, "C") is None                # 설정한 옵션이 상품에 없음
+    assert pick_option(none, None) == (True, None)      # 옵션 없는 상품(연동 거래처)은 옵션 없이 산다
+    assert pick_option(none, "A") == (False, None)      # 설정한 옵션이 상품에 없음
+    assert pick_option(one, None) == (True, "A")        # 설정이 없어도 하나뿐이면 그것
+    assert pick_option(two, None) == (False, None)      # 여럿이면 짐작하지 않는다
+    assert pick_option(two, "B") == (True, "B")
+    assert pick_option(two, "C") == (False, None)       # 설정한 옵션이 상품에 없음
 
 
 def test_summary_lists_only_missing_items():
@@ -496,6 +543,20 @@ def test_product_not_found_is_also_replaced():
 
     coffee = spring.validated[0].items[0]
     assert (coffee.product_ref, coffee.alternative.reason) == ("P-2001", "PRODUCT_NOT_FOUND")
+
+
+def test_alternative_without_options_is_planned_with_null_option():
+    no_option_alt = lookup("P-2001", name="브라질 산토스 원두 1kg", options=[])
+    spring = FakeSpring(
+        {"P-1001": SOLD_OUT_COFFEE, "P-1002": MILK, "P-2001": no_option_alt},
+        [VALID],
+        searches=coffee_search(summary("P-2001")),
+    )
+
+    run(spring, FakePicker([["P-2001"]]))
+
+    coffee = spring.validated[0].items[0]
+    assert (coffee.product_ref, coffee.option_id, coffee.alternative.reason) == ("P-2001", None, "OUT_OF_STOCK")
 
 
 def test_item_without_designated_product_is_planned_from_search_by_item_name():

@@ -112,7 +112,7 @@ class CheckOutcome(StrEnum):
     ARRIVAL_TOO_LATE = "ARRIVAL_TOO_LATE"           # 지정 상품이 Spring 검증에서 필요일까지 못 옴
     DESIGNATED_URL_ONLY = "DESIGNATED_URL_ONLY"     # 주소만 있음. 주소로 조회할 방법이 정해지기 전까지 검색으로 바꿔 사지 않는다
     UNIT_UNKNOWN = "UNIT_UNKNOWN"                   # 상품 포장 단위를 품목 관리 단위로 바꿀 수 없음
-    OPTION_UNKNOWN = "OPTION_UNKNOWN"               # 살 옵션을 정할 수 없음 (설정한 옵션이 없고 상품 옵션이 여럿)
+    OPTION_UNKNOWN = "OPTION_UNKNOWN"               # 살 옵션을 정할 수 없음 (설정한 옵션이 상품에 없음 · 설정이 없고 상품 옵션이 여럿)
     PRODUCT_DATA_INVALID = "PRODUCT_DATA_INVALID"   # 조회 결과를 계획에 쓸 수 없음 (다른 상품 번호 · 빈 이름 · 빈 판매자)
 
 
@@ -182,12 +182,19 @@ def order_qty(need_qty: Decimal, per_order: Decimal) -> int:
     return int((need_qty / per_order).to_integral_value(rounding=ROUND_CEILING))
 
 
-def pick_option(product: Product, wanted: str | None) -> str | None:
-    """설정한 옵션이 상품에 있으면 그것, 설정이 없고 상품 옵션이 하나뿐이면 그것. 정할 수 없으면 None."""
+def pick_option(product: Product, wanted: str | None) -> tuple[bool, str | None]:
+    """(옵션을 정했는지, 살 옵션). 정하지 못하면 (False, None) 이고 그 상품은 계획하지 않는다 (OPTION_UNKNOWN).
+
+    - 설정한 옵션이 있으면: 상품에 그 옵션이 있을 때만 그것 (상품에 옵션이 없어도 정하지 못한 것이다)
+    - 설정이 없으면: 상품에 옵션이 없으면 None(옵션 없이 산다, 연동 거래처 상품), 하나뿐이면 그것, 여럿이면 짐작하지 않는다
+    Spring 검증 PRODUCT_MISMATCH 와 같은 기준이다 (docs/rules/domain.md 발주 제안: 옵션이 있으면 그중 하나, 없으면 null).
+    """
     option_ids = [option.option_id for option in product.options]
     if wanted is not None:
-        return wanted if wanted in option_ids else None
-    return option_ids[0] if len(option_ids) == 1 else None
+        return (True, wanted) if wanted in option_ids else (False, None)
+    if not option_ids:
+        return True, None
+    return (True, option_ids[0]) if len(option_ids) == 1 else (False, None)
 
 
 def needed_items(context: PurchaseContext) -> list[PurchaseContextItem]:
@@ -662,8 +669,8 @@ def _line_from_lookup(
     per_order = units_per_order(product, item.unit)
     if per_order is None:
         return CheckOutcome.UNIT_UNKNOWN, None
-    option_id = pick_option(product, wanted_option)
-    if option_id is None:
+    decided, option_id = pick_option(product, wanted_option)
+    if not decided:
         return CheckOutcome.OPTION_UNKNOWN, None
     try:
         line = PlanItem(
