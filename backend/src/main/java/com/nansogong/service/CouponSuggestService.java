@@ -223,7 +223,7 @@ public class CouponSuggestService {
         CouponSettingsResponse settings = couponSettingsService.forStore(storeId);
         Map<Long, StoreMenu> menus = new LinkedHashMap<>();
         storeMenus(memberId, storeId).forEach(m -> menus.put(m.id(), m));
-        // 원가는 요청한 메뉴만 계산한다 (메뉴마다 원가 계산 쿼리가 돈다)
+        // 원가는 요청한 메뉴만 한 번에 계산한다 (일괄 조회 getCosts: 쿼리 수는 메뉴 수와 관계없이 같다)
         Map<Long, BigDecimal> costs = costs(memberId, storeId, request.menuIds().stream().filter(menus::containsKey).toList());
         Set<Long> excluded = new HashSet<>(settings.excludedMenuIds());
 
