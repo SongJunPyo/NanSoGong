@@ -3,7 +3,7 @@ import test from 'node:test'
 import { createMenuApi } from '../../api/menu-server.js'
 import { createApiTransport } from '../../api/auth-transport.js'
 import { actionLink } from '../sales/salesAnalysisModel.js'
-import { loadMenuSuggestionReview, menuSuggestionId, menuSuggestionReviewTarget } from './menuSuggestionReviewModel.js'
+import { loadMenuSuggestionReview, menuSuggestionId, menuSuggestionReviewTarget, withoutMenuSuggestion } from './menuSuggestionReviewModel.js'
 
 test('과거 시연 제안: 매출 링크 → 정확한 버전 조회 → 저장 내용 검토, 제안·상태·버전은 보존', async () => {
   const stored = { suggestionId: 179, suggestionType: 'MENU', workflowKey: 'menu-5-1', version: 1,
@@ -40,6 +40,16 @@ test('잘못된 제안 번호는 조회하지 않는다', async () => {
   let requested = false
   await assert.rejects(loadMenuSuggestionReview({ getSuggestion: () => { requested = true } }, 5, null), /번호가 올바르지/)
   assert.equal(requested, false)
+})
+
+test('닫기·매장 전환 URL 정리: 모든 제안 번호를 제거하고 다른 조건과 원본은 보존한다', () => {
+  const original = new URLSearchParams('tab=review&suggestionId=179&suggestionId=180&filter=메뉴')
+  const cleaned = withoutMenuSuggestion(original)
+  assert.equal(cleaned.has('suggestionId'), false)
+  assert.equal(cleaned.get('tab'), 'review')
+  assert.equal(cleaned.get('filter'), '메뉴')
+  assert.deepEqual(original.getAll('suggestionId'), ['179', '180'])
+  assert.equal(withoutMenuSuggestion(new URLSearchParams()).toString(), '')
 })
 
 test('권한·미존재·네트워크 오류를 빈 목록이나 다른 추천으로 바꾸지 않는다', async () => {

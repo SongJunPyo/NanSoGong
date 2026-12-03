@@ -1,11 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Card, KV, Pill } from '@/components/common/ui'
 import { Sheet } from '@/components/ui/sheet'
 import { won } from '@/lib/format'
+import { suggestionStatusLabel } from '@/utils/suggestion'
 import { useMenuSuggestionReview } from '../queries'
-import { MENU_SUGGESTION_STATUS, menuSuggestionId, menuSuggestionReviewTarget } from '../menuSuggestionReviewModel'
+import { menuSuggestionId, menuSuggestionReviewTarget } from '../menuSuggestionReviewModel'
 import MenuSuggestionDetail from './MenuSuggestionDetail'
-import MenuImproveDetail from './MenuImproveDetail'
+import { MenuImproveSuggestionDetail } from './MenuImproveDetail'
 
 function SavedSuggestion({ suggestion }) {
   const payload = suggestion.payload ?? {}
@@ -14,7 +15,7 @@ function SavedSuggestion({ suggestion }) {
   const price = typeof payload.price === 'number' && Number.isFinite(payload.price) && payload.price >= 0 ? payload.price : null
   return <div className="flex flex-col gap-3">
     <Card tone="line" gap="gap-3" pad="p-4">
-      <div className="flex flex-wrap gap-2"><Pill tone="gray">{MENU_SUGGESTION_STATUS[suggestion.status] ?? suggestion.status}</Pill><Pill tone="gray">버전 {suggestion.version}</Pill></div>
+      <div className="flex flex-wrap gap-2"><Pill tone="gray">{suggestionStatusLabel(suggestion.status)}</Pill><Pill tone="gray">버전 {suggestion.version}</Pill></div>
       <h3 className="text-body font-bold text-ink">{suggestion.title}</h3>
       {suggestion.summary && <p className="text-label text-ink-sub">{suggestion.summary}</p>}
       {typeof payload.name === 'string' && <KV label="제안 메뉴" value={payload.name} />}
@@ -28,13 +29,13 @@ function SavedSuggestion({ suggestion }) {
   </div>
 }
 
-function Detail({ suggestionId, storeId }) {
+export function MenuSuggestionReviewDetail({ suggestionId, storeId }) {
   const query = useMenuSuggestionReview(suggestionId)
   if (query.isPending) return <p role="status" className="py-6 text-center text-label text-ink-sub">메뉴 추천을 불러오고 있어요…</p>
   if (query.error) return <div className="flex flex-col gap-2"><p role="alert" className="text-label text-danger">{query.error.message}</p><button type="button" onClick={() => query.refetch()} className="min-h-11 self-start px-2 text-label font-bold text-woori-deep">다시 불러오기</button></div>
   const target = menuSuggestionReviewTarget(query.data, storeId)
   if (target.kind === 'NEW') return <MenuSuggestionDetail suggestionId={suggestionId} />
-  if (target.kind === 'IMPROVE') return <MenuImproveDetail menuId={target.menuId} initialSuggestionId={suggestionId} />
+  if (target.kind === 'IMPROVE') return <MenuImproveSuggestionDetail menuId={target.menuId} suggestionId={suggestionId} />
   return <SavedSuggestion suggestion={query.data} />
 }
 
@@ -42,9 +43,12 @@ function Detail({ suggestionId, storeId }) {
 export default function MenuLinkedSuggestion({ rawId, scope, storeId, onClose }) {
   const [entry, setEntry] = useState({ scope, dismissed: false })
   if (scope !== entry.scope && !entry.dismissed) setEntry({ ...entry, dismissed: true })
+  useEffect(() => {
+    if (scope !== entry.scope) onClose()
+  }, [scope, entry.scope, onClose])
   const open = !entry.dismissed && scope === entry.scope
   const suggestionId = menuSuggestionId(rawId)
   return <Sheet open={open} onOpenChange={(value) => { if (!value) { setEntry({ ...entry, dismissed: true }); onClose() } }} title="메뉴 추천 검토" description="매출 분석에서 제안한 메뉴의 내용과 근거를 확인해요.">
-    {open && (suggestionId ? <Detail suggestionId={suggestionId} storeId={storeId} /> : <p role="alert" className="text-label text-danger">메뉴 추천 번호가 올바르지 않아요.</p>)}
+    {open && (suggestionId ? <MenuSuggestionReviewDetail suggestionId={suggestionId} storeId={storeId} /> : <p role="alert" className="text-label text-danger">메뉴 추천 번호가 올바르지 않아요.</p>)}
   </Sheet>
 }

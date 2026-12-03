@@ -20,7 +20,9 @@ export function menuSuggestionReviewTarget(suggestion, storeId) {
   return menuId ? { kind: 'IMPROVE', menuId } : { kind: 'SAVED' }
 }
 
-export const MENU_SUGGESTION_STATUS = {
-  PENDING: '검토 대기', ON_HOLD: '보류', REJECTED: '반려', APPROVED: '승인됨', ACKNOWLEDGED: '확인 완료',
-  NEEDS_FIX: '보완 필요', EXPIRED: '만료', SUPERSEDED: '새 버전으로 바뀜',
+/** 검토 창을 닫을 때 다른 검색 조건은 남긴다. 같은 번호가 여러 번 붙었어도 모두 지운다. */
+export function withoutMenuSuggestion(searchParams) {
+  const next = new URLSearchParams(searchParams)
+  next.delete('suggestionId')
+  return next
 }

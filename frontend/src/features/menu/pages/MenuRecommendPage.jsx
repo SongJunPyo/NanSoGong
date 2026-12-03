@@ -15,6 +15,7 @@ import MenuTabs from '@/features/menu/components/MenuTabs'
 import MenuSuggestionDetail from '@/features/menu/components/MenuSuggestionDetail'
 import MenuImproveSection from '@/features/menu/components/MenuImproveSection'
 import MenuLinkedSuggestion from '@/features/menu/components/MenuLinkedSuggestion'
+import { withoutMenuSuggestion } from '@/features/menu/menuSuggestionReviewModel'
 
 const RUNNING_TEXT = {
   STARTING: '추천을 요청하고 있어요…',
@@ -63,9 +64,7 @@ export default function MenuRecommendPage() {
   return <>
     <MenuRecommendContent key={scope} />
     {searchParams.has('suggestionId') && <MenuLinkedSuggestion key={location.key} rawId={searchParams.get('suggestionId')} scope={scope} storeId={storeId} onClose={() => {
-      const next = new URLSearchParams(searchParams)
-      next.delete('suggestionId')
-      setSearchParams(next, { replace: true })
+      setSearchParams(withoutMenuSuggestion(searchParams), { replace: true })
     }} />}
   </>
 }
