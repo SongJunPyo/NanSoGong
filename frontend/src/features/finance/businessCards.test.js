@@ -5,36 +5,32 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import react from '@vitejs/plugin-react'
+import { BUSINESS_CARDS, businessCardNeedsReview } from './businessCards.js'
+import { won } from '../../lib/format.js'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
-let server
-let Cards
-
+let server, Cards
+const checked = BUSINESS_CARDS.map((card) => card.checkedOn).sort().at(-1)
+const render = (today = checked) => renderToStaticMarkup(createElement(Cards, { today }))
 before(async () => {
-  server = await createServer({
-    configFile: false, root, plugins: [react()],
-    resolve: { alias: { '@': `${root}/src` } },
-    server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom',
-  })
+  server = await createServer({ configFile: false, root, plugins: [react()], resolve: { alias: { '@': `${root}/src` } }, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
   ;({ default: Cards } = await server.ssrLoadModule('/src/features/finance/components/FinanceBusinessCards.jsx'))
 })
-
 after(async () => { await server?.close() })
 
-test('상품 안내에서 각 상품의 공식 신청 경로까지 다른 카드와 섞이지 않고 연결한다', () => {
-  const html = renderToStaticMarkup(createElement(Cards))
+test('각 상품의 조건·확인일·공식 링크가 동일 상품 안에서 연결되고 외부 링크 보호를 유지한다', () => {
+  const html = render()
   const cards = [...html.matchAll(/<section\b[^>]*>([\s\S]*?)<\/section>/g)].map((match) => match[1])
-  assert.equal(cards.length, 2)
-  const shinhan = cards.find((card) => card.includes('신한카드 Biz Plan'))
-  const kakao = cards.find((card) => card.includes('카카오뱅크 개인사업자 체크카드'))
-  assert.match(shinhan, /href="https:\/\/www\.shinhancard\.com\/pconts\/html\/card\/apply\/credit\/1230483_2207\.html"/)
-  assert.match(kakao, /href="https:\/\/www\.kakaobank\.com\/products\/sohoCheckCard"/)
-  assert.doesNotMatch(shinhan, /www\.kakaobank\.com/)
-  assert.doesNotMatch(kakao, /www\.shinhancard\.com/)
-  for (const card of cards) {
-    assert.match(card, /상품 확인·신청하기/)
-    assert.match(card, /공식 사이트 · 새 창/)
-    assert.match(card, /<time dateTime="2026-12-03">2026-12-03<\/time>/)
+  assert.equal(cards.length, BUSINESS_CARDS.length)
+  for (const product of BUSINESS_CARDS) {
+    const card = cards.find((value) => value.includes(product.name))
+    assert.ok(card)
+    assert.ok(card.includes(`href="${product.sourceUrl}"`))
+    assert.ok(card.includes(product.linkLabel))
+    assert.ok(card.includes(`<time dateTime="${product.checkedOn}">${product.checkedOn}</time>`))
+    for (const fee of product.annualFees) assert.ok(card.includes(`${fee.label} ${fee.amount === 0 ? '없음' : `${won(fee.amount)}원`}`))
+    for (const condition of product.exclusions) { assert.ok(card.includes(condition.label)); assert.ok(card.includes(condition.detail)) }
+    for (const other of BUSINESS_CARDS.filter((value) => value.id !== product.id)) assert.ok(!card.includes(`href="${other.sourceUrl}"`))
   }
   for (const link of html.matchAll(/<a\b[^>]*>/g)) {
     assert.match(link[0], /target="_blank"/)
@@ -44,21 +40,28 @@ test('상품 안내에서 각 상품의 공식 신청 경로까지 다른 카드
   }
 })
 
-test('연회비 없음과 유료 연회비를 구분하고 추가적립의 실적 제외·한도를 함께 안내한다', () => {
-  const html = renderToStaticMarkup(createElement(Cards))
-  assert.match(html, /국내전용 30,000원 · 해외겸용 33,000원/)
-  assert.match(html, /국내전용·해외겸용 없음/)
-  assert.match(html, /사업성 경비 업종에서 결제한 전체 금액은 전월 실적에서 제외/)
-  assert.match(html, /전월 50만원 이상 월 1만/)
-  assert.match(html, /실적 조건 없이 1만원/)
-  assert.match(html, /세금·사회보험료·전기·가스 등 공과금은 캐시백과 전월 실적에서 제외/)
-})
-
-test('카카오뱅크 앱 신청 조건과 개인별 추천·발급 판정이 아님을 밝히고 서비스 내 신청서를 만들지 않는다', () => {
-  const html = renderToStaticMarkup(createElement(Cards))
-  assert.match(html, /카카오뱅크 개인사업자 계좌가 필요/)
-  assert.match(html, /카카오뱅크 앱에서 신청/)
+test('기본·추가 적립 제외와 앱 신청을 구분하고 서비스 안의 신청서·발급 판정을 만들지 않는다', () => {
+  const html = render()
+  assert.match(html, /기본적립 제외/)
+  assert.match(html, /국세·지방세/)
+  assert.match(html, /무이자할부/)
+  assert.match(html, /추가적립·실적 유의/)
+  const kakao = BUSINESS_CARDS.find((card) => card.id === 'kakaobank-soho-check')
+  assert.match(kakao.linkLabel, /앱 신청 방법/)
+  assert.doesNotMatch(kakao.linkLabel, /온라인 신청/)
   assert.match(html, /개인별 추천이나 발급 가능 여부를 판단한 결과는 아니에요/)
   assert.match(html, /신청 전에 공식 상품설명서와 약관/)
-  assert.doesNotMatch(html, /<form\b|<input\b|준비 중|예시 화면/)
+  assert.doesNotMatch(html, /<form\b|<input\b|준비 중|예시 화면|\/benefit\/event\//)
+})
+
+test('확인일부터 30일 경계·유효하지 않은 확인일은 재확인을 안내한다', () => {
+  assert.equal(businessCardNeedsReview('2026-12-03', '2027-01-01'), false)
+  assert.equal(businessCardNeedsReview('2026-12-03', '2027-01-02'), true)
+  assert.equal(businessCardNeedsReview('2026-02-30', '2026-12-03'), true)
+  assert.equal(businessCardNeedsReview(undefined, '2026-12-03'), true)
+  assert.equal(businessCardNeedsReview('2027-01-01', '2026-12-03'), true)
+  const future = new Date(Date.parse(`${checked}T00:00:00Z`) + 30 * 86400000).toISOString().slice(0, 10)
+  assert.match(render(future), /상품 정보 재확인이 필요해요/)
+  assert.equal((render().match(/상품 정보 재확인이 필요해요/g) ?? []).length,
+    BUSINESS_CARDS.filter((card) => businessCardNeedsReview(card.checkedOn, checked)).length)
 })
