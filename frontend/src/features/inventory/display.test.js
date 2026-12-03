@@ -179,6 +179,18 @@ test('근거 ⓘ: 처음 시작하는 품목은 하루 최대 소모 · 사장�
   assert.doesNotMatch(ownerMissing, /과거 실제 소모로 계산/)
 })
 
+test('근거 ⓘ: 예측 없는 메뉴를 채웠으면 출처와 신메뉴 몫을, 못 채웠으면 넣을 곳을 보여 준다', () => {
+  const filled = text(reorderBasisLines({ unit: 'ML', reorderMode: 'AUTO', reorderPoint: 32550,
+    policy: { ...errorPolicy, expectedUse: 30750, filledMenus: [{ menuId: 9, dailyQty: 15, source: 'OWNER' }, { menuId: 10, dailyQty: 6, source: 'SALES', firstSaleDay: '2026-11-30' }] } }))
+  assert.match(filled, /예측 없는 메뉴: 하루 15개\(사장님 예상\) · 하루 6개\(출시 후 최대 판매\) × 1.5배로 채웠어요/)
+  const actual = text(reorderBasisLines({ unit: 'ML', reorderMode: 'AUTO', reorderPoint: 26700,
+    policy: { ...errorPolicy, method: 'ACTUAL_USAGE', actualUseP95: 24000, newMenuUse: 2700, filledMenus: [{ menuId: 10, dailyQty: 6, source: 'SALES' }] } }))
+  assert.match(actual, /신메뉴 몫: \+2,700ml/)
+  const missing = text(reorderBasisLines({ unit: 'ML', reorderMode: 'AUTO', reorderPoint: 24000,
+    policy: { ...errorPolicy, method: 'ACTUAL_USAGE', actualUseP95: 24000, missingMenus: [9] } }))
+  assert.match(missing, /예측 없는 메뉴: 1개 \(과거 실제 소모로 계산\) · 메뉴에 하루 예상 판매량을 넣으면 반영해요/)
+})
+
 test('하루 예상 사용량 입력: 비면 null, 팩도 관리 단위로, 0 이하 · 잘못된 값은 NaN', () => {
   const milk = { unit: 'ML', purchaseUnit: '팩', packSize: 1000 }
   assert.equal(expectedDailyUseValue({ packs: '', base: '' }, milk), null)

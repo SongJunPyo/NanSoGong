@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   aiFailureMessage, categoryGroupText, improveEmptyMessage, raisedLines, costGroupLabel, profitChangeLine, targetRateText, draftUnitNote, groupCostRatesError, groupCostRatesForm, rateText, toGroupCostRates, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSourceLink, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
-  sameRecipe, toMenuRequest, validateMenuDraft, validateRecipeRows,
+  sameRecipe, toMenuRequest, validateMenuDraft, validateRecipeRows, emptyMenuDraft, draftFromMenu,
 } from './menuModel.js'
 
 const categories = [
@@ -49,7 +49,7 @@ test('HOT · ICE 한 개씩인 같은 이름 메뉴만 묶고 원래 순서를 �
 test('메뉴 입력 검증과 요청 본문: 시즌 기간은 시즌 카테고리에서만 보낸다', () => {
   const draft = { name: ' 딸기라떼 ', category: '시즌', price: 6000, spec: null, seasonStartMonth: 12, seasonEndMonth: 4, sizes: ['LARGE', 'SMALL'], temperatures: ['ICE', 'HOT'] }
   assert.equal(validateMenuDraft(draft, categories), '')
-  assert.deepEqual(toMenuRequest(draft, categories), { name: '딸기라떼', category: '시즌', price: 6000, spec: null, seasonStartMonth: 12, seasonEndMonth: 4, sizes: ['SMALL', 'LARGE'], temperatures: ['HOT', 'ICE'] })
+  assert.deepEqual(toMenuRequest(draft, categories), { name: '딸기라떼', category: '시즌', price: 6000, spec: null, seasonStartMonth: 12, seasonEndMonth: 4, sizes: ['SMALL', 'LARGE'], temperatures: ['HOT', 'ICE'], expectedDailySales: null })
   assert.equal(toMenuRequest({ ...draft, category: '커피' }, categories).seasonStartMonth, null)
   assert.match(validateMenuDraft({ ...draft, name: '  ' }, categories), /메뉴명/)
   assert.match(validateMenuDraft({ ...draft, price: 0 }, categories), /판매가/)
@@ -57,6 +57,19 @@ test('메뉴 입력 검증과 요청 본문: 시즌 기간은 시즌 카테고�
   assert.match(validateMenuDraft({ ...draft, category: '' }, categories), /카테고리/)
   assert.match(validateMenuDraft({ ...draft, seasonEndMonth: 13 }, categories), /시즌/)
   assert.match(validateMenuDraft({ ...draft, sizes: ['VENTI'] }, categories), /사이즈/)
+})
+
+test('하루 예상 판매량: 선택 칸, 1 ~ 100000 정수만, 비우면 null 로 보낸다', () => {
+  const draft = { ...emptyMenuDraft('커피'), name: '밤라떼', price: 5500 }
+  assert.equal(draft.expectedDailySales, '')
+  assert.equal(toMenuRequest(draft, categories).expectedDailySales, null)
+  assert.equal(toMenuRequest({ ...draft, expectedDailySales: '15' }, categories).expectedDailySales, 15)
+  assert.equal(validateMenuDraft({ ...draft, expectedDailySales: '15' }, categories), '')
+  assert.match(validateMenuDraft({ ...draft, expectedDailySales: '0' }, categories), /하루 예상 판매량/)
+  assert.match(validateMenuDraft({ ...draft, expectedDailySales: '2.5' }, categories), /하루 예상 판매량/)
+  assert.match(validateMenuDraft({ ...draft, expectedDailySales: '100001' }, categories), /하루 예상 판매량/)
+  assert.equal(draftFromMenu({ id: 1, name: '밤라떼', price: 5500, expectedDailySales: 20 }).expectedDailySales, '20')
+  assert.equal(draftFromMenu({ id: 1, name: '밤라떼', price: 5500 }).expectedDailySales, '')
 })
 
 test('레시피 검증: 등록 품목만 · 같은 품목 한 줄 · 기본은 양수와 모든 주문 줄 · 옵션은 0 이 아닌 증감량', () => {

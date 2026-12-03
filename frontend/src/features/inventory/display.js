@@ -235,14 +235,22 @@ export function reorderBasisLines(row) {
   }
   if (policy.forecastModelVersion) lines.push({ label: '예측 버전', value: policy.forecastModelVersion })
   if (policy.usageScope === 'BASE_RECIPE') lines.push({ label: '사용량 범위', value: '기본 레시피만 (옵션 · 주문 유형 사용량 미반영)' })
+  if (policy.filledMenus?.length) {
+    const parts = policy.filledMenus.map((m) => `하루 ${m.dailyQty}개(${FILL_SOURCE_LABEL[m.source] ?? m.source})`)
+    lines.push({ label: '예측 없는 메뉴', value: `${parts.join(' · ')} × 1.5배로 채웠어요` })
+  }
+  if (policy.newMenuUse) lines.push({ label: '신메뉴 몫', value: `+${qty(policy.newMenuUse)}` })
   if (policy.missingMenus?.length) {
     const how = policy.method === 'ACTUAL_USAGE' ? ' (과거 실제 소모로 계산)' : ''
-    lines.push({ label: '예측 없는 메뉴', value: `${policy.missingMenus.length}개${how}` })
+    lines.push({ label: '예측 없는 메뉴', value: `${policy.missingMenus.length}개${how} · 메뉴에 하루 예상 판매량을 넣으면 반영해요` })
   }
   if (policy.errorInSample) lines.push({ label: '참고', value: '과거 예측이 학습 기간과 겹쳐 오차가 작게 나올 수 있어요' })
   if (policy.calculatedAt) lines.push({ label: '계산 시각', value: formatStockTime(policy.calculatedAt) })
   return lines
 }
+
+/** 예측 없는 메뉴를 채운 값의 출처 (근거 filledMenus[].source) */
+const FILL_SOURCE_LABEL = { SALES: '출시 후 최대 판매', OWNER: '사장님 예상' }
 
 /** 배송 기간 출처 표시 (근거 leadTimeSource). 거래처에 넣은 값(MANUAL)은 따로 표시하지 않는다 */
 const LEAD_TIME_NOTE = { DEFAULT: '(가정)', RECEIPTS: '(입고 기록)' }
