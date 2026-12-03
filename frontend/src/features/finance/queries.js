@@ -6,12 +6,17 @@ import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import * as financeApi from '@/api/finance'
 import { financeAccountMutationOptions, financeAccountsQueryOptions, sameFinanceScope } from './account-queries'
+import { financeGuidanceQueryOptions } from './guidance-queries'
 
 function useFinanceScope() {
   const memberId = useAuthStore((state) => state.user?.memberId)
   const sessionEpoch = useAuthStore((state) => state.sessionEpoch)
   const storeId = useStoreSelection((state) => state.storeId)
   return { memberId, sessionEpoch, storeId }
+}
+
+export function useFinanceGuidance(conditions, today) {
+  return useQuery(financeGuidanceQueryOptions(financeApi, useFinanceScope(), conditions, today))
 }
 
 export function useFinanceAccounts(page, enabled) {

@@ -88,9 +88,10 @@ public class SalesCashflowService {
             anyReceived = true;
         }
 
+        var origin = integrationService.financialOrigin(storeId);
         return anyReceived
-                ? new SalesCashflowResponse(from, to, totalIn, totalOut, totalIn.subtract(totalOut), receivedFrom, syncedUntil, connections, days)
-                : new SalesCashflowResponse(from, to, null, null, null, receivedFrom, syncedUntil, connections, days);
+                ? new SalesCashflowResponse(from, to, totalIn, totalOut, totalIn.subtract(totalOut), receivedFrom, syncedUntil, connections, days, origin)
+                : new SalesCashflowResponse(from, to, null, null, null, receivedFrom, syncedUntil, connections, days, origin);
     }
 
     /** 기간의 거래 내역. 최근 거래부터 (정렬은 서버가 정한다) */

@@ -108,6 +108,8 @@ services:
       # 🤖 Python AI 워커 → Spring 내부 API(/internal/**) 토큰. 비어 있으면 내부 API 는 모두 401 (일반 기능은 영향 없음)
       #    dev EC2 는 nansogong/dev 비밀 → .env 로 들어온 값을 쓴다 (infra/secrets/README.md)
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
+      # 🧾 토스플레이스 웹훅 서명 secret (#353). 비어 있으면 POST /api/webhooks/tossplace 만 503 (일반 기능은 영향 없음)
+      TOSSPLACE_WEBHOOK_SECRET: ${TOSSPLACE_WEBHOOK_SECRET:-}
       # 🧠 Spring → Python AI 서비스(ai-api). 같은 compose 네트워크라 서비스 이름으로 부른다 (dev EC2 도 이 두 줄이 겹쳐 들어간다)
       #    토큰은 ai-api 와 같은 AI_SERVICE_TOKEN. 비어 있으면 AI 작업 요청만 503 (일반 기능은 영향 없음)
       AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-api:8000}

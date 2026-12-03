@@ -9,6 +9,7 @@ import { cashflowConnectionNotice, cashflowDayKnown, cashflowDayLabel, cashflowM
 import { formatCalendarDate, formatCashflowAmount, formatCashflowSyncedAt, todayDateKey } from '@/utils/format'
 import { financeCalendarAmount } from '../financeModel'
 import { useFinanceCalendar } from '../queries'
+import { financeOriginNotice } from '../financeOrigin'
 
 export default function FinanceCashflowCalendar() {
   const today = todayDateKey()
@@ -40,6 +41,7 @@ export default function FinanceCashflowCalendar() {
     {query.isPending && <div role="status" className="py-10"><Spinner showLabel label="저장된 입출금을 조회 중이에요" /></div>}
     {query.isError && <Card tone="warn"><InlineError>{query.error.message}</InlineError>{data && <P small>이전에 조회한 자료를 표시하고 있어요.</P>}<button type="button" disabled={query.isFetching} className="min-h-11 self-start rounded-input border border-line px-3 text-label font-bold text-woori-deep" onClick={() => query.refetch()}>입출금 다시 조회</button></Card>}
     {data && <>
+      <p role="status" className="rounded-input bg-woori-tint p-3 text-caption text-ink-sub">{financeOriginNotice(data.origin)}</p>
       {connectionNotice && <p role="status" className="rounded-input bg-warning-bg p-3 text-caption text-warning">{connectionNotice}</p>}
       <dl className="grid grid-cols-2 gap-2 rounded-input bg-surface-muted p-3 text-caption">
         <div><dt className="text-ink-sub">입금 · 받은 내역 합계</dt><dd className="num mt-1 break-words font-bold text-woori-deep">{formatCashflowAmount(data.inAmount, true)}</dd></div>
@@ -71,6 +73,7 @@ export default function FinanceCashflowCalendar() {
     </>}
     <Sheet open={Boolean(detail)} onOpenChange={(open) => { if (!open) close() }} title={detail ? `${formatCalendarDate(detail.date)} 자금 내역` : '자금 내역'} description="금융 거래일 기준 · 서버에 저장된 입출금 내역이에요.">
       {detail && <div className="flex flex-col gap-4 pb-5">
+        <p role="status" className="rounded-input bg-woori-tint p-3 text-caption text-ink-sub">{financeOriginNotice(data.origin)}</p>
         {!cashflowDayKnown(detail) && <div><Pill tone="gray">{cashflowDayLabel(detail, data)}</Pill><p className="mt-2 text-caption text-ink-sub">받은 자료가 없어 이 날짜의 입출금을 0원으로 확정할 수 없어요.</p></div>}
         <dl className="grid grid-cols-2 gap-3 rounded-input bg-surface-muted p-3 text-caption"><div><dt>입금</dt><dd className="num mt-1 font-bold text-woori-deep">{formatCashflowAmount(detail.inAmount, true)}</dd></div><div><dt>출금</dt><dd className="num mt-1 font-bold text-danger">{formatCashflowAmount(detail.outAmount == null ? null : -detail.outAmount)}</dd></div></dl>
         <SalesCashflowTransactions key={detail.date} date={detail.date} />

@@ -1,6 +1,7 @@
 package com.nansogong.service;
 
 import com.nansogong.dto.IntegrationConnectionResponse;
+import com.nansogong.dto.IntegrationFinancialOriginResponse;
 import com.nansogong.dto.PosIntegrationRef;
 import com.nansogong.exception.IntegrationSalesSyncException;
 import com.nansogong.model.Integration;
@@ -110,6 +111,28 @@ public class IntegrationService {
         return integrationRepository.findByStoreIdAndProviderOrderByIdAsc(storeId, provider).stream()
                 .map(IntegrationConnectionResponse::from)
                 .toList();
+    }
+
+    /** 저장 금융 기록의 표시용 출처. 호출자가 소유권을 확인한다. 은행 연결 상태로 실제 수집을 추정하지 않는다. */
+    @Transactional(readOnly = true)
+    public IntegrationFinancialOriginResponse financialOrigin(Long storeId) {
+        var records = integrationRepository.findByStoreIdAndProviderOrderByIdAsc(storeId, IntegrationProvider.OPEN_BANKING);
+        LocalDate through = null;
+        if (records.isEmpty()) return new IntegrationFinancialOriginResponse("STORED_UNVERIFIED", null);
+        for (Integration record : records) {
+            if (record.getSyncState() == null || !(record.getSyncState().get("financeData") instanceof java.util.Map<?, ?> data)
+                    || !"DEMO".equals(data.get("source")) || !(data.get("demoThrough") instanceof String date)) {
+                return new IntegrationFinancialOriginResponse("STORED_UNVERIFIED", null);
+            }
+            try {
+                LocalDate day = LocalDate.parse(date);
+                if (!day.toString().equals(date)) return new IntegrationFinancialOriginResponse("STORED_UNVERIFIED", null);
+                through = through == null || day.isBefore(through) ? day : through;
+            } catch (java.time.format.DateTimeParseException exception) {
+                return new IntegrationFinancialOriginResponse("STORED_UNVERIFIED", null);
+            }
+        }
+        return new IntegrationFinancialOriginResponse("DEMO", through);
     }
 
     /**
