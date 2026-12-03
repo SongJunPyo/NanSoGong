@@ -222,8 +222,30 @@ public class InventoryItemService {
     }
 
     /**
-     * 단가 이력에 새 최신값을 남긴 쪽이 같은 트랜잭션에서 현재 단가 사본(item.unit_cost)을 맞춘다
-     * (#314, MenuCostService.recordReceiptCosts 가 입고 단가를 남긴 뒤 부른다). 이 매장 품목만 바꾼다. checkOwner 를 하지 않는다.
+     * validateSameStore 와 같지만 품목 행을 트랜잭션 끝까지 잠근다 (id 순, #314).
+     * 단가 이력을 남기고 사본을 맞추는 동안 다른 단가 저장이 사본을 끼어들어 바꾸지 못하게 한다. checkOwner 를 하지 않는다.
+     *
+     * @throws ResponseStatusException 400: 하나라도 없거나 다른 매장 품목일 때
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockSameStore(Long storeId, Collection<Long> itemIds) {
+        Set<Long> ids = distinctIds(itemIds);
+        if (ids.isEmpty()) {
+            return;
+        }
+        Set<Long> found = inventoryItemRepository.findByStoreIdAndIdInForUpdate(storeId, ids).stream()
+                .map(InventoryItem::getId)
+                .collect(Collectors.toSet());
+        if (!found.containsAll(ids)) {
+            Set<Long> missing = new HashSet<>(ids);
+            missing.removeAll(found);
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "이 매장의 품목이 아닙니다: " + missing);
+        }
+    }
+
+    /**
+     * 단가 이력의 최신값으로 같은 트랜잭션에서 현재 단가 사본(item.unit_cost)을 맞춘다
+     * (#314, MenuCostService.recordReceiptCosts 가 lockSameStore 로 잠근 뒤 부른다). 이 매장 품목만 바꾼다. checkOwner 를 하지 않는다.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void changeUnitCosts(Long storeId, Map<Long, BigDecimal> unitCosts) {

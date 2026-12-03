@@ -206,6 +206,35 @@ class MenuItemCostTest {
     }
 
     @Test
+    void 같은_품목_여러_줄_묶음을_다시_넘겨도_두_번_기록하지_않는다() {
+        menuCostService.recordReceiptCosts(storeId, List.of(
+                receipt(beanId, 601L, "40", "1000"),
+                receipt(beanId, 602L, "46", "500")), RECEIVED);
+        // 같은 묶음 재호출 (순서 바뀜, 다른 품목 새 줄과 함께). 묶음의 602 가 새로 기록되면 안 된다
+        menuCostService.recordReceiptCosts(storeId, List.of(
+                receipt(beanId, 602L, "46", "500"),
+                receipt(beanId, 601L, "40", "1000"),
+                receipt(cupId, 603L, "170", "50")), RECEIVED.plusSeconds(60));
+
+        assertThat(receiptRows(beanId)).containsExactly(601L);
+        assertThat(receiptRows(cupId)).containsExactly(603L);   // 새 품목 묶음은 기록된다
+        assertThat(menuCostService.unitCostsAt(storeId, List.of(beanId), Instant.now()).get(beanId)).isEqualByComparingTo("42");
+    }
+
+    @Test
+    void 확정보다_나중_직접_입력_단가가_먼저_저장돼_있으면_사본은_그_값을_유지한다() {
+        // 확정(RECEIVED)이 늦게 끝나는 사이 1분 뒤 시각의 직접 입력 50 이 먼저 저장됨
+        jdbc.update("UPDATE item SET unit_cost = 50 WHERE item_id = ?", beanId);
+        menuCostService.recordManualCost(storeId, beanId, new BigDecimal("50"), RECEIVED.plusSeconds(60));
+
+        menuCostService.recordReceiptCosts(storeId, List.of(receipt(beanId, 701L, "40", "1000")), RECEIVED);
+
+        assertThat(receiptRows(beanId)).containsExactly(701L);   // 이력에는 남는다
+        assertThat(menuCostService.unitCostsAt(storeId, List.of(beanId), Instant.now()).get(beanId)).isEqualByComparingTo("50");
+        assertThat(inventoryItemRepository.findById(beanId).orElseThrow().getUnitCost()).isEqualByComparingTo("50");
+    }
+
+    @Test
     void 같은_시각에_직접_입력_단가가_있으면_입고_단가가_쓰인다() {
         menuCostService.recordManualCost(storeId, beanId, new BigDecimal("38"), RECEIVED);
         menuCostService.recordReceiptCosts(storeId, List.of(receipt(beanId, 401L, "40", "1000")), RECEIVED);
