@@ -9,6 +9,7 @@ from typing import Protocol
 
 from app.models.coupon import CouponCondition, CouponContext, CouponValidation
 from app.models.executor import LookupProductResult, SearchProductsResult
+from app.models.home_analysis import HomeAnalysisContext, HomeAnalysisResult
 from app.models.job import JobReport
 from app.models.menu_improve import MenuImproveContext
 from app.models.new_menu import MenuSuggestContext, TrendResult
@@ -85,6 +86,17 @@ class SpringClient(Protocol):
 
     def save_analysis_result(self, job_id: int, result: SalesAnalysisResult) -> None:
         """POST /internal/ai-jobs/{jobId}/analysis-result (매출 AI 분석 결과 → ai_job.result).
+
+        같은 작업이 다시 보내면 Spring 이 처음 저장한 결과를 200 으로 돌려준다 (다시 보내도 안전하다).
+        """
+        ...
+
+    def get_home_analysis_context(self, job_id: int) -> HomeAnalysisContext:
+        """GET /internal/ai-jobs/{jobId}/home-analysis-context (홈 AI 운영 분석). 진행 중인 홈 분석 작업이 아니면 409"""
+        ...
+
+    def save_home_analysis_result(self, job_id: int, result: HomeAnalysisResult) -> None:
+        """POST /internal/ai-jobs/{jobId}/home-analysis-result (홈 AI 운영 분석 결과 → ai_job.result).
 
         같은 작업이 다시 보내면 Spring 이 처음 저장한 결과를 200 으로 돌려준다 (다시 보내도 안전하다).
         """

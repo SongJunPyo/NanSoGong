@@ -106,6 +106,22 @@ public class MenuCostService {
     }
 
     /**
+     * 메뉴 번호 여러 개의 원가를 한 번에 (#337, 쿠폰 제안 #225). 매장 권한은 한 번만 확인하고, 메뉴마다 getCost 를 부른 결과와 같다.
+     * 없는 메뉴 · 다른 매장 메뉴는 404 대신 결과에서 빠진다.
+     *
+     * @return menuId(받은 순서, 중복은 한 번) → 원가
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, MenuCostResponse> getCosts(Long memberId, Long storeId, Collection<Long> menuIds, Instant at) {
+        storeService.checkOwner(memberId, storeId);
+        if (menuIds.isEmpty()) return Map.of();
+        Map<Long, Menu> found = menuRepository.findByStoreIdAndIdIn(storeId, menuIds).stream()
+                .collect(Collectors.toMap(Menu::getId, m -> m));
+        List<Menu> menus = menuIds.stream().distinct().map(found::get).filter(m -> m != null).toList();
+        return costsAt(storeId, menus, at);
+    }
+
+    /**
      * getCost 와 같은 계산을 매장 권한 확인 없이 한다 (서버 안에서만: 메뉴 개선 추천의 정기 작업 · AI 맥락, #193).
      * 매장 권한은 부르는 쪽이 확인했거나, 사용자 요청이 아닌 서버 작업일 때만 쓴다.
      */

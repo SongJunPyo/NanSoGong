@@ -12,6 +12,7 @@ export const EXCLUDED_REASON_LABEL = {
   NOT_ON_SALE: '판매 중지 메뉴',
   OFF_SEASON: '시즌 판매 기간 밖',
   NOT_RECEIVED: '판매 자료를 다 받지 못함',
+  RECENTLY_LAUNCHED: '출시 직후 (첫 판매 후 14일)',
   NO_PREVIOUS_SALES: '비교 기간 판매 없음',
 }
 /** AI 레시피 초안 진행 상태 → 안내 (메뉴 · 옵션 폼이 같이 쓴다) */

@@ -16,7 +16,7 @@ from datetime import timedelta
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from app.clients.spring import SpringClient, SpringRejected
-from app.jobs.handlers import JobHandler, JobStart
+from app.jobs.handlers import JobHandler, JobStart, ScopedHandlers, select_handler
 from app.jobs.registry import JobRecord, JobRegistry, LeaseLost
 from app.logs import log_context
 from app.models.job import JobErrorCode, JobStatus, JobType
@@ -47,7 +47,7 @@ class Worker:
     def __init__(
         self,
         registry: JobRegistry,
-        handlers: dict[JobType, JobHandler],
+        handlers: dict[JobType, JobHandler | ScopedHandlers],
         spring: SpringClient,
         checkpointer: BaseCheckpointSaver,
         owner: str,
@@ -97,7 +97,8 @@ class Worker:
     # ---------- 작업 하나 ----------
 
     def _run(self, job: JobRecord) -> None:
-        handler = self._handlers[job.job_type]          # 접수 API 가 지원하는 종류만 받는다
+        # 접수 API 가 지원하는 종류만 받는다. 종류 하나가 scope 로 업무를 나누면 (운영 분석) 입력의 scope 로 고른다
+        handler = select_handler(self._handlers[job.job_type], job.input)
         # 이번 실행 = LangSmith 루트 실행 하나. 재시도 · 재시작하면 새 루트 실행이 생긴다
         trace = self._tracing.start(
             name=job.job_type.value,

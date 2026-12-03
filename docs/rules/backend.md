@@ -238,6 +238,21 @@ public class InventoryItemNotFoundException extends BusinessException {
 - AI 호출은 mock으로 바꾼다.
 - 실행: `cd backend && ./gradlew test`. 커밋 전 최소 확인: `./gradlew compileJava`
 
+## 저장 계좌 조회 · 집계 설정
+
+저장 계좌 관리는 `SalesBankAccountService`가 담당한다. 업무 규칙은 [저장 계좌 조회·집계 설정](domain.md#저장-계좌-조회--집계-설정)을 따른다.
+
+| 요청 | 응답 |
+|---|---|
+| `GET /api/stores/{storeId}/sales/bank-accounts?page=&size=` | `{ source: "STORED_RECORDS", accounts: Page<SalesBankAccountResponse>, connections: IntegrationConnectionResponse[] }`. 기본 20개·최대 100개이며 계좌 ID 오름차순이다. 포함/제외·해지 계좌를 모두 조회한다 |
+| `PATCH /api/stores/{storeId}/sales/bank-accounts/{accountId}` | `{ included: boolean }` → `SalesBankAccountResponse`. 포함 여부를 원하는 값으로 저장한다 |
+
+- 계좌 응답 칸은 `accountId`, `institutionName`, `accountMask`, `alias`, `included`, `status`다. 계좌 식별자 원문·인증 참조·잔액·잔액 시각은 응답에 넣지 않는다. 연동 상태는 기존 서비스 응답을 재사용한다.
+- 오류는 `{ code, message }`다. 잘못된 설정·JSON·100개 초과 페이지 크기는 `400 INVALID_REQUEST`, 남의 매장은 `403 FORBIDDEN`, 소유 매장에서 찾을 수 없는 계좌는 `404 SALES_BANK_ACCOUNT_NOT_FOUND`, DB 일시 장애는 `503 UNAVAILABLE`다.
+- `SalesExceptionHandler`의 본문 형식·검증 오류는 적용 대상 매출 API에 공통 안내 `요청 본문과 입력값을 확인해 주세요`를 반환한다.
+- `SalesCashflowService.getCashflow`는 REPEATABLE_READ로 최초 거래일과 날짜별 입출금 합계를 같은 스냅샷에서 조회한다. 조회 도중 계좌 포함 설정이 바뀌어도 한 응답에 섞이지 않는다. 외부 트랜잭션에 참여하면 그 격리 수준을 따르므로 호출 측에서도 필요한 격리 수준을 정한다.
+- API는 서버 저장 자료를 조회·설정하며 외부 은행이나 CODEF를 호출하지 않는다. 테이블 구조는 바꾸지 않는다.
+
 ## 운영 비용 등록 · 관리
 
 - 비용 API의 기본 경로는 `/api/stores/{storeId}/sales/expenses`다. 모든 service 진입에서 `StoreService.checkOwner`를 확인한다. 비용 원본 · 반영 상태 · 월별 확인을 제공하며 원가율 · 예상 이익 수치 계산과 프론트 변경은 포함하지 않는다.
@@ -288,7 +303,7 @@ public class InventoryItemNotFoundException extends BusinessException {
 - `sales` · `weather` · `inventory` · `receiving`은 `{ available, data, error: { code, message } }`다. 조회 실패는 `available=false, data=null`이며 성공한 빈 목록/실제 0과 구분한다. 매출을 수신하지 못한 날의 금액 · 주문 건수는 기존 `null`을 유지한다. 도메인에서 정의한 조회 오류 · DB 접근 실패 · 트랜잭션 시작 실패(`CannotCreateTransactionException`)는 해당 출처의 미확보로 처리하고 다른 정상 결과를 유지한다. 권한 오류는 부분 성공으로 바꾸지 않고 403으로 거절하며, 예상하지 못한 프로그래밍 오류는 전체 500으로 드러낸다.
 - `NO_THRESHOLD`만인 품목은 기준 산정이 필요한 상태이므로 사장님 조치 대상 목록·건수에서 제외한다. 추정 재고가 0 이하이거나 초기 재고가 없으면 기존 재고 상태 판정에 따라 `SHORTAGE` · `CHECK_NEEDED` · `NOT_INITIALIZED`로 포함한다.
 - `comparisonBasis`는 같은 시간대 비교가 아니다. 영업 중인 오늘의 누적값과 지난주 같은 요일 하루 전체의 차이를 단독으로 매출 개선/악화로 표시하지 않는다. 화면은 비교 기간과 오늘이 진행 중임을 함께 안내한다. 동시간대 집계는 매출 도메인의 별도 계약으로 구현한다.
-- `dataSummary`는 실제 조회 건수로 만든 서버 사실 요약(`summarySource=SERVER_DATA`)이다. LLM 생성문 · 예측 · 실제 재고 실사로 표시하지 않는다. 절약 시간 · 판매처 비교 횟수 · 발주안 생성 건수 · 매출 효과를 만들어 넣지 않는다. AI 운영 분석 및 공통 제안 목록의 미연결 상태는 각각 `AI_ANALYSIS_NOT_CONNECTED` · `SUGGESTION_LIST_NOT_CONNECTED`로 구분하며 빈 성공 목록으로 대신하지 않는다.
+- `dataSummary`는 실제 조회 건수로 만든 서버 사실 요약(`summarySource=SERVER_DATA`)이다. LLM 생성문 · 예측 · 실제 재고 실사로 표시하지 않는다. 절약 시간 · 판매처 비교 횟수 · 발주안 생성 건수 · 매출 효과를 만들어 넣지 않는다. `aiAnalysis` 는 홈 AI 운영 분석 결과 · 진행 · 실패 · 오래됨(`AgentHomeAnalysisResponse`, 조회 실패만 `HOME_AI_ANALYSIS_UNAVAILABLE`), `suggestions` 는 결정 대기 제안 최대 5개(`Page<AgentSuggestionResponse>`, 조회 실패 `HOME_SUGGESTION_UNAVAILABLE`)다. AI 결과는 `dataSummary` 와 섞지 않는다 ([domain.md 홈 AI 운영 분석](domain.md#홈-ai-운영-분석-165)).
 - 캘린더 항목은 `{ id, type, source, mock, title, startDate, endDate, purchaseOrderId, externalId }`다. `type`은 `HOLIDAY` · `EVENT` · `DELIVERY`, `source`는 `KASI` · `TOUR_API` · `PURCHASE_ORDER`다. 공휴일을 매장 휴무로 단정하지 않는다. 쿠폰 일정 · 직접 입력 일정 · 소비기한은 이 API가 임의로 만들지 않는다.
 - `sources[]`는 출처별 `{ source, available, mock, fetchedAt, omittedCount, error }`다. 행사 좌표가 없어 제외된 건수도 보존한다. 출처 실패 또는 좌표 미확보가 있으면 `complete=false`이며 `entries.totalElements`는 확보한 일정의 수다. `complete`는 설정된 출처를 모두 조회했는지이며, 목업 여부와는 별개다. 출처별 원천 수집 시각은 `fetchedAt`에 남고 전체 결과가 하나의 DB 스냅샷이라는 의미는 아니다.
 - 입고 예정일 조회는 미입고 발주를 100개씩 최대 1,000개 읽는다. 초과하거나 조회 중 건수/페이지 중복이 바뀌면 해당 출처를 `HOME_CALENDAR_LIMIT_EXCEEDED` · `HOME_CALENDAR_DATA_CHANGED`로 미확보 처리한다. 일부 발주만 받아 놓고 전체 일정처럼 표시하지 않는다.
@@ -323,3 +338,8 @@ public class InventoryItemNotFoundException extends BusinessException {
 - limitations는 비교 조건을 나타내는 문자열 배열이다. 오늘 이후 제외는 `TODAY_AND_FUTURE_EXCLUDED`, 전·중 기간 간격은 `NON_ADJACENT_BASELINE`, 비교 운영일 없음은 `NO_OPERATING_DAYS_IN_RANGE`, 매출 미수신은 `SALES_NOT_FULLY_RECEIVED`다. 비교 창·증감 필드는 nullable이다.
 - 집계 기록이 한 요청에 100,000건을 넘으면 기간/페이지 크기 축소를 요청하는 503을 준다.
 - 오류는 조회 전용 `{code,message}`다. 기간/형식/페이지는 `400 COUPON_INVALID_REQUEST`, 남의 매장은 `403 FORBIDDEN`, 없는/다른 매장 쿠폰은 `404 COUPON_NOT_FOUND`, 일시 DB 장애는 `503 COUPON_UNAVAILABLE`, 집계 상한은 `503 COUPON_USAGE_RECORD_LIMIT`, 그 밖은 `500 COUPON_INTERNAL_ERROR`다. 오류 원문 · 원본 거래 · 인증 정보는 응답이나 로그에 넣지 않는다.
+
+## 저장 입출금 출처
+
+- 기존 `sales/cashflow` 응답은 `origin: { source, demoThrough }`를 추가한다. 출처 조회는 `IntegrationService.financialOrigin(storeId)` 계약을 사용하며 sales가 다른 도메인의 repository를 읽지 않는다. 업무 경계는 [금융 수신 계약과 데모 분리](domain.md#금융-수신-계약과-데모-분리)를 따른다.
+- `DEMO`는 명시된 시연 저장 기록, `STORED_UNVERIFIED`는 출처 누락·혼합·실제 수집 미검증이다. 실제 금융 수집을 뜻하는 응답 코드는 제공하지 않는다. 금액·미수신 null·연동 상태·마지막 동기화 판단은 기존 API 계약을 유지한다.
