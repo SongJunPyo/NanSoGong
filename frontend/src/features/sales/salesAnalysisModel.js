@@ -136,7 +136,7 @@ export const suggestionStatusLabel = (status) => (status ? SUGGESTION_STATUS_LAB
 export function actionLink({ type, suggestionId }) {
   if (type === 'COUPON') return suggestionId ? { to: `/promotions/${suggestionId}`, label: '이 프로모션 검토하기' } : { to: '/promotions', label: '프로모션 추천 보기' }
   if (type === 'PURCHASE') return { to: '/orders/recommendation', label: suggestionId ? '이 발주 추천 검토하기' : '발주 추천 보기' }
-  if (type === 'MENU') return { to: '/menu/recommendations', label: suggestionId ? '이 메뉴 추천 검토하기' : '메뉴 추천 보기' }
+  if (type === 'MENU') return { to: suggestionId ? `/menu/recommendations?suggestionId=${encodeURIComponent(suggestionId)}` : '/menu/recommendations', label: suggestionId ? '이 메뉴 추천 검토하기' : '메뉴 추천 보기' }
   return null
 }
 
