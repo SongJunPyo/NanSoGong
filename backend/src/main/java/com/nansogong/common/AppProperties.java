@@ -99,12 +99,23 @@ public record AppProperties(
             @NotBlank String kakaoBaseUrl,
             String kakaoRestApiKey,
             String kmaServiceKey,
-            @NotBlank String tourBaseUrl
+            @NotBlank String tourBaseUrl,
+            // 토스플레이스 Open API (#351). 키는 앱 하나의 키 쌍(x-access-key · x-secret-key)이라 모든 가맹점에 같은 값을 쓴다.
+            // 키는 일부러 @NotBlank 없음: 비어도 서버는 뜨고, 토스를 부르는 기능만 503
+            @NotBlank String tossplaceBaseUrl,
+            String tossplaceAccessKey,
+            String tossplaceAccessSecret
     ) {
         public boolean kakaoMock() { return isMock(kakaoBaseUrl, "/kakao"); }
         public boolean kmaMock() { return isMock(kmaBaseUrl, "/kma"); }
         public boolean tourMock() { return isMock(tourBaseUrl, "/tour"); }
         public boolean naverMock() { return isMock(naverDatalabBaseUrl, "/naver/v1/datalab"); }
+        public boolean tossplaceMock() { return isMock(tossplaceBaseUrl, "/tossplace/api-public/openapi/v1"); }
+        /** 키 두 개가 다 있어야 토스를 부른다 (목업은 키 없이도 부른다) */
+        public boolean tossplaceConfigured() {
+            return tossplaceMock() || (tossplaceAccessKey != null && !tossplaceAccessKey.isBlank()
+                    && tossplaceAccessSecret != null && !tossplaceAccessSecret.isBlank());
+        }
 
         private static boolean isMock(String baseUrl, String path) {
             URI uri = URI.create(baseUrl);
