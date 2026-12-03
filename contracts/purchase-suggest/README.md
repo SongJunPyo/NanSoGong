@@ -114,7 +114,7 @@ Python(`ai/tests/test_purchase_contracts.py`)과 Java(`PurchaseSuggestContractTe
 | `ARRIVAL_TOO_LATE` | `expectedArrival` > `neededBy` |
 | `SUBSTITUTE_NOT_ALLOWED` | 대안 상품이 대체 허용 조건(브랜드 · 규격 · 보관)에 맞지 않음 |
 | `ALTERNATIVE_UNCONFIRMED` | 대안 사유가 확인되지 않음 (예: 이 작업에서 처리한 지정 상품 조회가 품절이 아니었음) |
-| `DUPLICATE_PRODUCT` | 다른 품목 줄이 이미 고른 상품 · 옵션 (실행기 `PLACE_ORDER` 는 같은 상품 · 옵션 두 줄을 거절한다). 둘째 줄에 붙는다 |
+| `DUPLICATE_PRODUCT` | 다른 품목 줄이 이미 고른 상품 · 옵션 (실행기 `PLACE_ORDER` 는 같은 상품 · 옵션 두 줄을 거절한다). 둘째 줄에 붙는다. Python 은 검증 전에 같은 상품 · 옵션의 뒤 품목을 빼서 보내지 않는다 (`checks.outcome` = `DUPLICATE_PRODUCT`) |
 
 - 코드는 Python 이 문자열로 받습니다 (모르는 코드가 와도 결과 전체를 버리지 않는다). `message` 는 사장님에게 그대로 보여 줄 수 있는 문장입니다.
 - `calculated` 는 계산할 수 있을 때만 주고, 아니면 `null` 입니다. 총액 = 줄 금액 합 + 배송비 합.
@@ -126,7 +126,7 @@ Python(`ai/tests/test_purchase_contracts.py`)과 Java(`PurchaseSuggestContractTe
 - `payload` = 검증을 통과한 계획 + Spring 이 계산한 `items[].lineAmount` · `totalAmount`.
 - `evidence`
   - `needs`: 품목별 필요량 근거 (맥락 값 사본)
-  - `checks`: 필요량이 있는 품목마다 지정 상품 확인 결과 `{ itemId, productRef, outcome, planned }`. `outcome` 은 **지정 상품**을 확인한 결과다: `OK` · 위 `alternative.reason` 코드 · `DESIGNATED_URL_ONLY` · `UNIT_UNKNOWN`(상품 포장 단위를 품목 관리 단위로 바꿀 수 없음) · `OPTION_UNKNOWN`(살 옵션을 정할 수 없음) · `PRODUCT_DATA_INVALID`(조회 결과를 계획에 쓸 수 없음: 요청과 다른 `productId` · 빈 상품명 · 빈 판매자). `planned` 는 계획에 넣었는지다. `outcome` 이 `alternative.reason` 코드일 때 `planned: true` 면 대안 상품으로 계획했고, `false` 면 쓸 수 있는 대안이 없었다 (따로 `NO_CANDIDATE` 코드를 두지 않는다). 대안을 찾았지만 Spring 검증에서 떨어져 뺐을 때만 `rejectedCode`(떨어진 검증 코드) 칸이 더 붙는다
+  - `checks`: 필요량이 있는 품목마다 지정 상품 확인 결과 `{ itemId, productRef, outcome, planned }`. `outcome` 은 **지정 상품**을 확인한 결과다: `OK` · 위 `alternative.reason` 코드 · `DESIGNATED_URL_ONLY` · `UNIT_UNKNOWN`(상품 포장 단위를 품목 관리 단위로 바꿀 수 없음) · `OPTION_UNKNOWN`(살 옵션을 정할 수 없음) · `PRODUCT_DATA_INVALID`(조회 결과를 계획에 쓸 수 없음: 요청과 다른 `productId` · 빈 상품명 · 빈 판매자) · `DUPLICATE_PRODUCT`(앞 품목이 같은 상품 · 옵션을 이미 계획해 뺌). `planned` 는 계획에 넣었는지다. `outcome` 이 `alternative.reason` 코드일 때 `planned: true` 면 대안 상품으로 계획했고, `false` 면 쓸 수 있는 대안이 없었다 (따로 `NO_CANDIDATE` 코드를 두지 않는다). 대안을 찾았지만 Spring 검증에서 떨어져 뺐을 때만 `rejectedCode`(떨어진 검증 코드) 칸이 더 붙는다
   - `validation`: 통과한 검증 응답
 - 저장은 검증 통과(`PENDING`)만 합니다. 쿠폰과 달리 보류(`NEEDS_FIX`) 제안을 만들지 않습니다.
 

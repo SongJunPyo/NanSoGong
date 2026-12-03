@@ -22,6 +22,7 @@ Spring 검증에서 아는 것(지정 상품이 가격 기준 초과 · 도착 �
   선택기 답은 믿지 않는다: 검색 결과에 없는 번호 · 품절 · 지정 상품은 버리고, 조회는 품목당 MAX_CANDIDATE_LOOKUPS 번까지만 한다.
 - 싼 것 고르기는 코드가 한다: 다시 조회한 후보 중 쓸 수 있는 것(필요일 · 최대 가격 안)에서 배송비를 포함한 총비용이 가장 싼 것.
   한 주문에 같은 상품이 두 줄 들어가지 않게, 다른 품목의 지정 상품 · 이미 계획한 상품은 후보에서 뺀다.
+  두 품목의 지정 상품 · 옵션이 같으면 검증 전에 앞 품목만 계획하고 뒤 품목은 뺀다 (DUPLICATE_PRODUCT).
 - 수량 · 금액 · 가격 기준 · 도착일 · 대체 허용 조건은 Spring 검증 API 가 다시 계산한다.
 - 조회 · 검색 · 후보 고르기는 한 번에 한 단계씩 한다. 호출 하나가 최대 1분까지 걸릴 수 있어, 단계마다 체크포인트 · 작업 기한 연장이 되게 한다.
 - 검증을 통과한 계획만 저장한다. 쿠폰과 달리 보류(NEEDS_FIX) 제안을 만들지 않는다 (승인할 수 없는 제안을 남기지 않는다).
@@ -114,6 +115,7 @@ class CheckOutcome(StrEnum):
     UNIT_UNKNOWN = "UNIT_UNKNOWN"                   # 상품 포장 단위를 품목 관리 단위로 바꿀 수 없음
     OPTION_UNKNOWN = "OPTION_UNKNOWN"               # 살 옵션을 정할 수 없음 (설정한 옵션이 상품에 없음 · 설정이 없고 상품 옵션이 여럿)
     PRODUCT_DATA_INVALID = "PRODUCT_DATA_INVALID"   # 조회 결과를 계획에 쓸 수 없음 (다른 상품 번호 · 빈 이름 · 빈 판매자)
+    DUPLICATE_PRODUCT = "DUPLICATE_PRODUCT"         # 앞 품목이 같은 상품 · 옵션을 이미 계획함 (한 주문에 한 줄만, Spring 검증과 같은 코드)
 
 
 # 대안을 찾아도 되는 확인된 사유 (계약 alternative.reason). 앞 셋은 상품 조회에서, 뒤 둘은 Spring 검증에서 안다
@@ -277,6 +279,7 @@ REASON_TEXT = {
     CheckOutcome.UNIT_UNKNOWN: "상품 포장 단위 확인 필요",
     CheckOutcome.OPTION_UNKNOWN: "상품 옵션 확인 필요",
     CheckOutcome.PRODUCT_DATA_INVALID: "상품 정보 확인 필요",
+    CheckOutcome.DUPLICATE_PRODUCT: "다른 품목과 같은 상품",
 }
 REPLACED_LABEL = "대안 상품으로 고른 품목"
 MISSING_LABEL = "이번 발주에서 빠진 품목"
@@ -507,8 +510,18 @@ def build_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpoi
         # 줄 순서는 맥락의 품목 순서로 맞춘다 (대안으로 바꾼 줄이 뒤로 밀리지 않게)
         order = {item["itemId"]: index for index, item in enumerate(state["context"]["items"])}
         lines = sorted(state["lines"], key=lambda line: order[line["itemId"]])
-        plan = PurchasePlan(supplier_id=state["context"]["supplier"]["supplierId"], items=lines)
-        return {"plan": plan.model_dump(mode="json")}
+        # 한 주문에 같은 상품 · 옵션은 한 줄만 (실행기 PLACE_ORDER). 두 품목의 지정 상품이 같으면 앞 품목만 계획하고 뒤 품목은 뺀다.
+        # Spring 검증도 둘째 줄을 DUPLICATE_PRODUCT 로 거절하는데, 그 코드는 고칠 수 없는 실패라 작업 전체가 끝나므로 검증 전에 뺀다
+        kept, seen, checks = [], set(), state["checks"]
+        for line in lines:
+            key = (line["productRef"], line["optionId"])
+            if key in seen:
+                checks = _put_check(checks, _check(line["itemId"], line["productRef"], CheckOutcome.DUPLICATE_PRODUCT, planned=False))
+                continue
+            seen.add(key)
+            kept.append(line)
+        plan = PurchasePlan(supplier_id=state["context"]["supplier"]["supplierId"], items=kept)
+        return {"plan": plan.model_dump(mode="json"), "lines": kept, "checks": checks}
 
     def validate(state: PurchaseState) -> dict:
         validation = spring.validate_purchase_plan(state["job_id"], PurchasePlan.model_validate(state["plan"]))
