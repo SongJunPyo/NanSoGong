@@ -75,6 +75,26 @@ export const DRAFT_LINE_NOTE = {
 const OPTION_DRAFT_LINE_NOTE = { ...DRAFT_LINE_NOTE, INVALID_QTY: '사용량이 올바르지 않아요. 0이 아닌 값으로 입력해 주세요.' }
 
 export const COST_STATUS_LABEL = { COMPLETE: '계산 완료', MISSING_COST: '단가 보완 필요', NO_RECIPE: '레시피 등록 필요' }
+
+/**
+ * 포장 · 배달 원가 한 줄 (#357). 원가 칸은 매장 주문 기준이고, 포장 · 배달 전용 줄(컵 · 뚜껑 등)이 있으면 포장 원가가 달라진다.
+ * 매장과 같으면 '' (따로 보여 주지 않는다). 단가가 없는 품목이 있으면 그 품목을 알려 준다.
+ */
+export function takeoutCostText(cost) {
+  const takeout = cost?.takeout
+  if (!takeout) return ''
+  if (takeout.status === 'MISSING_COST') {
+    // 매장 기준에서 이미 알려 준 품목은 빼고, 포장 · 배달 줄에만 있는 품목만 알려 준다
+    const already = cost.missingCostItemIds ?? []
+    const extra = takeout.lines.filter((line) => takeout.missingCostItemIds.includes(line.itemId) && !already.includes(line.itemId))
+    return extra.length ? '포장 · 배달 원가: 단가가 없는 품목 ' + extra.map((line) => line.itemName).join(', ') : ''
+  }
+  if (takeout.status !== 'COMPLETE' || cost.status !== 'COMPLETE') return ''
+  if (Number(takeout.cost) === Number(cost.cost)) return ''
+  const won = (value) => Math.round(Number(value)).toLocaleString('ko-KR') + '원'
+  const rate = takeout.costRate == null ? '' : ' · 원가율 ' + Number(takeout.costRate).toFixed(1) + '%'
+  return '포장 · 배달 원가 ' + won(takeout.cost) + rate + ' · 1개당 이익 ' + won(takeout.grossProfit)
+}
 export const NEW_DAYS = 7
 
 export const unitLabel = (unit) => UNIT_LABEL[unit] ?? unit ?? ''

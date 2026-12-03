@@ -8,6 +8,7 @@ import com.nansogong.model.Menu;
 import com.nansogong.model.RecipeAppliesTo;
 import com.nansogong.model.RecipeItem;
 import com.nansogong.model.RecipeSource;
+import com.nansogong.model.SalesOrderType;
 import com.nansogong.model.SuggestionType;
 import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.RecipeItemRepository;
@@ -109,8 +110,8 @@ public class RecipeService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "메뉴 레시피에는 재료가 한 줄 이상 있어야 합니다. 재고를 쓰지 않는 메뉴는 POS 메뉴 연결에서 '제외'로 두세요");
         }
-        // 지금 usageOf 는 ALL 줄만 읽는다: 주문 유형 전용 줄만 있으면 차감할 때 레시피 없음(NEEDS_FIX)이 된다.
-        // 주문 유형별 계산이 생기기 전까지는 기본 메뉴에 ALL 줄이 한 줄 이상 있어야 한다
+        // 주문 유형을 모르는 판매(UNKNOWN)는 ALL 줄만 쓴다 (#357). 전용 줄만 있으면 그 판매가 레시피 없음(NEEDS_FIX)이 되고
+        // 매장 기준 원가도 비게 되므로, 기본 메뉴에는 ALL 줄이 한 줄 이상 있어야 한다
         if (!menu.isOption() && lines.stream().noneMatch(line -> line.appliesTo() == null || line.appliesTo() == RecipeAppliesTo.ALL)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "메뉴 레시피에는 전체(ALL) 주문에 쓰는 재료가 한 줄 이상 있어야 합니다");
@@ -155,7 +156,7 @@ public class RecipeService {
      * 사용량 = 기본 레시피 + Σ(옵션 레시피 × 옵션 qty). 판매 수량을 곱하는 건 부르는 쪽(준표)이 한다.
      *
      * - at: 판매 시각. 레시피가 바뀌었어도 그 판매 당시 레시피로 계산한다 (valid_from ~ valid_to)
-     * - 지금은 applies_to = ALL 행만 계산한다. 매장/포장 구분은 주문 유형을 받게 되면 추가 (3주차 예정)
+     * - applies_to = ALL 행만 계산한다. 주문 유형 전용 줄까지 쓰려면 orderType 을 받는 usageOf (#357)
      * - 결과가 비어 있으면 기본 레시피가 없다는 뜻 → 부르는 쪽에서 NEEDS_FIX
      * - 사용량이 정확히 0 이 된 품목은 뺀다 (예: 디카페인 변경으로 원두 -18 + 18)
      *
@@ -163,12 +164,23 @@ public class RecipeService {
      */
     @Transactional(readOnly = true)
     public Map<Long, BigDecimal> usageOf(Long menuId, List<OptionQty> options, Instant at) {
+        return usageOf(menuId, options, (SalesOrderType) null, at);
+    }
+
+    /**
+     * usageOf 와 같고, 판매 주문 유형의 전용 줄도 더한다 (#313 결정 A, #357). 기본 · 옵션 레시피 모두 같은 규칙이다.
+     * - DINE_IN → ALL + 매장(DINE_IN) 줄, TAKEOUT · DELIVERY → ALL + 포장 · 배달(TAKEOUT_DELIVERY) 줄
+     * - UNKNOWN · null → ALL 줄만 (주문 유형을 모르면 전용 줄을 빼지 않는다)
+     * - 기본 레시피(위 줄들 중)가 없으면 빈 맵 → 부르는 쪽에서 NEEDS_FIX
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, BigDecimal> usageOf(Long menuId, List<OptionQty> options, SalesOrderType orderType, Instant at) {
         Set<Long> menuIds = new HashSet<>();
         menuIds.add(menuId);
         options.stream().map(OptionQty::menuId).filter(Objects::nonNull).forEach(menuIds::add);
 
         Map<Long, List<RecipeItem>> recipeByMenu = new HashMap<>();
-        for (RecipeItem r : recipeItemRepository.findValidAt(menuIds, RecipeAppliesTo.ALL, at)) {
+        for (RecipeItem r : findValidAt(menuIds, recipeTypeOf(orderType), at)) {
             recipeByMenu.computeIfAbsent(r.getMenuId(), k -> new java.util.ArrayList<>()).add(r);
         }
 
@@ -215,11 +227,42 @@ public class RecipeService {
      */
     @Transactional(readOnly = true)
     public Map<Long, Map<Long, BigDecimal>> baseUsageOf(Collection<Long> menuIds, Instant at) {
+        return baseUsageOf(menuIds, null, at);
+    }
+
+    /**
+     * baseUsageOf 와 같고, 레시피 주문 유형(DINE_IN · TAKEOUT_DELIVERY)의 전용 줄도 더한다 (#357, 매장 · 포장 원가).
+     * orderType 이 null 이거나 ALL 이면 ALL 줄만이다.
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, Map<Long, BigDecimal>> baseUsageOf(Collection<Long> menuIds, RecipeAppliesTo orderType, Instant at) {
         if (menuIds.isEmpty()) {
             return Map.of();
         }
+        return baseUsage(menuIds, findValidAt(menuIds, orderType, at));
+    }
+
+    /**
+     * 매장(ALL + DINE_IN 줄) · 포장 · 배달(ALL + TAKEOUT_DELIVERY 줄) 기본 사용량을 레시피 쿼리 한 번으로 (#357, 원가 일괄 계산).
+     * baseUsageOf(menuIds, DINE_IN, at) · baseUsageOf(menuIds, TAKEOUT_DELIVERY, at) 를 각각 부른 결과와 같다.
+     *
+     * @return DINE_IN · TAKEOUT_DELIVERY → (menuId → (itemId → 관리 단위 사용량))
+     */
+    @Transactional(readOnly = true)
+    public Map<RecipeAppliesTo, Map<Long, Map<Long, BigDecimal>>> baseUsageByOrderType(Collection<Long> menuIds, Instant at) {
+        if (menuIds.isEmpty()) {
+            return Map.of(RecipeAppliesTo.DINE_IN, Map.of(), RecipeAppliesTo.TAKEOUT_DELIVERY, Map.of());
+        }
+        List<RecipeItem> rows = recipeItemRepository.findValidAtIn(menuIds, List.of(RecipeAppliesTo.values()), at);
+        return Map.of(
+                RecipeAppliesTo.DINE_IN, baseUsage(menuIds, rows.stream().filter(r -> r.getAppliesTo() != RecipeAppliesTo.TAKEOUT_DELIVERY).toList()),
+                RecipeAppliesTo.TAKEOUT_DELIVERY, baseUsage(menuIds, rows.stream().filter(r -> r.getAppliesTo() != RecipeAppliesTo.DINE_IN).toList()));
+    }
+
+    /** 레시피 행 → menuId(받은 순서) → 기본 사용량. 행이 없는 메뉴는 빠진다 */
+    private Map<Long, Map<Long, BigDecimal>> baseUsage(Collection<Long> menuIds, List<RecipeItem> rows) {
         Map<Long, List<RecipeItem>> recipeByMenu = new HashMap<>();
-        for (RecipeItem r : recipeItemRepository.findValidAt(menuIds, RecipeAppliesTo.ALL, at)) {
+        for (RecipeItem r : rows) {
             recipeByMenu.computeIfAbsent(r.getMenuId(), k -> new java.util.ArrayList<>()).add(r);
         }
         Map<Long, Map<Long, BigDecimal>> result = new LinkedHashMap<>();
@@ -234,6 +277,29 @@ public class RecipeService {
             result.put(menuId, usage);
         }
         return result;
+    }
+
+    /**
+     * 판매 주문 유형 → 레시피 주문 유형 (#313 결정 A). 매장 → DINE_IN, 포장 · 배달 → TAKEOUT_DELIVERY,
+     * 모름(UNKNOWN · null) → null (ALL 줄만 쓴다)
+     */
+    public static RecipeAppliesTo recipeTypeOf(SalesOrderType orderType) {
+        if (orderType == null) {
+            return null;
+        }
+        return switch (orderType) {
+            case DINE_IN -> RecipeAppliesTo.DINE_IN;
+            case TAKEOUT, DELIVERY -> RecipeAppliesTo.TAKEOUT_DELIVERY;
+            case UNKNOWN -> null;
+        };
+    }
+
+    /** at 시각의 레시피 행: ALL 줄 + recipeType 전용 줄 (null · ALL 이면 ALL 줄만) */
+    private List<RecipeItem> findValidAt(Collection<Long> menuIds, RecipeAppliesTo recipeType, Instant at) {
+        if (recipeType == null || recipeType == RecipeAppliesTo.ALL) {
+            return recipeItemRepository.findValidAt(menuIds, RecipeAppliesTo.ALL, at);
+        }
+        return recipeItemRepository.findValidAtIn(menuIds, List.of(RecipeAppliesTo.ALL, recipeType), at);
     }
 
     /** 레시피 행들의 수량 × times 를 품목별로 더한다 */

@@ -66,7 +66,8 @@
 | 메뉴 | `MenuService.findPosTargets(storeId, Collection<Long> menuIds)` | POS 메뉴 연결에 쓰는 앱 메뉴 정보 `Map<menuId, MenuPosTarget>` (이름 · 옵션이면 기본 메뉴 번호 · 지금 레시피 유무). 없거나 다른 매장 메뉴는 빠진다 |
 | 메뉴 | `MenuService.findSimilarMenus(storeId, List<MenuSimilarQuery> queries, limit)` | 이름 여러 개의 비슷한 메뉴 후보를 쿼리 한 번으로 → `List<List<MenuPosCandidate>>` (queries 와 같은 순서, 이름마다 유사도 높은 순, 유사도 0 · 비활성 메뉴는 빠진다). `parentMenuId` 가 null 이면 기본 메뉴 중에서, 있으면 그 메뉴의 옵션 중에서 찾는다 |
 | 연동 | `PosMenuMappingService.addUnmappedIfAbsent(storeId, integrationId, posMenuCode, posOptionCode, posName)` | 연결 행이 없으면 `UNMAPPED` 로 추가, 있으면 그대로 (동시에 불러도 하나). 코드가 100자를 넘으면 건너뛰고, 이름이 비었거나 100자를 넘으면 코드를 이름으로 쓴다. 부르는 쪽 트랜잭션에 묶인다 |
-| 메뉴 | `RecipeService.usageOf(menuId, List<OptionQty> options, at)` | **메뉴 1개 기준** 품목별 사용량 `Map<itemId, BigDecimal>` |
+| 메뉴 | `RecipeService.usageOf(menuId, List<OptionQty> options, at)` | **메뉴 1개 기준** 품목별 사용량 `Map<itemId, BigDecimal>`. `ALL` 줄만 읽는다 |
+| 메뉴 | `RecipeService.usageOf(menuId, List<OptionQty> options, SalesOrderType orderType, at)` | 위와 같고 판매 주문 유형의 전용 줄도 더한다 (#357): `DINE_IN` → `ALL` + 매장 줄, `TAKEOUT` · `DELIVERY` → `ALL` + 포장 · 배달 줄, `UNKNOWN` · `null` → `ALL` 줄만. 기본 · 옵션 레시피 모두 같은 규칙이다 |
 | 메뉴 | `RecipeService.baseUsageByMenu(storeId, at)` | 매장 **기본 메뉴별 1개당** 품목 사용량 `Map<menuId, Map<itemId, BigDecimal>>` (메뉴 번호 순, #129 재고 운영 기준용). 메뉴마다 `usageOf(menuId, List.of(), at)` 를 부른 것과 같다: `at` 시점 레시피 · `applies_to = ALL` 행만 · 0 이 된 품목 빠짐. 옵션 메뉴 · 판매 중지(`INACTIVE`) · 삭제된 메뉴(`deleted_at`) · 기본 레시피가 없는 메뉴는 빠지고 품절(`SOLD_OUT`)은 들어간다 (대상은 `MenuService.forecastMenus` 와 같은 `MenuRepository.findOperatingBaseMenus`, #274). 쿼리는 메뉴 수와 관계없이 두 번. 매장 권한은 부르는 쪽이 확인한다 |
 | 메뉴 | `MenuCostService.unitCostsAt(storeId, Collection<Long> itemIds, at)` | 품목별로 `at` 이하 가장 최근 관리 단위 단가 `Map<itemId, BigDecimal>`. 단가 기록이 없거나 다른 매장 품목은 빠진다. 미래부터 적용되는 단가는 쓰지 않는다 |
 | 메뉴 | `MenuCostService.getCosts(memberId, storeId, Collection<Long> menuIds, at)` | 메뉴 번호 여러 개의 원가 `Map<menuId, MenuCostResponse>` (받은 순서, #337 쿠폰 제안용). 매장 권한은 한 번만 확인하고(남의 매장 403), 메뉴마다 `getCost` 와 같은 결과다. 없는 메뉴 · 다른 매장 메뉴는 404 대신 빠진다. 쿼리는 메뉴 수와 관계없이 메뉴 · 레시피 · 품목 · 단가 한 번씩이다 |
@@ -443,10 +444,13 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계와 끝내 안 온 수량의 정리
 - 레시피는 저장 시각부터 적용한다(`valid_from`). 단, 메뉴(또는 옵션)의 **첫 레시피**(닫힌 행도 없을 때)는 1970-01-01(`Instant.EPOCH`)부터 적용해서 저장 전에 팔린 판매에도 쓴다. 신메뉴가 POS 에서 먼저 팔리고 레시피를 나중에 넣어도 `NEEDS_FIX` 재시도에서 차감되고, 지난 날짜 원가도 계산된다. 지웠다가 다시 넣은 옵션 레시피는 첫 레시피가 아니다. 이미 `DONE` 인 판매는 다시 차감하지 않는다.
 - 판매 차감이 빈 결과 · 음수 사용량을 받지 않게 저장할 때 막는다 (판매 차감의 판정은 [판매 → 재고 차감](#판매--재고-차감)).
   - 기본 메뉴 레시피는 재료가 한 줄 이상이어야 한다. 빈 목록이면 400. 재고를 쓰지 않는 메뉴는 POS 메뉴 연결에서 '제외'로 둔다.
-  - 기본 메뉴 레시피에는 전체 주문(`ALL`) 줄이 한 줄 이상 있어야 한다. 주문 유형 전용 줄만 있으면 400 (`usageOf` 가 `ALL` 줄만 읽는 동안 그대로 두면 판매가 모두 `NEEDS_FIX` 가 된다).
+  - 기본 메뉴 레시피에는 전체 주문(`ALL`) 줄이 한 줄 이상 있어야 한다. 주문 유형 전용 줄만 있으면 400 (주문 유형을 모르는 판매는 `ALL` 줄만 쓰므로 그 판매가 `NEEDS_FIX` 가 되고, 매장 기준 원가도 비게 된다).
   - 옵션 레시피는 기본 레시피 대비 증감량이다. 빈 목록으로 저장하면 옵션 레시피를 지운다 (재료 변화 없음).
   - 기본 레시피 + 옵션 1개를 주문 유형(매장 / 포장 · 배달)마다 더해 음수가 되는 품목이 있으면 400. 옵션을 저장할 때는 지금 기본 레시피와, 기본 레시피를 저장할 때는 지금 옵션들과 맞춰 본다. 0이 되는 것은 된다 (예: 디카페인 변경의 원두 −18).
   - 옵션 여러 개 · 수량 2 이상을 함께 고른 판매에서 생기는 음수는 저장할 때 막을 수 없어서 판매 차감이 `NEEDS_FIX` 로 둔다.
+- 주문 유형 전용 줄(매장 `DINE_IN` / 포장 · 배달 `TAKEOUT_DELIVERY`, 예: 포장 컵 · 뚜껑)은 그 주문 유형의 사용량 · 원가에 더한다 (#313 결정 A, #357). 판매 주문 유형과의 대응은 [계약 표](#도메인-사이-메서드-계약)의 `usageOf(…, orderType, at)` 와 같다.
+  - 메뉴 원가(`MenuCostService`, 원가 화면 · 메뉴 개선 추천 · 쿠폰 · 신메뉴 참고 판매가)는 **매장 기준**(`ALL` + 매장 줄)이다. 포장 · 배달 원가(`ALL` + 포장 · 배달 줄)는 응답의 `takeout` 에 참고로 준다 (레시피가 없으면 `null`, 포장 줄에만 단가가 없으면 `takeout.status = MISSING_COST`).
+  - 재고 운영 기준이 쓰는 기본 사용량(`baseUsageByMenu`)은 아직 `ALL` 줄만이다. 포장재를 넣는 방식은 #327 에서 정한다.
 
 ## 신메뉴 추천
 
@@ -467,7 +471,7 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
 
 원가 · 이익이 나빠진 메뉴의 AI 개선 방향 추천(UF-16 2단계, 구현-4-5, 결정 #122 · #185)이다. 판매량 부진은 다루지 않는다 (쿠폰 추천이 다룬다). 화면 API는 `GET /api/stores/{storeId}/menus/improve-candidates`(후보), `/menus/{menuId}/improve-suggestions`(시작 · 목록 · `…/{suggestionId}` 상세), `PUT /menus/settings/group-cost-rates`(그룹별 목표 원가율)이다. Python 과 주고받는 모양은 [계약 예시](../../contracts/menu-improve/README.md)에 있다.
 
-1. **목표 원가율 그룹**: 우유 없는 음료(`DRINK`) · 우유 든 음료(`MILK_DRINK`) · 디저트(`DESSERT`). 카테고리 상위 분류가 푸드면 디저트, 음료면 지금 기본 레시피(`ALL`)에 품목 분류(`item.category`)가 `유제품`인 재료가 있을 때 우유 든 음료다. 카테고리를 등록하지 않은 메뉴는 그룹이 없다.
+1. **목표 원가율 그룹**: 우유 없는 음료(`DRINK`) · 우유 든 음료(`MILK_DRINK`) · 디저트(`DESSERT`). 카테고리 상위 분류가 푸드면 디저트, 음료면 지금 매장 기준 레시피(`ALL` + 매장 줄)에 품목 분류(`item.category`)가 `유제품`인 재료가 있을 때 우유 든 음료다. 카테고리를 등록하지 않은 메뉴는 그룹이 없다.
    - 적용 값: 그룹 값(`menu_setting.*_cost_rate`) → 없으면 매장 기본값(`target_cost_rate`) → 없으면 30%. 서버 기본값을 쓰면 `targetCostRateDefault: true`.
    - 그룹 값 저장은 세 칸을 한 번에 바꾼다 (보내지 않은 칸은 비운다). 기본값 저장(`PUT /menus/settings`)은 그룹 값을 건드리지 않는다. 신메뉴 추천은 매장 기본값만 쓴다.
 2. **후보**: 판매 중인 기본 메뉴(삭제 · 판매 중지 제외, 품절은 포함) 중 하나라도 맞으면 후보다.

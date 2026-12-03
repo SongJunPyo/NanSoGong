@@ -8,6 +8,7 @@ import com.nansogong.dto.ReceiptCostLine;
 import com.nansogong.model.ItemCost;
 import com.nansogong.model.ItemCostSource;
 import com.nansogong.model.Menu;
+import com.nansogong.model.RecipeAppliesTo;
 import com.nansogong.repository.ItemCostRepository;
 import com.nansogong.repository.MenuRepository;
 import lombok.RequiredArgsConstructor;
@@ -215,25 +216,44 @@ public class MenuCostService {
     @Transactional(readOnly = true)
     public Map<Long, MenuCostResponse> costsAt(Long storeId, Collection<Menu> menus, Instant at) {
         Instant asOf = at == null ? Instant.now() : at;
-        Map<Long, Map<Long, BigDecimal>> usageByMenu = recipeService.baseUsageOf(menus.stream().map(Menu::getId).toList(), asOf);
+        List<Long> menuIds = menus.stream().map(Menu::getId).toList();
+        // 매장 기준(ALL + 매장 줄)과 포장 · 배달(ALL + 포장 · 배달 줄) 사용량 (#357)
+        Map<RecipeAppliesTo, Map<Long, Map<Long, BigDecimal>>> byType = recipeService.baseUsageByOrderType(menuIds, asOf);   // 레시피 쿼리 한 번
+        Map<Long, Map<Long, BigDecimal>> dineIn = byType.get(RecipeAppliesTo.DINE_IN);
+        Map<Long, Map<Long, BigDecimal>> takeout = byType.get(RecipeAppliesTo.TAKEOUT_DELIVERY);
         Set<Long> itemIds = new HashSet<>();
-        usageByMenu.values().forEach(usage -> itemIds.addAll(usage.keySet()));
+        dineIn.values().forEach(usage -> itemIds.addAll(usage.keySet()));
+        takeout.values().forEach(usage -> itemIds.addAll(usage.keySet()));
         Map<Long, InventoryItemResponse> items = inventoryItemService.getItemsByIds(storeId, itemIds);   // 품목은 한 번에 조회
         Map<Long, BigDecimal> unitCosts = unitCostsAt(storeId, itemIds, asOf);                           // 단가도 한 번에
         Map<Long, MenuCostResponse> result = new LinkedHashMap<>();
         for (Menu menu : menus) {
-            result.put(menu.getId(), costOf(menu, usageByMenu.getOrDefault(menu.getId(), Map.of()), items, unitCosts, asOf));
+            result.put(menu.getId(), costOf(menu, dineIn.getOrDefault(menu.getId(), Map.of()),
+                    takeout.getOrDefault(menu.getId(), Map.of()), items, unitCosts, asOf));
         }
         return result;
     }
 
-    private static MenuCostResponse costOf(Menu menu, Map<Long, BigDecimal> menuUsage, Map<Long, InventoryItemResponse> items,
-                                           Map<Long, BigDecimal> unitCosts, Instant asOf) {
-        Long menuId = menu.getId();
+    private static MenuCostResponse costOf(Menu menu, Map<Long, BigDecimal> dineInUsage, Map<Long, BigDecimal> takeoutUsage,
+                                           Map<Long, InventoryItemResponse> items, Map<Long, BigDecimal> unitCosts, Instant asOf) {
+        Calc dineIn = calc(menu, dineInUsage, items, unitCosts);
+        Calc takeout = calc(menu, takeoutUsage, items, unitCosts);
+        // 기본 레시피는 ALL 줄이 있어야 저장되므로, 매장 기준이 NO_RECIPE 면 포장도 레시피가 없다
+        MenuCostResponse.Takeout takeoutCost = dineIn.status() == Status.NO_RECIPE ? null
+                : new MenuCostResponse.Takeout(takeout.cost(), takeout.costRate(), takeout.grossProfit(), takeout.status(),
+                        takeout.lines(), takeout.missing());
+        return new MenuCostResponse(menu.getId(), menu.getName(), menu.getPrice(), dineIn.cost(), dineIn.costRate(),
+                dineIn.grossProfit(), dineIn.status(), dineIn.lines(), dineIn.missing(), asOf, takeoutCost);
+    }
+
+    /** 사용량 하나(매장 · 포장)의 원가 계산 결과 */
+    private record Calc(BigDecimal cost, BigDecimal costRate, BigDecimal grossProfit, Status status, List<Line> lines, List<Long> missing) {}
+
+    private static Calc calc(Menu menu, Map<Long, BigDecimal> menuUsage, Map<Long, InventoryItemResponse> items,
+                             Map<Long, BigDecimal> unitCosts) {
         Map<Long, BigDecimal> usage = new TreeMap<>(menuUsage);   // 품목 번호 순
         if (usage.isEmpty()) {
-            return new MenuCostResponse(menuId, menu.getName(), menu.getPrice(), null, null, null,
-                    Status.NO_RECIPE, List.of(), List.of(), asOf);
+            return new Calc(null, null, null, Status.NO_RECIPE, List.of(), List.of());
         }
         List<Line> lines = new ArrayList<>();
         List<Long> missing = new ArrayList<>();
@@ -256,8 +276,7 @@ public class MenuCostService {
         }
 
         if (!missing.isEmpty()) {
-            return new MenuCostResponse(menuId, menu.getName(), menu.getPrice(), null, null, null,
-                    Status.MISSING_COST, lines, missing, asOf);
+            return new Calc(null, null, null, Status.MISSING_COST, lines, missing);
         }
         BigDecimal cost = total.setScale(2, RoundingMode.HALF_UP);   // 금액은 DECIMAL(19,2)
         // 판매가가 0 이하(POS 에서 들어온 0원 메뉴 등)면 원가율을 계산할 수 없다 → null (0 으로 나누기 방지)
@@ -265,7 +284,6 @@ public class MenuCostService {
                 ? cost.multiply(BigDecimal.valueOf(100)).divide(menu.getPrice(), 1, RoundingMode.HALF_UP)
                 : null;
         BigDecimal grossProfit = menu.getPrice().subtract(cost);
-        return new MenuCostResponse(menuId, menu.getName(), menu.getPrice(), cost, costRate, grossProfit,
-                Status.COMPLETE, lines, List.of(), asOf);
+        return new Calc(cost, costRate, grossProfit, Status.COMPLETE, lines, List.of());
     }
 }

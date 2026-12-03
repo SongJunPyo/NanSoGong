@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   aiFailureMessage, categoryGroupText, improveEmptyMessage, raisedLines, costGroupLabel, profitChangeLine, targetRateText, draftUnitNote, groupCostRatesError, groupCostRatesForm, rateText, toGroupCostRates, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSourceLink, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
-  sameRecipe, toMenuRequest, validateMenuDraft, validateRecipeRows,
+  sameRecipe, takeoutCostText, toMenuRequest, validateMenuDraft, validateRecipeRows,
 } from './menuModel.js'
 
 const categories = [
@@ -275,4 +275,17 @@ test('옵션 초안은 수량 안내를 "0이 아닌 값"으로, 기본 메뉴 �
   assert.match(recipeRowsFromSuggestion(suggestion, { delta: true })[0].note, /0이 아닌 값/)
   assert.match(recipeRowsFromSuggestion(suggestion)[0].note, /0보다 큰 값/)
   assert.match(aiFailureMessage('BASE_MENU_NOT_FOUND'), /기본 메뉴를 먼저 확인/)
+})
+
+test('포장 · 배달 원가는 매장과 다를 때만 한 줄로 보여 준다 (#357)', () => {
+  const line = (itemId, itemName) => ({ itemId, itemName })
+  const base = { status: 'COMPLETE', cost: '772.00', missingCostItemIds: [], lines: [line(1, '원두'), line(2, '컵')] }
+  assert.equal(takeoutCostText({ ...base, takeout: null }), '')
+  assert.equal(takeoutCostText({ ...base, takeout: { status: 'COMPLETE', cost: '772.00', costRate: '17.2', grossProfit: '3728.00', lines: [], missingCostItemIds: [] } }), '')
+  assert.equal(takeoutCostText({ ...base, takeout: { status: 'COMPLETE', cost: '852.00', costRate: '18.9', grossProfit: '3648.00', lines: [], missingCostItemIds: [] } }),
+    '포장 · 배달 원가 852원 · 원가율 18.9% · 1개당 이익 3,648원')
+  const lid = { status: 'MISSING_COST', cost: null, lines: [line(1, '원두'), line(3, '뚜껑')], missingCostItemIds: [3] }
+  assert.equal(takeoutCostText({ ...base, takeout: lid }), '포장 · 배달 원가: 단가가 없는 품목 뚜껑')
+  // 매장 기준에서 이미 알려 준 품목은 다시 알리지 않는다
+  assert.equal(takeoutCostText({ ...base, status: 'MISSING_COST', missingCostItemIds: [3], takeout: lid }), '')
 })
