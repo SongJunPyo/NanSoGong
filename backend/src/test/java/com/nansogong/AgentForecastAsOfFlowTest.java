@@ -157,6 +157,26 @@ class AgentForecastAsOfFlowTest {
     }
 
     /** 기준일 startDay 실행 하나를 직접 저장한다 (dataAsOf = 그날 04:00, 14일 모두 qty) */
+    @Test
+    void 메뉴별_최근_판매는_첫_판매일과_하루_최대_판매량을_준다() {
+        // 밤라떼: 11월 29일 3잔, 12월 1일 2잔 + 3잔 (주문 두 건) → 하루 최대 5잔. 라떼는 기간 전부터 하루 1잔
+        Long bam = menuRepository.save(Menu.create(storeId, "밤라떼", "커피", new BigDecimal("5500"), MenuSource.MANUAL)).getId();
+        PosMenuMapping m = PosMenuMapping.unmapped(storeId, posId, "B1", "", "B1");
+        m.mapTo(bam);
+        mappingRepository.save(m);
+        ForecastTestData.sale(jdbc, storeId, posId, "B-1129", LocalDate.of(2026, 11, 29).atTime(10, 0).atZone(KST).toOffsetDateTime(), "B1", 3);
+        ForecastTestData.sale(jdbc, storeId, posId, "B-1201a", LocalDate.of(2026, 12, 1).atTime(10, 0).atZone(KST).toOffsetDateTime(), "B1", 2);
+        ForecastTestData.sale(jdbc, storeId, posId, "B-1201b", LocalDate.of(2026, 12, 1).atTime(15, 0).atZone(KST).toOffsetDateTime(), "B1", 3);
+        Long unsold = menuRepository.save(Menu.create(storeId, "새메뉴", "커피", new BigDecimal("5000"), MenuSource.MANUAL)).getId();
+
+        Map<Long, AgentForecastInputService.MenuRecentSales> recent = inputService.recentSales(storeId, List.of(latteId, bam, unsold),
+                LocalDate.of(2026, 11, 18), LocalDate.of(2026, 12, 1));
+
+        assertThat(recent.get(bam)).isEqualTo(new AgentForecastInputService.MenuRecentSales(LocalDate.of(2026, 11, 29), false, 5));
+        assertThat(recent.get(latteId)).isEqualTo(new AgentForecastInputService.MenuRecentSales(null, true, 1));   // 기간 전부터 팔렸다
+        assertThat(recent).doesNotContainKey(unsold);   // 팔린 적 없는 메뉴는 빠진다
+    }
+
     void run(LocalDate startDay, String qty) {
         Instant asOf = startDay.atTime(4, 0).atZone(KST).toInstant();
         startDay.datesUntil(startDay.plusDays(14)).forEach(d -> jdbc.update("""

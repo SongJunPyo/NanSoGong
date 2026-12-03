@@ -127,6 +127,61 @@ public class AgentForecastInputService {
                 startDay, startDay.plusDays(MAX_TARGET_DAYS - 1), range, completeTo));
     }
 
+    /**
+     * 메뉴의 최근 판매 (#327 후속, 재고 부족 기준이 예측 없는 메뉴 몫을 채울 때).
+     *
+     * @param firstSaleDay 기간 안 첫 판매일 (판매량 0 보다 큰 날). soldBefore 면 null
+     * @param soldBefore   기간 전에도 팔린 메뉴
+     * @param maxDailyQty  기간 안 하루 최대 판매량 (취소 뺀 수량)
+     */
+    public record MenuRecentSales(LocalDate firstSaleDay, boolean soldBefore, int maxDailyQty) {}
+
+    /**
+     * 메뉴별 from ~ to (한국 날짜, 양 끝 포함) 판매. 예측 요청과 같은 방식으로 센다: 매출 도메인 sumByPosMenu 를 하루씩,
+     * 지금 기본 메뉴 연결(MenuService.resolveBaseMenus)로 묶는다. 판매를 받지 못한 날은 건너뛴다.
+     * 한 번도 팔리지 않은 메뉴는 빠진다. 매장 권한은 부르는 쪽이 확인한다. 날 수만큼 매출을 읽으므로 기간은 짧게 (재고는 14일)
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<Long, MenuRecentSales> recentSales(Long storeId, Collection<Long> menuIds, LocalDate from, LocalDate to) {
+        if (menuIds.isEmpty() || to.isBefore(from)) {
+            return Map.of();
+        }
+        SalesMenuSales range = salesSummaryService.sumByPosMenu(storeId, to, to);   // 받은 범위(첫 판매일)만 쓴다
+        List<LocalDate> dates = from.datesUntil(to.plusDays(1)).toList();
+        List<SalesMenuSales> daily = dates.stream().map(day -> salesSummaryService.sumByPosMenu(storeId, day, day)).toList();
+        List<SalesMenuSales.Line> before = range.receivedFrom() != null && range.receivedFrom().isBefore(from)
+                ? salesSummaryService.sumByPosMenu(storeId, range.receivedFrom(), from.minusDays(1)).menus()
+                : List.of();
+        Map<Long, Map<String, Long>> menuByCode = resolve(storeId,
+                Stream.concat(before.stream(), daily.stream().flatMap(d -> d.menus().stream())).toList());
+        Set<Long> soldBefore = soldMenus(qtyByMenu(before, menuByCode));
+        Map<Long, LocalDate> first = new HashMap<>();
+        Map<Long, Long> max = new HashMap<>();
+        for (int i = 0; i < dates.size(); i++) {
+            if (daily.get(i).receivedDays() == 0) {
+                continue;
+            }
+            Map<Long, Long> qty = qtyByMenu(daily.get(i).menus(), menuByCode);
+            for (Long menuId : menuIds) {
+                long q = qty.getOrDefault(menuId, 0L);
+                if (q > 0) {
+                    first.putIfAbsent(menuId, dates.get(i));
+                    max.merge(menuId, q, Math::max);
+                }
+            }
+        }
+        Map<Long, MenuRecentSales> result = new HashMap<>();
+        for (Long menuId : menuIds) {
+            int top = Math.toIntExact(max.getOrDefault(menuId, 0L));
+            if (soldBefore.contains(menuId)) {
+                result.put(menuId, new MenuRecentSales(null, true, top));
+            } else if (first.containsKey(menuId)) {
+                result.put(menuId, new MenuRecentSales(first.get(menuId), false, top));
+            }
+        }
+        return result;
+    }
+
     /** 메뉴가 없으면 false (Python 이 400 을 준다). 메뉴 번호가 겹치면 IllegalArgumentException */
     private static boolean validMenus(Long storeId, List<ForecastMenu> menus) {
         if (menus.isEmpty()) {
