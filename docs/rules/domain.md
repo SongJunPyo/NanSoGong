@@ -57,6 +57,7 @@
 | 매출 | `SalesSummaryService.getSummary(memberId, storeId, from, to, groupBy, compareFrom, compareTo)` | 매장 권한 · 조회/비교 기간(최대 366일) 검증 후 `SalesSummaryResponse`. `compareFrom` · `compareTo`는 함께 지정하거나 함께 생략한다. 미수신 `null` · 비교 결과 · 수집 범위 · 연동 상태를 보존하며 홈·쿠폰이 재집계하지 않는다. 쿠폰의 전후 비교는 DAY로 각각 읽고 매장 전체 관측임을 안내한다. 읽기 전용 트랜잭션이다 |
 | 매출 | `SalesAnalysisContextService.context(memberId, storeId, from, to, compareFrom, compareTo)` · `dataAsOf(storeId, from, to, compareFrom, compareTo)` | 매출 AI 원인 분석 · 운영 제안 맥락 `SalesAnalysisContextResponse` (#247). 에이전트가 작업 행의 매장 · 요청자 · 기간으로 부른다 (홈 `HomeAnalysisContextService` 는 `dataAsOf` 만 부른다). `context` 는 매장 권한 · 기간 검사(`getSummary` 와 같은 규칙) 후 두 기간의 매출(`getSummary` DAY) · 요일별 하루 평균(`sumByWeekday`) · 원가 · 비용 · 예상 이익(`SalesProfitService.getProfit`, 비용 건별 내역 · 메모 제외)과 증감(매출 집계 8 규칙, 요일별은 반올림한 평균끼리, 원가율 · 이익률은 %p 차이, 비교 쪽 예상 이익이 음수면 증감률 `null`)을 한 트랜잭션(`REPEATABLE_READ`)에서 준다. 부족한 자료 `missing`: `SALES_NOT_RECEIVED` · `MATERIAL_COST_UNCONFIRMED` · `EXPENSE_UNCONFIRMED` 와 비교 기간의 `COMPARE_…` (받지 못한 날짜는 `period.notReceivedDates`). `dataAsOf` 는 맥락 숫자를 바꿀 수 있는 자료가 마지막으로 바뀐 시각(한국 offset)이다: 두 기간 판매 주문 · 줄 `updated_at`, 매장 비용 `updated_at`(기간 무관), 비용 확인 시각, 기간 끝까지 받지 못했으면 POS 마지막 동기화 시각. 자료가 하나도 없으면 `context` 는 읽은 시각, `dataAsOf` 메서드는 `null`(오래되지 않음으로 본다). 늘어난 취소의 재고 환원 · 비용 확인 되돌리기는 반영하지 못한다. `dataAsOf` 의 매장 권한 · 기간 검사는 부르는 쪽이 한다 |
 | 연동 | `IntegrationService.checkPosIntegration(storeId, integrationId)` | 이 매장의 POS 연동(`TOSS_PLACE`)이 아니면(없음 · 다른 매장 · 다른 종류) 400. `status` 는 보지 않는다 (연결 해제 후 데이터 보존 범위 미정) |
+| 연동 | `IntegrationService.getPosConnection(storeId, integrationId)` | 이 매장의 POS 연동 하나의 연결 상태 `IntegrationConnectionResponse` (상태 · 가맹점 ID 등, POS 메뉴 불러오기가 부른다). 확인은 `checkPosIntegration` 과 같아서 아니면 400. `status` 는 보지 않는다 (해제 여부는 부르는 쪽이 판단). 매장 권한은 부르는 쪽이 확인한다 |
 | 연동 | `IntegrationService.getConnections(storeId, IntegrationProvider)` | 매장의 그 종류 연동들의 연결 상태 `List<IntegrationConnectionResponse>` (번호 · 종류 · 상태 · 마지막 동기화 시각, 번호 순). 없으면 빈 목록. 매장 권한은 부르는 쪽이 확인한다 |
 | 연동 | `IntegrationService.salesCompleteThrough(storeId)` | 매장 판매 수집 완료일 → `Optional<LocalDate>` (한국 날짜, #296). 해제하지 않은 모든 POS의 완료일 중 가장 이른 날이다. 대상 없음 · 하나라도 미확인이면 empty. 매장 권한은 부르는 쪽이 확인한다 ([판매 수집 완료일](#판매-수집-완료일)) |
 | 연동 | `IntegrationService.recordSalesCompleteThrough(storeId, integrationId, completeThrough)` | 모든 판매 페이지의 수신·저장 커밋을 확인한 수집기가 완료일을 기록한다 (#296). 같은 매장 POS만, 한국 날짜 어제까지. 연동 행을 잠그는 별도 트랜잭션으로 기록하며 같은 날·오래된 완료일은 건너뛴다. 다른 수집 상태와 마지막 동기화 시각은 바꾸지 않는다 ([판매 수집 완료일](#판매-수집-완료일)) |
@@ -66,7 +67,8 @@
 | 메뉴 | `MenuService.findPosTargets(storeId, Collection<Long> menuIds)` | POS 메뉴 연결에 쓰는 앱 메뉴 정보 `Map<menuId, MenuPosTarget>` (이름 · 옵션이면 기본 메뉴 번호 · 지금 레시피 유무). 없거나 다른 매장 메뉴는 빠진다 |
 | 메뉴 | `MenuService.findSimilarMenus(storeId, List<MenuSimilarQuery> queries, limit)` | 이름 여러 개의 비슷한 메뉴 후보를 쿼리 한 번으로 → `List<List<MenuPosCandidate>>` (queries 와 같은 순서, 이름마다 유사도 높은 순, 유사도 0 · 비활성 메뉴는 빠진다). `parentMenuId` 가 null 이면 기본 메뉴 중에서, 있으면 그 메뉴의 옵션 중에서 찾는다 |
 | 연동 | `PosMenuMappingService.addUnmappedIfAbsent(storeId, integrationId, posMenuCode, posOptionCode, posName)` | 연결 행이 없으면 `UNMAPPED` 로 추가, 있으면 그대로 (동시에 불러도 하나). 코드가 100자를 넘으면 건너뛰고, 이름이 비었거나 100자를 넘으면 코드를 이름으로 쓴다. 부르는 쪽 트랜잭션에 묶인다 |
-| 메뉴 | `RecipeService.usageOf(menuId, List<OptionQty> options, at)` | **메뉴 1개 기준** 품목별 사용량 `Map<itemId, BigDecimal>` |
+| 메뉴 | `RecipeService.usageOf(menuId, List<OptionQty> options, at)` | **메뉴 1개 기준** 품목별 사용량 `Map<itemId, BigDecimal>`. `ALL` 줄만 읽는다 |
+| 메뉴 | `RecipeService.usageOf(menuId, List<OptionQty> options, SalesOrderType orderType, at)` | 위와 같고 판매 주문 유형의 전용 줄도 더한다 (#357): `DINE_IN` → `ALL` + 매장 줄, `TAKEOUT` · `DELIVERY` → `ALL` + 포장 · 배달 줄, `UNKNOWN` · `null` → `ALL` 줄만. 기본 · 옵션 레시피 모두 같은 규칙이다 |
 | 메뉴 | `RecipeService.baseUsageByMenu(storeId, at)` | 매장 **기본 메뉴별 1개당** 품목 사용량 `Map<menuId, Map<itemId, BigDecimal>>` (메뉴 번호 순, #129 재고 운영 기준용). 메뉴마다 `usageOf(menuId, List.of(), at)` 를 부른 것과 같다: `at` 시점 레시피 · `applies_to = ALL` 행만 · 0 이 된 품목 빠짐. 옵션 메뉴 · 판매 중지(`INACTIVE`) · 삭제된 메뉴(`deleted_at`) · 기본 레시피가 없는 메뉴는 빠지고 품절(`SOLD_OUT`)은 들어간다 (대상은 `MenuService.forecastMenus` 와 같은 `MenuRepository.findOperatingBaseMenus`, #274). 쿼리는 메뉴 수와 관계없이 두 번. 매장 권한은 부르는 쪽이 확인한다 |
 | 메뉴 | `MenuCostService.unitCostsAt(storeId, Collection<Long> itemIds, at)` | 품목별로 `at` 이하 가장 최근 관리 단위 단가 `Map<itemId, BigDecimal>`. 단가 기록이 없거나 다른 매장 품목은 빠진다. 미래부터 적용되는 단가는 쓰지 않는다 |
 | 메뉴 | `MenuCostService.getCosts(memberId, storeId, Collection<Long> menuIds, at)` | 메뉴 번호 여러 개의 원가 `Map<menuId, MenuCostResponse>` (받은 순서, #337 쿠폰 제안용). 매장 권한은 한 번만 확인하고(남의 매장 403), 메뉴마다 `getCost` 와 같은 결과다. 없는 메뉴 · 다른 매장 메뉴는 404 대신 빠진다. 쿼리는 메뉴 수와 관계없이 메뉴 · 레시피 · 품목 · 단가 한 번씩이다 |
@@ -529,10 +531,13 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계와 끝내 안 온 수량의 정리
 - 레시피는 저장 시각부터 적용한다(`valid_from`). 단, 메뉴(또는 옵션)의 **첫 레시피**(닫힌 행도 없을 때)는 1970-01-01(`Instant.EPOCH`)부터 적용해서 저장 전에 팔린 판매에도 쓴다. 신메뉴가 POS 에서 먼저 팔리고 레시피를 나중에 넣어도 `NEEDS_FIX` 재시도에서 차감되고, 지난 날짜 원가도 계산된다. 지웠다가 다시 넣은 옵션 레시피는 첫 레시피가 아니다. 이미 `DONE` 인 판매는 다시 차감하지 않는다.
 - 판매 차감이 빈 결과 · 음수 사용량을 받지 않게 저장할 때 막는다 (판매 차감의 판정은 [판매 → 재고 차감](#판매--재고-차감)).
   - 기본 메뉴 레시피는 재료가 한 줄 이상이어야 한다. 빈 목록이면 400. 재고를 쓰지 않는 메뉴는 POS 메뉴 연결에서 '제외'로 둔다.
-  - 기본 메뉴 레시피에는 전체 주문(`ALL`) 줄이 한 줄 이상 있어야 한다. 주문 유형 전용 줄만 있으면 400 (`usageOf` 가 `ALL` 줄만 읽는 동안 그대로 두면 판매가 모두 `NEEDS_FIX` 가 된다).
+  - 기본 메뉴 레시피에는 전체 주문(`ALL`) 줄이 한 줄 이상 있어야 한다. 주문 유형 전용 줄만 있으면 400 (주문 유형을 모르는 판매는 `ALL` 줄만 쓰므로 그 판매가 `NEEDS_FIX` 가 되고, 매장 기준 원가도 비게 된다).
   - 옵션 레시피는 기본 레시피 대비 증감량이다. 빈 목록으로 저장하면 옵션 레시피를 지운다 (재료 변화 없음).
   - 기본 레시피 + 옵션 1개를 주문 유형(매장 / 포장 · 배달)마다 더해 음수가 되는 품목이 있으면 400. 옵션을 저장할 때는 지금 기본 레시피와, 기본 레시피를 저장할 때는 지금 옵션들과 맞춰 본다. 0이 되는 것은 된다 (예: 디카페인 변경의 원두 −18).
   - 옵션 여러 개 · 수량 2 이상을 함께 고른 판매에서 생기는 음수는 저장할 때 막을 수 없어서 판매 차감이 `NEEDS_FIX` 로 둔다.
+- 주문 유형 전용 줄(매장 `DINE_IN` / 포장 · 배달 `TAKEOUT_DELIVERY`, 예: 포장 컵 · 뚜껑)은 그 주문 유형의 사용량 · 원가에 더한다 (#313 결정 A, #357). 판매 주문 유형과의 대응은 [계약 표](#도메인-사이-메서드-계약)의 `usageOf(…, orderType, at)` 와 같다.
+  - 메뉴 원가(`MenuCostService`, 원가 화면 · 메뉴 개선 추천 · 쿠폰 · 신메뉴 참고 판매가)는 **매장 기준**(`ALL` + 매장 줄)이다. 포장 · 배달 원가(`ALL` + 포장 · 배달 줄)는 응답의 `takeout` 에 참고로 준다 (레시피가 없으면 `null`, 포장 줄에만 단가가 없으면 `takeout.status = MISSING_COST`).
+  - 재고 운영 기준이 쓰는 기본 사용량(`baseUsageByMenu`)은 아직 `ALL` 줄만이다. 포장재를 넣는 방식은 #327 에서 정한다.
 
 ## 신메뉴 추천
 
@@ -553,7 +558,7 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
 
 원가 · 이익이 나빠진 메뉴의 AI 개선 방향 추천(UF-16 2단계, 구현-4-5, 결정 #122 · #185)이다. 판매량 부진은 다루지 않는다 (쿠폰 추천이 다룬다). 화면 API는 `GET /api/stores/{storeId}/menus/improve-candidates`(후보), `/menus/{menuId}/improve-suggestions`(시작 · 목록 · `…/{suggestionId}` 상세), `PUT /menus/settings/group-cost-rates`(그룹별 목표 원가율)이다. Python 과 주고받는 모양은 [계약 예시](../../contracts/menu-improve/README.md)에 있다.
 
-1. **목표 원가율 그룹**: 우유 없는 음료(`DRINK`) · 우유 든 음료(`MILK_DRINK`) · 디저트(`DESSERT`). 카테고리 상위 분류가 푸드면 디저트, 음료면 지금 기본 레시피(`ALL`)에 품목 분류(`item.category`)가 `유제품`인 재료가 있을 때 우유 든 음료다. 카테고리를 등록하지 않은 메뉴는 그룹이 없다.
+1. **목표 원가율 그룹**: 우유 없는 음료(`DRINK`) · 우유 든 음료(`MILK_DRINK`) · 디저트(`DESSERT`). 카테고리 상위 분류가 푸드면 디저트, 음료면 지금 매장 기준 레시피(`ALL` + 매장 줄)에 품목 분류(`item.category`)가 `유제품`인 재료가 있을 때 우유 든 음료다. 카테고리를 등록하지 않은 메뉴는 그룹이 없다.
    - 적용 값: 그룹 값(`menu_setting.*_cost_rate`) → 없으면 매장 기본값(`target_cost_rate`) → 없으면 30%. 서버 기본값을 쓰면 `targetCostRateDefault: true`.
    - 그룹 값 저장은 세 칸을 한 번에 바꾼다 (보내지 않은 칸은 비운다). 기본값 저장(`PUT /menus/settings`)은 그룹 값을 건드리지 않는다. 신메뉴 추천은 매장 기본값만 쓴다.
 2. **후보**: 판매 중인 기본 메뉴(삭제 · 판매 중지 제외, 품절은 포함) 중 하나라도 맞으면 후보다.
@@ -626,17 +631,30 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
 5. 해제: `POST /api/stores/{storeId}/integrations/{integrationId}/disconnect` → 200. 내 매장의 토스 연동만 (다른 매장 연동 번호는 404, 다른 종류는 400 `INTEGRATION_NOT_TOSS_PLACE`). `status` = `DISCONNECTED`, `disconnected_at` 을 남긴다. 행 · 지난 판매 · POS 메뉴 연결은 지우지 않는다. 이미 해제했으면 그대로 200.
    - 해제하면 POS 메뉴 정기 불러오기 · [판매 수집 완료일](#판매-수집-완료일) 계산에서 빠진다.
 6. 화면: 설정 > 연동 관리(`/settings/integrations`)의 토스 POS 카드. 해제하지 않은 연동이 없으면 가맹점 ID 를 넣어 연결하고, 연결되면 POS 메뉴 연결 화면으로 이어 준다. 연결돼 있으면 상태 · 가맹점 ID · 최근 동기화와 해제 버튼을 보여 준다.
-7. 토스 호출은 `tossPlaceRestClient` 다 (주소 `app.external.tossplace-base-url`, 키 `TOSSPLACE_ACCESS_KEY` · `TOSSPLACE_ACCESS_SECRET`). 로컬은 목업이고 목업에는 가짜 키만 보낸다. 시뮬레이터용 `posRestClient`(메뉴 · 쿠폰)는 따로 두고, 기능마다 토스로 옮긴 뒤(#344 메뉴, #352 판매, 쿠폰) 없앤다.
+7. 토스 호출은 `tossPlaceRestClient` 다 (주소 `app.external.tossplace-base-url`, 키 `TOSSPLACE_ACCESS_KEY` · `TOSSPLACE_ACCESS_SECRET`). 로컬은 목업이고 목업에는 가짜 키만 보낸다. POS 메뉴 불러오기도 이 클라이언트를 쓴다 (#344). 시뮬레이터용 `posRestClient`(쿠폰)는 따로 두고, 기능마다 토스로 옮긴 뒤(#352 판매, 쿠폰) 없앤다.
 
 ## POS 메뉴 연결
 
 POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 · 6단계). 주소는 `/api/stores/{storeId}/integrations/{integrationId}/pos-menu-mappings` 이고, 연결은 POS 연동마다 따로 있다.
 
 1. 연결 행은 **POS 메뉴 불러오기**(`POST …/sync`)와 **판매 저장**이 만든다.
-   - 불러오기: POS `GET /menus` 의 메뉴마다 기본 메뉴 행(옵션 코드 `""`)을, 옵션마다 (메뉴 코드, 옵션 코드) 행을 둔다.
+   - 불러오기: 토스 카탈로그 상품(`GET /merchants/{merchantId}/catalog/items`, #344)마다 기본 메뉴 행(옵션 코드 `""`)을, 옵션 선택지마다 (메뉴 코드, 옵션 코드) 행을 둔다.
+     - **코드는 이름이다.** 토스 주문 응답에는 상품 · 선택지 id 가 없고 이름(`title`)과 비어 있을 수 있는 `code` 만 와서, 판매 수집(#352)이 같은 코드를 만들 수 있는 값이 이름뿐이다.
+     - 상품 `title` → 메뉴 코드 · 이름. 상품 안 `options[]`(옵션 그룹, 예: 온도)의 `choices[]`(선택지, 예: ICE) 하나하나가 옵션이다: 옵션 코드 = `그룹 이름:선택지 이름`(예: `온도:ICE`), 이름 = 선택지 이름 (화면은 코드를 함께 보여 줘서 그룹을 구분한다).
+     - 이름 안의 `\` · `:` 는 `\\` · `\:` 로 바꿔 넣는다. 다른 조합이 같은 코드가 되지 않게 한다 (`추가:샷` + `더블` → `추가\:샷:더블`, `추가` + `샷:더블` → `추가:샷\:더블`). 판매 수집도 같은 함수(`PosMenuClient.optionCode`)를 쓴다.
+     - 카탈로그 옵션에는 그룹이 늘 있어서 그룹 없이 선택지 이름만으로는 코드를 만들지 않는다. 주문에 그룹이 없을 때의 처리는 실제 주문 응답을 보고 판매 수집(#352)이 정한다.
+     - 이름은 앞뒤 공백만 뺀다. 같은 이름의 상품이 여럿이면 한 메뉴로 합치고 옵션을 모은다 (판매에서 구분할 수 없다). 한 메뉴 안 같은 옵션 코드는 하나만 둔다.
+     - 토스에서 이름을 바꾸면 새 코드라 미연결 행이 새로 생긴다. 옛 행 · 연결 · 지난 판매는 그대로다.
+     - `merchantId` 는 연동의 `external_store_id` 다. 없으면 409.
+     - 페이지(`page` 1부터, `size` 100)를 빈 페이지가 올 때까지 읽는다 (토스가 한 번에 100개보다 적게 줘도 빠지지 않게). 상품이 든 페이지가 100개를 넘으면 502.
+     - 상품의 `options` 는 없어도 된다. 있는 옵션 그룹의 `choices` 는 토스 계약상 꼭 있는 배열이라 없거나 `null` · 배열이 아니면 502 (빈 배열은 된다).
+     - 판매 중지(`SOLD_OUT`) · `enabled=false` 상품 · 선택지도 넣는다 (지난 판매가 그 코드를 쓸 수 있다).
+     - 만든 메뉴 · 옵션 코드(이스케이프 포함)가 100자를 넘으면 그 상품 · 선택지만 건너뛰고 로그(코드 길이)를 남긴다. 나머지는 저장한다. 판매 저장도 100자 넘는 코드는 건너뛰어 연결할 수 없는 값이다.
    - 판매 저장: 연결되지 않은 메뉴 · 옵션 코드를 만나면 판매 당시 이름으로 미연결 행을 추가한다 (옵션 이름이 없으면 코드). POS 메뉴 목록에 없고 판매에만 나온 코드도 화면에서 연결할 수 있게 한다. 이미 있는 행은 건드리지 않는다.
 2. 새 코드는 `UNMAPPED` 로 추가한다. 이미 있는 행은 POS 이름만 바꾸고 연결 상태 · 메뉴는 그대로 둔다. POS 에서 사라진 메뉴의 행은 지우지 않는다 (지난 판매가 그 코드를 쓴다). 같은 코드를 동시에 불러와도 행은 한 번만 생긴다.
-3. POS 호출이 실패하면 503, 응답 모양이 틀리면(코드 · 이름 누락, 100자 초과, 같은 코드 두 번) 502 이고 아무것도 저장하지 않는다. POS 호출은 DB 트랜잭션 밖에서 한다.
+3. POS 호출이 실패하면 503 `POS_MENU_UNAVAILABLE`, 응답 모양이 틀리면(`resultType` 이 `SUCCESS` 아님, 이름 · 옵션 그룹의 `choices` 누락) 502 `POS_MENU_INVALID_RESPONSE` 이고 아무것도 저장하지 않는다 (모든 페이지를 받은 뒤에 저장한다). POS 호출은 DB 트랜잭션 밖에서 한다.
+   - 토스 403(앱 사용 꺼짐)은 503 `POS_MENU_TOSS_APP_NOT_ENABLED` "토스 POS 에서 난소공 앱 사용이 꺼져 있어 메뉴를 불러오지 못했어요" 다.
+   - 429(호출 제한) · 401 · 5xx · 연결 실패 · 앱 키 미설정은 503 `POS_MENU_UNAVAILABLE` "잠시 후 다시" 다. 원인은 로그에 남긴다 (토스 상태 코드, 타임아웃 · 연결 실패는 예외 종류. 응답 원문 · URL · 키는 남기지 않는다).
    - 연결을 해제한(`DISCONNECTED`) POS 연동은 불러오기를 막는다 (409). 연결 수정은 해제한 뒤에도 된다 (지난 판매의 `NEEDS_FIX` 를 고칠 때 필요).
    - 불러오기가 이름만 바꿀 때 그사이 커밋된 연결을 덮어쓰지 않게, 연결 행은 바뀐 칸만 저장한다 (`@DynamicUpdate`).
 4. 기본 메뉴 행은 앱 기본 메뉴에만, 옵션 행은 **그 POS 메뉴가 연결된 앱 메뉴의 옵션**에만 연결한다. POS 메뉴가 연결 전이면 옵션은 연결할 수 없다 (제외는 된다). 옵션 과다 차감 막기([메뉴 · 레시피](#메뉴--레시피))가 같은 기본 메뉴의 옵션끼리만 따지기 때문이다.
@@ -647,7 +665,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 8. 목록의 미연결 행에는 이름이 비슷한 앱 메뉴 후보를 최대 3개 준다 (`pg_trgm` 유사도, 띄어쓰기를 빼고 비교, 비활성 메뉴 제외). 옵션 행은 그 POS 메뉴가 연결된 앱 메뉴의 옵션 중에서만 찾는다. 후보는 제안이고, 연결은 사장님이 고른다.
    - 한 페이지 후보는 쿼리 한 번으로 찾고, 목록 한 페이지는 최대 100행이다 (요청의 `size` 가 더 커도).
 9. 연결된 기본 메뉴에는 지금 레시피가 있는지(`recipeReady`)를 함께 준다. 연결해도 레시피가 없으면 판매가 `NEEDS_FIX` 가 된다.
-10. MVP 는 POS 시뮬레이터라 불러오기에 매장 구분 · 인증을 보내지 않는다 (토스플레이스 Open API 로 바꾸는 일은 #344). 버튼 말고도 자동으로 불러온다 (#312):
+10. 불러오기는 토스플레이스 Open API(`tossPlaceRestClient`, 앱 키 헤더)로 연동의 가맹점 카탈로그를 부른다 (1 참고, #344). 로컬은 목업(`mock/mappings/tossplace.json`, 시뮬레이터와 같은 메뉴 5개)이다. 버튼 말고도 자동으로 불러온다 (#312):
     - **연동 직후**: POS 연동을 연결하는 쪽이 연결 트랜잭션 안에서 `PosIntegrationConnectedEvent(storeId, integrationId)` 를 발행하면, 커밋된 뒤 한 번 불러온다 (롤백하면 안 부른다). [토스 POS 연결](#토스-pos-연결--해제)이 발행한다 (해제한 연동을 다시 연결할 때도).
     - **매일 03:40**: 해제(`DISCONNECTED`)하지 않은 모든 POS 연동을 불러온다 (`PosMenuSyncJob`). 정기 작업 스레드를 붙잡지 않게 전용 스레드에서 돌고, 서버가 여러 대여도 같은 회차는 한 번만 돈다 (ShedLock `posMenuSync`, 일찍 끝나도 30분 잠금 유지, 최대 50분). `app.menu.pos-sync-job-enabled` (기본 `true`)로 끄고 켠다.
     - 요청자가 없어서 회원 권한은 확인하지 않고(`syncWithoutOwnerCheck`), 나머지 규칙(1 ~ 3)은 버튼과 같다. 실패하면 그 연동만 건너뛰고 로그만 남긴다 (아무것도 저장하지 않음, 연결은 그대로). 다음 연동은 계속하고, 다음 날 다시 부른다.

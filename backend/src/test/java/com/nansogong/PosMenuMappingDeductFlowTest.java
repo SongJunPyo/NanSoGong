@@ -21,6 +21,7 @@ import com.nansogong.repository.SalesOrderRepository;
 import com.nansogong.repository.StoreRepository;
 import com.nansogong.service.InventoryDeductJob;
 import com.nansogong.service.InventoryDeductService;
+import com.nansogong.service.PosMenuClient;
 import com.nansogong.service.RecipeService;
 import com.nansogong.service.SalesService;
 import org.junit.jupiter.api.AfterAll;
@@ -68,11 +69,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class PosMenuMappingDeductFlowTest {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    private static final FakePosMenus POS = new FakePosMenus();
+    private static final FakeTossPlace POS = new FakeTossPlace();
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
-        registry.add("app.external.pos-base-url", POS::baseUrl);
+        POS.register(registry);
     }
 
     @AfterAll
@@ -121,26 +122,26 @@ class PosMenuMappingDeductFlowTest {
     @Test
     void 연결_전_판매는_NEEDS_FIX_화면에서_연결_제외하면_재시도에서_DONE_SKIPPED() throws Exception {
         // 아메리카노 2잔 + 잔마다 샷 1 · 사이즈업 1, 크로플 1개, 카페라떼 1잔
-        Long americanoSale = sale("D-1", new PosOrder.Line("M001", "아메리카노", 2, 0, new BigDecimal("4500"), BigDecimal.ZERO, List.of(
-                new PosOrder.Option("O001", "샷 추가", 1, new BigDecimal("500")),
-                new PosOrder.Option("O002", "사이즈업", 1, new BigDecimal("700")))));
-        Long croffleSale = sale("D-2", new PosOrder.Line("M005", "크로플", 1, 0, new BigDecimal("4800"), BigDecimal.ZERO, List.of()));
-        Long latteSale = sale("D-3", new PosOrder.Line("M002", "카페라떼", 1, 0, new BigDecimal("5000"), BigDecimal.ZERO, List.of()));
+        Long americanoSale = sale("D-1", new PosOrder.Line("아메리카노", "아메리카노", 2, 0, new BigDecimal("4500"), BigDecimal.ZERO, List.of(
+                new PosOrder.Option("추가:샷 추가", "샷 추가", 1, new BigDecimal("500")),
+                new PosOrder.Option("추가:사이즈업", "사이즈업", 1, new BigDecimal("700")))));
+        Long croffleSale = sale("D-2", new PosOrder.Line("크로플", "크로플", 1, 0, new BigDecimal("4800"), BigDecimal.ZERO, List.of()));
+        Long latteSale = sale("D-3", new PosOrder.Line("카페라떼", "카페라떼", 1, 0, new BigDecimal("5000"), BigDecimal.ZERO, List.of()));
 
         // 연결 전: 1분 작업이 돌면 셋 다 NEEDS_FIX, 장부 없음
         runPendingJob();
         assertThat(List.of(americanoSale, croffleSale, latteSale)).allSatisfy(id -> assertThat(deductStatus(id)).isEqualTo(SalesDeductStatus.NEEDS_FIX));
-        assertThat(processingError(americanoSale)).contains("M001");
+        assertThat(processingError(americanoSale)).contains("아메리카노");
         assertThat(saleLedger(americanoSale)).isEmpty();
 
         // 사장님이 화면에서: 불러오기 → 아메리카노 · 샷 연결, 사이즈업 · 크로플 제외, 카페라떼 연결
         perform(post(base + "/sync")).andExpect(status().isOk());
         JsonNode list = list();
-        change(row(list, "M001", ""), "{\"status\":\"MAPPED\",\"menuId\":" + americanoId + "}");
-        change(row(list, "M001", "O001"), "{\"status\":\"MAPPED\",\"menuId\":" + shotId + "}");
-        change(row(list, "M001", "O002"), "{\"status\":\"EXCLUDED\"}");
-        change(row(list, "M005", ""), "{\"status\":\"EXCLUDED\"}");
-        change(row(list, "M002", ""), "{\"status\":\"MAPPED\",\"menuId\":" + latteId + "}");
+        change(row(list, "아메리카노", ""), "{\"status\":\"MAPPED\",\"menuId\":" + americanoId + "}");
+        change(row(list, "아메리카노", "추가:샷 추가"), "{\"status\":\"MAPPED\",\"menuId\":" + shotId + "}");
+        change(row(list, "아메리카노", "추가:사이즈업"), "{\"status\":\"EXCLUDED\"}");
+        change(row(list, "크로플", ""), "{\"status\":\"EXCLUDED\"}");
+        change(row(list, "카페라떼", ""), "{\"status\":\"MAPPED\",\"menuId\":" + latteId + "}");
 
         // 1시간 작업: NEEDS_FIX 를 끝까지 다시 시도한다 (다른 테스트가 남긴 NEEDS_FIX 도 함께 돈다)
         job.retryNeedsFix(200);
@@ -155,7 +156,7 @@ class PosMenuMappingDeductFlowTest {
         assertThat(saleLedger(croffleSale)).isEmpty();
         assertThat(deductStatus(latteSale)).isEqualTo(SalesDeductStatus.NEEDS_FIX);    // 연결은 됐지만 레시피 없음
         assertThat(processingError(latteSale)).contains("레시피 없음");
-        assertThat(row(list(), "M002", "").get("recipeReady").asBoolean()).isFalse();   // 화면이 같은 이유를 미리 보여 준다
+        assertThat(row(list(), "카페라떼", "").get("recipeReady").asBoolean()).isFalse();   // 화면이 같은 이유를 미리 보여 준다
 
         // 다시 돌려도 한 번만 반영된다
         job.retryNeedsFix(200);
@@ -190,6 +191,38 @@ class PosMenuMappingDeductFlowTest {
         JsonNode after = row(list(), "M777", "");
         assertThat(after.get("status").asString()).isEqualTo("MAPPED");                    // 연결 뒤 판매는 행을 건드리지 않는다
         assertThat(after.get("posName").asString()).isEqualTo("시즌 음료");
+    }
+
+    @Test
+    void 구분자가_든_옵션을_각각_연결하면_판매도_해당_옵션의_재료만_차감한다() throws Exception {
+        Long doubleShotId = menuRepository.save(Menu.createOption(storeId, americanoId, "더블 샷",
+                new BigDecimal("1000"), MenuSource.MANUAL)).getId();
+        recipe(doubleShotId, "18");
+        POS.items.set("[{\"id\":\"1\",\"title\":\"아메리카노\",\"options\":["
+                + "{\"title\":\"추가:샷\",\"choices\":[{\"title\":\"더블\"},{\"title\":\"더블\"}]},"
+                + "{\"title\":\"추가\",\"choices\":[{\"title\":\"샷:더블\"}]}]}]");
+
+        perform(post(base + "/sync")).andExpect(status().isOk());
+        JsonNode mappings = list();
+        assertThat(mappings.at("/mappings/totalElements").asInt()).isEqualTo(3);   // 같은 조합은 한 행, 다른 조합은 별개
+        change(row(mappings, "아메리카노", ""), "{\"status\":\"MAPPED\",\"menuId\":" + americanoId + "}");
+        change(row(mappings, "아메리카노", "추가\\:샷:더블"), "{\"status\":\"MAPPED\",\"menuId\":" + shotId + "}");
+        change(row(mappings, "아메리카노", "추가:샷\\:더블"), "{\"status\":\"MAPPED\",\"menuId\":" + doubleShotId + "}");
+
+        Long first = sale("D-COLON-1", new PosOrder.Line(PosMenuClient.menuCode(" 아메리카노 "), "아메리카노", 1, 0,
+                new BigDecimal("4500"), BigDecimal.ZERO, List.of(
+                new PosOrder.Option(PosMenuClient.optionCode(" 추가:샷 ", " 더블 "), "더블", 1, new BigDecimal("500")))));
+        Long second = sale("D-COLON-2", new PosOrder.Line(PosMenuClient.menuCode("아메리카노"), "아메리카노", 1, 0,
+                new BigDecimal("4500"), BigDecimal.ZERO, List.of(
+                new PosOrder.Option(PosMenuClient.optionCode("추가", "샷:더블"), "샷:더블", 1, new BigDecimal("1000")))));
+
+        runPendingJob();
+
+        assertThat(deductStatus(first)).isEqualTo(SalesDeductStatus.DONE);
+        assertThat(deductStatus(second)).isEqualTo(SalesDeductStatus.DONE);
+        assertThat(saleLedger(first)).singleElement().satisfies(t -> assertThat(t.getQtyDelta()).isEqualByComparingTo("-27"));
+        assertThat(saleLedger(second)).singleElement().satisfies(t -> assertThat(t.getQtyDelta()).isEqualByComparingTo("-36"));
+        assertThat(list().at("/mappings/totalElements").asInt()).isEqualTo(3);
     }
 
     // ---- 도우미 ----

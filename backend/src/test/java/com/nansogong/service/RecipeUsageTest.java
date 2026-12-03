@@ -8,6 +8,7 @@ import com.nansogong.model.MenuSource;
 import com.nansogong.model.RecipeAppliesTo;
 import com.nansogong.model.RecipeItem;
 import com.nansogong.model.RecipeSource;
+import com.nansogong.model.SalesOrderType;
 import com.nansogong.model.Store;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.MenuRepository;
@@ -66,7 +67,7 @@ class RecipeUsageTest {
         decafId = menuRepository.save(Menu.createOption(storeId, americanoId, "디카페인 변경", new BigDecimal("500"), MenuSource.POS)).getId();
 
         recipe(americanoId, beanId, "18", RecipeAppliesTo.ALL, START);
-        recipe(americanoId, cupId, "1", RecipeAppliesTo.TAKEOUT_DELIVERY, START);   // 포장 때만 → 지금은 계산에서 빠져야 함
+        recipe(americanoId, cupId, "1", RecipeAppliesTo.TAKEOUT_DELIVERY, START);   // 포장 때만 → 주문 유형 없는 usageOf 에서는 빠진다
         recipe(shotId, beanId, "9", RecipeAppliesTo.ALL, START);
         recipe(decafId, beanId, "-18", RecipeAppliesTo.ALL, START);
         recipe(decafId, decafBeanId, "18", RecipeAppliesTo.ALL, START);
@@ -128,6 +129,83 @@ class RecipeUsageTest {
         Long noRecipe = menuRepository.save(Menu.create(storeId, "신메뉴", "커피", new BigDecimal("5000"), MenuSource.MANUAL)).getId();
 
         assertThat(recipeService.usageOf(noRecipe, List.of(), now)).isEmpty();
+    }
+
+    // ---- 주문 유형 (#357) ----
+
+    @Test
+    void 포장_배달_주문이면_포장_전용_줄도_더한다() {
+        for (SalesOrderType type : List.of(SalesOrderType.TAKEOUT, SalesOrderType.DELIVERY)) {
+            Map<Long, BigDecimal> usage = recipeService.usageOf(americanoId, List.of(), type, now);
+
+            assertThat(usage).containsOnlyKeys(beanId, cupId);
+            assertThat(usage.get(cupId)).isEqualByComparingTo("1");
+        }
+    }
+
+    @Test
+    void 매장_주문이면_매장_전용_줄만_더하고_포장_줄은_뺀다() {
+        Long mugWashId = item("머그 세척제", "ML");
+        recipe(americanoId, mugWashId, "2", RecipeAppliesTo.DINE_IN, START);
+
+        Map<Long, BigDecimal> usage = recipeService.usageOf(americanoId, List.of(), SalesOrderType.DINE_IN, now);
+
+        assertThat(usage).containsOnlyKeys(beanId, mugWashId);
+    }
+
+    @Test
+    void 주문_유형을_모르면_ALL_줄만_주문_유형_없는_usageOf_와_같다() {
+        Map<Long, BigDecimal> plain = recipeService.usageOf(americanoId, List.of(new OptionQty(shotId, 1)), now);
+
+        assertThat(recipeService.usageOf(americanoId, List.of(new OptionQty(shotId, 1)), SalesOrderType.UNKNOWN, now)).isEqualTo(plain);
+        assertThat(recipeService.usageOf(americanoId, List.of(new OptionQty(shotId, 1)), (SalesOrderType) null, now)).isEqualTo(plain);
+        assertThat(plain).containsOnlyKeys(beanId);
+    }
+
+    @Test
+    void 옵션의_포장_전용_줄도_같은_규칙() {
+        Long sleeveId = item("슬리브", "EA");
+        recipe(shotId, sleeveId, "1", RecipeAppliesTo.TAKEOUT_DELIVERY, START);
+
+        assertThat(recipeService.usageOf(americanoId, List.of(new OptionQty(shotId, 2)), SalesOrderType.TAKEOUT, now).get(sleeveId))
+                .isEqualByComparingTo("2");
+        assertThat(recipeService.usageOf(americanoId, List.of(new OptionQty(shotId, 2)), SalesOrderType.DINE_IN, now))
+                .doesNotContainKey(sleeveId);
+    }
+
+    @Test
+    void 주문_유형_없는_기본_사용량은_ALL_줄만() {
+        assertThat(recipeService.baseUsageOf(List.of(americanoId), now).get(americanoId)).containsOnlyKeys(beanId);
+    }
+
+    @Test
+    void 매장_포장_기본_사용량을_한_번에_읽는다() {
+        Long mugWashId = item("머그 세척제", "ML");
+        recipe(americanoId, mugWashId, "2", RecipeAppliesTo.DINE_IN, START);
+        Long noRecipe = menuRepository.save(Menu.create(storeId, "신메뉴", "커피", new BigDecimal("5000"), MenuSource.MANUAL)).getId();
+
+        RecipeService.BaseUsageByOrderType both = recipeService.baseUsageByOrderType(List.of(americanoId, shotId, noRecipe), now);
+
+        assertThat(both.dineIn()).containsOnlyKeys(americanoId, shotId);   // 레시피 없는 메뉴는 빠진다
+        assertThat(both.dineIn().get(americanoId)).containsOnlyKeys(beanId, mugWashId);
+        assertThat(both.dineIn().get(americanoId).get(beanId)).isEqualByComparingTo("18");
+        assertThat(both.dineIn().get(americanoId).get(mugWashId)).isEqualByComparingTo("2");
+        assertThat(both.takeout()).containsOnlyKeys(americanoId, shotId);
+        assertThat(both.takeout().get(americanoId)).containsOnlyKeys(beanId, cupId);
+        assertThat(both.takeout().get(americanoId).get(beanId)).isEqualByComparingTo("18");
+        assertThat(both.takeout().get(americanoId).get(cupId)).isEqualByComparingTo("1");
+        assertThat(both.dineIn().get(shotId).get(beanId)).isEqualByComparingTo("9");
+        assertThat(both.takeout().get(shotId).get(beanId)).isEqualByComparingTo("9");
+        assertThat(recipeService.baseUsageByOrderType(List.of(), now)).isEqualTo(new RecipeService.BaseUsageByOrderType(Map.of(), Map.of()));
+    }
+
+    @Test
+    void 판매_주문_유형을_레시피_주문_유형으로() {
+        assertThat(RecipeService.recipeTypeOf(SalesOrderType.DINE_IN)).isEqualTo(RecipeAppliesTo.DINE_IN);
+        assertThat(RecipeService.recipeTypeOf(SalesOrderType.TAKEOUT)).isEqualTo(RecipeAppliesTo.TAKEOUT_DELIVERY);
+        assertThat(RecipeService.recipeTypeOf(SalesOrderType.DELIVERY)).isEqualTo(RecipeAppliesTo.TAKEOUT_DELIVERY);
+        assertThat(RecipeService.recipeTypeOf(SalesOrderType.UNKNOWN)).isNull();
+        assertThat(RecipeService.recipeTypeOf(null)).isNull();
     }
 
     // ---- 도우미 ----

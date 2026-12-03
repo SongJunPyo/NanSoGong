@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { getFinancePreview } from '../../api/finance-server.js'
-import { financePointIndex, financeProjection, formatFinanceAmount, formatFinanceDate } from './financeModel.js'
+import { financeCalendarAmount, financePointIndex, financeProjection, formatFinanceAmount, formatFinanceDate } from './financeModel.js'
 
 test('고정 예시의 기준일과 대상 날짜를 연도까지 명확히 표시한다', async () => {
   const week = financeProjection(await getFinancePreview(7))
@@ -73,6 +73,34 @@ test('표시 금액은 0·음수·소액·미확보를 구분한다', () => {
   assert.equal(formatFinanceAmount(0), '0원')
   assert.equal(formatFinanceAmount(1234), '1,234원')
   assert.equal(formatFinanceAmount(null), '—')
+})
+
+test('좁은 달력 금액: 원 단위 소액과 실제 0·미수신을 구분하고 큰 금액의 긴 소수는 반올림한다', () => {
+  assert.equal(financeCalendarAmount(1051029, 'IN'), '+105만')
+  assert.equal(financeCalendarAmount(306640, 'OUT'), '−31만')
+  assert.equal(financeCalendarAmount(2800000, 'OUT'), '−280만')
+  assert.equal(financeCalendarAmount(99999, 'IN'), '+99,999')
+  assert.equal(financeCalendarAmount(100000, 'IN'), '+10만')
+  assert.equal(financeCalendarAmount(104999, 'IN'), '+10만')
+  assert.equal(financeCalendarAmount(105000, 'IN'), '+11만')
+  assert.equal(financeCalendarAmount(9999, 'IN'), '+9,999')
+  assert.equal(financeCalendarAmount(1, 'OUT'), '−1')
+  assert.equal(financeCalendarAmount(105000000, 'IN'), '+1.1억')
+  assert.equal(financeCalendarAmount(0, 'IN'), '0')
+  for (const value of [null, undefined, NaN, Infinity, -1, '', ' ', '100000', true, false, [], {}]) assert.equal(financeCalendarAmount(value, 'IN'), '—')
+})
+
+test('달력의 반올림이 다음 단위에 닿으면 올리고 큰 금액도 숫자와 단위를 짧게 유지한다', () => {
+  assert.equal(financeCalendarAmount(99994999, 'IN'), '+9999만')
+  assert.equal(financeCalendarAmount(99995000, 'IN'), '+1억')
+  assert.equal(financeCalendarAmount(99995000, 'OUT'), '−1억')
+  assert.equal(financeCalendarAmount(100000000, 'IN'), '+1억')
+  assert.equal(financeCalendarAmount(999949999999, 'IN'), '+9999억')
+  assert.equal(financeCalendarAmount(999950000000, 'IN'), '+1조')
+  assert.equal(financeCalendarAmount(9999500000000000, 'IN'), '+1경')
+  for (const amount of [100000, 99994999, 100000000, 105000000, 999949999999, 1000000000000, Number.MAX_SAFE_INTEGER, 100000000000000000]) {
+    for (const direction of ['IN', 'OUT']) assert.ok(financeCalendarAmount(amount, direction).length <= 6)
+  }
 })
 
 test('지원하지 않는 기간은 거절하고 예시 객체는 조회마다 분리한다', async () => {
