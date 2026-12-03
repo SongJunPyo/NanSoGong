@@ -13,6 +13,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 
 /**
  * 매출 조회(#119 · 기간별 매출 · 캘린더 · 하루) · 입출금 조회 API 오류를 { code, message } 로 응답한다 (#167).
@@ -21,8 +23,13 @@ import org.springframework.web.server.ResponseStatusException;
  * 공용 BusinessException · GlobalExceptionHandler 구현 전 임시. 생기면 그 계약으로 합치고 지운다 (backend.md 예외).
  */
 @Slf4j
-@RestControllerAdvice(assignableTypes = {SalesSummaryController.class, SalesCashflowController.class, SalesForecastController.class})
+@RestControllerAdvice(assignableTypes = {SalesSummaryController.class, SalesCashflowController.class, SalesForecastController.class, SalesBankAccountController.class})
 public class SalesExceptionHandler {
+
+    @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class})
+    public ResponseEntity<SalesError> invalidBody(Exception exception) {
+        return ResponseEntity.badRequest().body(new SalesError("INVALID_REQUEST", "요청 본문과 입력값을 확인해 주세요"));
+    }
 
     /** 기간 오류 · 매장 권한 등. 서비스가 넣은 사유를 그대로 보여 준다 */
     @ExceptionHandler(ResponseStatusException.class)

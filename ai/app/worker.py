@@ -30,17 +30,20 @@ from app.clients.spring_http import HttpSpringClient
 from app.config import AiProvider, Settings, get_settings
 from app.db.pool import make_pool
 from app.graphs.coupon import LlmConditionWriter
+from app.graphs.home_analysis import LlmHomeAnalysisWriter
 from app.graphs.menu_improve import LlmImproveWriter
 from app.graphs.purchase import LlmCandidatePicker
 from app.graphs.recipe import LlmDraftWriter
 from app.graphs.sales_analysis import LlmAnalysisWriter
 from app.jobs.handlers import (
     CouponSuggestHandler,
+    HomeAnalysisHandler,
     MenuImproveSuggestHandler,
     NewMenuSuggestHandler,
     PurchaseSuggestHandler,
     RecipeDraftHandler,
     SalesAnalysisHandler,
+    ScopedHandlers,
 )
 from app.jobs.registry import JobRegistry
 from app.jobs.worker import Worker
@@ -146,7 +149,11 @@ def build_worker(settings: Settings) -> tuple[Worker, Callable[[], None]]:
         JobType.MENU_IMPROVE_SUGGEST: MenuImproveSuggestHandler(spring, LlmImproveWriter(chat_model, format_errors)),
         JobType.COUPON_SUGGEST: CouponSuggestHandler(spring, LlmConditionWriter(chat_model, format_errors)),
         JobType.PURCHASE_SUGGEST: PurchaseSuggestHandler(spring, LlmCandidatePicker(chat_model, format_errors)),
-        JobType.OPERATIONS_ANALYSIS: SalesAnalysisHandler(spring, LlmAnalysisWriter(chat_model, format_errors)),
+        # 운영 분석은 작업 종류 하나를 입력의 scope 로 나눈다
+        JobType.OPERATIONS_ANALYSIS: ScopedHandlers({
+            "SALES": SalesAnalysisHandler(spring, LlmAnalysisWriter(chat_model, format_errors)),
+            "HOME": HomeAnalysisHandler(spring, LlmHomeAnalysisWriter(chat_model, format_errors)),
+        }),
     }
     owner = f"{socket.gethostname()}-{os.getpid()}"[:64]
     tracing = tracing_from_settings(settings)
