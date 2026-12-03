@@ -1,6 +1,7 @@
 package com.nansogong.dto;
 
 import com.nansogong.model.InventoryItem;
+import com.nansogong.model.InventoryReorderMode;
 import com.nansogong.model.InventoryStockCount;
 import com.nansogong.model.InventoryStockCountType;
 import com.nansogong.model.InventoryStockStatus;
@@ -19,6 +20,7 @@ import java.time.LocalDate;
  * incomingQty = 입고 예정 (열린 발주에서 아직 도착하지 않은 양, 관리 단위). 없으면 0. 추정 재고에는 들어 있지 않다 (#222).
  * expectedDepletionDate = 소진 예상일 (한국 날짜, #118): 추정 재고에서 날마다 예상 소모를 빼서 0 이 되는 날. 추정 재고가 0 이하면 오늘.
  *   예상 소모를 모르거나(산정 전 · 산정 실패) 예측 기간(최대 14일) 안에 떨어지지 않으면 null. 입고 예정은 넣지 않는다.
+ * reorderMode = 부족 기준 모드 (AUTO 자동 · MANUAL 직접 지정, #327). reorderPoint 는 그 모드의 최종 기준이다.
  * policy = 운영 기준 근거 요약 (산정 전이면 null).
  */
 public record InventoryStockSummaryResponse(
@@ -39,6 +41,7 @@ public record InventoryStockSummaryResponse(
         Instant baseAt,
         Instant lastChangedAt,
         LocalDate expectedDepletionDate,
+        InventoryReorderMode reorderMode,
         InventoryPolicySummary policy
 ) {
     /** 소진 예상일 · 근거 요약 없이 (#118 전 모양. 다른 도메인 테스트가 이 모양으로 만든다) */
@@ -47,7 +50,7 @@ public record InventoryStockSummaryResponse(
                                          BigDecimal incomingQty, BigDecimal reorderPoint, BigDecimal targetQty,
                                          InventoryStockCountType baseType, Instant baseAt, Instant lastChangedAt) {
         this(itemId, name, itemType, category, unit, purchaseUnit, packSize, active, status, estimatedQty, incomingQty, reorderPoint,
-                targetQty, baseType, baseAt, lastChangedAt, null, null);
+                targetQty, baseType, baseAt, lastChangedAt, null, InventoryReorderMode.AUTO, null);
     }
 
     /**
@@ -62,7 +65,7 @@ public record InventoryStockSummaryResponse(
                 item.getUnit(), item.getPurchaseUnit(), item.getPackSize(), item.isActive(),
                 InventoryStockStatus.of(estimatedQty, item.getReorderPoint()), estimatedQty, incomingQty, item.getReorderPoint(), item.getTargetQty(),
                 base == null ? null : base.getCountType(), base == null ? null : base.getCountedAt(), lastChangedAt,
-                expectedDepletionDate, InventoryPolicySummary.from(item.getPolicyBasis()));
+                expectedDepletionDate, item.getReorderMode(), InventoryPolicySummary.from(item.getPolicyBasis()));
     }
 
     /** 추정 재고: 기준점 수량 + 기준 이후 변동 합. 기준점이 없으면 null (수량을 모른다) */

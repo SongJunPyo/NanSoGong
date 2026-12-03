@@ -23,6 +23,21 @@ import java.util.Map;
  * @param menusWithoutForecast   예측이 없어 계산에서 뺀 메뉴 번호 (없으면 빈 목록)
  * @param forecastModelVersion   읽은 예측의 모델 버전
  * @param forecastDataAsOf       읽은 예측의 데이터 기준 시각 (예측 쪽에 없으면 null)
+ * @param method                 발주 검토 기준을 정한 방법 (#327): FORECAST_ERROR(예상 소모 + 예측 오차 95%) · ACTUAL_USAGE(과거 실제 소모 95%)
+ * @param autoReorderPoint       매일 산정한 자동 기준 (직접 지정 중에도 갱신된다. 자동으로 돌아가면 이 값을 쓴다)
+ * @param protectionDays         보호 기간 = 배송 기간 + 여유 일수
+ * @param bufferDays             여유 일수
+ * @param expectedUse            보호 기간 예상 소모 (FORECAST_ERROR)
+ * @param errorP95               과거 같은 길이 기간 예측 오차의 95% 분위수, 0 이상 (FORECAST_ERROR)
+ * @param actualUseP95           과거 같은 길이 기간 실제 소모의 95% 분위수 (ACTUAL_USAGE)
+ * @param sampleCount            쓴 과거 표본 수
+ * @param sampleFrom             표본 첫 시작일
+ * @param sampleTo               표본 마지막 시작일
+ * @param usageScope             예상 소모가 반영한 사용량 범위 (BASE_RECIPE = 기본 레시피만, 옵션 · 주문 유형 미반영)
+ * @param errorInSample          과거 예측이 모델 학습 기간과 겹쳐 오차가 실제보다 작을 수 있음
+ * @param horizonExceeded        보호 기간이 모델 예측 길이(14일)를 넘어 예측으로 계산하지 못함
+ * @param missingMenus           지금 예측이 비어 예상 소모를 구하지 못하게 한 메뉴 번호 (없으면 빈 목록)
+ * @param targetReason           목표 확보 수량을 정하지 못한 사유 (NO_FORECAST · FORECAST_TOO_SHORT). 정했으면 null
  */
 public record InventoryPolicySummary(
         String reason,
@@ -37,7 +52,22 @@ public record InventoryPolicySummary(
         BigDecimal safetyStockTargetDays,
         List<Long> menusWithoutForecast,
         String forecastModelVersion,
-        Instant forecastDataAsOf
+        Instant forecastDataAsOf,
+        String method,
+        BigDecimal autoReorderPoint,
+        Integer protectionDays,
+        Integer bufferDays,
+        BigDecimal expectedUse,
+        BigDecimal errorP95,
+        BigDecimal actualUseP95,
+        Integer sampleCount,
+        LocalDate sampleFrom,
+        LocalDate sampleTo,
+        String usageScope,
+        boolean errorInSample,
+        boolean horizonExceeded,
+        List<Long> missingMenus,
+        String targetReason
 ) {
     /** 근거가 없으면 (산정 전) null */
     public static InventoryPolicySummary from(Map<String, Object> basis) {
@@ -59,7 +89,28 @@ public record InventoryPolicySummary(
                         ? ids.stream().map(InventoryPolicySummary::decimal).filter(java.util.Objects::nonNull).map(BigDecimal::longValue).toList()
                         : List.of(),
                 text(basis.get("forecastModelVersion")),
-                instant(basis.get("forecastDataAsOf")));
+                instant(basis.get("forecastDataAsOf")),
+                text(basis.get("method")),
+                decimal(basis.get("autoReorderPoint")),
+                integer(basis.get("protectionDays")),
+                integer(basis.get("bufferDays")),
+                decimal(basis.get("expectedUse")),
+                decimal(basis.get("errorP95")),
+                decimal(basis.get("actualUseP95")),
+                integer(basis.get("sampleCount")),
+                date(basis.get("sampleFrom")),
+                date(basis.get("sampleTo")),
+                text(basis.get("usageScope")),
+                Boolean.TRUE.equals(basis.get("errorInSample")),
+                Boolean.TRUE.equals(basis.get("horizonExceeded")),
+                ids(basis.get("missingMenus")),
+                text(basis.get("targetReason")));
+    }
+
+    private static List<Long> ids(Object value) {
+        return value instanceof List<?> ids
+                ? ids.stream().map(InventoryPolicySummary::decimal).filter(java.util.Objects::nonNull).map(BigDecimal::longValue).toList()
+                : List.of();
     }
 
     // DB JSON 에서 읽은 값이라 타입이 섞여 있을 수 있다 (Integer · Double · String). 읽을 수 없으면 null
