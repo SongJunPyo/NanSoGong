@@ -220,8 +220,8 @@ public class RecipeService {
     }
 
     /**
-     * 메뉴 여러 개의 1개당 기본 사용량을 쿼리 한 번으로 (#206, 메뉴 개선 후보의 원가 일괄 계산).
-     * 메뉴마다 usageOf(menuId, List.of(), at) 를 부른 결과와 같다. 기본 레시피가 없는 메뉴는 빠진다. 매장 권한은 부르는 쪽이 확인한다.
+     * 메뉴 여러 개의 1개당 기본 사용량(ALL 줄만)을 쿼리 한 번으로 (baseUsageByMenu 가 부른다, 재고 운영 기준).
+     * 메뉴마다 usageOf(menuId, List.of(), at) 를 부른 결과와 같다. 원가는 주문 유형 전용 줄도 보므로 baseUsageByOrderType 을 쓴다. 기본 레시피가 없는 메뉴는 빠진다. 매장 권한은 부르는 쪽이 확인한다.
      *
      * @return menuId(받은 순서) → (itemId → 관리 단위 사용량)
      */
@@ -232,10 +232,9 @@ public class RecipeService {
 
     /**
      * baseUsageOf 와 같고, 레시피 주문 유형(DINE_IN · TAKEOUT_DELIVERY)의 전용 줄도 더한다 (#357, 매장 · 포장 원가).
-     * orderType 이 null 이거나 ALL 이면 ALL 줄만이다.
+     * orderType 이 null 이거나 ALL 이면 ALL 줄만이다. 같은 패키지 테스트가 baseUsageByOrderType 과 비교하려고 package-private 로 둔다.
      */
-    @Transactional(readOnly = true)
-    public Map<Long, Map<Long, BigDecimal>> baseUsageOf(Collection<Long> menuIds, RecipeAppliesTo orderType, Instant at) {
+    Map<Long, Map<Long, BigDecimal>> baseUsageOf(Collection<Long> menuIds, RecipeAppliesTo orderType, Instant at) {
         if (menuIds.isEmpty()) {
             return Map.of();
         }

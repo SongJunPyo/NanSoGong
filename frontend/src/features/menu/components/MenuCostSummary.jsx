@@ -1,5 +1,5 @@
 import { useMenuCost } from '@/features/menu/queries'
-import { COST_STATUS_LABEL, takeoutCostText } from '@/features/menu/menuModel'
+import { costNotice, takeoutCostText } from '@/features/menu/menuModel'
 import { won } from '@/lib/format'
 
 /**
@@ -13,11 +13,11 @@ export default function MenuCostSummary({ menuId }) {
   if (cost.error) return <p role="alert" className="text-caption text-danger">원가를 불러오지 못했어요. {cost.error.message}</p>
   const data = cost.data
   if (data.status !== 'COMPLETE') {
-    const missing = data.lines.filter((line) => data.missingCostItemIds.includes(line.itemId)).map((line) => line.itemName)
+    const notice = costNotice(data)
     return (
       <div className="rounded-lg bg-white p-3 text-caption">
-        <p className="font-bold text-warning">원가 {COST_STATUS_LABEL[data.status]}</p>
-        <p className="mt-1 text-ink-sub">{data.status === 'NO_RECIPE' ? '레시피를 등록하면 원가를 계산해요.' : '단가가 없는 품목: ' + missing.join(', ') + ' · 재고 품목에서 단가를 입력해 주세요.'}</p>
+        <p className="font-bold text-warning">{notice.title}</p>
+        <p className="mt-1 text-ink-sub">{notice.text}</p>
         {takeoutCostText(data) && <p className="mt-1 text-ink-sub">{takeoutCostText(data)}</p>}
       </div>
     )

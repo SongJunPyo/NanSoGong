@@ -97,6 +97,21 @@ export function takeoutCostText(cost) {
   const rate = takeout.costRate == null ? '' : ' · 원가율 ' + Number(takeout.costRate).toFixed(1) + '%'
   return '포장 · 배달 원가 ' + amount(takeout.cost) + rate + ' · 1개당 이익 ' + amount(takeout.grossProfit)
 }
+
+/**
+ * 매장 원가를 못 구했을 때의 제목 · 안내 (MenuCostSummary). 포장 · 배달 전용 줄만 있는 옵션(예: 슬리브 추가)은
+ * 매장 기준이 NO_RECIPE 여도 레시피 등록을 안내하지 않는다 — 포장 · 배달 원가는 takeoutCostText 가 아래에 보여 준다.
+ */
+export function costNotice(cost) {
+  if (cost.status === 'NO_RECIPE' && cost.takeout && cost.takeout.status !== 'NO_RECIPE') {
+    return { title: '포장 · 배달 전용 레시피', text: '매장 주문에는 쓰는 재료가 없어요.' }
+  }
+  const missing = cost.lines.filter((line) => cost.missingCostItemIds.includes(line.itemId)).map((line) => line.itemName)
+  return {
+    title: '원가 ' + COST_STATUS_LABEL[cost.status],
+    text: cost.status === 'NO_RECIPE' ? '레시피를 등록하면 원가를 계산해요.' : '단가가 없는 품목: ' + missing.join(', ') + ' · 재고 품목에서 단가를 입력해 주세요.',
+  }
+}
 export const NEW_DAYS = 7
 
 export const unitLabel = (unit) => UNIT_LABEL[unit] ?? unit ?? ''
