@@ -40,6 +40,7 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -426,6 +427,24 @@ public class MenuService {
         }
     }
 
+    /**
+     * 메뉴별 하루 예상 판매량 (#327 후속, 재고 부족 기준이 예측 없는 메뉴 몫을 채울 때 부른다). 값이 없는 메뉴 · 없거나 다른 매장 메뉴는 빠진다.
+     * 매장 권한은 부르는 쪽이 확인한다. 읽기만 한다
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, Integer> expectedDailySalesOf(Long storeId, Collection<Long> menuIds) {
+        if (menuIds == null || menuIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, Integer> result = new HashMap<>();
+        menuRepository.findByStoreIdAndIdIn(storeId, menuIds).forEach(menu -> {
+            if (menu.getExpectedDailySales() != null) {
+                result.put(menu.getId(), menu.getExpectedDailySales());
+            }
+        });
+        return result;
+    }
+
     /** 시즌 · 사이즈 · 온도를 요청대로 바꾼다 (같은 값은 한 번만, 고른 순서대로) */
     private static void applyDetails(Menu menu, MenuRequest request) {
         menu.changeSeason(request.seasonStartMonth(), request.seasonEndMonth());
@@ -434,6 +453,7 @@ public class MenuService {
         List<String> temperatures = request.temperatures() == null ? List.of()
                 : request.temperatures().stream().distinct().map(MenuTemperature::name).toList();
         menu.changeVariants(sizes, temperatures);
+        menu.changeExpectedDailySales(request.expectedDailySales());
     }
 
     private static String blankToNull(String value) {

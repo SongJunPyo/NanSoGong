@@ -15,6 +15,8 @@ import java.util.Map;
 
 /**
  * 재고 운영 기준 계산 (구현-3-3, #118). DB · 다른 서비스를 쓰지 않는 계산만 모았다 (예측 · 사용량 · 배송 기간은 부르는 쪽이 넘긴다).
+ * 🚨 item.reorder_point(발주 검토 기준)는 이제 InventoryReorderPointCalculator 가 정한다 (#327). 여기서 쓰는 것은
+ *    목표 확보 수량 · 날별 예상 소모(dailyUse) · 소진 예상일이다. 아래 발주 검토 기준 공식과 Result.reorderPoint 는 쓰는 곳이 없다.
  * 공식은 ml/nansogong_ml/replenishment/README.md 3장과 같다.
  * <pre>
  *   예상 소모(d)  = Σ 메뉴 예측(d) × 메뉴 1개 사용량

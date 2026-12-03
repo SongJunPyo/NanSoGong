@@ -1,5 +1,6 @@
 package com.nansogong.service;
 
+import com.nansogong.dto.PurchaseLeadTime;
 import com.nansogong.dto.PurchaseSupplierCreateRequest;
 import com.nansogong.dto.PurchaseSupplierResponse;
 import com.nansogong.dto.PurchaseSupplierUpdateRequest;
@@ -16,8 +17,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -35,6 +39,9 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class PurchaseSupplierService {
+
+    /** 배송 기간 추정에 쓰는 최근 발주 수 */
+    static final int LEAD_TIME_ORDERS = 10;
 
     private final StoreService storeService;
     private final PurchaseSupplierRepository purchaseSupplierRepository;
@@ -131,6 +138,46 @@ public class PurchaseSupplierService {
         return purchaseSupplierRepository.findByStoreIdAndIdIn(storeId, supplierIds).stream()
                 .filter(supplier -> supplier.getLeadTimeDays() != null && supplier.getLeadTimeDays() >= 0)
                 .collect(Collectors.toMap(PurchaseSupplier::getId, PurchaseSupplier::getLeadTimeDays));
+    }
+
+    /**
+     * 거래처별 배송 기간과 그 출처 (#327 후속, 재고 운영 기준의 L). 사장님이 거래처에 넣은 값이 먼저고,
+     * 없으면 최근 {@value #LEAD_TIME_ORDERS}건 발주의 주문일 → 첫 도착일 일수의 중앙값이다 (가운데가 둘이면 올린다: 모자라지 않게).
+     * 둘 다 없거나 다른 매장 거래처는 빠진다 (기본값은 부르는 쪽이 정한다). 읽기만 한다.
+     */
+    public Map<Long, PurchaseLeadTime> leadTimesOf(Long storeId, Collection<Long> supplierIds) {
+        if (supplierIds == null || supplierIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, PurchaseLeadTime> result = new HashMap<>();
+        Set<Long> unknown = new HashSet<>();
+        for (PurchaseSupplier supplier : purchaseSupplierRepository.findByStoreIdAndIdIn(storeId, supplierIds)) {
+            if (supplier.getLeadTimeDays() != null && supplier.getLeadTimeDays() >= 0) {
+                result.put(supplier.getId(), new PurchaseLeadTime(supplier.getLeadTimeDays(), PurchaseLeadTime.Source.MANUAL, 0));
+            } else {
+                unknown.add(supplier.getId());
+            }
+        }
+        if (unknown.isEmpty()) {
+            return result;
+        }
+        Map<Long, List<Integer>> daysBySupplier = new HashMap<>();
+        purchaseOrderRepository.findRecentLeadDays(storeId, unknown, LEAD_TIME_ORDERS)
+                .forEach(row -> daysBySupplier.computeIfAbsent(row.getSupplierId(), k -> new ArrayList<>()).add(row.getDays()));
+        daysBySupplier.forEach((supplierId, days) ->
+                result.put(supplierId, new PurchaseLeadTime(medianUp(days), PurchaseLeadTime.Source.RECEIPTS, days.size())));
+        return result;
+    }
+
+    /** 중앙값. 가운데가 둘이면 큰 쪽으로 올린다 (정수 일수) */
+    static int medianUp(List<Integer> values) {
+        List<Integer> sorted = values.stream().sorted().toList();
+        int n = sorted.size();
+        if (n % 2 == 1) {
+            return sorted.get(n / 2);
+        }
+        int sum = sorted.get(n / 2 - 1) + sorted.get(n / 2);
+        return (sum + 1) / 2;
     }
 
     private PurchaseSupplier find(Long storeId, Long supplierId) {

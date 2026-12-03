@@ -138,12 +138,13 @@ export function groupByTemperature(menus) {
 
 // ---- 메뉴 입력 ----
 
-export const emptyMenuDraft = (category = '') => ({ id: null, name: '', category, price: '', spec: null, seasonStartMonth: 12, seasonEndMonth: 2, sizes: [], temperatures: [] })
+export const emptyMenuDraft = (category = '') => ({ id: null, name: '', category, price: '', spec: null, seasonStartMonth: 12, seasonEndMonth: 2, sizes: [], temperatures: [], expectedDailySales: '' })
 
 export const draftFromMenu = (menu) => ({
   id: menu.id, name: menu.name, category: menu.category ?? '', price: Number(menu.price), spec: menu.spec ?? null,
   seasonStartMonth: menu.seasonStartMonth ?? 12, seasonEndMonth: menu.seasonEndMonth ?? 2,
   sizes: [...(menu.sizes ?? [])], temperatures: [...(menu.temperatures ?? [])],
+  expectedDailySales: menu.expectedDailySales == null ? '' : String(menu.expectedDailySales),
 })
 
 export function validateMenuDraft(draft, categories) {
@@ -157,6 +158,8 @@ export function validateMenuDraft(draft, categories) {
     if (!months.every((month) => Number.isInteger(Number(month)) && month >= 1 && month <= 12)) return '시즌의 시작 월과 종료 월을 선택해 주세요.'
   }
   if (draft.sizes.some((size) => !SIZES.some((entry) => entry.value === size)) || draft.temperatures.some((value) => !TEMPERATURES.includes(value))) return '사이즈와 HOT/ICE 선택을 확인해 주세요.'
+  const sales = String(draft.expectedDailySales ?? '').trim()
+  if (sales !== '' && !(/^\d+$/.test(sales) && Number(sales) >= 1 && Number(sales) <= 100000)) return '하루 예상 판매량은 1 ~ 100,000 사이 정수로 입력해 주세요.'
   return ''
 }
 
@@ -168,6 +171,8 @@ export function toMenuRequest(draft, categories) {
     seasonStartMonth: seasonal ? Number(draft.seasonStartMonth) : null, seasonEndMonth: seasonal ? Number(draft.seasonEndMonth) : null,
     sizes: SIZES.map((entry) => entry.value).filter((size) => draft.sizes.includes(size)),
     temperatures: TEMPERATURES.filter((value) => draft.temperatures.includes(value)),
+    // 수정은 통째로 바꾸므로 비우면 null 을 보내 지운다 (예측 없는 신메뉴의 재고 부족 기준에 쓴다, #327 후속)
+    expectedDailySales: String(draft.expectedDailySales ?? '').trim() === '' ? null : Number(draft.expectedDailySales),
   }
 }
 

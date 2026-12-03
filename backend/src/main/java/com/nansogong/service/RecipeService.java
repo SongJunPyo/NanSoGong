@@ -12,6 +12,7 @@ import com.nansogong.model.SuggestionType;
 import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.RecipeItemRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,6 +45,9 @@ public class RecipeService {
     private final MenuRepository menuRepository;
     private final RecipeItemRepository recipeItemRepository;
     private final AgentSuggestionService agentSuggestionService;   // 제안(에이전트)은 service 로만 확인한다
+    // 기본 레시피를 저장하면 재고 운영 기준을 다시 계산한다 (재고 쪽 계약 refreshAfterCommit, #327 후속).
+    // 기준 산정이 이 서비스(baseUsageByMenu)를 불러서 쓰므로 ObjectProvider 로 꺼낸다 (발주 거래처 저장과 같은 방식)
+    private final ObjectProvider<InventoryPolicyService> inventoryPolicyService;
 
     /**
      * 첫 레시피의 적용 시작. 레시피가 한 번도 없던 메뉴(또는 옵션)에 처음 저장한 레시피는 그 전 판매에도 쓴다
@@ -146,6 +150,9 @@ public class RecipeService {
                         line.appliesTo() == null ? RecipeAppliesTo.ALL : line.appliesTo(), RecipeSource.OWNER, validFrom, suggestionId))
                 .toList();
         recipeItemRepository.saveAll(created);
+        if (!menu.isOption()) {
+            inventoryPolicyService.getObject().refreshAfterCommit(storeId);   // 커밋 뒤 따로 계산. 실패해도 저장은 그대로다
+        }
         return toResponse(menuId, created, items);
     }
 

@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Collection;
@@ -27,12 +28,14 @@ public interface DemandForecastRepository extends JpaRepository<DemandForecast, 
 
     /**
      * 매장 · 예측 버전 · 메뉴들의, 집계 시각이 asOfFrom 이상 asOfTo 미만인 실행의 모든 예측 (#356 시작일별 예측).
-     * 실행(dataAsOf) · 메뉴 · 날짜 순
+     * 실행(dataAsOf) · 메뉴 · 날짜 순. 엔티티가 아니라 값으로 읽는다 (수만 행을 변경 감지 대상으로 두지 않게)
      */
-    @Query("select f from DemandForecast f where f.storeId = :storeId and f.modelVersion = :modelVersion"
+    @Query("select f.menuId as menuId, f.targetDate as targetDate, f.predictedQty as predictedQty, f.upperQty as upperQty,"
+            + " f.modelVersion as modelVersion, f.dataAsOf as dataAsOf"
+            + " from DemandForecast f where f.storeId = :storeId and f.modelVersion = :modelVersion"
             + " and f.menuId in :menuIds and f.dataAsOf >= :asOfFrom and f.dataAsOf < :asOfTo"
             + " order by f.dataAsOf, f.menuId, f.targetDate")
-    List<DemandForecast> findRuns(@Param("storeId") Long storeId, @Param("modelVersion") String modelVersion,
+    List<RunRow> findRuns(@Param("storeId") Long storeId, @Param("modelVersion") String modelVersion,
                                   @Param("menuIds") Collection<Long> menuIds,
                                   @Param("asOfFrom") Instant asOfFrom, @Param("asOfTo") Instant asOfTo);
 
@@ -46,4 +49,14 @@ public interface DemandForecastRepository extends JpaRepository<DemandForecast, 
      */
     boolean existsByStoreIdAndModelVersionNotAndDataAsOfGreaterThanEqualAndDataAsOfLessThan(
             Long storeId, String excludedVersion, Instant from, Instant to);
+
+    /** findRuns 한 줄 */
+    interface RunRow {
+        Long getMenuId();
+        LocalDate getTargetDate();
+        BigDecimal getPredictedQty();
+        BigDecimal getUpperQty();
+        String getModelVersion();
+        Instant getDataAsOf();
+    }
 }

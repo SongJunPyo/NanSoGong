@@ -28,6 +28,8 @@ import tools.jackson.databind.json.JsonMapper;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Set;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -137,6 +139,28 @@ class MenuManageFlowTest {
         send(post(base), "{\"name\":\"라떼\",\"price\":5000,\"sizes\":[\"VENTI\"]}")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    }
+
+    @Test
+    void 하루_예상_판매량을_넣고_고치고_비울_수_있다() throws Exception {
+        // 신메뉴는 판매 기록이 없어 수요 예측이 없다: 재고 부족 기준이 이 값으로 그 메뉴 몫을 채운다 (#327 후속)
+        long menuId = createMenu("{\"name\":\"밤라떼\",\"category\":\"커피\",\"price\":5500,\"expectedDailySales\":15}");
+        send(get(base + "/" + menuId), null).andExpect(jsonPath("$.expectedDailySales").value(15));
+        assertThat(menuService.expectedDailySalesOf(storeId, List.of(menuId, 999999999L))).isEqualTo(Map.of(menuId, 15));
+
+        send(put(base + "/" + menuId), "{\"name\":\"밤라떼\",\"category\":\"커피\",\"price\":5500,\"expectedDailySales\":20}")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.expectedDailySales").value(20));
+        // 수정은 통째로: 보내지 않으면 지운다
+        send(put(base + "/" + menuId), "{\"name\":\"밤라떼\",\"category\":\"커피\",\"price\":5500}")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.expectedDailySales").value(nullValue()));
+        assertThat(menuService.expectedDailySalesOf(storeId, List.of(menuId))).isEmpty();
+
+        send(put(base + "/" + menuId), "{\"name\":\"밤라떼\",\"category\":\"커피\",\"price\":5500,\"expectedDailySales\":0}")
+                .andExpect(status().isBadRequest());
+        send(post(base), "{\"name\":\"밤라떼2\",\"category\":\"커피\",\"price\":5500,\"expectedDailySales\":100001}")
+                .andExpect(status().isBadRequest());
+        // 다른 매장 메뉴는 빠진다
+        assertThat(menuService.expectedDailySalesOf(storeId + 100000, List.of(menuId))).isEmpty();
     }
 
     @Test

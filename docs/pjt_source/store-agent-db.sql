@@ -194,6 +194,7 @@ CREATE TABLE menu (
   sizes              VARCHAR(10)[] NOT NULL DEFAULT '{}',
   temperatures       VARCHAR(10)[] NOT NULL DEFAULT '{}',
   deleted_at         TIMESTAMPTZ,
+  expected_daily_sales INTEGER CONSTRAINT ck_menu_expected_daily_sales CHECK (expected_daily_sales > 0),
   CONSTRAINT ck_menu_season CHECK (
     (season_start_month IS NULL AND season_end_month IS NULL)
     OR (season_start_month BETWEEN 1 AND 12 AND season_end_month BETWEEN 1 AND 12)),
@@ -216,6 +217,7 @@ COMMENT ON COLUMN menu.created_at IS '생성 시각';
 COMMENT ON COLUMN menu.updated_at IS '수정 시각 (앱에서 갱신)';
 COMMENT ON COLUMN menu.season_start_month IS '시즌 판매 시작 월 (1~12). 시즌 메뉴가 아니면 NULL';
 COMMENT ON COLUMN menu.season_end_month IS '시즌 판매 종료 월 (1~12). 시작 월보다 작으면 해를 넘긴다 (12월~4월)';
+COMMENT ON COLUMN menu.expected_daily_sales IS '사장님이 넣은 하루 예상 판매량 (개 · 잔). 예측 없는 신메뉴의 재고 부족 기준 계산에 쓴다. NULL이면 모름';
 COMMENT ON COLUMN menu.sizes IS '판매 사이즈: SMALL / REGULAR / LARGE. 없으면 빈 배열';
 COMMENT ON COLUMN menu.temperatures IS '지원 온도: HOT / ICE. 없으면 빈 배열';
 COMMENT ON COLUMN menu.deleted_at IS '삭제 시각. NULL 이면 삭제되지 않음. 복구하면 다시 NULL';
@@ -273,8 +275,13 @@ CREATE TABLE item (
   reorder_point        DECIMAL(19,3),
   target_qty           DECIMAL(19,3),
   policy_basis         JSONB,
+  reorder_mode         VARCHAR(10) NOT NULL DEFAULT 'AUTO' CHECK (reorder_mode IN ('AUTO', 'MANUAL')),
+  reorder_buffer_days  SMALLINT NOT NULL DEFAULT 1 CHECK (reorder_buffer_days BETWEEN 0 AND 7),
+  manual_reorder_point DECIMAL(19,3) CHECK (manual_reorder_point >= 0),
+  expected_daily_use   DECIMAL(19,3) CONSTRAINT ck_item_expected_daily_use CHECK (expected_daily_use > 0),
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at           TIMESTAMPTZ NOT NULL DEFAULT now()
+  updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT ck_item_reorder_manual CHECK ((reorder_mode = 'MANUAL') = (manual_reorder_point IS NOT NULL))
 );
 
 COMMENT ON TABLE item IS '재고 품목 (원재료·포장재)';
@@ -290,9 +297,13 @@ COMMENT ON COLUMN item.unit_cost IS '현재 관리 단위 1당 원가 캐시 (it
 COMMENT ON COLUMN item.default_supplier_id IS '기본 공급처 (주 거래처)';
 COMMENT ON COLUMN item.purchase_config IS '기본 거래처 구매 설정: 기본 상품 코드·URL, 옵션, 관리 단위당 최대 가격, 허용 가격 상승률, 비교 기준, 대체 허용 브랜드·용량·보관 방식. 예: A우유 1L 우선, 가격 기준을 넘으면 냉장 우유만 대체 허용. 내부 구조는 백엔드 DTO 로 고정·검증, 키는 camelCase';
 COMMENT ON COLUMN item.is_active IS '사용 여부';
-COMMENT ON COLUMN item.reorder_point IS '현재 발주 검토 기준 수량. NULL이면 미산정';
+COMMENT ON COLUMN item.reorder_point IS '현재 발주 검토 기준(최종 부족 기준) 수량. MANUAL 이면 manual_reorder_point, AUTO 면 자동 기준. NULL이면 미산정';
 COMMENT ON COLUMN item.target_qty IS '현재 목표 확보 수량';
 COMMENT ON COLUMN item.policy_basis IS '현재 기준의 근거 요약·산정 시각·사용자가 확인한 값. 실행 로그 아님. 키는 camelCase';
+COMMENT ON COLUMN item.reorder_mode IS '부족 기준 모드 AUTO 자동 산정 / MANUAL 사장님 직접 지정';
+COMMENT ON COLUMN item.reorder_buffer_days IS '자동 산정 보호 기간의 여유 일수 (주 거래처 배송 기간 + 이 값). 0 ~ 7, 기본 1';
+COMMENT ON COLUMN item.manual_reorder_point IS '사장님이 직접 정한 부족 기준 (관리 단위). MANUAL 일 때만 있다';
+COMMENT ON COLUMN item.expected_daily_use IS '사장님이 넣은 하루 예상 사용량 (관리 단위). 판매 기록 7일 미만 품목의 자동 부족 기준에 쓴다. NULL이면 모름';
 COMMENT ON COLUMN item.created_at IS '생성 시각';
 COMMENT ON COLUMN item.updated_at IS '수정 시각 (앱에서 갱신)';
 
@@ -713,6 +724,8 @@ CREATE TABLE inventory_transaction (
   created_at                         TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (idempotency_key, item_id)
 );
+
+CREATE INDEX idx_inventory_transaction_store_occurred ON inventory_transaction (store_id, occurred_at);
 -- 판매 항목별 장부 조회(재료 원가 · 취소 환원)용 (V202611302000)
 CREATE INDEX idx_inventory_transaction_sales_order_item ON inventory_transaction (sales_order_item_id);
 
