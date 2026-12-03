@@ -105,6 +105,18 @@ def test_number_not_in_the_context_is_written_again():
     assert spring.results[0].causes == GOOD.causes                              # 고친 결과만 저장한다
 
 
+def test_direction_opposite_to_the_data_is_written_again():
+    # 맥락의 매출 증감률은 -25.0 이다. 숫자는 맞아도 방향이 반대면 다시 쓰게 한다 (#346)
+    reversed_ = draft("매출이 25% 늘었습니다")
+    spring, writer = FakeSpring(), FakeWriter([reversed_, GOOD])
+
+    state = run(spring, writer)
+
+    assert state["outcome"] == AnalysisOutcome.SAVED and state["revisions"] == 1
+    assert writer.calls[1] == (reversed_, ["원인 1: 증감 방향이 자료와 반대인 숫자 25(자료에서는 줄어든 값)"])
+    assert spring.results[0].causes[0].observed == "매출이 25% 줄었습니다"
+
+
 def test_suggestion_not_in_the_pending_list_is_written_again():
     spring, writer = FakeSpring(), FakeWriter([draft(suggestion_id=999), GOOD])
 

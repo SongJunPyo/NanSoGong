@@ -31,7 +31,7 @@ Python AI 워커 ↔ Spring 이 홈 운영 분석(운영 분석 `OPERATIONS_ANAL
 | 칸 | 뜻 |
 |---|---|
 | `home.dataAsOf` | 맥락 숫자를 바꿀 수 있는 자료가 마지막으로 바뀐 시각 (offset 포함). 결과의 `dataAsOf` 에 그대로 옮긴다. 자료가 하나도 없으면 맥락을 읽은 시각 |
-| `home.sales` | 오늘(진행 중)과 **지난주 같은 요일 하루 전체**의 매출 · 주문 건수 · 증감 (동시간대 비교가 아니다. 영업 중 증감률만으로 좋다 · 나쁘다를 단정하지 않는다). 증감은 매출 쪽 계산 그대로 |
+| `home.sales` | 오늘(진행 중)과 **지난주 같은 요일 하루 전체**의 매출 · 주문 건수 · 증감 (동시간대 비교가 아니다. 영업 중 증감률만으로 좋다 · 나쁘다를 단정하지 않는다). 증감은 매출 쪽 계산 그대로. 증감 칸(`salesChange` · `orderCountChange`)의 이름 · 모양을 바꾸면 Python 증감 방향 검사도 함께 고친다 ([매출 분석 계약](../sales-analysis/README.md)의 맥락 절) |
 | `home.inventory` | 재고 기록 확인 · 발주 검토 대상 (`SHORTAGE` → `CHECK_NEEDED` → `NOT_INITIALIZED` 순, 최대 10개). 전체 수는 `checkCount`. `estimatedQty` 는 추정이다 |
 | `home.receiving` | 입고가 끝나지 않은 발주 (최근 순 최대 10개, 전체 수 `openCount`). `expectedArrival` 을 실제 도착일로 단정하지 않는다 |
 | `home.weather` · `home.upcomingHolidays` | 프롬프트 참고용 (예보 · `businessDate` 부터 7일 안 공휴일). 매출 원인으로 단정하지 않는다. `mock: true` 면 목업 자료 |

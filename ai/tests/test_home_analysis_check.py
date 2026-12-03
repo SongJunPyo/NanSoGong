@@ -9,13 +9,15 @@
 """
 
 import json
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
-from app.graphs.home_analysis import allowed_keys, draft_problems, without_repeated_conflicts
+from app.graphs.home_analysis import allowed_keys, change_signs, draft_problems, without_repeated_conflicts
 from app.graphs.sales_analysis import unknown_numbers
 from app.models.home_analysis import HomeAnalysisContext, HomeAnalysisDraft
+from tests.sales_analysis_fakes import change_fields
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "home-analysis"
 
@@ -100,6 +102,28 @@ def test_unread_sources_do_not_break_the_check():
 
     assert unknown_numbers("12월 2일 자료를 읽지 못했어요", allowed) == []
     assert unknown_numbers("매출이 182,000원이에요", allowed) == ["182,000"]
+
+
+# ---------- 증감 방향 (#346) ----------
+
+
+def test_only_the_sales_changes_have_a_known_direction():
+    # 오늘 매출 · 주문 수의 증감(모두 음수)만 방향을 안다. 발주 검토 기준(reorderPoint)은 이름이 Point 로 끝나도 증감이 아니다
+    assert change_signs(CONTEXT) == {Decimal(n): -1 for n in ("458000", "71.6", "71", "69.6")}
+
+
+def test_contract_example_has_only_the_change_fields_the_direction_check_knows():
+    # 홈 맥락에서 이름이 Change · RatePoint 로 끝나는 칸이 늘거나 바뀌면 여기서 걸린다 (예시 파일과 Spring 타입의 칸 이름은 HomeAnalysisContractTest 가 맞춘다)
+    assert change_fields(CONTEXT["home"]) == {
+        "sales.salesChange.amount", "sales.salesChange.rate",
+        "sales.orderCountChange.amount", "sales.orderCountChange.rate",
+    }
+
+
+def test_opposite_direction_is_reported_with_where_it_is():
+    bad = draft(["오늘 매출이 지난주 같은 요일보다 458,000원 늘었어요", "주문은 71건 줄었어요"])
+
+    assert draft_problems(bad, CONTEXT) == ["요약 1: 증감 방향이 자료와 반대인 숫자 458,000(자료에서는 줄어든 값)"]
 
 
 # ---------- 출력 전체 ----------
