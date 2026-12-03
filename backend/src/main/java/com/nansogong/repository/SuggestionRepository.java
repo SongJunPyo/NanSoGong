@@ -59,6 +59,10 @@ public interface SuggestionRepository extends JpaRepository<Suggestion, Long> {
     /** 이 유형에서 가장 최근(번호가 큰) 제안 하나 (쿠폰 제안 업무 키, #151) */
     Optional<Suggestion> findFirstByStoreIdAndSuggestionTypeAndStatusInOrderByIdDesc(Long storeId, SuggestionType type, Collection<SuggestionStatus> statuses);
 
+    /** 업무 키가 prefix 로 시작하는 것 가운데 가장 최근 (발주 제안: 거래처별 업무 키, #305) */
+    Optional<Suggestion> findFirstByStoreIdAndSuggestionTypeAndStatusInAndWorkflowKeyStartingWithOrderByIdDesc(
+            Long storeId, SuggestionType type, Collection<SuggestionStatus> statuses, String workflowKeyPrefix);
+
     /** 사장님 제안 목록: 긴급도(긴급 → 주의 → 일반) → 표시 순서(priority 작은 것부터) → 최근 것부터 */
     @Query(value = """
             select s from Suggestion s

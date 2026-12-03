@@ -1,0 +1,158 @@
+package com.nansogong.contract;
+
+import com.nansogong.TestcontainersConfig;
+import com.nansogong.dto.AgentSuggestionSaveRequest;
+import com.nansogong.dto.PurchaseContextResponse;
+import com.nansogong.dto.PurchaseLookupRequest;
+import com.nansogong.dto.PurchaseLookupResponse;
+import com.nansogong.dto.PurchasePlanRequest;
+import com.nansogong.dto.PurchaseSuggestionPayload;
+import com.nansogong.dto.PurchaseValidateResponse;
+import com.nansogong.model.InventoryPurchaseConfig;
+import com.nansogong.model.PurchaseAlternativeReason;
+import com.nansogong.model.PurchaseLookupStatus;
+import com.nansogong.model.PurchaseLookupType;
+import com.nansogong.model.PurchaseNeedReason;
+import com.nansogong.model.PurchaseOrderChannel;
+import com.nansogong.model.PurchasePlanIssueCode;
+import com.nansogong.model.SuggestionType;
+import jakarta.validation.Validator;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 발주 제안 내부 API 계약 (#305): contracts/purchase-suggest/*.json 예시와 Java 타입의 JSON 모양이 같은지 확인한다.
+ * Python(ai/tests/test_purchase_contracts.py)도 같은 파일로 검증하므로, 칸 이름이 바뀌면 여기서 먼저 깨진다.
+ * Spring 이 보내는 것(맥락 · 상품 확인 결과 · 검증 응답)은 다시 내보낸 모양까지, Python 이 보내는 것(계획 · 조회 요청 · 제안 저장)은 읽고 규칙을 통과하는지 본다.
+ */
+@SpringBootTest(properties = "app.inventory.deduct-job-enabled=false")
+@Import(TestcontainersConfig.class)
+class PurchaseSuggestContractTest {
+
+    private static final Path DIR = Path.of("..", "contracts", "purchase-suggest");
+    private static final Path EXECUTOR = Path.of("..", "contracts", "executor");
+
+    @Autowired ObjectMapper objectMapper;
+    @Autowired Validator validator;
+
+    @Test
+    void 맥락_예시를_Java로_읽고_다시_내보내도_같은_모양이다() throws Exception {
+        String json = Files.readString(DIR.resolve("context.response.json"));
+        PurchaseContextResponse context = objectMapper.readValue(json, PurchaseContextResponse.class);
+
+        assertThat(context.baseDate()).isEqualTo(LocalDate.of(2026, 12, 2));
+        assertThat(context.supplier().orderChannel()).isEqualTo(PurchaseOrderChannel.BROWSER);
+        assertThat(context.items()).hasSize(3);
+        assertThat(context.items().get(0).purchaseConfig().substitutes().storageTypes())
+                .containsExactly(InventoryPurchaseConfig.StorageType.ROOM);
+        assertThat(context.items().get(2).reasons()).containsExactly(PurchaseNeedReason.NOT_INITIALIZED);
+        assertThat(context.items().get(2).needQty()).isNull();
+        assertSameShape("context", objectMapper.readTree(json), objectMapper.valueToTree(context));
+    }
+
+    @Test
+    void 상품_확인_요청_예시를_읽을_수_있다() throws Exception {
+        PurchaseLookupRequest lookup = objectMapper.readValue(Files.readString(DIR.resolve("lookup.request.json")), PurchaseLookupRequest.class);
+        assertThat(lookup.type()).isEqualTo(PurchaseLookupType.LOOKUP_PRODUCT);
+        assertThat(lookup.payload().productId()).isEqualTo("P-1001");
+        assertThat(validator.validate(lookup)).isEmpty();
+
+        PurchaseLookupRequest search = objectMapper.readValue(Files.readString(DIR.resolve("search.request.json")), PurchaseLookupRequest.class);
+        assertThat(search.type()).isEqualTo(PurchaseLookupType.SEARCH_PRODUCTS);
+        assertThat(search.payload().keyword()).isEqualTo("브라질 산토스 원두 1kg");
+        assertThat(validator.validate(search)).isEmpty();
+    }
+
+    @Test
+    void 상품_확인_결과는_실행기_결과_모양이다() throws Exception {
+        String json = Files.readString(EXECUTOR.resolve("result.lookup-product.succeeded.json"));
+        JsonNode example = objectMapper.readTree(json);
+        // 예시의 data 를 Java 상품 타입으로 읽어 Java 결과를 만든 뒤 모양을 비교한다
+        PurchaseLookupResponse.Product product = objectMapper.treeToValue(example.get("data"), PurchaseLookupResponse.Product.class);
+        PurchaseLookupResponse built = new PurchaseLookupResponse(example.get("commandId").asString(), 1L, PurchaseLookupType.LOOKUP_PRODUCT,
+                PurchaseLookupStatus.SUCCEEDED, null, java.time.OffsetDateTime.parse(example.get("finishedAt").asString()), product);
+        assertSameShape("lookup result", example, objectMapper.valueToTree(built));
+    }
+
+    @Test
+    void 계획_예시를_읽을_수_있고_규칙도_통과한다() throws Exception {
+        PurchasePlanRequest plan = objectMapper.readValue(Files.readString(DIR.resolve("validate.request.json")), PurchasePlanRequest.class);
+
+        assertThat(plan.supplierId()).isEqualTo(3L);
+        assertThat(plan.items()).hasSize(2);
+        // Python 은 Decimal 을 "1000" 처럼 문자열로 보낸다 → BigDecimal 로 받아져야 한다
+        assertThat(plan.items().get(0).unitsPerOrder()).isEqualByComparingTo("1000");
+        assertThat(plan.items().get(0).alternative().reason()).isEqualTo(PurchaseAlternativeReason.OUT_OF_STOCK);
+        assertThat(plan.items().get(1).alternative()).isNull();
+        assertThat(validator.validate(plan)).isEmpty();
+    }
+
+    @Test
+    void 검증_응답_예시를_Java로_읽고_다시_내보내도_같은_모양이다() throws Exception {
+        for (String name : List.of("validate.valid.response.json", "validate.invalid.response.json")) {
+            String json = Files.readString(DIR.resolve(name));
+            PurchaseValidateResponse parsed = objectMapper.readValue(json, PurchaseValidateResponse.class);   // 모르는 코드면 실패
+            assertSameShape(name, objectMapper.readTree(json), objectMapper.valueToTree(parsed));
+        }
+        PurchaseValidateResponse invalid = objectMapper.readValue(Files.readString(DIR.resolve("validate.invalid.response.json")),
+                PurchaseValidateResponse.class);
+        assertThat(invalid.valid()).isFalse();
+        assertThat(invalid.issues()).extracting(PurchaseValidateResponse.Issue::code)
+                .containsExactly(PurchasePlanIssueCode.PRICE_LIMIT_EXCEEDED, PurchasePlanIssueCode.QTY_MISMATCH);
+    }
+
+    @Test
+    void 제안_저장_예시의_payload_는_발주_제안_payload_로_읽히고_규칙을_통과한다() throws Exception {
+        AgentSuggestionSaveRequest request = objectMapper.readValue(Files.readString(DIR.resolve("suggestion.request.json")),
+                AgentSuggestionSaveRequest.class);
+        assertThat(request.suggestionType()).isEqualTo(SuggestionType.PURCHASE);
+        assertThat(request.workflowKey()).isEqualTo("purchase:store:1:supplier:3:0");   // PurchaseSuggestService 업무 키 모양
+        assertThat(validator.validate(request)).isEmpty();
+
+        PurchaseSuggestionPayload payload = objectMapper.convertValue(request.payload(), PurchaseSuggestionPayload.class);
+        assertThat(payload.totalAmount()).isEqualByComparingTo("481500");
+        assertThat(payload.items().get(0).lineAmount()).isEqualByComparingTo("245000");
+        assertThat(payload.toPlan().items().get(1).optionId()).isEqualTo("OPT-DEFAULT");
+        assertThat(validator.validate(payload)).isEmpty();
+    }
+
+    /** 칸 이름과 값의 종류가 같은지 본다. 값 자체 · null 칸 내용은 비교하지 않는다. 배열은 첫 원소끼리 (쿠폰 계약 테스트와 같은 규칙) */
+    private void assertSameShape(String where, JsonNode expected, JsonNode actual) {
+        if (expected.isObject()) {
+            assertThat(actual.isObject()).as(where + " 는 객체").isTrue();
+            assertThat(keys(actual)).as(where + " 의 칸 이름").isEqualTo(keys(expected));
+            for (String key : keys(expected)) {
+                JsonNode e = expected.get(key);
+                JsonNode a = actual.get(key);
+                if (!e.isNull() && !a.isNull()) {
+                    assertSameShape(where + "." + key, e, a);
+                }
+            }
+        } else if (expected.isArray()) {
+            assertThat(actual.isArray()).as(where + " 는 배열").isTrue();
+            if (!expected.isEmpty() && !actual.isEmpty()) {
+                assertSameShape(where + "[0]", expected.get(0), actual.get(0));
+            }
+        } else {
+            assertThat(actual.getNodeType()).as(where + " 의 값 종류").isEqualTo(expected.getNodeType());
+        }
+    }
+
+    private Set<String> keys(JsonNode node) {
+        return node.properties().stream().map(Map.Entry::getKey).collect(Collectors.toSet());
+    }
+}

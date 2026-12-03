@@ -10,6 +10,11 @@ import com.nansogong.dto.MenuImproveContextResponse;
 import com.nansogong.dto.MenuSuggestContextResponse;
 import com.nansogong.dto.MenuSuggestTrendRequest;
 import com.nansogong.dto.MenuSuggestTrendResponse;
+import com.nansogong.dto.PurchaseContextResponse;
+import com.nansogong.dto.PurchaseLookupRequest;
+import com.nansogong.dto.PurchaseLookupResponse;
+import com.nansogong.dto.PurchasePlanRequest;
+import com.nansogong.dto.PurchaseValidateResponse;
 import com.nansogong.dto.RecipeContextResponse;
 import com.nansogong.dto.RecipeDraftValidateRequest;
 import com.nansogong.dto.RecipeDraftValidateResponse;
@@ -26,6 +31,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -62,6 +68,7 @@ public class AgentJobService {
     private final MenuImproveTargetService menuImproveTargetService;
     private final StoreService storeService;
     private final CouponSuggestService couponSuggestService;   // 쿠폰은 service 로만 부른다
+    private final PurchasePlanService purchasePlanService;     // 발주는 service 로만 부른다 (#305)
 
     /** 화면의 작업 진행 조회 (#82). 내 매장의 작업만. 다른 매장의 작업 번호는 없는 작업처럼 404 */
     @Transactional(readOnly = true)
@@ -170,6 +177,63 @@ public class AgentJobService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "요청한 사용자가 없는 쿠폰 제안 작업입니다");
         }
         return job;
+    }
+
+    /** #305 발주 제안 맥락 (contracts/purchase-suggest/context.response.json). 거래처 · 품목은 작업 행(request_params)에서 */
+    public PurchaseContextResponse purchaseContext(Long jobId) {
+        AgentJob job = requirePurchaseJob(jobId);
+        PurchaseTarget target = purchaseTargetOf(job);
+        return purchasePlanService.context(job.getStoreId(), target.supplierId(), target.itemIds());
+    }
+
+    /** #305 발주 제안 상품 확인 (응답 = 실행기 결과 모양). 외부 조회가 있어 트랜잭션을 걸지 않는다 */
+    public PurchaseLookupResponse purchaseLookup(Long jobId, PurchaseLookupRequest request) {
+        AgentJob job = requirePurchaseJob(jobId);
+        return purchasePlanService.lookup(job.getId(), job.getStoreId(), purchaseTargetOf(job).supplierId(), request);
+    }
+
+    /** #305 발주 계획 검증 (contracts/purchase-suggest/validate.*.json). 저장하지 않는다 */
+    public PurchaseValidateResponse validatePurchasePlan(Long jobId, PurchasePlanRequest request) {
+        AgentJob job = requirePurchaseJob(jobId);
+        PurchaseTarget target = purchaseTargetOf(job);
+        return purchasePlanService.validate(job.getId(), job.getStoreId(), target.supplierId(), target.itemIds(), request);
+    }
+
+    /**
+     * #305 발주 제안 작업이 맡은 품목 번호 (작업 행 request_params.itemIds). 시작 요청이 진행 중인 작업을 돌려받았을 때
+     * 그 작업에 없는 품목을 알리려고 발주 쪽이 부른다. 끝난 작업이어도 준다. 없거나 발주 제안 작업이 아니면 빈 목록
+     */
+    @Transactional(readOnly = true)
+    public List<Long> purchaseItemIdsOf(Long jobId) {
+        return agentJobRepository.findById(jobId)
+                .filter(job -> job.getJobType() == AgentJobType.PURCHASE_SUGGEST)
+                .map(job -> purchaseTargetOf(job).itemIds())
+                .orElse(List.of());
+    }
+
+    /** 발주 제안 작업이고 진행 중이어야 한다 */
+    private AgentJob requirePurchaseJob(Long jobId) {
+        AgentJob job = agentJobRepository.findById(jobId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "AI 작업을 찾을 수 없습니다"));
+        if (job.getJobType() != AgentJobType.PURCHASE_SUGGEST) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "발주 제안 작업이 아닙니다: " + job.getJobType());
+        }
+        if (!job.isActive()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 끝난 작업입니다: " + job.getStatus());
+        }
+        return job;
+    }
+
+    /** 발주 제안 작업의 거래처 · 품목 (Spring 이 시작할 때 request_params 에 넣는다, PurchaseSuggestService.start) */
+    record PurchaseTarget(Long supplierId, List<Long> itemIds) {}
+
+    static PurchaseTarget purchaseTargetOf(AgentJob job) {
+        Map<String, Object> params = job.getRequestParams();
+        if (params == null || !(params.get("supplierId") instanceof Number supplierId) || !(params.get("itemIds") instanceof List<?> ids)
+                || ids.isEmpty() || !ids.stream().allMatch(Number.class::isInstance)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "발주 제안 작업 입력(거래처 · 품목)이 올바르지 않습니다");
+        }
+        return new PurchaseTarget(supplierId.longValue(), ids.stream().map(id -> ((Number) id).longValue()).toList());
     }
 
     private AgentJob requireNewMenuJob(Long jobId) {
