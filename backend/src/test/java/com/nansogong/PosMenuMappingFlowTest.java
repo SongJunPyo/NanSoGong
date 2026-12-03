@@ -192,10 +192,6 @@ class PosMenuMappingFlowTest {
                 .andExpect(jsonPath("$.message").value("토스 POS 에서 난소공 앱 사용이 꺼져 있어 메뉴를 불러오지 못했어요"));
         POS.catalogStatus.set(200);
 
-        POS.items.set(FakeTossPlace.items(FakeTossPlace.item("1", "가".repeat(101))));
-        sync().andExpect(status().isBadGateway())                                    // 이름 100자 초과: 일부만 저장하지 않는다
-                .andExpect(jsonPath("$.code").value("POS_MENU_INVALID_RESPONSE"));
-
         for (String group : new String[]{"{\"id\":\"G1\",\"title\":\"추가\"}",            // 옵션 그룹의 choices 누락 · null · 배열 아님
                 "{\"id\":\"G1\",\"title\":\"추가\",\"choices\":null}", "{\"id\":\"G1\",\"title\":\"추가\",\"choices\":{}}"}) {
             POS.items.set("[{\"id\":\"1\",\"title\":\"아메리카노\",\"options\":[" + group + "]}]");
@@ -204,9 +200,6 @@ class PosMenuMappingFlowTest {
 
         POS.items.set(FakeTossPlace.items(FakeTossPlace.item("1", "아메리카노", FakeTossPlace.choice("11", " "))));
         sync().andExpect(status().isBadGateway());                                   // 빈 선택지 이름
-
-        POS.items.set(FakeTossPlace.items(FakeTossPlace.item("1", "아메리카노", FakeTossPlace.choice("11", "샷".repeat(98)))));
-        sync().andExpect(status().isBadGateway());                                   // 옵션 코드 "추가:" + 선택지 이름이 100자 초과
 
         POS.rawCatalog.set("{\"resultType\":\"FAIL\",\"error\":{\"errorCode\":\"5000\",\"reason\":\"x\"}}");
         sync().andExpect(status().isBadGateway());                                   // 200 인데 SUCCESS 가 아님
@@ -251,6 +244,45 @@ class PosMenuMappingFlowTest {
 
         sync().andExpect(status().isOk()).andExpect(jsonPath("$.total").value(120));
         assertThat(POS.calls.get()).isEqualTo(4);                                     // 50 + 50 + 20 + 빈 페이지
+    }
+
+    @Test
+    void 다음_페이지의_choices가_누락되면_앞_페이지도_저장하지_않는다() throws Exception {
+        POS.items.set(FakeTossPlace.items(
+                FakeTossPlace.item("1", "아메리카노"),
+                "{\"id\":\"2\",\"title\":\"카페라떼\",\"options\":[{\"title\":\"추가\"}]}"));
+        POS.maxPageSize.set(1);
+
+        sync().andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.code").value("POS_MENU_INVALID_RESPONSE"));
+
+        assertThat(POS.calls.get()).isEqualTo(2);
+        assertThat(rowCount()).isZero();
+    }
+
+    @Test
+    void 코드가_100자를_넘는_상품_선택지만_건너뛰고_나머지와_기존_연결은_그대로다() throws Exception {
+        String choiceAtLimit = ":".repeat(48) + "샷";                             // 추가: 3자 + 이스케이프한 선택지 97자
+        String codeAtLimit = "추가:" + "\\:".repeat(48) + "샷";
+        POS.items.set(FakeTossPlace.items(FakeTossPlace.item("1", "아메리카노", FakeTossPlace.choice("11", choiceAtLimit))));
+        sync().andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2));
+        JsonNode before = list("");
+        map(row(before, "아메리카노", ""), americanoId).andExpect(status().isOk());
+        map(row(before, "아메리카노", codeAtLimit), shotId).andExpect(status().isOk());
+
+        POS.items.set(FakeTossPlace.items(
+                FakeTossPlace.item("2", "크로플"),
+                FakeTossPlace.item("3", "가".repeat(101)),                         // 메뉴 코드 101자: 상품째 건너뜀
+                FakeTossPlace.item("1", "아메리카노", FakeTossPlace.choice("11", choiceAtLimit),
+                        FakeTossPlace.choice("12", ":".repeat(49)))));               // 원래 이름은 49자지만 코드가 101자: 이 선택지만 건너뜀
+        sync().andExpect(status().isOk())
+                .andExpect(jsonPath("$.added").value(1))
+                .andExpect(jsonPath("$.total").value(3));
+
+        assertThat(rowCount()).isEqualTo(3);
+        JsonNode mapped = row(list(""), "아메리카노", codeAtLimit);
+        assertThat(mapped.get("status").asString()).isEqualTo("MAPPED");
+        assertThat(mapped.get("menuId").asLong()).isEqualTo(shotId);
     }
 
     @Test
