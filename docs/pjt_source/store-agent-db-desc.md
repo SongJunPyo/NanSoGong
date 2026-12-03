@@ -535,6 +535,7 @@ v1.1 대비: provider_type·provider_name → provider (계약 코드), external
 | `reorder_mode` | VARCHAR(10) | AUTO | N |  | 부족 기준 모드 AUTO 자동 산정 / MANUAL 사장님 직접 지정 (#327) |
 | `reorder_buffer_days` | SMALLINT | 1 | N |  | 자동 산정 보호 기간의 여유 일수 (주 거래처 배송 기간 + 이 값). 0 ~ 7 |
 | `manual_reorder_point` | DECIMAL(19,3) |  | Y |  | 사장님이 직접 정한 부족 기준 (관리 단위). MANUAL 일 때만 있다 (CHECK ck_item_reorder_manual) |
+| `expected_daily_use` | DECIMAL(19,3) |  | Y |  | 사장님이 넣은 하루 예상 사용량 (관리 단위). 판매 기록 7일 미만 품목의 자동 부족 기준에 쓴다. NULL이면 모름 (CHECK ck_item_expected_daily_use > 0) |
 
 제약: CHECK(`pack_size > 0`) · 공통 칸: created_at, updated_at
 
