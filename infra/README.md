@@ -94,6 +94,7 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
    - AI 키 `AI_SERVICE_TOKEN` · `INTERNAL_API_TOKEN` · `AI_DB_PASSWORD` 가 없으면 서버가 뜨지 않아 배포가 실패한다. RDS 의 `ai` 스키마 · `ai_app` 계정은 배포 때 자동으로 만든다
 2. 스택 `nansogong-prod` (`prod.yml`, 40~50분: RDS Multi-AZ 20~30분 + CloudFront 10~20분)
    - 입력: `Environment=prod`, `DomainName=<도메인>`, `ApiDomainName=api.<도메인>`, `HostedZoneId`(드롭다운), `AlbCertificateArn=<서울 인증서>`, `CloudFrontCertificateArn=<버지니아 인증서>`, `AlarmEmail=<메일>`. 나머지는 기본값
+   - 예전 데이터로 시작하려면 `DbSnapshotIdentifier` 에 RDS 스냅숏 이름을 넣는다. 비우면 빈 DB ([스냅숏에서 복원](#스냅숏에서-복원-prod))
    - 만들기 전 확인: VPC > 관리형 접두사 목록에서 `com.amazonaws.global.cloudfront.origin-facing` 의 ID 가 `CloudFrontPrefixListId` 기본값(`pl-22a6434b`)과 같은지
    - 스택 옵션 > **스택 실패 옵션: "성공적으로 프로비저닝된 리소스 보존"** 을 권장. 중간(예: CloudFront)에서 실패해도 다 만든 RDS 등을 지우지 않아서, 원인을 고친 뒤 스택 **업데이트**로 이어 갈 수 있다 (기본값이면 전부 지우고 처음부터 다시)
    - IAM 승인 체크
@@ -113,6 +114,7 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 4. Actions 의 `deploy-prod` 를 **Run workflow (force 켜짐)** → 승인 → CodeDeploy 첫 배포 → 화면 S3 업로드
    - 🚨 스택을 지웠다가 다시 만든 경우에도 반드시 force 로 실행한다. GitHub 배포 기록은 예전 스택에 배포한 것이 남아 있어서, 그냥 main 머지만 하면 "바뀐 것 없음"으로 보고 새 스택에 아무것도 깔지 않는다 (서버는 비어 있고 화면 버킷도 비어 있다)
 5. 데모 데이터: EC2 > prod 서버 한 대 > 연결 > Session Manager → `sudo bash /opt/nansogong/deploy/demo-data/load.sh aws`
+   - 스냅숏에서 복원했으면 넣지 않는다 (스냅숏의 데이터를 그대로 쓴다)
 6. 확인
    - `https://<도메인>` 접속 · 로그인
    - `https://<도메인>/api/...` 응답 (`/actuator/*` 는 밖에서 403 이 정상)
@@ -305,6 +307,20 @@ prod 서버는 private 서브넷에 있고 SSH(22)를 열지 않는다. 내 PC �
 - EBS · S3 · CloudWatch Logs · 콘솔에서 만든 비밀(`nansogong/prod` 등)은 AWS 관리형 키(무료) 그대로다
 - 🚨 키는 스택을 지워도 남는다 (최종 RDS 스냅숏 복원에 필요). 정리할 때 스냅숏을 먼저 지우고 키를 "삭제 예약" 한다
 - prod 를 다시 만들 때마다 새 키가 생긴다 (남은 키마다 월 $1)
+- 별칭(`alias/nansogong-prod-data`)은 스택과 함께 지워진다. 남은 키는 키 ID 로 찾는다. 어느 스냅숏이 어느 키를 쓰는지는 `aws rds describe-db-snapshots --query "DBSnapshots[].[DBSnapshotIdentifier,KmsKeyId]"` 로 본다
+
+## 스냅숏에서 복원 (prod)
+
+스택을 지울 때 남은 RDS 스냅숏(최종 · 수동)으로 새 prod 를 시작한다. 스택 파라미터 `DbSnapshotIdentifier` 에 스냅숏 이름을 넣으면 빈 DB 대신 그 스냅숏에서 복원한다.
+
+1. 스냅숏 이름 확인: RDS > 스냅숏 (예 `nansogong-prod-rehearsal-20261201`). 상태가 사용 가능인지 본다
+2. 그 스냅숏의 KMS 키가 **사용 가능(Enabled)** 인지 확인한다. 복원된 DB 는 새 스택의 키가 아니라 **스냅숏의 키**를 계속 쓴다
+3. [prod 만들기](#prod-만들기-약-12시간) 2번에서 `DbSnapshotIdentifier` 에 이름을 넣는다. `DbEngineVersion` 은 스냅숏 버전 이상, `DbAllocatedStorage` 는 스냅숏 용량 이상이어야 한다
+4. 첫 배포 때 Flyway 가 스냅숏 이후의 마이그레이션만 이어서 적용하고, `ai` 스키마 · `ai_app` 계정은 `init.sh aws` 가 새 `AI_DB_PASSWORD` 로 다시 맞춘다. 데모 데이터는 넣지 않는다
+
+- DB 이름 · 마스터 계정 이름 · 암호화는 스냅숏에서 물려받는다. 마스터 비밀번호는 새 비밀 `nansogong/prod/db` 값으로 바뀐다 (서버 설정은 그대로)
+- 🚨 `DbSnapshotIdentifier` 는 스택을 **처음 만들 때만** 정한다. 만든 뒤에 바꾸거나 비우면 DB 교체가 필요해지는데, DB 이름(`nansogong-prod`)이 고정이라 업데이트가 실패한다. 스택 업데이트 때는 이전 값을 그대로 둔다
+- 🚨 복원에 쓴 스냅숏의 KMS 키를 지우면 그 DB 를 쓸 수 없다. 이 스택을 지울 때까지 남긴다
 
 ## 지우기 (🚨 남겨 두면 계속 과금)
 
@@ -314,7 +330,7 @@ prod 서버는 private 서브넷에 있고 SSH(22)를 열지 않는다. 내 PC �
 4. 다 끝났으면 `nansogong-shared` 삭제 (ECR 이미지 · 예산 알림 · 빌드 역할 · OIDC 공급자). dev · prod 스택이 남아 있으면 Export 를 쓰는 중이라 삭제가 거절된다
 5. 직접 지울 것
    - RDS 최종 스냅숏(`DeletionPolicy: Snapshot`): RDS > 스냅숏 (남기면 월 소액)
-   - KMS 키(`alias/nansogong-prod-data`, Retain): 스냅숏을 지운 뒤 KMS > 고객 관리형 키 > **키 삭제 예약** (7~30일 대기)
+   - KMS 키(Retain, 별칭은 스택과 함께 지워짐): 그 키를 쓰는 스냅숏을 모두 지운 뒤 KMS > 고객 관리형 키 > **키 삭제 예약** (7~30일 대기). 스냅숏을 남겨 다시 복원할 거면 키도 남긴다
    - Secrets Manager 비밀(`nansogong/dev`, `nansogong/prod`): 작업 > 보안 암호 삭제 (7~30일 대기 후 삭제)
    - ACM 인증서 2개 (서울 · 버지니아 각각), S3 의 `cf-templates-...` 버킷 (비우기 후 삭제)
 6. 며칠 뒤 결제 콘솔(Billing > Bills)에서 남은 과금 항목이 없는지 확인
