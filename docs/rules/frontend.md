@@ -47,7 +47,7 @@ frontend/src/
 
 - 마스코트는 로그인·매장 선택 후 PC 사이드바 메뉴 아래, 모바일 하단 탭 위 우측에 표시한다. PC의 낮은 화면에서는 사이드바를 스크롤하며 메뉴·본문에 겹치지 않는다. 기존 상세 창이 열리면 도우미를 숨겨 그 창의 조작을 우선한다.
 - 홈 첫 진입은 기본 안내, 마스코트·기본 안내 클릭은 다섯 기능 선택을 연다. 일반 탭 이동은 접힌 상태로 두고 마스코트를 누를 때만 현재 탭 안내를 연다. 닫기·Escape·도우미 밖 조작으로 접을 수 있다.
-- 경로·안내는 `components/assistant/assistantModel.js`에서 관리한다. 발주 `/orders#order-recommendation`, 메뉴 `/menu/recommendations#ai-menu-recommendations`, 매출 `/finance#ai-sales-analysis`, 운영 `/#ai-operations`, 혜택 `/benefits#ai-benefit-recommendations`로 즉시 이동한다. 목적지 영역에 스크롤·초점을 이동하며 추천 생성·분석·승인·외부 호출은 실행하지 않는다.
+- 경로·안내는 `components/assistant/assistantModel.js`에서 관리한다. 발주 `/orders#order-recommendation`, 메뉴 `/menu/recommendations#ai-menu-recommendations`, 매출 `/finance#ai-sales-analysis`, 운영 `/#ai-operations`, 혜택 `/benefits#ai-benefit-recommendations`로 즉시 이동한다. 목적지 영역에 스크롤·초점을 이동하며 추천 생성·분석·승인·외부 호출은 실행하지 않는다. 매출 AI 영역은 매출 요약의 로딩·실패와 별도로 유지해 목적지 초점과 분석 결과 조회를 보존한다.
 - 도우미 선택은 `guidedTarget`을 라우터 이동 상태로 전달한다. 메모리의 대기 선택과 실제 목적지가 맞을 때만 한 번 자동 안내하며 뒤로가기·새로고침의 오래된 이동 상태는 재사용하지 않는다. `activeGuidedFeature`와 `isBubbleOpen`은 별도 임시 상태다. 회원·세션·매장이 바뀌면 초기화한다.
 - 설정의 `AI 기능 도우미`는 기본 ON이며 `isAssistantEnabled`만 이 기기의 `nansogong-ai-assistant` 로컬 저장소에 보관한다. OFF는 마스코트·말풍선만 숨긴다. 기존 AI 화면·알림 수신·자동 분석 설정은 바꾸지 않는다. 로그인 전·잠금·초기 설정 화면에는 도우미를 표시하지 않는다.
 - 안내는 탐색 문구다. 결과 유무를 확인하지 않고 AI가 계산·추천을 완료했다고 표시하지 않는다. 메뉴 추천의 날씨 사용·홈 AI 분석 준비 여부 등은 현재 도메인 계약을 따른다.
