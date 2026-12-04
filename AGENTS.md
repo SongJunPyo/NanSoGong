@@ -57,6 +57,7 @@ AI 코딩 도구(Claude Code · Codex · Cursor 등)가 이 저장소에서 작�
 
 ## 2. 작업 원칙
 
+- **리뷰 코멘트는 핵심만 담백하게 작성한다.** 코드의 개선점과 요청받은 리뷰 사항 중 꼭 전달할 내용만 다룬다. 불필요하거나 굳이 전달하지 않아도 될 내용은 포함하지 않는다.
 - **요청받은 범위만 고친다.** 관련 없는 리팩터링 · 포맷 변경 · 파일 이동을 끼워 넣지 않는다.
 - **도메인 경계를 지킨다.** 다른 도메인의 repository · Entity를 직접 쓰지 않고, 그 도메인의 service 계약([domain.md](docs/rules/domain.md#도메인-사이-메서드-계약))으로만 부른다. 필요한 메서드가 없으면 다른 도메인 코드를 고치지 않는다. 그 도메인 라벨을 붙인 `request` 이슈로 요청한다 ([issue.md](docs/rules/issue.md)).
 - **공용 파일은 고치기 전에 사용자에게 먼저 확인한다**: `backend/.../common/`, `frontend/src/api/client.js`, `frontend/src/components/ui/`, `docker-compose*.yml`, `backend/build.gradle`, `frontend/package.json`, `.github/workflows/`

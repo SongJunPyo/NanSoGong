@@ -163,6 +163,7 @@ def test_coupon_condition_is_sent_as_contract_and_validation_is_read():
 
     assert seen[0].method == "POST"
     assert seen[0].url.path == "/internal/ai-jobs/7/coupon-conditions/validate"
+    assert seen[0].extensions["timeout"]["read"] == 60.0       # 공용 DB 에서 10초를 넘는다
     assert json.loads(seen[0].content) == request          # 칸 이름 camelCase · 금액은 문자열("500")
     assert validation.valid is False and validation.issues[0].code == "LOW_MARGIN"
 
