@@ -21,7 +21,7 @@ import java.util.List;
  * @param canceledQuantity  지금까지 누적 취소 수량
  * @param orderedAt         판매 시각. usageOf(…, at) 에 넘겨 그때 레시피로 계산한다
  * @param canceledAt        주문의 마지막 취소 시각 (취소가 없으면 null). 취소 환원의 발생 시각으로 쓴다
- * @param orderType         주문 유형 (매장 · 포장 레시피 구분이 생기면 쓴다)
+ * @param orderType         주문 유형. usageOf 에 넘겨 매장 · 포장 전용 레시피 줄을 고른다 (#358)
  */
 public record SalesDeductTarget(
         Long salesOrderItemId,

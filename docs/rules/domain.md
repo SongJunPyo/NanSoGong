@@ -77,7 +77,7 @@
 | 메뉴 | `MenuCostService.getCosts(memberId, storeId, Collection<Long> menuIds, at)` | 메뉴 번호 여러 개의 원가 `Map<menuId, MenuCostResponse>` (받은 순서, #337 쿠폰 제안용). 매장 권한은 한 번만 확인하고(남의 매장 403), 메뉴마다 `getCost` 와 같은 결과다. 없는 메뉴 · 다른 매장 메뉴는 404 대신 빠진다. 쿼리는 메뉴 수와 관계없이 메뉴 · 레시피 · 품목 · 단가 한 번씩이다 |
 | 메뉴 | `MenuCostService.recordManualCost(storeId, itemId, unitCost, effectiveFrom)` | 직접 입력 단가(`MANUAL`) 한 줄을 `item_cost` 에 추가. 값이 비었거나 · 단가가 음수 · `DECIMAL(19,4)` 를 넘거나 · 이 매장 품목이 아니면 400, 같은 품목 · 같은 적용 시각이 이미 있으면 409 (동시에 저장해 DB 에서 겹쳐도 409) |
 | 메뉴 | `MenuCostService.recordReceiptCosts(storeId, List<ReceiptCostLine> lines, at)` | 입고 단가(`RECEIPT_PRICE`)를 `item_cost` 에 추가 (줄: 품목 · 입고 품목 번호 · 관리 단위 단가 · 재고에 더한 양). 적용 시작 = `at`(입고 확정 시각). 같은 품목 줄은 양 가중 평균 한 줄(소수 넷째 자리 반올림, `ref_id` = 가장 작은 입고 품목 번호). 이미 기록한 입고 품목이 든 품목 묶음은 통째로 건너뛴다 (묶음의 다른 줄도 새로 기록하지 않음). 같은 품목 · 같은 시각 단가가 있으면 1마이크로초씩 뒤로 민다 (입고 단가가 쓰인다). 값이 비었거나 · 단가 음수 · `DECIMAL(19,4)` 초과 · 양 ≤ 0 · 이 매장 품목이 아니면 400 (아무것도 저장하지 않음). 품목 행을 먼저 잠그고(`InventoryItemService.lockSameStore`) 남긴 뒤, `item.unit_cost` 사본을 **이력의 최신값**으로 맞춘다 (`InventoryItemService.changeUnitCosts`. 확정 시각보다 나중 직접 입력 단가가 있으면 그 값). **부르는 쪽 트랜잭션 안에서만** ([발주 · 입고](#직접-발주--입고-확정) 12) |
-| 재고 | `InventoryDeductService.deductForSale(salesOrderItemId)` | `resolve` → `usageOf` × 판매 수량 → 장부 기록(이미 취소된 수량은 환원까지) → `deduct_status` 변경. `DONE` 이면 아무것도 하지 않는다 |
+| 재고 | `InventoryDeductService.deductForSale(salesOrderItemId)` | `resolve` → `usageOf`(판매 주문 유형 포함) × 판매 수량 → 장부 기록(이미 취소된 수량은 환원까지) → `deduct_status` 변경. `DONE` 이면 아무것도 하지 않는다 |
 | 재고 | `InventoryDeductService.applyCancel(salesOrderItemId)` | `DONE` 인 판매의 늘어난 취소 수량만큼 환원 행 추가. 새로 썼으면 true |
 | 재고 | `InventoryCostService.lastCostChangedAt(storeId, Collection<Long> salesOrderItemIds)` | 판매 항목들의 판매 차감(`SALE`) · 취소 환원(`CANCEL`) 장부 중 가장 늦은 생성 시각(`created_at`) → `Instant` (#289, 매출 AI 분석의 자료 변경 판단용). 발생 시각(`occurred_at`)이 과거인 지연 반영도 잡는다. 빈 목록 · 해당 매장 장부 없음은 `null`. 다른 매장 · 다른 유형은 제외한다. 중복 번호를 제거하고 1,000개씩 나눠 조회한다. 읽기만 하며 매장 권한은 부르는 쪽이 확인한다 |
 | 재고 | `InventoryCostService.saleCosts(storeId, List<InventorySaleCostQuery>)` | 판매 항목별 재료 원가 (#146, 원가율 · 예상 이익용) → `Map<salesOrderItemId, InventorySaleCost>` (`cost` · `status`). 입력은 `DONE` 인 판매의 번호 · 판매 수량 · 지금 누적 취소 수량. 이 매장 장부의 판매 차감 · 취소 환원 행으로 위에서부터 판정한다: ① 판매 차감 행 없음 → 전부 취소된 판매면 `CONFIRMED` 0, 아니면 결과에서 뺀다 ② 수량이 0 이 아닌 판매 차감 행에 단가 없음 → `NO_UNIT_COST` ③ 누적 취소 > 장부에 환원한 누적 취소(가장 큰 `CANCEL:{id}:{n}`) → `CANCEL_PENDING` ④ 그 밖 → `CONFIRMED`, 원가 = −Σ(`qty_delta` × `unit_cost`) 반올림 전. ②③ 은 원가 null. 개수 제한 없이 받고 1,000개씩 나눠 조회한다. 읽기만 한다 |
@@ -150,7 +150,7 @@
 3. 같은 옵션이 두 번 오면 하나로 합치고 `qty` 를 더한다 (샷 + 샷 → `qty: 2`). 코드가 같아도 가격이 다르면 합치지 않는다 (샷 500 + 무료 샷 0 → 옵션 2개).
 4. `amount` = (`unit_price` + `option_price`) × `quantity` − `discount_amount`.
 5. 차감 수량 = `quantity` − `canceled_quantity`.
-6. 사용량 = Σ(기본 레시피 + 옵션 레시피 × `qty`) × 차감 수량. 단위는 품목의 관리 단위만 쓴다.
+6. 사용량 = Σ(기본 레시피 + 옵션 레시피 × `qty`) × 차감 수량. 단위는 품목의 관리 단위만 쓴다. 레시피는 판매의 `order_type` 으로 고른다 (`usageOf(…, orderType, at)`, #358): `DINE_IN` → `ALL` + 매장 줄, `TAKEOUT` · `DELIVERY` → `ALL` + 포장 · 배달 줄, `UNKNOWN` → `ALL` 줄만. 취소 환원은 판매 차감 행을 비율대로 되돌리므로(21) 포장재도 함께 환원된다. 바꾸기 전에 이미 `DONE` 인 판매는 다시 차감하지 않는다.
 7. 메뉴나 옵션 코드가 매핑되지 않았으면 **차감하지 않고 `NEEDS_FIX`** 로 둔다. 매핑에서 '제외'로 정한 옵션(예: 얼음 적게)은 사용량 0으로 정상 처리한다.
 8. 취소는 **기존 행을 고치지 않는다.** `canceled_quantity` 를 늘리고 재고 장부에 '취소 환원'을 추가한다.
 9. 중복 방지 키는 판매 차감 `SALE:{orderItemId}`, 취소 환원 `CANCEL:{orderItemId}:{누적취소수량}` 이다. 다시 처리해도 한 번만 반영된다.

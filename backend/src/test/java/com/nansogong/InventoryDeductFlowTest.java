@@ -25,6 +25,7 @@ import com.nansogong.model.SalesDeductStatus;
 import com.nansogong.model.SalesOrder;
 import com.nansogong.model.SalesOrderItem;
 import com.nansogong.model.SalesOrderStatus;
+import com.nansogong.model.SalesOrderType;
 import com.nansogong.model.Store;
 import com.nansogong.repository.IntegrationRepository;
 import com.nansogong.repository.InventoryItemRepository;
@@ -185,8 +186,13 @@ class InventoryDeductFlowTest {
 
     /** 주문 1건 저장 → 그 주문의 첫 판매 항목 번호 */
     private Long save(String orderId, SalesOrderStatus status, Line line) {
+        return save(orderId, null, status, line);
+    }
+
+    /** 주문 유형을 정해 주문 1건 저장 (null 이면 저장할 때 UNKNOWN) → 그 주문의 첫 판매 항목 번호 */
+    private Long save(String orderId, SalesOrderType orderType, SalesOrderStatus status, Line line) {
         Instant canceledAt = status == SalesOrderStatus.COMPLETED ? null : CANCELED;
-        salesService.saveOrders(storeId, integrationId, List.of(new PosOrder(orderId, ORDERED, null, status,
+        salesService.saveOrders(storeId, integrationId, List.of(new PosOrder(orderId, ORDERED, orderType, status,
                 new BigDecimal("10000"), null, canceledAt, null, Map.of("posOrderId", orderId), List.of(line))));
         SalesOrder order = salesOrderRepository.findByIntegrationIdAndExternalOrderId(integrationId, orderId).orElseThrow();
         return salesOrderItemRepository.findBySalesOrderIdOrderByLineNo(order.getId()).getFirst().getId();
@@ -428,6 +434,44 @@ class InventoryDeductFlowTest {
 
         assertThat(item(sale).getDeductStatus()).isEqualTo(SalesDeductStatus.DONE);
         assertThat(stock(milkId)).isEqualByComparingTo("9700");   // 150 × 2
+    }
+
+    @Test
+    void 주문_유형에_맞는_레시피_줄만_차감하고_포장_취소는_포장재도_환원한다() {
+        // 라떼 주문 유형 전용 줄 (#358): 매장 → 컵받침 1개, 포장 · 배달 → 컵 1개. 모름은 ALL 줄(우유 · 원두)만
+        Long coasterId = inventoryItemRepository.save(InventoryItem.create(storeId, "컵받침", ItemType.PACKAGING, null, ItemUnit.EA, null, null)).getId();
+        Long cupId = inventoryItemRepository.save(InventoryItem.create(storeId, "포장 컵", ItemType.PACKAGING, null, ItemUnit.EA, null, null)).getId();
+        inventoryStockCountRepository.save(InventoryStockCount.initial(storeId, coasterId, new BigDecimal("100"), OPENED, null));
+        inventoryStockCountRepository.save(InventoryStockCount.initial(storeId, cupId, new BigDecimal("100"), OPENED, null));
+        recipeItemRepository.save(RecipeItem.create(storeId, latteId, coasterId, BigDecimal.ONE, RecipeAppliesTo.DINE_IN, RecipeSource.OWNER, RECIPE_FROM));
+        recipeItemRepository.save(RecipeItem.create(storeId, latteId, cupId, BigDecimal.ONE, RecipeAppliesTo.TAKEOUT_DELIVERY, RecipeSource.OWNER, RECIPE_FROM));
+
+        Long dineIn = save("T-1", SalesOrderType.DINE_IN, SalesOrderStatus.COMPLETED, latte(1, 0));
+        Long takeout = save("T-2", SalesOrderType.TAKEOUT, SalesOrderStatus.COMPLETED, latte(2, 0));
+        Long delivery = save("T-3", SalesOrderType.DELIVERY, SalesOrderStatus.COMPLETED, latte(1, 0));
+        Long unknown = save("T-4", null, SalesOrderStatus.COMPLETED, latte(1, 0));
+        runJob();
+
+        assertThat(ledger(dineIn, InventoryTransactionType.SALE)).extracting(InventoryTransaction::getItemId)
+                .containsExactlyInAnyOrder(milkId, beanId, coasterId);
+        assertThat(ledger(takeout, InventoryTransactionType.SALE)).extracting(InventoryTransaction::getItemId)
+                .containsExactlyInAnyOrder(milkId, beanId, cupId);
+        assertThat(ledger(delivery, InventoryTransactionType.SALE)).extracting(InventoryTransaction::getItemId)
+                .containsExactlyInAnyOrder(milkId, beanId, cupId);
+        assertThat(ledger(unknown, InventoryTransactionType.SALE)).extracting(InventoryTransaction::getItemId)
+                .containsExactlyInAnyOrder(milkId, beanId);
+        assertThat(stock(coasterId)).isEqualByComparingTo("99");
+        assertThat(stock(cupId)).isEqualByComparingTo("97");   // 포장 2 + 배달 1
+        assertThat(stock(milkId)).isEqualByComparingTo("9000");   // 200 × 5잔
+
+        // 포장 2잔 중 1잔 취소 → 우유 · 원두와 함께 컵도 1개 환원
+        save("T-2", SalesOrderType.TAKEOUT, SalesOrderStatus.PARTIALLY_REFUNDED, latte(2, 1));
+        runJob();
+
+        assertThat(ledger(takeout, InventoryTransactionType.CANCEL))
+                .extracting(InventoryTransaction::getItemId, t -> t.getQtyDelta().stripTrailingZeros().toPlainString())
+                .containsExactlyInAnyOrder(tuple(milkId, "200"), tuple(beanId, "18"), tuple(cupId, "1"));
+        assertThat(stock(cupId)).isEqualByComparingTo("98");
     }
 
     @Test
