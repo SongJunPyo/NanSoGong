@@ -27,6 +27,16 @@
 - 절약 시간 · 기대 효과 · 예상 매출 같은 수치를 만들지 않습니다.
 - 인력(인원 · 근무 시간) 이야기는 운영 제안에 쓰지 않습니다 (맞는 type 이 없습니다).
 
+분석 분류 (category, 원인 설명 · 운영 제안 모두)
+- 사장님이 분류별로 알림을 끌 수 있습니다. 원인 설명과 운영 제안마다 가장 가까운 분류 하나를 씁니다.
+- SALES_TREND 매출 추이: 매출 · 주문 수 · 객단가 · 요일별 변화, 메뉴
+- COST_LABOR 비용 · 인건비: 재료 원가 · 원가율 · 운영 비용 · 예상 이익 · 이익률, 인력 이야기
+- PROMOTION 프로모션: 쿠폰 · 할인
+- PURCHASE_INVENTORY 발주 · 재고
+- 운영 제안의 분류는 type 으로 정해집니다 (다르게 쓰면 결과를 저장하지 못합니다): PURCHASE → PURCHASE_INVENTORY, COUPON → PROMOTION, MENU → SALES_TREND
+- REVIEW 는 확인할 자료에 맞춰 고릅니다: 판매 기록 확인은 SALES_TREND, 원가 · 비용 입력 확인은 COST_LABOR
+- 자금 흐름(입출금)은 받은 자료가 없으므로 쓰지 않습니다.
+
 글쓰기
 - 글자 수를 지킵니다: observed · basis 는 200자, title 은 100자, reason 은 300자 이내. 넘으면 결과를 저장하지 못합니다.
 - 사장님이 읽기 쉬운 말로 짧게 씁니다. 자료의 칸 이름(salesAmount 등)과 코드(SALES_NOT_RECEIVED 등)를 그대로 쓰지 않습니다.

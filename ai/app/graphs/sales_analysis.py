@@ -24,6 +24,7 @@
   한 달 치 맥락에는 1 ~ 30일이 다 있어서, 구분하지 않으면 지어낸 "15%" 가 15일 때문에 통과한다
 - 반올림한 값("약 63%") · 단위를 바꾼 값("2만원" · "3천원" · "4배")은 맥락에 없는 숫자로 본다
 - 검토 대기 제안의 제목 · 요약에 적힌 숫자 · 날짜는 적힌 그대로 인용할 수 있다 ("1만원 할인")
+- 운영 제안의 분석 분류(category)는 type 에 맞아야 한다 (ACTION_CATEGORIES). REVIEW 와 원인 설명의 분류는 보지 않는다 (프롬프트 규칙)
 - 증감 방향을 자료와 반대로 쓴 숫자를 잡는다 (#346: -25.0 인데 "25% 늘었습니다"). 확실할 때만 잡는다 (잘못 잡으면 분석 전체가 실패할 수 있다):
   증감 값(이름이 Change 로 끝나는 칸 아래의 amount · rate, 이름이 RatePoint 로 끝나는 칸) 중 부호가 하나로만 나오고 다른 칸 · 제안 글에는 없는 값
   바로 뒤에 반대쪽 낱말(늘었 · 증가했 · 올랐 / 줄었 · 감소했 · 떨어졌 …)이 붙었을 때. "5,000원(25.0%) 늘었습니다" 는 두 숫자 모두 본다
@@ -50,7 +51,7 @@ from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisDraft, 
 from app.prompts import render
 
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "sales-analysis/3"              # 2: 증감 방향 검사 (#346) / 3: "금액(비율) 늘었습니다" 꼴도 검사 (#366)
+GRAPH_VERSION = "sales-analysis/4"              # 2: 증감 방향 검사 (#346) / 3: "금액(비율) 늘었습니다" 꼴도 검사 (#366) / 4: 분석 분류 category (#304)
 MAX_REVISIONS = 2                               # 검사에 걸렸을 때 다시 쓰게 하는 횟수 (쿠폰 제안과 같다)
 NONE = "(없음)"
 DAY_COUNT_NAMES = frozenset({"days", "receivedDays", "compareDays"})    # 맥락에서 일수를 담은 칸
@@ -60,6 +61,8 @@ MISSING_LABELS = {
     "MATERIAL_COST_UNCONFIRMED": "원가를 알 수 없는 판매가 있음 (재료 원가 · 원가율 · 예상 이익을 모름)",
     "EXPENSE_UNCONFIRMED": "비용 입력을 확인하지 않은 분류가 있음 (입력된 비용만 반영됨)",
 }
+# 운영 제안 type 마다 정해진 분석 분류 (#304, 계약 README 분석 분류). REVIEW 는 확인할 자료에 따라 LLM 이 고른다
+ACTION_CATEGORIES = {"PURCHASE": "PURCHASE_INVENTORY", "COUPON": "PROMOTION", "MENU": "SALES_TREND"}
 
 # ---------- 출력 검사 ----------
 
@@ -248,6 +251,9 @@ def draft_problems(draft: SalesAnalysisDraft, context: dict[str, Any]) -> list[s
             problems.append(f"{label}: 증감 방향이 자료와 반대인 숫자 {', '.join(wrong)}")
 
     for i, action in enumerate(draft.actions, 1):
+        expected = ACTION_CATEGORIES.get(action.type)
+        if expected and action.category != expected:
+            problems.append(f"운영 제안 {i}: type {action.type} 의 category 는 {expected} 여야 함 (지금 {action.category})")
         if action.suggestion_id is None:
             continue
         if action.suggestion_id not in pending:

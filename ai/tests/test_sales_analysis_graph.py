@@ -9,6 +9,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from app.clients.spring import SpringRejected
 from app.graphs.sales_analysis import (
+    ACTION_CATEGORIES,
     MAX_REVISIONS,
     AnalysisGenerationError,
     AnalysisOutcome,
@@ -271,6 +272,15 @@ def test_prompt_limits_staff_cut_suggestions_to_payroll_evidence():
     # 운영 제안에는 맞는 type 이 없다 (REVIEW 는 자료 보완 화면으로 이어진다)
     assert "인력(인원 · 근무 시간) 이야기는 운영 제안에 쓰지 않습니다" in prompt
     assert "PAYROLL 인건비" in prompt                                   # 비용 분류 코드의 뜻 (자료 읽는 법)
+
+
+def test_prompt_tells_the_category_rules_the_check_uses():
+    # #304: 검사(ACTION_CATEGORIES)와 프롬프트의 type → 분류 짝이 어긋나면 LLM 이 매번 다시 써야 한다
+    prompt = build_prompt(CONTEXT)
+
+    for type_, category in ACTION_CATEGORIES.items():
+        assert f"{type_} → {category}" in prompt
+    assert "자금 흐름(입출금)은 받은 자료가 없으므로 쓰지 않습니다" in prompt     # CASH_FLOW 는 모델도 받지 않는다
 
 
 def test_prompt_without_compare_period_shows_null():

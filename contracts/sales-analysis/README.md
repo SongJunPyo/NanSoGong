@@ -54,6 +54,9 @@ Java 타입 `AgentSalesAnalysisResult.AnalysisCategory`.
 | `PURCHASE_INVENTORY` | 발주 · 재고 |
 | `CASH_FLOW` | 자금 흐름. **지금은 쓰지 않는다**: 맥락에 입출금 자료가 없다. 자료가 맥락에 들어오면 Python 이 쓰기 시작한다 |
 
+- 운영 제안의 분류는 `type` 으로 정해진다: `PURCHASE` → `PURCHASE_INVENTORY`, `COUPON` → `PROMOTION`, `MENU` → `SALES_TREND`. `REVIEW` 는 확인할 자료에 따라 다르다 (판매 기록 → `SALES_TREND`, 원가 · 비용 입력 → `COST_LABOR`). Python 이 저장 전에 검사한다. Spring 은 검사하지 않는다.
+- 원인 설명의 분류는 내용에 따라 Python(LLM)이 고른다. 인력 이야기는 `COST_LABOR` 다.
+
 ## 화면 조회
 
 - `result`: 같은 업무 키의 가장 최근 `SUCCEEDED` 결과 (없으면 `null`). `actions[]` 마다 `suggestionStatus`(그 제안의 지금 상태, 없으면 `null`)가 붙는다.
