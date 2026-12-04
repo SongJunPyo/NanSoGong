@@ -62,3 +62,11 @@ def test_context_must_match_admitted_stage_topics_and_diagnosis_before_generatio
     with pytest.raises(SpringRejected):
         run(spring, writer, workflow_request=expected)
     assert writer.calls == [] and spring.results == []
+
+
+@pytest.mark.parametrize("stage", ["COMBINED", "DIAGNOSIS", "ACTIONS"])
+def test_every_stage_keeps_the_staffing_evidence_limits_from_dev(stage):
+    prompt = build_prompt(context(stage, ["MENU"] if stage == "ACTIONS" else []))
+    assert "확인된(confirmed: true) 인건비(PAYROLL)가 0원보다 클 때만, 그 비중(share)을 근거로 POSSIBLE 에" in prompt
+    assert "줄일 인원 · 시간 · 금액을 정하지 않습니다" in prompt
+    assert "인력(인원 · 근무 시간) 이야기는 운영 제안에 쓰지 않습니다" in prompt
