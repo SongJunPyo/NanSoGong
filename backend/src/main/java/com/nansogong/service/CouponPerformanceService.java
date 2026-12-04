@@ -10,8 +10,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
@@ -21,10 +26,14 @@ import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.stream.Collectors;
 
-/** 승인 쿠폰과 수신 장부의 조회만 한다. POS 수집·승인·등록·운영 종료·AI 해석은 수행하지 않는다. */
+/**
+ * 승인 쿠폰과 수신 장부의 조회만 한다. POS 수집·승인·등록·운영 종료·AI 해석은 수행하지 않는다.
+ * 사용·성과 수치는 한 REPEATABLE_READ 스냅숏에서 읽고, 연동별 수집 상태는 그 트랜잭션이 끝난 뒤 따로 읽는다 (#420).
+ * 상태 조회가 실패해도 rollback-only 로 수치 응답까지 깨지지 않게 하려는 것이다.
+ */
 @Service
-@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 public class CouponPerformanceService {
+    private static final Logger log = LoggerFactory.getLogger(CouponPerformanceService.class);
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
     private final StoreService stores;
     private final CouponRepository coupons;
@@ -33,46 +42,69 @@ public class CouponPerformanceService {
     private final SalesSummaryService sales;
     private final IntegrationCouponCollectionService collection;
     private final JsonMapper json;
+    private final TransactionTemplate snapshot;
     private final Clock clock;
 
     @Autowired
     public CouponPerformanceService(StoreService stores, CouponRepository coupons, CouponRedemptionRepository redemptions,
                                     CouponUsageCalculator calculator, SalesSummaryService sales,
-                                    IntegrationCouponCollectionService collection, JsonMapper json) {
-        this(stores, coupons, redemptions, calculator, sales, collection, json, Clock.systemUTC());
+                                    IntegrationCouponCollectionService collection, JsonMapper json,
+                                    PlatformTransactionManager transactions) {
+        this(stores, coupons, redemptions, calculator, sales, collection, json, transactions, Clock.systemUTC());
     }
 
     CouponPerformanceService(StoreService stores, CouponRepository coupons, CouponRedemptionRepository redemptions,
                              CouponUsageCalculator calculator, SalesSummaryService sales,
-                             IntegrationCouponCollectionService collection, JsonMapper json, Clock clock) {
+                             IntegrationCouponCollectionService collection, JsonMapper json,
+                             PlatformTransactionManager transactions, Clock clock) {
         this.stores = stores; this.coupons = coupons; this.redemptions = redemptions;
         this.calculator = calculator; this.sales = sales; this.collection = collection; this.json = json; this.clock = clock;
+        this.snapshot = new TransactionTemplate(transactions);
+        this.snapshot.setReadOnly(true);
+        this.snapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
     }
 
     public CouponPerformancePageResponse list(Long memberId, Long storeId, LocalDate from, LocalDate to,
                                               CouponPeriodStatus status, int page, int size) {
-        stores.checkOwner(memberId, storeId);
-        validate(from, to); Pageable pageable = page(page, size);
-        Instant asOf = Instant.now(clock); LocalDate today = LocalDate.ofInstant(asOf, KST);
-        Page<Coupon> rows = coupons.findForPerformance(storeId, from, to, today, status == null ? "ALL" : status.name(), pageable);
-        Map<Long, List<CouponRedemptionRecord>> records = records(storeId, rows.getContent(), from, to, asOf).stream()
-                .collect(Collectors.groupingBy(CouponRedemptionRecord::couponId));
-        List<CouponCollectionStatus> collections = rows.getContent().stream().map(Coupon::getIntegrationId)
-                .distinct().sorted().map(id -> collection.status(storeId, id, from, to)).toList();
-        return new CouponPerformancePageResponse(storeId, from, to, today, asOf,
-                rows.map(c -> item(c, today, records.getOrDefault(c.getId(), List.of()))), collections);
+        CouponPerformancePageResponse data = snapshot.execute(tx -> {
+            stores.checkOwner(memberId, storeId);
+            validate(from, to); Pageable pageable = page(page, size);
+            Instant asOf = Instant.now(clock); LocalDate today = LocalDate.ofInstant(asOf, KST);
+            Page<Coupon> rows = coupons.findForPerformance(storeId, from, to, today, status == null ? "ALL" : status.name(), pageable);
+            Map<Long, List<CouponRedemptionRecord>> records = records(storeId, rows.getContent(), from, to, asOf).stream()
+                    .collect(Collectors.groupingBy(CouponRedemptionRecord::couponId));
+            return new CouponPerformancePageResponse(storeId, from, to, today, asOf,
+                    rows.map(c -> item(c, today, records.getOrDefault(c.getId(), List.of()))), List.of());
+        });
+        List<CouponCollectionStatus> collections = data.coupons().getContent().stream().map(CouponPerformanceItem::integrationId)
+                .distinct().sorted().map(id -> collectionStatus(storeId, id, from, to)).toList();
+        return new CouponPerformancePageResponse(data.storeId(), from, to, data.today(), data.asOf(), data.coupons(), collections);
     }
 
     public CouponPerformanceResponse performance(Long memberId, Long storeId, Long couponId, LocalDate from, LocalDate to) {
-        stores.checkOwner(memberId, storeId); validate(from, to);
-        Coupon coupon = require(storeId, couponId); Instant asOf = Instant.now(clock);
-        LocalDate today = LocalDate.ofInstant(asOf, KST);
-        return new CouponPerformanceResponse(storeId, from, to, asOf,
-                item(coupon, today, records(storeId, List.of(coupon), from, to, asOf)),
-                collection.status(storeId, coupon.getIntegrationId(), from, to),
-                comparison(memberId, storeId, coupon, from, to, today));
+        CouponPerformanceResponse result = snapshot.execute(tx -> {
+            stores.checkOwner(memberId, storeId); validate(from, to);
+            Coupon coupon = require(storeId, couponId); Instant asOf = Instant.now(clock);
+            LocalDate today = LocalDate.ofInstant(asOf, KST);
+            return new CouponPerformanceResponse(storeId, from, to, asOf,
+                    item(coupon, today, records(storeId, List.of(coupon), from, to, asOf)), null,
+                    comparison(memberId, storeId, coupon, from, to, today));
+        });
+        return new CouponPerformanceResponse(result.storeId(), from, to, result.asOf(), result.item(),
+                collectionStatus(storeId, result.item().integrationId(), from, to), result.comparison());
     }
 
+    /** 트랜잭션 밖에서 부른다. 실패하면 그 연동만 UNAVAILABLE 로 두고 사용·성과 수치는 그대로 낸다. */
+    private CouponCollectionStatus collectionStatus(Long storeId, Long integrationId, LocalDate from, LocalDate to) {
+        try {
+            return collection.status(storeId, integrationId, from, to);
+        } catch (RuntimeException e) {
+            log.warn("쿠폰 사용 수집 상태 조회 실패 storeId={} integrationId={} error={}", storeId, integrationId, e.getClass().getSimpleName());
+            return CouponCollectionStatus.unavailable(storeId, integrationId, from, to);
+        }
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public CouponRedemptionPageResponse events(Long memberId, Long storeId, Long couponId, LocalDate from, LocalDate to, int page, int size) {
         stores.checkOwner(memberId, storeId); validate(from, to);
         Pageable pageable = page(page, size).withSort(Sort.by(Sort.Order.desc("occurredAt"), Sort.Order.desc("redemptionId")));

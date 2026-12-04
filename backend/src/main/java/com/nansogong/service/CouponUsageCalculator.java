@@ -14,7 +14,7 @@ import java.util.*;
 @Component
 public class CouponUsageCalculator {
     public CouponUsageResponse calculate(Coupon coupon, List<CouponRedemptionRecord> records) {
-        Set<String> reasons = new LinkedHashSet<>(List.of("COLLECTION_NOT_CONNECTED", "PROVENANCE_UNVERIFIED", "ISSUED_COUNT_UNKNOWN"));
+        Set<String> reasons = new LinkedHashSet<>(List.of("PROVENANCE_UNVERIFIED", "ISSUED_COUNT_UNKNOWN"));
         Map<Long, List<CouponRedemptionRecord>> orders = new LinkedHashMap<>();
         Map<Long, Long> useOrder = new HashMap<>();
         long useEvents = 0, reversalEvents = 0;
@@ -90,7 +90,7 @@ public class CouponUsageCalculator {
         if (noRecords) reasons.add("NO_RECEIVED_RECORDS");
         if (coupon.getPosSyncStatus() != CouponPosSyncStatus.SYNCED) reasons.add("POS_SYNC_NOT_CONFIRMED");
         String status = noRecords ? "NO_RECORDS" : invalid ? "INCONSISTENT" : refundUnknown || salesUnknown ? "PARTIAL" : "RECORDED_ONLY";
-        return new CouponUsageResponse("RECORDED_EVENTS_ONLY", status, "NOT_CONNECTED", "UNVERIFIED", false, false,
+        return new CouponUsageResponse("RECORDED_EVENTS_ONLY", status, "UNVERIFIED", false, false,
                 useEvents, reversalEvents, noRecords || invalid || refundUnknown ? null : count,
                 noRecords || invalid ? null : discount, noRecords || invalid || refundUnknown || salesUnknown ? null : sales,
                 null, null, null, lastReceived, List.copyOf(reasons));
