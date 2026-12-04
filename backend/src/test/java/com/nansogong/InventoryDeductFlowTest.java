@@ -255,9 +255,8 @@ class InventoryDeductFlowTest {
         assertThat(ledger(id, InventoryTransactionType.SALE)).isEmpty();
         assertThat(stock(milkId)).isEqualByComparingTo("10000");
 
-        // 주문 시각이 지난 뒤 (새 작업 = 기억해 둔 주문 시각이 지난 회차)
+        // 주문 시각을 바로잡으면 같은 작업의 다음 회차에 바로 차감한다
         orderedAt(id, Instant.now().minus(1, ChronoUnit.MINUTES));
-        job = new InventoryDeductJob(salesService, inventoryDeductService, inventoryTransactionRepository);
         job.deductSales();
         job.deductSales();
 
@@ -274,19 +273,23 @@ class InventoryDeductFlowTest {
                 save("F-3", SalesOrderStatus.COMPLETED, latte(1, 0), tomorrow),
                 save("F-4", SalesOrderStatus.COMPLETED, latte(1, 0), tomorrow));
         Long now = save("F-5", SalesOrderStatus.COMPLETED, latte(1, 0));
+        try {
+            // 한 페이지 1건: 미래 판매를 건너 번호 순으로 끝까지 넘겨 본다. 다른 테스트가 남긴 PENDING 이 많으면 여러 회차가 든다
+            for (int i = 0; i < 20 && item(now).getDeductStatus() == SalesDeductStatus.PENDING; i++) {
+                job.deductPending(1);
+            }
 
-        job.deductPending(1);   // 한 페이지 1건: 미래 판매를 건너 번호 순으로 끝까지 넘겨 본다
-
-        assertThat(item(now).getDeductStatus()).isEqualTo(SalesDeductStatus.DONE);
-        assertThat(future).allSatisfy(id -> {
-            assertThat(item(id).getDeductStatus()).isEqualTo(SalesDeductStatus.PENDING);
-            assertThat(ledger(id, InventoryTransactionType.SALE)).isEmpty();
-        });
-        assertThat(stock(milkId)).isEqualByComparingTo("9800");
-
-        // 남은 미래 판매를 정리한다 (다른 테스트의 runJob 이 PENDING 이 남았다고 계속 돌지 않게)
-        future.forEach(id -> orderedAt(id, Instant.now().minus(1, ChronoUnit.MINUTES)));
-        future.forEach(inventoryDeductService::deductForSale);
+            assertThat(item(now).getDeductStatus()).isEqualTo(SalesDeductStatus.DONE);
+            assertThat(future).allSatisfy(id -> {
+                assertThat(item(id).getDeductStatus()).isEqualTo(SalesDeductStatus.PENDING);
+                assertThat(ledger(id, InventoryTransactionType.SALE)).isEmpty();
+            });
+            assertThat(stock(milkId)).isEqualByComparingTo("9800");
+        } finally {
+            // 남은 미래 판매를 정리한다 (다른 테스트의 runJob 이 PENDING 이 남았다고 계속 돌지 않게)
+            future.forEach(id -> orderedAt(id, Instant.now().minus(1, ChronoUnit.MINUTES)));
+            future.forEach(inventoryDeductService::deductForSale);
+        }
     }
 
     @Test

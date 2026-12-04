@@ -47,6 +47,7 @@ public class InventoryDeductService {
      * - DONE 이면 아무것도 하지 않는다 (다시 불러도 한 번만 반영)
      * - 판매가 전부 취소됐으면 장부 없이 DONE
      * - 메뉴가 제외(EXCLUDED)면 SKIPPED, 메뉴 · 옵션 연결이 없거나 레시피가 없거나 사용량이 음수면 NEEDS_FIX (domain.md 17)
+     * - 주문 시각이 지금보다 뒤면 아무것도 하지 않고 지금 상태(PENDING 등)를 그대로 돌려준다 (#345)
      *
      * @return 처리 후 차감 상태
      */

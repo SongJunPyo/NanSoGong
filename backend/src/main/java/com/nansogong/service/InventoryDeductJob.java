@@ -15,9 +15,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 판매 재고 차감 작업 (구현-3-5). POS 판매 저장(saveOrders)은 PENDING 으로만 두고, 이 작업이 모아서 차감한다.
@@ -43,11 +41,6 @@ public class InventoryDeductJob {
     private final SalesService salesService;
     private final InventoryDeductService inventoryDeductService;
     private final InventoryTransactionRepository inventoryTransactionRepository;
-    /**
-     * 주문 시각이 아직 안 온 판매 항목 → 그 주문 시각 (#345). 그 시각 전에는 다시 열어 보지 않는다:
-     * 미래 판매가 수만 건 쌓여도 회차마다 건마다 트랜잭션을 열지 않게. 서버마다 따로 갖고, 재시작하면 한 번 다시 채운다
-     */
-    private final Map<Long, Instant> waitingUntil = new ConcurrentHashMap<>();
 
     @Scheduled(cron = "0 * * * * *", zone = "Asia/Seoul")
     @SchedulerLock(name = "inventoryDeductSales", lockAtMostFor = "PT5M")
@@ -154,19 +147,13 @@ public class InventoryDeductJob {
                 if (handled >= maxHandled) {
                     break;
                 }
-                Instant until = waitingUntil.get(id);
-                if (until != null && until.isAfter(Instant.now())) {
-                    waiting++;
-                    continue;
-                }
                 try {
                     InventoryDeductService.DeductResult result = inventoryDeductService.deduct(id);
+                    // shortcut: 미래 판매는 회차마다 건마다 다시 열어 본다 (주문 시각을 고치면 바로 반영되게). 수만 건씩 쌓이면 판매 쪽에 주문 시각으로 거르는 조회를 요청한다
                     if (result.waiting()) {
-                        waitingUntil.put(id, result.waitUntil());
                         waiting++;
                         continue;   // 주문 시각 전: 처리 개수에 세지 않고 뒤의 항목으로 넘어간다 (미래 판매가 앞에 쌓여도 밀리지 않게)
                     }
-                    waitingUntil.remove(id);
                     if (result.status() == SalesDeductStatus.DONE) {
                         done++;
                     }
