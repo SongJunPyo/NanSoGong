@@ -6,15 +6,20 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 16px;
   width: 72px;
   font-family: var(--font-woori);
 }
 
 .assistant-bubble {
-  position: relative;
+  position: fixed;
+  right: 16px;
+  bottom: 210px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   width: min(300px, calc(100vw - 36px));
   padding: 10px 14px;
+  max-height: calc(100dvh - 32px);
   background: white;
   border: 2px solid #263340;
   box-shadow: 3px 0 #263340, -3px 0 #263340, 0 3px #263340, 0 -3px #263340, 5px 7px #dce4eb;
@@ -23,22 +28,26 @@
 .assistant-bubble::before, .assistant-bubble::after {
   content: '';
   position: absolute;
-  right: 24px;
+  left: calc(var(--assistant-tail, 260px) - 11px);
   bottom: -17px;
   width: 22px;
   height: 17px;
   background: #263340;
   clip-path: polygon(0 0, 100% 0, 100% 35%, 70% 35%, 70% 70%, 35% 70%, 35% 100%, 0 100%);
 }
-.assistant-bubble::after { bottom: -11px; right: 28px; width: 14px; height: 13px; background: white; }
+.assistant-bubble::after { bottom: -11px; left: calc(var(--assistant-tail, 260px) - 7px); width: 14px; height: 13px; background: white; }
+.assistant-bubble[data-side="below"]::before { top: -17px; bottom: auto; transform: rotate(180deg); }
+.assistant-bubble[data-side="below"]::after { top: -11px; bottom: auto; transform: rotate(180deg); }
+.assistant-bubble > :not(.assistant-feature-list) { flex-shrink: 0; }
 .assistant-close { display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; margin: -6px -8px -6px 0; border-radius: 6px; color: #6b7380; }
 .assistant-close:hover { background: #f6f7fa; color: #1a1f2b; }
 .assistant-welcome { width: 100%; padding: 12px 0 2px; text-align: left; font-size: 13px; font-weight: 700; line-height: 1.6; }
-.assistant-feature-list { max-height: min(320px, max(100px, calc(100dvh - 390px))); overflow-y: auto; overscroll-behavior: contain; }
+.assistant-feature-list { min-height: 0; max-height: 360px; overflow-y: auto; overscroll-behavior: contain; }
 .assistant-feature { display: flex; align-items: flex-start; gap: 8px; width: 100%; min-height: 64px; padding: 12px 2px; border-bottom: 1px solid #e6ebf0; text-align: left; color: #1a1f2b; }
 .assistant-feature:hover { background: #eef5fb; }
 .assistant-feature-list li:last-child .assistant-feature { border-bottom: 0; }
-.assistant-mascot { display: flex; flex-direction: column; align-items: center; width: 72px; border-radius: 16px; background: white; box-shadow: 0 3px 16px #182c4214; }
+.assistant-mascot { display: flex; flex-direction: column; align-items: center; width: 72px; border-radius: 16px; background: white; box-shadow: 0 3px 16px #182c4214; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+.is-dragging .assistant-mascot { cursor: grabbing; }
 .assistant-mascot-picture { position: relative; display: block; overflow: hidden; width: 64px; height: 76px; border-radius: 12px; }
 .assistant-mascot-image { position: absolute; left: 50%; height: 100%; width: auto; max-width: none; transform: translateX(-50%); }
 .assistant-mascot-label { margin: -1px 0 6px; padding: 2px 6px; border-radius: 6px; background: #eef5fb; font-size: 10px; font-weight: 700; color: #0067ac; }
@@ -47,15 +56,21 @@
 body:has([aria-modal="true"]) .ai-feature-assistant { visibility: hidden; pointer-events: none; }
 
 @media (min-width: 1024px) {
-  .ai-feature-assistant { position: relative; right: auto; bottom: auto; z-index: 1; width: 100%; margin-top: auto; padding-top: 28px; align-items: center; flex-shrink: 0; }
-  .assistant-bubble { width: calc(100% - 8px); padding: 10px; }
-  .assistant-feature-list { max-height: max(160px, min(360px, calc(100dvh - 620px))); }
+  .ai-feature-assistant { left: 68px; right: auto; bottom: 24px; width: 104px; align-items: center; }
+  .assistant-bubble { width: 204px; padding: 10px; }
   .assistant-feature { gap: 6px; }
   .assistant-feature > svg:last-child { display: none; }
   .assistant-mascot { width: 104px; box-shadow: none; }
   .assistant-mascot-picture { width: 100px; height: 120px; }
   .assistant-mascot-label { font-size: 11px; }
 }
+
+/* 도우미는 레이아웃 높이에 참여하지 않는다. 낮은 화면의 메뉴는 스크롤 기능만 유지한다. */
+.assistant-sidebar-nav { overflow-y: auto; scrollbar-width: none; }
+.assistant-sidebar-nav::-webkit-scrollbar { display: none; }
+.assistant-guided-target { outline: 3px solid #0083ca !important; outline-offset: 5px; box-shadow: 0 0 0 8px #0083ca24; animation: assistant-target-glow 1.4s ease-in-out 3; }
+@keyframes assistant-target-glow { 50% { outline-color: #f6b63e; box-shadow: 0 0 0 10px #f6b63e40; } }
+@media (prefers-reduced-motion: reduce) { .assistant-guided-target { animation: none; } }
 
 @media (max-height: 640px) and (max-width: 1023px) {
   .assistant-mascot-picture { height: 56px; }

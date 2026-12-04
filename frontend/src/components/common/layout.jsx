@@ -122,7 +122,7 @@ export function DesktopNav() {
   const sessionEpoch = useAuthStore((state) => state.sessionEpoch)
   const storeId = useStoreSelection((state) => state.storeId)
   return (
-    <aside className="contents lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-60 lg:shrink-0 lg:flex-col lg:overflow-y-auto lg:border-r lg:border-line lg:bg-white lg:p-6">
+    <aside className="contents lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-60 lg:shrink-0 lg:flex-col lg:border-r lg:border-line lg:bg-white lg:p-6">
       <Link to="/" className="mb-10 hidden shrink-0 items-center gap-3 rounded-lg focus-visible:outline-2 focus-visible:outline-woori-blue lg:flex">
         <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-woori-deep text-white">
           <Coffee size={24} aria-hidden="true" />
@@ -132,7 +132,7 @@ export function DesktopNav() {
           <span className="block text-caption text-ink-sub">AI 매장 운영 에이전트</span>
         </span>
       </Link>
-      <nav aria-label="주요 메뉴" className="hidden shrink-0 flex-col gap-2 lg:flex">
+      <nav aria-label="주요 메뉴" className="assistant-sidebar-nav hidden min-h-0 flex-col gap-2 lg:flex">
         {DESKTOP_TABS.map(({ to, label, icon: Icon }) => (
           <Link
             key={to}
