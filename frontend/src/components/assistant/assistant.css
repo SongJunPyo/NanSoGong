@@ -60,7 +60,7 @@ body:has([aria-modal="true"]) .ai-feature-assistant { visibility: hidden; pointe
   .assistant-bubble { width: 204px; padding: 10px; }
   .assistant-feature { gap: 6px; }
   .assistant-feature > svg:last-child { display: none; }
-  .assistant-mascot { width: 104px; box-shadow: none; }
+  .assistant-mascot { width: 104px; box-shadow: none; cursor: pointer; touch-action: auto; }
   .assistant-mascot-picture { width: 100px; height: 120px; }
   .assistant-mascot-label { font-size: 11px; }
 }

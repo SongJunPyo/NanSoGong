@@ -12,7 +12,8 @@ export default function useAssistantPosition(open, onDrag, enabled) {
   const drag = useRef(null)
   const suppressClick = useRef(false)
   const position = movingPosition ?? savedPosition
-  const pixels = position && frame ? assistantPixels(position, frame) : null
+  const canMove = Boolean(frame && frame.width < 1024)
+  const pixels = position && canMove ? assistantPixels(position, frame) : null
 
   useLayoutEffect(() => {
     const measure = () => {
@@ -45,20 +46,20 @@ export default function useAssistantPosition(open, onDrag, enabled) {
 
   const finish = (event, canceled = false) => {
     if (drag.current?.id !== event.pointerId) return
-    if (drag.current.moved && drag.current.position) savePosition(drag.current.position)
+    if (canMove && drag.current.moved && drag.current.position) savePosition(drag.current.position)
     suppressClick.current = !canceled && drag.current.moved
     drag.current = null
     setMovingPosition(null)
   }
 
   return {
-    root, bubble,
+    root, bubble, canMove,
     style: pixels ? { left: pixels.left, top: pixels.top, right: 'auto', bottom: 'auto' } : undefined,
-    dragging: Boolean(movingPosition),
+    dragging: canMove && Boolean(movingPosition),
     consumeDragClick: () => { const dragged = suppressClick.current; suppressClick.current = false; return dragged },
     events: {
       onPointerDown: (event) => {
-        if (!event.isPrimary || event.button !== 0 || !frame) return
+        if (!canMove || !event.isPrimary || event.button !== 0) return
         const rect = root.current.getBoundingClientRect()
         suppressClick.current = false
         drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, left: rect.left, top: rect.top, moved: false }
@@ -66,7 +67,7 @@ export default function useAssistantPosition(open, onDrag, enabled) {
       },
       onPointerMove: (event) => {
         const start = drag.current
-        if (!start || start.id !== event.pointerId) return
+        if (!canMove || !start || start.id !== event.pointerId) return
         const dx = event.clientX - start.x, dy = event.clientY - start.y
         if (!start.moved && Math.hypot(dx, dy) < 6) return
         if (!start.moved) { start.moved = true; onDrag() }
@@ -78,7 +79,7 @@ export default function useAssistantPosition(open, onDrag, enabled) {
       onLostPointerCapture: (event) => finish(event, true),
       onKeyDown: (event) => {
         const delta = { ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16] }[event.key]
-        if (!event.altKey || !frame || !delta) return
+        if (!canMove || !event.altKey || !delta) return
         event.preventDefault()
         const rect = root.current.getBoundingClientRect()
         savePosition(assistantFraction({ left: rect.left + delta[0], top: rect.top + delta[1] }, frame))

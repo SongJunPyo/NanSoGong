@@ -113,7 +113,7 @@ export default function AiFeatureAssistant() {
       </>}
     </section>}
     <span id={dragHelpId} className="sr-only">드래그하거나 Alt와 방향키로 위치를 옮길 수 있어요.</span>
-    <button ref={trigger} type="button" {...movement.events} aria-describedby={dragHelpId} title="드래그해서 원하는 위치로 옮겨보세요" aria-label={isBubbleOpen && mode !== 'welcome' ? 'AI 기능 도우미 접기' : 'AI 기능 도우미 열기'} aria-expanded={isBubbleOpen} aria-controls={isBubbleOpen ? panelId : undefined}
+    <button ref={trigger} type="button" {...movement.events} aria-describedby={movement.canMove ? dragHelpId : undefined} title={movement.canMove ? '드래그해서 원하는 위치로 옮겨보세요' : undefined} aria-label={isBubbleOpen && mode !== 'welcome' ? 'AI 기능 도우미 접기' : 'AI 기능 도우미 열기'} aria-expanded={isBubbleOpen} aria-controls={isBubbleOpen ? panelId : undefined}
       onClick={() => { if (movement.consumeDragClick()) return; isBubbleOpen ? mode === 'welcome' ? dispatch({ type: 'PICKER' }) : close() : dispatch({ type: 'OPEN', pathname: location.pathname }) }} className="assistant-mascot">
       <span className="assistant-mascot-picture"><img src={mascot} alt="" width="1200" height="896" className="assistant-mascot-image" draggable="false" /></span>
       <span className="assistant-mascot-label">AI 도우미</span>
