@@ -169,6 +169,12 @@ class AgentSalesAnalysisFlowTest {
         saveResult(jobId, result("x".repeat(201), "COUPON", null)).andExpect(status().isBadRequest()); // 글자 수 한도
         saveResult(jobId, result("x", "COUPON", null).replace("\"SALES_NOT_RECEIVED\"", "\"NO_SUCH_CODE\""))
                 .andExpect(status().isBadRequest());                                                  // 모르는 부족 자료 코드
+        saveResult(jobId, result("x", "COUPON", null).replace(", \"category\": \"SALES_TREND\"", ""))
+                .andExpect(status().isBadRequest());                                                  // 원인 설명 분류 없음 (#304)
+        saveResult(jobId, result("x", "COUPON", null).replace(", \"category\": \"PROMOTION\"", ""))
+                .andExpect(status().isBadRequest());                                                  // 운영 제안 분류 없음
+        saveResult(jobId, result("x", "COUPON", null).replace("\"PROMOTION\"", "\"WEATHER\""))
+                .andExpect(status().isBadRequest());                                                  // 모르는 분류
         assertThat(agentJobRepository.findById(jobId).orElseThrow().hasResult()).isFalse();
 
         // 사장님이 이미 결정한 제안이어도 연결은 된다 (상태는 조회 때 지금 값을 준다)
@@ -234,6 +240,7 @@ class AgentSalesAnalysisFlowTest {
                 .andExpect(jsonPath("$.result.period.from").value("2026-11-01"))
                 .andExpect(jsonPath("$.result.comparePeriod.to").value("2026-10-31"))
                 .andExpect(jsonPath("$.result.causes[0].kind").value("OBSERVED"))
+                .andExpect(jsonPath("$.result.causes[0].category").value("SALES_TREND"))
                 .andExpect(jsonPath("$.result.actions[0].suggestionId").value(coupon))
                 .andExpect(jsonPath("$.result.actions[0].suggestionStatus").value("APPROVED"))   // 분석 뒤 바뀐 지금 상태
                 .andExpect(jsonPath("$.result.missing[0]").value("SALES_NOT_RECEIVED"))
@@ -250,6 +257,20 @@ class AgentSalesAnalysisFlowTest {
         // 다른 비교 기간은 다른 업무라 결과가 없다
         user(get(base).param("from", "2026-11-01").param("to", "2026-11-30")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.result").value(nullValue()));
+    }
+
+    @Test
+    void 분류_칸을_넣기_전에_저장된_결과도_조회된다() throws Exception {
+        // #304 전에 저장된 결과에는 category 가 없다. 새로 저장할 때만 필수이고, 저장된 값을 읽을 때는 검증하지 않는다
+        long jobId = jobId(start(NOVEMBER_WITH_OCTOBER).andExpect(status().isAccepted()));
+        saveResult(jobId, result("주말 매출이 줄었습니다", "COUPON", null)).andExpect(status().isOk());
+        report(jobId, 1, "SUCCEEDED").andExpect(status().isOk());
+        jdbc.update("UPDATE ai_job SET result = result #- '{causes,0,category}' #- '{actions,0,category}' WHERE ai_job_id = ?", jobId);
+
+        query().andExpect(status().isOk())
+                .andExpect(jsonPath("$.resultJobId").value(jobId))
+                .andExpect(jsonPath("$.result.causes[0].observed").value("주말 매출이 줄었습니다"))
+                .andExpect(jsonPath("$.result.causes[0].category").value(nullValue()));
     }
 
     @Test
@@ -287,8 +308,8 @@ class AgentSalesAnalysisFlowTest {
                 { "dataAsOf": "2026-12-01T09:00:00+09:00",
                   "period": { "from": "2026-11-01", "to": "2026-11-30" },
                   "comparePeriod": { "from": "2026-10-01", "to": "2026-10-31" },
-                  "causes": [ { "observed": "%s", "basis": "10월 같은 요일 평균 대비", "kind": "OBSERVED" } ],
-                  "actions": [ { "type": "%s", "title": "주말 쿠폰 검토", "reason": "주말 매출 감소", "suggestionId": %s } ],
+                  "causes": [ { "observed": "%s", "basis": "10월 같은 요일 평균 대비", "kind": "OBSERVED", "category": "SALES_TREND" } ],
+                  "actions": [ { "type": "%s", "title": "주말 쿠폰 검토", "reason": "주말 매출 감소", "suggestionId": %s, "category": "PROMOTION" } ],
                   "missing": ["SALES_NOT_RECEIVED"] }
                 """.formatted(observed, actionType, suggestionId);
     }

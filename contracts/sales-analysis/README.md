@@ -34,7 +34,7 @@ Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS
 | `actions[]` | 최대 5개. `type` · `title` (1 ~ 100자) · `reason` (1 ~ 300자) · `suggestionId` |
 | `actions[].type` | `PURCHASE` · `COUPON` · `MENU` · `REVIEW`(자료 확인 · 보완) |
 | `actions[].suggestionId` | 맥락으로 받은 이 매장의 제안 번호. 새 제안이 필요하면 `null` (분석은 제안을 새로 만들지 않는다). `REVIEW` 는 항상 `null` |
-| `causes[].category` · `actions[].category` | 분석 분류 (#304). 회원이 분류별로 끄면 화면이 그 분류의 원인 · 제안을 숨긴다. [아래 값](#분석-분류-category) 중 하나. Python 은 항상 채운다. 이 칸을 넣기 전에 저장된 결과에는 없다 (`null`) |
+| `causes[].category` · `actions[].category` | 분석 분류 (#304). 회원이 분류별로 끄면 화면이 그 분류의 원인 · 제안을 숨긴다. [아래 값](#분석-분류-category) 중 하나. 저장할 때 필수다 (없거나 모르는 값이면 400). 이 칸을 넣기 전에 저장된 결과는 조회할 때 `null` 이다 (저장된 값을 읽을 때는 검사하지 않는다) |
 | `missing[]` | 부족한 자료 코드. 맥락의 `missing` 을 그대로 옮긴다 (최대 50개). [아래 코드](#부족한-자료-코드-missing)가 아니면 400 |
 
 - 개수 · 글자 수 한도는 화면 팝업 크기에 맞춘 가정이다. 화면 연결(#215)에서 바꿀 수 있다.

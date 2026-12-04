@@ -186,6 +186,39 @@ def test_running_the_same_job_again_saves_once():
     assert len(spring.results) == 1 and spring.context_calls == 1 and len(writer.calls) == 1
 
 
+# 배포 전 버전(#304 전)이 체크포인트에 남긴 초안: 분류(category)가 없다
+OLD_DRAFT = {
+    "causes": [{k: v for k, v in c.items() if k != "category"} for c in GOOD.model_dump(mode="json")["causes"]],
+    "actions": [{k: v for k, v in a.items() if k != "category"} for a in GOOD.model_dump(mode="json")["actions"]],
+}
+
+
+@pytest.mark.parametrize(
+    ("stopped_after", "problems"),
+    [
+        ("generate", None),                     # 초안을 쓴 직후 멈춤 → 재개하면 check 부터
+        ("check", []),                          # 검사를 통과한 직후 멈춤 → 재개하면 save 부터
+        ("check", BAD_NUMBER_PROBLEMS),         # 검사에 걸린 직후 멈춤 → 재개하면 다시 쓰기부터
+    ],
+)
+def test_draft_left_by_the_previous_version_is_written_again(stopped_after, problems):
+    # 리뷰 #409: 이전 버전 초안을 지금 모델로 읽다가 실패해 같은 단계에서 시도 한도를 다 쓰지 않게, 버리고 새로 쓴다
+    spring, writer = FakeSpring(), FakeWriter([GOOD])
+    graph = build_sales_analysis_graph(spring, writer, checkpointer=InMemorySaver())
+    config = {"configurable": {"thread_id": "1"}}
+    left = {**START_INPUT, "context": CONTEXT.model_dump(mode="json"), "revisions": 0, "draft": OLD_DRAFT}
+    if problems is not None:
+        left["problems"] = problems
+    graph.update_state(config, left, as_node=stopped_after)
+
+    state = graph.invoke(None, config)                                  # 워커가 같은 작업을 다시 받아 이어 감
+
+    assert state["outcome"] == AnalysisOutcome.SAVED
+    assert writer.calls == [(None, None)]                               # 고칠 초안이 없으니 처음처럼 쓴다
+    assert state["revisions"] == 0                                      # 다시 쓰기 횟수에 넣지 않는다
+    assert spring.results[0].causes[0].category == "SALES_TREND"        # 새 초안으로 저장
+
+
 # ---------- 작업 입력 → 그래프, 그래프 → 작업 결과 ----------
 
 

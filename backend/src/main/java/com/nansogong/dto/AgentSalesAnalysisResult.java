@@ -35,13 +35,13 @@ public record AgentSalesAnalysisResult(
     /**
      * @param observed 화면에 보일 한 문장. 숫자는 맥락 값만 쓴다 (Python 이 검사)
      * @param basis    무엇과 비교했는지 · 어느 자료인지
-     * @param category 분석 분류 (#304). Python 은 항상 채운다. 이 칸을 넣기 전에 저장된 결과에는 없다 (null)
+     * @param category 분석 분류 (#304). 새로 저장할 때는 필수다 (없으면 400). 이 칸을 넣기 전에 저장된 결과는 읽을 때 null 이다 (저장된 값을 읽을 때는 검증하지 않는다: toResult)
      */
     public record Cause(
             @NotBlank @Size(max = 200) String observed,
             @NotBlank @Size(max = 200) String basis,
             @NotNull CauseKind kind,
-            AnalysisCategory category
+            @NotNull AnalysisCategory category
     ) {}
 
     /** OBSERVED 서버 수치로 확인한 변화 / POSSIBLE 함께 나타난 요인 (원인으로 단정하지 않음) */
@@ -49,14 +49,14 @@ public record AgentSalesAnalysisResult(
 
     /**
      * @param suggestionId 가리키는 이 매장의 제안. 새 제안이 필요하면 null (화면은 해당 메뉴로 이동만 안내한다). REVIEW 는 항상 null
-     * @param category     분석 분류 (#304). Python 은 항상 채운다. 이 칸을 넣기 전에 저장된 결과에는 없다 (null)
+     * @param category     분석 분류 (#304). 새로 저장할 때는 필수다 (없으면 400). 이 칸을 넣기 전에 저장된 결과는 읽을 때 null 이다
      */
     public record Action(
             @NotNull ActionType type,
             @NotBlank @Size(max = 100) String title,
             @NotBlank @Size(max = 300) String reason,
             Long suggestionId,
-            AnalysisCategory category
+            @NotNull AnalysisCategory category
     ) {}
 
     /** PURCHASE 발주 · COUPON 쿠폰 · MENU 메뉴 · REVIEW 자료 확인 · 보완 (가리킬 제안이 없다) */
