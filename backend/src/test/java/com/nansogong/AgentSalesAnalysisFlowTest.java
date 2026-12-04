@@ -39,6 +39,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -273,6 +274,92 @@ class AgentSalesAnalysisFlowTest {
                 .andExpect(jsonPath("$.result.causes[0].category").value(nullValue()));
     }
 
+    // ---- 회원별 분석 설정 (#304) ----
+
+    @Test
+    void 분석_설정은_정하지_않으면_모두_켜고_보낸_값으로_통째로_바꾼다() throws Exception {
+        user(get(base + "/settings")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.disabledCategories.length()").value(0));
+
+        // 같은 값은 하나로, 분류 정의 순서로 저장
+        putSettings("{\"disabledCategories\":[\"PROMOTION\",\"COST_LABOR\",\"PROMOTION\"]}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.disabledCategories.length()").value(2))
+                .andExpect(jsonPath("$.disabledCategories[0]").value("COST_LABOR"))
+                .andExpect(jsonPath("$.disabledCategories[1]").value("PROMOTION"));
+        user(get(base + "/settings")).andExpect(jsonPath("$.disabledCategories[1]").value("PROMOTION"));
+
+        // 다시 보내면 그 값으로 바꾼다 (한 행만 남는다)
+        putSettings("{\"disabledCategories\":[\"CASH_FLOW\"]}").andExpect(status().isOk());
+        putSettings("{\"disabledCategories\":[\"CASH_FLOW\"]}").andExpect(status().isOk());
+        user(get(base + "/settings")).andExpect(jsonPath("$.disabledCategories.length()").value(1))
+                .andExpect(jsonPath("$.disabledCategories[0]").value("CASH_FLOW"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM agent_analysis_setting WHERE member_id = ? AND store_id = ?",
+                Integer.class, memberId, storeId)).isEqualTo(1);
+
+        putSettings("{\"disabledCategories\":[]}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.disabledCategories.length()").value(0));
+    }
+
+    @Test
+    void 분석_설정에_모르는_분류나_빈_값을_보내면_400_남의_매장은_403() throws Exception {
+        putSettings("{\"disabledCategories\":[\"WEATHER\"]}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("꺼 둘 분류(disabledCategories)를 분류 코드 배열로 넣어 주세요"));
+        putSettings("{\"disabledCategories\":[0]}").andExpect(status().isBadRequest())          // 숫자는 순서로 읽지 않는다
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        putSettings("{\"disabledCategories\":[null]}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        putSettings("{}").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+
+        Long other = newMember();
+        mvc.perform(get(base + "/settings").with(jwt().jwt(j -> j.subject(String.valueOf(other)))))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mvc.perform(put(base + "/settings").with(jwt().jwt(j -> j.subject(String.valueOf(other))))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"disabledCategories\":[\"PROMOTION\"]}"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM agent_analysis_setting WHERE store_id = ?", Integer.class, storeId)).isZero();
+    }
+
+    @Test
+    void 꺼_둔_분류의_원인과_제안은_조회에서_빠지고_분류가_없는_항목은_남는다() throws Exception {
+        long jobId = jobId(start(NOVEMBER_WITH_OCTOBER).andExpect(status().isAccepted()));
+        saveResult(jobId, stageResult("""
+                [ { "observed": "주말 매출이 줄었습니다", "basis": "10월 대비", "kind": "OBSERVED", "category": "SALES_TREND" },
+                  { "observed": "인건비 비중이 늘었습니다", "basis": "10월 대비", "kind": "POSSIBLE", "category": "COST_LABOR" },
+                  { "observed": "쿠폰 사용이 줄었습니다", "basis": "10월 대비", "kind": "POSSIBLE", "category": "PROMOTION" } ]""", """
+                [ { "type": "COUPON", "title": "주말 쿠폰 검토", "reason": "주말 매출 감소", "suggestionId": null, "category": "PROMOTION" },
+                  { "type": "MENU", "title": "메뉴 가격 점검", "reason": "판매 감소", "suggestionId": null, "category": "SALES_TREND" } ]"""))
+                .andExpect(status().isOk());
+        report(jobId, 1, "SUCCEEDED").andExpect(status().isOk());
+
+        // 설정이 없으면 모두 보이고, 운영 제안에도 분류가 붙는다
+        query().andExpect(jsonPath("$.disabledCategories.length()").value(0))
+                .andExpect(jsonPath("$.result.causes.length()").value(3))
+                .andExpect(jsonPath("$.result.actions.length()").value(2))
+                .andExpect(jsonPath("$.result.actions[0].category").value("PROMOTION"))
+                .andExpect(jsonPath("$.result.actions[1].category").value("SALES_TREND"));
+
+        putSettings("{\"disabledCategories\":[\"PROMOTION\",\"COST_LABOR\"]}").andExpect(status().isOk());
+        query().andExpect(status().isOk())
+                .andExpect(jsonPath("$.disabledCategories[0]").value("COST_LABOR"))
+                .andExpect(jsonPath("$.result.causes.length()").value(1))
+                .andExpect(jsonPath("$.result.causes[0].category").value("SALES_TREND"))
+                .andExpect(jsonPath("$.result.actions.length()").value(1))
+                .andExpect(jsonPath("$.result.actions[0].title").value("메뉴 가격 점검"));
+
+        // #304 전에 저장된 결과처럼 분류가 없으면 끌 수 없어 남는다
+        jdbc.update("UPDATE ai_job SET result = result #- '{causes,1,category}' #- '{actions,0,category}' WHERE ai_job_id = ?", jobId);
+        query().andExpect(jsonPath("$.result.causes.length()").value(2))
+                .andExpect(jsonPath("$.result.causes[1].observed").value("인건비 비중이 늘었습니다"))
+                .andExpect(jsonPath("$.result.causes[1].category").value(nullValue()))
+                .andExpect(jsonPath("$.result.actions.length()").value(2))
+                .andExpect(jsonPath("$.result.actions[0].category").value(nullValue()));
+
+        // 저장된 결과 자체는 바뀌지 않는다 (거르는 것은 보여 줄 때만)
+        assertThat(jdbc.queryForObject("SELECT jsonb_array_length(result -> 'causes') FROM ai_job WHERE ai_job_id = ?", Integer.class, jobId))
+                .isEqualTo(3);
+    }
+
     @Test
     void 결과를_만든_뒤_매출_비용_자료가_바뀌면_stale() throws Exception {
         long jobId = jobId(start(NOVEMBER_WITH_OCTOBER).andExpect(status().isAccepted()));
@@ -413,6 +500,10 @@ class AgentSalesAnalysisFlowTest {
     private ResultActions query() throws Exception {
         return user(get(base).param("from", "2026-11-01").param("to", "2026-11-30")
                 .param("compareFrom", "2026-10-01").param("compareTo", "2026-10-31"));
+    }
+
+    private ResultActions putSettings(String body) throws Exception {
+        return user(put(base + "/settings").contentType(MediaType.APPLICATION_JSON).content(body));
     }
 
     private ResultActions saveResult(long jobId, String body) throws Exception {

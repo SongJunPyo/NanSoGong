@@ -891,6 +891,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 7. 맥락 내부 API `GET /internal/ai-jobs/{jobId}/sales-analysis-context`: 운영 분석 · `scope: SALES` · 진행 중 · 요청자가 있는 작업만 (아니면 409, 없으면 404). 작업 행의 매장 · 요청자 · 기간으로 매출 쪽 `SalesAnalysisContextService.context`([도메인 사이 메서드 계약](#도메인-사이-메서드-계약))를 부른 값(`sales`)에 이 매장의 검토 대기 제안(발주 · 쿠폰 · 메뉴, 사장님 제안 목록 순서(긴급도 → 표시 순서 → 최근)로 20개까지, `pendingSuggestions`)을 붙인다.
 8. 조회의 `stale`: 매출 쪽 `dataAsOf`(지금 자료 기준 시각)가 `result.dataAsOf` 보다 늦으면 `true`. `dataAsOf` 가 `null`(자료가 하나도 없음)이거나 결과가 없으면 `false`. 결과 저장 때 `dataAsOf` 를 지금 값과 대조하지 않는다: 분석 도중 판매가 들어오면 저장이 거절되기 때문이다. 그런 결과는 저장된 뒤 `stale` 로 보인다.
 9. 운영 분석 업무 오류는 `AgentAnalysisException`(`{ code, message }`): `400 INVALID_REQUEST` · `404 AGENT_JOB_NOT_FOUND` · `409 AGENT_JOB_CONFLICT`. Python 그래프의 흐름 · 출력 검사는 [AI 규칙 매출 AI 분석](ai.md#매출-ai-분석)에 있다.
+10. 회원별 분류 끄기 (#304): 분석은 매장 단위로 모든 분류를 한 번에 만들고, 회원 설정은 조회 때 거르는 데에만 쓴다 (AI 호출 수와 무관). 설정은 회원 × 매장마다 한 행(`agent_analysis_setting`, [매장 분리](db.md#매장-분리))이며 `GET` · `PUT …/agent/sales-analysis/settings` 로 꺼 둘 분류 전체(`disabledCategories`, 값은 [계약 분석 분류](../../contracts/sales-analysis/README.md#분석-분류-category))를 읽고 바꾼다. 설정이 없으면 모두 켠다. 같은 값은 하나로 합쳐 분류 정의 순서로 저장한다. 모르는 분류 · `null` 원소 · 배열 없음은 `400 INVALID_REQUEST`, 남의 매장은 `403 FORBIDDEN`. 결과 조회는 꺼 둔 분류의 `causes` · `actions` 를 빼고 응답의 `disabledCategories` 에 그 분류를 준다. `category` 가 없는(#304 전에 저장된) 항목은 끌 수 없어 항상 남긴다. `missing` 은 거르지 않는다. 저장된 결과(`ai_job.result`)는 바꾸지 않는다. 매출 위주 · 골고루 모드와 주간 자동 실행은 아직 없다.
 
 ### 홈 AI 운영 분석 (#165)
 

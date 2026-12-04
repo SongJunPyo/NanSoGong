@@ -21,6 +21,7 @@
 --    - V202612011400__add_menu_improve_suggest.sql              menu_setting 그룹별 목표 원가율 · ai_job.job_type 에 MENU_IMPROVE_SUGGEST → 각 표 안에 반영
 --    - V202612021200__add_ai_job_result.sql                     ai_job.result (분석 작업 결과) 칸 → ai_job 표 안에 반영
 --    - V202612041600__create_recipe_version.sql                 recipe_version 표 → 파일 끝, recipe_item.recipe_version_id 칸 → recipe_item 표 안에 반영
+--    - V202612041700__create_agent_analysis_setting.sql         agent_analysis_setting 표 (회원별 매출 AI 분석 꺼 둔 분류) → 파일 끝
 
 -- 🚨 마이그레이션은 머지 후 절대 고치지 않습니다. 표를 바꿀 때는 새 마이그레이션 파일을 추가하고, 이 설계 문서에도 같은 변경을 반영합니다.
 --
@@ -1382,3 +1383,24 @@ COMMENT ON COLUMN recipe_version.store_id IS '매장';
 COMMENT ON COLUMN recipe_version.menu_id IS '저장한 기본 메뉴 또는 옵션 행';
 COMMENT ON COLUMN recipe_version.saved_at IS '저장 시각 (새 recipe_item 행의 valid_from 과 같은 시각, 첫 레시피는 예외)';
 COMMENT ON COLUMN recipe_version.suggestion_id IS '저장할 때 본 AI 제안. 직접 저장하면 NULL';
+
+-- ----------------------------------------------------------------------
+-- agent_analysis_setting: 회원별 매출 AI 분석 설정 (V202612041700, #304)
+-- ----------------------------------------------------------------------
+CREATE TABLE agent_analysis_setting (
+  agent_analysis_setting_id  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  member_id                  BIGINT NOT NULL REFERENCES member (member_id),
+  store_id                   BIGINT NOT NULL REFERENCES store (store_id),
+  disabled_categories        VARCHAR(30)[] NOT NULL DEFAULT '{}',
+  created_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT uq_agent_analysis_setting_member_store UNIQUE (member_id, store_id)
+);
+
+COMMENT ON TABLE agent_analysis_setting IS '회원별 매출 AI 분석 설정 (회원 × 매장당 한 행)';
+COMMENT ON COLUMN agent_analysis_setting.agent_analysis_setting_id IS '분석 설정 ID';
+COMMENT ON COLUMN agent_analysis_setting.member_id IS '회원';
+COMMENT ON COLUMN agent_analysis_setting.store_id IS '매장';
+COMMENT ON COLUMN agent_analysis_setting.disabled_categories IS '꺼 둔 분석 분류 코드 (SALES_TREND · COST_LABOR · PROMOTION · PURCHASE_INVENTORY · CASH_FLOW). 값 검증은 서버 DTO가 한다';
+COMMENT ON COLUMN agent_analysis_setting.created_at IS '생성 시각';
+COMMENT ON COLUMN agent_analysis_setting.updated_at IS '수정 시각 (앱에서 갱신)';
