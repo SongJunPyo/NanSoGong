@@ -849,7 +849,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 - DIAGNOSIS 키는 통합 기간 키에 `:d`를 붙인다. ACTIONS는 같은 사장님·매장·기간의 완료된 DIAGNOSIS 작업 번호와 정규화된 주제(PURCHASE·COUPON·MENU)로 `sales-actions:{진단 번호}:{주제 약자}`를 만든다. 결과는 DIAGNOSIS의 actions와 ACTIONS의 causes를 비우며, 선택하지 않은 유형은 REVIEW 보완 안내 외에 저장하지 않는다.
 4. 분석은 **새 제안을 만들지 않는다.** 운영 제안은 이 매장의 기존 제안을 `suggestionId` 로만 가리키고, 새 발주 · 쿠폰이 필요하면 `suggestionId: null` 로 이동 안내만 한다. 근무 · 가격 · 발주 · 쿠폰을 자동으로 바꾸지 않는다.
 5. 결과 저장 때는 가리키는 제안이 이 매장 · 같은 유형인지만 본다. 상태는 보지 않는다 (분석 도중 승인될 수 있다). 조회 `GET …/agent/sales-analysis?from=&to=&compareFrom=&compareTo=` 가 그 제안의 지금 상태를 함께 준다.
-6. 다시 분석해도 이전 결과를 지우지 않는다. 조회는 같은 업무 키의 가장 최근 완료 결과와 진행 중 작업을 함께 준다. 새 결과가 나오기 전까지(실패해도) 이전 결과를 보여 준다.
+6. COMBINED 서버 계약은 재요청으로 새 작업을 만들더라도 이전 결과를 보관한다. 저장된 DIAGNOSIS의 재분석은 금융 현황과 `/sales/costs` 화면 모두 제공하지 않으며 자료 변경 안내와 기존 진단을 표시한다. 공통 조회는 같은 업무 키의 가장 최근 완료 결과와 진행 중 작업을 함께 반환하고, 작업이 진행·실패해도 기존 완료 결과를 유지한다.
 7. 맥락 내부 API `GET /internal/ai-jobs/{jobId}/sales-analysis-context`: 운영 분석 · `scope: SALES` · 진행 중 · 요청자가 있는 작업만 (아니면 409, 없으면 404). 작업 행의 매장 · 요청자 · 기간으로 매출 쪽 `SalesAnalysisContextService.context`([도메인 사이 메서드 계약](#도메인-사이-메서드-계약))를 부른 값(`sales`)에 이 매장의 검토 대기 제안(발주 · 쿠폰 · 메뉴, 사장님 제안 목록 순서(긴급도 → 표시 순서 → 최근)로 20개까지, `pendingSuggestions`)을 붙인다.
 8. 조회의 `stale`: 매출 쪽 `dataAsOf`(지금 자료 기준 시각)가 `result.dataAsOf` 보다 늦으면 `true`. `dataAsOf` 가 `null`(자료가 하나도 없음)이거나 결과가 없으면 `false`. 결과 저장 때 `dataAsOf` 를 지금 값과 대조하지 않는다: 분석 도중 판매가 들어오면 저장이 거절되기 때문이다. 그런 결과는 저장된 뒤 `stale` 로 보인다.
 9. 운영 분석 업무 오류는 `AgentAnalysisException`(`{ code, message }`): `400 INVALID_REQUEST` · `404 AGENT_JOB_NOT_FOUND` · `409 AGENT_JOB_CONFLICT`. Python 그래프의 흐름 · 출력 검사는 [AI 규칙 매출 AI 분석](ai.md#매출-ai-분석)에 있다.
