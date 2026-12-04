@@ -267,13 +267,13 @@
     | `CHECK_NEEDED` (음수) | 새로 만들지도 닫지도 않는다. 부족이 아니라 기록 확인 문제지만, 이미 있던 부족 알림을 닫을 이유도 아니다 |
     | 그 밖 (`ENOUGH` · `NO_THRESHOLD` · `NOT_INITIALIZED`), 사용 중지 · 삭제 품목 | 결정 전 알림을 `EXPIRED` 로 닫는다 (`expireStockAlert`) |
 
-3. 업무 키는 품목마다 `STOCK_ALERT:{itemId}` 다. 결정 전 최신 알림과 긴급도가 같고 소진 예상일이 당겨지지 않았으면 새 버전을 만들지 않는다. 추정 재고 숫자만 바뀌거나 소진 예상일이 미뤄진 것은 새 버전 사유가 아니다 (최신 재고는 재고 현황이 보여 준다). 긴급도가 바뀌거나, 소진 예상일이 앞당겨지거나 처음 생기거나, 만료 · 승인된 뒤 다시 부족하면 새 버전을 만든다. 사장님이 **확인 · 반려**한 알림(`POST /api/stores/{storeId}/inventory-items/stock-alerts/{suggestionId}/decisions` · `{ decision: ACKNOWLEDGED | REJECTED }`, #404)은 같은 부족 구간에서 다시 만들지 않고, 긴급도가 오를 때(`WARNING` → `URGENT`)만 새 버전을 만든다. 부족이 풀리면 만료 버전을 하나 덧붙여 구간을 닫고, 다시 부족해지면 새 알림이다. 주간 재고 정비 알림도 같은 API 로 확인 · 반려한다. 승인 기록(`approval`)은 남기지 않는다 (`approval.decision` 에 확인이 없다).
+3. 업무 키는 품목마다 `STOCK_ALERT:{itemId}` 다. 결정 전 최신 알림과 긴급도가 같고 소진 예상일이 당겨지지 않았으면 새 버전을 만들지 않는다. 추정 재고 숫자만 바뀌거나 소진 예상일이 미뤄진 것은 새 버전 사유가 아니다 (최신 재고는 재고 현황이 보여 준다). 긴급도가 바뀌거나, 소진 예상일이 앞당겨지거나 처음 생기거나, 만료 · 승인된 뒤 다시 부족하면 새 버전을 만든다. 사장님이 **확인 · 반려**한 알림(`POST /api/stores/{storeId}/inventory-items/stock-alerts/{suggestionId}/decisions` · `{ decision: ACKNOWLEDGED | REJECTED }`, #404)은 같은 부족 구간에서 다시 만들지 않고, 긴급도가 오를 때(`WARNING` → `URGENT`)만 새 버전을 만든다. 부족이 풀리면 만료 버전을 하나 덧붙여 구간을 닫고, 다시 부족해지면 새 알림이다. 부족 해소 · 재부족은 10분 회차에서 본 상태로만 판단한다 (회차 사이에 풀렸다가 같은 긴급도로 다시 부족해지면 같은 구간으로 본다). 같은 결정을 다시 보내면 옛 버전이어도 지금 상태를 그대로 돌려준다. 주간 재고 정비 알림도 같은 API 로 확인 · 반려한다. 승인 기록(`approval`)은 남기지 않는다 (`approval.decision` 에 확인이 없다).
 4. 제목은 "우유 재고 부족"(재고 0 이면 "우유 재고 없음"), 요약은 "추정 재고 18,000ml · 발주 검토 기준 19,200ml · 12월 3일 소진 예상" 이다 (기준 · 소진 예상일이 없으면 뺀다).
    - `payload`: `itemId` · `itemName` · `unit` · `estimatedQty` · `reorderPoint` · `targetQty` · `expectedDepletionDate`(YYYY-MM-DD) · `leadTimeDays` (없으면 null)
    - `evidence`: `source`(`SERVER_RULE`) · `rule` · `stockStatus` · `baseType` · `baseAt` · `lastChangedAt` · `judgedAt` · `policyBasis`(운영 기준 근거 요약 · 예측 버전 · 예측 기준 시각, 산정 전이면 null)
 5. `change_source` 는 첫 버전 `AI_GENERATED`, 이후 `REANALYZED` 다. 서버 규칙용 값이 표에 없어서다. 서버 규칙인지는 `evidence.source` 로 구분한다.
 6. 품목마다 따로 커밋한다. 한 품목 · 매장이 실패해도 나머지는 반영되고, 실패한 것은 다음 회차에 다시 맞춰진다.
-7. 운영 기준이 매일 바뀌면(위 [재고 계산](#재고-계산) 17) 다음 10분 회차에 알림도 따라 바뀐다. 아직 없는 것: 알림 확인(`ACKNOWLEDGED`) 처리 · 알림에서 발주 추천으로 이동은 후속이다.
+7. 운영 기준이 매일 바뀌면(위 [재고 계산](#재고-계산) 17) 다음 10분 회차에 알림도 따라 바뀐다. 알림에서 발주 추천으로 이동은 후속이다.
 
 ## 주간 재고 정비 알림
 
@@ -294,7 +294,7 @@
 6. 제목은 "이번 주 재고 정비할 시간이에요", 긴급도는 `NORMAL` 이다. 요약은 "추정 재고와 실제 수량이 다를 수 있는 품목 3개만 확인하면 돼요" (5개보다 많으면 "확인할 품목 8개 중 먼저 볼 5개를 골랐어요", 없으면 "꼭 확인할 품목은 없어요. …").
    - `payload`: `kind`(`WEEKLY_COUNT`) · `weekStart` · `items`(`itemId` · `itemName` · `reason` · `baseAt`) · `candidateCount`(5개로 자르기 전 수)
    - `evidence`: `source`(`SERVER_RULE`) · `rule` · `judgedAt`
-7. 고른 품목은 그 주 동안 바뀌지 않는다. 어느 품목을 이미 셌는지는 화면이 재고 현황(`baseType` · `baseAt`)과 알림 생성 시각을 비교해 보여 준다. 다 셌을 때 알림을 확인(`ACKNOWLEDGED`)으로 닫는 처리는 후속이다.
+7. 고른 품목은 그 주 동안 바뀌지 않는다. 어느 품목을 이미 셌는지는 화면이 재고 현황(`baseType` · `baseAt`)과 알림 생성 시각을 비교해 보여 준다. 사장님은 [재고 부족 알림](#재고-부족-알림) 3의 결정 API 로 정비 알림을 확인(`ACKNOWLEDGED`) · 반려한다.
 
 ## 품목 구매 단가
 
