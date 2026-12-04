@@ -163,6 +163,8 @@ public class AgentHomeAnalysisService {
      * Python 이 읽는 홈 분석 맥락: 작업 행의 매장 · 요청자 · 기준 날짜로 홈 쪽 맥락을 읽고, 이 매장의 결정 대기 제안을 붙인다.
      * 운영 분석 · scope HOME · 진행 중 · 요청자가 있는 작업만 (아니면 409, 없으면 404).
      * 트랜잭션을 열지 않는다 (홈 맥락이 날씨 · 공휴일 외부 호출을 한다).
+     * home.dataAsOf 에는 발주 · 쿠폰 · 메뉴 제안(결정 포함)의 마지막 생성 · 변경 시각도 더한다 (#369, Python 이 결과의 dataAsOf 로 그대로 옮긴다).
+     * 제안 시각은 제안 목록보다 먼저 읽는다: 읽는 도중 바뀐 제안은 결과가 오래된 쪽으로 보이게 한다.
      */
     public AgentHomeAnalysisContextResponse context(Long jobId) {
         AgentJob job = agentJobRepository.findById(jobId).orElseThrow(AgentAnalysisException::jobNotFound);
@@ -171,8 +173,9 @@ public class AgentHomeAnalysisService {
         if (job.getRequestedByMemberId() == null) {
             throw AgentAnalysisException.conflict("요청한 사장님이 없는 작업입니다");
         }
-        HomeAnalysisContextResponse home = homeAnalysisContextService.context(job.getRequestedByMemberId(), job.getStoreId(),
-                businessDate(job));
+        Instant suggestionsChangedAt = suggestionsChangedAt(job.getStoreId());
+        HomeAnalysisContextResponse home = withDataAsOf(homeAnalysisContextService.context(job.getRequestedByMemberId(),
+                job.getStoreId(), businessDate(job)), suggestionsChangedAt);
         List<AgentHomeAnalysisContextResponse.PendingSuggestion> pending = suggestionRepository
                 .findForOwner(job.getStoreId(), LINKABLE, WAITING_OWNER, PageRequest.of(0, PENDING_SUGGESTION_LIMIT))
                 .map(s -> new AgentHomeAnalysisContextResponse.PendingSuggestion(s.getId(), s.getSuggestionType(), s.getStatus(),
@@ -255,9 +258,36 @@ public class AgentHomeAnalysisService {
         return LocalDate.now(SEOUL);
     }
 
+    /** 지금 자료 기준 시각 = 홈 쪽 dataAsOf 와 발주 · 쿠폰 · 메뉴 제안(결정 포함)의 마지막 생성 · 변경 시각 중 늦은 값 (맥락의 home.dataAsOf 와 같은 기준) */
     private boolean dataChanged(Long memberId, Long storeId, LocalDate today, OffsetDateTime resultAsOf) {
-        OffsetDateTime now = homeAnalysisContextService.dataAsOf(memberId, storeId, today);
-        return now != null && resultAsOf != null && now.toInstant().isAfter(resultAsOf.toInstant());
+        OffsetDateTime home = homeAnalysisContextService.dataAsOf(memberId, storeId, today);
+        Instant now = latest(home == null ? null : home.toInstant(), suggestionsChangedAt(storeId));
+        return now != null && resultAsOf != null && now.isAfter(resultAsOf.toInstant());
+    }
+
+    /**
+     * 이 매장 발주 · 쿠폰 · 메뉴 제안의 마지막 생성 · 변경 시각 (#369). 없으면 null.
+     * 새 제안 · 새 버전 · 보완 필요 · 결정(승인 · 보류 · 반려)을 모두 잡는다. 상태로 거르지 않는다:
+     * 거르면 분석 뒤 생긴 제안이 결정돼 대기에서 빠질 때 최댓값이 과거로 돌아가 오래됨이 풀린다 (PR #426 리뷰).
+     */
+    private Instant suggestionsChangedAt(Long storeId) {
+        return suggestionRepository.findLastChangedAt(storeId, LINKABLE);
+    }
+
+    /** 홈 맥락의 dataAsOf 를 제안 시각과 비교해 늦은 값으로 (홈 쪽 응답의 다른 칸은 그대로) */
+    private static HomeAnalysisContextResponse withDataAsOf(HomeAnalysisContextResponse home, Instant suggestionsChangedAt) {
+        if (suggestionsChangedAt == null || !suggestionsChangedAt.isAfter(home.dataAsOf().toInstant())) {
+            return home;
+        }
+        return new HomeAnalysisContextResponse(home.businessDate(), home.timezone(), suggestionsChangedAt.atZone(SEOUL).toOffsetDateTime(),
+                home.sales(), home.inventory(), home.receiving(), home.weather(), home.upcomingHolidays(), home.missing());
+    }
+
+    private static Instant latest(Instant a, Instant b) {
+        if (a == null) {
+            return b;
+        }
+        return b == null || a.isAfter(b) ? a : b;
     }
 
     private static void requireHomeJob(AgentJob job) {
@@ -295,7 +325,7 @@ public class AgentHomeAnalysisService {
 
     private AgentHomeAnalysisResponse.Result view(Long storeId, AgentHomeAnalysisResult result) {
         List<Long> ids = Stream.concat(result.tasks().stream().map(AgentHomeAnalysisResult.Task::suggestionId),
-                        result.conflicts().stream().map(AgentHomeAnalysisResult.Conflict::suggestionId))
+                        result.conflicts().stream().flatMap(c -> Stream.of(c.suggestionId(), c.relatedSuggestionId())))
                 .filter(Objects::nonNull).distinct().toList();
         Map<Long, SuggestionStatus> statuses = suggestionRepository.findAllById(ids).stream()
                 .filter(s -> s.getStoreId().equals(storeId))
@@ -307,7 +337,8 @@ public class AgentHomeAnalysisService {
                 .toList();
         List<AgentHomeAnalysisResponse.Conflict> conflicts = result.conflicts().stream()
                 .map(c -> new AgentHomeAnalysisResponse.Conflict(c.kind(), c.suggestionId(), statuses.get(c.suggestionId()),
-                        c.relatedSuggestionId(), c.reason()))
+                        c.relatedSuggestionId(), c.relatedSuggestionId() == null ? null : statuses.get(c.relatedSuggestionId()),
+                        c.reason()))
                 .toList();
         return new AgentHomeAnalysisResponse.Result(result.dataAsOf(), result.businessDate(), result.summary(), tasks, conflicts,
                 result.missing());
