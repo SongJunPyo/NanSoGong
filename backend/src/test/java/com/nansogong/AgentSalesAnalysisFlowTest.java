@@ -305,6 +305,8 @@ class AgentSalesAnalysisFlowTest {
         putSettings("{\"disabledCategories\":[\"WEATHER\"]}").andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
                 .andExpect(jsonPath("$.message").value("꺼 둘 분류(disabledCategories)를 분류 코드 배열로 넣어 주세요"));
+        putSettings("{\"disabledCategories\":[0]}").andExpect(status().isBadRequest())          // 숫자는 순서로 읽지 않는다
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         putSettings("{\"disabledCategories\":[null]}").andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         putSettings("{}").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
