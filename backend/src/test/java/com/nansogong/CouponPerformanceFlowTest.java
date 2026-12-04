@@ -87,6 +87,41 @@ class CouponPerformanceFlowTest {
         assertThatThrownBy(() -> collection.status(storeId, posId + 999999, DAY, DAY)).hasMessageContaining("이 매장의 연동이 아닙니다");
         assertThatThrownBy(() -> collection.status(storeId, posId, DAY.plusDays(1), DAY)).hasMessageContaining("쿠폰 사용 조회 기간");
     }
+    @Test void performanceApisCarryCollectionStatusSeparatingNotReceivedFromRealZero() throws Exception {
+        // 기록 없음: 사용 수치 null + 연동 수신 상태 NOT_RECEIVED. 판매 last_synced_at 이 있어도 완료로 보지 않는다.
+        detail().andExpect(status().isOk())
+                .andExpect(jsonPath("$.item.usage.useCount").doesNotExist())
+                .andExpect(jsonPath("$.collection.integrationId").value(posId))
+                .andExpect(jsonPath("$.collection.status").value("NOT_RECEIVED"))
+                .andExpect(jsonPath("$.collection.complete").value(false))
+                .andExpect(jsonPath("$.collection.syncedUntil").doesNotExist())
+                .andExpect(jsonPath("$.collection.missingReasons",hasItem("NO_RECEIVED_RECORDS")));
+        call(range(get(base))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.collections.length()").value(1))
+                .andExpect(jsonPath("$.collections[0].integrationId").value(posId))
+                .andExpect(jsonPath("$.collections[0].status").value("NOT_RECEIVED"));
+
+        // 받은 사용을 전부 취소: 실제 0건이고 수신 상태는 PARTIAL (취소 수집은 아직 지원하지 않음)
+        Long order=order(DAY,5000), use=event(couponId,posId,order,"plugin-order:t-1","USE","1000","5000",at(DAY),null);
+        event(couponId,posId,order,"cancel-t-1","CANCEL","-1000","5000",at(DAY),use);
+        detail().andExpect(jsonPath("$.item.usage.useCount").value(0))
+                .andExpect(jsonPath("$.collection.status").value("PARTIAL"))
+                .andExpect(jsonPath("$.collection.provenance").value("MIXED"))
+                .andExpect(jsonPath("$.collection.cancelSupported").value(false))
+                .andExpect(jsonPath("$.collection.lastReceivedAt").isNotEmpty())
+                .andExpect(jsonPath("$.collection.missingReasons",hasItem("CANCEL_REFUND_NOT_COLLECTED")));
+    }
+    @Test void listGroupsCollectionStatusByIntegrationOfPageCoupons() throws Exception {
+        Long otherPos=integration(storeId);
+        coupon(storeId,otherPos,DAY,DAY,"다른 POS 쿠폰","{}");
+        event(couponId,posId,null,"plugin-order:t-2","USE","1000","5000",at(DAY),null);
+        call(range(get(base))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.collections.length()").value(2))
+                .andExpect(jsonPath("$.collections[0].integrationId").value(Math.min(posId,otherPos)))
+                .andExpect(jsonPath("$.collections[?(@.integrationId=="+posId+")].status").value(hasItem("PARTIAL")))
+                .andExpect(jsonPath("$.collections[?(@.integrationId=="+otherPos+")].status").value(hasItem("NOT_RECEIVED")));
+        call(range(get(base)).param("page","5")).andExpect(jsonPath("$.collections").isEmpty());
+    }
     @Test void sameExternalEventReplayIsIgnoredByUniqueKey() throws Exception {
         Long order=order(DAY,5000);
         event(couponId,posId,order,"same-event","USE","1000.25","5000.25",at(DAY),null);

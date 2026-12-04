@@ -347,13 +347,14 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 | API | 요청 · 응답 |
 |---|---|
-| `GET /api/stores/{storeId}/coupons?from=&to=&status=&page=0&size=20` | `status`는 선택한 UPCOMING · RUNNING · ENDED다. `{storeId,from,to,today,asOf,coupons: Page<CouponPerformanceItem>}`. 운영 시작일 · 번호 내림차순 |
-| `GET /{couponId}/performance?from=&to=` | `{storeId,from,to,asOf,item,comparison}`. 같은 매장의 쿠폰만 |
+| `GET /api/stores/{storeId}/coupons?from=&to=&status=&page=0&size=20` | `status`는 선택한 UPCOMING · RUNNING · ENDED다. `{storeId,from,to,today,asOf,coupons: Page<CouponPerformanceItem>,collections: CouponCollectionStatus[]}`. 운영 시작일 · 번호 내림차순. collections는 이 페이지 쿠폰들의 POS 연동별, 연동 번호 순 (빈 페이지면 빈 배열) |
+| `GET /{couponId}/performance?from=&to=` | `{storeId,from,to,asOf,item,collection: CouponCollectionStatus,comparison}`. 같은 매장의 쿠폰만. collection은 그 쿠폰의 POS 연동 것 |
 | `GET /{couponId}/redemptions?from=&to=&page=0&size=20` | `{storeId,couponId,from,to,asOf,source,complete,events: Page<CouponRedemptionRecord>}`. 발생 시각 · 번호 내림차순 |
 
 - from · to는 양 끝 포함 최대 366일, 0001~9999년이다. page는 0 이상, size는 1~100이다.
 - `CouponPerformanceItem`은 기존 `CouponResponse`, approvalId · integrationId · periodStatus · conditions · conditionsReadable · usage다. 조건이 객체 외 모양이면 conditions는 빈 객체, conditionsReadable은 false다.
 - `usage`의 고정 상태는 `scope=RECORDED_EVENTS_ONLY`, `collectionStatus=NOT_CONNECTED`, `provenance=UNVERIFIED`, `complete=false`, `realPosVerified=false`다. status는 NO_RECORDS · RECORDED_ONLY · PARTIAL · INCONSISTENT이며 missingReasons는 문자열 배열이다.
+- 사용 기록 수신 상태는 `usage.collectionStatus`가 아니라 `collection(s)`를 본다. `IntegrationCouponCollectionService.status`의 결과 그대로이며 의미는 [사용 수집 상태 계약](domain.md#쿠폰)을 따른다. `usage.status=NO_RECORDS`이고 `collection.status=NOT_RECEIVED`면 미수신, 받은 사용이 전부 취소돼 `useCount=0`이면 실제 0건이다.
 - `usage` 수치 필드는 recordedUseEvents · recordedReversalEvents · useCount · discountAmount · appliedSales · issuedCount · usageRate · conversionRate다. 두 이벤트 수 외의 수치와 lastReceivedAt은 nullable이다. 복수 USE의 미확정 사유는 `MULTIPLE_USES_PER_ORDER_UNCONFIRMED`다.
 - `comparison`은 basis · comparable · before · during · salesChange · orderChange · limitations다. basis는 `STORE_BUSINESS_DATE_EQUAL_CALENDAR_DAYS`다. before · during은 `{from,to,calendarDays,receivedDays,complete,inProgress,orderCount,salesAmount}`다. 응답 최상위 from · to와 비교 창의 from · to를 구분한다.
 - limitations는 비교 조건을 나타내는 문자열 배열이다. 오늘 이후 제외는 `TODAY_AND_FUTURE_EXCLUDED`, 전·중 기간 간격은 `NON_ADJACENT_BASELINE`, 비교 운영일 없음은 `NO_OPERATING_DAYS_IN_RANGE`, 매출 미수신은 `SALES_NOT_FULLY_RECEIVED`다. 비교 창·증감 필드는 nullable이다.
