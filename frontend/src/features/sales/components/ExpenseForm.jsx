@@ -40,7 +40,7 @@ export default function ExpenseForm({ expense, category }) {
     finally { lock.current = false }
   }
   return <form onSubmit={save} noValidate className="flex min-w-0 flex-col gap-4">
-    <p className="text-caption text-ink-sub">임대료 · 인건비 등 운영 비용을 기록해요. 우유 · 원두 등 재료 구매 대금은 입출금으로 관리하고, 판매분 재료 원가에 다시 더하지 않아요.</p>
+    <p className="text-caption text-ink-sub">임대료 · 인건비 등 운영 비용을 기록해요. 우유 · 원두 등 재료 구매 대금은 입출금으로 관리하고, 판매분 재료 · 포장재 원가에 다시 더하지 않아요.</p>
     {expense && <p className="rounded-input bg-woori-tint p-3 text-caption text-woori-deep">현재 상태: {EXPENSE_STATUSES[expense.status] ?? expense.status} · {expense.source === 'BANK' ? '금융 거래에서 등록' : '직접 등록'}{expense.bankDate ? ` · 출금일 ${expense.bankDate}` : ''}</p>}
     {expenseAmountNeedsReview(expense?.amount) && <p className="text-caption text-danger">큰 금액의 원본 소수를 정확히 읽지 못했어요. 원본 금액을 확인하고 다시 입력해 주세요.{linked ? ' 출금 연결 비용은 금액이 읽기 전용이라 원본 확인 전 수정할 수 없어요.' : ''}</p>}
     <fieldset disabled={action.isPending} className="flex min-w-0 flex-col gap-4">

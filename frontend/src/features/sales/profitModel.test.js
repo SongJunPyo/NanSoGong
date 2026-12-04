@@ -38,13 +38,13 @@ test('미확인 비용 항목은 달별로 묶고 분류 순서를 지킨다', (
   ])
 })
 
-test('비용 구성은 재료 원가 다음에 운영 비용 5분류, 재료 원가를 모르면 미확인', () => {
+test('비용 구성은 재료 · 포장재 원가 다음에 운영 비용 5분류, 원가를 모르면 미확인', () => {
   const costs = {
     material: { amount: null, share: null },
     categories: [{ category: 'RENT', amount: 20000, share: null, confirmed: true }, { category: 'FEE', amount: 0, share: null, confirmed: false }],
   }
   const rows = costCompositionRows(costs)
-  assert.deepEqual(rows.map((r) => [r.key, r.label, r.confirmed]), [['MATERIAL', '재료 원가', false], ['RENT', '임대료', true], ['FEE', '수수료', false]])
+  assert.deepEqual(rows.map((r) => [r.key, r.label, r.confirmed]), [['MATERIAL', '재료 · 포장재 원가', false], ['RENT', '임대료', true], ['FEE', '수수료', false]])
   assert.deepEqual(costCompositionRows(undefined), [])
 })
 

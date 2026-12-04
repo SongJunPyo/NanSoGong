@@ -14,7 +14,7 @@ export default function SalesProfitSummary({ range, sales, neutral = false }) {
     <details className="mt-1">
       <summary className="min-h-11 w-fit cursor-pointer content-center rounded focus-visible:outline-2 focus-visible:outline-current">계산·자료 기준</summary>
       <div className="flex flex-col gap-1 rounded-lg bg-black/10 p-3 leading-relaxed">
-        <p>예상 이익 = 매출 − 재료 원가 − 운영 비용. 확정 이익이 아닌 추정값이에요.</p>
+        <p>예상 이익 = 매출 − 재료 · 포장재 원가 − 운영 비용. 확정 이익이 아닌 추정값이에요.</p>
         {sales && <p>{salesReceivedLabel(sales)}</p>}
         {query.isError ? <p role="alert">{query.error.message}</p> : <>
           {profit?.missing?.length > 0 && <ul>{profit.missing.map((code) => <li key={code}>· {PROFIT_MISSING[code] ?? code}</li>)}</ul>}
