@@ -1,5 +1,6 @@
 package com.nansogong.dto;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.nansogong.model.SalesAnalysisMissing;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -35,11 +36,13 @@ public record AgentSalesAnalysisResult(
     /**
      * @param observed 화면에 보일 한 문장. 숫자는 맥락 값만 쓴다 (Python 이 검사)
      * @param basis    무엇과 비교했는지 · 어느 자료인지
+     * @param category 분석 분류 (#304). 새로 저장할 때는 필수다 (없으면 400). 이 칸을 넣기 전에 저장된 결과는 읽을 때 null 이다 (저장된 값을 읽을 때는 검증하지 않는다: toResult)
      */
     public record Cause(
             @NotBlank @Size(max = 200) String observed,
             @NotBlank @Size(max = 200) String basis,
-            @NotNull CauseKind kind
+            @NotNull CauseKind kind,
+            @NotNull AnalysisCategory category
     ) {}
 
     /** OBSERVED 서버 수치로 확인한 변화 / POSSIBLE 함께 나타난 요인 (원인으로 단정하지 않음) */
@@ -47,14 +50,31 @@ public record AgentSalesAnalysisResult(
 
     /**
      * @param suggestionId 가리키는 이 매장의 제안. 새 제안이 필요하면 null (화면은 해당 메뉴로 이동만 안내한다). REVIEW 는 항상 null
+     * @param category     분석 분류 (#304). 새로 저장할 때는 필수다 (없으면 400). 이 칸을 넣기 전에 저장된 결과는 읽을 때 null 이다
      */
     public record Action(
             @NotNull ActionType type,
             @NotBlank @Size(max = 100) String title,
             @NotBlank @Size(max = 300) String reason,
-            Long suggestionId
+            Long suggestionId,
+            @NotNull AnalysisCategory category
     ) {}
 
     /** PURCHASE 발주 · COUPON 쿠폰 · MENU 메뉴 · REVIEW 자료 확인 · 보완 (가리킬 제안이 없다) */
     public enum ActionType { PURCHASE, COUPON, MENU, REVIEW }
+
+    /**
+     * 분석 분류 (#304). 회원이 분류별로 끄면 화면이 그 분류의 원인 · 제안을 숨긴다.
+     * SALES_TREND 매출 추이 · COST_LABOR 비용 · 인건비 · PROMOTION 프로모션 · PURCHASE_INVENTORY 발주 · 재고 · CASH_FLOW 자금 흐름.
+     * CASH_FLOW 는 맥락에 입출금 자료가 들어오기 전까지 Python 이 쓰지 않는다 (contracts/sales-analysis/README.md)
+     */
+    public enum AnalysisCategory {
+        SALES_TREND, COST_LABOR, PROMOTION, PURCHASE_INVENTORY, CASH_FLOW;
+
+        /** 분류 코드 문자열만 받는다. Jackson 기본값은 숫자를 순서로 읽어 0 이 SALES_TREND 가 된다 */
+        @JsonCreator
+        public static AnalysisCategory from(String code) {
+            return valueOf(code);
+        }
+    }
 }

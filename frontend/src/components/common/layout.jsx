@@ -6,6 +6,7 @@ import StoreSwitcher from '@/components/common/StoreSwitcher'
 import { activeTabForPath } from '@/utils/navigation'
 import AiFeatureAssistant from '@/components/assistant/AiFeatureAssistant'
 import { useAuthStore } from '@/store/useAuthStore'
+import { useAiAssistantStore } from '@/store/useAiAssistantStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 
 /** 헤더 오른쪽 아이콘 — 마우스를 올리면 살짝 커지고 아래에 이름이 뜬다 */
@@ -45,20 +46,20 @@ export function Header({ title, subtitle, eyebrow, back = true, backTo, settings
   )
   const heading = subtitle ? (
     <span className="flex min-w-0 items-center gap-2 sm:gap-3">
-      <span className="shrink-0">{title}</span>
+      <span className="min-w-0 break-words">{title}</span>
       <span className="min-w-0 truncate border-l border-ink-mute/40 pl-2 text-caption font-normal text-ink-sub sm:pl-3 sm:text-label">{subtitle}</span>
     </span>
   ) : title
   return (
     <header
-      className={`sticky top-0 z-30 min-w-0 items-center gap-1 bg-woori-tint px-4 sm:gap-2 sm:px-5 lg:border-b lg:border-woori-blue/10 lg:px-8 ${storeHeader ? 'grid grid-cols-[minmax(0,1fr)_auto] sm:flex' : 'flex'} ${
-        storeHeader ? 'min-h-[94px] py-2 sm:min-h-20' : eyebrow ? 'min-h-[60px] py-2 lg:min-h-20' : 'h-[60px] lg:h-20'
+      className={`sticky top-0 z-30 min-w-0 items-center gap-1 bg-woori-tint px-4 sm:gap-2 sm:px-5 lg:border-b lg:border-woori-blue/10 lg:px-8 ${
+        storeHeader ? 'grid min-h-[76px] grid-cols-[minmax(0,1fr)_auto] py-2 min-[480px]:flex sm:min-h-20' : eyebrow ? 'flex min-h-[60px] py-2 lg:min-h-20' : 'flex h-[60px] lg:h-20'
       }`}
     >
       {!storeHeader && backButton}
-      <div className={`min-w-0 flex-col ${storeHeader ? 'contents sm:flex' : 'flex'}`}>
-        {eyebrow && <div className="flex min-w-0 items-center gap-1">{storeHeader && backButton}<div className="min-w-0">{eyebrow}</div></div>}
-        <h1 className={`truncate text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px] ${storeHeader ? 'col-span-2 row-start-2 sm:col-auto sm:row-auto' : ''}`}>{heading}</h1>
+      <div className={storeHeader ? 'contents min-[480px]:flex min-[480px]:min-w-0 min-[480px]:flex-1 min-[480px]:flex-col' : 'flex min-w-0 flex-col'}>
+        {eyebrow && <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-1">{storeHeader && backButton}<div className="min-w-0">{eyebrow}</div></div>}
+        <h1 className={`${storeHeader ? 'col-span-2 col-start-1 row-start-2 min-w-0 whitespace-normal break-words' : 'truncate'} text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px]`}>{heading}</h1>
       </div>
       {(actions || settings) && (
         <div className="relative col-start-2 row-start-1 ml-auto flex shrink-0 items-center gap-0 sm:gap-2">
@@ -121,8 +122,10 @@ export function DesktopNav() {
   const memberId = useAuthStore((state) => state.user?.memberId)
   const sessionEpoch = useAuthStore((state) => state.sessionEpoch)
   const storeId = useStoreSelection((state) => state.storeId)
+  const assistantEnabled = useAiAssistantStore((state) => state.isAssistantEnabled)
+  const reserveAssistantSpace = Boolean(memberId && storeId && assistantEnabled)
   return (
-    <aside className="contents lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-60 lg:shrink-0 lg:flex-col lg:overflow-y-auto lg:border-r lg:border-line lg:bg-white lg:p-6">
+    <aside className={`contents lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-60 lg:shrink-0 lg:flex-col lg:border-r lg:border-line lg:bg-white lg:p-6 ${reserveAssistantSpace ? 'lg:pb-48' : ''}`}>
       <Link to="/" className="mb-10 hidden shrink-0 items-center gap-3 rounded-lg focus-visible:outline-2 focus-visible:outline-woori-blue lg:flex">
         <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-woori-deep text-white">
           <Coffee size={24} aria-hidden="true" />
@@ -132,7 +135,7 @@ export function DesktopNav() {
           <span className="block text-caption text-ink-sub">AI 매장 운영 에이전트</span>
         </span>
       </Link>
-      <nav aria-label="주요 메뉴" className="hidden shrink-0 flex-col gap-2 lg:flex">
+      <nav aria-label="주요 메뉴" className="hidden min-h-0 flex-col gap-2 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:flex lg:flex-1">
         {DESKTOP_TABS.map(({ to, label, icon: Icon }) => (
           <Link
             key={to}

@@ -101,6 +101,19 @@ class IntegrationTossPlaceConnectFlowTest {
     }
 
     @Test
+    void 가맹점_사업자번호가_매장과_다르면_403_이고_저장하지_않는다() throws Exception {
+        String merchantId = nextMerchant();
+        TOSS.businessNumbers.put(merchantId, "9999999999");
+
+        connect(storeId, memberId, merchantId).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("INTEGRATION_TOSS_NOT_OWNER"));
+        assertThat(integrationCount(storeId)).isZero();
+
+        TOSS.businessNumbers.put(merchantId, dashed(bizRegNo(storeId)));
+        connect(storeId, memberId, merchantId).andExpect(status().isCreated());   // 대시가 있어도 같은 번호면 연결
+    }
+
+    @Test
     void 토스가_403_404_장애면_아무것도_저장하지_않는다() throws Exception {
         connect(storeId, memberId, "403").andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("INTEGRATION_TOSS_APP_NOT_ENABLED"))
@@ -190,7 +203,9 @@ class IntegrationTossPlaceConnectFlowTest {
                 .andExpect(jsonPath("$.code").value("INTEGRATION_NOT_TOSS_PLACE"));
     }
 
+    /** 가짜 토스 가맹점의 사업자번호를 이 매장 것으로 (테스트가 따로 정했으면 그대로) */
     private ResultActions connect(Long store, Long asMember, String merchantId) throws Exception {
+        TOSS.businessNumbers.putIfAbsent(merchantId, bizRegNo(store));
         return mockMvc.perform(as(post(base(store) + "/toss-place"), asMember)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"merchantId\":\"" + merchantId + "\"}"));
     }
@@ -217,6 +232,14 @@ class IntegrationTossPlaceConnectFlowTest {
 
     private Long newStore(Long owner) {
         return storeRepository.save(Store.create(owner, "%09d1".formatted(owner), "토스카페", "사장", LocalDate.of(2026, 1, 1))).getId();
+    }
+
+    private String bizRegNo(Long store) {
+        return jdbc.queryForObject("SELECT biz_reg_no FROM store WHERE store_id = ?", String.class, store);
+    }
+
+    private static String dashed(String bizRegNo) {
+        return bizRegNo.substring(0, 3) + "-" + bizRegNo.substring(3, 5) + "-" + bizRegNo.substring(5);
     }
 
     private int integrationCount(Long store) {

@@ -13,8 +13,8 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * SalesService.saveOrders 입력: POS 주문 1건. POS 응답 모양(posOrderId · PAID …)에서 이 모양으로 바꾸는 일은
- * 수집하는 쪽이 한다 (이슈 합의). 값이 말이 안 되면 만들 때 IllegalArgumentException:
+ * SalesService.saveOrders 입력: POS 주문 1건. 토스 주문 응답에서 이 모양으로 바꾸는 일은
+ * PosOrderClient 가 한다. 값이 말이 안 되면 만들 때 IllegalArgumentException:
  * 수량 0 · 취소가 수량보다 많음 · 100자 초과 · 음수 금액(옵션 가격 제외) · 음수 줄 금액 · DECIMAL(19,2) 초과 · 소수 셋째 자리 이하.
  * 이런 주문은 다시 보내도 DB 에서 매번 실패하므로 saveOrders 에 넘기기 전에 거른다 (#79 리뷰).
  *
@@ -62,6 +62,8 @@ public record PosOrder(
      * @param unitPrice         메뉴 1개 가격 (옵션 제외)
      * @param discountAmount    이 줄의 할인 금액
      * @param options           옵션들. qty 는 메뉴 1개당 수량
+     * @param orderType         이 줄의 주문 유형 (토스는 줄마다 매장 · 포장을 준다). POS 가 줄마다 주지 않으면 null 이고
+     *                          주문의 orderType 을 따른다. 재고 차감이 매장 · 포장 전용 레시피 줄을 고를 때 쓴다 (#358 리뷰)
      */
     public record Line(
             String posMenuCode,
@@ -70,8 +72,15 @@ public record PosOrder(
             int canceledQuantity,
             BigDecimal unitPrice,
             BigDecimal discountAmount,
-            List<Option> options
+            List<Option> options,
+            SalesOrderType orderType
     ) {
+        /** 줄 유형 없이 (주문의 orderType 을 따른다) */
+        public Line(String posMenuCode, String menuName, int quantity, int canceledQuantity, BigDecimal unitPrice,
+                    BigDecimal discountAmount, List<Option> options) {
+            this(posMenuCode, menuName, quantity, canceledQuantity, unitPrice, discountAmount, options, null);
+        }
+
         public Line {
             require(posMenuCode != null && !posMenuCode.isBlank(), "posMenuCode 가 비어 있습니다");
             Objects.requireNonNull(menuName, "menuName");
@@ -113,7 +122,7 @@ public record PosOrder(
     /**
      * 저장할 줄 목록 (docs/rules/domain.md 판매 → 재고 차감 2 · 3).
      * ① 한 줄 안에 같은 옵션(코드 · 가격이 같음)이 두 번 오면 하나로 합치고 qty 를 더한다 (샷 + 샷 → 샷 qty 2)
-     * ② 같은 메뉴 · 같은 단가 · 같은 옵션 조합(코드 · qty · 가격)이면 한 줄로 합치고 수량 · 취소 수량 · 할인을 더한다
+     * ② 같은 메뉴 · 같은 단가 · 같은 옵션 조합(코드 · qty · 가격) · 같은 줄 유형이면 한 줄로 합치고 수량 · 취소 수량 · 할인을 더한다
      * 옵션 순서는 따지지 않는다. 결과는 처음 나온 순서를 지키고, 옵션은 코드 순으로 정렬한다.
      * 단가가 다르면 합치지 않는다: 합치면 amount = (unit_price + option_price) × quantity 가 틀어진다.
      */
@@ -121,10 +130,10 @@ public record PosOrder(
         Map<LineKey, Line> merged = new LinkedHashMap<>();
         for (Line line : items) {
             Line normalized = new Line(line.posMenuCode(), line.menuName(), line.quantity(), line.canceledQuantity(),
-                    line.unitPrice(), line.discountAmount(), mergeOptions(line.options()));
+                    line.unitPrice(), line.discountAmount(), mergeOptions(line.options()), line.orderType());
             merged.merge(LineKey.of(normalized), normalized, (a, b) -> new Line(a.posMenuCode(), a.menuName(),
                     a.quantity() + b.quantity(), a.canceledQuantity() + b.canceledQuantity(),
-                    a.unitPrice(), a.discountAmount().add(b.discountAmount()), a.options()));
+                    a.unitPrice(), a.discountAmount().add(b.discountAmount()), a.options(), a.orderType()));
         }
         return new ArrayList<>(merged.values());
     }
@@ -147,21 +156,27 @@ public record PosOrder(
             Comparator.comparing(Option::code).thenComparing(Option::price, BigDecimal::compareTo);
 
     /**
-     * 같은 줄인지 판단하는 기준: 메뉴 코드 · 단가 · 옵션 조합(코드 · qty · 가격). 옵션 순서는 따지지 않는다.
+     * 같은 줄인지 판단하는 기준: 메뉴 코드 · 단가 · 옵션 조합(코드 · qty · 가격) · 줄 유형. 옵션 순서는 따지지 않는다.
      * 줄 합치기와, 재수신한 주문의 줄을 저장된 판매 항목에 맞춰 볼 때(SalesService) 함께 쓴다.
      * BigDecimal 은 5000 과 5000.00 을 같게 보도록 정규화한다. 옵션 이름은 기준에 넣지 않는다.
+     * 매장 1잔 + 포장 1잔처럼 유형만 다른 줄은 합치지 않는다 (차감할 레시피 줄이 다르다).
      */
-    public record LineKey(String posMenuCode, BigDecimal unitPrice, List<List<Object>> options) {
+    public record LineKey(String posMenuCode, BigDecimal unitPrice, List<List<Object>> options, SalesOrderType orderType) {
         public static LineKey of(Line line) {
-            return of(line.posMenuCode(), line.unitPrice(), line.options());
+            return of(line.posMenuCode(), line.unitPrice(), line.options(), line.orderType());
         }
 
-        public static LineKey of(String posMenuCode, BigDecimal unitPrice, List<Option> options) {
+        public static LineKey of(String posMenuCode, BigDecimal unitPrice, List<Option> options, SalesOrderType orderType) {
             List<List<Object>> normalized = options.stream()
                     .sorted(OPTION_ORDER)
                     .map(o -> List.<Object>of(o.code(), o.qty(), normalize(o.price())))
                     .toList();
-            return new LineKey(posMenuCode, normalize(unitPrice), normalized);
+            return new LineKey(posMenuCode, normalize(unitPrice), normalized, orderType);
+        }
+
+        /** 줄 유형을 뺀 기준. 줄 유형 없이 저장된 항목(이 칸이 생기기 전 판매)에 재수신 줄을 맞출 때 쓴다 */
+        public LineKey withoutOrderType() {
+            return new LineKey(posMenuCode, unitPrice, options, null);
         }
     }
 

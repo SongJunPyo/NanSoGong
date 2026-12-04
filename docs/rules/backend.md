@@ -238,7 +238,17 @@ public class InventoryItemNotFoundException extends BusinessException {
 - AI 호출은 mock으로 바꾼다.
 - 실행: `cd backend && ./gradlew test`. 커밋 전 최소 확인: `./gradlew compileJava`
 
+## 매장 자금 계획 조회 · 계산
+
+- `POST /api/stores/{storeId}/sales/funds-plan`은 소유권 확인 후 REPEATABLE_READ에서 정산 예정·등록 비용·월 매출·저장된 매출 예측을 읽어 계산한다. 은행 잔액·거래·비용 원본은 변경하지 않는다. 잔액을 URL에 넣지 않는다.
+- 입력은 `days`(7·30), 선택적 `openingBalance`, `operatingMinimum`(기본 0), `reservePercentage`(0~100), 함께 넣는 `depositDelayDays`(0~14)·`receiptPercentage`(0~100), `expenseDates[{expenseId,paymentDate}]`, `additionalExpenses[{label,date,amount}]`다. 결제일은 한국 오늘부터 30일 안이며 비용 번호는 해당 매장의 현재 미결제 비용만 허용한다. 금액은 BigDecimal, 입력 오류는 `400 SALES_FUNDS_INVALID_REQUEST`다.
+- 응답 `source=STORE_RECORDS`는 `asOfDate`·`through`·`days`·`fetchedAt`·`includedAccounts`, `settlements`(오늘·이번 주 남은 예정액/건수·확인할 정산 건수·연체 미입금 `overdueAmount/overdueCount`·일자/채널별 내역), `expenses`·`undatedExpenses`, `monthSales`·`receivedSalesDays`·`reserveAmount`·`parkingAmount`, `forecastSales`·`missingForecastDays`, `projection`·`registeredProjection`, 일자별 `calendar`, `notices`를 제공한다.
+- 예측 입금 비율이 없거나 0이거나 입금 지연으로 기간 내 예측 입금이 없으면 예측 서비스를 호출하지 않는다. 이전 달의 은행 미연결 APPLIED 비용도 결제일 확인 대상으로 읽는다. 지난 미입금 정산은 별도 안내하며 확인 없이 잔액에 합산하지 않는다. 당월 자료 수신일이 한국 오늘의 일자 수보다 적으면 `reserveAmount/parkingAmount`는 null이다.
+- `projection`은 입력 잔액·운영 기준·최저 잔액/날짜·최초 부족일·부족액·여유액·마지막 잔액을 제공한다. 잔액 미입력은 `NEEDS_BALANCE`, 필요한 매출 예측 누락은 `FORECAST_INCOMPLETE`와 null이다. `registeredProjection`은 정산·지출만 반영한 별도 계산이다. 산식과 수신/결제일 경계는 [매장 자금 계획](domain.md#매장-자금-계획)을 따른다.
+
 ## 데모 금융 상품 후보 조회
+
+이전 화면의 호환 API다. 현재 자금 화면에서는 호출하지 않는다.
 
 - `GET /api/stores/{storeId}/sales/finance-guidance?days=7&purpose=OPERATING&prerequisite=UNKNOWN`은 소유권 확인 후 독립 데모 자금을 계산한다. `days`는 7·30, `purpose`는 `OPERATING`·`INTERIOR`·`REFINANCE`, 용도 조건 `prerequisite`는 `UNKNOWN`·`MET`·`NOT_MET`다. 조건 선택은 시연 가정이며 실제 자격 확인이 아니다.
 - 응답은 `{ source: "DEMO", method: "RULES", asOfDate, days, purpose, prerequisite, projection, candidates, candidateReason, notices }`다. `projection`은 `status`, 시작·운영 기준·정산 합계·지출 합계·마지막·최저 잔액, 최저 날짜·첫 부족 날짜·부족액·여유액·날짜별 `points`를 제공한다. 누락·날짜 불일치는 `UNAVAILABLE`와 null이며 후보를 주지 않는다.
@@ -299,6 +309,7 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 - `GET /api/stores/{storeId}/sales/days/{date}`는 기존 하루 매출 응답에 `payments: { available, basis, methods }`를 추가한다. `basis`는 `STORED_POS_PAYMENT_RECORDS`다. `methods`는 `{ method, approvedAmount, canceledAmount, approvedCount, canceledCount }` 목록이다. 금액은 저장된 결제 금액의 소수 자릿수를 보존한다.
 - 주문의 한국 영업일과 같은 매장의 `sales_payment`를 수단별로 조회한다. 결제 기록이 없으면 `available=false, methods=[]`이며 0원으로 채우지 않는다. 결제 행이 실제 0원이면 기록으로 표시한다. 업무상 해석은 [매출 집계](domain.md#매출-집계)를 따른다.
+- 하루 상세는 요청에서 한 번 얻은 기준 시각을 판매·전일/전주 비교·시간대·결제에 함께 전달하고 `REPEATABLE_READ`로 읽는다. 기준 이후 주문·승인은 제외하며, 취소 예정 기록은 취소 시각 전까지 승인으로 집계한다. 취소 시각이 확인된 경우만 취소액·취소 건수에 포함한다.
 
 ## 홈 통합 조회
 
@@ -308,7 +319,7 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 - 단계별 공개 매출 AI 시작·조회는 `/agent/sales-analysis/staged`를 사용하며 DIAGNOSIS/ACTIONS가 필수다. 이전 Spring의 공통 주소로 단계가 삭제된 통합 유료 요청을 보내지 않는다. 기존 COMBINED 주소는 유지한다.
 - 단계별 매출 AI 접수는 `/jobs/sales-staged`를 써서 이전 API의 입력 삭제를 막는다. 맥락은 `X-Sales-Workflow-Version: 1` 헤더를 검사하고 이전 워커의 요청은 집계 전에 409로 거절한다. COMBINED는 이전 계약을 유지한다.
-- 공개 매출 현황은 `SalesSummaryService.getOverview`로 대시보드 확장 집계를 조회한다. 기존 내부 계약 `getSummary`는 매출·추이·비교만 반환하며 `overview`·`payments`는 null이다. 시간대 추이를 명시하지 않은 내부 조회는 시간대·유형·결제 집계를 실행하지 않는다. 홈·AI·예측의 기존 호출은 이 경량 계약을 유지한다.
+- 공개 매출 현황은 `SalesSummaryService.getOverview`로 대시보드 확장 집계를 조회한다. 요청마다 `Clock`의 현재 시각을 한 번 고정해 모든 집계에 전달하며 미래 주문·승인·취소는 발생 전 합계에 넣지 않는다. 기존 내부 계약 `getSummary`는 매출·추이·비교만 반환하며 `overview`·`payments`는 null이다. 시간대 추이를 명시하지 않은 내부 조회는 시간대·유형·결제 집계를 실행하지 않는다. 홈·AI·예측의 기존 호출은 이 경량 계약을 유지한다.
 
 - `GET /api/stores/{storeId}/sales/summary`의 `payments`는 `{ basis, totals, comparison }`이다. 기존 매출 합계·추이·비교 계약은 유지한다. `basis=STORED_POS_PAYMENT_RECORDS`이며 날짜는 원 주문의 한국 영업일이다. 기준·비교 기간과 매출은 같은 `REPEATABLE_READ` 스냅샷으로 읽는다.
 - `totals`는 `{ status, paymentAmount, refundAmount, recordCount, orderCount, coveredOrderCount }`다. `paymentAmount`는 현재 `APPROVED` 결제 합계, `refundAmount`는 `CANCELED` 결제 합계다. 합계 후 원 단위 반올림한다. 주문·항목의 기본값 `refunded_amount`나 판매 취소액으로 대체하지 않는다. 판매 항목을 조인하지 않으며 주문·결제의 매장을 모두 제한한다.
@@ -347,13 +358,14 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 | API | 요청 · 응답 |
 |---|---|
-| `GET /api/stores/{storeId}/coupons?from=&to=&status=&page=0&size=20` | `status`는 선택한 UPCOMING · RUNNING · ENDED다. `{storeId,from,to,today,asOf,coupons: Page<CouponPerformanceItem>}`. 운영 시작일 · 번호 내림차순 |
-| `GET /{couponId}/performance?from=&to=` | `{storeId,from,to,asOf,item,comparison}`. 같은 매장의 쿠폰만 |
+| `GET /api/stores/{storeId}/coupons?from=&to=&status=&page=0&size=20` | `status`는 선택한 UPCOMING · RUNNING · ENDED다. `{storeId,from,to,today,asOf,coupons: Page<CouponPerformanceItem>,collections: CouponCollectionStatus[]}`. 운영 시작일 · 번호 내림차순. collections는 이 페이지 쿠폰들의 POS 연동별, 연동 번호 순 (빈 페이지면 빈 배열) |
+| `GET /{couponId}/performance?from=&to=` | `{storeId,from,to,asOf,item,collection: CouponCollectionStatus,comparison}`. 같은 매장의 쿠폰만. collection은 그 쿠폰의 POS 연동 것 |
 | `GET /{couponId}/redemptions?from=&to=&page=0&size=20` | `{storeId,couponId,from,to,asOf,source,complete,events: Page<CouponRedemptionRecord>}`. 발생 시각 · 번호 내림차순 |
 
 - from · to는 양 끝 포함 최대 366일, 0001~9999년이다. page는 0 이상, size는 1~100이다.
 - `CouponPerformanceItem`은 기존 `CouponResponse`, approvalId · integrationId · periodStatus · conditions · conditionsReadable · usage다. 조건이 객체 외 모양이면 conditions는 빈 객체, conditionsReadable은 false다.
 - `usage`의 고정 상태는 `scope=RECORDED_EVENTS_ONLY`, `collectionStatus=NOT_CONNECTED`, `provenance=UNVERIFIED`, `complete=false`, `realPosVerified=false`다. status는 NO_RECORDS · RECORDED_ONLY · PARTIAL · INCONSISTENT이며 missingReasons는 문자열 배열이다.
+- 사용 기록 수신 상태는 `usage.collectionStatus`가 아니라 `collection(s)`를 본다. `IntegrationCouponCollectionService.status`의 결과 그대로이며 의미는 [사용 수집 상태 계약](domain.md#쿠폰)을 따른다. `usage.status=NO_RECORDS`이고 `collection.status=NOT_RECEIVED`면 미수신, 받은 사용이 전부 취소돼 `useCount=0`이면 실제 0건이다. collection은 연동별이라 같은 POS에서 다른 쿠폰만 쓰였으면 `usage.status=NO_RECORDS`인데 `collection.status=PARTIAL`이 된다. 이 조합도 사용 0건으로 확정하지 않는다 (사용 수치는 null).
 - `usage` 수치 필드는 recordedUseEvents · recordedReversalEvents · useCount · discountAmount · appliedSales · issuedCount · usageRate · conversionRate다. 두 이벤트 수 외의 수치와 lastReceivedAt은 nullable이다. 복수 USE의 미확정 사유는 `MULTIPLE_USES_PER_ORDER_UNCONFIRMED`다.
 - `comparison`은 basis · comparable · before · during · salesChange · orderChange · limitations다. basis는 `STORE_BUSINESS_DATE_EQUAL_CALENDAR_DAYS`다. before · during은 `{from,to,calendarDays,receivedDays,complete,inProgress,orderCount,salesAmount}`다. 응답 최상위 from · to와 비교 창의 from · to를 구분한다.
 - limitations는 비교 조건을 나타내는 문자열 배열이다. 오늘 이후 제외는 `TODAY_AND_FUTURE_EXCLUDED`, 전·중 기간 간격은 `NON_ADJACENT_BASELINE`, 비교 운영일 없음은 `NO_OPERATING_DAYS_IN_RANGE`, 매출 미수신은 `SALES_NOT_FULLY_RECEIVED`다. 비교 창·증감 필드는 nullable이다.

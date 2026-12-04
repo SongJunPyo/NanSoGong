@@ -2,6 +2,8 @@
 
     START ─(이미 끝난 작업)─────────────────────────────────────────────→ END
       └→ load_context ─(신메뉴)→ pick_keywords ─(매장 품목 부족)─────────→ END  INSUFFICIENT_DATA
+           │                          │ ─(사장님 조건이 카페 메뉴와 관계없음)→ END  FOCUS_OFF_TOPIC
+           │                          │ ─(사장님 조건의 재료를 알 수 없음)───→ END  FOCUS_UNKNOWN_ITEM
            │                          └→ fetch_trends ┐
            └→ generate_draft ←────────────────────────┘
                    │ ─(옵션: 맥락에 기본 메뉴 없음)─────────────────────→ END  BASE_MENU_NOT_FOUND
@@ -19,6 +21,7 @@
   (기존 메뉴와 이름이 겹치면 바꿔야 하므로). Spring 검증 뒤 이름 중복 · 새 재료 개수 · 매장 재료 사용을 Python 이 더 본다.
   계절 판단 기준 날짜는 load_context 에서 한 번 정해 수정 단계도 같은 날짜를 쓴다.
   신메뉴는 추천 전에 LLM 이 검색어를 고르고(pick_keywords) 코드가 정리한 뒤 트렌드를 조회한다 (#182).
+  검색어를 고를 때 LLM 이 사장님 조건도 판단한다. 쓸 수 없는 조건이면 메뉴를 만들지 않고 끝낸다 (focus_outcome).
   검색어 형식 오류 · 트렌드 호출 실패면 검색어 · 트렌드 없이 추천을 계속한다. 두 단계는 체크포인트에 남아 재시도 때 다시 부르지 않는다.
   초안 · 수정 프롬프트에 트렌드 표를 넣는다. 트렌드 자료가 없는데 추천 이유에 트렌드를 쓰면 수정을 요청한다 (TREND_WITHOUT_DATA).
   신메뉴 후보는 분류 · 추천 이유까지 낸다 (NewMenuDraft). 분류는 코드가 정리하고, 검증에는 레시피 초안 칸(이름 · 재료 · 설명)만 보낸다.
@@ -39,7 +42,15 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 
 from app.clients.spring import SpringClient
-from app.models.new_menu import MenuSuggestContext, NewMenuDraft, SalesSummary, SuggestItem, SuggestMenu, TrendKeywords
+from app.models.new_menu import (
+    FocusCheck,
+    MenuSuggestContext,
+    NewMenuDraft,
+    SalesSummary,
+    SuggestItem,
+    SuggestMenu,
+    TrendKeywords,
+)
 from app.models.recipe import (
     BaseMenu,
     OptionDraft,
@@ -64,7 +75,7 @@ PHONE_DIGITS = 7                                # 신메뉴: 숫자가 이만큼
 REASON_MAX_LENGTH = 500                         # 신메뉴: 추천 이유가 이보다 길면 자른다 (길다고 작업을 실패시키지 않는다)
 KST = timezone(timedelta(hours=9))              # 신메뉴 기준 날짜용. 한국은 서머타임이 없어 고정 +9 로 충분하다
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "recipe-draft/11"             # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동) / 9: 신메뉴 검색어 · 트렌드를 추천 전에 조회 (#182) / 10: 옵션 메뉴 모드 (#220) / 11: 신메뉴 재고 근거 (#365)
+GRAPH_VERSION = "recipe-draft/12"             # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동) / 9: 신메뉴 검색어 · 트렌드를 추천 전에 조회 (#182) / 10: 옵션 메뉴 모드 (#220) / 11: 신메뉴 재고 근거 (#365) / 12: 신메뉴 사장님 조건 판단
 
 
 class RecipeOutcome(StrEnum):
@@ -72,6 +83,8 @@ class RecipeOutcome(StrEnum):
     VALIDATION_FAILED = "VALIDATION_FAILED"     # 수정 한도까지 고쳐도 검증 실패 → 저장 안 함
     GENERATION_FAILED = "GENERATION_FAILED"     # LLM 이 형식에 맞는 초안을 주지 못함 → 저장 안 함
     INSUFFICIENT_DATA = "INSUFFICIENT_DATA"     # 신메뉴: 매장 품목이 MIN_ITEMS 보다 적음 → LLM 을 부르지 않고 저장 안 함
+    FOCUS_OFF_TOPIC = "FOCUS_OFF_TOPIC"         # 신메뉴: 사장님 조건이 카페 메뉴와 관계없음 → 초안을 만들지 않고 저장 안 함
+    FOCUS_UNKNOWN_ITEM = "FOCUS_UNKNOWN_ITEM"   # 신메뉴: 사장님 조건의 핵심 재료를 알 수 없음 → 초안을 만들지 않고 저장 안 함
     BASE_MENU_NOT_FOUND = "BASE_MENU_NOT_FOUND" # 옵션: 맥락에 기본 메뉴가 없음 → LLM 을 부르지 않고 저장 안 함
 
 
@@ -109,11 +122,11 @@ class DraftWriter(Protocol):
 
     menu_name 이 None 이면 신메뉴를 추천한다 (이름도 LLM 이 정한다).
     이때 context 는 MenuSuggestContext 로 받고, NewMenuDraft(분류 · 추천 이유 포함)를 돌려줘야 한다.
-    pick_keywords 는 신메뉴 추천 전에 트렌드 검색어를 고른다. 형식 오류면 DraftGenerationError.
+    pick_keywords 는 신메뉴 추천 전에 트렌드 검색어를 고르고 사장님 조건을 판단한다. 형식 오류면 DraftGenerationError.
     option 이 True 면 옵션 메뉴의 증감량 초안(OptionDraft)을 돌려줘야 한다. 이때 context.base_menu 가 있다.
     """
 
-    def pick_keywords(self, context: MenuSuggestContext, focus: str | None, today: date) -> list[str]: ...
+    def pick_keywords(self, context: MenuSuggestContext, focus: str | None, today: date) -> TrendKeywords: ...
 
     def write(
         self,
@@ -339,6 +352,24 @@ def tidy_keywords(keywords: list[str]) -> list[str]:
     return list(unique.values())[:MAX_KEYWORDS]
 
 
+def focus_outcome(picked: TrendKeywords, focus: str | None, context: MenuSuggestContext) -> RecipeOutcome | None:
+    """사장님 조건을 쓸 수 없으면 끝낼 결과를, 진행하면 None 을 돌려준다. LLM 판단을 코드가 한 번 더 본다.
+
+    - 조건이 비어 있으면 판단을 보지 않는다.
+    - 알 수 없다는 단어 중 매장 품목 · 기존 메뉴 이름과 같은 것(띄어쓰기 · 영문 대소문자 무시)은 뺀다.
+      남는 단어가 없으면(처음부터 없었어도) 진행한다. 사장님이 그 재료를 품목에 등록하면 다음 추천은 통과한다.
+    """
+    if not (focus or "").strip():
+        return None
+    if picked.focus_check == FocusCheck.OFF_TOPIC:
+        return RecipeOutcome.FOCUS_OFF_TOPIC
+    if picked.focus_check == FocusCheck.UNKNOWN_ITEM:
+        known = {_plain(i.name) for i in context.items} | {_plain(m.name) for m in context.menus}
+        if any(_plain(t) and _plain(t) not in known for t in picked.unknown_terms):
+            return RecipeOutcome.FOCUS_UNKNOWN_ITEM
+    return None
+
+
 # 맥락의 부족한 자료 코드(dataGaps) → LLM 이 지킬 안내 문장. 모르는 코드는 넣지 않는다
 GAP_MESSAGES: dict[str, str] = {
     "SALES_NOT_RECEIVED": "판매 자료가 없습니다. 판매량 · 인기를 추천 이유로 쓰지 않습니다",
@@ -509,7 +540,7 @@ class LlmDraftWriter:
             raise DraftGenerationError("모델 출력이 검색어 형식에 맞지 않습니다") from exc
         if picked is None:
             raise DraftGenerationError("모델이 검색어를 돌려주지 않았습니다")
-        return picked.keywords
+        return picked
 
 
 def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=None):
@@ -550,7 +581,11 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         return update
 
     def pick_keywords(state: RecipeState) -> dict:
-        """신메뉴: 추천 전에 LLM 이 트렌드 검색어를 고른다. 형식 오류면 검색어 없이 계속한다 (트렌드는 있으면 좋은 자료일 뿐)."""
+        """신메뉴: 추천 전에 LLM 이 트렌드 검색어를 고르고 사장님 조건을 판단한다.
+
+        쓸 수 없는 조건이면 초안을 만들지 않고 끝낸다 (초안 · 트렌드 호출 비용을 아낀다).
+        형식 오류면 판단 없이 검색어 없이 계속한다 (트렌드는 있으면 좋은 자료일 뿐).
+        """
         context = MenuSuggestContext.model_validate(state["context"])
         if len(context.items) < MIN_ITEMS:
             return {"outcome": RecipeOutcome.INSUFFICIENT_DATA.value}   # LLM 을 부르지 않는다 (비용)
@@ -559,7 +594,12 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         except DraftGenerationError:
             logger.warning("작업 %s: 검색어 형식 오류, 트렌드 없이 추천한다", state["job_id"])
             return {"keywords": []}
-        return {"keywords": tidy_keywords(picked)}
+        stop = focus_outcome(picked, state.get("focus"), context)
+        if stop is not None:
+            # 조건 글 · 단어는 로그에 남기지 않는다 (자유 글이라 개인정보가 섞일 수 있다)
+            logger.info("작업 %s: 사장님 조건을 쓸 수 없어 추천하지 않음 (%s)", state["job_id"], stop.value)
+            return {"outcome": stop.value}
+        return {"keywords": tidy_keywords(picked.keywords)}
 
     def generate_draft(state: RecipeState) -> dict:
         if is_option(state) and state["context"].get("baseMenu") is None:
@@ -645,7 +685,7 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         return "pick_keywords" if state.get("menu_name") is None else "generate_draft"
 
     def after_keywords(state: RecipeState) -> str:
-        # 신메뉴 품목 부족(INSUFFICIENT_DATA) 이면 여기서 끝낸다
+        # 신메뉴 품목 부족(INSUFFICIENT_DATA) · 쓸 수 없는 사장님 조건(FOCUS_*) 이면 여기서 끝낸다
         return END if state.get("outcome") else "fetch_trends"
 
     def stop_if_finished(state: RecipeState) -> str:

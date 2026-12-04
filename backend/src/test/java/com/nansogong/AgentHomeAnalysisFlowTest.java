@@ -2,10 +2,17 @@ package com.nansogong;
 
 import com.nansogong.model.AgentJob;
 import com.nansogong.model.AgentJobType;
+import com.nansogong.model.InventoryItem;
+import com.nansogong.model.ItemType;
+import com.nansogong.model.ItemUnit;
 import com.nansogong.model.Member;
+import com.nansogong.model.PurchaseOrderChannel;
+import com.nansogong.model.PurchaseSupplier;
 import com.nansogong.model.Store;
 import com.nansogong.repository.AgentJobRepository;
+import com.nansogong.repository.InventoryItemRepository;
 import com.nansogong.repository.MemberRepository;
+import com.nansogong.repository.PurchaseSupplierRepository;
 import com.nansogong.repository.StoreRepository;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,10 +32,12 @@ import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -84,6 +93,8 @@ class AgentHomeAnalysisFlowTest {
     @Autowired MemberRepository memberRepository;
     @Autowired StoreRepository storeRepository;
     @Autowired AgentJobRepository agentJobRepository;
+    @Autowired PurchaseSupplierRepository purchaseSupplierRepository;
+    @Autowired InventoryItemRepository inventoryItemRepository;
     @Autowired JdbcTemplate jdbc;
 
     MockMvc mvc;
@@ -282,13 +293,13 @@ class AgentHomeAnalysisFlowTest {
                 .andExpect(jsonPath("$.aiAnalysis.data.runningJob.jobId").value(jobId));
 
         saveResult(jobId, """
-                { "dataAsOf": "%sT00:00:00+09:00", "businessDate": "%s",
+                { "dataAsOf": "%s", "businessDate": "%s",
                   "summary": ["재고 확인 대상이 0개예요"],
                   "tasks": [ { "type": "RECEIVING", "urgency": "NORMAL", "title": "입고 확인", "reason": "도착 후 확인", "suggestionId": null },
                              { "type": "COUPON", "urgency": "URGENT", "title": "쿠폰 검토", "reason": "검토 대기", "suggestionId": %d } ],
                   "conflicts": [ { "kind": "DUPLICATE", "suggestionId": %d, "relatedSuggestionId": %d, "reason": "같은 목적의 쿠폰이 두 개예요" } ],
                   "missing": ["SALES_NOT_RECEIVED"] }
-                """.formatted(today, today, coupon, coupon, other)).andExpect(status().isOk());
+                """.formatted(contextDataAsOf(jobId), today, coupon, coupon, other)).andExpect(status().isOk());   // Python 처럼 맥락의 기준 시각
         report(jobId, 1, "SUCCEEDED").andExpect(status().isOk());
         setStatus(other, "REJECTED");
 
@@ -302,6 +313,8 @@ class AgentHomeAnalysisFlowTest {
                 .andExpect(jsonPath("$.aiAnalysis.data.result.tasks[1].type").value("RECEIVING"))
                 .andExpect(jsonPath("$.aiAnalysis.data.result.conflicts[0].kind").value("DUPLICATE"))
                 .andExpect(jsonPath("$.aiAnalysis.data.result.conflicts[0].suggestionStatus").value("PENDING"))
+                .andExpect(jsonPath("$.aiAnalysis.data.result.conflicts[0].relatedSuggestionId").value(other))
+                .andExpect(jsonPath("$.aiAnalysis.data.result.conflicts[0].relatedSuggestionStatus").value("REJECTED"))
                 .andExpect(jsonPath("$.aiAnalysis.data.result.missing[0]").value("SALES_NOT_RECEIVED"))
                 .andExpect(jsonPath("$.aiAnalysis.data.runningJob").value(nullValue()))
                 .andExpect(jsonPath("$.aiAnalysis.data.failedJob").value(nullValue()))
@@ -353,7 +366,115 @@ class AgentHomeAnalysisFlowTest {
                 .andExpect(jsonPath("$.aiAnalysis.data.staleReason").value("DATE_PASSED"));
     }
 
+    @Test
+    void 분석_뒤_제안이_새로_생기거나_결정되면_DATA_CHANGED_다른_매장_제안은_무관() throws Exception {
+        // 시각 조작 없이 실제 API 로만 바꾼다: 제안 생성은 Python 과 같은 내부 API, 결정은 사장님 쿠폰 결정 API
+        long before = couponSuggestion(storeId);
+        String asOf = analyze(false);
+        // 맥락의 기준 시각은 이 매장 제안의 마지막 변경 시각 이후다 (자료가 없으면 맥락을 읽은 시각)
+        assertThat(OffsetDateTime.parse(asOf).toInstant()).isAfterOrEqualTo(suggestionUpdatedAt(before));
+        brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(false));
+
+        // 다른 매장 제안이 생기고 결정돼도 오래됨이 아니다
+        Long otherOwner = newMember();
+        Long otherStore = newStore(otherOwner);
+        long others = couponSuggestion(otherStore);
+        decideCoupon(otherStore, otherOwner, others, "REJECTED");
+        brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(false));
+
+        // 분석 뒤 이 매장에 새 제안 → 오래됨. 그 제안이 반려돼 대기에서 빠져도 오래됨은 풀리지 않는다 (PR #426 리뷰)
+        long added = couponSuggestion(storeId);
+        brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(true))
+                .andExpect(jsonPath("$.aiAnalysis.data.staleReason").value("DATA_CHANGED"));
+        decideCoupon(storeId, memberId, added, "REJECTED");
+        brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(true))
+                .andExpect(jsonPath("$.aiAnalysis.data.staleReason").value("DATA_CHANGED"));
+
+        // 다시 분석하면 풀리고, 분석 때 대기였던 제안이 결정(반려)되면 다시 오래됨
+        String again = analyze(true);
+        assertThat(OffsetDateTime.parse(again).toInstant()).isAfterOrEqualTo(suggestionUpdatedAt(added));
+        brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(false));
+        decideCoupon(storeId, memberId, before, "REJECTED");
+        brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(true))
+                .andExpect(jsonPath("$.aiAnalysis.data.staleReason").value("DATA_CHANGED"));
+    }
+
+    @Test
+    void 분석_뒤_발주를_취소하면_DATA_CHANGED_다른_매장_발주는_무관() throws Exception {
+        long orderId = manualOrder(storeId, memberId);
+        Long otherOwner = newMember();
+        Long otherStore = newStore(otherOwner);
+        long otherOrder = manualOrder(otherStore, otherOwner);
+
+        long jobId = runningJobId(start(false).andExpect(status().isAccepted()));
+        String asOf = contextDataAsOf(jobId);
+        context(jobId).andExpect(jsonPath("$.home.receiving.openCount").value(1));
+        saveResult(jobId, result(today, "오늘 요약", "RECEIVING", null, null).replace(today + "T00:00:00+09:00", asOf))
+                .andExpect(status().isOk());
+        report(jobId, 1, "SUCCEEDED").andExpect(status().isOk());
+        brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(false));
+
+        // 다른 매장 발주 취소는 오래됨이 아니다
+        cancelOrder(otherStore, otherOwner, otherOrder);
+        brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(false));
+
+        // 이 매장 발주를 취소하면 미입고 목록에서 빠져도 오래됨 (#369 · #412)
+        cancelOrder(storeId, memberId, orderId);
+        brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(true))
+                .andExpect(jsonPath("$.aiAnalysis.data.staleReason").value("DATA_CHANGED"));
+    }
+
     // ---- 도우미 ----
+
+    /** 그 매장에 거래처 · 품목을 만들고 직접 발주 API 로 미입고 발주 하나 (발주 번호) */
+    private long manualOrder(Long store, Long owner) throws Exception {
+        Long supplier = purchaseSupplierRepository.saveAndFlush(
+                PurchaseSupplier.register(store, "○○유통", PurchaseOrderChannel.MANUAL, null, 1)).getId();
+        Long item = inventoryItemRepository.saveAndFlush(
+                InventoryItem.create(store, "우유", ItemType.INGREDIENT, null, ItemUnit.ML, "팩", new BigDecimal("1000"))).getId();
+        String body = mvc.perform(post("/api/stores/" + store + "/purchase-orders").with(jwt().jwt(j -> j.subject(String.valueOf(owner))))
+                        .header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "supplierId": %d, "orderedAt": "%s",
+                                  "lines": [ { "itemId": %d, "quantity": 2, "unitPrice": 2500, "productName": "우유" } ] }
+                                """.formatted(supplier, Instant.now().minus(Duration.ofHours(1)).atOffset(java.time.ZoneOffset.ofHours(9)), item)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        return JSON.readTree(body).get("id").asLong();
+    }
+
+    private void cancelOrder(Long store, Long owner, long orderId) throws Exception {
+        mvc.perform(post("/api/stores/" + store + "/purchase-orders/" + orderId + "/cancel")
+                        .with(jwt().jwt(j -> j.subject(String.valueOf(owner)))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELED"));
+    }
+
+    /** 홈 분석 한 번: 시작 → (Python 처럼) 맥락의 home.dataAsOf 로 결과 저장 → 완료 보고. 결과의 dataAsOf */
+    private String analyze(boolean refresh) throws Exception {
+        long jobId = runningJobId(start(refresh).andExpect(status().isAccepted()));
+        String asOf = contextDataAsOf(jobId);
+        saveResult(jobId, result(today, "오늘 요약", "REVIEW", null, null).replace(today + "T00:00:00+09:00", asOf))
+                .andExpect(status().isOk());
+        report(jobId, 1, "SUCCEEDED").andExpect(status().isOk());
+        return asOf;
+    }
+
+    /** 사장님 쿠폰 추천안 결정 API (승인 · 보류 · 반려) */
+    private void decideCoupon(Long store, Long owner, long suggestionId, String decision) throws Exception {
+        mvc.perform(post("/api/stores/" + store + "/coupons/suggestions/" + suggestionId + "/decisions")
+                        .with(jwt().jwt(j -> j.subject(String.valueOf(owner))))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"" + decision + "\",\"reason\":\"확인\"}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.suggestionStatus").value(decision));
+    }
+
+    private Instant suggestionUpdatedAt(long suggestionId) {
+        return jdbc.queryForObject("SELECT updated_at FROM suggestion WHERE suggestion_id = ?", Timestamp.class, suggestionId).toInstant();
+    }
+
+    /** Python 처럼 맥락을 읽고 home.dataAsOf 를 그대로 받는다 */
+    private String contextDataAsOf(long jobId) throws Exception {
+        return JSON.readTree(context(jobId).andExpect(status().isOk()).andReturn().getResponse().getContentAsString())
+                .get("home").get("dataAsOf").asString();
+    }
 
     private static String key(LocalDate date) {
         return "home-analysis:" + date.format(DateTimeFormatter.BASIC_ISO_DATE);
@@ -412,6 +533,7 @@ class AgentHomeAnalysisFlowTest {
         String saved = internal(post("/internal/ai-jobs/" + jobId + "/suggestions").contentType(MediaType.APPLICATION_JSON).content("""
                 { "workflowKey": "%s", "suggestionType": "COUPON", "title": "주말 쿠폰", "payload": { "name": "주말 쿠폰" }, "evidence": {} }
                 """.formatted(key))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        report(jobId, 1, "SUCCEEDED").andExpect(status().isOk());   // Python 처럼 저장 뒤 완료 (진행 중이면 사장님 결정이 409)
         return JSON.readTree(saved).get("suggestionId").asLong();
     }
 

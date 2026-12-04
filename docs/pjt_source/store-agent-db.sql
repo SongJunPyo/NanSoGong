@@ -20,6 +20,9 @@
 --    - V202612011150__add_demand_forecast_data_as_of.sql        demand_forecast data_as_of 칸 · UQ 변경 → demand_forecast 표 안에 반영
 --    - V202612011400__add_menu_improve_suggest.sql              menu_setting 그룹별 목표 원가율 · ai_job.job_type 에 MENU_IMPROVE_SUGGEST → 각 표 안에 반영
 --    - V202612021200__add_ai_job_result.sql                     ai_job.result (분석 작업 결과) 칸 → ai_job 표 안에 반영
+--    - V202612041600__create_recipe_version.sql                 recipe_version 표 → 파일 끝, recipe_item.recipe_version_id 칸 → recipe_item 표 안에 반영
+--    - V202612041700__create_agent_analysis_setting.sql         agent_analysis_setting 표 (회원별 매출 AI 분석 꺼 둔 분류) → 파일 끝
+--    - V202612041915__add_inventory_transaction_item_occurred_index.sql  inventory_transaction (item_id, occurred_at) INCLUDE (qty_delta) 인덱스 → inventory_transaction 표 안에 반영
 
 -- 🚨 마이그레이션은 머지 후 절대 고치지 않습니다. 표를 바꿀 때는 새 마이그레이션 파일을 추가하고, 이 설계 문서에도 같은 변경을 반영합니다.
 --
@@ -328,6 +331,7 @@ CREATE TABLE recipe_item (
   valid_from      TIMESTAMPTZ NOT NULL,
   valid_to        TIMESTAMPTZ,
   suggestion_id   BIGINT,   -- FK → suggestion 은 suggestion 표 뒤에서 건다 (V202611301800)
+  recipe_version_id BIGINT, -- FK → recipe_version 은 파일 끝 recipe_version 표 뒤에서 건다 (V202612041600)
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (menu_id, item_id, valid_from),
@@ -345,6 +349,7 @@ COMMENT ON COLUMN recipe_item.source IS 'AI_DRAFT AI초안 / OWNER 사장님. AI
 COMMENT ON COLUMN recipe_item.valid_from IS '적용 시작 시각';
 COMMENT ON COLUMN recipe_item.valid_to IS '적용 종료 시각 (미포함). NULL이면 종료 미정';
 COMMENT ON COLUMN recipe_item.suggestion_id IS '이 레시피를 저장할 때 본 AI 제안 (레시피 초안). 직접 만든 레시피는 NULL';
+COMMENT ON COLUMN recipe_item.recipe_version_id IS '이 레시피 줄을 만든 저장 버전. 마이그레이션 이전 행은 NULL';
 COMMENT ON COLUMN recipe_item.created_at IS '생성 시각';
 COMMENT ON COLUMN recipe_item.updated_at IS '수정 시각 (앱에서 갱신)';
 
@@ -472,6 +477,7 @@ CREATE TABLE sales_order_item (
   discount_amount      DECIMAL(19,2) NOT NULL DEFAULT 0,
   amount               DECIMAL(19,2) NOT NULL,
   options              JSONB NOT NULL DEFAULT '[]',
+  order_type           VARCHAR(10) CHECK (order_type IN ('DINE_IN', 'TAKEOUT', 'DELIVERY', 'UNKNOWN')),
   refunded_amount      DECIMAL(19,2) NOT NULL DEFAULT 0,
   deduct_status        VARCHAR(20) NOT NULL DEFAULT 'PENDING' CHECK (deduct_status IN ('PENDING', 'DONE', 'NEEDS_FIX', 'SKIPPED')),
   processing_error     VARCHAR(255),
@@ -497,6 +503,7 @@ COMMENT ON COLUMN sales_order_item.discount_amount IS '할인 금액';
 COMMENT ON COLUMN sales_order_item.amount IS '실제 결제된 줄 금액 = (unit_price + option_price) × quantity − discount_amount';
 COMMENT ON COLUMN sales_order_item.options IS '옵션 배열 [{code, name, qty, price, menuId}]. qty는 메뉴 1개당 수량, menuId는 resolve로 찾은 옵션 메뉴(못 찾으면 null)';
 COMMENT ON COLUMN sales_order_item.refunded_amount IS '항목 누적 환불액';
+COMMENT ON COLUMN sales_order_item.order_type IS '이 줄의 주문 유형 (DINE_IN · TAKEOUT · DELIVERY · UNKNOWN). NULL 이면 주문(sales_order.order_type)을 따른다';
 COMMENT ON COLUMN sales_order_item.deduct_status IS 'PENDING 차감 전 / DONE 차감 완료 / NEEDS_FIX 메뉴·옵션 미매핑 또는 레시피 누락 / SKIPPED 재고를 쓰지 않는 메뉴';
 COMMENT ON COLUMN sales_order_item.processing_error IS 'NEEDS_FIX 사유 (메뉴 미연결·옵션 단위·레시피 누락 등). 단가 누락은 원가만 계산불가로 두고 차감은 진행';
 COMMENT ON COLUMN sales_order_item.created_at IS '생성 시각';
@@ -734,6 +741,8 @@ CREATE TABLE inventory_transaction (
 CREATE INDEX idx_inventory_transaction_store_occurred ON inventory_transaction (store_id, occurred_at);
 -- 판매 항목별 장부 조회(재료 원가 · 취소 환원)용 (V202611302000)
 CREATE INDEX idx_inventory_transaction_sales_order_item ON inventory_transaction (sales_order_item_id);
+-- 재고 현황의 품목별 변동 합 · 마지막 변동 시각 조회용 (V202612041915)
+CREATE INDEX idx_inventory_transaction_item_occurred ON inventory_transaction (item_id, occurred_at) INCLUDE (qty_delta);
 
 COMMENT ON TABLE inventory_transaction IS '재료별 재고 변동 장부와 판매 원가 사본';
 COMMENT ON COLUMN inventory_transaction.inventory_transaction_id IS '변동 ID';
@@ -1354,3 +1363,49 @@ COMMENT ON COLUMN menu_setting.milk_drink_cost_rate IS '우유 든 음료(기본
 COMMENT ON COLUMN menu_setting.dessert_cost_rate IS '디저트(푸드 카테고리) 목표 원가율 %. NULL 이면 매장 기본 목표 원가율';
 COMMENT ON COLUMN menu_setting.created_at IS '생성 시각';
 COMMENT ON COLUMN menu_setting.updated_at IS '수정 시각 (앱에서 갱신)';
+
+-- ----------------------------------------------------------------------
+-- recipe_version: 레시피 저장 한 번의 기록 (V202612041600, #414)
+--   도메인: 메뉴·레시피 · 담당: 예원
+--   옵션을 빈 목록으로 저장해 recipe_item 행이 생기지 않아도 저장 사실과 제안 번호를 남긴다
+-- ----------------------------------------------------------------------
+CREATE TABLE recipe_version (
+  recipe_version_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  store_id          BIGINT NOT NULL REFERENCES store (store_id),
+  menu_id           BIGINT NOT NULL REFERENCES menu (menu_id),
+  saved_at          TIMESTAMPTZ NOT NULL,
+  suggestion_id     BIGINT REFERENCES suggestion (suggestion_id)
+);
+CREATE INDEX idx_recipe_version_store_menu_saved ON recipe_version (store_id, menu_id, saved_at, recipe_version_id);
+
+-- recipe_item 이 recipe_version 보다 앞에 있어서 여기서 건다
+ALTER TABLE recipe_item ADD FOREIGN KEY (recipe_version_id) REFERENCES recipe_version (recipe_version_id);
+CREATE INDEX idx_recipe_item_version ON recipe_item (recipe_version_id);
+
+COMMENT ON TABLE recipe_version IS '메뉴 또는 옵션 레시피의 저장 버전. 빈 옵션 저장도 한 행을 남긴다';
+COMMENT ON COLUMN recipe_version.recipe_version_id IS '레시피 저장 버전 ID';
+COMMENT ON COLUMN recipe_version.store_id IS '매장';
+COMMENT ON COLUMN recipe_version.menu_id IS '저장한 기본 메뉴 또는 옵션 행';
+COMMENT ON COLUMN recipe_version.saved_at IS '저장 시각 (새 recipe_item 행의 valid_from 과 같은 시각, 첫 레시피는 예외)';
+COMMENT ON COLUMN recipe_version.suggestion_id IS '저장할 때 본 AI 제안. 직접 저장하면 NULL';
+
+-- ----------------------------------------------------------------------
+-- agent_analysis_setting: 회원별 매출 AI 분석 설정 (V202612041700, #304)
+-- ----------------------------------------------------------------------
+CREATE TABLE agent_analysis_setting (
+  agent_analysis_setting_id  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  member_id                  BIGINT NOT NULL REFERENCES member (member_id),
+  store_id                   BIGINT NOT NULL REFERENCES store (store_id),
+  disabled_categories        VARCHAR(30)[] NOT NULL DEFAULT '{}',
+  created_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT uq_agent_analysis_setting_member_store UNIQUE (member_id, store_id)
+);
+
+COMMENT ON TABLE agent_analysis_setting IS '회원별 매출 AI 분석 설정 (회원 × 매장당 한 행)';
+COMMENT ON COLUMN agent_analysis_setting.agent_analysis_setting_id IS '분석 설정 ID';
+COMMENT ON COLUMN agent_analysis_setting.member_id IS '회원';
+COMMENT ON COLUMN agent_analysis_setting.store_id IS '매장';
+COMMENT ON COLUMN agent_analysis_setting.disabled_categories IS '꺼 둔 분석 분류 코드 (SALES_TREND · COST_LABOR · PROMOTION · PURCHASE_INVENTORY · CASH_FLOW). 값 검증은 서버 DTO가 한다';
+COMMENT ON COLUMN agent_analysis_setting.created_at IS '생성 시각';
+COMMENT ON COLUMN agent_analysis_setting.updated_at IS '수정 시각 (앱에서 갱신)';

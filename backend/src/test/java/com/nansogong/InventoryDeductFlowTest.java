@@ -25,6 +25,7 @@ import com.nansogong.model.SalesDeductStatus;
 import com.nansogong.model.SalesOrder;
 import com.nansogong.model.SalesOrderItem;
 import com.nansogong.model.SalesOrderStatus;
+import com.nansogong.model.SalesOrderType;
 import com.nansogong.model.Store;
 import com.nansogong.repository.IntegrationRepository;
 import com.nansogong.repository.InventoryItemRepository;
@@ -48,15 +49,18 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 
 /**
@@ -86,6 +90,7 @@ class InventoryDeductFlowTest {
     @Autowired ItemCostRepository itemCostRepository;
     @Autowired SalesOrderRepository salesOrderRepository;
     @Autowired SalesOrderItemRepository salesOrderItemRepository;
+    @Autowired JdbcTemplate jdbc;
 
     static final Instant RECIPE_FROM = Instant.parse("2025-01-01T00:00:00Z");
     static final Instant OPENED = Instant.parse("2026-11-26T00:00:00Z");      // 초기 재고 시각
@@ -140,6 +145,22 @@ class InventoryDeductFlowTest {
 
     // ---- 준비 도우미 ----
 
+    @Test
+    void 매출시연전용_판매는_재시도와_직접차감에서도_재고장부를_변경하지않는다() {
+        Long id = save("SALES-ONLY-DEMO", SalesOrderStatus.COMPLETED, line("M001", 1));
+        SalesOrderItem demo = item(id);
+        demo.markDeductStatus(SalesDeductStatus.NEEDS_FIX, SalesOrderItem.DEMO_SALES_ONLY);
+        salesOrderItemRepository.saveAndFlush(demo);
+        assertThat(salesService.findItemIdsByDeductStatus(SalesDeductStatus.NEEDS_FIX, 0, 1000)).doesNotContain(id);
+        job.retryNeedsFix(100);
+        assertThatThrownBy(() -> inventoryDeductService.deductForSale(id))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("409");
+        assertThat(item(id).getDeductStatus()).isEqualTo(SalesDeductStatus.NEEDS_FIX);
+        assertThat(ledger(id, InventoryTransactionType.SALE)).isEmpty();
+        assertThat(stock(milkId)).isEqualByComparingTo("10000");
+    }
+
     private void recipe(Long menuId, Long itemId, String qty) {
         recipeItemRepository.save(RecipeItem.create(storeId, menuId, itemId, new BigDecimal(qty), RecipeAppliesTo.ALL, RecipeSource.OWNER, RECIPE_FROM));
     }
@@ -168,8 +189,22 @@ class InventoryDeductFlowTest {
 
     /** 주문 1건 저장 → 그 주문의 첫 판매 항목 번호 */
     private Long save(String orderId, SalesOrderStatus status, Line line) {
+        return save(orderId, null, status, line, ORDERED);
+    }
+
+    /** 주문 유형을 정해 주문 1건 저장 (null 이면 저장할 때 UNKNOWN) → 그 주문의 첫 판매 항목 번호 */
+    private Long save(String orderId, SalesOrderType orderType, SalesOrderStatus status, Line line) {
+        return save(orderId, orderType, status, line, ORDERED);
+    }
+
+    /** 주문 시각을 정해 주문 1건 저장 → 그 주문의 첫 판매 항목 번호 */
+    private Long save(String orderId, SalesOrderStatus status, Line line, Instant orderedAt) {
+        return save(orderId, null, status, line, orderedAt);
+    }
+
+    private Long save(String orderId, SalesOrderType orderType, SalesOrderStatus status, Line line, Instant orderedAt) {
         Instant canceledAt = status == SalesOrderStatus.COMPLETED ? null : CANCELED;
-        salesService.saveOrders(storeId, integrationId, List.of(new PosOrder(orderId, ORDERED, null, status,
+        salesService.saveOrders(storeId, integrationId, List.of(new PosOrder(orderId, orderedAt, orderType, status,
                 new BigDecimal("10000"), null, canceledAt, null, Map.of("posOrderId", orderId), List.of(line))));
         SalesOrder order = salesOrderRepository.findByIntegrationIdAndExternalOrderId(integrationId, orderId).orElseThrow();
         return salesOrderItemRepository.findBySalesOrderIdOrderByLineNo(order.getId()).getFirst().getId();
@@ -200,7 +235,62 @@ class InventoryDeductFlowTest {
         return inventoryStockService.getStock(memberId, storeId, itemId, null).estimatedQty();
     }
 
+    /** 판매 항목의 주문 시각을 바꾼다 (시각이 지난 것처럼) */
+    private void orderedAt(Long salesOrderItemId, Instant at) {
+        jdbc.update("update sales_order set ordered_at = ? where sales_order_id = (select sales_order_id from sales_order_item where sales_order_item_id = ?)",
+                java.sql.Timestamp.from(at), salesOrderItemId);
+    }
+
     // ---- 흐름 ----
+
+    @Test
+    void 주문_시각이_미래인_판매는_차감하지_않고_시각이_지나면_한_번만_차감한다() {
+        Long id = save("F-1", SalesOrderStatus.COMPLETED, latte(1, 0), Instant.now().plus(1, ChronoUnit.DAYS));
+
+        job.deductSales();
+        job.deductSales();
+        inventoryDeductService.deductForSale(id);   // 직접 불러도 차감하지 않는다
+
+        assertThat(item(id).getDeductStatus()).isEqualTo(SalesDeductStatus.PENDING);
+        assertThat(ledger(id, InventoryTransactionType.SALE)).isEmpty();
+        assertThat(stock(milkId)).isEqualByComparingTo("10000");
+
+        // 주문 시각을 바로잡으면 같은 작업의 다음 회차에 바로 차감한다
+        orderedAt(id, Instant.now().minus(1, ChronoUnit.MINUTES));
+        job.deductSales();
+        job.deductSales();
+
+        assertThat(item(id).getDeductStatus()).isEqualTo(SalesDeductStatus.DONE);
+        assertThat(ledger(id, InventoryTransactionType.SALE)).hasSize(2);   // 우유 · 원두 한 번씩
+        assertThat(stock(milkId)).isEqualByComparingTo("9800");
+    }
+
+    @Test
+    void 미래_판매가_앞에_쌓여도_뒤의_판매는_차감하고_미래_판매는_그대로_둔다() {
+        Instant tomorrow = Instant.now().plus(1, ChronoUnit.DAYS);
+        List<Long> future = List.of(
+                save("F-2", SalesOrderStatus.COMPLETED, latte(1, 0), tomorrow),
+                save("F-3", SalesOrderStatus.COMPLETED, latte(1, 0), tomorrow),
+                save("F-4", SalesOrderStatus.COMPLETED, latte(1, 0), tomorrow));
+        Long now = save("F-5", SalesOrderStatus.COMPLETED, latte(1, 0));
+        try {
+            // 한 페이지 1건: 미래 판매를 건너 번호 순으로 끝까지 넘겨 본다. 다른 테스트가 남긴 PENDING 이 많으면 여러 회차가 든다
+            for (int i = 0; i < 20 && item(now).getDeductStatus() == SalesDeductStatus.PENDING; i++) {
+                job.deductPending(1);
+            }
+
+            assertThat(item(now).getDeductStatus()).isEqualTo(SalesDeductStatus.DONE);
+            assertThat(future).allSatisfy(id -> {
+                assertThat(item(id).getDeductStatus()).isEqualTo(SalesDeductStatus.PENDING);
+                assertThat(ledger(id, InventoryTransactionType.SALE)).isEmpty();
+            });
+            assertThat(stock(milkId)).isEqualByComparingTo("9800");
+        } finally {
+            // 남은 미래 판매를 정리한다 (다른 테스트의 runJob 이 PENDING 이 남았다고 계속 돌지 않게)
+            future.forEach(id -> orderedAt(id, Instant.now().minus(1, ChronoUnit.MINUTES)));
+            future.forEach(inventoryDeductService::deductForSale);
+        }
+    }
 
     @Test
     void 판매를_저장하고_작업이_돌면_레시피만큼_재고가_줄고_DONE() {
@@ -411,6 +501,92 @@ class InventoryDeductFlowTest {
 
         assertThat(item(sale).getDeductStatus()).isEqualTo(SalesDeductStatus.DONE);
         assertThat(stock(milkId)).isEqualByComparingTo("9700");   // 150 × 2
+    }
+
+    @Test
+    void 주문_유형에_맞는_레시피_줄만_차감하고_포장_취소는_포장재도_환원한다() {
+        // 라떼 주문 유형 전용 줄 (#358): 매장 → 컵받침 1개, 포장 · 배달 → 컵 1개. 모름은 ALL 줄(우유 · 원두)만
+        Long coasterId = packagingFor(RecipeAppliesTo.DINE_IN, "컵받침");
+        Long cupId = packagingFor(RecipeAppliesTo.TAKEOUT_DELIVERY, "포장 컵");
+
+        Long dineIn = save("T-1", SalesOrderType.DINE_IN, SalesOrderStatus.COMPLETED, latte(1, 0));
+        Long takeout = save("T-2", SalesOrderType.TAKEOUT, SalesOrderStatus.COMPLETED, latte(2, 0));
+        Long delivery = save("T-3", SalesOrderType.DELIVERY, SalesOrderStatus.COMPLETED, latte(1, 0));
+        Long unknown = save("T-4", null, SalesOrderStatus.COMPLETED, latte(1, 0));
+        runJob();
+
+        assertThat(ledger(dineIn, InventoryTransactionType.SALE)).extracting(InventoryTransaction::getItemId)
+                .containsExactlyInAnyOrder(milkId, beanId, coasterId);
+        assertThat(ledger(takeout, InventoryTransactionType.SALE)).extracting(InventoryTransaction::getItemId)
+                .containsExactlyInAnyOrder(milkId, beanId, cupId);
+        assertThat(ledger(delivery, InventoryTransactionType.SALE)).extracting(InventoryTransaction::getItemId)
+                .containsExactlyInAnyOrder(milkId, beanId, cupId);
+        assertThat(ledger(unknown, InventoryTransactionType.SALE)).extracting(InventoryTransaction::getItemId)
+                .containsExactlyInAnyOrder(milkId, beanId);
+        assertThat(stock(coasterId)).isEqualByComparingTo("99");
+        assertThat(stock(cupId)).isEqualByComparingTo("97");   // 포장 2 + 배달 1
+        assertThat(stock(milkId)).isEqualByComparingTo("9000");   // 200 × 5잔
+
+        // 포장 2잔 중 1잔 취소 → 우유 · 원두와 함께 컵도 1개 환원
+        save("T-2", SalesOrderType.TAKEOUT, SalesOrderStatus.PARTIALLY_REFUNDED, latte(2, 1));
+        runJob();
+
+        assertThat(ledger(takeout, InventoryTransactionType.CANCEL))
+                .extracting(InventoryTransaction::getItemId, t -> t.getQtyDelta().stripTrailingZeros().toPlainString())
+                .containsExactlyInAnyOrder(tuple(milkId, "200"), tuple(beanId, "18"), tuple(cupId, "1"));
+        assertThat(stock(cupId)).isEqualByComparingTo("98");
+    }
+
+    @Test
+    void 한_주문에_매장과_포장이_섞이면_줄마다_자기_유형의_레시피로_차감한다() {
+        // 토스는 줄마다 매장 · 포장을 준다. 섞인 주문의 유형은 UNKNOWN 이지만 줄 유형으로 차감한다 (#358 리뷰)
+        Long coasterId = packagingFor(RecipeAppliesTo.DINE_IN, "컵받침");
+        Long cupId = packagingFor(RecipeAppliesTo.TAKEOUT_DELIVERY, "포장 컵");
+        Line here = typedLatte(1, 0, SalesOrderType.DINE_IN);
+        Line togo = typedLatte(2, 0, SalesOrderType.TAKEOUT);
+
+        List<Long> ids = saveLines("X-1", SalesOrderStatus.COMPLETED, here, togo);
+        runJob();
+
+        assertThat(ids).hasSize(2);   // 같은 메뉴 · 단가 · 옵션이어도 유형이 다르면 합치지 않는다
+        assertThat(salesOrderRepository.findByIntegrationIdAndExternalOrderId(integrationId, "X-1").orElseThrow().getOrderType())
+                .isEqualTo(SalesOrderType.UNKNOWN);
+        assertThat(ledger(ids.get(0), InventoryTransactionType.SALE)).extracting(InventoryTransaction::getItemId)
+                .containsExactlyInAnyOrder(milkId, beanId, coasterId);
+        assertThat(ledger(ids.get(1), InventoryTransactionType.SALE)).extracting(InventoryTransaction::getItemId)
+                .containsExactlyInAnyOrder(milkId, beanId, cupId);
+        assertThat(stock(coasterId)).isEqualByComparingTo("99");
+        assertThat(stock(cupId)).isEqualByComparingTo("98");
+
+        // 재수신: 포장 2잔 중 1잔 취소 → 포장 줄에만 반영되고 컵 1개 환원
+        saveLines("X-1", SalesOrderStatus.PARTIALLY_REFUNDED, here, typedLatte(2, 1, SalesOrderType.TAKEOUT));
+        runJob();
+
+        assertThat(item(ids.get(0)).getCanceledQuantity()).isZero();
+        assertThat(item(ids.get(1)).getCanceledQuantity()).isEqualTo(1);
+        assertThat(stock(cupId)).isEqualByComparingTo("99");
+        assertThat(stock(coasterId)).isEqualByComparingTo("99");
+    }
+
+    /** 포장재 품목(재고 100개)을 만들고 라떼 레시피에 그 주문 유형 전용 줄로 1개 넣는다 */
+    private Long packagingFor(RecipeAppliesTo appliesTo, String name) {
+        Long itemId = inventoryItemRepository.save(InventoryItem.create(storeId, name, ItemType.PACKAGING, null, ItemUnit.EA, null, null)).getId();
+        inventoryStockCountRepository.save(InventoryStockCount.initial(storeId, itemId, new BigDecimal("100"), OPENED, null));
+        recipeItemRepository.save(RecipeItem.create(storeId, latteId, itemId, BigDecimal.ONE, appliesTo, RecipeSource.OWNER, RECIPE_FROM));
+        return itemId;
+    }
+
+    private Line typedLatte(int qty, int canceled, SalesOrderType orderType) {
+        return new Line("M001", "카페라떼", qty, canceled, new BigDecimal("5000"), BigDecimal.ZERO, List.of(), orderType);
+    }
+
+    /** 주문 유형 없이(줄마다 유형) 여러 줄 주문 저장 → 판매 항목 번호 (줄 번호 순) */
+    private List<Long> saveLines(String orderId, SalesOrderStatus status, Line... lines) {
+        Instant canceledAt = status == SalesOrderStatus.COMPLETED ? null : CANCELED;
+        salesService.saveOrders(storeId, integrationId, List.of(new PosOrder(orderId, ORDERED, SalesOrderType.UNKNOWN, status,
+                new BigDecimal("15000"), null, canceledAt, null, Map.of("posOrderId", orderId), List.of(lines))));
+        SalesOrder order = salesOrderRepository.findByIntegrationIdAndExternalOrderId(integrationId, orderId).orElseThrow();
+        return salesOrderItemRepository.findBySalesOrderIdOrderByLineNo(order.getId()).stream().map(SalesOrderItem::getId).toList();
     }
 
     @Test

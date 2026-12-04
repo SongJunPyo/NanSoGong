@@ -40,10 +40,10 @@ START_INPUT = {"job_id": 1, "period": PERIOD, "compare_period": COMPARE_PERIOD}
 
 def draft(observed: str = "매출이 25% 줄었습니다", suggestion_id: int | None = 123) -> SalesAnalysisDraft:
     return SalesAnalysisDraft.model_validate({
-        "causes": [{"observed": observed, "basis": "10월 26일 ~ 27일 매출 20,000원 대비", "kind": "OBSERVED"}],
+        "causes": [{"observed": observed, "basis": "10월 26일 ~ 27일 매출 20,000원 대비", "kind": "OBSERVED", "category": "SALES_TREND"}],
         "actions": [
-            {"type": "COUPON", "title": "검토 대기 중인 쿠폰 확인", "reason": "매출이 줄었습니다", "suggestionId": suggestion_id},
-            {"type": "REVIEW", "title": "11월 비용 입력 확인", "reason": "확인하지 않은 비용이 있습니다", "suggestionId": None},
+            {"type": "COUPON", "title": "검토 대기 중인 쿠폰 확인", "reason": "매출이 줄었습니다", "suggestionId": suggestion_id, "category": "PROMOTION"},
+            {"type": "REVIEW", "title": "11월 비용 입력 확인", "reason": "확인하지 않은 비용이 있습니다", "suggestionId": None, "category": "COST_LABOR"},
         ],
     })
 

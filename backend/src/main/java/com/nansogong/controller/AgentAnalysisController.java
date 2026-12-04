@@ -1,5 +1,7 @@
 package com.nansogong.controller;
 
+import com.nansogong.dto.AgentAnalysisSettingRequest;
+import com.nansogong.dto.AgentAnalysisSettingResponse;
 import com.nansogong.dto.AgentJobResponse;
 import com.nansogong.dto.AgentSalesAnalysisResponse;
 import com.nansogong.dto.AgentSalesAnalysisStage;
@@ -7,6 +9,7 @@ import com.nansogong.dto.AgentSalesAnalysisResult;
 import java.util.List;
 import com.nansogong.dto.AgentSalesAnalysisStartRequest;
 import com.nansogong.service.AgentAnalysisService;
+import com.nansogong.service.AgentAnalysisSettingService;
 import com.nansogong.service.AgentJobStartService;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
@@ -21,6 +24,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -30,6 +34,7 @@ import java.time.LocalDate;
 
 /**
  * 매출 AI 원인 분석 · 운영 제안 (#247, 화면 연결 #215). 운영 분석 작업(OPERATIONS_ANALYSIS, scope SALES)을 시작하고 결과를 조회한다.
+ * 회원별 분석 설정(꺼 둔 분류, #304)도 여기서 조회 · 저장한다.
  * 오류는 { code, message } (AgentAnalysisExceptionHandler): 기간 · 형식 오류 400 INVALID_REQUEST, 남의 매장 403 FORBIDDEN.
  */
 @RestController
@@ -38,6 +43,7 @@ import java.time.LocalDate;
 public class AgentAnalysisController {
 
     private final AgentAnalysisService agentAnalysisService;
+    private final AgentAnalysisSettingService agentAnalysisSettingService;
 
     @PostMapping({"", "/staged"})
     @Operation(summary = "매출 AI 분석 시작",
@@ -65,6 +71,22 @@ public class AgentAnalysisController {
                                              @RequestParam(required = false) Long diagnosisJobId, HttpServletRequest httpRequest) {
         requireStagedRoute(httpRequest, stage);
         return agentAnalysisService.salesResult(memberId(jwt), storeId, from, to, compareFrom, compareTo, stage, actionTypes, diagnosisJobId);
+    }
+
+    @GetMapping("/settings")
+    @Operation(summary = "매출 AI 분석 설정 조회",
+            description = "로그인한 회원이 이 매장에서 꺼 둔 분석 분류(disabledCategories)를 줍니다. 정한 적이 없으면 빈 배열(모두 켬)입니다.")
+    public AgentAnalysisSettingResponse settings(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
+        return agentAnalysisSettingService.get(memberId(jwt), storeId);
+    }
+
+    @PutMapping("/settings")
+    @Operation(summary = "매출 AI 분석 설정 저장",
+            description = "꺼 둘 분석 분류 전체를 보냅니다 (빈 배열이면 모두 켬). 값: SALES_TREND · COST_LABOR · PROMOTION · PURCHASE_INVENTORY · CASH_FLOW. "
+                    + "분석 결과 조회는 이 분류의 원인(causes) · 운영 제안(actions)을 빼고 줍니다. 분석은 매장 단위로 모든 분류를 만들며 이 설정은 AI 호출과 무관합니다.")
+    public AgentAnalysisSettingResponse updateSettings(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                                       @Valid @RequestBody AgentAnalysisSettingRequest request) {
+        return agentAnalysisSettingService.update(memberId(jwt), storeId, request.disabledCategories());
     }
 
     private void requireStagedRoute(HttpServletRequest request, AgentSalesAnalysisStage stage) {

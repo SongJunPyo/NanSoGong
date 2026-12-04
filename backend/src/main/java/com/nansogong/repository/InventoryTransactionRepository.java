@@ -44,12 +44,17 @@ public interface InventoryTransactionRepository extends JpaRepository<InventoryT
             """)
     List<ItemQtySum> sumChangeSinceLatestBaseByStoreId(@Param("storeId") Long storeId, @Param("asOf") Instant asOf);
 
-    /** 재고 현황용: 매장 품목마다 asOf 이하 마지막 변동 발생 시각 */
+    /**
+     * 재고 현황용: 매장 품목마다 asOf 이하 마지막 변동 발생 시각. 변동이 없는 품목은 빠진다.
+     * 품목마다 (item_id, occurred_at) 인덱스에서 마지막 한 줄만 읽는다 (#443). 매장 장부 전체를 group by 하지 않는다
+     */
     @Query("""
-            select t.itemId as itemId, max(t.occurredAt) as lastAt
-            from InventoryTransaction t
-            where t.storeId = :storeId and t.occurredAt <= :asOf
-            group by t.itemId
+            select i.id as itemId,
+                   (select max(t.occurredAt) from InventoryTransaction t
+                    where t.itemId = i.id and t.occurredAt <= :asOf) as lastAt
+            from InventoryItem i
+            where i.storeId = :storeId
+              and exists (select 1 from InventoryTransaction t2 where t2.itemId = i.id and t2.occurredAt <= :asOf)
             """)
     List<ItemLastChange> findLastChangeByStoreId(@Param("storeId") Long storeId, @Param("asOf") Instant asOf);
 

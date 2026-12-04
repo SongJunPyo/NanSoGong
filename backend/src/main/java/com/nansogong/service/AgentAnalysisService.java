@@ -65,6 +65,7 @@ public class AgentAnalysisService {
     private final AgentJobRepository agentJobRepository;
     private final SuggestionRepository suggestionRepository;
     private final SalesAnalysisContextService salesAnalysisContextService;   // 매출 쪽 계약 (domain.md 도메인 사이 메서드 계약)
+    private final AgentAnalysisSettingService agentAnalysisSettingService;
     private final JsonMapper jsonMapper;
 
     /** 맥락에 붙이는 검토 대기 제안 수 (사장님 제안 목록 순서: 긴급도 → 표시 순서 → 최근) */
@@ -143,6 +144,7 @@ public class AgentAnalysisService {
         SalesWorkflow workflow = SalesWorkflow.of(stage, actionTypes, diagnosisJobId);
         requireDiagnosis(memberId, storeId, periods, workflow);
         String key = workflow.key(periods);
+        Set<AgentSalesAnalysisResult.AnalysisCategory> disabled = agentAnalysisSettingService.disabledCategories(memberId, storeId);
         AgentJobResponse running = agentJobRepository
                 .findFirstByStoreIdAndJobTypeAndWorkflowKeyAndStatusInOrderByIdDesc(storeId, AgentJobType.OPERATIONS_ANALYSIS, key, ACTIVE)
                 .map(job -> AgentJobResponse.from(job, Instant.now()))   // 기한이 지났는데 정리 전이면 FAILED · TIMED_OUT 으로 보인다
@@ -154,10 +156,10 @@ public class AgentAnalysisService {
                 .filter(AgentJob::hasResult)
                 .map(done -> {
                     AgentSalesAnalysisResult result = toResult(done.getResult());
-                    return new AgentSalesAnalysisResponse(view(storeId, result), done.getId(), done.getFinishedAt(), running,
-                            stale(storeId, periods, result.dataAsOf()));
+                    return new AgentSalesAnalysisResponse(view(storeId, result, disabled), done.getId(), done.getFinishedAt(), running,
+                            stale(storeId, periods, result.dataAsOf()), List.copyOf(disabled));
                 })
-                .orElseGet(() -> new AgentSalesAnalysisResponse(null, null, null, running, false));
+                .orElseGet(() -> new AgentSalesAnalysisResponse(null, null, null, running, false, List.copyOf(disabled)));
     }
 
     /** 결과를 만든 뒤 매출 · 비용 자료가 바뀌었는지. 자료가 하나도 없으면(dataAsOf null) 오래되지 않은 것으로 본다 (#281) */
@@ -306,17 +308,28 @@ public class AgentAnalysisService {
         };
     }
 
-    private AgentSalesAnalysisResponse.Result view(Long storeId, AgentSalesAnalysisResult result) {
-        List<Long> ids = result.actions().stream().map(AgentSalesAnalysisResult.Action::suggestionId).filter(Objects::nonNull).toList();
+    /**
+     * 화면에 줄 결과. 회원이 꺼 둔 분류(#304)의 원인 · 제안은 뺀다. category 가 없는(#304 전에 저장된) 항목은 끌 수 없어 남긴다.
+     * missing 은 분류가 없어 거르지 않는다
+     */
+    private AgentSalesAnalysisResponse.Result view(Long storeId, AgentSalesAnalysisResult result,
+                                                   Set<AgentSalesAnalysisResult.AnalysisCategory> disabled) {
+        List<AgentSalesAnalysisResult.Action> shown = result.actions().stream().filter(a -> shown(a.category(), disabled)).toList();
+        List<Long> ids = shown.stream().map(AgentSalesAnalysisResult.Action::suggestionId).filter(Objects::nonNull).toList();
         Map<Long, SuggestionStatus> statuses = suggestionRepository.findAllById(ids).stream()
                 .filter(s -> s.getStoreId().equals(storeId))
                 .collect(Collectors.toMap(Suggestion::getId, Suggestion::getStatus));
-        List<AgentSalesAnalysisResponse.Action> actions = result.actions().stream()
+        List<AgentSalesAnalysisResponse.Action> actions = shown.stream()
                 .map(a -> new AgentSalesAnalysisResponse.Action(a.type(), a.title(), a.reason(), a.suggestionId(),
-                        a.suggestionId() == null ? null : statuses.get(a.suggestionId())))
+                        a.suggestionId() == null ? null : statuses.get(a.suggestionId()), a.category()))
                 .toList();
+        List<AgentSalesAnalysisResult.Cause> causes = result.causes().stream().filter(c -> shown(c.category(), disabled)).toList();
         return new AgentSalesAnalysisResponse.Result(result.dataAsOf(), result.period(), result.comparePeriod(),
-                result.causes(), actions, result.missing());
+                causes, actions, result.missing());
+    }
+
+    private static boolean shown(AgentSalesAnalysisResult.AnalysisCategory category, Set<AgentSalesAnalysisResult.AnalysisCategory> disabled) {
+        return category == null || !disabled.contains(category);
     }
 
     private AgentSalesAnalysisResult toResult(Map<String, Object> stored) {

@@ -1,7 +1,7 @@
 """발주 제안 그래프 흐름 테스트 (가짜 Spring · 가짜 선택기). 실제 쇼핑몰 · 실제 Spring · 실제 모델은 부르지 않는다.
 
 지정 상품 흐름과, 검증 전에 확인된 사유(품절 · 상품 없음 · 지정 상품 없음)의 대안 탐색까지 있다.
-검증에서 떨어진 사유(가격 기준 초과 · 도착 늦음)의 대안 탐색은 다음 단계에서 테스트를 더한다.
+검증에서 떨어진 사유(가격 기준 초과 · 도착 늦음)의 대안 탐색, 지정 쇼핑몰 대안(#422)도 있다.
 가짜 Spring · 선택기와 계약 예시 값은 tests/purchase_fakes.py 에 있다.
 """
 
@@ -13,6 +13,7 @@ import pytest
 from langchain_core.exceptions import ModelRefusalError, OutputParserException
 
 from app.graphs.purchase import (
+    MAX_ALTERNATIVE_SUPPLIERS,
     MAX_CANDIDATE_LOOKUPS,
     MAX_CANDIDATES_SHOWN,
     MAX_VALIDATIONS,
@@ -22,6 +23,7 @@ from app.graphs.purchase import (
     CheckOutcome,
     LlmCandidatePicker,
     PurchaseOutcome,
+    alternative_mall_ids,
     build_payload,
     build_pick_prompt,
     build_purchase_graph,
@@ -36,8 +38,8 @@ from app.graphs.purchase import (
     text_length,
     units_per_order,
 )
-from app.models.executor import Product
-from app.models.purchase import CandidatePick, CandidateView, PurchaseContext, PurchasePlan, Substitutes
+from app.models.executor import LookupProductResult, Product
+from app.models.purchase import CandidatePick, CandidateView, PurchaseContext, PurchasePlan, PurchaseSupplier, Substitutes
 from tests.purchase_fakes import (
     COFFEE,
     COFFEE_KEYWORD,
@@ -91,7 +93,7 @@ def test_designated_products_in_stock_are_validated_and_saved_without_search():
     assert saved.evidence["needs"][2]["reasons"] == ["NOT_INITIALIZED"]
     assert saved.evidence["validation"] == VALID.model_dump(mode="json")
     context = saved.generation_context
-    assert context["jobId"] == 1 and context["graphVersion"] == "purchase-suggest/1"
+    assert context["jobId"] == 1 and context["graphVersion"] == "purchase-suggest/2"
     assert context["validations"] == 1                                  # 한 번에 통과
     assert datetime.fromisoformat(context["generatedAt"]).tzinfo is not None
 
@@ -1022,6 +1024,141 @@ def test_nothing_left_after_revising_ends_as_no_plan():
     assert result["outcome"] == PurchaseOutcome.NO_PLAN
     assert result["checks"] == [{"itemId": 21, "productRef": "P-1001", "outcome": "ARRIVAL_TOO_LATE", "planned": False}]
     assert len(spring.validated) == 1 and spring.saved == []
+
+
+# ---------- 지정 쇼핑몰 대안 (#422: 주 거래처에 쓸 대안이 없을 때만, 모두 찾아 가장 싼 것) ----------
+
+NAVER, FOODMALL = 5, 6                  # 지정 쇼핑몰 (주 거래처 = 맥락 supplier 3)
+
+
+def with_malls(*mall_ids: int) -> PurchaseContext:
+    names = {NAVER: "네이버 쇼핑", FOODMALL: "식자재몰", 3: "쿠팡", 7: "다른몰"}
+    malls = [PurchaseSupplier(supplier_id=i, name=names[i], order_channel="BROWSER", lead_time_days=2) for i in mall_ids]
+    return CONTEXT.model_copy(update={"alternative_suppliers": malls})
+
+
+def mall(*products: LookupProductResult, found: tuple[dict, ...] = ()) -> dict:
+    """지정 쇼핑몰 하나의 가짜 응답: 조회할 상품들과, 원두 검색어의 검색 결과."""
+    return {"products": {p.data.product_id: p for p in products}, "searches": coffee_search(*found)}
+
+
+def test_alternative_mall_ids_skip_the_job_supplier_and_duplicates_and_stop_at_the_limit():
+    assert alternative_mall_ids(CONTEXT) == []                                       # 지금 Spring: 칸이 없다 → 지정 쇼핑몰 없음
+    assert alternative_mall_ids(with_malls(NAVER, 3, NAVER, FOODMALL, 7)) == [NAVER, FOODMALL, 7]
+    assert MAX_ALTERNATIVE_SUPPLIERS == 3
+    assert len(alternative_mall_ids(with_malls(NAVER, FOODMALL, 7, 3))) == 3
+
+
+def test_main_supplier_alternative_wins_and_malls_are_not_searched():
+    spring = FakeSpring(
+        {"P-1001": SOLD_OUT_COFFEE, "P-1002": MILK, "P-2001": ALT_1KG}, [VALID],
+        context=with_malls(NAVER), searches=coffee_search(summary("P-2001")), malls={NAVER: mall(ALT_500G)},
+    )
+
+    result = run(spring, FakePicker([["P-2001"]]))
+
+    assert result["outcome"] == PurchaseOutcome.SAVED and result["handoffs"] == []
+    assert all(supplier is None for supplier, _ in spring.calls)                     # 주 거래처 우선: 더 싼 쇼핑몰 후보가 있어도 보지 않는다
+    assert spring.validated[0].items[0].product_ref == "P-2001"
+
+
+def test_without_main_alternative_all_malls_are_searched_and_the_cheapest_is_handed_off():
+    spring = FakeSpring(
+        {"P-1001": SOLD_OUT_COFFEE, "P-1002": MILK}, [VALID_MILK_ONLY],
+        context=with_malls(NAVER, FOODMALL),
+        malls={NAVER: mall(ALT_1KG, found=(summary("P-2001"),)), FOODMALL: mall(ALT_500G, found=(summary("P-2002"),))},
+    )
+    picker = FakePicker([["P-2001"], ["P-2002"]])
+
+    result = run(spring, picker)
+
+    search_coffee = f"검색:{COFFEE_KEYWORD}"
+    assert spring.calls == [
+        (None, "P-1001"), (None, search_coffee),            # 주 거래처: 지정 상품 품절 → 검색 0건
+        (NAVER, search_coffee), (NAVER, "P-2001"),          # 지정 쇼핑몰마다 검색 → 고르기 → 조회 (supplierId 를 붙인다)
+        (FOODMALL, search_coffee), (FOODMALL, "P-2002"),
+        (None, "P-1002"),
+    ]
+    assert len(picker.asked) == 2
+    # 총비용: 네이버 1kg 247,500원 · 식자재몰 500g 212,000원 → 식자재몰. 이 작업의 계획에는 넣지 않는다 (한 제안 = 한 거래처)
+    [handoff] = result["handoffs"]
+    assert (handoff["itemId"], handoff["supplierId"], handoff["line"]["productRef"]) == (21, FOODMALL, "P-2002")
+    assert handoff["line"]["alternative"] == {"reason": "OUT_OF_STOCK", "designatedProductRef": "P-1001"}
+    assert [line.item_id for line in spring.validated[0].items] == [22]
+    saved = spring.saved[0]
+    assert saved.evidence["checks"][0] == {
+        "itemId": 21, "productRef": "P-1001", "outcome": "OUT_OF_STOCK", "planned": False, "alternativeSupplierId": FOODMALL,
+    }
+    assert saved.summary == "이번 발주에서 빠진 품목: 원두 (지정 상품 품절, 식자재몰에 대안 있음)"
+
+
+def test_no_alternative_anywhere_leaves_the_item_out_as_before():
+    spring = FakeSpring(
+        {"P-1001": SOLD_OUT_COFFEE, "P-1002": MILK}, [VALID_MILK_ONLY], context=with_malls(NAVER), malls={NAVER: mall()},
+    )
+
+    result = run(spring)
+
+    assert result["handoffs"] == [] and [s for s, _ in spring.calls].count(NAVER) == 1
+    assert spring.saved[0].summary == "이번 발주에서 빠진 품목: 원두 (지정 상품 품절, 대안 없음)"
+
+
+@pytest.mark.parametrize(("status", "code"), [("NEEDS_AUTH", "SESSION_EXPIRED"), ("FAILED", "LOOKUP_ERROR")])
+def test_mall_search_error_stops_the_job_like_the_main_supplier(status, code):
+    spring = FakeSpring(
+        {"P-1001": SOLD_OUT_COFFEE, "P-1002": MILK}, [VALID_MILK_ONLY], context=with_malls(NAVER, FOODMALL),
+        malls={NAVER: {"products": {}, "searches": {COFFEE_KEYWORD: search_failed(status, code)}}, FOODMALL: mall(ALT_500G)},
+    )
+
+    result = run(spring)
+
+    assert result["outcome"] == PurchaseOutcome.LOOKUP_STOPPED and result["stop_reason"] == code
+    assert FOODMALL not in [s for s, _ in spring.calls] and spring.saved == []      # 로그인 필요는 품절이 아니다: 다음 쇼핑몰로 넘어가지 않는다
+
+
+def test_designated_product_rejected_by_validation_is_also_searched_in_malls():
+    spring = FakeSpring(
+        {"P-1001": COFFEE, "P-1002": MILK}, [invalid(("PRICE_LIMIT_EXCEEDED", 21)), VALID_MILK_ONLY],
+        context=with_malls(NAVER), malls={NAVER: mall(ALT_1KG, found=(summary("P-2001"),))},
+    )
+
+    result = run(spring, FakePicker([["P-2001"]]))
+
+    assert result["outcome"] == PurchaseOutcome.SAVED
+    assert result["handoffs"][0]["line"]["alternative"] == {"reason": "PRICE_LIMIT_EXCEEDED", "designatedProductRef": "P-1001"}
+    assert spring.saved[0].evidence["checks"][0]["alternativeSupplierId"] == NAVER
+
+
+def test_rejected_main_alternative_without_spare_falls_back_to_malls():
+    spring = FakeSpring(
+        {"P-1001": SOLD_OUT_COFFEE, "P-1002": MILK, "P-2001": ALT_1KG}, [invalid(("SUBSTITUTE_NOT_ALLOWED", 21)), VALID_MILK_ONLY],
+        context=with_malls(NAVER), searches=coffee_search(summary("P-2001")),
+        malls={NAVER: mall(ALT_500G, found=(summary("P-2002"),))},
+    )
+
+    result = run(spring, FakePicker([["P-2001"], ["P-2002"]]))
+
+    assert result["outcome"] == PurchaseOutcome.SAVED
+    assert result["handoffs"][0]["line"]["productRef"] == "P-2002"
+    assert result["handoffs"][0]["line"]["alternative"]["reason"] == "OUT_OF_STOCK"          # 처음 확인된 사유 그대로
+    assert spring.saved[0].evidence["checks"][0] == {
+        "itemId": 21, "productRef": "P-1001", "outcome": "OUT_OF_STOCK", "planned": False, "alternativeSupplierId": NAVER,
+    }
+
+
+def test_rejected_main_alternative_with_nothing_in_malls_keeps_the_rejected_code():
+    spring = FakeSpring(
+        {"P-1001": SOLD_OUT_COFFEE, "P-1002": MILK, "P-2001": ALT_1KG}, [invalid(("PRICE_LIMIT_EXCEEDED", 21)), VALID_MILK_ONLY],
+        context=with_malls(NAVER, FOODMALL), searches=coffee_search(summary("P-2001")),
+        malls={NAVER: mall(), FOODMALL: mall()},
+    )
+
+    run(spring, FakePicker([["P-2001"]]))
+
+    assert [s for s, _ in spring.calls if s is not None] == [NAVER, FOODMALL]      # 두 쇼핑몰을 지나도 떨어진 코드가 남는다
+    assert spring.saved[0].evidence["checks"][0] == {
+        "itemId": 21, "productRef": "P-1001", "outcome": "OUT_OF_STOCK", "planned": False, "rejectedCode": "PRICE_LIMIT_EXCEEDED",
+    }
 
 
 # ---------- 실제 선택기 (LLM). 가짜 모델로만 확인한다 ----------
