@@ -39,6 +39,18 @@ class SalesAnalysisJobInput(CamelModel):
     to: date
     compare_from: date | None = None            # 비교 기간이 없으면 둘 다 null
     compare_to: date | None = None
+    stage: Literal["COMBINED", "DIAGNOSIS", "ACTIONS"] = "COMBINED"
+    action_types: list[Literal["PURCHASE", "COUPON", "MENU"]] = Field(default_factory=list, max_length=3)
+    diagnosis_job_id: int | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def _stage_input(self):
+        if self.stage == "ACTIONS":
+            if not self.action_types or self.diagnosis_job_id is None:
+                raise ValueError("운영 제안에는 주제와 원인 진단 번호가 필요합니다")
+        elif self.action_types or self.diagnosis_job_id is not None:
+            raise ValueError("주제와 진단 번호는 운영 제안 단계에만 넣습니다")
+        return self
 
 
 # ---------- Spring → Python: GET /internal/ai-jobs/{jobId}/sales-analysis-context ----------
@@ -75,9 +87,17 @@ class PendingSuggestion(CamelModel):
     business_date: date | None = None
 
 
+class SalesAnalysisWorkflow(CamelModel):
+    stage: Literal["COMBINED", "DIAGNOSIS", "ACTIONS"] = "COMBINED"
+    action_types: list[Literal["PURCHASE", "COUPON", "MENU"]] = Field(default_factory=list)
+    diagnosis_job_id: int | None = None
+    diagnosis_causes: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class SalesAnalysisContext(CamelModel):
     sales: SalesFigures
     pending_suggestions: list[PendingSuggestion] = []
+    workflow: SalesAnalysisWorkflow | None = None
 
 
 # ---------- LLM 이 만드는 원인 설명 · 운영 제안 (구조화 출력 스키마) ----------

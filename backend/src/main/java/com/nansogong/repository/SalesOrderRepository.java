@@ -38,6 +38,24 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
     // 매출액 = 줄 금액 × 남은 수량 비율 (취소 수량만큼 뺀다). 반올림하지 않은 합계를 돌려주고, 원 단위 반올림은 서비스가 한다.
     // 주문 건수 = 남은 수량이 있는 줄이 하나라도 있는 주문 (모든 줄이 전부 취소된 주문은 빼고, 부분 취소 주문은 센다).
 
+    /** 판매 유형도 줄 개수가 아닌 주문 수다. 전부 취소된 주문은 제외한다. */
+    @Query(value = """
+            SELECT so.order_type AS "orderType", COUNT(*) AS "orderCount"
+            FROM sales_order so
+            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to
+              AND EXISTS (SELECT 1 FROM sales_order_item i
+                          WHERE i.sales_order_id = so.sales_order_id AND i.store_id = :storeId
+                            AND i.quantity > i.canceled_quantity)
+            GROUP BY so.order_type
+            """, nativeQuery = true)
+    List<OrderTypeCount> countByOrderType(@Param("storeId") Long storeId, @Param("from") LocalDate from,
+                                        @Param("to") LocalDate to);
+
+    interface OrderTypeCount {
+        String getOrderType();
+        long getOrderCount();
+    }
+
     /** 영업일(business_date)별 합계. 판매가 한 건이라도 있는 날만 나온다 (전부 취소된 날 포함) */
     @Query(value = """
             SELECT to_char(so.business_date, 'YYYY-MM-DD') AS "bucket",
@@ -86,6 +104,36 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
         BigDecimal getCanceledAmount();
         long getApprovedCount();
         long getCanceledCount();
+    }
+
+    /**
+     * 원 주문 영업일 기준 결제 합계. 판매 항목을 조인하지 않아 분할 결제를 중복 합산하지 않는다.
+     * 주문이 있어도 결제 기록이 없을 수 있으므로, 수신된 주문 수와 불완전 기록도 함께 반환한다.
+     */
+    @Query(value = """
+            SELECT COUNT(DISTINCT so.sales_order_id) AS "orderCount",
+                   COUNT(DISTINCT p.sales_order_id) AS "coveredOrderCount",
+                   COUNT(p.sales_payment_id) AS "recordCount",
+                   COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'APPROVED'), 0) AS "paymentAmount",
+                   COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'CANCELED'), 0) AS "refundAmount",
+                   COUNT(*) FILTER (WHERE p.amount < 0
+                       OR (p.status = 'CANCELED' AND (p.canceled_at IS NULL OR p.canceled_at < p.approved_at))
+                       OR so.status = 'PARTIALLY_REFUNDED'
+                       OR (so.status = 'REFUNDED' AND p.status = 'APPROVED')) AS "unverifiedCount"
+            FROM sales_order so
+            LEFT JOIN sales_payment p ON p.sales_order_id = so.sales_order_id AND p.store_id = :storeId
+            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to
+            """, nativeQuery = true)
+    PeriodPaymentSum sumPaymentsByPeriod(@Param("storeId") Long storeId, @Param("from") LocalDate from,
+                                        @Param("to") LocalDate to);
+
+    interface PeriodPaymentSum {
+        long getOrderCount();
+        long getCoveredOrderCount();
+        long getRecordCount();
+        BigDecimal getPaymentAmount();
+        BigDecimal getRefundAmount();
+        long getUnverifiedCount();
     }
 
     /**

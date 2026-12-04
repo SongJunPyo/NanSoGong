@@ -141,9 +141,6 @@ export default function SalesTrend({ data, groupBy, onGroupByChange, loading }) 
         : empty ? <p role="status" className="py-16 text-center text-label text-ink-sub">선택한 기간에 받은 판매 자료가 없어요.</p>
           : groupBy === 'HOUR' ? <HourlySales buckets={buckets} metric={metric} />
             : <PeriodSales key={`${data.from}-${data.to}-${groupBy}`} buckets={buckets} groupBy={groupBy} metric={metric} />}
-      <p className="border-t border-line pt-3 text-caption text-ink-sub">
-        매출은 할인을 뺀 결제 금액에서 취소분을 뺀 순매출이에요.{groupBy === 'HOUR' ? ' 시간대는 선택한 기간 동안의 시간별 합계예요.' : ' 날짜는 선택한 기간의 일별 매출이에요.'}
-      </p>
     </Card>
   )
 }

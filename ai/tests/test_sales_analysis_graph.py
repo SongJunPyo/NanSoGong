@@ -232,6 +232,7 @@ def test_handler_starts_the_graph_with_periods_from_the_job_input():
         "job_id": 7,
         "period": {"from": "2026-11-01", "to": "2026-11-30"},
         "compare_period": {"from": "2026-10-01", "to": "2026-10-31"},
+        "workflow_request": {"stage": "COMBINED", "actionTypes": [], "diagnosisJobId": None},
     }
     no_compare = handler.initial_state(JobStart(7, "sales-analysis:…", {**job_input, "compareFrom": None, "compareTo": None}))
     assert no_compare["compare_period"] is None

@@ -229,6 +229,7 @@ def test_sales_analysis_context_is_read_from_its_own_path():
     assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/sales-analysis-context"
     # 공용 DB에서 두 기간을 집계하면 기본 10초를 넘을 수 있다. 연결 제한은 유지한다.
     assert seen[0].extensions["timeout"] == {"connect": 10.0, "read": 60.0, "write": 10.0, "pool": 10.0}
+    assert seen[0].headers["X-Sales-Workflow-Version"] == "1"
     assert context.sales.missing == ["EXPENSE_UNCONFIRMED", "COMPARE_EXPENSE_UNCONFIRMED"]
     assert context.pending_suggestions[0].suggestion_id == 123
 

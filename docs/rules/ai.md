@@ -102,10 +102,12 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 
 | 항목 | 규칙 |
 |---|---|
-| 작업 입력 | `scope` · `from` · `to` · `compareFrom` · `compareTo`. 운영 분석은 접수가 `scope` 로 입력 모양을 고른다 (`SALES` 는 이 모양, `HOME` 은 [홈 AI 운영 분석](#홈-ai-운영-분석)). `scope` 가 없거나 모르는 값이거나 그 `scope` 의 칸이 맞지 않으면 접수에서 400 `INVALID_JOB_INPUT` 이다 |
+| 작업 입력 | `scope` · `from` · `to` · `compareFrom` · `compareTo`와 선택적 `stage` · `actionTypes` · `diagnosisJobId`. 단계 생략은 COMBINED, DIAGNOSIS는 원인만, ACTIONS는 선택 주제와 기준 진단이 필수다. 운영 분석은 접수가 `scope` 로 입력 모양을 고른다 (`SALES` 는 이 모양, `HOME` 은 [홈 AI 운영 분석](#홈-ai-운영-분석)). `scope` 가 없거나 모르는 값이거나 그 `scope` 의 칸이 맞지 않으면 접수에서 400 `INVALID_JOB_INPUT` 이다 |
 | 맥락 | `sales-analysis-context` 를 한 번 읽는다: Spring이 계산한 두 기간의 매출 · 요일별 평균 · 비용 · 예상 이익 · 증감, 부족한 자료 코드(`missing`), 검토 대기 제안 목록. 404 · 409 면 LLM 을 부르지 않고 `FAILED`(`SPRING_REJECTED`)로 끝낸다 |
 | 맥락 조회 대기 | Python HTTP 클라이언트는 매출 맥락 조회에서 다음 응답 데이터 조각을 받을 때까지 최대 60초 기다린다 (`read` 제한). 전체 응답 시간의 상한은 아니다. 연결·전송·풀 대기는 각각 기본 10초를 유지한다. 상품 조회(`lookup_product` · `search_products`)는 예외로 `LOOKUP_TIMEOUT`을 사용해 연결·읽기·전송·풀 대기를 각각 60초로 둔다. 그 밖의 내부 요청(결과 저장·진행 보고 등)은 기본 10초를 따른다. 시간 초과를 가짜 맥락이나 분석 성공으로 바꾸지 않는다 |
 | LLM 입력 | 맥락 `sales` 의 묶음을 받은 값 그대로(JSON) 넣는다. 코드가 새 숫자(차이 · 비율 · 합계)를 계산해 넣지 않는다. 부족한 자료는 코드별 안내 문장으로, 검토 대기 제안은 번호 · 유형 · 제목 · 요약 · 기준일 표로 넣는다. `dataAsOf` 는 보내지 않는다. 부족한 자료가 있어도 LLM 을 부른다 (그 사실을 밝히고 `REVIEW` 로 보완을 안내하게 한다) |
+| 단계별 생성 | 맥락의 `workflow`는 Spring이 채운 단계·주제·기준 진단이다. DIAGNOSIS는 `sales-diagnosis.md`로 원인 최대 세 개·빈 actions, ACTIONS는 `sales-actions.md`로 빈 causes·선택한 주제의 제안과 필요한 REVIEW를 작성한다. 이전 원인은 참고만 하며 수치는 현재 맥락만 사용한다. COMBINED는 `sales-analysis-task.md`로 기존 통합 출력을 유지한다. 단계·선택 유형을 어기면 재작성 검사 대상이다 |
+| 단계별 배포·롤백 | 프론트·백엔드·AI API·워커를 같은 단계 계약 버전으로 함께 반영한다. 단계별 공개 경로는 이전 Spring에 없는 `/agent/sales-analysis/staged`, Python 접수는 `/jobs/sales-staged`를 쓴다. 내부 대기 상태 `PENDING_SALES_V1`·`RUNNING_SALES_V1`로 이전 워커의 선점·회수를 차단한다. 새 API·워커 시작 전에 등록부 0002 마이그레이션을 적용한다. 단계별 맥락은 `X-Sales-Workflow-Version: 1`이 없으면 생성 전에 409로 거절한다. 워커도 접수 단계·주제·진단과 맥락 workflow가 같은지 유료 생성 전에 검사하며 단계별 요청의 구버전 응답을 거절한다. COMBINED는 workflow 생략·null 응답을 이전 계약으로 처리한다. 단계별 체크포인트는 `sales-staged/1:{jobId}`로 이전 워커의 공간과 분리한다. 단계 입력을 무시하는 이전 워커를 새 접수와 혼합하지 않는다. 롤백 전 신규 단계 요청을 차단하고 진행·대기 중 DIAGNOSIS/ACTIONS를 현재 호환 워커로 종료하고 Python 등록부의 진행·대기 작업과 미전달 보고까지 정리된 것을 확인한 뒤 함께 롤백한다. 접수 HTTP의 종료와 접수 API·모든 워커의 정상 종료까지 확인한다. 0건 조회나 Spring 완료 상태만으로 작업 중지를 판단하지 않는다. 절차는 [매출 계약](../../contracts/sales-analysis/README.md#단계별-워커-호환성)을 따른다. 실패를 성공으로 바꾸거나 자동 재생성하지 않는다 |
 | LLM 출력 | `SalesAnalysisDraft`: 원인 설명 `causes` · 운영 제안 `actions`. 둘 다 분석 분류 `category` 를 꼭 쓴다 (#304, 값은 [계약](../../contracts/sales-analysis/README.md#분석-분류-category)). 계약의 개수 · 글자 수 한도, `REVIEW` 의 `suggestionId: null`, `category` 의 `CASH_FLOW`(맥락에 입출금 자료가 없어 지금은 고를 수 없다)는 Python 모델이 형식 오류로 잡는다 |
 | 코드가 채움 | 결과의 `dataAsOf` · `missing` 은 맥락 값, `period` · `comparePeriod` 는 작업 입력 값을 코드가 옮긴다. LLM 이 쓰지 않는다 |
 | 숫자 검사 | 문장(`observed` · `basis` · `title` · `reason`)에 적힌 숫자는 맥락 `sales` 에 있는 값이어야 한다. 값으로 비교한다 (부호 · 쉼표 · 소수 표기 차이는 같은 숫자: `-25.0` = "25%"). 반올림한 값("약 63%")과 단위를 바꾼 값("2만원" · "3천원" · "2배")은 없는 숫자로 본다. 제안 번호와 기준 시각의 시 · 분은 숫자로 쓸 수 없다 |
@@ -117,6 +119,7 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 | 다시 쓰기 | 검사에 걸리면 직전 출력과 문제 목록을 주고 다시 쓰게 한다. 한도는 `MAX_REVISIONS` = 2 (LLM 호출은 한 번 실행에 최대 3번). 한도까지 걸리면 저장 없이 `FAILED`(`VALIDATION_FAILED`). 걸린 항목만 빼고 저장하지 않는다 |
 | 형식 오류 | 다시 쓰지 않고 저장 없이 `FAILED`(`GENERATION_FAILED`) |
 | 이전 버전 초안 | 재개한 체크포인트의 초안이 지금 모델로 읽히지 않으면(배포 전 버전이 저장한 초안) 버리고 처음처럼 새로 쓴다. 빠진 칸을 짐작해 채우지 않는다. 다시 쓰기 횟수에 넣지 않는다 |
+| 자료 조건 | 비교 기간이 없으면 분석 기간만 설명한다. 받은 판매 날짜가 0이면 원인은 비우고 REVIEW 외의 제안은 코드 검사로 거절한다. DIAGNOSIS의 actions는 계속 빈 배열이다 |
 | 결과 | `analysis-result` 로 저장한 뒤 `SUCCEEDED` 를 보고한다 (제안 번호 없음). 저장이 400 · 404 · 409 면 `SPRING_REJECTED` |
 | 검사가 못 잡는 것 | 숫자가 맥락에 있는지와 위의 증감 방향만 본다. 맥락의 숫자를 다른 항목에 붙인 문장, 증감 방향 검사가 보지 않는 문장(같은 값이 다른 칸에도 있을 때 포함), 분석 기간 밖이지만 맥락에 있는 날짜(자료 기준 시각 · 제안 기준일)는 통과한다. 프롬프트 규칙으로만 막는다. "11/2" · "2026.11.02" 같은 표기는 맞는 날짜여도 없는 숫자로 본다 (프롬프트가 표기를 정한다). 인력 감축 문구는 프롬프트 규칙으로만 막는다 (확인된 인건비의 비중이 있을 때만 원인 설명에 검토로 쓰고, 운영 제안에는 쓰지 않는다) |
 

@@ -5,17 +5,59 @@ Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS
 
 | 파일 | API | Java 타입 |
 |---|---|---|
-| `job.input.json` | Spring → Python `POST /jobs` 의 `input` (`ai_job.request_params` 와 같다) | `Map` (`AgentAnalysisService.SalesPeriods.requestParams`) |
+| `job.input.json` | COMBINED: Spring → Python `POST /jobs`의 `input` | `Map` (`SalesPeriods.requestParams`) |
+| `diagnosis-job.input.json` | DIAGNOSIS: `POST /jobs/sales-staged`의 `input` | `Map` (`SalesWorkflow.addParams`) |
+| `actions-job.input.json` | ACTIONS: `POST /jobs/sales-staged`의 `input` | `Map` (`SalesWorkflow.addParams`) |
 | `result.request.json` | `POST /internal/ai-jobs/{jobId}/analysis-result` 요청 · 응답 | `AgentSalesAnalysisResult` |
 | `context.response.json` | `GET /internal/ai-jobs/{jobId}/sales-analysis-context` 응답 | `AgentSalesAnalysisContextResponse` (`sales` = 매출 쪽 `SalesAnalysisContextResponse`) |
 
 ## 흐름
 
-1. 사장님이 매출 분석 화면에서 `POST /api/stores/{storeId}/agent/sales-analysis` 로 시작한다. 새로 시작하면 202, 같은 기간 · 비교 기간이 진행 중이면 그 작업을 200. 업무 키 `sales-analysis:{from}-{to}:{compareFrom}-{compareTo}` (날짜 `yyyyMMdd`, 비교 기간이 없으면 끝이 `:none`, 50자).
-2. Python 이 `sales-analysis-context` 로 매출 · 비용 · 예상 이익 · 부족한 자료와 이 매장의 검토 대기 제안 목록을 읽는다.
-3. 원인 설명(`causes`)과 운영 제안(`actions`)을 만들어 `analysis-result` 로 저장한다. **한 작업 = 결과 1개.** 원인 분석과 운영 제안을 작업 하나로 만든다.
-4. 결과를 저장한 뒤 `SUCCEEDED` 로 보고한다. 결과 없이 `SUCCEEDED` 를 보내면 409 다.
-5. 화면은 `GET /api/stores/{storeId}/agent/sales-analysis?from=&to=&compareFrom=&compareTo=` 로 결과를 본다: `{ result, resultJobId, resultFinishedAt, runningJob, stale }`.
+1. 단계별 시작·조회는 `…/agent/sales-analysis/staged`를 쓰며 단계·주제·기준 진단을 함께 보낸다. 단계 없는 통합 계약은 기존 `…/agent/sales-analysis`를 유지한다. 새 작업은 202, 같은 업무가 진행 중이면 그 작업을 200으로 돌려준다.
+2. `stage: DIAGNOSIS`는 원인 최대 세 개만 생성한다. `actions`는 빈 배열이다. 키는 기존 기간 키 뒤에 `:d`를 붙이며 최대 52자다.
+3. 사장님은 발주·프로모션·메뉴 중 보고 싶은 주제를 복수 선택하고 확인한다. 전체는 세 주제 모두다. 선택·확인만으로 AI를 호출하지 않는다.
+4. `stage: ACTIONS`와 `actionTypes`·`diagnosisJobId`로 운영 제안을 별도 요청한다. 같은 사장님·매장·기간의 완료된 DIAGNOSIS만 기준으로 사용할 수 있다. `causes`는 빈 배열이며 선택 주제의 제안과 필요한 REVIEW만 저장한다.
+5. 제안 키는 `sales-actions:{diagnosisJobId}:{주제 약자}`다. 주제는 PURCHASE·COUPON·MENU 순으로 정규화한 P·C·M이며 기준 진단 버전과 주제가 같으면 같은 업무다. 키는 64자 이하다.
+6. 단계 생략 또는 `COMBINED`는 기존 기간 키와 통합 결과를 유지한다. 단계·주제가 다른 결과를 서로 재사용하지 않는다.
+7. Python은 맥락의 `workflow`로 단계·선택 주제·기준 진단을 읽고 생성·수치 검사 후 결과를 저장한다. 결과 없이 SUCCEEDED로 보고할 수 없다.
+8. 조회 GET에도 POST와 같은 단계·주제·기준 진단을 넣는다. 응답 모양은 기존 `{ result, resultJobId, resultFinishedAt, runningJob, stale }`다. 결과가 없으면 null이며 화면은 실제 작업 상태만 표시한다.
+
+### 단계별 작업 입력
+
+| 칸 | 계약 |
+|---|---|
+| `stage` | COMBINED(생략 기본값), DIAGNOSIS, ACTIONS |
+| `actionTypes` | ACTIONS에만 필수. PURCHASE·COUPON·MENU 중 하나 이상, 최대 세 개. 중복을 제거하고 enum 순서로 정규화한다 |
+| `diagnosisJobId` | ACTIONS에만 필수인 양수. 같은 사장님·매장·분석/비교 기간이며 완료·결과 저장된 DIAGNOSIS 작업이어야 한다 |
+| `workflow` | 맥락 응답의 `{ stage, actionTypes, diagnosisJobId, diagnosisCauses }`. Spring이 저장된 작업·진단에서 채우며 브라우저가 원인 문장을 보내지 않는다 |
+
+`diagnosis-job.input.json`과 `actions-job.input.json`은 새 두 단계 입력 예시다. 통합 입력 예시는 `job.input.json`을 유지한다.
+
+## 단계별 워커 호환성
+
+- 브라우저도 단계별 요청을 Spring의 `/agent/sales-analysis/staged`로만 보낸다. 이전 Spring은 이 경로가 없어 404로 끝나며 선택한 범위를 잃은 통합 유료 호출을 시작하지 않는다.
+- 단계별 작업은 `POST /jobs/sales-staged`로 접수한다. 이전 API에는 이 경로가 없어 404로 실패하며 입력을 조용히 COMBINED로 바꾸지 않는다. 기존 통합 작업은 `POST /jobs`를 유지한다.
+- 단계별 맥락 GET은 `X-Sales-Workflow-Version: 1` 헤더가 필수다. 헤더가 없거나 다른 버전이면 Spring은 자료 조회·LLM 호출 전에 `409 AGENT_JOB_CONFLICT`로 거절한다. 통합 COMBINED는 이전 헤더 없는 호출을 유지한다.
+- 워커는 접수한 단계·선택 주제·기준 진단을 체크포인트에 보관하고 맥락의 `workflow`와 대조한다. 단계별 요청에서 구버전 Spring이 workflow를 생략·null로 주거나 다른 값을 주면 `SPRING_REJECTED`로 끝내며 LLM을 부르지 않는다. COMBINED는 workflow 생략·null을 이전 통합 계약으로 처리한다.
+- Python 내부 대기 상태는 `PENDING_SALES_V1`·`RUNNING_SALES_V1`이다. 이전 워커의 PENDING/RUNNING 선점·회수 SQL에 이 작업이 보이지 않아 호환 워커만 처리한다. API에서는 기존 PENDING/RUNNING으로 변환한다. `0002-isolate-staged-sales-queue.sql`을 새 API·워커 시작 전에 적용하며 기존 미완료 단계별 행도 변환한다.
+- 단계별 체크포인트의 thread_id는 `sales-staged/1:{jobId}`다. 이전 워커의 `{jobId}` 공간과 분리한다. 이전 워커가 단계별 작업을 선점해도 새 체크포인트를 이어 실행할 수 없으며 새로 맥락을 읽다가 거절되어 `SPRING_REJECTED`로 끝난다. 호환 워커가 없는 배포를 성공으로 가장하지 않는다.
+- 프론트·백엔드·AI API·워커는 함께 반영한다. 롤백 전 신규 단계 요청을 차단하고 Python 등록부의 단계별 PENDING/RUNNING 작업 및 미전달 보고가 모두 정리됐는지 확인한다. Spring의 완료 상태만으로 Python 작업 종료를 판단하지 않는다.
+
+롤백은 순차 교체 방식으로 진행하지 않는다. 담당자는 다음 순서를 지킨다.
+
+1. 공개 단계별 시작 경로를 차단하고 이미 처리 중인 접수 HTTP 요청이 모두 끝날 때까지 기다린다. AI 접수 API도 정상 종료하여 모든 접수 프로세스의 종료를 확인한다.
+2. 호환 워커와 Spring 내부 결과·보고 API를 유지하여 Python의 대기·진행 작업 및 보고를 정리한다.
+3. **모든 호환 워커를 정상 종료하고 프로세스 종료를 확인한다.** lease가 만료된 이전 실행자도 포함한다. 실행 중인 노드가 끝나지 않았으면 종료 확인을 기다린다.
+4. 접수자와 실행자가 모두 멈춘 상태에서 아래 값이 `0`인지 확인한 뒤 Spring·AI API·워커를 함께 롤백한다. `0`이라는 단일 조회만으로 작업 중지가 확인되는 것은 아니다. 남은 작업·보고가 있거나 프로세스 종료를 확인하지 못하면 롤백하지 않는다.
+
+```sql
+SELECT count(*) AS unsettled_staged_jobs
+FROM ai.job j
+WHERE j.input->>'stage' IN ('DIAGNOSIS', 'ACTIONS')
+  AND (j.status IN ('PENDING', 'RUNNING', 'PENDING_SALES_V1', 'RUNNING_SALES_V1')
+       OR (j.status <> 'CANCELED' AND EXISTS (
+           SELECT 1 FROM ai.job_report r WHERE r.job_id = j.job_id AND r.sent_at IS NULL)));
+```
 
 ## 작업 입력 `job.input.json`
 
@@ -38,6 +80,7 @@ Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS
 | `missing[]` | 부족한 자료 코드. 맥락의 `missing` 을 그대로 옮긴다 (최대 50개). [아래 코드](#부족한-자료-코드-missing)가 아니면 400 |
 
 - 개수 · 글자 수 한도는 화면 팝업 크기에 맞춘 가정이다. 화면 연결(#215)에서 바꿀 수 있다.
+- 판매 자료를 받은 날(`sales.period.receivedDays`)이 0이면 원인은 비우고 REVIEW 외의 제안은 코드 검사에서 거절한다. 원인 진단 단계의 actions는 계속 빈 배열이다. 비교 기간이 없으면 모든 단계에서 분석 기간만 설명한다.
 - 문장 속 숫자는 **맥락에 있는 값만** 쓴다 (증감률 등은 Spring 이 계산해 맥락에 넣는다). Python 이 저장 전에 검사한다. 절약 시간 · 효과 수치를 만들지 않는다.
 - Spring 검증: 작업이 운영 분석 · 진행 중 · `scope: SALES` 인지(아니면 409), 기간이 같은지(400), `suggestionId` 가 이 매장의 같은 유형 제안인지(400. `PURCHASE` → 발주, `COUPON` → 쿠폰, `MENU` → 메뉴). **제안의 상태는 보지 않는다**: 분석 도중 사장님이 승인할 수 있어서다. 화면 조회가 지금 상태(`suggestionStatus`)를 함께 준다.
 - 같은 작업이 다시 보내면 새로 저장하지 않고 **처음 저장한 결과**를 200 으로 돌려준다 (응답 유실 후 재시도).
@@ -62,8 +105,8 @@ Java 타입 `AgentSalesAnalysisResult.AnalysisCategory`.
 - `result`: 같은 업무 키의 가장 최근 `SUCCEEDED` 결과 (없으면 `null`). `actions[]` 마다 `suggestionStatus`(그 제안의 지금 상태, 없으면 `null`)가 붙는다.
 - `category`: `causes[]` 에는 저장한 값이 그대로 나온다. `actions[]` 의 `category` 는 조회 응답(`AgentSalesAnalysisResponse.Action`)에 아직 없다 (#304 회원별 분류 끄기를 만들 때 함께 넣는다).
 - `runningJob`: 진행 중 작업 (없으면 `null`). 진행 상태는 `GET …/agent/jobs/{jobId}` 로 본다.
-- 다시 분석하면 새 작업이 생기고 이전 결과는 지우지 않는다. 새 결과가 나오기 전까지(실패해도) 이전 결과를 준다.
-- `stale`: 결과를 만든 뒤 매출 · 비용 자료가 바뀌었으면 `true` (매출 쪽 `SalesAnalysisContextService.dataAsOf` > `result.dataAsOf`). 자료가 하나도 없거나 결과가 없으면 `false`. 화면은 "다시 분석"을 권한다.
+- 서버는 기존 결과를 보관한다. 화면은 저장된 진단의 재분석 버튼을 제공하지 않는다.
+- `stale`: 결과를 만든 뒤 매출 · 비용 자료가 바뀌었으면 `true` (매출 쪽 `SalesAnalysisContextService.dataAsOf` > `result.dataAsOf`). 자료가 하나도 없거나 결과가 없으면 `false`. 화면은 자료 변경 안내와 저장된 결과를 표시한다.
 
 ## 맥락 `context.response.json`
 
