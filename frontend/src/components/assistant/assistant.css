@@ -49,6 +49,7 @@
 .assistant-picker-heading { margin-top: 8px; font-size: 12px; line-height: 1.4; }
 .assistant-feature-list { flex-shrink: 0; margin-top: 4px; }
 .assistant-feature { display: flex; align-items: flex-start; gap: 8px; width: 100%; min-height: 48px; padding: 6px 2px; border-bottom: 1px solid #e6ebf0; text-align: left; color: #1a1f2b; }
+/* 말풍선 글자·간격은 PC·모바일·낮은 화면의 @media 규칙에서 함께 조정한다. */
 .assistant-feature-label { font-size: 12px; line-height: 1.4; }
 .assistant-feature-description { margin-top: 2px; font-size: 10px; line-height: 1.4; }
 .assistant-feature:hover { background: #eef5fb; }
@@ -76,7 +77,6 @@ body:has([aria-modal="true"]) .ai-feature-assistant { visibility: hidden; pointe
 @media (prefers-reduced-motion: reduce) { .assistant-guided-target { animation: none; } }
 
 @media (max-height: 640px) and (max-width: 1023px) {
-  .assistant-mascot-picture { height: 56px; }
   .assistant-bubble { padding-top: 8px; padding-bottom: 8px; }
 }
 
