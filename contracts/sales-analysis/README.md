@@ -103,7 +103,7 @@ Java 타입 `AgentSalesAnalysisResult.AnalysisCategory`.
 ## 화면 조회
 
 - `result`: 같은 업무 키의 가장 최근 `SUCCEEDED` 결과 (없으면 `null`). `actions[]` 마다 `suggestionStatus`(그 제안의 지금 상태, 없으면 `null`)가 붙는다.
-- `category`: `causes[]` 에는 저장한 값이 그대로 나온다. `actions[]` 의 `category` 는 조회 응답(`AgentSalesAnalysisResponse.Action`)에 아직 없다 (#304 회원별 분류 끄기를 만들 때 함께 넣는다).
+- `category`: `causes[]` · `actions[]` 모두 저장한 값이 그대로 나온다 (#304 전에 저장된 결과는 `null`). 회원이 꺼 둔 분류의 원인 · 제안은 빠지고, 꺼 둔 분류는 응답의 `disabledCategories` 에 있다. `category` 가 `null` 인 항목은 끌 수 없어 항상 남는다 ([도메인 규칙 매출 AI 원인 분석](../../docs/rules/domain.md#매출-ai-원인-분석--운영-제안-247) 10).
 - `runningJob`: 진행 중 작업 (없으면 `null`). 진행 상태는 `GET …/agent/jobs/{jobId}` 로 본다.
 - 서버는 기존 결과를 보관한다. 화면은 저장된 진단의 재분석 버튼을 제공하지 않는다.
 - `stale`: 결과를 만든 뒤 매출 · 비용 자료가 바뀌었으면 `true` (매출 쪽 `SalesAnalysisContextService.dataAsOf` > `result.dataAsOf`). 자료가 하나도 없거나 결과가 없으면 `false`. 화면은 자료 변경 안내와 저장된 결과를 표시한다.
