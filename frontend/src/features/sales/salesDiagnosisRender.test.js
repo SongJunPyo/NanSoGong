@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict'
+import { after, before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createServer } from 'vite'
+import react from '@vitejs/plugin-react'
+import { salesSummaryQueryOptions } from './sales-queries.js'
+
+let server, Result, authInitial, storeInitial, previousAuth, previousStore
+const scope = { memberId: 998, sessionEpoch: 2, storeId: 997 }
+before(async () => {
+  const root = fileURLToPath(new URL('../../../', import.meta.url))
+  server = await createServer({ configFile: false, root, plugins: [react()], resolve: { alias: { '@': `${root}/src` } }, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
+  ;({ default: Result } = await server.ssrLoadModule('/src/features/sales/components/SalesDiagnosisResult.jsx'))
+  const { useAuthStore } = await server.ssrLoadModule('/src/store/useAuthStore.js')
+  const { useStoreSelection } = await server.ssrLoadModule('/src/store/useStoreSelection.js')
+  authInitial = useAuthStore.getInitialState(); storeInitial = useStoreSelection.getInitialState()
+  previousAuth = { user: authInitial.user, sessionEpoch: authInitial.sessionEpoch }; previousStore = storeInitial.storeId
+  Object.assign(authInitial, { user: { memberId: scope.memberId }, sessionEpoch: scope.sessionEpoch }); storeInitial.storeId = scope.storeId
+})
+after(async () => { Object.assign(authInitial, previousAuth); storeInitial.storeId = previousStore; await server?.close() })
+
+test('선택한 두 기간의 매출 API 자료로 새 진단 구성 전체를 렌더링하고 AI 근거를 보존한다', () => {
+  const period = { from: '2026-12-01', to: '2026-12-01', compareFrom: '2026-11-24', compareTo: '2026-11-24' }
+  const previous = Array.from({ length: 24 }, (_, hour) => ({ hour, salesAmount: hour >= 8 && hour <= 18 ? hour === 12 || hour === 13 ? 150000 : 100000 : 0, orderCount: 0 }))
+  const current = previous.map((bucket) => ({ ...bucket, salesAmount: bucket.salesAmount + ([12, 13].includes(bucket.hour) ? 90000 : bucket.hour === 20 ? 60000 : 0) }))
+  const client = new QueryClient()
+  try {
+    client.setQueryData(salesSummaryQueryOptions({}, scope, { ...period, groupBy: 'HOUR' }).queryKey, {
+      totals: { salesAmount: 1440000, orderCount: 180, averageOrderValue: 8000 }, trend: current,
+      comparison: { totals: { salesAmount: 1200000, orderCount: 150, averageOrderValue: 8000 }, salesAmount: { amount: 240000, rate: 20 }, orderCount: { amount: 30, rate: 20 }, averageOrderValue: { amount: 0, rate: 0 } },
+    })
+    client.setQueryData(salesSummaryQueryOptions({}, scope, { from: period.compareFrom, to: period.compareTo, groupBy: 'HOUR' }).queryKey, { trend: previous })
+    const result = { period: { from: period.from, to: period.to }, comparePeriod: { from: period.compareFrom, to: period.compareTo }, dataAsOf: '2026-12-02T00:00:00+09:00', causes: [{ kind: 'OBSERVED', observed: '관측된 매출 변화', basis: '저장된 집계 근거' }, { kind: 'POSSIBLE', observed: '점심 주문 증가의 영향일 수 있어요.', basis: '주문 기록을 함께 비교한 결과예요.' }], missing: ['EXPENSE_UNCONFIRMED'] }
+    const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Result, { result, period, enabled: true, stale: true })))
+    for (const text of ['매출이 240,000원 늘었어요', '+20.0%', '1,440,000원', '180건', '8,000원', '어느 시간에 달라졌나요?', '매출 증가의 75%가 12~14시에 집중됐어요', '가능한 원인', '주문 기록을 함께 비교한 결과예요.', '분석 근거 자세히', '확인하지 않은 비용', '원인 설명은 저장된 진단 기준']) assert.ok(html.includes(text), text)
+    assert.match(html, /12\.1\(화\)/); assert.match(html, /11\.24\(화\)/)
+    assert.doesNotMatch(html, /예시 데이터|강수량|25건|6mm/)
+  } finally { client.clear() }
+})
