@@ -57,6 +57,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 
 /**
@@ -139,6 +140,22 @@ class InventoryDeductFlowTest {
     }
 
     // ---- 준비 도우미 ----
+
+    @Test
+    void 매출시연전용_판매는_재시도와_직접차감에서도_재고장부를_변경하지않는다() {
+        Long id = save("SALES-ONLY-DEMO", SalesOrderStatus.COMPLETED, line("M001", 1));
+        SalesOrderItem demo = item(id);
+        demo.markDeductStatus(SalesDeductStatus.NEEDS_FIX, SalesOrderItem.DEMO_SALES_ONLY);
+        salesOrderItemRepository.saveAndFlush(demo);
+        assertThat(salesService.findItemIdsByDeductStatus(SalesDeductStatus.NEEDS_FIX, 0, 1000)).doesNotContain(id);
+        job.retryNeedsFix(100);
+        assertThatThrownBy(() -> inventoryDeductService.deductForSale(id))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("409");
+        assertThat(item(id).getDeductStatus()).isEqualTo(SalesDeductStatus.NEEDS_FIX);
+        assertThat(ledger(id, InventoryTransactionType.SALE)).isEmpty();
+        assertThat(stock(milkId)).isEqualByComparingTo("10000");
+    }
 
     private void recipe(Long menuId, Long itemId, String qty) {
         recipeItemRepository.save(RecipeItem.create(storeId, menuId, itemId, new BigDecimal(qty), RecipeAppliesTo.ALL, RecipeSource.OWNER, RECIPE_FROM));

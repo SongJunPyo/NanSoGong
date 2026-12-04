@@ -119,6 +119,9 @@ public class SalesService {
     public SalesDeductTarget getItemForDeduct(Long salesOrderItemId) {
         SalesOrder order = lockOrderOf(salesOrderItemId);
         SalesOrderItem item = findItem(salesOrderItemId);   // 잠금을 잡은 뒤라 커밋된 최신 값
+        if (SalesOrderItem.DEMO_SALES_ONLY.equals(item.getProcessingError())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "매출 시연 전용 자료는 재고에 반영하지 않습니다");
+        }
         return SalesDeductTarget.of(item, order);
     }
 

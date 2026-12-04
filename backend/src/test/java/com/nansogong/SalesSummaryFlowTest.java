@@ -21,10 +21,13 @@ import java.math.BigDecimal;
 import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.LocalDate;
+import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
@@ -57,6 +60,9 @@ class SalesSummaryFlowTest {
     @Autowired MemberRepository memberRepository;
     @Autowired StoreRepository storeRepository;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.nansogong.service.StoreService stores;
+    @Autowired com.nansogong.service.IntegrationService integrations;
+    @Autowired com.nansogong.repository.SalesOrderRepository orders;
 
     MockMvc mockMvc;
     Long memberId, storeId, posId;
@@ -405,12 +411,95 @@ class SalesSummaryFlowTest {
                 .andExpect(jsonPath("$.payments.methods[0].approvedAmount").value(0));
     }
 
+    @Test
+    void 조회시각_13시와15시에_매출결제객단가건수환불유형을_같은기준으로집계한다() {
+        var day = LocalDate.of(2026, 12, 4);
+        order(storeId, posId, "MORNING", "2026-12-04T10:00:00+09:00", null, line(10000, 1, 0, 0));
+        order(storeId, posId, "AFTERNOON", "2026-12-04T14:00:00+09:00", null, line(20000, 1, 0, 0));
+        order(storeId, posId, "LATE_CANCEL", "2026-12-04T12:00:00+09:00", "2026-12-04T14:30:00+09:00", line(3000, 1, 1, 0));
+        order(storeId, posId, "REFUND", "2026-12-04T11:00:00+09:00", "2026-12-04T11:10:00+09:00", line(2000, 1, 1, 0));
+        order(storeId, posId, "TOMORROW", "2026-12-05T10:00:00+09:00", null, line(50000, 1, 0, 0));
+        payment("MORNING", "CARD", "10000", "APPROVED");
+        payment("AFTERNOON", "CARD", "20000", "APPROVED");
+        payment("LATE_CANCEL", "CARD", "3000", "CANCELED");
+        payment("REFUND", "CARD", "2000", "CANCELED");
+        payment("TOMORROW", "CARD", "50000", "APPROVED");
+        jdbc.update("UPDATE sales_payment p SET canceled_at=o.canceled_at FROM sales_order o WHERE p.sales_order_id=o.sales_order_id AND p.store_id=? AND p.status='CANCELED'", storeId);
+        jdbc.update("UPDATE sales_order SET order_type=CASE external_order_id WHEN 'MORNING' THEN 'TAKEOUT' WHEN 'AFTERNOON' THEN 'DELIVERY' ELSE 'DINE_IN' END WHERE store_id=? AND business_date>=?", storeId, Date.valueOf(day));
+        var at13 = overviewAt(day, "2026-12-04T13:00:00+09:00");
+        assertEquals(new BigDecimal("13000"), at13.totals().salesAmount());
+        assertEquals(2L, at13.totals().orderCount());
+        assertEquals(new BigDecimal("6500"), at13.totals().averageOrderValue());
+        assertEquals(new BigDecimal("13000"), at13.payments().totals().paymentAmount());
+        assertEquals(new BigDecimal("2000"), at13.payments().totals().refundAmount());
+        assertEquals(1, at13.overview().orderTypes().stream().filter(t -> t.type().equals("DINE_IN")).findFirst().orElseThrow().orderCount());
+        assertEquals(new BigDecimal("0"), at13.trend().get(14).salesAmount());
+        var detail13 = serviceAt("2026-12-04T13:00:00+09:00").getDay(memberId, storeId, day);
+        assertEquals(at13.totals(), detail13.totals());
+        assertEquals(new BigDecimal("13000.00"), detail13.payments().methods().getFirst().approvedAmount());
+        assertEquals(new BigDecimal("2000.00"), detail13.payments().methods().getFirst().canceledAmount());
+        assertEquals(2L, detail13.payments().methods().getFirst().approvedCount());
+        assertEquals(1L, detail13.payments().methods().getFirst().canceledCount());
+        assertEquals(new BigDecimal("0"), detail13.hours().get(14).salesAmount());
+        var at15 = overviewAt(day, "2026-12-04T15:00:00+09:00");
+        assertEquals(new BigDecimal("30000"), at15.totals().salesAmount());
+        assertEquals(2L, at15.totals().orderCount());
+        assertEquals(new BigDecimal("15000"), at15.totals().averageOrderValue());
+        assertEquals(new BigDecimal("30000"), at15.payments().totals().paymentAmount());
+        assertEquals(new BigDecimal("5000"), at15.payments().totals().refundAmount());
+        assertEquals(0, at15.overview().orderTypes().stream().filter(t -> t.type().equals("DINE_IN")).findFirst().orElseThrow().orderCount());
+        assertEquals(1, at15.overview().orderTypes().stream().filter(t -> t.type().equals("DELIVERY")).findFirst().orElseThrow().orderCount());
+        assertEquals(new BigDecimal("20000"), at15.trend().get(14).salesAmount());
+        var detail15 = serviceAt("2026-12-04T15:00:00+09:00").getDay(memberId, storeId, day);
+        assertEquals(at15.totals(), detail15.totals());
+        assertEquals(new BigDecimal("30000.00"), detail15.payments().methods().getFirst().approvedAmount());
+        assertEquals(new BigDecimal("5000.00"), detail15.payments().methods().getFirst().canceledAmount());
+        assertEquals(2L, detail15.payments().methods().getFirst().canceledCount());
+    }
+
+    @Test
+    void 주문이있어도_미래승인결제를_현재결제금액으로채우지않는다() {
+        var day = LocalDate.of(2026, 12, 4);
+        order(storeId, posId, "PAY_LATER", "2026-12-04T12:00:00+09:00", null, line(5000, 1, 0, 0));
+        payment("PAY_LATER", "CARD", "5000", "APPROVED");
+        jdbc.update("UPDATE sales_payment SET approved_at=? WHERE store_id=? AND external_payment_id='PAY_LATER-CARD'", Timestamp.from(OffsetDateTime.parse("2026-12-04T14:00:00+09:00").toInstant()), storeId);
+        assertNull(overviewAt(day, "2026-12-04T13:00:00+09:00").payments().totals().paymentAmount());
+        assertEquals(false, serviceAt("2026-12-04T13:00:00+09:00").getDay(memberId, storeId, day).payments().available());
+        assertEquals(new BigDecimal("5000"), overviewAt(day, "2026-12-04T15:00:00+09:00").payments().totals().paymentAmount());
+        assertEquals(new BigDecimal("5000.00"), serviceAt("2026-12-04T15:00:00+09:00").getDay(memberId, storeId, day)
+                .payments().methods().getFirst().approvedAmount());
+    }
+
+    @Test
+    void 미래환불은_발생전_결제검증상태를_미확인으로_바꾸지않는다() {
+        var day = LocalDate.of(2026, 12, 4);
+        order(storeId, posId, "FUTURE_REFUND", "2026-12-04T12:00:00+09:00", "2026-12-04T14:00:00+09:00", line(5000, 1, 0, 0));
+        payment("FUTURE_REFUND", "CARD", "5000", "APPROVED");
+        for (String state : new String[]{"PARTIALLY_REFUNDED", "REFUNDED"}) {
+            jdbc.update("UPDATE sales_order SET status=? WHERE store_id=? AND external_order_id='FUTURE_REFUND'", state, storeId);
+            var before = overviewAt(day, "2026-12-04T13:00:00+09:00").payments().totals();
+            assertEquals(com.nansogong.dto.SalesPaymentSummaryResponse.Status.RECEIVED, before.status());
+            assertEquals(new BigDecimal("5000"), before.paymentAmount());
+            assertEquals(com.nansogong.dto.SalesPaymentSummaryResponse.Status.UNVERIFIED,
+                    overviewAt(day, "2026-12-04T14:00:00+09:00").payments().totals().status());
+        }
+    }
+
+    private com.nansogong.dto.SalesSummaryResponse overviewAt(LocalDate day, String at) {
+        return serviceAt(at).getOverview(memberId, storeId, day, day.plusDays(1), com.nansogong.dto.SalesGroupBy.HOUR, null, null);
+    }
+
+    private com.nansogong.service.SalesSummaryService serviceAt(String at) {
+        return new com.nansogong.service.SalesSummaryService(stores, integrations, orders,
+                Clock.fixed(OffsetDateTime.parse(at).toInstant(), KST));
+    }
+
     private void payment(String order, String method, String amount, String status) {
         jdbc.update("""
-                INSERT INTO sales_payment (store_id,sales_order_id,external_payment_id,method,amount,approved_at,status)
-                SELECT store_id,sales_order_id,?, ?, ?,ordered_at,?
+                INSERT INTO sales_payment (store_id,sales_order_id,external_payment_id,method,amount,approved_at,status,canceled_at)
+                SELECT store_id,sales_order_id,?, ?, ?,ordered_at,?,CASE WHEN ? = 'CANCELED' THEN canceled_at END
                 FROM sales_order WHERE store_id=? AND external_order_id=?
-                """, order + "-" + method, method, new BigDecimal(amount), status, storeId, order);
+                """, order + "-" + method, method, new BigDecimal(amount), status, status, storeId, order);
     }
 
     private void order(Long store, Long integrationId, String externalId, String orderedAt, String canceledAt, Line... lines) {

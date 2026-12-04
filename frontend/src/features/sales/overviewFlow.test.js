@@ -74,3 +74,11 @@ test('시간대·시간대별 평균의 기본 강조는 최고값 한 막대이
     assert.match(html, /aria-label="02:00 0원"[^]*?data-chart-bar[^>]+bg-\[#d5d8dd\]/)
   }
 })
+
+
+test('오늘이 포함된 매출 조회는 여섯 지표를 같은 응답으로 1분마다 갱신한다', () => {
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date())
+  const scope = { memberId: 1, sessionEpoch: 1, storeId: 1 }
+  assert.equal(salesSummaryQueryOptions({}, scope, { from: today, to: today, groupBy: 'HOUR' }).refetchInterval, 60_000)
+  assert.equal(salesSummaryQueryOptions({}, scope, { from: '2026-01-01', to: '2026-01-02', groupBy: 'DAY' }).refetchInterval, false)
+})
