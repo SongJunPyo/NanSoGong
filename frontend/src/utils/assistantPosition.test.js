@@ -30,3 +30,11 @@ test('낮은 화면에서는 마스코트와 겹치더라도 목록 전체를 �
   assert.ok(panel.maxHeight >= 280)
   assert.ok(panel.top >= 12 && panel.top + 280 <= viewport.height - 12)
 })
+
+test('모바일 말풍선은 도우미에 가깝게 내리고 PC의 기존 간격은 유지한다', () => {
+  const mascot = { left: 260, top: 560, bottom: 682, width: 84 }
+  const mobile = assistantBubblePosition(mascot, 220, 150, { width: 360, height: 800 }, 6)
+  const desktop = assistantBubblePosition(mascot, 204, 150, { width: 1280, height: 800 })
+  assert.equal(mascot.top - (mobile.top + 150), 6)
+  assert.equal(mascot.top - (desktop.top + 150), 16)
+})
