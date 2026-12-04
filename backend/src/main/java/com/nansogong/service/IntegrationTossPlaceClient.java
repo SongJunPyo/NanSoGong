@@ -69,7 +69,7 @@ public class IntegrationTossPlaceClient {
     }
 
     /** 토스 사업자번호 → 숫자 10자리 (예시는 숫자만이지만 대시가 와도 같게). 모양이 다르면 null */
-    public static String businessNumber(JsonNode value) {
+    private static String businessNumber(JsonNode value) {
         if (value == null || !value.isString()) return null;
         String digits = value.asString().replaceAll("[\\s-]", "");
         return digits.matches("[0-9]{10}") ? digits : null;

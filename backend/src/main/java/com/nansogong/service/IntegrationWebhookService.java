@@ -5,6 +5,7 @@ import com.nansogong.exception.IntegrationWebhookException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -14,13 +15,17 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
+import java.util.UUID;
 
 /**
  * 토스플레이스 웹훅 수신 (#353): 서명 확인 → 같은 이벤트는 한 번만 → 처리(handle) → 2xx.
  * 처리는 {@link IntegrationWebhookHandler} (앱 설치 · 삭제 → 연결 · 해제, 카탈로그 → 메뉴 다시 불러오기, 주문 완료 · 취소 → 판매 저장).
- * 중복 표시(Redis)는 처리 중(PROCESSING, 5분) → 성공하면 끝남(DONE, 7일), 실패하면 지운다 (#360 리뷰: 실패한 이벤트의 재전송이 중복으로 버려지지 않게).
+ * 중복 표시(Redis)는 처리 중(PROCESSING:{시도 토큰}, 5분) → 성공하면 끝남(DONE, 7일), 실패하면 지운다 (#360 리뷰: 실패한 이벤트의 재전송이 중복으로 버려지지 않게).
+ * 끝남 · 지우기는 표시가 아직 이 시도의 토큰일 때만 한다 (#425 리뷰: 5분을 넘긴 앞 시도가 뒤 시도의 표시를 바꾸지 않게).
+ * PROCESSING: 으로 시작하지 않는 값(DONE, 1단계 서버가 남긴 이벤트 종류)은 이미 받은 이벤트로 보고 건너뛴다.
  * Redis 와 DB 는 한 트랜잭션이 아니라서, 처리가 커밋된 뒤 DONE 을 남기기 전에 서버가 죽으면 같은 이벤트를 한 번 더 처리할 수 있다.
  * 그래서 handle 의 처리는 두 번 해도 결과가 같아야 한다.
  * 본문 값은 저장 · 로그하지 않는다 (매장 · 주문 이벤트에 사업자번호 · 전화번호가 들어 있을 수 있다).
@@ -33,8 +38,15 @@ public class IntegrationWebhookService {
     static final Duration DEDUP_TTL = Duration.ofDays(7);
     /** 처리 중 표시. 처리 도중 서버가 죽어도 이 시간이 지나면 재전송을 다시 처리한다 */
     static final Duration PROCESSING_TTL = Duration.ofMinutes(5);
-    static final String PROCESSING = "PROCESSING";
+    static final String PROCESSING = "PROCESSING:";
     static final String DONE = "DONE";
+    /** 표시가 이 시도의 토큰이면 DONE 으로 바꾼다 (KEYS[1] 키, ARGV[1] 토큰, ARGV[2] DONE, ARGV[3] 보존 초) */
+    static final RedisScript<Long> FINISH = RedisScript.of(
+            "if redis.call('GET', KEYS[1]) == ARGV[1] then redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3]) return 1 end return 0",
+            Long.class);
+    /** 표시가 이 시도의 토큰이면 지운다 (KEYS[1] 키, ARGV[1] 토큰) */
+    static final RedisScript<Long> RELEASE = RedisScript.of(
+            "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0", Long.class);
     static final String DEDUP_KEY_PREFIX = "integration:webhook:tossplace:";
     /** 토스 이벤트는 크지 않다. 이보다 큰 본문은 서명 확인 전에 413 */
     static final int MAX_BODY_BYTES = 1024 * 1024;
@@ -97,23 +109,25 @@ public class IntegrationWebhookService {
         String merchantId = merchant != null && merchant.isIntegralNumber() ? String.valueOf(merchant.asLong()) : null;
 
         String key = DEDUP_KEY_PREFIX + id;
-        Boolean first = redis.opsForValue().setIfAbsent(key, PROCESSING, PROCESSING_TTL);
+        String token = PROCESSING + UUID.randomUUID();
+        Boolean first = redis.opsForValue().setIfAbsent(key, token, PROCESSING_TTL);
         if (!Boolean.TRUE.equals(first)) {
-            if (DONE.equals(redis.opsForValue().get(key))) {
-                log.info("토스플레이스 웹훅 중복 건너뜀 type={} webhookId={} deliveryId={}", type, id, safe(deliveryId));
-                return Result.DUPLICATE;
+            String current = redis.opsForValue().get(key);
+            if (current == null || current.startsWith(PROCESSING)) {   // 사이에 지워졌으면 다음 재전송이 처리한다
+                log.info("토스플레이스 웹훅 처리 중이라 다음 재전송으로 미룸 type={} webhookId={} deliveryId={}", type, id, safe(deliveryId));
+                throw IntegrationWebhookException.inProgress();   // 앞의 처리가 실패할 수 있으니 200 으로 답하지 않는다
             }
-            log.info("토스플레이스 웹훅 처리 중이라 다음 재전송으로 미룸 type={} webhookId={} deliveryId={}", type, id, safe(deliveryId));
-            throw IntegrationWebhookException.inProgress();   // 앞의 처리가 실패할 수 있으니 200 으로 답하지 않는다
+            log.info("토스플레이스 웹훅 중복 건너뜀 type={} webhookId={} deliveryId={}", type, id, safe(deliveryId));
+            return Result.DUPLICATE;
         }
         try {
             handle(type, id, deliveryId, merchantId, event);
         } catch (RuntimeException e) {
-            redis.delete(key);
+            redis.execute(RELEASE, List.of(key), token);
             log.warn("토스플레이스 웹훅 처리 실패, 재전송을 기다림 type={} webhookId={} error={}", type, id, e.getClass().getSimpleName());
             throw IntegrationWebhookException.processingFailed();
         }
-        redis.opsForValue().set(key, DONE, DEDUP_TTL);
+        redis.execute(FINISH, List.of(key), token, DONE, String.valueOf(DEDUP_TTL.toSeconds()));
         return Result.RECEIVED;
     }
 

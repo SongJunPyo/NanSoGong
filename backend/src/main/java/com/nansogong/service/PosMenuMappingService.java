@@ -22,6 +22,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -57,6 +58,8 @@ public class PosMenuMappingService {
 
     /** POS 메뉴 코드 → 기본 메뉴("" 가 맨 앞) → 옵션 코드 순 */
     private static final Sort ORDER = Sort.by("posMenuCode", "posOptionCode", "id");
+    /** 카탈로그 웹훅이 남긴 다시 불러오기 요청 (Redis 집합, 값 "storeId:integrationId"). 같은 연동의 요청은 하나로 합쳐진다 */
+    static final String SYNC_REQUESTS_KEY = "integration:menu-sync:requested";
 
     private final StoreService storeService;
     private final IntegrationService integrationService;
@@ -67,10 +70,12 @@ public class PosMenuMappingService {
     /** 자동 불러오기 저장용 새 트랜잭션. 연동 연결 이벤트는 연결 트랜잭션이 커밋된 뒤(AFTER_COMMIT)에 받는데,
      *  그때는 끝난 트랜잭션이 아직 묶여 있어서 기본 전파(REQUIRED)면 거기에 붙어 저장이 커밋되지 않는다 */
     private final TransactionTemplate autoTx;
+    private final StringRedisTemplate redis;
 
     public PosMenuMappingService(StoreService storeService, IntegrationService integrationService, MenuService menuService,
                                  PosMenuClient posMenuClient, PosMenuMappingRepository mappingRepository,
-                                 PlatformTransactionManager transactionManager) {
+                                 PlatformTransactionManager transactionManager, StringRedisTemplate redis) {
+        this.redis = redis;
         this.storeService = storeService;
         this.integrationService = integrationService;
         this.menuService = menuService;
@@ -119,6 +124,32 @@ public class PosMenuMappingService {
     @TransactionalEventListener(fallbackExecution = true)
     public void onPosIntegrationConnected(PosIntegrationConnectedEvent event) {
         syncQuietly(new PosIntegrationRef(event.storeId(), event.integrationId()));
+    }
+
+    /**
+     * 카탈로그 웹훅 (#353): 다시 불러오기를 요청만 하고 바로 돌아온다 (#425 리뷰: 상품을 한꺼번에 고쳐 이벤트가 몰려도
+     * 이벤트마다 POS 메뉴 전체를 부르지 않게). 같은 연동의 요청은 하나로 합쳐지고, PosMenuSyncJob 이 1분마다 {@link #syncRequested} 로 불러온다
+     */
+    public void requestSync(Long storeId, Long integrationId) {
+        redis.opsForSet().add(SYNC_REQUESTS_KEY, storeId + ":" + integrationId);
+    }
+
+    /**
+     * 남은 다시 불러오기 요청을 꺼내 연동마다 한 번씩 불러온다. 꺼내는 것은 SPOP 이라 서버가 여러 대여도 요청 하나는 한 서버만 맡는다.
+     * 불러오는 동안 새 요청이 오면 집합에 다시 남아 다음 회차에 또 불러온다 (그 사이 바뀐 것을 놓치지 않게).
+     * 실패는 로그만 남긴다 (매일 정기 불러오기가 다시 불러온다)
+     */
+    public SyncAllResult syncRequested() {
+        List<PosIntegrationRef> targets = new ArrayList<>();
+        for (String value = redis.opsForSet().pop(SYNC_REQUESTS_KEY); value != null; value = redis.opsForSet().pop(SYNC_REQUESTS_KEY)) {
+            String[] ids = value.split(":");
+            try {
+                targets.add(new PosIntegrationRef(Long.valueOf(ids[0]), Long.valueOf(ids[1])));
+            } catch (RuntimeException e) {
+                log.warn("POS 메뉴 다시 불러오기 요청 모양이 틀려 건너뜀");
+            }
+        }
+        return syncEach(targets);
     }
 
     /** 정기 작업(PosMenuSyncJob) 한 회차: 해제하지 않은 모든 POS 연동을 불러온다 */

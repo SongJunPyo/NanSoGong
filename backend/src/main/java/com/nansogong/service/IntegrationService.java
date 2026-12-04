@@ -33,6 +33,7 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * 연동 (POS · 공급처 · 금융). 토스 POS 연결 · 해제, POS 확인 · 연결 상태 조회 · 판매 수집 완료일 조회와 기록을 제공한다.
@@ -50,6 +51,8 @@ public class IntegrationService {
      */
     static final String TOSS_PLACE_AUTH_REF = "env:TOSSPLACE_ACCESS_KEY";
     static final String PLUGIN_KEY_PREFIX = "nsg_";
+    /** 토스 가맹점 조회의 "앱이 설치돼 있지 않음": 앱 사용을 끔(403) · 없는 가맹점(404) */
+    private static final Set<String> NOT_INSTALLED = Set.of("INTEGRATION_TOSS_APP_NOT_ENABLED", "INTEGRATION_TOSS_MERCHANT_NOT_FOUND");
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final IntegrationRepository integrationRepository;
@@ -85,14 +88,18 @@ public class IntegrationService {
 
     /**
      * 토스 앱 설치 웹훅으로 연결 (#353). 설치한 가맹점의 사업자번호와 같은 매장이 있으면 그 매장에 연결한다 (사장님 입력 없이).
-     * 웹훅은 서명으로 토스가 보낸 것을 확인했으니 토스를 다시 부르지 않는다. 연결 뒤 POS 메뉴를 한 번 불러오는 것은 연결 API 와 같다.
+     * 이벤트 본문 대신 토스 GET /merchants/{merchantId} 의 지금 상태를 따른다 (#425 리뷰): 웹훅은 순서가 보장되지 않아서,
+     * 삭제 뒤에 늦게 온 설치 이벤트가 앱을 지운 가맹점을 다시 연결하지 않게 한다. 사업자번호도 연결 API 와 같은 토스 응답 값으로 비교한다.
+     * 연결 뒤 POS 메뉴를 한 번 불러오는 것은 연결 API 와 같다.
      *
-     * @param businessNumber 설치 이벤트의 가맹점 사업자번호 숫자 10자리 (저장 · 로그 금지)
-     * @return 연결했으면 그 연동. 같은 매장이 없거나(아직 가입 전), 이미 연결돼 있거나, 다른 매장이 가진 가맹점이면 empty
+     * @return 연결했으면 그 연동. 토스에 앱이 설치돼 있지 않거나, 같은 매장이 없거나(아직 가입 전), 이미 연결돼 있거나,
+     *         다른 매장이 가진 가맹점이면 empty
+     * @throws IntegrationConnectException 503: 토스 장애 · 키 미설정 (웹훅이 실패로 답해 토스가 다시 보낸다)
      */
-    public Optional<IntegrationConnectionResponse> connectTossPlaceFromInstall(String merchantId, String businessNumber) {
-        if (businessNumber == null) return Optional.empty();
-        Optional<Long> storeId = storeService.findStoreIdByBizRegNo(businessNumber);
+    public Optional<IntegrationConnectionResponse> connectTossPlaceFromInstall(String merchantId) {
+        Optional<String> businessNumber = installedBusinessNumber(merchantId);
+        if (businessNumber.isEmpty() || businessNumber.get().isEmpty()) return Optional.empty();
+        Optional<Long> storeId = storeService.findStoreIdByBizRegNo(businessNumber.get());
         if (storeId.isEmpty()) return Optional.empty();
         boolean taken = integrationRepository.findByProviderAndExternalStoreId(IntegrationProvider.TOSS_PLACE, merchantId)
                 .filter(i -> i.getStatus() != IntegrationStatus.DISCONNECTED || !i.getStoreId().equals(storeId.get())).isPresent();
@@ -106,17 +113,37 @@ public class IntegrationService {
 
     /**
      * 토스 앱 삭제 웹훅으로 해제 (#353). 해제하지 않은 그 가맹점 연동을 해제한다 (행 · 지난 판매는 남는다, {@link #disconnect} 와 같다).
+     * 토스에 아직 앱이 설치돼 있으면 해제하지 않는다 (#425 리뷰: 다시 설치한 뒤에 늦게 온 삭제 이벤트가 새 연결을 끊지 않게).
+     * 토스 확인은 트랜잭션 밖에서 한다.
      *
-     * @return 해제했으면 true, 연동이 없거나 이미 해제했으면 false
+     * @return 해제했으면 true, 앱이 설치돼 있거나 연동이 없거나 이미 해제했으면 false
+     * @throws IntegrationConnectException 503: 토스 장애 · 키 미설정 (웹훅이 실패로 답해 토스가 다시 보낸다)
      */
-    @Transactional
     public boolean disconnectTossPlaceByMerchant(String merchantId) {
-        return integrationRepository.findByProviderAndExternalStoreIdForUpdate(IntegrationProvider.TOSS_PLACE, merchantId)
-                .filter(i -> i.getStatus() != IntegrationStatus.DISCONNECTED)
-                .map(i -> {
-                    i.disconnect();
-                    return true;
-                }).orElse(false);
+        if (installedBusinessNumber(merchantId).isPresent()) return false;
+        return Boolean.TRUE.equals(transactionTemplate.execute(tx ->
+                integrationRepository.findByProviderAndExternalStoreIdForUpdate(IntegrationProvider.TOSS_PLACE, merchantId)
+                        .filter(i -> i.getStatus() != IntegrationStatus.DISCONNECTED)
+                        .map(i -> {
+                            i.disconnect();
+                            return true;
+                        }).orElse(false)));
+    }
+
+    /**
+     * 토스에 지금 우리 앱이 설치된 가맹점인지 (GET /merchants/{merchantId}). 웹훅 처리에서 이벤트 순서 대신 지금 상태를 따르려고 쓴다.
+     *
+     * @return 설치돼 있으면 가맹점 사업자번호 (모양이 틀리면 빈 문자열), 앱을 지웠거나(403) 없는 가맹점(404)이면 empty
+     * @throws IntegrationConnectException 503: 토스 장애 · 키 미설정
+     */
+    private Optional<String> installedBusinessNumber(String merchantId) {
+        try {
+            String businessNumber = tossPlaceClient.checkMerchant(merchantId);
+            return Optional.of(businessNumber == null ? "" : businessNumber);
+        } catch (IntegrationConnectException e) {
+            if (NOT_INSTALLED.contains(e.getCode())) return Optional.empty();
+            throw e;
+        }
     }
 
     /** 토스 가맹점 ID 의 해제하지 않은 연동 (#353 카탈로그 · 주문 웹훅). 요청자가 없는 웹훅용이라 매장 권한을 확인하지 않는다 */

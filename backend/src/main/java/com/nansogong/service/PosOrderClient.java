@@ -94,7 +94,7 @@ public class PosOrderClient {
         }
         JsonNode order = TossPlaceResponses.success(json, body).filter(JsonNode::isObject).orElseThrow(PosOrderClient::invalid);
         if (!orderId.equals(order.path("id").asString(""))) throw invalid();   // 다른 주문이 오면 저장하지 않는다
-        String state = order.path("orderState").asString("");
+        String state = requiredText(order, "orderState");   // 없으면 모양이 틀린 응답: 실패로 답해 토스가 다시 보내게 한다
         if (!state.equals("COMPLETED") && !state.equals("CANCELLED")) return Optional.empty();
         return Optional.of(toPosOrder(order));
     }

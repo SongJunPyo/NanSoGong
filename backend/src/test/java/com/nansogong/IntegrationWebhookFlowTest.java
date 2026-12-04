@@ -68,15 +68,26 @@ class IntegrationWebhookFlowTest {
     void 같은_이벤트를_처리_중이면_409_로_답해_토스가_다시_보내게_한다() throws Exception {
         String id = UUID.randomUUID().toString();
         String body = event(id, "order.order.created.v1");
-        redis.opsForValue().set("integration:webhook:tossplace:" + id, "PROCESSING", java.time.Duration.ofMinutes(5));
+        redis.opsForValue().set("integration:webhook:tossplace:" + id, "PROCESSING:other-attempt", java.time.Duration.ofMinutes(5));
 
         send(id, body, now(), null)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("INTEGRATION_WEBHOOK_IN_PROGRESS"));
-        assertThat(redis.opsForValue().get("integration:webhook:tossplace:" + id)).isEqualTo("PROCESSING");   // 앞의 처리 표시는 그대로
+        assertThat(redis.opsForValue().get("integration:webhook:tossplace:" + id)).isEqualTo("PROCESSING:other-attempt");   // 앞의 처리 표시는 그대로
 
         redis.delete("integration:webhook:tossplace:" + id);           // 앞의 처리가 실패해 표시가 지워진 뒤
         send(id, body, now(), null).andExpect(status().isOk());       // 재전송은 다시 처리한다
+    }
+
+    @Test
+    void 일단계_서버가_남긴_표시는_이미_받은_이벤트로_보고_200() throws Exception {
+        String id = UUID.randomUUID().toString();
+        String body = event(id, "catalog.item.created.v1");
+        redis.opsForValue().set("integration:webhook:tossplace:" + id, "catalog.item.created.v1", java.time.Duration.ofDays(7));   // 1단계 값: 이벤트 종류
+
+        String ts = now();
+        assertThat(webhookService.receive(id, "d-1", ts, sign(ts, body), body.getBytes(StandardCharsets.UTF_8)))
+                .isEqualTo(Result.DUPLICATE);
     }
 
     @Test

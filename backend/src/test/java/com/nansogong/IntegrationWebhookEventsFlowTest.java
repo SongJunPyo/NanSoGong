@@ -9,6 +9,7 @@ import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.StoreRepository;
 import com.nansogong.service.PosMenuMappingService;
 import com.nansogong.service.PosSalesSyncService;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,6 +18,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -50,6 +53,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * 토스플레이스 웹훅 처리 2단계 (#353): 앱 설치 → 사업자번호가 같은 매장에 연결, 앱 삭제 → 해제,
  * 카탈로그 → POS 메뉴 다시 불러오기, 주문 완료 · 취소 → 그 주문 판매 저장. 연결하지 않은 가맹점은 건너뛴다.
+ * 앱 설치 · 삭제는 이벤트 본문 대신 토스의 지금 상태(가짜 토스 서버 FakeTossPlace)를 따른다 (#425 리뷰: 웹훅 순서가 보장되지 않아서).
  * 메뉴 불러오기 · 판매 저장은 각자 테스트가 있어 여기서는 불렸는지만 본다 (@MockitoBean).
  */
 @SpringBootTest
@@ -60,6 +64,17 @@ class IntegrationWebhookEventsFlowTest {
     static final String URL = "/api/webhooks/tossplace";
     /** 테스트 사이에 겹치지 않는 merchantId */
     static final AtomicLong MERCHANT = new AtomicLong(System.currentTimeMillis() % 1_000_000_000L * 1000 + 500);
+    static final FakeTossPlace TOSS = new FakeTossPlace();
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        TOSS.register(registry);
+    }
+
+    @AfterAll
+    static void stop() {
+        TOSS.stop();
+    }
 
     @Autowired WebApplicationContext context;
     @Autowired MemberRepository members;
@@ -74,6 +89,7 @@ class IntegrationWebhookEventsFlowTest {
 
     @BeforeEach
     void setUp() {
+        TOSS.reset();
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
     }
 
@@ -82,8 +98,10 @@ class IntegrationWebhookEventsFlowTest {
         Long storeId = newStore();
         String merchantId = nextMerchant();
 
-        send(installed(merchantId, dashed(bizRegNo(storeId)))).andExpect(status().isOk());   // 대시가 있어도 같은 번호
-        send(installed(merchantId, bizRegNo(storeId))).andExpect(status().isOk());          // 다른 이벤트 ID 로 또 옴
+        TOSS.businessNumbers.put(merchantId, dashed(bizRegNo(storeId)));   // 토스가 대시를 붙여 줘도 같은 번호
+
+        send(installed(merchantId)).andExpect(status().isOk());
+        send(installed(merchantId)).andExpect(status().isOk());   // 다른 이벤트 ID 로 또 옴
 
         assertThat(jdbc.queryForList("SELECT status FROM integration WHERE store_id = ? AND external_store_id = ?",
                 String.class, storeId, merchantId)).containsExactly("CONNECTED");
@@ -91,8 +109,8 @@ class IntegrationWebhookEventsFlowTest {
 
     @Test
     void 사업자번호가_같은_매장이_없거나_다른_매장이_가진_가맹점이면_연결하지_않는다() throws Exception {
-        String unknown = nextMerchant();
-        send(installed(unknown, "0000000001")).andExpect(status().isOk());
+        String unknown = nextMerchant();   // 토스 사업자번호 0000000000: 그런 매장 없음
+        send(installed(unknown)).andExpect(status().isOk());
         assertThat(integrations.findAll()).noneMatch(i -> unknown.equals(i.getExternalStoreId()));
 
         Long owner = newStore();
@@ -100,7 +118,8 @@ class IntegrationWebhookEventsFlowTest {
         String merchantId = nextMerchant();
         Long taken = integrations.save(Integration.connect(other, IntegrationProvider.TOSS_PLACE, merchantId, "test/ref")).getId();
 
-        send(installed(merchantId, bizRegNo(owner))).andExpect(status().isOk());
+        TOSS.businessNumbers.put(merchantId, bizRegNo(owner));
+        send(installed(merchantId)).andExpect(status().isOk());
         assertThat(integrations.findById(taken).orElseThrow().getStoreId()).isEqualTo(other);   // 먼저 연결한 매장 그대로
         assertThat(jdbc.queryForObject("SELECT count(*) FROM integration WHERE store_id = ?", Integer.class, owner)).isZero();
     }
@@ -109,16 +128,33 @@ class IntegrationWebhookEventsFlowTest {
     void 앱을_삭제하면_그_가맹점_연동을_해제한다() throws Exception {
         Long storeId = newStore();
         String merchantId = nextMerchant();
-        send(installed(merchantId, bizRegNo(storeId))).andExpect(status().isOk());
+        TOSS.businessNumbers.put(merchantId, bizRegNo(storeId));
+        send(installed(merchantId)).andExpect(status().isOk());
 
-        send(event("app.installation.deleted.v1", merchantId, "{\"merchantId\":" + merchantId + "}")).andExpect(status().isOk());
+        TOSS.uninstalled.add(merchantId);   // 토스: 앱을 지운 가맹점은 403
+        send(uninstalled(merchantId)).andExpect(status().isOk());
 
-        assertThat(jdbc.queryForObject("SELECT status FROM integration WHERE external_store_id = ?", String.class, merchantId))
-                .isEqualTo("DISCONNECTED");
+        assertThat(integrationStatus(merchantId)).isEqualTo("DISCONNECTED");
     }
 
     @Test
-    void 카탈로그가_바뀌면_연결한_연동의_POS_메뉴를_다시_불러온다() throws Exception {
+    void 순서가_뒤바뀐_설치_삭제는_토스의_지금_상태를_따른다() throws Exception {
+        Long storeId = newStore();
+        String merchantId = nextMerchant();
+        TOSS.businessNumbers.put(merchantId, bizRegNo(storeId));
+        send(installed(merchantId)).andExpect(status().isOk());
+
+        send(uninstalled(merchantId)).andExpect(status().isOk());   // 다시 설치한 뒤에 늦게 온 삭제: 토스에는 설치돼 있다
+        assertThat(integrationStatus(merchantId)).isEqualTo("CONNECTED");
+
+        TOSS.uninstalled.add(merchantId);
+        send(uninstalled(merchantId)).andExpect(status().isOk());
+        send(installed(merchantId)).andExpect(status().isOk());     // 삭제 뒤에 늦게 온 설치: 토스에는 지워져 있다
+        assertThat(integrationStatus(merchantId)).isEqualTo("DISCONNECTED");
+    }
+
+    @Test
+    void 카탈로그가_바뀌면_연결한_연동의_POS_메뉴_다시_불러오기를_요청한다() throws Exception {
         Long storeId = newStore();
         String merchantId = nextMerchant();
         Long integrationId = connected(storeId, merchantId);
@@ -126,11 +162,11 @@ class IntegrationWebhookEventsFlowTest {
 
         send(event("catalog.item.updated.v1", merchantId, "{\"item\":{\"id\":\"1\"}}")).andExpect(status().isOk());
         send(event("catalog.option.deleted.v1", merchantId, "{\"optionId\":\"7\"}")).andExpect(status().isOk());
-        verify(menuMapping, times(2)).syncWithoutOwnerCheck(storeId, integrationId);
+        verify(menuMapping, times(2)).requestSync(storeId, integrationId);   // 요청만 남기고 1분마다 합쳐 불러온다
 
         clearInvocations(menuMapping);
         send(event("catalog.item.created.v1", nextMerchant(), "{\"item\":{\"id\":\"1\"}}")).andExpect(status().isOk());   // 연결 안 한 가맹점
-        verify(menuMapping, never()).syncWithoutOwnerCheck(anyLong(), anyLong());
+        verify(menuMapping, never()).requestSync(anyLong(), anyLong());
     }
 
     @Test
@@ -192,9 +228,18 @@ class IntegrationWebhookEventsFlowTest {
         return String.valueOf(MERCHANT.incrementAndGet());
     }
 
-    private static String installed(String merchantId, String businessNumber) {
+    /** 설치 이벤트. 본문의 사업자번호는 쓰지 않는다 (토스에 다시 묻는다): 일부러 아무 매장과도 맞지 않는 값 */
+    private static String installed(String merchantId) {
         return event("app.installation.created.v1", merchantId,
-                "{\"merchant\":{\"id\":" + merchantId + ",\"name\":\"웹훅카페\",\"businessNumber\":\"" + businessNumber + "\"}}");
+                "{\"merchant\":{\"id\":" + merchantId + ",\"name\":\"웹훅카페\",\"businessNumber\":\"9999999999\"}}");
+    }
+
+    private static String uninstalled(String merchantId) {
+        return event("app.installation.deleted.v1", merchantId, "{\"merchantId\":" + merchantId + "}");
+    }
+
+    private String integrationStatus(String merchantId) {
+        return jdbc.queryForObject("SELECT status FROM integration WHERE external_store_id = ?", String.class, merchantId);
     }
 
     private static String event(String type, String merchantId, String data) {

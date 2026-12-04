@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   <li>서버가 여러 대여도 한 대에서만, 같은 회차는 한 번만 돈다 (ShedLock, 일찍 끝나도 {@link #LOCK_AT_LEAST} 동안 잠금 유지)</li>
  *   <li>한 서버 안에서 앞 회차가 아직 돌고 있으면 새 회차를 넘기지 않는다</li>
  * </ul>
+ * 카탈로그 웹훅의 다시 불러오기 요청도 1분마다 같은 스레드에서 처리한다 ({@link #triggerRequested}).
  * 실패해도 다음 날 다시 한다. app.menu.pos-sync-job-enabled=false 면 등록하지 않는다 (기본 true: application.yml,
  * 테스트는 src/test/resources/config/application.yml 에서 끈다).
  */
@@ -49,6 +50,8 @@ public class PosMenuSyncJob implements DisposableBean {
         return thread;
     });
     private final AtomicBoolean running = new AtomicBoolean();
+    /** 카탈로그 웹훅 요청 회차가 돌고 있는지 (정기 회차와 따로: 정기 회차를 건너뛰지 않게) */
+    private final AtomicBoolean requestedRunning = new AtomicBoolean();
 
     @Autowired
     public PosMenuSyncJob(PosMenuMappingService posMenuMappingService, LockProvider lockProvider) {
@@ -80,6 +83,32 @@ public class PosMenuSyncJob implements DisposableBean {
         } catch (RuntimeException e) {
             running.set(false);
             log.warn("POS 메뉴 정기 불러오기를 시작하지 못함 (내일 다시 한다)", e);
+        }
+    }
+
+    /**
+     * 카탈로그 웹훅이 남긴 다시 불러오기 요청을 1분마다 처리한다 (#353, PosMenuMappingService.syncRequested).
+     * 정기 회차와 같은 전용 스레드에서 차례로 돈다. 앞 요청 회차가 아직 돌고 있으면 건너뛴다 (요청은 남아 있다)
+     */
+    @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
+    public void triggerRequested() {
+        if (!requestedRunning.compareAndSet(false, true)) return;
+        try {
+            worker.execute(() -> {
+                try {
+                    PosMenuMappingService.SyncAllResult done = posMenuMappingService.syncRequested();
+                    if (done.integrations() > 0) {
+                        log.info("POS 메뉴 웹훅 요청 불러오기: 연동 {}곳, 성공 {}곳, 실패 {}곳", done.integrations(), done.synced(), done.failed());
+                    }
+                } catch (RuntimeException e) {
+                    log.warn("POS 메뉴 웹훅 요청 불러오기 실패 (요청이 남아 있으면 다음 회차에 다시 한다)", e);
+                } finally {
+                    requestedRunning.set(false);
+                }
+            });
+        } catch (RuntimeException e) {
+            requestedRunning.set(false);
+            log.warn("POS 메뉴 웹훅 요청 불러오기를 시작하지 못함", e);
         }
     }
 

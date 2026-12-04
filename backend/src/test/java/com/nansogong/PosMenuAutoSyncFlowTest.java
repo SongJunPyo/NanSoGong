@@ -152,6 +152,20 @@ class PosMenuAutoSyncFlowTest {
     }
 
     @Test
+    void 카탈로그_웹훅_요청은_연동마다_합쳐_한_번만_불러온다() {
+        Long posId = commit(this::posIntegration);
+
+        posMenuMappingService.requestSync(storeId, posId);
+        posMenuMappingService.requestSync(storeId, posId);   // 상품을 한꺼번에 고쳐 이벤트가 여러 번 옴
+        PosMenuMappingService.SyncAllResult result = posMenuMappingService.syncRequested();
+
+        assertThat(result).isEqualTo(new PosMenuMappingService.SyncAllResult(1, 1, 0));
+        assertThat(rows(posId)).isEqualTo(MOCK_ROWS);
+        assertThat(POS.calls.get()).isEqualTo(2);   // 상품 1페이지 + 끝을 알리는 빈 페이지: 한 번만
+        assertThat(posMenuMappingService.syncRequested().integrations()).isZero();   // 꺼낸 요청은 남지 않는다
+    }
+
+    @Test
     void 해제한_연동은_정기_작업에서_건너뛴다() {
         Long connected = commit(this::posIntegration);
         Long disconnected = commit(this::posIntegration);
