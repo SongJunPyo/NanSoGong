@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -13,7 +14,10 @@ import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
 
 import java.nio.file.Path;
+import java.sql.DriverManager;
 import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -79,13 +83,34 @@ class SalesDemoExtensionFlowTest {
         jdbc.update("UPDATE sales_order_item SET deduct_status='DONE', processing_error=null WHERE sales_order_item_id IN (?,?)", lines.get(0), lines.get(1));
         long store = jdbc.queryForObject("SELECT store_id FROM sales_order_item WHERE sales_order_item_id=?", Long.class, lines.getFirst());
         long item = jdbc.queryForObject("INSERT INTO item(store_id,name,item_type,unit) VALUES (?,'원두','INGREDIENT','G') RETURNING item_id", Long.class, store);
-        jdbc.update("""
-                INSERT INTO inventory_transaction(store_id,item_id,txn_type,qty_delta,unit_cost,sales_order_item_id,occurred_at,recorded_at,idempotency_key)
-                VALUES (?,?,'SALE',-18,20,?,now(),now(),'preserved-sale')
-                """, store, item, lines.getFirst());
         var amounts = jdbc.queryForList("SELECT sum(total_amount) AS amount FROM sales_order");
         var payments = jdbc.queryForList("SELECT * FROM sales_payment ORDER BY sales_payment_id");
+        // 정정 SQL이 주문 잠금을 기다리는 사이 재고 작업이 장부를 커밋해도, 정정은 그 장부와 DONE을 보존한다.
+        try (var connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+             var pool = Executors.newSingleThreadExecutor()) {
+            connection.setAutoCommit(false);
+            var writer = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+            writer.queryForObject("SELECT sales_order_id FROM sales_order WHERE sales_order_id=(SELECT sales_order_id FROM sales_order_item WHERE sales_order_item_id=?) FOR UPDATE", Long.class, lines.getFirst());
+            var repair = pool.submit(this::run);
+            try {
+                int waiting = 0;
+                for (int retry = 0; retry < 200 && waiting == 0; retry++) {
+                    waiting = jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%CREATE TEMP TABLE demo_sales_only_order%'", Integer.class);
+                    if (waiting == 0) Thread.sleep(25);
+                }
+                assertThat(waiting).isPositive();
+                writer.update("""
+                        INSERT INTO inventory_transaction(store_id,item_id,txn_type,qty_delta,unit_cost,sales_order_item_id,occurred_at,recorded_at,idempotency_key)
+                        VALUES (?,?,'SALE',-18,20,?,now(),now(),'preserved-sale')
+                        """, store, item, lines.getFirst());
+                connection.commit();
+            } finally {
+                connection.rollback();
+            }
+            assertSuccess(repair.get(20, TimeUnit.SECONDS));
+        }
         var ledger = jdbc.queryForList("SELECT * FROM inventory_transaction ORDER BY inventory_transaction_id");
+        assertThat(ledger).hasSize(1);
         assertSuccess(run());
         assertThat(jdbc.queryForObject("SELECT count(*) FROM sales_order", Long.class)).isEqualTo(count);
         assertThat(jdbc.queryForList("SELECT sum(total_amount) AS amount FROM sales_order")).isEqualTo(amounts);
