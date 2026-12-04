@@ -31,7 +31,10 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -90,6 +93,7 @@ public class CouponSuggestService {
     private final StoreService storeService;
     private final AgentJobStartService agentJobStartService;      // AI 작업 시작은 에이전트 쪽 service 로만
     private final AgentSuggestionService agentSuggestionService;
+    private final PlatformTransactionManager transactionManager;   // 재고 현황을 따로 REPEATABLE_READ 로 읽는다 (stockSummaries)
 
     // ---- 작업 시작 (화면, #151) ----
 
@@ -208,7 +212,7 @@ public class CouponSuggestService {
     /** 조건 후보를 계산 · 검증한다. 저장하지 않는다 */
     @Transactional(readOnly = true)
     public CouponValidateResponse validate(Long memberId, Long storeId, CouponConditionRequest request) {
-        return validate(memberId, storeId, request, null);
+        return validate(memberId, storeId, request, null, true);
     }
 
     /**
@@ -216,17 +220,20 @@ public class CouponSuggestService {
      * - 이 쿠폰 자신은 진행 쿠폰 · 예산 사용액에서 뺀다 (이미 승인돼 coupon 행이 있다 → 빼지 않으면 자기와 충돌 · 예산 이중 계산)
      * - 시작일이 지난 것(PAST_PERIOD)은 보지 않는다 (운영 중에 다시 보내는 경우. 종료일이 지났는지는 부르는 쪽이 따로 본다)
      * - 재고 충돌(STOCK_CONFLICT)은 보지 않는다. 재고는 판매 · 입고로 수시로 바뀐다. 승인 때 본 재고가 보내기 직전에 잠깐 부족해졌다고
-     *   이미 승인한 쿠폰을 다시 보낼 수 없는 실패(재시도 불가)로 만들지 않는다 (재고는 추천 검증 · 직접 수정 · 승인 때 본다)
+     *   이미 승인한 쿠폰을 다시 보낼 수 없는 실패(재시도 불가)로 만들지 않는다 (재고는 추천 검증 · 직접 수정 · 승인 때 본다).
+     *   쓰지 않을 레시피 · 재고도 읽지 않는다 (읽다 실패하면 POS 에 보내지도 않은 쿠폰이 확인 중이 된다)
      */
     @Transactional(readOnly = true)
     public CouponValidateResponse revalidateApproved(Long memberId, Long storeId, CouponConditionRequest request, Long couponId) {
-        CouponValidateResponse result = validate(memberId, storeId, request, couponId);
+        CouponValidateResponse result = validate(memberId, storeId, request, couponId, false);
         List<CouponIssue> issues = result.issues().stream()
-                .filter(i -> i.code() != CouponIssueCode.PAST_PERIOD && i.code() != CouponIssueCode.STOCK_CONFLICT).toList();
+                .filter(i -> i.code() != CouponIssueCode.PAST_PERIOD).toList();
         return new CouponValidateResponse(issues.isEmpty(), issues, result.calculated());
     }
 
-    private CouponValidateResponse validate(Long memberId, Long storeId, CouponConditionRequest request, Long excludeCouponId) {
+    /** checkStock = false 면 재고 충돌(STOCK_CONFLICT)을 보지 않고 레시피 · 재고도 읽지 않는다 */
+    private CouponValidateResponse validate(Long memberId, Long storeId, CouponConditionRequest request, Long excludeCouponId,
+                                            boolean checkStock) {
         checkShape(request);
         LocalDate today = LocalDate.now(KST);
         CouponSettingsResponse settings = couponSettingsService.forStore(storeId);
@@ -234,7 +241,9 @@ public class CouponSuggestService {
         storeMenus(memberId, storeId).forEach(m -> menus.put(m.id(), m));
         // 원가는 요청한 메뉴만 계산한다 (메뉴마다 원가 계산 쿼리가 돈다)
         Map<Long, BigDecimal> costs = costs(memberId, storeId, request.menuIds().stream().filter(menus::containsKey).toList());
-        Map<Long, List<String>> shortItems = stockConflicts(storeId, request.menuIds().stream().filter(menus::containsKey).toList());
+        Map<Long, List<String>> shortItems = checkStock
+                ? stockConflicts(storeId, request.menuIds().stream().filter(menus::containsKey).toList())
+                : Map.of();
         Set<Long> excluded = new HashSet<>(settings.excludedMenuIds());
 
         List<CouponIssue> issues = new ArrayList<>();
@@ -335,7 +344,7 @@ public class CouponSuggestService {
                     "조건 없이 보류된 추천안이라 고칠 수 없어요. 보완 항목을 해결한 뒤 다시 추천받아 주세요");
         }
         CouponConditionRequest condition = request.condition();
-        CouponValidateResponse validation = validate(memberId, storeId, condition);   // 형식 오류는 400
+        CouponValidateResponse validation = validate(memberId, storeId, condition, null, true);   // 형식 오류는 400
         if (!validation.valid()) {
             throw new CouponEditRejectedException(validation);
         }
@@ -505,7 +514,7 @@ public class CouponSuggestService {
         Map<Long, Map<Long, BigDecimal>> usage = recipeService.baseUsageByMenu(storeId, Instant.now());
         if (menuIds.stream().noneMatch(usage::containsKey)) return Map.of();   // 레시피가 있는 메뉴가 없으면 재고를 읽지 않는다
         Map<Long, InventoryStockSummaryResponse> stocks = new HashMap<>();
-        inventoryStockService.activeStockSummaries(storeId).forEach(s -> stocks.put(s.itemId(), s));
+        stockSummaries(storeId).forEach(s -> stocks.put(s.itemId(), s));
         Map<Long, List<String>> result = new HashMap<>();
         for (Long menuId : menuIds) {
             List<String> names = usage.getOrDefault(menuId, Map.of()).keySet().stream()
@@ -517,6 +526,20 @@ public class CouponSuggestService {
             if (!names.isEmpty()) result.put(menuId, names);
         }
         return result;
+    }
+
+    /**
+     * 재료 재고 현황을 새 읽기 전용 REPEATABLE_READ 트랜잭션에서 읽는다. 추정 재고와 입고 예정을 같은 시점으로 봐서,
+     * 그 사이 확정된 입고를 두 번 세지 않는다 (PurchaseNeedService 와 같은 이유).
+     * 부르는 쪽 트랜잭션에 합류하면 그 격리 수준(승인 · AI 작업 검증은 READ COMMITTED)을 따르므로 새로 연다.
+     * 승인 트랜잭션 자체를 REPEATABLE_READ 로 바꾸지 않는다: 업무 키를 잠그기 전에 잡힌 스냅숏으로 잠근 뒤의 제안 상태를 보지 못한다
+     */
+    private List<InventoryStockSummaryResponse> stockSummaries(Long storeId) {
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        tx.setReadOnly(true);
+        return tx.execute(s -> inventoryStockService.activeStockSummaries(storeId));
     }
 
     /**
