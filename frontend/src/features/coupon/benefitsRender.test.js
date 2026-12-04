@@ -8,7 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createServer } from 'vite'
 import react from '@vitejs/plugin-react'
 
-let server, Hub, HeaderDate, ManualForm, authInitial, storeInitial, previousAuth, previousStore
+let server, Hub, HeaderDate, WeatherAnalysis, ManualForm, authInitial, storeInitial, previousAuth, previousStore
 const scope = { memberId: 996, sessionEpoch: 2, storeId: 995 }
 const menuKey = ['menu', scope.memberId, scope.sessionEpoch, scope.storeId, 'list']
 const suggestionsKey = ['coupon', 'agent', scope.memberId, scope.sessionEpoch, scope.storeId, 'suggestions', 'open']
@@ -17,6 +17,7 @@ before(async () => {
   server = await createServer({ configFile: false, root, plugins: [react()], resolve: { alias: { '@': `${root}/src` } }, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
   ;({ default: Hub } = await server.ssrLoadModule('/src/features/coupon/pages/PromotionHubPage.jsx'))
   ;({ default: HeaderDate } = await server.ssrLoadModule('/src/components/common/HeaderDate.jsx'))
+  ;({ default: WeatherAnalysis } = await server.ssrLoadModule('/src/features/weather/components/WeatherAnalysis.jsx'))
   ;({ ManualCouponForm: ManualForm } = await server.ssrLoadModule('/src/features/coupon/components/ManualCouponCard.jsx'))
   const { useAuthStore } = await server.ssrLoadModule('/src/store/useAuthStore.js')
   const { useStoreSelection } = await server.ssrLoadModule('/src/store/useStoreSelection.js')
@@ -79,5 +80,33 @@ test('메뉴 조회 실패는 입력 내용을 발행하지 않고 오류·재�
     assert.match(html, /메뉴 조회 실패/)
     assert.match(html, /다시 조회/)
     assert.match(html, /<button(?=[^>]*disabled="")[^>]*>입력 내용 미리보기<\/button>/)
+  } finally { cache.clear() }
+})
+
+
+test('공통 헤더는 긴 매장명·제목과 시연 날씨·알림·설정을 함께 렌더링한다', () => {
+  const cache = client()
+  try {
+    const name = '모닝컵아주긴이름의카페서울역앞매장'
+    cache.setQueryData(['auth', 'stores', scope.memberId], [{ storeId: scope.storeId, name }])
+    cache.setQueryData(['weather', 'store', scope.storeId, scope.memberId, scope.sessionEpoch], { mock: true, forecast: { sky: 'CLEAR', precipitationType: 'NONE', temperatureC: 11 } })
+    const html = render(Hub, cache)
+    assert.ok(html.includes(name))
+    const heading = html.match(/<h1[^>]*>.*?<\/h1>/)?.[0]
+    assert.match(heading, />혜택<\/span>/)
+    assert.doesNotMatch(heading.split('>')[0], /truncate/)
+    assert.match(html, /시연 날씨 맑음 11°/)
+    assert.match(html, /알림, 읽지 않은 알림/)
+    assert.match(html, /aria-label="설정"/)
+  } finally { cache.clear() }
+})
+
+test('날씨 수요 타이머 진행은 실제 AI 분석으로 표시하지 않고 시연임을 안내한다', () => {
+  const cache = client()
+  try {
+    const html = render(WeatherAnalysis, cache)
+    assert.match(html, /날씨별 수요·운영 제안은 시연 예시예요/)
+    assert.match(html, /실제 AI 분석 결과가 아니에요/)
+    assert.doesNotMatch(html, /AI가 수요를 분석하고 있어요|분석을 마쳤어요/)
   } finally { cache.clear() }
 })

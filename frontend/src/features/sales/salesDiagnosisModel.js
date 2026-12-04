@@ -14,6 +14,13 @@ export function diagnosisPeriodLabel(period) {
   return `${formatSalesDate(period.from)}(${weekday})`
 }
 
+export function diagnosisDescription(result, period) {
+  const label = diagnosisPeriodLabel(result.period ?? period)
+  return result.comparePeriod?.from && result.comparePeriod?.to
+    ? `${label} · ${diagnosisPeriodLabel(result.comparePeriod)}와 비교`
+    : `${label} · 비교 기간 없음`
+}
+
 export function diagnosisDelta(value, metric = 'salesAmount') {
   if (!known(value)) return '비교 불가'
   if (Number(value) === 0) return '변동 없음'
@@ -44,6 +51,7 @@ export function diagnosisHours(current = [], previous = [], metric = 'salesAmoun
   }))
 }
 
+/** 차트 탐색용 보조 계산이다. 서버의 기간 합계·객단가·AI 분석 입력을 대신하지 않는다. */
 export function diagnosisWindow(hours, start) {
   const pair = hours.slice(start, start + 2)
   if (pair.length !== 2 || pair.some((bucket) => bucket.current == null || bucket.previous == null)) return null
@@ -56,12 +64,13 @@ export function diagnosisWindow(hours, start) {
 export function diagnosisPeak(hours, totalChange) {
   const direction = Math.sign(diagnosisNumber(totalChange) ?? 0)
   const windows = hours.slice(0, -1).map((_, index) => diagnosisWindow(hours, index)).filter(Boolean)
-  const score = (window) => direction ? direction * window.delta : Math.abs(window.delta)
+  const score = (window) => Math.abs(window.delta)
   const peak = windows.reduce((best, window) => !best || score(window) > score(best) ? window : best, null)
   if (!peak || !peak.delta) return null
   const ratio = direction && Math.sign(peak.delta) === direction ? peak.delta / Number(totalChange) * 100 : null
-  const complete = hours.every((bucket) => bucket.current != null && bucket.previous != null)
-  return { ...peak, share: complete && ratio > 0 && ratio <= 100 ? Math.round(ratio) : null }
+  const complete = hours.length === 24 && hours.every((bucket) => bucket.current != null && bucket.previous != null)
+  const consistent = complete && Math.abs(hours.reduce((sum, bucket) => sum + bucket.current - bucket.previous, 0) - Number(totalChange)) < 0.01
+  return { ...peak, share: consistent && ratio > 0 && ratio <= 100 ? Math.round(ratio) : null }
 }
 
 export function diagnosisVisibleHours(hours) {

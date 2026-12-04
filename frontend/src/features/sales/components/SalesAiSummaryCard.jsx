@@ -9,7 +9,7 @@ import { SalesAnalysisActions } from './SalesAnalysisDetails'
 import SalesAnalysisProgress from './SalesAnalysisProgress'
 import SalesDiagnosisResult from './SalesDiagnosisResult'
 import SalesDiagnosisSheet from './SalesDiagnosisSheet'
-import { diagnosisPeriodLabel } from '../salesDiagnosisModel'
+import { diagnosisDescription } from '../salesDiagnosisModel'
 import { todayDateKey } from '@/utils/format'
 
 const TOPICS = [{ value: 'PURCHASE', label: '발주' }, { value: 'COUPON', label: '프로모션' }, { value: 'MENU', label: '메뉴' }]
@@ -78,7 +78,7 @@ function DiagnosisFlow({ period, compact, comparisonText, comparisonDirection, a
   const button = <button type="button" disabled={diagnosis.analysis.isLoading} onClick={startDiagnosis} className="assistant-action ml-auto inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-white px-2 text-[11px] font-bold whitespace-nowrap text-woori-deep shadow-sm transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] disabled:cursor-wait disabled:opacity-50 sm:px-2.5 sm:text-caption"><Sparkles size={13} aria-hidden="true" />AI 매출 진단</button>
   return <>
     {compact ? <div className="flex items-center gap-2 rounded-card bg-woori-tint px-3 py-3 sm:gap-3 sm:px-5"><TrendIcon size={20} aria-hidden="true" className={`shrink-0 ${comparisonDirection > 0 ? 'text-danger' : comparisonDirection < 0 ? 'text-woori-blue' : 'text-ink-sub'}`} /><p className="flex min-h-[2lh] min-w-0 flex-1 items-center text-[13px] font-bold leading-relaxed text-ink sm:text-label">{comparisonText}</p>{button}</div> : <Card><h2 className="text-h2 font-bold text-ink">AI 매출 진단</h2>{button}</Card>}
-    <SalesDiagnosisSheet open={open} onOpenChange={(next) => { if (!next) close() }} description={diagnosisResult ? `${diagnosisPeriodLabel(diagnosisResult.period ?? period)} · ${diagnosisPeriodLabel(diagnosisResult.comparePeriod ?? { from: period.compareFrom, to: period.compareTo })}와 비교` : analysisIntro(analysisMode)}>
+    <SalesDiagnosisSheet open={open} onOpenChange={(next) => { if (!next) close() }} description={diagnosisResult ? diagnosisDescription(diagnosisResult, period) : analysisIntro(analysisMode)}>
       <div className="flex flex-col gap-5 pb-5">
         <JobFeedback api={diagnosis} view={diagnosisView} task="DIAGNOSIS" />
         {diagnosisView.kind === 'empty' && !diagnosisBusy && !diagnosisView.lost && !awaiting(diagnosis, diagnosisView) && <button type="button" className={ACTION_BUTTON} onClick={diagnosis.start}>AI 원인 진단 시작</button>}
