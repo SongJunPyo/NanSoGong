@@ -11,6 +11,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -87,6 +88,21 @@ public class PosSalesSyncService {
             cursor = next;
         }
         throw new IllegalStateException("토스 주문 페이지 한도를 넘었습니다");
+    }
+
+    /**
+     * 주문 완료 · 취소 웹훅의 주문 하나를 판매로 저장한다 (#353). 매일 수집과 같은 저장이라 같은 주문을 다시 받아도 중복되지 않는다.
+     * 수집 완료일은 바꾸지 않는다 (매일 수집이 그대로 채운다). 진행 중인 주문이면 저장하지 않는다.
+     *
+     * @throws IllegalStateException 조회 · 저장 실패 (웹훅이 실패로 답해 토스가 다시 보낸다)
+     */
+    public void syncOrder(Long storeId, Long integrationId, String orderId) {
+        String merchantId = collectableMerchantId(storeId, integrationId);
+        orders.fetchOne(merchantId, orderId).ifPresent(order -> {
+            if (!sales.saveOrders(storeId, integrationId, List.of(order)).failedOrderIds().isEmpty()) {
+                throw new IllegalStateException("토스 주문을 판매로 저장하지 못했습니다");
+            }
+        });
     }
 
     /** 해제하지 않은 POS 연동의 토스 매장 ID. 해제했거나 매장 ID 가 없으면 실패한다 */

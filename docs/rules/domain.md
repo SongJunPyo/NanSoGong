@@ -38,6 +38,7 @@
 | 연동 | `IntegrationService.financialOrigin(storeId)` | 저장 금융 출처 → `IntegrationFinancialOriginResponse`. 호출자가 소유권을 확인한다. 모든 금융 연동의 명시적 `financeData` 메타데이터가 유효한 DEMO일 때만 DEMO이며, 누락·혼합·빈 목록은 `STORED_UNVERIFIED`다. 실제 은행 수집 완료나 현재 잔액을 보증하지 않는다 |
 | 매장 | `StoreService.closedDaysByStore()` | 수요예측 스케줄러용 전체 매장 번호 → 정기 휴무 요일 `Map<Long, List<String>>` (#268). `store.closed_days`에서 null 요소만 제외하고 저장된 값을 그대로 준다. null · 빈 목록 · null 요소뿐인 목록은 빈 목록, 매장이 없으면 빈 Map이다. 회원 번호 · `checkOwner` 없이 서버 내부에서만 호출하며 외부 요청의 매장 권한은 호출자가 확인한다. 반환 Map · 목록은 변경할 수 없다 |
 | 쿠폰 | `CouponSuggestService.context(memberId, storeId)` · `validate(memberId, storeId, CouponConditionRequest)` | 쿠폰 제안 맥락 · 조건 검증 (#150). 에이전트(`AgentJobService`)가 작업 행의 매장 · 요청자로 부른다. 메뉴 목록 · 원가는 `MenuService.getMenus` · `MenuCostService.getCosts`(요청자 권한 확인 포함, 한 번에), 판매는 `SalesSummaryService.sumByPosMenu` + `MenuService.resolveBaseMenus`, 시간대별 · 요일별 판매는 `SalesSummaryService.sumByHour` · `sumByWeekday` 로, 재고 충돌은 메뉴 1개당 재료 사용량 `RecipeService.baseUsageByMenu` · 재료 재고 상태 `InventoryStockService.activeStockSummaries`(따로 여는 읽기 전용 `REPEATABLE_READ` 트랜잭션)로 읽는다. 요일별 비교는 받은 날 수로 나눈 하루 평균 주문 수(소수 둘째 자리 반올림)로 한다 |
+| 매장 | `StoreService.hasBizRegNo(storeId, bizRegNo)` · `findStoreIdByBizRegNo(bizRegNo)` | 토스 가맹점 주인 확인 · 앱 설치 웹훅 자동 연결 (#353). 이 매장의 사업자번호가 맞는지 → `boolean`, 사업자번호(숫자 10자리)가 같은 매장 번호 → `Optional<Long>` (사업자번호는 매장 전체 UNIQUE). 사업자번호를 밖으로 내보내지 않으려고 비교 결과 · 매장 번호만 준다. 회원 권한(`checkOwner`)은 확인하지 않는다: 연결 API 는 부르는 쪽이 먼저 확인하고, 웹훅은 요청자가 없다 |
 | 매장 | `StoreService.getCouponSettings(storeId)` · `replaceCouponSettings(storeId, Map)` | 쿠폰 운영 설정 원본 JSON(`store.coupon_settings`)을 읽기 · 통째로 바꾸기 (#149). 저장한 적이 없으면 빈 값. 매장 권한 · 구조 검증은 부르는 쪽(쿠폰)이 한다 |
 | 홈 | `HomeReadService.overview(memberId, storeId)` | 권한 확인 후 한국 날짜의 매장명 · 오늘 매출/지난주 같은 요일 비교 · 날씨 → `HomeOverviewResponse`. 출처별 실패와 미수신을 보존한다 ([홈 통합 조회](backend.md#홈-통합-조회)) |
 | 홈 | `HomeReadService.briefing(memberId, storeId, inventoryPage, inventorySize, receivingPage, receivingSize)` | 재고 확인 대상 · 미입고 발주를 독립된 페이지로 조회하고 서버 사실 요약 → `HomeBriefingResponse`. `NO_THRESHOLD`만인 품목은 조치 대상에서 제외한다. `aiAnalysis` 는 에이전트 쪽 `AgentHomeAnalysisService.view`(저장된 AI 결과 · 진행 · 실패 · 오래됨), `suggestions` 는 `AgentSuggestionService.list`(결정 대기 `PENDING` · `NEEDS_FIX` 최대 5개)로 채운다 ([홈 AI 운영 분석](#홈-ai-운영-분석-165)). AI 생성 · 작업 시작 · 제안 저장 · 외부 실행은 하지 않는다
@@ -649,12 +650,14 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
 2. 토스 `GET /merchants/{merchantId}` 로 확인한다. DB 트랜잭션 밖에서 부르고, 실패하면 아무것도 저장하지 않는다.
    | 토스 응답 | 우리 응답 |
    |---|---|
-   | 200, `resultType` `SUCCESS`, `success.id` = `merchantId` | 저장 |
+   | 200, `resultType` `SUCCESS`, `success.id` = `merchantId`, `success.businessNumber` = 이 매장 사업자번호 | 저장 |
+   | 200 인데 `businessNumber` 가 이 매장 사업자번호와 다르거나 없음 | 403 `INTEGRATION_TOSS_NOT_OWNER` "이 매장과 사업자번호가 같은 토스 가맹점만 연결할 수 있어요" |
    | 403 (앱 사용 안 켬, `4030`) | 403 `INTEGRATION_TOSS_APP_NOT_ENABLED` "토스 POS 에서 난소공 앱 사용을 켜 주세요" |
    | 404 · 400 | 404 `INTEGRATION_TOSS_MERCHANT_NOT_FOUND` "가맹점 ID 를 확인해 주세요" |
    | 연결 실패 · 5xx · 401 · 429 · 응답 모양이 틀림 · 다른 가맹점 정보 | 503 `INTEGRATION_TOSS_UNAVAILABLE` |
    | (앱 키 미설정) | 503 `INTEGRATION_TOSS_NOT_CONFIGURED`. 서버는 뜬다 |
-   - 매장 정보의 사업자번호 · 대표자 · 전화번호는 읽지 않는다 (저장 · 로그 · 응답 금지). 토스 응답 원문 · 키는 오류 · 로그에 넣지 않는다.
+   - **가맹점 주인 확인 (#353)**: 토스에서 앱 사용을 켠 가맹점은 우리 앱 키로 누구나 조회돼서, 남의 매장이 `merchantId` 를 먼저 연결해 선점할 수 있다. 그래서 가맹점 사업자번호(숫자만, 대시 · 공백은 뺀다)가 이 매장의 사업자번호(가입 때 국세청 진위확인 · 매장 전체 UNIQUE)와 같아야 연결한다. 로컬 목업은 사업자번호가 가짜(`0000000000`)라 확인하지 않는다.
+   - 매장 정보의 대표자 · 전화번호는 읽지 않는다. 사업자번호는 위 비교에만 쓰고 저장 · 로그 · 응답하지 않는다. 토스 응답 원문 · 키는 오류 · 로그에 넣지 않는다.
 3. 저장: `external_store_id` = `merchantId`, `auth_ref` = `env:TOSSPLACE_ACCESS_KEY` (앱 키가 있는 위치. 연동마다 저장할 비밀값이 없다).
    - 해제하지 않은 같은 `merchantId` 연동이 있으면 이 매장 · 다른 매장 모두 409 `INTEGRATION_TOSS_ALREADY_CONNECTED` 이고 토스를 부르지 않는다.
    - **이 매장이 해제한 같은 `merchantId` 행이 있으면 새 행을 만들지 않고 그 행을 다시 연결한다** (`CONNECTED`, `connected_at` 새로, `disconnected_at` 비움). `integration_id` 가 그대로라 지난 판매 · POS 메뉴 연결이 이어진다. `UNIQUE (provider, external_store_id)` 가 해제한 행에도 걸리기 때문이다. 다른 매장이 해제한 `merchantId` 는 409.
@@ -712,10 +715,22 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
    - secret 이 설정되지 않았으면 503 (`INTEGRATION_WEBHOOK_NOT_CONFIGURED`). 서버는 뜬다.
    - 본문은 1MB 까지만 받는다. 서명을 확인하기 전에 `Content-Length` 로 먼저 보고, 길이가 없으면 읽으면서 센다. 넘으면 413 (`INTEGRATION_WEBHOOK_TOO_LARGE`).
 2. 서명은 맞는데 본문이 JSON 이 아니거나 `id` · `type` 이 없거나, `id` 가 `x-toss-webhook-id` 와 다르면 400 (`INTEGRATION_WEBHOOK_INVALID_PAYLOAD`).
-3. 토스는 같은 이벤트를 두 번 이상 보낼 수 있다(최소 한 번 전달). 이벤트 `id` 를 Redis 에 7일 기억해서 같은 이벤트는 한 번만 받는다. 다시 온 이벤트도 200 으로 답한다. 이벤트 순서는 보장되지 않는다.
-4. 모르는 이벤트 종류도 200 으로 받는다 (토스가 실패로 보고 다시 보내지 않게).
-5. **지금은 받기만 한다.** 받은 이벤트로 연동 · 메뉴 · 판매를 바꾸지 않는다. 로그에는 종류 · 이벤트 ID · 전달 ID · `merchantId` · 칸 이름 구조(값 없음)만 남긴다. 본문 값은 저장 · 로그하지 않는다 (매장 · 주문 이벤트에 사업자번호 · 전화번호가 있을 수 있다).
-6. 웹훅은 판매를 직접 바꾸지 않는다. 주문 판매 수집은 매일 토스 주문 목록 조회로 처리한다 (#352).
+3. 토스는 같은 이벤트를 두 번 이상 보낼 수 있다(최소 한 번 전달). 이벤트 `id` 를 Redis 에 표시해 같은 이벤트는 한 번만 처리한다. 이벤트 순서는 보장되지 않는다.
+   - 받으면 `PROCESSING:{시도 토큰}`(5분)으로 표시하고 처리한다. 성공하면 `DONE`(7일)으로 바꾸고, 실패하면 표시를 지워 토스가 다시 보낸 이벤트를 다시 처리한다 (#360 리뷰). 바꾸기 · 지우기는 표시가 아직 그 시도의 토큰일 때만 한다 (#425 리뷰: 5분을 넘긴 앞 시도가 뒤 시도의 표시를 바꾸지 않게, Lua 스크립트로 한 번에).
+   - `PROCESSING:` 인 이벤트가 다시 오면 409 (`INTEGRATION_WEBHOOK_IN_PROGRESS`): 앞의 처리가 실패할 수 있어 200 으로 답하지 않는다. 그 밖의 값(`DONE`, 1단계 서버가 남긴 이벤트 종류)이면 200 으로 답하고 건너뛴다.
+   - Redis 와 DB 는 한 트랜잭션이 아니라서, 처리가 저장된 뒤 `DONE` 을 남기기 전에 서버가 죽으면 한 번 더 처리할 수 있다. 그래서 웹훅 처리는 두 번 해도 결과가 같아야 한다.
+4. 모르는 이벤트 종류 · 연결하지 않은 가맹점의 이벤트도 200 으로 받고 건너뛴다 (토스가 실패로 보고 다시 보내지 않게).
+5. 처리 (`IntegrationWebhookHandler`). 요청 안에서 바로 처리하고, 실패하면 503 (`INTEGRATION_WEBHOOK_PROCESSING_FAILED`) 으로 답해 토스가 다시 보내게 한다. 웹훅으로 놓친 것은 매일 정기 작업(메뉴 불러오기 · 판매 수집)이 채운다.
+   | 이벤트 | 처리 |
+   |---|---|
+   | `app.installation.created.v1` | 토스 `GET /merchants/{merchantId}` 로 지금 앱이 설치돼 있는지 묻고, 설치돼 있으면 그 응답의 사업자번호와 같은 매장에 연결한다 ([토스 POS 연결 · 해제](#토스-pos-연결--해제) 3 · 4 와 같은 저장 · 메뉴 불러오기). 토스가 403 · 404(앱을 지움)이거나, 같은 매장이 없거나(가입 전), 이미 연결돼 있거나, 다른 매장이 가진 가맹점이면 아무것도 하지 않는다. 해제한 연동은 이벤트 `createdAt` 이 해제 시각(`disconnected_at`)보다 뒤일 때만 다시 연결한다 (사장님이 직접 해제한 연결을 늦게 온 옛 설치 이벤트가 되살리지 않게, `createdAt` 을 모르면 다시 연결하지 않는다) |
+   | `app.installation.deleted.v1` | 토스에 묻고 앱이 지워져 있을(403 · 404) 때만 해제하지 않은 그 가맹점 연동을 해제한다 (5 와 같다) |
+   | `catalog.item` · `catalog.category` · `catalog.option` 의 `created` · `updated` · `deleted` (`.v1`) | 그 가맹점 연동의 POS 메뉴 다시 불러오기를 **요청만** 하고 바로 200 (Redis 집합 `integration:menu-sync:requested`, 같은 연동은 하나로 합쳐진다). `PosMenuSyncJob` 이 1분마다 요청 전체를 처리 중 집합(`integration:menu-sync:processing`)으로 옮겨 연동마다 한 번 불러오고, 끝나면 처리 중 집합을 지운다 ([POS 메뉴 연결](#pos-메뉴-연결)). 서버가 중간에 죽어 처리 중 요청이 남으면 다음 회차가 되돌려 다시 부른다. 요청 회차는 서버가 여러 대여도 한 대만 돈다 (ShedLock `posMenuSyncRequested`, 정기 회차 `posMenuSync` 와 따로). 불러오는 동안 온 요청은 다음 회차에 또 불러온다. 불러오기 실패는 로그만 (매일 정기 불러오기가 채운다) |
+   | `order.order.completed.v1` · `order.order.cancelled.v1` | `data.orderId` 의 주문을 토스 `GET /merchants/{merchantId}/order/orders/{orderId}` 로 읽어 판매로 저장한다 (매일 수집과 같은 저장이라 중복되지 않는다). 완료 · 취소가 아닌 주문은 저장하지 않는다. 판매 수집 완료일은 바꾸지 않는다 |
+   | 그 밖 (매장 정보 · 다른 주문 단계 · 결제 등) | 건너뛴다 |
+   - 앱 설치 · 삭제는 이벤트 본문이 아니라 토스의 지금 상태를 따른다 (#425 리뷰): 웹훅은 순서가 보장되지 않아서, 삭제 뒤에 늦게 온 설치가 앱을 지운 가맹점을 다시 연결하거나, 다시 설치한 뒤에 늦게 온 삭제가 새 연결을 끊지 않게 한다. 토스 장애면 503 으로 답해 다시 받는다.
+   - 같은 가맹점의 설치 · 삭제는 토스 확인부터 연동 변경까지 가맹점 잠금(Redis `integration:tossplace:merchant-lock:{merchantId}`, 2분, 토큰으로 풀기) 안에서 한 번에 하나만 한다. 이미 잡혀 있으면 기다리지 않고 503 으로 답해 다시 받는다. 토스를 기다리는 동안 DB 트랜잭션을 붙잡지 않으려고 DB 잠금 대신 쓴다.
+   - 로그에는 종류 · 이벤트 ID · 전달 ID · `merchantId` · 칸 이름 구조(값 없음) · 처리 결과만 남긴다. 본문 값은 저장 · 로그하지 않는다 (매장 · 주문 이벤트에 사업자번호 · 전화번호가 있을 수 있다).
 
 ## 토스 판매 수집
 
