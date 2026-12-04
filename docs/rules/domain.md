@@ -61,6 +61,7 @@
 | 연동 | `IntegrationService.getConnections(storeId, IntegrationProvider)` | 매장의 그 종류 연동들의 연결 상태 `List<IntegrationConnectionResponse>` (번호 · 종류 · 상태 · 마지막 동기화 시각, 번호 순). 없으면 빈 목록. 매장 권한은 부르는 쪽이 확인한다 |
 | 연동 | `IntegrationService.salesCompleteThrough(storeId)` | 매장 판매 수집 완료일 → `Optional<LocalDate>` (한국 날짜, #296). 해제하지 않은 모든 POS의 완료일 중 가장 이른 날이다. 대상 없음 · 하나라도 미확인이면 empty. 매장 권한은 부르는 쪽이 확인한다 ([판매 수집 완료일](#판매-수집-완료일)) |
 | 연동 | `IntegrationService.recordSalesCompleteThrough(storeId, integrationId, completeThrough)` | 모든 판매 페이지의 수신·저장 커밋을 확인한 수집기가 완료일을 기록한다 (#296). 같은 매장 POS만, 한국 날짜 어제까지. 연동 행을 잠그는 별도 트랜잭션으로 기록하며 같은 날·오래된 완료일은 건너뛴다. 다른 수집 상태와 마지막 동기화 시각은 바꾸지 않는다 ([판매 수집 완료일](#판매-수집-완료일)) |
+| 연동 | `IntegrationService.posSalesCompleteThrough(storeId, integrationId)` | POS 연동 하나의 판매 수집 완료일 → `Optional<LocalDate>` (#352). 오늘·미래 날짜는 없는 것으로 본다. 토스 판매 수집이 다음 조회 시작점을 정할 때 쓴다. 다른 매장·없는 연동·POS가 아닌 연동은 400 |
 | 메뉴 | `MenuService.resolve(storeId, integrationId, posMenuCode, List<String> optionCodes)` | 그 POS 연동의 연결로 코드 → `menuId` 와 옵션별 `menuId` (못 찾으면 null) |
 | 메뉴 | `MenuService.resolveBaseMenus(storeId, integrationId, Collection<String> posMenuCodes)` | 지금 **기본 메뉴 연결**로 POS 메뉴 코드 여러 개 → `Map<posMenuCode, menuId>` (쿼리 한 번, #99 수요예측 입력). 기본 메뉴 연결 = 옵션 코드 `""` · `MAPPED` · 연결된 메뉴가 이 매장의 기본 메뉴. 연결 안 됨 · 제외 · 옵션 연결 · 없는 코드는 빠진다 (옵션까지 세면 두 번 센다). 판매 중지 메뉴도 넣는다. 기간 집계는 판매에 저장된 `menu_id` 가 아니라 이 메서드로 지금 연결 기준으로 센다 ([매출 집계](#매출-집계) 와 같은 기준). 연동 확인은 부르는 쪽 (`checkPosIntegration`) |
 | 메뉴 | `MenuService.forecastMenus(storeId)` | 수요예측 대상 기본 메뉴 `List<MenuForecastTarget>` (메뉴 번호 · 분류, 번호 순, #267 수요예측 스케줄러용). 옵션 · 삭제 · 판매 중지(`INACTIVE`) 는 빼고 품절(`SOLD_OUT`) 은 넣는다 — `RecipeService.baseUsageByMenu` 와 같은 범위다 (둘 다 `MenuRepository.findOperatingBaseMenus`, #274. 레시피 유무는 보지 않음). 분류를 넣지 않은 메뉴는 `null`. 메뉴가 없으면 빈 목록. 매장 권한은 부르는 쪽이 확인한다 |
@@ -631,7 +632,7 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
 3. 기록 메서드는 수집기가 해당 날까지 모든 페이지를 받고 모든 판매 저장이 커밋된 뒤에만 부른다. 일부 페이지만 받았거나 저장이 실패했으면 완료일을 갱신하지 않는다. 일반 판매 저장 호출만으로 수집 완료를 알 수 없다.
 4. 기록은 `REQUIRES_NEW` 트랜잭션에서 연동 행을 잠그고 최신 값을 읽어 처리한다. 호출하는 쪽은 판매 저장을 먼저 커밋하고 연동 행 잠금을 잡지 않는다. 이 트랜잭션에만 `lock_timeout = 3s`를 적용하며 잠금 획득 시도마다 대기를 제한한다. 시간 초과면 기록을 롤백하고 잠금 예외를 호출자에게 전달한다. 확인된 완료일은 역행하지 않으며 같은 날짜·오래된 날짜로 다시 불러도 변경하지 않는다. 기존 값이 잘못됐거나 오늘·미래면 확인된 과거 완료일로 교체할 수 있다.
 5. 다른 매장·없는 연동·POS가 아닌 연동은 `400 INTEGRATION_INVALID_POS`, 완료일이 null·오늘·미래면 `400 INTEGRATION_INVALID_COMPLETE_THROUGH`다. 매장 소유권은 호출하는 쪽이 확인한다. 해제 후 늦게 끝난 수집의 완료 기록도 받지만 매장 완료일 집계에서는 제외한다.
-6. 기존 `sync_state`의 다른 수집 종류와 `order`의 다른 키를 보존한다. `last_synced_at`과 연동 상태는 바꾸지 않는다. `Integration`은 바뀐 칸만 UPDATE해 먼저 읽어 둔 엔티티의 다른 칸을 저장해도 그사이 커밋된 완료일을 덮지 않는다. 조회는 수요 예측 입력(`AgentForecastInputService.build`)이 부른다. 실제 POS 판매 수집기의 기록 호출 연결은 별도이며, 현재 이 기록 메서드를 자동으로 부르는 수집기는 없다.
+6. 기존 `sync_state`의 다른 수집 종류와 `order`의 다른 키를 보존한다. `last_synced_at`과 연동 상태는 바꾸지 않는다. `Integration`은 바뀐 칸만 UPDATE해 먼저 읽어 둔 엔티티의 다른 칸을 저장해도 그사이 커밋된 완료일을 덮지 않는다. 조회는 수요 예측 입력(`AgentForecastInputService.build`)이 부른다. `PosSalesSyncService`는 토스 주문 목록의 모든 커서 페이지와 판매 저장 성공을 확인한 뒤 어제를 기록한다.
 
 ## 토스 POS 연결 · 해제
 
@@ -707,7 +708,15 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 3. 토스는 같은 이벤트를 두 번 이상 보낼 수 있다(최소 한 번 전달). 이벤트 `id` 를 Redis 에 7일 기억해서 같은 이벤트는 한 번만 받는다. 다시 온 이벤트도 200 으로 답한다. 이벤트 순서는 보장되지 않는다.
 4. 모르는 이벤트 종류도 200 으로 받는다 (토스가 실패로 보고 다시 보내지 않게).
 5. **지금은 받기만 한다.** 받은 이벤트로 연동 · 메뉴 · 판매를 바꾸지 않는다. 로그에는 종류 · 이벤트 ID · 전달 ID · `merchantId` · 칸 이름 구조(값 없음)만 남긴다. 본문 값은 저장 · 로그하지 않는다 (매장 · 주문 이벤트에 사업자번호 · 전화번호가 있을 수 있다).
-6. 아직 하지 않은 것: 앱 설치 → 연동 연결 · 해제 (#351), 카탈로그 → [POS 메뉴 연결](#pos-메뉴-연결) 다시 불러오기 (#312 · #344), 주문 → 판매 수집 (#352).
+6. 웹훅은 판매를 직접 바꾸지 않는다. 주문 판매 수집은 매일 토스 주문 목록 조회로 처리한다 (#352).
+
+## 토스 판매 수집
+
+`PosSalesSyncJob`은 매일 03:00(한국 시간) 해제하지 않은 토스 POS 연동을 수집한다 (#352). `tossPlaceRestClient`로 주문 목록 커서 API를 호출해 완료·취소 주문을 모든 페이지에서 읽는다. 조회 상태는 `orderStates` = `COMPLETED` · `CANCELLED`로 지정한다. 조회 범위는 결제 내역 변동 시각 기준 `from` = 연동의 판매 수집 완료일 다음 날에서 7일 앞의 0시, `to` = 오늘 0시(한국 시간)다. 완료일이 없으면 `from` 없이 처음부터 읽는다. 결제 취소는 결제 내역 변동 시각을 바꾸므로 범위에 들어온다. 결제는 두고 주문만 취소하면 이 시각이 바뀌는지 토스 문서에 없어서 최근 7일을 겹쳐 다시 읽는다. 다시 받은 주문은 판매 저장이 중복 없이 늘어난 취소 수량만 반영한다. 7일보다 늦은 주문 취소는 주문 취소 웹훅(#353)으로 받는다. 이미 어제까지 완료했으면 조회하지 않는다.
+
+판매 입력으로 바꾸지 못한 주문은 그 주문만 건너뛰고 주문 번호를 로그에 남긴다. 다시 받아도 계속 실패하므로 완료일을 막지 않는다. 페이지마다 `SalesService.saveOrders`로 저장한다. 저장하지 못한 주문이 있으면 나머지 페이지는 끝까지 저장하되 완료일을 기록하지 않는다. 응답 전체 모양이 틀리거나 조회가 실패하면 그 자리에서 멈추고 완료일을 기록하지 않는다. 커서가 반복되거나 1,000페이지를 넘어도 실패로 처리한다. 다음 페이지를 읽기 전마다 연동 상태를 다시 확인해 수집 중 해제했으면 더 읽지 않는다.
+
+주문 줄의 `item.title`과 `optionChoices[].option.title`·`title`을 `PosMenuClient`의 코드 함수로 변환한다. 그룹 이름이 없는 선택지는 연결 코드를 추측하지 않고 그 주문을 건너뛴다. `diningOption`의 `HERE`는 `DINE_IN`, `TOGO`·`PICKUP`은 `TAKEOUT`, `DELIVERY`는 `DELIVERY`다 (#358). 주문 줄의 유형이 섞이면 주문 유형은 `UNKNOWN`이다. `CANCELLED`는 모든 줄의 수량을 취소 수량으로 보낸다. 주문 할인(`chargePrice.discountAmount`)과 줄 할인(`appliedDiscounts[].amount`)은 부호와 관계없이 절댓값을 할인액으로 받는다.
 
 ## 매출 집계
 

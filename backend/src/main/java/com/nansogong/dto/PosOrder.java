@@ -13,8 +13,8 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * SalesService.saveOrders 입력: POS 주문 1건. POS 응답 모양(posOrderId · PAID …)에서 이 모양으로 바꾸는 일은
- * 수집하는 쪽이 한다 (이슈 합의). 값이 말이 안 되면 만들 때 IllegalArgumentException:
+ * SalesService.saveOrders 입력: POS 주문 1건. 토스 주문 응답에서 이 모양으로 바꾸는 일은
+ * PosOrderClient 가 한다. 값이 말이 안 되면 만들 때 IllegalArgumentException:
  * 수량 0 · 취소가 수량보다 많음 · 100자 초과 · 음수 금액(옵션 가격 제외) · 음수 줄 금액 · DECIMAL(19,2) 초과 · 소수 셋째 자리 이하.
  * 이런 주문은 다시 보내도 DB 에서 매번 실패하므로 saveOrders 에 넘기기 전에 거른다 (#79 리뷰).
  *
