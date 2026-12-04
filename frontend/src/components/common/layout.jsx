@@ -52,17 +52,17 @@ export function Header({ title, subtitle, eyebrow, back = true, backTo, settings
   ) : title
   return (
     <header
-      className={`sticky top-0 z-30 min-w-0 items-center gap-1 bg-woori-tint px-4 sm:gap-2 sm:px-5 lg:border-b lg:border-woori-blue/10 lg:px-8 ${storeHeader ? 'grid grid-cols-[minmax(0,1fr)_auto] sm:flex' : 'flex'} ${
-        storeHeader ? 'min-h-[94px] py-2 sm:min-h-20' : eyebrow ? 'min-h-[60px] py-2 lg:min-h-20' : 'h-[60px] lg:h-20'
+      className={`sticky top-0 z-30 flex min-w-0 items-center gap-1 bg-woori-tint px-4 sm:gap-2 sm:px-5 lg:border-b lg:border-woori-blue/10 lg:px-8 ${
+        storeHeader ? 'min-h-[76px] py-2 sm:min-h-20' : eyebrow ? 'min-h-[60px] py-2 lg:min-h-20' : 'h-[60px] lg:h-20'
       }`}
     >
       {!storeHeader && backButton}
-      <div className={`min-w-0 flex-col ${storeHeader ? 'contents sm:flex' : 'flex'}`}>
+      <div className={`flex min-w-0 flex-col ${storeHeader ? 'flex-1 gap-0.5 sm:gap-0' : ''}`}>
         {eyebrow && <div className="flex min-w-0 items-center gap-1">{storeHeader && backButton}<div className="min-w-0">{eyebrow}</div></div>}
-        <h1 className={`truncate text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px] ${storeHeader ? 'col-span-2 row-start-2 sm:col-auto sm:row-auto' : ''}`}>{heading}</h1>
+        <h1 className="truncate text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px]">{heading}</h1>
       </div>
       {(actions || settings) && (
-        <div className="relative col-start-2 row-start-1 ml-auto flex shrink-0 items-center gap-0 sm:gap-2">
+        <div className="relative ml-auto flex shrink-0 items-center gap-0 sm:gap-2">
           {/* 휴대폰은 아이콘 사이 간격을 0 으로 (아이콘마다 누르는 영역 44px 은 그대로) — 제목이 잘리지 않게 */}
           {actions}
           {settings && (

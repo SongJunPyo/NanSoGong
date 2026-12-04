@@ -1,22 +1,16 @@
-import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronRight, Cloud, CloudRain, CloudSnow, RotateCw, SlidersHorizontal, Sparkles, Sun } from 'lucide-react'
+import { ChevronRight, SlidersHorizontal, Sparkles } from 'lucide-react'
 import BenefitsTabs from '@/features/coupon/components/BenefitsTabs'
 import { Screen } from '@/components/common/layout'
 import { Button, Card, Eyebrow, H1, H2, KV, P, Pill } from '@/components/common/ui'
 import { AgentSteps } from '@/components/ui/agent-steps'
-import { Sheet } from '@/components/ui/sheet'
-import WeatherAnalysis from '@/features/weather/components/WeatherAnalysis'
+import ManualCouponCard from '@/features/coupon/components/ManualCouponCard'
 import { useCouponReadScope, useCouponSuggest, useCouponSuggestions } from '@/features/coupon/queries'
 import { useMenuNames } from '@/features/coupon/useMenuNames'
 import {
   SUGGESTION_STATUS_LABEL, SUGGESTION_STATUS_TONE, benefitText, calculatedOf, issuesOf, isPrecheckHold, jobFailureMessage, jobSteps,
   marginText, menuText, money, periodText, scheduleText,
 } from '@/features/coupon/promotionModel'
-import { useWeatherNow } from '@/features/weather/queries'
-import { weatherSummary } from '@/utils/weather'
-
-const WEATHER_ICON = { sun: [Sun, 'text-weather-sun'], rain: [CloudRain, 'text-weather-rain'], cloud: [Cloud, 'text-weather-cloud'], snow: [CloudSnow, 'text-weather-cloud'] }
 
 /**
  * 혜택 만들기 (UF-07) — 하단 혜택 탭으로 연다
@@ -49,6 +43,7 @@ function PromotionHub() {
       <H1>{'에이전트가 추천한\n프로모션이에요'}</H1>
 
       <div id="ai-benefit-recommendations" tabIndex={-1} className="scroll-mt-32 outline-none"><SuggestCard suggest={suggest} /></div>
+      <ManualCouponCard />
 
       {list.isError && (
         <Card tone="warn">
@@ -62,8 +57,6 @@ function PromotionHub() {
       )}
       {suggestions.map((s) => <SuggestionCard key={s.suggestionId} suggestion={s} menuNames={menuNames} />)}
 
-      <WeatherCard />
-
       <Card tone="line">
         <div className="flex items-center gap-2">
           <SlidersHorizontal size={18} aria-hidden="true" className="text-ink-sub" />
@@ -73,12 +66,6 @@ function PromotionHub() {
         <Button variant="outline" to="/settings/promotion">프로모션 운영 설정</Button>
       </Card>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button variant="text" to="/benefits/performance">진행 중 · 지난 혜택 성과 보기 ›</Button>
-        <button type="button" disabled={list.isFetching} onClick={() => list.refetch()} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-label font-medium text-ink-sub hover:text-ink focus-visible:outline-2 focus-visible:outline-woori-blue disabled:opacity-50">
-          <RotateCw size={15} aria-hidden="true" />{list.isFetching ? '새로고침 중…' : '목록 새로고침'}
-        </button>
-      </div>
     </>
   )
 }
@@ -142,34 +129,6 @@ function SuggestionCard({ suggestion: s, menuNames }) {
       <span className="flex items-center gap-0.5 self-end text-label font-bold text-woori-deep">
         자세히 보고 결정 <ChevronRight size={16} aria-hidden="true" />
       </span>
-    </Card>
-  )
-}
-
-/** 날씨는 참고 정보 (쿠폰 추천의 입력이 아니다, ai.md 쿠폰 제안) */
-function WeatherCard() {
-  const weather = useWeatherNow()
-  const { w } = weather
-  const [open, setOpen] = useState(false)
-  const [Icon, color] = WEATHER_ICON[w?.kind] ?? WEATHER_ICON.cloud
-  return (
-    <Card tone="line">
-      <H2>오늘 날씨 (참고)</H2>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="flex min-h-12 w-full items-center gap-3 rounded-input bg-woori-tint px-3 py-2.5 text-left hover:bg-woori-tint/70 focus-visible:outline-2 focus-visible:outline-woori-blue"
-      >
-        <Icon size={22} aria-hidden="true" className={`shrink-0 ${color}`} />
-        <span className="min-w-0 flex-1">
-          <span className="block text-label font-bold text-ink">{w ? weatherSummary(w) : weather.isError ? '날씨를 불러오지 못했어요' : '날씨를 불러오고 있어요'}</span>
-          <span className="block text-[13px] text-ink-sub">AI 쿠폰 추천은 날씨를 쓰지 않아요 · 날씨 분석 자세히</span>
-        </span>
-        <ChevronRight size={18} aria-hidden="true" className="shrink-0 text-woori-deep" />
-      </button>
-      <Sheet open={open} onOpenChange={setOpen} title="날씨 데이터 기반 수요 예측" description="매장 주소 기준 · 기상청 예보">
-        {open && <WeatherAnalysis onNavigate={() => setOpen(false)} />}
-      </Sheet>
     </Card>
   )
 }
