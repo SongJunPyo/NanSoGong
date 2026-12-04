@@ -51,6 +51,49 @@ public interface ExecutionRepository extends JpaRepository<Execution, Long> {
             """, nativeQuery = true)
     List<Execution> lockExpiredCouponCreateWaits(@Param("today") LocalDate today, @Param("limit") int limit);
 
+    // ---- 발주 전송 (PURCHASE_ORDER_SEND, #408) ----
+
+    /** 이 발주의 가장 최근 전송 실행 (발주 하나에 하나, 재시도는 같은 행) */
+    Optional<Execution> findFirstByStoreIdAndPurchaseOrderIdAndOperationOrderByIdDesc(Long storeId, Long purchaseOrderId, ExecutionOperation operation);
+
+    /**
+     * 보낼 발주 전송(PENDING, 오래된 것부터 limit 개) 중 주문 방식이 orderMethod 인 발주의 것을 잠근다 (SKIP LOCKED).
+     * 쇼핑몰(BROWSER) 전송은 실행기 쪽(#408 PR 2)이 따로 잡는다
+     */
+    @Query(value = """
+            SELECT e.* FROM execution e JOIN purchase_order p ON p.purchase_order_id = e.purchase_order_id
+            WHERE e.operation = 'PURCHASE_ORDER_SEND' AND e.exec_status = 'PENDING' AND p.order_method = :orderMethod
+            ORDER BY e.execution_id
+            LIMIT :limit
+            FOR UPDATE OF e SKIP LOCKED
+            """, nativeQuery = true)
+    List<Execution> lockPendingPurchaseOrderSends(@Param("orderMethod") String orderMethod, @Param("limit") int limit);
+
+    /** 보내는 중 서버가 멈춰 RUNNING 인 채로 startedBefore 보다 오래된 발주 전송 (주문이 나갔을 수 있다 → 확인으로 돌린다) */
+    @Query(value = """
+            SELECT e.* FROM execution e JOIN purchase_order p ON p.purchase_order_id = e.purchase_order_id
+            WHERE e.operation = 'PURCHASE_ORDER_SEND' AND e.exec_status = 'RUNNING' AND e.executed_at < :startedBefore
+              AND p.order_method = :orderMethod
+            ORDER BY e.execution_id
+            LIMIT :limit
+            FOR UPDATE OF e SKIP LOCKED
+            """, nativeQuery = true)
+    List<Execution> lockStuckPurchaseOrderSends(@Param("orderMethod") String orderMethod, @Param("startedBefore") Instant startedBefore,
+                                                @Param("limit") int limit);
+
+    /** 결과를 확인할 발주 전송: CHECKING 이고, 조회한 적이 없거나 checkedBefore 전에 조회했고, 조회 횟수가 maxChecks 미만 */
+    @Query(value = """
+            SELECT e.* FROM execution e JOIN purchase_order p ON p.purchase_order_id = e.purchase_order_id
+            WHERE e.operation = 'PURCHASE_ORDER_SEND' AND e.exec_status = 'CHECKING' AND p.order_method = :orderMethod
+              AND (e.last_checked_at IS NULL OR e.last_checked_at < :checkedBefore)
+              AND COALESCE((e.runtime_context ->> 'checkCount')::int, 0) < :maxChecks
+            ORDER BY e.execution_id
+            LIMIT :limit
+            FOR UPDATE OF e SKIP LOCKED
+            """, nativeQuery = true)
+    List<Execution> lockPurchaseOrderSendsToCheck(@Param("orderMethod") String orderMethod, @Param("checkedBefore") Instant checkedBefore,
+                                                  @Param("maxChecks") int maxChecks, @Param("limit") int limit);
+
     @Query(value = "SELECT * FROM execution WHERE execution_id = :id FOR UPDATE", nativeQuery = true)
     Optional<Execution> findByIdForUpdate(@Param("id") Long id);
 }

@@ -41,6 +41,9 @@ public class Execution {
     @Column(nullable = false)
     private Long approvalId;
 
+    /** 발주 전송 대상 (PURCHASE_ORDER_SEND, #408) */
+    private Long purchaseOrderId;
+
     private Long couponId;
 
     @Enumerated(EnumType.STRING)
@@ -66,7 +69,11 @@ public class Execution {
     @JdbcTypeCode(SqlTypes.JSON)
     private Map<String, Object> runtimeContext;
 
-    /** 외부 결과 번호 (쿠폰이면 POS 쿠폰 코드) */
+    /** 사장님에게 보여 줄 결과 · 확인된 성공 범위 (발주면 접수 · 거절 줄, #408). 키는 camelCase */
+    @JdbcTypeCode(SqlTypes.JSON)
+    private Map<String, Object> resultSummary;
+
+    /** 외부 결과 번호 (쿠폰이면 POS 쿠폰 코드, 발주면 거래처 주문번호) */
     @Column(length = 100)
     private String externalRef;
 
@@ -98,6 +105,20 @@ public class Execution {
         return e;
     }
 
+    /** 승인한 발주를 거래처에 보내는 실행 (#408). 승인과 같은 트랜잭션에서 만든다 */
+    public static Execution purchaseOrderSend(Long storeId, Long approvalId, Long purchaseOrderId, String idempotencyKey,
+                                              Map<String, Object> requestBody) {
+        Execution e = new Execution();
+        e.storeId = storeId;
+        e.approvalId = approvalId;
+        e.purchaseOrderId = purchaseOrderId;
+        e.operation = ExecutionOperation.PURCHASE_ORDER_SEND;
+        e.idempotencyKey = idempotencyKey;
+        e.status = ExecutionStatus.PENDING;
+        e.requestBody = requestBody;
+        return e;
+    }
+
     // ---- 실행 상태 (#227). 부르는 쪽이 지금 상태를 확인한 뒤 부른다 ----
 
     /** 외부 호출 직전: PENDING → RUNNING */
@@ -112,6 +133,49 @@ public class Execution {
         status = ExecutionStatus.SUCCEEDED;
         this.externalRef = externalRef;
         errorMsg = null;
+        resolvedAt = now;
+    }
+
+    /** 일부만 접수됨 (#408): → PARTIALLY_SUCCEEDED. 확인된 성공 범위는 summary 에 남긴다 */
+    public void partiallySucceed(String externalRef, Map<String, Object> summary, Instant now) {
+        status = ExecutionStatus.PARTIALLY_SUCCEEDED;
+        this.externalRef = externalRef;
+        resultSummary = summary;
+        errorMsg = null;
+        resolvedAt = now;
+    }
+
+    /** 결과 요약을 남긴다 (#408) */
+    public void recordResult(Map<String, Object> summary) {
+        resultSummary = summary;
+    }
+
+    /** CHECKING 결과 조회 한 번 (#408): 횟수 + 1, 마지막 조회 시각. message 가 있으면 안내를 바꾼다 */
+    public void recordCheck(Instant now, String message) {
+        Map<String, Object> context = runtimeContext == null ? new HashMap<>() : new HashMap<>(runtimeContext);
+        context.put("checkCount", checkCount() + 1);
+        runtimeContext = context;
+        lastCheckedAt = now;
+        if (message != null) {
+            errorMsg = trim(message);
+        }
+    }
+
+    /** 사장님이 "다시 확인"을 눌러 자동 확인을 처음부터 다시 한다 (#408): 조회 횟수 0 */
+    public void resetChecks() {
+        Map<String, Object> context = runtimeContext == null ? new HashMap<>() : new HashMap<>(runtimeContext);
+        context.put("checkCount", 0);
+        runtimeContext = context;
+        lastCheckedAt = null;
+    }
+
+    /** 끝내 결과를 모를 때 사장님이 직접 정함 (#408, UF-20): → MANUALLY_CLOSED */
+    public void closeManually(String externalRef, String message, Instant now) {
+        status = ExecutionStatus.MANUALLY_CLOSED;
+        if (externalRef != null) {
+            this.externalRef = externalRef;
+        }
+        errorMsg = trim(message);
         resolvedAt = now;
     }
 

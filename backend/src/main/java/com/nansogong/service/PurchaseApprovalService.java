@@ -28,7 +28,8 @@ import java.util.Set;
 
 /**
  * 발주 추천안 승인 · 보류 · 반려 (#400, 구현-3-10 · 3-11 · 6-3 · 6-4, UF-12 5 ~ 6단계). 쿠폰 결정(CouponApprovalService)과 같은 순서다.
- * 한 트랜잭션: 업무 키 잠금 · 결정 가능 확인(에이전트) → 승인이면 거래처 · payload 확인 → 결정 기록 + 승인 범위(에이전트) → 발주(READY_TO_SEND).
+ * 한 트랜잭션: 업무 키 잠금 · 결정 가능 확인(에이전트) → 승인이면 거래처 · payload 확인 → 결정 기록 + 승인 범위(에이전트) → 발주(READY_TO_SEND)
+ * → 보내기 실행 요청(execution PURCHASE_ORDER_SEND · PENDING, 키 PURCHASE_ORDER_SEND:{업무 키}, #408).
  * - 줄의 도착 예정일이 오늘(KST)보다 앞서면 409 (#403 리뷰 1: 승인 범위 deliverBy 가 이미 지나 P5 에서 반드시 실패한다)
  * - 승인 때 상품을 다시 조회하지 않는다. 가격 · 재고 · 판매자 · 도착일이 바뀐 것은 실제 주문(P5)이 주문 직전에 승인 범위와 대조한다
  * - 필요량이 그사이 바뀌어도 막지 않는다 (사장님이 보고 정한 수량)
@@ -87,7 +88,40 @@ public class PurchaseApprovalService {
                 .toList();
         PurchaseOrderResponse order = purchaseOrderService.createApproved(storeId, supplier.id(), supplier.orderChannel(),
                 record.approvalId(), suggestion.workflowKey(), lines);
+        // 승인 = 이 주문을 보내도 된다는 결정 (#408 정할 것 2). 보내기는 PurchaseOrderSendService(API) · 실행기(BROWSER, #408 PR 2)
+        approvalService.createPurchaseOrderExecution(storeId, record.approvalId(), order.id(), sendKey(suggestion.workflowKey()),
+                sendRequest(order.id(), payload));
         return new Decided(response(suggestionId, record, order), true);
+    }
+
+    /** 보내기 실행 키: 발주 하나에 키 하나 (같은 발주를 두 번 보내지 않는다, #408). 거래처 API 의 Idempotency-Key 로도 쓴다 */
+    static String sendKey(String workflowKey) {
+        return "PURCHASE_ORDER_SEND:" + workflowKey;
+    }
+
+    /**
+     * 보내기 실행 요청 (execution.request_body, #408): 보낼 줄 + 보내기 직전에 대조할 승인 범위.
+     * { purchaseOrderId, supplierId, items[{ itemId, sku(productRef), optionId, qty, sellerName, unitPrice, shippingFee, deliverBy }], maxTotalAmount }
+     */
+    static Map<String, Object> sendRequest(Long purchaseOrderId, PurchaseSuggestionPayload payload) {
+        List<Map<String, Object>> items = payload.items().stream().map(l -> {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("itemId", l.itemId());
+            item.put("sku", l.productRef());
+            item.put("optionId", l.optionId());
+            item.put("qty", l.qty());
+            item.put("sellerName", l.sellerName());
+            item.put("unitPrice", l.unitPrice());
+            item.put("shippingFee", l.shippingFee());
+            item.put("deliverBy", l.expectedArrival().toString());
+            return item;
+        }).toList();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("purchaseOrderId", purchaseOrderId);
+        body.put("supplierId", payload.supplierId());
+        body.put("items", items);
+        body.put("maxTotalAmount", payload.totalAmount());
+        return body;
     }
 
     /** 도착 예정일이 오늘(KST)보다 앞선 줄이 있나. 오늘 도착은 승인한다 */

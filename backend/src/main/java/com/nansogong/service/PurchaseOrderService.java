@@ -73,6 +73,7 @@ public class PurchaseOrderService {
     private final PurchaseSupplierRepository purchaseSupplierRepository;
     private final PurchaseOrderRepository purchaseOrderRepository;
     private final PurchaseOrderItemRepository purchaseOrderItemRepository;
+    private final ApprovalService approvalService;               // 승인 발주의 보내기 실행은 에이전트 · 승인 쪽 service 로만 (#408)
     private final PurchaseReceiptItemRepository purchaseReceiptItemRepository;
 
     /**
@@ -306,11 +307,86 @@ public class PurchaseOrderService {
         String note = blankToNull(reason);
         String closeReason = note == null ? CANCEL_REASON : CANCEL_REASON + ": " + note;
         Instant now = Instant.now();
+        if (order.getApprovalId() != null) {
+            // 승인 발주: 보내기를 멈춘다. 보내는 중 · 결과 확인 중 · 이미 보낸 전송이면 409 (#408)
+            approvalService.stopPurchaseOrderSend(storeId, order.getId(), "발주를 취소해 보내지 않았어요", now);
+        }
         lines.stream().filter(line -> !line.getLineStatus().isFinished()).forEach(line -> line.closeRemaining(closeReason, now));
         order.cancel();
         purchaseOrderRepository.flush();
         log.info("발주 취소 storeId={} purchaseOrderId={}", storeId, order.getId());
         return detail(order);
+    }
+
+    // ---- 승인 발주 보내기 결과 반영 (#408, PurchaseOrderSendService 가 실행 결과와 같은 트랜잭션에서 부른다) ----
+
+    /** 이 매장 발주의 지금 상태 (없으면 404) */
+    @Transactional(readOnly = true)
+    public PurchaseOrderStatus statusOf(Long storeId, Long purchaseOrderId) {
+        return purchaseOrderRepository.findById(purchaseOrderId).filter(o -> o.getStoreId().equals(storeId))
+                .map(PurchaseOrder::getStatus)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "발주를 찾을 수 없습니다: " + purchaseOrderId));
+    }
+
+    /**
+     * 거래처가 접수함 (전부 또는 일부): 보내기 전 · 결과 불명 발주 → ACCEPTED. 거절된 상품 코드(rejectedReasons 의 키)의 줄은 REJECTED
+     * (입고 예정에서 빠짐), 나머지 줄은 ACCEPTED. 다른 상태면 바꾸지 않고 false
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean applySendAccepted(Long storeId, Long purchaseOrderId, String externalOrderRef, Instant orderedAt, LocalDate expectedArrival,
+                                     Map<String, String> rejectedReasons, Instant now) {
+        PurchaseOrder order = lockOrder(storeId, purchaseOrderId);
+        if (order.getStatus() != PurchaseOrderStatus.READY_TO_SEND && order.getStatus() != PurchaseOrderStatus.NEEDS_CHECK) {
+            log.warn("보내기 결과를 반영하지 않음 (상태 {}): purchaseOrderId={}", order.getStatus(), purchaseOrderId);
+            return false;
+        }
+        for (PurchaseOrderItem line : purchaseOrderItemRepository.findByPurchaseOrderIdOrderById(order.getId())) {
+            if (line.getLineStatus().isFinished()) continue;
+            String reason = line.getProductRef() == null ? null : rejectedReasons.get(line.getProductRef());
+            if (reason != null) {
+                line.reject("거래처 거절: " + reason, now);
+            } else {
+                line.accept();
+            }
+        }
+        order.markAccepted(externalOrderRef, orderedAt, expectedArrival);
+        purchaseOrderRepository.flush();
+        return true;
+    }
+
+    /** 보냈는데 결과를 모름: 보내기 전 발주 → NEEDS_CHECK (입고 예정에는 남는다). 다른 상태면 그대로 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void markSendUnknown(Long storeId, Long purchaseOrderId) {
+        PurchaseOrder order = lockOrder(storeId, purchaseOrderId);
+        if (order.getStatus() == PurchaseOrderStatus.READY_TO_SEND) {
+            order.markNeedsCheck();
+        }
+    }
+
+    /**
+     * 주문이 들어가지 않은 것이 확실한 승인 발주를 취소한다: 보내기 전 · 결과 불명 → CANCELED, 끝나지 않은 줄은 닫는다 (입고 예정에서 빠짐).
+     * 범위 불일치 · 품절 · 사장님이 "주문 안 됐어요"로 확인했을 때. 다른 상태면 그대로
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void cancelUnsent(Long storeId, Long purchaseOrderId, String reason, Instant now) {
+        PurchaseOrder order = lockOrder(storeId, purchaseOrderId);
+        if (order.getStatus() != PurchaseOrderStatus.READY_TO_SEND && order.getStatus() != PurchaseOrderStatus.NEEDS_CHECK) {
+            return;
+        }
+        purchaseOrderItemRepository.findByPurchaseOrderIdOrderById(order.getId()).stream()
+                .filter(line -> !line.getLineStatus().isFinished())
+                .forEach(line -> line.closeRemaining(CANCEL_REASON + ": " + reason, now));
+        order.cancel();
+        purchaseOrderRepository.flush();
+    }
+
+    /** 결과를 모르던 주문을 사장님이 "주문됐어요"로 확인함: 결과 불명 → REQUESTED. 다른 상태면 그대로 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void markRequestedByOwner(Long storeId, Long purchaseOrderId, String externalOrderRef, Instant orderedAt) {
+        PurchaseOrder order = lockOrder(storeId, purchaseOrderId);
+        if (order.getStatus() == PurchaseOrderStatus.NEEDS_CHECK) {
+            order.markRequested(externalOrderRef, orderedAt);
+        }
     }
 
     private PurchaseOrder lockOrder(Long storeId, Long purchaseOrderId) {

@@ -51,6 +51,21 @@
       "response": { "status": 202, "fixedDelayMilliseconds": 30000, "jsonBody": { "supplierOrderId": "SO-LATE0001", "status": "ACCEPTED" } }
     },
     {
+      "name": "가상 거래처 - Idempotency-Key 로 주문 찾기 (#408 결과 확인). 기본은 그 키로 접수된 주문 1건",
+      "request": { "method": "GET", "urlPath": "/supplier/v1/orders", "queryParameters": { "idempotencyKey": { "matches": ".+" } } },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Type": "application/json" },
+        "body": "{\"orders\":[{\"supplierOrderId\":\"SO-FOUND001\",\"status\":\"ACCEPTED\",\"idempotencyKey\":\"{{request.query.idempotencyKey}}\",\"expectedArrivalDate\":\"{{now offset='2 days' timezone='Asia/Seoul' format='yyyy-MM-dd'}}\"}]}"
+      }
+    },
+    {
+      "name": "가상 거래처 - Idempotency-Key 로 주문 찾기: 없음 (X-Mock-Scenario: none) → 주문이 들어가지 않은 경우",
+      "priority": 1,
+      "request": { "method": "GET", "urlPath": "/supplier/v1/orders", "headers": { "X-Mock-Scenario": { "equalTo": "none" } } },
+      "response": { "status": 200, "jsonBody": { "orders": [] } }
+    },
+    {
       "name": "가상 거래처 - 주문 상태 조회",
       "request": { "method": "GET", "urlPathPattern": "/supplier/v1/orders/[^/]+" },
       "response": {

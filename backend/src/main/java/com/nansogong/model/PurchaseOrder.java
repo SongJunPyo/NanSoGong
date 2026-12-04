@@ -147,6 +147,32 @@ public class PurchaseOrder {
         }
     }
 
+    // ---- 승인 발주 보내기 결과 (#408). 부르는 쪽이 지금 상태(READY_TO_SEND · NEEDS_CHECK)를 확인한 뒤 부른다 ----
+
+    /** 거래처가 접수함 (전부 또는 일부): → ACCEPTED. 주문 시각 · 거래처 주문번호, 거래처가 알려 준 도착 예정일이 있으면 그 날 */
+    public void markAccepted(String externalOrderRef, Instant orderedAt, LocalDate expectedArrival) {
+        this.status = PurchaseOrderStatus.ACCEPTED;
+        this.externalOrderRef = externalOrderRef;
+        this.orderedAt = orderedAt;
+        if (expectedArrival != null) {
+            this.expectedArrival = expectedArrival;
+        }
+    }
+
+    /** 보냈는데 결과를 모름: → NEEDS_CHECK (입고 예정에는 그대로 남는다, #162 정할 것 12) */
+    public void markNeedsCheck() {
+        this.status = PurchaseOrderStatus.NEEDS_CHECK;
+    }
+
+    /** 결과를 모르던 주문을 사장님이 "주문됐어요"로 확인함: → REQUESTED (직접 발주와 같은 "주문함") */
+    public void markRequested(String externalOrderRef, Instant orderedAt) {
+        this.status = PurchaseOrderStatus.REQUESTED;
+        if (externalOrderRef != null) {
+            this.externalOrderRef = externalOrderRef;
+        }
+        this.orderedAt = orderedAt;
+    }
+
     /** 발주 취소 (#244). 줄은 부르는 쪽이 모두 닫는다. 허용 조건(직접 발주 · 전송 전, 도착 0)은 부르는 쪽이 확인한다 */
     public void cancel() {
         this.status = PurchaseOrderStatus.CANCELED;

@@ -25,6 +25,10 @@ app:
     # 쿠폰 POS 반영 작업(CouponPosSyncJob)도 끈다: 1분마다 돌면 쿠폰 승인 테스트가 확인하는 PENDING 실행을 플러그인 대기로 바꿔 버린다.
     # 규칙은 CouponPosSyncFlowTest 가 CouponPosSyncService 를 직접 불러 확인한다
     pos-sync-job-enabled: false
+  purchase:
+    # 발주 보내기 작업(PurchaseOrderSendJob)도 끈다: 1분마다 돌면 발주 승인 테스트가 확인하는 PENDING 실행을 보내 버린다.
+    # 규칙은 PurchaseOrderSendFlowTest 가 PurchaseOrderSendService 를 직접 불러 확인한다
+    send-job-enabled: false
   forecast:
     # 매일 수요 예측 저장(AgentForecastJob)도 끈다. 규칙은 AgentForecastRunFlowTest · AgentForecastRunServiceTest 가 AgentForecastRunService 를 직접 불러 확인한다
     auto-job-enabled: false

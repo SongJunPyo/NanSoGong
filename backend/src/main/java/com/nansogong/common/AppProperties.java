@@ -28,6 +28,7 @@ public record AppProperties(
         @Valid @NotNull AiService aiService,
         @Valid @NotNull Forecast forecast,
         @Valid @NotNull Coupon coupon,
+        @Valid @NotNull Purchase purchase,
         Tossplace tossplace        // 일부러 @NotNull 없음: secret 이 비어도 서버는 뜨고, 웹훅만 503 이 된다
 ) {
     public record Cors(@NotNull List<String> allowedOrigins) {}
@@ -74,6 +75,9 @@ public record AppProperties(
 
     // 쿠폰 (#227): posSyncJobEnabled = 승인한 쿠폰의 POS 등록 · 결과 확인 작업(CouponPosSyncJob) 등록 여부. 작업은 @ConditionalOnProperty 로 같은 키를 읽는다
     public record Coupon(boolean posSyncJobEnabled) {}
+
+    // 발주 (#408): sendJobEnabled = 승인한 발주를 연동 거래처에 보내고 결과를 확인하는 작업(PurchaseOrderSendJob) 등록 여부. 작업은 @ConditionalOnProperty 로 같은 키를 읽는다
+    public record Purchase(boolean sendJobEnabled) {}
 
     // 수요 예측 (#126): 발주 · 재고 계산이 읽는 demand_forecast 의 model_version
     // autoJobEnabled = 매일 수요 예측 저장 작업(AgentForecastJob, #93)
