@@ -18,16 +18,23 @@ import java.util.Map;
 import java.util.TreeSet;
 
 /**
- * 토스플레이스 웹훅 수신 1단계 (#353): 서명 확인 → 같은 이벤트는 한 번만 → 종류 · 칸 이름 구조만 로그 → 2xx.
- * 받은 이벤트로 연동 · 메뉴 · 판매를 바꾸는 처리는 아직 없다 (#351 · #344 · #352 뒤 2단계).
+ * 토스플레이스 웹훅 수신 (#353): 서명 확인 → 같은 이벤트는 한 번만 → 처리(handle) → 2xx.
+ * 받은 이벤트로 연동 · 메뉴 · 판매를 바꾸는 처리는 아직 없다 (2단계). 지금 handle 은 종류 · 칸 이름 구조만 로그한다.
+ * 중복 표시(Redis)는 처리 중(PROCESSING, 5분) → 성공하면 끝남(DONE, 7일), 실패하면 지운다 (#360 리뷰: 실패한 이벤트의 재전송이 중복으로 버려지지 않게).
+ * Redis 와 DB 는 한 트랜잭션이 아니라서, 처리가 커밋된 뒤 DONE 을 남기기 전에 서버가 죽으면 같은 이벤트를 한 번 더 처리할 수 있다.
+ * 그래서 handle 의 처리는 두 번 해도 결과가 같아야 한다.
  * 본문 값은 저장 · 로그하지 않는다 (매장 · 주문 이벤트에 사업자번호 · 전화번호가 들어 있을 수 있다).
  */
 @Slf4j
 @Service
 public class IntegrationWebhookService {
 
-    /** 토스는 최소 한 번 보내고 재시도 기간을 문서에 적지 않았다. 이 기간 안에 다시 온 같은 이벤트는 건너뛴다 */
+    /** 토스는 최소 한 번 보내고 재시도 기간을 문서에 적지 않았다. 처리를 끝낸 뒤 이 기간 안에 다시 온 같은 이벤트는 건너뛴다 */
     static final Duration DEDUP_TTL = Duration.ofDays(7);
+    /** 처리 중 표시. 처리 도중 서버가 죽어도 이 시간이 지나면 재전송을 다시 처리한다 */
+    static final Duration PROCESSING_TTL = Duration.ofMinutes(5);
+    static final String PROCESSING = "PROCESSING";
+    static final String DONE = "DONE";
     static final String DEDUP_KEY_PREFIX = "integration:webhook:tossplace:";
     /** 토스 이벤트는 크지 않다. 이보다 큰 본문은 서명 확인 전에 413 */
     static final int MAX_BODY_BYTES = 1024 * 1024;
@@ -87,14 +94,30 @@ public class IntegrationWebhookService {
         JsonNode merchant = event.get("merchantId");
         String merchantId = merchant != null && merchant.isIntegralNumber() ? String.valueOf(merchant.asLong()) : null;
 
-        Boolean first = redis.opsForValue().setIfAbsent(DEDUP_KEY_PREFIX + id, type, DEDUP_TTL);
+        String key = DEDUP_KEY_PREFIX + id;
+        Boolean first = redis.opsForValue().setIfAbsent(key, PROCESSING, PROCESSING_TTL);
         if (!Boolean.TRUE.equals(first)) {
-            log.info("토스플레이스 웹훅 중복 건너뜀 type={} webhookId={} deliveryId={}", type, id, safe(deliveryId));
-            return Result.DUPLICATE;
+            if (DONE.equals(redis.opsForValue().get(key))) {
+                log.info("토스플레이스 웹훅 중복 건너뜀 type={} webhookId={} deliveryId={}", type, id, safe(deliveryId));
+                return Result.DUPLICATE;
+            }
+            log.info("토스플레이스 웹훅 처리 중이라 다음 재전송으로 미룸 type={} webhookId={} deliveryId={}", type, id, safe(deliveryId));
+            throw IntegrationWebhookException.inProgress();   // 앞의 처리가 실패할 수 있으니 200 으로 답하지 않는다
         }
+        try {
+            handle(type, id, deliveryId, merchantId, event);
+        } catch (RuntimeException e) {
+            redis.delete(key);
+            throw e;
+        }
+        redis.opsForValue().set(key, DONE, DEDUP_TTL);
+        return Result.RECEIVED;
+    }
+
+    /** 이벤트 처리 (2단계에서 채운다). 두 번 해도 결과가 같아야 한다 */
+    void handle(String type, String id, String deliveryId, String merchantId, JsonNode event) {
         log.info("토스플레이스 웹훅 받음 type={} webhookId={} deliveryId={} merchantId={} createdAt={} shape={}",
                 type, id, safe(deliveryId), merchantId, text(event, "createdAt"), shape(event));
-        return Result.RECEIVED;
     }
 
     /**

@@ -24,6 +24,11 @@ public class IntegrationWebhookException extends BusinessException {
         return new IntegrationWebhookException(HttpStatus.valueOf(413), "INTEGRATION_WEBHOOK_TOO_LARGE", "웹훅 본문이 너무 큽니다");
     }
 
+    /** 같은 이벤트를 다른 요청이 처리하고 있다. 2xx 가 아니라서 토스가 나중에 다시 보낸다 */
+    public static IntegrationWebhookException inProgress() {
+        return new IntegrationWebhookException(HttpStatus.CONFLICT, "INTEGRATION_WEBHOOK_IN_PROGRESS", "같은 웹훅을 처리하고 있습니다");
+    }
+
     /** 서명 secret 이 설정되지 않았다. 503 이면 토스가 나중에 다시 보낼 수 있다 */
     public static IntegrationWebhookException notConfigured() {
         return new IntegrationWebhookException(HttpStatus.SERVICE_UNAVAILABLE, "INTEGRATION_WEBHOOK_NOT_CONFIGURED", "웹훅 수신이 설정되지 않았습니다");
