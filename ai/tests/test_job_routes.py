@@ -108,7 +108,7 @@ def test_sales_analysis_job_is_accepted(client, registry):
     response = client.post("/jobs", json=body(job_type="OPERATIONS_ANALYSIS", **SALES_ANALYSIS_INPUT), headers=AUTH)
 
     assert response.status_code == 202
-    assert registry.get(1).input == SALES_ANALYSIS_INPUT
+    assert registry.get(1).input == {**SALES_ANALYSIS_INPUT, "stage": "COMBINED", "actionTypes": [], "diagnosisJobId": None}
 
 
 HOME_ANALYSIS_INPUT = {"scope": "HOME", "businessDate": "2026-12-02"}
@@ -181,3 +181,20 @@ def test_cancel_job(client):
     assert response.json()["status"] == "CANCELED"
     assert client.post("/jobs/1/cancel", headers=AUTH).json()["status"] == "CANCELED"   # 다시 불러도 같다
     assert client.post("/jobs/2/cancel", headers=AUTH).json()["code"] == "JOB_NOT_FOUND"
+
+
+@pytest.mark.parametrize("stage", ["DIAGNOSIS", "ACTIONS"])
+def test_staged_sales_uses_versioned_intake_without_losing_stage(client, registry, stage):
+    job_input = {**SALES_ANALYSIS_INPUT, "stage": stage}
+    if stage == "ACTIONS":
+        job_input.update(actionTypes=["MENU"], diagnosisJobId=42)
+    job = body(job_type="OPERATIONS_ANALYSIS", **job_input)
+    assert client.post("/jobs/sales-staged", json=job, headers=AUTH).status_code == 202
+    assert client.post("/jobs/sales-staged", json=job, headers=AUTH).status_code == 200
+    assert registry.get(1).input["stage"] == stage
+
+
+def test_staged_sales_intake_does_not_accept_legacy_or_unrelated_jobs(client, registry):
+    for job in [body(), body(job_type="OPERATIONS_ANALYSIS", **SALES_ANALYSIS_INPUT)]:
+        assert client.post("/jobs/sales-staged", json=job, headers=AUTH).status_code == 400
+    assert registry.get(1) is None

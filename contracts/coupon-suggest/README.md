@@ -57,7 +57,7 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 | `precheck` | 사전 점검 결과. `ok: false` 면 `issues` 가 하나 이상이다 |
 | `baseSuggestion` | 재생성 작업일 때 이전 제안 `{ suggestionId, version, status, payload, evidence }`. 아니면 `null`. `payload` 는 그때의 조건(사전 점검 보류였으면 빈 객체), `evidence` 는 그때의 `stage` · `issues` · `validation` |
 
-- 재고 수량은 넣지 않는다. 품목별 현재 재고 조회(#173)가 머지되면 맥락에 넣고 `STOCK_CONFLICT` 를 정의한다.
+- 재고 수량 · 재료 재고 상태는 넣지 않는다. 재고 충돌은 검증의 `STOCK_CONFLICT` 로만 알린다.
 
 사전 점검 코드 (`precheck.issues[].code`)
 
@@ -116,7 +116,7 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 | `PERIOD_CONFLICT` | `activeCoupons` 와 **메뉴 · 날짜 · 요일 · 시간대가 모두 겹침** | 겹친 날짜 안에 두 쿠폰 모두 쓸 수 있는 요일이 있고, 시간대도 겹쳐야 한다 (빈 목록 = 매일 · 하루 종일). 대상 불명(`menuIds: null`) 쿠폰은 판단할 수 없어 보지 않는다 |
 | `EXCLUDED_MENU` | 제외 메뉴가 들어 있음 | `couponSettings.excludedMenuIds` |
 | `EXCLUDED_TIME` | 제외 시간대와 겹침 | `couponSettings.excludedHours` |
-| `STOCK_CONFLICT` | 재고가 부족한 재료를 더 쓰게 됨 | **미정**: #173 머지 뒤 정한다. 그전까지 오지 않는다 |
+| `STOCK_CONFLICT` | 대상 메뉴의 레시피 재료 중 재고가 부족하거나 확인이 필요함 | 메뉴마다 (`menuId`). 재료 재고 상태가 `SHORTAGE`(0 이거나 발주 검토 기준 이하) · `CHECK_NEEDED`(추정 재고 음수)인 재료가 있으면 낸다. `SHORTAGE` 는 추정 재고 + 입고 예정으로 다시 판정해도 부족일 때만 낸다. 재고를 모르거나 기준이 없는 재료 · 레시피가 없는 메뉴는 판단하지 않는다. `message` 에 재료 이름(3개까지, 나머지는 "외 N개") |
 | `COST_UNKNOWN` | 원가를 몰라 손익을 계산할 수 없음 | 임의 값으로 채우지 않는다 |
 | `NO_COUPON_SETTINGS` | 운영 설정 · 목표 · 월 예산이 없음 | 사전 점검과 같은 기준. 검증에서도 내서 예산을 건너뛴 채 통과하지 않게 한다 |
 

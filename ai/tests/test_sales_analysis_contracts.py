@@ -48,8 +48,15 @@ def test_job_input_has_same_fields_as_python_model():
 
     job_input = SalesAnalysisJobInput.model_validate(example)
 
-    assert set(example) == json_names(SalesAnalysisJobInput)
-    assert job_input.model_dump(mode="json") == example     # 접수할 때 이 모양으로 저장 · 비교한다
+    assert set(example) == json_names(SalesAnalysisJobInput) - {"stage", "actionTypes", "diagnosisJobId"}
+    assert job_input.model_dump(mode="json") == {**example, "stage": "COMBINED", "actionTypes": [], "diagnosisJobId": None}
+
+
+@pytest.mark.parametrize("filename", ["diagnosis-job.input.json", "actions-job.input.json"])
+def test_stage_job_contracts_keep_the_selected_topics_and_parent(filename):
+    example = load(filename)
+    stored = SalesAnalysisJobInput.model_validate(example).model_dump(mode="json")
+    assert {key: stored[key] for key in example} == example
 
 
 def test_job_input_without_compare_period_is_accepted():

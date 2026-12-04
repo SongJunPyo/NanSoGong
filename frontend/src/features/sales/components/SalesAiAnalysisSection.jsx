@@ -60,9 +60,9 @@ function AnalysisBody({ period, clipped }) {
         분석 {salesDateRangeLabel(period)} · 비교 {salesDateRangeLabel({ from: period.compareFrom, to: period.compareTo })}.{clipped ? ' 오늘은 매출이 아직 다 들어오지 않아 어제까지 분석해요.' : ''} 서버가 계산한 매출 · 원가 · 비용으로 분석하고, 근무 · 가격 · 발주 · 쿠폰을 자동으로 바꾸지 않아요.
       </p>
       <div className="grid gap-2 sm:grid-cols-2">
-        <Button onClick={start} disabled={busy || view.kind === 'loading'}>
-          <Sparkles size={17} className="mr-1.5" aria-hidden="true" />{view.kind === 'result' ? '다시 분석하기' : 'AI로 원인 분석하기'}
-        </Button>
+        {view.kind !== 'result' && <Button onClick={start} disabled={busy || view.kind === 'loading' || view.kind === 'error' || job?.status === 'SUCCEEDED'}>
+          <Sparkles size={17} className="mr-1.5" aria-hidden="true" />AI로 원인 분석하기
+        </Button>}
         <Button variant="outline" to="/orders/recommendation">매출 기반 AI 발주 추천 보기 ›</Button>
       </div>
 

@@ -36,6 +36,9 @@ public interface IntegrationRepository extends JpaRepository<Integration, Long> 
      */
     Optional<Integration> findByProviderAndExternalStoreId(IntegrationProvider provider, String externalStoreId);
 
+    /** 토스 POS 플러그인 키(SHA-256 16진수)로 연동 하나 (#393). 키는 연동마다 달라 많아야 하나다 */
+    Optional<Integration> findByPluginKeyHash(String pluginKeyHash);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select i from Integration i where i.provider = :provider and i.externalStoreId = :externalStoreId")
     Optional<Integration> findByProviderAndExternalStoreIdForUpdate(@Param("provider") IntegrationProvider provider,

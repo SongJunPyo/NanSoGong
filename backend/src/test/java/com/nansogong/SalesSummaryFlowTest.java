@@ -84,6 +84,105 @@ class SalesSummaryFlowTest {
     // ---- 기간 매출 ----
 
     @Test
+    void 기간결제는_분할결제와_여러판매줄을_중복없이_집계하고_환불은_원주문일에_반영한다() throws Exception {
+        periodPayment("A", "p1", 6000, false);
+        periodPayment("A", "p2", 2000, false);
+        periodPayment("B", "p3", 5000, true);
+        periodPayment("C", "p4", 9000, false);
+        periodPayment("D", "p5", 1000, false);
+        for (int i = 0; i < 2; i++) call(get(base + "/summary").param("from", "2026-11-02").param("to", "2026-11-02")
+                .param("compareFrom", "2026-11-03").param("compareTo", "2026-11-03"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.payments.basis").value("STORED_POS_PAYMENT_RECORDS"))
+                .andExpect(jsonPath("$.payments.totals.status").value("RECEIVED"))
+                .andExpect(jsonPath("$.payments.totals.orderCount").value(3))
+                .andExpect(jsonPath("$.payments.totals.recordCount").value(4))
+                .andExpect(jsonPath("$.payments.totals.paymentAmount").value(17000))
+                .andExpect(jsonPath("$.payments.totals.refundAmount").value(5000))
+                .andExpect(jsonPath("$.payments.comparison.totals.paymentAmount").value(1000))
+                .andExpect(jsonPath("$.payments.comparison.paymentAmount.amount").value(16000))
+                .andExpect(jsonPath("$.payments.comparison.paymentAmount.rate").value(1600.0))
+                .andExpect(jsonPath("$.payments.comparison.refundAmount.rate").value(nullValue()));
+    }
+
+    @Test
+    void 결제기록_미수신과_일부수신과_실제0원은_서로다르다() throws Exception {
+        var request = get(base + "/summary").param("from", "2026-11-02").param("to", "2026-11-02");
+        call(request).andExpect(jsonPath("$.payments.totals.status").value("NOT_RECEIVED"))
+                .andExpect(jsonPath("$.payments.totals.paymentAmount").value(nullValue()));
+        periodPayment("A", "p1", 0, false);
+        call(get(base + "/summary").param("from", "2026-11-02").param("to", "2026-11-02"))
+                .andExpect(jsonPath("$.payments.totals.status").value("PARTIAL"))
+                .andExpect(jsonPath("$.payments.totals.paymentAmount").value(nullValue()));
+        periodPayment("B", "p2", 0, false);
+        periodPayment("C", "p3", 0, false);
+        call(get(base + "/summary").param("from", "2026-11-02").param("to", "2026-11-02"))
+                .andExpect(jsonPath("$.payments.totals.status").value("RECEIVED"))
+                .andExpect(jsonPath("$.payments.totals.paymentAmount").value(0))
+                .andExpect(jsonPath("$.payments.totals.refundAmount").value(0));
+    }
+
+    @Test
+    void 부분환불이나_취소시각이_확인되지않으면_판매취소액으로_대신하지않는다() throws Exception {
+        periodPayment("A", "p1", 8000, false);
+        periodPayment("B", "p2", 5000, true);
+        periodPayment("C", "p3", 9000, false);
+        jdbc.update("UPDATE sales_payment SET canceled_at=null WHERE store_id=? AND external_payment_id='p2'", storeId);
+        call(get(base + "/summary").param("from", "2026-11-02").param("to", "2026-11-02"))
+                .andExpect(jsonPath("$.payments.totals.status").value("UNVERIFIED"))
+                .andExpect(jsonPath("$.payments.totals.refundAmount").value(nullValue()));
+        jdbc.update("UPDATE sales_payment SET canceled_at=approved_at WHERE store_id=? AND external_payment_id='p2'", storeId);
+        jdbc.update("UPDATE sales_order SET status='PARTIALLY_REFUNDED' WHERE store_id=? AND external_order_id='A'", storeId);
+        call(get(base + "/summary").param("from", "2026-11-02").param("to", "2026-11-02"))
+                .andExpect(jsonPath("$.payments.totals.status").value("UNVERIFIED"))
+                .andExpect(jsonPath("$.payments.totals.paymentAmount").value(nullValue()));
+    }
+
+    private void periodPayment(String order, String payment, int amount, boolean canceled) {
+        jdbc.update("""
+                INSERT INTO sales_payment(store_id,sales_order_id,external_payment_id,method,amount,approved_at,status,canceled_at)
+                SELECT store_id,sales_order_id,?,'CARD',?,ordered_at,?,
+                       CASE WHEN ? THEN TIMESTAMPTZ '2026-11-10 12:00:00+09' END
+                FROM sales_order WHERE store_id=? AND external_order_id=?
+                """, payment, amount, canceled ? "CANCELED" : "APPROVED", canceled, storeId, order);
+    }
+
+    @Test
+    void 판매유형은_취소를_제외한_주문수이며_여러줄과_다른매장을_중복집계하지_않는다() throws Exception {
+        jdbc.update("UPDATE sales_order SET order_type='DINE_IN' WHERE store_id=? AND external_order_id='A'", storeId);
+        jdbc.update("UPDATE sales_order SET order_type='TAKEOUT' WHERE store_id=? AND external_order_id='C'", storeId);
+        jdbc.update("UPDATE sales_order SET order_type='DELIVERY' WHERE store_id=? AND external_order_id='D'", storeId);
+        jdbc.update("UPDATE sales_order SET order_type='UNKNOWN' WHERE store_id=? AND external_order_id='B'", storeId);
+        call(get(base + "/summary").param("from", "2026-11-01").param("to", "2026-11-05"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.overview.orderTypes[0].type").value("DINE_IN"))
+                .andExpect(jsonPath("$.overview.orderTypes[0].orderCount").value(1))
+                .andExpect(jsonPath("$.overview.orderTypes[0].share").value(33.3))
+                .andExpect(jsonPath("$.overview.orderTypes[1].orderCount").value(1))
+                .andExpect(jsonPath("$.overview.orderTypes[2].orderCount").value(1))
+                .andExpect(jsonPath("$.overview.orderTypes[3].orderCount").value(0));
+        jdbc.update("UPDATE sales_order SET order_type='UNKNOWN' WHERE store_id=? AND external_order_id='D'", storeId);
+        call(get(base + "/summary").param("from", "2026-11-03").param("to", "2026-11-03"))
+                .andExpect(jsonPath("$.overview.orderTypes[3].orderCount").value(1))
+                .andExpect(jsonPath("$.overview.orderTypes[3].share").value(100));
+    }
+
+    @Test
+    void 평균은_수신된날만_나누며_실제0과_미수신을_구분한다() throws Exception {
+        call(get(base + "/summary").param("from", "2026-11-01").param("to", "2026-11-05"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.overview.receivedDays").value(3))
+                .andExpect(jsonPath("$.overview.hourAverages[9].salesAmount").value(2833))
+                .andExpect(jsonPath("$.overview.hourAverages[9].orderCount").value(0.3))
+                .andExpect(jsonPath("$.overview.weekdayAverages[0].salesAmount").value(17500))
+                .andExpect(jsonPath("$.overview.weekdayAverages[2].salesAmount").value(0))
+                .andExpect(jsonPath("$.overview.weekdayAverages[3].salesAmount").value(nullValue()));
+        call(get(base + "/summary").param("from", "2026-11-06").param("to", "2026-11-07"))
+                .andExpect(jsonPath("$.overview.orderTypes", hasSize(0)))
+                .andExpect(jsonPath("$.overview.hourAverages[0].salesAmount").value(nullValue()))
+                .andExpect(jsonPath("$.overview.receivedDays").value(0));
+    }
+
+    @Test
     void 기간_합계는_취소를_비율로_빼고_전부_취소된_주문은_건수에서_뺀다() throws Exception {
         call(get(base + "/summary").param("from", "2026-11-01").param("to", "2026-11-05"))
                 .andExpect(status().isOk())

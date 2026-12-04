@@ -5,10 +5,10 @@ import {
   salesComparisonRange, salesConnectionNotice, salesDayLabel, salesDefaultRange, salesExpenseNotice, salesGapPath, salesOverviewRangeError, salesReceivedLabel, SALES_GROUP_BY_ITEMS, trimSalesHours,
 } from './salesModel.js'
 
-test('매출 현황 기본 기간은 월·연도·윤년 경계에도 오늘 포함 최근 7일', () => {
-  assert.deepEqual(salesDefaultRange('2026-12-02'), { from: '2026-11-26', to: '2026-12-02' })
-  assert.deepEqual(salesDefaultRange('2027-01-02'), { from: '2026-12-27', to: '2027-01-02' })
-  assert.deepEqual(salesDefaultRange('2024-03-01'), { from: '2024-02-24', to: '2024-03-01' })
+test('매출 현황 기본 기간은 월·연도·윤년 경계에도 오늘 하루', () => {
+  assert.deepEqual(salesDefaultRange('2026-12-02'), { from: '2026-12-02', to: '2026-12-02' })
+  assert.deepEqual(salesDefaultRange('2027-01-02'), { from: '2027-01-02', to: '2027-01-02' })
+  assert.deepEqual(salesDefaultRange('2024-03-01'), { from: '2024-03-01', to: '2024-03-01' })
 })
 
 test('비교 기간: 어제 · 지난주 같은 요일 · 지난달 같은 날 · 직접 지정은 바로 앞 같은 길이', () => {
@@ -18,16 +18,16 @@ test('비교 기간: 어제 · 지난주 같은 요일 · 지난달 같은 날 �
   assert.deepEqual(salesComparisonRange({ from: '2026-11-11', to: '2026-11-20' }, 'custom'), { from: '2026-11-01', to: '2026-11-10' })
 })
 
-test('매출 현황은 날짜·시간대만 제공하고 30일 이상은 캘린더로 안내', () => {
+test('기본 날짜·시간대 항목과 매출 조회의 최대 366일 검증', () => {
   assert.deepEqual(SALES_GROUP_BY_ITEMS, [{ value: 'HOUR', label: '시간대' }, { value: 'DAY', label: '날짜' }])
   for (const days of [1, 7, 8, 29]) {
     assert.equal(salesOverviewRangeError({ from: '2026-11-01', to: `2026-11-${String(days).padStart(2, '0')}` }), '')
   }
-  assert.match(salesOverviewRangeError({ from: '2026-11-01', to: '2026-11-30' }), /30일 이상.*매출 캘린더/)
-  assert.match(salesOverviewRangeError({ from: '2026-11-01', to: '2026-12-01' }), /매출 캘린더/)
-  assert.match(salesOverviewRangeError({ from: '2025-01-01', to: '2026-12-01' }), /매출 캘린더/)
+  assert.equal(salesOverviewRangeError({ from: '2026-11-01', to: '2026-11-30' }), '')
+  assert.equal(salesOverviewRangeError({ from: '2026-11-01', to: '2026-12-01' }), '')
+  assert.match(salesOverviewRangeError({ from: '2025-01-01', to: '2026-12-01' }), /366/)
   assert.equal(salesOverviewRangeError({ from: '2024-02-01', to: '2024-02-29' }), '')
-  assert.match(salesOverviewRangeError({ from: '2024-02-01', to: '2024-03-01' }), /매출 캘린더/)
+  assert.equal(salesOverviewRangeError({ from: '2024-02-01', to: '2024-03-01' }), '')
   assert.match(salesOverviewRangeError({ from: '2026-12-02', to: '2026-12-01' }), /빠를/)
   assert.match(salesOverviewRangeError({ from: '2026-02-29', to: '2026-03-01' }), /올바른/)
   assert.match(salesOverviewRangeError({ from: '', to: '' }), /모두/)

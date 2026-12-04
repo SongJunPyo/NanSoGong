@@ -20,9 +20,10 @@ import java.time.LocalDate;
 import java.util.Collection;
 
 /**
- * 발주 (purchase_order 표). 지금은 사장님이 밖에서 이미 주문한 내용을 등록하는 직접 발주(MANUAL)만 만든다.
+ * 발주 (purchase_order 표). 사장님이 밖에서 이미 주문한 내용을 등록하는 직접 발주(MANUAL)와,
+ * AI 발주 제안을 승인해 만든 승인 발주(READY_TO_SEND, #400 · #162 P4. 보내기는 P5)가 있다.
  * 결제 상태는 주문 상태와 따로 본다. 직접 발주는 앱이 결제를 확인하지 않아 UNKNOWN 이고, 확인 없이 PAID 로 바꾸지 않는다.
- * paid_amount · paid_at · approval_id 는 결제 확인 · 승인 실행 기능을 만들 때 매핑한다 (지금은 NULL:
+ * paid_amount · paid_at 은 결제 확인 기능을 만들 때 매핑한다 (지금은 NULL:
  * 미결제면 둘 다 NULL 이어야 한다는 docs/rules/db.md 규칙을 지킨다).
  */
 @Entity
@@ -74,7 +75,10 @@ public class PurchaseOrder {
     @Column(length = 100)
     private String externalOrderRef;
 
-    /** 한 발주 업무의 식별자 (전역 UNIQUE). 직접 발주는 MANUAL:{storeId}:{Idempotency-Key} */
+    /** 승인 발주의 승인 (approval). 직접 발주는 null */
+    private Long approvalId;
+
+    /** 한 발주 업무의 식별자 (전역 UNIQUE). 직접 발주는 MANUAL:{storeId}:{Idempotency-Key}, 승인 발주는 제안의 업무 키 (승인 하나에 발주 하나) */
     @Column(nullable = false, length = 64)
     private String workflowKey;
 
@@ -101,6 +105,27 @@ public class PurchaseOrder {
         order.orderedAt = orderedAt;
         order.expectedArrival = expectedArrival;
         order.externalOrderRef = externalOrderRef;
+        order.workflowKey = workflowKey;
+        return order;
+    }
+
+    /**
+     * 승인 발주 (#400): 아직 보내지 않았으므로 READY_TO_SEND, 결제 전이므로 PENDING. 주문 시각은 보낼 때(P5) 정한다.
+     * 끝나지 않은 발주라 입고 예정에 들어간다 (승인 뒤 다시 추천받아도 같은 양이 또 나오지 않게)
+     */
+    public static PurchaseOrder approved(Long storeId, Long supplierId, PurchaseOrderChannel orderMethod, Long approvalId,
+                                         BigDecimal subtotal, BigDecimal shippingFee, LocalDate expectedArrival, String workflowKey) {
+        PurchaseOrder order = new PurchaseOrder();
+        order.storeId = storeId;
+        order.supplierId = supplierId;
+        order.orderMethod = orderMethod;
+        order.status = PurchaseOrderStatus.READY_TO_SEND;
+        order.subtotal = subtotal;
+        order.shippingFee = shippingFee;
+        order.totalAmount = subtotal.add(shippingFee);
+        order.paymentStatus = PurchasePaymentStatus.PENDING;
+        order.approvalId = approvalId;
+        order.expectedArrival = expectedArrival;
         order.workflowKey = workflowKey;
         return order;
     }

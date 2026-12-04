@@ -252,6 +252,7 @@ class SalesAnalysisHandler:
             "job_id": start.job_id,
             "period": {"from": job_input["from"], "to": job_input["to"]},
             "compare_period": compare,
+            "workflow_request": {key: job_input[key] for key in ("stage", "actionTypes", "diagnosisJobId")},
         }
 
     def result(self, state: dict[str, Any]) -> JobResult:

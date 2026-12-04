@@ -17,14 +17,14 @@ export const SALES_GROUP_BY_ITEMS = [
   { value: 'DAY', label: '날짜' },
 ]
 
-/** 한국 오늘을 포함한 최근 7일. 월·연도 경계에서도 정확히 7일이다. */
+/** 매출 현황의 기본은 한국 오늘 하루다. */
 export function salesDefaultRange(today) {
-  return { from: addDays(today, -6), to: today }
+  return { from: today, to: today }
 }
 
-/** 매출 현황 화면만 최대 29일로 제한한다. 다른 조회 API의 366일 계약은 유지한다. */
+/** 연간 조회를 포함해 서버와 같은 양끝 포함 최대 366일이다. */
 export function salesOverviewRangeError(range) {
-  return cashflowRangeError(range, { maxDays: 29, limitMessage: '30일 이상은 입력할 수 없어요. 매출 캘린더에서 확인해 주세요.' })
+  return cashflowRangeError(range)
 }
 
 /**

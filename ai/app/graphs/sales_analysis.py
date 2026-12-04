@@ -45,12 +45,12 @@ from langchain_core.exceptions import ModelRefusalError, OutputParserException
 from langchain_core.language_models import BaseChatModel
 from langgraph.graph import END, START, StateGraph
 
-from app.clients.spring import SpringClient
-from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisDraft, SalesAnalysisResult
+from app.clients.spring import SpringClient, SpringRejected
+from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisDraft, SalesAnalysisResult, SalesAnalysisWorkflow
 from app.prompts import render
 
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "sales-analysis/3"              # 2: 증감 방향 검사 (#346) / 3: "금액(비율) 늘었습니다" 꼴도 검사 (#366)
+GRAPH_VERSION = "sales-analysis/4"              # 2: 증감 방향 검사 (#346) / 3: "금액(비율) 늘었습니다" 꼴도 검사 (#366)
 MAX_REVISIONS = 2                               # 검사에 걸렸을 때 다시 쓰게 하는 횟수 (쿠폰 제안과 같다)
 NONE = "(없음)"
 DAY_COUNT_NAMES = frozenset({"days", "receivedDays", "compareDays"})    # 맥락에서 일수를 담은 칸
@@ -235,6 +235,20 @@ def draft_problems(draft: SalesAnalysisDraft, context: dict[str, Any]) -> list[s
     signs = change_signs(context)
     pending = {s["suggestionId"]: s["suggestionType"] for s in context["pendingSuggestions"]}
     problems: list[str] = []
+    workflow = context.get("workflow") or {}
+    if context["sales"]["period"].get("receivedDays") == 0:
+        if draft.causes:
+            problems.append("판매 자료가 없으면 원인 설명을 비웁니다")
+        if any(action.type != "REVIEW" for action in draft.actions):
+            problems.append("판매 자료가 없으면 REVIEW 보완 안내만 작성합니다")
+    if workflow.get("stage") == "DIAGNOSIS" and (len(draft.causes) > 3 or draft.actions):
+        problems.append("원인 진단은 원인 세 개 이하와 빈 actions 만 작성합니다")
+    if workflow.get("stage") == "ACTIONS":
+        if draft.causes:
+            problems.append("운영 제안 단계에는 causes 를 비웁니다")
+        allowed_types = set(workflow.get("actionTypes", [])) | {"REVIEW"}
+        if any(action.type not in allowed_types for action in draft.actions):
+            problems.append("선택한 주제의 운영 제안만 작성합니다")
 
     # 칸은 줄바꿈으로 잇는다 (앞 칸 끝의 숫자에 뒤 칸 첫 낱말이 붙어 증감 방향으로 읽히지 않게)
     texts = [(f"원인 {i}", f"{cause.observed}\n{cause.basis}") for i, cause in enumerate(draft.causes, 1)]
@@ -310,8 +324,18 @@ def build_prompt(
             previous=previous.model_dump_json(),
             problems="\n".join(f"- {problem}" for problem in problems),
         )
+    workflow = context.workflow
+    if workflow and workflow.stage == "DIAGNOSIS":
+        task_rules = render("sales-diagnosis")
+    elif workflow and workflow.stage == "ACTIONS":
+        task_rules = render("sales-actions", action_types=", ".join(workflow.action_types),
+                            diagnosis="\n".join(f"- {cause.get('observed', '')} ({cause.get('basis', '')})"
+                                                 for cause in workflow.diagnosis_causes) or NONE)
+    else:
+        task_rules = render("sales-analysis-task")
     return render(
         "sales-analysis",
+        task_rules=task_rules,
         feedback=feedback,
         figures="\n".join(f"{key}: {json.dumps(value, ensure_ascii=False)}" for key, value in figures.items()),
         missing="\n".join(_missing_line(code) for code in context.sales.missing) or NONE,
@@ -358,6 +382,7 @@ class AnalysisState(TypedDict, total=False):
     job_id: int
     period: dict[str, str]                      # { "from", "to" }
     compare_period: dict[str, str] | None       # 비교 기간이 없으면 None
+    workflow_request: dict[str, Any]            # 접수한 단계·주제·진단 (구버전 Spring 응답으로 통합 생성하지 않음)
     # 단계를 지나며 채워지는 값
     context: dict[str, Any]
     draft: dict[str, Any]
@@ -371,6 +396,13 @@ def build_sales_analysis_graph(spring: SpringClient, writer: AnalysisWriter, che
 
     def load_context(state: AnalysisState) -> dict:
         context = spring.get_sales_analysis_context(state["job_id"])
+        expected = state.get("workflow_request")
+        workflow = context.workflow or SalesAnalysisWorkflow()
+        if expected and (workflow.stage != expected["stage"]
+                         or sorted(workflow.action_types) != sorted(expected["actionTypes"])
+                         or workflow.diagnosis_job_id != expected["diagnosisJobId"]):
+            # 롤백된 Spring이 workflow를 생략해도 COMBINED로 유료 생성하지 않는다.
+            raise SpringRejected("매출 분석 맥락의 단계 계약이 접수한 작업과 다릅니다")
         return {"context": context.model_dump(mode="json"), "revisions": 0}
 
     def generate(state: AnalysisState) -> dict:
