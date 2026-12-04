@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { analysisAnnouncement, canRequestAnalysis, homeAnalysisView, jobFailureMessage, missingLabel, nextWatchedJobId, staleMessage, suggestionLink, suggestionLinkNote, suggestionTypes, topTasks } from './homeAnalysisModel.js'
+import { analysisAnnouncement, canRequestAnalysis, homeAnalysisView, jobFailureMessage, missingLabel, nextWatchedJobId, staleMessage, suggestionLink, suggestionTypes, topTasks } from './homeAnalysisModel.js'
 
 const result = {
   dataAsOf: '2026-12-04T14:07:25+09:00', businessDate: '2026-12-04', summary: ['발주 제안 1건이 결정을 기다려요'],
@@ -67,10 +67,7 @@ test('지켜본 작업을 확인하지 못하면 진행 중으로 보지 않는�
 
 test('제안 링크는 유형별 검토 화면으로만 가고 가리키는 제안이 없으면 null', () => {
   assert.equal(suggestionLink('COUPON', 7), '/promotions/7')
-  // 발주는 서버 제안 검토 화면이 없어(목업 화면) 링크 없이 안내만
-  assert.equal(suggestionLink('PURCHASE', 7), null)
-  assert.match(suggestionLinkNote('PURCHASE'), /준비 중/)
-  assert.equal(suggestionLinkNote('COUPON'), '')
+  assert.equal(suggestionLink('PURCHASE', 7), '/orders/recommendation')
   assert.equal(suggestionLink('MENU', 7), '/menu/recommendations?suggestionId=7')
   assert.equal(suggestionLink('RECEIVING', null), null)
   assert.equal(suggestionLink(undefined, 7), null)

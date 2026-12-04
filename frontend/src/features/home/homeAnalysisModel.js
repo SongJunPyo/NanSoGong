@@ -129,18 +129,16 @@ export const labelOf = (labels, code) => (code ? labels[code] ?? code : '')
 
 /**
  * 제안 검토 화면 주소. 쿠폰은 추천 상세(주소의 id = 제안 번호), 메뉴는 추천 화면의 검토 창(`?suggestionId=`, 판매 분석과 같은 주소).
- * 발주는 서버 제안을 보여 주는 검토 화면이 아직 없어(`/orders/recommendation` 은 목업 자료) 링크를 만들지 않는다 (PR #431 리뷰).
+ * 발주 화면(`/orders/recommendation`)은 제안 번호를 받지 않아 첫 쪽으로 간다 (아직 목업 자료를 보여 준다. 매출 분석과 같은 주소).
  * 이동만 하고 승인 · 실행은 각 화면에서 사장님이 한다. 가리키는 제안이 없으면 null
  */
 export function suggestionLink(type, suggestionId) {
   if (!suggestionId) return null
   if (type === 'COUPON') return `/promotions/${encodeURIComponent(suggestionId)}`
+  if (type === 'PURCHASE') return '/orders/recommendation'
   if (type === 'MENU') return `/menu/recommendations?suggestionId=${encodeURIComponent(suggestionId)}`
   return null
 }
-
-/** 링크가 없는 제안에 붙일 안내 (발주만. 그 밖에는 빈 문자열) */
-export const suggestionLinkNote = (type) => (type === 'PURCHASE' ? '발주 검토 화면은 준비 중이에요' : '')
 
 /**
  * 제안 충돌은 제안 번호만 준다 (유형 없음). 받아 둔 결정 대기 제안 목록에서 유형을 찾는다.

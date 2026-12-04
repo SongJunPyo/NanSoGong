@@ -5,7 +5,7 @@ import { Skeleton } from '@/components/ui/loading'
 import { homeTimestamp } from '@/features/home/homeModel'
 import {
   CONFLICT_KIND_LABEL, TASK_TYPE_LABEL, URGENCY_LABEL, analysisAnnouncement, canRequestAnalysis, homeAnalysisView, jobProgressLabel,
-  labelOf, missingLabel, staleMessage, statusText, suggestionLink, suggestionLinkNote, topTasks,
+  labelOf, missingLabel, staleMessage, statusText, suggestionLink, topTasks,
 } from '@/features/home/homeAnalysisModel'
 
 const CARD_TASKS = 3
@@ -21,7 +21,6 @@ function TaskRow({ task }) {
     </span>
     <span className="mt-1 block text-label font-bold text-ink">{task.title}</span>
     <span className="block text-caption text-ink-sub">{task.reason}</span>
-    {task.suggestionId && suggestionLinkNote(task.type) && <span className="mt-0.5 block text-[11px] text-ink-sub">{suggestionLinkNote(task.type)}</span>}
   </>
   return to
     ? <Link to={to} className="flex min-h-14 items-center gap-2 rounded-input border border-line px-3 py-2 hover:bg-woori-tint"><span className="min-w-0 flex-1">{body}</span><ChevronRight size={16} aria-hidden="true" className="shrink-0 text-woori-deep" /></Link>
@@ -29,8 +28,7 @@ function TaskRow({ task }) {
 }
 
 function ConflictRow({ conflict, types }) {
-  const type = types?.get(conflict.suggestionId)
-  const to = suggestionLink(type, conflict.suggestionId)
+  const to = suggestionLink(types?.get(conflict.suggestionId), conflict.suggestionId)
   const related = conflict.relatedSuggestionId
   const body = <>
     <span className="text-[11px] font-bold text-warning">{labelOf(CONFLICT_KIND_LABEL, conflict.kind)}</span>
@@ -39,7 +37,6 @@ function ConflictRow({ conflict, types }) {
       제안 #{conflict.suggestionId}{statusText(conflict.suggestionStatus) && ` (${statusText(conflict.suggestionStatus)})`}
       {related && ` · 제안 #${related}${statusText(conflict.relatedSuggestionStatus) ? ` (${statusText(conflict.relatedSuggestionStatus)})` : ''}`}
     </span>
-    {suggestionLinkNote(type) && <span className="mt-0.5 block text-[11px] text-ink-sub">{suggestionLinkNote(type)}</span>}
   </>
   return to
     ? <Link to={to} className="flex min-h-14 items-center gap-2 rounded-input border border-line px-3 py-2 hover:bg-woori-tint"><span className="min-w-0 flex-1">{body}</span><ChevronRight size={16} aria-hidden="true" className="shrink-0 text-woori-deep" /></Link>
