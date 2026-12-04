@@ -42,14 +42,14 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
     @Query(value = """
             SELECT so.order_type AS "orderType", COUNT(*) AS "orderCount"
             FROM sales_order so
-            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to
+            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to AND so.ordered_at <= :asOf
               AND EXISTS (SELECT 1 FROM sales_order_item i
                           WHERE i.sales_order_id = so.sales_order_id AND i.store_id = :storeId
-                            AND i.quantity > i.canceled_quantity)
+                            AND i.quantity > (CASE WHEN so.canceled_at > :asOf THEN 0 ELSE i.canceled_quantity END))
             GROUP BY so.order_type
             """, nativeQuery = true)
     List<OrderTypeCount> countByOrderType(@Param("storeId") Long storeId, @Param("from") LocalDate from,
-                                        @Param("to") LocalDate to);
+                                        @Param("to") LocalDate to, @Param("asOf") Instant asOf);
 
     interface OrderTypeCount {
         String getOrderType();
@@ -59,44 +59,46 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
     /** 영업일(business_date)별 합계. 판매가 한 건이라도 있는 날만 나온다 (전부 취소된 날 포함) */
     @Query(value = """
             SELECT to_char(so.business_date, 'YYYY-MM-DD') AS "bucket",
-                   SUM(soi.amount * (soi.quantity - soi.canceled_quantity) / soi.quantity) AS "salesAmount",
+                   SUM(soi.amount * (soi.quantity - (CASE WHEN so.canceled_at > :asOf THEN 0 ELSE soi.canceled_quantity END)) / soi.quantity) AS "salesAmount",
                    SUM(soi.amount) AS "grossAmount",
-                   SUM(soi.discount_amount * (soi.quantity - soi.canceled_quantity) / soi.quantity) AS "discountAmount",
-                   COUNT(DISTINCT so.sales_order_id) FILTER (WHERE soi.quantity > soi.canceled_quantity) AS "orderCount"
+                   SUM(soi.discount_amount * (soi.quantity - (CASE WHEN so.canceled_at > :asOf THEN 0 ELSE soi.canceled_quantity END)) / soi.quantity) AS "discountAmount",
+                   COUNT(DISTINCT so.sales_order_id) FILTER (WHERE soi.quantity > (CASE WHEN so.canceled_at > :asOf THEN 0 ELSE soi.canceled_quantity END)) AS "orderCount"
             FROM sales_order so
             JOIN sales_order_item soi ON soi.sales_order_id = so.sales_order_id
-            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to
+            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to AND so.ordered_at <= :asOf
             GROUP BY so.business_date
             """, nativeQuery = true)
-    List<SalesSum> sumByBusinessDate(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to);
+    List<SalesSum> sumByBusinessDate(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to, @Param("asOf") Instant asOf);
 
     /** 기간(영업일) 판매를 주문 시각의 한국 시간 시(0 ~ 23)별로 묶은 합계. 판매가 있는 시간만 나온다 */
     @Query(value = """
             SELECT to_char(so.ordered_at AT TIME ZONE 'Asia/Seoul', 'HH24') AS "bucket",
-                   SUM(soi.amount * (soi.quantity - soi.canceled_quantity) / soi.quantity) AS "salesAmount",
+                   SUM(soi.amount * (soi.quantity - (CASE WHEN so.canceled_at > :asOf THEN 0 ELSE soi.canceled_quantity END)) / soi.quantity) AS "salesAmount",
                    SUM(soi.amount) AS "grossAmount",
-                   SUM(soi.discount_amount * (soi.quantity - soi.canceled_quantity) / soi.quantity) AS "discountAmount",
-                   COUNT(DISTINCT so.sales_order_id) FILTER (WHERE soi.quantity > soi.canceled_quantity) AS "orderCount"
+                   SUM(soi.discount_amount * (soi.quantity - (CASE WHEN so.canceled_at > :asOf THEN 0 ELSE soi.canceled_quantity END)) / soi.quantity) AS "discountAmount",
+                   COUNT(DISTINCT so.sales_order_id) FILTER (WHERE soi.quantity > (CASE WHEN so.canceled_at > :asOf THEN 0 ELSE soi.canceled_quantity END)) AS "orderCount"
             FROM sales_order so
             JOIN sales_order_item soi ON soi.sales_order_id = so.sales_order_id
-            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to
+            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to AND so.ordered_at <= :asOf
             GROUP BY 1
             """, nativeQuery = true)
-    List<SalesSum> sumByKoreanHour(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to);
+    List<SalesSum> sumByKoreanHour(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to, @Param("asOf") Instant asOf);
 
     /** 주문 영업일의 수신된 결제 기록. 판매 줄을 조인하지 않아 결제 금액을 중복 집계하지 않는다. */
     @Query(value = """
             SELECT p.method AS "method",
-                   COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'APPROVED'), 0) AS "approvedAmount",
-                   COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'CANCELED'), 0) AS "canceledAmount",
-                   COUNT(*) FILTER (WHERE p.status = 'APPROVED') AS "approvedCount",
-                   COUNT(*) FILTER (WHERE p.status = 'CANCELED') AS "canceledCount"
+                   COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'APPROVED' OR (p.status = 'CANCELED' AND p.canceled_at > :asOf)), 0) AS "approvedAmount",
+                   COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'CANCELED' AND p.canceled_at <= :asOf), 0) AS "canceledAmount",
+                   COUNT(*) FILTER (WHERE p.status = 'APPROVED' OR (p.status = 'CANCELED' AND p.canceled_at > :asOf)) AS "approvedCount",
+                   COUNT(*) FILTER (WHERE p.status = 'CANCELED' AND p.canceled_at <= :asOf) AS "canceledCount"
             FROM sales_payment p
             JOIN sales_order so ON so.sales_order_id = p.sales_order_id
             WHERE so.store_id = :storeId AND p.store_id = :storeId AND so.business_date = :date
+              AND so.ordered_at <= :asOf AND (p.approved_at IS NULL OR p.approved_at <= :asOf)
             GROUP BY p.method ORDER BY p.method
             """, nativeQuery = true)
-    List<PaymentSum> sumPaymentsByMethod(@Param("storeId") Long storeId, @Param("date") LocalDate date);
+    List<PaymentSum> sumPaymentsByMethod(@Param("storeId") Long storeId, @Param("date") LocalDate date,
+                                       @Param("asOf") Instant asOf);
 
     interface PaymentSum {
         String getMethod();
@@ -114,18 +116,19 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
             SELECT COUNT(DISTINCT so.sales_order_id) AS "orderCount",
                    COUNT(DISTINCT p.sales_order_id) AS "coveredOrderCount",
                    COUNT(p.sales_payment_id) AS "recordCount",
-                   COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'APPROVED'), 0) AS "paymentAmount",
-                   COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'CANCELED'), 0) AS "refundAmount",
+                   COALESCE(SUM(p.amount) FILTER (WHERE (p.status = 'APPROVED' OR (p.status = 'CANCELED' AND p.canceled_at > :asOf))), 0) AS "paymentAmount",
+                   COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'CANCELED' AND p.canceled_at <= :asOf), 0) AS "refundAmount",
                    COUNT(*) FILTER (WHERE p.amount < 0
                        OR (p.status = 'CANCELED' AND (p.canceled_at IS NULL OR p.canceled_at < p.approved_at))
-                       OR so.status = 'PARTIALLY_REFUNDED'
-                       OR (so.status = 'REFUNDED' AND p.status = 'APPROVED')) AS "unverifiedCount"
+                       OR ((so.canceled_at IS NULL OR so.canceled_at <= :asOf)
+                           AND (so.status = 'PARTIALLY_REFUNDED'
+                               OR (so.status = 'REFUNDED' AND p.status = 'APPROVED')))) AS "unverifiedCount"
             FROM sales_order so
-            LEFT JOIN sales_payment p ON p.sales_order_id = so.sales_order_id AND p.store_id = :storeId
-            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to
+            LEFT JOIN sales_payment p ON p.sales_order_id = so.sales_order_id AND p.store_id = :storeId AND (p.approved_at IS NULL OR p.approved_at <= :asOf)
+            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to AND so.ordered_at <= :asOf
             """, nativeQuery = true)
     PeriodPaymentSum sumPaymentsByPeriod(@Param("storeId") Long storeId, @Param("from") LocalDate from,
-                                        @Param("to") LocalDate to);
+                                        @Param("to") LocalDate to, @Param("asOf") Instant asOf);
 
     interface PeriodPaymentSum {
         long getOrderCount();

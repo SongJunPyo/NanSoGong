@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /** 토스 주문 목록 조회와 판매 저장 입력 변환. 원문과 인증 정보를 오류에 넣지 않는다. */
@@ -74,6 +75,30 @@ public class PosOrderClient {
         return parse(merchantId, body);
     }
 
+    /**
+     * 주문 하나 (GET /merchants/{merchantId}/order/orders/{orderId}, #353 주문 웹훅). 완료 · 취소 주문만 판매 입력으로 바꾼다.
+     *
+     * @return 판매 입력. 진행 중인 주문이면 empty
+     * @throws IllegalStateException 조회 실패 · 응답 모양이 틀림 (웹훅이 실패로 답해 토스가 다시 보낸다)
+     */
+    public Optional<PosOrder> fetchOne(String merchantId, String orderId) {
+        if (!external.tossplaceConfigured()) {
+            throw new IllegalStateException("토스 주문 조회 설정이 없습니다");
+        }
+        byte[] body;
+        try {
+            body = toss.get().uri("/merchants/{merchantId}/order/orders/{orderId}", merchantId, orderId)
+                    .accept(MediaType.APPLICATION_JSON).retrieve().body(byte[].class);
+        } catch (RestClientException e) {
+            throw new IllegalStateException("토스 주문 조회에 실패했습니다");
+        }
+        JsonNode order = TossPlaceResponses.success(json, body).filter(JsonNode::isObject).orElseThrow(PosOrderClient::invalid);
+        if (!orderId.equals(order.path("id").asString(""))) throw invalid();   // 다른 주문이 오면 저장하지 않는다
+        String state = requiredText(order, "orderState");   // 없으면 모양이 틀린 응답: 실패로 답해 토스가 다시 보내게 한다
+        if (!state.equals("COMPLETED") && !state.equals("CANCELLED")) return Optional.empty();
+        return Optional.of(toPosOrder(order));
+    }
+
     /** 주문 목록 응답 본문 → 한 페이지. 주문 단위로 바꾸지 못한 것은 건너뛴다 */
     Page parse(String merchantId, byte[] body) {
         JsonNode result = TossPlaceResponses.success(json, body).filter(JsonNode::isObject)
@@ -110,12 +135,13 @@ public class PosOrderClient {
             Set<SalesOrderType> types = new HashSet<>();
             for (JsonNode line : lines) {
                 String dining = requiredText(line, "diningOption");
-                types.add(switch (dining) {
+                SalesOrderType lineType = switch (dining) {
                     case "HERE" -> SalesOrderType.DINE_IN;
                     case "TOGO", "PICKUP" -> SalesOrderType.TAKEOUT;
                     case "DELIVERY" -> SalesOrderType.DELIVERY;
                     default -> SalesOrderType.UNKNOWN;
-                });
+                };
+                types.add(lineType);
                 String name = PosMenuClient.menuCode(requiredText(line.get("item"), "title"));
                 int quantity = positiveInt(line, "quantity");
                 List<PosOrder.Option> options = new ArrayList<>();
@@ -133,7 +159,7 @@ public class PosOrderClient {
                 // 토스 예시는 줄 할인을 양수, 주문 할인을 음수로 준다. 부호가 바뀌어 와도 같은 뜻이 되게 둘 다 절댓값으로 받는다
                 for (JsonNode applied : discounts) discount = discount.add(money(applied, "amount").abs());
                 parsed.add(new PosOrder.Line(name, name, quantity, status == SalesOrderStatus.CANCELED ? quantity : 0,
-                        money(line.get("itemPrice"), "priceValue"), discount, options));
+                        money(line.get("itemPrice"), "priceValue"), discount, options, lineType));
             }
             JsonNode charge = source.get("chargePrice");
             BigDecimal discount = money(charge, "discountAmount").abs();

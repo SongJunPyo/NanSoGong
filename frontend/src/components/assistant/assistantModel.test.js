@@ -94,3 +94,22 @@ test('기기 설정은 새 저장소에서도 OFF를 유지하고 ON으로 바�
   second.getState().setAssistantEnabled(true)
   assert.equal(createAiAssistantStore(storage).getState().isAssistantEnabled, true)
 })
+
+test('이전에 저장한 이동 위치를 버리고 도우미 표시 설정만 복원한다', () => {
+  const records = new Map([['nansogong-ai-assistant', JSON.stringify({ state: { isAssistantEnabled: false, assistantPosition: { x: 0.25, y: 0.75 } } })]])
+  const storage = createJSONStorage(() => ({ getItem: (key) => records.get(key) ?? null, setItem: (key, value) => records.set(key, value) }))
+  const store = createAiAssistantStore(storage)
+  assert.equal(store.getState().isAssistantEnabled, false)
+  assert.equal(store.getState().assistantPosition, undefined)
+  store.getState().setAssistantEnabled(true)
+  assert.deepEqual(JSON.parse(records.get('nansogong-ai-assistant')).state, { isAssistantEnabled: true })
+})
+
+test('도우미의 매출 기능명과 경유 강조는 진단 명칭·실제 이동 의도를 따른다', () => {
+  assert.equal(AI_FEATURES.find((feature) => feature.id === 'SALES').label, 'AI 매출 진단')
+  assert.deepEqual(AI_FEATURES.filter((feature) => feature.highlightOnOpen).map((feature) => feature.id), ['SALES', 'BENEFITS'])
+  const pending = assistantReducer(home(), { type: 'SELECT', featureId: 'SALES' })
+  const arrived = assistantReducer(pending, { type: 'ARRIVE', key: 'guided-sales', pathname: '/finance', guidedTarget: 'SALES' })
+  assert.equal(arrived.guidedArrivalKey, 'guided-sales')
+  assert.equal(assistantReducer(arrived, { type: 'OPEN', pathname: '/finance' }).guidedArrivalKey, null)
+})

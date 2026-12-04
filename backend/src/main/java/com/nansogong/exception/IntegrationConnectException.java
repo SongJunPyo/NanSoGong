@@ -33,6 +33,12 @@ public class IntegrationConnectException extends BusinessException {
                 "토스 POS 에 연결하지 못했어요. 잠시 후 다시 시도해 주세요");
     }
 
+    /** 토스 가맹점의 사업자번호가 이 매장과 다르다 (#353: 남의 가맹점을 먼저 연결하는 것 막기) */
+    public static IntegrationConnectException notOwner() {
+        return new IntegrationConnectException(HttpStatus.FORBIDDEN, "INTEGRATION_TOSS_NOT_OWNER",
+                "이 매장과 사업자번호가 같은 토스 가맹점만 연결할 수 있어요");
+    }
+
     /** 해제하지 않은 같은 가맹점 연동이 이미 있음 (이 매장 · 다른 매장 모두), 또는 다른 매장이 해제한 가맹점 */
     public static IntegrationConnectException alreadyConnected() {
         return new IntegrationConnectException(HttpStatus.CONFLICT, "INTEGRATION_TOSS_ALREADY_CONNECTED",

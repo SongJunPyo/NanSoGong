@@ -39,6 +39,10 @@ final class FakeTossPlace {
     final AtomicInteger merchantCalls = new AtomicInteger();
     /** merchantId → 본문을 바꿔 돌려줄 때 (응답 모양이 틀린 경우) */
     final Map<String, String> merchantBodies = new ConcurrentHashMap<>();
+    /** merchantId → 사업자번호 (#353 주인 확인). 없으면 0000000000 */
+    final Map<String, String> businessNumbers = new ConcurrentHashMap<>();
+    /** 앱을 지운 가맹점: 403 (#353 앱 삭제 웹훅) */
+    final java.util.Set<String> uninstalled = ConcurrentHashMap.newKeySet();
 
     // ---- 카탈로그 ----
     /** 전체 상품 JSON 배열. 요청의 page · size 로 잘라 SUCCESS 본문에 넣는다 */
@@ -90,6 +94,8 @@ final class FakeTossPlace {
     void reset() {
         merchantCalls.set(0);
         merchantBodies.clear();
+        businessNumbers.clear();
+        uninstalled.clear();
         items.set(MOCK_ITEMS);
         rawCatalog.set(null);
         catalogStatus.set(200);
@@ -125,7 +131,7 @@ final class FakeTossPlace {
 
     private void merchant(HttpExchange exchange, String id) throws IOException {
         merchantCalls.incrementAndGet();
-        int status = switch (id) {
+        int status = uninstalled.contains(id) ? 403 : switch (id) {
             case "403" -> 403;
             case "404" -> 404;
             case "500" -> 500;
@@ -133,7 +139,7 @@ final class FakeTossPlace {
         };
         String body = status == 200
                 ? merchantBodies.getOrDefault(id, "{\"resultType\":\"SUCCESS\",\"success\":{\"id\":" + id
-                + ",\"name\":\"테스트 카페\",\"businessNumber\":\"0000000000\",\"ownerName\":\"대표\",\"displayName\":\"테스트 카페\",\"phoneNumber\":\"0200000000\"}}")
+                + ",\"name\":\"테스트 카페\",\"businessNumber\":\"" + businessNumbers.getOrDefault(id, "0000000000") + "\",\"ownerName\":\"대표\",\"displayName\":\"테스트 카페\",\"phoneNumber\":\"0200000000\"}}")
                 : fail(status);
         send(exchange, status, body);
     }

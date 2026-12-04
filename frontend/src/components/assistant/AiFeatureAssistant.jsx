@@ -2,8 +2,10 @@ import { useEffect, useId, useReducer, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { ArrowRight, BarChart3, ChefHat, ClipboardList, Sparkles, Ticket, X } from 'lucide-react'
 import mascot from '@/assets/ai-assistant-mascot.png'
+import mobileMascot from '@/assets/ai-assistant-mobile-sticker.png'
 import { useAiAssistantStore } from '@/store/useAiAssistantStore'
 import { AI_FEATURES, assistantFeature, assistantReducer, initialAssistantState } from './assistantModel'
+import useAssistantPosition from './useAssistantPosition'
 import './assistant.css'
 
 const ICONS = { ORDER: ClipboardList, MENU: ChefHat, SALES: BarChart3, OPERATIONS: Sparkles, BENEFITS: Ticket }
@@ -14,13 +16,13 @@ export default function AiFeatureAssistant() {
   const navigate = useNavigate()
   const isAssistantEnabled = useAiAssistantStore((state) => state.isAssistantEnabled)
   const [view, dispatch] = useReducer(assistantReducer, location, initialAssistantState)
-  const { isBubbleOpen, activeGuidedFeature, mode } = view
-  const root = useRef(null)
+  const { isBubbleOpen, activeGuidedFeature, mode, guidedArrivalKey } = view
   const trigger = useRef(null)
   const pickerHeading = useRef(null)
   const enabledBefore = useRef(isAssistantEnabled)
   const panelId = useId()
   const currentFeature = assistantFeature(activeGuidedFeature)
+  const { root, bubble } = useAssistantPosition(isBubbleOpen, isAssistantEnabled)
 
   useEffect(() => {
     dispatch({ type: 'ARRIVE', key: location.key, pathname: location.pathname, guidedTarget: location.state?.guidedTarget })
@@ -44,30 +46,36 @@ export default function AiFeatureAssistant() {
     document.addEventListener('pointerdown', outside)
     document.addEventListener('keydown', escape)
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
-  }, [isAssistantEnabled, isBubbleOpen])
+  }, [isAssistantEnabled, isBubbleOpen, root])
 
   useEffect(() => {
     if (isBubbleOpen && mode === 'picker') {
-      if (window.matchMedia('(min-width: 1024px)').matches) root.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
       pickerHeading.current?.focus({ preventScroll: true })
     }
   }, [isBubbleOpen, mode])
 
   useEffect(() => {
-    if (!isAssistantEnabled || !isBubbleOpen || mode !== 'guidance' || !currentFeature) return
+    if (!isAssistantEnabled || !isBubbleOpen || mode !== 'guidance' || !currentFeature || (guidedArrivalKey !== location.key && !currentFeature.highlightOnOpen)) return
+    let highlighted, timer
+    const clear = () => { highlighted?.classList.remove('assistant-guided-target'); clearTimeout(timer) }
     const focusTarget = () => {
-      const target = document.getElementById(currentFeature.anchor)
-      if (!target) return false
-      target.scrollIntoView({ block: 'start', behavior: 'instant' })
+      const area = document.getElementById(currentFeature.anchor)
+      if (!area) return false
+      const button = area.querySelector('.assistant-action')
+      const target = button && !button.disabled && button.getAttribute('aria-disabled') !== 'true' ? button : area
+      target.scrollIntoView({ block: 'center', behavior: 'instant' })
       target.focus({ preventScroll: true })
+      highlighted = target
+      target.classList.add('assistant-guided-target')
+      target.addEventListener('click', clear, { once: true })
+      timer = setTimeout(clear, 6000)
       return true
     }
-    if (focusTarget()) return
-    // 지연 로드 화면에도 타이머 없이 실제 영역이 생겼을 때 연결한다.
+    // 목적지의 지연 로딩만 기다린다. 비활성 버튼은 영역을 즉시 안내하고 완료 뒤 다시 이동하지 않는다.
     const observer = new MutationObserver(() => { if (focusTarget()) observer.disconnect() })
-    observer.observe(document.body, { childList: true, subtree: true })
-    return () => observer.disconnect()
-  }, [isAssistantEnabled, isBubbleOpen, mode, currentFeature, location.key])
+    if (!focusTarget()) observer.observe(document.body, { childList: true, subtree: true })
+    return () => { observer.disconnect(); clear(); highlighted?.removeEventListener('click', clear) }
+  }, [isAssistantEnabled, isBubbleOpen, currentFeature, guidedArrivalKey, location.key, mode])
 
   const close = () => { dispatch({ type: 'CLOSE' }); trigger.current?.focus({ preventScroll: true }) }
   const choose = (feature) => {
@@ -76,20 +84,20 @@ export default function AiFeatureAssistant() {
   }
 
   if (!isAssistantEnabled) return null
-  return <div ref={root} className={`ai-feature-assistant ${isBubbleOpen ? 'is-open' : ''}`}>
-    {isBubbleOpen && <section id={panelId} aria-label="AI 기능 도우미 안내" className={`assistant-bubble ${mode === 'picker' ? 'assistant-picker' : ''}`}>
-      <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
+  return <div ref={root} className="ai-feature-assistant">
+    {isBubbleOpen && <section ref={bubble} id={panelId} aria-label="AI 기능 도우미 안내" className={`assistant-bubble ${mode === 'picker' ? 'assistant-picker' : ''}`}>
+      <div className="assistant-header flex items-center justify-between gap-2 border-b border-line pb-2">
         <span className="flex items-center gap-1.5 text-[11px] font-bold tracking-wide text-woori-deep"><Sparkles size={13} aria-hidden="true" />AI 기능 도우미</span>
         <button type="button" onClick={close} aria-label="AI 도우미 말풍선 닫기" className="assistant-close"><X size={16} aria-hidden="true" /></button>
       </div>
       {mode === 'picker' ? <>
-        <h2 ref={pickerHeading} tabIndex={-1} className="pt-3 text-[14px] leading-relaxed font-bold text-ink outline-none">어떤 AI 기능이 필요하신가요?</h2>
-        <ul className="assistant-feature-list mt-2">
+        <h2 ref={pickerHeading} tabIndex={-1} className="assistant-picker-heading font-bold text-ink outline-none">필요한 AI 기능을 골라보세요</h2>
+        <ul className="assistant-feature-list">
           {AI_FEATURES.map((feature) => {
             const Icon = ICONS[feature.id]
             return <li key={feature.id}><button type="button" onClick={() => choose(feature)} className="assistant-feature">
               <Icon size={17} className="mt-0.5 shrink-0 text-woori-deep" aria-hidden="true" />
-              <span className="min-w-0 flex-1"><strong className="block text-[13px] font-bold">{feature.label}</strong><span className="mt-1 block text-[11px] leading-relaxed text-ink-sub">{feature.description}</span></span>
+              <span className="min-w-0 flex-1"><strong className="assistant-feature-label block font-bold">{feature.label}</strong><span className="assistant-feature-description block text-ink-sub">{feature.description}</span></span>
               <ArrowRight size={13} className="mt-0.5 shrink-0 text-ink-mute" aria-hidden="true" />
             </button></li>
           })}
@@ -104,8 +112,11 @@ export default function AiFeatureAssistant() {
       </>}
     </section>}
     <button ref={trigger} type="button" aria-label={isBubbleOpen && mode !== 'welcome' ? 'AI 기능 도우미 접기' : 'AI 기능 도우미 열기'} aria-expanded={isBubbleOpen} aria-controls={isBubbleOpen ? panelId : undefined}
-      onClick={() => isBubbleOpen ? mode === 'welcome' ? dispatch({ type: 'PICKER' }) : close() : dispatch({ type: 'OPEN', pathname: location.pathname })} className="assistant-mascot">
-      <span className="assistant-mascot-picture"><img src={mascot} alt="" width="1200" height="896" className="assistant-mascot-image" draggable="false" /></span>
+      onClick={() => { isBubbleOpen ? mode === 'welcome' ? dispatch({ type: 'PICKER' }) : close() : dispatch({ type: 'OPEN', pathname: location.pathname }) }} className="assistant-mascot">
+      <picture className="assistant-mascot-picture">
+        <source media="(max-width: 1023px)" srcSet={mobileMascot} />
+        <img src={mascot} alt="" width="1200" height="896" className="assistant-mascot-image" draggable="false" />
+      </picture>
       <span className="assistant-mascot-label">AI 도우미</span>
     </button>
   </div>

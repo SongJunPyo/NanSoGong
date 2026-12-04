@@ -116,7 +116,7 @@ function ProfitBreakdown({ profit }) {
       <H2>예상 이익 계산</H2>
       <dl className="divide-y divide-line">
         <Row title="매출" sub={profit.salesFullyReceived ? 'POS 판매일 기준' : '받지 못한 날이 있어요'} value={formatProfitWon(profit.salesAmount)} strong />
-        <Row title="− 재료 원가" sub={materialSub} value={formatProfitWon(m.amount)} />
+        <Row title="− 재료 · 포장재 원가" sub={materialSub} value={formatProfitWon(m.amount)} />
         <Row title="− 운영 비용" sub="아래 분류의 합계 · 기간 배분 후" value={formatProfitWon(profit.operatingCost)} />
         {profit.categories.map((c) => (
           <Row key={c.category} title={expenseCategoryLabel(c.category)} sub={c.confirmed ? '입력 확인' : '입력 미확인'} value={formatProfitWon(c.amount)} warn={!c.confirmed} detail />
@@ -140,7 +140,7 @@ function CostComposition({ profit }) {
         <div className="rounded-input bg-woori-tint p-3"><p className="text-caption text-ink-sub">원가율</p><p className="num mt-1 text-lg font-bold text-woori-deep">{formatProfitPercent(profit.costRate)}</p></div>
         <div className="rounded-input bg-woori-tint p-3"><p className="text-caption text-ink-sub">총비용</p><p className="num mt-1 break-all text-lg font-bold text-woori-deep">{formatProfitWon(profit.totalCost)}</p></div>
       </div>
-      <p className="text-caption text-ink-sub">원가율 = 재료 원가 ÷ 매출. 운영 비용은 넣지 않아요.</p>
+      <p className="text-caption text-ink-sub">원가율 = 재료 · 포장재 원가 ÷ 매출. 운영 비용은 넣지 않아요.</p>
       <ul className="flex flex-col gap-2.5">
         {rows.map((row) => (
           <li key={row.key} className="flex flex-col gap-1">
@@ -154,7 +154,7 @@ function CostComposition({ profit }) {
           </li>
         ))}
       </ul>
-      {profit.totalCost === null && <p className="text-caption text-ink-sub">재료 원가를 확인할 수 없어 총비용 · 비중은 계산하지 않았어요.</p>}
+      {profit.totalCost === null && <p className="text-caption text-ink-sub">재료 · 포장재 원가를 확인할 수 없어 총비용 · 비중은 계산하지 않았어요.</p>}
     </Card>
   )
 }

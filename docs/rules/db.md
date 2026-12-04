@@ -1,6 +1,6 @@
 # DB 규칙
 
-PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추측하지 말고 [전체 표 구조](../pjt_source/store-agent-db.sql)를 봅니다. 33개 표의 현재 스키마입니다. 처음 27개 표는 `V202611241000__create_store_agent_schema.sql`, 그 뒤 변경은 이후 마이그레이션(`V202611261001` 사업자번호 UQ, `V202611262100` `ai_job`, `V202611271730` 제안 버전 UQ, `V202611302100` 비용 재시도·처리 이력 및 `expense_confirmation`, `V202611302200` 메뉴 카테고리 · 시즌 · 삭제 · 가격 기록, `V202611302300` 메뉴 설정, `V202612011150` 수요 예측 `data_as_of` · UQ, `V202612011700` 수요 예측 실행 확인 인덱스, `V202612011400` 그룹별 목표 원가율 · 메뉴 개선 추천 작업 종류, `V202612031150` 품목 부족 기준 설정 칸, `V202612031258` 재고 장부 매장 · 발생 시각 인덱스, `V202612041500` 연동 POS 플러그인 키, `V202612041510` 쿠폰 적용 예약 `coupon_apply_hold`)에 있습니다. 설명은 [표 설계 설명](../pjt_source/store-agent-db-desc.md)에 있습니다.
+PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추측하지 말고 [전체 표 구조](../pjt_source/store-agent-db.sql)를 봅니다. 34개 표의 현재 스키마입니다. 처음 27개 표는 `V202611241000__create_store_agent_schema.sql`, 그 뒤 변경은 이후 마이그레이션(`V202611261001` 사업자번호 UQ, `V202611262100` `ai_job`, `V202611271730` 제안 버전 UQ, `V202611302100` 비용 재시도·처리 이력 및 `expense_confirmation`, `V202611302200` 메뉴 카테고리 · 시즌 · 삭제 · 가격 기록, `V202611302300` 메뉴 설정, `V202612011150` 수요 예측 `data_as_of` · UQ, `V202612011700` 수요 예측 실행 확인 인덱스, `V202612011400` 그룹별 목표 원가율 · 메뉴 개선 추천 작업 종류, `V202612031150` 품목 부족 기준 설정 칸, `V202612031258` 재고 장부 매장 · 발생 시각 인덱스, `V202612041500` 연동 POS 플러그인 키, `V202612041510` 쿠폰 적용 예약 `coupon_apply_hold`, `V202612041700` 회원별 매출 AI 분석 설정 `agent_analysis_setting`, `V202612041800` 판매 항목 주문 유형 `sales_order_item.order_type`)에 있습니다. 설명은 [표 설계 설명](../pjt_source/store-agent-db-desc.md)에 있습니다.
 
 - 업무 규칙(차감 계산 · 결제 상태 전이 등)은 [도메인 규칙](domain.md)에 씁니다.
 - AI 작업 상태 저장 방식은 [AI 규칙](ai.md#상태-저장--재개)에 씁니다.
@@ -61,6 +61,10 @@ PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추�
 - `store.onboarding_status.storeBasics`는 매장 기본정보 저장 여부다. 다른 초기 설정 키는 보존한다.
 - `store.coupon_settings` 키: `goal`(코드) · `monthlyBudget`(원, 숫자) · `excludedMenuIds`(숫자 배열) · `excludedHours`(`[{start, end}]`, `"HH:mm"`) · `readjustLimit`(1 ~ 2). 구조와 검증은 쿠폰 쪽(`CouponSettingsService`)이 맡고, 매장 쪽은 원본만 읽고 쓴다 ([쿠폰](domain.md#쿠폰)).
 
+### 레시피 저장 버전 `recipe_version`
+
+- `recipe_version`은 메뉴 또는 옵션 레시피의 저장 한 번을 기록한다 (#414). `recipe_version_id` PK, `store_id` · `menu_id` FK, `saved_at` 필수, `suggestion_id` nullable FK다. 옵션을 빈 목록으로 저장해도 버전 행을 남긴다. 새 `recipe_item.recipe_version_id`는 해당 저장 버전 FK이며, 마이그레이션 전 레시피 행에는 값이 없다. 기존 `recipe_item.valid_from`/`valid_to`는 판매 시각별 적용 판단에 그대로 쓴다. `V202612041600__create_recipe_version.sql`에서 추가한다.
+
 ### 품목 · 연동
 
 - `item.unit` 값은 `G` · `ML` · `EA` 3개뿐이다.
@@ -100,6 +104,7 @@ POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통�
 | `amount` | `DECIMAL(19,2) NOT NULL` | 실제 결제된 줄 금액 |
 | `refunded_amount` | `DECIMAL(19,2) NOT NULL DEFAULT 0` | 항목 누적 환불액 |
 | `options` | `JSONB NOT NULL DEFAULT '[]'` | 옵션 배열 (아래) |
+| `order_type` | `VARCHAR(10)` NULL 가능, `CHECK (DINE_IN · TAKEOUT · DELIVERY · UNKNOWN)` | 이 줄의 주문 유형 (POS 가 줄마다 줄 때, 예: 토스 `diningOption`). NULL 이면 `sales_order.order_type` 을 따른다. 재고 차감이 매장 · 포장 전용 레시피 줄을 고를 때 쓴다 |
 | `deduct_status` | `VARCHAR(20) NOT NULL DEFAULT 'PENDING'` | 재고 차감 상태 (`PENDING` · `DONE` · `NEEDS_FIX` · `SKIPPED`) |
 | `processing_error` | `VARCHAR(255)` | `NEEDS_FIX` 사유 (메뉴 미연결 · 레시피 누락 등) |
 
@@ -157,7 +162,7 @@ POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통�
 
 ### 쿠폰 사용 장부
 
-- `coupon_redemption`은 기존 표를 읽기만 한다. `integration_id` · `external_event_id` 유일 키는 재전송 기준이고, `original_coupon_redemption_id`는 취소/환불의 원 사용 기록이다. 의미와 집계는 [쿠폰 업무 규칙](domain.md#쿠폰)을 따른다.
+- `coupon_redemption`은 플러그인 `USE`를 기록하고 사용 현황을 읽는다. `integration_id` · `external_event_id` 유일 키는 동일 사건 재전송 기준이고, `original_coupon_redemption_id`는 취소/환불의 원 사용 기록이다. 사건 ID가 다른 반복 사용은 유일 키로 합쳐지지 않는다. 의미와 집계는 [쿠폰 업무 규칙](domain.md#쿠폰)을 따른다.
 - nullable인 coupon_id(쿠폰 매칭 전) · sales_order_id(주문 연결 미확보) · order_amount를 0이나 임의의 참조로 채우지 않는다. 쿠폰의 매장 · POS 연동 · POS 코드와 기록의 범위를 함께 확인한다.
 - 현재 사용 장부에는 수집 완료 범위나 실제/데모를 보증하는 칸 계약이 없다. 일반 판매의 동기화 시각을 쿠폰 장부의 완료 시각으로 사용하지 않는다. 스키마·기존 마이그레이션은 변경하지 않는다.
 - 쿠폰 적용 예약 `coupon_apply_hold` (#393): 토스 POS 플러그인 `/apply` 가 사용 한도 1회분을 잡는 행. 잡힌 것 = `used_order_id` · `released_at` 이 비어 있고 `expires_at`(5분) 전. `/use` 가 `used_order_id` 를, `/release` 가 `released_at` 을 채운다 (둘 다 채울 수 없다). 한도를 볼 때는 쿠폰 행을 먼저 잠근다.

@@ -1,12 +1,16 @@
+import { todayDateKey } from '../../utils/format.js'
+
 /** 매출 조회 캐시는 회원·세션·매장·조건별로 나눠 다른 매장 자료를 잠깐이라도 보여 주지 않는다. */
 export function salesSummaryQueryOptions(api, scope, params) {
   const { memberId, sessionEpoch, storeId } = scope
   const { from, to, groupBy, compareFrom = null, compareTo = null } = params
+  const today = todayDateKey()
   return {
     queryKey: ['sales', 'summary', memberId, sessionEpoch, storeId, from, to, groupBy, compareFrom, compareTo],
     queryFn: ({ signal }) => api.getSalesSummary(storeId, params, { signal }),
     enabled: Boolean(memberId && storeId),
     retry: false,
+    refetchInterval: from <= today && today <= to ? 60_000 : false,
   }
 }
 
