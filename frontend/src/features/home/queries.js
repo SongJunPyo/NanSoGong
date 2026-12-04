@@ -5,7 +5,7 @@ import { useAuthStore } from '@/store/useAuthStore'
 import * as api from '@/api/home'
 import { getStore } from '@/api/store'
 import { homeQueryOptions, homeCalendarQueryOptions, homeLocalEventsKey, homeBriefingKey, homeAnalysisJobQueryOptions, homeSuggestionsQueryOptions } from './homeQueries'
-import { HOME_ANALYSIS_JOB_FINISHED, HOME_ANALYSIS_JOB_WAIT_MS, HOME_ANALYSIS_PENDING_WAIT_MS } from './homeAnalysisModel'
+import { HOME_ANALYSIS_JOB_FINISHED, HOME_ANALYSIS_JOB_WAIT_MS, HOME_ANALYSIS_PENDING_WAIT_MS, nextWatchedJobId } from './homeAnalysisModel'
 
 export function useHomeScope() {
   const memberId = useAuthStore((s) => s.user?.memberId)
@@ -31,11 +31,11 @@ export function useHomeAnalysis(briefing, { autoStart = false } = {}) {
   const client = useQueryClient()
   const section = briefing.isError ? null : briefing.data?.aiAnalysis
   const data = section?.available ? section.data : null
+  // 시작 응답 · 브리핑의 진행 중 작업을 지켜보고, 다른 진행 중 작업이 오면 바꾸고, 끝나서 브리핑을 다시 읽으면 놓는다 (nextWatchedJobId)
   const [watchedJobId, setWatchedJobId] = useState(null)
-  // 다시 들어왔을 때 서버가 준 진행 중 작업도 지켜본다. 끝난 뒤 브리핑을 다시 읽으면 runningJob 이 비어 실패 문구가 사라지기 때문이다
-  const runningJobId = data?.runningJob?.jobId ?? null
-  if (!watchedJobId && runningJobId) setWatchedJobId(runningJobId)
-  const jobId = watchedJobId ?? runningJobId
+  const [settledJobId, setSettledJobId] = useState(null)
+  const jobId = nextWatchedJobId(watchedJobId, { runningJobId: data?.runningJob?.jobId ?? null, settledJobId })
+  if (jobId !== watchedJobId) setWatchedJobId(jobId)
   const start = useMutation({
     mutationFn: ({ refresh }) => api.startHomeAnalysis(scope.storeId, { refresh }),
     onSuccess: (started) => {
@@ -60,7 +60,9 @@ export function useHomeAnalysis(briefing, { autoStart = false } = {}) {
   const jobStatus = current?.status
   const jobFinished = HOME_ANALYSIS_JOB_FINISHED.includes(jobStatus)
   useEffect(() => {
-    if (jobFinished) client.invalidateQueries({ queryKey: homeBriefingKey(scope) })
+    if (!jobId || !jobFinished) return
+    // 끝난 순간 브리핑을 다시 읽고, 다 읽으면 이 작업을 놓는다 (결과 · failedJob 은 브리핑 값만 쓴다)
+    client.invalidateQueries({ queryKey: homeBriefingKey(scope) }).then(() => setSettledJobId(jobId))
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 끝난 순간 한 번만
   }, [jobStatus, jobId])
   useEffect(() => {

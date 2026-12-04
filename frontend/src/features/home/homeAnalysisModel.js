@@ -14,6 +14,18 @@ export const HOME_ANALYSIS_PENDING_WAIT_MS = 60 * 1000
 const isRunning = (job) => Boolean(job) && !HOME_ANALYSIS_JOB_FINISHED.includes(job.status)
 
 /**
+ * 화면이 지켜볼 작업 번호.
+ * - 서버가 다른 진행 중 작업(runningJobId)을 주면 그 작업으로 바꾼다 (다른 탭 · 다른 기기에서 다시 분석한 경우)
+ * - 지켜보던 작업이 끝나고 브리핑을 다시 읽었으면(settledJobId) 놓는다. 그 뒤 실패 표시는 서버 failedJob 만 쓴다
+ *   (계약: 마지막 작업이 실패했고 그 뒤 결과가 없을 때만 온다) → 새 결과가 나오면 이전 실패 문구가 남지 않는다
+ * - 다시 읽기에 실패해 브리핑에 끝난 작업이 진행 중으로 남아 있어도 다시 지켜보지 않는다
+ */
+export function nextWatchedJobId(watchedJobId, { runningJobId, settledJobId }) {
+  if (runningJobId && runningJobId !== settledJobId) return runningJobId
+  return watchedJobId && watchedJobId !== settledJobId ? watchedJobId : null
+}
+
+/**
  * 화면에 보일 상태 하나로 정리한다.
  * section = 홈 브리핑의 aiAnalysis ({ available, data, error }). job = 지켜보는 작업의 최신 조회 값.
  * - kind: 'loading' | 'error' (브리핑 · AI 칸 조회 실패) | 'empty' (결과 없음) | 'result'
@@ -99,14 +111,15 @@ export const missingLabel = (code) => MISSING_LABEL[code] ?? code
 export const labelOf = (labels, code) => (code ? labels[code] ?? code : '')
 
 /**
- * 제안 검토 화면 주소. 발주 · 메뉴 화면은 제안 번호를 받지 않아 첫 쪽으로, 쿠폰은 추천 상세(주소의 id = 제안 번호)로 간다.
+ * 제안 검토 화면 주소. 쿠폰은 추천 상세(주소의 id = 제안 번호), 메뉴는 추천 화면의 검토 창(`?suggestionId=`, 판매 분석과 같은 주소),
+ * 발주 화면은 제안 번호를 받지 않아 첫 쪽으로 간다.
  * 이동만 하고 승인 · 실행은 각 화면에서 사장님이 한다. 가리키는 제안이 없으면 null
  */
 export function suggestionLink(type, suggestionId) {
   if (!suggestionId) return null
   if (type === 'COUPON') return `/promotions/${encodeURIComponent(suggestionId)}`
   if (type === 'PURCHASE') return '/orders/recommendation'
-  if (type === 'MENU') return '/menu/recommendations'
+  if (type === 'MENU') return `/menu/recommendations?suggestionId=${encodeURIComponent(suggestionId)}`
   return null
 }
 

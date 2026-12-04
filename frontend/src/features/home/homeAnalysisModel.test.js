@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { canRequestAnalysis, homeAnalysisView, jobFailureMessage, missingLabel, staleMessage, suggestionLink, suggestionTypes, topTasks } from './homeAnalysisModel.js'
+import { canRequestAnalysis, homeAnalysisView, jobFailureMessage, missingLabel, nextWatchedJobId, staleMessage, suggestionLink, suggestionTypes, topTasks } from './homeAnalysisModel.js'
 
 const result = {
   dataAsOf: '2026-12-04T14:07:25+09:00', businessDate: '2026-12-04', summary: ['발주 제안 1건이 결정을 기다려요'],
@@ -63,13 +63,26 @@ test('지켜본 작업을 확인하지 못하면 진행 중으로 보지 않는�
 test('제안 링크는 유형별 검토 화면으로만 가고 가리키는 제안이 없으면 null', () => {
   assert.equal(suggestionLink('COUPON', 7), '/promotions/7')
   assert.equal(suggestionLink('PURCHASE', 7), '/orders/recommendation')
-  assert.equal(suggestionLink('MENU', 7), '/menu/recommendations')
+  assert.equal(suggestionLink('MENU', 7), '/menu/recommendations?suggestionId=7')
   assert.equal(suggestionLink('RECEIVING', null), null)
   assert.equal(suggestionLink(undefined, 7), null)
   const types = suggestionTypes({ content: [{ suggestionId: 1, suggestionType: 'COUPON' }] }, null, { content: [{ suggestionId: 2, suggestionType: 'MENU' }] })
   assert.equal(types.get(1), 'COUPON')
   assert.equal(types.get(2), 'MENU')
   assert.equal(types.get(3), undefined)
+})
+
+test('지켜볼 작업: 다른 진행 중 작업으로 바꾸고, 끝나서 브리핑을 다시 읽으면 놓는다', () => {
+  // 처음 들어옴 · 시작 응답만 있고 브리핑에는 아직 없음
+  assert.equal(nextWatchedJobId(null, { runningJobId: 9, settledJobId: null }), 9)
+  assert.equal(nextWatchedJobId(9, { runningJobId: null, settledJobId: null }), 9)
+  // 작업 9가 끝나 브리핑을 다시 읽음 → 놓는다 (실패 문구는 서버 failedJob 만)
+  assert.equal(nextWatchedJobId(9, { runningJobId: null, settledJobId: 9 }), null)
+  // 다른 탭에서 다시 분석 → 새 진행 중 작업 12로 바꾼다 (끝나기 전이든 뒤든)
+  assert.equal(nextWatchedJobId(9, { runningJobId: 12, settledJobId: 9 }), 12)
+  assert.equal(nextWatchedJobId(9, { runningJobId: 12, settledJobId: null }), 12)
+  // 다시 읽기에 실패해 끝난 작업이 진행 중으로 남아도 다시 지켜보지 않는다
+  assert.equal(nextWatchedJobId(null, { runningJobId: 9, settledJobId: 9 }), null)
 })
 
 test('부족한 자료 · 할 일 자르기', () => {
