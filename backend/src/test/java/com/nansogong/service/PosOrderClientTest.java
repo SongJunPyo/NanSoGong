@@ -1,11 +1,14 @@
 package com.nansogong.service;
 
 import com.nansogong.common.AppProperties;
+import com.nansogong.dto.PosOrder;
 import com.nansogong.model.SalesOrderStatus;
 import com.nansogong.model.SalesOrderType;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.json.JsonMapper;
+
+import java.nio.charset.StandardCharsets;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -43,6 +46,30 @@ class PosOrderClientTest {
     void 옵션_그룹이_빠지면_잘못된_연결_코드를_만들지_않는다() {
         String missingGroup = order("HERE").replace("\"option\":{\"title\":\"온도\"}", "\"option\":null");
         assertThatThrownBy(() -> client.toPosOrder(json.readTree(missingGroup)))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void 바꾸지_못한_주문만_건너뛰고_나머지는_돌려준다() {
+        String empty = """
+                {"id":"O-2","orderState":"CANCELLED","createdAt":"2026-12-01T03:00:00Z",
+                 "updatedAt":"2026-12-01T03:01:00Z","chargePrice":{"totalAmount":0,"discountAmount":0},"lineItems":[]}
+                """;
+        String badTime = order("HERE").replace("\"O-1\"", "\"O-3\"").replace("2026-12-01T03:00:00Z", "어제");
+        String body = "{\"resultType\":\"SUCCESS\",\"success\":{\"items\":[" + order("HERE") + "," + empty + "," + badTime
+                + "],\"cursor\":\"c-2\"}}";
+
+        var page = client.parse("42", body.getBytes(StandardCharsets.UTF_8));
+
+        assertThat(page.orders()).extracting(PosOrder::externalOrderId).containsExactly("O-1");
+        assertThat(page.invalidOrderIds()).containsExactly("O-2", "O-3");
+        assertThat(page.nextCursor()).isEqualTo("c-2");
+    }
+
+    @Test
+    void 응답_모양이_틀리면_페이지_전체를_실패로_본다() {
+        String body = "{\"resultType\":\"SUCCESS\",\"success\":{\"items\":{},\"cursor\":null}}";
+        assertThatThrownBy(() -> client.parse("42", body.getBytes(StandardCharsets.UTF_8)))
                 .isInstanceOf(IllegalStateException.class);
     }
 

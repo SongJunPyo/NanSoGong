@@ -4,6 +4,7 @@ import com.nansogong.common.AppProperties;
 import com.nansogong.dto.PosOrder;
 import com.nansogong.model.SalesOrderStatus;
 import com.nansogong.model.SalesOrderType;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
@@ -14,6 +15,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -21,6 +23,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** 토스 주문 목록 조회와 판매 저장 입력 변환. 원문과 인증 정보를 오류에 넣지 않는다. */
+@Slf4j
 @Service
 public class PosOrderClient {
     private static final int PAGE_SIZE = 100;
@@ -34,10 +37,24 @@ public class PosOrderClient {
         this.external = properties.external();
     }
 
-    public record Page(List<PosOrder> orders, String nextCursor) {}
+    /**
+     * 주문 한 페이지.
+     *
+     * @param invalidOrderIds 판매 입력으로 바꾸지 못해 건너뛴 주문 번호. 번호도 읽지 못한 주문은 빈 문자열
+     */
+    public record Page(List<PosOrder> orders, List<String> invalidOrderIds, String nextCursor) {
+        public Page {
+            orders = List.copyOf(orders);
+            invalidOrderIds = List.copyOf(invalidOrderIds);
+        }
+    }
 
-    /** 결제 내역 변동 시각이 to 이전인 완료·취소 주문을 읽는다. 다음 페이지에도 같은 범위를 사용한다. */
-    public Page fetch(String merchantId, Instant to, String cursor) {
+    /**
+     * 결제 내역 변동 시각이 from 이후 · to 이전인 완료 · 취소 주문을 읽는다. from 이 null 이면 처음부터 읽는다.
+     * 다음 페이지에도 같은 범위를 사용한다 (토스는 커서로 이어서 읽을 때 다른 파라미터를 바꾸지 말라고 한다).
+     * 주문 하나가 판매 입력으로 바뀌지 않으면 그 주문만 건너뛰고 invalidOrderIds 에 남긴다. 응답 전체 모양이 틀리면 실패한다.
+     */
+    public Page fetch(String merchantId, Instant from, Instant to, String cursor) {
         if (!external.tossplaceConfigured()) {
             throw new IllegalStateException("토스 주문 조회 설정이 없습니다");
         }
@@ -46,21 +63,36 @@ public class PosOrderClient {
             body = toss.get().uri(u -> {
                 var uri = u.path("/merchants/{merchantId}/order/orders/by-cursor")
                         .queryParam("to", to.toString()).queryParam("size", PAGE_SIZE).queryParam("sortOrder", "ASC");
+                if (from != null) uri.queryParam("from", from.toString());
                 if (cursor != null) uri.queryParam("cursor", cursor);
                 return uri.build(merchantId);
             }).accept(MediaType.APPLICATION_JSON).retrieve().body(byte[].class);
         } catch (RestClientException e) {
             throw new IllegalStateException("토스 주문 조회에 실패했습니다");
         }
+        return parse(merchantId, body);
+    }
+
+    /** 주문 목록 응답 본문 → 한 페이지. 주문 단위로 바꾸지 못한 것은 건너뛴다 */
+    Page parse(String merchantId, byte[] body) {
         JsonNode result = TossPlaceResponses.success(json, body).filter(JsonNode::isObject)
                 .orElseThrow(() -> new IllegalStateException("토스 주문 응답 형식이 올바르지 않습니다"));
         JsonNode items = result.get("items");
         if (items == null || !items.isArray()) throw invalid();
         List<PosOrder> orders = new ArrayList<>();
-        for (JsonNode item : items) orders.add(toPosOrder(item));
+        List<String> invalidOrderIds = new ArrayList<>();
+        for (JsonNode item : items) {
+            try {
+                orders.add(toPosOrder(item));
+            } catch (IllegalStateException e) {
+                String id = item.path("id").isString() ? item.path("id").asString() : "";
+                log.warn("토스 주문을 판매 입력으로 바꾸지 못해 건너뜀: merchantId={}, orderId={}", merchantId, id);
+                invalidOrderIds.add(id);
+            }
+        }
         JsonNode next = result.get("cursor");
         if (next != null && !next.isNull() && (!next.isString() || next.asString().isBlank())) throw invalid();
-        return new Page(List.copyOf(orders), next == null || next.isNull() ? null : next.asString());
+        return new Page(orders, invalidOrderIds, next == null || next.isNull() ? null : next.asString());
     }
 
     PosOrder toPosOrder(JsonNode source) {
@@ -112,7 +144,7 @@ public class PosOrderClient {
             return new PosOrder(requiredText(source, "id"), Instant.parse(requiredText(source, "createdAt")),
                     types.size() == 1 ? types.iterator().next() : SalesOrderType.UNKNOWN, status,
                     total, discount, canceled, updated, raw, parsed);
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException | DateTimeParseException e) {
             throw invalid();
         }
     }
