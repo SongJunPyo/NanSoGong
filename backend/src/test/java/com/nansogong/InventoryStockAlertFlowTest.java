@@ -24,7 +24,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -35,6 +39,12 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * 재고 부족 알림 (#142 Step 2): 재고 현황 상태 → 알림 저장 · 만료.
@@ -52,6 +62,7 @@ class InventoryStockAlertFlowTest {
     @Autowired StoreRepository storeRepository;
     @Autowired SuggestionRepository suggestionRepository;
     @Autowired EntityManager entityManager;
+    @Autowired WebApplicationContext context;
 
     Long memberId, storeId;
     /** 기록 시각: 초기 재고 5시간 전부터 1분씩 뒤로 (모두 과거, 순서대로) */
@@ -145,6 +156,76 @@ class InventoryStockAlertFlowTest {
         InventoryStockAlertService.Result resolved = refresh();
         assertThat(resolved.expired()).isEqualTo(1);
         assertThat(alerts(milk)).extracting(Suggestion::getStatus).containsExactly(SuggestionStatus.SUPERSEDED, SuggestionStatus.EXPIRED);
+    }
+
+    // ---- 확인 · 반려 (#404) ----
+
+    private void decide(Long suggestionId, SuggestionStatus decision) {
+        inventoryStockAlertService.decide(memberId, storeId, suggestionId, decision);
+        entityManager.flush();
+        entityManager.clear();
+    }
+
+    @Test
+    void 확인한_알림은_부족이_풀리기_전까지_다시_만들지_않고_긴급해지면_새로_알린다() {
+        Long milk = item("우유", "40000", "19200", "50000");
+        dispose(milk, "22000");   // 18,000: 주의
+        refresh();
+        Long warning = alerts(milk).getLast().getId();
+
+        decide(warning, SuggestionStatus.ACKNOWLEDGED);
+        decide(warning, SuggestionStatus.ACKNOWLEDGED);   // 같은 결정을 다시 보내도 그대로
+        dispose(milk, "9000");    // 더 줄었지만 긴급도는 같다
+        refresh();
+        assertThat(alerts(milk)).extracting(Suggestion::getStatus).containsExactly(SuggestionStatus.ACKNOWLEDGED);
+
+        dispose(milk, "9000");    // 0 → 긴급: 다시 알린다
+        refresh();
+        List<Suggestion> urgent = alerts(milk);
+        assertThat(urgent).extracting(Suggestion::getStatus).containsExactly(SuggestionStatus.ACKNOWLEDGED, SuggestionStatus.PENDING);
+        assertThat(urgent.getLast().getUrgency()).isEqualTo(SuggestionUrgency.URGENT);
+
+        decide(urgent.getLast().getId(), SuggestionStatus.REJECTED);
+        count(milk, "50000");     // 부족이 풀리면 만료 버전으로 구간을 닫는다
+        assertThat(refresh().expired()).isEqualTo(1);
+        assertThat(alerts(milk)).extracting(Suggestion::getStatus)
+                .containsExactly(SuggestionStatus.ACKNOWLEDGED, SuggestionStatus.REJECTED, SuggestionStatus.EXPIRED);
+        assertThat(refresh().expired()).isZero();   // 닫힌 구간은 다시 닫지 않는다
+
+        dispose(milk, "32000");   // 다시 부족 → 새 알림
+        refresh();
+        assertThat(alerts(milk).getLast().getStatus()).isEqualTo(SuggestionStatus.PENDING);
+        assertThat(alerts(milk)).hasSize(4);
+    }
+
+    @Test
+    void 알림_확인_반려는_최신_처리_전_알림만_되고_다른_매장은_403() throws Exception {
+        Long milk = item("우유", "40000", "19200", "50000");
+        dispose(milk, "22000");
+        refresh();
+        Long old = alerts(milk).getLast().getId();
+        dispose(milk, "18000");   // 0 → 긴급 새 버전
+        refresh();
+        Long latest = alerts(milk).getLast().getId();
+
+        assertThatThrownBy(() -> inventoryStockAlertService.decide(memberId, storeId, old, SuggestionStatus.ACKNOWLEDGED))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(409));
+        assertThatThrownBy(() -> inventoryStockAlertService.decide(memberId, storeId, latest, SuggestionStatus.APPROVED))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(400));
+        assertThatThrownBy(() -> inventoryStockAlertService.decide(memberId, storeId, Long.MAX_VALUE, SuggestionStatus.ACKNOWLEDGED))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(404));
+
+        var mockMvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        String url = "/api/stores/" + storeId + "/inventory-items/stock-alerts/" + latest + "/decisions";
+        Long stranger = memberRepository.save(
+                Member.create("t" + UUID.randomUUID().toString().substring(0, 20), "hash", "남", "010-0000-0000")).getId();
+        mockMvc.perform(post(url).with(jwt().jwt(j -> j.subject(String.valueOf(stranger))))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"ACKNOWLEDGED\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post(url).with(jwt().jwt(j -> j.subject(String.valueOf(memberId))))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"ACKNOWLEDGED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACKNOWLEDGED"));
     }
 
     @Test

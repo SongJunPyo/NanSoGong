@@ -109,6 +109,7 @@ class FakeSpring:
     """상품 코드별 조회 결과 · 검색어별 검색 결과 · 차례대로 줄 검증 결과를 돌려주고, 받은 요청을 기록한다.
 
     searches 에 없는 검색어는 결과 0개로 답한다. products 값이 예외면 그 상품을 조회할 때 던진다.
+    malls 는 지정 쇼핑몰(#422)마다 { "products": …, "searches": … } 로 따로 답한다 (요청의 supplierId 로 고른다).
     """
 
     def __init__(
@@ -117,8 +118,11 @@ class FakeSpring:
         validations: list[PurchaseValidation],
         context: PurchaseContext = CONTEXT,
         searches: dict[str, SearchProductsResult] | None = None,
+        malls: dict[int, dict[str, dict]] | None = None,
     ):
         self._products = products
+        self._malls = malls or {}
+        self.calls: list[tuple[int | None, str]] = []      # (요청의 supplierId, 조회한 상품 번호 또는 "검색:검색어") 순서대로
         self._validations = list(validations)
         self._context = context
         self._searches = searches or {}
@@ -136,7 +140,9 @@ class FakeSpring:
 
     def lookup_product(self, job_id: int, request: ProductLookupRequest) -> LookupProductResult:
         self.looked_up.append(request.payload.product_id)
-        result = self._products[request.payload.product_id]
+        self.calls.append((request.supplier_id, request.payload.product_id))
+        products = self._products if request.supplier_id is None else self._malls[request.supplier_id]["products"]
+        result = products[request.payload.product_id]
         if isinstance(result, BaseException):                # 워커가 조회 도중 죽는 경우를 흉내 낸다
             raise result
         return result
@@ -144,7 +150,9 @@ class FakeSpring:
     def search_products(self, job_id: int, request: ProductSearchRequest) -> SearchProductsResult:
         keyword = request.payload.keyword
         self.searched.append(keyword)
-        return self._searches.get(keyword) or search(keyword)
+        self.calls.append((request.supplier_id, f"검색:{keyword}"))
+        searches = self._searches if request.supplier_id is None else self._malls[request.supplier_id].get("searches", {})
+        return searches.get(keyword) or search(keyword)
 
     def validate_purchase_plan(self, job_id: int, plan: PurchasePlan) -> PurchaseValidation:
         self.validated.append(plan)

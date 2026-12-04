@@ -3,7 +3,7 @@ import { Screen } from '@/components/common/layout'
 import HomeBriefing from '@/components/home/HomeBriefing'
 import HomeCalendar from '@/components/home/HomeCalendar'
 import StoreLine from '@/features/home/components/StoreLine'
-import { useHome, useHomeBriefing, useHomeScope } from '@/features/home/queries'
+import { useHome, useHomeAnalysis, useHomeBriefing, useHomeScope } from '@/features/home/queries'
 import HomeSalesCard from '@/components/home/HomeSalesCard'
 
 /** 회원·세션·매장 변경 시 페이지·캘린더·펼친 상태까지 새로 시작한다. */
@@ -17,6 +17,8 @@ function HomeContent({ scope }) {
   const [inventoryPage, setInventoryPage] = useState(0)
   const [receivingPage, setReceivingPage] = useState(0)
   const briefing = useHomeBriefing({ inventoryPage, inventorySize: 5, receivingPage, receivingSize: 5 })
+  // 홈에 들어올 때 AI 운영 분석을 한 번 요청한다. 오늘 작업이 이미 있으면 서버가 새로 시작하지 않는다 (#368)
+  const analysis = useHomeAnalysis(briefing, { autoStart: true })
   const canRead = Boolean(scope.memberId && scope.storeId)
 
   return <Screen title="홈" back={false} settings tab wide compact>
@@ -25,7 +27,7 @@ function HomeContent({ scope }) {
         <StoreLine />
         <div className="grid min-w-0 items-start gap-4 md:grid-cols-2 md:gap-x-8">
           <HomeSalesCard home={home} />
-          <div id="ai-operations" tabIndex={-1} className="min-w-0 scroll-mt-28 outline-none md:col-start-1 md:row-span-2 md:row-start-1"><HomeBriefing query={briefing} onInventoryPage={setInventoryPage} onReceivingPage={setReceivingPage} /></div>
+          <div id="ai-operations" tabIndex={-1} className="min-w-0 scroll-mt-28 outline-none md:col-start-1 md:row-span-2 md:row-start-1"><HomeBriefing query={briefing} analysis={analysis} onInventoryPage={setInventoryPage} onReceivingPage={setReceivingPage} /></div>
           <div className="min-w-0 md:col-start-2 md:row-start-2"><HomeCalendar /></div>
         </div>
       </>}

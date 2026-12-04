@@ -162,14 +162,17 @@ class AgentStockAlertSaveTest {
     }
 
     @Test
-    void 결정된_알림은_만료하지_않는다() {
+    void 확인한_알림은_그대로_두고_만료_버전을_덧붙여_부족_구간을_닫는다() {
         Long id = save(storeId, SuggestionUrgency.WARNING, "18000");
         entityManager.flush();
         jdbc.update("update suggestion set status = 'ACKNOWLEDGED' where suggestion_id = ?", id);
         entityManager.clear();
 
+        // #404: 다시 부족해지면 새 알림이 생기게 구간을 닫는다. 닫힌 뒤에는 다시 닫지 않는다
+        assertThat(agentSuggestionService.expireStockAlert(storeId, MILK)).isEqualTo(1);
         assertThat(agentSuggestionService.expireStockAlert(storeId, MILK)).isZero();
-        assertThat(versions(storeId)).extracting(Suggestion::getStatus).containsExactly(SuggestionStatus.ACKNOWLEDGED);
+        assertThat(versions(storeId)).extracting(Suggestion::getStatus)
+                .containsExactly(SuggestionStatus.ACKNOWLEDGED, SuggestionStatus.EXPIRED);
     }
 
     @Test

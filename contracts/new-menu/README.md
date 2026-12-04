@@ -86,4 +86,4 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 | `focus` | 작업 입력의 `focus` 그대로 (없으면 `null`) |
 
 - Spring 은 저장할 때 다시 확인한다 (마지막 안전장치, 어기면 400): 새 재료(`NEW_ITEM`)가 3개 이상, 매장 품목을 하나도 쓰지 않음, 기존 기본 메뉴(판매 중지 · 삭제 포함)와 이름이 같음 (띄어쓰기 · 영문 대소문자 무시).
-- 유효한 후보를 만들지 못하면 제안을 저장하지 않고 작업을 `FAILED`(`VALIDATION_FAILED` · `GENERATION_FAILED` · `INSUFFICIENT_DATA`)로 끝낸다. 안내 문구는 화면이 실패 코드로 정한다.
+- 유효한 후보를 만들지 못하면 제안을 저장하지 않고 작업을 `FAILED`(`VALIDATION_FAILED` · `GENERATION_FAILED` · `INSUFFICIENT_DATA` · `FOCUS_OFF_TOPIC` · `FOCUS_UNKNOWN_ITEM`)로 끝낸다. `FOCUS_*` 는 사장님 조건(`focus`)을 쓸 수 없을 때다: 카페 메뉴와 관계없음 · 핵심 재료를 알 수 없음 ([ai.md 신메뉴 추천](../../docs/rules/ai.md#신메뉴-추천)). 안내 문구는 화면이 실패 코드로 정한다.
