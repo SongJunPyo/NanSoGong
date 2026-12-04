@@ -1,7 +1,7 @@
 # 발주 제안 내부 API 계약 예시 (#39 · #162 P3)
 
-Python AI 워커 ↔ Spring 이 발주 제안(`PURCHASE_SUGGEST`)에서 주고받는 JSON 예시입니다. **Python 쪽(#39) 초안이고 Spring 쪽(#162 P3) 리뷰 전입니다.** 리뷰에서 바뀌면 이 파일을 먼저 고칩니다.
-Python(`ai/tests/test_purchase_contracts.py`)이 이 파일들로 모양을 검증합니다. Java 계약 테스트는 P3 를 만들 때 같은 파일을 읽게 합니다. 키 · 숫자 · `null` 규칙은 [레시피 초안 계약](../recipe-draft/README.md)과 같습니다.
+Python AI 워커 ↔ Spring 이 발주 제안(`PURCHASE_SUGGEST`)에서 주고받는 JSON 예시입니다. Python 쪽(#39)과 Spring 쪽(#305)이 이 모양으로 맞췄습니다. 모양이 바뀌면 이 파일을 먼저 고칩니다. Spring 쪽 규칙은 [도메인 규칙 발주 제안](../../docs/rules/domain.md#발주-제안)에 있습니다.
+Python(`ai/tests/test_purchase_contracts.py`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 모양을 검증합니다. 키 · 숫자 · `null` 규칙은 [레시피 초안 계약](../recipe-draft/README.md)과 같습니다.
 
 | 파일 | API | Python 타입 |
 |---|---|---|
@@ -17,20 +17,21 @@ Python(`ai/tests/test_purchase_contracts.py`)이 이 파일들로 모양을 검�
 - 금액 · 수량: Spring 은 숫자로 내보내고, Python 은 Decimal 을 **문자열**(`"10000"`)로 보냅니다. 양쪽 모두 둘 다 받습니다. 단, 상품 조회에서 온 값(`unitPrice` · `shippingFee`)은 실행기 계약대로 원 단위 정수입니다.
 - 날짜는 한국 날짜 `YYYY-MM-DD`(숫자는 날짜로 읽지 않는다), 시각은 오프셋이 있는 ISO 8601 입니다.
 
-## 정한 것 (#162 정할 것 3 · P3 와 맞춤, 리뷰 대상)
+## 정한 것 (#162 정할 것 3 · #305)
 
 | 항목 | 정한 것 | 이유 |
 |---|---|---|
 | 한 작업의 범위 | **거래처 하나 = 작업 하나 = 제안 하나** (= 승인 뒤 발주 하나). 여러 거래처 품목을 고르면 Spring 이 거래처별로 작업을 나눠 시작한다 | 승인 범위 · 실행 · 입고가 발주 단위다 |
 | 업무 키 | 형식은 Spring 이 정한다. 같은 거래처에 하루 두 번 발주할 수 있어야 하므로 날짜만으로 만들지 않는다 (예시는 쿠폰처럼 마지막으로 결정된 제안 번호를 붙인 모양) | 승인된 버전이 있는 업무 키에는 새 버전을 승인할 수 없다 |
 | 대상 거래처 | 주문 방식 `API` · `BROWSER` 만. `MANUAL`(단골 가게)은 작업을 만들지 않는다 (발주 필요 목록 + 직접 발주 등록으로) | 온라인으로 상품 · 가격을 확인할 방법이 없다 |
-| 상품 확인 | Python 이 `purchase-lookups` 로 요청하고, **Spring 이 주문 방식에 맞게** 처리한다: `API` 는 거래처 서버 조회, `BROWSER` 는 실행기 `LOOKUP_PRODUCT` · `SEARCH_PRODUCTS`. 응답은 실행기 결과 모양으로 맞춘다. Spring 은 이 작업에서 처리한 조회 결과를 검증 때 대조할 수 있게 남긴다 | 실행기 명령은 Spring 이 발급한다 ([실행기 계약](../executor/README.md#흐름)) |
+| 상품 확인 | Python 이 `purchase-lookups` 로 요청하고, **Spring 이 주문 방식에 맞게** 처리한다: `API` 는 거래처 서버 조회, `BROWSER` 는 실행기 `LOOKUP_PRODUCT` · `SEARCH_PRODUCTS`. 응답은 실행기 결과 모양으로 맞춘다. Spring 은 이 작업에서 처리한 조회 결과를 검증 때 대조할 수 있게 남긴다. 🚨 실행기 명령 전달 방식이 미정이라, 지금 `BROWSER` 는 Spring 이 목업 쇼핑몰을 임시로 직접 조회한다 ([도메인 규칙 발주 제안](../../docs/rules/domain.md#발주-제안) 4) | 실행기 명령은 Spring 이 발급한다 ([실행기 계약](../executor/README.md#흐름)) |
 | 대안 범위 | **같은 거래처(쇼핑몰) 안**에서만 찾는다. 다른 거래처로 바꾸는 대안은 첫 버전에 없다 | 한 제안 = 한 거래처 |
 | 계산 · 검사 | 필요량 · 주문 수량 · 금액 · 가격 기준 · 도착일 · 대체 허용 조건은 **Spring 이** `validate` 에서 다시 계산한다. 계획의 상품 값(가격 · 포장 · 판매자 · 옵션 · 도착일)도 Spring 이 처리한 조회 결과와 대조한다 | [AI 규칙 기본 원칙](../../docs/rules/ai.md#기본-원칙) 숫자는 서버가 |
 
-### Spring 쪽에 확인할 것
+### 미정
 
-- **주소(`productUrl`)만 있는 지정 상품**: 실행기 `LOOKUP_PRODUCT` 는 `productId` 로만 조회한다. 주소로 조회할 방법(주소 → 상품 코드 변환, 또는 조회 명령에 주소 칸 추가)을 정해야 한다. 정하기 전까지 Python 은 이런 품목을 **검색으로 바꿔 사지 않고** 계획에서 뺀다 (`checks.outcome` = `DESIGNATED_URL_ONLY`). 지정 상품부터 확인한다는 규칙([도메인 규칙 발주 · 구매](../../docs/rules/domain.md#발주--구매) 2)을 지키기 위해서다.
+- **주소(`productUrl`)만 있는 지정 상품을 조회하는 방법**: 실행기 `LOOKUP_PRODUCT` 는 `productId` 로만 조회한다. 주소 → 상품 코드 변환이나 조회 명령에 주소 칸을 더하는 방법을 정해야 한다. 정하기 전까지 Python 은 이런 품목을 **검색으로 바꿔 사지 않고** 계획에서 뺀다 (`checks.outcome` = `DESIGNATED_URL_ONLY`). Spring 도 이런 품목을 지정 상품으로 보고 `NO_DESIGNATED_PRODUCT` 대안을 받지 않는다. 지정 상품부터 확인한다는 규칙([도메인 규칙 발주 · 구매](../../docs/rules/domain.md#발주--구매) 2)을 지키기 위해서다.
+- 🚨 **옵션 없는 `BROWSER` 상품의 주문**: 계획 줄의 `optionId` 는 상품에 옵션이 없으면 `null` 이다 (아래 [계획](#계획-validaterequestjson--제안-payload-의-바탕)). 지금 옵션이 없는 상품은 `API` 거래처에서만 나온다 (Spring 이 `options: []` 로 준다. 목업 쇼핑몰 상품은 모두 옵션이 있다). 실행기 `PLACE_ORDER` 는 아직 옵션을 꼭 받으므로, 실제 쇼핑몰 상품에 옵션이 없을 때 주문을 어떻게 보낼지는 발주 실행(P5)에서 정한다.
 
 ## 흐름
 
@@ -56,10 +57,10 @@ Python(`ai/tests/test_purchase_contracts.py`)이 이 파일들로 모양을 검�
 1. 검색 결과에서 재고가 있는 것만 후보다. 이 작업 품목들의 지정 상품과 이미 계획에 넣은 상품은 후보에서 뺀다 (한 주문에 같은 상품 · 옵션이 두 줄이면 실행기 `PLACE_ORDER` 가 거절한다). 후보가 없거나 검색어 · 품목명이 모두 비었으면 그 품목은 계획에서 뺀다.
 2. LLM(선택기)이 후보의 상품명을 보고 이 품목으로 쓸 수 있는 상품을 고른다 (프롬프트 `ai/app/prompts/purchase-pick.md`, 출력 `CandidatePick` = 상품 번호 목록). LLM 에는 품목명 · 대체 허용 조건 · 후보의 상품 번호 · 상품명만 보내고 **가격 · 배송비 · 수량 · 가격 기준 · 판매자는 보내지 않는다** (판매자는 개인 실명일 수 있다). 후보는 보여 줄 수 있는 것 중 앞에서 **20개까지만** 보여 준다 (상품 번호에 줄바꿈 · `|` 가 있으면 보여 주지 않는다). 상품명은 쇼핑몰에서 온 글이라 한 줄 · 200자로 정리해 넣고, 그 안의 지시문은 따르지 않게 한다.
 3. LLM 답은 믿지 않는다: 검색 결과에 없는 번호 · 글자가 아닌 값 · 중복은 버리고, 품목당 **최대 3개**만 `LOOKUP_PRODUCT` 로 다시 조회한다. LLM 이 형식에 맞지 않게 답하면 그 품목만 계획에서 뺀다 (작업은 계속한다).
-4. 다시 조회한 후보 중 쓸 수 있는 것에서 **배송비를 포함한 총비용(`qty` × `price` + `shippingFee`)이 가장 싼 것**을 코드가 고른다 ([도메인 규칙 발주 · 구매](../../docs/rules/domain.md#발주--구매) 4). 쓸 수 있는 것 = 재고 있음 · 단위를 바꿀 수 있음 · 옵션이 하나뿐 · 도착 예정일이 `neededBy` 이내 · 관리 단위 1당 가격이 `maxUnitPrice` 이하 (모르는 기준은 보지 않는다. Spring 검증이 같은 것을 다시 본다). 구매 설정의 `optionId` 는 지정 상품 것이라 대안에는 쓰지 않는다.
+4. 다시 조회한 후보 중 쓸 수 있는 것에서 **배송비를 포함한 총비용(`qty` × `price` + `shippingFee`)이 가장 싼 것**을 코드가 고른다 ([도메인 규칙 발주 · 구매](../../docs/rules/domain.md#발주--구매) 4). 쓸 수 있는 것 = 재고 있음 · 단위를 바꿀 수 있음 · 옵션이 없거나 하나뿐 · 도착 예정일이 `neededBy` 이내 · 관리 단위 1당 가격이 `maxUnitPrice` 이하 (모르는 기준은 보지 않는다. Spring 검증이 같은 것을 다시 본다). 구매 설정의 `optionId` 는 지정 상품 것이라 대안에는 쓰지 않는다.
 5. 후보를 조회하다 로그인 필요 · 조회 오류가 나면 지정 상품과 같이 작업을 멈춘다. 후보가 그사이 품절 · 없어졌으면 그 후보만 건너뛴다.
 
-- 🚨 가정: `purchase-lookups` 는 Spring 이 결과를 받을 때까지 기다렸다가 돌려준다 (동기). 실행기 전달 방식이 미정이라, 기다리다 시간이 넘으면 `FAILED` · `LOOKUP_ERROR` 로 준다. Python 은 조회 · 검색 응답을 **60초**까지 기다리므로 Spring 은 그 전에 답해 주세요 (넘으면 Python 은 조회 중단이 아니라 통신 오류로 보고 같은 조회를 다시 보낸다). `API` 거래처는 `commandId` 를 Spring 이 만든다.
+- `purchase-lookups` 는 Spring 이 조회를 마치고 결과를 돌려준다 (동기). 조회 실패 · 시간 초과(연결 3초 · 응답 10초)도 200 + `FAILED` · `LOOKUP_ERROR` 로 준다. `commandId` 는 Spring 이 만든다. Python 은 조회 · 검색 응답을 **60초**까지 기다린다 (넘으면 조회 중단이 아니라 통신 오류로 보고 같은 조회를 다시 보낸다). 🚨 실행기 전달 방식이 정해지면 Spring 의 대기 시간도 이 안에 들어야 한다.
 - 로그인 대기 뒤 재개(`WAITING_AUTH`)는 발주 실행(#40)에서 정한다. 발주 제안은 첫 버전에서 작업을 실패로 끝내고 사장님이 다시 시작한다.
 
 ### 검증에서 떨어진 뒤 (Python)
@@ -73,7 +74,7 @@ Python(`ai/tests/test_purchase_contracts.py`)이 이 파일들로 모양을 검�
 | 그 밖 | 다른 코드 (`QTY_MISMATCH` · `PRODUCT_MISMATCH` · `ALTERNATIVE_UNCONFIRMED` · 모르는 코드 등), `itemId` 가 없거나 계획에 없는 품목, `issues` 가 빈 실패 | 고치지 않고 작업을 실패로 끝낸다. 한 문제라도 여기에 들면 전체가 실패다 |
 
 - 그래서 위 세 코드는 **`itemId` 를 꼭 넣어** 주세요. 한 품목에 문제가 여럿이면 Python 은 목록에서 먼저 나온 코드를 사유로 쓴다.
-- **Spring 에 확인할 것**: 다시 보낸 계획의 대안 줄은 사유가 `PRICE_LIMIT_EXCEEDED` · `ARRIVAL_TOO_LATE` 일 수 있다. 이때 지정 상품은 품절이 아니다. Spring 은 이 사유를 지정 상품의 마지막 조회 결과를 가격 · 도착 기준에 다시 대어 확인해야 한다 (품절이 아니라고 `ALTERNATIVE_UNCONFIRMED` 로 거절하면 이 흐름이 통과할 수 없다).
+- 다시 보낸 계획의 대안 줄은 사유가 `PRICE_LIMIT_EXCEEDED` · `ARRIVAL_TOO_LATE` 일 수 있다. 이때 지정 상품은 품절이 아니다. Spring 은 이 사유를 이 작업의 지정 상품 조회 기록을 가격 · 도착 기준에 다시 대어 확인한다 ([도메인 규칙 발주 제안](../../docs/rules/domain.md#발주-제안) 9).
 - 제안 `generationContext.validations` 에 검증을 부른 횟수를 남긴다 (1 = 한 번에 통과). `evidence.validation` 은 통과한 마지막 검증 결과다.
 
 ## 맥락 `context.response.json`
@@ -92,7 +93,7 @@ Python(`ai/tests/test_purchase_contracts.py`)이 이 파일들로 모양을 검�
 | 키 | 뜻 |
 |---|---|
 | `supplierId` | 맥락의 거래처. 다르면 Spring 이 거절한다 |
-| `items[].productRef` · `productName` · `optionId` · `sellerName` | 고른 상품 (`LOOKUP_PRODUCT` 결과의 `productId` · `name` · 옵션 · `sellerName`). 옵션은 필수다 (실행기 `PLACE_ORDER` 가 옵션을 받는다). 옵션 = 구매 설정의 `optionId`(상품에 있어야 한다), 설정이 없으면 상품 옵션이 하나뿐일 때만 그것. 정할 수 없으면 계획에서 뺀다 (`OPTION_UNKNOWN`) |
+| `items[].productRef` · `productName` · `optionId` · `sellerName` | 고른 상품 (`LOOKUP_PRODUCT` 결과의 `productId` · `name` · 옵션 · `sellerName`). 옵션 = 구매 설정의 `optionId`(상품에 있어야 한다). 설정이 없으면 상품 옵션이 하나뿐일 때 그것, 상품에 옵션이 없으면 `null`(`API` 거래처 상품, 칸은 빼지 않는다). 설정한 옵션이 상품에 없거나 옵션이 여럿인데 설정이 없으면 계획에서 뺀다 (`OPTION_UNKNOWN`). Spring `PRODUCT_MISMATCH` 와 같은 기준이다 |
 | `items[].qty` | 주문 수량 (그 상품 개수, 1 이상 정수) = ⌈`needQty` ÷ `unitsPerOrder`⌉ |
 | `items[].unitsPerOrder` | 상품 1개에 든 양 (**품목 관리 단위**). 조회 결과의 `packQty` · `packUnit` 을 품목 단위로 바꾼 값. 예) 우유 1L × 10개 = 10000 (ml). 품목 `packSize` 와 다를 수 있다. Python 이 아는 `packUnit` (대소문자 · 앞뒤 공백 무시): `G` ← `g` · `kg`, `ML` ← `ml` · `l`, `EA` ← `ea` · `개`. 그 밖이면 계획에서 뺀다 (`UNIT_UNKNOWN`). 🚨 가정: 실행기 `packUnit` 표기는 아직 정해지지 않았다 |
 | `items[].unitPrice` · `shippingFee` · `expectedArrival` · `checkedAt` | 조회 결과의 가격 · 배송비 · 도착 예정일 · 조회 시각 |
@@ -113,6 +114,7 @@ Python(`ai/tests/test_purchase_contracts.py`)이 이 파일들로 모양을 검�
 | `ARRIVAL_TOO_LATE` | `expectedArrival` > `neededBy` |
 | `SUBSTITUTE_NOT_ALLOWED` | 대안 상품이 대체 허용 조건(브랜드 · 규격 · 보관)에 맞지 않음 |
 | `ALTERNATIVE_UNCONFIRMED` | 대안 사유가 확인되지 않음 (예: 이 작업에서 처리한 지정 상품 조회가 품절이 아니었음) |
+| `DUPLICATE_PRODUCT` | 다른 품목 줄이 이미 고른 상품 · 옵션 (실행기 `PLACE_ORDER` 는 같은 상품 · 옵션 두 줄을 거절한다). 둘째 줄에 붙는다. Python 은 검증 전에 같은 상품 · 옵션의 뒤 품목을 빼서 보내지 않는다 (`checks.outcome` = `DUPLICATE_PRODUCT`) |
 
 - 코드는 Python 이 문자열로 받습니다 (모르는 코드가 와도 결과 전체를 버리지 않는다). `message` 는 사장님에게 그대로 보여 줄 수 있는 문장입니다.
 - `calculated` 는 계산할 수 있을 때만 주고, 아니면 `null` 입니다. 총액 = 줄 금액 합 + 배송비 합.
@@ -124,11 +126,11 @@ Python(`ai/tests/test_purchase_contracts.py`)이 이 파일들로 모양을 검�
 - `payload` = 검증을 통과한 계획 + Spring 이 계산한 `items[].lineAmount` · `totalAmount`.
 - `evidence`
   - `needs`: 품목별 필요량 근거 (맥락 값 사본)
-  - `checks`: 필요량이 있는 품목마다 지정 상품 확인 결과 `{ itemId, productRef, outcome, planned }`. `outcome` 은 **지정 상품**을 확인한 결과다: `OK` · 위 `alternative.reason` 코드 · `DESIGNATED_URL_ONLY` · `UNIT_UNKNOWN`(상품 포장 단위를 품목 관리 단위로 바꿀 수 없음) · `OPTION_UNKNOWN`(살 옵션을 정할 수 없음) · `PRODUCT_DATA_INVALID`(조회 결과를 계획에 쓸 수 없음: 요청과 다른 `productId` · 빈 상품명 · 빈 판매자). `planned` 는 계획에 넣었는지다. `outcome` 이 `alternative.reason` 코드일 때 `planned: true` 면 대안 상품으로 계획했고, `false` 면 쓸 수 있는 대안이 없었다 (따로 `NO_CANDIDATE` 코드를 두지 않는다). 대안을 찾았지만 Spring 검증에서 떨어져 뺐을 때만 `rejectedCode`(떨어진 검증 코드) 칸이 더 붙는다
+  - `checks`: 필요량이 있는 품목마다 지정 상품 확인 결과 `{ itemId, productRef, outcome, planned }`. `outcome` 은 **지정 상품**을 확인한 결과다: `OK` · 위 `alternative.reason` 코드 · `DESIGNATED_URL_ONLY` · `UNIT_UNKNOWN`(상품 포장 단위를 품목 관리 단위로 바꿀 수 없음) · `OPTION_UNKNOWN`(살 옵션을 정할 수 없음) · `PRODUCT_DATA_INVALID`(조회 결과를 계획에 쓸 수 없음: 요청과 다른 `productId` · 빈 상품명 · 빈 판매자) · `DUPLICATE_PRODUCT`(앞 품목이 같은 상품 · 옵션을 이미 계획해 뺌). `planned` 는 계획에 넣었는지다. `outcome` 이 `alternative.reason` 코드일 때 `planned: true` 면 대안 상품으로 계획했고, `false` 면 쓸 수 있는 대안이 없었다 (따로 `NO_CANDIDATE` 코드를 두지 않는다). 대안을 찾았지만 Spring 검증에서 떨어져 뺐을 때만 `rejectedCode`(떨어진 검증 코드) 칸이 더 붙는다
   - `validation`: 통과한 검증 응답
 - 저장은 검증 통과(`PENDING`)만 합니다. 쿠폰과 달리 보류(`NEEDS_FIX`) 제안을 만들지 않습니다.
 
 ## #162 P3 초안과 다른 점
 
 - `sellerName` · `shippingFee` · `expectedArrival` · `checkedAt` · `alternative` 를 **품목 줄마다** 둡니다. 대안을 고르면 품목마다 판매자 · 배송이 달라질 수 있고, 실행기 `PLACE_ORDER` 도 품목마다 판매자를 받습니다.
-- `deliverBy` 는 payload 에 두지 않습니다. 승인 범위(`approved_scope`)의 도착 기한을 어떻게 채울지는 승인(P4) · 실행(#40)에서 정합니다.
+- `deliverBy` 는 payload 에 두지 않습니다. 승인(#400)이 승인 범위(`approved_scope`)의 품목마다 `deliverBy` = 그 줄의 `expectedArrival` 로 채웁니다. 도착 예정일이 이미 지난 추천안은 승인하지 않습니다 (409, [domain.md 발주 추천안 검토 · 승인](../../docs/rules/domain.md#발주-추천안-검토--승인)).

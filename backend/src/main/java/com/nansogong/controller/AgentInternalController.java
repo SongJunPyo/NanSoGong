@@ -14,6 +14,11 @@ import com.nansogong.dto.CouponValidateResponse;
 import com.nansogong.dto.MenuSuggestContextResponse;
 import com.nansogong.dto.MenuSuggestTrendRequest;
 import com.nansogong.dto.MenuSuggestTrendResponse;
+import com.nansogong.dto.PurchaseContextResponse;
+import com.nansogong.dto.PurchaseLookupRequest;
+import com.nansogong.dto.PurchaseLookupResponse;
+import com.nansogong.dto.PurchasePlanRequest;
+import com.nansogong.dto.PurchaseValidateResponse;
 import com.nansogong.dto.RecipeContextResponse;
 import com.nansogong.dto.RecipeDraftValidateRequest;
 import com.nansogong.dto.RecipeDraftValidateResponse;
@@ -30,12 +35,13 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Python AI 워커가 부르는 내부 API (#34 · #35). X-Internal-Token 으로만 들어온다 (사용자 JWT 불가, SecurityConfig).
  * 모든 경로는 jobId 아래 → 매장 · 사용자는 ai_job 행에서 정한다.
- * 계약 예시: contracts/recipe-draft/ · contracts/new-menu/ · contracts/coupon-suggest/ · contracts/sales-analysis/ · contracts/home-analysis/
+ * 계약 예시: contracts/recipe-draft/ · contracts/new-menu/ · contracts/coupon-suggest/ · contracts/purchase-suggest/ · contracts/sales-analysis/ · contracts/home-analysis/
  */
 @Hidden   // 사장님용 Swagger 에는 보이지 않게
 @RestController
@@ -88,6 +94,27 @@ public class AgentInternalController {
         return agentJobService.validateCouponCondition(jobId, request);
     }
 
+    /** #305 발주 제안 맥락 (contracts/purchase-suggest/context.response.json). 거래처가 단골 가게로 바뀌었거나 살 품목이 없으면 409 */
+    @GetMapping("/purchase-context")
+    public PurchaseContextResponse purchaseContext(@PathVariable Long jobId) {
+        return agentJobService.purchaseContext(jobId);
+    }
+
+    /**
+     * #305 발주 제안 상품 확인 (contracts/purchase-suggest/lookup.request.json · search.request.json).
+     * 응답은 실행기 결과 모양 (contracts/executor). 조회 실패 · 로그인 필요도 200 + status
+     */
+    @PostMapping("/purchase-lookups")
+    public PurchaseLookupResponse purchaseLookup(@PathVariable Long jobId, @Valid @RequestBody PurchaseLookupRequest request) {
+        return agentJobService.purchaseLookup(jobId, request);
+    }
+
+    /** #305 발주 계획 검증 (contracts/purchase-suggest/validate.*.json). 형식 오류는 400, 내용 문제는 200 + issues */
+    @PostMapping("/purchase-plans/validate")
+    public PurchaseValidateResponse validatePurchasePlan(@PathVariable Long jobId, @Valid @RequestBody PurchasePlanRequest request) {
+        return agentJobService.validatePurchasePlan(jobId, request);
+    }
+
     @PostMapping("/reports")
     public AgentJobReportResponse report(@PathVariable Long jobId, @Valid @RequestBody AgentJobReportRequest request) {
         return agentJobService.report(jobId, request);
@@ -100,8 +127,9 @@ public class AgentInternalController {
 
     /** #247 운영 분석(매출) 맥락 (contracts/sales-analysis/context.response.json): 매출 · 원가 · 비용 · 증감 · 부족한 자료 + 검토 대기 제안 */
     @GetMapping("/sales-analysis-context")
-    public AgentSalesAnalysisContextResponse salesAnalysisContext(@PathVariable Long jobId) {
-        return agentAnalysisService.salesContext(jobId);
+    public AgentSalesAnalysisContextResponse salesAnalysisContext(@PathVariable Long jobId,
+            @RequestHeader(value = "X-Sales-Workflow-Version", defaultValue = "0") int workflowVersion) {
+        return agentAnalysisService.salesContext(jobId, workflowVersion);
     }
 
     /**

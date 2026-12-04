@@ -2,11 +2,16 @@ package com.nansogong.controller;
 
 import com.nansogong.dto.AgentJobResponse;
 import com.nansogong.dto.AgentSalesAnalysisResponse;
+import com.nansogong.dto.AgentSalesAnalysisStage;
+import com.nansogong.dto.AgentSalesAnalysisResult;
+import java.util.List;
 import com.nansogong.dto.AgentSalesAnalysisStartRequest;
 import com.nansogong.service.AgentAnalysisService;
 import com.nansogong.service.AgentJobStartService;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpServletRequest;
+import com.nansogong.exception.AgentAnalysisException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -34,27 +39,38 @@ public class AgentAnalysisController {
 
     private final AgentAnalysisService agentAnalysisService;
 
-    @PostMapping
+    @PostMapping({"", "/staged"})
     @Operation(summary = "매출 AI 분석 시작",
-            description = "새로 시작하면 202, 같은 기간 · 비교 기간이 진행 중이면 그 작업을 200 으로 줍니다. 진행은 GET …/agent/jobs/{jobId} 로 봅니다. "
+            description = "새로 시작하면 202, 같은 단계·분석/비교 기간의 작업(운영 제안은 기준 진단과 정규화한 선택 주제도 같음)이 진행 중이면 200으로 줍니다. 진행은 GET …/agent/jobs/{jobId} 로 봅니다. "
                     + "기간은 양 끝 포함 최대 366일, compareFrom · compareTo 는 함께 넣거나 함께 뺍니다. "
                     + "두 기간 모두 어제(한국 날짜)까지만 됩니다 (오늘이 들면 400, 조회도 같음).")
     public ResponseEntity<AgentJobResponse> start(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
-                                                  @Valid @RequestBody AgentSalesAnalysisStartRequest request) {
+                                                  @Valid @RequestBody AgentSalesAnalysisStartRequest request, HttpServletRequest httpRequest) {
+        requireStagedRoute(httpRequest, request.stage());
         AgentJobStartService.Started started = agentAnalysisService.startSales(memberId(jwt), storeId, request);
         return ResponseEntity.status(started.created() ? HttpStatus.ACCEPTED : HttpStatus.OK).body(started.job());
     }
 
-    @GetMapping
+    @GetMapping({"", "/staged"})
     @Operation(summary = "매출 AI 분석 결과",
-            description = "같은 기간 · 비교 기간의 가장 최근 완료 결과(result, 없으면 null)와 진행 중 작업(runningJob)을 줍니다. "
+            description = "같은 업무 키(단계·분석/비교 기간, 운영 제안의 기준 진단·선택 주제)의 최근 완료 결과(result, 없으면 null)와 진행 중 작업(runningJob)을 줍니다. "
                     + "다시 분석하는 동안이나 새 분석이 실패해도 이전 결과를 계속 줍니다. actions[].suggestionStatus 는 가리키는 제안의 지금 상태입니다. stale 은 결과를 만든 뒤 매출 · 비용 자료가 바뀌었으면 true 입니다.")
     public AgentSalesAnalysisResponse result(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                              @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                                              @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
                                              @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate compareFrom,
-                                             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate compareTo) {
-        return agentAnalysisService.salesResult(memberId(jwt), storeId, from, to, compareFrom, compareTo);
+                                             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate compareTo,
+                                             @RequestParam(required = false) AgentSalesAnalysisStage stage,
+                                             @RequestParam(required = false) List<AgentSalesAnalysisResult.ActionType> actionTypes,
+                                             @RequestParam(required = false) Long diagnosisJobId, HttpServletRequest httpRequest) {
+        requireStagedRoute(httpRequest, stage);
+        return agentAnalysisService.salesResult(memberId(jwt), storeId, from, to, compareFrom, compareTo, stage, actionTypes, diagnosisJobId);
+    }
+
+    private void requireStagedRoute(HttpServletRequest request, AgentSalesAnalysisStage stage) {
+        if (request.getRequestURI().endsWith("/staged") && (stage == null || stage == AgentSalesAnalysisStage.COMBINED)) {
+            throw AgentAnalysisException.invalid("단계별 진단 또는 운영 제안의 단계를 선택해 주세요");
+        }
     }
 
     private Long memberId(Jwt jwt) {

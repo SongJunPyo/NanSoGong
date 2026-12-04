@@ -26,7 +26,7 @@
 - 검토 대기 제안의 제목 · 요약에 적힌 숫자 · 날짜는 적힌 그대로 인용할 수 있다 ("1만원 할인")
 - 증감 방향을 자료와 반대로 쓴 숫자를 잡는다 (#346: -25.0 인데 "25% 늘었습니다"). 확실할 때만 잡는다 (잘못 잡으면 분석 전체가 실패할 수 있다):
   증감 값(이름이 Change 로 끝나는 칸 아래의 amount · rate, 이름이 RatePoint 로 끝나는 칸) 중 부호가 하나로만 나오고 다른 칸 · 제안 글에는 없는 값
-  바로 뒤에 반대쪽 낱말(늘었 · 증가했 · 올랐 / 줄었 · 감소했 · 떨어졌 …)이 붙었을 때
+  바로 뒤에 반대쪽 낱말(늘었 · 증가했 · 올랐 / 줄었 · 감소했 · 떨어졌 …)이 붙었을 때. "5,000원(25.0%) 늘었습니다" 는 두 숫자 모두 본다
 - 한계 (숫자가 맥락에 있는지와 위의 증감 방향만 본다. 그 밖의 뜻은 보지 않는다)
   - 맥락에 있는 숫자를 다른 항목에 붙인 문장 (매출 증감률을 이익 증감률로, 건수 3 을 "3%" 로)
   - 증감 방향 검사가 넘기는 문장: 같은 값이 다른 칸에도 있을 때, 낱말이 숫자에서 떨어져 있거나 앞에 있을 때("증가율 25%"),
@@ -45,12 +45,12 @@ from langchain_core.exceptions import ModelRefusalError, OutputParserException
 from langchain_core.language_models import BaseChatModel
 from langgraph.graph import END, START, StateGraph
 
-from app.clients.spring import SpringClient
-from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisDraft, SalesAnalysisResult
+from app.clients.spring import SpringClient, SpringRejected
+from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisDraft, SalesAnalysisResult, SalesAnalysisWorkflow
 from app.prompts import render
 
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "sales-analysis/2"              # 2: 증감 방향 검사 (#346)
+GRAPH_VERSION = "sales-analysis/4"              # 2: 증감 방향 검사 (#346) / 3: "금액(비율) 늘었습니다" 꼴도 검사 (#366)
 MAX_REVISIONS = 2                               # 검사에 걸렸을 때 다시 쓰게 하는 횟수 (쿠폰 제안과 같다)
 NONE = "(없음)"
 DAY_COUNT_NAMES = frozenset({"days", "receivedDays", "compareDays"})    # 맥락에서 일수를 담은 칸
@@ -140,16 +140,27 @@ def unknown_numbers(text: str, allowed: set[tuple]) -> list[str]:
 
 # 숫자 바로 뒤에 붙은 "일어났다" 고 말하는 낱말만 그 숫자의 방향으로 본다: "25% 줄었습니다" · "5,000원이나 늘었고"
 # - 사이에는 단위와 정도 표현만 둔다. 조사 · 쉼표 · 줄바꿈이 끼면 다른 항목 이야기일 수 있다 ("25%는 주문이 늘었는데도 …")
+# - 금액과 비율을 괄호로 함께 쓴 꼴은 두 숫자 모두 본다: "5,000원(25.0%) 줄었습니다" (#366: 실제 모델이 증감을 거의 이 꼴로 쓴다).
+#   괄호 안은 숫자 하나와 단위뿐이어야 한다 ("(주문 25건) 늘었습니다" 는 보지 않는다). 빈칸 · 탭은 되고 줄바꿈은 안 된다.
+#   어느 한쪽에 부호(-)를 붙여 쓰면 두 숫자 모두 보지 않는다 ("-5,000원(25.0%)" · "5,000원(-25.0%)": 부호 표기 문제다).
+#   "+" 는 부호 없는 숫자처럼 본다 ("+25% 늘었습니다" 는 부호와 낱말이 같은 방향이라 자료와 다르면 틀린 문장이다)
 # - 과거형이 문장을 맺거나 잇는 꼴만 본다 (…습니다 · …어요 · …고 · …지만 · …다). 가정 · 조건 · 물음은 보지 않는다
 #   ("늘었다면" · "올랐어야" · "늘었는지" · "늘었다고 보기 어렵습니다"), 꾸미는 꼴도 보지 않는다 ("증가한다면" · "증가한 것은 아닙니다")
 # - 넣지 않는 낱말: "많다 · 적다" (어느 기간 기준인지에 따라 뒤집힌다: "지난주가 458,000원 많았어요"),
 #   명사 · 목표 꼴 ("25% 증가가 필요합니다" · "12,500원 올라야")
+_NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+_UNIT = r"(?:%p|%|원|건|개)?"
 DIRECTION_AFTER = re.compile(
-    r"(?:%p|%|원|건|개)?(?:이나|나|가량|정도|씩)?[ \t]*(?:"
+    # 괄호: 이 숫자 뒤에 "(숫자 단위)" 가 붙었거나, 이 숫자가 그 괄호 안의 숫자라 ")" 로 닫힌다 (close)
+    _UNIT + r"(?:[ \t]*\([ \t]*" + _NUMBER + _UNIT + r"[ \t]*\)|(?P<close>[ \t]*\)))?"
+    r"(?:이나|나|가량|정도|씩)?[ \t]*(?:"
     r"(?P<up>늘었|늘어났|증가했|증가하였|올랐|상승했)"
     r"|(?P<down>줄었|줄어들었|감소했|감소하였|떨어졌|내렸|하락했)"
     r")(?:습니다|어요|고|지만|으며|으나|는데|다(?=[\s.,!]|$))"
 )
+# 괄호 안 숫자의 앞쪽: "5,000원(" 처럼 부호 없는 숫자 바로 뒤에서 열린 괄호여야 한다.
+# \Z: "$" 는 끝 줄바꿈 앞에서도 맞아 "5,000원(\n25.0%)" 처럼 칸을 넘어 짝지을 수 있다
+PAIRED_BEFORE = re.compile(r"(?<![-−\d,.])" + _NUMBER + _UNIT + r"[ \t]*\([ \t]*\Z")
 # 같은 문장의 숫자 앞에 이 낱말이 있으면 뜻이 뒤집힐 수 있어 보지 않는다: "적자가 비교 기간보다 29,050원 늘었습니다" · "감소 폭이 25% 늘었습니다"
 REVERSING_BEFORE = re.compile(r"손실|적자|마이너스|감소|하락|증가|상승|폭")
 SENTENCE_START = re.compile(r"[.!?]\s|\n")           # "25.0" 의 소수점은 문장 끝이 아니다
@@ -206,6 +217,8 @@ def wrong_directions(text: str, signs: dict[Decimal, int]) -> list[str]:
         if sign is None or said is None or (said["up"] is not None) == (sign > 0):
             continue
         before = text[:match.start()]
+        if said["close"] and not PAIRED_BEFORE.search(before):      # 괄호 안 숫자는 "5,000원(25.0%)" 꼴일 때만 본다
+            continue
         sentence = before[max((end.end() for end in SENTENCE_START.finditer(before)), default=0):]
         if before.endswith(("-", "−")) or REVERSING_BEFORE.search(sentence):    # "-25% 증가했습니다" 는 부호 표기 문제다
             continue
@@ -222,6 +235,20 @@ def draft_problems(draft: SalesAnalysisDraft, context: dict[str, Any]) -> list[s
     signs = change_signs(context)
     pending = {s["suggestionId"]: s["suggestionType"] for s in context["pendingSuggestions"]}
     problems: list[str] = []
+    workflow = context.get("workflow") or {}
+    if context["sales"]["period"].get("receivedDays") == 0:
+        if draft.causes:
+            problems.append("판매 자료가 없으면 원인 설명을 비웁니다")
+        if any(action.type != "REVIEW" for action in draft.actions):
+            problems.append("판매 자료가 없으면 REVIEW 보완 안내만 작성합니다")
+    if workflow.get("stage") == "DIAGNOSIS" and (len(draft.causes) > 3 or draft.actions):
+        problems.append("원인 진단은 원인 세 개 이하와 빈 actions 만 작성합니다")
+    if workflow.get("stage") == "ACTIONS":
+        if draft.causes:
+            problems.append("운영 제안 단계에는 causes 를 비웁니다")
+        allowed_types = set(workflow.get("actionTypes", [])) | {"REVIEW"}
+        if any(action.type not in allowed_types for action in draft.actions):
+            problems.append("선택한 주제의 운영 제안만 작성합니다")
 
     # 칸은 줄바꿈으로 잇는다 (앞 칸 끝의 숫자에 뒤 칸 첫 낱말이 붙어 증감 방향으로 읽히지 않게)
     texts = [(f"원인 {i}", f"{cause.observed}\n{cause.basis}") for i, cause in enumerate(draft.causes, 1)]
@@ -297,8 +324,18 @@ def build_prompt(
             previous=previous.model_dump_json(),
             problems="\n".join(f"- {problem}" for problem in problems),
         )
+    workflow = context.workflow
+    if workflow and workflow.stage == "DIAGNOSIS":
+        task_rules = render("sales-diagnosis")
+    elif workflow and workflow.stage == "ACTIONS":
+        task_rules = render("sales-actions", action_types=", ".join(workflow.action_types),
+                            diagnosis="\n".join(f"- {cause.get('observed', '')} ({cause.get('basis', '')})"
+                                                 for cause in workflow.diagnosis_causes) or NONE)
+    else:
+        task_rules = render("sales-analysis-task")
     return render(
         "sales-analysis",
+        task_rules=task_rules,
         feedback=feedback,
         figures="\n".join(f"{key}: {json.dumps(value, ensure_ascii=False)}" for key, value in figures.items()),
         missing="\n".join(_missing_line(code) for code in context.sales.missing) or NONE,
@@ -345,6 +382,7 @@ class AnalysisState(TypedDict, total=False):
     job_id: int
     period: dict[str, str]                      # { "from", "to" }
     compare_period: dict[str, str] | None       # 비교 기간이 없으면 None
+    workflow_request: dict[str, Any]            # 접수한 단계·주제·진단 (구버전 Spring 응답으로 통합 생성하지 않음)
     # 단계를 지나며 채워지는 값
     context: dict[str, Any]
     draft: dict[str, Any]
@@ -358,6 +396,13 @@ def build_sales_analysis_graph(spring: SpringClient, writer: AnalysisWriter, che
 
     def load_context(state: AnalysisState) -> dict:
         context = spring.get_sales_analysis_context(state["job_id"])
+        expected = state.get("workflow_request")
+        workflow = context.workflow or SalesAnalysisWorkflow()
+        if expected and (workflow.stage != expected["stage"]
+                         or sorted(workflow.action_types) != sorted(expected["actionTypes"])
+                         or workflow.diagnosis_job_id != expected["diagnosisJobId"]):
+            # 롤백된 Spring이 workflow를 생략해도 COMBINED로 유료 생성하지 않는다.
+            raise SpringRejected("매출 분석 맥락의 단계 계약이 접수한 작업과 다릅니다")
         return {"context": context.model_dump(mode="json"), "revisions": 0}
 
     def generate(state: AnalysisState) -> dict:

@@ -1,5 +1,6 @@
 // 서버 메뉴 API 응답(MenuResponse · RecipeResponse · MenuCostResponse · MenuAnalysisResponse)을 화면에 맞게 바꾸는 순수 함수.
 // 상태 코드 → 한글 표시, 입력 검증, 요청 본문 만들기. 서버가 다시 검증하므로 여기 검사는 빨리 알려 주는 용도다.
+import { won } from '../../lib/format.js'
 
 export const GROUPS = [{ value: 'ALL', label: '전체' }, { value: 'DRINK', label: '음료' }, { value: 'FOOD', label: '푸드' }]
 export const SIZES = [{ value: 'SMALL', label: 'Small' }, { value: 'REGULAR', label: 'Regular' }, { value: 'LARGE', label: 'Large' }]
@@ -75,6 +76,42 @@ export const DRAFT_LINE_NOTE = {
 const OPTION_DRAFT_LINE_NOTE = { ...DRAFT_LINE_NOTE, INVALID_QTY: '사용량이 올바르지 않아요. 0이 아닌 값으로 입력해 주세요.' }
 
 export const COST_STATUS_LABEL = { COMPLETE: '계산 완료', MISSING_COST: '단가 보완 필요', NO_RECIPE: '레시피 등록 필요' }
+
+/**
+ * 포장 · 배달 원가 한 줄 (#357). 원가 칸은 매장 주문 기준이고, 포장 · 배달 전용 줄(컵 · 뚜껑 등)이 있으면 포장 원가가 달라진다.
+ * 매장과 같으면 '' (따로 보여 주지 않는다). 단가가 없는 품목이 있으면 그 품목을 알려 준다.
+ */
+export function takeoutCostText(cost) {
+  const takeout = cost?.takeout
+  if (!takeout) return ''
+  if (takeout.status === 'MISSING_COST') {
+    // 매장 기준에서 이미 알려 준 품목은 빼고, 포장 · 배달 줄에만 있는 품목만 알려 준다
+    const already = cost.missingCostItemIds ?? []
+    const extra = takeout.lines.filter((line) => takeout.missingCostItemIds.includes(line.itemId) && !already.includes(line.itemId))
+    return extra.length ? '포장 · 배달 원가: 단가가 없는 품목 ' + extra.map((line) => line.itemName).join(', ') : ''
+  }
+  if (takeout.status !== 'COMPLETE') return ''
+  // 매장 원가를 못 구해도(단가 없음 · 레시피 없음) 포장 원가는 보여 준다. 둘 다 계산됐고 같을 때만 숨긴다
+  if (cost.status === 'COMPLETE' && Number(takeout.cost) === Number(cost.cost)) return ''
+  const amount = (value) => won(Math.round(Number(value))) + '원'
+  const rate = takeout.costRate == null ? '' : ' · 원가율 ' + Number(takeout.costRate).toFixed(1) + '%'
+  return '포장 · 배달 원가 ' + amount(takeout.cost) + rate + ' · 1개당 이익 ' + amount(takeout.grossProfit)
+}
+
+/**
+ * 매장 원가를 못 구했을 때의 제목 · 안내 (MenuCostSummary). 포장 · 배달 전용 줄만 있는 옵션(예: 슬리브 추가)은
+ * 매장 기준이 NO_RECIPE 여도 레시피 등록을 안내하지 않는다 — 포장 · 배달 원가는 takeoutCostText 가 아래에 보여 준다.
+ */
+export function costNotice(cost) {
+  if (cost.status === 'NO_RECIPE' && cost.takeout && cost.takeout.status !== 'NO_RECIPE') {
+    return { title: '포장 · 배달 전용 레시피', text: '매장 주문에는 쓰는 재료가 없어요.' }
+  }
+  const missing = cost.lines.filter((line) => cost.missingCostItemIds.includes(line.itemId)).map((line) => line.itemName)
+  return {
+    title: '원가 ' + COST_STATUS_LABEL[cost.status],
+    text: cost.status === 'NO_RECIPE' ? '레시피를 등록하면 원가를 계산해요.' : '단가가 없는 품목: ' + missing.join(', ') + ' · 재고 품목에서 단가를 입력해 주세요.',
+  }
+}
 export const NEW_DAYS = 7
 
 export const unitLabel = (unit) => UNIT_LABEL[unit] ?? unit ?? ''
@@ -138,12 +175,13 @@ export function groupByTemperature(menus) {
 
 // ---- 메뉴 입력 ----
 
-export const emptyMenuDraft = (category = '') => ({ id: null, name: '', category, price: '', spec: null, seasonStartMonth: 12, seasonEndMonth: 2, sizes: [], temperatures: [] })
+export const emptyMenuDraft = (category = '') => ({ id: null, name: '', category, price: '', spec: null, seasonStartMonth: 12, seasonEndMonth: 2, sizes: [], temperatures: [], expectedDailySales: '' })
 
 export const draftFromMenu = (menu) => ({
   id: menu.id, name: menu.name, category: menu.category ?? '', price: Number(menu.price), spec: menu.spec ?? null,
   seasonStartMonth: menu.seasonStartMonth ?? 12, seasonEndMonth: menu.seasonEndMonth ?? 2,
   sizes: [...(menu.sizes ?? [])], temperatures: [...(menu.temperatures ?? [])],
+  expectedDailySales: menu.expectedDailySales == null ? '' : String(menu.expectedDailySales),
 })
 
 export function validateMenuDraft(draft, categories) {
@@ -157,6 +195,8 @@ export function validateMenuDraft(draft, categories) {
     if (!months.every((month) => Number.isInteger(Number(month)) && month >= 1 && month <= 12)) return '시즌의 시작 월과 종료 월을 선택해 주세요.'
   }
   if (draft.sizes.some((size) => !SIZES.some((entry) => entry.value === size)) || draft.temperatures.some((value) => !TEMPERATURES.includes(value))) return '사이즈와 HOT/ICE 선택을 확인해 주세요.'
+  const sales = String(draft.expectedDailySales ?? '').trim()
+  if (sales !== '' && !(/^\d+$/.test(sales) && Number(sales) >= 1 && Number(sales) <= 100000)) return '하루 예상 판매량은 1 ~ 100,000 사이 정수로 입력해 주세요.'
   return ''
 }
 
@@ -168,6 +208,8 @@ export function toMenuRequest(draft, categories) {
     seasonStartMonth: seasonal ? Number(draft.seasonStartMonth) : null, seasonEndMonth: seasonal ? Number(draft.seasonEndMonth) : null,
     sizes: SIZES.map((entry) => entry.value).filter((size) => draft.sizes.includes(size)),
     temperatures: TEMPERATURES.filter((value) => draft.temperatures.includes(value)),
+    // 수정은 통째로 바꾸므로 비우면 null 을 보내 지운다 (예측 없는 신메뉴의 재고 부족 기준에 쓴다, #327 후속)
+    expectedDailySales: String(draft.expectedDailySales ?? '').trim() === '' ? null : Number(draft.expectedDailySales),
   }
 }
 

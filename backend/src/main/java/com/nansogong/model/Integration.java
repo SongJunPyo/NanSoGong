@@ -78,6 +78,12 @@ public class Integration {
     @Column(columnDefinition = "text")
     private String lastError;
 
+    /** 토스 POS 플러그인 키의 SHA-256 16진수 (#393). 원문은 저장하지 않는다 */
+    @Column(length = 64)
+    private String pluginKeyHash;
+
+    private Instant pluginKeyIssuedAt;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -109,6 +115,33 @@ public class Integration {
         order.put("completeThrough", completeThrough.toString());
         next.put("order", order);
         syncState = next;
+    }
+
+    /**
+     * 해제한 연동을 같은 매장이 다시 연결한다 (#351). 같은 행을 살려서 지난 판매 · POS 메뉴 연결이 같은 integration_id 로 이어진다.
+     * 오류 · 동기화 기록(last_error, sync_state, last_synced_at)은 그대로 둔다
+     */
+    public void reconnect() {
+        status = IntegrationStatus.CONNECTED;
+        connectedAt = Instant.now();
+        disconnectedAt = null;
+    }
+
+    /** 연결 해제 (#351). 행 · 지난 판매는 지우지 않는다. 이미 해제했으면 그대로 */
+    public void disconnect() {
+        if (status == IntegrationStatus.DISCONNECTED) {
+            return;
+        }
+        status = IntegrationStatus.DISCONNECTED;
+        disconnectedAt = Instant.now();
+        pluginKeyHash = null;           // 해제한 매장의 플러그인은 더 부를 수 없다. 다시 연결하면 새로 발급한다
+        pluginKeyIssuedAt = null;
+    }
+
+    /** 플러그인 키 발급 · 다시 발급 (#393). 전에 발급한 키는 더 쓸 수 없다 */
+    public void issuePluginKey(String keyHash, Instant now) {
+        pluginKeyHash = keyHash;
+        pluginKeyIssuedAt = now;
     }
 
     /** 연동 등록 (POS 연결 등) */

@@ -11,12 +11,14 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 
 /**
  * 수요 예측 (demand_forecast) 조회 · 저장. 다른 도메인은 표 대신 이 서비스로 예측을 읽는다 (#126, 재고 운영 기준 #118 용).
@@ -26,6 +28,10 @@ import java.util.Objects;
 @Service
 @RequiredArgsConstructor
 public class AgentForecastService {
+
+    private static final ZoneId KST = ZoneId.of("Asia/Seoul");
+    /** 모델이 한 번에 예측하는 날 수 (contracts/forecast: targetTo ≤ historyTo + 14) */
+    private static final int FORECAST_DAYS = 14;
 
     private static final String OK = "OK";
     private static final String INSUFFICIENT_DATA = "INSUFFICIENT_DATA";
@@ -72,6 +78,43 @@ public class AgentForecastService {
                 .map(f -> new DailyForecast(f.getMenuId(), f.getTargetDate(), f.getPredictedQty(), f.getUpperQty(),
                         f.getModelVersion(), f.getDataAsOf()))
                 .toList();
+    }
+
+    /**
+     * 시작일마다 "그날 전에 만든" 예측 (#356, 재고 부족 기준의 예측 오차 표본 #327).
+     * firstDay ~ lastDay 의 시작일 d 마다, dataAsOf 의 한국 날짜가 d 이하인 실행 중 가장 늦은 실행의 d ~ d + 13 예측을 준다
+     * (매일 작업 · 백필은 d 04:00 에 d − 1 까지의 판매로 예측한다). 그런 실행이 없는 d 는 키가 없다.
+     * 버전은 설정 app.forecast.model-version. 실행에 없는 메뉴 · 날은 빠진다 (0으로 채우지 않는다). 매장 권한은 부르는 쪽이 확인한다.
+     */
+    @Transactional(readOnly = true)
+    public Map<LocalDate, List<DailyForecast>> forecastsByStartDay(Long storeId, Collection<Long> menuIds, LocalDate firstDay, LocalDate lastDay) {
+        if (menuIds.isEmpty() || lastDay.isBefore(firstDay)) {
+            return Map.of();
+        }
+        // 첫 시작일 전에 만든 실행도 첫 시작일에 쓰일 수 있다: 예측 길이(14일)만큼 앞의 실행부터 읽는다
+        Instant asOfFrom = firstDay.minusDays(FORECAST_DAYS - 1L).atStartOfDay(KST).toInstant();   // d − 13 실행까지 d 를 예측한다
+        Instant asOfTo = lastDay.plusDays(1).atStartOfDay(KST).toInstant();
+        TreeMap<Instant, List<DailyForecast>> runs = new TreeMap<>();
+        for (DemandForecastRepository.RunRow f : demandForecastRepository.findRuns(storeId, props.forecast().modelVersion(), menuIds, asOfFrom, asOfTo)) {
+            runs.computeIfAbsent(f.getDataAsOf(), k -> new ArrayList<>()).add(new DailyForecast(f.getMenuId(), f.getTargetDate(),
+                    f.getPredictedQty(), f.getUpperQty(), f.getModelVersion(), f.getDataAsOf()));
+        }
+        Map<LocalDate, List<DailyForecast>> byStart = new TreeMap<>();
+        for (LocalDate d = firstDay; !d.isAfter(lastDay); d = d.plusDays(1)) {
+            Map.Entry<Instant, List<DailyForecast>> run = runs.lowerEntry(d.plusDays(1).atStartOfDay(KST).toInstant());
+            if (run == null) {
+                continue;
+            }
+            LocalDate start = d;
+            LocalDate end = d.plusDays(FORECAST_DAYS - 1L);
+            List<DailyForecast> window = run.getValue().stream()
+                    .filter(f -> !f.targetDate().isBefore(start) && !f.targetDate().isAfter(end))
+                    .toList();
+            if (!window.isEmpty()) {
+                byStart.put(d, window);
+            }
+        }
+        return byStart;
     }
 
     /**

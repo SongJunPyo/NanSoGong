@@ -5,7 +5,8 @@
 2. 못 보낸 보고 보내기
 3. 작업 하나 선점 → 그래프 실행 (단계마다 체크포인트 저장 · 기한 연장 · 취소 확인 · 진행 보고) → 끝내기
 
-재시작 · 재시도: 체크포인트 thread_id 가 jobId 라서, 다시 받은 작업은 마지막으로 끝낸 단계 다음부터 이어 간다.
+재시작 · 재시도: 작업별 체크포인트에서 마지막으로 끝낸 단계 다음부터 이어 간다.
+기본 thread_id는 jobId이며 단계별 매출 진단은 이전 워커와 공간을 분리한다.
 끝난 단계(LLM 호출 · 제안 저장)를 다시 하지 않는다.
 시도 한도 · 기한 · 재시도 간격은 코드가 정한다 (docs/rules/ai.md 한도를 둔다).
 """
@@ -32,6 +33,14 @@ MAX_ATTEMPTS = 3                                # 오류 · 워커 중단을 포
 #   Spring ai_job 기한(레시피 초안 5분, 보고가 오면 연장)도 같은 조건이다
 LEASE = timedelta(minutes=5)
 RETRY_DELAY = timedelta(seconds=10)             # 오류 뒤 다시 받기까지 기다리는 시간 × 시도 횟수
+
+
+def checkpoint_thread_id(job: JobRecord) -> str:
+    """단계별 맥락은 이전 워커의 jobId 체크포인트에서 재개할 수 없게 분리한다."""
+    if (job.job_type == JobType.OPERATIONS_ANALYSIS and job.input.get("scope") == "SALES"
+            and job.input.get("stage") in ("DIAGNOSIS", "ACTIONS")):
+        return f"sales-staged/1:{job.job_id}"
+    return str(job.job_id)
 
 
 def step_name(node: str) -> str:
@@ -118,7 +127,7 @@ class Worker:
         trace_id = trace.trace_id
         config = {
             **trace.config,
-            "configurable": {"thread_id": str(job.job_id), TRACE_ID_KEY: trace_id},
+            "configurable": {"thread_id": checkpoint_thread_id(job), TRACE_ID_KEY: trace_id},
         }
         step = step_name(handler.entry_node)
 

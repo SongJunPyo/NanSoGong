@@ -19,8 +19,10 @@ app:
   menu:
     # 메뉴 개선 정기 자동 추천(MenuImproveAutoJob)도 끈다. 규칙은 MenuImproveAutoFlowTest 가 MenuImproveAutoService 를 직접 불러 확인한다
     improve-auto-job-enabled: false
+    # POS 메뉴 정기 불러오기(PosMenuSyncJob)도 끈다. 규칙은 PosMenuAutoSyncFlowTest 가 PosMenuMappingService 를 직접 불러 확인한다
+    pos-sync-job-enabled: false
   coupon:
-    # 쿠폰 POS 등록 작업(CouponPosSyncJob)도 끈다: 1분마다 돌면 쿠폰 승인 테스트가 확인하는 PENDING 실행을 POS 로 보내 버린다.
+    # 쿠폰 POS 반영 작업(CouponPosSyncJob)도 끈다: 1분마다 돌면 쿠폰 승인 테스트가 확인하는 PENDING 실행을 플러그인 대기로 바꿔 버린다.
     # 규칙은 CouponPosSyncFlowTest 가 CouponPosSyncService 를 직접 불러 확인한다
     pos-sync-job-enabled: false
   forecast:

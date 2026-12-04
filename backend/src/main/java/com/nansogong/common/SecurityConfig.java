@@ -5,6 +5,7 @@ import com.nansogong.service.AuthCredentialService;
 import com.nansogong.service.AuthSessionService;
 import com.nansogong.service.AuthCookieService;
 import com.nansogong.service.AuthSessionCsrfFilter;
+import com.nansogong.service.IntegrationService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
@@ -78,8 +79,24 @@ public class SecurityConfig {
         return http.build();
     }
 
+    /**
+     * 우리 토스 POS 플러그인이 부르는 API(/api/pos-plugin/**) 전용 (#393). 연동마다 발급한 X-Plugin-Key 만 받는다 → 사용자 JWT 로는 들어올 수 없다.
+     * 플러그인 http.post 는 브라우저 요청이 아니라 CORS · CSRF 가 필요 없다
+     */
     @Bean
     @Order(2)
+    SecurityFilterChain posPluginFilterChain(HttpSecurity http, IntegrationService integrationService) throws Exception {
+        http
+                .securityMatcher("/api/pos-plugin/**")
+                .csrf(AbstractHttpConfigurer::disable)
+                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .addFilterBefore(new PosPluginKeyFilter(integrationService::findPluginCaller), AuthorizationFilter.class)
+                .authorizeHttpRequests(a -> a.anyRequest().hasRole("POS_PLUGIN"));
+        return http.build();
+    }
+
+    @Bean
+    @Order(3)
     SecurityFilterChain filterChain(HttpSecurity http, AuthCookieService cookies, AuthSessionService sessions) throws Exception {
         http
                 .cors(Customizer.withDefaults())            // 🚨 이 줄이 없으면 WebConfig 의 CORS 설정이 무시된다

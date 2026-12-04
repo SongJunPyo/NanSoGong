@@ -198,6 +198,7 @@ def test_handler_starts_the_graph_with_periods_from_the_job_input():
         "job_id": 7,
         "period": {"from": "2026-11-01", "to": "2026-11-30"},
         "compare_period": {"from": "2026-10-01", "to": "2026-10-31"},
+        "workflow_request": {"stage": "COMBINED", "actionTypes": [], "diagnosisJobId": None},
     }
     no_compare = handler.initial_state(JobStart(7, "sales-analysis:…", {**job_input, "compareFrom": None, "compareTo": None}))
     assert no_compare["compare_period"] is None
@@ -259,6 +260,18 @@ def test_prompt_says_none_when_nothing_is_missing_or_pending():
 
     assert "부족한 자료\n(없음)" in prompt
     assert prompt.rstrip().endswith("(없음)")                           # 검토 대기 제안
+
+
+def test_prompt_limits_staff_cut_suggestions_to_payroll_evidence():
+    # #304: 근거 없는 인력 감축 제안을 막는다. 문장의 뜻은 코드로 검사하지 않고 프롬프트로만 막는다
+    prompt = build_prompt(CONTEXT)
+
+    # 분류별 증감은 맥락에 없어 계산이 필요하므로 비중만, 미확인 금액은 빼고, 원인 설명(POSSIBLE)에만
+    assert "확인된(confirmed: true) 인건비(PAYROLL)가 0원보다 클 때만, 그 비중(share)을 근거로 POSSIBLE 에" in prompt
+    assert "줄일 인원 · 시간 · 금액을 정하지 않습니다" in prompt
+    # 운영 제안에는 맞는 type 이 없다 (REVIEW 는 자료 보완 화면으로 이어진다)
+    assert "인력(인원 · 근무 시간) 이야기는 운영 제안에 쓰지 않습니다" in prompt
+    assert "PAYROLL 인건비" in prompt                                   # 비용 분류 코드의 뜻 (자료 읽는 법)
 
 
 def test_prompt_without_compare_period_shows_null():

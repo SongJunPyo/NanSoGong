@@ -43,6 +43,28 @@ public interface PurchaseOrderItemRepository extends JpaRepository<PurchaseOrder
                                                @Param("finishedOrderStatuses") Collection<String> finishedOrderStatuses,
                                                @Param("today") LocalDate today);
 
+    /**
+     * 같은 거래처에서 품목마다 가장 최근 발주 줄의 관리 단위당 단가 (unit_price ÷ units_per_order, 반올림은 부르는 쪽).
+     * 취소한 발주는 뺀다. 최근 = 주문 시각(없으면 만든 시각) → 줄 번호 순. 그 거래처 발주가 없는 품목은 빠진다 (#305 가격 상승률 기준)
+     */
+    @Query(value = """
+            select distinct on (l.item_id) l.item_id as itemId, l.unit_price / l.units_per_order as unitPrice
+            from purchase_order_item l
+            join purchase_order o on o.purchase_order_id = l.purchase_order_id and o.store_id = l.store_id
+            where l.store_id = :storeId
+              and o.supplier_id = :supplierId
+              and l.item_id in (:itemIds)
+              and o.status <> 'CANCELED'
+            order by l.item_id, coalesce(o.ordered_at, o.created_at) desc, l.purchase_order_item_id desc
+            """, nativeQuery = true)
+    List<ItemUnitPrice> findLastUnitPrices(@Param("storeId") Long storeId, @Param("supplierId") Long supplierId,
+                                           @Param("itemIds") Collection<Long> itemIds);
+
+    interface ItemUnitPrice {
+        Long getItemId();
+        BigDecimal getUnitPrice();
+    }
+
     interface ItemIncomingQty {
         Long getItemId();
         BigDecimal getQty();

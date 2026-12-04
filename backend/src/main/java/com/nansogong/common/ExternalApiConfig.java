@@ -79,9 +79,29 @@ public class ExternalApiConfig {
         return builder.clone().baseUrl(ext.posBaseUrl()).build();
     }
 
+    @Bean   // 토스플레이스 Open API (#351 연동 연결, #344 메뉴, #352 판매). 시뮬레이터용 posRestClient 와 따로 둔다
+    RestClient tossPlaceRestClient() {
+        // 목업 요청 기록에는 가짜 키만 남긴다. 키가 비어 있으면 부르는 쪽이 tossplaceConfigured() 를 보고 먼저 막는다 (503)
+        String accessKey = ext.tossplaceMock() ? "mock-access-key" : java.util.Objects.toString(ext.tossplaceAccessKey(), "");
+        String secretKey = ext.tossplaceMock() ? "mock-secret-key" : java.util.Objects.toString(ext.tossplaceAccessSecret(), "");
+        return builder.clone().baseUrl(ext.tossplaceBaseUrl())
+                .defaultHeader("x-access-key", accessKey)
+                .defaultHeader("x-secret-key", secretKey)
+                .build();
+    }
+
     @Bean  // 가상 거래처 (구현-1-10, 3-9, 3-11, 3-14)
     RestClient supplierRestClient() {
         return builder.clone().baseUrl(ext.supplierBaseUrl()).build();
+    }
+
+    @Bean  // 목업 쇼핑몰 (발주 제안 상품 확인, #305). 실행기 연결 전 임시로 Spring 이 직접 조회한다. 주소가 비면 부르는 쪽이 막는다
+    RestClient shopRestClient() {
+        RestClient.Builder b = builder.clone();
+        if (ext.shopBaseUrl() != null && !ext.shopBaseUrl().isBlank()) {
+            b.baseUrl(ext.shopBaseUrl());
+        }
+        return b.build();
     }
 
     @Bean    // 마이데이터 (구현-1-8)

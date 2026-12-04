@@ -12,6 +12,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 /**
  * AI 작업 테스트용 가짜 Python AI 서비스 (POST /jobs, #82 · POST /forecast, #93).
@@ -28,6 +29,8 @@ final class FakeAiService {
     final AtomicInteger calls = new AtomicInteger();
     /** 응답을 골라 간 요청 수. 늦게 답하는 요청이 다음 테스트의 응답을 가져가지 않게 기다릴 때 쓴다 */
     final AtomicInteger picked = new AtomicInteger();
+    /** 넣어 둔 응답이 없을 때 요청 본문으로 응답을 만든다 (예: 백필처럼 요청마다 dataAsOf · 기간이 다를 때). null 이면 기본 202 */
+    final AtomicReference<Function<String, Reply>> responder = new AtomicReference<>();
     /** 응답을 보내기 직전에 돌린다 (예: 워커 보고가 먼저 도착한 상황) */
     final AtomicReference<Runnable> beforeReply = new AtomicReference<>(() -> {});
     private final HttpServer server;
@@ -41,11 +44,15 @@ final class FakeAiService {
         HttpHandler handler = exchange -> {
             calls.incrementAndGet();
             paths.add(exchange.getRequestURI().getPath());
-            bodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            bodies.add(body);
             tokens.add(exchange.getRequestHeaders().getFirst("X-Internal-Token"));
             beforeReply.get().run();
             Reply reply = replies.poll();
             picked.incrementAndGet();
+            if (reply == null && responder.get() != null) {
+                reply = responder.get().apply(body);
+            }
             if (reply == null) {
                 reply = new Reply(202, "{\"status\":\"PENDING\"}");
             }
@@ -77,6 +84,7 @@ final class FakeAiService {
         calls.set(0);
         picked.set(0);
         beforeReply.set(() -> {});
+        responder.set(null);
     }
 
     void stop() {

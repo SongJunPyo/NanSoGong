@@ -99,12 +99,34 @@ public record AppProperties(
             @NotBlank String kakaoBaseUrl,
             String kakaoRestApiKey,
             String kmaServiceKey,
-            @NotBlank String tourBaseUrl
+            @NotBlank String tourBaseUrl,
+            // 토스플레이스 Open API (#351). 키는 앱 하나의 키 쌍(x-access-key · x-secret-key)이라 모든 가맹점에 같은 값을 쓴다.
+            // 키는 일부러 @NotBlank 없음: 비어도 서버는 뜨고, 토스를 부르는 기능만 503
+            @NotBlank String tossplaceBaseUrl,
+            String tossplaceAccessKey,
+            String tossplaceAccessSecret,
+            String shopBaseUrl                // 목업 쇼핑몰 (발주 제안 상품 확인, #305). 비어 있으면 쇼핑몰 조회를 하지 않는다
     ) {
         public boolean kakaoMock() { return isMock(kakaoBaseUrl, "/kakao"); }
         public boolean kmaMock() { return isMock(kmaBaseUrl, "/kma"); }
         public boolean tourMock() { return isMock(tourBaseUrl, "/tour"); }
         public boolean naverMock() { return isMock(naverDatalabBaseUrl, "/naver/v1/datalab"); }
+        public boolean tossplaceMock() { return isMock(tossplaceBaseUrl, "/tossplace/api-public/openapi/v1"); }
+        /**
+         * 키 두 개가 다 있어야 토스를 부른다 (목업은 키 없이도 부른다).
+         * 키는 https 이거나 이 PC 안(loopback, 테스트용 가짜 서버) 주소일 때만 실어 보낸다
+         */
+        public boolean tossplaceConfigured() {
+            return tossplaceMock() || (keySafe(tossplaceBaseUrl)
+                    && tossplaceAccessKey != null && !tossplaceAccessKey.isBlank()
+                    && tossplaceAccessSecret != null && !tossplaceAccessSecret.isBlank());
+        }
+
+        private static boolean keySafe(String baseUrl) {
+            URI uri = URI.create(baseUrl);
+            return "https".equalsIgnoreCase(uri.getScheme())
+                    || ("http".equalsIgnoreCase(uri.getScheme()) && List.of("localhost", "127.0.0.1", "::1", "[::1]").contains(uri.getHost()));
+        }
 
         private static boolean isMock(String baseUrl, String path) {
             URI uri = URI.create(baseUrl);

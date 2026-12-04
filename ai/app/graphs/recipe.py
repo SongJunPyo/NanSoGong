@@ -29,6 +29,7 @@
 
 import logging
 from datetime import UTC, date, datetime, timedelta, timezone
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Protocol, TypedDict
 
@@ -63,7 +64,7 @@ PHONE_DIGITS = 7                                # 신메뉴: 숫자가 이만큼
 REASON_MAX_LENGTH = 500                         # 신메뉴: 추천 이유가 이보다 길면 자른다 (길다고 작업을 실패시키지 않는다)
 KST = timezone(timedelta(hours=9))              # 신메뉴 기준 날짜용. 한국은 서머타임이 없어 고정 +9 로 충분하다
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "recipe-draft/10"             # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동) / 9: 신메뉴 검색어 · 트렌드를 추천 전에 조회 (#182) / 10: 옵션 메뉴 모드 (#220)
+GRAPH_VERSION = "recipe-draft/11"             # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동) / 9: 신메뉴 검색어 · 트렌드를 추천 전에 조회 (#182) / 10: 옵션 메뉴 모드 (#220) / 11: 신메뉴 재고 근거 (#365)
 
 
 class RecipeOutcome(StrEnum):
@@ -244,6 +245,35 @@ def trends_text(trends: dict[str, Any] | None) -> str:
     return "\n".join([head, *rows])
 
 
+def _json_number(value: Any) -> int | float | None:
+    """맥락의 숫자를 근거에 JSON 숫자로 적는다. 값은 바꾸지 않는다 (4800.0 → 4800, 1200.5 → 1200.5).
+
+    상태에는 Decimal 칸이 문자열("4800")로 들어 있어서 그대로 옮기면 문자열로 저장된다.
+    """
+    if value is None:
+        return None
+    number = Decimal(str(value))
+    return int(number) if number == number.to_integral_value() else float(number)
+
+
+def stock_evidence(items: list[dict[str, Any]], used_item_ids: list[int]) -> list[dict[str, Any]] | None:
+    """재고 근거 (#365): 레시피에 쓴 매장 품목의 추천 당시 재고. 맥락 값 그대로다 (모르면 null, 음수도 그대로).
+
+    Spring 응답 · 화면은 아직 이 칸을 읽지 않는다. 보여 줄 때의 규칙은 계약 README 에 있다 (LLM 입력의 stock_text 와 같다).
+    보여 줄 근거가 없으면 None 이다 (빈 목록은 돌려주지 않는다):
+    - 재고를 아는 품목이 맥락에 하나도 없을 때 (dataGaps 의 STOCK_NOT_PROVIDED 와 같은 조건)
+    - 쓴 품목이 모두 맥락에 없을 때. 맥락에 없는 품목(Spring 이 이름으로 찾아 준 품목)은 재고를 받지 못해서 넣지 않는다
+    """
+    if all(item.get("stock") is None for item in items):
+        return None
+    by_id = {item["itemId"]: item for item in items}
+    rows = [
+        {"itemId": i, "itemName": by_id[i]["name"], "stock": _json_number(by_id[i].get("stock")), "unit": by_id[i]["unit"]}
+        for i in dict.fromkeys(used_item_ids) if i in by_id     # dict.fromkeys: 같은 품목은 한 번만, 순서는 그대로
+    ]
+    return rows or None
+
+
 def new_menu_evidence(state: RecipeState) -> dict[str, Any]:
     """신메뉴 제안의 근거 중 검증 결과에 더하는 칸 (contracts/new-menu/suggestion.request.json 의 evidence).
 
@@ -253,6 +283,7 @@ def new_menu_evidence(state: RecipeState) -> dict[str, Any]:
     item_names = {item["itemId"]: item["name"] for item in context["items"]}
     # 검증 결과 줄은 초안 줄과 같은 순서 · 같은 개수로 온다 (#35 계약). 개수가 다르면 틀린 근거를 저장하지 않고 오류로 멈춘다
     lines = list(zip(state["draft"]["lines"], state["validation"]["lines"], strict=True))
+    used_item_ids = [check["itemId"] for _, check in lines if check["itemId"] is not None]
     return {
         # 이름 없이 적은 재료도 Spring 이 매장 품목으로 찾아 주므로, 품목 번호는 검증 결과에서 읽는다
         "usedItems": [
@@ -264,7 +295,7 @@ def new_menu_evidence(state: RecipeState) -> dict[str, Any]:
             for line, check in lines if check["reason"] == RecipeReason.NEW_ITEM
         ],
         "sales": context.get("sales"),
-        "stock": None,                              # 재고는 LLM 입력에만 쓴다. 근거 모양은 아직 정하지 않았다 (#233)
+        "stock": stock_evidence(context["items"], used_item_ids),
         "trends": state.get("trends"),
         "dataGaps": context.get("dataGaps", []),
         "baseDate": state.get("base_date"),

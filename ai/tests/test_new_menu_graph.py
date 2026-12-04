@@ -31,6 +31,7 @@ from app.graphs.recipe import (
     menu_lines,
     new_menu_problems,
     sales_text,
+    stock_evidence,
     tidy_candidate,
     tidy_keywords,
     trends_text,
@@ -436,7 +437,45 @@ def test_trends_are_fetched_before_drafting_and_attached_to_evidence():
     # 나머지 근거는 맥락 값 그대로
     assert evidence["sales"] == CONTRACT_CONTEXT.model_dump(mode="json")["sales"]
     assert evidence["dataGaps"] == ["MISSING_UNIT_COST"]
-    assert evidence["stock"] is None
+    # 재고 근거: 레시피에 쓴 품목(검증 결과의 1 · 2번)의 맥락 재고. 쓰지 않은 딸기퓨레(3번)는 없다
+    assert evidence["stock"] == [
+        {"itemId": 1, "itemName": "원두", "stock": 1200.5, "unit": "G"},
+        {"itemId": 2, "itemName": "우유", "stock": 4800, "unit": "ML"},
+    ]
+
+
+def test_stock_evidence_copies_the_context_stock_of_used_items():
+    # 그래프 상태에는 재고(Decimal)가 문자열로 들어 있다. 근거에는 값이 같은 JSON 숫자로 적는다
+    items = [
+        {"itemId": 1, "name": "원두", "unit": "G", "stock": "-300"},        # 장부가 실제보다 많이 빠짐: 음수 그대로
+        {"itemId": 2, "name": "우유", "unit": "ML", "stock": None},         # 모르는 재고는 0 이 아니라 null
+        {"itemId": 3, "name": "얼음", "unit": "G", "stock": "0.0"},
+        {"itemId": 4, "name": "시럽", "unit": "ML", "stock": "1200.5"},
+        {"itemId": 5, "name": "원당", "unit": "G", "stock": "4800.000"},
+    ]
+
+    rows = stock_evidence(items, [5, 1, 2, 3, 4, 5, 99])                    # 같은 품목은 한 번만, 맥락에 없는 99 는 뺀다
+
+    assert rows == [
+        {"itemId": 5, "itemName": "원당", "stock": 4800, "unit": "G"},
+        {"itemId": 1, "itemName": "원두", "stock": -300, "unit": "G"},
+        {"itemId": 2, "itemName": "우유", "stock": None, "unit": "ML"},
+        {"itemId": 3, "itemName": "얼음", "stock": 0, "unit": "G"},
+        {"itemId": 4, "itemName": "시럽", "stock": 1200.5, "unit": "ML"},
+    ]
+    assert [type(row["stock"]) for row in rows] == [int, int, type(None), int, float]   # 문자열이 아니다
+
+
+def test_stock_evidence_is_none_when_there_is_nothing_to_show():
+    # 재고를 아는 품목이 하나도 없으면 보여 줄 근거가 없다 (Spring 이 STOCK_NOT_PROVIDED 를 주는 조건과 같다)
+    unknown = [{"itemId": 1, "name": "원두", "unit": "G", "stock": None}, {"itemId": 2, "name": "우유", "unit": "ML"}]
+    known = [{"itemId": 1, "name": "원두", "unit": "G", "stock": "500"}]
+
+    assert stock_evidence(unknown, [1, 2]) is None
+    assert stock_evidence([], [1]) is None
+    # 쓴 품목이 맥락에 하나도 없으면 빈 목록이 아니라 None (화면이 빈 재고 칸을 그리지 않게)
+    assert stock_evidence(known, [99]) is None
+    assert stock_evidence(known, []) is None
 
 
 def test_unavailable_trends_are_recorded_and_candidate_is_still_saved():

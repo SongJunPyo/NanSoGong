@@ -27,7 +27,7 @@ class JobType(StrEnum):
 
 
 class JobStatus(StrEnum):
-    """Python 작업 등록부의 상태. 이름은 Spring ai_job 과 같은 것만 쓴다."""
+    """등록부 API의 상태. 버전별 내부 대기열 표시는 JobRecord가 이 이름으로 변환한다."""
 
     PENDING = "PENDING"                         # 접수됨. 워커가 아직 받지 않음
     RUNNING = "RUNNING"                         # 워커가 처리 중 (또는 재시도 대기)

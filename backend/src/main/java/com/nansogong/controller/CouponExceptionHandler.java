@@ -15,7 +15,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 /** 쿠폰 API 전용 {code, message}. 공용 GlobalExceptionHandler 가 생기면 합친다 (backend.md 예외) */
 @Slf4j
-@RestControllerAdvice(assignableTypes = {CouponSettingsController.class, CouponSuggestController.class, CouponPosSyncController.class})
+@RestControllerAdvice(assignableTypes = {CouponSettingsController.class, CouponSuggestController.class, CouponPosSyncController.class,
+        PosPluginCouponController.class})
 public class CouponExceptionHandler {
 
     /** 고친 조건이 재검증 실패 (#194): {code, message, validation} 422. validation 은 검증 API 와 같은 모양 */

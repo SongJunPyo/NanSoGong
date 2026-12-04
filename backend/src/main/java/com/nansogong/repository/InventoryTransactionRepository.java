@@ -77,6 +77,31 @@ public interface InventoryTransactionRepository extends JpaRepository<InventoryT
     /** 품목의 장부 기록. 정렬은 Pageable 로 (기본: 발생 시각 최신순) */
     Page<InventoryTransaction> findByItemId(Long itemId, Pageable pageable);
 
+    /**
+     * 부족 기준 오차 표본용 (#327): 매장 품목의 한국 날짜별 판매 소모량 (판매 차감 − 취소 환원, 양수가 소모).
+     * from 이상 to 미만 발생분. 행 = [item_id(Long), 날짜(LocalDate), 소모량(BigDecimal)]. 소모가 없는 날은 빠진다
+     */
+    @Query(value = """
+            select t.item_id, cast(t.occurred_at at time zone 'Asia/Seoul' as date) as day, -sum(t.qty_delta) as qty
+            from inventory_transaction t
+            where t.store_id = :storeId and t.txn_type in ('SALE', 'CANCEL')
+              and t.occurred_at >= :from and t.occurred_at < :to
+            group by t.item_id, day
+            """, nativeQuery = true)
+    List<Object[]> sumDailyUseByStore(@Param("storeId") Long storeId, @Param("from") Instant from, @Param("to") Instant to);
+
+    /**
+     * 매장 품목마다 첫 판매 차감 발생 시각 (#327: 그 전 날은 소모 0 이 아니라 기록이 없는 날).
+     * 전체 기간에서 찾는다: 창 앞 하루만 보면 띄엄띄엄 팔리는 품목(그날 판매 없음)을 창 안에서 처음 팔린 품목으로 잘못 본다
+     */
+    @Query("""
+            select t.itemId as itemId, min(t.occurredAt) as firstAt
+            from InventoryTransaction t
+            where t.storeId = :storeId and t.txnType = com.nansogong.model.InventoryTransactionType.SALE
+            group by t.itemId
+            """)
+    List<ItemFirstSale> findFirstSaleByStoreId(@Param("storeId") Long storeId);
+
     interface ItemQtySum {
         Long getItemId();
         BigDecimal getQty();
@@ -85,5 +110,10 @@ public interface InventoryTransactionRepository extends JpaRepository<InventoryT
     interface ItemLastChange {
         Long getItemId();
         Instant getLastAt();
+    }
+
+    interface ItemFirstSale {
+        Long getItemId();
+        Instant getFirstAt();
     }
 }

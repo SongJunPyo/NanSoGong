@@ -10,6 +10,7 @@ export const ANALYSIS_JOB_FINISHED = ['SUCCEEDED', 'FAILED', 'CANCELED', 'SUPERS
 
 /** 화면이 작업을 지켜보는 최대 시간. 넘으면 조회를 멈추고 '다시 확인'을 보여 준다 (서버가 작업을 끝내지 않는 경우 대비) */
 export const ANALYSIS_JOB_WAIT_MS = 5 * 60 * 1000
+export const ANALYSIS_PENDING_WAIT_MS = 60 * 1000
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const yesterdayOf = (today) => new Date(Date.parse(`${today}T00:00:00Z`) - DAY_MS).toISOString().slice(0, 10)
@@ -66,7 +67,7 @@ export function endedPeriod(period, today) {
 export function analysisView({ data, isLoading, error, job, startError, jobError, overdue }) {
   const active = isRunning(job) || (!job && isRunning(data?.runningJob)) ? (job ?? data.runningJob) : null
   const lost = !active ? ''
-    : overdue ? '분석이 예상보다 오래 걸려 진행 상태를 확인하지 못했어요.'
+    : overdue ? active.status === 'PENDING' ? '아직 분석이 시작되지 않았어요. 진행 상태를 다시 확인해 주세요.' : '분석이 예상보다 오래 걸려 진행 상태를 확인하지 못했어요.'
       : jobError ? '진행 상태를 확인하지 못했어요.' : ''
   const running = lost ? null : active
   const failure = startError ? startError.message
@@ -82,7 +83,7 @@ const isRunning = (job) => Boolean(job) && !ANALYSIS_JOB_FINISHED.includes(job.s
 
 /** 진행 표시. 단계 이름은 Python 그래프(#297)가 정하기 전이라 상태만 보여 준다 */
 export function jobProgressLabel(job) {
-  if (!job || job.status === 'PENDING') return 'AI 분석을 접수했어요'
+  if (!job || job.status === 'PENDING') return 'AI 분석을 접수했어요 · 시작을 기다리고 있어요'
   return 'AI가 매출 · 비용 자료를 분석하고 있어요'
 }
 
@@ -109,6 +110,13 @@ export const CAUSE_KIND = {
 }
 export const causeKind = (kind) => CAUSE_KIND[kind] ?? CAUSE_KIND.POSSIBLE
 
+export function analysisIntro(mode) {
+  if (mode === 'TODAY') return '어제까지 최근 7일치를 묶어 분석해 드릴게요.'
+  if (mode === 'DAY') return '일주일 전 같은 요일과 비교해 분석해 드릴게요.'
+  return '바로 직전 같은 기간과 비교해 분석해 드릴게요.'
+}
+
+
 const ACTION_TYPE_LABEL = { PURCHASE: '발주', COUPON: '프로모션', MENU: '메뉴', REVIEW: '자료 확인' }
 export const actionTypeLabel = (type) => ACTION_TYPE_LABEL[type] ?? '운영 제안'
 
@@ -122,12 +130,7 @@ export function filterAnalysisActions(actions, category = 'ALL') {
   return category === 'ALL' ? actions : actions.filter((action) => action.type === category)
 }
 
-const SUGGESTION_STATUS_LABEL = {
-  PENDING: '검토 대기', ON_HOLD: '보류', REJECTED: '반려', APPROVED: '승인됨', ACKNOWLEDGED: '확인 완료',
-  NEEDS_FIX: '보완 필요', EXPIRED: '만료', SUPERSEDED: '새 버전으로 바뀜',
-}
-/** 가리키는 제안의 지금 상태. 제안이 없으면 '' */
-export const suggestionStatusLabel = (status) => (status ? SUGGESTION_STATUS_LABEL[status] ?? status : '')
+export { suggestionStatusLabel } from '../../utils/suggestion.js'
 
 /**
  * 운영 제안 → 검토 화면. 기존 제안을 가리키면 그 제안으로, 아니면 그 기능의 목록으로 보낸다 (분석은 제안을 새로 만들지 않는다).
@@ -136,7 +139,7 @@ export const suggestionStatusLabel = (status) => (status ? SUGGESTION_STATUS_LAB
 export function actionLink({ type, suggestionId }) {
   if (type === 'COUPON') return suggestionId ? { to: `/promotions/${suggestionId}`, label: '이 프로모션 검토하기' } : { to: '/promotions', label: '프로모션 추천 보기' }
   if (type === 'PURCHASE') return { to: '/orders/recommendation', label: suggestionId ? '이 발주 추천 검토하기' : '발주 추천 보기' }
-  if (type === 'MENU') return { to: '/menu/recommendations', label: suggestionId ? '이 메뉴 추천 검토하기' : '메뉴 추천 보기' }
+  if (type === 'MENU') return { to: suggestionId ? `/menu/recommendations?suggestionId=${encodeURIComponent(suggestionId)}` : '/menu/recommendations', label: suggestionId ? '이 메뉴 추천 검토하기' : '메뉴 추천 보기' }
   return null
 }
 

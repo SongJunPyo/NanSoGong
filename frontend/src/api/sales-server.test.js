@@ -235,3 +235,22 @@ test('매출 AI 분석 시작 실패(미연결 503)는 서버 문구를 그대�
   await assert.rejects(createSalesApi(transport.request).startSalesAnalysis(11, { from: '2026-11-01', to: '2026-11-30' }),
     { message: 'AI 서비스에 연결하지 못했어요', status: 503 })
 })
+
+
+test('단계별 매출 진단은 이전 Spring에 없는 전용 경로로만 시작·조회한다', async () => {
+  const calls = []
+  const api = createSalesApi(async (path, options) => { calls.push({ path, options }); return {} })
+  const range = { from: '2026-11-01', to: '2026-11-07' }
+  for (const stage of ['DIAGNOSIS', 'ACTIONS']) {
+    const period = { ...range, stage, ...(stage === 'ACTIONS' ? { actionTypes: ['MENU'], diagnosisJobId: 42 } : {}) }
+    await api.startSalesAnalysis(11, period)
+    await api.getSalesAnalysis(11, period)
+  }
+  assert.ok(calls.every(call => call.path.startsWith('/stores/11/agent/sales-analysis/staged')))
+  assert.equal(JSON.parse(calls[2].options.body).diagnosisJobId, 42)
+  const missingCalls = []
+  const oldServer = createApiTransport({ base: '/api', getSession: () => ({ accessToken: 'test-access', sessionEpoch: 2 }),
+    fetcher: async (url) => { missingCalls.push(url); return { ok: false, status: 404, json: async () => ({ code: 'NOT_FOUND', message: '없는 경로' }) } } })
+  await assert.rejects(createSalesApi(oldServer.request).startSalesAnalysis(11, { ...range, stage: 'DIAGNOSIS' }), { status: 404 })
+  assert.deepEqual(missingCalls, ['/api/stores/11/agent/sales-analysis/staged'])
+})

@@ -37,7 +37,7 @@ public class SalesSummaryController {
                                         @RequestParam(defaultValue = "DAY") SalesGroupBy groupBy,
                                         @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate compareFrom,
                                         @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate compareTo) {
-        return salesSummaryService.getSummary(memberId(jwt), storeId, from, to, groupBy, compareFrom, compareTo);
+        return salesSummaryService.getOverview(memberId(jwt), storeId, from, to, groupBy, compareFrom, compareTo);
     }
 
     /** ?month=2026-11 */

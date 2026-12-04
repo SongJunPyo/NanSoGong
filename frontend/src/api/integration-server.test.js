@@ -34,6 +34,24 @@ test('POS 메뉴 연결 HTTP 계약: 연동 목록 · 불러오기 · 목록(상
   assert.equal(calls[5].options.body, '{"status":"EXCLUDED","menuId":null}')
 })
 
+test('토스 POS 연결 · 해제 HTTP 계약', async () => {
+  const { api, calls } = setup()
+  await api.connectTossPlace(11, '1234567')
+  await api.disconnectIntegration(11, 3)
+  await api.issuePluginKey(11, 3)
+  assert.deepEqual(calls.map(({ url, options }) => [options.method, url]), [
+    ['POST', '/api/stores/11/integrations/toss-place'],
+    ['POST', '/api/stores/11/integrations/3/disconnect'],
+    ['POST', '/api/stores/11/integrations/3/plugin-key'],
+  ])
+  assert.equal(calls[0].options.body, '{"merchantId":"1234567"}')
+})
+
+test('토스 연결 실패는 서버 문구를 그대로 넘긴다', async () => {
+  const { api } = setup(() => ({ status: 403, body: { code: 'INTEGRATION_TOSS_APP_NOT_ENABLED', message: '토스 POS 에서 난소공 앱 사용을 켜 주세요' } }))
+  await assert.rejects(api.connectTossPlace(11, '403'), { message: '토스 POS 에서 난소공 앱 사용을 켜 주세요', status: 403 })
+})
+
 test('연결 규칙 오류는 서버 문구를 그대로 넘긴다', async () => {
   const { api } = setup(() => ({ status: 400, body: { code: 'INVALID_REQUEST', message: "POS 메뉴 '아메리카노' 를 먼저 앱 메뉴에 연결해 주세요" } }))
   await assert.rejects(api.updatePosMenuMapping(11, 3, 9, { status: 'MAPPED', menuId: 5 }), { message: "POS 메뉴 '아메리카노' 를 먼저 앱 메뉴에 연결해 주세요", status: 400 })

@@ -1,6 +1,7 @@
 -- 🚚 거래처 (API 연동 1곳 + 직접 주문 1곳) · 품목 12개씩 · 단가 이력
 --   단가: 3년 전 기준가, 원두 · 우유는 500일 전에 8% 인상. 단가는 관리 단위(G · ML · EA) 1당 가격
 --   purchase_config 는 원두 · 우유만 예시 (키는 docs/rules/domain.md "거래처 · 품목 구매 설정" 7)
+--   지정 상품 코드(productRef)는 목업 거래처 상품 sku (mock/mappings/supplier.json: 원두 A-100 · 우유 A-200) → 발주 제안 상품 확인이 찾는다 (#305)
 SET TIME ZONE 'Asia/Seoul';
 
 CREATE TEMP TABLE demo_s AS
@@ -67,12 +68,12 @@ SELECT d.store_id, x.name, x.item_type, x.category, x.unit, x.purchase_unit, x.p
        sp.supplier_id, true, NULL, NULL, NULL,                                  -- 발주 기준은 60_inventory 에서
        CASE x.name
          WHEN '우유' THEN jsonb_build_object(                                   -- 냉장 900ml · 1L 만 대체 허용
-           'productRef', 'SKU-MILK-1L',
+           'productRef', 'A-200',
            'maxUnitPrice', round(x.pack_price * 1.08 * 1.15 / x.pack_size, 4), 'allowedPriceIncreaseRate', 0.10,
            'substitutes', jsonb_build_object('specs', jsonb_build_array('900ml', '1L'),
                                              'storageTypes', jsonb_build_array('REFRIGERATED')))
          WHEN '원두' THEN jsonb_build_object(                                   -- 대체 조건은 정하지 않음
-           'productRef', 'SKU-BEAN-1KG',
+           'productRef', 'A-100',
            'maxUnitPrice', round(x.pack_price * 1.08 * 1.15 / x.pack_size, 4), 'allowedPriceIncreaseRate', 0.10)
        END,
        current_date - 1096, now()

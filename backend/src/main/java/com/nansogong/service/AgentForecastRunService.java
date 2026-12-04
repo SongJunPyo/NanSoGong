@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -127,7 +128,18 @@ public class AgentForecastRunService {
      * 집계 · 저장 중 예외(메뉴 번호 중복 · DB 오류 등)는 그대로 던진다. 여러 매장을 도는 쪽이 매장마다 잡고 다음 매장으로 넘어간다
      */
     public RunResult run(Long storeId, List<ForecastMenu> menus, Collection<String> closedDays, Instant now) {
-        Optional<ForecastRequest> built = inputService.build(storeId, menus, closedDays, now);
+        return call(storeId, inputService.build(storeId, menus, closedDays, now));
+    }
+
+    /**
+     * 기준일 startDay 로 예측해 저장한다 (#356 과거 예측 백필). 요청 모양은 AgentForecastInputService.buildAsOf,
+     * 호출 · 재시도 · 저장은 {@link #run} 과 같다
+     */
+    public RunResult runAsOf(Long storeId, List<ForecastMenu> menus, Collection<String> closedDays, LocalDate startDay) {
+        return call(storeId, inputService.buildAsOf(storeId, menus, closedDays, startDay));
+    }
+
+    private RunResult call(Long storeId, Optional<ForecastRequest> built) {
         if (built.isEmpty()) {
             return new RunResult(RunOutcome.NO_REQUEST, 0, null);
         }
