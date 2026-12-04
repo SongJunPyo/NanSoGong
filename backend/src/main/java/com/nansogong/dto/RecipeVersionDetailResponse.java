@@ -7,9 +7,9 @@ import com.nansogong.model.RecipeVersion;
 import java.math.BigDecimal;
 import java.util.List;
 
-public record RecipeVersionDetail(Long versionId, Long suggestionId, List<Line> items) {
-    public static RecipeVersionDetail from(RecipeVersion version, List<RecipeItem> items) {
-        return new RecipeVersionDetail(version.getId(), version.getSuggestionId(),
+public record RecipeVersionDetailResponse(Long versionId, Long suggestionId, List<Line> items) {
+    public static RecipeVersionDetailResponse from(RecipeVersion version, List<RecipeItem> items) {
+        return new RecipeVersionDetailResponse(version.getId(), version.getSuggestionId(),
                 items.stream().map(Line::from).toList());
     }
 

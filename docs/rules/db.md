@@ -7,8 +7,6 @@ PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추�
 
 ## 표 만들기 · 바꾸기 (Flyway)
 
-`recipe_version`은 메뉴 또는 옵션 레시피의 저장 한 번을 기록한다 (#414). `recipe_version_id` PK, `store_id` · `menu_id` FK, `saved_at` 필수, `suggestion_id` nullable FK다. 옵션을 빈 목록으로 저장해도 버전 행을 남긴다. 새 `recipe_item.recipe_version_id`는 해당 저장 버전 FK이며, 마이그레이션 전 레시피 행에는 값이 없다. 기존 `recipe_item.valid_from`/`valid_to`는 판매 시각별 적용 판단에 그대로 쓴다. `V202612041600__create_recipe_version.sql`에서 추가한다.
-
 - 표는 **SQL 마이그레이션으로만** 만든다 (`ddl-auto: validate`). 엔티티만 만들고 SQL을 빠뜨리지 않는다.
 - 파일 이름: `backend/src/main/resources/db/migration/V<연월일시분>__<snake_case 설명>.sql` (예: `V202611241030__create_member_store.sql`)
 - 🚨 **이미 머지된 마이그레이션 파일은 절대 고치지 않는다.** 바꿀 내용은 새 파일로 만든다.
@@ -62,6 +60,10 @@ PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추�
 - `member.phone_verified_at`은 서버 휴대전화 인증 증명의 확인 시각이다. 현재 개발용 인증 여부는 [가입 계약](backend.md#회원가입--로그인--매장-저장)을 따른다.
 - `store.onboarding_status.storeBasics`는 매장 기본정보 저장 여부다. 다른 초기 설정 키는 보존한다.
 - `store.coupon_settings` 키: `goal`(코드) · `monthlyBudget`(원, 숫자) · `excludedMenuIds`(숫자 배열) · `excludedHours`(`[{start, end}]`, `"HH:mm"`) · `readjustLimit`(1 ~ 2). 구조와 검증은 쿠폰 쪽(`CouponSettingsService`)이 맡고, 매장 쪽은 원본만 읽고 쓴다 ([쿠폰](domain.md#쿠폰)).
+
+### 레시피 저장 버전 `recipe_version`
+
+- `recipe_version`은 메뉴 또는 옵션 레시피의 저장 한 번을 기록한다 (#414). `recipe_version_id` PK, `store_id` · `menu_id` FK, `saved_at` 필수, `suggestion_id` nullable FK다. 옵션을 빈 목록으로 저장해도 버전 행을 남긴다. 새 `recipe_item.recipe_version_id`는 해당 저장 버전 FK이며, 마이그레이션 전 레시피 행에는 값이 없다. 기존 `recipe_item.valid_from`/`valid_to`는 판매 시각별 적용 판단에 그대로 쓴다. `V202612041600__create_recipe_version.sql`에서 추가한다.
 
 ### 품목 · 연동
 

@@ -4,8 +4,8 @@ import com.nansogong.dto.InventoryItemResponse;
 import com.nansogong.dto.OptionQty;
 import com.nansogong.dto.RecipeResponse;
 import com.nansogong.dto.RecipeSaveRequest;
-import com.nansogong.dto.RecipeVersionDetail;
-import com.nansogong.dto.RecipeVersionSummary;
+import com.nansogong.dto.RecipeVersionDetailResponse;
+import com.nansogong.dto.RecipeVersionSummaryResponse;
 import com.nansogong.model.Menu;
 import com.nansogong.model.RecipeAppliesTo;
 import com.nansogong.model.RecipeItem;
@@ -72,23 +72,23 @@ public class RecipeService {
 
     /** 에이전트 도메인용 저장 버전 목록. 호출자는 매장 접근 권한을 확인한다. */
     @Transactional(readOnly = true)
-    public List<RecipeVersionSummary> versionsOf(Long storeId, Long menuId, Instant from, Instant to) {
+    public List<RecipeVersionSummaryResponse> versionsOf(Long storeId, Long menuId, Instant from, Instant to) {
         Menu menu = findMenu(storeId, menuId);
         if (from == null || to == null || from.isAfter(to)) {
-            throw new IllegalArgumentException("레시피 버전 조회 기간이 올바르지 않습니다");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "레시피 버전 조회 기간이 올바르지 않습니다");
         }
         return recipeVersionRepository
                 .findByStoreIdAndMenuIdAndSavedAtGreaterThanEqualAndSavedAtLessThanEqualOrderBySavedAtAscIdAsc(
                         storeId, menuId, from, to)
-                .stream().map(version -> RecipeVersionSummary.from(version, menu.getMenuType())).toList();
+                .stream().map(version -> RecipeVersionSummaryResponse.from(version, menu.getMenuType())).toList();
     }
 
     /** 에이전트 도메인용 저장 버전 상세. 빈 옵션 저장이면 items=[] 이다. */
     @Transactional(readOnly = true)
-    public RecipeVersionDetail versionOf(Long storeId, Long versionId) {
+    public RecipeVersionDetailResponse versionOf(Long storeId, Long versionId) {
         RecipeVersion version = recipeVersionRepository.findByIdAndStoreId(versionId, storeId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "레시피 버전을 찾을 수 없습니다"));
-        return RecipeVersionDetail.from(version,
+        return RecipeVersionDetailResponse.from(version,
                 recipeItemRepository.findByStoreIdAndRecipeVersionIdOrderByIdAsc(storeId, versionId));
     }
 

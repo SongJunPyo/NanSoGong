@@ -147,6 +147,8 @@ class RecipeSaveTest {
         assertThat(recipeService.versionsOf(storeId, optionId, from, Instant.now().plusSeconds(1))).isEmpty();
         assertStatus(() -> recipeService.versionOf(storeId + 1000, versions.get(0).versionId()), HttpStatus.NOT_FOUND);
         assertStatus(() -> recipeService.versionsOf(storeId, menuId + 1000, from, Instant.now()), HttpStatus.NOT_FOUND);
+        assertStatus(() -> recipeService.versionsOf(storeId, menuId, Instant.now(), from), HttpStatus.BAD_REQUEST);   // from > to
+        assertStatus(() -> recipeService.versionsOf(storeId, menuId, null, from), HttpStatus.BAD_REQUEST);
     }
 
     @Test
