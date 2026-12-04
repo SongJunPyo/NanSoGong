@@ -112,6 +112,9 @@ erDiagram
   menu |o--o| suggestion : "added_menu_id"
   suggestion ||--o{ approval : "suggestion_id"
   suggestion |o--o{ recipe_item : "suggestion_id"
+  menu ||--o{ recipe_version : "menu_id"
+  suggestion |o--o{ recipe_version : "suggestion_id"
+  recipe_version |o--o{ recipe_item : "recipe_version_id"
   member ||--o{ approval : "decided_by_member_id"
   approval ||--o{ execution : "approval_id"
   purchase_order |o--o{ execution : "purchase_order_id"
@@ -157,6 +160,13 @@ erDiagram
     BIGINT menu_id FK, UK
     BIGINT item_id FK, UK
     TIMESTAMPTZ valid_from UK
+    BIGINT suggestion_id FK
+    BIGINT recipe_version_id FK
+  }
+  recipe_version {
+    BIGINT recipe_version_id PK
+    BIGINT store_id FK
+    BIGINT menu_id FK
     BIGINT suggestion_id FK
   }
   pos_menu_mapping {
@@ -337,6 +347,7 @@ erDiagram
 | 계정·매장·연동 | [`integration`](#integration) | POS·공급처·금융(오픈뱅킹) 연결. provider·status 코드는 11/24 계약 |
 | 메뉴·레시피 | [`menu`](#menu) | 메뉴와 해당 메뉴의 옵션 |
 | 메뉴·레시피 | [`recipe_item`](#recipe_item) | 메뉴·옵션별 레시피와 적용 기간 |
+| 메뉴·레시피 | [`recipe_version`](#recipe_version) | 레시피 저장 한 번의 기록. 빈 옵션 저장도 남긴다 (V202612041600) |
 | 메뉴·레시피 | [`pos_menu_mapping`](#pos_menu_mapping) | POS 메뉴·옵션 ↔ 앱 메뉴·옵션 연결 |
 | 메뉴·레시피 | `menu_category` | 메뉴 카테고리 이름의 상위 분류(음료·푸드)와 시즌 여부 (V202611302200) |
 | 메뉴·레시피 | `menu_price_history` | 앱에서 바꾼 메뉴 판매가 기록 (V202611302200) |
@@ -472,7 +483,7 @@ v1.1 대비: provider_type·provider_name → provider (계약 코드), external
 
 ### `recipe_item` — 메뉴·옵션별 레시피와 적용 기간
 
-관계: store N:1 · menu N:1 · item N:1 · suggestion N:1
+관계: store N:1 · menu N:1 · item N:1 · suggestion N:1 · recipe_version N:1
 
 | 칸 | 타입 | 키 | NULL | 기본값 | 설명 |
 | --- | --- | --- | --- | --- | --- |
@@ -486,8 +497,27 @@ v1.1 대비: provider_type·provider_name → provider (계약 코드), external
 | `valid_from` | TIMESTAMPTZ | UQ* | N |  | 적용 시작 시각 |
 | `valid_to` | TIMESTAMPTZ |  | Y |  | 적용 종료 시각 (미포함). NULL이면 종료 미정 |
 | `suggestion_id` | BIGINT | FK→suggestion | Y |  | 이 레시피를 저장할 때 본 AI 제안 (레시피 초안). 직접 만든 레시피는 NULL. 같은 매장 · 그 메뉴의 초안인지는 서비스가 확인 (#83) |
+| `recipe_version_id` | BIGINT | FK→recipe_version | Y |  | 이 레시피 줄을 만든 저장 버전 (#414). 마이그레이션 이전 행은 NULL |
 
 제약: UQ(menu_id, item_id, valid_from) · CHECK(`valid_to IS NULL OR valid_to > valid_from`) · 공통 칸: created_at, updated_at
+
+<a id="recipe_version"></a>
+
+### `recipe_version` — 레시피 저장 한 번의 기록 (V202612041600)
+
+관계: store N:1 · menu N:1 · suggestion N:1 · recipe_item 1:N
+
+옵션을 빈 목록으로 저장해 `recipe_item` 행이 생기지 않아도 저장 사실과 제안 번호를 남긴다 (#414). 줄별 변경 여부 · 보정 값은 저장하지 않는다.
+
+| 칸 | 타입 | 키 | NULL | 기본값 | 설명 |
+| --- | --- | --- | --- | --- | --- |
+| `recipe_version_id` | BIGINT | PK | N | 자동 증가 | 레시피 저장 버전 ID |
+| `store_id` | BIGINT | FK→store | N |  | 매장 |
+| `menu_id` | BIGINT | FK→menu | N |  | 저장한 기본 메뉴 또는 옵션 행 |
+| `saved_at` | TIMESTAMPTZ |  | N |  | 저장 시각 |
+| `suggestion_id` | BIGINT | FK→suggestion | Y |  | 저장할 때 본 AI 제안. 직접 저장하면 NULL |
+
+인덱스: (store_id, menu_id, saved_at, recipe_version_id)
 
 <a id="pos_menu_mapping"></a>
 
@@ -1019,7 +1049,7 @@ v1.1 대비: pos_line_id → line_no, refunded_qty → canceled_quantity, invent
 | `issue_qty` | INTEGER |  | Y |  | 발행 수량 |
 | `usage_limit_qty` | INTEGER |  | Y |  | 사용 한도 |
 | `pos_sync_status` | VARCHAR(20) |  | N | `'PENDING'` | PENDING 반영대기 / SYNCED 반영완료 / FAILED 실패 / CHECKING 결과확인중 / UNSUPPORTED 미지원 |
-| `pos_coupon_code` | VARCHAR(100) | UQ* | Y |  | POS의 쿠폰·프로모션 식별자 (integration_id와 묶어서 UQ). 사용 내역 매칭에 사용. 토스플레이스는 할인정책 ID(discountPolicyId), 신규 생성 미지원 시 NULL |
+| `pos_coupon_code` | VARCHAR(100) | UQ* | Y |  | POS의 쿠폰 식별자 (integration_id와 묶어서 UQ). 사용 내역 매칭에 사용. 토스 POS 플러그인 방식(#393)은 NSG-{coupon_id}, 플러그인이 받아 가기 전에는 NULL |
 | `pos_synced_at` | TIMESTAMPTZ |  | Y |  | 반영 완료 확인 시각 |
 | `workflow_key` | VARCHAR(64) | UQ | N |  | 한 쿠폰 업무의 키. 버전 변경에도 동일 쿠폰 유지 |
 
@@ -1036,7 +1066,7 @@ v1.1 대비: pos_line_id → line_no, refunded_qty → canceled_quantity, invent
 | `coupon_redemption_id` | BIGINT | PK | N | 자동 증가 | 사용 내역 ID |
 | `store_id` | BIGINT | FK→store | N |  | 매장. 부모 행과 같은 값 (매장 분리 확인용, [DB 규칙](../rules/db.md#매장-분리)) |
 | `integration_id` | BIGINT | FK→integration, UQ* | N |  | 수집한 POS |
-| `external_event_id` | VARCHAR(100) | UQ* | N |  | POS 이벤트 식별자 (integration_id와 묶어서 UQ). 중복 수집 방지 |
+| `external_event_id` | VARCHAR(100) | UQ* | N |  | POS 이벤트 식별자 (integration_id와 묶어서 UQ). 중복 수집 방지. POS 플러그인 사용 기록(#393)은 plugin-order:{토스 주문 ID} |
 | `pos_coupon_code` | VARCHAR(100) |  | N |  | POS가 보낸 쿠폰 식별자 |
 | `coupon_id` | BIGINT | FK→coupon | Y |  | 매칭된 쿠폰 (매칭 전이면 NULL) |
 | `sales_order_id` | BIGINT | FK→sales_order | Y |  | 적용 주문 (연결할 수 있을 때, v1.1 order_id) |

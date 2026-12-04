@@ -127,7 +127,7 @@ function OrderRecommendationSection() {
               {rec.approvedIds.length}개 품목은 이미 승인했어요.
             </P>
           )}
-          <Button to="/orders/recommendation">추천 보고 발주하기</Button>
+          <Button className="assistant-action" to="/orders/recommendation">추천 보고 발주하기</Button>
         </Card>
       )}
     </section>

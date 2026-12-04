@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -33,6 +34,10 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
     Page<PurchaseOrder> findByStoreId(Long storeId, Pageable pageable);
 
     Page<PurchaseOrder> findByStoreIdAndStatusIn(Long storeId, Collection<PurchaseOrderStatus> statuses, Pageable pageable);
+
+    /** 취소 · 완료 여부와 관계없이 매장 발주 전체의 마지막 변경 시각. 발주가 없으면 null */
+    @Query("select max(o.updatedAt) from PurchaseOrder o where o.storeId = :storeId")
+    Instant findLastChangedAt(@Param("storeId") Long storeId);
 
     /**
      * 같은 매장의 직접 발주 등록 · 거래처 등록 · 수정을 한 번에 하나씩 하도록 잠근다 (트랜잭션이 끝나면 저절로 풀림).

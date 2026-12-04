@@ -30,6 +30,7 @@ DELETE FROM sales_order_item      WHERE store_id IN (SELECT store_id FROM demo_s
 DELETE FROM sales_order           WHERE store_id IN (SELECT store_id FROM demo_store);
 DELETE FROM pos_menu_mapping      WHERE store_id IN (SELECT store_id FROM demo_store);
 DELETE FROM recipe_item           WHERE store_id IN (SELECT store_id FROM demo_store);
+DELETE FROM recipe_version        WHERE store_id IN (SELECT store_id FROM demo_store);
 DELETE FROM item_cost             WHERE store_id IN (SELECT store_id FROM demo_store);
 DELETE FROM item                  WHERE store_id IN (SELECT store_id FROM demo_store);
 DELETE FROM supplier              WHERE store_id IN (SELECT store_id FROM demo_store);

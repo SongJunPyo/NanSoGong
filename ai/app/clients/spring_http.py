@@ -97,7 +97,8 @@ class HttpSpringClient:
         return PurchaseValidation.model_validate(response.json())
 
     def get_sales_analysis_context(self, job_id: int) -> SalesAnalysisContext:
-        response = self._send("GET", f"/internal/ai-jobs/{job_id}/sales-analysis-context", timeout=SALES_CONTEXT_TIMEOUT)
+        response = self._send("GET", f"/internal/ai-jobs/{job_id}/sales-analysis-context", timeout=SALES_CONTEXT_TIMEOUT,
+                              headers={"X-Sales-Workflow-Version": "1"})
         return SalesAnalysisContext.model_validate(response.json())
 
     def save_analysis_result(self, job_id: int, result: SalesAnalysisResult) -> None:
@@ -121,10 +122,11 @@ class HttpSpringClient:
         self._send("POST", f"/internal/ai-jobs/{job_id}/reports", report)
 
     def _send(
-        self, method: str, path: str, body: BaseModel | None = None, timeout: httpx.Timeout = DEFAULT_TIMEOUT
+        self, method: str, path: str, body: BaseModel | None = None, timeout: httpx.Timeout = DEFAULT_TIMEOUT,
+        headers: dict[str, str] | None = None
     ) -> httpx.Response:
         json = body.model_dump(mode="json") if body is not None else None
-        response = self._http.request(method, path, json=json, timeout=timeout)
+        response = self._http.request(method, path, json=json, timeout=timeout, headers=headers)
         if response.status_code in REJECTED_STATUSES:
             raise SpringRejected(f"{method} {path} → {response.status_code}")
         response.raise_for_status()

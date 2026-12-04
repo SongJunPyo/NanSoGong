@@ -22,6 +22,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -35,6 +36,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -43,7 +45,7 @@ import java.util.stream.Collectors;
 /**
  * 직접 발주 등록 · 조회 · 줄 잔량 닫기 · 발주 취소 (UF-13 직접 주문 등록, UF-14 미입고 잔량, 구현-3-9 ~ 3-14 중 최소 범위).
  * 사장님이 밖에서 이미 주문한 내용을 남긴다: 발주 REQUESTED · 줄 ORDERED · 결제 UNKNOWN (앱이 결제를 확인하지 않음).
- * 모든 메서드는 맨 앞에서 StoreService.checkOwner 로 내 매장인지 확인한다 (남의 매장이면 403).
+ * 화면용 메서드는 맨 앞에서 StoreService.checkOwner 로 내 매장인지 확인한다 (남의 매장이면 403). 도메인 사이 조회 계약은 부르는 쪽이 확인한다.
  * 품목은 재고 도메인 계약(InventoryItemService.validateSameStore · getItemsByIds)으로만 읽는다.
  *
  * TODO(예외): 공용 BusinessException · GlobalExceptionHandler 가 생기면 ResponseStatusException 을 업무 예외로 바꾼다.
@@ -117,6 +119,59 @@ public class PurchaseOrderService {
         return detail(order, supplier.getName(), lines, items);
     }
 
+    /** 승인 발주의 줄 = 승인한 발주 제안 payload 한 줄 (#400) */
+    public record ApprovedLine(Long itemId, int qty, BigDecimal unitsPerOrder, BigDecimal unitPrice, BigDecimal shippingFee,
+                               String productName, String productRef, String optionId, LocalDate expectedArrival) {}
+
+    /**
+     * 승인 발주를 만든다 (#400, 발주 제안 승인이 부른다). READY_TO_SEND · 결제 PENDING, 보내기는 P5.
+     * 금액: 소계 = Σ qty × unitPrice, 배송비 = 줄 배송비 합 (발주 제안과 같은 가정), 도착 예정일 = 줄 중 가장 늦은 날.
+     * workflowKey(= 제안 업무 키)가 UNIQUE 라 승인 하나에 발주 하나다. 부르는 쪽 트랜잭션(결정 기록)에 묶인다. 매장 권한은 부르는 쪽이 확인한다.
+     *
+     * @throws ResponseStatusException 409: 없거나 다른 매장 · 사용 중지된 품목이 있을 때 (승인하지 않는다)
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PurchaseOrderResponse createApproved(Long storeId, Long supplierId, PurchaseOrderChannel orderMethod, Long approvalId,
+                                                String workflowKey, List<ApprovedLine> lines) {
+        List<Long> itemIds = lines.stream().map(ApprovedLine::itemId).toList();
+        Map<Long, InventoryItemResponse> items = inventoryItemService.getItemsByIds(storeId, itemIds);
+        List<String> unusable = itemIds.stream()
+                .filter(id -> items.get(id) == null || !items.get(id).active())
+                .map(id -> items.get(id) == null ? "품목 " + id : items.get(id).name())
+                .toList();
+        if (!unusable.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "없거나 사용 중지된 품목이 있어 승인할 수 없어요: " + String.join(", ", unusable));
+        }
+        BigDecimal subtotal = lines.stream().map(l -> l.unitPrice().multiply(BigDecimal.valueOf(l.qty()))).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal shipping = lines.stream().map(ApprovedLine::shippingFee).reduce(BigDecimal.ZERO, BigDecimal::add);
+        LocalDate arrival = lines.stream().map(ApprovedLine::expectedArrival).max(LocalDate::compareTo).orElse(null);
+
+        PurchaseOrder order = PurchaseOrder.approved(storeId, supplierId, orderMethod, approvalId, subtotal, shipping, arrival, workflowKey);
+        purchaseOrderRepository.saveAndFlush(order);
+        List<PurchaseOrderItem> saved = lines.stream()
+                .map(l -> PurchaseOrderItem.approved(storeId, order.getId(), l.itemId(), BigDecimal.valueOf(l.qty()), l.unitsPerOrder(),
+                        l.unitPrice(), l.productName(), l.productRef(), l.optionId(), purchaseUnitOf(items.get(l.itemId()))))
+                .toList();
+        purchaseOrderItemRepository.saveAllAndFlush(saved);
+        log.info("승인 발주 생성 storeId={} purchaseOrderId={} approvalId={} lines={}", storeId, order.getId(), approvalId, saved.size());
+        String supplierName = purchaseSupplierRepository.findById(supplierId).map(PurchaseSupplier::getName).orElse(null);
+        return detail(order, supplierName, saved, items);
+    }
+
+    /** 이 매장에서 그 업무 키로 만든 발주 (승인 발주를 같은 결정 재요청에 돌려줄 때, #400). 없으면 빈 값 */
+    @Transactional(readOnly = true)
+    public Optional<PurchaseOrderResponse> findByWorkflowKey(Long storeId, String workflowKey) {
+        return purchaseOrderRepository.findByWorkflowKey(workflowKey)
+                .filter(order -> order.getStoreId().equals(storeId))
+                .map(this::detail);
+    }
+
+    /** 품목의 구매 단위 (purchase_unit 은 비울 수 없다). 정하지 않았으면 "개" */
+    private static String purchaseUnitOf(InventoryItemResponse item) {
+        String unit = item.purchaseUnit();
+        return unit == null || unit.isBlank() ? "개" : unit.strip();
+    }
+
     /** 발주 목록. statuses 가 비어 있으면 상태와 관계없이 전체. 정렬은 Pageable 로 (기본: 최근 등록순) */
     @Transactional(readOnly = true)
     public Page<PurchaseOrderSummaryResponse> getOrders(Long memberId, Long storeId, Collection<PurchaseOrderStatus> statuses,
@@ -130,6 +185,20 @@ public class PurchaseOrderService {
                 : purchaseSupplierRepository.findByStoreIdAndIdIn(storeId, supplierIds).stream()
                         .collect(Collectors.toMap(PurchaseSupplier::getId, PurchaseSupplier::getName));
         return orders.map(order -> PurchaseOrderSummaryResponse.of(order, supplierNames.get(order.getSupplierId())));
+    }
+
+    /**
+     * 매장 발주와 발주 줄의 마지막 변경 시각 (#412, 홈 AI 분석 자료 변경 판단용). 취소 · 완료된 발주도 포함한다.
+     * 발주가 없으면 null. 읽기만 하며 매장 권한은 부르는 쪽이 확인한다.
+     */
+    @Transactional(readOnly = true)
+    public Instant lastChangedAt(Long storeId) {
+        Instant orderAt = purchaseOrderRepository.findLastChangedAt(storeId);
+        Instant lineAt = purchaseOrderItemRepository.findLastChangedAt(storeId);
+        if (orderAt == null) {
+            return lineAt;
+        }
+        return lineAt != null && lineAt.isAfter(orderAt) ? lineAt : orderAt;
     }
 
     /**

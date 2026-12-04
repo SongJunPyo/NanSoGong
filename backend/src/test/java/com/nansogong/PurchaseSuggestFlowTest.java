@@ -260,6 +260,32 @@ class PurchaseSuggestFlowTest {
         assertThat(workflowKey(startFor(beanId))).isEqualTo("purchase:store:" + storeId + ":supplier:" + hanbitId + ":0");
     }
 
+    @Test
+    void 재생성_작업이_저장한_추천안은_기준_추천안을_부모로_한_REGENERATE_REQUESTED_새_버전이다() throws Exception {
+        long job = startFor(milkId);
+        String checkedAt = JsonPath.read(lookup(job, "P-1002").andReturn().getResponse().getContentAsString(), "$.finishedAt");
+        long v1 = JsonPath.<Number>read(save(job, payload(10, checkedAt, "260000", "260000")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(), "$.suggestionId").longValue();
+        finish(job);
+
+        // #400 재생성: 같은 업무 키 · 같은 거래처 품목으로 새 작업
+        String started = user(post("/api/stores/" + storeId + "/purchase-orders/suggestions/" + v1 + "/regenerations"))
+                .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
+        long job2 = JsonPath.<Number>read(started, "$.jobId").longValue();
+        assertThat(workflowKey(job2)).isEqualTo(workflowKey(job));
+        internal(get("/internal/ai-jobs/" + job2 + "/purchase-context")).andExpect(status().isOk())   // request_params 에 baseSuggestionId 가 더 있어도 맥락은 같다
+                .andExpect(jsonPath("$.items[0].itemId").value(milkId));
+        String checkedAt2 = JsonPath.read(lookup(job2, "P-1002").andReturn().getResponse().getContentAsString(), "$.finishedAt");
+        long v2 = JsonPath.<Number>read(save(job2, payload(10, checkedAt2, "260000", "260000")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(), "$.suggestionId").longValue();
+
+        user(get("/api/stores/" + storeId + "/agent/suggestions/" + v2)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(2))
+                .andExpect(jsonPath("$.parentSuggestionId").value(v1))
+                .andExpect(jsonPath("$.changeSource").value("REGENERATE_REQUESTED"));
+        user(get("/api/stores/" + storeId + "/agent/suggestions/" + v1)).andExpect(jsonPath("$.status").value("SUPERSEDED"));
+    }
+
     // ---- 상품 확인 결과 모양 ----
 
     @Test

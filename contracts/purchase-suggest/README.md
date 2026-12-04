@@ -133,4 +133,4 @@ Python(`ai/tests/test_purchase_contracts.py`)과 Java(`PurchaseSuggestContractTe
 ## #162 P3 초안과 다른 점
 
 - `sellerName` · `shippingFee` · `expectedArrival` · `checkedAt` · `alternative` 를 **품목 줄마다** 둡니다. 대안을 고르면 품목마다 판매자 · 배송이 달라질 수 있고, 실행기 `PLACE_ORDER` 도 품목마다 판매자를 받습니다.
-- `deliverBy` 는 payload 에 두지 않습니다. 승인 범위(`approved_scope`)의 도착 기한을 어떻게 채울지는 승인(P4) · 실행(#40)에서 정합니다.
+- `deliverBy` 는 payload 에 두지 않습니다. 승인(#400)이 승인 범위(`approved_scope`)의 품목마다 `deliverBy` = 그 줄의 `expectedArrival` 로 채웁니다. 도착 예정일이 이미 지난 추천안은 승인하지 않습니다 (409, [domain.md 발주 추천안 검토 · 승인](../../docs/rules/domain.md#발주-추천안-검토--승인)).

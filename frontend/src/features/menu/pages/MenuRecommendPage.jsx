@@ -97,7 +97,7 @@ function MenuRecommendContent() {
           <input value={focus} maxLength={100} onChange={(event) => setFocus(event.target.value)} placeholder="예: 겨울에 판매할 따뜻한 음료" className="h-11 rounded-input border border-line bg-surface-muted px-3 text-label text-ink outline-none focus:ring-2 focus:ring-woori-blue" />
         </label>
         <p className="text-caption text-ink-sub">비워 두면 매장 자료로 추천해요. 이름 · 전화번호 같은 개인정보는 적지 말아 주세요.</p>
-        <ButtonLoading loading={suggest.running} loadingText="AI가 추천하는 중..." onClick={() => suggest.start(focus)}><Sparkles size={16} aria-hidden="true" />AI 신메뉴 추천받기</ButtonLoading>
+        <ButtonLoading className="assistant-action" loading={suggest.running} loadingText="AI가 추천하는 중..." onClick={() => suggest.start(focus)}><Sparkles size={16} aria-hidden="true" />AI 신메뉴 추천받기</ButtonLoading>
         {suggest.running && <div className="flex flex-col items-center gap-2 py-2"><AiThinking state="composing" showLabel label={RUNNING_TEXT[suggest.status] ?? '추천을 만들고 있어요…'} /></div>}
         {failed && <div role="alert" className="flex flex-col gap-1 rounded-input bg-danger-bg p-3 text-caption text-danger"><p>{newMenuFailureMessage(suggest.job?.errorCode)}</p>{suggest.job?.errorCode === 'INSUFFICIENT_DATA' && <Link to="/inventory/items/new/edit" className="font-bold underline">재고 품목 등록하러 가기</Link>}</div>}
         {suggest.error && <p role="alert" className="text-caption text-danger">{suggest.error.message}</p>}

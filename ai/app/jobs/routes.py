@@ -62,6 +62,15 @@ def accept_job(body: JobAccept, response: Response, registry: Registry) -> JobVi
     return _view(record)
 
 
+@router.post("/sales-staged", status_code=status.HTTP_202_ACCEPTED, response_model=JobView)
+def accept_staged_sales_job(body: JobAccept, response: Response, registry: Registry) -> JobView:
+    """이전 API에는 없는 경로로 단계 입력을 지우는 구버전 접수를 차단한다."""
+    if (body.job_type.value != "OPERATIONS_ANALYSIS" or body.input.get("scope") != "SALES"
+            or body.input.get("stage") not in ("DIAGNOSIS", "ACTIONS")):
+        raise AppError(400, "INVALID_JOB_INPUT", "단계별 매출 진단 작업만 접수할 수 있습니다")
+    return accept_job(body, response, registry)
+
+
 @router.get("/{job_id}", response_model=JobView)
 def get_job(job_id: int, registry: Registry) -> JobView:
     record = registry.get(job_id)

@@ -1,74 +1,95 @@
-import { useEffect, useState } from 'react'
-import { ExternalLink } from 'lucide-react'
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { ExternalLink, Plus, Trash2 } from 'lucide-react'
 import { Sheet } from '@/components/ui/sheet'
-import { Spinner } from '@/components/ui/loading'
 import { InlineError } from '@/components/ui/inline-error'
-import { Card, P, Pill } from '@/components/common/ui'
 import { formatCalendarDate, formatCashflowAmount } from '@/utils/format'
-import { FINANCE_PERIODS } from '../financeModel'
-import { financeGuidanceToday, financeProductUrl } from '../guidance-queries'
-import { useFinanceGuidance } from '../queries'
+import { EXPENSE_LABELS, FINANCE_ACTION, FINANCE_INPUT, FINANCE_PRIMARY, FUNDING_LINKS, fundsNumber } from '../fundsPlanModel'
 
-const PURPOSES = [{ value: 'OPERATING', label: '운영자금' }, { value: 'INTERIOR', label: '인테리어' }, { value: 'REFINANCE', label: '기존 대출 갈아타기' }]
-const PREREQUISITES = { OPERATING: '개인사업자 해당 여부', INTERIOR: '공사 계약·선급금 납부', REFINANCE: '타행 사업자 무담보 대출 12개월 이상 이용' }
-const EMPTY = { SCENARIO_INCOMPLETE: '시연 자료가 부족해 계산할 수 없어요.', NO_SHORTFALL: '운영 기준 위로 유지돼요. 부족 자금용 대출 후보는 표시하지 않아요.', PURPOSE_REQUIREMENT_NOT_MET: '선택한 용도의 필수 조건이 맞지 않아 후보가 없어요.', NO_MATCHING_PRODUCT: '현재 확인한 상품 중 이 용도에 맞는 후보가 없어요.' }
-const button = 'min-h-11 rounded-input border border-line px-3 py-2 text-caption font-bold text-woori-deep disabled:opacity-40'
-
-export default function FinanceGuidanceSheet({ open, onClose }) {
-  return <Sheet open={open} onOpenChange={(next) => { if (!next) onClose() }} title="자금 상황별 금융 상품 후보" description="실제 계좌와 분리한 예시 자금으로 살펴봐요. 가입 가능 여부를 심사한 결과는 아니에요.">
-    {open && <GuidanceContent />}
+export default function FinanceGuidanceSheet({ open, onClose, data, input, onApply }) {
+  return <Sheet open={open} onOpenChange={(next) => { if (!next) onClose() }} title="부족한 자금 미리 대비" description="현재 쓸 수 있는 잔액과 앞으로 결제할 날짜를 알려 주세요.">
+    {open && <PlanForm data={data} input={input} onApply={onApply} />}
   </Sheet>
 }
 
-function GuidanceContent() {
-  const [days, setDays] = useState(7)
-  const [purpose, setPurpose] = useState('OPERATING')
-  const [prerequisite, setPrerequisite] = useState('UNKNOWN')
-  const [today, setToday] = useState(financeGuidanceToday)
-  useEffect(() => {
-    const timer = setInterval(() => setToday(financeGuidanceToday()), 30000)
-    return () => clearInterval(timer)
-  }, [])
-  const query = useFinanceGuidance({ days, purpose, prerequisite }, today)
-  const data = query.isError ? null : query.data
-  const projection = data?.projection
-  const available = projection?.status === 'AVAILABLE'
-  return <div className="flex flex-col gap-4 pb-5">
-    <div className="flex flex-wrap gap-2"><Pill>독립 데모 시나리오</Pill><Pill tone="gray">규칙 기반 후보</Pill></div>
-    <P small>실제 자금 캘린더·계좌 포함 설정과 관계없는 예시예요. 7일은 부족자금, 30일은 여유자금을 살펴보는 서로 다른 시연 조건이에요.</P>
-    <fieldset className="flex flex-wrap gap-2"><legend className="mb-2 text-caption font-bold text-ink">살펴볼 기간</legend>{FINANCE_PERIODS.map((period) => <button key={period.value} type="button" aria-pressed={days === period.value} className={`${button} ${days === period.value ? 'bg-woori-tint' : ''}`} onClick={() => setDays(period.value)}>{period.label}</button>)}</fieldset>
-    <label className="flex flex-col gap-2 text-caption font-bold text-ink">자금 용도<select className="min-h-11 w-full rounded-input border border-line bg-white px-3 text-label font-normal" value={purpose} onChange={(event) => { setPurpose(event.target.value); setPrerequisite('UNKNOWN') }}>{PURPOSES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
-    <label className="flex flex-col gap-2 text-caption font-bold text-ink">시연 조건 · {PREREQUISITES[purpose]}<select className="min-h-11 w-full rounded-input border border-line bg-white px-3 text-label font-normal" value={prerequisite} onChange={(event) => setPrerequisite(event.target.value)}><option value="UNKNOWN">확인하지 않음 · 은행 확인 필요</option><option value="MET">맞는 상황으로 시연</option><option value="NOT_MET">맞지 않는 상황으로 시연</option></select></label>
-    <button type="button" className={`${button} self-start`} disabled={query.isFetching} onClick={() => { const next = financeGuidanceToday(); setToday(next); if (next === today) query.refetch() }}>{query.isFetching ? '조회 중…' : '안내 다시 조회'}</button>
-    {query.isPending && <Spinner showLabel label="예시 자금과 상품 후보를 조회 중이에요" />}
-    {query.isError && <InlineError>{query.error.message}</InlineError>}
-    {data && <>
-      <p className="text-caption text-ink-sub">예시 기준일 {data.asOfDate} · 이후 {data.days}일</p>
-      {available && <Card tone="tint" pad="p-4">
-        <p className="text-label font-bold text-ink">{projection.shortfall > 0 ? `${formatCalendarDate(projection.firstShortfallDate)}부터 운영 기준보다 낮아질 수 있어요` : '운영 기준 위로 유지돼요'}</p>
-        <dl className="grid grid-cols-2 gap-3 text-caption"><Amount label="시작 잔액" amount={projection.openingBalance} /><Amount label="운영 기준 · 예시" amount={projection.operatingMinimum} /><Amount label={`${formatCalendarDate(projection.minimumDate)} 최저 잔액`} amount={projection.minimumBalance} /><Amount label={projection.shortfall > 0 ? '기준 대비 부족액' : '기준 초과 여유액'} amount={projection.shortfall > 0 ? projection.shortfall : projection.surplus} /></dl>
-        <details className="mt-1 text-caption text-ink-sub"><summary className="cursor-pointer py-2 font-bold text-woori-deep">계산 근거 보기</summary><p>시작 잔액 + 예정 정산 − 예정 지출로 계산해요. 최저 잔액에는 시작일도 포함해요.</p><p className="mt-1">정산 {formatCashflowAmount(projection.settlementTotal)} · 지출 {formatCashflowAmount(projection.expenseTotal)} · 마지막 잔액 {formatCashflowAmount(projection.closingBalance)}</p><ul className="mt-2 flex flex-col gap-1">{projection.points.map((point) => <li key={point.date} className="flex flex-wrap justify-between gap-x-2"><span>{formatCalendarDate(point.date)}</span><span>+{formatCashflowAmount(point.settlement)} / −{formatCashflowAmount(point.expense)} → {formatCashflowAmount(point.balance)}</span></li>)}</ul></details>
-      </Card>}
-      {!data.candidates.length && <p role="status" className="rounded-input bg-surface-muted p-3 text-label text-ink-sub">{EMPTY[data.candidateReason] ?? '표시할 상품 후보가 없어요.'}</p>}
-      {data.candidates.map((candidate) => <Candidate key={candidate.productId} candidate={candidate} />)}
-      {available && projection.surplus > 0 && <P small>예정 지출을 반영한 최저 잔액에서 운영 기준을 뺀 여유액이에요. 사용할 날짜와 인출 조건을 먼저 확인하고 단기 운용 유형을 살펴보세요. 개별 상품·수익률은 아직 비교하지 않아요.</P>}
-      {(data.notices ?? []).map((notice) => <P key={notice} small>{notice}</P>)}
-    </>}
+function PlanForm({ data, input, onApply }) {
+  const [balance, setBalance] = useState(input.openingBalance ?? '')
+  const [minimum, setMinimum] = useState(input.operatingMinimum)
+  const [includeForecast, setIncludeForecast] = useState(input.depositDelayDays != null)
+  const [delay, setDelay] = useState(input.depositDelayDays ?? 2)
+  const [rate, setRate] = useState(input.receiptPercentage ?? 100)
+  const [dates, setDates] = useState(Object.fromEntries(input.expenseDates.map((row) => [row.expenseId, row.paymentDate])))
+  const [extras, setExtras] = useState(input.additionalExpenses)
+  const [error, setError] = useState(null)
+  const submit = (event) => {
+    event.preventDefault()
+    try {
+      const receiptPercentage = includeForecast ? fundsNumber(rate) : null
+      if (receiptPercentage > 100 || !Number.isInteger(Number(delay)) || Number(delay) < 0 || Number(delay) > 14) throw new Error('입금 비율은 0~100%, 입금까지 걸리는 날은 0~14일로 입력해 주세요.')
+      const additionalExpenses = extras.map((row) => ({ ...row, label: row.label.trim(), amount: fundsNumber(row.amount) }))
+      if (additionalExpenses.some((row) => !row.label || !row.date || row.amount <= 0)) throw new Error('추가 지출의 이름·날짜·금액을 모두 입력해 주세요.')
+      const validIds = new Set([...input.expenseDates.map((row) => String(row.expenseId)), ...(data?.expenses ?? []).filter((row) => row.expenseId).map((row) => String(row.expenseId))])
+      onApply({ ...input, openingBalance: fundsNumber(balance, { negative: true }), operatingMinimum: fundsNumber(minimum), depositDelayDays: includeForecast ? Number(delay) : null, receiptPercentage, expenseDates: Object.entries(dates).filter(([id, date]) => validIds.has(id) && date).map(([id, paymentDate]) => ({ expenseId: Number(id), paymentDate })), additionalExpenses })
+    } catch (cause) { setError(cause.message) }
+  }
+  return <div className="flex flex-col gap-6 pb-5">
+    <form onSubmit={submit} onInvalid={(event) => event.target.closest('details')?.setAttribute('open', '')} className="flex flex-col gap-4">
+      <div className="grid grid-cols-2 gap-3">
+        <label className="flex min-w-0 flex-col gap-2 text-caption text-ink-sub">지금 쓸 수 있는 잔액 (원)<input required inputMode="decimal" className={FINANCE_INPUT} value={balance} onChange={(e) => setBalance(e.target.value)} placeholder="현재 잔액" /></label>
+        <label className="flex min-w-0 flex-col gap-2 text-caption text-ink-sub">남겨 둘 운영자금 (원)<input required inputMode="decimal" className={FINANCE_INPUT} value={minimum} onChange={(e) => setMinimum(e.target.value)} /></label>
+      </div>
+      <p className="text-caption text-ink-sub">입력한 잔액을 기준으로 계산해요. 실시간 은행 잔액과 자동으로 맞춰지지는 않아요.</p>
+      <details className="rounded-card bg-surface-muted p-4">
+        <summary className="min-h-11 cursor-pointer content-center text-label font-bold text-ink">등록된 지출의 결제일 확인</summary>
+        <p className="my-2 text-caption text-ink-sub">비용이 적용되는 날과 실제 결제일은 다를 수 있어요. 결제일을 확인한 항목만 잔액 계산에 반영해요. 은행 거래에 연결된 비용은 중복 반영하지 않아요.</p>
+        {data?.expenses.some((row) => row.suggestedDate) && <button type="button" className={`${FINANCE_ACTION} mb-2`} onClick={() => setDates((current) => ({ ...current, ...Object.fromEntries(data.expenses.filter((row) => row.expenseId && row.suggestedDate).map((row) => [row.expenseId, row.suggestedDate])) }))}>일자 지정 비용의 날짜를 결제일로 사용</button>}
+        <div className="flex flex-col gap-3">{(data?.expenses ?? []).filter((row) => row.expenseId).map((row) => <label key={row.expenseId} className="grid grid-cols-[minmax(0,1fr)_minmax(0,140px)] items-center gap-2 border-t border-line pt-3 text-caption">
+          <span className="min-w-0 break-words"><strong className="block text-ink">{EXPENSE_LABELS[row.category] ?? '지출'} · {formatCashflowAmount(row.amount)}</strong><span className="text-ink-sub">{row.label || (row.needsPaymentDate ? '결제일을 정해 주세요' : '등록한 일자에 반영해요')}</span></span>
+          <input aria-label={`${EXPENSE_LABELS[row.category] ?? '지출'} 결제 예정일`} type="date" min={data.asOfDate} max={addDays(data.asOfDate, 29)} className={`${FINANCE_INPUT} px-2 text-caption`} value={dates[row.expenseId] ?? row.paymentDate ?? ''} onChange={(e) => setDates((current) => ({ ...current, [row.expenseId]: e.target.value }))} />
+        </label>)}</div>
+        {!data?.expenses.some((row) => row.expenseId) && <p className="py-3 text-caption text-ink-sub">아직 결제할 지출이 등록되지 않았어요.</p>}
+        <Link to="/sales/costs/manage" className={`${FINANCE_ACTION} mt-2`}>운영 비용 관리 ›</Link>
+      </details>
+      <details className="rounded-card bg-surface-muted p-4" open={extras.length > 0}>
+        <summary className="min-h-11 cursor-pointer content-center text-label font-bold text-ink">추가 결제 예정 (선택)</summary>
+        <p className="text-caption text-ink-sub">원재료 결제처럼 아직 등록하지 않은 예정액을 더해 보세요. 아래 입력은 이번 계산에만 반영되며 새로고침하거나 화면을 나가면 초기화돼요.</p>
+        {extras.map((row, index) => <div key={index} className="flex flex-col gap-2 border-t border-line pt-3">
+          <div className="flex gap-2"><input required aria-label={`${index + 1}번째 지출 이름`} maxLength={60} placeholder="예: 원두 대금" className={FINANCE_INPUT} value={row.label} onChange={(e) => setExtras(extras.map((item, i) => i === index ? { ...item, label: e.target.value } : item))} /><button type="button" aria-label={`${index + 1}번째 추가 지출 삭제`} className={FINANCE_ACTION} onClick={() => setExtras(extras.filter((_, i) => i !== index))}><Trash2 size={16} /></button></div>
+          <div className="grid grid-cols-2 gap-2"><input required aria-label={`${index + 1}번째 지출 예정일`} type="date" min={data?.asOfDate} max={data?.asOfDate ? addDays(data.asOfDate, 29) : undefined} className={`${FINANCE_INPUT} px-2 text-caption`} value={row.date} onChange={(e) => setExtras(extras.map((item, i) => i === index ? { ...item, date: e.target.value } : item))} /><input required aria-label={`${index + 1}번째 지출 금액 원`} inputMode="decimal" placeholder="금액 (원)" className={FINANCE_INPUT} value={row.amount} onChange={(e) => setExtras(extras.map((item, i) => i === index ? { ...item, amount: e.target.value } : item))} /></div>
+        </div>)}
+        <button type="button" disabled={extras.length >= 50} className={`${FINANCE_ACTION} self-start`} onClick={() => setExtras([...extras, { label: '', date: data?.asOfDate ?? '', amount: '' }])}><Plus size={16} />예정 지출 추가</button>
+      </details>
+      <details className="rounded-card bg-woori-tint p-4" open={includeForecast}>
+        <summary className="min-h-11 cursor-pointer content-center text-label font-bold text-ink">예상 매출 반영 (선택)</summary>
+        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-label font-bold"><input type="checkbox" checked={includeForecast} onChange={(e) => setIncludeForecast(e.target.checked)} className="size-4 accent-woori-deep" />내일 이후 예상 매출도 반영하기</label>
+        {includeForecast && <div className="mt-2 grid grid-cols-2 gap-3">
+          <label className="flex min-w-0 flex-col gap-2 text-caption text-ink-sub">매출 후 입금까지 (일)<input type="number" min="0" max="14" step="1" required className={FINANCE_INPUT} value={delay} onChange={(e) => setDelay(e.target.value)} /></label>
+          <label className="flex min-w-0 flex-col gap-2 text-caption text-ink-sub">매출 중 입금 반영 비율 (%)<input type="number" min="0" max="100" step="0.01" required className={FINANCE_INPUT} value={rate} onChange={(e) => setRate(e.target.value)} /></label>
+        </div>}
+        <p className="mt-2 text-caption text-ink-sub">{includeForecast ? '입금일·휴일·수수료를 고려해 직접 정한 가정이에요. 저장된 매출 예측이 없는 날은 0원으로 채우지 않아요.' : '입금일과 금액이 정해진 정산, 등록한 지출만 계산해요.'}</p>
+      </details>
+      {error && <InlineError>{error}</InlineError>}
+      <button type="submit" className={FINANCE_PRIMARY}>앞으로 {input.days}일 자금 계산하기</button>
+    </form>
   </div>
 }
 
-function Amount({ label, amount }) {
-  return <div><dt className="text-ink-sub">{label}</dt><dd className="mt-1 break-words text-label font-bold text-ink">{formatCashflowAmount(amount)}</dd></div>
+export function FinanceFundingLinks() {
+  const [purpose, setPurpose] = useState('OPERATING')
+  return <section className="flex flex-col gap-3 pb-5">
+      <label className="flex flex-col gap-2 text-caption text-ink-sub">필요한 자금의 용도<select className={FINANCE_INPUT} value={purpose} onChange={(e) => setPurpose(e.target.value)}><option value="OPERATING">월세·인건비·원재료 등 운영자금</option><option value="INTERIOR">매장 수리·인테리어</option><option value="REFINANCE">기존 대출 갈아타기</option></select></label>
+      {FUNDING_LINKS.filter((link) => link.purpose === 'ALL' || purpose === 'OPERATING').map((link) => <a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" className="flex items-center justify-between gap-3 rounded-card bg-surface-muted p-4 transition hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-woori-blue"><span><strong className="text-label text-ink">{link.label}</strong><span className="mt-1 block text-caption text-ink-sub">{link.description}</span></span><ExternalLink size={17} className="shrink-0 text-woori-deep" /><span className="sr-only">새 창</span></a>)}
+      <p className="text-caption text-ink-sub">접수 일정·지원 대상·심사 조건은 각 기관에서 확인해 주세요. 계산된 부족액이 곧 대출 신청 금액을 뜻하지는 않아요.</p>
+    </section>
 }
 
-function Candidate({ candidate }) {
-  const url = financeProductUrl(candidate)
-  return <Card tone="line" pad="p-4" gap="gap-3">
-    <div><Pill>용도에 맞는 후보</Pill><h3 className="mt-2 text-h2 font-bold text-ink">{candidate.name}</h3></div>
-    <P>{candidate.summary}</P>
-    <p className="text-caption text-ink-sub">예시 근거: {formatCalendarDate(candidate.evidence.neededOn)}부터 자금 확인 필요 · 운영 기준 대비 최대 {formatCashflowAmount(candidate.evidence.shortfall)} 부족 · 선택한 용도와 상품 용도가 같아요.</p>
-    <div className="rounded-input bg-surface-muted p-3"><p className="text-caption font-bold text-ink">은행 확인 필요</p><ul className="mt-1 list-disc space-y-1 pl-4 text-caption text-ink-sub">{candidate.unverifiedConditions.map((condition) => <li key={condition}>{condition}</li>)}</ul></div>
-    <p className="text-caption text-ink-sub">상품 정보 확인일 {candidate.checkedOn} · 우리은행 공식 설명</p>
-    {url ? <a href={url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" className={`${button} inline-flex items-center justify-center gap-2`}>공식 상품 설명 보기 <ExternalLink size={15} aria-hidden="true" /><span className="sr-only">새 창</span></a> : <P small>공식 상품 주소를 확인할 수 없어요.</P>}
-  </Card>
+function addDays(value, days) {
+  const date = new Date(`${value}T00:00:00Z`)
+  date.setUTCDate(date.getUTCDate() + days)
+  return date.toISOString().slice(0, 10)
+}
+
+export function FundsPlanDetails({ data }) {
+  if (!data) return null
+  return <details className="text-caption text-ink-sub"><summary className="min-h-11 cursor-pointer content-center font-bold text-woori-deep">날짜별 내역·계산 기준</summary><ul className="mb-3 list-disc space-y-2 pl-4">{data.notices.map((notice) => <li key={notice}>{notice}</li>)}</ul><ul className="flex flex-col gap-2">{data.calendar.map((day) => <li key={day.date} className="flex flex-wrap justify-between gap-2 border-t border-line py-2"><span>{formatCalendarDate(day.date)}</span><span>입금 {formatCashflowAmount(day.settlement)} · 예상 입금 {formatCashflowAmount(day.estimatedReceipt)} · 지출 {formatCashflowAmount(day.expense)}</span><strong className="w-full text-right text-ink">잔액 {formatCashflowAmount(day.balance)}</strong></li>)}</ul></details>
 }

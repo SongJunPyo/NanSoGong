@@ -9,6 +9,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from app.clients.spring import SpringRejected
 from app.graphs.sales_analysis import (
+    ACTION_CATEGORIES,
     MAX_REVISIONS,
     AnalysisGenerationError,
     AnalysisOutcome,
@@ -185,6 +186,39 @@ def test_running_the_same_job_again_saves_once():
     assert len(spring.results) == 1 and spring.context_calls == 1 and len(writer.calls) == 1
 
 
+# 배포 전 버전(#304 전)이 체크포인트에 남긴 초안: 분류(category)가 없다
+OLD_DRAFT = {
+    "causes": [{k: v for k, v in c.items() if k != "category"} for c in GOOD.model_dump(mode="json")["causes"]],
+    "actions": [{k: v for k, v in a.items() if k != "category"} for a in GOOD.model_dump(mode="json")["actions"]],
+}
+
+
+@pytest.mark.parametrize(
+    ("stopped_after", "problems"),
+    [
+        ("generate", None),                     # 초안을 쓴 직후 멈춤 → 재개하면 check 부터
+        ("check", []),                          # 검사를 통과한 직후 멈춤 → 재개하면 save 부터
+        ("check", BAD_NUMBER_PROBLEMS),         # 검사에 걸린 직후 멈춤 → 재개하면 다시 쓰기부터
+    ],
+)
+def test_draft_left_by_the_previous_version_is_written_again(stopped_after, problems):
+    # 리뷰 #409: 이전 버전 초안을 지금 모델로 읽다가 실패해 같은 단계에서 시도 한도를 다 쓰지 않게, 버리고 새로 쓴다
+    spring, writer = FakeSpring(), FakeWriter([GOOD])
+    graph = build_sales_analysis_graph(spring, writer, checkpointer=InMemorySaver())
+    config = {"configurable": {"thread_id": "1"}}
+    left = {**START_INPUT, "context": CONTEXT.model_dump(mode="json"), "revisions": 0, "draft": OLD_DRAFT}
+    if problems is not None:
+        left["problems"] = problems
+    graph.update_state(config, left, as_node=stopped_after)
+
+    state = graph.invoke(None, config)                                  # 워커가 같은 작업을 다시 받아 이어 감
+
+    assert state["outcome"] == AnalysisOutcome.SAVED
+    assert writer.calls == [(None, None)]                               # 고칠 초안이 없으니 처음처럼 쓴다
+    assert state["revisions"] == 0                                      # 다시 쓰기 횟수에 넣지 않는다
+    assert spring.results[0].causes[0].category == "SALES_TREND"        # 새 초안으로 저장
+
+
 # ---------- 작업 입력 → 그래프, 그래프 → 작업 결과 ----------
 
 
@@ -198,6 +232,7 @@ def test_handler_starts_the_graph_with_periods_from_the_job_input():
         "job_id": 7,
         "period": {"from": "2026-11-01", "to": "2026-11-30"},
         "compare_period": {"from": "2026-10-01", "to": "2026-10-31"},
+        "workflow_request": {"stage": "COMBINED", "actionTypes": [], "diagnosisJobId": None},
     }
     no_compare = handler.initial_state(JobStart(7, "sales-analysis:…", {**job_input, "compareFrom": None, "compareTo": None}))
     assert no_compare["compare_period"] is None
@@ -259,6 +294,27 @@ def test_prompt_says_none_when_nothing_is_missing_or_pending():
 
     assert "부족한 자료\n(없음)" in prompt
     assert prompt.rstrip().endswith("(없음)")                           # 검토 대기 제안
+
+
+def test_prompt_limits_staff_cut_suggestions_to_payroll_evidence():
+    # #304: 근거 없는 인력 감축 제안을 막는다. 문장의 뜻은 코드로 검사하지 않고 프롬프트로만 막는다
+    prompt = build_prompt(CONTEXT)
+
+    # 분류별 증감은 맥락에 없어 계산이 필요하므로 비중만, 미확인 금액은 빼고, 원인 설명(POSSIBLE)에만
+    assert "확인된(confirmed: true) 인건비(PAYROLL)가 0원보다 클 때만, 그 비중(share)을 근거로 POSSIBLE 에" in prompt
+    assert "줄일 인원 · 시간 · 금액을 정하지 않습니다" in prompt
+    # 운영 제안에는 맞는 type 이 없다 (REVIEW 는 자료 보완 화면으로 이어진다)
+    assert "인력(인원 · 근무 시간) 이야기는 운영 제안에 쓰지 않습니다" in prompt
+    assert "PAYROLL 인건비" in prompt                                   # 비용 분류 코드의 뜻 (자료 읽는 법)
+
+
+def test_prompt_tells_the_category_rules_the_check_uses():
+    # #304: 검사(ACTION_CATEGORIES)와 프롬프트의 type → 분류 짝이 어긋나면 LLM 이 매번 다시 써야 한다
+    prompt = build_prompt(CONTEXT)
+
+    for type_, category in ACTION_CATEGORIES.items():
+        assert f"{type_} → {category}" in prompt
+    assert "자금 흐름(입출금)은 받은 자료가 없으므로 쓰지 않습니다" in prompt     # CASH_FLOW 는 모델도 받지 않는다
 
 
 def test_prompt_without_compare_period_shows_null():

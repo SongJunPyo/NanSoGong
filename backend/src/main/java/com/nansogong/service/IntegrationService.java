@@ -3,7 +3,9 @@ package com.nansogong.service;
 import com.nansogong.dto.IntegrationConnectionResponse;
 import com.nansogong.dto.PosIntegrationConnectedEvent;
 import com.nansogong.dto.IntegrationFinancialOriginResponse;
+import com.nansogong.dto.IntegrationPluginKeyResponse;
 import com.nansogong.dto.PosIntegrationRef;
+import com.nansogong.dto.PosPluginCaller;
 import com.nansogong.exception.IntegrationConnectException;
 import com.nansogong.exception.IntegrationSalesSyncException;
 import com.nansogong.model.Integration;
@@ -20,8 +22,15 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 
@@ -40,6 +49,8 @@ public class IntegrationService {
      * 키 원문은 환경 변수(.env · Secrets)에만 있고, 여기에는 그 위치만 적는다 (auth_ref 는 NOT NULL)
      */
     static final String TOSS_PLACE_AUTH_REF = "env:TOSSPLACE_ACCESS_KEY";
+    static final String PLUGIN_KEY_PREFIX = "nsg_";
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     private final IntegrationRepository integrationRepository;
     private final StoreService storeService;
@@ -139,7 +150,7 @@ public class IntegrationService {
      * 별도 트랜잭션에서 최신 연동 행을 잠근다. 호출 전 읽었던 엔티티나 늦게 끝난 수집으로 완료일이 역행하지 않게 한다.
      * 호출 전 판매 저장을 커밋해야 하며, 호출하는 쪽에서 연동 행 잠금을 잡지 않는다.
      * 잠금 획득 시도마다 최대 3초 기다린다. 시간 초과면 기록을 롤백하고 잠금 예외를 호출자에게 전달한다.
-     * 실제 POS 판매 수집기는 아직 없어 자동 호출되지 않는다.
+     * 토스 판매 수집(PosSalesSyncService)이 부른다.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordSalesCompleteThrough(Long storeId, Long integrationId, LocalDate completeThrough) {
@@ -169,6 +180,16 @@ public class IntegrationService {
     @Transactional(readOnly = true)
     public void checkPosIntegration(Long storeId, Long integrationId) {
         findPosIntegration(storeId, integrationId);
+    }
+
+    /**
+     * POS 연동 하나의 판매 수집 완료일 (#352). 수집기가 다음 조회 시작점을 정할 때 쓴다.
+     * 오늘 · 미래 날짜는 없는 것으로 본다 (매장 완료일 집계와 같다). 확인은 {@link #checkPosIntegration} 과 같다.
+     */
+    @Transactional(readOnly = true)
+    public Optional<LocalDate> posSalesCompleteThrough(Long storeId, Long integrationId) {
+        LocalDate today = LocalDate.now(KST);
+        return findPosIntegration(storeId, integrationId).salesCompleteThrough().filter(day -> day.isBefore(today));
     }
 
     /**
@@ -233,6 +254,52 @@ public class IntegrationService {
         return integrationRepository.findByProviderAndStatusNotOrderByIdAsc(IntegrationProvider.TOSS_PLACE, IntegrationStatus.DISCONNECTED).stream()
                 .map(i -> new PosIntegrationRef(i.getStoreId(), i.getId()))
                 .toList();
+    }
+
+    /**
+     * 토스 POS 플러그인 키 발급 · 다시 발급 (#393 리뷰: 매장마다 다른 키). 내 매장의 연결된 토스 연동만.
+     * 키 원문(nsg_ + 무작위 32바이트)은 응답으로 한 번만 주고, DB 에는 SHA-256 만 둔다. 다시 발급하면 전 키는 바로 못 쓴다
+     */
+    @Transactional
+    public IntegrationPluginKeyResponse issuePluginKey(Long memberId, Long storeId, Long integrationId) {
+        storeService.checkOwner(memberId, storeId);
+        Integration integration = integrationRepository.findByIdAndStoreIdForUpdate(integrationId, storeId)
+                .orElseThrow(IntegrationConnectException::notFound);
+        if (integration.getProvider() != IntegrationProvider.TOSS_PLACE) {
+            throw IntegrationConnectException.notTossPlace();
+        }
+        if (integration.getStatus() != IntegrationStatus.CONNECTED) {
+            throw IntegrationConnectException.notConnected();
+        }
+        byte[] random = new byte[32];
+        RANDOM.nextBytes(random);
+        String key = PLUGIN_KEY_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+        Instant now = Instant.now();
+        integration.issuePluginKey(pluginKeyHash(key), now);
+        return new IntegrationPluginKeyResponse(integration.getId(), key, now);
+    }
+
+    /**
+     * 토스 POS 플러그인(#393)이 보낸 키의 연결된(CONNECTED) 토스 연동. 키가 없거나 해제 · 오류 상태면 빈 값.
+     * 플러그인 요청에는 사용자가 없어 매장 권한 대신 이 키로 매장을 정한다 (PosPluginKeyFilter)
+     */
+    @Transactional(readOnly = true)
+    public Optional<PosPluginCaller> findPluginCaller(String pluginKey) {
+        if (pluginKey == null || pluginKey.isBlank()) {
+            return Optional.empty();
+        }
+        return integrationRepository.findByPluginKeyHash(pluginKeyHash(pluginKey.strip()))
+                .filter(i -> i.getProvider() == IntegrationProvider.TOSS_PLACE && i.getStatus() == IntegrationStatus.CONNECTED)
+                .map(i -> new PosPluginCaller(i.getStoreId(), i.getId(), i.getExternalStoreId()));
+    }
+
+    /** SHA-256 16진수. 키가 무작위 32바이트라 솔트 없이도 거꾸로 찾을 수 없다 */
+    static String pluginKeyHash(String key) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /**

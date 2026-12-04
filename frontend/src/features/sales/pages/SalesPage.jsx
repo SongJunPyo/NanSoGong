@@ -1,94 +1,67 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowUpRight, Info } from 'lucide-react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Card, P } from '@/components/common/ui'
 import { InlineError } from '@/components/ui/inline-error'
-import { salesDateRangeLabel } from '@/features/sales/analytics'
-import { useSalesPeriod } from '@/features/sales/queries'
-import {
-  formatSalesChangeAmount, formatSalesRate, formatSalesWon,
-  salesChangeDirection, salesComparisonRange, salesConnectionNotice, salesDefaultRange, salesOverviewRangeError,
-} from '@/features/sales/salesModel'
-import SalesTabs from '@/features/sales/components/SalesTabs'
-import SalesTrend from '@/features/sales/components/SalesTrend'
-import SalesDateRange from '@/features/sales/components/SalesDateRange'
-import SalesLoading from '@/features/sales/components/SalesLoading'
-import SalesAiSummaryCard from '@/features/sales/components/SalesAiSummaryCard'
-import SalesProfitSummary from '@/features/sales/components/SalesProfitSummary'
+import { useSalesPeriod } from '../queries'
+import { salesConnectionNotice } from '../salesModel'
+import { OVERVIEW_PERIODS, overviewAnalysisPeriod, overviewChangeText, overviewChartOptions, overviewComparison, overviewComparisonLabel, overviewRange, overviewShift, overviewTrendParams } from '../overviewModel'
+import SalesTabs from '../components/SalesTabs'
+import SalesOverviewChart from '../components/SalesOverviewChart'
+import SalesOverviewDateRange from '../components/SalesOverviewDateRange'
+import SalesOverviewSummary from '../components/SalesOverviewSummary'
+import SalesAiSummaryCard from '../components/SalesAiSummaryCard'
 import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { todayDateKey } from '@/utils/format'
 
-/** 매출 현황 (UF-17 1 ~ 4단계). 회원 · 세션 · 매장이 바뀌면 기간 · 선택 상태를 처음으로 되돌린다. */
 export default function SalesPage() {
   const memberId = useAuthStore((state) => state.user?.memberId)
   const epoch = useAuthStore((state) => state.sessionEpoch)
   const storeId = useStoreSelection((state) => state.storeId)
-  return (
-    <Screen title="금융" back={false} tab wide compact>
-      <SalesTabs />
-      {!memberId ? <Card><P>로그인 후 매출을 조회할 수 있어요.</P><Link to="/login" className="font-bold text-woori-deep">로그인하기</Link></Card>
-        : !storeId ? <Card><P>매출을 조회할 매장을 먼저 선택해 주세요.</P><Link to="/" className="font-bold text-woori-deep">홈에서 매장 선택</Link></Card>
-          : <SalesContent key={`${memberId}:${epoch}:${storeId}`} />}
-      <p className="text-caption leading-relaxed text-ink-sub">매출은 POS 판매일 기준이고, 입출금(금융 거래일 기준)과 합산하지 않아요. 나중에 들어온 취소는 원래 판매일 매출에서 빠져서 지난 숫자가 바뀔 수 있어요.</p>
-    </Screen>
-  )
+  return <Screen title="금융" back={false} tab wide compact>
+    <SalesTabs />
+    {!memberId ? <Card><P>로그인 후 매출을 조회할 수 있어요.</P><Link to="/login" className="font-bold text-woori-deep">로그인하기</Link></Card>
+      : !storeId ? <Card><P>매출을 조회할 매장을 먼저 선택해 주세요.</P><Link to="/" className="font-bold text-woori-deep">홈에서 매장 선택</Link></Card>
+        : <SalesContent key={`${memberId}:${epoch}:${storeId}`} />}
+  </Screen>
 }
 
 function SalesContent() {
-  const [range, setRange] = useState(() => salesDefaultRange(todayDateKey()))
-  const [groupBy, setGroupBy] = useState('DAY')
-  const compare = salesComparisonRange(range, 'custom')
+  const [today] = useState(todayDateKey)
+  const [mode, setMode] = useState('DAY')
+  const [range, setRange] = useState(() => overviewRange('DAY', today, today))
+  const [view, setView] = useState('HOUR')
+  const compare = overviewComparison(range, mode)
+  const groupBy = view === 'HOUR' ? 'HOUR' : 'DAY'
   const query = useSalesPeriod({ ...range, groupBy, compareFrom: compare.from, compareTo: compare.to })
+  const trendParams = overviewTrendParams(range, mode, view)
+  const extraTrend = ['WEEK', 'MONTH', 'DAY'].includes(view) && (trendParams.from !== range.from || trendParams.to !== range.to || trendParams.groupBy !== groupBy)
+  const trendQuery = useSalesPeriod(trendParams, extraTrend)
   const data = query.data
-  return (
-    <>
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div><h2 className="text-h2 font-bold text-ink">매출 현황</h2><p className="mt-1 text-label text-ink-sub">얼마나 팔렸는지, 언제 바빴는지 확인해요.</p></div>
+  const next = overviewShift(range, mode, 1, today)
+  const comparisonLabel = overviewComparisonLabel(range, mode, today)
+  const analysisPeriod = overviewAnalysisPeriod(range, mode, today)
+  const chooseMode = (value) => { setMode(value); setRange(overviewRange(value, range.to, today)); setView(overviewChartOptions(value)[0].value) }
+  const move = (step) => { const nextRange = overviewShift(range, mode, step, today); if (nextRange) setRange(nextRange) }
+  const notice = data && salesConnectionNotice(data.connections)
+  return <section className="flex min-w-0 flex-col gap-5 sm:gap-6" aria-labelledby="sales-overview-title">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1"><h2 id="sales-overview-title" className="text-h1 font-bold text-ink">매출현황</h2><span className="text-caption text-ink-sub">00시~자정 기준{range.to === today && ' · 오늘은 집계 중'}</span></div>
+    <div className="flex min-w-0 items-center justify-between gap-1 sm:flex-wrap sm:gap-3">
+      <div role="group" aria-label="매출 조회 기간" className="flex shrink-0 gap-0 sm:gap-3">{OVERVIEW_PERIODS.map((item) => <button key={item.value} type="button" aria-pressed={mode === item.value} onClick={() => chooseMode(item.value)} className={`cursor-pointer transition-colors duration-150 hover:bg-woori-tint hover:text-woori-deep active:bg-woori-tint/70 focus-visible:bg-woori-tint min-h-11 border-b-[3px] px-1 text-[12px] font-bold outline-offset-2 focus-visible:outline-2 focus-visible:outline-woori-blue min-[400px]:px-1.5 sm:min-h-12 sm:px-3 sm:text-label ${mode === item.value ? 'border-ink text-ink' : 'border-transparent text-ink-sub'}`}>{item.label}</button>)}{mode === 'CUSTOM' && <span className="sr-only content-center border-b-[3px] border-ink px-2 text-caption font-bold sm:not-sr-only">직접 지정</span>}</div>
+      <div className="ml-auto flex min-w-0 max-w-full items-stretch"><SalesOverviewDateRange range={range} today={today} onChange={(value) => { setRange(value); setMode('CUSTOM'); setView('DAY') }} />
+        <button type="button" aria-label="이전 기간" onClick={() => move(-1)} className="grid min-h-11 w-7 shrink-0 place-items-center transition-colors duration-150 enabled:cursor-pointer enabled:hover:bg-woori-tint enabled:hover:text-woori-deep enabled:active:bg-woori-tint/70 focus-visible:outline-2 focus-visible:outline-woori-blue disabled:cursor-not-allowed border-y border-r border-line bg-white text-ink-sub sm:w-11"><ChevronLeft size={18} /></button>
+        <button type="button" aria-label="다음 기간" disabled={!next} onClick={() => move(1)} className="grid min-h-11 w-7 shrink-0 place-items-center transition-colors duration-150 enabled:cursor-pointer enabled:hover:bg-woori-tint enabled:hover:text-woori-deep enabled:active:bg-woori-tint/70 focus-visible:outline-2 focus-visible:outline-woori-blue disabled:cursor-not-allowed rounded-r-xl border-y border-r border-line bg-white text-ink-sub disabled:opacity-30 sm:w-11"><ChevronRight size={18} /></button>
       </div>
-      {query.isFetching && <SalesLoading compact label="선택한 기간의 매출을 조회 중이에요" />}
-      <div className="flex flex-wrap items-center gap-2">
-        <SalesDateRange range={range} onChange={setRange} validateRange={salesOverviewRangeError}
-          description="시작일과 종료일을 포함해 최대 29일까지 조회할 수 있어요. 30일 이상은 매출 캘린더에서 확인해 주세요." />
-        <details className="relative text-caption text-ink-sub">
-          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1 rounded-input px-2 focus-visible:outline-2 focus-visible:outline-woori-blue"><Info size={16} aria-hidden="true" />30일 이상 조회 안내</summary>
-          <p className="absolute left-0 z-10 mt-1 w-60 rounded-input border border-line bg-white p-3 shadow-lg">30일 이상은 입력할 수 없어요. <Link to="/sales/calendar" className="font-bold text-woori-deep underline">매출 캘린더</Link>에서 월별 매출을 확인해 주세요.</p>
-        </details>
-      </div>
-      {query.isError ? <Card tone="warn">
-        <InlineError>{query.error.message}</InlineError>
-        <button type="button" onClick={() => query.refetch()} className="min-h-11 self-start rounded-input border border-line bg-white px-3 font-bold text-woori-deep">다시 조회</button>
-      </Card> : <>
-        {data && salesConnectionNotice(data.connections) && <Card tone="amber"><P>{salesConnectionNotice(data.connections)}</P><Link to="/settings/integrations" className="min-h-11 content-center font-bold text-woori-deep">연동 관리</Link></Card>}
-        <SalesHero data={data} range={range} loading={query.isLoading} />
-      </>}
-      <div id="ai-sales-analysis" tabIndex={-1} className="scroll-mt-32 outline-none"><SalesAiSummaryCard key={`${range.from}:${range.to}`} period={{ ...range, compareFrom: compare.from, compareTo: compare.to }} /></div>
-      {!query.isError && <SalesTrend data={data} groupBy={groupBy} onGroupByChange={setGroupBy} loading={query.isLoading} />}
-    </>
-  )
-}
-
-function SalesHero({ data, range, loading }) {
-  const totals = data?.totals
-  const comparison = data?.comparison
-  const direction = salesChangeDirection(comparison?.salesAmount)
-  const value = (formatted) => (loading ? '…' : formatted)
-  return (
-    <section aria-label="매출 요약" aria-busy={loading} className="bg-hero grid gap-4 rounded-hero px-5 py-4 text-white sm:grid-cols-[1.5fr_1fr] sm:items-center">
-      <div>
-        <h3 className="text-caption font-medium text-[#d9ebfa]">총 매출 · {salesDateRangeLabel(range)}</h3>
-        <p className="num mt-1 text-[28px] leading-tight font-bold lg:text-[32px]">{value(formatSalesWon(totals?.salesAmount))}</p>
-        <SalesProfitSummary key={`${range.from}:${range.to}`} range={range} sales={data} />
-      </div>
-      <div className="sm:justify-self-end">
-        <p className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1.5 text-label font-bold">
-          {direction !== 0 && <ArrowUpRight size={17} aria-hidden="true" className={direction < 0 ? 'rotate-90' : undefined} />}
-          {value(formatSalesRate(comparison?.salesAmount))}
-          {!loading && formatSalesChangeAmount(comparison?.salesAmount) && <span className="num ml-1 font-medium">{formatSalesChangeAmount(comparison.salesAmount)}</span>}
-        </p>
-        {comparison && <p className="mt-1 text-caption text-[#d9ebfa]">{salesDateRangeLabel(comparison)} 매출 {formatSalesWon(comparison.totals.salesAmount)} 대비</p>}
-      </div>
-    </section>
-  )
+    </div>
+    <div id="ai-sales-analysis" tabIndex={-1} className="scroll-mt-32 outline-none">
+      <SalesAiSummaryCard key={`${analysisPeriod.from}:${analysisPeriod.to}:${analysisPeriod.compareFrom}:${analysisPeriod.compareTo}`} period={analysisPeriod} compact analysisMode={range.from === range.to ? range.to === today ? 'TODAY' : 'DAY' : 'PERIOD'} comparisonDirection={Math.sign(Number(data?.comparison?.salesAmount?.amount ?? 0))} comparisonText={query.isLoading ? '매출을 조회하고 있어요.' : overviewChangeText(data?.comparison?.salesAmount, comparisonLabel)} />
+    </div>
+    {query.isError ? <Card tone="warn"><InlineError>{query.error.message}</InlineError><button type="button" onClick={() => query.refetch()} className="min-h-11 self-start font-bold text-woori-deep">다시 조회</button></Card> : <>
+      {notice && <div role="status" className="rounded-input bg-warning-bg px-4 py-3 text-caption text-ink-sub">{notice}<Link to="/settings/integrations" className="ml-2 font-bold text-woori-deep underline">연동 관리</Link></div>}
+      <SalesOverviewSummary data={data} loading={query.isLoading} />
+      <SalesOverviewChart key={`${range.from}:${range.to}:${view}`} controls={<div role="group" aria-label="매출 차트 유형" className="flex min-w-0 flex-1 gap-1 overflow-x-auto">{overviewChartOptions(mode).map((item) => <button key={item.value} type="button" aria-pressed={view === item.value} onClick={() => setView(item.value)} className={`cursor-pointer transition-colors duration-150 hover:bg-woori-tint hover:text-woori-deep active:bg-woori-tint/70 focus-visible:bg-woori-tint min-h-11 shrink-0 whitespace-nowrap rounded-full px-3 sm:px-4 text-caption font-bold outline-offset-2 focus-visible:outline-2 focus-visible:outline-woori-blue sm:text-label ${view === item.value ? 'bg-surface-muted text-ink' : 'text-ink-sub'}`}>{item.label}</button>)}</div>} data={data} trend={extraTrend ? trendQuery.data : data} view={view} loading={query.isLoading || (extraTrend && trendQuery.isLoading)} error={extraTrend ? trendQuery.error : null} onRetry={() => trendQuery.refetch()} />
+    </>}
+  </section>
 }

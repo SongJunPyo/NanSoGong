@@ -1,6 +1,7 @@
 package com.nansogong.controller;
 
 import com.nansogong.dto.IntegrationConnectionResponse;
+import com.nansogong.dto.IntegrationPluginKeyResponse;
 import com.nansogong.dto.IntegrationTossPlaceConnectRequest;
 import com.nansogong.model.IntegrationProvider;
 import com.nansogong.service.IntegrationService;
@@ -20,7 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
-/** 매장 연동 목록 · 토스 POS 연결 · 해제. 토큰 필요, 내 매장만. 인증값 · 참조(auth_ref)는 주지 않는다 */
+/** 매장 연동 목록 · 토스 POS 연결 · 해제 · 플러그인 키 발급. 토큰 필요, 내 매장만. 인증값 · 참조(auth_ref)는 주지 않는다 */
 @RestController
 @RequestMapping("/api/stores/{storeId}/integrations")
 @RequiredArgsConstructor
@@ -48,5 +49,13 @@ public class IntegrationController {
     public IntegrationConnectionResponse disconnect(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                     @PathVariable Long integrationId) {
         return integrationService.disconnect(Long.valueOf(jwt.getSubject()), storeId, integrationId);
+    }
+
+    /** 토스 POS 플러그인 키 발급 · 다시 발급 (#393). 키 원문은 이 응답에만 한 번 나온다. 전에 발급한 키는 바로 못 쓴다 */
+    @PostMapping("/{integrationId}/plugin-key")
+    @ResponseStatus(HttpStatus.CREATED)
+    public IntegrationPluginKeyResponse issuePluginKey(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                                       @PathVariable Long integrationId) {
+        return integrationService.issuePluginKey(Long.valueOf(jwt.getSubject()), storeId, integrationId);
     }
 }

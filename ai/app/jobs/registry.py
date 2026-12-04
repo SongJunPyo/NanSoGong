@@ -12,10 +12,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from pydantic import model_validator
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from app.models.job import JobAccept, JobErrorCode, JobReport, JobStatus, JobView, ReportStatus
+from app.models.job import JobAccept, JobErrorCode, JobReport, JobStatus, JobType, JobView, ReportStatus
 
 
 class JobConflict(Exception):
@@ -28,6 +29,15 @@ class LeaseLost(Exception):
 
 class JobRecord(JobView):
     """등록부 한 줄. 조회 응답(JobView)에 워커 내부 값을 더한 것."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def public_status(cls, value):
+        # 저장소의 버전별 대기열 표시는 외부 API의 기존 상태 이름으로만 반환한다.
+        if isinstance(value, dict):
+            value = dict(value)
+            value["status"] = {"PENDING_SALES_V1": "PENDING", "RUNNING_SALES_V1": "RUNNING"}.get(value["status"], value["status"])
+        return value
 
     input: dict[str, Any]
     lease_owner: str | None = None
@@ -48,11 +58,14 @@ class JobRegistry:
 
     def accept(self, request: JobAccept) -> tuple[JobRecord, bool]:
         """(작업, 새로 접수했는지). 같은 jobId 로 내용이 다르면 JobConflict."""
+        staged = (request.job_type == JobType.OPERATIONS_ANALYSIS and request.input.get("scope") == "SALES"
+                  and request.input.get("stage") in ("DIAGNOSIS", "ACTIONS"))
         with self._pool.connection() as conn:
             row = conn.execute(
-                "INSERT INTO job (job_id, job_type, workflow_key, input) VALUES (%s, %s, %s, %s)"
+                "INSERT INTO job (job_id, job_type, workflow_key, input, status) VALUES (%s, %s, %s, %s, %s)"
                 " ON CONFLICT (job_id) DO NOTHING RETURNING *",
-                (request.job_id, request.job_type.value, request.workflow_key, Jsonb(request.input)),
+                (request.job_id, request.job_type.value, request.workflow_key, Jsonb(request.input),
+                 "PENDING_SALES_V1" if staged else "PENDING"),
             ).fetchone()
             if row is not None:
                 return JobRecord.model_validate(row), True
@@ -82,11 +95,11 @@ class JobRegistry:
             row = conn.execute(
                 """
                 UPDATE job SET
-                  status = CASE WHEN status = 'PENDING' THEN 'CANCELED' ELSE status END,
-                  finished_at = CASE WHEN status = 'PENDING' THEN now() ELSE finished_at END,
+                  status = CASE WHEN status IN ('PENDING', 'PENDING_SALES_V1') THEN 'CANCELED' ELSE status END,
+                  finished_at = CASE WHEN status IN ('PENDING', 'PENDING_SALES_V1') THEN now() ELSE finished_at END,
                   cancel_requested = true,
                   updated_at = now()
-                WHERE job_id = %s AND status IN ('PENDING', 'RUNNING')
+                WHERE job_id = %s AND status IN ('PENDING', 'RUNNING', 'PENDING_SALES_V1', 'RUNNING_SALES_V1')
                 RETURNING *
                 """,
                 (job_id,),
@@ -101,12 +114,13 @@ class JobRegistry:
             row = conn.execute(
                 """
                 UPDATE job SET
-                  status = 'RUNNING', attempts = attempts + 1, lease_owner = %(owner)s,
+                  status = CASE WHEN status IN ('PENDING_SALES_V1', 'RUNNING_SALES_V1')
+                                THEN 'RUNNING_SALES_V1' ELSE 'RUNNING' END, attempts = attempts + 1, lease_owner = %(owner)s,
                   lease_expires_at = now() + make_interval(secs => %(lease)s), updated_at = now()
                 WHERE job_id = (
                   SELECT job_id FROM job
-                  WHERE status = 'PENDING'
-                     OR (status = 'RUNNING' AND lease_expires_at < now()
+                  WHERE status IN ('PENDING', 'PENDING_SALES_V1')
+                     OR (status IN ('RUNNING', 'RUNNING_SALES_V1') AND lease_expires_at < now()
                          AND attempts < %(max_attempts)s AND NOT cancel_requested)
                   ORDER BY created_at, job_id
                   LIMIT 1
@@ -124,7 +138,7 @@ class JobRegistry:
             row = conn.execute(
                 """
                 UPDATE job SET lease_expires_at = now() + make_interval(secs => %(lease)s), updated_at = now()
-                WHERE job_id = %(job_id)s AND status = 'RUNNING' AND lease_owner = %(owner)s
+                WHERE job_id = %(job_id)s AND status IN ('RUNNING', 'RUNNING_SALES_V1') AND lease_owner = %(owner)s
                   AND lease_expires_at >= now()
                 RETURNING cancel_requested
                 """,
@@ -140,7 +154,7 @@ class JobRegistry:
             conn.execute(
                 """
                 UPDATE job SET lease_expires_at = now() + make_interval(secs => %(delay)s), updated_at = now()
-                WHERE job_id = %(job_id)s AND status = 'RUNNING' AND lease_owner = %(owner)s
+                WHERE job_id = %(job_id)s AND status IN ('RUNNING', 'RUNNING_SALES_V1') AND lease_owner = %(owner)s
                 """,
                 {"job_id": job_id, "owner": owner, "delay": delay.total_seconds()},
             )
@@ -199,7 +213,7 @@ class JobRegistry:
                   finished_at = now(), lease_expires_at = NULL, updated_at = now()
                 WHERE job_id IN (
                   SELECT job_id FROM job
-                  WHERE status = 'RUNNING' AND lease_expires_at < now()
+                  WHERE status IN ('RUNNING', 'RUNNING_SALES_V1') AND lease_expires_at < now()
                     AND (attempts >= %(max_attempts)s OR cancel_requested)
                   FOR UPDATE SKIP LOCKED
                 )
@@ -249,7 +263,7 @@ class JobRegistry:
         row = conn.execute(
             """
             SELECT job_id FROM job
-            WHERE job_id = %s AND status = 'RUNNING' AND lease_owner = %s AND lease_expires_at >= now()
+            WHERE job_id = %s AND status IN ('RUNNING', 'RUNNING_SALES_V1') AND lease_owner = %s AND lease_expires_at >= now()
             FOR UPDATE
             """,
             (job_id, owner),
