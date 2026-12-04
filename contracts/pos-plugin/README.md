@@ -83,11 +83,11 @@ POS 켜짐 ──→ applicable(lines: [])          쿠폰을 받아 감 → 플
 - `holdId`: `apply` 응답의 값. **할인액은 받지 않고** 그 예약에 서버가 확정해 둔 값으로 기록합니다
 - `orderId`: `order.add` 가 돌려준 토스 주문 ID (최대 80자). `orderAmount`: 할인 뒤 결제할 금액 (원, 정수)
 - `coupon_redemption` 에 `USE` 를 남깁니다: `external_event_id` = `plugin-order:{orderId}`, `pos_coupon_code` = `NSG-{couponId}`, `sales_order_id` 는 비어 있습니다
-- 같은 주문은 한 번만 남습니다: 다시 보내면 200 `{ "recorded": false }`, 처음이면 `{ "recorded": true }`
+- 같은 주문은 한 번만 남습니다: 같은 쿠폰·할인액·주문액으로 다시 보내면 200 `{ "recorded": false }`, 처음이면 `{ "recorded": true }`. 같은 주문 ID로 다른 내용이 오면 409 `COUPON_EVENT_CONFLICT`이며 기존 기록은 바꾸지 않습니다. 이때 아직 주문에 쓰지 않은 예약은 서버가 풀어 한도에서 빼고, 그 예약으로 다시 보내면 409 `HOLD_RELEASED`입니다
 - 쿠폰 성과(사용 건수 · 할인액 · 적용 매출)는 판매 주문 연결 전에도 이 기록을 1건으로 셉니다 (토스 주문마다 한 번만 남기 때문). 토스 주문 ID 는 성과 · 내역 응답에 넣지 않습니다
 - 예약이 5분이 지나 만료된 뒤 와도 주문은 이미 POS 에 있으므로 기록합니다
 - 다른 매장 · 연동의 쿠폰이면 404 `COUPON_NOT_FOUND`, 이 연동 · 쿠폰의 예약이 아니면 404 `HOLD_NOT_FOUND`,
-  `release` 로 푼 예약이면 409 `HOLD_RELEASED`, 다른 주문에 이미 쓴 예약이면 409 `HOLD_ALREADY_USED`. 플러그인은 이 네 가지와 400 만 버리고 나머지(401 · 403 · 5xx · 연결 오류)는 다시 보냅니다
+  `release` 로 푼 예약이면 409 `HOLD_RELEASED`, 다른 주문에 이미 쓴 예약이면 409 `HOLD_ALREADY_USED`. 플러그인은 이 네 가지와 `COUPON_EVENT_CONFLICT` · 400만 재전송 대상에서 빼고 나머지(401 · 403 · 5xx · 연결 오류)는 다시 보냅니다. 충돌로 버린 기록은 서버가 warn 로그(storeId · integrationId · couponId · holdId)로 남깁니다. 이전 버전 플러그인은 `COUPON_EVENT_CONFLICT`를 계속 다시 보내 큐가 막힙니다. 그래서 **플러그인을 먼저** 새로 빌드해 배포하고 서버는 그 뒤에 배포합니다 (새 플러그인은 이전 서버와도 그대로 동작합니다)
 
 ## `POST /api/pos-plugin/coupons/release`
 
