@@ -11,6 +11,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -76,4 +77,12 @@ public interface SuggestionRepository extends JpaRepository<Suggestion, Long> {
             countQuery = "select count(s) from Suggestion s where s.storeId = :storeId and s.suggestionType in :types and s.status in :statuses")
     Page<Suggestion> findForOwner(@Param("storeId") Long storeId, @Param("types") Collection<SuggestionType> types,
                                   @Param("statuses") Collection<SuggestionStatus> statuses, Pageable pageable);
+
+    /**
+     * 그 유형 · 상태 제안의 마지막 생성 · 변경 시각 (updated_at 은 만들 때도 채워진다). 없으면 null.
+     * 홈 AI 운영 분석의 자료 기준 시각 (#369): 분석 뒤 결정 대기 제안이 새로 생기거나 바뀌었는지 본다
+     */
+    @Query("select max(s.updatedAt) from Suggestion s where s.storeId = :storeId and s.suggestionType in :types and s.status in :statuses")
+    Instant findLastChangedAt(@Param("storeId") Long storeId, @Param("types") Collection<SuggestionType> types,
+                              @Param("statuses") Collection<SuggestionStatus> statuses);
 }

@@ -29,6 +29,7 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -282,13 +283,13 @@ class AgentHomeAnalysisFlowTest {
                 .andExpect(jsonPath("$.aiAnalysis.data.runningJob.jobId").value(jobId));
 
         saveResult(jobId, """
-                { "dataAsOf": "%sT00:00:00+09:00", "businessDate": "%s",
+                { "dataAsOf": "%s", "businessDate": "%s",
                   "summary": ["재고 확인 대상이 0개예요"],
                   "tasks": [ { "type": "RECEIVING", "urgency": "NORMAL", "title": "입고 확인", "reason": "도착 후 확인", "suggestionId": null },
                              { "type": "COUPON", "urgency": "URGENT", "title": "쿠폰 검토", "reason": "검토 대기", "suggestionId": %d } ],
                   "conflicts": [ { "kind": "DUPLICATE", "suggestionId": %d, "relatedSuggestionId": %d, "reason": "같은 목적의 쿠폰이 두 개예요" } ],
                   "missing": ["SALES_NOT_RECEIVED"] }
-                """.formatted(today, today, coupon, coupon, other)).andExpect(status().isOk());
+                """.formatted(contextDataAsOf(jobId), today, coupon, coupon, other)).andExpect(status().isOk());   // Python 처럼 맥락의 기준 시각
         report(jobId, 1, "SUCCEEDED").andExpect(status().isOk());
         setStatus(other, "REJECTED");
 
@@ -302,6 +303,8 @@ class AgentHomeAnalysisFlowTest {
                 .andExpect(jsonPath("$.aiAnalysis.data.result.tasks[1].type").value("RECEIVING"))
                 .andExpect(jsonPath("$.aiAnalysis.data.result.conflicts[0].kind").value("DUPLICATE"))
                 .andExpect(jsonPath("$.aiAnalysis.data.result.conflicts[0].suggestionStatus").value("PENDING"))
+                .andExpect(jsonPath("$.aiAnalysis.data.result.conflicts[0].relatedSuggestionId").value(other))
+                .andExpect(jsonPath("$.aiAnalysis.data.result.conflicts[0].relatedSuggestionStatus").value("REJECTED"))
                 .andExpect(jsonPath("$.aiAnalysis.data.result.missing[0]").value("SALES_NOT_RECEIVED"))
                 .andExpect(jsonPath("$.aiAnalysis.data.runningJob").value(nullValue()))
                 .andExpect(jsonPath("$.aiAnalysis.data.failedJob").value(nullValue()))
@@ -353,7 +356,43 @@ class AgentHomeAnalysisFlowTest {
                 .andExpect(jsonPath("$.aiAnalysis.data.staleReason").value("DATE_PASSED"));
     }
 
+    @Test
+    void 분석_뒤_결정_대기_제안이_새로_생기거나_바뀌면_DATA_CHANGED_다른_매장_제안은_무관() throws Exception {
+        long before = couponSuggestion(storeId);
+        Instant later = Instant.now().plus(Duration.ofMinutes(5)).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        jdbc.update("UPDATE suggestion SET updated_at = ? WHERE suggestion_id = ?", Timestamp.from(later), before);
+
+        // 맥락의 기준 시각에 결정 대기 제안의 마지막 변경 시각이 들어간다 (자료가 없으면 읽은 시각이라 그보다 늦다)
+        long jobId = runningJobId(start(false).andExpect(status().isAccepted()));
+        String asOf = contextDataAsOf(jobId);
+        assertThat(OffsetDateTime.parse(asOf).toInstant()).isEqualTo(later);
+        saveResult(jobId, result(today, "오늘 요약", "REVIEW", null, null).replace(today + "T00:00:00+09:00", asOf))
+                .andExpect(status().isOk());
+        report(jobId, 1, "SUCCEEDED").andExpect(status().isOk());
+        brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(false));
+
+        // 다른 매장 제안 · 결정된 제안의 변경은 오래됨이 아니다
+        long otherStore = couponSuggestion(newStore(newMember()));
+        jdbc.update("UPDATE suggestion SET updated_at = ? WHERE suggestion_id = ?", Timestamp.from(later.plusSeconds(60)), otherStore);
+        long decided = couponSuggestion(storeId);
+        jdbc.update("UPDATE suggestion SET status = 'APPROVED', updated_at = ? WHERE suggestion_id = ?",
+                Timestamp.from(later.plusSeconds(60)), decided);
+        brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(false));
+
+        // 이 매장 결정 대기 제안이 분석 뒤 바뀌면(새 제안 · 새 버전 · 보완 필요) 오래됨
+        jdbc.update("UPDATE suggestion SET status = 'NEEDS_FIX', updated_at = ? WHERE suggestion_id = ?",
+                Timestamp.from(later.plusSeconds(60)), decided);
+        brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(true))
+                .andExpect(jsonPath("$.aiAnalysis.data.staleReason").value("DATA_CHANGED"));
+    }
+
     // ---- 도우미 ----
+
+    /** Python 처럼 맥락을 읽고 home.dataAsOf 를 그대로 받는다 */
+    private String contextDataAsOf(long jobId) throws Exception {
+        return JSON.readTree(context(jobId).andExpect(status().isOk()).andReturn().getResponse().getContentAsString())
+                .get("home").get("dataAsOf").asString();
+    }
 
     private static String key(LocalDate date) {
         return "home-analysis:" + date.format(DateTimeFormatter.BASIC_ISO_DATE);

@@ -30,7 +30,7 @@ Python AI 워커 ↔ Spring 이 홈 운영 분석(운영 분석 `OPERATIONS_ANAL
 
 | 칸 | 뜻 |
 |---|---|
-| `home.dataAsOf` | 맥락 숫자를 바꿀 수 있는 자료가 마지막으로 바뀐 시각 (offset 포함). 결과의 `dataAsOf` 에 그대로 옮긴다. 자료가 하나도 없으면 맥락을 읽은 시각 |
+| `home.dataAsOf` | 맥락 숫자 · 결정 대기 제안을 바꿀 수 있는 자료가 마지막으로 바뀐 시각 (offset 포함). 홈 쪽 기준 시각과 `pendingSuggestions` 대상 제안(결정 대기 발주 · 쿠폰 · 메뉴, 20개 제한과 관계없이 전부)의 마지막 생성 · 변경 시각 중 늦은 값이다. 결과의 `dataAsOf` 에 그대로 옮긴다. 자료가 하나도 없으면 맥락을 읽은 시각 |
 | `home.sales` | 오늘(진행 중)과 **지난주 같은 요일 하루 전체**의 매출 · 주문 건수 · 증감 (동시간대 비교가 아니다. 영업 중 증감률만으로 좋다 · 나쁘다를 단정하지 않는다). 증감은 매출 쪽 계산 그대로. 증감 칸(`salesChange` · `orderCountChange`)의 이름 · 모양을 바꾸면 Python 증감 방향 검사도 함께 고친다 ([매출 분석 계약](../sales-analysis/README.md)의 맥락 절) |
 | `home.inventory` | 재고 기록 확인 · 발주 검토 대상 (`SHORTAGE` → `CHECK_NEEDED` → `NOT_INITIALIZED` 순, 최대 10개). 전체 수는 `checkCount`. `estimatedQty` 는 추정이다 |
 | `home.receiving` | 입고가 끝나지 않은 발주 (최근 순 최대 10개, 전체 수 `openCount`). `expectedArrival` 을 실제 도착일로 단정하지 않는다 |
@@ -64,10 +64,10 @@ Python AI 워커 ↔ Spring 이 홈 운영 분석(운영 분석 `OPERATIONS_ANAL
 
 | 칸 | 뜻 |
 |---|---|
-| `result` | 가장 최근 완료 결과 (**오늘 것이 아닐 수 있다**). 없으면 `null`. `tasks[]` · `conflicts[]` 에 가리키는 제안의 지금 상태 `suggestionStatus` 가 붙는다 |
+| `result` | 가장 최근 완료 결과 (**오늘 것이 아닐 수 있다**). 없으면 `null`. `tasks[]` · `conflicts[]` 에 가리키는 제안의 지금 상태 `suggestionStatus` 가, `conflicts[]` 에는 상대 제안(`relatedSuggestionId`)의 지금 상태 `relatedSuggestionStatus` 도 붙는다 (가리키지 않거나 제안이 없으면 `null`) |
 | `runningJob` | 오늘 진행 중 작업. 진행은 `GET …/agent/jobs/{jobId}` 로 본다 |
 | `failedJob` | 오늘 마지막 작업이 실패(기한 초과 포함)했고 그 뒤 완료된 결과가 없으면 그 작업 (`errorCode`). AI 미설정 · 연결 실패도 여기로 보인다 |
-| `stale` · `staleReason` | `DATE_PASSED` 오늘 결과가 아니다 (예: "어제 분석") · `DATA_CHANGED` 결과를 만든 뒤 매출 · 재고 · 발주 자료가 바뀌었다 (지금 기준 시각 > `result.dataAsOf`). 화면은 "다시 분석"을 권한다. 자동으로 다시 시작하지 않는다 |
+| `stale` · `staleReason` | `DATE_PASSED` 오늘 결과가 아니다 (예: "어제 분석") · `DATA_CHANGED` 결과를 만든 뒤 매출 · 재고 · 발주 자료나 결정 대기 제안이 바뀌었다 (지금 기준 시각 > `result.dataAsOf`, 기준은 맥락의 `home.dataAsOf` 와 같다). 화면은 "다시 분석"을 권한다. 자동으로 다시 시작하지 않는다 |
 
 - 다시 분석해도 이전 결과는 지우지 않는다. 새 결과가 나오기 전까지(실패해도) 이전 결과를 준다.
 - 조회가 실패하면 `aiAnalysis` 칸만 `available: false` (`HOME_AI_ANALYSIS_UNAVAILABLE`) 이고 홈의 다른 칸은 정상이다.
@@ -90,4 +90,8 @@ Java 타입 `HomeAnalysisMissing`.
 
 ## 자료 기준 시각이 반영하지 못하는 것
 
-`dataAsOf` 는 매출 쪽 기준 시각(오늘 · 지난주 같은 요일 판매, 매장 비용 변경 포함) · 사용 중인 재고 품목의 마지막 장부 변동 · 기준점 시각 · 미입고 발주의 생성 · 주문 시각 중 가장 늦은 값이다. 발주 상태만 바뀐 것(취소 등. 입고는 재고 장부가 바뀌어 잡힌다), 재고 운영 기준만 바뀐 것, 날씨 · 공휴일, 제안 상태 변경은 `stale` 을 켜지 않는다 (제안 상태는 조회가 지금 값을 준다).
+`dataAsOf` 는 매출 쪽 기준 시각(오늘 · 지난주 같은 요일 판매, 매장 비용 변경 포함) · 사용 중인 재고 품목의 마지막 장부 변동 · 기준점 시각 · 미입고 발주의 생성 · 주문 시각 · 결정 대기 발주 · 쿠폰 · 메뉴 제안의 마지막 생성 · 변경 시각(새 제안 · 새 버전 · 보완 필요 포함, #369) 중 가장 늦은 값이다. 아래는 `stale` 을 켜지 않는다.
+
+- 발주 상태만 바뀐 것 (취소 등. 입고는 재고 장부가 바뀌어 잡힌다): 취소된 발주는 미입고 목록에서 빠져 변경 시각을 읽을 수 없다. 발주 쪽에 마지막 변경 시각 조회가 필요해서 발주 도메인에 요청했다 (request 이슈)
+- 제안이 결정(승인 · 반려 등)되어 결정 대기에서 빠진 것: 조회가 지금 상태(`suggestionStatus` · `relatedSuggestionStatus`)를 준다
+- 재고 운영 기준만 바뀐 것, 날씨 · 공휴일
