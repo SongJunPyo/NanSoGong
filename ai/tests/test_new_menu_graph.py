@@ -28,6 +28,7 @@ from app.graphs.recipe import (
     build_prompt,
     build_recipe_graph,
     cut_at_sentence,
+    focus_outcome,
     menu_lines,
     new_menu_problems,
     sales_text,
@@ -37,7 +38,7 @@ from app.graphs.recipe import (
     trends_text,
 )
 from app.clients.spring import SpringRejected
-from app.models.new_menu import MenuSuggestContext, NewMenuDraft, SuggestMenu, TrendKeywords, TrendResult
+from app.models.new_menu import FocusCheck, MenuSuggestContext, NewMenuDraft, SuggestMenu, TrendKeywords, TrendResult
 from app.models.recipe import (
     NewMenuJobInput,
     RecipeContext,
@@ -395,9 +396,10 @@ class _KeywordChatModel:
 
 
 def test_llm_writer_picks_keywords_and_turns_format_errors_into_generation_errors():
-    model = _KeywordChatModel(TrendKeywords(keywords=["뱅쇼"]))
+    answer = TrendKeywords(keywords=["뱅쇼"], focus_check=FocusCheck.OK)
+    model = _KeywordChatModel(answer)
 
-    assert LlmDraftWriter(model).pick_keywords(CONTRACT_CONTEXT, "따뜻한 음료", date(2026, 11, 30)) == ["뱅쇼"]
+    assert LlmDraftWriter(model).pick_keywords(CONTRACT_CONTEXT, "따뜻한 음료", date(2026, 11, 30)) == answer
     assert "따뜻한 음료" in model.prompts[0] and "2026-11-30 (11월)" in model.prompts[0]
     for answer in (ValueError("형식 오류"), None):
         with pytest.raises(DraftGenerationError):
@@ -511,6 +513,68 @@ def test_keyword_format_error_continues_without_trends():
     assert result["outcome"] == RecipeOutcome.SAVED              # 작업을 실패시키지 않는다
     assert spring.trend_requests == []
     assert spring.saved[0].evidence["trends"] is None and spring.saved[0].payload["keywords"] == []
+
+
+# ---------- 사장님 조건 판단 ----------
+
+
+def judged(check: FocusCheck, terms: list[str] | None = None) -> TrendKeywords:
+    return TrendKeywords(keywords=["뱅쇼"], focus_check=check, unknown_terms=terms or [])
+
+
+@pytest.mark.parametrize(
+    ("answer", "outcome"),
+    [
+        (judged(FocusCheck.OFF_TOPIC), RecipeOutcome.FOCUS_OFF_TOPIC),
+        (judged(FocusCheck.UNKNOWN_ITEM, ["산타 카리나"]), RecipeOutcome.FOCUS_UNKNOWN_ITEM),
+    ],
+)
+def test_unusable_focus_ends_without_trends_or_draft(answer, outcome):
+    spring = FakeSpring([], context=CONTRACT_CONTEXT)
+    writer = FakeWriter([], keywords=answer)
+
+    result = run(spring, writer)
+
+    assert result["outcome"] == outcome
+    assert writer.keyword_calls == 1 and writer.feedbacks == []   # 초안 AI 호출 0회 (비용)
+    assert spring.trend_requests == [] and spring.validated == [] and spring.saved == []
+
+
+def test_unknown_term_that_is_a_store_item_or_menu_name_is_not_blocked():
+    # 띄어쓰기 · 영문 대소문자만 다른 매장 품목 · 기존 메뉴 이름은 아는 단어다 (사장님이 등록하면 다음 추천은 통과)
+    spring = FakeSpring([VALID], context=CONTRACT_CONTEXT)
+    writer = FakeWriter([FRESH_DRAFT], keywords=judged(FocusCheck.UNKNOWN_ITEM, [" 우 유", "카페 라떼"]))
+
+    result = run(spring, writer)
+
+    assert result["outcome"] == RecipeOutcome.SAVED
+
+
+@pytest.mark.parametrize("terms", [[], ["  "]])
+def test_unknown_item_without_terms_is_not_blocked(terms):
+    spring = FakeSpring([VALID], context=CONTRACT_CONTEXT)
+
+    result = run(spring, FakeWriter([FRESH_DRAFT], keywords=judged(FocusCheck.UNKNOWN_ITEM, terms)))
+
+    assert result["outcome"] == RecipeOutcome.SAVED
+
+
+@pytest.mark.parametrize("focus", [None, "   "])
+def test_judgement_is_ignored_without_focus(focus):
+    spring = FakeSpring([VALID], context=CONTRACT_CONTEXT)
+    graph = build_recipe_graph(spring, FakeWriter([FRESH_DRAFT], keywords=judged(FocusCheck.OFF_TOPIC)))
+
+    result = graph.invoke({**START_INPUT, "focus": focus})
+
+    assert result["outcome"] == RecipeOutcome.SAVED
+
+
+def test_focus_outcome_keeps_unknown_terms_that_are_not_store_names():
+    # 아는 이름과 모르는 단어가 섞이면 모르는 단어 때문에 멈춘다
+    answer = judged(FocusCheck.UNKNOWN_ITEM, ["우유", "산타 카리나"])
+
+    assert focus_outcome(answer, "우유랑 산타 카리나로", CONTRACT_CONTEXT) == RecipeOutcome.FOCUS_UNKNOWN_ITEM
+    assert focus_outcome(judged(FocusCheck.OK), "따뜻한 메뉴", CONTRACT_CONTEXT) is None
 
 
 def test_trends_are_not_requested_when_no_keyword_survives_tidying():

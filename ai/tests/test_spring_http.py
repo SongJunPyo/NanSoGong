@@ -90,6 +90,8 @@ def test_menu_suggest_context_is_read_from_its_own_path():
 
     assert seen[0].method == "GET"
     assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/menu-suggest-context"
+    # 공용 DB에서 두 기간 판매를 집계하면 기본 10초를 넘을 수 있다. 연결 제한은 유지한다.
+    assert seen[0].extensions["timeout"] == {"connect": 10.0, "read": 60.0, "write": 10.0, "pool": 10.0}
     assert context.sales is None and context.data_gaps == ["SALES_NOT_RECEIVED"]
     assert context.menus[0].category == "커피"
 

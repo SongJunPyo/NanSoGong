@@ -1,0 +1,28 @@
+{
+  "baseDate": "2026-12-04",
+  "model": "claude-sonnet-5-5",
+  "keywords": [
+    {
+      "keyword": "딸기",
+      "reason": "여러 카페가 겨울 제철 딸기로 음료와 디저트를 내놓고 있어요.",
+      "sources": [
+        { "title": "카페업계, 제철 과일로 겨울 시즌 메뉴 확대", "url": "https://news.example.com/articles/1001", "date": "2026-12-01" },
+        { "title": "겨울 딸기 음료·디저트 9종 출시", "url": "https://news.example.com/articles/1002", "date": "2026-11-30" }
+      ]
+    },
+    {
+      "keyword": "밀크티",
+      "reason": "카페들이 차 메뉴를 늘리면서 밀크티 신메뉴가 많이 나왔어요.",
+      "sources": [
+        { "title": "밀크티부터 전통차까지, 겨울맞이 신메뉴 출시", "url": "https://news.example.com/articles/1003", "date": "2026-12-03" }
+      ]
+    },
+    {
+      "keyword": "초콜릿",
+      "reason": "겨울 시즌 초콜릿 음료와 디저트가 여러 곳에서 나왔어요.",
+      "sources": [
+        { "title": "겨울 시즌 메뉴 '초콜릿 시즌' 5종 출시", "url": "https://news.example.com/articles/1004", "date": null }
+      ]
+    }
+  ]
+}

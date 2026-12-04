@@ -33,8 +33,8 @@ from app.security import INTERNAL_TOKEN_HEADER
 REJECTED_STATUSES = frozenset({400, 404, 409})
 DEFAULT_TIMEOUT = httpx.Timeout(10.0)
 # 무거운 맥락 조회용. 매출 맥락은 분석·비교 기간의 매출/원가/비용을 한 스냅샷에서 집계하고,
-# 쿠폰 맥락은 최근 28일 판매와 메뉴 · 원가 · 쿠폰을 모으며 쿼리를 30번쯤 보내고,
-# 쿠폰 조건 검증도 20번쯤 보낸다 (검증은 저장하지 않아 다시 보내도 안전하다).
+# 신메뉴 맥락은 최근 28일 · 그 앞 28일 판매를 집계한다. 쿠폰 맥락은 최근 28일 판매와 메뉴 · 원가 · 쿠폰을 모으며
+# 쿼리를 30번쯤 보내고, 쿠폰 조건 검증도 20번쯤 보낸다 (검증은 저장하지 않아 다시 보내도 안전하다).
 # 공용 DB(터널)에서는 기본 10초를 넘을 수 있다.
 # 연결·전송 제한은 유지하고 이 조회의 응답 대기만 늘린다.
 CONTEXT_TIMEOUT = httpx.Timeout(10.0, read=60.0)
@@ -60,7 +60,7 @@ class HttpSpringClient:
         return RecipeContext.model_validate(response.json())
 
     def get_menu_suggest_context(self, job_id: int) -> MenuSuggestContext:
-        response = self._send("GET", f"/internal/ai-jobs/{job_id}/menu-suggest-context")
+        response = self._send("GET", f"/internal/ai-jobs/{job_id}/menu-suggest-context", timeout=CONTEXT_TIMEOUT)
         return MenuSuggestContext.model_validate(response.json())
 
     def get_trends(self, job_id: int, keywords: list[str]) -> TrendResult:
