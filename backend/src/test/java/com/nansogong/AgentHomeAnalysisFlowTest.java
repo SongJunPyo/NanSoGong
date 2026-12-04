@@ -2,10 +2,17 @@ package com.nansogong;
 
 import com.nansogong.model.AgentJob;
 import com.nansogong.model.AgentJobType;
+import com.nansogong.model.InventoryItem;
+import com.nansogong.model.ItemType;
+import com.nansogong.model.ItemUnit;
 import com.nansogong.model.Member;
+import com.nansogong.model.PurchaseOrderChannel;
+import com.nansogong.model.PurchaseSupplier;
 import com.nansogong.model.Store;
 import com.nansogong.repository.AgentJobRepository;
+import com.nansogong.repository.InventoryItemRepository;
 import com.nansogong.repository.MemberRepository;
+import com.nansogong.repository.PurchaseSupplierRepository;
 import com.nansogong.repository.StoreRepository;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,6 +32,7 @@ import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -85,6 +93,8 @@ class AgentHomeAnalysisFlowTest {
     @Autowired MemberRepository memberRepository;
     @Autowired StoreRepository storeRepository;
     @Autowired AgentJobRepository agentJobRepository;
+    @Autowired PurchaseSupplierRepository purchaseSupplierRepository;
+    @Autowired InventoryItemRepository inventoryItemRepository;
     @Autowired JdbcTemplate jdbc;
 
     MockMvc mvc;
@@ -386,7 +396,54 @@ class AgentHomeAnalysisFlowTest {
                 .andExpect(jsonPath("$.aiAnalysis.data.staleReason").value("DATA_CHANGED"));
     }
 
+    @Test
+    void 분석_뒤_발주를_취소하면_DATA_CHANGED_다른_매장_발주는_무관() throws Exception {
+        long orderId = manualOrder(storeId, memberId);
+        Long otherOwner = newMember();
+        Long otherStore = newStore(otherOwner);
+        long otherOrder = manualOrder(otherStore, otherOwner);
+
+        long jobId = runningJobId(start(false).andExpect(status().isAccepted()));
+        String asOf = contextDataAsOf(jobId);
+        context(jobId).andExpect(jsonPath("$.home.receiving.openCount").value(1));
+        saveResult(jobId, result(today, "오늘 요약", "RECEIVING", null, null).replace(today + "T00:00:00+09:00", asOf))
+                .andExpect(status().isOk());
+        report(jobId, 1, "SUCCEEDED").andExpect(status().isOk());
+        brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(false));
+
+        // 다른 매장 발주 취소는 오래됨이 아니다
+        cancelOrder(otherStore, otherOwner, otherOrder);
+        brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(false));
+
+        // 이 매장 발주를 취소하면 미입고 목록에서 빠져도 오래됨 (#369 · #412)
+        cancelOrder(storeId, memberId, orderId);
+        brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(true))
+                .andExpect(jsonPath("$.aiAnalysis.data.staleReason").value("DATA_CHANGED"));
+    }
+
     // ---- 도우미 ----
+
+    /** 그 매장에 거래처 · 품목을 만들고 직접 발주 API 로 미입고 발주 하나 (발주 번호) */
+    private long manualOrder(Long store, Long owner) throws Exception {
+        Long supplier = purchaseSupplierRepository.saveAndFlush(
+                PurchaseSupplier.register(store, "○○유통", PurchaseOrderChannel.MANUAL, null, 1)).getId();
+        Long item = inventoryItemRepository.saveAndFlush(
+                InventoryItem.create(store, "우유", ItemType.INGREDIENT, null, ItemUnit.ML, "팩", new BigDecimal("1000"))).getId();
+        String body = mvc.perform(post("/api/stores/" + store + "/purchase-orders").with(jwt().jwt(j -> j.subject(String.valueOf(owner))))
+                        .header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "supplierId": %d, "orderedAt": "%s",
+                                  "lines": [ { "itemId": %d, "quantity": 2, "unitPrice": 2500, "productName": "우유" } ] }
+                                """.formatted(supplier, Instant.now().minus(Duration.ofHours(1)).atOffset(java.time.ZoneOffset.ofHours(9)), item)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        return JSON.readTree(body).get("id").asLong();
+    }
+
+    private void cancelOrder(Long store, Long owner, long orderId) throws Exception {
+        mvc.perform(post("/api/stores/" + store + "/purchase-orders/" + orderId + "/cancel")
+                        .with(jwt().jwt(j -> j.subject(String.valueOf(owner)))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELED"));
+    }
 
     /** Python 처럼 맥락을 읽고 home.dataAsOf 를 그대로 받는다 */
     private String contextDataAsOf(long jobId) throws Exception {
