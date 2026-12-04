@@ -199,6 +199,12 @@ test('신메뉴 추천 실패 문구는 레시피 초안 문구와 따로 쓴다
   assert.match(newMenuFailureMessage('UNKNOWN'), /신메뉴를 추천하지 못했어요/)
 })
 
+test('쓸 수 없는 추천 방향은 다시 시도가 아니라 방향을 고쳐 적게 안내한다', () => {
+  assert.match(newMenuFailureMessage('FOCUS_OFF_TOPIC'), /다시 적어/)
+  assert.match(newMenuFailureMessage('FOCUS_UNKNOWN_ITEM'), /재고 품목으로 먼저 등록/)
+  for (const code of ['FOCUS_OFF_TOPIC', 'FOCUS_UNKNOWN_ITEM']) assert.doesNotMatch(newMenuFailureMessage(code), /잠시 후/)
+})
+
 test('새 재료 줄은 AI 초안 수량 · 단위를 기억하고, 단위가 다른 품목을 고르면 안내를 남긴다', () => {
   const [found, fresh] = rowsFromSuggestion({ lines: [
     { itemId: 3, itemName: '우유', quantity: 200, unit: 'ML', ok: true, reason: null },
