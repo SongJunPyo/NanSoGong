@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { initialCouponDraft, couponDraftErrors, couponSendErrors, couponExpiry, couponRewardText, createCouponPreview, couponPreviewStatus, couponPreviewKey } from './couponComposerModel.js'
+import { initialCouponDraft, couponDraftErrors, couponSendErrors, couponExpiry, couponRewardText, createCouponPreview, couponPreviewStatus, couponPreviewKey, updateCouponPreview, cancelCouponPreview } from './couponComposerModel.js'
 
 const now = new Date('2026-12-04T10:30:00+09:00')
 const send = { audience: 'ALL', audienceNote: '', schedule: 'NOW', sendAt: '' }
@@ -51,4 +51,32 @@ test('화면 시연 기록은 회원·세션·매장별 실제 조회 캐시와 
   assert.notDeepEqual(key, couponPreviewKey({ ...scope, memberId: 4 }))
   assert.notDeepEqual(key, couponPreviewKey({ ...scope, sessionEpoch: 4 }))
   assert.equal(key[1], 'screen-preview')
+})
+
+test('시연 생성 → 수정 → 취소는 원 발송 시점과 이력을 보존하고 취소 뒤 수정·재발송을 막는다', () => {
+  const record = createCouponPreview({ id: 'editable', draft: initialCouponDraft(), send, now, menuNames: [] })
+  const edited = updateCouponPreview(record, { draft: { ...record.draft, title: '할인 변경', discountValue: '15', validDays: 14 }, menuNames: [], now: new Date('2026-12-05T12:00:00+09:00') })
+  assert.equal(edited.sendAt, record.sendAt)
+  assert.equal(edited.createdAt, record.createdAt)
+  assert.equal(edited.validFrom, '2026-12-04')
+  assert.equal(edited.validTo, '2026-12-17')
+  assert.equal(edited.draft.discountValue, '15')
+  assert.equal(record.draft.discountValue, '10')
+  const cancelled = cancelCouponPreview(edited, now)
+  assert.equal(couponPreviewStatus(cancelled, now), 'CANCELLED')
+  assert.deepEqual(cancelled.draft, edited.draft)
+  assert.equal(cancelCouponPreview(cancelled), cancelled)
+  assert.throws(() => updateCouponPreview(cancelled, { draft: edited.draft, menuNames: [], now }), /취소된/)
+})
+
+test('예약 시연 수정은 예약 시각을 유지하며 이미 지난 유효기간·잘못된 할인으로 바꾸지 않는다', () => {
+  const draft = initialCouponDraft()
+  const record = createCouponPreview({ id: 'later-edit', draft, send: { ...send, schedule: 'LATER', sendAt: '2026-12-31T10:00' }, now, menuNames: [] })
+  const edited = updateCouponPreview(record, { draft: { ...draft, discountValue: '20' }, menuNames: [], now })
+  assert.equal(edited.sendAt, '2026-12-31T10:00:00+09:00')
+  assert.equal(couponPreviewStatus(edited, now), 'UPCOMING')
+  assert.throws(() => updateCouponPreview(record, { draft: { ...draft, discountValue: '100' }, menuNames: [], now }), /입력/)
+  const active = createCouponPreview({ id: 'short', draft, send, now, menuNames: [] })
+  assert.throws(() => updateCouponPreview(active, { draft: { ...draft, validDays: 1 }, menuNames: [], now: new Date('2026-12-05T10:00:00+09:00') }), /유효기간/)
+  assert.throws(() => cancelCouponPreview(active, new Date('2027-02-01T10:00:00+09:00')), /기간이 끝난/)
 })

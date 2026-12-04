@@ -8,7 +8,7 @@ import { toast } from '@/components/ui/toast'
 import { useCouponReadScope, useCouponRegenerate, useCouponSuggestion } from '@/features/coupon/queries'
 import { useMenuNames } from '@/features/coupon/useMenuNames'
 import {
-  CHANGE_SOURCE_LABEL, REGENERATE_EXAMPLES, REGENERATE_MAX, SUGGESTION_STATUS_LABEL, SUGGESTION_STATUS_TONE, benefitText, budgetAfterText, calculatedOf, canDecide,
+  CHANGE_SOURCE_LABEL, REGENERATE_EXAMPLES, REGENERATE_MAX, SUGGESTION_STATUS_LABEL, SUGGESTION_STATUS_TONE, benefitText, budgetAfterText, calculatedOf,
   isPrecheckHold, issuesOf, limitText, marginText, menuText, money, periodText, scheduleText,
   canRegenerate, jobFailureMessage, jobSteps,
 } from '@/features/coupon/promotionModel'
@@ -110,12 +110,10 @@ function PromotionDetail({ id }) {
       )}
 
       {(canRegenerate(s) || regen.job || regen.running || regen.error) && <RegenerateCard regen={regen} open={canRegenerate(s)} />}
-      {canDecide(s) && <Button to={`/promotions/${s.suggestionId}/approve`}>발행 여부 결정</Button>}
-      {canEdit(s) && <Button variant="outline" to={`/promotions/${s.suggestionId}/edit`}>조건 수정</Button>}
+      {canEdit(s) && <Button full={false} to={`/benefits/create?suggestionId=${s.suggestionId}`}>이 쿠폰으로 만들기</Button>}
       {s.status === 'APPROVED' && <P tone="mute">승인한 추천이에요. POS 반영 상태는 쿠폰 관리에서 확인할 수 있어요.</P>}
       {s.status === 'REJECTED' && <P tone="mute">반려한 추천이에요. 새 추천은 쿠폰 화면에서 받을 수 있어요.</P>}
       {s.status === 'SUPERSEDED' && <P tone="mute">더 새로운 버전이 있어요. 쿠폰 화면에서 최신 추천을 확인해 주세요.</P>}
-      <Button variant="outline" to="/promotions">쿠폰 목록으로</Button>
     </>
   )
 }

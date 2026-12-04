@@ -11,7 +11,7 @@ import { initialCouponDraft, createCouponPreview, couponPreviewKey, couponExpiry
 import { promotionsQueryOptions, promotionPerformanceQueryOptions } from './coupon-read-queries.js'
 import { todayDateKey } from '../../utils/format.js'
 
-let server, Hub, HeaderDate, WeatherAnalysis, Composer, ContentFields, Management, ComparisonChart, SuggestCard, authInitial, storeInitial, previousAuth, previousStore
+let server, Hub, HeaderDate, WeatherAnalysis, Composer, ContentFields, Management, ComparisonChart, SuggestCard, CreatePage, ManagementActions, authInitial, storeInitial, previousAuth, previousStore
 const scope = { memberId: 996, sessionEpoch: 2, storeId: 995 }
 const menuKey = ['menu', scope.memberId, scope.sessionEpoch, scope.storeId, 'list']
 const suggestionsKey = ['coupon', 'agent', scope.memberId, scope.sessionEpoch, scope.storeId, 'suggestions', 'open']
@@ -26,6 +26,8 @@ before(async () => {
   ;({ default: Management } = await server.ssrLoadModule('/src/features/coupon/pages/PromotionPerformancePage.jsx'))
   ;({ CouponComparisonChart: ComparisonChart } = await server.ssrLoadModule('/src/features/coupon/components/CouponPerformancePanel.jsx'))
   ;({ SuggestCard } = await server.ssrLoadModule('/src/features/coupon/pages/PromotionHubPage.jsx'))
+  ;({ default: CreatePage } = await server.ssrLoadModule('/src/features/coupon/pages/CouponCreatePage.jsx'))
+  ;({ default: ManagementActions } = await server.ssrLoadModule('/src/features/coupon/components/CouponManagementActions.jsx'))
   const { useAuthStore } = await server.ssrLoadModule('/src/store/useAuthStore.js')
   const { useStoreSelection } = await server.ssrLoadModule('/src/store/useStoreSelection.js')
   authInitial = useAuthStore.getInitialState(); storeInitial = useStoreSelection.getInitialState()
@@ -154,4 +156,50 @@ test('성과 비교 그래프는 받은 수치를 그대로 라벨로 표시한�
   const comparison = { comparable: true, before: { from: '2026-11-01', to: '2026-11-07', salesAmount: 1000000, orderCount: 100 }, during: { from: '2026-11-08', to: '2026-11-14', salesAmount: 1200000, orderCount: 120 }, salesChange: { amount: 200000, rate: 20 }, orderChange: { amount: 20, rate: 20 } }
   const html = renderToStaticMarkup(createElement(ComparisonChart, { comparison }))
   for (const text of ['매출 변화', '주문 변화', '1,000,000원', '1,200,000원', '+200,000원', '+20건']) assert.ok(html.includes(text), text)
+})
+
+
+test('추천 카드는 근거와 생성 링크를 제공하고 긴 상세·발행 결정 버튼을 나열하지 않는다', () => {
+  const cache = client()
+  try {
+    cache.setQueryData(suggestionsKey, { content: [{ suggestionId: 51, suggestionType: 'COUPON', status: 'PENDING', title: '점심 쿠폰', payload: { name: '점심 할인', discountType: 'AMOUNT', discountValue: 1000, reason: '점심 시간 주문이 줄었어요.', validFrom: '2026-12-05', validTo: '2026-12-31' } }] })
+    const html = render(Hub, cache)
+    for (const text of ['점심 할인', '1,000원 할인', '점심 시간 주문이 줄었어요.']) assert.ok(html.includes(text), text)
+    assert.ok(html.includes('href="/benefits/create?suggestionId=51"'))
+    assert.doesNotMatch(html, /발행 여부 결정|조건 수정|쿠폰 목록으로|최대 할인 부담|매장에 맞는 쿠폰으로/)
+  } finally { cache.clear() }
+})
+
+test('AI 추천은 생성 화면에서 서버 검증 조건을 읽고 최종 승인 단계와 분리한다', () => {
+  const cache = client()
+  try {
+    const suggestion = { suggestionId: 51, suggestionType: 'COUPON', status: 'PENDING', title: '점심 쿠폰', version: 1, payload: { name: '점심 할인', goal: 'SLOW_HOURS', discountType: 'AMOUNT', discountValue: 1000, reason: '점심 주문 감소', menuIds: [1], issueQty: 20, validFrom: '2026-12-05', validTo: '2026-12-31' } }
+    cache.setQueryData(['coupon', 'agent', scope.memberId, scope.sessionEpoch, scope.storeId, 'suggestion', '51'], suggestion)
+    cache.setQueryData(menuKey, [{ id: 1, name: '아메리카노', menuType: 'MENU', saleStatus: 'ACTIVE' }])
+    const html = render(CreatePage, cache, '/benefits/create?suggestionId=51')
+    for (const text of ['STEP 1. 쿠폰 만들기', '추천 조건을 확인해 주세요', '아메리카노', '다음']) assert.ok(html.includes(text), text)
+    assert.doesNotMatch(html, /발송을 완료했습니다|발행 여부 결정|이 조건으로 다시 검증하고 저장/)
+    assert.equal(cache.getMutationCache().getAll().length, 0)
+    const confirmation = render(CreatePage, cache, '/benefits/create?suggestionId=51&step=confirm')
+    assert.match(confirmation, /STEP 2. 최종 확인/)
+    assert.match(confirmation, /확인 · 쿠폰 생성/)
+    assert.match(confirmation, /지금 원가 · 예산 · 진행 중인 쿠폰으로 조건을 다시 검증/)
+    assert.equal(cache.getMutationCache().getAll().length, 0)
+  } finally { cache.clear() }
+})
+
+test('실제 쿠폰의 미연결 수정·취소는 비활성화하고 시연 쿠폰만 수정 링크를 제공한다', () => {
+  const cache = client()
+  try {
+    const real = render(ManagementActions, cache)
+    assert.match(real, /실제 쿠폰의 수정·취소는 API 연결 준비 중/)
+    assert.equal((real.match(/disabled=""/g) ?? []).length, 2)
+    const record = createCouponPreview({ id: 'editable', draft: initialCouponDraft(), send: { audience: 'ALL', schedule: 'NOW' }, menuNames: [] })
+    const Component = () => createElement(ManagementActions, { record })
+    const preview = render(Component, cache)
+    assert.ok(preview.includes('href="/benefits/create?previewId=editable"'))
+    assert.match(preview, /쿠폰 취소/)
+    assert.doesNotMatch(preview, /disabled=""/)
+    assert.equal(cache.getMutationCache().getAll().length, 0)
+  } finally { cache.clear() }
 })

@@ -62,6 +62,24 @@ export function createCouponPreview({ id, draft, send, menuNames, storeName, now
 }
 
 export function couponPreviewStatus(record, now = new Date()) {
+  if (record.cancelledAt) return 'CANCELLED'
   if (new Date(record.sendAt) > now) return 'UPCOMING'
   return record.validTo < todayDateKey(now) ? 'ENDED' : 'RUNNING'
+}
+
+export const couponPreviewEditable = (record, now = new Date()) => Boolean(record && !['CANCELLED', 'ENDED'].includes(couponPreviewStatus(record, now)))
+
+/** 시연 쿠폰의 변경은 원 발송 시점과 시작일을 보존한다. 실제 쿠폰 캐시는 바꾸지 않는다. */
+export function updateCouponPreview(record, { draft, menuNames, now = new Date() }) {
+  if (!couponPreviewEditable(record, now)) throw new Error('기간이 끝났거나 취소된 쿠폰은 수정할 수 없어요.')
+  if (Object.keys(couponDraftErrors(draft)).length) throw new Error('입력 내용을 다시 확인해 주세요.')
+  const validTo = couponExpiry(record.validFrom, draft.validDays)
+  if (validTo < todayDateKey(now)) throw new Error('수정한 유효기간이 이미 지났어요. 유효기간을 다시 선택해 주세요.')
+  return { ...record, draft: { ...draft, menuIds: [...draft.menuIds] }, menuNames: [...menuNames], validTo, updatedAt: now.toISOString() }
+}
+
+export function cancelCouponPreview(record, now = new Date()) {
+  if (record.cancelledAt) return record
+  if (!couponPreviewEditable(record, now)) throw new Error('기간이 끝난 쿠폰은 취소할 수 없어요.')
+  return { ...record, cancelledAt: now.toISOString() }
 }

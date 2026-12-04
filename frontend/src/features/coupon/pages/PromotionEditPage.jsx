@@ -7,7 +7,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control'
 import { toast } from '@/components/ui/toast'
 import { useMenus } from '@/features/menu/queries'
 import { useCouponEdit, useCouponReadScope, useCouponSuggestion } from '@/features/coupon/queries'
-import { SUGGESTION_STATUS_LABEL, budgetAfterText, marginText, money } from '@/features/coupon/promotionModel'
+import { SUGGESTION_STATUS_LABEL, budgetAfterText, canDecide, marginText, money } from '@/features/coupon/promotionModel'
 import {
   CHANGE_REASONS, DAYS, MAX_TIME_RANGES, canEdit, changeReasonText, conditionFromForm, formFromPayload, rejectedValidation,
 } from '@/features/coupon/promotionEditModel'
@@ -60,7 +60,7 @@ function PromotionEdit({ id }) {
   return <EditForm suggestion={s} edit={edit} />
 }
 
-function EditForm({ suggestion, edit }) {
+export function EditForm({ suggestion, edit, creation = false, onNext, onCancel }) {
   const menus = useMenus()
   const [form, setForm] = useState(() => formFromPayload(suggestion.payload))
   const [errors, setErrors] = useState({})
@@ -78,13 +78,15 @@ function EditForm({ suggestion, edit }) {
   const submit = () => {
     const result = conditionFromForm(form)
     if (result.errors) { setErrors(result.errors); return }
+    const original = conditionFromForm(formFromPayload(suggestion.payload))
+    if (creation && canDecide(suggestion) && JSON.stringify(result.condition) === JSON.stringify(original.condition)) { onNext(); return }
     edit.mutate({ condition: result.condition, changeReason: changeReasonText(chip, reasonText) })
   }
 
   return (
     <>
       <Eyebrow>{suggestion.title} · {suggestion.version}번째 버전</Eyebrow>
-      <H1>{'바꾸고 싶은 조건을\n수정하세요'}</H1>
+      <H1>{creation ? '추천 조건을 확인해 주세요' : '바꾸고 싶은 조건을\n수정하세요'}</H1>
       <P tone="mute" small>저장하면 서버가 지금 원가 · 예산 · 진행 중인 쿠폰으로 다시 검증해요. 통과해야 새 버전으로 저장돼요.</P>
 
       <Field label="쿠폰 이름" value={form.name} onChange={(e) => set('name')(e.target.value)} maxLength={100} />
@@ -179,8 +181,8 @@ function EditForm({ suggestion, edit }) {
 
       {rejected && <Rejected validation={rejected} />}
       {edit.error && !rejected && <p role="alert" className="text-label text-danger">{edit.error.message}</p>}
-      <Button onClick={submit} disabled={edit.isPending}>{edit.isPending ? '검증하는 중…' : '이 조건으로 다시 검증하고 저장'}</Button>
-      <Button variant="outline" to={`/promotions/${suggestion.suggestionId}`}>취소</Button>
+      <Button full={!creation} className={creation ? 'self-start' : undefined} onClick={submit} disabled={edit.isPending}>{edit.isPending ? '검증하는 중…' : creation ? '다음' : '이 조건으로 다시 검증하고 저장'}</Button>
+      {creation ? <Button variant="text" full={false} onClick={onCancel}>돌아가기</Button> : <Button variant="outline" to={`/promotions/${suggestion.suggestionId}`}>취소</Button>}
     </>
   )
 }

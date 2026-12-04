@@ -1,16 +1,16 @@
 import { Link } from 'react-router-dom'
-import { ChevronRight, Sparkles } from 'lucide-react'
+import { Sparkles } from 'lucide-react'
 import BenefitsTabs from '@/features/coupon/components/BenefitsTabs'
 import { Screen } from '@/components/common/layout'
-import { Button, Card, H2, KV, P, Pill } from '@/components/common/ui'
+import { Button, Card, H2, P } from '@/components/common/ui'
 import AiThinking from '@/components/common/AiThinking'
 import { AgentSteps } from '@/components/ui/agent-steps'
 import ManualCouponCard from '@/features/coupon/components/ManualCouponCard'
+import CouponTicketCard from '../components/CouponTicketCard'
 import { useCouponReadScope, useCouponSuggest, useCouponSuggestions } from '@/features/coupon/queries'
 import { useMenuNames } from '@/features/coupon/useMenuNames'
 import {
-  SUGGESTION_STATUS_LABEL, SUGGESTION_STATUS_TONE, benefitText, calculatedOf, issuesOf, isPrecheckHold, jobFailureMessage, jobSteps,
-  marginText, menuText, money, periodText, scheduleText,
+  SUGGESTION_STATUS_LABEL, benefitText, issuesOf, isPrecheckHold, jobFailureMessage, jobSteps, menuText, periodText,
 } from '@/features/coupon/promotionModel'
 
 /**
@@ -40,7 +40,6 @@ function PromotionHub() {
   return (
     <>
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1"><h2 className="text-h1 font-bold text-ink">쿠폰 생성</h2><p className="text-caption text-ink-sub">AI 추천을 받거나 원하는 쿠폰을 직접 만들어 보세요.</p></div>
-      <div className="flex items-center gap-3 rounded-card bg-woori-tint p-5 sm:p-6"><Sparkles size={23} className="shrink-0 text-woori-blue" aria-hidden="true" /><p className="text-label font-bold text-ink">매장에 맞는 쿠폰으로 손님의 다음 방문을 준비해요.</p></div>
       <div className="grid min-w-0 items-stretch gap-4 md:grid-cols-2">
         <div id="ai-benefit-recommendations" tabIndex={-1} className="flex scroll-mt-32 flex-col outline-none"><SuggestCard suggest={suggest} /></div>
         <ManualCouponCard />
@@ -57,7 +56,7 @@ function PromotionHub() {
       {list.data && !suggestions.length && (
         <Card tone="line"><P tone="mute">아직 검토할 추천이 없어요. 위의 [AI 쿠폰 추천]으로 추천을 받아 보세요.</P></Card>
       )}
-      {suggestions.map((s) => <SuggestionCard key={s.suggestionId} suggestion={s} menuNames={menuNames} />)}
+      <div className="grid min-w-0 grid-cols-2 items-stretch gap-3 lg:grid-cols-4">{suggestions.map((s) => <SuggestionCard key={s.suggestionId} suggestion={s} menuNames={menuNames} />)}</div>
 
 
 
@@ -85,46 +84,24 @@ export function SuggestCard({ suggest }) {
       {failed && <p role="alert" className="text-label text-danger">{jobFailureMessage(job)}</p>}
       {finished && !failed && suggestionId && (
         <p role="status" className="text-label font-bold text-ink">
-          추천이 도착했어요. <Link to={`/promotions/${suggestionId}`} className="text-woori-deep underline">바로 보기</Link>
+          추천이 도착했어요. <Link to={`/benefits/create?suggestionId=${suggestionId}`} className="text-woori-deep underline">바로 보기</Link>
         </p>
       )}
-      <Button className="assistant-action mt-auto" onClick={() => suggest.start()} disabled={running}>{running ? '추천 만드는 중…' : job || error ? '다시 추천받기' : 'AI 쿠폰 추천'}</Button>
+      <Button full={false} className="assistant-action mt-auto self-start" onClick={() => suggest.start()} disabled={running}>{running ? '추천 만드는 중…' : job || error ? '다시 추천받기' : 'AI 쿠폰 추천'}</Button>
     </section>
   )
 }
 
-function SuggestionCard({ suggestion: s, menuNames }) {
+export function SuggestionCard({ suggestion: s, menuNames }) {
   const payload = s.payload ?? {}
-  const calculated = calculatedOf(s)
   const precheck = isPrecheckHold(s)
   const issues = issuesOf(s)
-  return (
-    <Card tone="line" className="relative">
-      <div className="flex items-start gap-2">
-        <h2 className="min-w-0 break-words text-h2 font-bold text-ink">
-          {/* 카드 전체를 누르면 추천 상세로 */}
-          <Link to={`/promotions/${s.suggestionId}`} className="after:absolute after:inset-0 after:rounded-card focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-woori-blue">
-            {precheck ? '추천 조건을 만들지 못했어요' : s.title}
-          </Link>
-        </h2>
-        <span className="ml-auto shrink-0"><Pill tone={SUGGESTION_STATUS_TONE[s.status] ?? 'gray'}>{SUGGESTION_STATUS_LABEL[s.status] ?? s.status}</Pill></span>
-      </div>
-      {precheck ? (
-        <ul className="list-disc pl-5 text-label text-ink-sub">{issues.map((issue) => <li key={issue.code + issue.message}>{issue.message}</li>)}</ul>
-      ) : (
-        <>
-          <KV label="할인 내용" value={benefitText(payload)} />
-          <KV label="적용 메뉴" value={menuText(payload.menuIds, menuNames)} />
-          <KV label="기간" value={periodText(payload)} />
-          <KV label="이용 시간" value={scheduleText(payload)} />
-          <KV label="최대 할인 부담" value={calculated ? money(calculated.maxDiscountAmount) : '확인 불가'} />
-          <KV label="예상 마진율" value={marginText(calculated)} tone="deep" />
-          {s.status === 'NEEDS_FIX' && issues.length > 0 && <P tone="ink" small>보완 필요: {issues[0].message}{issues.length > 1 && ` 외 ${issues.length - 1}건`}</P>}
-        </>
-      )}
-      <span className="flex items-center gap-0.5 self-end text-label font-bold text-woori-deep">
-        자세히 보고 결정 <ChevronRight size={16} aria-hidden="true" />
-      </span>
-    </Card>
-  )
+  return <CouponTicketCard
+    to={precheck ? `/promotions/${s.suggestionId}` : `/benefits/create?suggestionId=${s.suggestionId}`}
+    title={precheck ? '추천 조건 확인 필요' : payload.name ?? s.title}
+    discount={precheck ? '보완 후 추천받아 주세요' : benefitText(payload)}
+    status={SUGGESTION_STATUS_LABEL[s.status] ?? s.status}
+    dates={precheck ? null : periodText(payload)}
+    reason={precheck ? issues.map((issue) => issue.message).join(' · ') : payload.reason || s.summary || menuText(payload.menuIds, menuNames)}
+  />
 }
