@@ -53,6 +53,20 @@
       }
     },
     {
+      "name": "토스플레이스 주문 커서 조회 (#352 판매 수집)",
+      "priority": 5,
+      "request": {
+        "method": "GET",
+        "urlPathPattern": "/tossplace/api-public/openapi/v1/merchants/[^/]+/order/orders/by-cursor",
+        "headers": { "x-access-key": { "matches": ".+" }, "x-secret-key": { "matches": ".+" } }
+      },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Type": "application/json" },
+        "jsonBody": { "resultType": "SUCCESS", "success": { "items": [], "cursor": null } }
+      }
+    },
+    {
       "name": "토스플레이스 인증 키 누락 → 401",
       "priority": 20,
       "request": { "method": "GET", "urlPathPattern": "/tossplace/api-public/openapi/v1/.*" },

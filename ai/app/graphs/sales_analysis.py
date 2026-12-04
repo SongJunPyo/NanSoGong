@@ -15,6 +15,8 @@
 - 맥락이 409 · 404 면 SpringRejected 가 그대로 올라가 작업 실행기가 SPRING_REJECTED 로 끝낸다 (LLM 을 부르지 않는다).
 - 같은 jobId(thread)로 다시 실행해도, 이미 끝난 작업이면 아무것도 하지 않는다. 저장을 다시 보내도 Spring 이 처음 결과를 돌려준다.
 - 부족한 자료(missing)가 있어도 LLM 을 부른다. 프롬프트가 그 사실을 밝히고 REVIEW 로 보완을 안내하게 한다.
+- 체크포인트의 초안이 지금 모델로 읽히지 않으면(이전 버전이 저장한 초안. 예: #304 전이라 category 가 없음) 그 초안을 버리고 새로 쓴다.
+  분류를 짐작해 채우지 않는다. 새로 쓰기는 다시 쓰기 횟수(revisions)에 넣지 않는다 (새 초안은 지금 모델로 읽히므로 한 번뿐이다).
 - 맥락의 매출 · 비용 자료는 받은 그대로(JSON) 프롬프트에 넣는다. 원본 거래 · 개인정보는 Spring 이 맥락에 넣지 않는다.
 
 출력 검사 (draft_problems): Spring 에 저장하기 전에 본다. 문제 문장은 LLM 에 돌려줘 다시 쓰게 하는 데 쓴다.
@@ -24,6 +26,7 @@
   한 달 치 맥락에는 1 ~ 30일이 다 있어서, 구분하지 않으면 지어낸 "15%" 가 15일 때문에 통과한다
 - 반올림한 값("약 63%") · 단위를 바꾼 값("2만원" · "3천원" · "4배")은 맥락에 없는 숫자로 본다
 - 검토 대기 제안의 제목 · 요약에 적힌 숫자 · 날짜는 적힌 그대로 인용할 수 있다 ("1만원 할인")
+- 운영 제안의 분석 분류(category)는 type 에 맞아야 한다 (ACTION_CATEGORIES). REVIEW 와 원인 설명의 분류는 보지 않는다 (프롬프트 규칙)
 - 증감 방향을 자료와 반대로 쓴 숫자를 잡는다 (#346: -25.0 인데 "25% 늘었습니다"). 확실할 때만 잡는다 (잘못 잡으면 분석 전체가 실패할 수 있다):
   증감 값(이름이 Change 로 끝나는 칸 아래의 amount · rate, 이름이 RatePoint 로 끝나는 칸) 중 부호가 하나로만 나오고 다른 칸 · 제안 글에는 없는 값
   바로 뒤에 반대쪽 낱말(늘었 · 증가했 · 올랐 / 줄었 · 감소했 · 떨어졌 …)이 붙었을 때. "5,000원(25.0%) 늘었습니다" 는 두 숫자 모두 본다
@@ -36,6 +39,7 @@
 """
 
 import json
+import logging
 import re
 from decimal import Decimal
 from enum import StrEnum
@@ -44,13 +48,16 @@ from typing import Any, Protocol, TypedDict
 from langchain_core.exceptions import ModelRefusalError, OutputParserException
 from langchain_core.language_models import BaseChatModel
 from langgraph.graph import END, START, StateGraph
+from pydantic import ValidationError
 
 from app.clients.spring import SpringClient, SpringRejected
 from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisDraft, SalesAnalysisResult, SalesAnalysisWorkflow
 from app.prompts import render
 
+logger = logging.getLogger(__name__)
+
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "sales-analysis/4"              # 2: 증감 방향 검사 (#346) / 3: "금액(비율) 늘었습니다" 꼴도 검사 (#366)
+GRAPH_VERSION = "sales-analysis/5"              # 2: 증감 방향 검사 (#346) / 3: "금액(비율) 늘었습니다" 꼴도 검사 (#366) / 4: 단계별 진단 / 5: 분석 분류 category (#304)
 MAX_REVISIONS = 2                               # 검사에 걸렸을 때 다시 쓰게 하는 횟수 (쿠폰 제안과 같다)
 NONE = "(없음)"
 DAY_COUNT_NAMES = frozenset({"days", "receivedDays", "compareDays"})    # 맥락에서 일수를 담은 칸
@@ -60,6 +67,8 @@ MISSING_LABELS = {
     "MATERIAL_COST_UNCONFIRMED": "원가를 알 수 없는 판매가 있음 (재료 원가 · 원가율 · 예상 이익을 모름)",
     "EXPENSE_UNCONFIRMED": "비용 입력을 확인하지 않은 분류가 있음 (입력된 비용만 반영됨)",
 }
+# 운영 제안 type 마다 정해진 분석 분류 (#304, 계약 README 분석 분류). REVIEW 는 확인할 자료에 따라 LLM 이 고른다
+ACTION_CATEGORIES = {"PURCHASE": "PURCHASE_INVENTORY", "COUPON": "PROMOTION", "MENU": "SALES_TREND"}
 
 # ---------- 출력 검사 ----------
 
@@ -262,6 +271,9 @@ def draft_problems(draft: SalesAnalysisDraft, context: dict[str, Any]) -> list[s
             problems.append(f"{label}: 증감 방향이 자료와 반대인 숫자 {', '.join(wrong)}")
 
     for i, action in enumerate(draft.actions, 1):
+        expected = ACTION_CATEGORIES.get(action.type)
+        if expected and action.category != expected:
+            problems.append(f"운영 제안 {i}: type {action.type} 의 category 는 {expected} 여야 함 (지금 {action.category})")
         if action.suggestion_id is None:
             continue
         if action.suggestion_id not in pending:
@@ -385,7 +397,7 @@ class AnalysisState(TypedDict, total=False):
     workflow_request: dict[str, Any]            # 접수한 단계·주제·진단 (구버전 Spring 응답으로 통합 생성하지 않음)
     # 단계를 지나며 채워지는 값
     context: dict[str, Any]
-    draft: dict[str, Any]
+    draft: dict[str, Any] | None                # None: 이전 버전 초안을 버림 → 새로 쓴다
     problems: list[str]                         # 마지막 검사에서 나온 문제. 빈 목록이면 통과
     revisions: int
     outcome: str
@@ -405,9 +417,21 @@ def build_sales_analysis_graph(spring: SpringClient, writer: AnalysisWriter, che
             raise SpringRejected("매출 분석 맥락의 단계 계약이 접수한 작업과 다릅니다")
         return {"context": context.model_dump(mode="json"), "revisions": 0}
 
+    def stored_draft(state: AnalysisState) -> SalesAnalysisDraft | None:
+        """체크포인트의 초안. 지금 모델로 읽히지 않으면 None (배포 전 버전이 저장한 초안을 재개한 경우)."""
+        if state.get("draft") is None:
+            return None
+        try:
+            return SalesAnalysisDraft.model_validate(state["draft"])
+        except ValidationError:
+            logger.warning("작업 %s: 이전 버전 초안이라 새로 씁니다", state["job_id"])
+            return None
+
     def generate(state: AnalysisState) -> dict:
         problems = state.get("problems")        # 있으면 다시 쓰는 차례다
-        previous = SalesAnalysisDraft.model_validate(state["draft"]) if problems else None
+        previous = stored_draft(state) if problems else None
+        if previous is None:                    # 처음 쓰거나, 고칠 초안이 이전 버전이라 새로 쓴다
+            problems = None
         try:
             draft = writer.write(SalesAnalysisContext.model_validate(state["context"]), previous, problems or None)
         except AnalysisGenerationError:
@@ -415,15 +439,21 @@ def build_sales_analysis_graph(spring: SpringClient, writer: AnalysisWriter, che
         return {"draft": draft.model_dump(mode="json"), "revisions": state["revisions"] + (1 if problems else 0)}
 
     def check(state: AnalysisState) -> dict:
-        problems = draft_problems(SalesAnalysisDraft.model_validate(state["draft"]), state["context"])
+        draft = stored_draft(state)
+        if draft is None:
+            return {"draft": None, "problems": []}
+        problems = draft_problems(draft, state["context"])
         if problems and state["revisions"] >= MAX_REVISIONS:
             return {"problems": problems, "outcome": AnalysisOutcome.VALIDATION_FAILED.value}
         return {"problems": problems}
 
     def save(state: AnalysisState) -> dict:
+        draft = stored_draft(state)
+        if draft is None:                       # 검사를 마친 초안이 이전 버전이면 저장하지 않고 새로 쓴다
+            return {"draft": None, "problems": []}
         sales = state["context"]["sales"]
         result = SalesAnalysisResult.model_validate({
-            **state["draft"],
+            **draft.model_dump(mode="json"),
             "dataAsOf": sales["dataAsOf"],
             "period": state["period"],
             "comparePeriod": state.get("compare_period"),
@@ -443,7 +473,12 @@ def build_sales_analysis_graph(spring: SpringClient, writer: AnalysisWriter, che
     def after_check(state: AnalysisState) -> str:
         if state.get("outcome"):                # 한도를 다 쓰고도 문제가 남음
             return END
+        if state.get("draft") is None:          # 이전 버전 초안을 버림
+            return "generate"
         return "generate" if state["problems"] else "save"
+
+    def after_save(state: AnalysisState) -> str:
+        return END if state.get("outcome") else "generate"
 
     builder = StateGraph(AnalysisState)
     builder.add_node(ENTRY_NODE, load_context)
@@ -455,6 +490,6 @@ def build_sales_analysis_graph(spring: SpringClient, writer: AnalysisWriter, che
     builder.add_edge(ENTRY_NODE, "generate")
     builder.add_conditional_edges("generate", after_generate, ["check", END])
     builder.add_conditional_edges("check", after_check, ["generate", "save", END])
-    builder.add_edge("save", END)
+    builder.add_conditional_edges("save", after_save, ["generate", END])
 
     return builder.compile(checkpointer=checkpointer)

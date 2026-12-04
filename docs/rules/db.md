@@ -157,7 +157,7 @@ POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통�
 
 ### 쿠폰 사용 장부
 
-- `coupon_redemption`은 기존 표를 읽기만 한다. `integration_id` · `external_event_id` 유일 키는 재전송 기준이고, `original_coupon_redemption_id`는 취소/환불의 원 사용 기록이다. 의미와 집계는 [쿠폰 업무 규칙](domain.md#쿠폰)을 따른다.
+- `coupon_redemption`은 플러그인 `USE`를 기록하고 사용 현황을 읽는다. `integration_id` · `external_event_id` 유일 키는 동일 사건 재전송 기준이고, `original_coupon_redemption_id`는 취소/환불의 원 사용 기록이다. 사건 ID가 다른 반복 사용은 유일 키로 합쳐지지 않는다. 의미와 집계는 [쿠폰 업무 규칙](domain.md#쿠폰)을 따른다.
 - nullable인 coupon_id(쿠폰 매칭 전) · sales_order_id(주문 연결 미확보) · order_amount를 0이나 임의의 참조로 채우지 않는다. 쿠폰의 매장 · POS 연동 · POS 코드와 기록의 범위를 함께 확인한다.
 - 현재 사용 장부에는 수집 완료 범위나 실제/데모를 보증하는 칸 계약이 없다. 일반 판매의 동기화 시각을 쿠폰 장부의 완료 시각으로 사용하지 않는다. 스키마·기존 마이그레이션은 변경하지 않는다.
 - 쿠폰 적용 예약 `coupon_apply_hold` (#393): 토스 POS 플러그인 `/apply` 가 사용 한도 1회분을 잡는 행. 잡힌 것 = `used_order_id` · `released_at` 이 비어 있고 `expires_at`(5분) 전. `/use` 가 `used_order_id` 를, `/release` 가 `released_at` 을 채운다 (둘 다 채울 수 없다). 한도를 볼 때는 쿠폰 행을 먼저 잠근다.

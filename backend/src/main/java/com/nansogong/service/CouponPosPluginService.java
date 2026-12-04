@@ -120,12 +120,13 @@ public class CouponPosPluginService {
     /**
      * 쿠폰 할인 주문을 만들었다 → 사용 기록 (coupon_redemption USE, external_event_id = plugin-order:{토스 주문 ID}).
      * 할인액은 /apply 가 잡아 둔 값이다. 예약이 만료된 뒤 와도 주문은 이미 POS 에 있으므로 기록한다. 같은 주문은 한 번만 남는다 (다시 보내도 200).
-     * 이 연동의 예약이 아니면 404 HOLD_NOT_FOUND, 푼 예약 · 다른 주문에 쓴 예약이면 409
+     * 이 연동의 예약이 아니면 404 HOLD_NOT_FOUND, 푼 예약 · 다른 주문에 쓴 예약이면 409.
+     * 같은 주문의 기존 기록과 내용이 다르면 409 COUPON_EVENT_CONFLICT. 기존 기록은 두고, 아직 안 쓴 예약은 푼다 (플러그인이 다시 보내지 않으므로)
      */
     public PosPluginCouponUseResponse use(PosPluginCaller caller, PosPluginCouponUseRequest request, Instant now) {
         PosIntegrationRef ref = ref(caller, request.merchantId());
         String orderId = request.orderId().strip();
-        return tx.execute(s -> {
+        UseOutcome outcome = tx.execute(s -> {
             Coupon coupon = couponRepository.findByIdAndStoreId(request.couponId(), ref.storeId())
                     .filter(c -> c.getIntegrationId().equals(ref.integrationId()))
                     .orElseThrow(() -> new CouponException(HttpStatus.NOT_FOUND, "COUPON_NOT_FOUND", "쿠폰을 찾을 수 없어요"));
@@ -138,11 +139,39 @@ public class CouponPosPluginService {
             }
             boolean recorded = redemptionRepository.insertUse(ref.storeId(), ref.integrationId(), EVENT_PREFIX + orderId,
                     coupon.getPosCouponCode(), coupon.getId(), hold.discountAmount(), request.orderAmount(), now);
+            if (!recorded) {
+                var existing = redemptionRepository.findUseEvent(ref.storeId(), ref.integrationId(), EVENT_PREFIX + orderId);
+                String conflict = existing.isEmpty() ? "같은 주문의 쿠폰 사용 기록을 확인할 수 없어요"
+                        : !"USE".equals(existing.get().eventType()) || !coupon.getId().equals(existing.get().couponId())
+                        || !coupon.getPosCouponCode().equals(existing.get().posCouponCode())
+                        || existing.get().discountAmount().compareTo(hold.discountAmount()) != 0
+                        || existing.get().orderAmount() == null || existing.get().orderAmount().compareTo(request.orderAmount()) != 0
+                        ? "같은 주문에 다른 쿠폰 사용 기록이 있어요" : null;
+                if (conflict != null) {
+                    if (hold.usedOrderId() == null) {
+                        holdRepository.release(hold.id(), now);    // 예외로 던지면 되돌려지므로 커밋한 뒤 409 를 준다
+                    }
+                    return new UseOutcome(null, conflict, coupon.getId(), hold.id());
+                }
+            }
             if (hold.usedOrderId() == null) {
                 holdRepository.markUsed(hold.id(), orderId);
             }
-            return new PosPluginCouponUseResponse(recorded);
+            return new UseOutcome(new PosPluginCouponUseResponse(recorded), null, coupon.getId(), hold.id());
         });
+        if (outcome.conflict() != null) {
+            throw eventConflict(ref, outcome.couponId(), outcome.holdId(), outcome.conflict());
+        }
+        return outcome.response();
+    }
+
+    private record UseOutcome(PosPluginCouponUseResponse response, String conflict, Long couponId, long holdId) {}
+
+    /** 플러그인은 이 409 를 받으면 큐에서 지우므로 서버에 흔적을 남긴다 (주문 ID 는 넣지 않는다) */
+    private static CouponException eventConflict(PosIntegrationRef ref, Long couponId, long holdId, String message) {
+        log.warn("POS 플러그인: 쿠폰 사용 기록 충돌로 버림 storeId={} integrationId={} couponId={} holdId={}",
+                ref.storeId(), ref.integrationId(), couponId, holdId);
+        return new CouponException(HttpStatus.CONFLICT, "COUPON_EVENT_CONFLICT", message);
     }
 
     /** 할인 주문을 만들지 못했다 → 잡아 둔 한도를 푼다. 이미 풀었으면 그대로 (다시 보내도 같다). 사용으로 기록된 예약이면 409 HOLD_ALREADY_USED */
