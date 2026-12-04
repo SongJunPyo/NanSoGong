@@ -44,6 +44,15 @@ public interface InventoryItemRepository extends JpaRepository<InventoryItem, Lo
     /** 재고 현황용: 매장의 품목 전체 (이름 검색 + 사용 여부, 이름 순) */
     List<InventoryItem> findByStoreIdAndActiveAndNameContainingIgnoreCaseOrderByNameAscIdAsc(Long storeId, boolean active, String name);
 
+    /**
+     * 매장의 사용 중 품목을 잠그고 읽는다 (품목 번호 순). 매일 운영 기준 산정이 쓴다 (#327):
+     * 산정 중에 사장님이 부족 기준 설정을 바꿔도 산정이 옛 모드로 최종 기준을 덮어쓰지 않게 한다.
+     * 🚨 다른 여러 품목 잠금(findByStoreIdAndIdInForUpdate, 입고 원가 기록)과 같은 번호 순서로 잠근다 (순서가 엇갈리면 교착)
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select i from InventoryItem i where i.storeId = :storeId and i.active = true order by i.id")
+    List<InventoryItem> findActiveByStoreIdForUpdate(@Param("storeId") Long storeId);
+
     /** 매장의 품목 목록 (이름 검색). name 이 "" 이면 전체 */
     Page<InventoryItem> findByStoreIdAndNameContainingIgnoreCase(Long storeId, String name, Pageable pageable);
 

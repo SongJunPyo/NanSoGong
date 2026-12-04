@@ -1,9 +1,11 @@
 import { useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Pencil } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Button, ButtonRow, Card, Eyebrow, H2, KV, P } from '@/components/common/ui'
 import StockLevelBar from '@/features/inventory/components/StockLevelBar'
+import ReorderBasisTip from '@/features/inventory/components/ReorderBasisTip'
+import ReorderSettingSheet from '@/features/inventory/components/ReorderSettingSheet'
 import { useInventoryItem, useItemTransactions, usePurchaseSetting, useStockCounts, useStockSummary } from '@/features/inventory/queries'
 import { orderMethodOf, telHref, withRo } from '@/features/inventory/orderMethod'
 import {
@@ -24,6 +26,16 @@ export default function ItemDetailPage() {
   const itemId = Number(id)
   const item = useInventoryItem(itemId)
   const stock = useStockSummary(itemId)
+  // 기준 바꾸기 시트는 주소(?reorder=1)로도 연다: '하루 예상 사용량 넣기' 안내가 이 화면으로 보낸다
+  const [searchParams, setSearchParams] = useSearchParams()
+  const reorderOpen = searchParams.get('reorder') === '1'
+  const setReorderOpen = (open) =>
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      if (open) next.set('reorder', '1')
+      else next.delete('reorder')
+      return next
+    }, { replace: true })
 
   if (!Number.isInteger(itemId) || itemId <= 0 || item.isError) {
     return (
@@ -92,9 +104,26 @@ export default function ItemDetailPage() {
         {hasPack(data) && <KV label="구매 단위" value={`1${data.purchaseUnit} = ${formatQty(data.packSize, data.unit)}`} />}
         <KV label="구매 단가" value={packPriceText(data)} />
         <KV label="관리 단위 단가" value={unitCostText(data)} />
-        {row && <KV label="발주 검토 기준" value={thresholdText(row.reorderPoint, row.unit)} />}
+        {row && (
+          <KV
+            label="발주 검토 기준"
+            value={
+              <span className="inline-flex items-center gap-1">
+                {row.reorderMode === 'MANUAL' && <span className="rounded bg-woori-tint px-1.5 py-0.5 text-[11px] font-bold text-woori-deep">직접</span>}
+                {thresholdText(row.reorderPoint, row.unit)}
+                <ReorderBasisTip row={row} side="left" />
+              </span>
+            }
+          />
+        )}
         {row && <KV label="목표 확보 수량" value={thresholdText(row.targetQty, row.unit)} />}
+        {data.active && row && (
+          <Button variant="outline" onClick={() => setReorderOpen(true)}>
+            발주 검토 기준 바꾸기
+          </Button>
+        )}
       </Card>
+      {data.active && <ReorderSettingSheet open={reorderOpen} onOpenChange={setReorderOpen} itemId={itemId} />}
 
       <StockCountsCard itemId={itemId} unit={data.unit} />
       <TransactionsCard itemId={itemId} unit={data.unit} />

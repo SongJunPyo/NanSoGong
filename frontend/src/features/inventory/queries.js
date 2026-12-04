@@ -107,6 +107,29 @@ export function usePurchaseSetting(itemId) {
   })
 }
 
+/** 품목 부족 기준 설정 (#327): mode · bufferDays · manualReorderPoint · autoReorderPoint · reorderPoint · policy */
+export function useReorderSetting(itemId, { enabled = true } = {}) {
+  const scope = useInventoryScope()
+  return useQuery({
+    queryKey: [...scope.root, 'reorder-setting', Number(itemId)],
+    queryFn: ({ signal }) => inventoryApi.getReorderSetting(scope.storeId, itemId, { signal }),
+    enabled: scope.ready && Boolean(itemId) && enabled,
+  })
+}
+
+/** 부족 기준 저장. vars: { itemId, mode, bufferDays, manualReorderPoint }. 성공하면 재고 쿼리와 홈(부족 카드)을 다시 읽는다 */
+export function useSaveReorderSetting() {
+  const scope = useInventoryScope()
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ itemId, ...body }) => inventoryApi.updateReorderSetting(scope.storeId, itemId, body),
+    onSuccess: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: scope.root }),
+      queryClient.invalidateQueries({ queryKey: ['home'] }),
+    ]),
+  })
+}
+
 /** 이 매장 거래처 (이름 순). 품목의 공급처 고르기에 쓴다 — 한 매장 거래처는 한 페이지 안에 든다고 본다 */
 export const SUPPLIER_PAGE_SIZE = 100
 export function useSuppliers() {

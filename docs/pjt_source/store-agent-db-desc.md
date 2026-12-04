@@ -461,6 +461,7 @@ v1.1 대비: provider_type·provider_name → provider (계약 코드), external
 | `menu_type` | VARCHAR(10) |  | N | `'MENU'` | MENU 기본 메뉴 / OPTION 옵션 |
 | `parent_menu_id` | BIGINT | FK→menu | Y |  | 옵션이면 소속 기본 메뉴. 기본 메뉴는 NULL |
 | `season_start_month` · `season_end_month` | SMALLINT |  | Y |  | 시즌 판매 시작 · 종료 월 (1~12, 해를 넘길 수 있음). 시즌 메뉴가 아니면 NULL (V202611302200) |
+| `expected_daily_sales` | INTEGER |  | Y |  | 사장님이 넣은 하루 예상 판매량 (개 · 잔). 예측 없는 신메뉴의 재고 부족 기준 계산에 쓴다. NULL이면 모름 (CHECK > 0, V202612031730) |
 | `sizes` | VARCHAR(10)[] |  | N | `'{}'` | 판매 사이즈 SMALL / REGULAR / LARGE (V202611302200) |
 | `temperatures` | VARCHAR(10)[] |  | N | `'{}'` | 지원 온도 HOT / ICE (V202611302200) |
 | `deleted_at` | TIMESTAMPTZ |  | Y |  | 삭제 시각. 행은 지우지 않는다 (V202611302200) |
@@ -529,9 +530,13 @@ v1.1 대비: provider_type·provider_name → provider (계약 코드), external
 | `default_supplier_id` | BIGINT | FK→supplier | Y |  | 기본 공급처 (주 거래처) |
 | `purchase_config` | JSONB |  | Y |  | 기본 거래처 구매 설정: 기본 상품 코드·URL, 옵션, 관리 단위당 최대 가격, 허용 가격 상승률, 비교 기준, 대체 허용 브랜드·용량·보관 방식. 예: A우유 1L 우선, 가격 기준을 넘으면 냉장 우유만 대체 허용. 내부 구조는 백엔드 DTO 로 고정·검증, 키는 camelCase |
 | `is_active` | BOOLEAN |  | N | `TRUE` | 사용 여부 |
-| `reorder_point` | DECIMAL(19,3) |  | Y |  | 현재 발주 검토 기준 수량. NULL이면 미산정 |
+| `reorder_point` | DECIMAL(19,3) |  | Y |  | 현재 발주 검토 기준(최종 부족 기준) 수량. MANUAL 이면 manual_reorder_point, AUTO 면 자동 기준. NULL이면 미산정 |
 | `target_qty` | DECIMAL(19,3) |  | Y |  | 현재 목표 확보 수량 |
 | `policy_basis` | JSONB |  | Y |  | 현재 기준의 근거 요약·산정 시각·사용자가 확인한 값. 실행 로그 아님. 키는 camelCase |
+| `reorder_mode` | VARCHAR(10) | AUTO | N |  | 부족 기준 모드 AUTO 자동 산정 / MANUAL 사장님 직접 지정 (#327) |
+| `reorder_buffer_days` | SMALLINT | 1 | N |  | 자동 산정 보호 기간의 여유 일수 (주 거래처 배송 기간 + 이 값). 0 ~ 7 |
+| `manual_reorder_point` | DECIMAL(19,3) |  | Y |  | 사장님이 직접 정한 부족 기준 (관리 단위). MANUAL 일 때만 있다 (CHECK ck_item_reorder_manual) |
+| `expected_daily_use` | DECIMAL(19,3) |  | Y |  | 사장님이 넣은 하루 예상 사용량 (관리 단위). 판매 기록 7일 미만 품목의 자동 부족 기준에 쓴다. NULL이면 모름 (CHECK ck_item_expected_daily_use > 0) |
 
 제약: CHECK(`pack_size > 0`) · 공통 칸: created_at, updated_at
 
@@ -1014,7 +1019,7 @@ v1.1 대비: pos_line_id → line_no, refunded_qty → canceled_quantity, invent
 | `issue_qty` | INTEGER |  | Y |  | 발행 수량 |
 | `usage_limit_qty` | INTEGER |  | Y |  | 사용 한도 |
 | `pos_sync_status` | VARCHAR(20) |  | N | `'PENDING'` | PENDING 반영대기 / SYNCED 반영완료 / FAILED 실패 / CHECKING 결과확인중 / UNSUPPORTED 미지원 |
-| `pos_coupon_code` | VARCHAR(100) | UQ* | Y |  | POS의 쿠폰·프로모션 식별자 (integration_id와 묶어서 UQ). 사용 내역 매칭에 사용. 토스플레이스는 할인정책 ID(discountPolicyId), 신규 생성 미지원 시 NULL |
+| `pos_coupon_code` | VARCHAR(100) | UQ* | Y |  | POS의 쿠폰 식별자 (integration_id와 묶어서 UQ). 사용 내역 매칭에 사용. 토스 POS 플러그인 방식(#393)은 NSG-{coupon_id}, 플러그인이 받아 가기 전에는 NULL |
 | `pos_synced_at` | TIMESTAMPTZ |  | Y |  | 반영 완료 확인 시각 |
 | `workflow_key` | VARCHAR(64) | UQ | N |  | 한 쿠폰 업무의 키. 버전 변경에도 동일 쿠폰 유지 |
 
@@ -1031,7 +1036,7 @@ v1.1 대비: pos_line_id → line_no, refunded_qty → canceled_quantity, invent
 | `coupon_redemption_id` | BIGINT | PK | N | 자동 증가 | 사용 내역 ID |
 | `store_id` | BIGINT | FK→store | N |  | 매장. 부모 행과 같은 값 (매장 분리 확인용, [DB 규칙](../rules/db.md#매장-분리)) |
 | `integration_id` | BIGINT | FK→integration, UQ* | N |  | 수집한 POS |
-| `external_event_id` | VARCHAR(100) | UQ* | N |  | POS 이벤트 식별자 (integration_id와 묶어서 UQ). 중복 수집 방지 |
+| `external_event_id` | VARCHAR(100) | UQ* | N |  | POS 이벤트 식별자 (integration_id와 묶어서 UQ). 중복 수집 방지. POS 플러그인 사용 기록(#393)은 plugin-order:{토스 주문 ID} |
 | `pos_coupon_code` | VARCHAR(100) |  | N |  | POS가 보낸 쿠폰 식별자 |
 | `coupon_id` | BIGINT | FK→coupon | Y |  | 매칭된 쿠폰 (매칭 전이면 NULL) |
 | `sales_order_id` | BIGINT | FK→sales_order | Y |  | 적용 주문 (연결할 수 있을 때, v1.1 order_id) |

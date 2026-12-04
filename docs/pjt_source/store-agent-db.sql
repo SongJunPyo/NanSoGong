@@ -147,10 +147,14 @@ CREATE TABLE integration (
   last_synced_at     TIMESTAMPTZ,
   last_error         TEXT,
   sync_state         JSONB NOT NULL DEFAULT '{}',
+  plugin_key_hash    VARCHAR(64),
+  plugin_key_issued_at TIMESTAMPTZ,
   created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (provider, external_store_id)
 );
+-- V202612041500: 토스 POS 플러그인 키 (#393)
+CREATE UNIQUE INDEX uq_integration_plugin_key_hash ON integration (plugin_key_hash);
 
 COMMENT ON TABLE integration IS 'POS·공급처·금융(오픈뱅킹) 연결. provider·status 코드는 11/24 계약';
 COMMENT ON COLUMN integration.integration_id IS '연동 ID';
@@ -169,6 +173,8 @@ COMMENT ON COLUMN integration.last_synced_at IS '최근 동기화 성공 시각'
 COMMENT ON COLUMN integration.last_error IS '최근 실패 사유';
 COMMENT ON COLUMN integration.sync_state IS '데이터 종류별 현재 동기화 상태. 각 값은 cursor, completeThrough, requestedFrom/To, status, lastAttemptAt, errorCode/Message';
 COMMENT ON COLUMN integration.created_at IS '생성 시각';
+COMMENT ON COLUMN integration.plugin_key_hash IS '토스 POS 플러그인 키의 SHA-256(16진수 64자). 원문은 발급 응답으로 한 번만 보여 주고 저장하지 않는다. 다시 발급하면 바뀌고, 연결을 해제하면 지운다';
+COMMENT ON COLUMN integration.plugin_key_issued_at IS '플러그인 키를 마지막으로 발급한 시각. 키가 없으면 NULL';
 COMMENT ON COLUMN integration.updated_at IS '수정 시각 (앱에서 갱신)';
 
 -- ----------------------------------------------------------------------
@@ -194,6 +200,7 @@ CREATE TABLE menu (
   sizes              VARCHAR(10)[] NOT NULL DEFAULT '{}',
   temperatures       VARCHAR(10)[] NOT NULL DEFAULT '{}',
   deleted_at         TIMESTAMPTZ,
+  expected_daily_sales INTEGER CONSTRAINT ck_menu_expected_daily_sales CHECK (expected_daily_sales > 0),
   CONSTRAINT ck_menu_season CHECK (
     (season_start_month IS NULL AND season_end_month IS NULL)
     OR (season_start_month BETWEEN 1 AND 12 AND season_end_month BETWEEN 1 AND 12)),
@@ -216,6 +223,7 @@ COMMENT ON COLUMN menu.created_at IS '생성 시각';
 COMMENT ON COLUMN menu.updated_at IS '수정 시각 (앱에서 갱신)';
 COMMENT ON COLUMN menu.season_start_month IS '시즌 판매 시작 월 (1~12). 시즌 메뉴가 아니면 NULL';
 COMMENT ON COLUMN menu.season_end_month IS '시즌 판매 종료 월 (1~12). 시작 월보다 작으면 해를 넘긴다 (12월~4월)';
+COMMENT ON COLUMN menu.expected_daily_sales IS '사장님이 넣은 하루 예상 판매량 (개 · 잔). 예측 없는 신메뉴의 재고 부족 기준 계산에 쓴다. NULL이면 모름';
 COMMENT ON COLUMN menu.sizes IS '판매 사이즈: SMALL / REGULAR / LARGE. 없으면 빈 배열';
 COMMENT ON COLUMN menu.temperatures IS '지원 온도: HOT / ICE. 없으면 빈 배열';
 COMMENT ON COLUMN menu.deleted_at IS '삭제 시각. NULL 이면 삭제되지 않음. 복구하면 다시 NULL';
@@ -273,8 +281,13 @@ CREATE TABLE item (
   reorder_point        DECIMAL(19,3),
   target_qty           DECIMAL(19,3),
   policy_basis         JSONB,
+  reorder_mode         VARCHAR(10) NOT NULL DEFAULT 'AUTO' CHECK (reorder_mode IN ('AUTO', 'MANUAL')),
+  reorder_buffer_days  SMALLINT NOT NULL DEFAULT 1 CHECK (reorder_buffer_days BETWEEN 0 AND 7),
+  manual_reorder_point DECIMAL(19,3) CHECK (manual_reorder_point >= 0),
+  expected_daily_use   DECIMAL(19,3) CONSTRAINT ck_item_expected_daily_use CHECK (expected_daily_use > 0),
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at           TIMESTAMPTZ NOT NULL DEFAULT now()
+  updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT ck_item_reorder_manual CHECK ((reorder_mode = 'MANUAL') = (manual_reorder_point IS NOT NULL))
 );
 
 COMMENT ON TABLE item IS '재고 품목 (원재료·포장재)';
@@ -290,9 +303,13 @@ COMMENT ON COLUMN item.unit_cost IS '현재 관리 단위 1당 원가 캐시 (it
 COMMENT ON COLUMN item.default_supplier_id IS '기본 공급처 (주 거래처)';
 COMMENT ON COLUMN item.purchase_config IS '기본 거래처 구매 설정: 기본 상품 코드·URL, 옵션, 관리 단위당 최대 가격, 허용 가격 상승률, 비교 기준, 대체 허용 브랜드·용량·보관 방식. 예: A우유 1L 우선, 가격 기준을 넘으면 냉장 우유만 대체 허용. 내부 구조는 백엔드 DTO 로 고정·검증, 키는 camelCase';
 COMMENT ON COLUMN item.is_active IS '사용 여부';
-COMMENT ON COLUMN item.reorder_point IS '현재 발주 검토 기준 수량. NULL이면 미산정';
+COMMENT ON COLUMN item.reorder_point IS '현재 발주 검토 기준(최종 부족 기준) 수량. MANUAL 이면 manual_reorder_point, AUTO 면 자동 기준. NULL이면 미산정';
 COMMENT ON COLUMN item.target_qty IS '현재 목표 확보 수량';
 COMMENT ON COLUMN item.policy_basis IS '현재 기준의 근거 요약·산정 시각·사용자가 확인한 값. 실행 로그 아님. 키는 camelCase';
+COMMENT ON COLUMN item.reorder_mode IS '부족 기준 모드 AUTO 자동 산정 / MANUAL 사장님 직접 지정';
+COMMENT ON COLUMN item.reorder_buffer_days IS '자동 산정 보호 기간의 여유 일수 (주 거래처 배송 기간 + 이 값). 0 ~ 7, 기본 1';
+COMMENT ON COLUMN item.manual_reorder_point IS '사장님이 직접 정한 부족 기준 (관리 단위). MANUAL 일 때만 있다';
+COMMENT ON COLUMN item.expected_daily_use IS '사장님이 넣은 하루 예상 사용량 (관리 단위). 판매 기록 7일 미만 품목의 자동 부족 기준에 쓴다. NULL이면 모름';
 COMMENT ON COLUMN item.created_at IS '생성 시각';
 COMMENT ON COLUMN item.updated_at IS '수정 시각 (앱에서 갱신)';
 
@@ -713,6 +730,8 @@ CREATE TABLE inventory_transaction (
   created_at                         TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (idempotency_key, item_id)
 );
+
+CREATE INDEX idx_inventory_transaction_store_occurred ON inventory_transaction (store_id, occurred_at);
 -- 판매 항목별 장부 조회(재료 원가 · 취소 환원)용 (V202611302000)
 CREATE INDEX idx_inventory_transaction_sales_order_item ON inventory_transaction (sales_order_item_id);
 
@@ -987,7 +1006,7 @@ COMMENT ON COLUMN coupon.valid_to IS '운영 종료일';
 COMMENT ON COLUMN coupon.issue_qty IS '발행 수량';
 COMMENT ON COLUMN coupon.usage_limit_qty IS '사용 한도';
 COMMENT ON COLUMN coupon.pos_sync_status IS 'PENDING 반영대기 / SYNCED 반영완료 / FAILED 실패 / CHECKING 결과확인중 / UNSUPPORTED 미지원';
-COMMENT ON COLUMN coupon.pos_coupon_code IS 'POS의 쿠폰·프로모션 식별자 (integration_id와 묶어서 UQ). 사용 내역 매칭에 사용. 토스플레이스는 할인정책 ID(discountPolicyId), 신규 생성 미지원 시 NULL';
+COMMENT ON COLUMN coupon.pos_coupon_code IS 'POS의 쿠폰 식별자 (integration_id와 묶어서 UQ). 사용 내역 매칭에 사용. 토스 POS 플러그인 방식(#393)은 NSG-{coupon_id}, 플러그인이 받아 가기 전에는 NULL';
 COMMENT ON COLUMN coupon.pos_synced_at IS '반영 완료 확인 시각';
 COMMENT ON COLUMN coupon.workflow_key IS '한 쿠폰 업무의 키. 버전 변경에도 동일 쿠폰 유지';
 COMMENT ON COLUMN coupon.created_at IS '생성 시각';
@@ -1070,7 +1089,7 @@ COMMENT ON TABLE coupon_redemption IS 'POS 쿠폰 사용 내역 (사용·취소�
 COMMENT ON COLUMN coupon_redemption.coupon_redemption_id IS '사용 내역 ID';
 COMMENT ON COLUMN coupon_redemption.store_id IS '매장. 부모 행과 같은 값 (매장 분리 확인용, AGENTS.md 3-2)';
 COMMENT ON COLUMN coupon_redemption.integration_id IS '수집한 POS';
-COMMENT ON COLUMN coupon_redemption.external_event_id IS 'POS 이벤트 식별자 (integration_id와 묶어서 UQ). 중복 수집 방지';
+COMMENT ON COLUMN coupon_redemption.external_event_id IS 'POS 이벤트 식별자 (integration_id와 묶어서 UQ). 중복 수집 방지. POS 플러그인 사용 기록(#393)은 plugin-order:{토스 주문 ID}';
 COMMENT ON COLUMN coupon_redemption.pos_coupon_code IS 'POS가 보낸 쿠폰 식별자';
 COMMENT ON COLUMN coupon_redemption.coupon_id IS '매칭된 쿠폰 (매칭 전이면 NULL)';
 COMMENT ON COLUMN coupon_redemption.sales_order_id IS '적용 주문 (연결할 수 있을 때, v1.1 order_id)';
@@ -1082,6 +1101,30 @@ COMMENT ON COLUMN coupon_redemption.received_at IS '수집 시각';
 COMMENT ON COLUMN coupon_redemption.original_coupon_redemption_id IS '취소·환불이 되돌리는 사용 이벤트 (v1.1 original_redemption_id)';
 COMMENT ON COLUMN coupon_redemption.created_at IS '생성 시각';
 COMMENT ON COLUMN coupon_redemption.updated_at IS '수정 시각 (앱에서 갱신)';
+
+-- ----------------------------------------------------------------------
+-- coupon_apply_hold: 토스 POS 플러그인 쿠폰 적용 예약 (V202612041510, #393)
+--   도메인: 쿠폰 · 담당: 예원
+-- ----------------------------------------------------------------------
+CREATE TABLE coupon_apply_hold (
+  coupon_apply_hold_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  store_id             BIGINT NOT NULL REFERENCES store (store_id),
+  integration_id       BIGINT NOT NULL REFERENCES integration (integration_id),
+  coupon_id            BIGINT NOT NULL REFERENCES coupon (coupon_id),
+  discount_amount      DECIMAL(19,2) NOT NULL CHECK (discount_amount > 0),
+  expires_at           TIMESTAMPTZ NOT NULL,
+  used_order_id        VARCHAR(100),
+  released_at          TIMESTAMPTZ,
+  created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (used_order_id IS NULL OR released_at IS NULL)
+);
+CREATE INDEX ix_coupon_apply_hold_coupon ON coupon_apply_hold (coupon_id, expires_at);
+
+COMMENT ON TABLE coupon_apply_hold IS '토스 POS 플러그인 쿠폰 적용 예약. /apply 가 한도 1회분을 잡고, /use 가 사용 기록으로 바꾸고, /release 나 만료로 풀린다';
+COMMENT ON COLUMN coupon_apply_hold.discount_amount IS '/apply 가 확정한 할인액(원). /use 는 이 값으로 사용 기록을 남긴다 (플러그인이 보낸 금액을 믿지 않는다)';
+COMMENT ON COLUMN coupon_apply_hold.expires_at IS '이 시각이 지나면 한도 계산에서 뺀다. 지난 뒤 온 /use 도 주문이 이미 있어 기록한다';
+COMMENT ON COLUMN coupon_apply_hold.used_order_id IS '이 예약으로 만든 토스 주문 ID (/use 가 채운다)';
+COMMENT ON COLUMN coupon_apply_hold.released_at IS '주문을 만들지 못해 플러그인이 푼 시각 (/release)';
 
 -- ----------------------------------------------------------------------
 -- schedule: 운영 일정 (행사 API 수집·사장님 직접 입력). 2주 범위 밖 → 3주차

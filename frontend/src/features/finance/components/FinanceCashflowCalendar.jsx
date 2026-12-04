@@ -56,19 +56,19 @@ export default function FinanceCashflowCalendar() {
             const day = days.get(date)
             const known = cashflowDayKnown(day)
             const label = known ? `입금 ${formatCashflowAmount(day.inAmount)}, 출금 ${formatCashflowAmount(day.outAmount)}` : cashflowDayLabel({ date }, data)
-            return <button key={date} type="button" onClick={(event) => { trigger.current = event.currentTarget; setSelected(date) }} aria-label={`${formatCalendarDate(date)} ${label} 상세`} aria-current={date === today ? 'date' : undefined}
+            return <button key={date} type="button" onClick={(event) => { trigger.current = event.currentTarget; setSelected(date) }} aria-label={`${formatCalendarDate(date)} ${label} 상세`} title={label} aria-current={date === today ? 'date' : undefined}
               className={`flex min-h-[86px] min-w-0 flex-col items-center gap-1 rounded-lg px-0.5 py-2 text-[10px] sm:min-h-24 sm:text-caption focus-visible:outline-2 focus-visible:outline-woori-blue ${date === today ? 'bg-woori-tint ring-1 ring-inset ring-woori-blue' : 'bg-surface-muted/60 hover:bg-woori-tint'}`}>
               <span className={`mb-1 text-label font-bold ${date === today ? 'text-woori-deep' : 'text-ink'}`}>{Number(date.slice(-2))}</span>
               {!known ? <span className="text-ink-mute">—</span> : <>
-                {day.inAmount > 0 && <span className="num whitespace-nowrap text-woori-deep">{financeCalendarAmount(day.inAmount, 'IN')}</span>}
-                {day.outAmount > 0 && <span className="num whitespace-nowrap text-danger">{financeCalendarAmount(day.outAmount, 'OUT')}</span>}
+                {day.inAmount > 0 && <span className="num w-full text-center text-[9px] leading-snug text-woori-deep [overflow-wrap:anywhere] min-[360px]:text-[10px] sm:text-caption">{financeCalendarAmount(day.inAmount, 'IN')}</span>}
+                {day.outAmount > 0 && <span className="num w-full text-center text-[9px] leading-snug text-danger [overflow-wrap:anywhere] min-[360px]:text-[10px] sm:text-caption">{financeCalendarAmount(day.outAmount, 'OUT')}</span>}
                 {Number(day.inAmount) === 0 && Number(day.outAmount) === 0 && <span className="text-ink-sub">0</span>}
               </>}
             </button>
           })}
         </div>
       </div>
-      <P small tone="mute">날짜를 누르면 거래 내역을 볼 수 있어요. 0은 받은 범위 안에서 거래가 없는 날, —는 미수신·확인 불가인 날이에요. 큰 금액은 만원 단위로 표시해요.</P>
+      <P small tone="mute">10만원 이상은 만·억·조·경 단위로 반올림해 표시해요. 날짜를 누르면 정확한 금액과 거래 내역을 볼 수 있어요. 0은 받은 범위 안에서 거래가 없는 날, —는 미수신·확인 불가인 날이에요.</P>
       <p className="text-caption text-ink-sub">마지막 금융 기록 수신 · {formatCashflowSyncedAt(data.syncedUntil)}</p>
     </>}
     <Sheet open={Boolean(detail)} onOpenChange={(open) => { if (!open) close() }} title={detail ? `${formatCalendarDate(detail.date)} 자금 내역` : '자금 내역'} description="금융 거래일 기준 · 서버에 저장된 입출금 내역이에요.">

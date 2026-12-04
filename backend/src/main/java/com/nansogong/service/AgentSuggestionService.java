@@ -12,6 +12,7 @@ import com.nansogong.model.SuggestionUrgency;
 import com.nansogong.repository.AgentJobRepository;
 import com.nansogong.repository.SuggestionRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -64,6 +65,8 @@ public class AgentSuggestionService {
     private final StoreService storeService;
     private final RecipeDraftService recipeDraftService;   // 메뉴 도메인은 service 로만 (신메뉴 제안 저장 전 확인)
     private final MenuImproveCheckService menuImproveCheckService;   // 메뉴 개선 추천 제안 저장 전 확인 (#185)
+    // 발주 제안 저장 전 확인 (#305). 발주는 service 로만. 순환(재고 → 메뉴 원가 → 레시피 → 이 클래스 → 발주 필요량 → 재고)을 피해 쓸 때 꺼낸다
+    private final ObjectProvider<PurchasePlanService> purchasePlanService;
 
     /**
      * 다른 도메인이 저장 결과에 제안을 연결하기 전에 확인한다 (#83 레시피 저장). 트랜잭션은 부르는 쪽에 묶인다.
@@ -183,6 +186,11 @@ public class AgentSuggestionService {
         if (job.getJobType() == AgentJobType.MENU_IMPROVE_SUGGEST) {
             // 작업의 메뉴와 같은지 · 개선 방향 · 새 이름 중복 (#185). Python 이 먼저 고치고, 여기는 마지막 안전장치
             menuImproveCheckService.checkSuggestion(job.getStoreId(), AgentJobService.menuIdOf(job), request.payload());
+        }
+        if (job.getJobType() == AgentJobType.PURCHASE_SUGGEST) {
+            // 발주 계획을 다시 검증하고 줄 금액 · 총액이 서버 계산과 같은지 (#305). 검증 실패 계획은 승인할 수 있는 제안이 되면 안 된다
+            AgentJobService.PurchaseTarget target = AgentJobService.purchaseTargetOf(job);
+            purchasePlanService.getObject().checkSuggestion(job.getId(), job.getStoreId(), target.supplierId(), target.itemIds(), request.payload());
         }
 
         Long storeId = job.getStoreId();
@@ -319,6 +327,17 @@ public class AgentSuggestionService {
     public Optional<Long> latestDecidedId(Long storeId, SuggestionType type) {
         return suggestionRepository.findFirstByStoreIdAndSuggestionTypeAndStatusInOrderByIdDesc(storeId, type,
                         EnumSet.of(SuggestionStatus.APPROVED, SuggestionStatus.REJECTED))
+                .map(Suggestion::getId);
+    }
+
+    /**
+     * 업무 키가 workflowKeyPrefix 로 시작하는 제안 가운데 가장 최근에 결정된(승인 · 반려) 번호. 없으면 빈 값.
+     * 발주 제안은 거래처마다 업무 키를 따로 세운다 (purchase:store:{매장}:supplier:{거래처}:, #305). 매장 권한은 부르는 쪽이 확인한다
+     */
+    @Transactional(readOnly = true)
+    public Optional<Long> latestDecidedId(Long storeId, SuggestionType type, String workflowKeyPrefix) {
+        return suggestionRepository.findFirstByStoreIdAndSuggestionTypeAndStatusInAndWorkflowKeyStartingWithOrderByIdDesc(storeId, type,
+                        EnumSet.of(SuggestionStatus.APPROVED, SuggestionStatus.REJECTED), workflowKeyPrefix)
                 .map(Suggestion::getId);
     }
 

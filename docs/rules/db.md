@@ -1,6 +1,6 @@
 # DB 규칙
 
-PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추측하지 말고 [전체 표 구조](../pjt_source/store-agent-db.sql)를 봅니다. 32개 표의 현재 스키마입니다. 처음 27개 표는 `V202611241000__create_store_agent_schema.sql`, 그 뒤 변경은 이후 마이그레이션(`V202611261001` 사업자번호 UQ, `V202611262100` `ai_job`, `V202611271730` 제안 버전 UQ, `V202611302100` 비용 재시도·처리 이력 및 `expense_confirmation`, `V202611302200` 메뉴 카테고리 · 시즌 · 삭제 · 가격 기록, `V202611302300` 메뉴 설정, `V202612011150` 수요 예측 `data_as_of` · UQ, `V202612011700` 수요 예측 실행 확인 인덱스, `V202612011400` 그룹별 목표 원가율 · 메뉴 개선 추천 작업 종류)에 있습니다. 설명은 [표 설계 설명](../pjt_source/store-agent-db-desc.md)에 있습니다.
+PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추측하지 말고 [전체 표 구조](../pjt_source/store-agent-db.sql)를 봅니다. 33개 표의 현재 스키마입니다. 처음 27개 표는 `V202611241000__create_store_agent_schema.sql`, 그 뒤 변경은 이후 마이그레이션(`V202611261001` 사업자번호 UQ, `V202611262100` `ai_job`, `V202611271730` 제안 버전 UQ, `V202611302100` 비용 재시도·처리 이력 및 `expense_confirmation`, `V202611302200` 메뉴 카테고리 · 시즌 · 삭제 · 가격 기록, `V202611302300` 메뉴 설정, `V202612011150` 수요 예측 `data_as_of` · UQ, `V202612011700` 수요 예측 실행 확인 인덱스, `V202612011400` 그룹별 목표 원가율 · 메뉴 개선 추천 작업 종류, `V202612031150` 품목 부족 기준 설정 칸, `V202612031258` 재고 장부 매장 · 발생 시각 인덱스, `V202612041500` 연동 POS 플러그인 키, `V202612041510` 쿠폰 적용 예약 `coupon_apply_hold`)에 있습니다. 설명은 [표 설계 설명](../pjt_source/store-agent-db-desc.md)에 있습니다.
 
 - 업무 규칙(차감 계산 · 결제 상태 전이 등)은 [도메인 규칙](domain.md)에 씁니다.
 - AI 작업 상태 저장 방식은 [AI 규칙](ai.md#상태-저장--재개)에 씁니다.
@@ -66,6 +66,7 @@ PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추�
 - `item.unit` 값은 `G` · `ML` · `EA` 3개뿐이다.
 - `item.pack_size` 는 구매 단위 1개가 관리 단위로 얼마인지를 담는다 (원두 1봉 = `1000` G).
 - 단가는 항상 **관리 단위 1당 가격**이다 (원두 1g당 25원). 단가 이력은 `item_cost`, 현재 단가 캐시는 `item.unit_cost` 에 둔다.
+- 부족 기준(발주 검토 기준) 칸 (#327): `item.reorder_point` 는 **최종 기준**이다. `reorder_mode`(`AUTO` · `MANUAL`, 기본 `AUTO`) · `reorder_buffer_days`(`SMALLINT` 0 ~ 7, 기본 1) · `manual_reorder_point`(`DECIMAL(19,3)`, `MANUAL` 일 때만 있음 — CHECK `ck_item_reorder_manual`). 자동값은 `policy_basis.autoReorderPoint` 에 둔다. `expected_daily_use`(`DECIMAL(19,3)`, 0 보다 큼 — CHECK `ck_item_expected_daily_use`, NULL 이면 모름)는 판매 기록 7일 미만 품목의 자동값에 쓰는 사장님 하루 예상 사용량이다. 계산 · 우선순위는 [domain.md 재고 계산](domain.md#재고-계산) 17 · 18. 메뉴 쪽 `menu.expected_daily_sales`(`INTEGER`, 0 보다 큼 — CHECK `ck_menu_expected_daily_sales`, NULL 이면 모름)는 예측 없는 신메뉴 몫을 채울 때 쓰는 하루 예상 판매량(개 · 잔)이다.
 - `integration` 칸
   - 계약 칸: `store_id`, `provider` (`TOSS_PLACE` · `OPEN_BANKING` · `SUPPLIER`), `status`, `external_store_id`, `auth_ref`, `last_synced_at`, `last_error`, `sync_state.order.completeThrough`
   - `sync_state`는 JSON 객체다. 판매 완료일은 `{"order":{"completeThrough":"YYYY-MM-DD"}}` 모양의 한국 날짜 문자열로 저장한다 (#296). 없으면 완료일 미확인이다. 기존의 다른 종류·키는 보존한다. 조회·기록 규칙은 [판매 수집 완료일](domain.md#판매-수집-완료일)에 있다. 기존 JSONB 칸을 매핑하므로 표 구조 변경은 없다.
@@ -128,8 +129,8 @@ POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통�
 | `purchase_order.paid_amount` · `paid_at` | `DECIMAL(19,2)` · `TIMESTAMPTZ` | 결제 완료가 확인된 금액 · 시각 |
 | `purchase_order_item.product_options` | JSONB | 주문할 때 선택한 상품 옵션 사본 (옵션 코드, 용량, 묶음 구성, 냉장 · 멸균) |
 | `suggestion.generation_context` | JSONB | 승인 **전** 제안을 만드는 동안의 진행 · 복구 정보 (작업 참조와 생성 요약) |
-| `execution.runtime_context` | JSONB | 승인 **후** 외부 실행의 진행 · 복구 정보. 쿠폰 POS 등록(#227): `checkCount`(결과 확인 중 조회 횟수) · `retryable`(`false` 면 다시 보내도 같은 결과인 실패 — 기간 만료 · 조건 변경) |
-| `execution.exec_status` | `WAITING_AUTH` (인증 대기) · `CHECKING` (외부 결과 확인 중) 포함 | 실행 상태 |
+| `execution.runtime_context` | JSONB | 승인 **후** 외부 실행의 진행 · 복구 정보. 쿠폰 POS 반영(#227 · #393): `retryable`(`false` 면 다시 보내도 같은 결과인 실패 — 기간 만료 · 조건 변경). `checkCount` 는 예전 POS 등록 결과 확인 방식에서만 썼다 |
+| `execution.exec_status` | `WAITING_AUTH` (인증 대기) · `CHECKING` (외부 결과 확인 중) 포함 | 실행 상태. 쿠폰 POS 반영(`COUPON_CREATE`)의 `CHECKING` 은 **POS 플러그인이 받아 가기를 기다림**이다 (#393) |
 | `execution.operation` | `PURCHASE_ORDER_SEND` · `COUPON_CREATE` · `COUPON_UPDATE` | 지금 지원하는 실행 종류 |
 
 - 새 칸을 만들지 않고 기존 칸을 쓴다.
@@ -150,7 +151,7 @@ POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통�
 - `suggestion` · `execution` 에는 `lease_owner` · `lease_expires_at` 칸이 없다. 여러 워커 처리 · 장애 후 자동 인계를 만들 때만 따로 검토한다. 없는 칸을 있다고 가정하지 않는다. AI 작업 단위의 처리 기한은 `ai_job.expires_at` 이 맡는다 ([AI 작업 기록](#ai-작업-기록-ai_job)).
 - `approval` 은 결정마다 한 행이다 (보류 뒤 승인이면 두 행). 승인일 때만 `approved_scope` 에 그 버전의 `payload` 사본을 둔다. Java: `Approval` · `ApprovalDecision` (#226)
 - `execution` Java: `Execution` · `ExecutionOperation` · `ExecutionStatus` (`WAITING_AUTH` · `CHECKING` 포함). 쿠폰 POS 등록의 `idempotency_key` 는 `COUPON_CREATE:{업무 키}` 다 (승인한 업무당 하나, #226).
-- 쿠폰 POS 등록 실행 (#227): `PENDING` → 잡을 때 `RUNNING`(`executed_at`) → 결과에 따라 `SUCCEEDED`(`external_ref` = POS 쿠폰 코드 · `resolved_at`) · `FAILED`(`error_msg` · `resolved_at`) · `CHECKING`(`error_msg`, 조회마다 `last_checked_at` · `runtime_context.checkCount`). 재시도는 같은 행을 `PENDING` 으로 되돌린다 (같은 키).
+- 쿠폰 POS 반영 실행 (#227 · #393): `PENDING` → 잡을 때 `RUNNING`(`executed_at`) → 보내기 직전 확인을 통과하면 `CHECKING`(플러그인 대기, `error_msg` 에 안내) → 플러그인이 받아 가면 `SUCCEEDED`(`external_ref` = `NSG-{couponId}` · `resolved_at`). 막히거나 기다리는 사이 운영 기간이 끝나면 `FAILED`(`error_msg` · `resolved_at`). 재시도는 같은 행을 `PENDING` 으로 되돌린다 (같은 키).
   - **`scope_check` 는 보내기 직전에 꼭 남긴다**: `{ checkedAt, valid, issues: [{ code, menuId, message }] }` (승인 때와 같은 현재 조건 재검증, 자기 쿠폰은 뺀다). 조건을 읽을 수 없으면 `{ valid: false, reason: "UNREADABLE_CONDITION" }`. 기간 만료로 막히면 재검증 전이라 남지 않는다
   - 결과 반영은 행을 잠근 뒤 아직 `RUNNING` · `CHECKING` 일 때만 한다 (서버 여러 대 · 늦은 회차가 끝난 결과를 덮지 않게)
 
@@ -159,6 +160,7 @@ POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통�
 - `coupon_redemption`은 기존 표를 읽기만 한다. `integration_id` · `external_event_id` 유일 키는 재전송 기준이고, `original_coupon_redemption_id`는 취소/환불의 원 사용 기록이다. 의미와 집계는 [쿠폰 업무 규칙](domain.md#쿠폰)을 따른다.
 - nullable인 coupon_id(쿠폰 매칭 전) · sales_order_id(주문 연결 미확보) · order_amount를 0이나 임의의 참조로 채우지 않는다. 쿠폰의 매장 · POS 연동 · POS 코드와 기록의 범위를 함께 확인한다.
 - 현재 사용 장부에는 수집 완료 범위나 실제/데모를 보증하는 칸 계약이 없다. 일반 판매의 동기화 시각을 쿠폰 장부의 완료 시각으로 사용하지 않는다. 스키마·기존 마이그레이션은 변경하지 않는다.
+- 쿠폰 적용 예약 `coupon_apply_hold` (#393): 토스 POS 플러그인 `/apply` 가 사용 한도 1회분을 잡는 행. 잡힌 것 = `used_order_id` · `released_at` 이 비어 있고 `expires_at`(5분) 전. `/use` 가 `used_order_id` 를, `/release` 가 `released_at` 을 채운다 (둘 다 채울 수 없다). 한도를 볼 때는 쿠폰 행을 먼저 잠근다.
 
 ## AI 작업 기록 (`ai_job`)
 

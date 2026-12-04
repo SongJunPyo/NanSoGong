@@ -28,7 +28,8 @@ public class CouponUsageCalculator {
             }
             if (r.eventType().equals("USE")) {
                 useEvents++;
-                if (r.salesOrderId() == null) { reasons.add("ORDER_LINK_MISSING"); invalid = true; }
+                // POS 플러그인 사용(#393)은 토스 주문 하나에 한 번만 남아 판매 주문이 아직 연결되지 않아도 주문이 정해져 있다
+                if (r.salesOrderId() == null && !r.pluginOrder()) { reasons.add("ORDER_LINK_MISSING"); invalid = true; }
                 if (r.originalRedemptionId() != null || r.discountAmount().signum() < 0 || (r.orderAmount() != null && r.orderAmount().signum() < 0)) {
                     reasons.add("INVALID_USE_RECORD"); invalid = true;
                 }

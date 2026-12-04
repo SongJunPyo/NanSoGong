@@ -4,7 +4,7 @@ package com.nansogong.model;
  * 쿠폰 사전 점검 · 조건 검증 실패 코드 (contracts/coupon-suggest/README.md). 제안 evidence.issues 에 그대로 남는다.
  * 사전 점검: NO_COUPON_SETTINGS · COST_UNKNOWN · NO_DISCOUNTABLE_MENU · NO_SALES_DATA
  * 검증: UNKNOWN_MENU · PAST_PERIOD · DISCOUNT_EXCEEDS_PRICE · OVER_BUDGET · BUDGET_UNKNOWN · LOW_MARGIN · PERIOD_CONFLICT · EXCLUDED_MENU · EXCLUDED_TIME · STOCK_CONFLICT · COST_UNKNOWN · NO_COUPON_SETTINGS
- * STOCK_CONFLICT 는 재고 충돌 정의가 정해질 때까지 내보내지 않는다
+ * STOCK_CONFLICT = 대상 메뉴의 레시피 재료 중 재고가 부족(SHORTAGE) · 확인 필요(CHECK_NEEDED)인 재료가 있음. 부족은 입고 예정을 더해도 부족할 때만 (보내기 직전 재검증에서는 보지 않는다)
  */
 public enum CouponIssueCode {
     NO_COUPON_SETTINGS, COST_UNKNOWN, NO_DISCOUNTABLE_MENU, NO_SALES_DATA,

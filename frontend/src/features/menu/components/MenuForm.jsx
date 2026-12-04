@@ -108,6 +108,11 @@ function MenuFormBody({ initial, categories: list, initialRows, defaultCategory 
       </div>
       <CategoryCreator onAdded={(name) => set('category', name)} />
       {category?.seasonal && <fieldset className="rounded-input bg-woori-tint p-3"><legend className="px-1 text-caption font-bold text-woori-deep">시즌 판매 기간 *</legend><div className="grid grid-cols-2 gap-3">{[['seasonStartMonth', '시작 월'], ['seasonEndMonth', '종료 월']].map(([key, label]) => <MenuSelect key={key} label={label} value={draft[key]} onChange={(event) => set(key, Number(event.target.value))}>{Array.from({ length: 12 }, (_, index) => <option key={index} value={index + 1}>{index + 1}월</option>)}</MenuSelect>)}</div><p className="mt-2 text-caption text-ink-sub">12월~4월처럼 해를 넘기는 기간도 설정할 수 있어요. 기간 밖에는 시즌 외로 표시돼요.</p></fieldset>}
+      <div className="flex flex-col gap-1">
+        <MenuTextField label="하루 예상 판매량 (선택)" inputMode="numeric" value={draft.expectedDailySales ?? ''} maxLength={6}
+          onChange={(event) => { if (/^\d*$/.test(event.target.value)) set('expectedDailySales', event.target.value) }} placeholder="예: 15" />
+        <p className="text-caption text-ink-sub">하루에 몇 개 · 몇 잔 팔 것 같은지 넣어 주세요. 판매 기록이 쌓이기 전에 재료 부족 기준을 계산할 때 써요.</p>
+      </div>
       <fieldset><legend className="mb-2 text-caption font-medium text-ink-sub">사이즈 (선택 · 복수 선택)</legend><div className="flex flex-wrap gap-3">{SIZES.map((size) => <label key={size.value} className="flex min-h-11 items-center gap-2 rounded-lg bg-surface-muted px-3 py-2 text-label text-ink"><input type="checkbox" checked={draft.sizes.includes(size.value)} onChange={() => toggle('sizes', size.value)} className="accent-woori-deep" />{size.label}</label>)}</div></fieldset>
       <fieldset><legend className="mb-2 text-caption font-medium text-ink-sub">HOT / ICE (선택 · 복수 선택)</legend><div className="flex gap-3">{TEMPERATURES.map((temperature) => <label key={temperature} className="flex min-h-11 items-center gap-2 rounded-lg bg-surface-muted px-3 py-2 text-label text-ink"><input type="checkbox" checked={draft.temperatures.includes(temperature)} onChange={() => toggle('temperatures', temperature)} className="accent-woori-deep" />{temperature}</label>)}</div><p className="mt-2 text-caption text-ink-sub">지원 온도 정보예요. POS 메뉴 연결은 바뀌지 않아요.</p></fieldset>
 

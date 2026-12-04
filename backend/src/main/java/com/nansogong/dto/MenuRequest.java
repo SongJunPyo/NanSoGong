@@ -20,6 +20,7 @@ import java.util.List;
  * @param seasonEndMonth   판매 종료 월 (1~12). 시작 월보다 작으면 해를 넘긴다 (12월~4월)
  * @param sizes            판매 사이즈 (없으면 빈 목록). 같은 값은 한 번만 저장한다
  * @param temperatures     지원 온도 (없으면 빈 목록)
+ * @param expectedDailySales 하루 예상 판매량 (개 · 잔, 1 ~ 100000). 예측 없는 신메뉴의 재고 부족 기준에 쓴다 (#327 후속). 비우면 지운다
  */
 public record MenuRequest(
         @NotBlank @Size(max = 100) String name,
@@ -29,8 +30,15 @@ public record MenuRequest(
         @Min(1) @Max(12) Integer seasonStartMonth,
         @Min(1) @Max(12) Integer seasonEndMonth,
         List<@NotNull MenuSize> sizes,
-        List<@NotNull MenuTemperature> temperatures
+        List<@NotNull MenuTemperature> temperatures,
+        @Positive @Max(100000) Integer expectedDailySales
 ) {
+    /** 하루 예상 판매량 없이 */
+    public MenuRequest(String name, String category, BigDecimal price, String spec, Integer seasonStartMonth, Integer seasonEndMonth,
+                       List<MenuSize> sizes, List<MenuTemperature> temperatures) {
+        this(name, category, price, spec, seasonStartMonth, seasonEndMonth, sizes, temperatures, null);
+    }
+
     /** 시즌 · 사이즈 · 온도 없이 (POS 메뉴 수정 등) */
     public MenuRequest(String name, String category, BigDecimal price, String spec) {
         this(name, category, price, spec, null, null, List.of(), List.of());
