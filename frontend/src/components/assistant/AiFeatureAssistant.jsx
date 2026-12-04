@@ -2,6 +2,7 @@ import { useEffect, useId, useReducer, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { ArrowRight, BarChart3, ChefHat, ClipboardList, Sparkles, Ticket, X } from 'lucide-react'
 import mascot from '@/assets/ai-assistant-mascot.png'
+import mobileMascot from '@/assets/ai-assistant-mobile-sticker.png'
 import { useAiAssistantStore } from '@/store/useAiAssistantStore'
 import { AI_FEATURES, assistantFeature, assistantReducer, initialAssistantState } from './assistantModel'
 import useAssistantPosition from './useAssistantPosition'
@@ -112,7 +113,10 @@ export default function AiFeatureAssistant() {
     </section>}
     <button ref={trigger} type="button" aria-label={isBubbleOpen && mode !== 'welcome' ? 'AI 기능 도우미 접기' : 'AI 기능 도우미 열기'} aria-expanded={isBubbleOpen} aria-controls={isBubbleOpen ? panelId : undefined}
       onClick={() => { isBubbleOpen ? mode === 'welcome' ? dispatch({ type: 'PICKER' }) : close() : dispatch({ type: 'OPEN', pathname: location.pathname }) }} className="assistant-mascot">
-      <span className="assistant-mascot-picture"><img src={mascot} alt="" width="1200" height="896" className="assistant-mascot-image" draggable="false" /></span>
+      <picture className="assistant-mascot-picture">
+        <source media="(max-width: 1023px)" srcSet={mobileMascot} />
+        <img src={mascot} alt="" width="1200" height="896" className="assistant-mascot-image" draggable="false" />
+      </picture>
       <span className="assistant-mascot-label">AI 도우미</span>
     </button>
   </div>
