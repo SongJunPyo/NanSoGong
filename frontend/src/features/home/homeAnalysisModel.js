@@ -28,25 +28,31 @@ export function nextWatchedJobId(watchedJobId, { runningJobId, settledJobId }) {
 /**
  * 화면에 보일 상태 하나로 정리한다.
  * section = 홈 브리핑의 aiAnalysis ({ available, data, error }). job = 지켜보는 작업의 최신 조회 값.
- * - kind: 'loading' | 'error' (브리핑 · AI 칸 조회 실패) | 'empty' (결과 없음) | 'result'
+ * - kind: 'loading' | 'error' (브리핑 · AI 칸 조회 실패. retryable = 브리핑 자체 실패라 다시 불러올 수 있음) | 'empty' (결과 없음) | 'result'
  * - running: 진행 중 작업 / lost: 진행 상태를 확인하지 못한 문구 (조회 실패 · 기다린 시간 초과, 이때는 진행 중으로 보지 않는다)
+ * - busy: 시작 요청 중(starting) · 진행 중 · 끝났지만 브리핑을 아직 다시 읽지 못함(settling). 이때는 결과 · 버튼 대신 진행 그림만 보인다
+ *   (settling 을 빼면 끝난 순간 옛 브리핑으로 '결과 없음' · 분석 시작이 잠깐 보여 다시 분석이 한 번 더 돌 수 있다. PR #431 리뷰)
  * - failure: 시작 요청 실패 문구 또는 오늘 실패한 작업(failedJob) 문구. 새 결과가 없으면 이전 결과와 함께 보인다
+ * - refresh: 버튼이 강제로 새 작업을 만들지(?refresh=true). 서버 값(결과 · failedJob)으로만 정한다.
+ *   시작 요청 오류는 응답만 끊겼을 수도 있어 근거로 쓰지 않는다 (결과가 없으면 refresh=false 라 오늘 작업이 있으면 서버가 새로 만들지 않는다)
  */
-export function homeAnalysisView({ section, pending, error, job, jobError, overdue, startError }) {
+export function homeAnalysisView({ section, pending, error, job, jobError, overdue, startError, starting = false, settling = false }) {
   if (pending) return { kind: 'loading' }
-  if (error) return { kind: 'error', message: error.message }
-  if (!section?.available) return { kind: 'error', message: section?.error?.message ?? 'AI 운영 분석을 불러오지 못했어요.' }
+  if (error) return { kind: 'error', message: error.message, retryable: true }
+  if (!section?.available) return { kind: 'error', message: section?.error?.message ?? 'AI 운영 분석을 불러오지 못했어요.', retryable: false }
   const data = section.data ?? {}
   const active = isRunning(job) ? job : !job && isRunning(data.runningJob) ? data.runningJob : null
   const lost = !active ? ''
     : overdue ? active.status === 'PENDING' ? '아직 분석이 시작되지 않았어요. 진행 상태를 다시 확인해 주세요.' : '분석이 예상보다 오래 걸려 진행 상태를 확인하지 못했어요.'
-      : jobError ? '진행 상태를 확인하지 못했어요.' : ''
+      : jobError ? jobError.message || '진행 상태를 확인하지 못했어요.' : ''
   const running = lost ? null : active
   const finishedJob = job && !isRunning(job) && job.status !== 'SUCCEEDED' ? job : null
   const failure = startError ? startError.message
     : running ? '' : data.failedJob ? jobFailureMessage(data.failedJob) : finishedJob ? jobFailureMessage(finishedJob) : ''
   const base = {
     running, lost, failure,
+    busy: Boolean(starting || running || settling),
+    refresh: Boolean(data.result || data.failedJob),
     stale: Boolean(data.result && data.stale), staleReason: data.result ? data.staleReason ?? null : null,
     businessDate: data.businessDate ?? null,
   }
@@ -54,11 +60,22 @@ export function homeAnalysisView({ section, pending, error, job, jobError, overd
   return { ...base, kind: 'result', result: data.result, finishedAt: data.resultFinishedAt ?? null }
 }
 
-/** 다시 분석(또는 처음 분석) 버튼을 보여 줄지: 진행 중이 아니고 결과가 없거나 · 오래됐거나 · 실패했거나 · 진행 상태를 놓쳤을 때 */
+/**
+ * 분석 시작 · 다시 분석 버튼을 보여 줄지: 진행 중이 아니고 결과가 없거나 · 오래됐거나 · 실패했을 때.
+ * 진행 상태를 놓쳤으면(lost) '다시 확인'만 둔다: 그 작업이 막 끝났다면 강제 다시 분석이 한 번 더 돌 수 있다 (PR #431 리뷰).
+ * 서버에서 정말 멈춘 작업은 기한이 지나면 실패(TIMED_OUT)로 바뀌어 다시 확인 뒤 버튼이 나온다
+ */
 export function canRequestAnalysis(view) {
   if (view.kind !== 'result' && view.kind !== 'empty') return false
-  if (view.running) return false
-  return view.kind === 'empty' || view.stale || Boolean(view.failure) || Boolean(view.lost)
+  if (view.busy || view.lost) return false
+  return view.kind === 'empty' || view.stale || Boolean(view.failure)
+}
+
+/** 화면 읽기 프로그램에 알릴 짧은 문구 (분석 내용 전체를 다시 읽히지 않는다) */
+export function analysisAnnouncement(view) {
+  if (view.busy || view.kind === 'loading' || view.kind === 'error') return ''
+  if (view.failure) return ''   // 실패 문구는 role="alert" 로 이미 알린다
+  return view.kind === 'result' ? 'AI 운영 분석 결과를 보여 드려요.' : '아직 오늘의 AI 운영 분석 결과가 없어요.'
 }
 
 export function jobProgressLabel(job) {
@@ -111,17 +128,19 @@ export const missingLabel = (code) => MISSING_LABEL[code] ?? code
 export const labelOf = (labels, code) => (code ? labels[code] ?? code : '')
 
 /**
- * 제안 검토 화면 주소. 쿠폰은 추천 상세(주소의 id = 제안 번호), 메뉴는 추천 화면의 검토 창(`?suggestionId=`, 판매 분석과 같은 주소),
- * 발주 화면은 제안 번호를 받지 않아 첫 쪽으로 간다.
+ * 제안 검토 화면 주소. 쿠폰은 추천 상세(주소의 id = 제안 번호), 메뉴는 추천 화면의 검토 창(`?suggestionId=`, 판매 분석과 같은 주소).
+ * 발주는 서버 제안을 보여 주는 검토 화면이 아직 없어(`/orders/recommendation` 은 목업 자료) 링크를 만들지 않는다 (PR #431 리뷰).
  * 이동만 하고 승인 · 실행은 각 화면에서 사장님이 한다. 가리키는 제안이 없으면 null
  */
 export function suggestionLink(type, suggestionId) {
   if (!suggestionId) return null
   if (type === 'COUPON') return `/promotions/${encodeURIComponent(suggestionId)}`
-  if (type === 'PURCHASE') return '/orders/recommendation'
   if (type === 'MENU') return `/menu/recommendations?suggestionId=${encodeURIComponent(suggestionId)}`
   return null
 }
+
+/** 링크가 없는 제안에 붙일 안내 (발주만. 그 밖에는 빈 문자열) */
+export const suggestionLinkNote = (type) => (type === 'PURCHASE' ? '발주 검토 화면은 준비 중이에요' : '')
 
 /**
  * 제안 충돌은 제안 번호만 준다 (유형 없음). 받아 둔 결정 대기 제안 목록에서 유형을 찾는다.

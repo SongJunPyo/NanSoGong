@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { canRequestAnalysis, homeAnalysisView, jobFailureMessage, missingLabel, nextWatchedJobId, staleMessage, suggestionLink, suggestionTypes, topTasks } from './homeAnalysisModel.js'
+import { analysisAnnouncement, canRequestAnalysis, homeAnalysisView, jobFailureMessage, missingLabel, nextWatchedJobId, staleMessage, suggestionLink, suggestionLinkNote, suggestionTypes, topTasks } from './homeAnalysisModel.js'
 
 const result = {
   dataAsOf: '2026-12-04T14:07:25+09:00', businessDate: '2026-12-04', summary: ['발주 제안 1건이 결정을 기다려요'],
@@ -12,9 +12,9 @@ const section = (data) => ({ available: true, data: { businessDate: '2026-12-04'
 
 test('조회 중 · 브리핑 실패 · AI 칸만 실패를 나눈다', () => {
   assert.equal(homeAnalysisView({ pending: true }).kind, 'loading')
-  assert.deepEqual(homeAnalysisView({ error: new Error('서버 오류') }), { kind: 'error', message: '서버 오류' })
+  assert.deepEqual(homeAnalysisView({ error: new Error('서버 오류') }), { kind: 'error', message: '서버 오류', retryable: true })
   const unavailable = homeAnalysisView({ section: { available: false, error: { code: 'HOME_AI_ANALYSIS_UNAVAILABLE', message: 'AI 분석을 불러오지 못했어요' } } })
-  assert.deepEqual(unavailable, { kind: 'error', message: 'AI 분석을 불러오지 못했어요' })
+  assert.deepEqual(unavailable, { kind: 'error', message: 'AI 분석을 불러오지 못했어요', retryable: false })
 })
 
 test('결과 없음 · 진행 중 · 결과를 서버 값 그대로 보여 주고 결과가 있으면 다시 분석 버튼을 두지 않는다', () => {
@@ -55,14 +55,22 @@ test('지켜본 작업을 확인하지 못하면 진행 중으로 보지 않는�
   const lost = homeAnalysisView({ section: section({ runningJob: job }), job, overdue: true })
   assert.equal(lost.running, null)
   assert.match(lost.lost, /오래 걸려/)
-  assert.equal(canRequestAnalysis(lost), true)
+  // 놓친 작업이 막 끝났을 수 있어 강제 다시 분석 대신 '다시 확인'만 둔다
+  assert.equal(canRequestAnalysis(lost), false)
+  assert.equal(canRequestAnalysis(homeAnalysisView({ section: section({ result, runningJob: job }), job, overdue: true })), false)
+  // 조회 오류는 서버 문구 그대로, 없으면 기본 문구
+  assert.equal(homeAnalysisView({ section: section({ runningJob: job }), job, jobError: new Error('이 매장에 접근할 수 없어요.') }).lost, '이 매장에 접근할 수 없어요.')
+  assert.equal(homeAnalysisView({ section: section({ runningJob: job }), job, jobError: new Error('') }).lost, '진행 상태를 확인하지 못했어요.')
   const finished = homeAnalysisView({ section: section({}), job: { jobId: 5, status: 'FAILED', errorCode: 'GENERATION_FAILED' } })
   assert.match(finished.failure, /만들지 못했어요/)
 })
 
 test('제안 링크는 유형별 검토 화면으로만 가고 가리키는 제안이 없으면 null', () => {
   assert.equal(suggestionLink('COUPON', 7), '/promotions/7')
-  assert.equal(suggestionLink('PURCHASE', 7), '/orders/recommendation')
+  // 발주는 서버 제안 검토 화면이 없어(목업 화면) 링크 없이 안내만
+  assert.equal(suggestionLink('PURCHASE', 7), null)
+  assert.match(suggestionLinkNote('PURCHASE'), /준비 중/)
+  assert.equal(suggestionLinkNote('COUPON'), '')
   assert.equal(suggestionLink('MENU', 7), '/menu/recommendations?suggestionId=7')
   assert.equal(suggestionLink('RECEIVING', null), null)
   assert.equal(suggestionLink(undefined, 7), null)
@@ -90,4 +98,35 @@ test('부족한 자료 · 할 일 자르기', () => {
   assert.equal(missingLabel('NEW_CODE'), 'NEW_CODE')
   assert.equal(topTasks(result, 1).length, 1)
   assert.deepEqual(topTasks(null, 3), [])
+})
+
+test('작업이 끝났지만 브리핑을 아직 다시 읽지 못했으면 진행 중으로 두고 버튼을 보이지 않는다', () => {
+  // 옛 브리핑(결과 없음 · 진행 중 7) + 작업 7 은 이미 성공
+  const done = { jobId: 7, status: 'SUCCEEDED' }
+  const settling = homeAnalysisView({ section: section({ runningJob: { jobId: 7, status: 'RUNNING' } }), job: done, settling: true })
+  assert.equal(settling.busy, true)
+  assert.equal(canRequestAnalysis(settling), false)
+  // 오래된 결과가 있던 경우도 같다
+  assert.equal(canRequestAnalysis(homeAnalysisView({ section: section({ result, stale: true, staleReason: 'DATA_CHANGED' }), job: done, settling: true })), false)
+  // 다 읽으면 다시 계산
+  assert.equal(homeAnalysisView({ section: section({ result }) }).busy, false)
+  assert.equal(homeAnalysisView({ section: section({}), starting: true }).busy, true)
+})
+
+test('강제 새 작업(refresh)은 서버 값으로만 정하고 시작 요청 오류는 근거로 쓰지 않는다', () => {
+  assert.equal(homeAnalysisView({ section: section({}) }).refresh, false)
+  // 응답만 끊긴 시작 오류: 문구는 보이되 refresh=false (오늘 작업이 있으면 서버가 새로 만들지 않는다)
+  const lostResponse = homeAnalysisView({ section: section({}), startError: new Error('연결이 끊겼어요') })
+  assert.equal(lostResponse.failure, '연결이 끊겼어요')
+  assert.equal(lostResponse.refresh, false)
+  assert.equal(homeAnalysisView({ section: section({ failedJob: { jobId: 4, status: 'FAILED', errorCode: 'TIMED_OUT' } }) }).refresh, true)
+  assert.equal(homeAnalysisView({ section: section({ result, stale: true, staleReason: 'DATA_CHANGED' }) }).refresh, true)
+})
+
+test('화면 읽기 프로그램 알림은 완료 · 결과 없음만 짧게 (진행 중 · 실패 · 조회 실패는 각자 status · alert)', () => {
+  assert.match(analysisAnnouncement(homeAnalysisView({ section: section({ result }) })), /결과를 보여/)
+  assert.match(analysisAnnouncement(homeAnalysisView({ section: section({}) })), /결과가 없어요/)
+  assert.equal(analysisAnnouncement(homeAnalysisView({ section: section({}), starting: true })), '')
+  assert.equal(analysisAnnouncement(homeAnalysisView({ section: section({ failedJob: { jobId: 4, status: 'FAILED' } }) })), '')
+  assert.equal(analysisAnnouncement(homeAnalysisView({ pending: true })), '')
 })

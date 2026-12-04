@@ -4,7 +4,7 @@ import { useStoreSelection } from '@/store/useStoreSelection'
 import { useAuthStore } from '@/store/useAuthStore'
 import * as api from '@/api/home'
 import { getStore } from '@/api/store'
-import { homeQueryOptions, homeCalendarQueryOptions, homeLocalEventsKey, homeBriefingKey, homeAnalysisJobQueryOptions, homeSuggestionsQueryOptions } from './homeQueries'
+import { homeQueryOptions, homeCalendarQueryOptions, homeLocalEventsKey, homeBriefingKey, homeAnalysisJobQueryOptions, homeSuggestionsQueryOptions, withStartedAnalysis } from './homeQueries'
 import { HOME_ANALYSIS_JOB_FINISHED, HOME_ANALYSIS_JOB_WAIT_MS, HOME_ANALYSIS_PENDING_WAIT_MS, nextWatchedJobId } from './homeAnalysisModel'
 
 export function useHomeScope() {
@@ -36,13 +36,34 @@ export function useHomeAnalysis(briefing, { autoStart = false } = {}) {
   const [settledJobId, setSettledJobId] = useState(null)
   const jobId = nextWatchedJobId(watchedJobId, { runningJobId: data?.runningJob?.jobId ?? null, settledJobId })
   if (jobId !== watchedJobId) setWatchedJobId(jobId)
+  // 시작 응답은 브리핑 AI 칸과 같은 모양이라 브리핑을 다시 읽지 않고 그 칸만 바꾼다 (홈 진입마다 서버 계산 한 번 줄이기, PR #431 리뷰).
+  // 브리핑을 읽는 중에 응답이 오면 그 브리핑이 작업 생성 전 값일 수 있어, 다 읽은 뒤에 응답을 덮는다
+  const pendingStart = useRef(null)
+  const applyStart = (started) => client.setQueriesData({ queryKey: homeBriefingKey(scope) }, (old) => withStartedAnalysis(old, started))
   const start = useMutation({
     mutationFn: ({ refresh }) => api.startHomeAnalysis(scope.storeId, { refresh }),
     onSuccess: (started) => {
       if (started?.runningJob?.jobId) setWatchedJobId(started.runningJob.jobId)
-      client.invalidateQueries({ queryKey: homeBriefingKey(scope) })
+      if (!started) client.invalidateQueries({ queryKey: homeBriefingKey(scope) })
+      else if (client.isFetching({ queryKey: homeBriefingKey(scope) })) pendingStart.current = started
+      else applyStart(started)
     },
+    // 응답만 끊겼을 수 있다. 브리핑을 다시 읽어 실제로 접수된 작업이 있으면 그 작업을 지켜본다
+    onError: () => client.invalidateQueries({ queryKey: homeBriefingKey(scope) }),
   })
+  useEffect(() => {
+    if (briefing.isFetching || !pendingStart.current) return
+    applyStart(pendingStart.current)
+    pendingStart.current = null
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 브리핑을 다 읽은 순간 한 번
+  }, [briefing.isFetching])
+  // 새 진행 중 작업이나 새 결과가 보이면 이전 시작 요청의 실패 문구를 지운다 (응답만 끊겼다가 접수된 경우 등)
+  const runningJobId = data?.runningJob?.jobId ?? null
+  const resultJobId = data?.resultJobId ?? null
+  useEffect(() => {
+    if (start.isError && (runningJobId || resultJobId)) start.reset()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 서버가 준 작업 · 결과가 바뀔 때만
+  }, [runningJobId, resultJobId])
   const autoStarted = useRef(false)
   useEffect(() => {
     if (!autoStart || autoStarted.current || !scope.memberId || !scope.storeId) return
@@ -80,8 +101,11 @@ export function useHomeAnalysis(briefing, { autoStart = false } = {}) {
     // 자동 시작의 실패는 서버가 200 + failedJob 으로 준다. 여기 오는 것은 다시 분석의 접수 실패(503 · 500) · 권한 · 연결 오류
     startError: start.error,
     starting: start.isPending,
+    // 작업이 끝났지만 브리핑을 아직 다시 읽지 못함 → 진행 중처럼 둔다 (옛 브리핑의 '결과 없음' · 버튼을 보이지 않게)
+    settling: Boolean(jobId) && jobFinished && settledJobId !== jobId,
     request: (refresh) => { if (start.isPending) return; start.reset(); start.mutate({ refresh }) },
     recheck: () => { setOverdueJobId(null); setWaitRound((round) => round + 1); job.refetch() },
+    retry: () => briefing.refetch(),
   }
 }
 

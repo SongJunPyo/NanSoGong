@@ -51,3 +51,12 @@ export function homeSuggestionsQueryOptions(api, scope, page) {
     staleTime: 30_000,
   }
 }
+
+/**
+ * 시작 API 응답(모양 = 브리핑 aiAnalysis.data, 계약 contracts/home-analysis)으로 브리핑의 AI 칸만 바꾼다.
+ * 홈 진입마다 시작 응답 뒤에 브리핑 전체를 다시 읽지 않으려고 쓴다 (PR #431 리뷰). 브리핑이 없거나 응답이 비면 그대로 둔다
+ */
+export function withStartedAnalysis(briefing, started) {
+  if (!briefing || !started) return briefing
+  return { ...briefing, aiAnalysis: { ...briefing.aiAnalysis, available: true, data: started, error: null } }
+}

@@ -4,8 +4,8 @@ import AiThinking from '@/components/common/AiThinking'
 import { Skeleton } from '@/components/ui/loading'
 import { homeTimestamp } from '@/features/home/homeModel'
 import {
-  CONFLICT_KIND_LABEL, TASK_TYPE_LABEL, URGENCY_LABEL, canRequestAnalysis, homeAnalysisView, jobProgressLabel,
-  labelOf, missingLabel, staleMessage, statusText, suggestionLink, topTasks,
+  CONFLICT_KIND_LABEL, TASK_TYPE_LABEL, URGENCY_LABEL, analysisAnnouncement, canRequestAnalysis, homeAnalysisView, jobProgressLabel,
+  labelOf, missingLabel, staleMessage, statusText, suggestionLink, suggestionLinkNote, topTasks,
 } from '@/features/home/homeAnalysisModel'
 
 const CARD_TASKS = 3
@@ -21,6 +21,7 @@ function TaskRow({ task }) {
     </span>
     <span className="mt-1 block text-label font-bold text-ink">{task.title}</span>
     <span className="block text-caption text-ink-sub">{task.reason}</span>
+    {task.suggestionId && suggestionLinkNote(task.type) && <span className="mt-0.5 block text-[11px] text-ink-sub">{suggestionLinkNote(task.type)}</span>}
   </>
   return to
     ? <Link to={to} className="flex min-h-14 items-center gap-2 rounded-input border border-line px-3 py-2 hover:bg-woori-tint"><span className="min-w-0 flex-1">{body}</span><ChevronRight size={16} aria-hidden="true" className="shrink-0 text-woori-deep" /></Link>
@@ -28,7 +29,8 @@ function TaskRow({ task }) {
 }
 
 function ConflictRow({ conflict, types }) {
-  const to = suggestionLink(types?.get(conflict.suggestionId), conflict.suggestionId)
+  const type = types?.get(conflict.suggestionId)
+  const to = suggestionLink(type, conflict.suggestionId)
   const related = conflict.relatedSuggestionId
   const body = <>
     <span className="text-[11px] font-bold text-warning">{labelOf(CONFLICT_KIND_LABEL, conflict.kind)}</span>
@@ -37,6 +39,7 @@ function ConflictRow({ conflict, types }) {
       제안 #{conflict.suggestionId}{statusText(conflict.suggestionStatus) && ` (${statusText(conflict.suggestionStatus)})`}
       {related && ` · 제안 #${related}${statusText(conflict.relatedSuggestionStatus) ? ` (${statusText(conflict.relatedSuggestionStatus)})` : ''}`}
     </span>
+    {suggestionLinkNote(type) && <span className="mt-0.5 block text-[11px] text-ink-sub">{suggestionLinkNote(type)}</span>}
   </>
   return to
     ? <Link to={to} className="flex min-h-14 items-center gap-2 rounded-input border border-line px-3 py-2 hover:bg-woori-tint"><span className="min-w-0 flex-1">{body}</span><ChevronRight size={16} aria-hidden="true" className="shrink-0 text-woori-deep" /></Link>
@@ -50,7 +53,7 @@ function ConflictRow({ conflict, types }) {
  */
 export default function HomeAiAnalysis({ analysis, compact = false, suggestionTypes }) {
   const view = homeAnalysisView(analysis)
-  const busy = analysis.starting || Boolean(view.running)
+  const busy = Boolean(view.busy)
   const result = view.result
   const tasks = compact ? topTasks(result, CARD_TASKS) : result?.tasks ?? []
   const conflicts = result?.conflicts ?? []
@@ -67,10 +70,13 @@ export default function HomeAiAnalysis({ analysis, compact = false, suggestionTy
     </div>
 
     {view.kind === 'loading' && <div role="status" aria-label="AI 운영 분석을 불러오는 중이에요"><Skeleton className="h-16 w-full" /></div>}
-    {view.kind === 'error' && <p role="alert" className="text-caption text-danger">{view.message}</p>}
+    {view.kind === 'error' && <div role="alert" className="flex flex-wrap items-center gap-2 text-caption text-danger"><span>{view.message}</span>
+      {view.retryable && <button type="button" onClick={analysis.retry} className="min-h-11 font-bold text-woori-deep">다시 불러오기</button>}</div>}
+    {/* 화면 읽기 프로그램에 완료 · 결과 없음 · 실패를 짧게 알린다 (내용 전체는 다시 읽히지 않는다) */}
+    <p aria-live="polite" className="sr-only">{analysisAnnouncement(view)}</p>
 
     {/* 분석을 요청했거나 진행 중이면 내용 자리를 AI 생각 중 그림으로 바꾼다 (메뉴 추천과 같은 그림). 끝나면 브리핑을 다시 읽어 결과 · 실패를 보여 준다 */}
-    {busy && <div className="flex justify-center py-6"><AiThinking state="composing" showLabel label={view.running ? jobProgressLabel(view.running) : 'AI 분석을 요청하고 있어요…'} className="text-center" /></div>}
+    {busy && <div className="flex justify-center py-6"><AiThinking state="composing" showLabel label={view.running ? jobProgressLabel(view.running) : analysis.starting ? 'AI 분석을 요청하고 있어요…' : '분석 결과를 불러오고 있어요…'} className="text-center" /></div>}
 
     {!busy && <>
       {view.lost && <div role="status" className="flex flex-wrap items-center gap-2 text-caption text-ink-sub"><span>{view.lost}</span><button type="button" onClick={analysis.recheck} className="min-h-11 font-bold text-woori-deep">다시 확인</button></div>}
@@ -104,7 +110,7 @@ export default function HomeAiAnalysis({ analysis, compact = false, suggestionTy
     </>}
 
     <div className="flex flex-wrap items-center justify-between gap-2">
-      {!busy && canRequestAnalysis(view) && <button type="button" onClick={() => analysis.request(view.kind === 'result' || Boolean(view.failure))}
+      {!busy && canRequestAnalysis(view) && <button type="button" onClick={() => analysis.request(view.refresh)}
         className="inline-flex min-h-11 items-center gap-1.5 rounded-input border border-woori-deep px-3 text-caption font-bold text-woori-deep">
         <RefreshCw size={14} aria-hidden="true" />{view.kind === 'result' ? '다시 분석' : '분석 시작'}
       </button>}

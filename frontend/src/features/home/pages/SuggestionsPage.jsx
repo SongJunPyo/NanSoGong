@@ -6,7 +6,7 @@ import { Skeleton } from '@/components/ui/loading'
 import HomeAiAnalysis from '@/components/home/HomeAiAnalysis'
 import { HomePagination } from '@/components/home/HomeBriefing'
 import { useHomeAnalysis, useHomeBriefing, useHomeScope, useHomeSuggestions } from '@/features/home/queries'
-import { SUGGESTION_TYPE_LABEL, labelOf, statusText, suggestionLink, suggestionTypes } from '@/features/home/homeAnalysisModel'
+import { SUGGESTION_TYPE_LABEL, labelOf, statusText, suggestionLink, suggestionLinkNote, suggestionTypes } from '@/features/home/homeAnalysisModel'
 
 // 홈 카드와 같은 조건이라 같은 브리핑 캐시를 쓴다 (AI 분석은 브리핑의 aiAnalysis)
 const BRIEFING_PARAMS = { inventoryPage: 0, inventorySize: 5, receivingPage: 0, receivingSize: 5 }
@@ -60,6 +60,7 @@ function SuggestionRow({ suggestion }) {
     </span>
     <span className="mt-1 block text-label font-bold text-ink">{suggestion.title}</span>
     {suggestion.summary && <span className="block text-caption text-ink-sub">{suggestion.summary}</span>}
+    {suggestionLinkNote(suggestion.suggestionType) && <span className="mt-0.5 block text-[11px] text-ink-sub">{suggestionLinkNote(suggestion.suggestionType)}</span>}
   </span>
   return to
     ? <Link to={to} className="flex min-h-14 items-center gap-2 rounded-input border border-line px-3 py-2 hover:bg-woori-tint">{body}<ChevronRight size={16} aria-hidden="true" className="shrink-0 text-woori-deep" /></Link>

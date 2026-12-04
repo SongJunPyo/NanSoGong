@@ -124,3 +124,14 @@ test('홈 AI 분석 작업 · 제안 목록 · 브리핑 무효화 키는 회원
   assert.notDeepEqual(homeSuggestionsQueryOptions({}, a, 0).queryKey, homeSuggestionsQueryOptions({}, b, 0).queryKey)
   assert.deepEqual(homeBriefingKey(a), ['home', 'briefing', 1, 2, 3])
 })
+
+test('시작 응답으로 브리핑의 AI 칸만 바꾸고 다른 칸 · 빈 응답 · 없는 브리핑은 그대로 둔다', async () => {
+  const { withStartedAnalysis } = await import('./homeQueries.js')
+  const briefing = { inventory: { available: true, data: { content: [1] } }, aiAnalysis: { available: false, data: null, error: { code: 'X', message: 'm' } } }
+  const started = { businessDate: '2026-12-04', result: null, runningJob: { jobId: 9, status: 'PENDING' }, failedJob: null, stale: false, staleReason: null }
+  const next = withStartedAnalysis(briefing, started)
+  assert.deepEqual(next.aiAnalysis, { available: true, data: started, error: null })
+  assert.equal(next.inventory, briefing.inventory)
+  assert.equal(withStartedAnalysis(briefing, null), briefing)
+  assert.equal(withStartedAnalysis(undefined, started), undefined)
+})
