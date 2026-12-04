@@ -142,4 +142,10 @@ test('시작 응답으로 브리핑의 AI 칸만 바꾸고 다른 칸 · 빈 응
   assert.equal(withStartedAnalysis(failedBriefing, started), failedBriefing)
   // 더 오래된 결과만 있으면(작업 9 이전) 시작 응답으로 바꾼다
   assert.equal(withStartedAnalysis(ended({ resultJobId: 5 }), started).aiAnalysis.data, started)
+  // 브리핑에 더 새 진행 중 작업(10)이 있으면 늦게 온 작업 9 응답으로 덮지 않는다 (9 가 끝나 failedJob 은 서버가 비운다)
+  const newer = ended({ runningJob: { jobId: 10, status: 'RUNNING' }, failedJob: null, resultJobId: 5 })
+  assert.equal(withStartedAnalysis(newer, started), newer)
+  // 진행 중 작업이 같거나 더 오래됐으면 시작 응답으로 바꾼다
+  assert.equal(withStartedAnalysis(ended({ runningJob: { jobId: 9, status: 'PENDING' }, resultJobId: 5 }), started).aiAnalysis.data, started)
+  assert.equal(withStartedAnalysis(ended({ runningJob: { jobId: 8, status: 'RUNNING' }, resultJobId: 5 }), started).aiAnalysis.data, started)
 })
