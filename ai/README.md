@@ -23,7 +23,7 @@ python -m app.worker          # 워커 (ai-worker). 작업을 받아 처리. 종
 | `ANTHROPIC_API_KEY` · `AI_MODEL` | 워커 | Claude 키 · 모델 (기본 `claude-haiku-5-5`). Spring 설정과 같은 이름 |
 | `AI_PROVIDER` · `OPENAI_API_KEY` · `OPENAI_MODEL` | 워커 | (선택) 워커만 OpenAI 로 돌릴 때 `AI_PROVIDER=openai` + OpenAI 키 + GPT 모델 이름 (기본값 없음). 기본 `anthropic`. GPT 이름을 `AI_MODEL` 에 넣지 않는다 (Spring 이 Claude 모델로 읽음) |
 | `LANGSMITH_TRACING` | 워커 | `true` 면 LangSmith 로 추적을 보낸다. 기본 꺼짐 |
-| `LANGSMITH_API_KEY` | 워커 | 추적을 켰을 때만 필수. 워크스페이스 단위 키를 쓴다 (개인 토큰 `lsv2_pt_` 또는 워크스페이스를 지정한 서비스 키). 조직 단위 서비스 키는 워크스페이스를 알려 주지 않으면 LangSmith 가 403 으로 거절한다. 이때 작업은 그대로 성공하고 워커 로그에 경고만 남는다 |
+| `LANGSMITH_API_KEY` | 워커 | 추적을 켰을 때만 필수. 워크스페이스 단위 키를 쓴다 (개인 토큰 `lsv2_pt_` 또는 워크스페이스를 지정한 서비스 키). 조직 단위 서비스 키는 쓰지 않는다: LangSmith 가 403 으로 거절하고, 작업은 그대로 성공한 채 워커 로그에 경고만 남아 추적이 조용히 빠진다 |
 | `LANGSMITH_PROJECT` | 워커 | 환경별 프로젝트 (기본 `nansogong-local`. dev 는 `nansogong-dev`, prod 는 `nansogong-prod`) |
 
 워커는 필수 환경변수가 하나라도 없으면 이름만 알려 주고 바로 끝난다. Spring 이 400 · 404 · 409 로 거절하면 다시 시도하지 않고 `SPRING_REJECTED` 로 끝내고, 401 · 5xx · 연결 오류는 나중에 다시 시도한다.
