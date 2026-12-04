@@ -3,7 +3,8 @@
 - 웹 검색은 기본형(web_search_20250305)을 쓴다. 검색 결과가 응답의 web_search_tool_result 블록으로 그대로 와서,
   LLM 이 적은 출처 주소가 이번에 실제로 검색된 주소인지 코드가 확인할 수 있다.
   (동적 필터링형 web_search_20260209 는 검색 결과를 코드 실행 안에서 걸러서, 응답에 주소가 다 남는다고 볼 수 없다)
-- AI 답을 믿지 않는다 (docs/rules/ai.md 기본 원칙): 검색 결과에 없는 출처 주소는 버리고, 출처가 하나도 남지 않은 키워드는 버린다.
+- AI 답을 믿지 않는다 (docs/rules/ai.md 기본 원칙): 검색 결과에 없는 출처 주소 · AI 가 적은 날짜가 최근 2주 밖인 출처는 버리고,
+  출처가 하나도 남지 않은 키워드는 버린다.
 - 실패(거절 · 형식 오류 · 남은 키워드 0개 · 검색이 끝나지 않음)는 TrendKeywordsError.
   네트워크 · API 오류(anthropic.APIError)는 그대로 올린다. 부르는 쪽이 오류 응답으로 바꾼다.
 - 키워드 · 출처 글은 로그에 남기지 않는다. 사용량(토큰 · 검색 횟수)과 개수만 남긴다.
@@ -45,9 +46,28 @@ class TrendKeywordsError(Exception):
     """출처가 확인된 키워드를 만들지 못했다. 다시 불러도 같은 결과일 수 있다 (재시도는 부르는 쪽이 정한다)."""
 
 
+def period_start(base_date: date) -> date:
+    """최근 2주의 첫날 (기준일 포함 14일)."""
+    return base_date - timedelta(days=PERIOD_DAYS - 1)
+
+
 def build_prompt(base_date: date) -> str:
-    since = base_date - timedelta(days=PERIOD_DAYS - 1)
-    return render("trend-keywords", today=base_date.isoformat(), since=since.isoformat(), max_keywords=str(MAX_KEYWORDS))
+    return render(
+        "trend-keywords", today=base_date.isoformat(), since=period_start(base_date).isoformat(),
+        max_keywords=str(MAX_KEYWORDS),
+    )
+
+
+def in_period(written: str | None, since: date, until: date) -> bool:
+    """AI 가 적은 글 날짜가 기간 안인지. 날짜가 없거나 읽을 수 없으면 기간 밖이라고 볼 근거가 없어 남긴다.
+
+    AI 가 프롬프트의 기간 규칙을 어기고 오래된 글을 근거로 쓰는 일이 있어서 코드가 다시 본다 (Sonnet 실제 호출에서 확인).
+    """
+    try:
+        day = date.fromisoformat((written or "").strip()[:10])
+    except ValueError:
+        return True
+    return since <= day <= until
 
 
 def search_urls(content: list[Any]) -> set[str]:
@@ -73,15 +93,16 @@ def _plain(word: str) -> str:
     return "".join(word.split()).casefold()
 
 
-def check_keywords(draft: TrendDraft, urls: set[str]) -> list[TrendKeyword]:
-    """검색 결과에 있는 출처만 남기고, 출처 없는 · 빈 · 너무 긴 · 중복 키워드를 빼서 MAX_KEYWORDS 개까지."""
+def check_keywords(draft: TrendDraft, urls: set[str], base_date: date) -> list[TrendKeyword]:
+    """검색 결과에 있고 기간 안인 출처만 남기고, 출처 없는 · 빈 · 너무 긴 · 중복 키워드를 빼서 MAX_KEYWORDS 개까지."""
+    since = period_start(base_date)
     kept: list[TrendKeyword] = []
     seen: set[str] = set()
     for item in draft.keywords:
         word = item.keyword.strip()
         if not word or len(word) > KEYWORD_MAX_LENGTH or _plain(word) in seen:
             continue
-        sources = [s for s in item.sources if s.url in urls][:MAX_SOURCES]
+        sources = [s for s in item.sources if s.url in urls and in_period(s.date, since, base_date)][:MAX_SOURCES]
         if not sources:
             continue
         seen.add(_plain(word))
@@ -125,7 +146,7 @@ class TrendFinder:
             raise TrendKeywordsError("모델이 답하지 않았습니다 (거절)")
 
         draft = parse_draft("".join(b.text for b in response.content if b.type == "text"))
-        keywords = check_keywords(draft, search_urls(content))
+        keywords = check_keywords(draft, search_urls(content), base_date)
         logger.info("트렌드 키워드: 모델이 낸 %s개 중 %s개 남김", len(draft.keywords), len(keywords))
         if not keywords:
             raise TrendKeywordsError("출처가 확인된 키워드가 없습니다")

@@ -30,8 +30,8 @@ def text_block(keywords: list[dict], fenced: bool = True):
     return SimpleNamespace(type="text", text=f"```json\n{body}\n```" if fenced else body)
 
 
-def keyword(word: str, *urls: str, reason: str = "여러 카페가 냈다") -> dict:
-    return {"keyword": word, "reason": reason, "sources": [{"title": "기사", "date": "2026-12-01", "url": u} for u in urls]}
+def keyword(word: str, *urls: str, reason: str = "여러 카페가 냈다", written: str | None = "2026-12-01") -> dict:
+    return {"keyword": word, "reason": reason, "sources": [{"title": "기사", "date": written, "url": u} for u in urls]}
 
 
 def response(*blocks, stop_reason: str = "end_turn", model: str = MODEL, searches: int = 1):
@@ -78,6 +78,26 @@ def test_duplicate_long_or_blank_keywords_are_dropped_and_only_four_are_kept():
     result, _ = find(response(search_block(A), text_block([keyword(w, A) for w in words])))
 
     assert [k.keyword for k in result.keywords] == ["딸기", "밤", "뱅쇼", "밀크티"]
+
+
+def test_sources_written_outside_the_two_weeks_are_dropped():
+    # 기준일 12-04 → 기간 11-21 ~ 12-04. Sonnet 실제 호출에서 11-11 · 11-17 글을 근거로 쓴 일이 있었다
+    answer = {"keywords": [
+        {"keyword": "딸기", "reason": "", "sources": [
+            {"title": "오래된 글", "url": A, "date": "2026-11-11"},
+            {"title": "기간 첫날", "url": B, "date": "2026-11-21"},
+            {"title": "앞날", "url": C, "date": "2026-12-05"},
+            {"title": "날짜 모름", "url": D, "date": None},
+        ]},
+        keyword("흑임자", A, written="2026-11-17"),             # 출처가 모두 기간 밖 → 키워드가 빠진다
+        keyword("뱅쇼", A, written="11월 말"),                   # 읽을 수 없는 날짜는 기간 밖이라고 볼 근거가 없어 남긴다
+    ]}
+    text = SimpleNamespace(type="text", text=json.dumps(answer, ensure_ascii=False))
+
+    result, _ = find(response(search_block(A, B, C, D), text))
+
+    assert [k.keyword for k in result.keywords] == ["딸기", "뱅쇼"]
+    assert [s.url for s in result.keywords[0].sources] == [B, D]
 
 
 def test_sources_are_cut_to_three():
