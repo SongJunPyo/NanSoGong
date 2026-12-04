@@ -33,7 +33,8 @@ from app.security import INTERNAL_TOKEN_HEADER
 REJECTED_STATUSES = frozenset({400, 404, 409})
 DEFAULT_TIMEOUT = httpx.Timeout(10.0)
 # 무거운 맥락 조회용. 매출 맥락은 분석·비교 기간의 매출/원가/비용을 한 스냅샷에서 집계하고,
-# 신메뉴 맥락은 최근 28일 · 그 앞 28일 판매를 집계한다. 공용 DB(터널)에서는 기본 10초를 넘을 수 있다.
+# 신메뉴 맥락은 최근 28일 · 그 앞 28일 판매를 집계한다. 쿠폰 맥락은 최근 28일 판매와 메뉴 · 원가 · 쿠폰을 모으며
+# 쿼리를 30번쯤 보낸다. 공용 DB(터널)에서는 기본 10초를 넘을 수 있다.
 # 연결·전송 제한은 유지하고 이 조회의 응답 대기만 늘린다.
 CONTEXT_TIMEOUT = httpx.Timeout(10.0, read=60.0)
 # 상품 조회는 Spring 이 실행기 결과를 기다렸다가 답한다. 그 기다리는 시간(미정)보다 길게 잡는다는 가정이다 (계약 README)
@@ -74,7 +75,7 @@ class HttpSpringClient:
         return RecipeValidation.model_validate(response.json())
 
     def get_coupon_context(self, job_id: int) -> CouponContext:
-        response = self._send("GET", f"/internal/ai-jobs/{job_id}/coupon-context")
+        response = self._send("GET", f"/internal/ai-jobs/{job_id}/coupon-context", timeout=CONTEXT_TIMEOUT)
         return CouponContext.model_validate(response.json())
 
     def validate_coupon(self, job_id: int, condition: CouponCondition) -> CouponValidation:

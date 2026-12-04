@@ -151,6 +151,7 @@ def test_coupon_context_is_read_from_its_own_path():
 
     assert seen[0].method == "GET"
     assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/coupon-context"
+    assert seen[0].extensions["timeout"] == {"connect": 10.0, "read": 60.0, "write": 10.0, "pool": 10.0}  # 공용 DB 에서 10초를 넘는다
     assert context.sales_period.received_days == 28 and len(context.sales_by_hour) == 24
 
 
