@@ -46,6 +46,8 @@ class SalesAnalysisContractTest {
                 .containsExactly(AgentSalesAnalysisResult.CauseKind.OBSERVED, AgentSalesAnalysisResult.CauseKind.POSSIBLE);
         assertThat(parsed.actions().get(1).type()).isEqualTo(AgentSalesAnalysisResult.ActionType.REVIEW);
         assertThat(parsed.actions().get(1).suggestionId()).isNull();   // REVIEW 는 제안을 가리키지 않는다
+        assertThat(parsed.causes().get(0).category()).isEqualTo(AgentSalesAnalysisResult.AnalysisCategory.SALES_TREND);
+        assertThat(parsed.actions().get(0).category()).isEqualTo(AgentSalesAnalysisResult.AnalysisCategory.PROMOTION);
     }
 
     @Test

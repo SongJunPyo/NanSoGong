@@ -34,6 +34,7 @@ Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS
 | `actions[]` | 최대 5개. `type` · `title` (1 ~ 100자) · `reason` (1 ~ 300자) · `suggestionId` |
 | `actions[].type` | `PURCHASE` · `COUPON` · `MENU` · `REVIEW`(자료 확인 · 보완) |
 | `actions[].suggestionId` | 맥락으로 받은 이 매장의 제안 번호. 새 제안이 필요하면 `null` (분석은 제안을 새로 만들지 않는다). `REVIEW` 는 항상 `null` |
+| `causes[].category` · `actions[].category` | 분석 분류 (#304). 회원이 분류별로 끄면 화면이 그 분류의 원인 · 제안을 숨긴다. [아래 값](#분석-분류-category) 중 하나. Python 은 항상 채운다. 이 칸을 넣기 전에 저장된 결과에는 없다 (`null`) |
 | `missing[]` | 부족한 자료 코드. 맥락의 `missing` 을 그대로 옮긴다 (최대 50개). [아래 코드](#부족한-자료-코드-missing)가 아니면 400 |
 
 - 개수 · 글자 수 한도는 화면 팝업 크기에 맞춘 가정이다. 화면 연결(#215)에서 바꿀 수 있다.
@@ -41,9 +42,22 @@ Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS
 - Spring 검증: 작업이 운영 분석 · 진행 중 · `scope: SALES` 인지(아니면 409), 기간이 같은지(400), `suggestionId` 가 이 매장의 같은 유형 제안인지(400. `PURCHASE` → 발주, `COUPON` → 쿠폰, `MENU` → 메뉴). **제안의 상태는 보지 않는다**: 분석 도중 사장님이 승인할 수 있어서다. 화면 조회가 지금 상태(`suggestionStatus`)를 함께 준다.
 - 같은 작업이 다시 보내면 새로 저장하지 않고 **처음 저장한 결과**를 200 으로 돌려준다 (응답 유실 후 재시도).
 
+### 분석 분류 (`category`)
+
+Java 타입 `AgentSalesAnalysisResult.AnalysisCategory`.
+
+| 값 | 뜻 |
+|---|---|
+| `SALES_TREND` | 매출 추이 (매출 · 주문 수 · 객단가 · 요일별 변화, 메뉴 제안) |
+| `COST_LABOR` | 비용 · 인건비 (원가 · 운영 비용 · 예상 이익) |
+| `PROMOTION` | 프로모션 (쿠폰) |
+| `PURCHASE_INVENTORY` | 발주 · 재고 |
+| `CASH_FLOW` | 자금 흐름. **지금은 쓰지 않는다**: 맥락에 입출금 자료가 없다. 자료가 맥락에 들어오면 Python 이 쓰기 시작한다 |
+
 ## 화면 조회
 
 - `result`: 같은 업무 키의 가장 최근 `SUCCEEDED` 결과 (없으면 `null`). `actions[]` 마다 `suggestionStatus`(그 제안의 지금 상태, 없으면 `null`)가 붙는다.
+- `category`: `causes[]` 에는 저장한 값이 그대로 나온다. `actions[]` 의 `category` 는 조회 응답(`AgentSalesAnalysisResponse.Action`)에 아직 없다 (#304 회원별 분류 끄기를 만들 때 함께 넣는다).
 - `runningJob`: 진행 중 작업 (없으면 `null`). 진행 상태는 `GET …/agent/jobs/{jobId}` 로 본다.
 - 다시 분석하면 새 작업이 생기고 이전 결과는 지우지 않는다. 새 결과가 나오기 전까지(실패해도) 이전 결과를 준다.
 - `stale`: 결과를 만든 뒤 매출 · 비용 자료가 바뀌었으면 `true` (매출 쪽 `SalesAnalysisContextService.dataAsOf` > `result.dataAsOf`). 자료가 하나도 없거나 결과가 없으면 `false`. 화면은 "다시 분석"을 권한다.

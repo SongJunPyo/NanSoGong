@@ -26,12 +26,16 @@ def draft(causes=(), actions=()) -> SalesAnalysisDraft:
     return SalesAnalysisDraft.model_validate({"causes": list(causes), "actions": list(actions)})
 
 
+# 제안 유형마다 맞는 분석 분류 (REVIEW 는 확인할 자료에 따라 고른다. 여기서는 매출 추이)
+CATEGORY_OF = {"PURCHASE": "PURCHASE_INVENTORY", "COUPON": "PROMOTION", "MENU": "SALES_TREND", "REVIEW": "SALES_TREND"}
+
+
 def cause(observed: str, basis: str = "비교 기간 매출 대비") -> dict:
-    return {"observed": observed, "basis": basis, "kind": "OBSERVED"}
+    return {"observed": observed, "basis": basis, "kind": "OBSERVED", "category": "SALES_TREND"}
 
 
 def action(type_: str = "COUPON", suggestion_id: int | None = 123, title: str = "쿠폰 제안 확인") -> dict:
-    return {"type": type_, "title": title, "reason": "매출이 줄었습니다", "suggestionId": suggestion_id}
+    return {"type": type_, "title": title, "reason": "매출이 줄었습니다", "suggestionId": suggestion_id, "category": CATEGORY_OF[type_]}
 
 
 # ---------- 숫자 · 날짜 ----------
