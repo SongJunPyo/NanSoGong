@@ -685,6 +685,7 @@ v1.1 대비: pos_line_id → line_no, refunded_qty → canceled_quantity, invent
 | `discount_amount` | DECIMAL(19,2) |  | N | `0` | 할인 금액 |
 | `amount` | DECIMAL(19,2) |  | N |  | 실제 결제된 줄 금액 = (unit_price + option_price) × quantity − discount_amount |
 | `options` | JSONB |  | N | `'[]'` | 옵션 배열 [{code, name, qty, price, menuId}]. qty는 메뉴 1개당 수량, menuId는 resolve로 찾은 옵션 메뉴(못 찾으면 null) |
+| `order_type` | VARCHAR(10) |  | Y |  | 이 줄의 주문 유형 DINE_IN / TAKEOUT / DELIVERY / UNKNOWN. NULL 이면 주문(sales_order.order_type)을 따른다 |
 | `refunded_amount` | DECIMAL(19,2) |  | N | `0` | 항목 누적 환불액 |
 | `deduct_status` | VARCHAR(20) |  | N | `'PENDING'` | PENDING 차감 전 / DONE 차감 완료 / NEEDS_FIX 메뉴·옵션 미매핑 또는 레시피 누락 / SKIPPED 재고를 쓰지 않는 메뉴 |
 | `processing_error` | VARCHAR(255) |  | Y |  | NEEDS_FIX 사유 (메뉴 미연결·옵션 단위·레시피 누락 등). 단가 누락은 원가만 계산불가로 두고 차감은 진행 |

@@ -103,11 +103,11 @@ export function categoryRoundingDiffers(profit) {
   return sum !== Number(profit.operatingCost)
 }
 
-/** 비용 구성 표: 재료 원가 + 운영 비용 5분류 (금액 · 비중 · 입력 확인 여부) */
+/** 비용 구성 표: 재료 · 포장재 원가 + 운영 비용 5분류 (금액 · 비중 · 입력 확인 여부) */
 export function costCompositionRows(costs) {
   if (!costs) return []
   return [
-    { key: 'MATERIAL', label: '재료 원가', sub: '판매 기준 추정', amount: costs.material.amount, share: costs.material.share, confirmed: costs.material.amount !== null },
+    { key: 'MATERIAL', label: '재료 · 포장재 원가', sub: '판매 기준 추정', amount: costs.material.amount, share: costs.material.share, confirmed: costs.material.amount !== null },
     ...costs.categories.map((c) => ({ key: c.category, label: expenseCategoryLabel(c.category), sub: c.confirmed ? '입력 확인' : '입력 미확인', amount: c.amount, share: c.share, confirmed: c.confirmed })),
   ]
 }
