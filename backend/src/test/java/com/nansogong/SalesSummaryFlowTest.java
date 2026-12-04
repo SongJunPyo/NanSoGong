@@ -434,6 +434,13 @@ class SalesSummaryFlowTest {
         assertEquals(new BigDecimal("2000"), at13.payments().totals().refundAmount());
         assertEquals(1, at13.overview().orderTypes().stream().filter(t -> t.type().equals("DINE_IN")).findFirst().orElseThrow().orderCount());
         assertEquals(new BigDecimal("0"), at13.trend().get(14).salesAmount());
+        var detail13 = serviceAt("2026-12-04T13:00:00+09:00").getDay(memberId, storeId, day);
+        assertEquals(at13.totals(), detail13.totals());
+        assertEquals(new BigDecimal("13000.00"), detail13.payments().methods().getFirst().approvedAmount());
+        assertEquals(new BigDecimal("2000.00"), detail13.payments().methods().getFirst().canceledAmount());
+        assertEquals(2L, detail13.payments().methods().getFirst().approvedCount());
+        assertEquals(1L, detail13.payments().methods().getFirst().canceledCount());
+        assertEquals(new BigDecimal("0"), detail13.hours().get(14).salesAmount());
         var at15 = overviewAt(day, "2026-12-04T15:00:00+09:00");
         assertEquals(new BigDecimal("30000"), at15.totals().salesAmount());
         assertEquals(2L, at15.totals().orderCount());
@@ -443,6 +450,11 @@ class SalesSummaryFlowTest {
         assertEquals(0, at15.overview().orderTypes().stream().filter(t -> t.type().equals("DINE_IN")).findFirst().orElseThrow().orderCount());
         assertEquals(1, at15.overview().orderTypes().stream().filter(t -> t.type().equals("DELIVERY")).findFirst().orElseThrow().orderCount());
         assertEquals(new BigDecimal("20000"), at15.trend().get(14).salesAmount());
+        var detail15 = serviceAt("2026-12-04T15:00:00+09:00").getDay(memberId, storeId, day);
+        assertEquals(at15.totals(), detail15.totals());
+        assertEquals(new BigDecimal("30000.00"), detail15.payments().methods().getFirst().approvedAmount());
+        assertEquals(new BigDecimal("5000.00"), detail15.payments().methods().getFirst().canceledAmount());
+        assertEquals(2L, detail15.payments().methods().getFirst().canceledCount());
     }
 
     @Test
@@ -452,21 +464,42 @@ class SalesSummaryFlowTest {
         payment("PAY_LATER", "CARD", "5000", "APPROVED");
         jdbc.update("UPDATE sales_payment SET approved_at=? WHERE store_id=? AND external_payment_id='PAY_LATER-CARD'", Timestamp.from(OffsetDateTime.parse("2026-12-04T14:00:00+09:00").toInstant()), storeId);
         assertNull(overviewAt(day, "2026-12-04T13:00:00+09:00").payments().totals().paymentAmount());
+        assertEquals(false, serviceAt("2026-12-04T13:00:00+09:00").getDay(memberId, storeId, day).payments().available());
         assertEquals(new BigDecimal("5000"), overviewAt(day, "2026-12-04T15:00:00+09:00").payments().totals().paymentAmount());
+        assertEquals(new BigDecimal("5000.00"), serviceAt("2026-12-04T15:00:00+09:00").getDay(memberId, storeId, day)
+                .payments().methods().getFirst().approvedAmount());
+    }
+
+    @Test
+    void 미래환불은_발생전_결제검증상태를_미확인으로_바꾸지않는다() {
+        var day = LocalDate.of(2026, 12, 4);
+        order(storeId, posId, "FUTURE_REFUND", "2026-12-04T12:00:00+09:00", "2026-12-04T14:00:00+09:00", line(5000, 1, 0, 0));
+        payment("FUTURE_REFUND", "CARD", "5000", "APPROVED");
+        for (String state : new String[]{"PARTIALLY_REFUNDED", "REFUNDED"}) {
+            jdbc.update("UPDATE sales_order SET status=? WHERE store_id=? AND external_order_id='FUTURE_REFUND'", state, storeId);
+            var before = overviewAt(day, "2026-12-04T13:00:00+09:00").payments().totals();
+            assertEquals(com.nansogong.dto.SalesPaymentSummaryResponse.Status.RECEIVED, before.status());
+            assertEquals(new BigDecimal("5000"), before.paymentAmount());
+            assertEquals(com.nansogong.dto.SalesPaymentSummaryResponse.Status.UNVERIFIED,
+                    overviewAt(day, "2026-12-04T14:00:00+09:00").payments().totals().status());
+        }
     }
 
     private com.nansogong.dto.SalesSummaryResponse overviewAt(LocalDate day, String at) {
-        var service = new com.nansogong.service.SalesSummaryService(stores, integrations, orders,
+        return serviceAt(at).getOverview(memberId, storeId, day, day.plusDays(1), com.nansogong.dto.SalesGroupBy.HOUR, null, null);
+    }
+
+    private com.nansogong.service.SalesSummaryService serviceAt(String at) {
+        return new com.nansogong.service.SalesSummaryService(stores, integrations, orders,
                 Clock.fixed(OffsetDateTime.parse(at).toInstant(), KST));
-        return service.getOverview(memberId, storeId, day, day.plusDays(1), com.nansogong.dto.SalesGroupBy.HOUR, null, null);
     }
 
     private void payment(String order, String method, String amount, String status) {
         jdbc.update("""
-                INSERT INTO sales_payment (store_id,sales_order_id,external_payment_id,method,amount,approved_at,status)
-                SELECT store_id,sales_order_id,?, ?, ?,ordered_at,?
+                INSERT INTO sales_payment (store_id,sales_order_id,external_payment_id,method,amount,approved_at,status,canceled_at)
+                SELECT store_id,sales_order_id,?, ?, ?,ordered_at,?,CASE WHEN ? = 'CANCELED' THEN canceled_at END
                 FROM sales_order WHERE store_id=? AND external_order_id=?
-                """, order + "-" + method, method, new BigDecimal(amount), status, storeId, order);
+                """, order + "-" + method, method, new BigDecimal(amount), status, status, storeId, order);
     }
 
     private void order(Long store, Long integrationId, String externalId, String orderedAt, String canceledAt, Line... lines) {

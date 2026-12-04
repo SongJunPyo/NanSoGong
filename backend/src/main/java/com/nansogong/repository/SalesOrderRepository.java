@@ -87,16 +87,18 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
     /** 주문 영업일의 수신된 결제 기록. 판매 줄을 조인하지 않아 결제 금액을 중복 집계하지 않는다. */
     @Query(value = """
             SELECT p.method AS "method",
-                   COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'APPROVED'), 0) AS "approvedAmount",
-                   COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'CANCELED'), 0) AS "canceledAmount",
-                   COUNT(*) FILTER (WHERE p.status = 'APPROVED') AS "approvedCount",
-                   COUNT(*) FILTER (WHERE p.status = 'CANCELED') AS "canceledCount"
+                   COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'APPROVED' OR (p.status = 'CANCELED' AND p.canceled_at > :asOf)), 0) AS "approvedAmount",
+                   COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'CANCELED' AND p.canceled_at <= :asOf), 0) AS "canceledAmount",
+                   COUNT(*) FILTER (WHERE p.status = 'APPROVED' OR (p.status = 'CANCELED' AND p.canceled_at > :asOf)) AS "approvedCount",
+                   COUNT(*) FILTER (WHERE p.status = 'CANCELED' AND p.canceled_at <= :asOf) AS "canceledCount"
             FROM sales_payment p
             JOIN sales_order so ON so.sales_order_id = p.sales_order_id
             WHERE so.store_id = :storeId AND p.store_id = :storeId AND so.business_date = :date
+              AND so.ordered_at <= :asOf AND (p.approved_at IS NULL OR p.approved_at <= :asOf)
             GROUP BY p.method ORDER BY p.method
             """, nativeQuery = true)
-    List<PaymentSum> sumPaymentsByMethod(@Param("storeId") Long storeId, @Param("date") LocalDate date);
+    List<PaymentSum> sumPaymentsByMethod(@Param("storeId") Long storeId, @Param("date") LocalDate date,
+                                       @Param("asOf") Instant asOf);
 
     interface PaymentSum {
         String getMethod();
@@ -118,8 +120,9 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
                    COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'CANCELED' AND p.canceled_at <= :asOf), 0) AS "refundAmount",
                    COUNT(*) FILTER (WHERE p.amount < 0
                        OR (p.status = 'CANCELED' AND (p.canceled_at IS NULL OR p.canceled_at < p.approved_at))
-                       OR so.status = 'PARTIALLY_REFUNDED'
-                       OR (so.status = 'REFUNDED' AND p.status = 'APPROVED')) AS "unverifiedCount"
+                       OR ((so.canceled_at IS NULL OR so.canceled_at <= :asOf)
+                           AND (so.status = 'PARTIALLY_REFUNDED'
+                               OR (so.status = 'REFUNDED' AND p.status = 'APPROVED')))) AS "unverifiedCount"
             FROM sales_order so
             LEFT JOIN sales_payment p ON p.sales_order_id = so.sales_order_id AND p.store_id = :storeId AND (p.approved_at IS NULL OR p.approved_at <= :asOf)
             WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to AND so.ordered_at <= :asOf

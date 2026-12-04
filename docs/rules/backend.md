@@ -309,6 +309,7 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 - `GET /api/stores/{storeId}/sales/days/{date}`는 기존 하루 매출 응답에 `payments: { available, basis, methods }`를 추가한다. `basis`는 `STORED_POS_PAYMENT_RECORDS`다. `methods`는 `{ method, approvedAmount, canceledAmount, approvedCount, canceledCount }` 목록이다. 금액은 저장된 결제 금액의 소수 자릿수를 보존한다.
 - 주문의 한국 영업일과 같은 매장의 `sales_payment`를 수단별로 조회한다. 결제 기록이 없으면 `available=false, methods=[]`이며 0원으로 채우지 않는다. 결제 행이 실제 0원이면 기록으로 표시한다. 업무상 해석은 [매출 집계](domain.md#매출-집계)를 따른다.
+- 하루 상세는 요청에서 한 번 얻은 기준 시각을 판매·전일/전주 비교·시간대·결제에 함께 전달하고 `REPEATABLE_READ`로 읽는다. 기준 이후 주문·승인은 제외하며, 취소 예정 기록은 취소 시각 전까지 승인으로 집계한다. 취소 시각이 확인된 경우만 취소액·취소 건수에 포함한다.
 
 ## 홈 통합 조회
 

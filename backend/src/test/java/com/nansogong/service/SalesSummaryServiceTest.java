@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -53,5 +55,18 @@ class SalesSummaryServiceTest {
         verify(orders).sumByKoreanHour(eq(2L), eq(day), eq(day), any());
         verify(orders, never()).sumPaymentsByPeriod(anyLong(), any(), any(), any());
         verify(orders, never()).countByOrderType(anyLong(), any(), any(), any());
+    }
+
+    @Test void 하루상세의_판매와비교와시간대와결제는_한번읽은시각을_공유한다() {
+        Clock clock = mock(Clock.class);
+        Instant asOf = Instant.parse("2026-12-04T04:00:00Z");
+        when(clock.instant()).thenReturn(asOf, asOf.plusSeconds(7200));
+        new SalesSummaryService(stores, integrations, orders, clock).getDay(1L, 2L, day);
+        verify(clock, times(1)).instant();
+        verify(orders).sumByBusinessDate(2L, day, day, asOf);
+        verify(orders).sumByBusinessDate(2L, day.minusDays(1), day.minusDays(1), asOf);
+        verify(orders).sumByBusinessDate(2L, day.minusWeeks(1), day.minusWeeks(1), asOf);
+        verify(orders).sumByKoreanHour(2L, day, day, asOf);
+        verify(orders).sumPaymentsByMethod(2L, day, asOf);
     }
 }

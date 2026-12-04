@@ -259,18 +259,19 @@ public class SalesSummaryService {
     }
 
     /** 하루 상세: 합계 · 시간대별 · 전일 대비 · 지난주 같은 요일 대비 */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public SalesDayResponse getDay(Long memberId, Long storeId, LocalDate date) {
         storeService.checkOwner(memberId, storeId);
+        Instant asOf = clock.instant();
         Received received = received(storeId);
-        Period day = period(storeId, date, date, received);
-        var payments = salesOrderRepository.sumPaymentsByMethod(storeId, date).stream()
+        Period day = period(storeId, date, date, received, asOf);
+        var payments = salesOrderRepository.sumPaymentsByMethod(storeId, date, asOf).stream()
                 .map(row -> new SalesDayResponse.PaymentMethod(row.getMethod(), row.getApprovedAmount(), row.getCanceledAmount(),
                         row.getApprovedCount(), row.getCanceledCount())).toList();
         return new SalesDayResponse(date, totals(day.total()),
-                compare(day, period(storeId, date.minusDays(1), date.minusDays(1), received)),
-                compare(day, period(storeId, date.minusWeeks(1), date.minusWeeks(1), received)),
-                hours(storeId, day), received.from(), received.syncedUntil(), received.connections(),
+                compare(day, period(storeId, date.minusDays(1), date.minusDays(1), received, asOf)),
+                compare(day, period(storeId, date.minusWeeks(1), date.minusWeeks(1), received, asOf)),
+                hours(day, hourSums(storeId, day, asOf)), received.from(), received.syncedUntil(), received.connections(),
                 new SalesDayResponse.Payments(!payments.isEmpty(), "STORED_POS_PAYMENT_RECORDS", payments));
     }
 

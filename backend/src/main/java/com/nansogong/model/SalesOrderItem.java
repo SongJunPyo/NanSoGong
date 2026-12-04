@@ -35,6 +35,9 @@ import java.util.List;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class SalesOrderItem {
 
+    /** 장부를 만들지 않는 매출 시연 전용 줄. 자동 차감 재시도와 실제 차감 대상에서 제외한다. */
+    public static final String DEMO_SALES_ONLY = "DEMO_SALES_ONLY";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "sales_order_item_id")

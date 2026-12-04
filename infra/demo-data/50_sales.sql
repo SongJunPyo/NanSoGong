@@ -20,6 +20,10 @@ SELECT (current_date - 1)::text AS demo_sales_through \gset
 \else
 \set demo_sales_skip_coupon_events false
 \endif
+\if :{?demo_sales_only}
+\else
+\set demo_sales_only false
+\endif
 
 
 CREATE TEMP TABLE demo_s AS
@@ -29,7 +33,8 @@ JOIN member m ON m.login_id = v.login_id JOIN store s ON s.member_id = m.member_
 JOIN integration i ON i.store_id = s.store_id AND i.provider = 'TOSS_PLACE' AND i.auth_ref LIKE 'demo-ref-POS-%';
 
 DO $$ BEGIN
-  IF (SELECT count(*) FROM demo_s) <> 3 THEN
+  IF (SELECT count(*) FROM demo_s) <> 3
+     OR (SELECT count(DISTINCT code) FROM demo_s) <> 3 THEN
     RAISE EXCEPTION '세 데모 계정의 POS 연동이 하나씩 준비되어야 합니다';
   END IF;
 END $$;
@@ -219,7 +224,8 @@ SELECT o.store_id, o.pos_integration_id, o.external_order_id, o.ordered_at, o.bu
          'paidAmount', CASE WHEN o.canceled THEN 0 ELSE o.subtotal - o.discount END)
        || CASE WHEN o.canceled
                THEN jsonb_build_object('canceledAt', to_char(o.ordered_at + interval '10 minutes', 'YYYY-MM-DD"T"HH24:MI:SS') || '+09:00')
-               ELSE '{}'::jsonb END,
+               ELSE '{}'::jsonb END
+       || CASE WHEN :'demo_sales_only'::boolean THEN '{"demoSalesOnly":true}'::jsonb ELSE '{}'::jsonb END,
        o.ordered_at + interval '1 minute', now()
 FROM demo_order_final o JOIN demo_payload pl ON pl.external_order_id = o.external_order_id;
 
@@ -236,8 +242,9 @@ SELECT so.store_id, so.sales_order_id, l.line_no, l.pos_menu_code, l.menu_id, l.
                                                       'price', l.option_price, 'menuId', l.opt_menu_id))
             ELSE '[]'::jsonb END,
        CASE WHEN l.canceled THEN (l.unit_price + l.option_price) * l.qty - x.discount ELSE 0 END,   -- 항목 누적 환불액
-       CASE WHEN l.menu_id IS NULL THEN 'NEEDS_FIX' ELSE 'DONE' END,     -- DONE: 60_inventory 가 재고 장부를 넣는다
-       CASE WHEN l.menu_id IS NULL THEN '메뉴 미연결 (POS ' || l.pos_menu_code || ')' END,
+       CASE WHEN :'demo_sales_only'::boolean OR l.menu_id IS NULL THEN 'NEEDS_FIX' ELSE 'DONE' END, -- DONE: 60_inventory가 장부를 넣는다
+       CASE WHEN :'demo_sales_only'::boolean THEN 'DEMO_SALES_ONLY'
+            WHEN l.menu_id IS NULL THEN '메뉴 미연결 (POS ' || l.pos_menu_code || ')' END,
        so.received_at, now()
 FROM demo_line l
 JOIN demo_order_final o ON o.external_order_id = l.external_order_id
