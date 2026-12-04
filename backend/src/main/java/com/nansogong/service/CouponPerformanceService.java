@@ -12,6 +12,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Isolation;
@@ -99,7 +100,10 @@ public class CouponPerformanceService {
         try {
             return collection.status(storeId, integrationId, from, to);
         } catch (RuntimeException e) {
-            log.warn("쿠폰 사용 수집 상태 조회 실패 storeId={} integrationId={} error={}", storeId, integrationId, e.getClass().getSimpleName());
+            // 모든 실패를 UNAVAILABLE 로 바꾸므로 코드 버그를 찾을 수 있게 원인 종류와 위치를 남긴다. 원문 메시지는 남기지 않는다.
+            Throwable cause = NestedExceptionUtils.getMostSpecificCause(e);
+            log.warn("쿠폰 사용 수집 상태 조회 실패 storeId={} integrationId={} error={} cause={} at={}", storeId, integrationId,
+                    e.getClass().getName(), cause.getClass().getName(), cause.getStackTrace().length > 0 ? cause.getStackTrace()[0] : "unknown");
             return CouponCollectionStatus.unavailable(storeId, integrationId, from, to);
         }
     }
