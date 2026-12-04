@@ -1,9 +1,11 @@
 package com.nansogong.service;
 
+import com.nansogong.dto.AgentSuggestionResponse;
 import com.nansogong.dto.InventoryPolicySummary;
 import com.nansogong.dto.InventoryStockSummaryResponse;
 import com.nansogong.model.InventoryStockStatus;
 import com.nansogong.model.ItemUnit;
+import com.nansogong.model.SuggestionStatus;
 import com.nansogong.model.SuggestionUrgency;
 import com.nansogong.repository.InventoryItemRepository;
 import lombok.RequiredArgsConstructor;
@@ -37,6 +39,7 @@ public class InventoryStockAlertService {
     private final InventoryStockService inventoryStockService;
     private final AgentSuggestionService agentSuggestionService;
     private final InventoryPolicyService inventoryPolicyService;
+    private final StoreService storeService;
 
     /** 한 회차 결과. shortage = 부족 품목 수 (새 버전이 생겼는지와 관계없이), expired = 닫은 알림 수, failed = 실패한 품목 · 매장 수 */
     public record Result(int shortage, int expired, int failed) {
@@ -67,6 +70,15 @@ public class InventoryStockAlertService {
         return total;
     }
 
+    /**
+     * 재고 알림 확인 · 반려 (#404, 사장님 요청). 확인 · 반려한 알림은 부족이 풀리기 전까지 다시 만들지 않는다 (긴급도가 오르면 새 알림).
+     * 다른 매장 403
+     */
+    public AgentSuggestionResponse decide(Long memberId, Long storeId, Long suggestionId, SuggestionStatus decision) {
+        storeService.checkOwner(memberId, storeId);
+        return agentSuggestionService.decideStockAlert(storeId, suggestionId, decision);
+    }
+
     /** 매장 하나의 재고 부족 알림을 지금 재고에 맞춘다 */
     public Result refresh(Long storeId) {
         Instant judgedAt = Instant.now();
@@ -92,7 +104,7 @@ public class InventoryStockAlertService {
         }
 
         int expired = 0;
-        for (Long itemId : agentSuggestionService.undecidedStockAlertItemIds(storeId)) {
+        for (Long itemId : agentSuggestionService.openStockAlertItemIds(storeId)) {
             if (keep.contains(itemId)) {
                 continue;
             }

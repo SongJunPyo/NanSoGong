@@ -5,6 +5,7 @@ import com.nansogong.dto.AgentSuggestionSaveRequest;
 import com.nansogong.dto.AgentSuggestionSavedResponse;
 import com.nansogong.model.AgentJob;
 import com.nansogong.model.AgentJobType;
+import com.nansogong.model.ApprovalDecision;
 import com.nansogong.model.Suggestion;
 import com.nansogong.model.SuggestionStatus;
 import com.nansogong.model.SuggestionType;
@@ -50,6 +51,8 @@ public class AgentSuggestionService {
 
     /** 재고 부족 알림의 업무 키 앞부분. 품목마다 하나의 업무 (STOCK_ALERT:{itemId}) */
     static final String STOCK_ALERT_KEY_PREFIX = "STOCK_ALERT:";
+    /** 사장님이 재고 알림에 내릴 수 있는 결정 (#404): 확인 · 반려 */
+    static final EnumSet<SuggestionStatus> STOCK_ALERT_DECIDED = EnumSet.of(SuggestionStatus.ACKNOWLEDGED, SuggestionStatus.REJECTED);
 
     /** 주간 재고 정비 알림의 업무 키 앞부분. 주마다 하나의 업무 (STOCK_COUNT:{그 주 월요일}) */
     static final String STOCK_COUNT_KEY_PREFIX = "STOCK_COUNT:";
@@ -347,8 +350,9 @@ public class AgentSuggestionService {
      * - 결정 전 최신 알림과 긴급도가 같고 소진 예상일(payload.expectedDepletionDate)이 당겨지지 않았으면 새 버전을 만들지 않고 그 알림을 둔다
      *   (매일 · 10분마다 같은 알림이 쌓이지 않게). 추정 재고 숫자만 바뀐 것 · 소진일이 미뤄진 것은 새 버전 사유가 아니다.
      *   소진 예상일이 앞당겨졌거나 처음 생기면 새 버전이다 (#118). 최신 재고는 재고 현황이 보여 준다
-     * - 최신이 만료(EXPIRED) · 결정된 버전이면 새 부족으로 보고 새 버전을 만든다.
-     *   확인(ACKNOWLEDGED) 처리가 생기면 "확인한 알림은 풀리기 전까지 다시 만들지 않는다" 규칙을 그때 정한다
+     * - 최신이 확인(ACKNOWLEDGED) · 반려(REJECTED)면 같은 부족 구간이라 다시 알리지 않는다. 긴급도가 오를 때(WARNING → URGENT)만 새 버전이다 (#404).
+     *   부족이 풀리면 expireStockAlert 가 만료 버전을 하나 덧붙여 구간을 닫는다
+     * - 최신이 만료(EXPIRED) · 승인된 버전이면 새 부족으로 보고 새 버전을 만든다
      *
      * @return 지금 유효한 알림 번호 (새로 만들었거나 그대로 둔 것)
      */
@@ -360,6 +364,11 @@ public class AgentSuggestionService {
         Optional<Suggestion> latest = suggestionRepository.findFirstByStoreIdAndWorkflowKeyOrderByVersionDesc(storeId, workflowKey);
         if (latest.isPresent() && UNDECIDED.contains(latest.get().getStatus()) && latest.get().getUrgency() == urgency
                 && !depletionMovedEarlier(latest.get().getPayload(), payload)) {
+            return latest.get().getId();
+        }
+        // SuggestionUrgency 는 급한 순서(URGENT, WARNING, NORMAL)라 순번이 작을수록 급하다
+        if (latest.isPresent() && STOCK_ALERT_DECIDED.contains(latest.get().getStatus())
+                && urgency.ordinal() >= latest.get().getUrgency().ordinal()) {
             return latest.get().getId();
         }
         suggestionRepository.findByStoreIdAndWorkflowKeyAndStatusIn(storeId, workflowKey, UNDECIDED)
@@ -411,12 +420,15 @@ public class AgentSuggestionService {
     }
 
     /**
-     * 결정 전 재고 부족 알림이 걸린 품목 번호들 (#142). 재고 알림 작업이 부족이 풀린 품목을 찾을 때 쓴다.
+     * 결정 전이거나 확인 · 반려한 재고 부족 알림이 걸린 품목 번호들 (#142 · #404). 재고 알림 작업이 부족이 풀린 품목을 찾을 때 쓴다.
      * 업무 키가 STOCK_ALERT:{itemId} 가 아닌 알림(데모 데이터에 손으로 넣은 것 등)은 뺀다.
+     * shortcut: 지난 구간의 확인 · 반려 버전도 걸려서 그 품목은 회차마다 expireStockAlert 가 한 번씩 잠그고 본다. 알림이 많아지면 최신 버전만 고르는 조회로 바꾼다
      */
     @Transactional(readOnly = true)
-    public Set<Long> undecidedStockAlertItemIds(Long storeId) {
-        return suggestionRepository.findByStoreIdAndSuggestionTypeAndStatusIn(storeId, SuggestionType.STOCK_ALERT, UNDECIDED).stream()
+    public Set<Long> openStockAlertItemIds(Long storeId) {
+        EnumSet<SuggestionStatus> open = EnumSet.copyOf(UNDECIDED);
+        open.addAll(STOCK_ALERT_DECIDED);
+        return suggestionRepository.findByStoreIdAndSuggestionTypeAndStatusIn(storeId, SuggestionType.STOCK_ALERT, open).stream()
                 .map(Suggestion::getWorkflowKey)
                 .filter(key -> key.matches(STOCK_ALERT_KEY_PREFIX + "\\d{1,18}"))
                 .map(key -> Long.valueOf(key.substring(STOCK_ALERT_KEY_PREFIX.length())))
@@ -425,6 +437,7 @@ public class AgentSuggestionService {
 
     /**
      * 부족이 풀린 품목의 결정 전 알림을 만료(EXPIRED)로 닫는다 (#142). 결정된 알림은 그대로 둔다. 트랜잭션은 부르는 쪽에 묶인다.
+     * 최신이 확인 · 반려한 알림이면 그 뒤에 만료 버전을 하나 덧붙여 부족 구간을 닫는다 (#404: 다시 부족해지면 새 알림)
      *
      * @return 닫은 알림 수 (없으면 0)
      */
@@ -432,8 +445,51 @@ public class AgentSuggestionService {
     public int expireStockAlert(Long storeId, Long itemId) {
         String workflowKey = STOCK_ALERT_KEY_PREFIX + itemId;
         suggestionRepository.lockWorkflow(storeId, workflowKey);
+        Optional<Suggestion> latest = suggestionRepository.findFirstByStoreIdAndWorkflowKeyOrderByVersionDesc(storeId, workflowKey);
+        if (latest.isPresent() && STOCK_ALERT_DECIDED.contains(latest.get().getStatus())) {
+            Suggestion decided = latest.get();
+            Suggestion closed = Suggestion.createByRule(storeId, workflowKey, decided.getVersion() + 1, decided.getId(),
+                    SuggestionType.STOCK_ALERT, decided.getUrgency(), DEFAULT_PRIORITY, decided.getTitle(), decided.getSummary(),
+                    decided.getPayload(), decided.getEvidence(), LocalDate.now(KST));
+            closed.expireIfUndecided();
+            suggestionRepository.save(closed);
+            return 1;
+        }
         List<Suggestion> open = suggestionRepository.findByStoreIdAndWorkflowKeyAndStatusIn(storeId, workflowKey, UNDECIDED);
         open.forEach(Suggestion::expireIfUndecided);
         return open.size();
+    }
+
+    /**
+     * 재고 알림(부족 · 주간 정비) 확인 · 반려 (#404). 승인 기록(approval)은 남기지 않는다: approval.decision 에 확인이 없다.
+     * 업무 키를 먼저 잠그고 읽는다 (saveStockAlert · expireStockAlert 와 같은 순서). 매장 권한은 부르는 쪽이 확인한다.
+     * - 같은 결정을 다시 보내면 지금 상태를 그대로 돌려준다
+     * - 없거나 다른 매장 · 다른 유형 404, 최신 버전이 아니거나 검토 대기 · 보류가 아니면 409, 확인 · 반려가 아니면 400
+     */
+    @Transactional
+    public AgentSuggestionResponse decideStockAlert(Long storeId, Long suggestionId, SuggestionStatus decision) {
+        if (!STOCK_ALERT_DECIDED.contains(decision)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "알림은 확인(ACKNOWLEDGED) · 반려(REJECTED)만 할 수 있어요");
+        }
+        String workflowKey = suggestionRepository.findWorkflowKey(suggestionId, storeId, SuggestionType.STOCK_ALERT)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "알림을 찾을 수 없어요"));
+        suggestionRepository.lockWorkflow(storeId, workflowKey);
+        Suggestion current = suggestionRepository.findById(suggestionId).orElseThrow();
+        if (current.getStatus() == decision) {
+            return AgentSuggestionResponse.from(current);
+        }
+        Suggestion latest = suggestionRepository.findFirstByStoreIdAndWorkflowKeyOrderByVersionDesc(storeId, workflowKey).orElseThrow();
+        if (!latest.getId().equals(current.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "더 새로운 알림이 있어요. 최신 알림으로 처리해 주세요");
+        }
+        if (current.getStatus() != SuggestionStatus.PENDING && current.getStatus() != SuggestionStatus.ON_HOLD) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "처리 전 알림만 확인 · 반려할 수 있어요: " + current.getStatus());
+        }
+        if (decision == SuggestionStatus.ACKNOWLEDGED) {
+            current.acknowledge();
+        } else {
+            current.decide(ApprovalDecision.REJECTED);
+        }
+        return AgentSuggestionResponse.from(current);
     }
 }
