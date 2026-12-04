@@ -1,7 +1,8 @@
 import { Link } from 'react-router-dom'
 import { CircleAlert } from 'lucide-react'
 import { Card, H2, P, Pill } from '@/components/common/ui'
-import { actionLink, actionTypeLabel, causeKind, filterAnalysisActions, formatAnalysisAsOf, formatAnalysisFinishedAt, missingLabels, suggestionStatusLabel } from '../salesAnalysisModel'
+import { actionLink, actionTypeLabel, filterAnalysisActions, formatAnalysisAsOf, formatAnalysisFinishedAt, missingLabels, suggestionStatusLabel } from '../salesAnalysisModel'
+import SalesAnalysisCauses from './SalesAnalysisCauses'
 
 /** 기존 보고서와 요약 팝업에서 같은 근거·누락·검토 경로를 표시한다. */
 export function SalesAnalysisReport({ result, finishedAt, stale, rerunning, includeActions = true }) {
@@ -11,23 +12,13 @@ export function SalesAnalysisReport({ result, finishedAt, stale, rerunning, incl
       {stale && (
         <Card tone="amber" gap="gap-1" pad="p-4">
           <p className="flex items-start gap-2 text-label font-bold text-ink"><CircleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-warning" />분석한 뒤 매출 · 비용 자료가 바뀌었어요</p>
-          <p className="pl-6 text-caption text-ink-sub">{rerunning ? '새 분석이 끝나면 지금 자료로 바뀌어요.' : '지금 자료로 보려면 다시 분석해 주세요.'}</p>
+          <p className="pl-6 text-caption text-ink-sub">{rerunning ? '진행 중인 분석이 끝나면 결과를 표시해요.' : '표시된 분석 시점의 결과를 보여드려요.'}</p>
         </Card>
       )}
 
       <Card tone="line" gap="gap-2.5" pad="p-4 sm:p-5">
         <H2>원인 분석</H2>
-        {result.causes.length === 0 ? <P>설명할 만한 변화를 찾지 못했어요.</P> : result.causes.map((cause, index) => {
-          const kind = causeKind(cause.kind)
-          // 원인에는 서버 id 가 없다. 같은 문구가 두 번 와도 겹치지 않게 순서를 섞는다
-          return (
-            <Card key={`${index}:${cause.kind}:${cause.observed}`} tone={kind.tone} gap="gap-1" pad="p-4">
-              <Pill tone={cause.kind === 'OBSERVED' ? 'blue' : 'gray'}>{kind.label}</Pill>
-              <p className="text-body font-bold text-ink">{cause.observed}</p>
-              <p className="text-caption text-ink-sub">{cause.basis}</p>
-            </Card>
-          )
-        })}
+        <SalesAnalysisCauses causes={result.causes} showBasis />
       </Card>
 
       {includeActions && <Card tone="line" gap="gap-2.5" pad="p-4 sm:p-5">
@@ -42,7 +33,7 @@ export function SalesAnalysisReport({ result, finishedAt, stale, rerunning, incl
           <Link to="/sales/costs/manage" className="min-h-11 self-start content-center text-label font-bold text-woori-deep hover:underline">비용 관리 · 월별 확인 ›</Link>
         </Card>
       )}
-      <p className="text-caption text-ink-sub">{[finishedAt && formatAnalysisFinishedAt(finishedAt), formatAnalysisAsOf(result.dataAsOf)].filter(Boolean).join(' · ')}. 관측된 변화를 정리한 것이며 원인이나 효과를 확정하지 않아요.</p>
+      <p className="text-caption text-ink-sub">{[finishedAt && formatAnalysisFinishedAt(finishedAt), formatAnalysisAsOf(result.dataAsOf)].filter(Boolean).join(' · ')}</p>
     </div>
   )
 }

@@ -238,7 +238,17 @@ public class InventoryItemNotFoundException extends BusinessException {
 - AI 호출은 mock으로 바꾼다.
 - 실행: `cd backend && ./gradlew test`. 커밋 전 최소 확인: `./gradlew compileJava`
 
+## 매장 자금 계획 조회 · 계산
+
+- `POST /api/stores/{storeId}/sales/funds-plan`은 소유권 확인 후 REPEATABLE_READ에서 정산 예정·등록 비용·월 매출·저장된 매출 예측을 읽어 계산한다. 은행 잔액·거래·비용 원본은 변경하지 않는다. 잔액을 URL에 넣지 않는다.
+- 입력은 `days`(7·30), 선택적 `openingBalance`, `operatingMinimum`(기본 0), `reservePercentage`(0~100), 함께 넣는 `depositDelayDays`(0~14)·`receiptPercentage`(0~100), `expenseDates[{expenseId,paymentDate}]`, `additionalExpenses[{label,date,amount}]`다. 결제일은 한국 오늘부터 30일 안이며 비용 번호는 해당 매장의 현재 미결제 비용만 허용한다. 금액은 BigDecimal, 입력 오류는 `400 SALES_FUNDS_INVALID_REQUEST`다.
+- 응답 `source=STORE_RECORDS`는 `asOfDate`·`through`·`days`·`fetchedAt`·`includedAccounts`, `settlements`(오늘·이번 주 남은 예정액/건수·확인할 정산 건수·연체 미입금 `overdueAmount/overdueCount`·일자/채널별 내역), `expenses`·`undatedExpenses`, `monthSales`·`receivedSalesDays`·`reserveAmount`·`parkingAmount`, `forecastSales`·`missingForecastDays`, `projection`·`registeredProjection`, 일자별 `calendar`, `notices`를 제공한다.
+- 예측 입금 비율이 없거나 0이거나 입금 지연으로 기간 내 예측 입금이 없으면 예측 서비스를 호출하지 않는다. 이전 달의 은행 미연결 APPLIED 비용도 결제일 확인 대상으로 읽는다. 지난 미입금 정산은 별도 안내하며 확인 없이 잔액에 합산하지 않는다. 당월 자료 수신일이 한국 오늘의 일자 수보다 적으면 `reserveAmount/parkingAmount`는 null이다.
+- `projection`은 입력 잔액·운영 기준·최저 잔액/날짜·최초 부족일·부족액·여유액·마지막 잔액을 제공한다. 잔액 미입력은 `NEEDS_BALANCE`, 필요한 매출 예측 누락은 `FORECAST_INCOMPLETE`와 null이다. `registeredProjection`은 정산·지출만 반영한 별도 계산이다. 산식과 수신/결제일 경계는 [매장 자금 계획](domain.md#매장-자금-계획)을 따른다.
+
 ## 데모 금융 상품 후보 조회
+
+이전 화면의 호환 API다. 현재 자금 화면에서는 호출하지 않는다.
 
 - `GET /api/stores/{storeId}/sales/finance-guidance?days=7&purpose=OPERATING&prerequisite=UNKNOWN`은 소유권 확인 후 독립 데모 자금을 계산한다. `days`는 7·30, `purpose`는 `OPERATING`·`INTERIOR`·`REFINANCE`, 용도 조건 `prerequisite`는 `UNKNOWN`·`MET`·`NOT_MET`다. 조건 선택은 시연 가정이며 실제 자격 확인이 아니다.
 - 응답은 `{ source: "DEMO", method: "RULES", asOfDate, days, purpose, prerequisite, projection, candidates, candidateReason, notices }`다. `projection`은 `status`, 시작·운영 기준·정산 합계·지출 합계·마지막·최저 잔액, 최저 날짜·첫 부족 날짜·부족액·여유액·날짜별 `points`를 제공한다. 누락·날짜 불일치는 `UNAVAILABLE`와 null이며 후보를 주지 않는다.
@@ -304,6 +314,17 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 `HomeReadService`는 기존 매장 · 매출 · 재고 · 발주 · 날씨 · 공휴일 · 행사 service의 조회 결과만 조합한다. 다른 도메인의 repository를 읽거나 제안 · 승인 · 실행 · 재고를 저장하지 않는다. 모든 진입에서 매장 소유권을 먼저 확인하고, 외부 API를 기다리며 DB 트랜잭션을 유지하지 않는다.
 
+## 기간 결제·환불 합계
+
+- 단계별 공개 매출 AI 시작·조회는 `/agent/sales-analysis/staged`를 사용하며 DIAGNOSIS/ACTIONS가 필수다. 이전 Spring의 공통 주소로 단계가 삭제된 통합 유료 요청을 보내지 않는다. 기존 COMBINED 주소는 유지한다.
+- 단계별 매출 AI 접수는 `/jobs/sales-staged`를 써서 이전 API의 입력 삭제를 막는다. 맥락은 `X-Sales-Workflow-Version: 1` 헤더를 검사하고 이전 워커의 요청은 집계 전에 409로 거절한다. COMBINED는 이전 계약을 유지한다.
+- 공개 매출 현황은 `SalesSummaryService.getOverview`로 대시보드 확장 집계를 조회한다. 기존 내부 계약 `getSummary`는 매출·추이·비교만 반환하며 `overview`·`payments`는 null이다. 시간대 추이를 명시하지 않은 내부 조회는 시간대·유형·결제 집계를 실행하지 않는다. 홈·AI·예측의 기존 호출은 이 경량 계약을 유지한다.
+
+- `GET /api/stores/{storeId}/sales/summary`의 `payments`는 `{ basis, totals, comparison }`이다. 기존 매출 합계·추이·비교 계약은 유지한다. `basis=STORED_POS_PAYMENT_RECORDS`이며 날짜는 원 주문의 한국 영업일이다. 기준·비교 기간과 매출은 같은 `REPEATABLE_READ` 스냅샷으로 읽는다.
+- `totals`는 `{ status, paymentAmount, refundAmount, recordCount, orderCount, coveredOrderCount }`다. `paymentAmount`는 현재 `APPROVED` 결제 합계, `refundAmount`는 `CANCELED` 결제 합계다. 합계 후 원 단위 반올림한다. 주문·항목의 기본값 `refunded_amount`나 판매 취소액으로 대체하지 않는다. 판매 항목을 조인하지 않으며 주문·결제의 매장을 모두 제한한다.
+- 기록이 없으면 `NOT_RECEIVED`, 결제 기록 없는 주문이 있으면 `PARTIAL`, 부분 환불 주문·음수 결제·취소 시각 누락/역전·전액 환불 주문에 승인 결제가 남아 있으면 `UNVERIFIED`다. 이때 두 금액은 null이다. 그 밖은 `RECEIVED`이며 실제 0원 기록과 미수신을 구분한다. 주문이 없는 날도 결제 수집 완료 근거가 없으므로 0원으로 확정하지 않는다. `RECEIVED`는 저장 기록의 조회 가능 상태이며 전체 결제 수집 완료나 분할 결제 누락 없음을 보증하지 않는다.
+- `comparison`은 비교 기간을 주었을 때만 `{ from, to, totals, paymentAmount, refundAmount }`다. 두 증감 필드는 기존 `Change { amount, rate }` 규칙을 사용한다. 어느 한쪽이 미확인이면 증감도 null이다. 실제 POS 주문별 결제 조회·취소 갱신 연결과 검증은 수집기에서 수행한다. 공급자 필드는 [토스플레이스 결제 API](https://docs.tossplace.com/reference/open-api/payment.html)의 `id`, `orderId`, `state`, `amount`, `approvedAt`, `cancelledAt`를 기준으로 하며 판매 저장만으로 결제 행을 생성했다고 보지 않는다.
+
 | API | 응답과 기준 |
 |---|---|
 | `GET /api/stores/{storeId}/home` | `{ storeId, storeName, businessDate, timezone, fetchedAt, comparisonBasis, sales, weather }`. 한국 기준 오늘 매출과 지난주 같은 요일 하루 전체를 비교한다. `comparisonBasis=SAME_WEEKDAY_LAST_WEEK_FULL_DAY`이며 오늘은 진행 중이다. 매출은 기존 `SalesSummaryResponse`, 날씨는 예보 원천 · 목업 여부 · 발표/예보/수집 시각을 가진 기존 `WeatherResponse`를 보존한다 |
@@ -336,13 +357,14 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 | API | 요청 · 응답 |
 |---|---|
-| `GET /api/stores/{storeId}/coupons?from=&to=&status=&page=0&size=20` | `status`는 선택한 UPCOMING · RUNNING · ENDED다. `{storeId,from,to,today,asOf,coupons: Page<CouponPerformanceItem>}`. 운영 시작일 · 번호 내림차순 |
-| `GET /{couponId}/performance?from=&to=` | `{storeId,from,to,asOf,item,comparison}`. 같은 매장의 쿠폰만 |
+| `GET /api/stores/{storeId}/coupons?from=&to=&status=&page=0&size=20` | `status`는 선택한 UPCOMING · RUNNING · ENDED다. `{storeId,from,to,today,asOf,coupons: Page<CouponPerformanceItem>,collections: CouponCollectionStatus[]}`. 운영 시작일 · 번호 내림차순. collections는 이 페이지 쿠폰들의 POS 연동별, 연동 번호 순 (빈 페이지면 빈 배열) |
+| `GET /{couponId}/performance?from=&to=` | `{storeId,from,to,asOf,item,collection: CouponCollectionStatus,comparison}`. 같은 매장의 쿠폰만. collection은 그 쿠폰의 POS 연동 것 |
 | `GET /{couponId}/redemptions?from=&to=&page=0&size=20` | `{storeId,couponId,from,to,asOf,source,complete,events: Page<CouponRedemptionRecord>}`. 발생 시각 · 번호 내림차순 |
 
 - from · to는 양 끝 포함 최대 366일, 0001~9999년이다. page는 0 이상, size는 1~100이다.
 - `CouponPerformanceItem`은 기존 `CouponResponse`, approvalId · integrationId · periodStatus · conditions · conditionsReadable · usage다. 조건이 객체 외 모양이면 conditions는 빈 객체, conditionsReadable은 false다.
 - `usage`의 고정 상태는 `scope=RECORDED_EVENTS_ONLY`, `collectionStatus=NOT_CONNECTED`, `provenance=UNVERIFIED`, `complete=false`, `realPosVerified=false`다. status는 NO_RECORDS · RECORDED_ONLY · PARTIAL · INCONSISTENT이며 missingReasons는 문자열 배열이다.
+- 사용 기록 수신 상태는 `usage.collectionStatus`가 아니라 `collection(s)`를 본다. `IntegrationCouponCollectionService.status`의 결과 그대로이며 의미는 [사용 수집 상태 계약](domain.md#쿠폰)을 따른다. `usage.status=NO_RECORDS`이고 `collection.status=NOT_RECEIVED`면 미수신, 받은 사용이 전부 취소돼 `useCount=0`이면 실제 0건이다. collection은 연동별이라 같은 POS에서 다른 쿠폰만 쓰였으면 `usage.status=NO_RECORDS`인데 `collection.status=PARTIAL`이 된다. 이 조합도 사용 0건으로 확정하지 않는다 (사용 수치는 null).
 - `usage` 수치 필드는 recordedUseEvents · recordedReversalEvents · useCount · discountAmount · appliedSales · issuedCount · usageRate · conversionRate다. 두 이벤트 수 외의 수치와 lastReceivedAt은 nullable이다. 복수 USE의 미확정 사유는 `MULTIPLE_USES_PER_ORDER_UNCONFIRMED`다.
 - `comparison`은 basis · comparable · before · during · salesChange · orderChange · limitations다. basis는 `STORE_BUSINESS_DATE_EQUAL_CALENDAR_DAYS`다. before · during은 `{from,to,calendarDays,receivedDays,complete,inProgress,orderCount,salesAmount}`다. 응답 최상위 from · to와 비교 창의 from · to를 구분한다.
 - limitations는 비교 조건을 나타내는 문자열 배열이다. 오늘 이후 제외는 `TODAY_AND_FUTURE_EXCLUDED`, 전·중 기간 간격은 `NON_ADJACENT_BASELINE`, 비교 운영일 없음은 `NO_OPERATING_DAYS_IN_RANGE`, 매출 미수신은 `SALES_NOT_FULLY_RECEIVED`다. 비교 창·증감 필드는 nullable이다.
@@ -353,3 +375,10 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 - 기존 `sales/cashflow` 응답은 `origin: { source, demoThrough }`를 추가한다. 출처 조회는 `IntegrationService.financialOrigin(storeId)` 계약을 사용하며 sales가 다른 도메인의 repository를 읽지 않는다. 업무 경계는 [금융 수신 계약과 데모 분리](domain.md#금융-수신-계약과-데모-분리)를 따른다.
 - `DEMO`는 명시된 시연 저장 기록, `STORED_UNVERIFIED`는 출처 누락·혼합·실제 수집 미검증이다. 실제 금융 수집을 뜻하는 응답 코드는 제공하지 않는다. 금액·미수신 null·연동 상태·마지막 동기화 판단은 기존 API 계약을 유지한다.
+
+## 매출 진단 · 주제별 운영 제안
+
+- `POST/GET /api/stores/{storeId}/agent/sales-analysis`는 기존 기간에 선택적 `stage`·`actionTypes`·`diagnosisJobId`를 받는다. 생략은 기존 COMBINED다. DIAGNOSIS는 주제·기준 진단을 받지 않으며 ACTIONS는 PURCHASE·COUPON·MENU 중 하나 이상과 완료된 원인 진단 번호가 필수다.
+- 매장 소유권을 먼저 확인한다. 기준 진단은 같은 요청자·매장·분석/비교 기간이며 SUCCEEDED·결과 저장된 DIAGNOSIS여야 한다. 다른 매장·기간·단계·미완료 진단으로 운영 제안을 만들거나 조회하지 않는다.
+- 업무 키와 JSON 칸·검증은 [매출 분석 계약](../../contracts/sales-analysis/README.md#흐름)을 따른다. `request_params`에 검증된 단계·주제·기준 진단을 저장하며 SQL 칸을 추가하지 않는다. 내부 맥락의 `workflow`는 Spring이 작업 행과 원인 결과에서 채운다.
+- 저장은 기존 내부 결과 API를 쓴다. 원인 단계는 원인 세 개 이하·제안 빈 배열, 운영 제안 단계는 원인 빈 배열·선택한 유형과 REVIEW만 허용한다. 기존 제안의 매장·유형 검증과 결과 한 번 저장·이전 결과 보존은 유지한다.

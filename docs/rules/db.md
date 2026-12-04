@@ -157,7 +157,7 @@ POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통�
 
 ### 쿠폰 사용 장부
 
-- `coupon_redemption`은 기존 표를 읽기만 한다. `integration_id` · `external_event_id` 유일 키는 재전송 기준이고, `original_coupon_redemption_id`는 취소/환불의 원 사용 기록이다. 의미와 집계는 [쿠폰 업무 규칙](domain.md#쿠폰)을 따른다.
+- `coupon_redemption`은 플러그인 `USE`를 기록하고 사용 현황을 읽는다. `integration_id` · `external_event_id` 유일 키는 동일 사건 재전송 기준이고, `original_coupon_redemption_id`는 취소/환불의 원 사용 기록이다. 사건 ID가 다른 반복 사용은 유일 키로 합쳐지지 않는다. 의미와 집계는 [쿠폰 업무 규칙](domain.md#쿠폰)을 따른다.
 - nullable인 coupon_id(쿠폰 매칭 전) · sales_order_id(주문 연결 미확보) · order_amount를 0이나 임의의 참조로 채우지 않는다. 쿠폰의 매장 · POS 연동 · POS 코드와 기록의 범위를 함께 확인한다.
 - 현재 사용 장부에는 수집 완료 범위나 실제/데모를 보증하는 칸 계약이 없다. 일반 판매의 동기화 시각을 쿠폰 장부의 완료 시각으로 사용하지 않는다. 스키마·기존 마이그레이션은 변경하지 않는다.
 - 쿠폰 적용 예약 `coupon_apply_hold` (#393): 토스 POS 플러그인 `/apply` 가 사용 한도 1회분을 잡는 행. 잡힌 것 = `used_order_id` · `released_at` 이 비어 있고 `expires_at`(5분) 전. `/use` 가 `used_order_id` 를, `/release` 가 `released_at` 을 채운다 (둘 다 채울 수 없다). 한도를 볼 때는 쿠폰 행을 먼저 잠근다.
@@ -185,6 +185,7 @@ AI 작업의 **기준 기록**은 Spring 업무 DB의 `ai_job` 표다. 칸은 [�
 - **끝난 작업(`SUCCEEDED` · `FAILED` · `CANCELED` · `SUPERSEDED`)에 온 새 순번 보고는 모두 거절한다.** 늦게 온 보고가 끝난 작업을 되살리지 않게 한다.
 - 제안을 만드는 작업(레시피 초안 · 신메뉴 추천 · 발주 제안 · 쿠폰 제안)은 제안을 저장하기 전에 `SUCCEEDED` 로 끝낼 수 없다 (409). 화면에 "완료"인데 결과가 없는 상태를 막는다.
 - 분석 작업(`OPERATIONS_ANALYSIS`)은 제안 대신 `ai_job.result` 에 결과를 저장한다. 결과를 저장하기 전에는 `SUCCEEDED` 로 끝낼 수 없다 (409, #247). 안의 모양은 `request_params.scope` 별로 정한다 (매출 `SALES`: [계약](../../contracts/sales-analysis/README.md), 홈 `HOME`: [계약](../../contracts/home-analysis/README.md)). 결과는 한 번만 저장하고, 같은 작업이 다시 보내면 처음 값을 돌려준다.
+  - 매출의 단계별 작업은 기존 JSONB `request_params`에 검증한 `stage`·`actionTypes`·`diagnosisJobId`를 저장한다. 원인 진단의 기간 키와 운영 제안의 기준 진단 버전·주제 키는 [매출 분석 계약](../../contracts/sales-analysis/README.md#흐름)을 따른다. 기준 진단 번호는 매 요청의 새 작업 번호가 아니라 제안이 참조하는 완료 진단 버전이다.
 - 보고 반영과 만료 처리는 조건부로 갱신한다 (`WHERE status IN (진행 중) AND last_report_seq < :seq`). 스케줄러와 늦은 보고가 동시에 와도 한쪽만 반영된다.
 - 작업에 이미 `suggestion_id` 가 있으면, 같은 작업의 제안 저장 요청은 새 버전을 만들지 않고 기존 제안을 돌려준다 (응답 유실 후 재시도로 제안이 두 번 생기는 것을 막는다).
 - `suggestion_id` · `execution_id` 를 연결할 때 그 행의 `store_id` 가 `ai_job.store_id` 와 같은지 서비스에서 확인한다. DB FK는 매장까지 확인하지 않는다.
@@ -207,7 +208,7 @@ Python 작업 등록부와 LangGraph 체크포인트는 업무 표와 **스키�
 | `ai.job` | 워커가 받아 가는 작업. PK는 Spring `ai_job_id`. 상태 · 선점 워커 · 기한 · 시도 횟수 · 취소 요청 | `ai/app/db/migrations/*.sql` |
 | `ai.job_report` | Spring에 보낼 진행 · 결과 보고 편지함. 작업마다 `seq` 순번 | 같은 곳 |
 | `ai.registry_migration` | 위 SQL 파일 적용 기록 | `ai/app/db/migrate.py` |
-| `ai.checkpoints` 등 | LangGraph 체크포인트 (`thread_id` = `jobId`) | `PostgresSaver.setup()` (버전은 `ai/requirements.txt`) |
+| `ai.checkpoints` 등 | LangGraph 체크포인트 (`thread_id` = `jobId`, [단계별 매출 진단](../../contracts/sales-analysis/README.md#단계별-워커-호환성)은 `sales-staged/1:{jobId}`) | `PostgresSaver.setup()` (버전은 `ai/requirements.txt`) |
 
 - 칸은 `ai/app/db/migrations/` 의 SQL 파일에 있다. 이미 적용된 파일은 고치지 않고, 바꿀 내용은 다음 번호 파일로 만든다.
 - 계정 · `ai` 스키마(소유자 = Python 계정) · 권한은 인프라 DB 초기화 스크립트 [`infra/ai-db/init.sh`](../../infra/ai-db/init.sh)가 만든다. 비밀번호는 환경변수(`AI_DB_PASSWORD`)로만 넘기고 SQL · 명령줄 · 서버 로그에 남기지 않는다. Flyway는 `ai` 스키마를 다루지 않는다.
@@ -220,7 +221,7 @@ Python 작업 등록부와 LangGraph 체크포인트는 업무 표와 **스키�
 - 표 생성 · 업그레이드는 배포 명령 `python -m app.db.migrate` 가 한다. 서버 · 워커는 실행 중에 표를 만들지 않는다. prod는 앱 서버마다 배포 때 실행하고, 같은 때 실행돼도 잠금(advisory lock)으로 한 번만 적용된다.
 - Python 계정에는 업무 표 쓰기 권한을 주지 않는다. 업무 데이터는 Spring 내부 API로만 바꾼다.
 - 반대로 Spring 계정도 `ai` 스키마를 쓰지 않는다. 관리자 계정(dev `DB_USER` · prod RDS 마스터)은 Spring도 쓰므로, 초기화 스크립트가 주는 Python 계정 멤버십은 `INHERIT FALSE, SET TRUE`(스키마 소유자 지정용)로만 준다.
-- 등록부 상태 이름은 Spring `ai_job` 과 같은 것만 쓴다 (`PENDING` · `RUNNING` · `SUCCEEDED` · `FAILED` · `CANCELED`). 기준 기록은 `ai_job` 이고, 화면 · Spring은 등록부를 직접 보지 않는다.
+- 등록부 API 상태는 Spring `ai_job`과 같다 (`PENDING` · `RUNNING` · `SUCCEEDED` · `FAILED` · `CANCELED`). 내부 저장은 단계별 매출 대기열에 `PENDING_SALES_V1`·`RUNNING_SALES_V1`을 사용하고 API에서 PENDING/RUNNING으로 바꾼다. 이전 워커의 선점·회수 조건에는 단계별 작업이 보이지 않는다. `0002-isolate-staged-sales-queue.sql`을 새 API·워커 시작 전에 적용한다. 기준 기록은 `ai_job`이며 화면·Spring은 등록부를 직접 보지 않는다.
 - 같은 `jobId` 는 한 번만 접수한다. 같은 내용으로 다시 오면 기존 작업을 돌려주고, 내용이 다르면 거절한다.
 - 선점은 `FOR UPDATE SKIP LOCKED` 로 한다. 처리 · 보고 · 끝내기는 그 워커가 기한(`lease_expires_at`) 안에 잡고 있을 때만 반영한다. 기한이 지나면 다른 워커가 회수해서 체크포인트에서 이어 간다. 시도 한도를 넘으면 `RETRY_EXHAUSTED` 로 끝낸다.
 - 보고는 편지함에 먼저 쓰고, 작업마다 `seq` 순서대로 보낸다. 전송에 실패하면 남겨 두었다가 다시 보낸다. 작업을 끝낼 때는 마지막 보고를 같은 트랜잭션에서 넣는다.

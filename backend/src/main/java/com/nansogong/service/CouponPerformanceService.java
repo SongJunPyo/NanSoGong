@@ -31,19 +31,22 @@ public class CouponPerformanceService {
     private final CouponRedemptionRepository redemptions;
     private final CouponUsageCalculator calculator;
     private final SalesSummaryService sales;
+    private final IntegrationCouponCollectionService collection;
     private final JsonMapper json;
     private final Clock clock;
 
     @Autowired
     public CouponPerformanceService(StoreService stores, CouponRepository coupons, CouponRedemptionRepository redemptions,
-                                    CouponUsageCalculator calculator, SalesSummaryService sales, JsonMapper json) {
-        this(stores, coupons, redemptions, calculator, sales, json, Clock.systemUTC());
+                                    CouponUsageCalculator calculator, SalesSummaryService sales,
+                                    IntegrationCouponCollectionService collection, JsonMapper json) {
+        this(stores, coupons, redemptions, calculator, sales, collection, json, Clock.systemUTC());
     }
 
     CouponPerformanceService(StoreService stores, CouponRepository coupons, CouponRedemptionRepository redemptions,
-                             CouponUsageCalculator calculator, SalesSummaryService sales, JsonMapper json, Clock clock) {
+                             CouponUsageCalculator calculator, SalesSummaryService sales,
+                             IntegrationCouponCollectionService collection, JsonMapper json, Clock clock) {
         this.stores = stores; this.coupons = coupons; this.redemptions = redemptions;
-        this.calculator = calculator; this.sales = sales; this.json = json; this.clock = clock;
+        this.calculator = calculator; this.sales = sales; this.collection = collection; this.json = json; this.clock = clock;
     }
 
     public CouponPerformancePageResponse list(Long memberId, Long storeId, LocalDate from, LocalDate to,
@@ -54,8 +57,10 @@ public class CouponPerformanceService {
         Page<Coupon> rows = coupons.findForPerformance(storeId, from, to, today, status == null ? "ALL" : status.name(), pageable);
         Map<Long, List<CouponRedemptionRecord>> records = records(storeId, rows.getContent(), from, to, asOf).stream()
                 .collect(Collectors.groupingBy(CouponRedemptionRecord::couponId));
+        List<CouponCollectionStatus> collections = rows.getContent().stream().map(Coupon::getIntegrationId)
+                .distinct().sorted().map(id -> collection.status(storeId, id, from, to)).toList();
         return new CouponPerformancePageResponse(storeId, from, to, today, asOf,
-                rows.map(c -> item(c, today, records.getOrDefault(c.getId(), List.of()))));
+                rows.map(c -> item(c, today, records.getOrDefault(c.getId(), List.of()))), collections);
     }
 
     public CouponPerformanceResponse performance(Long memberId, Long storeId, Long couponId, LocalDate from, LocalDate to) {
@@ -63,7 +68,9 @@ public class CouponPerformanceService {
         Coupon coupon = require(storeId, couponId); Instant asOf = Instant.now(clock);
         LocalDate today = LocalDate.ofInstant(asOf, KST);
         return new CouponPerformanceResponse(storeId, from, to, asOf,
-                item(coupon, today, records(storeId, List.of(coupon), from, to, asOf)), comparison(memberId, storeId, coupon, from, to, today));
+                item(coupon, today, records(storeId, List.of(coupon), from, to, asOf)),
+                collection.status(storeId, coupon.getIntegrationId(), from, to),
+                comparison(memberId, storeId, coupon, from, to, today));
     }
 
     public CouponRedemptionPageResponse events(Long memberId, Long storeId, Long couponId, LocalDate from, LocalDate to, int page, int size) {

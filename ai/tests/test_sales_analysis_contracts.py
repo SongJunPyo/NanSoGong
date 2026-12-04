@@ -27,8 +27,8 @@ from app.models.sales_analysis import (
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "sales-analysis"
 
-CAUSE = {"observed": "11월 매출이 10월보다 줄었습니다", "basis": "10월 전체 매출 대비", "kind": "OBSERVED"}
-ACTION = {"type": "COUPON", "title": "검토 대기 중인 쿠폰 확인", "reason": "평일 매출이 줄었습니다", "suggestionId": 123}
+CAUSE = {"observed": "11월 매출이 10월보다 줄었습니다", "basis": "10월 전체 매출 대비", "kind": "OBSERVED", "category": "SALES_TREND"}
+ACTION = {"type": "COUPON", "title": "검토 대기 중인 쿠폰 확인", "reason": "평일 매출이 줄었습니다", "suggestionId": 123, "category": "PROMOTION"}
 
 
 def load(name: str) -> dict:
@@ -48,8 +48,15 @@ def test_job_input_has_same_fields_as_python_model():
 
     job_input = SalesAnalysisJobInput.model_validate(example)
 
-    assert set(example) == json_names(SalesAnalysisJobInput)
-    assert job_input.model_dump(mode="json") == example     # 접수할 때 이 모양으로 저장 · 비교한다
+    assert set(example) == json_names(SalesAnalysisJobInput) - {"stage", "actionTypes", "diagnosisJobId"}
+    assert job_input.model_dump(mode="json") == {**example, "stage": "COMBINED", "actionTypes": [], "diagnosisJobId": None}
+
+
+@pytest.mark.parametrize("filename", ["diagnosis-job.input.json", "actions-job.input.json"])
+def test_stage_job_contracts_keep_the_selected_topics_and_parent(filename):
+    example = load(filename)
+    stored = SalesAnalysisJobInput.model_validate(example).model_dump(mode="json")
+    assert {key: stored[key] for key in example} == example
 
 
 def test_job_input_without_compare_period_is_accepted():
@@ -163,10 +170,21 @@ def test_text_is_trimmed():
         {"causes": [], "actions": [{**ACTION, "reason": "가" * 301}]},
         {"causes": [], "actions": [{**ACTION, "type": "SALES"}]},
         {"causes": [], "actions": [{**ACTION, "type": "REVIEW"}]},     # REVIEW 는 제안을 가리키지 않는다
+        {"causes": [{**CAUSE, "category": "WEATHER"}], "actions": []},     # 계약에 없는 분류
+        {"causes": [{k: v for k, v in CAUSE.items() if k != "category"}], "actions": []},     # 분류는 꼭 쓴다
+        {"causes": [], "actions": [{k: v for k, v in ACTION.items() if k != "category"}]},
         {"causes": []},
     ],
 )
 def test_out_of_range_output_is_a_format_error(body):
+    with pytest.raises(ValidationError):
+        SalesAnalysisDraft.model_validate(body)
+
+
+@pytest.mark.parametrize("body", [{"causes": [{**CAUSE, "category": "CASH_FLOW"}], "actions": []},
+                                  {"causes": [], "actions": [{**ACTION, "category": "CASH_FLOW"}]}])
+def test_cash_flow_category_is_not_written_yet(body):
+    # #304: 맥락에 입출금 자료가 없어 자금 흐름(CASH_FLOW)은 계약에 있어도 LLM 이 고를 수 없다
     with pytest.raises(ValidationError):
         SalesAnalysisDraft.model_validate(body)
 

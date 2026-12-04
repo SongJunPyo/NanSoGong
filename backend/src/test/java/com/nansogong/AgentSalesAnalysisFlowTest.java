@@ -169,6 +169,12 @@ class AgentSalesAnalysisFlowTest {
         saveResult(jobId, result("x".repeat(201), "COUPON", null)).andExpect(status().isBadRequest()); // 글자 수 한도
         saveResult(jobId, result("x", "COUPON", null).replace("\"SALES_NOT_RECEIVED\"", "\"NO_SUCH_CODE\""))
                 .andExpect(status().isBadRequest());                                                  // 모르는 부족 자료 코드
+        saveResult(jobId, result("x", "COUPON", null).replace(", \"category\": \"SALES_TREND\"", ""))
+                .andExpect(status().isBadRequest());                                                  // 원인 설명 분류 없음 (#304)
+        saveResult(jobId, result("x", "COUPON", null).replace(", \"category\": \"PROMOTION\"", ""))
+                .andExpect(status().isBadRequest());                                                  // 운영 제안 분류 없음
+        saveResult(jobId, result("x", "COUPON", null).replace("\"PROMOTION\"", "\"WEATHER\""))
+                .andExpect(status().isBadRequest());                                                  // 모르는 분류
         assertThat(agentJobRepository.findById(jobId).orElseThrow().hasResult()).isFalse();
 
         // 사장님이 이미 결정한 제안이어도 연결은 된다 (상태는 조회 때 지금 값을 준다)
@@ -234,6 +240,7 @@ class AgentSalesAnalysisFlowTest {
                 .andExpect(jsonPath("$.result.period.from").value("2026-11-01"))
                 .andExpect(jsonPath("$.result.comparePeriod.to").value("2026-10-31"))
                 .andExpect(jsonPath("$.result.causes[0].kind").value("OBSERVED"))
+                .andExpect(jsonPath("$.result.causes[0].category").value("SALES_TREND"))
                 .andExpect(jsonPath("$.result.actions[0].suggestionId").value(coupon))
                 .andExpect(jsonPath("$.result.actions[0].suggestionStatus").value("APPROVED"))   // 분석 뒤 바뀐 지금 상태
                 .andExpect(jsonPath("$.result.missing[0]").value("SALES_NOT_RECEIVED"))
@@ -250,6 +257,20 @@ class AgentSalesAnalysisFlowTest {
         // 다른 비교 기간은 다른 업무라 결과가 없다
         user(get(base).param("from", "2026-11-01").param("to", "2026-11-30")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.result").value(nullValue()));
+    }
+
+    @Test
+    void 분류_칸을_넣기_전에_저장된_결과도_조회된다() throws Exception {
+        // #304 전에 저장된 결과에는 category 가 없다. 새로 저장할 때만 필수이고, 저장된 값을 읽을 때는 검증하지 않는다
+        long jobId = jobId(start(NOVEMBER_WITH_OCTOBER).andExpect(status().isAccepted()));
+        saveResult(jobId, result("주말 매출이 줄었습니다", "COUPON", null)).andExpect(status().isOk());
+        report(jobId, 1, "SUCCEEDED").andExpect(status().isOk());
+        jdbc.update("UPDATE ai_job SET result = result #- '{causes,0,category}' #- '{actions,0,category}' WHERE ai_job_id = ?", jobId);
+
+        query().andExpect(status().isOk())
+                .andExpect(jsonPath("$.resultJobId").value(jobId))
+                .andExpect(jsonPath("$.result.causes[0].observed").value("주말 매출이 줄었습니다"))
+                .andExpect(jsonPath("$.result.causes[0].category").value(nullValue()));
     }
 
     @Test
@@ -278,6 +299,98 @@ class AgentSalesAnalysisFlowTest {
 
     // ---- 도우미 ----
 
+    @Test
+    void 원인진단_완료후_선택한주제만_별도작업으로_생성하고_조회한다() throws Exception {
+        String diagnosisInput = NOVEMBER_WITH_OCTOBER.replace("}", ",\"stage\":\"DIAGNOSIS\"}");
+        long diagnosis = jobId(start(diagnosisInput).andExpect(status().isAccepted()));
+        assertThat(AI.paths).containsExactly("/jobs/sales-staged");
+        assertThat(jobId(start(diagnosisInput).andExpect(status().isOk()))).isEqualTo(diagnosis);
+        saveResult(diagnosis, result("확인된 변화", "MENU", null)).andExpect(status().isBadRequest());
+        String diagnosisResult = stageResult("[{\"observed\":\"확인된 변화\",\"basis\":\"매출 자료\",\"kind\":\"OBSERVED\",\"category\":\"SALES_TREND\"}]", "[]");
+        saveResult(diagnosis, diagnosisResult).andExpect(status().isOk());
+        String actionsInput = actionsInput(diagnosis, "MENU");
+        start(actionsInput).andExpect(status().isBadRequest()); // 결과 저장만으로 완료 진단이 되지 않는다.
+        report(diagnosis, 1, "SUCCEEDED").andExpect(status().isOk());
+        long actions = jobId(start(actionsInput).andExpect(status().isAccepted()));
+        assertThat(jobId(start(actionsInput).andExpect(status().isOk()))).isEqualTo(actions);
+        context(actions).andExpect(status().isOk()).andExpect(jsonPath("$.workflow.stage").value("ACTIONS"))
+                .andExpect(jsonPath("$.workflow.diagnosisJobId").value(diagnosis))
+                .andExpect(jsonPath("$.workflow.diagnosisCauses[0].observed").value("확인된 변화"))
+                .andExpect(jsonPath("$.workflow.actionTypes[0]").value("MENU"));
+        saveResult(actions, stageResult("[]", "[{\"type\":\"COUPON\",\"category\":\"PROMOTION\",\"title\":\"선택하지 않은 제안\",\"reason\":\"확인\"}]"))
+                .andExpect(status().isBadRequest());
+        saveResult(actions, stageResult("[]", "[{\"type\":\"MENU\",\"category\":\"SALES_TREND\",\"title\":\"메뉴를 검토해요\",\"reason\":\"진단 참고\"}]"))
+                .andExpect(status().isOk());
+        report(actions, 1, "SUCCEEDED").andExpect(status().isOk());
+        user(get(base).param("from", "2026-11-01").param("to", "2026-11-30")
+                .param("compareFrom", "2026-10-01").param("compareTo", "2026-10-31")
+                .param("stage", "ACTIONS").param("actionTypes", "MENU").param("diagnosisJobId", Long.toString(diagnosis)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.resultJobId").value(actions))
+                .andExpect(jsonPath("$.result.actions[0].type").value("MENU"));
+        query().andExpect(jsonPath("$.resultJobId").value(nullValue())); // 기존 COMBINED 결과와 섞이지 않는다.
+    }
+
+    @Test
+    void 이전_AI_API에는_단계별_작업을_접수하지_않는다() throws Exception {
+        AI.reply(404, "NOT_FOUND");
+        start(NOVEMBER_WITH_OCTOBER.replace("}", ",\"stage\":\"DIAGNOSIS\"}"))
+                .andExpect(status().isInternalServerError());
+        assertThat(AI.paths).containsExactly("/jobs/sales-staged");
+        assertThat(AI.calls.get()).isEqualTo(1);
+    }
+
+    @Test
+    void 이전_워커는_단계별_맥락을_읽지_못하고_통합_작업은_유지한다() throws Exception {
+        long diagnosis = jobId(start(NOVEMBER_WITH_OCTOBER.replace("}", ",\"stage\":\"DIAGNOSIS\"}")).andExpect(status().isAccepted()));
+        internal(get("/internal/ai-jobs/" + diagnosis + "/sales-analysis-context"))
+                .andExpect(status().isConflict());
+        internal(get("/internal/ai-jobs/" + diagnosis + "/sales-analysis-context")
+                .header("X-Sales-Workflow-Version", "2")).andExpect(status().isConflict());
+        context(diagnosis).andExpect(status().isOk()).andExpect(jsonPath("$.workflow.stage").value("DIAGNOSIS"));
+        long combined = jobId(start(NOVEMBER_WITH_OCTOBER).andExpect(status().isAccepted()));
+        internal(get("/internal/ai-jobs/" + combined + "/sales-analysis-context")).andExpect(status().isOk());
+    }
+
+    @Test
+    void 원인진단의_매장기간_검증과_주제필수_규칙을_지킨다() throws Exception {
+        long diagnosis = jobId(start(NOVEMBER_WITH_OCTOBER.replace("}", ",\"stage\":\"DIAGNOSIS\"}")).andExpect(status().isAccepted()));
+        saveResult(diagnosis, stageResult("[]", "[]")).andExpect(status().isOk());
+        report(diagnosis, 1, "SUCCEEDED").andExpect(status().isOk());
+        start(actionsInput(diagnosis, "MENU").replace("2026-11-01", "2026-11-02")).andExpect(status().isBadRequest());
+        start(actionsInput(diagnosis, "MENU").replace("[\"MENU\"]", "[]")).andExpect(status().isBadRequest());
+        start(actionsInput(diagnosis, "REVIEW")).andExpect(status().isBadRequest());
+        long other = storeRepository.save(Store.create(memberId, "%09d5".formatted(memberId), "다른 매장", "사장", LocalDate.of(2026, 1, 1))).getId();
+        user(post("/api/stores/" + other + "/agent/sales-analysis").contentType(MediaType.APPLICATION_JSON)
+                .content(actionsInput(diagnosis, "MENU"))).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 단계별_전용_경로는_단계가_필수이고_시작과_조회에_같은_권한을_적용한다() throws Exception {
+        user(post(base + "/staged").contentType(MediaType.APPLICATION_JSON).content(NOVEMBER_WITH_OCTOBER))
+                .andExpect(status().isBadRequest());
+        String input = NOVEMBER_WITH_OCTOBER.replace("}", ",\"stage\":\"DIAGNOSIS\"}");
+        long diagnosis = jobId(user(post(base + "/staged").contentType(MediaType.APPLICATION_JSON).content(input))
+                .andExpect(status().isAccepted()));
+        user(get(base + "/staged").param("from", "2026-11-01").param("to", "2026-11-30")
+                .param("compareFrom", "2026-10-01").param("compareTo", "2026-10-31").param("stage", "DIAGNOSIS"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.runningJob.jobId").value(diagnosis));
+        user(get(base + "/staged").param("from", "2026-11-01").param("to", "2026-11-30"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post(base + "/staged").with(jwt().jwt(j -> j.subject(Long.toString(newMember()))))
+                .contentType(MediaType.APPLICATION_JSON).content(input)).andExpect(status().isForbidden());
+    }
+
+    private static String actionsInput(long diagnosis, String topic) {
+        return NOVEMBER_WITH_OCTOBER.replace("}", ",\"stage\":\"ACTIONS\",\"actionTypes\":[\"" + topic + "\"],\"diagnosisJobId\":" + diagnosis + "}");
+    }
+
+    private static String stageResult(String causes, String actions) {
+        return """
+                {"dataAsOf":"2026-12-01T09:00:00+09:00","period":{"from":"2026-11-01","to":"2026-11-30"},
+                 "comparePeriod":{"from":"2026-10-01","to":"2026-10-31"},"causes":%s,"actions":%s,"missing":[]}
+                """.formatted(causes, actions);
+    }
+
     private static final String NOVEMBER_WITH_OCTOBER =
             "{\"from\":\"2026-11-01\",\"to\":\"2026-11-30\",\"compareFrom\":\"2026-10-01\",\"compareTo\":\"2026-10-31\"}";
 
@@ -287,8 +400,8 @@ class AgentSalesAnalysisFlowTest {
                 { "dataAsOf": "2026-12-01T09:00:00+09:00",
                   "period": { "from": "2026-11-01", "to": "2026-11-30" },
                   "comparePeriod": { "from": "2026-10-01", "to": "2026-10-31" },
-                  "causes": [ { "observed": "%s", "basis": "10월 같은 요일 평균 대비", "kind": "OBSERVED" } ],
-                  "actions": [ { "type": "%s", "title": "주말 쿠폰 검토", "reason": "주말 매출 감소", "suggestionId": %s } ],
+                  "causes": [ { "observed": "%s", "basis": "10월 같은 요일 평균 대비", "kind": "OBSERVED", "category": "SALES_TREND" } ],
+                  "actions": [ { "type": "%s", "title": "주말 쿠폰 검토", "reason": "주말 매출 감소", "suggestionId": %s, "category": "PROMOTION" } ],
                   "missing": ["SALES_NOT_RECEIVED"] }
                 """.formatted(observed, actionType, suggestionId);
     }
@@ -307,7 +420,7 @@ class AgentSalesAnalysisFlowTest {
     }
 
     private ResultActions context(long jobId) throws Exception {
-        return internal(get("/internal/ai-jobs/" + jobId + "/sales-analysis-context"));
+        return internal(get("/internal/ai-jobs/" + jobId + "/sales-analysis-context").header("X-Sales-Workflow-Version", "1"));
     }
 
     private ResultActions report(long jobId, int seq, String status) throws Exception {

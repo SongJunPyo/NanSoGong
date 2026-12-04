@@ -1,90 +1,115 @@
 import { useRef, useState } from 'react'
-import { ChevronRight, Sparkles } from 'lucide-react'
-import { Card, Pill } from '@/components/common/ui'
+import { Sparkles, TrendingDown, TrendingUp } from 'lucide-react'
+import { Card } from '@/components/common/ui'
 import { Sheet } from '@/components/ui/sheet'
 import { InlineError } from '@/components/ui/inline-error'
 import { Spinner } from '@/components/ui/loading'
 import { useSalesAnalysis } from '../queries'
 import { salesDateRangeLabel } from '../analytics'
-import { ANALYSIS_ACTION_CATEGORIES, analysisView, causeKind, endedPeriod, formatAnalysisAsOf, formatAnalysisFinishedAt, jobProgressLabel, missingLabels } from '../salesAnalysisModel'
-import { SalesAnalysisActions, SalesAnalysisReport } from './SalesAnalysisDetails'
+import { analysisIntro, analysisView, endedPeriod, formatAnalysisAsOf, formatAnalysisFinishedAt, missingLabels } from '../salesAnalysisModel'
+import { SalesAnalysisActions } from './SalesAnalysisDetails'
+import SalesAnalysisProgress from './SalesAnalysisProgress'
+import SalesAnalysisCauses from './SalesAnalysisCauses'
 import { todayDateKey } from '@/utils/format'
 
-const textButton = 'inline-flex min-h-11 items-center gap-1 rounded-lg px-1 text-caption font-bold text-woori-deep hover:underline focus-visible:outline-2 focus-visible:outline-woori-blue disabled:opacity-40'
+const TOPICS = [{ value: 'PURCHASE', label: '발주' }, { value: 'COUPON', label: '프로모션' }, { value: 'MENU', label: '메뉴' }]
+const ACTION_BUTTON = 'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl bg-woori-deep px-4 text-caption font-bold text-white transition hover:bg-woori-blue focus-visible:outline-2 focus-visible:outline-woori-blue disabled:cursor-not-allowed disabled:opacity-40'
+const TEXT_BUTTON = 'min-h-11 cursor-pointer rounded-lg px-2 text-caption font-bold text-woori-deep hover:bg-woori-tint disabled:opacity-40'
 
-/**
- * 총매출과 같은 기간·비교 기간의 저장된 AI 결과만 요약한다. 자동 생성하지 않는다.
- * AI 분석은 어제까지만 한다 (오늘은 매출이 아직 다 들어오지 않았다): 기간이 오늘에 걸치면 어제까지로 자른다.
- */
-export default function SalesAiSummaryCard({ period }) {
-  // 오늘 날짜는 카드를 열 때 한 번만 정한다 (자정을 넘겨도 쿼리 키가 렌더마다 바뀌지 않게)
-  const [today] = useState(() => todayDateKey())
+export default function SalesAiSummaryCard({ period, compact = false, comparisonText, comparisonDirection = 0, analysisMode = 'PERIOD' }) {
+  const [today] = useState(todayDateKey)
   const ended = endedPeriod(period, today)
-  if (!ended) {
-    return <Card tone="line" gap="gap-2" pad="p-4 sm:p-5" className="border-l-4 border-l-woori-blue">
-      <h2 className="flex items-center gap-2 text-h2 font-bold text-ink"><Sparkles size={19} aria-hidden="true" className="text-woori-blue" />AI 매출 분석</h2>
-      <p className="text-label text-ink-sub">오늘 매출은 아직 다 들어오지 않아 AI 분석은 어제까지의 기간으로 할 수 있어요.</p>
-    </Card>
-  }
-  return <SummaryCard period={ended} clipped={ended !== period} />
+  if (!ended) return <Card><p className="text-caption text-ink-sub">AI 매출 진단은 어제까지의 기간을 선택해 주세요.</p></Card>
+  return <DiagnosisFlow key={`${ended.from}:${ended.to}:${ended.compareFrom}:${ended.compareTo}`} period={ended} compact={compact} comparisonText={comparisonText} comparisonDirection={comparisonDirection} analysisMode={analysisMode} />
 }
 
-function SummaryCard({ period, clipped }) {
-  const { analysis, job, jobError, overdue, startError, starting, start, recheck } = useSalesAnalysis(period)
-  const view = analysisView({ data: analysis.data, isLoading: analysis.isLoading, error: analysis.error, job, startError, jobError, overdue })
-  const busy = starting || Boolean(view.running)
-  const [panel, setPanel] = useState(null)
-  const [category, setCategory] = useState('ALL')
-  const trigger = useRef(null)
-  const open = (next, event) => { trigger.current = event.currentTarget; setPanel(next) }
-  const close = () => {
-    setPanel(null)
-    requestAnimationFrame(() => { if (trigger.current?.isConnected) trigger.current.focus({ preventScroll: true }) })
-  }
-  const result = view.kind === 'result' ? view.result : null
-  const missing = result ? missingLabels(result.missing) : []
+const viewOf = (api) => analysisView({ data: api.analysis.data, isLoading: api.analysis.isLoading, error: api.analysis.error, job: api.job, startError: api.startError, jobError: api.jobError, overdue: api.overdue })
+const running = (api, view) => api.starting || Boolean(view.running)
+const awaiting = (api, view) => api.job?.status === 'SUCCEEDED' && view.kind !== 'result'
+
+function JobFeedback({ api, view, task }) {
+  const busy = running(api, view)
   return <>
-    <Card tone="line" gap="gap-3" pad="p-4 sm:p-5" className="border-l-4 border-l-woori-blue">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <div><h2 className="flex items-center gap-2 text-h2 font-bold text-ink"><Sparkles size={19} aria-hidden="true" className="text-woori-blue" />AI 매출 분석</h2><p className="mt-1 text-caption text-ink-sub">{salesDateRangeLabel(period)} 기준{clipped && ' · 오늘은 집계 중이라 어제까지'}</p></div>
-        {result && <button type="button" className={textButton} disabled={busy} onClick={start}>{busy ? '분석 중…' : '다시 분석하기'}</button>}
+    {(view.kind === 'loading' || awaiting(api, view) && api.analysis.isFetching) && !busy && !api.analysis.isError && <Spinner showLabel label="저장된 AI 결과를 불러오고 있어요" />}
+    {awaiting(api, view) && !api.analysis.isFetching && !api.analysis.isError && !busy && <div><InlineError>완료된 AI 결과를 아직 확인할 수 없어요.</InlineError><button type="button" className={TEXT_BUTTON} onClick={() => api.analysis.refetch()}>결과 다시 조회</button></div>}
+    {busy && <SalesAnalysisProgress key={`${task}:${api.job?.jobId ?? 'starting'}:${api.starting ? 'STARTING' : view.running?.status}`} task={task} status={api.starting ? 'STARTING' : view.running?.status} />}
+    {view.kind === 'error' && <div><InlineError>{view.message}</InlineError><button type="button" className={TEXT_BUTTON} disabled={api.analysis.isFetching} onClick={() => api.analysis.refetch()}>결과 다시 조회</button></div>}
+    {view.lost && !busy && <div><InlineError>{view.lost}</InlineError><button type="button" className={TEXT_BUTTON} onClick={api.recheck}>진행 상태 다시 확인</button></div>}
+    {view.failure && !busy && <InlineError>{view.failure}</InlineError>}
+  </>
+}
+
+function DiagnosisFlow({ period, compact, comparisonText, comparisonDirection, analysisMode }) {
+  const diagnosis = useSalesAnalysis({ ...period, stage: 'DIAGNOSIS' })
+  const diagnosisView = viewOf(diagnosis)
+  const diagnosisResult = diagnosisView.kind === 'result' ? diagnosisView.result : null
+  const diagnosisId = diagnosis.analysis.data?.resultJobId ?? null
+  const [open, setOpen] = useState(false)
+  const [topics, setTopics] = useState([])
+  const [confirmed, setConfirmed] = useState(null)
+  const [showActions, setShowActions] = useState(false)
+  const currentConfirmation = confirmed?.diagnosisId === diagnosisId ? confirmed : null
+  const actionTypes = currentConfirmation?.topics ?? []
+  const actionsEnabled = Boolean(diagnosisResult && diagnosisId && actionTypes.length)
+  const actions = useSalesAnalysis({ ...period, stage: 'ACTIONS', actionTypes, diagnosisJobId: diagnosisId }, actionsEnabled)
+  const actionsView = viewOf(actions)
+  const actionsResult = actionsView.kind === 'result' ? actionsView.result : null
+  const diagnosisBusy = running(diagnosis, diagnosisView)
+  const actionsBusy = running(actions, actionsView)
+  const trigger = useRef(null)
+  const TrendIcon = comparisonDirection < 0 ? TrendingDown : TrendingUp
+  const close = () => { setOpen(false); requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true })) }
+  const startDiagnosis = (event) => {
+    trigger.current = event.currentTarget
+    setOpen(true)
+    if (diagnosisView.kind === 'empty' && !diagnosisBusy && !diagnosisView.lost && !awaiting(diagnosis, diagnosisView)) diagnosis.start()
+  }
+  const chooseTopic = (value) => {
+    if (actionsBusy) return
+    setTopics((current) => value === 'ALL' ? current.length === TOPICS.length ? [] : TOPICS.map((topic) => topic.value) : current.includes(value) ? current.filter((item) => item !== value) : [...current, value])
+    setConfirmed(null)
+    setShowActions(false)
+  }
+  const startActions = () => {
+    if (!currentConfirmation) return
+    setShowActions(true)
+    if (actionsView.kind === 'empty' && !actionsBusy && !actionsView.lost && !awaiting(actions, actionsView)) actions.start()
+  }
+  const button = <button type="button" disabled={diagnosis.analysis.isLoading} onClick={startDiagnosis} className="assistant-action ml-auto inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-white px-2 text-[11px] font-bold whitespace-nowrap text-woori-deep shadow-sm transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] disabled:cursor-wait disabled:opacity-50 sm:px-2.5 sm:text-caption"><Sparkles size={13} aria-hidden="true" />AI 매출 진단</button>
+  return <>
+    {compact ? <div className="flex items-center gap-2 rounded-card bg-woori-tint px-3 py-3 sm:gap-3 sm:px-5"><TrendIcon size={20} aria-hidden="true" className={`shrink-0 ${comparisonDirection > 0 ? 'text-danger' : comparisonDirection < 0 ? 'text-woori-blue' : 'text-ink-sub'}`} /><p className="flex min-h-[2lh] min-w-0 flex-1 items-center text-[13px] font-bold leading-relaxed text-ink sm:text-label">{comparisonText}</p>{button}</div> : <Card><h2 className="text-h2 font-bold text-ink">AI 매출 진단</h2>{button}</Card>}
+    <Sheet open={open} onOpenChange={(next) => { if (!next) close() }} title={<span className="flex items-center gap-2"><Sparkles size={19} aria-hidden="true" className="text-woori-blue" />AI 매출 진단</span>} description={diagnosisResult ? `${salesDateRangeLabel(diagnosisResult.period ?? period)} 기준` : analysisIntro(analysisMode)}>
+      <div className="flex flex-col gap-5 pb-5">
+        <JobFeedback api={diagnosis} view={diagnosisView} task="DIAGNOSIS" />
+        {diagnosisView.kind === 'empty' && !diagnosisBusy && !diagnosisView.lost && !awaiting(diagnosis, diagnosisView) && <button type="button" className={ACTION_BUTTON} onClick={diagnosis.start}>AI 원인 진단 시작</button>}
+        {diagnosisResult && <>
+          <section aria-label="원인 분석" className="flex flex-col gap-3">
+            <h3 className="text-label font-bold text-ink">원인 분석</h3>
+            <SalesAnalysisCauses causes={diagnosisResult.causes} limit={3} />
+            {diagnosisResult.missing?.length > 0 && <ul aria-label="분석 자료 확인 안내" className="list-disc pl-4 text-caption text-ink-sub">{missingLabels(diagnosisResult.missing).map((line) => <li key={line}>{line}</li>)}</ul>}
+            {diagnosisView.stale && <p className="text-caption text-warning">진단 뒤 자료가 바뀌었어요. 저장된 진단을 표시하고 있어요.</p>}
+          </section>
+          <section aria-label="운영 제안 주제 선택" className="flex flex-col gap-3 border-t border-line pt-4">
+            <h3 className="text-label font-bold text-ink">보고 싶은 제안 주제를 선택해 주세요.</h3>
+            <div role="group" aria-label="보고 싶은 제안 주제" className="flex flex-wrap gap-2">{[{ value: 'ALL', label: '전체' }, ...TOPICS].map((topic) => {
+              const selected = topic.value === 'ALL' ? topics.length === TOPICS.length : topics.includes(topic.value)
+              return <button key={topic.value} type="button" aria-pressed={selected} disabled={actionsBusy} onClick={() => chooseTopic(topic.value)} className={`min-h-11 cursor-pointer rounded-full border px-4 text-caption font-bold transition-colors focus-visible:outline-2 focus-visible:outline-woori-blue disabled:cursor-not-allowed disabled:opacity-50 ${selected ? 'border-woori-deep bg-woori-deep text-white' : 'border-line bg-white text-ink-sub hover:bg-woori-tint hover:text-woori-deep'}`}>{topic.label}</button>
+            })}</div>
+            {!currentConfirmation && <button type="button" className={`${ACTION_BUTTON} self-end`} disabled={!topics.length} onClick={() => { setConfirmed({ diagnosisId, topics: [...topics].sort() }); setShowActions(false) }}>선택 확인</button>}
+            {currentConfirmation && <button type="button" className={ACTION_BUTTON} disabled={actions.analysis.isLoading || actionsBusy} onClick={startActions}><Sparkles size={16} aria-hidden="true" />AI 운영 제안</button>}
+          </section>
+          {showActions && currentConfirmation && <section aria-label="AI 운영 제안" className="flex flex-col gap-3 border-t border-line pt-4">
+            <h3 className="text-label font-bold text-ink">AI 운영 제안</h3>
+            <JobFeedback api={actions} view={actionsView} task="ACTIONS" />
+            {actionsResult && <>
+              <SalesAnalysisActions actions={actionsResult.actions.filter((action) => action.type === 'REVIEW' || actionTypes.includes(action.type))} />
+              {actionsView.stale && <p className="text-caption text-warning">제안 뒤 자료가 바뀌었어요. 저장된 운영 제안을 표시하고 있어요.</p>}
+              {actionsResult.missing?.length > 0 && <ul className="list-disc pl-4 text-caption text-ink-sub">{missingLabels(actionsResult.missing).map((line) => <li key={line}>{line}</li>)}</ul>}
+              <p className="text-[11px] text-ink-sub">{[actionsView.finishedAt && formatAnalysisFinishedAt(actionsView.finishedAt), formatAnalysisAsOf(actionsResult.dataAsOf)].filter(Boolean).join(' · ')}</p>
+            </>}
+          </section>}
+        </>}
       </div>
-      {view.kind === 'loading' && <Spinner showLabel label="AI 매출 분석을 불러오는 중이에요" />}
-      {view.kind === 'error' && <div><InlineError>{view.message}</InlineError><button type="button" className={textButton} disabled={analysis.isFetching} onClick={() => analysis.refetch()}>분석 결과 다시 조회</button></div>}
-      {view.kind === 'empty' && !busy && <p className="text-label text-ink-sub">선택한 기간의 저장된 AI 분석이 아직 없어요.</p>}
-      {busy && <div role="status" className="flex items-center gap-2 text-caption text-ink-sub"><Spinner size={15} />{jobProgressLabel(view.running)}{result && ' · 이전 결과를 표시하고 있어요.'}</div>}
-      {view.lost && !busy && <div><InlineError>{view.lost}</InlineError><button type="button" className={textButton} onClick={recheck}>진행 상태 다시 확인</button></div>}
-      {view.failure && !busy && <InlineError>{view.failure}{result && ' · 이전 분석 결과를 표시하고 있어요.'}</InlineError>}
-      {result && <>
-        <ul className="flex flex-col gap-3">
-          {result.causes.slice(0, 3).map((cause, index) => <li key={`${index}:${cause.kind}`}>
-            <p className="line-clamp-2 text-label font-bold text-ink">{cause.observed}</p>
-            <p className="mt-0.5 line-clamp-1 text-caption text-ink-sub">{cause.kind !== 'OBSERVED' && `${causeKind(cause.kind).label} · `}{cause.basis}</p>
-          </li>)}
-        </ul>
-        {!result.causes.length && <p className="text-label text-ink-sub">설명할 만한 변화를 찾지 못했어요.</p>}
-        {(view.stale || missing.length > 0) && <div className="flex flex-wrap gap-2">{view.stale && <Pill tone="amber">자료 변경 · 이전 분석</Pill>}{missing.length > 0 && <Pill tone="amber">부족한 자료 확인 필요</Pill>}</div>}
-        <p className="text-caption text-ink-sub">{[view.finishedAt && formatAnalysisFinishedAt(view.finishedAt), formatAnalysisAsOf(result.dataAsOf)].filter(Boolean).join(' · ')}</p>
-        <div className="flex flex-wrap items-center justify-between gap-x-3 border-t border-line pt-1">
-          <button type="button" className={textButton} onClick={(event) => open('report', event)}>보고서 자세히 보기<ChevronRight size={14} aria-hidden="true" /></button>
-          <button type="button" className={textButton} onClick={(event) => open('actions', event)}>매출분석에 따른 AI 운영제안 보러가기<ChevronRight size={14} aria-hidden="true" /></button>
-        </div>
-      </>}
-      {!result && view.kind !== 'loading' && view.kind !== 'error' && <div><button type="button" className={textButton} disabled={busy} onClick={start}>{busy ? '분석 중…' : 'AI 매출 분석하기'}</button></div>}
-    </Card>
-    <Sheet open={Boolean(panel && result)} onOpenChange={(next) => { if (!next) close() }} title={panel === 'actions' ? '매출분석에 따른 AI 운영제안' : 'AI 매출 보고서'}
-      description={`분석 ${salesDateRangeLabel(period)} · 비교 ${salesDateRangeLabel({ from: period.compareFrom, to: period.compareTo })}`}>
-      {result && <div className="flex flex-col gap-4 pb-5">
-        {panel === 'actions' ? <>
-          <div role="group" aria-label="운영제안 분류" className="flex flex-wrap gap-2">
-            {ANALYSIS_ACTION_CATEGORIES.map((item) => <button key={item.value} type="button" aria-pressed={category === item.value} onClick={() => setCategory(item.value)} className={`min-h-11 rounded-full border px-3 text-caption font-bold focus-visible:outline-2 focus-visible:outline-woori-blue ${category === item.value ? 'border-woori-deep bg-woori-deep text-white' : 'border-line bg-white text-ink-sub'}`}>{item.label}</button>)}
-          </div>
-          {view.stale && <p className="text-caption text-warning">분석한 뒤 자료가 바뀌었어요. 이전 결과의 제안이에요.</p>}
-          {missing.length > 0 && <p className="text-caption text-ink-sub">분석에 부족한 자료가 있어요. 보고서에서 근거를 함께 확인해 주세요.</p>}
-          <SalesAnalysisActions actions={result.actions} category={category} />
-          <button type="button" className={`${textButton} self-start`} onClick={() => setPanel('report')}>분석 보고서 보기<ChevronRight size={14} aria-hidden="true" /></button>
-        </> : <SalesAnalysisReport result={result} finishedAt={view.finishedAt} stale={view.stale} rerunning={busy} includeActions={false} />}
-      </div>}
     </Sheet>
   </>
 }

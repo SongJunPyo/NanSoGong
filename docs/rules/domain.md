@@ -37,7 +37,7 @@
 | 매장 | `StoreService.checkOwner(memberId, storeId)` | 내 매장이 아니면 403 |
 | 연동 | `IntegrationService.financialOrigin(storeId)` | 저장 금융 출처 → `IntegrationFinancialOriginResponse`. 호출자가 소유권을 확인한다. 모든 금융 연동의 명시적 `financeData` 메타데이터가 유효한 DEMO일 때만 DEMO이며, 누락·혼합·빈 목록은 `STORED_UNVERIFIED`다. 실제 은행 수집 완료나 현재 잔액을 보증하지 않는다 |
 | 매장 | `StoreService.closedDaysByStore()` | 수요예측 스케줄러용 전체 매장 번호 → 정기 휴무 요일 `Map<Long, List<String>>` (#268). `store.closed_days`에서 null 요소만 제외하고 저장된 값을 그대로 준다. null · 빈 목록 · null 요소뿐인 목록은 빈 목록, 매장이 없으면 빈 Map이다. 회원 번호 · `checkOwner` 없이 서버 내부에서만 호출하며 외부 요청의 매장 권한은 호출자가 확인한다. 반환 Map · 목록은 변경할 수 없다 |
-| 쿠폰 | `CouponSuggestService.context(memberId, storeId)` · `validate(memberId, storeId, CouponConditionRequest)` | 쿠폰 제안 맥락 · 조건 검증 (#150). 에이전트(`AgentJobService`)가 작업 행의 매장 · 요청자로 부른다. 메뉴 목록 · 원가는 `MenuService.getMenus` · `MenuCostService.getCost`(요청자 권한 확인 포함), 판매는 `SalesSummaryService.sumByPosMenu` + `MenuService.resolveBaseMenus`, 시간대별 · 요일별 판매는 `SalesSummaryService.sumByHour` · `sumByWeekday` 로, 재고 충돌은 메뉴 1개당 재료 사용량 `RecipeService.baseUsageByMenu` · 재료 재고 상태 `InventoryStockService.activeStockSummaries`(따로 여는 읽기 전용 `REPEATABLE_READ` 트랜잭션)로 읽는다. 요일별 비교는 받은 날 수로 나눈 하루 평균 주문 수(소수 둘째 자리 반올림)로 한다 |
+| 쿠폰 | `CouponSuggestService.context(memberId, storeId)` · `validate(memberId, storeId, CouponConditionRequest)` | 쿠폰 제안 맥락 · 조건 검증 (#150). 에이전트(`AgentJobService`)가 작업 행의 매장 · 요청자로 부른다. 메뉴 목록 · 원가는 `MenuService.getMenus` · `MenuCostService.getCosts`(요청자 권한 확인 포함, 한 번에), 판매는 `SalesSummaryService.sumByPosMenu` + `MenuService.resolveBaseMenus`, 시간대별 · 요일별 판매는 `SalesSummaryService.sumByHour` · `sumByWeekday` 로, 재고 충돌은 메뉴 1개당 재료 사용량 `RecipeService.baseUsageByMenu` · 재료 재고 상태 `InventoryStockService.activeStockSummaries`(따로 여는 읽기 전용 `REPEATABLE_READ` 트랜잭션)로 읽는다. 요일별 비교는 받은 날 수로 나눈 하루 평균 주문 수(소수 둘째 자리 반올림)로 한다 |
 | 매장 | `StoreService.getCouponSettings(storeId)` · `replaceCouponSettings(storeId, Map)` | 쿠폰 운영 설정 원본 JSON(`store.coupon_settings`)을 읽기 · 통째로 바꾸기 (#149). 저장한 적이 없으면 빈 값. 매장 권한 · 구조 검증은 부르는 쪽(쿠폰)이 한다 |
 | 홈 | `HomeReadService.overview(memberId, storeId)` | 권한 확인 후 한국 날짜의 매장명 · 오늘 매출/지난주 같은 요일 비교 · 날씨 → `HomeOverviewResponse`. 출처별 실패와 미수신을 보존한다 ([홈 통합 조회](backend.md#홈-통합-조회)) |
 | 홈 | `HomeReadService.briefing(memberId, storeId, inventoryPage, inventorySize, receivingPage, receivingSize)` | 재고 확인 대상 · 미입고 발주를 독립된 페이지로 조회하고 서버 사실 요약 → `HomeBriefingResponse`. `NO_THRESHOLD`만인 품목은 조치 대상에서 제외한다. `aiAnalysis` 는 에이전트 쪽 `AgentHomeAnalysisService.view`(저장된 AI 결과 · 진행 · 실패 · 오래됨), `suggestions` 는 `AgentSuggestionService.list`(결정 대기 `PENDING` · `NEEDS_FIX` 최대 5개)로 채운다 ([홈 AI 운영 분석](#홈-ai-운영-분석-165)). AI 생성 · 작업 시작 · 제안 저장 · 외부 실행은 하지 않는다
@@ -61,6 +61,8 @@
 | 연동 | `IntegrationService.getConnections(storeId, IntegrationProvider)` | 매장의 그 종류 연동들의 연결 상태 `List<IntegrationConnectionResponse>` (번호 · 종류 · 상태 · 마지막 동기화 시각, 번호 순). 없으면 빈 목록. 매장 권한은 부르는 쪽이 확인한다 |
 | 연동 | `IntegrationService.salesCompleteThrough(storeId)` | 매장 판매 수집 완료일 → `Optional<LocalDate>` (한국 날짜, #296). 해제하지 않은 모든 POS의 완료일 중 가장 이른 날이다. 대상 없음 · 하나라도 미확인이면 empty. 매장 권한은 부르는 쪽이 확인한다 ([판매 수집 완료일](#판매-수집-완료일)) |
 | 연동 | `IntegrationService.recordSalesCompleteThrough(storeId, integrationId, completeThrough)` | 모든 판매 페이지의 수신·저장 커밋을 확인한 수집기가 완료일을 기록한다 (#296). 같은 매장 POS만, 한국 날짜 어제까지. 연동 행을 잠그는 별도 트랜잭션으로 기록하며 같은 날·오래된 완료일은 건너뛴다. 다른 수집 상태와 마지막 동기화 시각은 바꾸지 않는다 ([판매 수집 완료일](#판매-수집-완료일)) |
+| 연동 | `IntegrationService.posSalesCompleteThrough(storeId, integrationId)` | POS 연동 하나의 판매 수집 완료일 → `Optional<LocalDate>` (#352). 오늘·미래 날짜는 없는 것으로 본다. 토스 판매 수집이 다음 조회 시작점을 정할 때 쓴다. 다른 매장·없는 연동·POS가 아닌 연동은 400 |
+| 연동 | `IntegrationCouponCollectionService.status(storeId, integrationId, from, to)` | 한국 날짜 양끝 포함 최대 366일의 `CouponCollectionStatus` (#239). 호출자가 매장 권한을 확인한다. 이 매장의 토스 POS 연동만 받는다. 플러그인 USE 지원 여부, 수신 장부 출처·건수·마지막 수신 시각을 제공한다. 취소·환불 수집 지원과 완료 범위는 아직 없으므로 `complete=false`, `receivedFrom`·`syncedUntil=null`이다. 쿠폰 장부는 쿠폰 도메인의 `CouponRedemptionObservationService.observe`로 읽는다 ([쿠폰](#쿠폰)) |
 | 메뉴 | `MenuService.resolve(storeId, integrationId, posMenuCode, List<String> optionCodes)` | 그 POS 연동의 연결로 코드 → `menuId` 와 옵션별 `menuId` (못 찾으면 null) |
 | 메뉴 | `MenuService.resolveBaseMenus(storeId, integrationId, Collection<String> posMenuCodes)` | 지금 **기본 메뉴 연결**로 POS 메뉴 코드 여러 개 → `Map<posMenuCode, menuId>` (쿼리 한 번, #99 수요예측 입력). 기본 메뉴 연결 = 옵션 코드 `""` · `MAPPED` · 연결된 메뉴가 이 매장의 기본 메뉴. 연결 안 됨 · 제외 · 옵션 연결 · 없는 코드는 빠진다 (옵션까지 세면 두 번 센다). 판매 중지 메뉴도 넣는다. 기간 집계는 판매에 저장된 `menu_id` 가 아니라 이 메서드로 지금 연결 기준으로 센다 ([매출 집계](#매출-집계) 와 같은 기준). 연동 확인은 부르는 쪽 (`checkPosIntegration`) |
 | 메뉴 | `MenuService.forecastMenus(storeId)` | 수요예측 대상 기본 메뉴 `List<MenuForecastTarget>` (메뉴 번호 · 분류, 번호 순, #267 수요예측 스케줄러용). 옵션 · 삭제 · 판매 중지(`INACTIVE`) 는 빼고 품절(`SOLD_OUT`) 은 넣는다 — `RecipeService.baseUsageByMenu` 와 같은 범위다 (둘 다 `MenuRepository.findOperatingBaseMenus`, #274. 레시피 유무는 보지 않음). 분류를 넣지 않은 메뉴는 `null`. 메뉴가 없으면 빈 목록. 매장 권한은 부르는 쪽이 확인한다 |
@@ -559,7 +561,7 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계와 끝내 안 온 수량의 정리
   - 적용(`/apply`)은 쿠폰 행을 잠그고 한도 1회분을 5분 동안 예약한다(`coupon_apply_hold`). `/use` 는 예약의 할인액으로 기록하고(플러그인이 보낸 금액을 믿지 않는다), 주문을 못 만들면 `/release` 로 푼다
   - 사용 기록은 `coupon_redemption` `USE`(`external_event_id` = `plugin-order:{토스 주문 ID}`, 같은 주문은 한 번). `sales_order_id` 는 판매 수집(#352)이 토스 주문을 저장할 때 잇는다. 결제 취소 · 환불(`CANCEL` · `REFUND`)은 웹훅 #353 · #352 와 같이 한다
 - **제안 맥락 · 조건 검증** (Python 쿠폰 제안 그래프용 내부 API, #150): `GET /internal/ai-jobs/{jobId}/coupon-context` · `POST …/coupon-conditions/validate`. 쿠폰 제안(`COUPON_SUGGEST`) · 진행 중 · 요청자가 있는 작업만 (아니면 409). 칸 · 계산식 · 코드는 [계약](../../contracts/coupon-suggest/README.md)에 있다.
-  - 맥락 메뉴는 판매 중인 기본 메뉴(삭제 · 판매 중지 제외, 제외 메뉴 포함). 원가는 메뉴 원가 계산(`MenuCostService.getCost`)이 `COMPLETE` 일 때만, 최근 판매는 어제까지 28일을 지금 기본 메뉴 연결로 센다 (하루도 받지 못했으면 null)
+  - 맥락 메뉴는 판매 중인 기본 메뉴(삭제 · 판매 중지 제외, 제외 메뉴 포함). 원가는 메뉴 원가 일괄 계산(`MenuCostService.getCosts`)이 `COMPLETE` 일 때만, 최근 판매는 어제까지 28일을 지금 기본 메뉴 연결로 센다 (하루도 받지 못했으면 null)
   - 사전 점검: 설정 없음 · 목표나 월 예산 없음(`NO_COUPON_SETTINGS`), 제외 메뉴 밖에 원가가 확인된 메뉴가 없음(`COST_UNKNOWN`) · 원가는 있지만 할인 상한이 0 보다 큰 메뉴가 없음(`NO_DISCOUNTABLE_MENU`), 판매를 받지 못함(`NO_SALES_DATA`). 예산은 사전 점검이 아니라 검증의 `OVER_BUDGET` 이 본다
   - 진행 쿠폰 · 예산 사용액은 승인된 `coupon` 행 중 POS 반영 대기 · 완료 · 확인 중인 것만 센다. 예산 사용액 = 운영 시작일이 그 달인 쿠폰의 최대 할인 부담 합계 (쿠폰은 시작한 달에 전액). 부담을 계산할 수 없는 쿠폰(수량 제한 없음 · 할인 모름)이 있으면 그 달 예산은 계산 불가(`BUDGET_UNKNOWN`)
   - 기간 충돌은 메뉴 · 날짜 · 요일 · 시간대가 모두 겹칠 때만. 적용 메뉴가 글로만 적힌 예전 쿠폰은 대상 불명으로 보고 충돌 판단에서 뺀다
@@ -576,6 +578,8 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계와 끝내 안 온 수량의 정리
   - 같은 연동·외부 이벤트 재전송은 기존 DB 유일 키로 막는다. 같은 쿠폰·주문에 외부 이벤트가 다른 USE가 여러 개면 금액이 같아도 합치거나 복수 사용으로 확정하지 않는다. 수집 계약 [#239](https://github.com/SongJunPyo/NanSoGong/issues/239) 확정 전까지 INCONSISTENT로 두고 사용 건수·할인액·적용 매출을 null로 반환한다. 원본 이벤트 수와 내역은 보존한다. 금액이 다른 중복, 원본/주문 연결 누락, 다른 쿠폰·연동·POS 코드의 기록도 모순 사유를 표시한다. 단 POS 플러그인 사용 기록(`external_event_id` = `plugin-order:…`, #393)은 토스 주문마다 한 번만 남아 판매 주문 연결(`sales_order_id`) 전에도 주문이 정해진 사용으로 센다 (주문 연결 누락이 아니다).
   - 완전한 원 할인액을 되돌리는 CANCEL은 그 주문 사용·할인·적용 매출을 0으로 만든다. 같은 취소의 재전송은 두 번 빼지 않는다. 취소/환불이 겹치거나 취소 금액이 원본과 다르면 의미를 임의로 정하지 않는다. REFUND의 저장된 음수 할인액은 순액에 반영하되, 남은 사용 여부와 order_amount의 증분/잔액 의미가 확정되기 전에는 사용 건수·적용 매출을 null로 둔다.
   - 수집 완료 범위·실제/데모 출처가 아직 확인되지 않은 장부이므로 모든 수치는 수신 기록 한정이다. 마지막 수신 시각이나 일반 판매 동기화 시각으로 전체 수집 완료를 판단하지 않는다. 기록 없음은 null이며, 확보된 정상 기록의 취소 후 실제 0과 구분한다. 발행량·사용률·전환율은 확인 전까지 null이고 발행 계획 수량·사용 한도를 실제 발행량 분모로 대신하지 않는다.
+  - **사용 수집 상태 계약 (#239)**: `IntegrationCouponCollectionService.status`는 `useSupported=true`, `cancelSupported=false`, `refundSupported=false`를 반환한다. 플러그인 `/use`의 `plugin-order:{토스 주문 ID}`만 `PLUGIN_REPORTED`로 식별한다. 데모 연동은 `DEMO`, 그 밖의 기존 장부 이벤트는 `UNVERIFIED`, 혼합은 `MIXED`, 이벤트 없음은 `NONE`이다. `status`는 `NOT_RECEIVED` 또는 `PARTIAL`이며, 수신 0건을 실제 사용 0건으로 해석하지 않는다. `lastReceivedAt`은 조회 기간에 발생해 기준 시각까지 받은 이벤트의 최대 수신 시각이다. 모든 결과의 `complete`·`realPosVerified`는 false이고 `receivedFrom`·`syncedUntil`은 null이다. 판매의 `lastSyncedAt`·완료일은 이 값에 반영하지 않는다. 쿠폰 사용 현황·성과 API는 이 결과를 쿠폰의 POS 연동별로 함께 반환한다 ([쿠폰 사용 현황 · 성과 조회](backend.md#쿠폰-사용-현황--성과-조회)).
+  - **취소·환불 수집 기준 (#239)**: 토스 주문의 `CANCELLED`나 주문 취소 웹훅만으로 쿠폰 할인 취소·결제 환불을 확정하지 않는다. `CANCEL`·`REFUND`를 쓰는 수집기는 원 `USE`의 매장·연동·쿠폰·주문을 확인하고 `original_coupon_redemption_id`로 연결한다. `external_event_id`는 원천의 안정적인 사건 식별자여야 하며 같은 `(integration_id, external_event_id)` 재전송은 기존 행과 같은 내용일 때만 무시한다. 플러그인 `/use`는 같은 주문 ID의 할인액·주문액·쿠폰이 기존 기록과 다르면 `409 COUPON_EVENT_CONFLICT`로 거절한다. 기존 기록은 그대로 두고, 아직 주문에 쓰지 않은 그 예약은 푼다. 서로 다른 사건 ID를 금액이 같다는 이유로 합치지 않는다. 할인액은 USE 양수, 되돌림 음수다. 전체 취소는 원 할인액 전부가 되돌아왔다는 근거가 있을 때만 사용 건수와 적용 매출을 0으로 만든다. 부분 환불의 `order_amount` 의미와 남은 사용 여부, 수정·누적·증분 사건의 구별은 원천 계약과 실기기 검증 전까지 미정이다. 현재는 부분 환불 사용 건수·적용 매출을 null로 둔다. 늦게 온 원본/되돌림은 원본 연결이 확인될 때까지 미확인으로 보존하고 완료 범위로 계산하지 않는다.
   - 매출 비교의 '중'은 조회 기간과 쿠폰 유효 기간이 겹치는 날 중 한국 어제까지다. 오늘·미래는 제외하되 사용 실적 조회 기간 자체는 바꾸지 않는다. 제외 후 운영일이 없으면 비교 불가다. '전'은 같은 달력 일수의 **쿠폰 시작 직전 기간**이다. 조회 시작이 쿠폰 시작보다 늦어도 비교 기준에 운영일이 들어가지 않도록 이 기준을 유지하고, 기간 사이 간격을 응답에 표시한다. 예) 12/1~31 쿠폰을 12/20~31로 조회하고 한국 오늘이 다음 해 1/1이면 '중'은 12/20~31, '전'은 11/19~30이다.
   - 전·중 매출에 하루라도 미수신이 있으면 증감은 null이다. 수신된 날만 골라 비교 기간을 줄이지 않는다. 매장 전체 영업일 매출·주문을 관측 비교한 것이며 대상 메뉴·요일·시간대만의 비교나 쿠폰으로 인한 순수 매출 증가로 해석하지 않는다.
 
@@ -682,7 +686,7 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
 3. 기록 메서드는 수집기가 해당 날까지 모든 페이지를 받고 모든 판매 저장이 커밋된 뒤에만 부른다. 일부 페이지만 받았거나 저장이 실패했으면 완료일을 갱신하지 않는다. 일반 판매 저장 호출만으로 수집 완료를 알 수 없다.
 4. 기록은 `REQUIRES_NEW` 트랜잭션에서 연동 행을 잠그고 최신 값을 읽어 처리한다. 호출하는 쪽은 판매 저장을 먼저 커밋하고 연동 행 잠금을 잡지 않는다. 이 트랜잭션에만 `lock_timeout = 3s`를 적용하며 잠금 획득 시도마다 대기를 제한한다. 시간 초과면 기록을 롤백하고 잠금 예외를 호출자에게 전달한다. 확인된 완료일은 역행하지 않으며 같은 날짜·오래된 날짜로 다시 불러도 변경하지 않는다. 기존 값이 잘못됐거나 오늘·미래면 확인된 과거 완료일로 교체할 수 있다.
 5. 다른 매장·없는 연동·POS가 아닌 연동은 `400 INTEGRATION_INVALID_POS`, 완료일이 null·오늘·미래면 `400 INTEGRATION_INVALID_COMPLETE_THROUGH`다. 매장 소유권은 호출하는 쪽이 확인한다. 해제 후 늦게 끝난 수집의 완료 기록도 받지만 매장 완료일 집계에서는 제외한다.
-6. 기존 `sync_state`의 다른 수집 종류와 `order`의 다른 키를 보존한다. `last_synced_at`과 연동 상태는 바꾸지 않는다. `Integration`은 바뀐 칸만 UPDATE해 먼저 읽어 둔 엔티티의 다른 칸을 저장해도 그사이 커밋된 완료일을 덮지 않는다. 조회는 수요 예측 입력(`AgentForecastInputService.build`)이 부른다. 실제 POS 판매 수집기의 기록 호출 연결은 별도이며, 현재 이 기록 메서드를 자동으로 부르는 수집기는 없다.
+6. 기존 `sync_state`의 다른 수집 종류와 `order`의 다른 키를 보존한다. `last_synced_at`과 연동 상태는 바꾸지 않는다. `Integration`은 바뀐 칸만 UPDATE해 먼저 읽어 둔 엔티티의 다른 칸을 저장해도 그사이 커밋된 완료일을 덮지 않는다. 조회는 수요 예측 입력(`AgentForecastInputService.build`)이 부른다. `PosSalesSyncService`는 토스 주문 목록의 모든 커서 페이지와 판매 저장 성공을 확인한 뒤 어제를 기록한다.
 
 ## 토스 POS 연결 · 해제
 
@@ -758,7 +762,15 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 3. 토스는 같은 이벤트를 두 번 이상 보낼 수 있다(최소 한 번 전달). 이벤트 `id` 를 Redis 에 7일 기억해서 같은 이벤트는 한 번만 받는다. 다시 온 이벤트도 200 으로 답한다. 이벤트 순서는 보장되지 않는다.
 4. 모르는 이벤트 종류도 200 으로 받는다 (토스가 실패로 보고 다시 보내지 않게).
 5. **지금은 받기만 한다.** 받은 이벤트로 연동 · 메뉴 · 판매를 바꾸지 않는다. 로그에는 종류 · 이벤트 ID · 전달 ID · `merchantId` · 칸 이름 구조(값 없음)만 남긴다. 본문 값은 저장 · 로그하지 않는다 (매장 · 주문 이벤트에 사업자번호 · 전화번호가 있을 수 있다).
-6. 아직 하지 않은 것: 앱 설치 → 연동 연결 · 해제 (#351), 카탈로그 → [POS 메뉴 연결](#pos-메뉴-연결) 다시 불러오기 (#312 · #344), 주문 → 판매 수집 (#352).
+6. 웹훅은 판매를 직접 바꾸지 않는다. 주문 판매 수집은 매일 토스 주문 목록 조회로 처리한다 (#352).
+
+## 토스 판매 수집
+
+`PosSalesSyncJob`은 매일 03:00(한국 시간) 해제하지 않은 토스 POS 연동을 수집한다 (#352). `tossPlaceRestClient`로 주문 목록 커서 API를 호출해 완료·취소 주문을 모든 페이지에서 읽는다. 조회 상태는 `orderStates` = `COMPLETED` · `CANCELLED`로 지정한다. 조회 범위는 결제 내역 변동 시각 기준 `from` = 연동의 판매 수집 완료일 다음 날에서 7일 앞의 0시, `to` = 오늘 0시(한국 시간)다. 완료일이 없으면 `from` 없이 처음부터 읽는다. 결제 취소는 결제 내역 변동 시각을 바꾸므로 범위에 들어온다. 결제는 두고 주문만 취소하면 이 시각이 바뀌는지 토스 문서에 없어서 최근 7일을 겹쳐 다시 읽는다. 다시 받은 주문은 판매 저장이 중복 없이 늘어난 취소 수량만 반영한다. 7일보다 늦은 주문 취소는 주문 취소 웹훅(#353)으로 받는다. 이미 어제까지 완료했으면 조회하지 않는다.
+
+판매 입력으로 바꾸지 못한 주문은 그 주문만 건너뛰고 주문 번호를 로그에 남긴다. 다시 받아도 계속 실패하므로 완료일을 막지 않는다. 페이지마다 `SalesService.saveOrders`로 저장한다. 저장하지 못한 주문이 있으면 나머지 페이지는 끝까지 저장하되 완료일을 기록하지 않는다. 응답 전체 모양이 틀리거나 조회가 실패하면 그 자리에서 멈추고 완료일을 기록하지 않는다. 커서가 반복되거나 1,000페이지를 넘어도 실패로 처리한다. 다음 페이지를 읽기 전마다 연동 상태를 다시 확인해 수집 중 해제했으면 더 읽지 않는다.
+
+주문 줄의 `item.title`과 `optionChoices[].option.title`·`title`을 `PosMenuClient`의 코드 함수로 변환한다. 그룹 이름이 없는 선택지는 연결 코드를 추측하지 않고 그 주문을 건너뛴다. `diningOption`의 `HERE`는 `DINE_IN`, `TOGO`·`PICKUP`은 `TAKEOUT`, `DELIVERY`는 `DELIVERY`다 (#358). 주문 줄의 유형이 섞이면 주문 유형은 `UNKNOWN`이다. `CANCELLED`는 모든 줄의 수량을 취소 수량으로 보낸다. 주문 할인(`chargePrice.discountAmount`)과 줄 할인(`appliedDiscounts[].amount`)은 부호와 관계없이 절댓값을 할인액으로 받는다.
 
 ## 매출 집계
 
@@ -778,7 +790,10 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
     - 받은 범위를 `sync_state` 의 `ORDER` 로 더 정확하게 정하는 방식은 POS 수집을 만들 때 정한다.
 11. **메뉴별 매출은 POS 메뉴 코드 + 지금 연결**(`pos_menu_mapping` 기본 메뉴 행, 주문의 연동 기준)로 묶는다. 판매 줄의 `menu_id` 는 저장할 때 한 번만 정해져서 나중에 연결한 판매가 빠지므로 쓰지 않는다. 판매량 = Σ(`quantity` − `canceled_quantity`), 매출은 1과 같다. 미연결은 POS 이름으로 따로 묶어 "미연결"로 보여 주고, 제외(재고 안 씀) 메뉴도 매출에 넣는다. 연결을 바꾸면 지난 판매도 새 메뉴로 옮겨 보인다.
 12. 하루 상세의 결제 수단은 저장된 결제의 승인·취소 기록을 별도로 보여 준다. 판매 줄에 결제 수단을 임의 배분하지 않고 부분 환불 금액을 추정하지 않는다. 결제 건수는 주문 건수와 다르며 수집 완료를 보증하지 않는다. 승인액·취소액은 순매출과 합산·대조해 같다고 단정하지 않는다. 결제 기록 미수신과 수신된 0원을 구분한다. 응답은 [하루 결제 수단 조회](backend.md#하루-결제-수단-조회)를 따른다.
-13. 이 절에서 정하지 않은 것: "데이터 없음"과 "동기화 실패"를 나눠 보여 주는 방식, 화면별 비교 기간 기본값. 원가율 · 비용 구성은 [원가율 · 비용 구성](#원가율--비용-구성), 예상 이익은 [예상 이익](#예상-이익)에 있다.
+13. `sales/summary.overview`는 판매 유형별 주문 건수·비율(`orderTypes`), 요일별 평균(`weekdayAverages`)·시간대별 평균(`hourAverages`), 수신 날짜 수(`receivedDays`)를 제공한다. 유형은 저장된 `order_type`의 DINE_IN·TAKEOUT·DELIVERY·UNKNOWN이며 남은 판매 줄이 있는 주문만 한 번 센다. 미수신 기간의 유형 목록은 비우고 실제 0건은 유형별 0을 준다. 비율은 주문 건수 기준 소수 첫째 자리다.
+14. 평균 분모는 조회 기간에서 수신된 날짜 수다. 요일별은 해당 요일의 수신 날짜만 센다. 받은 판매 0일은 포함하고 미수신일은 제외한다. 평균 매출은 반올림 전 합계를 나눈 뒤 원 단위, 평균 주문 수는 소수 첫째 자리로 반올림한다. 분모가 0이면 평균은 null이다. 요약·유형·평균은 같은 REPEATABLE_READ 스냅샷으로 읽는다. 당일 값은 진행 중 누적이며 하루 전체와의 비교를 동일 시각 비교로 표시하지 않는다.
+15. 공개 현황은 `SalesSummaryService.getOverview`, 내부 업무는 기존 `getSummary`를 사용한다. 내부 조회는 대시보드 전용 유형·평균·결제 집계에 의존하지 않는다. 화면별 비교 기간·표시는 [프론트 매출 조회](frontend.md#매출-조회)를 따른다. 원가율 · 비용 구성은 [원가율 · 비용 구성](#원가율--비용-구성), 예상 이익은 [예상 이익](#예상-이익)에 있다.
+16. 기간 결제·환불은 판매 줄과 별도로 저장된 결제 기록을 집계한다. 총 결제금액은 현재 승인 상태의 합계, 환불금액은 결제 취소가 확인된 기록의 합계이며 취소 수량에서 추정한 판매 취소액·은행 환급 입금액과 다르다. 나중에 받은 결제 취소도 원 주문 영업일에 반영한다. 미수신·일부 수신·부분 환불 미확인은 합계를 null로 두며 전체 수집 완료를 보증하지 않는다. 응답·확인 기준은 [기간 결제·환불 합계](backend.md#기간-결제환불-합계)를 따른다.
 
 ## 입출금 조회
 
@@ -914,12 +929,13 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 
 매출 분석 화면(#215)의 "AI 원인 분석" · "매출에 따른 운영 제안"이다. 칸 · 흐름은 [계약](../../contracts/sales-analysis/README.md)에 있다.
 
-1. 작업은 기존 `OPERATIONS_ANALYSIS` 하나에 `request_params.scope` 로 업무를 나눈다 (매출 `SALES`, 홈 `HOME` — [홈 AI 운영 분석](#홈-ai-운영-분석-165)). 원인 분석과 운영 제안은 작업 하나로 만든다.
-2. 시작 `POST /api/stores/{storeId}/agent/sales-analysis` (`AgentAnalysisController`): 새로 시작하면 202, 같은 기간 · 비교 기간이 진행 중이면 그 작업을 200. 기간 규칙은 매출 보기와 같다 (양 끝 포함 최대 366일, 비교 기간은 둘 다 넣거나 둘 다 뺀다). 여기에 더해 분석 기간 · 비교 기간은 **어제(한국 날짜)까지만** 된다: 오늘은 판매가 아직 다 들어오지 않아 매출이 줄어든 것처럼 보이기 때문이다. 시작 · 조회 모두 오늘이 들면 400 이다 (작업 입력을 다시 읽을 때는 보지 않는다). 화면은 기본 기간을 어제까지로 두고, 오늘이 든 기간을 고르면 어제까지로 잘라 보낸다. 오류는 `{ code, message }`: 기간 · 형식 `400 INVALID_REQUEST`, 남의 매장 `403 FORBIDDEN`.
-3. 업무 키 `sales-analysis:{from}-{to}:{compareFrom}-{compareTo}` (`yyyyMMdd`, 비교 기간이 없으면 `:none`). 비교 기간이 다르면 다른 업무다.
+1. 작업은 기존 `OPERATIONS_ANALYSIS` 하나에 `request_params.scope` 로 업무를 나눈다 (매출 `SALES`, 홈 `HOME` — [홈 AI 운영 분석](#홈-ai-운영-분석-165)). 단계 생략 COMBINED는 원인과 운영 제안을 함께 만든다. 금융 진단은 DIAGNOSIS(원인 최대 세 개)와 ACTIONS(선택한 주제의 제안)를 별도 작업으로 만든다. 단계·주제·기준 진단 검증은 [계약](../../contracts/sales-analysis/README.md#흐름)을 따른다.
+2. 시작은 통합 `POST /api/stores/{storeId}/agent/sales-analysis`, 단계별 `/sales-analysis/staged`다 (`AgentAnalysisController`). 새로 시작하면 202, 같은 매장·작업 종류·업무 키가 진행 중이면 그 작업을 200으로 반환한다. 통합은 분석·비교 기간, DIAGNOSIS는 단계와 분석·비교 기간, ACTIONS는 기준 진단과 정규화한 선택 주제가 같아야 중복이다. 기간 규칙은 매출 보기와 같다 (양 끝 포함 최대 366일, 비교 기간은 둘 다 넣거나 둘 다 뺀다). 여기에 더해 분석 기간 · 비교 기간은 **어제(한국 날짜)까지만** 된다: 오늘은 판매가 아직 다 들어오지 않아 매출이 줄어든 것처럼 보이기 때문이다. 시작 · 조회 모두 오늘이 들면 400 이다 (작업 입력을 다시 읽을 때는 보지 않는다). 화면은 기본 기간을 어제까지로 두고, 오늘이 든 기간을 고르면 어제까지로 잘라 보낸다. 오류는 `{ code, message }`: 기간 · 형식 `400 INVALID_REQUEST`, 남의 매장 `403 FORBIDDEN`.
+3. 통합 분석의 업무 키 `sales-analysis:{from}-{to}:{compareFrom}-{compareTo}` (`yyyyMMdd`, 비교 기간이 없으면 `:none`). 비교 기간이 다르면 다른 업무다.
+- DIAGNOSIS 키는 통합 기간 키에 `:d`를 붙인다. ACTIONS는 같은 사장님·매장·기간의 완료된 DIAGNOSIS 작업 번호와 정규화된 주제(PURCHASE·COUPON·MENU)로 `sales-actions:{진단 번호}:{주제 약자}`를 만든다. 결과는 DIAGNOSIS의 actions와 ACTIONS의 causes를 비우며, 선택하지 않은 유형은 REVIEW 보완 안내 외에 저장하지 않는다.
 4. 분석은 **새 제안을 만들지 않는다.** 운영 제안은 이 매장의 기존 제안을 `suggestionId` 로만 가리키고, 새 발주 · 쿠폰이 필요하면 `suggestionId: null` 로 이동 안내만 한다. 근무 · 가격 · 발주 · 쿠폰을 자동으로 바꾸지 않는다.
 5. 결과 저장 때는 가리키는 제안이 이 매장 · 같은 유형인지만 본다. 상태는 보지 않는다 (분석 도중 승인될 수 있다). 조회 `GET …/agent/sales-analysis?from=&to=&compareFrom=&compareTo=` 가 그 제안의 지금 상태를 함께 준다.
-6. 다시 분석해도 이전 결과를 지우지 않는다. 조회는 같은 업무 키의 가장 최근 완료 결과와 진행 중 작업을 함께 준다. 새 결과가 나오기 전까지(실패해도) 이전 결과를 보여 준다.
+6. COMBINED 서버 계약은 재요청으로 새 작업을 만들더라도 이전 결과를 보관한다. 저장된 DIAGNOSIS의 재분석은 금융 현황과 `/sales/costs` 화면 모두 제공하지 않으며 자료 변경 안내와 기존 진단을 표시한다. 공통 조회는 같은 업무 키의 가장 최근 완료 결과와 진행 중 작업을 함께 반환하고, 작업이 진행·실패해도 기존 완료 결과를 유지한다.
 7. 맥락 내부 API `GET /internal/ai-jobs/{jobId}/sales-analysis-context`: 운영 분석 · `scope: SALES` · 진행 중 · 요청자가 있는 작업만 (아니면 409, 없으면 404). 작업 행의 매장 · 요청자 · 기간으로 매출 쪽 `SalesAnalysisContextService.context`([도메인 사이 메서드 계약](#도메인-사이-메서드-계약))를 부른 값(`sales`)에 이 매장의 검토 대기 제안(발주 · 쿠폰 · 메뉴, 사장님 제안 목록 순서(긴급도 → 표시 순서 → 최근)로 20개까지, `pendingSuggestions`)을 붙인다.
 8. 조회의 `stale`: 매출 쪽 `dataAsOf`(지금 자료 기준 시각)가 `result.dataAsOf` 보다 늦으면 `true`. `dataAsOf` 가 `null`(자료가 하나도 없음)이거나 결과가 없으면 `false`. 결과 저장 때 `dataAsOf` 를 지금 값과 대조하지 않는다: 분석 도중 판매가 들어오면 저장이 거절되기 때문이다. 그런 결과는 저장된 뒤 `stale` 로 보인다.
 9. 운영 분석 업무 오류는 `AgentAnalysisException`(`{ code, message }`): `400 INVALID_REQUEST` · `404 AGENT_JOB_NOT_FOUND` · `409 AGENT_JOB_CONFLICT`. Python 그래프의 흐름 · 출력 검사는 [AI 규칙 매출 AI 분석](ai.md#매출-ai-분석)에 있다.
@@ -952,9 +968,19 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 - 원본 수신은 매장·계좌·제공자 거래 식별자 범위에서 중복을 막는다. 금액·날짜·상대 이름만으로 다른 거래를 합치거나 월세·급여로 확정하지 않는다. 정정/취소는 원본 연결을 보존하며 실제 제공자의 계약 전에는 임의 삭제·음수 변환하지 않는다.
 - 수집 완료일은 모든 페이지와 저장 성공을 확인한 뒤 갱신하는 계약이 필요하다. 현재 입출금의 `syncedUntil` 규칙은 [입출금 조회](#입출금-조회)를 유지하며, 실제 수집기 도입 전 계좌별 완료일로 추정해 바꾸지 않는다. 부분 실패·미연동·인증 만료·해제·오류를 0건 성공으로 바꾸지 않는다.
 - 인증 원문·실제 계좌번호·비밀번호·토큰은 응답·로그·AI 입력에 넣지 않는다. 실제 수집기 규격과 비밀값 보관·사용자 동의 검증은 별도 후속 계약 전까지 미구현이다.
+## 매장 자금 계획
+
+1. 현재 자금 안내는 [자금 계획 API](backend.md#매장-자금-계획-조회--계산)의 실제 저장 정산·운영 비용·매출·수요 예측과 사용자가 입력한 현재 잔액을 사용한다. 실시간 은행 잔액·개인별 대출 승인·실제 세액을 조회했다고 표시하지 않는다. 7·30일은 한국 오늘을 포함하며 같은 입력의 누적 기간이다.
+2. 정산 예정은 이 매장의 승인 상태·미입금·대사 대기인 비현금 결제 중 예상 입금일·0 이상 예상액이 있는 기록만 집계한다. 이미 은행 거래에 연결된 결제·취소는 제외한다. 기록 없는 카드사·배달앱 입금을 만들지 않으며 예정 내역 없음과 0원 기록을 구분한다. 입금 예정일이 지난 미입금은 건수·금액·원래 날짜로 별도 안내하고 새 입금일 확인 전 잔액에 합산하지 않는다.
+3. 비용 확인 상태는 `ExpenseService.getPeriod`로 읽는다. 결제일 확인 후보는 같은 sales 영역의 자금 계획 저장소에서 적용 기간과 무관하게 은행 미연결 APPLIED 비용을 읽어 이전 달 비용도 누락하지 않는다. 은행 거래에 연결된 비용은 다시 지출하지 않는다. `ON_DATE`·`EVEN` 모두 사용자가 확인한 결제일이 있을 때만 전액을 반영한다. `ON_DATE`의 적용일을 제안 날짜로 제공하되 사용자의 명시적 선택 없이 결제일로 간주하지 않는다. 다른 매장·이미 결제한 비용의 날짜 지정은 거절한다. 추가 원재료 등 예정 지출은 계산용 입력이며 원본 비용·은행 거래를 생성하지 않는다.
+4. 기본 잔액은 입력 현재 잔액 + 등록 정산 예정 − 일자 지정 지출이다. 시작 잔액도 최저 잔액 후보다. 최초 운영 기준 미만일과 최저 날짜를 나누며 부족액은 max(0, 운영 기준 − 최저), 여유액은 max(0, 최저 − 운영 기준)이다. 잔액 미입력은 null이다.
+5. 예상 매출은 저장된 메뉴별 예측을 현재 판매가로 환산한 서버 값을 사용한다. 사용자가 입금 반영 비율·지연 일수를 함께 선택한 경우만 내일 이후 예측을 예상 입금에 반영한다. 입금일은 달력 날짜에 입력한 일수를 더한 가정이며 은행 영업일·실제 지급주기를 확정한 값이 아니다. 오늘 또는 주문이 이미 저장된 날짜의 예측을 정산과 중복 반영하지 않는다. 조회 기간 안 입금 계산에 필요한 예측이 없으면 0으로 채우지 않고 예상 잔액·부족액·여유액을 null로 둔다. 등록 내역만의 별도 결과는 유지한다. 예측을 선택하지 않았거나 입금 비율이 0이거나 입금 지연으로 기간 안에 입금될 예측이 없으면 예측 서비스를 호출하지 않는다.
+6. 예비 자금 목표는 이번 달 수신된 순매출 × 사용자가 정한 적립 비율이다. 당월 1일부터 한국 오늘까지 매출 자료가 없는 날이 있으면 예비 자금·보관 가능액을 null로 둔다. 실제 부가세 세액으로 표시하지 않는다. 잠깐 보관할 금액은 계산한 여유액에서 예비 자금 목표를 뺀 0 이상 금액이며 두 값 중 하나가 없거나 결제일 누락·비용 미확인이 있으면 null이다. 계산으로 실제 이체·가입·대출을 실행하지 않는다.
+7. 정책자금·지역신용보증재단·은행 안내는 공식 사이트 탐색 링크다. 필요 금액을 개인 승인 한도·대출 신청 금액으로 확정하지 않는다. 예측·계산 입력은 해당 화면의 회원·세션·매장·한국 날짜 범위 메모리에서만 유지한다.
+
 ## 금융 안내 시연 기준
 
-금융 상품 후보는 아래 기준의 독립 데모 시나리오만 제공한다. 개인별 실제 추천·은행 인증·수집·신용 심사·대출 실행·가입은 제공하지 않는다.
+이전 `finance-guidance` 호환 API의 기준이다. 현재 자금 화면은 위의 매장 자금 계획을 사용하며 이 시나리오를 호출하지 않는다. 개인별 실제 추천·은행 인증·수집·신용 심사·대출 실행·가입은 제공하지 않는다.
 
 1. 자금 입력은 독립 데모 시나리오다. `source = DEMO`는 메모리의 `SalesFinanceCalculator.Scenario.source`와 금융 안내 응답 `SalesFinanceGuidanceResponse.source`의 값이다. DB의 `source` 칸에 새 값을 추가하거나 새 표·칸을 만들지 않는다. 시작 잔액·날짜별 정산·지출·사용 용도를 명시하며 실제 계좌 잔액·POS 판매액·운영 비용과 합산하지 않는다. 저장 계좌의 포함 설정도 데모 시나리오 금액을 바꾸지 않는다.
    - 7일은 시작 잔액 320만원의 부족자금 예시, 30일은 시작 잔액 400만원의 여유자금 예시다. 서로 다른 시연 조건이며 같은 전망의 기간을 연장한 결과가 아니다. 화면과 응답 안내에도 이를 표시한다.
@@ -986,7 +1012,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 
 | 기능 | 비고 |
 |---|---|
-| 실제 금융 계좌 연결·조회·잔액 · 서비스 내 금융 상품 가입·카드 신청·발급 · 대출 실행 | 저장 기록의 [계좌 조회·집계 설정](#저장-계좌-조회--집계-설정)과 [입출금 조회](#입출금-조회)는 제공한다. 자금 계산·대출 후보는 [독립 데모 시나리오만 제공](#금융-안내-시연-기준)한다. [사업자 카드 상품 안내](#사업자-카드-상품-안내)와 발급사 공식 신청 경로 연결은 제공한다 |
+| 실제 금융 계좌 연결·조회·잔액 · 서비스 내 금융 상품 가입·카드 신청·발급 · 대출 실행 | 저장 기록의 [계좌 조회·집계 설정](#저장-계좌-조회--집계-설정)·[입출금 조회](#입출금-조회)·[매장 자금 계획](#매장-자금-계획)은 제공한다. [사업자 카드 상품 안내](#사업자-카드-상품-안내)와 기관·발급사 공식 신청 경로 연결은 제공한다 |
 | 운영 일정 (`schedule` 표) · 알림 설정 | 화면은 목업만. 주간 재고 정비 알림은 매주 월요일 09:00 고정 ([주간 재고 정비 알림](#주간-재고-정비-알림)) |
 | 콤보 · 세트 메뉴 | 판매로 들어오면 `NEEDS_FIX` 로 둔다 |
 | 메뉴 분석의 날씨별 판매 (구현-4-4) | 날짜별 날씨를 저장하지 않는다. 메뉴 분석은 기간 · 분류별 판매량 · 매출 · 증감만 본다 |

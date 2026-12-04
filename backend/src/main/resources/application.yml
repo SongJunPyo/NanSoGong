@@ -127,6 +127,8 @@ app:
   menu:
     improve-auto-job-enabled: true
     pos-sync-job-enabled: true
+  sales:
+    pos-sync-job-enabled: true
   # 🎟️ 쿠폰: 승인한 쿠폰의 POS 등록 · 결과 확인 작업(CouponPosSyncJob, 1분마다, #227).
   #    false 면 작업을 등록하지 않는다. 테스트는 src/test/resources/config/application.yml 에서 끈다
   coupon:

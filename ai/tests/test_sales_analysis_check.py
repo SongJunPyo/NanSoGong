@@ -12,7 +12,14 @@ from pathlib import Path
 
 import pytest
 
-from app.graphs.sales_analysis import allowed_keys, change_signs, draft_problems, unknown_numbers, wrong_directions
+from app.graphs.sales_analysis import (
+    ACTION_CATEGORIES,
+    allowed_keys,
+    change_signs,
+    draft_problems,
+    unknown_numbers,
+    wrong_directions,
+)
 from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisDraft
 from tests.sales_analysis_fakes import change_fields
 
@@ -26,12 +33,19 @@ def draft(causes=(), actions=()) -> SalesAnalysisDraft:
     return SalesAnalysisDraft.model_validate({"causes": list(causes), "actions": list(actions)})
 
 
+# 제안 유형마다 맞는 분석 분류 (REVIEW 는 확인할 자료에 따라 고른다. 여기서는 매출 추이)
+CATEGORY_OF = {**ACTION_CATEGORIES, "REVIEW": "SALES_TREND"}
+
+
 def cause(observed: str, basis: str = "비교 기간 매출 대비") -> dict:
-    return {"observed": observed, "basis": basis, "kind": "OBSERVED"}
+    return {"observed": observed, "basis": basis, "kind": "OBSERVED", "category": "SALES_TREND"}
 
 
-def action(type_: str = "COUPON", suggestion_id: int | None = 123, title: str = "쿠폰 제안 확인") -> dict:
-    return {"type": type_, "title": title, "reason": "매출이 줄었습니다", "suggestionId": suggestion_id}
+def action(type_: str = "COUPON", suggestion_id: int | None = 123, title: str = "쿠폰 제안 확인", category: str | None = None) -> dict:
+    return {
+        "type": type_, "title": title, "reason": "매출이 줄었습니다", "suggestionId": suggestion_id,
+        "category": category or CATEGORY_OF[type_],
+    }
 
 
 # ---------- 숫자 · 날짜 ----------
@@ -318,3 +332,29 @@ def test_action_without_suggestion_is_fine_even_when_nothing_is_pending():
 
     assert draft_problems(draft(actions=[action("PURCHASE", None)]), context) == []
     assert draft_problems(draft(actions=[action()]), context) == ["운영 제안 1: 검토 대기 제안 목록에 없는 suggestionId 123"]
+
+
+
+# ---------- 분석 분류 (#304) ----------
+
+
+@pytest.mark.parametrize(
+    ("type_", "wrong", "expected"),
+    [("PURCHASE", "SALES_TREND", "PURCHASE_INVENTORY"), ("COUPON", "COST_LABOR", "PROMOTION"), ("MENU", "PROMOTION", "SALES_TREND")],
+)
+def test_action_category_must_match_its_type(type_, wrong, expected):
+    # 제안이 없는(suggestionId null) 운영 제안도 본다. 회원이 분류를 끄면 엉뚱한 분류의 제안이 남거나 사라진다
+    problems = draft_problems(draft(actions=[action(type_, None, category=wrong)]), CONTEXT)
+
+    assert problems == [f"운영 제안 1: type {type_} 의 category 는 {expected} 여야 함 (지금 {wrong})"]
+
+
+@pytest.mark.parametrize("category", ["SALES_TREND", "COST_LABOR", "PROMOTION", "PURCHASE_INVENTORY"])
+def test_review_category_is_chosen_by_the_model(category):
+    # REVIEW 는 확인할 자료에 따라 다르다 (판매 기록 → 매출 추이, 비용 입력 → 비용 · 인건비)
+    assert draft_problems(draft(actions=[action("REVIEW", None, "11월 비용 입력 확인", category)]), CONTEXT) == []
+
+
+def test_cause_category_is_not_checked():
+    # 원인 설명은 내용에 따라 고른다. 문장의 뜻은 코드로 보지 않는다 (프롬프트 규칙)
+    assert draft_problems(draft(causes=[{**cause("매출이 25% 줄었습니다"), "category": "PROMOTION"}]), CONTEXT) == []

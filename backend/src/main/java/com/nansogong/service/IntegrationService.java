@@ -150,7 +150,7 @@ public class IntegrationService {
      * 별도 트랜잭션에서 최신 연동 행을 잠근다. 호출 전 읽었던 엔티티나 늦게 끝난 수집으로 완료일이 역행하지 않게 한다.
      * 호출 전 판매 저장을 커밋해야 하며, 호출하는 쪽에서 연동 행 잠금을 잡지 않는다.
      * 잠금 획득 시도마다 최대 3초 기다린다. 시간 초과면 기록을 롤백하고 잠금 예외를 호출자에게 전달한다.
-     * 실제 POS 판매 수집기는 아직 없어 자동 호출되지 않는다.
+     * 토스 판매 수집(PosSalesSyncService)이 부른다.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordSalesCompleteThrough(Long storeId, Long integrationId, LocalDate completeThrough) {
@@ -180,6 +180,16 @@ public class IntegrationService {
     @Transactional(readOnly = true)
     public void checkPosIntegration(Long storeId, Long integrationId) {
         findPosIntegration(storeId, integrationId);
+    }
+
+    /**
+     * POS 연동 하나의 판매 수집 완료일 (#352). 수집기가 다음 조회 시작점을 정할 때 쓴다.
+     * 오늘 · 미래 날짜는 없는 것으로 본다 (매장 완료일 집계와 같다). 확인은 {@link #checkPosIntegration} 과 같다.
+     */
+    @Transactional(readOnly = true)
+    public Optional<LocalDate> posSalesCompleteThrough(Long storeId, Long integrationId) {
+        LocalDate today = LocalDate.now(KST);
+        return findPosIntegration(storeId, integrationId).salesCompleteThrough().filter(day -> day.isBefore(today));
     }
 
     /**

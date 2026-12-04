@@ -6,6 +6,17 @@ import {
 
 const result = { dataAsOf: '2026-12-01T09:00:00+09:00', causes: [], actions: [], missing: [] }
 
+test('접수 후 시작되지 않은 작업의 대기 초과는 실행 중·성공·실패로 꾸미지 않고 이전 결과를 보존한다', () => {
+  const pending = { jobId: 29, status: 'PENDING' }
+  const view = analysisView({ data: { result, stale: true }, job: pending, overdue: true })
+  assert.equal(view.running, null)
+  assert.equal(view.kind, 'result')
+  assert.equal(view.result, result)
+  assert.match(view.lost, /아직 분석이 시작되지 않았어요/)
+  assert.equal(view.failure, '')
+  assert.equal(pending.status, 'PENDING')
+})
+
 test('분석 비교 기간: 이번 달(1일 ~ 어제)은 지난달 같은 날까지, 직접 지정은 바로 앞 같은 길이', () => {
   assert.deepEqual(analysisPeriod({ from: '2026-12-01', to: '2026-12-02' }, '2026-12-03'),
     { from: '2026-12-01', to: '2026-12-02', compareFrom: '2026-11-01', compareTo: '2026-11-02' })

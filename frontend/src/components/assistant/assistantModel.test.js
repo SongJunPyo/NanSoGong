@@ -88,9 +88,32 @@ test('기기 설정은 새 저장소에서도 OFF를 유지하고 ON으로 바�
   assert.equal(first.getState().isAssistantEnabled, true)
   first.getState().setAssistantEnabled(false)
   const saved = JSON.parse(records.get('nansogong-ai-assistant'))
-  assert.deepEqual(saved.state, { isAssistantEnabled: false })
+  assert.deepEqual(saved.state, { isAssistantEnabled: false, assistantPosition: null })
   const second = createAiAssistantStore(storage)
   assert.equal(second.getState().isAssistantEnabled, false)
   second.getState().setAssistantEnabled(true)
   assert.equal(createAiAssistantStore(storage).getState().isAssistantEnabled, true)
+})
+
+test('옮긴 상대 위치는 화면 재진입에도 유지하며 손상된 저장 위치는 무시한다', () => {
+  const records = new Map()
+  const storage = createJSONStorage(() => ({ getItem: (key) => records.get(key) ?? null, setItem: (key, value) => records.set(key, value) }))
+  const first = createAiAssistantStore(storage)
+  first.getState().setAssistantPosition({ x: 0.25, y: 0.75 })
+  assert.deepEqual(createAiAssistantStore(storage).getState().assistantPosition, { x: 0.25, y: 0.75 })
+  first.getState().setAssistantEnabled(false)
+  assert.deepEqual(first.getState().assistantPosition, { x: 0.25, y: 0.75 })
+  for (const invalid of [{ x: -1, y: 1 }, { x: 1, y: 2 }, { x: '0.5', y: 0 }, { x: null, y: 0 }]) {
+    records.set('nansogong-ai-assistant', JSON.stringify({ state: { assistantPosition: invalid } }))
+    assert.equal(createAiAssistantStore(storage).getState().assistantPosition, null)
+  }
+})
+
+test('도우미의 매출 기능명과 경유 강조는 진단 명칭·실제 이동 의도를 따른다', () => {
+  assert.equal(AI_FEATURES.find((feature) => feature.id === 'SALES').label, 'AI 매출 진단')
+  assert.deepEqual(AI_FEATURES.filter((feature) => feature.highlightOnOpen).map((feature) => feature.id), ['SALES', 'BENEFITS'])
+  const pending = assistantReducer(home(), { type: 'SELECT', featureId: 'SALES' })
+  const arrived = assistantReducer(pending, { type: 'ARRIVE', key: 'guided-sales', pathname: '/finance', guidedTarget: 'SALES' })
+  assert.equal(arrived.guidedArrivalKey, 'guided-sales')
+  assert.equal(assistantReducer(arrived, { type: 'OPEN', pathname: '/finance' }).guidedArrivalKey, null)
 })
