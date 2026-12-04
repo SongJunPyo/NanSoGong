@@ -56,7 +56,8 @@ export default function AiFeatureAssistant() {
   }, [isBubbleOpen, mode])
 
   useEffect(() => {
-    if (!isAssistantEnabled || !isBubbleOpen || !currentFeature || guidedArrivalKey !== location.key) return
+    const directGuidance = mode === 'guidance' && (currentFeature?.id === 'BENEFITS' || currentFeature?.id === 'SALES')
+    if (!isAssistantEnabled || !isBubbleOpen || !currentFeature || (guidedArrivalKey !== location.key && !directGuidance)) return
     let highlighted, timer
     const clear = () => { highlighted?.classList.remove('assistant-guided-target'); clearTimeout(timer) }
     const focusTarget = () => {
@@ -76,7 +77,7 @@ export default function AiFeatureAssistant() {
     const observer = new MutationObserver(() => { if (focusTarget()) observer.disconnect() })
     if (!focusTarget()) observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'aria-disabled'] })
     return () => { observer.disconnect(); clear(); highlighted?.removeEventListener('click', clear) }
-  }, [isAssistantEnabled, isBubbleOpen, currentFeature, guidedArrivalKey, location.key])
+  }, [isAssistantEnabled, isBubbleOpen, currentFeature, guidedArrivalKey, location.key, mode])
 
   const close = () => { dispatch({ type: 'CLOSE' }); trigger.current?.focus({ preventScroll: true }) }
   const choose = (feature) => {
