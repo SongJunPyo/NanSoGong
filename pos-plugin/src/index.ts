@@ -53,7 +53,7 @@ async function queueUse(u: UnsentUse) {
 function permanent(e: unknown): boolean {
   if (!(e instanceof server.ServerError)) return false;
   if (e.status === 400) return true;
-  return ["COUPON_NOT_FOUND", "HOLD_NOT_FOUND", "HOLD_RELEASED", "HOLD_ALREADY_USED"].includes(e.code ?? "");
+  return ["COUPON_NOT_FOUND", "HOLD_NOT_FOUND", "HOLD_RELEASED", "HOLD_ALREADY_USED", "COUPON_EVENT_CONFLICT"].includes(e.code ?? "");
 }
 
 async function drainUses() {

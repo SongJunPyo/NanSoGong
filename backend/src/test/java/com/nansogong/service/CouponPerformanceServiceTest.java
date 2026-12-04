@@ -66,6 +66,6 @@ class CouponPerformanceServiceTest {
                             null, trend, start, Instant.parse(now), List.of());
                 });
         return new CouponPerformanceService(stores, coupons, redemptions, new CouponUsageCalculator(), sales,
-                JsonMapper.builder().build(), Clock.fixed(Instant.parse(now), ZoneOffset.UTC));
+                mock(IntegrationCouponCollectionService.class), JsonMapper.builder().build(), Clock.fixed(Instant.parse(now), ZoneOffset.UTC));
     }
 }
