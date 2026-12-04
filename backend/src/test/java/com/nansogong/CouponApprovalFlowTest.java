@@ -3,6 +3,7 @@ package com.nansogong;
 import com.nansogong.model.AgentJob;
 import com.nansogong.model.AgentJobType;
 import com.nansogong.model.InventoryItem;
+import com.nansogong.model.InventoryStockCount;
 import com.nansogong.model.ItemCost;
 import com.nansogong.model.ItemCostSource;
 import com.nansogong.model.ItemType;
@@ -18,6 +19,7 @@ import com.nansogong.model.Suggestion;
 import com.nansogong.model.SuggestionType;
 import com.nansogong.repository.AgentJobRepository;
 import com.nansogong.repository.InventoryItemRepository;
+import com.nansogong.repository.InventoryStockCountRepository;
 import com.nansogong.repository.ItemCostRepository;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.MenuRepository;
@@ -78,6 +80,7 @@ class CouponApprovalFlowTest {
     @Autowired InventoryItemRepository items;
     @Autowired ItemCostRepository costs;
     @Autowired RecipeItemRepository recipes;
+    @Autowired InventoryStockCountRepository stockCounts;
     @Autowired SuggestionRepository suggestions;
     @Autowired AgentJobRepository jobs;
     @Autowired JdbcTemplate jdbc;
@@ -217,6 +220,20 @@ class CouponApprovalFlowTest {
                 .andExpect(jsonPath("$.validation.issues[*].code").value(hasItem("OVER_BUDGET")));
         assertThat(counts()).containsExactly(0, 0, 0);
         assertThat(jdbc.queryForObject("SELECT status FROM suggestion WHERE suggestion_id = ?", String.class, past)).isEqualTo("PENDING");
+    }
+
+    @Test
+    void 승인_시점에_재고가_부족한_재료를_쓰면_422_STOCK_CONFLICT_아무것도_저장하지_않는다() throws Exception {
+        // 우유 재고 0 (부족). 원두는 재고를 몰라 판단하지 않는다
+        Long milk = jdbc.queryForObject("SELECT item_id FROM item WHERE store_id = ? AND name = '우유'", Long.class, storeId);
+        stockCounts.save(InventoryStockCount.initial(storeId, milk, BigDecimal.ZERO, Instant.now().minus(Duration.ofHours(1)), null));
+        Long id = suggestion("coupon:store:" + storeId + ":0", 1, "PENDING", condition(from, "500"));
+        decide(id, "APPROVED", null).andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.code").value("COUPON_CONDITION_INVALID"))
+                .andExpect(jsonPath("$.validation.issues.length()").value(1))
+                .andExpect(jsonPath("$.validation.issues[0].code").value("STOCK_CONFLICT"));
+        assertThat(counts()).containsExactly(0, 0, 0);
+        assertThat(jdbc.queryForObject("SELECT status FROM suggestion WHERE suggestion_id = ?", String.class, id)).isEqualTo("PENDING");
     }
 
     @Test

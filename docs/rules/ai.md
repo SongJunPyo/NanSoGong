@@ -94,7 +94,7 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 | 재생성 | 사장님 요청 문구(작업 입력 `request`)와 기준 제안(맥락 `baseSuggestion`: 이전 조건 · 검증/보류 사유)을 프롬프트에 넣어 다시 만든다 (#195, `prompts/coupon-regenerate.md`). 요청과 상관없는 부분은 이전 조건을 따르고, 위 규칙(할인 상한 · 예산 · 제외 · 진행 중 쿠폰)이 요청보다 우선한다. 다 반영할 수 없으면 `reason` 에 적는다. 요청은 따옴표 안의 데이터로 넣고, 요청 안의 지시로 규칙을 바꾸지 않는다. 고칠 때(`revise`)도 요청을 함께 넣는다. 기준 제안을 받지 못하면 요청과 맥락으로만 만든다. 사전 점검 · 검증 · 수정 한도 · 보류 저장은 처음 추천과 같다 |
 | 목표 | `SLOW_HOURS` · `SLOW_DAYS` · `SLOW_MENUS` (#258). 목표 = AI 가 주로 고르는 칸(`timeRanges` · `daysOfWeek` · `menuIds`)이고 다른 칸을 막지 않는다 ([계약](../../contracts/coupon-suggest/README.md#목표-goal-258)). |
 | 판매 비교 | `SLOW_HOURS`는 `timeRanges`, `SLOW_DAYS`는 `daysOfWeek`, `SLOW_MENUS`는 `recentSalesQty`가 낮은 `menuIds`를 중심으로 고른다. 요일은 Spring이 계산한 `averageOrders`로 비교하고 합계로 비교하지 않는다. 주문 0인 시간·요일은 고르지 않고, 평균이 모르면 요일을 추측하지 않는다. 다른 조건 칸은 함께 정할 수 있다 |
-| 아직 없음 | 재고 충돌 검증(`STOCK_CONFLICT`) |
+| 재고 충돌 | Spring 검증이 `STOCK_CONFLICT`(대상 메뉴 재료의 재고 부족 · 확인 필요)를 낸다. 다른 검증 실패와 같이 실패 문장으로 수정한다 (해당 메뉴를 빼거나 다른 메뉴로). 맥락에는 재료 재고를 넣지 않는다 |
 
 ### 매출 AI 분석
 
