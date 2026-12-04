@@ -37,7 +37,7 @@
 | 매장 | `StoreService.checkOwner(memberId, storeId)` | 내 매장이 아니면 403 |
 | 연동 | `IntegrationService.financialOrigin(storeId)` | 저장 금융 출처 → `IntegrationFinancialOriginResponse`. 호출자가 소유권을 확인한다. 모든 금융 연동의 명시적 `financeData` 메타데이터가 유효한 DEMO일 때만 DEMO이며, 누락·혼합·빈 목록은 `STORED_UNVERIFIED`다. 실제 은행 수집 완료나 현재 잔액을 보증하지 않는다 |
 | 매장 | `StoreService.closedDaysByStore()` | 수요예측 스케줄러용 전체 매장 번호 → 정기 휴무 요일 `Map<Long, List<String>>` (#268). `store.closed_days`에서 null 요소만 제외하고 저장된 값을 그대로 준다. null · 빈 목록 · null 요소뿐인 목록은 빈 목록, 매장이 없으면 빈 Map이다. 회원 번호 · `checkOwner` 없이 서버 내부에서만 호출하며 외부 요청의 매장 권한은 호출자가 확인한다. 반환 Map · 목록은 변경할 수 없다 |
-| 쿠폰 | `CouponSuggestService.context(memberId, storeId)` · `validate(memberId, storeId, CouponConditionRequest)` | 쿠폰 제안 맥락 · 조건 검증 (#150). 에이전트(`AgentJobService`)가 작업 행의 매장 · 요청자로 부른다. 메뉴 목록 · 원가는 `MenuService.getMenus` · `MenuCostService.getCost`(요청자 권한 확인 포함), 판매는 `SalesSummaryService.sumByPosMenu` + `MenuService.resolveBaseMenus`, 시간대별 · 요일별 판매는 `SalesSummaryService.sumByHour` · `sumByWeekday` 로 읽는다. 요일별 비교는 받은 날 수로 나눈 하루 평균 주문 수(소수 둘째 자리 반올림)로 한다 |
+| 쿠폰 | `CouponSuggestService.context(memberId, storeId)` · `validate(memberId, storeId, CouponConditionRequest)` | 쿠폰 제안 맥락 · 조건 검증 (#150). 에이전트(`AgentJobService`)가 작업 행의 매장 · 요청자로 부른다. 메뉴 목록 · 원가는 `MenuService.getMenus` · `MenuCostService.getCost`(요청자 권한 확인 포함), 판매는 `SalesSummaryService.sumByPosMenu` + `MenuService.resolveBaseMenus`, 시간대별 · 요일별 판매는 `SalesSummaryService.sumByHour` · `sumByWeekday` 로, 재고 충돌은 메뉴 1개당 재료 사용량 `RecipeService.baseUsageByMenu` · 재료 재고 상태 `InventoryStockService.activeStockSummaries`(따로 여는 읽기 전용 `REPEATABLE_READ` 트랜잭션)로 읽는다. 요일별 비교는 받은 날 수로 나눈 하루 평균 주문 수(소수 둘째 자리 반올림)로 한다 |
 | 매장 | `StoreService.getCouponSettings(storeId)` · `replaceCouponSettings(storeId, Map)` | 쿠폰 운영 설정 원본 JSON(`store.coupon_settings`)을 읽기 · 통째로 바꾸기 (#149). 저장한 적이 없으면 빈 값. 매장 권한 · 구조 검증은 부르는 쪽(쿠폰)이 한다 |
 | 홈 | `HomeReadService.overview(memberId, storeId)` | 권한 확인 후 한국 날짜의 매장명 · 오늘 매출/지난주 같은 요일 비교 · 날씨 → `HomeOverviewResponse`. 출처별 실패와 미수신을 보존한다 ([홈 통합 조회](backend.md#홈-통합-조회)) |
 | 홈 | `HomeReadService.briefing(memberId, storeId, inventoryPage, inventorySize, receivingPage, receivingSize)` | 재고 확인 대상 · 미입고 발주를 독립된 페이지로 조회하고 서버 사실 요약 → `HomeBriefingResponse`. `NO_THRESHOLD`만인 품목은 조치 대상에서 제외한다. `aiAnalysis` 는 에이전트 쪽 `AgentHomeAnalysisService.view`(저장된 AI 결과 · 진행 · 실패 · 오래됨), `suggestions` 는 `AgentSuggestionService.list`(결정 대기 `PENDING` · `NEEDS_FIX` 최대 5개)로 채운다 ([홈 AI 운영 분석](#홈-ai-운영-분석-165)). AI 생성 · 작업 시작 · 제안 저장 · 외부 실행은 하지 않는다
@@ -106,8 +106,8 @@
 | 메뉴 | `RecipeDraftService.checkNewMenuSuggestion(memberId, storeId, payload)` | 신메뉴 추천 제안 저장 전 마지막 확인 (#133, 에이전트 제안 저장이 부른다): 검증 실패 줄 · 새 재료 3개 이상 · 매장 품목 미사용 · 기존 기본 메뉴(판매 중지 · 삭제 포함)와 이름 같음(띄어쓰기 · 영문 대소문자 무시)이면 400 |
 | 에이전트 | `AgentSuggestionService.saveOwnerEdit(storeId, baseSuggestionId, SuggestionType, title, summary, payload, evidence, changeReason)` | 사장님이 고친 내용을 새 버전(`OWNER_EDITED` · `PENDING`)으로 저장 (#194). 업무 키를 잠근 뒤 고친 버전이 최신 · 검토 대기 · 보완 필요 · 보류인지, 같은 업무에 승인 버전 · 진행 중 AI 작업이 없는지 확인한다 (아니면 409, 없는 제안 · 다른 매장 · 다른 유형은 404). 결정 전 버전은 대체됨. 매장 권한 · 내용 검증은 부르는 쪽이 한다. **부르는 쪽은 트랜잭션 밖에서** 부른다 (앞에서 읽은 제안이 같은 영속성 컨텍스트에 남지 않게) |
 | 에이전트 | `ApprovalService.lockForDecision(storeId, suggestionId, SuggestionType, ApprovalDecision)` | 업무 키를 잠근 뒤 결정할 수 있는지 확인 (#226) → `Decidable(suggestion, repeated)`. 같은 결정이 이미 끝났으면 `repeated` 에 그 결정. 최신 · 검토 대기 또는 보류가 아니면 409, 승인인데 같은 업무 키에 승인 버전이 있거나 AI 작업이 진행 중이면 409, 없는 제안 · 다른 매장 · 다른 유형은 404. **부르는 쪽 트랜잭션 안에서만**, 그 트랜잭션에서 제안을 처음 읽는 호출이어야 한다 |
-| 에이전트 | `ApprovalService.claimCouponCreates(limit, now)` · `couponCreatesToCheck(checkedBefore, startedBefore, maxChecks, limit)` · `recordScopeCheck` · `succeedExecution` · `failExecution(id, message, now, retryable)` · `markExecutionChecking` · `couponCreateOf(storeId, couponId)` · `retryCouponCreate(storeId, couponId)` | 쿠폰 POS 반영 실행 (#227 · #393, 쿠폰 `CouponPosSyncService` 가 부른다) → `ApprovalExecution`(승인한 회원 `approvedBy` 포함). 확인할 실행을 잡아 `RUNNING`(SKIP LOCKED) · 오래된 `RUNNING` 찾기(`CHECKING` 으로 바꿔 돌려준다) · 대조 결과 · 결과 반영(잠근 뒤 아직 `RUNNING` · `CHECKING` 일 때만, 반영했는지 `boolean`) · 조회 · 재시도(다시 해 볼 만한 `FAILED` → `PENDING`). 재시도는 부르는 쪽 트랜잭션 안에서만, 안 되면 409 |
-| 쿠폰 | `CouponSuggestService.revalidateApproved(memberId, storeId, CouponConditionRequest, couponId)` | 승인한 쿠폰을 보내기 직전 재검증 (#227). `validate` 와 같은 계산에서 이 쿠폰 자신을 진행 쿠폰 · 예산 사용액에서 빼고 `PAST_PERIOD` 를 보지 않는다 |
+| 에이전트 | `ApprovalService.claimCouponCreates(limit, now)` · `failStuckCouponCreates(startedBefore, limit, message, now)` · `failExpiredCouponCreateWaits(today, limit, message, now)` · `recordScopeCheck` · `succeedExecution` · `failExecution(id, message, now, retryable)` · `markExecutionChecking` · `couponCreateOf(storeId, couponId)` · `retryCouponCreate(storeId, couponId)` | 쿠폰 POS 반영 실행 (#227 · #393, 쿠폰 `CouponPosSyncService` 가 부른다) → `ApprovalExecution`(승인한 회원 `approvedBy` 포함). 확인할 실행을 잡아 `RUNNING`(SKIP LOCKED) · 오래된 `RUNNING` 은 재시도 가능한 `FAILED` 로 · 플러그인 대기(`CHECKING`) 중 운영 기간이 끝난 것은 재시도 불가 `FAILED` 로(둘 다 부르는 쪽 트랜잭션 안에서만) · 대조 결과 · 결과 반영(잠근 뒤 아직 `RUNNING` · `CHECKING` 일 때만, 반영했는지 `boolean`) · 조회 · 재시도(다시 해 볼 만한 `FAILED` → `PENDING`). 재시도는 부르는 쪽 트랜잭션 안에서만, 안 되면 409 |
+| 쿠폰 | `CouponSuggestService.revalidateApproved(memberId, storeId, CouponConditionRequest, couponId)` | 승인한 쿠폰을 보내기 직전 재검증 (#227). `validate` 와 같은 계산에서 이 쿠폰 자신을 진행 쿠폰 · 예산 사용액에서 빼고 `PAST_PERIOD` · `STOCK_CONFLICT` 를 보지 않는다 (레시피 · 재고도 읽지 않는다) |
 | 연동 | `IntegrationService.findPluginCaller(pluginKey)` | 토스 POS 플러그인(#393)이 보낸 키(`X-Plugin-Key`)의 SHA-256 으로 찾은 연결된(`CONNECTED`) 토스 연동 → `Optional<PosPluginCaller>`(매장 · 연동 · 가맹점 ID). 모르는 키 · 해제 · 오류 상태면 빈 값. `PosPluginKeyFilter` 가 부른다. 요청자가 없어 매장 권한 대신 이 키로 매장을 정한다 |
 | 쿠폰 | `CouponPosSyncService.markPickedUp(storeId, integrationId, today, now)` | 플러그인이 쿠폰을 받아 감 (#393): 그 연동의 플러그인 대기 쿠폰을 보내기 직전 확인을 한 번 더 한 뒤 `SYNCED` · 실행 `SUCCEEDED` (막히면 보내기 직전 확인과 같은 실패). 다른 연동의 쿠폰은 건너뛴다. `CouponPosPluginService` 트랜잭션 안에서만 |
 | 메뉴 | `MenuService.pricesOf(storeId, menuIds)` | 메뉴별 판매가 `Map<menuId, BigDecimal>` (#393 플러그인 쿠폰 정률 할인 기준). 가격 없음 · 삭제 · 없거나 다른 매장 메뉴는 빠진다. 매장 권한은 부르는 쪽이 확인한다 |
@@ -477,7 +477,7 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계와 끝내 안 온 수량의 정리
   - 승인만으로 "발행 완료"가 아니다. POS 반영은 아래 "POS 반영"
 - **POS 반영** (#227 · #393, UF-07 6 ~ 8 · UF-20): 토스 POS 에는 쿠폰 등록 API 가 없어서, **우리 토스 POS 플러그인(`pos-plugin/`)이 쿠폰을 받아 가는 것**을 POS 반영으로 본다. 손님에게 줄 쿠폰 번호는 만들지 않는다 (UF-07 "역동기화는 고객 채널 배포가 아니다").
   - 승인이 만든 실행(`COUPON_CREATE` · `PENDING`)을 **1분마다 도는 작업**(`CouponPosSyncJob` · ShedLock `lockAtMostFor` 12분, `app.coupon.pos-sync-job-enabled`)이 보내기 직전 확인을 한다. 승인 요청 안에서 바로 하지 않는다 (실패 · 재시도 경로를 하나로)
-  - 보내기 직전 확인 (UF-19): ① 운영 기간이 지나지 않았는지 ② **승인 때와 같은 현재 조건 재검증**(`CouponSuggestService.revalidateApproved` — 대상 메뉴 판매 중지 · 삭제, 원가 · 마진, 제외 메뉴 · 시간대, 예산, 다른 쿠폰과 충돌. 이 쿠폰 자신은 진행 쿠폰 · 예산에서 빼고, 시작일이 지난 것은 보지 않는다), 결과는 `execution.scope_check` ③ 쿠폰의 POS 연동이 `CONNECTED` 인지. 아니면 `FAILED` + 사유. ①② 는 다시 해도 같아 재시도 불가(`retryable: false`), ③ 은 연동을 다시 이으면 재시도 가능
+  - 보내기 직전 확인 (UF-19): ① 운영 기간이 지나지 않았는지 ② **승인 때와 같은 현재 조건 재검증**(`CouponSuggestService.revalidateApproved` — 대상 메뉴 판매 중지 · 삭제, 원가 · 마진, 제외 메뉴 · 시간대, 예산, 다른 쿠폰과 충돌. 이 쿠폰 자신은 진행 쿠폰 · 예산에서 빼고, 시작일이 지난 것 · 재고 충돌은 보지 않는다), 결과는 `execution.scope_check` ③ 쿠폰의 POS 연동이 `CONNECTED` 인지. 아니면 `FAILED` + 사유. ①② 는 다시 해도 같아 재시도 불가(`retryable: false`), ③ 은 연동을 다시 이으면 재시도 가능
   - 통과하면 실행 `CHECKING`(플러그인 대기, 사유 "POS 에서 난소공 플러그인이 쿠폰을 받아 가면 반영돼요"), 쿠폰은 `PENDING`(반영 대기) 그대로. POS 가 꺼져 있으면 켤 때까지 기다린다 (확인 횟수 · 직접 확인 안내 없음)
   - 플러그인이 쿠폰 목록(`POST /api/pos-plugin/coupons/applicable`)을 부르면 **그 연동의** 플러그인 대기 쿠폰을 보내기 직전 확인(①②③)을 한 번 더 한 뒤(POS 가 꺼져 있던 사이 원가 · 조건이 바뀌었을 수 있다) `SYNCED` · `pos_coupon_code` = `NSG-{couponId}` · `pos_synced_at`, 실행 `SUCCEEDED` · `external_ref` 같은 코드. 막히면 보내기 직전 확인과 같은 `FAILED`. 다른 연동(예: 해제 뒤 다시 연결한 다른 연동)의 쿠폰은 그 POS 에 안 나오므로 바꾸지 않는다. 실행을 잠근 뒤 아직 `CHECKING` 일 때만 바꾼다. 예전 POS 등록 방식에서 `CHECKING` 으로 남은 쿠폰도 같이 정리된다
   - 확인 중 서버가 멈춰 `RUNNING` 인 채로 15분이 지난 실행은 **실행 · 쿠폰을 한 트랜잭션에서** 재시도 가능한 `FAILED` 로 정리한다 (외부에 보낸 것이 없어 다시 확인하면 된다. 중간에 `CHECKING` = 플러그인 대기로 남지 않게). 작업 잠금(12분)보다 길게 잡아 다른 서버가 아직 확인 중인 실행을 집지 않는다
@@ -496,6 +496,7 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계와 끝내 안 온 수량의 정리
   - 진행 쿠폰 · 예산 사용액은 승인된 `coupon` 행 중 POS 반영 대기 · 완료 · 확인 중인 것만 센다. 예산 사용액 = 운영 시작일이 그 달인 쿠폰의 최대 할인 부담 합계 (쿠폰은 시작한 달에 전액). 부담을 계산할 수 없는 쿠폰(수량 제한 없음 · 할인 모름)이 있으면 그 달 예산은 계산 불가(`BUDGET_UNKNOWN`)
   - 기간 충돌은 메뉴 · 날짜 · 요일 · 시간대가 모두 겹칠 때만. 적용 메뉴가 글로만 적힌 예전 쿠폰은 대상 불명으로 보고 충돌 판단에서 뺀다
   - 마진 기준은 메뉴별 1개당 최대 할인 = (판매가 − 원가) × 50% (`LOW_MARGIN`)
+  - 재고 충돌(`STOCK_CONFLICT`)은 대상 메뉴의 지금 레시피 재료 중 재고 상태가 부족(`SHORTAGE`: 0 이거나 발주 검토 기준 이하) · 확인 필요(`CHECK_NEEDED`: 추정 재고 음수)인 재료가 있을 때 메뉴마다 낸다. 상태는 재고 현황 목록과 같은 값이다. 부족은 추정 재고 + 입고 예정(재고 현황의 `incomingQty`)으로 다시 판정해도 부족일 때만 충돌이다 (발주 검토 기준 이하는 발주 주기마다 생겨, 이미 발주한 재료로 승인을 막지 않는다). 확인 필요는 기록이 맞지 않아 입고 예정과 상관없이 충돌이다. 재고를 모르는(`NOT_INITIALIZED`) · 발주 검토 기준이 없는(`NO_THRESHOLD`) 재료, 사용 중지 재료, 레시피가 없는 메뉴는 판단하지 않는다. 할인으로 늘어날 판매량은 보지 않는다. 추천 검증 · 직접 수정 · 승인에서 보고, POS 보내기 직전 재검증에서는 보지 않고 재고도 읽지 않는다 (재고는 판매 · 입고로 수시로 바뀌어, 승인한 쿠폰을 재시도 불가 실패로 만들지 않는다). 재고 현황은 부르는 쪽 트랜잭션과 따로 연 읽기 전용 `REPEATABLE_READ` 트랜잭션에서 읽는다. 추정 재고와 입고 예정을 같은 시점으로 봐서 그 사이 확정된 입고를 두 번 세지 않으려는 것이다 (승인 트랜잭션은 READ COMMITTED 그대로 둔다)
   - 형식 오류(메뉴 · 요일 중복, 할인율 1 ~ 99 밖, 원 미만 할인액, 기간 · 시간 역순)는 400, 내용 문제는 200 + `issues`. 저장하지 않는다
 - 사용자 승인 · POS 반영 · 실제 사용은 각각 다른 상태로 관리한다.
 - 쿠폰 발행 방식은 POS 역동기화다: 승인한 쿠폰을 토스 POS 의 난소공 플러그인이 받아 가 POS 에서 적용한다 (#393).
@@ -901,8 +902,15 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
    - **부족액이 0이면 용도와 필수 조건 선택에 관계없이 대출 후보를 표시하지 않는다.** 예: 인테리어 용도여도 최저 잔액이 150만원이면 부족액 0원, 대출 후보 없음, 여유자금 안내다.
    - 계산 불가이거나 목록에 맞는 상품이 없어도 후보 없음으로 안내한다. 공개 최대 한도를 개인 승인 한도로 쓰지 않는다.
 6. 신용등급·담보·소득·업력·기존 대출 등 미확인 조건은 은행 확인 필요로 표시한다. 후보 안내를 가입 가능·승인 완료·확정 금리로 표시하지 않는다. 부족액이 곧 대출 필요 금액이거나 대출이 유일한 해결책이라고 확정하지 않는다.
-7. 후보 상품 설명·용도·확인 조건·공식 출처 URL·정보 확인일을 함께 관리한다. 공식 페이지를 검증한 뒤 목록을 수동 갱신하며 **실행 중 외부 상품 조회는 하지 않는다.** 목록에 없는 상품이나 확인되지 않은 상품 정보를 생성해 안내하지 않는다. 단기 운용·사업자 카드는 개별 공식 상품 검증 전까지 유형 안내만 제공한다.
+7. 후보 상품 설명·용도·확인 조건·공식 출처 URL·정보 확인일을 함께 관리한다. 공식 페이지를 검증한 뒤 목록을 수동 갱신하며 **실행 중 외부 상품 조회는 하지 않는다.** 목록에 없는 상품이나 확인되지 않은 상품 정보를 생성해 안내하지 않는다. 단기 운용은 유형 안내만 제공한다. 사업자 카드는 독립된 [공식 상품 안내](#사업자-카드-상품-안내)를 제공한다.
 8. 수치 계산과 후보 선택은 sales 서버의 결정적 규칙이 담당한다. AI 설명을 추가할 때도 검증된 수치·후보·미확인 조건만 입력하며 상품·금리·조건·금액을 새로 만들거나 바꾸지 못한다. AI 연동 계약 상태는 [아키텍처 미정 사항](architecture.md#미정-사항)을 따른다.
+
+## 사업자 카드 상품 안내
+
+- 공식 자료로 검증한 카드 상품의 혜택·연회비·전월 실적·한도·주요 제외 조건·출처·확인일을 안내한다. 신용카드와 체크카드를 구분하고 상품별 공식 사이트·앱 신청 경로를 안내한다.
+- 목록은 수동 관리한다. 실행 중 카드사 API 조회·자동 수집·실제 카드 사용 내역 조회는 하지 않는다. 확인되지 않은 상품이나 조건을 생성하지 않는다.
+- 신청 버튼은 발급사 공식 상품 페이지로 이동한다. 난소공에서 신청서·인증값을 수집하거나 신청·심사·발급·결과 추적을 수행하지 않는다.
+- 개인별 추천이나 발급 가능 판정으로 표시하지 않는다. 매장 실제 지출·예시 자금으로 절감액을 추정하거나 데모 대출 후보와 합산하지 않는다.
 
 ## 현재 범위 밖
 
@@ -910,7 +918,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 
 | 기능 | 비고 |
 |---|---|
-| 실제 금융 계좌 연결·조회·잔액 · 금융 상품 가입 · 대출 실행 | 저장 기록의 [계좌 조회·집계 설정](#저장-계좌-조회--집계-설정)과 [입출금 조회](#입출금-조회)는 제공한다. 자금 계산·상품 후보는 [독립 데모 시나리오만 제공](#금융-안내-시연-기준)한다 |
+| 실제 금융 계좌 연결·조회·잔액 · 서비스 내 금융 상품 가입·카드 신청·발급 · 대출 실행 | 저장 기록의 [계좌 조회·집계 설정](#저장-계좌-조회--집계-설정)과 [입출금 조회](#입출금-조회)는 제공한다. 자금 계산·대출 후보는 [독립 데모 시나리오만 제공](#금융-안내-시연-기준)한다. [사업자 카드 상품 안내](#사업자-카드-상품-안내)와 발급사 공식 신청 경로 연결은 제공한다 |
 | 운영 일정 (`schedule` 표) · 알림 설정 | 화면은 목업만. 주간 재고 정비 알림은 매주 월요일 09:00 고정 ([주간 재고 정비 알림](#주간-재고-정비-알림)) |
 | 콤보 · 세트 메뉴 | 판매로 들어오면 `NEEDS_FIX` 로 둔다 |
 | 메뉴 분석의 날씨별 판매 (구현-4-4) | 날짜별 날씨를 저장하지 않는다. 메뉴 분석은 기간 · 분류별 판매량 · 매출 · 증감만 본다 |

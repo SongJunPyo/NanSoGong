@@ -170,8 +170,7 @@ def test_plan_rejects_bad_top_level(change):
         {"unitPrice": "26000"},                 # 상품 조회 값은 원 단위 정수만
         {"sellerName": "  "},
         {"productRef": ""},
-        {"optionId": None},                     # 실행기 PLACE_ORDER 가 옵션을 꼭 받는다
-        {"optionId": ""},
+        {"optionId": ""},                       # 옵션이 없으면 빈 글자가 아니라 null
         {"expectedArrival": 20261203},
         {"checkedAt": "2026-12-02T10:00:02"},   # 시간대 없는 시각
         {"alternative": {"reason": "SESSION_EXPIRED", "designatedProductRef": "P-1002"}},   # 로그인 만료는 대안 사유가 아니다
@@ -183,6 +182,19 @@ def test_plan_item_rejects_values_spring_would_reject(change):
     example = load("validate.request.json")
     example["items"][1] = {**example["items"][1], **change}
 
+    with pytest.raises(ValidationError):
+        PurchasePlan.model_validate(example)
+
+
+def test_plan_item_without_option_keeps_null_option_id():
+    """옵션 없는 상품(연동 거래처 options: [])은 optionId null. Spring 도 null 을 받는다 (#364). 칸을 빼면 안 된다."""
+    example = load("validate.request.json")
+    example["items"][1] = {**example["items"][1], "optionId": None}
+
+    plan = PurchasePlan.model_validate(example)
+
+    assert plan.model_dump(mode="json")["items"][1]["optionId"] is None
+    del example["items"][1]["optionId"]
     with pytest.raises(ValidationError):
         PurchasePlan.model_validate(example)
 

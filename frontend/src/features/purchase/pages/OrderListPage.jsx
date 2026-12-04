@@ -89,7 +89,7 @@ function OrderRecommendationSection() {
   const total = pending.reduce((sum, it) => sum + it.price, 0) + (pending.length ? shipping : 0)
 
   return (
-    <section id="order-recommendation" aria-labelledby="order-rec-title" className="mt-4 flex scroll-mt-40 flex-col gap-2.5">
+    <section id="order-recommendation" tabIndex={-1} aria-labelledby="order-rec-title" className="mt-4 flex scroll-mt-40 flex-col gap-2.5 outline-none">
       <div className="flex flex-wrap items-center gap-2">
         <h2 id="order-rec-title" className="text-h2 font-bold text-ink">
           발주 추천

@@ -25,7 +25,7 @@ function HomeContent({ scope }) {
         <StoreLine />
         <div className="grid min-w-0 items-start gap-4 md:grid-cols-2 md:gap-x-8">
           <HomeSalesCard home={home} />
-          <div className="min-w-0 md:col-start-1 md:row-span-2 md:row-start-1"><HomeBriefing query={briefing} onInventoryPage={setInventoryPage} onReceivingPage={setReceivingPage} /></div>
+          <div id="ai-operations" tabIndex={-1} className="min-w-0 scroll-mt-28 outline-none md:col-start-1 md:row-span-2 md:row-start-1"><HomeBriefing query={briefing} onInventoryPage={setInventoryPage} onReceivingPage={setReceivingPage} /></div>
           <div className="min-w-0 md:col-start-2 md:row-start-2"><HomeCalendar /></div>
         </div>
       </>}
