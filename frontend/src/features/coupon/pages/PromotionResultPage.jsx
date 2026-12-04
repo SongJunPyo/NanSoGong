@@ -14,7 +14,7 @@ import { POS_SYNC_LABEL, POS_SYNC_STEPS, periodText, posSyncedAtText, posSyncVie
 export default function PromotionResultPage() {
   const { id } = useParams()
   const { memberId, sessionEpoch, storeId } = useCouponReadScope()
-  // 뒤로가기는 들어온 화면으로 (승인 완료 · 혜택 성과). 주소로 바로 열어 돌아갈 화면이 없으면 프로모션 목록으로
+  // 뒤로가기는 들어온 화면으로 (승인 완료 · 쿠폰 관리). 주소로 바로 열어 돌아갈 화면이 없으면 쿠폰 목록으로
   const location = useLocation()
   return (
     <Screen title="POS 반영 결과" backTo={location.key === 'default' ? '/promotions' : undefined}>
@@ -35,13 +35,13 @@ function PosResult({ couponId }) {
       <Card tone="warn">
         <p role="alert" className="text-label text-danger">{query.error.message}</p>
         <Button variant="outline" onClick={() => query.refetch()} disabled={query.isFetching}>다시 불러오기</Button>
-        <Button variant="text" to="/promotions">프로모션 목록으로</Button>
+        <Button variant="text" to="/promotions">쿠폰 목록으로</Button>
       </Card>
     )
   if (!sync) return <p role="status" className="py-8 text-center text-label text-ink-sub">POS 반영 결과를 불러오고 있어요…</p>
 
   const view = posSyncView(sync)
-  // 등록을 마쳤으니 승인 화면들로 되돌아가지 않게 기록을 [… 홈, 혜택 성과] 로 만든다
+  // 등록을 마쳤으니 승인 화면들로 되돌아가지 않게 기록을 [… 홈, 쿠폰 관리] 로 만든다
   const goPerformance = () => {
     navigate('/', { replace: true })
     navigate('/sales/promotions')
@@ -56,7 +56,7 @@ function PosResult({ couponId }) {
         {view.kind === 'waiting' && !query.isError && <p role="status" className="text-label text-ink-sub">화면을 닫아도 계속 진행돼요. 결과는 자동으로 새로 보여 드려요.</p>}
       </div>
 
-      {/* 갱신 중 조회가 실패하면 자동 갱신이 멈춘다 → 이전 결과임을 알리고 다시 불러오게 한다 (혜택 성과 QueryError 와 같은 방식) */}
+      {/* 갱신 중 조회가 실패하면 자동 갱신이 멈춘다 → 이전 결과임을 알리고 다시 불러오게 한다 (쿠폰 관리 QueryError 와 같은 방식) */}
       {query.isError && (
         <Card tone="warn" gap="gap-2">
           <p role="alert" className="text-label text-danger">{query.error.message} · 이전 조회 결과를 보여 주고 있어요. 자동 새로 고침이 멈췄어요.</p>
@@ -107,7 +107,7 @@ function PosResult({ couponId }) {
       )}
 
       {view.kind === 'done' && <Button onClick={goPerformance}>사용 현황 보기</Button>}
-      <Button variant="outline" to="/promotions">프로모션 목록으로</Button>
+      <Button variant="outline" to="/promotions">쿠폰 목록으로</Button>
       {view.kind === 'done' && <P tone="mute" small>사용 내역은 운영이 시작되면 매일 모아서 보여 드려요.</P>}
     </>
   )

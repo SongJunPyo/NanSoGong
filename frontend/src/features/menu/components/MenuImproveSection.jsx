@@ -103,7 +103,7 @@ export default function MenuImproveSection() {
       <div>
         <p className="mb-1 flex items-center gap-1.5 text-caption font-bold text-woori-blue"><Sparkles size={15} aria-hidden="true" />재료 단가 · 원가율 기반</p>
         <h2 id="menu-improve" className="text-h2 font-bold text-ink">AI 메뉴 개선 추천</h2>
-        <p className="mt-2 text-label text-ink-sub">원가가 올라 이익이 줄었거나 원가율이 목표를 넘은 메뉴를 보여 주고, AI가 개선 방향을 정리해 두면 눌러서 볼 수 있어요. 판매가 줄어든 메뉴는 혜택(쿠폰) 추천에서 다뤄요.</p>
+        <p className="mt-2 text-label text-ink-sub">원가가 올라 이익이 줄었거나 원가율이 목표를 넘은 메뉴를 보여 주고, AI가 개선 방향을 정리해 두면 눌러서 볼 수 있어요. 판매가 줄어든 메뉴는 쿠폰 추천에서 다뤄요.</p>
       </div>
       <GroupCostRates />
       {candidates.isPending ? <SkeletonCard lines={3} />

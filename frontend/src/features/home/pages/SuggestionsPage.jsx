@@ -11,7 +11,7 @@ let analyzedOnce = false
 
 /**
  * 13 AI 운영 제안 전체보기 (UF-06)
- *   ① 'AI가 운영 제안을 만들고 있어요' 4단계 분석 (판매 · 재고 → 날씨 → 프로모션 · 메뉴 기회 → 제안 정리) → ② 제안 3개
+ *   ① 'AI가 운영 제안을 만들고 있어요' 4단계 분석 (판매 · 재고 → 날씨 → 쿠폰 · 메뉴 기회 → 제안 정리) → ② 제안 3개
  * TODO API 가 생기면 제안 목록과 분석 단계 상태를 서버에서 받는다. 지금은 목업 제안 3개 (날씨만 백엔드 날씨 API)
  */
 export default function SuggestionsPage() {
@@ -22,7 +22,7 @@ export default function SuggestionsPage() {
   const steps = [
     { label: '판매 · 재고 확인', detail: 'POS 판매 11.5–11.18 · 우유 1L 4개 남음 · 하루 3.4개 사용' },
     { label: '날씨 예보 확인', detail: w ? weatherSummary(w) : weather.isError ? '날씨를 불러오지 못해 판매 자료로만 제안해요' : '기상청 예보를 불러오고 있어요' },
-    { label: '프로모션 · 메뉴 기회 찾기', detail: '평일 14–17시 주문 −25% · 달고나 라떼 검색량 +38%' },
+    { label: '쿠폰 · 메뉴 기회 찾기', detail: '평일 14–17시 주문 −25% · 달고나 라떼 검색량 +38%' },
     { label: '운영 제안 정리', detail: '제안 3개 · 실행 전 승인 필요' },
   ]
 
@@ -62,10 +62,10 @@ export default function SuggestionsPage() {
 
       <Card>
         <Eyebrow>02 오후 방문 늘리기</Eyebrow>
-        <H2>{'비 오는 오후, 라떼 세트\n프로모션 어때요?'}</H2>
+        <H2>{'비 오는 오후, 라떼 세트\n쿠폰 어때요?'}</H2>
         <P>최근 2주 평일 14–17시 주문이 하루 9건으로, 직전 2주보다 25% 줄었어요.</P>
         <Button variant="outline" to="/promotions">
-          프로모션 추천 보기
+          쿠폰 추천 보기
         </Button>
       </Card>
 

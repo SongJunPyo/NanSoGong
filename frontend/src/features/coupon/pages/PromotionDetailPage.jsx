@@ -8,18 +8,18 @@ import { toast } from '@/components/ui/toast'
 import { useCouponReadScope, useCouponRegenerate, useCouponSuggestion } from '@/features/coupon/queries'
 import { useMenuNames } from '@/features/coupon/useMenuNames'
 import {
-  CHANGE_SOURCE_LABEL, REGENERATE_EXAMPLES, REGENERATE_MAX, SETTINGS_ISSUES, SUGGESTION_STATUS_LABEL, SUGGESTION_STATUS_TONE, benefitText, budgetAfterText, calculatedOf, canDecide,
+  CHANGE_SOURCE_LABEL, REGENERATE_EXAMPLES, REGENERATE_MAX, SUGGESTION_STATUS_LABEL, SUGGESTION_STATUS_TONE, benefitText, budgetAfterText, calculatedOf, canDecide,
   isPrecheckHold, issuesOf, limitText, marginText, menuText, money, periodText, scheduleText,
   canRegenerate, jobFailureMessage, jobSteps,
 } from '@/features/coupon/promotionModel'
 import { canEdit } from '@/features/coupon/promotionEditModel'
 
-/** 14 프로모션 추천 (UF-07 3) — 주소의 id 는 추천(제안) 번호 */
+/** 14 쿠폰 추천 (UF-07 3) — 주소의 id 는 추천(제안) 번호 */
 export default function PromotionDetailPage() {
   const { id } = useParams()
   const { memberId, sessionEpoch, storeId } = useCouponReadScope()
   return (
-    <Screen title="프로모션 추천">
+    <Screen title="쿠폰 추천">
       {!memberId || !storeId ? <Card><P>로그인하고 매장을 선택하면 추천을 볼 수 있어요.</P><Link to="/" className="font-bold text-woori-deep underline">홈으로</Link></Card>
         : <PromotionDetail key={`${memberId}:${sessionEpoch}:${storeId}:${id}`} id={id} />}
     </Screen>
@@ -44,18 +44,17 @@ function PromotionDetail({ id }) {
       <Card tone="warn">
         <p role="alert" className="text-label text-danger">{query.error.message}</p>
         <Button variant="outline" onClick={() => query.refetch()} disabled={query.isFetching}>다시 불러오기</Button>
-        <Button variant="text" to="/promotions">프로모션 목록으로</Button>
+        <Button variant="text" to="/promotions">쿠폰 목록으로</Button>
       </Card>
     )
   if (!s) return <p role="status" className="py-8 text-center text-label text-ink-sub">추천을 불러오고 있어요…</p>
   if (s.suggestionType !== 'COUPON')
-    return <Card tone="line"><P>프로모션 추천이 아니에요.</P><Button variant="text" to="/promotions">프로모션 목록으로</Button></Card>
+    return <Card tone="line"><P>쿠폰 추천이 아니에요.</P><Button variant="text" to="/promotions">쿠폰 목록으로</Button></Card>
 
   const payload = s.payload ?? {}
   const calculated = calculatedOf(s)
   const issues = issuesOf(s)
   const precheck = isPrecheckHold(s)
-  const needsSettings = issues.some((issue) => SETTINGS_ISSUES.includes(issue.code))
 
   return (
     <>
@@ -71,7 +70,6 @@ function PromotionDetail({ id }) {
           <H2>보완이 필요해요</H2>
           <P tone="mute" small>{precheck ? '아래 항목을 해결해야 AI가 쿠폰 조건을 만들 수 있어요.' : '검증을 통과하지 못해 승인할 수 없어요. 아래 항목을 확인해 주세요.'}</P>
           <ul className="list-disc pl-5 text-label text-ink">{issues.map((issue) => <li key={issue.code + issue.message}>{issue.message}</li>)}</ul>
-          {needsSettings && <Button variant="outline" to="/settings/promotion">프로모션 운영 설정</Button>}
         </Card>
       )}
 
@@ -79,7 +77,7 @@ function PromotionDetail({ id }) {
         <>
           {(payload.reason || s.summary) && (
             <Card>
-              <H2>왜 이 프로모션인가요?</H2>
+              <H2>왜 이 쿠폰인가요?</H2>
               <P tone="ink">{payload.reason || s.summary}</P>
             </Card>
           )}
@@ -91,7 +89,7 @@ function PromotionDetail({ id }) {
           <Card>
             <H2>할인 조건</H2>
             <KV label="쿠폰 이름" value={payload.name ?? s.title} />
-            <KV label="혜택" value={benefitText(payload)} />
+            <KV label="할인 내용" value={benefitText(payload)} />
             <KV label="적용 메뉴" value={menuText(payload.menuIds, menuNames)} />
             <KV label="이용 시간" value={scheduleText(payload)} />
             <KV label="기간" value={periodText(payload)} />
@@ -114,10 +112,10 @@ function PromotionDetail({ id }) {
       {(canRegenerate(s) || regen.job || regen.running || regen.error) && <RegenerateCard regen={regen} open={canRegenerate(s)} />}
       {canDecide(s) && <Button to={`/promotions/${s.suggestionId}/approve`}>발행 여부 결정</Button>}
       {canEdit(s) && <Button variant="outline" to={`/promotions/${s.suggestionId}/edit`}>조건 수정</Button>}
-      {s.status === 'APPROVED' && <P tone="mute">승인한 추천이에요. POS 반영 상태는 혜택 성과에서 확인할 수 있어요.</P>}
-      {s.status === 'REJECTED' && <P tone="mute">반려한 추천이에요. 새 추천은 프로모션 화면에서 받을 수 있어요.</P>}
-      {s.status === 'SUPERSEDED' && <P tone="mute">더 새로운 버전이 있어요. 프로모션 화면에서 최신 추천을 확인해 주세요.</P>}
-      <Button variant="outline" to="/promotions">프로모션 목록으로</Button>
+      {s.status === 'APPROVED' && <P tone="mute">승인한 추천이에요. POS 반영 상태는 쿠폰 관리에서 확인할 수 있어요.</P>}
+      {s.status === 'REJECTED' && <P tone="mute">반려한 추천이에요. 새 추천은 쿠폰 화면에서 받을 수 있어요.</P>}
+      {s.status === 'SUPERSEDED' && <P tone="mute">더 새로운 버전이 있어요. 쿠폰 화면에서 최신 추천을 확인해 주세요.</P>}
+      <Button variant="outline" to="/promotions">쿠폰 목록으로</Button>
     </>
   )
 }

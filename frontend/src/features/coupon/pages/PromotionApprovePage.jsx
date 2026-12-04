@@ -53,7 +53,7 @@ function PromotionApprove({ id }) {
   if (s.suggestionType !== 'COUPON' || !canDecide(s))
     return (
       <Card tone="line">
-        <P>{s.suggestionType !== 'COUPON' ? '프로모션 추천이 아니에요.' : `지금은 결정할 수 없는 추천이에요 (${SUGGESTION_STATUS_LABEL[s.status] ?? s.status}).`}</P>
+        <P>{s.suggestionType !== 'COUPON' ? '쿠폰 추천이 아니에요.' : `지금은 결정할 수 없는 추천이에요 (${SUGGESTION_STATUS_LABEL[s.status] ?? s.status}).`}</P>
         <Button variant="outline" to={`/promotions/${s.suggestionId}`}>추천 상세로</Button>
       </Card>
     )
@@ -68,7 +68,7 @@ function PromotionApprove({ id }) {
       <Card>
         <KV label="쿠폰 이름" value={payload.name ?? s.title} />
         <KV label="적용 메뉴" value={menuText(payload.menuIds, menuNames)} />
-        <KV label="혜택" value={benefitText(payload)} />
+        <KV label="할인 내용" value={benefitText(payload)} />
         <KV label="기간 · 시간" value={`${periodText(payload)} · ${scheduleText(payload)}`} />
         <KV label="발행 수량" value={limitText(payload)} />
         <KV label="최대 할인 부담" value={calculated ? money(calculated.maxDiscountAmount) : '확인 불가'} tone="deep" />
@@ -114,8 +114,8 @@ function Approved({ result }) {
       </Card>
       <P tone="mute" small>승인한 조건 그대로 1분 안에 POS에 등록해요. 결과 화면에서 진행을 볼 수 있어요.</P>
       {coupon?.couponId && <Button onClick={go(`/promotions/coupons/${coupon.couponId}`)}>POS 반영 결과 보기</Button>}
-      <Button variant="outline" onClick={go('/sales/promotions')}>혜택 성과 보기</Button>
-      <Button variant="outline" onClick={go('/promotions')}>프로모션 목록으로</Button>
+      <Button variant="outline" onClick={go('/sales/promotions')}>쿠폰 관리 보기</Button>
+      <Button variant="outline" onClick={go('/promotions')}>쿠폰 목록으로</Button>
     </>
   )
 }

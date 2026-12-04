@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { couponUsageMetrics, couponComparisonMetrics, couponReasonMessages, couponPageAfterShrink, formatCouponCount, formatCouponRate } from './couponReadModel.js'
+import { couponCollectionView, couponUsageReasons, couponUsageMetrics, couponComparisonMetrics, couponReasonMessages, couponPageAfterShrink, formatCouponCount, formatCouponRate } from './couponReadModel.js'
 
 test('미수신·부분 환불·모순의 null을 실제 0과 구분하고 계획 수량으로 사용률을 계산하지 않는다', () => {
   const unknown = couponUsageMetrics({ useCount: null, discountAmount: null, appliedSales: null, issueQty: 100, usageLimitQty: 100 })
@@ -47,4 +47,23 @@ test('수집 미연결·기록 없음·중복 미확정·비교 기간 간격은
   assert.match(messages[3], /간격/)
   assert.match(messages[4], /오늘과 미래/)
   assert.equal(couponReasonMessages(['UNKNOWN_NEW_CODE']).length, 1)
+})
+
+
+test('수신 상태 실패·미수신·플러그인·시연 출처를 구분하며 실패한 상태의 숫자를 재사용하지 않는다', () => {
+  assert.match(couponCollectionView({ status: 'NOT_RECEIVED', provenance: 'NONE' }).title, /아직 받은/)
+  const failed = couponCollectionView({ status: 'UNAVAILABLE', provenance: 'PLUGIN_REPORTED', recordedPluginUses: 3 })
+  assert.equal(failed.pluginUses, null)
+  assert.equal(failed.source, '출처 확인 불가')
+  assert.match(failed.reasons[0], /성과 수치는 계속/)
+  assert.equal(couponCollectionView({ status: 'PARTIAL', provenance: 'DEMO' }).source, '시연 기록')
+  assert.equal(couponCollectionView({ status: 'PARTIAL', provenance: 'PLUGIN_REPORTED' }).source, 'POS 플러그인이 보낸 기록')
+  assert.match(couponCollectionView(null).title, /확인하지 못/)
+})
+
+test('새 수신 상태가 있으면 옛 고정 미연결·출처 안내를 제거하고 미수신을 0건으로 바꾸지 않는다', () => {
+  const usage = { status: 'NO_RECORDS', useCount: 0, discountAmount: 0, appliedSales: 0, missingReasons: ['COLLECTION_NOT_CONNECTED', 'PROVENANCE_UNVERIFIED', 'NO_RECEIVED_RECORDS'] }
+  assert.equal(couponUsageReasons(usage, { status: 'PARTIAL' }).length, 1)
+  assert.ok(couponUsageMetrics(usage).every(([, value]) => value === '확인 불가'))
+  assert.equal(Object.fromEntries(couponUsageMetrics({ status: 'RECORDED_ONLY', useCount: 0, discountAmount: 0, appliedSales: 0 }))['사용 건수'], '0건')
 })

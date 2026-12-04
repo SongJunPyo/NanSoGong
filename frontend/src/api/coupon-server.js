@@ -79,17 +79,17 @@ export function createCouponApi(request) {
       const base = path(storeId, { from, to })
       const params = pageParams({ from, to }, page, size)
       if (status) {
-        if (!['UPCOMING', 'RUNNING', 'ENDED'].includes(status)) throw new Error('혜택 상태를 다시 선택해 주세요.')
+        if (!['UPCOMING', 'RUNNING', 'ENDED'].includes(status)) throw new Error('쿠폰 상태를 다시 선택해 주세요.')
         params.set('status', status)
       }
       return request(`${base}?${params}`, { signal })
     },
     getPromotionPerformance: (storeId, couponId, range, { signal } = {}) => {
-      if (!couponId) throw new Error('조회할 혜택을 선택해 주세요.')
+      if (!couponId) throw new Error('조회할 쿠폰을 선택해 주세요.')
       return request(`${path(storeId, range, couponId)}/performance?${new URLSearchParams({ from: range.from, to: range.to })}`, { signal })
     },
     getPromotionRedemptions: (storeId, couponId, range, { page = 0, size = COUPON_PAGE_SIZE, signal } = {}) => {
-      if (!couponId) throw new Error('조회할 혜택을 선택해 주세요.')
+      if (!couponId) throw new Error('조회할 쿠폰을 선택해 주세요.')
       return request(`${path(storeId, range, couponId)}/redemptions?${pageParams(range, page, size)}`, { signal })
     },
   }

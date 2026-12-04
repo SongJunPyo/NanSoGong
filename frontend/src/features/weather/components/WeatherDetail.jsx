@@ -22,7 +22,7 @@ export default function WeatherDetail({ onNavigate }) {
       <Card>
         <H2>날씨가 반영된 제안</H2>
         <ListRow title="우유·원두 발주 하루 앞당기기" value="발주" to="/orders/recommendation" onClick={onNavigate} />
-        <ListRow title="비 오는 오후 라떼 세트" value="프로모션" to="/promotions" onClick={onNavigate} />
+        <ListRow title="비 오는 오후 라떼 세트" value="쿠폰" to="/promotions" onClick={onNavigate} />
         <ListRow title="주말 축제 대비 컵 추가 확보" value="재고" to="/inventory" onClick={onNavigate} />
       </Card>
       <P tone="mute" small>

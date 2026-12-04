@@ -15,7 +15,7 @@ import {
 const cx = (...a) => a.filter(Boolean).join(' ')
 const INPUT = 'h-[52px] w-full min-w-0 rounded-input bg-surface-muted px-4 text-body font-medium text-ink outline-none focus:ring-2 focus:ring-woori-blue'
 
-/** 15 프로모션 조건 수정 (UF-07 4 · UF-19 2A 수정 이유) — 주소의 id 는 고칠 추천(제안) 번호 */
+/** 15 쿠폰 조건 수정 (UF-07 4 · UF-19 2A 수정 이유) — 주소의 id 는 고칠 추천(제안) 번호 */
 export default function PromotionEditPage() {
   const { id } = useParams()
   const { memberId, sessionEpoch, storeId } = useCouponReadScope()
@@ -50,7 +50,7 @@ function PromotionEdit({ id }) {
   if (!canEdit(s))
     return (
       <Card tone="line">
-        <P>{s.suggestionType !== 'COUPON' ? '프로모션 추천이 아니에요.'
+        <P>{s.suggestionType !== 'COUPON' ? '쿠폰 추천이 아니에요.'
           : s.evidence?.stage === 'PRECHECK' ? '조건 없이 보류된 추천이라 고칠 수 없어요. 보완 항목을 해결한 뒤 다시 추천받아 주세요.'
             : `지금은 고칠 수 없는 추천이에요 (${SUGGESTION_STATUS_LABEL[s.status] ?? s.status}).`}</P>
         <Button variant="outline" to={`/promotions/${s.suggestionId}`}>추천 상세로</Button>

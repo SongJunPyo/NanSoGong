@@ -82,7 +82,7 @@ const TABS = [
   { to: '/menu', label: '메뉴', subtitle: '우리 매장 메뉴 관리', icon: Coffee },
   { to: '/', label: '홈', subtitle: '오늘의 매장 운영', icon: Home, also: ['/home/calm'] },
   { to: '/finance', label: '금융', subtitle: '우리 매장 자금 관리', icon: Wallet, also: ['/sales'] },
-  { to: '/benefits', label: '혜택', subtitle: '우리 매장 혜택 관리', icon: Ticket, also: ['/promotions', '/sales/promotions'] },
+  { to: '/benefits', label: '쿠폰', subtitle: '우리 매장 쿠폰 관리', icon: Ticket, also: ['/promotions', '/sales/promotions'] },
 ]
 
 const DESKTOP_TABS = [

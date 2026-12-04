@@ -48,7 +48,7 @@ export function posSyncedAtText(timestamp) {
  */
 export function posSyncView(sync) {
   const status = sync?.posSyncStatus
-  if (status === 'SYNCED') return { kind: 'done', title: 'POS에 프로모션이\n등록됐어요', current: 3, failAt: -1 }
+  if (status === 'SYNCED') return { kind: 'done', title: 'POS에 쿠폰이\n등록됐어요', current: 3, failAt: -1 }
   if (status === 'FAILED' && sync.retryable === false) return { kind: 'blocked', title: 'POS에 등록하지\n않았어요', current: 2, failAt: 2 }
   if (status === 'FAILED') return { kind: 'failed', title: 'POS 등록에 실패했어요', current: 2, failAt: 2 }
   if (status === 'UNSUPPORTED') return { kind: 'unsupported', title: 'POS가 이 조건을\n지원하지 않아요', current: 2, failAt: 2 }

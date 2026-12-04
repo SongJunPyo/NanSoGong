@@ -27,7 +27,7 @@ export default function WeatherAnalysis({ onNavigate }) {
     { label: '기상청 예보 불러오기', detail: w ? `매장 주소 기준 · ${weatherSummary(w)}` : weather.isError ? '날씨를 불러오지 못했어요. 아래 수요는 시연 예시예요' : '기상청 예보를 불러오고 있어요' },
     { label: '날씨별 판매 예시 살펴보기', detail: `맑은 날 하루 ${d.sunny}건 · 비 오는 날 ${d.rainy}건` },
     { label: '메뉴별 수요 예시', detail: `비 오는 날 따뜻한 음료 ${d.warmMore}잔 더 · 아이스 ${d.icedLess}잔 덜` },
-    { label: '발주 · 프로모션 제안 예시', detail: '시연 제안 3건' },
+    { label: '발주 · 쿠폰 제안 예시', detail: '시연 제안 3건' },
   ]
   const done = step >= STEPS.length
 
