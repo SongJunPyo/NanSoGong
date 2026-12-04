@@ -476,6 +476,7 @@ CREATE TABLE sales_order_item (
   discount_amount      DECIMAL(19,2) NOT NULL DEFAULT 0,
   amount               DECIMAL(19,2) NOT NULL,
   options              JSONB NOT NULL DEFAULT '[]',
+  order_type           VARCHAR(10) CHECK (order_type IN ('DINE_IN', 'TAKEOUT', 'DELIVERY', 'UNKNOWN')),
   refunded_amount      DECIMAL(19,2) NOT NULL DEFAULT 0,
   deduct_status        VARCHAR(20) NOT NULL DEFAULT 'PENDING' CHECK (deduct_status IN ('PENDING', 'DONE', 'NEEDS_FIX', 'SKIPPED')),
   processing_error     VARCHAR(255),
@@ -501,6 +502,7 @@ COMMENT ON COLUMN sales_order_item.discount_amount IS '할인 금액';
 COMMENT ON COLUMN sales_order_item.amount IS '실제 결제된 줄 금액 = (unit_price + option_price) × quantity − discount_amount';
 COMMENT ON COLUMN sales_order_item.options IS '옵션 배열 [{code, name, qty, price, menuId}]. qty는 메뉴 1개당 수량, menuId는 resolve로 찾은 옵션 메뉴(못 찾으면 null)';
 COMMENT ON COLUMN sales_order_item.refunded_amount IS '항목 누적 환불액';
+COMMENT ON COLUMN sales_order_item.order_type IS '이 줄의 주문 유형 (DINE_IN · TAKEOUT · DELIVERY · UNKNOWN). NULL 이면 주문(sales_order.order_type)을 따른다';
 COMMENT ON COLUMN sales_order_item.deduct_status IS 'PENDING 차감 전 / DONE 차감 완료 / NEEDS_FIX 메뉴·옵션 미매핑 또는 레시피 누락 / SKIPPED 재고를 쓰지 않는 메뉴';
 COMMENT ON COLUMN sales_order_item.processing_error IS 'NEEDS_FIX 사유 (메뉴 미연결·옵션 단위·레시피 누락 등). 단가 누락은 원가만 계산불가로 두고 차감은 진행';
 COMMENT ON COLUMN sales_order_item.created_at IS '생성 시각';

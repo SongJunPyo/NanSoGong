@@ -92,7 +92,7 @@ public class InventoryDeductService {
             return mark(target, SalesDeductStatus.NEEDS_FIX, "메뉴 · 옵션 연결 없음: " + unmappedCodes(resolved));
         }
 
-        Map<Long, BigDecimal> usage = recipeService.usageOf(resolved.menuId(), optionQtys(target, resolved), target.orderedAt());
+        Map<Long, BigDecimal> usage = recipeService.usageOf(resolved.menuId(), optionQtys(target, resolved), target.orderType(), target.orderedAt());
         if (usage.isEmpty()) {
             return mark(target, SalesDeductStatus.NEEDS_FIX, "레시피 없음: 메뉴 " + resolved.menuId());
         }
