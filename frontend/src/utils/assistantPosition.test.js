@@ -22,3 +22,11 @@ test('오른쪽 스크롤바가 있는 좁은 화면에도 말풍선과 그림�
   assert.ok(panel.left + 300 + 5 <= viewport.width)
   assert.ok(panel.tail >= 20 && panel.tail <= 280)
 })
+
+test('낮은 화면에서는 마스코트와 겹치더라도 목록 전체를 화면 안에 표시한다', () => {
+  const viewport = { width: 568, height: 320 }
+  const panel = assistantBubblePosition({ left: 480, top: 142, bottom: 224, width: 72 }, 300, 280, viewport)
+  assert.equal(panel.side, 'overlap')
+  assert.ok(panel.maxHeight >= 280)
+  assert.ok(panel.top >= 12 && panel.top + 280 <= viewport.height - 12)
+})

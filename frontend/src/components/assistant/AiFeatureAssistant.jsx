@@ -85,18 +85,18 @@ export default function AiFeatureAssistant() {
   if (!isAssistantEnabled) return null
   return <div ref={root} className="ai-feature-assistant">
     {isBubbleOpen && <section ref={bubble} id={panelId} aria-label="AI 기능 도우미 안내" className={`assistant-bubble ${mode === 'picker' ? 'assistant-picker' : ''}`}>
-      <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
+      <div className="assistant-header flex items-center justify-between gap-2 border-b border-line pb-2">
         <span className="flex items-center gap-1.5 text-[11px] font-bold tracking-wide text-woori-deep"><Sparkles size={13} aria-hidden="true" />AI 기능 도우미</span>
         <button type="button" onClick={close} aria-label="AI 도우미 말풍선 닫기" className="assistant-close"><X size={16} aria-hidden="true" /></button>
       </div>
       {mode === 'picker' ? <>
-        <h2 ref={pickerHeading} tabIndex={-1} className="pt-3 text-[14px] leading-relaxed font-bold text-ink outline-none">어떤 AI 기능이 필요하신가요?</h2>
-        <ul className="assistant-feature-list mt-2">
+        <h2 ref={pickerHeading} tabIndex={-1} className="assistant-picker-heading font-bold text-ink outline-none">필요한 AI 기능을 골라보세요</h2>
+        <ul className="assistant-feature-list">
           {AI_FEATURES.map((feature) => {
             const Icon = ICONS[feature.id]
             return <li key={feature.id}><button type="button" onClick={() => choose(feature)} className="assistant-feature">
               <Icon size={17} className="mt-0.5 shrink-0 text-woori-deep" aria-hidden="true" />
-              <span className="min-w-0 flex-1"><strong className="block text-[13px] font-bold">{feature.label}</strong><span className="mt-1 block text-[11px] leading-relaxed text-ink-sub">{feature.description}</span></span>
+              <span className="min-w-0 flex-1"><strong className="assistant-feature-label block font-bold">{feature.label}</strong><span className="assistant-feature-description block text-ink-sub">{feature.description}</span></span>
               <ArrowRight size={13} className="mt-0.5 shrink-0 text-ink-mute" aria-hidden="true" />
             </button></li>
           })}
