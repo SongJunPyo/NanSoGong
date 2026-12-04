@@ -306,6 +306,8 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 ## 기간 결제·환불 합계
 
+- 공개 매출 현황은 `SalesSummaryService.getOverview`로 대시보드 확장 집계를 조회한다. 기존 내부 계약 `getSummary`는 매출·추이·비교만 반환하며 `overview`·`payments`는 null이다. 시간대 추이를 명시하지 않은 내부 조회는 시간대·유형·결제 집계를 실행하지 않는다. 홈·AI·예측의 기존 호출은 이 경량 계약을 유지한다.
+
 - `GET /api/stores/{storeId}/sales/summary`의 `payments`는 `{ basis, totals, comparison }`이다. 기존 매출 합계·추이·비교 계약은 유지한다. `basis=STORED_POS_PAYMENT_RECORDS`이며 날짜는 원 주문의 한국 영업일이다. 기준·비교 기간과 매출은 같은 `REPEATABLE_READ` 스냅샷으로 읽는다.
 - `totals`는 `{ status, paymentAmount, refundAmount, recordCount, orderCount, coveredOrderCount }`다. `paymentAmount`는 현재 `APPROVED` 결제 합계, `refundAmount`는 `CANCELED` 결제 합계다. 합계 후 원 단위 반올림한다. 주문·항목의 기본값 `refunded_amount`나 판매 취소액으로 대체하지 않는다. 판매 항목을 조인하지 않으며 주문·결제의 매장을 모두 제한한다.
 - 기록이 없으면 `NOT_RECEIVED`, 결제 기록 없는 주문이 있으면 `PARTIAL`, 부분 환불 주문·음수 결제·취소 시각 누락/역전·전액 환불 주문에 승인 결제가 남아 있으면 `UNVERIFIED`다. 이때 두 금액은 null이다. 그 밖은 `RECEIVED`이며 실제 0원 기록과 미수신을 구분한다. 주문이 없는 날도 결제 수집 완료 근거가 없으므로 0원으로 확정하지 않는다. `RECEIVED`는 저장 기록의 조회 가능 상태이며 전체 결제 수집 완료나 분할 결제 누락 없음을 보증하지 않는다.

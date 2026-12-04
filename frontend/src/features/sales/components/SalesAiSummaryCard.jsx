@@ -83,6 +83,7 @@ function DiagnosisFlow({ period, compact, comparisonText, comparisonDirection, a
           <section aria-label="원인 분석" className="flex flex-col gap-3">
             <h3 className="text-label font-bold text-ink">원인 분석</h3>
             <SalesAnalysisCauses causes={diagnosisResult.causes} limit={3} />
+            {diagnosisResult.missing?.length > 0 && <ul aria-label="분석 자료 확인 안내" className="list-disc pl-4 text-caption text-ink-sub">{missingLabels(diagnosisResult.missing).map((line) => <li key={line}>{line}</li>)}</ul>}
             {diagnosisView.stale && <p className="text-caption text-warning">진단 뒤 자료가 바뀌었어요. 저장된 진단을 표시하고 있어요.</p>}
           </section>
           <section aria-label="운영 제안 주제 선택" className="flex flex-col gap-3 border-t border-line pt-4">

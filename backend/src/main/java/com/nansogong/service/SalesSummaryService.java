@@ -129,10 +129,22 @@ public class SalesSummaryService {
                 .toList();
     }
 
-    /** 기간 매출 · 추이 · (비교 기간을 주면) 증감 */
+    /** 다른 업무가 사용하는 기간 매출·추이·증감. 대시보드 전용 집계는 조회하지 않는다. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public SalesSummaryResponse getSummary(Long memberId, Long storeId, LocalDate from, LocalDate to, SalesGroupBy groupBy,
                                            LocalDate compareFrom, LocalDate compareTo) {
+        return summary(memberId, storeId, from, to, groupBy, compareFrom, compareTo, false);
+    }
+
+    /** 매출 현황 API: 판매 유형·평균·결제/환불 집계를 함께 조회한다. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public SalesSummaryResponse getOverview(Long memberId, Long storeId, LocalDate from, LocalDate to, SalesGroupBy groupBy,
+                                            LocalDate compareFrom, LocalDate compareTo) {
+        return summary(memberId, storeId, from, to, groupBy, compareFrom, compareTo, true);
+    }
+
+    private SalesSummaryResponse summary(Long memberId, Long storeId, LocalDate from, LocalDate to, SalesGroupBy groupBy,
+                                         LocalDate compareFrom, LocalDate compareTo, boolean dashboard) {
         storeService.checkOwner(memberId, storeId);
         checkRange(from, to, "조회");
         if ((compareFrom == null) != (compareTo == null)) {
@@ -144,12 +156,12 @@ public class SalesSummaryService {
 
         Received received = received(storeId);
         Period current = period(storeId, from, to, received);
-        Map<Integer, Sum> hourSums = hourSums(storeId, current);
+        Map<Integer, Sum> hourSums = dashboard || groupBy == SalesGroupBy.HOUR ? hourSums(storeId, current) : Map.of();
         List<Bucket> trend = groupBy == SalesGroupBy.HOUR ? hours(current, hourSums) : buckets(current, groupBy);
         Comparison comparison = compareFrom == null ? null : compare(current, period(storeId, compareFrom, compareTo, received));
         return new SalesSummaryResponse(from, to, groupBy, totals(current.total()), comparison, trend,
-                received.from(), received.syncedUntil(), received.connections(), overview(storeId, current, hourSums),
-                paymentSummary(storeId, from, to, compareFrom, compareTo));
+                received.from(), received.syncedUntil(), received.connections(), dashboard ? overview(storeId, current, hourSums) : null,
+                dashboard ? paymentSummary(storeId, from, to, compareFrom, compareTo) : null);
     }
 
     private SalesPaymentSummaryResponse paymentSummary(Long storeId, LocalDate from, LocalDate to,
