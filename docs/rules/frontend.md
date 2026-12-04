@@ -119,6 +119,7 @@ frontend/src/
 
 - 홈(`/`)의 매장 현황 카드와 전체보기(`/suggestions`)는 홈 브리핑의 `aiAnalysis`([계약](../../contracts/home-analysis/README.md#화면-조회-aianalysis))로 요약 · 처리할 일 · 제안 충돌 · 부족한 자료를 보여 준다. 화면 계산은 `features/home/homeAnalysisModel.js`, 조회 · 시작은 `features/home/queries.js` 의 `useHomeAnalysis` 에 둔다.
 - 홈에 들어올 때 시작 API(`POST …/agent/home-analysis`)를 한 번 부른다. 오늘 작업이 없을 때만 서버가 새로 시작한다. 전체보기는 자동으로 시작하지 않는다. 결과가 없거나 · 오래됐거나(`stale`) · 실패했을 때만 `분석 시작` · `다시 분석`(`?refresh=true`) 버튼을 보여 준다. 오늘 결과가 있으면 다시 분석 버튼을 두지 않는다.
+- 분석을 요청했거나 진행 중이면 AI 운영 분석 칸의 내용(이전 결과 · 실패 · 오래됨 문구 · 버튼)을 숨기고 `AiThinking`(composing, 메뉴 추천과 같은 그림)과 진행 문구만 보인다.
 - 진행 중 작업(`runningJob`)은 `GET …/agent/jobs/{jobId}` 를 2초마다 조회하고, 끝나면 브리핑을 다시 읽은 뒤 그 작업을 놓는다 (그 뒤 실패 표시는 브리핑의 `failedJob` 만 쓴다). 브리핑의 진행 중 작업 번호가 바뀌면(다른 탭 · 기기에서 다시 분석) 새 작업으로 바꿔 지켜본다. 오래 끝나지 않으면 조회를 멈추고 `다시 확인` 을 보여 준다 (매출 AI 분석과 같은 시간).
 - 실패(`failedJob` · 시작 요청 오류)는 실패 문구와 함께 이전 결과를 계속 보여 준다. AI 칸만 조회에 실패하면(`available: false`) 그 칸에 서버 문구를 보이고 매장 현황은 그대로 둔다. 오래됨은 `DATE_PASSED`(이전 날짜 분석) · `DATA_CHANGED`(분석 뒤 자료 · 제안 변경)를 나눠 안내한다.
 - 처리할 일 · 제안 충돌 · 결정 대기 제안은 검토 화면으로 이동만 한다: 쿠폰은 추천 상세(`/promotions/{suggestionId}`), 발주는 `/orders/recommendation`, 메뉴는 추천 화면의 검토 창(`/menu/recommendations?suggestionId={id}`). 제안 충돌은 번호만 오므로 받아 둔 결정 대기 제안 목록에서 유형을 찾고, 없으면 링크 없이 번호와 지금 상태(`suggestionStatus` · `relatedSuggestionStatus`)만 보인다. 발주 · 쿠폰을 자동 실행하지 않는다.

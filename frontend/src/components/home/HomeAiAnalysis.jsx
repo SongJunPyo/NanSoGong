@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
-import { ChevronRight, LoaderCircle, RefreshCw, Sparkles } from 'lucide-react'
+import { ChevronRight, RefreshCw, Sparkles } from 'lucide-react'
+import AiThinking from '@/components/common/AiThinking'
 import { Skeleton } from '@/components/ui/loading'
 import { homeTimestamp } from '@/features/home/homeModel'
 import {
@@ -60,7 +61,7 @@ export default function HomeAiAnalysis({ analysis, compact = false, suggestionTy
     <div className="flex flex-wrap items-center gap-2">
       <Sparkles size={16} aria-hidden="true" className="text-woori-deep" />
       <h3 id={compact ? 'home-ai-title' : 'home-ai-full-title'} className="text-label font-bold text-ink">AI 운영 분석</h3>
-      {view.running ? <span className="rounded-md bg-woori-tint px-2 py-0.5 text-[12px] font-bold text-woori-deep">분석 중</span>
+      {busy ? <span className="rounded-md bg-woori-tint px-2 py-0.5 text-[12px] font-bold text-woori-deep">분석 중</span>
         : stale ? <span className="rounded-md bg-warning-bg px-2 py-0.5 text-[12px] font-bold text-warning">오래된 분석</span>
           : view.kind === 'result' && <span className="rounded-md bg-woori-tint px-2 py-0.5 text-[12px] font-bold text-woori-deep">오늘 분석</span>}
     </div>
@@ -68,39 +69,44 @@ export default function HomeAiAnalysis({ analysis, compact = false, suggestionTy
     {view.kind === 'loading' && <div role="status" aria-label="AI 운영 분석을 불러오는 중이에요"><Skeleton className="h-16 w-full" /></div>}
     {view.kind === 'error' && <p role="alert" className="text-caption text-danger">{view.message}</p>}
 
-    {view.running && <p role="status" className="flex items-center gap-2 text-caption font-medium text-woori-deep"><LoaderCircle size={16} aria-hidden="true" className="shrink-0 animate-spin" />{jobProgressLabel(view.running)}</p>}
-    {view.lost && <div role="status" className="flex flex-wrap items-center gap-2 text-caption text-ink-sub"><span>{view.lost}</span><button type="button" onClick={analysis.recheck} className="min-h-11 font-bold text-woori-deep">다시 확인</button></div>}
-    {view.failure && <p role="alert" className="rounded-input bg-danger-bg p-3 text-caption text-danger">{view.failure}{result && ' 이전 분석 결과를 함께 보여 드려요.'}</p>}
-    {stale && <p role="status" className="rounded-input bg-warning-bg p-3 text-caption text-warning">{stale}</p>}
+    {/* 분석을 요청했거나 진행 중이면 내용 자리를 AI 생각 중 그림으로 바꾼다 (메뉴 추천과 같은 그림). 끝나면 브리핑을 다시 읽어 결과 · 실패를 보여 준다 */}
+    {busy && <div className="flex justify-center py-6"><AiThinking state="composing" showLabel label={view.running ? jobProgressLabel(view.running) : 'AI 분석을 요청하고 있어요…'} className="text-center" /></div>}
 
-    {view.kind === 'empty' && !view.running && !view.failure && <p className="text-caption text-ink-sub">아직 오늘의 AI 운영 분석 결과가 없어요.</p>}
+    {!busy && <>
+      {view.lost && <div role="status" className="flex flex-wrap items-center gap-2 text-caption text-ink-sub"><span>{view.lost}</span><button type="button" onClick={analysis.recheck} className="min-h-11 font-bold text-woori-deep">다시 확인</button></div>}
+      {view.failure && <p role="alert" className="rounded-input bg-danger-bg p-3 text-caption text-danger">{view.failure}{result && ' 이전 분석 결과를 함께 보여 드려요.'}</p>}
+      {stale && <p role="status" className="rounded-input bg-warning-bg p-3 text-caption text-warning">{stale}</p>}
 
-    {result && <>
-      <ul aria-label="AI 요약" className="flex list-disc flex-col gap-1 pl-5 text-label text-ink">
-        {result.summary.map((line, index) => <li key={index}>{line}</li>)}
-      </ul>
-      {tasks.length > 0 && <div className="flex flex-col gap-2">
-        <h4 className="text-caption font-bold text-ink-sub">처리할 일 {result.tasks.length}건</h4>
-        <ul aria-label="처리할 일" className="flex flex-col gap-2">{tasks.map((task, index) => <li key={index}><TaskRow task={task} /></li>)}</ul>
-      </div>}
-      {compact ? conflicts.length > 0 && <p className="text-caption font-bold text-warning">제안 충돌 {conflicts.length}건 · 전체 보기에서 확인해 주세요.</p>
-        : conflicts.length > 0 && <div className="flex flex-col gap-2">
-          <h4 className="text-caption font-bold text-ink-sub">제안 충돌 {conflicts.length}건</h4>
-          <p className="text-caption text-ink-sub">충돌 표시는 참고용이에요. 승인을 막지 않으니 각 제안 화면에서 확인해 주세요.</p>
-          <ul aria-label="제안 충돌" className="flex flex-col gap-2">{conflicts.map((conflict, index) => <li key={index}><ConflictRow conflict={conflict} types={suggestionTypes} /></li>)}</ul>
+      {view.kind === 'empty' && !view.running && !view.failure && <p className="text-caption text-ink-sub">아직 오늘의 AI 운영 분석 결과가 없어요.</p>}
+
+      {result && <>
+        <ul aria-label="AI 요약" className="flex list-disc flex-col gap-1 pl-5 text-label text-ink">
+          {result.summary.map((line, index) => <li key={index}>{line}</li>)}
+        </ul>
+        {tasks.length > 0 && <div className="flex flex-col gap-2">
+          <h4 className="text-caption font-bold text-ink-sub">처리할 일 {result.tasks.length}건</h4>
+          <ul aria-label="처리할 일" className="flex flex-col gap-2">{tasks.map((task, index) => <li key={index}><TaskRow task={task} /></li>)}</ul>
         </div>}
-      {!compact && missing.length > 0 && <div className="flex flex-col gap-1">
-        <h4 className="text-caption font-bold text-ink-sub">부족한 자료</h4>
-        <ul aria-label="부족한 자료" className="flex list-disc flex-col gap-0.5 pl-5 text-caption text-ink-sub">{missing.map((code) => <li key={code}>{missingLabel(code)}</li>)}</ul>
-      </div>}
-      {compact && missing.length > 0 && <p className="text-caption text-ink-sub">부족한 자료 {missing.length}개 · 일부 자료 없이 분석했어요.</p>}
-      <p className="text-[11px] text-ink-sub">분석에 쓴 자료 · {homeTimestamp(result.dataAsOf)}{!compact && view.finishedAt && ` · 분석 완료 ${homeTimestamp(view.finishedAt).replace(/ 기준$/, '')}`} · AI 분석은 참고용이에요.</p>
+        {compact ? conflicts.length > 0 && <p className="text-caption font-bold text-warning">제안 충돌 {conflicts.length}건 · 전체 보기에서 확인해 주세요.</p>
+          : conflicts.length > 0 && <div className="flex flex-col gap-2">
+            <h4 className="text-caption font-bold text-ink-sub">제안 충돌 {conflicts.length}건</h4>
+            <p className="text-caption text-ink-sub">충돌 표시는 참고용이에요. 승인을 막지 않으니 각 제안 화면에서 확인해 주세요.</p>
+            <ul aria-label="제안 충돌" className="flex flex-col gap-2">{conflicts.map((conflict, index) => <li key={index}><ConflictRow conflict={conflict} types={suggestionTypes} /></li>)}</ul>
+          </div>}
+        {!compact && missing.length > 0 && <div className="flex flex-col gap-1">
+          <h4 className="text-caption font-bold text-ink-sub">부족한 자료</h4>
+          <ul aria-label="부족한 자료" className="flex list-disc flex-col gap-0.5 pl-5 text-caption text-ink-sub">{missing.map((code) => <li key={code}>{missingLabel(code)}</li>)}</ul>
+        </div>}
+        {compact && missing.length > 0 && <p className="text-caption text-ink-sub">부족한 자료 {missing.length}개 · 일부 자료 없이 분석했어요.</p>}
+        <p className="text-[11px] text-ink-sub">분석에 쓴 자료 · {homeTimestamp(result.dataAsOf)}{!compact && view.finishedAt && ` · 분석 완료 ${homeTimestamp(view.finishedAt).replace(/ 기준$/, '')}`} · AI 분석은 참고용이에요.</p>
+      </>}
+
     </>}
 
     <div className="flex flex-wrap items-center justify-between gap-2">
-      {canRequestAnalysis(view) && <button type="button" disabled={analysis.starting} onClick={() => analysis.request(view.kind === 'result' || Boolean(view.failure))}
-        className="inline-flex min-h-11 items-center gap-1.5 rounded-input border border-woori-deep px-3 text-caption font-bold text-woori-deep disabled:opacity-50">
-        <RefreshCw size={14} aria-hidden="true" className={analysis.starting ? 'animate-spin' : ''} />{analysis.starting ? '요청 중' : view.kind === 'result' ? '다시 분석' : '분석 시작'}
+      {!busy && canRequestAnalysis(view) && <button type="button" onClick={() => analysis.request(view.kind === 'result' || Boolean(view.failure))}
+        className="inline-flex min-h-11 items-center gap-1.5 rounded-input border border-woori-deep px-3 text-caption font-bold text-woori-deep">
+        <RefreshCw size={14} aria-hidden="true" />{view.kind === 'result' ? '다시 분석' : '분석 시작'}
       </button>}
       {compact && <Link to="/suggestions" className="ml-auto inline-flex min-h-11 items-center text-caption font-bold text-woori-deep">AI 운영 제안 전체 보기 <ChevronRight size={16} aria-hidden="true" /></Link>}
     </div>
