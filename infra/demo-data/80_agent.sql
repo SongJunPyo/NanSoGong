@@ -72,36 +72,63 @@ CROSS JOIN LATERAL (SELECT sc.counted_qty, sc.counted_at FROM stock_count sc
                     WHERE sc.item_id = it.item_id ORDER BY sc.counted_at DESC LIMIT 1) AS lc
 WHERE it.store_id IN (SELECT store_id FROM demo_s);
 
---   다음 주 월요일 발주 (API 거래처): v1 AI 생성 → v2 사장님이 우유 2팩 줄임
+--   결정 전 발주 추천 (API 거래처, P3 · #400 모양): v1 AI 생성 → v2 사장님이 우유 20개 줄임 (OWNER_EDITED)
+--   업무 키 · payload 는 서버 발주 제안(#305)이 만드는 모양이다 (docs/rules/domain.md 발주 제안). 그래서 화면에서 승인하면 발주가 만들어지고,
+--   다시 추천받으면 같은 업무의 새 버전이 된다. 상품 값은 목업 거래처 상품 목록(mock/mappings/supplier.json, 가나다 식자재)과 같다:
+--   A-100 원두 1kg 21,000원 · 배송 2일, A-200 우유 1L 2,600원 · 배송 1일, 배송비 3,000원. 지정 상품(A-100 · A-200)이 있는 품목만 넣는다
+CREATE TEMP TABLE demo_next_line AS
+SELECT s.store_id, s.default_supplier_id AS supplier_id, s.item_id, s.name,
+       p.ref, p.product_name, p.pack_qty, p.price, p.lead_days,
+       greatest(1, ceil((s.daily * 7 * 1.4 - s.stock) / p.pack_qty))::int AS qty
+FROM demo_stock s
+JOIN supplier sp ON sp.supplier_id = s.default_supplier_id AND sp.order_channel = 'API'
+JOIN item it ON it.item_id = s.item_id
+JOIN (VALUES ('A-100', '원두 (브라질 산토스)', 1000, 21000, 2),
+             ('A-200', '우유 1L',             1000,  2600, 1)) AS p(ref, product_name, pack_qty, price, lead_days)
+  ON p.ref = it.purchase_config ->> 'productRef'
+WHERE s.daily > 0;
+
 CREATE TEMP TABLE demo_next_po AS
-SELECT s.store_id, s.default_supplier_id AS supplier_id,
-       'po-' || s.store_id || '-' || s.default_supplier_id || '-'
-             || to_char(current_date + (8 - extract(isodow FROM current_date)::int), 'YYYYMMDD') AS workflow_key,
-       jsonb_agg(jsonb_build_object('itemId', s.item_id, 'name', s.name, 'unit', s.purchase_unit,
-                 'quantity', greatest(1, ceil((s.daily * 7 * 1.4 - s.stock) / s.pack_size))) ORDER BY s.item_id) AS items_v1,
-       jsonb_agg(jsonb_build_object('itemId', s.item_id, 'name', s.name, 'unit', s.purchase_unit,
-                 'quantity', greatest(1, ceil((s.daily * 7 * 1.4 - s.stock) / s.pack_size)
-                                       - CASE WHEN s.name = '우유' THEN 2 ELSE 0 END)) ORDER BY s.item_id) AS items_v2
-FROM demo_stock s JOIN supplier sp ON sp.supplier_id = s.default_supplier_id
-WHERE sp.order_channel = 'API' AND s.daily > 0
-GROUP BY 1, 2, 3;
+SELECT l.store_id, l.supplier_id,
+       'purchase:store:' || l.store_id || ':supplier:' || l.supplier_id || ':0' AS workflow_key,
+       sp.name || ' 발주 (' || (array_agg(l.name ORDER BY l.item_id))[1]
+         || CASE WHEN count(*) > 1 THEN ' 외 ' || (count(*) - 1) || '개)' ELSE ')' END AS title,
+       jsonb_agg(jsonb_build_object('itemId', l.item_id, 'productRef', l.ref, 'productName', l.product_name, 'optionId', NULL,
+                 'sellerName', '가나다 식자재', 'qty', l.qty, 'unitsPerOrder', l.pack_qty, 'unitPrice', l.price, 'shippingFee', 3000,
+                 'expectedArrival', (current_date + l.lead_days)::text, 'checkedAt', to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD"T"HH24:MI:SS') || '+09:00',
+                 'alternative', NULL, 'lineAmount', l.qty * l.price) ORDER BY l.item_id) AS items_v1,
+       sum(l.qty * l.price + 3000) AS total_v1,
+       jsonb_agg(jsonb_build_object('itemId', l.item_id, 'productRef', l.ref, 'productName', l.product_name, 'optionId', NULL,
+                 'sellerName', '가나다 식자재', 'qty', l.qty2, 'unitsPerOrder', l.pack_qty, 'unitPrice', l.price, 'shippingFee', 3000,
+                 'expectedArrival', (current_date + l.lead_days)::text, 'checkedAt', to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD"T"HH24:MI:SS') || '+09:00',
+                 'alternative', NULL, 'lineAmount', l.qty2 * l.price) ORDER BY l.item_id) AS items_v2,
+       sum(l.qty2 * l.price + 3000) AS total_v2,
+       jsonb_agg(jsonb_build_object('itemId', l.item_id, 'fromQty', l.qty, 'toQty', l.qty2) ORDER BY l.item_id)
+         FILTER (WHERE l.qty2 <> l.qty) AS changed,
+       jsonb_agg(jsonb_build_object('itemId', l.item_id) ORDER BY l.item_id) AS needs,
+       jsonb_agg(jsonb_build_object('itemId', l.item_id, 'productRef', l.ref, 'outcome', 'OK', 'planned', true) ORDER BY l.item_id) AS checks
+FROM (SELECT *, CASE WHEN ref = 'A-200' THEN greatest(1, qty - 20) ELSE qty END AS qty2 FROM demo_next_line) AS l
+JOIN supplier sp ON sp.supplier_id = l.supplier_id
+GROUP BY l.store_id, l.supplier_id, sp.name;
 
 INSERT INTO suggestion (store_id, workflow_key, version, parent_suggestion_id, change_source, change_reason,
                         suggestion_type, urgency_level, priority, title, summary, payload, evidence, status,
                         business_date, langsmith_trace_id, added_menu_id, created_at, updated_at)
 SELECT n.store_id, n.workflow_key, 1, NULL, 'AI_GENERATED', NULL, 'PURCHASE', 'NORMAL', 1,
-       '다음 주 원두 · 유제품 발주', '최근 28일 사용량 기준 1.4주치',
-       jsonb_build_object('supplierId', n.supplier_id, 'items', n.items_v1),
-       jsonb_build_object('basis', '최근 28일 평균 사용량 × 1.4주 − 현재 재고', 'asOf', now()::text),
+       n.title, NULL,
+       jsonb_build_object('supplierId', n.supplier_id, 'items', n.items_v1, 'totalAmount', n.total_v1),
+       jsonb_build_object('needs', n.needs, 'checks', n.checks),
        'SUPERSEDED', current_date, NULL, NULL, now() - interval '2 hours', now()
 FROM demo_next_po n;
 
 INSERT INTO suggestion (store_id, workflow_key, version, parent_suggestion_id, change_source, change_reason,
                         suggestion_type, urgency_level, priority, title, summary, payload, evidence, status,
                         business_date, langsmith_trace_id, added_menu_id, created_at, updated_at)
-SELECT n.store_id, n.workflow_key, 2, v1.suggestion_id, 'OWNER_EDITED', '다음 주 우유는 행사 상품을 따로 사서 2팩 줄임',
-       'PURCHASE', 'NORMAL', 1, v1.title, v1.summary,
-       jsonb_build_object('supplierId', n.supplier_id, 'items', n.items_v2), v1.evidence,
+SELECT n.store_id, n.workflow_key, 2, v1.suggestion_id, 'OWNER_EDITED', 'STOCK_SITUATION: 우유는 행사 상품을 따로 사서 20개 줄임',
+       'PURCHASE', 'NORMAL', 1, n.title, NULL,
+       jsonb_build_object('supplierId', n.supplier_id, 'items', n.items_v2, 'totalAmount', n.total_v2),
+       v1.evidence || jsonb_build_object('ownerEdit', jsonb_build_object('baseSuggestionId', v1.suggestion_id,
+                          'removedItemIds', '[]'::jsonb, 'changed', COALESCE(n.changed, '[]'::jsonb))),
        'PENDING', current_date, NULL, NULL, now() - interval '1 hour', now()
 FROM demo_next_po n JOIN suggestion v1 ON v1.workflow_key = n.workflow_key AND v1.version = 1;
 
