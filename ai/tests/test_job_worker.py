@@ -637,11 +637,24 @@ def test_staged_worker_saves_only_in_the_versioned_checkpoint_namespace(registry
     assert graph.get_state({"configurable": {"thread_id": "sales-staged/1:1"}}).values["outcome"] == "SAVED"
 
 
-@pytest.mark.parametrize("stage", ["DIAGNOSIS", "ACTIONS"])
-def test_rolled_back_spring_cannot_turn_staged_work_into_combined_generation(registry, checkpointer, stage):
-    # 이전 Spring은 workflow가 없는 통합 맥락만 반환한다. 새 워커가 과금 전에 거절한다.
-    spring = sales_analysis_fakes.FakeSpring()
-    writer = sales_analysis_fakes.FakeWriter([])
+@pytest.mark.parametrize("stage", [None, "DIAGNOSIS", "ACTIONS"])
+@pytest.mark.parametrize("explicit_null", [False, True])
+def test_rolled_back_spring_keeps_combined_but_refuses_staged_generation(registry, checkpointer, stage, explicit_null):
+    from app.models.sales_analysis import SalesAnalysisContext
+
+    # 실제 이전 계약처럼 workflow를 생략하거나 null로 보낸다 (가짜 COMBINED 메타데이터를 넣지 않음).
+    legacy = sales_analysis_fakes.load("context.response.json")
+    legacy.pop("workflow")
+    if explicit_null:
+        legacy["workflow"] = None
+    context = SalesAnalysisContext.model_validate(legacy)
+    assert context.workflow is None
+    spring = sales_analysis_fakes.FakeSpring(context)
+    writer = sales_analysis_fakes.FakeWriter([] if stage else [sales_analysis_fakes.GOOD])
     job = run_sales_analysis_job(registry, checkpointer, spring, writer, stage)
-    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.SPRING_REJECTED
-    assert writer.calls == [] and spring.results == []
+    if stage:
+        assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.SPRING_REJECTED
+        assert writer.calls == [] and spring.results == []
+    else:
+        assert job.status == JobStatus.SUCCEEDED
+        assert len(writer.calls) == 1 and len(spring.results) == 1

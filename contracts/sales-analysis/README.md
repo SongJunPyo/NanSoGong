@@ -35,7 +35,7 @@ Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS
 
 - 단계별 작업은 `POST /jobs/sales-staged`로 접수한다. 이전 API에는 이 경로가 없어 404로 실패하며 입력을 조용히 COMBINED로 바꾸지 않는다. 기존 통합 작업은 `POST /jobs`를 유지한다.
 - 단계별 맥락 GET은 `X-Sales-Workflow-Version: 1` 헤더가 필수다. 헤더가 없거나 다른 버전이면 Spring은 자료 조회·LLM 호출 전에 `409 AGENT_JOB_CONFLICT`로 거절한다. 통합 COMBINED는 이전 헤더 없는 호출을 유지한다.
-- 워커는 접수한 단계·선택 주제·기준 진단을 체크포인트에 보관하고 맥락의 `workflow`와 대조한다. 구버전 Spring이 workflow를 생략하거나 다른 값을 주면 `SPRING_REJECTED`로 끝내며 LLM을 부르지 않는다.
+- 워커는 접수한 단계·선택 주제·기준 진단을 체크포인트에 보관하고 맥락의 `workflow`와 대조한다. 단계별 요청에서 구버전 Spring이 workflow를 생략·null로 주거나 다른 값을 주면 `SPRING_REJECTED`로 끝내며 LLM을 부르지 않는다. COMBINED는 workflow 생략·null을 이전 통합 계약으로 처리한다.
 - 단계별 체크포인트의 thread_id는 `sales-staged/1:{jobId}`다. 이전 워커의 `{jobId}` 공간과 분리한다. 이전 워커가 단계별 작업을 선점해도 새 체크포인트를 이어 실행할 수 없으며 새로 맥락을 읽다가 거절되어 `SPRING_REJECTED`로 끝난다. 호환 워커가 없는 배포를 성공으로 가장하지 않는다.
 - 프론트·백엔드·AI API·워커는 함께 반영한다. 롤백 전 신규 단계 요청을 차단하고 Python 등록부의 단계별 PENDING/RUNNING 작업 및 미전달 보고가 모두 정리됐는지 확인한다. Spring의 완료 상태만으로 Python 작업 종료를 판단하지 않는다.
 

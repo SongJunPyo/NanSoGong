@@ -46,7 +46,7 @@ from langchain_core.language_models import BaseChatModel
 from langgraph.graph import END, START, StateGraph
 
 from app.clients.spring import SpringClient, SpringRejected
-from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisDraft, SalesAnalysisResult
+from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisDraft, SalesAnalysisResult, SalesAnalysisWorkflow
 from app.prompts import render
 
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
@@ -392,9 +392,10 @@ def build_sales_analysis_graph(spring: SpringClient, writer: AnalysisWriter, che
     def load_context(state: AnalysisState) -> dict:
         context = spring.get_sales_analysis_context(state["job_id"])
         expected = state.get("workflow_request")
-        if expected and (context.workflow.stage != expected["stage"]
-                         or sorted(context.workflow.action_types) != sorted(expected["actionTypes"])
-                         or context.workflow.diagnosis_job_id != expected["diagnosisJobId"]):
+        workflow = context.workflow or SalesAnalysisWorkflow()
+        if expected and (workflow.stage != expected["stage"]
+                         or sorted(workflow.action_types) != sorted(expected["actionTypes"])
+                         or workflow.diagnosis_job_id != expected["diagnosisJobId"]):
             # 롤백된 Spring이 workflow를 생략해도 COMBINED로 유료 생성하지 않는다.
             raise SpringRejected("매출 분석 맥락의 단계 계약이 접수한 작업과 다릅니다")
         return {"context": context.model_dump(mode="json"), "revisions": 0}
