@@ -12,10 +12,13 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.UpdateTimestamp;
+import org.hibernate.type.SqlTypes;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Map;
 
 /**
  * 발주 줄 (purchase_order_item 표). 수량 · 단가는 **구매 단위**(팩)다. 재고(관리 단위, ml)로 바꿀 때는
@@ -63,6 +66,10 @@ public class PurchaseOrderItem {
     @Column(length = 255)
     private String productRef;
 
+    /** 고른 상품 옵션 { optionId } (승인 발주, #400). 옵션 없는 상품 · 직접 발주는 null */
+    @JdbcTypeCode(SqlTypes.JSON)
+    private Map<String, Object> productOptions;
+
     /** 주문 당시 구매 단위 (팩 · 박스) */
     @Column(nullable = false, length = 10)
     private String purchaseUnit;
@@ -101,6 +108,16 @@ public class PurchaseOrderItem {
         line.productRef = productRef;
         line.purchaseUnit = purchaseUnit.strip();
         line.lineStatus = PurchaseOrderLineStatus.ORDERED;
+        return line;
+    }
+
+    /** 승인 발주의 줄 (#400). optionId 가 있으면 product_options = { optionId } */
+    public static PurchaseOrderItem approved(Long storeId, Long purchaseOrderId, Long itemId, BigDecimal quantity,
+                                             BigDecimal unitsPerOrder, BigDecimal unitPrice, String productName,
+                                             String productRef, String optionId, String purchaseUnit) {
+        PurchaseOrderItem line = ordered(storeId, purchaseOrderId, itemId, quantity, unitsPerOrder, unitPrice, productName,
+                productRef, purchaseUnit);
+        line.productOptions = optionId == null ? null : Map.of("optionId", optionId);
         return line;
     }
 

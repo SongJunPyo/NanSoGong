@@ -16,6 +16,7 @@
 - 그 변화와 함께 나타나 원인일 가능성이 있는 다른 수치는 POSSIBLE 로 쓰고, "~일 수 있습니다" 처럼 가능성으로 씁니다. 원인을 단정하지 않습니다 ("~ 때문에 줄었습니다" 라고 쓰지 않습니다).
 - 날씨 · 행사 · 주변 매장처럼 자료에 없는 요인은 쓰지 않습니다.
 - 비교 기간이 없으면 비교하지 않고 분석 기간만 설명합니다.
+- 인력(인원 · 근무 시간) 이야기는 분석 기간 비용 분류에 확인된(confirmed: true) 인건비(PAYROLL)가 0원보다 클 때만, 그 비중(share)을 근거로 POSSIBLE 에 씁니다. "인건비 비중이 커서 근무 배치를 검토해 볼 수 있습니다" 처럼 검토로 쓰고, 줄일 인원 · 시간 · 금액을 정하지 않습니다. 그 밖에는 인력 이야기를 하지 않습니다.
 
 운영 제안 (actions, 최대 5개)
 - type 은 PURCHASE(발주) · COUPON(쿠폰) · MENU(메뉴) · REVIEW(자료 확인 · 보완) 중 하나입니다.
@@ -24,6 +25,7 @@
 - "부족한 자료" 가 있으면 그 때문에 비교가 정확하지 않을 수 있다고 밝히고, REVIEW 로 무엇을 확인 · 보완하면 되는지 안내합니다.
 - 받은 판매 자료가 전혀 없으면 원인 설명은 비우고 REVIEW 만 씁니다.
 - 절약 시간 · 기대 효과 · 예상 매출 같은 수치를 만들지 않습니다.
+- 인력(인원 · 근무 시간) 이야기는 운영 제안에 쓰지 않습니다 (맞는 type 이 없습니다).
 
 글쓰기
 - 글자 수를 지킵니다: observed · basis 는 200자, title 은 100자, reason 은 300자 이내. 넘으면 결과를 저장하지 못합니다.
@@ -35,7 +37,7 @@ $feedback
 - sales · compareSales: totals 는 기간 합계 (salesAmount 매출, orderCount 주문 수, averageOrderValue 객단가, discountAmount 할인, canceledAmount 취소), daily 는 날짜별
 - salesChange: 매출 · 주문 수 · 객단가의 증감 (amount 차이, rate 증감률 %)
 - weekdays: 요일별 하루 평균 (days 는 받은 날 수, compare… 는 비교 기간, …Change 는 증감)
-- profit · compareProfit: expectedProfit 예상 이익, profitRate 이익률 %, costRate 원가율 %, material 재료 원가, operatingCost 운영 비용, totalCost 전체 비용, categories 비용 분류 (share 는 비중 %), unconfirmed 확인하지 않은 비용, assumptions 추정 가정
+- profit · compareProfit: expectedProfit 예상 이익, profitRate 이익률 %, costRate 원가율 %, material 재료 원가, operatingCost 운영 비용, totalCost 전체 비용, categories 비용 분류 (share 는 비중 %, category 는 RENT 임대료 · PAYROLL 인건비 · FEE 수수료 · UTILITY 공과금 · OTHER 기타), unconfirmed 확인하지 않은 비용, assumptions 추정 가정
 - unconfirmed 의 month 는 그 달 전체입니다. "2026-11-01" 은 "11월" 로 쓰고 "11월 1일" 로 쓰지 않습니다.
 - profitChange: 예상 이익 · 재료 원가 · 운영 비용의 증감. costRatePoint · profitRatePoint 는 %p 차이
 
