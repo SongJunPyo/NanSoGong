@@ -86,3 +86,16 @@ body:has([aria-modal="true"]) .ai-feature-assistant { visibility: hidden; pointe
   .assistant-picker-heading { margin-top: 4px; font-size: 11px; }
   .assistant-feature { min-height: 44px; padding-top: 4px; padding-bottom: 4px; }
 }
+
+@media (max-width: 1023px) {
+  .assistant-bubble { width: 260px; padding: 8px 10px; }
+  .assistant-header > span { font-size: 10px; }
+  .assistant-picker-heading { margin-top: 6px; font-size: 11px; }
+  .assistant-feature { min-height: 44px; gap: 6px; padding: 5px 0; }
+  .assistant-feature-label { font-size: 11px; }
+  .assistant-feature-description { font-size: 9.5px; }
+  .assistant-welcome { padding-top: 8px; font-size: 12px; }
+  .assistant-bubble > p:first-of-type { margin-top: 8px; font-size: 11px; }
+  .assistant-bubble > p[role="status"] { font-size: 12px; line-height: 1.5; }
+  .assistant-bubble > button:not(.assistant-welcome) { margin-top: 4px; font-size: 10px; }
+}
