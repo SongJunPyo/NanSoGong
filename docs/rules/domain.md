@@ -97,6 +97,7 @@
 | 발주 | `PurchaseNeedService.needsOf(storeId, Collection<Long> itemIds)` | 고른 품목의 발주 필요량 `List<PurchaseNeedResponse>` (발주 제안 맥락용). 상태와 관계없이 계산한다 (여유면 필요량 0). 사용 중지 · 없거나 다른 매장 품목 · null id 는 빠진다. 이름 순. 매장 권한은 부르는 쪽이 확인한다 (#222) |
 | 발주 | `PurchasePlanService.context(storeId, supplierId, itemIds)` · `lookup(jobId, storeId, supplierId, PurchaseLookupRequest)` · `validate(jobId, storeId, supplierId, itemIds, PurchasePlanRequest)` · `checkSuggestion(jobId, storeId, supplierId, itemIds, payload)` | 발주 제안 맥락 · 상품 확인 · 계획 검증 · 저장 전 확인 (#305). 에이전트(`AgentJobService` · 제안 저장)가 작업 행의 매장 · `request_params`(`supplierId` · `itemIds`)로 부른다. 규칙은 [발주 제안](#발주-제안). `checkSuggestion` 은 다시 검증해 실패하거나 줄 금액 · 총액이 다르면 400 (부르는 쪽 트랜잭션에 묶인다). 이 클래스는 에이전트 service 를 부르지 않는다 (순환 방지) |
 | 발주 | `PurchaseOrderService.lastUnitPricesOf(storeId, supplierId, Collection<Long> itemIds)` | 같은 거래처에서 품목마다 가장 최근 발주 줄의 관리 단위당 단가(`unit_price` ÷ `units_per_order`, 소수 넷째 자리 HALF_UP) `Map<itemId, BigDecimal>` (#305 가격 상승률 기준). 취소한 발주는 뺀다. 최근 = 주문 시각(없으면 만든 시각) → 줄 번호. 산 적이 없는 품목은 빠진다. 매장 권한은 부르는 쪽이 확인한다 |
+| 발주 | `PurchaseOrderService.statusOf(storeId, purchaseOrderId)` · `applySendAccepted(storeId, purchaseOrderId, externalOrderRef, orderedAt, expectedArrival, rejectedReasons, now)` · `markSendUnknown` · `cancelUnsent(storeId, purchaseOrderId, reason, now)` · `markRequestedByOwner(storeId, purchaseOrderId, externalOrderRef, orderedAt)` | 승인 발주 보내기 결과 반영 (#408, `PurchaseOrderSendService` 가 실행 결과와 같은 트랜잭션에서 부른다). 지금 상태(없으면 404) · 접수(보내기 전 · 결과 불명 → `ACCEPTED`, 거절된 상품 코드의 줄 `REJECTED` · 나머지 `ACCEPTED`) · 결과 불명(`READY_TO_SEND` → `NEEDS_CHECK`) · 주문이 안 들어간 것이 확실할 때 취소(보내기 전 · 결과 불명 → `CANCELED`, 줄 닫음) · 사장님이 "주문됐어요"로 확인(`NEEDS_CHECK` → `REQUESTED`). 다른 상태면 바꾸지 않는다. 매장 권한은 부르는 쪽이 확인한다 |
 | 발주 | `PurchaseOrderService.getOrders(memberId, storeId, statuses, pageable)` | 매장 권한 확인 후 `Page<PurchaseOrderSummaryResponse>`. 상태 필터가 비면 전체, 정렬은 `pageable`을 따른다. 읽기 전용 트랜잭션이다. 홈은 미입고·부분입고 상태만 읽고 `expectedArrival`을 실제 도착일로 단정하지 않는다 |
 | 메뉴 | `MenuService.expectedDailySalesOf(storeId, Collection<Long> menuIds)` | 메뉴별 하루 예상 판매량 `Map<menuId, Integer>` (`menu.expected_daily_sales`, 신메뉴 등록 · 메뉴 수정에서 사장님이 넣는 값, 재고 부족 기준용). 값이 없는 메뉴 · 없거나 다른 매장 메뉴는 빠진다. 매장 권한은 부르는 쪽이 확인한다 |
 | 메뉴 | `RecipeDraftService.context(memberId, storeId, draftMenuId)` | AI 레시피 초안 맥락 (#35 ①): 사용 중 품목과 현재 단가(확인되지 않으면 null), 기본 메뉴(옵션 · 판매 중지 제외)별 지금 레시피. `draftMenuId` 가 옵션 메뉴면 그 기본 메뉴와 지금 레시피를 `baseMenu` 로 준다 (#220, 판매 중지여도). 아니면 `baseMenu` 는 null. 에이전트는 레시피 초안 작업의 `request_params.menuId` 를 넘긴다 (신메뉴 추천은 null) |
@@ -112,6 +113,8 @@
 | 연동 | `IntegrationService.findPluginCaller(pluginKey)` | 토스 POS 플러그인(#393)이 보낸 키(`X-Plugin-Key`)의 SHA-256 으로 찾은 연결된(`CONNECTED`) 토스 연동 → `Optional<PosPluginCaller>`(매장 · 연동 · 가맹점 ID). 모르는 키 · 해제 · 오류 상태면 빈 값. `PosPluginKeyFilter` 가 부른다. 요청자가 없어 매장 권한 대신 이 키로 매장을 정한다 |
 | 쿠폰 | `CouponPosSyncService.markPickedUp(storeId, integrationId, today, now)` | 플러그인이 쿠폰을 받아 감 (#393): 그 연동의 플러그인 대기 쿠폰을 보내기 직전 확인을 한 번 더 한 뒤 `SYNCED` · 실행 `SUCCEEDED` (막히면 보내기 직전 확인과 같은 실패). 다른 연동의 쿠폰은 건너뛴다. `CouponPosPluginService` 트랜잭션 안에서만 |
 | 메뉴 | `MenuService.pricesOf(storeId, menuIds)` | 메뉴별 판매가 `Map<menuId, BigDecimal>` (#393 플러그인 쿠폰 정률 할인 기준). 가격 없음 · 삭제 · 없거나 다른 매장 메뉴는 빠진다. 매장 권한은 부르는 쪽이 확인한다 |
+| 에이전트 | `ApprovalService.createPurchaseOrderExecution(storeId, approvalId, purchaseOrderId, idempotencyKey, requestBody)` | 발주 보내기 실행 요청(`PURCHASE_ORDER_SEND` · `PENDING`, 같은 키면 그 실행 번호, #408). `lockForDecision` 뒤 같은 트랜잭션에서만 |
+| 에이전트 | `ApprovalService.claimPurchaseOrderSends(orderMethod, limit, now)` · `checkStuckPurchaseOrderSends(orderMethod, startedBefore, limit, message)` · `purchaseOrderSendsToCheck(orderMethod, checkedBefore, maxChecks, limit, now)` · `succeedExecution(id, externalRef, summary, now)` · `partiallySucceedExecution(id, externalRef, summary, now)` · `purchaseOrderSendOf(storeId, purchaseOrderId)` · `retryPurchaseOrderSend` · `recheckPurchaseOrderSend` · `closePurchaseOrderSend(storeId, purchaseOrderId, externalRef, message, now)` · `stopPurchaseOrderSend(storeId, purchaseOrderId, message, now)` | 발주 보내기 실행 (#408, 발주 `PurchaseOrderSendService` · `PurchaseOrderService` 가 부른다) → `ApprovalExecution`(`purchaseOrderId` · `resultSummary` 포함). 보낼 실행을 잡아 `RUNNING`(그 주문 방식 발주만, SKIP LOCKED) · 멈춘 `RUNNING` 은 **`CHECKING`** 으로(주문이 나갔을 수 있다, 부르는 쪽 트랜잭션 안에서만) · 확인할 `CHECKING` 을 잡아 조회 횟수 + 1 · 접수 · 일부 접수 반영(잠근 뒤 아직 `RUNNING` · `CHECKING` 일 때만) · 조회 · 다시 보내기(다시 해 볼 만한 `FAILED` → `PENDING`) · 다시 확인(`CHECKING` 조회 횟수 0) · 사장님이 결과를 정함(`CHECKING` → `MANUALLY_CLOSED`) · 발주 취소 때 멈춤(`PENDING` · `FAILED` → 다시 보내지 않는 `FAILED`, 보내는 중 · 확인 중 · 끝난 전송은 409, 실행이 없으면 `false`). 마지막 넷은 부르는 쪽 트랜잭션 안에서만, 실행 없음 404 · 상태가 다르면 409 |
 | 에이전트 | `ApprovalService.record(storeId, suggestionId, memberId, ApprovalDecision, reason, approvedScope)` · `createCouponExecution(storeId, approvalId, couponId, idempotencyKey, requestBody)` | 결정 기록 · 제안 상태 변경 → `ApprovalRecord` (쿠폰 #226 · 발주 #400) / 쿠폰 POS 등록 실행 요청(`COUPON_CREATE` · `PENDING`, 같은 키면 그 실행 번호). 둘 다 `lockForDecision` 뒤 같은 트랜잭션에서만 |
 | 에이전트 | `AgentSuggestionService.latestDecidedId(storeId, SuggestionType)` | 그 유형에서 가장 최근에 결정된(승인 · 반려) 제안 번호 `Optional<Long>` (#151 쿠폰 제안 업무 키). 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `AgentSuggestionService.latestDecidedId(storeId, SuggestionType, workflowKeyPrefix)` | 업무 키가 그 앞부분으로 시작하는 제안 가운데 가장 최근에 결정된(승인 · 반려) 번호 `Optional<Long>` (#305 발주 제안: 거래처별 업무 키). 매장 권한은 부르는 쪽이 확인한다 |
@@ -377,7 +380,7 @@ AI 가 거래처 하나에서 살 상품 · 수량을 고르고, Spring 이 다�
 3. **맥락** `GET /internal/ai-jobs/{jobId}/purchase-context`: 거래처(연락처는 넣지 않는다) · 품목별 필요량(맥락 때 다시 계산) · 구매 설정 · `neededBy`(지금은 항상 null, #118 2단계). 거래처가 없거나 `MANUAL` 로 바뀌었으면 409. 작업 품목 중 지금 주 거래처가 이 거래처가 아닌 품목은 빼고, 남은 품목이 없으면 409.
 4. **상품 확인** `POST /internal/ai-jobs/{jobId}/purchase-lookups` (`LOOKUP_PRODUCT` · `SEARCH_PRODUCTS`, `PurchaseProductLookupService`): Spring 이 주문 방식대로 조회하고 [실행기 결과 모양](../../contracts/executor/README.md#결과)으로 동기 응답한다. 조회 실패도 200 + 상태다.
    - `BROWSER`: 목업 쇼핑몰(`SHOP_BASE_URL`, `…/shop/v1`)을 Spring 이 직접 조회한다. 🚨 가정: 실행기 명령 전달 방식이 미정이라 그 전까지 임시로 쓴다 ([architecture.md 미정 사항](architecture.md#미정-사항)). 주소가 비면 `LOOKUP_ERROR`.
-   - `API`: 거래처 서버 상품 목록(`/supplier/v1/products`)에서 `sku` 로 찾는다. 옵션이 없는 상품이라 `options: []`, 판매자 = 응답의 거래처 이름, 도착 예정일 = 오늘(한국) + 상품 `leadTimeDays`. 검색은 이름에 검색어가 들어간 상품 (띄어쓰기 · 대소문자 무시). 🚨 한계: 거래처 서버 주소가 하나(`SUPPLIER_BASE_URL`)이고 거래처 행과 거래처 서버를 잇는 연동(`integration_id`)을 아직 보지 않아, 매장의 `API` 거래처는 모두 같은 상품 목록을 본다. `API` 거래처가 둘 이상이면 다른 거래처 상품이 그 거래처 제안에 들어갈 수 있다. 발주 실행(P5)에서 주문 보내기와 함께 연동으로 잇는다.
+   - `API`: 거래처 서버 상품 목록(`/supplier/v1/products`)에서 `sku` 로 찾는다. 옵션이 없는 상품이라 `options: []`, 판매자 = 응답의 거래처 이름, 도착 예정일 = 오늘(한국) + 상품 `leadTimeDays`. 검색은 이름에 검색어가 들어간 상품 (띄어쓰기 · 대소문자 무시). 🚨 한계: 거래처 서버 주소가 하나(`SUPPLIER_BASE_URL`)이고 거래처 행과 거래처 서버를 잇는 연동(`integration_id`)을 아직 보지 않아, 매장의 `API` 거래처는 모두 같은 상품 목록을 본다. `API` 거래처가 둘 이상이면 다른 거래처 상품이 그 거래처 제안에 들어갈 수 있다. 주문 보내기([발주 실행](#발주-실행))도 같은 서버로 보낸다. 연동으로 잇는 것은 #388.
    - 응답 → 결과: 200 성공 (품절도 성공 + `inStock: false`, 이때 도착 예정일은 null) · 401 `NEEDS_AUTH`(`AUTH_REQUIRED` · `SESSION_EXPIRED`) · 상품 하나 404 `FAILED` · `PRODUCT_NOT_FOUND` · 그 밖 · 시간 초과(연결 3초 · 응답 10초) · 필수 칸 없음 · 요청과 다른 `productId` `FAILED` · `LOOKUP_ERROR`. `commandId` 는 Spring 이 만든다. 시각은 초 단위.
    - 상품 하나 조회 결과(실패 포함)는 Redis `purchase:lookup:{jobId}:{productId}` 에 1시간 남긴다 (그 상품의 마지막 결과). 검색 결과는 남기지 않는다. 검증 · 저장이 이 기록과 대조한다.
 5. **검증** `POST /internal/ai-jobs/{jobId}/purchase-plans/validate` (`PurchasePlanValidator`): 형식 오류는 400, 내용 문제는 200 + `issues`. 저장하지 않는다. 실패 코드는 품목 줄이면 항상 `itemId` 가 있다.
@@ -414,7 +417,7 @@ AI 가 거래처 하나에서 살 상품 · 수량을 고르고, Spring 이 다�
 1. **결정** `POST …/decisions` `{ decision: APPROVED · ON_HOLD · REJECTED, reason }` (이유 500자, 선택): 새로 결정하면 201, 같은 결정을 다시 보내면 처음 결과 200. 그 업무의 최신 버전 · 검토 대기 또는 보류만, 같은 업무 키에 승인 버전이 있거나 AI 재추천 중이면 409 (`lockForDecision`).
 2. **승인 때 다시 보는 것**: payload 를 [발주 제안](#발주-제안) 7 의 모양으로 읽을 수 있어야 하고(예전 모양 · 같은 품목 두 번이면 409), 거래처가 그대로 있고 `MANUAL` 이 아니어야 하고(409), 품목이 이 매장에 있고 사용 중이어야 한다(409). 줄의 도착 예정일(`expectedArrival`)이 오늘(KST)보다 앞서면 409 (승인 범위 `deliverBy` 가 이미 지나 실제 주문이 반드시 범위 불일치로 실패한다. 오늘 도착은 승인한다). **상품은 다시 조회하지 않는다**: 가격 · 재고 · 판매자 · 도착일이 바뀐 것은 실제 주문(P5)이 주문 직전에 승인 범위와 대조해서 다르면 새 버전 → 재승인으로 처리한다. 필요량이 그사이 바뀌어도 막지 않는다 (사장님이 보고 정한 수량). 실패하면 결정도 남기지 않는다 (한 트랜잭션).
 3. **승인 범위** (`approval.approved_scope`, 실행기 `PLACE_ORDER` 명령을 만드는 재료. 칸은 다르다: 상품은 `productRef`(명령은 `productId`), `itemId` · `unitPrice` · `supplierId` 는 승인 범위에만 있다): `{ supplierId, items[{ itemId, productRef, optionId, sellerName, qty, unitPrice, deliverBy }], maxTotalAmount }`. `deliverBy` = 그 줄의 `expectedArrival`, `maxTotalAmount` = 추천안 `totalAmount`(상품 + 배송비).
-4. **승인 발주** (`PurchaseOrderService.createApproved`): `purchase_order` 를 `READY_TO_SEND` · 결제 `PENDING` · `order_method` = 거래처 주문 방식 · `approval_id` · `workflow_key` = 추천안 업무 키로 만든다 (UNIQUE → 승인 하나에 발주 하나). 소계 = Σ `qty` × `unitPrice`, 배송비 = 줄 배송비 합, 도착 예정일 = 줄 중 가장 늦은 날, 주문 시각은 보낼 때(P5) 정한다. 줄: `quantity` = `qty`, `units_per_order` · `unit_price` · `product_name` · `product_ref`, `product_options` = `{ optionId }`(옵션 없으면 null), `purchase_unit` = 품목 구매 단위(없으면 `개`). 끝나지 않은 발주라 바로 [입고 예정](#발주-필요량)에 들어간다 (다시 추천받아도 같은 양이 또 나오지 않는다. 주문이 실패 · 취소되면 P5 가 발주를 취소해 빠진다).
+4. **승인 발주** (`PurchaseOrderService.createApproved`): `purchase_order` 를 `READY_TO_SEND` · 결제 `PENDING` · `order_method` = 거래처 주문 방식 · `approval_id` · `workflow_key` = 추천안 업무 키로 만든다 (UNIQUE → 승인 하나에 발주 하나). 소계 = Σ `qty` × `unitPrice`, 배송비 = 줄 배송비 합, 도착 예정일 = 줄 중 가장 늦은 날, 주문 시각은 보낼 때([발주 실행](#발주-실행)) 정한다. 줄: `quantity` = `qty`, `units_per_order` · `unit_price` · `product_name` · `product_ref`, `product_options` = `{ optionId }`(옵션 없으면 null), `purchase_unit` = 품목 구매 단위(없으면 `개`). 끝나지 않은 발주라 바로 [입고 예정](#발주-필요량)에 들어간다 (다시 추천받아도 같은 양이 또 나오지 않는다. 주문이 들어가지 않은 것이 확실하면 [발주 실행](#발주-실행)이 발주를 취소해 빠진다). 승인과 같은 트랜잭션에서 보내기 실행 요청도 만든다 ([발주 실행](#발주-실행) 1).
 5. **수정** `POST …/edits` `{ items[{ itemId, qty }], reason, reasonText }`: 보낸 품목만 남기고 수량을 바꾼 새 버전(`OWNER_EDITED` · `PENDING`, 부모 = 고친 버전)을 201 로 준다. 이전 결정 전 버전은 `SUPERSEDED`. 품목 일부만 승인하려면 고른 품목만 남긴 수정으로 새 버전을 만든 뒤 그 버전을 승인한다 (승인은 버전 단위다).
    - 상품 · 거래처는 바꿀 수 없다 (다시 조회해야 해서 재생성으로). 상품 · 가격 · 배송비 · 도착일은 그대로, 줄 금액 · 총액은 서버가 다시 계산한다. 수량 = ⌈필요량 ÷ 상품 1개 양⌉ 규칙은 보지 않는다.
    - 400: 추천안에 없는 품목 · 같은 품목 두 번 · 바뀐 것 없음 · 품목 0개 · 수량 1 미만 · `OTHER` 인데 `reasonText` 없음. 409: 최신 · 검토 대기 · 보류가 아님, AI 재추천 중, 같은 업무에 승인 버전 있음, 예전 모양 payload.
@@ -422,6 +425,49 @@ AI 가 거래처 하나에서 살 상품 · 수량을 고르고, Spring 이 다�
    - `evidence` 는 AI 근거(`needs` · `checks`)를 그대로 두고 `ownerEdit = { baseSuggestionId, removedItemIds, changed[{ itemId, fromQty, toQty }] }` 를 더한다. 제목은 `{거래처} 발주 ({첫 품목} 외 N개)` 로 다시 만들고 요약은 그대로 둔다.
 6. **재생성** `POST …/regenerations` (본문 없음): 그 추천안의 거래처 · 품목(AI 버전은 `evidence.needs[].itemId`, 없으면 payload 품목. 사장님이 고친 `OWNER_EDITED` 버전은 payload 품목이라 뺀 품목이 다시 들어오지 않는다)으로 [발주 제안](#발주-제안) 작업을 **같은 업무 키**로 다시 시작한다 (202). `request_params` 에 `baseSuggestionId` 가 더 들어가고, 저장되면 새 버전은 `REGENERATE_REQUESTED` · 부모 = 이 추천안이다. 최신 · 검토 대기 · 보완 필요 · 보류가 아니거나, 지금 그 거래처 업무 키(마지막 결정 이후)가 아니거나, AI 작업이 진행 중이면 409. 작업을 시작하기 전에 맥락(`PurchasePlanService.context`)을 먼저 확인해, 거래처가 없어졌거나 `MANUAL` 로 바뀌었거나 이 거래처에서 살 품목이 남지 않았으면(주 거래처 변경 · 사용 중지) 409 로 바로 알린다.
 7. 예) 데모 매장 1 한빛커피유통 추천안(우유 90개 + 원두 20개 = 660,000원) → 원두를 빼고 우유 75개로 수정(`STOCK_SITUATION`) → 새 버전 198,000원(75 × 2,600 + 배송 3,000) → 승인 → 발주 `READY_TO_SEND` 1건 · 우유 입고 예정 75,000ml.
+
+## 발주 실행
+
+[승인](#발주-추천안-검토--승인)한 발주를 거래처에 **승인 범위 안에서 한 번만** 보내고 결과를 남긴다 (구현-3-11 · 6-5 · 6-6, UF-13 · UF-20, #408). 쿠폰 POS 반영과 같이 실행 기록은 에이전트 · 승인(`ApprovalService`), 보내기 · 결과 해석은 발주(`PurchaseOrderSendService`)가 맡는다. 지금은 연동 거래처(`API`)만 보낸다. 쇼핑몰(`BROWSER`)은 실행기(#40 · #408 PR 2)가 보내고, 단골 가게(`MANUAL`)는 직접 발주 등록(#89)으로 한다.
+
+1. **실행 요청**: 승인과 같은 트랜잭션에서 `execution`(`PURCHASE_ORDER_SEND` · `PENDING`, `purchase_order_id`, 키 `PURCHASE_ORDER_SEND:{추천안 업무 키}`)을 만든다. 발주 하나에 키 하나라 같은 발주를 두 번 보내지 않는다. `request_body` = `{ purchaseOrderId, supplierId, items[{ itemId, sku, optionId, qty, sellerName, unitPrice, shippingFee, deliverBy }], maxTotalAmount }` (보낼 줄 + 직전에 대조할 승인 범위). 사장님이 따로 "보내기"를 누르지 않는다 (승인 = 보내도 된다는 결정).
+2. **작업**: `PurchaseOrderSendJob` 이 1분마다(45초, `app.purchase.send-job-enabled`) 한 회차에 보내기 · 확인을 각각 최대 20건 한다. `PENDING` 을 잡아 `RUNNING` 으로 커밋한 뒤 외부를 부르고, 결과는 다른 트랜잭션에서 실행을 잠근 뒤 아직 `RUNNING` · `CHECKING` 일 때만 발주와 함께 바꾼다. 외부 호출 동안 DB 를 잠그지 않는다.
+3. **보내기 직전 대조** (`execution.scope_check` = `{ checkedAt, valid, issues[{ code, itemId, sku, message }] }`): 거래처의 지금 상품 목록과 실행 요청을 비교한다.
+
+   | 코드 | 뜻 |
+   |---|---|
+   | `PRODUCT_NOT_FOUND` · `OUT_OF_STOCK` | 상품이 없어졌거나 품절 |
+   | `SELLER_CHANGED` | 판매자(거래처 이름, 앞뒤 공백 무시)가 다름 |
+   | `PRICE_INCREASED` | 단가가 올랐거나 모름 (내린 것은 괜찮다) |
+   | `ARRIVAL_LATE` | 도착 예정일(오늘 + 배송 기간)이 승인한 `deliverBy` 보다 늦거나 모름 |
+   | `TOTAL_EXCEEDED` | 지금 값으로 계산한 총액(줄 금액 + 줄 배송비)이 `maxTotalAmount` 를 넘음 |
+
+   - 다르면 **보내지 않는다**: 실행 `FAILED`(다시 보내도 같다) · 발주 `CANCELED`(입고 예정에서 빠짐)를 한 트랜잭션에서 하고, 승인한 사장님 이름으로 같은 품목의 [발주 추천](#발주-제안)을 다시 시작한다 → 새 추천안 → 다시 승인. 다시 시작하지 못해도 취소는 그대로다.
+   - 거래처 상품 목록을 못 읽으면 보내지 않고 다시 보낼 수 있는 `FAILED` (발주는 `READY_TO_SEND` 그대로).
+4. **보내기**: `POST /orders`(헤더 `Idempotency-Key` = 실행 키, 본문 `{ items[{ sku, qty }] }`). 🚨 한계: 거래처 서버 주소가 하나(`SUPPLIER_BASE_URL`)라 거래처 행과 서버를 아직 잇지 않는다 (#388, [발주 제안](#발주-제안) 4 와 같다).
+
+   | 거래처 응답 | 실행 | 발주 · 줄 |
+   |---|---|---|
+   | 접수(`ACCEPTED`) | `SUCCEEDED` · `external_ref` = 거래처 주문번호 | `ACCEPTED` · `ordered_at` = 처음 보낸 시각 · `external_order_ref` · 도착 예정일(알려 주면), 줄 `ACCEPTED` |
+   | 일부 접수(`PARTIALLY_ACCEPTED`) | `PARTIALLY_SUCCEEDED` · `result_summary` = `{ supplierOrderId, acceptedSkus, rejected[{ sku, reason }], expectedArrival }` | `ACCEPTED`, 거절된 줄 `REJECTED`(입고 예정에서 빠짐 · `close_reason` = `거래처 거절: 사유`). 하나도 접수되지 않았으면 품절과 같다 |
+   | 품절(409 `OUT_OF_STOCK`) | `FAILED`(다시 보내도 같다) | 취소 + 발주 추천 다시 시작 (3 과 같다) |
+   | 그 밖의 거절(4xx) | `FAILED`(다시 보내도 같다) | `READY_TO_SEND` 그대로. 사장님이 거래처에 확인하거나 취소한다 |
+   | 시간 초과(`app.external.read-timeout`) · 연결 끊김 · 5xx · 읽을 수 없는 응답 | `CHECKING` | `NEEDS_CHECK` (입고 예정에 남는다) |
+
+   - 실패한 줄 · 부분 성공 뒤 남은 수량을 **자동으로 다시 주문하지 않는다**. 다음 필요량 계산 · 발주 추천에서 다시 잡힌다.
+   - 결제 확인 수단이 없어 결제 상태는 `PENDING` 그대로 둔다 ([주문 · 결제 · 입고 결과](#주문--결제--입고-결과)).
+5. **결과 확인** (`CHECKING`): 1분 간격으로 같은 키로 거래처에 찾는다(`GET /orders?idempotencyKey=`). 찾으면 4 의 접수 · 일부 접수처럼 반영한다. 못 찾거나 조회가 실패하면 **다시 보내지 않고** 다음 회차에 또 찾는다. 10번 찾아도 모르면 자동 확인을 멈추고 "거래처에 직접 확인" 안내를 한다 (`needsOwnerCheck`). 보내는 중 서버가 멈춰 15분 넘게 `RUNNING` 인 실행도 실패가 아니라 `CHECKING` 이다 (주문이 나갔을 수 있다).
+6. **화면 API** (`/api/stores/{storeId}/purchase-orders/{purchaseOrderId}/sending…`, 모두 `checkOwner` 먼저):
+
+   | API | 동작 |
+   |---|---|
+   | `GET …/sending` | 보내기 상태: 발주 상태 · 실행 상태 · 안내 · 거래처 주문번호 · 조회 횟수 · `retryable` · `needsOwnerCheck` · `scopeCheck` · `result`. 승인 발주가 아니면 404 |
+   | `POST …/sending/retries` (202) | 다시 보내 볼 만한 `FAILED`(상품 목록을 못 읽음 등)만 같은 실행 · 같은 키로 `PENDING`. 보내기 전 발주가 아니거나 그런 실패가 아니면 409 |
+   | `POST …/sending/rechecks` (202) | `CHECKING` 의 조회 횟수를 0 으로 (자동 확인을 처음부터). 아니면 409 |
+   | `POST …/sending/resolution` `{ ordered, externalOrderRef }` | `CHECKING` 을 사장님이 거래처에 확인한 결과로 끝낸다 → 실행 `MANUALLY_CLOSED`. 주문됨 → 발주 `REQUESTED`(외부 주문번호), 안 됨 → 발주 취소. 아니면 409 |
+
+7. **발주 취소**([직접 발주 · 입고 확정](#직접-발주--입고-확정))와의 관계: 보내기 전(`READY_TO_SEND`) 승인 발주를 취소하면 실행을 다시 보내지 않는 `FAILED` 로 멈춘다. 보내는 중(`RUNNING`)이면 409. 결과 불명(`NEEDS_CHECK`) 발주는 지금처럼 취소 · 정리할 수 없다 (결과부터 확인).
+8. 예) 승인 → 1분 안에 보내기 직전 대조 통과 → 거래처 접수 `SO-1` → 발주 `ACCEPTED` · 우유 입고 예정 90,000ml 그대로 → 도착하면 [입고 확정](#직접-발주--입고-확정).
 
 ## 주문 · 결제 · 입고 결과
 
@@ -455,7 +501,7 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계와 끝내 안 온 수량의 정리
     - 아무것도 안 온 발주의 품목을 모두 정리해도 `CANCELED` 가 아니라 `CLOSED` 다 (주문은 했지만 안 옴). 그 뒤 취소는 409 다. 잘못 등록한 발주는 정리 대신 취소를 쓴다 (14).
     - 상세 · 입고 확정 응답의 정리한 품목은 `remainingQty`(더 받을 수량) 0 이다 (입고 확정 재요청도 지금 상태로 0). 상세는 `closedAt` · `closeReason` 도 준다. 안 온 수량은 주문 − `arrivedQty` 다.
 14. **발주 취소** (#244): 잘못 등록한 직접 발주(`order_method = MANUAL`)나 전송 전(`READY_TO_SEND`) 발주를 `CANCELED` 로 끝낸다. 실제 거래처 · 쇼핑몰 주문을 취소하지 않는다 (자동 취소는 [현재 범위 밖](#현재-범위-밖)).
-    - 이미 보낸 `API` · `BROWSER` 주문은 400 (거래처에서 취소한 뒤 안 온 수량을 정리한다). 도착한 수량이 하나라도 있으면 409 (안 온 수량을 정리한다). 끝난 발주(`RECEIVED` · `CLOSED`, 품목을 모두 정리한 발주 포함)는 409, 이미 취소된 발주는 그대로 200.
+    - 이미 보낸 `API` · `BROWSER` 주문은 400 (거래처에서 취소한 뒤 안 온 수량을 정리한다). 승인 발주의 보내기가 진행 중(`RUNNING`)이면 409, 보내기 전이면 보내기도 멈춘다 ([발주 실행](#발주-실행) 7). 도착한 수량이 하나라도 있으면 409 (안 온 수량을 정리한다). 끝난 발주(`RECEIVED` · `CLOSED`, 품목을 모두 정리한 발주 포함)는 409, 이미 취소된 발주는 그대로 200.
     - 아직 받을 품목을 모두 정리한다. `close_reason` 은 `발주 취소` 또는 `발주 취소: {이유}` (이유는 선택, 240자). 발주 표에 취소 이유 칸이 없어서 품목 칸에 남긴다.
 15. 결과 불명(`NEEDS_CHECK`) 발주는 안 온 수량 정리 · 취소 모두 409 다. 실제로 오고 있을 수 있어서, 정리하면 같은 부족분으로 또 주문이 나갈 수 있다. 주문 결과를 먼저 확인한다.
 16. 안 온 수량 정리 · 취소는 입고 확정과 같은 발주 행 잠금(`FOR UPDATE`)을 잡는다. 동시에 들어와도 차례로 처리되어 받을 수량을 넘지 않는다 (입고가 먼저면 다 받은 품목이라 정리 409, 정리가 먼저면 입고 400).
