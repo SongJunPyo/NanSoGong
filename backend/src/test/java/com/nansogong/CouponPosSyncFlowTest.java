@@ -396,6 +396,8 @@ class CouponPosSyncFlowTest {
         String use = useBody(c.couponId, hold, "ORDER-1", 4000);
         plugin("/use", use).andExpect(status().isOk()).andExpect(jsonPath("$.recorded").value(true));
         plugin("/use", use).andExpect(status().isOk()).andExpect(jsonPath("$.recorded").value(false));   // 같은 주문은 한 번
+        plugin("/use", useBody(c.couponId, hold, "ORDER-1", 3900))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("COUPON_EVENT_CONFLICT"));
         plugin("/use", useBody(c.couponId, hold, "ORDER-2", 4000))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("HOLD_ALREADY_USED"));
         plugin("/release", releaseBody(hold)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("HOLD_ALREADY_USED"));

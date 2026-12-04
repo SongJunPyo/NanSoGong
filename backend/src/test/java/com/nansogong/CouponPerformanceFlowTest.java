@@ -4,6 +4,7 @@ import com.nansogong.model.Member;
 import com.nansogong.model.Store;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.StoreRepository;
+import com.nansogong.service.IntegrationCouponCollectionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +23,8 @@ import java.sql.Timestamp;
 import java.time.*;
 import java.util.UUID;
 import static org.hamcrest.Matchers.hasItem;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -36,6 +39,7 @@ class CouponPerformanceFlowTest {
     @Autowired MemberRepository members;
     @Autowired StoreRepository stores;
     @Autowired JdbcTemplate jdbc;
+    @Autowired IntegrationCouponCollectionService collection;
     MockMvc mvc;
     Long memberId, storeId, posId, couponId;
     String base;
@@ -56,6 +60,32 @@ class CouponPerformanceFlowTest {
                 .andExpect(jsonPath("$.coupons.content[0].usage.provenance").value("UNVERIFIED"))
                 .andExpect(jsonPath("$.coupons.content[0].usage.issuedCount").doesNotExist())
                 .andExpect(jsonPath("$.coupons.content[0].usage.usageRate").doesNotExist());
+    }
+    @Test void collectionStatusSeparatesPluginObservationFromSalesSyncAndUnverifiedEvents() {
+        var empty = collection.status(storeId, posId, DAY, DAY);
+        assertThat(empty.status()).isEqualTo("NOT_RECEIVED");
+        assertThat(empty.complete()).isFalse();
+        assertThat(empty.lastReceivedAt()).isNull();
+        assertThat(empty.syncedUntil()).isNull();
+        assertThat(empty.missingReasons()).contains("NO_RECEIVED_RECORDS", "CANCEL_REFUND_NOT_COLLECTED");
+
+        event(couponId, posId, null, "plugin-order:order-1", "USE", "1000", "5000", at(DAY), null);
+        var plugin = collection.status(storeId, posId, DAY, DAY);
+        assertThat(plugin.provenance()).isEqualTo("PLUGIN_REPORTED");
+        assertThat(plugin.recordedPluginUses()).isEqualTo(1);
+        assertThat(plugin.status()).isEqualTo("PARTIAL");
+        assertThat(plugin.complete()).isFalse();
+        assertThat(plugin.realPosVerified()).isFalse();
+        assertThat(plugin.lastReceivedAt()).isNotNull();
+
+        event(couponId, posId, null, "legacy-use", "USE", "1000", "5000", at(DAY), null);
+        var mixed = collection.status(storeId, posId, DAY, DAY);
+        assertThat(mixed.provenance()).isEqualTo("MIXED");
+        assertThat(mixed.otherRecordedEvents()).isEqualTo(1);
+        assertThat(mixed.missingReasons()).contains("EVENT_SOURCE_UNVERIFIED");
+        assertThat(collection.status(storeId, posId, DAY.plusDays(1), DAY.plusDays(1)).status()).isEqualTo("NOT_RECEIVED");
+        assertThatThrownBy(() -> collection.status(storeId, posId + 999999, DAY, DAY)).hasMessageContaining("이 매장의 연동이 아닙니다");
+        assertThatThrownBy(() -> collection.status(storeId, posId, DAY.plusDays(1), DAY)).hasMessageContaining("쿠폰 사용 조회 기간");
     }
     @Test void sameExternalEventReplayIsIgnoredByUniqueKey() throws Exception {
         Long order=order(DAY,5000);

@@ -138,6 +138,16 @@ public class CouponPosPluginService {
             }
             boolean recorded = redemptionRepository.insertUse(ref.storeId(), ref.integrationId(), EVENT_PREFIX + orderId,
                     coupon.getPosCouponCode(), coupon.getId(), hold.discountAmount(), request.orderAmount(), now);
+            if (!recorded) {
+                var existing = redemptionRepository.findUseEvent(ref.storeId(), ref.integrationId(), EVENT_PREFIX + orderId)
+                        .orElseThrow(() -> new CouponException(HttpStatus.CONFLICT, "COUPON_EVENT_CONFLICT", "같은 주문의 쿠폰 사용 기록을 확인할 수 없어요"));
+                if (!"USE".equals(existing.eventType()) || !coupon.getId().equals(existing.couponId())
+                        || !coupon.getPosCouponCode().equals(existing.posCouponCode())
+                        || existing.discountAmount().compareTo(hold.discountAmount()) != 0
+                        || existing.orderAmount() == null || existing.orderAmount().compareTo(request.orderAmount()) != 0) {
+                    throw new CouponException(HttpStatus.CONFLICT, "COUPON_EVENT_CONFLICT", "같은 주문에 다른 쿠폰 사용 기록이 있어요");
+                }
+            }
             if (hold.usedOrderId() == null) {
                 holdRepository.markUsed(hold.id(), orderId);
             }
