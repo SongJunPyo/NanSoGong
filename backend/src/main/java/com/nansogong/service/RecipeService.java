@@ -4,14 +4,18 @@ import com.nansogong.dto.InventoryItemResponse;
 import com.nansogong.dto.OptionQty;
 import com.nansogong.dto.RecipeResponse;
 import com.nansogong.dto.RecipeSaveRequest;
+import com.nansogong.dto.RecipeVersionDetail;
+import com.nansogong.dto.RecipeVersionSummary;
 import com.nansogong.model.Menu;
 import com.nansogong.model.RecipeAppliesTo;
 import com.nansogong.model.RecipeItem;
 import com.nansogong.model.RecipeSource;
+import com.nansogong.model.RecipeVersion;
 import com.nansogong.model.SalesOrderType;
 import com.nansogong.model.SuggestionType;
 import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.RecipeItemRepository;
+import com.nansogong.repository.RecipeVersionRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
@@ -45,6 +49,7 @@ public class RecipeService {
     private final InventoryItemService inventoryItemService;   // 품목(준표) 은 service 로만 부른다
     private final MenuRepository menuRepository;
     private final RecipeItemRepository recipeItemRepository;
+    private final RecipeVersionRepository recipeVersionRepository;
     private final AgentSuggestionService agentSuggestionService;   // 제안(에이전트)은 service 로만 확인한다
     // 기본 레시피를 저장하면 재고 운영 기준을 다시 계산한다 (재고 쪽 계약 refreshAfterCommit, #327 후속).
     // 기준 산정이 이 서비스(baseUsageByMenu)를 불러서 쓰므로 ObjectProvider 로 꺼낸다 (발주 거래처 저장과 같은 방식)
@@ -63,6 +68,28 @@ public class RecipeService {
         storeService.checkOwner(memberId, storeId);
         findMenu(storeId, menuId);
         return toResponse(storeId, menuId, recipeItemRepository.findByMenuIdAndValidToIsNull(menuId));
+    }
+
+    /** 에이전트 도메인용 저장 버전 목록. 호출자는 매장 접근 권한을 확인한다. */
+    @Transactional(readOnly = true)
+    public List<RecipeVersionSummary> versionsOf(Long storeId, Long menuId, Instant from, Instant to) {
+        Menu menu = findMenu(storeId, menuId);
+        if (from == null || to == null || from.isAfter(to)) {
+            throw new IllegalArgumentException("레시피 버전 조회 기간이 올바르지 않습니다");
+        }
+        return recipeVersionRepository
+                .findByStoreIdAndMenuIdAndSavedAtGreaterThanEqualAndSavedAtLessThanEqualOrderBySavedAtAscIdAsc(
+                        storeId, menuId, from, to)
+                .stream().map(version -> RecipeVersionSummary.from(version, menu.getMenuType())).toList();
+    }
+
+    /** 에이전트 도메인용 저장 버전 상세. 빈 옵션 저장이면 items=[] 이다. */
+    @Transactional(readOnly = true)
+    public RecipeVersionDetail versionOf(Long storeId, Long versionId) {
+        RecipeVersion version = recipeVersionRepository.findByIdAndStoreId(versionId, storeId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "레시피 버전을 찾을 수 없습니다"));
+        return RecipeVersionDetail.from(version,
+                recipeItemRepository.findByStoreIdAndRecipeVersionIdOrderByIdAsc(storeId, versionId));
     }
 
     /**
@@ -143,12 +170,14 @@ public class RecipeService {
                 .toList());
 
         Instant now = Instant.now();   // 잠금을 얻은 뒤의 시각 → 뒤에 저장한 쪽이 항상 더 늦은 시각
+        RecipeVersion version = recipeVersionRepository.save(RecipeVersion.create(storeId, menuId, now, suggestionId));
         // 첫 레시피(닫힌 행도 없음)면 그 전 판매에도 적용한다. 메뉴 행을 잠근 뒤라 동시에 저장해도 첫 레시피는 하나다
         Instant validFrom = recipeItemRepository.existsByMenuId(menuId) ? now : FIRST_RECIPE_FROM;
         recipeItemRepository.findByMenuIdAndValidToIsNull(menuId).forEach(old -> old.close(now));   // 지금 레시피 닫기
         List<RecipeItem> created = lines.stream()
                 .map(line -> RecipeItem.create(storeId, menuId, line.itemId(), line.quantity(),
-                        line.appliesTo() == null ? RecipeAppliesTo.ALL : line.appliesTo(), RecipeSource.OWNER, validFrom, suggestionId))
+                        line.appliesTo() == null ? RecipeAppliesTo.ALL : line.appliesTo(), RecipeSource.OWNER,
+                        validFrom, suggestionId, version.getId()))
                 .toList();
         recipeItemRepository.saveAll(created);
         if (!menu.isOption()) {

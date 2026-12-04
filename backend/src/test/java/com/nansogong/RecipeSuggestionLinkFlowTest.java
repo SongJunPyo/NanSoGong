@@ -10,6 +10,7 @@ import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.StoreRepository;
 import com.nansogong.repository.SuggestionRepository;
+import com.nansogong.service.RecipeService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,6 +27,7 @@ import org.springframework.web.context.WebApplicationContext;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
@@ -50,6 +52,7 @@ class RecipeSuggestionLinkFlowTest {
     @Autowired StoreRepository storeRepository;
     @Autowired MenuRepository menuRepository;
     @Autowired SuggestionRepository suggestionRepository;
+    @Autowired RecipeService recipeService;
     @Autowired JdbcTemplate jdbc;
     @Autowired EntityManager entityManager;
 
@@ -76,6 +79,11 @@ class RecipeSuggestionLinkFlowTest {
                 .andExpect(jsonPath("$.items[0].suggestionId").value(draft))
                 .andExpect(jsonPath("$.items[0].source").value("OWNER"));       // 줄마다 출처는 지금은 항상 OWNER (#78)
         assertThat(openRows(latteId)).containsExactly(draft);
+        var versions = recipeService.versionsOf(storeId, latteId, Instant.EPOCH, Instant.now().plusSeconds(1));
+        assertThat(versions).singleElement().satisfies(version -> {
+            assertThat(version.suggestionId()).isEqualTo(draft);
+            assertThat(recipeService.versionOf(storeId, version.versionId()).items()).hasSize(1);
+        });
     }
 
     @Test
