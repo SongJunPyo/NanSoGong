@@ -2,7 +2,10 @@ import { request } from './client.js'
 import { createHomeApi } from './home-server.js'
 import { createHomeLocalEventsApi } from './home-local.js'
 
-export const { getHomeOverview, getHomeBriefing, getHomeCalendar, getHomeCalendarMonth } = createHomeApi(request)
+export const {
+  getHomeOverview, getHomeBriefing, getHomeCalendar, getHomeCalendarMonth,
+  startHomeAnalysis, getHomeAnalysisJob, getHomeSuggestions,
+} = createHomeApi(request)
 export const { getLocalHomeEvents, addLocalHomeEvent } = createHomeLocalEventsApi()
 
 // 운영을 종료한 프로모션처럼 기간이 줄어든 일정 (매장별 · 일정 id → 새 종료일)

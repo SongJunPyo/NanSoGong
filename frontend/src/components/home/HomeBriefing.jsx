@@ -4,6 +4,8 @@ import { ChevronRight, LoaderCircle, RefreshCw } from 'lucide-react'
 import { Skeleton } from '@/components/ui/loading'
 import { Sheet } from '@/components/ui/sheet'
 import HomeBriefingCard from './HomeBriefingCard'
+import HomeAiAnalysis from './HomeAiAnalysis'
+import { suggestionTypes } from '@/features/home/homeAnalysisModel'
 import { homeTimestamp } from '@/features/home/homeModel'
 import { formatCalendarDate } from '@/utils/format'
 
@@ -48,8 +50,8 @@ function ReceivingList({ page, pending, error, fetchedAt, onPage }) {
   </div>
 }
 
-/** 기존 카드 배치를 유지하며 재고와 미입고 발주의 현재 현황을 조회한다. */
-export default function HomeBriefing({ query, onInventoryPage, onReceivingPage }) {
+/** 기존 카드 배치를 유지하며 재고와 미입고 발주의 현재 현황을 조회한다. analysis = useHomeAnalysis (AI 운영 분석, #368) */
+export default function HomeBriefing({ query, analysis, onInventoryPage, onReceivingPage }) {
   const [refreshFeedback, setRefreshFeedback] = useState('')
   const [panel, setPanel] = useState(null)
   const data = query.isError ? null : query.data
@@ -84,7 +86,6 @@ export default function HomeBriefing({ query, onInventoryPage, onReceivingPage }
     <div className="flex items-start gap-2">
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
         <h2 id="home-briefing-title" className="text-h2 font-bold text-ink">우리 매장 현황</h2>
-        <span title="AI 브리핑 연결 준비 중" className="rounded-md bg-woori-tint px-2 py-1 text-[12px] font-bold text-woori-deep">AI 준비 중</span>
         <span className="num rounded-md bg-woori-tint px-2 py-1 text-[13px] leading-none font-bold text-woori-deep">{countLabel}</span>
       </div>
       <button type="button" onClick={() => setPanel('all')} className="-mt-1 -mr-2 ml-auto inline-flex min-h-11 shrink-0 items-center px-2 text-label font-bold text-woori-deep">전체 보기 ›</button>
@@ -93,12 +94,13 @@ export default function HomeBriefing({ query, onInventoryPage, onReceivingPage }
       <button type="button" disabled={refreshing} onClick={refresh} className="inline-flex min-h-11 items-center gap-1 text-caption font-bold text-woori-deep disabled:opacity-50"><RefreshCw size={14} aria-hidden="true" className={refreshing ? 'animate-spin' : ''} />{refreshing ? '새로고침 중' : '새로고침'}</button>
     </div>
     {refreshNotice}
+    {analysis && <HomeAiAnalysis analysis={analysis} compact suggestionTypes={suggestionTypes(data?.suggestions?.available ? data.suggestions.data : null)} />}
     <InventoryCards {...inventoryProps} compact onMore={() => setPanel('all')} />
     <ul aria-label="추가로 확인할 일" className="flex flex-col divide-y divide-line rounded-card border border-line bg-white px-4">
       <li><button type="button" onClick={() => setPanel('receiving')} disabled={!receiving} className="flex min-h-14 w-full items-center gap-2 text-left text-label disabled:opacity-60"><span className="min-w-0 flex-1 font-medium text-ink">미입고 발주 확인</span><span className="num shrink-0 font-bold text-woori-deep">{receiving ? `${receiving.totalElements}건` : query.isPending ? '확인 중' : '확인 불가'}</span><ChevronRight size={16} aria-hidden="true" className="shrink-0 text-woori-deep" /></button>{receivingError && <p role="alert" className="pb-3 text-caption text-danger">{receivingError}</p>}</li>
       <li><div aria-disabled="true" className="flex min-h-14 items-center gap-2 text-label"><span className="min-w-0 flex-1 font-medium text-ink">프로모션 승인</span><span className="shrink-0 text-caption text-ink-sub">연결 준비 중</span></div></li>
     </ul>
-    <p className="mt-auto text-[11px] text-ink-sub">재고 기록 기준 · 미입고 발주는 현재 기준이에요. AI 브리핑·운영 제안은 연결 준비 중이에요.</p>
+    <p className="mt-auto text-[11px] text-ink-sub">재고 기록 기준 · 미입고 발주는 현재 기준이에요. AI 운영 분석은 참고용이며 발주 · 쿠폰은 각 화면에서 확인한 뒤 결정해요.</p>
     <Sheet open={panel !== null} onOpenChange={closePanel} title={panel === 'receiving' ? '미입고 발주 확인' : '우리 매장 현황 전체 보기'} description="재고 기록과 현재 미입고 발주를 확인해요. 실제 도착 여부는 입고 시 확인해 주세요." footer={<button type="button" disabled={refreshing} onClick={refresh} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-input border border-woori-deep text-label font-bold text-woori-deep disabled:opacity-50"><RefreshCw size={16} aria-hidden="true" className={refreshing ? 'animate-spin' : ''} />{refreshing ? '새로고침 중' : '새로고침'}</button>}>
       <div className="flex flex-col gap-4 pb-4">
         {refreshNotice}
