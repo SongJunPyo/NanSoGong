@@ -122,6 +122,28 @@ def test_trends_are_posted_with_keywords_and_kept_as_received():
     assert trends.available is False and trends.model_dump(mode="json") == body   # 조회 못 함도 200 으로 온다
 
 
+# 무거운 조회는 응답을 60초까지 기다린다 (공용 DB 집계 · Spring 이 외부 API 를 기다림). 연결 제한은 10초 그대로다.
+# 홈 분석 맥락이 기본 10초로 남아 날씨 · 공휴일 조회 중에 ReadTimeout 이 났다
+LONG_READ_CALLS = [
+    ("get_recipe_context", (7,), "/internal/ai-jobs/7/recipe-context"),
+    ("get_menu_improve_context", (7,), "/internal/ai-jobs/7/menu-improve-context"),
+    ("get_trends", (7, ["뱅쇼"]), "/internal/ai-jobs/7/trends"),
+    ("get_purchase_context", (7,), "/internal/ai-jobs/7/purchase-context"),
+    ("get_home_analysis_context", (7,), "/internal/ai-jobs/7/home-analysis-context"),
+]
+
+
+@pytest.mark.parametrize("method, args, path", LONG_READ_CALLS)
+def test_heavy_reads_wait_longer_for_response(method, args, path):
+    client, seen = client_with(answer(status=500))      # 응답 모양과 상관없이 보낸 요청의 제한 시간만 본다
+
+    with pytest.raises(httpx.HTTPStatusError):
+        getattr(client, method)(*args)
+
+    assert seen[0].url.path == path
+    assert seen[0].extensions["timeout"] == {"connect": 10.0, "read": 60.0, "write": 10.0, "pool": 10.0}
+
+
 def test_every_call_sends_internal_token_under_job_path():
     client, seen = client_with(answer(body=CONTEXT_JSON))
 
