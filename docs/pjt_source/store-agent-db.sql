@@ -20,7 +20,7 @@
 --    - V202612011150__add_demand_forecast_data_as_of.sql        demand_forecast data_as_of 칸 · UQ 변경 → demand_forecast 표 안에 반영
 --    - V202612011400__add_menu_improve_suggest.sql              menu_setting 그룹별 목표 원가율 · ai_job.job_type 에 MENU_IMPROVE_SUGGEST → 각 표 안에 반영
 --    - V202612021200__add_ai_job_result.sql                     ai_job.result (분석 작업 결과) 칸 → ai_job 표 안에 반영
---    - V202612041600__create_agent_analysis_setting.sql         agent_analysis_setting 표 (회원별 매출 AI 분석 꺼 둔 분류) → 파일 끝
+--    - V202612041700__create_agent_analysis_setting.sql         agent_analysis_setting 표 (회원별 매출 AI 분석 꺼 둔 분류) → 파일 끝
 
 -- 🚨 마이그레이션은 머지 후 절대 고치지 않습니다. 표를 바꿀 때는 새 마이그레이션 파일을 추가하고, 이 설계 문서에도 같은 변경을 반영합니다.
 --
@@ -1357,7 +1357,7 @@ COMMENT ON COLUMN menu_setting.created_at IS '생성 시각';
 COMMENT ON COLUMN menu_setting.updated_at IS '수정 시각 (앱에서 갱신)';
 
 -- ----------------------------------------------------------------------
--- agent_analysis_setting: 회원별 매출 AI 분석 설정 (V202612041600, #304)
+-- agent_analysis_setting: 회원별 매출 AI 분석 설정 (V202612041700, #304)
 -- ----------------------------------------------------------------------
 CREATE TABLE agent_analysis_setting (
   agent_analysis_setting_id  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
