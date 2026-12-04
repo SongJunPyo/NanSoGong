@@ -16,7 +16,7 @@
 | 연동 | `Integration…`, `Pos…` | `/api/stores/{storeId}/integrations/**`, `/api/webhooks/tossplace` | UF-03, 04 | 구현-1-7 ~ 1-12, 1-14 |
 | 날씨 | `Weather…` | `/api/stores/{storeId}/weather` | UF-02, 05 | 구현-1-13 |
 | 홈 | `Home…` | `/api/stores/{storeId}/home/**` | UF-05, 06 | 구현-2-1 ~ 2-5 |
-| 쿠폰 | `Coupon…` | `/api/stores/{storeId}/coupons/**` | UF-07, 08 | 구현-2-6 ~ 2-8, 5-6 |
+| 쿠폰 | `Coupon…`, `PosPluginCoupon…` | `/api/stores/{storeId}/coupons/**`, `/api/pos-plugin/coupons/**` (토스 POS 플러그인, #393) | UF-07, 08 | 구현-2-6 ~ 2-8, 5-6 |
 | 매출 · 비용 | `Sales…`, `Expense…` | `/api/stores/{storeId}/sales/**` | UF-17, 18 | 구현-5-1 ~ 5-5 |
 | 메뉴 · 레시피 | `Menu…`, `Recipe…` | `/api/stores/{storeId}/menus/**` | UF-15, 16 | 구현-4-1 ~ 4-5 |
 | 품목 · 재고 | `Inventory…` | `/api/stores/{storeId}/inventory-items/**` | UF-09 ~ 11 | 구현-3-1 ~ 3-8 |
@@ -107,9 +107,11 @@
 | 에이전트 | `AgentSuggestionService.saveOwnerEdit(storeId, baseSuggestionId, SuggestionType, title, summary, payload, evidence, changeReason)` | 사장님이 고친 내용을 새 버전(`OWNER_EDITED` · `PENDING`)으로 저장 (#194). 업무 키를 잠근 뒤 고친 버전이 최신 · 검토 대기 · 보완 필요 · 보류인지, 같은 업무에 승인 버전 · 진행 중 AI 작업이 없는지 확인한다 (아니면 409, 없는 제안 · 다른 매장 · 다른 유형은 404). 결정 전 버전은 대체됨. 매장 권한 · 내용 검증은 부르는 쪽이 한다. **부르는 쪽은 트랜잭션 밖에서** 부른다 (앞에서 읽은 제안이 같은 영속성 컨텍스트에 남지 않게) |
 | 에이전트 | `AgentSuggestionService.checkRegenerable(storeId, suggestionId, SuggestionType)` | 재생성할 수 있는 제안인지 확인하고 그 업무 키를 돌려준다 (쿠폰 #195 · 발주 #400). 없거나 다른 매장 · 다른 유형 404, 최신 버전 · 검토 대기 · 보완 필요 · 보류가 아니면 409. 잠그지 않는다. 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `ApprovalService.lockForDecision(storeId, suggestionId, SuggestionType, ApprovalDecision)` | 업무 키를 잠근 뒤 결정할 수 있는지 확인 (#226) → `Decidable(suggestion, repeated)`. 같은 결정이 이미 끝났으면 `repeated` 에 그 결정. 최신 · 검토 대기 또는 보류가 아니면 409, 승인인데 같은 업무 키에 승인 버전이 있거나 AI 작업이 진행 중이면 409, 없는 제안 · 다른 매장 · 다른 유형은 404. **부르는 쪽 트랜잭션 안에서만**, 그 트랜잭션에서 제안을 처음 읽는 호출이어야 한다 |
-| 에이전트 | `ApprovalService.claimCouponCreates(limit, now)` · `couponCreatesToCheck(checkedBefore, startedBefore, maxChecks, limit)` · `recordScopeCheck` · `succeedExecution` · `failExecution(id, message, now, retryable)` · `markExecutionChecking` · `recordExecutionCheck` · `couponCreateOf(storeId, couponId)` · `retryCouponCreate(storeId, couponId)` · `recheckCouponCreate(storeId, couponId)` | 쿠폰 POS 등록 실행 (#227, 쿠폰 `CouponPosSyncService` 가 부른다) → `ApprovalExecution`(승인한 회원 `approvedBy` 포함). 보낼 실행을 잡아 `RUNNING`(SKIP LOCKED) · 확인할 실행(`CHECKING` 확인 간격 · 횟수, 오래된 `RUNNING` 은 `CHECKING` 으로) · 대조 결과 · 결과 반영(잠근 뒤 아직 `RUNNING` · `CHECKING` 일 때만, 반영했는지 `boolean`) · 조회 · 재시도(다시 보낼 만한 `FAILED` → `PENDING`) · 다시 확인(`CHECKING` 조회 횟수 0). 재시도 · 다시 확인은 부르는 쪽 트랜잭션 안에서만, 안 되면 409 |
+| 에이전트 | `ApprovalService.claimCouponCreates(limit, now)` · `failStuckCouponCreates(startedBefore, limit, message, now)` · `failExpiredCouponCreateWaits(today, limit, message, now)` · `recordScopeCheck` · `succeedExecution` · `failExecution(id, message, now, retryable)` · `markExecutionChecking` · `couponCreateOf(storeId, couponId)` · `retryCouponCreate(storeId, couponId)` | 쿠폰 POS 반영 실행 (#227 · #393, 쿠폰 `CouponPosSyncService` 가 부른다) → `ApprovalExecution`(승인한 회원 `approvedBy` 포함). 확인할 실행을 잡아 `RUNNING`(SKIP LOCKED) · 오래된 `RUNNING` 은 재시도 가능한 `FAILED` 로 · 플러그인 대기(`CHECKING`) 중 운영 기간이 끝난 것은 재시도 불가 `FAILED` 로(둘 다 부르는 쪽 트랜잭션 안에서만) · 대조 결과 · 결과 반영(잠근 뒤 아직 `RUNNING` · `CHECKING` 일 때만, 반영했는지 `boolean`) · 조회 · 재시도(다시 해 볼 만한 `FAILED` → `PENDING`). 재시도는 부르는 쪽 트랜잭션 안에서만, 안 되면 409 |
 | 쿠폰 | `CouponSuggestService.revalidateApproved(memberId, storeId, CouponConditionRequest, couponId)` | 승인한 쿠폰을 보내기 직전 재검증 (#227). `validate` 와 같은 계산에서 이 쿠폰 자신을 진행 쿠폰 · 예산 사용액에서 빼고 `PAST_PERIOD` · `STOCK_CONFLICT` 를 보지 않는다 (레시피 · 재고도 읽지 않는다) |
-| 연동 | `PosCouponClient.register(body, idempotencyKey)` · `find(idempotencyKey)` | POS 쿠폰 등록 · 같은 키 조회 (#227) → `Result(outcome, posCouponId, message)`. `REGISTERED` · `UNSUPPORTED`(422) · `REJECTED`(그 밖의 4xx) · `NOT_FOUND`(조회) · `UNKNOWN`(시간 초과 · 연결 끊김 · 5xx · 읽을 수 없는 응답). 원본 응답은 문장 · 로그에 넣지 않는다 |
+| 연동 | `IntegrationService.findPluginCaller(pluginKey)` | 토스 POS 플러그인(#393)이 보낸 키(`X-Plugin-Key`)의 SHA-256 으로 찾은 연결된(`CONNECTED`) 토스 연동 → `Optional<PosPluginCaller>`(매장 · 연동 · 가맹점 ID). 모르는 키 · 해제 · 오류 상태면 빈 값. `PosPluginKeyFilter` 가 부른다. 요청자가 없어 매장 권한 대신 이 키로 매장을 정한다 |
+| 쿠폰 | `CouponPosSyncService.markPickedUp(storeId, integrationId, today, now)` | 플러그인이 쿠폰을 받아 감 (#393): 그 연동의 플러그인 대기 쿠폰을 보내기 직전 확인을 한 번 더 한 뒤 `SYNCED` · 실행 `SUCCEEDED` (막히면 보내기 직전 확인과 같은 실패). 다른 연동의 쿠폰은 건너뛴다. `CouponPosPluginService` 트랜잭션 안에서만 |
+| 메뉴 | `MenuService.pricesOf(storeId, menuIds)` | 메뉴별 판매가 `Map<menuId, BigDecimal>` (#393 플러그인 쿠폰 정률 할인 기준). 가격 없음 · 삭제 · 없거나 다른 매장 메뉴는 빠진다. 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `ApprovalService.record(storeId, suggestionId, memberId, ApprovalDecision, reason, approvedScope)` · `createCouponExecution(storeId, approvalId, couponId, idempotencyKey, requestBody)` | 결정 기록 · 제안 상태 변경 → `ApprovalRecord` (쿠폰 #226 · 발주 #400) / 쿠폰 POS 등록 실행 요청(`COUPON_CREATE` · `PENDING`, 같은 키면 그 실행 번호). 둘 다 `lockForDecision` 뒤 같은 트랜잭션에서만 |
 | 에이전트 | `AgentSuggestionService.latestDecidedId(storeId, SuggestionType)` | 그 유형에서 가장 최근에 결정된(승인 · 반려) 제안 번호 `Optional<Long>` (#151 쿠폰 제안 업무 키). 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `AgentSuggestionService.latestDecidedId(storeId, SuggestionType, workflowKeyPrefix)` | 업무 키가 그 앞부분으로 시작하는 제안 가운데 가장 최근에 결정된(승인 · 반려) 번호 `Optional<Long>` (#305 발주 제안: 거래처별 업무 키). 매장 권한은 부르는 쪽이 확인한다 |
@@ -489,18 +491,22 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계와 끝내 안 온 수량의 정리
   - 승인은 **현재 조건으로 다시 검증**한다 (조건 검증과 같은 계산). 실패하면 아무것도 저장하지 않고 422 `{ code: COUPON_CONDITION_INVALID, message, validation }`
   - 승인 → 한 트랜잭션에서 `approval`(`approved_scope` = 그 버전 `payload`) · 제안 `APPROVED` · `coupon`(`PENDING` = POS 반영 대기, `conditions` = `payload` + `maxDiscountAmount`, `workflow_key` = 제안의 업무 키) · `execution`(`COUPON_CREATE` · `PENDING`, 키 `COUPON_CREATE:{업무 키}`). 보류 · 반려는 `approval` 과 제안 상태만
   - POS 연동(연결된 `TOSS_PLACE`, 여럿이면 번호가 가장 작은 것)이 없으면 승인은 409 `COUPON_POS_NOT_CONNECTED` (`coupon.integration_id` 필수). 보류 · 반려는 된다
-  - 승인만으로 "발행 완료"가 아니다. POS 등록 · 결과 반영은 아래 "POS 등록"
-- **POS 등록** (#227, UF-07 6 ~ 8 · UF-20): 승인이 만든 실행(`COUPON_CREATE` · `PENDING`)을 **1분마다 도는 작업**(`CouponPosSyncJob` · ShedLock `lockAtMostFor` 12분, `app.coupon.pos-sync-job-enabled`)이 POS 에 보낸다. 승인 요청 안에서 바로 부르지 않는다 (실패 · 재시도 경로를 하나로).
-  - 실행을 잡아 `RUNNING` 으로 커밋한 뒤 POS 를 부르고(`Idempotency-Key` = `execution.idempotency_key`), 결과는 다른 트랜잭션에서 반영한다. 외부 호출 동안 DB 를 잠그지 않는다
-  - 보내기 직전 확인 (UF-19): ① 운영 기간이 지나지 않았는지 ② **승인 때와 같은 현재 조건 재검증**(`CouponSuggestService.revalidateApproved` — 대상 메뉴 판매 중지 · 삭제, 원가 · 마진, 제외 메뉴 · 시간대, 예산, 다른 쿠폰과 충돌. 이 쿠폰 자신은 진행 쿠폰 · 예산에서 빼고, 시작일이 지난 것 · 재고 충돌은 보지 않는다), 결과는 `execution.scope_check` ③ 쿠폰의 POS 연동이 `CONNECTED` 인지. 아니면 보내지 않고 `FAILED` + 사유. ①② 는 다시 보내도 같아 재시도 불가(`retryable: false`), ③ 은 연동을 다시 이으면 재시도 가능
-  - 결과: 201 등록 → 쿠폰 `SYNCED` · `pos_coupon_code` · `pos_synced_at`, 실행 `SUCCEEDED` · `external_ref` / 422 → 쿠폰 `UNSUPPORTED`, 실행 `FAILED` / 그 밖의 4xx → `FAILED` · `FAILED` / 시간 초과 · 연결 끊김 · 5xx · 읽을 수 없는 응답 → `CHECKING` · `CHECKING`
-  - `CHECKING` 은 1분 간격(마지막 확인, 없으면 보낸 시각부터)으로 같은 키로 POS 에 조회한다: 있으면 `SYNCED`, 없으면 `FAILED`(재시도 가능). **확인 전에는 다시 등록하지 않는다.** 조회 중 오류도 한 번으로 센다. 10번 조회해도 모르면 자동 확인을 멈추고 "POS 에서 직접 확인"으로 안내한다 (`manualCheckNeeded`). `RUNNING` 인 채로 15분이 지난 실행(호출 중 서버가 멈춤)도 같은 조회로 정리한다 — 한 회차 최대 시간(약 9분) · 작업 잠금(`lockAtMostFor` 12분)보다 길게 잡아 다른 서버가 아직 보내는 중인 실행을 집지 않는다
-  - 결과 반영은 실행 행을 잠근 뒤 아직 `RUNNING` · `CHECKING` 일 때만 한다. 이미 다른 회차 · 서버가 끝낸 실행은 건너뛴다
-  - 다시 확인 (`POST …/coupons/{couponId}/sync-checks`, 202, UF-20 4): 결과 확인 중(`CHECKING`)인 등록의 조회 횟수를 0 으로 돌려 다음 회차에 다시 조회한다. 자동 확인을 멈춘 뒤에도 빠져나올 수 있다. 확인 중이 아니면 409 `COUPON_POS_NOT_CHECKING`
-  - 재시도 (`POST …/coupons/{couponId}/sync-retries`, 202): 다시 보낼 만한 `FAILED` 만, **같은 실행 · 같은 키**로 다시 보낸다 (다음 회차). 아니면 409: `COUPON_POS_CHECKING`(확인 중 → 다시 확인) · `COUPON_POS_ALREADY_SYNCED` · `COUPON_POS_ALREADY_PENDING` · `COUPON_POS_UNSUPPORTED`(POS 미지원) · `COUPON_POS_NOT_RETRYABLE`(기간 만료 · 조건 변경 → 새로 추천)
-  - 4xx 뒤 재시도도 같은 본문 · 같은 키로 보낸다. 실제 POS 가 키별 응답을 저장해 두면 같은 4xx 가 반복될 수 있다 (연동 검증에서 확인할 항목)
-  - 결과 조회 (`GET …/coupons/{couponId}/pos-sync`): 쿠폰 POS 상태 · POS 쿠폰 코드 · 반영 시각 · 실행 상태 · 사유 · 조회 횟수 · 직접 확인 필요 · 재시도 가능(`retryable`) · 다시 확인 가능(`recheckable`)
-  - 실제 토스플레이스의 쿠폰 등록 · 조회 API 는 연동 검증 전이라, 지금은 목업 계약(`mock/mappings/pos.json`: `POST /pos/v1/coupons` · `GET /pos/v1/coupons?idempotencyKey=`)으로 만든다. 다르면 `PosCouponClient` 만 고친다
+  - 승인만으로 "발행 완료"가 아니다. POS 반영은 아래 "POS 반영"
+- **POS 반영** (#227 · #393, UF-07 6 ~ 8 · UF-20): 토스 POS 에는 쿠폰 등록 API 가 없어서, **우리 토스 POS 플러그인(`pos-plugin/`)이 쿠폰을 받아 가는 것**을 POS 반영으로 본다. 손님에게 줄 쿠폰 번호는 만들지 않는다 (UF-07 "역동기화는 고객 채널 배포가 아니다").
+  - 승인이 만든 실행(`COUPON_CREATE` · `PENDING`)을 **1분마다 도는 작업**(`CouponPosSyncJob` · ShedLock `lockAtMostFor` 12분, `app.coupon.pos-sync-job-enabled`)이 보내기 직전 확인을 한다. 승인 요청 안에서 바로 하지 않는다 (실패 · 재시도 경로를 하나로)
+  - 보내기 직전 확인 (UF-19): ① 운영 기간이 지나지 않았는지 ② **승인 때와 같은 현재 조건 재검증**(`CouponSuggestService.revalidateApproved` — 대상 메뉴 판매 중지 · 삭제, 원가 · 마진, 제외 메뉴 · 시간대, 예산, 다른 쿠폰과 충돌. 이 쿠폰 자신은 진행 쿠폰 · 예산에서 빼고, 시작일이 지난 것 · 재고 충돌은 보지 않는다), 결과는 `execution.scope_check` ③ 쿠폰의 POS 연동이 `CONNECTED` 인지. 아니면 `FAILED` + 사유. ①② 는 다시 해도 같아 재시도 불가(`retryable: false`), ③ 은 연동을 다시 이으면 재시도 가능
+  - 통과하면 실행 `CHECKING`(플러그인 대기, 사유 "POS 에서 난소공 플러그인이 쿠폰을 받아 가면 반영돼요"), 쿠폰은 `PENDING`(반영 대기) 그대로. POS 가 꺼져 있으면 켤 때까지 기다린다 (확인 횟수 · 직접 확인 안내 없음)
+  - 플러그인이 쿠폰 목록(`POST /api/pos-plugin/coupons/applicable`)을 부르면 **그 연동의** 플러그인 대기 쿠폰을 보내기 직전 확인(①②③)을 한 번 더 한 뒤(POS 가 꺼져 있던 사이 원가 · 조건이 바뀌었을 수 있다) `SYNCED` · `pos_coupon_code` = `NSG-{couponId}` · `pos_synced_at`, 실행 `SUCCEEDED` · `external_ref` 같은 코드. 막히면 보내기 직전 확인과 같은 `FAILED`. 다른 연동(예: 해제 뒤 다시 연결한 다른 연동)의 쿠폰은 그 POS 에 안 나오므로 바꾸지 않는다. 실행을 잠근 뒤 아직 `CHECKING` 일 때만 바꾼다. 예전 POS 등록 방식에서 `CHECKING` 으로 남은 쿠폰도 같이 정리된다
+  - 확인 중 서버가 멈춰 `RUNNING` 인 채로 15분이 지난 실행은 **실행 · 쿠폰을 한 트랜잭션에서** 재시도 가능한 `FAILED` 로 정리한다 (외부에 보낸 것이 없어 다시 확인하면 된다. 중간에 `CHECKING` = 플러그인 대기로 남지 않게). 작업 잠금(12분)보다 길게 잡아 다른 서버가 아직 확인 중인 실행을 집지 않는다
+  - 플러그인을 기다리는(`CHECKING`) 사이 운영 기간이 끝난 쿠폰은 회차마다 재시도 불가 `FAILED`("POS 플러그인이 받아 가기 전에 운영 기간이 지났어요")로 정리한다. 결과 화면은 반영 대기 동안 5초마다 읽되 약 10분(120번) 뒤 멈춘다
+  - 재시도 (`POST …/coupons/{couponId}/sync-retries`, 202): 다시 해 볼 만한 `FAILED` 만 같은 실행으로 다음 회차에 다시 확인한다. 아니면 409: `COUPON_POS_CHECKING`(플러그인 대기) · `COUPON_POS_ALREADY_SYNCED` · `COUPON_POS_ALREADY_PENDING` · `COUPON_POS_UNSUPPORTED`(예전 방식의 미지원) · `COUPON_POS_NOT_RETRYABLE`(기간 만료 · 조건 변경 → 새로 추천)
+  - 결과 조회 (`GET …/coupons/{couponId}/pos-sync`): 쿠폰 POS 상태 · POS 쿠폰 코드 · 반영 시각 · 실행 상태 · 사유 · 재시도 가능(`retryable`)
+- **POS 플러그인 적용 · 사용 기록** (#393): 플러그인 API `/api/pos-plugin/coupons/**` 의 모양 · 계산은 [계약](../../contracts/pos-plugin/README.md)에 있다.
+  - 인증은 로그인 대신 **연동마다 발급한 키** 헤더 `X-Plugin-Key`(별도 보안 체인 · `PosPluginKeyFilter`). 사장님이 앱(설정 > 연동 관리 > 토스 POS)에서 `POST /api/stores/{storeId}/integrations/{integrationId}/plugin-key` 로 발급하고(응답에만 한 번, DB 에는 SHA-256 `integration.plugin_key_hash`), POS 플러그인 설정 탭에 넣는다. 다시 발급하거나 연결을 해제하면 전 키는 못 쓴다. 매장은 그 키의 연동으로 정하고, 본문 `merchantId` 가 그 연동의 가맹점 ID 와 다르면 403 `PLUGIN_KEY_MISMATCH`
+  - 적용은 **장바구니 + 주문 할인으로 새 주문(`order.add`)을 만들고 장바구니를 비우는** 방식이다. 직원은 주문 목록에서 결제한다. 장바구니 줄 할인 · 결제 중 할인 덧붙이기는 결제 오류 · POS 화면 미반영으로 쓰지 않는다 (2026-12-03 테스트 가맹점 시험, #354)
+  - 쿠폰 1번 = 메뉴 1개 할인. 쓸 수 있는 쿠폰 · 할인액 · 사용 한도(사용 수 + 잡힌 적용 예약 < min(발행 수량, 사용 한도), 사용 수에서는 되돌린 것이 확실한 사용만 뺀다)는 계약을 따른다. 대상 메뉴는 장바구니 상품 이름의 POS 메뉴 연결로 찾는다 (판매 수집과 같은 코드). 직원이 금액 · % 를 넣지 않는다. 장바구니에 다른 할인이 있으면 플러그인이 적용하지 않는다
+  - 적용(`/apply`)은 쿠폰 행을 잠그고 한도 1회분을 5분 동안 예약한다(`coupon_apply_hold`). `/use` 는 예약의 할인액으로 기록하고(플러그인이 보낸 금액을 믿지 않는다), 주문을 못 만들면 `/release` 로 푼다
+  - 사용 기록은 `coupon_redemption` `USE`(`external_event_id` = `plugin-order:{토스 주문 ID}`, 같은 주문은 한 번). `sales_order_id` 는 판매 수집(#352)이 토스 주문을 저장할 때 잇는다. 결제 취소 · 환불(`CANCEL` · `REFUND`)은 웹훅 #353 · #352 와 같이 한다
 - **제안 맥락 · 조건 검증** (Python 쿠폰 제안 그래프용 내부 API, #150): `GET /internal/ai-jobs/{jobId}/coupon-context` · `POST …/coupon-conditions/validate`. 쿠폰 제안(`COUPON_SUGGEST`) · 진행 중 · 요청자가 있는 작업만 (아니면 409). 칸 · 계산식 · 코드는 [계약](../../contracts/coupon-suggest/README.md)에 있다.
   - 맥락 메뉴는 판매 중인 기본 메뉴(삭제 · 판매 중지 제외, 제외 메뉴 포함). 원가는 메뉴 원가 계산(`MenuCostService.getCost`)이 `COMPLETE` 일 때만, 최근 판매는 어제까지 28일을 지금 기본 메뉴 연결로 센다 (하루도 받지 못했으면 null)
   - 사전 점검: 설정 없음 · 목표나 월 예산 없음(`NO_COUPON_SETTINGS`), 제외 메뉴 밖에 원가가 확인된 메뉴가 없음(`COST_UNKNOWN`) · 원가는 있지만 할인 상한이 0 보다 큰 메뉴가 없음(`NO_DISCOUNTABLE_MENU`), 판매를 받지 못함(`NO_SALES_DATA`). 예산은 사전 점검이 아니라 검증의 `OVER_BUDGET` 이 본다
@@ -509,14 +515,14 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계와 끝내 안 온 수량의 정리
   - 마진 기준은 메뉴별 1개당 최대 할인 = (판매가 − 원가) × 50% (`LOW_MARGIN`)
   - 재고 충돌(`STOCK_CONFLICT`)은 대상 메뉴의 지금 레시피 재료 중 재고 상태가 부족(`SHORTAGE`: 0 이거나 발주 검토 기준 이하) · 확인 필요(`CHECK_NEEDED`: 추정 재고 음수)인 재료가 있을 때 메뉴마다 낸다. 상태는 재고 현황 목록과 같은 값이다. 부족은 추정 재고 + 입고 예정(재고 현황의 `incomingQty`)으로 다시 판정해도 부족일 때만 충돌이다 (발주 검토 기준 이하는 발주 주기마다 생겨, 이미 발주한 재료로 승인을 막지 않는다). 확인 필요는 기록이 맞지 않아 입고 예정과 상관없이 충돌이다. 재고를 모르는(`NOT_INITIALIZED`) · 발주 검토 기준이 없는(`NO_THRESHOLD`) 재료, 사용 중지 재료, 레시피가 없는 메뉴는 판단하지 않는다. 할인으로 늘어날 판매량은 보지 않는다. 추천 검증 · 직접 수정 · 승인에서 보고, POS 보내기 직전 재검증에서는 보지 않고 재고도 읽지 않는다 (재고는 판매 · 입고로 수시로 바뀌어, 승인한 쿠폰을 재시도 불가 실패로 만들지 않는다). 재고 현황은 부르는 쪽 트랜잭션과 따로 연 읽기 전용 `REPEATABLE_READ` 트랜잭션에서 읽는다. 추정 재고와 입고 예정을 같은 시점으로 봐서 그 사이 확정된 입고를 두 번 세지 않으려는 것이다 (승인 트랜잭션은 READ COMMITTED 그대로 둔다)
   - 형식 오류(메뉴 · 요일 중복, 할인율 1 ~ 99 밖, 원 미만 할인액, 기간 · 시간 역순)는 400, 내용 문제는 200 + `issues`. 저장하지 않는다
-- 사용자 승인 · POS 반영 · 실제 사용은 각각 다른 상태로 관리한다. POS에 중복 등록하지 않는다.
-- 쿠폰 발행 방식은 POS 역동기화(승인한 쿠폰을 앱에서 POS로 등록)다. POS 지원 범위는 연동 검증에서 확정한다.
-- 승인 후 POS 등록은 **Spring(쿠폰 · 연동)이 실행**한다: `execution`(`COUPON_CREATE`) · 중복 방지 키 · 결과가 불명확하면 `CHECKING` · POS 중복 등록 확인. Python AI는 쿠폰 제안까지만 만든다 (정해진 API 호출이라 AI 판단 · 인증 대기가 없다).
+- 사용자 승인 · POS 반영 · 실제 사용은 각각 다른 상태로 관리한다.
+- 쿠폰 발행 방식은 POS 역동기화다: 승인한 쿠폰을 토스 POS 의 난소공 플러그인이 받아 가 POS 에서 적용한다 (#393).
+- 승인 후 POS 반영은 **Spring(쿠폰 · 연동)이 실행**한다: `execution`(`COUPON_CREATE`) · 보내기 직전 확인 · 플러그인 대기(`CHECKING`). Python AI는 쿠폰 제안까지만 만든다 (정해진 API 호출이라 AI 판단 · 인증 대기가 없다).
 
 - **사용 현황·성과 조회**: 공개 API와 응답은 [쿠폰 성과 조회](backend.md#쿠폰-사용-현황--성과-조회)를 따른다. coupon 행 · coupon_redemption만 직접 읽고, 매장 전체 전후 매출은 기존 매출 service를 사용한다. 조회가 승인 · POS 등록 · 운영 종료나 판매를 변경하지 않는다.
   - 목록은 운영 기간이 조회 기간과 겹치는 쿠폰이며, 운영 예정/중/종료는 한국 오늘과 유효 기간으로 정한다. POS 반영 상태와 구분하고 승인 시각을 생성 시각으로 대신하지 않는다.
   - 수신 장부의 USE 발생일(한국 날짜)을 실적 기간으로 잡고 그 원본을 되돌리는 취소/환불을 조회 기준 시각까지 함께 반영한다. 늦게 도착한 취소도 원 사용일 실적을 바꾼다. 내역 조회는 이벤트 발생일을 기준으로 하므로 집계 기록 수와 다를 수 있다.
-  - 같은 연동·외부 이벤트 재전송은 기존 DB 유일 키로 막는다. 같은 쿠폰·주문에 외부 이벤트가 다른 USE가 여러 개면 금액이 같아도 합치거나 복수 사용으로 확정하지 않는다. 수집 계약 [#239](https://github.com/SongJunPyo/NanSoGong/issues/239) 확정 전까지 INCONSISTENT로 두고 사용 건수·할인액·적용 매출을 null로 반환한다. 원본 이벤트 수와 내역은 보존한다. 금액이 다른 중복, 원본/주문 연결 누락, 다른 쿠폰·연동·POS 코드의 기록도 모순 사유를 표시한다.
+  - 같은 연동·외부 이벤트 재전송은 기존 DB 유일 키로 막는다. 같은 쿠폰·주문에 외부 이벤트가 다른 USE가 여러 개면 금액이 같아도 합치거나 복수 사용으로 확정하지 않는다. 수집 계약 [#239](https://github.com/SongJunPyo/NanSoGong/issues/239) 확정 전까지 INCONSISTENT로 두고 사용 건수·할인액·적용 매출을 null로 반환한다. 원본 이벤트 수와 내역은 보존한다. 금액이 다른 중복, 원본/주문 연결 누락, 다른 쿠폰·연동·POS 코드의 기록도 모순 사유를 표시한다. 단 POS 플러그인 사용 기록(`external_event_id` = `plugin-order:…`, #393)은 토스 주문마다 한 번만 남아 판매 주문 연결(`sales_order_id`) 전에도 주문이 정해진 사용으로 센다 (주문 연결 누락이 아니다).
   - 완전한 원 할인액을 되돌리는 CANCEL은 그 주문 사용·할인·적용 매출을 0으로 만든다. 같은 취소의 재전송은 두 번 빼지 않는다. 취소/환불이 겹치거나 취소 금액이 원본과 다르면 의미를 임의로 정하지 않는다. REFUND의 저장된 음수 할인액은 순액에 반영하되, 남은 사용 여부와 order_amount의 증분/잔액 의미가 확정되기 전에는 사용 건수·적용 매출을 null로 둔다.
   - 수집 완료 범위·실제/데모 출처가 아직 확인되지 않은 장부이므로 모든 수치는 수신 기록 한정이다. 마지막 수신 시각이나 일반 판매 동기화 시각으로 전체 수집 완료를 판단하지 않는다. 기록 없음은 null이며, 확보된 정상 기록의 취소 후 실제 0과 구분한다. 발행량·사용률·전환율은 확인 전까지 null이고 발행 계획 수량·사용 한도를 실제 발행량 분모로 대신하지 않는다.
   - 매출 비교의 '중'은 조회 기간과 쿠폰 유효 기간이 겹치는 날 중 한국 어제까지다. 오늘·미래는 제외하되 사용 실적 조회 기간 자체는 바꾸지 않는다. 제외 후 운영일이 없으면 비교 불가다. '전'은 같은 달력 일수의 **쿠폰 시작 직전 기간**이다. 조회 시작이 쿠폰 시작보다 늦어도 비교 기준에 운영일이 들어가지 않도록 이 기준을 유지하고, 기간 사이 간격을 응답에 표시한다. 예) 12/1~31 쿠폰을 12/20~31로 조회하고 한국 오늘이 다음 해 1/1이면 '중'은 12/20~31, '전'은 11/19~30이다.
@@ -649,7 +655,7 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
 5. 해제: `POST /api/stores/{storeId}/integrations/{integrationId}/disconnect` → 200. 내 매장의 토스 연동만 (다른 매장 연동 번호는 404, 다른 종류는 400 `INTEGRATION_NOT_TOSS_PLACE`). `status` = `DISCONNECTED`, `disconnected_at` 을 남긴다. 행 · 지난 판매 · POS 메뉴 연결은 지우지 않는다. 이미 해제했으면 그대로 200.
    - 해제하면 POS 메뉴 정기 불러오기 · [판매 수집 완료일](#판매-수집-완료일) 계산에서 빠진다.
 6. 화면: 설정 > 연동 관리(`/settings/integrations`)의 토스 POS 카드. 해제하지 않은 연동이 없으면 가맹점 ID 를 넣어 연결하고, 연결되면 POS 메뉴 연결 화면으로 이어 준다. 연결돼 있으면 상태 · 가맹점 ID · 최근 동기화와 해제 버튼을 보여 준다.
-7. 토스 호출은 `tossPlaceRestClient` 다 (주소 `app.external.tossplace-base-url`, 키 `TOSSPLACE_ACCESS_KEY` · `TOSSPLACE_ACCESS_SECRET`). 로컬은 목업이고 목업에는 가짜 키만 보낸다. POS 메뉴 불러오기도 이 클라이언트를 쓴다 (#344). 시뮬레이터용 `posRestClient`(쿠폰)는 따로 두고, 기능마다 토스로 옮긴 뒤(#352 판매, 쿠폰) 없앤다.
+7. 토스 호출은 `tossPlaceRestClient` 다 (주소 `app.external.tossplace-base-url`, 키 `TOSSPLACE_ACCESS_KEY` · `TOSSPLACE_ACCESS_SECRET`). 로컬은 목업이고 목업에는 가짜 키만 보낸다. POS 메뉴 불러오기도 이 클라이언트를 쓴다 (#344). 시뮬레이터용 `posRestClient`는 연결 상태 확인(`/api/ping`)에만 남기고, 판매도 토스로 옮긴 뒤(#352) 없앤다. 쿠폰은 POS 플러그인으로 옮겼다 (#393).
 
 ## POS 메뉴 연결
 

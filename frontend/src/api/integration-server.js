@@ -1,5 +1,5 @@
 /**
- * 연동 목록 · 토스 POS 연결 · 해제(UF-03, #351) · POS 메뉴 연결의 HTTP 계약 (UF-04 5 · 6단계, #155).
+ * 연동 목록 · 토스 POS 연결 · 해제(UF-03, #351) · 토스 POS 플러그인 키 발급(#393) · POS 메뉴 연결의 HTTP 계약 (UF-04 5 · 6단계, #155).
  * POS 메뉴 연결은 연동(POS 계정)마다 따로 있다: 주소에 integrationId 가 들어간다 (domain.md POS 메뉴 연결).
  */
 export function createIntegrationApi(request) {
@@ -16,6 +16,9 @@ export function createIntegrationApi(request) {
       request(`${store(storeId)}/integrations/toss-place`, { method: 'POST', body: JSON.stringify({ merchantId }) }),
     disconnectIntegration: (storeId, integrationId) =>
       request(`${store(storeId)}/integrations/${encodeURIComponent(integrationId)}/disconnect`, { method: 'POST' }),
+    /** 키 원문은 이 응답에만 한 번 나온다. 다시 발급하면 전 키는 바로 못 쓴다 */
+    issuePluginKey: (storeId, integrationId) =>
+      request(`${store(storeId)}/integrations/${encodeURIComponent(integrationId)}/plugin-key`, { method: 'POST' }),
     syncPosMenus: (storeId, integrationId) => request(`${mappings(storeId, integrationId)}/sync`, { method: 'POST' }),
     getPosMenuMappings: (storeId, integrationId, { status = null, page = 0, size = 50, signal } = {}) => {
       const params = new URLSearchParams({ page, size })

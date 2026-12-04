@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
@@ -30,24 +31,25 @@ public interface ExecutionRepository extends JpaRepository<Execution, Long> {
             """, nativeQuery = true)
     List<Execution> lockPendingCouponCreates(@Param("limit") int limit);
 
-    /**
-     * 결과를 확인할 쿠폰 POS 등록을 잠근다:
-     * CHECKING 이고 확인 횟수가 maxChecks 미만이며 마지막 확인(없으면 보낸 시각)이 checkedBefore 보다 이른 것, 또는 RUNNING 인 채로 startedBefore 보다 오래된 것
-     * (POS 호출 중 서버가 멈춤 → 보냈는지 모른다). 방금 결과를 모르게 된 실행은 같은 회차에 바로 조회하지 않고 확인 간격을 둔다
-     */
+    /** 보내기 직전 확인 중 서버가 멈춰 RUNNING 인 채로 startedBefore 보다 오래된 쿠폰 POS 반영을 잠근다 */
     @Query(value = """
             SELECT * FROM execution
-            WHERE operation = 'COUPON_CREATE'
-              AND ((exec_status = 'CHECKING'
-                    AND COALESCE((runtime_context ->> 'checkCount')::int, 0) < :maxChecks
-                    AND COALESCE(last_checked_at, executed_at, created_at) < :checkedBefore)
-                OR (exec_status = 'RUNNING' AND executed_at < :startedBefore))
+            WHERE operation = 'COUPON_CREATE' AND exec_status = 'RUNNING' AND executed_at < :startedBefore
             ORDER BY execution_id
             LIMIT :limit
             FOR UPDATE SKIP LOCKED
             """, nativeQuery = true)
-    List<Execution> lockCouponCreatesToCheck(@Param("checkedBefore") Instant checkedBefore, @Param("startedBefore") Instant startedBefore,
-                                             @Param("maxChecks") int maxChecks, @Param("limit") int limit);
+    List<Execution> lockStuckCouponCreates(@Param("startedBefore") Instant startedBefore, @Param("limit") int limit);
+
+    /** 플러그인을 기다리는(CHECKING) 쿠폰 POS 반영 중 쿠폰 운영 기간이 today 전에 끝난 것을 잠근다 (#393) */
+    @Query(value = """
+            SELECT e.* FROM execution e JOIN coupon c ON c.coupon_id = e.coupon_id
+            WHERE e.operation = 'COUPON_CREATE' AND e.exec_status = 'CHECKING' AND c.valid_to < :today
+            ORDER BY e.execution_id
+            LIMIT :limit
+            FOR UPDATE OF e SKIP LOCKED
+            """, nativeQuery = true)
+    List<Execution> lockExpiredCouponCreateWaits(@Param("today") LocalDate today, @Param("limit") int limit);
 
     @Query(value = "SELECT * FROM execution WHERE execution_id = :id FOR UPDATE", nativeQuery = true)
     Optional<Execution> findByIdForUpdate(@Param("id") Long id);

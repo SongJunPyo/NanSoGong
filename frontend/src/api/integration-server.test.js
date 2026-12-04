@@ -38,9 +38,11 @@ test('토스 POS 연결 · 해제 HTTP 계약', async () => {
   const { api, calls } = setup()
   await api.connectTossPlace(11, '1234567')
   await api.disconnectIntegration(11, 3)
+  await api.issuePluginKey(11, 3)
   assert.deepEqual(calls.map(({ url, options }) => [options.method, url]), [
     ['POST', '/api/stores/11/integrations/toss-place'],
     ['POST', '/api/stores/11/integrations/3/disconnect'],
+    ['POST', '/api/stores/11/integrations/3/plugin-key'],
   ])
   assert.equal(calls[0].options.body, '{"merchantId":"1234567"}')
 })

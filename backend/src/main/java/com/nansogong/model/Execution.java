@@ -134,30 +134,10 @@ public class Execution {
         scopeCheck = result;
     }
 
-    /** 사장님 "다시 확인" (UF-20 4): 조회 횟수를 0 으로 돌려 다음 회차에 다시 조회한다. CHECKING 일 때만 부른다 */
-    public void resetChecks(String message) {
-        Map<String, Object> context = runtimeContext == null ? new HashMap<>() : new HashMap<>(runtimeContext);
-        context.put("checkCount", 0);
-        runtimeContext = context;
-        lastCheckedAt = null;              // 확인 간격은 마지막 확인(없으면 보낸 시각)부터 센다 → 보낸 지 오래라 다음 회차에 바로 조회
-        errorMsg = trim(message);
-    }
-
     /** 결과를 모름 (시간 초과 · 연결 끊김 · 5xx): → CHECKING. 확인 전에는 다시 보내지 않는다 */
     public void markChecking(String message) {
         status = ExecutionStatus.CHECKING;
         errorMsg = trim(message);
-    }
-
-    /** CHECKING 결과 조회를 한 번 했다. 조회 횟수를 돌려준다 */
-    public int recordCheck(Instant now, String message) {
-        int count = checkCount() + 1;
-        Map<String, Object> context = runtimeContext == null ? new HashMap<>() : new HashMap<>(runtimeContext);
-        context.put("checkCount", count);
-        runtimeContext = context;
-        lastCheckedAt = now;
-        errorMsg = trim(message);
-        return count;
     }
 
     public int checkCount() {
