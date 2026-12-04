@@ -306,7 +306,7 @@ class AgentSalesAnalysisFlowTest {
         assertThat(AI.paths).containsExactly("/jobs/sales-staged");
         assertThat(jobId(start(diagnosisInput).andExpect(status().isOk()))).isEqualTo(diagnosis);
         saveResult(diagnosis, result("확인된 변화", "MENU", null)).andExpect(status().isBadRequest());
-        String diagnosisResult = stageResult("[{\"observed\":\"확인된 변화\",\"basis\":\"매출 자료\",\"kind\":\"OBSERVED\"}]", "[]");
+        String diagnosisResult = stageResult("[{\"observed\":\"확인된 변화\",\"basis\":\"매출 자료\",\"kind\":\"OBSERVED\",\"category\":\"SALES_TREND\"}]", "[]");
         saveResult(diagnosis, diagnosisResult).andExpect(status().isOk());
         String actionsInput = actionsInput(diagnosis, "MENU");
         start(actionsInput).andExpect(status().isBadRequest()); // 결과 저장만으로 완료 진단이 되지 않는다.
@@ -317,9 +317,9 @@ class AgentSalesAnalysisFlowTest {
                 .andExpect(jsonPath("$.workflow.diagnosisJobId").value(diagnosis))
                 .andExpect(jsonPath("$.workflow.diagnosisCauses[0].observed").value("확인된 변화"))
                 .andExpect(jsonPath("$.workflow.actionTypes[0]").value("MENU"));
-        saveResult(actions, stageResult("[]", "[{\"type\":\"COUPON\",\"title\":\"선택하지 않은 제안\",\"reason\":\"확인\"}]"))
+        saveResult(actions, stageResult("[]", "[{\"type\":\"COUPON\",\"category\":\"PROMOTION\",\"title\":\"선택하지 않은 제안\",\"reason\":\"확인\"}]"))
                 .andExpect(status().isBadRequest());
-        saveResult(actions, stageResult("[]", "[{\"type\":\"MENU\",\"title\":\"메뉴를 검토해요\",\"reason\":\"진단 참고\"}]"))
+        saveResult(actions, stageResult("[]", "[{\"type\":\"MENU\",\"category\":\"SALES_TREND\",\"title\":\"메뉴를 검토해요\",\"reason\":\"진단 참고\"}]"))
                 .andExpect(status().isOk());
         report(actions, 1, "SUCCEEDED").andExpect(status().isOk());
         user(get(base).param("from", "2026-11-01").param("to", "2026-11-30")
