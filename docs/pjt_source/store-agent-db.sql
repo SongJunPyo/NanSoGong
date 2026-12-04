@@ -22,6 +22,7 @@
 --    - V202612021200__add_ai_job_result.sql                     ai_job.result (분석 작업 결과) 칸 → ai_job 표 안에 반영
 --    - V202612041600__create_recipe_version.sql                 recipe_version 표 → 파일 끝, recipe_item.recipe_version_id 칸 → recipe_item 표 안에 반영
 --    - V202612041700__create_agent_analysis_setting.sql         agent_analysis_setting 표 (회원별 매출 AI 분석 꺼 둔 분류) → 파일 끝
+--    - V202612041915__add_inventory_transaction_item_occurred_index.sql  inventory_transaction (item_id, occurred_at) INCLUDE (qty_delta) 인덱스 → inventory_transaction 표 안에 반영
 
 -- 🚨 마이그레이션은 머지 후 절대 고치지 않습니다. 표를 바꿀 때는 새 마이그레이션 파일을 추가하고, 이 설계 문서에도 같은 변경을 반영합니다.
 --
@@ -740,6 +741,8 @@ CREATE TABLE inventory_transaction (
 CREATE INDEX idx_inventory_transaction_store_occurred ON inventory_transaction (store_id, occurred_at);
 -- 판매 항목별 장부 조회(재료 원가 · 취소 환원)용 (V202611302000)
 CREATE INDEX idx_inventory_transaction_sales_order_item ON inventory_transaction (sales_order_item_id);
+-- 재고 현황의 품목별 변동 합 · 마지막 변동 시각 조회용 (V202612041915)
+CREATE INDEX idx_inventory_transaction_item_occurred ON inventory_transaction (item_id, occurred_at) INCLUDE (qty_delta);
 
 COMMENT ON TABLE inventory_transaction IS '재료별 재고 변동 장부와 판매 원가 사본';
 COMMENT ON COLUMN inventory_transaction.inventory_transaction_id IS '변동 ID';
