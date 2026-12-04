@@ -45,7 +45,7 @@ import java.util.stream.Collectors;
 /**
  * 직접 발주 등록 · 조회 · 줄 잔량 닫기 · 발주 취소 (UF-13 직접 주문 등록, UF-14 미입고 잔량, 구현-3-9 ~ 3-14 중 최소 범위).
  * 사장님이 밖에서 이미 주문한 내용을 남긴다: 발주 REQUESTED · 줄 ORDERED · 결제 UNKNOWN (앱이 결제를 확인하지 않음).
- * 모든 메서드는 맨 앞에서 StoreService.checkOwner 로 내 매장인지 확인한다 (남의 매장이면 403).
+ * 화면용 메서드는 맨 앞에서 StoreService.checkOwner 로 내 매장인지 확인한다 (남의 매장이면 403). 도메인 사이 조회 계약은 부르는 쪽이 확인한다.
  * 품목은 재고 도메인 계약(InventoryItemService.validateSameStore · getItemsByIds)으로만 읽는다.
  *
  * TODO(예외): 공용 BusinessException · GlobalExceptionHandler 가 생기면 ResponseStatusException 을 업무 예외로 바꾼다.
@@ -185,6 +185,15 @@ public class PurchaseOrderService {
                 : purchaseSupplierRepository.findByStoreIdAndIdIn(storeId, supplierIds).stream()
                         .collect(Collectors.toMap(PurchaseSupplier::getId, PurchaseSupplier::getName));
         return orders.map(order -> PurchaseOrderSummaryResponse.of(order, supplierNames.get(order.getSupplierId())));
+    }
+
+    /**
+     * 매장 발주의 마지막 변경 시각 (#412, 홈 AI 분석 자료 변경 판단용). 취소 · 완료된 발주도 포함한다.
+     * 발주가 없으면 null. 읽기만 하며 매장 권한은 부르는 쪽이 확인한다.
+     */
+    @Transactional(readOnly = true)
+    public Instant lastChangedAt(Long storeId) {
+        return purchaseOrderRepository.findLastChangedAt(storeId);
     }
 
     /**

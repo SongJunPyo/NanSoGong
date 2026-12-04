@@ -6,19 +6,24 @@ import com.nansogong.model.InventoryStockCount;
 import com.nansogong.model.ItemType;
 import com.nansogong.model.ItemUnit;
 import com.nansogong.model.Member;
+import com.nansogong.model.PurchaseOrder;
 import com.nansogong.model.PurchaseOrderChannel;
+import com.nansogong.model.PurchaseOrderStatus;
 import com.nansogong.model.PurchaseSupplier;
 import com.nansogong.model.Store;
 import com.nansogong.repository.InventoryItemRepository;
 import com.nansogong.repository.InventoryStockCountRepository;
 import com.nansogong.repository.MemberRepository;
+import com.nansogong.repository.PurchaseOrderRepository;
 import com.nansogong.repository.PurchaseSupplierRepository;
 import com.nansogong.repository.StoreRepository;
+import com.nansogong.service.PurchaseOrderService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
@@ -28,6 +33,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -65,6 +71,8 @@ class PurchaseOrderCloseFlowTest {
     @Autowired InventoryItemRepository inventoryItemRepository;
     @Autowired InventoryStockCountRepository inventoryStockCountRepository;
     @Autowired PurchaseSupplierRepository purchaseSupplierRepository;
+    @Autowired PurchaseOrderRepository purchaseOrderRepository;
+    @Autowired PurchaseOrderService purchaseOrderService;
     @Autowired JdbcTemplate jdbc;
 
     MockMvc mockMvc;
@@ -161,6 +169,11 @@ class PurchaseOrderCloseFlowTest {
         return jdbc.queryForObject("select status from purchase_order where purchase_order_id = ?", String.class, orderId);
     }
 
+    private Instant orderChangedAt(Long orderId) {
+        return jdbc.queryForObject("select updated_at from purchase_order where purchase_order_id = ?",
+                Timestamp.class, orderId).toInstant();
+    }
+
     private String lineStatus(Long lineId) {
         return jdbc.queryForObject("select line_status from purchase_order_item where purchase_order_item_id = ?", String.class, lineId);
     }
@@ -181,6 +194,61 @@ class PurchaseOrderCloseFlowTest {
     }
 
     // ---- 흐름 ----
+
+    @Test
+    void 발주가_없으면_마지막_변경_시각은_null이다() {
+        assertThat(purchaseOrderService.lastChangedAt(storeId)).isNull();
+        assertThat(purchaseOrderService.lastChangedAt(-1L)).isNull();
+    }
+
+    @Test
+    void 마지막_변경_시각은_등록순서가_아닌_매장별_updated_at_최댓값이다() throws Exception {
+        Long first = order(milkId, 1);
+        Long second = order(beanId, 1);
+        Instant latest = t0.plusSeconds(7200);
+        jdbc.update("update purchase_order set updated_at = ? where purchase_order_id = ?", Timestamp.from(latest), first);
+        jdbc.update("update purchase_order set updated_at = ? where purchase_order_id = ?", Timestamp.from(t0), second);
+
+        Long otherStore = newStore(newMember(), 1);
+        Long otherSupplier = purchaseSupplierRepository.saveAndFlush(PurchaseSupplier.manual(otherStore, "다른 거래처")).getId();
+        Long otherOrder = purchaseOrderRepository.saveAndFlush(PurchaseOrder.manual(otherStore, otherSupplier,
+                BigDecimal.ONE, BigDecimal.ZERO, t0, null, null, "test-" + UUID.randomUUID())).getId();
+        assertThat(orderChangedAt(otherOrder)).isAfter(latest);
+
+        assertThat(purchaseOrderService.lastChangedAt(storeId)).isEqualTo(latest);
+        assertThat(purchaseOrderService.lastChangedAt(storeId)).isEqualTo(latest);
+        assertThat(orderChangedAt(first)).isEqualTo(latest); // 조회가 변경 시각을 갱신하지 않는다
+        assertThat(purchaseOrderService.lastChangedAt(otherStore)).isEqualTo(orderChangedAt(otherOrder));
+    }
+
+    @Test
+    void 취소로_미입고_목록에서_빠져도_마지막_변경_시각에_반영한다() throws Exception {
+        Long orderId = order(milkId, 1);
+        jdbc.update("update purchase_order set updated_at = ? where purchase_order_id = ?", Timestamp.from(t0), orderId);
+
+        cancel(orderId, null).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELED"));
+
+        Instant canceledAt = orderChangedAt(orderId);
+        assertThat(canceledAt).isAfter(t0);
+        assertThat(purchaseOrderService.getOrders(memberId, storeId, List.of(PurchaseOrderStatus.REQUESTED), Pageable.unpaged()))
+                .isEmpty();
+        assertThat(purchaseOrderService.lastChangedAt(storeId)).isEqualTo(canceledAt);
+
+        cancel(orderId, null).andExpect(status().isOk());
+        assertThat(purchaseOrderService.lastChangedAt(storeId)).isEqualTo(canceledAt); // 중복 취소는 변경으로 세지 않는다
+    }
+
+    @Test
+    void 입고가_완료된_발주의_상태_변경도_마지막_변경_시각에_반영한다() throws Exception {
+        Long orderId = order(milkId, 1);
+        jdbc.update("update purchase_order set updated_at = ? where purchase_order_id = ?", Timestamp.from(t0), orderId);
+
+        receive(orderId, lineOf(orderId, milkId), 1, 0, 0).andExpect(status().isCreated());
+
+        assertThat(orderStatus(orderId)).isEqualTo("RECEIVED");
+        assertThat(orderChangedAt(orderId)).isAfter(t0);
+        assertThat(purchaseOrderService.lastChangedAt(storeId)).isEqualTo(orderChangedAt(orderId));
+    }
 
     @Test
     void 부분_입고_뒤_잔량을_닫으면_입고_예정에서_빠지고_필요량에_다시_잡힌다() throws Exception {
