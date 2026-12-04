@@ -188,12 +188,17 @@ public class PurchaseOrderService {
     }
 
     /**
-     * 매장 발주의 마지막 변경 시각 (#412, 홈 AI 분석 자료 변경 판단용). 취소 · 완료된 발주도 포함한다.
+     * 매장 발주와 발주 줄의 마지막 변경 시각 (#412, 홈 AI 분석 자료 변경 판단용). 취소 · 완료된 발주도 포함한다.
      * 발주가 없으면 null. 읽기만 하며 매장 권한은 부르는 쪽이 확인한다.
      */
     @Transactional(readOnly = true)
     public Instant lastChangedAt(Long storeId) {
-        return purchaseOrderRepository.findLastChangedAt(storeId);
+        Instant orderAt = purchaseOrderRepository.findLastChangedAt(storeId);
+        Instant lineAt = purchaseOrderItemRepository.findLastChangedAt(storeId);
+        if (orderAt == null) {
+            return lineAt;
+        }
+        return lineAt != null && lineAt.isAfter(orderAt) ? lineAt : orderAt;
     }
 
     /**

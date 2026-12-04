@@ -208,6 +208,7 @@ class PurchaseOrderCloseFlowTest {
         Instant latest = t0.plusSeconds(7200);
         jdbc.update("update purchase_order set updated_at = ? where purchase_order_id = ?", Timestamp.from(latest), first);
         jdbc.update("update purchase_order set updated_at = ? where purchase_order_id = ?", Timestamp.from(t0), second);
+        jdbc.update("update purchase_order_item set updated_at = ? where store_id = ?", Timestamp.from(t0), storeId);
 
         Long otherStore = newStore(newMember(), 1);
         Long otherSupplier = purchaseSupplierRepository.saveAndFlush(PurchaseSupplier.manual(otherStore, "다른 거래처")).getId();
@@ -232,10 +233,11 @@ class PurchaseOrderCloseFlowTest {
         assertThat(canceledAt).isAfter(t0);
         assertThat(purchaseOrderService.getOrders(memberId, storeId, List.of(PurchaseOrderStatus.REQUESTED), Pageable.unpaged()))
                 .isEmpty();
-        assertThat(purchaseOrderService.lastChangedAt(storeId)).isEqualTo(canceledAt);
+        Instant changedAt = purchaseOrderService.lastChangedAt(storeId);
+        assertThat(changedAt).isAfterOrEqualTo(canceledAt);
 
         cancel(orderId, null).andExpect(status().isOk());
-        assertThat(purchaseOrderService.lastChangedAt(storeId)).isEqualTo(canceledAt); // 중복 취소는 변경으로 세지 않는다
+        assertThat(purchaseOrderService.lastChangedAt(storeId)).isEqualTo(changedAt); // 중복 취소는 변경으로 세지 않는다
     }
 
     @Test
@@ -247,7 +249,31 @@ class PurchaseOrderCloseFlowTest {
 
         assertThat(orderStatus(orderId)).isEqualTo("RECEIVED");
         assertThat(orderChangedAt(orderId)).isAfter(t0);
-        assertThat(purchaseOrderService.lastChangedAt(storeId)).isEqualTo(orderChangedAt(orderId));
+        assertThat(purchaseOrderService.lastChangedAt(storeId)).isAfterOrEqualTo(orderChangedAt(orderId));
+    }
+
+    @Test
+    void 품목_하나만_정리해_발주_상태가_같아도_마지막_변경_시각에_반영한다() throws Exception {
+        Long orderId = order(milkId, 2, beanId, 3);
+        Long milkLine = lineOf(orderId, milkId);
+        jdbc.update("update purchase_order set updated_at = ? where purchase_order_id = ?", Timestamp.from(t0), orderId);
+        jdbc.update("update purchase_order_item set updated_at = ? where purchase_order_id = ?", Timestamp.from(t0), orderId);
+        Instant before = purchaseOrderService.lastChangedAt(storeId);
+        int ledgerBefore = ledgerRows();
+
+        close(orderId, milkLine, "품절").andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REQUESTED"));
+
+        assertThat(orderChangedAt(orderId)).isEqualTo(t0); // 발주 행은 갱신되지 않는다
+        Instant lineAt = jdbc.queryForObject("select updated_at from purchase_order_item where purchase_order_item_id = ?",
+                Timestamp.class, milkLine).toInstant();
+        assertThat(purchaseOrderService.lastChangedAt(storeId)).isEqualTo(lineAt).isAfter(before);
+        assertThat(purchaseOrderService.incomingQtyOf(storeId, List.of(milkId, beanId)))
+                .doesNotContainKey(milkId).containsEntry(beanId, new BigDecimal("3000.000"));
+        assertThat(ledgerRows()).isEqualTo(ledgerBefore);
+
+        close(orderId, milkLine, "재요청").andExpect(status().isOk());
+        assertThat(purchaseOrderService.lastChangedAt(storeId)).isEqualTo(lineAt);
     }
 
     @Test
