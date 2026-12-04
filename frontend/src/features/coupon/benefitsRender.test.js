@@ -188,18 +188,35 @@ test('AI 추천은 생성 화면에서 서버 검증 조건을 읽고 최종 승
   } finally { cache.clear() }
 })
 
-test('실제 쿠폰의 미연결 수정·취소는 비활성화하고 시연 쿠폰만 수정 링크를 제공한다', () => {
+test('실제 쿠폰과 시연 쿠폰은 각각 수정 경로를 제공하고 준비 중 문구를 제거한다', () => {
   const cache = client()
   try {
-    const real = render(ManagementActions, cache)
-    assert.match(real, /실제 쿠폰의 수정·취소는 API 연결 준비 중/)
-    assert.equal((real.match(/disabled=""/g) ?? []).length, 2)
+    const Real = () => createElement(ManagementActions, { item: { coupon: { couponId: 88, validTo: '2099-12-31', managementStatus: 'ACTIVE' } } })
+    const real = render(Real, cache)
+    assert.ok(real.includes('href="/benefits/create?couponId=88"'))
+    assert.doesNotMatch(real, /API 연결 준비 중|disabled=""/)
     const record = createCouponPreview({ id: 'editable', draft: initialCouponDraft(), send: { audience: 'ALL', schedule: 'NOW' }, menuNames: [] })
     const Component = () => createElement(ManagementActions, { record })
     const preview = render(Component, cache)
     assert.ok(preview.includes('href="/benefits/create?previewId=editable"'))
     assert.match(preview, /쿠폰 취소/)
     assert.doesNotMatch(preview, /disabled=""/)
+    assert.equal(cache.getMutationCache().getAll().length, 0)
+  } finally { cache.clear() }
+})
+
+test('실제 쿠폰 수정 경로는 관리 API 조건을 채우고 시연 발송 대신 최종 확인으로 연결한다', () => {
+  const cache = client()
+  try {
+    cache.setQueryData(['coupon', 'read', scope.memberId, scope.sessionEpoch, scope.storeId, 'management', '88'], {
+      coupon: { couponId: 88, name: '실제 쿠폰', revision: 1, managementStatus: 'ACTIVE', validFrom: todayDateKey(), validTo: '2099-12-31', issueQty: 20 },
+      conditions: { goal: 'SLOW_HOURS', discountType: 'AMOUNT', discountValue: 700, menuIds: [1], reason: '오후 방문 늘리기' }, history: [],
+    })
+    cache.setQueryData(['coupon', 'agent', scope.memberId, scope.sessionEpoch, scope.storeId, 'settings'], { goal: 'SLOW_HOURS' })
+    cache.setQueryData(menuKey, [{ id: 1, name: '카페라떼', menuType: 'MENU', saleStatus: 'ACTIVE' }])
+    const html = render(CreatePage, cache, '/benefits/create?couponId=88')
+    for (const text of ['쿠폰 조건 수정', '실제 쿠폰', '카페라떼', 'value="700"', '다음 · 수정 내용 확인']) assert.ok(html.includes(text), text)
+    assert.doesNotMatch(html, /화면 시연 · 실제 고객 발송|발송을 완료했습니다/)
     assert.equal(cache.getMutationCache().getAll().length, 0)
   } finally { cache.clear() }
 })

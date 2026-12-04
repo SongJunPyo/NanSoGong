@@ -27,6 +27,9 @@ export function createCouponApi(request) {
     return encodeURIComponent(value)
   }
   return {
+    getManagement: (storeId, couponId, { signal } = {}) => request(`${store(storeId)}/coupons/${id(couponId, '쿠폰을 선택해 주세요.')}/management`, { signal }),
+    reviseCoupon: (storeId, couponId, body, key) => request(`${store(storeId)}/coupons/${id(couponId, '쿠폰을 선택해 주세요.')}/revisions`, { method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(body) }),
+    cancelCoupon: (storeId, couponId) => request(`${store(storeId)}/coupons/${id(couponId, '쿠폰을 선택해 주세요.')}/cancellations`, { method: 'POST' }),
     // ---- 승인한 쿠폰의 POS 반영 (#227 · #393). 서버 작업이 1분마다 확인하고, POS 플러그인이 받아 가면 반영 완료 ----
     getPosSync: (storeId, couponId, { signal } = {}) =>
       request(`${store(storeId)}/coupons/${id(couponId, '조회할 쿠폰을 선택해 주세요.')}/pos-sync`, { signal }),

@@ -60,7 +60,7 @@ function PromotionEdit({ id }) {
   return <EditForm suggestion={s} edit={edit} />
 }
 
-export function EditForm({ suggestion, edit, creation = false, onNext, onCancel }) {
+export function EditForm({ suggestion, edit, creation = false, revision = false, onNext, onCancel }) {
   const menus = useMenus()
   const [form, setForm] = useState(() => formFromPayload(suggestion.payload))
   const [errors, setErrors] = useState({})
@@ -86,7 +86,7 @@ export function EditForm({ suggestion, edit, creation = false, onNext, onCancel 
   return (
     <>
       <Eyebrow>{suggestion.title} · {suggestion.version}번째 버전</Eyebrow>
-      <H1>{creation ? '추천 조건을 확인해 주세요' : '바꾸고 싶은 조건을\n수정하세요'}</H1>
+      <H1>{revision ? '쿠폰 조건 수정' : creation ? '추천 조건을 확인해 주세요' : '바꾸고 싶은 조건을\n수정하세요'}</H1>
       <P tone="mute" small>저장하면 서버가 지금 원가 · 예산 · 진행 중인 쿠폰으로 다시 검증해요. 통과해야 새 버전으로 저장돼요.</P>
 
       <Field label="쿠폰 이름" value={form.name} onChange={(e) => set('name')(e.target.value)} maxLength={100} />
@@ -165,7 +165,7 @@ export function EditForm({ suggestion, edit, creation = false, onNext, onCancel 
       <FieldError text={errors.issueQty ?? errors.usageLimitQty} />
 
       <label className="flex flex-col gap-2">
-        <Label>추천 이유</Label>
+        <Label>{revision ? '쿠폰 운영 목적' : '추천 이유'}</Label>
         <textarea rows={3} maxLength={500} value={form.reason} onChange={(e) => set('reason')(e.target.value)}
           className="w-full rounded-input bg-surface-muted p-4 text-body text-ink outline-none focus:ring-2 focus:ring-woori-blue" />
       </label>
@@ -181,8 +181,8 @@ export function EditForm({ suggestion, edit, creation = false, onNext, onCancel 
 
       {rejected && <Rejected validation={rejected} />}
       {edit.error && !rejected && <p role="alert" className="text-label text-danger">{edit.error.message}</p>}
-      <Button full={!creation} className={creation ? 'self-start' : undefined} onClick={submit} disabled={edit.isPending}>{edit.isPending ? '검증하는 중…' : creation ? '다음' : '이 조건으로 다시 검증하고 저장'}</Button>
-      {creation ? <Button variant="text" full={false} onClick={onCancel}>돌아가기</Button> : <Button variant="outline" to={`/promotions/${suggestion.suggestionId}`}>취소</Button>}
+      <Button full={!creation} className={creation ? 'self-start' : undefined} onClick={submit} disabled={edit.isPending}>{edit.isPending ? '검증하는 중…' : revision ? '다음 · 수정 내용 확인' : creation ? '다음' : '이 조건으로 다시 검증하고 저장'}</Button>
+      {creation || revision ? <Button variant="text" full={false} onClick={onCancel}>돌아가기</Button> : <Button variant="outline" to={`/promotions/${suggestion.suggestionId}`}>취소</Button>}
     </>
   )
 }

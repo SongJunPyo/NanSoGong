@@ -213,7 +213,7 @@ public class CouponPosPluginService {
         LocalDate today = at.toLocalDate();
         List<Coupon> coupons = couponRepository.findByStoreIdAndValidToGreaterThanEqualOrderByValidFromAscIdAsc(ref.storeId(), today).stream()
                 .filter(c -> onlyCouponId == null || c.getId().equals(onlyCouponId))
-                .filter(c -> c.getPosSyncStatus() == CouponPosSyncStatus.SYNCED && c.getIntegrationId().equals(ref.integrationId())
+                .filter(c -> c.isActive() && c.getPosSyncStatus() == CouponPosSyncStatus.SYNCED && c.getIntegrationId().equals(ref.integrationId())
                         && !c.getValidFrom().isAfter(today))
                 .toList();
         if (coupons.isEmpty() || lines.isEmpty()) {

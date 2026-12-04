@@ -99,6 +99,13 @@ public class ApprovalService {
         return ApprovalRecord.from(saved);
     }
 
+    /** 사장님의 직접 쿠폰 등록·변경·종료 확인. AI 제안을 가짜로 만들지 않는다. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ApprovalRecord recordOwnerCoupon(Long storeId, Long memberId, Map<String, Object> scope, String reason) {
+        return ApprovalRecord.from(approvalRepository.save(Approval.create(storeId, null, memberId,
+                ApprovalDecision.APPROVED, reason, scope, Instant.now())));
+    }
+
     /** 쿠폰 POS 등록 실행 요청(COUPON_CREATE · PENDING)을 만든다. 같은 키가 있으면 그 실행 번호를 돌려준다. 실행은 CouponPosSyncService (#227) */
     @Transactional(propagation = Propagation.MANDATORY)
     public Long createCouponExecution(Long storeId, Long approvalId, Long couponId, String idempotencyKey, Map<String, Object> requestBody) {

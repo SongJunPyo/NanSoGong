@@ -193,6 +193,23 @@ export function usePromotions(params) {
   return useQuery(promotionsQueryOptions(couponApi, useCouponReadScope(), params))
 }
 
+export function useCouponManagement(couponId) {
+  const scope = useCouponReadScope()
+  return useQuery({ queryKey: [...couponReadScopeKey(scope), 'management', String(couponId)], queryFn: ({ signal }) => couponHttp.getManagement(scope.storeId, couponId, { signal }), enabled: Boolean(scope.memberId && scope.storeId && couponId), retry: false })
+}
+
+export function useReviseCoupon(couponId) {
+  const scope = useCouponReadScope()
+  const client = useQueryClient()
+  return useMutation({ mutationFn: ({ body, key }) => couponHttp.reviseCoupon(scope.storeId, couponId, body, key), onSettled: () => client.invalidateQueries({ queryKey: couponReadScopeKey(scope) }) })
+}
+
+export function useCancelCoupon(couponId) {
+  const scope = useCouponReadScope()
+  const client = useQueryClient()
+  return useMutation({ mutationFn: () => couponHttp.cancelCoupon(scope.storeId, couponId), onSettled: () => client.invalidateQueries({ queryKey: couponReadScopeKey(scope) }) })
+}
+
 export function usePromotionPerformance(couponId, range) {
   return useQuery(promotionPerformanceQueryOptions(couponApi, useCouponReadScope(), couponId, range))
 }

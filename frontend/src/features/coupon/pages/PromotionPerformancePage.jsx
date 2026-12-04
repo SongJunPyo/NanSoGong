@@ -7,7 +7,7 @@ import BenefitsTabs from '../components/BenefitsTabs'
 import CouponPreview from '../components/CouponPreview'
 import CouponTicketCard, { CouponTicketPlaceholders } from '../components/CouponTicketCard'
 import CouponManagementActions from '../components/CouponManagementActions'
-import CouponPerformancePanel, { CouponQueryError, CouponRedemptionList } from '../components/CouponPerformancePanel'
+import CouponPerformancePanel, { CouponQueryError } from '../components/CouponPerformancePanel'
 import SalesDateRange from '@/features/sales/components/SalesDateRange'
 import { useCouponReadScope, usePromotions } from '../queries'
 import { useCouponPreviews } from '../useCouponPreviews'
@@ -15,7 +15,6 @@ import { benefitText, periodText, scheduleText } from '../promotionModel'
 import { COUPON_PERIOD_STATUSES, COUPON_POS_STATUSES, couponPageAfterShrink } from '../couponReadModel'
 import { couponExpiry, couponPreviewStatus, couponRewardText } from '../couponComposerModel'
 import { todayDateKey } from '@/utils/format'
-import CouponCollectionNotice from '../components/CouponCollectionNotice'
 
 const FILTERS = [{ value: '', label: '전체' }, { value: 'RUNNING', label: '진행 중' }, { value: 'ENDED', label: '기간 종료' }, { value: 'UPCOMING', label: '운영 예정' }]
 const smallAction = 'inline-flex min-h-11 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 text-caption font-bold text-woori-deep hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-woori-blue disabled:opacity-40'
@@ -38,9 +37,10 @@ function CouponManagement() {
   const { records } = useCouponPreviews()
   const [params, setParams] = useState(() => {
     const created = records.find((record) => record.id === state?.createdPreviewId)
+    if (state?.updatedCoupon) return { from: state.updatedCoupon.validFrom, to: state.updatedCoupon.validTo, status: '', page: 0 }
     return created ? { from: created.validFrom, to: created.validTo, status: '', page: 0 } : initialRange()
   })
-  const [selected, setSelected] = useState(null)
+  const [selected, setSelected] = useState(() => state?.updatedCoupon ? `server:${state.updatedCoupon.couponId}` : null)
   const [detail, setDetail] = useState(null)
   const now = new Date()
   const trigger = useRef(null)
@@ -74,9 +74,9 @@ function CouponManagement() {
       <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-h2 font-bold text-ink">쿠폰 성과</h2>{options.length > 0 && <select aria-label="성과를 확인할 쿠폰" value={current?.key ?? ''} onChange={(event) => setSelected(event.target.value)} className="min-h-11 max-w-full rounded-input border border-line bg-white px-3 text-caption text-ink">{options.map((option) => <option key={option.key} value={option.key}>{option.title}</option>)}</select>}</div>
       {current?.item ? <CouponPerformancePanel key={`${current.key}:${params.from}:${params.to}`} couponId={current.item.coupon.couponId} range={params} /> : <p className="rounded-input bg-surface-muted p-6 text-caption leading-relaxed text-ink-sub">{current?.record ? '화면 시연 쿠폰에는 실제 사용 실적이 없어요. 등록된 실제 쿠폰을 선택하면 사용 건수와 운영 전후 매출·주문 변화를 볼 수 있어요.' : '등록된 쿠폰을 선택하면 사용 건수와 운영 전후 변화를 볼 수 있어요.'}</p>}
     </section>
-    <Sheet open={Boolean(opened)} onOpenChange={(open) => { if (!open) close() }} title={opened?.record?.draft.title ?? opened?.item?.coupon.name ?? '쿠폰 상세'} description={opened?.record ? '직접 만든 쿠폰 · 화면 시연' : '쿠폰 조건과 사용 내역을 확인해요.'}>
+    <Sheet open={Boolean(opened)} onOpenChange={(open) => { if (!open) close() }} title={opened?.record?.draft.title ?? opened?.item?.coupon.name ?? '쿠폰 상세'} description={opened?.record ? '직접 만든 쿠폰 · 화면 시연' : '쿠폰 조건을 확인하고 수정·취소할 수 있어요.'}>
       {opened?.record && <><PreviewDetails record={opened.record} /><CouponManagementActions key={opened.key} record={opened.record} /></>}
-      {opened?.item && <div className="space-y-4"><dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 rounded-card bg-surface-muted p-4 text-caption"><dt className="text-ink-sub">할인 내용</dt><dd className="font-bold text-ink">{benefitText(opened.item.conditions)}</dd><dt className="text-ink-sub">기간</dt><dd>{periodText(opened.item.conditions)}</dd><dt className="text-ink-sub">이용 시간</dt><dd>{scheduleText(opened.item.conditions)}</dd><dt className="text-ink-sub">POS 등록</dt><dd>{COUPON_POS_STATUSES[opened.item.coupon.posSyncStatus] ?? '확인 필요'}</dd></dl><CouponManagementActions key={opened.key} /><Link to={`/promotions/coupons/${opened.item.coupon.couponId}`} className={smallAction}>POS 반영 결과<ArrowRight size={15} /></Link><CouponCollectionNotice collection={query.data?.collections?.find((collection) => collection.integrationId === opened.item.integrationId)} /><CouponRedemptionList key={`${opened.key}:${params.from}:${params.to}`} couponId={opened.item.coupon.couponId} range={params} /></div>}
+      {opened?.item && <div className="space-y-4"><dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 rounded-card bg-surface-muted p-4 text-caption"><dt className="text-ink-sub">할인 내용</dt><dd className="font-bold text-ink">{benefitText(opened.item.conditions)}</dd><dt className="text-ink-sub">기간</dt><dd>{periodText(opened.item.conditions)}</dd><dt className="text-ink-sub">이용 시간</dt><dd>{scheduleText(opened.item.conditions)}</dd><dt className="text-ink-sub">POS 등록</dt><dd>{COUPON_POS_STATUSES[opened.item.coupon.posSyncStatus] ?? '확인 필요'}</dd></dl><CouponManagementActions key={opened.key} item={opened.item} onCancelled={close} /><Link to={`/promotions/coupons/${opened.item.coupon.couponId}`} className={smallAction}>POS 반영 결과<ArrowRight size={15} /></Link></div>}
     </Sheet>
   </>
 }

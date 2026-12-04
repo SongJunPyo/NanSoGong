@@ -10,6 +10,7 @@ import { newId } from '@/utils/id'
 import { todayDateKey } from '@/utils/format'
 import { COUPON_PREVIEW_NOTICE, initialCouponDraft, couponDraftErrors, couponExpiry, couponPreviewEditable, couponSendErrors, createCouponPreview } from '../couponComposerModel'
 import CouponSuggestionComposer from '../components/CouponSuggestionComposer'
+import CouponRevisionComposer from '../components/CouponRevisionComposer'
 import CouponPreview from '../components/CouponPreview'
 import CouponContentFields from '../components/CouponContentFields'
 import CouponSendFields from '../components/CouponSendFields'
@@ -22,14 +23,16 @@ export default function CouponCreatePage() {
   const [params] = useSearchParams()
   const suggestionId = params.get('suggestionId')
   const previewId = params.get('previewId')
+  const couponId = params.get('couponId')
   return <Screen title="쿠폰" back={false} tab wide>
     <BenefitsTabs />
-    {scope.memberId && scope.storeId ? <CouponCreation key={`${scope.memberId}:${scope.sessionEpoch}:${scope.storeId}:${suggestionId ?? previewId ?? 'new'}`} suggestionId={suggestionId} previewId={previewId} /> : <p className="rounded-card bg-surface-muted p-5 text-label text-ink-sub">로그인하고 매장을 선택해 주세요.</p>}
+    {scope.memberId && scope.storeId ? <CouponCreation key={`${scope.memberId}:${scope.sessionEpoch}:${scope.storeId}:${suggestionId ?? previewId ?? couponId ?? 'new'}`} suggestionId={suggestionId} previewId={previewId} couponId={couponId} /> : <p className="rounded-card bg-surface-muted p-5 text-label text-ink-sub">로그인하고 매장을 선택해 주세요.</p>}
   </Screen>
 }
 
-function CouponCreation({ suggestionId, previewId }) {
+function CouponCreation({ suggestionId, previewId, couponId }) {
   const { records } = useCouponPreviews()
+  if (couponId) return <CouponRevisionComposer id={couponId} />
   if (suggestionId) return <CouponSuggestionComposer id={suggestionId} />
   const record = records.find((item) => item.id === previewId)
   if (previewId && !couponPreviewEditable(record)) return <div className="space-y-3"><p className="text-label text-ink-sub">수정할 수 있는 시연 쿠폰이 없어요. 새로고침으로 기록이 지워졌거나 기간이 끝났을 수 있어요.</p><Link to="/benefits/performance" className="font-bold text-woori-deep underline">쿠폰 관리로 돌아가기</Link></div>

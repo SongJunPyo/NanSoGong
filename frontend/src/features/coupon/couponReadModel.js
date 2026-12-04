@@ -1,6 +1,6 @@
 import { formatCashflowAmount } from '../../utils/format.js'
 
-export const COUPON_PERIOD_STATUSES = { RUNNING: '진행 중', ENDED: '기간 종료', UPCOMING: '운영 예정' }
+export const COUPON_PERIOD_STATUSES = { RUNNING: '진행 중', ENDED: '기간 종료', UPCOMING: '운영 예정', STOPPED: '취소됨', REPLACED: '수정 전 버전' }
 export const COUPON_POS_STATUSES = { PENDING: 'POS 반영 대기', SYNCED: 'POS 반영 완료', FAILED: 'POS 반영 실패', CHECKING: 'POS 결과 확인 중', UNSUPPORTED: 'POS 등록 미지원' }
 export const COUPON_USAGE_STATUSES = { NO_RECORDS: '수신 기록 없음', RECORDED_ONLY: '수신 기록 한정', PARTIAL: '일부 지표 확인 불가', INCONSISTENT: '기록 확인 필요' }
 export const COUPON_EVENT_TYPES = { USE: '사용', CANCEL: '사용 취소', REFUND: '환불' }

@@ -97,7 +97,7 @@ public class CouponPerformanceService {
             var tree = json.readTree(c.getConditions());
             if (tree.isObject()) { conditions = json.convertValue(tree, new tools.jackson.core.type.TypeReference<>() {}); readable = true; }
         } catch (RuntimeException ignored) { /* 예전 조건은 수치나 권한 판단에 쓰지 않는다. */ }
-        CouponPeriodStatus status = c.getValidFrom().isAfter(today) ? CouponPeriodStatus.UPCOMING
+        CouponPeriodStatus status = !c.isActive() ? CouponPeriodStatus.valueOf(c.getManagementStatus()) : c.getValidFrom().isAfter(today) ? CouponPeriodStatus.UPCOMING
                 : c.getValidTo().isBefore(today) ? CouponPeriodStatus.ENDED : CouponPeriodStatus.RUNNING;
         return new CouponPerformanceItem(CouponResponse.from(c), c.getApprovalId(), c.getIntegrationId(), status,
                 conditions, readable, calculator.calculate(c, records));
@@ -106,7 +106,8 @@ public class CouponPerformanceService {
     private CouponPerformanceResponse.Comparison comparison(Long memberId, Long storeId, Coupon coupon, LocalDate from, LocalDate to, LocalDate today) {
         List<String> limitations = new ArrayList<>(List.of("OBSERVATION_NOT_CAUSAL", "STORE_SALES_NOT_TARGET_MENU_ONLY", "ALL_HOURS_NOT_COUPON_TIME_ONLY"));
         LocalDate start = from.isAfter(coupon.getValidFrom()) ? from : coupon.getValidFrom();
-        LocalDate end = to.isBefore(coupon.getValidTo()) ? to : coupon.getValidTo();
+        LocalDate effectiveTo = coupon.getStoppedAt() == null ? coupon.getValidTo() : LocalDate.ofInstant(coupon.getStoppedAt(), KST).isBefore(coupon.getValidTo()) ? LocalDate.ofInstant(coupon.getStoppedAt(), KST) : coupon.getValidTo();
+        LocalDate end = to.isBefore(effectiveTo) ? to : effectiveTo;
         LocalDate yesterday = today.minusDays(1);
         if (end.isAfter(yesterday)) {
             end = yesterday;
