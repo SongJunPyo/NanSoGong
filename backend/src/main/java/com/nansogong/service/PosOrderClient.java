@@ -50,7 +50,7 @@ public class PosOrderClient {
     }
 
     /**
-     * 결제 내역 변동 시각이 from 이후 · to 이전인 완료 · 취소 주문을 읽는다. from 이 null 이면 처음부터 읽는다.
+     * 결제 내역 변동 시각이 from 이후 · to 이전인 완료 · 취소 주문을 읽는다 (orderStates 로 두 상태만 요청한다). from 이 null 이면 처음부터 읽는다.
      * 다음 페이지에도 같은 범위를 사용한다 (토스는 커서로 이어서 읽을 때 다른 파라미터를 바꾸지 말라고 한다).
      * 주문 하나가 판매 입력으로 바뀌지 않으면 그 주문만 건너뛰고 invalidOrderIds 에 남긴다. 응답 전체 모양이 틀리면 실패한다.
      */
@@ -62,7 +62,8 @@ public class PosOrderClient {
         try {
             body = toss.get().uri(u -> {
                 var uri = u.path("/merchants/{merchantId}/order/orders/by-cursor")
-                        .queryParam("to", to.toString()).queryParam("size", PAGE_SIZE).queryParam("sortOrder", "ASC");
+                        .queryParam("to", to.toString()).queryParam("size", PAGE_SIZE).queryParam("sortOrder", "ASC")
+                        .queryParam("orderStates", "COMPLETED", "CANCELLED");
                 if (from != null) uri.queryParam("from", from.toString());
                 if (cursor != null) uri.queryParam("cursor", cursor);
                 return uri.build(merchantId);
@@ -129,7 +130,8 @@ public class PosOrderClient {
                 BigDecimal discount = BigDecimal.ZERO;
                 JsonNode discounts = line.get("appliedDiscounts");
                 if (discounts == null || !discounts.isArray()) throw invalid();
-                for (JsonNode applied : discounts) discount = discount.add(money(applied, "amount"));
+                // 토스 예시는 줄 할인을 양수, 주문 할인을 음수로 준다. 부호가 바뀌어 와도 같은 뜻이 되게 둘 다 절댓값으로 받는다
+                for (JsonNode applied : discounts) discount = discount.add(money(applied, "amount").abs());
                 parsed.add(new PosOrder.Line(name, name, quantity, status == SalesOrderStatus.CANCELED ? quantity : 0,
                         money(line.get("itemPrice"), "priceValue"), discount, options));
             }

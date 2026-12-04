@@ -50,6 +50,15 @@ class PosOrderClientTest {
     }
 
     @Test
+    void 줄_할인은_부호와_관계없이_할인액으로_받는다() {
+        String positive = order("HERE").replace("\"appliedDiscounts\":[]", "\"appliedDiscounts\":[{\"amount\":300}]");
+        String negative = order("HERE").replace("\"appliedDiscounts\":[]", "\"appliedDiscounts\":[{\"amount\":-300}]");
+
+        assertThat(client.toPosOrder(json.readTree(positive)).items().getFirst().discountAmount()).isEqualByComparingTo("300");
+        assertThat(client.toPosOrder(json.readTree(negative)).items().getFirst().discountAmount()).isEqualByComparingTo("300");
+    }
+
+    @Test
     void 바꾸지_못한_주문만_건너뛰고_나머지는_돌려준다() {
         String empty = """
                 {"id":"O-2","orderState":"CANCELLED","createdAt":"2026-12-01T03:00:00Z",

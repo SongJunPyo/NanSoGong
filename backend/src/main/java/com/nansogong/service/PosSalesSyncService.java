@@ -16,9 +16,12 @@ import java.util.Set;
 
 /**
  * 토스 주문을 끝 페이지까지 저장한 뒤에만 판매 수집 완료일을 기록한다.
- * 조회 범위는 결제 내역 변동 시각 기준으로 (완료일 다음 날 0시, 오늘 0시]. 완료일이 없으면 처음부터 읽는다.
- * 지난 주문의 늦은 취소도 결제 내역 변동 시각이 바뀌므로 이 범위에 들어온다.
- * 바꾸지 못했거나 저장하지 못한 주문이 있어도 나머지 페이지는 끝까지 저장하고, 완료일만 기록하지 않는다.
+ * 조회 범위는 결제 내역 변동 시각 기준으로 [완료일 다음 날 − 7일 0시, 오늘 0시). 완료일이 없으면 처음부터 읽는다.
+ * 결제 취소는 결제 내역 변동 시각을 바꾸므로 범위에 들어온다. 결제는 그대로 두고 주문만 취소하면 이 시각이 바뀌는지
+ * 토스 문서에 없어서, 최근 7일을 겹쳐 다시 읽어 그 안의 주문 취소를 받는다. 다시 받은 주문은 판매 저장이 중복 없이
+ * 늘어난 취소 수량만 반영한다. 7일보다 늦은 주문 취소는 토스 주문 취소 웹훅(#353)으로 받는다.
+ * 판매 입력으로 바꾸지 못한 주문은 다시 받아도 계속 실패하므로 로그만 남기고 완료일을 막지 않는다 (PosOrderClient).
+ * 저장하지 못한 주문이 있으면 나머지 페이지는 끝까지 저장하고, 완료일만 기록하지 않는다 (다음 수집에서 다시 받는다).
  * 다음 페이지를 읽기 전마다 연동 상태를 다시 확인해, 수집 중 해제하면 더 읽지 않는다.
  */
 @Slf4j
@@ -27,6 +30,8 @@ import java.util.Set;
 public class PosSalesSyncService {
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
     private static final int MAX_PAGES = 1000;
+    /** 완료일 앞으로 겹쳐 다시 읽는 날 수 (주문만 늦게 취소된 경우를 받으려고) */
+    private static final int RECHECK_DAYS = 7;
 
     private final IntegrationService integrations;
     private final PosOrderClient orders;
@@ -51,17 +56,18 @@ public class PosSalesSyncService {
         if (complete.filter(day -> !day.isBefore(yesterday)).isPresent()) {
             return;   // 이미 어제까지 받았다
         }
-        Instant from = complete.map(day -> day.plusDays(1).atStartOfDay(KST).toInstant()).orElse(null);
+        Instant from = complete.map(day -> day.plusDays(1).minusDays(RECHECK_DAYS).atStartOfDay(KST).toInstant()).orElse(null);
         Instant to = today.atStartOfDay(KST).toInstant();
         String cursor = null;
         Set<String> seen = new HashSet<>();
         int failed = 0;
+        int skipped = 0;
         for (int page = 0; page < MAX_PAGES; page++) {
             if (page > 0 && !merchantId.equals(collectableMerchantId(storeId, integrationId))) {
                 throw new IllegalStateException("수집 중 POS 연동이 바뀌었습니다");
             }
             PosOrderClient.Page batch = orders.fetch(merchantId, from, to, cursor);
-            failed += batch.invalidOrderIds().size();
+            skipped += batch.invalidOrderIds().size();
             if (!batch.orders().isEmpty()) {
                 failed += sales.saveOrders(storeId, integrationId, batch.orders()).failedOrderIds().size();
             }
@@ -69,6 +75,10 @@ public class PosSalesSyncService {
             if (next == null) {
                 if (failed > 0) {
                     throw new IllegalStateException("판매 주문 " + failed + "건을 저장하지 못해 수집 완료일을 기록하지 않았습니다");
+                }
+                if (skipped > 0) {
+                    log.warn("판매 입력으로 바꾸지 못한 토스 주문 {}건을 빼고 수집 완료: storeId={}, integrationId={}",
+                            skipped, storeId, integrationId);
                 }
                 integrations.recordSalesCompleteThrough(storeId, integrationId, yesterday);
                 return;
