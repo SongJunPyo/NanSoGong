@@ -207,6 +207,20 @@ def test_product_search_is_posted_to_the_same_path_as_lookup():
     assert result.data.products[0].product_id == "P-2001"
 
 
+def test_alternative_supplier_search_sends_supplier_id_in_body():
+    # #422: 대안 쇼핑몰 검색은 같은 주소에 supplierId 만 더한다. 주소 · 기다림은 같다
+    request = {**purchase_example("search.request.json"), "supplierId": 5}
+    lookup_result = purchase_example("result.lookup-product.succeeded.json", "executor")
+    body = {**lookup_result, "type": "SEARCH_PRODUCTS", "data": {"keyword": request["payload"]["keyword"], "products": []}}
+    client, seen = client_with(answer(body=body))
+
+    client.search_products(7, ProductSearchRequest.model_validate(request))
+
+    assert seen[0].url.path == "/internal/ai-jobs/7/purchase-lookups"
+    assert json.loads(seen[0].content) == request
+    assert seen[0].extensions["timeout"]["read"] == 60.0
+
+
 def test_purchase_plan_is_sent_as_contract_and_validation_is_read():
     request = purchase_example("validate.request.json")
     client, seen = client_with(answer(body=purchase_example("validate.invalid.response.json")))
