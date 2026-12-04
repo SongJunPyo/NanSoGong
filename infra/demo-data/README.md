@@ -67,3 +67,10 @@ CROSS JOIN menu m WHERE m.store_id = 1;
 
 - 데모 데이터는 Flyway(`backend/src/main/resources/db/migration`)에 넣지 않습니다. 넣으면 모든 환경 · 테스트에 데모 데이터가 들어갑니다
 - 진짜 개인정보 · 실제 사업자번호를 넣지 않습니다 (목업의 정상 사업자번호를 쓴다: `mock/README.md`)
+
+## 12월 매출 데모 보충
+
+- 기본 `50_sales.sql`은 실행일의 어제까지 최근 1095일을 생성한다. `optional/76_bank_demo_extension.sql`의 12월 31일 범위는 은행 거래 예시이며 판매 주문을 생성하지 않는다.
+- `optional/51_sales_demo_extension.sql`은 기존 세 데모 계정의 데모 POS에 2026-12-03~12-31 주문·판매 줄·결제 기록만 보충한다. 앱과 같은 개발 DB에 연결한 `psql -v ON_ERROR_STOP=1 --single-transaction -f infra/demo-data/optional/51_sales_demo_extension.sql`로 명시적으로 실행한다. 전체 `load.sh`·초기화 SQL은 실행하지 않는다.
+- 이미 데모 주문이 있는 날짜는 건너뛰며 결제도 이번 배치의 주문에만 생성한다. 재실행해도 기존 주문·결제·재고 장부·계좌·수신 완료일을 변경하지 않는다. 추가 쿠폰 사용 이벤트와 재고 장부는 만들지 않는다.
+- 추가 주문의 `raw_payload.demo=true`는 시연 자료다. 미래 데이터가 미리 저장돼도 매출 현황은 서버 현재 시각 이전의 주문·승인·취소만 집계한다. 실제 토스 수집·재고/원가 반영 검증은 별도다.

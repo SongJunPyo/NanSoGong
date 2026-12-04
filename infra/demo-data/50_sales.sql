@@ -7,11 +7,32 @@
 SET TIME ZONE 'Asia/Seoul';
 SELECT setseed(0.20261124);
 
+-- 별도 보충 적재는 날짜만 지정해 같은 생성기를 사용한다. 기본 적재 범위와 난수 순서는 유지한다.
+\if :{?demo_sales_from}
+\else
+SELECT (current_date - 1095)::text AS demo_sales_from \gset
+\endif
+\if :{?demo_sales_through}
+\else
+SELECT (current_date - 1)::text AS demo_sales_through \gset
+\endif
+\if :{?demo_sales_skip_coupon_events}
+\else
+\set demo_sales_skip_coupon_events false
+\endif
+
+
 CREATE TEMP TABLE demo_s AS
 SELECT v.code, s.store_id, i.integration_id AS pos_integration_id
 FROM (VALUES ('A', 'demo-office'), ('B', 'demo-campus'), ('C', 'demo-home')) AS v(code, login_id)
 JOIN member m ON m.login_id = v.login_id JOIN store s ON s.member_id = m.member_id
-JOIN integration i ON i.store_id = s.store_id AND i.provider = 'TOSS_PLACE';
+JOIN integration i ON i.store_id = s.store_id AND i.provider = 'TOSS_PLACE' AND i.auth_ref LIKE 'demo-ref-POS-%';
+
+DO $$ BEGIN
+  IF (SELECT count(*) FROM demo_s) <> 3 THEN
+    RAISE EXCEPTION '세 데모 계정의 POS 연동이 하나씩 준비되어야 합니다';
+  END IF;
+END $$;
 
 -- 공휴일 (주문 수 계산에만 쓴다. 🚨 대체 · 임시 공휴일은 특일 API 로 확인, 2027년 이후에는 추가)
 CREATE TEMP TABLE demo_holiday (d date PRIMARY KEY);
@@ -61,7 +82,12 @@ WITH d AS (
            WHERE sc.store_id = s.store_id
              AND current_date - n >= sc.start_at::date AND current_date - n < sc.end_at::date
            ORDER BY (sc.schedule_type = 'EXAM') DESC LIMIT 1) AS sched
-  FROM demo_s s CROSS JOIN generate_series(1, 1095) AS n
+  FROM demo_s s CROSS JOIN generate_series(current_date - :'demo_sales_through'::date,
+                                           current_date - :'demo_sales_from'::date) AS n
+  WHERE NOT EXISTS (SELECT 1 FROM sales_order old
+                    WHERE old.store_id = s.store_id AND old.integration_id = s.pos_integration_id
+                      AND old.business_date = current_date - n
+                      AND old.external_order_id LIKE s.code || '-' || to_char(current_date - n, 'YYYYMMDD') || '-%')
 )
 SELECT d.*,
        round(
@@ -181,6 +207,7 @@ SELECT o.store_id, o.pos_integration_id, o.external_order_id, o.ordered_at, o.bu
        CASE WHEN o.canceled THEN o.subtotal - o.discount ELSE 0 END,
        o.ordered_at,
        jsonb_build_object(
+         'demo', true,
          'posOrderId', o.external_order_id,
          'orderedAt',  to_char(o.ordered_at, 'YYYY-MM-DD"T"HH24:MI:SS') || '+09:00',
          'orderType',  o.order_type,
@@ -234,12 +261,16 @@ SELECT so.store_id, so.sales_order_id, 'PAY-' || so.external_order_id, p.method,
        CASE WHEN so.status = 'CANCELED' OR p.method = 'CASH' THEN 'NOT_APPLICABLE' ELSE 'PENDING' END,
        NULL, so.received_at, now()
 FROM sales_order so
+JOIN demo_order_final generated ON generated.pos_integration_id = so.integration_id
+                              AND generated.external_order_id = so.external_order_id
 CROSS JOIN LATERAL (
   SELECT CASE WHEN z.r < 0.78 THEN 'CARD' WHEN z.r < 0.95 THEN 'EASY_PAY' ELSE 'CASH' END AS method, z.r_card
   FROM (SELECT random() + 0 * so.sales_order_id AS r, random() + 0 * so.sales_order_id AS r_card) AS z   -- 주문마다 새 난수
 ) AS p
 WHERE so.store_id IN (SELECT store_id FROM demo_s);
 
+\if :demo_sales_skip_coupon_events
+\else
 INSERT INTO coupon_redemption (store_id, integration_id, external_event_id, pos_coupon_code, coupon_id, sales_order_id, event_type,
                                discount_amount, order_amount, occurred_at, received_at, original_coupon_redemption_id,
                                created_at, updated_at)
@@ -248,5 +279,7 @@ SELECT so.store_id, so.integration_id, 'CPN-' || so.external_order_id, o.pos_cou
 FROM demo_order_final o
 JOIN sales_order so ON so.integration_id = o.pos_integration_id AND so.external_order_id = o.external_order_id
 WHERE o.coupon_id IS NOT NULL;
+
+\endif
 
 ANALYZE sales_order; ANALYZE sales_order_item; ANALYZE sales_payment;

@@ -28,30 +28,30 @@ class SalesSummaryServiceTest {
         when(row.getGrossAmount()).thenReturn(BigDecimal.TEN);
         when(row.getDiscountAmount()).thenReturn(BigDecimal.ZERO);
         when(row.getOrderCount()).thenReturn(1L);
-        when(orders.sumByBusinessDate(anyLong(), any(), any())).thenReturn(List.of(row));
+        when(orders.sumByBusinessDate(anyLong(), any(), any(), any())).thenReturn(List.of(row));
         when(orders.findFirstBusinessDate(2L)).thenReturn(day.toString());
     }
 
     @Test void 기본조회는_결제유형평균_집계가_실패해도_영향받지않는다() {
-        when(orders.sumPaymentsByPeriod(anyLong(), any(), any())).thenThrow(new IllegalStateException("payment unavailable"));
-        when(orders.sumByKoreanHour(anyLong(), any(), any())).thenThrow(new IllegalStateException("hour unavailable"));
-        when(orders.countByOrderType(anyLong(), any(), any())).thenThrow(new IllegalStateException("types unavailable"));
+        when(orders.sumPaymentsByPeriod(anyLong(), any(), any(), any())).thenThrow(new IllegalStateException("payment unavailable"));
+        when(orders.sumByKoreanHour(anyLong(), any(), any(), any())).thenThrow(new IllegalStateException("hour unavailable"));
+        when(orders.countByOrderType(anyLong(), any(), any(), any())).thenThrow(new IllegalStateException("types unavailable"));
         var result = service.getSummary(1L, 2L, day, day, SalesGroupBy.DAY, day.minusDays(1), day.minusDays(1));
         assertEquals(BigDecimal.TEN.setScale(0), result.totals().salesAmount());
         assertEquals(1, result.trend().size());
         assertNull(result.overview());
         assertNull(result.payments());
         verify(stores).checkOwner(1L, 2L);
-        verify(orders, never()).sumPaymentsByPeriod(anyLong(), any(), any());
-        verify(orders, never()).sumByKoreanHour(anyLong(), any(), any());
-        verify(orders, never()).countByOrderType(anyLong(), any(), any());
+        verify(orders, never()).sumPaymentsByPeriod(anyLong(), any(), any(), any());
+        verify(orders, never()).sumByKoreanHour(anyLong(), any(), any(), any());
+        verify(orders, never()).countByOrderType(anyLong(), any(), any(), any());
     }
 
     @Test void 기본조회도_시간대가_명시되면_해당추이는_조회한다() {
         var result = service.getSummary(1L, 2L, day, day, SalesGroupBy.HOUR, null, null);
         assertEquals(24, result.trend().size());
-        verify(orders).sumByKoreanHour(2L, day, day);
-        verify(orders, never()).sumPaymentsByPeriod(anyLong(), any(), any());
-        verify(orders, never()).countByOrderType(anyLong(), any(), any());
+        verify(orders).sumByKoreanHour(eq(2L), eq(day), eq(day), any());
+        verify(orders, never()).sumPaymentsByPeriod(anyLong(), any(), any(), any());
+        verify(orders, never()).countByOrderType(anyLong(), any(), any(), any());
     }
 }

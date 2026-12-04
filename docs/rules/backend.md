@@ -318,7 +318,7 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 - 단계별 공개 매출 AI 시작·조회는 `/agent/sales-analysis/staged`를 사용하며 DIAGNOSIS/ACTIONS가 필수다. 이전 Spring의 공통 주소로 단계가 삭제된 통합 유료 요청을 보내지 않는다. 기존 COMBINED 주소는 유지한다.
 - 단계별 매출 AI 접수는 `/jobs/sales-staged`를 써서 이전 API의 입력 삭제를 막는다. 맥락은 `X-Sales-Workflow-Version: 1` 헤더를 검사하고 이전 워커의 요청은 집계 전에 409로 거절한다. COMBINED는 이전 계약을 유지한다.
-- 공개 매출 현황은 `SalesSummaryService.getOverview`로 대시보드 확장 집계를 조회한다. 기존 내부 계약 `getSummary`는 매출·추이·비교만 반환하며 `overview`·`payments`는 null이다. 시간대 추이를 명시하지 않은 내부 조회는 시간대·유형·결제 집계를 실행하지 않는다. 홈·AI·예측의 기존 호출은 이 경량 계약을 유지한다.
+- 공개 매출 현황은 `SalesSummaryService.getOverview`로 대시보드 확장 집계를 조회한다. 요청마다 `Clock`의 현재 시각을 한 번 고정해 모든 집계에 전달하며 미래 주문·승인·취소는 발생 전 합계에 넣지 않는다. 기존 내부 계약 `getSummary`는 매출·추이·비교만 반환하며 `overview`·`payments`는 null이다. 시간대 추이를 명시하지 않은 내부 조회는 시간대·유형·결제 집계를 실행하지 않는다. 홈·AI·예측의 기존 호출은 이 경량 계약을 유지한다.
 
 - `GET /api/stores/{storeId}/sales/summary`의 `payments`는 `{ basis, totals, comparison }`이다. 기존 매출 합계·추이·비교 계약은 유지한다. `basis=STORED_POS_PAYMENT_RECORDS`이며 날짜는 원 주문의 한국 영업일이다. 기준·비교 기간과 매출은 같은 `REPEATABLE_READ` 스냅샷으로 읽는다.
 - `totals`는 `{ status, paymentAmount, refundAmount, recordCount, orderCount, coveredOrderCount }`다. `paymentAmount`는 현재 `APPROVED` 결제 합계, `refundAmount`는 `CANCELED` 결제 합계다. 합계 후 원 단위 반올림한다. 주문·항목의 기본값 `refunded_amount`나 판매 취소액으로 대체하지 않는다. 판매 항목을 조인하지 않으며 주문·결제의 매장을 모두 제한한다.
