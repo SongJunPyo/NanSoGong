@@ -10,6 +10,12 @@ from pydantic import Field
 from app.models.base import CamelModel
 
 
+class TrendKeywordsRequest(CamelModel):
+    """POST /trend-keywords 요청 (contracts/trend-keywords/request.json)."""
+
+    base_date: date                             # 한국 날짜. Spring 이 정해서 보낸다 (최근 2주 = 이 날짜까지 14일)
+
+
 class TrendSource(CamelModel):
     """키워드의 근거 글. url 은 이번 검색 결과에 실제로 있던 주소만 남는다 (코드가 확인)."""
 

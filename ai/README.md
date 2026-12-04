@@ -122,6 +122,11 @@ pytest
 `POST /forecast` (`X-Internal-Token` 필요). Spring 예측 스케줄러가 매장 단위로 부르면 바로 계산해서 돌려준다. 요청 · 응답 모양과 오류 코드는 [contracts/forecast](../contracts/forecast/README.md), 코드는 `app/forecast/`.
 예측기는 서버가 뜰 때 한 번 불러온다. 불러오지 못하면 서버는 그대로 뜨고 `/forecast` 만 503 `FORECAST_NOT_READY` 다.
 
+## 트렌드 키워드 API (Spring → Python)
+
+`POST /trend-keywords` (`X-Internal-Token` 필요). Claude 웹 검색으로 최근 2주 카페 메뉴 · 재료 키워드 1 ~ 4개와 근거 글을 찾아 바로 돌려준다 (`app/trends/`). 몇 분 걸릴 수 있다. 모양 · 오류 코드는 [contracts/trend-keywords](../contracts/trend-keywords/README.md), 규칙은 [docs/rules/ai.md 트렌드 키워드](../docs/rules/ai.md#트렌드-키워드).
+`ANTHROPIC_API_KEY` 가 없으면 서버는 그대로 뜨고 `/trend-keywords` 만 503 `TREND_NOT_READY` 다.
+
 ## AI 작업 저장소 (Postgres `ai` 스키마)
 
 - 표: 작업 등록부(`ai.job`) · 보고 편지함(`ai.job_report`) · LangGraph 체크포인트. 규칙은 [DB 규칙 AI 작업 저장소](../docs/rules/db.md#ai-작업-저장소-ai-스키마)
