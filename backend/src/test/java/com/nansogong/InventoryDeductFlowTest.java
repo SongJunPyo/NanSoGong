@@ -49,9 +49,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -88,6 +90,7 @@ class InventoryDeductFlowTest {
     @Autowired ItemCostRepository itemCostRepository;
     @Autowired SalesOrderRepository salesOrderRepository;
     @Autowired SalesOrderItemRepository salesOrderItemRepository;
+    @Autowired JdbcTemplate jdbc;
 
     static final Instant RECIPE_FROM = Instant.parse("2025-01-01T00:00:00Z");
     static final Instant OPENED = Instant.parse("2026-11-26T00:00:00Z");      // 초기 재고 시각
@@ -186,13 +189,22 @@ class InventoryDeductFlowTest {
 
     /** 주문 1건 저장 → 그 주문의 첫 판매 항목 번호 */
     private Long save(String orderId, SalesOrderStatus status, Line line) {
-        return save(orderId, null, status, line);
+        return save(orderId, null, status, line, ORDERED);
     }
 
     /** 주문 유형을 정해 주문 1건 저장 (null 이면 저장할 때 UNKNOWN) → 그 주문의 첫 판매 항목 번호 */
     private Long save(String orderId, SalesOrderType orderType, SalesOrderStatus status, Line line) {
+        return save(orderId, orderType, status, line, ORDERED);
+    }
+
+    /** 주문 시각을 정해 주문 1건 저장 → 그 주문의 첫 판매 항목 번호 */
+    private Long save(String orderId, SalesOrderStatus status, Line line, Instant orderedAt) {
+        return save(orderId, null, status, line, orderedAt);
+    }
+
+    private Long save(String orderId, SalesOrderType orderType, SalesOrderStatus status, Line line, Instant orderedAt) {
         Instant canceledAt = status == SalesOrderStatus.COMPLETED ? null : CANCELED;
-        salesService.saveOrders(storeId, integrationId, List.of(new PosOrder(orderId, ORDERED, orderType, status,
+        salesService.saveOrders(storeId, integrationId, List.of(new PosOrder(orderId, orderedAt, orderType, status,
                 new BigDecimal("10000"), null, canceledAt, null, Map.of("posOrderId", orderId), List.of(line))));
         SalesOrder order = salesOrderRepository.findByIntegrationIdAndExternalOrderId(integrationId, orderId).orElseThrow();
         return salesOrderItemRepository.findBySalesOrderIdOrderByLineNo(order.getId()).getFirst().getId();
@@ -223,7 +235,62 @@ class InventoryDeductFlowTest {
         return inventoryStockService.getStock(memberId, storeId, itemId, null).estimatedQty();
     }
 
+    /** 판매 항목의 주문 시각을 바꾼다 (시각이 지난 것처럼) */
+    private void orderedAt(Long salesOrderItemId, Instant at) {
+        jdbc.update("update sales_order set ordered_at = ? where sales_order_id = (select sales_order_id from sales_order_item where sales_order_item_id = ?)",
+                java.sql.Timestamp.from(at), salesOrderItemId);
+    }
+
     // ---- 흐름 ----
+
+    @Test
+    void 주문_시각이_미래인_판매는_차감하지_않고_시각이_지나면_한_번만_차감한다() {
+        Long id = save("F-1", SalesOrderStatus.COMPLETED, latte(1, 0), Instant.now().plus(1, ChronoUnit.DAYS));
+
+        job.deductSales();
+        job.deductSales();
+        inventoryDeductService.deductForSale(id);   // 직접 불러도 차감하지 않는다
+
+        assertThat(item(id).getDeductStatus()).isEqualTo(SalesDeductStatus.PENDING);
+        assertThat(ledger(id, InventoryTransactionType.SALE)).isEmpty();
+        assertThat(stock(milkId)).isEqualByComparingTo("10000");
+
+        // 주문 시각을 바로잡으면 같은 작업의 다음 회차에 바로 차감한다
+        orderedAt(id, Instant.now().minus(1, ChronoUnit.MINUTES));
+        job.deductSales();
+        job.deductSales();
+
+        assertThat(item(id).getDeductStatus()).isEqualTo(SalesDeductStatus.DONE);
+        assertThat(ledger(id, InventoryTransactionType.SALE)).hasSize(2);   // 우유 · 원두 한 번씩
+        assertThat(stock(milkId)).isEqualByComparingTo("9800");
+    }
+
+    @Test
+    void 미래_판매가_앞에_쌓여도_뒤의_판매는_차감하고_미래_판매는_그대로_둔다() {
+        Instant tomorrow = Instant.now().plus(1, ChronoUnit.DAYS);
+        List<Long> future = List.of(
+                save("F-2", SalesOrderStatus.COMPLETED, latte(1, 0), tomorrow),
+                save("F-3", SalesOrderStatus.COMPLETED, latte(1, 0), tomorrow),
+                save("F-4", SalesOrderStatus.COMPLETED, latte(1, 0), tomorrow));
+        Long now = save("F-5", SalesOrderStatus.COMPLETED, latte(1, 0));
+        try {
+            // 한 페이지 1건: 미래 판매를 건너 번호 순으로 끝까지 넘겨 본다. 다른 테스트가 남긴 PENDING 이 많으면 여러 회차가 든다
+            for (int i = 0; i < 20 && item(now).getDeductStatus() == SalesDeductStatus.PENDING; i++) {
+                job.deductPending(1);
+            }
+
+            assertThat(item(now).getDeductStatus()).isEqualTo(SalesDeductStatus.DONE);
+            assertThat(future).allSatisfy(id -> {
+                assertThat(item(id).getDeductStatus()).isEqualTo(SalesDeductStatus.PENDING);
+                assertThat(ledger(id, InventoryTransactionType.SALE)).isEmpty();
+            });
+            assertThat(stock(milkId)).isEqualByComparingTo("9800");
+        } finally {
+            // 남은 미래 판매를 정리한다 (다른 테스트의 runJob 이 PENDING 이 남았다고 계속 돌지 않게)
+            future.forEach(id -> orderedAt(id, Instant.now().minus(1, ChronoUnit.MINUTES)));
+            future.forEach(inventoryDeductService::deductForSale);
+        }
+    }
 
     @Test
     void 판매를_저장하고_작업이_돌면_레시피만큼_재고가_줄고_DONE() {

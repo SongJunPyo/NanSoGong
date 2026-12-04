@@ -88,17 +88,25 @@ class PurchaseContext(CamelModel):
     base_date: CalendarDate
     supplier: PurchaseSupplier
     items: list[PurchaseContextItem] = Field(min_length=1)
+    # 사장님이 대안 탐색에 쓰기로 표시한 쇼핑몰 (#422, 작업 거래처는 빠진다). 🚨 Spring 이 아직 주지 않아
+    # 없으면 빈 목록 = 지정 쇼핑몰 없음. 계약 예시는 Spring 구현과 함께 고친다 (계약 README 미정)
+    alternative_suppliers: list[PurchaseSupplier] = []
 
 
 # ---------- Python → Spring: 상품 확인 (응답은 실행기 결과 모양) ----------
 
+# 조회할 거래처 (#422). 없으면 작업의 거래처를 조회한다. None 이면 칸을 보내지 않아 지금 Spring 과 같은 모양이다
+LookupSupplierId = int | None
+
 
 class ProductLookupRequest(CamelModel):
+    supplier_id: LookupSupplierId = Field(default=None, gt=0, exclude_if=lambda v: v is None)
     type: Literal[CommandType.LOOKUP_PRODUCT] = CommandType.LOOKUP_PRODUCT
     payload: LookupProductPayload
 
 
 class ProductSearchRequest(CamelModel):
+    supplier_id: LookupSupplierId = Field(default=None, gt=0, exclude_if=lambda v: v is None)
     type: Literal[CommandType.SEARCH_PRODUCTS] = CommandType.SEARCH_PRODUCTS
     payload: SearchProductsPayload
 

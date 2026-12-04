@@ -47,15 +47,39 @@ public class InventoryDeductService {
      * - DONE 이면 아무것도 하지 않는다 (다시 불러도 한 번만 반영)
      * - 판매가 전부 취소됐으면 장부 없이 DONE
      * - 메뉴가 제외(EXCLUDED)면 SKIPPED, 메뉴 · 옵션 연결이 없거나 레시피가 없거나 사용량이 음수면 NEEDS_FIX (domain.md 17)
+     * - 주문 시각이 지금보다 뒤면 아무것도 하지 않고 지금 상태(PENDING 등)를 그대로 돌려준다 (#345)
      *
      * @return 처리 후 차감 상태
      */
     @Transactional
     public SalesDeductStatus deductForSale(Long salesOrderItemId) {
+        return deduct(salesOrderItemId).status();
+    }
+
+    /** 차감 한 번의 결과. waitUntil = 주문 시각이 아직 오지 않아 아무것도 하지 않았을 때 그 주문 시각 (상태 그대로, 그 뒤 회차에 다시) */
+    public record DeductResult(SalesDeductStatus status, Instant waitUntil) {
+        public boolean waiting() {
+            return waitUntil != null;
+        }
+    }
+
+    /**
+     * {@link #deductForSale} 와 같지만, 주문 시각이 지금보다 뒤인 판매는 차감하지 않고 waitUntil 에 주문 시각을 담아 돌려준다 (#345).
+     * 미래 시각 장부가 미리 생기면 날이 지날 때마다 그날 몫이 빠져 재고가 계속 줄어 보인다. 시각이 지난 뒤 다음 회차에 차감한다
+     */
+    @Transactional
+    public DeductResult deduct(Long salesOrderItemId) {
         SalesDeductTarget target = salesService.getItemForDeduct(salesOrderItemId);
         if (target.deductStatus() == SalesDeductStatus.DONE) {
-            return SalesDeductStatus.DONE;
+            return new DeductResult(SalesDeductStatus.DONE, null);
         }
+        if (target.orderedAt().isAfter(Instant.now())) {
+            return new DeductResult(target.deductStatus(), target.orderedAt());
+        }
+        return new DeductResult(deductNow(target), null);
+    }
+
+    private SalesDeductStatus deductNow(SalesDeductTarget target) {
         if (target.deductQuantity() == 0) {
             return mark(target, SalesDeductStatus.DONE, null);
         }

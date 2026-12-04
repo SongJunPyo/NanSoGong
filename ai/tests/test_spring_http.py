@@ -90,6 +90,8 @@ def test_menu_suggest_context_is_read_from_its_own_path():
 
     assert seen[0].method == "GET"
     assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/menu-suggest-context"
+    # 공용 DB에서 두 기간 판매를 집계하면 기본 10초를 넘을 수 있다. 연결 제한은 유지한다.
+    assert seen[0].extensions["timeout"] == {"connect": 10.0, "read": 60.0, "write": 10.0, "pool": 10.0}
     assert context.sales is None and context.data_gaps == ["SALES_NOT_RECEIVED"]
     assert context.menus[0].category == "커피"
 
@@ -149,6 +151,7 @@ def test_coupon_context_is_read_from_its_own_path():
 
     assert seen[0].method == "GET"
     assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/coupon-context"
+    assert seen[0].extensions["timeout"] == {"connect": 10.0, "read": 60.0, "write": 10.0, "pool": 10.0}  # 공용 DB 에서 10초를 넘는다
     assert context.sales_period.received_days == 28 and len(context.sales_by_hour) == 24
 
 
@@ -160,6 +163,7 @@ def test_coupon_condition_is_sent_as_contract_and_validation_is_read():
 
     assert seen[0].method == "POST"
     assert seen[0].url.path == "/internal/ai-jobs/7/coupon-conditions/validate"
+    assert seen[0].extensions["timeout"]["read"] == 60.0       # 공용 DB 에서 10초를 넘는다
     assert json.loads(seen[0].content) == request          # 칸 이름 camelCase · 금액은 문자열("500")
     assert validation.valid is False and validation.issues[0].code == "LOW_MARGIN"
 
@@ -205,6 +209,20 @@ def test_product_search_is_posted_to_the_same_path_as_lookup():
     assert json.loads(seen[0].content) == request
     assert seen[0].extensions["timeout"]["read"] == 60.0
     assert result.data.products[0].product_id == "P-2001"
+
+
+def test_alternative_supplier_search_sends_supplier_id_in_body():
+    # #422: 대안 쇼핑몰 검색은 같은 주소에 supplierId 만 더한다. 주소 · 기다림은 같다
+    request = {**purchase_example("search.request.json"), "supplierId": 5}
+    lookup_result = purchase_example("result.lookup-product.succeeded.json", "executor")
+    body = {**lookup_result, "type": "SEARCH_PRODUCTS", "data": {"keyword": request["payload"]["keyword"], "products": []}}
+    client, seen = client_with(answer(body=body))
+
+    client.search_products(7, ProductSearchRequest.model_validate(request))
+
+    assert seen[0].url.path == "/internal/ai-jobs/7/purchase-lookups"
+    assert json.loads(seen[0].content) == request
+    assert seen[0].extensions["timeout"]["read"] == 60.0
 
 
 def test_purchase_plan_is_sent_as_contract_and_validation_is_read():
