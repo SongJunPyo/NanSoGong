@@ -358,4 +358,4 @@ prod 서버는 private 서브넷에 있고 SSH(22)를 열지 않는다. 내 PC �
   - ai 스키마 표 변경은 롤백해도 되돌아가지 않는다
 - AI 작업 저장소 준비(계정 · 스키마 · 표) 실패는 CodeDeploy 배포 상세의 ApplicationStart 로그와 CloudWatch `/nansogong/prod/api` 의 `<호스트>-ai-setup` 스트림에서 본다
 - 🚨 AI 를 넣기 전 버전으로 롤백되면 그 버전의 스크립트는 AI 컨테이너를 모르므로 `nansogong-ai-api` · `nansogong-ai-worker` 가 남는다. 앱 서버에 접속해서 `docker rm -f nansogong-ai-api nansogong-ai-worker` 로 지운다
-- t4g.small(2GB) 한 대에 서버(JVM) · AI API(256MB 제한) · AI 워커(384MB 제한)가 함께 뜬다. 메모리가 모자라면(컨테이너가 OOM 으로 재시작) `InstanceType` 을 t4g.medium 으로 올리고 인스턴스 새로 고침
+- t4g.medium(4GB) 한 대에 서버(JVM) · AI API(256MB 제한) · AI 워커(384MB 제한)가 함께 뜬다. `InstanceType` 을 바꾸면 스택 업데이트 뒤 인스턴스 새로 고침으로 교체한다

@@ -113,7 +113,7 @@ Parameters:
     Description: DomainName 용 ACM 인증서 (🚨 버지니아 us-east-1 에서 발급해야 CloudFront 에 붙는다)
   InstanceType:
     Type: String
-    Default: t4g.small                  # Graviton(arm64). 이미지도 arm64 로 빌드한다
+    Default: t4g.medium                 # Graviton(arm64), 4GB. 이미지도 arm64 로 빌드한다
   AsgMinSize:
     Type: Number
     Default: 2                          # 가용 영역마다 1대

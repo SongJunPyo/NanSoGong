@@ -79,7 +79,7 @@ bash "$DEPLOY_DIR/ai-db/init.sh" aws
 # shellcheck disable=SC2046
 docker run --rm --env-file "$AI_ENV_FILE" $(log_opts "$(hostname)-ai-setup") "$AI_IMAGE" python -m app.db.migrate
 
-# 3) AI API 서버 · 워커. 메모리: t4g.small(2GB) 를 서버(JVM) · 운영체제와 나눠 쓴다
+# 3) AI API 서버 · 워커. 메모리: t4g.medium(4GB) 를 서버(JVM) · 운영체제와 나눠 쓴다
 # shellcheck disable=SC2046
 docker run -d --name nansogong-ai-api --restart always \
   --network "$NETWORK" \
