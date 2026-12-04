@@ -15,6 +15,8 @@ import com.nansogong.repository.IntegrationRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -26,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -34,6 +37,8 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.Supplier;
 
 /**
  * 연동 (POS · 공급처 · 금융). 토스 POS 연결 · 해제, POS 확인 · 연결 상태 조회 · 판매 수집 완료일 조회와 기록을 제공한다.
@@ -53,6 +58,12 @@ public class IntegrationService {
     static final String PLUGIN_KEY_PREFIX = "nsg_";
     /** 토스 가맹점 조회의 "앱이 설치돼 있지 않음": 앱 사용을 끔(403) · 없는 가맹점(404) */
     private static final Set<String> NOT_INSTALLED = Set.of("INTEGRATION_TOSS_APP_NOT_ENABLED", "INTEGRATION_TOSS_MERCHANT_NOT_FOUND");
+    static final String MERCHANT_LOCK_PREFIX = "integration:tossplace:merchant-lock:";
+    /** 토스 확인 · 저장 · 연결 직후 메뉴 불러오기까지 넉넉히 */
+    static final Duration MERCHANT_LOCK_TTL = Duration.ofMinutes(2);
+    /** 잠금이 아직 이 처리의 토큰이면 푼다 */
+    private static final RedisScript<Long> RELEASE_LOCK = RedisScript.of(
+            "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0", Long.class);
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final IntegrationRepository integrationRepository;
@@ -60,6 +71,7 @@ public class IntegrationService {
     private final IntegrationTossPlaceClient tossPlaceClient;
     private final ApplicationEventPublisher events;
     private final TransactionTemplate transactionTemplate;
+    private final StringRedisTemplate redis;
 
     /**
      * 토스 POS 연결 (#351, UF-03 1 · 2단계). 내 매장만.
@@ -90,44 +102,74 @@ public class IntegrationService {
      * 토스 앱 설치 웹훅으로 연결 (#353). 설치한 가맹점의 사업자번호와 같은 매장이 있으면 그 매장에 연결한다 (사장님 입력 없이).
      * 이벤트 본문 대신 토스 GET /merchants/{merchantId} 의 지금 상태를 따른다 (#425 리뷰): 웹훅은 순서가 보장되지 않아서,
      * 삭제 뒤에 늦게 온 설치 이벤트가 앱을 지운 가맹점을 다시 연결하지 않게 한다. 사업자번호도 연결 API 와 같은 토스 응답 값으로 비교한다.
+     * 해제한 연동은 설치 이벤트가 해제보다 뒤에 생긴 것일 때만 다시 연결한다 (#425 리뷰: 사장님이 직접 해제한 연결을
+     * 늦게 온 옛 설치 이벤트가 되살리지 않게. 해제한 뒤 다시 설치하면 다시 연결된다).
+     * 같은 가맹점의 설치 · 삭제 처리는 가맹점 잠금으로 한 번에 하나만 한다 ({@link #withMerchantLock}).
      * 연결 뒤 POS 메뉴를 한 번 불러오는 것은 연결 API 와 같다.
      *
+     * @param installedAt 설치 이벤트 createdAt. 모르면 null (해제한 연동은 다시 연결하지 않는다)
      * @return 연결했으면 그 연동. 토스에 앱이 설치돼 있지 않거나, 같은 매장이 없거나(아직 가입 전), 이미 연결돼 있거나,
-     *         다른 매장이 가진 가맹점이면 empty
+     *         다른 매장이 가진 가맹점이거나, 해제보다 앞선 설치 이벤트면 empty
      * @throws IntegrationConnectException 503: 토스 장애 · 키 미설정 (웹훅이 실패로 답해 토스가 다시 보낸다)
+     * @throws IllegalStateException 같은 가맹점을 다른 웹훅이 처리 중 (웹훅이 실패로 답해 토스가 다시 보낸다)
      */
-    public Optional<IntegrationConnectionResponse> connectTossPlaceFromInstall(String merchantId) {
-        Optional<String> businessNumber = installedBusinessNumber(merchantId);
-        if (businessNumber.isEmpty() || businessNumber.get().isEmpty()) return Optional.empty();
-        Optional<Long> storeId = storeService.findStoreIdByBizRegNo(businessNumber.get());
-        if (storeId.isEmpty()) return Optional.empty();
-        boolean taken = integrationRepository.findByProviderAndExternalStoreId(IntegrationProvider.TOSS_PLACE, merchantId)
-                .filter(i -> i.getStatus() != IntegrationStatus.DISCONNECTED || !i.getStoreId().equals(storeId.get())).isPresent();
-        if (taken) return Optional.empty();
-        try {
-            return Optional.of(save(storeId.get(), merchantId));
-        } catch (IntegrationConnectException e) {
-            return Optional.empty();   // 같은 가맹점을 동시에 연결해 다른 요청이 먼저 저장했다
-        }
+    public Optional<IntegrationConnectionResponse> connectTossPlaceFromInstall(String merchantId, Instant installedAt) {
+        return withMerchantLock(merchantId, () -> {
+            Optional<String> businessNumber = installedBusinessNumber(merchantId);
+            if (businessNumber.isEmpty() || businessNumber.get().isEmpty()) return Optional.empty();
+            Optional<Long> storeId = storeService.findStoreIdByBizRegNo(businessNumber.get());
+            if (storeId.isEmpty()) return Optional.empty();
+            boolean skip = integrationRepository.findByProviderAndExternalStoreId(IntegrationProvider.TOSS_PLACE, merchantId)
+                    .filter(i -> i.getStatus() != IntegrationStatus.DISCONNECTED || !i.getStoreId().equals(storeId.get())
+                            || installedAt == null || i.getDisconnectedAt() == null || !installedAt.isAfter(i.getDisconnectedAt()))
+                    .isPresent();
+            if (skip) return Optional.empty();
+            try {
+                return Optional.of(save(storeId.get(), merchantId));
+            } catch (IntegrationConnectException e) {
+                return Optional.empty();   // 같은 가맹점을 동시에 연결해 다른 요청이 먼저 저장했다
+            }
+        });
     }
 
     /**
      * 토스 앱 삭제 웹훅으로 해제 (#353). 해제하지 않은 그 가맹점 연동을 해제한다 (행 · 지난 판매는 남는다, {@link #disconnect} 와 같다).
      * 토스에 아직 앱이 설치돼 있으면 해제하지 않는다 (#425 리뷰: 다시 설치한 뒤에 늦게 온 삭제 이벤트가 새 연결을 끊지 않게).
-     * 토스 확인은 트랜잭션 밖에서 한다.
+     * 토스 확인은 트랜잭션 밖에서 하고, 확인부터 해제까지 가맹점 잠금 안에서 한다 (#425 리뷰: 그 사이 재설치 웹훅이 끼어들지 않게).
      *
      * @return 해제했으면 true, 앱이 설치돼 있거나 연동이 없거나 이미 해제했으면 false
      * @throws IntegrationConnectException 503: 토스 장애 · 키 미설정 (웹훅이 실패로 답해 토스가 다시 보낸다)
+     * @throws IllegalStateException 같은 가맹점을 다른 웹훅이 처리 중 (웹훅이 실패로 답해 토스가 다시 보낸다)
      */
     public boolean disconnectTossPlaceByMerchant(String merchantId) {
-        if (installedBusinessNumber(merchantId).isPresent()) return false;
-        return Boolean.TRUE.equals(transactionTemplate.execute(tx ->
-                integrationRepository.findByProviderAndExternalStoreIdForUpdate(IntegrationProvider.TOSS_PLACE, merchantId)
-                        .filter(i -> i.getStatus() != IntegrationStatus.DISCONNECTED)
-                        .map(i -> {
-                            i.disconnect();
-                            return true;
-                        }).orElse(false)));
+        return withMerchantLock(merchantId, () -> {
+            if (installedBusinessNumber(merchantId).isPresent()) return false;
+            return Boolean.TRUE.equals(transactionTemplate.execute(tx ->
+                    integrationRepository.findByProviderAndExternalStoreIdForUpdate(IntegrationProvider.TOSS_PLACE, merchantId)
+                            .filter(i -> i.getStatus() != IntegrationStatus.DISCONNECTED)
+                            .map(i -> {
+                                i.disconnect();
+                                return true;
+                            }).orElse(false)));
+        });
+    }
+
+    /**
+     * 같은 토스 가맹점의 설치 · 삭제 웹훅 처리를 한 번에 하나만 (서버가 여러 대여도, Redis SET NX + 토큰).
+     * 토스 확인을 기다리는 동안 DB 트랜잭션을 붙잡지 않으려고 DB 잠금 대신 쓴다. 이미 잡혀 있으면 기다리지 않고 실패한다
+     * (웹훅이 503 으로 답해 토스가 다시 보낸다). 처리 중 서버가 죽어도 {@link #MERCHANT_LOCK_TTL} 뒤 풀린다.
+     */
+    private <T> T withMerchantLock(String merchantId, Supplier<T> work) {
+        String key = MERCHANT_LOCK_PREFIX + merchantId;
+        String token = UUID.randomUUID().toString();
+        if (!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(key, token, MERCHANT_LOCK_TTL))) {
+            throw new IllegalStateException("같은 토스 가맹점의 웹훅을 처리하고 있습니다");
+        }
+        try {
+            return work.get();
+        } finally {
+            redis.execute(RELEASE_LOCK, List.of(key), token);
+        }
     }
 
     /**

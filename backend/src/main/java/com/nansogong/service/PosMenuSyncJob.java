@@ -36,6 +36,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class PosMenuSyncJob implements DisposableBean {
 
     static final String LOCK_NAME = "posMenuSync";
+    /** 카탈로그 웹훅 요청 회차의 잠금. 정기 회차와 이름을 따로 둔다: 같으면 정기 회차의 최소 30분 잠금이 요청 회차를 막고,
+     *  03:40 에 요청 회차가 잠금을 쥐고 있으면 그날 정기 회차를 건너뛴다 */
+    static final String REQUESTED_LOCK_SUFFIX = "Requested";
+    /** 요청 회차 잠금을 이보다 오래 쥐지 않는다 */
+    static final Duration REQUESTED_LOCK_AT_MOST = Duration.ofMinutes(10);
     /** 잠금을 이보다 오래 쥐지 않는다 (서버가 죽어도 다음 날에는 풀린다) */
     static final Duration LOCK_AT_MOST = Duration.ofMinutes(50);
     /** 일이 일찍 끝나도 이만큼은 잠금을 유지한다 (다른 서버의 같은 회차 재실행 방지) */
@@ -88,7 +93,8 @@ public class PosMenuSyncJob implements DisposableBean {
 
     /**
      * 카탈로그 웹훅이 남긴 다시 불러오기 요청을 1분마다 처리한다 (#353, PosMenuMappingService.syncRequested).
-     * 정기 회차와 같은 전용 스레드에서 차례로 돈다. 앞 요청 회차가 아직 돌고 있으면 건너뛴다 (요청은 남아 있다)
+     * 정기 회차와 같은 전용 스레드에서 차례로 돈다. 앞 요청 회차가 아직 돌고 있으면 건너뛴다 (요청은 남아 있다).
+     * 서버가 여러 대여도 한 대만 돈다 ({@link #runRequestedLocked}, 잠금은 @SchedulerLock 대신 정기 회차처럼 작업 스레드에서 잡는다)
      */
     @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
     public void triggerRequested() {
@@ -96,12 +102,7 @@ public class PosMenuSyncJob implements DisposableBean {
         try {
             worker.execute(() -> {
                 try {
-                    PosMenuMappingService.SyncAllResult done = posMenuMappingService.syncRequested();
-                    if (done.integrations() > 0) {
-                        log.info("POS 메뉴 웹훅 요청 불러오기: 연동 {}곳, 성공 {}곳, 실패 {}곳", done.integrations(), done.synced(), done.failed());
-                    }
-                } catch (RuntimeException e) {
-                    log.warn("POS 메뉴 웹훅 요청 불러오기 실패 (요청이 남아 있으면 다음 회차에 다시 한다)", e);
+                    runRequestedLocked();
                 } finally {
                     requestedRunning.set(false);
                 }
@@ -109,6 +110,28 @@ public class PosMenuSyncJob implements DisposableBean {
         } catch (RuntimeException e) {
             requestedRunning.set(false);
             log.warn("POS 메뉴 웹훅 요청 불러오기를 시작하지 못함", e);
+        }
+    }
+
+    /**
+     * 요청 회차 잠금을 잡고 남은 요청을 처리한다. 다른 서버가 쥐고 있으면 요청을 건드리지 않고 건너뛴다.
+     *
+     * @return 이번에 돌았으면 결과, 잠금 때문에 돌지 않았거나 실패했으면 빈 값
+     */
+    public Optional<PosMenuMappingService.SyncAllResult> runRequestedLocked() {
+        try {
+            LockingTaskExecutor.TaskResult<PosMenuMappingService.SyncAllResult> result = locking.executeWithLock(
+                    posMenuMappingService::syncRequested,
+                    new LockConfiguration(Instant.now(), lockName + REQUESTED_LOCK_SUFFIX, REQUESTED_LOCK_AT_MOST, Duration.ZERO));
+            if (!result.wasExecuted()) return Optional.empty();
+            PosMenuMappingService.SyncAllResult done = result.getResult();
+            if (done.integrations() > 0) {
+                log.info("POS 메뉴 웹훅 요청 불러오기: 연동 {}곳, 성공 {}곳, 실패 {}곳", done.integrations(), done.synced(), done.failed());
+            }
+            return Optional.of(done);
+        } catch (Throwable e) {
+            log.warn("POS 메뉴 웹훅 요청 불러오기 실패 (맡은 요청은 다음 회차에 다시 한다)", e);
+            return Optional.empty();
         }
     }
 

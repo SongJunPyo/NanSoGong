@@ -722,12 +722,13 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 5. 처리 (`IntegrationWebhookHandler`). 요청 안에서 바로 처리하고, 실패하면 503 (`INTEGRATION_WEBHOOK_PROCESSING_FAILED`) 으로 답해 토스가 다시 보내게 한다. 웹훅으로 놓친 것은 매일 정기 작업(메뉴 불러오기 · 판매 수집)이 채운다.
    | 이벤트 | 처리 |
    |---|---|
-   | `app.installation.created.v1` | 토스 `GET /merchants/{merchantId}` 로 지금 앱이 설치돼 있는지 묻고, 설치돼 있으면 그 응답의 사업자번호와 같은 매장에 연결한다 ([토스 POS 연결 · 해제](#토스-pos-연결--해제) 3 · 4 와 같은 저장 · 메뉴 불러오기). 토스가 403 · 404(앱을 지움)이거나, 같은 매장이 없거나(가입 전), 이미 연결돼 있거나, 다른 매장이 가진 가맹점이면 아무것도 하지 않는다 |
+   | `app.installation.created.v1` | 토스 `GET /merchants/{merchantId}` 로 지금 앱이 설치돼 있는지 묻고, 설치돼 있으면 그 응답의 사업자번호와 같은 매장에 연결한다 ([토스 POS 연결 · 해제](#토스-pos-연결--해제) 3 · 4 와 같은 저장 · 메뉴 불러오기). 토스가 403 · 404(앱을 지움)이거나, 같은 매장이 없거나(가입 전), 이미 연결돼 있거나, 다른 매장이 가진 가맹점이면 아무것도 하지 않는다. 해제한 연동은 이벤트 `createdAt` 이 해제 시각(`disconnected_at`)보다 뒤일 때만 다시 연결한다 (사장님이 직접 해제한 연결을 늦게 온 옛 설치 이벤트가 되살리지 않게, `createdAt` 을 모르면 다시 연결하지 않는다) |
    | `app.installation.deleted.v1` | 토스에 묻고 앱이 지워져 있을(403 · 404) 때만 해제하지 않은 그 가맹점 연동을 해제한다 (5 와 같다) |
-   | `catalog.item` · `catalog.category` · `catalog.option` 의 `created` · `updated` · `deleted` (`.v1`) | 그 가맹점 연동의 POS 메뉴 다시 불러오기를 **요청만** 하고 바로 200 (Redis 집합 `integration:menu-sync:requested`, 같은 연동은 하나로 합쳐진다). `PosMenuSyncJob` 이 1분마다 꺼내 연동마다 한 번 불러온다 ([POS 메뉴 연결](#pos-메뉴-연결)). 불러오는 동안 온 요청은 다음 회차에 또 불러온다. 실패는 로그만 (매일 정기 불러오기가 채운다) |
+   | `catalog.item` · `catalog.category` · `catalog.option` 의 `created` · `updated` · `deleted` (`.v1`) | 그 가맹점 연동의 POS 메뉴 다시 불러오기를 **요청만** 하고 바로 200 (Redis 집합 `integration:menu-sync:requested`, 같은 연동은 하나로 합쳐진다). `PosMenuSyncJob` 이 1분마다 요청 전체를 처리 중 집합(`integration:menu-sync:processing`)으로 옮겨 연동마다 한 번 불러오고, 끝나면 처리 중 집합을 지운다 ([POS 메뉴 연결](#pos-메뉴-연결)). 서버가 중간에 죽어 처리 중 요청이 남으면 다음 회차가 되돌려 다시 부른다. 요청 회차는 서버가 여러 대여도 한 대만 돈다 (ShedLock `posMenuSyncRequested`, 정기 회차 `posMenuSync` 와 따로). 불러오는 동안 온 요청은 다음 회차에 또 불러온다. 불러오기 실패는 로그만 (매일 정기 불러오기가 채운다) |
    | `order.order.completed.v1` · `order.order.cancelled.v1` | `data.orderId` 의 주문을 토스 `GET /merchants/{merchantId}/order/orders/{orderId}` 로 읽어 판매로 저장한다 (매일 수집과 같은 저장이라 중복되지 않는다). 완료 · 취소가 아닌 주문은 저장하지 않는다. 판매 수집 완료일은 바꾸지 않는다 |
    | 그 밖 (매장 정보 · 다른 주문 단계 · 결제 등) | 건너뛴다 |
    - 앱 설치 · 삭제는 이벤트 본문이 아니라 토스의 지금 상태를 따른다 (#425 리뷰): 웹훅은 순서가 보장되지 않아서, 삭제 뒤에 늦게 온 설치가 앱을 지운 가맹점을 다시 연결하거나, 다시 설치한 뒤에 늦게 온 삭제가 새 연결을 끊지 않게 한다. 토스 장애면 503 으로 답해 다시 받는다.
+   - 같은 가맹점의 설치 · 삭제는 토스 확인부터 연동 변경까지 가맹점 잠금(Redis `integration:tossplace:merchant-lock:{merchantId}`, 2분, 토큰으로 풀기) 안에서 한 번에 하나만 한다. 이미 잡혀 있으면 기다리지 않고 503 으로 답해 다시 받는다. 토스를 기다리는 동안 DB 트랜잭션을 붙잡지 않으려고 DB 잠금 대신 쓴다.
    - 로그에는 종류 · 이벤트 ID · 전달 ID · `merchantId` · 칸 이름 구조(값 없음) · 처리 결과만 남긴다. 본문 값은 저장 · 로그하지 않는다 (매장 · 주문 이벤트에 사업자번호 · 전화번호가 있을 수 있다).
 
 ## 토스 판매 수집

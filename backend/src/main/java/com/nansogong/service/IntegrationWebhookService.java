@@ -127,7 +127,11 @@ public class IntegrationWebhookService {
             log.warn("토스플레이스 웹훅 처리 실패, 재전송을 기다림 type={} webhookId={} error={}", type, id, e.getClass().getSimpleName());
             throw IntegrationWebhookException.processingFailed();
         }
-        redis.execute(FINISH, List.of(key), token, DONE, String.valueOf(DEDUP_TTL.toSeconds()));
+        Long finished = redis.execute(FINISH, List.of(key), token, DONE, String.valueOf(DEDUP_TTL.toSeconds()));
+        if (finished == null || finished == 0) {
+            // 처리는 끝났으니 200. 표시가 5분을 넘겨 사라졌거나 재전송 시도가 잡았다: 그쪽이 끝남을 남기거나, 다시 처리해도 결과가 같다
+            log.warn("토스플레이스 웹훅 처리 뒤 끝남 표시를 남기지 못함 (표시가 다른 시도로 넘어감) type={} webhookId={}", type, id);
+        }
         return Result.RECEIVED;
     }
 

@@ -23,6 +23,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -60,6 +61,20 @@ public class PosMenuMappingService {
     private static final Sort ORDER = Sort.by("posMenuCode", "posOptionCode", "id");
     /** 카탈로그 웹훅이 남긴 다시 불러오기 요청 (Redis 집합, 값 "storeId:integrationId"). 같은 연동의 요청은 하나로 합쳐진다 */
     static final String SYNC_REQUESTS_KEY = "integration:menu-sync:requested";
+    /** 이번 회차가 맡은 요청. 처리를 마치면 지운다. 서버가 중간에 죽어 남아 있으면 다음 회차가 요청으로 되돌린다 */
+    static final String SYNC_PROCESSING_KEY = "integration:menu-sync:processing";
+    /** 남은 처리 중 요청을 요청으로 되돌린 뒤, 요청 전체를 처리 중으로 옮긴다 (한 번에). 옮겼으면 1 */
+    private static final RedisScript<Long> TAKE_REQUESTS = RedisScript.of("""
+            if redis.call('EXISTS', KEYS[2]) == 1 then
+              redis.call('SUNIONSTORE', KEYS[1], KEYS[1], KEYS[2])
+              redis.call('DEL', KEYS[2])
+            end
+            if redis.call('EXISTS', KEYS[1]) == 1 then
+              redis.call('RENAME', KEYS[1], KEYS[2])
+              return 1
+            end
+            return 0
+            """, Long.class);
 
     private final StoreService storeService;
     private final IntegrationService integrationService;
@@ -135,13 +150,16 @@ public class PosMenuMappingService {
     }
 
     /**
-     * 남은 다시 불러오기 요청을 꺼내 연동마다 한 번씩 불러온다. 꺼내는 것은 SPOP 이라 서버가 여러 대여도 요청 하나는 한 서버만 맡는다.
-     * 불러오는 동안 새 요청이 오면 집합에 다시 남아 다음 회차에 또 불러온다 (그 사이 바뀐 것을 놓치지 않게).
-     * 실패는 로그만 남긴다 (매일 정기 불러오기가 다시 불러온다)
+     * 남은 다시 불러오기 요청을 맡아 연동마다 한 번씩 불러온다. 한 번에 한 서버만 부른다 (PosMenuSyncJob 의 잠금).
+     * 요청 전체를 처리 중 집합으로 옮긴 뒤 불러오고, 끝나면 처리 중 집합을 지운다 (#425 리뷰: 꺼낸 뒤 오류 · 서버 종료로 요청이 사라지지 않게,
+     * 남은 처리 중 요청은 다음 회차가 되돌려 다시 부른다). 불러오는 동안 새 요청이 오면 요청 집합에 남아 다음 회차에 또 불러온다.
+     * 불러오기 실패는 로그만 남긴다 (매일 정기 불러오기가 다시 불러온다)
      */
     public SyncAllResult syncRequested() {
+        Long taken = redis.execute(TAKE_REQUESTS, List.of(SYNC_REQUESTS_KEY, SYNC_PROCESSING_KEY));
+        if (taken == null || taken == 0) return new SyncAllResult(0, 0, 0);
         List<PosIntegrationRef> targets = new ArrayList<>();
-        for (String value = redis.opsForSet().pop(SYNC_REQUESTS_KEY); value != null; value = redis.opsForSet().pop(SYNC_REQUESTS_KEY)) {
+        for (String value : redis.opsForSet().members(SYNC_PROCESSING_KEY)) {
             String[] ids = value.split(":");
             try {
                 targets.add(new PosIntegrationRef(Long.valueOf(ids[0]), Long.valueOf(ids[1])));
@@ -149,7 +167,9 @@ public class PosMenuMappingService {
                 log.warn("POS 메뉴 다시 불러오기 요청 모양이 틀려 건너뜀");
             }
         }
-        return syncEach(targets);
+        SyncAllResult result = syncEach(targets);
+        redis.delete(SYNC_PROCESSING_KEY);
+        return result;
     }
 
     /** 정기 작업(PosMenuSyncJob) 한 회차: 해제하지 않은 모든 POS 연동을 불러온다 */

@@ -5,6 +5,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
+
 /**
  * 토스플레이스 웹훅 처리 2단계 (#353). 서명 · 중복 확인은 {@link IntegrationWebhookService} 가 끝냈다.
  * <ul>
@@ -30,7 +33,7 @@ public class IntegrationWebhookHandler {
         if (merchantId == null) return;
         JsonNode data = event.path("data");
         switch (type) {
-            case "app.installation.created.v1" -> installed(merchantId);
+            case "app.installation.created.v1" -> installed(merchantId, event);
             case "app.installation.deleted.v1" -> {
                 boolean done = integrationService.disconnectTossPlaceByMerchant(merchantId);
                 log.info("토스 앱 삭제 웹훅: merchantId={} 해제={}", merchantId, done);
@@ -53,8 +56,14 @@ public class IntegrationWebhookHandler {
         }
     }
 
-    private void installed(String merchantId) {
-        boolean connected = integrationService.connectTossPlaceFromInstall(merchantId).isPresent();
+    private void installed(String merchantId, JsonNode event) {
+        Instant installedAt;
+        try {
+            installedAt = Instant.parse(event.path("createdAt").asString(""));
+        } catch (DateTimeParseException e) {
+            installedAt = null;   // 모르면 해제한 연동은 다시 연결하지 않는다
+        }
+        boolean connected = integrationService.connectTossPlaceFromInstall(merchantId, installedAt).isPresent();
         log.info("토스 앱 설치 웹훅: merchantId={} 연결={}", merchantId, connected);
     }
 }

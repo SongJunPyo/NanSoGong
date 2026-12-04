@@ -154,6 +154,40 @@ class IntegrationWebhookEventsFlowTest {
     }
 
     @Test
+    void 사장님이_해제한_연결은_해제보다_앞선_설치_이벤트로_되살리지_않고_그_뒤_설치면_다시_연결한다() throws Exception {
+        Long storeId = newStore();
+        String merchantId = nextMerchant();
+        TOSS.businessNumbers.put(merchantId, bizRegNo(storeId));
+        send(installed(merchantId)).andExpect(status().isOk());
+        jdbc.update("UPDATE integration SET status = 'DISCONNECTED', disconnected_at = now() WHERE external_store_id = ?", merchantId);   // 사장님이 해제
+
+        send(installed(merchantId, Instant.now().minusSeconds(3600))).andExpect(status().isOk());   // 늦게 온 옛 설치 (토스에는 설치돼 있음)
+        assertThat(integrationStatus(merchantId)).isEqualTo("DISCONNECTED");
+
+        send(installed(merchantId, Instant.now().plusSeconds(1))).andExpect(status().isOk());       // 해제 뒤 다시 설치
+        assertThat(integrationStatus(merchantId)).isEqualTo("CONNECTED");
+    }
+
+    @Test
+    void 같은_가맹점의_설치_삭제를_처리하는_중이면_503_이고_다시_보내면_처리한다() throws Exception {
+        Long storeId = newStore();
+        String merchantId = nextMerchant();
+        TOSS.businessNumbers.put(merchantId, bizRegNo(storeId));
+        String lock = "integration:tossplace:merchant-lock:" + merchantId;
+        redis.opsForValue().set(lock, "other", java.time.Duration.ofMinutes(1));
+        String id = UUID.randomUUID().toString();
+        String body = body(id, "app.installation.created.v1", merchantId, "{\"merchant\":{\"id\":" + merchantId + "}}");
+
+        send(id, body).andExpect(status().isServiceUnavailable());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM integration WHERE external_store_id = ?", Integer.class, merchantId)).isZero();
+
+        redis.delete(lock);
+        send(id, body).andExpect(status().isOk());   // 토스 재전송
+        assertThat(integrationStatus(merchantId)).isEqualTo("CONNECTED");
+        assertThat(redis.hasKey(lock)).isFalse();     // 처리 뒤 잠금을 푼다
+    }
+
+    @Test
     void 카탈로그가_바뀌면_연결한_연동의_POS_메뉴_다시_불러오기를_요청한다() throws Exception {
         Long storeId = newStore();
         String merchantId = nextMerchant();
@@ -230,9 +264,16 @@ class IntegrationWebhookEventsFlowTest {
 
     /** 설치 이벤트. 본문의 사업자번호는 쓰지 않는다 (토스에 다시 묻는다): 일부러 아무 매장과도 맞지 않는 값 */
     private static String installed(String merchantId) {
-        return event("app.installation.created.v1", merchantId,
-                "{\"merchant\":{\"id\":" + merchantId + ",\"name\":\"웹훅카페\",\"businessNumber\":\"9999999999\"}}");
+        return installed(merchantId, Instant.parse("2026-12-04T00:00:00Z"));
     }
+
+    /** createdAt 을 정한 설치 이벤트 (해제 시각과 비교한다) */
+    private static String installed(String merchantId, Instant createdAt) {
+        return body(UUID.randomUUID().toString(), "app.installation.created.v1", merchantId,
+                "{\"merchant\":{\"id\":" + merchantId + ",\"name\":\"웹훅카페\",\"businessNumber\":\"9999999999\"}}")
+                .replace("2026-12-04T00:00:00.000Z", createdAt.toString());
+    }
+
 
     private static String uninstalled(String merchantId) {
         return event("app.installation.deleted.v1", merchantId, "{\"merchantId\":" + merchantId + "}");
