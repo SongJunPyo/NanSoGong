@@ -111,6 +111,16 @@ class CouponPerformanceFlowTest {
                 .andExpect(jsonPath("$.collection.lastReceivedAt").isNotEmpty())
                 .andExpect(jsonPath("$.collection.missingReasons",hasItem("CANCEL_REFUND_NOT_COLLECTED")));
     }
+    @Test void otherCouponUseOnSamePosIsPartialButNotZeroForThisCoupon() throws Exception {
+        // collection 은 연동별: 같은 POS 의 다른 쿠폰만 쓰였으면 이 쿠폰은 NO_RECORDS + PARTIAL. 0건으로 확정하지 않는다.
+        Long other=coupon(storeId,posId,DAY,DAY,"같은 POS 다른 쿠폰","{}");
+        event(other,posId,null,"plugin-order:t-other","USE","1000","5000",at(DAY),null);
+        detail().andExpect(status().isOk())
+                .andExpect(jsonPath("$.item.usage.status").value("NO_RECORDS"))
+                .andExpect(jsonPath("$.item.usage.useCount").doesNotExist())
+                .andExpect(jsonPath("$.collection.status").value("PARTIAL"))
+                .andExpect(jsonPath("$.collection.recordedPluginUses").value(1));
+    }
     @Test void listGroupsCollectionStatusByIntegrationOfPageCoupons() throws Exception {
         Long otherPos=integration(storeId);
         coupon(storeId,otherPos,DAY,DAY,"다른 POS 쿠폰","{}");
