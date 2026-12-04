@@ -19,6 +19,7 @@ from app.jobs.handlers import (
 )
 from app.jobs.worker import LEASE, MAX_ATTEMPTS, Worker, checkpoint_thread_id
 from app.models.job import JobAccept, JobErrorCode, JobStatus, JobType, ReportStatus
+from app.models.new_menu import FocusCheck, TrendKeywords
 from tests import coupon_fakes, home_analysis_fakes, menu_improve_fakes, purchase_fakes, sales_analysis_fakes
 from tests.conftest import expire_lease
 from tests.fakes import BAD_DRAFT, CONTEXT, GOOD_DRAFT, INVALID, NEW_MENU_DRAFT, VALID, FakeSpring, FakeWriter
@@ -115,6 +116,23 @@ def test_new_menu_job_without_enough_items_fails_once_without_retry(registry, ch
     assert spring.saved == [] and writer.feedbacks == []
     last = spring.reports[-1][1]
     assert (last.status, last.error_code) == (ReportStatus.FAILED, "INSUFFICIENT_DATA")
+
+
+@pytest.mark.parametrize(
+    ("check", "code"),
+    [(FocusCheck.OFF_TOPIC, JobErrorCode.FOCUS_OFF_TOPIC), (FocusCheck.UNKNOWN_ITEM, JobErrorCode.FOCUS_UNKNOWN_ITEM)],
+)
+def test_new_menu_job_with_unusable_focus_fails_once_without_retry(registry, checkpointer, check, code):
+    spring = FakeSpring([], context=ENOUGH_CONTEXT)
+    writer = FakeWriter([], keywords=TrendKeywords(keywords=["뱅쇼"], focus_check=check, unknown_terms=["산타 카리나"]))
+
+    job = run_new_menu_job(registry, checkpointer, spring, writer)
+
+    assert job.status == JobStatus.FAILED and job.error_code == code
+    assert job.attempts == 1                                     # 다시 해도 같은 판단이라 재시도하지 않는다
+    assert spring.saved == [] and writer.feedbacks == []
+    last = spring.reports[-1][1]
+    assert (last.status, last.error_code) == (ReportStatus.FAILED, code.value)
 
 
 def run_coupon_job(registry, checkpointer, spring, writer):

@@ -109,7 +109,7 @@ pytest
 | `jobType` | `input` | 실패 코드 (`errorCode`) |
 |---|---|---|
 | `RECIPE_DRAFT` | `{ "menuName": "딸기라떼" }` (필수, 100자). 옵션 메뉴면 `baseMenuName` 도 준다 ([계약](../contracts/recipe-draft/README.md#옵션-메뉴-초안-220)) | `VALIDATION_FAILED` · `GENERATION_FAILED`. 옵션인데 맥락에 기본 메뉴가 없으면 `BASE_MENU_NOT_FOUND` |
-| `NEW_MENU_SUGGEST` | `{ "focus": "겨울 따뜻한 음료" }` (선택, 100자). #133 에 정한 이름이다 ([계약](../contracts/new-menu/README.md)). 모르는 칸은 버려진다 | 위 둘 + `INSUFFICIENT_DATA` (매장 품목 부족, 기준은 아래 링크) |
+| `NEW_MENU_SUGGEST` | `{ "focus": "겨울 따뜻한 음료" }` (선택, 100자). #133 에 정한 이름이다 ([계약](../contracts/new-menu/README.md)). 모르는 칸은 버려진다 | 위 둘 + `INSUFFICIENT_DATA` (매장 품목 부족, 기준은 아래 링크) · `FOCUS_OFF_TOPIC` (조건이 카페 메뉴와 관계없음) · `FOCUS_UNKNOWN_ITEM` (조건의 재료를 알 수 없음) |
 | `MENU_IMPROVE_SUGGEST` | `{ "menuId": 10 }` (필수, 대상 기본 메뉴. [계약](../contracts/menu-improve/README.md)) | `GENERATION_FAILED`. 맥락 409(원가를 계산할 수 없게 됨)는 `SPRING_REJECTED` ([AI 규칙 메뉴 개선 추천](../docs/rules/ai.md#메뉴-개선-추천)) |
 | `PURCHASE_SUGGEST` | `{}` (칸 없음. 거래처 · 품목은 맥락으로 받는다) | `VALIDATION_FAILED` · `GENERATION_FAILED` (조회 중단 · 넣을 품목 없음). 주고받는 모양은 [발주 제안 계약](../contracts/purchase-suggest/README.md) |
 | `COUPON_SUGGEST` | `{}` (칸 없음. 재생성 입력은 구현-2-7) | `GENERATION_FAILED`. 사전 점검 · 검증 실패는 실패가 아니라 `NEEDS_FIX` 제안을 저장하고 `SUCCEEDED` ([계약](../contracts/coupon-suggest/README.md)) |
