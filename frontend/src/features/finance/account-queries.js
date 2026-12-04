@@ -9,7 +9,7 @@ export const financeAccountsQueryOptions = (api, scope, page = 0, enabled = true
 
 /** 포함 설정은 기존 비용을 지우지 않는다. 은행 조회·비용 연결 후보만 다시 읽는다. */
 export function financeAccountMutationOptions(api, scope, client, currentScope) {
-  const affected = [root(scope), ...['cashflow', 'cashflow-transactions', 'expenses'].map((name) => ['sales', name, scope.memberId, scope.sessionEpoch, scope.storeId])]
+  const affected = [root(scope), ['finance', 'funds-plan', scope.memberId, scope.sessionEpoch, scope.storeId], ...['cashflow', 'cashflow-transactions', 'expenses'].map((name) => ['sales', name, scope.memberId, scope.sessionEpoch, scope.storeId])]
   return {
     retry: false,
     onMutate: () => Promise.all(affected.map((queryKey) => client.cancelQueries({ queryKey }))),

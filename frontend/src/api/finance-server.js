@@ -14,6 +14,10 @@ const id = (value) => {
 export function createFinanceApi(request) {
   const path = (storeId) => `/stores/${id(storeId)}/sales/bank-accounts`
   return {
+    getFinanceFundsPlan(storeId, input, { signal } = {}) {
+      if (![7, 30].includes(input.days)) throw new Error('자금을 살펴볼 기간을 선택해 주세요.')
+      return request(`/stores/${id(storeId)}/sales/funds-plan`, { method: 'POST', body: JSON.stringify(input), signal })
+    },
     getFinanceGuidance(storeId, { days = 7, purpose = 'OPERATING', prerequisite = 'UNKNOWN', signal } = {}) {
       if (![7, 30].includes(days) || !['OPERATING', 'INTERIOR', 'REFINANCE'].includes(purpose) || !['UNKNOWN', 'MET', 'NOT_MET'].includes(prerequisite)) throw new Error('금융 안내의 기간·용도·시연 조건을 확인해 주세요.')
       return request(`/stores/${id(storeId)}/sales/finance-guidance?${new URLSearchParams({ days, purpose, prerequisite })}`, { signal })

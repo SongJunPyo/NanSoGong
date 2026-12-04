@@ -7,6 +7,8 @@ export const BUSINESS_CARDS = [
     type: '신용카드',
     annualFees: [{ label: '국내전용', amount: 30000 }, { label: '해외겸용', amount: 33000 }],
     benefits: ['국내 이용금액 1% 포인트 기본적립', '4대 보험·전기·도시가스·통신·대상 할인점·온라인 쇼핑에서 4% 포인트 추가적립'],
+    highlights: [{ category: 'UTILITY', label: '전기·도시가스·통신', value: '4% 추가적립' }, { category: 'GROCERY', label: '대상 대형마트·온라인 쇼핑', value: '4% 추가적립' }],
+    categories: ['UTILITY', 'GROCERY', 'ONLINE'],
     spending: '기본적립은 전월 실적 조건이 없어요. 사업성 경비 추가적립은 전월 50만원 이상부터 제공돼요.',
     limit: '추가적립 한도: 전월 50만원 이상 월 1만, 100만원 이상 월 2만, 150만원 이상 월 3만 포인트',
     exclusions: [
@@ -25,6 +27,8 @@ export const BUSINESS_CARDS = [
     type: '체크카드',
     annualFees: [{ label: '국내전용·해외겸용', amount: 0 }],
     benefits: ['음식점·카페 등 생활업종과 대상 온라인 간편결제 0.3% 캐시백', '대상 대형마트·사업용품·주유·통신·렌탈/위생·해외 결제 3% 캐시백'],
+    highlights: [{ category: 'GROCERY', label: '대상 대형마트·사업용품', value: '3% 캐시백' }, { category: 'LIVING', label: '음식점·카페·온라인 간편결제', value: '0.3% 캐시백' }],
+    categories: ['GROCERY', 'ONLINE', 'LIVING'],
     spending: '전월 실적이 없어도 혜택을 받을 수 있고, 실적에 따라 월 통합 캐시백 한도가 달라져요.',
     limit: '월 통합 한도: 실적 조건 없이 1만원, 전월 50만원 이상 2만원, 100만원 이상 5만원',
     exclusions: [{ label: '캐시백·실적 유의', detail: '세금·사회보험료·전기·가스 등 공과금은 캐시백과 전월 실적에서 제외돼요. 통신·렌탈 혜택은 대상 업체의 자동결제 조건을 확인해 주세요.' }],
