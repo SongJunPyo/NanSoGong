@@ -24,6 +24,9 @@ public interface RecipeItemRepository extends JpaRepository<RecipeItem, Long> {
     /** 매장 전체 메뉴의 지금 레시피 (메뉴마다 조회하지 않게 한 번에) */
     List<RecipeItem> findByStoreIdAndValidToIsNull(Long storeId);
 
+    /** 저장 버전의 줄. 닫힌 레시피도 원래 저장 내용 그대로 조회한다. */
+    List<RecipeItem> findByStoreIdAndRecipeVersionIdOrderByIdAsc(Long storeId, Long recipeVersionId);
+
     /** 여러 메뉴의 레시피 중 at 시각에 적용되던 행 (valid_from ≤ at < valid_to) */
     @Query("""
             select r from RecipeItem r

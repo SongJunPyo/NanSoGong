@@ -1,6 +1,6 @@
 # DB 규칙
 
-PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추측하지 말고 [전체 표 구조](../pjt_source/store-agent-db.sql)를 봅니다. 33개 표의 현재 스키마입니다. 처음 27개 표는 `V202611241000__create_store_agent_schema.sql`, 그 뒤 변경은 이후 마이그레이션(`V202611261001` 사업자번호 UQ, `V202611262100` `ai_job`, `V202611271730` 제안 버전 UQ, `V202611302100` 비용 재시도·처리 이력 및 `expense_confirmation`, `V202611302200` 메뉴 카테고리 · 시즌 · 삭제 · 가격 기록, `V202611302300` 메뉴 설정, `V202612011150` 수요 예측 `data_as_of` · UQ, `V202612011700` 수요 예측 실행 확인 인덱스, `V202612011400` 그룹별 목표 원가율 · 메뉴 개선 추천 작업 종류, `V202612031150` 품목 부족 기준 설정 칸, `V202612031258` 재고 장부 매장 · 발생 시각 인덱스, `V202612041500` 연동 POS 플러그인 키, `V202612041510` 쿠폰 적용 예약 `coupon_apply_hold`)에 있습니다. 설명은 [표 설계 설명](../pjt_source/store-agent-db-desc.md)에 있습니다.
+PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추측하지 말고 [전체 표 구조](../pjt_source/store-agent-db.sql)를 봅니다. 34개 표의 현재 스키마입니다. 처음 27개 표는 `V202611241000__create_store_agent_schema.sql`, 그 뒤 변경은 이후 마이그레이션(`V202611261001` 사업자번호 UQ, `V202611262100` `ai_job`, `V202611271730` 제안 버전 UQ, `V202611302100` 비용 재시도·처리 이력 및 `expense_confirmation`, `V202611302200` 메뉴 카테고리 · 시즌 · 삭제 · 가격 기록, `V202611302300` 메뉴 설정, `V202612011150` 수요 예측 `data_as_of` · UQ, `V202612011700` 수요 예측 실행 확인 인덱스, `V202612011400` 그룹별 목표 원가율 · 메뉴 개선 추천 작업 종류, `V202612031150` 품목 부족 기준 설정 칸, `V202612031258` 재고 장부 매장 · 발생 시각 인덱스, `V202612041500` 연동 POS 플러그인 키, `V202612041510` 쿠폰 적용 예약 `coupon_apply_hold`, `V202612041600` 레시피 저장 버전 `recipe_version`)에 있습니다. 설명은 [표 설계 설명](../pjt_source/store-agent-db-desc.md)에 있습니다.
 
 - 업무 규칙(차감 계산 · 결제 상태 전이 등)은 [도메인 규칙](domain.md)에 씁니다.
 - AI 작업 상태 저장 방식은 [AI 규칙](ai.md#상태-저장--재개)에 씁니다.
@@ -60,6 +60,10 @@ PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추�
 - `member.phone_verified_at`은 서버 휴대전화 인증 증명의 확인 시각이다. 현재 개발용 인증 여부는 [가입 계약](backend.md#회원가입--로그인--매장-저장)을 따른다.
 - `store.onboarding_status.storeBasics`는 매장 기본정보 저장 여부다. 다른 초기 설정 키는 보존한다.
 - `store.coupon_settings` 키: `goal`(코드) · `monthlyBudget`(원, 숫자) · `excludedMenuIds`(숫자 배열) · `excludedHours`(`[{start, end}]`, `"HH:mm"`) · `readjustLimit`(1 ~ 2). 구조와 검증은 쿠폰 쪽(`CouponSettingsService`)이 맡고, 매장 쪽은 원본만 읽고 쓴다 ([쿠폰](domain.md#쿠폰)).
+
+### 레시피 저장 버전 `recipe_version`
+
+- `recipe_version`은 메뉴 또는 옵션 레시피의 저장 한 번을 기록한다 (#414). `recipe_version_id` PK, `store_id` · `menu_id` FK, `saved_at` 필수, `suggestion_id` nullable FK다. 옵션을 빈 목록으로 저장해도 버전 행을 남긴다. 새 `recipe_item.recipe_version_id`는 해당 저장 버전 FK이며, 마이그레이션 전 레시피 행에는 값이 없다. 기존 `recipe_item.valid_from`/`valid_to`는 판매 시각별 적용 판단에 그대로 쓴다. `V202612041600__create_recipe_version.sql`에서 추가한다.
 
 ### 품목 · 연동
 

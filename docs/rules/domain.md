@@ -102,6 +102,7 @@
 | 발주 | `PurchaseOrderService.getOrders(memberId, storeId, statuses, pageable)` | 매장 권한 확인 후 `Page<PurchaseOrderSummaryResponse>`. 상태 필터가 비면 전체, 정렬은 `pageable`을 따른다. 읽기 전용 트랜잭션이다. 홈은 미입고·부분입고 상태만 읽고 `expectedArrival`을 실제 도착일로 단정하지 않는다 |
 | 메뉴 | `MenuService.expectedDailySalesOf(storeId, Collection<Long> menuIds)` | 메뉴별 하루 예상 판매량 `Map<menuId, Integer>` (`menu.expected_daily_sales`, 신메뉴 등록 · 메뉴 수정에서 사장님이 넣는 값, 재고 부족 기준용). 값이 없는 메뉴 · 없거나 다른 매장 메뉴는 빠진다. 매장 권한은 부르는 쪽이 확인한다 |
 | 메뉴 | `RecipeDraftService.context(memberId, storeId, draftMenuId)` | AI 레시피 초안 맥락 (#35 ①): 사용 중 품목과 현재 단가(확인되지 않으면 null), 기본 메뉴(옵션 · 판매 중지 제외)별 지금 레시피. `draftMenuId` 가 옵션 메뉴면 그 기본 메뉴와 지금 레시피를 `baseMenu` 로 준다 (#220, 판매 중지여도). 아니면 `baseMenu` 는 null. 에이전트는 레시피 초안 작업의 `request_params.menuId` 를 넘긴다 (신메뉴 추천은 null) |
+| 메뉴 | `RecipeService.versionsOf(storeId, menuId, from, to)` · `versionOf(storeId, versionId)` | 구현-6-9가 제안과 실제 저장을 비교할 때 쓰는 레시피 저장 이력 (#414). 목록은 양끝 포함 저장 시각 범위의 `RecipeVersionSummaryResponse`(버전 번호 · 메뉴/옵션 번호 · 대상 유형 · 저장 시각 · 제안 번호), 저장 시각·번호 오름차순. 상세는 `RecipeVersionDetailResponse`(버전 번호 · 제안 번호 · 그때 저장한 품목/수량/주문 유형 줄, 빈 옵션 저장이면 빈 목록). 기간이 비었거나 `from > to` 면 400. 다른 매장·없는 메뉴/버전은 404. 호출자가 매장 접근 권한을 확인한다. 새 버전 배포가 끝나기 전 저장(마이그레이션 뒤 옛 서버가 받은 저장 포함)은 버전 목록에 없다. 이력은 배포 완료 시각 이후부터 믿는다 |
 | 메뉴 | `MenuSearchTrendService.search(memberId, storeId, MenuSearchTrendRequest)` | 인증된 회원의 매장 권한을 확인하고 메뉴 후보 키워드의 상대 검색 관심도를 조회한다. 결과는 `MenuSearchTrendResponse`이며 원천·목업 여부·수집 시각·조회 기간을 포함한다. AI 제안 생성·메뉴 저장은 하지 않는다 |
 | 에이전트 | `AgentJobStartService.start(storeId, memberId, jobType, workflowKey, requestParams, input)` | AI 작업 시작 (#82) → `Started(AgentJobResponse, created)`. 같은 매장 · 종류 · 업무 키로 진행 중인 작업이 있으면 새로 만들지 않고 그 작업(`created=false`). 작업 행을 먼저 커밋하고 트랜잭션 밖에서 Python `POST /jobs` 에 넘긴다. 접수가 안 되면 작업을 `FAILED`(`error_code`)로 닫고 503(다시 하면 될 수 있음) · 500(Python 이 거절). 그사이 보고가 왔으면 닫지 않고 그 작업을 돌려준다. **트랜잭션 밖에서** 부른다. 매장 권한 · 대상 확인은 부르는 쪽이 한다. 발주 실행(`PURCHASE_EXECUTE`)은 받지 않는다 |
 | 에이전트 | `AgentSuggestionService.checkLinkable(storeId, suggestionId, SuggestionType, workflowKey)` | 저장 결과에 제안을 연결해도 되는지 확인 (#83 레시피 저장). 없거나 다른 매장 · 유형이 다름 · 업무 키가 다름이면 400. 상태 · 최신 버전인지는 보지 않는다. 부르는 쪽 트랜잭션에 묶인다 |
@@ -538,7 +539,8 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계와 끝내 안 온 수량의 정리
 - AI 레시피는 초안이다. 사용자가 확인하고 추가/저장을 고르면 서버가 품목 · 단위 · 원가를 다시 검증한 뒤 운영 레시피로 반영한다. 별도의 승인 대기는 만들지 않는다.
 - 옵션 메뉴의 AI 초안(#220)은 옵션 레시피처럼 기본 레시피 대비 증감량이다 (빼는 줄은 기본 레시피 품목만, 새 재료는 더하는 줄에만). 주고받는 모양은 [계약 예시](../../contracts/recipe-draft/README.md#옵션-메뉴-초안-220)에 있다.
 - 신규 재료 단가처럼 확인되지 않은 수치를 만들어 넣지 않는다.
-- AI 초안을 보고 저장하면 저장 요청에 제안 번호(`suggestionId`)를 같이 보내고, 새로 만든 레시피 행에 `recipe_item.suggestion_id` 로 남긴다 (#83, #78 결정). 직접 만든 레시피는 비운다.
+- 레시피를 저장할 때마다 `recipe_version` 행에 메뉴/옵션 · 저장 시각 · 제안 번호를 남기고, 새 레시피 줄을 그 버전에 연결한다 (#414). 빈 옵션 목록 저장도 버전이 남는다. 저장 당시 줄의 변경 여부나 보정 값은 계산하지 않는다. 구현-6-9는 버전 상세와 제안을 비교한다.
+- AI 초안을 보고 저장하면 저장 요청에 제안 번호(`suggestionId`)를 같이 보내고, 저장 버전과 새 레시피 행에 남긴다 (#83, #78 · #315 결정). 직접 만든 레시피는 비운다.
   - 줄마다 출처(`source`)는 지금은 항상 `OWNER` 다. 사장님이 초안을 얼마나 고쳤는지는 구현-6-9 에서 제안과 저장된 레시피를 비교해 계산한다.
   - 없거나 다른 매장 제안 · `MENU` 제안이 아님 · 옵션 메뉴 · 다른 메뉴의 초안이면 400 이고 아무것도 저장하지 않는다. 다른 메뉴인지는 업무 키(`recipe-draft:menu:{menuId}`)로 본다.
   - 제안의 상태 · 최신 버전인지는 보지 않는다. 화면이 보여 준 버전 그대로 연결한다.

@@ -112,6 +112,46 @@ class RecipeSaveTest {
     }
 
     @Test
+    void 저장마다_버전이_남고_빈_옵션_저장도_상세에서_구분된다() {
+        Instant from = Instant.now().minusSeconds(1);
+        recipeService.saveRecipe(memberId, storeId, menuId,
+                request(new Line(beanId, new BigDecimal("18"), null)));
+        recipeService.saveRecipe(memberId, storeId, optionId,
+                request(new Line(beanId, new BigDecimal("-9"), null)));
+        recipeService.saveRecipe(memberId, storeId, optionId, request());
+        recipeService.saveRecipe(memberId, storeId, optionId, request());
+
+        var versions = recipeService.versionsOf(storeId, optionId, from, Instant.now().plusSeconds(1));
+        assertThat(versions).hasSize(3);
+        assertThat(versions).extracting(v -> v.target().name()).containsOnly("OPTION");
+        assertThat(versions).extracting(v -> v.suggestionId()).containsOnlyNulls();
+        assertThat(recipeService.versionOf(storeId, versions.get(0).versionId()).items())
+                .singleElement().satisfies(line -> {
+                    assertThat(line.itemId()).isEqualTo(beanId);
+                    assertThat(line.quantity()).isEqualByComparingTo("-9");
+                    assertThat(line.appliesTo()).isEqualTo(RecipeAppliesTo.ALL);
+                });
+        assertThat(recipeService.versionOf(storeId, versions.get(1).versionId()).items()).isEmpty();
+        assertThat(recipeService.versionOf(storeId, versions.get(2).versionId()).items()).isEmpty();
+        assertThat(recipeService.getRecipe(memberId, storeId, optionId).items()).isEmpty();
+    }
+
+    @Test
+    void 버전_조회는_매장과_메뉴_범위를_지킨다() {
+        Instant from = Instant.now().minusSeconds(1);
+        recipeService.saveRecipe(memberId, storeId, menuId,
+                request(new Line(beanId, new BigDecimal("18"), null)));
+        var versions = recipeService.versionsOf(storeId, menuId, from, Instant.now().plusSeconds(1));
+        assertThat(versions).hasSize(1);
+        assertThat(versions.get(0).target().name()).isEqualTo("MENU");
+        assertThat(recipeService.versionsOf(storeId, optionId, from, Instant.now().plusSeconds(1))).isEmpty();
+        assertStatus(() -> recipeService.versionOf(storeId + 1000, versions.get(0).versionId()), HttpStatus.NOT_FOUND);
+        assertStatus(() -> recipeService.versionsOf(storeId, menuId + 1000, from, Instant.now()), HttpStatus.NOT_FOUND);
+        assertStatus(() -> recipeService.versionsOf(storeId, menuId, Instant.now(), from), HttpStatus.BAD_REQUEST);   // from > to
+        assertStatus(() -> recipeService.versionsOf(storeId, menuId, null, from), HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
     void 남의_매장_품목은_400() {
         // 품목 확인은 준표 validateSameStore 로 한 번에 한다: 없거나 다른 매장 품목이면 400
         assertStatus(() -> recipeService.saveRecipe(memberId, storeId, menuId, request(new Line(otherStoreItemId, BigDecimal.ONE, null))),
