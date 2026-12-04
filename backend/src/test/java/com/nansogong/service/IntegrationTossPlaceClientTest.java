@@ -32,11 +32,28 @@ class IntegrationTossPlaceClientTest {
     }
 
     @Test
+    void 실제_주소가_http면_키가_있어도_토스를_부르지_않고_503() {
+        RestClient toss = mock(RestClient.class);
+        var client = new IntegrationTossPlaceClient(toss, JsonMapper.builder().build(),
+                props("http://open-api.tossplace.com/api-public/openapi/v1", "a", "b"));
+
+        assertThatThrownBy(() -> client.checkMerchant("42"))
+                .isInstanceOfSatisfying(IntegrationConnectException.class, e -> {
+                    assertThat(e.getStatusCode().value()).isEqualTo(503);
+                    assertThat(e.getCode()).isEqualTo("INTEGRATION_TOSS_NOT_CONFIGURED");
+                });
+        verifyNoInteractions(toss);
+    }
+
+    @Test
     void 목업_주소는_키가_없어도_설정된_것으로_본다() {
         assertThat(ext("http://localhost:8089/tossplace/api-public/openapi/v1", null, null).tossplaceConfigured()).isTrue();
         assertThat(ext("http://mock:8080/tossplace/api-public/openapi/v1", null, null).tossplaceMock()).isTrue();
         assertThat(ext("https://open-api.tossplace.com/api-public/openapi/v1", "a", " ").tossplaceConfigured()).isFalse();
         assertThat(ext("https://open-api.tossplace.com/api-public/openapi/v1", "a", "b").tossplaceConfigured()).isTrue();
+        assertThat(ext("http://open-api.tossplace.com/api-public/openapi/v1", "a", "b").tossplaceConfigured()).isFalse();
+        assertThat(ext("http://mock:8080/api-public/openapi/v1", "a", "b").tossplaceConfigured()).isFalse();      // 목업 경로가 아니면 http 는 이 PC 안만
+        assertThat(ext("http://127.0.0.1:9999/api-public/openapi/v1", "a", "b").tossplaceConfigured()).isTrue(); // 테스트용 가짜 서버
     }
 
     private static AppProperties props(String baseUrl, String key, String secret) {
