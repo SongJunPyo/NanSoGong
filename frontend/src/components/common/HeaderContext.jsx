@@ -14,10 +14,13 @@ export default function HeaderContext() {
   const sessionEpoch = useAuthStore((state) => state.sessionEpoch)
   const storeId = useStoreSelection((state) => state.storeId)
   const { pathname } = useLocation()
-  return <StoreHeaderContext key={`${memberId}:${sessionEpoch}:${storeId}:${pathname}`} ready={Boolean(memberId && storeId)} />
+  return <>
+    <StoreHeaderWeather key={`${memberId}:${sessionEpoch}:${storeId}:${pathname}`} ready={Boolean(memberId && storeId)} />
+    <HeaderNotifications />
+  </>
 }
 
-function StoreHeaderContext({ ready }) {
+function StoreHeaderWeather({ ready }) {
   const query = useStoreWeather()
   const [open, setOpen] = useState(false)
   const trigger = useRef(null)
@@ -33,7 +36,6 @@ function StoreHeaderContext({ ready }) {
 
   return <>
     <span id="ai-weather-analysis" tabIndex={-1} className="scroll-mt-4 rounded-lg outline-none"><HeaderDate weather={weather} pending={ready && (query.isPending || (query.isFetching && Boolean(error)))} error={error} onRetry={ready ? () => query.refetch() : undefined} onWeatherOpen={ready ? openWeather : undefined} weatherOpen={open} /></span>
-    <HeaderNotifications />
     <Sheet open={open} onOpenChange={changeOpen} title="AI 날씨 분석" description="매장 주소 기준 · 기상청 예보와 날씨별 수요 참고">
       {open && <>
         {error && <div role="alert" className="mb-3 rounded-input bg-surface-muted p-3 text-caption text-ink-sub">{error}<button type="button" onClick={() => query.refetch()} disabled={query.isFetching} className="ml-2 min-h-11 cursor-pointer font-bold text-woori-deep disabled:opacity-50">{query.isFetching ? '조회 중…' : '날씨 다시 조회'}</button></div>}

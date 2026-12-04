@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { diagnosisDelta, diagnosisHeadline, diagnosisHours, diagnosisPeak, diagnosisPeriodLabel, diagnosisSubtitle, diagnosisVisibleHours, diagnosisWindow } from './salesDiagnosisModel.js'
+import { diagnosisDescription, diagnosisDelta, diagnosisHeadline, diagnosisHours, diagnosisPeak, diagnosisPeriodLabel, diagnosisSubtitle, diagnosisVisibleHours, diagnosisWindow } from './salesDiagnosisModel.js'
 
 const hourly = () => Array.from({ length: 24 }, (_, hour) => ({ hour, salesAmount: 0, orderCount: 0 }))
 
@@ -50,4 +50,29 @@ test('기본 시간대 밖 판매도 비교 차트에서 숨기지 않는다', (
   const visible = diagnosisVisibleHours(diagnosisHours(current, previous))
   assert.equal(visible[0].hour, 2)
   assert.equal(visible.at(-1).hour, 23)
+})
+
+
+test('비교 기간 null은 화면 기간으로 대체하지 않고 설명에 비교 없음으로 표시한다', () => {
+  const period = { from: '2026-12-04', to: '2026-12-04', compareFrom: '2026-11-27', compareTo: '2026-11-27' }
+  const result = { period: { from: '2026-11-27', to: '2026-12-03' }, comparePeriod: null }
+  assert.equal(diagnosisDescription(result, period), '11.27~12.3 · 비교 기간 없음')
+  assert.equal(diagnosisDescription({ ...result, comparePeriod: { from: '2026-11-20', to: '2026-11-26' } }, period), '11.27~12.3 · 11.20~11.26와 비교')
+})
+
+test('전체 증가와 반대여도 절댓값이 가장 큰 변화 구간을 선택하고 기여율은 숨긴다', () => {
+  const current = hourly(), previous = hourly()
+  current[3].salesAmount = 200
+  current[10].salesAmount = 200
+  previous[18].salesAmount = 300
+  const peak = diagnosisPeak(diagnosisHours(current, previous), 100)
+  assert.equal(peak.delta, -300)
+  assert.equal(peak.share, null)
+})
+
+test('시간대 합산 증감과 서버 전체 증감이 다르면 기여율을 표시하지 않는다', () => {
+  const current = hourly(), previous = hourly()
+  current[12].salesAmount = 100
+  current[13].salesAmount = 100
+  assert.equal(diagnosisPeak(diagnosisHours(current, previous), 400).share, null)
 })
