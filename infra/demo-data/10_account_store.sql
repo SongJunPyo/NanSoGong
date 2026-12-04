@@ -8,9 +8,9 @@
 SET TIME ZONE 'Asia/Seoul';
 
 INSERT INTO member (login_id, password_hash, name, phone, lock_settings, status, phone_verified_at, created_at, updated_at) VALUES
-('demo-office', '$2a$10$VMIxto3vn7xKoO7QzvbkbeTRsQTJZANnzdKtgleIj8o2nRe0TxGLG', '김하늘', '010-0000-9001', NULL, 'ACTIVE', current_date - 1100, current_date - 1100, now()),
-('demo-campus', '$2a$10$VMIxto3vn7xKoO7QzvbkbeTRsQTJZANnzdKtgleIj8o2nRe0TxGLG', '이도윤', '010-0000-9002', NULL, 'ACTIVE', current_date - 1100, current_date - 1100, now()),
-('demo-home',   '$2a$10$VMIxto3vn7xKoO7QzvbkbeTRsQTJZANnzdKtgleIj8o2nRe0TxGLG', '박서아', '010-0000-9003', NULL, 'ACTIVE', current_date - 1100, current_date - 1100, now());
+('demo-office', '$2a$10$HPUYsZ5AnQLRNfrZjOKasuBGFQPNFXR9Q6YqSU4THl/ema8qzfeiG', '김하늘', '010-0000-9001', NULL, 'ACTIVE', current_date - 1100, current_date - 1100, now()),
+('demo-campus', '$2a$10$J.CrXVVwXs7cBoK31ufQzeVw/x4MMHx9gPD4El7z6mU0qpvlx3J42', '이도윤', '010-0000-9002', NULL, 'ACTIVE', current_date - 1100, current_date - 1100, now()),
+('demo-home',   '$2a$10$kzR8WcRfkMZIWsWVcdFVfeU5VbqyAF4CC15i/V1JVK/Ts432AjBH2', '박서아', '010-0000-9003', NULL, 'ACTIVE', current_date - 1100, current_date - 1100, now());
 
 INSERT INTO store (store_id, member_id, biz_reg_no, biz_name, owner_name, business_opened_on, verify_status, verified_at,
                    name, category, address, open_hours, closed_days, coupon_settings, onboarding_status, created_at, updated_at)

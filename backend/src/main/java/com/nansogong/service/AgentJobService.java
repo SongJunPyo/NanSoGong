@@ -292,13 +292,27 @@ public class AgentJobService {
         throw new ResponseStatusException(HttpStatus.CONFLICT, "작업 입력에 메뉴 번호가 없습니다");
     }
 
-    /** 쿠폰 추천안 재생성 작업의 입력 (#195). Spring 이 시작할 때 request_params 에 넣는다 */
+    /**
+     * 추천안 재생성 작업의 입력. Spring 이 시작할 때 request_params 에 넣는다.
+     * 쿠폰(#195)은 요청 문구가 있고, 발주(#400)는 요청 문구 없이 기준 추천안만 있다 (request = null)
+     */
     record Regeneration(Long baseSuggestionId, String request) {}
 
-    /** 쿠폰 재생성 작업이면 그 입력, 아니면 null. 쿠폰 제안 작업에서만 읽는다 (다른 작업이 같은 이름의 키를 넣어도 재생성으로 보지 않게) */
+    /**
+     * 재생성 작업이면 그 입력, 아니면 null. 쿠폰 · 발주 제안 작업에서만 읽는다 (다른 작업이 같은 이름의 키를 넣어도 재생성으로 보지 않게)
+     */
     static Regeneration regenerationOf(AgentJob job) {
         Map<String, Object> params = job.getRequestParams();
-        if (job.getJobType() != AgentJobType.COUPON_SUGGEST || params == null || params.get("baseSuggestionId") == null) {
+        if (params == null || params.get("baseSuggestionId") == null) {
+            return null;
+        }
+        if (job.getJobType() == AgentJobType.PURCHASE_SUGGEST) {
+            if (!(params.get("baseSuggestionId") instanceof Number id)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "재생성 작업 입력이 올바르지 않습니다");
+            }
+            return new Regeneration(id.longValue(), null);
+        }
+        if (job.getJobType() != AgentJobType.COUPON_SUGGEST) {
             return null;
         }
         if (!(params.get("baseSuggestionId") instanceof Number id) || !(params.get("request") instanceof String request)) {

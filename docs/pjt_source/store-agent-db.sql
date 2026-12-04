@@ -147,10 +147,14 @@ CREATE TABLE integration (
   last_synced_at     TIMESTAMPTZ,
   last_error         TEXT,
   sync_state         JSONB NOT NULL DEFAULT '{}',
+  plugin_key_hash    VARCHAR(64),
+  plugin_key_issued_at TIMESTAMPTZ,
   created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (provider, external_store_id)
 );
+-- V202612041500: 토스 POS 플러그인 키 (#393)
+CREATE UNIQUE INDEX uq_integration_plugin_key_hash ON integration (plugin_key_hash);
 
 COMMENT ON TABLE integration IS 'POS·공급처·금융(오픈뱅킹) 연결. provider·status 코드는 11/24 계약';
 COMMENT ON COLUMN integration.integration_id IS '연동 ID';
@@ -169,6 +173,8 @@ COMMENT ON COLUMN integration.last_synced_at IS '최근 동기화 성공 시각'
 COMMENT ON COLUMN integration.last_error IS '최근 실패 사유';
 COMMENT ON COLUMN integration.sync_state IS '데이터 종류별 현재 동기화 상태. 각 값은 cursor, completeThrough, requestedFrom/To, status, lastAttemptAt, errorCode/Message';
 COMMENT ON COLUMN integration.created_at IS '생성 시각';
+COMMENT ON COLUMN integration.plugin_key_hash IS '토스 POS 플러그인 키의 SHA-256(16진수 64자). 원문은 발급 응답으로 한 번만 보여 주고 저장하지 않는다. 다시 발급하면 바뀌고, 연결을 해제하면 지운다';
+COMMENT ON COLUMN integration.plugin_key_issued_at IS '플러그인 키를 마지막으로 발급한 시각. 키가 없으면 NULL';
 COMMENT ON COLUMN integration.updated_at IS '수정 시각 (앱에서 갱신)';
 
 -- ----------------------------------------------------------------------
@@ -1000,7 +1006,7 @@ COMMENT ON COLUMN coupon.valid_to IS '운영 종료일';
 COMMENT ON COLUMN coupon.issue_qty IS '발행 수량';
 COMMENT ON COLUMN coupon.usage_limit_qty IS '사용 한도';
 COMMENT ON COLUMN coupon.pos_sync_status IS 'PENDING 반영대기 / SYNCED 반영완료 / FAILED 실패 / CHECKING 결과확인중 / UNSUPPORTED 미지원';
-COMMENT ON COLUMN coupon.pos_coupon_code IS 'POS의 쿠폰·프로모션 식별자 (integration_id와 묶어서 UQ). 사용 내역 매칭에 사용. 토스플레이스는 할인정책 ID(discountPolicyId), 신규 생성 미지원 시 NULL';
+COMMENT ON COLUMN coupon.pos_coupon_code IS 'POS의 쿠폰 식별자 (integration_id와 묶어서 UQ). 사용 내역 매칭에 사용. 토스 POS 플러그인 방식(#393)은 NSG-{coupon_id}, 플러그인이 받아 가기 전에는 NULL';
 COMMENT ON COLUMN coupon.pos_synced_at IS '반영 완료 확인 시각';
 COMMENT ON COLUMN coupon.workflow_key IS '한 쿠폰 업무의 키. 버전 변경에도 동일 쿠폰 유지';
 COMMENT ON COLUMN coupon.created_at IS '생성 시각';
@@ -1083,7 +1089,7 @@ COMMENT ON TABLE coupon_redemption IS 'POS 쿠폰 사용 내역 (사용·취소�
 COMMENT ON COLUMN coupon_redemption.coupon_redemption_id IS '사용 내역 ID';
 COMMENT ON COLUMN coupon_redemption.store_id IS '매장. 부모 행과 같은 값 (매장 분리 확인용, AGENTS.md 3-2)';
 COMMENT ON COLUMN coupon_redemption.integration_id IS '수집한 POS';
-COMMENT ON COLUMN coupon_redemption.external_event_id IS 'POS 이벤트 식별자 (integration_id와 묶어서 UQ). 중복 수집 방지';
+COMMENT ON COLUMN coupon_redemption.external_event_id IS 'POS 이벤트 식별자 (integration_id와 묶어서 UQ). 중복 수집 방지. POS 플러그인 사용 기록(#393)은 plugin-order:{토스 주문 ID}';
 COMMENT ON COLUMN coupon_redemption.pos_coupon_code IS 'POS가 보낸 쿠폰 식별자';
 COMMENT ON COLUMN coupon_redemption.coupon_id IS '매칭된 쿠폰 (매칭 전이면 NULL)';
 COMMENT ON COLUMN coupon_redemption.sales_order_id IS '적용 주문 (연결할 수 있을 때, v1.1 order_id)';
@@ -1095,6 +1101,30 @@ COMMENT ON COLUMN coupon_redemption.received_at IS '수집 시각';
 COMMENT ON COLUMN coupon_redemption.original_coupon_redemption_id IS '취소·환불이 되돌리는 사용 이벤트 (v1.1 original_redemption_id)';
 COMMENT ON COLUMN coupon_redemption.created_at IS '생성 시각';
 COMMENT ON COLUMN coupon_redemption.updated_at IS '수정 시각 (앱에서 갱신)';
+
+-- ----------------------------------------------------------------------
+-- coupon_apply_hold: 토스 POS 플러그인 쿠폰 적용 예약 (V202612041510, #393)
+--   도메인: 쿠폰 · 담당: 예원
+-- ----------------------------------------------------------------------
+CREATE TABLE coupon_apply_hold (
+  coupon_apply_hold_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  store_id             BIGINT NOT NULL REFERENCES store (store_id),
+  integration_id       BIGINT NOT NULL REFERENCES integration (integration_id),
+  coupon_id            BIGINT NOT NULL REFERENCES coupon (coupon_id),
+  discount_amount      DECIMAL(19,2) NOT NULL CHECK (discount_amount > 0),
+  expires_at           TIMESTAMPTZ NOT NULL,
+  used_order_id        VARCHAR(100),
+  released_at          TIMESTAMPTZ,
+  created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (used_order_id IS NULL OR released_at IS NULL)
+);
+CREATE INDEX ix_coupon_apply_hold_coupon ON coupon_apply_hold (coupon_id, expires_at);
+
+COMMENT ON TABLE coupon_apply_hold IS '토스 POS 플러그인 쿠폰 적용 예약. /apply 가 한도 1회분을 잡고, /use 가 사용 기록으로 바꾸고, /release 나 만료로 풀린다';
+COMMENT ON COLUMN coupon_apply_hold.discount_amount IS '/apply 가 확정한 할인액(원). /use 는 이 값으로 사용 기록을 남긴다 (플러그인이 보낸 금액을 믿지 않는다)';
+COMMENT ON COLUMN coupon_apply_hold.expires_at IS '이 시각이 지나면 한도 계산에서 뺀다. 지난 뒤 온 /use 도 주문이 이미 있어 기록한다';
+COMMENT ON COLUMN coupon_apply_hold.used_order_id IS '이 예약으로 만든 토스 주문 ID (/use 가 채운다)';
+COMMENT ON COLUMN coupon_apply_hold.released_at IS '주문을 만들지 못해 플러그인이 푼 시각 (/release)';
 
 -- ----------------------------------------------------------------------
 -- schedule: 운영 일정 (행사 API 수집·사장님 직접 입력). 2주 범위 밖 → 3주차

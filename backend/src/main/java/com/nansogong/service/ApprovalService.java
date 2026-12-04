@@ -24,6 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Optional;
 import java.util.List;
 import java.util.EnumSet;
@@ -119,14 +120,21 @@ public class ApprovalService {
     }
 
     /**
-     * 결과를 확인할 쿠폰 POS 등록: CHECKING(확인 maxChecks 회 미만, 마지막 확인 · 보낸 시각이 checkedBefore 전) · RUNNING 인 채로 startedBefore 보다 오래됨.
-     * 오래된 RUNNING 은 여기서 CHECKING 으로 바꾼다 (POS 호출 중 서버가 멈춤 → 보냈는지 모른다)
+     * 보내기 직전 확인 중 서버가 멈춰 RUNNING 인 채로 startedBefore 보다 오래된 쿠폰 POS 반영 → 다시 시도할 수 있는 FAILED.
+     * 부르는 쪽 트랜잭션 안에서 바꿔 쿠폰 상태와 같이 커밋한다 (중간에 CHECKING = 플러그인 대기로 남지 않게, #393 리뷰)
      */
-    @Transactional
-    public List<ApprovalExecution> couponCreatesToCheck(Instant checkedBefore, Instant startedBefore, int maxChecks, int limit) {
-        List<Execution> picked = executionRepository.lockCouponCreatesToCheck(checkedBefore, startedBefore, maxChecks, limit);
-        picked.stream().filter(e -> e.getStatus() == ExecutionStatus.RUNNING)
-                .forEach(e -> e.markChecking("POS 호출 중 서버가 멈춰 등록 여부를 확인하고 있어요"));
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<ApprovalExecution> failStuckCouponCreates(Instant startedBefore, int limit, String message, Instant now) {
+        List<Execution> picked = executionRepository.lockStuckCouponCreates(startedBefore, limit);
+        picked.forEach(e -> e.fail(message, now, true));
+        return picked.stream().map(this::view).toList();
+    }
+
+    /** 플러그인을 기다리던 중 쿠폰 운영 기간이 끝난 쿠폰 POS 반영 → 다시 보내도 같은 FAILED (#393). 부르는 쪽 트랜잭션 안에서 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<ApprovalExecution> failExpiredCouponCreateWaits(LocalDate today, int limit, String message, Instant now) {
+        List<Execution> picked = executionRepository.lockExpiredCouponCreateWaits(today, limit);
+        picked.forEach(e -> e.fail(message, now, false));
         return picked.stream().map(this::view).toList();
     }
 
@@ -166,15 +174,6 @@ public class ApprovalService {
         return true;
     }
 
-    /** CHECKING 결과 조회를 한 번 했다 (아직 모름 · 조회 중 오류). CHECKING 이 아니면 세지 않는다. @return 바꿨는지 */
-    @Transactional
-    public boolean recordExecutionCheck(Long executionId, Instant now, String message) {
-        Execution e = lock(executionId);
-        if (e.getStatus() != ExecutionStatus.CHECKING) return false;
-        e.recordCheck(now, message);
-        return true;
-    }
-
     /** 이 쿠폰의 POS 등록 실행 (없으면 빈 값). 매장 권한은 부르는 쪽이 확인한다 */
     @Transactional(readOnly = true)
     public Optional<ApprovalExecution> couponCreateOf(Long storeId, Long couponId) {
@@ -193,20 +192,6 @@ public class ApprovalService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "다시 보낼 수 없는 상태예요: " + e.getStatus());
         }
         e.retry();
-        return view(e);
-    }
-
-    /**
-     * 사장님 "다시 확인" (UF-20 4): 결과를 모르는(CHECKING) 등록의 조회 횟수를 0 으로 돌려 다음 회차에 다시 조회한다.
-     * 자동 확인을 멈춘 뒤(POS 가 오래 응답하지 않다가 살아남)에도 빠져나올 수 있게 한다. 부르는 쪽 트랜잭션 안에서만. CHECKING 이 아니면 409
-     */
-    @Transactional(propagation = Propagation.MANDATORY)
-    public ApprovalExecution recheckCouponCreate(Long storeId, Long couponId) {
-        Execution e = lockCouponCreate(storeId, couponId);
-        if (e.getStatus() != ExecutionStatus.CHECKING) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "결과를 확인 중인 등록이 아니에요: " + e.getStatus());
-        }
-        e.resetChecks("사장님 요청으로 POS 에 다시 확인하고 있어요");
         return view(e);
     }
 

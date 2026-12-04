@@ -1019,7 +1019,7 @@ v1.1 대비: pos_line_id → line_no, refunded_qty → canceled_quantity, invent
 | `issue_qty` | INTEGER |  | Y |  | 발행 수량 |
 | `usage_limit_qty` | INTEGER |  | Y |  | 사용 한도 |
 | `pos_sync_status` | VARCHAR(20) |  | N | `'PENDING'` | PENDING 반영대기 / SYNCED 반영완료 / FAILED 실패 / CHECKING 결과확인중 / UNSUPPORTED 미지원 |
-| `pos_coupon_code` | VARCHAR(100) | UQ* | Y |  | POS의 쿠폰·프로모션 식별자 (integration_id와 묶어서 UQ). 사용 내역 매칭에 사용. 토스플레이스는 할인정책 ID(discountPolicyId), 신규 생성 미지원 시 NULL |
+| `pos_coupon_code` | VARCHAR(100) | UQ* | Y |  | POS의 쿠폰 식별자 (integration_id와 묶어서 UQ). 사용 내역 매칭에 사용. 토스 POS 플러그인 방식(#393)은 NSG-{coupon_id}, 플러그인이 받아 가기 전에는 NULL |
 | `pos_synced_at` | TIMESTAMPTZ |  | Y |  | 반영 완료 확인 시각 |
 | `workflow_key` | VARCHAR(64) | UQ | N |  | 한 쿠폰 업무의 키. 버전 변경에도 동일 쿠폰 유지 |
 
@@ -1036,7 +1036,7 @@ v1.1 대비: pos_line_id → line_no, refunded_qty → canceled_quantity, invent
 | `coupon_redemption_id` | BIGINT | PK | N | 자동 증가 | 사용 내역 ID |
 | `store_id` | BIGINT | FK→store | N |  | 매장. 부모 행과 같은 값 (매장 분리 확인용, [DB 규칙](../rules/db.md#매장-분리)) |
 | `integration_id` | BIGINT | FK→integration, UQ* | N |  | 수집한 POS |
-| `external_event_id` | VARCHAR(100) | UQ* | N |  | POS 이벤트 식별자 (integration_id와 묶어서 UQ). 중복 수집 방지 |
+| `external_event_id` | VARCHAR(100) | UQ* | N |  | POS 이벤트 식별자 (integration_id와 묶어서 UQ). 중복 수집 방지. POS 플러그인 사용 기록(#393)은 plugin-order:{토스 주문 ID} |
 | `pos_coupon_code` | VARCHAR(100) |  | N |  | POS가 보낸 쿠폰 식별자 |
 | `coupon_id` | BIGINT | FK→coupon | Y |  | 매칭된 쿠폰 (매칭 전이면 NULL) |
 | `sales_order_id` | BIGINT | FK→sales_order | Y |  | 적용 주문 (연결할 수 있을 때, v1.1 order_id) |
