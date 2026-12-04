@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronRight, Info, Plus, RefreshCw, TrendingUp } from 'lucide-react'
+import { ChevronRight, Info, RefreshCw } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Sheet } from '@/components/ui/sheet'
 import { InlineError } from '@/components/ui/inline-error'
@@ -17,7 +17,6 @@ import { useFinanceFundsPlan } from '../queries'
 import { FINANCE_ACTION, FUNDS_INPUT } from '../fundsPlanModel'
 
 const ACTION = FINANCE_ACTION
-const TOP_ACTION = 'inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-white px-2 text-[11px] font-bold whitespace-nowrap text-woori-deep shadow-sm transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue sm:px-2.5 sm:text-caption'
 const SUMMARY_CARD = 'flex min-h-[104px] min-w-0 flex-col gap-2 rounded-xl bg-surface-muted p-3 sm:p-4'
 const VALUE = 'num break-words text-[clamp(17px,4.5vw,24px)] font-bold leading-tight text-ink lg:text-[26px]'
 
@@ -57,11 +56,6 @@ export function FinanceContent({ today }) {
   return <div className="flex min-w-0 flex-col gap-5 sm:gap-6">
     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1"><h2 className="text-h1 font-bold text-ink">자금현황</h2><p className="text-caption text-ink-sub sm:text-label">정산 예정 및 자금 흐름 캘린더 기준</p></div>
     {query.isError && <div className="rounded-card bg-danger-bg p-4"><InlineError>{query.error.message}</InlineError><button type="button" className={FINANCE_ACTION} disabled={query.isFetching} onClick={() => query.refetch()}>자금 안내 다시 조회</button></div>}
-    <section aria-label="오늘 입금 안내" className="flex flex-wrap items-center justify-between gap-2 rounded-card bg-woori-tint px-3 py-3 sm:gap-3 sm:px-5">
-      <div className="flex min-w-0 flex-1 items-center gap-3"><TrendingUp size={20} aria-hidden="true" className="shrink-0 text-woori-blue" /><p className="min-h-[2lh] content-center text-[13px] font-bold leading-relaxed text-ink sm:text-label">{query.isPending ? '오늘 입금 예정 내역을 확인하고 있어요.' : !data ? '입금 예정 자료를 확인하지 못했어요.' : data.settlements.todayCount > 0 ? <>오늘 <span className="text-woori-deep">{formatCashflowAmount(data.settlements.todayAmount)}</span>이 입금될 예정이에요.</> : data.settlements.missingScheduleCount > 0 ? '입금 예정일을 확인할 내역이 있어요.' : '오늘 확인된 입금 예정 내역이 없어요.'}</p></div>
-      <button type="button" className={TOP_ACTION} onClick={() => openGuide('guidance')}><Plus size={13} aria-hidden="true" />잔액·결제일 입력</button>
-    </section>
-
     <div className="grid items-stretch gap-3 md:grid-cols-3">
       <section aria-labelledby="funds-today-title" className={SUMMARY_CARD}>
         <div className="flex items-center justify-between gap-2"><h3 id="funds-today-title" className="text-[12px] text-ink-sub sm:text-caption">오늘 입금 예정</h3><button type="button" aria-label="입금 예정 새로고침" disabled={query.isFetching} onClick={() => query.refetch()} className={ACTION}><RefreshCw size={17} aria-hidden="true" className={query.isFetching ? 'animate-spin' : undefined} /></button></div>
@@ -86,11 +80,18 @@ export function FinanceContent({ today }) {
     {data?.settlements.overdueCount > 0 && <p role="status" className="rounded-xl bg-warning-bg px-4 py-3 text-caption text-warning">입금 예정일이 지난 정산 {data.settlements.overdueCount}건 · {formatCashflowAmount(data.settlements.overdueAmount)}이 있어요. 입금일을 확인해 주세요.</p>}
     {data?.includedAccounts === 0 && <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/20 bg-warning-bg px-4 py-3"><p className="flex min-w-0 flex-1 items-start gap-2 text-caption text-ink"><Info size={17} aria-hidden="true" className="mt-0.5 shrink-0 text-warning" /><span>자금 흐름 캘린더를 확인하려면 계좌를 선택해 주세요.</span></p><button type="button" className={`${ACTION} shrink-0 bg-white`} onClick={() => openGuide('account')}>계좌 선택<ChevronRight size={15} aria-hidden="true" /></button></div>}
 
-    <FinanceCashflowCalendar today={today} plannedDays={calendarData?.calendar ?? []} planThrough={calendarData?.through} planPending={calendarQuery.isPending} planError={calendarQuery.error} onRetryPlan={() => calendarQuery.refetch()} onEditExpenses={openExpenses} />
-    <details className="group rounded-card border border-line bg-white px-4 text-caption text-ink-sub sm:px-5">
-      <summary className="flex min-h-16 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 py-3 marker:hidden focus-visible:outline-2 focus-visible:outline-woori-blue"><span className="flex items-center gap-2 text-label font-bold text-ink"><ChevronRight size={18} aria-hidden="true" className="transition-transform group-open:rotate-90" />필요할 때 보는 금융 안내</span><span className="text-[12px]">세금 적립·정책자금·사업자 카드 혜택</span><span className="ml-auto font-bold text-woori-deep"><span className="group-open:hidden">펼쳐보기</span><span className="hidden group-open:inline">접기</span></span></summary>
-      <div className="mb-3 flex flex-col divide-y divide-line">{[{ key: 'support', label: '정책자금·대출 안내' }, { key: 'reserve', label: '세금 예비 자금·파킹통장' }, { key: 'card', label: '사업자 카드 혜택' }].map((item) => <button key={item.key} type="button" className={`${ACTION} justify-between text-left`} onClick={() => openGuide(item.key)}>{item.label}<ChevronRight size={15} aria-hidden="true" /></button>)}</div>
-    </details>
+    <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(220px,1fr)]">
+      <FinanceCashflowCalendar today={today} plannedDays={calendarData?.calendar ?? []} planThrough={calendarData?.through} planPending={calendarQuery.isPending} planError={calendarQuery.error} onRetryPlan={() => calendarQuery.refetch()} onEditExpenses={openExpenses} />
+      <aside aria-labelledby="funds-guide-title" className="min-w-0 rounded-card border border-line bg-white p-4 sm:p-5">
+        <h2 id="funds-guide-title" className="text-h2 font-bold text-ink">필요할 때 보는 금융 안내</h2>
+        <p className="mt-1 text-caption leading-relaxed text-ink-sub">세금 적립·정책자금·사업자 카드 혜택</p>
+        <div className="mt-4 flex flex-col gap-2">{[
+          { key: 'support', label: '정책자금·대출 안내', description: '운영에 필요한 자금 안내를 확인해요.' },
+          { key: 'reserve', label: '세금 예비 자금·파킹통장', description: '미리 준비할 자금과 보관 방법을 살펴봐요.' },
+          { key: 'card', label: '사업자 카드 혜택', description: '카드별 혜택과 이용 조건을 비교해요.' },
+        ].map((item) => <button key={item.key} type="button" className="flex min-h-11 cursor-pointer items-start justify-between gap-2 rounded-xl bg-surface-muted p-3 text-left transition-colors hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-woori-blue" onClick={() => openGuide(item.key)}><span className="min-w-0"><span className="block text-caption font-bold text-woori-deep">{item.label}</span><span className="mt-1 block text-[11px] leading-relaxed text-ink-sub">{item.description}</span></span><ChevronRight size={15} aria-hidden="true" className="mt-0.5 shrink-0 text-woori-deep" /></button>)}</div>
+      </aside>
+    </div>
 
     <FinanceGuideSheet guide={guide} onClose={closeGuide} />
     <FinanceAccountsSheet open={guide === 'account'} onClose={closeGuide} />
