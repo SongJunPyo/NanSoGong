@@ -5,7 +5,7 @@ import { Screen } from '@/components/common/layout'
 import { Sheet } from '@/components/ui/sheet'
 import BenefitsTabs from '../components/BenefitsTabs'
 import CouponPreview from '../components/CouponPreview'
-import CouponTicketCard from '../components/CouponTicketCard'
+import CouponTicketCard, { CouponTicketPlaceholders } from '../components/CouponTicketCard'
 import CouponManagementActions from '../components/CouponManagementActions'
 import CouponPerformancePanel, { CouponQueryError, CouponRedemptionList } from '../components/CouponPerformancePanel'
 import SalesDateRange from '@/features/sales/components/SalesDateRange'
@@ -62,9 +62,10 @@ function CouponManagement() {
       <details className="text-caption text-ink-sub"><summary className="min-h-9 cursor-pointer">조회 기간 · {params.from} ~ {params.to}</summary><div className="pt-2"><SalesDateRange range={params} onChange={change} usageNote="운영 기간이 선택한 기간과 겹치는 쿠폰을 조회해요." /></div></details>
       <CouponQueryError query={query} label="쿠폰 목록" />
       {!query.data && !query.isError && <p role="status" className="rounded-input bg-surface-muted p-5 text-caption text-ink-sub">쿠폰을 불러오고 있어요.</p>}
-      <div className="grid min-w-0 grid-cols-2 items-stretch gap-3 lg:grid-cols-4">
+      <div className="grid min-w-0 grid-cols-2 items-stretch gap-3 sm:grid-cols-3 lg:grid-cols-4">
         {previews.map((record) => <CouponTile key={record.id} title={record.draft.title} discount={couponRewardText(record.draft, record.menuNames)} dates={`${record.validFrom} ~ ${record.validTo}`} status={couponPreviewStatus(record, now)} preview selected={current?.key === `preview:${record.id}`} onClick={(event) => show(event, `preview:${record.id}`)} />)}
         {items.map((item) => <CouponTile key={item.coupon.couponId} title={item.coupon.name} discount={item.conditionsReadable ? benefitText(item.conditions) : '쿠폰 조건 확인 필요'} dates={`${item.coupon.validFrom} ~ ${item.coupon.validTo}`} status={item.periodStatus} selected={current?.key === `server:${item.coupon.couponId}`} onClick={(event) => show(event, `server:${item.coupon.couponId}`)} />)}
+        <CouponTicketPlaceholders count={options.length} />
       </div>
       {!options.length && query.data && <p className="rounded-input bg-surface-muted p-6 text-center text-caption text-ink-sub">이 기간·상태에 등록된 쿠폰이 없어요.</p>}
       {query.data && query.data.coupons.totalPages > 1 && <div className="flex items-center justify-between gap-2 text-caption"><button type="button" disabled={params.page === 0 || query.isFetching} onClick={() => setParams({ ...params, page: params.page - 1 })} className={smallAction}>이전</button><span>{params.page + 1} / {query.data.coupons.totalPages}</span><button type="button" disabled={query.data.coupons.last || query.isFetching} onClick={() => setParams({ ...params, page: params.page + 1 })} className={smallAction}>다음</button></div>}

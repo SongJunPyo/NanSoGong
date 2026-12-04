@@ -16,3 +16,10 @@ export default function CouponTicketCard({ to, onClick, title, discount, dates, 
   const className = `relative flex min-w-0 flex-col gap-2 rounded-2xl border border-woori-blue/15 bg-woori-tint p-3 text-left transition-colors hover:bg-woori-blue/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue sm:p-4 before:absolute before:top-1/2 before:-left-px before:h-5 before:w-2 before:-translate-y-1/2 before:rounded-r-full before:bg-white after:absolute after:top-1/2 after:-right-px after:h-5 after:w-2 after:-translate-y-1/2 after:rounded-l-full after:bg-white ${selected ? 'ring-2 ring-woori-blue' : ''}`
   return to ? <Link to={to} className={className}>{content}</Link> : <button type="button" onClick={onClick} className={`${className} cursor-pointer`}>{content}</button>
 }
+
+/** 받은 쿠폰 수에 맞춰 마지막 줄만 채운다. 추가 예정 카드는 조작·성과·승인 건수에 포함하지 않는다. */
+export function CouponTicketPlaceholders({ count }) {
+  if (!count) return null
+  const spaces = (columns) => (columns - count % columns) % columns
+  return Array.from({ length: 3 }, (_, index) => <div key={index} aria-hidden="true" className={`${index < spaces(2) ? 'flex' : 'hidden'} ${index < spaces(3) ? 'sm:flex' : 'sm:hidden'} ${index < spaces(4) ? 'lg:flex' : 'lg:hidden'} relative min-h-40 min-w-0 items-center justify-center rounded-2xl border border-dashed border-ink-mute/40 bg-surface-muted p-3 text-center sm:p-4 before:absolute before:top-1/2 before:-left-px before:h-5 before:w-2 before:-translate-y-1/2 before:rounded-r-full before:bg-white after:absolute after:top-1/2 after:-right-px after:h-5 after:w-2 after:-translate-y-1/2 after:rounded-l-full after:bg-white`}><span className="text-caption font-bold text-ink-sub sm:text-label">추가 예정</span></div>)
+}
