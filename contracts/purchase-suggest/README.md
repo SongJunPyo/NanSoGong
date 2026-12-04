@@ -25,12 +25,12 @@ Python(`ai/tests/test_purchase_contracts.py`)과 Java(`PurchaseSuggestContractTe
 | 업무 키 | 형식은 Spring 이 정한다. 같은 거래처에 하루 두 번 발주할 수 있어야 하므로 날짜만으로 만들지 않는다 (예시는 쿠폰처럼 마지막으로 결정된 제안 번호를 붙인 모양) | 승인된 버전이 있는 업무 키에는 새 버전을 승인할 수 없다 |
 | 대상 거래처 | 주문 방식 `API` · `BROWSER` 만. `MANUAL`(단골 가게)은 작업을 만들지 않는다 (발주 필요 목록 + 직접 발주 등록으로) | 온라인으로 상품 · 가격을 확인할 방법이 없다 |
 | 상품 확인 | Python 이 `purchase-lookups` 로 요청하고, **Spring 이 주문 방식에 맞게** 처리한다: `API` 는 거래처 서버 조회, `BROWSER` 는 실행기 `LOOKUP_PRODUCT` · `SEARCH_PRODUCTS`. 응답은 실행기 결과 모양으로 맞춘다. Spring 은 이 작업에서 처리한 조회 결과를 검증 때 대조할 수 있게 남긴다. 🚨 실행기 명령 전달 방식이 미정이라, 지금 `BROWSER` 는 Spring 이 목업 쇼핑몰을 임시로 직접 조회한다 ([도메인 규칙 발주 제안](../../docs/rules/domain.md#발주-제안) 4) | 실행기 명령은 Spring 이 발급한다 ([실행기 계약](../executor/README.md#흐름)) |
-| 대안 범위 | **같은 거래처(쇼핑몰) 안**에서만 찾는다. 다른 거래처로 바꾸는 대안은 첫 버전에 없다 | 한 제안 = 한 거래처 |
+| 대안 범위 | **주 거래처(작업 거래처) 안**에서 먼저 찾는다. 쓸 수 있는 대안이 없을 때만 사장님이 지정한 쇼핑몰에서 찾는다 (아래 미정 #422). 지정 쇼핑몰에서 고른 품목은 이 작업의 제안에 넣지 않는다 | 한 제안 = 한 거래처 |
 | 계산 · 검사 | 필요량 · 주문 수량 · 금액 · 가격 기준 · 도착일 · 대체 허용 조건은 **Spring 이** `validate` 에서 다시 계산한다. 계획의 상품 값(가격 · 포장 · 판매자 · 옵션 · 도착일)도 Spring 이 처리한 조회 결과와 대조한다 | [AI 규칙 기본 원칙](../../docs/rules/ai.md#기본-원칙) 숫자는 서버가 |
 
 ### 미정
 
-- **지정 쇼핑몰 대안 (#422)**: 대안을 사장님이 지정한 쇼핑몰(`BROWSER` 거래처)에서도 찾는다. 주 거래처 안에 쓸 수 있는 대안이 있으면 그것을 쓰고, 없을 때만 지정 쇼핑몰을 찾는다. Spring 이 맥락에 `alternativeSuppliers`(작업 거래처와 같은 모양, 작업 거래처는 빠짐)를 주고, 조회 · 검색 요청이 `supplierId`(없으면 작업 거래처)를 받기로 했다. Python 은 이 두 칸을 미리 받는다: 맥락에 없으면 빈 목록(지정 쇼핑몰 없음), 요청은 거래처를 정할 때만 `supplierId` 를 보낸다. 🚨 예시 JSON 은 Spring 구현과 **같은 PR** 에서 고친다 (Java 계약 테스트가 맥락을 다시 내보내 모양을 비교해서, 예시만 먼저 고치면 깨진다). 다른 쇼핑몰에서 고른 품목을 넘기는 결과 · 대안 작업의 업무 키 · 맥락은 #422 에서 정한다. 그 전까지 위 [대안 범위](#정한-것-162-정할-것-3--305)는 지금 동작(같은 거래처 안)이다.
+- **지정 쇼핑몰 대안 (#422)**: 대안을 사장님이 지정한 쇼핑몰(`BROWSER` 거래처)에서도 찾는다. 주 거래처 안에 쓸 수 있는 대안이 있으면 그것을 쓰고, 없을 때만 지정 쇼핑몰을 찾는다. Spring 이 맥락에 `alternativeSuppliers`(작업 거래처와 같은 모양, 작업 거래처는 빠짐)를 주고, 조회 · 검색 요청이 `supplierId`(없으면 작업 거래처)를 받기로 했다. Python 은 이 두 칸을 미리 받는다: 맥락에 없으면 빈 목록(지정 쇼핑몰 없음), 요청은 거래처를 정할 때만 `supplierId` 를 보낸다. 🚨 예시 JSON 은 Spring 구현과 **같은 PR** 에서 고친다 (Java 계약 테스트가 맥락을 다시 내보내 모양을 비교해서, 예시만 먼저 고치면 깨진다). 고르는 방법은 아래 [대안 후보를 고르는 방법](#대안-후보를-고르는-방법-python) 6. 🚨 다른 쇼핑몰에서 고른 품목을 Spring 에 넘기는 결과 · 대안 작업의 업무 키 · 맥락은 #422 에서 정한다. 그 전까지 그 품목은 이 작업의 근거(`evidence.checks` 의 `alternativeSupplierId`)에만 남는다. Spring 이 목록을 주기 전에는 목록이 비어 있어 지금 동작(주 거래처 안)과 같다.
 - **주소(`productUrl`)만 있는 지정 상품을 조회하는 방법**: 실행기 `LOOKUP_PRODUCT` 는 `productId` 로만 조회한다. 주소 → 상품 코드 변환이나 조회 명령에 주소 칸을 더하는 방법을 정해야 한다. 정하기 전까지 Python 은 이런 품목을 **검색으로 바꿔 사지 않고** 계획에서 뺀다 (`checks.outcome` = `DESIGNATED_URL_ONLY`). Spring 도 이런 품목을 지정 상품으로 보고 `NO_DESIGNATED_PRODUCT` 대안을 받지 않는다. 지정 상품부터 확인한다는 규칙([도메인 규칙 발주 · 구매](../../docs/rules/domain.md#발주--구매) 2)을 지키기 위해서다.
 - 🚨 **옵션 없는 `BROWSER` 상품의 주문**: 계획 줄의 `optionId` 는 상품에 옵션이 없으면 `null` 이다 (아래 [계획](#계획-validaterequestjson--제안-payload-의-바탕)). 지금 옵션이 없는 상품은 `API` 거래처에서만 나온다 (Spring 이 `options: []` 로 준다. 목업 쇼핑몰 상품은 모두 옵션이 있다). 실행기 `PLACE_ORDER` 는 아직 옵션을 꼭 받으므로, 실제 쇼핑몰 상품에 옵션이 없을 때 주문을 어떻게 보낼지는 발주 실행(P5)에서 정한다.
 
@@ -60,6 +60,7 @@ Python(`ai/tests/test_purchase_contracts.py`)과 Java(`PurchaseSuggestContractTe
 3. LLM 답은 믿지 않는다: 검색 결과에 없는 번호 · 글자가 아닌 값 · 중복은 버리고, 품목당 **최대 3개**만 `LOOKUP_PRODUCT` 로 다시 조회한다. LLM 이 형식에 맞지 않게 답하면 그 품목만 계획에서 뺀다 (작업은 계속한다).
 4. 다시 조회한 후보 중 쓸 수 있는 것에서 **배송비를 포함한 총비용(`qty` × `price` + `shippingFee`)이 가장 싼 것**을 코드가 고른다 ([도메인 규칙 발주 · 구매](../../docs/rules/domain.md#발주--구매) 4). 쓸 수 있는 것 = 재고 있음 · 단위를 바꿀 수 있음 · 옵션이 없거나 하나뿐 · 도착 예정일이 `neededBy` 이내 · 관리 단위 1당 가격이 `maxUnitPrice` 이하 (모르는 기준은 보지 않는다. Spring 검증이 같은 것을 다시 본다). 구매 설정의 `optionId` 는 지정 상품 것이라 대안에는 쓰지 않는다.
 5. 후보를 조회하다 로그인 필요 · 조회 오류가 나면 지정 상품과 같이 작업을 멈춘다. 후보가 그사이 품절 · 없어졌으면 그 후보만 건너뛴다.
+6. **지정 쇼핑몰 (#422)**: 1 ~ 5 를 주 거래처에서 먼저 한다. 쓸 수 있는 대안이 없을 때만(후보 없음 · 선택기 형식 오류 포함, 검증에서 떨어진 대안을 바꿀 후보가 없을 때도) 맥락의 `alternativeSuppliers` 를 앞에서부터 **품목당 3곳까지** 모두 같은 방법으로 찾는다 (쇼핑몰마다 검색 · 선택기 1번 · 조회 최대 3번, 요청에 `supplierId`). 작업 거래처 자신 · 같은 쇼핑몰 두 번은 건너뛴다. 모든 쇼핑몰의 쓸 수 있는 후보 중 총비용이 가장 싼 것 하나를 고른다 (같으면 앞 쇼핑몰). 어느 쇼핑몰에서든 로그인 필요 · 조회 오류면 작업을 멈춘다 (다음 쇼핑몰로 넘어가지 않는다). 후보에서 빼는 상품은 그 쇼핑몰로 이미 고른 다른 품목의 상품이다 (주 거래처 주문과는 다른 주문이 된다). 대안 사유(`alternative`)는 처음 확인된 사유 그대로다.
 
 - `purchase-lookups` 는 Spring 이 조회를 마치고 결과를 돌려준다 (동기). 조회 실패 · 시간 초과(연결 3초 · 응답 10초)도 200 + `FAILED` · `LOOKUP_ERROR` 로 준다. `commandId` 는 Spring 이 만든다. Python 은 조회 · 검색 응답을 **60초**까지 기다린다 (넘으면 조회 중단이 아니라 통신 오류로 보고 같은 조회를 다시 보낸다). 🚨 실행기 전달 방식이 정해지면 Spring 의 대기 시간도 이 안에 들어야 한다.
 - 로그인 대기 뒤 재개(`WAITING_AUTH`)는 발주 실행(#40)에서 정한다. 발주 제안은 첫 버전에서 작업을 실패로 끝내고 사장님이 다시 시작한다.
@@ -127,7 +128,7 @@ Python(`ai/tests/test_purchase_contracts.py`)과 Java(`PurchaseSuggestContractTe
 - `payload` = 검증을 통과한 계획 + Spring 이 계산한 `items[].lineAmount` · `totalAmount`.
 - `evidence`
   - `needs`: 품목별 필요량 근거 (맥락 값 사본)
-  - `checks`: 필요량이 있는 품목마다 지정 상품 확인 결과 `{ itemId, productRef, outcome, planned }`. `outcome` 은 **지정 상품**을 확인한 결과다: `OK` · 위 `alternative.reason` 코드 · `DESIGNATED_URL_ONLY` · `UNIT_UNKNOWN`(상품 포장 단위를 품목 관리 단위로 바꿀 수 없음) · `OPTION_UNKNOWN`(살 옵션을 정할 수 없음) · `PRODUCT_DATA_INVALID`(조회 결과를 계획에 쓸 수 없음: 요청과 다른 `productId` · 빈 상품명 · 빈 판매자) · `DUPLICATE_PRODUCT`(앞 품목이 같은 상품 · 옵션을 이미 계획해 뺌). `planned` 는 계획에 넣었는지다. `outcome` 이 `alternative.reason` 코드일 때 `planned: true` 면 대안 상품으로 계획했고, `false` 면 쓸 수 있는 대안이 없었다 (따로 `NO_CANDIDATE` 코드를 두지 않는다). 대안을 찾았지만 Spring 검증에서 떨어져 뺐을 때만 `rejectedCode`(떨어진 검증 코드) 칸이 더 붙는다
+  - `checks`: 필요량이 있는 품목마다 지정 상품 확인 결과 `{ itemId, productRef, outcome, planned }`. `outcome` 은 **지정 상품**을 확인한 결과다: `OK` · 위 `alternative.reason` 코드 · `DESIGNATED_URL_ONLY` · `UNIT_UNKNOWN`(상품 포장 단위를 품목 관리 단위로 바꿀 수 없음) · `OPTION_UNKNOWN`(살 옵션을 정할 수 없음) · `PRODUCT_DATA_INVALID`(조회 결과를 계획에 쓸 수 없음: 요청과 다른 `productId` · 빈 상품명 · 빈 판매자) · `DUPLICATE_PRODUCT`(앞 품목이 같은 상품 · 옵션을 이미 계획해 뺌). `planned` 는 계획에 넣었는지다. `outcome` 이 `alternative.reason` 코드일 때 `planned: true` 면 대안 상품으로 계획했고, `false` 면 쓸 수 있는 대안이 없었다 (따로 `NO_CANDIDATE` 코드를 두지 않는다). 대안을 찾았지만 Spring 검증에서 떨어져 뺐을 때만 `rejectedCode`(떨어진 검증 코드) 칸이 더 붙는다. 지정 쇼핑몰에서 대안을 골라 이 제안에서 뺐으면 `planned: false` 에 `alternativeSupplierId`(고른 쇼핑몰) 칸이 붙는다 (#422, 이때 `rejectedCode` 는 없다)
   - `validation`: 통과한 검증 응답
 - 저장은 검증 통과(`PENDING`)만 합니다. 쿠폰과 달리 보류(`NEEDS_FIX`) 제안을 만들지 않습니다.
 
