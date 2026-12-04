@@ -48,8 +48,10 @@ function DiagnosisFlow({ period, compact, comparisonText, comparisonDirection, a
   const [topics, setTopics] = useState([])
   const [confirmed, setConfirmed] = useState(null)
   const [showActions, setShowActions] = useState(false)
-  const actionsEnabled = Boolean(diagnosisResult && diagnosisId && confirmed?.length)
-  const actions = useSalesAnalysis({ ...period, stage: 'ACTIONS', actionTypes: confirmed ?? [], diagnosisJobId: diagnosisId }, actionsEnabled)
+  const currentConfirmation = confirmed?.diagnosisId === diagnosisId ? confirmed : null
+  const actionTypes = currentConfirmation?.topics ?? []
+  const actionsEnabled = Boolean(diagnosisResult && diagnosisId && actionTypes.length)
+  const actions = useSalesAnalysis({ ...period, stage: 'ACTIONS', actionTypes, diagnosisJobId: diagnosisId }, actionsEnabled)
   const actionsView = viewOf(actions)
   const actionsResult = actionsView.kind === 'result' ? actionsView.result : null
   const diagnosisBusy = running(diagnosis, diagnosisView)
@@ -69,6 +71,7 @@ function DiagnosisFlow({ period, compact, comparisonText, comparisonDirection, a
     setShowActions(false)
   }
   const startActions = () => {
+    if (!currentConfirmation) return
     setShowActions(true)
     if (actionsView.kind === 'empty' && !actionsBusy && !actionsView.lost && !awaiting(actions, actionsView)) actions.start()
   }
@@ -92,14 +95,14 @@ function DiagnosisFlow({ period, compact, comparisonText, comparisonDirection, a
               const selected = topic.value === 'ALL' ? topics.length === TOPICS.length : topics.includes(topic.value)
               return <button key={topic.value} type="button" aria-pressed={selected} disabled={actionsBusy} onClick={() => chooseTopic(topic.value)} className={`min-h-11 cursor-pointer rounded-full border px-4 text-caption font-bold transition-colors focus-visible:outline-2 focus-visible:outline-woori-blue disabled:cursor-not-allowed disabled:opacity-50 ${selected ? 'border-woori-deep bg-woori-deep text-white' : 'border-line bg-white text-ink-sub hover:bg-woori-tint hover:text-woori-deep'}`}>{topic.label}</button>
             })}</div>
-            {!confirmed && <button type="button" className={`${ACTION_BUTTON} self-end`} disabled={!topics.length} onClick={() => { setConfirmed([...topics].sort()); setShowActions(false) }}>선택 확인</button>}
-            {confirmed && <button type="button" className={ACTION_BUTTON} disabled={actions.analysis.isLoading || actionsBusy} onClick={startActions}><Sparkles size={16} aria-hidden="true" />AI 운영 제안</button>}
+            {!currentConfirmation && <button type="button" className={`${ACTION_BUTTON} self-end`} disabled={!topics.length} onClick={() => { setConfirmed({ diagnosisId, topics: [...topics].sort() }); setShowActions(false) }}>선택 확인</button>}
+            {currentConfirmation && <button type="button" className={ACTION_BUTTON} disabled={actions.analysis.isLoading || actionsBusy} onClick={startActions}><Sparkles size={16} aria-hidden="true" />AI 운영 제안</button>}
           </section>
-          {showActions && <section aria-label="AI 운영 제안" className="flex flex-col gap-3 border-t border-line pt-4">
+          {showActions && currentConfirmation && <section aria-label="AI 운영 제안" className="flex flex-col gap-3 border-t border-line pt-4">
             <h3 className="text-label font-bold text-ink">AI 운영 제안</h3>
             <JobFeedback api={actions} view={actionsView} task="ACTIONS" />
             {actionsResult && <>
-              <SalesAnalysisActions actions={actionsResult.actions.filter((action) => action.type === 'REVIEW' || confirmed?.includes(action.type))} />
+              <SalesAnalysisActions actions={actionsResult.actions.filter((action) => action.type === 'REVIEW' || actionTypes.includes(action.type))} />
               {actionsResult.missing?.length > 0 && <ul className="list-disc pl-4 text-caption text-ink-sub">{missingLabels(actionsResult.missing).map((line) => <li key={line}>{line}</li>)}</ul>}
               <p className="text-[11px] text-ink-sub">{[actionsView.finishedAt && formatAnalysisFinishedAt(actionsView.finishedAt), formatAnalysisAsOf(actionsResult.dataAsOf)].filter(Boolean).join(' · ')}</p>
             </>}

@@ -173,12 +173,17 @@ public class AgentAnalysisService {
      * 숫자와 dataAsOf 를 한 스냅숏에서 읽게 바깥에서 REPEATABLE_READ 를 연다 (아니면 그 사이 저장된 판매로 stale 이 켜지지 않는다)
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public AgentSalesAnalysisContextResponse salesContext(Long jobId) {
+    public AgentSalesAnalysisContextResponse salesContext(Long jobId, int workflowVersion) {
         AgentJob job = agentJobRepository.findById(jobId).orElseThrow(AgentAnalysisException::jobNotFound);
         requireSalesJob(job);
         requireActive(job);
         if (job.getRequestedByMemberId() == null) {
             throw AgentAnalysisException.conflict("요청한 사장님이 없는 작업입니다");   // 매출 분석은 사장님이 화면에서 시작한다
+        }
+        SalesWorkflow workflow = SalesWorkflow.from(job.getRequestParams());
+        if (workflow.stage() != AgentSalesAnalysisStage.COMBINED && workflowVersion != 1) {
+            // 이전 워커는 추가 입력을 무시하므로, 유료 생성에 필요한 맥락을 읽기 전에 거절한다.
+            throw AgentAnalysisException.conflict("단계별 매출 진단을 지원하는 워커가 필요합니다");
         }
         SalesPeriods p = SalesPeriods.from(job.getRequestParams());
         SalesAnalysisContextResponse sales = salesAnalysisContextService.context(job.getRequestedByMemberId(), job.getStoreId(),
@@ -188,7 +193,6 @@ public class AgentAnalysisService {
                 .map(s -> new AgentSalesAnalysisContextResponse.PendingSuggestion(s.getId(), s.getSuggestionType(), s.getTitle(),
                         s.getSummary(), s.getBusinessDate()))
                 .getContent();
-        SalesWorkflow workflow = SalesWorkflow.from(job.getRequestParams());
         AgentSalesAnalysisResult diagnosis = requireDiagnosis(job.getRequestedByMemberId(), job.getStoreId(), p, workflow);
         return new AgentSalesAnalysisContextResponse(sales, pending,
                 new AgentSalesAnalysisContextResponse.Workflow(workflow.stage(), workflow.actionTypes(), workflow.diagnosisJobId(),

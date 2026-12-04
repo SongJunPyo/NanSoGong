@@ -207,7 +207,7 @@ Python 작업 등록부와 LangGraph 체크포인트는 업무 표와 **스키�
 | `ai.job` | 워커가 받아 가는 작업. PK는 Spring `ai_job_id`. 상태 · 선점 워커 · 기한 · 시도 횟수 · 취소 요청 | `ai/app/db/migrations/*.sql` |
 | `ai.job_report` | Spring에 보낼 진행 · 결과 보고 편지함. 작업마다 `seq` 순번 | 같은 곳 |
 | `ai.registry_migration` | 위 SQL 파일 적용 기록 | `ai/app/db/migrate.py` |
-| `ai.checkpoints` 등 | LangGraph 체크포인트 (`thread_id` = `jobId`) | `PostgresSaver.setup()` (버전은 `ai/requirements.txt`) |
+| `ai.checkpoints` 등 | LangGraph 체크포인트 (`thread_id` = `jobId`, [단계별 매출 진단](../../contracts/sales-analysis/README.md#단계별-워커-호환성)은 `sales-staged/1:{jobId}`) | `PostgresSaver.setup()` (버전은 `ai/requirements.txt`) |
 
 - 칸은 `ai/app/db/migrations/` 의 SQL 파일에 있다. 이미 적용된 파일은 고치지 않고, 바꿀 내용은 다음 번호 파일로 만든다.
 - 계정 · `ai` 스키마(소유자 = Python 계정) · 권한은 인프라 DB 초기화 스크립트 [`infra/ai-db/init.sh`](../../infra/ai-db/init.sh)가 만든다. 비밀번호는 환경변수(`AI_DB_PASSWORD`)로만 넘기고 SQL · 명령줄 · 서버 로그에 남기지 않는다. Flyway는 `ai` 스키마를 다루지 않는다.

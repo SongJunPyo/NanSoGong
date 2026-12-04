@@ -5,7 +5,7 @@ Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS
 
 | 파일 | API | Java 타입 |
 |---|---|---|
-| `job.input.json` | Spring → Python `POST /jobs` 의 `input` (`ai_job.request_params` 와 같다) | `Map` (`AgentAnalysisService.SalesPeriods.requestParams`) |
+| `job.input.json` | Spring → Python `POST /jobs`(통합) · `POST /jobs/sales-staged`(단계별)의 `input` (`ai_job.request_params` 와 같다) | `Map` (`AgentAnalysisService.SalesPeriods.requestParams`) |
 | `result.request.json` | `POST /internal/ai-jobs/{jobId}/analysis-result` 요청 · 응답 | `AgentSalesAnalysisResult` |
 | `context.response.json` | `GET /internal/ai-jobs/{jobId}/sales-analysis-context` 응답 | `AgentSalesAnalysisContextResponse` (`sales` = 매출 쪽 `SalesAnalysisContextResponse`) |
 
@@ -30,6 +30,24 @@ Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS
 | `workflow` | 맥락 응답의 `{ stage, actionTypes, diagnosisJobId, diagnosisCauses }`. Spring이 저장된 작업·진단에서 채우며 브라우저가 원인 문장을 보내지 않는다 |
 
 `diagnosis-job.input.json`과 `actions-job.input.json`은 새 두 단계 입력 예시다. 통합 입력 예시는 `job.input.json`을 유지한다.
+
+## 단계별 워커 호환성
+
+- 단계별 작업은 `POST /jobs/sales-staged`로 접수한다. 이전 API에는 이 경로가 없어 404로 실패하며 입력을 조용히 COMBINED로 바꾸지 않는다. 기존 통합 작업은 `POST /jobs`를 유지한다.
+- 단계별 맥락 GET은 `X-Sales-Workflow-Version: 1` 헤더가 필수다. 헤더가 없거나 다른 버전이면 Spring은 자료 조회·LLM 호출 전에 `409 AGENT_JOB_CONFLICT`로 거절한다. 통합 COMBINED는 이전 헤더 없는 호출을 유지한다.
+- 단계별 체크포인트의 thread_id는 `sales-staged/1:{jobId}`다. 이전 워커의 `{jobId}` 공간과 분리한다. 이전 워커가 단계별 작업을 선점해도 새 체크포인트를 이어 실행할 수 없으며 새로 맥락을 읽다가 거절되어 `SPRING_REJECTED`로 끝난다. 호환 워커가 없는 배포를 성공으로 가장하지 않는다.
+- 프론트·백엔드·AI API·워커는 함께 반영한다. 롤백 전 신규 단계 요청을 차단하고 Python 등록부의 단계별 PENDING/RUNNING 작업 및 미전달 보고가 모두 정리됐는지 확인한다. Spring의 완료 상태만으로 Python 작업 종료를 판단하지 않는다.
+
+롤백 담당자는 신규 접수를 차단한 뒤 AI DB에서 다음 값이 `0`인지 확인한다. 값이 남아 있으면 호환 워커와 보고 전달을 유지한다.
+
+```sql
+SELECT count(*) AS unsettled_staged_jobs
+FROM ai.job j
+WHERE j.input->>'stage' IN ('DIAGNOSIS', 'ACTIONS')
+  AND (j.status IN ('PENDING', 'RUNNING')
+       OR (j.status <> 'CANCELED' AND EXISTS (
+           SELECT 1 FROM ai.job_report r WHERE r.job_id = j.job_id AND r.sent_at IS NULL)));
+```
 
 ## 작업 입력 `job.input.json`
 
@@ -59,8 +77,8 @@ Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS
 
 - `result`: 같은 업무 키의 가장 최근 `SUCCEEDED` 결과 (없으면 `null`). `actions[]` 마다 `suggestionStatus`(그 제안의 지금 상태, 없으면 `null`)가 붙는다.
 - `runningJob`: 진행 중 작업 (없으면 `null`). 진행 상태는 `GET …/agent/jobs/{jobId}` 로 본다.
-- 다시 분석하면 새 작업이 생기고 이전 결과는 지우지 않는다. 새 결과가 나오기 전까지(실패해도) 이전 결과를 준다.
-- `stale`: 결과를 만든 뒤 매출 · 비용 자료가 바뀌었으면 `true` (매출 쪽 `SalesAnalysisContextService.dataAsOf` > `result.dataAsOf`). 자료가 하나도 없거나 결과가 없으면 `false`. 화면은 "다시 분석"을 권한다.
+- 서버는 기존 결과를 보관한다. 화면은 저장된 진단의 재분석 버튼을 제공하지 않는다.
+- `stale`: 결과를 만든 뒤 매출 · 비용 자료가 바뀌었으면 `true` (매출 쪽 `SalesAnalysisContextService.dataAsOf` > `result.dataAsOf`). 자료가 하나도 없거나 결과가 없으면 `false`. 화면은 자료 변경 안내와 저장된 결과를 표시한다.
 
 ## 맥락 `context.response.json`
 

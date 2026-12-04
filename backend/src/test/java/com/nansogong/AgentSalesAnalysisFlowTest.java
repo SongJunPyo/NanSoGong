@@ -282,6 +282,7 @@ class AgentSalesAnalysisFlowTest {
     void 원인진단_완료후_선택한주제만_별도작업으로_생성하고_조회한다() throws Exception {
         String diagnosisInput = NOVEMBER_WITH_OCTOBER.replace("}", ",\"stage\":\"DIAGNOSIS\"}");
         long diagnosis = jobId(start(diagnosisInput).andExpect(status().isAccepted()));
+        assertThat(AI.paths).containsExactly("/jobs/sales-staged");
         assertThat(jobId(start(diagnosisInput).andExpect(status().isOk()))).isEqualTo(diagnosis);
         saveResult(diagnosis, result("확인된 변화", "MENU", null)).andExpect(status().isBadRequest());
         String diagnosisResult = stageResult("[{\"observed\":\"확인된 변화\",\"basis\":\"매출 자료\",\"kind\":\"OBSERVED\"}]", "[]");
@@ -306,6 +307,27 @@ class AgentSalesAnalysisFlowTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.resultJobId").value(actions))
                 .andExpect(jsonPath("$.result.actions[0].type").value("MENU"));
         query().andExpect(jsonPath("$.resultJobId").value(nullValue())); // 기존 COMBINED 결과와 섞이지 않는다.
+    }
+
+    @Test
+    void 이전_AI_API에는_단계별_작업을_접수하지_않는다() throws Exception {
+        AI.reply(404, "NOT_FOUND");
+        start(NOVEMBER_WITH_OCTOBER.replace("}", ",\"stage\":\"DIAGNOSIS\"}"))
+                .andExpect(status().isInternalServerError());
+        assertThat(AI.paths).containsExactly("/jobs/sales-staged");
+        assertThat(AI.calls.get()).isEqualTo(1);
+    }
+
+    @Test
+    void 이전_워커는_단계별_맥락을_읽지_못하고_통합_작업은_유지한다() throws Exception {
+        long diagnosis = jobId(start(NOVEMBER_WITH_OCTOBER.replace("}", ",\"stage\":\"DIAGNOSIS\"}")).andExpect(status().isAccepted()));
+        internal(get("/internal/ai-jobs/" + diagnosis + "/sales-analysis-context"))
+                .andExpect(status().isConflict());
+        internal(get("/internal/ai-jobs/" + diagnosis + "/sales-analysis-context")
+                .header("X-Sales-Workflow-Version", "2")).andExpect(status().isConflict());
+        context(diagnosis).andExpect(status().isOk()).andExpect(jsonPath("$.workflow.stage").value("DIAGNOSIS"));
+        long combined = jobId(start(NOVEMBER_WITH_OCTOBER).andExpect(status().isAccepted()));
+        internal(get("/internal/ai-jobs/" + combined + "/sales-analysis-context")).andExpect(status().isOk());
     }
 
     @Test
@@ -361,7 +383,7 @@ class AgentSalesAnalysisFlowTest {
     }
 
     private ResultActions context(long jobId) throws Exception {
-        return internal(get("/internal/ai-jobs/" + jobId + "/sales-analysis-context"));
+        return internal(get("/internal/ai-jobs/" + jobId + "/sales-analysis-context").header("X-Sales-Workflow-Version", "1"));
     }
 
     private ResultActions report(long jobId, int seq, String status) throws Exception {
