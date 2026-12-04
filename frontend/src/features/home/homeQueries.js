@@ -23,3 +23,31 @@ export function homeCalendarQueryOptions(api, scope, params) {
   }
 }
 export const homeLocalEventsKey = ({ memberId, sessionEpoch, storeId }) => ['home', 'local-events', memberId, sessionEpoch, storeId]
+
+/** 이 회원 · 세션 · 매장의 브리핑 전부 (재고 · 미입고 쪽 번호와 관계없이). AI 분석이 끝나면 다시 읽는다 */
+export const homeBriefingKey = ({ memberId, sessionEpoch, storeId }) => ['home', 'briefing', memberId, sessionEpoch, storeId]
+
+/** 홈 AI 분석 작업 하나의 진행 (GET …/agent/jobs/{jobId}). 끝나거나 조회에 실패하면 더 묻지 않는다 */
+export function homeAnalysisJobQueryOptions(api, scope, jobId, finished) {
+  const { memberId, sessionEpoch, storeId } = scope
+  return {
+    queryKey: ['home', 'analysis-job', memberId, sessionEpoch, storeId, jobId],
+    queryFn: ({ signal }) => api.getHomeAnalysisJob(storeId, jobId, { signal }),
+    enabled: Boolean(memberId && storeId && jobId),
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: (query) => (query.state.status === 'error' || finished.includes(query.state.data?.status) ? false : 2000),
+  }
+}
+
+/** 전체보기의 결정 대기 발주 · 쿠폰 · 메뉴 제안 한 쪽 */
+export function homeSuggestionsQueryOptions(api, scope, page) {
+  const { memberId, sessionEpoch, storeId } = scope
+  return {
+    queryKey: ['home', 'suggestions', memberId, sessionEpoch, storeId, page],
+    queryFn: ({ signal }) => api.getHomeSuggestions(storeId, { page, signal }),
+    enabled: Boolean(memberId && storeId),
+    retry: false,
+    staleTime: 30_000,
+  }
+}

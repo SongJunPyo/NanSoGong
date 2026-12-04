@@ -110,3 +110,17 @@ test('오래된 달력 캐시는 자동 갱신 중·실패 후에도 유지하�
     assert.equal(options({ ...scope, storeId: null }).enabled, false)
   } finally { unsubscribe();client.clear() }
 })
+
+test('홈 AI 분석 작업 · 제안 목록 · 브리핑 무효화 키는 회원 · 세션 · 매장별로 나뉘고 끝난 작업은 다시 묻지 않는다', async () => {
+  const { homeAnalysisJobQueryOptions, homeSuggestionsQueryOptions, homeBriefingKey } = await import('./homeQueries.js')
+  const a = { memberId: 1, sessionEpoch: 2, storeId: 3 }
+  const b = { ...a, storeId: 4 }
+  const job = homeAnalysisJobQueryOptions({}, a, 9, ['SUCCEEDED', 'FAILED'])
+  assert.notDeepEqual(job.queryKey, homeAnalysisJobQueryOptions({}, b, 9, []).queryKey)
+  assert.equal(job.refetchInterval({ state: { status: 'success', data: { status: 'RUNNING' } } }), 2000)
+  assert.equal(job.refetchInterval({ state: { status: 'success', data: { status: 'FAILED' } } }), false)
+  assert.equal(job.refetchInterval({ state: { status: 'error' } }), false)
+  assert.equal(homeAnalysisJobQueryOptions({}, a, null, []).enabled, false)
+  assert.notDeepEqual(homeSuggestionsQueryOptions({}, a, 0).queryKey, homeSuggestionsQueryOptions({}, b, 0).queryKey)
+  assert.deepEqual(homeBriefingKey(a), ['home', 'briefing', 1, 2, 3])
+})

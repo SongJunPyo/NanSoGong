@@ -51,3 +51,24 @@ test('페이지마다 출처의 확보 상태가 달라지면 일부 성공을 �
   })
   await assert.rejects(api.getHomeCalendarMonth(1, { year: 2026, month: 12 }), /일정이 바뀌었어요/)
 })
+
+test('홈 AI 분석: 시작(다시 분석) · 작업 조회 · 결정 대기 제안 목록 주소를 매장별로 만든다', async () => {
+  const calls = []
+  const signal = new AbortController().signal
+  const api = createHomeApi(async (path, options) => { calls.push({ path, options }); return {} })
+  await api.startHomeAnalysis(7)
+  await api.startHomeAnalysis(7, { refresh: true })
+  await api.getHomeAnalysisJob(7, 12, { signal })
+  await api.getHomeSuggestions(7, { page: 1, signal })
+  assert.equal(calls[0].path, '/stores/7/agent/home-analysis')
+  assert.equal(calls[0].options.method, 'POST')
+  assert.equal(calls[1].path, '/stores/7/agent/home-analysis?refresh=true')
+  assert.equal(calls[2].path, '/stores/7/agent/jobs/12')
+  assert.equal(calls[2].options.signal, signal)
+  const query = new URL(calls[3].path, 'http://localhost').searchParams
+  assert.deepEqual(query.getAll('type'), ['PURCHASE', 'COUPON', 'MENU'])
+  assert.deepEqual(query.getAll('status'), ['PENDING', 'NEEDS_FIX'])
+  assert.equal(query.get('page'), '1')
+  assert.throws(() => api.startHomeAnalysis(null), /매장을 먼저/)
+  assert.throws(() => api.getHomeAnalysisJob(7, null), /분석 작업/)
+})
