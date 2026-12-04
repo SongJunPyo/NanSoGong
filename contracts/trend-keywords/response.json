@@ -1,6 +1,6 @@
 {
   "baseDate": "2026-12-04",
-  "model": "claude-opus-5-5",
+  "model": "claude-sonnet-5-5",
   "keywords": [
     {
       "keyword": "딸기",

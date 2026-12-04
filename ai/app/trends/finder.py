@@ -24,7 +24,7 @@ from app.prompts import render
 
 logger = logging.getLogger(__name__)
 
-MODEL = "claude-opus-5-5"
+MODEL = "claude-sonnet-5-5"                     # Opus 5.5 는 1회 약 0.8달러 (기본형 검색이라 입력이 많다). Sonnet 은 토큰 요금이 절반
 MAX_KEYWORDS = 4
 MAX_SEARCHES = 8                                # 웹 검색 한도 (1회 0.01달러)
 MAX_SOURCES = 3                                 # 키워드 하나에 남길 근거 글 수
