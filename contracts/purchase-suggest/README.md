@@ -30,6 +30,7 @@ Python(`ai/tests/test_purchase_contracts.py`)과 Java(`PurchaseSuggestContractTe
 
 ### 미정
 
+- **지정 쇼핑몰 대안 (#422)**: 대안을 사장님이 지정한 쇼핑몰(`BROWSER` 거래처)에서도 찾는다. 주 거래처 안에 쓸 수 있는 대안이 있으면 그것을 쓰고, 없을 때만 지정 쇼핑몰을 찾는다. Spring 이 맥락에 `alternativeSuppliers`(작업 거래처와 같은 모양, 작업 거래처는 빠짐)를 주고, 조회 · 검색 요청이 `supplierId`(없으면 작업 거래처)를 받기로 했다. Python 은 이 두 칸을 미리 받는다: 맥락에 없으면 빈 목록(지정 쇼핑몰 없음), 요청은 거래처를 정할 때만 `supplierId` 를 보낸다. 🚨 예시 JSON 은 Spring 구현과 **같은 PR** 에서 고친다 (Java 계약 테스트가 맥락을 다시 내보내 모양을 비교해서, 예시만 먼저 고치면 깨진다). 다른 쇼핑몰에서 고른 품목을 넘기는 결과 · 대안 작업의 업무 키 · 맥락은 #422 에서 정한다. 그 전까지 위 [대안 범위](#정한-것-162-정할-것-3--305)는 지금 동작(같은 거래처 안)이다.
 - **주소(`productUrl`)만 있는 지정 상품을 조회하는 방법**: 실행기 `LOOKUP_PRODUCT` 는 `productId` 로만 조회한다. 주소 → 상품 코드 변환이나 조회 명령에 주소 칸을 더하는 방법을 정해야 한다. 정하기 전까지 Python 은 이런 품목을 **검색으로 바꿔 사지 않고** 계획에서 뺀다 (`checks.outcome` = `DESIGNATED_URL_ONLY`). Spring 도 이런 품목을 지정 상품으로 보고 `NO_DESIGNATED_PRODUCT` 대안을 받지 않는다. 지정 상품부터 확인한다는 규칙([도메인 규칙 발주 · 구매](../../docs/rules/domain.md#발주--구매) 2)을 지키기 위해서다.
 - 🚨 **옵션 없는 `BROWSER` 상품의 주문**: 계획 줄의 `optionId` 는 상품에 옵션이 없으면 `null` 이다 (아래 [계획](#계획-validaterequestjson--제안-payload-의-바탕)). 지금 옵션이 없는 상품은 `API` 거래처에서만 나온다 (Spring 이 `options: []` 로 준다. 목업 쇼핑몰 상품은 모두 옵션이 있다). 실행기 `PLACE_ORDER` 는 아직 옵션을 꼭 받으므로, 실제 쇼핑몰 상품에 옵션이 없을 때 주문을 어떻게 보낼지는 발주 실행(P5)에서 정한다.
 
