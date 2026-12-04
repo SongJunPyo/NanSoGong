@@ -1,35 +1,16 @@
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
 
-/** 저장된 상대 좌표는 화면 내 유한한 값만 허용한다. */
-export function validAssistantPosition(value) {
-  return value && Number.isFinite(value.x) && Number.isFinite(value.y)
-    && value.x >= 0 && value.x <= 1 && value.y >= 0 && value.y <= 1
-    ? { x: value.x, y: value.y } : null
-}
-
-function bounds({ width, height, mascotWidth, mascotHeight }) {
-  return { left: 12, top: 12, right: Math.max(12, width - mascotWidth - 12),
-    bottom: Math.max(12, height - mascotHeight - (width < 1024 ? 96 : 16)) }
-}
-
-export function assistantPixels(position, frame) {
-  const b = bounds(frame)
-  return { left: b.left + position.x * (b.right - b.left), top: b.top + position.y * (b.bottom - b.top) }
-}
-
-export function assistantFraction({ left, top }, frame) {
-  const b = bounds(frame)
-  return { x: (clamp(left, b.left, b.right) - b.left) / (b.right - b.left || 1),
-    y: (clamp(top, b.top, b.bottom) - b.top) / (b.bottom - b.top || 1) }
-}
-
-export function assistantBubblePosition(rect, width, height, viewport) {
-  const above = rect.top - 24
-  const below = viewport.height - rect.bottom - 24
+export function assistantBubblePosition(rect, width, height, viewport, gap = 16) {
+  const above = rect.top - gap - 8
+  const below = viewport.height - rect.bottom - gap - 8
   const side = above >= below ? 'above' : 'below'
-  const maxHeight = Math.max(80, side === 'above' ? above : below)
+  const availableHeight = Math.max(80, side === 'above' ? above : below)
+  // 낮은 화면에서는 마스코트와의 간격보다 목록 전체 표시를 우선한다.
+  const overlap = height > availableHeight
+  const maxHeight = overlap ? Math.max(80, viewport.height - 24) : availableHeight
   const actualHeight = Math.min(height, maxHeight)
   const left = clamp(rect.left + rect.width / 2 - width / 2, 12, Math.max(12, viewport.width - width - 12))
-  return { left, top: side === 'above' ? Math.max(12, rect.top - actualHeight - 16) : rect.bottom + 16,
-    maxHeight, side, tail: clamp(rect.left + rect.width / 2 - left, 20, width - 20) }
+  const top = overlap ? clamp(rect.top - actualHeight - gap, 12, Math.max(12, viewport.height - actualHeight - 12))
+    : side === 'above' ? Math.max(12, rect.top - actualHeight - gap) : rect.bottom + gap
+  return { left, top, maxHeight, side: overlap ? 'overlap' : side, tail: clamp(rect.left + rect.width / 2 - left, 20, width - 20) }
 }
