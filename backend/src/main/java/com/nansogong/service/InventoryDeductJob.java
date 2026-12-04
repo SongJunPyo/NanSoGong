@@ -15,7 +15,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 판매 재고 차감 작업 (구현-3-5). POS 판매 저장(saveOrders)은 PENDING 으로만 두고, 이 작업이 모아서 차감한다.
@@ -41,6 +43,11 @@ public class InventoryDeductJob {
     private final SalesService salesService;
     private final InventoryDeductService inventoryDeductService;
     private final InventoryTransactionRepository inventoryTransactionRepository;
+    /**
+     * 주문 시각이 아직 안 온 판매 항목 → 그 주문 시각 (#345). 그 시각 전에는 다시 열어 보지 않는다:
+     * 미래 판매가 수만 건 쌓여도 회차마다 건마다 트랜잭션을 열지 않게. 서버마다 따로 갖고, 재시작하면 한 번 다시 채운다
+     */
+    private final Map<Long, Instant> waitingUntil = new ConcurrentHashMap<>();
 
     @Scheduled(cron = "0 * * * * *", zone = "Asia/Seoul")
     @SchedulerLock(name = "inventoryDeductSales", lockAtMostFor = "PT5M")
@@ -127,7 +134,8 @@ public class InventoryDeductJob {
 
     /**
      * status 인 판매 항목을 번호 순으로 pageSize 개씩 넘겨 가며 차감한다. 예외 없이 처리한 것이 maxHandled 건이 되면 멈춘다.
-     * 예외가 난 항목은 상태가 그대로라 다음 회차에 다시 하고, 이번 회차는 그 뒤의 항목으로 넘어간다.
+     * 예외가 난 항목 · 주문 시각이 아직 안 온 항목(#345)은 상태가 그대로라 다음 회차에 다시 하고, 이번 회차는 그 뒤의 항목으로 넘어간다.
+     * 둘 다 처리 개수에 세지 않는다.
      *
      * @return 차감 완료(DONE)된 건수
      */
@@ -135,6 +143,7 @@ public class InventoryDeductJob {
         int handled = 0;
         int failed = 0;
         int done = 0;
+        int waiting = 0;
         long afterId = 0;
         while (handled < maxHandled) {
             List<Long> ids = salesService.findItemIdsByDeductStatus(status, afterId, pageSize);
@@ -145,8 +154,20 @@ public class InventoryDeductJob {
                 if (handled >= maxHandled) {
                     break;
                 }
+                Instant until = waitingUntil.get(id);
+                if (until != null && until.isAfter(Instant.now())) {
+                    waiting++;
+                    continue;
+                }
                 try {
-                    if (inventoryDeductService.deductForSale(id) == SalesDeductStatus.DONE) {
+                    InventoryDeductService.DeductResult result = inventoryDeductService.deduct(id);
+                    if (result.waiting()) {
+                        waitingUntil.put(id, result.waitUntil());
+                        waiting++;
+                        continue;   // 주문 시각 전: 처리 개수에 세지 않고 뒤의 항목으로 넘어간다 (미래 판매가 앞에 쌓여도 밀리지 않게)
+                    }
+                    waitingUntil.remove(id);
+                    if (result.status() == SalesDeductStatus.DONE) {
                         done++;
                     }
                     handled++;
@@ -161,7 +182,7 @@ public class InventoryDeductJob {
             afterId = ids.getLast();
         }
         if (handled + failed > 0) {
-            log.info("판매 재고 {}: 처리 {}건 (차감 완료 {}건), 실패 {}건", label, handled, done, failed);
+            log.info("판매 재고 {}: 처리 {}건 (차감 완료 {}건), 실패 {}건, 주문 시각 전 {}건", label, handled, done, failed, waiting);
         }
         return done;
     }
