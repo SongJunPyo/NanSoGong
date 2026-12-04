@@ -20,7 +20,7 @@ class CouponUsageCalculatorTest {
     }
     private CouponRedemptionRecord event(long id, Long order, String type, String discount, String amount, Long original) {
         return new CouponRedemptionRecord(id,1L,2L,"coupon-code",order,type,new BigDecimal(discount),
-                amount == null ? null : new BigDecimal(amount),Instant.parse("2026-10-01T00:00:00Z"),Instant.parse("2026-10-02T00:00:00Z"),original);
+                amount == null ? null : new BigDecimal(amount),Instant.parse("2026-10-01T00:00:00Z"),Instant.parse("2026-10-02T00:00:00Z"),original,false);
     }
     @Test void noRecordsIsUnknownNotZero() {
         var result = calculator.calculate(coupon(),List.of());
@@ -63,13 +63,26 @@ class CouponUsageCalculatorTest {
         var result = calculator.calculate(coupon(),List.of(event(1,null,"USE","1000","5000",null)));
         assertThat(result.useCount()).isNull(); assertThat(result.missingReasons()).contains("ORDER_LINK_MISSING");
     }
+    @Test void pluginOrderUsesCountWithoutSalesOrderLink() {
+        // POS 플러그인 사용(#393): 토스 주문마다 한 번만 남아 판매 주문 연결 전에도 센다
+        var plugin = new CouponRedemptionRecord(1L,1L,2L,"coupon-code",null,"USE",new BigDecimal("500"),new BigDecimal("4000"),
+                Instant.parse("2026-10-01T00:00:00Z"),Instant.parse("2026-10-02T00:00:00Z"),null,true);
+        var other = new CouponRedemptionRecord(2L,1L,2L,"coupon-code",null,"USE",new BigDecimal("700"),new BigDecimal("3000"),
+                Instant.parse("2026-10-01T00:00:00Z"),Instant.parse("2026-10-02T00:00:00Z"),null,true);
+        var result = calculator.calculate(coupon(),List.of(plugin, other));
+        assertThat(result.status()).isEqualTo("RECORDED_ONLY");
+        assertThat(result.useCount()).isEqualTo(2L);
+        assertThat(result.discountAmount()).isEqualByComparingTo("1200");
+        assertThat(result.appliedSales()).isEqualByComparingTo("7000");
+        assertThat(result.missingReasons()).doesNotContain("ORDER_LINK_MISSING");
+    }
     @Test void differentAmountsOnSameOrderRequireReview() {
         var result = calculator.calculate(coupon(),List.of(event(1,10L,"USE","1000","5000",null),event(2,10L,"USE","500","5000",null)));
         assertThat(result.discountAmount()).isNull(); assertThat(result.missingReasons()).contains("CONFLICTING_DUPLICATE_USE");
     }
     @Test void foreignIntegrationRecordIsNotAdded() {
         var use = event(1,10L,"USE","1000","5000",null);
-        var wrong = new CouponRedemptionRecord(use.redemptionId(),1L,99L,"coupon-code",10L,"USE",use.discountAmount(),use.orderAmount(),use.occurredAt(),use.receivedAt(),null);
+        var wrong = new CouponRedemptionRecord(use.redemptionId(),1L,99L,"coupon-code",10L,"USE",use.discountAmount(),use.orderAmount(),use.occurredAt(),use.receivedAt(),null,false);
         var result = calculator.calculate(coupon(),List.of(wrong));
         assertThat(result.discountAmount()).isNull(); assertThat(result.missingReasons()).contains("EVENT_SOURCE_MISMATCH");
     }

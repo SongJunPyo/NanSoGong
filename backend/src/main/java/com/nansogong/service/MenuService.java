@@ -445,6 +445,24 @@ public class MenuService {
         return result;
     }
 
+    /**
+     * 메뉴별 판매가 (#393 POS 플러그인 쿠폰 할인 계산, 쿠폰 할인율의 기준 가격). 가격이 없는 메뉴 · 삭제된 메뉴 · 없거나 다른 매장 메뉴는 빠진다.
+     * 매장 권한은 부르는 쪽이 확인한다. 읽기만 한다
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, BigDecimal> pricesOf(Long storeId, Collection<Long> menuIds) {
+        if (menuIds == null || menuIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, BigDecimal> result = new HashMap<>();
+        menuRepository.findByStoreIdAndIdIn(storeId, menuIds).forEach(menu -> {
+            if (menu.getPrice() != null && !menu.isDeleted()) {
+                result.put(menu.getId(), menu.getPrice());
+            }
+        });
+        return result;
+    }
+
     /** 시즌 · 사이즈 · 온도를 요청대로 바꾼다 (같은 값은 한 번만, 고른 순서대로) */
     private static void applyDetails(Menu menu, MenuRequest request) {
         menu.changeSeason(request.seasonStartMonth(), request.seasonEndMonth());
