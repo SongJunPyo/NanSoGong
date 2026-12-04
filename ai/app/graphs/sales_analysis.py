@@ -45,7 +45,7 @@ from langchain_core.exceptions import ModelRefusalError, OutputParserException
 from langchain_core.language_models import BaseChatModel
 from langgraph.graph import END, START, StateGraph
 
-from app.clients.spring import SpringClient
+from app.clients.spring import SpringClient, SpringRejected
 from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisDraft, SalesAnalysisResult
 from app.prompts import render
 
@@ -377,6 +377,7 @@ class AnalysisState(TypedDict, total=False):
     job_id: int
     period: dict[str, str]                      # { "from", "to" }
     compare_period: dict[str, str] | None       # 비교 기간이 없으면 None
+    workflow_request: dict[str, Any]            # 접수한 단계·주제·진단 (구버전 Spring 응답으로 통합 생성하지 않음)
     # 단계를 지나며 채워지는 값
     context: dict[str, Any]
     draft: dict[str, Any]
@@ -390,6 +391,12 @@ def build_sales_analysis_graph(spring: SpringClient, writer: AnalysisWriter, che
 
     def load_context(state: AnalysisState) -> dict:
         context = spring.get_sales_analysis_context(state["job_id"])
+        expected = state.get("workflow_request")
+        if expected and (context.workflow.stage != expected["stage"]
+                         or sorted(context.workflow.action_types) != sorted(expected["actionTypes"])
+                         or context.workflow.diagnosis_job_id != expected["diagnosisJobId"]):
+            # 롤백된 Spring이 workflow를 생략해도 COMBINED로 유료 생성하지 않는다.
+            raise SpringRejected("매출 분석 맥락의 단계 계약이 접수한 작업과 다릅니다")
         return {"context": context.model_dump(mode="json"), "revisions": 0}
 
     def generate(state: AnalysisState) -> dict:

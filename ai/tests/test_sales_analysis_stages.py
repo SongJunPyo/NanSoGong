@@ -1,6 +1,7 @@
 """실제 모델 없이 진단 → 선택 주제 제안의 단계 격리와 재작성 검증을 확인한다."""
 import pytest
 
+from app.clients.spring import SpringRejected
 from app.graphs.sales_analysis import AnalysisOutcome, MAX_REVISIONS, build_prompt
 from app.models.sales_analysis import SalesAnalysisDraft, SalesAnalysisWorkflow
 from tests.sales_analysis_fakes import CONTEXT, GOOD, FakeSpring, FakeWriter, run
@@ -48,3 +49,16 @@ def test_actions_can_explain_missing_data_without_inventing_a_selected_recommend
     draft = SalesAnalysisDraft(causes=[], actions=[{"type": "REVIEW", "title": "자료를 확인해 주세요", "reason": "등록된 비용을 확인해 주세요"}])
     spring = FakeSpring(context("ACTIONS", ["MENU"]))
     assert run(spring, FakeWriter([draft]))["outcome"] == AnalysisOutcome.SAVED
+
+
+@pytest.mark.parametrize("expected", [
+    {"stage": "DIAGNOSIS", "actionTypes": [], "diagnosisJobId": None},
+    {"stage": "ACTIONS", "actionTypes": ["COUPON"], "diagnosisJobId": 42},
+    {"stage": "ACTIONS", "actionTypes": ["MENU"], "diagnosisJobId": 43},
+])
+def test_context_must_match_admitted_stage_topics_and_diagnosis_before_generation(expected):
+    spring = FakeSpring(context("ACTIONS", ["MENU"]))
+    writer = FakeWriter([])
+    with pytest.raises(SpringRejected):
+        run(spring, writer, workflow_request=expected)
+    assert writer.calls == [] and spring.results == []

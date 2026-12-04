@@ -315,6 +315,8 @@ def run_sales_analysis_job(registry, checkpointer, spring, writer, stage=None):
     job_input = sales_analysis_fakes.load("job.input.json")
     if stage:
         job_input["stage"] = stage
+    if stage == "ACTIONS":
+        job_input.update(actionTypes=["MENU"], diagnosisJobId=42)
     registry.accept(
         JobAccept(job_id=1, job_type=JobType.OPERATIONS_ANALYSIS, workflow_key="sales-analysis:20261101-20261130", input=job_input)
     )
@@ -633,3 +635,13 @@ def test_staged_worker_saves_only_in_the_versioned_checkpoint_namespace(registry
     graph = SalesAnalysisHandler(spring, writer).build_graph(checkpointer)
     assert graph.get_state({"configurable": {"thread_id": "1"}}).values == {}
     assert graph.get_state({"configurable": {"thread_id": "sales-staged/1:1"}}).values["outcome"] == "SAVED"
+
+
+@pytest.mark.parametrize("stage", ["DIAGNOSIS", "ACTIONS"])
+def test_rolled_back_spring_cannot_turn_staged_work_into_combined_generation(registry, checkpointer, stage):
+    # 이전 Spring은 workflow가 없는 통합 맥락만 반환한다. 새 워커가 과금 전에 거절한다.
+    spring = sales_analysis_fakes.FakeSpring()
+    writer = sales_analysis_fakes.FakeWriter([])
+    job = run_sales_analysis_job(registry, checkpointer, spring, writer, stage)
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.SPRING_REJECTED
+    assert writer.calls == [] and spring.results == []

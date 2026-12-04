@@ -103,6 +103,7 @@ function DiagnosisFlow({ period, compact, comparisonText, comparisonDirection, a
             <JobFeedback api={actions} view={actionsView} task="ACTIONS" />
             {actionsResult && <>
               <SalesAnalysisActions actions={actionsResult.actions.filter((action) => action.type === 'REVIEW' || actionTypes.includes(action.type))} />
+              {actionsView.stale && <p className="text-caption text-warning">제안 뒤 자료가 바뀌었어요. 저장된 운영 제안을 표시하고 있어요.</p>}
               {actionsResult.missing?.length > 0 && <ul className="list-disc pl-4 text-caption text-ink-sub">{missingLabels(actionsResult.missing).map((line) => <li key={line}>{line}</li>)}</ul>}
               <p className="text-[11px] text-ink-sub">{[actionsView.finishedAt && formatAnalysisFinishedAt(actionsView.finishedAt), formatAnalysisAsOf(actionsResult.dataAsOf)].filter(Boolean).join(' · ')}</p>
             </>}
