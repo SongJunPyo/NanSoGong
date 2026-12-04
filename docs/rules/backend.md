@@ -238,7 +238,17 @@ public class InventoryItemNotFoundException extends BusinessException {
 - AI 호출은 mock으로 바꾼다.
 - 실행: `cd backend && ./gradlew test`. 커밋 전 최소 확인: `./gradlew compileJava`
 
+## 매장 자금 계획 조회 · 계산
+
+- `POST /api/stores/{storeId}/sales/funds-plan`은 소유권 확인 후 REPEATABLE_READ에서 정산 예정·등록 비용·월 매출·저장된 매출 예측을 읽어 계산한다. 은행 잔액·거래·비용 원본은 변경하지 않는다. 잔액을 URL에 넣지 않는다.
+- 입력은 `days`(7·30), 선택적 `openingBalance`, `operatingMinimum`(기본 0), `reservePercentage`(0~100), 함께 넣는 `depositDelayDays`(0~14)·`receiptPercentage`(0~100), `expenseDates[{expenseId,paymentDate}]`, `additionalExpenses[{label,date,amount}]`다. 결제일은 한국 오늘부터 30일 안이며 비용 번호는 해당 매장의 현재 미결제 비용만 허용한다. 금액은 BigDecimal, 입력 오류는 `400 SALES_FUNDS_INVALID_REQUEST`다.
+- 응답 `source=STORE_RECORDS`는 `asOfDate`·`through`·`days`·`fetchedAt`·`includedAccounts`, `settlements`(오늘·이번 주 남은 예정액/건수·확인할 정산 건수·연체 미입금 `overdueAmount/overdueCount`·일자/채널별 내역), `expenses`·`undatedExpenses`, `monthSales`·`receivedSalesDays`·`reserveAmount`·`parkingAmount`, `forecastSales`·`missingForecastDays`, `projection`·`registeredProjection`, 일자별 `calendar`, `notices`를 제공한다.
+- 예측 입금 비율이 없거나 0이거나 입금 지연으로 기간 내 예측 입금이 없으면 예측 서비스를 호출하지 않는다. 이전 달의 은행 미연결 APPLIED 비용도 결제일 확인 대상으로 읽는다. 지난 미입금 정산은 별도 안내하며 확인 없이 잔액에 합산하지 않는다. 당월 자료 수신일이 한국 오늘의 일자 수보다 적으면 `reserveAmount/parkingAmount`는 null이다.
+- `projection`은 입력 잔액·운영 기준·최저 잔액/날짜·최초 부족일·부족액·여유액·마지막 잔액을 제공한다. 잔액 미입력은 `NEEDS_BALANCE`, 필요한 매출 예측 누락은 `FORECAST_INCOMPLETE`와 null이다. `registeredProjection`은 정산·지출만 반영한 별도 계산이다. 산식과 수신/결제일 경계는 [매장 자금 계획](domain.md#매장-자금-계획)을 따른다.
+
 ## 데모 금융 상품 후보 조회
+
+이전 화면의 호환 API다. 현재 자금 화면에서는 호출하지 않는다.
 
 - `GET /api/stores/{storeId}/sales/finance-guidance?days=7&purpose=OPERATING&prerequisite=UNKNOWN`은 소유권 확인 후 독립 데모 자금을 계산한다. `days`는 7·30, `purpose`는 `OPERATING`·`INTERIOR`·`REFINANCE`, 용도 조건 `prerequisite`는 `UNKNOWN`·`MET`·`NOT_MET`다. 조건 선택은 시연 가정이며 실제 자격 확인이 아니다.
 - 응답은 `{ source: "DEMO", method: "RULES", asOfDate, days, purpose, prerequisite, projection, candidates, candidateReason, notices }`다. `projection`은 `status`, 시작·운영 기준·정산 합계·지출 합계·마지막·최저 잔액, 최저 날짜·첫 부족 날짜·부족액·여유액·날짜별 `points`를 제공한다. 누락·날짜 불일치는 `UNAVAILABLE`와 null이며 후보를 주지 않는다.
