@@ -21,9 +21,7 @@ export default function AiFeatureAssistant() {
   const enabledBefore = useRef(isAssistantEnabled)
   const panelId = useId()
   const currentFeature = assistantFeature(activeGuidedFeature)
-  const dragHelpId = useId()
-  const movement = useAssistantPosition(isBubbleOpen, () => dispatch({ type: 'CLOSE' }), isAssistantEnabled)
-  const { root, bubble } = movement
+  const { root, bubble } = useAssistantPosition(isBubbleOpen, isAssistantEnabled)
 
   useEffect(() => {
     dispatch({ type: 'ARRIVE', key: location.key, pathname: location.pathname, guidedTarget: location.state?.guidedTarget })
@@ -85,7 +83,7 @@ export default function AiFeatureAssistant() {
   }
 
   if (!isAssistantEnabled) return null
-  return <div ref={root} style={movement.style} className={`ai-feature-assistant ${movement.dragging ? 'is-dragging' : ''}`}>
+  return <div ref={root} className="ai-feature-assistant">
     {isBubbleOpen && <section ref={bubble} id={panelId} aria-label="AI 기능 도우미 안내" className={`assistant-bubble ${mode === 'picker' ? 'assistant-picker' : ''}`}>
       <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
         <span className="flex items-center gap-1.5 text-[11px] font-bold tracking-wide text-woori-deep"><Sparkles size={13} aria-hidden="true" />AI 기능 도우미</span>
@@ -112,9 +110,8 @@ export default function AiFeatureAssistant() {
         <button type="button" className="mt-2 min-h-11 text-[11px] font-bold text-woori-deep" onClick={() => dispatch({ type: 'PICKER' })}>다른 AI 기능 고르기 ›</button>
       </>}
     </section>}
-    <span id={dragHelpId} className="sr-only">드래그하거나 Alt와 방향키로 위치를 옮길 수 있어요.</span>
-    <button ref={trigger} type="button" {...movement.events} aria-describedby={movement.canMove ? dragHelpId : undefined} title={movement.canMove ? '드래그해서 원하는 위치로 옮겨보세요' : undefined} aria-label={isBubbleOpen && mode !== 'welcome' ? 'AI 기능 도우미 접기' : 'AI 기능 도우미 열기'} aria-expanded={isBubbleOpen} aria-controls={isBubbleOpen ? panelId : undefined}
-      onClick={() => { if (movement.consumeDragClick()) return; isBubbleOpen ? mode === 'welcome' ? dispatch({ type: 'PICKER' }) : close() : dispatch({ type: 'OPEN', pathname: location.pathname }) }} className="assistant-mascot">
+    <button ref={trigger} type="button" aria-label={isBubbleOpen && mode !== 'welcome' ? 'AI 기능 도우미 접기' : 'AI 기능 도우미 열기'} aria-expanded={isBubbleOpen} aria-controls={isBubbleOpen ? panelId : undefined}
+      onClick={() => { isBubbleOpen ? mode === 'welcome' ? dispatch({ type: 'PICKER' }) : close() : dispatch({ type: 'OPEN', pathname: location.pathname }) }} className="assistant-mascot">
       <span className="assistant-mascot-picture"><img src={mascot} alt="" width="1200" height="896" className="assistant-mascot-image" draggable="false" /></span>
       <span className="assistant-mascot-label">AI 도우미</span>
     </button>

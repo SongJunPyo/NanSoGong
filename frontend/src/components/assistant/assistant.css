@@ -17,7 +17,8 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  width: min(300px, calc(100vw - 36px));
+  width: 300px;
+  max-width: calc(100% - 32px);
   padding: 10px 14px;
   max-height: calc(100dvh - 32px);
   background: white;
@@ -46,8 +47,7 @@
 .assistant-feature { display: flex; align-items: flex-start; gap: 8px; width: 100%; min-height: 64px; padding: 12px 2px; border-bottom: 1px solid #e6ebf0; text-align: left; color: #1a1f2b; }
 .assistant-feature:hover { background: #eef5fb; }
 .assistant-feature-list li:last-child .assistant-feature { border-bottom: 0; }
-.assistant-mascot { display: flex; flex-direction: column; align-items: center; width: 72px; border-radius: 16px; background: white; box-shadow: 0 3px 16px #182c4214; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
-.is-dragging .assistant-mascot { cursor: grabbing; }
+.assistant-mascot { display: flex; flex-direction: column; align-items: center; width: 72px; border-radius: 16px; background: white; box-shadow: 0 3px 16px #182c4214; user-select: none; -webkit-user-select: none; cursor: pointer; }
 .assistant-mascot-picture { position: relative; display: block; overflow: hidden; width: 64px; height: 76px; border-radius: 12px; }
 .assistant-mascot-image { position: absolute; left: 50%; height: 100%; width: auto; max-width: none; transform: translateX(-50%); }
 .assistant-mascot-label { margin: -1px 0 6px; padding: 2px 6px; border-radius: 6px; background: #eef5fb; font-size: 10px; font-weight: 700; color: #0067ac; }
