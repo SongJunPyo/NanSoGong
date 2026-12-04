@@ -286,6 +286,9 @@ public class PurchaseOrderService {
     @Transactional
     public PurchaseOrderResponse cancel(Long memberId, Long storeId, Long purchaseOrderId, String reason) {
         storeService.checkOwner(memberId, storeId);
+        // 승인 발주의 보내기를 먼저 멈춘다 (잠금 순서 실행 → 발주: 보내기 작업과 같게 해 교착을 막는다, #411 리뷰 3).
+        // 보내는 중 · 결과 확인 중이면 409. 아래에서 취소할 수 없으면 트랜잭션째 되돌린다
+        approvalService.stopPurchaseOrderSend(storeId, purchaseOrderId, "발주를 취소해 보내지 않았어요", Instant.now());
         PurchaseOrder order = lockOrder(storeId, purchaseOrderId);
         if (order.getStatus() == PurchaseOrderStatus.CANCELED) {
             return detail(order);
@@ -307,10 +310,6 @@ public class PurchaseOrderService {
         String note = blankToNull(reason);
         String closeReason = note == null ? CANCEL_REASON : CANCEL_REASON + ": " + note;
         Instant now = Instant.now();
-        if (order.getApprovalId() != null) {
-            // 승인 발주: 보내기를 멈춘다. 보내는 중 · 결과 확인 중 · 이미 보낸 전송이면 409 (#408)
-            approvalService.stopPurchaseOrderSend(storeId, order.getId(), "발주를 취소해 보내지 않았어요", now);
-        }
         lines.stream().filter(line -> !line.getLineStatus().isFinished()).forEach(line -> line.closeRemaining(closeReason, now));
         order.cancel();
         purchaseOrderRepository.flush();

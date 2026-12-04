@@ -38,6 +38,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -126,8 +127,8 @@ class PurchaseOrderSendFlowTest {
         MALL.on("POST", ORDERS, 202, accepted("SO-1", key));
         sendService.runOnce(Instant.now());
 
-        assertThat(MALL.count("POST " + ORDERS)).isEqualTo(1);
-        assertThat(MALL.idempotencyKeys).containsExactly(key);
+        assertThat(posts()).isEqualTo(1);
+        assertThat(MALL.idempotencyKeys.stream().filter(k -> k.contains("store:" + storeId + ":")).toList()).containsExactly(key);
         Map<String, Object> order = jdbc.queryForMap("SELECT status, external_order_ref, ordered_at, expected_arrival FROM purchase_order WHERE purchase_order_id = ?", orderId);
         assertThat(order.get("status")).isEqualTo("ACCEPTED");
         assertThat(order.get("external_order_ref")).isEqualTo("SO-1");
@@ -143,7 +144,7 @@ class PurchaseOrderSendFlowTest {
 
         // 다시 돌려도 다시 보내지 않는다. 접수된 발주는 입고 예정에 남는다
         sendService.runOnce(Instant.now().plus(Duration.ofMinutes(2)));
-        assertThat(MALL.count("POST " + ORDERS)).isEqualTo(1);
+        assertThat(posts()).isEqualTo(1);
         user(get("/api/stores/" + storeId + "/purchase-orders/needs")).andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.itemId == " + milkId + ")].incomingQty").value(90000.0));
         // 이미 보낸 주문은 앱에서 취소할 수 없다 (#244)
@@ -157,7 +158,7 @@ class PurchaseOrderSendFlowTest {
 
         sendService.runOnce(Instant.now());
 
-        assertThat(MALL.count("POST " + ORDERS)).isZero();
+        assertThat(posts()).isZero();
         assertThat(jdbc.queryForObject("SELECT exec_status FROM execution WHERE purchase_order_id = ?", String.class, orderId)).isEqualTo("PENDING");
         assertThat(jdbc.queryForObject("SELECT status FROM purchase_order WHERE purchase_order_id = ?", String.class, orderId)).isEqualTo("READY_TO_SEND");
     }
@@ -171,7 +172,7 @@ class PurchaseOrderSendFlowTest {
 
         sendService.runOnce(Instant.now());
 
-        assertThat(MALL.count("POST " + ORDERS)).isZero();
+        assertThat(posts()).isZero();
         assertThat(jdbc.queryForObject("SELECT status FROM purchase_order WHERE purchase_order_id = ?", String.class, orderId)).isEqualTo("CANCELED");
         assertThat(jdbc.queryForList("SELECT line_status FROM purchase_order_item WHERE purchase_order_id = ?", String.class, orderId))
                 .containsOnly("CLOSED_REMAINING");
@@ -195,7 +196,7 @@ class PurchaseOrderSendFlowTest {
 
         sendService.runOnce(Instant.now());
 
-        assertThat(MALL.count("POST " + ORDERS)).isZero();
+        assertThat(posts()).isZero();
         assertThat(jdbc.queryForObject("SELECT status FROM purchase_order WHERE purchase_order_id = ?", String.class, orderId)).isEqualTo("READY_TO_SEND");
         sending(orderId).andExpect(jsonPath("$.sendStatus").value("FAILED")).andExpect(jsonPath("$.retryable").value(true));
 
@@ -206,7 +207,7 @@ class PurchaseOrderSendFlowTest {
                 .andExpect(jsonPath("$.status").value("CANCELED"));
         catalog(2600, 21000);
         sendService.runOnce(Instant.now());
-        assertThat(MALL.count("POST " + ORDERS)).isZero();
+        assertThat(posts()).isZero();
         sending(orderId).andExpect(jsonPath("$.sendStatus").value("FAILED")).andExpect(jsonPath("$.retryable").value(false));
         user(post("/api/stores/" + storeId + "/purchase-orders/" + orderId + "/sending/retries")).andExpect(status().isConflict());
     }
@@ -258,8 +259,8 @@ class PurchaseOrderSendFlowTest {
         MALL.on("GET", ORDERS, 200, "{\"orders\":[" + accepted("SO-LATE", key) + "]}");
         sendService.runOnce(now.plus(Duration.ofMinutes(2)));
 
-        assertThat(MALL.count("POST " + ORDERS)).isEqualTo(1);   // 다시 보내지 않았다
-        assertThat(MALL.calls).anyMatch(c -> c.startsWith("GET " + ORDERS + "?idempotencyKey="));
+        assertThat(posts()).isEqualTo(1);   // 다시 보내지 않았다
+        assertThat(lookups()).isPositive();
         assertThat(jdbc.queryForObject("SELECT status FROM purchase_order WHERE purchase_order_id = ?", String.class, orderId)).isEqualTo("ACCEPTED");
         sending(orderId).andExpect(jsonPath("$.sendStatus").value("SUCCEEDED")).andExpect(jsonPath("$.externalOrderRef").value("SO-LATE"));
     }
@@ -274,11 +275,15 @@ class PurchaseOrderSendFlowTest {
         for (int round = 0; round < 12; round++) {
             sendService.runOnce(now.plus(Duration.ofMinutes(2L * round)));
         }
-        assertThat(MALL.count("POST " + ORDERS)).isEqualTo(1);
-        assertThat(MALL.count("GET " + ORDERS)).isEqualTo(10);   // 최대 10번만 조회한다
+        assertThat(posts()).isEqualTo(1);
+        assertThat(lookups()).isEqualTo(10);   // 최대 10번만 조회한다
         sending(orderId).andExpect(jsonPath("$.sendStatus").value("CHECKING"))
                 .andExpect(jsonPath("$.needsOwnerCheck").value(true))
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("직접 확인")));
+        // 다시 확인을 누르면 "직접 확인" 안내도 되돌린다
+        user(post("/api/stores/" + storeId + "/purchase-orders/" + orderId + "/sending/rechecks")).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.needsOwnerCheck").value(false))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("확인하고 있어요")));
 
         // 다른 매장 사장님은 못 정한다
         Long other = memberRepository.save(Member.create("o" + UUID.randomUUID().toString().substring(0, 20), "hash", "남", "010-0000-0001")).getId();
@@ -291,7 +296,7 @@ class PurchaseOrderSendFlowTest {
                 .andExpect(jsonPath("$.sendStatus").value("MANUALLY_CLOSED"))
                 .andExpect(jsonPath("$.orderStatus").value("CANCELED"));
         resolve(orderId, "{\"ordered\":true}").andExpect(status().isConflict());   // 이미 정함
-        assertThat(MALL.count("POST " + ORDERS)).isEqualTo(1);
+        assertThat(posts()).isEqualTo(1);
     }
 
     @Test
@@ -319,7 +324,7 @@ class PurchaseOrderSendFlowTest {
 
         sendService.runOnce(Instant.now());
 
-        assertThat(MALL.count("POST " + ORDERS)).isZero();   // 이미 나갔을 수 있어 다시 보내지 않는다
+        assertThat(posts()).isZero();   // 이미 나갔을 수 있어 다시 보내지 않는다
         assertThat(jdbc.queryForObject("SELECT exec_status FROM execution WHERE purchase_order_id = ?", String.class, orderId)).isEqualTo("CHECKING");
         assertThat(jdbc.queryForObject("SELECT status FROM purchase_order WHERE purchase_order_id = ?", String.class, orderId)).isEqualTo("NEEDS_CHECK");
     }
@@ -333,7 +338,93 @@ class PurchaseOrderSendFlowTest {
         sending(manualId.longValue()).andExpect(status().isNotFound());
     }
 
+    // ---- #411 리뷰 보완 ----
+
+    @Test
+    void 상품을_확인한_다음_날_승인해도_그만큼_도착_기한을_미뤄_보낸다() throws Exception {
+        // 어제 확인: 우유 오늘 도착 · 원두 내일 도착. 오늘 승인하면 도착 기한은 우유 내일 · 원두 모레 (오늘 + 배송 기간)
+        LocalDate yesterday = today.minusDays(1);
+        long orderId = approve(suggestion(hanbitId, workflowKey(hanbitId), yesterday, yesterday.atTime(10, 0).atZone(KST).toOffsetDateTime()));
+        String request = jdbc.queryForObject("SELECT request_body::text FROM execution WHERE purchase_order_id = ?", String.class, orderId);
+        assertThat(JsonPath.<String>read(request, "$.items[0].deliverBy")).isEqualTo(today.plusDays(1).toString());
+        assertThat(JsonPath.<String>read(request, "$.orderMethod")).isEqualTo("API");
+        assertThat(jdbc.queryForObject("SELECT expected_arrival::text FROM purchase_order WHERE purchase_order_id = ?", String.class, orderId))
+                .isEqualTo(today.plusDays(2).toString());
+
+        MALL.on("POST", ORDERS, 202, accepted("SO-NEXT", "PURCHASE_ORDER_SEND:" + workflowKey(hanbitId)));
+        sendService.runOnce(Instant.now());
+
+        assertThat(posts()).isEqualTo(1);   // 늦은 도착(ARRIVAL_LATE)으로 막지 않았다
+        assertThat(jdbc.queryForObject("SELECT status FROM purchase_order WHERE purchase_order_id = ?", String.class, orderId)).isEqualTo("ACCEPTED");
+    }
+
+    @Test
+    void 거래처가_429면_다시_보낼_수_있고_408이면_결과를_확인한다() throws Exception {
+        long orderId = approve(suggestion(hanbitId, workflowKey(hanbitId)));
+        MALL.on("POST", ORDERS, 429, "{\"code\":\"TOO_MANY_REQUESTS\"}");
+        sendService.runOnce(Instant.now());
+        sending(orderId).andExpect(jsonPath("$.sendStatus").value("FAILED")).andExpect(jsonPath("$.retryable").value(true))
+                .andExpect(jsonPath("$.orderStatus").value("READY_TO_SEND"));
+
+        user(post("/api/stores/" + storeId + "/purchase-orders/" + orderId + "/sending/retries")).andExpect(status().isAccepted());
+        MALL.on("POST", ORDERS, 408, "{\"code\":\"REQUEST_TIMEOUT\"}");
+        MALL.on("GET", ORDERS, 200, "{\"orders\":[]}");
+        sendService.runOnce(Instant.now());
+        sending(orderId).andExpect(jsonPath("$.sendStatus").value("CHECKING")).andExpect(jsonPath("$.orderStatus").value("NEEDS_CHECK"));
+        assertThat(posts()).isEqualTo(2);   // 429 한 번 + 다시 보내기 한 번. 408 뒤에는 다시 보내지 않는다
+    }
+
+    @Test
+    void 보내는_중에는_취소할_수_없고_작업이_끝낸_뒤의_결과_정하기는_409() throws Exception {
+        long orderId = approve(suggestion(hanbitId, workflowKey(hanbitId)));
+        jdbc.update("UPDATE execution SET exec_status = 'RUNNING', executed_at = now() WHERE purchase_order_id = ?", orderId);
+        user(post("/api/stores/" + storeId + "/purchase-orders/" + orderId + "/cancel")).andExpect(status().isConflict());
+        assertThat(jdbc.queryForObject("SELECT exec_status FROM execution WHERE purchase_order_id = ?", String.class, orderId)).isEqualTo("RUNNING");
+
+        // 작업이 접수를 반영해 끝낸 실행에는 사장님 결과 정하기가 덮어쓰지 않는다
+        jdbc.update("UPDATE execution SET exec_status = 'SUCCEEDED' WHERE purchase_order_id = ?", orderId);
+        resolve(orderId, "{\"ordered\":false}").andExpect(status().isConflict());
+        assertThat(jdbc.queryForObject("SELECT status FROM purchase_order WHERE purchase_order_id = ?", String.class, orderId)).isEqualTo("READY_TO_SEND");
+    }
+
+    @Test
+    void 결과_확인_중_입고를_먼저_확정했으면_접수를_찾아도_실행만_성공으로_남기지_않는다() throws Exception {
+        long orderId = approve(suggestion(hanbitId, workflowKey(hanbitId)));
+        String key = "PURCHASE_ORDER_SEND:" + workflowKey(hanbitId);
+        MALL.on("POST", ORDERS, 503, "{}");
+        MALL.on("GET", ORDERS, 200, "{\"orders\":[]}");
+        Instant now = Instant.now();
+        sendService.runOnce(now);
+        // 결과를 모르는 사이 물건이 와서 우유를 입고 확정 → 발주 PARTIALLY_RECEIVED
+        Long milkLine = jdbc.queryForObject("SELECT purchase_order_item_id FROM purchase_order_item WHERE purchase_order_id = ? AND item_id = ?",
+                Long.class, orderId, milkId);
+        user(post("/api/stores/" + storeId + "/purchase-orders/" + orderId + "/receipts").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"lines\":[{\"purchaseOrderItemId\":" + milkLine + ",\"arrivedQty\":90,\"normalQty\":90}]}"))
+                .andExpect(status().isCreated());
+
+        MALL.on("GET", ORDERS, 200, "{\"orders\":[" + accepted("SO-FOUND", key) + "]}");
+        sendService.runOnce(now.plus(Duration.ofMinutes(2)));
+
+        sending(orderId).andExpect(jsonPath("$.sendStatus").value("CHECKING"))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("SO-FOUND")));
+        assertThat(jdbc.queryForObject("SELECT status FROM purchase_order WHERE purchase_order_id = ?", String.class, orderId)).isEqualTo("PARTIALLY_RECEIVED");
+        assertThat(jdbc.queryForObject("SELECT external_ref FROM execution WHERE purchase_order_id = ?", String.class, orderId)).isNull();
+    }
+
     // ---- 도우미 ----
+
+    /**
+     * 이 매장 발주를 거래처에 보낸 횟수 · 키로 찾은 횟수. 보내기 · 확인 작업은 매장을 가리지 않아 다른 테스트가 남긴 실행도 같은 가짜 서버에 보내므로
+     * 이 매장 키(PURCHASE_ORDER_SEND:purchase:store:{storeId}:…)로만 센다
+     */
+    private long posts() {
+        return MALL.idempotencyKeys.stream().filter(k -> k.contains("store:" + storeId + ":")).count();   // Idempotency-Key 는 보내기에만 붙는다
+    }
+
+    private long lookups() {
+        return MALL.calls.stream().filter(c -> c.startsWith("GET " + ORDERS + "?"))
+                .filter(c -> c.contains("store:" + storeId + ":") || c.contains("store%3A" + storeId + "%3A")).count();
+    }
 
     private String workflowKey(Long supplierId) {
         return "purchase:store:" + storeId + ":supplier:" + supplierId + ":0";
@@ -351,9 +442,14 @@ class PurchaseOrderSendFlowTest {
 
     /** P3 가 저장하는 모양의 추천안 (contracts/purchase-suggest/suggestion.request.json) */
     private long suggestion(Long supplierId, String workflowKey) {
+        return suggestion(supplierId, workflowKey, today, OffsetDateTime.now(KST));
+    }
+
+    /** checkedOn 에 상품을 확인한 추천안 (도착 예정일 = 확인한 날 + 배송 기간: 우유 1일 · 원두 2일) */
+    private long suggestion(Long supplierId, String workflowKey, LocalDate checkedOn, OffsetDateTime checkedAt) {
         List<Map<String, Object>> items = new ArrayList<>();
-        items.add(line(milkId, "A-200", "우유 1L", 90, 2600, today.plusDays(1), 234000));
-        items.add(line(beanId, "A-100", "원두 (브라질 산토스)", 20, 21000, today.plusDays(2), 420000));
+        items.add(line(milkId, "A-200", "우유 1L", 90, 2600, checkedOn.plusDays(1), 234000, checkedAt));
+        items.add(line(beanId, "A-100", "원두 (브라질 산토스)", 20, 21000, checkedOn.plusDays(2), 420000, checkedAt));
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("supplierId", supplierId);
         payload.put("items", items);
@@ -363,7 +459,8 @@ class PurchaseOrderSendFlowTest {
                 "한빛커피유통 발주 (우유 외 1개)", null, payload, evidence, Map.of(), today, null)).getId();
     }
 
-    private static Map<String, Object> line(Long itemId, String ref, String name, int qty, long price, LocalDate arrival, long amount) {
+    private static Map<String, Object> line(Long itemId, String ref, String name, int qty, long price, LocalDate arrival, long amount,
+                                            OffsetDateTime checkedAt) {
         Map<String, Object> line = new LinkedHashMap<>();
         line.put("itemId", itemId);
         line.put("productRef", ref);
@@ -375,7 +472,7 @@ class PurchaseOrderSendFlowTest {
         line.put("unitPrice", price);
         line.put("shippingFee", 3000);
         line.put("expectedArrival", arrival.toString());
-        line.put("checkedAt", "2026-12-04T10:00:00+09:00");
+        line.put("checkedAt", checkedAt.toString());
         line.put("alternative", null);
         line.put("lineAmount", String.valueOf(amount));
         return line;

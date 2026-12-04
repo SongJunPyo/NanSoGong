@@ -280,14 +280,14 @@ public class ApprovalService {
         return view(e);
     }
 
-    /** 결과 확인(CHECKING)을 처음부터 다시 한다 (조회 횟수 0). 부르는 쪽 트랜잭션 안에서만. 실행 없음 404, CHECKING 이 아니면 409 */
+    /** 결과 확인(CHECKING)을 처음부터 다시 한다 (조회 횟수 0, 안내 = message). 부르는 쪽 트랜잭션 안에서만. 실행 없음 404, CHECKING 이 아니면 409 */
     @Transactional(propagation = Propagation.MANDATORY)
-    public ApprovalExecution recheckPurchaseOrderSend(Long storeId, Long purchaseOrderId) {
+    public ApprovalExecution recheckPurchaseOrderSend(Long storeId, Long purchaseOrderId, String message) {
         Execution e = lockPurchaseOrderSend(storeId, purchaseOrderId);
         if (e.getStatus() != ExecutionStatus.CHECKING) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "결과를 확인하는 중인 주문이 아니에요: " + e.getStatus());
         }
-        e.resetChecks();
+        e.resetChecks(message);
         return view(e);
     }
 
@@ -303,27 +303,33 @@ public class ApprovalService {
     }
 
     /**
-     * 보내기 전 발주를 취소할 때 전송을 멈춘다: PENDING · FAILED → 다시 보내지 않는 FAILED. 부르는 쪽 트랜잭션 안에서만.
-     * 보내는 중(RUNNING) · 확인 중(CHECKING) · 이미 끝난 전송이면 409. 전송 실행이 없는 발주면 false
+     * 발주를 취소할 때 전송을 멈춘다. 부르는 쪽 트랜잭션 안에서만, <b>발주 행보다 먼저</b> 부른다 (잠금 순서 실행 → 발주: 보내기 작업과 같다, #411 리뷰 3).
+     * - PENDING · FAILED → 다시 보내지 않는 FAILED (true)
+     * - 보내는 중(RUNNING) · 결과 확인 중(CHECKING) → 409
+     * - 이미 끝난 전송(SUCCEEDED · PARTIALLY_SUCCEEDED · MANUALLY_CLOSED) · 전송 실행이 없는 발주 → 바꾸지 않음 (false). 취소할 수 있는지는 발주 상태로 부르는 쪽이 정한다
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean stopPurchaseOrderSend(Long storeId, Long purchaseOrderId, String message, Instant now) {
-        Optional<Long> id = executionRepository.findFirstByStoreIdAndPurchaseOrderIdAndOperationOrderByIdDesc(storeId, purchaseOrderId,
-                ExecutionOperation.PURCHASE_ORDER_SEND).map(Execution::getId);
-        if (id.isEmpty()) return false;
-        Execution e = lock(id.get());
-        if (e.getStatus() != ExecutionStatus.PENDING && e.getStatus() != ExecutionStatus.FAILED) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "주문을 보내는 중이거나 이미 보낸 발주예요: " + e.getStatus());
+        Optional<Execution> found = executionRepository.lockLatestPurchaseOrderSend(storeId, purchaseOrderId);
+        if (found.isEmpty()) return false;
+        Execution e = found.get();
+        switch (e.getStatus()) {
+            case PENDING, FAILED -> {
+                e.fail(message, now, false);
+                return true;
+            }
+            case RUNNING, CHECKING, WAITING_AUTH ->
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "주문을 보내는 중이거나 결과를 확인하는 중인 발주예요: " + e.getStatus());
+            default -> {
+                return false;
+            }
         }
-        e.fail(message, now, false);
-        return true;
     }
 
+    /** 잠그며 읽는다 (잠근 뒤의 상태를 보게, #411 리뷰 1). 실행 없음 404 */
     private Execution lockPurchaseOrderSend(Long storeId, Long purchaseOrderId) {
-        Long id = executionRepository.findFirstByStoreIdAndPurchaseOrderIdAndOperationOrderByIdDesc(storeId, purchaseOrderId, ExecutionOperation.PURCHASE_ORDER_SEND)
-                .map(Execution::getId)
+        return executionRepository.lockLatestPurchaseOrderSend(storeId, purchaseOrderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "주문 보내기 요청을 찾을 수 없어요"));
-        return lock(id);
     }
 
     private static boolean inFlight(Execution e) {

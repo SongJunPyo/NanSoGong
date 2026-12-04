@@ -161,12 +161,13 @@ public class Execution {
         }
     }
 
-    /** 사장님이 "다시 확인"을 눌러 자동 확인을 처음부터 다시 한다 (#408): 조회 횟수 0 */
-    public void resetChecks() {
+    /** 사장님이 "다시 확인"을 눌러 자동 확인을 처음부터 다시 한다 (#408): 조회 횟수 0, 안내를 message 로 ("직접 확인" 안내가 남지 않게) */
+    public void resetChecks(String message) {
         Map<String, Object> context = runtimeContext == null ? new HashMap<>() : new HashMap<>(runtimeContext);
         context.put("checkCount", 0);
         runtimeContext = context;
         lastCheckedAt = null;
+        errorMsg = trim(message);
     }
 
     /** 끝내 결과를 모를 때 사장님이 직접 정함 (#408, UF-20): → MANUALLY_CLOSED */

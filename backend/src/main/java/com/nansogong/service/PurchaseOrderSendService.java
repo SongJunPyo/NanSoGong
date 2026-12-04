@@ -49,7 +49,12 @@ public class PurchaseOrderSendService {
     static final int BATCH = 20;                                 // 한 회차에 보내기 · 확인 각각 최대 수
     static final int MAX_CHECKS = 10;                            // CHECKING 조회 최대 횟수 (1분 간격 → 약 10분)
     static final Duration CHECK_INTERVAL = Duration.ofMinutes(1);
-    /** RUNNING 인 채로 이만큼 지나면 서버가 멈춘 것으로 본다. 한 회차 최대 시간(20건 × (상품 확인 + 전송) 각 13초 ≈ 9분)과 작업 잠금(12분)보다 길다 */
+    /**
+     * 한 회차에 새 일을 잡는 시간 상한 (#411 리뷰: 작업 잠금 12분을 넘지 않게). 보내기 · 확인 모두 한 건씩 잡아 바로 처리하고,
+     * 이 시간이 지나면 더 잡지 않는다. 한 건 최대 ≈ 상품 확인 13초 + 전송 13초 + 다시 추천 시작 13초 → 회차 최대 ≈ 8분 + 40초 < 12분
+     */
+    static final Duration RUN_BUDGET = Duration.ofMinutes(8);
+    /** RUNNING 인 채로 이만큼 지나면 서버가 멈춘 것으로 본다. 한 건씩 잡아 바로 처리하므로 RUNNING 은 한 건 처리 시간(1분 미만)만 간다 */
     static final Duration STUCK_RUNNING = Duration.ofMinutes(15);
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
     private static final PurchaseOrderChannel CHANNEL = PurchaseOrderChannel.API;
@@ -60,6 +65,7 @@ public class PurchaseOrderSendService {
     static final String MANUAL_CHECK = "거래처에서 주문 결과를 확인하지 못했어요. 거래처에 주문이 들어갔는지 직접 확인한 뒤 결과를 알려 주세요";
     static final String NOT_SENDABLE = "보낼 수 있는 상태의 발주가 아니라 보내지 않았어요";
     static final String UNREADABLE = "보낼 내용을 읽을 수 없어 보내지 않았어요. 발주를 취소하고 새로 추천받아 주세요";
+    static final String TEMPORARY = "거래처가 지금 주문을 받지 못해 보내지 않았어요. 잠시 뒤 다시 보내 주세요";
 
     private final ApprovalService approvalService;               // 실행 행은 에이전트 · 승인 쪽 service 로만
     private final PurchaseOrderService purchaseOrderService;
@@ -84,7 +90,8 @@ public class PurchaseOrderSendService {
 
     /** 한 회차: 보낼 발주를 보내고, 결과를 모르는 발주를 확인한다. @return 처리한 실행 수 */
     public int runOnce(Instant now) {
-        return send(now) + check(now);
+        long deadline = System.nanoTime() + RUN_BUDGET.toNanos();
+        return send(now, deadline) + check(now, deadline);
     }
 
     // ---- 보내기 ----
@@ -94,12 +101,16 @@ public class PurchaseOrderSendService {
 
     record SendRequest(Long purchaseOrderId, List<SendItem> items, BigDecimal maxTotalAmount) {}
 
-    int send(Instant now) {
-        List<ApprovalExecution> tasks = approvalService.claimPurchaseOrderSends(CHANNEL, BATCH, now);
-        for (ApprovalExecution task : tasks) {
-            sendOne(task, now);
+    /** 한 건씩 잡아(RUNNING 커밋) 바로 보낸다. 미리 여러 건을 잡아 두면 뒤의 건이 오래 RUNNING 으로 남아 멈춘 실행처럼 보인다 */
+    int send(Instant now, long deadline) {
+        int handled = 0;
+        while (handled < BATCH && System.nanoTime() < deadline) {
+            List<ApprovalExecution> picked = approvalService.claimPurchaseOrderSends(CHANNEL, 1, now);
+            if (picked.isEmpty()) break;
+            sendOne(picked.get(0), now);
+            handled++;
         }
-        return tasks.size();
+        return handled;
     }
 
     private void sendOne(ApprovalExecution task, Instant now) {
@@ -148,12 +159,7 @@ public class PurchaseOrderSendService {
     /** 거래처 응답(보내기 · 조회)을 실행 · 발주에 반영한다 */
     private void apply(ApprovalExecution task, SendRequest request, PurchaseSupplierOrderClient.Result result, Instant now) {
         switch (result.outcome()) {
-            case ACCEPTED -> tx.executeWithoutResult(s -> {
-                if (approvalService.succeedExecution(task.executionId(), result.supplierOrderId(), summary(result), now)) {
-                    purchaseOrderService.applySendAccepted(task.storeId(), task.purchaseOrderId(), result.supplierOrderId(), orderedAt(task, now),
-                            result.expectedArrival(), Map.of(), now);
-                }
-            });
+            case ACCEPTED -> accept(task, result, Map.of(), false, now);
             case PARTIALLY_ACCEPTED -> {
                 Map<String, String> rejected = new LinkedHashMap<>();
                 result.rejected().forEach(r -> rejected.put(r.sku(), r.reason() == null ? "UNKNOWN" : r.reason()));
@@ -162,17 +168,38 @@ public class PurchaseOrderSendService {
                     stopAndRegenerate(task, request, outOfStockMessage(), "거래처 거절", now);
                     return;
                 }
-                tx.executeWithoutResult(s -> {
-                    if (approvalService.partiallySucceedExecution(task.executionId(), result.supplierOrderId(), summary(result), now)) {
-                        purchaseOrderService.applySendAccepted(task.storeId(), task.purchaseOrderId(), result.supplierOrderId(), orderedAt(task, now),
-                                result.expectedArrival(), rejected, now);
-                    }
-                });
+                accept(task, result, rejected, true, now);
             }
             case OUT_OF_STOCK -> stopAndRegenerate(task, request, outOfStockMessage(), "거래처 품절", now);
+            case TEMPORARY -> approvalService.failExecution(task.executionId(), TEMPORARY, now, true);
             case REJECTED -> approvalService.failExecution(task.executionId(),
                     "거래처가 주문을 받지 않았어요 (" + result.code() + "). 거래처에 확인하거나 발주를 취소해 주세요", now, false);
             case UNKNOWN, NOT_FOUND -> markUnknown(task, UNKNOWN);
+        }
+    }
+
+    /**
+     * 접수 · 일부 접수를 실행 → 발주 순서로 한 트랜잭션에서 반영한다. 발주가 그사이 다른 상태(예: 결과 확인 중 입고 확정)라 반영할 수 없으면
+     * 둘 다 되돌리고 실행을 확인 중(CHECKING)으로 두어 사장님이 결과를 정하게 한다 (#411 리뷰 5: 실행만 성공으로 남지 않게)
+     */
+    private void accept(ApprovalExecution task, PurchaseSupplierOrderClient.Result result, Map<String, String> rejected, boolean partial, Instant now) {
+        Boolean applied = tx.execute(s -> {
+            boolean changed = partial
+                    ? approvalService.partiallySucceedExecution(task.executionId(), result.supplierOrderId(), summary(result), now)
+                    : approvalService.succeedExecution(task.executionId(), result.supplierOrderId(), summary(result), now);
+            if (!changed) {
+                return true;   // 다른 회차 · 서버가 이미 끝냈다
+            }
+            if (!purchaseOrderService.applySendAccepted(task.storeId(), task.purchaseOrderId(), result.supplierOrderId(), orderedAt(task, now),
+                    result.expectedArrival(), rejected, now)) {
+                s.setRollbackOnly();
+                return false;
+            }
+            return true;
+        });
+        if (Boolean.FALSE.equals(applied)) {
+            markUnknown(task, "거래처는 주문을 받았지만(주문번호 " + result.supplierOrderId() + ") 발주 상태가 바뀌어 반영하지 못했어요. "
+                    + "발주를 확인한 뒤 결과를 알려 주세요");
         }
     }
 
@@ -213,21 +240,25 @@ public class PurchaseOrderSendService {
 
     // ---- 결과 확인 (CHECKING) ----
 
-    int check(Instant now) {
+    int check(Instant now, long deadline) {
+        // 실행 → 발주 순서로 잠근다 (보내기 · 취소와 같은 순서)
         Integer stuck = tx.execute(s -> {
             List<ApprovalExecution> picked = approvalService.checkStuckPurchaseOrderSends(CHANNEL, now.minus(STUCK_RUNNING), BATCH, UNKNOWN);
             picked.forEach(task -> purchaseOrderService.markSendUnknown(task.storeId(), task.purchaseOrderId()));
             return picked.size();
         });
-        List<ApprovalExecution> due = approvalService.purchaseOrderSendsToCheck(CHANNEL, now.minus(CHECK_INTERVAL), MAX_CHECKS, BATCH, now);
-        for (ApprovalExecution task : due) {
+        int handled = 0;
+        while (handled < BATCH && System.nanoTime() < deadline) {   // 한 건씩 잡아 조회 한 번으로 센 뒤 바로 조회한다
+            List<ApprovalExecution> picked = approvalService.purchaseOrderSendsToCheck(CHANNEL, now.minus(CHECK_INTERVAL), MAX_CHECKS, 1, now);
+            if (picked.isEmpty()) break;
             try {
-                checkOne(task, now);
+                checkOne(picked.get(0), now);
             } catch (RuntimeException e) {
-                log.warn("발주 결과 확인 실패: executionId={}", task.executionId(), e);
+                log.warn("발주 결과 확인 실패: executionId={}", picked.get(0).executionId(), e);
             }
+            handled++;
         }
-        return (stuck == null ? 0 : stuck) + due.size();
+        return (stuck == null ? 0 : stuck) + handled;
     }
 
     private void checkOne(ApprovalExecution task, Instant now) {
@@ -258,19 +289,22 @@ public class PurchaseOrderSendService {
     public PurchaseOrderSendResponse retry(Long memberId, Long storeId, Long purchaseOrderId) {
         storeService.checkOwner(memberId, storeId);
         return tx.execute(s -> {
+            ApprovalExecution e = approvalService.retryPurchaseOrderSend(storeId, purchaseOrderId);   // 실행을 먼저 잠근다 (실행 → 발주)
             PurchaseOrderStatus orderStatus = purchaseOrderService.statusOf(storeId, purchaseOrderId);
             if (orderStatus != PurchaseOrderStatus.READY_TO_SEND) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "보내기 전 발주만 다시 보낼 수 있어요: " + orderStatus);
             }
-            return view(orderStatus, approvalService.retryPurchaseOrderSend(storeId, purchaseOrderId));
+            return view(orderStatus, e);
         });
     }
 
     /** 다시 확인: 결과를 모르는 주문의 자동 확인을 처음부터 다시 한다 (조회 횟수 0). 확인 중이 아니면 409 */
     public PurchaseOrderSendResponse recheck(Long memberId, Long storeId, Long purchaseOrderId) {
         storeService.checkOwner(memberId, storeId);
-        return tx.execute(s -> view(purchaseOrderService.statusOf(storeId, purchaseOrderId),
-                approvalService.recheckPurchaseOrderSend(storeId, purchaseOrderId)));
+        return tx.execute(s -> {
+            ApprovalExecution e = approvalService.recheckPurchaseOrderSend(storeId, purchaseOrderId, UNKNOWN);   // "직접 확인" 안내를 되돌린다
+            return view(purchaseOrderService.statusOf(storeId, purchaseOrderId), e);
+        });
     }
 
     /**
@@ -282,7 +316,7 @@ public class PurchaseOrderSendService {
         String ref = externalOrderRef == null || externalOrderRef.isBlank() ? null : externalOrderRef.strip();
         Instant now = Instant.now();
         return tx.execute(s -> {
-            purchaseOrderService.statusOf(storeId, purchaseOrderId);   // 다른 매장 · 없는 발주 404
+            // 실행을 처음부터 잠그며 읽고(다른 매장 · 없으면 404, 작업이 그사이 끝냈으면 409) 그다음 발주를 잠근다 (#411 리뷰 1 · 3)
             ApprovalExecution e = approvalService.closePurchaseOrderSend(storeId, purchaseOrderId, ref,
                     ordered ? "사장님이 거래처에 주문이 들어간 것을 확인했어요" : "사장님이 거래처에 주문이 들어가지 않은 것을 확인해 발주를 취소했어요", now);
             if (ordered) {

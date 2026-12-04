@@ -354,7 +354,7 @@ class PurchaseApprovalFlowTest {
         line.put("unitPrice", price);
         line.put("shippingFee", 3000);
         line.put("expectedArrival", arrival.toString());
-        line.put("checkedAt", "2026-12-04T10:00:00+09:00");
+        line.put("checkedAt", java.time.OffsetDateTime.now(java.time.ZoneId.of("Asia/Seoul")).toString());   // 오늘 확인 (승인 때 도착 기한을 미루지 않게)
         line.put("alternative", null);
         line.put("lineAmount", String.valueOf(amount));
         return line;
