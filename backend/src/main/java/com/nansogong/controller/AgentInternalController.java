@@ -35,6 +35,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -126,8 +127,9 @@ public class AgentInternalController {
 
     /** #247 운영 분석(매출) 맥락 (contracts/sales-analysis/context.response.json): 매출 · 원가 · 비용 · 증감 · 부족한 자료 + 검토 대기 제안 */
     @GetMapping("/sales-analysis-context")
-    public AgentSalesAnalysisContextResponse salesAnalysisContext(@PathVariable Long jobId) {
-        return agentAnalysisService.salesContext(jobId);
+    public AgentSalesAnalysisContextResponse salesAnalysisContext(@PathVariable Long jobId,
+            @RequestHeader(value = "X-Sales-Workflow-Version", defaultValue = "0") int workflowVersion) {
+        return agentAnalysisService.salesContext(jobId, workflowVersion);
     }
 
     /**

@@ -5,7 +5,7 @@ import { useAuthStore } from '@/store/useAuthStore'
 import * as salesApi from '@/api/sales'
 import { cashflowQueryOptions, cashflowTransactionsQueryOptions } from './cashflow-queries'
 import { salesAnalysisJobQueryOptions, salesAnalysisQueryOptions, salesCalendarExpensesQueryOptions, salesCalendarQueryOptions, salesDayQueryOptions, salesForecastQueryOptions, salesProfitQueryOptions, salesSummaryQueryOptions } from './sales-queries'
-import { ANALYSIS_JOB_FINISHED, ANALYSIS_JOB_WAIT_MS } from './salesAnalysisModel'
+import { ANALYSIS_JOB_FINISHED, ANALYSIS_JOB_WAIT_MS, ANALYSIS_PENDING_WAIT_MS } from './salesAnalysisModel'
 import * as mock from './mock'
 import { expenseBanksQueryOptions, expenseConfirmationsQueryOptions, expenseDetailQueryOptions, expenseDuplicatesQueryOptions, expenseListQueryOptions, expenseMutationOptions, sameExpenseScope } from './expense-queries'
 
@@ -33,8 +33,9 @@ export function useCashTransactions(date, page, enabled) {
   return useQuery(cashflowTransactionsQueryOptions(salesApi, useCashflowScope(), date, page, enabled))
 }
 
-export function useSalesPeriod(params) {
-  return useQuery(salesSummaryQueryOptions(salesApi, useCashflowScope(), params))
+export function useSalesPeriod(params, enabled = true) {
+  const options = salesSummaryQueryOptions(salesApi, useCashflowScope(), params)
+  return useQuery({ ...options, enabled: options.enabled && enabled })
 }
 
 export function useSalesCalendar(month) {
@@ -61,11 +62,11 @@ export function useSalesForecast(range) {
  * 매출 AI 원인 분석 · 운영 제안 (#215). 결과를 읽고, 시작한 작업(또는 다시 들어왔을 때의 진행 중 작업)을 2초마다 조회한다.
  * 작업이 끝나는 순간 한 번만 결과를 다시 읽는다. 기간이 바뀌면 지켜보던 작업을 놓는다 (다른 기간 결과와 섞지 않는다)
  */
-export function useSalesAnalysis(period) {
+export function useSalesAnalysis(period, enabled = true) {
   const scope = useCashflowScope()
   const client = useQueryClient()
   const analysisOptions = salesAnalysisQueryOptions(salesApi, scope, period)
-  const analysis = useQuery(analysisOptions)
+  const analysis = useQuery({ ...analysisOptions, enabled: analysisOptions.enabled && enabled })
   const periodKey = analysisOptions.queryKey.join('|')
   const [watched, setWatched] = useState({ periodKey, jobId: null })
   const watchedJobId = watched.periodKey === periodKey ? watched.jobId : null
@@ -84,7 +85,7 @@ export function useSalesAnalysis(period) {
   const overdue = Boolean(jobId) && overdueJobId === jobId
   const jobOptions = salesAnalysisJobQueryOptions(salesApi, scope, jobId, ANALYSIS_JOB_FINISHED)
   const job = useQuery(overdue ? { ...jobOptions, refetchInterval: false } : jobOptions)
-  const jobStatus = job.data?.status
+  const jobStatus = job.data?.status ?? (start.data?.jobId === jobId ? start.data.status : analysis.data?.runningJob?.status)
   const jobFinished = ANALYSIS_JOB_FINISHED.includes(jobStatus)
   useEffect(() => {
     if (jobFinished) client.invalidateQueries({ queryKey: analysisOptions.queryKey })
@@ -92,9 +93,9 @@ export function useSalesAnalysis(period) {
   }, [jobStatus, jobId])
   useEffect(() => {
     if (!jobId || jobFinished) return undefined
-    const timer = setTimeout(() => setOverdueJobId(jobId), ANALYSIS_JOB_WAIT_MS)
+    const timer = setTimeout(() => setOverdueJobId(jobId), jobStatus === 'PENDING' ? ANALYSIS_PENDING_WAIT_MS : ANALYSIS_JOB_WAIT_MS)
     return () => clearTimeout(timer)
-  }, [jobId, jobFinished, waitRound])
+  }, [jobId, jobFinished, jobStatus, waitRound])
   return {
     analysis,
     job: jobId ? (job.data ?? (start.data?.jobId === jobId ? start.data : analysis.data?.runningJob)) : null,
@@ -102,7 +103,7 @@ export function useSalesAnalysis(period) {
     overdue,
     startError: start.error,
     starting: start.isPending,
-    start: () => { start.reset(); start.mutate() },
+    start: () => { if (enabled) { start.reset(); start.mutate() } },
     // 작업 조회 실패 · 시간 초과 뒤 다시 확인. 조회가 성공하면 2초 조회가 다시 이어진다
     recheck: () => { setOverdueJobId(null); setWaitRound((round) => round + 1); job.refetch() },
   }

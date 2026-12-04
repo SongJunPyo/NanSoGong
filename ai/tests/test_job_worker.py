@@ -17,7 +17,7 @@ from app.jobs.handlers import (
     SalesAnalysisHandler,
     ScopedHandlers,
 )
-from app.jobs.worker import LEASE, MAX_ATTEMPTS, Worker
+from app.jobs.worker import LEASE, MAX_ATTEMPTS, Worker, checkpoint_thread_id
 from app.models.job import JobAccept, JobErrorCode, JobStatus, JobType, ReportStatus
 from tests import coupon_fakes, home_analysis_fakes, menu_improve_fakes, purchase_fakes, sales_analysis_fakes
 from tests.conftest import expire_lease
@@ -310,9 +310,13 @@ def test_menu_improve_context_409_ends_job_as_spring_rejected(registry, checkpoi
     assert spring.saved == []
 
 
-def run_sales_analysis_job(registry, checkpointer, spring, writer):
+def run_sales_analysis_job(registry, checkpointer, spring, writer, stage=None):
     """매출 AI 분석 작업을 접수(입력은 계약 예시) → 워커 한 번 실행."""
     job_input = sales_analysis_fakes.load("job.input.json")
+    if stage:
+        job_input["stage"] = stage
+    if stage == "ACTIONS":
+        job_input.update(actionTypes=["MENU"], diagnosisJobId=42)
     registry.accept(
         JobAccept(job_id=1, job_type=JobType.OPERATIONS_ANALYSIS, workflow_key="sales-analysis:20261101-20261130", input=job_input)
     )
@@ -354,12 +358,13 @@ def test_sales_analysis_with_unknown_numbers_ends_job_as_failed_without_saving(r
 
 
 @pytest.mark.parametrize("status", [404, 409])
-def test_sales_analysis_context_refusal_ends_job_as_spring_rejected(registry, checkpointer, status):
+@pytest.mark.parametrize("stage", [None, "DIAGNOSIS"])
+def test_sales_analysis_context_refusal_ends_job_as_spring_rejected(registry, checkpointer, status, stage):
     # 없는 작업(404) · 진행 중인 매출 분석 작업이 아님(409)
     spring = sales_analysis_fakes.FakeSpring(SpringRejected(f"GET .../sales-analysis-context → {status}"))
     writer = sales_analysis_fakes.FakeWriter([])
 
-    job = run_sales_analysis_job(registry, checkpointer, spring, writer)
+    job = run_sales_analysis_job(registry, checkpointer, spring, writer, stage)
 
     assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.SPRING_REJECTED
     assert job.attempts == 1 and writer.calls == []                   # LLM 을 부르지 않는다
@@ -606,3 +611,50 @@ def test_rejected_report_is_not_resent(registry, checkpointer):
 
     assert [seq for seq, _, _ in sent(spring)] == [2, 3, 4, 5]     # 1번은 거절돼 다시 보내지 않았다
     assert registry.unsent_reports() == []
+
+
+@pytest.mark.parametrize("stage,expected", [(None, "1"), ("COMBINED", "1"),
+                                           ("DIAGNOSIS", "sales-staged/1:1"), ("ACTIONS", "sales-staged/1:1")])
+def test_staged_sales_checkpoints_cannot_be_resumed_by_legacy_job_id(stage, expected):
+    from types import SimpleNamespace
+
+    job = SimpleNamespace(job_id=1, job_type=JobType.OPERATIONS_ANALYSIS,
+                          input={"scope": "SALES", "stage": stage})
+    assert checkpoint_thread_id(job) == expected
+
+
+def test_staged_worker_saves_only_in_the_versioned_checkpoint_namespace(registry, checkpointer):
+    from app.models.sales_analysis import SalesAnalysisDraft
+    from tests.test_sales_analysis_stages import context
+
+    spring = sales_analysis_fakes.FakeSpring(context("DIAGNOSIS"))
+    writer = sales_analysis_fakes.FakeWriter([SalesAnalysisDraft(causes=sales_analysis_fakes.GOOD.causes, actions=[])])
+    job = run_sales_analysis_job(registry, checkpointer, spring, writer, "DIAGNOSIS")
+
+    assert job.status == JobStatus.SUCCEEDED
+    graph = SalesAnalysisHandler(spring, writer).build_graph(checkpointer)
+    assert graph.get_state({"configurable": {"thread_id": "1"}}).values == {}
+    assert graph.get_state({"configurable": {"thread_id": "sales-staged/1:1"}}).values["outcome"] == "SAVED"
+
+
+@pytest.mark.parametrize("stage", [None, "DIAGNOSIS", "ACTIONS"])
+@pytest.mark.parametrize("explicit_null", [False, True])
+def test_rolled_back_spring_keeps_combined_but_refuses_staged_generation(registry, checkpointer, stage, explicit_null):
+    from app.models.sales_analysis import SalesAnalysisContext
+
+    # 실제 이전 계약처럼 workflow를 생략하거나 null로 보낸다 (가짜 COMBINED 메타데이터를 넣지 않음).
+    legacy = sales_analysis_fakes.load("context.response.json")
+    legacy.pop("workflow")
+    if explicit_null:
+        legacy["workflow"] = None
+    context = SalesAnalysisContext.model_validate(legacy)
+    assert context.workflow is None
+    spring = sales_analysis_fakes.FakeSpring(context)
+    writer = sales_analysis_fakes.FakeWriter([] if stage else [sales_analysis_fakes.GOOD])
+    job = run_sales_analysis_job(registry, checkpointer, spring, writer, stage)
+    if stage:
+        assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.SPRING_REJECTED
+        assert writer.calls == [] and spring.results == []
+    else:
+        assert job.status == JobStatus.SUCCEEDED
+        assert len(writer.calls) == 1 and len(spring.results) == 1

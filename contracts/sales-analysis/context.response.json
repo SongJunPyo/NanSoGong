@@ -99,5 +99,6 @@
   },
   "pendingSuggestions": [
     { "suggestionId": 123, "suggestionType": "COUPON", "title": "평일 오후 라떼 500원 할인", "summary": "한가한 오후 방문을 늘립니다", "businessDate": "2026-11-04" }
-  ]
+  ],
+  "workflow": { "stage": "COMBINED", "actionTypes": [], "diagnosisJobId": null, "diagnosisCauses": [] }
 }

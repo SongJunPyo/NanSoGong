@@ -2,6 +2,7 @@ package com.nansogong.service;
 
 import com.nansogong.common.AppProperties;
 import com.nansogong.model.AgentJob;
+import com.nansogong.model.AgentJobType;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.MediaType;
@@ -57,8 +58,11 @@ public class AgentAiClient {
         body.put("jobType", job.getJobType().name());
         body.put("workflowKey", job.getWorkflowKey());
         body.put("input", input);
+        // 이전 API가 모르는 단계 입력을 조용히 지우지 못하도록 별도 접수 경로를 쓴다.
+        boolean stagedSales = job.getJobType() == AgentJobType.OPERATIONS_ANALYSIS && "SALES".equals(input.get("scope"))
+                && ("DIAGNOSIS".equals(input.get("stage")) || "ACTIONS".equals(input.get("stage")));
         try {
-            return ai.post().uri("/jobs").contentType(MediaType.APPLICATION_JSON).body(body)
+            return ai.post().uri(stagedSales ? "/jobs/sales-staged" : "/jobs").contentType(MediaType.APPLICATION_JSON).body(body)
                     .exchange((request, response) -> {
                         int status = response.getStatusCode().value();
                         if (status == 200 || status == 202) {
