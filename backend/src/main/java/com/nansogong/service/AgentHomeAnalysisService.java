@@ -163,7 +163,7 @@ public class AgentHomeAnalysisService {
      * Python 이 읽는 홈 분석 맥락: 작업 행의 매장 · 요청자 · 기준 날짜로 홈 쪽 맥락을 읽고, 이 매장의 결정 대기 제안을 붙인다.
      * 운영 분석 · scope HOME · 진행 중 · 요청자가 있는 작업만 (아니면 409, 없으면 404).
      * 트랜잭션을 열지 않는다 (홈 맥락이 날씨 · 공휴일 외부 호출을 한다).
-     * home.dataAsOf 에는 결정 대기 제안의 마지막 생성 · 변경 시각도 더한다 (#369, Python 이 결과의 dataAsOf 로 그대로 옮긴다).
+     * home.dataAsOf 에는 발주 · 쿠폰 · 메뉴 제안(결정 포함)의 마지막 생성 · 변경 시각도 더한다 (#369, Python 이 결과의 dataAsOf 로 그대로 옮긴다).
      * 제안 시각은 제안 목록보다 먼저 읽는다: 읽는 도중 바뀐 제안은 결과가 오래된 쪽으로 보이게 한다.
      */
     public AgentHomeAnalysisContextResponse context(Long jobId) {
@@ -258,7 +258,7 @@ public class AgentHomeAnalysisService {
         return LocalDate.now(SEOUL);
     }
 
-    /** 지금 자료 기준 시각 = 홈 쪽 dataAsOf 와 결정 대기 제안의 마지막 생성 · 변경 시각 중 늦은 값 (맥락의 home.dataAsOf 와 같은 기준) */
+    /** 지금 자료 기준 시각 = 홈 쪽 dataAsOf 와 발주 · 쿠폰 · 메뉴 제안(결정 포함)의 마지막 생성 · 변경 시각 중 늦은 값 (맥락의 home.dataAsOf 와 같은 기준) */
     private boolean dataChanged(Long memberId, Long storeId, LocalDate today, OffsetDateTime resultAsOf) {
         OffsetDateTime home = homeAnalysisContextService.dataAsOf(memberId, storeId, today);
         Instant now = latest(home == null ? null : home.toInstant(), suggestionsChangedAt(storeId));
@@ -266,11 +266,12 @@ public class AgentHomeAnalysisService {
     }
 
     /**
-     * 이 매장 결정 대기(PENDING · NEEDS_FIX) 발주 · 쿠폰 · 메뉴 제안의 마지막 생성 · 변경 시각 (#369). 없으면 null.
-     * 새 제안 · 새 버전 · 보완 필요로 바뀐 것을 잡는다. 결정(승인 · 반려)으로 대기에서 빠진 제안은 조회가 지금 상태를 준다.
+     * 이 매장 발주 · 쿠폰 · 메뉴 제안의 마지막 생성 · 변경 시각 (#369). 없으면 null.
+     * 새 제안 · 새 버전 · 보완 필요 · 결정(승인 · 보류 · 반려)을 모두 잡는다. 상태로 거르지 않는다:
+     * 거르면 분석 뒤 생긴 제안이 결정돼 대기에서 빠질 때 최댓값이 과거로 돌아가 오래됨이 풀린다 (PR #426 리뷰).
      */
     private Instant suggestionsChangedAt(Long storeId) {
-        return suggestionRepository.findLastChangedAt(storeId, LINKABLE, WAITING_OWNER);
+        return suggestionRepository.findLastChangedAt(storeId, LINKABLE);
     }
 
     /** 홈 맥락의 dataAsOf 를 제안 시각과 비교해 늦은 값으로 (홈 쪽 응답의 다른 칸은 그대로) */

@@ -19,7 +19,7 @@ import java.util.List;
  * @param runningJob       오늘 진행 중 작업. 없으면 null. 진행 상태는 GET …/agent/jobs/{jobId} 로 본다
  * @param failedJob        오늘 마지막 작업이 실패(기한 초과 포함)했고 그 뒤 완료된 결과가 없으면 그 작업. 아니면 null
  * @param stale            결과가 오래됨 (staleReason 이 있으면 true). 결과가 없으면 false
- * @param staleReason      DATE_PASSED 오늘 결과가 아니다 / DATA_CHANGED 결과를 만든 뒤 매출 · 재고 · 발주 자료나 결정 대기 제안이 바뀌었다 / 아니면 null
+ * @param staleReason      DATE_PASSED 오늘 결과가 아니다 / DATA_CHANGED 결과를 만든 뒤 매출 · 재고 · 발주 자료나 발주 · 쿠폰 · 메뉴 제안이 바뀌었다(결정 포함) / 아니면 null
  */
 public record AgentHomeAnalysisResponse(
         LocalDate businessDate,

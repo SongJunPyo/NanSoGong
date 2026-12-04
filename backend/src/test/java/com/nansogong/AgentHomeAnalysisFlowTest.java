@@ -367,31 +367,34 @@ class AgentHomeAnalysisFlowTest {
     }
 
     @Test
-    void 분석_뒤_결정_대기_제안이_새로_생기거나_바뀌면_DATA_CHANGED_다른_매장_제안은_무관() throws Exception {
+    void 분석_뒤_제안이_새로_생기거나_결정되면_DATA_CHANGED_다른_매장_제안은_무관() throws Exception {
+        // 시각 조작 없이 실제 API 로만 바꾼다: 제안 생성은 Python 과 같은 내부 API, 결정은 사장님 쿠폰 결정 API
         long before = couponSuggestion(storeId);
-        Instant later = Instant.now().plus(Duration.ofMinutes(5)).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
-        jdbc.update("UPDATE suggestion SET updated_at = ? WHERE suggestion_id = ?", Timestamp.from(later), before);
-
-        // 맥락의 기준 시각에 결정 대기 제안의 마지막 변경 시각이 들어간다 (자료가 없으면 읽은 시각이라 그보다 늦다)
-        long jobId = runningJobId(start(false).andExpect(status().isAccepted()));
-        String asOf = contextDataAsOf(jobId);
-        assertThat(OffsetDateTime.parse(asOf).toInstant()).isEqualTo(later);
-        saveResult(jobId, result(today, "오늘 요약", "REVIEW", null, null).replace(today + "T00:00:00+09:00", asOf))
-                .andExpect(status().isOk());
-        report(jobId, 1, "SUCCEEDED").andExpect(status().isOk());
+        String asOf = analyze(false);
+        // 맥락의 기준 시각은 이 매장 제안의 마지막 변경 시각 이후다 (자료가 없으면 맥락을 읽은 시각)
+        assertThat(OffsetDateTime.parse(asOf).toInstant()).isAfterOrEqualTo(suggestionUpdatedAt(before));
         brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(false));
 
-        // 다른 매장 제안 · 결정된 제안의 변경은 오래됨이 아니다
-        long otherStore = couponSuggestion(newStore(newMember()));
-        jdbc.update("UPDATE suggestion SET updated_at = ? WHERE suggestion_id = ?", Timestamp.from(later.plusSeconds(60)), otherStore);
-        long decided = couponSuggestion(storeId);
-        jdbc.update("UPDATE suggestion SET status = 'APPROVED', updated_at = ? WHERE suggestion_id = ?",
-                Timestamp.from(later.plusSeconds(60)), decided);
+        // 다른 매장 제안이 생기고 결정돼도 오래됨이 아니다
+        Long otherOwner = newMember();
+        Long otherStore = newStore(otherOwner);
+        long others = couponSuggestion(otherStore);
+        decideCoupon(otherStore, otherOwner, others, "REJECTED");
         brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(false));
 
-        // 이 매장 결정 대기 제안이 분석 뒤 바뀌면(새 제안 · 새 버전 · 보완 필요) 오래됨
-        jdbc.update("UPDATE suggestion SET status = 'NEEDS_FIX', updated_at = ? WHERE suggestion_id = ?",
-                Timestamp.from(later.plusSeconds(60)), decided);
+        // 분석 뒤 이 매장에 새 제안 → 오래됨. 그 제안이 반려돼 대기에서 빠져도 오래됨은 풀리지 않는다 (PR #426 리뷰)
+        long added = couponSuggestion(storeId);
+        brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(true))
+                .andExpect(jsonPath("$.aiAnalysis.data.staleReason").value("DATA_CHANGED"));
+        decideCoupon(storeId, memberId, added, "REJECTED");
+        brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(true))
+                .andExpect(jsonPath("$.aiAnalysis.data.staleReason").value("DATA_CHANGED"));
+
+        // 다시 분석하면 풀리고, 분석 때 대기였던 제안이 결정(반려)되면 다시 오래됨
+        String again = analyze(true);
+        assertThat(OffsetDateTime.parse(again).toInstant()).isAfterOrEqualTo(suggestionUpdatedAt(added));
+        brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(false));
+        decideCoupon(storeId, memberId, before, "REJECTED");
         brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(true))
                 .andExpect(jsonPath("$.aiAnalysis.data.staleReason").value("DATA_CHANGED"));
     }
@@ -443,6 +446,28 @@ class AgentHomeAnalysisFlowTest {
         mvc.perform(post("/api/stores/" + store + "/purchase-orders/" + orderId + "/cancel")
                         .with(jwt().jwt(j -> j.subject(String.valueOf(owner)))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELED"));
+    }
+
+    /** 홈 분석 한 번: 시작 → (Python 처럼) 맥락의 home.dataAsOf 로 결과 저장 → 완료 보고. 결과의 dataAsOf */
+    private String analyze(boolean refresh) throws Exception {
+        long jobId = runningJobId(start(refresh).andExpect(status().isAccepted()));
+        String asOf = contextDataAsOf(jobId);
+        saveResult(jobId, result(today, "오늘 요약", "REVIEW", null, null).replace(today + "T00:00:00+09:00", asOf))
+                .andExpect(status().isOk());
+        report(jobId, 1, "SUCCEEDED").andExpect(status().isOk());
+        return asOf;
+    }
+
+    /** 사장님 쿠폰 추천안 결정 API (승인 · 보류 · 반려) */
+    private void decideCoupon(Long store, Long owner, long suggestionId, String decision) throws Exception {
+        mvc.perform(post("/api/stores/" + store + "/coupons/suggestions/" + suggestionId + "/decisions")
+                        .with(jwt().jwt(j -> j.subject(String.valueOf(owner))))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"" + decision + "\",\"reason\":\"확인\"}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.suggestionStatus").value(decision));
+    }
+
+    private Instant suggestionUpdatedAt(long suggestionId) {
+        return jdbc.queryForObject("SELECT updated_at FROM suggestion WHERE suggestion_id = ?", Timestamp.class, suggestionId).toInstant();
     }
 
     /** Python 처럼 맥락을 읽고 home.dataAsOf 를 그대로 받는다 */
@@ -508,6 +533,7 @@ class AgentHomeAnalysisFlowTest {
         String saved = internal(post("/internal/ai-jobs/" + jobId + "/suggestions").contentType(MediaType.APPLICATION_JSON).content("""
                 { "workflowKey": "%s", "suggestionType": "COUPON", "title": "주말 쿠폰", "payload": { "name": "주말 쿠폰" }, "evidence": {} }
                 """.formatted(key))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        report(jobId, 1, "SUCCEEDED").andExpect(status().isOk());   // Python 처럼 저장 뒤 완료 (진행 중이면 사장님 결정이 409)
         return JSON.readTree(saved).get("suggestionId").asLong();
     }
 
