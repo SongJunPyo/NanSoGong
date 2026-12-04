@@ -5,13 +5,15 @@ Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS
 
 | 파일 | API | Java 타입 |
 |---|---|---|
-| `job.input.json` | Spring → Python `POST /jobs`(통합) · `POST /jobs/sales-staged`(단계별)의 `input` (`ai_job.request_params` 와 같다) | `Map` (`AgentAnalysisService.SalesPeriods.requestParams`) |
+| `job.input.json` | COMBINED: Spring → Python `POST /jobs`의 `input` | `Map` (`SalesPeriods.requestParams`) |
+| `diagnosis-job.input.json` | DIAGNOSIS: `POST /jobs/sales-staged`의 `input` | `Map` (`SalesWorkflow.addParams`) |
+| `actions-job.input.json` | ACTIONS: `POST /jobs/sales-staged`의 `input` | `Map` (`SalesWorkflow.addParams`) |
 | `result.request.json` | `POST /internal/ai-jobs/{jobId}/analysis-result` 요청 · 응답 | `AgentSalesAnalysisResult` |
 | `context.response.json` | `GET /internal/ai-jobs/{jobId}/sales-analysis-context` 응답 | `AgentSalesAnalysisContextResponse` (`sales` = 매출 쪽 `SalesAnalysisContextResponse`) |
 
 ## 흐름
 
-1. 시작·조회는 기존 `…/agent/sales-analysis` API를 쓰며 단계·주제·기준 진단을 함께 보낸다. 새 작업은 202, 같은 업무가 진행 중이면 그 작업을 200으로 돌려준다.
+1. 단계별 시작·조회는 `…/agent/sales-analysis/staged`를 쓰며 단계·주제·기준 진단을 함께 보낸다. 단계 없는 통합 계약은 기존 `…/agent/sales-analysis`를 유지한다. 새 작업은 202, 같은 업무가 진행 중이면 그 작업을 200으로 돌려준다.
 2. `stage: DIAGNOSIS`는 원인 최대 세 개만 생성한다. `actions`는 빈 배열이다. 키는 기존 기간 키 뒤에 `:d`를 붙이며 최대 52자다.
 3. 사장님은 발주·프로모션·메뉴 중 보고 싶은 주제를 복수 선택하고 확인한다. 전체는 세 주제 모두다. 선택·확인만으로 AI를 호출하지 않는다.
 4. `stage: ACTIONS`와 `actionTypes`·`diagnosisJobId`로 운영 제안을 별도 요청한다. 같은 사장님·매장·기간의 완료된 DIAGNOSIS만 기준으로 사용할 수 있다. `causes`는 빈 배열이며 선택 주제의 제안과 필요한 REVIEW만 저장한다.
@@ -33,9 +35,11 @@ Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS
 
 ## 단계별 워커 호환성
 
+- 브라우저도 단계별 요청을 Spring의 `/agent/sales-analysis/staged`로만 보낸다. 이전 Spring은 이 경로가 없어 404로 끝나며 선택한 범위를 잃은 통합 유료 호출을 시작하지 않는다.
 - 단계별 작업은 `POST /jobs/sales-staged`로 접수한다. 이전 API에는 이 경로가 없어 404로 실패하며 입력을 조용히 COMBINED로 바꾸지 않는다. 기존 통합 작업은 `POST /jobs`를 유지한다.
 - 단계별 맥락 GET은 `X-Sales-Workflow-Version: 1` 헤더가 필수다. 헤더가 없거나 다른 버전이면 Spring은 자료 조회·LLM 호출 전에 `409 AGENT_JOB_CONFLICT`로 거절한다. 통합 COMBINED는 이전 헤더 없는 호출을 유지한다.
 - 워커는 접수한 단계·선택 주제·기준 진단을 체크포인트에 보관하고 맥락의 `workflow`와 대조한다. 단계별 요청에서 구버전 Spring이 workflow를 생략·null로 주거나 다른 값을 주면 `SPRING_REJECTED`로 끝내며 LLM을 부르지 않는다. COMBINED는 workflow 생략·null을 이전 통합 계약으로 처리한다.
+- Python 내부 대기 상태는 `PENDING_SALES_V1`·`RUNNING_SALES_V1`이다. 이전 워커의 PENDING/RUNNING 선점·회수 SQL에 이 작업이 보이지 않아 호환 워커만 처리한다. API에서는 기존 PENDING/RUNNING으로 변환한다. `0002-isolate-staged-sales-queue.sql`을 새 API·워커 시작 전에 적용하며 기존 미완료 단계별 행도 변환한다.
 - 단계별 체크포인트의 thread_id는 `sales-staged/1:{jobId}`다. 이전 워커의 `{jobId}` 공간과 분리한다. 이전 워커가 단계별 작업을 선점해도 새 체크포인트를 이어 실행할 수 없으며 새로 맥락을 읽다가 거절되어 `SPRING_REJECTED`로 끝난다. 호환 워커가 없는 배포를 성공으로 가장하지 않는다.
 - 프론트·백엔드·AI API·워커는 함께 반영한다. 롤백 전 신규 단계 요청을 차단하고 Python 등록부의 단계별 PENDING/RUNNING 작업 및 미전달 보고가 모두 정리됐는지 확인한다. Spring의 완료 상태만으로 Python 작업 종료를 판단하지 않는다.
 
@@ -50,7 +54,7 @@ Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS
 SELECT count(*) AS unsettled_staged_jobs
 FROM ai.job j
 WHERE j.input->>'stage' IN ('DIAGNOSIS', 'ACTIONS')
-  AND (j.status IN ('PENDING', 'RUNNING')
+  AND (j.status IN ('PENDING', 'RUNNING', 'PENDING_SALES_V1', 'RUNNING_SALES_V1')
        OR (j.status <> 'CANCELED' AND EXISTS (
            SELECT 1 FROM ai.job_report r WHERE r.job_id = j.job_id AND r.sent_at IS NULL)));
 ```
@@ -75,6 +79,7 @@ WHERE j.input->>'stage' IN ('DIAGNOSIS', 'ACTIONS')
 | `missing[]` | 부족한 자료 코드. 맥락의 `missing` 을 그대로 옮긴다 (최대 50개). [아래 코드](#부족한-자료-코드-missing)가 아니면 400 |
 
 - 개수 · 글자 수 한도는 화면 팝업 크기에 맞춘 가정이다. 화면 연결(#215)에서 바꿀 수 있다.
+- 판매 자료를 받은 날(`sales.period.receivedDays`)이 0이면 원인은 비우고 REVIEW 외의 제안은 코드 검사에서 거절한다. 원인 진단 단계의 actions는 계속 빈 배열이다. 비교 기간이 없으면 모든 단계에서 분석 기간만 설명한다.
 - 문장 속 숫자는 **맥락에 있는 값만** 쓴다 (증감률 등은 Spring 이 계산해 맥락에 넣는다). Python 이 저장 전에 검사한다. 절약 시간 · 효과 수치를 만들지 않는다.
 - Spring 검증: 작업이 운영 분석 · 진행 중 · `scope: SALES` 인지(아니면 409), 기간이 같은지(400), `suggestionId` 가 이 매장의 같은 유형 제안인지(400. `PURCHASE` → 발주, `COUPON` → 쿠폰, `MENU` → 메뉴). **제안의 상태는 보지 않는다**: 분석 도중 사장님이 승인할 수 있어서다. 화면 조회가 지금 상태(`suggestionStatus`)를 함께 준다.
 - 같은 작업이 다시 보내면 새로 저장하지 않고 **처음 저장한 결과**를 200 으로 돌려준다 (응답 유실 후 재시도).

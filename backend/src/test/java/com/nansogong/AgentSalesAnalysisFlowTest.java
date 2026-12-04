@@ -343,6 +343,22 @@ class AgentSalesAnalysisFlowTest {
                 .content(actionsInput(diagnosis, "MENU"))).andExpect(status().isBadRequest());
     }
 
+    @Test
+    void 단계별_전용_경로는_단계가_필수이고_시작과_조회에_같은_권한을_적용한다() throws Exception {
+        user(post(base + "/staged").contentType(MediaType.APPLICATION_JSON).content(NOVEMBER_WITH_OCTOBER))
+                .andExpect(status().isBadRequest());
+        String input = NOVEMBER_WITH_OCTOBER.replace("}", ",\"stage\":\"DIAGNOSIS\"}");
+        long diagnosis = jobId(user(post(base + "/staged").contentType(MediaType.APPLICATION_JSON).content(input))
+                .andExpect(status().isAccepted()));
+        user(get(base + "/staged").param("from", "2026-11-01").param("to", "2026-11-30")
+                .param("compareFrom", "2026-10-01").param("compareTo", "2026-10-31").param("stage", "DIAGNOSIS"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.runningJob.jobId").value(diagnosis));
+        user(get(base + "/staged").param("from", "2026-11-01").param("to", "2026-11-30"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post(base + "/staged").with(jwt().jwt(j -> j.subject(Long.toString(newMember()))))
+                .contentType(MediaType.APPLICATION_JSON).content(input)).andExpect(status().isForbidden());
+    }
+
     private static String actionsInput(long diagnosis, String topic) {
         return NOVEMBER_WITH_OCTOBER.replace("}", ",\"stage\":\"ACTIONS\",\"actionTypes\":[\"" + topic + "\"],\"diagnosisJobId\":" + diagnosis + "}");
     }

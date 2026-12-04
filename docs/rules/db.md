@@ -220,7 +220,7 @@ Python 작업 등록부와 LangGraph 체크포인트는 업무 표와 **스키�
 - 표 생성 · 업그레이드는 배포 명령 `python -m app.db.migrate` 가 한다. 서버 · 워커는 실행 중에 표를 만들지 않는다. prod는 앱 서버마다 배포 때 실행하고, 같은 때 실행돼도 잠금(advisory lock)으로 한 번만 적용된다.
 - Python 계정에는 업무 표 쓰기 권한을 주지 않는다. 업무 데이터는 Spring 내부 API로만 바꾼다.
 - 반대로 Spring 계정도 `ai` 스키마를 쓰지 않는다. 관리자 계정(dev `DB_USER` · prod RDS 마스터)은 Spring도 쓰므로, 초기화 스크립트가 주는 Python 계정 멤버십은 `INHERIT FALSE, SET TRUE`(스키마 소유자 지정용)로만 준다.
-- 등록부 상태 이름은 Spring `ai_job` 과 같은 것만 쓴다 (`PENDING` · `RUNNING` · `SUCCEEDED` · `FAILED` · `CANCELED`). 기준 기록은 `ai_job` 이고, 화면 · Spring은 등록부를 직접 보지 않는다.
+- 등록부 API 상태는 Spring `ai_job`과 같다 (`PENDING` · `RUNNING` · `SUCCEEDED` · `FAILED` · `CANCELED`). 내부 저장은 단계별 매출 대기열에 `PENDING_SALES_V1`·`RUNNING_SALES_V1`을 사용하고 API에서 PENDING/RUNNING으로 바꾼다. 이전 워커의 선점·회수 조건에는 단계별 작업이 보이지 않는다. `0002-isolate-staged-sales-queue.sql`을 새 API·워커 시작 전에 적용한다. 기준 기록은 `ai_job`이며 화면·Spring은 등록부를 직접 보지 않는다.
 - 같은 `jobId` 는 한 번만 접수한다. 같은 내용으로 다시 오면 기존 작업을 돌려주고, 내용이 다르면 거절한다.
 - 선점은 `FOR UPDATE SKIP LOCKED` 로 한다. 처리 · 보고 · 끝내기는 그 워커가 기한(`lease_expires_at`) 안에 잡고 있을 때만 반영한다. 기한이 지나면 다른 워커가 회수해서 체크포인트에서 이어 간다. 시도 한도를 넘으면 `RETRY_EXHAUSTED` 로 끝낸다.
 - 보고는 편지함에 먼저 쓰고, 작업마다 `seq` 순서대로 보낸다. 전송에 실패하면 남겨 두었다가 다시 보낸다. 작업을 끝낼 때는 마지막 보고를 같은 트랜잭션에서 넣는다.

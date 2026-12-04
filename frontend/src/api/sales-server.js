@@ -17,12 +17,12 @@ const checkMonth = (month) => {
 }
 
 /** 매출 AI 분석 주소. 비교 기간은 둘 다 넣거나 둘 다 뺀다 (서버 400 을 보내기 전에 막는다) */
-const analysisPath = (storeId, { from, to, compareFrom, compareTo }) => {
+const analysisPath = (storeId, { from, to, compareFrom, compareTo, stage }) => {
   if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
   checkRange({ from, to })
   if (Boolean(compareFrom) !== Boolean(compareTo)) throw new Error('비교 기간의 시작일과 종료일을 함께 정해 주세요.')
   if (compareFrom) checkRange({ from: compareFrom, to: compareTo }, '비교 기간: ')
-  return `/stores/${encodeURIComponent(storeId)}/agent/sales-analysis`
+  return `/stores/${encodeURIComponent(storeId)}/agent/sales-analysis${stage === 'DIAGNOSIS' || stage === 'ACTIONS' ? '/staged' : ''}`
 }
 
 /**

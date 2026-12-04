@@ -70,3 +70,37 @@ def test_every_stage_keeps_the_staffing_evidence_limits_from_dev(stage):
     assert "확인된(confirmed: true) 인건비(PAYROLL)가 0원보다 클 때만, 그 비중(share)을 근거로 POSSIBLE 에" in prompt
     assert "줄일 인원 · 시간 · 금액을 정하지 않습니다" in prompt
     assert "인력(인원 · 근무 시간) 이야기는 운영 제안에 쓰지 않습니다" in prompt
+
+
+@pytest.mark.parametrize("stage", ["COMBINED", "DIAGNOSIS", "ACTIONS"])
+def test_all_stages_keep_no_comparison_and_no_sales_rules(stage):
+    ctx = context(stage, ["MENU"] if stage == "ACTIONS" else [])
+    figures = ctx.sales.model_copy(update={"compare_period": None, "compare_sales": None, "sales_change": None})
+    prompt = build_prompt(ctx.model_copy(update={"sales": figures}))
+    assert "비교 기간이 없으면 비교하지 않고 분석 기간만 설명합니다" in prompt
+    assert "판매 자료를 받은 날(receivedDays)이 없으면 causes를 비웁니다" in prompt
+
+
+def empty_sales(stage):
+    ctx = context(stage, ["MENU"] if stage == "ACTIONS" else [])
+    figures = ctx.sales.model_copy(update={"period": {**ctx.sales.period, "receivedDays": 0},
+        "sales": {"totals": {"salesAmount": 0, "orderCount": 0}, "daily": []}})
+    return ctx.model_copy(update={"sales": figures})
+
+
+@pytest.mark.parametrize("stage", ["COMBINED", "DIAGNOSIS", "ACTIONS"])
+def test_no_received_sales_cannot_save_unsupported_operating_recommendations(stage):
+    spring = FakeSpring(empty_sales(stage))
+    draft = SalesAnalysisDraft(causes=[], actions=[{"type": "MENU", "title": "메뉴를 바꿔요", "reason": "메뉴 변경"}])
+    state = run(spring, FakeWriter([draft] * (MAX_REVISIONS + 1)))
+    assert state["outcome"] == AnalysisOutcome.VALIDATION_FAILED
+    assert "판매 자료가 없으면 REVIEW 보완 안내만 작성합니다" in state["problems"]
+    assert not spring.results
+
+
+@pytest.mark.parametrize("stage", ["COMBINED", "DIAGNOSIS", "ACTIONS"])
+def test_no_received_sales_can_save_only_data_review_or_empty_diagnosis(stage):
+    spring = FakeSpring(empty_sales(stage))
+    actions = [] if stage == "DIAGNOSIS" else [{"type": "REVIEW", "title": "판매 자료를 확인해 주세요", "reason": "받지 못한 자료를 확인해요"}]
+    assert run(spring, FakeWriter([SalesAnalysisDraft(causes=[], actions=actions)]))["outcome"] == AnalysisOutcome.SAVED
+    assert not spring.results[0].causes

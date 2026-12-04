@@ -236,6 +236,11 @@ def draft_problems(draft: SalesAnalysisDraft, context: dict[str, Any]) -> list[s
     pending = {s["suggestionId"]: s["suggestionType"] for s in context["pendingSuggestions"]}
     problems: list[str] = []
     workflow = context.get("workflow") or {}
+    if context["sales"]["period"].get("receivedDays") == 0:
+        if draft.causes:
+            problems.append("판매 자료가 없으면 원인 설명을 비웁니다")
+        if any(action.type != "REVIEW" for action in draft.actions):
+            problems.append("판매 자료가 없으면 REVIEW 보완 안내만 작성합니다")
     if workflow.get("stage") == "DIAGNOSIS" and (len(draft.causes) > 3 or draft.actions):
         problems.append("원인 진단은 원인 세 개 이하와 빈 actions 만 작성합니다")
     if workflow.get("stage") == "ACTIONS":
