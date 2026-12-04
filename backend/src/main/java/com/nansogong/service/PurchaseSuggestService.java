@@ -13,6 +13,7 @@ import com.nansogong.model.AgentJobType;
 import com.nansogong.model.PurchaseEditReason;
 import com.nansogong.model.PurchaseOrderChannel;
 import com.nansogong.model.PurchaseSuggestSkipReason;
+import com.nansogong.model.SuggestionChangeSource;
 import com.nansogong.model.SuggestionType;
 import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
@@ -49,6 +50,7 @@ public class PurchaseSuggestService {
     private final AgentSuggestionService agentSuggestionService;
     private final AgentJobService agentJobService;
     private final PurchaseSupplierService purchaseSupplierService;
+    private final PurchasePlanService purchasePlanService;
     private final InventoryItemService inventoryItemService;
     private final JsonMapper jsonMapper;
     private final Validator validator;
@@ -190,7 +192,9 @@ public class PurchaseSuggestService {
      * 추천안 재생성 (#400): 그 추천안의 거래처 · 품목으로 P3 작업을 같은 업무 키로 다시 시작한다 → 새 버전(REGENERATE_REQUESTED, 부모 = 이 추천안).
      * - 최신 버전 · 검토 대기 · 보완 필요 · 보류만 (AgentSuggestionService.checkRegenerable, 아니면 409)
      * - 지금 그 거래처 업무 키(마지막 결정 이후)의 추천안이어야 한다. 옛 흐름이면 409
-     * - 품목 = AI 근거(evidence.needs)의 품목, 없으면 payload 품목. request_params = { supplierId, itemIds, baseSuggestionId }, 입력 {}
+     * - 품목 = itemIdsOf. request_params = { supplierId, itemIds, baseSuggestionId }, 입력 {}
+     * - 작업 맥락(PurchasePlanService.context)을 먼저 확인한다: 거래처가 없어졌거나 MANUAL 이거나, 이 거래처에서 살 품목이 남지 않았으면
+     *   (주 거래처 변경 · 사용 중지) 작업을 시작하지 않고 409 (#403 리뷰 3: 시작 뒤 Python 맥락 조회에서 실패하면 사장님이 이유를 모른다)
      * - 같은 업무 키로 AI 작업이 진행 중이면 409
      */
     public AgentJobResponse regenerate(Long memberId, Long storeId, Long suggestionId) {
@@ -207,6 +211,7 @@ public class PurchaseSuggestService {
         if (itemIds.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "추천안 내용을 읽을 수 없어요. 새로 추천받아 주세요");
         }
+        purchasePlanService.context(storeId, supplierId, itemIds);   // 작업이 맥락 조회에서 실패할 상태면 여기서 409
         Map<String, Object> params = Map.of("supplierId", supplierId, "itemIds", itemIds, "baseSuggestionId", suggestionId);
         AgentJobStartService.Started started = agentJobStartService.start(storeId, memberId, AgentJobType.PURCHASE_SUGGEST, key, params, Map.of());
         if (!started.created()) {
@@ -224,9 +229,15 @@ public class PurchaseSuggestService {
         return base;
     }
 
-    /** 재생성할 품목: AI 근거의 needs[].itemId (작업 맥락 품목), 없으면 payload items[].itemId. 번호 순 · 중복 없이 */
+    /**
+     * 재생성할 품목. 번호 순 · 중복 없이
+     * - 사장님이 고친 버전(OWNER_EDITED): payload items[].itemId. 뺀 품목이 다시 들어오지 않게 한다 (#403 리뷰 2).
+     *   evidence 의 needs 는 AI 근거 그대로이고 ownerEdit 는 마지막 수정만 담아서, 여러 번 고친 버전의 뺀 품목을 다 알 수 없다
+     * - 그 밖(AI 버전): AI 근거의 needs[].itemId (작업 맥락 품목: AI 가 상품을 못 찾아 뺀 품목도 다시 시도한다), 없으면 payload 품목
+     */
     static List<Long> itemIdsOf(AgentSuggestionResponse suggestion) {
-        Object needs = suggestion.evidence() == null ? null : suggestion.evidence().get("needs");
+        Object needs = suggestion.changeSource() == SuggestionChangeSource.OWNER_EDITED || suggestion.evidence() == null
+                ? null : suggestion.evidence().get("needs");
         Object source = needs instanceof List<?> list && !list.isEmpty() ? list : suggestion.payload().get("items");
         if (!(source instanceof List<?> rows)) {
             return List.of();

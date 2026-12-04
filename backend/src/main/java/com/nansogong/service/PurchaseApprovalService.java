@@ -18,6 +18,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,6 +29,7 @@ import java.util.Set;
 /**
  * 발주 추천안 승인 · 보류 · 반려 (#400, 구현-3-10 · 3-11 · 6-3 · 6-4, UF-12 5 ~ 6단계). 쿠폰 결정(CouponApprovalService)과 같은 순서다.
  * 한 트랜잭션: 업무 키 잠금 · 결정 가능 확인(에이전트) → 승인이면 거래처 · payload 확인 → 결정 기록 + 승인 범위(에이전트) → 발주(READY_TO_SEND).
+ * - 줄의 도착 예정일이 오늘(KST)보다 앞서면 409 (#403 리뷰 1: 승인 범위 deliverBy 가 이미 지나 P5 에서 반드시 실패한다)
  * - 승인 때 상품을 다시 조회하지 않는다. 가격 · 재고 · 판매자 · 도착일이 바뀐 것은 실제 주문(P5)이 주문 직전에 승인 범위와 대조한다
  * - 필요량이 그사이 바뀌어도 막지 않는다 (사장님이 보고 정한 수량)
  * - 같은 결정을 두 번 보내면(동시 포함) 처음 결과를 돌려준다 (업무 키 잠금 뒤 확인 · purchase_order.workflow_key UNIQUE)
@@ -34,6 +37,8 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class PurchaseApprovalService {
+
+    private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
     private final StoreService storeService;
     private final ApprovalService approvalService;               // 결정 기록은 에이전트 · 승인 쪽 service 로만
@@ -63,6 +68,10 @@ public class PurchaseApprovalService {
         }
 
         PurchaseSuggestionPayload payload = payloadOf(jsonMapper, validator, suggestion.payload());
+        if (hasPastArrival(payload, LocalDate.now(KST))) {
+            // 도착 예정일(= 승인 범위 deliverBy)이 지난 추천안은 실제 주문(P5)이 반드시 범위 불일치로 실패한다 (상품 재조회는 하지 않는다)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "도착 예정일이 이미 지난 추천안이에요. 다시 추천받아 주세요");
+        }
         PurchaseSupplierResponse supplier = purchaseSupplierService.getSuppliersByIds(storeId, List.of(payload.supplierId()))
                 .get(payload.supplierId());
         if (supplier == null) {
@@ -81,8 +90,14 @@ public class PurchaseApprovalService {
         return new Decided(response(suggestionId, record, order), true);
     }
 
+    /** 도착 예정일이 오늘(KST)보다 앞선 줄이 있나. 오늘 도착은 승인한다 */
+    static boolean hasPastArrival(PurchaseSuggestionPayload payload, LocalDate today) {
+        return payload.items().stream().anyMatch(l -> l.expectedArrival().isBefore(today));
+    }
+
     /**
-     * 승인 범위 (approval.approved_scope). 실제 주문(P5)이 주문 직전에 이것과 대조한다: 실행기 PLACE_ORDER 칸과 같다 (contracts/executor).
+     * 승인 범위 (approval.approved_scope). 실제 주문(P5)이 주문 직전에 이것과 대조하고, 실행기 PLACE_ORDER 명령을 만드는 재료다 (contracts/executor).
+     * PLACE_ORDER 와 칸이 다르다: 상품은 productRef(PLACE_ORDER 는 productId), itemId · unitPrice · supplierId 는 승인 범위에만 있다.
      * deliverBy = 그 줄의 도착 예정일, maxTotalAmount = 제안 총액 (상품 + 배송비)
      */
     static Map<String, Object> approvedScope(PurchaseSuggestionPayload payload) {

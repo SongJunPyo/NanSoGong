@@ -197,6 +197,25 @@ class PurchaseApprovalFlowTest {
                 .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"APPROVED\"}")).andExpect(status().isForbidden());
     }
 
+    @Test
+    void 도착_예정일이_지난_추천안은_승인하지_않고_오늘_도착은_승인한다() throws Exception {
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+        Map<String, Object> payload = defaultPayload();
+        @SuppressWarnings("unchecked") List<Map<String, Object>> items = (List<Map<String, Object>>) payload.get("items");
+        items.get(0).put("expectedArrival", today.minusDays(1).toString());   // 월요일에 만든 "화요일 도착"을 수요일에 승인
+        long suggestion = suggestion(payload, 1, null);
+
+        decide(suggestion, "APPROVED", null).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("도착 예정일")));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM approval WHERE suggestion_id = ?", Integer.class, suggestion)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM purchase_order WHERE store_id = ?", Integer.class, storeId)).isZero();
+        decide(suggestion, "REJECTED", null).andExpect(status().isCreated());   // 보류 · 반려는 막지 않는다
+
+        items.get(0).put("expectedArrival", today.toString());
+        long todayArrival = suggestion(payload, 1, "purchase:store:" + storeId + ":supplier:" + hanbitId + ":today");
+        decide(todayArrival, "APPROVED", null).andExpect(status().isCreated());
+    }
+
     // ---- 수정 ----
 
     @Test
@@ -264,6 +283,35 @@ class PurchaseApprovalFlowTest {
         user(post(base + v1 + "/regenerations")).andExpect(status().isConflict());   // 진행 중
         decide(v1, "APPROVED", null).andExpect(status().isConflict());               // AI 재추천 중에는 결정하지 않는다
         assertThat(AI.calls.get()).isEqualTo(1);
+    }
+
+    @Test
+    void 사장님이_고친_버전을_재생성하면_뺀_품목은_다시_넣지_않는다() throws Exception {
+        long v1 = suggestion(defaultPayload(), 1, null);
+        String body = edit(v1, "{\"items\":[{\"itemId\":" + milkId + ",\"qty\":75}],\"reason\":\"STOCK_SITUATION\"}")
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long v2 = JsonPath.<Number>read(body, "$.suggestionId").longValue();
+
+        String job = user(post(base + v2 + "/regenerations")).andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
+        AgentJob started = agentJobRepository.findById(JsonPath.<Number>read(job, "$.jobId").longValue()).orElseThrow();
+        assertThat(((List<?>) started.getRequestParams().get("itemIds")).stream().map(id -> ((Number) id).longValue()).toList())
+                .containsExactly(milkId);                                         // 원두는 사장님이 뺐다
+    }
+
+    @Test
+    void 거래처가_단골_가게로_바뀌었거나_살_품목이_없으면_재생성을_시작하지_않고_409() throws Exception {
+        long v1 = suggestion(defaultPayload(), 1, null);
+        jdbc.update("UPDATE supplier SET order_channel = 'MANUAL' WHERE supplier_id = ?", hanbitId);
+        user(post(base + v1 + "/regenerations")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("단골 가게")));
+        jdbc.update("UPDATE supplier SET order_channel = 'API' WHERE supplier_id = ?", hanbitId);
+
+        jdbc.update("UPDATE item SET default_supplier_id = NULL WHERE item_id = ?", milkId);   // 주 거래처 변경
+        jdbc.update("UPDATE item SET is_active = false WHERE item_id = ?", beanId);            // 사용 중지
+        user(post(base + v1 + "/regenerations")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("살 품목이 없어요")));
+        assertThat(AI.calls.get()).isZero();
+        assertThat(agentJobRepository.findAll().stream().filter(j -> storeId.equals(j.getStoreId())).count()).isZero();
     }
 
     @Test
