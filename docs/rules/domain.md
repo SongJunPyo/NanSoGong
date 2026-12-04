@@ -105,11 +105,12 @@
 | 에이전트 | `AgentSuggestionService.checkLinkable(storeId, suggestionId, SuggestionType, workflowKey)` | 저장 결과에 제안을 연결해도 되는지 확인 (#83 레시피 저장). 없거나 다른 매장 · 유형이 다름 · 업무 키가 다름이면 400. 상태 · 최신 버전인지는 보지 않는다. 부르는 쪽 트랜잭션에 묶인다 |
 | 메뉴 | `RecipeDraftService.checkNewMenuSuggestion(memberId, storeId, payload)` | 신메뉴 추천 제안 저장 전 마지막 확인 (#133, 에이전트 제안 저장이 부른다): 검증 실패 줄 · 새 재료 3개 이상 · 매장 품목 미사용 · 기존 기본 메뉴(판매 중지 · 삭제 포함)와 이름 같음(띄어쓰기 · 영문 대소문자 무시)이면 400 |
 | 에이전트 | `AgentSuggestionService.saveOwnerEdit(storeId, baseSuggestionId, SuggestionType, title, summary, payload, evidence, changeReason)` | 사장님이 고친 내용을 새 버전(`OWNER_EDITED` · `PENDING`)으로 저장 (#194). 업무 키를 잠근 뒤 고친 버전이 최신 · 검토 대기 · 보완 필요 · 보류인지, 같은 업무에 승인 버전 · 진행 중 AI 작업이 없는지 확인한다 (아니면 409, 없는 제안 · 다른 매장 · 다른 유형은 404). 결정 전 버전은 대체됨. 매장 권한 · 내용 검증은 부르는 쪽이 한다. **부르는 쪽은 트랜잭션 밖에서** 부른다 (앞에서 읽은 제안이 같은 영속성 컨텍스트에 남지 않게) |
+| 에이전트 | `AgentSuggestionService.checkRegenerable(storeId, suggestionId, SuggestionType)` | 재생성할 수 있는 제안인지 확인하고 그 업무 키를 돌려준다 (쿠폰 #195 · 발주 #400). 없거나 다른 매장 · 다른 유형 404, 최신 버전 · 검토 대기 · 보완 필요 · 보류가 아니면 409. 잠그지 않는다. 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `ApprovalService.lockForDecision(storeId, suggestionId, SuggestionType, ApprovalDecision)` | 업무 키를 잠근 뒤 결정할 수 있는지 확인 (#226) → `Decidable(suggestion, repeated)`. 같은 결정이 이미 끝났으면 `repeated` 에 그 결정. 최신 · 검토 대기 또는 보류가 아니면 409, 승인인데 같은 업무 키에 승인 버전이 있거나 AI 작업이 진행 중이면 409, 없는 제안 · 다른 매장 · 다른 유형은 404. **부르는 쪽 트랜잭션 안에서만**, 그 트랜잭션에서 제안을 처음 읽는 호출이어야 한다 |
 | 에이전트 | `ApprovalService.claimCouponCreates(limit, now)` · `couponCreatesToCheck(checkedBefore, startedBefore, maxChecks, limit)` · `recordScopeCheck` · `succeedExecution` · `failExecution(id, message, now, retryable)` · `markExecutionChecking` · `recordExecutionCheck` · `couponCreateOf(storeId, couponId)` · `retryCouponCreate(storeId, couponId)` · `recheckCouponCreate(storeId, couponId)` | 쿠폰 POS 등록 실행 (#227, 쿠폰 `CouponPosSyncService` 가 부른다) → `ApprovalExecution`(승인한 회원 `approvedBy` 포함). 보낼 실행을 잡아 `RUNNING`(SKIP LOCKED) · 확인할 실행(`CHECKING` 확인 간격 · 횟수, 오래된 `RUNNING` 은 `CHECKING` 으로) · 대조 결과 · 결과 반영(잠근 뒤 아직 `RUNNING` · `CHECKING` 일 때만, 반영했는지 `boolean`) · 조회 · 재시도(다시 보낼 만한 `FAILED` → `PENDING`) · 다시 확인(`CHECKING` 조회 횟수 0). 재시도 · 다시 확인은 부르는 쪽 트랜잭션 안에서만, 안 되면 409 |
 | 쿠폰 | `CouponSuggestService.revalidateApproved(memberId, storeId, CouponConditionRequest, couponId)` | 승인한 쿠폰을 보내기 직전 재검증 (#227). `validate` 와 같은 계산에서 이 쿠폰 자신을 진행 쿠폰 · 예산 사용액에서 빼고 `PAST_PERIOD` · `STOCK_CONFLICT` 를 보지 않는다 (레시피 · 재고도 읽지 않는다) |
 | 연동 | `PosCouponClient.register(body, idempotencyKey)` · `find(idempotencyKey)` | POS 쿠폰 등록 · 같은 키 조회 (#227) → `Result(outcome, posCouponId, message)`. `REGISTERED` · `UNSUPPORTED`(422) · `REJECTED`(그 밖의 4xx) · `NOT_FOUND`(조회) · `UNKNOWN`(시간 초과 · 연결 끊김 · 5xx · 읽을 수 없는 응답). 원본 응답은 문장 · 로그에 넣지 않는다 |
-| 에이전트 | `ApprovalService.record(storeId, suggestionId, memberId, ApprovalDecision, reason, approvedScope)` · `createCouponExecution(storeId, approvalId, couponId, idempotencyKey, requestBody)` | 결정 기록 · 제안 상태 변경 → `ApprovalRecord` / 쿠폰 POS 등록 실행 요청(`COUPON_CREATE` · `PENDING`, 같은 키면 그 실행 번호). 둘 다 `lockForDecision` 뒤 같은 트랜잭션에서만 |
+| 에이전트 | `ApprovalService.record(storeId, suggestionId, memberId, ApprovalDecision, reason, approvedScope)` · `createCouponExecution(storeId, approvalId, couponId, idempotencyKey, requestBody)` | 결정 기록 · 제안 상태 변경 → `ApprovalRecord` (쿠폰 #226 · 발주 #400) / 쿠폰 POS 등록 실행 요청(`COUPON_CREATE` · `PENDING`, 같은 키면 그 실행 번호). 둘 다 `lockForDecision` 뒤 같은 트랜잭션에서만 |
 | 에이전트 | `AgentSuggestionService.latestDecidedId(storeId, SuggestionType)` | 그 유형에서 가장 최근에 결정된(승인 · 반려) 제안 번호 `Optional<Long>` (#151 쿠폰 제안 업무 키). 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `AgentSuggestionService.latestDecidedId(storeId, SuggestionType, workflowKeyPrefix)` | 업무 키가 그 앞부분으로 시작하는 제안 가운데 가장 최근에 결정된(승인 · 반려) 번호 `Optional<Long>` (#305 발주 제안: 거래처별 업무 키). 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `AgentJobService.purchaseItemIdsOf(jobId)` | 발주 제안 작업이 맡은 품목 번호 (`request_params.itemIds`, 끝난 작업도). 없거나 발주 제안 작업이 아니면 빈 목록 (#305 시작 때 진행 중 작업에 없는 품목을 `JOB_IN_PROGRESS` 로 알린다). 매장 권한은 부르는 쪽이 확인한다 |
@@ -364,7 +365,7 @@
 
 ## 발주 제안
 
-AI 가 거래처 하나에서 살 상품 · 수량을 고르고, Spring 이 다시 계산 · 대조해 통과한 계획만 제안으로 저장한다 (구현-3-8 · 3-9, UF-12 1 ~ 4단계, #305). Python 그래프는 #39, 주고받는 모양은 [발주 제안 계약](../../contracts/purchase-suggest/README.md)이다. 승인(P4) · 주문(P5)은 아직 없다.
+AI 가 거래처 하나에서 살 상품 · 수량을 고르고, Spring 이 다시 계산 · 대조해 통과한 계획만 제안으로 저장한다 (구현-3-8 · 3-9, UF-12 1 ~ 4단계, #305). Python 그래프는 #39, 주고받는 모양은 [발주 제안 계약](../../contracts/purchase-suggest/README.md)이다. 검토 · 수정 · 승인은 [발주 추천안 검토 · 승인](#발주-추천안-검토--승인), 주문(P5)은 아직 없다.
 
 1. **시작** `POST /api/stores/{storeId}/purchase-orders/suggestion-jobs` (본문 `{ itemIds }` 선택, `PurchaseSuggestService`): 본문이 없으면 [발주 필요량](#발주-필요량) 목록에서 필요량이 0 보다 큰 품목 전부, 있으면 그 품목들 (없거나 다른 매장 · 사용 중지 품목이면 404). 재고 부족 알림의 "발주 검토"는 그 품목 하나를 보낸다.
    - **거래처 하나 = 작업 하나 = 제안 하나** (승인 뒤 발주 하나). 품목을 주 거래처별로 나눠 작업을 시작한다 (거래처 번호 순). 작업 행 `request_params = { supplierId, itemIds }`, 작업 입력은 `{}`.
@@ -403,6 +404,22 @@ AI 가 거래처 하나에서 살 상품 · 수량을 고르고, Spring 이 다�
    - 대체 허용 조건(`substitutes`)이 없으면 제한 없음 (주문마다 사장님이 승인한다). 있으면 조회 결과에 브랜드 · 규격 · 보관 칸이 없어 **상품 이름으로** 본다: `brands` · `specs` 는 목록 중 하나가 이름에 있어야 하고(띄어쓰기 · 대소문자 무시), `storageTypes` 는 이름의 `냉장` · `냉동` · `상온`/`실온`. 확인할 수 없으면 `SUBSTITUTE_NOT_ALLOWED`.
    - 대안은 같은 거래처 안에서만이다. 대안으로 샀다고 주 거래처를 바꾸지 않는다.
 10. 예) 쿠팡 · 우유(필요 96,000ml): 지정 상품 P-1002(1L × 10개 = 10,000ml, 26,000원) 조회 → 10개 = 260,000원 → 검증 통과 → 제안 저장. P-1002 가 품절로 조회됐으면 같은 쇼핑몰의 냉장 우유 1L 상품을 사유 `OUT_OF_STOCK` 으로 고를 수 있다.
+
+## 발주 추천안 검토 · 승인
+
+사장님이 [발주 제안](#발주-제안)의 추천안을 고치고 · 다시 추천받고 · 승인 · 보류 · 반려한다 (구현-3-10 · 3-11 · 6-3 · 6-4, UF-12 5 ~ 6단계 · UF-19, #400). 쿠폰(#194 · #195 · #226)과 같은 공통 코드를 쓴다: 결정은 `ApprovalService.lockForDecision` · `record`, 수정은 `AgentSuggestionService.saveOwnerEdit`, 재생성은 `checkRegenerable`. 주소는 `/api/stores/{storeId}/purchase-orders/suggestions/{suggestionId}/…` 이고 모두 `checkOwner` 를 먼저 한다.
+
+1. **결정** `POST …/decisions` `{ decision: APPROVED · ON_HOLD · REJECTED, reason }` (이유 500자, 선택): 새로 결정하면 201, 같은 결정을 다시 보내면 처음 결과 200. 그 업무의 최신 버전 · 검토 대기 또는 보류만, 같은 업무 키에 승인 버전이 있거나 AI 재추천 중이면 409 (`lockForDecision`).
+2. **승인 때 다시 보는 것**: payload 를 [발주 제안](#발주-제안) 7 의 모양으로 읽을 수 있어야 하고(예전 모양 · 같은 품목 두 번이면 409), 거래처가 그대로 있고 `MANUAL` 이 아니어야 하고(409), 품목이 이 매장에 있고 사용 중이어야 한다(409). 줄의 도착 예정일(`expectedArrival`)이 오늘(KST)보다 앞서면 409 (승인 범위 `deliverBy` 가 이미 지나 실제 주문이 반드시 범위 불일치로 실패한다. 오늘 도착은 승인한다). **상품은 다시 조회하지 않는다**: 가격 · 재고 · 판매자 · 도착일이 바뀐 것은 실제 주문(P5)이 주문 직전에 승인 범위와 대조해서 다르면 새 버전 → 재승인으로 처리한다. 필요량이 그사이 바뀌어도 막지 않는다 (사장님이 보고 정한 수량). 실패하면 결정도 남기지 않는다 (한 트랜잭션).
+3. **승인 범위** (`approval.approved_scope`, 실행기 `PLACE_ORDER` 명령을 만드는 재료. 칸은 다르다: 상품은 `productRef`(명령은 `productId`), `itemId` · `unitPrice` · `supplierId` 는 승인 범위에만 있다): `{ supplierId, items[{ itemId, productRef, optionId, sellerName, qty, unitPrice, deliverBy }], maxTotalAmount }`. `deliverBy` = 그 줄의 `expectedArrival`, `maxTotalAmount` = 추천안 `totalAmount`(상품 + 배송비).
+4. **승인 발주** (`PurchaseOrderService.createApproved`): `purchase_order` 를 `READY_TO_SEND` · 결제 `PENDING` · `order_method` = 거래처 주문 방식 · `approval_id` · `workflow_key` = 추천안 업무 키로 만든다 (UNIQUE → 승인 하나에 발주 하나). 소계 = Σ `qty` × `unitPrice`, 배송비 = 줄 배송비 합, 도착 예정일 = 줄 중 가장 늦은 날, 주문 시각은 보낼 때(P5) 정한다. 줄: `quantity` = `qty`, `units_per_order` · `unit_price` · `product_name` · `product_ref`, `product_options` = `{ optionId }`(옵션 없으면 null), `purchase_unit` = 품목 구매 단위(없으면 `개`). 끝나지 않은 발주라 바로 [입고 예정](#발주-필요량)에 들어간다 (다시 추천받아도 같은 양이 또 나오지 않는다. 주문이 실패 · 취소되면 P5 가 발주를 취소해 빠진다).
+5. **수정** `POST …/edits` `{ items[{ itemId, qty }], reason, reasonText }`: 보낸 품목만 남기고 수량을 바꾼 새 버전(`OWNER_EDITED` · `PENDING`, 부모 = 고친 버전)을 201 로 준다. 이전 결정 전 버전은 `SUPERSEDED`. 품목 일부만 승인하려면 고른 품목만 남긴 수정으로 새 버전을 만든 뒤 그 버전을 승인한다 (승인은 버전 단위다).
+   - 상품 · 거래처는 바꿀 수 없다 (다시 조회해야 해서 재생성으로). 상품 · 가격 · 배송비 · 도착일은 그대로, 줄 금액 · 총액은 서버가 다시 계산한다. 수량 = ⌈필요량 ÷ 상품 1개 양⌉ 규칙은 보지 않는다.
+   - 400: 추천안에 없는 품목 · 같은 품목 두 번 · 바뀐 것 없음 · 품목 0개 · 수량 1 미만 · `OTHER` 인데 `reasonText` 없음. 409: 최신 · 검토 대기 · 보류가 아님, AI 재추천 중, 같은 업무에 승인 버전 있음, 예전 모양 payload.
+   - 이유 `reason`: `RECIPE_USAGE`(레시피 사용량) · `STOCK_SITUATION`(재고 상황) · `SUPPLIER`(발주처) · `OTHER`(기타). `change_reason` = `코드` 또는 `코드: 설명`(설명 400자). 구현-6-9 보정 재료다.
+   - `evidence` 는 AI 근거(`needs` · `checks`)를 그대로 두고 `ownerEdit = { baseSuggestionId, removedItemIds, changed[{ itemId, fromQty, toQty }] }` 를 더한다. 제목은 `{거래처} 발주 ({첫 품목} 외 N개)` 로 다시 만들고 요약은 그대로 둔다.
+6. **재생성** `POST …/regenerations` (본문 없음): 그 추천안의 거래처 · 품목(AI 버전은 `evidence.needs[].itemId`, 없으면 payload 품목. 사장님이 고친 `OWNER_EDITED` 버전은 payload 품목이라 뺀 품목이 다시 들어오지 않는다)으로 [발주 제안](#발주-제안) 작업을 **같은 업무 키**로 다시 시작한다 (202). `request_params` 에 `baseSuggestionId` 가 더 들어가고, 저장되면 새 버전은 `REGENERATE_REQUESTED` · 부모 = 이 추천안이다. 최신 · 검토 대기 · 보완 필요 · 보류가 아니거나, 지금 그 거래처 업무 키(마지막 결정 이후)가 아니거나, AI 작업이 진행 중이면 409. 작업을 시작하기 전에 맥락(`PurchasePlanService.context`)을 먼저 확인해, 거래처가 없어졌거나 `MANUAL` 로 바뀌었거나 이 거래처에서 살 품목이 남지 않았으면(주 거래처 변경 · 사용 중지) 409 로 바로 알린다.
+7. 예) 데모 매장 1 한빛커피유통 추천안(우유 90개 + 원두 20개 = 660,000원) → 원두를 빼고 우유 75개로 수정(`STOCK_SITUATION`) → 새 버전 198,000원(75 × 2,600 + 배송 3,000) → 승인 → 발주 `READY_TO_SEND` 1건 · 우유 입고 예정 75,000ml.
 
 ## 주문 · 결제 · 입고 결과
 
