@@ -220,6 +220,22 @@ class PosSalesSyncFlowTest {
         jdbc.update("UPDATE integration SET sync_state = sync_state - 'order' WHERE integration_id = ?", integrationId);
     }
 
+    @Test
+    void 주문_웹훅의_주문_하나를_저장하고_다시_받아도_중복되지_않으며_완료일은_바꾸지_않는다() {
+        Long storeId = store();
+        Integration integration = integrations.save(Integration.connect(storeId, IntegrationProvider.TOSS_PLACE, "48", "test/ref"));
+        String orderId = "O-" + UUID.randomUUID();
+        when(orders.fetchOne("48", orderId)).thenReturn(java.util.Optional.of(order(orderId)));
+        when(orders.fetchOne("48", "O-OPEN")).thenReturn(java.util.Optional.empty());   // 진행 중인 주문
+
+        sync.syncOrder(storeId, integration.getId(), orderId);
+        sync.syncOrder(storeId, integration.getId(), orderId);   // 토스가 다시 보냄
+        sync.syncOrder(storeId, integration.getId(), "O-OPEN");
+
+        assertThat(sales.findAll()).filteredOn(o -> o.getIntegrationId().equals(integration.getId())).hasSize(1);
+        assertThat(integrations.findById(integration.getId()).orElseThrow().salesCompleteThrough()).isEmpty();
+    }
+
     private Long store() {
         Member member = members.save(Member.create("t" + UUID.randomUUID().toString().substring(0, 20), "hash", "테스트", "010-0000-0000"));
         return stores.save(Store.create(member.getId(), "%09d1".formatted(member.getId()), "테스트카페", "테스트", LocalDate.of(2026, 1, 1))).getId();

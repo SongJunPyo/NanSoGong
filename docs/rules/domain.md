@@ -648,12 +648,14 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
 2. 토스 `GET /merchants/{merchantId}` 로 확인한다. DB 트랜잭션 밖에서 부르고, 실패하면 아무것도 저장하지 않는다.
    | 토스 응답 | 우리 응답 |
    |---|---|
-   | 200, `resultType` `SUCCESS`, `success.id` = `merchantId` | 저장 |
+   | 200, `resultType` `SUCCESS`, `success.id` = `merchantId`, `success.businessNumber` = 이 매장 사업자번호 | 저장 |
+   | 200 인데 `businessNumber` 가 이 매장 사업자번호와 다르거나 없음 | 403 `INTEGRATION_TOSS_NOT_OWNER` "이 매장과 사업자번호가 같은 토스 가맹점만 연결할 수 있어요" |
    | 403 (앱 사용 안 켬, `4030`) | 403 `INTEGRATION_TOSS_APP_NOT_ENABLED` "토스 POS 에서 난소공 앱 사용을 켜 주세요" |
    | 404 · 400 | 404 `INTEGRATION_TOSS_MERCHANT_NOT_FOUND` "가맹점 ID 를 확인해 주세요" |
    | 연결 실패 · 5xx · 401 · 429 · 응답 모양이 틀림 · 다른 가맹점 정보 | 503 `INTEGRATION_TOSS_UNAVAILABLE` |
    | (앱 키 미설정) | 503 `INTEGRATION_TOSS_NOT_CONFIGURED`. 서버는 뜬다 |
-   - 매장 정보의 사업자번호 · 대표자 · 전화번호는 읽지 않는다 (저장 · 로그 · 응답 금지). 토스 응답 원문 · 키는 오류 · 로그에 넣지 않는다.
+   - **가맹점 주인 확인 (#353)**: 토스에서 앱 사용을 켠 가맹점은 우리 앱 키로 누구나 조회돼서, 남의 매장이 `merchantId` 를 먼저 연결해 선점할 수 있다. 그래서 가맹점 사업자번호(숫자만, 대시 · 공백은 뺀다)가 이 매장의 사업자번호(가입 때 국세청 진위확인 · 매장 전체 UNIQUE)와 같아야 연결한다. 로컬 목업은 사업자번호가 가짜(`0000000000`)라 확인하지 않는다.
+   - 매장 정보의 대표자 · 전화번호는 읽지 않는다. 사업자번호는 위 비교에만 쓰고 저장 · 로그 · 응답하지 않는다. 토스 응답 원문 · 키는 오류 · 로그에 넣지 않는다.
 3. 저장: `external_store_id` = `merchantId`, `auth_ref` = `env:TOSSPLACE_ACCESS_KEY` (앱 키가 있는 위치. 연동마다 저장할 비밀값이 없다).
    - 해제하지 않은 같은 `merchantId` 연동이 있으면 이 매장 · 다른 매장 모두 409 `INTEGRATION_TOSS_ALREADY_CONNECTED` 이고 토스를 부르지 않는다.
    - **이 매장이 해제한 같은 `merchantId` 행이 있으면 새 행을 만들지 않고 그 행을 다시 연결한다** (`CONNECTED`, `connected_at` 새로, `disconnected_at` 비움). `integration_id` 가 그대로라 지난 판매 · POS 메뉴 연결이 이어진다. `UNIQUE (provider, external_store_id)` 가 해제한 행에도 걸리기 때문이다. 다른 매장이 해제한 `merchantId` 는 409.
@@ -715,9 +717,16 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
    - 받으면 `PROCESSING`(5분)으로 표시하고 처리한다. 성공하면 `DONE`(7일)으로 바꾸고, 실패하면 표시를 지워 토스가 다시 보낸 이벤트를 다시 처리한다 (#360 리뷰).
    - `DONE` 인 이벤트가 다시 오면 200 으로 답하고 건너뛴다. `PROCESSING` 인 이벤트가 다시 오면 409 (`INTEGRATION_WEBHOOK_IN_PROGRESS`): 앞의 처리가 실패할 수 있어 200 으로 답하지 않는다.
    - Redis 와 DB 는 한 트랜잭션이 아니라서, 처리가 저장된 뒤 `DONE` 을 남기기 전에 서버가 죽으면 한 번 더 처리할 수 있다. 그래서 웹훅 처리는 두 번 해도 결과가 같아야 한다.
-4. 모르는 이벤트 종류도 200 으로 받는다 (토스가 실패로 보고 다시 보내지 않게).
-5. **지금은 받기만 한다.** 받은 이벤트로 연동 · 메뉴 · 판매를 바꾸지 않는다. 로그에는 종류 · 이벤트 ID · 전달 ID · `merchantId` · 칸 이름 구조(값 없음)만 남긴다. 본문 값은 저장 · 로그하지 않는다 (매장 · 주문 이벤트에 사업자번호 · 전화번호가 있을 수 있다).
-6. 웹훅은 판매를 직접 바꾸지 않는다. 주문 판매 수집은 매일 토스 주문 목록 조회로 처리한다 (#352).
+4. 모르는 이벤트 종류 · 연결하지 않은 가맹점의 이벤트도 200 으로 받고 건너뛴다 (토스가 실패로 보고 다시 보내지 않게).
+5. 처리 (`IntegrationWebhookHandler`). 요청 안에서 바로 처리하고, 실패하면 503 (`INTEGRATION_WEBHOOK_PROCESSING_FAILED`) 으로 답해 토스가 다시 보내게 한다. 웹훅으로 놓친 것은 매일 정기 작업(메뉴 불러오기 · 판매 수집)이 채운다.
+   | 이벤트 | 처리 |
+   |---|---|
+   | `app.installation.created.v1` | `data.merchant.businessNumber` 와 사업자번호가 같은 매장이 있으면 그 매장에 연결한다 ([토스 POS 연결 · 해제](#토스-pos-연결--해제) 3 · 4 와 같은 저장 · 메뉴 불러오기, 토스는 다시 부르지 않는다). 같은 매장이 없거나(가입 전), 이미 연결돼 있거나, 다른 매장이 가진 가맹점이면 아무것도 하지 않는다 |
+   | `app.installation.deleted.v1` | 해제하지 않은 그 가맹점 연동을 해제한다 (5 와 같다) |
+   | `catalog.item` · `catalog.category` · `catalog.option` 의 `created` · `updated` · `deleted` (`.v1`) | 그 가맹점 연동의 POS 메뉴를 다시 불러온다 ([POS 메뉴 연결](#pos-메뉴-연결)) |
+   | `order.order.completed.v1` · `order.order.cancelled.v1` | `data.orderId` 의 주문을 토스 `GET /merchants/{merchantId}/order/orders/{orderId}` 로 읽어 판매로 저장한다 (매일 수집과 같은 저장이라 중복되지 않는다). 완료 · 취소가 아닌 주문은 저장하지 않는다. 판매 수집 완료일은 바꾸지 않는다 |
+   | 그 밖 (매장 정보 · 다른 주문 단계 · 결제 등) | 건너뛴다 |
+   - 로그에는 종류 · 이벤트 ID · 전달 ID · `merchantId` · 칸 이름 구조(값 없음) · 처리 결과만 남긴다. 본문 값은 저장 · 로그하지 않는다 (매장 · 주문 이벤트에 사업자번호 · 전화번호가 있을 수 있다).
 
 ## 토스 판매 수집
 

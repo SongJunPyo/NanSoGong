@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /** 토스 주문 목록 조회와 판매 저장 입력 변환. 원문과 인증 정보를 오류에 넣지 않는다. */
@@ -72,6 +73,30 @@ public class PosOrderClient {
             throw new IllegalStateException("토스 주문 조회에 실패했습니다");
         }
         return parse(merchantId, body);
+    }
+
+    /**
+     * 주문 하나 (GET /merchants/{merchantId}/order/orders/{orderId}, #353 주문 웹훅). 완료 · 취소 주문만 판매 입력으로 바꾼다.
+     *
+     * @return 판매 입력. 진행 중인 주문이면 empty
+     * @throws IllegalStateException 조회 실패 · 응답 모양이 틀림 (웹훅이 실패로 답해 토스가 다시 보낸다)
+     */
+    public Optional<PosOrder> fetchOne(String merchantId, String orderId) {
+        if (!external.tossplaceConfigured()) {
+            throw new IllegalStateException("토스 주문 조회 설정이 없습니다");
+        }
+        byte[] body;
+        try {
+            body = toss.get().uri("/merchants/{merchantId}/order/orders/{orderId}", merchantId, orderId)
+                    .accept(MediaType.APPLICATION_JSON).retrieve().body(byte[].class);
+        } catch (RestClientException e) {
+            throw new IllegalStateException("토스 주문 조회에 실패했습니다");
+        }
+        JsonNode order = TossPlaceResponses.success(json, body).filter(JsonNode::isObject).orElseThrow(PosOrderClient::invalid);
+        if (!orderId.equals(order.path("id").asString(""))) throw invalid();   // 다른 주문이 오면 저장하지 않는다
+        String state = order.path("orderState").asString("");
+        if (!state.equals("COMPLETED") && !state.equals("CANCELLED")) return Optional.empty();
+        return Optional.of(toPosOrder(order));
     }
 
     /** 주문 목록 응답 본문 → 한 페이지. 주문 단위로 바꾸지 못한 것은 건너뛴다 */

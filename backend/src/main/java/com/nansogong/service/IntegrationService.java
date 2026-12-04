@@ -61,7 +61,8 @@ public class IntegrationService {
     /**
      * 토스 POS 연결 (#351, UF-03 1 · 2단계). 내 매장만.
      * 1. 해제하지 않은 같은 가맹점 연동이 있으면 토스를 부르지 않고 409 (이 매장 · 다른 매장 모두)
-     * 2. 토스 GET /merchants/{merchantId} 로 확인한다. 트랜잭션 밖에서 부른다. 실패하면 아무것도 저장하지 않는다
+     * 2. 토스 GET /merchants/{merchantId} 로 확인한다. 트랜잭션 밖에서 부른다. 실패하면 아무것도 저장하지 않는다.
+     *    가맹점 사업자번호가 이 매장 사업자번호(가입 때 진위확인)와 다르면 403 (#353: 남의 가맹점을 먼저 연결해 선점하는 것 막기, 목업은 건너뜀)
      * 3. 저장: 이 매장이 해제한 같은 가맹점 행이 있으면 그 행을 다시 연결하고(지난 판매 · 메뉴 연결이 이어진다), 없으면 새 행.
      *    다른 매장이 해제한 가맹점이면 409 (UNIQUE (provider, external_store_id) 라 새 행을 만들 수 없다)
      * 4. 같은 트랜잭션에서 PosIntegrationConnectedEvent 를 발행한다 → 커밋 뒤 POS 메뉴를 한 번 불러온다 (#312)
@@ -75,7 +76,59 @@ public class IntegrationService {
         if (taken) {
             throw IntegrationConnectException.alreadyConnected();
         }
-        tossPlaceClient.checkMerchant(merchantId);
+        String businessNumber = tossPlaceClient.checkMerchant(merchantId);
+        if (!tossPlaceClient.mock() && !storeService.hasBizRegNo(storeId, businessNumber)) {
+            throw IntegrationConnectException.notOwner();
+        }
+        return save(storeId, merchantId);
+    }
+
+    /**
+     * 토스 앱 설치 웹훅으로 연결 (#353). 설치한 가맹점의 사업자번호와 같은 매장이 있으면 그 매장에 연결한다 (사장님 입력 없이).
+     * 웹훅은 서명으로 토스가 보낸 것을 확인했으니 토스를 다시 부르지 않는다. 연결 뒤 POS 메뉴를 한 번 불러오는 것은 연결 API 와 같다.
+     *
+     * @param businessNumber 설치 이벤트의 가맹점 사업자번호 숫자 10자리 (저장 · 로그 금지)
+     * @return 연결했으면 그 연동. 같은 매장이 없거나(아직 가입 전), 이미 연결돼 있거나, 다른 매장이 가진 가맹점이면 empty
+     */
+    public Optional<IntegrationConnectionResponse> connectTossPlaceFromInstall(String merchantId, String businessNumber) {
+        if (businessNumber == null) return Optional.empty();
+        Optional<Long> storeId = storeService.findStoreIdByBizRegNo(businessNumber);
+        if (storeId.isEmpty()) return Optional.empty();
+        boolean taken = integrationRepository.findByProviderAndExternalStoreId(IntegrationProvider.TOSS_PLACE, merchantId)
+                .filter(i -> i.getStatus() != IntegrationStatus.DISCONNECTED || !i.getStoreId().equals(storeId.get())).isPresent();
+        if (taken) return Optional.empty();
+        try {
+            return Optional.of(save(storeId.get(), merchantId));
+        } catch (IntegrationConnectException e) {
+            return Optional.empty();   // 같은 가맹점을 동시에 연결해 다른 요청이 먼저 저장했다
+        }
+    }
+
+    /**
+     * 토스 앱 삭제 웹훅으로 해제 (#353). 해제하지 않은 그 가맹점 연동을 해제한다 (행 · 지난 판매는 남는다, {@link #disconnect} 와 같다).
+     *
+     * @return 해제했으면 true, 연동이 없거나 이미 해제했으면 false
+     */
+    @Transactional
+    public boolean disconnectTossPlaceByMerchant(String merchantId) {
+        return integrationRepository.findByProviderAndExternalStoreIdForUpdate(IntegrationProvider.TOSS_PLACE, merchantId)
+                .filter(i -> i.getStatus() != IntegrationStatus.DISCONNECTED)
+                .map(i -> {
+                    i.disconnect();
+                    return true;
+                }).orElse(false);
+    }
+
+    /** 토스 가맹점 ID 의 해제하지 않은 연동 (#353 카탈로그 · 주문 웹훅). 요청자가 없는 웹훅용이라 매장 권한을 확인하지 않는다 */
+    @Transactional(readOnly = true)
+    public Optional<PosIntegrationRef> findActiveTossPlace(String merchantId) {
+        return integrationRepository.findByProviderAndExternalStoreId(IntegrationProvider.TOSS_PLACE, merchantId)
+                .filter(i -> i.getStatus() != IntegrationStatus.DISCONNECTED)
+                .map(i -> new PosIntegrationRef(i.getStoreId(), i.getId()));
+    }
+
+    /** 3 · 4단계: 저장 (새 행 또는 이 매장이 해제한 행 다시 연결) → 커밋 뒤 POS 메뉴 불러오기 */
+    private IntegrationConnectionResponse save(Long storeId, String merchantId) {
         try {
             return transactionTemplate.execute(tx -> {
                 Integration integration = integrationRepository

@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 import java.util.Collection;
+import java.util.Optional;
 
 public interface StoreRepository extends JpaRepository<Store, Long> {
 
@@ -16,6 +17,8 @@ public interface StoreRepository extends JpaRepository<Store, Long> {
     List<Store> findByMemberId(Long memberId);
 
     Page<Store> findByMemberId(Long memberId, Pageable pageable);
+
+    Optional<Store> findByBizRegNo(String bizRegNo);
 
     boolean existsByBizRegNoIn(Collection<String> bizRegNos);
 

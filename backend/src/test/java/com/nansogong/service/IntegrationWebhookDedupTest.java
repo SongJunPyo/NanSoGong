@@ -1,6 +1,7 @@
 package com.nansogong.service;
 
 import com.nansogong.common.AppProperties;
+import com.nansogong.exception.IntegrationWebhookException;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
@@ -12,6 +13,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -36,7 +38,7 @@ class IntegrationWebhookDedupTest {
     void 처리가_실패하면_표시를_지우고_DONE_을_남기지_않는다() {
         when(redis.opsForValue()).thenReturn(ops);
         when(ops.setIfAbsent(KEY, IntegrationWebhookService.PROCESSING, IntegrationWebhookService.PROCESSING_TTL)).thenReturn(true);
-        var service = new IntegrationWebhookService(props(), redis, JsonMapper.builder().build(), Clock.fixed(NOW, ZoneOffset.UTC)) {
+        var service = new IntegrationWebhookService(props(), redis, JsonMapper.builder().build(), null, Clock.fixed(NOW, ZoneOffset.UTC)) {
             @Override
             void handle(String type, String id, String deliveryId, String merchantId, JsonNode event) {
                 throw new IllegalStateException("처리 실패");
@@ -45,7 +47,8 @@ class IntegrationWebhookDedupTest {
 
         String ts = String.valueOf(NOW.toEpochMilli());
         assertThatThrownBy(() -> service.receive("w1", "d1", ts, IntegrationWebhookSignature.sign(SECRET, ts, BODY), BODY))
-                .hasMessage("처리 실패");
+                .isInstanceOf(IntegrationWebhookException.class)
+                .satisfies(e -> assertThat(((IntegrationWebhookException) e).getStatusCode().value()).isEqualTo(503));
         verify(redis).delete(KEY);
         verify(ops, never()).set(anyString(), anyString(), any(java.time.Duration.class));
     }

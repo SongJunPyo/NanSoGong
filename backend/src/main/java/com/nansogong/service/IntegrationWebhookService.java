@@ -19,7 +19,7 @@ import java.util.TreeSet;
 
 /**
  * 토스플레이스 웹훅 수신 (#353): 서명 확인 → 같은 이벤트는 한 번만 → 처리(handle) → 2xx.
- * 받은 이벤트로 연동 · 메뉴 · 판매를 바꾸는 처리는 아직 없다 (2단계). 지금 handle 은 종류 · 칸 이름 구조만 로그한다.
+ * 처리는 {@link IntegrationWebhookHandler} (앱 설치 · 삭제 → 연결 · 해제, 카탈로그 → 메뉴 다시 불러오기, 주문 완료 · 취소 → 판매 저장).
  * 중복 표시(Redis)는 처리 중(PROCESSING, 5분) → 성공하면 끝남(DONE, 7일), 실패하면 지운다 (#360 리뷰: 실패한 이벤트의 재전송이 중복으로 버려지지 않게).
  * Redis 와 DB 는 한 트랜잭션이 아니라서, 처리가 커밋된 뒤 DONE 을 남기기 전에 서버가 죽으면 같은 이벤트를 한 번 더 처리할 수 있다.
  * 그래서 handle 의 처리는 두 번 해도 결과가 같아야 한다.
@@ -46,17 +46,19 @@ public class IntegrationWebhookService {
     private final AppProperties props;
     private final StringRedisTemplate redis;
     private final JsonMapper json;
+    private final IntegrationWebhookHandler handler;
     private final Clock clock;
 
     @Autowired
-    public IntegrationWebhookService(AppProperties props, StringRedisTemplate redis, JsonMapper json) {
-        this(props, redis, json, Clock.systemUTC());
+    public IntegrationWebhookService(AppProperties props, StringRedisTemplate redis, JsonMapper json, IntegrationWebhookHandler handler) {
+        this(props, redis, json, handler, Clock.systemUTC());
     }
 
-    IntegrationWebhookService(AppProperties props, StringRedisTemplate redis, JsonMapper json, Clock clock) {
+    IntegrationWebhookService(AppProperties props, StringRedisTemplate redis, JsonMapper json, IntegrationWebhookHandler handler, Clock clock) {
         this.props = props;
         this.redis = redis;
         this.json = json;
+        this.handler = handler;
         this.clock = clock;
     }
 
@@ -108,16 +110,18 @@ public class IntegrationWebhookService {
             handle(type, id, deliveryId, merchantId, event);
         } catch (RuntimeException e) {
             redis.delete(key);
-            throw e;
+            log.warn("토스플레이스 웹훅 처리 실패, 재전송을 기다림 type={} webhookId={} error={}", type, id, e.getClass().getSimpleName());
+            throw IntegrationWebhookException.processingFailed();
         }
         redis.opsForValue().set(key, DONE, DEDUP_TTL);
         return Result.RECEIVED;
     }
 
-    /** 이벤트 처리 (2단계에서 채운다). 두 번 해도 결과가 같아야 한다 */
+    /** 이벤트 처리. 두 번 해도 결과가 같아야 한다 */
     void handle(String type, String id, String deliveryId, String merchantId, JsonNode event) {
         log.info("토스플레이스 웹훅 받음 type={} webhookId={} deliveryId={} merchantId={} createdAt={} shape={}",
                 type, id, safe(deliveryId), merchantId, text(event, "createdAt"), shape(event));
+        handler.handle(type, merchantId, event);
     }
 
     /**
