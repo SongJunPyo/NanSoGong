@@ -239,7 +239,7 @@ public class CouponSuggestService {
         CouponSettingsResponse settings = couponSettingsService.forStore(storeId);
         Map<Long, StoreMenu> menus = new LinkedHashMap<>();
         storeMenus(memberId, storeId).forEach(m -> menus.put(m.id(), m));
-        // 원가는 요청한 메뉴만 계산한다 (메뉴마다 원가 계산 쿼리가 돈다)
+        // 원가는 요청한 메뉴만 한 번에 계산한다 (일괄 조회 getCosts: 쿼리 수는 메뉴 수와 관계없이 같다)
         Map<Long, BigDecimal> costs = costs(memberId, storeId, request.menuIds().stream().filter(menus::containsKey).toList());
         Map<Long, List<String>> shortItems = checkStock
                 ? stockConflicts(storeId, request.menuIds().stream().filter(menus::containsKey).toList())
@@ -493,14 +493,15 @@ public class CouponSuggestService {
         return result;
     }
 
-    /** 메뉴별 지금 원가 (레시피 · 단가가 다 있을 때만). 모르는 메뉴는 map 에 없다 */
+    /**
+     * 메뉴별 지금 원가 (레시피 · 단가가 다 있을 때만). 모르는 메뉴는 map 에 없다.
+     * 메뉴 원가 일괄 조회(MenuCostService.getCosts, #225)로 한 번에 읽는다. 매장 권한도 거기서 한 번만 확인한다
+     */
     private Map<Long, BigDecimal> costs(Long memberId, Long storeId, Collection<Long> menuIds) {
-        Instant now = Instant.now();
         Map<Long, BigDecimal> result = new HashMap<>();
-        for (Long menuId : menuIds) {
-            MenuCostResponse cost = menuCostService.getCost(memberId, storeId, menuId, now);
+        menuCostService.getCosts(memberId, storeId, menuIds, Instant.now()).forEach((menuId, cost) -> {
             if (cost.status() == MenuCostResponse.Status.COMPLETE) result.put(menuId, cost.cost());
-        }
+        });
         return result;
     }
 
