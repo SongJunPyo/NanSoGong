@@ -3,7 +3,9 @@ package com.nansogong.service;
 import com.nansogong.dto.IntegrationConnectionResponse;
 import com.nansogong.dto.PosIntegrationConnectedEvent;
 import com.nansogong.dto.IntegrationFinancialOriginResponse;
+import com.nansogong.dto.IntegrationPluginKeyResponse;
 import com.nansogong.dto.PosIntegrationRef;
+import com.nansogong.dto.PosPluginCaller;
 import com.nansogong.exception.IntegrationConnectException;
 import com.nansogong.exception.IntegrationSalesSyncException;
 import com.nansogong.model.Integration;
@@ -20,8 +22,15 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 
@@ -40,6 +49,8 @@ public class IntegrationService {
      * 키 원문은 환경 변수(.env · Secrets)에만 있고, 여기에는 그 위치만 적는다 (auth_ref 는 NOT NULL)
      */
     static final String TOSS_PLACE_AUTH_REF = "env:TOSSPLACE_ACCESS_KEY";
+    static final String PLUGIN_KEY_PREFIX = "nsg_";
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     private final IntegrationRepository integrationRepository;
     private final StoreService storeService;
@@ -236,14 +247,49 @@ public class IntegrationService {
     }
 
     /**
-     * 토스 POS 플러그인(#393)이 보낸 가맹점 ID 의 연결된(CONNECTED) 토스 연동. 없거나 해제 · 오류 상태면 빈 값.
-     * 플러그인 키로 들어온 요청이라 요청자가 없어 매장 권한을 확인하지 않는다 (매장은 이 연동으로만 정해진다).
+     * 토스 POS 플러그인 키 발급 · 다시 발급 (#393 리뷰: 매장마다 다른 키). 내 매장의 연결된 토스 연동만.
+     * 키 원문(nsg_ + 무작위 32바이트)은 응답으로 한 번만 주고, DB 에는 SHA-256 만 둔다. 다시 발급하면 전 키는 바로 못 쓴다
+     */
+    @Transactional
+    public IntegrationPluginKeyResponse issuePluginKey(Long memberId, Long storeId, Long integrationId) {
+        storeService.checkOwner(memberId, storeId);
+        Integration integration = integrationRepository.findByIdAndStoreIdForUpdate(integrationId, storeId)
+                .orElseThrow(IntegrationConnectException::notFound);
+        if (integration.getProvider() != IntegrationProvider.TOSS_PLACE) {
+            throw IntegrationConnectException.notTossPlace();
+        }
+        if (integration.getStatus() != IntegrationStatus.CONNECTED) {
+            throw IntegrationConnectException.notConnected();
+        }
+        byte[] random = new byte[32];
+        RANDOM.nextBytes(random);
+        String key = PLUGIN_KEY_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+        Instant now = Instant.now();
+        integration.issuePluginKey(pluginKeyHash(key), now);
+        return new IntegrationPluginKeyResponse(integration.getId(), key, now);
+    }
+
+    /**
+     * 토스 POS 플러그인(#393)이 보낸 키의 연결된(CONNECTED) 토스 연동. 키가 없거나 해제 · 오류 상태면 빈 값.
+     * 플러그인 요청에는 사용자가 없어 매장 권한 대신 이 키로 매장을 정한다 (PosPluginKeyFilter)
      */
     @Transactional(readOnly = true)
-    public Optional<PosIntegrationRef> findConnectedTossPlace(String merchantId) {
-        return integrationRepository.findByProviderAndExternalStoreId(IntegrationProvider.TOSS_PLACE, merchantId)
-                .filter(i -> i.getStatus() == IntegrationStatus.CONNECTED)
-                .map(i -> new PosIntegrationRef(i.getStoreId(), i.getId()));
+    public Optional<PosPluginCaller> findPluginCaller(String pluginKey) {
+        if (pluginKey == null || pluginKey.isBlank()) {
+            return Optional.empty();
+        }
+        return integrationRepository.findByPluginKeyHash(pluginKeyHash(pluginKey.strip()))
+                .filter(i -> i.getProvider() == IntegrationProvider.TOSS_PLACE && i.getStatus() == IntegrationStatus.CONNECTED)
+                .map(i -> new PosPluginCaller(i.getStoreId(), i.getId(), i.getExternalStoreId()));
+    }
+
+    /** SHA-256 16진수. 키가 무작위 32바이트라 솔트 없이도 거꾸로 찾을 수 없다 */
+    static String pluginKeyHash(String key) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /**

@@ -44,6 +44,24 @@ export function toOrderDto(d: Draft, discountValue: number, discountTitle: strin
   } as OrderDto;
 }
 
+/**
+ * 장바구니에 이미 할인(주문 할인 · 메뉴 할인)이 있는지. 있으면 쿠폰을 적용하지 않는다:
+ * 새 주문에는 쿠폰 할인 하나만 넣어서, 기존 할인을 옮기지 않으면 손님이 더 내게 된다 (메뉴 줄 할인은 결제 오류가 났던 방식이라 옮기지 않는다)
+ */
+export function hasDiscounts(d: Draft): boolean {
+  return (d.discounts?.length ?? 0) > 0 || d.lineItems.some((l) => (l.discount?.length ?? 0) > 0);
+}
+
+/** 두 장바구니가 같은지 (줄 · 상품 · 수량 · 가격 · 옵션 · 메모). 주문을 만드는 사이 직원이 장바구니를 바꿨는지 볼 때 */
+export function sameCart(a: Draft, b: Draft): boolean {
+  const key = (d: Draft) =>
+    d.lineItems
+      .map((l) => [l.key, l.item.id, l.quantity, l.itemPrice?.priceValue, (l.optionChoices ?? []).map((c) => `${c.id}x${c.quantity ?? 1}`).sort().join("+"), l.memo ?? ""].join("|"))
+      .sort()
+      .join(",");
+  return key(a) === key(b) && (a.discounts?.length ?? 0) === (b.discounts?.length ?? 0);
+}
+
 /** 장바구니 비교용 (같은 장바구니로 서버를 여러 번 부르지 않게) */
 export function signature(d: { lineItems?: DraftLine[] } | undefined): string {
   const lines = Array.isArray(d?.lineItems) ? d!.lineItems : [];

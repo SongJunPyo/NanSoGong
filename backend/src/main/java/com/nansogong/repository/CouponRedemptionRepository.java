@@ -62,11 +62,22 @@ public class CouponRedemptionRepository {
                 params(storeId, List.of(couponId), from, to, asOf), Long.class);
     }
 
-    /** 쿠폰 사용 수 = USE − CANCEL (사용 한도 확인용, #393). 부분 환불은 사용이 남는지 미정이라 빼지 않는다 (#239) */
+    /**
+     * 쿠폰 사용 수 (사용 한도 확인용, #393). USE 수에서 <b>되돌린 것이 확실한 사용</b>만 한 번씩 뺀다 (CouponUsageCalculator 와 같은 기준):
+     * 그 USE 를 가리키는 CANCEL 이 매장 · 연동 · 쿠폰이 같고 할인액 전체(−원 할인액)를 되돌리며, 같은 USE 에 다른 취소 · 환불이 없을 때.
+     * 원본 없는 취소 · 금액이 다른 취소 · 부분 환불은 의미가 정해지지 않아 한도를 되살리지 않는다 (#239)
+     */
     public long countNetUses(Long storeId, Long couponId) {
         return jdbc.queryForObject("""
-            SELECT count(*) FILTER (WHERE event_type='USE') - count(*) FILTER (WHERE event_type='CANCEL')
-            FROM coupon_redemption WHERE store_id=:storeId AND coupon_id=:couponId
+            SELECT count(*) FILTER (WHERE u.event_type = 'USE')
+                 - count(*) FILTER (WHERE u.event_type = 'USE' AND u.discount_amount > 0
+                     AND EXISTS (SELECT 1 FROM coupon_redemption c WHERE c.original_coupon_redemption_id = u.coupon_redemption_id
+                                 AND c.event_type = 'CANCEL' AND c.store_id = u.store_id AND c.integration_id = u.integration_id
+                                 AND c.coupon_id = u.coupon_id AND c.discount_amount = -u.discount_amount)
+                     AND NOT EXISTS (SELECT 1 FROM coupon_redemption x WHERE x.original_coupon_redemption_id = u.coupon_redemption_id
+                                     AND NOT (x.event_type = 'CANCEL' AND x.store_id = u.store_id AND x.integration_id = u.integration_id
+                                              AND x.coupon_id = u.coupon_id AND x.discount_amount = -u.discount_amount)))
+            FROM coupon_redemption u WHERE u.store_id = :storeId AND u.coupon_id = :couponId
             """, Map.of("storeId", storeId, "couponId", couponId), Long.class);
     }
 

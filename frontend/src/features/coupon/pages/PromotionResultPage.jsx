@@ -101,7 +101,7 @@ function PosResult({ couponId }) {
       )}
       {view.kind === 'waiting' && sync.executionStatus === 'CHECKING' && (
         <Card tone="line" gap="gap-2">
-          <P small>토스 POS에 난소공 플러그인이 설치돼 있어야 해요. POS를 켜거나 장바구니에 메뉴를 담으면 플러그인이 쿠폰을 받아 가요.</P>
+          <P small>토스 POS에 난소공 플러그인이 설치돼 있고, 설정 &gt; 연동 관리에서 발급한 플러그인 키를 플러그인 설정에 넣어 둬야 해요. POS를 켜거나 장바구니에 메뉴를 담으면 플러그인이 쿠폰을 받아 가요.</P>
           <Button variant="outline" to="/settings/integrations">POS 연동 상태 확인</Button>
         </Card>
       )}

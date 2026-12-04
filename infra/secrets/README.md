@@ -36,7 +36,6 @@
 | `AUTH_COOKIE_SECURE` · `AUTH_COOKIE_SAME_SITE` | 현재 HTTP `false` · `Lax` | HTTPS `true` · `Lax` | `None`은 `Secure=true` 필수 |
 | `CORS_ALLOWED_ORIGINS` | 프록시로 여는 실제 화면 Origin 필수 | 필수 `https://<도메인>` | scheme·host·port를 정확히 지정. 여러 개는 쉼표 구분, 끝의 `/` 제외 |
 | `INTERNAL_API_TOKEN` | AI 워커를 띄울 때 필수 | 필수 (없으면 서버가 뜨지 않는다) | Python 워커 → Spring 내부 API(`/internal/**`, `X-Internal-Token`) 토큰 (`openssl rand -base64 48`, dev 와 prod 는 다른 값). dev 는 없으면 `/internal/**` 만 401 |
-| `POS_PLUGIN_KEY` | 토스 POS 플러그인을 쓸 때 필수 (없으면 플러그인 API 만 401) | 토스 POS 플러그인을 쓸 때 필수 (없으면 플러그인 API 만 401) | 우리 토스 POS 플러그인 → `/api/pos-plugin/**` 공용 키 (#393). 플러그인 빌드에도 같은 값을 넣는다 |
 | `TOSSPLACE_WEBHOOK_SECRET` | 토스 웹훅을 받을 때 필수 (없으면 웹훅만 503) | 토스 웹훅을 받을 때 필수 (없으면 웹훅만 503) | 토스플레이스 웹훅 서명 secret (#353). 토스 개발자센터 > 내 애플리케이션 > 웹훅 설정의 "서명 정보(Secret Key)". 앱 키와 다른 값이다 |
 | `GRAFANA_ADMIN_PASSWORD` | 필수 (없으면 dev 배포가 멈춘다) | `nansogong/prod` 가 아니라 **별도 비밀 `nansogong/prod/monitoring`** (`prod-monitoring.example.json`) | Grafana `admin` 비밀번호 (`openssl rand -hex 16`) |
 | `OPENSEARCH_MASTER_PASSWORD` | `EnableOpenSearch=true` 일 때 **별도 비밀 `nansogong/dev/opensearch`** (`dev-opensearch.example.json`) | `EnableOpenSearch=true` 일 때 **별도 비밀 `nansogong/prod/opensearch`** (`prod-opensearch.example.json`) | OpenSearch Dashboards `admin` 비밀번호. 스택을 만들 때 CloudFormation 이 읽는다 (서버는 읽지 않는다). 대문자 · 소문자 · 숫자 · 특수문자 모두 필요: `echo "Os-$(openssl rand -hex 12)A"` |

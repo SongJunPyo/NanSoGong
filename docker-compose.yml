@@ -115,8 +115,6 @@ services:
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
       # 🧾 토스플레이스 웹훅 서명 secret (#353). 비어 있으면 POST /api/webhooks/tossplace 만 503 (일반 기능은 영향 없음)
       TOSSPLACE_WEBHOOK_SECRET: ${TOSSPLACE_WEBHOOK_SECRET:-}
-      # 🎟️ 토스 POS 플러그인 → /api/pos-plugin/** 공용 키 (#393). 비어 있으면 플러그인 API 만 401 (일반 기능은 영향 없음)
-      POS_PLUGIN_KEY: ${POS_PLUGIN_KEY:-}
       # 🧠 Spring → Python AI 서비스(ai-api). 같은 compose 네트워크라 서비스 이름으로 부른다 (dev EC2 도 이 두 줄이 겹쳐 들어간다)
       #    토큰은 ai-api 와 같은 AI_SERVICE_TOKEN. 비어 있으면 AI 작업 요청만 503 (일반 기능은 영향 없음)
       AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-api:8000}

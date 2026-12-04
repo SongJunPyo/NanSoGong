@@ -38,8 +38,10 @@ import java.util.Map;
  *       재검증 결과는 execution.scope_check 에 남긴다. 기간 만료 · 조건 변경은 다시 보내도 같아 재시도를 막고, 연동 끊김은 재시도를 허용한다</li>
  *   <li>통과하면 실행은 CHECKING(플러그인이 받아 가기를 기다림), 쿠폰은 PENDING(반영 대기) 그대로 둔다.
  *       POS 가 꺼져 있으면 켤 때까지 기다리므로 확인 횟수 · 직접 확인 안내는 쓰지 않는다</li>
- *   <li>플러그인이 받아 가면(CouponPosPluginService) 실행 SUCCEEDED · 쿠폰 SYNCED (pos_coupon_code = {@link #posCouponCode})</li>
- *   <li>보내기 직전 확인 중 서버가 멈춰 RUNNING 으로 남은 실행은 다시 시도할 수 있는 실패로 정리한다</li>
+ *   <li>쿠폰의 연동에 연결된 플러그인이 받아 가면(CouponPosPluginService) 받아 가는 그때 보내기 직전 확인을 한 번 더 하고(POS 가 꺼져 있던 사이 원가 · 조건이 바뀌었을 수 있다),
+ *       통과하면 실행 SUCCEEDED · 쿠폰 SYNCED (pos_coupon_code = {@link #posCouponCode}), 막히면 보내기 직전 확인과 같은 실패</li>
+ *   <li>보내기 직전 확인 중 서버가 멈춰 RUNNING 으로 남은 실행은 같은 트랜잭션에서 다시 시도할 수 있는 실패로 정리한다</li>
+ *   <li>플러그인을 기다리는 사이 운영 기간이 끝난 쿠폰은 다시 보내도 같은 실패("기간 만료")로 정리한다</li>
  *   <li>결과 반영은 실행 행을 잠근 뒤 아직 RUNNING · CHECKING 일 때만 한다 (다른 회차 · 서버가 이미 끝냈으면 건너뛴다)</li>
  *   <li>재시도: 다시 보낼 만한 FAILED 만, 같은 실행으로 다시 확인한다</li>
  * </ul>
@@ -55,6 +57,7 @@ public class CouponPosSyncService {
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
     static final String WAITING_PLUGIN = "POS 에서 난소공 플러그인이 쿠폰을 받아 가면 반영돼요. POS 를 켜 두면 자동으로 반영돼요";
     static final String CHECK_ERROR = "보내기 전 확인 중 오류가 났어요. 다시 시도해 주세요";
+    static final String EXPIRED_WAITING = "POS 플러그인이 받아 가기 전에 운영 기간이 지났어요. 새로 추천받아 주세요";
 
     /** POS 플러그인 · 사용 기록(coupon_redemption.pos_coupon_code)에 쓰는 쿠폰 식별자 */
     public static String posCouponCode(Long couponId) {
@@ -182,28 +185,46 @@ public class CouponPosSyncService {
         return result;
     }
 
-    // ---- 멈춘 확인 정리 ----
+    // ---- 멈춘 확인 · 기간이 지난 대기 정리 ----
 
-    /** 보내기 직전 확인 중 서버가 멈춰 RUNNING 으로 남은 실행 → 다시 시도할 수 있는 실패 (외부에 보낸 것이 없어 다시 확인하면 된다) */
+    /**
+     * ① 보내기 직전 확인 중 서버가 멈춰 RUNNING 으로 남은 실행 → 다시 시도할 수 있는 실패 (외부에 보낸 것이 없어 다시 확인하면 된다).
+     * 실행과 쿠폰을 한 트랜잭션에서 바꿔, 확인을 통과하지 않은 실행이 플러그인 대기(CHECKING)로 남지 않게 한다.
+     * ② 플러그인을 기다리는 사이 운영 기간이 끝난 쿠폰 → 다시 보내도 같은 실패
+     */
     int check(Instant now) {
-        // checkedBefore = EPOCH 라 플러그인을 기다리는 CHECKING 은 고르지 않고, 오래된 RUNNING 만 고른다
-        List<ApprovalExecution> tasks = approvalService.couponCreatesToCheck(Instant.EPOCH, now.minus(STUCK_RUNNING), 0, BATCH);
-        tasks.forEach(task -> failRetryable(task, now));
-        return tasks.size();
+        LocalDate today = LocalDate.ofInstant(now, KST);
+        Integer count = tx.execute(s -> {
+            List<ApprovalExecution> stuck = approvalService.failStuckCouponCreates(now.minus(STUCK_RUNNING), BATCH, CHECK_ERROR, now);
+            List<ApprovalExecution> expired = approvalService.failExpiredCouponCreateWaits(today, BATCH, EXPIRED_WAITING, now);
+            stuck.forEach(task -> coupon(task).markFailed());
+            expired.forEach(task -> coupon(task).markFailed());
+            return stuck.size() + expired.size();
+        });
+        return count == null ? 0 : count;
     }
 
     // ---- POS 플러그인이 받아 감 (#393) ----
 
     /**
-     * 플러그인이 이 매장의 쿠폰을 받아 갔다: 플러그인을 기다리던(실행 CHECKING) 쿠폰을 SYNCED, 실행을 SUCCEEDED 로.
+     * 이 연동의 플러그인이 쿠폰을 받아 갔다: 이 연동의 플러그인을 기다리던(실행 CHECKING) 쿠폰을 보내기 직전 확인을 한 번 더 한 뒤
+     * 통과하면 SYNCED · 실행 SUCCEEDED, 막히면 보내기 직전 확인과 같은 실패. 다른 연동의 쿠폰은 건너뛴다 (그 연동의 POS 에는 안 나온다).
      * 부르는 쪽(CouponPosPluginService) 트랜잭션 안에서만. 실행을 잠근 뒤 아직 CHECKING 일 때만 바꾼다
      */
     @Transactional(propagation = Propagation.MANDATORY)
-    public void markPickedUp(Long storeId, LocalDate today, Instant now) {
+    public void markPickedUp(Long storeId, Long integrationId, LocalDate today, Instant now) {
         for (Coupon coupon : couponRepository.findByStoreIdAndValidToGreaterThanEqualOrderByValidFromAscIdAsc(storeId, today)) {
+            if (!coupon.getIntegrationId().equals(integrationId)) continue;
             if (coupon.getPosSyncStatus() != CouponPosSyncStatus.PENDING && coupon.getPosSyncStatus() != CouponPosSyncStatus.CHECKING) continue;
             ApprovalExecution e = approvalService.couponCreateOf(storeId, coupon.getId()).orElse(null);
             if (e == null || e.status() != ExecutionStatus.CHECKING) continue;
+            Blocked blocked = blockedReason(e, today, now);
+            if (blocked != null) {
+                if (approvalService.failExecution(e.executionId(), blocked.message(), now, blocked.retryable())) {
+                    coupon.markFailed();
+                }
+                continue;
+            }
             String code = posCouponCode(coupon.getId());
             if (approvalService.succeedExecution(e.executionId(), code, now)) {
                 coupon.markSynced(code, now);

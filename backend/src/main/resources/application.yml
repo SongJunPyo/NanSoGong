@@ -79,8 +79,6 @@ app:
   #    비어 있으면 서버는 뜨고 POST /api/webhooks/tossplace 만 503 (토스가 나중에 다시 보낼 수 있다)
   tossplace:
     webhook-secret: ${TOSSPLACE_WEBHOOK_SECRET:}
-    # 🎟️ 우리 토스 POS 플러그인이 /api/pos-plugin/** 을 부를 때 쓰는 공용 키 (#393). 플러그인 빌드에도 같은 값을 넣는다. 비어 있으면 플러그인 API 는 모두 401
-    plugin-key: ${POS_PLUGIN_KEY:}
 
   # 🧠 Spring → Python AI 서비스(ai-api) 호출 (#82). 내 PC 는 docker compose --profile ai (8001)
   #    주소나 토큰이 비어 있으면 서버는 뜨고, AI 작업 요청만 "AI 서비스 미설정" 503 이 된다

@@ -78,6 +78,12 @@ public class Integration {
     @Column(columnDefinition = "text")
     private String lastError;
 
+    /** 토스 POS 플러그인 키의 SHA-256 16진수 (#393). 원문은 저장하지 않는다 */
+    @Column(length = 64)
+    private String pluginKeyHash;
+
+    private Instant pluginKeyIssuedAt;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -128,6 +134,14 @@ public class Integration {
         }
         status = IntegrationStatus.DISCONNECTED;
         disconnectedAt = Instant.now();
+        pluginKeyHash = null;           // 해제한 매장의 플러그인은 더 부를 수 없다. 다시 연결하면 새로 발급한다
+        pluginKeyIssuedAt = null;
+    }
+
+    /** 플러그인 키 발급 · 다시 발급 (#393). 전에 발급한 키는 더 쓸 수 없다 */
+    public void issuePluginKey(String keyHash, Instant now) {
+        pluginKeyHash = keyHash;
+        pluginKeyIssuedAt = now;
     }
 
     /** 연동 등록 (POS 연결 등) */

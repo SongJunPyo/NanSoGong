@@ -24,6 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Optional;
 import java.util.List;
 import java.util.EnumSet;
@@ -119,14 +120,21 @@ public class ApprovalService {
     }
 
     /**
-     * 결과를 확인할 쿠폰 POS 등록: CHECKING(확인 maxChecks 회 미만, 마지막 확인 · 보낸 시각이 checkedBefore 전) · RUNNING 인 채로 startedBefore 보다 오래됨.
-     * 오래된 RUNNING 은 여기서 CHECKING 으로 바꾼다 (POS 호출 중 서버가 멈춤 → 보냈는지 모른다)
+     * 보내기 직전 확인 중 서버가 멈춰 RUNNING 인 채로 startedBefore 보다 오래된 쿠폰 POS 반영 → 다시 시도할 수 있는 FAILED.
+     * 부르는 쪽 트랜잭션 안에서 바꿔 쿠폰 상태와 같이 커밋한다 (중간에 CHECKING = 플러그인 대기로 남지 않게, #393 리뷰)
      */
-    @Transactional
-    public List<ApprovalExecution> couponCreatesToCheck(Instant checkedBefore, Instant startedBefore, int maxChecks, int limit) {
-        List<Execution> picked = executionRepository.lockCouponCreatesToCheck(checkedBefore, startedBefore, maxChecks, limit);
-        picked.stream().filter(e -> e.getStatus() == ExecutionStatus.RUNNING)
-                .forEach(e -> e.markChecking("POS 호출 중 서버가 멈춰 등록 여부를 확인하고 있어요"));
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<ApprovalExecution> failStuckCouponCreates(Instant startedBefore, int limit, String message, Instant now) {
+        List<Execution> picked = executionRepository.lockStuckCouponCreates(startedBefore, limit);
+        picked.forEach(e -> e.fail(message, now, true));
+        return picked.stream().map(this::view).toList();
+    }
+
+    /** 플러그인을 기다리던 중 쿠폰 운영 기간이 끝난 쿠폰 POS 반영 → 다시 보내도 같은 FAILED (#393). 부르는 쪽 트랜잭션 안에서 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<ApprovalExecution> failExpiredCouponCreateWaits(LocalDate today, int limit, String message, Instant now) {
+        List<Execution> picked = executionRepository.lockExpiredCouponCreateWaits(today, limit);
+        picked.forEach(e -> e.fail(message, now, false));
         return picked.stream().map(this::view).toList();
     }
 

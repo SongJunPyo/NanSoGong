@@ -18,7 +18,8 @@ import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.RecipeItemRepository;
 import com.nansogong.repository.StoreRepository;
-import com.nansogong.dto.PosPluginCartRequest;
+import com.nansogong.dto.PosPluginCaller;
+import com.nansogong.dto.PosPluginCouponCartRequest;
 import com.nansogong.service.CouponPosPluginService;
 import com.nansogong.service.CouponPosSyncService;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,7 +57,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * 승인한 쿠폰의 POS 반영 · 재시도 (구현-2-8 ②, #227) 와 토스 POS 플러그인 쿠폰 적용 · 사용 기록 (#393).
  * POS 반영 = 플러그인이 쿠폰 목록을 받아 감. 1분 작업 대신 CouponPosSyncService.runOnce(시각)를 직접 불러 회차를 진행한다 (테스트 설정에서 작업은 꺼져 있다).
- * 플러그인 키는 테스트 설정(app.tossplace.plugin-key)의 test-plugin-key.
+ * 플러그인 키는 테스트마다 이 매장 연동에 새로 넣는다 (integration.plugin_key_hash = SHA-256).
  */
 @SpringBootTest
 @Import(TestcontainersConfig.class)
@@ -64,8 +65,8 @@ class CouponPosSyncFlowTest {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
-    private static final String KEY = "test-plugin-key";
     private static final String LATTE_ITEM = "ITEM-LATTE";
+    private static final String LATTE = "카페라떼";
 
     @Autowired WebApplicationContext context;
     @Autowired MemberRepository memberRepository;
@@ -81,7 +82,7 @@ class CouponPosSyncFlowTest {
 
     MockMvc mvc;
     Long memberId, storeId, posId, latteId;
-    String merchantId;
+    String merchantId, key;
 
     @BeforeEach
     void setUp() {
@@ -95,6 +96,7 @@ class CouponPosSyncFlowTest {
                 INSERT INTO integration (store_id, provider, status, external_store_id, auth_ref, connected_at)
                 VALUES (?, 'TOSS_PLACE', 'CONNECTED', ?, 'test/ref', now()) RETURNING integration_id
                 """, Long.class, storeId, merchantId);
+        key = giveKey(posId);
         // 보내기 직전 재검증(승인 때와 같은 계산)을 통과하는 매장: 라떼 원가 950 → 1개 할인 상한 1,775, 운영 설정 저장
         latteId = menus.save(Menu.create(storeId, "카페라떼", "커피", new BigDecimal("4500"), MenuSource.POS)).getId();
         Instant since = Instant.parse("2020-01-01T00:00:00Z");
@@ -104,11 +106,11 @@ class CouponPosSyncFlowTest {
         costs.save(ItemCost.create(storeId, bean, new BigDecimal("25"), since, ItemCostSource.MANUAL, null));
         recipes.save(RecipeItem.create(storeId, latteId, milk, new BigDecimal("200"), RecipeAppliesTo.ALL, RecipeSource.OWNER, since));
         recipes.save(RecipeItem.create(storeId, latteId, bean, new BigDecimal("18"), RecipeAppliesTo.ALL, RecipeSource.OWNER, since));
-        // 토스 상품 ITEM-LATTE = 카페라떼 (POS 메뉴 연결)
+        // 토스 상품 "카페라떼" = 앱 메뉴 카페라떼 (POS 메뉴 연결. POS 메뉴 코드는 상품 이름, PosMenuClient.menuCode)
         jdbc.update("""
                 INSERT INTO pos_menu_mapping (store_id, integration_id, pos_menu_code, pos_name, menu_id, status)
                 VALUES (?, ?, ?, '카페라떼', ?, 'MAPPED')
-                """, storeId, posId, LATTE_ITEM, latteId);
+                """, storeId, posId, LATTE, latteId);
         jdbc.update("UPDATE store SET coupon_settings = ?::jsonb WHERE store_id = ?",
                 "{\"goal\":\"SLOW_HOURS\",\"monthlyBudget\":100000,\"excludedMenuIds\":[],\"excludedHours\":[],\"readjustLimit\":2}", storeId);
     }
@@ -133,7 +135,7 @@ class CouponPosSyncFlowTest {
         syncService.runOnce(Instant.now().plusSeconds(3600));                 // POS 가 꺼져 있으면 몇 시간이고 기다린다 (실패 · 직접 확인으로 바꾸지 않는다)
         assertThat(exec(c, "exec_status")).isEqualTo("CHECKING");
 
-        plugin("/applicable", cart(line(LATTE_ITEM, 1, 4500))).andExpect(status().isOk());
+        plugin("/applicable", cart(latte(1, 4500))).andExpect(status().isOk());
 
         owner(get(syncUrl(c))).andExpect(jsonPath("$.posSyncStatus").value("SYNCED"))
                 .andExpect(jsonPath("$.posCouponCode").value("NSG-" + c.couponId))
@@ -147,7 +149,7 @@ class CouponPosSyncFlowTest {
     void 확인_전인_쿠폰은_플러그인이_받아_가도_반영하지_않는다() throws Exception {
         Coupon c = approvedCoupon(today(), today().plusDays(7));                // 작업이 아직 확인하지 않음 (PENDING)
 
-        plugin("/applicable", cart(line(LATTE_ITEM, 1, 4500))).andExpect(jsonPath("$.coupons.length()").value(0));
+        plugin("/applicable", cart(latte(1, 4500))).andExpect(jsonPath("$.coupons.length()").value(0));
 
         owner(get(syncUrl(c))).andExpect(jsonPath("$.posSyncStatus").value("PENDING")).andExpect(jsonPath("$.executionStatus").value("PENDING"));
     }
@@ -188,7 +190,7 @@ class CouponPosSyncFlowTest {
                 .andExpect(jsonPath("$.posSyncStatus").value("PENDING")).andExpect(jsonPath("$.executionStatus").value("PENDING"));
         owner(post(retryUrl(c))).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("COUPON_POS_ALREADY_PENDING"));
         syncService.runOnce(Instant.now());
-        plugin("/applicable", cart(line(LATTE_ITEM, 1, 4500)));
+        plugin("/applicable", cart(latte(1, 4500)));
         owner(get(syncUrl(c))).andExpect(jsonPath("$.posSyncStatus").value("SYNCED"));
     }
 
@@ -207,6 +209,53 @@ class CouponPosSyncFlowTest {
         owner(post(retryUrl(c))).andExpect(status().isAccepted());
         syncService.runOnce(Instant.now());
         assertThat(exec(c, "exec_status")).isEqualTo("CHECKING");
+    }
+
+    @Test
+    void 플러그인을_기다리는_사이_운영_기간이_지나면_다시_보낼_수_없는_실패() throws Exception {
+        Coupon c = approvedCoupon(today(), today().plusDays(1));
+        syncService.runOnce(Instant.now());
+        assertThat(exec(c, "exec_status")).isEqualTo("CHECKING");
+
+        syncService.runOnce(Instant.now().plus(java.time.Duration.ofDays(3)));   // POS 가 꺼진 채 기간이 지남
+
+        owner(get(syncUrl(c))).andExpect(jsonPath("$.posSyncStatus").value("FAILED"))
+                .andExpect(jsonPath("$.executionStatus").value("FAILED"))
+                .andExpect(jsonPath("$.retryable").value(false))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("운영 기간이 지났어요")));
+    }
+
+    @Test
+    void 받아_갈_때_조건이_바뀌었으면_SYNCED_대신_실패() throws Exception {
+        Coupon c = approvedCoupon(today(), today().plusDays(7));
+        syncService.runOnce(Instant.now());
+        assertThat(exec(c, "exec_status")).isEqualTo("CHECKING");
+        jdbc.update("UPDATE menu SET sale_status = 'INACTIVE' WHERE menu_id = ?", latteId);   // POS 가 꺼져 있던 사이 판매 중지
+
+        plugin("/applicable", cart(latte(1, 4500))).andExpect(jsonPath("$.coupons.length()").value(0));
+
+        owner(get(syncUrl(c))).andExpect(jsonPath("$.posSyncStatus").value("FAILED"))
+                .andExpect(jsonPath("$.retryable").value(false))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("승인한 뒤 조건이 바뀌어")));
+    }
+
+    @Test
+    void 다른_연동의_플러그인이_받아_가도_반영하지_않는다() throws Exception {
+        Coupon c = approvedCoupon(today(), today().plusDays(7));               // 연동 posId 의 쿠폰
+        syncService.runOnce(Instant.now());
+        String otherMerchant = String.valueOf(Long.parseLong(merchantId) + 1);
+        Long otherPos = jdbc.queryForObject("""
+                INSERT INTO integration (store_id, provider, status, external_store_id, auth_ref, connected_at)
+                VALUES (?, 'TOSS_PLACE', 'CONNECTED', ?, 'test/ref', now()) RETURNING integration_id
+                """, Long.class, storeId, otherMerchant);
+        String otherKey = giveKey(otherPos);
+
+        mvc.perform(post("/api/pos-plugin/coupons/applicable").header("X-Plugin-Key", otherKey).contentType("application/json")
+                .content(cart(latte(1, 4500)).replace(merchantId, otherMerchant))).andExpect(status().isOk());
+
+        assertThat(exec(c, "exec_status")).isEqualTo("CHECKING");
+        plugin("/applicable", cart(latte(1, 4500))).andExpect(status().isOk());
+        assertThat(exec(c, "exec_status")).isEqualTo("SUCCEEDED");
     }
 
     @Test
@@ -249,8 +298,8 @@ class CouponPosSyncFlowTest {
     // ---- POS 플러그인 (#393) ----
 
     @Test
-    void 플러그인_키가_없거나_틀리면_401_연결되지_않은_가맹점은_404_사용자_토큰으로는_못_들어온다() throws Exception {
-        String body = cart(line(LATTE_ITEM, 1, 4500));
+    void 플러그인_키가_없거나_틀리거나_해제한_연동이면_401_다른_매장_키는_403_사용자_토큰으로는_못_들어온다() throws Exception {
+        String body = cart(latte(1, 4500));
         mvc.perform(post("/api/pos-plugin/coupons/applicable").contentType("application/json").content(body))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("INVALID_PLUGIN_KEY"));
         mvc.perform(post("/api/pos-plugin/coupons/applicable").header("X-Plugin-Key", "wrong").contentType("application/json").content(body))
@@ -258,19 +307,43 @@ class CouponPosSyncFlowTest {
         mvc.perform(post("/api/pos-plugin/coupons/applicable").with(jwt().jwt(j -> j.subject(String.valueOf(memberId))))
                 .contentType("application/json").content(body)).andExpect(status().isUnauthorized());
 
-        mvc.perform(post("/api/pos-plugin/coupons/applicable").header("X-Plugin-Key", KEY).contentType("application/json")
-                        .content(body.replace(merchantId, "123")))
-                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("POS_NOT_CONNECTED"));
-        jdbc.update("UPDATE integration SET status = 'DISCONNECTED' WHERE integration_id = ?", posId);
-        plugin("/applicable", body).andExpect(status().isNotFound());
+        // 이 매장 키로 다른 가맹점 행세 → 403
+        plugin("/applicable", body.replace(merchantId, "123"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("PLUGIN_KEY_MISMATCH"));
         plugin("/applicable", "{\"merchantId\":\"\",\"lines\":[]}").andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        jdbc.update("UPDATE integration SET status = 'DISCONNECTED' WHERE integration_id = ?", posId);
+        plugin("/applicable", body).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void 사장님이_플러그인_키를_발급하면_전_키는_못_쓰고_해제하면_키가_사라진다() throws Exception {
+        String issued = JSON.readTree(owner(post(pluginKeyUrl())).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.integrationId").value(posId))
+                .andReturn().getResponse().getContentAsString()).path("pluginKey").asString();
+        assertThat(issued).startsWith("nsg_").hasSizeGreaterThan(40);
+        assertThat(jdbc.queryForObject("SELECT plugin_key_hash FROM integration WHERE integration_id = ?", String.class, posId))
+                .hasSize(64).isNotEqualTo(issued);                              // 원문은 저장하지 않는다
+
+        plugin("/applicable", cart(latte(1, 4500))).andExpect(status().isUnauthorized());   // 전 키
+        key = issued;
+        plugin("/applicable", cart(latte(1, 4500))).andExpect(status().isOk());
+        owner(get("/api/stores/" + storeId + "/integrations?provider=TOSS_PLACE"))
+                .andExpect(jsonPath("$[0].pluginKeyIssuedAt").isNotEmpty())
+                .andExpect(jsonPath("$[0].pluginKey").doesNotExist());
+
+        Long stranger = memberRepository.save(Member.create("k" + UUID.randomUUID().toString().substring(0, 20), "hash", "남", "010-0000-0002")).getId();
+        mvc.perform(post(pluginKeyUrl()).with(jwt().jwt(j -> j.subject(String.valueOf(stranger))))).andExpect(status().isForbidden());
+
+        owner(post("/api/stores/" + storeId + "/integrations/" + posId + "/disconnect")).andExpect(status().isOk());
+        plugin("/applicable", cart(latte(1, 4500))).andExpect(status().isUnauthorized());
+        owner(post(pluginKeyUrl())).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INTEGRATION_NOT_CONNECTED"));
     }
 
     @Test
     void 장바구니의_대상_메뉴_1개에_할인하고_한_번_더_감싼_JSON도_받는다() throws Exception {
         Coupon c = syncedCoupon(today(), today().plusDays(7), "AMOUNT", 500, List.of(), List.of(), 30);
-        String body = cart(line(LATTE_ITEM, 2, 4500), line("ITEM-UNMAPPED", 1, 3000));
+        String body = cart(latte(2, 4500), line("ITEM-COOKIE", "쿠키", 1, 3000));
 
         plugin("/applicable", body).andExpect(status().isOk())
                 .andExpect(jsonPath("$.coupons.length()").value(1))
@@ -283,15 +356,15 @@ class CouponPosSyncFlowTest {
         // 플러그인 http.post 가 문자열 본문을 JSON 문자열로 한 번 더 감싸 보낸 경우
         plugin("/applicable", JSON.writeValueAsString(body)).andExpect(jsonPath("$.coupons[0].discountAmount").value(500));
 
-        plugin("/applicable", cart(line("ITEM-UNMAPPED", 1, 3000))).andExpect(jsonPath("$.coupons.length()").value(0));
+        plugin("/applicable", cart(line("ITEM-COOKIE", "쿠키", 1, 3000))).andExpect(jsonPath("$.coupons.length()").value(0));
     }
 
     @Test
     void 정률은_앱_판매가_기준이고_POS_가격을_넘지_않는다() throws Exception {
         syncedCoupon(today(), today().plusDays(7), "RATE", 13, List.of(), List.of(), 30);
-        plugin("/applicable", cart(line(LATTE_ITEM, 1, 5000)))                     // POS 가 더 비싸도 앱 판매가 4,500 × 13% = 585
+        plugin("/applicable", cart(latte(1, 5000)))                     // POS 가 더 비싸도 앱 판매가 4,500 × 13% = 585
                 .andExpect(jsonPath("$.coupons[0].discountAmount").value(585));
-        plugin("/applicable", cart(line(LATTE_ITEM, 1, 4000)))                     // POS 가 더 싸면 POS 가격 4,000 × 13% = 520
+        plugin("/applicable", cart(latte(1, 4000)))                     // POS 가 더 싸면 POS 가격 4,000 × 13% = 520
                 .andExpect(jsonPath("$.coupons[0].discountAmount").value(520));
     }
 
@@ -299,33 +372,39 @@ class CouponPosSyncFlowTest {
     void 요일_시간대_밖이면_쓸_수_없다() {
         LocalDate monday = today().with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.MONDAY));
         syncedCoupon(today(), monday.plusDays(7), "AMOUNT", 500, List.of(Map.of("start", "14:00", "end", "17:00")), List.of("MON"), 30);
-        PosPluginCartRequest request = new PosPluginCartRequest(merchantId, List.of(new PosPluginCartRequest.Line(LATTE_ITEM, "카페라떼", 1, 4500L)), null);
+        PosPluginCouponCartRequest request = new PosPluginCouponCartRequest(merchantId, List.of(new PosPluginCouponCartRequest.Line(LATTE_ITEM, LATTE, 1, 4500L)), null);
+        PosPluginCaller caller = caller();
 
-        assertThat(pluginService.applicable(request, kst(monday, 14, 0)).coupons()).hasSize(1);
-        assertThat(pluginService.applicable(request, kst(monday, 16, 59)).coupons()).hasSize(1);
-        assertThat(pluginService.applicable(request, kst(monday, 17, 0)).coupons()).isEmpty();    // 끝 시각은 빼고
-        assertThat(pluginService.applicable(request, kst(monday, 13, 59)).coupons()).isEmpty();
-        assertThat(pluginService.applicable(request, kst(monday.plusDays(1), 15, 0)).coupons()).isEmpty();   // 화요일
+        assertThat(pluginService.applicable(caller, request, kst(monday, 14, 0)).coupons()).hasSize(1);
+        assertThat(pluginService.applicable(caller, request, kst(monday, 16, 59)).coupons()).hasSize(1);
+        assertThat(pluginService.applicable(caller, request, kst(monday, 17, 0)).coupons()).isEmpty();    // 끝 시각은 빼고
+        assertThat(pluginService.applicable(caller, request, kst(monday, 13, 59)).coupons()).isEmpty();
+        assertThat(pluginService.applicable(caller, request, kst(monday.plusDays(1), 15, 0)).coupons()).isEmpty();   // 화요일
     }
 
     @Test
-    void 확정은_다시_계산하고_사용은_주문마다_한_번만_기록하고_한도를_다_쓰면_더_안_나온다() throws Exception {
+    void 확정은_한도를_잡고_사용은_잡은_할인액으로_주문마다_한_번만_기록하고_한도를_다_쓰면_더_안_나온다() throws Exception {
         Coupon c = syncedCoupon(today(), today().plusDays(7), "AMOUNT", 500, List.of(), List.of(), 1);   // 발행 1장
-        String applyBody = cartWithCoupon(c.couponId, line(LATTE_ITEM, 1, 4500));
+        String applyBody = cartWithCoupon(c.couponId, latte(1, 4500));
 
-        plugin("/apply", applyBody).andExpect(status().isOk()).andExpect(jsonPath("$.discountAmount").value(500));
-        plugin("/apply", cartWithCoupon(999_999_999L, line(LATTE_ITEM, 1, 4500)))
+        long hold = holdOf(plugin("/apply", applyBody).andExpect(status().isOk()).andExpect(jsonPath("$.discountAmount").value(500)));
+        plugin("/apply", cartWithCoupon(999_999_999L, latte(1, 4500)))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("COUPON_NOT_APPLICABLE"));
+        plugin("/applicable", cart(latte(1, 4500))).andExpect(jsonPath("$.coupons.length()").value(0));   // 1장이 잡혀 있다
+        plugin("/apply", applyBody).andExpect(status().isConflict());
 
-        String use = useBody(c.couponId, "ORDER-1", 500, 4000);
+        String use = useBody(c.couponId, hold, "ORDER-1", 4000);
         plugin("/use", use).andExpect(status().isOk()).andExpect(jsonPath("$.recorded").value(true));
         plugin("/use", use).andExpect(status().isOk()).andExpect(jsonPath("$.recorded").value(false));   // 같은 주문은 한 번
+        plugin("/use", useBody(c.couponId, hold, "ORDER-2", 4000))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("HOLD_ALREADY_USED"));
+        plugin("/release", releaseBody(hold)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("HOLD_ALREADY_USED"));
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM coupon_redemption WHERE coupon_id = ? AND event_type = 'USE' AND external_event_id = 'plugin-order:ORDER-1'
                   AND pos_coupon_code = ? AND discount_amount = 500 AND order_amount = 4000 AND integration_id = ? AND store_id = ?
                 """, Long.class, c.couponId, "NSG-" + c.couponId, posId, storeId)).isEqualTo(1);
 
-        plugin("/applicable", cart(line(LATTE_ITEM, 1, 4500))).andExpect(jsonPath("$.coupons.length()").value(0));   // 1장 다 씀
+        plugin("/applicable", cart(latte(1, 4500))).andExpect(jsonPath("$.coupons.length()").value(0));   // 1장 다 씀
         plugin("/apply", applyBody).andExpect(status().isConflict());
 
         // 쿠폰 성과: 판매 주문 연결 전에도 플러그인 사용은 1건으로 센다. 토스 주문 ID 는 응답에 넣지 않는다
@@ -340,11 +419,73 @@ class CouponPosSyncFlowTest {
     }
 
     @Test
-    void 반영_전이거나_다른_매장_쿠폰은_사용을_기록하지_않는다() throws Exception {
+    void 한도_1장_쿠폰을_동시에_적용하면_하나만_된다() throws Exception {
+        Coupon c = syncedCoupon(today(), today().plusDays(7), "AMOUNT", 500, List.of(), List.of(), 1);
+        PosPluginCouponCartRequest request = new PosPluginCouponCartRequest(merchantId,
+                List.of(new PosPluginCouponCartRequest.Line(LATTE_ITEM, LATTE, 1, 4500L)), c.couponId);
+        PosPluginCaller caller = caller();
+        java.util.concurrent.CyclicBarrier start = new java.util.concurrent.CyclicBarrier(2);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            List<java.util.concurrent.Future<String>> results = pool.invokeAll(List.of(() -> tryApply(start, caller, request), () -> tryApply(start, caller, request)));
+            List<String> outcomes = new java.util.ArrayList<>();
+            for (var r : results) outcomes.add(r.get());
+            assertThat(outcomes).containsExactlyInAnyOrder("OK", "COUPON_NOT_APPLICABLE");
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM coupon_apply_hold WHERE coupon_id = ?", Long.class, c.couponId)).isEqualTo(1);
+    }
+
+    @Test
+    void 주문을_못_만들어_풀거나_시간이_지나면_한도가_돌아온다() throws Exception {
+        Coupon c = syncedCoupon(today(), today().plusDays(7), "AMOUNT", 500, List.of(), List.of(), 1);
+        String applyBody = cartWithCoupon(c.couponId, latte(1, 4500));
+
+        long hold = holdOf(plugin("/apply", applyBody).andExpect(status().isOk()));
+        plugin("/release", releaseBody(hold)).andExpect(status().isNoContent());
+        plugin("/release", releaseBody(hold)).andExpect(status().isNoContent());   // 다시 보내도 같다
+        plugin("/use", useBody(c.couponId, hold, "ORDER-R", 4000))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("HOLD_RELEASED"));
+        plugin("/applicable", cart(latte(1, 4500))).andExpect(jsonPath("$.coupons.length()").value(1));
+
+        // 아무것도 안 오면 5분 뒤 풀린다. 그 뒤 온 사용도 주문이 있으니 잡은 할인액으로 기록한다
+        PosPluginCouponCartRequest request = new PosPluginCouponCartRequest(merchantId,
+                List.of(new PosPluginCouponCartRequest.Line(LATTE_ITEM, LATTE, 1, 4500L)), null);
+        Instant now = Instant.now();
+        long late = holdOf(plugin("/apply", applyBody).andExpect(status().isOk()));
+        assertThat(pluginService.applicable(caller(), request, now.plusSeconds(60)).coupons()).isEmpty();
+        assertThat(pluginService.applicable(caller(), request, now.plusSeconds(6 * 60)).coupons()).hasSize(1);
+        plugin("/use", useBody(c.couponId, late, "ORDER-L", 4000)).andExpect(jsonPath("$.recorded").value(true));
+    }
+
+    @Test
+    void 할인액_전체를_되돌린_취소만_한도를_돌려준다() throws Exception {
+        Coupon c = syncedCoupon(today(), today().plusDays(7), "AMOUNT", 500, List.of(), List.of(), 1);
+        long hold = holdOf(plugin("/apply", cartWithCoupon(c.couponId, latte(1, 4500))));
+        plugin("/use", useBody(c.couponId, hold, "ORDER-C", 4000)).andExpect(jsonPath("$.recorded").value(true));
+        long useId = jdbc.queryForObject("SELECT coupon_redemption_id FROM coupon_redemption WHERE external_event_id = 'plugin-order:ORDER-C'", Long.class);
+
+        cancel(c, useId, "CANCEL", "CANCEL-PART", -100);                      // 금액이 다른 취소: 의미를 정하지 않아 한도를 돌려주지 않는다
+        plugin("/applicable", cart(latte(1, 4500))).andExpect(jsonPath("$.coupons.length()").value(0));
+
+        jdbc.update("DELETE FROM coupon_redemption WHERE external_event_id = 'CANCEL-PART'");
+        cancel(c, useId, "CANCEL", "CANCEL-FULL", -500);                      // 할인액 전체를 되돌림
+        cancel(c, useId, "CANCEL", "CANCEL-FULL-2", -500);                    // 같은 취소가 다른 번호로 또 와도 한 번만
+        plugin("/applicable", cart(latte(1, 4500))).andExpect(jsonPath("$.coupons.length()").value(1));
+
+        cancel(c, useId, "REFUND", "REFUND-1", -200);                         // 환불이 겹치면 확실하지 않다
+        plugin("/applicable", cart(latte(1, 4500))).andExpect(jsonPath("$.coupons.length()").value(0));
+    }
+
+    @Test
+    void 예약_없이는_사용을_기록하지_않는다() throws Exception {
         Coupon pending = approvedCoupon(today(), today().plusDays(7));
-        plugin("/use", useBody(pending.couponId, "ORDER-P", 500, 4000))
+        plugin("/use", useBody(pending.couponId, 999_999_999L, "ORDER-P", 4000))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("HOLD_NOT_FOUND"));
+        plugin("/use", useBody(999_999_999L, 999_999_999L, "ORDER-X", 4000))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("COUPON_NOT_FOUND"));
-        plugin("/use", useBody(999_999_999L, "ORDER-X", 500, 4000)).andExpect(status().isNotFound());
+        plugin("/release", releaseBody(999_999_999L)).andExpect(status().isNotFound());
         assertThat(jdbc.queryForObject("SELECT count(*) FROM coupon_redemption WHERE store_id = ?", Long.class, storeId)).isZero();
     }
 
@@ -421,11 +562,53 @@ class CouponPosSyncFlowTest {
     }
 
     private ResultActions plugin(String path, String body) throws Exception {
-        return mvc.perform(post("/api/pos-plugin/coupons" + path).header("X-Plugin-Key", KEY).contentType("application/json").content(body));
+        return mvc.perform(post("/api/pos-plugin/coupons" + path).header("X-Plugin-Key", key).contentType("application/json").content(body));
     }
 
-    private static Map<String, Object> line(String itemId, int quantity, long unitPrice) {
-        return Map.of("itemId", itemId, "title", "메뉴", "quantity", quantity, "unitPrice", unitPrice);
+    /** 연동에 플러그인 키를 넣는다 (발급 API 와 같은 SHA-256 16진수) */
+    private String giveKey(Long integrationId) {
+        String k = "nsg_test_" + UUID.randomUUID();
+        jdbc.update("UPDATE integration SET plugin_key_hash = encode(sha256(convert_to(?, 'UTF8')), 'hex'), plugin_key_issued_at = now() WHERE integration_id = ?",
+                k, integrationId);
+        return k;
+    }
+
+    private PosPluginCaller caller() {
+        return new PosPluginCaller(storeId, posId, merchantId);
+    }
+
+    private String pluginKeyUrl() {
+        return "/api/stores/" + storeId + "/integrations/" + posId + "/plugin-key";
+    }
+
+    private static long holdOf(ResultActions apply) throws Exception {
+        return JSON.readTree(apply.andReturn().getResponse().getContentAsString()).path("holdId").asLong();
+    }
+
+    private String tryApply(java.util.concurrent.CyclicBarrier start, PosPluginCaller caller, PosPluginCouponCartRequest request) throws Exception {
+        start.await();
+        try {
+            pluginService.apply(caller, request, Instant.now());
+            return "OK";
+        } catch (com.nansogong.exception.CouponException e) {
+            return e.getCode();
+        }
+    }
+
+    private void cancel(Coupon c, long useId, String type, String eventId, int discount) {
+        jdbc.update("""
+                INSERT INTO coupon_redemption (store_id, integration_id, external_event_id, pos_coupon_code, coupon_id, event_type,
+                                               discount_amount, occurred_at, received_at, original_coupon_redemption_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, now(), now(), ?)
+                """, storeId, posId, eventId, "NSG-" + c.couponId, c.couponId, type, discount, useId);
+    }
+
+    private static Map<String, Object> line(String itemId, String title, int quantity, long unitPrice) {
+        return Map.of("itemId", itemId, "title", title, "quantity", quantity, "unitPrice", unitPrice);
+    }
+
+    private static Map<String, Object> latte(int quantity, long unitPrice) {
+        return line(LATTE_ITEM, LATTE, quantity, unitPrice);
     }
 
     @SafeVarargs
@@ -438,9 +621,13 @@ class CouponPosSyncFlowTest {
         return JSON.writeValueAsString(Map.of("merchantId", merchantId, "lines", List.of(lines), "couponId", couponId));
     }
 
-    private String useBody(long couponId, String orderId, long discount, long orderAmount) {
-        return JSON.writeValueAsString(Map.of("merchantId", merchantId, "couponId", couponId, "orderId", orderId,
-                "discountAmount", discount, "orderAmount", orderAmount));
+    private String useBody(long couponId, long holdId, String orderId, long orderAmount) {
+        return JSON.writeValueAsString(Map.of("merchantId", merchantId, "couponId", couponId, "holdId", holdId, "orderId", orderId,
+                "orderAmount", orderAmount));
+    }
+
+    private String releaseBody(long holdId) {
+        return JSON.writeValueAsString(Map.of("merchantId", merchantId, "holdId", holdId));
     }
 
     private static Instant kst(LocalDate date, int hour, int minute) {

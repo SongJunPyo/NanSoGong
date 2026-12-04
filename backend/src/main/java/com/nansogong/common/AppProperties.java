@@ -54,8 +54,7 @@ public record AppProperties(
     }
 
     // 토스플레이스 웹훅 서명 secret (#353, 환경변수 TOSSPLACE_WEBHOOK_SECRET). 앱 키(x-access-key · x-secret-key)와 다른 값이다
-    // pluginKey: 우리 토스 POS 플러그인 → /api/pos-plugin/** 공용 키 (#393, 환경변수 POS_PLUGIN_KEY). 비어 있으면 플러그인 API 는 모두 401
-    public record Tossplace(String webhookSecret, String pluginKey) {
+    public record Tossplace(String webhookSecret) {
         @Override public String toString() { return "Tossplace[redacted]"; }
     }
 
