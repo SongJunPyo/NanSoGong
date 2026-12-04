@@ -134,4 +134,12 @@ test('시작 응답으로 브리핑의 AI 칸만 바꾸고 다른 칸 · 빈 응
   assert.equal(next.inventory, briefing.inventory)
   assert.equal(withStartedAnalysis(briefing, null), briefing)
   assert.equal(withStartedAnalysis(undefined, started), undefined)
+  // 브리핑이 작업 9의 끝(결과 · 실패)을 이미 알면 시작 당시의 '진행 중'으로 덮지 않는다
+  const ended = (data) => ({ ...briefing, aiAnalysis: { available: true, data: { ...started, runningJob: null, ...data }, error: null } })
+  const doneBriefing = ended({ resultJobId: 9 })
+  assert.equal(withStartedAnalysis(doneBriefing, started), doneBriefing)
+  const failedBriefing = ended({ failedJob: { jobId: 10, status: 'FAILED' } })
+  assert.equal(withStartedAnalysis(failedBriefing, started), failedBriefing)
+  // 더 오래된 결과만 있으면(작업 9 이전) 시작 응답으로 바꾼다
+  assert.equal(withStartedAnalysis(ended({ resultJobId: 5 }), started).aiAnalysis.data, started)
 })

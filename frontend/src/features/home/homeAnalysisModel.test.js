@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { analysisAnnouncement, canRequestAnalysis, homeAnalysisView, jobFailureMessage, missingLabel, nextWatchedJobId, staleMessage, suggestionLink, suggestionTypes, topTasks } from './homeAnalysisModel.js'
+import { analysisAnnouncement, canRequestAnalysis, homeAnalysisView, jobFailureMessage, missingLabel, nextWatchedJobId, staleMessage, staleRunningJob, suggestionLink, suggestionTypes, topTasks } from './homeAnalysisModel.js'
 
 const result = {
   dataAsOf: '2026-12-04T14:07:25+09:00', businessDate: '2026-12-04', summary: ['발주 제안 1건이 결정을 기다려요'],
@@ -14,7 +14,8 @@ test('조회 중 · 브리핑 실패 · AI 칸만 실패를 나눈다', () => {
   assert.equal(homeAnalysisView({ pending: true }).kind, 'loading')
   assert.deepEqual(homeAnalysisView({ error: new Error('서버 오류') }), { kind: 'error', message: '서버 오류', retryable: true })
   const unavailable = homeAnalysisView({ section: { available: false, error: { code: 'HOME_AI_ANALYSIS_UNAVAILABLE', message: 'AI 분석을 불러오지 못했어요' } } })
-  assert.deepEqual(unavailable, { kind: 'error', message: 'AI 분석을 불러오지 못했어요', retryable: false })
+  // AI 칸만 실패해도 브리핑만 다시 읽을 수 있다 (작업이 끝난 뒤 결과를 못 읽은 경우 등. AI 작업은 시작하지 않는다)
+  assert.deepEqual(unavailable, { kind: 'error', message: 'AI 분석을 불러오지 못했어요', retryable: true })
 })
 
 test('결과 없음 · 진행 중 · 결과를 서버 값 그대로 보여 주고 결과가 있으면 다시 분석 버튼을 두지 않는다', () => {
@@ -126,4 +127,13 @@ test('화면 읽기 프로그램 알림은 완료 · 결과 없음만 짧게 (�
   assert.equal(analysisAnnouncement(homeAnalysisView({ section: section({}), starting: true })), '')
   assert.equal(analysisAnnouncement(homeAnalysisView({ section: section({ failedJob: { jobId: 4, status: 'FAILED' } }) })), '')
   assert.equal(analysisAnnouncement(homeAnalysisView({ pending: true })), '')
+})
+
+test('끝난 걸 아는 작업이 브리핑에 진행 중으로 남아 있는지 가린다', () => {
+  const data = { runningJob: { jobId: 7, status: 'RUNNING' } }
+  assert.equal(staleRunningJob(data, 7), true)
+  assert.equal(staleRunningJob(data, null), false)
+  assert.equal(staleRunningJob(data, 6), false)
+  assert.equal(staleRunningJob({ runningJob: null }, 7), false)
+  assert.equal(staleRunningJob(null, 7), false)
 })

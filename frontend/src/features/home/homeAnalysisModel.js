@@ -26,9 +26,16 @@ export function nextWatchedJobId(watchedJobId, { runningJobId, settledJobId }) {
 }
 
 /**
+ * 끝난 것을 아는 작업(settledJobId)이 브리핑에 아직 진행 중으로 보이는지.
+ * 첫 브리핑을 읽는 중에 다시 읽기를 요청하면 TanStack Query 가 진행 중인 그 조회를 돌려줘 작업이 끝나기 전 값이 남을 수 있다 (PR #431 리뷰).
+ * 이때는 그 진행 중 표시를 무시하고 브리핑을 한 번 더 읽는다
+ */
+export const staleRunningJob = (data, settledJobId) => Boolean(settledJobId) && data?.runningJob?.jobId === settledJobId
+
+/**
  * 화면에 보일 상태 하나로 정리한다.
  * section = 홈 브리핑의 aiAnalysis ({ available, data, error }). job = 지켜보는 작업의 최신 조회 값.
- * - kind: 'loading' | 'error' (브리핑 · AI 칸 조회 실패. retryable = 브리핑 자체 실패라 다시 불러올 수 있음) | 'empty' (결과 없음) | 'result'
+ * - kind: 'loading' | 'error' (브리핑 · AI 칸 조회 실패. 둘 다 브리핑만 다시 읽을 수 있다: retryable) | 'empty' (결과 없음) | 'result'
  * - running: 진행 중 작업 / lost: 진행 상태를 확인하지 못한 문구 (조회 실패 · 기다린 시간 초과, 이때는 진행 중으로 보지 않는다)
  * - busy: 시작 요청 중(starting) · 진행 중 · 끝났지만 브리핑을 아직 다시 읽지 못함(settling). 이때는 결과 · 버튼 대신 진행 그림만 보인다
  *   (settling 을 빼면 끝난 순간 옛 브리핑으로 '결과 없음' · 분석 시작이 잠깐 보여 다시 분석이 한 번 더 돌 수 있다. PR #431 리뷰)
@@ -39,7 +46,7 @@ export function nextWatchedJobId(watchedJobId, { runningJobId, settledJobId }) {
 export function homeAnalysisView({ section, pending, error, job, jobError, overdue, startError, starting = false, settling = false }) {
   if (pending) return { kind: 'loading' }
   if (error) return { kind: 'error', message: error.message, retryable: true }
-  if (!section?.available) return { kind: 'error', message: section?.error?.message ?? 'AI 운영 분석을 불러오지 못했어요.', retryable: false }
+  if (!section?.available) return { kind: 'error', message: section?.error?.message ?? 'AI 운영 분석을 불러오지 못했어요.', retryable: true }
   const data = section.data ?? {}
   const active = isRunning(job) ? job : !job && isRunning(data.runningJob) ? data.runningJob : null
   const lost = !active ? ''

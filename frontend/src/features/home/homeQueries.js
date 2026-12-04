@@ -58,5 +58,11 @@ export function homeSuggestionsQueryOptions(api, scope, page) {
  */
 export function withStartedAnalysis(briefing, started) {
   if (!briefing || !started) return briefing
+  // 브리핑이 시작 응답의 진행 중 작업이 끝난 것(같거나 더 새 결과 · 실패)을 이미 알면 덮지 않는다.
+  // 작업 번호가 클수록 새 작업이다 (서버도 같은 기준으로 실패 · 결과를 고른다). PR #431 리뷰
+  const current = briefing.aiAnalysis?.available ? briefing.aiAnalysis.data : null
+  const startedJobId = started.runningJob?.jobId
+  if (current && startedJobId && current.runningJob?.jobId !== startedJobId
+    && [current.resultJobId, current.failedJob?.jobId].some((id) => id && id >= startedJobId)) return briefing
   return { ...briefing, aiAnalysis: { ...briefing.aiAnalysis, available: true, data: started, error: null } }
 }

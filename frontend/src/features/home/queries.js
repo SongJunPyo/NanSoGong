@@ -5,7 +5,7 @@ import { useAuthStore } from '@/store/useAuthStore'
 import * as api from '@/api/home'
 import { getStore } from '@/api/store'
 import { homeQueryOptions, homeCalendarQueryOptions, homeLocalEventsKey, homeBriefingKey, homeAnalysisJobQueryOptions, homeSuggestionsQueryOptions, withStartedAnalysis } from './homeQueries'
-import { HOME_ANALYSIS_JOB_FINISHED, HOME_ANALYSIS_JOB_WAIT_MS, HOME_ANALYSIS_PENDING_WAIT_MS, nextWatchedJobId } from './homeAnalysisModel'
+import { HOME_ANALYSIS_JOB_FINISHED, HOME_ANALYSIS_JOB_WAIT_MS, HOME_ANALYSIS_PENDING_WAIT_MS, nextWatchedJobId, staleRunningJob } from './homeAnalysisModel'
 
 export function useHomeScope() {
   const memberId = useAuthStore((s) => s.user?.memberId)
@@ -36,6 +36,16 @@ export function useHomeAnalysis(briefing, { autoStart = false } = {}) {
   const [settledJobId, setSettledJobId] = useState(null)
   const jobId = nextWatchedJobId(watchedJobId, { runningJobId: data?.runningJob?.jobId ?? null, settledJobId })
   if (jobId !== watchedJobId) setWatchedJobId(jobId)
+  // 끝난 걸 아는 작업이 브리핑에 진행 중으로 남아 있으면(작업 종료 전 값) 그 표시를 무시하고 브리핑을 같은 작업당 한 번 더 읽는다
+  const staleRunning = staleRunningJob(data, settledJobId)
+  const viewSection = staleRunning ? { ...section, data: { ...data, runningJob: null } } : section
+  const recheckedJobId = useRef(null)
+  useEffect(() => {
+    if (!staleRunning || recheckedJobId.current === settledJobId) return
+    recheckedJobId.current = settledJobId
+    client.invalidateQueries({ queryKey: homeBriefingKey(scope) })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 남은 진행 중 표시를 처음 볼 때 한 번
+  }, [staleRunning, settledJobId])
   // 시작 응답은 브리핑 AI 칸과 같은 모양이라 브리핑을 다시 읽지 않고 그 칸만 바꾼다 (홈 진입마다 서버 계산 한 번 줄이기, PR #431 리뷰).
   // 브리핑을 읽는 중에 응답이 오면 그 브리핑이 작업 생성 전 값일 수 있어, 다 읽은 뒤에 응답을 덮는다
   const pendingStart = useRef(null)
@@ -92,7 +102,7 @@ export function useHomeAnalysis(briefing, { autoStart = false } = {}) {
     return () => clearTimeout(timer)
   }, [jobId, jobFinished, jobStatus, waitRound])
   return {
-    section,
+    section: viewSection,
     pending: briefing.isPending,
     error: briefing.isError ? briefing.error : null,
     job: current,
@@ -102,7 +112,7 @@ export function useHomeAnalysis(briefing, { autoStart = false } = {}) {
     startError: start.error,
     starting: start.isPending,
     // 작업이 끝났지만 브리핑을 아직 다시 읽지 못함 → 진행 중처럼 둔다 (옛 브리핑의 '결과 없음' · 버튼을 보이지 않게)
-    settling: Boolean(jobId) && jobFinished && settledJobId !== jobId,
+    settling: (Boolean(jobId) && jobFinished && settledJobId !== jobId) || (staleRunning && briefing.isFetching),
     request: (refresh) => { if (start.isPending) return; start.reset(); start.mutate({ refresh }) },
     recheck: () => { setOverdueJobId(null); setWaitRound((round) => round + 1); job.refetch() },
     retry: () => briefing.refetch(),
