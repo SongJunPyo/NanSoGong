@@ -1,6 +1,6 @@
 import { useEffect, useId, useReducer, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { ArrowRight, BarChart3, ChefHat, ClipboardList, Sparkles, Ticket, X } from 'lucide-react'
+import { ArrowRight, BarChart3, ChefHat, ClipboardList, CloudSun, Sparkles, Ticket, X } from 'lucide-react'
 import mascot from '@/assets/ai-assistant-mascot.png'
 import mobileMascot from '@/assets/ai-assistant-mobile-sticker.png'
 import { useAiAssistantStore } from '@/store/useAiAssistantStore'
@@ -8,7 +8,7 @@ import { AI_FEATURES, assistantFeature, assistantReducer, initialAssistantState 
 import useAssistantPosition from './useAssistantPosition'
 import './assistant.css'
 
-const ICONS = { ORDER: ClipboardList, MENU: ChefHat, SALES: BarChart3, OPERATIONS: Sparkles, BENEFITS: Ticket }
+const ICONS = { ORDER: ClipboardList, MENU: ChefHat, SALES: BarChart3, OPERATIONS: Sparkles, BENEFITS: Ticket, WEATHER: CloudSun }
 
 /** 실행 버튼이 아닌 탐색 도우미. 추천 생성·승인·유료 분석은 목적지의 기존 버튼에서만 한다. */
 export default function AiFeatureAssistant() {
