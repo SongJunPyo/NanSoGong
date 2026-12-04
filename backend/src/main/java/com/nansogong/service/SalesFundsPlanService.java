@@ -46,15 +46,15 @@ public class SalesFundsPlanService {
         List<Expense> expenseRows = new ArrayList<>();
         Map<LocalDate, BigDecimal> out = new HashMap<>();
         int undated = 0;
-        for (var expense : expenseData.expenses()) {
-            if (expense.bankTransactionId() != null) continue; // 이미 은행 거래에 연결된 비용을 또 지출하지 않는다.
+        for (var expense : records.unpaidExpenses(storeId, lastInput)) {
+            // 은행 거래에 연결된 비용은 조회에서 제외한다.
             allowed.add(expense.expenseId());
             LocalDate day = dates.get(expense.expenseId());
             if (day == null && expense.periodStart().isAfter(to)) continue;
             if (day != null && day.isBefore(today)) continue;
             if (day == null) undated++;
-            expenseRows.add(new Expense(expense.expenseId(), expense.category().name(), expense.amount(), day,
-                    expense.memo(), day == null, expense.allocation() == ExpenseAllocation.ON_DATE ? expense.periodStart() : null));
+            expenseRows.add(new Expense(expense.expenseId(), expense.category(), expense.amount(), day,
+                    expense.memo(), day == null, expense.allocation() == ExpenseAllocation.ON_DATE && !expense.periodStart().isBefore(today) ? expense.periodStart() : null));
             if (day != null && !day.isAfter(to)) out.merge(day, expense.amount(), BigDecimal::add);
         }
         if (!allowed.containsAll(dates.keySet())) invalid("이 매장의 미결제 지출에서 결제일을 선택해 주세요");
@@ -70,22 +70,29 @@ public class SalesFundsPlanService {
         var todayRows = settlements.stream().filter(r -> r.date().equals(today)).toList();
         var weekRows = settlements.stream().filter(r -> !r.date().isAfter(sunday)).toList();
         long missingSchedules = records.missingSchedules(storeId, today.minusDays(30));
+        List<Settlement> overdue = records.settlements(storeId, null, today.minusDays(1));
+        List<Settlement> allSettlements = new ArrayList<>(overdue);
+        allSettlements.addAll(settlements);
         var receiptSummary = new Settlements(sumSettlements(todayRows), count(todayRows), sumSettlements(weekRows),
-                count(weekRows), missingSchedules, settlements);
+                count(weekRows), missingSchedules, sumSettlements(overdue), count(overdue), List.copyOf(allSettlements));
 
         var summary = sales.getSummary(memberId, storeId, today.withDayOfMonth(1), today, SalesGroupBy.DAY, null, null);
         BigDecimal monthSales = summary.totals().salesAmount();
         int receivedSalesDays = (int) summary.trend().stream().filter(day -> day.salesAmount() != null).count();
-        BigDecimal reserve = monthSales == null || request.reservePercentage() == null ? null
+        boolean completeMonthSales = monthSales != null && receivedSalesDays == today.getDayOfMonth();
+        BigDecimal reserve = !completeMonthSales || request.reservePercentage() == null ? null
                 : monthSales.multiply(request.reservePercentage()).divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP);
-        var forecast = forecasts.get(memberId, storeId, today.plusDays(1), to);
+        BigDecimal forecastSales = null;
         Map<LocalDate, BigDecimal> predicted = new HashMap<>();
-        for (var day : forecast.forecast()) if (day.amount() != null) predicted.put(day.date(), day.amount());
-        Set<LocalDate> alreadySold = new HashSet<>(records.recordedSalesDays(storeId, today.plusDays(1), to));
         Map<LocalDate, BigDecimal> estimated = new HashMap<>();
         int missingForecast = 0;
         // 이미 주문이 저장된 날과 오늘은 매출 예측을 입금 예정에 중복 반영하지 않는다.
-        if (request.depositDelayDays() != null && request.receiptPercentage().signum() > 0) {
+        if (request.depositDelayDays() != null && request.receiptPercentage().signum() > 0
+                && request.depositDelayDays() < request.days() - 1) {
+            var forecast = forecasts.get(memberId, storeId, today.plusDays(1), to);
+            forecastSales = forecast.totals().forecastAmount();
+            for (var day : forecast.forecast()) if (day.amount() != null) predicted.put(day.date(), day.amount());
+            Set<LocalDate> alreadySold = new HashSet<>(records.recordedSalesDays(storeId, today.plusDays(1), to));
             for (LocalDate date = today.plusDays(1); !date.plusDays(request.depositDelayDays()).isAfter(to); date = date.plusDays(1)) {
                 if (alreadySold.contains(date)) continue;
                 BigDecimal amount = predicted.get(date);
@@ -109,6 +116,8 @@ public class SalesFundsPlanService {
         List<String> notices = new ArrayList<>();
         notices.add("입력한 현재 잔액에 아직 입금되지 않은 정산과 등록된 지출을 반영했어요. 실시간 은행 잔액은 아니에요.");
         if (undated > 0) notices.add("결제일이 없는 비용 " + undated + "건은 날짜를 정하면 계산에 반영돼요.");
+        if (!overdue.isEmpty()) notices.add("입금 예정일이 지난 정산 " + count(overdue) + "건이 있어요. 입금일 확인 전에는 예상 잔액에 더하지 않았어요.");
+        if (!completeMonthSales) notices.add("이번 달 매출 자료가 아직 다 들어오지 않아 예비 자금과 보관 가능액을 확정하지 않았어요.");
         if (missingSchedules > 0) notices.add("입금일·금액이 아직 정해지지 않은 결제 " + missingSchedules + "건은 예정액에서 제외했어요.");
         if (request.depositDelayDays() != null) notices.add("내일 이후 예상 매출의 " + request.receiptPercentage().stripTrailingZeros().toPlainString()
                 + "%가 " + request.depositDelayDays() + "일 뒤 입금된다고 가정해요. 영업일·휴일·수수료는 직접 입력한 조건에 따르며 실제 입금과 다를 수 있어요.");
@@ -122,7 +131,7 @@ public class SalesFundsPlanService {
         return new SalesFundsPlanResponse("STORE_RECORDS", today, to, request.days(), Instant.now(), included,
                 receiptSummary, List.copyOf(expenseRows), undated, monthSales, receivedSalesDays, reserve,
                 parking,
-                forecast.totals().forecastAmount(), missingForecast,
+                forecastSales, missingForecast,
                 projection,
                 project(request, baseDays), List.copyOf(calendar), List.copyOf(notices));
     }

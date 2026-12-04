@@ -33,6 +33,7 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -116,7 +117,7 @@ class SalesFundsPlanFlowTest {
         call("{\"openingBalance\":5000,\"reservePercentage\":10}").andExpect(status().isOk())
                 .andExpect(jsonPath("$.undatedExpenses").value(1))
                 .andExpect(jsonPath("$.projection.closingBalance").value(5000))
-                .andExpect(jsonPath("$.reserveAmount").value(100))
+                .andExpect(jsonPath("$.reserveAmount").value(nullValue()))
                 .andExpect(jsonPath("$.parkingAmount").value(nullValue()));
     }
 
@@ -158,6 +159,59 @@ class SalesFundsPlanFlowTest {
         mvc.perform(post(url).contentType(MediaType.APPLICATION_JSON).content("{}").with(jwt().jwt(j -> j.subject(Long.toString(owner + 10000)))))
                 .andExpect(status().isForbidden());
         mvc.perform(post(url).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isUnauthorized());
+    }
+
+    @Test void 예측을_끄면_예측장애와_무관하게_등록내역으로_계산한다() throws Exception {
+        when(forecasts.get(any(), any(), any(), any())).thenThrow(new IllegalStateException("예측 조회 장애"));
+        payment("APPROVED", "CARD", 200, today, 200);
+        for (String body : List.of("{\"openingBalance\":100}",
+                "{\"openingBalance\":100,\"depositDelayDays\":1,\"receiptPercentage\":0}",
+                "{\"openingBalance\":100,\"depositDelayDays\":14,\"receiptPercentage\":50}")) {
+            call(body).andExpect(status().isOk()).andExpect(jsonPath("$.projection.closingBalance").value(300))
+                    .andExpect(jsonPath("$.registeredProjection.closingBalance").value(300))
+                    .andExpect(jsonPath("$.forecastSales").value(nullValue()));
+        }
+        verifyNoInteractions(forecasts);
+    }
+
+    @Test void 입금예정일이_지난_미입금은_안내하되_오늘입금이나_잔액에_더하지않는다() throws Exception {
+        payment("APPROVED", "CARD", 500, today.minusDays(40), 500);
+        payment("CANCELED", "CARD", 600, today.minusDays(1), 600);
+        payment("APPROVED", "CASH", 700, today.minusDays(1), 700);
+        call("{\"openingBalance\":100}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.settlements.overdueAmount").value(500))
+                .andExpect(jsonPath("$.settlements.overdueCount").value(1))
+                .andExpect(jsonPath("$.settlements.entries[0].date").value(today.minusDays(40).toString()))
+                .andExpect(jsonPath("$.settlements.todayCount").value(0))
+                .andExpect(jsonPath("$.projection.closingBalance").value(100));
+    }
+
+    @Test void 이전달_미결제비용도_날짜를_확인한뒤_반영한다() throws Exception {
+        long id = expense(500);
+        jdbc.update("UPDATE expense SET period_start=?, period_end=? WHERE expense_id=?", today.minusMonths(1).withDayOfMonth(1), today.withDayOfMonth(1).minusDays(1), id);
+        call("{\"openingBalance\":1000}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.undatedExpenses").value(1))
+                .andExpect(jsonPath("$.expenses[0].expenseId").value(id))
+                .andExpect(jsonPath("$.projection.closingBalance").value(1000));
+        call("{\"openingBalance\":1000,\"expenseDates\":[{\"expenseId\":" + id + ",\"paymentDate\":\"" + today.plusDays(1) + "\"}]}")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.calendar[1].expense").value(500))
+                .andExpect(jsonPath("$.projection.closingBalance").value(500));
+        jdbc.update("UPDATE expense SET status='EXCLUDED' WHERE expense_id=?", id);
+        call("{\"expenseDates\":[{\"expenseId\":" + id + ",\"paymentDate\":\"" + today + "\"}]}")
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test void 당월_매출을_모두_받은경우만_예비자금을_계산한다() throws Exception {
+        for (int day = 1; day <= today.getDayOfMonth(); day++) {
+            long id = order(today.withDayOfMonth(day), 1000);
+            jdbc.update("""
+                INSERT INTO sales_order_item(store_id,sales_order_id,line_no,pos_menu_code,menu_name,quantity,unit_price,amount)
+                VALUES (?,?,1,'TEST','검증 메뉴',1,1000,1000)
+                """, store, id);
+        }
+        call("{\"openingBalance\":5000,\"reservePercentage\":10}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.receivedSalesDays").value(today.getDayOfMonth()))
+                .andExpect(jsonPath("$.reserveAmount").value(today.getDayOfMonth() * 100));
     }
 
     private ResultActions call(String body) throws Exception {

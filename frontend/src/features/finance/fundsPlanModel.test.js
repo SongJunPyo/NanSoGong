@@ -25,3 +25,11 @@ test('여유액 미확인의 사유를 잔액·비율·결제일·예측·비용
   assert.match(parkingNotice({ ...data, projection: { status: 'FORECAST_INCOMPLETE' } }), /예측/)
   assert.match(parkingNotice(data), /비용/)
 })
+
+
+test('당월 매출이 일부만 수신되면 보관 가능액 대신 자료 확인을 안내한다', () => {
+  const data = { asOfDate: '2026-12-04', receivedSalesDays: 1, monthSales: 1000,
+    projection: { status: 'AVAILABLE' }, reserveAmount: null, undatedExpenses: 0 }
+  assert.match(parkingNotice(data), /매출 자료/)
+  assert.match(parkingNotice({ ...data, receivedSalesDays: 4 }), /비율/)
+})

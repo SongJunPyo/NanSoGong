@@ -12,7 +12,7 @@ public record SalesFundsPlanResponse(String source, LocalDate asOfDate, LocalDat
         List<Day> calendar, List<String> notices) {
     public record Settlement(LocalDate date, String channel, BigDecimal amount, long count) {}
     public record Settlements(BigDecimal todayAmount, long todayCount, BigDecimal weekAmount, long weekCount,
-            long missingScheduleCount, List<Settlement> entries) {}
+            long missingScheduleCount, BigDecimal overdueAmount, long overdueCount, List<Settlement> entries) {}
     public record Expense(Long expenseId, String category, BigDecimal amount, LocalDate paymentDate,
             String label, boolean needsPaymentDate, LocalDate suggestedDate) {}
     public record Day(LocalDate date, BigDecimal settlement, BigDecimal estimatedReceipt, BigDecimal expense,

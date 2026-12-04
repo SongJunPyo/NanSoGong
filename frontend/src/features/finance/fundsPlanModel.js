@@ -10,9 +10,16 @@ export const FUNDING_LINKS = [
   { label: '우리은행 사업자 대출', description: '운영·인테리어·대환 등 사용 목적에 맞는 상품을 확인해요.', url: 'https://smbiz.wooribank.com/nsb/woori?withyou=NBPRD0007', purpose: 'ALL' },
 ]
 
+export function monthSalesIncomplete(data) {
+  const expectedDays = Number(data?.asOfDate?.slice(8, 10))
+  return Number.isInteger(expectedDays) && expectedDays > 0
+    && (data.monthSales == null || !Number.isInteger(data.receivedSalesDays) || data.receivedSalesDays < expectedDays)
+}
+
 export function parkingNotice(data) {
   if (!data) return '조회 후 확인'
   if (data.projection.status === 'NEEDS_BALANCE') return '현재 잔액을 입력해 주세요'
+  if (monthSalesIncomplete(data)) return '이번 달 매출 자료 확인이 필요해요'
   if (data.reserveAmount == null) return '예비 자금 비율을 정해 주세요'
   if (data.undatedExpenses > 0) return '지출 결제일 확인이 필요해요'
   if (data.projection.status === 'FORECAST_INCOMPLETE') return '매출 예측 확인이 필요해요'
