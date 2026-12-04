@@ -261,6 +261,15 @@ def test_prompt_says_none_when_nothing_is_missing_or_pending():
     assert prompt.rstrip().endswith("(없음)")                           # 검토 대기 제안
 
 
+def test_prompt_limits_staff_cut_suggestions_to_payroll_evidence():
+    # #304: 근거 없는 인력 감축 제안을 막는다. 문장의 뜻은 코드로 검사하지 않고 프롬프트로만 막는다
+    prompt = build_prompt(CONTEXT)
+
+    assert "인건비(PAYROLL) 금액이 있고, 그 비중이나 증감이 자료에 보일 때만" in prompt
+    assert "줄일 인원 · 시간 · 금액을 정하지 않습니다" in prompt
+    assert "PAYROLL 인건비" in prompt                                   # 비용 분류 코드의 뜻 (자료 읽는 법)
+
+
 def test_prompt_without_compare_period_shows_null():
     prompt = build_prompt(context_with(comparePeriod=None, compareSales=None, salesChange=None, compareProfit=None, profitChange=None))
 

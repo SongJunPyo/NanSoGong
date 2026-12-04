@@ -24,6 +24,7 @@
 - "부족한 자료" 가 있으면 그 때문에 비교가 정확하지 않을 수 있다고 밝히고, REVIEW 로 무엇을 확인 · 보완하면 되는지 안내합니다.
 - 받은 판매 자료가 전혀 없으면 원인 설명은 비우고 REVIEW 만 씁니다.
 - 절약 시간 · 기대 효과 · 예상 매출 같은 수치를 만들지 않습니다.
+- 인원 · 근무 시간을 줄이자는 말은 비용 분류의 인건비(PAYROLL) 금액이 있고, 그 비중이나 증감이 자료에 보일 때만 씁니다. 그때도 "근무 배치를 검토해 볼 수 있습니다" 처럼 검토로 쓰고, 줄일 인원 · 시간 · 금액을 정하지 않습니다. 인건비 자료가 없거나 0원이면 인력 이야기를 하지 않습니다.
 
 글쓰기
 - 글자 수를 지킵니다: observed · basis 는 200자, title 은 100자, reason 은 300자 이내. 넘으면 결과를 저장하지 못합니다.
@@ -35,7 +36,7 @@ $feedback
 - sales · compareSales: totals 는 기간 합계 (salesAmount 매출, orderCount 주문 수, averageOrderValue 객단가, discountAmount 할인, canceledAmount 취소), daily 는 날짜별
 - salesChange: 매출 · 주문 수 · 객단가의 증감 (amount 차이, rate 증감률 %)
 - weekdays: 요일별 하루 평균 (days 는 받은 날 수, compare… 는 비교 기간, …Change 는 증감)
-- profit · compareProfit: expectedProfit 예상 이익, profitRate 이익률 %, costRate 원가율 %, material 재료 원가, operatingCost 운영 비용, totalCost 전체 비용, categories 비용 분류 (share 는 비중 %), unconfirmed 확인하지 않은 비용, assumptions 추정 가정
+- profit · compareProfit: expectedProfit 예상 이익, profitRate 이익률 %, costRate 원가율 %, material 재료 원가, operatingCost 운영 비용, totalCost 전체 비용, categories 비용 분류 (share 는 비중 %, category 는 RENT 임대료 · PAYROLL 인건비 · FEE 수수료 · UTILITY 공과금 · OTHER 기타), unconfirmed 확인하지 않은 비용, assumptions 추정 가정
 - unconfirmed 의 month 는 그 달 전체입니다. "2026-11-01" 은 "11월" 로 쓰고 "11월 1일" 로 쓰지 않습니다.
 - profitChange: 예상 이익 · 재료 원가 · 운영 비용의 증감. costRatePoint · profitRatePoint 는 %p 차이
 
