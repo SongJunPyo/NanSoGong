@@ -33,13 +33,15 @@ class PosOrderClientTest {
     }
 
     @Test
-    void 취소_주문은_줄_전체를_취소하고_혼합_유형은_알수없음으로_둔다() {
+    void 취소_주문은_줄_전체를_취소하고_혼합_유형은_주문은_알수없음_줄은_각자_유형으로_둔다() {
         var cancelled = client.toPosOrder(json.readTree(order("HERE").replace("COMPLETED", "CANCELLED")));
         var mixed = client.toPosOrder(json.readTree(order("HERE").replace("\"lineItems\":[", "\"lineItems\":["
                 + line("TOGO") + ",")));
 
         assertThat(cancelled.items().getFirst().canceledQuantity()).isEqualTo(2);
         assertThat(mixed.orderType()).isEqualTo(SalesOrderType.UNKNOWN);
+        assertThat(mixed.items()).extracting(PosOrder.Line::orderType)
+                .containsExactly(SalesOrderType.TAKEOUT, SalesOrderType.DINE_IN);
     }
 
     @Test

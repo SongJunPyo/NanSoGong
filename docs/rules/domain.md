@@ -146,18 +146,18 @@
 ## 판매 → 재고 차감
 
 1. 옵션 `qty` 는 **잔당** 수량이다. 실제 옵션 수 = `quantity` × `qty` (아메리카노 2잔 + 샷 1 → 샷 2개).
-2. 같은 메뉴 · 같은 옵션 조합이면 한 줄로 쓰고 `quantity` 를 늘린다. 옵션이 다르면 다른 줄로 쓴다.
+2. 같은 메뉴 · 같은 옵션 조합 · 같은 줄 주문 유형이면 한 줄로 쓰고 `quantity` 를 늘린다. 옵션이나 줄 주문 유형이 다르면 다른 줄로 쓴다 (매장 1잔 + 포장 1잔 → 2줄).
 3. 같은 옵션이 두 번 오면 하나로 합치고 `qty` 를 더한다 (샷 + 샷 → `qty: 2`). 코드가 같아도 가격이 다르면 합치지 않는다 (샷 500 + 무료 샷 0 → 옵션 2개).
 4. `amount` = (`unit_price` + `option_price`) × `quantity` − `discount_amount`.
 5. 차감 수량 = `quantity` − `canceled_quantity`.
-6. 사용량 = Σ(기본 레시피 + 옵션 레시피 × `qty`) × 차감 수량. 단위는 품목의 관리 단위만 쓴다. 레시피는 판매의 `order_type` 으로 고른다 (`usageOf(…, orderType, at)`, #358): `DINE_IN` → `ALL` + 매장 줄, `TAKEOUT` · `DELIVERY` → `ALL` + 포장 · 배달 줄, `UNKNOWN` → `ALL` 줄만. 취소 환원은 판매 차감 행을 비율대로 되돌리므로(21) 포장재도 함께 환원된다. 바꾸기 전에 이미 `DONE` 인 판매는 다시 차감하지 않는다.
+6. 사용량 = Σ(기본 레시피 + 옵션 레시피 × `qty`) × 차감 수량. 단위는 품목의 관리 단위만 쓴다. 레시피는 판매 항목의 `order_type`(없으면 주문의 `order_type`)으로 고른다 (`usageOf(…, orderType, at)`, #358). 한 주문에 매장 · 포장이 섞여 주문 유형이 `UNKNOWN` 이어도 줄마다 자기 유형으로 차감한다: `DINE_IN` → `ALL` + 매장 줄, `TAKEOUT` · `DELIVERY` → `ALL` + 포장 · 배달 줄, `UNKNOWN` → `ALL` 줄만. 취소 환원은 판매 차감 행을 비율대로 되돌리므로(21) 포장재도 함께 환원된다. 바꾸기 전에 이미 `DONE` 인 판매는 다시 차감하지 않는다.
 7. 메뉴나 옵션 코드가 매핑되지 않았으면 **차감하지 않고 `NEEDS_FIX`** 로 둔다. 매핑에서 '제외'로 정한 옵션(예: 얼음 적게)은 사용량 0으로 정상 처리한다.
 8. 취소는 **기존 행을 고치지 않는다.** `canceled_quantity` 를 늘리고 재고 장부에 '취소 환원'을 추가한다.
 9. 중복 방지 키는 판매 차감 `SALE:{orderItemId}`, 취소 환원 `CANCEL:{orderItemId}:{누적취소수량}` 이다. 다시 처리해도 한 번만 반영된다.
 10. `deduct_status` 는 `PENDING` (저장만 함) → `DONE` (차감 완료) / `NEEDS_FIX` (미매핑 · 레시피 누락 → 연동 · 메뉴 화면에서 보완) / `SKIPPED` (재고를 쓰지 않는 메뉴) 로 바뀐다.
 11. 같은 메뉴라도 **단가가 다르면 다른 줄**로 쓴다 (합치면 `amount` 가 틀어진다). 옵션 순서는 따지지 않는다. 합친 뒤 `line_no` 를 1부터 매긴다.
 12. `saveOrders` 는 **주문마다 따로 커밋**한다. 실패한 주문만 되돌리고 `failedOrderIds` 로 돌려준다. 일시적인 실패(DB 연결 끊김 등)는 같은 주문을 다시 보내도 한 번만 저장되므로 그대로 재시도한다. 다시 보내도 매번 실패하거나 저장할 때 값이 바뀌는 값(100자 초과, 음수 금액, 음수 줄 금액, `DECIMAL(19,2)` 초과, 소수 셋째 자리 이하 금액)은 `PosOrder` 를 만들 때 `IllegalArgumentException` 으로 막는다. 끝의 0은 자릿수로 세지 않는다 (`4500.000` 통과, `4500.005` 거부: 반올림되면 재수신 때 같은 줄을 찾지 못한다). 옵션 가격은 음수(사이즈 다운 등)를 받는다.
-13. 같은 (`integration_id`, `external_order_id`) 가 다시 오면 새 행을 만들지 않는다. 받은 줄을 메뉴 코드 · 단가 · 옵션 조합으로 저장된 줄에 맞춰 **`canceled_quantity` 가 늘어난 줄만** 반영한다. 같거나 줄어든 값, 저장된 줄과 맞지 않는 줄(메뉴 · 수량이 바뀜)은 반영하지 않는다. 하나라도 늘었으면 주문의 `status` · `canceled_at` · `source_updated_at` 을 새 값으로 바꾼다.
+13. 같은 (`integration_id`, `external_order_id`) 가 다시 오면 새 행을 만들지 않는다. 받은 줄을 메뉴 코드 · 단가 · 옵션 조합 · 줄 주문 유형으로 저장된 줄에 맞춰 (줄 유형 없이 저장된 줄은 유형을 빼고 맞춰) **`canceled_quantity` 가 늘어난 줄만** 반영한다. 같거나 줄어든 값, 저장된 줄과 맞지 않는 줄(메뉴 · 수량이 바뀜)은 반영하지 않는다. 하나라도 늘었으면 주문의 `status` · `canceled_at` · `source_updated_at` 을 새 값으로 바꾼다.
 14. 다시 온 주문의 `source_updated_at` 이 저장된 값과 같거나 오래됐으면 반영하지 않는다. 어느 한쪽이라도 비어 있으면 13의 "늘어날 때만" 규칙만 적용한다.
 15. 전체 취소도 **줄별 `canceled_quantity`** 로 받는다 (모든 줄 = `quantity`). 주문 `status` 만 보고 환원하지 않는다. 처음 받을 때 이미 취소된 수량은 그대로 저장한다 (차감할 때 바로 환원한다, 20).
 16. `business_date` 는 `ordered_at` 의 한국 날짜(자정 기준)다. 영업 마감 시각 설정은 미정이다.
@@ -738,7 +738,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 
 판매 입력으로 바꾸지 못한 주문은 그 주문만 건너뛰고 주문 번호를 로그에 남긴다. 다시 받아도 계속 실패하므로 완료일을 막지 않는다. 페이지마다 `SalesService.saveOrders`로 저장한다. 저장하지 못한 주문이 있으면 나머지 페이지는 끝까지 저장하되 완료일을 기록하지 않는다. 응답 전체 모양이 틀리거나 조회가 실패하면 그 자리에서 멈추고 완료일을 기록하지 않는다. 커서가 반복되거나 1,000페이지를 넘어도 실패로 처리한다. 다음 페이지를 읽기 전마다 연동 상태를 다시 확인해 수집 중 해제했으면 더 읽지 않는다.
 
-주문 줄의 `item.title`과 `optionChoices[].option.title`·`title`을 `PosMenuClient`의 코드 함수로 변환한다. 그룹 이름이 없는 선택지는 연결 코드를 추측하지 않고 그 주문을 건너뛴다. `diningOption`의 `HERE`는 `DINE_IN`, `TOGO`·`PICKUP`은 `TAKEOUT`, `DELIVERY`는 `DELIVERY`다 (#358). 주문 줄의 유형이 섞이면 주문 유형은 `UNKNOWN`이다. `CANCELLED`는 모든 줄의 수량을 취소 수량으로 보낸다. 주문 할인(`chargePrice.discountAmount`)과 줄 할인(`appliedDiscounts[].amount`)은 부호와 관계없이 절댓값을 할인액으로 받는다.
+주문 줄의 `item.title`과 `optionChoices[].option.title`·`title`을 `PosMenuClient`의 코드 함수로 변환한다. 그룹 이름이 없는 선택지는 연결 코드를 추측하지 않고 그 주문을 건너뛴다. `diningOption`의 `HERE`는 `DINE_IN`, `TOGO`·`PICKUP`은 `TAKEOUT`, `DELIVERY`는 `DELIVERY`다 (#358). 유형은 줄마다 `PosOrder.Line.orderType`으로도 보낸다. 주문 줄의 유형이 섞이면 주문 유형은 `UNKNOWN`이고, 재고 차감은 줄 유형을 쓴다. `CANCELLED`는 모든 줄의 수량을 취소 수량으로 보낸다. 주문 할인(`chargePrice.discountAmount`)과 줄 할인(`appliedDiscounts[].amount`)은 부호와 관계없이 절댓값을 할인액으로 받는다.
 
 ## 매출 집계
 

@@ -21,7 +21,7 @@ import java.util.List;
  * @param canceledQuantity  지금까지 누적 취소 수량
  * @param orderedAt         판매 시각. usageOf(…, at) 에 넘겨 그때 레시피로 계산한다
  * @param canceledAt        주문의 마지막 취소 시각 (취소가 없으면 null). 취소 환원의 발생 시각으로 쓴다
- * @param orderType         주문 유형. usageOf 에 넘겨 매장 · 포장 전용 레시피 줄을 고른다 (#358)
+ * @param orderType         이 항목의 주문 유형 (항목에 없으면 주문의 유형). usageOf 에 넘겨 매장 · 포장 전용 레시피 줄을 고른다 (#358)
  */
 public record SalesDeductTarget(
         Long salesOrderItemId,
@@ -40,7 +40,8 @@ public record SalesDeductTarget(
     public static SalesDeductTarget of(SalesOrderItem item, SalesOrder order) {
         return new SalesDeductTarget(item.getId(), item.getStoreId(), order.getIntegrationId(), item.getPosMenuCode(),
                 item.getMenuId(), List.copyOf(item.getOptions()), item.getQuantity(), item.getCanceledQuantity(),
-                order.getOrderedAt(), order.getCanceledAt(), order.getOrderType(), item.getDeductStatus());
+                order.getOrderedAt(), order.getCanceledAt(),
+                item.getOrderType() != null ? item.getOrderType() : order.getOrderType(), item.getDeductStatus());
     }
 
     /** 차감할 수량 = 판매 − 취소 (domain.md 판매 → 재고 차감 5) */
