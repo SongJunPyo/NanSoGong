@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { assistantPixels, assistantFraction, assistantBubblePosition } from './assistantPosition.js'
 
-test('PC·모바일 이동은 화면과 하단 메뉴 안쪽으로 제한된다', () => {
+test('상대 좌표 변환은 화면과 하단 메뉴 안쪽으로 제한된다', () => {
   for (const frame of [{ width: 360, height: 800, mascotWidth: 72, mascotHeight: 100 },
     { width: 1440, height: 900, mascotWidth: 104, mascotHeight: 148 }]) {
     assert.deepEqual(assistantFraction({ left: -100, top: -100 }, frame), { x: 0, y: 0 })

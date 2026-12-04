@@ -1,6 +1,6 @@
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
 
-/** 화면 크기가 달라져도 같은 상대 위치를 유지하며 화면 밖으로 나가지 않는다. */
+/** 저장된 상대 좌표는 화면 내 유한한 값만 허용한다. */
 export function validAssistantPosition(value) {
   return value && Number.isFinite(value.x) && Number.isFinite(value.y)
     && value.x >= 0 && value.x <= 1 && value.y >= 0 && value.y <= 1

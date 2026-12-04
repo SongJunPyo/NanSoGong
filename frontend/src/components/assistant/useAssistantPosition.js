@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useAiAssistantStore } from '@/store/useAiAssistantStore'
-import { assistantBubblePosition, assistantFraction, assistantPixels } from './assistantPosition'
+import { assistantBubblePosition, assistantFraction, assistantPixels } from '@/utils/assistantPosition'
 
 export default function useAssistantPosition(open, onDrag, enabled) {
   const root = useRef(null)

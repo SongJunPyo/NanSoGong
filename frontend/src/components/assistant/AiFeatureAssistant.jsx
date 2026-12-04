@@ -56,15 +56,14 @@ export default function AiFeatureAssistant() {
   }, [isBubbleOpen, mode])
 
   useEffect(() => {
-    const directGuidance = mode === 'guidance' && (currentFeature?.id === 'BENEFITS' || currentFeature?.id === 'SALES')
-    if (!isAssistantEnabled || !isBubbleOpen || !currentFeature || (guidedArrivalKey !== location.key && !directGuidance)) return
+    if (!isAssistantEnabled || !isBubbleOpen || mode !== 'guidance' || !currentFeature || (guidedArrivalKey !== location.key && !currentFeature.highlightOnOpen)) return
     let highlighted, timer
     const clear = () => { highlighted?.classList.remove('assistant-guided-target'); clearTimeout(timer) }
     const focusTarget = () => {
       const area = document.getElementById(currentFeature.anchor)
       if (!area) return false
-      const target = area.querySelector('.assistant-action') ?? area
-      if (target.disabled || target.getAttribute('aria-disabled') === 'true') return false
+      const button = area.querySelector('.assistant-action')
+      const target = button && !button.disabled && button.getAttribute('aria-disabled') !== 'true' ? button : area
       target.scrollIntoView({ block: 'center', behavior: 'instant' })
       target.focus({ preventScroll: true })
       highlighted = target
@@ -73,9 +72,9 @@ export default function AiFeatureAssistant() {
       timer = setTimeout(clear, 6000)
       return true
     }
-    // 지연 로딩 후 버튼이 활성화되는 순간에도 실제 버튼만 안내하며 실행하지 않는다.
+    // 목적지의 지연 로딩만 기다린다. 비활성 버튼은 영역을 즉시 안내하고 완료 뒤 다시 이동하지 않는다.
     const observer = new MutationObserver(() => { if (focusTarget()) observer.disconnect() })
-    if (!focusTarget()) observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'aria-disabled'] })
+    if (!focusTarget()) observer.observe(document.body, { childList: true, subtree: true })
     return () => { observer.disconnect(); clear(); highlighted?.removeEventListener('click', clear) }
   }, [isAssistantEnabled, isBubbleOpen, currentFeature, guidedArrivalKey, location.key, mode])
 

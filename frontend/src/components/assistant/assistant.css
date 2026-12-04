@@ -65,9 +65,6 @@ body:has([aria-modal="true"]) .ai-feature-assistant { visibility: hidden; pointe
   .assistant-mascot-label { font-size: 11px; }
 }
 
-/* 도우미는 레이아웃 높이에 참여하지 않는다. 낮은 화면의 메뉴는 스크롤 기능만 유지한다. */
-.assistant-sidebar-nav { overflow-y: auto; scrollbar-width: none; }
-.assistant-sidebar-nav::-webkit-scrollbar { display: none; }
 .assistant-guided-target { outline: 3px solid #0083ca !important; outline-offset: 5px; box-shadow: 0 0 0 8px #0083ca24; animation: assistant-target-glow 1.4s ease-in-out 3; }
 @keyframes assistant-target-glow { 50% { outline-color: #f6b63e; box-shadow: 0 0 0 10px #f6b63e40; } }
 @media (prefers-reduced-motion: reduce) { .assistant-guided-target { animation: none; } }

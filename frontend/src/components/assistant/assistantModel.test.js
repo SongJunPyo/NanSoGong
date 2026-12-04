@@ -111,6 +111,7 @@ test('옮긴 상대 위치는 화면 재진입에도 유지하며 손상된 저�
 
 test('도우미의 매출 기능명과 경유 강조는 진단 명칭·실제 이동 의도를 따른다', () => {
   assert.equal(AI_FEATURES.find((feature) => feature.id === 'SALES').label, 'AI 매출 진단')
+  assert.deepEqual(AI_FEATURES.filter((feature) => feature.highlightOnOpen).map((feature) => feature.id), ['SALES', 'BENEFITS'])
   const pending = assistantReducer(home(), { type: 'SELECT', featureId: 'SALES' })
   const arrived = assistantReducer(pending, { type: 'ARRIVE', key: 'guided-sales', pathname: '/finance', guidedTarget: 'SALES' })
   assert.equal(arrived.guidedArrivalKey, 'guided-sales')
