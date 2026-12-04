@@ -135,12 +135,13 @@ public class PosOrderClient {
             Set<SalesOrderType> types = new HashSet<>();
             for (JsonNode line : lines) {
                 String dining = requiredText(line, "diningOption");
-                types.add(switch (dining) {
+                SalesOrderType lineType = switch (dining) {
                     case "HERE" -> SalesOrderType.DINE_IN;
                     case "TOGO", "PICKUP" -> SalesOrderType.TAKEOUT;
                     case "DELIVERY" -> SalesOrderType.DELIVERY;
                     default -> SalesOrderType.UNKNOWN;
-                });
+                };
+                types.add(lineType);
                 String name = PosMenuClient.menuCode(requiredText(line.get("item"), "title"));
                 int quantity = positiveInt(line, "quantity");
                 List<PosOrder.Option> options = new ArrayList<>();
@@ -158,7 +159,7 @@ public class PosOrderClient {
                 // 토스 예시는 줄 할인을 양수, 주문 할인을 음수로 준다. 부호가 바뀌어 와도 같은 뜻이 되게 둘 다 절댓값으로 받는다
                 for (JsonNode applied : discounts) discount = discount.add(money(applied, "amount").abs());
                 parsed.add(new PosOrder.Line(name, name, quantity, status == SalesOrderStatus.CANCELED ? quantity : 0,
-                        money(line.get("itemPrice"), "priceValue"), discount, options));
+                        money(line.get("itemPrice"), "priceValue"), discount, options, lineType));
             }
             JsonNode charge = source.get("chargePrice");
             BigDecimal discount = money(charge, "discountAmount").abs();

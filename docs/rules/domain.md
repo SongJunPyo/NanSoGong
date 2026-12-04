@@ -77,7 +77,7 @@
 | 메뉴 | `MenuCostService.getCosts(memberId, storeId, Collection<Long> menuIds, at)` | 메뉴 번호 여러 개의 원가 `Map<menuId, MenuCostResponse>` (받은 순서, #337 쿠폰 제안용). 매장 권한은 한 번만 확인하고(남의 매장 403), 메뉴마다 `getCost` 와 같은 결과다. 없는 메뉴 · 다른 매장 메뉴는 404 대신 빠진다. 쿼리는 메뉴 수와 관계없이 메뉴 · 레시피 · 품목 · 단가 한 번씩이다 |
 | 메뉴 | `MenuCostService.recordManualCost(storeId, itemId, unitCost, effectiveFrom)` | 직접 입력 단가(`MANUAL`) 한 줄을 `item_cost` 에 추가. 값이 비었거나 · 단가가 음수 · `DECIMAL(19,4)` 를 넘거나 · 이 매장 품목이 아니면 400, 같은 품목 · 같은 적용 시각이 이미 있으면 409 (동시에 저장해 DB 에서 겹쳐도 409) |
 | 메뉴 | `MenuCostService.recordReceiptCosts(storeId, List<ReceiptCostLine> lines, at)` | 입고 단가(`RECEIPT_PRICE`)를 `item_cost` 에 추가 (줄: 품목 · 입고 품목 번호 · 관리 단위 단가 · 재고에 더한 양). 적용 시작 = `at`(입고 확정 시각). 같은 품목 줄은 양 가중 평균 한 줄(소수 넷째 자리 반올림, `ref_id` = 가장 작은 입고 품목 번호). 이미 기록한 입고 품목이 든 품목 묶음은 통째로 건너뛴다 (묶음의 다른 줄도 새로 기록하지 않음). 같은 품목 · 같은 시각 단가가 있으면 1마이크로초씩 뒤로 민다 (입고 단가가 쓰인다). 값이 비었거나 · 단가 음수 · `DECIMAL(19,4)` 초과 · 양 ≤ 0 · 이 매장 품목이 아니면 400 (아무것도 저장하지 않음). 품목 행을 먼저 잠그고(`InventoryItemService.lockSameStore`) 남긴 뒤, `item.unit_cost` 사본을 **이력의 최신값**으로 맞춘다 (`InventoryItemService.changeUnitCosts`. 확정 시각보다 나중 직접 입력 단가가 있으면 그 값). **부르는 쪽 트랜잭션 안에서만** ([발주 · 입고](#직접-발주--입고-확정) 12) |
-| 재고 | `InventoryDeductService.deductForSale(salesOrderItemId)` | `resolve` → `usageOf` × 판매 수량 → 장부 기록(이미 취소된 수량은 환원까지) → `deduct_status` 변경. `DONE` 이면 아무것도 하지 않는다 |
+| 재고 | `InventoryDeductService.deductForSale(salesOrderItemId)` | `resolve` → `usageOf`(판매 주문 유형 포함) × 판매 수량 → 장부 기록(이미 취소된 수량은 환원까지) → `deduct_status` 변경. `DONE` 이면 아무것도 하지 않는다 |
 | 재고 | `InventoryDeductService.applyCancel(salesOrderItemId)` | `DONE` 인 판매의 늘어난 취소 수량만큼 환원 행 추가. 새로 썼으면 true |
 | 재고 | `InventoryCostService.lastCostChangedAt(storeId, Collection<Long> salesOrderItemIds)` | 판매 항목들의 판매 차감(`SALE`) · 취소 환원(`CANCEL`) 장부 중 가장 늦은 생성 시각(`created_at`) → `Instant` (#289, 매출 AI 분석의 자료 변경 판단용). 발생 시각(`occurred_at`)이 과거인 지연 반영도 잡는다. 빈 목록 · 해당 매장 장부 없음은 `null`. 다른 매장 · 다른 유형은 제외한다. 중복 번호를 제거하고 1,000개씩 나눠 조회한다. 읽기만 하며 매장 권한은 부르는 쪽이 확인한다 |
 | 재고 | `InventoryCostService.saleCosts(storeId, List<InventorySaleCostQuery>)` | 판매 항목별 재료 원가 (#146, 원가율 · 예상 이익용) → `Map<salesOrderItemId, InventorySaleCost>` (`cost` · `status`). 입력은 `DONE` 인 판매의 번호 · 판매 수량 · 지금 누적 취소 수량. 이 매장 장부의 판매 차감 · 취소 환원 행으로 위에서부터 판정한다: ① 판매 차감 행 없음 → 전부 취소된 판매면 `CONFIRMED` 0, 아니면 결과에서 뺀다 ② 수량이 0 이 아닌 판매 차감 행에 단가 없음 → `NO_UNIT_COST` ③ 누적 취소 > 장부에 환원한 누적 취소(가장 큰 `CANCEL:{id}:{n}`) → `CANCEL_PENDING` ④ 그 밖 → `CONFIRMED`, 원가 = −Σ(`qty_delta` × `unit_cost`) 반올림 전. ②③ 은 원가 null. 개수 제한 없이 받고 1,000개씩 나눠 조회한다. 읽기만 한다 |
@@ -146,18 +146,18 @@
 ## 판매 → 재고 차감
 
 1. 옵션 `qty` 는 **잔당** 수량이다. 실제 옵션 수 = `quantity` × `qty` (아메리카노 2잔 + 샷 1 → 샷 2개).
-2. 같은 메뉴 · 같은 옵션 조합이면 한 줄로 쓰고 `quantity` 를 늘린다. 옵션이 다르면 다른 줄로 쓴다.
+2. 같은 메뉴 · 같은 옵션 조합 · 같은 줄 주문 유형이면 한 줄로 쓰고 `quantity` 를 늘린다. 옵션이나 줄 주문 유형이 다르면 다른 줄로 쓴다 (매장 1잔 + 포장 1잔 → 2줄).
 3. 같은 옵션이 두 번 오면 하나로 합치고 `qty` 를 더한다 (샷 + 샷 → `qty: 2`). 코드가 같아도 가격이 다르면 합치지 않는다 (샷 500 + 무료 샷 0 → 옵션 2개).
 4. `amount` = (`unit_price` + `option_price`) × `quantity` − `discount_amount`.
 5. 차감 수량 = `quantity` − `canceled_quantity`.
-6. 사용량 = Σ(기본 레시피 + 옵션 레시피 × `qty`) × 차감 수량. 단위는 품목의 관리 단위만 쓴다.
+6. 사용량 = Σ(기본 레시피 + 옵션 레시피 × `qty`) × 차감 수량. 단위는 품목의 관리 단위만 쓴다. 레시피는 판매 항목의 `order_type`(없으면 주문의 `order_type`)으로 고른다 (`usageOf(…, orderType, at)`, #358). 한 주문에 매장 · 포장이 섞여 주문 유형이 `UNKNOWN` 이어도 줄마다 자기 유형으로 차감한다: `DINE_IN` → `ALL` + 매장 줄, `TAKEOUT` · `DELIVERY` → `ALL` + 포장 · 배달 줄, `UNKNOWN` → `ALL` 줄만. 취소 환원은 판매 차감 행을 비율대로 되돌리므로(21) 포장재도 함께 환원된다. 바꾸기 전에 이미 `DONE` 인 판매는 다시 차감하지 않는다.
 7. 메뉴나 옵션 코드가 매핑되지 않았으면 **차감하지 않고 `NEEDS_FIX`** 로 둔다. 매핑에서 '제외'로 정한 옵션(예: 얼음 적게)은 사용량 0으로 정상 처리한다.
 8. 취소는 **기존 행을 고치지 않는다.** `canceled_quantity` 를 늘리고 재고 장부에 '취소 환원'을 추가한다.
 9. 중복 방지 키는 판매 차감 `SALE:{orderItemId}`, 취소 환원 `CANCEL:{orderItemId}:{누적취소수량}` 이다. 다시 처리해도 한 번만 반영된다.
 10. `deduct_status` 는 `PENDING` (저장만 함) → `DONE` (차감 완료) / `NEEDS_FIX` (미매핑 · 레시피 누락 → 연동 · 메뉴 화면에서 보완) / `SKIPPED` (재고를 쓰지 않는 메뉴) 로 바뀐다.
 11. 같은 메뉴라도 **단가가 다르면 다른 줄**로 쓴다 (합치면 `amount` 가 틀어진다). 옵션 순서는 따지지 않는다. 합친 뒤 `line_no` 를 1부터 매긴다.
 12. `saveOrders` 는 **주문마다 따로 커밋**한다. 실패한 주문만 되돌리고 `failedOrderIds` 로 돌려준다. 일시적인 실패(DB 연결 끊김 등)는 같은 주문을 다시 보내도 한 번만 저장되므로 그대로 재시도한다. 다시 보내도 매번 실패하거나 저장할 때 값이 바뀌는 값(100자 초과, 음수 금액, 음수 줄 금액, `DECIMAL(19,2)` 초과, 소수 셋째 자리 이하 금액)은 `PosOrder` 를 만들 때 `IllegalArgumentException` 으로 막는다. 끝의 0은 자릿수로 세지 않는다 (`4500.000` 통과, `4500.005` 거부: 반올림되면 재수신 때 같은 줄을 찾지 못한다). 옵션 가격은 음수(사이즈 다운 등)를 받는다.
-13. 같은 (`integration_id`, `external_order_id`) 가 다시 오면 새 행을 만들지 않는다. 받은 줄을 메뉴 코드 · 단가 · 옵션 조합으로 저장된 줄에 맞춰 **`canceled_quantity` 가 늘어난 줄만** 반영한다. 같거나 줄어든 값, 저장된 줄과 맞지 않는 줄(메뉴 · 수량이 바뀜)은 반영하지 않는다. 하나라도 늘었으면 주문의 `status` · `canceled_at` · `source_updated_at` 을 새 값으로 바꾼다.
+13. 같은 (`integration_id`, `external_order_id`) 가 다시 오면 새 행을 만들지 않는다. 받은 줄을 메뉴 코드 · 단가 · 옵션 조합 · 줄 주문 유형으로 저장된 줄에 맞춰 (줄 유형 없이 저장된 줄은 유형을 빼고 맞춰) **`canceled_quantity` 가 늘어난 줄만** 반영한다. 같거나 줄어든 값, 저장된 줄과 맞지 않는 줄(메뉴 · 수량이 바뀜)은 반영하지 않는다. 하나라도 늘었으면 주문의 `status` · `canceled_at` · `source_updated_at` 을 새 값으로 바꾼다.
 14. 다시 온 주문의 `source_updated_at` 이 저장된 값과 같거나 오래됐으면 반영하지 않는다. 어느 한쪽이라도 비어 있으면 13의 "늘어날 때만" 규칙만 적용한다.
 15. 전체 취소도 **줄별 `canceled_quantity`** 로 받는다 (모든 줄 = `quantity`). 주문 `status` 만 보고 환원하지 않는다. 처음 받을 때 이미 취소된 수량은 그대로 저장한다 (차감할 때 바로 환원한다, 20).
 16. `business_date` 는 `ordered_at` 의 한국 날짜(자정 기준)다. 영업 마감 시각 설정은 미정이다.
@@ -738,7 +738,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 
 판매 입력으로 바꾸지 못한 주문은 그 주문만 건너뛰고 주문 번호를 로그에 남긴다. 다시 받아도 계속 실패하므로 완료일을 막지 않는다. 페이지마다 `SalesService.saveOrders`로 저장한다. 저장하지 못한 주문이 있으면 나머지 페이지는 끝까지 저장하되 완료일을 기록하지 않는다. 응답 전체 모양이 틀리거나 조회가 실패하면 그 자리에서 멈추고 완료일을 기록하지 않는다. 커서가 반복되거나 1,000페이지를 넘어도 실패로 처리한다. 다음 페이지를 읽기 전마다 연동 상태를 다시 확인해 수집 중 해제했으면 더 읽지 않는다.
 
-주문 줄의 `item.title`과 `optionChoices[].option.title`·`title`을 `PosMenuClient`의 코드 함수로 변환한다. 그룹 이름이 없는 선택지는 연결 코드를 추측하지 않고 그 주문을 건너뛴다. `diningOption`의 `HERE`는 `DINE_IN`, `TOGO`·`PICKUP`은 `TAKEOUT`, `DELIVERY`는 `DELIVERY`다 (#358). 주문 줄의 유형이 섞이면 주문 유형은 `UNKNOWN`이다. `CANCELLED`는 모든 줄의 수량을 취소 수량으로 보낸다. 주문 할인(`chargePrice.discountAmount`)과 줄 할인(`appliedDiscounts[].amount`)은 부호와 관계없이 절댓값을 할인액으로 받는다.
+주문 줄의 `item.title`과 `optionChoices[].option.title`·`title`을 `PosMenuClient`의 코드 함수로 변환한다. 그룹 이름이 없는 선택지는 연결 코드를 추측하지 않고 그 주문을 건너뛴다. `diningOption`의 `HERE`는 `DINE_IN`, `TOGO`·`PICKUP`은 `TAKEOUT`, `DELIVERY`는 `DELIVERY`다 (#358). 유형은 줄마다 `PosOrder.Line.orderType`으로도 보낸다. 주문 줄의 유형이 섞이면 주문 유형은 `UNKNOWN`이고, 재고 차감은 줄 유형을 쓴다. `CANCELLED`는 모든 줄의 수량을 취소 수량으로 보낸다. 주문 할인(`chargePrice.discountAmount`)과 줄 할인(`appliedDiscounts[].amount`)은 부호와 관계없이 절댓값을 할인액으로 받는다.
 
 ## 매출 집계
 
@@ -819,8 +819,8 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 
 매출 탭 비용 분석(UF-18 3단계, 구현-5-4, #140)이다. API는 `GET /api/stores/{storeId}/sales/costs?from=&to=`(`SalesCostService`)다. 기간 검사는 [입출금 조회](#입출금-조회) 6과 같다 (양 끝 포함, 최대 366일, 위반 시 400). 오류는 `{ code, message }` 다: 기간 · 형식 오류 `400 INVALID_REQUEST`, 남의 매장 `403 FORBIDDEN`. 예상 이익(구현-5-5)은 [예상 이익](#예상-이익)에 있다.
 
-1. **원가율 = 재료 원가 ÷ 매출액** (%, 소수 첫째 자리). 매출액은 [매출 집계](#매출-집계) 1 · 2 기준이다. 운영 비용은 원가율에 넣지 않는다.
-2. **재료 원가는 판매 기준 추정값**이다. 기간의 판매 항목(원래 판매의 영업일, 나중에 들어온 취소 포함)마다 재고 장부 원가를 `InventoryCostService.saleCosts` 로 받아 더한다. 폐기 · 손실 · 실사 차이는 넣지 않고, 응답의 추정 가정에 적는다.
+1. **원가율 = 재료 · 포장재 원가 ÷ 매출액** (%, 소수 첫째 자리). 매출액은 [매출 집계](#매출-집계) 1 · 2 기준이다. 운영 비용은 원가율에 넣지 않는다.
+2. **재료 · 포장재 원가는 판매 기준 추정값**이다. 레시피의 포장 · 배달 전용 줄(컵 · 뚜껑 등)로 차감한 포장재도 들어간다 ([판매 → 재고 차감](#판매--재고-차감) 6). 응답 칸 이름은 `material` 그대로다. 기간의 판매 항목(원래 판매의 영업일, 나중에 들어온 취소 포함)마다 재고 장부 원가를 `InventoryCostService.saleCosts` 로 받아 더한다. 폐기 · 손실 · 실사 차이는 넣지 않고, 응답의 추정 가정에 적는다.
 3. 판매 항목의 원가 상태: `DONE` 은 재고 결과를 따른다 (`CONFIRMED` 원가 확인 · `NO_UNIT_COST` · `CANCEL_PENDING`, 결과에 없으면 `NO_LEDGER`). `PENDING` 은 `NOT_DEDUCTED`, `NEEDS_FIX` 는 `NEEDS_FIX` 로 원가 미확인이다. `SKIPPED`(재고 안 쓰는 메뉴)와 전부 취소된 항목은 반영률 대상에서 뺀다.
 4. **원가 반영률 = 원가가 확인된 남은 판매 수량 ÷ 대상 남은 판매 수량** (%). 대상이 없으면 `null` 이다. 미확인 판매는 사유별 항목 수로 함께 준다. 전부 확인됐는지는 반올림한 반영률이 아니라 수량으로 판단한다.
 5. **판매 자료를 다 받지 못했거나(매출 집계 10) 원가 미확인 판매가 하나라도 있으면 재료 원가 · 원가율 · 총비용 · 비중은 `null`** 이다. 0원으로 채우지 않는다. 확인된 판매만의 재료 원가(`confirmedAmount`) · 반영률 · 사유는 늘 준다.
@@ -833,7 +833,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 
 매출 탭 비용 분석의 예상 이익(UF-18 4 · 5단계, 구현-5-5, #174)이다. API는 `GET /api/stores/{storeId}/sales/profit?from=&to=`(`SalesProfitService`)다. 기간 검사 · 오류는 [원가율 · 비용 구성](#원가율--비용-구성)과 같다 (`SalesCostExceptionHandler` 를 함께 쓴다).
 
-1. **예상 이익 = 매출액 − 재료 원가 − 운영 비용.** 추정값이며 순입출금([입출금 조회](#입출금-조회) 1)과 다르다. 음수(손실)도 그대로 준다.
+1. **예상 이익 = 매출액 − 재료 · 포장재 원가 − 운영 비용.** 추정값이며 순입출금([입출금 조회](#입출금-조회) 1)과 다르다. 음수(손실)도 그대로 준다.
 2. 세 값은 `SalesCostService.getCosts` 결과를 그대로 쓴다 (같은 기준, 다시 계산하지 않는다). 그래서 `/sales/costs` 와 숫자가 같다. 원가율 · 총비용 · 재료 원가와 분류별 비중도 같은 결과로 함께 준다. 화면은 예상 이익과 비용 구성을 이 응답 하나로 보여 준다 (두 API 를 따로 부르면 요청 사이에 비용이 바뀌어 다른 시점 값이 섞일 수 있다).
 3. 반올림: 원 단위로 반올림한 매출액 · 재료 원가 · 운영 비용끼리 뺀다. 화면에 보이는 숫자끼리 맞추기 위해서다 ([매출 집계](#매출-집계) 3 취소액과 같은 방식).
 4. 판매 자료를 다 받지 못했거나 원가 미확인 판매가 있으면 (재료 원가 `null`) **예상 이익은 `null`(확인 불가)** 이다. 0원으로 채우지 않는다. 확인된 매출 · 확인된 원가(`confirmedAmount`) · 반영률 · 사유 · 운영 비용은 늘 준다.
