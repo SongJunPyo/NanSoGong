@@ -421,6 +421,24 @@ class CouponPosSyncFlowTest {
     }
 
     @Test
+    void 같은_주문에_다른_쿠폰_사용이_오면_기존_기록은_두고_안_쓴_예약을_푼다() throws Exception {
+        Coupon first = syncedCoupon(today(), today().plusDays(7), "AMOUNT", 500, List.of(), List.of(), 5);
+        Coupon second = syncedCoupon(today(), today().plusDays(7), "AMOUNT", 300, List.of(), List.of(), 5);
+        long firstHold = holdOf(plugin("/apply", cartWithCoupon(first.couponId, latte(1, 4500))).andExpect(status().isOk()));
+        long secondHold = holdOf(plugin("/apply", cartWithCoupon(second.couponId, latte(1, 4500))).andExpect(status().isOk()));
+        plugin("/use", useBody(first.couponId, firstHold, "ORDER-1", 4000)).andExpect(status().isOk());
+
+        plugin("/use", useBody(second.couponId, secondHold, "ORDER-1", 4200))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("COUPON_EVENT_CONFLICT"));
+        assertThat(jdbc.queryForObject("SELECT released_at IS NOT NULL FROM coupon_apply_hold WHERE coupon_apply_hold_id = ?",
+                Boolean.class, secondHold)).isTrue();
+        plugin("/use", useBody(second.couponId, secondHold, "ORDER-2", 4200))      // 버린 예약을 다른 주문에 쓰지 못한다
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("HOLD_RELEASED"));
+        assertThat(jdbc.queryForList("SELECT coupon_id FROM coupon_redemption WHERE external_event_id = 'plugin-order:ORDER-1' AND coupon_id IN (?, ?)",
+                Long.class, first.couponId, second.couponId)).containsExactly(first.couponId);
+    }
+
+    @Test
     void 한도_1장_쿠폰을_동시에_적용하면_하나만_된다() throws Exception {
         Coupon c = syncedCoupon(today(), today().plusDays(7), "AMOUNT", 500, List.of(), List.of(), 1);
         PosPluginCouponCartRequest request = new PosPluginCouponCartRequest(merchantId,
