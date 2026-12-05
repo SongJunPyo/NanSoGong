@@ -35,6 +35,7 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -99,9 +100,12 @@ class NewMenuSuggestFlowTest {
     void 맥락에는_판매_중지_메뉴와_재고_수량과_부족한_자료_코드가_들어간다() throws Exception {
         inventoryStockService.setInitialStock(memberId, storeId, beanId,
                 new InventoryStockCountRequest(new BigDecimal("1200.5"), OffsetDateTime.now().minusHours(1), null));
+        jdbc.update("INSERT INTO menu_category (store_id, name, menu_group) VALUES (?, '커피', 'DRINK'), (?, '디저트', 'FOOD')", storeId, storeId);
         Long jobId = job(AgentJobType.NEW_MENU_SUGGEST);
         internal(get(url(jobId, "/menu-suggest-context")))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.categories[*].name").value(contains("커피", "디저트")))     // 메뉴가 없는 분류도 준다
+                .andExpect(jsonPath("$.categories[*].group").value(contains("DRINK", "FOOD")))
                 .andExpect(jsonPath("$.items", hasSize(3)))
                 .andExpect(jsonPath("$.items[?(@.itemId == %d)].stock".formatted(beanId)).value(contains(1200.5)))   // 지금 추정 재고 (관리 단위)
                 .andExpect(jsonPath("$.items[?(@.itemId == %d)].stock".formatted(milkId)).value(contains(nullValue())))  // 기준점 없음 → null (0 아님)
@@ -153,7 +157,55 @@ class NewMenuSuggestFlowTest {
                 .andExpect(status().isOk());
     }
 
+    @Test
+    void 제안_저장_전에_사장님이_고른_재료를_모두_썼는지_작업_입력으로_확인한다() throws Exception {
+        Map<String, Object> input = Map.of("direction", "STOCK", "menuGroup", "DRINK", "itemIds", List.of(beanId, milkId));
+        saveSuggestion(input, "", "콜드브루", "커피", line(beanId, "원두", "20", "G"))
+                .andExpect(status().isBadRequest())
+                .andExpect(status().reason("고른 재료가 레시피에 없어요: 우유"));
+        saveSuggestion(input, "", "콜드브루 라떼", "커피", line(beanId, "원두", "20", "G"), line(null, "우유", "150", "ML"))
+                .andExpect(status().isOk());                                                    // 이름만 적어도 매장 품목으로 찾으면 쓴 것이다
+        saveSuggestion(Map.of("direction", "TREND", "menuGroup", "DRINK"), "", "카페 모카", "커피", line(beanId, "원두", "20", "G"))
+                .andExpect(status().isOk());                                                    // 고른 재료가 없으면 확인하지 않는다
+    }
+
     // ---- 화면 API ----
+
+    @Test
+    void 상세와_목록은_추천을_시작할_때_고른_방향_종류_재료_키워드를_준다() throws Exception {
+        long stock = savedSuggestion(Map.of("direction", "STOCK", "menuGroup", "DRINK", "itemIds", List.of(beanId)),
+                ",\"direction\":\"STOCK\",\"menuGroup\":\"DRINK\",\"selectedItems\":[{\"itemId\":%d,\"itemName\":\"원두\"}],\"keyword\":null".formatted(beanId),
+                "아인슈페너", "커피", line(beanId, "원두", "18", "G"));
+        user(get(base + "/new-menu-suggestions/" + stock))
+                .andExpect(jsonPath("$.direction").value("STOCK"))
+                .andExpect(jsonPath("$.menuGroup").value("DRINK"))
+                .andExpect(jsonPath("$.selectedItems[0].itemId").value(beanId))
+                .andExpect(jsonPath("$.selectedItems[0].itemName").value("원두"))
+                .andExpect(jsonPath("$.keyword").value(nullValue()));
+
+        long trend = savedSuggestion(Map.of("direction", "TREND", "menuGroup", "FOOD", "keyword", "두바이 쫀득쿠키"),
+                ",\"direction\":\"TREND\",\"menuGroup\":\"FOOD\",\"selectedItems\":[],\"keyword\":\"두바이 쫀득쿠키\"",
+                "피스타치오 쿠키", "디저트", line(beanId, "원두", "2", "G"));
+        user(get(base + "/new-menu-suggestions/" + trend))
+                .andExpect(jsonPath("$.direction").value("TREND"))
+                .andExpect(jsonPath("$.menuGroup").value("FOOD"))
+                .andExpect(jsonPath("$.selectedItems", hasSize(0)))
+                .andExpect(jsonPath("$.keyword").value("두바이 쫀득쿠키"));
+
+        long old = savedSuggestion("바닐라 라떼", "커피", line(beanId, "원두", "18", "G"));        // 칸이 없는 이전 추천
+        user(get(base + "/new-menu-suggestions/" + old))
+                .andExpect(jsonPath("$.direction").value(nullValue()))
+                .andExpect(jsonPath("$.menuGroup").value(nullValue()))
+                .andExpect(jsonPath("$.selectedItems", hasSize(0)));
+
+        user(get(base + "/new-menu-suggestions"))                                                // 최근 것부터
+                .andExpect(jsonPath("$[0].direction").value(nullValue()))
+                .andExpect(jsonPath("$[0].menuGroup").value(nullValue()))
+                .andExpect(jsonPath("$[1].direction").value("TREND"))
+                .andExpect(jsonPath("$[1].menuGroup").value("FOOD"))
+                .andExpect(jsonPath("$[2].direction").value("STOCK"))
+                .andExpect(jsonPath("$[2].menuGroup").value("DRINK"));
+    }
 
     @Test
     void 상세는_지금_단가로_원가와_추천_판매가를_계산하고_목표_원가율을_바꾸면_다시_계산한다() throws Exception {
@@ -266,20 +318,34 @@ class NewMenuSuggestFlowTest {
 
     /** Python 처럼 작업을 만들고 제안을 저장한 뒤 작업을 끝낸다 (매장당 진행 중 신메뉴 작업은 하나) */
     private long savedSuggestion(String name, String category, String... lines) throws Exception {
-        String saved = saveSuggestion(name, category, lines).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return savedSuggestion(Map.of(), "", name, category, lines);
+    }
+
+    private long savedSuggestion(Map<String, Object> jobInput, String moreEvidence, String name, String category, String... lines) throws Exception {
+        String saved = saveSuggestion(jobInput, moreEvidence, name, category, lines).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         return jsonMapper.readTree(saved).get("suggestionId").asLong();
     }
 
     private ResultActions saveSuggestion(String name, String category, String... lines) throws Exception {
-        Long jobId = job(AgentJobType.NEW_MENU_SUGGEST);
+        return saveSuggestion(Map.of(), "", name, category, lines);
+    }
+
+    /** jobInput: 작업 입력 (ai_job.request_params) · moreEvidence: 근거에 더할 칸 (",\"direction\":\"STOCK\"" 처럼 쉼표부터) */
+    private ResultActions saveSuggestion(Map<String, Object> jobInput, String moreEvidence, String name, String category, String... lines) throws Exception {
+        Long jobId = agentJobRepository.save(AgentJob.create(storeId, memberId, AgentJobType.NEW_MENU_SUGGEST, "new-menu:store:" + storeId, jobInput,
+                Instant.now().plus(Duration.ofMinutes(5)))).getId();
         String body = """
                 {"workflowKey":"new-menu:store:%d","suggestionType":"MENU","title":"신메뉴 추천: %s","summary":null,
                  "payload":{"menuName":"%s","category":"%s","lines":[%s],"description":"설명","reason":"이유","keywords":[]},
                  "evidence":{"valid":true,"lines":[],"reasons":[],"totalCost":null,"missingCosts":[],"usedItems":[],"newItems":[],
-                             "sales":null,"stock":null,"trends":null,"dataGaps":["STOCK_NOT_PROVIDED"],"baseDate":"2026-11-30","focus":null}}
-                """.formatted(storeId, name, name, category, String.join(",", lines));
+                             "sales":null,"stock":null,"trends":null,"dataGaps":["STOCK_NOT_PROVIDED"],"baseDate":"2026-11-30","focus":null%s}}
+                """.formatted(storeId, name, name, category, String.join(",", lines), moreEvidence);
         ResultActions result = internal(post(url(jobId, "/suggestions")).contentType(MediaType.APPLICATION_JSON).content(body));
+        // 저장이 바꾼 작업 엔티티를 먼저 DB 에 쓰고 캐시를 버린다. 아니면 나중에 JPA 가 진행 중 상태로 다시 덮어써
+        // 한 테스트에서 두 번째 작업을 만들 때 "진행 중 작업은 하나" 제약에 걸린다
+        entityManager.flush();
         jdbc.update("UPDATE ai_job SET status = 'SUCCEEDED', finished_at = now() WHERE ai_job_id = ?", jobId);
+        entityManager.clear();
         return result;
     }
 
