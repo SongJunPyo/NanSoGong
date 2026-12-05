@@ -34,8 +34,8 @@ test('누락 시간표를 휴무로 만들지 않고 한국 요일/휴무/자정
   assert.equal(homeOpenState({ openHours: { tue: ['09:00', '09:00'] } }, new Date('2026-12-01T00:00:00Z')).label, '영업시간 확인 필요')
 })
 
-test('지난주 하루 전체와 오늘 누적 비교는 진행 중임을 함께 안내한다', () => {
-  assert.match(homeComparisonLabel({ comparison: { from: '2026-11-24' } }), /11월 24일 하루 전체와 비교 · 오늘은 진행 중/)
+test('홈 비교 문구는 비교 날짜만 짧게 표시한다', () => {
+  assert.match(homeComparisonLabel({ comparison: { from: '2026-11-24' } }), /11월 24일 대비/)
   assert.equal(homeComparisonLabel(null), '비교 자료 미확보')
 })
 

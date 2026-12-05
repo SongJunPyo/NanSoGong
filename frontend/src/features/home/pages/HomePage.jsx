@@ -19,11 +19,10 @@ function HomeContent({ scope }) {
   const [refreshing, setRefreshing] = useState(false)
   const [refreshMessage, setRefreshMessage] = useState('')
   const home = useHome()
-  const [inventoryPage, setInventoryPage] = useState(0)
   const [receivingPage, setReceivingPage] = useState(0)
-  const briefing = useHomeBriefing({ inventoryPage, inventorySize: 5, receivingPage, receivingSize: 5 })
-  // 저장된 할 일은 조회만 하고, AI 운영 분석 버튼을 눌렀을 때 시작한다.
-  const analysis = useHomeAnalysis(briefing)
+  const briefing = useHomeBriefing({ inventoryPage: 0, inventorySize: 5, receivingPage, receivingSize: 5 })
+  // 오늘 작업이 없을 때만 서버가 시작한다. 저장된 제안은 기다리지 않고 먼저 표시한다.
+  const analysis = useHomeAnalysis(briefing, { autoStart: true })
   const canRead = Boolean(scope.memberId && scope.storeId)
   const refresh = async () => {
     if (refreshing) return
@@ -49,7 +48,7 @@ function HomeContent({ scope }) {
         <p role="status" className="sr-only">{refreshMessage}</p>
         <div className="grid min-w-0 items-start gap-4 sm:gap-5 md:grid-cols-2">
           <HomeSalesCard home={home} />
-          <div id="ai-operations" tabIndex={-1} className="min-w-0 scroll-mt-28 outline-none md:col-start-1 md:row-span-2 md:row-start-1"><HomeBriefing query={briefing} analysis={analysis} onInventoryPage={setInventoryPage} onReceivingPage={setReceivingPage} /></div>
+          <div id="ai-operations" tabIndex={-1} className="min-w-0 scroll-mt-28 outline-none md:col-start-1 md:row-span-2 md:row-start-1"><HomeBriefing query={briefing} analysis={analysis} onReceivingPage={setReceivingPage} /></div>
           <div className="min-w-0 md:col-start-2 md:row-start-2"><HomeCalendar /></div>
         </div>
       </>}

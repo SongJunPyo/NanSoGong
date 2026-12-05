@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { DropdownMenu } from 'radix-ui'
 import { ChevronDown, EllipsisVertical, Search, X } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
@@ -103,12 +103,13 @@ function groupByCategory(rows) {
 }
 
 export default function InventoryPage() {
+  const [params] = useSearchParams()
   const storeId = useStoreSelection((s) => s.storeId)
   const [showInactive, setShowInactive] = useState(false) // 사용 중지 품목 보기 (#178 정할 것 6)
   const stocks = useStockSummaries({ active: !showInactive })
   const deactivate = useDeactivateInventoryItem()
   const desktop = useIsDesktop()
-  const [tab, setTab] = useState('all')
+  const [tab, setTab] = useState(() => STOCK_TABS.find((entry) => entry.statuses?.includes(params.get('status')))?.key ?? 'all')
   const [searching, setSearching] = useState(false)
   const [query, setQuery] = useState('')
   const [closed, setClosed] = useState([]) // 접은 분류

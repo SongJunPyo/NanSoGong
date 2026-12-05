@@ -6,6 +6,7 @@ import { suggestionStatusLabel } from '../../utils/suggestion.js'
  */
 
 export const HOME_ANALYSIS_JOB_FINISHED = ['SUCCEEDED', 'FAILED', 'CANCELED', 'SUPERSEDED']
+export const HOME_PREVIEW_LIMIT = 3
 
 /** 화면이 작업 하나를 지켜보는 최대 시간. 넘으면 조회를 멈추고 '다시 확인'을 보여 준다 (매출 AI 분석과 같은 값) */
 export const HOME_ANALYSIS_JOB_WAIT_MS = 5 * 60 * 1000
@@ -161,4 +162,21 @@ export function suggestionTypes(...pages) {
 export const statusText = (status) => suggestionStatusLabel(status)
 
 /** 결과의 할 일: 서버가 URGENT 먼저 정렬해서 준다. 홈 카드에는 앞의 limit 개만 */
-export const topTasks = (result, limit) => (result?.tasks ?? []).slice(0, limit)
+export const topTasks = (result, limit = HOME_PREVIEW_LIMIT) => (result?.tasks ?? []).slice(0, limit)
+
+/** 분석을 기다리는 동안에도 서버에 저장된 실제 제안을 표시한다. 재고를 AI 제안으로 대신하지 않는다. */
+export function homePreviewTasks(result, suggestions) {
+  if (result?.tasks?.length) return topTasks(result)
+  return (suggestions?.content ?? []).filter((suggestion) => ['PURCHASE', 'COUPON', 'MENU'].includes(suggestion.suggestionType)).slice(0, HOME_PREVIEW_LIMIT).map((suggestion) => ({
+    type: suggestion.suggestionType, title: suggestion.title, urgency: suggestion.urgency,
+    suggestionId: suggestion.suggestionId, suggestionStatus: suggestion.status,
+  }))
+}
+
+/** SHORTAGE로 조회한 첫 두 이름과 서버 전체 건수만 사용한다. 초기 재고·실사 대상은 부족으로 세지 않는다. */
+export function homeShortageSummary(page) {
+  if (!page?.totalElements || !page.content?.length) return ''
+  const names = page.content.slice(0, 2).map((item) => item.name).join(', ')
+  const remaining = page.totalElements - Math.min(2, page.content.length)
+  return `${names}${remaining > 0 ? ` 외 ${remaining}개` : ''} 부족`
+}

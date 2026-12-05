@@ -57,16 +57,15 @@ test('쿠폰 생성은 AI·직접 등록 카드와 관리 탭을 제공하고 �
   } finally { cache.clear() }
 })
 
-test('헤더 날씨는 실제 예보와 상세 열기 접근성·툴팁을 제공하고 오류·로딩에도 진입을 유지한다', () => {
-  const props = { onWeatherOpen: () => {}, weather: { mock: false, forecast: { sky: 'CLEAR', precipitationType: 'NONE', temperatureC: 11, precipitationProbability: 10 } } }
+test('헤더는 동 이름·실제 예보만 표시하고 오류 시 재조회한다', () => {
+  const props = { locality: '역삼동', onRetry: () => {}, weather: { mock: false, forecast: { sky: 'CLEAR', precipitationType: 'NONE', temperatureC: 11, precipitationProbability: 10 } } }
   const html = renderToStaticMarkup(createElement(HeaderDate, props))
-  assert.match(html, /aria-label="AI 날씨 분석, 날씨 예보 맑음 11° · 강수확률 10%"/)
-  assert.match(html, /aria-haspopup="dialog" aria-expanded="false"/)
-  assert.match(html, />AI 날씨 분석<\/span>/)
+  assert.match(html, /aria-label="역삼동 날씨 예보 맑음 11° · 강수확률 10%"/)
+  assert.doesNotMatch(html, /AI 날씨 분석|aria-haspopup|<button/)
   const failed = renderToStaticMarkup(createElement(HeaderDate, { ...props, weather: null, error: '예보 조회 실패' }))
-  assert.match(failed, /aria-label="AI 날씨 분석, 날씨 확인 필요"/)
+  assert.match(failed, /aria-label="날씨 다시 조회, 예보 조회 실패"/)
   assert.doesNotMatch(failed, /11°/)
-  assert.match(renderToStaticMarkup(createElement(HeaderDate, { ...props, weather: null, pending: true })), /AI 날씨 분석, 날씨 조회 중/)
+  assert.match(renderToStaticMarkup(createElement(HeaderDate, { ...props, weather: null, pending: true })), /날씨 조회 중/)
 })
 
 test('직접 등록은 입력과 실시간 미리보기를 제공하고 실제 발행 mutation을 만들지 않는다', () => {

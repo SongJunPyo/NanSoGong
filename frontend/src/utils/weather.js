@@ -1,3 +1,11 @@
+/** 주소에 명시된 동만 표시한다. 도로명·좌표에서 행정동을 추측하거나 동·호수를 동 이름으로 쓰지 않는다. */
+export function weatherLocality(address) {
+  if (typeof address !== 'string') return null
+  const matches = [...address.matchAll(/(?:^|[\s(,])([가-힣][가-힣\d·]*동)(?=[\s),]|$)/g)]
+  const names = [...new Set(matches.map((match) => match[1]))]
+  return names.length === 1 ? names[0] : null
+}
+
 /**
  * 공통 날씨 예보 표시: WeatherResponse.forecast → 화면 표시값
  *   하늘(sky): CLEAR 맑음 · PARTLY_CLOUDY 구름 많음 · CLOUDY 흐림

@@ -4,14 +4,18 @@ import AiThinking from '@/components/common/AiThinking'
 import { Skeleton } from '@/components/ui/loading'
 import { homeTimestamp } from '@/features/home/homeModel'
 import {
-  CONFLICT_KIND_LABEL, TASK_TYPE_LABEL, URGENCY_LABEL, analysisAnnouncement, canRequestAnalysis, homeAnalysisView, jobProgressLabel,
+  CONFLICT_KIND_LABEL, HOME_PREVIEW_LIMIT, TASK_TYPE_LABEL, URGENCY_LABEL, analysisAnnouncement, canRequestAnalysis, homeAnalysisView, jobProgressLabel,
   labelOf, missingLabel, staleMessage, statusText, suggestionLink, topTasks,
 } from '@/features/home/homeAnalysisModel'
 
-const CARD_TASKS = 3
-
-export function HomeTaskRow({ task }) {
-  const to = suggestionLink(task.type, task.suggestionId)
+export function HomeTaskRow({ task, compact = false }) {
+  const to = suggestionLink(task.type, task.suggestionId) ?? (compact ? '/suggestions' : null)
+  if (compact) return <Link to={to} title={task.title} className="flex min-h-12 min-w-0 items-center gap-2 rounded-input border border-line px-3 py-2 text-label hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-woori-blue">
+    <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${task.urgency === 'URGENT' ? 'bg-danger' : 'bg-woori-blue'}`} />
+    {task.urgency === 'URGENT' && <span className="sr-only">긴급: </span>}
+    <span className="min-w-0 flex-1 truncate font-medium text-ink">{task.title}</span>
+    <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-woori-deep" />
+  </Link>
   const status = statusText(task.suggestionStatus)
   const body = <>
     <span className="flex flex-wrap items-center gap-1.5">
@@ -52,7 +56,7 @@ export default function HomeAiAnalysis({ analysis, compact = false, embedded = f
   const view = homeAnalysisView(analysis)
   const busy = Boolean(view.busy)
   const result = view.result
-  const tasks = compact ? topTasks(result, CARD_TASKS) : result?.tasks ?? []
+  const tasks = compact ? topTasks(result, HOME_PREVIEW_LIMIT) : result?.tasks ?? []
   const conflicts = result?.conflicts ?? []
   const missing = result?.missing ?? []
   const stale = staleMessage(view)

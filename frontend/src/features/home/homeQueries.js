@@ -27,6 +27,17 @@ export const homeLocalEventsKey = ({ memberId, sessionEpoch, storeId }) => ['hom
 /** 이 회원 · 세션 · 매장의 브리핑 전부 (재고 · 미입고 쪽 번호와 관계없이). AI 분석이 끝나면 다시 읽는다 */
 export const homeBriefingKey = ({ memberId, sessionEpoch, storeId }) => ['home', 'briefing', memberId, sessionEpoch, storeId]
 
+/** 홈의 부족 요약은 혼합 상태 브리핑의 한 페이지가 아닌 서버 SHORTAGE 필터·전체 건수를 사용한다. */
+export function homeShortagesQueryOptions(api, scope) {
+  return {
+    queryKey: ['home', 'shortages', scope.memberId, scope.sessionEpoch, scope.storeId],
+    queryFn: ({ signal }) => api.getStockSummaries(scope.storeId, { active: true, statuses: ['SHORTAGE'], page: 0, size: 2 }, { signal }),
+    enabled: Boolean(scope.memberId && scope.storeId),
+    retry: false,
+    staleTime: 30_000,
+  }
+}
+
 /** 홈 AI 분석 작업 하나의 진행 (GET …/agent/jobs/{jobId}). 끝나거나 조회에 실패하면 더 묻지 않는다 */
 export function homeAnalysisJobQueryOptions(api, scope, jobId, finished) {
   const { memberId, sessionEpoch, storeId } = scope

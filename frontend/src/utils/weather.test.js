@@ -1,6 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { weatherNow, weatherSummary, weatherView, weeklyWeatherDays } from './weather.js'
+import { weatherLocality, weatherNow, weatherSummary, weatherView, weeklyWeatherDays } from './weather.js'
+
+test('주소에 있는 동만 표시하고 도로명·동호수·모호한 동은 추측하지 않는다', () => {
+  assert.equal(weatherLocality('서울특별시 강남구 테헤란로 1 (역삼동)'), '역삼동')
+  assert.equal(weatherLocality('서울특별시 강남구 역삼1동 123-45'), '역삼1동')
+  assert.equal(weatherLocality('서울특별시 강남구 테헤란로 1 101동 201호'), null)
+  assert.equal(weatherLocality('서울특별시 강동구 강동대로 1'), null)
+  assert.equal(weatherLocality('역삼동, 삼성동'), null)
+  assert.equal(weatherLocality(null), null)
+})
 
 const f = (over) => ({ forecastAt: '2026-11-30T15:00:00+09:00', temperatureC: 7.6, sky: 'CLEAR', precipitationType: 'NONE', precipitationProbability: 10, ...over })
 

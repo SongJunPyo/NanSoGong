@@ -1,31 +1,30 @@
 import { useRef, useState } from 'react'
 import { Dialog } from 'radix-ui'
-import { ChartNoAxesCombined, Sparkles, X } from 'lucide-react'
+import { Sparkles, X } from 'lucide-react'
 import HomeAiAnalysis, { HomeTaskRow } from './HomeAiAnalysis'
-import { canRequestAnalysis, homeAnalysisView, topTasks } from '@/features/home/homeAnalysisModel'
+import { canRequestAnalysis, homeAnalysisView, homePreviewTasks } from '@/features/home/homeAnalysisModel'
 
-/** 저장된 할 일은 먼저 보여 주고, 분석 요청과 전체 결과는 버튼으로 연다. */
-export default function HomeAiPreview({ analysis, suggestionTypes, children }) {
+/** 저장된 할 일·제안은 한 줄씩 먼저 표시하고 근거는 상세에서 확인한다. */
+export default function HomeAiPreview({ analysis, suggestionTypes, suggestions, suggestionsPending, suggestionsError, onRetrySuggestions }) {
   const [open, setOpen] = useState(false)
   const triggerRef = useRef(null)
   const view = homeAnalysisView(analysis)
-  const tasks = topTasks(view.result, 3)
+  const tasks = homePreviewTasks(view.result, suggestions)
   const showAnalysis = () => {
     setOpen(true)
     if (canRequestAnalysis(view)) analysis.request(view.refresh)
   }
 
   return <>
-    {tasks.length > 0 ? <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-caption font-bold text-ink-sub">처리할 일</h3>
-        {view.stale && <span className="text-[11px] text-ink-sub">이전 분석 기준</span>}
-      </div>
-      <ul aria-label="먼저 처리할 일" className="flex flex-col gap-2">{tasks.map((task, index) => <li key={index}><HomeTaskRow task={task} /></li>)}</ul>
-    </div> : children}
-    <div className="flex items-center gap-3 rounded-card bg-woori-tint p-4">
-      <ChartNoAxesCombined size={22} aria-hidden="true" className="hidden shrink-0 text-woori-blue sm:block" />
-      <p className="min-w-0 flex-1 text-caption font-bold leading-relaxed text-ink">{view.busy ? 'AI가 매장 운영을 분석하고 있어요.' : '매출·재고·발주를 분석해 확인할 일을 정리해 드려요.'}</p>
+    {tasks.length > 0 && <ul aria-label="먼저 처리할 일" className="flex min-w-0 flex-col gap-2">{tasks.map((task, index) => <li key={index} className="min-w-0"><HomeTaskRow task={task} compact /></li>)}</ul>}
+    {view.stale && tasks.length > 0 && <p role="status" className="text-caption text-warning">이전 분석 결과입니다.</p>}
+    {view.kind === 'error' && <p role="alert" className="text-caption text-danger">{view.message}<button type="button" onClick={analysis.retry} className="ml-2 min-h-11 font-bold underline">다시 조회</button></p>}
+    {suggestionsError && <p role="alert" className="text-caption text-danger">{suggestionsError}<button type="button" onClick={onRetrySuggestions} className="ml-2 min-h-11 font-bold underline">제안 다시 조회</button></p>}
+    {!tasks.length && (view.busy || view.kind === 'loading' || suggestionsPending) && <p role="status" className="text-label text-ink-sub">운영 제안을 준비하고 있습니다.</p>}
+    {!view.busy && view.failure && <p role="alert" className="text-caption text-danger">{view.failure}</p>}
+    {!view.busy && view.lost && <p role="alert" className="text-caption text-danger">{view.lost}<button type="button" onClick={analysis.recheck} className="ml-2 min-h-11 font-bold underline">다시 확인</button></p>}
+    {!tasks.length && !view.busy && !view.failure && !view.lost && view.kind !== 'loading' && view.kind !== 'error' && !suggestionsPending && !suggestionsError && <p className="text-label text-ink-sub">아직 등록된 운영 제안이 없습니다.</p>}
+    <div className="flex items-center justify-end rounded-input bg-woori-tint p-2">
       <button ref={triggerRef} type="button" onClick={showAnalysis} disabled={view.kind === 'loading'} aria-haspopup="dialog" className="assistant-action inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-white px-3 py-2 text-[11px] font-bold text-woori-deep shadow-sm transition-shadow hover:shadow-md focus-visible:outline-2 focus-visible:outline-woori-blue disabled:opacity-50 sm:text-[12px]"><Sparkles size={15} aria-hidden="true" />AI 운영 분석</button>
     </div>
     <Dialog.Root open={open} onOpenChange={setOpen}>

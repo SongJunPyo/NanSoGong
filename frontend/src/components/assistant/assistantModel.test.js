@@ -12,10 +12,10 @@ test('홈 최초 안내와 다른 화면 최초 진입의 접힘을 구분한다
   assert.equal(initialAssistantState({ pathname: '/finance', key: 'sales' }).isBubbleOpen, false)
 })
 
-test('여섯 기능 선택 → 목적지 안내 → 닫기: AI 실행 없이 정확한 탭과 영역으로 이동한다', () => {
+test('날씨 분석을 제외한 기능 선택 → 목적지 안내 → 닫기', () => {
   assert.deepEqual(AI_FEATURES.map((feature) => feature.to), [
     '/orders/recommendation', '/menu/recommendations#ai-menu-recommendations',
-    '/finance#ai-sales-analysis', '/#ai-operations', '/benefits#ai-benefit-recommendations', '/#ai-weather-analysis',
+    '/finance#ai-sales-analysis', '/#ai-operations', '/benefits#ai-benefit-recommendations',
   ])
   for (const feature of AI_FEATURES) {
     const selected = assistantReducer(home(), { type: 'SELECT', featureId: feature.id })
@@ -66,7 +66,8 @@ test('탭 별칭과 구체적인 혜택 경로를 우선하며 잘못된 기능 
     assert.equal(assistantFeatureForPath(path)?.id, id)
   }
   assert.equal(assistantFeatureForPath('/settings'), undefined)
-  assert.equal(assistantFeatureForPath('/weather')?.id, 'WEATHER')
+  assert.equal(assistantFeatureForPath('/weather'), undefined)
+  assert.equal(assistantReducer(home(), { type: 'SELECT', featureId: 'WEATHER' }).pendingGuidedFeature, null)
   const state = home()
   assert.equal(assistantReducer(state, { type: 'SELECT', featureId: 'UNKNOWN' }), state)
 })

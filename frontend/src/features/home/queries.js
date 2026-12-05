@@ -4,7 +4,8 @@ import { useStoreSelection } from '@/store/useStoreSelection'
 import { useAuthStore } from '@/store/useAuthStore'
 import * as api from '@/api/home'
 import { getStore } from '@/api/store'
-import { homeQueryOptions, homeCalendarQueryOptions, homeLocalEventsKey, homeBriefingKey, homeAnalysisJobQueryOptions, homeSuggestionsQueryOptions, withStartedAnalysis } from './homeQueries'
+import { inventoryApi } from '@/api/inventory'
+import { homeQueryOptions, homeCalendarQueryOptions, homeLocalEventsKey, homeBriefingKey, homeAnalysisJobQueryOptions, homeSuggestionsQueryOptions, homeShortagesQueryOptions, withStartedAnalysis } from './homeQueries'
 import { HOME_ANALYSIS_JOB_FINISHED, HOME_ANALYSIS_JOB_WAIT_MS, HOME_ANALYSIS_PENDING_WAIT_MS, nextWatchedJobId, staleRunningJob } from './homeAnalysisModel'
 
 export function useHomeScope() {
@@ -18,6 +19,7 @@ export const useHome = () => useQuery(homeQueryOptions(api, useHomeScope(), 'ove
 export const useHomeBriefing = (params) => useQuery(homeQueryOptions(api, useHomeScope(), 'briefing', params))
 export const useHomeCalendar = (params) => useQuery(homeCalendarQueryOptions(api, useHomeScope(), params))
 export const useHomeStore = () => useQuery(homeQueryOptions({ getStore }, useHomeScope(), 'store'))
+export const useHomeShortages = () => useQuery(homeShortagesQueryOptions(inventoryApi, useHomeScope()))
 
 export const useHomeSuggestions = (page) => useQuery(homeSuggestionsQueryOptions(api, useHomeScope(), page))
 
