@@ -46,7 +46,7 @@ function Price({ detail }) {
  * 추천 메뉴 바로 추가 (UF-16 4단계): 이름 · 카테고리 · 판매가 · 레시피를 확인 · 보완하고 '메뉴 추가하기'. 승인 대기 없음.
  * 새 재료는 재고 품목을 먼저 등록하고 고른다. 같은 추천으로 다시 누르면 서버가 처음 만든 메뉴를 돌려준다.
  */
-function AddForm({ detail, categories }) {
+export function AddForm({ detail, categories }) {
   const navigate = useNavigate()
   const action = useMenuActions()
   const [draft, setDraft] = useState(() => suggestionDraft(detail, categories))
@@ -54,6 +54,7 @@ function AddForm({ detail, categories }) {
   const [confirmed, setConfirmed] = useState(false)
   const [error, setError] = useState('')
   const lock = useRef(false)
+  const hasNewItems = detail.lines.some((line) => line.reason === 'NEW_ITEM')
   const set = (key, value) => setDraft((current) => ({ ...current, [key]: value }))
   const category = categoryOf(categories, draft.category)
   const add = async () => {
@@ -72,7 +73,9 @@ function AddForm({ detail, categories }) {
   return (
     <div className="flex flex-col gap-4 border-t border-line pt-4">
       <h3 className="text-body font-bold text-ink">메뉴로 추가하기</h3>
-      <p className="text-caption text-ink-sub">추천 내용을 확인하고 필요한 부분만 고쳐 주세요. 앱 메뉴에 바로 등록되고, POS 판매는 따로 시작해야 해요.</p>
+      {hasNewItems && <p role="note" className="rounded-input border border-warning/30 bg-warning-bg px-3 py-3 text-caption leading-relaxed text-amber-900">
+        매장에 없는 새 재료예요. <Link to="/inventory/items/new/edit" className="font-bold underline underline-offset-2">재고에서 품목을 먼저 등록</Link>해 주세요. 등록된 품목만 레시피에 저장할 수 있어요.
+      </p>}
       <MenuTextField label="메뉴명 *" value={draft.name} maxLength={100} onChange={(event) => set('name', event.target.value)} />
       <div className="grid grid-cols-2 gap-3">
         <MenuSelect label="카테고리 *" value={category?.name ?? draft.category} onChange={(event) => set('category', event.target.value)}>
@@ -87,50 +90,37 @@ function AddForm({ detail, categories }) {
       <RecipeEditor rows={rows} onChange={(next) => { setRows(next); setConfirmed(false) }} />
       <label className="flex min-h-11 items-start gap-2 rounded-input border border-line p-3 text-caption text-ink"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} className="mt-0.5 accent-woori-deep" /><span>재료 · 사용량 · 단위를 확인했어요. 이 레시피로 메뉴를 추가합니다.</span></label>
       {error && <p role="alert" className="rounded-input bg-danger-bg p-3 text-label text-danger">{error}</p>}
-      <ButtonLoading loading={action.isPending} loadingText="추가하는 중..." onClick={add}>메뉴 추가하기</ButtonLoading>
+      <ButtonLoading full={false} className="h-9! self-end px-3! text-[12px]!" loading={action.isPending} loadingText="추가하는 중..." onClick={add}>메뉴 추가하기</ButtonLoading>
     </div>
   )
 }
 
 /** 추천 한 건 상세 (UF-16 3단계): 근거 · 레시피 초안 · 원가 · 메뉴 추가하기 */
 export default function MenuSuggestionDetail({ suggestionId }) {
+  const navigate = useNavigate()
   const detail = useNewMenuSuggestion(suggestionId)
   const categories = useMenuCategories()
-  const [recipeOpen, setRecipeOpen] = useState(false)
-  const [highlightNewItems, setHighlightNewItems] = useState(false)
-  const newItemsRef = useRef(null)
   if (detail.error || categories.error) return <p role="alert" className="text-label text-danger">{(detail.error ?? categories.error).message}</p>
   if (!detail.data || !categories.data) return <p role="status" className="py-6 text-center text-label text-ink-sub">추천을 불러오고 있어요…</p>
   const data = detail.data
   const hasNewItems = data.lines.some((line) => line.reason === 'NEW_ITEM')
-  const newItemsId = `menu-new-ingredients-${suggestionId}`
-  const reviewRecipe = () => {
-    if (hasNewItems) {
-      setRecipeOpen(false)
-      setHighlightNewItems(true)
-      newItemsRef.current?.focus({ preventScroll: true })
-      newItemsRef.current?.scrollIntoView({ block: 'nearest' })
-      return
-    }
-    setRecipeOpen(!recipeOpen)
-  }
+  const reviewRecipe = () => navigate('/menu/new/edit?suggestionId=' + suggestionId)
   return (
     <div className="flex flex-col gap-4 bg-surface-muted/40 pb-4">
       <div className="flex flex-wrap items-center gap-2"><h2 className="text-h2 font-bold text-ink">{data.menuName}</h2>{data.category && <Pill tone="gray">{data.category}</Pill>}{data.addedMenuId && <Pill tone="ok">메뉴 추가됨</Pill>}</div>
       <Evidence detail={data} />
       <Price detail={data} />
-      <Section title="레시피 초안">
+      <details className="rounded-card border border-line bg-white p-3"><summary className="cursor-pointer text-label font-bold text-ink">레시피 초안</summary><div className="mt-3">
         <ul className="flex flex-col gap-2">{data.lines.map((line, index) => <li key={index} className="flex flex-wrap items-center gap-2 text-label text-ink"><span>{line.itemName} <strong className="num">{Number(line.quantity).toLocaleString('ko-KR', { maximumFractionDigits: 3 })}{unitLabel(line.unit)}</strong></span>{line.reason === 'NEW_ITEM' && <Pill tone="amber">NEW</Pill>}</li>)}</ul>
         {data.description && <p className="whitespace-pre-line text-caption leading-relaxed text-ink-sub">{data.description}</p>}
-      </Section>
-      {hasNewItems && <div ref={newItemsRef} id={newItemsId} tabIndex={-1} role="note" className={`rounded-xl border bg-warning-bg px-3 py-3 text-caption leading-relaxed text-amber-900 transition-shadow focus:outline-none ${highlightNewItems ? 'border-warning ring-2 ring-warning/60 ring-offset-2' : 'border-warning/20'}`}>
+      </div></details>
+      {hasNewItems && <div role="note" className="rounded-xl border border-warning/30 bg-warning-bg px-3 py-3 text-caption leading-relaxed text-amber-900">
         매장에 없는 새 재료예요. <Link to="/inventory/items/new/edit" className="rounded-sm font-bold underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-warning">재고에서 품목을 먼저 등록</Link>해 주세요.
       </div>}
       {data.addedMenuId
         ? <div className="flex flex-col gap-2 border-t border-line pt-4"><p className="text-label text-ink">이 추천으로 이미 메뉴를 추가했어요.</p><Link to={'/menu/recommendations/added?menuId=' + data.addedMenuId} className="text-label font-bold text-woori-deep underline">추가한 메뉴 보기</Link></div>
         : <>
-          <button type="button" aria-expanded={recipeOpen && !hasNewItems} aria-describedby={hasNewItems ? newItemsId : undefined} aria-controls={`menu-recipe-review-${suggestionId}`} onClick={reviewRecipe} className="inline-flex min-h-9 items-center justify-center self-start rounded-lg bg-woori-deep px-4 text-caption font-bold text-white transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">레시피 확인</button>
-          <div id={`menu-recipe-review-${suggestionId}`} hidden={!recipeOpen || hasNewItems} className="rounded-card border border-line bg-white p-4"><AddForm key={data.suggestionId} detail={data} categories={categories.data} /></div>
+          <button type="button" onClick={reviewRecipe} className="inline-flex min-h-9 items-center justify-center self-start rounded-lg bg-woori-deep px-4 text-caption font-bold text-white transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">레시피 확인</button>
         </>}
     </div>
   )

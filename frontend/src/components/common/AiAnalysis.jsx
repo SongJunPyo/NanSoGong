@@ -3,7 +3,7 @@ import { AgentSteps } from '@/components/ui/agent-steps'
 import AiThinking from '@/components/common/AiThinking'
 
 /**
- * AI 분석 진행 표시 — 홈 날씨 분석(WeatherAnalysis)과 같은 모양: 생각 중 표시 + 'n / 4 단계' + 진행 막대 + 단계 목록
+ * AI 분석 진행 표시: 생각 중 표시 + 단계 + 진행 막대 + 단계 목록
  *   단계를 하나씩 끝내고 모두 끝나면 onDone() 을 한 번 부른다. 결과는 부른 쪽이 그린다
  *   TODO 실제 서비스: 서버가 주는 진행 단계 상태로 바꾼다 (목업은 타이머로 진행)
  * @param title  '메뉴를 분석하고 있어요' 처럼 지금 하는 일

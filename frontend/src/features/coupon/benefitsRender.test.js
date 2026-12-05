@@ -11,7 +11,7 @@ import { initialCouponDraft, createCouponPreview, couponPreviewKey, couponExpiry
 import { promotionsQueryOptions, promotionPerformanceQueryOptions } from './coupon-read-queries.js'
 import { todayDateKey } from '../../utils/format.js'
 
-let server, Hub, HeaderDate, WeatherAnalysis, Composer, ContentFields, Management, ComparisonChart, SuggestCard, CreatePage, ManagementActions, RecommendationResult, couponApi, authInitial, storeInitial, previousAuth, previousStore
+let server, Hub, HeaderDate, Composer, ContentFields, Management, ComparisonChart, SuggestCard, CreatePage, ManagementActions, RecommendationResult, couponApi, authInitial, storeInitial, previousAuth, previousStore
 const scope = { memberId: 996, sessionEpoch: 2, storeId: 995 }
 const menuKey = ['menu', scope.memberId, scope.sessionEpoch, scope.storeId, 'list']
 const suggestionsKey = ['coupon', 'agent', scope.memberId, scope.sessionEpoch, scope.storeId, 'suggestions', 'open']
@@ -20,7 +20,6 @@ before(async () => {
   server = await createServer({ configFile: false, root, plugins: [react()], resolve: { alias: { '@': `${root}/src` } }, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
   ;({ default: Hub } = await server.ssrLoadModule('/src/features/coupon/pages/PromotionHubPage.jsx'))
   ;({ default: HeaderDate } = await server.ssrLoadModule('/src/components/common/HeaderDate.jsx'))
-  ;({ default: WeatherAnalysis } = await server.ssrLoadModule('/src/features/weather/components/WeatherAnalysis.jsx'))
   ;({ CouponComposer: Composer } = await server.ssrLoadModule('/src/features/coupon/pages/CouponCreatePage.jsx'))
   ;({ default: ContentFields } = await server.ssrLoadModule('/src/features/coupon/components/CouponContentFields.jsx'))
   ;({ default: Management } = await server.ssrLoadModule('/src/features/coupon/pages/PromotionPerformancePage.jsx'))
@@ -103,17 +102,6 @@ test('공통 헤더는 긴 매장명·제목과 시연 날씨·알림·설정을
     assert.match(html, /aria-label="설정"/)
   } finally { cache.clear() }
 })
-
-test('날씨 수요 타이머 진행은 실제 AI 분석으로 표시하지 않고 시연임을 안내한다', () => {
-  const cache = client()
-  try {
-    const html = render(WeatherAnalysis, cache)
-    assert.match(html, /날씨별 수요·운영 제안은 시연 예시예요/)
-    assert.match(html, /실제 AI 분석 결과가 아니에요/)
-    assert.doesNotMatch(html, /AI가 수요를 분석하고 있어요|분석을 마쳤어요/)
-  } finally { cache.clear() }
-})
-
 
 test('AI 쿠폰 추천은 작업 중에도 같은 버튼명과 진행 팝업 진입을 유지한다', () => {
   const html = renderToStaticMarkup(createElement(SuggestCard, { suggest: { running: true, job: { status: 'RUNNING', currentStep: 'generate_condition' }, start: () => {} } }))
