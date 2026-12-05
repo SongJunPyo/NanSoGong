@@ -1,0 +1,10 @@
+{
+  "commandId": "7b1e4c2a-9d3f-4e8b-a6c1-2f5d8e9a0b14",
+  "page": {
+    "url": "https://saebyeok-mall.example.com/cart",
+    "title": "장바구니 - 새벽곳간",
+    "text": "- banner:\n  - link \"새벽곳간 홈\" [ref=e1]\n  - searchbox \"검색어를 입력해주세요\" [ref=e2]\n  - button \"검색\" [ref=e3]\n  - navigation \"내 메뉴\":\n    - link \"[이름]님\" [ref=e4]\n    - link \"장바구니\" [ref=e5]\n- main:\n  - heading \"장바구니\" [level=1]\n  - region \"상온 상품\":\n    - checkbox \"하우스 블렌드 원두 1kg 선택\" [checked] [ref=e20]\n    - text \"하우스 블렌드 원두 1kg · 홀빈\"\n    - group \"수량\":\n      - button \"수량내리기\" [ref=e21]\n      - text \"2\"\n      - button \"수량올리기\" [ref=e22]\n    - text \"50,000원\"\n    - button \"하우스 블렌드 원두 1kg 삭제\" [ref=e23]\n  - heading \"배송지\" [level=3]\n  - text \"[주소]\"\n  - button \"배송지 변경\" [ref=e30]\n  - complementary \"결제 정보\":\n    - text \"상품금액 50,000원\"\n    - text \"배송비 0원\"\n    - button \"50,000원 주문하기\" [ref=e40]"
+  },
+  "steps": { "used": 7, "limit": 60, "secondsLeft": 241 },
+  "finished": false
+}
