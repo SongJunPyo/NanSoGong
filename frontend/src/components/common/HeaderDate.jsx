@@ -27,7 +27,7 @@ function HeaderWeather({ weather, pending, error, onRetry, onOpen, open }) {
     const Icon = pending ? LoaderCircle : error || !w ? CloudOff : icon.icon
     const label = pending ? '날씨 조회 중' : error || !w ? '날씨 확인 필요' : `${w.mock ? '시연 날씨' : '날씨 예보'} ${w.label} ${w.temp}${w.rain !== null ? ` · 강수확률 ${w.rain}%` : ''}`
     return <button type="button" onClick={onOpen} aria-label={`AI 날씨 분석, ${label}`} aria-haspopup="dialog" aria-expanded={open}
-      className="group relative inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg px-1 text-[12px] font-medium whitespace-nowrap text-ink-sub hover:bg-white/80 focus-visible:outline-2 focus-visible:outline-woori-blue sm:text-label">
+      className="assistant-action group relative inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg px-1 text-[12px] font-medium whitespace-nowrap text-ink-sub hover:bg-white/80 focus-visible:outline-2 focus-visible:outline-woori-blue sm:text-label">
       <Icon size={15} aria-hidden="true" className={`${pending ? 'animate-spin' : 'transition-transform duration-150 group-hover:scale-115 group-focus-visible:scale-115'} ${error || !w ? 'text-ink-sub' : icon.color}`} />
       <span className="num" aria-hidden="true">{pending ? '조회 중' : error || !w ? '날씨' : w.temp}</span>
       {w?.mock && !error && <span aria-hidden="true" className="rounded bg-surface-muted px-1 text-[10px] font-bold text-ink-mute">시연</span>}

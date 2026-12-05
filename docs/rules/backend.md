@@ -352,6 +352,21 @@ public class InventoryItemNotFoundException extends BusinessException {
 - coverage는 `{actualDays,receivedActualDays,forecastDays,completeForecastDays,expectedMenus,availableForecastFrom,availableForecastTo}`다. availableForecastFrom/To는 일부 메뉴라도 있는 날짜의 최솟값/최댓값이며 사이 날짜가 모두 확보됐다는 뜻은 아니다.
 - limitations는 GROSS_CURRENT_PRICE_ESTIMATE·AGGREGATE_UNCERTAINTY_NOT_AVAILABLE·LATEST_RUN_STATUS_NOT_AVAILABLE·ACTUAL_SALES_NOT_FULLY_RECEIVED·NO_ON_SALE_MENUS·EARLIER_DATA_INCLUDED·MIXED_DATA_AS_OF·FORECAST_NOT_FULLY_AVAILABLE 중 해당 항목이다. 하한·상한 필드는 제공하지 않는다.
 
+## 쿠폰 수정 · 취소
+
+기준 경로는 `/api/stores/{storeId}/coupons/{couponId}`다. 모든 메서드는 매장 소유권을 먼저 확인한다.
+
+| API | 요청 · 응답 |
+|---|---|
+| `GET /management` | `{coupon: CouponResponse, conditions, history: CouponResponse[]}`. 선택 버전부터 원 쿠폰까지 이력을 제공한다 |
+| `POST /revisions` | 필수 `Idempotency-Key`(1~100자), `{condition: CouponConditionRequest, expectedRevision, reason?}`. 최종 확인 후 현재 조건을 검증하고 새 승인·쿠폰·POS 반영 실행을 원자적으로 저장한다. 새 버전은 201이며 응답은 management와 같은 모양이다. 같은 키·본문 재전송은 200과 같은 결과, 다른 본문은 409다 |
+| `POST /cancellations` | 최종 확인한 쿠폰을 STOPPED로 바꾸고 승인 이력을 남긴다. 응답은 CouponResponse다. 반복 취소는 같은 결과이며 승인 이력을 추가하지 않는다 |
+
+- 관리 상태는 ACTIVE·STOPPED·REPLACED이며 POS 반영 상태와 구분한다. 수정 결과는 새 couponId·증가한 revision·parentCouponId를 갖는다. 다른 매장 403, 없는 쿠폰 404, 종료·취소·대체된 쿠폰 수정이나 버전 불일치는 409, 조건 검증 실패는 422 + validation이다.
+- 수정·취소와 AI 승인은 같은 매장 잠금으로 검증·저장을 직렬화한다. 쿠폰 행 잠금은 수정·취소와 새 POS 적용을 직렬화한다. 이미 잡은 POS 적용의 후속 사용 기록은 취소 뒤에도 원 쿠폰에 보존한다.
+- 수정 후 POS 잔여 한도는 이전 버전의 사용·예약을 포함한다. 집계 범위와 되돌림 기준은 [POS 플러그인 계약](../../contracts/pos-plugin/README.md#post-apipos-plugincouponsapplicable)을 따른다.
+- 새 마이그레이션 `V202612042038`을 포함해 배포한다. 머지 전에는 독립 테스트 DB에서만 적용하며 공용 DB·실행 중 앱에는 먼저 적용하지 않는다.
+
 ## 쿠폰 사용 현황 · 성과 조회
 
 모든 경로의 기준은 `/api/stores/{storeId}/coupons`다. `CouponPerformanceService`는 매장 소유권을 먼저 확인하고 쿠폰 · 사용 · 비교 수치를 한 REPEATABLE_READ 트랜잭션에서 조회한다. 연동별 수집 상태(`collection(s)`)는 그 트랜잭션이 끝난 뒤 연동마다 따로 조회한다 (#420). 집계 · 수집 신뢰 범위 · 비교 기간의 업무 기준은 [쿠폰 업무 규칙](domain.md#쿠폰)을 따른다.

@@ -35,7 +35,7 @@ function StoreHeaderWeather({ ready }) {
       : !query.isPending && !weather?.forecast ? '날씨 예보를 확인하지 못했어요.' : null
 
   return <>
-    <HeaderDate weather={weather} pending={ready && (query.isPending || (query.isFetching && Boolean(error)))} error={error} onRetry={ready ? () => query.refetch() : undefined} onWeatherOpen={ready ? openWeather : undefined} weatherOpen={open} />
+    <span id="ai-weather-analysis" tabIndex={-1} className="scroll-mt-4 rounded-lg outline-none"><HeaderDate weather={weather} pending={ready && (query.isPending || (query.isFetching && Boolean(error)))} error={error} onRetry={ready ? () => query.refetch() : undefined} onWeatherOpen={ready ? openWeather : undefined} weatherOpen={open} /></span>
     <Sheet open={open} onOpenChange={changeOpen} title="AI 날씨 분석" description="매장 주소 기준 · 기상청 예보와 날씨별 수요 참고">
       {open && <>
         {error && <div role="alert" className="mb-3 rounded-input bg-surface-muted p-3 text-caption text-ink-sub">{error}<button type="button" onClick={() => query.refetch()} disabled={query.isFetching} className="ml-2 min-h-11 cursor-pointer font-bold text-woori-deep disabled:opacity-50">{query.isFetching ? '조회 중…' : '날씨 다시 조회'}</button></div>}

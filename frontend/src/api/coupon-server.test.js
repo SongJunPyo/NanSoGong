@@ -155,3 +155,18 @@ test('화면 이동 시 요청을 취소하고 새로고침은 현재 매장·�
     assert.equal(cache.getQueryState(foreign).isInvalidated, false)
   } finally { unsubscribe(); cache.clear() }
 })
+
+test('실제 쿠폰 관리 조회·새 버전 저장·취소는 대상 ID와 중복 요청 키를 그대로 전달한다', async () => {
+  const calls = []
+  const api = createCouponApi(async (path, options) => { calls.push({ path, options }); return {} })
+  const body = { condition: { name: '변경 쿠폰' }, expectedRevision: 2, reason: '할인 변경' }
+  await api.getManagement(11, 44)
+  await api.reviseCoupon(11, 44, body, 'request-44')
+  await api.cancelCoupon(11, 44)
+  assert.equal(calls[0].path, '/stores/11/coupons/44/management')
+  assert.equal(calls[1].path, '/stores/11/coupons/44/revisions')
+  assert.equal(calls[1].options.headers['Idempotency-Key'], 'request-44')
+  assert.deepEqual(JSON.parse(calls[1].options.body), body)
+  assert.equal(calls[2].path, '/stores/11/coupons/44/cancellations')
+  assert.equal(calls[2].options.method, 'POST')
+})

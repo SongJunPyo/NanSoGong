@@ -5,6 +5,20 @@ export const EVENT_DURATIONS = {
   LONG: { label: '장기', description: '8일 이상' },
 }
 
+export const CALENDAR_CATEGORIES = [
+  { key: 'EVENT', label: '행사', color: 'bg-[#C49A57]', tint: 'bg-[#C49A57]/10', text: 'text-[#384959]' },
+  { key: 'RESERVATION', label: '예약', color: 'bg-[#729BC8]', tint: 'bg-[#729BC8]/12', text: 'text-[#384959]' },
+  { key: 'DELIVERY', label: '입고', color: 'bg-[#7FA891]', tint: 'bg-[#7FA891]/12', text: 'text-[#384959]' },
+]
+
+/** 직접 등록은 선택한 종류로 구분한다. 공휴일·기타 운영 일정은 행사색으로 표시한다. */
+export function calendarCategory(event) {
+  if (event.type === 'DELIVERY' || event.kind === '입고 예정') return 'DELIVERY'
+  if (event.type === 'RESERVATION' || event.kind === '예약' || event.kind === '단체 주문'
+      || event.type === 'CUSTOM' && /^(예약|단체 주문)(?: ·|$)/u.test(event.description ?? '')) return 'RESERVATION'
+  return 'EVENT'
+}
+
 export function eventDuration(event) {
   const days = (Date.parse(`${event.endDate ?? event.startDate}T00:00:00Z`) - Date.parse(`${event.startDate}T00:00:00Z`)) / 86400000 + 1
   return days <= 1 ? 'DAY' : days <= 7 ? 'SHORT' : 'LONG'

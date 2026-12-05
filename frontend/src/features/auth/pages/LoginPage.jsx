@@ -8,6 +8,7 @@ import { useAuthStore } from '@/store/useAuthStore'
 import { loginDestination } from '@/utils/auth'
 import { useSignupStore } from '@/store/useSignupStore'
 import { useSessionRestore } from '@/hooks/useSessionRestore'
+import SessionLoading from '@/components/auth/SessionLoading'
 
 export default function LoginPage() {
   const location = useLocation()
@@ -31,9 +32,9 @@ export default function LoginPage() {
     setErrors(next)
     if (!Object.keys(next).length) login.submit({ loginId: loginId.trim(), password, rememberMe })
   }
+  if (!restoration.ready && !restoration.error) return <SessionLoading />
   return (
     <AuthLayout title="로그인" description="사장님의 매장 운영을 이어서 확인하세요.">
-      {!restoration.ready && !restoration.error && <p role="status" className="text-caption text-ink-sub">이전 로그인 상태를 확인하고 있어요.</p>}
       {restoration.error && <div><p role="alert" className="text-caption text-danger">{restoration.error.message}</p><button type="button" onClick={restoration.retry} className="min-h-10 text-label text-woori-deep">다시 연결하기</button></div>}
       {location.state?.passwordReset && <p role="status" className="text-label text-success">비밀번호를 변경했어요. 새 비밀번호로 로그인해 주세요.</p>}
       <form noValidate onSubmit={submit} className="space-y-4">

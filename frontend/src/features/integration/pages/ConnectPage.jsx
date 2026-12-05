@@ -12,7 +12,7 @@ export default function ConnectPage() {
         <HeadRow title="POS" size="text-base">
           <Pill tone="ok">연결됨</Pill>
         </HeadRow>
-        <Pills items={['판매·메뉴', '할인·취소·환불', '프로모션 등록', '프로모션 사용 내역']} />
+        <Pills items={['판매·메뉴', '할인·취소·환불', '쿠폰 등록', '쿠폰 사용 내역']} />
       </Card>
       <Card>
         <HeadRow title="식자재 발주 서비스" size="text-base">

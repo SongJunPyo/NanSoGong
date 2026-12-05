@@ -10,7 +10,7 @@ import {
 
 const CARD_TASKS = 3
 
-function TaskRow({ task }) {
+export function HomeTaskRow({ task }) {
   const to = suggestionLink(task.type, task.suggestionId)
   const status = statusText(task.suggestionStatus)
   const body = <>
@@ -48,7 +48,7 @@ function ConflictRow({ conflict, types }) {
  * compact: 홈 카드 (요약 · 할 일 3개 · 충돌 수), 아니면 전체보기 (할 일 · 충돌 · 부족한 자료 전부).
  * 제안은 검토 화면으로 이동만 하고 발주 · 쿠폰을 실행하지 않는다.
  */
-export default function HomeAiAnalysis({ analysis, compact = false, suggestionTypes }) {
+export default function HomeAiAnalysis({ analysis, compact = false, embedded = false, suggestionTypes }) {
   const view = homeAnalysisView(analysis)
   const busy = Boolean(view.busy)
   const result = view.result
@@ -57,14 +57,14 @@ export default function HomeAiAnalysis({ analysis, compact = false, suggestionTy
   const missing = result?.missing ?? []
   const stale = staleMessage(view)
 
-  return <section aria-labelledby={compact ? 'home-ai-title' : 'home-ai-full-title'} aria-busy={busy} className="flex flex-col gap-3 rounded-card bg-woori-tint/40 p-3">
-    <div className="flex flex-wrap items-center gap-2">
+  return <section aria-labelledby={embedded ? undefined : compact ? 'home-ai-title' : 'home-ai-full-title'} aria-label={embedded ? 'AI 운영 분석 결과' : undefined} aria-busy={busy} className={embedded ? 'flex min-w-0 flex-col gap-4' : 'flex min-w-0 flex-col gap-3 rounded-card border border-woori-blue/30 bg-woori-tint p-3 sm:p-4'}>
+    {!embedded && <div className="flex flex-wrap items-center gap-2">
       <Sparkles size={16} aria-hidden="true" className="text-woori-deep" />
-      <h3 id={compact ? 'home-ai-title' : 'home-ai-full-title'} className="text-label font-bold text-ink">AI 운영 분석</h3>
+      <h3 id={compact ? 'home-ai-title' : 'home-ai-full-title'} className="text-[16px] font-bold text-woori-deep">AI 운영 분석</h3>
       {busy ? <span className="rounded-md bg-woori-tint px-2 py-0.5 text-[12px] font-bold text-woori-deep">분석 중</span>
         : stale ? <span className="rounded-md bg-warning-bg px-2 py-0.5 text-[12px] font-bold text-warning">오래된 분석</span>
           : view.kind === 'result' && <span className="rounded-md bg-woori-tint px-2 py-0.5 text-[12px] font-bold text-woori-deep">오늘 분석</span>}
-    </div>
+    </div>}
 
     {view.kind === 'loading' && <div role="status" aria-label="AI 운영 분석을 불러오는 중이에요"><Skeleton className="h-16 w-full" /></div>}
     {view.kind === 'error' && <div role="alert" className="flex flex-wrap items-center gap-2 text-caption text-danger"><span>{view.message}</span>
@@ -88,7 +88,7 @@ export default function HomeAiAnalysis({ analysis, compact = false, suggestionTy
         </ul>
         {tasks.length > 0 && <div className="flex flex-col gap-2">
           <h4 className="text-caption font-bold text-ink-sub">처리할 일 {result.tasks.length}건</h4>
-          <ul aria-label="처리할 일" className="flex flex-col gap-2">{tasks.map((task, index) => <li key={index}><TaskRow task={task} /></li>)}</ul>
+          <ul aria-label="처리할 일" className="flex flex-col gap-2">{tasks.map((task, index) => <li key={index}><HomeTaskRow task={task} /></li>)}</ul>
         </div>}
         {compact ? conflicts.length > 0 && <p className="text-caption font-bold text-warning">제안 충돌 {conflicts.length}건 · 전체 보기에서 확인해 주세요.</p>
           : conflicts.length > 0 && <div className="flex flex-col gap-2">

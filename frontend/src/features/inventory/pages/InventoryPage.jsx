@@ -352,7 +352,7 @@ function ItemCard({ row, onDeactivate, onOrder, inactive }) {
   const reason = row.status === 'SHORTAGE' && hasBar ? '' : reasonText(row)
 
   return (
-    <div className="relative flex flex-col gap-3 rounded-card border border-line bg-white p-4">
+    <div className="relative flex flex-col gap-3 rounded-card border border-line/60 bg-surface-muted p-4 sm:p-5">
       {/* ① 무엇 · 상태 */}
       <div className="flex items-center gap-2">
         <span aria-hidden="true" className="text-[18px] leading-none">

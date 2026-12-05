@@ -12,6 +12,7 @@ import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import MenuTabs from '@/features/menu/components/MenuTabs'
 import MenuViewControl from '@/features/menu/components/MenuViewControl'
+import MenuImproveSection from '@/features/menu/components/MenuImproveSection'
 import { MenuSelect, MenuTextField } from '@/features/menu/components/MenuFields'
 
 const dot = (date) => date ? date.slice(5).replace('-', '.') : '—'
@@ -66,6 +67,7 @@ function MenuAnalysisContent() {
   return (
     <Screen title="메뉴" back={false} tab wide compact>
       <MenuTabs />
+      <div className="rounded-card border border-woori-blue/20 bg-woori-tint p-4 sm:p-5"><MenuImproveSection /></div>
       <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-h2 font-bold text-ink">메뉴 분석</h2><p className="mt-1 text-label text-ink-sub">잘 팔리는 메뉴와 개선이 필요한 메뉴를 비교해요.</p></div><button type="button" disabled={refreshing} aria-busy={refreshing} onClick={refresh} className="inline-flex min-h-11 items-center gap-2 rounded-input border border-line px-3 text-label font-bold text-woori-deep focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue disabled:opacity-70"><RefreshCw size={15} aria-hidden="true" className={refreshing ? 'animate-spin' : ''} />{refreshing ? '새로고침 중…' : '새로고침'}</button></div>
       <Card tone="line" gap="gap-4" pad="p-4 sm:p-5">
         <div className="flex flex-wrap items-end justify-between gap-3"><div className="w-full max-w-xs"><MenuViewControl label="메뉴 분석 분류" value={group} onChange={(value) => { setGroup(value); setExpanded(false) }} items={GROUPS} /></div><div className="w-full sm:w-48"><MenuSelect label="분석 기간" value={period} onChange={(event) => selectPeriod(event.target.value)}><option value="7">최근 7일</option><option value="14">최근 14일</option><option value="28">최근 28일</option><option value="custom">기간 직접 지정</option></MenuSelect></div></div>
