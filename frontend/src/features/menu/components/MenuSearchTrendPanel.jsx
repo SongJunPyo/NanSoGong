@@ -4,12 +4,15 @@ import { fetchedAtText, NAVER_DATALAB_TREND_URL } from '../menuModel'
 import { twoWeekTrends } from '../menuRecommendationModel'
 
 /** 실제로 받은 날짜만 그린다. 빠진 날짜의 빈 막대는 0이 아니라 자료 없음이다. */
-export default function MenuSearchTrendPanel({ keywords }) {
-  const query = useMenuSearchTrends(keywords)
-  const rows = twoWeekTrends(query.data, query.data?.startDate)
+export default function MenuSearchTrendPanel({ keywords, menuName }) {
+  const names = (keywords ?? []).map((name) => name.trim()).filter(Boolean)
+  const normalize = (name) => (name ?? '').replace(/\s+/g, '').toLowerCase()
+  const keyword = names.find((name) => normalize(name) === normalize(menuName)) ?? names[0]
+  const query = useMenuSearchTrends(keyword ? [keyword] : [])
+  const rows = twoWeekTrends(query.data, query.data?.startDate).filter((row) => row.keyword === keyword)
   return <section className="flex flex-col gap-3 rounded-card border border-line bg-white p-4">
     <h3 className="text-label font-bold text-ink">네이버 검색 트렌드 · 최근 2주</h3>
-    {!keywords?.length ? <p className="text-caption text-ink-sub">이 추천에 저장된 검색어가 없어요.</p>
+    {!keyword ? <p className="text-caption text-ink-sub">이 추천에 저장된 검색어가 없어요.</p>
       : query.isPending ? <p role="status" className="text-caption text-ink-sub">최근 검색 관심도를 불러오고 있어요…</p>
         : query.error ? <div role="alert" className="text-caption text-danger">{query.error.message}<button type="button" onClick={() => query.refetch()} className="ml-2 min-h-11 font-bold text-woori-deep underline">다시 조회</button></div>
           : <>

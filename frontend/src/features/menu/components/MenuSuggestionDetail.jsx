@@ -24,7 +24,7 @@ function Evidence({ detail }) {
       <h3 className="text-label font-bold text-ink">AI 추천 이유</h3>
       <p className="text-label leading-relaxed text-ink">{detail.reason || '저장된 추천 이유가 없어요.'}</p>
     </section>
-    {recommendationMode(detail) !== 'STOCK' && <MenuSearchTrendPanel keywords={detail.keywords} />}
+    {recommendationMode(detail) !== 'STOCK' && <MenuSearchTrendPanel keywords={detail.keywords} menuName={detail.menuName} />}
   </>
 }
 
