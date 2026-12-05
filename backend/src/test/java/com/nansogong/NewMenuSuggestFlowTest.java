@@ -99,9 +99,12 @@ class NewMenuSuggestFlowTest {
     void 맥락에는_판매_중지_메뉴와_재고_수량과_부족한_자료_코드가_들어간다() throws Exception {
         inventoryStockService.setInitialStock(memberId, storeId, beanId,
                 new InventoryStockCountRequest(new BigDecimal("1200.5"), OffsetDateTime.now().minusHours(1), null));
+        jdbc.update("INSERT INTO menu_category (store_id, name, menu_group) VALUES (?, '커피', 'DRINK'), (?, '디저트', 'FOOD')", storeId, storeId);
         Long jobId = job(AgentJobType.NEW_MENU_SUGGEST);
         internal(get(url(jobId, "/menu-suggest-context")))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.categories[*].name").value(contains("커피", "디저트")))     // 메뉴가 없는 분류도 준다
+                .andExpect(jsonPath("$.categories[*].group").value(contains("DRINK", "FOOD")))
                 .andExpect(jsonPath("$.items", hasSize(3)))
                 .andExpect(jsonPath("$.items[?(@.itemId == %d)].stock".formatted(beanId)).value(contains(1200.5)))   // 지금 추정 재고 (관리 단위)
                 .andExpect(jsonPath("$.items[?(@.itemId == %d)].stock".formatted(milkId)).value(contains(nullValue())))  // 기준점 없음 → null (0 아님)

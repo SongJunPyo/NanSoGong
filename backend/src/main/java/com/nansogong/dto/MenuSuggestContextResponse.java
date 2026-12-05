@@ -2,6 +2,7 @@ package com.nansogong.dto;
 
 import com.nansogong.model.ItemCostSource;
 import com.nansogong.model.ItemUnit;
+import com.nansogong.model.MenuGroup;
 import com.nansogong.model.MenuSaleStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 
@@ -15,16 +16,22 @@ import java.util.List;
  *
  * @param items    사용 중 품목과 현재 단가 (레시피 초안 맥락과 같은 칸) + 지금 추정 재고
  * @param menus    모든 기본 메뉴. 판매 중지 · 삭제 메뉴도 넣는다 (같은 이름을 다시 추천하지 않게)
- * @param sales    어제까지 최근 28일과 그 앞 28일의 인기 · 부진 메뉴. 받은 날이 하나도 없으면 null
+ * @param categories 매장의 모든 메뉴 분류와 음료 · 푸드 구분 (메뉴가 없는 분류도). AI 가 고른 메뉴 종류에 맞는 분류를 고르게
+ * @param sales   어제까지 최근 28일과 그 앞 28일의 인기 · 부진 메뉴. 받은 날이 하나도 없으면 null
  * @param dataGaps 부족한 자료 코드: SALES_NOT_RECEIVED · SALES_PARTIAL · MISSING_UNIT_COST · STOCK_NOT_PROVIDED
  *                 (STOCK_NOT_PROVIDED 는 사용 중 품목의 stock 이 모두 null 일 때만 온다. 일부만 null 이면 Python 이 품목별로 "재고 모름" 을 표시한다, #234)
  */
 public record MenuSuggestContextResponse(
         List<Item> items,
         List<Menu> menus,
+        List<Category> categories,
         Sales sales,
         List<String> dataGaps
 ) {
+    /** group: DRINK(음료) · FOOD(푸드) */
+    @Schema(name = "MenuSuggestContextCategory")
+    public record Category(String name, MenuGroup group) {}
+
     /**
      * stock: 지금 추정 재고 (관리 단위, InventoryStockService.currentStocks). 기준점(초기 재고 · 실사)이 없으면 null (0 이 아니다).
      * 장부가 실제보다 많이 빠졌으면 음수일 수 있다 (재고 화면의 확인 필요)

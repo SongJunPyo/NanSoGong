@@ -18,6 +18,7 @@ from app.models.new_menu import (
     NewMenuDraft,
     SalesMenu,
     SalesSummary,
+    SuggestCategory,
     SuggestItem,
     SuggestMenu,
     TrendRequest,
@@ -69,8 +70,18 @@ def test_context_response_fields_are_all_known_to_python():
     assert set(example["sales"]) <= json_names(SalesSummary)
     for sales_menu in example["sales"]["popular"] + example["sales"]["poor"]:
         assert set(sales_menu) <= json_names(SalesMenu)
+    for category in example["categories"]:
+        assert set(category) == json_names(SuggestCategory)
     # 판매 중지 메뉴도 읽는다 (같은 이름을 다시 추천하지 않게)
     assert [m.sale_status for m in context.menus] == ["ON_SALE", "INACTIVE"]
+    assert [(c.name, c.group) for c in context.categories] == [("커피", "DRINK"), ("음료", "DRINK"), ("디저트", "FOOD")]
+
+
+def test_context_without_categories_is_readable():
+    # 이 칸을 넣기 전의 Spring 응답 · 체크포인트도 읽는다
+    example = {k: v for k, v in load("context.response.json").items() if k != "categories"}
+
+    assert MenuSuggestContext.model_validate(example).categories == []
 
 
 def test_sales_and_data_gaps_go_back_out_unchanged():

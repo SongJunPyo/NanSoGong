@@ -12,6 +12,7 @@ import com.nansogong.dto.RecipeDraftValidateRequest;
 import com.nansogong.dto.RecipeDraftValidateResponse;
 import com.nansogong.model.ItemCostSource;
 import com.nansogong.model.ItemUnit;
+import com.nansogong.model.MenuGroup;
 import com.nansogong.model.MenuSaleStatus;
 import com.nansogong.model.MenuSuggestDirection;
 import com.nansogong.model.RecipeAppliesTo;
@@ -57,6 +58,7 @@ class NewMenuContractTest {
         MenuSuggestContextResponse parsed = objectMapper.readValue(json, MenuSuggestContextResponse.class);
         assertSameShape("context", objectMapper.readTree(json), objectMapper.valueToTree(parsed));
         assertThat(parsed.menus().get(1).saleStatus()).isEqualTo(MenuSaleStatus.INACTIVE);   // 판매 중지 메뉴도 들어 있다
+        assertThat(parsed.categories()).extracting(MenuSuggestContextResponse.Category::group).contains(MenuGroup.DRINK, MenuGroup.FOOD);
         assertThat(parsed.items().get(0).unitCost()).isNull();                               // 모르는 단가는 null (0 아님)
         assertThat(parsed.items().get(0).stock()).isNull();                                  // 기준점 없는 재고는 null (0 아님)
         assertThat(parsed.items().get(2).stock()).isEqualByComparingTo("1200.5");
@@ -68,6 +70,7 @@ class NewMenuContractTest {
                 List.of(new MenuSuggestContextResponse.Item(1L, "원두", ItemUnit.G, new BigDecimal("25"), ItemCostSource.MANUAL, null)),
                 List.of(new MenuSuggestContextResponse.Menu(10L, "카페라떼", "커피", new BigDecimal("4500"), MenuSaleStatus.ON_SALE, false,
                         List.of(new RecipeContextResponse.Line(1L, "원두", ItemUnit.G, new BigDecimal("18"), RecipeAppliesTo.ALL)))),
+                List.of(new MenuSuggestContextResponse.Category("커피", MenuGroup.DRINK)),
                 new MenuSuggestContextResponse.Sales(LocalDate.of(2026, 11, 2), LocalDate.of(2026, 11, 29), LocalDate.of(2026, 10, 5),
                         LocalDate.of(2026, 11, 1), true, true,
                         List.of(new MenuSuggestContextResponse.SalesMenu(10L, "카페라떼", "커피", 320L, new BigDecimal("12.5"))), List.of()),

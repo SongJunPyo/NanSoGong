@@ -165,7 +165,7 @@ public class MenuSuggestService {
 
     // ---- 내부 API (Python) ----
 
-    /** 맥락: 사용 중 품목(단가 · 지금 재고) · 모든 기본 메뉴와 지금 레시피 · 최근 28일 판매 분석 · 부족한 자료 코드 */
+    /** 맥락: 사용 중 품목(단가 · 지금 재고) · 모든 기본 메뉴와 지금 레시피 · 메뉴 분류(음료 · 푸드) · 최근 28일 판매 분석 · 부족한 자료 코드 */
     @Transactional(readOnly = true)
     public MenuSuggestContextResponse context(Long memberId, Long storeId) {
         storeService.checkOwner(memberId, storeId);
@@ -194,6 +194,10 @@ public class MenuSuggestService {
                                 .toList()))
                 .toList();
 
+        List<MenuSuggestContextResponse.Category> categories = categoryRepository.findByStoreIdOrderByIdAsc(storeId).stream()
+                .map(c -> new MenuSuggestContextResponse.Category(c.getName(), c.getGroup()))
+                .toList();
+
         List<String> gaps = new ArrayList<>();
         MenuSuggestContextResponse.Sales sales = sales(memberId, storeId, gaps);
         if (items.stream().anyMatch(i -> i.unitCost() == null)) {
@@ -202,7 +206,7 @@ public class MenuSuggestService {
         if (items.stream().allMatch(i -> i.stock() == null)) {
             gaps.add("STOCK_NOT_PROVIDED");   // 재고 기준점이 있는 품목이 하나도 없다. 일부만 없으면 Python 이 품목별로 "재고 모름" 을 표시한다 (#234)
         }
-        return new MenuSuggestContextResponse(items, menuRows, sales, gaps);
+        return new MenuSuggestContextResponse(items, menuRows, categories, sales, gaps);
     }
 
     /** 어제까지 최근 28일 vs 그 앞 28일 (메뉴 분석 #116 재사용). 받은 날이 없으면 null */
