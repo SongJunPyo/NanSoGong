@@ -397,7 +397,7 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
    - `partnerMalls` = 설정 `app.purchase.partner-malls` 순서대로 `{ mallKey, name, supplierId }`. 주 거래처와 `mall_key` 가 같은 쇼핑몰은 뺀다. `supplierId` = 그 `mall_key` 를 가진 이 매장 거래처, 없으면 null ([거래처 · 품목 구매 설정](#거래처--품목-구매-설정) 11).
    - 거래처가 없거나 `MANUAL` 로 바뀌었으면 409. 품목의 주 거래처가 작업을 시작한 거래처가 아니게 됐거나 품목이 사용 중지됐으면 409 (다시 발주 신청한다). 여러 품목을 담은 예전 작업도 409.
 4. **상품 확인** `POST /internal/ai-jobs/{jobId}/purchase-lookups` (`LOOKUP_PRODUCT` · `SEARCH_PRODUCTS`, `PurchaseProductLookupService`): Spring 이 쇼핑몰의 주문 방식대로 조회하고 [실행기 결과 모양](../../contracts/executor/README.md#결과)으로 동기 응답한다. 조회 실패도 200 + 상태다.
-   - 쇼핑몰: `supplierId` · `mallKey` 가 둘 다 없거나 주 거래처 번호면 주 거래처, 맥락의 제휴몰이면 그 쇼핑몰 (등록한 제휴몰은 `supplierId`, 아니면 `mallKey`). 둘 다 보냈거나 맥락에 없는 쇼핑몰이면 400.
+   - 쇼핑몰: `supplierId` · `mallKey` 가 둘 다 없거나 주 거래처 번호면 주 거래처, 맥락의 제휴몰이면 그 쇼핑몰 (등록한 제휴몰은 `supplierId`, 아니면 `mallKey`. 등록한 제휴몰을 `mallKey` 로 가리켜도 받는다: 작업 도중 등록될 수 있다). 조회 기록은 제휴몰이면 등록 여부와 관계없이 `mallKey` 로 남긴다. 둘 다 보냈거나 맥락에 없는 쇼핑몰이면 400.
    - `BROWSER`(제휴몰 포함): 목업 쇼핑몰(`SHOP_BASE_URL`, `…/shop/v1`)을 Spring 이 직접 조회한다. 🚨 가정: 실행기 명령 전달 방식이 미정이라 그 전까지 임시로 쓴다 ([architecture.md 미정 사항](architecture.md#미정-사항)). 🚨 한계: 쇼핑몰마다 주소를 따로 두지 않아 모든 쇼핑몰이 같은 목업 상품을 본다. 주소가 비면 `LOOKUP_ERROR`.
    - `API`: 거래처 서버 상품 목록(`/supplier/v1/products`)에서 `sku` 로 찾는다. 옵션이 없는 상품이라 `options: []`, 판매자 = 응답의 거래처 이름, 도착 예정일 = 오늘(한국) + 상품 `leadTimeDays`. 검색은 이름에 검색어가 들어간 상품 (띄어쓰기 · 대소문자 무시). 🚨 한계: 거래처 서버 주소가 하나(`SUPPLIER_BASE_URL`)이고 거래처 행과 거래처 서버를 잇는 연동(`integration_id`)을 아직 보지 않아, 매장의 `API` 거래처는 모두 같은 상품 목록을 본다. 주문 보내기([발주 실행](#발주-실행))도 같은 서버로 보낸다. 연동으로 잇는 것은 #388.
    - 응답 → 결과: 200 성공 (품절도 성공 + `inStock: false`, 이때 도착 예정일은 null) · 401 `NEEDS_AUTH`(`AUTH_REQUIRED` · `SESSION_EXPIRED`) · 상품 하나 404 `FAILED` · `PRODUCT_NOT_FOUND` · 그 밖 · 시간 초과(연결 3초 · 응답 10초) · 필수 칸 없음 · 요청과 다른 `productId` `FAILED` · `LOOKUP_ERROR`. `commandId` 는 Spring 이 만든다. 시각은 초 단위.
@@ -408,7 +408,7 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
    | 코드 | 어디 | 언제 |
    |---|---|---|
    | `ITEM_NOT_IN_JOB` | 전체 | 계획 품목이 작업 품목이 아님 |
-   | `SUPPLIER_MISMATCH` | 전체 | `designated.supplierId` 가 작업의 주 거래처가 아님, 또는 후보의 쇼핑몰이 주 거래처 · 맥락의 제휴몰이 아님 (등록한 제휴몰을 `mallKey` 로 가리켜도) |
+   | `SUPPLIER_MISMATCH` | 전체 | `designated.supplierId` 가 작업의 주 거래처가 아님, 또는 후보의 쇼핑몰이 주 거래처 · 맥락의 제휴몰이 아님 (제휴몰은 `supplierId` · `mallKey` 어느 쪽으로 가리켜도 같은 쇼핑몰) |
    | `TOO_MANY_CANDIDATES` | 전체 | 후보가 2개보다 많음 |
    | `NO_NEED` | 전체 | 필요량이 null · 0 |
    | `ALTERNATIVE_UNCONFIRMED` | 전체 | `designated.outcome` 이 후보를 만들 수 없는 결과 (`DESIGNATED_URL_ONLY` · `UNIT_UNKNOWN` · `OPTION_UNKNOWN` · `PRODUCT_DATA_INVALID`, 단골 가게 `MANUAL_SUPPLIER` 는 #423 전까지) |

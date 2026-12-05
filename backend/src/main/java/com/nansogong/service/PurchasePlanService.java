@@ -80,7 +80,7 @@ public class PurchasePlanService {
 
     /**
      * 상품 확인 (쇼핑몰의 주문 방식대로 조회 → 실행기 결과 모양). 트랜잭션 없이 외부 호출을 한다.
-     * 쇼핑몰: supplierId · mallKey 가 둘 다 없거나 주 거래처 번호면 주 거래처, 맥락의 제휴몰이면 그 쇼핑몰 (등록한 거래처는 supplierId, 아니면 mallKey).
+     * 쇼핑몰: supplierId · mallKey 가 둘 다 없거나 주 거래처 번호면 주 거래처, 맥락의 제휴몰이면 그 쇼핑몰 (등록한 제휴몰은 supplierId · mallKey 어느 쪽이든).
      * 둘 다 있거나 맥락에 없는 쇼핑몰이면 400
      */
     public PurchaseLookupResponse lookup(Long jobId, Long storeId, Long supplierId, PurchaseLookupRequest request) {
@@ -92,13 +92,12 @@ public class PurchasePlanService {
             return purchaseProductLookupService.lookup(jobId, storeId, PurchaseProductLookupService.shopKey(supplierId, null),
                     main.orderChannel(), request);
         }
-        PurchaseContextResponse.PartnerMall mall = partnerMalls(storeId, main).stream()
-                .filter(m -> request.supplierId() != null ? request.supplierId().equals(m.supplierId())
-                        : request.mallKey().equals(m.mallKey()) && m.supplierId() == null)
-                .findFirst()
-                .orElseThrow(() -> bad("이 발주 추천에서 조회할 수 있는 쇼핑몰이 아니에요 (거래처로 등록한 제휴몰은 supplierId 로 보내 주세요)"));
-        // 제휴몰은 쇼핑몰이다: 거래처로 등록했어도 mall_key 가 있는 거래처는 BROWSER 뿐이다 (PurchaseSupplierService.checkMallKey)
-        return purchaseProductLookupService.lookup(jobId, storeId, PurchaseProductLookupService.shopKey(mall.supplierId(), mall.mallKey()),
+        // 등록한 제휴몰을 mallKey 로 가리켜도 받는다: 작업을 시작한 뒤 그 제휴몰이 거래처로 등록될 수 있다 (승인이 DISCOVERED 거래처를 만든다)
+        PurchaseContextResponse.PartnerMall mall = PurchasePlanValidator.partnerOf(partnerMalls(storeId, main), request.supplierId(), request.mallKey())
+                .orElseThrow(() -> bad("이 발주 추천에서 조회할 수 있는 쇼핑몰이 아니에요"));
+        // 제휴몰은 쇼핑몰이다: 거래처로 등록했어도 mall_key 가 있는 거래처는 BROWSER 뿐이다 (PurchaseSupplierService.checkMallKey).
+        // 조회 기록은 등록 여부와 관계없이 mallKey 로 남긴다 (검증의 PurchasePlanValidator.Inputs.shopOf 와 같은 키)
+        return purchaseProductLookupService.lookup(jobId, storeId, PurchaseProductLookupService.shopKey(null, mall.mallKey()),
                 PurchaseOrderChannel.BROWSER, request);
     }
 

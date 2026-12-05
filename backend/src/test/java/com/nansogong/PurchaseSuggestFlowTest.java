@@ -298,7 +298,31 @@ class PurchaseSuggestFlowTest {
     }
 
     @Test
-    void 조회할_쇼핑몰은_주_거래처와_맥락의_제휴몰뿐이고_등록한_제휴몰은_거래처_번호로_가리킨다() throws Exception {
+    void 작업_도중_제휴몰이_거래처로_등록돼도_mallKey_로_조회한_후보를_검증_저장한다() throws Exception {
+        // 예) 여러 품목을 발주 신청 → 먼저 나온 추천안에서 제휴몰 후보를 승인(DISCOVERED 거래처 생성) → 아직 돌던 다른 품목 작업
+        MALL.on("/shop/v1/products/P-1002", 200, """
+                {"productId":"P-1002","name":"우유 1L x 10개","sellerName":"가나다 유업","options":[{"optionId":"OPT-DEFAULT","optionName":"기본"}],
+                 "packQty":10000,"packUnit":"ml","price":26000,"shippingFee":0,"expectedDeliveryDate":null,"inStock":false}""");
+        MALL.on("/shop/v1/products/B-3101", 200, """
+                {"productId":"B-3101","name":"냉장 우유 1L x 10개 (새벽)","sellerName":"새벽곳간","options":[{"optionId":"OPT-B","optionName":"기본"}],
+                 "packQty":10000,"packUnit":"ml","price":25000,"shippingFee":3000,"expectedDeliveryDate":"%s","inStock":true}""".formatted(TODAY.plusDays(1)));
+        long job = startFor(milkId);
+        lookup(job, "P-1002").andExpect(jsonPath("$.data.inStock").value(false));
+        String mallAt = finishedAt(lookupAt(job, null, "saebyeok", "B-3101"));   // 시작할 때는 등록 안 된 제휴몰
+
+        purchaseSupplierRepository.saveAndFlush(PurchaseSupplier.register(storeId, "새벽곳간", PurchaseOrderChannel.BROWSER, null, 1, "saebyeok"));
+        // 등록 전에 mallKey 로 남긴 조회 기록 · mallKey 후보 그대로 검증 · 저장한다
+        String partner = candidate(null, "\"saebyeok\"", "B-3101", "냉장 우유 1L x 10개 (새벽)", "OPT-B", "새벽곳간", 10, "10000", 25000, 3000,
+                TODAY.plusDays(1), mallAt, "OUT_OF_STOCK", "250000", "253000");
+        validate(job, plan("OUT_OF_STOCK", "P-1002", partner)).andExpect(jsonPath("$.valid").value(true))
+                .andExpect(jsonPath("$.issues.length()").value(0));
+        long suggestion = savedId(save(job, payload("OUT_OF_STOCK", "P-1002", partner)));
+        user(get("/api/stores/" + storeId + "/agent/suggestions/" + suggestion)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.candidates[0].mallKey").value("saebyeok"));
+    }
+
+    @Test
+    void 조회할_쇼핑몰은_주_거래처와_맥락의_제휴몰뿐이고_등록한_제휴몰은_번호와_키_어느_쪽으로도_가리킨다() throws Exception {
         long job = startFor(milkId);
         lookupAt(job, null, "saebyeok", "P-1002").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SUCCEEDED"));
         lookupAt(job, null, "unknown-mall", "P-1002").andExpect(status().isBadRequest());
@@ -306,13 +330,13 @@ class PurchaseSuggestFlowTest {
         lookupAt(job, coupangId, "saebyeok", "P-1002").andExpect(status().isBadRequest());     // 둘 다 보냄
         lookupAt(job, coupangId, null, "P-1002").andExpect(status().isOk());                   // 주 거래처 번호 = 주 거래처
 
-        // 새벽곳간을 거래처로 등록하면 맥락에 그 번호가 붙고, 조회는 그 번호로 한다
+        // 새벽곳간을 거래처로 등록하면 맥락에 그 번호가 붙는다. 조회는 그 번호로도, 쇼핑몰 키로도 할 수 있다 (같은 쇼핑몰)
         Long saebyeokId = purchaseSupplierRepository.saveAndFlush(PurchaseSupplier.register(storeId, "새벽곳간", PurchaseOrderChannel.BROWSER,
                 null, 1, "saebyeok")).getId();
         internal(get("/internal/ai-jobs/" + job + "/purchase-context"))
                 .andExpect(jsonPath("$.partnerMalls[0].supplierId").value(saebyeokId));
         lookupAt(job, saebyeokId, null, "P-1002").andExpect(status().isOk());
-        lookupAt(job, null, "saebyeok", "P-1002").andExpect(status().isBadRequest());
+        lookupAt(job, null, "saebyeok", "P-1002").andExpect(status().isOk());
 
         // 주 거래처가 그 제휴몰이면 맥락의 제휴몰에서 뺀다
         jdbc.update("UPDATE supplier SET mall_key = 'hanbaguni' WHERE supplier_id = ?", coupangId);

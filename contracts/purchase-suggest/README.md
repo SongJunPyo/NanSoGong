@@ -42,7 +42,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
 
 1. Python 이 `purchase-context` 로 주 거래처 · 제휴 쇼핑몰 · 품목 필요량 · 구매 설정을 읽는다. 필요량(`needQty`)이 null · 0 이면 계획을 보내지 않고 `NO_PLAN` 으로 끝낸다.
 2. 지정 상품(`purchaseConfig.productRef`)을 주 거래처에서 `LOOKUP_PRODUCT` 로 확인한다 (`supplierId` · `mallKey` 는 null). 지정 상품이 없으면 `designated.outcome` = `NO_DESIGNATED_PRODUCT` 로 대안을 찾는다.
-3. 쓸 수 있으면(`OK`) 후보는 지정 상품 하나다. 확인된 사유가 있으면 같은 쇼핑몰에서 먼저, 모자라면 맥락의 `partnerMalls` 에서 대안을 찾아 최대 2개를 후보로 한다 (아래 [대안 후보를 고르는 방법](#대안-후보를-고르는-방법-python)).
+3. 쓸 수 있으면(`OK`) 후보는 지정 상품 하나다. 확인된 사유가 있으면 주 거래처와 맥락의 `partnerMalls` 에서 모두 대안을 찾아 총비용이 싼 최대 2개를 후보로 한다 (아래 [대안 후보를 고르는 방법](#대안-후보를-고르는-방법-python)).
 4. 검색 결과(`ProductSummary`)에는 도착 예정일 · 포장 · 옵션이 없다. 고른 후보는 **그 쇼핑몰에서 `LOOKUP_PRODUCT` 로 다시 조회**하고, 계획에는 그 조회 결과의 값을 쓴다.
 5. 계획을 `purchase-plans/validate` 로 검증한다. 지정 상품 후보가 가격 기준 초과 · 도착 늦음으로 떨어지면 그것도 확인된 사유다 ([검증에서 떨어진 뒤](#검증에서-떨어진-뒤-python)).
 6. 통과한 후보만 `PENDING` 제안으로 저장한다. 통과한 후보가 없으면 저장하지 않는다 (승인할 수 없다).
@@ -63,7 +63,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
 2. LLM(선택기)이 후보의 상품명을 보고 이 품목으로 쓸 수 있는 상품을 고른다 (프롬프트 `ai/app/prompts/purchase-pick.md`, 출력 `CandidatePick` = 상품 번호 목록). LLM 에는 품목명 · 대체 허용 조건 · 후보의 상품 번호 · 상품명만 보내고 **가격 · 배송비 · 수량 · 가격 기준 · 판매자는 보내지 않는다** (판매자는 개인 실명일 수 있다). 후보는 보여 줄 수 있는 것 중 앞에서 **20개까지만** 보여 준다 (상품 번호에 줄바꿈 · `|` 가 있으면 보여 주지 않는다). 상품명은 쇼핑몰에서 온 글이라 한 줄 · 200자로 정리해 넣고, 그 안의 지시문은 따르지 않게 한다.
 3. LLM 답은 믿지 않는다: 검색 결과에 없는 번호 · 글자가 아닌 값 · 중복은 버리고, 쇼핑몰당 **최대 3개**만 `LOOKUP_PRODUCT` 로 다시 조회한다. LLM 이 형식에 맞지 않게 답하면 그 쇼핑몰에서는 찾지 못한 것으로 본다 (작업은 계속한다).
 4. 다시 조회한 후보 중 쓸 수 있는 것을 **배송비를 포함한 총비용(`qty` × `price` + `shippingFee`)** 순으로 코드가 고른다 ([도메인 규칙 발주 · 구매](../../docs/rules/domain.md#발주--구매) 4). 쓸 수 있는 것 = 재고 있음 · 단위를 바꿀 수 있음 · 옵션이 없거나 하나뿐 · 도착 예정일이 `neededBy` 이내 · 관리 단위 1당 가격이 `maxUnitPrice` 이하 (모르는 기준은 보지 않는다. Spring 검증이 같은 것을 다시 본다). 구매 설정의 `optionId` 는 지정 상품 것이라 대안에는 쓰지 않는다.
-5. 같은 쇼핑몰(주 거래처)에서 먼저 찾고, 2개가 안 되면 맥락의 `partnerMalls` 를 앞에서부터 같은 방법으로 찾는다 (요청에 등록한 제휴몰은 `supplierId`, 아니면 `mallKey`). 후보는 모두 합쳐 총비용이 싼 순서로 **최대 2개**다 (같으면 같은 쇼핑몰이 앞).
+5. 주 거래처와 맥락의 `partnerMalls`(앞에서부터 3곳까지)를 **항상 모두** 같은 방법으로 찾는다 (요청에 등록한 제휴몰은 `supplierId`, 아니면 `mallKey`). 후보는 모두 합쳐 총비용이 싼 순서로 **최대 2개**다 (같으면 주 거래처가 앞). 나머지 쓸 수 있는 것은 예비로 두었다가 검증에서 후보가 떨어지면 채운다.
 6. 어느 쇼핑몰에서든 후보를 조회하다 로그인 필요 · 조회 오류가 나면 작업을 멈춘다 (다음 쇼핑몰로 넘어가지 않는다). 후보가 그사이 품절 · 없어졌으면 그 후보만 건너뛴다.
 
 - `purchase-lookups` 는 Spring 이 조회를 마치고 결과를 돌려준다 (동기). 조회 실패 · 시간 초과(연결 3초 · 응답 10초)도 200 + `FAILED` · `LOOKUP_ERROR` 로 준다. `commandId` 는 Spring 이 만든다. Python 은 조회 · 검색 응답을 **60초**까지 기다린다 (넘으면 조회 중단이 아니라 통신 오류로 보고 같은 조회를 다시 보낸다). 🚨 실행기 전달 방식이 정해지면 Spring 의 대기 시간도 이 안에 들어야 한다.
@@ -97,7 +97,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
 ## 조회 요청 `lookup.request.json` · `search.request.json`
 
 - `supplierId` 와 `mallKey` 중 **하나만** 넣거나 둘 다 `null` 이다. 둘 다 `null` 이거나 `supplierId` 가 주 거래처면 주 거래처다.
-- 등록한 거래처(주 거래처 · 거래처로 등록한 제휴몰)는 `supplierId`, 거래처로 등록하지 않은 제휴몰은 `mallKey` 로 가리킨다. 맥락에 없는 쇼핑몰 · 둘 다 보냄은 400 이다.
+- 등록한 거래처(주 거래처 · 거래처로 등록한 제휴몰)는 `supplierId`, 거래처로 등록하지 않은 제휴몰은 `mallKey` 로 가리킨다. 등록한 제휴몰을 `mallKey` 로 가리켜도 같은 쇼핑몰로 받는다 (작업 도중 그 제휴몰이 거래처로 등록될 수 있다). 맥락에 없는 쇼핑몰 · 둘 다 보냄은 400 이다.
 - Spring 은 조회 결과를 쇼핑몰별로 남긴다 (Redis `purchase:lookup:{jobId}:{supplier:번호 | mall:키}:{productId}`). 그래서 다른 쇼핑몰에서 조회한 상품을 후보로 내면 `PRODUCT_MISMATCH` 다.
 
 ## 계획 `validate.request.json`
@@ -112,7 +112,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
 
 | 키 | 뜻 |
 |---|---|
-| `supplierId` · `mallKey` | 후보의 쇼핑몰. **정확히 하나**만 (아니면 400). 주 거래처 · 맥락의 제휴몰만 (아니면 `SUPPLIER_MISMATCH`) |
+| `supplierId` · `mallKey` | 후보의 쇼핑몰. **정확히 하나**만 (아니면 400). 주 거래처 · 맥락의 제휴몰만 (아니면 `SUPPLIER_MISMATCH`). 제휴몰은 등록 여부와 관계없이 `mallKey` 로 보내도 된다 (조회 기록 대조도 같은 쇼핑몰로 한다) |
 | `productRef` · `productName` · `optionId` · `sellerName` | 고른 상품 (`LOOKUP_PRODUCT` 결과의 `productId` · `name` · 옵션 · `sellerName`). 옵션 = 지정 상품이면 구매 설정의 `optionId`(상품에 있어야 한다). 그 밖에는 상품 옵션이 하나뿐일 때 그것, 상품에 옵션이 없으면 `null`(`API` 거래처 상품, 칸은 빼지 않는다) |
 | `qty` | 주문 수량 (그 상품 개수, 1 이상 정수) = ⌈`needQty` ÷ `unitsPerOrder`⌉ |
 | `unitsPerOrder` | 상품 1개에 든 양 (**품목 관리 단위**). 조회 결과의 `packQty` · `packUnit` 을 품목 단위로 바꾼 값. 예) 우유 1L × 10개 = 10000 (ml). 아는 `packUnit` (대소문자 · 앞뒤 공백 무시): `G` ← `g` · `kg`, `ML` ← `ml` · `l`, `EA` ← `ea` · `개`. 🚨 가정: 실행기 `packUnit` 표기는 아직 정해지지 않았다 |
