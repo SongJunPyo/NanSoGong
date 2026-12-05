@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { baseText, cleanDecimalInput, formatQty, formatStockTime, hasPack, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint, reorderBasisLines, reorderSettingBody, expectedDailyUseValue, REORDER_MODE_LABEL } from './display.js'
+import { baseText, cleanDecimalInput, formatQty, formatStockTime, hasPack, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint, reorderBasisLines, reorderSettingBody, expectedDailyUseValue, REORDER_MODE_LABEL, shortageSummaryText, orderEstimate } from './display.js'
 
 test('시각 글자: 한국 시간, 올해가 아니면 연도를 붙인다', () => {
   const now = new Date('2026-12-01T03:00:00Z')
@@ -200,4 +200,24 @@ test('하루 예상 사용량 입력: 비면 null, 팩도 관리 단위로, 0 �
   assert.ok(Number.isNaN(expectedDailyUseValue({ packs: '-1', base: '' }, milk)))
   assert.deepEqual(reorderSettingBody({ mode: 'AUTO', bufferDays: 1, qty: null, expected: { packs: '', base: '500' } }, milk),
     { mode: 'AUTO', bufferDays: 1, manualReorderPoint: null, expectedDailyUse: 500 })
+})
+
+test('부족 한 줄 요약: 없음 · 1개 · 2~3개 · 4개 이상은 3개까지 + 등', () => {
+  const rows = (...names) => names.map((name) => ({ name }))
+  assert.equal(shortageSummaryText([]), '지금 부족한 재고는 없어요')
+  assert.equal(shortageSummaryText(rows('우유')), '현재 우유 재고가 부족해요')
+  assert.equal(shortageSummaryText(rows('우유', '원두')), '현재 우유, 원두 2개의 재고가 부족해요')
+  assert.equal(shortageSummaryText(rows('우유', '원두', '딸기청')), '현재 우유, 원두, 딸기청 3개의 재고가 부족해요')
+  assert.equal(shortageSummaryText(rows('우유', '원두', '딸기청', '컵', '빨대')), '현재 우유, 원두, 딸기청 등 5개의 재고가 부족해요')
+})
+
+test('예상 금액: 추천 수량 × 단가, 거래처 · 단가 · 수량이 없으면 계산하지 않는다', () => {
+  assert.equal(orderEstimate({ supplierId: 1, orderQty: 4 }, 3200), 12800)
+  assert.equal(orderEstimate({ supplierId: 1, orderQty: '3' }, '1250.5'), 3752) // 서버 BigDecimal 문자열 · 반올림
+  assert.equal(orderEstimate({ supplierId: 1, orderQty: 2 }, 0), 0)
+  assert.equal(orderEstimate({ supplierId: null, orderQty: 4 }, 3200), null)
+  assert.equal(orderEstimate({ supplierId: 1, orderQty: 0 }, 3200), null)
+  assert.equal(orderEstimate({ supplierId: 1, orderQty: null }, 3200), null)
+  assert.equal(orderEstimate({ supplierId: 1, orderQty: 4 }, null), null)
+  assert.equal(orderEstimate(undefined, 3200), null)
 })

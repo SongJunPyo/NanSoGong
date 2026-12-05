@@ -276,3 +276,26 @@ export function reorderSettingBody({ mode, bufferDays, qty, expected }, item) {
   const value = empty ? null : toBaseQty(qty, item?.packSize)
   return value === null ? null : { mode, bufferDays, manualReorderPoint: value, expectedDailyUse }
 }
+
+/**
+ * 재고 관리 위 한 줄 요약 — 부족 품목 이름 3개까지 + 개수
+ *   예) '현재 우유, 원두, 딸기청 등 5개의 재고가 부족해요' · '현재 우유, 원두 2개의 재고가 부족해요' · '현재 우유 재고가 부족해요'
+ */
+export function shortageSummaryText(rows = []) {
+  const names = rows.map((row) => row.name)
+  if (names.length === 0) return '지금 부족한 재고는 없어요'
+  if (names.length === 1) return `현재 ${names[0]} 재고가 부족해요`
+  return `현재 ${names.slice(0, 3).join(', ')}${names.length > 3 ? ' 등' : ''} ${names.length}개의 재고가 부족해요`
+}
+
+/**
+ * 부족 품목 한눈에 보기의 예상 금액 = 추천 수량(구매 단위) × 단가(1 구매 단위). 배송비 빼고, 원 단위 반올림.
+ * 주요 거래처 · 단가가 없거나 추천 수량이 0 이하면 null (계산하지 않는다)
+ */
+export function orderEstimate({ supplierId, orderQty } = {}, packPrice) {
+  const qty = Number(orderQty)
+  const price = Number(packPrice)
+  if (!supplierId || orderQty === null || orderQty === undefined || packPrice === null || packPrice === undefined) return null
+  if (!Number.isFinite(qty) || !Number.isFinite(price) || qty <= 0 || price < 0) return null
+  return Math.round(qty * price)
+}

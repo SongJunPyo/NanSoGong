@@ -9,6 +9,7 @@ import InventoryHeader from '@/features/inventory/components/InventoryHeader'
 import PullToRefresh from '@/features/inventory/components/PullToRefresh'
 import ReorderBasisTip from '@/features/inventory/components/ReorderBasisTip'
 import OrderPlanModal from '@/features/inventory/components/OrderPlanModal'
+import ShortageOverview from '@/features/inventory/components/ShortageOverview'
 import { useDeactivateInventoryItem, useStockSummaries } from '@/features/inventory/queries'
 import { useOpenStockOrder } from '@/features/purchase/queries'
 import {
@@ -195,6 +196,8 @@ export default function InventoryPage() {
         action={showInactive ? undefined : { to: '/inventory/items/new/edit', label: '품목 추가' }}
         demo={false}
       />
+      {/* 부족 재고 한 줄 요약 + [한눈에 보기] (사용 중 품목을 다 읽었을 때만) */}
+      {!showInactive && stocks.isSuccess && rows.length > 0 && <ShortageOverview rows={rows.filter((row) => row.status === 'SHORTAGE')} />}
       <PullToRefresh onRefresh={refresh}>
         {/* 상태 칩 + 검색 (돋보기를 누르면 검색 칸) */}
         {searching ? (

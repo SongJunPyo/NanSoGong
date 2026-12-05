@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { inventoryApi } from '@/api/inventory'
 import { purchaseApi } from '@/api/purchase'
 import { useAuthStore } from '@/store/useAuthStore'
@@ -152,6 +152,30 @@ export function usePurchaseNeed(itemId, { enabled = true } = {}) {
     staleTime: 30000,
     select: (list) => list?.find((row) => row.itemId === Number(itemId)) ?? null,
   })
+}
+
+/** 발주 필요량 목록 전체 (부족 품목 한눈에 보기). 품목 한 건 훅(usePurchaseNeed)과 캐시를 나눠 쓴다 */
+export function usePurchaseNeeds({ enabled = true } = {}) {
+  const scope = useInventoryScope()
+  return useQuery({
+    queryKey: [...scope.root, 'purchase-needs'],
+    queryFn: ({ signal }) => purchaseApi.getNeeds(scope.storeId, { signal }),
+    enabled: scope.ready && enabled,
+    staleTime: 30000,
+  })
+}
+
+/** 여러 품목 상세 (단가 · 포장). useInventoryItem 과 같은 키라 캐시를 나눠 쓴다. 결과는 { [itemId]: query } */
+export function useInventoryItemsById(itemIds, { enabled = true } = {}) {
+  const scope = useInventoryScope()
+  const results = useQueries({
+    queries: itemIds.map((itemId) => ({
+      queryKey: [...scope.root, 'item', Number(itemId)],
+      queryFn: ({ signal }) => inventoryApi.getItem(scope.storeId, itemId, { signal }),
+      enabled: scope.ready && enabled,
+    })),
+  })
+  return Object.fromEntries(itemIds.map((itemId, i) => [itemId, results[i]]))
 }
 
 export const useCreateSupplier = () => useInventoryServerMutation((storeId, body) => purchaseApi.createSupplier(storeId, body))
