@@ -13,10 +13,11 @@
 
 - 품목 하나 = 작업 하나 = 제안 하나. 제안은 그 품목의 후보 목록이다 (#452)
 - 지정 상품을 쓸 수 있으면 후보는 그것 하나다. 확인된 사유가 있을 때만 대안을 찾는다 (로그인 필요 · 조회 오류는 사유가 아니다)
-- 대안은 주 거래처와 제휴몰(맥락 partnerMalls, MAX_PARTNER_MALLS 곳까지)을 모두 찾아, 쓸 수 있는 것 중 총비용이 싼
-  MAX_CANDIDATES 개를 후보로 둔다 (#457 · 방식 A). 같으면 앞 쇼핑몰(주 거래처)이 앞이다. 남은 것은 예비(spares)로 둔다
-- 쇼핑몰마다 검색 → 선택기(LLM) 1번 → 다시 조회 최대 MAX_CANDIDATE_LOOKUPS 번. 선택기 · 단위 · 옵션 · 후보 거르기는 거래처 단위
-  그래프(app/graphs/purchase.py)와 같은 함수를 쓴다
+- 대안은 주 거래처와 제휴몰(맥락 partnerMalls, 앞에서부터 MAX_PARTNER_MALLS 곳까지)을 모두 찾아, 쓸 수 있는 것 중 총비용이
+  싼 MAX_CANDIDATES 개를 후보로 둔다 (#457). 주 거래처에서 2개를 찾았어도 제휴몰까지 찾는다: 제휴몰이 더 싸면 그것이 추천이
+  되어야 요약의 "배송비 포함 가장 쌈"이 맞다. 같으면 앞 쇼핑몰(주 거래처)이 앞이다. 남은 것은 예비(spares)로 둔다
+- 쇼핑몰마다 검색 → 선택기(LLM) 1번 → 다시 조회 최대 MAX_CANDIDATE_LOOKUPS 번. 선택기 · 단위 · 옵션 · 후보 거르기는
+  app/graphs/purchase.py 의 공통 함수를 쓴다
 - 검증에서 떨어진 뒤 (계약 README): 지정 상품이 가격 기준 초과 · 도착 늦음이면 그것이 확인된 사유가 되어 대안을 찾는다.
   대안이 가격 · 도착 · 대체 조건으로 떨어지면 그 후보만 빼고(evidence.dropped) 예비로 채워 다시 검증한다. 채울 예비가 없으면
   통과한 후보만 저장한다. 그 밖의 코드 · 계획 전체의 문제는 고치지 않고 실패로 끝낸다. 검증은 MAX_VALIDATIONS 번까지만 부른다
@@ -142,7 +143,8 @@ def candidate_from_lookup(
 ) -> tuple[str | None, CandidateLine | None]:
     """상품 조회 결과 하나 → (확인 결과, 후보 줄). 멈춰야 하는 결과(로그인 필요 · 조회 오류)면 (None, None).
 
-    거래처 단위 그래프의 _line_from_lookup 과 같은 기준이다 (품목 번호 대신 쇼핑몰을 단다).
+    여기서는 품절 · 단위 · 옵션 · 빈 이름 · 빈 판매자를 본다. 도착일 · 최대 가격은 대안이면 fits_item 이 따로 본다
+    (계약 README 대안 후보를 고르는 방법 4).
     """
     if result.status == ResultStatus.FAILED and result.error_code == ResultErrorCode.PRODUCT_NOT_FOUND:
         return "PRODUCT_NOT_FOUND", None
