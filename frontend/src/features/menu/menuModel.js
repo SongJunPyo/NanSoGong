@@ -39,11 +39,11 @@ export const aiFailureMessage = (code) => AI_FAILURE_MESSAGE[code] ?? '초안을
 /** AI 신메뉴 추천 작업 실패 코드 → 안내 (레시피 초안 문구와 따로 둔다) */
 export const NEW_MENU_FAILURE_MESSAGE = {
   INSUFFICIENT_DATA: '재고 품목이 3개보다 적어서 신메뉴를 추천할 수 없어요. 재고에서 품목을 먼저 등록해 주세요.',
-  VALIDATION_FAILED: '매장 품목에 맞는 신메뉴를 고르지 못했어요. 원하는 방향을 바꿔 다시 추천받아 주세요.',
+  VALIDATION_FAILED: '매장 품목에 맞는 신메뉴를 고르지 못했어요. 다른 키워드를 고르거나 "선택 안 함"으로 다시 추천받아 주세요.',
   GENERATION_FAILED: 'AI가 신메뉴를 추천하지 못했어요. 잠시 후 다시 추천받아 주세요.',
-  // 사장님이 적은 방향을 AI가 쓸 수 없다고 판단함. 같은 글로 다시 해도 결과가 같아서 "다시 시도" 대신 고쳐 적게 안내한다
-  FOCUS_OFF_TOPIC: '원하는 방향이 카페 메뉴와 관련이 없어요. 메뉴 방향을 다시 적어 주세요. (예: 따뜻한 겨울 음료, 딸기 디저트)',
-  FOCUS_UNKNOWN_ITEM: '원하는 방향에 어떤 재료인지 알 수 없는 단어가 있어요. 그 재료를 재고 품목으로 먼저 등록하거나, 다르게 적어 주세요.',
+  // 고른 키워드(방향)를 AI가 쓸 수 없다고 판단함. 같은 키워드로 다시 해도 결과가 같아서 "다시 시도" 대신 다른 선택을 안내한다
+  FOCUS_OFF_TOPIC: '고른 키워드로는 카페 메뉴를 추천하기 어려워요. 다른 키워드를 고르거나 "선택 안 함"으로 추천받아 주세요.',
+  FOCUS_UNKNOWN_ITEM: '고른 키워드의 재료가 매장 재고 품목에 없어요. 그 재료를 재고 품목으로 먼저 등록하거나, 다른 키워드를 골라 주세요.',
   TIMED_OUT: 'AI 응답이 늦어 추천을 멈췄어요. 잠시 후 다시 추천받아 주세요.',
   AI_SERVICE_NOT_CONFIGURED: 'AI 서비스가 아직 설정되지 않아 신메뉴를 추천할 수 없어요.',
   AI_SERVICE_UNAVAILABLE: 'AI 서비스에 연결할 수 없어요. 잠시 후 다시 추천받아 주세요.',
@@ -382,11 +382,10 @@ export function trendSourceLink(trends) {
 // ---- 요즘 카페 트렌드 키워드 버튼 (#442, 조회 API #441) ----
 
 export const TREND_KEYWORD_MAX = 4
-const isWebUrl = (url) => typeof url === 'string' && /^https?:\/\//i.test(url)
 
 /**
- * 조회 응답 → 버튼용 자료. 키워드는 앞뒤 공백을 빼고 빈 것 · 같은 것을 뺀 뒤 최대 4개,
- * 근거 글은 http(s) 주소만 남긴다. 보여 줄 키워드가 없으면 null (화면이 버튼을 숨긴다).
+ * 조회 응답 → 버튼용 자료 { keyword, reason }. 키워드는 앞뒤 공백을 빼고 빈 것 · 같은 것을 뺀 뒤 최대 4개.
+ * 근거 글(sources)은 화면에 보이지 않아 옮기지 않는다. 보여 줄 키워드가 없으면 null (화면이 버튼을 숨긴다).
  * baseText: '2026-12-04' → '12월 4일 기준' (날짜 글자를 그대로 읽는다. 시간대 계산 없음)
  */
 export function trendKeywordsView(data) {
@@ -396,7 +395,7 @@ export function trendKeywordsView(data) {
     const keyword = typeof entry?.keyword === 'string' ? entry.keyword.trim() : ''
     if (!keyword || seen.has(keyword)) continue
     seen.add(keyword)
-    keywords.push({ keyword, reason: entry.reason ?? '', sources: (entry.sources ?? []).filter((source) => isWebUrl(source?.url)) })
+    keywords.push({ keyword, reason: entry.reason ?? '' })
   }
   if (keywords.length === 0) return null
   const [, month, day] = /^\d{4}-(\d{2})-(\d{2})$/.exec(data.baseDate ?? '') ?? []
@@ -404,13 +403,11 @@ export function trendKeywordsView(data) {
 }
 
 /**
- * 지금 고른 버튼. 입력이 비어 있으면 '선택 안 함'(none), 앞뒤 공백을 뺀 입력이 키워드와 같으면 그 키워드,
- * 직접 다른 글을 쓰면 아무 버튼도 고르지 않은 상태다.
+ * 추천에 보낼 키워드. 고른 키워드가 지금 목록(trendKeywordsView)에 있을 때만 그 키워드, 아니면 null(선택 안 함).
+ * 목록이 바뀌거나 조회에 실패하면 예전에 고른 키워드를 보내지 않는다.
  */
-export function trendKeywordChoice(focus, keywords) {
-  const text = (focus ?? '').trim()
-  if (!text) return { none: true, keyword: null }
-  return { none: false, keyword: keywords?.find((entry) => entry.keyword === text)?.keyword ?? null }
+export function pickedTrendKeyword(view, keyword) {
+  return view?.keywords.some((entry) => entry.keyword === keyword) ? keyword : null
 }
 
 const seoulClock = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
