@@ -244,7 +244,7 @@ class PosSalesSyncFlowTest {
     }
 
     @Test
-    void 저장한_주문의_결제를_받아_두고_다시_읽을_때는_결제_기록이_있는_주문을_다시_묻지_않는다() {
+    void 저장한_완료_주문은_다음_수집에서_결제를_다시_확인한다() {
         Long storeId = store();
         Integration integration = integrations.save(Integration.connect(storeId, IntegrationProvider.TOSS_PLACE, "49", "test/ref"));
         String orderId = "O-" + UUID.randomUUID();
@@ -257,7 +257,7 @@ class PosSalesSyncFlowTest {
         clearCompleteThrough(integration.getId());
         sync.sync(storeId, integration.getId());
 
-        verify(paymentClient, times(1)).fetchByOrder("49", orderId);
+        verify(paymentClient, times(2)).fetchByOrder("49", orderId);
         Map<String, Object> saved = jdbc.queryForMap(
                 "SELECT method, card_company, amount, status FROM sales_payment WHERE store_id = ? AND external_payment_id = ?",
                 storeId, "P-" + orderId);
@@ -274,6 +274,55 @@ class PosSalesSyncFlowTest {
                 storeId, "P-" + orderId);
         assertThat(canceled).containsEntry("status", "CANCELED");
         assertThat(((java.sql.Timestamp) canceled.get("canceled_at")).toInstant()).isEqualTo(Instant.parse("2026-12-05T02:00:00Z"));
+    }
+
+    @Test
+    void 결제_조회가_실패해도_판매_완료일을_기록하고_연속_실패면_그_수집의_호출을_멈춘다() {
+        Long storeId = store();
+        Integration integration = integrations.save(Integration.connect(storeId, IntegrationProvider.TOSS_PLACE, "50", "test/ref"));
+        List<PosOrder> first = java.util.stream.IntStream.range(0, 2)
+                .mapToObj(i -> order("O-" + UUID.randomUUID())).toList();
+        List<PosOrder> last = java.util.stream.IntStream.range(0, 2)
+                .mapToObj(i -> order("O-" + UUID.randomUUID())).toList();
+        when(orders.fetch(eq("50"), any(), any(), eq(null)))
+                .thenReturn(new PosOrderClient.Page(first, List.of(), "next"));
+        when(orders.fetch(eq("50"), any(), any(), eq("next")))
+                .thenReturn(new PosOrderClient.Page(last, List.of(), null));
+        when(paymentClient.fetchByOrder(eq("50"), any())).thenThrow(new IllegalStateException("unavailable"));
+
+        sync.sync(storeId, integration.getId());
+
+        assertThat(integrations.findById(integration.getId()).orElseThrow().salesCompleteThrough())
+                .contains(LocalDate.now(KST).minusDays(1));
+        assertThat(sales.findAll()).filteredOn(o -> o.getIntegrationId().equals(integration.getId())).hasSize(4);
+        verify(paymentClient, times(3)).fetchByOrder(eq("50"), any());
+    }
+
+    @Test
+    void 같은_금액으로_카드에서_현금으로_바뀌어도_재수집으로_바로잡는다() {
+        Long storeId = store();
+        Integration integration = integrations.save(Integration.connect(storeId, IntegrationProvider.TOSS_PLACE, "51", "test/ref"));
+        String orderId = "O-" + UUID.randomUUID();
+        when(orders.fetch(eq("51"), any(), any(), eq(null)))
+                .thenReturn(new PosOrderClient.Page(List.of(order(orderId)), List.of(), null));
+        Instant approved = Instant.now().minusSeconds(3000);
+        PosPayment card = new PosPayment("CARD-" + orderId, orderId, "CARD", null,
+                new BigDecimal("4500"), approved, "APPROVED", null);
+        PosPayment canceledCard = new PosPayment(card.externalPaymentId(), orderId, "CARD", null,
+                new BigDecimal("4500"), approved, "CANCELED", approved.plusSeconds(60));
+        PosPayment cash = new PosPayment("CASH-" + orderId, orderId, "CASH", null,
+                new BigDecimal("4500"), approved.plusSeconds(120), "APPROVED", null);
+        when(paymentClient.fetchByOrder("51", orderId)).thenReturn(List.of(card)).thenReturn(List.of(canceledCard, cash));
+
+        sync.sync(storeId, integration.getId());
+        clearCompleteThrough(integration.getId());
+        sync.sync(storeId, integration.getId());
+
+        verify(paymentClient, times(2)).fetchByOrder("51", orderId);
+        assertThat(jdbc.queryForList("SELECT status FROM sales_payment WHERE external_payment_id = ?", String.class,
+                card.externalPaymentId())).containsExactly("CANCELED");
+        assertThat(jdbc.queryForList("SELECT status FROM sales_payment WHERE external_payment_id = ?", String.class,
+                cash.externalPaymentId())).containsExactly("APPROVED");
     }
 
     private Long store() {

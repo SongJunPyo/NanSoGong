@@ -65,6 +65,7 @@ public class PosSalesSyncService {
         Set<String> seen = new HashSet<>();
         int failed = 0;
         int skipped = 0;
+        PosPaymentSyncService.SyncAttempt paymentAttempt = new PosPaymentSyncService.SyncAttempt();
         for (int page = 0; page < MAX_PAGES; page++) {
             if (page > 0 && !merchantId.equals(collectableMerchantId(storeId, integrationId))) {
                 throw new IllegalStateException("수집 중 POS 연동이 바뀌었습니다");
@@ -73,9 +74,9 @@ public class PosSalesSyncService {
             skipped += batch.invalidOrderIds().size();
             if (!batch.orders().isEmpty()) {
                 failed += sales.saveOrders(storeId, integrationId, batch.orders()).failedOrderIds().size();
-                // 결제 기록 (#449). 실패해도 완료일은 막지 않는다: 최근 7일을 다시 읽을 때 기록 없는 주문만 다시 묻는다
+                // 결제 기록 (#449). 실패해도 완료일은 막지 않는다. 완료 주문은 다음 수집에서 다시 확인한다.
                 payments.syncForOrders(integrationId, merchantId,
-                        batch.orders().stream().map(PosOrder::externalOrderId).toList());
+                        batch.orders().stream().map(PosOrder::externalOrderId).toList(), paymentAttempt);
             }
             String next = batch.nextCursor();
             if (next == null) {

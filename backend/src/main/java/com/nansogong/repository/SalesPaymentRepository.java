@@ -35,7 +35,9 @@ public class SalesPaymentRepository {
 
     /**
      * 결제를 토스에 다시 물어야 하는 주문번호: 저장된 주문 중 결제 기록이 하나도 없거나,
-     * 주문은 취소됐는데 아직 승인 상태로 남은 결제가 있는 것. 저장되지 않은 주문은 빼고 돌려준다.
+     * 주문은 취소됐는데 아직 승인 상태로 남은 결제가 있는 것, 또는 완료 주문.
+     * 완료 주문은 같은 금액으로 결제 수단만 바뀌어도 합계로는 알 수 없어 재수집 때 다시 확인한다.
+     * 저장되지 않은 주문은 빼고 돌려준다.
      */
     public List<String> ordersNeedingPayments(Long integrationId, Collection<String> externalOrderIds) {
         if (externalOrderIds.isEmpty()) return List.of();
@@ -44,7 +46,8 @@ public class SalesPaymentRepository {
                 WHERE so.integration_id = :integrationId AND so.external_order_id IN (:orderIds)
                   AND (NOT EXISTS (SELECT 1 FROM sales_payment p WHERE p.sales_order_id = so.sales_order_id)
                        OR (so.status <> 'COMPLETED' AND EXISTS (SELECT 1 FROM sales_payment p
-                           WHERE p.sales_order_id = so.sales_order_id AND p.status = 'APPROVED')))
+                           WHERE p.sales_order_id = so.sales_order_id AND p.status = 'APPROVED'))
+                       OR so.status = 'COMPLETED')
                 """, Map.of("integrationId", integrationId, "orderIds", externalOrderIds), String.class);
     }
 
