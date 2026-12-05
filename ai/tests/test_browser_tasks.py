@@ -7,7 +7,7 @@ from langchain_core.runnables import RunnableLambda
 
 from app.browser_loop import CHECKOUT_LIMITS, LOOKUP_LIMITS, LoopOutcome
 from app.browser_picker import LlmStepPicker, StepChoice
-from app.browser_tasks import checkout_task, lookup_task, run_browser_command, search_task
+from app.browser_tasks import READ_ONLY, checkout_task, lookup_task, run_browser_command, search_task
 from app.clients.browser import BrowserToolError
 from app.models.browser import BrowserAction, BrowserErrorCode, BrowserRequest
 from app.models.executor import CreateCheckoutPayload, LookupProductPayload, SearchProductsPayload
@@ -105,6 +105,25 @@ def test_lookup_command_finishes_on_its_first_page():
     result = run(lookup_task(LookupProductPayload(product_id="5100201")), Scripted([act(BrowserAction.FINISH)]), browser)
 
     assert result.outcome == LoopOutcome.FINISHED and result.steps == 2
+
+
+def test_lookup_and_search_goals_say_not_to_change_the_cart():
+    for task in (lookup_task(LookupProductPayload(product_id="5100201")), search_task(SearchProductsPayload(keyword="원두"))):
+        assert READ_ONLY in task.goal
+    assert READ_ONLY not in checkout_task(checkout_payload(BEANS)).goal
+
+
+def test_lookup_command_over_http_cannot_add_to_cart():
+    # 모델이 조회 명령에서 [장바구니 담기] · [주문하기] 로 가려 해도 실행기가 막는다 (PR #488 리뷰)
+    browser = FakeBrowser(answer_page=lambda path: path == "/goods/5100201")
+    picker = Scripted([act(BrowserAction.CLICK, ref="o1"), act(BrowserAction.CLICK, ref="c1"),
+                       act(BrowserAction.OPEN, path="/cart"), act(BrowserAction.FINISH)])
+
+    result = run(lookup_task(LookupProductPayload(product_id="5100201")), picker, browser)
+
+    assert result.outcome == LoopOutcome.FINISHED
+    assert browser.cart == [] and browser.checkout is None
+    assert [h["result"] for h in result.history].count("ACTION_NOT_ALLOWED") == 2
 
 
 def test_wrong_command_token_is_raised():

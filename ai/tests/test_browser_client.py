@@ -114,9 +114,11 @@ def test_contract_errors_become_browser_tool_errors(status, example, code, finis
     assert (caught.value.status, caught.value.code, caught.value.finished) == (status, code, finished)
 
 
-@pytest.mark.parametrize("status", [401, 404, 502])
-def test_other_contract_codes_keep_their_status(status):
-    code = {401: "INVALID_COMMAND_TOKEN", 404: "REF_NOT_FOUND", 502: "PAGE_ERROR"}[status]
+@pytest.mark.parametrize(
+    "status, code",
+    [(401, "INVALID_COMMAND_TOKEN"), (403, "ACTION_NOT_ALLOWED"), (404, "REF_NOT_FOUND"), (502, "PAGE_ERROR")],
+)
+def test_other_contract_codes_keep_their_status(status, code):
     client, _ = client_with(answer(status, {"code": code, "message": "x", "finished": False}))
 
     with pytest.raises(BrowserToolError) as caught:

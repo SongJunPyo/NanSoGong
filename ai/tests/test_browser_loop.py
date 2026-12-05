@@ -194,13 +194,110 @@ def test_worker_stops_at_its_own_step_limit_before_the_executor():
     assert result.outcome == LoopOutcome.STEP_LIMIT and browser.steps == 3      # 4번째 요청은 보내지 않는다
 
 
-def test_worker_stops_at_its_time_limit():
-    ticks = iter([0.0, 0.0, 50.0, 121.0])
-    browser = FakeBrowser()
+class Clock:
+    """테스트가 직접 움직이는 시계 (초)."""
 
-    result = run(browser, ScriptedPicker([click("e5"), click("e1")]), limits=LOOKUP_LIMITS, clock=lambda: next(ticks))
+    def __init__(self):
+        self.now = 0.0
 
-    assert result.outcome == LoopOutcome.STEP_LIMIT and browser.steps == 2
+    def __call__(self):
+        return self.now
+
+
+class SlowBrowser(FakeBrowser):
+    """요청 하나에 seconds 초가 걸리는 가짜 브라우저."""
+
+    def __init__(self, clock, seconds, **kwargs):
+        super().__init__(**kwargs)
+        self._clock, self._seconds = clock, seconds
+
+    def send(self, request):
+        self._clock.now += self._seconds
+        return super().send(request)
+
+
+def test_worker_stops_at_its_time_limit_before_the_next_request():
+    clock = Clock()
+    browser = SlowBrowser(clock, 50.0)                              # 요청마다 50초: 셋째 요청 전에 120초를 넘는다
+
+    result = run(browser, ScriptedPicker([click("e5"), click("e1"), click("e5")]), limits=LOOKUP_LIMITS, clock=clock)
+
+    assert result.outcome == LoopOutcome.STEP_LIMIT and browser.steps == 3   # 0 → 50 → 100 → 150: 넷째 요청 전에 멈춤
+
+
+# ---------- 시간 상한은 선택기 호출 · 다시 묻기 전에도 본다 (PR #488 리뷰) ----------
+
+
+def test_time_limit_is_checked_before_asking_the_picker():
+    clock = Clock()
+    browser = SlowBrowser(clock, 130.0)                             # 첫 화면을 여는 데 130초 (조회 상한 120초)
+    picker = ScriptedPicker([click("e5")])
+
+    result = run(browser, picker, limits=LOOKUP_LIMITS, clock=clock)
+
+    assert result.outcome == LoopOutcome.STEP_LIMIT
+    assert picker.pages == [] and browser.steps == 1                # 모델을 부르지 않았다
+
+
+def test_time_limit_is_checked_before_asking_again_after_a_pick_error():
+    clock = Clock()
+
+    class SlowFailingPicker(ScriptedPicker):
+        def pick(self, goal, page, notes, done):
+            clock.now += 125.0                                      # 모델 응답을 기다리다 상한을 넘김
+            return super().pick(goal, page, notes, done)
+
+    picker = SlowFailingPicker([StepPickError("형식 오류")] * (MAX_PICK_ERRORS + 1))
+
+    result = run(FakeBrowser(), picker, limits=LOOKUP_LIMITS, clock=clock)
+
+    assert result.outcome == LoopOutcome.STEP_LIMIT                 # PICK_FAILED 까지 다시 묻지 않는다
+    assert len(picker.pages) == 1
+
+
+# ---------- 화면 오류 때 누르기는 다시 보내지 않는다 (PR #488 리뷰) ----------
+
+
+def test_click_with_page_error_is_not_resent_and_the_page_is_read_first():
+    # [장바구니 담기]는 반영됐는데 화면을 못 읽었다. 같은 누르기를 다시 보내면 2개가 된다
+    browser = FakeBrowser(fail_after=[None, None, BrowserErrorCode.PAGE_ERROR])
+    picker = ScriptedPicker([click("o1"), click("c1"), click("e5"), click("e40")])
+
+    result = run(browser, picker, start="/goods/5100201")
+
+    assert [r.action.value for r in browser.received] == ["open", "click", "click", "read", "click", "click"]
+    assert browser.checkout == [("5100201", "홀빈", 1)]             # 1개 그대로
+    assert picker.notes[2] == ["c1 를 누른 뒤 화면을 읽지 못했다. 반영됐을 수 있으니 화면(장바구니 개수 등)을 보고 다시 누를지 정한다"]
+    assert '"장바구니 1"' in picker.pages[2]                          # 다시 읽은 화면에서 담긴 것을 볼 수 있다
+    assert result.outcome == LoopOutcome.FINISHED
+
+
+@pytest.mark.parametrize(
+    "request_, expected",
+    [(lambda: type_("e2", "원두"), "type"), (lambda: open_("/cart"), "open")],
+)
+def test_open_and_type_with_page_error_are_resent(request_, expected):
+    browser = with_cart(FakeBrowser(fail=[None, BrowserErrorCode.PAGE_ERROR]))
+    picker = ScriptedPicker([request_(), click("e5"), click("e40")])
+
+    run(browser, picker)
+
+    assert [r.action.value for r in browser.received][1:3] == [expected, expected]   # 다시 해도 결과가 같다
+
+
+# ---------- 조회 · 검색 명령은 장바구니 · 주문을 바꾸지 못한다 (PR #488 리뷰) ----------
+
+
+def test_lookup_command_cannot_change_the_cart_and_the_picker_is_told():
+    browser = FakeBrowser(answer_page=lambda path: path == "/goods/5100201")
+    picker = ScriptedPicker([click("o1"), click("c1"), open_("/cart"), click("e5"), FINISH])
+
+    result = run(browser, picker, start="/goods/5100201", limits=LOOKUP_LIMITS)
+
+    assert result.outcome == LoopOutcome.FINISHED
+    assert browser.cart == [] and browser.checkout is None
+    assert [h["result"] for h in result.history] == ["OK", "OK", "ACTION_NOT_ALLOWED", "ACTION_NOT_ALLOWED", "ACTION_NOT_ALLOWED", "OK"]
+    assert picker.notes[2] == ["이 명령에서는 장바구니 · 주문을 바꿀 수 없어 막혔다 (c1). 화면만 보고 답을 찾는다"]
 
 
 def test_ended_command_stops_the_loop():

@@ -7,7 +7,10 @@ Spring 에 보고한다. 이 루프는 "어떻게 끝났는지"만 돌려준다 
 - 선택기는 앞 행동을 기억하지 못하므로, 지금까지 한 행동(가린 값 · 누른 요소 이름 · 결과)을 매번 함께 넘긴다
   (실제 모델 확인에서 [장바구니 담기]를 두 번 누른 일이 있었다)
 - 기록(history)에도 가린 값만 남긴다. 화면 글 원문은 로그 · 결과 어디에도 남기지 않는다
-- 실행기와 같은 상한(행동 횟수 · 시간)을 워커도 따로 센다. 모든 요청(read 포함)이 한 번이다
+- 실행기와 같은 상한(행동 횟수 · 시간)을 워커도 따로 센다. 모든 요청(read 포함)이 한 번이다.
+  시간은 브라우저 요청 전뿐 아니라 선택기 호출 · 형식 오류 재시도 전에도 본다 (응답을 기다리다 넘길 수 있다)
+- 화면 오류(PAGE_ERROR) 때 열기 · 읽기 · 입력 · finish 는 다시 보내도 결과가 같아 그대로 다시 보낸다. 누르기는 반영됐는지
+  모르므로 다시 보내지 않고 화면을 먼저 다시 읽는다 ([장바구니 담기]가 두 번 반영되지 않게, PR #488 리뷰)
 - 실행기 브라우저 상태는 체크포인트로 되살릴 수 없으므로 루프 전체를 그래프 노드 하나 안에서 돈다
   (워커가 중간에 죽으면 그 명령은 처음부터 다시 한다, docs/rules/ai.md 상태 저장 · 재개)
 """
@@ -30,6 +33,8 @@ MAX_PAGE_ERRORS = 2                             # 화면 열기 실패(PAGE_ERRO
 MAX_PICK_ERRORS = 2                             # 선택기 형식 오류를 연달아 다시 물어보는 횟수
 MAX_NOTES = 5                                   # 선택기에 넘기는 최근 알림 수
 MAX_DONE = 15                                   # 선택기에 넘기는 최근 행동 수
+# 화면 오류 때 같은 요청을 다시 보내도 되는 행동. 누르기(CLICK)는 반영됐을 수 있어 빠진다 (계약 README 오류)
+RESENDABLE = frozenset({BrowserAction.OPEN, BrowserAction.READ, BrowserAction.TYPE, BrowserAction.FINISH})
 
 
 class LoopOutcome(StrEnum):
@@ -138,8 +143,15 @@ def run_browser_loop(
     notes: list[str] = []
     page_errors = pick_errors = 0
 
+    def over_time() -> bool:
+        return clock() - started >= limits.max_seconds
+
     def over_limit() -> bool:
-        return result.steps >= limits.max_steps or clock() - started >= limits.max_seconds
+        return result.steps >= limits.max_steps or over_time()
+
+    def stopped_by_limit() -> LoopResult:
+        result.outcome = LoopOutcome.STEP_LIMIT
+        return result
 
     def send(request: BrowserRequest) -> BrowserResponse | BrowserToolError:
         result.steps += 1
@@ -160,8 +172,7 @@ def run_browser_loop(
     request = BrowserRequest(action=BrowserAction.OPEN, path=start_path)
     while True:
         if over_limit():
-            result.outcome = LoopOutcome.STEP_LIMIT
-            return result
+            return stopped_by_limit()
         answer = send(request)
         result.history.append(_record(request, answer.code.value if isinstance(answer, BrowserToolError) else "OK", page))
 
@@ -173,8 +184,14 @@ def run_browser_loop(
                 if page_errors > MAX_PAGE_ERRORS:
                     result.outcome = LoopOutcome.PAGE_ERROR
                     return result
-                notes.append("화면을 열지 못했다. 같은 행동을 다시 해 본다")
-                continue                        # 같은 요청을 다시 보낸다
+                if request.action in RESENDABLE:
+                    notes.append("화면을 열지 못했다. 같은 행동을 다시 해 본다")
+                    continue                    # 같은 요청을 다시 보낸다
+                # 누르기는 반영됐는지 모른다: 다시 누르지 않고 지금 화면을 읽어 선택기가 확인하게 한다
+                notes.append(f"{request.ref} 를 누른 뒤 화면을 읽지 못했다. 반영됐을 수 있으니 화면(장바구니 개수 등)을 보고 "
+                             "다시 누를지 정한다")
+                request = BrowserRequest(action=BrowserAction.READ)
+                continue
             if answer.code == BrowserErrorCode.REF_NOT_FOUND:
                 notes.append(f"{request.ref} 는 지금 화면에 없었다. 화면을 다시 읽었다")
                 request = BrowserRequest(action=BrowserAction.READ)
@@ -184,6 +201,9 @@ def run_browser_loop(
                 notes.append(f"갈 수 없는 화면이라 막혔다 ({where}). 다른 방법을 찾는다")
             elif answer.code == BrowserErrorCode.NOT_ANSWER_PAGE:
                 notes.append("finish 했지만 지금 화면은 답이 아니다")
+            elif answer.code == BrowserErrorCode.ACTION_NOT_ALLOWED:
+                where = mask_value(request.path) if request.path else request.ref
+                notes.append(f"이 명령에서는 장바구니 · 주문을 바꿀 수 없어 막혔다 ({where}). 화면만 보고 답을 찾는다")
             if current is None:                 # 첫 화면부터 막혔다: 읽을 화면이 없다
                 request = BrowserRequest(action=BrowserAction.READ)
                 continue
@@ -201,6 +221,8 @@ def run_browser_loop(
             result.outcome = LoopOutcome.PRIVATE_PAGE
             return result
         while True:
+            if over_time():                     # 응답을 기다리거나 다시 물어보는 사이에 시간이 다 됐다
+                return stopped_by_limit()
             try:
                 done = [describe(step) for step in result.history[-MAX_DONE:]]
                 request = picker.pick(goal, page, notes[-MAX_NOTES:], done)

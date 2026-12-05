@@ -4,6 +4,7 @@ contracts/browser-tools/README.md "명령 끝내기" 와 맞춘다.
 - CREATE_CHECKOUT: 명령의 상품만 담고 [주문하기]로 주문서를 만든다. 주문서 화면에 가면 실행기가 명령을 끝낸다
 - LOOKUP_PRODUCT: 그 상품 상세 화면에서 finish
 - SEARCH_PRODUCTS: 그 검색어의 결과 화면에서 finish
+- 조회 · 검색은 장바구니 · 주문을 바꾸지 않는다 (실행기가 ACTION_NOT_ALLOWED 로 막고, 목표에도 적는다)
 상품 번호를 아는 화면은 바로 연다 (검색하지 않는다). 결과(상품 정보 · 주문서)는 실행기가 고정 코드로 만든다.
 
 - 가정: AI 워커가 명령 번호 · 명령 전용 토큰 · 실행기 주소를 받는 방법은 #408 (contracts/purchase-execute/ 예정)에서 정한다.
@@ -18,6 +19,10 @@ import httpx
 from app.browser_loop import CHECKOUT_LIMITS, LOOKUP_LIMITS, LoopLimits, LoopResult, StepPicker, run_browser_loop
 from app.clients.browser import BrowserToolClient
 from app.models.executor import CreateCheckoutPayload, LookupProductPayload, SearchProductsPayload
+
+
+# 조회 · 검색 명령은 쇼핑몰 상태를 바꾸지 않는다. 실행기도 막지만(ACTION_NOT_ALLOWED) 모델이 처음부터 고르지 않게 적는다
+READ_ONLY = "장바구니에 담거나 수량을 바꾸거나 주문하지 않는다 (이 명령에서는 막혀 있다)."
 
 
 @dataclass(frozen=True)
@@ -51,12 +56,13 @@ def checkout_task(payload: CreateCheckoutPayload) -> BrowserTask:
 
 def lookup_task(payload: LookupProductPayload) -> BrowserTask:
     path = goods_path(payload.product_id)
-    return BrowserTask(f"상품 화면 {path} 가 열려 있으면 finish 한다. 다른 화면이면 {path} 를 연다.", path, LOOKUP_LIMITS)
+    goal = f"상품 화면 {path} 가 열려 있으면 finish 한다. 다른 화면이면 {path} 를 연다. {READ_ONLY}"
+    return BrowserTask(goal, path, LOOKUP_LIMITS)
 
 
 def search_task(payload: SearchProductsPayload) -> BrowserTask:
     path = search_path(payload.keyword)
-    goal = f"검색어 '{payload.keyword}' 의 검색 결과 화면이 열려 있으면 finish 한다. 다른 화면이면 {path} 를 연다."
+    goal = f"검색어 '{payload.keyword}' 의 검색 결과 화면이 열려 있으면 finish 한다. 다른 화면이면 {path} 를 연다. {READ_ONLY}"
     return BrowserTask(goal, path, LOOKUP_LIMITS)
 
 

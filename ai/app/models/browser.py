@@ -89,10 +89,11 @@ class BrowserErrorCode(StrEnum):
     NOT_ANSWER_PAGE = "NOT_ANSWER_PAGE"             # 400 finish 했는데 지금 화면이 답이 아님
     INVALID_COMMAND_TOKEN = "INVALID_COMMAND_TOKEN"  # 401 토큰이 없거나 틀리거나 만료됨
     OUTSIDE_MALL = "OUTSIDE_MALL"                   # 403 갈 수 없는 화면
+    ACTION_NOT_ALLOWED = "ACTION_NOT_ALLOWED"       # 403 조회 · 검색 명령에서 장바구니 · 주문을 바꾸는 행동
     REF_NOT_FOUND = "REF_NOT_FOUND"                 # 404 지금 화면에 그 ref 가 없음
     STEP_LIMIT = "STEP_LIMIT"                       # 409 상한을 넘어 명령을 끝냄
     COMMAND_FINISHED = "COMMAND_FINISHED"           # 409 이미 끝난 명령
-    PAGE_ERROR = "PAGE_ERROR"                       # 502 쇼핑몰 화면을 열지 못함
+    PAGE_ERROR = "PAGE_ERROR"                       # 502 쇼핑몰 화면을 열지 못함 (누르기는 반영됐을 수 있다)
 
 
 # 명령을 끝내는 오류 (계약 README 오류 표의 finished)

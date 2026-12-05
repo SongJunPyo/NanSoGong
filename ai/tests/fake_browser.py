@@ -4,6 +4,8 @@
 - 화면 문구는 demo-mall 과 같다 ("새벽곳간 홈", "검색어를 입력해주세요", "장바구니 담기", "…원 주문하기")
 - 일부러 이름 · 주소를 **가리지 않은** 글을 준다. 루프가 직접 가리는지 보기 위해서다 (실행기가 놓친 경우)
 - 갈 수 없는 화면 · 없는 ref · 상한 · 끝난 명령은 계약의 오류로 답한다. fail 에 넣은 코드를 차례로 먼저 던진다
+  (행동 전에 실패). fail_after 에 넣은 코드는 행동을 한 뒤에 던진다 (누르기는 반영됐는데 화면을 못 읽은 경우)
+- 조회 · 검색 명령(answer_page 가 있음)에서는 장바구니 화면 · 담기 · 주문 · 장바구니 수량 · 삭제를 ACTION_NOT_ALLOWED 로 막는다
 """
 
 from collections.abc import Callable
@@ -22,7 +24,7 @@ ADDRESS = "서울특별시 성동구 가상로 12 1층 한빛카페"
 PHONE = "010-0000-1234"
 STATUS = {
     BrowserErrorCode.INVALID_ACTION: 400, BrowserErrorCode.NOT_ANSWER_PAGE: 400,
-    BrowserErrorCode.INVALID_COMMAND_TOKEN: 401, BrowserErrorCode.OUTSIDE_MALL: 403,
+    BrowserErrorCode.INVALID_COMMAND_TOKEN: 401, BrowserErrorCode.OUTSIDE_MALL: 403, BrowserErrorCode.ACTION_NOT_ALLOWED: 403,
     BrowserErrorCode.REF_NOT_FOUND: 404, BrowserErrorCode.STEP_LIMIT: 409,
     BrowserErrorCode.COMMAND_FINISHED: 409, BrowserErrorCode.PAGE_ERROR: 502,
 }
@@ -56,12 +58,14 @@ class FakeBrowser:
         max_steps: int = 60,
         fail: list[BrowserErrorCode | None] | None = None,
         answer_page: Callable[[str], bool] | None = None,
+        fail_after: list[BrowserErrorCode | None] | None = None,
         leak_checkout_page: bool = False,
     ):
         """answer_page: 조회 · 검색 명령이면 finish 를 받아 줄 화면인지 (None 이면 주문서 명령: finish 를 받지 않는다).
         leak_checkout_page: [주문하기] 때 명령을 끝내지 않고 주문서 화면 글을 준다 (실행기 규칙 위반 흉내)."""
         self.max_steps = max_steps
         self.fail = list(fail or [])
+        self.fail_after = list(fail_after or [])
         self.answer_page = answer_page
         self.leak_checkout_page = leak_checkout_page
         self.path = "/main"                                 # 실행기가 로그인한 뒤의 첫 화면
@@ -106,6 +110,10 @@ class FakeBrowser:
             if not self.answer_page(self.path):
                 raise error(BrowserErrorCode.NOT_ANSWER_PAGE)
             self.finished = True
+        if self.fail_after:
+            code = self.fail_after.pop(0)
+            if code is not None:
+                raise error(code)
         return self._response()
 
     # ---------- 화면 ----------
@@ -115,9 +123,21 @@ class FakeBrowser:
         known = parts.path in ("/main", "/search", "/cart") or parts.path.startswith("/goods/")
         if not known:                                       # 마이페이지 · 로그인 · 주문서 · 결제 · 모르는 화면
             raise error(BrowserErrorCode.OUTSIDE_MALL)
+        if self.answer_page is not None and parts.path == "/cart":   # 조회 · 검색 명령은 장바구니를 열 수 없다
+            raise error(BrowserErrorCode.ACTION_NOT_ALLOWED)
         if parts.path != self.path.split("?")[0] or parts.path.startswith("/goods/"):
             self.option, self.qty = None, 1
         self.path = path
+
+    def _changes(self, action: Callable[[], None]) -> Callable[[], None]:
+        """장바구니 · 주문을 바꾸는 누르기. 조회 · 검색 명령이면 실행기가 거절한다 (계약 README 조회 · 검색 명령에서 막는 행동)."""
+
+        def run() -> None:
+            if self.answer_page is not None:
+                raise error(BrowserErrorCode.ACTION_NOT_ALLOWED)
+            action()
+
+        return run
 
     def _missing(self) -> None:
         raise error(BrowserErrorCode.REF_NOT_FOUND)
@@ -141,13 +161,13 @@ class FakeBrowser:
                 refs[f"o{i}"] = lambda option=option: setattr(self, "option", option)
             refs["q1"] = lambda: setattr(self, "qty", max(1, self.qty - 1))
             refs["q2"] = lambda: setattr(self, "qty", self.qty + 1)
-            refs["c1"] = self._add_to_cart
+            refs["c1"] = self._changes(self._add_to_cart)
         if self.path == "/cart" and self.cart:
             for i in range(len(self.cart)):
-                refs[f"l{i}d"] = lambda i=i: self._change_line(i, -1)
-                refs[f"l{i}u"] = lambda i=i: self._change_line(i, +1)
-                refs[f"l{i}x"] = lambda i=i: self._change_line(i, None)
-            refs["e40"] = self._order
+                refs[f"l{i}d"] = self._changes(lambda i=i: self._change_line(i, -1))
+                refs[f"l{i}u"] = self._changes(lambda i=i: self._change_line(i, +1))
+                refs[f"l{i}x"] = self._changes(lambda i=i: self._change_line(i, None))
+            refs["e40"] = self._changes(self._order)
         return refs
 
     def _found(self) -> list[Product]:
