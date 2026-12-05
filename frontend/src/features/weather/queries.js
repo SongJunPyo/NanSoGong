@@ -1,5 +1,8 @@
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useStoreWeeklyWeather } from '@/hooks/useStoreWeather'
 import { useStoreSelection } from '@/store/useStoreSelection'
+import { todayDateKey } from '@/utils/format'
 import * as mock from './mock'
 export { useStoreWeather, useWeatherNow } from '@/hooks/useStoreWeather'
 
@@ -11,6 +14,15 @@ const useMockQuery = (key, data) => {
   return useQuery({ queryKey: [...key, storeId], queryFn: async () => data, initialData: data })
 }
 
-// 주간 예보 · 날씨별 판매는 아직 API 가 없어 시연 값이다 (백엔드 날씨 API 는 지금 시각 예보 하나만 준다)
-export const useWeekForecast = () => useMockQuery(['weather', 'weekForecast'], mock.weekForecast)
+// 홈 캘린더와 같은 회원·세션·매장·한국 날짜의 7일 예보 캐시를 공유한다.
+export function useWeekForecast() {
+  const [today, setToday] = useState(todayDateKey)
+  useEffect(() => {
+    const timer = setInterval(() => setToday(todayDateKey()), 60_000)
+    return () => clearInterval(timer)
+  }, [])
+  return { ...useStoreWeeklyWeather(today), today }
+}
+
+// 날씨별 판매 집계 API는 아직 없어 수요·운영 제안만 시연 값으로 남긴다.
 export const useDemandByWeather = () => useMockQuery(['weather', 'demandByWeather'], mock.demandByWeather)

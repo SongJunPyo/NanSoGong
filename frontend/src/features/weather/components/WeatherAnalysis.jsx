@@ -3,6 +3,7 @@ import { RotateCw } from 'lucide-react'
 import { useDemandByWeather, useWeatherNow } from '@/features/weather/queries'
 import { weatherSummary } from '@/utils/weather'
 import WeatherDetail from '@/features/weather/components/WeatherDetail'
+import WeeklyForecast from './WeeklyForecast'
 import { AgentSteps } from '@/components/ui/agent-steps'
 import AiThinking from '@/components/common/AiThinking'
 
@@ -55,6 +56,7 @@ export default function WeatherAnalysis({ onNavigate }) {
   if (!done)
     return (
       <div className="flex flex-col gap-4 pb-4" aria-live="polite">
+        <WeeklyForecast />
         <p className="rounded-input bg-surface-muted p-3 text-caption text-ink-sub">{DEMO_NOTICE}</p>
         <div className="flex flex-col items-center gap-2 rounded-card bg-woori-tint px-4 py-6 text-center">
           <AiThinking state="solving" label="날씨별 수요 시연을 보여드려요" />
@@ -74,6 +76,7 @@ export default function WeatherAnalysis({ onNavigate }) {
 
   return (
     <div className="flex flex-col gap-4 pb-4">
+      <WeeklyForecast />
       <p className="rounded-input bg-surface-muted p-3 text-caption text-ink-sub">{DEMO_NOTICE}</p>
       <div className="flex flex-col gap-3 rounded-card border border-line p-4">
         <div className="flex items-center gap-2">
@@ -90,7 +93,7 @@ export default function WeatherAnalysis({ onNavigate }) {
         </div>
         <AgentSteps steps={steps} stagger={0} label="시연에서 살펴본 내용" />
       </div>
-      <WeatherDetail onNavigate={onNavigate} />
+      <WeatherDetail onNavigate={onNavigate} showForecast={false} />
     </div>
   )
 }
