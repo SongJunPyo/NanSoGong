@@ -11,13 +11,15 @@ test('시각 글자: 한국 시간, 올해가 아니면 연도를 붙인다', ()
 
 const milk = { unit: 'ML', purchaseUnit: '팩', packSize: 1000 }
 
-test('수량 글자: 구매 단위 + 관리 단위, 포장 없음, 초기 재고 없음, 음수', () => {
-  assert.equal(stockQtyText({ ...milk, estimatedQty: 4000 }), '추정 4팩 (4,000ml)')
-  assert.equal(stockQtyText({ ...milk, estimatedQty: 4300 }), '추정 4.3팩 (4,300ml)')
-  assert.equal(stockQtyText({ ...milk, estimatedQty: 0 }), '추정 0팩 (0ml)')
+test('수량 글자: ml · g 은 구매 단위 하나, 개는 개 하나, 초기 재고 없음, 음수', () => {
+  assert.equal(stockQtyText({ ...milk, estimatedQty: 4000 }), '추정 4팩')
+  assert.equal(stockQtyText({ ...milk, estimatedQty: 4300 }), '추정 4.3팩')
+  assert.equal(stockQtyText({ ...milk, estimatedQty: 0 }), '추정 0팩')
+  assert.equal(stockQtyText({ unit: 'G', purchaseUnit: '봉', packSize: 1000, estimatedQty: 2500 }), '추정 2.5봉')
+  assert.equal(stockQtyText({ unit: 'EA', purchaseUnit: '박스', packSize: 50, estimatedQty: 117 }), '추정 117개') // 개 품목은 박스로 바꾸지 않는다
   assert.equal(stockQtyText({ unit: 'EA', purchaseUnit: null, packSize: null, estimatedQty: 117.086 }), '추정 117.086개')
   assert.equal(stockQtyText({ ...milk, estimatedQty: null }), '수량 모름')
-  assert.equal(stockQtyText({ ...milk, estimatedQty: -200 }), '추정 -0.2팩 (-200ml)')
+  assert.equal(stockQtyText({ ...milk, estimatedQty: -200 }), '추정 -0.2팩')
 })
 
 test('기준 · 변동 글자', () => {

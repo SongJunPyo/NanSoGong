@@ -98,20 +98,22 @@ export function toPackCount(qty, packSize) {
 
 /**
  * 재고 줄의 수량 글자. 서버 추정값이라는 걸 항상 붙인다.
- *   포장 규격 있음 → '추정 4팩 (4,000ml)', 없음 → '추정 4,000ml', 초기 재고 없음 → '수량 모름'
+ *   ml · g 품목 → '추정 4.3팩', 개 품목 → '추정 117개', 초기 재고 없음 → '수량 모름'
  */
 export function stockQtyText(row) {
   const parts = stockQtyParts(row)
-  if (!parts) return '수량 모름'
-  return parts.sub ? `추정 ${parts.main} (${parts.sub})` : `추정 ${parts.main}`
+  return parts ? `추정 ${parts.main}` : '수량 모름'
 }
 
-/** 큰 글자 · 작은 글자로 나눈 수량: { main: '3.1판', sub: '93개' } · 포장 없음 { main: '93개', sub: null } · 모름 null */
+/**
+ * 수량은 핵심 단위 하나만 보여 준다: 개(EA) 품목은 개 그대로, ml · g 품목은 구매 단위(팩 · 봉 · 병 · 박스 …, 소수 첫째 자리)
+ *   { main: '4.3팩', sub: null } · { main: '117개', sub: null } · 모름 null. sub 는 화면 모양을 유지하려고 남긴 칸이다 (늘 null)
+ *   포장 규격이 없는 예전 품목은 ml · g 그대로
+ */
 export function stockQtyParts(row) {
   if (row?.estimatedQty === null || row?.estimatedQty === undefined) return null
-  const base = formatQty(row.estimatedQty, row.unit)
-  if (!hasPack(row)) return { main: base, sub: null }
-  return { main: `${formatNumber(toPackCount(row.estimatedQty, row.packSize), 1)}${row.purchaseUnit}`, sub: base }
+  if (row.unit === 'EA' || !hasPack(row)) return { main: formatQty(row.estimatedQty, row.unit), sub: null }
+  return { main: `${formatNumber(toPackCount(row.estimatedQty, row.packSize), 1)}${row.purchaseUnit}`, sub: null }
 }
 
 /** 발주 검토 기준 · 목표 확보 수량 글자 (보기 쉽게 소수 첫째 자리까지). 값이 없으면 '기준 산정 전' */

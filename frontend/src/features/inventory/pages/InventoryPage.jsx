@@ -335,7 +335,7 @@ function StateBadge({ status }) {
   )
 }
 
-/** 남은 양 — 구매 단위를 크게, 관리 단위를 작게 */
+/** 남은 양 — 핵심 단위 하나 (ml · g 은 구매 단위, 개는 개) */
 function QtyText({ row, size = 'card' }) {
   const parts = stockQtyParts(row)
   if (!parts) return <span className={size === 'card' ? 'text-[20px] font-bold text-ink-sub' : `text-label ${SUB}`}>수량 모름</span>
