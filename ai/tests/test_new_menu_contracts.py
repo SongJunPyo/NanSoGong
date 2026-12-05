@@ -49,6 +49,10 @@ def test_job_input_has_same_fields_as_python_model():
 
     assert set(example) == json_names(NewMenuJobInput)
     assert job_input.focus == example["focus"]
+    assert (job_input.direction, job_input.menu_group, job_input.item_ids) == ("STOCK", "DRINK", [12, 15])
+    # 접수는 정리한 입력으로 저장 · 비교한다. 값이 없는 칸은 빠진다 (이전 방식 입력은 예전 모양 그대로)
+    assert job_input.model_dump(mode="json") == {k: v for k, v in example.items() if v is not None}
+    assert NewMenuJobInput.model_validate({"focus": "겨울 음료"}).model_dump(mode="json") == {"focus": "겨울 음료"}
 
 
 def test_context_response_fields_are_all_known_to_python():
