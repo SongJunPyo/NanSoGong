@@ -78,6 +78,7 @@ class CouponPerformanceServiceTest {
     private CouponPerformanceService service(String now) {
         Coupon coupon = mock(Coupon.class);
         when(coupon.getId()).thenReturn(3L);
+        when(coupon.isActive()).thenReturn(true);
         when(coupon.getIntegrationId()).thenReturn(7L);
         when(coupon.getValidFrom()).thenReturn(from);
         when(coupon.getValidTo()).thenReturn(to);
