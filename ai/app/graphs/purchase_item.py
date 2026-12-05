@@ -23,7 +23,7 @@
 - 단골 가게 "대안 탐색" (작업 입력 { suggestionId, baseVersion } → state.alternatives_for): 지정 상품 조회 없이 제휴몰에서만
   찾는다. designated = MANUAL_SUPPLIER, 대안 사유 = OWNER_REQUESTED. 제휴몰 후보만 저장 요청에 담고, Spring 이 기존 버전의
   단골 가게 줄과 합쳐 새 버전을 만든다. 쓸 수 있는 후보가 없으면 NO_PLAN
-- 거래처 단위 그래프를 대신할 그래프다. Spring(#463)과 함께 작업 연결을 바꾸기 전에는 쓰지 않는다
+- 발주 제안 작업(PURCHASE_SUGGEST)은 이 그래프로 돈다 (app/jobs/handlers.py). Spring 이 품목 단위(#463)로 보내야 맞는다
 """
 
 import logging

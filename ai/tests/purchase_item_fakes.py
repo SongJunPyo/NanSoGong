@@ -12,6 +12,7 @@ from typing import Any
 
 from app.graphs.purchase_item import build_item_purchase_graph
 from app.models.executor import LookupProductResult, SearchProductsResult
+from app.models.job import JobReport
 from app.models.purchase import CandidateView, Substitutes
 from app.models.purchase_item import ItemLookupRequest, ItemPlan, ItemPurchaseContext, ItemSearchRequest, ItemValidation
 from app.models.suggestion import SavedSuggestion, SuggestionSave
@@ -97,6 +98,10 @@ class FakeItemSpring:
         self.calls: list[tuple[str | int, str]] = []         # (쇼핑몰, 조회한 상품 번호 또는 "검색:검색어") 순서대로
         self.validated: list[ItemPlan] = []
         self.saved: list[SuggestionSave] = []
+        self.reports: list[tuple[int, JobReport]] = []       # 워커 테스트용 진행 보고 기록
+
+    def report(self, job_id: int, report: JobReport) -> None:
+        self.reports.append((job_id, report))
 
     def get_item_purchase_context(self, job_id: int) -> ItemPurchaseContext:
         return self._context

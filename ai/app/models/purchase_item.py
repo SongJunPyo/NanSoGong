@@ -5,13 +5,13 @@
 - 후보: 지정 상품을 쓸 수 있으면 그것 하나. 확인된 사유가 있으면 같은 쇼핑몰 → 제휴 쇼핑몰에서 찾은 대안 최대 2개
 - 계산 · 검사는 지금처럼 Spring 이 한다 (validate). Python 은 후보를 모으고 총비용 순으로 둔다
 - 단골 가게 "대안 탐색": 입력 { suggestionId, baseVersion }. 제휴몰 후보만 보내고, Spring 이 단골 가게 줄과 합쳐 새 버전을 만든다
-그래프가 아직 거래처 단위(app/models/purchase.py)로 돈다. 그래프를 바꿀 때(#460 단위 3) 옛 모델을 정리한다.
+발주 제안 작업은 이 모양으로 돈다 (app/jobs/handlers.py). 옛 거래처 단위 모델(app/models/purchase.py)은 함께 쓰는 것만 남기고 정리한다.
 """
 
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import AwareDatetime, Field, model_validator
+from pydantic import AwareDatetime, Field, model_serializer, model_validator
 
 from app.models.base import CamelModel
 from app.models.executor import CalendarDate, CommandType, LookupProductPayload, SearchProductsPayload, SellerName, Won
@@ -61,6 +61,27 @@ class AlternativesJobInput(CamelModel):
 
     suggestion_id: int = Field(gt=0, strict=True)
     base_version: int = Field(ge=1, strict=True)
+
+
+class ItemPurchaseJobInput(CamelModel):
+    """발주 제안(PURCHASE_SUGGEST) 작업 입력. 빈 객체({})면 그 품목의 발주 제안, 두 칸이 다 있으면 단골 가게 "대안 탐색"이다.
+
+    한 칸만 오면 거절한다 (어느 작업인지 짐작하지 않는다). 품목 · 거래처는 Spring 이 작업 행에 두고 맥락으로 준다.
+    """
+
+    suggestion_id: int | None = Field(default=None, gt=0, strict=True)
+    base_version: int | None = Field(default=None, ge=1, strict=True)
+
+    @model_validator(mode="after")
+    def _both_or_neither(self):
+        if (self.suggestion_id is None) != (self.base_version is None):
+            raise ValueError("suggestionId 와 baseVersion 은 함께 오거나 함께 없어야 합니다")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _without_empty(self, handler) -> dict[str, Any]:
+        """발주 제안이면 {} 로, 대안 탐색이면 두 칸으로 내보낸다 (등록부에 저장하는 입력 · 그래프에 넘기는 값)."""
+        return {key: value for key, value in handler(self).items() if value is not None}
 
 
 class ItemSupplier(PurchaseSupplier):
