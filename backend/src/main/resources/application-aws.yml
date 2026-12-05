@@ -60,9 +60,6 @@ app:
     token: ${AI_SERVICE_TOKEN}
     forecast-read-timeout: 30s
     trend-read-timeout: 10m
-  # 🔥 카페 트렌드 키워드 (#441). 서버에서만 켠다 (로컬은 application.yml 에서 끔)
-  trend-keyword:
-    auto-job-enabled: true
   crypto:
     credential-key: ${CREDENTIAL_ENCRYPTION_KEY}
   external:

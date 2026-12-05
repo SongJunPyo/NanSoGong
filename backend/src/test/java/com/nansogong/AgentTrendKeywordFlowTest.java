@@ -26,6 +26,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -50,7 +51,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * 카페 트렌드 키워드 보관 · 조회 (#441). Python 은 가짜 서버(FakeAiService)라 실제 Claude 호출은 없다.
- * 보관 없음 → 호출 · 14일 보관 / 보관 있음 → 호출 안 함 / Python 실패 → 저장 안 함 / 조회는 Python 을 부르지 않음 / 남의 매장 403.
+ * 보관 없음 · baseDate 14일 지남 → 호출 · 30일 보관 / 14일 안 지남 → 호출 안 함 / Python 실패 → 저장 안 함 (이전 결과 유지) /
+ * 근거 글 날짜 형식이 달라도 보관 / 조회는 Python 을 부르지 않음 / 남의 매장 403.
  */
 @SpringBootTest
 @Import(TestcontainersConfig.class)
@@ -104,14 +106,14 @@ class AgentTrendKeywordFlowTest {
     void 계약_응답을_보관하고_화면_모양으로_준다() throws Exception {
         AI.replies.add(new FakeAiService.Reply(200, contractResponse()));
 
-        assertThat(service.refreshIfMissing(CLOCK)).isEqualTo(new AgentTrendKeywordService.Refresh(true, true));
+        assertThat(service.refreshIfStale(CLOCK)).isEqualTo(new AgentTrendKeywordService.Refresh(true, true));
 
         assertThat(AI.paths).containsExactly("/trend-keywords");
         assertThat(AI.tokens).containsExactly(TOKEN);
         assertThat(JSON.readTree(AI.bodies.get(0)).get("baseDate").asString()).isEqualTo("2026-12-05");
-        // 값 = 응답 JSON 그대로, 14일 보관
+        // 값 = 응답 JSON 그대로, 30일 보관
         assertThat(JSON.readTree(redis.opsForValue().get(KEY))).isEqualTo(JSON.readTree(contractResponse()));
-        assertThat(redis.getExpire(KEY)).isBetween(Duration.ofDays(14).minusMinutes(1).toSeconds(), Duration.ofDays(14).toSeconds());
+        assertThat(redis.getExpire(KEY)).isBetween(Duration.ofDays(30).minusMinutes(1).toSeconds(), Duration.ofDays(30).toSeconds());
 
         JsonNode contract = JSON.readTree(contractResponse());
         view().andExpect(status().isOk())
@@ -131,19 +133,63 @@ class AgentTrendKeywordFlowTest {
     void 보관된_결과가_있으면_부르지_않는다() throws Exception {
         redis.opsForValue().set(KEY, contractResponse(), Duration.ofDays(3));
 
-        assertThat(service.refreshIfMissing(CLOCK)).isEqualTo(new AgentTrendKeywordService.Refresh(false, false));
+        assertThat(service.refreshIfStale(CLOCK)).isEqualTo(new AgentTrendKeywordService.Refresh(false, false));
         assertThat(AI.calls.get()).isZero();
         assertThat(redis.getExpire(KEY)).isLessThanOrEqualTo(Duration.ofDays(3).toSeconds());   // 보관 기간을 늘리지 않는다
     }
 
     @Test
+    void 보관된_결과가_13일째면_부르지_않는다() throws Exception {
+        redis.opsForValue().set(KEY, withBaseDate("2026-11-22"), Duration.ofDays(20));   // 오늘(12-05)보다 13일 전
+
+        assertThat(service.refreshIfStale(CLOCK)).isEqualTo(new AgentTrendKeywordService.Refresh(false, false));
+        assertThat(AI.calls.get()).isZero();
+    }
+
+    @Test
+    void 보관된_결과가_14일_지나면_새로_받아_덮어쓴다() throws Exception {
+        redis.opsForValue().set(KEY, withBaseDate("2026-11-21"), Duration.ofDays(20));   // 오늘(12-05)보다 14일 전, 키는 아직 있음
+        AI.replies.add(new FakeAiService.Reply(200, contractResponse()));
+
+        assertThat(service.refreshIfStale(CLOCK)).isEqualTo(new AgentTrendKeywordService.Refresh(true, true));
+        assertThat(AI.calls.get()).isEqualTo(1);
+        assertThat(JSON.readTree(redis.opsForValue().get(KEY))).isEqualTo(JSON.readTree(contractResponse()));
+    }
+
+    @Test
+    void 새로_받기에_실패하면_이전_결과가_남는다() throws Exception {
+        String old = withBaseDate("2026-11-21");
+        redis.opsForValue().set(KEY, old, Duration.ofDays(20));
+        AI.reply(502, "TREND_KEYWORDS_FAILED");
+
+        assertThat(service.refreshIfStale(CLOCK)).isEqualTo(new AgentTrendKeywordService.Refresh(true, false));
+        assertThat(redis.opsForValue().get(KEY)).isEqualTo(old);
+        view().andExpect(status().isOk()).andExpect(jsonPath("$.baseDate").value("2026-11-21"));
+    }
+
+    @Test
+    void 근거_글_날짜_형식이_달라도_보관하고_그대로_준다() throws Exception {
+        ObjectNode reply = (ObjectNode) JSON.readTree(contractResponse());
+        ObjectNode source = (ObjectNode) reply.get("keywords").get(0).get("sources").get(0);
+        source.put("date", "2026년 12월 1일");
+        ObjectNode second = (ObjectNode) reply.get("keywords").get(0).get("sources").get(1);
+        second.put("date", "2026-11-30T09:00");
+        AI.replies.add(new FakeAiService.Reply(200, JSON.writeValueAsString(reply)));
+
+        assertThat(service.refreshIfStale(CLOCK)).isEqualTo(new AgentTrendKeywordService.Refresh(true, true));
+        view().andExpect(status().isOk())
+                .andExpect(jsonPath("$.keywords[0].sources[0].date").value("2026년 12월 1일"))
+                .andExpect(jsonPath("$.keywords[0].sources[1].date").value("2026-11-30T09:00"));
+    }
+
+    @Test
     void Python_이_실패하면_저장하지_않고_다시_부르지_않는다() {
         AI.reply(502, "TREND_KEYWORDS_FAILED");
-        assertThat(service.refreshIfMissing(CLOCK)).isEqualTo(new AgentTrendKeywordService.Refresh(true, false));
+        assertThat(service.refreshIfStale(CLOCK)).isEqualTo(new AgentTrendKeywordService.Refresh(true, false));
         AI.reply(503, "TREND_NOT_READY");
-        assertThat(service.refreshIfMissing(CLOCK)).isEqualTo(new AgentTrendKeywordService.Refresh(true, false));
+        assertThat(service.refreshIfStale(CLOCK)).isEqualTo(new AgentTrendKeywordService.Refresh(true, false));
         AI.replies.add(new FakeAiService.Reply(200, "{\"baseDate\":\"2026-12-05\",\"model\":\"m\",\"keywords\":[]}"));   // 키워드 0개
-        assertThat(service.refreshIfMissing(CLOCK)).isEqualTo(new AgentTrendKeywordService.Refresh(true, false));
+        assertThat(service.refreshIfStale(CLOCK)).isEqualTo(new AgentTrendKeywordService.Refresh(true, false));
 
         assertThat(AI.calls.get()).isEqualTo(3);   // 회차마다 한 번씩만
         assertThat(redis.hasKey(KEY)).isFalse();
@@ -157,7 +203,7 @@ class AgentTrendKeywordFlowTest {
         AgentTrendKeywordService closedService = new AgentTrendKeywordService(
                 new AgentTrendKeywordClient(closed, closedProps, JSON), redis, storeService, JSON);
 
-        assertThat(closedService.refreshIfMissing(CLOCK)).isEqualTo(new AgentTrendKeywordService.Refresh(true, false));
+        assertThat(closedService.refreshIfStale(CLOCK)).isEqualTo(new AgentTrendKeywordService.Refresh(true, false));
         assertThat(redis.hasKey(KEY)).isFalse();
     }
 
@@ -194,6 +240,13 @@ class AgentTrendKeywordFlowTest {
 
     private ResultActions view() throws Exception {
         return mvc.perform(get("/api/stores/" + storeId + "/agent/trend-keywords").with(jwt().jwt(j -> j.subject(String.valueOf(memberId)))));
+    }
+
+    /** 계약 응답에서 baseDate 만 바꾼 것 */
+    private static String withBaseDate(String baseDate) throws Exception {
+        ObjectNode reply = (ObjectNode) JSON.readTree(contractResponse());
+        reply.put("baseDate", baseDate);
+        return JSON.writeValueAsString(reply);
     }
 
     private static String contractResponse() throws Exception {

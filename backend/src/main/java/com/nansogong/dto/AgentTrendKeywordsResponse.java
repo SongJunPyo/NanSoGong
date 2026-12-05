@@ -19,6 +19,6 @@ public record AgentTrendKeywordsResponse(LocalDate baseDate, List<Keyword> keywo
     /** reason 은 AI 가 쓴 한 문장, sources 는 근거 글 1 ~ 3개 */
     public record Keyword(String keyword, String reason, List<Source> sources) {}
 
-    /** date 는 AI 가 적은 글 날짜, 모르면 null */
-    public record Source(String title, String url, LocalDate date) {}
+    /** date 는 AI 가 적은 글 날짜를 형식 검사 없이 글자 그대로 (예: "2026-12-01"), 모르면 null. 형식이 달라도 결과 전체를 버리지 않으려고 문자열로 받는다 */
+    public record Source(String title, String url, String date) {}
 }

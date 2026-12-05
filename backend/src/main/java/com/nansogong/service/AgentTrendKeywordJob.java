@@ -20,12 +20,12 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 카페 트렌드 키워드 정기 작업 (#441): 매일 05:30 (한국 시간). 보관된 결과가 없을 때만 Python 을 부른다 (AgentTrendKeywordService.refreshIfMissing).
+ * 카페 트렌드 키워드 정기 작업 (#441): 매일 05:30 (한국 시간). 보관된 결과가 없거나 14일 이상 지났을 때만 Python 을 부른다 (AgentTrendKeywordService.refreshIfStale).
  * <ul>
  *   <li>응답이 몇 분 걸릴 수 있어 <b>전용 스레드</b>에서 돈다. 다른 @Scheduled 작업이 밀리지 않게 05:30 에는 일만 넘기고 돌아온다 (AgentForecastJob 과 같은 방식)</li>
  *   <li>부를 때마다 요금이 나가서 서버가 여러 대여도 한 대에서만, 같은 회차는 한 번만 돈다 (ShedLock)</li>
  * </ul>
- * app.trend-keyword.auto-job-enabled=true 일 때만 등록한다. 로컬(application.yml)은 false, 서버(application-aws.yml)는 true:
+ * app.trend-keyword.auto-job-enabled=true 일 때만 등록한다. 로컬(application.yml)은 false, dev 서버(application-dev.yml)는 true, 운영은 따로 정한다:
  * 로컬 Redis 는 팀원마다 따로라 켜 두면 PC 마다 Claude 를 불러 각자 요금이 나간다.
  */
 @Slf4j
@@ -85,7 +85,7 @@ public class AgentTrendKeywordJob implements DisposableBean {
     public Optional<AgentTrendKeywordService.Refresh> runLocked() {
         try {
             LockingTaskExecutor.TaskResult<AgentTrendKeywordService.Refresh> result = locking.executeWithLock(
-                    () -> service.refreshIfMissing(Clock.systemUTC()),
+                    () -> service.refreshIfStale(Clock.systemUTC()),
                     new LockConfiguration(Instant.now(), lockName, LOCK_AT_MOST, LOCK_AT_LEAST));
             if (!result.wasExecuted()) {
                 log.info("트렌드 키워드: 다른 서버가 이미 이번 회차를 맡아 건너뜀");
