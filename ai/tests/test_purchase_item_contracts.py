@@ -99,6 +99,36 @@ def test_unknown_order_channel_is_rejected():
         ItemPurchaseContext.model_validate(example)
 
 
+def test_context_keeps_unknown_values_as_none_not_zero():
+    # 초기 재고가 없으면 추정 재고 · 필요량을 모른다. 모르는 값을 0 으로 읽지 않는다
+    example = load("context.response.json")
+    example["item"].update(
+        reasons=["NOT_INITIALIZED"], estimatedQty=None, needQty=None, orderQty=None, neededBy=None, purchaseConfig=None,
+    )
+
+    item = ItemPurchaseContext.model_validate(example).item
+
+    assert item.reasons == ["NOT_INITIALIZED"]
+    assert item.estimated_qty is None and item.need_qty is None and item.order_qty is None
+    assert item.needed_by is None and item.purchase_config is None
+
+
+def test_context_need_matches_need_formula():
+    # 필요량 = 목표 − 추정 재고 − 입고 예정, 0 아래면 0 (docs/rules/domain.md 발주 필요량 1)
+    item = ItemPurchaseContext.model_validate(load("context.response.json")).item
+
+    assert item.need_qty == max(Decimal(0), item.target_qty - item.estimated_qty - item.incoming_qty)
+
+
+@pytest.mark.parametrize("value", [20261205, "2026-12-05T00:00:00+09:00"])
+def test_context_dates_are_calendar_dates_only(value):
+    example = load("context.response.json")
+    example["item"]["neededBy"] = value                             # 숫자를 타임스탬프로 바꿔 읽지 않는다
+
+    with pytest.raises(ValidationError):
+        ItemPurchaseContext.model_validate(example)
+
+
 # ---------- 상품 확인 ----------
 
 
@@ -208,16 +238,35 @@ def test_plan_allows_at_most_two_alternatives():
     [
         {"supplierId": 3, "mallKey": "mall-b"},                     # 쇼핑몰 둘
         {"supplierId": None, "mallKey": None},                      # 쇼핑몰 없음
+        {"qty": 0},
         {"qty": "10"},                                              # 수량을 짐작하지 않는다
+        {"qty": 10.0},
+        {"unitsPerOrder": "0"},
+        {"unitPrice": -1},
         {"unitPrice": "23800"},                                     # 상품 조회 값은 원 단위 정수만
+        {"sellerName": "  "},
+        {"productRef": ""},
         {"optionId": ""},                                           # 옵션이 없으면 빈 글자가 아니라 null
+        {"expectedArrival": 20261205},
         {"checkedAt": "2026-12-02T10:00:09"},                       # 시간대 없는 시각
+        {"alternative": {"reason": "SESSION_EXPIRED", "designatedProductRef": "P-1001"}},   # 로그인 만료는 대안 사유가 아니다
     ],
 )
 def test_candidate_rejects_bad_values(change):
     plan = load("validate.request.json")
     plan["candidates"][0] = {**plan["candidates"][0], **change}
 
+    with pytest.raises(ValidationError):
+        ItemPlan.model_validate(plan)
+
+
+def test_candidate_without_option_keeps_null_option_id():
+    """옵션 없는 상품(연동 거래처 options: [])은 optionId null. Spring 도 null 을 받는다 (#364). 칸을 빼면 안 된다."""
+    plan = load("validate.request.json")
+    plan["candidates"][0] = {**plan["candidates"][0], "optionId": None}
+
+    assert ItemPlan.model_validate(plan).model_dump(mode="json")["candidates"][0]["optionId"] is None
+    del plan["candidates"][0]["optionId"]
     with pytest.raises(ValidationError):
         ItemPlan.model_validate(plan)
 

@@ -165,7 +165,7 @@ class ItemAlternative(CamelModel):
 
 
 class CandidateLine(CamelModel):
-    """후보 한 줄. 지금 계획 줄(PlanItem)에서 itemId 를 빼고 쇼핑몰(supplierId 또는 mallKey)을 더한 것이다."""
+    """후보 한 줄: 쇼핑몰(supplierId 또는 mallKey) + 상품 · 옵션 · 수량 · 가격 · 도착일."""
 
     supplier_id: int | None = Field(gt=0)
     mall_key: str | None = Field(min_length=1)

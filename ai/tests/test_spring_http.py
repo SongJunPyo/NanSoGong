@@ -15,7 +15,6 @@ from app.clients.spring_http import HttpSpringClient
 from app.models.coupon import CouponCondition
 from app.models.home_analysis import HomeAnalysisResult
 from app.models.job import JobReport, ReportStatus
-from app.models.purchase import ProductLookupRequest, ProductSearchRequest, PurchasePlan
 from app.models.purchase_item import ItemLookupRequest, ItemPlan, ItemSearchRequest
 from app.models.sales_analysis import SalesAnalysisResult
 from app.models.suggestion import SuggestionSave
@@ -129,7 +128,6 @@ LONG_READ_CALLS = [
     ("get_recipe_context", (7,), "/internal/ai-jobs/7/recipe-context"),
     ("get_menu_improve_context", (7,), "/internal/ai-jobs/7/menu-improve-context"),
     ("get_trends", (7, ["뱅쇼"]), "/internal/ai-jobs/7/trends"),
-    ("get_purchase_context", (7,), "/internal/ai-jobs/7/purchase-context"),
     ("get_item_purchase_context", (7,), "/internal/ai-jobs/7/purchase-context"),
     ("get_home_analysis_context", (7,), "/internal/ai-jobs/7/home-analysis-context"),
 ]
@@ -196,72 +194,7 @@ def purchase_example(name: str, folder: str = "purchase-suggest") -> dict:
     return json.loads((COUPON_CONTRACTS.parent / folder / name).read_text(encoding="utf-8"))
 
 
-def test_purchase_context_is_read_from_its_own_path():
-    client, seen = client_with(answer(body=purchase_example("context.response.json")))
-
-    context = client.get_purchase_context(7)
-
-    assert seen[0].method == "GET"
-    assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/purchase-context"
-    assert context.supplier.supplier_id == 3 and len(context.items) == 3
-
-
-def test_product_lookup_is_posted_as_contract_with_longer_timeout():
-    request = purchase_example("lookup.request.json")
-    client, seen = client_with(answer(body=purchase_example("result.lookup-product.succeeded.json", "executor")))
-
-    result = client.lookup_product(7, ProductLookupRequest.model_validate(request))
-
-    assert seen[0].method == "POST"
-    assert seen[0].url.path == "/internal/ai-jobs/7/purchase-lookups"
-    assert json.loads(seen[0].content) == request
-    assert seen[0].extensions["timeout"]["read"] == 60.0       # Spring 이 실행기 결과를 기다리는 동안 끊지 않게
-    assert result.data.product_id == "P-1001" and result.data.in_stock is True
-
-
-def test_product_search_is_posted_to_the_same_path_as_lookup():
-    request = purchase_example("search.request.json")
-    lookup_result = purchase_example("result.lookup-product.succeeded.json", "executor")
-    products = [{"productId": "P-2001", "name": "원두 1kg", "sellerName": "라마바 로스터리", "price": 24500, "shippingFee": 2500, "inStock": True}]
-    body = {**lookup_result, "type": "SEARCH_PRODUCTS", "data": {"keyword": request["payload"]["keyword"], "products": products}}
-    client, seen = client_with(answer(body=body))
-
-    result = client.search_products(7, ProductSearchRequest.model_validate(request))
-
-    assert seen[0].method == "POST"
-    assert seen[0].url.path == "/internal/ai-jobs/7/purchase-lookups"
-    assert json.loads(seen[0].content) == request
-    assert seen[0].extensions["timeout"]["read"] == 60.0
-    assert result.data.products[0].product_id == "P-2001"
-
-
-def test_alternative_supplier_search_sends_supplier_id_in_body():
-    # #422: 대안 쇼핑몰 검색은 같은 주소에 supplierId 만 더한다. 주소 · 기다림은 같다
-    request = {**purchase_example("search.request.json"), "supplierId": 5}
-    lookup_result = purchase_example("result.lookup-product.succeeded.json", "executor")
-    body = {**lookup_result, "type": "SEARCH_PRODUCTS", "data": {"keyword": request["payload"]["keyword"], "products": []}}
-    client, seen = client_with(answer(body=body))
-
-    client.search_products(7, ProductSearchRequest.model_validate(request))
-
-    assert seen[0].url.path == "/internal/ai-jobs/7/purchase-lookups"
-    assert json.loads(seen[0].content) == request
-    assert seen[0].extensions["timeout"]["read"] == 60.0
-
-
-def test_purchase_plan_is_sent_as_contract_and_validation_is_read():
-    request = purchase_example("validate.request.json")
-    client, seen = client_with(answer(body=purchase_example("validate.invalid.response.json")))
-
-    validation = client.validate_purchase_plan(7, PurchasePlan.model_validate(request))
-
-    assert seen[0].url.path == "/internal/ai-jobs/7/purchase-plans/validate"
-    assert json.loads(seen[0].content) == request          # 칸 이름 camelCase · 상품 1개에 든 양은 문자열("1000")
-    assert seen[0].extensions["timeout"]["read"] == 10.0
-    assert validation.valid is False and validation.issues[0].code == "PRICE_LIMIT_EXCEEDED"
-
-
-# ---------- 품목 단위 발주 제안 (#460 초안, contracts/purchase-suggest/item/): 주소 · 기다림은 같고 모양만 다르다 ----------
+# ---------- 발주 제안 (품목 단위, #460. contracts/purchase-suggest/item/) ----------
 
 
 def item_example(name: str) -> dict:
