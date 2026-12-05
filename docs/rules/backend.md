@@ -86,6 +86,11 @@ public class InventoryItemNotFoundException extends BusinessException {
 - 실제 호출은 `KAKAO_BASE_URL`·`KAKAO_REST_API_KEY`·`KMA_BASE_URL`·`KMA_SERVICE_KEY`를 함께 설정한다. 기상청 키는 원본(Decoding)을 URI 변수로 한 번 인코딩한다. 기존 국세청 키는 유지한다. 목업 호출에는 실제 키를 전달하지 않는다. 한쪽만 목업이면 설정 오류로 거절한다. 설정 목록은 [Secrets 안내](../../infra/secrets/README.md#키-목록), 목업 데이터는 [목업 안내](../../mock/README.md)를 따른다.
 - 오류는 `{ code, message }`다. 주소 미설정은 `409 STORE_ADDRESS_REQUIRED`, 미검색·다중 후보는 `422 STORE_ADDRESS_NOT_FOUND`·`STORE_ADDRESS_AMBIGUOUS`, 다른 매장은 `403 FORBIDDEN`이다. 설정 누락·외부 장애·자료 없음은 `503`, 모순·누락된 응답은 `502`다. 공급자 오류 원문·인증키·주소를 로그·응답·예외 cause에 넣지 않는다. 공용 `BusinessException` 구현 전에는 기존 인증 API처럼 `ResponseStatusException` 기반 `WeatherLookupException`과 날씨 전용 오류 변환을 사용한다.
 
+- `GET /api/stores/{storeId}/weather/weekly`는 기존 단일 예보와 별도로 오늘 포함 7일을 반환한다. `{storeId,source,mock,from,to,status,fetchedAt,days,notices}`이며 `days`는 항상 날짜 순 7개다. 날짜 행은 `{date,status,source,regionName,forecast,message}`이고 미제공은 `UNAVAILABLE`·`forecast:null`이다. 전체 상태는 COMPLETE·PARTIAL·UNAVAILABLE이다.
+- `WeatherWeeklyService`는 매장 권한·주소·기존 키 설정을 먼저 확인한다. 받은 단기예보에서 오늘은 현재 이후, 다음 날은 정오와 가까운 실제 시각을 하나 고른다. 남는 날짜는 기존 KMA 클라이언트와 키로 `MidFcstInfoService/getMidLandFcst`를 읽어 보완한다. 기존 단일 예보 API와 응답은 변경하지 않는다.
+- 중기예보는 [기상청 중기육상 API](https://www.data.go.kr/data/15059468/openapi.do)의 주소별 광역 구역과 18시 발표분(제공 지연 30분)을 사용한다. `wfNPm`·`rnStNPm`의 오후 예보를 사용하고 `MID_FORECAST_PM`·광역 지역명을 명시한다. 기온은 제공받지 않아 null이다. 구역을 확정할 수 없는 주소·별도 도서 구역은 추정하지 않는다. 구역·발표분별 캐시는 30분·최대 128개이며 원가·매출·DB 칸을 변경하지 않는다.
+- 단기·중기 중 하나가 실패해도 확보한 날짜의 예보는 보존하고 notices에 안전한 안내를 넣는다. 키·주소·공급자 오류 원문을 응답하거나 로그에 남기지 않는다. 실제 이용에는 기존 `KMA_SERVICE_KEY`의 중기예보 조회서비스 활용 권한이 추가로 필요하다. 새 환경변수는 없으며 로컬 목업은 mock=true를 유지한다.
+
 ### 메뉴 검색 관심도 조회
 
 - `POST /api/stores/{storeId}/menus/search-trends`는 로그인한 회원의 매장 권한을 확인한 뒤 지정한 메뉴 후보 검색어의 추이를 조회한다. 요청은 `{ startDate, endDate, timeUnit, keywordGroups: [{ groupName, keywords }] }`다. 날짜는 ISO 날짜, 단위는 `date`·`week`·`month`다. 2016년 이후부터 한국 시간 오늘까지 최대 366일(양끝 포함)을 허용한다. 묶음은 1~5개, 묶음당 검색어는 1~20개이며 이름·검색어는 각각 100자 이하의 비어 있지 않은 문자열이다. 앞뒤 공백·묶음 안 중복 검색어는 정리하고 같은 이름의 묶음은 거절한다.

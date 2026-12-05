@@ -6,7 +6,7 @@ API 키가 없어도, 실제 POS · 거래처가 없어도 팀원 모두가 같�
 | 경로 | 흉내 내는 대상 | 요구사항 | 실제 서비스 |
 |---|---|---|---|
 | `/nts/v1/status`, `/nts/v1/validate` | 국세청 사업자 상태조회 · 진위확인 | 구현-1-2 | 공공데이터포털 `api.odcloud.kr/api/nts-businessman/v1` |
-| `/kma/getVilageFcst`, `/kma/getUltraSrtNcst` | 기상청 단기예보 · 초단기실황 | 구현-1-13 | 공공데이터포털 `apis.data.go.kr/1360000/VilageFcstInfoService_2.0` |
+| `/kma/getVilageFcst`, `/kma/getUltraSrtNcst`, `/kma/getMidLandFcst` | 기상청 단기예보 · 초단기실황 · 중기육상예보 | 구현-1-13 | 공공데이터포털 `apis.data.go.kr/1360000/VilageFcstInfoService_2.0` |
 | `/kakao/v2/local/search/address.json` | 주소 → 위경도 | 구현-1-13 | 카카오 `dapi.kakao.com/v2/local/search/address.json` |
 | `/holiday/getRestDeInfo` | 특일 정보(공휴일) | 구현-2-5 | 공공데이터포털 `apis.data.go.kr/B090041/openapi/service/SpcdeInfoService` |
 | `/tour/searchFestival2` | 한국관광공사 주변 행사 조회 원천 | 구현-2-5 | 공공데이터포털 `apis.data.go.kr/B551011/KorService2` |
