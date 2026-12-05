@@ -4,7 +4,7 @@ import { ChevronRight } from 'lucide-react'
 import { Skeleton } from '@/components/ui/loading'
 import { Sheet } from '@/components/ui/sheet'
 import HomeAiPreview from './HomeAiPreview'
-import { homeShortageSummary, suggestionTypes } from '@/features/home/homeAnalysisModel'
+import { homeShortageSummary } from '@/features/home/homeAnalysisModel'
 import { useHomeShortages, useHomeSuggestions } from '@/features/home/queries'
 import { homeTimestamp } from '@/features/home/homeModel'
 import { formatCalendarDate } from '@/utils/format'
@@ -36,7 +36,7 @@ function ReceivingList({ page, pending, error, fetchedAt, onPage }) {
 }
 
 /** 운영 제안과 실제 부족 재고 요약. 전체 제안과 재고 검토는 각 화면으로 연결한다. */
-export default function HomeBriefing({ query, analysis, onReceivingPage }) {
+export default function HomeBriefing({ query, onReceivingPage }) {
   const [receivingOpen, setReceivingOpen] = useState(false)
   const shortages = useHomeShortages()
   const suggestionQuery = useHomeSuggestions(0)
@@ -58,7 +58,7 @@ export default function HomeBriefing({ query, analysis, onReceivingPage }) {
       <h2 id="home-briefing-title" className="text-h2 font-bold text-ink">AI 운영 제안</h2>
       <Link to="/suggestions" className="-mr-2 inline-flex min-h-11 shrink-0 items-center gap-1 px-2 text-caption font-bold text-woori-deep">더 보기<ChevronRight size={16} aria-hidden="true" /></Link>
     </div>
-    <HomeAiPreview analysis={analysis} suggestions={suggestions} suggestionsPending={suggestionQuery.isPending} suggestionsError={suggestionsError} onRetrySuggestions={() => suggestionQuery.refetch()} suggestionTypes={suggestionTypes(suggestions)} />
+    <HomeAiPreview suggestions={suggestions} pending={suggestionQuery.isPending} error={suggestionsError} onRetry={() => suggestionQuery.refetch()} />
     {shortageText && <Link to="/inventory?status=SHORTAGE" title={shortageText} className="flex min-h-11 min-w-0 items-center gap-2 rounded-input bg-warning-bg px-3 py-2 text-caption font-bold text-ink focus-visible:outline-2 focus-visible:outline-woori-blue">
       <span className="min-w-0 flex-1 truncate">{shortageText}</span><ChevronRight size={16} aria-hidden="true" className="shrink-0 text-woori-deep" />
     </Link>}
