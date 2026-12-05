@@ -75,7 +75,7 @@ PHONE_DIGITS = 7                                # 신메뉴: 숫자가 이만큼
 REASON_MAX_LENGTH = 500                         # 신메뉴: 추천 이유가 이보다 길면 자른다 (길다고 작업을 실패시키지 않는다)
 KST = timezone(timedelta(hours=9))              # 신메뉴 기준 날짜용. 한국은 서머타임이 없어 고정 +9 로 충분하다
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "recipe-draft/12"             # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동) / 9: 신메뉴 검색어 · 트렌드를 추천 전에 조회 (#182) / 10: 옵션 메뉴 모드 (#220) / 11: 신메뉴 재고 근거 (#365) / 12: 신메뉴 사장님 조건 판단
+GRAPH_VERSION = "recipe-draft/13"             # 13: 신메뉴 방향 · 메뉴 종류 · 고른 재료 · 키워드 (#481) /2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동) / 9: 신메뉴 검색어 · 트렌드를 추천 전에 조회 (#182) / 10: 옵션 메뉴 모드 (#220) / 11: 신메뉴 재고 근거 (#365) / 12: 신메뉴 사장님 조건 판단
 
 
 class RecipeOutcome(StrEnum):
@@ -99,7 +99,12 @@ class RecipeState(TypedDict, total=False):
     job_id: int
     workflow_key: str
     menu_name: str                              # 없으면 신메뉴 추천 모드
-    focus: str                                  # 신메뉴: 사장님이 적은 추천 방향 (없어도 된다)
+    focus: str                                  # 신메뉴: 사장님이 적은 하고 싶은 말 (없어도 된다)
+    # 신메뉴: 화면에서 고른 조건 (#481). 모두 없으면(None) 이전 방식이다. 이전 체크포인트에는 칸이 없다
+    direction: str | None                       # STOCK(남은 재료 먼저 쓰기) · TREND(요즘 뜨는 메뉴)
+    menu_group: str | None                      # DRINK · FOOD
+    item_ids: list[int] | None                  # STOCK 에서 고른 재료 번호 (Spring 이 시작할 때 확인했다)
+    keyword: str | None                         # TREND 에서 고른 트렌드 키워드
     base_menu_name: str | None                  # 있으면 옵션 메뉴 모드 (옵션이 붙는 기본 메뉴 이름)
     # 단계를 지나며 채워지는 값
     context: dict[str, Any]
@@ -313,6 +318,11 @@ def new_menu_evidence(state: RecipeState) -> dict[str, Any]:
         "dataGaps": context.get("dataGaps", []),
         "baseDate": state.get("base_date"),
         "focus": state.get("focus") or None,        # 공백뿐이라 ""가 된 값도 null 로
+        # 화면에서 고른 조건 (#481). Spring 상세 · 목록이 이 칸을 읽는다. 고른 재료 이름은 맥락에서 (맥락에 없으면 null)
+        "direction": state.get("direction"),
+        "menuGroup": state.get("menu_group"),
+        "selectedItems": [{"itemId": i, "itemName": item_names.get(i)} for i in state.get("item_ids") or []],
+        "keyword": state.get("keyword"),
     }
 
 
@@ -584,22 +594,30 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         """신메뉴: 추천 전에 LLM 이 트렌드 검색어를 고르고 사장님 조건을 판단한다.
 
         쓸 수 없는 조건이면 초안을 만들지 않고 끝낸다 (초안 · 트렌드 호출 비용을 아낀다).
-        형식 오류면 판단 없이 검색어 없이 계속한다 (트렌드는 있으면 좋은 자료일 뿐).
+        형식 오류면 판단 없이 계속한다 (트렌드는 있으면 좋은 자료일 뿐). 이때 사장님이 고른 키워드만 조회한다.
+        방향(#481): STOCK 은 트렌드를 조회하지 않는다 (하고 싶은 말이 있으면 판단만 한다).
+        TREND 의 고른 키워드는 검색어 맨 앞에 고정한다 (정리 규칙을 지나지 못하면 빠진다).
         """
         context = MenuSuggestContext.model_validate(state["context"])
         if len(context.items) < MIN_ITEMS:
             return {"outcome": RecipeOutcome.INSUFFICIENT_DATA.value}   # LLM 을 부르지 않는다 (비용)
+        stock = state.get("direction") == "STOCK"
+        if stock and not (state.get("focus") or "").strip():
+            return {"keywords": []}     # 남은 재료 방향은 트렌드를 보지 않는다. 판단할 조건도 없으면 LLM 을 부르지 않는다 (비용)
+        # 요즘 뜨는 메뉴에서 사장님이 고른 키워드는 LLM 이 고른 검색어 앞에 고정한다 (LLM 이 형식 오류여도 조회한다)
+        chosen = [state["keyword"]] if state.get("keyword") else []
         try:
             picked = writer.pick_keywords(context, state.get("focus"), date.fromisoformat(state["base_date"]))
         except DraftGenerationError:
-            logger.warning("작업 %s: 검색어 형식 오류, 트렌드 없이 추천한다", state["job_id"])
-            return {"keywords": []}
+            logger.warning("작업 %s: 검색어 형식 오류, 고른 키워드만으로 추천한다", state["job_id"])
+            return {"keywords": [] if stock else tidy_keywords(chosen)}
         stop = focus_outcome(picked, state.get("focus"), context)
         if stop is not None:
             # 조건 글 · 단어는 로그에 남기지 않는다 (자유 글이라 개인정보가 섞일 수 있다)
             logger.info("작업 %s: 사장님 조건을 쓸 수 없어 추천하지 않음 (%s)", state["job_id"], stop.value)
             return {"outcome": stop.value}
-        return {"keywords": tidy_keywords(picked.keywords)}
+        # 남은 재료 방향은 조건 판단만 쓰고 검색어는 버린다 (트렌드를 조회하지 않는다)
+        return {"keywords": [] if stock else tidy_keywords([*chosen, *picked.keywords])}
 
     def generate_draft(state: RecipeState) -> dict:
         if is_option(state) and state["context"].get("baseMenu") is None:

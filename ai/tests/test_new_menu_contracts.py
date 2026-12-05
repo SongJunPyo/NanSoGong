@@ -145,9 +145,28 @@ def test_python_builds_the_same_evidence_as_the_example():
         "draft": NewMenuDraft.model_validate(example["payload"]).model_dump(mode="json"),
         "validation": validation, "context": MenuSuggestContext.model_validate(context).model_dump(mode="json"),
         "trends": evidence["trends"], "base_date": evidence["baseDate"], "focus": evidence["focus"],
+        "direction": evidence["direction"], "menu_group": evidence["menuGroup"], "item_ids": None, "keyword": evidence["keyword"],
     }
 
     added = new_menu_evidence(state)
 
     assert added == {key: evidence[key] for key in added}
     assert set(evidence) == set(validation) | set(added)        # 검증 결과 칸 + 더한 칸 말고 다른 칸은 없다
+    # 고른 키워드는 조회한 검색어의 맨 앞이다 (#481)
+    assert example["payload"]["keywords"][0] == evidence["keyword"]
+
+
+def test_selected_items_evidence_takes_names_from_context():
+    # 남은 재료 방향: 고른 재료 번호를 맥락의 이름과 함께 적는다. 맥락에 없는 번호(시작 뒤 사용 중지 등)는 이름이 null
+    example = load("suggestion.request.json")
+    context = MenuSuggestContext.model_validate(load("context.response.json")).model_dump(mode="json")
+    state = {
+        "draft": NewMenuDraft.model_validate(example["payload"]).model_dump(mode="json"),
+        "validation": RecipeValidation.model_validate(example["evidence"]).model_dump(mode="json"), "context": context,
+        "direction": "STOCK", "menu_group": "DRINK", "item_ids": [2, 99],
+    }
+
+    added = new_menu_evidence(state)
+
+    assert added["selectedItems"] == [{"itemId": 2, "itemName": "우유"}, {"itemId": 99, "itemName": None}]
+    assert (added["direction"], added["menuGroup"], added["keyword"]) == ("STOCK", "DRINK", None)

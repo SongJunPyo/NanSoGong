@@ -138,7 +138,12 @@ class NewMenuSuggestHandler(RecipeDraftHandler):
 
     def initial_state(self, start: JobStart) -> dict[str, Any]:
         job_input = NewMenuJobInput.model_validate(start.input)
-        return {"job_id": start.job_id, "workflow_key": start.workflow_key, "focus": job_input.focus}
+        return {
+            "job_id": start.job_id, "workflow_key": start.workflow_key, "focus": job_input.focus,
+            # 화면에서 고른 조건 (#481). 없으면 None 이고 그래프는 이전 방식으로 돈다
+            "direction": job_input.direction, "menu_group": job_input.menu_group,
+            "item_ids": job_input.item_ids, "keyword": job_input.keyword or None,
+        }
 
 
 class MenuImproveSuggestHandler:

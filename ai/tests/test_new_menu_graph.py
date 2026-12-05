@@ -158,6 +158,96 @@ def test_failed_store_item_line_is_not_reported_as_no_store_item():
     assert NO_STORE_ITEM not in new_menu_problems(draft, checks, ENOUGH_CONTEXT)
 
 
+# ---------- 화면에서 고른 조건: 방향 · 메뉴 종류 · 재료 · 키워드 (#481) ----------
+
+def run_with(spring: FakeSpring, writer: FakeWriter, **chosen) -> dict:
+    return build_recipe_graph(spring, writer).invoke({**START_INPUT, **chosen})
+
+
+def test_stock_direction_without_request_skips_keyword_llm_and_trends():
+    spring = FakeSpring([VALID], context=ENOUGH_CONTEXT)
+    writer = FakeWriter([NEW_MENU_DRAFT])
+
+    result = run_with(spring, writer, focus=None, direction="STOCK", menu_group="DRINK", item_ids=[1, 2])
+
+    assert result["outcome"] == RecipeOutcome.SAVED
+    assert writer.keyword_calls == 0                          # 판단할 조건도 없으니 검색어 LLM 을 부르지 않는다 (비용)
+    assert spring.trend_requests == [] and writer.trendses == [None]
+    saved = spring.saved[0]
+    assert saved.payload["keywords"] == []
+    assert (saved.evidence["direction"], saved.evidence["menuGroup"], saved.evidence["keyword"]) == ("STOCK", "DRINK", None)
+    assert saved.evidence["selectedItems"] == [{"itemId": 1, "itemName": "딸기청"}, {"itemId": 2, "itemName": "우유"}]
+
+
+def test_stock_direction_with_request_only_checks_the_request():
+    spring = FakeSpring([VALID], context=ENOUGH_CONTEXT)
+    writer = FakeWriter([NEW_MENU_DRAFT], keywords=["뱅쇼"])
+
+    result = run_with(spring, writer, focus="달지 않게", direction="STOCK", menu_group="DRINK", item_ids=[1])
+
+    assert result["outcome"] == RecipeOutcome.SAVED
+    assert writer.keyword_calls == 1                          # 하고 싶은 말은 판단한다
+    assert spring.trend_requests == []                        # 고른 검색어는 버리고 트렌드는 조회하지 않는다
+    assert spring.saved[0].payload["keywords"] == []
+
+
+def test_stock_direction_still_stops_on_off_topic_request():
+    spring = FakeSpring([], context=ENOUGH_CONTEXT)
+    writer = FakeWriter([], keywords=TrendKeywords(keywords=["뱅쇼"], focus_check=FocusCheck.OFF_TOPIC))
+
+    result = run_with(spring, writer, focus="오늘 날씨 어때", direction="STOCK", menu_group="DRINK", item_ids=[1])
+
+    assert result["outcome"] == RecipeOutcome.FOCUS_OFF_TOPIC
+    assert spring.trend_requests == [] and spring.saved == []
+
+
+def test_trend_direction_puts_chosen_keyword_first():
+    spring = FakeSpring([VALID], context=ENOUGH_CONTEXT)
+    writer = FakeWriter([NEW_MENU_DRAFT], keywords=["뱅쇼", "두바이 쫀득쿠키", "유자차"])
+
+    result = run_with(spring, writer, focus=None, direction="TREND", menu_group="FOOD", keyword="두바이 쫀득쿠키")
+
+    assert result["outcome"] == RecipeOutcome.SAVED
+    assert writer.keyword_calls == 1                          # 나머지 검색어는 LLM 이 고른다
+    assert spring.trend_requests == [["두바이 쫀득쿠키", "뱅쇼", "유자차"]]   # 고른 키워드가 맨 앞, 중복은 한 번만
+    saved = spring.saved[0]
+    assert saved.payload["keywords"][0] == "두바이 쫀득쿠키"
+    assert (saved.evidence["direction"], saved.evidence["menuGroup"]) == ("TREND", "FOOD")
+    assert saved.evidence["keyword"] == "두바이 쫀득쿠키" and saved.evidence["selectedItems"] == []
+
+
+def test_trend_direction_still_looks_up_chosen_keyword_when_keyword_llm_fails():
+    spring = FakeSpring([VALID], context=ENOUGH_CONTEXT)
+    writer = FakeWriter([NEW_MENU_DRAFT], keywords=DraftGenerationError("형식 오류"))
+
+    result = run_with(spring, writer, direction="TREND", menu_group="DRINK", keyword="뱅쇼")
+
+    assert result["outcome"] == RecipeOutcome.SAVED
+    assert spring.trend_requests == [["뱅쇼"]]
+
+
+def test_without_direction_runs_as_before_and_records_empty_choice():
+    spring = FakeSpring([VALID], context=ENOUGH_CONTEXT)
+    writer = FakeWriter([NEW_MENU_DRAFT])
+
+    run(spring, writer)                                       # 이전 방식 (focus 만)
+
+    assert writer.keyword_calls == 1 and spring.trend_requests == [["뱅쇼", "유자차"]]
+    evidence = spring.saved[0].evidence
+    assert (evidence["direction"], evidence["menuGroup"], evidence["selectedItems"], evidence["keyword"]) == (None, None, [], None)
+
+
+def test_handler_puts_chosen_conditions_into_start_state():
+    from app.jobs.handlers import JobStart, NewMenuSuggestHandler
+
+    handler = NewMenuSuggestHandler(FakeSpring([]), FakeWriter([]))
+    stock = handler.initial_state(JobStart(7, "new-menu:store:7", json.loads((CONTRACTS / "job.input.json").read_text(encoding="utf-8"))))
+    old = handler.initial_state(JobStart(8, "new-menu:store:7", {"focus": "겨울 음료"}))
+
+    assert (stock["direction"], stock["menu_group"], stock["item_ids"], stock["keyword"]) == ("STOCK", "DRINK", [12, 15], None)
+    assert (old["direction"], old["menu_group"], old["item_ids"], old["keyword"]) == (None, None, None, None)
+
+
 class _TickingClock(datetime):
     """now() 를 부를 때마다 하루씩 넘어가는 시계. 날짜를 다시 계산하면 테스트가 잡도록."""
 

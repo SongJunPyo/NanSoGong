@@ -17,7 +17,8 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 1. 화면이 `POST /api/stores/{storeId}/menus/new-menu-suggestions` 로 작업을 시작한다. 작업 종류 `NEW_MENU_SUGGEST`, 업무 키 `new-menu:store:{storeId}` (매장당 진행 중 작업 하나).
 2. Python 이 `menu-suggest-context` 로 매장 맥락을 읽는다. 사용 중 품목이 3개 미만이면 여기서 끝낸다 (아래 맥락 절).
 3. AI 가 추천 전에 살펴볼 방향 검색어(최대 5개, 예: "뱅쇼")를 고르고, Python 이 정리해 `trends` 를 한 번 조회한다 (#182).
-   - 검색어를 고르는 AI 호출이 형식 오류거나, 정리 뒤 남는 검색어가 없거나, `trends` 호출이 실패하면(400 · 시간 초과 · 5xx) 작업을 실패시키지 않고 `keywords: []` · `trends: null` 로 계속한다. `available: false` 응답은 조회를 시도한 것이라 `keywords` 를 남긴다.
+   - 방향(#481): `STOCK` 은 트렌드를 조회하지 않는다 (`keywords: []` · `trends: null`). `TREND` 는 고른 `keyword` 를 검색어 맨 앞에 둔다.
+   - 검색어를 고르는 AI 호출이 형식 오류거나(`TREND` 는 고른 키워드만 조회한다), 정리 뒤 남는 검색어가 없거나, `trends` 호출이 실패하면(400 · 시간 초과 · 5xx) 작업을 실패시키지 않고 `keywords: []` · `trends: null` 로 계속한다. `available: false` 응답은 조회를 시도한 것이라 `keywords` 를 남긴다.
 4. 트렌드 결과까지 보고 후보 1개 + 레시피 초안을 만들고, 기존 `recipe-drafts/validate` 로 검증 · 수정한다. 수정 때 트렌드를 다시 조회하지 않는다.
 5. 기존 `suggestions` 로 `MENU` 제안 1개를 저장한다. **한 작업 = 후보 1개 = 제안 1개.**
 
@@ -94,6 +95,8 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 | `dataGaps` | 맥락의 `dataGaps` 그대로 |
 | `baseDate` | 계절 판단에 쓴 한국 날짜 `YYYY-MM-DD` (#147 리뷰, 화면이 계절 근거로 보여 준다) |
 | `focus` | 작업 입력의 `focus` 그대로 (없으면 `null`) |
+| `direction` · `menuGroup` · `keyword` | 작업 입력 그대로 (없으면 `null`, #481). Spring 상세 · 목록이 읽는다 |
+| `selectedItems` | 작업 입력 `itemIds` 를 맥락 품목 이름과 함께 `[{ itemId, itemName }]` (고른 순서). 맥락에 없는 번호는 `itemName: null`. 고르지 않았으면 빈 목록 |
 
 - Spring 은 저장할 때 다시 확인한다 (마지막 안전장치, 어기면 400): 새 재료(`NEW_ITEM`)가 3개 이상, 매장 품목을 하나도 쓰지 않음, 기존 기본 메뉴(판매 중지 · 삭제 포함)와 이름이 같음 (띄어쓰기 · 영문 대소문자 무시), 작업 입력 `itemIds`(사장님이 고른 재료) 중 레시피에 없는 것이 있음 (#480. 검증 결과의 품목 번호로 본다).
 - 유효한 후보를 만들지 못하면 제안을 저장하지 않고 작업을 `FAILED`(`VALIDATION_FAILED` · `GENERATION_FAILED` · `INSUFFICIENT_DATA` · `FOCUS_OFF_TOPIC` · `FOCUS_UNKNOWN_ITEM`)로 끝낸다. `FOCUS_*` 는 사장님 조건(`focus`)을 쓸 수 없을 때다: 카페 메뉴와 관계없음 · 핵심 재료를 알 수 없음 ([ai.md 신메뉴 추천](../../docs/rules/ai.md#신메뉴-추천)). 안내 문구는 화면이 실패 코드로 정한다.
