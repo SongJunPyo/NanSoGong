@@ -34,7 +34,7 @@ class PurchasePlanValidatorTest {
     static final long MILK = 22L;
     static final String MAIN = PurchaseProductLookupService.shopKey(SUPPLIER, null);
     static final String MALL_B = PurchaseProductLookupService.shopKey(null, "mall-b");
-    static final String MALL_C = PurchaseProductLookupService.shopKey(MALL_C_SUPPLIER, null);
+    static final String MALL_C = PurchaseProductLookupService.shopKey(null, "mall-c");   // 제휴몰은 등록해도 mallKey 로 기록한다
     static final OffsetDateTime CHECKED = OffsetDateTime.of(2026, 12, 2, 10, 0, 2, 0, ZoneOffset.ofHours(9));
     static final LocalDate ARRIVAL = LocalDate.of(2026, 12, 3);
     static final PurchasePlanRequest.Alternative OUT_OF_STOCK = new PurchasePlanRequest.Alternative(PurchaseAlternativeReason.OUT_OF_STOCK, "P-1002");
@@ -470,14 +470,33 @@ class PurchasePlanValidatorTest {
     }
 
     @Test
-    void 맥락에_없는_쇼핑몰이나_등록한_제휴몰을_mallKey_로_가리키면_SUPPLIER_MISMATCH() {
+    void 맥락에_없는_쇼핑몰이면_SUPPLIER_MISMATCH() {
         designatedSoldOut();
         assertThat(planCodes(validate(PurchaseDesignatedOutcome.OUT_OF_STOCK, "P-1002",
                 at(55L, null, "X-1", "냉장 우유 1L x 10개", "OPT-A", 9, "10000", 27000, 0, OUT_OF_STOCK))))
                 .containsExactly(PurchasePlanIssueCode.SUPPLIER_MISMATCH);
         assertThat(planCodes(validate(PurchaseDesignatedOutcome.OUT_OF_STOCK, "P-1002",
-                at(null, "mall-c", "C-1", "냉장 우유 1L x 10개", "OPT-A", 9, "10000", 27000, 0, OUT_OF_STOCK))))
+                at(null, "mall-x", "X-1", "냉장 우유 1L x 10개", "OPT-A", 9, "10000", 27000, 0, OUT_OF_STOCK))))
                 .containsExactly(PurchasePlanIssueCode.SUPPLIER_MISMATCH);
+    }
+
+    @Test
+    void 등록한_제휴몰은_supplierId_와_mallKey_어느_쪽으로_가리켜도_같은_쇼핑몰이다() {
+        // 작업을 시작할 때 등록 안 된 제휴몰(mallKey 로 조회 · 후보)이 그사이 거래처로 등록돼도 검증을 통과해야 한다
+        designatedSoldOut();
+        lastPrices.put(MALL_C_SUPPLIER, new BigDecimal("2.3"));      // mallKey 로 보내도 그 거래처 이력을 본다: 2.53 < 2.7
+        lookedAt(MALL_C, product("C-1", "냉장 우유 1L x 10개", 10000, "ml", 27000, 0, true, opt("OPT-A")));
+        PurchaseValidateResponse byKey = validate(PurchaseDesignatedOutcome.OUT_OF_STOCK, "P-1002",
+                at(null, "mall-c", "C-1", "냉장 우유 1L x 10개", "OPT-A", 9, "10000", 27000, 0, OUT_OF_STOCK));
+        assertThat(planCodes(byKey)).isEmpty();
+        assertThat(codes(byKey)).containsExactly(PurchasePlanIssueCode.PRICE_LIMIT_EXCEEDED);
+        // 같은 상품을 supplierId · mallKey 로 한 번씩 넣으면 같은 쇼핑몰의 같은 상품이다
+        lastPrices.clear();
+        PurchaseValidateResponse both = validate(PurchaseDesignatedOutcome.OUT_OF_STOCK, "P-1002",
+                at(MALL_C_SUPPLIER, null, "C-1", "냉장 우유 1L x 10개", "OPT-A", 9, "10000", 27000, 0, OUT_OF_STOCK),
+                at(null, "mall-c", "C-1", "냉장 우유 1L x 10개", "OPT-A", 9, "10000", 27000, 0, OUT_OF_STOCK));
+        assertThat(codes(both, 0)).isEmpty();
+        assertThat(codes(both, 1)).containsExactly(PurchasePlanIssueCode.DUPLICATE_PRODUCT);
     }
 
     @Test

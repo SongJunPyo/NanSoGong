@@ -97,7 +97,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
 ## 조회 요청 `lookup.request.json` · `search.request.json`
 
 - `supplierId` 와 `mallKey` 중 **하나만** 넣거나 둘 다 `null` 이다. 둘 다 `null` 이거나 `supplierId` 가 주 거래처면 주 거래처다.
-- 등록한 거래처(주 거래처 · 거래처로 등록한 제휴몰)는 `supplierId`, 거래처로 등록하지 않은 제휴몰은 `mallKey` 로 가리킨다. 맥락에 없는 쇼핑몰 · 둘 다 보냄은 400 이다.
+- 등록한 거래처(주 거래처 · 거래처로 등록한 제휴몰)는 `supplierId`, 거래처로 등록하지 않은 제휴몰은 `mallKey` 로 가리킨다. 등록한 제휴몰을 `mallKey` 로 가리켜도 같은 쇼핑몰로 받는다 (작업 도중 그 제휴몰이 거래처로 등록될 수 있다). 맥락에 없는 쇼핑몰 · 둘 다 보냄은 400 이다.
 - Spring 은 조회 결과를 쇼핑몰별로 남긴다 (Redis `purchase:lookup:{jobId}:{supplier:번호 | mall:키}:{productId}`). 그래서 다른 쇼핑몰에서 조회한 상품을 후보로 내면 `PRODUCT_MISMATCH` 다.
 
 ## 계획 `validate.request.json`
@@ -112,7 +112,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
 
 | 키 | 뜻 |
 |---|---|
-| `supplierId` · `mallKey` | 후보의 쇼핑몰. **정확히 하나**만 (아니면 400). 주 거래처 · 맥락의 제휴몰만 (아니면 `SUPPLIER_MISMATCH`) |
+| `supplierId` · `mallKey` | 후보의 쇼핑몰. **정확히 하나**만 (아니면 400). 주 거래처 · 맥락의 제휴몰만 (아니면 `SUPPLIER_MISMATCH`). 제휴몰은 등록 여부와 관계없이 `mallKey` 로 보내도 된다 (조회 기록 대조도 같은 쇼핑몰로 한다) |
 | `productRef` · `productName` · `optionId` · `sellerName` | 고른 상품 (`LOOKUP_PRODUCT` 결과의 `productId` · `name` · 옵션 · `sellerName`). 옵션 = 지정 상품이면 구매 설정의 `optionId`(상품에 있어야 한다). 그 밖에는 상품 옵션이 하나뿐일 때 그것, 상품에 옵션이 없으면 `null`(`API` 거래처 상품, 칸은 빼지 않는다) |
 | `qty` | 주문 수량 (그 상품 개수, 1 이상 정수) = ⌈`needQty` ÷ `unitsPerOrder`⌉ |
 | `unitsPerOrder` | 상품 1개에 든 양 (**품목 관리 단위**). 조회 결과의 `packQty` · `packUnit` 을 품목 단위로 바꾼 값. 예) 우유 1L × 10개 = 10000 (ml). 아는 `packUnit` (대소문자 · 앞뒤 공백 무시): `G` ← `g` · `kg`, `ML` ← `ml` · `l`, `EA` ← `ea` · `개`. 🚨 가정: 실행기 `packUnit` 표기는 아직 정해지지 않았다 |

@@ -55,15 +55,42 @@ final class PurchasePlanValidator {
             return PurchaseProductLookupService.shopKey(supplierId, null);
         }
 
-        /** 이 작업에서 후보 · 조회를 받을 수 있는 쇼핑몰 키: 주 거래처 + 제휴몰 (등록한 거래처는 supplierId, 아니면 mallKey) */
+        /** 이 작업에서 후보 · 조회를 받을 수 있는 쇼핑몰 키: 주 거래처 + 제휴몰 (제휴몰은 등록 여부와 관계없이 mallKey) */
         Set<String> allowedShops() {
             Set<String> shops = new HashSet<>();
             shops.add(mainShop());
-            partnerMalls.forEach(mall -> shops.add(mall.supplierId() != null
-                    ? PurchaseProductLookupService.shopKey(mall.supplierId(), null)
-                    : PurchaseProductLookupService.shopKey(null, mall.mallKey())));
+            partnerMalls.forEach(mall -> shops.add(PurchaseProductLookupService.shopKey(null, mall.mallKey())));
             return shops;
         }
+
+        /**
+         * 후보의 쇼핑몰 키. 제휴몰은 supplierId · mallKey 어느 쪽으로 가리켜도 mallKey 하나로 본다
+         * (작업 도중 그 제휴몰이 거래처로 등록돼도 같은 쇼핑몰이다). 주 거래처 · 맥락에 없는 쇼핑몰은 보낸 값 그대로
+         */
+        String shopOf(PurchasePlanRequest.Candidate candidate) {
+            if (supplierId.equals(candidate.supplierId())) {
+                return mainShop();
+            }
+            return partnerOf(partnerMalls, candidate.supplierId(), candidate.mallKey())
+                    .map(mall -> PurchaseProductLookupService.shopKey(null, mall.mallKey()))
+                    .orElseGet(() -> PurchaseProductLookupService.shopKey(candidate.supplierId(), candidate.mallKey()));
+        }
+
+        /** 후보의 거래처 번호 (가격 이력용). mallKey 로 가리킨 제휴몰이 그사이 거래처가 됐으면 그 번호, 등록 안 된 제휴몰은 null */
+        Long supplierOf(PurchasePlanRequest.Candidate candidate) {
+            if (candidate.supplierId() != null) {
+                return candidate.supplierId();
+            }
+            return partnerOf(partnerMalls, null, candidate.mallKey()).map(PurchaseContextResponse.PartnerMall::supplierId).orElse(null);
+        }
+    }
+
+    /** 맥락의 제휴몰 중 supplierId(있으면) 또는 mallKey 로 가리킨 곳 */
+    static Optional<PurchaseContextResponse.PartnerMall> partnerOf(List<PurchaseContextResponse.PartnerMall> partnerMalls,
+                                                                   Long supplierId, String mallKey) {
+        return partnerMalls.stream()
+                .filter(mall -> supplierId != null ? supplierId.equals(mall.supplierId()) : mallKey != null && mallKey.equals(mall.mallKey()))
+                .findFirst();
     }
 
     static PurchaseValidateResponse validate(Inputs in, PurchasePlanRequest plan) {
@@ -93,7 +120,7 @@ final class PurchasePlanValidator {
         Set<String> allowed = in.allowedShops();
         for (int i = 0; i < plan.candidates().size(); i++) {
             PurchasePlanRequest.Candidate candidate = plan.candidates().get(i);
-            if (!allowed.contains(shopOf(candidate))) {
+            if (!allowed.contains(in.shopOf(candidate))) {
                 issues.add(issue(PurchasePlanIssueCode.SUPPLIER_MISMATCH, "후보 " + (i + 1) + "의 쇼핑몰은 이 추천에서 찾을 수 없는 곳이에요"));
             }
         }
@@ -108,7 +135,7 @@ final class PurchasePlanValidator {
             BigDecimal pricePerUnit = perUnit(candidate.unitPrice(), candidate.unitsPerOrder());
             var calculated = new PurchaseValidateResponse.Calculated(plain(lineAmount), plain(pricePerUnit),
                     plain(lineAmount.add(candidate.shippingFee())));
-            if (!products.add(Arrays.asList(shopOf(candidate), candidate.productRef(), candidate.optionId()))) {
+            if (!products.add(Arrays.asList(in.shopOf(candidate), candidate.productRef(), candidate.optionId()))) {
                 found.add(issue(PurchasePlanIssueCode.DUPLICATE_PRODUCT, name + "의 앞 후보와 같은 상품(" + candidate.productRef() + ")이에요"));
             }
             checkCandidate(in, candidate, pricePerUnit, found);
@@ -119,12 +146,6 @@ final class PurchasePlanValidator {
         return new PurchaseValidateResponse(valid, List.copyOf(issues), List.copyOf(results));
     }
 
-    /** 후보의 쇼핑몰 키 (supplierId 가 있으면 거래처, 없으면 제휴몰) */
-    static String shopOf(PurchasePlanRequest.Candidate candidate) {
-        return candidate.supplierId() != null ? PurchaseProductLookupService.shopKey(candidate.supplierId(), null)
-                : PurchaseProductLookupService.shopKey(null, candidate.mallKey());
-    }
-
     private static void checkCandidate(Inputs in, PurchasePlanRequest.Candidate candidate, BigDecimal pricePerUnit,
                                        List<PurchaseValidateResponse.Issue> issues) {
         PurchaseContextResponse.Item item = in.item();
@@ -132,7 +153,7 @@ final class PurchasePlanValidator {
         String unit = unitLabel(item.unit());
 
         // 1. 상품 = 이 작업에서 그 쇼핑몰로 조회한 결과 그대로
-        PurchaseProductCheck check = in.checks().apply(shopOf(candidate), candidate.productRef());
+        PurchaseProductCheck check = in.checks().apply(in.shopOf(candidate), candidate.productRef());
         if (check == null) {
             issues.add(issue(PurchasePlanIssueCode.PRODUCT_MISMATCH, name + "의 상품(" + candidate.productRef() + ")을 조회한 적이 없어요"));
         } else if (!check.orderable()) {
@@ -152,7 +173,8 @@ final class PurchasePlanValidator {
         }
 
         // 3. 가격 기준 (관리 단위당 최대 가격 · 같은 거래처 마지막 발주 대비 상승률. 등록 안 된 제휴몰은 이력이 없다)
-        BigDecimal last = candidate.supplierId() == null ? null : in.lastUnitPrices().get(candidate.supplierId());
+        Long priceSupplier = in.supplierOf(candidate);
+        BigDecimal last = priceSupplier == null ? null : in.lastUnitPrices().get(priceSupplier);
         priceProblem(item.purchaseConfig(), last, pricePerUnit, name, unit)
                 .ifPresent(message -> issues.add(issue(PurchasePlanIssueCode.PRICE_LIMIT_EXCEEDED, message)));
 
@@ -230,7 +252,7 @@ final class PurchasePlanValidator {
         String name = item.name();
         InventoryPurchaseConfig config = item.purchaseConfig();
         String configured = config == null ? null : config.productRef();
-        boolean isDesignatedProduct = in.mainShop().equals(shopOf(candidate)) && configured != null && configured.equals(candidate.productRef());
+        boolean isDesignatedProduct = in.mainShop().equals(in.shopOf(candidate)) && configured != null && configured.equals(candidate.productRef());
         PurchaseDesignatedOutcome outcome = designated.outcome();
         PurchasePlanRequest.Alternative alternative = candidate.alternative();
         designatedProblem.ifPresent(message -> issues.add(unconfirmed(message)));
