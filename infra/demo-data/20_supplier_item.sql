@@ -11,11 +11,12 @@ JOIN member m ON m.login_id = v.login_id JOIN store s ON s.member_id = m.member_
 INSERT INTO supplier (store_id, name, source, integration_id, order_channel, contact, lead_time_days,
                       verify_status, verified_at, created_at, updated_at)
 SELECT d.store_id, x.name, 'REGISTERED', CASE WHEN x.order_channel = 'API' THEN i.integration_id END,
-       x.order_channel, x.contact, 1, 'VERIFIED', current_date - 1096, current_date - 1096, now()
+       x.order_channel, x.contact, x.lead_time_days, 'VERIFIED', current_date - 1096, current_date - 1096, now()
 FROM demo_s d
 JOIN integration i ON i.store_id = d.store_id AND i.provider = 'SUPPLIER'
-CROSS JOIN (VALUES ('한빛커피유통',     '02-0000-1001', 'API'),
-                   ('다온베이커리포장', '02-0000-1002', 'MANUAL')) AS x(name, contact, order_channel);
+-- 배송 기간: 한빛커피유통 1일 (다음 날 도착) · 다온베이커리포장 0일 (동네 베이커리, 당일 도착)
+CROSS JOIN (VALUES ('한빛커피유통',     '02-0000-1001', 'API',    1),
+                   ('다온베이커리포장', '02-0000-1002', 'MANUAL', 0)) AS x(name, contact, order_channel, lead_time_days);
 
 CREATE TEMP TABLE demo_item (code text, name text, item_type text, category text, unit text,
                              purchase_unit text, pack_size numeric, pack_price numeric, supplier_name text);
