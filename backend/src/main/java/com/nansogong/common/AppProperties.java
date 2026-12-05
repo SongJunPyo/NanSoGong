@@ -27,6 +27,7 @@ public record AppProperties(
         @Valid @NotNull Inventory inventory,
         @Valid @NotNull AiService aiService,
         @Valid @NotNull Forecast forecast,
+        @Valid @NotNull TrendKeyword trendKeyword,
         @Valid @NotNull Coupon coupon,
         Tossplace tossplace        // 일부러 @NotNull 없음: secret 이 비어도 서버는 뜨고, 웹훅만 503 이 된다
 ) {
@@ -60,7 +61,8 @@ public record AppProperties(
 
     // Spring → Python AI 서비스 (#82). baseUrl · token 은 일부러 @NotBlank 없음: 비어도 서버는 뜨고 AI 작업 요청만 503
     // forecastReadTimeout: 수요예측(/forecast)은 바로 계산해서 돌려줘서 응답 제한 시간을 따로 둔다
-    public record AiService(String baseUrl, String token, @NotNull Duration forecastReadTimeout) {
+    // trendReadTimeout: 트렌드 키워드(/trend-keywords)는 웹 검색까지 해서 몇 분 걸릴 수 있다 (#441)
+    public record AiService(String baseUrl, String token, @NotNull Duration forecastReadTimeout, @NotNull Duration trendReadTimeout) {
         public boolean configured() {
             return baseUrl != null && !baseUrl.isBlank() && token != null && !token.isBlank();
         }
@@ -78,6 +80,9 @@ public record AppProperties(
     // 수요 예측 (#126): 발주 · 재고 계산이 읽는 demand_forecast 의 model_version
     // autoJobEnabled = 매일 수요 예측 저장 작업(AgentForecastJob, #93)
     public record Forecast(@NotBlank String modelVersion, boolean autoJobEnabled) {}
+
+    // 카페 트렌드 키워드 (#441): autoJobEnabled = 매일 정기 작업(AgentTrendKeywordJob). 로컬 false, 서버 true
+    public record TrendKeyword(boolean autoJobEnabled) {}
 
     public record Sens(@NotBlank String baseUrl, String serviceId, String accessKey, String secretKey, String from) {
         @Override public String toString() { return "Sens[redacted]"; }

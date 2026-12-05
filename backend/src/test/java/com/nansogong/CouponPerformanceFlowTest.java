@@ -23,6 +23,7 @@ import java.sql.Timestamp;
 import java.time.*;
 import java.util.UUID;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -59,7 +60,10 @@ class CouponPerformanceFlowTest {
                 .andExpect(jsonPath("$.coupons.content[0].usage.complete").value(false))
                 .andExpect(jsonPath("$.coupons.content[0].usage.provenance").value("UNVERIFIED"))
                 .andExpect(jsonPath("$.coupons.content[0].usage.issuedCount").doesNotExist())
-                .andExpect(jsonPath("$.coupons.content[0].usage.usageRate").doesNotExist());
+                .andExpect(jsonPath("$.coupons.content[0].usage.usageRate").doesNotExist())
+                // 수신 상태는 collections 로만 본다 (#420)
+                .andExpect(jsonPath("$.coupons.content[0].usage.collectionStatus").doesNotExist())
+                .andExpect(jsonPath("$.coupons.content[0].usage.missingReasons",not(hasItem("COLLECTION_NOT_CONNECTED"))));
     }
     @Test void collectionStatusSeparatesPluginObservationFromSalesSyncAndUnverifiedEvents() {
         var empty = collection.status(storeId, posId, DAY, DAY);

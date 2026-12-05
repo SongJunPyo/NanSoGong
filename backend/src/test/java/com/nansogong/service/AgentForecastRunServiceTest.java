@@ -49,7 +49,7 @@ class AgentForecastRunServiceTest {
 
     @Test
     void AI_서비스가_설정되지_않았으면_매장을_보지_않는다() {
-        when(props.aiService()).thenReturn(new AppProperties.AiService("", "", Duration.ofSeconds(30)));
+        when(props.aiService()).thenReturn(new AppProperties.AiService("", "", Duration.ofSeconds(30), Duration.ofMinutes(10)));
 
         assertThat(service.runAll(CLOCK)).isEqualTo(new RunAllResult(0, 0, 0));
         verifyNoInteractions(stores, menus, input, client);
@@ -154,7 +154,7 @@ class AgentForecastRunServiceTest {
     }
 
     private void configured() {
-        when(props.aiService()).thenReturn(new AppProperties.AiService("http://ai", "token", Duration.ofSeconds(30)));
+        when(props.aiService()).thenReturn(new AppProperties.AiService("http://ai", "token", Duration.ofSeconds(30), Duration.ofMinutes(10)));
         AppProperties.External external = mock(AppProperties.External.class);
         when(external.connectTimeout()).thenReturn(Duration.ofSeconds(3));
         when(props.external()).thenReturn(external);
