@@ -379,6 +379,40 @@ export function trendSourceLink(trends) {
   return { url: NAVER_DATALAB_TREND_URL, label: '네이버 데이터랩에서 보기' }
 }
 
+// ---- 요즘 카페 트렌드 키워드 버튼 (#442, 조회 API #441) ----
+
+export const TREND_KEYWORD_MAX = 4
+const isWebUrl = (url) => typeof url === 'string' && /^https?:\/\//i.test(url)
+
+/**
+ * 조회 응답 → 버튼용 자료. 키워드는 앞뒤 공백을 빼고 빈 것 · 같은 것을 뺀 뒤 최대 4개,
+ * 근거 글은 http(s) 주소만 남긴다. 보여 줄 키워드가 없으면 null (화면이 버튼을 숨긴다).
+ * baseText: '2026-12-04' → '12월 4일 기준' (날짜 글자를 그대로 읽는다. 시간대 계산 없음)
+ */
+export function trendKeywordsView(data) {
+  const seen = new Set()
+  const keywords = []
+  for (const entry of data?.keywords ?? []) {
+    const keyword = typeof entry?.keyword === 'string' ? entry.keyword.trim() : ''
+    if (!keyword || seen.has(keyword)) continue
+    seen.add(keyword)
+    keywords.push({ keyword, reason: entry.reason ?? '', sources: (entry.sources ?? []).filter((source) => isWebUrl(source?.url)) })
+  }
+  if (keywords.length === 0) return null
+  const [, month, day] = /^\d{4}-(\d{2})-(\d{2})$/.exec(data.baseDate ?? '') ?? []
+  return { baseText: month ? `${Number(month)}월 ${Number(day)}일 기준` : '', keywords: keywords.slice(0, TREND_KEYWORD_MAX) }
+}
+
+/**
+ * 지금 고른 버튼. 입력이 비어 있으면 '선택 안 함'(none), 앞뒤 공백을 뺀 입력이 키워드와 같으면 그 키워드,
+ * 직접 다른 글을 쓰면 아무 버튼도 고르지 않은 상태다.
+ */
+export function trendKeywordChoice(focus, keywords) {
+  const text = (focus ?? '').trim()
+  if (!text) return { none: true, keyword: null }
+  return { none: false, keyword: keywords?.find((entry) => entry.keyword === text)?.keyword ?? null }
+}
+
 const seoulClock = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
 /** 트렌드 조회 시각 → '11월 30일 10:00 조회' (한국 시간) */

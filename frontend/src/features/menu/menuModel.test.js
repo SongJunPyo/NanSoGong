@@ -3,7 +3,46 @@ import test from 'node:test'
 import {
   aiFailureMessage, categoryGroupText, improveEmptyMessage, raisedLines, costGroupLabel, profitChangeLine, targetRateText, draftUnitNote, groupCostRatesError, groupCostRatesForm, rateText, toGroupCostRates, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSourceLink, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
   costNotice, sameRecipe, takeoutCostText, toMenuRequest, validateMenuDraft, validateRecipeRows, emptyMenuDraft, draftFromMenu,
+  trendKeywordChoice, trendKeywordsView,
 } from './menuModel.js'
+
+test('트렌드 키워드: 공백 · 빈 단어 · 같은 단어를 빼고 최대 4개, 근거 글은 http(s) 주소만', () => {
+  const view = trendKeywordsView({
+    baseDate: '2026-12-04',
+    keywords: [
+      { keyword: ' 두바이 쫀득쿠키 ', reason: '피스타치오 디저트가 화제', sources: [
+        { title: '기사', url: 'https://news.example.com/a', date: '2026-12-01' },
+        { title: '위험', url: 'javascript:alert(1)', date: null },
+        { title: '주소 없음', url: null, date: null },
+      ] },
+      { keyword: '   ', reason: '빈 단어', sources: [] },
+      { keyword: '두바이 쫀득쿠키', reason: '같은 단어', sources: [] },
+      { keyword: '말차', sources: null },
+      { keyword: '흑임자' }, { keyword: '밤' }, { keyword: '다섯째' },
+    ],
+  })
+  assert.equal(view.baseText, '12월 4일 기준')
+  assert.deepEqual(view.keywords.map((entry) => entry.keyword), ['두바이 쫀득쿠키', '말차', '흑임자', '밤'])
+  assert.deepEqual(view.keywords[0].sources.map((source) => source.url), ['https://news.example.com/a'])
+  assert.deepEqual(view.keywords[1], { keyword: '말차', reason: '', sources: [] })
+})
+
+test('트렌드 키워드: 보여 줄 키워드가 없으면 null, 기준일이 날짜가 아니면 기준일 문구를 비운다', () => {
+  assert.equal(trendKeywordsView({ baseDate: null, keywords: [] }), null)
+  assert.equal(trendKeywordsView({ baseDate: '2026-12-04', keywords: [{ keyword: ' ' }] }), null)
+  assert.equal(trendKeywordsView(undefined), null)
+  assert.equal(trendKeywordsView({ baseDate: '2026-01-09', keywords: [{ keyword: '말차' }] }).baseText, '1월 9일 기준')
+  assert.equal(trendKeywordsView({ baseDate: '2026-12-04T00:00:00Z', keywords: [{ keyword: '말차' }] }).baseText, '')
+})
+
+test('트렌드 키워드 선택 표시: 빈 입력은 선택 안 함, 공백을 뺀 입력이 키워드와 같을 때만 그 키워드', () => {
+  const keywords = [{ keyword: '말차' }, { keyword: '흑임자' }]
+  assert.deepEqual(trendKeywordChoice('', keywords), { none: true, keyword: null })
+  assert.deepEqual(trendKeywordChoice('   ', keywords), { none: true, keyword: null })
+  assert.deepEqual(trendKeywordChoice(' 말차 ', keywords), { none: false, keyword: '말차' })
+  assert.deepEqual(trendKeywordChoice('말차 라떼', keywords), { none: false, keyword: null })
+  assert.deepEqual(trendKeywordChoice('말차', null), { none: false, keyword: null })
+})
 
 const categories = [
   { id: 1, name: '커피', group: 'DRINK', seasonal: false },
