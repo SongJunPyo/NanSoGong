@@ -40,7 +40,7 @@ export default function WeeklyForecast() {
       {notice && <p role={query.isError ? 'alert' : 'status'} className="text-caption text-ink-sub">{notice}</p>}
       {!query.isPending && (query.isError || available < 7) && <button type="button" aria-label="날씨 다시 조회" disabled={query.isFetching} onClick={() => query.refetch()} className="min-h-9 self-start rounded-md px-2 text-caption font-bold text-woori-deep hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-woori-blue disabled:opacity-50">{query.isFetching ? '조회 중…' : '날씨 다시 조회'}</button>}
       {available > 0 && <P tone="mute" small>매장 주소 기준 · 기상청 단기·중기예보</P>}
-      {days.some((day) => day.forecast && day.midterm) && <P tone="mute" small>중기예보는 광역 구역의 오후 예보이며 기온은 제공하지 않아요.</P>}
+      {days.some((day) => day.forecast && day.midterm) && <P tone="mute" small>중기예보는 광역 구역의 오후 예보예요. 중기 기온은 아직 연결되지 않았어요.</P>}
       {notices.map((text, index) => <P key={index} tone="mute" small>{text}</P>)}
     </div>
   </Card>

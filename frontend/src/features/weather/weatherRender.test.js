@@ -9,7 +9,7 @@ import { createServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import { todayDateKey } from '../../utils/format.js'
 
-let server, Analysis, Forecast, api, authInitial, storeInitial, previousAuth, previousStore
+let server, Analysis, Detail, Forecast, api, authInitial, storeInitial, previousAuth, previousStore
 const scope = { memberId: 996, sessionEpoch: 2, storeId: 995 }
 const today = todayDateKey()
 const dateAt = (index) => {
@@ -29,6 +29,7 @@ before(async () => {
   const root = fileURLToPath(new URL('../../../', import.meta.url))
   server = await createServer({ configFile: false, root, plugins: [react()], resolve: { alias: { '@': `${root}/src` } }, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
   ;({ default: Analysis } = await server.ssrLoadModule('/src/features/weather/components/WeatherAnalysis.jsx'))
+  ;({ default: Detail } = await server.ssrLoadModule('/src/features/weather/components/WeatherDetail.jsx'))
   ;({ default: Forecast } = await server.ssrLoadModule('/src/features/weather/components/WeeklyForecast.jsx'))
   api = await server.ssrLoadModule('/src/api/weather.js')
   const { useAuthStore } = await server.ssrLoadModule('/src/store/useAuthStore.js')
@@ -42,7 +43,7 @@ after(async () => {
   await server?.close()
 })
 
-test('AI 날씨 팝업 조회 → 기존 weekly API 응답 → 실제 7일 표시, 재조회 실패 → 재시도 흐름', async () => {
+test('AI 날씨 팝업은 로딩 중 결과를 숨기고 API를 미리 읽어 7일 날씨·주문·제안 순서로 표시한다', async () => {
   const cache = client()
   const previousFetch = globalThis.fetch
   const requests = []
@@ -53,12 +54,13 @@ test('AI 날씨 팝업 조회 → 기존 weekly API 응답 → 실제 7일 표�
   }
   try {
     const loading = render(Analysis, cache)
-    assert.match(loading, /7일 날씨 예보를 불러오고 있어요/)
+    assert.match(loading, /날씨별 수요 시연을 보여드려요/)
+    assert.doesNotMatch(loading, /오늘부터 7일 날씨|날씨별 예상 주문|날씨가 반영된 제안/)
     const queryKey = weeklyQuery(cache).queryKey
     assert.deepEqual(queryKey, ['weather', 'weekly', scope.storeId, scope.memberId, scope.sessionEpoch, today])
     const fetch = () => cache.fetchQuery({ queryKey, queryFn: ({ signal }) => api.getStoreWeeklyWeather(scope.storeId, { signal }), retry: false, staleTime: 0 })
     await fetch()
-    const html = render(Analysis, cache)
+    const html = render(Detail, cache)
     assert.equal(requests.length, 1)
     assert.ok(requests[0].endsWith(`/stores/${scope.storeId}/weather/weekly`))
     assert.equal((html.match(/<li aria-label=/g) ?? []).length, 7)
@@ -66,7 +68,10 @@ test('AI 날씨 팝업 조회 → 기존 weekly API 응답 → 실제 7일 표�
     assert.match(html, /lucide-cloud-snow/)
     assert.match(html, /강원 영동 · 오후 예보/)
     assert.match(html, /기온 미제공/)
-    assert.match(html, /날씨별 수요·운영 제안은 시연 예시예요/)
+    assert.match(html, /날씨별 주문·운영 제안은 시연 예시예요/)
+    assert.ok(html.indexOf('오늘부터 7일 날씨') < html.indexOf('날씨별 예상 주문'))
+    assert.ok(html.indexOf('날씨별 예상 주문') < html.indexOf('날씨가 반영된 제안'))
+    assert.doesNotMatch(render(Analysis, cache), /오늘부터 7일 날씨|날씨별 예상 주문|날씨가 반영된 제안/)
     assert.doesNotMatch(html, /주간 예보 · 날씨별 주문은 시연 값/)
     fail = true
     await assert.rejects(fetch(), /기상청 예보 조회를 잠시 후 다시 시도해 주세요/)

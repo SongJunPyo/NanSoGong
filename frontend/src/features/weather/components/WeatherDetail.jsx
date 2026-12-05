@@ -3,11 +3,11 @@ import { useDemandByWeather } from '@/features/weather/queries'
 import WeeklyForecast from './WeeklyForecast'
 
 /** 날씨·수요 예측 본문 — 12 날씨 화면과 홈의 날씨 팝업이 함께 쓴다 */
-export default function WeatherDetail({ onNavigate, showForecast = true }) {
+export default function WeatherDetail({ onNavigate }) {
   const { data: d } = useDemandByWeather()
   return (
     <div className="flex flex-col gap-4">
-      {showForecast && <WeeklyForecast />}
+      <WeeklyForecast />
       <Card>
         <H2>날씨별 예상 주문</H2>
         <P tone="mute" small>날씨별 주문·운영 제안은 시연 예시예요. 실제 예보로 계산한 결과가 아니에요.</P>
