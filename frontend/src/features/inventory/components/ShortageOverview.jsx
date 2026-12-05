@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { LayoutList, PackageCheck, PackageX } from 'lucide-react'
 import { Sheet } from '@/components/ui/sheet'
 import { won } from '@/lib/format'
@@ -7,6 +8,8 @@ import { supplierKind } from '@/features/inventory/orderMethod'
 import { useInventoryItemsById, usePurchaseNeeds } from '@/features/inventory/queries'
 
 const KIND_LABEL = { store: '오프라인', online: '온라인', api: '연동' }
+// AI 도우미 'AI 발주 추천 목록'이 /inventory#shortage-overview 로 보낸다 → 한눈에 보기를 바로 연다 (assistantModel.js)
+const ANCHOR = 'shortage-overview'
 
 /**
  * 재고 관리 제목 아래 한 줄 요약 (금융 탭 기간 선택 아래 한 줄 요약과 같은 모양) + [한눈에 보기]
@@ -15,13 +18,22 @@ const KIND_LABEL = { store: '오프라인', online: '온라인', api: '연동' }
  * @param rows 재고 현황 중 부족(SHORTAGE) 품목
  */
 export default function ShortageOverview({ rows }) {
+  const location = useLocation()
+  const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const trigger = useRef(null)
   const Icon = rows.length ? PackageX : PackageCheck
+  const fromAssistant = location.hash === `#${ANCHOR}` && rows.length > 0
+  const close = () => {
+    setOpen(false)
+    // 주소의 #shortage-overview 를 지운다: 닫은 뒤 새로 그리거나 돌아와도 다시 열리지 않게
+    if (fromAssistant) navigate({ pathname: location.pathname, search: location.search }, { replace: true })
+    requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }))
+  }
 
   return (
     <>
-      <div className="flex items-center gap-2 rounded-card bg-woori-tint px-3 py-3 sm:gap-3 sm:px-5">
+      <div id={ANCHOR} className="flex items-center gap-2 rounded-card bg-woori-tint px-3 py-3 sm:gap-3 sm:px-5">
         <Icon size={20} aria-hidden="true" className={`shrink-0 ${rows.length ? 'text-danger' : 'text-woori-blue'}`} />
         <p className="flex min-h-[2lh] min-w-0 flex-1 items-center text-[13px] leading-relaxed font-bold text-ink sm:text-label">
           {shortageSummaryText(rows)}
@@ -31,14 +43,14 @@ export default function ShortageOverview({ rows }) {
             ref={trigger}
             type="button"
             onClick={() => setOpen(true)}
-            className="ml-auto inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-white px-2 text-[11px] font-bold whitespace-nowrap text-woori-deep shadow-sm transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] sm:px-2.5 sm:text-caption"
+            className="assistant-action ml-auto inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-white px-2 text-[11px] font-bold whitespace-nowrap text-woori-deep shadow-sm transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] sm:px-2.5 sm:text-caption"
           >
             <LayoutList size={13} aria-hidden="true" />
             한눈에 보기
           </button>
         )}
       </div>
-      {open && <OverviewSheet rows={rows} onClose={() => { setOpen(false); requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true })) }} />}
+      {(open || fromAssistant) && <OverviewSheet rows={rows} onClose={close} />}
     </>
   )
 }
