@@ -2,6 +2,7 @@
 
     START ─(이미 끝난 작업)─────────────────────────────────────────────→ END
       └→ load_context ─(신메뉴)→ pick_keywords ─(매장 품목 부족)─────────→ END  INSUFFICIENT_DATA
+           │                          │ ─(고른 재료가 사용 중 품목에 없음)───→ END  SELECTED_ITEM_UNAVAILABLE
            │                          │ ─(사장님 조건이 카페 메뉴와 관계없음)→ END  FOCUS_OFF_TOPIC
            │                          │ ─(사장님 조건의 재료를 알 수 없음)───→ END  FOCUS_UNKNOWN_ITEM
            │                          └→ fetch_trends ┐
@@ -86,6 +87,9 @@ class RecipeOutcome(StrEnum):
     INSUFFICIENT_DATA = "INSUFFICIENT_DATA"     # 신메뉴: 매장 품목이 MIN_ITEMS 보다 적음 → LLM 을 부르지 않고 저장 안 함
     FOCUS_OFF_TOPIC = "FOCUS_OFF_TOPIC"         # 신메뉴: 사장님 조건이 카페 메뉴와 관계없음 → 초안을 만들지 않고 저장 안 함
     FOCUS_UNKNOWN_ITEM = "FOCUS_UNKNOWN_ITEM"   # 신메뉴: 사장님 조건의 핵심 재료를 알 수 없음 → 초안을 만들지 않고 저장 안 함
+    # 신메뉴: 고른 재료가 맥락(사용 중 품목)에 없음 (시작 뒤 사용 중지 등) → LLM 을 부르지 않고 저장 안 함.
+    # 그대로 만들면 Spring 저장 전 확인이 고른 재료 미사용으로 거절한다 (PR #484 리뷰)
+    SELECTED_ITEM_UNAVAILABLE = "SELECTED_ITEM_UNAVAILABLE"
     BASE_MENU_NOT_FOUND = "BASE_MENU_NOT_FOUND" # 옵션: 맥락에 기본 메뉴가 없음 → LLM 을 부르지 않고 저장 안 함
 
 
@@ -226,7 +230,8 @@ def selected_items_text(choice: NewMenuChoice | None, context: RecipeContext) ->
 def choice_problems(category: str | None, validation: RecipeValidation, context: MenuSuggestContext, choice: NewMenuChoice) -> list[str]:
     """화면에서 고른 조건을 어긴 문제 코드 (#481).
 
-    고른 재료: 검증 결과의 품목 번호로 본다 (이름만 적어도 Spring 이 찾아 준다). 맥락에 없는 번호는 프롬프트에 없으니 요구하지 않는다.
+    고른 재료: 검증 결과의 품목 번호로 본다 (이름만 적어도 Spring 이 찾아 준다). 맥락에 없는 번호는 프롬프트에 없으니 요구하지 않는다
+    (그런 번호가 있으면 pick_keywords 가 SELECTED_ITEM_UNAVAILABLE 로 먼저 끝낸다. 이전 체크포인트에서 이어 올 때를 위한 방어).
     메뉴 종류: 정리한 분류가 다른 종류의 매장 분류일 때만이다 (분류가 없거나 모르면 판단하지 않는다).
     """
     problems = []
@@ -666,6 +671,10 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         context = MenuSuggestContext.model_validate(state["context"])
         if len(context.items) < MIN_ITEMS:
             return {"outcome": RecipeOutcome.INSUFFICIENT_DATA.value}   # LLM 을 부르지 않는다 (비용)
+        known = {item.item_id for item in context.items}
+        if any(i not in known for i in state.get("item_ids") or []):
+            logger.info("작업 %s: 고른 재료가 사용 중 품목에 없어 추천하지 않음", state["job_id"])
+            return {"outcome": RecipeOutcome.SELECTED_ITEM_UNAVAILABLE.value}   # LLM 을 부르지 않는다 (비용)
         stock = state.get("direction") == "STOCK"
         if stock and not (state.get("focus") or "").strip():
             return {"keywords": []}     # 남은 재료 방향은 트렌드를 보지 않는다. 판단할 조건도 없으면 LLM 을 부르지 않는다 (비용)

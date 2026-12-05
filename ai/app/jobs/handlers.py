@@ -126,6 +126,8 @@ class RecipeDraftHandler:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.FOCUS_OFF_TOPIC.value)
         if outcome == RecipeOutcome.FOCUS_UNKNOWN_ITEM:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.FOCUS_UNKNOWN_ITEM.value)
+        if outcome == RecipeOutcome.SELECTED_ITEM_UNAVAILABLE:
+            return JobResult(JobStatus.FAILED, error_code=JobErrorCode.SELECTED_ITEM_UNAVAILABLE.value)
         if outcome == RecipeOutcome.BASE_MENU_NOT_FOUND:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.BASE_MENU_NOT_FOUND.value)
         raise ValueError(f"레시피 그래프가 결과 없이 끝났습니다: {outcome!r}")
