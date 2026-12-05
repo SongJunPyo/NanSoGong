@@ -37,8 +37,12 @@ export default function MenuRecommendationFlow({ step, onStep, suggest, onRecomm
   const invalidStock = direction === 'STOCK' && (itemsQuery.isPending || Boolean(itemsQuery.error) || selected.length < 1 || selected.length > 3 || selected.length !== selectedIds.length
     || selected.some((item) => stockOf(item.id)?.estimatedQty != null && Number(stockOf(item.id).estimatedQty) <= 0))
   const blocked = invalidStock || focus.length > MENU_FOCUS_LIMIT || (direction === 'TREND' && (keywordQuery.isPending || (candidates.length > 0 && trends.isPending)))
+  const changeStep = (nextStep) => {
+    setPrompt('')
+    onStep(nextStep)
+  }
   const next = () => {
-    if (step === 'DIRECTION') { onStep('DETAIL'); return }
+    if (step === 'DIRECTION') { changeStep('DETAIL'); return }
     if (suggest.running || step === 'RESULT') { onRecommend(); return }
     if (step === 'DETAIL' && !blocked) onRecommend(focus)
   }
@@ -46,11 +50,11 @@ export default function MenuRecommendationFlow({ step, onStep, suggest, onRecomm
   return <Card tone="line" gap="gap-4" pad="p-4 sm:p-5">
     <div className="flex items-center justify-between gap-3">
       <div className="flex min-w-0 items-center gap-1">
-        {step === 'DETAIL' && <button type="button" aria-label="추천 방향 다시 선택" disabled={suggest.running} onClick={() => onStep('DIRECTION')} className="-ml-1 grid size-8 shrink-0 place-items-center rounded-lg text-ink-sub hover:bg-surface-muted disabled:opacity-50"><ArrowLeft size={16} aria-hidden="true" /></button>}
+        {step === 'DETAIL' && <button type="button" aria-label="추천 방향 다시 선택" disabled={suggest.running} onClick={() => changeStep('DIRECTION')} className="-ml-1 grid size-8 shrink-0 place-items-center rounded-lg text-ink-sub hover:bg-surface-muted disabled:opacity-50"><ArrowLeft size={16} aria-hidden="true" /></button>}
         <H2>{step === 'DIRECTION' ? '추천받기' : step === 'RESULT' ? '추천 결과' : direction === 'STOCK' ? '재료와 요청 선택' : '트렌드와 요청 확인'}</H2>
       </div>
       <div className="flex shrink-0 flex-wrap justify-end gap-2">
-        {step === 'RESULT' && <button type="button" onClick={() => { suggest.reset(); onStep('DIRECTION') }} className="min-h-8 text-[11px] font-bold text-ink-sub">다시 선택</button>}
+        {step === 'RESULT' && <button type="button" onClick={() => { suggest.reset(); changeStep('DIRECTION') }} className="min-h-8 text-[11px] font-bold text-ink-sub">다시 선택</button>}
         <button ref={actionRef} type="button" disabled={step === 'DETAIL' && blocked && !suggest.running} onClick={next}
           aria-haspopup={step === 'DIRECTION' ? undefined : 'dialog'} aria-expanded={step === 'DIRECTION' ? undefined : recommendationOpen}
           className={step === 'DIRECTION' ? 'assistant-action inline-flex h-8 shrink-0 items-center justify-center rounded-lg bg-woori-deep px-3 text-[12px] font-bold text-white transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-woori-blue disabled:opacity-50' : 'assistant-action inline-flex min-h-8 max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-white px-2 text-[11px] font-bold whitespace-nowrap text-woori-deep shadow-sm transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 sm:px-2.5 sm:text-caption'}>
@@ -109,12 +113,16 @@ export default function MenuRecommendationFlow({ step, onStep, suggest, onRecomm
                 : <p className="text-caption text-ink-sub">조회한 키워드에서 상승을 확인할 수 있는 자료가 없어요.</p>)}
         {candidates.length > 0 && <p className="text-[10px] leading-relaxed text-ink-sub">최근 7일과 이전 7일의 상대 관심도를 비교해요. 검색 횟수나 전체 인기 순위는 아니에요.</p>}
       </div>}
-      <label className="flex min-w-0 flex-col gap-1.5 text-caption font-medium text-ink-sub">하고 싶은 말 (선택)
-        <textarea rows={3} value={prompt} maxLength={promptLimit} disabled={suggest.running} onChange={(event) => setPrompt(event.target.value)} placeholder={direction === 'STOCK' ? `예: 고른 재료로 ${menuType === 'FOOD' ? '간단한 푸드' : '달지 않은 음료'}를 만들고 싶어요.` : '예: 우유 없이 만들 수 있는 메뉴로 추천해 주세요.'} className="w-full resize-y rounded-input border border-line bg-surface-muted p-3 text-[13px] text-ink outline-none focus:ring-2 focus:ring-woori-blue disabled:opacity-60" />
-        <span className="num text-right text-[11px]">{prompt.length}/{promptLimit}</span>
-      </label>
-      <p className="text-[11px] text-ink-sub">재료·요청을 합쳐 100자까지 전달해요. 이름·전화번호는 적지 말아 주세요.</p>
-      {focus.length > MENU_FOCUS_LIMIT && <p role="alert" className="text-caption text-danger">선택 재료나 요청을 줄여 100자 이내로 맞춰 주세요.</p>}
+      <div className="flex min-w-0 flex-col gap-1">
+        <label className="flex min-w-0 flex-col gap-1.5 text-caption font-medium text-ink-sub">하고 싶은 말 (선택)
+          <textarea rows={3} value={prompt} maxLength={promptLimit} aria-describedby="menu-request-help menu-request-count" disabled={suggest.running} onChange={(event) => setPrompt(event.target.value)} placeholder={direction === 'STOCK' ? `예: 고른 재료로 ${menuType === 'FOOD' ? '간단한 푸드' : '달지 않은 음료'}를 만들고 싶어요.` : '예: 우유 없이 만들 수 있는 메뉴로 추천해 주세요.'} className="w-full resize-y rounded-input border border-line bg-surface-muted p-3 text-[13px] text-ink outline-none focus:ring-2 focus:ring-woori-blue disabled:opacity-60" />
+        </label>
+        <div className="flex items-start justify-between gap-2 text-[11px] text-ink-sub">
+          <p id="menu-request-help" className="min-w-0 leading-relaxed">재료·요청을 합쳐 100자까지 전달해요. 이름·전화번호는 적지 말아 주세요.</p>
+          <span id="menu-request-count" className="num shrink-0">{prompt.length}/{promptLimit}</span>
+        </div>
+        {focus.length > MENU_FOCUS_LIMIT && <p role="alert" className="text-caption text-danger">선택 재료나 요청을 줄여 100자 이내로 맞춰 주세요.</p>}
+      </div>
     </>}
     {step === 'RESULT' && <p role="status" className="text-caption text-ink-sub">추천이 도착했어요. 결과 보기에서 확인해 주세요.</p>}
   </Card>
