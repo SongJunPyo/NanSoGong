@@ -114,12 +114,11 @@ test('날씨 수요 타이머 진행은 실제 AI 분석으로 표시하지 않�
 })
 
 
-test('AI 쿠폰 추천은 실제 작업 중 Thinking 모션을 표시한다', () => {
+test('AI 쿠폰 추천은 작업 중에도 같은 버튼명과 진행 팝업 진입을 유지한다', () => {
   const html = renderToStaticMarkup(createElement(SuggestCard, { suggest: { running: true, job: { status: 'RUNNING', currentStep: 'generate_condition' }, start: () => {} } }))
-  assert.match(html, /AI가 쿠폰을 추천하고 있어요/)
-  assert.match(html, /role="status"/)
-  assert.match(html, /disabled=""/)
-  assert.doesNotMatch(html, /추천이 도착했어요/)
+  assert.match(html, />AI 쿠폰 추천<\/button>/)
+  assert.match(html, /aria-haspopup="dialog" aria-expanded="false"/)
+  assert.doesNotMatch(html, /추천 진행 보기|disabled=""|추천이 도착했어요/)
 })
 
 test('등록 시연 기록을 쿠폰 관리 목록에서 읽고 실제 사용 성과와 분리한다', () => {

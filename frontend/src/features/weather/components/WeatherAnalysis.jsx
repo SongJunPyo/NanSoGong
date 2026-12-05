@@ -68,9 +68,10 @@ export default function WeatherAnalysis({ onNavigate }) {
             <div className="h-full rounded-full bg-woori-blue transition-[width] duration-500" style={{ width: `${(step / STEPS.length) * 100}%` }} />
           </div>
         </div>
-        <div className="rounded-card border border-line p-4">
-          <AgentSteps key={run} steps={steps} label="시연 단계" />
-        </div>
+        <details key={run} className="rounded-card border border-line p-4 text-caption text-ink-sub">
+          <summary className="min-h-8 cursor-pointer">진행 상황 더보기</summary>
+          <AgentSteps steps={steps} label="시연 단계" />
+        </details>
       </div>
     )
 
@@ -89,7 +90,10 @@ export default function WeatherAnalysis({ onNavigate }) {
             시연 다시 보기
           </button>
         </div>
-        <AgentSteps steps={steps} stagger={0} label="시연에서 살펴본 내용" />
+        <details className="text-caption text-ink-sub">
+          <summary className="min-h-8 cursor-pointer">진행 상황 더보기</summary>
+          <AgentSteps steps={steps} stagger={0} label="시연에서 살펴본 내용" />
+        </details>
       </div>
       <WeatherDetail onNavigate={onNavigate} />
     </div>

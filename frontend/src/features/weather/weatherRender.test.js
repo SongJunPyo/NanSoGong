@@ -55,6 +55,8 @@ test('AI 날씨 팝업은 로딩 중 결과를 숨기고 API를 미리 읽어 7�
   try {
     const loading = render(Analysis, cache)
     assert.match(loading, /날씨별 수요 시연을 보여드려요/)
+    assert.match(loading, /<details[^>]*><summary[^>]*>진행 상황 더보기<\/summary>/)
+    assert.doesNotMatch(loading, /<details[^>]*\sopen(?:=|[\s>])/)
     assert.doesNotMatch(loading, /오늘부터 7일 날씨|날씨별 예상 주문|날씨가 반영된 제안/)
     const queryKey = weeklyQuery(cache).queryKey
     assert.deepEqual(queryKey, ['weather', 'weekly', scope.storeId, scope.memberId, scope.sessionEpoch, today])
