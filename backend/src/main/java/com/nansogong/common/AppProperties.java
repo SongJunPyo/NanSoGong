@@ -6,6 +6,8 @@ import org.springframework.validation.annotation.Validated;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.time.Duration;
 import java.net.URI;
 import java.util.List;
@@ -29,6 +31,7 @@ public record AppProperties(
         @Valid @NotNull Forecast forecast,
         @Valid @NotNull TrendKeyword trendKeyword,
         @Valid @NotNull Coupon coupon,
+        @Valid @NotNull Purchase purchase,
         Tossplace tossplace        // 일부러 @NotNull 없음: secret 이 비어도 서버는 뜨고, 웹훅만 503 이 된다
 ) {
     public record Cors(@NotNull List<String> allowedOrigins) {}
@@ -76,6 +79,17 @@ public record AppProperties(
 
     // 쿠폰 (#227): posSyncJobEnabled = 승인한 쿠폰의 POS 등록 · 결과 확인 작업(CouponPosSyncJob) 등록 여부. 작업은 @ConditionalOnProperty 로 같은 키를 읽는다
     public record Coupon(boolean posSyncJobEnabled) {}
+
+    // 발주 (#408): sendJobEnabled = 승인한 발주를 연동 거래처에 보내고 결과를 확인하는 작업(PurchaseOrderSendJob) 등록 여부. 작업은 @ConditionalOnProperty 로 같은 키를 읽는다
+    // partnerMalls (#463 · #457 결정 5) = 발주 제안이 대안을 찾는 제휴 쇼핑몰 (key · name). 비우면 제휴몰 대안 없음.
+    //   key 는 거래처 supplier.mall_key 와 같은 값이다 (영어 소문자 · 숫자 · '-', 50자까지)
+    public record Purchase(boolean sendJobEnabled, @Valid List<@NotNull @Valid PartnerMall> partnerMalls) {
+        public Purchase {
+            partnerMalls = partnerMalls == null ? List.of() : List.copyOf(partnerMalls);
+        }
+
+        public record PartnerMall(@NotBlank @Pattern(regexp = "[a-z0-9-]{1,50}") String key, @NotBlank @Size(max = 100) String name) {}
+    }
 
     // 수요 예측 (#126): 발주 · 재고 계산이 읽는 demand_forecast 의 model_version
     // autoJobEnabled = 매일 수요 예측 저장 작업(AgentForecastJob, #93)

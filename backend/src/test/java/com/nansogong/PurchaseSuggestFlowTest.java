@@ -53,8 +53,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * AI 발주 제안 Spring 쪽 흐름 (#305). Python 은 가짜 AI 서비스(FakeAiService), 쇼핑몰 · 거래처 서버는 가짜(FakeMall)라 실제 모델 · 외부 호출은 없다.
- * 시작 → (Python 대신) 맥락 → 상품 확인 → 계획 검증 → 제안 저장 → 사장님 조회.
+ * AI 발주 제안 Spring 쪽 흐름 (#305 · #463 품목 단위). Python 은 가짜 AI 서비스(FakeAiService), 쇼핑몰 · 거래처 서버는 가짜(FakeMall)라 실제 모델 · 외부 호출은 없다.
+ * 발주 신청 → (Python 대신) 맥락 → 상품 확인(주 거래처 · 제휴몰) → 계획 검증 → 제안 저장(후보 번호) → 사장님 조회.
+ * 제휴몰은 application.yml 의 새벽곳간(saebyeok) · 한바구니(hanbaguni). 목업 쇼핑몰 하나가 모든 쇼핑몰 조회를 받는다.
  *
  * 매장 품목 (초기 재고만 있고 사용 기록 없음 → 추정 재고 = 초기 재고)
  * - 우유 (ML): 20,000 · 기준 30,000 · 목표 116,000 → 필요 96,000. 주 거래처 쿠팡(BROWSER), 지정 상품 P-1002 (1L × 10개 = 10,000ml, 26,000원)
@@ -129,87 +130,79 @@ class PurchaseSuggestFlowTest {
                    "minOrderPacks":1,"leadTimeDays":3,"shippingFee":3000,"inStock":false}]}""");
     }
 
-    // ---- 시작 ----
+    // ---- 시작 (발주 신청) ----
 
     @Test
-    void 거래처마다_작업을_시작하고_단골_가게_주_거래처_없음은_건너뛴다() throws Exception {
-        String body = user(post(start)).andExpect(status().isAccepted())
-                .andExpect(jsonPath("$.jobs.length()").value(2))
-                .andExpect(jsonPath("$.jobs[0].supplierId").value(coupangId))
-                .andExpect(jsonPath("$.jobs[0].supplierName").value("쿠팡"))
-                .andExpect(jsonPath("$.jobs[0].created").value(true))
-                .andExpect(jsonPath("$.jobs[0].job.jobType").value("PURCHASE_SUGGEST"))
-                .andExpect(jsonPath("$.jobs[1].supplierId").value(hanbitId))
-                .andExpect(jsonPath("$.skipped.length()").value(2))
+    void 품목마다_작업을_시작하고_단골_가게_주_거래처_없음_필요량_없음은_건너뛴다() throws Exception {
+        String body = startBody(milkId, beanId, cupId, syrupId, sugarId).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.started.length()").value(2))
+                .andExpect(jsonPath("$.started[0].itemId").value(milkId))
+                .andExpect(jsonPath("$.started[0].itemName").value("우유"))
+                .andExpect(jsonPath("$.started[0].supplierId").value(coupangId))
+                .andExpect(jsonPath("$.started[0].supplierName").value("쿠팡"))
+                .andExpect(jsonPath("$.started[0].created").value(true))
+                .andExpect(jsonPath("$.started[0].job.jobType").value("PURCHASE_SUGGEST"))
+                .andExpect(jsonPath("$.started[0].suggestionId").isEmpty())
+                .andExpect(jsonPath("$.started[1].itemId").value(beanId))
+                .andExpect(jsonPath("$.started[1].supplierId").value(hanbitId))
+                .andExpect(jsonPath("$.skipped.length()").value(3))
                 .andExpect(jsonPath("$.skipped[?(@.itemId == " + cupId + ")].reason").value("MANUAL_SUPPLIER"))
                 .andExpect(jsonPath("$.skipped[?(@.itemId == " + syrupId + ")].reason").value("NO_SUPPLIER"))
+                .andExpect(jsonPath("$.skipped[?(@.itemId == " + sugarId + ")].reason").value("NO_NEED"))
                 .andReturn().getResponse().getContentAsString();
         assertThat(AI.calls.get()).isEqualTo(2);
         assertThat(AI.bodies.get(0)).contains("\"input\":{}");
 
-        AgentJob coupangJob = agentJobRepository.findById(jobIdAt(body, 0)).orElseThrow();
-        assertThat(coupangJob.getWorkflowKey()).isEqualTo("purchase:store:" + storeId + ":supplier:" + coupangId + ":0");
-        assertThat(((Number) coupangJob.getRequestParams().get("supplierId")).longValue()).isEqualTo(coupangId);
-        assertThat(((List<?>) coupangJob.getRequestParams().get("itemIds")).stream().map(id -> ((Number) id).longValue()).toList())
+        AgentJob milkJob = agentJobRepository.findById(jobIdAt(body, 0)).orElseThrow();
+        assertThat(milkJob.getWorkflowKey()).isEqualTo("purchase:store:" + storeId + ":item:" + milkId + ":0");
+        assertThat(((Number) milkJob.getRequestParams().get("supplierId")).longValue()).isEqualTo(coupangId);
+        assertThat(((List<?>) milkJob.getRequestParams().get("itemIds")).stream().map(id -> ((Number) id).longValue()).toList())
                 .containsExactly(milkId);
 
         // 다시 누르면 진행 중인 작업을 그대로 (200, 새 작업 없음)
-        user(post(start)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.jobs[0].created").value(false))
-                .andExpect(jsonPath("$.jobs[0].job.jobId").value(coupangJob.getId()));
+        startBody(milkId).andExpect(status().isOk())
+                .andExpect(jsonPath("$.started[0].created").value(false))
+                .andExpect(jsonPath("$.started[0].job.jobId").value(milkJob.getId()));
         assertThat(AI.calls.get()).isEqualTo(2);
     }
 
     @Test
-    void 고른_품목만_시작하고_필요량이_없으면_작업_없이_사유를_준다() throws Exception {
-        user(post(start).contentType(MediaType.APPLICATION_JSON).content("{\"itemIds\":[" + sugarId + "]}")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.jobs.length()").value(0))
-                .andExpect(jsonPath("$.skipped[0].itemId").value(sugarId))
-                .andExpect(jsonPath("$.skipped[0].reason").value("NO_NEED"));
-        assertThat(AI.calls.get()).isZero();
-
-        user(post(start).contentType(MediaType.APPLICATION_JSON).content("{\"itemIds\":[" + milkId + "]}")).andExpect(status().isAccepted())
-                .andExpect(jsonPath("$.jobs.length()").value(1))
-                .andExpect(jsonPath("$.jobs[0].supplierId").value(coupangId));
-
-        user(post(start).contentType(MediaType.APPLICATION_JSON).content("{\"itemIds\":[999999999]}")).andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    void 품목이_없으면_400_없는_품목은_404_남의_매장은_403() throws Exception {
+        user(post(start)).andExpect(status().isBadRequest());
+        user(post(start).contentType(MediaType.APPLICATION_JSON).content("{\"itemIds\":[]}")).andExpect(status().isBadRequest());
+        startBody(999999999L).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
         Long other = memberRepository.save(Member.create("o" + UUID.randomUUID().toString().substring(0, 20), "hash", "남", "010-0000-0001")).getId();
-        mvc.perform(post(start).with(jwt().jwt(j -> j.subject(String.valueOf(other))))).andExpect(status().isForbidden());
+        mvc.perform(post(start).with(jwt().jwt(j -> j.subject(String.valueOf(other)))).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"itemIds\":[" + milkId + "]}")).andExpect(status().isForbidden());
+        assertThat(AI.calls.get()).isZero();
     }
 
     @Test
-    void 같은_거래처_작업이_진행_중이면_그_작업에_없는_품목은_JOB_IN_PROGRESS_로_알린다() throws Exception {
-        Long creamId = item("생크림", ItemUnit.ML, "1000", "3000", "10000", "1000", coupangId, null);
+    void 열린_추천안이_있으면_새로_만들지_않고_그_추천안을_주고_결정되면_그_품목만_새_업무_키() throws Exception {
         long job = startFor(milkId);
+        String checkedAt = finishedAt(lookup(job, "P-1002"));
+        long suggestion = savedId(save(job, payload(designatedCandidate(10, checkedAt, "260000", "260000"))));
+        finish(job);
 
-        // 진행 중인 쿠팡 작업(우유)을 돌려주고, 새로 고른 생크림은 빠졌다고 알린다 (새 작업 없음)
-        user(post(start).contentType(MediaType.APPLICATION_JSON).content("{\"itemIds\":[" + milkId + "," + creamId + "]}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.jobs.length()").value(1))
-                .andExpect(jsonPath("$.jobs[0].created").value(false))
-                .andExpect(jsonPath("$.jobs[0].job.jobId").value(job))
-                .andExpect(jsonPath("$.skipped.length()").value(1))
-                .andExpect(jsonPath("$.skipped[0].itemId").value(creamId))
-                .andExpect(jsonPath("$.skipped[0].reason").value("JOB_IN_PROGRESS"));
+        // 검토 대기 중인 추천안이 있으면 작업 없이 그 추천안 (200)
+        startBody(milkId).andExpect(status().isOk())
+                .andExpect(jsonPath("$.started[0].created").value(false))
+                .andExpect(jsonPath("$.started[0].job").isEmpty())
+                .andExpect(jsonPath("$.started[0].suggestionId").value(suggestion));
+        jdbc.update("UPDATE suggestion SET status = 'ON_HOLD' WHERE suggestion_id = ?", suggestion);   // 보류도 열린 추천안
+        startBody(milkId).andExpect(jsonPath("$.started[0].suggestionId").value(suggestion));
         assertThat(AI.calls.get()).isEqualTo(1);
 
-        // 작업에 있는 품목만 다시 고르면 건너뛴 품목이 없다
-        user(post(start).contentType(MediaType.APPLICATION_JSON).content("{\"itemIds\":[" + milkId + "]}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.skipped.length()").value(0));
-
-        // 작업이 끝나면(여기서는 실패) 같은 업무 키로 두 품목을 새로 시작한다
-        jdbc.update("UPDATE ai_job SET status = 'FAILED', error_code = 'TEST', finished_at = now() WHERE ai_job_id = ?", job);
-        long next = startFor(milkId, creamId);
-        assertThat(((List<?>) agentJobRepository.findById(next).orElseThrow().getRequestParams().get("itemIds")).stream()
-                .map(id -> ((Number) id).longValue()).toList()).containsExactlyInAnyOrder(milkId, creamId);
+        // 결정(승인 · 반려)되면 그 품목의 다음 추천은 새 업무 키, 다른 품목은 그대로
+        jdbc.update("UPDATE suggestion SET status = 'REJECTED' WHERE suggestion_id = ?", suggestion);
+        assertThat(workflowKey(startFor(milkId))).isEqualTo("purchase:store:" + storeId + ":item:" + milkId + ":" + suggestion);
+        assertThat(workflowKey(startFor(beanId))).isEqualTo("purchase:store:" + storeId + ":item:" + beanId + ":0");
     }
 
-    // ---- 쇼핑몰 거래처 전체 흐름 ----
+    // ---- 지정 상품 흐름 ----
 
     @Test
-    void 맥락_상품_확인_검증_저장까지_이어지고_결정되면_그_거래처만_새_업무_키() throws Exception {
+    void 맥락_상품_확인_검증_저장까지_이어지고_후보에_번호를_붙인다() throws Exception {
         long job = startFor(milkId);
 
         internal(get("/internal/ai-jobs/" + job + "/purchase-context")).andExpect(status().isOk())
@@ -217,67 +210,133 @@ class PurchaseSuggestFlowTest {
                 .andExpect(jsonPath("$.supplier.supplierId").value(coupangId))
                 .andExpect(jsonPath("$.supplier.orderChannel").value("BROWSER"))
                 .andExpect(jsonPath("$.supplier.contact").doesNotExist())          // 연락처는 AI 에 주지 않는다
-                .andExpect(jsonPath("$.items.length()").value(1))
-                .andExpect(jsonPath("$.items[0].itemId").value(milkId))
-                .andExpect(jsonPath("$.items[0].needQty").value(96000))
-                .andExpect(jsonPath("$.items[0].neededBy").isEmpty())
-                .andExpect(jsonPath("$.items[0].purchaseConfig.productRef").value("P-1002"));
+                .andExpect(jsonPath("$.partnerMalls.length()").value(2))           // 설정의 제휴몰 (application.yml)
+                .andExpect(jsonPath("$.partnerMalls[0].mallKey").value("saebyeok"))
+                .andExpect(jsonPath("$.partnerMalls[0].name").value("새벽곳간"))
+                .andExpect(jsonPath("$.partnerMalls[0].supplierId").isEmpty())
+                .andExpect(jsonPath("$.item.itemId").value(milkId))
+                .andExpect(jsonPath("$.item.needQty").value(96000))
+                .andExpect(jsonPath("$.item.neededBy").isEmpty())
+                .andExpect(jsonPath("$.item.purchaseConfig.productRef").value("P-1002"));
 
-        String checkedAt = lookup(job, "P-1002").andExpect(jsonPath("$.status").value("SUCCEEDED"))
+        String checkedAt = finishedAt(lookup(job, "P-1002").andExpect(jsonPath("$.status").value("SUCCEEDED"))
                 .andExpect(jsonPath("$.type").value("LOOKUP_PRODUCT"))
                 .andExpect(jsonPath("$.storeId").value(storeId))
-                .andExpect(jsonPath("$.data.price").value(26000))
-                .andReturn().getResponse().getContentAsString();
-        checkedAt = JsonPath.read(checkedAt, "$.finishedAt");
+                .andExpect(jsonPath("$.data.price").value(26000)));
 
-        // 수량이 모자라면 issues (AI 가 고칠 수 있게 200)
-        validate(job, plan(9, checkedAt)).andExpect(jsonPath("$.valid").value(false))
-                .andExpect(jsonPath("$.issues[0].code").value("QTY_MISMATCH"));
-        validate(job, plan(10, checkedAt)).andExpect(jsonPath("$.valid").value(true))
-                .andExpect(jsonPath("$.calculated.items[0].lineAmount").value(260000))
-                .andExpect(jsonPath("$.calculated.items[0].pricePerUnit").value(2.6))
-                .andExpect(jsonPath("$.calculated.totalAmount").value(260000));
-        // 형식 오류는 400
-        internal(post("/internal/ai-jobs/" + job + "/purchase-plans/validate").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"supplierId\":" + coupangId + ",\"items\":[]}")).andExpect(status().isBadRequest());
+        // 수량이 모자라면 후보 문제 (AI 가 고칠 수 있게 200)
+        validate(job, plan("OK", "P-1002", designatedCandidate(9, checkedAt, null, null))).andExpect(jsonPath("$.valid").value(false))
+                .andExpect(jsonPath("$.issues.length()").value(0))
+                .andExpect(jsonPath("$.candidates[0].valid").value(false))
+                .andExpect(jsonPath("$.candidates[0].issues[0].code").value("QTY_MISMATCH"));
+        validate(job, plan("OK", "P-1002", designatedCandidate(10, checkedAt, null, null))).andExpect(jsonPath("$.valid").value(true))
+                .andExpect(jsonPath("$.candidates[0].calculated.lineAmount").value(260000))
+                .andExpect(jsonPath("$.candidates[0].calculated.pricePerUnit").value(2.6))
+                .andExpect(jsonPath("$.candidates[0].calculated.totalAmount").value(260000));
+        // 형식 오류는 400: 후보 없음 · 후보의 쇼핑몰을 둘 다 정함
+        validateRaw(job, "{\"itemId\":" + milkId + ",\"designated\":{\"supplierId\":" + coupangId + ",\"productRef\":\"P-1002\",\"outcome\":\"OK\"},\"candidates\":[]}")
+                .andExpect(status().isBadRequest());
+        validateRaw(job, plan("OK", "P-1002", candidate(coupangId, "\"saebyeok\"", "P-1002", "우유 1L x 10개", "OPT-DEFAULT", "가나다 유업",
+                10, "10000", 26000, 0, TODAY.plusDays(1), checkedAt, null, null, null))).andExpect(status().isBadRequest());
 
-        // 저장: 서버 계산과 다른 총액 · 검증 실패 계획은 400, 통과한 계획만 PENDING
-        save(job, payload(10, checkedAt, "260000", "259000")).andExpect(status().isBadRequest());
-        save(job, payload(9, checkedAt, "234000", "234000")).andExpect(status().isBadRequest());
-        long suggestion = JsonPath.<Number>read(save(job, payload(10, checkedAt, "260000", "260000")).andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString(), "$.suggestionId").longValue();
+        // 저장: 서버 계산과 다른 총액 · 검증 실패 후보는 400, 통과한 계획만 PENDING + 후보 번호
+        save(job, payload(designatedCandidate(10, checkedAt, "260000", "259000"))).andExpect(status().isBadRequest());
+        save(job, payload(designatedCandidate(9, checkedAt, "234000", "234000"))).andExpect(status().isBadRequest());
+        long suggestion = savedId(save(job, payload(designatedCandidate(10, checkedAt, "260000", "260000"))));
         user(get("/api/stores/" + storeId + "/agent/suggestions/" + suggestion)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.suggestionType").value("PURCHASE"))
                 .andExpect(jsonPath("$.status").value("PENDING"))
-                .andExpect(jsonPath("$.payload.totalAmount").value("260000"))
-                .andExpect(jsonPath("$.payload.items[0].productRef").value("P-1002"));
-        finish(job);
+                .andExpect(jsonPath("$.payload.itemId").value(milkId))
+                .andExpect(jsonPath("$.payload.designated.outcome").value("OK"))
+                .andExpect(jsonPath("$.payload.candidates.length()").value(1))
+                .andExpect(jsonPath("$.payload.candidates[0].candidateId").value("C1"))
+                .andExpect(jsonPath("$.payload.candidates[0].productRef").value("P-1002"))
+                .andExpect(jsonPath("$.payload.candidates[0].totalAmount").value(260000));
+    }
 
-        // 승인되면(P4 전이라 DB 로 표시) 그 거래처의 다음 추천은 새 업무 키, 다른 거래처는 그대로
-        jdbc.update("UPDATE suggestion SET status = 'APPROVED' WHERE suggestion_id = ?", suggestion);
-        long next = startFor(milkId);
-        assertThat(workflowKey(next)).isEqualTo("purchase:store:" + storeId + ":supplier:" + coupangId + ":" + suggestion);
-        assertThat(workflowKey(startFor(beanId))).isEqualTo("purchase:store:" + storeId + ":supplier:" + hanbitId + ":0");
+    // ---- 대안 흐름 (같은 쇼핑몰 · 제휴몰) ----
+
+    @Test
+    void 지정_상품이_품절이면_같은_쇼핑몰과_제휴몰_후보를_저장하고_서버_총액_순으로_번호를_붙인다() throws Exception {
+        MALL.on("/shop/v1/products/P-1002", 200, """
+                {"productId":"P-1002","name":"우유 1L x 10개","sellerName":"가나다 유업","options":[{"optionId":"OPT-DEFAULT","optionName":"기본"}],
+                 "packQty":10000,"packUnit":"ml","price":26000,"shippingFee":0,"expectedDeliveryDate":null,"inStock":false}""");
+        MALL.on("/shop/v1/products/P-3001", 200, """
+                {"productId":"P-3001","name":"냉장 우유 1L x 10개","sellerName":"마바사 유업","options":[{"optionId":"OPT-A","optionName":"기본"}],
+                 "packQty":10,"packUnit":"L","price":27000,"shippingFee":0,"expectedDeliveryDate":"%s","inStock":true}""".formatted(TODAY.plusDays(2)));
+        MALL.on("/shop/v1/products/B-3101", 200, """
+                {"productId":"B-3101","name":"냉장 우유 1L x 10개 (새벽)","sellerName":"새벽곳간","options":[{"optionId":"OPT-B","optionName":"기본"}],
+                 "packQty":10000,"packUnit":"ml","price":25000,"shippingFee":3000,"expectedDeliveryDate":"%s","inStock":true}""".formatted(TODAY.plusDays(1)));
+        long job = startFor(milkId);
+
+        lookup(job, "P-1002").andExpect(jsonPath("$.data.inStock").value(false));
+        String mainAt = finishedAt(lookup(job, "P-3001"));
+        String mallAt = finishedAt(lookupAt(job, null, "saebyeok", "B-3101"));
+        String sameMall = candidate(coupangId, null, "P-3001", "냉장 우유 1L x 10개", "OPT-A", "마바사 유업", 10, "10000", 27000, 0,
+                TODAY.plusDays(2), mainAt, "OUT_OF_STOCK", "270000", "270000");
+        String partner = candidate(null, "\"saebyeok\"", "B-3101", "냉장 우유 1L x 10개 (새벽)", "OPT-B", "새벽곳간", 10, "10000", 25000, 3000,
+                TODAY.plusDays(1), mallAt, "OUT_OF_STOCK", "250000", "253000");
+
+        validate(job, plan("OUT_OF_STOCK", "P-1002", sameMall, partner)).andExpect(jsonPath("$.valid").value(true))
+                .andExpect(jsonPath("$.candidates[0].calculated.totalAmount").value(270000))
+                .andExpect(jsonPath("$.candidates[1].calculated.totalAmount").value(253000));
+        // 조회 기록은 쇼핑몰마다 따로: 주 거래처에서 조회한 적 없는 B-3101 을 주 거래처 후보로 내면 PRODUCT_MISMATCH
+        validate(job, plan("OUT_OF_STOCK", "P-1002", candidate(coupangId, null, "B-3101", "냉장 우유 1L x 10개 (새벽)", "OPT-B", "새벽곳간",
+                10, "10000", 25000, 3000, TODAY.plusDays(1), mallAt, "OUT_OF_STOCK", null, null)))
+                .andExpect(jsonPath("$.candidates[0].issues[0].code").value("PRODUCT_MISMATCH"));
+
+        // 비싼 후보를 먼저 보내도 서버 총액 순으로 놓고 C1 · C2 를 붙인다
+        long suggestion = savedId(save(job, payload("OUT_OF_STOCK", "P-1002", sameMall, partner)));
+        user(get("/api/stores/" + storeId + "/agent/suggestions/" + suggestion)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.candidates.length()").value(2))
+                .andExpect(jsonPath("$.payload.candidates[0].candidateId").value("C1"))
+                .andExpect(jsonPath("$.payload.candidates[0].mallKey").value("saebyeok"))
+                .andExpect(jsonPath("$.payload.candidates[0].supplierId").isEmpty())
+                .andExpect(jsonPath("$.payload.candidates[0].totalAmount").value(253000))
+                .andExpect(jsonPath("$.payload.candidates[1].candidateId").value("C2"))
+                .andExpect(jsonPath("$.payload.candidates[1].supplierId").value(coupangId));
+    }
+
+    @Test
+    void 조회할_쇼핑몰은_주_거래처와_맥락의_제휴몰뿐이고_등록한_제휴몰은_거래처_번호로_가리킨다() throws Exception {
+        long job = startFor(milkId);
+        lookupAt(job, null, "saebyeok", "P-1002").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SUCCEEDED"));
+        lookupAt(job, null, "unknown-mall", "P-1002").andExpect(status().isBadRequest());
+        lookupAt(job, hanbitId, null, "P-1002").andExpect(status().isBadRequest());           // 맥락에 없는 거래처
+        lookupAt(job, coupangId, "saebyeok", "P-1002").andExpect(status().isBadRequest());     // 둘 다 보냄
+        lookupAt(job, coupangId, null, "P-1002").andExpect(status().isOk());                   // 주 거래처 번호 = 주 거래처
+
+        // 새벽곳간을 거래처로 등록하면 맥락에 그 번호가 붙고, 조회는 그 번호로 한다
+        Long saebyeokId = purchaseSupplierRepository.saveAndFlush(PurchaseSupplier.register(storeId, "새벽곳간", PurchaseOrderChannel.BROWSER,
+                null, 1, "saebyeok")).getId();
+        internal(get("/internal/ai-jobs/" + job + "/purchase-context"))
+                .andExpect(jsonPath("$.partnerMalls[0].supplierId").value(saebyeokId));
+        lookupAt(job, saebyeokId, null, "P-1002").andExpect(status().isOk());
+        lookupAt(job, null, "saebyeok", "P-1002").andExpect(status().isBadRequest());
+
+        // 주 거래처가 그 제휴몰이면 맥락의 제휴몰에서 뺀다
+        jdbc.update("UPDATE supplier SET mall_key = 'hanbaguni' WHERE supplier_id = ?", coupangId);
+        internal(get("/internal/ai-jobs/" + job + "/purchase-context"))
+                .andExpect(jsonPath("$.partnerMalls.length()").value(1))
+                .andExpect(jsonPath("$.partnerMalls[0].mallKey").value("saebyeok"));
     }
 
     @Test
     void 재생성_작업이_저장한_추천안은_기준_추천안을_부모로_한_REGENERATE_REQUESTED_새_버전이다() throws Exception {
         long job = startFor(milkId);
-        String checkedAt = JsonPath.read(lookup(job, "P-1002").andReturn().getResponse().getContentAsString(), "$.finishedAt");
-        long v1 = JsonPath.<Number>read(save(job, payload(10, checkedAt, "260000", "260000")).andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString(), "$.suggestionId").longValue();
+        String checkedAt = finishedAt(lookup(job, "P-1002"));
+        long v1 = savedId(save(job, payload(designatedCandidate(10, checkedAt, "260000", "260000"))));
         finish(job);
 
-        // #400 재생성: 같은 업무 키 · 같은 거래처 품목으로 새 작업
+        // #400 재생성: 같은 업무 키 · 같은 품목으로 새 작업
         String started = user(post("/api/stores/" + storeId + "/purchase-orders/suggestions/" + v1 + "/regenerations"))
                 .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
         long job2 = JsonPath.<Number>read(started, "$.jobId").longValue();
         assertThat(workflowKey(job2)).isEqualTo(workflowKey(job));
         internal(get("/internal/ai-jobs/" + job2 + "/purchase-context")).andExpect(status().isOk())   // request_params 에 baseSuggestionId 가 더 있어도 맥락은 같다
-                .andExpect(jsonPath("$.items[0].itemId").value(milkId));
-        String checkedAt2 = JsonPath.read(lookup(job2, "P-1002").andReturn().getResponse().getContentAsString(), "$.finishedAt");
-        long v2 = JsonPath.<Number>read(save(job2, payload(10, checkedAt2, "260000", "260000")).andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString(), "$.suggestionId").longValue();
+                .andExpect(jsonPath("$.item.itemId").value(milkId));
+        String checkedAt2 = finishedAt(lookup(job2, "P-1002"));
+        long v2 = savedId(save(job2, payload(designatedCandidate(10, checkedAt2, "260000", "260000"))));
 
         user(get("/api/stores/" + storeId + "/agent/suggestions/" + v2)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.version").value(2))
@@ -317,19 +376,6 @@ class PurchaseSuggestFlowTest {
                 .andExpect(jsonPath("$.data.keyword").value("우유 1L"))
                 .andExpect(jsonPath("$.data.products[0].productId").value("P-3001"));
         assertThat(MALL.requests).anyMatch(r -> r.startsWith("/shop/v1/products?keyword="));
-
-        // 품절이 확인된 지정 상품 대신 같은 쇼핑몰의 대안 → 통과
-        MALL.on("/shop/v1/products/P-3001", 200, """
-                {"productId":"P-3001","name":"냉장 우유 1L x 10개","sellerName":"마바사 유업","options":[{"optionId":"OPT-A","optionName":"기본"}],
-                 "packQty":10,"packUnit":"L","price":27000,"shippingFee":0,"expectedDeliveryDate":"%s","inStock":true}""".formatted(TODAY.plusDays(2)));
-        String checkedAt = JsonPath.read(lookup(job, "P-3001").andReturn().getResponse().getContentAsString(), "$.finishedAt");
-        validate(job, """
-                {"supplierId": %d, "items": [{"itemId": %d, "productRef": "P-3001", "productName": "냉장 우유 1L x 10개", "optionId": "OPT-A",
-                  "sellerName": "마바사 유업", "qty": 10, "unitsPerOrder": "10000", "unitPrice": 27000, "shippingFee": 0,
-                  "expectedArrival": "%s", "checkedAt": "%s", "alternative": {"reason": "OUT_OF_STOCK", "designatedProductRef": "P-1002"}}]}"""
-                .formatted(coupangId, milkId, TODAY.plusDays(2), checkedAt))
-                .andExpect(jsonPath("$.valid").value(true))
-                .andExpect(jsonPath("$.calculated.totalAmount").value(270000));
     }
 
     @Test
@@ -351,12 +397,11 @@ class PurchaseSuggestFlowTest {
 
         // 옵션이 없는 상품은 optionId null 로 계획한다. 9,500g → 1kg × 10개, 21,000 × 10 + 배송 3,000
         validate(job, """
-                {"supplierId": %d, "items": [{"itemId": %d, "productRef": "A-100", "productName": "원두 (브라질 산토스)", "optionId": null,
-                  "sellerName": "가나다 식자재", "qty": 10, "unitsPerOrder": 1000, "unitPrice": 21000, "shippingFee": 3000,
-                  "expectedArrival": "%s", "checkedAt": "%s", "alternative": null}]}"""
-                .formatted(hanbitId, beanId, TODAY.plusDays(2), JsonPath.<String>read(result, "$.finishedAt")))
+                {"itemId": %d, "designated": {"supplierId": %d, "productRef": "A-100", "outcome": "OK"}, "candidates": [%s]}"""
+                .formatted(beanId, hanbitId, candidate(hanbitId, null, "A-100", "원두 (브라질 산토스)", null, "가나다 식자재", 10, "1000",
+                        21000, 3000, TODAY.plusDays(2), JsonPath.read(result, "$.finishedAt"), null, null, null)))
                 .andExpect(jsonPath("$.valid").value(true))
-                .andExpect(jsonPath("$.calculated.totalAmount").value(213000));
+                .andExpect(jsonPath("$.candidates[0].calculated.totalAmount").value(213000));
 
         MALL.on("/supplier/v1/products", 500, "{}");
         lookup(job, "A-100").andExpect(jsonPath("$.status").value("FAILED")).andExpect(jsonPath("$.errorCode").value("LOOKUP_ERROR"));
@@ -365,7 +410,7 @@ class PurchaseSuggestFlowTest {
     // ---- 맥락 때 다시 확인 ----
 
     @Test
-    void 거래처가_단골_가게로_바뀌거나_살_품목이_없으면_409_발주_제안_작업이_아니면_409() throws Exception {
+    void 거래처가_단골_가게로_바뀌거나_주_거래처가_바뀌면_409_발주_제안_작업이_아니면_409() throws Exception {
         long job = startFor(milkId);
 
         jdbc.update("UPDATE supplier SET order_channel = 'MANUAL' WHERE supplier_id = ?", coupangId);
@@ -399,39 +444,75 @@ class PurchaseSuggestFlowTest {
         return id;
     }
 
-    private long startFor(Long... itemIds) throws Exception {
+    private ResultActions startBody(Long... itemIds) throws Exception {
         String ids = String.join(",", java.util.Arrays.stream(itemIds).map(String::valueOf).toList());
-        String body = user(post(start).contentType(MediaType.APPLICATION_JSON).content("{\"itemIds\":[" + ids + "]}"))
-                .andReturn().getResponse().getContentAsString();
-        return jobIdAt(body, 0);
+        return user(post(start).contentType(MediaType.APPLICATION_JSON).content("{\"itemIds\":[" + ids + "]}"));
+    }
+
+    private long startFor(Long itemId) throws Exception {
+        return jobIdAt(startBody(itemId).andReturn().getResponse().getContentAsString(), 0);
     }
 
     private static long jobIdAt(String body, int index) {
-        return JsonPath.<Number>read(body, "$.jobs[" + index + "].job.jobId").longValue();
+        return JsonPath.<Number>read(body, "$.started[" + index + "].job.jobId").longValue();
     }
 
     private String workflowKey(long jobId) {
         return agentJobRepository.findById(jobId).orElseThrow().getWorkflowKey();
     }
 
-    private String plan(int qty, String checkedAt) {
-        return """
-                {"supplierId": %d, "items": [{"itemId": %d, "productRef": "P-1002", "productName": "우유 1L x 10개", "optionId": "OPT-DEFAULT",
-                  "sellerName": "가나다 유업", "qty": %d, "unitsPerOrder": "10000", "unitPrice": 26000, "shippingFee": 0,
-                  "expectedArrival": "%s", "checkedAt": "%s", "alternative": null}]}""".formatted(coupangId, milkId, qty, TODAY.plusDays(1), checkedAt);
+    private static String finishedAt(ResultActions lookup) throws Exception {
+        return JsonPath.read(lookup.andReturn().getResponse().getContentAsString(), "$.finishedAt");
     }
 
-    private String payload(int qty, String checkedAt, String lineAmount, String totalAmount) {
+    private static long savedId(ResultActions save) throws Exception {
+        return JsonPath.<Number>read(save.andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.suggestionId").longValue();
+    }
+
+    /**
+     * 후보 JSON. mallKeyJson 은 JSON 값 그대로 ("\"saebyeok\"" 또는 null). altReason 이 있으면 대안(지정 상품 P-1002).
+     * lineAmount · totalAmount 가 null 이면 그 칸을 넣지 않는다 (검증 요청용)
+     */
+    private static String candidate(Long supplierId, String mallKeyJson, String ref, String name, String option, String seller, int qty,
+                                    String unitsPerOrder, long price, long shipping, LocalDate arrival, String checkedAt, String altReason,
+                                    String lineAmount, String totalAmount) {
+        String alternative = altReason == null ? "null" : "{\"reason\": \"" + altReason + "\", \"designatedProductRef\": \"P-1002\"}";
+        String amounts = lineAmount == null ? "" : ", \"lineAmount\": \"" + lineAmount + "\", \"totalAmount\": \"" + totalAmount + "\"";
         return """
-                {"supplierId": %d, "items": [{"itemId": %d, "productRef": "P-1002", "productName": "우유 1L x 10개", "optionId": "OPT-DEFAULT",
-                  "sellerName": "가나다 유업", "qty": %d, "unitsPerOrder": "10000", "unitPrice": 26000, "shippingFee": 0,
-                  "expectedArrival": "%s", "checkedAt": "%s", "alternative": null, "lineAmount": "%s"}], "totalAmount": "%s"}"""
-                .formatted(coupangId, milkId, qty, TODAY.plusDays(1), checkedAt, lineAmount, totalAmount);
+                {"supplierId": %s, "mallKey": %s, "productRef": "%s", "productName": "%s", "optionId": %s, "sellerName": "%s",
+                 "qty": %d, "unitsPerOrder": "%s", "unitPrice": %d, "shippingFee": %d, "expectedArrival": "%s", "checkedAt": "%s",
+                 "alternative": %s%s}""".formatted(supplierId, mallKeyJson, ref, name, option == null ? "null" : "\"" + option + "\"", seller,
+                qty, unitsPerOrder, price, shipping, arrival, checkedAt, alternative, amounts);
+    }
+
+    /** 쿠팡 지정 상품 P-1002 후보 */
+    private String designatedCandidate(int qty, String checkedAt, String lineAmount, String totalAmount) {
+        return candidate(coupangId, null, "P-1002", "우유 1L x 10개", "OPT-DEFAULT", "가나다 유업", qty, "10000", 26000, 0,
+                TODAY.plusDays(1), checkedAt, null, lineAmount, totalAmount);
+    }
+
+    private String plan(String outcome, String designatedRef, String... candidates) {
+        return """
+                {"itemId": %d, "designated": {"supplierId": %d, "productRef": "%s", "outcome": "%s"}, "candidates": [%s]}"""
+                .formatted(milkId, coupangId, designatedRef, outcome, String.join(",", candidates));
+    }
+
+    private String payload(String candidate) {
+        return plan("OK", "P-1002", candidate);
+    }
+
+    private String payload(String outcome, String designatedRef, String... candidates) {
+        return plan(outcome, designatedRef, candidates);
     }
 
     private ResultActions lookup(long job, String productId) throws Exception {
+        return lookupAt(job, null, null, productId);
+    }
+
+    private ResultActions lookupAt(long job, Long supplierId, String mallKey, String productId) throws Exception {
         return internal(post("/internal/ai-jobs/" + job + "/purchase-lookups").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"type\":\"LOOKUP_PRODUCT\",\"payload\":{\"productId\":\"" + productId + "\"}}"));
+                .content("{\"type\":\"LOOKUP_PRODUCT\",\"supplierId\":" + supplierId + ",\"mallKey\":"
+                        + (mallKey == null ? "null" : "\"" + mallKey + "\"") + ",\"payload\":{\"productId\":\"" + productId + "\"}}"));
     }
 
     private ResultActions search(long job, String keyword) throws Exception {
@@ -440,15 +521,18 @@ class PurchaseSuggestFlowTest {
     }
 
     private ResultActions validate(long job, String plan) throws Exception {
-        return internal(post("/internal/ai-jobs/" + job + "/purchase-plans/validate").contentType(MediaType.APPLICATION_JSON).content(plan))
-                .andExpect(status().isOk());
+        return validateRaw(job, plan).andExpect(status().isOk());
+    }
+
+    private ResultActions validateRaw(long job, String plan) throws Exception {
+        return internal(post("/internal/ai-jobs/" + job + "/purchase-plans/validate").contentType(MediaType.APPLICATION_JSON).content(plan));
     }
 
     private ResultActions save(long job, String payload) throws Exception {
         String key = workflowKey(job);
         return internal(post("/internal/ai-jobs/" + job + "/suggestions").contentType(MediaType.APPLICATION_JSON).content("""
-                {"workflowKey": "%s", "suggestionType": "PURCHASE", "title": "쿠팡 발주 (우유)", "summary": null,
-                 "payload": %s, "evidence": {"needs": [], "checks": []}}""".formatted(key, payload)));
+                {"workflowKey": "%s", "suggestionType": "PURCHASE", "title": "우유 발주", "summary": null,
+                 "payload": %s, "evidence": {"need": {}, "dropped": []}}""".formatted(key, payload)));
     }
 
     private void finish(long job) throws Exception {
