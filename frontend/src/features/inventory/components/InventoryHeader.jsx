@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { Plus } from 'lucide-react'
 
 /**
- * 재고 세 화면(재고 관리 · 발주 목록 · 입고 확인)의 제목 줄 — 메뉴 화면(MenuPage)과 같은 모양
+ * 재고 두 화면(재고 관리 · 발주 현황)의 제목 줄 — 메뉴 화면(MenuPage)과 같은 모양
  *   왼쪽: 제목 + '시연 데이터' 표시 + 한 줄 설명(앱에서는 숨김) · 오른쪽: 이 화면의 주요 행동 하나
  * @param action { to, label } — 있으면 오른쪽 파란 버튼 (예: + 품목 추가)
  * @param demo   목업 화면이면 '시연 데이터' 표시 (실제 서버를 쓰는 재고 관리는 false)

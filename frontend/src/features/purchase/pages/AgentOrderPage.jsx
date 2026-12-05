@@ -282,7 +282,7 @@ function Done({ a, mall, total, addons }) {
         <P tone="ink">· 입고 예정 11.24 추가</P>
         <P tone="ink">· 다음 발주 추천에 {mall.source} 가격 반영</P>
       </Card>
-      <Button to="/orders">발주 목록 보기</Button>
+      <Button to="/orders">발주 현황 보기</Button>
       <Button variant="outline" to="/orders/o1">
         주문 취소 요청
       </Button>
