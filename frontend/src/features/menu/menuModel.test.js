@@ -3,7 +3,7 @@ import test from 'node:test'
 import {
   aiFailureMessage, categoryGroupText, improveEmptyMessage, raisedLines, costGroupLabel, profitChangeLine, targetRateText, draftUnitNote, groupCostRatesError, groupCostRatesForm, rateText, toGroupCostRates, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSourceLink, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
   costNotice, sameRecipe, takeoutCostText, toMenuRequest, validateMenuDraft, validateRecipeRows, emptyMenuDraft, draftFromMenu,
-  pickedTrendKeyword, trendKeywordsView,
+  pickedTrendKeyword, shownTrendKeywords, trendKeywordsView,
 } from './menuModel.js'
 
 test('트렌드 키워드: 공백 · 빈 단어 · 같은 단어를 빼고 최대 4개, 키워드 · 이유만 옮긴다', () => {
@@ -37,6 +37,14 @@ test('추천에 보낼 키워드: 지금 목록에 있는 키워드만, 아니�
   assert.equal(pickedTrendKeyword(view, null), null)
   assert.equal(pickedTrendKeyword(view, '딸기'), null)   // 목록이 바뀌어 빠진 키워드
   assert.equal(pickedTrendKeyword(null, '말차'), null)   // 조회 실패 · 키워드 없음
+})
+
+test('트렌드 키워드: 다시 조회하다 실패하면 전에 받은 목록을 쓰지 않는다', () => {
+  const view = { baseText: '', keywords: [{ keyword: '말차', reason: '' }] }
+  assert.equal(shownTrendKeywords({ data: view, isError: false }), view)
+  assert.equal(shownTrendKeywords({ data: view, isError: true }), null)   // 이전 성공 data 가 남아 있어도 숨긴다
+  assert.equal(shownTrendKeywords({ data: undefined, isError: false }), null)   // 조회 중
+  assert.equal(pickedTrendKeyword(shownTrendKeywords({ data: view, isError: true }), '말차'), null)
 })
 
 const categories = [

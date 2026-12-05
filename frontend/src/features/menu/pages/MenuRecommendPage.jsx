@@ -10,7 +10,7 @@ import AiThinking from '@/components/common/AiThinking'
 import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { useMenuActions, useMenuSetting, useNewMenuSuggest, useNewMenuSuggestions, useTrendKeywords } from '@/features/menu/queries'
-import { koreaToday, newMenuFailureMessage, pickedTrendKeyword, targetCostRateError } from '@/features/menu/menuModel'
+import { koreaToday, newMenuFailureMessage, pickedTrendKeyword, shownTrendKeywords, targetCostRateError } from '@/features/menu/menuModel'
 import MenuTabs from '@/features/menu/components/MenuTabs'
 import MenuSuggestionDetail from '@/features/menu/components/MenuSuggestionDetail'
 import MenuImproveSection from '@/features/menu/components/MenuImproveSection'
@@ -78,9 +78,11 @@ function MenuRecommendContent() {
   const list = useNewMenuSuggestions()
   const suggest = useNewMenuSuggest()
   // 추천 방향은 자유 입력 없이 트렌드 키워드 버튼으로만 고른다 (#442). 키워드가 없으면 매장 자료로만 추천한다
-  const trends = useTrendKeywords()
+  const trends = shownTrendKeywords(useTrendKeywords())
   const [keyword, setKeyword] = useState(null)
-  const picked = pickedTrendKeyword(trends.data, keyword)
+  const picked = pickedTrendKeyword(trends, keyword)
+  // 목록에서 빠진(조회 실패로 숨긴 것 포함) 선택은 상태에서도 지운다. 같은 키워드가 다시 나타나도 저절로 골라지지 않게 (렌더 중에 맞춘다)
+  if (keyword !== null && picked === null) setKeyword(null)
   const [openId, setOpenId] = useState(null)
   const [shownId, setShownId] = useState(null)
   // 새 추천이 끝나면 한 번 열어 준다 (렌더 중에 맞춘다)
@@ -97,8 +99,8 @@ function MenuRecommendContent() {
 
       <div id="ai-menu-recommendations" tabIndex={-1} className="scroll-mt-32 outline-none"><Card tone="line" gap="gap-4" pad="p-4 sm:p-5">
         <H2>추천받기</H2>
-        {trends.data && <MenuTrendKeywords view={trends.data} picked={picked} onPick={setKeyword} />}
-        <p className="text-caption text-ink-sub">{trends.data ? '키워드를 고르면 그 방향으로, 고르지 않으면 매장 자료로만 추천해요.' : '매장 재료 · 판매 자료로 추천해요.'}</p>
+        {trends && <MenuTrendKeywords view={trends} picked={picked} onPick={setKeyword} />}
+        <p className="text-caption text-ink-sub">{trends ? '키워드를 고르면 그 방향으로, 고르지 않으면 매장 자료로만 추천해요.' : '매장 재료 · 판매 자료로 추천해요.'}</p>
         <ButtonLoading className="assistant-action" loading={suggest.running} loadingText="AI가 추천하는 중..." onClick={() => suggest.start(picked)}><Sparkles size={16} aria-hidden="true" />AI 신메뉴 추천받기</ButtonLoading>
         {suggest.running && <div className="flex flex-col items-center gap-2 py-2"><AiThinking state="composing" showLabel label={RUNNING_TEXT[suggest.status] ?? '추천을 만들고 있어요…'} /></div>}
         {failed && <div role="alert" className="flex flex-col gap-1 rounded-input bg-danger-bg p-3 text-caption text-danger"><p>{newMenuFailureMessage(suggest.job?.errorCode)}</p>{['INSUFFICIENT_DATA', 'FOCUS_UNKNOWN_ITEM'].includes(suggest.job?.errorCode) && <Link to="/inventory/items/new/edit" className="font-bold underline">재고 품목 등록하러 가기</Link>}</div>}

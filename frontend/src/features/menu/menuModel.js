@@ -403,6 +403,14 @@ export function trendKeywordsView(data) {
 }
 
 /**
+ * 화면에 보일 키워드 목록 (useTrendKeywords 결과 → trendKeywordsView 결과 또는 null).
+ * 다시 조회하다 실패하면 TanStack Query 가 전에 받은 data 를 남겨 두므로, 실패면 그 목록도 쓰지 않는다.
+ */
+export function shownTrendKeywords(query) {
+  return query.isError ? null : query.data ?? null
+}
+
+/**
  * 추천에 보낼 키워드. 고른 키워드가 지금 목록(trendKeywordsView)에 있을 때만 그 키워드, 아니면 null(선택 안 함).
  * 목록이 바뀌거나 조회에 실패하면 예전에 고른 키워드를 보내지 않는다.
  */
