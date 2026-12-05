@@ -7,7 +7,8 @@
     "dev:hanbaguni": "NEXT_PUBLIC_MALL=hanbaguni next dev -p 3200",
     "build": "next build",
     "build:hanbaguni": "NEXT_PUBLIC_MALL=hanbaguni next build",
-    "start": "next start -p 3100"
+    "start": "next start -p 3100",
+    "test": "node --test \"src/**/*.test.mjs\""
   },
   "dependencies": {
     "next": "16.5.0",

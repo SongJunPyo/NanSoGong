@@ -92,8 +92,8 @@ export default function HanBuyPanel({ product }) {
                 router.push(`/member/login?internalUrl=${encodeURIComponent(pathname)}`);
                 return;
               }
-              entries.forEach(([no, q]) => addToCart(no, q));
-              const res = proceedToCheckout({ dealNos: entries.map(([no]) => no) });
+              // 장바구니를 거치지 않고 지금 고른 상품 · 수량만 주문서로 (장바구니에 담아 둔 수량은 그대로)
+              const res = proceedToCheckout({ items: entries.map(([no, q]) => ({ dealNo: no, quantity: q })) });
               if (!res.ok) {
                 setMessage(res.message ?? '주문할 수 없어요');
                 return;

@@ -20,7 +20,13 @@ function OrderCard({ order }) {
   const p = getProduct(first.productNo);
   const st = STATUS[order.paymentStatus];
   return (
-    <li className="rounded-[6px] border border-line-soft" data-order-no={order.orderNo}>
+    // 실행기가 주문 내역에서 주문서 번호 · 결제 상태로 결제를 확인한다 (#457 결정 1 · 10)
+    <li
+      className="rounded-[6px] border border-line-soft"
+      data-order-no={order.orderNo}
+      data-checkout-id={order.checkoutId}
+      data-payment-status={order.paymentStatus}
+    >
       <div className="flex items-center justify-between border-b border-line-soft px-5 py-3.5">
         <span className="text-[15px] font-medium">{formatDateTime(order.orderedAt)}</span>
         <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="text-[13px] text-ink-2 hover:text-ink">
@@ -34,6 +40,8 @@ function OrderCard({ order }) {
           <dd className="font-medium">{first.name}{order.items.length > 1 ? ` 외 ${order.items.length - 1}건` : ''}</dd>
           <dt className="text-ink-3">주문번호</dt>
           <dd className="tabular-nums">{order.orderNo}</dd>
+          <dt className="text-ink-3">주문서</dt>
+          <dd className="tabular-nums">{order.checkoutId}</dd>
           <dt className="text-ink-3">결제방법</dt>
           <dd>{paymentLabel(order.paymentMethod)}</dd>
           <dt className="text-ink-3">결제금액</dt>

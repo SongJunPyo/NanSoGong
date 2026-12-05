@@ -21,6 +21,7 @@ npm run dev                # 새벽곳간 http://localhost:3100
 npm run dev:hanbaguni      # 한바구니 http://localhost:3200 (동시에 띄워도 된다)
 npm run build              # 새벽곳간 배포 전 확인
 npm run build:hanbaguni    # 한바구니 배포 전 확인
+npm test                   # 단위 테스트 (장바구니 합치기 · 결제 수량 빼기 · returnUrl 검증, node:test)
 ```
 
 ## 구조

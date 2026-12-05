@@ -8,8 +8,10 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { getDeal, getSeller, shippingFee } from '@/data/products';
 import { MALL } from '@/mall/config';
+import { isValidQuantity, mergeLines, subtractLines } from '@/lib/cart';
 
 const GUEST = '__guest';
+const maxOf = (dealNo) => getDeal(dealNo)?.product.maxEa ?? 40;
 const SERVER_STORAGE = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 const CHECKOUT_TTL_MS = 30 * 60 * 1000;
 
@@ -94,20 +96,16 @@ export const useMall = create(
       carts: {},
       checkouts: {},
       orders: [],
+      // 계정별 "난소공과 연결하기" 정보 { [loginId]: { returnUrl } }. 연결 기능에서 채운다 (#457 결정 11)
+      connections: {},
 
       // 로그인 · 회원
       login(loginId, password) {
         const m = get().members[loginId];
         if (!m || m.password !== password) return { ok: false, message: '아이디 또는 비밀번호를 확인해주세요.' };
+        // 비로그인 장바구니를 계정 장바구니에 합친다 (최대 수량에서 자르고, 기존 줄은 새 객체로)
         const carts = { ...get().carts };
-        const guest = carts[GUEST] ?? [];
-        const mine = [...(carts[loginId] ?? [])];
-        guest.forEach((g) => {
-          const hit = mine.find((x) => x.dealNo === g.dealNo);
-          if (hit) hit.quantity += g.quantity;
-          else mine.push(g);
-        });
-        carts[loginId] = mine;
+        carts[loginId] = mergeLines(carts[loginId] ?? [], carts[GUEST] ?? [], maxOf);
         delete carts[GUEST];
         set({ session: loginId, carts });
         return { ok: true };
@@ -128,13 +126,10 @@ export const useMall = create(
       // 장바구니 (POST /external-cart/v2/add · change)
       addToCart(dealNo, quantity) {
         const key = get().session ?? GUEST;
-        const items = [...(get().carts[key] ?? [])];
-        const hit = items.find((x) => x.dealNo === dealNo);
-        const found = getDeal(dealNo);
-        const max = found?.product.maxEa ?? 40;
-        if (hit) hit.quantity = Math.min(max, hit.quantity + quantity);
-        else items.push({ dealNo, quantity: Math.min(max, quantity), selected: true });
-        set((s) => ({ carts: { ...s.carts, [key]: items }, lastAdded: { dealNo, at: Date.now(), merged: Boolean(hit) } }));
+        const current = get().carts[key] ?? [];
+        const merged = current.some((x) => x.dealNo === dealNo);
+        const items = mergeLines(current, [{ dealNo, quantity, selected: true }], maxOf);
+        set((s) => ({ carts: { ...s.carts, [key]: items }, lastAdded: { dealNo, at: Date.now(), merged } }));
       },
       changeQuantity(dealNo, quantity) {
         const key = get().session ?? GUEST;
@@ -184,13 +179,24 @@ export const useMall = create(
 
       // 주문서 만들기 (POST /order/v2/proceed-to-checkout)
       // 주문서는 ID로 저장한다: 서버의 실행기가 만든 주문서를 사장님 기기에서 열기 위해서다.
-      // dealNos 를 주면 그 상품만 주문한다 (상품 상세의 [구매하기])
-      proceedToCheckout({ returnUrl, dealNos } = {}) {
+      // items 를 주면 장바구니를 거치지 않고 그 상품 · 수량만 주문한다 (상품 상세의 [구매하기]).
+      //   items: [{ dealNo, quantity }]. 이때 장바구니는 읽지도 바꾸지도 않는다 (source = DIRECT).
+      // items 가 없으면 장바구니에서 고른 상품을 주문한다 (source = CART).
+      proceedToCheckout({ returnUrl, items: direct } = {}) {
         const me = get().session;
         if (!me) return { ok: false, code: 'LOGIN_REQUIRED' };
         const address = (get().addresses[me] ?? []).find((a) => a.isDefault);
         if (!address) return { ok: false, code: 'ADDRESS_REQUIRED', message: '배송지를 입력해주세요' };
-        const lines = cartLines(get().carts[me] ?? []).filter((l) => (dealNos ? dealNos.includes(l.dealNo) : l.selected) && !l.unavailable);
+        let lines;
+        if (direct) {
+          if (direct.some((d) => !getDeal(d.dealNo) || !isValidQuantity(d.quantity, maxOf(d.dealNo)))) {
+            return { ok: false, code: 'INVALID_QUANTITY', message: '수량을 다시 확인해주세요' };
+          }
+          lines = cartLines(direct.map((d) => ({ dealNo: d.dealNo, quantity: d.quantity, selected: true })));
+          if (lines.some((l) => l.unavailable)) return { ok: false, code: 'SOLD_OUT', message: '품절된 상품이 있어요' };
+        } else {
+          lines = cartLines(get().carts[me] ?? []).filter((l) => l.selected && !l.unavailable);
+        }
         if (lines.length === 0) return { ok: false, code: 'EMPTY', message: '상품을 선택해주세요' };
         const id = randomId('CK');
         const items = lines.map((l) => ({
@@ -207,6 +213,7 @@ export const useMall = create(
           id,
           memberId: me,
           status: 'OPEN',
+          source: direct ? 'DIRECT' : 'CART',
           items,
           addressId: address.id,
           amounts: calcAmounts(items),
@@ -250,10 +257,11 @@ export const useMall = create(
       completePayment(no) {
         const order = get().orders.find((o) => o.orderNo === no);
         if (!order || order.paymentStatus !== 'PENDING') return { ok: false };
-        const boughtDeals = order.items.map((i) => i.dealNo);
+        // 장바구니에서 주문한 경우에만, 결제한 수량만큼 장바구니에서 뺀다. [구매하기]는 장바구니를 건드리지 않는다.
+        const fromCart = get().checkouts[order.checkoutId]?.source !== 'DIRECT';
         set((s) => ({
           orders: s.orders.map((o) => (o.orderNo === no ? { ...o, paymentStatus: 'PAID', paidAt: new Date().toISOString() } : o)),
-          carts: { ...s.carts, [order.memberId]: (s.carts[order.memberId] ?? []).filter((x) => !boughtDeals.includes(x.dealNo)) },
+          ...(fromCart ? { carts: { ...s.carts, [order.memberId]: subtractLines(s.carts[order.memberId] ?? [], order.items) } } : {}),
         }));
         return { ok: true };
       },
