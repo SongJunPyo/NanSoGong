@@ -279,13 +279,14 @@ export function reorderSettingBody({ mode, bufferDays, qty, expected }, item) {
 
 /**
  * 재고 관리 위 한 줄 요약 — 부족 품목 이름 3개까지 + 개수
- *   예) '현재 우유, 원두, 딸기청 등 5개의 재고가 부족해요' · '현재 우유, 원두 2개의 재고가 부족해요' · '현재 우유 재고가 부족해요'
+ *   1~3개는 이름만, 4개 이상은 3개 + 개수
+ *   예) '현재 우유, 원두 재고가 부족해요' · '현재 우유, 원두, 딸기청 등 4개의 재고가 부족해요'
  */
 export function shortageSummaryText(rows = []) {
   const names = rows.map((row) => row.name)
   if (names.length === 0) return '지금 부족한 재고는 없어요'
-  if (names.length === 1) return `현재 ${names[0]} 재고가 부족해요`
-  return `현재 ${names.slice(0, 3).join(', ')}${names.length > 3 ? ' 등' : ''} ${names.length}개의 재고가 부족해요`
+  if (names.length <= 3) return `현재 ${names.join(', ')} 재고가 부족해요`
+  return `현재 ${names.slice(0, 3).join(', ')} 등 ${names.length}개의 재고가 부족해요`
 }
 
 /**

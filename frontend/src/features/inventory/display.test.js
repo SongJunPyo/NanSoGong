@@ -202,12 +202,13 @@ test('하루 예상 사용량 입력: 비면 null, 팩도 관리 단위로, 0 �
     { mode: 'AUTO', bufferDays: 1, manualReorderPoint: null, expectedDailyUse: 500 })
 })
 
-test('부족 한 줄 요약: 없음 · 1개 · 2~3개 · 4개 이상은 3개까지 + 등', () => {
+test('부족 한 줄 요약: 없음 · 1~3개는 이름만 · 4개 이상은 3개 + 등 + 개수', () => {
   const rows = (...names) => names.map((name) => ({ name }))
   assert.equal(shortageSummaryText([]), '지금 부족한 재고는 없어요')
   assert.equal(shortageSummaryText(rows('우유')), '현재 우유 재고가 부족해요')
-  assert.equal(shortageSummaryText(rows('우유', '원두')), '현재 우유, 원두 2개의 재고가 부족해요')
-  assert.equal(shortageSummaryText(rows('우유', '원두', '딸기청')), '현재 우유, 원두, 딸기청 3개의 재고가 부족해요')
+  assert.equal(shortageSummaryText(rows('우유', '원두')), '현재 우유, 원두 재고가 부족해요')
+  assert.equal(shortageSummaryText(rows('우유', '원두', '딸기청')), '현재 우유, 원두, 딸기청 재고가 부족해요')
+  assert.equal(shortageSummaryText(rows('우유', '원두', '딸기청', '컵')), '현재 우유, 원두, 딸기청 등 4개의 재고가 부족해요')
   assert.equal(shortageSummaryText(rows('우유', '원두', '딸기청', '컵', '빨대')), '현재 우유, 원두, 딸기청 등 5개의 재고가 부족해요')
 })
 
