@@ -1,5 +1,9 @@
-// 새벽곳간 워드마크: 초승달 + 고운바탕 글자
+import HanLogo from '@/malls/hanbaguni/HanLogo';
+import { IS_HANBAGUNI } from '@/mall/config';
+
+// 새벽곳간 워드마크: 초승달 + 고운바탕 글자 (한바구니로 빌드하면 한바구니 로고)
 export default function Logo({ size = 'md' }) {
+  if (IS_HANBAGUNI) return <HanLogo size={size} />;
   const big = size === 'md';
   return (
     <span className="inline-flex items-center gap-2 text-brand">

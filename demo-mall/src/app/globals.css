@@ -17,6 +17,20 @@
   --font-display: var(--font-gowun), 'Gowun Batang', serif;
 }
 
+/* 한바구니 테마: 같은 색 이름(brand · dawn · sale)의 값만 바꾼다 */
+:root[data-mall='hanbaguni'] {
+  --color-brand: #d9480f;
+  --color-brand-deep: #b33a0a;
+  --color-brand-tint: #fff0e6;
+  --color-dawn: #0b7a65;
+  --color-sale: #d9480f;
+  --color-ink: #222222;
+  --color-wash: #f6f7f9;
+  --font-sans: 'SUIT Variable', 'SUIT', -apple-system, BlinkMacSystemFont, system-ui, 'Apple SD Gothic Neo', sans-serif;
+  --font-num: var(--font-manrope), 'SUIT Variable', sans-serif;
+  --font-display: var(--font-blackhan), 'SUIT Variable', sans-serif;
+}
+
 @layer base {
   html {
     color-scheme: light;
@@ -46,6 +60,24 @@
 }
 
 @layer components {
+  /* 숫자 전용 글꼴 (한바구니만 따로 지정, 새벽곳간은 본문 글꼴 그대로) */
+  .num {
+    font-family: var(--font-num, inherit);
+    font-variant-numeric: tabular-nums;
+  }
+  :root[data-mall='hanbaguni'] .page-title {
+    padding-block: 32px 24px;
+    text-align: left;
+    font-size: 24px;
+    font-weight: 800;
+  }
+  :root[data-mall='hanbaguni'] .btn {
+    border-radius: 6px;
+    font-weight: 700;
+  }
+  :root[data-mall='hanbaguni'] .field {
+    border-radius: 6px;
+  }
   .wrap {
     width: 100%;
     max-width: 1082px;

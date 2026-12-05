@@ -3,8 +3,10 @@ import HeroBanner from '@/components/HeroBanner';
 import ProductRail from '@/components/ProductRail';
 import PackShot from '@/components/PackShot';
 import { KEYWORDS, PRODUCTS, getProduct } from '@/data/products';
+import HanMain from '@/malls/hanbaguni/HanMain';
+import { IS_HANBAGUNI, MALL } from '@/mall/config';
 
-export const metadata = { title: { absolute: '새벽곳간 - 내일 아침 문 앞에서 만나는 장보기' } };
+export const metadata = { title: { absolute: `${MALL.name} - ${MALL.tagline}` } };
 
 const PICKS = ['5100103', '5100201', '5100301', '5100402', '5100602', '5100701', '5100801', '5100506'].map(getProduct);
 
@@ -21,6 +23,7 @@ function Section({ title, sub, children }) {
 }
 
 export default function MainPage() {
+  if (IS_HANBAGUNI) return <HanMain />;
   const onSale = PRODUCTS.filter((p) => p.discountRate >= 10 && !p.isSoldOut).sort((a, b) => b.discountRate - a.discountRate);
   const best = PRODUCTS.filter((p) => !p.isSoldOut).sort((a, b) => b.sales - a.sales).slice(0, 12);
 
