@@ -31,7 +31,7 @@ AI 코딩 도구(Claude Code · Codex · Cursor 등)가 이 저장소에서 작�
 | [docs/rules/architecture.md](docs/rules/architecture.md) | 시스템 구성 · 역할, Spring ↔ Python 경계, 상태 저장 위치, 배포 범위, **미정 사항** |
 | [docs/rules/issue.md](docs/rules/issue.md) | GitHub Issue 진행 관리, AI 에이전트의 이슈 갱신 규칙 |
 | [README.md](README.md) | 실행 방법, 환경 구성, 브랜치 전략, CI/CD, 자주 나는 문제 |
-| [유저 플로우 1.04](docs/pjt_source/유저_플로우_1.04.md), `요구사항정의서_수정본1.1.xlsx` | 사용자 흐름 · 예외 처리 · 기능 요구사항 번호(구현-x-y) |
+| [유저 플로우 1.05](docs/pjt_source/유저_플로우_1.05.md), `요구사항정의서_수정본1.1.xlsx` | 사용자 흐름 · 예외 처리 · 기능 요구사항 번호(구현-x-y). 1.04 원본은 보존한다 |
 | [docs/pjt_source/store-agent-db.sql](docs/pjt_source/store-agent-db.sql) | 전체 표 구조 (32개) |
 | [contracts/](contracts/) | Spring ↔ Python 내부 API · 실행기 명령 · 결과의 JSON 예시. Java · Python 계약 테스트가 같은 파일로 모양을 검증한다 (실행기 · 발주 제안 계약은 지금 Python만. 기능별 폴더의 `README.md`) |
 | [.github/](.github/pull_request_template.md) PR · 이슈 템플릿 | PR 본문 형식(팀원이 할 일 포함), 기능 · 버그 · 도메인 요청 · 결정 이슈 형식 |
