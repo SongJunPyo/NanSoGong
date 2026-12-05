@@ -10,6 +10,7 @@ import PullToRefresh from '@/features/inventory/components/PullToRefresh'
 import ReorderBasisTip from '@/features/inventory/components/ReorderBasisTip'
 import OrderPlanModal from '@/features/inventory/components/OrderPlanModal'
 import { useDeactivateInventoryItem, useStockSummaries } from '@/features/inventory/queries'
+import { useOpenStockOrder } from '@/features/purchase/queries'
 import {
   STOCK_STATUS, STOCK_TABS, baseText, formatStockTime, policyAction, sortByStatus, statusHint, stockQtyParts, thresholdText,
 } from '@/features/inventory/display'
@@ -61,8 +62,20 @@ const tipExtra = (row) => [
   { label: '재고 계산', value: baseText(row) },
 ]
 
-/** [발주 신청] — 부족 품목에만. 누르면 발주안 팝업 */
+/** [발주 신청] — 부족 품목에만. 누르면 발주안 팝업. 이미 진행 중인 발주가 있으면 [발주 진행 중] → 그 발주 상세 (같은 품목을 두 번 주문하지 않게) */
 function OrderButton({ row, onOrder }) {
+  const open = useOpenStockOrder(row.itemId)
+  if (open) {
+    return (
+      <Link
+        to={open.to}
+        aria-label={`${row.name} 발주 진행 중: ${open.status}`}
+        className="relative z-10 inline-flex h-10 shrink-0 items-center rounded-lg border border-line bg-white px-3 text-caption font-bold text-woori-deep hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue"
+      >
+        발주 진행 중
+      </Link>
+    )
+  }
   return (
     <button
       type="button"

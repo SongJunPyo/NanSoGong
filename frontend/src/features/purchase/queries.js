@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  approveRecommendation, confirmDelivery, getDeliveries, getOrders, getRecommendation, registerDirectOrder, requestStockOrder,
+  approveRecommendation, confirmDelivery, confirmStockOrder, getDeliveries, getOrders, getRecommendation, openStockOrder, registerDirectOrder,
+  requestStockOrder,
 } from '@/api/purchase'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import * as mock from './mock'
@@ -68,6 +69,22 @@ export const useRequestStockOrder = () => {
     },
   })
 }
+
+/** 재고 화면 발주의 주문 마침 ([결제했어요] · [주문했어요]) — 끝나면 발주 현황 · 입고 줄을 다시 불러온다 */
+export const useConfirmStockOrder = () => {
+  const storeId = useStoreSelection((s) => s.storeId)
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ requestId, orderId }) => confirmStockOrder(storeId, requestId, orderId),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['purchase', 'orders', storeId] })
+      queryClient.invalidateQueries({ queryKey: ['purchase', 'deliveries', storeId] })
+    },
+  })
+}
+
+/** 이 품목의 진행 중인 재고 화면 발주 (있으면 [발주 신청] 대신 그 발주로 잇는다). 없으면 null */
+export const useOpenStockOrder = (itemId) => openStockOrder(useOrders().data, itemId)
 
 /** 오늘 도착해서 아직 다 확인하지 않은 입고 줄 */
 export const useDeliveries = () => {

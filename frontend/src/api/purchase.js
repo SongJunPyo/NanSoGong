@@ -90,10 +90,14 @@ export function approveRecommendation(storeId, requestId, itemIds) {
 }
 
 /**
- * 재고 화면 발주안 주문 (목업) — 부족 품목의 발주안(공급처 · 단가 · 사장님이 고친 수량)으로 발주 현황에 '주문 완료' 발주를 올린다
- *   바로 입고 확인 대상이 된다. 실제 서버 발주 · 재고의 '입고 예정'은 바꾸지 않는다 (발주 실행 API 가 생기면 교체)
- *   상세는 추천 발주와 같은 화면(RecOrderDetail)을 쓰려고 id 를 'o-rec-' 로 시작한다. 같은 requestId 는 한 번만 반영
- * @param plan { itemId, name, supplier, unitPrice(null 가능), qty(구매 단위 정수), unit, leadTimeDays(null 가능) }
+ * 재고 화면 발주안 주문 (목업) — 부족 품목의 발주안(공급처 · 단가 · 사장님이 고친 수량)으로 발주 현황에 발주를 올린다
+ *   거래처 종류(kind)마다 상태가 다르다. 앱이 실제로 보내지 않은 주문을 '보냈다'고 하지 않는다
+ *     online : '결제 대기' (실패·확인 필요) — 사장님이 쇼핑몰에서 결제하고 [결제했어요] (confirmStockOrder)
+ *     store  : '직접 주문 필요' (실패·확인 필요) — 사장님이 전화로 주문하고 [주문했어요] (confirmStockOrder)
+ *     api    : '주문 완료' (진행 중) — 연동 거래처. 바로 입고 확인 대상
+ *   입고 줄은 주문을 마친 뒤에만 만든다. 실제 서버 발주 · 재고의 '입고 예정'은 바꾸지 않는다 (발주 실행 API 가 생기면 교체)
+ *   상세 주소가 /orders/o-rec-… 라 발주 상세(OrderStatusPage)로 열리고, source: 'stock' 이면 StockOrderDetail 을 쓴다. 같은 requestId 는 한 번만 반영
+ * @param plan { itemId, name, supplier, kind, phone(null 가능), payUrl(null 가능), unitPrice(null 가능), qty(구매 단위 정수), unit, leadTimeDays(null 가능) }
  */
 export function requestStockOrder(storeId, requestId, plan) {
   const state = stateFor(storeId)
@@ -101,23 +105,57 @@ export function requestStockOrder(storeId, requestId, plan) {
   const run = (async () => {
     if (!plan.supplier) throw new Error('주요 거래처를 먼저 정해 주세요.')
     if (!(plan.qty >= 1)) throw new Error('수량을 1 이상 입력해 주세요.')
+    if (openStockOrder(state.orders, plan.itemId)) throw new Error('이 품목은 이미 진행 중인 발주가 있어요. 발주 현황에서 확인해 주세요.')
     const id = `o-rec-stock-${plan.itemId}-${state.orders.length + 1}`
     const arrive = plan.leadTimeDays === null || plan.leadTimeDays === undefined ? null : plan.leadTimeDays === 0 ? '오늘' : `${plan.leadTimeDays}일 뒤`
+    const kind = STOCK_KINDS[plan.kind] ? plan.kind : 'store'
     const item = {
-      id: `stock-${plan.itemId}`, product: plan.name,qty: plan.qty, unit: plan.unit, supplier: plan.supplier,
-      price: plan.unitPrice === null ? 0 : plan.unitPrice * plan.qty, arrive: arrive ?? '미정', channel: 'partner',
+      id: `stock-${plan.itemId}`, product: plan.name, qty: plan.qty, unit: plan.unit, supplier: plan.supplier,
+      price: plan.unitPrice === null ? null : plan.unitPrice * plan.qty, arrive: arrive ?? '미정',
     }
-    state.orders = [
-      {
-        id,
-        title: `${plan.name} × ${plan.qty.toLocaleString('ko-KR')}${plan.unit}`,
-        sub: `${TODAY_TEXT} · ${plan.supplier}${arrive ? ` · ${arrive} 도착 예정` : ''}`,
-        status: '주문 완료', tone: 'blue', to: `/orders/${id}`, group: 'progress', approvedAt: TODAY_TEXT, item,
-      },
-      ...state.orders,
-    ]
-    state.deliveries.push(deliveryLine(id, item, plan.qty))
-    return { orderId: id }
+    const order = {
+      id,
+      title: `${plan.name} × ${plan.qty.toLocaleString('ko-KR')}${plan.unit}`,
+      sub: `${TODAY_TEXT} · ${plan.supplier}${arrive ? ` · ${arrive} 도착 예정` : ''}`,
+      to: `/orders/${id}`, approvedAt: TODAY_TEXT, item,
+      source: 'stock', stockItemId: plan.itemId, kind, phone: plan.phone ?? null, payUrl: plan.payUrl ?? null,
+      ...STOCK_KINDS[kind],
+    }
+    state.orders = [order, ...state.orders]
+    if (order.ordered) state.deliveries.push(deliveryLine(id, item, plan.qty))
+    return { orderId: id, status: order.status }
+  })()
+  state.requests.set(requestId, run)
+  run.catch(() => state.requests.delete(requestId))
+  return run
+}
+
+// 재고 화면 발주의 주문 전 상태 (kind 별) · 주문을 마친 상태
+const STOCK_KINDS = {
+  online: { status: '결제 대기', tone: 'warn', group: 'issue', ordered: false },
+  store: { status: '직접 주문 필요', tone: 'warn', group: 'issue', ordered: false },
+  api: { status: '주문 완료', tone: 'blue', group: 'progress', ordered: true },
+}
+const ORDERED = { status: '주문 완료', tone: 'blue', group: 'progress', ordered: true }
+
+/** 이 품목의 아직 끝나지 않은 재고 화면 발주 (중복 발주를 막으려고). 없으면 null */
+export const openStockOrder = (orderList, itemId) =>
+  orderList.find((o) => o.source === 'stock' && o.stockItemId === Number(itemId) && o.group !== 'done') ?? null
+
+/**
+ * 재고 화면 발주의 주문 마침 — 사장님이 쇼핑몰에서 결제했거나(online) 전화로 주문했다(store)고 알려 준다
+ *   '주문 완료'(진행 중)로 바꾸고 이때부터 입고 확인 대상이 된다. 같은 requestId 는 한 번만 반영
+ */
+export function confirmStockOrder(storeId, requestId, orderId) {
+  const state = stateFor(storeId)
+  if (state.requests.has(requestId)) return state.requests.get(requestId)
+  const run = (async () => {
+    const order = state.orders.find((o) => o.id === orderId)
+    if (order?.source !== 'stock') throw new Error('발주를 찾을 수 없어요. 발주 현황에서 다시 열어 주세요.')
+    if (order.ordered) throw new Error('이미 주문을 마친 발주예요.')
+    state.orders = state.orders.map((o) => (o.id === orderId ? { ...o, ...ORDERED } : o))
+    state.deliveries.push(deliveryLine(orderId, order.item, order.item.qty))
+    return { orderId }
   })()
   state.requests.set(requestId, run)
   run.catch(() => state.requests.delete(requestId))

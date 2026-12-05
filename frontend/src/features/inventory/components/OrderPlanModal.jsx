@@ -7,7 +7,8 @@ import { InlineError } from '@/components/ui/inline-error'
 import { toast } from '@/components/ui/toast'
 import { won } from '@/lib/format'
 import { newId } from '@/utils/id'
-import { useInventoryItem, usePurchaseNeed } from '@/features/inventory/queries'
+import { useInventoryItem, usePurchaseNeed, usePurchaseSetting } from '@/features/inventory/queries'
+import { orderMethodOf } from '@/features/inventory/orderMethod'
 import { useRequestStockOrder } from '@/features/purchase/queries'
 
 const QTY_ID = 'order-plan-qty'
@@ -16,7 +17,9 @@ const QTY_ERROR_ID = 'order-plan-qty-error'
 /**
  * 부족 품목의 발주안 팝업 — 공급처 · 단가 · 수량(사장님이 고칠 수 있다) · 총금액
  *   공급처 · 추천 수량: 발주 필요량 API (domain.md 발주 필요량), 단가: 품목의 구매 단가(1 구매 단위). 총금액 = 수량 × 단가 (배송비 빼고)
- *   [주문]: 발주 현황(목업)에 '주문 완료'로 올린다 → 입고 확인까지 이어진다. 실제 거래처 전송 · 서버 발주는 아직 없다
+ *   [주문]: 발주 현황(목업)에 올린다. 앱이 실제로 보내지 않으므로 거래처 종류마다 남는 상태가 다르다 (api/purchase.js requestStockOrder)
+ *     온라인 → '결제 대기' (사장님이 쇼핑몰에서 결제) · 오프라인 → '직접 주문 필요' (사장님이 전화) · 연동 거래처 → '주문 완료'
+ *     실제 거래처 전송 · 서버 발주는 아직 없다 (팝업 안에 늘 적어 둔다)
  *   [대안 탐색]: 동작을 아직 정하지 않아 안내만 띄운다
  * @param row 재고 현황 줄 (닫혀 있으면 null)
  */
@@ -28,12 +31,15 @@ export default function OrderPlanModal({ row, onClose }) {
 function PlanModal({ row, onClose }) {
   const need = usePurchaseNeed(row.itemId)
   const item = useInventoryItem(row.itemId)
+  const setting = usePurchaseSetting(row.itemId) // 주문 방법 (전화번호 · 상품 주소)
   const order = useRequestStockOrder()
   const [requestId] = useState(() => newId()) // 두 번 눌러도 · 다시 시도해도 한 번만 주문된다
   const [edited, setEdited] = useState(null) // 사장님이 고친 수량 (null = 추천 수량 그대로)
 
-  const loading = need.isPending || item.isPending
-  const error = need.error ?? item.error
+  const loading = need.isPending || item.isPending || setting.isPending
+  const error = need.error ?? item.error ?? setting.error
+  const method = orderMethodOf(setting.data, row.name)
+  const kind = method.kind === 'product' || method.kind === 'search' ? 'online' : method.kind === 'api' ? 'api' : 'store'
   const unit = need.data?.purchaseUnit ?? item.data?.purchaseUnit ?? ''
   const suggested = need.data?.orderQty === null || need.data?.orderQty === undefined ? null : Number(need.data.orderQty)
   const qty = edited ?? (suggested && suggested > 0 ? suggested : '')
@@ -45,10 +51,16 @@ function PlanModal({ row, onClose }) {
 
   const submit = () => {
     order.mutate(
-      { requestId, plan: { itemId: row.itemId, name: row.name, supplier, unitPrice: price, qty, unit, leadTimeDays: need.data?.leadTimeDays ?? null } },
       {
-        onSuccess: () => {
-          toast(`${row.name} ${qty.toLocaleString('ko-KR')}${unit} 주문을 넣었어요. 시연 데이터라 실제 재고에는 반영되지 않아요`, { tone: 'info' })
+        requestId,
+        plan: {
+          itemId: row.itemId, name: row.name, supplier, kind, phone: method.phone ?? null, payUrl: method.url ?? null,
+          unitPrice: price, qty, unit, leadTimeDays: need.data?.leadTimeDays ?? null,
+        },
+      },
+      {
+        onSuccess: ({ status }) => {
+          toast(`${row.name} 발주를 '${status}'로 올렸어요. 발주 현황에서 이어서 진행해 주세요`, { tone: 'info' })
           onClose()
         },
         onError: (err) => toast(err.message, { tone: 'error' }),
@@ -98,6 +110,13 @@ function PlanModal({ row, onClose }) {
             </div>
           </dl>
           <p className="-mt-2 text-caption text-ink-sub">배송비는 빠져 있어요.</p>
+          {supplier !== null && (
+            <p className="rounded-input border border-line px-3 py-2.5 text-caption text-ink-sub">
+              {NEXT_STEP[kind](supplier)}
+              <br />
+              시연용이라 실제 거래처 전송과 재고의 '입고 예정'에는 반영되지 않아요.
+            </p>
+          )}
           {(supplier === null || price === null) && (
             <Link
               to={`/inventory/items/${row.itemId}/edit`}
@@ -114,6 +133,13 @@ function PlanModal({ row, onClose }) {
       </Button>
     </Modal>
   )
+}
+
+// [주문] 뒤에 사장님이 할 일 (앱이 대신 보내지 않는다)
+const NEXT_STEP = {
+  online: () => "주문하면 '결제 대기'로 남아요. 결제는 쇼핑몰에서 사장님이 직접 해요.",
+  store: (supplier) => `주문하면 '직접 주문 필요'로 남아요. ${supplier}에 직접 전화해 주문해 주세요.`,
+  api: () => "주문하면 발주 현황에 '주문 완료'로 올라가요.",
 }
 
 function PlanRow({ label, value, empty }) {
