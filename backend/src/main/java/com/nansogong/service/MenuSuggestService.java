@@ -23,6 +23,7 @@ import com.nansogong.model.AgentJobType;
 import com.nansogong.model.ItemType;
 import com.nansogong.model.Menu;
 import com.nansogong.model.MenuCategory;
+import com.nansogong.model.MenuGroup;
 import com.nansogong.model.MenuSource;
 import com.nansogong.model.MenuSuggestDirection;
 import com.nansogong.model.MenuType;
@@ -270,7 +271,10 @@ public class MenuSuggestService {
         return agentSuggestionService.findByWorkflow(storeId, RecipeDraftService.newMenuWorkflowKey(storeId), SuggestionType.MENU).stream()
                 .map(s -> {
                     Payload p = payload(s);
-                    return new MenuSuggestionSummaryResponse(s.suggestionId(), p.menuName(), p.category(), p.reason(), s.addedMenuId(), s.createdAt());
+                    Map<String, Object> evidence = s.evidence() == null ? Map.of() : s.evidence();
+                    return new MenuSuggestionSummaryResponse(s.suggestionId(), p.menuName(), p.category(), p.reason(),
+                            enumOrNull(MenuSuggestDirection.class, evidence.get("direction")), enumOrNull(MenuGroup.class, evidence.get("menuGroup")),
+                            s.addedMenuId(), s.createdAt());
                 })
                 .toList();
     }
@@ -312,7 +316,33 @@ public class MenuSuggestService {
                 p.description(), p.reason(), p.keywords(), lines, costStatus, cost, setting.targetCostRate(), setting.isDefault(),
                 price, priceCostRate, profit, categoryPrice(storeId, p.category()),
                 mapOrNull(evidence.get("sales")), mapOrNull(evidence.get("trends")), stringList(evidence.get("dataGaps")),
-                textOrNull(evidence.get("baseDate")), textOrNull(evidence.get("focus")), s.addedMenuId(), s.createdAt());
+                textOrNull(evidence.get("baseDate")), textOrNull(evidence.get("focus")),
+                enumOrNull(MenuSuggestDirection.class, evidence.get("direction")), enumOrNull(MenuGroup.class, evidence.get("menuGroup")),
+                selectedItems(evidence.get("selectedItems")), textOrNull(evidence.get("keyword")), s.addedMenuId(), s.createdAt());
+    }
+
+    /** 근거의 고른 재료 [{ itemId, itemName }] (#481 Python 이 작업 입력에서 옮겨 적는다). 모양이 다른 줄은 뺀다 */
+    private static List<MenuSuggestionResponse.SelectedItem> selectedItems(Object value) {
+        if (!(value instanceof List<?> list)) {
+            return List.of();
+        }
+        return list.stream()
+                .filter(row -> row instanceof Map<?, ?> map && map.get("itemId") instanceof Number)
+                .map(row -> (Map<?, ?>) row)
+                .map(row -> new MenuSuggestionResponse.SelectedItem(((Number) row.get("itemId")).longValue(), textOrNull(row.get("itemName"))))
+                .toList();
+    }
+
+    /** 근거의 코드 값을 enum 으로. 없거나 모르는 값이면 null (이전 추천 · 방향 없이 시작한 추천) */
+    private static <E extends Enum<E>> E enumOrNull(Class<E> type, Object value) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Enum.valueOf(type, String.valueOf(value));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /** 추천 판매가 = 원가 ÷ (목표 원가율 / 100), 100원 단위 반올림 (최소 100원) */

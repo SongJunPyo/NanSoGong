@@ -183,8 +183,8 @@ public class AgentSuggestionService {
         SuggestionStatus status = request.status() == null ? SuggestionStatus.PENDING : request.status();
         checkSaveStatus(job.getJobType(), status, request);
         if (job.getJobType() == AgentJobType.NEW_MENU_SUGGEST) {
-            // 새 재료 개수 · 매장 품목 사용 · 기존 메뉴 이름 중복 (#133). Python 이 먼저 고치고, 여기는 마지막 안전장치
-            recipeDraftService.checkNewMenuSuggestion(job.getRequestedByMemberId(), job.getStoreId(), request.payload());
+            // 새 재료 개수 · 매장 품목 사용 · 기존 메뉴 이름 중복 (#133) · 고른 재료 사용 (#480). Python 이 먼저 고치고, 여기는 마지막 안전장치
+            recipeDraftService.checkNewMenuSuggestion(job.getRequestedByMemberId(), job.getStoreId(), job.getRequestParams(), request.payload());
         }
         if (job.getJobType() == AgentJobType.MENU_IMPROVE_SUGGEST) {
             // 작업의 메뉴와 같은지 · 개선 방향 · 새 이름 중복 (#185). Python 이 먼저 고치고, 여기는 마지막 안전장치
