@@ -47,10 +47,11 @@
 |---|---|
 | `itemId` | 이 작업의 품목. 다르면 Spring 이 거절한다 |
 | `designated` | 지정 상품 확인 결과 `{ supplierId, productRef, outcome }`. `outcome` 은 지금 `evidence.checks` 의 `outcome` 과 같은 코드다 (`OK` · `OUT_OF_STOCK` · `PRODUCT_NOT_FOUND` · `PRICE_LIMIT_EXCEEDED` · `ARRIVAL_TOO_LATE` · `NO_DESIGNATED_PRODUCT` · `DESIGNATED_URL_ONLY` · `UNIT_UNKNOWN` · `OPTION_UNKNOWN` · `PRODUCT_DATA_INVALID`). 지정 상품이 없으면 `productRef` 가 `null` 이다 |
-| `candidates[]` | 후보 1 ~ 3개. 칸은 지금 계획 줄(`items[]`)에서 `itemId` 를 빼고 `supplierId` · `mallKey` 를 더한 것이다 |
+| `candidates[]` | 후보 1 ~ 2개. 칸은 지금 계획 줄(`items[]`)에서 `itemId` 를 빼고 `supplierId` · `mallKey` 를 더한 것이다. 후보의 쇼핑몰은 `supplierId` 와 `mallKey` 중 **정확히 하나**로 정한다 |
 
+- 계획은 `outcome` 이 `OK` 이거나 대안 사유(`OUT_OF_STOCK` · `PRODUCT_NOT_FOUND` · `PRICE_LIMIT_EXCEEDED` · `ARRIVAL_TOO_LATE` · `NO_DESIGNATED_PRODUCT`)일 때만 보낸다. 그 밖의 결과면 후보를 만들지 않는다.
 - `outcome` 이 `OK` 면 후보는 지정 상품 줄 하나(`alternative: null`)다.
-- 대안 후보의 `alternative.reason` 은 `designated.outcome` 과 같다. 다르면 Spring 이 거절한다.
+- 대안 후보의 `alternative.reason` 은 `designated.outcome` 과, `alternative.designatedProductRef` 는 `designated.productRef` 와 같다. 다르면 Spring 이 거절한다.
 - 같은 쇼핑몰의 같은 상품 · 옵션이 두 번 있으면 둘째 후보에 `DUPLICATE_PRODUCT` 를 붙인다.
 
 ## 검증 응답 `validate.*.response.json`
