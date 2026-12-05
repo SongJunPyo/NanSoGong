@@ -96,7 +96,9 @@ function OverviewItem({ row, need, item, price, total, needsLoading }) {
   const kind = supplier ? KIND_LABEL[supplierKind({ name: supplier, orderChannel: need.orderChannel })] : null
   const orderQty = need?.orderQty === null || need?.orderQty === undefined ? null : Number(need.orderQty)
 
-  const orderText = needsLoading ? '불러오는 중' : orderQty === null ? '계산 전' : orderQty <= 0 ? '입고 예정으로 충분' : `${formatNumber(orderQty, 1)}${unit}`
+  // 0 은 입고 예정으로 채워질 때(COVERED_BY_INCOMING)만 '입고 예정으로 충분'. 그 밖의 0 은 목표만큼 이미 있다는 뜻
+  const zeroText = need?.reasons?.includes('COVERED_BY_INCOMING') ? '입고 예정으로 충분' : '추가 주문 필요 없음'
+  const orderText = needsLoading ? '불러오는 중' : orderQty === null ? '계산 전' : orderQty <= 0 ? zeroText : `${formatNumber(orderQty, 1)}${unit}`
   const priceText = item?.isPending ? '불러오는 중' : price === null ? null : `${won(price)}원 / 1${unit}`
   const totalText = total !== null ? `${won(total)}원` : !supplier ? '주요 거래처를 정하면 계산해요' : price === null ? '단가를 넣으면 계산해요' : '—'
 

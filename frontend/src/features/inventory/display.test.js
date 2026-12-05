@@ -153,6 +153,13 @@ test('근거 ⓘ: 직접 지정 · 산정 전', () => {
   assert.match(explain({ unit: 'ML', reorderMode: 'AUTO', reorderPoint: null, policy: { reason: 'NOT_ENOUGH_HISTORY' } }), /판매 기록이 7일 미만이에요/)
 })
 
+test('근거 ⓘ: 보호 기간이 없는 예전 근거는 기본 문장 (null일을 만들지 않는다)', () => {
+  const legacy = { basis: '최근 28일 평균 사용량', dailyUsage: 800, leadTimeDays: 1, calculatedAt: '2026-11-30T00:00:00Z' }
+  const text = explain({ unit: 'ML', reorderMode: 'AUTO', reorderPoint: 2000, policy: legacy })
+  assert.equal(text, '2,000ml 이하로 남으면 부족으로 알려 드려요.')
+  assert.doesNotMatch(text, /null|undefined/)
+})
+
 test('근거 ⓘ: 배송 기간 가정 · 예측 없는 메뉴만 안내로 남긴다', () => {
   const assumed = explain({ unit: 'ML', reorderMode: 'AUTO', reorderPoint: 100,
     policy: { ...errorPolicy, leadTimeDays: 1, protectionDays: 2, leadTimeSource: 'DEFAULT', missingMenus: [9] } })

@@ -223,7 +223,10 @@ export function reorderBasisExplain(row) {
     const auto = p?.autoReorderPoint ?? row?.autoReorderPoint
     return { summary: `사장님이 직접 ${ro(point)} 정했어요.${auto === null || auto === undefined ? '' : ` 자동으로 계산하면 ${josa(qty(auto), '이에요', '예요')}.`}`, notes: [] }
   }
-  if (!p || p.reason) return { summary: `${point} 이하로 남으면 부족으로 알려 드려요.`, notes: [] }
+  // 예전 근거 모양(데모의 basis · dailyUsage 등)에는 보호 기간이 없다: 'null일'을 만들지 않게 기본 문장으로
+  if (!p || p.reason || p.protectionDays === null || p.protectionDays === undefined) {
+    return { summary: `${point} 이하로 남으면 부족으로 알려 드려요.`, notes: [] }
+  }
 
   const lead = `${p.leadTimeDays}일${p.leadTimeSource === 'RECEIPTS' ? '(최근 입고 기준)' : ''}`
   const days = `${p.protectionDays}일(배송 ${lead} + 여유 ${p.bufferDays}일)`
