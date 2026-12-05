@@ -18,7 +18,7 @@ export const orderRecommendation = {
       arrive: '11.27',
       arriveDays: 1, // 기준일(11.26)에서 며칠 뒤 도착 — 승인하면 재고의 '입고 예정'에 쓴다
       price: 33600,
-      // 추천 이유 (예상 판매 기반, 시연 값) — 발주 목록의 '발주 추천'에 한 줄로 보여 준다
+      // 추천 이유 (예상 판매 기반, 시연 값) — 발주 현황의 '발주 추천'에 한 줄로 보여 준다
       reason: '라떼류 예상 판매 하루 46잔 · 남은 재고 1.5일 치',
     },
     {
@@ -113,7 +113,7 @@ export const priceCompare = {
   },
 }
 
-// 26-0 발주 목록
+// 26-0 발주 현황
 //   group : 탭 분류 — progress(진행 중) | done(완료) | issue(실패·확인 필요: 사장님이 손써야 함)
 export const orders = [
   // 진행 중 발주는 inventory/mock 의 incoming 과 맞춘다 (재고 카드가 '입고 예정'으로 보여 중복 주문을 막는다)

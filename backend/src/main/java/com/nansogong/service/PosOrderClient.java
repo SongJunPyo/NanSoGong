@@ -14,14 +14,17 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.IntStream;
 
 /** 토스 주문 목록 조회와 판매 저장 입력 변환. 원문과 인증 정보를 오류에 넣지 않는다. */
 @Slf4j
@@ -171,10 +174,62 @@ public class PosOrderClient {
             Map<String, Object> raw = json.convertValue(source, Map.class);
             return new PosOrder(requiredText(source, "id"), Instant.parse(requiredText(source, "createdAt")),
                     types.size() == 1 ? types.iterator().next() : SalesOrderType.UNKNOWN, status,
-                    total, discount, canceled, updated, raw, parsed);
+                    total, discount, canceled, updated, raw,
+                    // 처음 받은 게 취소 주문이면 결제액이 0 으로 올 수 있어 나누지 않는다 (모든 줄이 취소라 매출에 영향 없음)
+                    status == SalesOrderStatus.COMPLETED ? spreadOrderDiscount(parsed, total) : parsed);
         } catch (IllegalArgumentException | DateTimeParseException e) {
             throw invalid();
         }
+    }
+
+    /**
+     * 주문 전체 할인(난소공 쿠폰 등)을 줄 할인에 나눠 넣는다 (#449). 매출 합계는 줄 금액만 더해서, 나누지 않으면 할인만큼 매출이 크게 잡힌다.
+     * 나눌 금액 = 줄 금액 합(줄 할인 뺀 값) − 주문 결제액(chargePrice.totalAmount). chargePrice.discountAmount 가 줄 할인을 포함하는지와
+     * 관계없이 줄 금액 합이 결제액과 같아진다. 줄 금액 비율로 나누고, 끝수는 나머지가 큰 줄부터 1원씩(금액에 소수가 있으면 0.01원씩) 더한다.
+     * 차이가 0 이하면 그대로 둔다.
+     */
+    static List<PosOrder.Line> spreadOrderDiscount(List<PosOrder.Line> lines, BigDecimal total) {
+        List<BigDecimal> nets = lines.stream().map(PosOrderClient::netAmount).toList();
+        BigDecimal sum = nets.stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal gap = sum.subtract(total);
+        if (gap.signum() <= 0 || total.signum() < 0) return lines;   // 음수 결제액은 PosOrder 가 거른다
+
+        boolean whole = gap.stripTrailingZeros().scale() <= 0 && nets.stream().allMatch(n -> n.stripTrailingZeros().scale() <= 0);
+        int scale = whole ? 0 : 2;
+        BigDecimal unit = BigDecimal.ONE.movePointLeft(scale);
+        List<BigDecimal> shares = new ArrayList<>();
+        List<BigDecimal> rests = new ArrayList<>();
+        BigDecimal left = gap;
+        for (BigDecimal net : nets) {
+            BigDecimal exact = gap.multiply(net).divide(sum, scale + 10, RoundingMode.DOWN);
+            BigDecimal share = exact.setScale(scale, RoundingMode.DOWN);
+            shares.add(share);
+            rests.add(exact.subtract(share));
+            left = left.subtract(share);
+        }
+        List<Integer> byRest = new ArrayList<>(IntStream.range(0, lines.size()).boxed().toList());
+        byRest.sort(Comparator.comparing(rests::get, Comparator.reverseOrder()));
+        for (int i : byRest) {
+            if (left.signum() <= 0) break;
+            shares.set(i, shares.get(i).add(unit));
+            left = left.subtract(unit);
+        }
+
+        List<PosOrder.Line> spread = new ArrayList<>();
+        for (int i = 0; i < lines.size(); i++) {
+            PosOrder.Line l = lines.get(i);
+            spread.add(new PosOrder.Line(l.posMenuCode(), l.menuName(), l.quantity(), l.canceledQuantity(), l.unitPrice(),
+                    l.discountAmount().add(shares.get(i)), l.options(), l.orderType()));
+        }
+        return spread;
+    }
+
+    /** 줄 금액: (단가 + 옵션) × 수량 − 줄 할인 */
+    private static BigDecimal netAmount(PosOrder.Line line) {
+        BigDecimal options = line.options().stream()
+                .map(o -> o.price().multiply(BigDecimal.valueOf(o.qty())))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return line.unitPrice().add(options).multiply(BigDecimal.valueOf(line.quantity())).subtract(line.discountAmount());
     }
 
     private static String requiredText(JsonNode node, String field) {

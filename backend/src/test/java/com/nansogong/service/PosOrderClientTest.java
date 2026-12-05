@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -45,6 +46,60 @@ class PosOrderClientTest {
     }
 
     @Test
+    void 주문_전체_할인을_줄_금액_비율로_나눠_줄_합계가_결제액과_같다() {
+        // 4,500 + 3,000 = 7,500 에서 쿠폰 1,000 → 결제 6,500
+        var order = client.toPosOrder(json.readTree(orderOf(6500, -1000,
+                simpleLine("아메리카노", 4500, 1, "[]"), simpleLine("카페라떼", 3000, 1, "[]"))));
+
+        assertThat(order.items()).extracting(PosOrder.Line::discountAmount)
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("600"), new BigDecimal("400"));
+    }
+
+    @Test
+    void 나눠지지_않는_끝수는_1원씩_한_줄에만_더한다() {
+        var order = client.toPosOrder(json.readTree(orderOf(2000, -1000,
+                simpleLine("A", 1000, 1, "[]"), simpleLine("B", 1000, 1, "[]"), simpleLine("C", 1000, 1, "[]"))));
+
+        assertThat(order.items()).extracting(PosOrder.Line::discountAmount)
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("334"), new BigDecimal("333"), new BigDecimal("333"));
+    }
+
+    @Test
+    void 줄_할인은_그대로_두고_결제액과의_차이만_더_나눈다() {
+        // 4,500 × 2 − 줄 할인 300 = 8,700. 결제 8,500 → 주문 할인 200 만 더한다
+        var order = client.toPosOrder(json.readTree(orderOf(8500, -500,
+                simpleLine("아메리카노", 4500, 2, "[{\"amount\":300}]"))));
+
+        assertThat(order.items().getFirst().discountAmount()).isEqualByComparingTo("500");
+    }
+
+    @Test
+    void 결제액이_줄_합계와_같거나_취소_주문이면_나누지_않는다() {
+        String noGap = orderOf(4500, 0, simpleLine("아메리카노", 4500, 1, "[]"));
+        String cancelled = orderOf(0, 0, simpleLine("아메리카노", 4500, 1, "[]")).replace("COMPLETED", "CANCELLED");
+
+        assertThat(client.toPosOrder(json.readTree(noGap)).items().getFirst().discountAmount()).isZero();
+        assertThat(client.toPosOrder(json.readTree(cancelled)).items().getFirst().discountAmount()).isZero();
+    }
+
+    private static String orderOf(int total, int discount, String... lines) {
+        return """
+                {"id":"O-2","orderState":"COMPLETED","createdAt":"2026-12-05T03:00:00Z",
+                 "updatedAt":"2026-12-05T03:01:00Z","chargePrice":{"totalAmount":%d,"discountAmount":%d},
+                 "lineItems":[%s]}
+                """.formatted(total, discount, String.join(",", lines));
+    }
+
+    private static String simpleLine(String title, int price, int quantity, String discounts) {
+        return """
+                {"diningOption":"HERE","item":{"title":"%s"},"quantity":%d,
+                 "itemPrice":{"priceValue":%d},"appliedDiscounts":%s,"optionChoices":[]}
+                """.formatted(title, quantity, price, discounts);
+    }
+
+    @Test
     void 옵션_그룹이_빠지면_잘못된_연결_코드를_만들지_않는다() {
         String missingGroup = order("HERE").replace("\"option\":{\"title\":\"온도\"}", "\"option\":null");
         assertThatThrownBy(() -> client.toPosOrder(json.readTree(missingGroup)))
@@ -53,8 +108,10 @@ class PosOrderClientTest {
 
     @Test
     void 줄_할인은_부호와_관계없이_할인액으로_받는다() {
-        String positive = order("HERE").replace("\"appliedDiscounts\":[]", "\"appliedDiscounts\":[{\"amount\":300}]");
-        String negative = order("HERE").replace("\"appliedDiscounts\":[]", "\"appliedDiscounts\":[{\"amount\":-300}]");
+        // 결제액을 9,000 − 300 = 8,700 으로 맞춰 주문 전체 할인 분배(#449)가 끼어들지 않게 한다
+        String base = order("HERE").replace("\"totalAmount\":8500", "\"totalAmount\":8700");
+        String positive = base.replace("\"appliedDiscounts\":[]", "\"appliedDiscounts\":[{\"amount\":300}]");
+        String negative = base.replace("\"appliedDiscounts\":[]", "\"appliedDiscounts\":[{\"amount\":-300}]");
 
         assertThat(client.toPosOrder(json.readTree(positive)).items().getFirst().discountAmount()).isEqualByComparingTo("300");
         assertThat(client.toPosOrder(json.readTree(negative)).items().getFirst().discountAmount()).isEqualByComparingTo("300");

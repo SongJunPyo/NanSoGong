@@ -1,5 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { approveRecommendation, confirmDelivery, getDeliveries, getOrders, getRecommendation, registerDirectOrder } from '@/api/purchase'
+import {
+  approveRecommendation, confirmDelivery, confirmStockOrder, getDeliveries, getOrders, getRecommendation, openStockOrder, registerDirectOrder,
+  requestStockOrder,
+} from '@/api/purchase'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import * as mock from './mock'
 
@@ -22,7 +25,7 @@ export const useOrderRecommendation = () => {
   })
 }
 
-/** 발주 승인 — 끝나면 추천 · 발주 목록을 다시 불러온다 */
+/** 발주 승인 — 끝나면 추천 · 발주 현황 · 입고 줄을 다시 불러온다 */
 export const useApproveRecommendation = () => {
   const storeId = useStoreSelection((s) => s.storeId)
   const queryClient = useQueryClient()
@@ -31,16 +34,17 @@ export const useApproveRecommendation = () => {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['purchase', 'orderRecommendation', storeId] })
       queryClient.invalidateQueries({ queryKey: ['purchase', 'orders', storeId] })
+      queryClient.invalidateQueries({ queryKey: ['purchase', 'deliveries', storeId] })
     },
   })
 }
-// 발주 목록 · 입고는 화면 사이에 바뀌므로(입고 확정 → 상태 변경) 목업 API(api/purchase.js)를 거친다
+// 발주 현황 · 입고는 화면 사이에 바뀌므로(입고 확정 → 상태 변경) 목업 API(api/purchase.js)를 거친다
 export const useOrders = () => {
   const storeId = useStoreSelection((s) => s.storeId)
   return useQuery({ queryKey: ['purchase', 'orders', storeId], queryFn: () => getOrders(storeId), initialData: mock.orders, initialDataUpdatedAt: 0 })
 }
 
-/** 직접 주문 등록 (26-1) — 끝나면 발주 목록을 다시 불러온다 */
+/** 직접 주문 등록 (26-1) — 끝나면 발주 현황 · 입고 줄을 다시 불러온다 */
 export const useRegisterDirectOrder = () => {
   const storeId = useStoreSelection((s) => s.storeId)
   const queryClient = useQueryClient()
@@ -48,9 +52,39 @@ export const useRegisterDirectOrder = () => {
     mutationFn: ({ requestId, orderId, detail }) => registerDirectOrder(storeId, requestId, orderId, detail),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['purchase', 'orders', storeId] })
+      queryClient.invalidateQueries({ queryKey: ['purchase', 'deliveries', storeId] })
     },
   })
 }
+
+/** 재고 화면 발주안 주문 (목업) — 끝나면 발주 현황 · 입고 줄을 다시 불러온다 */
+export const useRequestStockOrder = () => {
+  const storeId = useStoreSelection((s) => s.storeId)
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ requestId, plan }) => requestStockOrder(storeId, requestId, plan),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['purchase', 'orders', storeId] })
+      queryClient.invalidateQueries({ queryKey: ['purchase', 'deliveries', storeId] })
+    },
+  })
+}
+
+/** 재고 화면 발주의 주문 마침 ([결제했어요] · [주문했어요]) — 끝나면 발주 현황 · 입고 줄을 다시 불러온다 */
+export const useConfirmStockOrder = () => {
+  const storeId = useStoreSelection((s) => s.storeId)
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ requestId, orderId }) => confirmStockOrder(storeId, requestId, orderId),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['purchase', 'orders', storeId] })
+      queryClient.invalidateQueries({ queryKey: ['purchase', 'deliveries', storeId] })
+    },
+  })
+}
+
+/** 이 품목의 진행 중인 재고 화면 발주 (있으면 [발주 신청] 대신 그 발주로 잇는다). 없으면 null */
+export const useOpenStockOrder = (itemId) => openStockOrder(useOrders().data, itemId)
 
 /** 오늘 도착해서 아직 다 확인하지 않은 입고 줄 */
 export const useDeliveries = () => {
@@ -58,7 +92,7 @@ export const useDeliveries = () => {
   return useQuery({ queryKey: ['purchase', 'deliveries', storeId], queryFn: () => getDeliveries(storeId) })
 }
 
-/** 입고 확정 — 끝나면 발주 목록 · 입고 줄을 다시 불러온다 (실제 재고 반영은 #162 입고 API 연결 때) */
+/** 입고 확정 — 끝나면 발주 현황 · 입고 줄을 다시 불러온다 (실제 재고 반영은 #162 입고 API 연결 때) */
 export const useConfirmDelivery = () => {
   const storeId = useStoreSelection((s) => s.storeId)
   const queryClient = useQueryClient()

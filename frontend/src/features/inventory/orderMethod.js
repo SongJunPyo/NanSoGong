@@ -30,6 +30,20 @@ export function shopFromUrl(url) {
   return null
 }
 
+/**
+ * 온라인 상품 주소로 정할 거래처 이름 — 쿠팡 · 네이버 쇼핑은 그 이름, 그 밖은 사이트 주소(www. 뺌). 주소가 아니면 null
+ *   예) https://www.kurly.com/goods/1 → 'kurly.com'
+ */
+export function shopNameFromUrl(url) {
+  const known = shopFromUrl(url)
+  if (known) return known
+  try {
+    return new URL(url.trim()).hostname.replace(/^www\./, '') || null
+  } catch {
+    return null
+  }
+}
+
 /** http · https 주소인지 (서버 검증과 같은 기준: 공백 없는 http(s)://…) */
 // 서버 규칙과 같다: http · https, 대소문자 무관 (domain.md 거래처 · 품목 구매 설정 7)
 export const isWebUrl = (text) => /^https?:\/\/\S+$/i.test(text.trim())

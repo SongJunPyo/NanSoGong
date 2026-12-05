@@ -4,6 +4,7 @@ import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { menuApi } from '@/api/menu'
 import { loadMenuSuggestionReview } from './menuSuggestionReviewModel'
+import { trendKeywordsView } from './menuModel'
 
 // ---- 서버 메뉴 API (메뉴 관리 · 메뉴 분석 · AI 신메뉴 추천) ----
 // 캐시는 회원 · 세션 · 매장으로 나눈다. 다른 매장 · 이전 로그인의 자료를 보여 주지 않는다.
@@ -167,6 +168,22 @@ export function useNewMenuSuggestion(suggestionId) {
     queryFn: ({ signal }) => menuApi.getNewMenuSuggestion(scope.storeId, suggestionId, { signal }),
     enabled: scope.ready && Boolean(suggestionId),
     staleTime: 0,
+  })
+}
+
+/**
+ * 요즘 카페 트렌드 키워드 (#441 · #442). 2주에 한 번 바뀌는 전국 공통 결과라 1시간 동안 다시 묻지 않는다.
+ * 실패하면 화면이 버튼을 숨기므로 다시 시도하지 않는다. data 는 trendKeywordsView 결과 (키워드가 없으면 null)
+ */
+export function useTrendKeywords() {
+  const scope = useMenuScope()
+  return useQuery({
+    queryKey: [...scope.root, 'trend-keywords'],
+    queryFn: ({ signal }) => menuApi.getTrendKeywords(scope.storeId, { signal }),
+    select: trendKeywordsView,
+    enabled: scope.ready,
+    staleTime: 60 * 60 * 1000,
+    retry: false,
   })
 }
 
