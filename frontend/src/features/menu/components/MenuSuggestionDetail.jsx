@@ -6,7 +6,7 @@ import { toast } from '@/components/ui/toast'
 import { won } from '@/lib/format'
 import { useMenuActions, useMenuCategories, useNewMenuSuggestion } from '@/features/menu/queries'
 import {
-  DATA_GAP_LABEL, SUGGESTION_COST_STATUS, categoryOf, changeText, rowsFromSuggestion,
+  SUGGESTION_COST_STATUS, categoryOf, rowsFromSuggestion,
   suggestionDraft, toMenuRequest, toRecipeItems, unitLabel, validateMenuDraft, validateRecipeRows,
 } from '@/features/menu/menuModel'
 import { recommendationMode } from '../menuRecommendationModel'
@@ -46,22 +46,6 @@ function Price({ detail }) {
       {detail.categoryPrice && <p className="mt-1">같은 카테고리 가격대: {money(detail.categoryPrice.min)} ~ {money(detail.categoryPrice.max)} ({detail.categoryPrice.count}개)</p>}
     </details>
   </Section>
-}
-
-/** 추가 정보는 접어 두되 저장된 판매 근거·요청·부족한 자료를 유지한다. */
-function DataNotes({ detail }) {
-  return <details className="rounded-input border border-line bg-white p-3 text-caption text-ink-sub">
-    <summary className="min-h-11 cursor-pointer content-center font-bold">자료 기준·요청 보기</summary>
-    {detail.baseDate && <p className="mt-2">추천 기준 날짜 {detail.baseDate}</p>}
-    {detail.focus && <p className="mt-2 break-words">요청: {detail.focus}</p>}
-    {detail.sales ? <div className="mt-3 flex flex-col gap-2">
-      {[['인기 메뉴', detail.sales.popular], ['판매가 줄어든 메뉴', detail.sales.poor]].map(([label, rows]) => <div key={label}>
-        <p className="font-bold text-ink">{label} ({detail.sales.from} ~ {detail.sales.to})</p>
-        {rows?.length ? rows.map((row) => <p key={row.menuId} className="mt-1">{row.menuName} · {row.quantity == null ? '확인 불가' : won(row.quantity) + '개'} · {changeText(row.changeRate)}</p>) : <p>해당 메뉴 없음</p>}
-      </div>)}
-    </div> : <p className="mt-2">판매 자료 없이 추천했어요.</p>}
-    {detail.dataGaps?.length > 0 && <ul className="mt-3 flex flex-col gap-1">{detail.dataGaps.map((gap) => <li key={gap}>· {DATA_GAP_LABEL[gap] ?? gap}</li>)}</ul>}
-  </details>
 }
 
 /**
@@ -118,6 +102,7 @@ function AddForm({ detail, categories }) {
 export default function MenuSuggestionDetail({ suggestionId }) {
   const detail = useNewMenuSuggestion(suggestionId)
   const categories = useMenuCategories()
+  const [recipeOpen, setRecipeOpen] = useState(false)
   if (detail.error || categories.error) return <p role="alert" className="text-label text-danger">{(detail.error ?? categories.error).message}</p>
   if (!detail.data || !categories.data) return <p role="status" className="py-6 text-center text-label text-ink-sub">추천을 불러오고 있어요…</p>
   const data = detail.data
@@ -130,10 +115,12 @@ export default function MenuSuggestionDetail({ suggestionId }) {
         <ul className="flex flex-col gap-2">{data.lines.map((line, index) => <li key={index} className="flex flex-wrap items-center gap-2 text-label text-ink"><span>{line.itemName} <strong className="num">{Number(line.quantity).toLocaleString('ko-KR', { maximumFractionDigits: 3 })}{unitLabel(line.unit)}</strong></span>{line.reason === 'NEW_ITEM' && <Pill tone="amber">새 재료</Pill>}</li>)}</ul>
         {data.description && <p className="whitespace-pre-line text-caption leading-relaxed text-ink-sub">{data.description}</p>}
       </Section>
-      <DataNotes detail={data} />
       {data.addedMenuId
         ? <div className="flex flex-col gap-2 border-t border-line pt-4"><p className="text-label text-ink">이 추천으로 이미 메뉴를 추가했어요.</p><Link to={'/menu/recommendations/added?menuId=' + data.addedMenuId} className="text-label font-bold text-woori-deep underline">추가한 메뉴 보기</Link></div>
-        : <details className="rounded-card border border-line bg-white p-4"><summary className="min-h-11 cursor-pointer content-center text-label font-bold text-woori-deep">메뉴로 추가하기</summary><AddForm key={data.suggestionId} detail={data} categories={categories.data} /></details>}
+        : <>
+          <button type="button" aria-expanded={recipeOpen} aria-controls={`menu-recipe-review-${suggestionId}`} onClick={() => setRecipeOpen(!recipeOpen)} className="inline-flex min-h-9 items-center justify-center self-start rounded-lg bg-woori-deep px-4 text-caption font-bold text-white transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">레시피 확인</button>
+          <div id={`menu-recipe-review-${suggestionId}`} hidden={!recipeOpen} className="rounded-card border border-line bg-white p-4"><AddForm key={data.suggestionId} detail={data} categories={categories.data} /></div>
+        </>}
     </div>
   )
 }
