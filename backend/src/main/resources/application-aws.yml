@@ -59,6 +59,7 @@ app:
     base-url: ${AI_SERVICE_URL}
     token: ${AI_SERVICE_TOKEN}
     forecast-read-timeout: 30s
+    trend-read-timeout: 10m
   crypto:
     credential-key: ${CREDENTIAL_ENCRYPTION_KEY}
   external:

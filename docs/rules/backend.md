@@ -368,7 +368,7 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 ## 쿠폰 사용 현황 · 성과 조회
 
-모든 경로의 기준은 `/api/stores/{storeId}/coupons`다. `CouponPerformanceService`는 매장 소유권을 먼저 확인하고 REPEATABLE_READ로 조회한다. 집계 · 수집 신뢰 범위 · 비교 기간의 업무 기준은 [쿠폰 업무 규칙](domain.md#쿠폰)을 따른다.
+모든 경로의 기준은 `/api/stores/{storeId}/coupons`다. `CouponPerformanceService`는 매장 소유권을 먼저 확인하고 쿠폰 · 사용 · 비교 수치를 한 REPEATABLE_READ 트랜잭션에서 조회한다. 연동별 수집 상태(`collection(s)`)는 그 트랜잭션이 끝난 뒤 연동마다 따로 조회한다 (#420). 집계 · 수집 신뢰 범위 · 비교 기간의 업무 기준은 [쿠폰 업무 규칙](domain.md#쿠폰)을 따른다.
 
 | API | 요청 · 응답 |
 |---|---|
@@ -378,8 +378,10 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 - from · to는 양 끝 포함 최대 366일, 0001~9999년이다. page는 0 이상, size는 1~100이다.
 - `CouponPerformanceItem`은 기존 `CouponResponse`, approvalId · integrationId · periodStatus · conditions · conditionsReadable · usage다. 조건이 객체 외 모양이면 conditions는 빈 객체, conditionsReadable은 false다.
-- `usage`의 고정 상태는 `scope=RECORDED_EVENTS_ONLY`, `collectionStatus=NOT_CONNECTED`, `provenance=UNVERIFIED`, `complete=false`, `realPosVerified=false`다. status는 NO_RECORDS · RECORDED_ONLY · PARTIAL · INCONSISTENT이며 missingReasons는 문자열 배열이다.
-- 사용 기록 수신 상태는 `usage.collectionStatus`가 아니라 `collection(s)`를 본다. `IntegrationCouponCollectionService.status`의 결과 그대로이며 의미는 [사용 수집 상태 계약](domain.md#쿠폰)을 따른다. `usage.status=NO_RECORDS`이고 `collection.status=NOT_RECEIVED`면 미수신, 받은 사용이 전부 취소돼 `useCount=0`이면 실제 0건이다. collection은 연동별이라 같은 POS에서 다른 쿠폰만 쓰였으면 `usage.status=NO_RECORDS`인데 `collection.status=PARTIAL`이 된다. 이 조합도 사용 0건으로 확정하지 않는다 (사용 수치는 null).
+- `usage`의 고정 상태는 `scope=RECORDED_EVENTS_ONLY`, `provenance=UNVERIFIED`, `complete=false`, `realPosVerified=false`다. status는 NO_RECORDS · RECORDED_ONLY · PARTIAL · INCONSISTENT이며 missingReasons는 문자열 배열이다.
+- 사용 기록 수신 상태는 `collection(s)`로만 본다. `usage`에는 수신 상태 필드(옛 `collectionStatus`)와 `COLLECTION_NOT_CONNECTED` 사유를 두지 않는다 (#420). `collection`은 `IntegrationCouponCollectionService.status`의 결과 그대로이며 의미는 [사용 수집 상태 계약](domain.md#쿠폰)을 따른다. `usage.status=NO_RECORDS`이고 `collection.status=NOT_RECEIVED`면 미수신, 받은 사용이 전부 취소돼 `useCount=0`이면 실제 0건이다. collection은 연동별이라 같은 POS에서 다른 쿠폰만 쓰였으면 `usage.status=NO_RECORDS`인데 `collection.status=PARTIAL`이 된다. 이 조합도 사용 0건으로 확정하지 않는다 (사용 수치는 null).
+- `usage`와 `collection`의 건수 · `lastReceivedAt`은 서로 다를 수 있다. `usage`는 이 쿠폰의 조회 기간 **사용(USE)** 과 그 사용을 되돌린 취소 · 환불을 기간 밖 것까지 세고(늦은 취소는 원 사용일에 반영), `lastReceivedAt`도 그 기록들 중 최대 수신 시각이다. `collection`은 **연동 전체**에서 조회 기간에 **발생한** 이벤트만 센다. 그래서 조회 기간 **뒤에 발생한** 취소 · 환불은 `usage`에만 들어가고, 같은 POS의 다른 쿠폰 사용은 `collection`에만 들어간다. 기간 안에 발생해 기간 뒤에 받은 취소는 조회 시점에 저장돼 있으면 둘 다에 들어가므로, 두 건수의 차이를 수신 지연으로 읽지 않는다. 화면은 사용 수치는 `usage`, 수신 여부 · 마지막 수신 시각은 `collection`에서 읽고 두 건수를 같은 값으로 맞춰 보이지 않는다.
+- 수집 상태 조회가 실패하면 그 연동의 `collection(s)` 항목만 `status=UNAVAILABLE`, `missingReasons=[COLLECTION_STATUS_UNAVAILABLE]`이고 `provenance` · `lastReceivedAt` · `recordedPluginUses` · `otherRecordedEvents`는 null이다. 서버 로그에는 예외 · 원인 예외의 종류와 발생 위치만 남기고 원문 메시지는 남기지 않는다. 사용 · 성과 · 비교 수치와 응답 코드는 그대로다. 화면은 이를 미수신(`NOT_RECEIVED`)이나 0건으로 보이지 않는다. 조회 비용은 페이지 쿠폰들의 서로 다른 연동 수만큼이다.
 - `usage` 수치 필드는 recordedUseEvents · recordedReversalEvents · useCount · discountAmount · appliedSales · issuedCount · usageRate · conversionRate다. 두 이벤트 수 외의 수치와 lastReceivedAt은 nullable이다. 복수 USE의 미확정 사유는 `MULTIPLE_USES_PER_ORDER_UNCONFIRMED`다.
 - `comparison`은 basis · comparable · before · during · salesChange · orderChange · limitations다. basis는 `STORE_BUSINESS_DATE_EQUAL_CALENDAR_DAYS`다. before · during은 `{from,to,calendarDays,receivedDays,complete,inProgress,orderCount,salesAmount}`다. 응답 최상위 from · to와 비교 창의 from · to를 구분한다.
 - limitations는 비교 조건을 나타내는 문자열 배열이다. 오늘 이후 제외는 `TODAY_AND_FUTURE_EXCLUDED`, 전·중 기간 간격은 `NON_ADJACENT_BASELINE`, 비교 운영일 없음은 `NO_OPERATING_DAYS_IN_RANGE`, 매출 미수신은 `SALES_NOT_FULLY_RECEIVED`다. 비교 창·증감 필드는 nullable이다.
