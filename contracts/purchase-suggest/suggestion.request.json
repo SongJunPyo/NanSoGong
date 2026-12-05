@@ -55,6 +55,6 @@
       ]
     }
   },
-  "generationContext": { "jobId": 61, "graphVersion": "purchase-suggest/2", "validations": 1, "generatedAt": "2026-12-02T01:00:12+00:00" },
+  "generationContext": { "jobId": 61, "graphVersion": "purchase-suggest/3", "validations": 1, "generatedAt": "2026-12-02T01:00:12+00:00" },
   "langsmithTraceId": null
 }

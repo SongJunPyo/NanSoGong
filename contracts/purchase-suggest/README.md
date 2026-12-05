@@ -156,7 +156,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
   - `dropped[]`: 검증에서 떨어져 뺀 후보 `{ supplierId, mallKey, productRef, code }`
   - `validation`: 통과한 마지막 검증 응답
 - `title` 은 200자, `summary` 는 500자 이내로 보냅니다 (Spring 저장 API 한도. 글자 수는 Spring 과 같게 이모지를 2자로 센다). 제목은 "{품목명} 발주"(품목명은 80자까지, 넘으면 끝을 `…`), 요약은 후보 수와 추천 이유를 한 줄로 씁니다.
-- `generationContext.graphVersion` = `purchase-suggest/2`
+- `generationContext.graphVersion` = `purchase-suggest/3`
 - 저장은 검증 통과(`PENDING`)만 합니다. 쿠폰과 달리 보류(`NEEDS_FIX`) 제안을 만들지 않습니다.
 - 승인(#400 · #463)은 고른 후보 하나를 승인 범위(`approved_scope`)에 넣고 `deliverBy` = 그 후보의 `expectedArrival`(늦게 승인한 만큼 미룸)로 채웁니다. 도착 예정일이 이미 지난 후보는 승인하지 않습니다 (409, [domain.md 발주 추천안 검토 · 승인](../../docs/rules/domain.md#발주-추천안-검토--승인)).
 
