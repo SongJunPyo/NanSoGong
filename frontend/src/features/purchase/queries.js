@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { approveRecommendation, confirmDelivery, getDeliveries, getOrders, getRecommendation, registerDirectOrder } from '@/api/purchase'
+import {
+  approveRecommendation, confirmDelivery, getDeliveries, getOrders, getRecommendation, registerDirectOrder, requestStockOrder,
+} from '@/api/purchase'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import * as mock from './mock'
 
@@ -48,6 +50,19 @@ export const useRegisterDirectOrder = () => {
     mutationFn: ({ requestId, orderId, detail }) => registerDirectOrder(storeId, requestId, orderId, detail),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['purchase', 'orders', storeId] })
+    },
+  })
+}
+
+/** 재고 화면 발주안 주문 (목업) — 끝나면 발주 현황 · 입고 줄을 다시 불러온다 */
+export const useRequestStockOrder = () => {
+  const storeId = useStoreSelection((s) => s.storeId)
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ requestId, plan }) => requestStockOrder(storeId, requestId, plan),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['purchase', 'orders', storeId] })
+      queryClient.invalidateQueries({ queryKey: ['purchase', 'deliveries', storeId] })
     },
   })
 }

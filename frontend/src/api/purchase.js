@@ -90,6 +90,41 @@ export function approveRecommendation(storeId, requestId, itemIds) {
 }
 
 /**
+ * 재고 화면 발주안 주문 (목업) — 부족 품목의 발주안(공급처 · 단가 · 사장님이 고친 수량)으로 발주 현황에 '주문 완료' 발주를 올린다
+ *   바로 입고 확인 대상이 된다. 실제 서버 발주 · 재고의 '입고 예정'은 바꾸지 않는다 (발주 실행 API 가 생기면 교체)
+ *   상세는 추천 발주와 같은 화면(RecOrderDetail)을 쓰려고 id 를 'o-rec-' 로 시작한다. 같은 requestId 는 한 번만 반영
+ * @param plan { itemId, name, supplier, unitPrice(null 가능), qty(구매 단위 정수), unit, leadTimeDays(null 가능) }
+ */
+export function requestStockOrder(storeId, requestId, plan) {
+  const state = stateFor(storeId)
+  if (state.requests.has(requestId)) return state.requests.get(requestId)
+  const run = (async () => {
+    if (!plan.supplier) throw new Error('주요 거래처를 먼저 정해 주세요.')
+    if (!(plan.qty >= 1)) throw new Error('수량을 1 이상 입력해 주세요.')
+    const id = `o-rec-stock-${plan.itemId}-${state.orders.length + 1}`
+    const arrive = plan.leadTimeDays === null || plan.leadTimeDays === undefined ? null : plan.leadTimeDays === 0 ? '오늘' : `${plan.leadTimeDays}일 뒤`
+    const item = {
+      id: `stock-${plan.itemId}`, product: plan.name,qty: plan.qty, unit: plan.unit, supplier: plan.supplier,
+      price: plan.unitPrice === null ? 0 : plan.unitPrice * plan.qty, arrive: arrive ?? '미정', channel: 'partner',
+    }
+    state.orders = [
+      {
+        id,
+        title: `${plan.name} × ${plan.qty.toLocaleString('ko-KR')}${plan.unit}`,
+        sub: `${TODAY_TEXT} · ${plan.supplier}${arrive ? ` · ${arrive} 도착 예정` : ''}`,
+        status: '주문 완료', tone: 'blue', to: `/orders/${id}`, group: 'progress', approvedAt: TODAY_TEXT, item,
+      },
+      ...state.orders,
+    ]
+    state.deliveries.push(deliveryLine(id, item, plan.qty))
+    return { orderId: id }
+  })()
+  state.requests.set(requestId, run)
+  run.catch(() => state.requests.delete(requestId))
+  return run
+}
+
+/**
  * 직접 주문 등록 — 쿠팡 등에서 사장님이 주문한 뒤 실제 내역을 남긴다 (26-1)
  *   발주를 '주문 완료'(진행 중)로 바꾸고 재고에 '입고 예정'을 남긴다. 같은 requestId 는 한 번만 반영
  * @param detail { qty, arrive }  실제 수량(구매 단위) · 도착 예정일 표시 문자열

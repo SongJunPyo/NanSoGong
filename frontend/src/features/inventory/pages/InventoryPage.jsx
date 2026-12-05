@@ -8,6 +8,7 @@ import InventoryTabs from '@/features/inventory/components/InventoryTabs'
 import InventoryHeader from '@/features/inventory/components/InventoryHeader'
 import PullToRefresh from '@/features/inventory/components/PullToRefresh'
 import ReorderBasisTip from '@/features/inventory/components/ReorderBasisTip'
+import OrderPlanModal from '@/features/inventory/components/OrderPlanModal'
 import { useDeactivateInventoryItem, useStockSummaries } from '@/features/inventory/queries'
 import {
   STOCK_STATUS, STOCK_TABS, baseText, formatStockTime, policyAction, sortByStatus, statusHint, stockQtyParts, thresholdText,
@@ -50,6 +51,29 @@ function reasonText(row) {
   return statusHint(row)
 }
 
+/** 기준 대비 막대를 그릴 수 있는지 (StockLevelBar 와 같은 조건) */
+const hasBar = (row) => Number(row.targetQty) > 0 && row.estimatedQty !== null && row.estimatedQty !== undefined
+
+/** 웹 표 ⓘ 에 근거와 함께 보여 줄 줄 — 표에서 뺀 이유 · 목표 · 재고 계산 시각 */
+const tipExtra = (row) => [
+  { label: '이유', value: reasonText(row) },
+  { label: '목표', value: row.targetQty !== null && row.targetQty !== undefined ? thresholdText(row.targetQty, row.unit) : '' },
+  { label: '재고 계산', value: baseText(row) },
+]
+
+/** [발주 신청] — 부족 품목에만. 누르면 발주안 팝업 */
+function OrderButton({ row, onOrder }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onOrder(row)}
+      className="relative z-10 inline-flex h-10 shrink-0 items-center rounded-lg bg-woori-deep px-3 text-caption font-bold text-white hover:bg-woori-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue"
+    >
+      발주 신청
+    </button>
+  )
+}
+
 /** 직접 지정한 기준이면 '직접' 표시 (#327) */
 function ManualMark({ row }) {
   if (row.reorderMode !== 'MANUAL') return null
@@ -76,6 +100,7 @@ export default function InventoryPage() {
   const [query, setQuery] = useState('')
   const [closed, setClosed] = useState([]) // 접은 분류
   const [deactivating, setDeactivating] = useState(null) // 사용 중지 확인 창
+  const [ordering, setOrdering] = useState(null) // 발주안 팝업 (부족 품목)
 
   const keyword = query.trim()
   const rows = sortByStatus(stocks.data?.content)
@@ -127,7 +152,9 @@ export default function InventoryPage() {
       <EmptyState kind="done" compact title="여기에 해당하는 품목이 없어요" />
     )
   } else if (desktop) {
-    body = <InventoryTable groups={groups} closed={closed} onToggle={toggleGroup} onDeactivate={setDeactivating} inactive={showInactive} />
+    body = (
+      <InventoryTable groups={groups} closed={closed} onToggle={toggleGroup} onDeactivate={setDeactivating} onOrder={setOrdering} inactive={showInactive} />
+    )
   } else {
     body = groups.map((g) => (
       <section key={g.name} aria-label={g.name} className="flex flex-col gap-3">
@@ -136,7 +163,7 @@ export default function InventoryPage() {
           <ul className="flex flex-col gap-3">
             {g.items.map((row) => (
               <li key={row.itemId}>
-                <ItemCard row={row} onDeactivate={() => setDeactivating(row)} inactive={showInactive} />
+                <ItemCard row={row} onDeactivate={() => setDeactivating(row)} onOrder={setOrdering} inactive={showInactive} />
               </li>
             ))}
           </ul>
@@ -251,6 +278,7 @@ export default function InventoryPage() {
         tone="danger"
         onConfirm={confirmDeactivate}
       />
+      <OrderPlanModal row={ordering} onClose={() => setOrdering(null)} />
     </Screen>
   )
 }
@@ -304,7 +332,7 @@ function QtyText({ row, size = 'card' }) {
 }
 
 /** 앱: 재고 카드 — 숫자 간격은 관련 정보 4px(gap-1) / 묶음 사이 12px(gap-3) */
-function ItemCard({ row, onDeactivate, inactive }) {
+function ItemCard({ row, onDeactivate, onOrder, inactive }) {
   const action = inactive ? null : primaryAction(row)
   // 부족인데 막대가 있으면 막대 아래 '검토 기준'과 겹치므로 이유 줄을 생략한다
   const hasBar = row.targetQty !== null && row.targetQty !== undefined && row.estimatedQty !== null
@@ -327,20 +355,23 @@ function ItemCard({ row, onDeactivate, inactive }) {
         {!inactive && <MoreMenu row={row} onDeactivate={onDeactivate} />}
       </div>
 
-      {/* ② 얼마나 + ③ 왜 · 언제 기준 (붙여서 4px) */}
-      <div className="flex flex-col gap-1">
-        <p className="num text-[24px] leading-tight font-bold text-ink">
-          <QtyText row={row} />
-        </p>
-        <div className={`flex items-center gap-1 text-[13px] ${SUB}`}>
-          <span className="min-w-0">{reason || `검토 기준 ${thresholdText(row.reorderPoint, row.unit)}`}</span>
-          <ManualMark row={row} />
-          {/* 카드 전체가 링크라 그 위로 올려야 ⓘ 를 누를 수 있다 */}
-          <span className="relative z-10">
-            <ReorderBasisTip row={row} />
-          </span>
+      {/* ② 얼마나 + ③ 왜 · 언제 기준 (붙여서 4px). 부족이면 오른쪽(상태 · ⋮ 아래 빈자리)에 [발주 신청] */}
+      <div className="flex items-start gap-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <p className="num text-[24px] leading-tight font-bold text-ink">
+            <QtyText row={row} />
+          </p>
+          <div className={`flex items-center gap-1 text-[13px] ${SUB}`}>
+            <span className="min-w-0">{reason || `검토 기준 ${thresholdText(row.reorderPoint, row.unit)}`}</span>
+            <ManualMark row={row} />
+            {/* 카드 전체가 링크라 그 위로 올려야 ⓘ 를 누를 수 있다 */}
+            <span className="relative z-10">
+              <ReorderBasisTip row={row} />
+            </span>
+          </div>
+          <p className={`text-[12px] ${SUB}`}>{baseText(row)}</p>
         </div>
-        <p className={`text-[12px] ${SUB}`}>{baseText(row)}</p>
+        {!inactive && row.status === 'SHORTAGE' && <OrderButton row={row} onOrder={onOrder} />}
       </div>
 
       {/* ④ 기준 대비 위치 */}
@@ -440,21 +471,20 @@ function MoreMenu({ row, onDeactivate }) {
 }
 
 /**
- * 웹: 표 하나 = 품목 · 상태 · 남은 양 · 막대 · 이유 · 기준 시각 · 행동. 분류는 표 안의 묶음 줄로
+ * 웹: 표 하나 = 품목 · 상태 · 남은 양 · 막대(+ ⓘ) · 행동. 분류는 표 안의 묶음 줄로
  *   (분류마다 표를 따로 그리면 열 위치가 표마다 달라 위아래 비교가 안 된다 → 열 너비 고정 · 머리줄 한 번)
- *   여러 품목 한꺼번에 발주는 발주 추천이 목업이라 숨긴다 (#162 때 연결)
+ *   이유 · 목표 · 재고 계산 시각은 표 칸에서 잘려서 막대 옆 ⓘ 말풍선으로 옮겼다. 부족 품목은 ⋮ 왼쪽에 [발주 신청]
  */
-function InventoryTable({ groups, closed, onToggle, onDeactivate, inactive }) {
+function InventoryTable({ groups, closed, onToggle, onDeactivate, onOrder, inactive }) {
   return (
     <div className="overflow-hidden rounded-card border border-line">
       <table className="w-full table-fixed text-left">
         <colgroup>
-          <col className="w-[18%]" />
+          <col className="w-[22%]" />
           <col className="w-32" />
-          <col className="w-36" />
-          <col className="w-[18%]" />
+          <col className="w-40" />
           <col />
-          <col className="w-44" />
+          <col className="w-48" />
           <col className="w-14" />
         </colgroup>
         <thead className={`bg-surface-muted text-caption ${SUB}`}>
@@ -463,7 +493,6 @@ function InventoryTable({ groups, closed, onToggle, onDeactivate, inactive }) {
             <th className="py-2.5 font-medium">상태</th>
             <th className="py-2.5 pr-4 text-right font-medium">추정 재고</th>
             <th className="py-2.5 pr-6 font-medium">기준 대비</th>
-            <th className="py-2.5 font-medium">이유 · 계산 기준</th>
             <th className="py-2.5 font-medium">
               <span className="sr-only">행동</span>
             </th>
@@ -475,7 +504,7 @@ function InventoryTable({ groups, closed, onToggle, onDeactivate, inactive }) {
           return (
             <tbody key={g.name}>
               <tr className="border-t border-line bg-white">
-                <td colSpan={7} className="px-4 pt-2">
+                <td colSpan={6} className="px-4 pt-2">
                   <GroupHead group={g} open={open} onToggle={() => onToggle(g.name)} />
                 </td>
               </tr>
@@ -496,20 +525,19 @@ function InventoryTable({ groups, closed, onToggle, onDeactivate, inactive }) {
                         <QtyText row={row} size="table" />
                       </td>
                       <td className="py-3 pr-6">
-                        <StockLevelBar row={row} labels={false} />
-                      </td>
-                      <td className={`py-3 pr-2 text-label ${SUB}`}>
-                        <div className="flex min-w-0 items-center gap-1">
-                          <p className="min-w-0 truncate" title={reasonText(row) || undefined}>
-                            {reasonText(row) || '—'}
-                            {row.targetQty !== null && row.targetQty !== undefined && ` · 목표 ${thresholdText(row.targetQty, row.unit)}`}
-                          </p>
+                        {/* 막대 옆 ⓘ 하나로 이유 · 목표 · 근거를 본다. 막대를 못 그리면 그 자리에 짧은 이유 */}
+                        <div className="flex min-w-0 items-center gap-2">
+                          {hasBar(row) ? (
+                            <StockLevelBar row={row} labels={false} className="min-w-0 flex-1" />
+                          ) : (
+                            <p className={`min-w-0 flex-1 truncate text-label ${SUB}`}>{reasonText(row) || '—'}</p>
+                          )}
                           <ManualMark row={row} />
-                          <ReorderBasisTip row={row} />
+                          <ReorderBasisTip row={row} extra={tipExtra(row)} />
                         </div>
-                        <p className="truncate text-[12px]">{baseText(row)}</p>
                       </td>
                       <td className="py-3 pr-2 text-right">
+                        {!inactive && row.status === 'SHORTAGE' && <OrderButton row={row} onOrder={onOrder} />}
                         {action && (
                           <Link
                             to={action.to}

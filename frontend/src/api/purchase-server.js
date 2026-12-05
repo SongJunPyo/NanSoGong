@@ -22,6 +22,14 @@ export function createPurchaseApi(request) {
     },
     createSupplier: (storeId, { name, orderChannel, contact = null, leadTimeDays = null }) =>
       request(suppliers(storeId), json('POST', { name, orderChannel, contact, leadTimeDays })),
+    /**
+     * 발주 필요 품목 (#222, PurchaseOrderController `GET …/purchase-orders/needs`). 저장하지 않고 요청 때 계산한다.
+     * 줄: { itemId, purchaseUnit, packSize, needQty, orderQty(구매 단위 정수 · 계산 못 하면 null), supplierId, supplierName, orderChannel, reasons, … }
+     */
+    getNeeds: (storeId, { signal } = {}) => {
+      if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
+      return request(`/stores/${encodeURIComponent(storeId)}/purchase-orders/needs`, { signal })
+    },
     /** 통째로 바꾼다: 비운 연락처 · 배송 기간은 지워진다 */
     updateSupplier: (storeId, supplierId, { name, orderChannel, contact = null, leadTimeDays = null }) =>
       request(`${suppliers(storeId)}/${encodeURIComponent(supplierId)}`, json('PUT', { name, orderChannel, contact, leadTimeDays })),
