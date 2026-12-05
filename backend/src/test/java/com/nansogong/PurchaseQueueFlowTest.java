@@ -29,6 +29,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.math.BigDecimal;
@@ -80,6 +82,7 @@ class PurchaseQueueFlowTest {
     @Autowired SuggestionRepository suggestionRepository;
     @Autowired PurchaseOrderService purchaseOrderService;
     @Autowired JdbcTemplate jdbc;
+    @Autowired PlatformTransactionManager transactionManager;
 
     MockMvc mvc;
     Long memberId, storeId, hanbitId, milkId, beanId, syrupId;
@@ -147,6 +150,42 @@ class PurchaseQueueFlowTest {
 
         // 주문 대기에 들어간 순간부터 입고 예정 (우유 9팩 × 10,000ml)
         assertThat(purchaseOrderService.incomingQtyOf(storeId, List.of(milkId)).get(milkId)).isEqualByComparingTo("90000");
+    }
+
+    @Test
+    void 승인이_잠금을_기다리는_사이_주문_대기가_취소되면_취소는_그대로고_새_주문_대기에_넣는다() throws Exception {
+        long queueId = JsonPath.<Number>read(approve(suggestion(milkId, mall("saebyeok", "B-3101", "냉장 우유 1L x 10개", 9, "10000", 25000), null))
+                .andReturn().getResponse().getContentAsString(), "$.purchaseOrder.id").longValue();
+        long bean = suggestion(beanId, mall("saebyeok", "B-5001", "원두 1kg", 10, "1000", 20000), null);
+
+        // 다른 요청이 주문 대기를 잠근 채 취소하는 중: 원두 승인이 그 잠금을 기다리는 사이 취소를 커밋한다
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch approvalWaiting = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> canceling = pool.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+                jdbc.queryForObject("SELECT purchase_order_id FROM purchase_order WHERE purchase_order_id = ? FOR UPDATE", Long.class, queueId);
+                locked.countDown();
+                await(approvalWaiting);
+                jdbc.update("UPDATE purchase_order_item SET line_status = 'CLOSED_REMAINING', close_reason = '발주 취소' WHERE purchase_order_id = ?", queueId);
+                jdbc.update("UPDATE purchase_order SET status = 'CANCELED' WHERE purchase_order_id = ?", queueId);
+            }));
+            await(locked);
+            Future<String> approving = pool.submit(() -> approve(bean).andReturn().getResponse().getContentAsString());
+            waitUntilBlockedOnLock();
+            approvalWaiting.countDown();
+            canceling.get();
+
+            long newQueue = JsonPath.<Number>read(approving.get(), "$.purchaseOrder.id").longValue();
+            assertThat(newQueue).isNotEqualTo(queueId);
+        } finally {
+            pool.shutdownNow();
+        }
+        // 취소한 주문 대기는 취소 그대로, 원두 줄은 붙지 않았다
+        assertThat(jdbc.queryForObject("SELECT status FROM purchase_order WHERE purchase_order_id = ?", String.class, queueId)).isEqualTo("CANCELED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM purchase_order_item WHERE purchase_order_id = ?", Integer.class, queueId)).isEqualTo(1);
+        user(get(orders + "/queues")).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].lines[0].itemName").value("원두"));
     }
 
     @Test
@@ -295,6 +334,30 @@ class PurchaseQueueFlowTest {
         String key = workflowKey == null ? "purchase:store:" + storeId + ":item:" + itemId + ":0" : workflowKey;
         return suggestionRepository.saveAndFlush(Suggestion.createByAi(storeId, key, 1, null, SuggestionType.PURCHASE, 50, "발주", null,
                 payload, Map.of("need", Map.of("itemId", itemId), "dropped", List.of()), Map.of(), LocalDate.now(), null)).getId();
+    }
+
+    /** 다른 연결이 행 잠금을 기다릴 때까지 (최대 10초) */
+    private void waitUntilBlockedOnLock() throws InterruptedException {
+        for (int i = 0; i < 200; i++) {
+            Integer waiting = jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()",
+                    Integer.class);
+            if (waiting != null && waiting > 0) {
+                return;
+            }
+            Thread.sleep(50);
+        }
+        throw new AssertionError("승인이 잠금을 기다리지 않았어요");
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(10, java.util.concurrent.TimeUnit.SECONDS)) {
+                throw new AssertionError("기다림 시간 초과");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+        }
     }
 
     private long lineOf(long purchaseOrderId, long itemId) {

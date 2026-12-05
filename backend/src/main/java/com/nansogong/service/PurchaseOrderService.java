@@ -169,7 +169,7 @@ public class PurchaseOrderService {
      * 줄에 승인(approvalId) · 후보 단독 배송비를 두고, 주문 대기 금액(상품 금액 · 배송비 · 총액 = 금액 상한) · 도착 예정일을 남은 줄로 다시 정한다.
      * 보내기 실행 요청은 만들지 않는다 ([주문서 만들기], #408). 줄은 끝나지 않은 발주의 줄이라 바로 입고 예정에 들어간다.
      * 같은 승인으로 다시 부르면 줄을 더하지 않고 그 줄의 발주를 돌려준다. 부르는 쪽 트랜잭션(결정 기록)에 묶인다. 매장 권한은 부르는 쪽이 확인한다.
-     * 잠금: 매장 · 거래처 주문 대기 잠금 → 발주 행 (두 품목을 동시에 승인해도 주문 대기가 하나다)
+     * 잠금: 매장 · 거래처 주문 대기 잠금 → 열린 주문 대기 행을 잠그며 읽기 (두 품목을 동시에 승인해도 주문 대기가 하나, 동시에 취소된 주문 대기에는 붙이지 않는다)
      *
      * @throws ResponseStatusException 409: 없거나 다른 매장 · 사용 중지된 품목이면 (승인하지 않는다)
      */
@@ -181,8 +181,8 @@ public class PurchaseOrderService {
         }
         Map<Long, InventoryItemResponse> items = usableItems(storeId, List.of(line.itemId()));
         purchaseOrderRepository.lockQueue(storeId, supplierId);
+        // 잠그며 읽는다 (그사이 취소된 주문 대기면 빈 값 → 새로 만든다. 먼저 읽고 잠그면 취소가 되돌아간다, #464 리뷰)
         PurchaseOrder queue = purchaseOrderRepository.findOpenQueue(storeId, supplierId)
-                .map(found -> lockOrder(storeId, found.getId()))
                 .orElseGet(() -> purchaseOrderRepository.saveAndFlush(PurchaseOrder.queue(storeId, supplierId, queueKey(storeId, supplierId))));
         purchaseOrderItemRepository.saveAndFlush(PurchaseOrderItem.queued(storeId, queue.getId(), line.itemId(), BigDecimal.valueOf(line.qty()),
                 line.unitsPerOrder(), line.unitPrice(), line.productName(), line.productRef(), line.optionId(),

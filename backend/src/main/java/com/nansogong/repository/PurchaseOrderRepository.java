@@ -57,7 +57,12 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
             nativeQuery = true)
     Integer lockQueue(@Param("storeId") Long storeId, @Param("supplierId") Long supplierId);
 
-    /** 그 쇼핑몰 거래처의 열린 주문 대기 (BROWSER · READY_TO_SEND · approval_id 없음, 매장 · 거래처마다 하나) */
+    /**
+     * 그 쇼핑몰 거래처의 열린 주문 대기를 잠그며 읽는다 (BROWSER · READY_TO_SEND · approval_id 없음, 매장 · 거래처마다 하나, #464 리뷰).
+     * 처음부터 잠그며 읽어야 한다: 먼저 읽어 둔 뒤 잠그면, 기다리는 사이 다른 요청이 취소(발주 취소 · 마지막 품목 빼기)해도 메모리의 예전 상태로 줄을 붙이고
+     * 저장 때 status 를 READY_TO_SEND 로 되돌린다. PostgreSQL 은 잠금을 기다린 뒤 조건을 새 값으로 다시 보므로, 그사이 취소됐으면 빈 값이다
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             select o from PurchaseOrder o
             where o.storeId = :storeId and o.supplierId = :supplierId
