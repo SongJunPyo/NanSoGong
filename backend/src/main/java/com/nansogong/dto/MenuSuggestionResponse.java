@@ -1,6 +1,7 @@
 package com.nansogong.dto;
 
 import com.nansogong.model.MenuGroup;
+import com.nansogong.model.MenuSuggestDirection;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.math.BigDecimal;
@@ -23,7 +24,11 @@ import java.util.Map;
  * @param trends                AI 가 조회한 트렌드 그대로 (없으면 null). ratio 는 상대 검색 관심도다
  * @param dataGaps              맥락의 부족한 자료 코드 그대로
  * @param baseDate              AI 가 계절 판단에 쓴 한국 날짜 (YYYY-MM-DD, 없으면 null)
- * @param focus                 사장님이 적은 추천 방향 (없으면 null)
+ * @param focus                 사장님이 적은 하고 싶은 말 (없으면 null)
+ * @param direction             추천 방향 STOCK · TREND (#480). 방향 없이 시작한 추천 · 이전 추천은 null
+ * @param menuGroup             사장님이 고른 메뉴 종류 DRINK · FOOD (없으면 null)
+ * @param selectedItems         STOCK 에서 고른 재료 (추천 당시 이름). 그 밖에는 빈 목록
+ * @param keyword               TREND 에서 고른 트렌드 키워드 (없으면 null)
  * @param addedMenuId           이 추천으로 추가한 메뉴. 아직이면 null
  */
 public record MenuSuggestionResponse(
@@ -48,9 +53,16 @@ public record MenuSuggestionResponse(
         List<String> dataGaps,
         String baseDate,
         String focus,
+        MenuSuggestDirection direction,
+        MenuGroup menuGroup,
+        List<SelectedItem> selectedItems,
+        String keyword,
         Long addedMenuId,
         Instant createdAt
 ) {
+    @Schema(name = "MenuSuggestionSelectedItem")
+    public record SelectedItem(Long itemId, String itemName) {}
+
     /**
      * @param itemId   지금 연결되는 매장 품목 (새 재료 · 못 찾음이면 null)
      * @param quantity · unit 관리 단위로 바꾼 사용량 · 단위 (G · ML · EA). 바꾸지 못한 줄은 AI 초안의 수량 · 단위 그대로
