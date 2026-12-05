@@ -12,8 +12,8 @@ export default function NotificationSettingsPage() {
         <Toggle label="입고 확인 요청" />
         <Toggle label="날씨 변화 알림" desc="비·폭염·한파 예보로 수요가 바뀔 때" />
       </Card>
-      <p className="text-[15px] font-bold text-ink">프로모션 제안 노출</p>
-      <Chips items={['홈에 표시', '프로모션 화면에서만']} defaultIndex={1} />
+      <p className="text-[15px] font-bold text-ink">쿠폰 제안 노출</p>
+      <Chips items={['홈에 표시', '쿠폰 화면에서만']} defaultIndex={1} />
     </Screen>
   )
 }

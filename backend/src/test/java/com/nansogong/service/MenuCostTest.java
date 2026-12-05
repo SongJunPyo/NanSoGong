@@ -125,6 +125,7 @@ class MenuCostTest {
         assertThat(r.get(americanoId)).isEqualTo(menuCostService.getCost(memberId, storeId, americanoId, at));
         assertThat(r.get(newMenu).status()).isEqualTo(Status.NO_RECIPE);
         assertThat(menuCostService.getCosts(memberId, storeId, java.util.List.of(), null)).isEmpty();
+        assertThat(menuCostService.getCosts(memberId, storeId, null, null)).isEmpty();
     }
 
     @Test

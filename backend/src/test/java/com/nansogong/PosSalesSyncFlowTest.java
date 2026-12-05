@@ -31,7 +31,11 @@ import com.nansogong.repository.StoreRepository;
 import com.nansogong.service.InventoryDeductJob;
 import com.nansogong.service.InventoryDeductService;
 import com.nansogong.service.InventoryStockService;
+import com.nansogong.dto.PosPayment;
 import com.nansogong.service.PosOrderClient;
+import com.nansogong.service.PosPaymentClient;
+import com.nansogong.service.PosPaymentSyncService;
+import tools.jackson.databind.json.JsonMapper;
 import com.nansogong.service.SalesService;
 import com.nansogong.service.PosSalesSyncService;
 import org.junit.jupiter.api.Test;
@@ -80,6 +84,9 @@ class PosSalesSyncFlowTest {
     @Autowired RecipeItemRepository recipeItems;
     @Autowired PosMenuMappingRepository mappings;
     @MockitoBean PosOrderClient orders;
+    @MockitoBean PosPaymentClient paymentClient;
+    @Autowired PosPaymentSyncService paymentSync;
+    @Autowired JsonMapper json;
 
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
@@ -218,6 +225,104 @@ class PosSalesSyncFlowTest {
 
     private void clearCompleteThrough(Long integrationId) {
         jdbc.update("UPDATE integration SET sync_state = sync_state - 'order' WHERE integration_id = ?", integrationId);
+    }
+
+    @Test
+    void 주문_웹훅의_주문_하나를_저장하고_다시_받아도_중복되지_않으며_완료일은_바꾸지_않는다() {
+        Long storeId = store();
+        Integration integration = integrations.save(Integration.connect(storeId, IntegrationProvider.TOSS_PLACE, "48", "test/ref"));
+        String orderId = "O-" + UUID.randomUUID();
+        when(orders.fetchOne("48", orderId)).thenReturn(java.util.Optional.of(order(orderId)));
+        when(orders.fetchOne("48", "O-OPEN")).thenReturn(java.util.Optional.empty());   // 진행 중인 주문
+
+        sync.syncOrder(storeId, integration.getId(), orderId);
+        sync.syncOrder(storeId, integration.getId(), orderId);   // 토스가 다시 보냄
+        sync.syncOrder(storeId, integration.getId(), "O-OPEN");
+
+        assertThat(sales.findAll()).filteredOn(o -> o.getIntegrationId().equals(integration.getId())).hasSize(1);
+        assertThat(integrations.findById(integration.getId()).orElseThrow().salesCompleteThrough()).isEmpty();
+    }
+
+    @Test
+    void 저장한_완료_주문은_다음_수집에서_결제를_다시_확인한다() {
+        Long storeId = store();
+        Integration integration = integrations.save(Integration.connect(storeId, IntegrationProvider.TOSS_PLACE, "49", "test/ref"));
+        String orderId = "O-" + UUID.randomUUID();
+        when(orders.fetch(eq("49"), any(), any(), eq(null)))
+                .thenReturn(new PosOrderClient.Page(List.of(order(orderId)), List.of(), null));
+        when(paymentClient.fetchByOrder("49", orderId)).thenReturn(List.of(new PosPayment("P-" + orderId, orderId, "CARD",
+                "신한카드", new BigDecimal("4500"), Instant.now().minusSeconds(3000), "APPROVED", null)));
+
+        sync.sync(storeId, integration.getId());
+        clearCompleteThrough(integration.getId());
+        sync.sync(storeId, integration.getId());
+
+        verify(paymentClient, times(2)).fetchByOrder("49", orderId);
+        Map<String, Object> saved = jdbc.queryForMap(
+                "SELECT method, card_company, amount, status FROM sales_payment WHERE store_id = ? AND external_payment_id = ?",
+                storeId, "P-" + orderId);
+        assertThat(saved).containsEntry("method", "CARD").containsEntry("card_company", "신한카드").containsEntry("status", "APPROVED");
+        assertThat((BigDecimal) saved.get("amount")).isEqualByComparingTo("4500");
+
+        // 결제 취소 웹훅: 같은 행을 취소로 바꾼다. 토스 결제 시각에 시간대가 없으면 한국 시간으로 읽는다
+        paymentSync.saveFromEvent(integration.getId(), json.readTree(("{\"id\":\"P-%s\",\"orderId\":\"%s\",\"state\":\"CANCELLED\","
+                + "\"sourceType\":\"CARD\",\"amount\":4500,\"approvedAt\":\"2026-12-05T10:00:00\","
+                + "\"cancelledAt\":\"2026-12-05T11:00:00\"}").formatted(orderId, orderId)));
+
+        Map<String, Object> canceled = jdbc.queryForMap(
+                "SELECT status, canceled_at FROM sales_payment WHERE store_id = ? AND external_payment_id = ?",
+                storeId, "P-" + orderId);
+        assertThat(canceled).containsEntry("status", "CANCELED");
+        assertThat(((java.sql.Timestamp) canceled.get("canceled_at")).toInstant()).isEqualTo(Instant.parse("2026-12-05T02:00:00Z"));
+    }
+
+    @Test
+    void 결제_조회가_실패해도_판매_완료일을_기록하고_연속_실패면_그_수집의_호출을_멈춘다() {
+        Long storeId = store();
+        Integration integration = integrations.save(Integration.connect(storeId, IntegrationProvider.TOSS_PLACE, "50", "test/ref"));
+        List<PosOrder> first = java.util.stream.IntStream.range(0, 2)
+                .mapToObj(i -> order("O-" + UUID.randomUUID())).toList();
+        List<PosOrder> last = java.util.stream.IntStream.range(0, 2)
+                .mapToObj(i -> order("O-" + UUID.randomUUID())).toList();
+        when(orders.fetch(eq("50"), any(), any(), eq(null)))
+                .thenReturn(new PosOrderClient.Page(first, List.of(), "next"));
+        when(orders.fetch(eq("50"), any(), any(), eq("next")))
+                .thenReturn(new PosOrderClient.Page(last, List.of(), null));
+        when(paymentClient.fetchByOrder(eq("50"), any())).thenThrow(new IllegalStateException("unavailable"));
+
+        sync.sync(storeId, integration.getId());
+
+        assertThat(integrations.findById(integration.getId()).orElseThrow().salesCompleteThrough())
+                .contains(LocalDate.now(KST).minusDays(1));
+        assertThat(sales.findAll()).filteredOn(o -> o.getIntegrationId().equals(integration.getId())).hasSize(4);
+        verify(paymentClient, times(3)).fetchByOrder(eq("50"), any());
+    }
+
+    @Test
+    void 같은_금액으로_카드에서_현금으로_바뀌어도_재수집으로_바로잡는다() {
+        Long storeId = store();
+        Integration integration = integrations.save(Integration.connect(storeId, IntegrationProvider.TOSS_PLACE, "51", "test/ref"));
+        String orderId = "O-" + UUID.randomUUID();
+        when(orders.fetch(eq("51"), any(), any(), eq(null)))
+                .thenReturn(new PosOrderClient.Page(List.of(order(orderId)), List.of(), null));
+        Instant approved = Instant.now().minusSeconds(3000);
+        PosPayment card = new PosPayment("CARD-" + orderId, orderId, "CARD", null,
+                new BigDecimal("4500"), approved, "APPROVED", null);
+        PosPayment canceledCard = new PosPayment(card.externalPaymentId(), orderId, "CARD", null,
+                new BigDecimal("4500"), approved, "CANCELED", approved.plusSeconds(60));
+        PosPayment cash = new PosPayment("CASH-" + orderId, orderId, "CASH", null,
+                new BigDecimal("4500"), approved.plusSeconds(120), "APPROVED", null);
+        when(paymentClient.fetchByOrder("51", orderId)).thenReturn(List.of(card)).thenReturn(List.of(canceledCard, cash));
+
+        sync.sync(storeId, integration.getId());
+        clearCompleteThrough(integration.getId());
+        sync.sync(storeId, integration.getId());
+
+        verify(paymentClient, times(2)).fetchByOrder("51", orderId);
+        assertThat(jdbc.queryForList("SELECT status FROM sales_payment WHERE external_payment_id = ?", String.class,
+                card.externalPaymentId())).containsExactly("CANCELED");
+        assertThat(jdbc.queryForList("SELECT status FROM sales_payment WHERE external_payment_id = ?", String.class,
+                cash.externalPaymentId())).containsExactly("APPROVED");
     }
 
     private Long store() {

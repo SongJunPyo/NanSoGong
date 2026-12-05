@@ -1,11 +1,12 @@
 import { activeTabForPath } from '../../utils/navigation.js'
 
 export const AI_FEATURES = [
-  { id: 'ORDER', label: 'AI 발주 추천', description: '부족한 재고와 적정 발주량을 알려드려요', to: '/orders#order-recommendation', tab: '/inventory', also: ['/orders', '/receiving'], anchor: 'order-recommendation', guidance: '부족한 재고와 적정 발주량은 여기서 확인해 보세요. 추천 내용을 살펴보고 발주를 결정할 수 있어요.' },
-  { id: 'MENU', label: 'AI 메뉴 추천', description: '매장 재료와 매출 흐름에 맞는 메뉴를 추천해 드려요', to: '/menu/recommendations#ai-menu-recommendations', tab: '/menu', anchor: 'ai-menu-recommendations', guidance: '매장 재료와 매출 흐름을 바탕으로 메뉴를 추천받을 수 있어요. 받은 추천과 근거를 함께 확인해 보세요!' },
-  { id: 'SALES', label: 'AI 매출 진단', description: '매출 변화의 원인과 필요한 운영 제안을 확인해요', to: '/finance#ai-sales-analysis', tab: '/finance', also: ['/sales'], anchor: 'ai-sales-analysis', highlightOnOpen: true, guidance: '강조된 AI 매출 진단 버튼을 눌러 매출 변화의 원인을 확인해 보세요. 필요한 주제를 고르면 운영 제안도 받을 수 있어요.' },
-  { id: 'OPERATIONS', label: 'AI 운영 제안', description: '오늘 날씨와 주변 일정을 보며 운영을 준비해요', to: '/#ai-operations', tab: '/', also: ['/home/calm'], anchor: 'ai-operations', guidance: '오늘의 매장 현황과 날씨, 주변 행사 일정을 함께 확인해 보세요. 운영 준비에 필요한 정보를 모아뒀어요!' },
-  { id: 'BENEFITS', label: 'AI 혜택 추천', description: '매장 상황에 맞는 쿠폰·할인 혜택을 제안해 드려요', to: '/benefits#ai-benefit-recommendations', tab: '/benefits', also: ['/promotions', '/sales/promotions'], anchor: 'ai-benefit-recommendations', highlightOnOpen: true, guidance: '지금 매장에 어울리는 쿠폰·할인 혜택을 추천받을 수 있어요. 조건과 예산을 확인하며 한번 만들어 볼까요?' },
+  { id: 'ORDER', label: 'AI 발주 추천', description: '부족 재고와 적정 발주량 확인', to: '/orders/recommendation', tab: '/inventory', also: ['/orders', '/receiving'], anchor: 'order-recommendation', guidance: '부족한 재고와 적정 발주량은 여기서 확인해 보세요. 추천 내용을 살펴보고 발주를 결정할 수 있어요.' },
+  { id: 'MENU', label: 'AI 메뉴 추천', description: '재료·매출에 맞는 메뉴 추천', to: '/menu/recommendations#ai-menu-recommendations', tab: '/menu', anchor: 'ai-menu-recommendations', guidance: '매장 재료와 매출 흐름을 바탕으로 메뉴를 추천받을 수 있어요. 받은 추천과 근거를 함께 확인해 보세요!' },
+  { id: 'SALES', label: 'AI 매출 진단', description: '매출 원인 진단과 운영 제안', to: '/finance#ai-sales-analysis', tab: '/finance', also: ['/sales'], anchor: 'ai-sales-analysis', highlightOnOpen: true, guidance: '강조된 AI 매출 진단 버튼을 눌러 매출 변화의 원인을 확인해 보세요. 필요한 주제를 고르면 운영 제안도 받을 수 있어요.' },
+  { id: 'OPERATIONS', label: 'AI 운영 제안', description: '날씨·주변 일정으로 운영 준비', to: '/#ai-operations', tab: '/', also: ['/home/calm'], anchor: 'ai-operations', guidance: '오늘의 매장 현황과 날씨, 주변 행사 일정을 함께 확인해 보세요. 운영 준비에 필요한 정보를 모아뒀어요!' },
+  { id: 'BENEFITS', label: 'AI 쿠폰 추천', description: '매장에 맞는 쿠폰·할인 추천', to: '/benefits#ai-benefit-recommendations', tab: '/benefits', also: ['/promotions', '/sales/promotions'], anchor: 'ai-benefit-recommendations', highlightOnOpen: true, guidance: '지금 매장에 어울리는 쿠폰·할인을 추천받을 수 있어요. 조건과 예산을 확인하며 한번 만들어 볼까요?' },
+  { id: 'WEATHER', label: 'AI 날씨 분석', description: '매장 날씨와 수요 참고 확인', to: '/#ai-weather-analysis', tab: '/weather', anchor: 'ai-weather-analysis', guidance: '강조된 상단 날씨 버튼을 눌러 매장 예보와 날씨별 수요 참고를 확인해 보세요. 현재 예보와 시연 분석을 구분해 보여드려요.' },
 ]
 
 export const assistantFeature = (id) => AI_FEATURES.find((feature) => feature.id === id)

@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronRight, LoaderCircle, RefreshCw } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import { Skeleton } from '@/components/ui/loading'
 import { Sheet } from '@/components/ui/sheet'
 import HomeBriefingCard from './HomeBriefingCard'
+import HomeAiPreview from './HomeAiPreview'
+import { suggestionTypes } from '@/features/home/homeAnalysisModel'
 import { homeTimestamp } from '@/features/home/homeModel'
 import { formatCalendarDate } from '@/utils/format'
 
@@ -48,9 +50,8 @@ function ReceivingList({ page, pending, error, fetchedAt, onPage }) {
   </div>
 }
 
-/** 기존 카드 배치를 유지하며 재고와 미입고 발주의 현재 현황을 조회한다. */
-export default function HomeBriefing({ query, onInventoryPage, onReceivingPage }) {
-  const [refreshFeedback, setRefreshFeedback] = useState('')
+/** 처리할 일 최대 3개와 버튼으로 여는 AI 분석, 재고·미입고 전체 현황을 표시한다. */
+export default function HomeBriefing({ query, analysis, onInventoryPage, onReceivingPage }) {
   const [panel, setPanel] = useState(null)
   const data = query.isError ? null : query.data
   const inventory = data?.inventory.available ? data.inventory.data : null
@@ -59,50 +60,35 @@ export default function HomeBriefing({ query, onInventoryPage, onReceivingPage }
   const receiving = data?.receiving.available ? data.receiving.data : null
   const receivingError = query.error?.message ?? data?.receiving.error?.message
   const refreshing = query.isFetching
-  const failed = query.isError
-  const countLabel = inventory && receiving ? `할 일 ${inventory.totalElements + receiving.totalElements}건` : query.isPending ? '확인 중' : '일부 미확보'
+  const tasks = analysis?.section?.available ? analysis.section.data?.result?.tasks : null
+  const countLabel = tasks?.length ? `할 일 ${tasks.length}건` : inventory && receiving ? `할 일 ${inventory.totalElements + receiving.totalElements}건` : query.isPending ? '확인 중' : '일부 미확보'
   const closePanel = (open) => {
     if (open) return
     setPanel(null)
     onInventoryPage(0)
     onReceivingPage(0)
   }
-  const refresh = async () => {
-    if (refreshing) return
-    setRefreshFeedback('')
-    const current = await query.refetch()
-    const error = current.error
-    const inventoryOk = current.data?.inventory.available
-    setRefreshFeedback(error ? `새로고침하지 못했어요. ${error.message}`
-      : inventoryOk && current.data?.receiving.available ? '새로고침 완료 · 매장 현황을 불러왔어요.' : '새로고침 완료 · 일부 현황은 확인하지 못했어요.')
-  }
-  const refreshNotice = refreshing ? <p role="status" className="flex items-center gap-2 rounded-input bg-woori-tint p-3 text-caption font-medium text-woori-deep"><LoaderCircle size={17} aria-hidden="true" className="shrink-0 animate-spin" />매장 현황을 새로고침하고 있어요.</p>
-    : refreshFeedback && <p role={failed ? 'alert' : 'status'} className={`rounded-input p-3 text-caption ${failed ? 'bg-danger-bg text-danger' : 'bg-woori-tint text-woori-deep'}`}>{refreshFeedback}</p>
   const inventoryProps = { page: inventory, pending: inventoryPending, error: inventoryError, onPage: onInventoryPage }
 
-  return <section aria-labelledby="home-briefing-title" aria-busy={refreshing} className="flex min-w-0 flex-col gap-4 rounded-card border border-line bg-white p-4 md:h-full">
+  return <section aria-labelledby="home-briefing-title" aria-busy={refreshing} className="flex min-w-0 flex-col gap-4 rounded-card border border-line bg-white p-4 sm:p-5 md:h-full">
     <div className="flex items-start gap-2">
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
         <h2 id="home-briefing-title" className="text-h2 font-bold text-ink">우리 매장 현황</h2>
-        <span title="AI 브리핑 연결 준비 중" className="rounded-md bg-woori-tint px-2 py-1 text-[12px] font-bold text-woori-deep">AI 준비 중</span>
         <span className="num rounded-md bg-woori-tint px-2 py-1 text-[13px] leading-none font-bold text-woori-deep">{countLabel}</span>
       </div>
       <button type="button" onClick={() => setPanel('all')} className="-mt-1 -mr-2 ml-auto inline-flex min-h-11 shrink-0 items-center px-2 text-label font-bold text-woori-deep">전체 보기 ›</button>
     </div>
-    <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
-      <button type="button" disabled={refreshing} onClick={refresh} className="inline-flex min-h-11 items-center gap-1 text-caption font-bold text-woori-deep disabled:opacity-50"><RefreshCw size={14} aria-hidden="true" className={refreshing ? 'animate-spin' : ''} />{refreshing ? '새로고침 중' : '새로고침'}</button>
-    </div>
-    {refreshNotice}
-    <InventoryCards {...inventoryProps} compact onMore={() => setPanel('all')} />
-    <ul aria-label="추가로 확인할 일" className="flex flex-col divide-y divide-line rounded-card border border-line bg-white px-4">
-      <li><button type="button" onClick={() => setPanel('receiving')} disabled={!receiving} className="flex min-h-14 w-full items-center gap-2 text-left text-label disabled:opacity-60"><span className="min-w-0 flex-1 font-medium text-ink">미입고 발주 확인</span><span className="num shrink-0 font-bold text-woori-deep">{receiving ? `${receiving.totalElements}건` : query.isPending ? '확인 중' : '확인 불가'}</span><ChevronRight size={16} aria-hidden="true" className="shrink-0 text-woori-deep" /></button>{receivingError && <p role="alert" className="pb-3 text-caption text-danger">{receivingError}</p>}</li>
-      <li><div aria-disabled="true" className="flex min-h-14 items-center gap-2 text-label"><span className="min-w-0 flex-1 font-medium text-ink">프로모션 승인</span><span className="shrink-0 text-caption text-ink-sub">연결 준비 중</span></div></li>
-    </ul>
-    <p className="mt-auto text-[11px] text-ink-sub">재고 기록 기준 · 미입고 발주는 현재 기준이에요. AI 브리핑·운영 제안은 연결 준비 중이에요.</p>
-    <Sheet open={panel !== null} onOpenChange={closePanel} title={panel === 'receiving' ? '미입고 발주 확인' : '우리 매장 현황 전체 보기'} description="재고 기록과 현재 미입고 발주를 확인해요. 실제 도착 여부는 입고 시 확인해 주세요." footer={<button type="button" disabled={refreshing} onClick={refresh} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-input border border-woori-deep text-label font-bold text-woori-deep disabled:opacity-50"><RefreshCw size={16} aria-hidden="true" className={refreshing ? 'animate-spin' : ''} />{refreshing ? '새로고침 중' : '새로고침'}</button>}>
+    {analysis ? <HomeAiPreview analysis={analysis} suggestionTypes={suggestionTypes(data?.suggestions?.available ? data.suggestions.data : null)}>
+      <InventoryCards {...inventoryProps} compact onMore={() => setPanel('all')} />
+    </HomeAiPreview> : <InventoryCards {...inventoryProps} compact onMore={() => setPanel('all')} />}
+    <p className="mt-auto text-[11px] text-ink-sub">재고 기록 기준 · 미입고 발주는 현재 기준이에요. AI 운영 분석은 참고용이며 발주 · 쿠폰은 각 화면에서 확인한 뒤 결정해요.</p>
+    <Sheet open={panel !== null} onOpenChange={closePanel} title={panel === 'receiving' ? '미입고 발주 확인' : '우리 매장 현황 전체 보기'} description="재고 기록과 현재 미입고 발주를 확인해요. 실제 도착 여부는 입고 시 확인해 주세요.">
       <div className="flex flex-col gap-4 pb-4">
-        {refreshNotice}
-        {panel === 'all' && <InventoryCards {...inventoryProps} />}
+        {panel === 'all' && <>
+          <Link to="/suggestions" className="inline-flex min-h-11 items-center justify-between gap-2 text-label font-bold text-woori-deep">AI 운영 제안 전체 보기<ChevronRight size={16} aria-hidden="true" /></Link>
+          <InventoryCards {...inventoryProps} />
+          <div aria-disabled="true" className="flex min-h-14 items-center gap-2 text-label"><span className="min-w-0 flex-1 font-medium text-ink">쿠폰 승인</span><span className="shrink-0 text-caption text-ink-sub">연결 준비 중</span></div>
+        </>}
         <ReceivingList page={receiving} pending={query.isPending} error={receivingError} fetchedAt={data?.fetchedAt} onPage={onReceivingPage} />
       </div>
     </Sheet>

@@ -12,10 +12,10 @@ test('홈 최초 안내와 다른 화면 최초 진입의 접힘을 구분한다
   assert.equal(initialAssistantState({ pathname: '/finance', key: 'sales' }).isBubbleOpen, false)
 })
 
-test('다섯 기능 선택 → 목적지 안내 → 닫기: AI 실행 없이 정확한 탭과 영역으로 이동한다', () => {
+test('여섯 기능 선택 → 목적지 안내 → 닫기: AI 실행 없이 정확한 탭과 영역으로 이동한다', () => {
   assert.deepEqual(AI_FEATURES.map((feature) => feature.to), [
-    '/orders#order-recommendation', '/menu/recommendations#ai-menu-recommendations',
-    '/finance#ai-sales-analysis', '/#ai-operations', '/benefits#ai-benefit-recommendations',
+    '/orders/recommendation', '/menu/recommendations#ai-menu-recommendations',
+    '/finance#ai-sales-analysis', '/#ai-operations', '/benefits#ai-benefit-recommendations', '/#ai-weather-analysis',
   ])
   for (const feature of AI_FEATURES) {
     const selected = assistantReducer(home(), { type: 'SELECT', featureId: feature.id })
@@ -66,6 +66,7 @@ test('탭 별칭과 구체적인 혜택 경로를 우선하며 잘못된 기능 
     assert.equal(assistantFeatureForPath(path)?.id, id)
   }
   assert.equal(assistantFeatureForPath('/settings'), undefined)
+  assert.equal(assistantFeatureForPath('/weather')?.id, 'WEATHER')
   const state = home()
   assert.equal(assistantReducer(state, { type: 'SELECT', featureId: 'UNKNOWN' }), state)
 })
@@ -88,25 +89,21 @@ test('기기 설정은 새 저장소에서도 OFF를 유지하고 ON으로 바�
   assert.equal(first.getState().isAssistantEnabled, true)
   first.getState().setAssistantEnabled(false)
   const saved = JSON.parse(records.get('nansogong-ai-assistant'))
-  assert.deepEqual(saved.state, { isAssistantEnabled: false, assistantPosition: null })
+  assert.deepEqual(saved.state, { isAssistantEnabled: false })
   const second = createAiAssistantStore(storage)
   assert.equal(second.getState().isAssistantEnabled, false)
   second.getState().setAssistantEnabled(true)
   assert.equal(createAiAssistantStore(storage).getState().isAssistantEnabled, true)
 })
 
-test('옮긴 상대 위치는 화면 재진입에도 유지하며 손상된 저장 위치는 무시한다', () => {
-  const records = new Map()
+test('이전에 저장한 이동 위치를 버리고 도우미 표시 설정만 복원한다', () => {
+  const records = new Map([['nansogong-ai-assistant', JSON.stringify({ state: { isAssistantEnabled: false, assistantPosition: { x: 0.25, y: 0.75 } } })]])
   const storage = createJSONStorage(() => ({ getItem: (key) => records.get(key) ?? null, setItem: (key, value) => records.set(key, value) }))
-  const first = createAiAssistantStore(storage)
-  first.getState().setAssistantPosition({ x: 0.25, y: 0.75 })
-  assert.deepEqual(createAiAssistantStore(storage).getState().assistantPosition, { x: 0.25, y: 0.75 })
-  first.getState().setAssistantEnabled(false)
-  assert.deepEqual(first.getState().assistantPosition, { x: 0.25, y: 0.75 })
-  for (const invalid of [{ x: -1, y: 1 }, { x: 1, y: 2 }, { x: '0.5', y: 0 }, { x: null, y: 0 }]) {
-    records.set('nansogong-ai-assistant', JSON.stringify({ state: { assistantPosition: invalid } }))
-    assert.equal(createAiAssistantStore(storage).getState().assistantPosition, null)
-  }
+  const store = createAiAssistantStore(storage)
+  assert.equal(store.getState().isAssistantEnabled, false)
+  assert.equal(store.getState().assistantPosition, undefined)
+  store.getState().setAssistantEnabled(true)
+  assert.deepEqual(JSON.parse(records.get('nansogong-ai-assistant')).state, { isAssistantEnabled: true })
 })
 
 test('도우미의 매출 기능명과 경유 강조는 진단 명칭·실제 이동 의도를 따른다', () => {

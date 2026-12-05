@@ -33,7 +33,7 @@ public class Approval {
     @Column(nullable = false)
     private Long storeId;
 
-    @Column(nullable = false)
+    /** 직접 만든 쿠폰의 최종 확인은 AI 제안 없이 승인한다. */
     private Long suggestionId;
 
     @Column(name = "decided_by_member_id", nullable = false)

@@ -205,6 +205,19 @@ class InventoryStockOverviewFlowTest {
     }
 
     @Test
+    void 마지막_변동_시각은_지금까지의_가장_늦은_장부이고_실사_전_장부도_본다() throws Exception {
+        ledger(milkId, InventoryTransactionType.RECEIPT, "100", t0.plus(Duration.ofHours(3)));    // 더 이른 변동 → 마지막 아님
+        ledger(milkId, InventoryTransactionType.SALE, "-10", Instant.now().plus(Duration.ofDays(1)));   // 아직 오지 않은 시각 → 빠짐
+
+        String body = call(get(stocksUrl)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        assertThat(Instant.parse((String) field(body, milkId, "lastChangedAt"))).isEqualTo(t0.plus(Duration.ofHours(5)));
+        // 설탕은 마지막 기준점(실사 +2h)보다 앞선 판매(+1h)뿐이지만 그 판매가 마지막 변동이다
+        assertThat(Instant.parse((String) field(body, sugarId, "lastChangedAt"))).isEqualTo(t0.plus(Duration.ofHours(1)));
+        assertThat(field(body, cupId, "lastChangedAt")).isNull();
+    }
+
+    @Test
     void 다른_매장_품목은_섞이지_않는다() throws Exception {
         Long otherStoreId = storeRepository.save(Store.create(memberId, "%09d2".formatted(memberId), "다른카페", "테스트", LocalDate.of(2026, 1, 1))).getId();
         item(otherStoreId, "다른매장 우유", ItemUnit.ML);

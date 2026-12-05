@@ -1,6 +1,6 @@
 # DB 규칙
 
-PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추측하지 말고 [전체 표 구조](../pjt_source/store-agent-db.sql)를 봅니다. 33개 표의 현재 스키마입니다. 처음 27개 표는 `V202611241000__create_store_agent_schema.sql`, 그 뒤 변경은 이후 마이그레이션(`V202611261001` 사업자번호 UQ, `V202611262100` `ai_job`, `V202611271730` 제안 버전 UQ, `V202611302100` 비용 재시도·처리 이력 및 `expense_confirmation`, `V202611302200` 메뉴 카테고리 · 시즌 · 삭제 · 가격 기록, `V202611302300` 메뉴 설정, `V202612011150` 수요 예측 `data_as_of` · UQ, `V202612011700` 수요 예측 실행 확인 인덱스, `V202612011400` 그룹별 목표 원가율 · 메뉴 개선 추천 작업 종류, `V202612031150` 품목 부족 기준 설정 칸, `V202612031258` 재고 장부 매장 · 발생 시각 인덱스, `V202612041500` 연동 POS 플러그인 키, `V202612041510` 쿠폰 적용 예약 `coupon_apply_hold`)에 있습니다. 설명은 [표 설계 설명](../pjt_source/store-agent-db-desc.md)에 있습니다.
+PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추측하지 말고 [전체 표 구조](../pjt_source/store-agent-db.sql)를 봅니다. 34개 표의 현재 스키마입니다. 처음 27개 표는 `V202611241000__create_store_agent_schema.sql`, 그 뒤 변경은 이후 마이그레이션(`V202611261001` 사업자번호 UQ, `V202611262100` `ai_job`, `V202611271730` 제안 버전 UQ, `V202611302100` 비용 재시도·처리 이력 및 `expense_confirmation`, `V202611302200` 메뉴 카테고리 · 시즌 · 삭제 · 가격 기록, `V202611302300` 메뉴 설정, `V202612011150` 수요 예측 `data_as_of` · UQ, `V202612011700` 수요 예측 실행 확인 인덱스, `V202612011400` 그룹별 목표 원가율 · 메뉴 개선 추천 작업 종류, `V202612031150` 품목 부족 기준 설정 칸, `V202612031258` 재고 장부 매장 · 발생 시각 인덱스, `V202612041500` 연동 POS 플러그인 키, `V202612041510` 쿠폰 적용 예약 `coupon_apply_hold`, `V202612041700` 회원별 매출 AI 분석 설정 `agent_analysis_setting`, `V202612041800` 판매 항목 주문 유형 `sales_order_item.order_type`, `V202612041915` 재고 장부 품목 · 발생 시각 인덱스, `V202612042038` 쿠폰 관리 상태·변경 버전)에 있습니다. 설명은 [표 설계 설명](../pjt_source/store-agent-db-desc.md)에 있습니다.
 
 - 업무 규칙(차감 계산 · 결제 상태 전이 등)은 [도메인 규칙](domain.md)에 씁니다.
 - AI 작업 상태 저장 방식은 [AI 규칙](ai.md#상태-저장--재개)에 씁니다.
@@ -61,6 +61,10 @@ PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추�
 - `store.onboarding_status.storeBasics`는 매장 기본정보 저장 여부다. 다른 초기 설정 키는 보존한다.
 - `store.coupon_settings` 키: `goal`(코드) · `monthlyBudget`(원, 숫자) · `excludedMenuIds`(숫자 배열) · `excludedHours`(`[{start, end}]`, `"HH:mm"`) · `readjustLimit`(1 ~ 2). 구조와 검증은 쿠폰 쪽(`CouponSettingsService`)이 맡고, 매장 쪽은 원본만 읽고 쓴다 ([쿠폰](domain.md#쿠폰)).
 
+### 레시피 저장 버전 `recipe_version`
+
+- `recipe_version`은 메뉴 또는 옵션 레시피의 저장 한 번을 기록한다 (#414). `recipe_version_id` PK, `store_id` · `menu_id` FK, `saved_at` 필수, `suggestion_id` nullable FK다. 옵션을 빈 목록으로 저장해도 버전 행을 남긴다. 새 `recipe_item.recipe_version_id`는 해당 저장 버전 FK이며, 마이그레이션 전 레시피 행에는 값이 없다. 기존 `recipe_item.valid_from`/`valid_to`는 판매 시각별 적용 판단에 그대로 쓴다. `V202612041600__create_recipe_version.sql`에서 추가한다.
+
 ### 품목 · 연동
 
 - `item.unit` 값은 `G` · `ML` · `EA` 3개뿐이다.
@@ -100,6 +104,7 @@ POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통�
 | `amount` | `DECIMAL(19,2) NOT NULL` | 실제 결제된 줄 금액 |
 | `refunded_amount` | `DECIMAL(19,2) NOT NULL DEFAULT 0` | 항목 누적 환불액 |
 | `options` | `JSONB NOT NULL DEFAULT '[]'` | 옵션 배열 (아래) |
+| `order_type` | `VARCHAR(10)` NULL 가능, `CHECK (DINE_IN · TAKEOUT · DELIVERY · UNKNOWN)` | 이 줄의 주문 유형 (POS 가 줄마다 줄 때, 예: 토스 `diningOption`). NULL 이면 `sales_order.order_type` 을 따른다. 재고 차감이 매장 · 포장 전용 레시피 줄을 고를 때 쓴다 |
 | `deduct_status` | `VARCHAR(20) NOT NULL DEFAULT 'PENDING'` | 재고 차감 상태 (`PENDING` · `DONE` · `NEEDS_FIX` · `SKIPPED`) |
 | `processing_error` | `VARCHAR(255)` | `NEEDS_FIX` 사유 (메뉴 미연결 · 레시피 누락 등) |
 
@@ -149,6 +154,8 @@ POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통�
 - `suggestion.status` 에는 "생성 중" · "생성 실패" 코드가 없다. `payload` · `evidence` 는 NOT NULL이라 결과 전에는 행을 만들 수 없다. **생성 중 · 실패 상태는 `ai_job.status` 로 본다** ([AI 작업 기록](#ai-작업-기록-ai_job)). `PENDING`(검토 대기)을 "생성 중"으로 같이 쓰지 않는다. 쿠폰 제안의 보류(사전 점검 · 검증 실패)는 `NEEDS_FIX` 로 저장한다 — 결과가 있는 보류라 생성 실패와 다르고, 승인할 수 없다 (#151).
 - `execution.approval_id` 는 필수다. 생성 작업을 넣으려고 가짜 승인을 만들지 않는다.
 - `suggestion` · `execution` 에는 `lease_owner` · `lease_expires_at` 칸이 없다. 여러 워커 처리 · 장애 후 자동 인계를 만들 때만 따로 검토한다. 없는 칸을 있다고 가정하지 않는다. AI 작업 단위의 처리 기한은 `ai_job.expires_at` 이 맡는다 ([AI 작업 기록](#ai-작업-기록-ai_job)).
+- `approval.suggestion_id`는 사장님의 쿠폰 수정·취소 최종 확인에 한해 null이다. 이때 approved_scope에 operation(COUPON_REVISE·COUPON_CANCEL)·대상 쿠폰·확인 조건을 남기며 가짜 AI 제안을 만들지 않는다.
+- `coupon.creation_source`는 AI·OWNER, `management_status`는 ACTIVE·STOPPED·REPLACED다. parent_coupon_id·revision으로 변경 전 버전을 연결하며 stopped_at을 종료 시각으로 보존한다. parent_coupon_id는 유일하며 변경 체인을 분기시키지 않는다. request_fingerprint는 같은 수정 요청 본문의 SHA-256이다.
 - `approval` 은 결정마다 한 행이다 (보류 뒤 승인이면 두 행). 승인일 때만 `approved_scope` 에 그 버전의 `payload` 사본을 둔다. Java: `Approval` · `ApprovalDecision` (#226)
 - `execution` Java: `Execution` · `ExecutionOperation` · `ExecutionStatus` (`WAITING_AUTH` · `CHECKING` 포함). 쿠폰 POS 등록의 `idempotency_key` 는 `COUPON_CREATE:{업무 키}` 다 (승인한 업무당 하나, #226).
 - 쿠폰 POS 반영 실행 (#227 · #393): `PENDING` → 잡을 때 `RUNNING`(`executed_at`) → 보내기 직전 확인을 통과하면 `CHECKING`(플러그인 대기, `error_msg` 에 안내) → 플러그인이 받아 가면 `SUCCEEDED`(`external_ref` = `NSG-{couponId}` · `resolved_at`). 막히거나 기다리는 사이 운영 기간이 끝나면 `FAILED`(`error_msg` · `resolved_at`). 재시도는 같은 행을 `PENDING` 으로 되돌린다 (같은 키).

@@ -40,6 +40,21 @@ public class StoreService {
         }
     }
 
+    /**
+     * 이 매장의 사업자번호가 맞는지 (#353 토스 가맹점 주인 확인). 사업자번호는 가입 때 진위확인한 값이다.
+     * 사업자번호를 밖으로 내보내지 않으려고 비교 결과만 돌려준다
+     */
+    @Transactional(readOnly = true)
+    public boolean hasBizRegNo(Long storeId, String bizRegNo) {
+        return bizRegNo != null && storeRepository.findById(storeId).map(s -> bizRegNo.equals(s.getBizRegNo())).orElse(false);
+    }
+
+    /** 사업자번호로 매장 찾기 (#353 토스 앱 설치 웹훅의 자동 연결). 사업자번호는 매장 전체에서 UNIQUE 라 많아야 하나다 */
+    @Transactional(readOnly = true)
+    public Optional<Long> findStoreIdByBizRegNo(String bizRegNo) {
+        return storeRepository.findByBizRegNo(bizRegNo).map(Store::getId);
+    }
+
     @Transactional(readOnly = true)
     public Page<StoreResponse> listMine(Long memberId, Pageable pageable) {
         if (pageable.getSort().stream().anyMatch(order -> !SORT_FIELDS.contains(order.getProperty()))) {

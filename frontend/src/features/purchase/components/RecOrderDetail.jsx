@@ -21,8 +21,8 @@ export default function RecOrderDetail({ order }) {
       <EmptyState
         kind="no-results"
         title="발주를 찾을 수 없어요"
-        description="이미 정리됐거나 주소가 바뀌었어요. 발주 목록에서 다시 열어 주세요."
-        action={<Button to="/orders">발주 목록 보기</Button>}
+        description="이미 정리됐거나 주소가 바뀌었어요. 발주 현황에서 다시 열어 주세요."
+        action={<Button to="/orders">발주 현황 보기</Button>}
       />
     )
   }
@@ -51,7 +51,7 @@ export default function RecOrderDetail({ order }) {
           <P tone="mute" small>
             거래처에 주문을 보냈어요. 재고 화면에 '입고 예정'으로 보이고, 도착하면 입고 확인에서 받은 수량을 확인해요.
           </P>
-          <Button variant="outline" to="/receiving">
+          <Button variant="outline" to={`/receiving?order=${order.id}`}>
             입고 확인하기
           </Button>
         </>
@@ -77,7 +77,7 @@ export default function RecOrderDetail({ order }) {
       )}
 
       <Button variant="secondary" to="/orders">
-        발주 목록으로
+        발주 현황으로
       </Button>
     </>
   )

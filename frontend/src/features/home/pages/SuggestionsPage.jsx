@@ -1,99 +1,67 @@
 import { useState } from 'react'
-import { RotateCw } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { ChevronRight } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
-import { Button, Card, Eyebrow, H1, H2, KV, P } from '@/components/common/ui'
-import AiAnalysis from '@/components/common/AiAnalysis'
-import { useWeatherNow } from '@/features/weather/queries'
-import { weatherSummary } from '@/utils/weather'
+import { Skeleton } from '@/components/ui/loading'
+import HomeAiAnalysis from '@/components/home/HomeAiAnalysis'
+import { HomePagination } from '@/components/home/HomeBriefing'
+import { useHomeAnalysis, useHomeBriefing, useHomeScope, useHomeSuggestions } from '@/features/home/queries'
+import { SUGGESTION_TYPE_LABEL, labelOf, statusText, suggestionLink, suggestionTypes } from '@/features/home/homeAnalysisModel'
 
-// 이 화면을 이미 분석했으면 다시 들어와도(제안 상세에서 돌아올 때) 분석 과정을 또 보여 주지 않는다. 새로고침하면 다시
-let analyzedOnce = false
+// 홈 카드와 같은 조건이라 같은 브리핑 캐시를 쓴다 (AI 분석은 브리핑의 aiAnalysis)
+const BRIEFING_PARAMS = { inventoryPage: 0, inventorySize: 5, receivingPage: 0, receivingSize: 5 }
 
 /**
- * 13 AI 운영 제안 전체보기 (UF-06)
- *   ① 'AI가 운영 제안을 만들고 있어요' 4단계 분석 (판매 · 재고 → 날씨 → 프로모션 · 메뉴 기회 → 제안 정리) → ② 제안 3개
- * TODO API 가 생기면 제안 목록과 분석 단계 상태를 서버에서 받는다. 지금은 목업 제안 3개 (날씨만 백엔드 날씨 API)
+ * 13 AI 운영 제안 전체보기 (UF-06, #368)
+ *   ① 홈 AI 운영 분석 전체 (요약 · 처리할 일 · 제안 충돌 · 부족한 자료, 브리핑 aiAnalysis)
+ *   ② 결정 대기 발주 · 쿠폰 · 메뉴 제안 목록 (GET …/agent/suggestions). 각 제안 화면으로 이동만 하고 실행하지 않는다
+ * 회원 · 세션 · 매장이 바뀌면 처음부터 다시 그린다 (이전 매장 결과를 섞지 않는다)
  */
 export default function SuggestionsPage() {
-  const weather = useWeatherNow()
-  const { w } = weather
-  const [analyzing, setAnalyzing] = useState(!analyzedOnce)
+  const scope = useHomeScope()
+  return <SuggestionsContent key={`${scope.memberId}:${scope.sessionEpoch}:${scope.storeId}`} scope={scope} />
+}
 
-  const steps = [
-    { label: '판매 · 재고 확인', detail: 'POS 판매 11.5–11.18 · 우유 1L 4개 남음 · 하루 3.4개 사용' },
-    { label: '날씨 예보 확인', detail: w ? weatherSummary(w) : weather.isError ? '날씨를 불러오지 못해 판매 자료로만 제안해요' : '기상청 예보를 불러오고 있어요' },
-    { label: '프로모션 · 메뉴 기회 찾기', detail: '평일 14–17시 주문 −25% · 달고나 라떼 검색량 +38%' },
-    { label: '운영 제안 정리', detail: '제안 3개 · 실행 전 승인 필요' },
-  ]
+function SuggestionsContent({ scope }) {
+  const briefing = useHomeBriefing(BRIEFING_PARAMS)
+  // 결과를 조회하고, 결과가 없으면 '분석 시작' 버튼을 보여 준다.
+  const analysis = useHomeAnalysis(briefing)
+  const [page, setPage] = useState(0)
+  const suggestions = useHomeSuggestions(page)
+  const canRead = Boolean(scope.memberId && scope.storeId)
 
-  if (analyzing)
-    return (
-      <Screen title="AI 운영 제안">
-        <AiAnalysis
-          title="AI가 운영 제안을 만들고 있어요"
-          state="solving"
-          steps={steps}
-          tick={650}
-          onDone={() => { analyzedOnce = true; setAnalyzing(false) }}
-        />
-      </Screen>
-    )
+  return <Screen title="AI 운영 제안">
+    {!canRead ? <p className="rounded-card border border-line p-5 text-label text-ink-sub">{scope.memberId ? '매장을 먼저 선택해 주세요.' : '로그인 후 확인할 수 있어요.'}</p>
+      : <div className="flex flex-col gap-5">
+        <HomeAiAnalysis analysis={analysis} suggestionTypes={suggestionTypes(suggestions.data, briefing.data?.suggestions?.available ? briefing.data.suggestions.data : null)} />
+        <section aria-labelledby="pending-suggestions-title" className="flex flex-col gap-3">
+          <h2 id="pending-suggestions-title" className="text-label font-bold text-ink">결정을 기다리는 제안{suggestions.data && ` ${suggestions.data.totalElements}건`}</h2>
+          <p className="text-caption text-ink-sub">발주 · 쿠폰 · 메뉴 제안은 각 화면에서 내용을 확인한 뒤 승인해요. 이 화면에서 실행하지 않아요.</p>
+          {suggestions.isPending ? <div role="status" aria-label="제안 목록을 불러오는 중이에요"><Skeleton className="h-20 w-full" /></div>
+            : suggestions.isError ? <div role="alert" className="flex flex-wrap items-center gap-2 text-caption text-danger"><span>{suggestions.error.message}</span><button type="button" onClick={() => suggestions.refetch()} className="min-h-11 font-bold text-woori-deep">다시 불러오기</button></div>
+              : <>
+                {!suggestions.data.content.length && <p className="rounded-input bg-surface-muted p-4 text-label text-ink-sub">결정을 기다리는 제안이 없어요.</p>}
+                <ul aria-label="결정을 기다리는 제안" className="flex flex-col gap-2">
+                  {suggestions.data.content.map((s) => <li key={s.suggestionId}><SuggestionRow suggestion={s} /></li>)}
+                </ul>
+                <HomePagination label="제안" page={suggestions.data} onPage={setPage} />
+              </>}
+        </section>
+      </div>}
+  </Screen>
+}
 
-  return (
-    <Screen title="AI 운영 제안">
-      <Eyebrow>오늘의 제안 3개 · 실행 전 승인 필요</Eyebrow>
-      <H1>지금 챙기면 좋은 일부터</H1>
-      <P>매장 판매·재고·날씨 기록을 바탕으로 제안해요.</P>
-
-      <Card>
-        <Eyebrow>01 재고 부족 예상</Eyebrow>
-        <H2>우유 12개를 발주할까요?</H2>
-        <KV label="현재 추정 재고" value="우유 1L × 4개" />
-        <KV label="최근 7일 하루 평균 사용" value="3.4개" />
-        <KV label="내일 비 예보 반영" value="사용량 18% ↑" tone="deep" />
-        <KV label="예상 소진" value="내일 오전" />
-        <Eyebrow>추천 이유</Eyebrow>
-        <P tone="ink">
-          배송에 하루가 걸려요. 비 오는 날엔 라떼 주문이 늘어서 오늘 발주해야 주말까지 우유를 확보할 수 있어요.
-        </P>
-        <KV label="추천 발주 예상 비용" value="33,600원" />
-        <Button to="/orders/recommendation">수량 확인 후 발주 승인</Button>
-      </Card>
-
-      <Card>
-        <Eyebrow>02 오후 방문 늘리기</Eyebrow>
-        <H2>{'비 오는 오후, 라떼 세트\n프로모션 어때요?'}</H2>
-        <P>최근 2주 평일 14–17시 주문이 하루 9건으로, 직전 2주보다 25% 줄었어요.</P>
-        <Button variant="outline" to="/promotions">
-          프로모션 추천 보기
-        </Button>
-      </Card>
-
-      <Card>
-        <Eyebrow>03 메뉴 아이디어</Eyebrow>
-        <H2>겨울 시즌 신메뉴 후보가 있어요</H2>
-        <P>‘달고나 라떼’ 검색량이 4주 동안 38% 늘었어요.</P>
-        <div>
-          <Button variant="text" to="/menu/recommendations">
-            메뉴 추천 보기 ›
-          </Button>
-        </div>
-      </Card>
-
-      <Card tone="line">
-        <H2>분석에 활용한 정보·출처</H2>
-        <KV label="POS 판매 내역" value="11.5–11.18" />
-        <KV label="기상청 단기예보" value="11.19 05시 발표" />
-        <KV label="재고 실사" value="11.15" />
-        <KV label="네이버 검색량" value="10.22–11.18" />
-        <KV label="최근 수정 이력" value="우유 수량 −2 (11.12)" />
-      </Card>
-
-      <div className="flex justify-end">
-        <button type="button" onClick={() => setAnalyzing(true)} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-label font-medium text-ink-sub hover:text-ink focus-visible:outline-2 focus-visible:outline-woori-blue">
-          <RotateCw size={15} aria-hidden="true" />다시 분석
-        </button>
-      </div>
-    </Screen>
-  )
+function SuggestionRow({ suggestion }) {
+  const to = suggestionLink(suggestion.suggestionType, suggestion.suggestionId)
+  const body = <span className="min-w-0 flex-1">
+    <span className="flex flex-wrap items-center gap-1.5 text-[11px]">
+      <span className="font-bold text-woori-deep">{labelOf(SUGGESTION_TYPE_LABEL, suggestion.suggestionType)}</span>
+      <span className="text-ink-sub">· {statusText(suggestion.status)}</span>
+    </span>
+    <span className="mt-1 block text-label font-bold text-ink">{suggestion.title}</span>
+    {suggestion.summary && <span className="block text-caption text-ink-sub">{suggestion.summary}</span>}
+  </span>
+  return to
+    ? <Link to={to} className="flex min-h-14 items-center gap-2 rounded-input border border-line px-3 py-2 hover:bg-woori-tint">{body}<ChevronRight size={16} aria-hidden="true" className="shrink-0 text-woori-deep" /></Link>
+    : <div className="flex rounded-input border border-line px-3 py-2">{body}</div>
 }

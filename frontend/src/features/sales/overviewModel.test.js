@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { overviewAnalysisPeriod, overviewChartOptions, overviewComparison, overviewComparisonLabel, overviewPeakIndex, overviewRange, overviewRangeError, overviewShift, overviewTrendParams, overviewChangeText, selectOverviewDate } from './overviewModel.js'
+import { overviewAnalysisPeriod, overviewChartOptions, overviewComparison, overviewComparisonCaption, overviewComparisonLabel, overviewPeakIndex, overviewRange, overviewRangeError, overviewShift, overviewTrendParams, overviewChangeText, selectOverviewDate } from './overviewModel.js'
 
 const today = '2026-12-03'
 
@@ -37,6 +37,19 @@ test('달력의 연속 두 클릭으로 범위를 완성하고 역순·동일 �
   assert.deepEqual(selectOverviewDate(first, '2026-11-27'), { from: '2026-11-27', to: '2026-11-29', next: 'from' })
   assert.deepEqual(selectOverviewDate(first, '2026-11-29'), { from: '2026-11-29', to: '2026-11-29', next: 'from' })
   assert.equal(selectOverviewDate(selectOverviewDate(first, today), '2026-12-01').next, 'to')
+})
+
+test('일간 이동과 달력 하루 직접 지정은 지난주 같은 요일·비교 날짜·AI 진단 기준을 통일한다', () => {
+  const range = { from: '2026-12-02', to: '2026-12-02' }
+  for (const mode of ['DAY', 'CUSTOM']) {
+    assert.deepEqual(overviewComparison(range, mode), { from: '2026-11-25', to: '2026-11-25' })
+    assert.equal(overviewComparisonCaption(range, mode), '지난주 같은 요일(11.25)')
+    assert.equal(overviewComparisonLabel(range, mode, today), '지난주 수요일')
+    assert.equal(overviewAnalysisPeriod(range, mode, today).compareFrom, '2026-11-25')
+  }
+  assert.deepEqual(overviewComparison({ from: '2027-01-03', to: '2027-01-03' }, 'CUSTOM'), { from: '2026-12-27', to: '2026-12-27' })
+  assert.deepEqual(overviewComparison({ from: '2026-12-01', to: '2026-12-02' }, 'CUSTOM'), { from: '2026-11-29', to: '2026-11-30' })
+  assert.match(overviewComparisonCaption({ from: '2026-12-01', to: '2026-12-07' }, 'WEEK'), /지난주 같은 기간\(11\.24 – 11\.30\)/)
 })
 
 test('연간 366일은 허용하고 367일·미래·역순 기간은 거절한다', () => {

@@ -88,17 +88,25 @@ class PurchaseContext(CamelModel):
     base_date: CalendarDate
     supplier: PurchaseSupplier
     items: list[PurchaseContextItem] = Field(min_length=1)
+    # 사장님이 대안 탐색에 쓰기로 표시한 쇼핑몰 (#422, 작업 거래처는 빠진다). 🚨 Spring 이 아직 주지 않아
+    # 없으면 빈 목록 = 지정 쇼핑몰 없음. 계약 예시는 Spring 구현과 함께 고친다 (계약 README 미정)
+    alternative_suppliers: list[PurchaseSupplier] = []
 
 
 # ---------- Python → Spring: 상품 확인 (응답은 실행기 결과 모양) ----------
 
+# 조회할 거래처 (#422). 없으면 작업의 거래처를 조회한다. None 이면 칸을 보내지 않아 지금 Spring 과 같은 모양이다
+LookupSupplierId = int | None
+
 
 class ProductLookupRequest(CamelModel):
+    supplier_id: LookupSupplierId = Field(default=None, gt=0, exclude_if=lambda v: v is None)
     type: Literal[CommandType.LOOKUP_PRODUCT] = CommandType.LOOKUP_PRODUCT
     payload: LookupProductPayload
 
 
 class ProductSearchRequest(CamelModel):
+    supplier_id: LookupSupplierId = Field(default=None, gt=0, exclude_if=lambda v: v is None)
     type: Literal[CommandType.SEARCH_PRODUCTS] = CommandType.SEARCH_PRODUCTS
     payload: SearchProductsPayload
 
@@ -139,7 +147,7 @@ class PlanItem(CamelModel):
     product_ref: str = Field(min_length=1)      # 조회 결과의 productId
     product_name: str = Field(min_length=1)
     # 상품에 옵션이 없으면 None (연동 거래처 상품은 options: []). 있으면 그중 하나 (Spring PRODUCT_MISMATCH 와 같은 기준)
-    # 🚨 실행기 PLACE_ORDER(OrderLine)는 아직 옵션을 꼭 받는다. 브라우저 거래처의 옵션 없는 상품 주문은 발주 실행(P5)에서 정한다
+    # 🚨 실행기 CREATE_CHECKOUT(CheckoutLine)는 아직 옵션을 꼭 받는다. 브라우저 거래처의 옵션 없는 상품 주문은 발주 실행(P5)에서 정한다
     option_id: str | None = Field(default=..., min_length=1)
     seller_name: SellerName
     qty: int = Field(ge=1, strict=True)         # 그 상품 개수. 짐작하지 않도록 정수만 받는다

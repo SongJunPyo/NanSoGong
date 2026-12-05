@@ -16,8 +16,12 @@
 Spring 검증에서 아는 것(지정 상품이 가격 기준 초과 · 도착 늦음). 뒤쪽은 revise 가 검증 결과를 보고 대안 찾기로 보낸다.
 - 검증에서 대안 줄이 떨어지면(가격 · 도착 · 대체 조건) 조회해 둔 다음 후보로 바꾼다. 그 밖의 검증 실패는 고치지 않고 실패로 끝낸다.
   검증은 MAX_VALIDATIONS 번까지만 부른다.
-- 대안은 사유가 확인된 품목만, 같은 거래처(쇼핑몰) 안에서 찾는다. 로그인 필요 · 조회 오류는 품절이 아니다.
+- 대안은 사유가 확인된 품목만 찾는다. 로그인 필요 · 조회 오류는 품절이 아니다.
   대안을 찾지 않고 작업을 멈춘다 (docs/rules/domain.md 발주 · 구매 3).
+- 대안은 주 거래처(이 작업의 거래처) 안에서 먼저 찾는다. 쓸 수 있는 대안이 없을 때만 사장님이 지정한 쇼핑몰
+  (맥락 alternativeSuppliers, 품목당 MAX_ALTERNATIVE_SUPPLIERS 곳까지)을 모두 찾아 총비용이 가장 싼 것을 고른다 (#422).
+  다른 쇼핑몰에서 고른 품목은 이 작업의 계획에 넣지 않고 handoffs 에 남긴다 (한 제안 = 한 거래처).
+  🚨 handoffs 를 Spring 에 넘기는 방법은 #422 에서 정한다. 그 전까지는 근거(evidence.checks)에만 남는다.
 - 후보 고르기만 선택기(LLM)가 한다: 검색 결과의 상품명을 보고 이 품목으로 쓸 수 있는 상품을 고른다. 가격 · 판매자는 보여 주지 않는다.
   선택기 답은 믿지 않는다: 검색 결과에 없는 번호 · 품절 · 지정 상품은 버리고, 조회는 품목당 MAX_CANDIDATE_LOOKUPS 번까지만 한다.
 - 싼 것 고르기는 코드가 한다: 다시 조회한 후보 중 쓸 수 있는 것(필요일 · 최대 가격 안)에서 배송비를 포함한 총비용이 가장 싼 것.
@@ -71,8 +75,9 @@ from app.tracing import TRACE_ID_KEY
 logger = logging.getLogger(__name__)
 
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "purchase-suggest/1"
-MAX_CANDIDATE_LOOKUPS = 3                       # 품목 하나의 대안 후보를 다시 조회하는 횟수 한도
+GRAPH_VERSION = "purchase-suggest/2"            # 2: 지정 쇼핑몰 대안 (#422)
+MAX_CANDIDATE_LOOKUPS = 3                       # 품목 하나의 대안 후보를 다시 조회하는 횟수 한도 (거래처마다)
+MAX_ALTERNATIVE_SUPPLIERS = 3                   # 품목 하나의 대안을 찾는 지정 쇼핑몰 수 한도 (쇼핑몰마다 검색 · 선택기 1번 · 조회 최대 3번)
 MAX_KEYWORD_LENGTH = 100                        # 실행기 SEARCH_PRODUCTS 검색어 길이 한도 (SearchProductsPayload)
 MAX_CANDIDATES_SHOWN = 20                       # 품목 하나의 검색 결과 중 선택기(LLM)에 보여 주는 후보 수 한도
 MAX_PROMPT_TEXT = 200                           # 프롬프트에 넣는 글 한 칸의 글자 수 한도 (쇼핑몰 상품명은 규격이 끝에 오는 일이 많아 넉넉히 둔다)
@@ -161,8 +166,11 @@ class PurchaseState(TypedDict, total=False):
     checks: list[dict[str, Any]]                # 필요량이 있는 품목마다 { itemId, productRef, outcome, planned }. 확인한 순서
     lines: list[dict[str, Any]]                 # 계획에 넣을 줄 (PlanItem JSON)
     # 지금 대안을 찾는 품목 (없으면 None):
-    # { itemId, reason, designatedRef, stage: SEARCH · PICK · LOOKUP, found: [CandidateView], candidates: [productId], lines: [PlanItem] }
+    # { itemId, reason, designatedRef, stage: SEARCH · PICK · LOOKUP, found: [CandidateView], candidates: [productId], lines: [PlanItem],
+    #   supplierId: 지금 찾는 지정 쇼핑몰 (주 거래처면 None), malls: 아직 찾지 않은 지정 쇼핑몰, mallLines: [{ supplierId, line }] }
     alt: dict[str, Any] | None
+    # 지정 쇼핑몰에서 고른 품목 (이 작업의 계획에는 넣지 않는다): [{ itemId, supplierId, reason, designatedRef, line: PlanItem }]
+    handoffs: list[dict[str, Any]]
     queue: list[dict[str, Any]]                 # 검증에서 떨어져 대안을 찾아야 하는 품목들 (alt 와 같은 모양, 차례로 alt 가 된다)
     spares: dict[str, list[dict[str, Any]]]     # 품목 번호(글자) → 조회해 두고 쓰지 않은 대안 줄 (총비용이 싼 순서)
     plan: dict[str, Any]                        # 검증에 보낼 계획 (계획에 넣을 줄이 있을 때만)
@@ -204,6 +212,15 @@ def needed_items(context: PurchaseContext) -> list[PurchaseContextItem]:
     return [item for item in context.items if item.need_qty is not None and item.need_qty > 0]
 
 
+def alternative_mall_ids(context: PurchaseContext) -> list[int]:
+    """대안을 찾을 지정 쇼핑몰 (맥락 순서, MAX_ALTERNATIVE_SUPPLIERS 곳까지). 작업 거래처 자신 · 같은 쇼핑몰 두 번은 건너뛴다."""
+    ids = [context.supplier.supplier_id]
+    for mall in context.alternative_suppliers:
+        if mall.supplier_id not in ids:
+            ids.append(mall.supplier_id)
+    return ids[1:MAX_ALTERNATIVE_SUPPLIERS + 1]
+
+
 def search_keyword(item: PurchaseContextItem) -> str:
     """구매 설정의 검색어, 비어 있으면 품목명 (계약 흐름 2). 둘 다 비면 빈 문자열 (검색하지 않는다)."""
     configured = (item.purchase_config.search_keyword if item.purchase_config else None) or ""
@@ -215,7 +232,12 @@ def by_total_cost(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     수량은 이미 상품 포장을 관리 단위로 바꿔 올림한 값이다 (docs/rules/domain.md 발주 · 구매 4: 배송비를 포함한 총비용으로 비교).
     """
-    return sorted(lines, key=lambda line: line["qty"] * line["unitPrice"] + line["shippingFee"])
+    return sorted(lines, key=total_cost)
+
+
+def total_cost(line: dict[str, Any]) -> Decimal:
+    """줄 하나로 필요량을 채우는 총비용 = 수량 × 가격 + 배송비."""
+    return line["qty"] * line["unitPrice"] + line["shippingFee"]
 
 
 def fits_item(item: PurchaseContextItem, line: PlanItem) -> bool:
@@ -294,6 +316,7 @@ def build_summary(context: PurchaseContext, checks: list[dict[str, Any]]) -> str
     요약 한도(SUMMARY_MAX)를 넘으면 뒤쪽 품목을 '외 N개'로 줄인다. 품목마다의 결과는 줄이지 않고 evidence.checks 에 다 남는다.
     """
     names = {item.item_id: shorten(item.name, SUMMARY_NAME_MAX) for item in context.items}
+    malls = {mall.supplier_id: shorten(mall.name, SUMMARY_NAME_MAX) for mall in context.alternative_suppliers}
     replaced, missing = [], []
     for check in checks:
         outcome = CheckOutcome(check["outcome"])
@@ -302,6 +325,8 @@ def build_summary(context: PurchaseContext, checks: list[dict[str, Any]]) -> str
         text = REASON_TEXT[outcome]
         if check["planned"]:
             replaced.append(f"{names[check['itemId']]} ({text})")
+        elif check.get("alternativeSupplierId"):    # 지정 쇼핑몰에서 대안을 찾아 이 발주에서는 뺐다 (#422)
+            missing.append(f"{names[check['itemId']]} ({text}, {malls[check['alternativeSupplierId']]}에 대안 있음)")
         elif check.get("rejectedCode"):         # 대안을 찾았지만 Spring 검증에서 떨어졌다 ("대안 없음"과 구분한다)
             missing.append(f"{names[check['itemId']]} ({text}, 찾은 대안이 조건에 맞지 않음)")
         else:
@@ -400,21 +425,51 @@ def build_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpoi
         return {"outcome": PurchaseOutcome.LOOKUP_STOPPED.value, "stop_reason": result.error_code.value}
 
     def finish_alt(state: PurchaseState, alt: dict[str, Any]) -> dict:
-        """대안 찾기를 끝낸다: 쓸 수 있는 후보가 있으면 가장 싼 것을 계획에 넣고, 없으면 품목을 뺀다.
+        """지금 거래처에서 대안 찾기를 끝낸다.
 
-        쓰지 않은 후보는 버리지 않고 남겨 둔다 (검증에서 이 대안이 떨어지면 다시 조회하지 않고 다음 후보를 쓴다).
-        검증에서 떨어져 기다리는 품목(queue)이 있으면 다음 품목의 대안 찾기를 시작한다.
+        - 주 거래처: 쓸 수 있는 후보가 있으면 가장 싼 것을 계획에 넣는다 (주 거래처 우선). 없으면 지정 쇼핑몰을 찾기 시작한다
+        - 지정 쇼핑몰: 그 쇼핑몰의 후보를 모아 두고 다음 쇼핑몰로. 다 찾았으면 모든 쇼핑몰 후보 중 가장 싼 것을 handoffs 에 남긴다
+        - 어디에도 없으면 품목을 뺀다
+        주 거래처에서 쓰지 않은 후보는 남겨 둔다 (검증에서 이 대안이 떨어지면 다시 조회하지 않고 다음 후보를 쓴다).
         """
-        best, *spare = by_total_cost(alt["lines"]) or [None]
-        check = _check(alt["itemId"], alt["designatedRef"], CheckOutcome(alt["reason"]), planned=best is not None)
-        queue = state["queue"]
-        return {
-            "checks": _put_check(state["checks"], check),
-            "lines": [*state["lines"], best] if best else state["lines"],
-            "spares": state["spares"] | {str(alt["itemId"]): spare},
-            "alt": queue[0] if queue else None,
-            "queue": queue[1:],
+        if alt.get("supplierId") is None:
+            if alt["lines"]:
+                best, *spare = by_total_cost(alt["lines"])
+                return _end_alt(state, alt, planned=True) | {
+                    "lines": [*state["lines"], best],
+                    "spares": state["spares"] | {str(alt["itemId"]): spare},
+                }
+            malls = alternative_mall_ids(PurchaseContext.model_validate(state["context"]))
+        else:
+            found = [{"supplierId": alt["supplierId"], "line": line} for line in alt["lines"]]
+            alt = alt | {"mallLines": [*alt.get("mallLines", []), *found]}
+            malls = alt.get("malls", [])
+        if malls:                               # 다음 지정 쇼핑몰에서 같은 단계(검색 → 고르기 → 조회)를 다시 한다
+            return {"alt": _new_alt(alt["itemId"], CheckOutcome(alt["reason"]), alt["designatedRef"]) | {
+                "supplierId": malls[0], "malls": malls[1:], "mallLines": alt.get("mallLines", []),
+                "rejectedCode": alt.get("rejectedCode"),
+            }}
+        mall_lines = alt.get("mallLines", [])
+        if not mall_lines:
+            return _end_alt(state, alt, planned=False)
+        best = min(mall_lines, key=lambda found: total_cost(found["line"]))     # 같으면 앞 쇼핑몰 · 선택기가 앞에 둔 것
+        handoff = {
+            "itemId": alt["itemId"], "supplierId": best["supplierId"],
+            "reason": alt["reason"], "designatedRef": alt["designatedRef"], "line": best["line"],
         }
+        return _end_alt(state, alt, planned=False, mall_id=best["supplierId"]) | {
+            "handoffs": [*state.get("handoffs", []), handoff],
+        }
+
+    def _end_alt(state: PurchaseState, alt: dict[str, Any], planned: bool, mall_id: int | None = None) -> dict:
+        """이 품목의 대안 찾기를 끝낸다: 확인 결과를 남기고, 검증에서 떨어져 기다리는 품목(queue)이 있으면 다음 대안 찾기를 시작한다."""
+        check = _check(alt["itemId"], alt["designatedRef"], CheckOutcome(alt["reason"]), planned=planned)
+        if mall_id is not None:
+            check["alternativeSupplierId"] = mall_id
+        elif alt.get("rejectedCode"):           # 주 거래처 대안이 검증에서 떨어지고 지정 쇼핑몰에도 없었다
+            check["rejectedCode"] = alt["rejectedCode"]
+        queue = state["queue"]
+        return {"checks": _put_check(state["checks"], check), "alt": queue[0] if queue else None, "queue": queue[1:]}
 
     # ---------- 노드 ----------
 
@@ -422,7 +477,7 @@ def build_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpoi
         context = spring.get_purchase_context(state["job_id"])
         return {
             "context": context.model_dump(mode="json"),
-            "checks": [], "lines": [], "alt": None, "queue": [], "spares": {}, "validations": 0,
+            "checks": [], "lines": [], "alt": None, "queue": [], "spares": {}, "handoffs": [], "validations": 0,
         }
 
     def check_item(state: PurchaseState) -> dict:
@@ -445,18 +500,25 @@ def build_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpoi
         return {"checks": [*state["checks"], _check(item.item_id, ref, outcome, planned=line is not None)], "lines": lines}
 
     def search_alternative(state: PurchaseState) -> dict:
-        """같은 거래처 안에서 검색한다. 재고가 있고, 지정 상품 · 이미 계획한 상품이 아닌 것만 후보다."""
+        """지금 거래처(주 거래처 또는 지정 쇼핑몰)에서 검색한다. 재고가 있고, 같은 주문에 이미 들어갈 상품이 아닌 것만 후보다."""
         alt = state["alt"]
         keyword = search_keyword(item_of(state, alt["itemId"]))
-        if not keyword:                         # 검색어도 품목명도 비었다: 찾을 수 없다
-            return finish_alt(state, alt)
-        result = spring.search_products(state["job_id"], ProductSearchRequest(payload=SearchProductsPayload(keyword=keyword)))
+        if not keyword:                         # 검색어도 품목명도 비었다: 어느 거래처에서도 찾을 수 없다
+            return _end_alt(state, alt, planned=False)
+        mall_id = alt.get("supplierId")
+        result = spring.search_products(
+            state["job_id"], ProductSearchRequest(supplier_id=mall_id, payload=SearchProductsPayload(keyword=keyword))
+        )
         if result.status != ResultStatus.SUCCEEDED:
             return stopped(result)
-        # 한 주문에 같은 상품이 두 줄이면 실행기 PLACE_ORDER 가 거절한다. 다른 품목의 지정 상품 · 이미 계획한 상품은 후보에서 뺀다
-        context = PurchaseContext.model_validate(state["context"])
-        taken = {item.purchase_config.product_ref for item in context.items if item.purchase_config}
-        taken |= {line["productRef"] for line in state["lines"]}
+        # 한 주문에 같은 상품이 두 줄이면 실행기 CREATE_CHECKOUT 가 거절한다. 그 주문에 이미 들어갈 상품은 후보에서 뺀다
+        #   주 거래처: 다른 품목의 지정 상품 · 이미 계획한 상품 / 지정 쇼핑몰: 그 쇼핑몰로 이미 넘긴 상품 (다른 주문이 된다)
+        if mall_id is None:
+            context = PurchaseContext.model_validate(state["context"])
+            taken = {item.purchase_config.product_ref for item in context.items if item.purchase_config}
+            taken |= {line["productRef"] for line in state["lines"]}
+        else:
+            taken = {h["line"]["productRef"] for h in state.get("handoffs", []) if h["supplierId"] == mall_id}
         found = [
             CandidateView(product_id=p.product_id, name=p.name)
             for p in result.data.products
@@ -493,7 +555,8 @@ def build_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpoi
         product_id, *rest = alt["candidates"]
         item = item_of(state, alt["itemId"])
         result = spring.lookup_product(
-            state["job_id"], ProductLookupRequest(payload=LookupProductPayload(product_id=product_id))
+            state["job_id"],
+            ProductLookupRequest(supplier_id=alt.get("supplierId"), payload=LookupProductPayload(product_id=product_id)),
         )
         alternative = Alternative(reason=alt["reason"], designated_product_ref=alt["designatedRef"])
         outcome, line = _line_from_lookup(item, product_id, result, wanted_option=None, alternative=alternative)
@@ -510,7 +573,7 @@ def build_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpoi
         # 줄 순서는 맥락의 품목 순서로 맞춘다 (대안으로 바꾼 줄이 뒤로 밀리지 않게)
         order = {item["itemId"]: index for index, item in enumerate(state["context"]["items"])}
         lines = sorted(state["lines"], key=lambda line: order[line["itemId"]])
-        # 한 주문에 같은 상품 · 옵션은 한 줄만 (실행기 PLACE_ORDER). 두 품목의 지정 상품이 같으면 앞 품목만 계획하고 뒤 품목은 뺀다.
+        # 한 주문에 같은 상품 · 옵션은 한 줄만 (실행기 CREATE_CHECKOUT). 두 품목의 지정 상품이 같으면 앞 품목만 계획하고 뒤 품목은 뺀다.
         # Spring 검증도 둘째 줄을 DUPLICATE_PRODUCT 로 거절하는데, 그 코드는 고칠 수 없는 실패라 작업 전체가 끝나므로 검증 전에 뺀다
         kept, seen, checks = [], set(), state["checks"]
         for line in lines:
@@ -552,6 +615,7 @@ def build_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpoi
         for issue in issues:
             first_code.setdefault(issue["itemId"], issue["code"])
         checks, spares, queue = state["checks"], dict(state["spares"]), []
+        malls = alternative_mall_ids(PurchaseContext.model_validate(state["context"]))
         # 떨어진 줄을 먼저 모두 뺀다. 남은 줄(통과한 줄 + 아래에서 바꿔 넣은 줄)이 쓰는 상품만 "이미 쓰는 상품"이다
         rejected = {item_id: lines.pop(item_id) for item_id in first_code}
         for item_id, code in first_code.items():
@@ -563,6 +627,12 @@ def build_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpoi
             spares[str(item_id)] = rest[1:]
             if rest:
                 lines[item_id] = rest[0]
+            elif malls:                         # 주 거래처에 쓸 대안이 더 없다: 지정 쇼핑몰에서 찾는다 (#422)
+                alternative = rejected[item_id]["alternative"]
+                queue.append(
+                    _new_alt(item_id, CheckOutcome(alternative["reason"]), alternative["designatedProductRef"])
+                    | {"supplierId": malls[0], "malls": malls[1:], "mallLines": [], "rejectedCode": code}
+                )
             else:                               # 대안이 검증에서 떨어졌고 바꿀 후보도 없다: 품목을 빼고 그 코드를 남긴다
                 checks = [
                     check | {"planned": False, "rejectedCode": code} if check["itemId"] == item_id else check

@@ -46,20 +46,20 @@ export function Header({ title, subtitle, eyebrow, back = true, backTo, settings
   )
   const heading = subtitle ? (
     <span className="flex min-w-0 items-center gap-2 sm:gap-3">
-      <span className="shrink-0">{title}</span>
+      <span className="min-w-0 break-words">{title}</span>
       <span className="min-w-0 truncate border-l border-ink-mute/40 pl-2 text-caption font-normal text-ink-sub sm:pl-3 sm:text-label">{subtitle}</span>
     </span>
   ) : title
   return (
     <header
-      className={`sticky top-0 z-30 min-w-0 items-center gap-1 bg-woori-tint px-4 sm:gap-2 sm:px-5 lg:border-b lg:border-woori-blue/10 lg:px-8 ${storeHeader ? 'grid grid-cols-[minmax(0,1fr)_auto] sm:flex' : 'flex'} ${
-        storeHeader ? 'min-h-[94px] py-2 sm:min-h-20' : eyebrow ? 'min-h-[60px] py-2 lg:min-h-20' : 'h-[60px] lg:h-20'
+      className={`sticky top-0 z-30 min-w-0 items-center gap-1 bg-woori-tint px-4 sm:gap-2 sm:px-5 lg:border-b lg:border-woori-blue/10 lg:px-8 ${
+        storeHeader ? 'grid min-h-[76px] grid-cols-[minmax(0,1fr)_auto] py-2 min-[480px]:flex sm:min-h-20' : eyebrow ? 'flex min-h-[60px] py-2 lg:min-h-20' : 'flex h-[60px] lg:h-20'
       }`}
     >
       {!storeHeader && backButton}
-      <div className={`min-w-0 flex-col ${storeHeader ? 'contents sm:flex' : 'flex'}`}>
-        {eyebrow && <div className="flex min-w-0 items-center gap-1">{storeHeader && backButton}<div className="min-w-0">{eyebrow}</div></div>}
-        <h1 className={`truncate text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px] ${storeHeader ? 'col-span-2 row-start-2 sm:col-auto sm:row-auto' : ''}`}>{heading}</h1>
+      <div className={storeHeader ? 'contents min-[480px]:flex min-[480px]:min-w-0 min-[480px]:flex-1 min-[480px]:flex-col' : 'flex min-w-0 flex-col'}>
+        {eyebrow && <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-1">{storeHeader && backButton}<div className="min-w-0">{eyebrow}</div></div>}
+        <h1 className={`${storeHeader ? 'col-span-2 col-start-1 row-start-2 min-w-0 whitespace-normal break-words' : 'truncate'} text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px]`}>{heading}</h1>
       </div>
       {(actions || settings) && (
         <div className="relative col-start-2 row-start-1 ml-auto flex shrink-0 items-center gap-0 sm:gap-2">
@@ -82,7 +82,7 @@ const TABS = [
   { to: '/menu', label: '메뉴', subtitle: '우리 매장 메뉴 관리', icon: Coffee },
   { to: '/', label: '홈', subtitle: '오늘의 매장 운영', icon: Home, also: ['/home/calm'] },
   { to: '/finance', label: '금융', subtitle: '우리 매장 자금 관리', icon: Wallet, also: ['/sales'] },
-  { to: '/benefits', label: '혜택', subtitle: '우리 매장 혜택 관리', icon: Ticket, also: ['/promotions', '/sales/promotions'] },
+  { to: '/benefits', label: '쿠폰', subtitle: '우리 매장 쿠폰 관리', icon: Ticket, also: ['/promotions', '/sales/promotions'] },
 ]
 
 const DESKTOP_TABS = [
@@ -180,7 +180,7 @@ export function Screen({ title, eyebrow, back = true, backTo, settings = false, 
         actions={headerActions ?? (primaryTab ? <HeaderContext /> : tab ? <HeaderNotifications /> : undefined)}
       />
       <main
-        className={`mx-auto flex w-full min-w-0 flex-1 flex-col gap-4 px-screen pt-2 md:px-6 lg:px-8 ${compact ? 'lg:gap-4 lg:pt-4 lg:pb-6' : 'lg:gap-6 lg:pt-6 lg:pb-10'} ${wide ? 'max-w-6xl' : 'max-w-3xl'} ${fit ? 'lg:min-h-0 lg:max-w-none' : ''} ${tab ? 'pb-[calc(112px+env(safe-area-inset-bottom))]' : 'pb-7'} ${
+        className={`mx-auto flex w-full min-w-0 flex-1 flex-col gap-4 px-screen pt-2 sm:gap-5 md:px-6 lg:px-8 lg:pt-4 ${compact ? 'lg:pb-6' : 'lg:pb-10'} ${wide ? 'max-w-6xl' : 'max-w-3xl'} ${fit ? 'lg:min-h-0 lg:max-w-none' : ''} ${tab ? 'pb-[calc(112px+env(safe-area-inset-bottom))]' : 'pb-7'} ${
           center ? 'items-center' : ''
         }`}
       >

@@ -38,7 +38,7 @@ test('기간별 저장 보고서 조회 → 제안 분류 선택 → 기존 검�
 })
 
 test('전체 포함 다섯 분류, 빈 분류와 새 유형을 숨김 없이 처리한다', () => {
-  assert.deepEqual(ANALYSIS_ACTION_CATEGORIES.map((item) => item.label), ['전체', '발주', '프로모션', '메뉴', '자료 확인'])
+  assert.deepEqual(ANALYSIS_ACTION_CATEGORIES.map((item) => item.label), ['전체', '발주', '쿠폰', '메뉴', '자료 확인'])
   const actions = [{ type: 'COUPON', title: '혜택' }, { type: 'UNKNOWN', title: '새 유형' }]
   assert.equal(filterAnalysisActions(actions).length, 2)
   assert.deepEqual(filterAnalysisActions(actions, 'MENU'), [])

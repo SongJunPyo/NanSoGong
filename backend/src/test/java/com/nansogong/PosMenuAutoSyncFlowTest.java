@@ -12,7 +12,9 @@ import com.nansogong.repository.StoreRepository;
 import com.nansogong.service.IntegrationService;
 import com.nansogong.service.PosMenuMappingService;
 import com.nansogong.service.PosMenuSyncJob;
+import net.javacrumbs.shedlock.core.LockConfiguration;
 import net.javacrumbs.shedlock.core.LockProvider;
+import net.javacrumbs.shedlock.core.SimpleLock;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,14 +22,18 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -65,6 +71,7 @@ class PosMenuAutoSyncFlowTest {
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired LockProvider lockProvider;
     @Autowired JdbcTemplate jdbc;
+    @Autowired StringRedisTemplate redis;
 
     Long storeId;
 
@@ -149,6 +156,49 @@ class PosMenuAutoSyncFlowTest {
         assertThat(result).isEqualTo(new PosMenuMappingService.SyncAllResult(2, 1, 1));
         assertThat(rows(first)).isZero();
         assertThat(rows(second)).isEqualTo(MOCK_ROWS);
+    }
+
+    @Test
+    void 카탈로그_웹훅_요청은_연동마다_합쳐_한_번만_불러온다() {
+        Long posId = commit(this::posIntegration);
+
+        posMenuMappingService.requestSync(storeId, posId);
+        posMenuMappingService.requestSync(storeId, posId);   // 상품을 한꺼번에 고쳐 이벤트가 여러 번 옴
+        PosMenuMappingService.SyncAllResult result = posMenuMappingService.syncRequested();
+
+        assertThat(result).isEqualTo(new PosMenuMappingService.SyncAllResult(1, 1, 0));
+        assertThat(rows(posId)).isEqualTo(MOCK_ROWS);
+        assertThat(POS.calls.get()).isEqualTo(2);   // 상품 1페이지 + 끝을 알리는 빈 페이지: 한 번만
+        assertThat(posMenuMappingService.syncRequested().integrations()).isZero();   // 꺼낸 요청은 남지 않는다
+    }
+
+    @Test
+    void 지난_회차가_끝내지_못한_요청은_다음_회차가_되돌려_불러온다() {
+        Long posId = commit(this::posIntegration);
+        redis.opsForSet().add("integration:menu-sync:processing", storeId + ":" + posId);   // 서버가 처리 중에 죽었다
+
+        PosMenuMappingService.SyncAllResult result = posMenuMappingService.syncRequested();
+
+        assertThat(result).isEqualTo(new PosMenuMappingService.SyncAllResult(1, 1, 0));
+        assertThat(rows(posId)).isEqualTo(MOCK_ROWS);
+        assertThat(redis.hasKey("integration:menu-sync:processing")).isFalse();
+    }
+
+    @Test
+    void 요청_회차는_다른_서버가_잠금을_쥐고_있으면_요청을_건드리지_않는다() {
+        Long posId = commit(this::posIntegration);
+        String lock = "posMenuSyncTest-" + UUID.randomUUID();
+        posMenuMappingService.requestSync(storeId, posId);
+
+        assertThat(new PosMenuSyncJob(posMenuMappingService, lockProvider, lock).runRequestedLocked()).isPresent();
+        assertThat(rows(posId)).isEqualTo(MOCK_ROWS);
+
+        posMenuMappingService.requestSync(storeId, posId);
+        Optional<SimpleLock> held = lockProvider.lock(new LockConfiguration(Instant.now(), lock + "Requested", Duration.ofMinutes(1), Duration.ZERO));
+        assertThat(new PosMenuSyncJob(posMenuMappingService, lockProvider, lock).runRequestedLocked()).isEmpty();
+        assertThat(redis.opsForSet().isMember("integration:menu-sync:requested", storeId + ":" + posId)).isTrue();   // 요청은 남는다
+        held.orElseThrow().unlock();
+        redis.delete("integration:menu-sync:requested");
     }
 
     @Test

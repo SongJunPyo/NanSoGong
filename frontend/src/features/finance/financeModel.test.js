@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { getFinancePreview } from '../../api/finance-server.js'
-import { financeCalendarAmount, financePointIndex, financeProjection, formatFinanceAmount, formatFinanceDate } from './financeModel.js'
+import { financeCalendarAmount, financeCalendarDateLabel, financeCalendarEntry, financePointIndex, financeProjection, formatFinanceAmount, formatFinanceDate } from './financeModel.js'
 
 test('고정 예시의 기준일과 대상 날짜를 연도까지 명확히 표시한다', async () => {
   const week = financeProjection(await getFinancePreview(7))
@@ -109,4 +109,26 @@ test('지원하지 않는 기간은 거절하고 예시 객체는 조회마다 �
   first.entries[0].settlement = 0
   const second = await getFinancePreview(7)
   assert.equal(second.entries[0].settlement, 700000)
+})
+
+test('날짜 요약은 정산·예상 입금·지출 계획을 표시하되 입출금 기록과 중복 합산하지 않는다', () => {
+  const record = { inAmount: 100000, outAmount: 20000, netAmount: 80000 }
+  assert.deepEqual(financeCalendarEntry(record, { settlement: 12000, estimatedReceipt: 3000, expense: 5000 }), { kind: 'PLAN', inAmount: 15000, outAmount: 5000, netAmount: 10000, incomplete: false })
+  assert.deepEqual(financeCalendarEntry(record), { kind: 'RECORD', ...record, incomplete: false })
+  assert.equal(financeCalendarEntry(null, { settlement: 0.1, estimatedReceipt: 0.2, expense: 0 }).netAmount, 0.3)
+})
+
+test('미수신·예측 누락은 0원 순흐름으로 바꾸지 않고 실제 0과 구분한다', () => {
+  assert.deepEqual(financeCalendarEntry({ inAmount: null, outAmount: null, netAmount: null }), { kind: 'UNKNOWN', inAmount: null, outAmount: null, netAmount: null, incomplete: true })
+  const partial = financeCalendarEntry(null, { settlement: 12000, estimatedReceipt: null, expense: 1000 })
+  assert.equal(partial.inAmount, 12000)
+  assert.equal(partial.netAmount, null)
+  assert.equal(partial.incomplete, true)
+  assert.equal(financeCalendarEntry(null, { settlement: 0, estimatedReceipt: 0, expense: 0 }).netAmount, 0)
+  assert.equal(financeCalendarEntry({ inAmount: '100', outAmount: 0, netAmount: 100 }).kind, 'UNKNOWN')
+})
+
+test('선택 날짜의 요일과 오늘 표시는 실제 날짜를 사용한다', () => {
+  assert.equal(financeCalendarDateLabel('2026-12-04', '2026-12-04'), '12월 4일 (금) · 오늘')
+  assert.equal(financeCalendarDateLabel('2027-01-01', '2026-12-04'), '1월 1일 (금)')
 })

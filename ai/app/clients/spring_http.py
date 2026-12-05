@@ -32,9 +32,13 @@ from app.security import INTERNAL_TOKEN_HEADER
 
 REJECTED_STATUSES = frozenset({400, 404, 409})
 DEFAULT_TIMEOUT = httpx.Timeout(10.0)
-# 매출 맥락은 분석·비교 기간의 매출/원가/비용을 한 스냅샷에서 집계한다.
-# 연결·전송 제한은 유지하고 이 조회의 응답 대기만 늘린다.
-SALES_CONTEXT_TIMEOUT = httpx.Timeout(10.0, read=60.0)
+# 무거운 조회용. 맥락 조회(*-context)는 모두 이 값을 쓴다. 여러 표를 한 번에 모아서
+# 공용 DB(터널)에서는 기본 10초를 넘을 수 있다. 매출 맥락은 분석·비교 기간의 매출/원가/비용을 집계하고,
+# 신메뉴 맥락은 최근 28일 · 그 앞 28일 판매를 집계한다. 쿠폰 맥락은 쿼리를 30번쯤 보내고, 쿠폰 조건 검증도 20번쯤 보낸다
+# (검증은 저장하지 않아 다시 보내도 안전하다). 홈 분석 맥락은 날씨 · 공휴일 외부 API(각각 최대 13초)를 차례로 부르고,
+# 트렌드 조회는 Spring 이 네이버 데이터랩 응답을 기다린다.
+# 연결·전송 제한은 유지하고 이 조회의 응답 대기만 늘린다. 저장 · 보고 · 그 밖의 검증은 기본 10초를 쓴다.
+CONTEXT_TIMEOUT = httpx.Timeout(10.0, read=60.0)
 # 상품 조회는 Spring 이 실행기 결과를 기다렸다가 답한다. 그 기다리는 시간(미정)보다 길게 잡는다는 가정이다 (계약 README)
 LOOKUP_TIMEOUT = httpx.Timeout(60.0)
 
@@ -53,19 +57,20 @@ class HttpSpringClient:
         self._http.close()
 
     def get_recipe_context(self, job_id: int) -> RecipeContext:
-        response = self._send("GET", f"/internal/ai-jobs/{job_id}/recipe-context")
+        response = self._send("GET", f"/internal/ai-jobs/{job_id}/recipe-context", timeout=CONTEXT_TIMEOUT)
         return RecipeContext.model_validate(response.json())
 
     def get_menu_suggest_context(self, job_id: int) -> MenuSuggestContext:
-        response = self._send("GET", f"/internal/ai-jobs/{job_id}/menu-suggest-context")
+        response = self._send("GET", f"/internal/ai-jobs/{job_id}/menu-suggest-context", timeout=CONTEXT_TIMEOUT)
         return MenuSuggestContext.model_validate(response.json())
 
     def get_trends(self, job_id: int, keywords: list[str]) -> TrendResult:
-        response = self._send("POST", f"/internal/ai-jobs/{job_id}/trends", TrendRequest(keywords=keywords))
+        response = self._send("POST", f"/internal/ai-jobs/{job_id}/trends", TrendRequest(keywords=keywords),
+                              timeout=CONTEXT_TIMEOUT)
         return TrendResult.model_validate(response.json())
 
     def get_menu_improve_context(self, job_id: int) -> MenuImproveContext:
-        response = self._send("GET", f"/internal/ai-jobs/{job_id}/menu-improve-context")
+        response = self._send("GET", f"/internal/ai-jobs/{job_id}/menu-improve-context", timeout=CONTEXT_TIMEOUT)
         return MenuImproveContext.model_validate(response.json())
 
     def validate_recipe(self, job_id: int, draft: RecipeDraft) -> RecipeValidation:
@@ -73,15 +78,16 @@ class HttpSpringClient:
         return RecipeValidation.model_validate(response.json())
 
     def get_coupon_context(self, job_id: int) -> CouponContext:
-        response = self._send("GET", f"/internal/ai-jobs/{job_id}/coupon-context")
+        response = self._send("GET", f"/internal/ai-jobs/{job_id}/coupon-context", timeout=CONTEXT_TIMEOUT)
         return CouponContext.model_validate(response.json())
 
     def validate_coupon(self, job_id: int, condition: CouponCondition) -> CouponValidation:
-        response = self._send("POST", f"/internal/ai-jobs/{job_id}/coupon-conditions/validate", condition)
+        response = self._send("POST", f"/internal/ai-jobs/{job_id}/coupon-conditions/validate", condition,
+                              timeout=CONTEXT_TIMEOUT)
         return CouponValidation.model_validate(response.json())
 
     def get_purchase_context(self, job_id: int) -> PurchaseContext:
-        response = self._send("GET", f"/internal/ai-jobs/{job_id}/purchase-context")
+        response = self._send("GET", f"/internal/ai-jobs/{job_id}/purchase-context", timeout=CONTEXT_TIMEOUT)
         return PurchaseContext.model_validate(response.json())
 
     def lookup_product(self, job_id: int, request: ProductLookupRequest) -> LookupProductResult:
@@ -97,7 +103,7 @@ class HttpSpringClient:
         return PurchaseValidation.model_validate(response.json())
 
     def get_sales_analysis_context(self, job_id: int) -> SalesAnalysisContext:
-        response = self._send("GET", f"/internal/ai-jobs/{job_id}/sales-analysis-context", timeout=SALES_CONTEXT_TIMEOUT,
+        response = self._send("GET", f"/internal/ai-jobs/{job_id}/sales-analysis-context", timeout=CONTEXT_TIMEOUT,
                               headers={"X-Sales-Workflow-Version": "1"})
         return SalesAnalysisContext.model_validate(response.json())
 
@@ -106,7 +112,7 @@ class HttpSpringClient:
         self._send("POST", f"/internal/ai-jobs/{job_id}/analysis-result", result)
 
     def get_home_analysis_context(self, job_id: int) -> HomeAnalysisContext:
-        response = self._send("GET", f"/internal/ai-jobs/{job_id}/home-analysis-context")
+        response = self._send("GET", f"/internal/ai-jobs/{job_id}/home-analysis-context", timeout=CONTEXT_TIMEOUT)
         return HomeAnalysisContext.model_validate(response.json())
 
     def save_home_analysis_result(self, job_id: int, result: HomeAnalysisResult) -> None:

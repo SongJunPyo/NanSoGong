@@ -127,7 +127,8 @@ public class InventoryDeductJob {
 
     /**
      * status 인 판매 항목을 번호 순으로 pageSize 개씩 넘겨 가며 차감한다. 예외 없이 처리한 것이 maxHandled 건이 되면 멈춘다.
-     * 예외가 난 항목은 상태가 그대로라 다음 회차에 다시 하고, 이번 회차는 그 뒤의 항목으로 넘어간다.
+     * 예외가 난 항목 · 주문 시각이 아직 안 온 항목(#345)은 상태가 그대로라 다음 회차에 다시 하고, 이번 회차는 그 뒤의 항목으로 넘어간다.
+     * 둘 다 처리 개수에 세지 않는다.
      *
      * @return 차감 완료(DONE)된 건수
      */
@@ -135,6 +136,7 @@ public class InventoryDeductJob {
         int handled = 0;
         int failed = 0;
         int done = 0;
+        int waiting = 0;
         long afterId = 0;
         while (handled < maxHandled) {
             List<Long> ids = salesService.findItemIdsByDeductStatus(status, afterId, pageSize);
@@ -146,7 +148,13 @@ public class InventoryDeductJob {
                     break;
                 }
                 try {
-                    if (inventoryDeductService.deductForSale(id) == SalesDeductStatus.DONE) {
+                    InventoryDeductService.DeductResult result = inventoryDeductService.deduct(id);
+                    // shortcut: 미래 판매는 회차마다 건마다 다시 열어 본다 (주문 시각을 고치면 바로 반영되게). 수만 건씩 쌓이면 판매 쪽에 주문 시각으로 거르는 조회를 요청한다
+                    if (result.waiting()) {
+                        waiting++;
+                        continue;   // 주문 시각 전: 처리 개수에 세지 않고 뒤의 항목으로 넘어간다 (미래 판매가 앞에 쌓여도 밀리지 않게)
+                    }
+                    if (result.status() == SalesDeductStatus.DONE) {
                         done++;
                     }
                     handled++;
@@ -161,7 +169,7 @@ public class InventoryDeductJob {
             afterId = ids.getLast();
         }
         if (handled + failed > 0) {
-            log.info("판매 재고 {}: 처리 {}건 (차감 완료 {}건), 실패 {}건", label, handled, done, failed);
+            log.info("판매 재고 {}: 처리 {}건 (차감 완료 {}건), 실패 {}건, 주문 시각 전 {}건", label, handled, done, failed, waiting);
         }
         return done;
     }
