@@ -1,0 +1,8 @@
+{
+  "valid": true,
+  "issues": [],
+  "candidates": [
+    { "valid": true, "issues": [], "calculated": { "lineAmount": 238000, "pricePerUnit": 23.8, "totalAmount": 241000 } },
+    { "valid": true, "issues": [], "calculated": { "lineAmount": 245000, "pricePerUnit": 24.5, "totalAmount": 247500 } }
+  ]
+}

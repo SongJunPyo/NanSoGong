@@ -3,6 +3,8 @@
 Python AI 워커 ↔ Spring 이 발주 제안(`PURCHASE_SUGGEST`)에서 주고받는 JSON 예시입니다. Python 쪽(#39)과 Spring 쪽(#305)이 이 모양으로 맞췄습니다. 모양이 바뀌면 이 파일을 먼저 고칩니다. Spring 쪽 규칙은 [도메인 규칙 발주 제안](../../docs/rules/domain.md#발주-제안)에 있습니다.
 Python(`ai/tests/test_purchase_contracts.py`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 모양을 검증합니다. 키 · 숫자 · `null` 규칙은 [레시피 초안 계약](../recipe-draft/README.md)과 같습니다.
 
+> 🚨 제안 단위가 거래처에서 **품목**으로 바뀝니다 (#452 · #457). 새 계약 초안은 [`item/`](item/README.md)에 있고, Spring(#463) · Python(#460) 구현과 함께 이 폴더의 예시를 바꿉니다. 그 전까지 이 문서가 지금 동작하는 계약입니다.
+
 | 파일 | API | Python 타입 |
 |---|---|---|
 | `context.response.json` | `GET /internal/ai-jobs/{jobId}/purchase-context` 응답 | `PurchaseContext` |
