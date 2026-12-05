@@ -4,10 +4,13 @@
 """
 
 import pytest
+from langchain_core.exceptions import OutputParserException
 from langgraph.checkpoint.memory import MemorySaver
 
+from app.graphs.purchase import MAX_CANDIDATE_LOOKUPS, MAX_CANDIDATES_SHOWN, CandidatePickError, LlmCandidatePicker
 from app.graphs.purchase_item import GRAPH_VERSION, MAX_PARTNER_MALLS, build_item_purchase_graph
 from app.models.purchase_item import ItemPurchasePayload
+from tests.test_purchase_graph import FakeChatModel
 from tests.purchase_item_fakes import (
     CONTEXT,
     CONTEXT_JSON,
@@ -180,8 +183,6 @@ def test_partner_malls_are_searched_up_to_the_limit():
 
 
 def test_picker_error_skips_only_that_mall():
-    from app.graphs.purchase import CandidatePickError
-
     spring = out_of_stock_spring()
 
     state = run(spring, FakePicker([CandidatePickError("형식 오류"), ["B-3101"]]))
@@ -201,6 +202,84 @@ def test_unusable_alternatives_are_skipped():
 
     assert state["outcome"] == "NO_PLAN"
     assert spring.validated == [] and spring.saved == []
+
+
+# ---------- 검색 결과 · 선택기 답 다루기 ----------
+
+
+def main_search_spring(*found: dict, products: dict | None = None, **changes) -> FakeItemSpring:
+    """지정 상품 품절. 주 거래처 검색 결과는 found, 제휴몰에는 검색 결과가 없다."""
+    return FakeItemSpring(
+        products={"main": {"P-1001": lookup("P-1001", **OUT_OF_STOCK), **(products or {})}},
+        searches={"main": {KEYWORD: search(KEYWORD, *found)}},
+        **changes,
+    )
+
+
+def test_picker_answer_is_filtered_and_capped():
+    alternatives = {f"P-200{n}": lookup(f"P-200{n}", name=f"원두 {n}") for n in range(1, 6)}
+    spring = main_search_spring(summary("P-1001"), *[summary(ref) for ref in alternatives], products=alternatives)
+    picker = FakePicker([["P-9999", "P-1001", {"productId": "P-2005"}, None, "P-2001", "P-2001", "P-2002", "P-2003", "P-2004"]])
+
+    run(spring, picker)
+
+    # 검색 결과에 없는 번호 · 지정 상품 · 글자가 아닌 값 · 중복은 버리고, 조회는 한도까지만
+    assert MAX_CANDIDATE_LOOKUPS == 3
+    assert [call for mall, call in spring.calls if mall == "main"] == ["P-1001", f"검색:{KEYWORD}", "P-2001", "P-2002", "P-2003"]
+
+
+@pytest.mark.parametrize("answer", [[], ["P-9999"], None, "P-2001", [["P-2001"]]])
+def test_unusable_picker_answer_looks_up_nothing(answer):
+    spring = main_search_spring(summary("P-2001"), products={"P-2001": SAME_MALL})
+
+    state = run(spring, FakePicker([answer]))
+
+    assert state["outcome"] == "NO_PLAN"
+    assert ("main", "P-2001") not in spring.calls                     # 답을 짐작해서 조회하지 않는다
+
+
+def test_blank_keyword_and_name_skip_the_search():
+    blank_config = CONTEXT.item.purchase_config.model_copy(update={"search_keyword": "  "})
+    blank_item = CONTEXT.item.model_copy(update={"name": " ", "purchase_config": blank_config})
+    spring = main_search_spring(context=CONTEXT.model_copy(update={"item": blank_item}))
+
+    state = run(spring)
+
+    assert state["outcome"] == "NO_PLAN"
+    assert spring.calls == [("main", "P-1001")]                       # 어느 쇼핑몰에서도 검색하지 않는다
+
+
+def test_only_the_first_candidates_are_shown_to_the_picker():
+    spring = main_search_spring(*[summary(f"P-3{n:03d}") for n in range(MAX_CANDIDATES_SHOWN + 5)])
+    picker = FakePicker([[]])
+
+    run(spring, picker)
+
+    assert MAX_CANDIDATES_SHOWN == 20
+    assert picker.asked[0][1] == [f"P-3{n:03d}" for n in range(20)]   # 검색 결과가 많아도 앞에서 20개만 (비용 한도)
+
+
+def test_candidate_with_table_breaking_id_is_not_counted_toward_the_limit():
+    broken = [summary(f"P-4{n}\n") for n in range(5)]
+    usable = [summary(f"P-5{n:03d}") for n in range(MAX_CANDIDATES_SHOWN)]
+    spring = main_search_spring(*broken, *usable)
+    picker = FakePicker([[]])
+
+    run(spring, picker)
+
+    assert picker.asked[0][1] == [f"P-5{n:03d}" for n in range(MAX_CANDIDATES_SHOWN)]
+
+
+def test_pick_failure_is_logged_without_prompt_or_answer(caplog):
+    spring = main_search_spring(summary("P-2001"), products={"P-2001": SAME_MALL})
+    picker = LlmCandidatePicker(FakeChatModel(OutputParserException("깨진 JSON: 비밀 응답")))
+
+    with caplog.at_level("WARNING", logger="app.graphs.purchase_item"):
+        state = build_item_purchase_graph(spring, picker).invoke(dict(START_INPUT))
+
+    assert state["outcome"] == "NO_PLAN"                              # 선택 실패는 그 쇼핑몰만 넘어간다
+    assert "대안 후보 선택 실패 (OutputParserException)" in caplog.text    # 모델 설정 문제를 알 수 있게 오류 종류만
+    assert "비밀 응답" not in caplog.text
 
 
 # ---------- 멈춤 · 계획 없음 ----------
