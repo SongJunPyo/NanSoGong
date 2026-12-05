@@ -4,6 +4,7 @@
 - 품목 하나 = 작업 하나 = 제안 하나. 제안은 그 품목의 후보 목록이고, 사장님이 하나를 골라 승인한다
 - 후보: 지정 상품을 쓸 수 있으면 그것 하나. 확인된 사유가 있으면 같은 쇼핑몰 → 제휴 쇼핑몰에서 찾은 대안 최대 2개
 - 계산 · 검사는 지금처럼 Spring 이 한다 (validate). Python 은 후보를 모으고 총비용 순으로 둔다
+- 단골 가게 "대안 탐색": 입력 { suggestionId, baseVersion }. 제휴몰 후보만 보내고, Spring 이 단골 가게 줄과 합쳐 새 버전을 만든다
 그래프가 아직 거래처 단위(app/models/purchase.py)로 돈다. 그래프를 바꿀 때(#460 단위 3) 옛 모델을 정리한다.
 """
 
@@ -14,11 +15,11 @@ from pydantic import AwareDatetime, Field, model_validator
 
 from app.models.base import CamelModel
 from app.models.executor import CalendarDate, CommandType, LookupProductPayload, SearchProductsPayload, SellerName, Won
-from app.models.purchase import Alternative, PurchaseContextItem, PurchaseSupplier
+from app.models.purchase import PurchaseContextItem, PurchaseSupplier
 
 MAX_CANDIDATES = 2                              # 대안은 최대 2개 (#457). 지정 상품을 쓰면 후보는 그것 하나
 
-# 지정 상품을 확인한 결과. OK 또는 대안 사유일 때만 후보가 있다 (그 밖이면 계획을 만들지 않는다)
+# 지정 상품을 확인한 결과. OK · 대안 사유 · MANUAL_SUPPLIER 일 때만 후보가 있다 (그 밖이면 계획을 만들지 않는다)
 DesignatedOutcome = Literal[
     "OK",
     "OUT_OF_STOCK",
@@ -26,20 +27,46 @@ DesignatedOutcome = Literal[
     "PRICE_LIMIT_EXCEEDED",
     "ARRIVAL_TOO_LATE",
     "NO_DESIGNATED_PRODUCT",
+    "MANUAL_SUPPLIER",          # 단골 가게 "대안 탐색": 지정 상품 조회 없이 단골 가게 줄을 그대로 둔다
     "DESIGNATED_URL_ONLY",      # 주소만 있는 지정 상품 (조회 방법 미정)
     "UNIT_UNKNOWN",             # 상품 포장 단위를 품목 관리 단위로 바꿀 수 없음
     "OPTION_UNKNOWN",           # 살 옵션을 정할 수 없음
     "PRODUCT_DATA_INVALID",     # 조회 결과를 계획에 쓸 수 없음
 ]
 PLANNABLE_OUTCOMES = {"OK", "OUT_OF_STOCK", "PRODUCT_NOT_FOUND", "PRICE_LIMIT_EXCEEDED", "ARRIVAL_TOO_LATE",
-                      "NO_DESIGNATED_PRODUCT"}
+                      "NO_DESIGNATED_PRODUCT", "MANUAL_SUPPLIER"}
+NO_DESIGNATED_REF = {"NO_DESIGNATED_PRODUCT", "MANUAL_SUPPLIER"}    # 지정 상품 코드가 반드시 비는 결과
+
+# 대안 후보의 사유 = 지정 상품을 쓰지 못한 확인된 사유. 단골 가게 "대안 탐색"만 확인된 사유 없이 사장님 요청으로 찾는다
+ItemAlternativeReason = Literal[
+    "OUT_OF_STOCK",
+    "PRODUCT_NOT_FOUND",
+    "PRICE_LIMIT_EXCEEDED",
+    "ARRIVAL_TOO_LATE",
+    "NO_DESIGNATED_PRODUCT",
+    "OWNER_REQUESTED",          # 사장님이 단골 가게 제안에서 "대안 탐색"을 누름
+]
+NO_REF_REASONS = {"NO_DESIGNATED_PRODUCT", "OWNER_REQUESTED"}
 
 
 def _one_mall(supplier_id: int | None, mall_key: str | None) -> bool:
     return supplier_id is None or mall_key is None
 
 
-# ---------- Spring → Python: 맥락 ----------
+# ---------- Spring → Python: 작업 입력 · 맥락 ----------
+
+
+class AlternativesJobInput(CamelModel):
+    """단골 가게 "대안 탐색" 작업 입력. 대안을 붙일 제안과 사장님이 본 버전 (그사이 바뀌면 저장 때 Spring 이 거절한다)."""
+
+    suggestion_id: int = Field(gt=0, strict=True)
+    base_version: int = Field(ge=1, strict=True)
+
+
+class ItemSupplier(PurchaseSupplier):
+    """그 품목의 주 거래처. 단골 가게("대안 탐색" 작업)만 MANUAL 이다."""
+
+    order_channel: Literal["API", "BROWSER", "MANUAL"]
 
 
 class PartnerMall(CamelModel):
@@ -52,7 +79,7 @@ class PartnerMall(CamelModel):
 
 class ItemPurchaseContext(CamelModel):
     base_date: CalendarDate
-    supplier: PurchaseSupplier                  # 그 품목의 주 거래처
+    supplier: ItemSupplier                      # 그 품목의 주 거래처
     partner_malls: list[PartnerMall] = []       # 주 거래처와 같은 쇼핑몰은 빠진다
     item: PurchaseContextItem
 
@@ -87,7 +114,8 @@ class ItemSearchRequest(MallTarget):
 
 
 class Designated(CamelModel):
-    """지정 상품 확인 결과. 지정 상품이 없거나(NO_DESIGNATED_PRODUCT) 주소만 있으면(DESIGNATED_URL_ONLY) productRef 가 None."""
+    """지정 상품 확인 결과. 지정 상품이 없거나(NO_DESIGNATED_PRODUCT · MANUAL_SUPPLIER) 주소만 있으면(DESIGNATED_URL_ONLY)
+    productRef 가 None."""
 
     supplier_id: int = Field(gt=0)
     product_ref: str | None = Field(default=..., min_length=1)
@@ -95,10 +123,23 @@ class Designated(CamelModel):
 
     @model_validator(mode="after")
     def _ref_matches_outcome(self):
-        if self.outcome == "NO_DESIGNATED_PRODUCT" and self.product_ref is not None:
-            raise ValueError("지정 상품이 없으면(NO_DESIGNATED_PRODUCT) productRef 는 null 입니다")
-        if self.outcome not in {"NO_DESIGNATED_PRODUCT", "DESIGNATED_URL_ONLY"} and self.product_ref is None:
+        if self.outcome in NO_DESIGNATED_REF and self.product_ref is not None:
+            raise ValueError(f"{self.outcome} 이면 productRef 는 null 입니다")
+        if self.outcome not in NO_DESIGNATED_REF | {"DESIGNATED_URL_ONLY"} and self.product_ref is None:
             raise ValueError(f"{self.outcome} 이면 productRef 가 있어야 합니다")
+        return self
+
+
+class ItemAlternative(CamelModel):
+    """대안 후보의 사유. 지정 상품이 없었거나(NO_DESIGNATED_PRODUCT) 사장님 요청(OWNER_REQUESTED)이면 지정 상품 코드가 None."""
+
+    reason: ItemAlternativeReason
+    designated_product_ref: str | None
+
+    @model_validator(mode="after")
+    def _ref_matches_reason(self):
+        if (self.reason in NO_REF_REASONS) != (self.designated_product_ref is None):
+            raise ValueError("designatedProductRef 는 NO_DESIGNATED_PRODUCT · OWNER_REQUESTED 일 때만 비어 있어야 합니다")
         return self
 
 
@@ -117,7 +158,7 @@ class CandidateLine(CamelModel):
     shipping_fee: Won
     expected_arrival: CalendarDate
     checked_at: AwareDatetime                   # 상품을 조회한 시각
-    alternative: Alternative | None             # 지정 상품이면 None
+    alternative: ItemAlternative | None         # 지정 상품이면 None
 
     @model_validator(mode="after")
     def _exactly_one_mall(self):
@@ -151,10 +192,14 @@ class ItemPlan(CamelModel):
             if len(self.candidates) != 1 or not is_designated:
                 raise ValueError("지정 상품을 쓸 수 있으면 후보는 지정 상품 하나입니다")
         else:
+            # 단골 가게 "대안 탐색"은 사장님 요청이 사유다. 그 밖에는 지정 상품을 쓰지 못한 확인된 사유 그대로다
+            reason = "OWNER_REQUESTED" if outcome == "MANUAL_SUPPLIER" else outcome
             for line in self.candidates:
                 alt = line.alternative
-                if alt is None or alt.reason != outcome or alt.designated_product_ref != self.designated.product_ref:
-                    raise ValueError("대안 후보의 사유 · 지정 상품은 designated 와 같아야 합니다")
+                if alt is None or alt.reason != reason or alt.designated_product_ref != self.designated.product_ref:
+                    raise ValueError("대안 후보의 사유 · 지정 상품은 designated 와 맞아야 합니다")
+                if outcome == "MANUAL_SUPPLIER" and line.supplier_id == self.designated.supplier_id:
+                    raise ValueError("단골 가게 대안 탐색의 후보는 제휴몰 상품입니다 (단골 가게 줄은 Spring 이 붙인다)")
         keys = [(line.mall(), line.product_ref, line.option_id) for line in self.candidates]
         if len(set(keys)) != len(keys):
             raise ValueError("같은 쇼핑몰의 같은 상품 · 옵션이 두 번 있습니다")

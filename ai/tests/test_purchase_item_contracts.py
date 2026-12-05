@@ -12,13 +12,15 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from app.models.purchase import Alternative, PurchaseConfig, PurchaseContextItem, PurchaseSupplier
+from app.models.purchase import PurchaseConfig, PurchaseContextItem, PurchaseSupplier
 from app.models.purchase_item import (
+    AlternativesJobInput,
     CandidateCalc,
     CandidateLine,
     CandidateResult,
     Designated,
     DroppedCandidate,
+    ItemAlternative,
     ItemLookupRequest,
     ItemPlan,
     ItemPurchaseEvidence,
@@ -81,9 +83,17 @@ def test_partner_mall_rejects_bad_values(change):
         PartnerMall.model_validate({**load("context.response.json")["partnerMalls"][0], **change})
 
 
-def test_manual_supplier_is_not_a_purchase_suggest_context():
+def test_manual_supplier_context_is_for_alternative_search():
+    # 단골 가게 품목은 "대안 탐색" 작업에서만 이 맥락을 받는다 (제안 자체는 Spring 이 만든다, #423)
     example = load("context.response.json")
-    example["supplier"]["orderChannel"] = "MANUAL"                  # 단골 가게 "대안 탐색"은 이 초안에 없다
+    example["supplier"] = {"supplierId": 9, "name": "동네상회", "orderChannel": "MANUAL", "leadTimeDays": None}
+
+    assert ItemPurchaseContext.model_validate(example).supplier.order_channel == "MANUAL"
+
+
+def test_unknown_order_channel_is_rejected():
+    example = load("context.response.json")
+    example["supplier"]["orderChannel"] = "PHONE"
 
     with pytest.raises(ValidationError):
         ItemPurchaseContext.model_validate(example)
@@ -130,7 +140,7 @@ def test_validate_request_is_exactly_what_python_sends():
     assert sent == example                                          # 칸 이름 · 날짜 · 시각 · Decimal 문자열까지 같다
     assert set(example["designated"]) == json_names(Designated)
     assert all(set(line) == json_names(CandidateLine) for line in example["candidates"])
-    assert all(set(line["alternative"]) == json_names(Alternative) for line in example["candidates"])
+    assert all(set(line["alternative"]) == json_names(ItemAlternative) for line in example["candidates"])
 
 
 def test_example_candidates_are_cheapest_first_and_cover_need():
@@ -355,3 +365,74 @@ def test_payload_candidates_must_be_cheapest_first():
 
     with pytest.raises(ValidationError):
         ItemPurchasePayload.model_validate(payload)
+
+
+# ---------- 단골 가게 "대안 탐색" ----------
+
+
+def test_alternatives_job_input_example():
+    example = load("alternatives.input.json")
+
+    job = AlternativesJobInput.model_validate(example)
+
+    assert (job.suggestion_id, job.base_version) == (140, 1)
+    assert job.model_dump(mode="json") == example
+
+
+@pytest.mark.parametrize("change", [{"suggestionId": 0}, {"baseVersion": 0}, {"baseVersion": "1"}, {"suggestionId": None}])
+def test_alternatives_job_input_rejects_bad_values(change):
+    with pytest.raises(ValidationError):
+        AlternativesJobInput.model_validate({**load("alternatives.input.json"), **change})
+
+
+def test_manual_plan_is_exactly_what_python_sends():
+    example = load("validate.manual.request.json")
+
+    plan = ItemPlan.model_validate(example)
+
+    assert plan.model_dump(mode="json") == example
+    # 제휴몰 후보만 보낸다. 단골 가게 줄은 Spring 이 기존 버전에서 붙인다
+    assert all(c.supplier_id != plan.designated.supplier_id for c in plan.candidates)
+    assert [c.total_cost() for c in plan.candidates] == [241000, 247500]
+
+
+def manual_plan() -> dict:
+    return load("validate.manual.request.json")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"alternative": {"reason": "OUT_OF_STOCK", "designatedProductRef": None}},          # 사장님 요청이 사유다
+        {"alternative": {"reason": "OWNER_REQUESTED", "designatedProductRef": "P-1001"}},   # 지정 상품이 없다
+        {"alternative": None},                                                            # 단골 가게 줄 자체를 보내지 않는다
+        {"supplierId": 9, "mallKey": None},                                               # 단골 가게 자신은 후보가 아니다
+    ],
+)
+def test_manual_plan_candidates_are_partner_alternatives_only(change):
+    plan = manual_plan()
+    plan["candidates"][0] = {**plan["candidates"][0], **change}
+
+    with pytest.raises(ValidationError):
+        ItemPlan.model_validate(plan)
+
+
+@pytest.mark.parametrize(
+    "designated",
+    [
+        {"supplierId": 9, "productRef": "P-1001", "outcome": "MANUAL_SUPPLIER"},     # 단골 가게에는 지정 상품 코드가 없다
+    ],
+)
+def test_manual_designated_has_no_product_ref(designated):
+    with pytest.raises(ValidationError):
+        Designated.model_validate(designated)
+
+
+def test_owner_requested_is_only_for_manual_search():
+    # 온라인 거래처의 대안은 확인된 사유가 있어야 한다 (사장님 요청 사유를 쓰지 않는다)
+    plan = load("validate.request.json")
+    for line in plan["candidates"]:
+        line["alternative"] = {"reason": "OWNER_REQUESTED", "designatedProductRef": None}
+
+    with pytest.raises(ValidationError):
+        ItemPlan.model_validate(plan)
