@@ -93,6 +93,7 @@ pytest
 
 - 작업 등록부 · 체크포인트 테스트는 testcontainers 로 Postgres 17 컨테이너를 띄운다 → **Docker Desktop 이 켜져 있어야 한다.** Docker 가 없으면 내 PC 에서는 그 테스트만 건너뛰고, CI(`CI=true`)에서는 실패한다
 - 실제 모델 · 실제 Spring · 실제 LangSmith · 실제 쇼핑몰을 부르지 않는다 (`tests/fakes.py`, `tests/test_tracing.py`, 가짜 실행기 `tests/fake_executor.py`)
+- 수동 확인 (실제 모델, 과금): `python -m tests.manual.try_browser_loop` — 실제 모델이 메모리 속 데모 쇼핑몰(`tests/fake_browser.py`)을 조작하는 과정을 한 단계씩 출력한다 (브라우저 조작 루프, #461). 행동 하나에 모델 호출 한 번이고, `.env` 의 `AI_PROVIDER` · `AI_MODEL` · 키를 읽는다. `--scenario lookup` · `--goal "…"` · `--show-pages` 는 파일 머리말에 있다. `pytest` 에서는 돌지 않는다
 
 ## 작업 API (Spring → Python)
 
