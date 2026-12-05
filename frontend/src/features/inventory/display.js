@@ -197,75 +197,55 @@ export function baseText(row) {
 
 export const REORDER_MODE_LABEL = { AUTO: '자동', MANUAL: '직접 지정' }
 
-/** 'YYYY-MM-DD' → '11월 4일' */
-function dayText(isoDate) {
-  const [, month, day] = String(isoDate ?? '').split('-').map(Number)
-  return month && day ? `${month}월 ${day}일` : ''
+/** 받침에 맞는 조사 — g(그램)은 받침 있음, ml(밀리리터)은 받침 없음으로 읽는다. josa('3팩', '으로', '로') → '3팩으로' */
+function josa(word, withBatchim, withoutBatchim, rieulAsVowel = false) {
+  const code = word.charCodeAt(word.length - 1) - 0xac00
+  const b = word.endsWith('g') ? 4 : code >= 0 && code <= 11171 ? code % 28 : 0
+  return `${word}${b !== 0 && !(rieulAsVowel && b === 8) ? withBatchim : withoutBatchim}`
 }
+const ro = (w) => josa(w, '으로', '로', true)
 
 /**
- * 기준값 옆 ⓘ 에 보여 줄 근거 줄 [{ label, value }].
- * row = 재고 현황 줄(reorderMode) 또는 설정 응답(mode). 둘 다 reorderPoint · unit · policy 를 가진다.
- * 자동 기준을 정하지 못했고 직접 지정도 아니면 사유 한 줄만 준다
+ * 기준값 옆 ⓘ 에 보여 줄 설명 { summary, notes }.
+ *   summary: 왜 이 수량을 부족 기준으로 정했는지 한두 문장 (배송 · 여유 기간 동안 쓸 양으로 풀어 쓴다)
+ *   notes: 사장님이 고칠 수 있는 것만 (배송 기간 가정 · 예측 없는 메뉴). 예측 버전 · 표본 · 계산 시각 같은 내부 값은 보여 주지 않는다
+ * row = 재고 현황 줄(reorderMode) 또는 설정 응답(mode). 둘 다 reorderPoint · unit · policy 를 가진다. 수량은 추정 재고와 같은 핵심 단위
  */
-export function reorderBasisLines(row) {
+export function reorderBasisExplain(row) {
   const mode = row?.reorderMode ?? row?.mode ?? 'AUTO'
-  const policy = row?.policy ?? null
-  const unit = row?.unit
-  const qty = (value) => formatQty(value, unit, 1)
+  const p = row?.policy ?? null
+  const qty = (value) => rowThresholdText(value, row ?? {})
   if (mode !== 'MANUAL' && (row?.reorderPoint === null || row?.reorderPoint === undefined)) {
-    return [{ label: '기준 산정 전', value: POLICY_REASONS[policy?.reason]?.hint ?? NOT_CALCULATED_HINT }]
+    return { summary: POLICY_REASONS[p?.reason]?.hint ?? NOT_CALCULATED_HINT, notes: [] }
   }
-  const lines = [{ label: '기준', value: `${REORDER_MODE_LABEL[mode] ?? mode} ${qty(row.reorderPoint)}` }]
-  const auto = policy?.autoReorderPoint ?? row?.autoReorderPoint
-  if (mode === 'MANUAL' && auto !== null && auto !== undefined) lines.push({ label: '자동 계산값', value: qty(auto) })
-  if (!policy || policy.reason) return lines
-  if (policy.protectionDays !== null && policy.protectionDays !== undefined) {
-    const leadNote = LEAD_TIME_NOTE[policy.leadTimeSource] ?? ''
-    lines.push({ label: '보호 기간', value: `배송 ${policy.leadTimeDays}일${leadNote} + 여유 ${policy.bufferDays}일 = ${policy.protectionDays}일` })
+  const point = qty(row.reorderPoint)
+  if (mode === 'MANUAL') {
+    const auto = p?.autoReorderPoint ?? row?.autoReorderPoint
+    return { summary: `사장님이 직접 ${ro(point)} 정했어요.${auto === null || auto === undefined ? '' : ` 자동으로 계산하면 ${josa(qty(auto), '이에요', '예요')}.`}`, notes: [] }
   }
-  if (policy.leadTimeSource === 'DEFAULT') {
-    lines.push({ label: '배송 기간', value: '몰라서 1일로 가정했어요. 거래처에 넣거나 입고가 쌓이면 바뀌어요' })
-  } else if (policy.leadTimeSource === 'RECEIPTS') {
-    lines.push({ label: '배송 기간', value: `최근 입고 ${policy.leadTimeOrderCount}번의 가운데 값이에요` })
+  if (!p || p.reason) return { summary: `${point} 이하로 남으면 부족으로 알려 드려요.`, notes: [] }
+
+  const lead = `${p.leadTimeDays}일${p.leadTimeSource === 'RECEIPTS' ? '(최근 입고 기준)' : ''}`
+  const days = `${p.protectionDays}일(배송 ${lead} + 여유 ${p.bufferDays}일)`
+  const extra = p.newMenuUse ? ` 신메뉴 몫 ${qty(p.newMenuUse)}도 더했어요.` : ''
+  let summary
+  if (p.method === 'FORECAST_ERROR') {
+    summary = `지금 주문하면 ${days}을 버텨야 해요. 그동안 ${qty(p.expectedUse)}쯤 쓸 것으로 보고, 더 팔리는 날까지 대비해 ${josa(qty(p.errorP95), '을', '를')} 더해 ${ro(point)} 정했어요.`
+  } else if (p.method === 'ACTUAL_USAGE') {
+    summary = `지금 주문하면 ${days}을 버텨야 해요. 지난 기록에서 이 기간에 많이 쓴 편이 ${josa(qty(p.actualUseP95), '이라서', '라서')} ${ro(point)} 정했어요.`
+  } else if (p.method === 'EARLY_MAX_USE') {
+    summary = `판매 기록이 ${p.salesDays}일뿐이라, 하루에 가장 많이 쓴 ${ro(qty(p.maxDailyUse))} ${days}을 버틸 만큼 잡아 ${ro(point)} 정했어요.`
+  } else if (p.method === 'OWNER_ESTIMATE') {
+    summary = `판매 기록이 아직 적어서, 사장님이 넣은 하루 ${qty(p.expectedDailyUse)}에 여유 ${p.safetyFactor}배를 두고 ${days}을 버틸 만큼 잡아 ${ro(point)} 정했어요.`
+  } else {
+    summary = `${days} 동안 쓸 양을 생각해 ${ro(point)} 정했어요.`
   }
-  if (policy.method === 'FORECAST_ERROR') {
-    lines.push({ label: '예상 소모', value: qty(policy.expectedUse) })
-    lines.push({ label: '예측 오차 95%', value: `+${qty(policy.errorP95)}` })
-  } else if (policy.method === 'ACTUAL_USAGE') {
-    lines.push({ label: '과거 실제 소모 95%', value: qty(policy.actualUseP95) })
-  } else if (policy.method === 'EARLY_MAX_USE') {
-    lines.push({ label: '하루 최대 소모', value: qty(policy.maxDailyUse) })
-    lines.push({ label: '판매 기록', value: `${policy.salesDays}일 · 4주쯤 쌓이면 예측으로 계산해요` })
-  } else if (policy.method === 'OWNER_ESTIMATE') {
-    lines.push({ label: '하루 예상 사용량', value: `${qty(policy.expectedDailyUse)} × 여유 ${policy.safetyFactor}배` })
-    lines.push({ label: '판매 기록', value: `${policy.salesDays}일 · 7일 쌓이면 실제 판매로 계산해요` })
-  }
-  if (policy.sampleCount) {
-    const range = policy.sampleFrom && policy.sampleTo ? ` (${dayText(policy.sampleFrom)} ~ ${dayText(policy.sampleTo)} 시작)` : ''
-    lines.push({ label: '표본', value: `${policy.sampleCount}개${range}` })
-  }
-  if (policy.forecastModelVersion) lines.push({ label: '예측 버전', value: policy.forecastModelVersion })
-  if (policy.usageScope === 'BASE_RECIPE') lines.push({ label: '사용량 범위', value: '기본 레시피만 (옵션 · 주문 유형 사용량 미반영)' })
-  if (policy.filledMenus?.length) {
-    const parts = policy.filledMenus.map((m) => `하루 ${m.dailyQty}개(${FILL_SOURCE_LABEL[m.source] ?? m.source})`)
-    lines.push({ label: '예측 없는 메뉴', value: `${parts.join(' · ')} × 1.5배로 채웠어요` })
-  }
-  if (policy.newMenuUse) lines.push({ label: '신메뉴 몫', value: `+${qty(policy.newMenuUse)}` })
-  if (policy.missingMenus?.length) {
-    const how = policy.method === 'ACTUAL_USAGE' ? ' (과거 실제 소모로 계산)' : ''
-    lines.push({ label: '예측 없는 메뉴', value: `${policy.missingMenus.length}개${how} · 메뉴에 하루 예상 판매량을 넣으면 반영해요` })
-  }
-  if (policy.errorInSample) lines.push({ label: '참고', value: '과거 예측이 학습 기간과 겹쳐 오차가 작게 나올 수 있어요' })
-  if (policy.calculatedAt) lines.push({ label: '계산 시각', value: formatStockTime(policy.calculatedAt) })
-  return lines
+
+  const notes = []
+  if (p.leadTimeSource === 'DEFAULT') notes.push('배송 기간을 몰라 1일로 가정했어요. 품목 수정에서 넣으면 더 정확해져요.')
+  if (p.missingMenus?.length) notes.push(`판매 예측이 없는 메뉴 ${p.missingMenus.length}개는 빠져 있어요. 메뉴에 하루 예상 판매량을 넣으면 반영해요.`)
+  return { summary: summary + extra, notes }
 }
-
-/** 예측 없는 메뉴를 채운 값의 출처 (근거 filledMenus[].source) */
-const FILL_SOURCE_LABEL = { SALES: '출시 후 최대 판매', OWNER: '사장님 예상' }
-
-/** 배송 기간 출처 표시 (근거 leadTimeSource). 거래처에 넣은 값(MANUAL)은 따로 표시하지 않는다 */
-const LEAD_TIME_NOTE = { DEFAULT: '(가정)', RECEIPTS: '(입고 기록)' }
 
 /** 하루 예상 사용량 입력(팩 + 관리 단위) → 관리 단위. 비었으면 null, 0 이하 · 잘못된 값이면 NaN (서버는 0 보다 큰 값만 받는다) */
 export function expectedDailyUseValue(expected, item) {
