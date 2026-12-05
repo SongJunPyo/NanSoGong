@@ -6,13 +6,17 @@ export const RECOMMEND_DIRECTIONS = [
 ]
 
 export const MENU_FOCUS_LIMIT = 100
+export const MENU_RECOMMEND_TYPES = [
+  { value: 'BEVERAGE', label: '음료' },
+  { value: 'FOOD', label: '푸드' },
+]
 
-/** 기존 focus 계약을 유지하며 방향과 선택 재료·요청을 함께 저장한다. 자르거나 일부 재료를 빼지 않는다. */
-export function recommendationFocus(direction, items, prompt = '', trending = []) {
+/** 기존 focus 계약 안에 방향·메뉴 종류·선택 재료·요청을 담는다. 자르거나 일부 재료를 빼지 않는다. */
+export function recommendationFocus(direction, items, prompt = '', trending = [], menuType = 'BEVERAGE') {
   const base = direction === 'STOCK'
     ? `[재료 활용] ${items.map((item) => item.name).join('·')} 우선 활용.`
     : `[검색 트렌드] ${trending.length ? `${trending.join('·')} 참고.` : '최근 검색 관심도를 참고한 신메뉴.'}`
-  return `${base} 설명에 제조 순서 포함.${prompt.trim() ? ` 요청: ${prompt.trim()}` : ''}`
+  return `${base} ${menuType === 'FOOD' ? '푸드' : '음료'} 메뉴. 설명에 제조 순서 포함.${prompt.trim() ? ` 요청: ${prompt.trim()}` : ''}`
 }
 
 export function recommendationMode(detail) {

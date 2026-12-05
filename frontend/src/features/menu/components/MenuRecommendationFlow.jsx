@@ -1,17 +1,16 @@
 import { useState } from 'react'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, Sparkles } from 'lucide-react'
 import { Card, H2 } from '@/components/common/ui'
-import { ButtonLoading } from '@/components/ui/loading'
 import { useStockSummaries } from '@/features/inventory/queries'
 import { useMenuSearchTrends, useRecipeItems, useTrendKeywords } from '../queries'
-import { pickedTrendKeyword, shownTrendKeywords, unitLabel } from '../menuModel'
-import { MENU_FOCUS_LIMIT, RECOMMEND_DIRECTIONS, recommendationFocus, twoWeekTrends } from '../menuRecommendationModel'
-import MenuRecommendationCard from './MenuRecommendationCard'
+import { pickedTrendKeyword, shownTrendKeywords } from '../menuModel'
+import { MENU_FOCUS_LIMIT, MENU_RECOMMEND_TYPES, RECOMMEND_DIRECTIONS, recommendationFocus, twoWeekTrends } from '../menuRecommendationModel'
 import MenuTrendKeywords from './MenuTrendKeywords'
 
 /** 방향 선택 → 재료/검색 후보와 요청 확인 → 생성. 첫 다음에서는 AI를 호출하지 않는다. */
-export default function MenuRecommendationFlow({ step, onStep, suggest, onOpen, children }) {
+export default function MenuRecommendationFlow({ step, onStep, suggest, onRecommend, actionRef, recommendationOpen }) {
   const [direction, setDirection] = useState(RECOMMEND_DIRECTIONS[0].value)
+  const [menuType, setMenuType] = useState('BEVERAGE')
   const [selectedIds, setSelectedIds] = useState([])
   const [prompt, setPrompt] = useState('')
   const [search, setSearch] = useState('')
@@ -32,25 +31,32 @@ export default function MenuRecommendationFlow({ step, onStep, suggest, onOpen, 
   const rising = twoWeekTrends(trends.data, trends.data?.startDate).filter((row) => row.changeRate > 0).sort((a, b) => b.changeRate - a.changeRate)
   const risingNames = rising.map((row) => row.keyword)
   const requestedTrends = picked ? [picked] : []
-  const baseFocus = recommendationFocus(direction, selected, '', requestedTrends)
-  const focus = recommendationFocus(direction, selected, prompt, requestedTrends)
+  const baseFocus = recommendationFocus(direction, selected, '', requestedTrends, menuType)
+  const focus = recommendationFocus(direction, selected, prompt, requestedTrends, menuType)
   const promptLimit = Math.max(0, MENU_FOCUS_LIMIT - baseFocus.length - ' 요청: '.length)
   const invalidStock = direction === 'STOCK' && (itemsQuery.isPending || Boolean(itemsQuery.error) || selected.length < 1 || selected.length > 3 || selected.length !== selectedIds.length
     || selected.some((item) => stockOf(item.id)?.estimatedQty != null && Number(stockOf(item.id).estimatedQty) <= 0))
   const blocked = invalidStock || focus.length > MENU_FOCUS_LIMIT || (direction === 'TREND' && (keywordQuery.isPending || (candidates.length > 0 && trends.isPending)))
   const next = () => {
     if (step === 'DIRECTION') { onStep('DETAIL'); return }
-    if (step === 'DETAIL' && !blocked && !suggest.running) suggest.start(focus)
+    if (suggest.running || step === 'RESULT') { onRecommend(); return }
+    if (step === 'DETAIL' && !blocked) onRecommend(focus)
   }
 
   return <Card tone="line" gap="gap-4" pad="p-4 sm:p-5">
     <div className="flex items-center justify-between gap-3">
       <div className="flex min-w-0 items-center gap-1">
-        {step === 'DETAIL' && <button type="button" aria-label="추천 방향 다시 선택" disabled={suggest.running} onClick={() => onStep('DIRECTION')} className="-ml-2 grid size-11 shrink-0 place-items-center rounded-lg text-ink-sub hover:bg-surface-muted disabled:opacity-50"><ArrowLeft size={18} aria-hidden="true" /></button>}
+        {step === 'DETAIL' && <button type="button" aria-label="추천 방향 다시 선택" disabled={suggest.running} onClick={() => onStep('DIRECTION')} className="-ml-1 grid size-8 shrink-0 place-items-center rounded-lg text-ink-sub hover:bg-surface-muted disabled:opacity-50"><ArrowLeft size={16} aria-hidden="true" /></button>}
         <H2>{step === 'DIRECTION' ? '추천받기' : step === 'RESULT' ? '추천 결과' : direction === 'STOCK' ? '재료와 요청 선택' : '트렌드와 요청 확인'}</H2>
       </div>
-      {step === 'RESULT' ? <button type="button" onClick={() => { suggest.reset(); onStep('DIRECTION') }} className="min-h-11 shrink-0 text-caption font-bold text-woori-deep">다시 선택</button>
-        : <ButtonLoading full={false} className="assistant-action min-w-20 shrink-0" disabled={step === 'DETAIL' && blocked} loading={suggest.running} loadingText="추천 중..." onClick={next}>다음</ButtonLoading>}
+      <div className="flex shrink-0 flex-wrap justify-end gap-2">
+        {step === 'RESULT' && <button type="button" onClick={() => { suggest.reset(); onStep('DIRECTION') }} className="min-h-8 text-[11px] font-bold text-ink-sub">다시 선택</button>}
+        <button ref={actionRef} type="button" disabled={step === 'DETAIL' && blocked && !suggest.running} onClick={next}
+          aria-haspopup={step === 'DIRECTION' ? undefined : 'dialog'} aria-expanded={step === 'DIRECTION' ? undefined : recommendationOpen}
+          className={step === 'DIRECTION' ? 'assistant-action inline-flex h-8 shrink-0 items-center justify-center rounded-lg bg-woori-deep px-3 text-[12px] font-bold text-white transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-woori-blue disabled:opacity-50' : 'assistant-action inline-flex min-h-8 max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-white px-2 text-[11px] font-bold whitespace-nowrap text-woori-deep shadow-sm transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 sm:px-2.5 sm:text-caption'}>
+          {step !== 'DIRECTION' && <Sparkles size={13} aria-hidden="true" />}{step === 'DIRECTION' ? '다음' : step === 'RESULT' ? '추천 결과 보기' : suggest.running ? '추천 진행 보기' : 'AI 메뉴 추천'}
+        </button>
+      </div>
     </div>
 
     {step === 'DIRECTION' && <fieldset className="flex min-w-0 flex-col gap-2">
@@ -62,20 +68,28 @@ export default function MenuRecommendationFlow({ step, onStep, suggest, onOpen, 
     </fieldset>}
 
     {step === 'DETAIL' && <>
+      <fieldset className="flex flex-wrap items-center gap-2 rounded-xl bg-surface-muted px-3 py-2.5">
+        <legend className="sr-only">추천할 메뉴 종류</legend>
+        <span aria-hidden="true" className="mr-1 text-[12px] font-medium text-ink-sub">메뉴 종류</span>
+        {MENU_RECOMMEND_TYPES.map((type) => <label key={type.value} className="cursor-pointer">
+          <input type="radio" name="menu-recommendation-type" value={type.value} checked={menuType === type.value} onChange={() => setMenuType(type.value)} disabled={suggest.running} className="peer sr-only" />
+          <span className="inline-flex min-h-8 items-center rounded-lg border border-line bg-white px-4 text-[12px] font-bold text-ink-sub transition peer-checked:border-woori-deep peer-checked:bg-woori-tint peer-checked:text-woori-deep peer-focus-visible:outline-2 peer-focus-visible:outline-woori-blue peer-disabled:opacity-50">{type.label}</span>
+        </label>)}
+      </fieldset>
       {direction === 'STOCK' ? <div className="flex min-w-0 flex-col gap-3">
         <p className="text-caption font-bold text-ink">활용할 재료를 1~3개 선택해 주세요 <span className="num text-woori-deep">{selected.length}/3</span></p>
         {itemsQuery.isPending ? <p role="status" className="text-caption text-ink-sub">매장 재료를 불러오고 있어요…</p>
           : itemsQuery.error ? <p role="alert" className="text-caption text-danger">{itemsQuery.error.message}<button type="button" onClick={() => itemsQuery.refetch()} className="ml-2 min-h-11 font-bold underline">다시 조회</button></p>
             : <>
               <input aria-label="활용할 재료 검색" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="재료 검색" className="h-11 rounded-input border border-line bg-white px-3 text-label outline-none focus:ring-2 focus:ring-woori-blue" />
-              <div className="grid max-h-60 gap-2 overflow-y-auto sm:grid-cols-2">
+              <div role="group" aria-label="활용할 재료" className="flex flex-wrap gap-2">
                 {items.filter((item) => item.name.includes(search.trim())).map((item) => {
                   const checked = selectedIds.includes(item.id)
                   const stock = stockOf(item.id)
                   const empty = stock?.estimatedQty != null && Number(stock.estimatedQty) <= 0
-                  return <label key={item.id} className={`flex min-h-16 min-w-0 items-center gap-2 rounded-input border p-3 ${checked ? 'border-woori-deep bg-woori-tint' : 'border-line bg-white'}`}>
-                    <input type="checkbox" checked={checked} disabled={suggest.running || (!checked && (selectedIds.length >= 3 || empty))} onChange={() => setSelectedIds(checked ? selectedIds.filter((id) => id !== item.id) : [...selectedIds, item.id])} className="size-4 shrink-0 accent-woori-deep" />
-                    <span className="min-w-0"><strong className="block break-words text-caption text-ink">{item.name}</strong><span className="block text-[11px] text-ink-sub">{stocks.error || !stock || stock.estimatedQty == null ? '수량 확인 필요' : empty ? '재고 확인 필요' : `추정 ${Number(stock.estimatedQty).toLocaleString('ko-KR')} ${unitLabel(item.unit)}`}</span></span>
+                  return <label key={item.id} title={empty ? '재고 확인이 필요한 재료예요.' : undefined} className="max-w-full cursor-pointer">
+                    <input type="checkbox" checked={checked} disabled={suggest.running || (!checked && (selectedIds.length >= 3 || empty))} onChange={() => setSelectedIds(checked ? selectedIds.filter((id) => id !== item.id) : [...selectedIds, item.id])} className="peer sr-only" />
+                    <span className="inline-flex min-h-9 max-w-full items-center rounded-lg border border-line bg-white px-3 py-1.5 text-[12px] font-medium break-words text-ink-sub transition peer-checked:border-woori-deep peer-checked:bg-woori-tint peer-checked:font-bold peer-checked:text-woori-deep peer-focus-visible:outline-2 peer-focus-visible:outline-woori-blue peer-disabled:opacity-40">{item.name}{empty && <span className="sr-only"> (재고 확인 필요)</span>}</span>
                   </label>
                 })}
               </div>
@@ -96,13 +110,12 @@ export default function MenuRecommendationFlow({ step, onStep, suggest, onOpen, 
         {candidates.length > 0 && <p className="text-[10px] leading-relaxed text-ink-sub">최근 7일과 이전 7일의 상대 관심도를 비교해요. 검색 횟수나 전체 인기 순위는 아니에요.</p>}
       </div>}
       <label className="flex min-w-0 flex-col gap-1.5 text-caption font-medium text-ink-sub">하고 싶은 말 (선택)
-        <textarea rows={3} value={prompt} maxLength={promptLimit} disabled={suggest.running} onChange={(event) => setPrompt(event.target.value)} placeholder={direction === 'STOCK' ? '예: 고른 재료로 달지 않은 음료를 만들고 싶어요.' : '예: 우유 없이 만들 수 있는 메뉴로 추천해 주세요.'} className="w-full resize-y rounded-input border border-line bg-surface-muted p-3 text-label text-ink outline-none focus:ring-2 focus:ring-woori-blue disabled:opacity-60" />
+        <textarea rows={3} value={prompt} maxLength={promptLimit} disabled={suggest.running} onChange={(event) => setPrompt(event.target.value)} placeholder={direction === 'STOCK' ? `예: 고른 재료로 ${menuType === 'FOOD' ? '간단한 푸드' : '달지 않은 음료'}를 만들고 싶어요.` : '예: 우유 없이 만들 수 있는 메뉴로 추천해 주세요.'} className="w-full resize-y rounded-input border border-line bg-surface-muted p-3 text-[13px] text-ink outline-none focus:ring-2 focus:ring-woori-blue disabled:opacity-60" />
         <span className="num text-right text-[11px]">{prompt.length}/{promptLimit}</span>
       </label>
       <p className="text-[11px] text-ink-sub">재료·요청을 합쳐 100자까지 전달해요. 이름·전화번호는 적지 말아 주세요.</p>
       {focus.length > MENU_FOCUS_LIMIT && <p role="alert" className="text-caption text-danger">선택 재료나 요청을 줄여 100자 이내로 맞춰 주세요.</p>}
     </>}
-    {step === 'RESULT' && suggest.suggestionId && <MenuRecommendationCard suggestionId={suggest.suggestionId} onOpen={onOpen} />}
-    {children}
+    {step === 'RESULT' && <p role="status" className="text-caption text-ink-sub">추천이 도착했어요. 결과 보기에서 확인해 주세요.</p>}
   </Card>
 }
