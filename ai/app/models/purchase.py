@@ -147,7 +147,7 @@ class PlanItem(CamelModel):
     product_ref: str = Field(min_length=1)      # 조회 결과의 productId
     product_name: str = Field(min_length=1)
     # 상품에 옵션이 없으면 None (연동 거래처 상품은 options: []). 있으면 그중 하나 (Spring PRODUCT_MISMATCH 와 같은 기준)
-    # 🚨 실행기 PLACE_ORDER(OrderLine)는 아직 옵션을 꼭 받는다. 브라우저 거래처의 옵션 없는 상품 주문은 발주 실행(P5)에서 정한다
+    # 🚨 실행기 CREATE_CHECKOUT(CheckoutLine)는 아직 옵션을 꼭 받는다. 브라우저 거래처의 옵션 없는 상품 주문은 발주 실행(P5)에서 정한다
     option_id: str | None = Field(default=..., min_length=1)
     seller_name: SellerName
     qty: int = Field(ge=1, strict=True)         # 그 상품 개수. 짐작하지 않도록 정수만 받는다

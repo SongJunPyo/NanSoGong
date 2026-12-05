@@ -1,9 +1,0 @@
-{
-  "commandId": "8a4d2b90-5e17-4f0c-b3a8-1c9e7d6f2a02",
-  "storeId": 1,
-  "status": "UNKNOWN",
-  "errorCode": "RESPONSE_LOST",
-  "finishedAt": "2026-11-30T10:05:40+09:00",
-  "type": "PLACE_ORDER",
-  "data": null
-}

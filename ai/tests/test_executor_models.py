@@ -21,8 +21,6 @@ from app.models.executor import (
     Order,
     OrderedItem,
     OrderList,
-    PlaceOrderCommand,
-    PlaceOrderResult,
     Product,
     ProductSearch,
     ResultBase,
@@ -76,31 +74,32 @@ def test_example_file_name_matches_type(name):
 
 
 def line(drop: str | None = None, **changes) -> dict:
-    """예시 주문의 첫 품목 줄(승인 범위가 다 들어 있음)에서 칸 하나만 바꾸거나 뺀다."""
-    base = {**load("command.place-order.json")["payload"]["items"][0], **changes}
+    """예시 주문서 명령의 첫 품목 줄(승인 범위가 다 들어 있음)에서 칸 하나만 바꾸거나 뺀다."""
+    base = {**load("command.create-checkout.json")["payload"]["items"][0], **changes}
     base.pop(drop, None)
     return base
 
 
-def place_order(**payload_changes) -> dict:
-    body = load("command.place-order.json")
+def create_checkout(**payload_changes) -> dict:
+    body = load("command.create-checkout.json")
     body["payload"].update(payload_changes)
     return body
 
 
-@pytest.mark.parametrize("field", ["executionId", "approvalId", "items", "maxTotalAmount"])
-def test_place_order_needs_execution_approval_items_and_amount(field):
-    body = place_order()
+@pytest.mark.parametrize("field", ["executionId", "items", "maxTotalAmount"])
+def test_create_checkout_needs_execution_items_and_amount(field):
+    body = create_checkout()
     del body["payload"][field]
 
     with pytest.raises(ValidationError):
         COMMAND_ADAPTER.validate_python(body)
 
 
-@pytest.mark.parametrize("field", ["sellerName", "deliverBy"])
-def test_order_line_needs_approved_seller_and_delivery_deadline(field):
-    # 주문 직전에 승인 범위(판매자 · 배송 조건)와 비교하려면 명령에 들어 있어야 한다
-    body = place_order(items=[line(drop=field)])
+@pytest.mark.parametrize("field", ["approvalId", "sellerName", "deliverBy"])
+def test_checkout_line_needs_approval_seller_and_delivery_deadline(field):
+    # 주문서를 승인 범위(판매자 · 배송 조건)와 비교하려면 명령에 들어 있어야 한다.
+    # 주문 대기에 여러 승인이 모이므로 승인은 줄마다 단다 (#457)
+    body = create_checkout(items=[line(drop=field)])
 
     with pytest.raises(ValidationError):
         COMMAND_ADAPTER.validate_python(body)
@@ -119,8 +118,8 @@ def test_order_line_needs_approved_seller_and_delivery_deadline(field):
         {"deliverBy": "2026-12-02T00:00:00Z"},                # 시각 문자열도
     ],
 )
-def test_order_line_seller_and_deadline_must_be_real_values(changes):
-    body = place_order(items=[line(**changes)])
+def test_checkout_line_seller_and_deadline_must_be_real_values(changes):
+    body = create_checkout(items=[line(**changes)])
 
     with pytest.raises(ValidationError):
         COMMAND_ADAPTER.validate_python(body)
@@ -134,28 +133,29 @@ def test_order_line_seller_and_deadline_must_be_real_values(changes):
         {"items": [line(qty=-1)]},                                                      # 수량 음수
         {"items": [line(qty=1.5)]},                                                     # 수량 소수
         {"items": [line(drop="optionId")]},                                             # 옵션 없음
-        {"items": [line(), line()]},                                                    # 같은 상품 · 옵션 두 번
+        {"items": [line(approvalId=0)]},                                                # 승인 ID 0
+        {"items": [line(), line(approvalId=305)]},                                      # 같은 상품 · 옵션 두 줄 (승인이 달라도)
         {"maxTotalAmount": 0},                                                           # 승인 금액 0
     ],
 )
-def test_invalid_place_order_is_rejected(changes):
+def test_invalid_create_checkout_is_rejected(changes):
     with pytest.raises(ValidationError):
-        COMMAND_ADAPTER.validate_python(place_order(**changes))
+        COMMAND_ADAPTER.validate_python(create_checkout(**changes))
 
 
-def test_smallest_valid_place_order():
-    body = place_order(items=[line()], maxTotalAmount=1)
+def test_smallest_valid_create_checkout():
+    body = create_checkout(items=[line()], maxTotalAmount=1)
 
     command = COMMAND_ADAPTER.validate_python(body)
 
-    assert isinstance(command, PlaceOrderCommand)
+    assert isinstance(command, CreateCheckoutCommand)
     assert command.payload.max_total_amount == 1
 
 
-def test_lookup_command_cannot_carry_order_payload():
-    # 조회 명령에 주문 내용을 실어 최종 주문처럼 쓰지 못한다 (type 마다 payload 모양이 정해져 있다)
+def test_lookup_command_cannot_carry_checkout_payload():
+    # 조회 명령에 주문서 내용을 실어 주문서 만들기처럼 쓰지 못한다 (type 마다 payload 모양이 정해져 있다)
     body = load("command.lookup-product.json")
-    body["payload"] = place_order()["payload"]
+    body["payload"] = create_checkout()["payload"]
 
     with pytest.raises(ValidationError):
         COMMAND_ADAPTER.validate_python(body)
@@ -215,9 +215,8 @@ def test_out_of_stock_is_succeeded_lookup_not_failure():
         ("result.list-orders.needs-auth.json", {"errorCode": "LOOKUP_ERROR"}),              # 인증 대기에 조회 오류 코드
         ("result.list-orders.needs-auth.json", {"errorCode": None}),                        # 인증 대기에 이유 없음
         ("result.list-orders.needs-auth.json", {"data": {"orders": []}}),                   # 인증 대기인데 data
-        ("result.list-orders.needs-auth.json", {"status": "UNKNOWN", "errorCode": "RESPONSE_LOST"}),  # 조회에 UNKNOWN
-        ("result.place-order.unknown.json", {"errorCode": "SESSION_EXPIRED"}),              # 결과 불명에 인증 코드
-        ("result.place-order.unknown.json", {"status": "FAILED", "errorCode": "RESPONSE_LOST"}),  # 응답 유실을 실패로 단정
+        ("result.list-orders.needs-auth.json", {"status": "UNKNOWN", "errorCode": "RESPONSE_LOST"}),  # 결과 불명은 없다
+        ("result.create-checkout.succeeded.json", {"status": "FAILED", "errorCode": "SCOPE_MISMATCH"}),  # 실패인데 data
     ],
 )
 def test_status_and_error_code_must_match(name, changes):
@@ -225,23 +224,16 @@ def test_status_and_error_code_must_match(name, changes):
         RESULT_ADAPTER.validate_python(result(name, **changes))
 
 
-def test_partial_order_is_succeeded_with_item_status():
-    parsed = RESULT_ADAPTER.validate_python(load("result.place-order.partial.json"))
-
-    assert isinstance(parsed, PlaceOrderResult)
-    assert [i.status for i in parsed.data.items] == ["ORDERED", "FAILED"]
+def paid_order() -> dict:
+    return copy.deepcopy(load("result.list-orders.paid.json")["data"]["orders"][0])
 
 
-def test_unpaid_order_cannot_be_succeeded():
-    # 주문번호가 있어도 결제 완료가 확인되지 않으면 SUCCEEDED 가 아니다 → UNKNOWN(PAYMENT_PENDING)
-    body = load("result.place-order.partial.json")
-    body["data"].update(orderStatus="PROCESSING", paymentStatus="PENDING", paidAmount=None)
+def test_order_list_can_show_unpaid_order():
+    # 주문 내역에는 결제가 아직 확인되지 않은 주문도 있다. 결제 확인은 paymentStatus 로 한다
+    order = paid_order()
+    order.update(orderStatus="PROCESSING", paymentStatus="PENDING", paidAmount=None, deliveryStatus=None, items=[])
 
-    with pytest.raises(ValidationError):
-        RESULT_ADAPTER.validate_python(body)
-
-    body.update(status="UNKNOWN", errorCode="PAYMENT_PENDING")
-    assert RESULT_ADAPTER.validate_python(body).status == ResultStatus.UNKNOWN
+    assert Order.model_validate(order).payment_status == "PENDING"
 
 
 @pytest.mark.parametrize(
@@ -249,7 +241,7 @@ def test_unpaid_order_cannot_be_succeeded():
     [("PAID", None), ("PENDING", 26000)],
 )
 def test_paid_amount_only_when_paid(payment_status, paid_amount):
-    order = copy.deepcopy(load("result.place-order.partial.json")["data"])
+    order = paid_order()
     order.update(paymentStatus=payment_status, paidAmount=paid_amount)
 
     with pytest.raises(ValidationError):
@@ -257,22 +249,32 @@ def test_paid_amount_only_when_paid(payment_status, paid_amount):
 
 
 def test_zero_paid_amount_is_allowed_when_paid():
-    order = copy.deepcopy(load("result.place-order.partial.json")["data"])
+    order = paid_order()
     order["paidAmount"] = 0                                       # 쿠폰 등으로 0원 결제
 
     assert Order.model_validate(order).paid_amount == 0
 
 
 def test_result_type_must_be_known():
-    body = load("result.place-order.unknown.json")
-    body["type"] = CommandType.PLACE_ORDER.value.lower()
+    body = load("result.create-checkout.succeeded.json")
+    body["type"] = CommandType.CREATE_CHECKOUT.value.lower()
 
     with pytest.raises(ValidationError):
         RESULT_ADAPTER.validate_python(body)
 
 
+@pytest.mark.parametrize("old_type", ["PLACE_ORDER"])
+def test_place_order_is_gone(old_type):
+    # 실행기는 결제하지 않는다. 최종 주문 명령은 주문서 만들기(CREATE_CHECKOUT)로 바뀌었다 (#457)
+    body = create_checkout()
+    body["type"] = old_type
+
+    with pytest.raises(ValidationError):
+        COMMAND_ADAPTER.validate_python(body)
+
+
 def test_finished_at_needs_offset():
-    body = load("result.place-order.unknown.json")
+    body = load("result.create-checkout.succeeded.json")
     body["finishedAt"] = datetime(2026, 11, 30, 10, 5).isoformat()   # 오프셋 없는 시각
 
     with pytest.raises(ValidationError):
@@ -344,13 +346,19 @@ def test_ordered_item_without_reason_is_read_as_null():
 @pytest.mark.parametrize("qty", ["2", True, 2.0])
 def test_order_qty_must_be_real_integer(qty):
     with pytest.raises(ValidationError):
-        COMMAND_ADAPTER.validate_python(place_order(items=[line(qty=qty)]))
+        COMMAND_ADAPTER.validate_python(create_checkout(items=[line(qty=qty)]))
 
 
-@pytest.mark.parametrize("field, value", [("maxTotalAmount", 52000.0), ("executionId", "501"), ("approvalId", True)])
-def test_order_ids_and_amount_must_be_real_integer(field, value):
+@pytest.mark.parametrize("field, value", [("maxTotalAmount", 52000.0), ("executionId", "501")])
+def test_checkout_ids_and_amount_must_be_real_integer(field, value):
     with pytest.raises(ValidationError):
-        COMMAND_ADAPTER.validate_python(place_order(**{field: value}))
+        COMMAND_ADAPTER.validate_python(create_checkout(**{field: value}))
+
+
+@pytest.mark.parametrize("value", [True, "301", 301.0])
+def test_checkout_line_approval_must_be_real_integer(value):
+    with pytest.raises(ValidationError):
+        COMMAND_ADAPTER.validate_python(create_checkout(items=[line(approvalId=value)]))
 
 
 def test_result_money_must_be_real_integer():
@@ -367,7 +375,7 @@ def test_result_money_must_be_real_integer():
 @pytest.mark.parametrize(
     "type_, error_code",
     [
-        ("LIST_ORDERS", "SCOPE_MISMATCH"),          # 승인 범위 검사는 주문에만
+        ("LIST_ORDERS", "SCOPE_MISMATCH"),          # 승인 범위 검사는 주문서 만들기에만
         ("LIST_ORDERS", "PRODUCT_NOT_FOUND"),       # 주문 내역 조회에는 상품이 없다
         ("SEARCH_PRODUCTS", "PRODUCT_NOT_FOUND"),   # 검색 결과 0건은 실패가 아니라 빈 목록
         ("LOOKUP_PRODUCT", "SCOPE_MISMATCH"),
@@ -378,39 +386,6 @@ def test_error_code_must_fit_command_type(type_, error_code):
 
     with pytest.raises(ValidationError):
         RESULT_ADAPTER.validate_python(body)
-
-
-def test_scope_mismatch_is_allowed_for_place_order():
-    body = result("result.place-order.unknown.json", status="FAILED", errorCode="SCOPE_MISMATCH")
-
-    assert RESULT_ADAPTER.validate_python(body).error_code == "SCOPE_MISMATCH"
-
-
-def pending_order() -> dict:
-    order = copy.deepcopy(load("result.place-order.partial.json")["data"])
-    order.update(orderStatus="PROCESSING", paymentStatus="PENDING", paidAmount=None, items=[])
-    return order
-
-
-@pytest.mark.parametrize(
-    "error_code, data",
-    [
-        ("PAYMENT_PENDING", None),                                          # 결제 확인 중인데 주문 정보 없음
-        ("PAYMENT_PENDING", load("result.place-order.partial.json")["data"]),  # 이미 결제 완료(PAID)인 주문
-        ("RESPONSE_LOST", pending_order()),                                 # 응답을 못 받았는데 주문 정보가 있음
-    ],
-)
-def test_unknown_data_must_match_error_code(error_code, data):
-    body = result("result.place-order.unknown.json", errorCode=error_code, data=data)
-
-    with pytest.raises(ValidationError):
-        RESULT_ADAPTER.validate_python(body)
-
-
-def test_payment_pending_with_pending_order_is_unknown():
-    body = result("result.place-order.unknown.json", errorCode="PAYMENT_PENDING", data=pending_order())
-
-    assert RESULT_ADAPTER.validate_python(body).data.order_no == "ORD-PARTIAL01"
 
 
 def item(status: str, reason: str | None = None) -> dict:
@@ -427,7 +402,7 @@ def item(status: str, reason: str | None = None) -> dict:
     ],
 )
 def test_order_status_must_match_item_statuses(order_status, items):
-    order = copy.deepcopy(load("result.place-order.partial.json")["data"])
+    order = paid_order()
     order.update(orderStatus=order_status, items=items)
 
     with pytest.raises(ValidationError):
@@ -459,22 +434,10 @@ def test_is_expired_rejects_time_without_zone_and_defaults_to_now():
 
 def test_result_base_alone_gives_validation_error_not_crash():
     with pytest.raises(ValidationError):
-        ResultBase.model_validate(result("result.place-order.unknown.json", status="FAILED", errorCode="SCOPE_MISMATCH"))
+        ResultBase.model_validate(failed_checkout("SCOPE_MISMATCH"))
 
 
 # ---------- 주문서 만들기 (CREATE_CHECKOUT, #457) ----------
-
-
-def checkout_line(drop: str | None = None, **changes) -> dict:
-    base = {**load("command.create-checkout.json")["payload"]["items"][0], **changes}
-    base.pop(drop, None)
-    return base
-
-
-def create_checkout(**payload_changes) -> dict:
-    body = load("command.create-checkout.json")
-    body["payload"].update(payload_changes)
-    return body
 
 
 def failed_checkout(error_code: str) -> dict:
@@ -487,32 +450,6 @@ def test_checkout_lines_carry_their_own_approval():
 
     assert isinstance(command, CreateCheckoutCommand)
     assert [i.approval_id for i in command.payload.items] == [301, 305]
-
-
-@pytest.mark.parametrize(
-    "changes",
-    [
-        {"items": [checkout_line(drop="approvalId")]},                       # 줄에 승인 없음
-        {"items": [checkout_line(approvalId=0)]},
-        {"items": [checkout_line(approvalId=True)]},                         # 정수만
-        {"items": [checkout_line(drop="sellerName")]},                       # 승인 범위 대조 재료
-        {"items": [checkout_line(drop="deliverBy")]},
-        {"items": []},
-        {"items": [checkout_line(), checkout_line(approvalId=305)]},         # 같은 상품 · 옵션 두 줄 (승인이 달라도)
-        {"maxTotalAmount": 0},
-    ],
-)
-def test_invalid_create_checkout_is_rejected(changes):
-    with pytest.raises(ValidationError):
-        COMMAND_ADAPTER.validate_python(create_checkout(**changes))
-
-
-def test_create_checkout_needs_execution_id():
-    body = create_checkout()
-    del body["payload"]["executionId"]
-
-    with pytest.raises(ValidationError):
-        COMMAND_ADAPTER.validate_python(body)
 
 
 def test_checkout_result_excludes_out_of_stock_line():
@@ -568,7 +505,7 @@ def test_checkout_url_is_kept_as_given():
     [("UNKNOWN", "RESPONSE_LOST"), ("UNKNOWN", "PAYMENT_PENDING")],
 )
 def test_create_checkout_has_no_unknown_result(status, error_code):
-    # 실행기는 결제하지 않으므로 "돈이 나갔는지 모름"이 없다
+    # 실행기는 결제하지 않으므로 "돈이 나갔는지 모름"(UNKNOWN · RESPONSE_LOST · PAYMENT_PENDING)이 없다
     body = result("result.create-checkout.succeeded.json", status=status, errorCode=error_code, data=None)
 
     with pytest.raises(ValidationError):
@@ -618,11 +555,3 @@ def test_order_without_checkout_id_is_read_as_null():
 
     assert parsed.checkout_id is None
     assert parsed.model_dump(mode="json")["checkoutId"] is None        # 내보낼 때는 키가 항상 있다
-
-
-def test_lookup_command_cannot_carry_checkout_payload():
-    body = load("command.lookup-product.json")
-    body["payload"] = create_checkout()["payload"]
-
-    with pytest.raises(ValidationError):
-        COMMAND_ADAPTER.validate_python(body)

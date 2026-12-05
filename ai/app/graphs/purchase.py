@@ -511,7 +511,7 @@ def build_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpoi
         )
         if result.status != ResultStatus.SUCCEEDED:
             return stopped(result)
-        # 한 주문에 같은 상품이 두 줄이면 실행기 PLACE_ORDER 가 거절한다. 그 주문에 이미 들어갈 상품은 후보에서 뺀다
+        # 한 주문에 같은 상품이 두 줄이면 실행기 CREATE_CHECKOUT 가 거절한다. 그 주문에 이미 들어갈 상품은 후보에서 뺀다
         #   주 거래처: 다른 품목의 지정 상품 · 이미 계획한 상품 / 지정 쇼핑몰: 그 쇼핑몰로 이미 넘긴 상품 (다른 주문이 된다)
         if mall_id is None:
             context = PurchaseContext.model_validate(state["context"])
@@ -573,7 +573,7 @@ def build_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpoi
         # 줄 순서는 맥락의 품목 순서로 맞춘다 (대안으로 바꾼 줄이 뒤로 밀리지 않게)
         order = {item["itemId"]: index for index, item in enumerate(state["context"]["items"])}
         lines = sorted(state["lines"], key=lambda line: order[line["itemId"]])
-        # 한 주문에 같은 상품 · 옵션은 한 줄만 (실행기 PLACE_ORDER). 두 품목의 지정 상품이 같으면 앞 품목만 계획하고 뒤 품목은 뺀다.
+        # 한 주문에 같은 상품 · 옵션은 한 줄만 (실행기 CREATE_CHECKOUT). 두 품목의 지정 상품이 같으면 앞 품목만 계획하고 뒤 품목은 뺀다.
         # Spring 검증도 둘째 줄을 DUPLICATE_PRODUCT 로 거절하는데, 그 코드는 고칠 수 없는 실패라 작업 전체가 끝나므로 검증 전에 뺀다
         kept, seen, checks = [], set(), state["checks"]
         for line in lines:
