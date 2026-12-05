@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { RotateCw } from 'lucide-react'
 import { useDemandByWeather, useWeatherNow, useWeekForecast } from '@/features/weather/queries'
 import { weatherSummary } from '@/utils/weather'
 import WeatherDetail from '@/features/weather/components/WeatherDetail'
@@ -8,7 +7,6 @@ import AiThinking from '@/components/common/AiThinking'
 
 const DEMO_NOTICE = '날씨별 수요·운영 제안은 시연 예시예요. 실제 AI 분석 결과가 아니에요.'
 const TICK = 750 // 목업에서 분석 단계 하나가 끝나는 시간 (ms)
-const seoulTime = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
 /**
  * AI 수요 예측 분석 — 단계별로 무엇을 보고 있는지 보여 준 뒤 결과(WeatherDetail)를 띄운다
@@ -22,8 +20,6 @@ export default function WeatherAnalysis({ onNavigate }) {
   const { w } = weather
   const { data: d } = useDemandByWeather()
   const [step, setStep] = useState(0)
-  const [run, setRun] = useState(0) // 시연을 다시 볼 때마다 처음부터
-  const [finishedAt, setFinishedAt] = useState(null)
 
   const STEPS = [
     { label: '기상청 예보 불러오기', detail: w ? `매장 주소 기준 · ${weatherSummary(w)}` : weather.isError ? '날씨를 불러오지 못했어요. 아래 수요는 시연 예시예요' : '기상청 예보를 불러오고 있어요' },
@@ -36,17 +32,10 @@ export default function WeatherAnalysis({ onNavigate }) {
   useEffect(() => {
     if (step >= STEPS.length) return undefined
     const t = setTimeout(() => {
-      if (step === STEPS.length - 1) setFinishedAt(seoulTime.format(new Date()))
       setStep((s) => s + 1)
     }, TICK)
     return () => clearTimeout(t)
-  }, [step, run, STEPS.length])
-
-  const restart = () => {
-    setFinishedAt(null)
-    setStep(0)
-    setRun((r) => r + 1)
-  }
+  }, [step, STEPS.length])
 
   const steps = STEPS.map((s, i) => ({
     label: s.label,
@@ -68,34 +57,12 @@ export default function WeatherAnalysis({ onNavigate }) {
             <div className="h-full rounded-full bg-woori-blue transition-[width] duration-500" style={{ width: `${(step / STEPS.length) * 100}%` }} />
           </div>
         </div>
-        <details key={run} className="rounded-card border border-line p-4 text-caption text-ink-sub">
+        <details className="rounded-card border border-line p-4 text-caption text-ink-sub">
           <summary className="min-h-8 cursor-pointer">진행 상황 더보기</summary>
           <AgentSteps steps={steps} label="시연 단계" />
         </details>
       </div>
     )
 
-  return (
-    <div className="flex flex-col gap-4 pb-4">
-      <div className="flex flex-col gap-3 rounded-card border border-line p-4">
-        <div className="flex items-center gap-2">
-          <p className="text-label font-bold text-ink">날씨별 수요 시연 결과</p>
-          <span className="text-caption text-ink-mute">시연 표시 {finishedAt}</span>
-          <button
-            type="button"
-            onClick={restart}
-            className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-1 text-caption font-bold text-woori-blue hover:bg-woori-tint"
-          >
-            <RotateCw size={14} aria-hidden="true" />
-            시연 다시 보기
-          </button>
-        </div>
-        <details className="text-caption text-ink-sub">
-          <summary className="min-h-8 cursor-pointer">진행 상황 더보기</summary>
-          <AgentSteps steps={steps} stagger={0} label="시연에서 살펴본 내용" />
-        </details>
-      </div>
-      <WeatherDetail onNavigate={onNavigate} />
-    </div>
-  )
+  return <WeatherDetail onNavigate={onNavigate} />
 }
