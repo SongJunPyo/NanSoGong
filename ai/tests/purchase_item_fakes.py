@@ -1,6 +1,6 @@
 """품목 단위 발주 제안 그래프 테스트용 가짜 Spring · 가짜 선택기 (#460). 네트워크 · 실제 쇼핑몰 · 과금 없이 그래프를 돌린다.
 
-맥락은 계약 초안 예시(contracts/purchase-suggest/item/context.response.json: 원두, 주 거래처 ○○마켓, 제휴몰 ○○컬리 mall-b),
+맥락은 계약 예시(contracts/purchase-suggest/context.response.json: 원두, 주 거래처 ○○마켓, 제휴몰 ○○컬리 mall-b),
 상품 조회 · 검색 결과는 실행기 계약 예시(contracts/executor/result.lookup-product.succeeded.json)를 바탕으로 만든다.
 쇼핑몰은 "main"(주 거래처) · 등록한 제휴몰의 supplierId(int) · 등록 안 한 제휴몰의 mallKey(str) 로 가리킨다.
 """
@@ -20,7 +20,7 @@ from app.models.suggestion import SavedSuggestion, SuggestionSave
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
 
 
-def load(name: str, folder: str = "purchase-suggest/item") -> dict:
+def load(name: str, folder: str = "purchase-suggest") -> dict:
     return json.loads((CONTRACTS / folder / name).read_text(encoding="utf-8"))
 
 

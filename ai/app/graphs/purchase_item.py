@@ -1,4 +1,4 @@
-"""품목 단위 발주 제안 그래프 (#460). contracts/purchase-suggest/item/README.md.
+"""품목 단위 발주 제안 그래프 (#460). contracts/purchase-suggest/README.md.
 
     START ─(이미 끝난 작업)──────────────────────────────────────────→ END
       └→ load_context → check_designated ─(지정 상품 사용 가능)→ 후보 [지정 상품] ─────────────┐

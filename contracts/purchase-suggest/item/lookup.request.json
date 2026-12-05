@@ -1,6 +1,0 @@
-{
-  "type": "LOOKUP_PRODUCT",
-  "supplierId": 3,
-  "mallKey": null,
-  "payload": { "productId": "P-1001" }
-}

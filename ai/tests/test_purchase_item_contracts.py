@@ -1,6 +1,6 @@
-"""contracts/purchase-suggest/item/ 예시 JSON 으로 품목 단위 발주 제안 계약 초안을 확인한다 (#452 · #460).
+"""contracts/purchase-suggest/ 예시 JSON 으로 품목 단위 발주 제안 계약을 확인한다 (#452 · #460).
 
-Spring(#463)이 초안을 받아들이면 같은 예시로 Java 계약 테스트를 만든다. 칸 이름이 한쪽만 바뀌면 여기서 실패한다.
+Spring(#463)도 같은 예시로 Java 계약 테스트(PurchaseSuggestContractTest)를 한다. 칸 이름이 한쪽만 바뀌면 여기서 실패한다.
 """
 
 import copy
@@ -35,11 +35,11 @@ from app.models.purchase_item import (
 )
 from app.models.suggestion import SuggestionSave
 
-ITEM = Path(__file__).resolve().parents[2] / "contracts" / "purchase-suggest" / "item"
+CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "purchase-suggest"
 
 
 def load(name: str) -> dict:
-    return json.loads((ITEM / name).read_text(encoding="utf-8"))
+    return json.loads((CONTRACT / name).read_text(encoding="utf-8"))
 
 
 def json_names(model) -> set[str]:

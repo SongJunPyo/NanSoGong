@@ -55,7 +55,7 @@ class SpringClient(Protocol):
         """POST /internal/ai-jobs/{jobId}/coupon-conditions/validate"""
         ...
 
-    # 발주 제안 (품목 단위, #460. contracts/purchase-suggest/item/)
+    # 발주 제안 (품목 단위, #460. contracts/purchase-suggest/)
 
     def get_item_purchase_context(self, job_id: int) -> ItemPurchaseContext:
         """GET /internal/ai-jobs/{jobId}/purchase-context (품목 하나 + 주 거래처 + 제휴몰)"""

@@ -194,11 +194,11 @@ def purchase_example(name: str, folder: str = "purchase-suggest") -> dict:
     return json.loads((COUPON_CONTRACTS.parent / folder / name).read_text(encoding="utf-8"))
 
 
-# ---------- 발주 제안 (품목 단위, #460. contracts/purchase-suggest/item/) ----------
+# ---------- 발주 제안 (품목 단위, #460. contracts/purchase-suggest/) ----------
 
 
 def item_example(name: str) -> dict:
-    return purchase_example(name, "purchase-suggest/item")
+    return purchase_example(name)
 
 
 def test_item_purchase_context_is_read_from_the_same_path():
