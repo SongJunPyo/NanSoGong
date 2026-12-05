@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Plus, X } from 'lucide-react'
+import { Plus, Sparkles, X } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
-import { Button, Card, Eyebrow, Field, H1, H2, KV, Label, P } from '@/components/common/ui'
+import { Button, Card, Eyebrow, H2, KV, Label, P } from '@/components/common/ui'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { toast } from '@/components/ui/toast'
 import { useMenus } from '@/features/menu/queries'
@@ -11,16 +11,18 @@ import { SUGGESTION_STATUS_LABEL, budgetAfterText, canDecide, marginText, money 
 import {
   CHANGE_REASONS, DAYS, MAX_TIME_RANGES, canEdit, changeReasonText, conditionFromForm, formFromPayload, rejectedValidation,
 } from '@/features/coupon/promotionEditModel'
+import BenefitsTabs from '../components/BenefitsTabs'
 
 const cx = (...a) => a.filter(Boolean).join(' ')
-const INPUT = 'h-[52px] w-full min-w-0 rounded-input bg-surface-muted px-4 text-body font-medium text-ink outline-none focus:ring-2 focus:ring-woori-blue'
+const INPUT = 'h-10 w-full min-w-0 rounded-input border border-line bg-white px-3 text-[13px] font-medium text-ink outline-none focus:ring-2 focus:ring-woori-blue'
 
 /** 15 쿠폰 조건 수정 (UF-07 4 · UF-19 2A 수정 이유) — 주소의 id 는 고칠 추천(제안) 번호 */
 export default function PromotionEditPage() {
   const { id } = useParams()
   const { memberId, sessionEpoch, storeId } = useCouponReadScope()
   return (
-    <Screen title="조건 수정">
+    <Screen title="쿠폰" tab wide>
+      <BenefitsTabs />
       {!memberId || !storeId ? <Card><P>로그인하고 매장을 선택하면 고칠 수 있어요.</P><Link to="/" className="font-bold text-woori-deep underline">홈으로</Link></Card>
         : <PromotionEdit key={`${memberId}:${sessionEpoch}:${storeId}:${id}`} id={id} />}
     </Screen>
@@ -64,7 +66,7 @@ export function EditForm({ suggestion, edit, creation = false, revision = false,
   const menus = useMenus()
   const [form, setForm] = useState(() => formFromPayload(suggestion.payload))
   const [errors, setErrors] = useState({})
-  const [chip, setChip] = useState(null)
+  const [chips, setChips] = useState([])
   const [reasonText, setReasonText] = useState('')
   // 입력을 바꾸면 이전 확인 문구는 지운다 (저장을 누를 때 다시 확인)
   const set = (key) => (value) => { setForm((f) => ({ ...f, [key]: value })); setErrors({}) }
@@ -80,23 +82,28 @@ export function EditForm({ suggestion, edit, creation = false, revision = false,
     if (result.errors) { setErrors(result.errors); return }
     const original = conditionFromForm(formFromPayload(suggestion.payload))
     if (creation && canDecide(suggestion) && JSON.stringify(result.condition) === JSON.stringify(original.condition)) { onNext(); return }
-    edit.mutate({ condition: result.condition, changeReason: changeReasonText(chip, reasonText) })
+    edit.mutate({ condition: result.condition, changeReason: changeReasonText(chips.join(' · '), reasonText) })
   }
 
   return (
-    <>
-      <Eyebrow>{suggestion.title} · {suggestion.version}번째 버전</Eyebrow>
-      <H1>{revision ? '쿠폰 조건 수정' : creation ? '추천 조건을 확인해 주세요' : '바꾸고 싶은 조건을\n수정하세요'}</H1>
-      <P tone="mute" small>저장하면 서버가 지금 원가 · 예산 · 진행 중인 쿠폰으로 다시 검증해요. 통과해야 새 버전으로 저장돼요.</P>
+    <div className="flex min-w-0 flex-col gap-4">
+      <section className="flex min-w-0 flex-col gap-2 rounded-card border border-woori-blue/30 bg-woori-tint p-4 sm:p-5">
+        <div className="flex items-center gap-2"><Sparkles size={20} aria-hidden="true" className="shrink-0 text-woori-blue" /><h2 className="text-lg font-bold text-woori-deep sm:text-xl">{creation ? '추천 조건 확인' : '쿠폰 조건 수정'}</h2></div>
+        <Eyebrow>{suggestion.title} · {suggestion.version}번째 버전</Eyebrow>
+        <p className="text-caption leading-relaxed text-ink-sub">필요한 조건만 바꿔 주세요. 저장할 때 마진·예산·쿠폰 중복을 다시 확인해요.</p>
+      </section>
 
-      <Field label="쿠폰 이름" value={form.name} onChange={(e) => set('name')(e.target.value)} maxLength={100} />
+      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-2">
+      <section className="flex min-w-0 flex-col gap-4 rounded-card bg-surface-muted p-4 sm:p-5">
+      <H2>쿠폰 정보</H2>
+      <EditField label="쿠폰 이름" value={form.name} onChange={(e) => set('name')(e.target.value)} maxLength={100} />
       <FieldError text={errors.name} />
 
       <div className="flex flex-col gap-2">
         <Label>적용 메뉴</Label>
         {menus.isError && <p role="alert" className="text-caption text-danger">메뉴 목록을 불러오지 못했어요: {menus.error.message}</p>}
         {!menus.data && !menus.isError && <p role="status" className="text-caption text-ink-sub">메뉴를 불러오고 있어요…</p>}
-        <div className="flex flex-wrap gap-2">
+        <div className="flex max-h-48 flex-wrap gap-1.5 overflow-y-auto">
           {options.map((m) => (
             <Toggle key={m.id} on={form.menuIds.includes(m.id)} onClick={() => toggle('menuIds', m.id)}>
               {m.name}{m.deletedAt ? ' (삭제됨)' : m.saleStatus === 'INACTIVE' ? ' (판매 중지)' : ''}
@@ -119,9 +126,18 @@ export function EditForm({ suggestion, edit, creation = false, revision = false,
         <FieldError text={errors.discountValue} />
       </div>
 
+      <div className="grid grid-cols-2 gap-2">
+        <EditField label="발행 수량 (장)" value={form.issueQty} onChange={(e) => set('issueQty')(e.target.value)} />
+        <EditField label="사용 한도 (회, 선택)" value={form.usageLimitQty} onChange={(e) => set('usageLimitQty')(e.target.value)} />
+      </div>
+      <FieldError text={errors.issueQty ?? errors.usageLimitQty} />
+      </section>
+
+      <section className="flex min-w-0 flex-col gap-4 rounded-card bg-surface-muted p-4 sm:p-5">
+      <H2>기간 · 이용 시간</H2>
       <div className="flex flex-col gap-2">
         <Label>기간</Label>
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
           <input type="date" aria-label="시작일" className={INPUT} value={form.validFrom} onChange={(e) => set('validFrom')(e.target.value)} />
           <span className="text-ink-sub">~</span>
           <input type="date" aria-label="종료일" className={INPUT} value={form.validTo} onChange={(e) => set('validTo')(e.target.value)} />
@@ -131,59 +147,58 @@ export function EditForm({ suggestion, edit, creation = false, revision = false,
 
       <div className="flex flex-col gap-2">
         <Label>요일</Label>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-1.5">
           {DAYS.map((day) => <Toggle key={day.value} on={form.daysOfWeek.includes(day.value)} onClick={() => toggle('daysOfWeek', day.value)}>{day.label}</Toggle>)}
         </div>
-        <P tone="mute" small>{form.daysOfWeek.length ? '고른 요일에만 써요.' : '아무것도 고르지 않으면 매일이에요.'}</P>
+        <p className="text-[11px] text-ink-sub">{form.daysOfWeek.length ? '고른 요일에만 써요.' : '아무것도 고르지 않으면 매일이에요.'}</p>
       </div>
 
       <div className="flex flex-col gap-2">
         <Label>이용 시간</Label>
         {form.timeRanges.map((range, i) => (
-          <div key={i} className="grid grid-cols-[1fr_auto_1fr_auto] items-center gap-2">
+          <div key={i} className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] items-center gap-1.5">
             <input type="time" aria-label={`${i + 1}번째 시작 시각`} className={INPUT} value={range.start}
               onChange={(e) => set('timeRanges')(form.timeRanges.map((r, j) => (j === i ? { ...r, start: e.target.value } : r)))} />
             <span className="text-ink-sub">~</span>
             <input type="time" aria-label={`${i + 1}번째 끝 시각`} className={INPUT} value={range.end}
               onChange={(e) => set('timeRanges')(form.timeRanges.map((r, j) => (j === i ? { ...r, end: e.target.value } : r)))} />
             <button type="button" aria-label={`${i + 1}번째 시간대 빼기`} onClick={() => set('timeRanges')(form.timeRanges.filter((_, j) => j !== i))}
-              className="flex size-11 items-center justify-center rounded-lg text-ink-sub hover:text-ink"><X size={18} aria-hidden="true" /></button>
+              className="flex size-8 items-center justify-center rounded-lg text-ink-sub hover:text-ink"><X size={16} aria-hidden="true" /></button>
           </div>
         ))}
         {form.timeRanges.length < MAX_TIME_RANGES && (
           <button type="button" onClick={() => set('timeRanges')([...form.timeRanges, { start: '14:00', end: '17:00' }])}
-            className="inline-flex min-h-11 items-center gap-1 self-start text-label font-bold text-woori-deep"><Plus size={16} aria-hidden="true" />시간대 추가</button>
+            className="inline-flex min-h-8 items-center gap-1 self-start rounded-chip bg-white px-2.5 text-[12px] font-bold text-woori-deep"><Plus size={14} aria-hidden="true" />시간대 추가</button>
         )}
-        <P tone="mute" small>{form.timeRanges.length ? '자정을 넘기는 시간대는 두 구간으로 나눠요.' : '시간대가 없으면 하루 종일이에요.'}</P>
+        <p className="text-[11px] text-ink-sub">{form.timeRanges.length ? '자정을 넘기는 시간대는 두 구간으로 나눠요.' : '시간대가 없으면 하루 종일이에요.'}</p>
         <FieldError text={errors.timeRanges} />
       </div>
-
-      <div className="grid grid-cols-2 gap-2">
-        <Field label="발행 수량 (장)" value={form.issueQty} onChange={(e) => set('issueQty')(e.target.value)} />
-        <Field label="사용 한도 (회, 선택)" value={form.usageLimitQty} onChange={(e) => set('usageLimitQty')(e.target.value)} />
+      </section>
       </div>
-      <FieldError text={errors.issueQty ?? errors.usageLimitQty} />
 
-      <label className="flex flex-col gap-2">
-        <Label>{revision ? '쿠폰 운영 목적' : '추천 이유'}</Label>
-        <textarea rows={3} maxLength={500} value={form.reason} onChange={(e) => set('reason')(e.target.value)}
-          className="w-full rounded-input bg-surface-muted p-4 text-body text-ink outline-none focus:ring-2 focus:ring-woori-blue" />
-      </label>
+      {revision && <label className="flex flex-col gap-2 rounded-card bg-surface-muted p-4">
+        <Label>쿠폰 운영 목적</Label>
+        <textarea rows={2} maxLength={500} value={form.reason} onChange={(e) => set('reason')(e.target.value)}
+          className="w-full rounded-input border border-line bg-white p-3 text-[13px] text-ink outline-none focus:ring-2 focus:ring-woori-blue" />
+      </label>}
+      {/* 추천 이유는 입력받지 않고 원래 payload 값을 유지해 기존 검증 계약으로 보낸다. */}
       <FieldError text={errors.reason ?? errors.goal} />
 
-      <div className="flex flex-col gap-2">
-        <p className="text-base font-bold text-ink">수정한 이유를 알려주세요 (선택)</p>
-        <div className="flex flex-wrap gap-2">
-          {CHANGE_REASONS.map((label) => <Toggle key={label} on={chip === label} onClick={() => setChip(chip === label ? null : label)}>{label}</Toggle>)}
+      <details className="rounded-card border border-line p-4">
+        <summary className="cursor-pointer text-caption font-bold text-ink-sub">수정 이유 (선택)</summary>
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {CHANGE_REASONS.map((label) => <Toggle key={label} on={chips.includes(label)} onClick={() => setChips((selected) => selected.includes(label) ? selected.filter((value) => value !== label) : [...selected, label])}>{label}</Toggle>)}
         </div>
-        <Field label="직접 입력 (선택)" placeholder="예: 오후 3시 이후에 손님이 더 없어요" value={reasonText} onChange={(e) => setReasonText(e.target.value)} maxLength={300} />
-      </div>
+        <div className="mt-3"><EditField label="직접 입력 (선택)" placeholder="예: 오후 3시 이후에 손님이 더 없어요" value={reasonText} onChange={(e) => setReasonText(e.target.value)} maxLength={300} /></div>
+      </details>
 
       {rejected && <Rejected validation={rejected} />}
       {edit.error && !rejected && <p role="alert" className="text-label text-danger">{edit.error.message}</p>}
-      <Button full={!creation} className={creation ? 'self-start' : undefined} onClick={submit} disabled={edit.isPending}>{edit.isPending ? '검증하는 중…' : revision ? '다음 · 수정 내용 확인' : creation ? '다음' : '이 조건으로 다시 검증하고 저장'}</Button>
-      {creation || revision ? <Button variant="text" full={false} onClick={onCancel}>돌아가기</Button> : <Button variant="outline" to={`/promotions/${suggestion.suggestionId}`}>취소</Button>}
-    </>
+      <div className="flex items-center gap-2 border-t border-line pt-4">
+        <Button full={false} className="h-10! px-3! text-[12px]!" onClick={submit} disabled={edit.isPending}>{edit.isPending ? '검증하는 중…' : revision ? '다음 · 수정 내용 확인' : creation ? '다음' : '검증하고 저장'}</Button>
+        {creation || revision ? <Button variant="outline" full={false} className="h-10! px-3! text-[12px]!" onClick={onCancel}>돌아가기</Button> : <Button variant="outline" full={false} className="h-10! px-3! text-[12px]!" to={`/promotions/${suggestion.suggestionId}`}>취소</Button>}
+      </div>
+    </div>
   )
 }
 
@@ -210,10 +225,14 @@ function Rejected({ validation }) {
 function Toggle({ on, onClick, children }) {
   return (
     <button type="button" aria-pressed={on} onClick={onClick}
-      className={cx('min-h-9 rounded-chip px-3.5 py-2 text-[13px]', on ? 'bg-woori-deep font-bold text-white' : 'bg-surface-muted font-medium text-ink-sub')}>
+      className={cx('min-h-8 rounded-chip px-2.5 py-1.5 text-[12px]', on ? 'bg-woori-deep font-bold text-white' : 'bg-white font-medium text-ink-sub')}>
       {children}
     </button>
   )
+}
+
+function EditField({ label, ...props }) {
+  return <label className="flex min-w-0 flex-col gap-2"><Label>{label}</Label><input {...props} className={INPUT} /></label>
 }
 
 const FieldError = ({ text }) => (text ? <p role="alert" className="text-caption text-danger">{text}</p> : null)

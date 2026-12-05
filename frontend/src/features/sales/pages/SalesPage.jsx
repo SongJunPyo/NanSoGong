@@ -5,7 +5,6 @@ import { Screen } from '@/components/common/layout'
 import { Card, P } from '@/components/common/ui'
 import { InlineError } from '@/components/ui/inline-error'
 import { useSalesPeriod } from '../queries'
-import { salesConnectionNotice } from '../salesModel'
 import { OVERVIEW_PERIODS, overviewAnalysisPeriod, overviewChangeText, overviewChartOptions, overviewComparison, overviewComparisonCaption, overviewComparisonLabel, overviewRange, overviewShift, overviewTrendParams } from '../overviewModel'
 import SalesTabs from '../components/SalesTabs'
 import SalesOverviewChart from '../components/SalesOverviewChart'
@@ -45,7 +44,6 @@ function SalesContent() {
   const analysisPeriod = overviewAnalysisPeriod(range, mode, today)
   const chooseMode = (value) => { setMode(value); setRange(overviewRange(value, range.to, today)); setView(overviewChartOptions(value)[0].value) }
   const move = (step) => { const nextRange = overviewShift(range, mode, step, today); if (nextRange) setRange(nextRange) }
-  const notice = data && salesConnectionNotice(data.connections)
   return <section className="flex min-w-0 flex-col gap-5 sm:gap-6" aria-labelledby="sales-overview-title">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1"><h2 id="sales-overview-title" className="text-h1 font-bold text-ink">매출현황</h2><span className="text-caption text-ink-sub">{range.to === today ? '오늘은 현재 시각까지 · 1분마다 갱신' : '00시~자정 기준'}</span></div>
     <div className="flex min-w-0 items-center justify-between gap-1 sm:flex-wrap sm:gap-3">
@@ -59,7 +57,6 @@ function SalesContent() {
       <SalesAiSummaryCard key={`${analysisPeriod.from}:${analysisPeriod.to}:${analysisPeriod.compareFrom}:${analysisPeriod.compareTo}`} period={analysisPeriod} compact analysisMode={range.from === range.to ? range.to === today ? 'TODAY' : 'DAY' : 'PERIOD'} comparisonDirection={Math.sign(Number(data?.comparison?.salesAmount?.amount ?? 0))} comparisonText={query.isLoading ? '매출을 조회하고 있어요.' : overviewChangeText(data?.comparison?.salesAmount, comparisonLabel)} />
     </div>
     {query.isError ? <Card tone="warn"><InlineError>{query.error.message}</InlineError><button type="button" onClick={() => query.refetch()} className="min-h-11 self-start font-bold text-woori-deep">다시 조회</button></Card> : <>
-      {notice && <div role="status" className="rounded-input bg-warning-bg px-4 py-3 text-caption text-ink-sub">{notice}<Link to="/settings/integrations" className="ml-2 font-bold text-woori-deep underline">연동 관리</Link></div>}
       <SalesOverviewSummary data={data} loading={query.isLoading} comparisonCaption={overviewComparisonCaption(range, mode)} />
       <SalesOverviewChart key={`${range.from}:${range.to}:${view}`} controls={<div role="group" aria-label="매출 차트 유형" className="flex min-w-0 flex-1 gap-1 overflow-x-auto">{overviewChartOptions(mode).map((item) => <button key={item.value} type="button" aria-pressed={view === item.value} onClick={() => setView(item.value)} className={`cursor-pointer transition-colors duration-150 hover:bg-woori-tint hover:text-woori-deep active:bg-woori-tint/70 focus-visible:bg-woori-tint min-h-11 shrink-0 whitespace-nowrap rounded-full px-3 sm:px-4 text-caption font-bold outline-offset-2 focus-visible:outline-2 focus-visible:outline-woori-blue sm:text-label ${view === item.value ? 'bg-surface-muted text-ink' : 'text-ink-sub'}`}>{item.label}</button>)}</div>} data={data} trend={extraTrend ? trendQuery.data : data} view={view} loading={query.isLoading || (extraTrend && trendQuery.isLoading)} error={extraTrend ? trendQuery.error : null} onRetry={() => trendQuery.refetch()} />
     </>}

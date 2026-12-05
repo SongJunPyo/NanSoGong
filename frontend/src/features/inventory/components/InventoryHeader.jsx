@@ -9,10 +9,10 @@ import { Plus } from 'lucide-react'
  */
 export default function InventoryHeader({ title, description, action, demo = true }) {
   return (
-    <div className="flex items-start justify-between gap-3">
-      <div>
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-h2 font-bold text-ink">{title}</h2>
+          <h2 className="text-h1 font-bold tracking-tight text-ink">{title}</h2>
           {demo && <span className="rounded-md bg-surface-muted px-2 py-1 text-caption font-bold text-ink-sub">시연 데이터</span>}
         </div>
         {description && <p className="mt-1 hidden text-label text-ink-sub sm:block">{description}</p>}

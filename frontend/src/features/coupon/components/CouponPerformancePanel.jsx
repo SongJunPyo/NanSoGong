@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { usePromotionPerformance, usePromotionRedemptions } from '../queries'
 import { couponComparisonMetrics, couponUsageMetrics, couponReasonMessages, COUPON_EVENT_TYPES } from '../couponReadModel'
 import { formatCashflowAmount, formatCashflowSyncedAt } from '@/utils/format'
-import CouponCollectionNotice from './CouponCollectionNotice'
 
 export function CouponQueryError({ query, label }) {
   return query.isError && <div role="alert" className="rounded-input bg-warning-bg p-3 text-caption text-ink-sub">{query.error.message}{query.data && ' · 이전 조회 결과를 표시하고 있어요.'}<button type="button" disabled={query.isFetching} onClick={() => query.refetch()} className="ml-2 min-h-11 cursor-pointer rounded-lg px-2 font-bold text-woori-deep">{label} 다시 조회</button></div>
@@ -11,7 +10,7 @@ export function CouponQueryError({ query, label }) {
 export function CouponComparisonChart({ comparison }) {
   if (!comparison?.comparable) return <div className="rounded-input bg-surface-muted p-5 text-caption text-ink-sub"><p className="font-bold text-ink">전후 비교할 자료가 아직 부족해요.</p><ul className="mt-2 list-disc pl-4">{couponReasonMessages(comparison?.limitations).map((line) => <li key={line}>{line}</li>)}</ul></div>
   const metrics = couponComparisonMetrics(comparison)
-  return <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+  return <div className="grid min-w-0 gap-4">
     {metrics.map((metric, i) => {
       const before = comparison.before?.[i ? 'orderCount' : 'salesAmount']
       const during = comparison.during?.[i ? 'orderCount' : 'salesAmount']
@@ -25,18 +24,27 @@ export function CouponComparisonChart({ comparison }) {
   </div>
 }
 
-export default function CouponPerformancePanel({ couponId, range }) {
+export function CouponUsageStats({ usage }) {
+  return <dl aria-label="쿠폰 사용 지표" className="grid min-w-0 grid-cols-2 gap-x-4 gap-y-6 rounded-card bg-woori-tint p-4 sm:p-5">
+    {couponUsageMetrics(usage ?? {}).map(([label, value]) => <div key={label} className="min-w-0">
+      <dt className="text-caption text-ink-sub">{label}</dt>
+      <dd className="num mt-2 break-words text-[23px] leading-tight font-bold text-woori-deep sm:text-[26px]">{value}</dd>
+    </div>)}
+  </dl>
+}
+
+export default function CouponPerformancePanel({ couponId, range, initialUsage }) {
   const query = usePromotionPerformance(couponId, range)
   const data = query.data
   return <div className="space-y-4" aria-busy={query.isFetching}>
     <CouponQueryError query={query} label="쿠폰 성과" />
+    <p className="text-[11px] text-ink-sub">{range.from} ~ {range.to} · 수신 기록 기준</p>
+    <CouponUsageStats usage={data?.item?.usage ?? initialUsage} />
     {!data && !query.isError && <p role="status" className="rounded-card bg-woori-tint p-6 text-center text-caption text-ink-sub">쿠폰 성과를 불러오고 있어요.</p>}
     {data && <>
-      <div className="grid min-w-0 gap-3 sm:grid-cols-3">{couponUsageMetrics(data.item.usage).slice(0, 3).map(([label, value]) => <div key={label} className="min-w-0 rounded-card bg-surface-muted p-5"><p className="text-caption text-ink-sub">{label}</p><p className="mt-3 break-words text-[28px] leading-tight font-bold tracking-tight text-ink">{value}</p><p className="mt-3 text-[11px] text-ink-sub">선택 기간의 수신 기록 기준</p></div>)}</div>
       <CouponComparisonChart comparison={data.comparison} />
       <p className="text-caption leading-relaxed text-ink-sub">매장 전체 매출과 주문 수를 비교한 결과예요. 쿠폰만으로 생긴 효과로 단정할 수 없어요.</p>
-      <CouponCollectionNotice collection={data.collection} />
-      <details className="rounded-input border border-line p-4 text-caption text-ink-sub"><summary className="cursor-pointer font-bold text-ink">자료 기준·추가 지표</summary><dl className="mt-3 grid grid-cols-2 gap-3">{couponUsageMetrics(data.item.usage).slice(3).map(([label, value]) => <div key={label}><dt>{label}</dt><dd className="font-bold text-ink">{value}</dd></div>)}</dl><ul className="mt-3 list-disc pl-4">{couponReasonMessages(data.item.usage.missingReasons).map((line) => <li key={line}>{line}</li>)}</ul><p className="mt-3">조회 시각 · {formatCashflowSyncedAt(data.asOf)}</p></details>
+      <details className="rounded-input border border-line p-4 text-caption text-ink-sub"><summary className="cursor-pointer font-bold text-ink">자료 기준</summary><ul className="mt-3 list-disc pl-4">{couponReasonMessages(data.item.usage.missingReasons).map((line) => <li key={line}>{line}</li>)}</ul><p className="mt-3">조회 시각 · {formatCashflowSyncedAt(data.asOf)}</p></details>
     </>}
   </div>
 }

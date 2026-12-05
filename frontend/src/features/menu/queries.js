@@ -4,6 +4,7 @@ import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { menuApi } from '@/api/menu'
 import { loadMenuSuggestionReview } from './menuSuggestionReviewModel'
+import { recentRange } from './menuModel'
 
 // ---- 서버 메뉴 API (메뉴 관리 · 메뉴 분석 · AI 신메뉴 추천) ----
 // 캐시는 회원 · 세션 · 매장으로 나눈다. 다른 매장 · 이전 로그인의 자료를 보여 주지 않는다.
@@ -67,13 +68,31 @@ export function useMenuCost(menuId, { enabled = true } = {}) {
 }
 
 /** 레시피 재료로 고를 사용 중 품목 */
-export function useRecipeItems() {
+export function useRecipeItems({ enabled = true } = {}) {
   const scope = useMenuScope()
   return useQuery({
     queryKey: [...scope.root, 'recipe-items'],
     queryFn: ({ signal }) => menuApi.getRecipeItems(scope.storeId, { signal }),
-    enabled: scope.ready,
+    enabled: scope.ready && enabled,
     staleTime: 60000,
+  })
+}
+
+/** 메뉴 후보의 최근 2주 일별 검색 관심도. 추천 생성과 독립적인 기존 읽기 API를 사용한다. */
+export function useMenuSearchTrends(keywords, { enabled = true } = {}) {
+  const scope = useMenuScope()
+  const range = recentRange(14)
+  const groups = [...new Set((keywords ?? []).map((keyword) => keyword.trim()).filter(Boolean))].slice(0, 5)
+  return useQuery({
+    queryKey: [...scope.root, 'search-trends', range, groups],
+    queryFn: ({ signal }) => menuApi.getSearchTrends(scope.storeId, {
+      startDate: range.from, endDate: range.to, timeUnit: 'date',
+      keywordGroups: groups.map((name) => ({ groupName: name, keywords: [name] })),
+    }, { signal }),
+    enabled: scope.ready && enabled && groups.length > 0,
+    retry: false,
+    staleTime: 60 * 60_000,
+    refetchOnWindowFocus: false,
   })
 }
 

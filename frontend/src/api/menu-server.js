@@ -36,6 +36,7 @@ export function createMenuApi(request) {
     startNewMenuSuggestion: (storeId, focus) => request(`${menus(storeId)}/new-menu-suggestions`, json('POST', { focus: focus?.trim() ? focus.trim() : null })),
     getNewMenuSuggestions: (storeId, { signal } = {}) => request(`${menus(storeId)}/new-menu-suggestions`, { signal }),
     getNewMenuSuggestion: (storeId, suggestionId, { signal } = {}) => request(`${menus(storeId)}/new-menu-suggestions/${encodeURIComponent(suggestionId)}`, { signal }),
+    getSearchTrends: (storeId, body, { signal } = {}) => request(`${menus(storeId)}/search-trends`, { ...json('POST', body), signal }),
     addSuggestedMenu: (storeId, suggestionId, { menu, items }) => request(`${menus(storeId)}/new-menu-suggestions/${encodeURIComponent(suggestionId)}/menus`, json('POST', { menu, items })),
     getMenuSetting: (storeId, { signal } = {}) => request(`${menus(storeId)}/settings`, { signal }),
     updateMenuSetting: (storeId, targetCostRate) => request(`${menus(storeId)}/settings`, json('PUT', { targetCostRate })),

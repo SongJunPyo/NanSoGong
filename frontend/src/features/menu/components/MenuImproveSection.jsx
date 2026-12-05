@@ -109,7 +109,6 @@ export default function MenuImproveSection() {
       {candidates.isPending ? <SkeletonCard lines={3} />
         : candidates.error ? <Card tone="warn"><p role="alert" className="text-label text-danger">{candidates.error.message}</p><button type="button" onClick={() => candidates.refetch()} className={SECONDARY}>다시 불러오기</button></Card>
           : <>
-            <p className="text-caption text-ink-sub">기준 {data.baseDate} · 28일 전({data.comparedDate})과 비교 · 1개당 이익이 {Number(data.profitDropRate)}% 이상 줄거나 원가율이 목표를 넘은 판매 중 메뉴</p>
             {data.candidates.length === 0
               ? <Card gap="gap-2" pad="p-5"><p className="text-body font-bold text-ink">{improveEmptyMessage(data.excluded.length).title}</p><p className="text-label text-ink-sub">{improveEmptyMessage(data.excluded.length).body}</p></Card>
               : <Card tone="line" gap="gap-0" pad="px-4"><ul className="divide-y divide-line">{data.candidates.map((target) => <Candidate key={target.menuId} target={target} onOpen={(menuId) => setOpen({ menuId, suggestionId: null })} />)}</ul></Card>}
@@ -121,7 +120,6 @@ export default function MenuImproveSection() {
               </li>)}</ul>
             </details>}
           </>}
-      <p className="text-caption text-ink-sub">추천을 확인해도 메뉴 · 레시피 · 판매가는 바뀌지 않아요. 세트 구성 추천은 이후에 추가될 예정이에요.</p>
 
       <Sheet open={Boolean(open)} onOpenChange={(value) => { if (!value) setOpen(null) }} title={openName ? `메뉴 개선 추천: ${openName}` : 'AI 메뉴 개선 추천'} description="확인된 사실과 AI 제안을 나눠 보여 줘요. 메뉴 수정은 직접 해 주세요.">
         {open && <MenuImproveDetail key={`${open.menuId}:${open.suggestionId}`} menuId={open.menuId} initialSuggestionId={open.suggestionId} />}

@@ -180,7 +180,7 @@ export function Screen({ title, eyebrow, back = true, backTo, settings = false, 
         actions={headerActions ?? (primaryTab ? <HeaderContext /> : tab ? <HeaderNotifications /> : undefined)}
       />
       <main
-        className={`mx-auto flex w-full min-w-0 flex-1 flex-col gap-4 px-screen pt-2 md:px-6 lg:px-8 ${compact ? 'lg:gap-4 lg:pt-4 lg:pb-6' : 'lg:gap-6 lg:pt-6 lg:pb-10'} ${wide ? 'max-w-6xl' : 'max-w-3xl'} ${fit ? 'lg:min-h-0 lg:max-w-none' : ''} ${tab ? 'pb-[calc(112px+env(safe-area-inset-bottom))]' : 'pb-7'} ${
+        className={`mx-auto flex w-full min-w-0 flex-1 flex-col gap-4 px-screen pt-2 sm:gap-5 md:px-6 lg:px-8 lg:pt-4 ${compact ? 'lg:pb-6' : 'lg:pb-10'} ${wide ? 'max-w-6xl' : 'max-w-3xl'} ${fit ? 'lg:min-h-0 lg:max-w-none' : ''} ${tab ? 'pb-[calc(112px+env(safe-area-inset-bottom))]' : 'pb-7'} ${
           center ? 'items-center' : ''
         }`}
       >

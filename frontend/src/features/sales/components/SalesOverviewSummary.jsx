@@ -33,7 +33,7 @@ export default function SalesOverviewSummary({ data, loading, comparisonCaption 
       const change = comparison?.[item.key]
       const rate = change?.rate == null ? null : Number(change.rate)
       const direction = change?.amount == null ? 0 : Math.sign(Number(change.amount))
-      return <section key={item.label} aria-label={item.label} aria-description={item.help} className="flex min-h-[104px] min-w-0 flex-col gap-2 rounded-xl bg-surface-muted p-3 sm:p-4">
+      return <section key={item.label} aria-label={item.label} aria-description={item.help} className="flex min-h-[104px] min-w-0 flex-col gap-2 rounded-card border border-line/60 bg-surface-muted p-3 sm:p-5">
         <h3 className="text-[12px] text-ink-sub sm:text-caption">{item.label}</h3>
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <p className="num break-words text-[clamp(17px,4.5vw,24px)] font-bold leading-tight text-ink lg:text-[26px]">{loading ? '…' : item.payment && totals?.[item.key] == null ? '확인 불가' : item.format(totals?.[item.key])}</p>
@@ -42,6 +42,6 @@ export default function SalesOverviewSummary({ data, loading, comparisonCaption 
         <p className="num text-[11px] leading-relaxed text-ink-sub sm:text-caption">{comparisonLabel(item, data, loading, comparisonCaption)}</p>
       </section>
     })}
-    <section aria-label="판매 유형 요약" className="min-w-0 rounded-xl bg-surface-muted p-3 sm:p-4"><SalesOrderTypes data={data} loading={loading} compact /></section>
+    <section aria-label="판매 유형 요약" className="min-w-0 rounded-card border border-line/60 bg-surface-muted p-3 sm:p-5"><SalesOrderTypes data={data} loading={loading} compact /></section>
   </section>
 }

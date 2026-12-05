@@ -12,9 +12,9 @@ export default function InventoryTabs() {
   return (
     <nav
       aria-label="재고 화면"
-      className="sticky top-[60px] z-10 -mx-screen bg-white px-screen py-2 md:-mx-6 md:px-6 lg:top-20 lg:-mx-8 lg:px-8"
+      className="sticky top-[94px] z-10 -mx-screen bg-white px-screen py-2 min-[480px]:top-20 md:-mx-6 md:px-6 lg:-mx-8 lg:px-8"
     >
-      <div className="mx-auto flex max-w-xl gap-1 rounded-input bg-surface-muted p-1">
+      <div className="mx-auto flex max-w-xl gap-1 rounded-card border border-line/60 bg-surface-muted p-1">
         {TABS.map((t) => {
           const on = pathname === t.to
           return (
@@ -23,8 +23,8 @@ export default function InventoryTabs() {
               to={t.to}
               replace
               aria-current={on ? 'page' : undefined}
-              className={`flex min-h-11 min-w-0 flex-1 items-center justify-center rounded-[9px] px-1 text-center text-label focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue ${
-                on ? 'bg-white font-bold text-woori-deep shadow-sm' : 'font-medium text-ink-sub hover:text-ink'
+              className={`flex min-h-11 min-w-0 flex-1 items-center justify-center rounded-input px-2 text-center text-[12px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue sm:text-label ${
+                on ? 'bg-white font-bold text-woori-deep shadow-sm' : 'font-medium text-ink-sub hover:bg-woori-tint hover:text-woori-deep'
               }`}
             >
               {t.label}

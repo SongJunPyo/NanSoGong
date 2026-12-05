@@ -17,7 +17,7 @@ import { useFinanceFundsPlan } from '../queries'
 import { FINANCE_ACTION, FUNDS_INPUT } from '../fundsPlanModel'
 
 const ACTION = FINANCE_ACTION
-const SUMMARY_CARD = 'flex min-h-[104px] min-w-0 flex-col gap-2 rounded-xl bg-surface-muted p-2 [overflow-wrap:anywhere] sm:p-4'
+const SUMMARY_CARD = 'flex min-h-[104px] min-w-0 flex-col gap-2 rounded-card border border-line/60 bg-surface-muted p-2 [overflow-wrap:anywhere] sm:p-5'
 const SUMMARY_ACTION = `${ACTION} max-w-full flex-wrap text-left max-sm:gap-0.5 max-sm:px-0 max-sm:text-[10px] [&>svg]:shrink-0`
 const VALUE = 'num break-words text-[clamp(12px,3.5vw,16px)] font-bold leading-tight text-ink sm:text-[24px] lg:text-[26px]'
 

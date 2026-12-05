@@ -1,25 +1,28 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { RotateCw } from 'lucide-react'
+import { ChevronRight, RotateCw, X } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
-import { Button, Card, Eyebrow, H1, H2, KV, P, Pill } from '@/components/common/ui'
+import { Button, Card, Eyebrow, H1, H2, P, Pill } from '@/components/common/ui'
 import { AgentSteps } from '@/components/ui/agent-steps'
 import { toast } from '@/components/ui/toast'
 import { useCouponReadScope, useCouponRegenerate, useCouponSuggestion } from '@/features/coupon/queries'
 import { useMenuNames } from '@/features/coupon/useMenuNames'
 import {
-  CHANGE_SOURCE_LABEL, REGENERATE_EXAMPLES, REGENERATE_MAX, SUGGESTION_STATUS_LABEL, SUGGESTION_STATUS_TONE, benefitText, budgetAfterText, calculatedOf,
+  CHANGE_SOURCE_LABEL, REGENERATE_EXAMPLES, REGENERATE_MAX, SUGGESTION_STATUS_LABEL, SUGGESTION_STATUS_TONE, benefitText, budgetAfterText, calculatedOf, canDecide,
   isPrecheckHold, issuesOf, limitText, marginText, menuText, money, periodText, scheduleText,
-  canRegenerate, jobFailureMessage, jobSteps,
+  canRegenerate, jobFailureMessage, jobSteps, recommendationNotes,
 } from '@/features/coupon/promotionModel'
 import { canEdit } from '@/features/coupon/promotionEditModel'
+import BenefitsTabs from '../components/BenefitsTabs'
+import CouponRecommendationReason from '../components/CouponRecommendationReason'
 
 /** 14 쿠폰 추천 (UF-07 3) — 주소의 id 는 추천(제안) 번호 */
 export default function PromotionDetailPage() {
   const { id } = useParams()
   const { memberId, sessionEpoch, storeId } = useCouponReadScope()
   return (
-    <Screen title="쿠폰 추천">
+    <Screen title="쿠폰" tab wide>
+      <BenefitsTabs />
       {!memberId || !storeId ? <Card><P>로그인하고 매장을 선택하면 추천을 볼 수 있어요.</P><Link to="/" className="font-bold text-woori-deep underline">홈으로</Link></Card>
         : <PromotionDetail key={`${memberId}:${sessionEpoch}:${storeId}:${id}`} id={id} />}
     </Screen>
@@ -27,6 +30,7 @@ export default function PromotionDetailPage() {
 }
 
 function PromotionDetail({ id }) {
+  const [noticeHidden, setNoticeHidden] = useState(false)
   const query = useCouponSuggestion(id)
   const menuNames = useMenuNames()
   // 다시 추천은 이 단계에 둔다: 새 버전이 저장되면 이 추천은 대체됨(SUPERSEDED)이 되어 요청 칸이 사라지지만, 진행 · 이동은 계속돼야 한다
@@ -55,9 +59,14 @@ function PromotionDetail({ id }) {
   const calculated = calculatedOf(s)
   const issues = issuesOf(s)
   const precheck = isPrecheckHold(s)
+  const { reason, changeNotice } = recommendationNotes(s)
 
   return (
     <>
+      {changeNotice && !noticeHidden && <div role="status" className="flex min-w-0 items-center gap-3 rounded-card bg-[#FDF6E2] px-4 py-3 text-caption text-warning sm:px-5">
+        <p className="min-w-0 flex-1 leading-relaxed break-words">{changeNotice}</p>
+        <button type="button" aria-label="재추천 변경 안내 닫기" onClick={() => setNoticeHidden(true)} className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-ink-sub hover:bg-white/60 focus-visible:outline-2 focus-visible:outline-woori-blue"><X size={18} aria-hidden="true" /></button>
+      </div>}
       <div className="flex flex-wrap items-center gap-2">
         <Eyebrow>{CHANGE_SOURCE_LABEL[s.changeSource] ?? 'AI 추천'} · {s.version}번째 버전</Eyebrow>
         <Pill tone={SUGGESTION_STATUS_TONE[s.status] ?? 'gray'}>{SUGGESTION_STATUS_LABEL[s.status] ?? s.status}</Pill>
@@ -75,45 +84,40 @@ function PromotionDetail({ id }) {
 
       {!precheck && (
         <>
-          {(payload.reason || s.summary) && (
-            <Card>
-              <H2>왜 이 쿠폰인가요?</H2>
-              <P tone="ink">{payload.reason || s.summary}</P>
-            </Card>
+          {reason && (
+            <CouponRecommendationReason suggestion={s} menuNames={menuNames} reason={reason} />
           )}
-          {s.changeReason && (
-            <Card tone="line">
-              <KV label={s.changeSource === 'REGENERATE_REQUESTED' ? '다시 추천 요청' : '수정 이유'} value={s.changeReason} />
-            </Card>
-          )}
-          <Card>
-            <H2>할인 조건</H2>
-            <KV label="쿠폰 이름" value={payload.name ?? s.title} />
-            <KV label="할인 내용" value={benefitText(payload)} />
-            <KV label="적용 메뉴" value={menuText(payload.menuIds, menuNames)} />
-            <KV label="이용 시간" value={scheduleText(payload)} />
-            <KV label="기간" value={periodText(payload)} />
-            <KV label="발행 수량" value={limitText(payload)} />
-          </Card>
-          <Card>
+          <div className="grid min-w-0 items-start gap-4 lg:grid-cols-2">
+          <section className="flex min-w-0 flex-col gap-3 rounded-card bg-surface-muted p-4 sm:p-5">
+            <H2>쿠폰 정보</H2>
+            <CouponInfoRow label="쿠폰 이름" value={payload.name ?? s.title} />
+            <CouponInfoRow label="할인 내용" value={benefitText(payload)} />
+            <CouponInfoRow label="적용 메뉴" value={menuText(payload.menuIds, menuNames)} />
+            <CouponInfoRow label="이용 시간" value={scheduleText(payload)} />
+            <CouponInfoRow label="기간" value={periodText(payload)} />
+            <CouponInfoRow label="발행 수량" value={limitText(payload)} />
+          </section>
+          <section className="flex min-w-0 flex-col gap-3 rounded-card bg-surface-muted p-4 sm:p-5">
             <H2>검증한 손익</H2>
-            {(calculated?.menus ?? []).map((menu) => (
-              <KV key={menu.menuId} label={menuNames[menu.menuId] ?? `메뉴 #${menu.menuId}`}
-                value={`${money(menu.price)} → ${menu.couponPrice == null ? '판매가 이상 할인' : money(menu.couponPrice)} · 마진율 ${menu.marginRate == null ? '확인 불가' : `${Number(menu.marginRate).toFixed(1)}%`}`} />
-            ))}
-            <KV label="최대 할인 부담" value={calculated ? money(calculated.maxDiscountAmount) : '확인 불가'} />
-            <KV label="예상 마진율" value={marginText(calculated)} tone="deep" />
-            <KV label="월 예산" value={budgetAfterText(s.evidence?.validation)} />
-            <P tone="mute" small>추천을 만들 때 서버가 검증한 값이에요. 승인할 때 지금 원가 · 예산으로 다시 검증해요.</P>
-          </Card>
+            <MenuProfitRows menus={calculated?.menus ?? []} menuNames={menuNames} />
+            <CouponInfoRow label="최대 할인 부담" value={calculated ? money(calculated.maxDiscountAmount) : '확인 불가'} />
+            <CouponInfoRow label="예상 마진율" value={marginText(calculated)} tone="deep" />
+            <CouponInfoRow label="월 예산" value={budgetAfterText(s.evidence?.validation)} />
+            <p className="text-[11px] leading-relaxed text-ink-sub">추천 시점의 검증 값이에요. 승인할 때 현재 원가·예산으로 다시 확인해요.</p>
+          </section>
+          </div>
         </>
       )}
 
       {(canRegenerate(s) || regen.job || regen.running || regen.error) && <RegenerateCard regen={regen} open={canRegenerate(s)} />}
-      {canEdit(s) && <Button full={false} to={`/benefits/create?suggestionId=${s.suggestionId}`}>이 쿠폰으로 만들기</Button>}
       {s.status === 'APPROVED' && <P tone="mute">승인한 추천이에요. POS 반영 상태는 쿠폰 관리에서 확인할 수 있어요.</P>}
       {s.status === 'REJECTED' && <P tone="mute">반려한 추천이에요. 새 추천은 쿠폰 화면에서 받을 수 있어요.</P>}
       {s.status === 'SUPERSEDED' && <P tone="mute">더 새로운 버전이 있어요. 쿠폰 화면에서 최신 추천을 확인해 주세요.</P>}
+      <div className="flex flex-nowrap gap-1.5 border-t border-line pt-4 sm:gap-2">
+        {canDecide(s) && <Button full={false} className="h-10! min-w-0 flex-1 px-2! text-[11px]! whitespace-nowrap sm:flex-none sm:px-4! sm:text-[13px]!" to={`/promotions/${s.suggestionId}/approve`}>발행 여부 결정</Button>}
+        {canEdit(s) && <Button full={false} className="h-10! min-w-0 flex-1 px-2! text-[11px]! whitespace-nowrap sm:flex-none sm:px-4! sm:text-[13px]!" variant="outline" to={`/promotions/${s.suggestionId}/edit`}>조건 수정</Button>}
+        <Button full={false} className="h-10! min-w-0 flex-1 px-2! text-[11px]! whitespace-nowrap sm:flex-none sm:px-4! sm:text-[13px]!" variant="outline" to="/benefits">쿠폰 목록으로</Button>
+      </div>
     </>
   )
 }
@@ -128,7 +132,7 @@ function RegenerateCard({ regen, open }) {
   const failed = job && !running && job.status !== 'SUCCEEDED'
   const text = wish.trim()
   return (
-    <Card tone="line">
+    <Card tone="line" pad="p-4 sm:p-5">
       <div className="flex items-center gap-2">
         <RotateCw size={18} aria-hidden="true" className="text-woori-blue" />
         <H2>{running ? 'AI가 요청을 반영해 다시 추천하고 있어요' : '바꿔서 다시 추천받기'}</H2>
@@ -138,23 +142,39 @@ function RegenerateCard({ regen, open }) {
       {failed && <p role="alert" className="text-label text-danger">{jobFailureMessage(job)}</p>}
       {open && !running && (
         <>
-          <P tone="mute" small>이 추천을 바탕으로 바꾸고 싶은 점을 적어 주세요. 할인 상한 · 예산 · 제외 메뉴 · 제외 시간대는 그대로 지켜요.</P>
-          <div className="flex flex-wrap gap-2">
+          <p className="text-caption leading-relaxed text-ink-sub">바꾸고 싶은 점을 적어 주세요. 할인 상한·예산·제외 조건은 유지해요.</p>
+          <div className="flex flex-wrap gap-1.5">
             {REGENERATE_EXAMPLES.map((example) => (
               <button key={example} type="button" onClick={() => setWish(example)}
-                className="min-h-9 rounded-chip bg-surface-muted px-3.5 py-2 text-[13px] font-medium text-ink-sub hover:text-ink">{example}</button>
+                className="min-h-7 cursor-pointer rounded-chip bg-woori-tint px-2.5 py-1.5 text-[11px] font-medium text-woori-deep hover:bg-woori-tint/70 sm:text-[12px]">{example}</button>
             ))}
           </div>
           <label className="flex flex-col gap-1">
             <span className="sr-only">바꾸고 싶은 점</span>
-            <textarea rows={3} maxLength={REGENERATE_MAX} value={wish} onChange={(e) => setWish(e.target.value)}
+            <textarea rows={2} maxLength={REGENERATE_MAX} value={wish} onChange={(e) => setWish(e.target.value)}
               placeholder="예: 주말 오후로 바꾸고 할인은 조금 줄여 주세요"
-              className="w-full rounded-input bg-surface-muted p-4 text-body text-ink outline-none focus:ring-2 focus:ring-woori-blue" />
-            <span className="num self-end text-caption text-ink-mute">{wish.length}/{REGENERATE_MAX}</span>
+              className="w-full rounded-input bg-woori-tint/60 p-2.5 text-[12px] leading-relaxed text-ink outline-none placeholder:text-woori-deep/60 focus:ring-2 focus:ring-woori-blue sm:text-[13px]" />
+            <span className="num self-end text-[10px] text-ink-mute">{wish.length}/{REGENERATE_MAX}</span>
           </label>
-          <Button variant="outline" onClick={() => regen.start(text)} disabled={!text}>이 요청으로 다시 추천받기</Button>
+          <Button full={false} className="h-9! self-start px-3! text-[12px]! sm:text-[13px]!" onClick={() => regen.start(text)} disabled={!text}>이 요청으로 다시 추천받기</Button>
         </>
       )}
     </Card>
   )
+}
+
+function MenuProfitRows({ menus, menuNames }) {
+  const [expanded, setExpanded] = useState(false)
+  return <>
+    {(expanded ? menus : menus.slice(0, 1)).map((menu) => (
+      <CouponInfoRow key={menu.menuId} label={menuNames[menu.menuId] ?? `메뉴 #${menu.menuId}`}
+        value={`${money(menu.price)} → ${menu.couponPrice == null ? '판매가 이상 할인' : money(menu.couponPrice)} · 마진율 ${menu.marginRate == null ? '확인 불가' : `${Number(menu.marginRate).toFixed(1)}%`}`} />
+    ))}
+    {menus.length > 1 && <button type="button" aria-expanded={expanded} aria-label={expanded ? '메뉴별 손익 접기' : `메뉴 ${menus.length}개 손익 펼치기`} onClick={() => setExpanded((value) => !value)}
+      className="inline-flex size-8 cursor-pointer items-center justify-center self-start rounded-full text-woori-deep hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-woori-blue"><ChevronRight size={18} aria-hidden="true" className={`transition-transform ${expanded ? 'rotate-90' : ''}`} /></button>}
+  </>
+}
+
+function CouponInfoRow({ label, value, tone = 'ink' }) {
+  return <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1"><span className="shrink-0 text-caption text-ink-sub">{label}</span><span className={`num ml-auto min-w-0 max-w-full text-right text-caption font-bold [overflow-wrap:anywhere] sm:text-label ${tone === 'deep' ? 'text-woori-deep' : 'text-ink'}`}>{value}</span></div>
 }

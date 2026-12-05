@@ -24,6 +24,20 @@ export const CHANGE_SOURCE_LABEL = {
   REANALYZED: '다시 분석',
 }
 
+/** 재추천 결과에 명시된 요청 반영 문장만 안내로 옮긴다. 변경 사실을 새로 만들지 않는다. */
+export function recommendationNotes(suggestion) {
+  const reason = suggestion?.payload?.reason || suggestion?.summary || ''
+  if (suggestion?.changeSource !== 'REGENERATE_REQUESTED') return { reason, changeNotice: '' }
+  const sentences = reason.split(/(?<=[.!?])\s+|\n+/u).map((text) => text.trim()).filter(Boolean)
+  const changePattern = /요청|재추천|다시 추천|(?:기존|이전)\s*추천|(?:변경|조정|수정|유지|반영)(?:했|하였)|줄였|늘렸|낮췄|높였|바꿨/u
+  const changes = sentences.filter((text) => changePattern.test(text))
+  const request = suggestion.changeReason?.trim()
+  return {
+    reason: sentences.filter((text) => !changePattern.test(text)).join(' '),
+    changeNotice: changes.length ? changes.join(' ') : request ? `사장님 요청: ${request}` : '',
+  }
+}
+
 export const POS_SYNC_LABEL = {
   PENDING: 'POS 반영 대기',
   SYNCED: 'POS 반영 완료',

@@ -22,7 +22,7 @@ const TEXT = {
 export const Eyebrow = ({ children, tone = 'blue' }) => (
   <p className={cx('text-eyebrow font-bold', TEXT[tone])}>{children}</p>
 )
-export const H1 = ({ children }) => <h2 className="whitespace-pre-line text-h1 font-bold text-ink">{children}</h2>
+export const H1 = ({ children }) => <h2 className="whitespace-pre-line text-h1 font-bold tracking-tight text-ink">{children}</h2>
 export const H2 = ({ children, className }) => (
   <h3 className={cx('whitespace-pre-line text-h2 font-bold text-ink', className)}>{children}</h3>
 )
@@ -40,7 +40,7 @@ const CARD = {
   amber: 'bg-warning-bg',
 }
 /** 카드 — tone: tint(연한 파랑) | line(흰 바탕+선) | warn | ok | amber */
-export function Card({ tone = 'tint', gap = 'gap-2.5', pad = 'p-[18px]', to, onClick, className, children }) {
+export function Card({ tone = 'tint', gap = 'gap-3', pad = 'p-4 sm:p-5', to, onClick, className, children }) {
   const cls = cx('flex min-w-0 flex-col rounded-card', CARD[tone], gap, pad, className)
   if (to)
     return (
@@ -133,12 +133,13 @@ const BTN = {
   primary: 'bg-woori-deep text-white',
   secondary: 'bg-woori-tint text-woori-deep',
   outline: 'bg-white border border-line text-ink',
-  text: 'h-9 bg-transparent px-0 text-woori-blue',
+  text: 'bg-transparent px-0 text-woori-blue',
 }
 /** 버튼 — Figma 'HF/Button' (Primary | Secondary | Outline | Text) */
 export function Button({ variant = 'primary', to, onClick, full = true, className, children, type = 'button', disabled = false }) {
   const cls = cx(
-    'inline-flex h-[52px] items-center justify-center rounded-button px-4 text-base font-bold transition active:scale-[.98]',
+    'inline-flex items-center justify-center rounded-button px-4 text-label font-bold transition active:scale-[.98]',
+    variant === 'text' ? 'h-9' : 'h-11',
     BTN[variant],
     full && variant !== 'text' && 'w-full',
     disabled && 'pointer-events-none opacity-50',
@@ -166,7 +167,7 @@ export function Field({ label, placeholder, defaultValue, right, value, onChange
       <div className="flex gap-2">
         <input
           className={cx(
-            'h-[52px] w-full min-w-0 rounded-input bg-surface-muted px-4 text-body font-medium text-ink outline-none placeholder:font-normal placeholder:text-ink-mute focus:ring-2 focus:ring-woori-blue',
+            'h-11 w-full min-w-0 rounded-input border border-line bg-white px-3 text-label font-medium text-ink outline-none placeholder:font-normal placeholder:text-ink-mute focus:ring-2 focus:ring-woori-blue',
             highlight && 'ring-[1.5px] ring-woori-deep',
           )}
           placeholder={placeholder}
