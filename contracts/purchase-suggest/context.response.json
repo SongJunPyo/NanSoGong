@@ -1,67 +1,30 @@
 {
   "baseDate": "2026-12-02",
-  "supplier": { "supplierId": 3, "name": "쿠팡", "orderChannel": "BROWSER", "leadTimeDays": 1 },
-  "items": [
-    {
-      "itemId": 21,
-      "name": "원두",
-      "unit": "G",
-      "purchaseUnit": "봉",
-      "packSize": 1000,
-      "estimatedQty": 2500,
-      "incomingQty": 0,
-      "targetQty": 12000,
-      "needQty": 9500,
-      "orderQty": 10,
-      "reasons": [],
-      "neededBy": "2026-12-05",
-      "purchaseConfig": {
-        "productRef": "P-1001",
-        "productUrl": null,
-        "optionId": "OPT-WHOLE",
-        "searchKeyword": "브라질 산토스 원두 1kg",
-        "maxUnitPrice": 26,
-        "allowedPriceIncreaseRate": 0.1,
-        "substitutes": { "brands": null, "specs": ["1kg"], "storageTypes": ["ROOM"] }
-      }
-    },
-    {
-      "itemId": 22,
-      "name": "우유",
-      "unit": "ML",
-      "purchaseUnit": "팩",
-      "packSize": 1000,
-      "estimatedQty": 20000,
-      "incomingQty": 12000,
-      "targetQty": 116000,
-      "needQty": 84000,
-      "orderQty": 84,
-      "reasons": [],
-      "neededBy": null,
-      "purchaseConfig": {
-        "productRef": "P-1002",
-        "productUrl": null,
-        "optionId": "OPT-DEFAULT",
-        "searchKeyword": null,
-        "maxUnitPrice": 3,
-        "allowedPriceIncreaseRate": 0.1,
-        "substitutes": { "brands": null, "specs": ["1L"], "storageTypes": ["REFRIGERATED"] }
-      }
-    },
-    {
-      "itemId": 23,
-      "name": "바닐라 시럽",
-      "unit": "ML",
-      "purchaseUnit": "병",
-      "packSize": 750,
-      "estimatedQty": null,
-      "incomingQty": 0,
-      "targetQty": 2000,
-      "needQty": null,
-      "orderQty": null,
-      "reasons": ["NOT_INITIALIZED"],
-      "neededBy": null,
-      "purchaseConfig": null
+  "supplier": { "supplierId": 3, "name": "○○마켓", "orderChannel": "BROWSER", "leadTimeDays": 1 },
+  "partnerMalls": [
+    { "mallKey": "mall-b", "name": "○○컬리", "supplierId": null }
+  ],
+  "item": {
+    "itemId": 21,
+    "name": "원두",
+    "unit": "G",
+    "purchaseUnit": "봉",
+    "packSize": 1000,
+    "estimatedQty": 2500,
+    "incomingQty": 0,
+    "targetQty": 12000,
+    "needQty": 9500,
+    "orderQty": 10,
+    "reasons": [],
+    "neededBy": "2026-12-05",
+    "purchaseConfig": {
+      "productRef": "P-1001",
+      "productUrl": null,
+      "optionId": "OPT-WHOLE",
+      "searchKeyword": "브라질 산토스 원두 1kg",
+      "maxUnitPrice": 26,
+      "allowedPriceIncreaseRate": 0.1,
+      "substitutes": { "brands": null, "specs": ["1kg"], "storageTypes": ["ROOM"] }
     }
-  ]
+  }
 }

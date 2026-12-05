@@ -246,9 +246,12 @@ CREATE TABLE supplier (
   lead_time_days  INTEGER,
   verify_status   VARCHAR(20) NOT NULL DEFAULT 'UNVERIFIED' CHECK (verify_status IN ('UNVERIFIED', 'VERIFIED', 'EXCLUDED')),
   verified_at     TIMESTAMPTZ,
+  mall_key        VARCHAR(50),
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE UNIQUE INDEX uq_supplier_store_mall_key ON supplier (store_id, mall_key) WHERE mall_key IS NOT NULL;
 
 COMMENT ON TABLE supplier IS '공급처';
 COMMENT ON COLUMN supplier.supplier_id IS '공급처 ID';
@@ -261,6 +264,7 @@ COMMENT ON COLUMN supplier.contact IS '연락처·사이트 URL';
 COMMENT ON COLUMN supplier.lead_time_days IS '주문부터 도착까지 기본 일수. 사장님 입력 또는 과거 발주의 주문~첫 정상 입고 간격으로 추정';
 COMMENT ON COLUMN supplier.verify_status IS 'UNVERIFIED 미검증 / VERIFIED 검증완료 / EXCLUDED 제외';
 COMMENT ON COLUMN supplier.verified_at IS '검증 시각';
+COMMENT ON COLUMN supplier.mall_key IS '제휴 쇼핑몰 키 (설정 app.purchase.partner-malls 의 key). 그 쇼핑몰 거래처면 값, 아니면 NULL. 매장 안에서 유일';
 COMMENT ON COLUMN supplier.created_at IS '생성 시각';
 COMMENT ON COLUMN supplier.updated_at IS '수정 시각 (앱에서 갱신)';
 

@@ -397,7 +397,7 @@ class InventoryPolicyFlowTest {
 
             // 거래처 배송 기간 입력 → 시럽은 기본 1일 대신 넣은 3일
             purchaseSupplierService.update(memberId, storeId, unknown,
-                    new PurchaseSupplierUpdateRequest("배송모름상회", PurchaseOrderChannel.MANUAL, null, 3));
+                    new PurchaseSupplierUpdateRequest("배송모름상회", PurchaseOrderChannel.MANUAL, null, 3, null));
             assertThat(basis(syrup)).containsEntry("leadTimeSource", "MANUAL").containsEntry("leadTimeDays", 3);
         });
     }

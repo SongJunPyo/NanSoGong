@@ -59,7 +59,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 승인한 발주를 연동 거래처(API)에 보내고 결과를 반영하는 흐름 (#408). 거래처 서버는 가짜(FakeMall), 다시 추천의 AI 접수는 가짜(FakeAiService)라
  * 실제 거래처 · 모델 호출은 없다. 보내기 작업(PurchaseOrderSendJob)은 테스트 설정에서 꺼져 있어 PurchaseOrderSendService.runOnce 를 직접 부른다.
  *
- * 추천안(한빛커피유통, API): 우유 A-200 90개(2,600원, 배송 3,000) + 원두 A-100 20개(21,000원, 배송 3,000) = 660,000원, 판매자 "가나다 식자재"
+ * 우유 추천안(품목 단위, #463): 후보 C1 = 한빛커피유통(API) A-200 90개(2,600원, 배송 3,000) = 237,000원, 판매자 "가나다 식자재"
  */
 @SpringBootTest(properties = {"app.inventory.deduct-job-enabled=false", "app.external.read-timeout=1s"})
 @Import(TestcontainersConfig.class)
@@ -116,8 +116,8 @@ class PurchaseOrderSendFlowTest {
 
     @Test
     void 승인하면_보내기_요청이_생기고_보내면_거래처가_접수한_발주가_되며_다시_돌려도_한_번만_보낸다() throws Exception {
-        long orderId = approve(suggestion(hanbitId, workflowKey(hanbitId)));
-        String key = "PURCHASE_ORDER_SEND:" + workflowKey(hanbitId);
+        long orderId = approve(suggestion(hanbitId, workflowKey()));
+        String key = "PURCHASE_ORDER_SEND:" + workflowKey();
         Map<String, Object> pending = jdbc.queryForMap("SELECT exec_status, idempotency_key, operation FROM execution WHERE purchase_order_id = ?", orderId);
         assertThat(pending.get("exec_status")).isEqualTo("PENDING");
         assertThat(pending.get("idempotency_key")).isEqualTo(key);
@@ -154,7 +154,7 @@ class PurchaseOrderSendFlowTest {
     @Test
     void 쇼핑몰_발주는_승인해도_이_작업이_보내지_않는다() throws Exception {
         Long coupangId = purchaseSupplierRepository.saveAndFlush(PurchaseSupplier.register(storeId, "쿠팡", PurchaseOrderChannel.BROWSER, null, 1)).getId();
-        long orderId = approve(suggestion(coupangId, workflowKey(coupangId)));
+        long orderId = approve(suggestion(coupangId, workflowKey()));
 
         sendService.runOnce(Instant.now());
 
@@ -167,8 +167,8 @@ class PurchaseOrderSendFlowTest {
 
     @Test
     void 승인_뒤_가격이_오르면_보내지_않고_발주를_취소한_뒤_다시_추천을_시작한다() throws Exception {
-        long orderId = approve(suggestion(hanbitId, workflowKey(hanbitId)));
-        catalog(2600, 25000);   // 원두 21,000 → 25,000
+        long orderId = approve(suggestion(hanbitId, workflowKey()));
+        catalog(2700, 21000);   // 우유 2,600 → 2,700 (90 × 2,700 + 3,000 = 246,000 > 승인 237,000)
 
         sendService.runOnce(Instant.now());
 
@@ -182,7 +182,7 @@ class PurchaseOrderSendFlowTest {
         sending(orderId).andExpect(status().isOk())
                 .andExpect(jsonPath("$.sendStatus").value("FAILED"))
                 .andExpect(jsonPath("$.retryable").value(false))
-                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("25,000원")));
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("2,700원")));
         // 취소로 입고 예정에서 빠져 같은 품목으로 다시 추천을 시작했다 (새 버전 → 다시 승인)
         assertThat(AI.calls.get()).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM ai_job WHERE store_id = ? AND job_type = 'PURCHASE_SUGGEST'", Integer.class, storeId)).isEqualTo(1);
@@ -191,7 +191,7 @@ class PurchaseOrderSendFlowTest {
 
     @Test
     void 거래처_상품을_확인하지_못하면_다시_보낼_수_있고_보내기_전에_취소하면_보내지_않는다() throws Exception {
-        long orderId = approve(suggestion(hanbitId, workflowKey(hanbitId)));
+        long orderId = approve(suggestion(hanbitId, workflowKey()));
         MALL.on("GET", CATALOG, 503, "{\"code\":\"UNAVAILABLE\"}");
 
         sendService.runOnce(Instant.now());
@@ -216,7 +216,14 @@ class PurchaseOrderSendFlowTest {
 
     @Test
     void 일부만_접수되면_받은_줄은_두고_거절된_줄은_입고_예정에서_뺀다() throws Exception {
-        long orderId = approve(suggestion(hanbitId, workflowKey(hanbitId)));
+        long orderId = approve(suggestion(hanbitId, workflowKey()));
+        // 품목 단위 승인은 발주 하나에 줄 하나다. 여러 품목을 한 주문에 모으는 주문 대기(#457 결정 6)를 흉내 내 원두 줄을 DB 로 더한다
+        jdbc.update("INSERT INTO purchase_order_item (store_id, purchase_order_id, item_id, quantity, units_per_order, unit_price, product_name, "
+                + "product_ref, purchase_unit) VALUES (?, ?, ?, 20, 1000, 21000, '원두 (브라질 산토스)', 'A-100', '봉')", storeId, orderId, beanId);
+        jdbc.update("UPDATE execution SET request_body = jsonb_set(jsonb_set(request_body, '{items}', request_body->'items' || ?::jsonb), "
+                + "'{maxTotalAmount}', '660000') WHERE purchase_order_id = ?",
+                "[{\"itemId\":" + beanId + ",\"sku\":\"A-100\",\"optionId\":null,\"qty\":20,\"sellerName\":\"가나다 식자재\",\"unitPrice\":21000,"
+                        + "\"shippingFee\":3000,\"deliverBy\":\"" + today.plusDays(2) + "\"}]", orderId);
         MALL.on("POST", ORDERS, 207, "{\"supplierOrderId\":\"SO-P\",\"status\":\"PARTIALLY_ACCEPTED\",\"accepted\":[\"A-200\"],"
                 + "\"rejected\":[{\"sku\":\"A-100\",\"reason\":\"OUT_OF_STOCK\"}]}");
 
@@ -236,8 +243,8 @@ class PurchaseOrderSendFlowTest {
 
     @Test
     void 응답이_늦으면_결과_확인으로_두고_다시_보내지_않으며_조회로_접수를_확인한다() throws Exception {
-        long orderId = approve(suggestion(hanbitId, workflowKey(hanbitId)));
-        String key = "PURCHASE_ORDER_SEND:" + workflowKey(hanbitId);
+        long orderId = approve(suggestion(hanbitId, workflowKey()));
+        String key = "PURCHASE_ORDER_SEND:" + workflowKey();
         MALL.on("POST", ORDERS, 202, accepted("SO-LATE", key));
         MALL.delay("POST", ORDERS, 1300);                  // 응답 제한 1초보다 늦다
         MALL.on("GET", ORDERS, 200, "{\"orders\":[]}");    // 아직 거래처에서 못 찾음
@@ -267,7 +274,7 @@ class PurchaseOrderSendFlowTest {
 
     @Test
     void 끝내_결과를_모르면_자동_확인을_멈추고_사장님이_주문_안_됨으로_정하면_발주를_취소한다() throws Exception {
-        long orderId = approve(suggestion(hanbitId, workflowKey(hanbitId)));
+        long orderId = approve(suggestion(hanbitId, workflowKey()));
         MALL.on("POST", ORDERS, 503, "{\"code\":\"UNAVAILABLE\"}");
         MALL.on("GET", ORDERS, 200, "{\"orders\":[]}");
 
@@ -301,7 +308,7 @@ class PurchaseOrderSendFlowTest {
 
     @Test
     void 결과를_모르는_주문을_사장님이_주문됨으로_정하면_주문한_발주가_된다() throws Exception {
-        long orderId = approve(suggestion(hanbitId, workflowKey(hanbitId)));
+        long orderId = approve(suggestion(hanbitId, workflowKey()));
         MALL.on("POST", ORDERS, 500, "{}");
         MALL.on("GET", ORDERS, 200, "{\"orders\":[]}");
         sendService.runOnce(Instant.now());
@@ -318,7 +325,7 @@ class PurchaseOrderSendFlowTest {
 
     @Test
     void 보내는_중_서버가_멈춘_발주는_실패가_아니라_결과_확인으로_돌린다() throws Exception {
-        long orderId = approve(suggestion(hanbitId, workflowKey(hanbitId)));
+        long orderId = approve(suggestion(hanbitId, workflowKey()));
         jdbc.update("UPDATE execution SET exec_status = 'RUNNING', executed_at = now() - interval '20 minutes' WHERE purchase_order_id = ?", orderId);
         MALL.on("GET", ORDERS, 200, "{\"orders\":[]}");
 
@@ -342,16 +349,16 @@ class PurchaseOrderSendFlowTest {
 
     @Test
     void 상품을_확인한_다음_날_승인해도_그만큼_도착_기한을_미뤄_보낸다() throws Exception {
-        // 어제 확인: 우유 오늘 도착 · 원두 내일 도착. 오늘 승인하면 도착 기한은 우유 내일 · 원두 모레 (오늘 + 배송 기간)
+        // 어제 확인: 우유 오늘 도착. 오늘 승인하면 도착 기한은 내일 (오늘 + 배송 기간)
         LocalDate yesterday = today.minusDays(1);
-        long orderId = approve(suggestion(hanbitId, workflowKey(hanbitId), yesterday, yesterday.atTime(10, 0).atZone(KST).toOffsetDateTime()));
+        long orderId = approve(suggestion(hanbitId, workflowKey(), yesterday, yesterday.atTime(10, 0).atZone(KST).toOffsetDateTime()));
         String request = jdbc.queryForObject("SELECT request_body::text FROM execution WHERE purchase_order_id = ?", String.class, orderId);
         assertThat(JsonPath.<String>read(request, "$.items[0].deliverBy")).isEqualTo(today.plusDays(1).toString());
         assertThat(JsonPath.<String>read(request, "$.orderMethod")).isEqualTo("API");
         assertThat(jdbc.queryForObject("SELECT expected_arrival::text FROM purchase_order WHERE purchase_order_id = ?", String.class, orderId))
-                .isEqualTo(today.plusDays(2).toString());
+                .isEqualTo(today.plusDays(1).toString());
 
-        MALL.on("POST", ORDERS, 202, accepted("SO-NEXT", "PURCHASE_ORDER_SEND:" + workflowKey(hanbitId)));
+        MALL.on("POST", ORDERS, 202, accepted("SO-NEXT", "PURCHASE_ORDER_SEND:" + workflowKey()));
         sendService.runOnce(Instant.now());
 
         assertThat(posts()).isEqualTo(1);   // 늦은 도착(ARRIVAL_LATE)으로 막지 않았다
@@ -360,7 +367,7 @@ class PurchaseOrderSendFlowTest {
 
     @Test
     void 거래처가_429면_다시_보낼_수_있고_408이면_결과를_확인한다() throws Exception {
-        long orderId = approve(suggestion(hanbitId, workflowKey(hanbitId)));
+        long orderId = approve(suggestion(hanbitId, workflowKey()));
         MALL.on("POST", ORDERS, 429, "{\"code\":\"TOO_MANY_REQUESTS\"}");
         sendService.runOnce(Instant.now());
         sending(orderId).andExpect(jsonPath("$.sendStatus").value("FAILED")).andExpect(jsonPath("$.retryable").value(true))
@@ -376,7 +383,7 @@ class PurchaseOrderSendFlowTest {
 
     @Test
     void 보내는_중에는_취소할_수_없고_작업이_끝낸_뒤의_결과_정하기는_409() throws Exception {
-        long orderId = approve(suggestion(hanbitId, workflowKey(hanbitId)));
+        long orderId = approve(suggestion(hanbitId, workflowKey()));
         jdbc.update("UPDATE execution SET exec_status = 'RUNNING', executed_at = now() WHERE purchase_order_id = ?", orderId);
         user(post("/api/stores/" + storeId + "/purchase-orders/" + orderId + "/cancel")).andExpect(status().isConflict());
         assertThat(jdbc.queryForObject("SELECT exec_status FROM execution WHERE purchase_order_id = ?", String.class, orderId)).isEqualTo("RUNNING");
@@ -389,17 +396,17 @@ class PurchaseOrderSendFlowTest {
 
     @Test
     void 결과_확인_중_입고를_먼저_확정했으면_접수를_찾아도_실행만_성공으로_남기지_않는다() throws Exception {
-        long orderId = approve(suggestion(hanbitId, workflowKey(hanbitId)));
-        String key = "PURCHASE_ORDER_SEND:" + workflowKey(hanbitId);
+        long orderId = approve(suggestion(hanbitId, workflowKey()));
+        String key = "PURCHASE_ORDER_SEND:" + workflowKey();
         MALL.on("POST", ORDERS, 503, "{}");
         MALL.on("GET", ORDERS, 200, "{\"orders\":[]}");
         Instant now = Instant.now();
         sendService.runOnce(now);
-        // 결과를 모르는 사이 물건이 와서 우유를 입고 확정 → 발주 PARTIALLY_RECEIVED
+        // 결과를 모르는 사이 물건 일부가 와서 우유 50팩을 입고 확정 → 발주 PARTIALLY_RECEIVED
         Long milkLine = jdbc.queryForObject("SELECT purchase_order_item_id FROM purchase_order_item WHERE purchase_order_id = ? AND item_id = ?",
                 Long.class, orderId, milkId);
         user(post("/api/stores/" + storeId + "/purchase-orders/" + orderId + "/receipts").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"lines\":[{\"purchaseOrderItemId\":" + milkLine + ",\"arrivedQty\":90,\"normalQty\":90}]}"))
+                .content("{\"lines\":[{\"purchaseOrderItemId\":" + milkLine + ",\"arrivedQty\":50,\"normalQty\":50}]}"))
                 .andExpect(status().isCreated());
 
         MALL.on("GET", ORDERS, 200, "{\"orders\":[" + accepted("SO-FOUND", key) + "]}");
@@ -426,8 +433,9 @@ class PurchaseOrderSendFlowTest {
                 .filter(c -> c.contains("store:" + storeId + ":") || c.contains("store%3A" + storeId + "%3A")).count();
     }
 
-    private String workflowKey(Long supplierId) {
-        return "purchase:store:" + storeId + ":supplier:" + supplierId + ":0";
+    /** 우유 발주 제안의 업무 키 (품목 단위, #463) */
+    private String workflowKey() {
+        return "purchase:store:" + storeId + ":item:" + milkId + ":0";
     }
 
     private void catalog(long milkPrice, long beanPrice) {
@@ -440,48 +448,47 @@ class PurchaseOrderSendFlowTest {
         return "{\"supplierOrderId\":\"" + orderNo + "\",\"status\":\"ACCEPTED\",\"idempotencyKey\":\"" + key + "\",\"expectedArrivalDate\":\"" + today.plusDays(2) + "\"}";
     }
 
-    /** P3 가 저장하는 모양의 추천안 (contracts/purchase-suggest/suggestion.request.json) */
+    /** 발주 제안 저장이 남기는 모양의 우유 추천안 (contracts/purchase-suggest/suggestion.request.json + 후보 번호): 그 거래처 지정 상품 A-200 90개 */
     private long suggestion(Long supplierId, String workflowKey) {
         return suggestion(supplierId, workflowKey, today, OffsetDateTime.now(KST));
     }
 
-    /** checkedOn 에 상품을 확인한 추천안 (도착 예정일 = 확인한 날 + 배송 기간: 우유 1일 · 원두 2일) */
+    /** checkedOn 에 상품을 확인한 추천안 (도착 예정일 = 확인한 날 + 배송 기간 1일) */
     private long suggestion(Long supplierId, String workflowKey, LocalDate checkedOn, OffsetDateTime checkedAt) {
-        List<Map<String, Object>> items = new ArrayList<>();
-        items.add(line(milkId, "A-200", "우유 1L", 90, 2600, checkedOn.plusDays(1), 234000, checkedAt));
-        items.add(line(beanId, "A-100", "원두 (브라질 산토스)", 20, 21000, checkedOn.plusDays(2), 420000, checkedAt));
+        Map<String, Object> candidate = new LinkedHashMap<>();
+        candidate.put("candidateId", "C1");
+        candidate.put("supplierId", supplierId);
+        candidate.put("mallKey", null);
+        candidate.put("productRef", "A-200");
+        candidate.put("productName", "우유 1L");
+        candidate.put("optionId", null);
+        candidate.put("sellerName", "가나다 식자재");
+        candidate.put("qty", 90);
+        candidate.put("unitsPerOrder", "1000");
+        candidate.put("unitPrice", 2600);
+        candidate.put("shippingFee", 3000);
+        candidate.put("expectedArrival", checkedOn.plusDays(1).toString());
+        candidate.put("checkedAt", checkedAt.toString());
+        candidate.put("alternative", null);
+        candidate.put("lineAmount", "234000");
+        candidate.put("totalAmount", "237000");
+        Map<String, Object> designated = new LinkedHashMap<>();
+        designated.put("supplierId", supplierId);
+        designated.put("productRef", "A-200");
+        designated.put("outcome", "OK");
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("supplierId", supplierId);
-        payload.put("items", items);
-        payload.put("totalAmount", 660000);
-        Map<String, Object> evidence = Map.of("needs", List.of(Map.of("itemId", milkId), Map.of("itemId", beanId)), "checks", List.of());
+        payload.put("itemId", milkId);
+        payload.put("designated", designated);
+        payload.put("candidates", List.of(candidate));
+        Map<String, Object> evidence = Map.of("need", Map.of("itemId", milkId), "dropped", List.of());
         return suggestionRepository.saveAndFlush(Suggestion.createByAi(storeId, workflowKey, 1, null, SuggestionType.PURCHASE, 50,
-                "한빛커피유통 발주 (우유 외 1개)", null, payload, evidence, Map.of(), today, null)).getId();
-    }
-
-    private static Map<String, Object> line(Long itemId, String ref, String name, int qty, long price, LocalDate arrival, long amount,
-                                            OffsetDateTime checkedAt) {
-        Map<String, Object> line = new LinkedHashMap<>();
-        line.put("itemId", itemId);
-        line.put("productRef", ref);
-        line.put("productName", name);
-        line.put("optionId", null);
-        line.put("sellerName", "가나다 식자재");
-        line.put("qty", qty);
-        line.put("unitsPerOrder", "1000");
-        line.put("unitPrice", price);
-        line.put("shippingFee", 3000);
-        line.put("expectedArrival", arrival.toString());
-        line.put("checkedAt", checkedAt.toString());
-        line.put("alternative", null);
-        line.put("lineAmount", String.valueOf(amount));
-        return line;
+                "우유 발주", null, payload, evidence, Map.of(), today, null)).getId();
     }
 
     /** 승인 → 만든 발주 번호 */
     private long approve(long suggestionId) throws Exception {
         String body = user(post("/api/stores/" + storeId + "/purchase-orders/suggestions/" + suggestionId + "/decisions")
-                .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"APPROVED\"}"))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"APPROVED\",\"candidateId\":\"C1\"}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         return JsonPath.<Number>read(body, "$.purchaseOrder.id").longValue();
     }

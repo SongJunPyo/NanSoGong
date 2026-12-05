@@ -7,6 +7,7 @@ import com.nansogong.dto.PurchaseValidateResponse;
 import com.nansogong.model.InventoryPurchaseConfig;
 import com.nansogong.model.ItemUnit;
 import com.nansogong.model.PurchaseAlternativeReason;
+import com.nansogong.model.PurchaseDesignatedOutcome;
 import com.nansogong.model.PurchasePlanIssueCode;
 
 import java.math.BigDecimal;
@@ -15,118 +16,178 @@ import java.text.DecimalFormat;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Function;
+import java.util.function.BiFunction;
 
 /**
- * 발주 계획 검사 · 계산 (#305). DB · 외부 호출 없이 맥락 · 조회 기록 · 이력 단가만 보고 판단한다 (단위 테스트 대상).
- * 숫자는 계획 값으로 계산한다: 줄 금액 = qty × unitPrice, 관리 단위당 가격 = unitPrice ÷ unitsPerOrder (소수 넷째 자리 HALF_UP),
- * 총액 = 줄 금액 합 + 배송비 합 (🚨 가정: 배송비는 줄마다 한 번).
- * 계획 값이 조회 결과와 다르면 PRODUCT_MISMATCH 가 함께 나오므로 계산 값은 그대로 믿지 않는다.
+ * 발주 계획 검사 · 계산 (#305 · #463, 품목 하나의 후보 목록). DB · 외부 호출 없이 맥락 · 조회 기록 · 이력 단가만 보고 판단한다 (단위 테스트 대상).
+ * 숫자는 후보 값으로 계산한다: 줄 금액 = qty × unitPrice, 관리 단위당 가격 = unitPrice ÷ unitsPerOrder (소수 넷째 자리 HALF_UP),
+ * 총액 = 줄 금액 + 배송비. 후보 값이 조회 결과와 다르면 PRODUCT_MISMATCH 가 함께 나오므로 계산 값은 그대로 믿지 않는다.
+ * 계획 전체의 문제(issues)와 후보마다의 문제(candidates[].issues)를 나눈다. 통과한 후보가 하나라도 있고 전체 문제가 없으면 valid.
  */
 final class PurchasePlanValidator {
 
     static final int PRICE_SCALE = 4;
+    /** 후보 수 상한: 지정 상품이면 1개, 대안이면 최대 2개 (#452 · #457) */
+    static final int MAX_CANDIDATES = 2;
 
     private PurchasePlanValidator() {
     }
 
     /**
-     * @param supplierId      작업의 거래처
-     * @param items           작업 품목의 맥락 (itemId → 맥락 품목)
-     * @param lastUnitPrices  같은 거래처 · 같은 품목 마지막 발주의 관리 단위당 단가 (없으면 빠진다)
-     * @param checks          이 작업에서 처리한 상품 조회 기록 (상품 코드 → 마지막 결과, 없으면 null)
+     * @param supplierId     작업의 주 거래처
+     * @param item           작업 품목의 맥락
+     * @param partnerMalls   이 작업에서 대안을 찾을 수 있는 제휴 쇼핑몰 (맥락과 같다)
+     * @param lastUnitPrices 거래처 번호 → 그 거래처에서 이 품목을 마지막으로 산 관리 단위당 단가 (없으면 빠진다)
+     * @param checks         이 작업에서 처리한 상품 조회 기록 ((쇼핑몰 키, 상품 코드) → 마지막 결과, 없으면 null).
+     *                       쇼핑몰 키는 {@link PurchaseProductLookupService#shopKey}
      */
-    record Inputs(Long supplierId, Map<Long, PurchaseContextResponse.Item> items, Map<Long, BigDecimal> lastUnitPrices,
-                  Function<String, PurchaseProductCheck> checks) {}
+    record Inputs(Long supplierId, PurchaseContextResponse.Item item, List<PurchaseContextResponse.PartnerMall> partnerMalls,
+                  Map<Long, BigDecimal> lastUnitPrices, BiFunction<String, String, PurchaseProductCheck> checks) {
 
-    static PurchaseValidateResponse validate(Inputs in, PurchasePlanRequest plan) {
-        List<PurchaseValidateResponse.Issue> issues = new ArrayList<>();
-        if (!in.supplierId().equals(plan.supplierId())) {
-            issues.add(issue(PurchasePlanIssueCode.SUPPLIER_MISMATCH, null, "이 작업의 거래처가 아니에요"));
+        String mainShop() {
+            return PurchaseProductLookupService.shopKey(supplierId, null);
         }
-        Set<Long> seen = new HashSet<>();
-        Map<List<String>, String> products = new HashMap<>();   // [상품 코드, 옵션] → 먼저 고른 품목 이름
-        List<PurchaseValidateResponse.LineCalc> calcs = new ArrayList<>();
-        BigDecimal lineSum = BigDecimal.ZERO;
-        BigDecimal shippingSum = BigDecimal.ZERO;
-        for (PurchasePlanRequest.Line line : plan.items()) {
-            BigDecimal lineAmount = line.unitPrice().multiply(BigDecimal.valueOf(line.qty()));
-            BigDecimal pricePerUnit = perUnit(line.unitPrice(), line.unitsPerOrder());
-            calcs.add(new PurchaseValidateResponse.LineCalc(line.itemId(), plain(lineAmount), plain(pricePerUnit)));
-            lineSum = lineSum.add(lineAmount);
-            shippingSum = shippingSum.add(line.shippingFee());
 
-            PurchaseContextResponse.Item item = in.items().get(line.itemId());
-            if (item == null || !seen.add(line.itemId())) {
-                issues.add(issue(PurchasePlanIssueCode.ITEM_NOT_IN_JOB, line.itemId(),
-                        item == null ? "이 발주 추천에 없는 품목이에요" : item.name() + "을(를) 두 번 넣었어요"));
-                continue;
-            }
-            // 한 주문에 같은 상품 · 옵션은 한 줄만 (실행기 PLACE_ORDER 계약). 둘째 줄에 붙인다
-            String first = products.putIfAbsent(Arrays.asList(line.productRef(), line.optionId()), item.name());
-            if (first != null) {
-                issues.add(issue(PurchasePlanIssueCode.DUPLICATE_PRODUCT, line.itemId(),
-                        item.name() + "의 상품(" + line.productRef() + ")은 " + first + "에서 이미 골랐어요"));
-            }
-            checkLine(in, item, line, pricePerUnit, issues);
+        /** 이 작업에서 후보 · 조회를 받을 수 있는 쇼핑몰 키: 주 거래처 + 제휴몰 (제휴몰은 등록 여부와 관계없이 mallKey) */
+        Set<String> allowedShops() {
+            Set<String> shops = new HashSet<>();
+            shops.add(mainShop());
+            partnerMalls.forEach(mall -> shops.add(PurchaseProductLookupService.shopKey(null, mall.mallKey())));
+            return shops;
         }
-        var calculated = new PurchaseValidateResponse.Calculated(calcs, plain(shippingSum), plain(lineSum.add(shippingSum)));
-        return new PurchaseValidateResponse(issues.isEmpty(), List.copyOf(issues), calculated);
+
+        /**
+         * 후보의 쇼핑몰 키. 제휴몰은 supplierId · mallKey 어느 쪽으로 가리켜도 mallKey 하나로 본다
+         * (작업 도중 그 제휴몰이 거래처로 등록돼도 같은 쇼핑몰이다). 주 거래처 · 맥락에 없는 쇼핑몰은 보낸 값 그대로
+         */
+        String shopOf(PurchasePlanRequest.Candidate candidate) {
+            if (supplierId.equals(candidate.supplierId())) {
+                return mainShop();
+            }
+            return partnerOf(partnerMalls, candidate.supplierId(), candidate.mallKey())
+                    .map(mall -> PurchaseProductLookupService.shopKey(null, mall.mallKey()))
+                    .orElseGet(() -> PurchaseProductLookupService.shopKey(candidate.supplierId(), candidate.mallKey()));
+        }
+
+        /** 후보의 거래처 번호 (가격 이력용). mallKey 로 가리킨 제휴몰이 그사이 거래처가 됐으면 그 번호, 등록 안 된 제휴몰은 null */
+        Long supplierOf(PurchasePlanRequest.Candidate candidate) {
+            if (candidate.supplierId() != null) {
+                return candidate.supplierId();
+            }
+            return partnerOf(partnerMalls, null, candidate.mallKey()).map(PurchaseContextResponse.PartnerMall::supplierId).orElse(null);
+        }
     }
 
-    private static void checkLine(Inputs in, PurchaseContextResponse.Item item, PurchasePlanRequest.Line line,
-                                  BigDecimal pricePerUnit, List<PurchaseValidateResponse.Issue> issues) {
-        Long itemId = item.itemId();
+    /** 맥락의 제휴몰 중 supplierId(있으면) 또는 mallKey 로 가리킨 곳 */
+    static Optional<PurchaseContextResponse.PartnerMall> partnerOf(List<PurchaseContextResponse.PartnerMall> partnerMalls,
+                                                                   Long supplierId, String mallKey) {
+        return partnerMalls.stream()
+                .filter(mall -> supplierId != null ? supplierId.equals(mall.supplierId()) : mallKey != null && mallKey.equals(mall.mallKey()))
+                .findFirst();
+    }
+
+    static PurchaseValidateResponse validate(Inputs in, PurchasePlanRequest plan) {
+        PurchaseContextResponse.Item item = in.item();
         String name = item.name();
-        String unit = unitLabel(item.unit());
-        InventoryPurchaseConfig config = item.purchaseConfig();
-
-        // 1. 상품 = 이 작업에서 조회한 결과 그대로
-        PurchaseProductCheck check = in.checks().apply(line.productRef());
-        if (check == null) {
-            issues.add(issue(PurchasePlanIssueCode.PRODUCT_MISMATCH, itemId, name + "의 상품(" + line.productRef() + ")을 조회한 적이 없어요"));
-        } else if (!check.orderable()) {
-            issues.add(issue(PurchasePlanIssueCode.PRODUCT_MISMATCH, itemId, name + "의 상품(" + line.productRef() + ")은 지금 주문할 수 없어요"));
-        } else {
-            checkSameAsLookup(item, line, check.product(), check, issues);
+        List<PurchaseValidateResponse.Issue> issues = new ArrayList<>();
+        if (!item.itemId().equals(plan.itemId())) {
+            issues.add(issue(PurchasePlanIssueCode.ITEM_NOT_IN_JOB, "이 발주 추천의 품목(" + name + ")이 아니에요"));
         }
-
-        // 2. 수량 = ⌈필요량 ÷ 상품 1개의 양⌉
+        PurchasePlanRequest.Designated designated = plan.designated();
+        if (!in.supplierId().equals(designated.supplierId())) {
+            issues.add(issue(PurchasePlanIssueCode.SUPPLIER_MISMATCH, name + "의 주 거래처가 아니에요"));
+        }
+        if (plan.candidates().size() > MAX_CANDIDATES) {
+            issues.add(issue(PurchasePlanIssueCode.TOO_MANY_CANDIDATES, "후보는 " + MAX_CANDIDATES + "개까지예요"));
+        }
         BigDecimal need = item.needQty();
         if (need == null || need.signum() <= 0) {
-            issues.add(issue(PurchasePlanIssueCode.NO_NEED, itemId, name + "은(는) 지금 더 살 필요가 없어요"));
+            issues.add(issue(PurchasePlanIssueCode.NO_NEED, name + "은(는) 지금 더 살 필요가 없어요"));
+        }
+        PurchaseDesignatedOutcome outcome = designated.outcome();
+        if (outcome != PurchaseDesignatedOutcome.OK && outcome.alternativeReason() == null) {
+            issues.add(issue(PurchasePlanIssueCode.ALTERNATIVE_UNCONFIRMED, outcome == PurchaseDesignatedOutcome.MANUAL_SUPPLIER
+                    ? "단골 가게 대안 탐색은 아직 받지 않아요"
+                    : name + "의 지정 상품 확인 결과(" + outcome + ")로는 후보를 만들 수 없어요"));
+        }
+        Set<String> allowed = in.allowedShops();
+        for (int i = 0; i < plan.candidates().size(); i++) {
+            PurchasePlanRequest.Candidate candidate = plan.candidates().get(i);
+            if (!allowed.contains(in.shopOf(candidate))) {
+                issues.add(issue(PurchasePlanIssueCode.SUPPLIER_MISMATCH, "후보 " + (i + 1) + "의 쇼핑몰은 이 추천에서 찾을 수 없는 곳이에요"));
+            }
+        }
+
+        Optional<String> designatedProblem = designatedProblem(in, designated);
+        Set<List<String>> products = new HashSet<>();   // [쇼핑몰, 상품 코드, 옵션]
+        List<PurchaseValidateResponse.CandidateResult> results = new ArrayList<>();
+        for (int i = 0; i < plan.candidates().size(); i++) {
+            PurchasePlanRequest.Candidate candidate = plan.candidates().get(i);
+            List<PurchaseValidateResponse.Issue> found = new ArrayList<>();
+            BigDecimal lineAmount = candidate.unitPrice().multiply(BigDecimal.valueOf(candidate.qty()));
+            BigDecimal pricePerUnit = perUnit(candidate.unitPrice(), candidate.unitsPerOrder());
+            var calculated = new PurchaseValidateResponse.Calculated(plain(lineAmount), plain(pricePerUnit),
+                    plain(lineAmount.add(candidate.shippingFee())));
+            if (!products.add(Arrays.asList(in.shopOf(candidate), candidate.productRef(), candidate.optionId()))) {
+                found.add(issue(PurchasePlanIssueCode.DUPLICATE_PRODUCT, name + "의 앞 후보와 같은 상품(" + candidate.productRef() + ")이에요"));
+            }
+            checkCandidate(in, candidate, pricePerUnit, found);
+            checkDesignated(in, designated, designatedProblem, candidate, i, found);
+            results.add(new PurchaseValidateResponse.CandidateResult(found.isEmpty(), List.copyOf(found), calculated));
+        }
+        boolean valid = issues.isEmpty() && results.stream().anyMatch(PurchaseValidateResponse.CandidateResult::valid);
+        return new PurchaseValidateResponse(valid, List.copyOf(issues), List.copyOf(results));
+    }
+
+    private static void checkCandidate(Inputs in, PurchasePlanRequest.Candidate candidate, BigDecimal pricePerUnit,
+                                       List<PurchaseValidateResponse.Issue> issues) {
+        PurchaseContextResponse.Item item = in.item();
+        String name = item.name();
+        String unit = unitLabel(item.unit());
+
+        // 1. 상품 = 이 작업에서 그 쇼핑몰로 조회한 결과 그대로
+        PurchaseProductCheck check = in.checks().apply(in.shopOf(candidate), candidate.productRef());
+        if (check == null) {
+            issues.add(issue(PurchasePlanIssueCode.PRODUCT_MISMATCH, name + "의 상품(" + candidate.productRef() + ")을 조회한 적이 없어요"));
+        } else if (!check.orderable()) {
+            issues.add(issue(PurchasePlanIssueCode.PRODUCT_MISMATCH, name + "의 상품(" + candidate.productRef() + ")은 지금 주문할 수 없어요"));
         } else {
-            BigDecimal expected = need.divide(line.unitsPerOrder(), 0, RoundingMode.CEILING);
-            if (BigDecimal.valueOf(line.qty()).compareTo(expected) != 0) {
-                issues.add(issue(PurchasePlanIssueCode.QTY_MISMATCH, itemId,
+            checkSameAsLookup(item, candidate, check.product(), check, issues);
+        }
+
+        // 2. 수량 = ⌈필요량 ÷ 상품 1개의 양⌉ (필요량이 없으면 계획 전체 문제 NO_NEED)
+        BigDecimal need = item.needQty();
+        if (need != null && need.signum() > 0) {
+            BigDecimal expected = need.divide(candidate.unitsPerOrder(), 0, RoundingMode.CEILING);
+            if (BigDecimal.valueOf(candidate.qty()).compareTo(expected) != 0) {
+                issues.add(issue(PurchasePlanIssueCode.QTY_MISMATCH,
                         name + "은(는) " + num(expected) + "개를 주문해야 필요량(" + num(need) + unit + ")을 채워요"));
             }
         }
 
-        // 3. 가격 기준 (관리 단위당 최대 가격 · 같은 거래처 마지막 발주 대비 상승률)
-        priceProblem(config, in.lastUnitPrices().get(itemId), pricePerUnit, name, unit)
-                .ifPresent(message -> issues.add(issue(PurchasePlanIssueCode.PRICE_LIMIT_EXCEEDED, itemId, message)));
+        // 3. 가격 기준 (관리 단위당 최대 가격 · 같은 거래처 마지막 발주 대비 상승률. 등록 안 된 제휴몰은 이력이 없다)
+        Long priceSupplier = in.supplierOf(candidate);
+        BigDecimal last = priceSupplier == null ? null : in.lastUnitPrices().get(priceSupplier);
+        priceProblem(item.purchaseConfig(), last, pricePerUnit, name, unit)
+                .ifPresent(message -> issues.add(issue(PurchasePlanIssueCode.PRICE_LIMIT_EXCEEDED, message)));
 
         // 4. 도착일
         LocalDate neededBy = item.neededBy();
-        if (neededBy != null && line.expectedArrival().isAfter(neededBy)) {
-            issues.add(issue(PurchasePlanIssueCode.ARRIVAL_TOO_LATE, itemId,
-                    name + "은(는) " + line.expectedArrival() + "에 와서 필요한 날(" + neededBy + ")보다 늦어요"));
+        if (neededBy != null && candidate.expectedArrival().isAfter(neededBy)) {
+            issues.add(issue(PurchasePlanIssueCode.ARRIVAL_TOO_LATE,
+                    name + "은(는) " + candidate.expectedArrival() + "에 와서 필요한 날(" + neededBy + ")보다 늦어요"));
         }
-
-        // 5. 지정 상품 · 대안
-        checkDesignated(in, item, line, issues);
     }
 
-    /** 계획 줄의 상품 값이 조회 결과와 같은지. 포장을 관리 단위로 못 바꾸면 PACK_UNIT_UNKNOWN */
-    private static void checkSameAsLookup(PurchaseContextResponse.Item item, PurchasePlanRequest.Line line,
+    /** 후보의 상품 값이 조회 결과와 같은지. 포장을 관리 단위로 못 바꾸면 PACK_UNIT_UNKNOWN */
+    private static void checkSameAsLookup(PurchaseContextResponse.Item item, PurchasePlanRequest.Candidate line,
                                           PurchaseLookupResponse.Product product, PurchaseProductCheck check,
                                           List<PurchaseValidateResponse.Issue> issues) {
         List<String> diffs = new ArrayList<>();
@@ -143,65 +204,94 @@ final class PurchasePlanValidator {
 
         Optional<BigDecimal> units = unitsPerPack(item.unit(), product.packQty(), product.packUnit());
         if (units.isEmpty()) {
-            issues.add(issue(PurchasePlanIssueCode.PACK_UNIT_UNKNOWN, item.itemId(), item.name() + "의 상품 포장 단위("
+            issues.add(issue(PurchasePlanIssueCode.PACK_UNIT_UNKNOWN, item.name() + "의 상품 포장 단위("
                     + product.packUnit() + ")를 " + unitLabel(item.unit()) + " 로 바꿀 수 없어요"));
         } else if (units.get().compareTo(line.unitsPerOrder()) != 0) {
             diffs.add("포장 수량");
         }
         if (!diffs.isEmpty()) {
-            issues.add(issue(PurchasePlanIssueCode.PRODUCT_MISMATCH, item.itemId(),
+            issues.add(issue(PurchasePlanIssueCode.PRODUCT_MISMATCH,
                     item.name() + "의 " + String.join(" · ", diffs) + "이(가) 조회한 상품과 달라요"));
         }
     }
 
-    /** 지정 상품을 썼는지, 아니면 대안 사유가 이 작업의 지정 상품 조회 기록으로 확인되는지 · 대체 허용 조건에 맞는지 */
-    private static void checkDesignated(Inputs in, PurchaseContextResponse.Item item, PurchasePlanRequest.Line line,
-                                        List<PurchaseValidateResponse.Issue> issues) {
-        Long itemId = item.itemId();
+    /**
+     * 지정 상품 확인 결과(designated)가 구매 설정 · 이 작업의 지정 상품 조회 기록과 맞는지. 안 맞으면 그 이유 (후보마다 ALTERNATIVE_UNCONFIRMED 로 붙는다).
+     * - NO_DESIGNATED_PRODUCT: 지정 상품(코드 · 주소)이 없어야 하고 productRef 도 null
+     * - 그 밖: productRef 가 설정의 지정 상품 코드와 같아야 한다. 대안 사유면 그 사유가 주 거래처 지정 상품 조회 기록으로 확인돼야 한다
+     */
+    private static Optional<String> designatedProblem(Inputs in, PurchasePlanRequest.Designated designated) {
+        PurchaseContextResponse.Item item = in.item();
         String name = item.name();
         InventoryPurchaseConfig config = item.purchaseConfig();
-        String designated = config == null ? null : config.productRef();
+        String configured = config == null ? null : config.productRef();
         boolean hasDesignated = config != null && (config.productRef() != null || config.productUrl() != null);
-        PurchasePlanRequest.Alternative alternative = line.alternative();
+        PurchaseDesignatedOutcome outcome = designated.outcome();
+        if (outcome == PurchaseDesignatedOutcome.NO_DESIGNATED_PRODUCT) {
+            return hasDesignated || designated.productRef() != null
+                    ? Optional.of(name + "은(는) 지정 상품이 있어요. 지정 상품부터 확인해야 해요") : Optional.empty();
+        }
+        PurchaseAlternativeReason reason = outcome.alternativeReason();
+        if (outcome != PurchaseDesignatedOutcome.OK && reason == null) {
+            return Optional.empty();   // 계획 전체 문제로 따로 알렸다
+        }
+        if (configured == null) {
+            return Optional.of(name + "은(는) 지정 상품 코드가 없어 지정 상품 확인 결과가 " + PurchaseDesignatedOutcome.NO_DESIGNATED_PRODUCT + " 여야 해요");
+        }
+        if (!configured.equals(designated.productRef())) {
+            return Optional.of(name + "의 지정 상품은 " + configured + " 이에요");
+        }
+        return outcome == PurchaseDesignatedOutcome.OK ? Optional.empty()
+                : confirmReason(in, reason, in.checks().apply(in.mainShop(), configured));
+    }
 
-        if (alternative == null) {
-            if (designated == null) {
-                issues.add(unconfirmed(itemId, name + "은(는) 지정 상품 코드가 없어 대안 사유(" + PurchaseAlternativeReason.NO_DESIGNATED_PRODUCT + ")를 적어야 해요"));
-            } else if (!designated.equals(line.productRef())) {
-                issues.add(unconfirmed(itemId, name + "의 지정 상품(" + designated + ")이 아니에요. 대안이면 사유를 적어야 해요"));
-            } else if (config.optionId() != null && !config.optionId().equals(line.optionId())) {
-                issues.add(unconfirmed(itemId, name + "의 지정 옵션(" + config.optionId() + ")과 달라요"));
+    /** 후보가 지정 상품 확인 결과와 맞는지 · 대안이면 대체 허용 조건에 맞는지 */
+    private static void checkDesignated(Inputs in, PurchasePlanRequest.Designated designated, Optional<String> designatedProblem,
+                                        PurchasePlanRequest.Candidate candidate, int index, List<PurchaseValidateResponse.Issue> issues) {
+        PurchaseContextResponse.Item item = in.item();
+        String name = item.name();
+        InventoryPurchaseConfig config = item.purchaseConfig();
+        String configured = config == null ? null : config.productRef();
+        boolean isDesignatedProduct = in.mainShop().equals(in.shopOf(candidate)) && configured != null && configured.equals(candidate.productRef());
+        PurchaseDesignatedOutcome outcome = designated.outcome();
+        PurchasePlanRequest.Alternative alternative = candidate.alternative();
+        designatedProblem.ifPresent(message -> issues.add(unconfirmed(message)));
+
+        if (outcome == PurchaseDesignatedOutcome.OK) {
+            if (alternative != null) {
+                issues.add(unconfirmed(name + "은(는) 지정 상품을 쓸 수 있는데 대안 사유가 적혀 있어요"));
+            } else if (index > 0) {
+                issues.add(unconfirmed(name + "은(는) 지정 상품을 쓸 수 있어 후보가 지정 상품 하나여야 해요"));
+            } else if (!isDesignatedProduct) {
+                issues.add(unconfirmed(name + "의 지정 상품(" + configured + ")이 아니에요. 대안이면 사유를 적어야 해요"));
+            } else if (config.optionId() != null && !config.optionId().equals(candidate.optionId())) {
+                issues.add(unconfirmed(name + "의 지정 옵션(" + config.optionId() + ")과 달라요"));
             }
             return;
         }
-
-        if (alternative.reason() == PurchaseAlternativeReason.NO_DESIGNATED_PRODUCT) {
-            if (hasDesignated || alternative.designatedProductRef() != null) {
-                issues.add(unconfirmed(itemId, name + "은(는) 지정 상품이 있어요. 지정 상품부터 확인해야 해요"));
-                return;
-            }
-        } else {
-            if (designated == null || !designated.equals(alternative.designatedProductRef())) {
-                issues.add(unconfirmed(itemId, name + "의 지정 상품이 " + (designated == null ? "없어요" : designated + " 이에요")));
-                return;
-            }
-            if (designated.equals(line.productRef())) {
-                issues.add(unconfirmed(itemId, name + "은(는) 지정 상품을 골랐는데 대안 사유가 적혀 있어요"));
-                return;
-            }
-            Optional<String> why = confirmReason(in, item, alternative.reason(), in.checks().apply(designated));
-            if (why.isPresent()) {
-                issues.add(unconfirmed(itemId, why.get()));
-                return;
-            }
+        PurchaseAlternativeReason reason = outcome.alternativeReason();
+        if (reason == null) {
+            return;   // 계획 전체 문제로 따로 알렸다
         }
-        substituteProblem(config, line.productName(), name)
-                .ifPresent(message -> issues.add(issue(PurchasePlanIssueCode.SUBSTITUTE_NOT_ALLOWED, itemId, message)));
+        if (alternative == null) {
+            issues.add(unconfirmed(name + "의 지정 상품을 쓸 수 없다고 했는데 이 후보에 대안 사유가 없어요"));
+            return;
+        }
+        if (alternative.reason() != reason || !Objects.equals(alternative.designatedProductRef(), designated.productRef())) {
+            issues.add(unconfirmed(name + "의 대안 사유가 지정 상품 확인 결과(" + outcome + ")와 달라요"));
+            return;
+        }
+        if (isDesignatedProduct) {
+            issues.add(unconfirmed(name + "은(는) 지정 상품을 골랐는데 대안 사유가 적혀 있어요"));
+            return;
+        }
+        substituteProblem(config, candidate.productName(), name)
+                .ifPresent(message -> issues.add(issue(PurchasePlanIssueCode.SUBSTITUTE_NOT_ALLOWED, message)));
     }
 
     /** 대안 사유가 지정 상품 조회 기록으로 확인되지 않으면 그 이유. 확인되면 빈 값 */
-    private static Optional<String> confirmReason(Inputs in, PurchaseContextResponse.Item item, PurchaseAlternativeReason reason,
-                                                  PurchaseProductCheck designated) {
+    private static Optional<String> confirmReason(Inputs in, PurchaseAlternativeReason reason, PurchaseProductCheck designated) {
+        PurchaseContextResponse.Item item = in.item();
         String name = item.name();
         if (designated == null) {
             return Optional.of(name + "의 지정 상품을 이 추천에서 조회한 적이 없어요");
@@ -210,13 +300,13 @@ final class PurchasePlanValidator {
             case OUT_OF_STOCK -> designated.outOfStock();
             case PRODUCT_NOT_FOUND -> designated.notFound();
             case PRICE_LIMIT_EXCEEDED -> designated.orderable() && designated.product().price() != null && unitsPerPack(item.unit(), designated.product().packQty(), designated.product().packUnit())
-                    .flatMap(units -> priceProblem(item.purchaseConfig(), in.lastUnitPrices().get(item.itemId()),
+                    .flatMap(units -> priceProblem(item.purchaseConfig(), in.lastUnitPrices().get(in.supplierId()),
                             perUnit(BigDecimal.valueOf(designated.product().price()), units), name, unitLabel(item.unit())))
                     .isPresent();
             case ARRIVAL_TOO_LATE -> designated.orderable() && item.neededBy() != null
                     && designated.product().expectedDeliveryDate() != null
                     && designated.product().expectedDeliveryDate().isAfter(item.neededBy());
-            case NO_DESIGNATED_PRODUCT -> false;   // 앞에서 따로 본다
+            case NO_DESIGNATED_PRODUCT, OWNER_REQUESTED -> false;   // 앞에서 따로 본다 · 아직 받지 않는다
         };
         return confirmed ? Optional.empty() : Optional.of(name + "의 지정 상품 조회 결과로는 대안 사유(" + reason + ")가 확인되지 않아요");
     }
@@ -328,11 +418,11 @@ final class PurchasePlanValidator {
         return new DecimalFormat("#,##0.####").format(value);
     }
 
-    private static PurchaseValidateResponse.Issue unconfirmed(Long itemId, String message) {
-        return issue(PurchasePlanIssueCode.ALTERNATIVE_UNCONFIRMED, itemId, message);
+    private static PurchaseValidateResponse.Issue unconfirmed(String message) {
+        return issue(PurchasePlanIssueCode.ALTERNATIVE_UNCONFIRMED, message);
     }
 
-    private static PurchaseValidateResponse.Issue issue(PurchasePlanIssueCode code, Long itemId, String message) {
-        return new PurchaseValidateResponse.Issue(code, itemId, message);
+    private static PurchaseValidateResponse.Issue issue(PurchasePlanIssueCode code, String message) {
+        return new PurchaseValidateResponse.Issue(code, message);
     }
 }
