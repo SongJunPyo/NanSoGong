@@ -7,13 +7,17 @@ import { IconCheck } from '@/components/Icons';
 import { useMall } from '@/lib/store';
 import { useHydrated } from '@/lib/useHydrated';
 import { num } from '@/lib/format';
+import { safeReturnUrl } from '@/lib/returnUrl';
 
 export default function SuccessView() {
   const hydrated = useHydrated();
   const orderNo = useSearchParams().get('orderNo');
   const order = useMall((s) => s.orders.find((o) => o.orderNo === orderNo));
   const member = useMall((s) => (order ? s.members[order.memberId] : null));
-  const returnUrl = useMall((s) => (order ? s.checkouts[order.checkoutId]?.returnUrl : null));
+  const rawReturnUrl = useMall((s) => (order ? s.checkouts[order.checkoutId]?.returnUrl : null));
+  const registeredReturnUrl = useMall((s) => (order ? s.connections?.[order.memberId]?.returnUrl : null));
+  // 연결 때 등록한 주소와 맞을 때만 돌려보낸다 (javascript: · 다른 도메인 차단)
+  const returnUrl = safeReturnUrl(rawReturnUrl, registeredReturnUrl);
   const [copied, setCopied] = useState(false);
 
   if (!hydrated) return null;

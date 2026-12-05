@@ -47,8 +47,9 @@ import java.util.stream.Stream;
  *
  * 자료 기준 시각 = 아래 중 가장 늦은 시각 (맥락 숫자를 바꿀 수 있는 자료가 마지막으로 바뀐 시각):
  * 매출 쪽 SalesAnalysisContextService.dataAsOf (오늘 · 지난주 같은 요일. 매장 비용 변경도 들어간다),
- * 사용 중인 재고 품목의 마지막 장부 변동 · 기준점 시각, 미입고 발주의 생성 · 주문 시각.
- * 반영하지 못하는 것: 발주 상태만 바뀐 것(취소 등. 입고는 재고 장부가 바뀌어 잡힌다), 재고 운영 기준(발주 검토 기준)만 바뀐 것, 날씨 · 공휴일.
+ * 사용 중인 재고 품목의 마지막 장부 변동 · 기준점 시각, 미입고 발주의 생성 · 주문 시각,
+ * 매장 발주 · 발주 줄의 마지막 변경 시각 (PurchaseOrderService.lastChangedAt. 취소 · 줄 정리처럼 미입고 목록에서 빠지는 변경도 잡는다, #369 · #412).
+ * 반영하지 못하는 것: 재고 운영 기준(발주 검토 기준)만 바뀐 것, 날씨 · 공휴일.
  */
 @Slf4j
 @Service
@@ -81,6 +82,7 @@ public class HomeAnalysisContextService {
 
         // 기준 시각에 쓰는 자료를 숫자보다 먼저 읽는다 (재고 · 발주는 같은 읽기에서 목록과 기준 시각을 함께 뽑는다)
         Instant salesChangedAt = read(() -> salesChangedAt(storeId, businessDate));
+        Instant purchaseChangedAt = read(() -> purchaseOrderService.lastChangedAt(storeId));
         List<InventoryStockSummaryResponse> stock = read(() -> activeStock(memberId, storeId));
         Page<PurchaseOrderSummaryResponse> orders = read(() -> openOrders(memberId, storeId));
         SalesSummaryResponse summary = read(() -> salesSummaryService.getSummary(memberId, storeId, businessDate, businessDate,
@@ -88,7 +90,8 @@ public class HomeAnalysisContextService {
         WeatherResponse weather = read(() -> weatherService.get(memberId, storeId));
         List<HomeAnalysisContextResponse.Holiday> holidays = read(() -> holidays(memberId, storeId, businessDate));
 
-        Instant changedAt = latest(salesChangedAt, stock == null ? null : stockChangedAt(stock), orders == null ? null : ordersChangedAt(orders));
+        Instant changedAt = latest(salesChangedAt, purchaseChangedAt,
+                stock == null ? null : stockChangedAt(stock), orders == null ? null : ordersChangedAt(orders));
         OffsetDateTime dataAsOf = (changedAt == null ? readAt.truncatedTo(ChronoUnit.MICROS) : changedAt).atZone(SEOUL).toOffsetDateTime();
 
         return new HomeAnalysisContextResponse(businessDate, SEOUL.getId(), dataAsOf,
@@ -104,6 +107,7 @@ public class HomeAnalysisContextService {
         List<InventoryStockSummaryResponse> stock = read(() -> activeStock(memberId, storeId));
         Page<PurchaseOrderSummaryResponse> orders = read(() -> openOrders(memberId, storeId));
         Instant changedAt = latest(read(() -> salesChangedAt(storeId, businessDate)),
+                read(() -> purchaseOrderService.lastChangedAt(storeId)),
                 stock == null ? null : stockChangedAt(stock), orders == null ? null : ordersChangedAt(orders));
         return changedAt == null ? null : changedAt.atZone(SEOUL).toOffsetDateTime();
     }

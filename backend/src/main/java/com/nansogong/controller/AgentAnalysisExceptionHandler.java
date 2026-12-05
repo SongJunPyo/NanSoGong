@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -35,12 +36,14 @@ public class AgentAnalysisExceptionHandler {
         return ResponseEntity.status(exception.getStatusCode()).body(new AgentAnalysisError(code, message));
     }
 
-    /** 본문 형식 오류 · 필수 값 없음 (from 없음, 날짜 형식 틀림) */
+    /** 본문 형식 오류 · 필수 값 없음 (from 없음, 날짜 형식 틀림, 분석 설정의 모르는 분류 · 배열 없음) */
     @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,
             MethodArgumentTypeMismatchException.class, ServletRequestBindingException.class})
-    public ResponseEntity<AgentAnalysisError> invalid(Exception exception) {
-        return ResponseEntity.badRequest()
-                .body(new AgentAnalysisError("INVALID_REQUEST", "기간(from · to · compareFrom · compareTo)을 YYYY-MM-DD 형식으로 넣어 주세요"));
+    public ResponseEntity<AgentAnalysisError> invalid(Exception exception, HttpServletRequest request) {
+        String message = request.getRequestURI().endsWith("/settings")
+                ? "꺼 둘 분류(disabledCategories)를 분류 코드 배열로 넣어 주세요"   // 분석 설정 (#304)
+                : "기간(from · to · compareFrom · compareTo)을 YYYY-MM-DD 형식으로 넣어 주세요";
+        return ResponseEntity.badRequest().body(new AgentAnalysisError("INVALID_REQUEST", message));
     }
 
     /** 그 밖의 오류. 원문은 응답에 넣지 않고 로그로만 남긴다 */

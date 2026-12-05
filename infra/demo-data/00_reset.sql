@@ -11,6 +11,7 @@ CREATE TEMP TABLE demo_store AS
 SELECT s.store_id FROM store s JOIN member m ON m.member_id = s.member_id
 WHERE m.login_id IN ('demo-office', 'demo-campus', 'demo-home');
 
+DELETE FROM agent_analysis_setting WHERE store_id IN (SELECT store_id FROM demo_store);
 DELETE FROM demand_forecast       WHERE store_id IN (SELECT store_id FROM demo_store);
 DELETE FROM coupon_redemption     WHERE store_id IN (SELECT store_id FROM demo_store);
 DELETE FROM execution             WHERE store_id IN (SELECT store_id FROM demo_store);
@@ -30,6 +31,7 @@ DELETE FROM sales_order_item      WHERE store_id IN (SELECT store_id FROM demo_s
 DELETE FROM sales_order           WHERE store_id IN (SELECT store_id FROM demo_store);
 DELETE FROM pos_menu_mapping      WHERE store_id IN (SELECT store_id FROM demo_store);
 DELETE FROM recipe_item           WHERE store_id IN (SELECT store_id FROM demo_store);
+DELETE FROM recipe_version        WHERE store_id IN (SELECT store_id FROM demo_store);
 DELETE FROM item_cost             WHERE store_id IN (SELECT store_id FROM demo_store);
 DELETE FROM item                  WHERE store_id IN (SELECT store_id FROM demo_store);
 DELETE FROM supplier              WHERE store_id IN (SELECT store_id FROM demo_store);

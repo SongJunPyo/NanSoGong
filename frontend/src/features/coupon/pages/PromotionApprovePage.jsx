@@ -23,7 +23,7 @@ export default function PromotionApprovePage() {
   )
 }
 
-function PromotionApprove({ id }) {
+export function PromotionApprove({ id, creation = false }) {
   const query = useCouponSuggestion(id)
   const decision = useCouponDecision(id)
   const menuNames = useMenuNames()
@@ -41,7 +41,7 @@ function PromotionApprove({ id }) {
     },
   })
 
-  if (decision.data?.decision === 'APPROVED') return <Approved result={decision.data} />
+  if (decision.data?.decision === 'APPROVED') return <Approved result={decision.data} creation={creation} />
   if (query.isError && !s)
     return (
       <Card tone="warn">
@@ -53,7 +53,7 @@ function PromotionApprove({ id }) {
   if (s.suggestionType !== 'COUPON' || !canDecide(s))
     return (
       <Card tone="line">
-        <P>{s.suggestionType !== 'COUPON' ? '프로모션 추천이 아니에요.' : `지금은 결정할 수 없는 추천이에요 (${SUGGESTION_STATUS_LABEL[s.status] ?? s.status}).`}</P>
+        <P>{s.suggestionType !== 'COUPON' ? '쿠폰 추천이 아니에요.' : `지금은 결정할 수 없는 추천이에요 (${SUGGESTION_STATUS_LABEL[s.status] ?? s.status}).`}</P>
         <Button variant="outline" to={`/promotions/${s.suggestionId}`}>추천 상세로</Button>
       </Card>
     )
@@ -68,7 +68,7 @@ function PromotionApprove({ id }) {
       <Card>
         <KV label="쿠폰 이름" value={payload.name ?? s.title} />
         <KV label="적용 메뉴" value={menuText(payload.menuIds, menuNames)} />
-        <KV label="혜택" value={benefitText(payload)} />
+        <KV label="할인 내용" value={benefitText(payload)} />
         <KV label="기간 · 시간" value={`${periodText(payload)} · ${scheduleText(payload)}`} />
         <KV label="발행 수량" value={limitText(payload)} />
         <KV label="최대 할인 부담" value={calculated ? money(calculated.maxDiscountAmount) : '확인 불가'} tone="deep" />
@@ -85,7 +85,7 @@ function PromotionApprove({ id }) {
           {decision.error.message}{decision.error.status === 422 && ' 조건이 지금 기준에 맞지 않아요. 다시 추천받아 주세요.'}
         </p>
       )}
-      <Button onClick={() => decide('APPROVED')} disabled={busy}>{busy ? '처리 중…' : '승인'}</Button>
+      <Button onClick={() => decide('APPROVED')} disabled={busy}>{busy ? '처리 중…' : creation ? '확인 · 쿠폰 생성' : '승인'}</Button>
       <ButtonRow>
         {canHold(s) && <Button variant="secondary" onClick={() => decide('ON_HOLD')} disabled={busy}>보류</Button>}
         <Button variant="secondary" onClick={() => decide('REJECTED')} disabled={busy}>반려</Button>
@@ -94,7 +94,7 @@ function PromotionApprove({ id }) {
   )
 }
 
-function Approved({ result }) {
+function Approved({ result, creation = false }) {
   const coupon = result.coupon
   const navigate = useNavigate()
   // 승인 완료는 승인 응답으로만 그린다. 다시 들어오면 "결정할 수 없는 추천" 카드가 나오므로
@@ -114,8 +114,8 @@ function Approved({ result }) {
       </Card>
       <P tone="mute" small>승인한 조건 그대로 1분 안에 POS에 등록해요. 결과 화면에서 진행을 볼 수 있어요.</P>
       {coupon?.couponId && <Button onClick={go(`/promotions/coupons/${coupon.couponId}`)}>POS 반영 결과 보기</Button>}
-      <Button variant="outline" onClick={go('/sales/promotions')}>혜택 성과 보기</Button>
-      <Button variant="outline" onClick={go('/promotions')}>프로모션 목록으로</Button>
+      <Button variant="outline" onClick={go('/sales/promotions')}>쿠폰 관리 보기</Button>
+      {!creation && <Button variant="outline" onClick={go('/promotions')}>쿠폰 목록으로</Button>}
     </>
   )
 }

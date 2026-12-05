@@ -27,7 +27,8 @@ public interface SalesOrderItemRepository extends JpaRepository<SalesOrderItem, 
     Optional<Long> findSalesOrderIdById(@Param("id") Long id);
 
     /** 차감 상태가 status 이고 번호가 afterId 보다 큰 항목 번호 (재고 차감 작업이 번호 순으로 넘겨 가며 처리). 정렬 · 개수는 Pageable 로 */
-    @Query("select i.id from SalesOrderItem i where i.deductStatus = :status and i.id > :afterId")
+    @Query("select i.id from SalesOrderItem i where i.deductStatus = :status and i.id > :afterId "
+            + "and (i.processingError is null or i.processingError <> '" + SalesOrderItem.DEMO_SALES_ONLY + "')")
     List<Long> findIdsByDeductStatus(@Param("status") SalesDeductStatus status, @Param("afterId") Long afterId,
                                      Pageable pageable);
 

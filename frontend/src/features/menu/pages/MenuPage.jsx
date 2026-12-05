@@ -18,6 +18,7 @@ import MenuForm from '@/features/menu/components/MenuForm'
 import MenuOptions from '@/features/menu/components/MenuOptions'
 import MenuHistory from '@/features/menu/components/MenuHistory'
 import MenuCostSummary from '@/features/menu/components/MenuCostSummary'
+import MenuRecommendSection from '@/features/menu/components/MenuRecommendSection'
 import { CategoryCreator, MenuSelect } from '@/features/menu/components/MenuFields'
 
 const STATUS_FILTERS = [
@@ -99,9 +100,10 @@ function MenuPageContent() {
   return (
     <Screen title="메뉴" back={false} tab wide compact>
       <MenuTabs />
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h2 className="text-h2 font-bold text-ink">메뉴 관리</h2>
+      <MenuRecommendSection />
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-h1 font-bold tracking-tight text-ink">메뉴 관리</h2>
           <p className="mt-1 hidden text-label text-ink-sub sm:block">판매 상태와 가격을 확인하고, 필요한 메뉴만 수정해요.</p>
         </div>
         <div className="flex shrink-0 flex-wrap justify-end gap-2">
@@ -110,11 +112,11 @@ function MenuPageContent() {
           {view === 'menus' && <button type="button" disabled={pending || Boolean(failure)} onClick={() => { setEditing({ menu: null }); setSaving(false) }} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-input bg-woori-deep px-4 text-label font-bold text-white hover:bg-woori-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue disabled:opacity-50"><Plus size={18} aria-hidden="true" />메뉴 추가</button>}
         </div>
       </div>
-      <div className="max-w-lg"><MenuViewControl label="메뉴 관리 보기" value={view} onChange={setView} items={[{ value: 'menus', label: '메뉴 목록' }, { value: 'options', label: '옵션 관리' }, { value: 'history', label: '메뉴 기록' }]} /></div>
+      <div className="max-w-lg"><MenuViewControl label="메뉴 관리 보기" variant="underline" value={view} onChange={setView} items={[{ value: 'menus', label: '메뉴 목록' }, { value: 'options', label: '옵션 관리' }, { value: 'history', label: '메뉴 기록' }]} /></div>
       {pending ? <SkeletonCard lines={5} /> : failure ? <Card tone="warn"><p role="alert" className="text-label text-danger">{failure.message}</p><button type="button" onClick={() => { query.refetch(); categoriesQuery.refetch() }} className={SECONDARY}>다시 불러오기</button></Card> : <>
         {view === 'menus' && <>
           <div role="group" aria-label="판매 상태 빠른 필터" className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
-            {STATUS_FILTERS.map((item) => <button key={item.code} type="button" aria-pressed={status === item.code} onClick={() => setStatus(status === item.code ? 'ALL' : item.code)} className={`flex min-w-0 flex-col gap-2 rounded-card border p-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue sm:px-4 ${status === item.code ? 'border-woori-deep bg-woori-tint' : 'border-line bg-white hover:bg-surface-muted'}`}>
+            {STATUS_FILTERS.map((item) => <button key={item.code} type="button" aria-pressed={status === item.code} onClick={() => setStatus(status === item.code ? 'ALL' : item.code)} className={`flex min-w-0 flex-col gap-2 rounded-card border p-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue sm:px-4 ${status === item.code ? 'border-woori-deep bg-woori-tint' : 'border-line/60 bg-surface-muted hover:bg-woori-tint/50'}`}>
               <span className={`text-caption font-medium sm:text-label ${item.color}`}><span aria-hidden="true" className="mr-1">{item.mark}</span>{item.label}</span>
               <span className="num text-[24px] leading-none font-bold text-ink">{menus.filter((menu) => menuState(menu).code === item.code).length}<span className="ml-1 text-caption font-medium text-ink-sub">개</span></span>
             </button>)}

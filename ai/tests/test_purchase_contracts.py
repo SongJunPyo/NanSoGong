@@ -44,6 +44,11 @@ def json_names(model) -> set[str]:
     return {field.alias or name for name, field in model.model_fields.items()}
 
 
+# #422 대안 쇼핑몰: Python 이 미리 받는 칸. 예시 JSON 을 먼저 고치면 Java 계약 테스트(맥락을 다시 내보내 모양 비교)가
+# 깨지므로, Spring 구현 PR 에서 예시에 넣고 이 목록을 비운다
+CONTEXT_FIELDS_NOT_IN_SPRING_YET = {"alternativeSuppliers"}
+
+
 # ---------- 맥락 ----------
 
 
@@ -52,7 +57,8 @@ def test_context_example_has_same_fields_as_python_models():
     PurchaseContext.model_validate(example)
 
     # 이름이 다른 칸은 Pydantic 이 조용히 무시하므로, 예시와 모델의 칸 이름이 같아야 한다
-    assert set(example) == json_names(PurchaseContext)
+    # 예외: Spring 이 아직 주지 않는 칸 (#422). Spring 구현과 함께 예시에 넣고 여기서 지운다
+    assert set(example) == json_names(PurchaseContext) - CONTEXT_FIELDS_NOT_IN_SPRING_YET
     assert set(example["supplier"]) == json_names(PurchaseSupplier)
     assert example["items"] and all(set(item) == json_names(PurchaseContextItem) for item in example["items"])
     configs = [item["purchaseConfig"] for item in example["items"] if item["purchaseConfig"]]
@@ -85,6 +91,24 @@ def test_context_dates_are_calendar_dates_only(value):
         PurchaseContext.model_validate(example)
 
 
+def test_context_without_alternative_suppliers_means_none_designated():
+    # 지금 Spring 은 이 칸을 주지 않는다 → 지정 쇼핑몰 없음 (작업이 깨지지 않는다)
+    assert PurchaseContext.model_validate(load("context.response.json")).alternative_suppliers == []
+
+
+def test_context_reads_alternative_suppliers_in_supplier_shape():
+    example = load("context.response.json")
+    # #422 에서 맞춘 모양: 작업 거래처(supplier)와 같은 칸. 연락처는 넣지 않는다
+    mall = {"supplierId": 5, "name": "네이버 쇼핑", "orderChannel": "BROWSER", "leadTimeDays": 2}
+    example["alternativeSuppliers"] = [mall]
+
+    context = PurchaseContext.model_validate(example)
+
+    assert set(mall) == json_names(PurchaseSupplier)
+    assert [(s.supplier_id, s.name, s.lead_time_days) for s in context.alternative_suppliers] == [(5, "네이버 쇼핑", 2)]
+    assert context.model_dump(mode="json")["alternativeSuppliers"] == [mall]
+
+
 def test_manual_supplier_is_not_a_purchase_suggest_context():
     example = load("context.response.json")
     example["supplier"]["orderChannel"] = "MANUAL"
@@ -106,7 +130,23 @@ def test_lookup_request_is_exactly_what_python_sends(name, model):
 def test_lookup_request_built_in_code_has_type():
     sent = ProductLookupRequest(payload={"productId": "P-1001"}).model_dump(mode="json")
 
-    assert sent == load("lookup.request.json")
+    assert sent == load("lookup.request.json")          # 거래처를 정하지 않으면 supplierId 칸이 없다 (지금 Spring 과 같은 모양)
+
+
+@pytest.mark.parametrize(("name", "model"), [("lookup.request.json", ProductLookupRequest), ("search.request.json", ProductSearchRequest)])
+def test_lookup_request_names_alternative_supplier_when_given(name, model):
+    # #422: 대안 쇼핑몰을 조회할 때만 supplierId 를 붙인다
+    example = load(name)
+
+    sent = model.model_validate({**example, "supplierId": 5}).model_dump(mode="json")
+
+    assert sent == {"supplierId": 5, **example}
+
+
+@pytest.mark.parametrize("supplier_id", [0, -1])
+def test_lookup_request_rejects_bad_supplier_id(supplier_id):
+    with pytest.raises(ValidationError):
+        ProductLookupRequest(supplier_id=supplier_id, payload={"productId": "P-1001"})
 
 
 def test_lookup_response_is_executor_result_shape():

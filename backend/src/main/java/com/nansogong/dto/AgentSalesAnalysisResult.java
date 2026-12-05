@@ -1,5 +1,6 @@
 package com.nansogong.dto;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.nansogong.model.SalesAnalysisMissing;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -67,5 +68,13 @@ public record AgentSalesAnalysisResult(
      * SALES_TREND 매출 추이 · COST_LABOR 비용 · 인건비 · PROMOTION 프로모션 · PURCHASE_INVENTORY 발주 · 재고 · CASH_FLOW 자금 흐름.
      * CASH_FLOW 는 맥락에 입출금 자료가 들어오기 전까지 Python 이 쓰지 않는다 (contracts/sales-analysis/README.md)
      */
-    public enum AnalysisCategory { SALES_TREND, COST_LABOR, PROMOTION, PURCHASE_INVENTORY, CASH_FLOW }
+    public enum AnalysisCategory {
+        SALES_TREND, COST_LABOR, PROMOTION, PURCHASE_INVENTORY, CASH_FLOW;
+
+        /** 분류 코드 문자열만 받는다. Jackson 기본값은 숫자를 순서로 읽어 0 이 SALES_TREND 가 된다 */
+        @JsonCreator
+        public static AnalysisCategory from(String code) {
+            return valueOf(code);
+        }
+    }
 }

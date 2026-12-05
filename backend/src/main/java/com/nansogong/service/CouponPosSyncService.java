@@ -135,6 +135,9 @@ public class CouponPosSyncService {
     /** 보내기 직전 확인. 보내도 되면 null */
     private Blocked blockedReason(ApprovalExecution task, LocalDate today, Instant now) {
         Coupon coupon = coupon(task);
+        if (!coupon.isActive()) {
+            return new Blocked("사장님이 종료하거나 새 버전으로 바꾼 쿠폰이에요", false);
+        }
         if (coupon.getValidTo().isBefore(today)) {
             return new Blocked("운영 기간이 지나 POS 에 등록하지 않았어요. 새로 추천받아 주세요", false);
         }

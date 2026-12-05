@@ -142,6 +142,18 @@ export function useSuppliers() {
   })
 }
 
+/** 품목 한 건의 발주 필요량 줄 (발주 신청 팝업). 한 품목 API 가 없어서 필요 목록에서 꺼낸다. 목록에 없으면 data 가 null */
+export function usePurchaseNeed(itemId, { enabled = true } = {}) {
+  const scope = useInventoryScope()
+  return useQuery({
+    queryKey: [...scope.root, 'purchase-needs'],
+    queryFn: ({ signal }) => purchaseApi.getNeeds(scope.storeId, { signal }),
+    enabled: scope.ready && Boolean(itemId) && enabled,
+    staleTime: 30000,
+    select: (list) => list?.find((row) => row.itemId === Number(itemId)) ?? null,
+  })
+}
+
 export const useCreateSupplier = () => useInventoryServerMutation((storeId, body) => purchaseApi.createSupplier(storeId, body))
 export const useUpdateSupplier = () =>
   useInventoryServerMutation((storeId, { supplierId, body }) => purchaseApi.updateSupplier(storeId, supplierId, body))

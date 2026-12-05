@@ -31,7 +31,7 @@ AI 코딩 도구(Claude Code · Codex · Cursor 등)가 이 저장소에서 작�
 | [docs/rules/architecture.md](docs/rules/architecture.md) | 시스템 구성 · 역할, Spring ↔ Python 경계, 상태 저장 위치, 배포 범위, **미정 사항** |
 | [docs/rules/issue.md](docs/rules/issue.md) | GitHub Issue 진행 관리, AI 에이전트의 이슈 갱신 규칙 |
 | [README.md](README.md) | 실행 방법, 환경 구성, 브랜치 전략, CI/CD, 자주 나는 문제 |
-| [유저 플로우 1.04](docs/pjt_source/유저_플로우_1.04.md), `요구사항정의서_수정본1.1.xlsx` | 사용자 흐름 · 예외 처리 · 기능 요구사항 번호(구현-x-y) |
+| [유저 플로우 1.05](docs/pjt_source/유저_플로우_1.05.md), `요구사항정의서_수정본1.1.xlsx` | 사용자 흐름 · 예외 처리 · 기능 요구사항 번호(구현-x-y). 1.04 원본은 보존한다 |
 | [docs/pjt_source/store-agent-db.sql](docs/pjt_source/store-agent-db.sql) | 전체 표 구조 (32개) |
 | [contracts/](contracts/) | Spring ↔ Python 내부 API · 실행기 명령 · 결과의 JSON 예시. Java · Python 계약 테스트가 같은 파일로 모양을 검증한다 (실행기 · 발주 제안 계약은 지금 Python만. 기능별 폴더의 `README.md`) |
 | [.github/](.github/pull_request_template.md) PR · 이슈 템플릿 | PR 본문 형식(팀원이 할 일 포함), 기능 · 버그 · 도메인 요청 · 결정 이슈 형식 |
@@ -57,6 +57,7 @@ AI 코딩 도구(Claude Code · Codex · Cursor 등)가 이 저장소에서 작�
 
 ## 2. 작업 원칙
 
+- **리뷰 코멘트는 핵심만 담백하게 작성한다.** 코드의 개선점과 요청받은 리뷰 사항 중 꼭 전달할 내용만 다룬다. 불필요하거나 굳이 전달하지 않아도 될 내용은 포함하지 않는다.
 - **요청받은 범위만 고친다.** 관련 없는 리팩터링 · 포맷 변경 · 파일 이동을 끼워 넣지 않는다.
 - **도메인 경계를 지킨다.** 다른 도메인의 repository · Entity를 직접 쓰지 않고, 그 도메인의 service 계약([domain.md](docs/rules/domain.md#도메인-사이-메서드-계약))으로만 부른다. 필요한 메서드가 없으면 다른 도메인 코드를 고치지 않는다. 그 도메인 라벨을 붙인 `request` 이슈로 요청한다 ([issue.md](docs/rules/issue.md)).
 - **공용 파일은 고치기 전에 사용자에게 먼저 확인한다**: `backend/.../common/`, `frontend/src/api/client.js`, `frontend/src/components/ui/`, `docker-compose*.yml`, `backend/build.gradle`, `frontend/package.json`, `.github/workflows/`

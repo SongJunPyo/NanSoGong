@@ -19,7 +19,7 @@ import com.nansogong.model.IntegrationProvider;
 import com.nansogong.model.SalesOrderType;
 import com.nansogong.repository.SalesOrderRepository;
 import com.nansogong.repository.SalesOrderRepository.SalesSum;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,6 +28,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -51,7 +52,6 @@ import java.util.stream.IntStream;
  * TODO: 공용 BusinessException 이 생기면 ResponseStatusException 을 업무 예외로 바꾼다.
  */
 @Service
-@RequiredArgsConstructor
 public class SalesSummaryService {
 
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
@@ -62,6 +62,20 @@ public class SalesSummaryService {
     private final StoreService storeService;
     private final IntegrationService integrationService;     // 연동은 service 로만 부른다
     private final SalesOrderRepository salesOrderRepository;
+    private final Clock clock;
+
+    @Autowired
+    public SalesSummaryService(StoreService storeService, IntegrationService integrationService, SalesOrderRepository salesOrderRepository) {
+        this(storeService, integrationService, salesOrderRepository, Clock.systemUTC());
+    }
+
+    public SalesSummaryService(StoreService storeService, IntegrationService integrationService, SalesOrderRepository salesOrderRepository, Clock clock) {
+        this.storeService = storeService;
+        this.integrationService = integrationService;
+        this.salesOrderRepository = salesOrderRepository;
+        this.clock = clock;
+    }
+
 
     /**
      * 메뉴 분석(#116, 메뉴 쪽)이 부른다: 기간 판매를 (POS 연동, POS 메뉴 코드)별로 → 판매량 · 매출(반올림 전) · 마지막 POS 이름,
@@ -154,22 +168,23 @@ public class SalesSummaryService {
             checkRange(compareFrom, compareTo, "비교");
         }
 
+        Instant asOf = clock.instant();
         Received received = received(storeId);
-        Period current = period(storeId, from, to, received);
-        Map<Integer, Sum> hourSums = dashboard || groupBy == SalesGroupBy.HOUR ? hourSums(storeId, current) : Map.of();
+        Period current = period(storeId, from, to, received, asOf);
+        Map<Integer, Sum> hourSums = dashboard || groupBy == SalesGroupBy.HOUR ? hourSums(storeId, current, asOf) : Map.of();
         List<Bucket> trend = groupBy == SalesGroupBy.HOUR ? hours(current, hourSums) : buckets(current, groupBy);
-        Comparison comparison = compareFrom == null ? null : compare(current, period(storeId, compareFrom, compareTo, received));
+        Comparison comparison = compareFrom == null ? null : compare(current, period(storeId, compareFrom, compareTo, received, asOf));
         return new SalesSummaryResponse(from, to, groupBy, totals(current.total()), comparison, trend,
-                received.from(), received.syncedUntil(), received.connections(), dashboard ? overview(storeId, current, hourSums) : null,
-                dashboard ? paymentSummary(storeId, from, to, compareFrom, compareTo) : null);
+                received.from(), received.syncedUntil(), received.connections(), dashboard ? overview(storeId, current, hourSums, asOf) : null,
+                dashboard ? paymentSummary(storeId, from, to, compareFrom, compareTo, asOf) : null);
     }
 
     private SalesPaymentSummaryResponse paymentSummary(Long storeId, LocalDate from, LocalDate to,
-                                                       LocalDate compareFrom, LocalDate compareTo) {
-        var current = paymentTotals(storeId, from, to);
+                                                       LocalDate compareFrom, LocalDate compareTo, Instant asOf) {
+        var current = paymentTotals(storeId, from, to, asOf);
         SalesPaymentSummaryResponse.Comparison comparison = null;
         if (compareFrom != null) {
-            var previous = paymentTotals(storeId, compareFrom, compareTo);
+            var previous = paymentTotals(storeId, compareFrom, compareTo, asOf);
             comparison = new SalesPaymentSummaryResponse.Comparison(compareFrom, compareTo, previous,
                     change(current.paymentAmount(), previous.paymentAmount()),
                     change(current.refundAmount(), previous.refundAmount()));
@@ -177,8 +192,8 @@ public class SalesSummaryService {
         return new SalesPaymentSummaryResponse("STORED_POS_PAYMENT_RECORDS", current, comparison);
     }
 
-    private SalesPaymentSummaryResponse.Totals paymentTotals(Long storeId, LocalDate from, LocalDate to) {
-        var row = salesOrderRepository.sumPaymentsByPeriod(storeId, from, to);
+    private SalesPaymentSummaryResponse.Totals paymentTotals(Long storeId, LocalDate from, LocalDate to, Instant asOf) {
+        var row = salesOrderRepository.sumPaymentsByPeriod(storeId, from, to, asOf);
         Status status = row.getRecordCount() == 0 ? Status.NOT_RECEIVED
                 : row.getCoveredOrderCount() < row.getOrderCount() ? Status.PARTIAL
                 : row.getUnverifiedCount() > 0 ? Status.UNVERIFIED : Status.RECEIVED;
@@ -189,11 +204,11 @@ public class SalesSummaryService {
                 row.getRecordCount(), row.getOrderCount(), row.getCoveredOrderCount());
     }
 
-    private SalesSummaryResponse.Overview overview(Long storeId, Period period, Map<Integer, Sum> hourSums) {
+    private SalesSummaryResponse.Overview overview(Long storeId, Period period, Map<Integer, Sum> hourSums, Instant asOf) {
         int receivedDays = (int) period.days().stream().filter(day -> day.sum() != null).count();
         List<SalesSummaryResponse.OrderType> types = List.of();
         if (period.total() != null) {
-            Map<String, Long> counts = salesOrderRepository.countByOrderType(storeId, period.from(), period.to()).stream()
+            Map<String, Long> counts = salesOrderRepository.countByOrderType(storeId, period.from(), period.to(), asOf).stream()
                     .collect(Collectors.toMap(row -> row.getOrderType(), row -> row.getOrderCount()));
             long total = period.total().orders();
             types = java.util.Arrays.stream(SalesOrderType.values()).map(type -> {
@@ -244,18 +259,19 @@ public class SalesSummaryService {
     }
 
     /** 하루 상세: 합계 · 시간대별 · 전일 대비 · 지난주 같은 요일 대비 */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public SalesDayResponse getDay(Long memberId, Long storeId, LocalDate date) {
         storeService.checkOwner(memberId, storeId);
+        Instant asOf = clock.instant();
         Received received = received(storeId);
-        Period day = period(storeId, date, date, received);
-        var payments = salesOrderRepository.sumPaymentsByMethod(storeId, date).stream()
+        Period day = period(storeId, date, date, received, asOf);
+        var payments = salesOrderRepository.sumPaymentsByMethod(storeId, date, asOf).stream()
                 .map(row -> new SalesDayResponse.PaymentMethod(row.getMethod(), row.getApprovedAmount(), row.getCanceledAmount(),
                         row.getApprovedCount(), row.getCanceledCount())).toList();
         return new SalesDayResponse(date, totals(day.total()),
-                compare(day, period(storeId, date.minusDays(1), date.minusDays(1), received)),
-                compare(day, period(storeId, date.minusWeeks(1), date.minusWeeks(1), received)),
-                hours(storeId, day), received.from(), received.syncedUntil(), received.connections(),
+                compare(day, period(storeId, date.minusDays(1), date.minusDays(1), received, asOf)),
+                compare(day, period(storeId, date.minusWeeks(1), date.minusWeeks(1), received, asOf)),
+                hours(day, hourSums(storeId, day, asOf)), received.from(), received.syncedUntil(), received.connections(),
                 new SalesDayResponse.Payments(!payments.isEmpty(), "STORED_POS_PAYMENT_RECORDS", payments));
     }
 
@@ -292,7 +308,11 @@ public class SalesSummaryService {
     }
 
     private Period period(Long storeId, LocalDate from, LocalDate to, Received received) {
-        Map<LocalDate, Sum> byDate = salesOrderRepository.sumByBusinessDate(storeId, from, to).stream()
+        return period(storeId, from, to, received, clock.instant());
+    }
+
+    private Period period(Long storeId, LocalDate from, LocalDate to, Received received, Instant asOf) {
+        Map<LocalDate, Sum> byDate = salesOrderRepository.sumByBusinessDate(storeId, from, to, asOf).stream()
                 .collect(Collectors.toMap(row -> LocalDate.parse(row.getBucket()), Sum::of));
         List<DayValue> days = new ArrayList<>();
         Sum total = null;
@@ -334,8 +354,12 @@ public class SalesSummaryService {
     }
 
     private Map<Integer, Sum> hourSums(Long storeId, Period period) {
+        return hourSums(storeId, period, clock.instant());
+    }
+
+    private Map<Integer, Sum> hourSums(Long storeId, Period period, Instant asOf) {
         if (period.total() == null) return Map.of();
-        return salesOrderRepository.sumByKoreanHour(storeId, period.from(), period.to()).stream()
+        return salesOrderRepository.sumByKoreanHour(storeId, period.from(), period.to(), asOf).stream()
                 .collect(Collectors.toMap(row -> Integer.parseInt(row.getBucket()), Sum::of));
     }
 

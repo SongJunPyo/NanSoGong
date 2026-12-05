@@ -58,6 +58,7 @@ class RecipeConcurrentSaveTest {
     @AfterEach
     void cleanUp() {
         jdbc.update("DELETE FROM recipe_item WHERE store_id = ?", storeId);
+        jdbc.update("DELETE FROM recipe_version WHERE store_id = ?", storeId);   // menu 를 지우기 전에 (#414 FK)
         jdbc.update("DELETE FROM menu WHERE store_id = ?", storeId);
         jdbc.update("DELETE FROM item WHERE store_id = ?", storeId);
         jdbc.update("DELETE FROM store WHERE store_id = ?", storeId);

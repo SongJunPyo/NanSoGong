@@ -12,11 +12,11 @@ import { GOALS, MAX_EXCLUDED_HOURS, formFromSettings, needsGoalAgain, settingsFr
 const cx = (...a) => a.filter(Boolean).join(' ')
 const INPUT = 'h-[52px] w-full min-w-0 rounded-input bg-surface-muted px-4 text-body font-medium text-ink outline-none focus:ring-2 focus:ring-woori-blue'
 
-/** 54 프로모션 운영 설정 (UF-07 1) — 프로모션 화면(14-0)의 [프로모션 운영 설정]으로 열고, 저장하면 들어온 화면으로 돌아간다 */
+/** 54 쿠폰 운영 설정 (UF-07 1) — 쿠폰 화면(14-0)의 [쿠폰 운영 설정]으로 열고, 저장하면 들어온 화면으로 돌아간다 */
 export default function PromotionSettingsPage() {
   const { memberId, sessionEpoch, storeId } = useCouponReadScope()
   return (
-    <Screen title="프로모션 운영 설정">
+    <Screen title="쿠폰 운영 설정">
       {!memberId || !storeId ? <Card><P>로그인하고 매장을 선택하면 설정할 수 있어요.</P><Link to="/" className="font-bold text-woori-deep underline">홈으로</Link></Card>
         : <PromotionSettings key={`${memberId}:${sessionEpoch}:${storeId}`} />}
     </Screen>
@@ -57,8 +57,8 @@ function SettingsForm({ settings }) {
     if (result.errors) { setErrors(result.errors); return }
     save.mutate(result.settings, {
       onSuccess: () => {
-        toast('프로모션 운영 설정을 저장했어요')
-        // 주소로 바로 들어와 돌아갈 화면이 없으면 프로모션 화면으로
+        toast('쿠폰 운영 설정을 저장했어요')
+        // 주소로 바로 들어와 돌아갈 화면이 없으면 쿠폰 화면으로
         if (location.key === 'default') navigate('/promotions', { replace: true })
         else navigate(-1)
       },
@@ -67,7 +67,7 @@ function SettingsForm({ settings }) {
 
   return (
     <>
-      <Eyebrow>AI가 프로모션을 추천할 때 지켜요</Eyebrow>
+      <Eyebrow>AI가 쿠폰을 추천할 때 지켜요</Eyebrow>
       {!settings.configured && <P tone="mute" small>아직 저장한 설정이 없어요. 목표와 월 예산을 정해야 AI가 쿠폰을 추천할 수 있어요.</P>}
       {needsGoalAgain(settings) && (
         <Card tone="amber"><P tone="ink" small>저장된 목표를 지금은 쓸 수 없어요 (목표 종류가 바뀌었어요). 목표를 다시 골라 주세요.</P></Card>

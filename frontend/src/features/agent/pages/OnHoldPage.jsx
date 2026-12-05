@@ -10,7 +10,7 @@ const HOLD = [
     to: '/orders/recommendation',
   },
   {
-    kind: '프로모션',
+    kind: '쿠폰',
     title: '주말 아침 아메리카노',
     sub: '11.17 보류 · 할인 부담 20,000원',
     state: '기간 지남',

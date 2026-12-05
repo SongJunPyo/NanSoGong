@@ -1,12 +1,15 @@
 package com.nansogong.controller;
 
+import com.nansogong.dto.AgentSuggestionResponse;
 import com.nansogong.dto.InventoryStockAdjustmentRequest;
+import com.nansogong.dto.InventoryStockAlertDecisionRequest;
 import com.nansogong.dto.InventoryStockCountRequest;
 import com.nansogong.dto.InventoryStockCountResponse;
 import com.nansogong.dto.InventoryStockResponse;
 import com.nansogong.dto.InventoryStockSummaryResponse;
 import com.nansogong.dto.InventoryTransactionResponse;
 import com.nansogong.model.InventoryStockStatus;
+import com.nansogong.service.InventoryStockAlertService;
 import com.nansogong.service.InventoryStockService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -38,6 +41,17 @@ import java.util.List;
 public class InventoryStockController {
 
     private final InventoryStockService inventoryStockService;
+    private final InventoryStockAlertService inventoryStockAlertService;
+
+    /**
+     * 재고 알림(부족 · 주간 정비) 확인 · 반려 (#404). 결과 알림을 준다. 확인 · 반려한 부족 알림은 부족이 풀리기 전까지 다시 만들지 않는다.
+     * 같은 결정을 다시 보내면 처음 결과. 다른 매장 403, 없는 알림 404, 최신 · 처리 전 알림이 아니면 409, 확인 · 반려가 아니면 400
+     */
+    @PostMapping("/stock-alerts/{suggestionId}/decisions")
+    public AgentSuggestionResponse decideStockAlert(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                                    @PathVariable Long suggestionId, @Valid @RequestBody InventoryStockAlertDecisionRequest request) {
+        return inventoryStockAlertService.decide(Long.valueOf(jwt.getSubject()), storeId, suggestionId, request.decision());
+    }
 
     /**
      * 재고 현황 목록 (이름 순). ?name=우 (부분 검색) · ?active=true (사용 중만) · ?status=SHORTAGE&status=CHECK_NEEDED (상태별).

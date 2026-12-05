@@ -1,6 +1,7 @@
 package com.nansogong.service;
 
 import com.nansogong.dto.PosOrder;
+import com.nansogong.dto.PosPayment;
 import com.nansogong.dto.ResolvedMenu;
 import com.nansogong.dto.SalesCanceledItem;
 import com.nansogong.dto.SalesDeductTarget;
@@ -12,6 +13,7 @@ import com.nansogong.model.SalesOrderItem;
 import com.nansogong.model.SalesOrderItemOption;
 import com.nansogong.repository.SalesOrderItemRepository;
 import com.nansogong.repository.SalesOrderRepository;
+import com.nansogong.repository.SalesPaymentRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
@@ -41,6 +43,7 @@ public class SalesService {
 
     private final SalesOrderRepository salesOrderRepository;
     private final SalesOrderItemRepository salesOrderItemRepository;
+    private final SalesPaymentRepository salesPaymentRepository;
     private final MenuService menuService;
     private final IntegrationService integrationService;
     private final PosMenuMappingService posMenuMappingService;   // 연결 행이 없는 POS 코드를 미연결로 추가 (연동 쪽 계약)
@@ -48,15 +51,29 @@ public class SalesService {
     private final TransactionTemplate perOrderTx;
 
     public SalesService(SalesOrderRepository salesOrderRepository, SalesOrderItemRepository salesOrderItemRepository,
+                        SalesPaymentRepository salesPaymentRepository,
                         MenuService menuService, IntegrationService integrationService,
                         PosMenuMappingService posMenuMappingService, PlatformTransactionManager transactionManager) {
         this.salesOrderRepository = salesOrderRepository;
         this.salesOrderItemRepository = salesOrderItemRepository;
+        this.salesPaymentRepository = salesPaymentRepository;
         this.menuService = menuService;
         this.integrationService = integrationService;
         this.posMenuMappingService = posMenuMappingService;
         this.perOrderTx = new TransactionTemplate(transactionManager);
         this.perOrderTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    /** 이 연동이 받은 주문 중 결제 기록을 다시 확인할 주문 ID. 연동 서비스의 내부 수집용이다. */
+    @Transactional(readOnly = true)
+    public List<String> ordersNeedingPayments(Long integrationId, List<String> externalOrderIds) {
+        return salesPaymentRepository.ordersNeedingPayments(integrationId, externalOrderIds);
+    }
+
+    /** 저장된 주문에만 결제 기록을 반영한다. 결제 웹훅이 주문보다 먼저 오면 건너뛴다. */
+    public void savePayment(Long integrationId, PosPayment payment) {
+        salesPaymentRepository.findOrder(integrationId, payment.externalOrderId())
+                .ifPresent(order -> salesPaymentRepository.upsert(order, payment));
     }
 
     /**
@@ -119,6 +136,9 @@ public class SalesService {
     public SalesDeductTarget getItemForDeduct(Long salesOrderItemId) {
         SalesOrder order = lockOrderOf(salesOrderItemId);
         SalesOrderItem item = findItem(salesOrderItemId);   // 잠금을 잡은 뒤라 커밋된 최신 값
+        if (SalesOrderItem.DEMO_SALES_ONLY.equals(item.getProcessingError())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "매출 시연 전용 자료는 재고에 반영하지 않습니다");
+        }
         return SalesDeductTarget.of(item, order);
     }
 
@@ -201,7 +221,8 @@ public class SalesService {
      * 같은 주문을 다시 받았을 때 (이슈 #54 합의 6). 행을 새로 만들거나 고쳐 쓰지 않고 취소 수량만 늘린다.
      *
      * - POS 수정 시각이 저장된 것보다 오래됐거나 같으면 아무것도 하지 않는다
-     * - 받은 줄을 같은 줄 기준(메뉴 · 단가 · 옵션 조합)으로 저장된 항목에 맞춘다. 줄 순서는 따지지 않는다
+     * - 받은 줄을 같은 줄 기준(메뉴 · 단가 · 옵션 조합 · 줄 유형)으로 저장된 항목에 맞춘다. 줄 순서는 따지지 않는다.
+     *   줄 유형 없이 저장된 항목(줄 유형 칸이 생기기 전 판매)은 유형을 빼고 맞춘다
      * - 취소 수량이 늘어난 줄만 반영한다. 같거나 줄어든 값은 무시한다 (같은 취소가 두 번 와도 한 번만 반영)
      * - 저장된 항목과 맞지 않는 줄(메뉴 · 수량이 바뀜)은 반영하지 않고 로그만 남긴다 (기존 행을 고치지 않는다)
      * - 하나라도 늘었으면 주문의 상태 · 취소 시각 · POS 수정 시각을 새 값으로 바꾼다
@@ -217,7 +238,8 @@ public class SalesService {
 
         boolean changed = false;
         for (PosOrder.Line line : order.mergedItems()) {
-            SalesOrderItem item = stored.get(PosOrder.LineKey.of(line));
+            PosOrder.LineKey key = PosOrder.LineKey.of(line);
+            SalesOrderItem item = stored.getOrDefault(key, stored.get(key.withoutOrderType()));
             if (item == null || item.getQuantity() != line.quantity()) {
                 log.warn("재수신 주문의 줄이 저장된 항목과 맞지 않아 반영하지 않음: salesOrderId={}, posMenuCode={}",
                         existing.getId(), line.posMenuCode());
@@ -240,7 +262,7 @@ public class SalesService {
         List<PosOrder.Option> options = item.getOptions().stream()
                 .map(o -> new PosOrder.Option(o.code(), o.name(), o.qty(), o.price()))
                 .toList();
-        return PosOrder.LineKey.of(item.getPosMenuCode(), item.getUnitPrice(), options);
+        return PosOrder.LineKey.of(item.getPosMenuCode(), item.getUnitPrice(), options, item.getOrderType());
     }
 
     /**
@@ -262,7 +284,8 @@ public class SalesService {
                 .map(o -> new SalesOrderItemOption(o.code(), o.name(), o.qty(), o.price(), optionMenuIds.get(o.code())))
                 .toList();
         return SalesOrderItem.create(storeId, salesOrderId, lineNo, line.posMenuCode(), resolved.menuId(),
-                line.menuName(), line.quantity(), line.canceledQuantity(), line.unitPrice(), line.discountAmount(), options);
+                line.menuName(), line.quantity(), line.canceledQuantity(), line.unitPrice(), line.discountAmount(), options,
+                line.orderType());
     }
 
     /** resolve 결과가 UNMAPPED 인 메뉴 · 옵션만 연결 행을 추가한다 (이미 있으면 그대로). resolve 는 넘긴 옵션 코드 순서로 돌려준다 */

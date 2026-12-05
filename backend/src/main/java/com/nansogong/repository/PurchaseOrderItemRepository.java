@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
@@ -14,6 +15,10 @@ public interface PurchaseOrderItemRepository extends JpaRepository<PurchaseOrder
 
     /** 발주의 줄 전체 (번호 순) */
     List<PurchaseOrderItem> findByPurchaseOrderIdOrderById(Long purchaseOrderId);
+
+    /** 매장 발주 줄 전체의 마지막 변경 시각. 줄이 없으면 null */
+    @Query("select max(i.updatedAt) from PurchaseOrderItem i where i.storeId = :storeId")
+    Instant findLastChangedAt(@Param("storeId") Long storeId);
 
     /**
      * 품목별 입고 예정 (관리 단위): 열린 발주 줄의 (주문 − 도착 합) × units_per_order 를 더한다.

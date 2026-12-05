@@ -2,6 +2,7 @@ package com.nansogong.service;
 
 import com.nansogong.dto.IntegrationConnectionResponse;
 import com.nansogong.dto.PosIntegrationRef;
+import com.nansogong.dto.PosOrder;
 import com.nansogong.model.IntegrationStatus;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -11,6 +12,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -36,6 +38,7 @@ public class PosSalesSyncService {
     private final IntegrationService integrations;
     private final PosOrderClient orders;
     private final SalesService sales;
+    private final PosPaymentSyncService payments;
 
     public void syncAll() {
         for (PosIntegrationRef ref : integrations.getPosIntegrationsToSync()) {
@@ -62,6 +65,7 @@ public class PosSalesSyncService {
         Set<String> seen = new HashSet<>();
         int failed = 0;
         int skipped = 0;
+        PosPaymentSyncService.SyncAttempt paymentAttempt = new PosPaymentSyncService.SyncAttempt();
         for (int page = 0; page < MAX_PAGES; page++) {
             if (page > 0 && !merchantId.equals(collectableMerchantId(storeId, integrationId))) {
                 throw new IllegalStateException("수집 중 POS 연동이 바뀌었습니다");
@@ -70,6 +74,9 @@ public class PosSalesSyncService {
             skipped += batch.invalidOrderIds().size();
             if (!batch.orders().isEmpty()) {
                 failed += sales.saveOrders(storeId, integrationId, batch.orders()).failedOrderIds().size();
+                // 결제 기록 (#449). 실패해도 완료일은 막지 않는다. 완료 주문은 다음 수집에서 다시 확인한다.
+                payments.syncForOrders(integrationId, merchantId,
+                        batch.orders().stream().map(PosOrder::externalOrderId).toList(), paymentAttempt);
             }
             String next = batch.nextCursor();
             if (next == null) {
@@ -87,6 +94,22 @@ public class PosSalesSyncService {
             cursor = next;
         }
         throw new IllegalStateException("토스 주문 페이지 한도를 넘었습니다");
+    }
+
+    /**
+     * 주문 완료 · 취소 웹훅의 주문 하나를 판매로 저장한다 (#353). 매일 수집과 같은 저장이라 같은 주문을 다시 받아도 중복되지 않는다.
+     * 수집 완료일은 바꾸지 않는다 (매일 수집이 그대로 채운다). 진행 중인 주문이면 저장하지 않는다.
+     *
+     * @throws IllegalStateException 조회 · 저장 실패 (웹훅이 실패로 답해 토스가 다시 보낸다)
+     */
+    public void syncOrder(Long storeId, Long integrationId, String orderId) {
+        String merchantId = collectableMerchantId(storeId, integrationId);
+        orders.fetchOne(merchantId, orderId).ifPresent(order -> {
+            if (!sales.saveOrders(storeId, integrationId, List.of(order)).failedOrderIds().isEmpty()) {
+                throw new IllegalStateException("토스 주문을 판매로 저장하지 못했습니다");
+            }
+            payments.syncForOrders(integrationId, merchantId, List.of(orderId));   // 결제 기록 (#449). 실패해도 웹훅은 성공
+        });
     }
 
     /** 해제하지 않은 POS 연동의 토스 매장 ID. 해제했거나 매장 ID 가 없으면 실패한다 */
