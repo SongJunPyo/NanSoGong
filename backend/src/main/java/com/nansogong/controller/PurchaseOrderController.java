@@ -8,7 +8,6 @@ import com.nansogong.dto.PurchaseOrderResponse;
 import com.nansogong.dto.PurchaseOrderSendResolveRequest;
 import com.nansogong.dto.PurchaseOrderSendResponse;
 import com.nansogong.dto.PurchaseOrderSummaryResponse;
-import com.nansogong.dto.PurchaseQueueResponse;
 import com.nansogong.dto.PurchaseReceiptRequest;
 import com.nansogong.dto.PurchaseReceiptResponse;
 import com.nansogong.model.PurchaseOrderStatus;
@@ -37,7 +36,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
-/** 발주 · 입고: 직접 발주 등록 · 목록 · 상세 · 입고 확정 (UF-13 직접 주문 등록, UF-14 1 ~ 3) · 발주 필요 목록 (UF-12 1단계) · 줄 잔량 닫기 · 발주 취소 (#244) · 승인 발주 보내기 상태 · 다시 보내기 · 결과 정하기 (#408) · 쇼핑몰 주문 대기 · 품목 빼기 (#464) */
+/** 발주 · 입고: 직접 발주 등록 · 목록 · 상세 · 입고 확정 (UF-13 직접 주문 등록, UF-14 1 ~ 3) · 발주 필요 목록 (UF-12 1단계) · 줄 잔량 닫기 · 발주 취소 (#244) · 승인 발주 보내기 상태 · 다시 보내기 · 결과 정하기 (#408) */
 @RestController
 @RequestMapping("/api/stores/{storeId}/purchase-orders")
 @RequiredArgsConstructor
@@ -75,25 +74,6 @@ public class PurchaseOrderController {
     @GetMapping("/needs")
     public List<PurchaseNeedResponse> needs(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
         return purchaseNeedService.getNeeds(memberId(jwt), storeId);
-    }
-
-    /**
-     * 쇼핑몰 주문 대기 목록 (#464): 쇼핑몰별로 승인한 품목 · 금액(상품 금액 · 배송비 합 · 금액 상한). 빼지 않은 줄만. 없으면 빈 목록.
-     * [주문서 만들기]를 누르기 전까지 여기에 모인다
-     */
-    @GetMapping("/queues")
-    public List<PurchaseQueueResponse> queues(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
-        return purchaseOrderService.getQueues(memberId(jwt), storeId);
-    }
-
-    /**
-     * 주문 대기에서 품목 빼기 (#464): [주문서 만들기] 전에만. 뺀 품목은 입고 예정에서 빠지고 금액을 다시 계산한다. 마지막 품목을 빼면 발주가 취소된다.
-     * 이미 뺀 품목이면 그대로 200. 주문 대기가 아닌 발주 · 끝난 품목은 409
-     */
-    @PostMapping("/{purchaseOrderId}/lines/{lineId}/removal")
-    public PurchaseOrderResponse removeQueueLine(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
-                                                 @PathVariable Long purchaseOrderId, @PathVariable Long lineId) {
-        return purchaseOrderService.removeQueueLine(memberId(jwt), storeId, purchaseOrderId, lineId);
     }
 
     /** 발주 상세: 줄마다 주문 · 도착 · 정상 · 남은 수량 */

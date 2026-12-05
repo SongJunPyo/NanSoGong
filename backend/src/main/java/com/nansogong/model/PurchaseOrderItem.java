@@ -85,13 +85,6 @@ public class PurchaseOrderItem {
     @Column(length = 255)
     private String closeReason;
 
-    /** 이 줄을 승인한 결정 (쇼핑몰 주문 대기 줄, #464). 승인 하나에 줄 하나. 그 밖의 줄은 null */
-    private Long approvalId;
-
-    /** 이 줄의 후보를 따로 샀을 때의 배송비 (쇼핑몰 주문 대기 줄, 금액 상한 계산용). 그 밖의 줄은 null */
-    @Column(precision = 19, scale = 2)
-    private BigDecimal shippingFee;
-
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -115,17 +108,6 @@ public class PurchaseOrderItem {
         line.productRef = productRef;
         line.purchaseUnit = purchaseUnit.strip();
         line.lineStatus = PurchaseOrderLineStatus.ORDERED;
-        return line;
-    }
-
-    /** 쇼핑몰 주문 대기의 줄 (#464): 승인 발주 줄 + 이 줄을 승인한 결정 · 후보 단독 배송비 */
-    public static PurchaseOrderItem queued(Long storeId, Long purchaseOrderId, Long itemId, BigDecimal quantity,
-                                           BigDecimal unitsPerOrder, BigDecimal unitPrice, String productName, String productRef,
-                                           String optionId, String purchaseUnit, Long approvalId, BigDecimal shippingFee) {
-        PurchaseOrderItem line = approved(storeId, purchaseOrderId, itemId, quantity, unitsPerOrder, unitPrice, productName,
-                productRef, optionId, purchaseUnit);
-        line.approvalId = approvalId;
-        line.shippingFee = shippingFee;
         return line;
     }
 

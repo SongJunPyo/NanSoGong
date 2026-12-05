@@ -640,14 +640,10 @@ COMMENT ON COLUMN purchase_order.paid_at IS '실제 결제 완료 시각. 확인
 COMMENT ON COLUMN purchase_order.ordered_at IS '외부 요청 또는 직접 주문 시각. READY_TO_SEND이면 NULL';
 COMMENT ON COLUMN purchase_order.expected_arrival IS '도착 예정일';
 COMMENT ON COLUMN purchase_order.external_order_ref IS '공급처 주문번호 (외부 주문번호). 발급됐다고 결제 완료는 아님';
-COMMENT ON COLUMN purchase_order.approval_id IS '발주에 사용한 승인 (승인 하나 = 발주 하나). 쇼핑몰 주문 대기는 NULL (승인은 줄마다 purchase_order_item.approval_id), 승인 없이 이미 주문한 내용을 등록한 경우도 NULL';
+COMMENT ON COLUMN purchase_order.approval_id IS '발주에 사용한 승인. 승인 없이 이미 주문한 내용을 등록한 경우만 NULL';
 COMMENT ON COLUMN purchase_order.workflow_key IS '한 발주 업무의 식별자. 재승인·재시도에도 유지';
 COMMENT ON COLUMN purchase_order.created_at IS '생성 시각';
 COMMENT ON COLUMN purchase_order.updated_at IS '수정 시각 (앱에서 갱신)';
-
--- 쇼핑몰마다 열린 주문 대기는 하나 (#464)
-CREATE UNIQUE INDEX uq_purchase_order_open_queue ON purchase_order (store_id, supplier_id)
-    WHERE order_method = 'BROWSER' AND status = 'READY_TO_SEND' AND approval_id IS NULL;
 
 -- ----------------------------------------------------------------------
 -- purchase_order_item: 발주 품목
@@ -669,12 +665,8 @@ CREATE TABLE purchase_order_item (
   closed_at               TIMESTAMPTZ,
   close_reason            VARCHAR(255),
   created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
-  approval_id             BIGINT REFERENCES approval (approval_id),
-  shipping_fee            DECIMAL(19,2) CHECK (shipping_fee >= 0)
+  updated_at              TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-
-CREATE UNIQUE INDEX uq_purchase_order_item_approval ON purchase_order_item (approval_id) WHERE approval_id IS NOT NULL;
 
 COMMENT ON TABLE purchase_order_item IS '발주 품목';
 COMMENT ON COLUMN purchase_order_item.purchase_order_item_id IS '발주 품목 ID';
@@ -693,8 +685,6 @@ COMMENT ON COLUMN purchase_order_item.closed_at IS '거절·잔량종료 처리 
 COMMENT ON COLUMN purchase_order_item.close_reason IS '거절·잔량종료 사유. 예: 공급처 품절, 미배송 확정';
 COMMENT ON COLUMN purchase_order_item.created_at IS '생성 시각';
 COMMENT ON COLUMN purchase_order_item.updated_at IS '수정 시각 (앱에서 갱신)';
-COMMENT ON COLUMN purchase_order_item.approval_id IS '이 줄을 승인한 결정 (쇼핑몰 주문 대기 줄). 승인 하나에 줄 하나. 그 밖의 줄은 NULL';
-COMMENT ON COLUMN purchase_order_item.shipping_fee IS '이 줄의 후보를 따로 샀을 때의 배송비 (쇼핑몰 주문 대기 줄, 금액 상한 계산용). 그 밖의 줄은 NULL';
 
 -- ----------------------------------------------------------------------
 -- receipt_item: 입고 확인 (도착분을 정상·파손·오배송으로 구분)

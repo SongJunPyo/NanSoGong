@@ -75,13 +75,10 @@ public class PurchaseOrder {
     @Column(length = 100)
     private String externalOrderRef;
 
-    /** 승인 발주의 승인 (approval). 직접 발주 · 쇼핑몰 주문 대기(승인은 줄마다, #464)는 null */
+    /** 승인 발주의 승인 (approval). 직접 발주는 null */
     private Long approvalId;
 
-    /**
-     * 한 발주 업무의 식별자 (전역 UNIQUE). 직접 발주는 MANUAL:{storeId}:{Idempotency-Key}, 승인 발주는 제안의 업무 키 (승인 하나에 발주 하나),
-     * 쇼핑몰 주문 대기는 purchase:queue:store:{매장}:supplier:{거래처}:{만든 시각 ms}
-     */
+    /** 한 발주 업무의 식별자 (전역 UNIQUE). 직접 발주는 MANUAL:{storeId}:{Idempotency-Key}, 승인 발주는 제안의 업무 키 (승인 하나에 발주 하나) */
     @Column(nullable = false, length = 64)
     private String workflowKey;
 
@@ -131,37 +128,6 @@ public class PurchaseOrder {
         order.expectedArrival = expectedArrival;
         order.workflowKey = workflowKey;
         return order;
-    }
-
-    /**
-     * 쇼핑몰 주문 대기 (#464 · #457 결정 6): 그 쇼핑몰 거래처의 승인한 품목을 줄로 모으는 보내기 전 발주. READY_TO_SEND · 결제 PENDING · approval_id 없음.
-     * 금액 · 도착 예정일은 줄을 더하거나 뺄 때 {@link #changeAmounts} 로 다시 정한다. 처음에는 0
-     */
-    public static PurchaseOrder queue(Long storeId, Long supplierId, String workflowKey) {
-        PurchaseOrder order = new PurchaseOrder();
-        order.storeId = storeId;
-        order.supplierId = supplierId;
-        order.orderMethod = PurchaseOrderChannel.BROWSER;
-        order.status = PurchaseOrderStatus.READY_TO_SEND;
-        order.subtotal = BigDecimal.ZERO;
-        order.shippingFee = BigDecimal.ZERO;
-        order.totalAmount = BigDecimal.ZERO;
-        order.paymentStatus = PurchasePaymentStatus.PENDING;
-        order.workflowKey = workflowKey;
-        return order;
-    }
-
-    /** 쇼핑몰 주문 대기인지 (보내기 전 · 승인이 줄마다 있는 BROWSER 발주) */
-    public boolean isQueue() {
-        return orderMethod == PurchaseOrderChannel.BROWSER && status == PurchaseOrderStatus.READY_TO_SEND && approvalId == null;
-    }
-
-    /** 주문 대기의 금액 · 도착 예정일을 남은 줄로 다시 정한다 (총액 = 상품 금액 + 배송비) */
-    public void changeAmounts(BigDecimal subtotal, BigDecimal shippingFee, LocalDate expectedArrival) {
-        this.subtotal = subtotal;
-        this.shippingFee = shippingFee;
-        this.totalAmount = subtotal.add(shippingFee);
-        this.expectedArrival = expectedArrival;
     }
 
     /**

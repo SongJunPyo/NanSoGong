@@ -152,15 +152,14 @@ class PurchaseOrderSendFlowTest {
     }
 
     @Test
-    void 쇼핑몰_발주는_승인하면_주문_대기에_모이고_보내기_실행_요청이_없다() throws Exception {
+    void 쇼핑몰_발주는_승인해도_이_작업이_보내지_않는다() throws Exception {
         Long coupangId = purchaseSupplierRepository.saveAndFlush(PurchaseSupplier.register(storeId, "쿠팡", PurchaseOrderChannel.BROWSER, null, 1)).getId();
         long orderId = approve(suggestion(coupangId, workflowKey()));
 
         sendService.runOnce(Instant.now());
 
-        // 쇼핑몰은 주문 대기에서 [주문서 만들기](#408)로 보낸다 (#464)
         assertThat(posts()).isZero();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM execution WHERE purchase_order_id = ?", Integer.class, orderId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT exec_status FROM execution WHERE purchase_order_id = ?", String.class, orderId)).isEqualTo("PENDING");
         assertThat(jdbc.queryForObject("SELECT status FROM purchase_order WHERE purchase_order_id = ?", String.class, orderId)).isEqualTo("READY_TO_SEND");
     }
 
