@@ -2,6 +2,7 @@ package com.nansogong.service;
 
 import com.nansogong.dto.IntegrationConnectionResponse;
 import com.nansogong.dto.PosIntegrationRef;
+import com.nansogong.dto.PosOrder;
 import com.nansogong.model.IntegrationStatus;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -37,6 +38,7 @@ public class PosSalesSyncService {
     private final IntegrationService integrations;
     private final PosOrderClient orders;
     private final SalesService sales;
+    private final PosPaymentSyncService payments;
 
     public void syncAll() {
         for (PosIntegrationRef ref : integrations.getPosIntegrationsToSync()) {
@@ -71,6 +73,9 @@ public class PosSalesSyncService {
             skipped += batch.invalidOrderIds().size();
             if (!batch.orders().isEmpty()) {
                 failed += sales.saveOrders(storeId, integrationId, batch.orders()).failedOrderIds().size();
+                // 결제 기록 (#449). 실패해도 완료일은 막지 않는다: 최근 7일을 다시 읽을 때 기록 없는 주문만 다시 묻는다
+                payments.syncForOrders(integrationId, merchantId,
+                        batch.orders().stream().map(PosOrder::externalOrderId).toList());
             }
             String next = batch.nextCursor();
             if (next == null) {
@@ -102,6 +107,7 @@ public class PosSalesSyncService {
             if (!sales.saveOrders(storeId, integrationId, List.of(order)).failedOrderIds().isEmpty()) {
                 throw new IllegalStateException("토스 주문을 판매로 저장하지 못했습니다");
             }
+            payments.syncForOrders(integrationId, merchantId, List.of(orderId));   // 결제 기록 (#449). 실패해도 웹훅은 성공
         });
     }
 

@@ -31,7 +31,11 @@ import com.nansogong.repository.StoreRepository;
 import com.nansogong.service.InventoryDeductJob;
 import com.nansogong.service.InventoryDeductService;
 import com.nansogong.service.InventoryStockService;
+import com.nansogong.dto.PosPayment;
 import com.nansogong.service.PosOrderClient;
+import com.nansogong.service.PosPaymentClient;
+import com.nansogong.service.PosPaymentSyncService;
+import tools.jackson.databind.json.JsonMapper;
 import com.nansogong.service.SalesService;
 import com.nansogong.service.PosSalesSyncService;
 import org.junit.jupiter.api.Test;
@@ -80,6 +84,9 @@ class PosSalesSyncFlowTest {
     @Autowired RecipeItemRepository recipeItems;
     @Autowired PosMenuMappingRepository mappings;
     @MockitoBean PosOrderClient orders;
+    @MockitoBean PosPaymentClient paymentClient;
+    @Autowired PosPaymentSyncService paymentSync;
+    @Autowired JsonMapper json;
 
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
@@ -234,6 +241,39 @@ class PosSalesSyncFlowTest {
 
         assertThat(sales.findAll()).filteredOn(o -> o.getIntegrationId().equals(integration.getId())).hasSize(1);
         assertThat(integrations.findById(integration.getId()).orElseThrow().salesCompleteThrough()).isEmpty();
+    }
+
+    @Test
+    void 저장한_주문의_결제를_받아_두고_다시_읽을_때는_결제_기록이_있는_주문을_다시_묻지_않는다() {
+        Long storeId = store();
+        Integration integration = integrations.save(Integration.connect(storeId, IntegrationProvider.TOSS_PLACE, "49", "test/ref"));
+        String orderId = "O-" + UUID.randomUUID();
+        when(orders.fetch(eq("49"), any(), any(), eq(null)))
+                .thenReturn(new PosOrderClient.Page(List.of(order(orderId)), List.of(), null));
+        when(paymentClient.fetchByOrder("49", orderId)).thenReturn(List.of(new PosPayment("P-" + orderId, orderId, "CARD",
+                "신한카드", new BigDecimal("4500"), Instant.now().minusSeconds(3000), "APPROVED", null)));
+
+        sync.sync(storeId, integration.getId());
+        clearCompleteThrough(integration.getId());
+        sync.sync(storeId, integration.getId());
+
+        verify(paymentClient, times(1)).fetchByOrder("49", orderId);
+        Map<String, Object> saved = jdbc.queryForMap(
+                "SELECT method, card_company, amount, status FROM sales_payment WHERE store_id = ? AND external_payment_id = ?",
+                storeId, "P-" + orderId);
+        assertThat(saved).containsEntry("method", "CARD").containsEntry("card_company", "신한카드").containsEntry("status", "APPROVED");
+        assertThat((BigDecimal) saved.get("amount")).isEqualByComparingTo("4500");
+
+        // 결제 취소 웹훅: 같은 행을 취소로 바꾼다. 토스 결제 시각에 시간대가 없으면 한국 시간으로 읽는다
+        paymentSync.saveFromEvent(integration.getId(), json.readTree(("{\"id\":\"P-%s\",\"orderId\":\"%s\",\"state\":\"CANCELLED\","
+                + "\"sourceType\":\"CARD\",\"amount\":4500,\"approvedAt\":\"2026-12-05T10:00:00\","
+                + "\"cancelledAt\":\"2026-12-05T11:00:00\"}").formatted(orderId, orderId)));
+
+        Map<String, Object> canceled = jdbc.queryForMap(
+                "SELECT status, canceled_at FROM sales_payment WHERE store_id = ? AND external_payment_id = ?",
+                storeId, "P-" + orderId);
+        assertThat(canceled).containsEntry("status", "CANCELED");
+        assertThat(((java.sql.Timestamp) canceled.get("canceled_at")).toInstant()).isEqualTo(Instant.parse("2026-12-05T02:00:00Z"));
     }
 
     private Long store() {
