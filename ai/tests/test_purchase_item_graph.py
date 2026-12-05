@@ -1,0 +1,272 @@
+"""품목 단위 발주 제안 그래프 (#460): 지정 상품 확인 → 쇼핑몰마다 대안 찾기 → 총비용 순 후보 2개 → 검증 → 저장.
+
+가짜 Spring · 가짜 선택기만 쓴다 (실제 모델 · 쇼핑몰 · Spring 호출 없음).
+"""
+
+from langgraph.checkpoint.memory import MemorySaver
+
+from app.graphs.purchase_item import GRAPH_VERSION, MAX_PARTNER_MALLS, build_item_purchase_graph
+from app.models.purchase_item import ItemPurchasePayload
+from tests.purchase_item_fakes import (
+    CONTEXT,
+    CONTEXT_JSON,
+    KEYWORD,
+    OUT_OF_STOCK,
+    START_INPUT,
+    FakeItemSpring,
+    FakePicker,
+    context,
+    failed,
+    load,
+    lookup,
+    run,
+    search,
+    search_failed,
+    summary,
+)
+
+COFFEE = lookup("P-1001")                                # 지정 상품: 23,000 × 10 + 배송비 3,000 = 233,000 (12-01 도착)
+SAME_MALL = lookup("P-2001", name="브라질 산토스 원두 1kg", sellerName="라마바 로스터리", price=24500, shippingFee=2500,
+                   expectedDeliveryDate="2026-12-04")      # 247,500
+SAME_MALL_2 = lookup("P-2003", name="산토스 원두 1kg 실속", price=25000, shippingFee=0)    # 250,000
+PARTNER = lookup("B-3101", name="산토스 원두 1kg", sellerName="차카타 커피", price=23800, shippingFee=3000,
+                 expectedDeliveryDate="2026-12-05")        # 241,000 (가장 쌈)
+
+
+def out_of_stock_spring(**changes) -> FakeItemSpring:
+    """지정 상품 품절. 주 거래처에 대안 2개 · 제휴몰(mall-b)에 대안 1개."""
+    return FakeItemSpring(
+        products={
+            "main": {"P-1001": lookup("P-1001", **OUT_OF_STOCK), "P-2001": SAME_MALL, "P-2003": SAME_MALL_2},
+            "mall-b": {"B-3101": PARTNER},
+        },
+        searches={
+            "main": {KEYWORD: search(KEYWORD, summary("P-1001"), summary("P-2001"), summary("P-2003"))},
+            "mall-b": {KEYWORD: search(KEYWORD, summary("B-3101"))},
+        },
+        **changes,
+    )
+
+
+def saved_payload(spring: FakeItemSpring) -> ItemPurchasePayload:
+    [saved] = spring.saved
+    return ItemPurchasePayload.model_validate(saved.payload)
+
+
+# ---------- 지정 상품을 쓸 수 있으면 후보는 그것 하나 ----------
+
+
+def test_usable_designated_product_is_the_only_candidate():
+    spring = FakeItemSpring(products={"main": {"P-1001": COFFEE}})
+
+    state = run(spring)
+
+    assert state["outcome"] == "SAVED" and state["suggestion_id"] == 700
+    assert spring.calls == [("main", "P-1001")]                       # 대안을 찾지 않는다
+    [saved] = spring.saved
+    assert saved.workflow_key == START_INPUT["workflow_key"]
+    assert (saved.title, saved.summary) == ("원두 발주", None)
+    payload = saved_payload(spring)
+    assert payload.designated.model_dump() == {"supplierId": 3, "productRef": "P-1001", "outcome": "OK"}
+    [line] = payload.candidates
+    assert (line.supplier_id, line.mall_key, line.product_ref, line.qty, line.alternative) == (3, None, "P-1001", 10, None)
+    assert (line.line_amount, line.total_amount) == (230000, 233000)
+    assert saved.evidence["need"] == load("suggestion.request.json")["evidence"]["need"]   # 계약 예시와 같은 모양 (수량은 문자열)
+    assert saved.evidence["dropped"] == []
+    assert saved.generation_context["graphVersion"] == GRAPH_VERSION == "purchase-suggest/3"
+    assert saved.generation_context["validations"] == 1
+
+
+# ---------- 대안: 주 거래처 · 제휴몰을 모두 찾고 싼 2개 ----------
+
+
+def test_out_of_stock_searches_every_mall_and_keeps_cheapest_two():
+    spring = out_of_stock_spring()
+    picker = FakePicker([["P-2001", "P-2003"], ["B-3101"]])
+
+    state = run(spring, picker)
+
+    assert state["outcome"] == "SAVED"
+    assert spring.calls == [
+        ("main", "P-1001"),
+        ("main", f"검색:{KEYWORD}"), ("main", "P-2001"), ("main", "P-2003"),
+        ("mall-b", f"검색:{KEYWORD}"), ("mall-b", "B-3101"),
+    ]
+    payload = saved_payload(spring)
+    assert payload.designated.outcome == "OUT_OF_STOCK"
+    assert [(c.mall(), c.product_ref, c.total_amount) for c in payload.candidates] == [
+        (("mall", "mall-b"), "B-3101", 241000),                     # 제휴몰이 더 싸서 추천
+        (("supplier", 3), "P-2001", 247500),
+    ]
+    assert all(c.alternative.model_dump() == {"reason": "OUT_OF_STOCK", "designatedProductRef": "P-1001"}
+               for c in payload.candidates)
+    assert [line["productRef"] for line in state["spares"]] == ["P-2003"]   # 남은 것은 예비
+    assert "품절" in spring.saved[0].summary and "○○컬리" in spring.saved[0].summary
+
+
+def test_designated_product_is_not_shown_again_in_main_mall():
+    spring = out_of_stock_spring()
+    picker = FakePicker([["P-2001"], ["B-3101"]])
+
+    run(spring, picker)
+
+    assert picker.asked == [("원두", ["P-2001", "P-2003"]), ("원두", ["B-3101"])]
+
+
+def test_picker_sees_only_product_numbers_and_names():
+    # 가격 · 판매자는 선택기(LLM)에 보내지 않는다 (판매자는 개인 실명일 수 있다)
+    spring = out_of_stock_spring()
+    picker = FakePicker([["P-2001"], ["B-3101"]])
+
+    run(spring, picker)
+
+    _, shown = picker.received[0]
+    assert all(set(view.model_dump()) == {"productId", "name"} for view in shown)
+
+
+def test_product_not_found_is_a_reason_to_search():
+    spring = out_of_stock_spring()
+    spring._products["main"]["P-1001"] = failed("FAILED", "PRODUCT_NOT_FOUND")
+
+    state = run(spring, FakePicker([["P-2001"], ["B-3101"]]))
+
+    assert state["outcome"] == "SAVED" and saved_payload(spring).designated.outcome == "PRODUCT_NOT_FOUND"
+
+
+def test_no_designated_product_searches_by_keyword():
+    config = {**CONTEXT_JSON["item"]["purchaseConfig"], "productRef": None, "optionId": None}
+    spring = out_of_stock_spring(context=context(item={"purchaseConfig": config}))
+
+    state = run(spring, FakePicker([["P-2001"], ["B-3101"]]))
+
+    assert state["outcome"] == "SAVED"
+    assert spring.calls[0] == ("main", f"검색:{KEYWORD}")             # 조회할 지정 상품이 없다
+    payload = saved_payload(spring)
+    assert payload.designated.model_dump() == {"supplierId": 3, "productRef": None, "outcome": "NO_DESIGNATED_PRODUCT"}
+    assert all(c.alternative.designated_product_ref is None for c in payload.candidates)
+
+
+def test_only_one_usable_alternative_gives_one_candidate():
+    spring = out_of_stock_spring()
+
+    state = run(spring, FakePicker([[], ["B-3101"]]))                 # 주 거래처에서는 고른 것이 없음
+
+    assert state["outcome"] == "SAVED"
+    assert [c.product_ref for c in saved_payload(spring).candidates] == ["B-3101"]
+
+
+def test_registered_partner_mall_is_asked_by_supplier_id():
+    partners = [{"mallKey": "mall-b", "name": "○○컬리", "supplierId": 5}]
+    spring = out_of_stock_spring(context=context(partnerMalls=partners))
+    spring._products[5], spring._searches[5] = spring._products.pop("mall-b"), spring._searches.pop("mall-b")
+
+    run(spring, FakePicker([[], ["B-3101"]]))
+
+    assert (5, f"검색:{KEYWORD}") in spring.calls
+    [line] = saved_payload(spring).candidates
+    assert (line.supplier_id, line.mall_key) == (5, None)
+
+
+def test_partner_malls_are_searched_up_to_the_limit():
+    partners = [{"mallKey": f"mall-{n}", "name": f"몰{n}", "supplierId": None} for n in range(MAX_PARTNER_MALLS + 1)]
+    spring = out_of_stock_spring(context=context(partnerMalls=partners))
+
+    state = run(spring, FakePicker([[]]))                             # 주 거래처에서 고른 것 없음, 제휴몰은 검색 결과 없음
+
+    searched = [mall for mall, call in spring.calls if call.startswith("검색:")]
+    assert searched == ["main", *[f"mall-{n}" for n in range(MAX_PARTNER_MALLS)]]
+    assert state["outcome"] == "NO_PLAN"
+
+
+def test_picker_error_skips_only_that_mall():
+    from app.graphs.purchase import CandidatePickError
+
+    spring = out_of_stock_spring()
+
+    state = run(spring, FakePicker([CandidatePickError("형식 오류"), ["B-3101"]]))
+
+    assert state["outcome"] == "SAVED"
+    assert [c.product_ref for c in saved_payload(spring).candidates] == ["B-3101"]
+
+
+def test_unusable_alternatives_are_skipped():
+    # 필요일(12-05)보다 늦음 · 1g 당 최대 가격(26원) 초과 · 그사이 품절은 후보가 아니다
+    spring = out_of_stock_spring()
+    spring._products["main"]["P-2001"] = lookup("P-2001", expectedDeliveryDate="2026-12-06")
+    spring._products["main"]["P-2003"] = lookup("P-2003", price=27000)
+    spring._products["mall-b"]["B-3101"] = lookup("B-3101", **OUT_OF_STOCK)
+
+    state = run(spring, FakePicker([["P-2001", "P-2003"], ["B-3101"]]))
+
+    assert state["outcome"] == "NO_PLAN"
+    assert spring.validated == [] and spring.saved == []
+
+
+# ---------- 멈춤 · 계획 없음 ----------
+
+
+def test_login_needed_on_designated_stops_without_searching():
+    spring = FakeItemSpring(products={"main": {"P-1001": failed("NEEDS_AUTH", "SESSION_EXPIRED")}})
+
+    state = run(spring)
+
+    assert (state["outcome"], state["stop_reason"]) == ("LOOKUP_STOPPED", "SESSION_EXPIRED")
+    assert spring.calls == [("main", "P-1001")] and spring.saved == []
+
+
+def test_partner_search_error_stops_the_job():
+    spring = out_of_stock_spring()
+    spring._searches["mall-b"][KEYWORD] = search_failed("FAILED", "LOOKUP_ERROR")
+
+    state = run(spring, FakePicker([["P-2001"]]))
+
+    assert (state["outcome"], state["stop_reason"]) == ("LOOKUP_STOPPED", "LOOKUP_ERROR")
+    assert spring.saved == []
+
+
+def test_address_only_designated_product_is_not_replaced_by_search():
+    config = {**CONTEXT_JSON["item"]["purchaseConfig"], "productRef": None, "productUrl": "https://mall-a.example.com/p/1"}
+    spring = FakeItemSpring(context=context(item={"purchaseConfig": config}))
+
+    state = run(spring)
+
+    assert state["outcome"] == "NO_PLAN" and state["designated"]["outcome"] == "DESIGNATED_URL_ONLY"
+    assert spring.calls == []
+
+
+def test_designated_product_with_unknown_unit_is_not_a_reason_to_search():
+    spring = FakeItemSpring(products={"main": {"P-1001": lookup("P-1001", packUnit="box")}})
+
+    state = run(spring)
+
+    assert state["outcome"] == "NO_PLAN" and state["designated"]["outcome"] == "UNIT_UNKNOWN"
+    assert spring.calls == [("main", "P-1001")]
+
+
+def test_failed_validation_is_not_saved():
+    spring = FakeItemSpring(products={"main": {"P-1001": COFFEE}}, validations=[["QTY_MISMATCH"]])
+
+    state = run(spring)
+
+    assert state["outcome"] == "VALIDATION_FAILED" and spring.saved == []
+
+
+def test_whole_plan_issue_is_not_saved():
+    spring = FakeItemSpring(products={"main": {"P-1001": COFFEE}}, validations=[{"issues": ["ITEM_NOT_IN_JOB"]}])
+
+    assert run(spring)["outcome"] == "VALIDATION_FAILED"
+
+
+def test_finished_job_run_again_does_nothing():
+    spring = FakeItemSpring(products={"main": {"P-1001": COFFEE}})
+    graph = build_item_purchase_graph(spring, FakePicker(), checkpointer=MemorySaver())
+    config = {"configurable": {"thread_id": "job-1"}}
+
+    graph.invoke(dict(START_INPUT), config)
+    graph.invoke(dict(START_INPUT), config)
+
+    assert len(spring.saved) == 1 and spring.calls == [("main", "P-1001")]
+
+
+def test_context_example_is_the_fake_default():
+    assert FakeItemSpring().get_item_purchase_context(1) == CONTEXT

@@ -85,7 +85,7 @@ Python 이 떨어진 후보를 다루는 방법:
   - `dropped[]`: 검증에서 떨어져 뺀 후보 `{ supplierId, mallKey, productRef, code }`
   - `validation`: 통과한 마지막 검증 응답
 - `title` · `summary` 길이 한도는 지금과 같다. 제목은 "{품목명} 발주", 요약은 후보 수와 추천 이유를 한 줄로 쓴다.
-- `generationContext.graphVersion` = `purchase-suggest/2`
+- `generationContext.graphVersion` = `purchase-suggest/3` (거래처 단위 그래프가 `/2` 를 쓴다)
 - 후보의 `candidateId` 는 Python 이 보내지 않는다. Spring 이 저장할 때 붙인다.
 
 ## 단골 가게 "대안 탐색"
