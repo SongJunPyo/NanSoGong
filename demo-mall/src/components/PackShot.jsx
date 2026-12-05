@@ -1,3 +1,6 @@
+import HanPackShot from '@/malls/hanbaguni/HanPackShot';
+import { IS_HANBAGUNI } from '@/mall/config';
+
 // 상품 사진 대신 쓰는 포장 일러스트. 종류(kind)별 모양 + 브랜드 색(tone).
 // 실제 쇼핑몰 사진을 가져다 쓰지 않기 위해 직접 그린다.
 
@@ -158,7 +161,9 @@ const SHAPES = {
 };
 
 // bare: 배경 없이 포장만 (배너처럼 색 배경 위에 올릴 때)
+// 한바구니로 빌드하면 한바구니 전용 그림(정면 · 외곽선)을 쓴다
 export default function PackShot({ product, className = '', soldOut = false, bare = false }) {
+  if (IS_HANBAGUNI) return <HanPackShot product={product} className={className} soldOut={soldOut} bare={bare} />;
   const Shape = SHAPES[product.kind] ?? SHAPES.box;
   return (
     <svg
