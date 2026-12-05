@@ -89,6 +89,7 @@ public class InventoryItemNotFoundException extends BusinessException {
 - `GET /api/stores/{storeId}/weather/weekly`는 기존 단일 예보와 별도로 오늘 포함 7일을 반환한다. `{storeId,source,mock,from,to,status,fetchedAt,days,notices}`이며 `days`는 항상 날짜 순 7개다. 날짜 행은 `{date,status,source,regionName,forecast,message}`이고 미제공은 `UNAVAILABLE`·`forecast:null`이다. 전체 상태는 COMPLETE·PARTIAL·UNAVAILABLE이다.
 - `WeatherWeeklyService`는 매장 권한·주소·기존 키 설정을 먼저 확인한다. 받은 단기예보에서 오늘은 현재 이후, 다음 날은 정오와 가까운 실제 시각을 하나 고른다. 남는 날짜는 기존 KMA 클라이언트와 키로 `MidFcstInfoService/getMidLandFcst`를 읽어 보완한다. 기존 단일 예보 API와 응답은 변경하지 않는다.
 - 중기예보는 [기상청 중기육상 API](https://www.data.go.kr/data/15059468/openapi.do)의 주소별 광역 구역과 18시 발표분(제공 지연 30분)을 사용한다. `wfNPm`·`rnStNPm`의 오후 예보를 사용하고 `MID_FORECAST_PM`·광역 지역명을 명시한다. 기온은 제공받지 않아 null이다. 구역을 확정할 수 없는 주소·별도 도서 구역은 추정하지 않는다. 구역·발표분별 캐시는 30분·최대 128개이며 원가·매출·DB 칸을 변경하지 않는다.
+- 강원 영동(`11D20000`)에는 태백시를 포함한다. `kind=MID_FORECAST_PM`의 `forecastAt`은 해당 날짜 오후 구간의 대표 시각인 `12:00+09:00`이며 정오의 시간별 예보를 뜻하지 않는다. 시간별 예보(`kind=FORECAST`)의 실제 예보 시각과 구분해 사용한다. 이 의미는 Swagger 응답 스키마에도 명시한다.
 - 단기·중기 중 하나가 실패해도 확보한 날짜의 예보는 보존하고 notices에 안전한 안내를 넣는다. 키·주소·공급자 오류 원문을 응답하거나 로그에 남기지 않는다. 실제 이용에는 기존 `KMA_SERVICE_KEY`의 중기예보 조회서비스 활용 권한이 추가로 필요하다. 새 환경변수는 없으며 로컬 목업은 mock=true를 유지한다.
 
 ### 메뉴 검색 관심도 조회

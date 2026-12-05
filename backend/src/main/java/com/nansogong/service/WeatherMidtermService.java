@@ -73,6 +73,7 @@ public class WeatherMidtermService {
                     : text.contains("눈") ? "SNOW" : text.contains("소나기") ? "SHOWERS" : text.contains("비") ? "RAIN" : "NONE";
             String sky = text.contains("흐") ? "CLOUDY" : text.contains("구름") ? "PARTLY_CLOUDY" : text.contains("맑") ? "CLEAR" : null;
             if (sky == null) continue;
+            // MID_FORECAST_PM의 12:00은 오후 구간의 대표 시각이며 정오의 시간별 예보가 아니다.
             forecasts.put(date, new Forecast("MID_FORECAST_PM", base.atZone(SEOUL).toOffsetDateTime(),
                     date.atTime(12, 0).atZone(SEOUL).toOffsetDateTime(), data.fetchedAt(), grid.nx(), grid.ny(),
                     null, sky, precipitation, probability, null));

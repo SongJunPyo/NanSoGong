@@ -14,7 +14,7 @@ final class WeatherMidtermRegion {
         if (province.startsWith("서울") || province.startsWith("인천") || province.startsWith("경기")) return new Region("11B00000", "서울·인천·경기");
         if (province.startsWith("강원") && parts.length > 1) {
             String city = parts[1];
-            if (city.matches("(강릉|동해|속초|삼척|고성|양양)(시|군)")) return new Region("11D20000", "강원 영동");
+            if (city.matches("(강릉|동해|태백|속초|삼척|고성|양양)(시|군)")) return new Region("11D20000", "강원 영동");
             if (city.matches("(춘천|원주|홍천|횡성|영월|평창|정선|철원|화천|양구|인제)(시|군)")) return new Region("11D10000", "강원 영서");
             return null;
         }
