@@ -208,6 +208,20 @@ class InventoryPolicyFlowTest {
     }
 
     @Test
+    void 주문_주기를_줄이면_목표가_배송_더하기_주문_주기_일_치가_된다() throws Exception {
+        // 우유를 2일마다 주문: 목표 = (배송 2 + 2)일 치 32,000 + √4 × 2,000 = 36,000 (주문 주기 7일이면 78,000). 검토 기준은 그대로
+        jdbc.update("UPDATE item SET order_cycle_days = 2 WHERE item_id = ?", milk);
+        inventoryPolicyService.refresh(storeId);
+
+        Map<String, Object> milkRow = stocks().get(milk);
+        assertThat(num(milkRow, "targetQty")).isEqualByComparingTo("36000");
+        assertThat(num(milkRow, "reorderPoint")).isEqualByComparingTo("25800");
+        assertThat(map(milkRow, "policy")).containsEntry("reviewDays", 2);
+        assertThat(num(stocks().get(cream), "targetQty")).isNotNull();   // 다른 품목은 기본 7일 그대로
+        assertThat(map(stocks().get(cream), "policy")).containsEntry("reviewDays", 7);
+    }
+
+    @Test
     void 추정_재고가_기준과_같으면_부족이다() throws Exception {
         inventoryPolicyService.refresh(storeId);
         inventoryStockService.recordCount(memberId, storeId, milk,

@@ -271,6 +271,28 @@ class InventoryPolicyCalculatorTest {
     }
 
     @Test
+    void 주문_주기_2일이면_목표는_배송_더하기_2일_치() {
+        // 디저트처럼 2일마다 주문: 목표 = 4일 치 32,000 + √(4 × 2,000²) = 4,000 → 36,000. 검토 기준은 주문 주기와 관계없다
+        Result result = InventoryPolicyCalculator.calculate(usage(LATTE, "200"), Map.of(LATTE, daily(14, "40", "50")), FROM, 2, 2, NOW);
+
+        assertThat(result.targetQty()).isEqualByComparingTo("36000");
+        assertThat(result.reorderPoint()).isEqualByComparingTo("27464.102");
+        assertThat(result.basis()).containsEntry("reviewDays", 2);
+        assertThat((BigDecimal) result.basis().get("expectedUseTargetDays")).isEqualByComparingTo("32000");
+    }
+
+    @Test
+    void 주문_주기는_1일부터_7일까지다() {
+        Map<Long, Map<LocalDate, DailyForecast>> forecasts = Map.of(LATTE, daily(14, "40", "50"));
+        assertThat(InventoryPolicyCalculator.calculate(usage(LATTE, "200"), forecasts, FROM, 2, 1, NOW).targetQty())
+                .isEqualByComparingTo("27464.102");   // 3일 치 24,000 + √3 × 2,000 = 3,464.1016… → 검토 기준(L + 1)과 같은 기간
+        assertThatThrownBy(() -> InventoryPolicyCalculator.calculate(usage(LATTE, "200"), forecasts, FROM, 2, 0, NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> InventoryPolicyCalculator.calculate(usage(LATTE, "200"), forecasts, FROM, 2, 8, NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void 배송_기간이_음수면_잘못_부른_것이다() {
         assertThatThrownBy(() -> latte(daily(14, "40", "50"), -1)).isInstanceOf(IllegalArgumentException.class);
     }

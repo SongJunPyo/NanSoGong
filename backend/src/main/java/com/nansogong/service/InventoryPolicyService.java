@@ -266,7 +266,7 @@ public class InventoryPolicyService {
                     basis.put("filledMenus", expected.filledMenus());
                 }
                 // 목표 확보 수량 · 날별 예상 소모는 부족 기준과 따로 계산한다: 목표를 못 구해도 부족 기준은 정한다
-                Result target = InventoryPolicyCalculator.calculate(usage, forecastsByMenu, from, leadTime, at);
+                Result target = InventoryPolicyCalculator.calculate(usage, forecastsByMenu, from, leadTime, item.getOrderCycleDays(), at);
                 targetQty = target.targetQty();
                 target.basis().forEach((key, value) -> {
                     if (key.equals("reason")) {

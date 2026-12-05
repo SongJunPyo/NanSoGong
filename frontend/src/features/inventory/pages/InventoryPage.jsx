@@ -56,10 +56,17 @@ function reasonText(row) {
 /** 기준 대비 막대를 그릴 수 있는지 (StockLevelBar 와 같은 조건) */
 const hasBar = (row) => Number(row.targetQty) > 0 && row.estimatedQty !== null && row.estimatedQty !== undefined
 
+/** 목표가 며칠 치인지: ' (3일 치)' — 배송 기간 + 주문 주기. 근거에 없으면 빈 글자 */
+const targetDaysText = (row) => {
+  const lead = row.policy?.leadTimeDays
+  const cycle = row.policy?.reviewDays
+  return Number.isInteger(lead) && Number.isInteger(cycle) ? ` (${lead + cycle}일 치)` : ''
+}
+
 /** 웹 표 ⓘ 에 근거와 함께 보여 줄 줄 — 표에서 뺀 이유 · 목표 · 재고 계산 시각 */
 const tipExtra = (row) => [
   { label: '이유', value: reasonText(row) },
-  { label: '목표', value: row.targetQty !== null && row.targetQty !== undefined ? rowThresholdText(row.targetQty, row) : '' },
+  { label: '목표', value: row.targetQty !== null && row.targetQty !== undefined ? `${rowThresholdText(row.targetQty, row)}${targetDaysText(row)}` : '' },
   { label: '재고 계산', value: baseText(row) },
 ]
 

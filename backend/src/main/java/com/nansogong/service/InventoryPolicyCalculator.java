@@ -23,7 +23,7 @@ import java.util.Map;
  *   상한 차이(d)  = Σ 메뉴 (상한 − 예측)(d) × 메뉴 1개 사용량
  *   여유 재고 SS(n) = √Σ 상한 차이² (앞 n일, 날마다 '많이 팔리는 날'이 다 겹치지는 않는다고 본다)
  *   발주 검토 기준 = D(L + E) + SS(L + E)   L = 배송 기간, E = 다음 점검까지 1일
- *   목표 확보 수량 = D(L + R) + SS(L + R)   R = 정기 검토 7일
+ *   목표 확보 수량 = D(L + R) + SS(L + R)   R = 품목 주문 주기 (item.order_cycle_days, 1 ~ 7, 기본 7)
  * </pre>
  * 데이터가 없으면 0으로 계산하지 않고 두 수량을 비운 채 사유를 돌려준다 (domain.md 발주 · 구매 1).
  * 필요한 기간에 예측이 하루도 없는 메뉴(신메뉴 · 예측 부족 등)는 빼고 계산하고 근거 menusWithoutForecast 에 남긴다.
@@ -33,7 +33,7 @@ import java.util.Map;
  */
 public final class InventoryPolicyCalculator {
 
-    /** R: 정기 검토 주기 (일). 목표 확보 수량은 (L + R)일 치 */
+    /** R 의 최댓값 · 기본값: 주문 주기 (일). 목표 확보 수량은 (L + R)일 치. R 은 품목마다 1 ~ 7 (item.order_cycle_days) */
     public static final int REVIEW_DAYS = 7;
     /** E: 다음 점검까지 날 수 (매일 점검 = 1). 발주 검토 기준은 (L + E)일 치 */
     public static final int REORDER_EXTRA_DAYS = 1;
@@ -80,7 +80,7 @@ public final class InventoryPolicyCalculator {
     }
 
     /**
-     * 품목 하나의 운영 기준.
+     * 품목 하나의 운영 기준 (주문 주기 기본 {@link #REVIEW_DAYS}일).
      *
      * @param usageByMenu     이 품목을 쓰는 기본 메뉴 → 메뉴 1개당 사용량 (관리 단위). 0 이하는 안 쓰는 것으로 본다
      * @param forecastsByMenu 메뉴 → 날짜별 예측. 기준일 전 · 필요한 날 뒤의 예측은 쓰지 않는다
@@ -89,8 +89,21 @@ public final class InventoryPolicyCalculator {
      */
     public static Result calculate(Map<Long, BigDecimal> usageByMenu, Map<Long, Map<LocalDate, DailyForecast>> forecastsByMenu,
                                    LocalDate from, Integer leadTimeDays, Instant calculatedAt) {
+        return calculate(usageByMenu, forecastsByMenu, from, leadTimeDays, REVIEW_DAYS, calculatedAt);
+    }
+
+    /**
+     * 품목 하나의 운영 기준 (주문 주기를 정해서).
+     *
+     * @param reviewDays 주문 주기 R (1 ~ {@link #REVIEW_DAYS}). 목표 확보 수량은 (배송 기간 + R)일 치
+     */
+    public static Result calculate(Map<Long, BigDecimal> usageByMenu, Map<Long, Map<LocalDate, DailyForecast>> forecastsByMenu,
+                                   LocalDate from, Integer leadTimeDays, int reviewDays, Instant calculatedAt) {
         if (leadTimeDays != null && leadTimeDays < 0) {
             throw new IllegalArgumentException("배송 기간은 0일 이상이어야 합니다: " + leadTimeDays);
+        }
+        if (reviewDays < 1 || reviewDays > REVIEW_DAYS) {
+            throw new IllegalArgumentException("주문 주기는 1 ~ " + REVIEW_DAYS + "일이어야 합니다: " + reviewDays);
         }
         Map<Long, BigDecimal> usage = new LinkedHashMap<>();
         usageByMenu.forEach((menuId, qty) -> {
@@ -106,7 +119,7 @@ public final class InventoryPolicyCalculator {
         }
 
         int reorderDays = leadTimeDays + REORDER_EXTRA_DAYS;
-        int targetDays = leadTimeDays + REVIEW_DAYS;
+        int targetDays = leadTimeDays + reviewDays;
         int requiredDays = Math.max(reorderDays, targetDays);
 
         // 필요한 기간에 예측이 하루도 없는 메뉴(신메뉴 · 예측 부족 등)는 빼고 계산하고, 근거에 남긴다
@@ -148,7 +161,7 @@ public final class InventoryPolicyCalculator {
         basis.put("safetyStockReorderDays", scale(safetyReorder));
         basis.put("safetyStockTargetDays", scale(safetyTarget));
         basis.put("leadTimeDays", leadTimeDays);
-        basis.put("reviewDays", REVIEW_DAYS);
+        basis.put("reviewDays", reviewDays);
         basis.put("reorderExtraDays", REORDER_EXTRA_DAYS);
         basis.put("reorderPoint", reorderPoint);
         basis.put("targetQty", targetQty);

@@ -62,7 +62,7 @@ INSERT INTO demo_item VALUES
 
 INSERT INTO item (store_id, name, item_type, category, unit, purchase_unit, pack_size, unit_cost,
                   default_supplier_id, is_active, reorder_point, target_qty, policy_basis, purchase_config,
-                  created_at, updated_at)
+                  order_cycle_days, created_at, updated_at)
 SELECT d.store_id, x.name, x.item_type, x.category, x.unit, x.purchase_unit, x.pack_size,
        round(x.pack_price * CASE WHEN x.name IN ('원두', '우유') THEN 1.08 ELSE 1 END / x.pack_size, 4),   -- 최신 단가 캐시
        sp.supplier_id, true, NULL, NULL, NULL,                                  -- 발주 기준은 60_inventory 에서
@@ -76,6 +76,7 @@ SELECT d.store_id, x.name, x.item_type, x.category, x.unit, x.purchase_unit, x.p
            'productRef', 'A-100',
            'maxUnitPrice', round(x.pack_price * 1.08 * 1.15 / x.pack_size, 4), 'allowedPriceIncreaseRate', 0.10)
        END,
+       CASE WHEN x.category = '디저트완제품' THEN 2 ELSE 7 END,                -- 주문 주기: 빨리 상하는 디저트는 2일마다, 나머지는 주 1회
        current_date - 1096, now()
 FROM demo_item x
 JOIN demo_s d    ON d.code = x.code

@@ -260,13 +260,14 @@ export function expectedDailyUseValue(expected, item) {
  * 자동이면 수량을 보내지 않는다. 직접 지정인데 수량이 비었거나 잘못됐으면 null (화면이 저장을 막는다).
  * 하루 예상 사용량(expected)은 모드와 관계없이 보낸다 (통째로 바꾸는 PUT: 안 보내면 지워진다). 잘못된 값이면 null
  */
-export function reorderSettingBody({ mode, bufferDays, qty, expected }, item) {
+export function reorderSettingBody({ mode, bufferDays, qty, expected, orderCycleDays }, item) {
   const expectedDailyUse = expectedDailyUseValue(expected, item)
   if (Number.isNaN(expectedDailyUse)) return null
-  if (mode !== 'MANUAL') return { mode, bufferDays, manualReorderPoint: null, expectedDailyUse }
+  const cycle = orderCycleDays === undefined ? {} : { orderCycleDays }   // 주문 주기 (목표 = 배송 + 이 값 일 치). 모드와 관계없이 보낸다
+  if (mode !== 'MANUAL') return { mode, bufferDays, manualReorderPoint: null, expectedDailyUse, ...cycle }
   const empty = !qty || ((qty.packs ?? '') === '' && (qty.base ?? '') === '')
   const value = empty ? null : toBaseQty(qty, item?.packSize)
-  return value === null ? null : { mode, bufferDays, manualReorderPoint: value, expectedDailyUse }
+  return value === null ? null : { mode, bufferDays, manualReorderPoint: value, expectedDailyUse, ...cycle }
 }
 
 /**

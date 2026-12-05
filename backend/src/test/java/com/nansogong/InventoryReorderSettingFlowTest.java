@@ -240,6 +240,25 @@ class InventoryReorderSettingFlowTest {
         assertThat(row().get("reorder_mode")).isEqualTo("AUTO");
     }
 
+    @Test
+    void 주문_주기를_저장하고_보내지_않으면_그대로_둔다() throws Exception {
+        callAs(memberId, get(url)).andExpect(jsonPath("$.orderCycleDays").value(7));
+
+        putSetting("{\"mode\":\"AUTO\",\"bufferDays\":1,\"orderCycleDays\":2}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderCycleDays").value(2));
+        assertThat(jdbc.queryForObject("select order_cycle_days from item where item_id = ?", Integer.class, milkId)).isEqualTo(2);
+
+        // 이 칸을 모르는 예전 화면이 보내도 주문 주기는 그대로 · 직접 지정 중에도 저장한다
+        putSetting("{\"mode\":\"MANUAL\",\"bufferDays\":1,\"manualReorderPoint\":5000}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderCycleDays").value(2));
+        putSetting("{\"mode\":\"MANUAL\",\"bufferDays\":1,\"manualReorderPoint\":5000,\"orderCycleDays\":3}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderCycleDays").value(3));
+
+        putSetting("{\"mode\":\"AUTO\",\"bufferDays\":1,\"orderCycleDays\":0}").andExpect(status().isBadRequest());
+        putSetting("{\"mode\":\"AUTO\",\"bufferDays\":1,\"orderCycleDays\":8}").andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("select order_cycle_days from item where item_id = ?", Integer.class, milkId)).isEqualTo(3);
+    }
+
     // ---- 준비 도우미 ----
 
     private interface Call {

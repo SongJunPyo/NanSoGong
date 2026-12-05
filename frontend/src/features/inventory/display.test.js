@@ -108,6 +108,13 @@ test('부족 기준 저장 본문: 팩으로 입력하면 관리 단위로 바�
     { mode: 'MANUAL', bufferDays: 2, manualReorderPoint: 750, expectedDailyUse: null })
 })
 
+test('부족 기준 저장 본문: 주문 주기는 모드와 관계없이 넣는다', () => {
+  assert.deepEqual(reorderSettingBody({ mode: 'AUTO', bufferDays: 1, orderCycleDays: 2 }, milk),
+    { mode: 'AUTO', bufferDays: 1, manualReorderPoint: null, expectedDailyUse: null, orderCycleDays: 2 })
+  assert.deepEqual(reorderSettingBody({ mode: 'MANUAL', bufferDays: 1, qty: { packs: '5', base: '' }, orderCycleDays: 7 }, milk),
+    { mode: 'MANUAL', bufferDays: 1, manualReorderPoint: 5000, expectedDailyUse: null, orderCycleDays: 7 })
+})
+
 test('부족 기준 저장 본문: 자동이면 수량을 보내지 않고, 잘못된 수량이면 null', () => {
   assert.deepEqual(reorderSettingBody({ mode: 'AUTO', bufferDays: 3, qty: { packs: '5', base: '' } }, milk),
     { mode: 'AUTO', bufferDays: 3, manualReorderPoint: null, expectedDailyUse: null })
