@@ -58,7 +58,7 @@ export default function MenuRecommendationFlow({ step, onStep, suggest, onRecomm
         <button ref={actionRef} type="button" disabled={step === 'DETAIL' && blocked && !suggest.running} onClick={next}
           aria-haspopup={step === 'DIRECTION' ? undefined : 'dialog'} aria-expanded={step === 'DIRECTION' ? undefined : recommendationOpen}
           className={step === 'DIRECTION' ? 'assistant-action inline-flex h-8 shrink-0 items-center justify-center rounded-lg bg-woori-deep px-3 text-[12px] font-bold text-white transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-woori-blue disabled:opacity-50' : 'assistant-action inline-flex min-h-8 max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-white px-2 text-[11px] font-bold whitespace-nowrap text-woori-deep shadow-sm transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 sm:px-2.5 sm:text-caption'}>
-          {step !== 'DIRECTION' && <Sparkles size={13} aria-hidden="true" />}{step === 'DIRECTION' ? '다음' : step === 'RESULT' ? '추천 결과 보기' : suggest.running ? '추천 진행 보기' : 'AI 메뉴 추천'}
+          {step !== 'DIRECTION' && <Sparkles size={13} aria-hidden="true" />}{step === 'DIRECTION' ? '다음' : step === 'RESULT' ? '추천 결과 보기' : 'AI 메뉴 추천'}
         </button>
       </div>
     </div>
