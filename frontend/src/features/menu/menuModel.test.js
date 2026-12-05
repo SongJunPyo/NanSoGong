@@ -3,7 +3,49 @@ import test from 'node:test'
 import {
   aiFailureMessage, categoryGroupText, improveEmptyMessage, raisedLines, costGroupLabel, profitChangeLine, targetRateText, draftUnitNote, groupCostRatesError, groupCostRatesForm, rateText, toGroupCostRates, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSourceLink, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
   costNotice, sameRecipe, takeoutCostText, toMenuRequest, validateMenuDraft, validateRecipeRows, emptyMenuDraft, draftFromMenu,
+  pickedTrendKeyword, shownTrendKeywords, trendKeywordsView,
 } from './menuModel.js'
+
+test('트렌드 키워드: 공백 · 빈 단어 · 같은 단어를 빼고 최대 4개, 키워드 · 이유만 옮긴다', () => {
+  const view = trendKeywordsView({
+    baseDate: '2026-12-04',
+    keywords: [
+      { keyword: ' 두바이 쫀득쿠키 ', reason: '피스타치오 디저트가 화제', sources: [{ title: '기사', url: 'https://news.example.com/a', date: '2026-12-01' }] },
+      { keyword: '   ', reason: '빈 단어', sources: [] },
+      { keyword: '두바이 쫀득쿠키', reason: '같은 단어', sources: [] },
+      { keyword: '말차', sources: null },
+      { keyword: '흑임자' }, { keyword: '밤' }, { keyword: '다섯째' },
+    ],
+  })
+  assert.equal(view.baseText, '12월 4일 기준')
+  assert.deepEqual(view.keywords.map((entry) => entry.keyword), ['두바이 쫀득쿠키', '말차', '흑임자', '밤'])
+  assert.deepEqual(view.keywords[0], { keyword: '두바이 쫀득쿠키', reason: '피스타치오 디저트가 화제' })
+  assert.deepEqual(view.keywords[1], { keyword: '말차', reason: '' })
+})
+
+test('트렌드 키워드: 보여 줄 키워드가 없으면 null, 기준일이 날짜가 아니면 기준일 문구를 비운다', () => {
+  assert.equal(trendKeywordsView({ baseDate: null, keywords: [] }), null)
+  assert.equal(trendKeywordsView({ baseDate: '2026-12-04', keywords: [{ keyword: ' ' }] }), null)
+  assert.equal(trendKeywordsView(undefined), null)
+  assert.equal(trendKeywordsView({ baseDate: '2026-01-09', keywords: [{ keyword: '말차' }] }).baseText, '1월 9일 기준')
+  assert.equal(trendKeywordsView({ baseDate: '2026-12-04T00:00:00Z', keywords: [{ keyword: '말차' }] }).baseText, '')
+})
+
+test('추천에 보낼 키워드: 지금 목록에 있는 키워드만, 아니면 선택 안 함(null)', () => {
+  const view = { baseText: '', keywords: [{ keyword: '말차' }, { keyword: '흑임자' }] }
+  assert.equal(pickedTrendKeyword(view, '말차'), '말차')
+  assert.equal(pickedTrendKeyword(view, null), null)
+  assert.equal(pickedTrendKeyword(view, '딸기'), null)   // 목록이 바뀌어 빠진 키워드
+  assert.equal(pickedTrendKeyword(null, '말차'), null)   // 조회 실패 · 키워드 없음
+})
+
+test('트렌드 키워드: 다시 조회하다 실패하면 전에 받은 목록을 쓰지 않는다', () => {
+  const view = { baseText: '', keywords: [{ keyword: '말차', reason: '' }] }
+  assert.equal(shownTrendKeywords({ data: view, isError: false }), view)
+  assert.equal(shownTrendKeywords({ data: view, isError: true }), null)   // 이전 성공 data 가 남아 있어도 숨긴다
+  assert.equal(shownTrendKeywords({ data: undefined, isError: false }), null)   // 조회 중
+  assert.equal(pickedTrendKeyword(shownTrendKeywords({ data: view, isError: true }), '말차'), null)
+})
 
 const categories = [
   { id: 1, name: '커피', group: 'DRINK', seasonal: false },
@@ -199,8 +241,8 @@ test('신메뉴 추천 실패 문구는 레시피 초안 문구와 따로 쓴다
   assert.match(newMenuFailureMessage('UNKNOWN'), /신메뉴를 추천하지 못했어요/)
 })
 
-test('쓸 수 없는 추천 방향은 다시 시도가 아니라 방향을 고쳐 적게 안내한다', () => {
-  assert.match(newMenuFailureMessage('FOCUS_OFF_TOPIC'), /다시 적어/)
+test('쓸 수 없는 추천 방향은 다시 시도가 아니라 다른 키워드 · 선택 안 함을 안내한다', () => {
+  assert.match(newMenuFailureMessage('FOCUS_OFF_TOPIC'), /다른 키워드/)
   assert.match(newMenuFailureMessage('FOCUS_UNKNOWN_ITEM'), /재고 품목으로 먼저 등록/)
   for (const code of ['FOCUS_OFF_TOPIC', 'FOCUS_UNKNOWN_ITEM']) assert.doesNotMatch(newMenuFailureMessage(code), /잠시 후/)
 })
