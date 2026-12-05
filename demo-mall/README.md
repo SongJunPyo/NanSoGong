@@ -57,24 +57,24 @@ Playwright가 찾기 쉽도록 버튼 · 입력칸은 화면 문구 그대로 �
 
 ## 배포 (Vercel)
 
-이 폴더만 배포한다. **쇼핑몰마다 Vercel 프로젝트를 하나씩** 만든다 (같은 저장소 · 같은 폴더, 환경변수만 다름).
+**`dev` 에 머지되면 자동으로 배포한다.** 개발 중 확인은 로컬(`npm run dev` · `npm run dev:hanbaguni`)에서 한다.
 
-지금 두 프로젝트(`saebyeok-mall` · `hanbaguni-mall`)는 CLI로 만들어 배포했고 **GitHub 저장소와 아직 연결하지 않았다.** 다시 배포하려면:
+| 항목 | 설정 |
+|---|---|
+| 프로젝트 | 쇼핑몰마다 하나씩: `saebyeok-mall` · `hanbaguni-mall` (같은 저장소 · 같은 폴더, 환경변수만 다름) |
+| Root Directory | `demo-mall` |
+| Production Branch | `dev` |
+| 환경변수 | 한바구니 프로젝트만 `NEXT_PUBLIC_MALL=hanbaguni` |
+| 빌드 조건 | [vercel.json](vercel.json)의 `ignoreCommand`: **`dev` 가 아닌 브랜치는 빌드하지 않는다.** `dev` 도 `demo-mall/` 이 바뀐 머지만 빌드한다 |
 
-```bash
-cd demo-mall
-npx vercel link --yes --project saebyeok-mall && npx vercel deploy --prod   # 새벽곳간
-npx vercel link --yes --project hanbaguni-mall && npx vercel deploy --prod  # 한바구니 (NEXT_PUBLIC_MALL 은 프로젝트에 등록돼 있음)
-```
-
-push마다 자동 배포하려면 프로젝트 설정에서 GitHub 저장소를 연결하고 아래 2 · 4번을 맞춘다. 새 프로젝트를 처음부터 만들 때는 아래 순서를 따른다.
+새 프로젝트를 처음부터 만들 때:
 
 1. Vercel → **Add New Project** → GitHub 저장소 `NanSoGong` 선택
 2. **Root Directory** 를 `demo-mall` 로 지정 (Framework: Next.js 자동 인식)
 3. 한바구니 프로젝트만 **Environment Variables** 에 `NEXT_PUBLIC_MALL=hanbaguni` 추가
-4. **Production Branch** 를 정한다. 시연 주소가 `dev` 를 따라가야 하면 `dev`
+4. **Settings → Environments → Production → Branch Tracking** 을 `dev` 로 지정
 5. Deploy → `https://<프로젝트명>.vercel.app`
 
-- [vercel.json](vercel.json)의 `ignoreCommand` 가 `demo-mall/` 이 바뀌지 않은 push는 빌드하지 않게 한다 (백엔드 · 프론트만 바뀐 push).
+- 급하게 손으로 배포해야 하면: `cd demo-mall && npx vercel link --yes --project <프로젝트> && npx vercel deploy --prod`
 - DB를 붙이면 접속 주소는 Vercel 환경변수에만 둔다 (공개 저장소라 코드에 넣지 않는다).
 - 검색엔진 수집은 막아 두었다 (`robots: noindex`).
