@@ -2,10 +2,10 @@
 
 난소공의 AI 발주(Playwright 실행기)가 실제로 접속해 주문할 **시연용 가상 쇼핑몰**이다. 코드 하나로 쇼핑몰 두 개를 만든다. 빌드할 때 환경변수 `NEXT_PUBLIC_MALL` 로 고른다.
 
-| 쇼핑몰 | `NEXT_PUBLIC_MALL` | 참고한 곳 | 성격 | 로컬 주소 |
-|---|---|---|---|---|
-| 새벽곳간 | (없음) | 컬리 ([분석](docs/kurly-analysis.md)) | 직매입 · 새벽배송. 배송비 한 가지 규칙 (3,000원, 4만 원 이상 무료) | http://localhost:3100 |
-| 한바구니 | `hanbaguni` | 11번가 ([분석](docs/11st-analysis.md)) | 오픈마켓. **판매자 6곳**, 판매자별 배송비 · 도착일, 같은 상품을 여러 판매자가 판매, 광고 상품 | http://localhost:3200 |
+| 쇼핑몰 | `NEXT_PUBLIC_MALL` | 참고한 곳 | 성격 | 로컬 주소 | 배포 주소 (Vercel 프로젝트) |
+|---|---|---|---|---|---|
+| 새벽곳간 | (없음) | 컬리 ([분석](docs/kurly-analysis.md)) | 직매입 · 새벽배송. 배송비 한 가지 규칙 (3,000원, 4만 원 이상 무료) | http://localhost:3100 | https://saebyeok-mall-lilac.vercel.app (`saebyeok-mall`) |
+| 한바구니 | `hanbaguni` | 11번가 ([분석](docs/11st-analysis.md)) | 오픈마켓. **판매자 6곳**, 판매자별 배송비 · 도착일, 같은 상품을 여러 판매자가 판매, 광고 상품 | http://localhost:3200 | https://hanbaguni-mall.vercel.app (`hanbaguni-mall`) |
 
 - 참고한 곳의 이름 · 로고 · 색 · 글꼴 · 상품 사진은 쓰지 않는다. 구조와 흐름만 따른다.
 - 실제 결제 · 배송은 없다. 결제수단은 선택만 하고, 결제 화면에서 승인 버튼을 누르면 결제 완료가 된다.
@@ -58,6 +58,16 @@ Playwright가 찾기 쉽도록 버튼 · 입력칸은 화면 문구 그대로 �
 ## 배포 (Vercel)
 
 이 폴더만 배포한다. **쇼핑몰마다 Vercel 프로젝트를 하나씩** 만든다 (같은 저장소 · 같은 폴더, 환경변수만 다름).
+
+지금 두 프로젝트(`saebyeok-mall` · `hanbaguni-mall`)는 CLI로 만들어 배포했고 **GitHub 저장소와 아직 연결하지 않았다.** 다시 배포하려면:
+
+```bash
+cd demo-mall
+npx vercel link --yes --project saebyeok-mall && npx vercel deploy --prod   # 새벽곳간
+npx vercel link --yes --project hanbaguni-mall && npx vercel deploy --prod  # 한바구니 (NEXT_PUBLIC_MALL 은 프로젝트에 등록돼 있음)
+```
+
+push마다 자동 배포하려면 프로젝트 설정에서 GitHub 저장소를 연결하고 아래 2 · 4번을 맞춘다. 새 프로젝트를 처음부터 만들 때는 아래 순서를 따른다.
 
 1. Vercel → **Add New Project** → GitHub 저장소 `NanSoGong` 선택
 2. **Root Directory** 를 `demo-mall` 로 지정 (Framework: Next.js 자동 인식)
