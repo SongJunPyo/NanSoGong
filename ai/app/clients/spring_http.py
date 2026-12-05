@@ -25,6 +25,7 @@ from app.models.purchase import (
     PurchasePlan,
     PurchaseValidation,
 )
+from app.models.purchase_item import ItemLookupRequest, ItemPlan, ItemPurchaseContext, ItemSearchRequest, ItemValidation
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
 from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisResult
 from app.models.suggestion import SavedSuggestion, SuggestionSave
@@ -101,6 +102,24 @@ class HttpSpringClient:
     def validate_purchase_plan(self, job_id: int, plan: PurchasePlan) -> PurchaseValidation:
         response = self._send("POST", f"/internal/ai-jobs/{job_id}/purchase-plans/validate", plan)
         return PurchaseValidation.model_validate(response.json())
+
+    # 품목 단위 발주 제안 (#460). 주소 · 기다림은 거래처 단위와 같고 모양만 다르다 (app/clients/spring.py)
+
+    def get_item_purchase_context(self, job_id: int) -> ItemPurchaseContext:
+        response = self._send("GET", f"/internal/ai-jobs/{job_id}/purchase-context", timeout=CONTEXT_TIMEOUT)
+        return ItemPurchaseContext.model_validate(response.json())
+
+    def lookup_item_product(self, job_id: int, request: ItemLookupRequest) -> LookupProductResult:
+        response = self._send("POST", f"/internal/ai-jobs/{job_id}/purchase-lookups", request, timeout=LOOKUP_TIMEOUT)
+        return LookupProductResult.model_validate(response.json())
+
+    def search_item_products(self, job_id: int, request: ItemSearchRequest) -> SearchProductsResult:
+        response = self._send("POST", f"/internal/ai-jobs/{job_id}/purchase-lookups", request, timeout=LOOKUP_TIMEOUT)
+        return SearchProductsResult.model_validate(response.json())
+
+    def validate_item_plan(self, job_id: int, plan: ItemPlan) -> ItemValidation:
+        response = self._send("POST", f"/internal/ai-jobs/{job_id}/purchase-plans/validate", plan)
+        return ItemValidation.model_validate(response.json())
 
     def get_sales_analysis_context(self, job_id: int) -> SalesAnalysisContext:
         response = self._send("GET", f"/internal/ai-jobs/{job_id}/sales-analysis-context", timeout=CONTEXT_TIMEOUT,

@@ -20,6 +20,7 @@ from app.models.purchase import (
     PurchasePlan,
     PurchaseValidation,
 )
+from app.models.purchase_item import ItemLookupRequest, ItemPlan, ItemPurchaseContext, ItemSearchRequest, ItemValidation
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
 from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisResult
 from app.models.suggestion import SavedSuggestion, SuggestionSave
@@ -78,6 +79,25 @@ class SpringClient(Protocol):
 
     def validate_purchase_plan(self, job_id: int, plan: PurchasePlan) -> PurchaseValidation:
         """POST /internal/ai-jobs/{jobId}/purchase-plans/validate"""
+        ...
+
+    # 품목 단위 발주 제안 (#460, contracts/purchase-suggest/item/). 주소는 위와 같고 모양만 다르다.
+    # Spring(#463)이 바꾸기 전에는 부르지 않는다. 그래프를 바꿀 때 위 거래처 단위 메서드를 지우고 이 메서드로 바꾼다
+
+    def get_item_purchase_context(self, job_id: int) -> ItemPurchaseContext:
+        """GET /internal/ai-jobs/{jobId}/purchase-context (품목 하나 + 주 거래처 + 제휴몰)"""
+        ...
+
+    def lookup_item_product(self, job_id: int, request: ItemLookupRequest) -> LookupProductResult:
+        """POST /internal/ai-jobs/{jobId}/purchase-lookups (상품 하나 조회, 쇼핑몰은 supplierId · mallKey). 응답은 실행기 결과 모양 그대로"""
+        ...
+
+    def search_item_products(self, job_id: int, request: ItemSearchRequest) -> SearchProductsResult:
+        """POST /internal/ai-jobs/{jobId}/purchase-lookups (쇼핑몰 하나에서 검색). 조회와 같은 주소 · 같은 기다림이다"""
+        ...
+
+    def validate_item_plan(self, job_id: int, plan: ItemPlan) -> ItemValidation:
+        """POST /internal/ai-jobs/{jobId}/purchase-plans/validate (후보마다 통과 여부 · 문제 · 계산)"""
         ...
 
     def get_sales_analysis_context(self, job_id: int) -> SalesAnalysisContext:

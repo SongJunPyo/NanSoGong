@@ -16,6 +16,7 @@ from app.models.coupon import CouponCondition
 from app.models.home_analysis import HomeAnalysisResult
 from app.models.job import JobReport, ReportStatus
 from app.models.purchase import ProductLookupRequest, ProductSearchRequest, PurchasePlan
+from app.models.purchase_item import ItemLookupRequest, ItemPlan, ItemSearchRequest
 from app.models.sales_analysis import SalesAnalysisResult
 from app.models.suggestion import SuggestionSave
 from app.security import INTERNAL_TOKEN_HEADER
@@ -129,6 +130,7 @@ LONG_READ_CALLS = [
     ("get_menu_improve_context", (7,), "/internal/ai-jobs/7/menu-improve-context"),
     ("get_trends", (7, ["뱅쇼"]), "/internal/ai-jobs/7/trends"),
     ("get_purchase_context", (7,), "/internal/ai-jobs/7/purchase-context"),
+    ("get_item_purchase_context", (7,), "/internal/ai-jobs/7/purchase-context"),
     ("get_home_analysis_context", (7,), "/internal/ai-jobs/7/home-analysis-context"),
 ]
 
@@ -257,6 +259,60 @@ def test_purchase_plan_is_sent_as_contract_and_validation_is_read():
     assert json.loads(seen[0].content) == request          # 칸 이름 camelCase · 상품 1개에 든 양은 문자열("1000")
     assert seen[0].extensions["timeout"]["read"] == 10.0
     assert validation.valid is False and validation.issues[0].code == "PRICE_LIMIT_EXCEEDED"
+
+
+# ---------- 품목 단위 발주 제안 (#460 초안, contracts/purchase-suggest/item/): 주소 · 기다림은 같고 모양만 다르다 ----------
+
+
+def item_example(name: str) -> dict:
+    return purchase_example(name, "purchase-suggest/item")
+
+
+def test_item_purchase_context_is_read_from_the_same_path():
+    client, seen = client_with(answer(body=item_example("context.response.json")))
+
+    context = client.get_item_purchase_context(7)
+
+    assert seen[0].method == "GET"
+    assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/purchase-context"
+    assert context.item.item_id == 21 and [m.mall_key for m in context.partner_malls] == ["mall-b"]
+
+
+@pytest.mark.parametrize(
+    "name, model, method",
+    [
+        ("lookup.request.json", ItemLookupRequest, "lookup_item_product"),
+        ("search.request.json", ItemSearchRequest, "search_item_products"),
+    ],
+)
+def test_item_lookup_and_search_are_posted_as_contract_with_longer_timeout(name, model, method):
+    request = item_example(name)
+    lookup_result = purchase_example("result.lookup-product.succeeded.json", "executor")
+    body = lookup_result if method == "lookup_item_product" else {
+        **lookup_result, "type": "SEARCH_PRODUCTS", "data": {"keyword": request["payload"]["keyword"], "products": []},
+    }
+    client, seen = client_with(answer(body=body))
+
+    result = getattr(client, method)(7, model.model_validate(request))
+
+    assert seen[0].method == "POST"
+    assert seen[0].url.path == "/internal/ai-jobs/7/purchase-lookups"
+    assert json.loads(seen[0].content) == request          # 쇼핑몰(supplierId · mallKey)은 키를 항상 보낸다
+    assert seen[0].extensions["timeout"]["read"] == 60.0       # Spring 이 실행기 결과를 기다리는 동안 끊지 않게
+    assert result.status == "SUCCEEDED"
+
+
+def test_item_plan_is_sent_as_contract_and_candidate_results_are_read():
+    request = item_example("validate.request.json")
+    client, seen = client_with(answer(body=item_example("validate.partial.response.json")))
+
+    validation = client.validate_item_plan(7, ItemPlan.model_validate(request))
+
+    assert seen[0].url.path == "/internal/ai-jobs/7/purchase-plans/validate"
+    assert json.loads(seen[0].content) == request          # 칸 이름 camelCase · 상품 1개에 든 양은 문자열("1000")
+    assert seen[0].extensions["timeout"]["read"] == 10.0
+    assert validation.valid is True
+    assert [(c.valid, [i.code for i in c.issues]) for c in validation.candidates] == [(False, ["ARRIVAL_TOO_LATE"]), (True, [])]
 
 
 def test_sales_analysis_context_is_read_from_its_own_path():
