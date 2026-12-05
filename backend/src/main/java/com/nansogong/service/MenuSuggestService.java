@@ -8,6 +8,7 @@ import com.nansogong.dto.MenuSearchTrendRequest;
 import com.nansogong.dto.MenuSearchTrendResponse;
 import com.nansogong.dto.MenuSettingResponse;
 import com.nansogong.dto.MenuSuggestContextResponse;
+import com.nansogong.dto.MenuSuggestStartRequest;
 import com.nansogong.dto.MenuSuggestTrendRequest;
 import com.nansogong.dto.MenuSuggestTrendResponse;
 import com.nansogong.dto.MenuSuggestionAddRequest;
@@ -19,9 +20,12 @@ import com.nansogong.dto.RecipeDraftValidateResponse;
 import com.nansogong.dto.RecipeSaveRequest;
 import com.nansogong.exception.MenuSearchTrendException;
 import com.nansogong.model.AgentJobType;
+import com.nansogong.model.ItemType;
 import com.nansogong.model.Menu;
 import com.nansogong.model.MenuCategory;
+import com.nansogong.model.MenuGroup;
 import com.nansogong.model.MenuSource;
+import com.nansogong.model.MenuSuggestDirection;
 import com.nansogong.model.MenuType;
 import com.nansogong.model.RecipeItem;
 import com.nansogong.model.SuggestionType;
@@ -65,6 +69,7 @@ public class MenuSuggestService {
 
     static final int SALES_DAYS = 28;
     static final int TREND_WEEKS = 12;
+    static final int MAX_SELECTED_ITEMS = 3;      // 남은 재료 먼저 쓰기에서 고를 수 있는 재료 수 (UF-16 A 3A)
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
 
@@ -88,20 +93,80 @@ public class MenuSuggestService {
 
     /**
      * 신메뉴 추천 작업 시작. 같은 매장의 추천이 진행 중이면 새로 만들지 않고 그 작업을 돌려준다 (created = false).
+     * 방향 · 메뉴 종류 · 고른 재료 · 키워드를 작업 입력에 따로 담는다 (UF-16 A). 방향이 없으면 focus 만 받는 이전 방식이다.
      * Python 호출이 있어 트랜잭션을 걸지 않는다 (작업 행은 AgentJobStartService 가 따로 커밋한다).
      */
-    public AgentJobStartService.Started start(Long memberId, Long storeId, String focus) {
+    public AgentJobStartService.Started start(Long memberId, Long storeId, MenuSuggestStartRequest request) {
         storeService.checkOwner(memberId, storeId);
-        String trimmed = focus == null || focus.isBlank() ? null : focus.strip();
+        MenuSuggestStartRequest r = request == null ? new MenuSuggestStartRequest(null, null, null, null, null) : request;
+        String keyword = blankToNull(r.keyword());
+        List<Long> itemIds = checkSelection(storeId, r, keyword);
         Map<String, Object> input = new HashMap<>();
-        input.put("focus", trimmed);
+        input.put("focus", blankToNull(r.focus()));
+        input.put("direction", r.direction() == null ? null : r.direction().name());
+        input.put("menuGroup", r.menuGroup() == null ? null : r.menuGroup().name());
+        input.put("itemIds", itemIds);
+        input.put("keyword", keyword);
         return agentJobStartService.start(storeId, memberId, AgentJobType.NEW_MENU_SUGGEST,
                 RecipeDraftService.newMenuWorkflowKey(storeId), input, input);
     }
 
+    /**
+     * 방향별 조건 확인 (UF-16 A 1~3단계). 어기면 400 이고 사장님이 고칠 수 있는 문구를 준다. 고른 재료를 돌려준다 (STOCK 이 아니면 null).
+     * 재료: 1~3개 · 중복 없음 · 이 매장의 사용 중 원재료 · 재고가 0 이하로 확인되지 않은 것 (재고를 모르면 고를 수 있다).
+     */
+    private List<Long> checkSelection(Long storeId, MenuSuggestStartRequest r, String keyword) {
+        List<Long> ids = r.itemIds() == null ? List.of() : r.itemIds();
+        if (r.direction() == null) {
+            if (r.menuGroup() != null || !ids.isEmpty() || keyword != null) {
+                throw badRequest("추천 방향을 골라 주세요");
+            }
+            return null;
+        }
+        if (r.menuGroup() == null) {
+            throw badRequest("메뉴 종류(음료 · 푸드)를 골라 주세요");
+        }
+        if (r.direction() == MenuSuggestDirection.TREND) {
+            if (!ids.isEmpty()) {
+                throw badRequest("재료는 '남은 재료 먼저 쓰기'에서만 고를 수 있어요");
+            }
+            return null;
+        }
+        if (keyword != null) {
+            throw badRequest("트렌드 키워드는 '요즘 뜨는 메뉴'에서만 고를 수 있어요");
+        }
+        if (ids.isEmpty() || ids.size() > MAX_SELECTED_ITEMS) {
+            throw badRequest("활용할 재료를 1~" + MAX_SELECTED_ITEMS + "개 골라 주세요");
+        }
+        if (new LinkedHashSet<>(ids).size() != ids.size()) {
+            throw badRequest("같은 재료를 두 번 골랐어요");
+        }
+        Map<Long, InventoryItemResponse> found = inventoryItemService.getItemsByIds(storeId, ids);
+        if (ids.stream().map(found::get).anyMatch(i -> i == null || !i.active() || i.itemType() != ItemType.INGREDIENT)) {
+            throw badRequest("매장에서 사용 중인 원재료만 고를 수 있어요");
+        }
+        Map<Long, BigDecimal> stocks = inventoryStockService.currentStocks(storeId, ids);
+        List<String> empty = ids.stream()
+                .filter(id -> stocks.get(id) != null && stocks.get(id).signum() <= 0)
+                .map(id -> found.get(id).name())
+                .toList();
+        if (!empty.isEmpty()) {
+            throw badRequest("재고가 없는 재료는 고를 수 없어요: " + String.join(", ", empty));
+        }
+        return ids;
+    }
+
+    private static ResponseStatusException badRequest(String message) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.strip();
+    }
+
     // ---- 내부 API (Python) ----
 
-    /** 맥락: 사용 중 품목(단가 · 지금 재고) · 모든 기본 메뉴와 지금 레시피 · 최근 28일 판매 분석 · 부족한 자료 코드 */
+    /** 맥락: 사용 중 품목(단가 · 지금 재고) · 모든 기본 메뉴와 지금 레시피 · 메뉴 분류(음료 · 푸드) · 최근 28일 판매 분석 · 부족한 자료 코드 */
     @Transactional(readOnly = true)
     public MenuSuggestContextResponse context(Long memberId, Long storeId) {
         storeService.checkOwner(memberId, storeId);
@@ -130,6 +195,10 @@ public class MenuSuggestService {
                                 .toList()))
                 .toList();
 
+        List<MenuSuggestContextResponse.Category> categories = categoryRepository.findByStoreIdOrderByIdAsc(storeId).stream()
+                .map(c -> new MenuSuggestContextResponse.Category(c.getName(), c.getGroup()))
+                .toList();
+
         List<String> gaps = new ArrayList<>();
         MenuSuggestContextResponse.Sales sales = sales(memberId, storeId, gaps);
         if (items.stream().anyMatch(i -> i.unitCost() == null)) {
@@ -138,7 +207,7 @@ public class MenuSuggestService {
         if (items.stream().allMatch(i -> i.stock() == null)) {
             gaps.add("STOCK_NOT_PROVIDED");   // 재고 기준점이 있는 품목이 하나도 없다. 일부만 없으면 Python 이 품목별로 "재고 모름" 을 표시한다 (#234)
         }
-        return new MenuSuggestContextResponse(items, menuRows, sales, gaps);
+        return new MenuSuggestContextResponse(items, menuRows, categories, sales, gaps);
     }
 
     /** 어제까지 최근 28일 vs 그 앞 28일 (메뉴 분석 #116 재사용). 받은 날이 없으면 null */
@@ -202,7 +271,10 @@ public class MenuSuggestService {
         return agentSuggestionService.findByWorkflow(storeId, RecipeDraftService.newMenuWorkflowKey(storeId), SuggestionType.MENU).stream()
                 .map(s -> {
                     Payload p = payload(s);
-                    return new MenuSuggestionSummaryResponse(s.suggestionId(), p.menuName(), p.category(), p.reason(), s.addedMenuId(), s.createdAt());
+                    Map<String, Object> evidence = s.evidence() == null ? Map.of() : s.evidence();
+                    return new MenuSuggestionSummaryResponse(s.suggestionId(), p.menuName(), p.category(), p.reason(),
+                            enumOrNull(MenuSuggestDirection.class, evidence.get("direction")), enumOrNull(MenuGroup.class, evidence.get("menuGroup")),
+                            s.addedMenuId(), s.createdAt());
                 })
                 .toList();
     }
@@ -244,7 +316,33 @@ public class MenuSuggestService {
                 p.description(), p.reason(), p.keywords(), lines, costStatus, cost, setting.targetCostRate(), setting.isDefault(),
                 price, priceCostRate, profit, categoryPrice(storeId, p.category()),
                 mapOrNull(evidence.get("sales")), mapOrNull(evidence.get("trends")), stringList(evidence.get("dataGaps")),
-                textOrNull(evidence.get("baseDate")), textOrNull(evidence.get("focus")), s.addedMenuId(), s.createdAt());
+                textOrNull(evidence.get("baseDate")), textOrNull(evidence.get("focus")),
+                enumOrNull(MenuSuggestDirection.class, evidence.get("direction")), enumOrNull(MenuGroup.class, evidence.get("menuGroup")),
+                selectedItems(evidence.get("selectedItems")), textOrNull(evidence.get("keyword")), s.addedMenuId(), s.createdAt());
+    }
+
+    /** 근거의 고른 재료 [{ itemId, itemName }] (#481 Python 이 작업 입력에서 옮겨 적는다). 모양이 다른 줄은 뺀다 */
+    private static List<MenuSuggestionResponse.SelectedItem> selectedItems(Object value) {
+        if (!(value instanceof List<?> list)) {
+            return List.of();
+        }
+        return list.stream()
+                .filter(row -> row instanceof Map<?, ?> map && map.get("itemId") instanceof Number)
+                .map(row -> (Map<?, ?>) row)
+                .map(row -> new MenuSuggestionResponse.SelectedItem(((Number) row.get("itemId")).longValue(), textOrNull(row.get("itemName"))))
+                .toList();
+    }
+
+    /** 근거의 코드 값을 enum 으로. 없거나 모르는 값이면 null (이전 추천 · 방향 없이 시작한 추천) */
+    private static <E extends Enum<E>> E enumOrNull(Class<E> type, Object value) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Enum.valueOf(type, String.valueOf(value));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /** 추천 판매가 = 원가 ÷ (목표 원가율 / 100), 100원 단위 반올림 (최소 100원) */

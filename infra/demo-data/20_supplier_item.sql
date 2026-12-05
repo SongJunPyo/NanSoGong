@@ -11,11 +11,12 @@ JOIN member m ON m.login_id = v.login_id JOIN store s ON s.member_id = m.member_
 INSERT INTO supplier (store_id, name, source, integration_id, order_channel, contact, lead_time_days,
                       verify_status, verified_at, created_at, updated_at)
 SELECT d.store_id, x.name, 'REGISTERED', CASE WHEN x.order_channel = 'API' THEN i.integration_id END,
-       x.order_channel, x.contact, 1, 'VERIFIED', current_date - 1096, current_date - 1096, now()
+       x.order_channel, x.contact, x.lead_time_days, 'VERIFIED', current_date - 1096, current_date - 1096, now()
 FROM demo_s d
 JOIN integration i ON i.store_id = d.store_id AND i.provider = 'SUPPLIER'
-CROSS JOIN (VALUES ('한빛커피유통',     '02-0000-1001', 'API'),
-                   ('다온베이커리포장', '02-0000-1002', 'MANUAL')) AS x(name, contact, order_channel);
+-- 배송 기간: 한빛커피유통 1일 (다음 날 도착) · 다온베이커리포장 0일 (동네 베이커리, 당일 도착)
+CROSS JOIN (VALUES ('한빛커피유통',     '02-0000-1001', 'API',    1),
+                   ('다온베이커리포장', '02-0000-1002', 'MANUAL', 0)) AS x(name, contact, order_channel, lead_time_days);
 
 CREATE TEMP TABLE demo_item (code text, name text, item_type text, category text, unit text,
                              purchase_unit text, pack_size numeric, pack_price numeric, supplier_name text);
@@ -62,7 +63,7 @@ INSERT INTO demo_item VALUES
 
 INSERT INTO item (store_id, name, item_type, category, unit, purchase_unit, pack_size, unit_cost,
                   default_supplier_id, is_active, reorder_point, target_qty, policy_basis, purchase_config,
-                  created_at, updated_at)
+                  order_cycle_days, created_at, updated_at)
 SELECT d.store_id, x.name, x.item_type, x.category, x.unit, x.purchase_unit, x.pack_size,
        round(x.pack_price * CASE WHEN x.name IN ('원두', '우유') THEN 1.08 ELSE 1 END / x.pack_size, 4),   -- 최신 단가 캐시
        sp.supplier_id, true, NULL, NULL, NULL,                                  -- 발주 기준은 60_inventory 에서
@@ -76,6 +77,7 @@ SELECT d.store_id, x.name, x.item_type, x.category, x.unit, x.purchase_unit, x.p
            'productRef', 'A-100',
            'maxUnitPrice', round(x.pack_price * 1.08 * 1.15 / x.pack_size, 4), 'allowedPriceIncreaseRate', 0.10)
        END,
+       CASE WHEN x.category = '디저트완제품' THEN 2 ELSE 7 END,                -- 주문 주기: 빨리 상하는 디저트는 2일마다, 나머지는 주 1회
        current_date - 1096, now()
 FROM demo_item x
 JOIN demo_s d    ON d.code = x.code

@@ -14,7 +14,7 @@ test('홈 최초 안내와 다른 화면 최초 진입의 접힘을 구분한다
 
 test('여섯 기능 선택 → 목적지 안내 → 닫기: AI 실행 없이 정확한 탭과 영역으로 이동한다', () => {
   assert.deepEqual(AI_FEATURES.map((feature) => feature.to), [
-    '/orders/recommendation', '/menu/recommendations#ai-menu-recommendations',
+    '/inventory#shortage-overview', '/menu/recommendations#ai-menu-recommendations',
     '/finance#ai-sales-analysis', '/#ai-operations', '/benefits#ai-benefit-recommendations', '/#ai-weather-analysis',
   ])
   for (const feature of AI_FEATURES) {

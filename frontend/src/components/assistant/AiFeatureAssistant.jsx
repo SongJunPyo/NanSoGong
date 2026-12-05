@@ -107,7 +107,7 @@ export default function AiFeatureAssistant() {
       </button> : <>
         <p className="mt-3 text-[12px] font-bold text-woori-deep">{currentFeature?.label}</p>
         <p role="status" className="mt-1 text-[13px] leading-relaxed text-ink">{currentFeature?.guidance}</p>
-        {currentFeature && location.pathname !== currentFeature.to.split('#')[0] && <button type="button" className="mt-2 min-h-11 text-left text-[12px] font-bold text-woori-deep" onClick={() => choose(currentFeature)}>{currentFeature.label} 화면으로 가기 ›</button>}
+        {currentFeature && location.pathname !== currentFeature.to.split('#')[0] && <button type="button" className="mt-2 min-h-11 text-left text-[12px] font-bold text-woori-deep" onClick={() => choose(currentFeature)}>{currentFeature.goLabel ?? `${currentFeature.label} 화면으로 가기`} ›</button>}
         <button type="button" className="mt-2 min-h-11 text-[11px] font-bold text-woori-deep" onClick={() => dispatch({ type: 'PICKER' })}>다른 AI 기능 고르기 ›</button>
       </>}
     </section>}

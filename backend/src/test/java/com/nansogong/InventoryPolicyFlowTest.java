@@ -172,7 +172,9 @@ class InventoryPolicyFlowTest {
         Map<String, Object> milkRow = rows.get(milk);
         assertThat(milkRow).containsEntry("status", "SHORTAGE").containsEntry("expectedDepletionDate", today.plusDays(2).toString());
         assertThat(num(milkRow, "reorderPoint")).isEqualByComparingTo("25800");
-        assertThat(num(milkRow, "targetQty")).isEqualByComparingTo("78000");
+        // 목표: 계산값 9일 치 78,000 < 하한 검토 기준 25,800 + 7일 치 56,000 = 81,800 → 하한으로 올린다
+        assertThat(num(milkRow, "targetQty")).isEqualByComparingTo("81800");
+        assertThat(num(basis(milk), "targetRaisedFrom")).isEqualByComparingTo("78000");
         Map<String, Object> policy = map(milkRow, "policy");
         assertThat(policy).containsEntry("reason", null).containsEntry("leadTimeDays", 2).containsEntry("reviewDays", 7)
                 .containsEntry("forecastFrom", today.toString())
@@ -205,6 +207,21 @@ class InventoryPolicyFlowTest {
         assertThat(rows.get(cake)).containsEntry("status", "NO_THRESHOLD").containsEntry("reorderPoint", null);
         assertThat(map(rows.get(cake), "policy")).containsEntry("reason", "NOT_ENOUGH_HISTORY");
         assertThat(basis(cake)).containsEntry("missingMenus", List.of(cakeMenu.intValue())).containsEntry("sampleCount", 0);
+    }
+
+    @Test
+    void 주문_주기를_줄이면_목표가_배송_더하기_주문_주기_일_치가_된다() throws Exception {
+        // 우유를 2일마다 주문: 계산값 (배송 2 + 2)일 치 32,000 + √4 × 2,000 = 36,000 < 하한 검토 기준 25,800 + 2일 치 16,000 = 41,800
+        // (주문 주기 7일이면 81,800). 검토 기준은 그대로
+        jdbc.update("UPDATE item SET order_cycle_days = 2 WHERE item_id = ?", milk);
+        inventoryPolicyService.refresh(storeId);
+
+        Map<String, Object> milkRow = stocks().get(milk);
+        assertThat(num(milkRow, "targetQty")).isEqualByComparingTo("41800");
+        assertThat(num(milkRow, "reorderPoint")).isEqualByComparingTo("25800");
+        assertThat(map(milkRow, "policy")).containsEntry("reviewDays", 2);
+        assertThat(num(stocks().get(cream), "targetQty")).isNotNull();   // 다른 품목은 기본 7일 그대로
+        assertThat(map(stocks().get(cream), "policy")).containsEntry("reviewDays", 7);
     }
 
     @Test

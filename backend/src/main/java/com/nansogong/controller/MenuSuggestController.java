@@ -38,13 +38,13 @@ public class MenuSuggestController {
     private final MenuSettingService menuSettingService;
 
     /**
-     * 추천 시작: 새로 시작하면 202, 같은 매장의 추천이 진행 중이면 그 작업을 200 으로.
+     * 추천 시작: 새로 시작하면 202, 같은 매장의 추천이 진행 중이면 그 작업을 200 으로. 방향별 조건을 어기면 400.
      * 진행은 GET /api/stores/{storeId}/agent/jobs/{jobId}, 끝나면 아래 목록 · 상세로 본다.
      */
     @PostMapping("/new-menu-suggestions")
     public ResponseEntity<AgentJobResponse> start(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                   @Valid @RequestBody(required = false) MenuSuggestStartRequest request) {
-        AgentJobStartService.Started started = menuSuggestService.start(memberId(jwt), storeId, request == null ? null : request.focus());
+        AgentJobStartService.Started started = menuSuggestService.start(memberId(jwt), storeId, request);
         return ResponseEntity.status(started.created() ? HttpStatus.ACCEPTED : HttpStatus.OK).body(started.job());
     }
 

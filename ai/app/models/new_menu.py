@@ -10,7 +10,7 @@
 from datetime import date
 from decimal import Decimal
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field, StringConstraints
 
@@ -27,6 +27,11 @@ class SuggestMenu(ContextMenu):
     category: str | None = None
     sale_status: str | None = None              # ON_SALE · SOLD_OUT · INACTIVE(판매 중지)
     deleted: bool = False
+
+
+class SuggestCategory(CamelModel):
+    name: str
+    group: Literal["DRINK", "FOOD"]             # 음료 · 푸드. 사장님이 고른 메뉴 종류에 맞는 분류를 고를 때 쓴다
 
 
 class SalesMenu(CamelModel):
@@ -53,7 +58,8 @@ class SalesSummary(CamelModel):
 class MenuSuggestContext(RecipeContext):
     items: list[SuggestItem]
     menus: list[SuggestMenu] = []               # 모든 기본 메뉴. 판매 중지 · 삭제 메뉴도 온다 (같은 이름을 다시 추천하지 않게)
-    sales: SalesSummary | None = None           # 받은 날이 하나도 없으면 null
+    categories: list[SuggestCategory] = []      # 매장의 모든 메뉴 분류와 음료 · 푸드 구분. 이전 Spring 응답 · 체크포인트에는 없다
+    sales:SalesSummary | None = None           # 받은 날이 하나도 없으면 null
     # 부족한 자료 코드: SALES_NOT_RECEIVED · SALES_PARTIAL · MISSING_UNIT_COST · STOCK_NOT_PROVIDED
     data_gaps: list[str] = []
 

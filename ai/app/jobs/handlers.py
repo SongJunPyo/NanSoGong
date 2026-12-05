@@ -126,6 +126,8 @@ class RecipeDraftHandler:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.FOCUS_OFF_TOPIC.value)
         if outcome == RecipeOutcome.FOCUS_UNKNOWN_ITEM:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.FOCUS_UNKNOWN_ITEM.value)
+        if outcome == RecipeOutcome.SELECTED_ITEM_UNAVAILABLE:
+            return JobResult(JobStatus.FAILED, error_code=JobErrorCode.SELECTED_ITEM_UNAVAILABLE.value)
         if outcome == RecipeOutcome.BASE_MENU_NOT_FOUND:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.BASE_MENU_NOT_FOUND.value)
         raise ValueError(f"레시피 그래프가 결과 없이 끝났습니다: {outcome!r}")
@@ -138,7 +140,12 @@ class NewMenuSuggestHandler(RecipeDraftHandler):
 
     def initial_state(self, start: JobStart) -> dict[str, Any]:
         job_input = NewMenuJobInput.model_validate(start.input)
-        return {"job_id": start.job_id, "workflow_key": start.workflow_key, "focus": job_input.focus}
+        return {
+            "job_id": start.job_id, "workflow_key": start.workflow_key, "focus": job_input.focus,
+            # 화면에서 고른 조건 (#481). 없으면 None 이고 그래프는 이전 방식으로 돈다
+            "direction": job_input.direction, "menu_group": job_input.menu_group,
+            "item_ids": job_input.item_ids, "keyword": job_input.keyword or None,
+        }
 
 
 class MenuImproveSuggestHandler:

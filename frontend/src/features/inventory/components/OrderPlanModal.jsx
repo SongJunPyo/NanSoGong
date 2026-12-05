@@ -101,7 +101,7 @@ function PlanModal({ row, onClose }) {
               </div>
               <InlineError id={QTY_ERROR_ID}>{qtyError}</InlineError>
               <p className="text-right text-caption text-ink-sub">
-                {suggested === null ? '추천 수량을 계산하지 못했어요' : suggested === 0 ? '입고 예정으로 목표가 채워져요' : `추천 ${suggested.toLocaleString('ko-KR')}${unit}`}
+                {suggested === null ? '추천 수량을 계산하지 못했어요' : suggested === 0 ? (need.data?.reasons?.includes('COVERED_BY_INCOMING') ? '입고 예정으로 목표가 채워져요' : '목표만큼 있어 추천 수량이 없어요') : `추천 ${suggested.toLocaleString('ko-KR')}${unit}`}
               </p>
             </div>
             <div className="flex items-baseline gap-3 border-t border-line pt-3">

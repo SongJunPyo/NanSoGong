@@ -83,10 +83,11 @@ def test_validation_failure_ends_job_as_failed_without_saving(registry, checkpoi
     assert (last.status, last.error_code) == (ReportStatus.FAILED, "VALIDATION_FAILED")
 
 
-def run_new_menu_job(registry, checkpointer, spring, writer):
+def run_new_menu_job(registry, checkpointer, spring, writer, job_input=None):
     """신메뉴 추천 작업을 접수 → 워커 한 번 실행."""
     registry.accept(
-        JobAccept(job_id=1, job_type=JobType.NEW_MENU_SUGGEST, workflow_key="NEW_MENU:1", input={"focus": "겨울 음료"})
+        JobAccept(job_id=1, job_type=JobType.NEW_MENU_SUGGEST, workflow_key="NEW_MENU:1",
+                  input={"focus": "겨울 음료"} if job_input is None else job_input)
     )
     handlers = {JobType.NEW_MENU_SUGGEST: NewMenuSuggestHandler(spring, writer)}
     Worker(registry, handlers, spring, checkpointer, "worker-a").run_once()
@@ -133,6 +134,22 @@ def test_new_menu_job_with_unusable_focus_fails_once_without_retry(registry, che
     assert spring.saved == [] and writer.feedbacks == []
     last = spring.reports[-1][1]
     assert (last.status, last.error_code) == (ReportStatus.FAILED, code.value)
+
+
+def test_new_menu_job_fails_once_when_selected_item_is_no_longer_in_use(registry, checkpointer):
+    # PR #484 리뷰: 고른 재료(99)가 추천 중 사용 중지돼 맥락에 없으면 LLM 을 부르지 않고 바로 실패로 끝낸다
+    spring = FakeSpring([], context=ENOUGH_CONTEXT)
+    writer = FakeWriter([])
+
+    job = run_new_menu_job(registry, checkpointer, spring, writer,
+                           {"direction": "STOCK", "menuGroup": "DRINK", "itemIds": [1, 99]})
+
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.SELECTED_ITEM_UNAVAILABLE
+    assert job.attempts == 1                                     # 다시 해도 같은 결과라 재시도하지 않는다
+    assert writer.keyword_calls == 0 and writer.feedbacks == []  # LLM 을 부르지 않는다 (비용)
+    assert spring.saved == []
+    last = spring.reports[-1][1]
+    assert (last.status, last.error_code) == (ReportStatus.FAILED, "SELECTED_ITEM_UNAVAILABLE")
 
 
 def run_coupon_job(registry, checkpointer, spring, writer):

@@ -292,6 +292,7 @@ CREATE TABLE item (
   reorder_buffer_days  SMALLINT NOT NULL DEFAULT 1 CHECK (reorder_buffer_days BETWEEN 0 AND 7),
   manual_reorder_point DECIMAL(19,3) CHECK (manual_reorder_point >= 0),
   expected_daily_use   DECIMAL(19,3) CONSTRAINT ck_item_expected_daily_use CHECK (expected_daily_use > 0),
+  order_cycle_days     SMALLINT NOT NULL DEFAULT 7 CHECK (order_cycle_days BETWEEN 1 AND 7),
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT ck_item_reorder_manual CHECK ((reorder_mode = 'MANUAL') = (manual_reorder_point IS NOT NULL))
@@ -317,6 +318,7 @@ COMMENT ON COLUMN item.reorder_mode IS '부족 기준 모드 AUTO 자동 산정 
 COMMENT ON COLUMN item.reorder_buffer_days IS '자동 산정 보호 기간의 여유 일수 (주 거래처 배송 기간 + 이 값). 0 ~ 7, 기본 1';
 COMMENT ON COLUMN item.manual_reorder_point IS '사장님이 직접 정한 부족 기준 (관리 단위). MANUAL 일 때만 있다';
 COMMENT ON COLUMN item.expected_daily_use IS '사장님이 넣은 하루 예상 사용량 (관리 단위). 판매 기록 7일 미만 품목의 자동 부족 기준에 쓴다. NULL이면 모름';
+COMMENT ON COLUMN item.order_cycle_days IS '주문 주기 (일). 목표 확보 수량은 주 거래처 배송 기간 + 이 값 일 치. 1 ~ 7, 기본 7';
 COMMENT ON COLUMN item.created_at IS '생성 시각';
 COMMENT ON COLUMN item.updated_at IS '수정 시각 (앱에서 갱신)';
 
