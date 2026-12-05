@@ -1,6 +1,8 @@
 import Link from 'next/link';
 import ProductCard from '@/components/ProductCard';
 import { CATEGORIES, DELIVERY, SORTS, searchProducts } from '@/data/products';
+import HanSearch from '@/malls/hanbaguni/HanSearch';
+import { IS_HANBAGUNI } from '@/mall/config';
 
 const PAGE_SIZE = 20;
 
@@ -50,6 +52,7 @@ function FilterGroup({ title, options, current, param, base }) {
 
 export default async function SearchPage({ searchParams }) {
   const sp = await searchParams;
+  if (IS_HANBAGUNI) return <HanSearch sp={sp} />;
   const sword = (sp.sword ?? '').trim();
   const sort = SORTS.some((s) => s.value === sp.sorted_type) ? sp.sorted_type : 'recommend';
   const category = sp.category ?? '';

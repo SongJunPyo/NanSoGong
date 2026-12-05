@@ -44,7 +44,7 @@ function SearchBox({ className = '' }) {
   );
 }
 
-function CartAddedPopover() {
+export function CartAddedPopover() {
   const lastAdded = useMall((s) => s.lastAdded);
   const [visibleAt, setVisibleAt] = useState(null);
 

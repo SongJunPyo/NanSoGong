@@ -1,4 +1,6 @@
-// 새벽곳간 상품 가데이터: 카페 재료 검색어 10개 × 상품 10개.
+import { IS_HANBAGUNI } from '@/mall/config';
+
+// 상품 가데이터: 카페 재료 검색어 10개 × 상품 10개. (한바구니는 같은 상품을 판매자 여러 곳이 판다)
 // 최저가 찾기를 일부러 헷갈리게 섞었다: 포장 단위 차이(900mL · 1L · 1L×12), 할인, 품절,
 // 이름은 비슷하지만 다른 상품(딸기우유 · 딸기잼 · 땅콩버터), 단위가 다른 상품(휘핑 스프레이 g).
 
@@ -188,50 +190,128 @@ function seeded(n) {
   return x - Math.floor(x);
 }
 
-export const PRODUCTS = GROUPS.flatMap((group, gi) =>
-  group.items.map((row, i) => {
-    const [brand, name, volume, amount, unit, price, rate, storage, delivery, extra = {}] = row;
-    const no = 5100000 + (gi + 1) * 100 + (i + 1);
-    const sales = salePrice(price, rate);
-    const options = extra.options ?? [null];
-    const seq = gi * 10 + i;
-    return {
-      no: String(no),
-      keyword: group.keyword,
-      category: group.category,
-      brand,
-      name: `[${brand}] ${name}`,
-      shortDescription: extra.desc ?? '',
-      kind: extra.kind ?? group.kind,
-      tone: BRAND_TONE[brand] ?? '#1F5E4B',
-      pack: extra.pack ?? group.keyword,
-      volume,
-      salesUnit: '1개',
-      unit: { amount, label: unit },
+// 판매자와 배송비 규칙. fee: 기본 배송비, freeMin: 이 금액 이상이면 무료 (0 = 항상 무료, null = 무료 조건 없음)
+const SAEBYEOK_SELLER = { id: 'SB', name: '새벽곳간', fee: DELIVERY_FEE, freeMin: FREE_DELIVERY_MIN, arrival: null };
+
+const HB_SELLERS = [
+  { id: 'HB01', name: '한바구니직영', fee: 3000, freeMin: 19800, arrival: '내일 도착 보장', fast: true, official: true, satisfaction: 98.7, suffix: '' },
+  { id: 'HB02', name: '한빛식자재', fee: 0, freeMin: 0, arrival: '모레 도착 예정', satisfaction: 96.2, suffix: ' 업소용' },
+  { id: 'HB03', name: '카페재료창고', fee: 3000, freeMin: 30000, arrival: '내일 도착 보장', fast: true, satisfaction: 94.8, suffix: ' 카페용' },
+  { id: 'HB04', name: '골목마트', fee: 2500, freeMin: null, arrival: '모레 도착 예정', satisfaction: 91.5, suffix: ' 당일발송' },
+  { id: 'HB05', name: '바리스타마켓', fee: 0, freeMin: 0, arrival: '3일 이내 도착', satisfaction: 97.1, suffix: ' 바리스타 추천' },
+  { id: 'HB06', name: '산지직송농장', fee: 4000, freeMin: 50000, arrival: '3일 이내 도착', satisfaction: 93.4, suffix: ' 산지직송' },
+];
+
+const ALL_SELLERS = new Map([SAEBYEOK_SELLER, ...HB_SELLERS].map((s) => [s.id, s]));
+
+export function getSeller(id) {
+  return ALL_SELLERS.get(id) ?? SAEBYEOK_SELLER;
+}
+
+export const SELLERS = IS_HANBAGUNI ? HB_SELLERS : [SAEBYEOK_SELLER];
+
+// 판매자 한 곳에서 산 금액(subtotal)에 붙는 배송비
+export function shippingFee(seller, subtotal) {
+  if (subtotal <= 0 || seller.fee === 0 || seller.freeMin === 0) return 0;
+  if (seller.freeMin !== null && subtotal >= seller.freeMin) return 0;
+  return seller.fee;
+}
+
+export function shippingText(seller) {
+  if (seller.fee === 0 || seller.freeMin === 0) return '무료배송';
+  if (seller.freeMin === null) return `배송비 ${seller.fee.toLocaleString('ko-KR')}원`;
+  return `배송비 ${seller.fee.toLocaleString('ko-KR')}원 (${seller.freeMin.toLocaleString('ko-KR')}원 이상 무료)`;
+}
+
+function makeProduct({ no, group, row, seq, seller, priceFactor = 1, rateOverride, nameSuffix = '', groupKey, isAd = false }) {
+  const [brand, name, volume, amount, unit, rawPrice, rawRate, storage, delivery, extra = {}] = row;
+  const price = Math.round((rawPrice * priceFactor) / 10) * 10;
+  const rate = rateOverride ?? rawRate;
+  const sales = salePrice(price, rate);
+  const options = extra.options ?? [null];
+  return {
+    no: String(no),
+    groupKey,
+    keyword: group.keyword,
+    category: group.category,
+    brand,
+    name: `[${brand}] ${name}${nameSuffix}`,
+    shortDescription: extra.desc ?? '',
+    kind: extra.kind ?? group.kind,
+    tone: BRAND_TONE[brand] ?? '#1F5E4B',
+    pack: extra.pack ?? group.keyword,
+    volume,
+    salesUnit: '1개',
+    unit: { amount, label: unit },
+    basePrice: price,
+    discountRate: rate,
+    salesPrice: sales,
+    unitPriceText: unitPriceText(sales, amount, unit),
+    storage,
+    delivery,
+    seller,
+    isAd,
+    isSoldOut: Boolean(extra.soldOut),
+    isLowStock: Boolean(extra.lowStock),
+    minEa: 1,
+    maxEa: extra.maxEa ?? 40,
+    rating: Math.round((4 + seeded(seq + 300) * 0.9) * 10) / 10,
+    reviewCount: Math.floor(seeded(seq) * 9000) + 30,
+    sales: extra.sales ?? Math.floor(seeded(seq + 500) * 7000) + 100,
+    newRank: Math.floor(seeded(seq + 900) * 1000),
+    dealProducts: options.map((opt, oi) => ({
+      no: `${no}${oi + 1}`,
+      name: opt ? `${name} · ${opt}` : name,
+      optionName: opt,
       basePrice: price,
-      discountRate: rate,
       salesPrice: sales,
-      unitPriceText: unitPriceText(sales, amount, unit),
-      storage,
-      delivery,
       isSoldOut: Boolean(extra.soldOut),
-      isLowStock: Boolean(extra.lowStock),
-      minEa: 1,
-      maxEa: extra.maxEa ?? 40,
-      reviewCount: Math.floor(seeded(seq) * 9000) + 30,
-      sales: extra.sales ?? Math.floor(seeded(seq + 500) * 7000) + 100,
-      newRank: Math.floor(seeded(seq + 900) * 1000),
-      dealProducts: options.map((opt, oi) => ({
-        no: `${no}${oi + 1}`,
-        name: opt ? `${name} · ${opt}` : name,
-        optionName: opt,
-        basePrice: price,
-        salesPrice: sales,
-        isSoldOut: Boolean(extra.soldOut),
-      })),
-    };
-  }),
-);
+    })),
+  };
+}
+
+function buildSaebyeok() {
+  return GROUPS.flatMap((group, gi) =>
+    group.items.map((row, i) =>
+      makeProduct({ no: 5100000 + (gi + 1) * 100 + (i + 1), group, row, seq: gi * 10 + i, seller: SAEBYEOK_SELLER, groupKey: `${gi}-${i}` }),
+    ),
+  );
+}
+
+// 한바구니: 상품마다 판매자 1곳 + 앞쪽 3개 상품은 판매자 2곳이 더 판다 (가격 · 배송비가 다름)
+function buildHanbaguni() {
+  const RATES = [0, 0, 5, 8, 10, 13, 15, 20];
+  return GROUPS.flatMap((group, gi) =>
+    group.items.flatMap((row, i) => {
+      const seq = gi * 10 + i;
+      const base = (gi * 3 + i) % HB_SELLERS.length;
+      const sellers = i < 3 ? [base, (base + 2) % 6, (base + 4) % 6] : [base];
+      return sellers.map((si, k) => {
+        const seller = HB_SELLERS[si];
+        const s = seq * 7 + k * 13;
+        return makeProduct({
+          no: k === 0 ? 6100000 + (gi + 1) * 100 + (i + 1) : 6100000 + (gi + 1) * 100 + 50 + i * 2 + k,
+          group,
+          row,
+          seq: s,
+          seller,
+          priceFactor: 0.94 + seeded(s + 40) * 0.16,
+          rateOverride: k === 0 ? undefined : RATES[Math.floor(seeded(s + 70) * RATES.length)],
+          nameSuffix: seller.suffix,
+          groupKey: `${gi}-${i}`,
+          isAd: k === 0 && (i === 4 || i === 7),
+        });
+      });
+    }),
+  );
+}
+
+export const PRODUCTS = IS_HANBAGUNI ? buildHanbaguni() : buildSaebyeok();
+
+// 같은 상품을 파는 다른 판매자 (상품 상세의 "다른 판매자" 목록)
+export function getOtherSellers(product) {
+  return PRODUCTS.filter((p) => p.groupKey === product.groupKey && p.no !== product.no);
+}
 
 export const KEYWORDS = GROUPS.map((g) => ({ keyword: g.keyword, kind: g.kind, category: g.category }));
 
@@ -248,16 +328,24 @@ export function getDeal(dealNo) {
   return BY_DEAL.get(String(dealNo)) ?? null;
 }
 
-export const SORTS = [
-  { value: 'recommend', label: '추천순' },
-  { value: 'new', label: '신상품순' },
-  { value: 'sales', label: '판매량순' },
-  { value: 'benefit', label: '혜택순' },
-  { value: 'price_asc', label: '낮은 가격순' },
-  { value: 'price_desc', label: '높은 가격순' },
-];
+export const SORTS = IS_HANBAGUNI
+  ? [
+      { value: 'recommend', label: '랭킹순' },
+      { value: 'price_asc', label: '낮은가격순' },
+      { value: 'price_desc', label: '높은가격순' },
+      { value: 'review', label: '리뷰많은순' },
+      { value: 'new', label: '최신순' },
+    ]
+  : [
+      { value: 'recommend', label: '추천순' },
+      { value: 'new', label: '신상품순' },
+      { value: 'sales', label: '판매량순' },
+      { value: 'benefit', label: '혜택순' },
+      { value: 'price_asc', label: '낮은 가격순' },
+      { value: 'price_desc', label: '높은 가격순' },
+    ];
 
-export function searchProducts({ keyword = '', sort = 'recommend', category = '', delivery = '' }) {
+export function searchProducts({ keyword = '', sort = 'recommend', category = '', delivery = '', benefit = '', seller = '' }) {
   const q = keyword.replace(/\s+/g, '').toLowerCase();
   let list = PRODUCTS.filter((p) => {
     if (!q) return true;
@@ -266,6 +354,9 @@ export function searchProducts({ keyword = '', sort = 'recommend', category = ''
   });
   if (category) list = list.filter((p) => p.category === category);
   if (delivery) list = list.filter((p) => p.delivery === delivery);
+  if (benefit === 'free') list = list.filter((p) => p.seller.fee === 0 || p.seller.freeMin === 0);
+  if (benefit === 'fast') list = list.filter((p) => p.seller.fast);
+  if (seller) list = list.filter((p) => p.seller.id === seller);
   const sorted = [...list];
   const soldOutLast = (a, b) => Number(a.isSoldOut) - Number(b.isSoldOut);
   switch (sort) {
@@ -274,8 +365,12 @@ export function searchProducts({ keyword = '', sort = 'recommend', category = ''
     case 'benefit': sorted.sort((a, b) => soldOutLast(a, b) || b.discountRate - a.discountRate); break;
     case 'price_asc': sorted.sort((a, b) => soldOutLast(a, b) || a.salesPrice - b.salesPrice); break;
     case 'price_desc': sorted.sort((a, b) => soldOutLast(a, b) || b.salesPrice - a.salesPrice); break;
-    // 추천순: 검색어와 같은 재료 묶음을 먼저 (딸기 → 딸기 상품, 그다음 딸기우유 · 딸기 크림치즈)
-    default: sorted.sort((a, b) => soldOutLast(a, b) || Number(b.keyword === keyword.trim()) - Number(a.keyword === keyword.trim()));
+    case 'review': sorted.sort((a, b) => soldOutLast(a, b) || b.reviewCount - a.reviewCount); break;
+    // 추천순(랭킹순): 검색어와 같은 재료 묶음을 먼저 (딸기 → 딸기 상품, 그다음 딸기우유 · 딸기 크림치즈)
+    default: {
+      const exact = (p) => Number(p.keyword === keyword.trim());
+      sorted.sort((a, b) => soldOutLast(a, b) || exact(b) - exact(a) || (IS_HANBAGUNI ? b.sales - a.sales : 0));
+    }
   }
   return sorted;
 }

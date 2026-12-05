@@ -4,7 +4,9 @@
   "private": true,
   "scripts": {
     "dev": "next dev -p 3100",
+    "dev:hanbaguni": "NEXT_PUBLIC_MALL=hanbaguni next dev -p 3200",
     "build": "next build",
+    "build:hanbaguni": "NEXT_PUBLIC_MALL=hanbaguni next build",
     "start": "next start -p 3100"
   },
   "dependencies": {

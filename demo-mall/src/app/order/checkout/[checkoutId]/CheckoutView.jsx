@@ -5,7 +5,8 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import PackShot from '@/components/PackShot';
 import { IconChevron } from '@/components/Icons';
-import { getProduct } from '@/data/products';
+import { getProduct, getSeller } from '@/data/products';
+import { IS_HANBAGUNI } from '@/mall/config';
 import { useMall } from '@/lib/store';
 import { useHydrated } from '@/lib/useHydrated';
 import { PAYMENT_METHODS } from '@/lib/payment';
@@ -157,6 +158,7 @@ export default function CheckoutView({ checkoutId }) {
                       <div className="min-w-0 flex-1">
                         <p className="text-[15px]">{it.name}</p>
                         {it.optionName && <p className="text-[13px] text-ink-3">{it.optionName}</p>}
+                        {IS_HANBAGUNI && it.sellerId && <p className="text-[12px] text-ink-3">판매자 {getSeller(it.sellerId).name}</p>}
                       </div>
                       <span className="w-[60px] text-center text-[14px]">{it.quantity}개</span>
                       <div className="w-[110px] text-right">
@@ -254,7 +256,10 @@ export default function CheckoutView({ checkoutId }) {
             <div className="flex justify-between py-1.5"><dt>주문금액</dt><dd>{num(amounts.salesTotal)}원</dd></div>
             <div className="flex justify-between py-1 text-[13px] text-ink-3"><dt>ㄴ 상품금액</dt><dd>{num(amounts.productTotal)}원</dd></div>
             <div className="flex justify-between py-1 text-[13px] text-ink-3"><dt>ㄴ 상품할인금액</dt><dd>{amounts.discount ? '-' : ''}{num(amounts.discount)}원</dd></div>
-            <div className="flex justify-between py-1.5"><dt>배송비</dt><dd>{amounts.deliveryFee ? '+' : ''}{num(amounts.deliveryFee)}원</dd></div>
+            <div className="flex justify-between py-1.5">
+              <dt>배송비{IS_HANBAGUNI && amounts.sellerCount > 1 && <span className="text-[12px] text-ink-3"> (판매자 {amounts.sellerCount}곳)</span>}</dt>
+              <dd>{amounts.deliveryFee ? '+' : ''}{num(amounts.deliveryFee)}원</dd>
+            </div>
             <div className="mt-4 flex items-baseline justify-between border-t border-line pt-5">
               <dt>최종결제금액</dt>
               <dd><b className="text-[24px] font-bold">{num(amounts.total)}</b> 원</dd>

@@ -6,7 +6,8 @@
 
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import { getDeal, DELIVERY_FEE, FREE_DELIVERY_MIN } from '@/data/products';
+import { getDeal, getSeller, shippingFee } from '@/data/products';
+import { MALL } from '@/mall/config';
 
 const GUEST = '__guest';
 const SERVER_STORAGE = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
@@ -46,12 +47,22 @@ function orderNo() {
   return `${String(d.getFullYear()).slice(2)}${p(d.getMonth() + 1)}${p(d.getDate())}${tail}`;
 }
 
+// 배송비는 판매자별로 계산해서 더한다 (새벽곳간은 판매자가 하나뿐이라 기존 규칙과 같다)
+export function sellerSubtotals(lines) {
+  const by = {};
+  lines.forEach((l) => {
+    by[l.sellerId] = (by[l.sellerId] ?? 0) + l.salesPrice * l.quantity;
+  });
+  return by;
+}
+
 export function calcAmounts(lines) {
   const productTotal = lines.reduce((s, l) => s + l.basePrice * l.quantity, 0);
   const salesTotal = lines.reduce((s, l) => s + l.salesPrice * l.quantity, 0);
   const discount = productTotal - salesTotal;
-  const deliveryFee = salesTotal === 0 || salesTotal >= FREE_DELIVERY_MIN ? 0 : DELIVERY_FEE;
-  return { productTotal, discount, deliveryFee, total: salesTotal + deliveryFee, salesTotal };
+  const subs = sellerSubtotals(lines);
+  const deliveryFee = Object.entries(subs).reduce((s, [id, sub]) => s + shippingFee(getSeller(id), sub), 0);
+  return { productTotal, discount, deliveryFee, total: salesTotal + deliveryFee, salesTotal, sellerCount: Object.keys(subs).length };
 }
 
 export function cartLines(items) {
@@ -64,6 +75,7 @@ export function cartLines(items) {
         ...it,
         product,
         deal,
+        sellerId: product.seller.id,
         basePrice: deal.basePrice,
         salesPrice: deal.salesPrice,
         unavailable: deal.isSoldOut,
@@ -77,7 +89,7 @@ export const useMall = create(
     (set, get) => ({
       members: { [SEED_MEMBER.loginId]: SEED_MEMBER },
       addresses: { [SEED_MEMBER.loginId]: [SEED_ADDRESS] },
-      payments: { [SEED_MEMBER.loginId]: 'TOSS_PAY' },
+      payments: { [SEED_MEMBER.loginId]: MALL.defaultPayment },
       session: null,
       carts: {},
       checkouts: {},
@@ -172,17 +184,19 @@ export const useMall = create(
 
       // 주문서 만들기 (POST /order/v2/proceed-to-checkout)
       // 주문서는 ID로 저장한다: 서버의 실행기가 만든 주문서를 사장님 기기에서 열기 위해서다.
-      proceedToCheckout({ returnUrl } = {}) {
+      // dealNos 를 주면 그 상품만 주문한다 (상품 상세의 [구매하기])
+      proceedToCheckout({ returnUrl, dealNos } = {}) {
         const me = get().session;
         if (!me) return { ok: false, code: 'LOGIN_REQUIRED' };
         const address = (get().addresses[me] ?? []).find((a) => a.isDefault);
         if (!address) return { ok: false, code: 'ADDRESS_REQUIRED', message: '배송지를 입력해주세요' };
-        const lines = cartLines(get().carts[me] ?? []).filter((l) => l.selected && !l.unavailable);
+        const lines = cartLines(get().carts[me] ?? []).filter((l) => (dealNos ? dealNos.includes(l.dealNo) : l.selected) && !l.unavailable);
         if (lines.length === 0) return { ok: false, code: 'EMPTY', message: '상품을 선택해주세요' };
         const id = randomId('CK');
         const items = lines.map((l) => ({
           dealNo: l.dealNo,
           productNo: l.product.no,
+          sellerId: l.sellerId,
           name: l.product.name,
           optionName: l.deal.optionName,
           quantity: l.quantity,
@@ -254,7 +268,7 @@ export const useMall = create(
       },
     }),
     {
-      name: 'saebyeok-mall',
+      name: MALL.storageKey,
       storage: createJSONStorage(() => (typeof window === 'undefined' ? SERVER_STORAGE : window.localStorage)),
       partialize: (s) => {
         const { lastAdded, ...rest } = s;
