@@ -154,7 +154,7 @@ export function usePurchaseNeed(itemId, { enabled = true } = {}) {
   })
 }
 
-/** 발주 필요량 목록 전체 (부족 품목 한눈에 보기). 품목 한 건 훅(usePurchaseNeed)과 캐시를 나눠 쓴다 */
+/** 발주 필요량 목록 전체 (AI 발주 추천 팝업). 품목 한 건 훅(usePurchaseNeed)과 캐시를 나눠 쓴다 */
 export function usePurchaseNeeds({ enabled = true } = {}) {
   const scope = useInventoryScope()
   return useQuery({

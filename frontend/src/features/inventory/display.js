@@ -286,7 +286,7 @@ export function shortageSummaryText(rows = []) {
 }
 
 /**
- * 부족 품목 한눈에 보기의 예상 금액 = 추천 수량(구매 단위) × 단가(1 구매 단위). 배송비 빼고, 원 단위 반올림.
+ * AI 발주 추천 팝업의 예상 금액 = 추천 수량(구매 단위) × 단가(1 구매 단위). 배송비 빼고, 원 단위 반올림.
  * 주요 거래처 · 단가가 없거나 추천 수량이 0 이하면 null (계산하지 않는다)
  */
 export function orderEstimate({ supplierId, orderQty } = {}, packPrice) {
@@ -295,4 +295,25 @@ export function orderEstimate({ supplierId, orderQty } = {}, packPrice) {
   if (!supplierId || orderQty === null || orderQty === undefined || packPrice === null || packPrice === undefined) return null
   if (!Number.isFinite(qty) || !Number.isFinite(price) || qty <= 0 || price < 0) return null
   return Math.round(qty * price)
+}
+
+/**
+ * AI 발주 추천 팝업의 업체별 묶음 — 주요 거래처가 같은 품목끼리 모아 업체마다 낼 금액(소계)을 낸다.
+ *   lines: [{ supplierId, supplierName, total }] (total = 예상 금액, 계산 못 하면 null)
+ *   → [{ key, supplierId, supplierName, lines, subtotal, counted }] · 처음 나온 순서, 주요 거래처 없는 품목은 맨 뒤 한 묶음
+ *   subtotal 은 계산한 줄만 더한다 (counted = 계산한 줄 수). 하나도 없으면 null
+ */
+export function groupBySupplier(lines = []) {
+  const groups = new Map()
+  for (const line of lines) {
+    const key = line.supplierId ?? 'none'
+    if (!groups.has(key)) groups.set(key, { key, supplierId: line.supplierId ?? null, supplierName: line.supplierName ?? null, lines: [] })
+    groups.get(key).lines.push(line)
+  }
+  return [...groups.values()]
+    .sort((a, b) => (a.supplierId === null) - (b.supplierId === null))
+    .map((group) => {
+      const counted = group.lines.filter((line) => line.total !== null && line.total !== undefined)
+      return { ...group, counted: counted.length, subtotal: counted.length ? counted.reduce((sum, line) => sum + line.total, 0) : null }
+    })
 }

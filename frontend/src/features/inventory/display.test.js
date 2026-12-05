@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { baseText, cleanDecimalInput, formatQty, formatStockTime, hasPack, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint, reorderBasisExplain, reorderSettingBody, expectedDailyUseValue, REORDER_MODE_LABEL, shortageSummaryText, orderEstimate, rowThresholdText } from './display.js'
+import { baseText, cleanDecimalInput, formatQty, formatStockTime, hasPack, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint, reorderBasisExplain, reorderSettingBody, expectedDailyUseValue, REORDER_MODE_LABEL, shortageSummaryText, orderEstimate, rowThresholdText, groupBySupplier } from './display.js'
 
 test('시각 글자: 한국 시간, 올해가 아니면 연도를 붙인다', () => {
   const now = new Date('2026-12-01T03:00:00Z')
@@ -219,4 +219,20 @@ test('검토 기준 · 목표 글자: 추정 재고와 같은 핵심 단위', ()
   assert.equal(rowThresholdText(117.086, { unit: 'EA', purchaseUnit: '박스', packSize: 50 }), '117.1개')
   assert.equal(rowThresholdText(1500, { unit: 'G', purchaseUnit: null, packSize: null }), '1,500g')
   assert.equal(rowThresholdText(null, milk), '기준 산정 전')
+})
+
+test('AI 발주 추천 업체별 묶음: 같은 거래처끼리 소계, 거래처 없는 품목은 맨 뒤', () => {
+  const groups = groupBySupplier([
+    { name: '우유', supplierId: null, supplierName: null, total: null },
+    { name: '원두', supplierId: 1, supplierName: '한빛커피유통', total: 50000 },
+    { name: '티라미수', supplierId: 2, supplierName: '다온베이커리포장', total: 32000 },
+    { name: '시럽', supplierId: 1, supplierName: '한빛커피유통', total: 15000 },
+    { name: '컵', supplierId: 2, supplierName: '다온베이커리포장', total: null },
+  ])
+  assert.deepEqual(groups.map((g) => [g.supplierName, g.lines.map((l) => l.name), g.subtotal, g.counted]), [
+    ['한빛커피유통', ['원두', '시럽'], 65000, 2],
+    ['다온베이커리포장', ['티라미수', '컵'], 32000, 1],
+    [null, ['우유'], null, 0],
+  ])
+  assert.deepEqual(groupBySupplier([]), [])
 })
