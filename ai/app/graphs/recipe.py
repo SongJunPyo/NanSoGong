@@ -200,10 +200,12 @@ class NewMenuChoice:
 
     menu_group: str | None = None               # DRINK · FOOD
     item_ids: tuple[int, ...] = ()              # 남은 재료 방향에서 고른 재료
+    # 요즘 뜨는 메뉴에서 고른 키워드. 트렌드 조회 결과와 상관없이 초안 프롬프트에 넣는다 (트렌드가 없어도 방향을 알게, PR #484 리뷰)
+    keyword: str | None = None
 
 
 def choice_of(state: "RecipeState") -> NewMenuChoice:
-    return NewMenuChoice(state.get("menu_group"), tuple(state.get("item_ids") or ()))
+    return NewMenuChoice(state.get("menu_group"), tuple(state.get("item_ids") or ()), state.get("keyword") or None)
 
 
 def menu_group_text(choice: NewMenuChoice | None, context: MenuSuggestContext) -> str:
@@ -521,7 +523,7 @@ def build_prompt(
 ) -> str:
     """LLM 에 보낼 글을 만든다. 단가 · 원가는 넣지 않는다 (필요한 정보만 보낸다).
 
-    choice: 신메뉴에서 화면이 고른 메뉴 종류 · 꼭 쓸 재료 (#481, 없으면 "(정하지 않음)" · "(없음)").
+    choice: 신메뉴에서 화면이 고른 메뉴 종류 · 꼭 쓸 재료 · 키워드 (#481, 없으면 "(정하지 않음)" · "(없음)").
 
     menu_name 이 없으면 신메뉴 추천. 계절에 맞게 추천하도록 기준 날짜(today, 없으면 오늘 한국 날짜)를 넣는다.
     신메뉴 추천의 context 는 MenuSuggestContext 다 (메뉴 분류 · 판매 분석 · 검색 트렌드 · 부족한 자료 안내를 더 넣는다).
@@ -552,6 +554,7 @@ def build_prompt(
             today=f"{today.isoformat()} ({today.month}월)", items=items, menus=menu_lines(context.menus),
             sales=sales_text(context.sales), trends=trends_text(trends), data_gaps=gaps, feedback=feedback,
             menu_group=menu_group_text(choice, context), selected_items=selected_items_text(choice, context),
+            keyword=(choice.keyword if choice and choice.keyword else "(없음)"),
         )
     if option:
         return render(

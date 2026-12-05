@@ -253,6 +253,20 @@ def test_prompts_carry_menu_group_with_its_categories_and_selected_items():
     assert "꼭 쓸 재료 (itemId | 이름 | 단위)\n1 | 딸기청 | G\n" in prompt     # 맥락에 없는 99 는 적지 않는다
     assert "메뉴 종류\n푸드 (이 종류의 매장 분류: 디저트)" in keywords_prompt
     assert "메뉴 종류\n(정하지 않음)" in old and "꼭 쓸 재료 (itemId | 이름 | 단위)\n(없음)" in old
+    assert "사장님이 고른 키워드\n(없음)" in old
+
+
+def test_chosen_keyword_reaches_draft_prompt_even_without_trend_data():
+    # PR #484 리뷰: 트렌드를 못 받아도(미설정 · 목업 · 실패) 사장님이 고른 키워드는 초안 프롬프트에 들어간다
+    spring = FakeSpring([VALID], context=ENOUGH_CONTEXT)    # 트렌드 응답 기본값 = available: false
+    writer = FakeWriter([NEW_MENU_DRAFT])
+
+    result = run_with(spring, writer, focus=None, direction="TREND", menu_group="FOOD", keyword="흑임자")
+    prompt = build_prompt(None, ENOUGH_CONTEXT, today=date(2026, 11, 30), trends=None, choice=writer.choices[0])
+
+    assert result["outcome"] == RecipeOutcome.SAVED
+    assert writer.choices[0] == NewMenuChoice("FOOD", (), "흑임자")
+    assert "(트렌드 자료 없음)" in prompt and "사장님이 고른 키워드\n흑임자\n" in prompt
 
 
 def test_choice_problems_find_unused_selected_item_and_other_group():
