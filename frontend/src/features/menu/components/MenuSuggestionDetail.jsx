@@ -6,7 +6,7 @@ import { toast } from '@/components/ui/toast'
 import { won } from '@/lib/format'
 import { useMenuActions, useMenuCategories, useNewMenuSuggestion } from '@/features/menu/queries'
 import {
-  SUGGESTION_COST_STATUS, categoryOf, rowsFromSuggestion,
+  categoryOf, rowsFromSuggestion,
   suggestionDraft, toMenuRequest, toRecipeItems, unitLabel, validateMenuDraft, validateRecipeRows,
 } from '@/features/menu/menuModel'
 import { recommendationMode } from '../menuRecommendationModel'
@@ -33,18 +33,12 @@ function Price({ detail }) {
   return <Section title={detail.categoryGroup === 'DRINK' ? '1잔 원가' : '1개 원가'}>
     <dl className="flex flex-col gap-2">
       {detail.lines.map((line, index) => <div key={index} className="flex items-start justify-between gap-3 text-caption">
-        <dt className="min-w-0 text-ink">{line.itemName} <span className="num">{Number(line.quantity).toLocaleString('ko-KR', { maximumFractionDigits: 3 })}{unitLabel(line.unit)}</span>{!line.ok && <span className="ml-1 text-warning">{line.reason === 'NEW_ITEM' ? '새 재료' : '확인 필요'}</span>}</dt>
+        <dt className="min-w-0 text-ink">{line.itemName} <span className="num">{Number(line.quantity).toLocaleString('ko-KR', { maximumFractionDigits: 3 })}{unitLabel(line.unit)}</span>{!line.ok && <span className="ml-1 text-warning">{line.reason === 'NEW_ITEM' ? 'NEW' : '확인 필요'}</span>}</dt>
         <dd className="num shrink-0 text-ink">{line.ok && line.unitCost != null ? money(Number(line.quantity) * Number(line.unitCost)) : '확인 불가'}</dd>
       </div>)}
       <div className="mt-1 flex items-start justify-between gap-3 border-t border-line pt-3 text-label font-bold text-ink"><dt>원가{detail.suggestedCostRate != null && ` (원가율 ${Number(detail.suggestedCostRate)}%)`}</dt><dd className="num shrink-0">{money(detail.cost)}</dd></div>
       <div className="flex items-start justify-between gap-3 text-caption font-bold text-woori-deep"><dt>{detail.suggestedPrice == null ? '남는 금액' : `판매가 ${money(detail.suggestedPrice)} 기준 남는 금액`}</dt><dd className="num shrink-0">{money(detail.suggestedGrossProfit)}</dd></div>
     </dl>
-    {detail.costStatus !== 'COMPLETE' && <p className="text-caption text-warning">{SUGGESTION_COST_STATUS[detail.costStatus] ?? '원가 확인이 필요해요.'}</p>}
-    <p className="text-[11px] text-ink-sub">인건비·임대료·수수료·세금 제외 · 재료별 금액은 원 단위 반올림</p>
-    <details className="text-caption text-ink-sub"><summary className="min-h-11 cursor-pointer content-center font-medium">판매가 계산 기준</summary>
-      <p className="mt-1">추천 판매가 = 원가 ÷ 목표 원가율 {Number(detail.targetCostRate)}%{detail.targetCostRateDefault ? ' (기본값)' : ''}, 100원 단위 반올림</p>
-      {detail.categoryPrice && <p className="mt-1">같은 카테고리 가격대: {money(detail.categoryPrice.min)} ~ {money(detail.categoryPrice.max)} ({detail.categoryPrice.count}개)</p>}
-    </details>
   </Section>
 }
 
@@ -103,23 +97,40 @@ export default function MenuSuggestionDetail({ suggestionId }) {
   const detail = useNewMenuSuggestion(suggestionId)
   const categories = useMenuCategories()
   const [recipeOpen, setRecipeOpen] = useState(false)
+  const [highlightNewItems, setHighlightNewItems] = useState(false)
+  const newItemsRef = useRef(null)
   if (detail.error || categories.error) return <p role="alert" className="text-label text-danger">{(detail.error ?? categories.error).message}</p>
   if (!detail.data || !categories.data) return <p role="status" className="py-6 text-center text-label text-ink-sub">추천을 불러오고 있어요…</p>
   const data = detail.data
+  const hasNewItems = data.lines.some((line) => line.reason === 'NEW_ITEM')
+  const newItemsId = `menu-new-ingredients-${suggestionId}`
+  const reviewRecipe = () => {
+    if (hasNewItems) {
+      setRecipeOpen(false)
+      setHighlightNewItems(true)
+      newItemsRef.current?.focus({ preventScroll: true })
+      newItemsRef.current?.scrollIntoView({ block: 'nearest' })
+      return
+    }
+    setRecipeOpen(!recipeOpen)
+  }
   return (
     <div className="flex flex-col gap-4 bg-surface-muted/40 pb-4">
       <div className="flex flex-wrap items-center gap-2"><h2 className="text-h2 font-bold text-ink">{data.menuName}</h2>{data.category && <Pill tone="gray">{data.category}</Pill>}{data.addedMenuId && <Pill tone="ok">메뉴 추가됨</Pill>}</div>
       <Evidence detail={data} />
       <Price detail={data} />
       <Section title="레시피 초안">
-        <ul className="flex flex-col gap-2">{data.lines.map((line, index) => <li key={index} className="flex flex-wrap items-center gap-2 text-label text-ink"><span>{line.itemName} <strong className="num">{Number(line.quantity).toLocaleString('ko-KR', { maximumFractionDigits: 3 })}{unitLabel(line.unit)}</strong></span>{line.reason === 'NEW_ITEM' && <Pill tone="amber">새 재료</Pill>}</li>)}</ul>
+        <ul className="flex flex-col gap-2">{data.lines.map((line, index) => <li key={index} className="flex flex-wrap items-center gap-2 text-label text-ink"><span>{line.itemName} <strong className="num">{Number(line.quantity).toLocaleString('ko-KR', { maximumFractionDigits: 3 })}{unitLabel(line.unit)}</strong></span>{line.reason === 'NEW_ITEM' && <Pill tone="amber">NEW</Pill>}</li>)}</ul>
         {data.description && <p className="whitespace-pre-line text-caption leading-relaxed text-ink-sub">{data.description}</p>}
       </Section>
+      {hasNewItems && <div ref={newItemsRef} id={newItemsId} tabIndex={-1} role="note" className={`rounded-xl border bg-warning-bg px-3 py-3 text-caption leading-relaxed text-amber-900 transition-shadow focus:outline-none ${highlightNewItems ? 'border-warning ring-2 ring-warning/60 ring-offset-2' : 'border-warning/20'}`}>
+        매장에 없는 새 재료예요. <Link to="/inventory/items/new/edit" className="rounded-sm font-bold underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-warning">재고에서 품목을 먼저 등록</Link>해 주세요.
+      </div>}
       {data.addedMenuId
         ? <div className="flex flex-col gap-2 border-t border-line pt-4"><p className="text-label text-ink">이 추천으로 이미 메뉴를 추가했어요.</p><Link to={'/menu/recommendations/added?menuId=' + data.addedMenuId} className="text-label font-bold text-woori-deep underline">추가한 메뉴 보기</Link></div>
         : <>
-          <button type="button" aria-expanded={recipeOpen} aria-controls={`menu-recipe-review-${suggestionId}`} onClick={() => setRecipeOpen(!recipeOpen)} className="inline-flex min-h-9 items-center justify-center self-start rounded-lg bg-woori-deep px-4 text-caption font-bold text-white transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">레시피 확인</button>
-          <div id={`menu-recipe-review-${suggestionId}`} hidden={!recipeOpen} className="rounded-card border border-line bg-white p-4"><AddForm key={data.suggestionId} detail={data} categories={categories.data} /></div>
+          <button type="button" aria-expanded={recipeOpen && !hasNewItems} aria-describedby={hasNewItems ? newItemsId : undefined} aria-controls={`menu-recipe-review-${suggestionId}`} onClick={reviewRecipe} className="inline-flex min-h-9 items-center justify-center self-start rounded-lg bg-woori-deep px-4 text-caption font-bold text-white transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">레시피 확인</button>
+          <div id={`menu-recipe-review-${suggestionId}`} hidden={!recipeOpen || hasNewItems} className="rounded-card border border-line bg-white p-4"><AddForm key={data.suggestionId} detail={data} categories={categories.data} /></div>
         </>}
     </div>
   )
