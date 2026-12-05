@@ -47,6 +47,27 @@ def test_unquoted_value_is_masked_too():
     assert mask_page_text(text) == f"  - paragraph: {ADDRESS_TAG}\n  - paragraph: {PHONE_TAG}"
 
 
+@pytest.mark.parametrize(
+    "typed, masked",
+    [
+        ("한빛카페 010-0000-1234", PHONE_TAG),
+        ("서울특별시 성동구 가상로 12", ADDRESS_TAG),
+        ("한빛카페님", f"{NAME_TAG}님"),
+    ],
+)
+def test_typed_field_value_after_colon_is_masked(typed, masked):
+    # 입력칸 값은 접근성 이름 뒤 콜론 다음에 따옴표 없이 온다
+    text = f'  - searchbox "검색어를 입력해주세요": {typed} [ref=e2]'
+
+    assert mask_page_text(text) == f'  - searchbox "검색어를 입력해주세요": {masked} [ref=e2]'
+
+
+def test_typed_search_keyword_and_group_headers_are_kept():
+    text = '  - searchbox "검색어를 입력해주세요": 원두 1kg [ref=e2]\n  - region "상온 상품":\n  - navigation "내 메뉴":'
+
+    assert mask_page_text(text) == text
+
+
 # ---------- 가리지 않는 것 ----------
 
 

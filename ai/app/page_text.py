@@ -33,9 +33,12 @@ _ADDRESS = re.compile(
 _HONORIFIC = re.compile(r"\S+님(?![\w])")
 _QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"')
 _UNQUOTED_VALUE = re.compile(r"^(\s*-\s*[^:\"]+?:\s+)(.+)$")   # - text: 서울특별시 … (따옴표 없는 글)
+# - searchbox "검색어를 입력해주세요": 입력한 글 [ref=e2] (입력칸 값은 이름 뒤 콜론 다음에 따옴표 없이 온다)
+_FIELD_VALUE = re.compile(r'^(.*"(?:\s*\[[^\]]*\])*:\s+)(.+?)((?:\s*\[[^\]]*\])*)$')
 
 
-def _mask_value(value: str) -> str:
+def mask_value(value: str) -> str:
+    """값 하나를 가린다: 주소면 [주소], 전화번호가 들었으면 [전화번호], "○○님" 은 [이름]님. 루프 기록의 입력 글에도 쓴다."""
     if _ADDRESS.search(value):
         return ADDRESS_TAG
     if _PHONE.search(value):
@@ -48,11 +51,14 @@ def mask_page_text(text: str) -> str:
     lines = []
     for line in text.splitlines():
         if '"' in line:
-            line = _QUOTED.sub(lambda m: f'"{_mask_value(m.group(1))}"', line)
+            line = _QUOTED.sub(lambda m: f'"{mask_value(m.group(1))}"', line)
+            m = _FIELD_VALUE.match(line)
+            if m:
+                line = m.group(1) + mask_value(m.group(2)) + m.group(3)
         else:
             m = _UNQUOTED_VALUE.match(line)
             if m:
-                line = m.group(1) + _mask_value(m.group(2))
+                line = m.group(1) + mask_value(m.group(2))
         lines.append(line)
     return "\n".join(lines)
 
