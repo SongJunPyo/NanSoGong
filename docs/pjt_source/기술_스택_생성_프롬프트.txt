@@ -1,0 +1,30 @@
+Generation mode: built-in image_gen
+
+Use case: infographic-diagram.
+Create ONE polished Korean technology-stack presentation infographic, wide landscape canvas approximately 2400x1080 (about 2.2:1). White background, flat crisp vector-like brand logos and typesetting, no photography, no mockup frame. This is the technical stack of a real Korean small business management service. All technology names below must be accurate and spelled exactly. Do not replace them with similar products.
+
+REFERENCE LAYOUT: large bold Korean title centered near top, exact text "기술 스택", blue #0069AC. Under it a single horizontal row of FOUR equally sized pale blue-gray (#EFF5FA) rounded rectangular cards with generous padding and equal gutters. Each card has a blue pill tab overlapping the top center edge with white bold heading. Headings left to right exactly: "FE", "BE", "Infra", "AI". Each card contains a TWO-COLUMN by THREE-ROW grid: recognizable brand logo above, small dark gray centered caption below. Keep all 24 logos similarly sized, clearly separated, aligned, with spacious gutters and no crossing into other cells. Reproduce familiar recognizable logos in their normal brand colors. Where a logo is a wordmark, use that actual wordmark cleanly. Use Korean sans-serif for title, clean sans-serif captions. The layout should look like a finished professional slide, with all labels large enough to read.
+
+EXACT CARD CONTENT in row order (left cell / right cell):
+FE:
+Row 1: React atom logo, caption "React 19" / yellow JavaScript JS square, caption "JavaScript"
+Row 2: Vite lightning logo, caption "Vite" / TanStack Query logo, caption "TanStack Query"
+Row 3: Zustand bear logo, caption "Zustand" / Tailwind cyan waves logo, caption "Tailwind CSS"
+
+BE:
+Row 1: Java cup logo, caption "Java 21" / Spring Boot green power hexagon logo, caption "Spring Boot 4"
+Row 2: PostgreSQL blue elephant logo, caption "PostgreSQL 17" / Redis red stacked blocks logo, caption "Redis"
+Row 3: Spring Security green shield logo, caption "Spring Security" / Spring Data green leaf/data logo, caption "Spring Data JPA"
+
+Infra:
+Row 1: AWS black aws wordmark with orange smile, caption "AWS" / Docker blue whale logo, caption "Docker"
+Row 2: GitHub Actions logo, caption "GitHub Actions" / AWS CloudFormation official logo, caption "CloudFormation"
+Row 3: Prometheus orange flame logo, caption "Prometheus" / Grafana orange spiral logo, caption "Grafana"
+
+AI:
+Row 1: Python blue/yellow snakes logo, caption "Python 3.12" / FastAPI turquoise lightning circle logo, caption "FastAPI"
+Row 2: LangGraph logo, caption "LangGraph" / Anthropic Claude warm terracotta starburst logo, caption "Claude API"
+Row 3: LightGBM colorful geometric logo, caption "LightGBM" / LangSmith logo, caption "LangSmith"
+
+Small discreet centered footer outside the cards near bottom: "AWS: EC2 · RDS · ElastiCache · S3 · CloudFront · ECR · CodeDeploy".
+Do not add any other technologies. In particular do NOT include TypeScript, MySQL, Jenkins, SonarQube, Spring Batch, SHAP, Gemini, or crontab. No duplicate labels, no gibberish, no watermark. Ensure labels never overlap logos. This is a final shareable infographic with very clean typography and proportions.
