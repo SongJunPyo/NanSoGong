@@ -33,7 +33,7 @@ AI 코딩 도구(Claude Code · Codex · Cursor 등)가 이 저장소에서 작�
 | [README.md](README.md) | 실행 방법, 환경 구성, 브랜치 전략, CI/CD, 자주 나는 문제 |
 | [유저 플로우 1.05](docs/pjt_source/유저_플로우_1.05.md), `요구사항정의서_수정본1.1.xlsx` | 사용자 흐름 · 예외 처리 · 기능 요구사항 번호(구현-x-y). 1.04 원본은 보존한다 |
 | [docs/pjt_source/store-agent-db.sql](docs/pjt_source/store-agent-db.sql) | 전체 표 구조 (32개) |
-| [contracts/](contracts/) | Spring ↔ Python 내부 API · 실행기 명령 · 결과의 JSON 예시. Java · Python 계약 테스트가 같은 파일로 모양을 검증한다 (실행기 · 발주 제안 계약은 지금 Python만. 기능별 폴더의 `README.md`) |
+| [contracts/](contracts/) | Spring ↔ Python 내부 API · 실행기 명령 · 결과의 JSON 예시. Java · Python 계약 테스트가 같은 파일로 모양을 검증한다 (실행기 계약은 지금 Python만. 기능별 폴더의 `README.md`) |
 | [.github/](.github/pull_request_template.md) PR · 이슈 템플릿 | PR 본문 형식(팀원이 할 일 포함), 기능 · 버그 · 도메인 요청 · 결정 이슈 형식 |
 | [WONIT-A/07_cicd](https://github.com/WONIT-A/07_cicd) | 구조의 기준. 새 패키지 · 폴더 · 클래스를 만들 때 같은 계층의 파일 모양을 먼저 참고한다 |
 
@@ -127,8 +127,9 @@ AI 코딩 도구(Claude Code · Codex · Cursor 등)가 이 저장소에서 작�
 
 - API 키 · 비밀번호는 로컬 `.env` 또는 배포 환경의 Secrets에만 둔다. 코드 · `application*.yml` · 커밋 메시지 · 로그 · 이슈 · AI 입력에 인증 원문을 넣지 않는다.
 - `.env` 는 커밋하지 않는다 (`.env.example` 만 커밋).
-- 쇼핑몰 로그인 세션 · 쿠키 · 비밀번호는 서버 DB · 로그 · 추적에 넣지 않는다. DB에는 참조(`auth_ref`)만 둔다. 보관 방식은 미정이다 ([ai.md](docs/rules/ai.md#인증--입력-데이터)).
+- 쇼핑몰 로그인 세션 · 쿠키 · 비밀번호 · 연결 토큰은 서버 DB · 로그 · 추적에 넣지 않는다. DB에는 참조(`auth_ref`)만 둔다. 연결 토큰 원문은 Spring 이 암호화해 Redis 에 둔다 ([ai.md](docs/rules/ai.md#인증--입력-데이터)).
 - 개인정보(이름 · 전화번호 · 사업자번호 · 배송지)를 로그 · 프롬프트 · 추적에 넣지 않는다.
+- 브라우저 페이지 글도 같다. 이름 · 전화번호 · 주소를 가린 뒤 보내고, 배송지가 보이는 주문서 화면은 보내지 않는다.
 
 ### 4-2. 환경을 바꿀 때
 
