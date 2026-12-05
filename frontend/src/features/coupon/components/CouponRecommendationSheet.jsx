@@ -2,7 +2,7 @@ import { Dialog } from 'radix-ui'
 import { Sparkles, X } from 'lucide-react'
 
 /** 매출 진단과 같은 크기·배치의 쿠폰 추천 진행 창. */
-export default function CouponRecommendationSheet({ open, onOpenChange, onCloseAutoFocus, completed = false, children }) {
+export default function CouponRecommendationSheet({ open, onOpenChange, onCloseAutoFocus, completed = false, contentKey, children }) {
   return <Dialog.Root open={open} onOpenChange={onOpenChange}>
     <Dialog.Portal>
       <Dialog.Overlay className="animate-fade-in fixed inset-0 z-[60] bg-black/45" />
@@ -15,7 +15,7 @@ export default function CouponRecommendationSheet({ open, onOpenChange, onCloseA
           </div>
           <Dialog.Close aria-label="AI 쿠폰 추천 닫기" className="-mt-1 -mr-2 grid size-11 shrink-0 cursor-pointer place-items-center rounded-xl text-ink-sub hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-woori-blue"><X size={24} aria-hidden="true" /></Dialog.Close>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-5 sm:px-6">{children}</div>
+        <div key={contentKey} className="min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-5 sm:px-6">{children}</div>
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>

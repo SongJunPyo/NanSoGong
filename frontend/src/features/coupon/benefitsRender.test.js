@@ -11,7 +11,7 @@ import { initialCouponDraft, createCouponPreview, couponPreviewKey, couponExpiry
 import { promotionsQueryOptions, promotionPerformanceQueryOptions } from './coupon-read-queries.js'
 import { todayDateKey } from '../../utils/format.js'
 
-let server, Hub, HeaderDate, WeatherAnalysis, Composer, ContentFields, Management, ComparisonChart, SuggestCard, CreatePage, ManagementActions, authInitial, storeInitial, previousAuth, previousStore
+let server, Hub, HeaderDate, WeatherAnalysis, Composer, ContentFields, Management, ComparisonChart, SuggestCard, CreatePage, ManagementActions, RecommendationResult, couponApi, authInitial, storeInitial, previousAuth, previousStore
 const scope = { memberId: 996, sessionEpoch: 2, storeId: 995 }
 const menuKey = ['menu', scope.memberId, scope.sessionEpoch, scope.storeId, 'list']
 const suggestionsKey = ['coupon', 'agent', scope.memberId, scope.sessionEpoch, scope.storeId, 'suggestions', 'open']
@@ -28,6 +28,8 @@ before(async () => {
   ;({ SuggestCard } = await server.ssrLoadModule('/src/features/coupon/pages/PromotionHubPage.jsx'))
   ;({ default: CreatePage } = await server.ssrLoadModule('/src/features/coupon/pages/CouponCreatePage.jsx'))
   ;({ default: ManagementActions } = await server.ssrLoadModule('/src/features/coupon/components/CouponManagementActions.jsx'))
+  ;({ default: RecommendationResult } = await server.ssrLoadModule('/src/features/coupon/components/CouponRecommendationResult.jsx'))
+  ;({ couponApi } = await server.ssrLoadModule('/src/api/coupon.js'))
   const { useAuthStore } = await server.ssrLoadModule('/src/store/useAuthStore.js')
   const { useStoreSelection } = await server.ssrLoadModule('/src/store/useStoreSelection.js')
   authInitial = useAuthStore.getInitialState(); storeInitial = useStoreSelection.getInitialState()
@@ -119,6 +121,33 @@ test('AI 쿠폰 추천은 작업 중에도 같은 버튼명과 진행 팝업 진
   assert.match(html, />AI 쿠폰 추천<\/button>/)
   assert.match(html, /aria-haspopup="dialog" aria-expanded="false"/)
   assert.doesNotMatch(html, /추천 진행 보기|disabled=""|추천이 도착했어요/)
+})
+
+test('AI 쿠폰 추천 완료 후 API 결과를 같은 화면에 표시하고 바로 보기 없이 결과 팝업을 다시 연다', async () => {
+  const cache = client()
+  const previousFetch = globalThis.fetch
+  const requests = []
+  const suggestion = { suggestionId: 51, suggestionType: 'COUPON', status: 'PENDING', title: '점심 쿠폰', version: 1, payload: { name: '점심 할인', discountType: 'AMOUNT', discountValue: 1000, menuIds: [1], reason: '점심 시간 주문이 줄었어요.', validFrom: '2026-12-05', validTo: '2026-12-31' } }
+  globalThis.fetch = async (url) => { requests.push(url); return Response.json(suggestion) }
+  try {
+    cache.setQueryData(menuKey, [{ id: 1, name: '아메리카노', menuType: 'MENU', saleStatus: 'ACTIVE' }])
+    const Result = () => createElement(RecommendationResult, { id: 51, onSuggestionChange: () => {}, onClose: () => {} })
+    assert.match(render(Result, cache), /추천을 불러오고 있어요/)
+    const queryKey = ['coupon', 'agent', scope.memberId, scope.sessionEpoch, scope.storeId, 'suggestion', '51']
+    await cache.fetchQuery({ queryKey, queryFn: ({ signal }) => couponApi.getSuggestion(scope.storeId, 51, { signal }), retry: false })
+    const html = render(Result, cache)
+    assert.equal(requests.length, 1)
+    assert.ok(requests[0].endsWith(`/stores/${scope.storeId}/agent/suggestions/51`))
+    for (const text of ['점심 할인', '점심 시간 주문이 줄었어요.', '쿠폰 정보', '검증한 손익', '바꿔서 다시 추천받기', '발행 여부 결정', '조건 수정']) assert.ok(html.includes(text), text)
+    assert.match(html, />닫기<\/button>/)
+    assert.doesNotMatch(html, /바로 보기|쿠폰 목록으로|쿠폰 생성<\/span>/)
+    assert.equal(cache.getMutationCache().getAll().length, 0)
+    const Completed = () => createElement(SuggestCard, { suggest: { running: false, job: { status: 'SUCCEEDED' }, suggestionId: 51, start: () => assert.fail('완료된 작업을 다시 시작하면 안 된다') } })
+    const completed = render(Completed, cache)
+    assert.match(completed, />AI 쿠폰 추천<\/button>/)
+    assert.match(completed, /aria-haspopup="dialog"/)
+    assert.doesNotMatch(completed, /바로 보기|href="\/promotions\/51"/)
+  } finally { globalThis.fetch = previousFetch; cache.clear() }
 })
 
 test('등록 시연 기록을 쿠폰 관리 목록에서 읽고 실제 사용 성과와 분리한다', () => {
