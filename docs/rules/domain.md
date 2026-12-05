@@ -633,7 +633,13 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계와 끝내 안 온 수량의 정리
 
 AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. 화면 API는 `/api/stores/{storeId}/menus/new-menu-suggestions` (시작 · 목록 · 상세 · `…/{suggestionId}/menus` 메뉴 추가하기)와 `/menus/settings` (목표 원가율)이다. Python 과 주고받는 모양은 [계약 예시](../../contracts/new-menu/README.md)에 있다.
 
-1. 작업은 `NEW_MENU_SUGGEST`, 업무 키 `new-menu:store:{storeId}` 로 시작한다 (매장당 진행 중 하나, 같은 업무가 진행 중이면 그 작업을 200). 입력은 `focus`(선택, 앞뒤 공백을 지운 100자 안, 비면 `null`)뿐이다.
+1. 작업은 `NEW_MENU_SUGGEST`, 업무 키 `new-menu:store:{storeId}` 로 시작한다 (매장당 진행 중 하나, 같은 업무가 진행 중이면 그 작업을 200). 입력은 모두 선택이고 작업 입력에 칸마다 따로 담는다 ([계약 예시](../../contracts/new-menu/README.md#작업-입력-jobinputjson)).
+   - `focus`: 하고 싶은 말 (앞뒤 공백을 지운 100자 안, 비면 `null`).
+   - `direction`: `STOCK`(남은 재료 먼저 쓰기) · `TREND`(요즘 뜨는 메뉴). 없으면 `focus` 만 받는 이전 방식이고, 다른 칸을 보내면 400 이다.
+   - `menuGroup`: `DRINK` · `FOOD`. `direction` 이 있으면 필수다.
+   - `STOCK`: `itemIds` 1~3개 필수. 중복 없이, 이 매장의 사용 중 원재료(`INGREDIENT`)만 받는다. 재고가 0 이하로 확인된 품목은 400 이다 (재고를 모르는 품목은 받는다). `keyword` 를 보내면 400.
+   - `TREND`: `keyword` 1개 선택 (20자 안). `itemIds` 를 보내면 400.
+   - 400 은 작업을 만들지 않고, `message` 에 사장님이 고칠 내용을 준다.
 2. **한 작업 = 후보 1개 = `MENU` 제안 1개.** 제안 버전마다 다른 후보라서 목록에는 대체됨(`SUPERSEDED`) 버전도 넣는다.
 3. 맥락(`menu-suggest-context`)은 사용 중 품목 · 단가(모르면 `null`), 모든 기본 메뉴(판매 중지 · 삭제 포함)와 지금 레시피, 어제까지 최근 28일 vs 그 앞 28일의 인기 · 부진([메뉴 분석](#메뉴-분석) 재사용, 받은 날이 없으면 `null`), 부족한 자료 코드(`dataGaps`)다. 품목마다 지금 추정 재고(`stock`, [`InventoryStockService.currentStocks`](#도메인-사이-메서드-계약), 기준점이 없으면 `null`)도 준다. `STOCK_NOT_PROVIDED` 는 사용 중 품목의 `stock` 이 **모두** `null` 일 때만 온다 (#234). 일부만 `null` 이면 코드가 오지 않고, AI 가 그 품목만 "재고 모름" 으로 표시한다. 음수 재고도 제공된 것으로 본다 (모름이 아니라 확인 필요다). 사용 중 품목이 0개면 코드를 보낸다 (`allMatch` 는 빈 목록에서 `true`, 어차피 3개 미만이라 AI 가 `INSUFFICIENT_DATA` 로 끝낸다). 단가(`MISSING_UNIT_COST`, 하나라도 없으면)와 기준이 다른 이유는 재고는 품목마다 따로 표시할 수 있기 때문이다.
 4. 트렌드(`trends`)는 AI 가 추천 **전에** 고른 방향 키워드 1 ~ 5개를 네이버 데이터랩에서 주별로 조회한다 (`MenuSearchTrendService`, #182). 기간은 오늘 전의 가장 가까운 일요일에 끝나는 12주(월 ~ 일)다. 주 중간에서 자르면 첫 주 · 마지막 주가 며칠짜리 조각이라 관심도가 떨어진 것처럼 보인다. 키가 없거나 외부 오류면 HTTP 200 · `available: false` 로 주고 추천은 계속한다. AI 는 조회 결과를 보고 메뉴를 추천하고, 추천 이유 글에는 트렌드를 숫자 없이 방향만 쓴다. 관심도 숫자(0 ~ 100 상대 검색 관심도)는 화면이 `evidence.trends` 로 따로 보여 준다.

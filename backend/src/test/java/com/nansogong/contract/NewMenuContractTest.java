@@ -4,6 +4,7 @@ import com.nansogong.TestcontainersConfig;
 import com.nansogong.dto.AgentSuggestionSaveRequest;
 import com.nansogong.dto.MenuSearchTrendResponse;
 import com.nansogong.dto.MenuSuggestContextResponse;
+import com.nansogong.dto.MenuSuggestStartRequest;
 import com.nansogong.dto.MenuSuggestTrendRequest;
 import com.nansogong.dto.MenuSuggestTrendResponse;
 import com.nansogong.dto.RecipeContextResponse;
@@ -12,6 +13,7 @@ import com.nansogong.dto.RecipeDraftValidateResponse;
 import com.nansogong.model.ItemCostSource;
 import com.nansogong.model.ItemUnit;
 import com.nansogong.model.MenuSaleStatus;
+import com.nansogong.model.MenuSuggestDirection;
 import com.nansogong.model.RecipeAppliesTo;
 import com.nansogong.model.SuggestionType;
 import jakarta.validation.Validator;
@@ -22,11 +24,13 @@ import org.springframework.context.annotation.Import;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.lang.reflect.RecordComponent;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -111,10 +115,14 @@ class NewMenuContractTest {
     }
 
     @Test
-    void 작업_입력은_focus_하나다() throws Exception {
+    void 작업_입력은_시작_요청과_같은_칸이다() throws Exception {
         JsonNode input = objectMapper.readTree(read("job.input.json"));
-        assertThat(keys(input)).containsExactly("focus");
-        assertThat(input.get("focus").asString().length()).isLessThanOrEqualTo(100);
+        assertThat(keys(input)).containsExactlyInAnyOrderElementsOf(
+                Arrays.stream(MenuSuggestStartRequest.class.getRecordComponents()).map(RecordComponent::getName).toList());
+        MenuSuggestStartRequest parsed = objectMapper.treeToValue(input, MenuSuggestStartRequest.class);   // enum 값 · 번호 목록이 읽힌다
+        assertThat(parsed.direction()).isEqualTo(MenuSuggestDirection.STOCK);
+        assertThat(parsed.itemIds()).hasSizeBetween(1, 3);
+        assertThat(parsed.focus().length()).isLessThanOrEqualTo(100);
     }
 
     private String read(String name) throws Exception {

@@ -5,7 +5,7 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 
 | 파일 | API | Java 타입 |
 |---|---|---|
-| `job.input.json` | Spring → Python `POST /jobs` 의 `input` (`ai_job.request_params`) | `Map` (`focus`) |
+| `job.input.json` | Spring → Python `POST /jobs` 의 `input` (`ai_job.request_params`) | `Map` (`focus` · `direction` · `menuGroup` · `itemIds` · `keyword`) |
 | `context.response.json` | `GET /internal/ai-jobs/{jobId}/menu-suggest-context` 응답 | `MenuSuggestContextResponse` |
 | `trends.request.json` | `POST /internal/ai-jobs/{jobId}/trends` 요청 | `MenuSuggestTrendRequest` |
 | `trends.response.json` | 위 API 응답 — 조회됨 | `MenuSuggestTrendResponse` |
@@ -23,8 +23,17 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 
 ## 작업 입력 `job.input.json`
 
-- `focus`: 사장님이 적은 방향 (선택, 앞뒤 공백을 지운 1~100자). 없으면 `null` 이고 매장 자료로 추천한다.
-- 자유 글이라 화면에서 이름 · 전화번호 같은 개인정보를 쓰지 않도록 안내한다.
+화면이 고른 조건을 칸마다 따로 넘긴다 (UF-16 A). 칸은 항상 모두 오고, 해당 없는 칸은 `null` 이다.
+
+| 키 | 뜻 |
+|---|---|
+| `focus` | 하고 싶은 말 (선택, 앞뒤 공백을 지운 1~100자). 없으면 `null` 이고 매장 자료로 추천한다. 자유 글이라 화면에서 이름 · 전화번호 같은 개인정보를 쓰지 않도록 안내한다 |
+| `direction` | 추천 방향 `STOCK`(남은 재료 먼저 쓰기) · `TREND`(요즘 뜨는 메뉴). `null` 이면 `focus` 만 받는 이전 방식이다 |
+| `menuGroup` | 메뉴 종류 `DRINK`(음료) · `FOOD`(푸드). `direction` 이 있으면 항상 값이 있다 |
+| `itemIds` | `STOCK` 에서 고른 재료 번호 1~3개 (고른 순서). 시작할 때 이 매장의 사용 중 원재료이고 재고가 0 이하로 확인되지 않은 것이다. 그 밖에는 `null` |
+| `keyword` | `TREND` 에서 고른 트렌드 키워드 (앞뒤 공백을 지운 1~20자, 선택). 그 밖에는 `null` |
+
+- Spring 이 시작할 때 조건을 확인한다. 어기면 작업을 만들지 않고 400 이다 ([도메인 규칙 신메뉴 추천](../../docs/rules/domain.md#신메뉴-추천)).
 
 ## 맥락 `context.response.json`
 
