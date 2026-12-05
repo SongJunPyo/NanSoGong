@@ -311,9 +311,12 @@ function RecommendationScreen() {
       <Button variant="outline" to="/orders/recommendation/edit">
         조건 수정
       </Button>
-      <ButtonLoading loading={sending} loadingText="발주를 보내고 있어요" disabled={items.length === 0} onClick={approve}>
-        제안대로 할게요 (승인)
-      </ButtonLoading>
+      {/* AI 도우미의 'AI 발주 추천'이 이 영역의 승인 버튼(.assistant-action)으로 안내한다 (assistantModel.js anchor) */}
+      <div id="order-recommendation" tabIndex={-1} className="flex flex-col outline-none">
+        <ButtonLoading className="assistant-action" loading={sending} loadingText="발주를 보내고 있어요" disabled={items.length === 0} onClick={approve}>
+          제안대로 할게요 (승인)
+        </ButtonLoading>
+      </div>
       <ButtonRow>
         <Button variant="secondary" to="/on-hold">
           보류
