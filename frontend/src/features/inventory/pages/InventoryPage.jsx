@@ -13,7 +13,7 @@ import ShortageOverview from '@/features/inventory/components/ShortageOverview'
 import { useDeactivateInventoryItem, useStockSummaries } from '@/features/inventory/queries'
 import { useOpenStockOrder } from '@/features/purchase/queries'
 import {
-  STOCK_STATUS, STOCK_TABS, baseText, formatStockTime, policyAction, sortByStatus, statusHint, stockQtyParts, thresholdText,
+  STOCK_STATUS, STOCK_TABS, baseText, formatStockTime, policyAction, sortByStatus, statusHint, stockQtyParts, rowThresholdText,
 } from '@/features/inventory/display'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { useIsDesktop } from '@/hooks/useViewport'
@@ -48,7 +48,7 @@ function primaryAction(row) {
 /** ③ 왜 — 부족이면 기준, 그 밖에는 상태 설명 */
 function reasonText(row) {
   if (row.status === 'SHORTAGE' && row.reorderPoint !== null && row.reorderPoint !== undefined) {
-    return `검토 기준 ${thresholdText(row.reorderPoint, row.unit)} 이하`
+    return `검토 기준 ${rowThresholdText(row.reorderPoint, row)} 이하`
   }
   return statusHint(row)
 }
@@ -59,7 +59,7 @@ const hasBar = (row) => Number(row.targetQty) > 0 && row.estimatedQty !== null &
 /** 웹 표 ⓘ 에 근거와 함께 보여 줄 줄 — 표에서 뺀 이유 · 목표 · 재고 계산 시각 */
 const tipExtra = (row) => [
   { label: '이유', value: reasonText(row) },
-  { label: '목표', value: row.targetQty !== null && row.targetQty !== undefined ? thresholdText(row.targetQty, row.unit) : '' },
+  { label: '목표', value: row.targetQty !== null && row.targetQty !== undefined ? rowThresholdText(row.targetQty, row) : '' },
   { label: '재고 계산', value: baseText(row) },
 ]
 
@@ -378,7 +378,7 @@ function ItemCard({ row, onDeactivate, onOrder, inactive }) {
             <QtyText row={row} />
           </p>
           <div className={`flex items-center gap-1 text-[13px] ${SUB}`}>
-            <span className="min-w-0">{reason || `검토 기준 ${thresholdText(row.reorderPoint, row.unit)}`}</span>
+            <span className="min-w-0">{reason || `검토 기준 ${rowThresholdText(row.reorderPoint, row)}`}</span>
             <ManualMark row={row} />
             {/* 카드 전체가 링크라 그 위로 올려야 ⓘ 를 누를 수 있다 */}
             <span className="relative z-10">
@@ -544,7 +544,7 @@ function InventoryTable({ groups, closed, onToggle, onDeactivate, onOrder, inact
                         {/* 막대 옆 ⓘ 하나로 이유 · 목표 · 근거를 본다. 막대를 못 그리면 그 자리에 짧은 이유 */}
                         <div className="flex min-w-0 items-center gap-2">
                           {hasBar(row) ? (
-                            <StockLevelBar row={row} labels={false} className="min-w-0 flex-1" />
+                            <StockLevelBar row={row} className="min-w-0 flex-1" />
                           ) : (
                             <p className={`min-w-0 flex-1 truncate text-label ${SUB}`}>{reasonText(row) || '—'}</p>
                           )}

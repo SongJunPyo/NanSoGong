@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { baseText, cleanDecimalInput, formatQty, formatStockTime, hasPack, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint, reorderBasisLines, reorderSettingBody, expectedDailyUseValue, REORDER_MODE_LABEL, shortageSummaryText, orderEstimate } from './display.js'
+import { baseText, cleanDecimalInput, formatQty, formatStockTime, hasPack, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint, reorderBasisLines, reorderSettingBody, expectedDailyUseValue, REORDER_MODE_LABEL, shortageSummaryText, orderEstimate, rowThresholdText } from './display.js'
 
 test('시각 글자: 한국 시간, 올해가 아니면 연도를 붙인다', () => {
   const now = new Date('2026-12-01T03:00:00Z')
@@ -223,4 +223,12 @@ test('예상 금액: 추천 수량 × 단가, 거래처 · 단가 · 수량이 �
   assert.equal(orderEstimate({ supplierId: 1, orderQty: null }, 3200), null)
   assert.equal(orderEstimate({ supplierId: 1, orderQty: 4 }, null), null)
   assert.equal(orderEstimate(undefined, 3200), null)
+})
+
+test('검토 기준 · 목표 글자: 추정 재고와 같은 핵심 단위', () => {
+  assert.equal(rowThresholdText(3000, milk), '3팩')
+  assert.equal(rowThresholdText(2500, { unit: 'G', purchaseUnit: '봉', packSize: 1000 }), '2.5봉')
+  assert.equal(rowThresholdText(117.086, { unit: 'EA', purchaseUnit: '박스', packSize: 50 }), '117.1개')
+  assert.equal(rowThresholdText(1500, { unit: 'G', purchaseUnit: null, packSize: null }), '1,500g')
+  assert.equal(rowThresholdText(null, milk), '기준 산정 전')
 })

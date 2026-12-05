@@ -112,8 +112,18 @@ export function stockQtyText(row) {
  */
 export function stockQtyParts(row) {
   if (row?.estimatedQty === null || row?.estimatedQty === undefined) return null
-  if (row.unit === 'EA' || !hasPack(row)) return { main: formatQty(row.estimatedQty, row.unit), sub: null }
-  return { main: `${formatNumber(toPackCount(row.estimatedQty, row.packSize), 1)}${row.purchaseUnit}`, sub: null }
+  return { main: coreQtyText(row.estimatedQty, row, 3), sub: null }
+}
+
+/** 관리 단위 수량 → 그 품목의 핵심 단위 글자 (개 품목은 개, ml · g 품목은 구매 단위 소수 첫째 자리). baseDigits: 개 · 포장 없음일 때 소수 자릿수 */
+function coreQtyText(qty, row, baseDigits) {
+  if (row.unit === 'EA' || !hasPack(row)) return formatQty(qty, row.unit, baseDigits)
+  return `${formatNumber(toPackCount(qty, row.packSize), 1)}${row.purchaseUnit}`
+}
+
+/** 검토 기준 · 목표 글자를 추정 재고와 같은 핵심 단위로. 예) 우유 3000 → '3팩', 컵 117.086 → '117.1개'. 값이 없으면 '기준 산정 전' */
+export function rowThresholdText(qty, row) {
+  return qty === null || qty === undefined ? '기준 산정 전' : coreQtyText(qty, row, 1)
 }
 
 /** 발주 검토 기준 · 목표 확보 수량 글자 (보기 쉽게 소수 첫째 자리까지). 값이 없으면 '기준 산정 전' */
