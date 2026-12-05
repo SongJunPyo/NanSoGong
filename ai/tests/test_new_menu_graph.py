@@ -16,17 +16,21 @@ from app.graphs import recipe as recipe_graph
 from app.graphs.recipe import (
     GAP_MESSAGES,
     MAX_NEW_ITEMS,
+    MENU_GROUP_MISMATCH,
     MENU_NAME_TAKEN,
     NO_STORE_ITEM,
+    SELECTED_ITEM_UNUSED,
     TOO_MANY_NEW_ITEMS,
     TREND_WITHOUT_DATA,
     DraftGenerationError,
     LlmDraftWriter,
+    NewMenuChoice,
     RecipeOutcome,
     _plain,
     build_keywords_prompt,
     build_prompt,
     build_recipe_graph,
+    choice_problems,
     cut_at_sentence,
     focus_outcome,
     menu_lines,
@@ -237,6 +241,53 @@ def test_without_direction_runs_as_before_and_records_empty_choice():
     assert (evidence["direction"], evidence["menuGroup"], evidence["selectedItems"], evidence["keyword"]) == (None, None, [], None)
 
 
+def test_prompts_carry_menu_group_with_its_categories_and_selected_items():
+    choice = NewMenuChoice("FOOD", (1, 99))                  # 99 는 맥락에 없는 번호 (시작 뒤 사용 중지 등)
+    context = CONTRACT_CONTEXT.model_copy(update={"items": ENOUGH_CONTEXT.items})
+
+    prompt = build_prompt(None, context, today=date(2026, 11, 30), choice=choice)
+    keywords_prompt = build_keywords_prompt(context, None, date(2026, 11, 30), "FOOD")
+    old = build_prompt(None, context, today=date(2026, 11, 30))
+
+    assert "메뉴 종류\n푸드 (이 종류의 매장 분류: 디저트)" in prompt
+    assert "꼭 쓸 재료 (itemId | 이름 | 단위)\n1 | 딸기청 | G\n" in prompt     # 맥락에 없는 99 는 적지 않는다
+    assert "메뉴 종류\n푸드 (이 종류의 매장 분류: 디저트)" in keywords_prompt
+    assert "메뉴 종류\n(정하지 않음)" in old and "꼭 쓸 재료 (itemId | 이름 | 단위)\n(없음)" in old
+
+
+def test_choice_problems_find_unused_selected_item_and_other_group():
+    choice = NewMenuChoice("FOOD", (1, 99))
+    used_one = RecipeValidation(valid=True, lines=[RecipeLineCheck(ok=True, item_id=1), RecipeLineCheck(ok=True, reason="NEW_ITEM")])
+    used_none = RecipeValidation(valid=True, lines=[RecipeLineCheck(ok=True, item_id=2)])
+    context = CONTRACT_CONTEXT.model_copy(update={"items": ENOUGH_CONTEXT.items})
+
+    assert choice_problems("디저트", used_one, context, choice) == []                   # 99 는 맥락에 없어 요구하지 않는다
+    assert choice_problems("디저트", used_none, context, choice) == [SELECTED_ITEM_UNUSED]
+    assert choice_problems("커피", used_one, context, choice) == [MENU_GROUP_MISMATCH]   # 음료 분류
+    assert choice_problems(None, used_one, context, choice) == []                       # 분류가 없으면 판단하지 않는다
+    assert choice_problems("커피", used_none, context, NewMenuChoice()) == []            # 이전 방식
+
+
+def test_unused_selected_item_and_other_group_are_sent_back():
+    context = CONTRACT_CONTEXT.model_copy(update={"items": ENOUGH_CONTEXT.items})
+    drink = NEW_MENU_DRAFT.model_copy(update={"menu_name": "딸기 쿠키", "category": "커피"})    # 음료 분류 + 딸기청(1)만
+    food = NEW_MENU_DRAFT.model_copy(update={"menu_name": "딸기 쿠키", "category": "디저트"})
+    spring = FakeSpring([VALID, VALID], context=context)
+    spring.trends = TrendResult(available=False, reason="NOT_CONFIGURED")
+    writer = FakeWriter([drink, food])
+
+    result = run_with(spring, writer, direction="TREND", menu_group="FOOD")
+    stock_writer = FakeWriter([NEW_MENU_DRAFT.model_copy(update={"menu_name": "딸기 우유"})] * 3)
+    stock = run_with(FakeSpring([RecipeValidation(valid=True, lines=[RecipeLineCheck(ok=True, item_id=1)])] * 3, context=context),
+                     stock_writer, focus=None, direction="STOCK", menu_group="DRINK", item_ids=[1, 3])
+
+    assert result["outcome"] == RecipeOutcome.SAVED
+    assert writer.feedbacks[1].reasons == [MENU_GROUP_MISMATCH]
+    assert writer.choices[0] == NewMenuChoice("FOOD", ()) and writer.keyword_menu_groups == ["FOOD"]
+    assert stock["outcome"] == RecipeOutcome.VALIDATION_FAILED                    # 고른 얼음(3)을 끝까지 넣지 않으면 저장하지 않는다
+    assert stock_writer.feedbacks[1].reasons == [SELECTED_ITEM_UNUSED]
+
+
 def test_handler_puts_chosen_conditions_into_start_state():
     from app.jobs.handlers import JobStart, NewMenuSuggestHandler
 
@@ -400,10 +451,12 @@ def test_menu_lines_show_a_name_once_and_prefer_the_one_on_sale():
 
 
 def test_tidy_candidate_clears_unknown_category():
-    draft = NEW_MENU_DRAFT.model_copy(update={"category": "디저트"})
+    draft = NEW_MENU_DRAFT.model_copy(update={"category": "스무디"})
 
-    assert tidy_candidate(draft, CONTRACT_CONTEXT).category is None   # 매장 메뉴에 없는 분류
+    assert tidy_candidate(draft, CONTRACT_CONTEXT).category is None   # 매장에 없는 분류
     assert tidy_candidate(draft.model_copy(update={"category": " 커 피"}), CONTRACT_CONTEXT).category == "커피"   # 매장 표기로
+    # 메뉴가 하나도 없는 매장 분류도 쓸 수 있다 (맥락 categories, #481)
+    assert tidy_candidate(draft.model_copy(update={"category": "디저트"}), CONTRACT_CONTEXT).category == "디저트"
 
 
 def test_tidy_keywords_cleans_what_the_trend_api_would_reject():
