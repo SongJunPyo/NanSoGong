@@ -442,21 +442,23 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
 2. **승인 때 다시 보는 것**: payload 를 [발주 제안](#발주-제안) 7 의 모양으로 읽을 수 있어야 한다 (거래처 단위였던 예전 모양 · 후보 번호가 없거나 겹침 · 후보의 쇼핑몰이 하나로 정해지지 않으면 409). 고른 후보의 도착 예정일(`expectedArrival`)이 오늘(KST)보다 앞서면 409 (승인 범위 `deliverBy` 가 이미 지나 실제 주문이 반드시 범위 불일치로 실패한다. 오늘 도착은 승인한다). 후보의 거래처(`supplierId`)가 그대로 있고 `MANUAL` 이 아니어야 한다 (409). 품목이 이 매장에 있고 사용 중이어야 한다 (409). **상품은 다시 조회하지 않는다**: 가격 · 재고 · 판매자 · 도착일이 바뀐 것은 실제 주문이 주문 직전에 승인 범위와 대조해서 다르면 새 버전 → 재승인으로 처리한다. 필요량이 그사이 바뀌어도 막지 않는다 (사장님이 보고 정한 수량). 실패하면 결정도 남기지 않는다 (한 트랜잭션).
    - **등록 안 된 제휴몰 후보**(`mallKey`, `supplierId: null`)면 그 쇼핑몰 거래처를 찾거나 `DISCOVERED` 로 만든다 ([거래처 · 품목 구매 설정](#거래처--품목-구매-설정) 11). 설정에서 빠진 쇼핑몰이면 409. 승인이 실패하면 만든 거래처도 되돌린다. 응답의 `supplierCreated` = 이번 승인이 거래처를 새로 만들었는지 (화면이 쇼핑몰 연결을 안내한다).
 3. **승인 범위** (`approval.approved_scope`, 고른 후보 하나. 실행기 명령을 만드는 재료. 칸은 다르다: 상품은 `productRef`(명령은 `productId`), `itemId` · `unitPrice` · `supplierId` 는 승인 범위에만 있다): `{ supplierId, mallKey, candidateId, items[{ itemId, productRef, optionId, sellerName, qty, unitPrice, deliverBy }], maxTotalAmount }`. `supplierId` = 실제로 주문할 거래처 (제휴몰이면 찾거나 만든 거래처), `mallKey` = 제휴몰 후보면 그 키 · 아니면 null. `items` 는 하나지만 목록으로 둔다 (여러 품목을 한 주문에 모으는 주문 대기와 같은 모양, #457 결정 6). `deliverBy` = 그 후보를 오늘 승인했을 때의 도착 예정일 = max(`expectedArrival`, 오늘 + 배송 기간), 배송 기간 = `expectedArrival` − 상품을 확인한 날(`checkedAt`, KST). 확인한 날보다 늦게 승인한 만큼 미룬다 (그대로 두면 [보내기 직전 대조](#발주-실행)가 늘 늦은 도착으로 막는다). 승인 발주의 도착 예정일도 이 값이다. `maxTotalAmount` = 후보 `totalAmount`(상품 + 배송비).
-4. **승인 발주** (`PurchaseOrderService.createApproved`): 승인 하나에 발주 하나다. `purchase_order` 를 `READY_TO_SEND` · 결제 `PENDING` · `order_method` = 그 거래처 주문 방식 · `approval_id` · `workflow_key` = 추천안 업무 키로 만든다 (UNIQUE → 승인 하나에 발주 하나). 소계 = `qty` × `unitPrice`, 배송비 = 후보 배송비, 주문 시각은 보낼 때([발주 실행](#발주-실행)) 정한다. 줄 하나: `quantity` = `qty`, `units_per_order` · `unit_price` · `product_name` · `product_ref`, `product_options` = `{ optionId }`(옵션 없으면 null), `purchase_unit` = 품목 구매 단위(없으면 `개`). 끝나지 않은 발주라 바로 [입고 예정](#발주-필요량)에 들어간다 (다시 추천받아도 같은 양이 또 나오지 않는다. 주문이 들어가지 않은 것이 확실하면 [발주 실행](#발주-실행)이 발주를 취소해 빠진다). 승인과 같은 트랜잭션에서 보내기 실행 요청도 만든다 ([발주 실행](#발주-실행) 1).
-   - 🚨 승인한 품목을 쇼핑몰별 "주문 대기"(`READY_TO_SEND`, 줄마다 `approval_id`)에 모아 [주문서 만들기]로 한 번에 보내는 것(#452 결정 3 · 4, #457 결정 6)은 아직 없다. 규칙은 [온라인 쇼핑몰 주문 대기 · 주문서](#온라인-쇼핑몰-주문-대기--주문서), 구현은 발주 실행 흐름과 함께 바꾼다.
+4. **승인 발주**: 고른 후보 거래처의 주문 방식에 따라 다르다. 실패하면 결정도 남기지 않는다 (한 트랜잭션).
+   - **쇼핑몰(`BROWSER`)**: 그 쇼핑몰의 [주문 대기](#온라인-쇼핑몰-주문-대기--주문서)에 줄 하나로 더한다 (`PurchaseOrderService.addToQueue`, #464). 보내기 실행 요청은 만들지 않는다.
+   - **연동 거래처(`API`)** (`PurchaseOrderService.createApproved`): 승인 하나에 발주 하나다. `purchase_order` 를 `READY_TO_SEND` · 결제 `PENDING` · `order_method` = 그 거래처 주문 방식 · `approval_id` · `workflow_key` = 추천안 업무 키로 만든다 (UNIQUE → 승인 하나에 발주 하나). 소계 = `qty` × `unitPrice`, 배송비 = 후보 배송비, 주문 시각은 보낼 때([발주 실행](#발주-실행)) 정한다. 줄 하나: `quantity` = `qty`, `units_per_order` · `unit_price` · `product_name` · `product_ref`, `product_options` = `{ optionId }`(옵션 없으면 null), `purchase_unit` = 품목 구매 단위(없으면 `개`). 끝나지 않은 발주라 바로 [입고 예정](#발주-필요량)에 들어간다 (다시 추천받아도 같은 양이 또 나오지 않는다. 주문이 들어가지 않은 것이 확실하면 [발주 실행](#발주-실행)이 발주를 취소해 빠진다). 승인과 같은 트랜잭션에서 보내기 실행 요청도 만든다 ([발주 실행](#발주-실행) 1).
+   - 같은 결정을 다시 보내면 연동 거래처는 업무 키 발주, 쇼핑몰은 그 승인의 주문 대기 줄이 있는 발주를 돌려준다.
 5. **수정** `POST …/edits` `{ candidates[{ candidateId, qty }], reason, reasonText }`: 보낸 후보만 남기고 수량을 바꾼 새 버전(`OWNER_EDITED` · `PENDING`, 부모 = 고친 버전)을 201 로 준다. 이전 결정 전 버전은 `SUPERSEDED`.
    - 상품 · 쇼핑몰은 바꿀 수 없다 (다시 조회해야 해서 재생성으로). 상품 · 가격 · 배송비 · 도착일 · 후보 번호는 그대로, 줄 금액 · 총액은 서버가 다시 계산하고 총액 순으로 다시 놓는다 (첫 후보 = 가장 싼 후보). 수량 = ⌈필요량 ÷ 상품 1개 양⌉ 규칙은 보지 않는다.
    - 400: 추천안에 없는 후보 · 같은 후보 두 번 · 바뀐 것 없음 · 후보 0개 · 수량 1 미만 · `OTHER` 인데 `reasonText` 없음. 409: 최신 · 검토 대기 · 보류가 아님, AI 재추천 중, 같은 업무에 승인 버전 있음, 예전 모양 payload.
    - 이유 `reason`: `RECIPE_USAGE`(레시피 사용량) · `STOCK_SITUATION`(재고 상황) · `SUPPLIER`(발주처) · `OTHER`(기타). `change_reason` = `코드` 또는 `코드: 설명`(설명 400자). 구현-6-9 보정 재료다.
    - `evidence` 는 AI 근거(`need` · `dropped` · `validation`)를 그대로 두고 `ownerEdit = { baseSuggestionId, removedCandidateIds, changed[{ candidateId, fromQty, toQty }] }` 를 더한다. 제목 · 요약은 그대로 둔다.
 6. **재생성** `POST …/regenerations` (본문 없음): 그 추천안의 품목(`payload.itemId`) · 주 거래처(`designated.supplierId`)로 [발주 제안](#발주-제안) 작업을 **같은 업무 키**로 다시 시작한다 (202). `request_params` 에 `baseSuggestionId` 가 더 들어가고, 저장되면 새 버전은 `REGENERATE_REQUESTED` · 부모 = 이 추천안이다. 최신 · 검토 대기 · 보완 필요 · 보류가 아니거나, 지금 그 품목 업무 키(마지막 결정 이후)가 아니거나, 예전 모양 payload 거나, AI 작업이 진행 중이면 409. 작업을 시작하기 전에 맥락(`PurchasePlanService.context`)을 먼저 확인해, 거래처가 없어졌거나 `MANUAL` 로 바뀌었거나 품목의 주 거래처가 바뀌었거나 사용 중지됐으면 409 로 바로 알린다.
-7. 예) 데모 매장 1 우유 추천안(후보 `C1` 한빛커피유통 우유 1L 90개 = 237,000원) → 75개로 수정(`STOCK_SITUATION`) → 새 버전 198,000원(75 × 2,600 + 배송 3,000) → `C1` 승인 → 발주 `READY_TO_SEND` 1건 · 우유 입고 예정 75,000ml. 제휴몰 후보(`C1` 새벽곳간)를 승인하면 거래처 "새벽곳간"(`DISCOVERED` · `BROWSER`)이 생기고 그 거래처 발주가 된다.
+7. 예) 데모 매장 1 우유 추천안(후보 `C1` 한빛커피유통 우유 1L 90개 = 237,000원) → 75개로 수정(`STOCK_SITUATION`) → 새 버전 198,000원(75 × 2,600 + 배송 3,000) → `C1` 승인 → 발주 `READY_TO_SEND` 1건 · 우유 입고 예정 75,000ml. 제휴몰 후보(`C1` 새벽곳간)를 승인하면 거래처 "새벽곳간"(`DISCOVERED` · `BROWSER`)이 생기고 새벽곳간 주문 대기에 줄로 들어간다.
 
 ## 발주 실행
 
-[승인](#발주-추천안-검토--승인)한 발주를 거래처에 **승인 범위 안에서 한 번만** 보내고 결과를 남긴다 (구현-3-11 · 6-5 · 6-6, UF-13 · UF-20, #408). 쿠폰 POS 반영과 같이 실행 기록은 에이전트 · 승인(`ApprovalService`), 보내기 · 결과 해석은 발주(`PurchaseOrderSendService`)가 맡는다. 지금은 연동 거래처(`API`)만 보낸다. 쇼핑몰(`BROWSER`)은 [온라인 쇼핑몰 주문 대기 · 주문서](#온라인-쇼핑몰-주문-대기--주문서)(아직 없다)로, 단골 가게(`MANUAL`)는 직접 발주 등록(#89)으로 한다.
+[승인](#발주-추천안-검토--승인)한 발주를 거래처에 **승인 범위 안에서 한 번만** 보내고 결과를 남긴다 (구현-3-11 · 6-5 · 6-6, UF-13 · UF-20, #408). 쿠폰 POS 반영과 같이 실행 기록은 에이전트 · 승인(`ApprovalService`), 보내기 · 결과 해석은 발주(`PurchaseOrderSendService`)가 맡는다. 지금은 연동 거래처(`API`)만 보낸다. 쇼핑몰(`BROWSER`)은 [온라인 쇼핑몰 주문 대기 · 주문서](#온라인-쇼핑몰-주문-대기--주문서)(주문서 만들기는 아직 없다)로, 단골 가게(`MANUAL`)는 직접 발주 등록(#89)으로 한다.
 
-1. **실행 요청**: 승인과 같은 트랜잭션에서 `execution`(`PURCHASE_ORDER_SEND` · `PENDING`, `purchase_order_id`, 키 `PURCHASE_ORDER_SEND:{추천안 업무 키}`)을 만든다. 발주 하나에 키 하나라 같은 발주를 두 번 보내지 않는다. `request_body` = `{ purchaseOrderId, orderMethod, supplierId, items[{ itemId, sku, optionId, qty, sellerName, unitPrice, shippingFee, deliverBy }], maxTotalAmount }` (보낼 줄 + 직전에 대조할 승인 범위. 품목 단위 승인(#463)이라 지금 줄은 하나다). 작업은 `orderMethod` 로 고른다 (발주 표를 직접 읽지 않는다). 사장님이 따로 "보내기"를 누르지 않는다 (승인 = 보내도 된다는 결정).
+1. **실행 요청**: 연동 거래처(`API`) 승인과 같은 트랜잭션에서 `execution`(`PURCHASE_ORDER_SEND` · `PENDING`, `purchase_order_id`, 키 `PURCHASE_ORDER_SEND:{추천안 업무 키}`)을 만든다. 발주 하나에 키 하나라 같은 발주를 두 번 보내지 않는다. `request_body` = `{ purchaseOrderId, orderMethod, supplierId, items[{ itemId, sku, optionId, qty, sellerName, unitPrice, shippingFee, deliverBy }], maxTotalAmount }` (보낼 줄 + 직전에 대조할 승인 범위. 품목 단위 승인(#463)이라 지금 줄은 하나다). 작업은 `orderMethod` 로 고른다 (발주 표를 직접 읽지 않는다). 사장님이 따로 "보내기"를 누르지 않는다 (승인 = 보내도 된다는 결정).
 2. **작업**: `PurchaseOrderSendJob` 이 1분마다(45초, `app.purchase.send-job-enabled`) 한 회차에 보내기 · 확인을 각각 최대 20건 한다. **한 건씩** 잡아(`RUNNING` 커밋) 바로 처리하고, 회차를 시작한 지 8분이 지나면 더 잡지 않는다 (작업 잠금 12분 안). 결과는 다른 트랜잭션에서 실행을 잠근 뒤 아직 `RUNNING` · `CHECKING` 일 때만 발주와 함께 바꾼다. 외부 호출 동안 DB 를 잠그지 않는다.
    - 잠금 순서는 어디서나 **실행 → 발주** 다 (보내기 · 결과 확인 · 발주 취소 · 사장님 결과 정하기). 상태를 보고 바꾸는 호출은 실행을 처음부터 잠그며 읽는다 (`lockLatestPurchaseOrderSend`).
 3. **보내기 직전 대조** (`execution.scope_check` = `{ checkedAt, valid, issues[{ code, itemId, sku, message }] }`): 거래처의 지금 상품 목록과 실행 요청을 비교한다.
@@ -497,19 +499,26 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
    | `POST …/sending/resolution` `{ ordered, externalOrderRef }` | `CHECKING` 을 사장님이 거래처에 확인한 결과로 끝낸다 → 실행 `MANUALLY_CLOSED`. 주문됨 → 발주 `REQUESTED`(외부 주문번호), 안 됨 → 발주 취소. 아니면 409 |
 
 7. **발주 취소**([직접 발주 · 입고 확정](#직접-발주--입고-확정))와의 관계: 취소는 실행을 먼저 잠근다. 보내기 전(`READY_TO_SEND`) 승인 발주를 취소하면 실행을 다시 보내지 않는 `FAILED` 로 멈춘다. 보내는 중(`RUNNING`) · 결과 확인 중(`CHECKING`)이면 409. 이미 끝난 전송은 실행을 바꾸지 않고 발주 상태로 판단한다 (보낸 주문은 400).
-9. 🚨 이 기능 전에 승인된 `READY_TO_SEND` 발주(#400 머지 뒤 ~ #411 머지 전)는 실행 요청이 없어 보내지 않는다 (`GET …/sending` 404). 그런 발주는 취소한 뒤 다시 추천 · 승인한다.
+9. 🚨 이 기능 전에 승인된 `READY_TO_SEND` 발주(#400 머지 뒤 ~ #411 머지 전)는 실행 요청이 없어 보내지 않는다 (`GET …/sending` 404). 그런 발주는 취소한 뒤 다시 추천 · 승인한다. #464 전에 쇼핑몰 후보를 승인해 만든 발주(승인 하나 = 발주 하나, `approval_id` 있음)는 주문 대기에 들어가지 않고, 그때 만든 `PENDING` 실행 요청은 마이그레이션이 다시 보내지 않는 `FAILED` 로 닫았다. 이것도 취소한 뒤 다시 추천 · 승인한다.
 8. 예) 승인 → 1분 안에 보내기 직전 대조 통과 → 거래처 접수 `SO-1` → 발주 `ACCEPTED` · 우유 입고 예정 90,000ml 그대로 → 도착하면 [입고 확정](#직접-발주--입고-확정).
 
 ### 온라인 쇼핑몰 주문 대기 · 주문서
 
-> 🚨 **아직 없다.** #457 에서 정한 규칙이다. Spring 은 #408, 발주 실행 그래프는 #40, 브라우저 조작은 #461, 실행기는 #462 에서 만든다. 주문 상대는 데모 쇼핑몰이다 ([아키텍처](architecture.md#시스템별-역할)).
+> #457 에서 정한 규칙이다. 주문 대기 · 품목 빼기(1 · 3)는 있다 (#464). 🚨 [주문서 만들기] · 결과 · 결제 · 만료(2 · 4 ~ 6)는 아직 없다: Spring 은 #408, 발주 실행 그래프는 #40, 브라우저 조작은 #461, 실행기는 #462 에서 만든다. 주문 상대는 데모 쇼핑몰이다 ([아키텍처](architecture.md#시스템별-역할)).
 
 제안 · 승인은 품목 단위지만 장바구니 · 주문서 · 주문번호는 쇼핑몰 단위다. 그래서 승인한 품목을 우리 서비스 안에서 쇼핑몰별로 모았다가 주문서 하나로 보낸다. 실행기와 AI 는 결제하지 않는다.
 
-1. **주문 대기**: 온라인 쇼핑몰(`BROWSER`) 거래처의 승인 발주(`READY_TO_SEND`, 줄마다 `approval_id`)를 쇼핑몰별로 모은 것이다. 주문 대기에 들어가는 순간부터 입고 예정으로 센다 (같은 부족분으로 또 제안이 생기지 않게).
+1. **주문 대기**: 온라인 쇼핑몰(`BROWSER`) 거래처의 승인한 품목을 쇼핑몰별로 모은 보내기 전 발주다. 주문 대기에 들어가는 순간부터 입고 예정으로 센다 (같은 부족분으로 또 제안이 생기지 않게).
+   - **모양**: 발주 하나(`BROWSER` · `READY_TO_SEND` · 결제 `PENDING` · 발주의 `approval_id` = NULL, `workflow_key` = `purchase:queue:store:{매장}:supplier:{거래처}:{만든 시각 ms}`)에 승인마다 줄 하나(`purchase_order_item.approval_id` = 그 승인, `shipping_fee` = 그 후보를 따로 샀을 때의 배송비). 줄의 나머지 칸은 [승인 발주](#발주-추천안-검토--승인) 4 의 줄과 같다.
+   - **하나만**: 매장 · 쇼핑몰 거래처마다 열린 주문 대기는 하나다 (부분 UNIQUE `uq_purchase_order_open_queue`). 승인은 그 매장 · 거래처 주문 대기 잠금 → 발주 행 순서로 잠그고 찾거나 만든다 (두 품목을 동시에 승인해도 하나). 승인 하나에 줄 하나다 (부분 UNIQUE `uq_purchase_order_item_approval`).
+   - **금액**: 상품 금액(`subtotal`) = Σ 줄 금액(수량 × 단가), 배송비 = Σ 줄 배송비, 총액 = 둘의 합 = 금액 상한. 도착 예정일 = 더한 줄 중 가장 늦은 날. 줄을 더하거나 뺄 때마다 남은 줄로 다시 정한다.
+   - **조회** `GET /api/stores/{storeId}/purchase-orders/queues` (`checkOwner` 먼저): 먼저 만든 순으로 `[{ purchaseOrderId, supplierId, supplierName, mallKey, lines[{ lineId, approvalId, itemId, itemName, unit, productName, productRef, optionId, qty, unitsPerOrder, unitPrice, shippingFee, lineAmount }], itemsAmount, shippingFee, maxTotalAmount, expectedArrival, createdAt }]`. 뺀 줄은 넣지 않는다. 없으면 빈 목록.
 2. **[주문서 만들기]**: 사장님이 그 쇼핑몰의 주문 대기에서 누른다. 누르지 않으면 보내지 않는다. Spring 은 실행 기록(`execution`)을 만들고, 주문 대기의 승인들과 매장 소유자를 다시 확인한 뒤 실행기에 `CREATE_CHECKOUT` 을 보낸다 ([실행기 계약](../../contracts/executor/README.md)). 주문 대기 하나가 주문서 하나가 된다.
    - 금액 상한(`maxTotalAmount`)은 주문 대기에 모인 후보 금액(각자 단독 배송비 포함)의 합이다. 같이 사면 배송비가 줄기만 하므로 정상 주문을 막지 않는다.
-3. **품목 빼기**: [주문서 만들기] 전에는 주문 대기에서 품목을 뺄 수 있다. 뺀 품목은 입고 예정에서 빠지고, 그 품목 제안은 반려로 처리한다. 사장님은 다시 "발주 신청"을 할 수 있다.
+3. **품목 빼기** `POST /api/stores/{storeId}/purchase-orders/{purchaseOrderId}/lines/{lineId}/removal` (본문 없음, `checkOwner` 먼저): [주문서 만들기] 전(주문 대기)에만 뺄 수 있다. 줄을 `CLOSED_REMAINING`(`close_reason` = "주문 대기에서 뺌")으로 닫아 입고 예정에서 빼고 금액을 다시 정한다 (도착 예정일은 그대로). 마지막 줄을 빼면 발주를 취소한다. 응답은 발주 상세.
+   - 이미 뺀 줄이면 그대로 200. 주문 대기가 아닌 발주(직접 발주 · 연동 거래처 발주 · 주문서를 만든 뒤) · 끝난 줄 409, 없거나 다른 매장 발주 · 다른 발주의 줄 404.
+   - 승인 기록은 바꾸지 않는다 (추천안은 `APPROVED` 그대로). 사장님은 다시 "발주 신청"을 할 수 있다 (업무 키가 마지막 결정 번호로 바뀌어 새 추천이 된다).
+   - 주문 대기 전체를 버리려면 [발주 취소](#직접-발주--입고-확정)를 쓴다.
 4. **결과와 발주 상태** (새 상태 값 · 새 칸은 없다):
 
    | 실행기 결과 | 발주 `status` | `payment_status` | 기록 |
@@ -519,7 +528,7 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
    | 로그인 필요 (`NEEDS_AUTH`) | `READY_TO_SEND` 그대로 | `PENDING` | 사장님에게 쇼핑몰 재연결을 요청한다 |
 
 5. **결제**: 사장님이 링크를 열어 **쇼핑몰 화면에서** 결제한다. 쇼핑몰이 우리 서비스로 돌려보내도(돌아갈 주소는 쇼핑몰 연결 때 등록) 그 값을 그대로 믿지 않는다. Spring 은 실행기의 `LIST_ORDERS` 로 주문서 번호(`checkoutId`)가 같은 주문을 찾아 결제를 확인한 뒤 `PAID` · `paid_amount` · `paid_at` · `external_order_ref`(주문번호)를 기록한다. 사장님이 돌아오지 않으면 주문서 만료 직후와 사장님이 발주 화면을 열 때 확인한다.
-6. **만료**: 결제하지 않고 주문서가 만료되면 발주를 `READY_TO_SEND` 로 되돌린다. 사장님이 [주문서 만들기]를 다시 누를 수 있다.
+6. **만료**: 결제하지 않고 주문서가 만료되면 발주를 `READY_TO_SEND` 로 되돌린다. 사장님이 [주문서 만들기]를 다시 누를 수 있다. 그사이 같은 쇼핑몰에 새 주문 대기가 생겼으면 되돌리는 발주의 줄을 그 주문 대기로 옮기고 되돌리는 발주는 닫는다 (열린 주문 대기는 하나, 1).
 
 ## 주문 · 결제 · 입고 결과
 
