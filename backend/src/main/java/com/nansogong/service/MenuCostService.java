@@ -187,7 +187,7 @@ public class MenuCostService {
     @Transactional(readOnly = true)
     public Map<Long, MenuCostResponse> getCosts(Long memberId, Long storeId, Collection<Long> menuIds, Instant at) {
         storeService.checkOwner(memberId, storeId);
-        if (menuIds.isEmpty()) return Map.of();
+        if (menuIds == null || menuIds.isEmpty()) return Map.of();
         Map<Long, Menu> found = menuRepository.findByStoreIdAndIdIn(storeId, menuIds).stream()
                 .collect(Collectors.toMap(Menu::getId, m -> m));
         List<Menu> menus = menuIds.stream().distinct().map(found::get).filter(m -> m != null).toList();
