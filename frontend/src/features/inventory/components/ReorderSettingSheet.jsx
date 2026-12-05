@@ -11,6 +11,7 @@ import { useReorderSetting, useSaveReorderSetting } from '@/features/inventory/q
 
 const MODES = Object.entries(REORDER_MODE_LABEL).map(([value, label]) => ({ value, label }))
 const MAX_BUFFER_DAYS = 7
+const MAX_ORDER_CYCLE_DAYS = 7
 
 /** 저장된 수량 → 입력 칸 값. 포장 규격이 있고 딱 떨어지면 팩으로, 아니면 관리 단위로 */
 function qtyInput(qty, setting) {
@@ -24,6 +25,7 @@ function qtyInput(qty, setting) {
  *   자동: 배송 기간 + 여유 일수 동안 쓸 양 + 예측이 빗나갈 몫. 여유 일수(0 ~ 7일)만 바꾼다
  *   직접 지정: "5팩 이하면 부족" 처럼 수량을 정한다 (서버에는 관리 단위로 보낸다). 매일 계산이 덮어쓰지 않는다
  *   하루 예상 사용량: 판매 기록이 7일 미만인 품목은 이 값 × 보호 기간 × 1.5 로 자동 기준을 정한다 (#327 후속).
+ *   주문 주기 (1 ~ 7일, 기본 7): 목표 확보 수량 = 배송 기간 + 이 값 일 치. 디저트처럼 빨리 상하면 짧게. 두 모드 모두 저장한다
  *     기준 산정 전(판매 기록 부족)이거나 이미 넣은 값이 있거나 지금 이 값으로 계산 중일 때만 보여 준다
  */
 export default function ReorderSettingSheet({ open, onOpenChange, itemId }) {
@@ -53,6 +55,7 @@ function ReorderSettingForm({ itemId, data, onSaved }) {
     bufferDays: data.bufferDays,
     qty: qtyInput(data.manualReorderPoint, data),
     expected: qtyInput(data.expectedDailyUse, data),
+    orderCycleDays: data.orderCycleDays ?? MAX_ORDER_CYCLE_DAYS,
   }))
   const showExpected = data.expectedDailyUse != null || data.policy?.reason === 'NOT_ENOUGH_HISTORY' || data.policy?.method === 'OWNER_ESTIMATE'
   const [error, setError] = useState('')
@@ -73,6 +76,10 @@ function ReorderSettingForm({ itemId, data, onSaved }) {
     }
     if (!Number.isInteger(body.bufferDays) || body.bufferDays < 0 || body.bufferDays > MAX_BUFFER_DAYS) {
       setError(`여유 일수는 0 ~ ${MAX_BUFFER_DAYS}일로 정해 주세요`)
+      return
+    }
+    if (!Number.isInteger(body.orderCycleDays) || body.orderCycleDays < 1 || body.orderCycleDays > MAX_ORDER_CYCLE_DAYS) {
+      setError(`주문 주기는 1 ~ ${MAX_ORDER_CYCLE_DAYS}일로 정해 주세요`)
       return
     }
     save.mutate(
@@ -123,6 +130,14 @@ function ReorderSettingForm({ itemId, data, onSaved }) {
           </p>
         </div>
       )}
+      <div className="flex flex-col gap-2 border-t border-line pt-4">
+        <label htmlFor="reorder-cycle" className="text-label font-bold text-ink">주문 주기</label>
+        <p className="text-caption text-ink-sub">며칠마다 주문하나요? 목표(한 번 주문할 때 채울 양)를 배송 기간 + 이 기간에 쓸 만큼으로 잡아요. 빨리 상하는 디저트 · 빵은 짧게 정해 주세요.</p>
+        <QuantityInput id="reorder-cycle" value={form.orderCycleDays} min={1} max={MAX_ORDER_CYCLE_DAYS} unit="일"
+          onChange={(orderCycleDays) => change({ orderCycleDays: orderCycleDays === '' ? '' : Number(orderCycleDays) })}
+          invalid={Boolean(error)} errorId="reorder-error" />
+        {data.orderCycleDays !== form.orderCycleDays && <p className="text-caption text-ink-sub">저장하면 목표를 다시 계산해요.</p>}
+      </div>
       <InlineError id="reorder-error">{error}</InlineError>
       <Button onClick={submit} disabled={save.isPending}>
         {save.isPending ? '저장하는 중' : '저장'}

@@ -27,7 +27,7 @@ import java.util.Map;
  * 재고 운영 기준(#118)은 주 거래처로 배송 기간을 찾는다.
  * unit_cost 는 item_cost 단가 이력의 최신값 사본이다: 이력과 같은 트랜잭션에서 changeUnitCost 로만 바꾼다 (InventoryItemService).
  * 운영 기준(reorder_point · target_qty · policy_basis)은 매일 산정 작업이 applyPolicy 로, 부족 기준 설정(reorder_mode · reorder_buffer_days ·
- * manual_reorder_point · expected_daily_use)은 설정 API 가 changeReorderSetting · changeExpectedDailyUse 로만 바꾼다 (구현-3-3, #118 · #327). 품목 등록 · 수정 API 로는 받지 않는다.
+ * manual_reorder_point · expected_daily_use · order_cycle_days)은 설정 API 가 changeReorderSetting · changeExpectedDailyUse · changeOrderCycleDays 로만 바꾼다 (구현-3-3, #118 · #327). 품목 등록 · 수정 API 로는 받지 않는다.
  * DynamicUpdate: 바뀐 칸만 UPDATE 한다. 품목 수정(잠금 없이 읽음)과 운영 기준 산정이 겹쳐도 서로의 칸을 옛 값으로 덮어쓰지 않게 한다.
  * 삭제하지 않고 비활성으로 바꾼다: 재고 장부 · 실사 · 레시피가 item_id 를 참조한다.
  * 관리 단위(unit)는 등록 후 바꾸지 않는다: 이미 쌓인 레시피 · 재고 수량의 의미가 달라진다.
@@ -41,6 +41,8 @@ public class InventoryItem {
 
     /** 새 품목의 여유 일수 (item.reorder_buffer_days 기본값과 같다) */
     public static final int DEFAULT_REORDER_BUFFER_DAYS = 1;
+    /** 새 품목의 주문 주기 (item.order_cycle_days 기본값과 같다) */
+    public static final int DEFAULT_ORDER_CYCLE_DAYS = 7;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -109,6 +111,10 @@ public class InventoryItem {
     @Column(precision = 19, scale = 3)
     private BigDecimal expectedDailyUse;
 
+    /** 주문 주기 (일, 1 ~ 7). 목표 확보 수량 = 배송 기간 + 이 값 일 치 */
+    @Column(nullable = false)
+    private Short orderCycleDays;   // SMALLINT
+
     /** 지금 기준의 근거 (예상 소모 · 여유 재고 · 배송 기간 · 산정 시각, 못 정했으면 reason). 키는 camelCase */
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(insertable = false)
@@ -136,6 +142,7 @@ public class InventoryItem {
         item.active = true;
         item.reorderMode = InventoryReorderMode.AUTO;
         item.reorderBufferDays = (short) DEFAULT_REORDER_BUFFER_DAYS;
+        item.orderCycleDays = (short) DEFAULT_ORDER_CYCLE_DAYS;
         return item;
     }
 
@@ -188,6 +195,16 @@ public class InventoryItem {
     /** 하루 예상 사용량을 바꾼다 (부족 기준 설정 API). null 이면 지운다. 자동 기준은 다음 산정 때 바뀐다 */
     public void changeExpectedDailyUse(BigDecimal expectedDailyUse) {
         this.expectedDailyUse = expectedDailyUse;
+    }
+
+    /** 주문 주기 변경 (1 ~ 7, 설정 API 가 검증한다) */
+    public void changeOrderCycleDays(int orderCycleDays) {
+        this.orderCycleDays = (short) orderCycleDays;
+    }
+
+    /** 주문 주기 (1 ~ 7) */
+    public int getOrderCycleDays() {
+        return orderCycleDays;
     }
 
     /** 여유 일수 (0 ~ 7) */
