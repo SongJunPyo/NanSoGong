@@ -363,3 +363,84 @@ def test_validation_stops_at_the_limit():
     [saved] = spring.saved
     assert [c["productRef"] for c in saved.payload["candidates"]] == ["P-2003"]
     assert [d["productRef"] for d in saved.evidence["dropped"]] == ["B-3101", "P-2001"]
+
+
+# ---------- 단골 가게 "대안 탐색" (3d) ----------
+
+MANUAL_INPUT = {**START_INPUT, "alternatives_for": {"suggestionId": 140, "baseVersion": 1}}
+MANUAL_SUPPLIER = {"supplierId": 9, "name": "동네상회", "orderChannel": "MANUAL", "leadTimeDays": None}
+PARTNERS = [{"mallKey": "mall-b", "name": "○○컬리", "supplierId": None}, {"mallKey": "mall-a", "name": "○○마켓", "supplierId": 3}]
+
+
+def manual_spring(**changes) -> FakeItemSpring:
+    """단골 가게(동네상회) 원두. 제휴몰: ○○컬리(등록 안 함) · ○○마켓(거래처 3으로 등록)."""
+    defaults = {
+        "context": context(supplier=MANUAL_SUPPLIER, partnerMalls=PARTNERS),
+        "products": {"mall-b": {"B-3101": PARTNER}, 3: {"P-2001": SAME_MALL}},
+        "searches": {"mall-b": {KEYWORD: search(KEYWORD, summary("B-3101"))}, 3: {KEYWORD: search(KEYWORD, summary("P-2001"))}},
+    }
+    return FakeItemSpring(**(defaults | changes))
+
+
+def run_manual(spring: FakeItemSpring, picker: FakePicker) -> dict:
+    return build_item_purchase_graph(spring, picker).invoke(dict(MANUAL_INPUT))
+
+
+def test_manual_alternative_search_finds_partner_candidates_only():
+    spring = manual_spring()
+
+    state = run_manual(spring, FakePicker([["B-3101"], ["P-2001"]]))
+
+    assert state["outcome"] == "SAVED"
+    # 지정 상품 조회도, 단골 가게 검색도 없다. 제휴몰만 찾는다
+    assert spring.calls == [("mall-b", f"검색:{KEYWORD}"), ("mall-b", "B-3101"), (3, f"검색:{KEYWORD}"), (3, "P-2001")]
+    payload = saved_payload(spring)
+    assert payload.designated.model_dump() == {"supplierId": 9, "productRef": None, "outcome": "MANUAL_SUPPLIER"}
+    assert [(c.mall(), c.product_ref) for c in payload.candidates] == [(("mall", "mall-b"), "B-3101"), (("supplier", 3), "P-2001")]
+    assert all(c.alternative.model_dump() == {"reason": "OWNER_REQUESTED", "designatedProductRef": None}
+               for c in payload.candidates)
+    assert "요청하신 대로" in spring.saved[0].summary
+
+
+def test_manual_search_without_usable_candidate_makes_no_new_version():
+    spring = manual_spring()
+
+    state = run_manual(spring, FakePicker([[], []]))
+
+    assert state["outcome"] == "NO_PLAN" and spring.validated == [] and spring.saved == []
+
+
+def test_manual_search_without_partner_malls_makes_no_new_version():
+    spring = manual_spring(context=context(supplier=MANUAL_SUPPLIER, partnerMalls=[]))
+
+    state = run_manual(spring, FakePicker())
+
+    assert state["outcome"] == "NO_PLAN" and spring.calls == []
+
+
+def test_manual_candidate_failing_validation_is_dropped():
+    spring = manual_spring(validations=[["ARRIVAL_TOO_LATE", None]])
+
+    state = run_manual(spring, FakePicker([["B-3101"], ["P-2001"]]))
+
+    assert state["outcome"] == "SAVED"
+    [saved] = spring.saved
+    assert [c["productRef"] for c in saved.payload["candidates"]] == ["P-2001"]
+    assert [d["productRef"] for d in saved.evidence["dropped"]] == ["B-3101"]
+
+
+def test_manual_supplier_without_alternatives_input_does_nothing():
+    # 단골 가게 제안은 Spring 이 만든다. 대안 탐색 입력 없이 단골 가게 품목이 오면 만들지 않는다
+    spring = manual_spring()
+
+    state = run(spring)
+
+    assert state["outcome"] == "NO_PLAN" and spring.calls == []
+
+
+def test_alternatives_input_for_online_supplier_does_nothing():
+    spring = FakeItemSpring(products={"main": {"P-1001": COFFEE}})
+
+    state = run_manual(spring, FakePicker())
+
+    assert state["outcome"] == "NO_PLAN" and spring.calls == []

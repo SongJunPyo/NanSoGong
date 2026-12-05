@@ -20,7 +20,9 @@
 - 검증에서 떨어진 뒤 (계약 README): 지정 상품이 가격 기준 초과 · 도착 늦음이면 그것이 확인된 사유가 되어 대안을 찾는다.
   대안이 가격 · 도착 · 대체 조건으로 떨어지면 그 후보만 빼고(evidence.dropped) 예비로 채워 다시 검증한다. 채울 예비가 없으면
   통과한 후보만 저장한다. 그 밖의 코드 · 계획 전체의 문제는 고치지 않고 실패로 끝낸다. 검증은 MAX_VALIDATIONS 번까지만 부른다
-- 단골 가게 "대안 탐색"은 다음 단계에서 더한다
+- 단골 가게 "대안 탐색" (작업 입력 { suggestionId, baseVersion } → state.alternatives_for): 지정 상품 조회 없이 제휴몰에서만
+  찾는다. designated = MANUAL_SUPPLIER, 대안 사유 = OWNER_REQUESTED. 제휴몰 후보만 저장 요청에 담고, Spring 이 기존 버전의
+  단골 가게 줄과 합쳐 새 버전을 만든다. 쓸 수 있는 후보가 없으면 NO_PLAN
 - 거래처 단위 그래프를 대신할 그래프다. Spring(#463)과 함께 작업 연결을 바꾸기 전에는 쓰지 않는다
 """
 
@@ -91,6 +93,7 @@ class ItemPurchaseState(TypedDict, total=False):
 
     job_id: int
     workflow_key: str
+    alternatives_for: dict[str, Any] | None     # 단골 가게 "대안 탐색"이면 작업 입력 { suggestionId, baseVersion }, 아니면 None
     context: dict[str, Any]
     designated: dict[str, Any]                  # { supplierId, productRef, outcome }
     # 대안을 찾는 중이면: { stage: SEARCH · PICK · LOOKUP, target: 지금 쇼핑몰, malls: 아직 안 찾은 쇼핑몰,
@@ -107,12 +110,12 @@ class ItemPurchaseState(TypedDict, total=False):
     suggestion_id: int
 
 
-def mall_targets(context: ItemPurchaseContext) -> list[dict[str, Any]]:
-    """대안을 찾을 쇼핑몰 차례: 주 거래처 → 제휴몰 (MAX_PARTNER_MALLS 곳까지).
+def mall_targets(context: ItemPurchaseContext, include_main: bool = True) -> list[dict[str, Any]]:
+    """대안을 찾을 쇼핑몰 차례: 주 거래처 → 제휴몰 (MAX_PARTNER_MALLS 곳까지). 단골 가게 "대안 탐색"은 제휴몰만.
 
     요청에서 주 거래처는 supplierId · mallKey 둘 다 None 이다. 등록한 제휴몰은 supplierId, 등록 안 한 제휴몰은 mallKey 로 가리킨다.
     """
-    targets = [{"main": True, "supplierId": None, "mallKey": None, "name": context.supplier.name}]
+    targets = [{"main": True, "supplierId": None, "mallKey": None, "name": context.supplier.name}] if include_main else []
     for mall in context.partner_malls[:MAX_PARTNER_MALLS]:
         registered = mall.supplier_id is not None
         targets.append({
@@ -190,16 +193,18 @@ def build_summary(context: ItemPurchaseContext, designated: dict[str, Any], payl
     """
     if designated["outcome"] == "OK":
         return None
+    count = len(payload.candidates)
+    if designated["outcome"] == "MANUAL_SUPPLIER":
+        reason_part = f"요청하신 대로 제휴몰에서 대안 {count}개를 찾았어요"
+    else:
+        reason_part = f"{REASON_TEXT.get(designated['outcome'], '지정 상품을 쓸 수 없음')}이라 대안 {count}개를 찾았어요"
     names = {("supplier", context.supplier.supplier_id): context.supplier.name}
     for mall in context.partner_malls:
         names[("mall", mall.mall_key)] = mall.name
         if mall.supplier_id is not None:
             names[("supplier", mall.supplier_id)] = mall.name
-    best = payload.candidates[0]
-    mall = names.get(best.mall(), "")
-    reason = REASON_TEXT.get(designated["outcome"], "지정 상품을 쓸 수 없음")
-    text = f"{reason}이라 대안 {len(payload.candidates)}개를 찾았어요. 추천: {shorten(mall, TITLE_NAME_MAX)} (배송비 포함 가장 쌈)"
-    return shorten(text, SUMMARY_MAX)
+    mall = names.get(payload.candidates[0].mall(), "")
+    return shorten(f"{reason_part}. 추천: {shorten(mall, TITLE_NAME_MAX)} (배송비 포함 가장 쌈)", SUMMARY_MAX)
 
 
 def build_payload(plan: ItemPlan, validation: ItemValidation) -> ItemPurchasePayload:
@@ -231,7 +236,9 @@ def build_item_purchase_graph(spring: SpringClient, picker: CandidatePicker, che
         return {"designated": designated, "outcome": PurchaseOutcome.NO_PLAN.value}
 
     def start_search(state: ItemPurchaseState, designated: dict[str, Any]) -> dict:
-        malls = mall_targets(context_of(state))
+        malls = mall_targets(context_of(state), include_main=designated["outcome"] != "MANUAL_SUPPLIER")
+        if not malls:                           # 단골 가게 "대안 탐색"인데 찾을 제휴몰이 없다
+            return {"designated": designated, "outcome": PurchaseOutcome.NO_PLAN.value}
         return {"designated": designated, "search": {"stage": "SEARCH", "target": malls[0], "malls": malls[1:], "lines": []}}
 
     def next_mall(state: ItemPurchaseState, search: dict[str, Any]) -> dict:
@@ -266,6 +273,13 @@ def build_item_purchase_graph(spring: SpringClient, picker: CandidatePicker, che
         supplier_id = context.supplier.supplier_id
         if item.need_qty is None or item.need_qty <= 0:        # Spring 이 이런 품목으로 작업을 만들지 않는다 (지키기만)
             return no_plan(state, {"supplierId": supplier_id, "productRef": None, "outcome": "NO_DESIGNATED_PRODUCT"})
+        is_manual = context.supplier.order_channel == "MANUAL"
+        if is_manual != bool(state.get("alternatives_for")):
+            # 단골 가게 품목은 "대안 탐색" 작업으로만, "대안 탐색"은 단골 가게 품목에만 온다 (Spring 이 지킨다. 어긋나면 만들지 않는다)
+            logger.warning("발주 제안 작업 %s: 단골 가게 여부와 대안 탐색 입력이 맞지 않음", state["job_id"])
+            return no_plan(state, {"supplierId": supplier_id, "productRef": None, "outcome": "NO_DESIGNATED_PRODUCT"})
+        if is_manual:                           # 지정 상품 조회 없이 제휴몰에서만 찾는다 (단골 가게 줄은 Spring 이 붙인다)
+            return start_search(state, {"supplierId": supplier_id, "productRef": None, "outcome": "MANUAL_SUPPLIER"})
         config = item.purchase_config
         ref = config.product_ref if config else None
         if ref is None:
@@ -337,7 +351,8 @@ def build_item_purchase_graph(spring: SpringClient, picker: CandidatePicker, che
                               payload=LookupProductPayload(product_id=product_id)),
         )
         designated = state["designated"]
-        alternative = ItemAlternative(reason=designated["outcome"], designated_product_ref=designated["productRef"])
+        reason = "OWNER_REQUESTED" if designated["outcome"] == "MANUAL_SUPPLIER" else designated["outcome"]
+        alternative = ItemAlternative(reason=reason, designated_product_ref=designated["productRef"])
         supplier_id, mall_key = line_owner(state, target)
         outcome, line = candidate_from_lookup(item, product_id, result, None, alternative, supplier_id, mall_key)
         if outcome is None:
