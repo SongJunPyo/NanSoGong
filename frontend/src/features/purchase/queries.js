@@ -24,7 +24,7 @@ export const useOrderRecommendation = () => {
   })
 }
 
-/** 발주 승인 — 끝나면 추천 · 발주 현황을 다시 불러온다 */
+/** 발주 승인 — 끝나면 추천 · 발주 현황 · 입고 줄을 다시 불러온다 */
 export const useApproveRecommendation = () => {
   const storeId = useStoreSelection((s) => s.storeId)
   const queryClient = useQueryClient()
@@ -33,6 +33,7 @@ export const useApproveRecommendation = () => {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['purchase', 'orderRecommendation', storeId] })
       queryClient.invalidateQueries({ queryKey: ['purchase', 'orders', storeId] })
+      queryClient.invalidateQueries({ queryKey: ['purchase', 'deliveries', storeId] })
     },
   })
 }
@@ -42,7 +43,7 @@ export const useOrders = () => {
   return useQuery({ queryKey: ['purchase', 'orders', storeId], queryFn: () => getOrders(storeId), initialData: mock.orders, initialDataUpdatedAt: 0 })
 }
 
-/** 직접 주문 등록 (26-1) — 끝나면 발주 현황을 다시 불러온다 */
+/** 직접 주문 등록 (26-1) — 끝나면 발주 현황 · 입고 줄을 다시 불러온다 */
 export const useRegisterDirectOrder = () => {
   const storeId = useStoreSelection((s) => s.storeId)
   const queryClient = useQueryClient()
@@ -50,6 +51,7 @@ export const useRegisterDirectOrder = () => {
     mutationFn: ({ requestId, orderId, detail }) => registerDirectOrder(storeId, requestId, orderId, detail),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['purchase', 'orders', storeId] })
+      queryClient.invalidateQueries({ queryKey: ['purchase', 'deliveries', storeId] })
     },
   })
 }
