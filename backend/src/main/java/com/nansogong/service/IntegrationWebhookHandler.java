@@ -14,7 +14,8 @@ import java.time.format.DateTimeParseException;
  *   <li>앱 설치 → 사업자번호가 같은 매장에 연결 (+ POS 메뉴 한 번 불러오기). 앱 삭제 → 그 가맹점 연동 해제.
  *       둘 다 이벤트 본문 대신 토스에 지금 설치돼 있는지 물어 그대로 맞춘다 (웹훅 순서가 보장되지 않아서)</li>
  *   <li>카탈로그(상품 · 분류 · 옵션) → 그 연동의 POS 메뉴 다시 불러오기를 요청 (연동마다 합쳐 1분 안에 한 번)</li>
- *   <li>주문 완료 · 취소 → 그 주문을 조회해 판매로 저장</li>
+ *   <li>주문 완료 · 취소 → 그 주문을 조회해 판매로 저장 (+ 결제 기록이 없으면 결제 조회, #449)</li>
+ *   <li>결제 승인 · 취소 → 본문의 결제를 결제 기록에 반영 (#449). 주문을 아직 받지 않았으면 건너뛴다</li>
  * </ul>
  * 모두 두 번 해도 결과가 같다 (중복 표시가 Redis 라 드물게 다시 처리될 수 있다). 실패하면 예외를 그대로 던져 토스가 다시 보내게 한다.
  * 연결하지 않은 가맹점 · 모르는 이벤트는 건너뛴다. 본문 값(사업자번호 · 전화번호 등)은 저장 · 로그하지 않는다.
@@ -27,6 +28,7 @@ public class IntegrationWebhookHandler {
     private final IntegrationService integrationService;
     private final PosMenuMappingService menuMappingService;
     private final PosSalesSyncService salesSyncService;
+    private final PosPaymentSyncService paymentSyncService;
 
     /** @param merchantId 본문 merchantId (숫자). 없으면 null */
     public void handle(String type, String merchantId, JsonNode event) {
@@ -52,7 +54,10 @@ public class IntegrationWebhookHandler {
                 integrationService.findActiveTossPlace(merchantId).ifPresent(ref ->
                         salesSyncService.syncOrder(ref.storeId(), ref.integrationId(), orderId));
             }
-            default -> { }   // 처리하지 않는 이벤트 (매장 정보 · 다른 주문 단계 · 결제 등)
+            case "payment.payment.approved.v1", "payment.payment.cancelled.v1" ->
+                    integrationService.findActiveTossPlace(merchantId).ifPresent(ref ->
+                            paymentSyncService.saveFromEvent(ref.integrationId(), data.path("payment")));
+            default -> { }   // 처리하지 않는 이벤트 (매장 정보 · 다른 주문 단계 등)
         }
     }
 
