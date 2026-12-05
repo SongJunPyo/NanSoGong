@@ -338,6 +338,9 @@ function ItemForm({ title, item, setting }) {
  * 주요 거래처 고르기 상태. 처음 값은 서버 구매 설정에서. 품목마다 하나만 고른다:
  *   오프라인 거래처: 이 매장 거래처(직접 주문 · 연동) 중 하나 / 온라인: 특정 상품 페이지 주소
  *   온라인 상품 주소의 거래처는 주소로 정한다 (쿠팡 · 네이버 쇼핑, 그 밖은 사이트 주소). 상품 주소는 주 거래처가 있어야 저장된다
+ *   지금 온라인 거래처와 같은 사이트의 주소면(주소를 안 고쳤을 때 포함) 그 거래처를 그대로 둔다 — 이름 · 배송 기간이 바뀌지 않게
+ *   저장하면 주 거래처가 풀리는 상태(온라인 주소를 지움 · 오프라인에서 아무것도 안 고름)는 카드에 미리 알린다
+ *   TODO 데모 쇼핑몰 주소가 정해지면 온라인 주소를 그 쇼핑몰로 한정하고 거래처 이름을 고정한다
  */
 function useSupplierChoice(setting) {
   const current = setting?.defaultSupplierId ? { id: setting.defaultSupplierId, name: setting.supplierName, orderChannel: setting.orderChannel } : null
@@ -352,10 +355,16 @@ function useSupplierChoice(setting) {
   const online = tab === 'online'
   const url = productUrl.trim()
   const productUrlError = !online || url === '' ? '' : !isWebUrl(url) ? 'http:// 또는 https:// 로 시작하는 주소를 넣어 주세요' : ''
-  const shopName = online && url && !productUrlError ? shopNameFromUrl(url) : null
+  const validUrl = online && url !== '' && !productUrlError
+  // 지금 온라인 거래처를 그대로 두는 경우
+  //   - 같은 사이트의 상품 주소 (예: '마켓컬리' 거래처 + kurly.com 주소면 새 'kurly.com' 거래처를 만들지 않는다)
+  //   - 예전에 정한 쇼핑몰 검색(상품 주소 없이 검색어로 찾기)에서 주소를 비워 둠
+  const keepsShop = online && currentKind === 'online' &&
+    (validUrl ? shopNameFromUrl(url) === shopNameFromUrl(config?.productUrl ?? '') : url === '' && !config?.productUrl)
+  const keptShop = keepsShop ? current : null
+  const shopName = validUrl && !keptShop ? shopNameFromUrl(url) : null
   const offlineId = online ? null : regularId
-  // 예전에 정한 쇼핑몰 검색(상품 주소 없이 검색어로 찾기)은 온라인 탭에서 주소를 비워 두면 그대로 둔다
-  const keptShop = online && currentKind === 'online' && !config?.productUrl && url === '' ? current : null
+  const clearsSupplier = Boolean(current) && !shopName && !keptShop && offlineId == null // 저장하면 주 거래처가 풀린다
 
   // 배송 기간 (#118 보완): 고른 공급처의 값. 거래처 값이라 그 거래처의 다른 품목에도 적용된다. 공급처를 바꿔도 입력한 값은 거래처별로 기억한다
   const suppliers = useSuppliers()
@@ -387,7 +396,7 @@ function useSupplierChoice(setting) {
       supplier = { supplierId: offlineId }
       supplierChanged = offlineId !== (current?.id ?? null)
     }
-    const purchaseConfig = nextPurchaseConfig(config, { supplierChanged, ...(shopName ? { productUrl: url } : {}) })
+    const purchaseConfig = nextPurchaseConfig(config, { supplierChanged, ...(validUrl ? { productUrl: url } : {}) })
     if (isNew && !supplier.shopName && !supplier.supplierId) return {}
     // 배송 기간은 고친 거래처가 있을 때만 보낸다 (새 온라인 거래처는 만들 때 함께)
     if (leadKey != null && (leadTimeEdits[leadKey] !== undefined || !leadTarget.id)) {
@@ -398,7 +407,8 @@ function useSupplierChoice(setting) {
   }
 
   return {
-    tab, setTab, regularId, setRegularId, shopName, keptShop,
+    tab, setTab, regularId, setRegularId, shopName, keptShop, current, clearsSupplier,
+    shopLabel: shopName ?? (keptShop && validUrl ? keptShop.name : null), // 상품 페이지를 열 쇼핑몰 이름
     productUrl, setProductUrl, productUrlError, toSave,
     leadTarget, leadTimeText, setLeadTimeText, leadTimeError,
   }
@@ -461,13 +471,20 @@ function SupplierCard({ choice, showErrors }) {
           />
           <InlineError id={PRODUCT_URL_ERROR_ID}>{showErrors ? choice.productUrlError : ''}</InlineError>
           <p className="mt-1.5 text-caption text-ink-sub">
-            {choice.shopName
-              ? `부족할 때 ${choice.shopName}의 이 상품 페이지를 열어 드려요.`
+            {choice.shopLabel
+              ? `부족할 때 ${choice.shopLabel}의 이 상품 페이지를 열어 드려요.`
               : choice.keptShop
                 ? `지금은 ${choice.keptShop.name}에서 찾아 드려요. 상품 주소를 넣으면 그 상품 페이지를 바로 열어 드려요.`
                 : '온라인에서 사는 상품이면 그 상품 페이지 주소를 붙여 넣어 주세요.'}
           </p>
         </div>
+      )}
+
+      {choice.clearsSupplier && (
+        <p role="status" className="rounded-input bg-warning-bg px-3 py-2.5 text-label text-ink">
+          {choice.tab === 'online' ? '상품 주소가 비어 있어요. ' : '고른 오프라인 거래처가 없어요. '}
+          이대로 저장하면 지금 주요 거래처({choice.current.name})가 해제돼요.
+        </p>
       )}
 
       {choice.leadTarget && (
