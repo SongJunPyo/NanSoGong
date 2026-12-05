@@ -141,6 +141,10 @@ class FakeBrowser:
             refs["q2"] = lambda: setattr(self, "qty", self.qty + 1)
             refs["c1"] = self._add_to_cart
         if self.path == "/cart" and self.cart:
+            for i in range(len(self.cart)):
+                refs[f"l{i}d"] = lambda i=i: self._change_line(i, -1)
+                refs[f"l{i}u"] = lambda i=i: self._change_line(i, +1)
+                refs[f"l{i}x"] = lambda i=i: self._change_line(i, None)
             refs["e40"] = self._order
         return refs
 
@@ -154,8 +158,22 @@ class FakeBrowser:
         if product.options and self.option is None:
             self.notice = "옵션을 선택해주세요"
             return
+        # 데모 쇼핑몰처럼 같은 상품 · 옵션은 한 줄로 합쳐 수량을 더한다 (demo-mall store.js addToCart)
+        for i, (pid, option, qty) in enumerate(self.cart):
+            if (pid, option) == (product.product_id, self.option):
+                self.cart[i] = (pid, option, qty + self.qty)
+                self.notice = "장바구니에 담았어요 (이미 담긴 상품이라 수량을 더했어요)"
+                return
         self.cart.append((product.product_id, self.option, self.qty))
         self.notice = "장바구니에 담았어요"
+
+    def _change_line(self, index: int, delta: int | None) -> None:
+        """장바구니 줄 수량 바꾸기 (delta=None 이면 삭제). 수량은 1 아래로 내려가지 않는다."""
+        pid, option, qty = self.cart[index]
+        if delta is None:
+            del self.cart[index]
+        else:
+            self.cart[index] = (pid, option, max(1, qty + delta))
 
     def _order(self) -> None:
         self.checkout = list(self.cart)
@@ -204,9 +222,12 @@ class FakeBrowser:
         elif self.path == "/cart":
             title = "장바구니"
             lines.append('  - heading "장바구니" [level=1]')
-            for pid, option, qty in self.cart:
-                name = PRODUCTS[pid].name + (f" · {option}" if option else "")
-                lines += [f'  - text "{name}"', f'  - text "수량 {qty}"']
+            for i, (pid, option, qty) in enumerate(self.cart):
+                product = PRODUCTS[pid]
+                name = product.name + (f" · {option}" if option else "")
+                lines += [f'  - text "{name}"', f'  - group "{product.name} 수량":',
+                          f'    - button "수량내리기" [ref=l{i}d]', f'    - text "{qty}"', f'    - button "수량올리기" [ref=l{i}u]',
+                          f'  - text "{product.price * qty:,}원"', f'  - button "{product.name} 삭제" [ref=l{i}x]']
             lines += ['  - heading "배송지" [level=3]', f'  - text "{ADDRESS}"', '  - button "배송지 변경" [ref=e30]']
             if self.cart:
                 lines += ['  - complementary "결제 정보":', f'    - button "{self._total():,}원 주문하기" [ref=e40]']

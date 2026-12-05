@@ -30,10 +30,11 @@ class StepChoice(CamelModel):
     reason: str = ""                            # 길어도 형식 오류로 보지 않는다 (보여 줄 때 MAX_REASON 자로 자른다)
 
 
-def build_step_prompt(goal: str, page: str, notes: list[str]) -> str:
+def build_step_prompt(goal: str, page: str, notes: list[str], done: list[str]) -> str:
     return render(
         "browser-step",
         goal=goal,
+        done="\n".join(f"{i}. {line}" for i, line in enumerate(done, start=1)) if done else NO_NOTES,
         notes="\n".join(f"- {note}" for note in notes) if notes else NO_NOTES,
         page=page,
     )
@@ -48,8 +49,8 @@ class LlmStepPicker:
         self._format_errors = (ValueError, OutputParserException, ModelRefusalError, *format_errors)
         self.last_reason: str | None = None
 
-    def pick(self, goal: str, page: str, notes: list[str]) -> BrowserRequest:
-        prompt = build_step_prompt(goal, page, notes)  # 프롬프트 파일 오류가 형식 오류로 숨지 않게 try 밖에서 만든다
+    def pick(self, goal: str, page: str, notes: list[str], done: list[str]) -> BrowserRequest:
+        prompt = build_step_prompt(goal, page, notes, done)  # 프롬프트 파일 오류가 형식 오류로 숨지 않게 try 밖에서 만든다
         self.last_reason = None
         try:
             choice = self._structured.invoke(prompt)

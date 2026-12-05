@@ -6,6 +6,7 @@ import pytest
 
 from app.browser_loop import (
     LOOKUP_LIMITS,
+    MAX_DONE,
     MAX_PAGE_ERRORS,
     MAX_PICK_ERRORS,
     LoopLimits,
@@ -43,11 +44,13 @@ class ScriptedPicker:
         self._steps = list(steps)
         self.pages: list[str] = []
         self.notes: list[list[str]] = []
+        self.done: list[list[str]] = []
 
-    def pick(self, goal, page, notes):
+    def pick(self, goal, page, notes, done):
         assert goal == GOAL
         self.pages.append(page)
         self.notes.append(list(notes))
+        self.done.append(list(done))
         step = self._steps.pop(0)
         if isinstance(step, Exception):
             raise step
@@ -80,7 +83,7 @@ def test_checkout_flow_ends_when_executor_finishes_the_command():
     assert browser.checkout == [("5100201", "홀빈", 1)]
     assert result.steps == browser.steps == 8                        # 첫 화면 열기 + 행동 7개
     assert [h["result"] for h in result.history] == ["OK"] * 8
-    assert result.history[0] == {"action": "open", "path": "/main", "ref": None, "text": None, "result": "OK"}
+    assert result.history[0] == {"action": "open", "path": "/main", "ref": None, "label": None, "text": None, "result": "OK"}
 
 
 def test_picker_sees_only_masked_pages():
@@ -251,3 +254,53 @@ def test_pick_errors_in_a_row_stop_without_sending(caplog):
 
     assert result.outcome == LoopOutcome.PICK_FAILED and browser.steps == 1   # 첫 화면 열기뿐
     assert "StepPickError" in caplog.text
+
+
+# ---------- 지금까지 한 행동 (실제 모델이 [장바구니 담기]를 두 번 누른 일, 4c 수동 확인) ----------
+
+
+def test_picker_gets_what_it_did_with_element_names():
+    browser, picker = FakeBrowser(), ScriptedPicker(CHECKOUT_STEPS)
+
+    run(browser, picker)
+
+    assert picker.done[0] == ["open /main → OK"]
+    assert picker.done[-1][-3:] == [
+        'click o1 (button "홀빈") → OK',
+        'click c1 (button "장바구니 담기") → OK',
+        'click e5 (link "장바구니 1") → OK',
+    ]
+
+
+def test_done_list_has_only_masked_values():
+    browser = with_cart(FakeBrowser())
+    picker = ScriptedPicker([type_("e2", f"{ACCOUNT_NAME} {PHONE}"), click("e4"), click("e5"), click("e40")])
+
+    run(browser, picker)
+
+    done = "\n".join(picker.done[-1])
+    assert 'type e2 (searchbox "검색어를 입력해주세요") "[전화번호]" 입력 → OK' in done
+    assert 'click e4 (link "[이름]님") → OUTSIDE_MALL' in done
+    assert PHONE not in done and ACCOUNT_NAME not in done
+
+
+def test_done_list_keeps_only_recent_steps():
+    browser = with_cart(FakeBrowser())
+    picker = ScriptedPicker([click("e1")] * (MAX_DONE + 3) + [click("e5"), click("e40")])
+
+    run(browser, picker)
+
+    assert max(len(done) for done in picker.done) == MAX_DONE
+
+
+def test_adding_the_same_product_again_adds_quantity_and_cart_can_fix_it():
+    # 데모 쇼핑몰처럼 같은 상품 · 옵션은 한 줄로 합쳐진다. 장바구니에서 수량을 내려 목표대로 고칠 수 있다
+    steps = [open_("/goods/5100201"), click("o1"), click("c1"), click("c1"), click("e5"), click("l0d"), click("e40")]
+    browser, picker = FakeBrowser(), ScriptedPicker(steps)
+
+    result = run(browser, picker)
+
+    assert result.outcome == LoopOutcome.FINISHED
+    assert "이미 담긴 상품이라 수량을 더했어요" in picker.pages[4]
+    assert '- group "하우스 블렌드 원두 1kg 수량":' in picker.pages[5] and '    - text "2"' in picker.pages[5]
+    assert browser.checkout == [("5100201", "홀빈", 1)]

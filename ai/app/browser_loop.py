@@ -4,6 +4,8 @@ contracts/browser-tools/README.md 의 클라이언트 쪽이다. 실행기(#462)
 Spring 에 보고한다. 이 루프는 "어떻게 끝났는지"만 돌려준다 (AI 가 말한 값을 결과로 쓰지 않는다).
 
 - 선택기에는 app/page_text.text_for_model 로 가린 글만 넘긴다. 주문서 · 마이페이지 같은 화면이 오면 넘기지 않고 멈춘다
+- 선택기는 앞 행동을 기억하지 못하므로, 지금까지 한 행동(가린 값 · 누른 요소 이름 · 결과)을 매번 함께 넘긴다
+  (실제 모델 확인에서 [장바구니 담기]를 두 번 누른 일이 있었다)
 - 기록(history)에도 가린 값만 남긴다. 화면 글 원문은 로그 · 결과 어디에도 남기지 않는다
 - 실행기와 같은 상한(행동 횟수 · 시간)을 워커도 따로 센다. 모든 요청(read 포함)이 한 번이다
 - 실행기 브라우저 상태는 체크포인트로 되살릴 수 없으므로 루프 전체를 그래프 노드 하나 안에서 돈다
@@ -27,6 +29,7 @@ logger = logging.getLogger(__name__)
 MAX_PAGE_ERRORS = 2                             # 화면 열기 실패(PAGE_ERROR)를 연달아 다시 해 보는 횟수
 MAX_PICK_ERRORS = 2                             # 선택기 형식 오류를 연달아 다시 물어보는 횟수
 MAX_NOTES = 5                                   # 선택기에 넘기는 최근 알림 수
+MAX_DONE = 15                                   # 선택기에 넘기는 최근 행동 수
 
 
 class LoopOutcome(StrEnum):
@@ -43,8 +46,10 @@ class StepPickError(Exception):
 
 
 class StepPicker(Protocol):
-    def pick(self, goal: str, page: str, notes: list[str]) -> BrowserRequest:
-        """다음 행동 하나. page 는 가린 화면 글, notes 는 최근 알림(막힌 화면 등). 형식 오류면 StepPickError."""
+    def pick(self, goal: str, page: str, notes: list[str], done: list[str]) -> BrowserRequest:
+        """다음 행동 하나. page 는 가린 화면 글, notes 는 최근 알림(막힌 화면 등), done 은 지금까지 한 행동(오래된 것부터).
+
+        형식 오류면 StepPickError."""
         ...
 
 
@@ -67,7 +72,8 @@ CHECKOUT_LIMITS = LoopLimits(max_steps=60, max_seconds=300.0)
 class LoopResult:
     outcome: LoopOutcome
     steps: int                                  # 실행기에 보낸 요청 수
-    history: list[dict[str, Any]] = field(default_factory=list)   # 행동마다 { action, path, ref, text, result } (가린 값만)
+    # 행동마다 { action, path, ref, label, text, result } (가린 값만. label = 누르거나 입력한 요소의 역할 · 이름)
+    history: list[dict[str, Any]] = field(default_factory=list)
 
 
 def page_for_model(response: BrowserResponse) -> str | None:
@@ -81,11 +87,34 @@ def page_for_model(response: BrowserResponse) -> str | None:
     return f"경로: {mask_value(path)}\n제목: {mask_value(page.title)}\n화면:\n{text}"
 
 
-def _record(request: BrowserRequest, result: str) -> dict[str, Any]:
+def element_label(page: str | None, ref: str | None) -> str | None:
+    """가린 화면 글에서 그 ref 요소의 역할 · 이름. 예) button "장바구니 담기". 없으면 None."""
+    if not page or not ref:
+        return None
+    mark = f"[ref={ref}]"
+    for line in page.splitlines():
+        if mark in line:
+            head = line.split(mark)[0].strip().removeprefix("- ").strip()
+            while head.endswith("]") and "[" in head:          # [pressed] · [checked] 같은 표시는 뗀다
+                head = head[: head.rindex("[")].rstrip()
+            return head or None
+    return None
+
+
+def describe(step: dict[str, Any]) -> str:
+    """기록 한 줄을 선택기에 넘길 글로. 예) click c1 (button "장바구니 담기") → OK"""
+    target = step["path"] or step["ref"] or ""
+    label = f" ({step['label']})" if step["label"] else ""
+    typed = f' "{step["text"]}" 입력' if step["text"] else ""
+    return f"{step['action']} {target}{label}{typed} → {step['result']}".replace("  ", " ")
+
+
+def _record(request: BrowserRequest, result: str, page: str | None) -> dict[str, Any]:
     return {
         "action": request.action.value,
         "path": mask_value(request.path) if request.path else None,
         "ref": request.ref,
+        "label": element_label(page, request.ref),
         "text": mask_value(request.text) if request.text else None,
         "result": result,
     }
@@ -127,13 +156,14 @@ def run_browser_loop(
         return result
 
     current: BrowserResponse | None = None
+    page: str | None = None                     # 선택기가 이번 행동을 고를 때 본 화면 (가린 글)
     request = BrowserRequest(action=BrowserAction.OPEN, path=start_path)
     while True:
         if over_limit():
             result.outcome = LoopOutcome.STEP_LIMIT
             return result
         answer = send(request)
-        result.history.append(_record(request, answer.code.value if isinstance(answer, BrowserToolError) else "OK"))
+        result.history.append(_record(request, answer.code.value if isinstance(answer, BrowserToolError) else "OK", page))
 
         if isinstance(answer, BrowserToolError):
             if answer.finished:
@@ -172,7 +202,8 @@ def run_browser_loop(
             return result
         while True:
             try:
-                request = picker.pick(goal, page, notes[-MAX_NOTES:])
+                done = [describe(step) for step in result.history[-MAX_DONE:]]
+                request = picker.pick(goal, page, notes[-MAX_NOTES:], done)
                 pick_errors = 0
                 break
             except StepPickError as exc:
