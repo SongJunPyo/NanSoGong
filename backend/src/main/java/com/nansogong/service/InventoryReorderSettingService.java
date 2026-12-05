@@ -36,7 +36,7 @@ public class InventoryReorderSettingService {
     /**
      * 설정 저장. MANUAL 이면 수량 필수 · AUTO 면 수량 없음 (어기면 400). 사용 중지 품목은 409.
      * 자동으로 저장할 때 직접 지정에서 돌아오거나, 여유 일수가 저장된 값 · 마지막 계산 근거와 다르거나, 하루 예상 사용량이 바뀌면 커밋 뒤 그 매장 기준을 다시 계산한다.
-     * 주문 주기가 저장된 값 · 마지막 계산 근거와 다르면 모드와 관계없이 다시 계산한다 (목표 확보 수량은 직접 지정 중에도 계산한다).
+     * 주문 주기가 저장된 값 · 마지막 계산 근거와 다르거나, 직접 지정 수량이 바뀌면(자동 → 직접 지정 포함) 다시 계산한다 (목표 하한이 최종 기준을 쓴다).
      */
     @Transactional
     public InventoryReorderSettingResponse updateSetting(Long memberId, Long storeId, Long itemId, InventoryReorderSettingRequest request) {
@@ -56,10 +56,15 @@ public class InventoryReorderSettingService {
         // 직접 지정 중에 여유 일수만 바꿔 두고 자동으로 돌아오는 경우도 잡는다
         // 하루 예상 사용량이 바뀌어도 다시 계산한다 (처음 시작하는 품목의 자동 기준이 이 값으로 정해진다)
         // 직접 지정에서 자동으로 돌아올 때는 늘 다시 계산한다: 직접 지정 중에 바꿔 둔 값은 저장값과 같아도 근거에는 아직 없다
-        boolean recalculate = request.mode() == InventoryReorderMode.AUTO
-                && (item.getReorderMode() == InventoryReorderMode.MANUAL || item.getReorderBufferDays() != request.bufferDays() || !Integer.valueOf(request.bufferDays()).equals(basisBufferDays(item))
-                || !sameQty(item.getExpectedDailyUse(), request.expectedDailyUse()))
-                || item.getOrderCycleDays() != orderCycleDays || !reviewDaysMatch(item, orderCycleDays);
+        // 직접 지정 수량이 바뀌어도 다시 계산한다: 목표 하한(최종 기준 + 주문 주기 치)이 이 수량을 쓴다
+        boolean autoChanged = request.mode() == InventoryReorderMode.AUTO
+                && (item.getReorderMode() == InventoryReorderMode.MANUAL || item.getReorderBufferDays() != request.bufferDays()
+                || !Integer.valueOf(request.bufferDays()).equals(basisBufferDays(item))
+                || !sameQty(item.getExpectedDailyUse(), request.expectedDailyUse()));
+        boolean manualChanged = request.mode() == InventoryReorderMode.MANUAL
+                && (item.getReorderMode() != InventoryReorderMode.MANUAL || !sameQty(item.getManualReorderPoint(), request.manualReorderPoint()));
+        boolean cycleChanged = item.getOrderCycleDays() != orderCycleDays || !reviewDaysMatch(item, orderCycleDays);
+        boolean recalculate = autoChanged || manualChanged || cycleChanged;
         item.changeReorderSetting(request.mode(), request.bufferDays(), request.manualReorderPoint());
         item.changeExpectedDailyUse(request.expectedDailyUse());
         item.changeOrderCycleDays(orderCycleDays);

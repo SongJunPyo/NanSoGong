@@ -173,6 +173,27 @@ public final class InventoryPolicyCalculator {
     }
 
     /**
+     * 목표 하한 (#485 리뷰): 목표는 최종 검토 기준보다 주문 주기 R일 치만큼 커야 한다.
+     * 목표가 검토 기준 이하면 부족인데 필요량(목표 − 재고)이 0 이 되거나, 채운 직후 다시 부족이 된다.
+     * 검토 기준과 목표는 계산 방법이 달라서(예측 오차 95% · 실제 소모 95% · 직접 지정 vs 예측 + 여유 재고) 주문 주기가 여유 일수보다 길어도 생길 수 있다.
+     * <pre>
+     *   하한 = 최종 검토 기준 + (L + R)일 예상 소모 ÷ (L + R) × R      ((s, S) 정책의 S = s + R일 소모)
+     *   목표 = max(계산한 목표, 하한)
+     * </pre>
+     * 목표 · 검토 기준 · 예상 소모 중 하나라도 없으면 목표를 그대로 돌려준다.
+     */
+    public static BigDecimal raiseTarget(BigDecimal targetQty, BigDecimal reorderPoint, BigDecimal expectedUseTargetDays,
+                                         int leadTimeDays, int reviewDays) {
+        if (targetQty == null || reorderPoint == null || expectedUseTargetDays == null) {
+            return targetQty;
+        }
+        BigDecimal cycleUse = expectedUseTargetDays.multiply(BigDecimal.valueOf(reviewDays))
+                .divide(BigDecimal.valueOf(leadTimeDays + reviewDays), QTY_SCALE, RoundingMode.HALF_UP);
+        BigDecimal floor = scale(reorderPoint.add(cycleUse));
+        return targetQty.compareTo(floor) >= 0 ? targetQty : floor;
+    }
+
+    /**
      * 소진 예상일: 지금 추정 재고에서 오늘부터 날마다 예상 소모(근거 dailyUse)를 빼서 0 이하가 되는 날 (구현-3-8).
      * - 추정 재고가 0 이하 → 오늘 (예측과 관계없이 이미 없다)
      * - 근거에 날별 예상 소모가 없거나(산정 전 · 산정 실패 · 예전 모양) 오늘이 그 기간 밖 → null (모른다)

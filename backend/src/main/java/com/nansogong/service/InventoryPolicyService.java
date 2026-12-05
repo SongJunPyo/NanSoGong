@@ -3,6 +3,7 @@ package com.nansogong.service;
 import com.nansogong.common.AppProperties;
 import com.nansogong.dto.PurchaseLeadTime;
 import com.nansogong.model.InventoryItem;
+import com.nansogong.model.InventoryReorderMode;
 import com.nansogong.repository.InventoryItemRepository;
 import com.nansogong.repository.InventoryTransactionRepository;
 import com.nansogong.service.InventoryPolicyCalculator.DailyForecast;
@@ -267,7 +268,13 @@ public class InventoryPolicyService {
                 }
                 // 목표 확보 수량 · 날별 예상 소모는 부족 기준과 따로 계산한다: 목표를 못 구해도 부족 기준은 정한다
                 Result target = InventoryPolicyCalculator.calculate(usage, forecastsByMenu, from, leadTime, item.getOrderCycleDays(), at);
-                targetQty = target.targetQty();
+                // 목표는 최종 검토 기준(직접 지정이면 그 수량)보다 주문 주기만큼 크게 둔다: 부족인데 필요량 0 · 채운 직후 다시 부족을 막는다
+                BigDecimal finalPoint = item.getReorderMode() == InventoryReorderMode.MANUAL ? item.getManualReorderPoint() : autoReorderPoint;
+                targetQty = InventoryPolicyCalculator.raiseTarget(target.targetQty(), finalPoint,
+                        target.basis().get("expectedUseTargetDays") instanceof BigDecimal use ? use : null, leadTime, item.getOrderCycleDays());
+                if (targetQty != null && target.targetQty() != null && targetQty.compareTo(target.targetQty()) != 0) {
+                    basis.put("targetRaisedFrom", target.targetQty());   // 하한으로 올리기 전 목표
+                }
                 target.basis().forEach((key, value) -> {
                     if (key.equals("reason")) {
                         basis.put("targetReason", value);
