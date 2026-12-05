@@ -2,11 +2,10 @@ import { Link, useLocation } from 'react-router-dom'
 
 const TABS = [
   { label: '재고 관리', to: '/inventory' },
-  { label: '발주 목록', to: '/orders' },
-  { label: '입고 확인', to: '/receiving' },
+  { label: '발주 현황', to: '/orders' },
 ]
 
-/** 재고 세 화면 공통 탭 — 메뉴 화면(MenuTabs)과 같은 모양, 스크롤해도 헤더 바로 아래에 고정 */
+/** 재고 두 화면 공통 탭 (입고 확인은 발주 현황의 발주 카드에서 연다) — 메뉴 화면(MenuTabs)과 같은 모양, 스크롤해도 헤더 바로 아래에 고정 */
 export default function InventoryTabs() {
   const { pathname } = useLocation()
   return (

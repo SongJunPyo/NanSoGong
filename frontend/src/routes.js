@@ -110,7 +110,7 @@ export const ROUTES = [
   ['24-6 AI 대신 주문 설정', '/settings/agent-order', AgentOrderSettingsPage, 'UF-13'],
   ['24-7 AI 대신 주문', '/orders/agent', AgentOrderPage, 'UF-13'],
   ['25 발주 조건 수정', '/orders/recommendation/edit', OrderEditPage, 'UF-12'],
-  ['26-0 발주 목록', '/orders', OrderListPage, 'UF-13'],
+  ['26-0 발주 현황', '/orders', OrderListPage, 'UF-13'],
   ['26 발주 상태', '/orders/:id', OrderStatusPage, 'UF-13'],
   ['26-1 직접 주문 등록', '/orders/:id/direct', DirectOrderPage, 'UF-13'],
   ['27 입고 확인', '/receiving', ReceivingPage, 'UF-14'],

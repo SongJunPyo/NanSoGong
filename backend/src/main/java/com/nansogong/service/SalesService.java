@@ -1,6 +1,7 @@
 package com.nansogong.service;
 
 import com.nansogong.dto.PosOrder;
+import com.nansogong.dto.PosPayment;
 import com.nansogong.dto.ResolvedMenu;
 import com.nansogong.dto.SalesCanceledItem;
 import com.nansogong.dto.SalesDeductTarget;
@@ -12,6 +13,7 @@ import com.nansogong.model.SalesOrderItem;
 import com.nansogong.model.SalesOrderItemOption;
 import com.nansogong.repository.SalesOrderItemRepository;
 import com.nansogong.repository.SalesOrderRepository;
+import com.nansogong.repository.SalesPaymentRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
@@ -41,6 +43,7 @@ public class SalesService {
 
     private final SalesOrderRepository salesOrderRepository;
     private final SalesOrderItemRepository salesOrderItemRepository;
+    private final SalesPaymentRepository salesPaymentRepository;
     private final MenuService menuService;
     private final IntegrationService integrationService;
     private final PosMenuMappingService posMenuMappingService;   // 연결 행이 없는 POS 코드를 미연결로 추가 (연동 쪽 계약)
@@ -48,15 +51,29 @@ public class SalesService {
     private final TransactionTemplate perOrderTx;
 
     public SalesService(SalesOrderRepository salesOrderRepository, SalesOrderItemRepository salesOrderItemRepository,
+                        SalesPaymentRepository salesPaymentRepository,
                         MenuService menuService, IntegrationService integrationService,
                         PosMenuMappingService posMenuMappingService, PlatformTransactionManager transactionManager) {
         this.salesOrderRepository = salesOrderRepository;
         this.salesOrderItemRepository = salesOrderItemRepository;
+        this.salesPaymentRepository = salesPaymentRepository;
         this.menuService = menuService;
         this.integrationService = integrationService;
         this.posMenuMappingService = posMenuMappingService;
         this.perOrderTx = new TransactionTemplate(transactionManager);
         this.perOrderTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    /** 이 연동이 받은 주문 중 결제 기록을 다시 확인할 주문 ID. 연동 서비스의 내부 수집용이다. */
+    @Transactional(readOnly = true)
+    public List<String> ordersNeedingPayments(Long integrationId, List<String> externalOrderIds) {
+        return salesPaymentRepository.ordersNeedingPayments(integrationId, externalOrderIds);
+    }
+
+    /** 저장된 주문에만 결제 기록을 반영한다. 결제 웹훅이 주문보다 먼저 오면 건너뛴다. */
+    public void savePayment(Long integrationId, PosPayment payment) {
+        salesPaymentRepository.findOrder(integrationId, payment.externalOrderId())
+                .ifPresent(order -> salesPaymentRepository.upsert(order, payment));
     }
 
     /**

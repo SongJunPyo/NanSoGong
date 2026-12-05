@@ -7,6 +7,7 @@ import { channelOf, directOrderPath, eunNeun } from '@/features/purchase/channel
 import ExternalOrderSheet from '@/features/purchase/components/ExternalOrderSheet'
 import { useOrderRecommendation, useOrders } from '@/features/purchase/queries'
 import RecOrderDetail from '@/features/purchase/components/RecOrderDetail'
+import StockOrderDetail from '@/features/purchase/components/StockOrderDetail'
 import { Badge } from '@/components/ui/badge'
 import { Modal } from '@/components/ui/modal'
 import { toast } from '@/components/ui/toast'
@@ -16,6 +17,7 @@ const ORDER_ID = 'o1'
 /**
  * 26 발주 상태 — 전송 결과 · 예외 · 외부 주문 (UF-13)
  *   /orders/o-rec-… : AI 발주 추천을 승인해서 만든 발주 → 그 발주 한 건의 상세 (RecOrderDetail)
+ *                     재고 화면 [발주 신청]으로 만든 발주(source: 'stock')는 StockOrderDetail
  *   그 밖의 id      : 기존 시연용 발주 상세 (목업 고정 화면)
  */
 export default function OrderStatusPage() {
@@ -26,9 +28,10 @@ export default function OrderStatusPage() {
 
 function RecOrderStatus({ id }) {
   const { data: orders } = useOrders()
+  const order = orders.find((o) => o.id === id)
   return (
     <Screen title="발주 상세">
-      <RecOrderDetail order={orders.find((o) => o.id === id)} />
+      {order?.source === 'stock' ? <StockOrderDetail order={order} /> : <RecOrderDetail order={order} />}
     </Screen>
   )
 }

@@ -5,8 +5,6 @@ export const RECOMMEND_DIRECTIONS = [
   { value: 'TREND', label: '요즘 뜨는 메뉴', description: '검색 트렌드를 참고해 신메뉴를 찾아요.' },
 ]
 
-// 인기 순위 API가 아니므로 사용자가 예로 든 검색 후보만 조회한다. 상승 여부는 실제 응답으로 판단한다.
-export const TREND_CANDIDATES = ['우베 밀크티', '딸기 머랭롤']
 export const MENU_FOCUS_LIMIT = 100
 
 /** 기존 focus 계약을 유지하며 방향과 선택 재료·요청을 함께 저장한다. 자르거나 일부 재료를 빼지 않는다. */

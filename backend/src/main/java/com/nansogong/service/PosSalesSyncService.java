@@ -2,6 +2,7 @@ package com.nansogong.service;
 
 import com.nansogong.dto.IntegrationConnectionResponse;
 import com.nansogong.dto.PosIntegrationRef;
+import com.nansogong.dto.PosOrder;
 import com.nansogong.model.IntegrationStatus;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -37,6 +38,7 @@ public class PosSalesSyncService {
     private final IntegrationService integrations;
     private final PosOrderClient orders;
     private final SalesService sales;
+    private final PosPaymentSyncService payments;
 
     public void syncAll() {
         for (PosIntegrationRef ref : integrations.getPosIntegrationsToSync()) {
@@ -63,6 +65,7 @@ public class PosSalesSyncService {
         Set<String> seen = new HashSet<>();
         int failed = 0;
         int skipped = 0;
+        PosPaymentSyncService.SyncAttempt paymentAttempt = new PosPaymentSyncService.SyncAttempt();
         for (int page = 0; page < MAX_PAGES; page++) {
             if (page > 0 && !merchantId.equals(collectableMerchantId(storeId, integrationId))) {
                 throw new IllegalStateException("수집 중 POS 연동이 바뀌었습니다");
@@ -71,6 +74,9 @@ public class PosSalesSyncService {
             skipped += batch.invalidOrderIds().size();
             if (!batch.orders().isEmpty()) {
                 failed += sales.saveOrders(storeId, integrationId, batch.orders()).failedOrderIds().size();
+                // 결제 기록 (#449). 실패해도 완료일은 막지 않는다. 완료 주문은 다음 수집에서 다시 확인한다.
+                payments.syncForOrders(integrationId, merchantId,
+                        batch.orders().stream().map(PosOrder::externalOrderId).toList(), paymentAttempt);
             }
             String next = batch.nextCursor();
             if (next == null) {
@@ -102,6 +108,7 @@ public class PosSalesSyncService {
             if (!sales.saveOrders(storeId, integrationId, List.of(order)).failedOrderIds().isEmpty()) {
                 throw new IllegalStateException("토스 주문을 판매로 저장하지 못했습니다");
             }
+            payments.syncForOrders(integrationId, merchantId, List.of(orderId));   // 결제 기록 (#449). 실패해도 웹훅은 성공
         });
     }
 

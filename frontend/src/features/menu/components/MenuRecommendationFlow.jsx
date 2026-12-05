@@ -3,10 +3,11 @@ import { ArrowLeft } from 'lucide-react'
 import { Card, H2 } from '@/components/common/ui'
 import { ButtonLoading } from '@/components/ui/loading'
 import { useStockSummaries } from '@/features/inventory/queries'
-import { useMenuSearchTrends, useRecipeItems } from '../queries'
-import { unitLabel } from '../menuModel'
-import { MENU_FOCUS_LIMIT, RECOMMEND_DIRECTIONS, TREND_CANDIDATES, recommendationFocus, twoWeekTrends } from '../menuRecommendationModel'
+import { useMenuSearchTrends, useRecipeItems, useTrendKeywords } from '../queries'
+import { pickedTrendKeyword, shownTrendKeywords, unitLabel } from '../menuModel'
+import { MENU_FOCUS_LIMIT, RECOMMEND_DIRECTIONS, recommendationFocus, twoWeekTrends } from '../menuRecommendationModel'
 import MenuRecommendationCard from './MenuRecommendationCard'
+import MenuTrendKeywords from './MenuTrendKeywords'
 
 /** 방향 선택 → 재료/검색 후보와 요청 확인 → 생성. 첫 다음에서는 AI를 호출하지 않는다. */
 export default function MenuRecommendationFlow({ step, onStep, suggest, onOpen, children }) {
@@ -14,21 +15,29 @@ export default function MenuRecommendationFlow({ step, onStep, suggest, onOpen, 
   const [selectedIds, setSelectedIds] = useState([])
   const [prompt, setPrompt] = useState('')
   const [search, setSearch] = useState('')
+  const [keyword, setKeyword] = useState(null)
   const choosingStock = step === 'DETAIL' && direction === 'STOCK'
   const itemsQuery = useRecipeItems({ enabled: choosingStock })
   const stocks = useStockSummaries({ enabled: choosingStock })
-  const trends = useMenuSearchTrends(TREND_CANDIDATES, { enabled: step === 'DETAIL' && direction === 'TREND' })
+  const choosingTrend = step === 'DETAIL' && direction === 'TREND'
+  const keywordQuery = useTrendKeywords({ enabled: choosingTrend })
+  const keywordView = shownTrendKeywords(keywordQuery)
+  const picked = pickedTrendKeyword(keywordView, keyword)
+  if (keyword !== null && picked === null) setKeyword(null)
+  const candidates = keywordView?.keywords.map((entry) => entry.keyword) ?? []
+  const trends = useMenuSearchTrends(candidates, { enabled: choosingTrend && candidates.length > 0 })
   const items = (itemsQuery.data ?? []).filter((item) => item.itemType === 'INGREDIENT')
   const selected = items.filter((item) => selectedIds.includes(item.id))
   const stockOf = (id) => stocks.data?.content?.find((row) => row.itemId === id)
   const rising = twoWeekTrends(trends.data, trends.data?.startDate).filter((row) => row.changeRate > 0).sort((a, b) => b.changeRate - a.changeRate)
   const risingNames = rising.map((row) => row.keyword)
-  const baseFocus = recommendationFocus(direction, selected, '', risingNames)
-  const focus = recommendationFocus(direction, selected, prompt, risingNames)
+  const requestedTrends = picked ? [picked] : []
+  const baseFocus = recommendationFocus(direction, selected, '', requestedTrends)
+  const focus = recommendationFocus(direction, selected, prompt, requestedTrends)
   const promptLimit = Math.max(0, MENU_FOCUS_LIMIT - baseFocus.length - ' 요청: '.length)
   const invalidStock = direction === 'STOCK' && (itemsQuery.isPending || Boolean(itemsQuery.error) || selected.length < 1 || selected.length > 3 || selected.length !== selectedIds.length
     || selected.some((item) => stockOf(item.id)?.estimatedQty != null && Number(stockOf(item.id).estimatedQty) <= 0))
-  const blocked = invalidStock || focus.length > MENU_FOCUS_LIMIT || (direction === 'TREND' && trends.isPending)
+  const blocked = invalidStock || focus.length > MENU_FOCUS_LIMIT || (direction === 'TREND' && (keywordQuery.isPending || (candidates.length > 0 && trends.isPending)))
   const next = () => {
     if (step === 'DIRECTION') { onStep('DETAIL'); return }
     if (step === 'DETAIL' && !blocked && !suggest.running) suggest.start(focus)
@@ -73,14 +82,18 @@ export default function MenuRecommendationFlow({ step, onStep, suggest, onOpen, 
               {items.filter((item) => item.name.includes(search.trim())).length === 0 && <p className="text-caption text-ink-sub">선택할 재료가 없어요.</p>}
               {stocks.error && <p role="alert" className="text-[11px] text-warning">{stocks.error.message} 등록된 재료는 선택할 수 있어요.<button type="button" onClick={() => stocks.refetch()} className="ml-1 min-h-11 font-bold underline">수량 다시 조회</button></p>}
             </>}
-      </div> : <div className="flex flex-col gap-2 rounded-input bg-woori-tint p-3">
-        <h3 className="text-label font-bold text-ink">요즘 관심이 높아진 메뉴</h3>
-        {trends.isPending ? <p role="status" className="text-caption text-ink-sub">최근 2주 검색 관심도를 확인하고 있어요…</p>
+      </div> : <div className="flex flex-col gap-3 rounded-input bg-woori-tint p-3">
+        <h3 className="text-label font-bold text-ink">요즘 카페 트렌드</h3>
+        {keywordQuery.isPending ? <p role="status" className="text-caption text-ink-sub">트렌드 키워드를 확인하고 있어요…</p>
+          : keywordQuery.error ? <p role="alert" className="text-caption text-danger">{keywordQuery.error.message}<button type="button" onClick={() => keywordQuery.refetch()} className="ml-2 min-h-11 font-bold underline">다시 조회</button></p>
+            : keywordView ? <MenuTrendKeywords view={keywordView} picked={picked} onPick={setKeyword} disabled={suggest.running} />
+              : <p className="text-caption text-ink-sub">아직 받은 트렌드 키워드가 없어요. 원하는 방향을 적어 추천받을 수 있어요.</p>}
+        {candidates.length > 0 && (trends.isPending ? <p role="status" className="text-caption text-ink-sub">최근 2주 검색 관심도를 확인하고 있어요…</p>
           : trends.error ? <p role="alert" className="text-caption text-danger">{trends.error.message}<button type="button" onClick={() => trends.refetch()} className="ml-2 min-h-11 font-bold underline">다시 조회</button></p>
-            : trends.data?.mock ? <p className="text-caption text-warning">검색 예시 데이터여서 현재 유행 여부를 확인할 수 없어요.</p>
+            : trends.data?.mock ? <p className="text-caption text-warning">검색 예시 데이터여서 실제 상승률은 표시하지 않아요.</p>
               : rising.length ? <><p className="text-caption text-ink">{risingNames.join(', ')}의 검색 관심도가 오르고 있어요.</p><div className="flex flex-wrap gap-2">{rising.map((row) => <span key={row.keyword} className="rounded-lg bg-white px-2 py-1 text-caption font-bold text-woori-deep">{row.keyword} +{row.changeRate.toFixed(1)}%</span>)}</div></>
-                : <p className="text-caption text-ink-sub">조회한 후보에서 상승을 확인할 수 있는 자료가 없어요. 원하는 메뉴 방향을 적어 추천받을 수 있어요.</p>}
-        <p className="text-[10px] leading-relaxed text-ink-sub">조회 후보: {TREND_CANDIDATES.join(' · ')} · 최근 7일과 이전 7일의 상대 관심도를 비교해요. 검색 횟수나 전체 인기 순위는 아니에요.</p>
+                : <p className="text-caption text-ink-sub">조회한 키워드에서 상승을 확인할 수 있는 자료가 없어요.</p>)}
+        {candidates.length > 0 && <p className="text-[10px] leading-relaxed text-ink-sub">최근 7일과 이전 7일의 상대 관심도를 비교해요. 검색 횟수나 전체 인기 순위는 아니에요.</p>}
       </div>}
       <label className="flex min-w-0 flex-col gap-1.5 text-caption font-medium text-ink-sub">하고 싶은 말 (선택)
         <textarea rows={3} value={prompt} maxLength={promptLimit} disabled={suggest.running} onChange={(event) => setPrompt(event.target.value)} placeholder={direction === 'STOCK' ? '예: 고른 재료로 달지 않은 음료를 만들고 싶어요.' : '예: 우유 없이 만들 수 있는 메뉴로 추천해 주세요.'} className="w-full resize-y rounded-input border border-line bg-surface-muted p-3 text-label text-ink outline-none focus:ring-2 focus:ring-woori-blue disabled:opacity-60" />

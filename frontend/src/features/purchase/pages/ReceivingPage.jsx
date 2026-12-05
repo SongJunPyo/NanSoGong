@@ -1,8 +1,6 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
-import InventoryTabs from '@/features/inventory/components/InventoryTabs'
-import InventoryHeader from '@/features/inventory/components/InventoryHeader'
 import { Button, Card, Divider, Field, H2, HeadRow, KV, P } from '@/components/common/ui'
 import { Badge } from '@/components/ui/badge'
 import { QuantityInput } from '@/components/ui/quantity-input'
@@ -22,17 +20,19 @@ const CORRECTION_TYPES = ['재배송', '교환', '환불']
 const n = (v) => (v === '' ? 0 : v)
 
 /**
- * 27 입고 확인 (UF-14 1~3)
- *   ① 오늘 온 품목마다 받은 수량 · 소비기한을 입력
+ * 27 입고 확인 (UF-14 1~3) — 발주 현황의 발주 카드 [입고 확인]에서 여는 하위 화면
+ *   ?order=발주 id : 그 발주의 입고 줄만. 없으면 받을 입고 줄 전체 (홈 · 다른 화면의 예전 링크)
+ *   ① 온 품목마다 받은 수량 · 소비기한을 입력
  *   ② 다 받은 뒤 마지막에 한 번만 "파손되거나 잘못 온 게 있나요?" → 있으면 품목별로 파손 · 오배송 수량
  *   정상 = 받은 수량 − 파손 − 오배송. 확정하면 정상 수량만 재고에 더한다
  */
 export default function ReceivingPage() {
   const deliveries = useDeliveries()
+  const [params] = useSearchParams()
+  const orderId = params.get('order')
+  const lines = (deliveries.data ?? []).filter((d) => !orderId || d.orderId === orderId)
   return (
-    <Screen title="재고" back={false} tab wide compact>
-      <InventoryTabs />
-      <InventoryHeader title="입고 확인" description="도착한 물건의 수량을 확인하면, 확인한 만큼만 재고에 더해요." />
+    <Screen title="입고 확인">
       {deliveries.isPending ? (
         <SkeletonCard lines={4} />
       ) : deliveries.error ? (
@@ -40,11 +40,14 @@ export default function ReceivingPage() {
           <p role="alert" className="text-label text-danger">{deliveries.error.message}</p>
           <Button variant="outline" onClick={() => deliveries.refetch()}>다시 불러오기</Button>
         </Card>
-      ) : deliveries.data.length === 0 ? (
-        <EmptyState kind="done" title="확인할 입고가 없어요" description="오늘 도착한 물건을 모두 확인했어요." />
+      ) : lines.length === 0 ? (
+        <>
+          <EmptyState kind="done" title="확인할 입고가 없어요" description={orderId ? '이 발주는 이미 다 받았어요.' : '받을 물건을 모두 확인했어요.'} />
+          <Button variant="outline" to="/orders">발주 현황으로</Button>
+        </>
       ) : (
         // 입고 줄이 바뀌면(부분 입고 뒤 다시 열기 등) 입력 칸을 새로 만든다
-        <ReceivingForm key={deliveries.data.map((d) => `${d.id}:${d.remaining}`).join('|')} lines={deliveries.data} />
+        <ReceivingForm key={lines.map((d) => `${d.id}:${d.remaining}`).join('|')} lines={lines} />
       )}
     </Screen>
   )
@@ -96,7 +99,7 @@ function ReceivingForm({ lines }) {
         onSuccess: () => {
           // 재고 화면은 실제 서버(#178)라 이 목업 입고는 재고 숫자를 바꾸지 않는다. 실제 반영은 #162 입고 API 연결 때
           toast(`${rows.length}개 품목 입고를 확인했어요. 시연 데이터라 실제 재고에는 반영되지 않아요`, { tone: 'info' })
-          navigate('/orders')
+          navigate('/orders', { replace: true }) // 뒤로 가기로 확정한 입고 화면에 다시 오지 않게
         },
         onError: (err) => toast(err.message, { tone: 'error' }),
       },
@@ -113,7 +116,7 @@ function ReceivingForm({ lines }) {
     <>
       {/* 화면 제목(입고 확인) 아래 안내 한 줄 — 큰 제목을 또 두면 제목이 두 개처럼 보인다 */}
       <p className="text-label text-ink">
-        <span className="font-bold text-woori-deep">오늘 도착 · {DELIVERY.length}개 품목</span>
+        <span className="font-bold text-woori-deep">{DELIVERY.length}개 품목</span>
         <span className="text-ink-sub"> · 받은 수량을 확인해 주세요</span>
       </p>
 
