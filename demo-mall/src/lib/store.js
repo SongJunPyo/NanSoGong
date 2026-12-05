@@ -1,0 +1,271 @@
+'use client';
+
+// 가짜 백엔드: 화면 설계 단계라서 브라우저 저장소(localStorage)에 둔다.
+// 함수 이름은 컬리 API 흐름(add → proceed-to-checkout → place-order → payment-complete)에 맞췄다.
+// 다음 단계에서 같은 이름의 /api 호출로 바꾼다. 그 전까지는 같은 브라우저 안에서만 이어진다.
+
+import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
+import { getDeal, DELIVERY_FEE, FREE_DELIVERY_MIN } from '@/data/products';
+
+const GUEST = '__guest';
+const SERVER_STORAGE = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+const CHECKOUT_TTL_MS = 30 * 60 * 1000;
+
+const SEED_MEMBER = {
+  loginId: 'cafe01',
+  password: 'demo1234',
+  name: '한빛카페',
+  phone: '010-0000-1234',
+  email: 'cafe01@example.com',
+};
+
+const SEED_ADDRESS = {
+  id: 'AD1',
+  label: '매장',
+  receiverName: '한빛카페',
+  receiverPhone: '010-0000-1234',
+  address1: '서울특별시 성동구 가상로 12',
+  address2: '1층 한빛카페',
+  isDefault: true,
+  pickupPlace: '문 앞',
+  entrance: '공동현관 없음',
+};
+
+function randomId(prefix, len = 8) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let s = '';
+  for (let i = 0; i < len; i += 1) s += chars[Math.floor(Math.random() * chars.length)];
+  return `${prefix}${s}`;
+}
+
+function orderNo() {
+  const d = new Date();
+  const p = (v) => String(v).padStart(2, '0');
+  const tail = String(Math.floor(Math.random() * 1e7)).padStart(7, '0');
+  return `${String(d.getFullYear()).slice(2)}${p(d.getMonth() + 1)}${p(d.getDate())}${tail}`;
+}
+
+export function calcAmounts(lines) {
+  const productTotal = lines.reduce((s, l) => s + l.basePrice * l.quantity, 0);
+  const salesTotal = lines.reduce((s, l) => s + l.salesPrice * l.quantity, 0);
+  const discount = productTotal - salesTotal;
+  const deliveryFee = salesTotal === 0 || salesTotal >= FREE_DELIVERY_MIN ? 0 : DELIVERY_FEE;
+  return { productTotal, discount, deliveryFee, total: salesTotal + deliveryFee, salesTotal };
+}
+
+export function cartLines(items) {
+  return items
+    .map((it) => {
+      const found = getDeal(it.dealNo);
+      if (!found) return null;
+      const { product, deal } = found;
+      return {
+        ...it,
+        product,
+        deal,
+        basePrice: deal.basePrice,
+        salesPrice: deal.salesPrice,
+        unavailable: deal.isSoldOut,
+      };
+    })
+    .filter(Boolean);
+}
+
+export const useMall = create(
+  persist(
+    (set, get) => ({
+      members: { [SEED_MEMBER.loginId]: SEED_MEMBER },
+      addresses: { [SEED_MEMBER.loginId]: [SEED_ADDRESS] },
+      payments: { [SEED_MEMBER.loginId]: 'TOSS_PAY' },
+      session: null,
+      carts: {},
+      checkouts: {},
+      orders: [],
+
+      // 로그인 · 회원
+      login(loginId, password) {
+        const m = get().members[loginId];
+        if (!m || m.password !== password) return { ok: false, message: '아이디 또는 비밀번호를 확인해주세요.' };
+        const carts = { ...get().carts };
+        const guest = carts[GUEST] ?? [];
+        const mine = [...(carts[loginId] ?? [])];
+        guest.forEach((g) => {
+          const hit = mine.find((x) => x.dealNo === g.dealNo);
+          if (hit) hit.quantity += g.quantity;
+          else mine.push(g);
+        });
+        carts[loginId] = mine;
+        delete carts[GUEST];
+        set({ session: loginId, carts });
+        return { ok: true };
+      },
+      logout() {
+        set({ session: null });
+      },
+      signup(form) {
+        if (get().members[form.loginId]) return { ok: false, message: '이미 사용 중인 아이디예요. 다른 아이디를 입력해 주세요.' };
+        set((s) => ({
+          members: { ...s.members, [form.loginId]: form },
+          addresses: { ...s.addresses, [form.loginId]: [] },
+          payments: { ...s.payments, [form.loginId]: null },
+        }));
+        return { ok: true };
+      },
+
+      // 장바구니 (POST /external-cart/v2/add · change)
+      addToCart(dealNo, quantity) {
+        const key = get().session ?? GUEST;
+        const items = [...(get().carts[key] ?? [])];
+        const hit = items.find((x) => x.dealNo === dealNo);
+        const found = getDeal(dealNo);
+        const max = found?.product.maxEa ?? 40;
+        if (hit) hit.quantity = Math.min(max, hit.quantity + quantity);
+        else items.push({ dealNo, quantity: Math.min(max, quantity), selected: true });
+        set((s) => ({ carts: { ...s.carts, [key]: items }, lastAdded: { dealNo, at: Date.now(), merged: Boolean(hit) } }));
+      },
+      changeQuantity(dealNo, quantity) {
+        const key = get().session ?? GUEST;
+        set((s) => ({
+          carts: {
+            ...s.carts,
+            [key]: (s.carts[key] ?? []).map((x) => (x.dealNo === dealNo ? { ...x, quantity } : x)),
+          },
+        }));
+      },
+      toggleSelect(dealNos, selected) {
+        const key = get().session ?? GUEST;
+        set((s) => ({
+          carts: {
+            ...s.carts,
+            [key]: (s.carts[key] ?? []).map((x) => (dealNos.includes(x.dealNo) ? { ...x, selected } : x)),
+          },
+        }));
+      },
+      removeFromCart(dealNos) {
+        const key = get().session ?? GUEST;
+        set((s) => ({ carts: { ...s.carts, [key]: (s.carts[key] ?? []).filter((x) => !dealNos.includes(x.dealNo)) } }));
+      },
+
+      // 배송지 · 결제수단 (계정에 저장된 값)
+      saveAddress(address) {
+        const me = get().session;
+        const list = [...(get().addresses[me] ?? [])];
+        const next = address.id ? address : { ...address, id: randomId('AD', 4) };
+        const isFirst = list.length === 0;
+        let updated = list.some((a) => a.id === next.id) ? list.map((a) => (a.id === next.id ? next : a)) : [...list, next];
+        if (next.isDefault || isFirst) updated = updated.map((a) => ({ ...a, isDefault: a.id === next.id }));
+        set((s) => ({ addresses: { ...s.addresses, [me]: updated } }));
+      },
+      setDefaultAddress(id) {
+        const me = get().session;
+        set((s) => ({ addresses: { ...s.addresses, [me]: (s.addresses[me] ?? []).map((a) => ({ ...a, isDefault: a.id === id })) } }));
+      },
+      removeAddress(id) {
+        const me = get().session;
+        set((s) => ({ addresses: { ...s.addresses, [me]: (s.addresses[me] ?? []).filter((a) => a.id !== id) } }));
+      },
+      setDefaultPayment(code) {
+        const me = get().session;
+        set((s) => ({ payments: { ...s.payments, [me]: code } }));
+      },
+
+      // 주문서 만들기 (POST /order/v2/proceed-to-checkout)
+      // 주문서는 ID로 저장한다: 서버의 실행기가 만든 주문서를 사장님 기기에서 열기 위해서다.
+      proceedToCheckout({ returnUrl } = {}) {
+        const me = get().session;
+        if (!me) return { ok: false, code: 'LOGIN_REQUIRED' };
+        const address = (get().addresses[me] ?? []).find((a) => a.isDefault);
+        if (!address) return { ok: false, code: 'ADDRESS_REQUIRED', message: '배송지를 입력해주세요' };
+        const lines = cartLines(get().carts[me] ?? []).filter((l) => l.selected && !l.unavailable);
+        if (lines.length === 0) return { ok: false, code: 'EMPTY', message: '상품을 선택해주세요' };
+        const id = randomId('CK');
+        const items = lines.map((l) => ({
+          dealNo: l.dealNo,
+          productNo: l.product.no,
+          name: l.product.name,
+          optionName: l.deal.optionName,
+          quantity: l.quantity,
+          basePrice: l.basePrice,
+          salesPrice: l.salesPrice,
+        }));
+        const checkout = {
+          id,
+          memberId: me,
+          status: 'OPEN',
+          items,
+          addressId: address.id,
+          amounts: calcAmounts(items),
+          createdAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + CHECKOUT_TTL_MS).toISOString(),
+          returnUrl: returnUrl ?? null,
+        };
+        set((s) => ({ checkouts: { ...s.checkouts, [id]: checkout } }));
+        return { ok: true, checkoutId: id };
+      },
+
+      // 주문 만들기 (POST /order/v2/place-order) → 결제 대기
+      placeOrder(checkoutId, paymentMethod) {
+        const ck = get().checkouts[checkoutId];
+        if (!ck || ck.status !== 'OPEN') return { ok: false, message: '주문서를 다시 확인해주세요.' };
+        if (new Date(ck.expiresAt) < new Date()) return { ok: false, code: 'EXPIRED' };
+        const address = (get().addresses[ck.memberId] ?? []).find((a) => a.id === ck.addressId);
+        const no = orderNo();
+        const order = {
+          orderNo: no,
+          checkoutId,
+          memberId: ck.memberId,
+          items: ck.items,
+          amounts: ck.amounts,
+          paymentMethod,
+          address,
+          orderStatus: 'ORDERED',
+          paymentStatus: 'PENDING',
+          orderedAt: new Date().toISOString(),
+          paidAt: null,
+        };
+        set((s) => ({
+          orders: [order, ...s.orders],
+          checkouts: { ...s.checkouts, [checkoutId]: { ...ck, status: 'PLACED', orderNo: no } },
+          payments: { ...s.payments, [ck.memberId]: paymentMethod },
+        }));
+        return { ok: true, orderNo: no };
+      },
+
+      // 결제 완료 · 취소 (POST /order/v1/payment-complete · payment-cancel)
+      completePayment(no) {
+        const order = get().orders.find((o) => o.orderNo === no);
+        if (!order || order.paymentStatus !== 'PENDING') return { ok: false };
+        const boughtDeals = order.items.map((i) => i.dealNo);
+        set((s) => ({
+          orders: s.orders.map((o) => (o.orderNo === no ? { ...o, paymentStatus: 'PAID', paidAt: new Date().toISOString() } : o)),
+          carts: { ...s.carts, [order.memberId]: (s.carts[order.memberId] ?? []).filter((x) => !boughtDeals.includes(x.dealNo)) },
+        }));
+        return { ok: true };
+      },
+      cancelPayment(no) {
+        const order = get().orders.find((o) => o.orderNo === no);
+        if (!order || order.paymentStatus !== 'PENDING') return { ok: false };
+        set((s) => ({
+          orders: s.orders.map((o) => (o.orderNo === no ? { ...o, paymentStatus: 'CANCELED', orderStatus: 'CANCELED' } : o)),
+          checkouts: { ...s.checkouts, [order.checkoutId]: { ...s.checkouts[order.checkoutId], status: 'OPEN', orderNo: null } },
+        }));
+        return { ok: true, checkoutId: order.checkoutId };
+      },
+    }),
+    {
+      name: 'saebyeok-mall',
+      storage: createJSONStorage(() => (typeof window === 'undefined' ? SERVER_STORAGE : window.localStorage)),
+      partialize: (s) => {
+        const { lastAdded, ...rest } = s;
+        return rest;
+      },
+    },
+  ),
+);
+
+export function useCartItems() {
+  return useMall((s) => s.carts[s.session ?? GUEST]) ?? EMPTY;
+}
+
+const EMPTY = [];
