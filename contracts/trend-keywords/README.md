@@ -1,7 +1,7 @@
 # 카페 트렌드 키워드 API 계약 예시
 
 Spring → Python `POST /trend-keywords` 가 주고받는 JSON 예시입니다. 신메뉴 추천 화면에 버튼으로 보여 줄 요즘 이슈 키워드입니다. 실행 방식은 [AI 규칙 트렌드 키워드](../../docs/rules/ai.md#트렌드-키워드)에 있습니다.
-Python(`ai/tests/test_trend_routes.py`)이 이 파일로 모양을 검증합니다. Spring 쪽 계약 테스트는 Spring 연동을 만들 때 추가합니다.
+Python(`ai/tests/test_trend_routes.py`)과 Spring(`AgentTrendKeywordFlowTest`)이 이 파일로 모양을 검증합니다. Spring 의 보관 · 조회 규칙은 [도메인 규칙 카페 트렌드 키워드](../../docs/rules/domain.md#카페-트렌드-키워드)에 있습니다.
 칸 이름 · 모양을 바꿀 때는 이 파일을 먼저 고칩니다.
 
 | 파일 | 내용 | Python 타입 |
