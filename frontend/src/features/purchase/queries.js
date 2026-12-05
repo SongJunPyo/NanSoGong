@@ -22,7 +22,7 @@ export const useOrderRecommendation = () => {
   })
 }
 
-/** 발주 승인 — 끝나면 추천 · 발주 목록을 다시 불러온다 */
+/** 발주 승인 — 끝나면 추천 · 발주 현황을 다시 불러온다 */
 export const useApproveRecommendation = () => {
   const storeId = useStoreSelection((s) => s.storeId)
   const queryClient = useQueryClient()
@@ -34,13 +34,13 @@ export const useApproveRecommendation = () => {
     },
   })
 }
-// 발주 목록 · 입고는 화면 사이에 바뀌므로(입고 확정 → 상태 변경) 목업 API(api/purchase.js)를 거친다
+// 발주 현황 · 입고는 화면 사이에 바뀌므로(입고 확정 → 상태 변경) 목업 API(api/purchase.js)를 거친다
 export const useOrders = () => {
   const storeId = useStoreSelection((s) => s.storeId)
   return useQuery({ queryKey: ['purchase', 'orders', storeId], queryFn: () => getOrders(storeId), initialData: mock.orders, initialDataUpdatedAt: 0 })
 }
 
-/** 직접 주문 등록 (26-1) — 끝나면 발주 목록을 다시 불러온다 */
+/** 직접 주문 등록 (26-1) — 끝나면 발주 현황을 다시 불러온다 */
 export const useRegisterDirectOrder = () => {
   const storeId = useStoreSelection((s) => s.storeId)
   const queryClient = useQueryClient()
@@ -58,7 +58,7 @@ export const useDeliveries = () => {
   return useQuery({ queryKey: ['purchase', 'deliveries', storeId], queryFn: () => getDeliveries(storeId) })
 }
 
-/** 입고 확정 — 끝나면 발주 목록 · 입고 줄을 다시 불러온다 (실제 재고 반영은 #162 입고 API 연결 때) */
+/** 입고 확정 — 끝나면 발주 현황 · 입고 줄을 다시 불러온다 (실제 재고 반영은 #162 입고 API 연결 때) */
 export const useConfirmDelivery = () => {
   const storeId = useStoreSelection((s) => s.storeId)
   const queryClient = useQueryClient()
