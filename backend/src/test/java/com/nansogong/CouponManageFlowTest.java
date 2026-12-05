@@ -17,6 +17,11 @@ import com.nansogong.model.RecipeSource;
 import com.nansogong.model.Store;
 import com.nansogong.model.Suggestion;
 import com.nansogong.model.SuggestionType;
+import com.nansogong.dto.PosPluginCaller;
+import com.nansogong.dto.PosPluginCouponCartRequest;
+import com.nansogong.dto.PosPluginCouponReleaseRequest;
+import com.nansogong.dto.PosPluginCouponUseRequest;
+import com.nansogong.exception.CouponException;
 import com.nansogong.repository.AgentJobRepository;
 import com.nansogong.repository.InventoryItemRepository;
 import com.nansogong.repository.InventoryStockCountRepository;
@@ -55,6 +60,7 @@ import java.util.concurrent.Future;
 import java.util.ArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
@@ -178,6 +184,83 @@ class CouponManageFlowTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM approval WHERE store_id=?",Integer.class,storeId)).isEqualTo(2);
     }
 
+    @Test
+    void 서른번_중_스물아홉번_사용한_쿠폰은_여러번_수정해도_한번만_더_쓸수있다() throws Exception {
+        long old = original();
+        synced(old);
+        seedUses(old, 29);
+        var caller = pluginCaller();
+        Instant at = from.atTime(15, 0).atZone(KST).toInstant();
+
+        long next = revisedId(old, 1, "remaining-use", "700");
+        synced(next);
+        var cart = cart(caller, next);
+        assertThat(plugin.applicable(caller, cart, at).coupons()).hasSize(1);
+        var last = plugin.apply(caller, cart, at);
+        assertThatThrownBy(() -> plugin.apply(caller, cart, at)).isInstanceOf(CouponException.class);
+        plugin.use(caller, new PosPluginCouponUseRequest(caller.merchantId(), next, last.holdId(), "last-use", new BigDecimal("3800")), at);
+        assertThat(plugin.applicable(caller, cart, at).coupons()).isEmpty();
+
+        long third = revisedId(next, 2, "still-exhausted", "800");
+        synced(third);
+        assertThatThrownBy(() -> plugin.apply(caller, cart(caller, third), at)).isInstanceOf(CouponException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM coupon_redemption WHERE coupon_id=?", Integer.class, old)).isEqualTo(29);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM coupon_redemption WHERE coupon_id=?", Integer.class, next)).isEqualTo(1);
+    }
+
+    @Test
+    void 수정전_예약과_늦게_도착한_사용도_한도에_반영하고_해제한_예약만_되돌린다() throws Exception {
+        long old = original();
+        synced(old);
+        seedUses(old, 28);
+        var caller = pluginCaller();
+        Instant at = from.atTime(15, 0).atZone(KST).toInstant();
+        var first = plugin.apply(caller, cart(caller, old), at);
+        var second = plugin.apply(caller, cart(caller, old), at);
+        long next = revisedId(old, 1, "pending-holds", "700");
+        synced(next);
+        var cart = cart(caller, next);
+        assertThatThrownBy(() -> plugin.apply(caller, cart, at)).isInstanceOf(CouponException.class);
+
+        plugin.use(caller, new PosPluginCouponUseRequest(caller.merchantId(), old, first.holdId(), "late-use", new BigDecimal("4000")), at);
+        assertThatThrownBy(() -> plugin.apply(caller, cart, at)).isInstanceOf(CouponException.class);
+        plugin.release(caller, new PosPluginCouponReleaseRequest(caller.merchantId(), second.holdId()), at);
+        var last = plugin.apply(caller, cart, at);
+        assertThatThrownBy(() -> plugin.apply(caller, cart, at)).isInstanceOf(CouponException.class);
+        plugin.release(caller, new PosPluginCouponReleaseRequest(caller.merchantId(), last.holdId()), at);
+        assertThat(plugin.applicable(caller, cart, at).coupons()).hasSize(1);
+    }
+
+    private void synced(long couponId) {
+        jdbc.update("UPDATE coupon SET pos_coupon_code=?,pos_sync_status='SYNCED' WHERE coupon_id=?", "NSG-" + couponId, couponId);
+    }
+
+    private void seedUses(long couponId, int count) {
+        jdbc.update("""
+                INSERT INTO coupon_redemption(store_id,integration_id,external_event_id,pos_coupon_code,coupon_id,
+                    event_type,discount_amount,order_amount,occurred_at,received_at)
+                SELECT ?,?, 'plugin-order:seed-' || ? || '-' || n, ?,?, 'USE',500,4000,now(),now()
+                FROM generate_series(1,?) AS n
+                """, storeId, posId, couponId, "NSG-" + couponId, couponId, count);
+    }
+
+    private PosPluginCaller pluginCaller() {
+        jdbc.update("INSERT INTO pos_menu_mapping(store_id,integration_id,pos_menu_code,pos_name,menu_id,status) VALUES (?,?,?,'카페라떼',?,'MAPPED')",
+                storeId, posId, com.nansogong.service.PosMenuClient.menuCode("카페라떼"), latteId);
+        String merchant = jdbc.queryForObject("SELECT external_store_id FROM integration WHERE integration_id=?", String.class, posId);
+        return new PosPluginCaller(storeId, posId, merchant);
+    }
+
+    private PosPluginCouponCartRequest cart(PosPluginCaller caller, long couponId) {
+        return new PosPluginCouponCartRequest(caller.merchantId(), List.of(new PosPluginCouponCartRequest.Line("latte", "카페라떼", 1, 4500L)), couponId);
+    }
+
+    private long revisedId(long couponId, int revision, String key, String discount) throws Exception {
+        String response = revise(couponId, key, condition(from, discount), revision).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        return JSON.readTree(response).path("coupon").path("couponId").asLong();
+    }
+
     private long original() throws Exception {
         Long suggestionId=suggestions.save(Suggestion.createByAi(storeId,"manage-"+UUID.randomUUID(),1,null,SuggestionType.COUPON,1,"쿠폰","근거",condition(from,"500"),Map.of(),null,LocalDate.now(KST),null)).getId();
         String response=mvc.perform(post("/api/stores/"+storeId+"/coupons/suggestions/"+suggestionId+"/decisions").contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"APPROVED\"}").with(jwt().jwt(j -> j.subject(memberId.toString())))).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
@@ -185,7 +268,10 @@ class CouponManageFlowTest {
     }
     private String base(long id) { return "/api/stores/"+storeId+"/coupons/"+id; }
     private ResultActions revise(long id,String key,Map<String,Object> condition) throws Exception {
-        return mvc.perform(post(base(id)+"/revisions").header("Idempotency-Key",key).contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsString(Map.of("condition",condition,"expectedRevision",1))).with(jwt().jwt(j -> j.subject(memberId.toString()))));
+        return revise(id, key, condition, 1);
+    }
+    private ResultActions revise(long id,String key,Map<String,Object> condition,int revision) throws Exception {
+        return mvc.perform(post(base(id)+"/revisions").header("Idempotency-Key",key).contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsString(Map.of("condition",condition,"expectedRevision",revision))).with(jwt().jwt(j -> j.subject(memberId.toString()))));
     }
     private ResultActions cancel(long id) throws Exception { return mvc.perform(post(base(id)+"/cancellations").with(jwt().jwt(j -> j.subject(memberId.toString())))); }
 

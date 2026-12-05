@@ -51,7 +51,7 @@ import java.util.Set;
  *   <li>할인액: 쿠폰 1번 = 메뉴 1개 할인 (contracts/coupon-suggest maxDiscountAmount 와 같은 기준). 대상 메뉴 줄마다 1개 할인액을 계산해 가장 큰 것.
  *       AMOUNT 는 할인액 그대로, RATE 는 앱 메뉴 판매가(없으면 POS 가격) × 할인율 원 미만 버림. 둘 다 POS 메뉴 1개 가격을 넘지 않는다.
  *       옵션 가격은 할인하지 않는다</li>
- *   <li>사용 한도: min(발행 수량, 사용 한도). 사용 수 = 기록된 사용(되돌린 것이 확실한 것은 뺌) + 지금 잡혀 있는 적용 예약</li>
+ *   <li>사용 한도: min(발행 수량, 사용 한도). 사용 수 = 현재·이전 버전의 기록된 사용(확실히 되돌린 것은 뺌) + 유효한 적용 예약</li>
  *   <li>적용(/apply)은 쿠폰 행을 잠그고 한도를 확인한 뒤 1회분을 {@link #HOLD_TTL} 동안 잡는다 (coupon_apply_hold). 여러 POS 가 동시에 적용해도 한도를 넘지 않는다.
  *       /use 가 잡은 값(할인액)으로 사용을 기록하고, 주문을 못 만들면 /release 로 푼다. 아무것도 안 오면 시간이 지나 풀린다</li>
  * </ul>
@@ -264,7 +264,7 @@ public class CouponPosPluginService {
 
     private boolean usedUp(Long storeId, Coupon coupon, Instant now) {
         Integer limit = CouponSuggestService.uses(coupon.getIssueQty(), coupon.getUsageLimitQty());
-        return limit != null && redemptionRepository.countNetUses(storeId, coupon.getId()) + holdRepository.countActive(coupon.getId(), now) >= limit;
+        return limit != null && redemptionRepository.countAllocatedUses(storeId, coupon.getId(), now) >= limit;
     }
 
     /** 승인한 조건 사본(지금 키: menuIds · discountType · discountValue · daysOfWeek · timeRanges)을 읽는다. 읽을 수 없으면 null (쓰지 않는다) */

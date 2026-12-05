@@ -364,6 +364,7 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 - 관리 상태는 ACTIVE·STOPPED·REPLACED이며 POS 반영 상태와 구분한다. 수정 결과는 새 couponId·증가한 revision·parentCouponId를 갖는다. 다른 매장 403, 없는 쿠폰 404, 종료·취소·대체된 쿠폰 수정이나 버전 불일치는 409, 조건 검증 실패는 422 + validation이다.
 - 수정·취소와 AI 승인은 같은 매장 잠금으로 검증·저장을 직렬화한다. 쿠폰 행 잠금은 수정·취소와 새 POS 적용을 직렬화한다. 이미 잡은 POS 적용의 후속 사용 기록은 취소 뒤에도 원 쿠폰에 보존한다.
+- 수정 후 POS 잔여 한도는 이전 버전의 사용·예약을 포함한다. 집계 범위와 되돌림 기준은 [POS 플러그인 계약](../../contracts/pos-plugin/README.md#post-apipos-plugincouponsapplicable)을 따른다.
 - 새 마이그레이션 `V202612042038`을 포함해 배포한다. 머지 전에는 독립 테스트 DB에서만 적용하며 공용 DB·실행 중 앱에는 먼저 적용하지 않는다.
 
 ## 쿠폰 사용 현황 · 성과 조회
