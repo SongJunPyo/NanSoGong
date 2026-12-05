@@ -5,8 +5,10 @@
                            │ (품절 · 상품 없음 · 지정 안 함 = 확인된 사유)                          │
                            └→ search_mall → pick_candidates → lookup_candidate ↺ (쇼핑몰마다)      │
                                  (주 거래처 → 제휴몰 순서로 모두 찾고, 총비용이 싼 2개가 후보) ─────┤
-                                                                                                 └→ validate ─(모두 통과)→ save → END SAVED
-                                                                                                        └─(그 밖)→ END VALIDATION_FAILED
+                                                                                                 └→ validate → revise ─(통과한 후보로)→ save → END SAVED
+                                                                                                                 ├─(예비로 채움)→ validate
+                                                                                                                 ├─(지정 상품이 가격 · 도착으로 떨어짐)→ 대안 찾기
+                                                                                                                 └─(고칠 수 없음 · 검증 3번째)→ END VALIDATION_FAILED
     로그인 필요 · 조회 오류 → END LOOKUP_STOPPED / 주소만 · 단위 · 옵션 · 데이터 문제 · 쓸 수 있는 후보 없음 → END NO_PLAN
 
 - 품목 하나 = 작업 하나 = 제안 하나. 제안은 그 품목의 후보 목록이다 (#452)
@@ -15,7 +17,10 @@
   MAX_CANDIDATES 개를 후보로 둔다 (#457 · 방식 A). 같으면 앞 쇼핑몰(주 거래처)이 앞이다. 남은 것은 예비(spares)로 둔다
 - 쇼핑몰마다 검색 → 선택기(LLM) 1번 → 다시 조회 최대 MAX_CANDIDATE_LOOKUPS 번. 선택기 · 단위 · 옵션 · 후보 거르기는 거래처 단위
   그래프(app/graphs/purchase.py)와 같은 함수를 쓴다
-- 검증에서 떨어진 후보 처리 · 단골 가게 "대안 탐색"은 다음 단계에서 더한다. 지금은 모든 후보가 통과해야 저장한다
+- 검증에서 떨어진 뒤 (계약 README): 지정 상품이 가격 기준 초과 · 도착 늦음이면 그것이 확인된 사유가 되어 대안을 찾는다.
+  대안이 가격 · 도착 · 대체 조건으로 떨어지면 그 후보만 빼고(evidence.dropped) 예비로 채워 다시 검증한다. 채울 예비가 없으면
+  통과한 후보만 저장한다. 그 밖의 코드 · 계획 전체의 문제는 고치지 않고 실패로 끝낸다. 검증은 MAX_VALIDATIONS 번까지만 부른다
+- 단골 가게 "대안 탐색"은 다음 단계에서 더한다
 - 거래처 단위 그래프를 대신할 그래프다. Spring(#463)과 함께 작업 연결을 바꾸기 전에는 쓰지 않는다
 """
 
@@ -31,6 +36,9 @@ from app.clients.spring import SpringClient
 from app.graphs.purchase import (
     MAX_CANDIDATE_LOOKUPS,
     MAX_CANDIDATES_SHOWN,
+    MAX_VALIDATIONS,
+    REVISABLE_ALTERNATIVE,
+    REVISABLE_DESIGNATED,
     SUMMARY_MAX,
     TITLE_MAX,
     TITLE_NAME_MAX,
@@ -93,6 +101,7 @@ class ItemPurchaseState(TypedDict, total=False):
     dropped: list[dict[str, Any]]               # 검증에서 떨어져 뺀 후보 (evidence.dropped)
     validation: dict[str, Any]
     validations: int
+    ready: bool                                 # revise 가 지금 검증 결과로 저장해도 된다고 정함 (통과한 후보만 저장)
     stop_reason: str
     outcome: str
     suggestion_id: int
@@ -344,14 +353,44 @@ def build_item_purchase_graph(spring: SpringClient, picker: CandidatePicker, che
         validation = spring.validate_item_plan(state["job_id"], plan)
         return {"validation": validation.model_dump(mode="json"), "validations": state["validations"] + 1}
 
-    def after_validate(state: ItemPurchaseState) -> dict:
-        """모든 후보가 통과했으면 저장으로. 떨어진 후보 처리는 다음 단계에서 더한다 (지금은 실패로 끝낸다)."""
+    def revise(state: ItemPurchaseState) -> dict:
+        """검증 결과를 보고 저장 · 예비로 채워 다시 검증 · 대안 찾기 · 실패 중 하나로 보낸다 (계약 README 검증 응답)."""
         validation = ItemValidation.model_validate(state["validation"])
-        if validation.valid and all(c.valid for c in validation.candidates):
-            return {}
-        codes = sorted({i.code for i in validation.issues} | {i.code for c in validation.candidates for i in c.issues})
-        logger.warning("발주 제안 작업 %s: 검증 %s번째 실패로 끝냄 (%s)", state["job_id"], state["validations"], codes)
-        return {"outcome": PurchaseOutcome.VALIDATION_FAILED.value}
+        candidates = state["candidates"]
+        failed = [(line, r.issues[0].code) for line, r in zip(candidates, validation.candidates, strict=True) if not r.valid]
+        if not validation.issues and not failed:
+            return {"ready": True}
+        codes = sorted({i.code for i in validation.issues} | {code for _, code in failed})
+        fixable = not validation.issues and all(
+            code in (REVISABLE_ALTERNATIVE if line["alternative"] else REVISABLE_DESIGNATED) for line, code in failed
+        )
+        designated = state["designated"]
+        if fixable and designated["outcome"] == "OK" and state["validations"] < MAX_VALIDATIONS:
+            # 지정 상품이 가격 기준 초과 · 도착 늦음: 확인된 사유다. 그 상품을 빼고 대안을 찾는다
+            [(_, code)] = failed
+            return start_search(state, designated | {"outcome": code}) | {"candidates": []}
+        if not fixable or designated["outcome"] == "OK":
+            logger.warning("발주 제안 작업 %s: 검증 %s번째 실패로 끝냄 (%s)", state["job_id"], state["validations"], codes)
+            return {"outcome": PurchaseOutcome.VALIDATION_FAILED.value}
+
+        # 대안이 떨어졌다: 그 후보만 빼고 근거에 남긴다
+        passed = [line for line, r in zip(candidates, validation.candidates, strict=True) if r.valid]
+        dropped = [*state["dropped"], *(
+            {"supplierId": line["supplierId"], "mallKey": line["mallKey"], "productRef": line["productRef"], "code": code}
+            for line, code in failed
+        )]
+        spares = list(state["spares"])
+        if spares and state["validations"] < MAX_VALIDATIONS:
+            # 예비로 채워 다시 검증한다 (다시 검색 · 조회하지 않는다)
+            room = MAX_CANDIDATES - len(passed)
+            refilled = sorted([*passed, *spares[:room]], key=total_cost)
+            return {"candidates": refilled, "spares": spares[room:], "dropped": dropped}
+        if passed:                              # 채울 예비가 없거나 검증 한도: 통과한 후보만 저장한다
+            return {"dropped": dropped, "ready": True}
+        if spares:                              # 검증 한도에 걸려 예비를 검증할 수 없다
+            logger.warning("발주 제안 작업 %s: 검증 %s번째 실패로 끝냄 (%s)", state["job_id"], state["validations"], codes)
+            return {"dropped": dropped, "outcome": PurchaseOutcome.VALIDATION_FAILED.value}
+        return {"dropped": dropped, "outcome": PurchaseOutcome.NO_PLAN.value}    # 통과한 후보도 예비도 없다
 
     def save(state: ItemPurchaseState, config: RunnableConfig) -> dict:
         context = context_of(state)
@@ -386,10 +425,12 @@ def build_item_purchase_graph(spring: SpringClient, picker: CandidatePicker, che
         return END if state.get("outcome") else ENTRY_NODE
 
     def next_step(state: ItemPurchaseState) -> str:
-        if state.get("outcome"):                # 로그인 필요 · 조회 오류로 멈춤, 또는 넣을 후보 없음
+        if state.get("outcome"):                # 로그인 필요 · 조회 오류로 멈춤, 넣을 후보 없음, 고칠 수 없는 검증 실패
             return END
         if state.get("search"):
             return SEARCH_STAGES[state["search"]["stage"]]
+        if state.get("ready"):
+            return "save"
         return "validate"
 
     builder = StateGraph(ItemPurchaseState)
@@ -399,16 +440,15 @@ def build_item_purchase_graph(spring: SpringClient, picker: CandidatePicker, che
     builder.add_node("pick_candidates", pick_candidates)
     builder.add_node("lookup_candidate", lookup_candidate)
     builder.add_node("validate", validate)
-    builder.add_node("after_validate", after_validate)
+    builder.add_node("revise", revise)
     builder.add_node("save", save)
 
-    steps = [*SEARCH_STAGES.values(), "validate", END]
+    steps = [*SEARCH_STAGES.values(), "validate", "save", END]
     builder.add_conditional_edges(START, skip_if_done, [ENTRY_NODE, END])
     builder.add_edge(ENTRY_NODE, "check_designated")
-    for node in ("check_designated", *SEARCH_STAGES.values()):
+    for node in ("check_designated", *SEARCH_STAGES.values(), "revise"):
         builder.add_conditional_edges(node, next_step, steps)
-    builder.add_edge("validate", "after_validate")
-    builder.add_conditional_edges("after_validate", lambda state: END if state.get("outcome") else "save", ["save", END])
+    builder.add_edge("validate", "revise")
     builder.add_edge("save", END)
 
     return builder.compile(checkpointer=checkpointer)

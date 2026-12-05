@@ -3,6 +3,7 @@
 가짜 Spring · 가짜 선택기만 쓴다 (실제 모델 · 쇼핑몰 · Spring 호출 없음).
 """
 
+import pytest
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.graphs.purchase_item import GRAPH_VERSION, MAX_PARTNER_MALLS, build_item_purchase_graph
@@ -270,3 +271,95 @@ def test_finished_job_run_again_does_nothing():
 
 def test_context_example_is_the_fake_default():
     assert FakeItemSpring().get_item_purchase_context(1) == CONTEXT
+
+
+# ---------- 검증에서 떨어진 뒤 (3c) ----------
+
+
+def designated_ok_then_alternatives(code: str) -> FakeItemSpring:
+    """지정 상품은 조회로는 쓸 수 있지만 Spring 검증에서 code 로 떨어진다. 대안은 out_of_stock_spring 과 같다."""
+    spring = out_of_stock_spring(validations=[[code]])
+    spring._products["main"]["P-1001"] = COFFEE
+    return spring
+
+
+@pytest.mark.parametrize("code", ["PRICE_LIMIT_EXCEEDED", "ARRIVAL_TOO_LATE"])
+def test_designated_failing_price_or_arrival_becomes_reason_to_search(code):
+    spring = designated_ok_then_alternatives(code)
+    picker = FakePicker([["P-2001", "P-2003"], ["B-3101"]])
+
+    state = run(spring, picker)
+
+    assert state["outcome"] == "SAVED"
+    assert len(spring.validated) == 2                                 # 지정 상품 → 대안
+    assert picker.asked[0] == ("원두", ["P-2001", "P-2003"])          # 떨어진 지정 상품은 다시 보이지 않는다
+    payload = saved_payload(spring)
+    assert payload.designated.model_dump() == {"supplierId": 3, "productRef": "P-1001", "outcome": code}
+    assert [c.product_ref for c in payload.candidates] == ["B-3101", "P-2001"]
+    assert all(c.alternative.reason == code for c in payload.candidates)
+    assert spring.saved[0].generation_context["validations"] == 2
+
+
+def test_designated_failing_other_code_is_not_fixed():
+    spring = designated_ok_then_alternatives("QTY_MISMATCH")
+
+    state = run(spring)
+
+    assert state["outcome"] == "VALIDATION_FAILED"
+    assert all(not call.startswith("검색:") for _, call in spring.calls) and spring.saved == []
+
+
+def test_failed_alternative_is_replaced_by_spare_and_validated_again():
+    # 1번째 검증: 제휴몰 상품이 도착 늦음 → 빼고 예비(P-2003)로 채운다 → 2번째 검증 통과
+    spring = out_of_stock_spring(validations=[["ARRIVAL_TOO_LATE", None]])
+
+    state = run(spring, FakePicker([["P-2001", "P-2003"], ["B-3101"]]))
+
+    assert state["outcome"] == "SAVED"
+    assert [[c.product_ref for c in plan.candidates] for plan in spring.validated] == [["B-3101", "P-2001"], ["P-2001", "P-2003"]]
+    [saved] = spring.saved
+    assert [c["productRef"] for c in saved.payload["candidates"]] == ["P-2001", "P-2003"]
+    assert saved.evidence["dropped"] == [{"supplierId": None, "mallKey": "mall-b", "productRef": "B-3101", "code": "ARRIVAL_TOO_LATE"}]
+    assert saved.generation_context["validations"] == 2
+
+
+def test_failed_alternative_without_spare_saves_the_passing_one():
+    spring = out_of_stock_spring(validations=[[None, "SUBSTITUTE_NOT_ALLOWED"]])
+
+    state = run(spring, FakePicker([["P-2001"], ["B-3101"]]))        # P-2003 을 고르지 않아 예비가 없다
+
+    assert state["outcome"] == "SAVED" and len(spring.validated) == 1      # 다시 검증하지 않는다
+    [saved] = spring.saved
+    assert [c["productRef"] for c in saved.payload["candidates"]] == ["B-3101"]
+    assert [d["productRef"] for d in saved.evidence["dropped"]] == ["P-2001"]
+
+
+def test_all_alternatives_failing_without_spares_is_no_plan():
+    spring = out_of_stock_spring(validations=[["PRICE_LIMIT_EXCEEDED", "ARRIVAL_TOO_LATE"]])
+
+    state = run(spring, FakePicker([["P-2001"], ["B-3101"]]))
+
+    assert state["outcome"] == "NO_PLAN" and spring.saved == []
+    assert [d["code"] for d in state["dropped"]] == ["PRICE_LIMIT_EXCEEDED", "ARRIVAL_TOO_LATE"]
+
+
+def test_alternative_failing_other_code_is_not_fixed():
+    spring = out_of_stock_spring(validations=[["PRODUCT_MISMATCH", None]])
+
+    state = run(spring, FakePicker([["P-2001", "P-2003"], ["B-3101"]]))
+
+    assert state["outcome"] == "VALIDATION_FAILED" and spring.saved == [] and len(spring.validated) == 1
+
+
+def test_validation_stops_at_the_limit():
+    # 지정 상품 가격 초과 → 대안 [B-3101, P-2001] 중 B 도착 늦음 → 예비로 채운 [P-2001, P-2003] 중 P-2001 대체 조건 위반
+    # → 3번째 검증이라 더 채우지 않고 통과한 P-2003 만 저장한다
+    spring = designated_ok_then_alternatives("PRICE_LIMIT_EXCEEDED")
+    spring._validations += [["ARRIVAL_TOO_LATE", None], ["SUBSTITUTE_NOT_ALLOWED", None]]
+
+    state = run(spring, FakePicker([["P-2001", "P-2003"], ["B-3101"]]))
+
+    assert state["outcome"] == "SAVED" and len(spring.validated) == 3
+    [saved] = spring.saved
+    assert [c["productRef"] for c in saved.payload["candidates"]] == ["P-2003"]
+    assert [d["productRef"] for d in saved.evidence["dropped"]] == ["B-3101", "P-2001"]
