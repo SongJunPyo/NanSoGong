@@ -10,6 +10,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import parse_qs, quote, urlsplit
 
+import httpx
+
 from app.clients.browser import BrowserToolError
 from app.models.browser import FINISHING_CODES, BrowserAction, BrowserErrorCode, BrowserRequest, BrowserResponse
 
@@ -245,3 +247,25 @@ class FakeBrowser:
         title, text = self._text()
         page = {"url": BASE_URL + self.path, "title": title, "text": text}
         return BrowserResponse.model_validate({"commandId": COMMAND_ID, "page": page, "steps": steps, "finished": False})
+
+
+def executor_transport(browser: FakeBrowser, token: str) -> httpx.MockTransport:
+    """가짜 브라우저를 실행기 HTTP API(POST /commands/{id}/browser) 뒤에 둔다. 토큰이 다르면 401.
+
+    app/clients/browser.BrowserToolClient 에 transport 로 넣으면 요청 · 응답이 계약 JSON 그대로 오간다.
+    """
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path != f"/commands/{COMMAND_ID}/browser":
+            return httpx.Response(404, json={"error": "모르는 주소"})
+        if request.headers.get("X-Command-Token") != token:
+            code = BrowserErrorCode.INVALID_COMMAND_TOKEN
+            return httpx.Response(STATUS[code], json={"code": code.value, "message": "토큰이 맞지 않습니다", "finished": False})
+        try:
+            response = browser.send(BrowserRequest.model_validate_json(request.content))
+        except BrowserToolError as exc:
+            body = {"code": exc.code.value, "message": f"가짜 실행기 {exc.code.value}", "finished": exc.finished}
+            return httpx.Response(exc.status, json=body)
+        return httpx.Response(200, json=response.model_dump(mode="json"))
+
+    return httpx.MockTransport(handle)

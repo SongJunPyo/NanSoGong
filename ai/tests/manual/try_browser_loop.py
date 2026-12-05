@@ -1,14 +1,16 @@
 """수동 확인: 실제 모델이 메모리 속 데모 쇼핑몰(tests/fake_browser.py)을 조작하는 과정을 한 단계씩 본다 (#461).
 
     cd ai
-    python -m tests.manual.try_browser_loop                     # 주문서 만들기 (하우스 블렌드 원두 1kg 홀빈 1개)
-    python -m tests.manual.try_browser_loop --scenario lookup   # 상품 조회: 그 상품 화면을 찾아 finish
+    python -m tests.manual.try_browser_loop                     # 주문서 만들기 (원두 홀빈 1개 + 서울우유 3개)
+    python -m tests.manual.try_browser_loop --scenario lookup   # 상품 조회 명령 (5100201)
+    python -m tests.manual.try_browser_loop --scenario search   # 검색 명령 ('원두')
     python -m tests.manual.try_browser_loop --goal "서울우유 1L 2개를 장바구니에 담고 주문서를 만든다"
     python -m tests.manual.try_browser_loop --show-pages        # 모델이 받은 화면 글(가린 것)도 출력
 
 - 실제 모델을 부른다 (과금). 행동 하나에 모델 호출 한 번이다. 키 · 모델은 .env 의 AI_PROVIDER · AI_MODEL ·
   ANTHROPIC_API_KEY(또는 OPENAI_*)를 읽는다. 키 값은 출력하지 않는다
-- 실행기(#462) · 쇼핑몰 · Spring 은 부르지 않는다. LangSmith 추적도 끈다
+- 시나리오의 목표 · 시작 화면 · 상한은 실제 명령과 같은 함수(app/browser_tasks.py)로 만든다
+- 실행기(#462) 대신 가짜 브라우저를 HTTP 뒤에 두고 실제 클라이언트로 부른다. 쇼핑몰 · Spring 은 부르지 않는다. LangSmith 추적도 끈다
 - 화면 글은 가린 것만 출력한다 (모델이 받은 것과 같다). 가짜 쇼핑몰의 계정 이름 · 주소는 가짜 값이다
 - pytest 는 test_ 로 시작하는 파일만 모으므로 자동 테스트에서 돌지 않는다
 """
@@ -18,32 +20,38 @@ import os
 import sys
 from pathlib import Path
 
-from app.browser_loop import CHECKOUT_LIMITS, LOOKUP_LIMITS, describe, run_browser_loop
+from dataclasses import replace
+
+from app.browser_loop import describe
 from app.browser_picker import LlmStepPicker
+from app.browser_tasks import checkout_task, lookup_task, run_browser_command, search_task
 from app.config import Settings
 from app.models.browser import BrowserRequest
+from app.models.executor import CreateCheckoutPayload, LookupProductPayload, SearchProductsPayload
 from app.worker import FORMAT_ERRORS, api_key, build_chat_model
-from tests.fake_browser import PRODUCTS, FakeBrowser
+from tests.fake_browser import COMMAND_ID, PRODUCTS, FakeBrowser, executor_transport
 
 # .env 에서 읽는 칸 (그 밖의 값 · 추적 설정은 읽지 않는다)
 ENV_KEYS = ("AI_PROVIDER", "AI_MODEL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_MODEL")
+TOKEN = "manual-check-token"                            # 가짜 실행기용 (실제 토큰 아님)
+CHECKOUT = CreateCheckoutPayload.model_validate({
+    "executionId": 1,
+    "items": [
+        {"approvalId": 1, "productId": "5100201", "optionId": "OPT-WHOLE", "optionName": "홀빈", "qty": 1,
+         "sellerName": "새벽곳간", "deliverBy": "2026-12-31"},
+        {"approvalId": 2, "productId": "5100101", "optionId": "OPT-DEFAULT", "optionName": "기본", "qty": 3,
+         "sellerName": "새벽곳간", "deliverBy": "2026-12-31"},
+    ],
+    "maxTotalAmount": 40000,
+})
 SCENARIOS = {
-    "checkout": {
-        "goal": "하우스 블렌드 원두 1kg 을 홀빈 옵션으로 1개 장바구니에 담고, 장바구니에서 주문서를 만든다",
-        "start": "/main",
-        "limits": CHECKOUT_LIMITS,
-        "answer_page": None,
-    },
+    "checkout": {"task": checkout_task(CHECKOUT), "answer_page": None},
     "lookup": {
-        "goal": "상품 번호 5100201 상품의 상세 화면을 찾아서, 그 화면이 열리면 finish 한다",
-        "start": "/main",
-        "limits": LOOKUP_LIMITS,
+        "task": lookup_task(LookupProductPayload(product_id="5100201")),
         "answer_page": lambda path: path == "/goods/5100201",
     },
     "search": {
-        "goal": "'원두' 로 검색한 결과 화면을 열고, 그 화면이 열리면 finish 한다",
-        "start": "/main",
-        "limits": LOOKUP_LIMITS,
+        "task": search_task(SearchProductsPayload(keyword="원두")),
         "answer_page": lambda path: path.startswith("/search") and "sword=" in path,
     },
 }
@@ -100,14 +108,16 @@ def main() -> None:
     if not api_key(settings):
         sys.exit(f"{settings.ai_provider.value} 키가 .env 에 없습니다")
     scenario = SCENARIOS[args.scenario]
-    goal = args.goal or scenario["goal"]
+    task = replace(scenario["task"], goal=args.goal) if args.goal else scenario["task"]
     print(f"모델: {settings.ai_provider.value} / {settings.model_name()}")
-    print(f"목표: {goal}")
-    print(f"상한: 요청 {scenario['limits'].max_steps}번 · {scenario['limits'].max_seconds:.0f}초\n")
+    print(f"목표: {task.goal}")
+    print(f"시작 화면: {task.start_path}")
+    print(f"상한: 요청 {task.limits.max_steps}번 · {task.limits.max_seconds:.0f}초\n")
 
     browser = FakeBrowser(answer_page=scenario["answer_page"])
     picker = ShowingPicker(LlmStepPicker(build_chat_model(settings), FORMAT_ERRORS[settings.ai_provider]), args.show_pages)
-    result = run_browser_loop(browser, picker, goal, scenario["start"], scenario["limits"])
+    result = run_browser_command(task, picker, "http://executor.invalid", COMMAND_ID, TOKEN,
+                                 transport=executor_transport(browser, TOKEN))
 
     print(f"\n결과: {result.outcome.value} · 실행기 요청 {result.steps}번 · 모델 호출 {picker.calls}번")
     print("행동 기록 (가린 값):")
