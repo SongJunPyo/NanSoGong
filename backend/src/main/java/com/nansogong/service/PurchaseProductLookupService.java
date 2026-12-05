@@ -24,8 +24,10 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -163,6 +165,25 @@ public class PurchaseProductLookupService {
                 .filter(p -> squash(p.name()).contains(needle))
                 .map(p -> new PurchaseLookupResponse.Summary(p.sku(), p.name(), seller, p.unitPrice(), p.shippingFee(), p.inStock()))
                 .toList()));
+    }
+
+    /** 거래처 서버의 지금 상품 (상품 코드 → 상품, 판매자 = 거래처 이름). 실행기 결과 모양으로 바꾼 것 */
+    public record SupplierProducts(String sellerName, Map<String, PurchaseLookupResponse.Product> bySku) {}
+
+    /**
+     * 거래처 서버의 지금 상품 목록 (#408 보내기 직전 대조). 조회 기록(Redis)을 남기지 않는다. 조회 실패면 null.
+     * 도착 예정일 = 오늘(KST) + 상품 배송 기간 (재고 있을 때만, 상품 확인과 같은 규칙)
+     */
+    public SupplierProducts supplierProductsNow() {
+        Catalog result = catalog();
+        if (result.error() != null) {
+            return null;
+        }
+        String seller = result.catalog().supplierName();
+        Map<String, PurchaseLookupResponse.Product> bySku = new LinkedHashMap<>();
+        result.catalog().products().stream().filter(p -> p.sku() != null)
+                .forEach(p -> bySku.putIfAbsent(p.sku(), toProduct(seller, p)));
+        return new SupplierProducts(seller, bySku);
     }
 
     /** 거래처 서버 상품 목록 또는 실패 결과 (둘 중 하나) */
