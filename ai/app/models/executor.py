@@ -44,6 +44,7 @@ class CommandType(StrEnum):
     SEARCH_PRODUCTS = "SEARCH_PRODUCTS"         # 대안 검색
     LIST_ORDERS = "LIST_ORDERS"                 # 주문 내역 조회 (중복 주문 확인 · 결과 확인)
     PLACE_ORDER = "PLACE_ORDER"                 # 최종 주문. 승인된 실행에만 발급된다
+    CREATE_CHECKOUT = "CREATE_CHECKOUT"         # 주문서 만들기 (결제는 하지 않는다, #457). 승인된 실행에만 발급된다
 
 
 class ResultStatus(StrEnum):
@@ -60,6 +61,7 @@ class ResultErrorCode(StrEnum):
     PRODUCT_NOT_FOUND = "PRODUCT_NOT_FOUND"     # FAILED: 상품이 없음
     SCOPE_MISMATCH = "SCOPE_MISMATCH"           # FAILED: 주문서 금액 · 품목 · 판매자 · 도착일이 승인 범위와 달라 주문하지 않음
     EXPIRED = "EXPIRED"                         # FAILED: expiresAt 이 지난 명령이라 처리하지 않음
+    STEP_LIMIT = "STEP_LIMIT"                   # FAILED: AI 브라우저 조작이 행동 횟수 · 시간 상한을 넘겨 멈춤
     RESPONSE_LOST = "RESPONSE_LOST"             # UNKNOWN: 주문을 보낸 뒤 응답을 받지 못함 (data 없음)
     PAYMENT_PENDING = "PAYMENT_PENDING"         # UNKNOWN: 주문번호는 있으나 결제 완료가 확인되지 않음 (data = 주문)
 
@@ -72,6 +74,7 @@ STATUS_ERRORS = {
         ResultErrorCode.PRODUCT_NOT_FOUND,
         ResultErrorCode.SCOPE_MISMATCH,
         ResultErrorCode.EXPIRED,
+        ResultErrorCode.STEP_LIMIT,
     },
     ResultStatus.UNKNOWN: {ResultErrorCode.RESPONSE_LOST, ResultErrorCode.PAYMENT_PENDING},
 }
@@ -103,6 +106,18 @@ class OrderLine(CamelModel):
     deliver_by: CalendarDate
 
 
+class CheckoutLine(OrderLine):
+    """주문서에 담을 품목 한 줄. 주문 대기에 여러 승인이 모이므로 줄마다 그 품목을 허락한 승인을 단다 (#457)."""
+
+    approval_id: Count
+
+
+def _check_unique_lines(items: list[OrderLine]) -> None:
+    keys = [(i.product_id, i.option_id) for i in items]
+    if len(set(keys)) != len(keys):
+        raise ValueError("같은 상품 · 옵션이 두 번 있습니다")
+
+
 # ---------- Python(→ Spring) → 실행기: 명령 ----------
 
 
@@ -126,9 +141,19 @@ class PlaceOrderPayload(CamelModel):
 
     @model_validator(mode="after")
     def check_unique_items(self) -> "PlaceOrderPayload":
-        keys = [(i.product_id, i.option_id) for i in self.items]
-        if len(set(keys)) != len(keys):
-            raise ValueError("같은 상품 · 옵션이 두 번 있습니다")
+        _check_unique_lines(self.items)
+        return self
+
+
+class CreateCheckoutPayload(CamelModel):
+    execution_id: Count                         # Spring execution.execution_id
+    items: list[CheckoutLine] = Field(min_length=1)
+    # 주문 대기에 모인 후보 금액(각자 단독 배송비 포함)의 합. 주문서 금액이 넘으면 SCOPE_MISMATCH
+    max_total_amount: Count
+
+    @model_validator(mode="after")
+    def check_unique_items(self) -> "CreateCheckoutPayload":
+        _check_unique_lines(self.items)
         return self
 
 
@@ -172,8 +197,13 @@ class PlaceOrderCommand(CommandBase):
     payload: PlaceOrderPayload
 
 
+class CreateCheckoutCommand(CommandBase):
+    type: Literal[CommandType.CREATE_CHECKOUT]
+    payload: CreateCheckoutPayload
+
+
 ExecutorCommand = Annotated[
-    LookupProductCommand | SearchProductsCommand | ListOrdersCommand | PlaceOrderCommand,
+    LookupProductCommand | SearchProductsCommand | ListOrdersCommand | PlaceOrderCommand | CreateCheckoutCommand,
     Field(discriminator="type"),
 ]
 COMMAND_ADAPTER = TypeAdapter(ExecutorCommand)
@@ -259,6 +289,9 @@ class OrderedItem(CamelModel):
 
 class Order(CamelModel):
     order_no: str
+    # 이 주문을 만든 주문서 (사장님이 주문서 링크로 결제한 주문만 있다, #457). 결제 확인 때 이 값으로 주문을 찾는다.
+    # 목업 쇼핑몰(mock/mappings/shop.json) 주문에는 이 칸이 없으므로, 빠지면 null 로 읽는다
+    checkout_id: str | None = None
     order_status: OrderStatus
     payment_status: PaymentStatus
     delivery_status: DeliveryStatus | None
@@ -288,6 +321,50 @@ class Order(CamelModel):
 
 class OrderList(CamelModel):
     orders: list[Order]
+
+
+class CheckoutItemStatus(StrEnum):
+    INCLUDED = "INCLUDED"                       # 주문서에 담김
+    EXCLUDED = "EXCLUDED"                       # 담지 못함 (예: 품절). 그 품목 때문에 다른 품목까지 막지 않는다
+
+
+class CheckoutItem(CamelModel):
+    product_id: str
+    option_id: str
+    qty: Count
+    status: CheckoutItemStatus
+    reason: str | None = None                   # EXCLUDED 일 때만 이유 (예: OUT_OF_STOCK)
+
+    @model_validator(mode="after")
+    def check_reason(self) -> "CheckoutItem":
+        if (self.status == CheckoutItemStatus.EXCLUDED) != (self.reason is not None):
+            raise ValueError("reason 은 EXCLUDED 품목에만, 그때는 반드시 있어야 합니다")
+        return self
+
+
+CheckoutUrl = Annotated[str, StringConstraints(pattern=r"^https?://\S+$", max_length=500)]
+
+
+class Checkout(CamelModel):
+    """실행기가 만든 주문서. 쇼핑몰 DB에 저장되어 있고, 사장님이 checkoutUrl 로 열어 쇼핑몰 화면에서 결제한다 (#457).
+
+    주문자명 · 배송지는 담지 않는다 (금액 · 품목만). 결제는 이 결과가 아니라 LIST_ORDERS 로 확인한다.
+    """
+
+    checkout_id: str = Field(min_length=1)
+    # 문자열 그대로 둔다 (URL 타입은 끝에 '/' 를 붙여 모양을 바꾼다)
+    checkout_url: CheckoutUrl
+    checkout_expires_at: AwareDatetime          # 이 시각이 지나면 결제할 수 없다
+    total_amount: Won                           # 주문서 최종 금액 (담긴 상품 + 배송비)
+    shipping_fee: Won
+    items: list[CheckoutItem] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def check_included(self) -> "Checkout":
+        # 하나도 담지 못했으면 주문서가 아니다 (그때는 FAILED 로 돌려준다)
+        if all(i.status == CheckoutItemStatus.EXCLUDED for i in self.items):
+            raise ValueError("주문서에 담긴(INCLUDED) 품목이 하나 이상 있어야 합니다")
+        return self
 
 
 # ---------- 실행기 → (Spring →) Python: 결과 ----------
@@ -323,13 +400,19 @@ class ResultBase(CamelModel):
 
 
 class LookupProductResult(ResultBase):
-    ERRORS: ClassVar[set[ResultErrorCode]] = COMMON_ERRORS | {ResultErrorCode.PRODUCT_NOT_FOUND}
+    # 상품 확인 · 검색 · 주문서 만들기는 AI 가 브라우저를 조작하므로 STEP_LIMIT 이 날 수 있다 (#457)
+    ERRORS: ClassVar[set[ResultErrorCode]] = COMMON_ERRORS | {
+        ResultErrorCode.PRODUCT_NOT_FOUND,
+        ResultErrorCode.STEP_LIMIT,
+    }
 
     type: Literal[CommandType.LOOKUP_PRODUCT]
     data: Product | None
 
 
 class SearchProductsResult(ResultBase):
+    ERRORS: ClassVar[set[ResultErrorCode]] = COMMON_ERRORS | {ResultErrorCode.STEP_LIMIT}
+
     type: Literal[CommandType.SEARCH_PRODUCTS]
     data: ProductSearch | None
 
@@ -363,8 +446,20 @@ class PlaceOrderResult(ResultBase):
         return self
 
 
+class CreateCheckoutResult(ResultBase):
+    # 실행기는 결제하지 않으므로 결과 불명(UNKNOWN)이 없다. 응답이 끊겨도 돈은 나가지 않았다 → 다시 만들면 된다
+    ERRORS: ClassVar[set[ResultErrorCode]] = COMMON_ERRORS | {
+        ResultErrorCode.PRODUCT_NOT_FOUND,
+        ResultErrorCode.SCOPE_MISMATCH,
+        ResultErrorCode.STEP_LIMIT,
+    }
+
+    type: Literal[CommandType.CREATE_CHECKOUT]
+    data: Checkout | None
+
+
 ExecutorResult = Annotated[
-    LookupProductResult | SearchProductsResult | ListOrdersResult | PlaceOrderResult,
+    LookupProductResult | SearchProductsResult | ListOrdersResult | PlaceOrderResult | CreateCheckoutResult,
     Field(discriminator="type"),
 ]
 RESULT_ADAPTER = TypeAdapter(ExecutorResult)

@@ -12,7 +12,11 @@ from pydantic import ValidationError
 from app.models.executor import (
     COMMAND_ADAPTER,
     RESULT_ADAPTER,
+    Checkout,
+    CheckoutItem,
     CommandType,
+    CreateCheckoutCommand,
+    CreateCheckoutResult,
     LookupProductResult,
     Order,
     OrderedItem,
@@ -456,3 +460,169 @@ def test_is_expired_rejects_time_without_zone_and_defaults_to_now():
 def test_result_base_alone_gives_validation_error_not_crash():
     with pytest.raises(ValidationError):
         ResultBase.model_validate(result("result.place-order.unknown.json", status="FAILED", errorCode="SCOPE_MISMATCH"))
+
+
+# ---------- 주문서 만들기 (CREATE_CHECKOUT, #457) ----------
+
+
+def checkout_line(drop: str | None = None, **changes) -> dict:
+    base = {**load("command.create-checkout.json")["payload"]["items"][0], **changes}
+    base.pop(drop, None)
+    return base
+
+
+def create_checkout(**payload_changes) -> dict:
+    body = load("command.create-checkout.json")
+    body["payload"].update(payload_changes)
+    return body
+
+
+def failed_checkout(error_code: str) -> dict:
+    return result("result.create-checkout.succeeded.json", status="FAILED", errorCode=error_code, data=None)
+
+
+def test_checkout_lines_carry_their_own_approval():
+    # 주문 대기에 여러 승인이 모이므로 승인은 줄마다 단다
+    command = COMMAND_ADAPTER.validate_python(load("command.create-checkout.json"))
+
+    assert isinstance(command, CreateCheckoutCommand)
+    assert [i.approval_id for i in command.payload.items] == [301, 305]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"items": [checkout_line(drop="approvalId")]},                       # 줄에 승인 없음
+        {"items": [checkout_line(approvalId=0)]},
+        {"items": [checkout_line(approvalId=True)]},                         # 정수만
+        {"items": [checkout_line(drop="sellerName")]},                       # 승인 범위 대조 재료
+        {"items": [checkout_line(drop="deliverBy")]},
+        {"items": []},
+        {"items": [checkout_line(), checkout_line(approvalId=305)]},         # 같은 상품 · 옵션 두 줄 (승인이 달라도)
+        {"maxTotalAmount": 0},
+    ],
+)
+def test_invalid_create_checkout_is_rejected(changes):
+    with pytest.raises(ValidationError):
+        COMMAND_ADAPTER.validate_python(create_checkout(**changes))
+
+
+def test_create_checkout_needs_execution_id():
+    body = create_checkout()
+    del body["payload"]["executionId"]
+
+    with pytest.raises(ValidationError):
+        COMMAND_ADAPTER.validate_python(body)
+
+
+def test_checkout_result_excludes_out_of_stock_line():
+    parsed = RESULT_ADAPTER.validate_python(load("result.create-checkout.succeeded.json"))
+
+    assert isinstance(parsed, CreateCheckoutResult)
+    assert [(i.product_id, i.status, i.reason) for i in parsed.data.items] == [
+        ("P-1001", "INCLUDED", None),
+        ("P-1002", "EXCLUDED", "OUT_OF_STOCK"),
+    ]
+
+
+def test_checkout_needs_an_included_line():
+    # 하나도 담지 못했으면 주문서가 아니다 (FAILED 로 돌려준다)
+    checkout = copy.deepcopy(load("result.create-checkout.succeeded.json")["data"])
+    checkout["items"] = [checkout_item("EXCLUDED", "OUT_OF_STOCK")]
+
+    with pytest.raises(ValidationError):
+        Checkout.model_validate(checkout)
+
+
+def checkout_item(status: str, reason: str | None = None) -> dict:
+    return {"productId": "P-1001", "optionId": "OPT-WHOLE", "qty": 1, "status": status, "reason": reason}
+
+
+@pytest.mark.parametrize("status, reason", [("EXCLUDED", None), ("INCLUDED", "OUT_OF_STOCK")])
+def test_reason_only_for_excluded_checkout_line(status, reason):
+    with pytest.raises(ValidationError):
+        CheckoutItem.model_validate(checkout_item(status, reason))
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["", "mall-a.example.com/checkout/CK-8F21", "javascript:alert(1)", "https://mall-a.example.com/check out"],
+)
+def test_checkout_url_must_be_http_link(url):
+    checkout = copy.deepcopy(load("result.create-checkout.succeeded.json")["data"])
+    checkout["checkoutUrl"] = url
+
+    with pytest.raises(ValidationError):
+        Checkout.model_validate(checkout)
+
+
+def test_checkout_url_is_kept_as_given():
+    # URL 타입처럼 끝에 '/' 를 붙이지 않는다 (사장님에게 보내는 링크가 바뀌지 않게)
+    checkout = Checkout.model_validate(load("result.create-checkout.succeeded.json")["data"])
+
+    assert checkout.checkout_url == "https://mall-a.example.com/checkout/CK-8F21"
+
+
+@pytest.mark.parametrize(
+    "status, error_code",
+    [("UNKNOWN", "RESPONSE_LOST"), ("UNKNOWN", "PAYMENT_PENDING")],
+)
+def test_create_checkout_has_no_unknown_result(status, error_code):
+    # 실행기는 결제하지 않으므로 "돈이 나갔는지 모름"이 없다
+    body = result("result.create-checkout.succeeded.json", status=status, errorCode=error_code, data=None)
+
+    with pytest.raises(ValidationError):
+        RESULT_ADAPTER.validate_python(body)
+
+
+@pytest.mark.parametrize("error_code", ["SCOPE_MISMATCH", "PRODUCT_NOT_FOUND", "STEP_LIMIT", "EXPIRED"])
+def test_create_checkout_failures(error_code):
+    assert RESULT_ADAPTER.validate_python(failed_checkout(error_code)).error_code == error_code
+
+
+@pytest.mark.parametrize(
+    "type_, allowed",
+    [("LOOKUP_PRODUCT", True), ("SEARCH_PRODUCTS", True), ("CREATE_CHECKOUT", True), ("LIST_ORDERS", False)],
+)
+def test_step_limit_only_for_ai_browser_commands(type_, allowed):
+    # 상품 확인 · 검색 · 주문서 만들기는 AI 가 브라우저를 조작한다. 주문 내역 확인은 고정 코드다
+    body = result("result.list-orders.needs-auth.json", type=type_, status="FAILED", errorCode="STEP_LIMIT")
+
+    if allowed:
+        assert RESULT_ADAPTER.validate_python(body).error_code == "STEP_LIMIT"
+    else:
+        with pytest.raises(ValidationError):
+            RESULT_ADAPTER.validate_python(body)
+
+
+def test_step_limit_is_a_failure_not_auth_wait():
+    body = result("result.list-orders.needs-auth.json", type="CREATE_CHECKOUT", errorCode="STEP_LIMIT")
+
+    with pytest.raises(ValidationError):
+        RESULT_ADAPTER.validate_python(body)                           # NEEDS_AUTH 에 STEP_LIMIT
+
+
+def test_paid_order_points_to_its_checkout():
+    parsed = RESULT_ADAPTER.validate_python(load("result.list-orders.paid.json"))
+
+    paid = parsed.data.orders[0]
+    assert (paid.checkout_id, paid.payment_status, paid.paid_amount) == ("CK-8F21", "PAID", 26000)
+
+
+def test_order_without_checkout_id_is_read_as_null():
+    # 목업 쇼핑몰 주문에는 checkoutId 칸이 없다
+    order = copy.deepcopy(load("result.list-orders.paid.json")["data"]["orders"][0])
+    del order["checkoutId"]
+
+    parsed = Order.model_validate(order)
+
+    assert parsed.checkout_id is None
+    assert parsed.model_dump(mode="json")["checkoutId"] is None        # 내보낼 때는 키가 항상 있다
+
+
+def test_lookup_command_cannot_carry_checkout_payload():
+    body = load("command.lookup-product.json")
+    body["payload"] = create_checkout()["payload"]
+
+    with pytest.raises(ValidationError):
+        COMMAND_ADAPTER.validate_python(body)

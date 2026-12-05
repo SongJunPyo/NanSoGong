@@ -7,6 +7,7 @@
   "type": "PLACE_ORDER",
   "data": {
     "orderNo": "ORD-PARTIAL01",
+    "checkoutId": null,
     "orderStatus": "PARTIALLY_ORDERED",
     "paymentStatus": "PAID",
     "deliveryStatus": "PREPARING",
