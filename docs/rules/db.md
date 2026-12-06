@@ -48,6 +48,7 @@ PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추�
 - `member` 를 뺀 **모든 표에 `store_id`** 를 둔다. 하위 표(`sales_order_item`, `inventory_transaction`, `approval` …)에도 부모 행과 같은 값을 넣는다.
 - 서비스 맨 앞에서 `StoreService.checkOwner(memberId, storeId)` 로 내 매장인지 확인한다. 남의 매장이면 403을 돌려준다.
 - `memberId` · `storeId` 는 인증된 서버 컨텍스트에서 정한다. 요청 본문이나 LLM 출력으로 정하지 않는다.
+- 여러 매장을 한 번에 읽는 곳은 운영 상황판(Grafana) 하나다. 앱 API 가 아니라 읽기 전용 계정 `grafana_ro` 로만 읽고, 개인정보 칸은 권한을 주지 않는다 ([infra/README.md 운영 현황 상황판](../../infra/README.md#운영-현황-상황판)). 상황판이 읽는 칸의 이름 · 값을 바꾸면 [`infra/grafana-db/init.sql`](../../infra/grafana-db/init.sql) 허용 목록과 상황판 쿼리도 같은 PR 에서 고친다.
 
 ## 칸 계약 (공용 표)
 
