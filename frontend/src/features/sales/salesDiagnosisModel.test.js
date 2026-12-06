@@ -1,8 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { diagnosisDescription, diagnosisDelta, diagnosisHeadline, diagnosisHours, diagnosisPeak, diagnosisPeriodLabel, diagnosisVisibleHours, diagnosisWindow } from './salesDiagnosisModel.js'
+import { diagnosisDescription, diagnosisDelta, diagnosisFactorLevel, diagnosisHeadline, diagnosisHours, diagnosisPeak, diagnosisPeriodLabel, diagnosisVisibleHours, diagnosisWindow } from './salesDiagnosisModel.js'
 
 const hourly = () => Array.from({ length: 24 }, (_, hour) => ({ hour, salesAmount: 0, orderCount: 0 }))
+
+test('요인 카드 강조는 서버 증감률 크기로 구분하고 미수신은 비슷함으로 표시하지 않는다', () => {
+  assert.equal(diagnosisFactorLevel(-7.4, -0.6), 'PRIMARY')
+  assert.equal(diagnosisFactorLevel(-0.6, -7.4), 'SIMILAR')
+  assert.equal(diagnosisFactorLevel(-3.9, -5), 'CHANGED')
+  assert.equal(diagnosisFactorLevel(-5, -3.9), 'PRIMARY')
+  assert.equal(diagnosisFactorLevel(0, 0), 'SIMILAR')
+  assert.equal(diagnosisFactorLevel(1, 0.9), 'PRIMARY')
+  assert.equal(diagnosisFactorLevel(null, 5), 'UNAVAILABLE')
+  assert.equal(diagnosisFactorLevel('invalid', 5), 'UNAVAILABLE')
+  assert.equal(diagnosisFactorLevel(5, null), 'CHANGED')
+})
 
 test('조회 날짜·기간·증감은 동적으로 표시하고 미수신과 실제 0을 구분한다', () => {
   assert.equal(diagnosisPeriodLabel({ from: '2026-12-01', to: '2026-12-01' }), '12.1(화)')

@@ -1,10 +1,16 @@
 import { useState } from 'react'
 import { useSalesPeriod } from '../queries'
 import { formatSalesRate } from '../salesModel'
-import { diagnosisDelta, diagnosisHeadline, diagnosisHours, diagnosisNumber, diagnosisPeak, diagnosisPeriodLabel, diagnosisTone, diagnosisValue } from '../salesDiagnosisModel'
+import { diagnosisDelta, diagnosisFactorLevel, diagnosisHeadline, diagnosisHours, diagnosisNumber, diagnosisPeak, diagnosisPeriodLabel, diagnosisTone, diagnosisValue } from '../salesDiagnosisModel'
 import SalesDiagnosisChart from './SalesDiagnosisChart'
 
 const METRICS = [{ key: 'salesAmount', label: '매출' }, { key: 'orderCount', label: '주문 수' }, { key: 'averageOrderValue', label: '객단가' }]
+const FACTOR_STYLES = {
+  PRIMARY: { card: 'bg-danger-bg', text: 'text-danger', badge: '주요', badgeClass: 'bg-danger text-white' },
+  CHANGED: { card: 'bg-woori-tint', text: 'text-woori-blue', badge: '변화', badgeClass: 'bg-woori-blue/10 text-woori-deep' },
+  SIMILAR: { card: 'bg-surface-muted', text: 'text-ink-sub', badge: '비슷함', badgeClass: 'bg-line text-ink-sub' },
+  UNAVAILABLE: { card: 'bg-surface-muted', text: 'text-ink-sub' },
+}
 
 /** 숫자·시간대는 공개 매출 집계, 원인·근거는 저장된 DIAGNOSIS 결과를 사용한다. */
 export default function SalesDiagnosisResult({ result, period, enabled, stale }) {
@@ -76,10 +82,13 @@ export default function SalesDiagnosisResult({ result, period, enabled, stale })
       {ready && hasComparison && <dl aria-label="주문 수·객단가 변화" className="mt-3 grid grid-cols-2 gap-2">
         {METRICS.slice(1).map(({ key, label: title }) => {
           const difference = compared?.[key]
-          return <div key={key} className="min-w-0 rounded-xl bg-surface-muted p-3">
-            <dt className="text-[11px] text-ink-sub">{title}</dt>
-            <dd className="num mt-2 flex flex-wrap items-baseline gap-x-1 text-[13px] font-bold text-ink"><span className="whitespace-nowrap">{diagnosisValue(compared?.totals?.[key], key)}</span><span aria-hidden="true">→</span><span className="sr-only">에서</span><span className="whitespace-nowrap">{diagnosisValue(data?.totals?.[key], key)}</span></dd>
-            <dd className={`num mt-1 text-[12px] font-semibold ${diagnosisTone(diagnosisNumber(difference?.rate))}`}>{formatSalesRate(difference)}</dd>
+          const rate = diagnosisNumber(difference?.rate)
+          const otherKey = key === 'orderCount' ? 'averageOrderValue' : 'orderCount'
+          const style = FACTOR_STYLES[diagnosisFactorLevel(rate, compared?.[otherKey]?.rate)]
+          return <div key={key} className={`min-w-0 rounded-xl px-3 py-2.5 ${style.card}`}>
+            <dt className="flex items-center justify-between gap-1 text-[11px] text-ink-sub">{title}{style.badge && <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${style.badgeClass}`}>{style.badge}</span>}</dt>
+            <dd className="num mt-1 flex flex-wrap items-baseline gap-x-1 text-[13px] font-bold leading-snug text-ink"><span className="whitespace-nowrap">{diagnosisValue(compared?.totals?.[key], key)}</span><span aria-hidden="true">→</span><span className="sr-only">에서</span><span className="whitespace-nowrap">{diagnosisValue(data?.totals?.[key], key)}</span></dd>
+            <dd className={`num mt-0.5 text-[12px] font-semibold ${style.text}`}>{rate == null ? '비교 불가' : `${rate > 0 ? '▲ ' : rate < 0 ? '▼ ' : ''}${Math.abs(rate).toFixed(1)}%`}</dd>
           </div>
         })}
       </dl>}

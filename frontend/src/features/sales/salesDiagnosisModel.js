@@ -7,6 +7,15 @@ export const diagnosisNumber = (value) => known(value) ? Number(value) : null
 export const diagnosisTone = (value) => value > 0 ? 'text-danger' : value < 0 ? 'text-woori-blue' : 'text-ink-sub'
 export const diagnosisValue = (value, metric) => metric === 'orderCount' ? formatSalesCount(value) : formatSalesWon(value)
 
+/** 서버 증감률로 카드의 시각적 강조만 정한다. 매출 원인의 기여도를 계산하지 않는다. */
+export function diagnosisFactorLevel(value, otherValue) {
+  const rate = diagnosisNumber(value)
+  const otherRate = diagnosisNumber(otherValue)
+  if (rate == null) return 'UNAVAILABLE'
+  if (Math.abs(rate) < 1) return 'SIMILAR'
+  return otherRate != null && Math.abs(rate) >= Math.abs(otherRate) ? 'PRIMARY' : 'CHANGED'
+}
+
 export function diagnosisPeriodLabel(period) {
   if (!period?.from || !period?.to) return '기간 확인 중'
   if (period.from !== period.to) return `${formatSalesDate(period.from)}~${formatSalesDate(period.to)}`
