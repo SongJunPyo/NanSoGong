@@ -64,6 +64,7 @@ import StoreInfoPage from '@/features/store/pages/StoreInfoPage'
 import MemberInfoPage from '@/features/auth/pages/MemberInfoPage'
 import IntegrationsPage from '@/features/integration/pages/IntegrationsPage'
 import PosMenuMappingPage from '@/features/integration/pages/PosMenuMappingPage'
+import MallConnectCallbackPage from '@/features/integration/pages/MallConnectCallbackPage'
 import PromotionSettingsPage from '@/features/coupon/pages/PromotionSettingsPage'
 import NotificationSettingsPage from '@/features/store/pages/NotificationSettingsPage'
 import LockSettingsPage from '@/features/store/pages/LockSettingsPage'
@@ -143,6 +144,7 @@ export const ROUTES = [
   ['52-1 회원 정보', '/settings/member', MemberInfoPage, 'UF-02'],
   ['53 연동 관리', '/settings/integrations', IntegrationsPage, 'UF-03'],
   ['53-1 POS 메뉴 연결', '/settings/integrations/pos-menus', PosMenuMappingPage, 'UF-04'],
+  ['53-2 쇼핑몰 연결 콜백', '/settings/integrations/malls/:mallKey/callback', MallConnectCallbackPage, 'UF-03'],
   ['54 쿠폰 운영 설정', '/settings/promotion', PromotionSettingsPage, 'UF-07'],
   ['55 알림 설정', '/settings/notifications', NotificationSettingsPage, 'UF-11'],
   ['56 민감 정보 잠금', '/settings/lock', LockSettingsPage, 'UF-02'],
