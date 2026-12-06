@@ -35,7 +35,7 @@ test('누락 시간표를 휴무로 만들지 않고 한국 요일/휴무/자정
 })
 
 test('홈 비교 문구는 비교 날짜만 짧게 표시한다', () => {
-  assert.match(homeComparisonLabel({ comparison: { from: '2026-11-24' } }), /11월 24일 대비/)
+  assert.match(homeComparisonLabel({ comparison: { from: '2026-11-24' } }), /11월 24일 하루 전체 대비 · 오늘은 진행 중/)
   assert.equal(homeComparisonLabel(null), '비교 자료 미확보')
 })
 

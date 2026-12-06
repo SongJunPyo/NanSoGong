@@ -68,9 +68,9 @@ export default function MenuRecommendSection() {
     setStep('RESULT')
   }
   const failed = suggest.status === 'FAILED' || suggest.status === 'CANCELED'
-  const showRecommendation = (focus) => {
+  const showRecommendation = (request) => {
     setRecommendationOpen(true)
-    if (typeof focus === 'string' && !suggest.running) suggest.start(focus)
+    if (request && !suggest.running) suggest.start(request)
   }
   const openSuggestion = (id) => {
     setRecommendationOpen(false)

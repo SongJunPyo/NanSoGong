@@ -35,7 +35,7 @@ export default function HomeSalesCard({ home }) {
               {!missingSales && <div className="flex flex-wrap items-center gap-2">
                 <span className={`num inline-flex items-center rounded-chip px-2.5 py-1 text-caption font-bold ${direction > 0 ? 'bg-danger-bg text-danger' : direction < 0 ? 'bg-woori-tint text-woori-deep' : 'bg-white/70 text-ink-sub'}`}>{direction > 0 ? '▲ ' : direction < 0 ? '▼ ' : ''}{formatSalesRate(change)}</span>
               </div>}
-              {!missingSales && <p className="text-[11px] leading-relaxed text-ink-sub">{homeComparisonLabel(sales)} · 오늘은 진행 중입니다.</p>}
+              {!missingSales && <p className="text-[11px] leading-relaxed text-ink-sub">{homeComparisonLabel(sales)}</p>}
               {(missingSales || Number(sales.totals.salesAmount) === 0) && <p role="status" className="text-label text-ink-sub">{emptyMessage}</p>}
             </>}
       </div>

@@ -10,17 +10,20 @@ test('제안 링크는 유형별 검토 화면으로 연결한다', () => {
   assert.equal(suggestionLink(undefined, 7), null)
 })
 
-test('운영 제안은 유형별 첫 항목을 보여 주고 세트 제안은 제외한다', () => {
+test('운영 제안은 저장된 발주 · 메뉴 · 쿠폰만 서버 순서대로 최대 3개 표시한다', () => {
   const tasks = homePreviewTasks({ content: [
     { suggestionId: 1, suggestionType: 'PURCHASE', title: '우유 발주', status: 'PENDING' },
-    { suggestionId: 2, suggestionType: 'MENU', title: '아침 세트', status: 'PENDING' },
+    { suggestionId: 2, suggestionType: 'RECIPE_DRAFT', title: '레시피 초안', status: 'PENDING' },
     { suggestionId: 3, suggestionType: 'MENU', title: '유자 라떼', status: 'PENDING' },
+    { suggestionId: 4, suggestionType: 'COUPON', title: '점심 할인', status: 'PENDING' },
+    { suggestionId: 5, suggestionType: 'MENU', title: '바닐라 라떼', status: 'PENDING' },
   ] })
-  assert.equal(tasks.length, 4)
+  assert.equal(tasks.length, 3)
   assert.equal(tasks[0].title, '우유 발주')
   assert.equal(tasks[1].title, '유자 라떼')
-  assert.equal(tasks[1].to, '/menu/recommendations?suggestionId=3')
-  assert.equal(tasks[2].title, undefined)
+  assert.equal(tasks[1].suggestionId, 3)
+  assert.equal(tasks[2].title, '점심 할인')
+  assert.deepEqual(homePreviewTasks({ content: [] }), [])
   assert.equal(labelOf({ MENU: '메뉴' }, 'MENU'), '메뉴')
   assert.equal(statusText('PENDING'), '검토 대기')
 })

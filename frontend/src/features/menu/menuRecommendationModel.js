@@ -7,19 +7,21 @@ export const RECOMMEND_DIRECTIONS = [
 
 export const MENU_FOCUS_LIMIT = 100
 export const MENU_RECOMMEND_TYPES = [
-  { value: 'BEVERAGE', label: '음료' },
+  { value: 'DRINK', label: '음료' },
   { value: 'FOOD', label: '푸드' },
 ]
 
-/** 기존 focus 계약 안에 방향·메뉴 종류·선택 재료·요청을 담는다. 자르거나 일부 재료를 빼지 않는다. */
-export function recommendationFocus(direction, items, prompt = '', trending = [], menuType = 'BEVERAGE') {
-  const base = direction === 'STOCK'
-    ? `[재료 활용] ${items.map((item) => item.name).join('·')} 우선 활용.`
-    : `[검색 트렌드] ${trending.length ? `${trending.join('·')} 참고.` : '최근 검색 관심도를 참고한 신메뉴.'}`
-  return `${base} ${menuType === 'FOOD' ? '푸드' : '음료'} 메뉴. 설명에 제조 순서 포함.${prompt.trim() ? ` 요청: ${prompt.trim()}` : ''}`
+/** 신메뉴 시작 API의 명시적 조건과 사장님 요청을 구분한다. */
+export function recommendationRequest(direction, items, prompt = '', keyword = null, menuGroup = 'DRINK') {
+  return {
+    direction, menuGroup, focus: prompt.trim() || null,
+    itemIds: direction === 'STOCK' ? items.map((item) => item.id) : null,
+    keyword: direction === 'TREND' ? keyword : null,
+  }
 }
 
 export function recommendationMode(detail) {
+  if (detail?.direction === 'STOCK' || detail?.direction === 'TREND') return detail.direction
   const focus = detail?.focus ?? ''
   if (focus.startsWith('[재료 활용]') || focus.includes('현재 보유한 재료를 우선 활용')) return 'STOCK'
   if (focus.startsWith('[검색 트렌드]') || focus.includes('최근 검색 트렌드에서 관심')) return 'TREND'

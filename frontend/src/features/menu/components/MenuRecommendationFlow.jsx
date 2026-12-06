@@ -4,13 +4,13 @@ import { Card, H2 } from '@/components/common/ui'
 import { useStockSummaries } from '@/features/inventory/queries'
 import { useMenuSearchTrends, useRecipeItems, useTrendKeywords } from '../queries'
 import { pickedTrendKeyword, shownTrendKeywords } from '../menuModel'
-import { MENU_FOCUS_LIMIT, MENU_RECOMMEND_TYPES, RECOMMEND_DIRECTIONS, recommendationFocus, twoWeekTrends } from '../menuRecommendationModel'
+import { MENU_FOCUS_LIMIT, MENU_RECOMMEND_TYPES, RECOMMEND_DIRECTIONS, recommendationRequest, twoWeekTrends } from '../menuRecommendationModel'
 import MenuTrendKeywords from './MenuTrendKeywords'
 
 /** 방향 선택 → 재료/검색 후보와 요청 확인 → 생성. 첫 다음에서는 AI를 호출하지 않는다. */
 export default function MenuRecommendationFlow({ step, onStep, suggest, onRecommend, actionRef, recommendationOpen }) {
   const [direction, setDirection] = useState(RECOMMEND_DIRECTIONS[0].value)
-  const [menuType, setMenuType] = useState('BEVERAGE')
+  const [menuType, setMenuType] = useState('DRINK')
   const [selectedIds, setSelectedIds] = useState([])
   const [prompt, setPrompt] = useState('')
   const [search, setSearch] = useState('')
@@ -26,17 +26,15 @@ export default function MenuRecommendationFlow({ step, onStep, suggest, onRecomm
   const candidates = keywordView?.keywords.map((entry) => entry.keyword) ?? []
   const trends = useMenuSearchTrends(candidates, { enabled: choosingTrend && candidates.length > 0 })
   const items = (itemsQuery.data ?? []).filter((item) => item.itemType === 'INGREDIENT')
-  const selected = items.filter((item) => selectedIds.includes(item.id))
+  const selected = selectedIds.map((id) => items.find((item) => item.id === id)).filter(Boolean)
   const stockOf = (id) => stocks.data?.content?.find((row) => row.itemId === id)
   const rising = twoWeekTrends(trends.data, trends.data?.startDate).filter((row) => row.changeRate > 0).sort((a, b) => b.changeRate - a.changeRate)
   const risingNames = rising.map((row) => row.keyword)
-  const requestedTrends = picked ? [picked] : []
-  const baseFocus = recommendationFocus(direction, selected, '', requestedTrends, menuType)
-  const focus = recommendationFocus(direction, selected, prompt, requestedTrends, menuType)
-  const promptLimit = Math.max(0, MENU_FOCUS_LIMIT - baseFocus.length - ' 요청: '.length)
+  const request = recommendationRequest(direction, selected, prompt, picked, menuType)
+  const promptLimit = MENU_FOCUS_LIMIT
   const invalidStock = direction === 'STOCK' && (itemsQuery.isPending || Boolean(itemsQuery.error) || selected.length < 1 || selected.length > 3 || selected.length !== selectedIds.length
     || selected.some((item) => stockOf(item.id)?.estimatedQty != null && Number(stockOf(item.id).estimatedQty) <= 0))
-  const blocked = invalidStock || focus.length > MENU_FOCUS_LIMIT || (direction === 'TREND' && (keywordQuery.isPending || (candidates.length > 0 && trends.isPending)))
+  const blocked = invalidStock || prompt.trim().length > MENU_FOCUS_LIMIT || (direction === 'TREND' && (keywordQuery.isPending || (candidates.length > 0 && trends.isPending)))
   const changeStep = (nextStep) => {
     setPrompt('')
     onStep(nextStep)
@@ -44,7 +42,7 @@ export default function MenuRecommendationFlow({ step, onStep, suggest, onRecomm
   const next = () => {
     if (step === 'DIRECTION') { changeStep('DETAIL'); return }
     if (suggest.running || step === 'RESULT') { onRecommend(); return }
-    if (step === 'DETAIL' && !blocked) onRecommend(focus)
+    if (step === 'DETAIL' && !blocked) onRecommend(request)
   }
 
   return <Card tone="line" gap="gap-4" pad="p-4 sm:p-5">
@@ -118,10 +116,10 @@ export default function MenuRecommendationFlow({ step, onStep, suggest, onRecomm
           <textarea rows={3} value={prompt} maxLength={promptLimit} aria-describedby="menu-request-help menu-request-count" disabled={suggest.running} onChange={(event) => setPrompt(event.target.value)} placeholder={direction === 'STOCK' ? `예: 고른 재료로 ${menuType === 'FOOD' ? '간단한 푸드' : '달지 않은 음료'}를 만들고 싶어요.` : '예: 우유 없이 만들 수 있는 메뉴로 추천해 주세요.'} className="w-full resize-y rounded-input border border-line bg-surface-muted p-3 text-[13px] text-ink outline-none focus:ring-2 focus:ring-woori-blue disabled:opacity-60" />
         </label>
         <div className="flex items-start justify-between gap-2 text-[11px] text-ink-sub">
-          <p id="menu-request-help" className="min-w-0 leading-relaxed">재료·요청을 합쳐 100자까지 전달해요. 이름·전화번호는 적지 말아 주세요.</p>
+          <p id="menu-request-help" className="min-w-0 leading-relaxed">요청은 100자 이내로 입력해 주세요. 이름·전화번호는 입력하지 마세요.</p>
           <span id="menu-request-count" className="num shrink-0">{prompt.length}/{promptLimit}</span>
         </div>
-        {focus.length > MENU_FOCUS_LIMIT && <p role="alert" className="text-caption text-danger">선택 재료나 요청을 줄여 100자 이내로 맞춰 주세요.</p>}
+        {prompt.trim().length > MENU_FOCUS_LIMIT && <p role="alert" className="text-caption text-danger">요청을 100자 이내로 입력해 주세요.</p>}
       </div>
     </>}
     {step === 'RESULT' && <p role="status" className="text-caption text-ink-sub">추천이 도착했어요. 결과 보기에서 확인해 주세요.</p>}
