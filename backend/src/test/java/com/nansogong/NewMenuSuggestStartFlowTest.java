@@ -115,6 +115,66 @@ class NewMenuSuggestStartFlowTest {
     }
 
     @Test
+    void 남은_재료_방향은_방향_종류_고른_재료를_따로_넘긴다() throws Exception {
+        Long milk = item("우유", "ML", "3");
+        Long strawberry = item("딸기", "G", "20");
+        stock(milk, "1000");                                                                // 재고가 있으면 고를 수 있다 (딸기는 재고 모름)
+        user(post(base + "/new-menu-suggestions"),
+                "{\"direction\":\"STOCK\",\"menuGroup\":\"DRINK\",\"itemIds\":[%d,%d],\"focus\":\" 달지 않게 \"}".formatted(milk, strawberry))
+                .andExpect(status().isAccepted());
+        JsonNode input = JSON.readTree(AI.bodies.get(0)).get("input");
+        assertThat(input.get("direction").asString()).isEqualTo("STOCK");
+        assertThat(input.get("menuGroup").asString()).isEqualTo("DRINK");
+        List<Long> itemIds = new ArrayList<>();
+        input.get("itemIds").forEach(n -> itemIds.add(n.asLong()));
+        assertThat(itemIds).containsExactly(milk, strawberry);
+        assertThat(input.get("focus").asString()).isEqualTo("달지 않게");
+        assertThat(input.get("keyword").isNull()).isTrue();
+    }
+
+    @Test
+    void 트렌드_방향은_고른_키워드를_넘기고_재료는_넘기지_않는다() throws Exception {
+        user(post(base + "/new-menu-suggestions"), "{\"direction\":\"TREND\",\"menuGroup\":\"FOOD\",\"keyword\":\" 두바이 쫀득쿠키 \"}")
+                .andExpect(status().isAccepted());
+        JsonNode input = JSON.readTree(AI.bodies.get(0)).get("input");
+        assertThat(input.get("direction").asString()).isEqualTo("TREND");
+        assertThat(input.get("menuGroup").asString()).isEqualTo("FOOD");
+        assertThat(input.get("keyword").asString()).isEqualTo("두바이 쫀득쿠키");
+        assertThat(input.get("itemIds").isNull()).isTrue();
+        assertThat(input.get("focus").isNull()).isTrue();
+    }
+
+    @Test
+    void 방향별_조건을_어기면_400_이고_작업을_시작하지_않는다() throws Exception {
+        Long a = item("우유", "ML", "3"), b = item("딸기", "G", "20"), c = item("바나나", "G", "5"), d = item("말차", "G", "50");
+        Long cup = jdbc.queryForObject("INSERT INTO item (store_id, name, item_type, unit) VALUES (?, '컵', 'PACKAGING', 'EA') RETURNING item_id", Long.class, storeId);
+        Long otherStoreId = storeRepository.save(Store.create(memberId, "%09d5".formatted(memberId), "다른카페", "사장", LocalDate.of(2026, 1, 1))).getId();
+        Long other = jdbc.queryForObject("INSERT INTO item (store_id, name, item_type, unit) VALUES (?, '원두', 'INGREDIENT', 'G') RETURNING item_id", Long.class, otherStoreId);
+        Long empty = item("초코", "G", "10");
+        stock(empty, "0");
+
+        List<String> bodies = List.of(
+                "{\"direction\":\"STOCK\",\"itemIds\":[%d]}".formatted(a),                                    // 메뉴 종류 없음
+                "{\"menuGroup\":\"DRINK\"}",                                                                  // 방향 없이 다른 칸
+                "{\"itemIds\":[%d]}".formatted(a),
+                "{\"direction\":\"STOCK\",\"menuGroup\":\"DRINK\",\"itemIds\":[]}",                         // 재료 0개
+                "{\"direction\":\"STOCK\",\"menuGroup\":\"DRINK\",\"itemIds\":[%d,%d,%d,%d]}".formatted(a, b, c, d),  // 4개
+                "{\"direction\":\"STOCK\",\"menuGroup\":\"DRINK\",\"itemIds\":[%d,%d]}".formatted(a, a),     // 중복
+                "{\"direction\":\"STOCK\",\"menuGroup\":\"DRINK\",\"itemIds\":[%d]}".formatted(cup),         // 포장재
+                "{\"direction\":\"STOCK\",\"menuGroup\":\"DRINK\",\"itemIds\":[%d]}".formatted(other),       // 다른 매장 품목
+                "{\"direction\":\"STOCK\",\"menuGroup\":\"DRINK\",\"itemIds\":[%d]}".formatted(empty),       // 재고 0
+                "{\"direction\":\"STOCK\",\"menuGroup\":\"DRINK\",\"itemIds\":[%d],\"keyword\":\"딸기\"}".formatted(a),
+                "{\"direction\":\"TREND\",\"menuGroup\":\"DRINK\",\"itemIds\":[%d]}".formatted(a),
+                "{\"direction\":\"TREND\",\"menuGroup\":\"DRINK\",\"keyword\":\"" + "가".repeat(21) + "\"}",
+                "{\"direction\":\"WINTER\",\"menuGroup\":\"DRINK\"}");                                         // 모르는 방향
+        for (String body : bodies) {
+            user(post(base + "/new-menu-suggestions"), body).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
+        assertThat(AI.calls.get()).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ai_job WHERE store_id = ?", Long.class, storeId)).isZero();
+    }
+
+    @Test
     void 메뉴_추가하기를_동시에_눌러도_메뉴는_하나만_생긴다() throws Exception {
         Long beanId = item("원두", "G", "25");
         long suggestionId = suggestion(beanId);
@@ -200,6 +260,12 @@ class NewMenuSuggestStartFlowTest {
         jdbc.update("INSERT INTO item_cost (store_id, item_id, unit_cost, effective_from, source, created_at) VALUES (?, ?, ?, ?, 'MANUAL', now())",
                 storeId, id, new BigDecimal(cost), Timestamp.from(Instant.now().minus(Duration.ofDays(1))));
         return id;
+    }
+
+    /** 어제 시각의 초기 재고 기준점 (장부 변동이 없으면 그대로 지금 추정 재고) */
+    private void stock(Long itemId, String qty) {
+        jdbc.update("INSERT INTO stock_count (store_id, item_id, count_type, counted_qty, counted_at) VALUES (?, ?, 'INITIAL', ?, ?)",
+                storeId, itemId, new BigDecimal(qty), Timestamp.from(Instant.now().minus(Duration.ofDays(1))));
     }
 
     private long jobId(ResultActions result) throws Exception {

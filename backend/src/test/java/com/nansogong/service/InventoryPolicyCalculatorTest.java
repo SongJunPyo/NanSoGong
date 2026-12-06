@@ -271,6 +271,45 @@ class InventoryPolicyCalculatorTest {
     }
 
     @Test
+    void 주문_주기_2일이면_목표는_배송_더하기_2일_치() {
+        // 디저트처럼 2일마다 주문: 목표 = 4일 치 32,000 + √(4 × 2,000²) = 4,000 → 36,000. 검토 기준은 주문 주기와 관계없다
+        Result result = InventoryPolicyCalculator.calculate(usage(LATTE, "200"), Map.of(LATTE, daily(14, "40", "50")), FROM, 2, 2, NOW);
+
+        assertThat(result.targetQty()).isEqualByComparingTo("36000");
+        assertThat(result.reorderPoint()).isEqualByComparingTo("27464.102");
+        assertThat(result.basis()).containsEntry("reviewDays", 2);
+        assertThat((BigDecimal) result.basis().get("expectedUseTargetDays")).isEqualByComparingTo("32000");
+    }
+
+    @Test
+    void 주문_주기는_1일부터_7일까지다() {
+        Map<Long, Map<LocalDate, DailyForecast>> forecasts = Map.of(LATTE, daily(14, "40", "50"));
+        assertThat(InventoryPolicyCalculator.calculate(usage(LATTE, "200"), forecasts, FROM, 2, 1, NOW).targetQty())
+                .isEqualByComparingTo("27464.102");   // 3일 치 24,000 + √3 × 2,000 = 3,464.1016… → 검토 기준(L + 1)과 같은 기간
+        assertThatThrownBy(() -> InventoryPolicyCalculator.calculate(usage(LATTE, "200"), forecasts, FROM, 2, 0, NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> InventoryPolicyCalculator.calculate(usage(LATTE, "200"), forecasts, FROM, 2, 8, NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void 목표가_검토_기준_더하기_주문_주기_치보다_작으면_올린다() {
+        // 검토 기준 25,800 + (9일 치 72,000 ÷ 9 × 7 = 56,000) = 81,800 > 계산한 목표 78,000 → 81,800
+        assertThat(InventoryPolicyCalculator.raiseTarget(new BigDecimal("78000"), new BigDecimal("25800"), new BigDecimal("72000"), 2, 7))
+                .isEqualByComparingTo("81800");
+        // 여유 2일 · 주문 주기 1일처럼 목표가 검토 기준 아래여도 기준 + 1일 치로 올린다 (부족인데 필요량 0 이 되지 않게)
+        assertThat(InventoryPolicyCalculator.raiseTarget(new BigDecimal("27000"), new BigDecimal("30000"), new BigDecimal("24000"), 2, 1))
+                .isEqualByComparingTo("38000");
+        // 직접 지정 기준이 작아 하한보다 목표가 크면 그대로
+        assertThat(InventoryPolicyCalculator.raiseTarget(new BigDecimal("78000"), new BigDecimal("5000"), new BigDecimal("72000"), 2, 7))
+                .isEqualByComparingTo("78000");
+        // 목표 · 기준 · 예상 소모 중 하나라도 없으면 그대로
+        assertThat(InventoryPolicyCalculator.raiseTarget(null, new BigDecimal("5000"), new BigDecimal("72000"), 2, 7)).isNull();
+        assertThat(InventoryPolicyCalculator.raiseTarget(new BigDecimal("78000"), null, new BigDecimal("72000"), 2, 7)).isEqualByComparingTo("78000");
+        assertThat(InventoryPolicyCalculator.raiseTarget(new BigDecimal("78000"), new BigDecimal("90000"), null, 2, 7)).isEqualByComparingTo("78000");
+    }
+
+    @Test
     void 배송_기간이_음수면_잘못_부른_것이다() {
         assertThatThrownBy(() -> latte(daily(14, "40", "50"), -1)).isInstanceOf(IllegalArgumentException.class);
     }

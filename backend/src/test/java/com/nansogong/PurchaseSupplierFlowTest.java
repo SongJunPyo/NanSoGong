@@ -172,6 +172,46 @@ class PurchaseSupplierFlowTest {
     }
 
     @Test
+    void 제휴_쇼핑몰은_설정에_있는_키로_쇼핑몰_거래처로만_매장에_하나씩_등록한다() throws Exception {
+        // 설정(application.yml)의 제휴몰: saebyeok(새벽곳간) · hanbaguni(한바구니)
+        String json = postSupplier("""
+                {"name": "새벽곳간", "orderChannel": "BROWSER", "mallKey": " saebyeok "}""")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.mallKey").value("saebyeok"))
+                .andExpect(jsonPath("$.source").value("REGISTERED"))
+                .andReturn().getResponse().getContentAsString();
+        Long id = ((Number) JsonPath.read(json, "$.id")).longValue();
+        assertThat(purchaseSupplierService.getSuppliersByMallKeys(storeId, List.of("saebyeok", "hanbaguni")).keySet())
+                .containsExactly("saebyeok");
+
+        postSupplier("""
+                {"name": "모르는몰", "orderChannel": "BROWSER", "mallKey": "unknown"}""").andExpect(status().isBadRequest());
+        postSupplier("""
+                {"name": "한바구니 매장", "orderChannel": "MANUAL", "mallKey": "hanbaguni"}""").andExpect(status().isBadRequest());
+        postSupplier("""
+                {"name": "새벽곳간 2", "orderChannel": "BROWSER", "mallKey": "saebyeok"}""").andExpect(status().isConflict());
+
+        // 수정: 다른 거래처가 쓰는 키로 바꾸면 409, 비우면 지운다
+        Long other = registered("한바구니");
+        putSupplier(other, """
+                {"name": "한바구니", "orderChannel": "BROWSER", "mallKey": "saebyeok"}""").andExpect(status().isConflict());
+        putSupplier(other, """
+                {"name": "한바구니", "orderChannel": "BROWSER", "mallKey": "hanbaguni"}""")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.mallKey").value("hanbaguni"));
+        putSupplier(id, """
+                {"name": "새벽곳간", "orderChannel": "BROWSER"}""")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.mallKey").doesNotExist());
+
+        // 그 제휴몰 거래처가 없으면 DISCOVERED 로 만들고, 있으면 그 거래처를 준다
+        PurchaseSupplierService.Discovered made = purchaseSupplierService.findOrCreateMallSupplier(storeId, "saebyeok");
+        assertThat(made.created()).isTrue();
+        assertThat(made.supplier().source()).isEqualTo(com.nansogong.model.PurchaseSupplierSource.DISCOVERED);
+        assertThat(made.supplier().orderChannel()).isEqualTo(PurchaseOrderChannel.BROWSER);
+        assertThat(made.supplier().name()).isEqualTo("새벽곳간");
+        assertThat(purchaseSupplierService.findOrCreateMallSupplier(storeId, "hanbaguni").supplier().id()).isEqualTo(other);
+    }
+
+    @Test
     void 같은_이름은_409_앞뒤_공백만_다른_이름도_같은_이름이다() throws Exception {
         Long milk = registered("○○유통");
         Long other = registered("가나식자재");

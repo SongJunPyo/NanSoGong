@@ -28,4 +28,12 @@ public interface PurchaseSupplierRepository extends JpaRepository<PurchaseSuppli
 
     /** 수정할 때 다른 거래처가 같은 이름을 쓰는지 */
     boolean existsByStoreIdAndNameAndIdNot(Long storeId, String name, Long supplierId);
+
+    /** 제휴 쇼핑몰 키로 거래처 찾기 (#463). 매장 안에서 키는 하나뿐이다 (부분 UNIQUE) */
+    List<PurchaseSupplier> findByStoreIdAndMallKeyIn(Long storeId, Collection<String> mallKeys);
+
+    Optional<PurchaseSupplier> findByStoreIdAndMallKey(Long storeId, String mallKey);
+
+    /** 수정할 때 다른 거래처가 그 제휴몰 키를 쓰는지 */
+    boolean existsByStoreIdAndMallKeyAndIdNot(Long storeId, String mallKey, Long supplierId);
 }

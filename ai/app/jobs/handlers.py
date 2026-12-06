@@ -14,13 +14,13 @@ from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, Field, RootModel
 
 from app.clients.spring import SpringClient
-from app.graphs import coupon, home_analysis, menu_improve, purchase, sales_analysis
+from app.graphs import coupon, home_analysis, menu_improve, purchase, purchase_item, sales_analysis
 from app.graphs.recipe import ENTRY_NODE, GRAPH_VERSION, DraftWriter, RecipeOutcome, build_recipe_graph
 from app.models.coupon import CouponJobInput
 from app.models.home_analysis import HomeAnalysisJobInput
 from app.models.job import JobErrorCode, JobStatus, JobType
 from app.models.menu_improve import MenuImproveJobInput
-from app.models.purchase import PurchaseJobInput
+from app.models.purchase_item import ItemPurchaseJobInput
 from app.models.recipe import NewMenuJobInput, RecipeJobInput
 from app.models.sales_analysis import SalesAnalysisJobInput
 
@@ -42,7 +42,7 @@ JOB_INPUTS: dict[JobType, type[BaseModel]] = {
     JobType.NEW_MENU_SUGGEST: NewMenuJobInput,
     JobType.MENU_IMPROVE_SUGGEST: MenuImproveJobInput,
     JobType.COUPON_SUGGEST: CouponJobInput,
-    JobType.PURCHASE_SUGGEST: PurchaseJobInput,
+    JobType.PURCHASE_SUGGEST: ItemPurchaseJobInput,
     JobType.OPERATIONS_ANALYSIS: OperationsAnalysisJobInput,
 }
 
@@ -126,6 +126,8 @@ class RecipeDraftHandler:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.FOCUS_OFF_TOPIC.value)
         if outcome == RecipeOutcome.FOCUS_UNKNOWN_ITEM:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.FOCUS_UNKNOWN_ITEM.value)
+        if outcome == RecipeOutcome.SELECTED_ITEM_UNAVAILABLE:
+            return JobResult(JobStatus.FAILED, error_code=JobErrorCode.SELECTED_ITEM_UNAVAILABLE.value)
         if outcome == RecipeOutcome.BASE_MENU_NOT_FOUND:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.BASE_MENU_NOT_FOUND.value)
         raise ValueError(f"레시피 그래프가 결과 없이 끝났습니다: {outcome!r}")
@@ -138,7 +140,12 @@ class NewMenuSuggestHandler(RecipeDraftHandler):
 
     def initial_state(self, start: JobStart) -> dict[str, Any]:
         job_input = NewMenuJobInput.model_validate(start.input)
-        return {"job_id": start.job_id, "workflow_key": start.workflow_key, "focus": job_input.focus}
+        return {
+            "job_id": start.job_id, "workflow_key": start.workflow_key, "focus": job_input.focus,
+            # 화면에서 고른 조건 (#481). 없으면 None 이고 그래프는 이전 방식으로 돈다
+            "direction": job_input.direction, "menu_group": job_input.menu_group,
+            "item_ids": job_input.item_ids, "keyword": job_input.keyword or None,
+        }
 
 
 class MenuImproveSuggestHandler:
@@ -199,10 +206,13 @@ class CouponSuggestHandler:
 
 
 class PurchaseSuggestHandler:
-    """발주 제안: 거래처 하나의 발주 계획 (#39). 입력은 빈 객체고, 거래처 · 품목은 그래프가 맥락에서 읽는다."""
+    """발주 제안: 품목 하나의 후보 목록 (#460). 품목 · 거래처는 그래프가 맥락에서 읽는다.
 
-    entry_node = purchase.ENTRY_NODE
-    graph_version = purchase.GRAPH_VERSION
+    입력이 빈 객체면 그 품목의 발주 제안, { suggestionId, baseVersion } 이면 단골 가게 "대안 탐색"이다.
+    """
+
+    entry_node = purchase_item.ENTRY_NODE
+    graph_version = purchase_item.GRAPH_VERSION
     trace_tag = "purchase-suggest"
 
     def __init__(self, spring: SpringClient, picker: purchase.CandidatePicker):
@@ -210,10 +220,14 @@ class PurchaseSuggestHandler:
         self._picker = picker
 
     def build_graph(self, checkpointer) -> CompiledStateGraph:
-        return purchase.build_purchase_graph(self._spring, self._picker, checkpointer=checkpointer)
+        return purchase_item.build_item_purchase_graph(self._spring, self._picker, checkpointer=checkpointer)
 
     def initial_state(self, start: JobStart) -> dict[str, Any]:
-        return {"job_id": start.job_id, "workflow_key": start.workflow_key}
+        alternatives_for = ItemPurchaseJobInput.model_validate(start.input).model_dump(mode="json")
+        return {
+            "job_id": start.job_id, "workflow_key": start.workflow_key,
+            "alternatives_for": alternatives_for or None,      # 빈 객체면 발주 제안, 두 칸이 있으면 "대안 탐색"
+        }
 
     def result(self, state: dict[str, Any]) -> JobResult:
         outcome = state.get("outcome")
@@ -221,13 +235,17 @@ class PurchaseSuggestHandler:
             return JobResult(JobStatus.SUCCEEDED, suggestion_id=state["suggestion_id"])
         if outcome == purchase.PurchaseOutcome.VALIDATION_FAILED:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.VALIDATION_FAILED.value)
-        # 조회 중단(로그인 필요 · 조회 오류) · 넣을 품목 없음은 전용 실패 코드가 없다. 어느 쪽인지와 그 이유는 이 로그에만 남는다 (코드만)
+        # 조회 중단(로그인 필요 · 조회 오류) · 넣을 후보 없음은 전용 실패 코드가 없다. 어느 쪽인지와 그 이유는 이 로그에만 남는다 (코드만)
         if outcome == purchase.PurchaseOutcome.LOOKUP_STOPPED:
             logger.warning("작업 %s: 상품 조회가 멈춰 발주 제안을 만들지 못함 (%s)", state["job_id"], state.get("stop_reason"))
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.GENERATION_FAILED.value)
         if outcome == purchase.PurchaseOutcome.NO_PLAN:
-            checks = [(c["itemId"], c["outcome"], c.get("rejectedCode")) for c in state.get("checks", [])]
-            logger.warning("작업 %s: 발주 계획에 넣을 품목이 없음 (품목 · 확인 결과 · 검증에서 떨어진 코드: %s)", state["job_id"], checks)
+            designated = (state.get("designated") or {}).get("outcome")
+            dropped = [candidate["code"] for candidate in state.get("dropped", [])]
+            logger.warning(
+                "작업 %s: 발주 제안에 넣을 후보가 없음 (지정 상품 확인 결과: %s, 검증에서 떨어진 후보의 코드: %s)",
+                state["job_id"], designated, dropped,
+            )
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.GENERATION_FAILED.value)
         raise ValueError(f"발주 제안 그래프가 결과 없이 끝났습니다: {outcome!r}")
 

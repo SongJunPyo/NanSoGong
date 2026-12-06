@@ -84,6 +84,8 @@ test('부족 기준 설정: 하루 예상 사용량까지 본문에 넣고, 빠�
   assert.equal(calls[0].options.method, 'PUT')
   assert.equal(calls[0].options.body, '{"mode":"AUTO","bufferDays":2,"manualReorderPoint":null,"expectedDailyUse":6000}')
   assert.equal(calls[1].options.body, '{"mode":"MANUAL","bufferDays":1,"manualReorderPoint":5000,"expectedDailyUse":null}')
+  await api.updateReorderSetting(11, 3, { mode: 'AUTO', bufferDays: 1, orderCycleDays: 2 })
+  assert.equal(calls[2].options.body, '{"mode":"AUTO","bufferDays":1,"manualReorderPoint":null,"expectedDailyUse":null,"orderCycleDays":2}')
 })
 
 test('키 없는 폐기 · 손실, 매장 없음은 요청하지 않고 서버 오류 문구는 그대로 넘긴다', async () => {

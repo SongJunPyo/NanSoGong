@@ -54,6 +54,10 @@ public class PurchaseSupplier {
     /** 주문부터 도착까지 기본 일수 (0 = 당일). 모르면 null: 0일로 보지 않는다 */
     private Integer leadTimeDays;
 
+    /** 제휴 쇼핑몰 키 (app.purchase.partner-malls 의 key, #463). 그 쇼핑몰 거래처면 값, 아니면 null. 매장 안에서 유일 (부분 UNIQUE 인덱스) */
+    @Column(length = 50)
+    private String mallKey;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -72,21 +76,40 @@ public class PurchaseSupplier {
         return supplier;
     }
 
-    /** 사장님이 거래처 관리에서 등록하는 거래처 (REGISTERED) */
+    /** 사장님이 거래처 관리에서 등록하는 거래처 (REGISTERED), 제휴 쇼핑몰이 아님 */
     public static PurchaseSupplier register(Long storeId, String name, PurchaseOrderChannel orderChannel, String contact,
                                             Integer leadTimeDays) {
+        return register(storeId, name, orderChannel, contact, leadTimeDays, null);
+    }
+
+    /** 사장님이 거래처 관리에서 등록하는 거래처 (REGISTERED). mallKey = 제휴 쇼핑몰 키 (아니면 null) */
+    public static PurchaseSupplier register(Long storeId, String name, PurchaseOrderChannel orderChannel, String contact,
+                                            Integer leadTimeDays, String mallKey) {
         PurchaseSupplier supplier = new PurchaseSupplier();
         supplier.storeId = storeId;
         supplier.source = PurchaseSupplierSource.REGISTERED;
-        supplier.update(name, orderChannel, contact, leadTimeDays);
+        supplier.update(name, orderChannel, contact, leadTimeDays, mallKey);
+        return supplier;
+    }
+
+    /**
+     * 등록 안 된 제휴 쇼핑몰의 발주 후보를 승인할 때 자동으로 만드는 거래처 (DISCOVERED, #463 · #457 결정 5).
+     * 쇼핑몰이라 주문 방식은 BROWSER, 배송 기간은 모름(null)
+     */
+    public static PurchaseSupplier discovered(Long storeId, String name, String mallKey) {
+        PurchaseSupplier supplier = new PurchaseSupplier();
+        supplier.storeId = storeId;
+        supplier.source = PurchaseSupplierSource.DISCOVERED;
+        supplier.update(name, PurchaseOrderChannel.BROWSER, null, null, mallKey);
         return supplier;
     }
 
     /** 거래처 정보 수정 (보낸 값으로 통째로 바꾼다). 출처(source)는 바꾸지 않는다 */
-    public void update(String name, PurchaseOrderChannel orderChannel, String contact, Integer leadTimeDays) {
+    public void update(String name, PurchaseOrderChannel orderChannel, String contact, Integer leadTimeDays, String mallKey) {
         this.name = name.strip();
         this.orderChannel = orderChannel;
         this.contact = contact;
         this.leadTimeDays = leadTimeDays;
+        this.mallKey = mallKey;
     }
 }

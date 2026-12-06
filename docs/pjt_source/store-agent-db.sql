@@ -246,9 +246,12 @@ CREATE TABLE supplier (
   lead_time_days  INTEGER,
   verify_status   VARCHAR(20) NOT NULL DEFAULT 'UNVERIFIED' CHECK (verify_status IN ('UNVERIFIED', 'VERIFIED', 'EXCLUDED')),
   verified_at     TIMESTAMPTZ,
+  mall_key        VARCHAR(50),
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE UNIQUE INDEX uq_supplier_store_mall_key ON supplier (store_id, mall_key) WHERE mall_key IS NOT NULL;
 
 COMMENT ON TABLE supplier IS '공급처';
 COMMENT ON COLUMN supplier.supplier_id IS '공급처 ID';
@@ -261,6 +264,7 @@ COMMENT ON COLUMN supplier.contact IS '연락처·사이트 URL';
 COMMENT ON COLUMN supplier.lead_time_days IS '주문부터 도착까지 기본 일수. 사장님 입력 또는 과거 발주의 주문~첫 정상 입고 간격으로 추정';
 COMMENT ON COLUMN supplier.verify_status IS 'UNVERIFIED 미검증 / VERIFIED 검증완료 / EXCLUDED 제외';
 COMMENT ON COLUMN supplier.verified_at IS '검증 시각';
+COMMENT ON COLUMN supplier.mall_key IS '제휴 쇼핑몰 키 (설정 app.purchase.partner-malls 의 key). 그 쇼핑몰 거래처면 값, 아니면 NULL. 매장 안에서 유일';
 COMMENT ON COLUMN supplier.created_at IS '생성 시각';
 COMMENT ON COLUMN supplier.updated_at IS '수정 시각 (앱에서 갱신)';
 
@@ -288,6 +292,7 @@ CREATE TABLE item (
   reorder_buffer_days  SMALLINT NOT NULL DEFAULT 1 CHECK (reorder_buffer_days BETWEEN 0 AND 7),
   manual_reorder_point DECIMAL(19,3) CHECK (manual_reorder_point >= 0),
   expected_daily_use   DECIMAL(19,3) CONSTRAINT ck_item_expected_daily_use CHECK (expected_daily_use > 0),
+  order_cycle_days     SMALLINT NOT NULL DEFAULT 7 CHECK (order_cycle_days BETWEEN 1 AND 7),
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT ck_item_reorder_manual CHECK ((reorder_mode = 'MANUAL') = (manual_reorder_point IS NOT NULL))
@@ -313,6 +318,7 @@ COMMENT ON COLUMN item.reorder_mode IS '부족 기준 모드 AUTO 자동 산정 
 COMMENT ON COLUMN item.reorder_buffer_days IS '자동 산정 보호 기간의 여유 일수 (주 거래처 배송 기간 + 이 값). 0 ~ 7, 기본 1';
 COMMENT ON COLUMN item.manual_reorder_point IS '사장님이 직접 정한 부족 기준 (관리 단위). MANUAL 일 때만 있다';
 COMMENT ON COLUMN item.expected_daily_use IS '사장님이 넣은 하루 예상 사용량 (관리 단위). 판매 기록 7일 미만 품목의 자동 부족 기준에 쓴다. NULL이면 모름';
+COMMENT ON COLUMN item.order_cycle_days IS '주문 주기 (일). 목표 확보 수량은 주 거래처 배송 기간 + 이 값 일 치. 1 ~ 7, 기본 7';
 COMMENT ON COLUMN item.created_at IS '생성 시각';
 COMMENT ON COLUMN item.updated_at IS '수정 시각 (앱에서 갱신)';
 

@@ -183,17 +183,19 @@ public class AgentSuggestionService {
         SuggestionStatus status = request.status() == null ? SuggestionStatus.PENDING : request.status();
         checkSaveStatus(job.getJobType(), status, request);
         if (job.getJobType() == AgentJobType.NEW_MENU_SUGGEST) {
-            // 새 재료 개수 · 매장 품목 사용 · 기존 메뉴 이름 중복 (#133). Python 이 먼저 고치고, 여기는 마지막 안전장치
-            recipeDraftService.checkNewMenuSuggestion(job.getRequestedByMemberId(), job.getStoreId(), request.payload());
+            // 새 재료 개수 · 매장 품목 사용 · 기존 메뉴 이름 중복 (#133) · 고른 재료 사용 (#480). Python 이 먼저 고치고, 여기는 마지막 안전장치
+            recipeDraftService.checkNewMenuSuggestion(job.getRequestedByMemberId(), job.getStoreId(), job.getRequestParams(), request.payload());
         }
         if (job.getJobType() == AgentJobType.MENU_IMPROVE_SUGGEST) {
             // 작업의 메뉴와 같은지 · 개선 방향 · 새 이름 중복 (#185). Python 이 먼저 고치고, 여기는 마지막 안전장치
             menuImproveCheckService.checkSuggestion(job.getStoreId(), AgentJobService.menuIdOf(job), request.payload());
         }
+        Map<String, Object> payload = request.payload();
         if (job.getJobType() == AgentJobType.PURCHASE_SUGGEST) {
-            // 발주 계획을 다시 검증하고 줄 금액 · 총액이 서버 계산과 같은지 (#305). 검증 실패 계획은 승인할 수 있는 제안이 되면 안 된다
+            // 발주 계획을 다시 검증하고 금액이 서버 계산과 같은지 (#305). 검증 실패 계획은 승인할 수 있는 제안이 되면 안 된다.
+            // 저장은 발주 쪽이 돌려준 payload 로 한다: 후보를 서버 계산 총액 순으로 놓고 후보 번호를 붙인 것 (#463)
             AgentJobService.PurchaseTarget target = AgentJobService.purchaseTargetOf(job);
-            purchasePlanService.getObject().checkSuggestion(job.getId(), job.getStoreId(), target.supplierId(), target.itemIds(), request.payload());
+            payload = purchasePlanService.getObject().checkSuggestion(job.getId(), job.getStoreId(), target.supplierId(), target.itemIds(), payload);
         }
 
         Long storeId = job.getStoreId();
@@ -219,7 +221,7 @@ public class AgentSuggestionService {
                 latest.map(s -> s.getVersion() + 1).orElse(1),
                 parentId,
                 expected, DEFAULT_PRIORITY, request.title(), request.summary(),
-                request.payload(), request.evidence(), request.generationContext(),
+                payload, request.evidence(), request.generationContext(),
                 LocalDate.now(KST), request.langsmithTraceId()));
         if (regeneration != null) {
             suggestion.markRegenerated(regeneration.request());
@@ -335,7 +337,7 @@ public class AgentSuggestionService {
 
     /**
      * 업무 키가 workflowKeyPrefix 로 시작하는 제안 가운데 가장 최근에 결정된(승인 · 반려) 번호. 없으면 빈 값.
-     * 발주 제안은 거래처마다 업무 키를 따로 세운다 (purchase:store:{매장}:supplier:{거래처}:, #305). 매장 권한은 부르는 쪽이 확인한다
+     * 발주 제안은 품목마다 업무 키를 따로 세운다 (purchase:store:{매장}:item:{품목}:, #305 · #463). 매장 권한은 부르는 쪽이 확인한다
      */
     @Transactional(readOnly = true)
     public Optional<Long> latestDecidedId(Long storeId, SuggestionType type, String workflowKeyPrefix) {

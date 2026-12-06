@@ -41,7 +41,9 @@ import java.util.UUID;
  *   🚨 한계: 거래처 서버 주소가 하나라 매장의 API 거래처는 모두 같은 목록을 본다 (거래처 ↔ 서버 연결 integration_id 미사용).
  *   API 거래처가 둘 이상이면 다른 거래처 상품이 섞일 수 있다. 발주 실행(P5)에서 주문 보내기와 함께 연동으로 잇는다
  * 응답 상태 → 결과: 200 성공 · 404 PRODUCT_NOT_FOUND · 401 NEEDS_AUTH · 그 밖 · 시간 초과 · 모양 오류 · 요청과 다른 productId 는 LOOKUP_ERROR (품절이 아니다).
- * 상품 하나 조회 결과는 Redis 에 작업별로 남겨 검증이 계획 줄 · 대안 사유와 대조한다 (검색 결과는 남기지 않는다: 계획은 상품 조회 값만 쓴다).
+ * 상품 하나 조회 결과는 Redis 에 작업 · 쇼핑몰별로 남겨 검증이 후보 · 대안 사유와 대조한다 (검색 결과는 남기지 않는다: 계획은 상품 조회 값만 쓴다).
+ * 제휴 쇼핑몰(#463)도 쇼핑몰(BROWSER)이라 같은 목업 쇼핑몰을 본다. 🚨 한계: 쇼핑몰마다 주소를 따로 두지 않아 모든 쇼핑몰이 같은 상품을 본다
+ * (데모 쇼핑몰에 조회 API 가 생기거나 실행기가 붙으면 쇼핑몰마다 나눈다). 조회 기록은 쇼핑몰 키로 나눠서 쇼핑몰끼리 섞이지 않는다.
  */
 @Slf4j
 @Service
@@ -69,14 +71,24 @@ public class PurchaseProductLookupService {
         this.jsonMapper = jsonMapper;
     }
 
-    /** 상품 하나 조회 · 검색. 조회 실패도 200 결과(FAILED · NEEDS_AUTH)로 준다. 요청 모양이 틀리면 400 */
-    public PurchaseLookupResponse lookup(Long jobId, Long storeId, PurchaseOrderChannel channel, PurchaseLookupRequest request) {
+    /** 조회 기록 · 대조에 쓰는 쇼핑몰 키: 등록한 거래처면 supplier:{번호}, 거래처로 등록하지 않은 제휴몰이면 mall:{키} */
+    public static String shopKey(Long supplierId, String mallKey) {
+        return supplierId != null ? "supplier:" + supplierId : "mall:" + mallKey;
+    }
+
+    /**
+     * 상품 하나 조회 · 검색. 조회 실패도 200 결과(FAILED · NEEDS_AUTH)로 준다. 요청 모양이 틀리면 400.
+     *
+     * @param shopKey 조회할 쇼핑몰 ({@link #shopKey}). 조회 기록을 이 키로 나눠 남긴다
+     * @param channel 그 쇼핑몰의 주문 방식 (BROWSER = 목업 쇼핑몰, API = 거래처 서버)
+     */
+    public PurchaseLookupResponse lookup(Long jobId, Long storeId, String shopKey, PurchaseOrderChannel channel, PurchaseLookupRequest request) {
         String commandId = UUID.randomUUID().toString();
         if (request.type() == PurchaseLookupType.LOOKUP_PRODUCT) {
             String productId = required(request.payload().productId(), "productId");
             Outcome outcome = channel == PurchaseOrderChannel.BROWSER ? shopProduct(productId) : supplierProduct(productId);
             PurchaseProductCheck check = new PurchaseProductCheck(outcome.status(), outcome.errorCode(), now(), (PurchaseLookupResponse.Product) outcome.data());
-            save(jobId, productId, check);
+            save(jobId, shopKey, productId, check);
             return new PurchaseLookupResponse(commandId, storeId, request.type(), check.status(), check.errorCode(), check.finishedAt(), check.product());
         }
         String keyword = required(request.payload().keyword(), "keyword");
@@ -84,9 +96,9 @@ public class PurchaseProductLookupService {
         return new PurchaseLookupResponse(commandId, storeId, request.type(), outcome.status(), outcome.errorCode(), now(), outcome.data());
     }
 
-    /** 이 작업에서 그 상품을 마지막으로 조회한 결과. 없으면 null */
-    public PurchaseProductCheck lastCheck(Long jobId, String productId) {
-        String value = redis.opsForValue().get(key(jobId, productId));
+    /** 이 작업에서 그 쇼핑몰의 그 상품을 마지막으로 조회한 결과. 없으면 null */
+    public PurchaseProductCheck lastCheck(Long jobId, String shopKey, String productId) {
+        String value = redis.opsForValue().get(key(jobId, shopKey, productId));
         return value == null ? null : jsonMapper.readValue(value, PurchaseProductCheck.class);
     }
 
@@ -277,12 +289,13 @@ public class PurchaseProductLookupService {
         }
     }
 
-    private void save(Long jobId, String productId, PurchaseProductCheck check) {
-        redis.opsForValue().set(key(jobId, productId), jsonMapper.writeValueAsString(check), CHECK_TTL);
+    private void save(Long jobId, String shopKey, String productId, PurchaseProductCheck check) {
+        redis.opsForValue().set(key(jobId, shopKey, productId), jsonMapper.writeValueAsString(check), CHECK_TTL);
     }
 
-    private static String key(Long jobId, String productId) {
-        return "purchase:lookup:" + jobId + ":" + productId;
+    /** purchase:lookup:{작업}:{쇼핑몰 키}:{상품 코드}. 상품 코드가 맨 끝이라 코드에 ':' 가 있어도 다른 쇼핑몰 키와 섞이지 않는다 */
+    private static String key(Long jobId, String shopKey, String productId) {
+        return "purchase:lookup:" + jobId + ":" + shopKey + ":" + productId;
     }
 
     private static OffsetDateTime now() {

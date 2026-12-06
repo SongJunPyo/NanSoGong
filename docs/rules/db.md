@@ -70,7 +70,7 @@ PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추�
 - `item.unit` 값은 `G` · `ML` · `EA` 3개뿐이다.
 - `item.pack_size` 는 구매 단위 1개가 관리 단위로 얼마인지를 담는다 (원두 1봉 = `1000` G).
 - 단가는 항상 **관리 단위 1당 가격**이다 (원두 1g당 25원). 단가 이력은 `item_cost`, 현재 단가 캐시는 `item.unit_cost` 에 둔다.
-- 부족 기준(발주 검토 기준) 칸 (#327): `item.reorder_point` 는 **최종 기준**이다. `reorder_mode`(`AUTO` · `MANUAL`, 기본 `AUTO`) · `reorder_buffer_days`(`SMALLINT` 0 ~ 7, 기본 1) · `manual_reorder_point`(`DECIMAL(19,3)`, `MANUAL` 일 때만 있음 — CHECK `ck_item_reorder_manual`). 자동값은 `policy_basis.autoReorderPoint` 에 둔다. `expected_daily_use`(`DECIMAL(19,3)`, 0 보다 큼 — CHECK `ck_item_expected_daily_use`, NULL 이면 모름)는 판매 기록 7일 미만 품목의 자동값에 쓰는 사장님 하루 예상 사용량이다. 계산 · 우선순위는 [domain.md 재고 계산](domain.md#재고-계산) 17 · 18. 메뉴 쪽 `menu.expected_daily_sales`(`INTEGER`, 0 보다 큼 — CHECK `ck_menu_expected_daily_sales`, NULL 이면 모름)는 예측 없는 신메뉴 몫을 채울 때 쓰는 하루 예상 판매량(개 · 잔)이다.
+- 부족 기준(발주 검토 기준) 칸 (#327): `item.reorder_point` 는 **최종 기준**이다. `reorder_mode`(`AUTO` · `MANUAL`, 기본 `AUTO`) · `reorder_buffer_days`(`SMALLINT` 0 ~ 7, 기본 1) · `manual_reorder_point`(`DECIMAL(19,3)`, `MANUAL` 일 때만 있음 — CHECK `ck_item_reorder_manual`). 자동값은 `policy_basis.autoReorderPoint` 에 둔다. `expected_daily_use`(`DECIMAL(19,3)`, 0 보다 큼 — CHECK `ck_item_expected_daily_use`, NULL 이면 모름)는 판매 기록 7일 미만 품목의 자동값에 쓰는 사장님 하루 예상 사용량이다. `order_cycle_days`(`SMALLINT` 1 ~ 7, 기본 7)는 주문 주기로, 목표 확보 수량(`target_qty`)을 (배송 기간 + 이 값)일 치로 잡는다. 계산 · 우선순위는 [domain.md 재고 계산](domain.md#재고-계산) 17 · 18. 메뉴 쪽 `menu.expected_daily_sales`(`INTEGER`, 0 보다 큼 — CHECK `ck_menu_expected_daily_sales`, NULL 이면 모름)는 예측 없는 신메뉴 몫을 채울 때 쓰는 하루 예상 판매량(개 · 잔)이다.
 - `integration` 칸
   - 계약 칸: `store_id`, `provider` (`TOSS_PLACE` · `OPEN_BANKING` · `SUPPLIER`), `status`, `external_store_id`, `auth_ref`, `last_synced_at`, `last_error`, `sync_state.order.completeThrough`
   - `sync_state`는 JSON 객체다. 판매 완료일은 `{"order":{"completeThrough":"YYYY-MM-DD"}}` 모양의 한국 날짜 문자열로 저장한다 (#296). 없으면 완료일 미확인이다. 기존의 다른 종류·키는 보존한다. 조회·기록 규칙은 [판매 수집 완료일](domain.md#판매-수집-완료일)에 있다. 기존 JSONB 칸을 매핑하므로 표 구조 변경은 없다.
@@ -129,6 +129,7 @@ POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통�
 |---|---|---|
 | `item.purchase_config` | JSONB | 기본 거래처 구매 설정: 기본 상품 코드 · URL, 옵션, 쇼핑몰 검색어, 관리 단위당 최대 가격, 허용 가격 상승률, 대체 허용 브랜드 · 규격 · 보관 방식. 키 · 검증은 [domain.md 거래처 · 품목 구매 설정](domain.md#거래처--품목-구매-설정) 7 |
 | `supplier.order_channel` | `API` · `BROWSER` · `MANUAL` (기본 `MANUAL`) | 거래처 주문 방식 |
+| `supplier.mall_key` | `VARCHAR(50)`, NULL 허용, 매장 안에서 유일 (부분 UNIQUE `uq_supplier_store_mall_key`) | 제휴 쇼핑몰 키 (설정 `app.purchase.partner-malls` 의 `key`). 그 쇼핑몰 거래처면 값. 등록 · 수정과 제휴몰 후보 승인 때 만드는 `DISCOVERED` 거래처가 채운다 ([domain.md 거래처 · 품목 구매 설정](domain.md#거래처--품목-구매-설정) 11) |
 | `purchase_order.order_method` | `BROWSER` 포함 | 주문 방식 |
 | `purchase_order.payment_status` | `PENDING` · `PAID` · `FAILED` · `UNKNOWN` · `NOT_REQUIRED` (기본 `PENDING`) | 주문 상태(`status`)와 별개인 결제 상태 |
 | `purchase_order.paid_amount` · `paid_at` | `DECIMAL(19,2)` · `TIMESTAMPTZ` | 결제 완료가 확인된 금액 · 시각 |
@@ -232,7 +233,7 @@ Python 작업 등록부와 LangGraph 체크포인트는 업무 표와 **스키�
 - 같은 `jobId` 는 한 번만 접수한다. 같은 내용으로 다시 오면 기존 작업을 돌려주고, 내용이 다르면 거절한다.
 - 선점은 `FOR UPDATE SKIP LOCKED` 로 한다. 처리 · 보고 · 끝내기는 그 워커가 기한(`lease_expires_at`) 안에 잡고 있을 때만 반영한다. 기한이 지나면 다른 워커가 회수해서 체크포인트에서 이어 간다. 시도 한도를 넘으면 `RETRY_EXHAUSTED` 로 끝낸다.
 - 보고는 편지함에 먼저 쓰고, 작업마다 `seq` 순서대로 보낸다. 전송에 실패하면 남겨 두었다가 다시 보낸다. 작업을 끝낼 때는 마지막 보고를 같은 트랜잭션에서 넣는다.
-- 기기 등록 · 명령 기록 표는 아직 설계 전이다. 칸 이름을 추측해서 만들지 않는다.
+- 실행기 명령 기록 표는 아직 설계 전이다 (#462). 칸 이름을 추측해서 만들지 않는다.
 
 ## 운영 비용 · 월별 확인
 
