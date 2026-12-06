@@ -7,17 +7,18 @@ import { Spinner } from '@/components/ui/loading'
 import SalesCashflowTransactions from '@/features/sales/components/SalesCashflowTransactions'
 import { cashflowConnectionNotice, cashflowDayKnown, cashflowDayLabel, cashflowMonthCells, shiftCashflowMonth } from '@/utils/cashflow'
 import { formatCalendarDate, formatCashflowAmount, formatCashflowSyncedAt, todayDateKey } from '@/utils/format'
+import { won } from '@/lib/format'
 import { financeCalendarDateLabel, financeCalendarEntry } from '../financeModel'
 import { useFinanceCalendar } from '../queries'
 import { financeOriginNotice } from '../financeOrigin'
 
 const ACTION = 'inline-flex min-h-11 cursor-pointer items-center justify-center gap-1 rounded-xl px-2 text-caption font-bold text-woori-deep transition-colors hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-woori-blue disabled:cursor-not-allowed disabled:opacity-40'
 
-// 칸에서는 만원 단위로 축약하고 원 단위 원본은 날짜 상세에서 표시한다.
-const calendarValue = (amount, outgoing = false) => {
+// 칸에서는 만원 미만을 버려 표시하고 원 단위 원본은 날짜 상세에서 표시한다.
+const calendarValue = (amount) => {
   if (!Number.isFinite(amount) || amount < 0) return '—'
-  const value = amount / 10000
-  return `${outgoing ? '−' : '+'}${value > 0 && value < 0.01 ? '<0.01' : value.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}`
+  const value = Math.trunc(amount / 10000)
+  return amount > 0 && value === 0 ? '<1만' : `${won(value)}만`
 }
 
 export default function FinanceCashflowCalendar({ today = todayDateKey(), plannedDays = [], planThrough, planPending = false, planError, onRetryPlan, onEditExpenses }) {
@@ -55,7 +56,6 @@ export default function FinanceCashflowCalendar({ today = todayDateKey(), planne
       </div>
     </div>
     <div id={contentId} hidden={!isExpanded} className={`${isExpanded ? 'flex' : 'hidden'} flex-col gap-2`}>
-      <p className="-mt-2 text-right text-[10px] text-ink-sub">단위: 만원</p>
       {query.isPending && <Spinner showLabel label="저장된 입출금을 조회 중이에요" />}
       {query.isError && <Card tone="warn"><InlineError>{query.error.message}</InlineError>{data && <P small>이전에 조회한 입출금 기록을 표시하고 있어요.</P>}<button type="button" disabled={query.isFetching} className={ACTION} onClick={() => query.refetch()}>입출금 다시 조회</button></Card>}
       {planPending && <p role="status" className="text-caption text-ink-sub">입금·지출 예정 내역을 불러오고 있어요.</p>}
@@ -73,7 +73,7 @@ export default function FinanceCashflowCalendar({ today = todayDateKey(), planne
               <span className="flex w-full min-w-0 flex-col gap-0.5 pt-1 text-[9px] font-semibold leading-snug tracking-tight min-[360px]:text-[10px] sm:text-caption">
                 {entry.kind === 'UNKNOWN' ? <span className="text-ink-mute">—</span> : <>
                   {entry.inAmount > 0 && <span className="num whitespace-nowrap text-woori-deep">{calendarValue(entry.inAmount)}</span>}
-                  {entry.outAmount > 0 && <span className="num whitespace-nowrap text-danger">{calendarValue(entry.outAmount, true)}</span>}
+                  {entry.outAmount > 0 && <span className="num whitespace-nowrap text-danger">{calendarValue(entry.outAmount)}</span>}
                   {entry.kind === 'RECORD' && entry.inAmount === 0 && entry.outAmount === 0 && <span className="text-ink-sub">0</span>}
                   {entry.kind === 'PLAN' && entry.incomplete && <span aria-label="예상 입금 미확인" title="예상 입금 미확인" className="text-ink-mute">—</span>}
                 </>}
