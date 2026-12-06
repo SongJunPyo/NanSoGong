@@ -1,6 +1,6 @@
 """실행기 브라우저 행동: 열기 · 누르기 · 입력과 화면 규칙 적용 (#462, contracts/browser-tools/README.md).
 
-실제 Chromium 을 띄워 가짜 쇼핑몰 서버(tests/fake_mall_site.py)를 연다. 화면 문구는 데모 쇼핑몰과 같게 했다.
+실제 Chromium 을 띄워 가짜 쇼핑몰(tests/fake_mall_site.py 의 shop_pages)을 연다.
 Playwright 나 Chromium 이 없으면 건너뛴다 (CI 에는 Chromium 이 없다 → 내 PC 에서만 돈다).
 """
 
@@ -13,49 +13,7 @@ pytest.importorskip("playwright")
 
 from app.models.browser import BrowserErrorCode  # noqa: E402
 from executor.actions import ActionError, BrowserActions, LoggedOutError, Outcome, role_and_name  # noqa: E402
-from tests.fake_mall_site import GOOD_TOKEN, LOGIN_PAGE, FakeSite, open_session, run  # noqa: E402
-
-HEADER = """<header>
-<a href="/main" aria-label="새벽곳간 홈">홈</a>
-<input id="q" aria-label="검색어를 입력해주세요">
-<button onclick="location.href = '/search?sword=' + encodeURIComponent(document.getElementById('q').value)">검색</button>
-<a href="/mypage/order">한빛카페님</a>
-<a href="/cart" aria-label="장바구니, 상품 1개">장바구니</a>
-</header>"""
-
-
-def page(title: str, body: str) -> str:
-    return f"<!doctype html><title>{title}</title>{HEADER}<main>{body}</main>"
-
-
-def pages(other_url: str) -> dict[str, str]:
-    return {
-        "/connect/session": LOGIN_PAGE,
-        "/main": page("새벽곳간", f'<h1>오늘의 추천</h1><a href="/goods/5100201">하우스 블렌드 원두 1kg</a>'
-                                 f'<a href="{other_url}/evil">제휴 사이트</a>'),
-        "/search": page("검색", '<h1>검색 결과</h1><a href="/goods/5100201">하우스 블렌드 원두 1kg</a>'
-                               '<button aria-label="하우스 블렌드 원두 1kg 장바구니 담기" '
-                               "onclick=\"fetch('/api/cart', {method: 'POST'})\">담기</button>"),
-        "/goods/5100201": page("하우스 블렌드 원두 1kg", """<h1>하우스 블렌드 원두 1kg</h1>
-<label for="deal">상품선택</label>
-<select id="deal" onchange="document.getElementById('picked').textContent = this.selectedOptions[0].label; this.value = ''">
-  <option value="">상품을 선택해주세요</option><option value="51002011">홀빈 (22,000원)</option>
-  <option value="51002012">에스프레소용 분쇄 (22,000원)</option></select>
-<p id="picked"></p>
-<button aria-label="수량올리기" onclick="const q = document.getElementById('qty'); q.textContent = Number(q.textContent) + 1">+</button>
-<span id="qty">1</span>
-<button onclick="fetch('/api/cart', {method: 'POST'}).then(() => { document.getElementById('note').textContent = '장바구니에 상품을 담았습니다.'; })">장바구니 담기</button>
-<p id="note" role="alert"></p>"""),
-        "/goods/5100999": page("품절 상품", "<h1>락토프리 우유 930mL</h1><button disabled>품절된 상품이에요</button>"),
-        "/cart": page("장바구니", """<h1>장바구니</h1><p>하우스 블렌드 원두 1kg · 홀빈</p>
-<button onclick="fetch('/api/slow').then(() => history.pushState(null, '', '/mypage/address'))">배송지 변경</button>
-<button onclick="location.href = '/member/login?internalUrl=%2Fcart'">로그인</button>
-<button onclick="fetch('/api/checkout', {method: 'POST'}).then(() => { location.href = '/order/checkout/CK8F21AB'; })">22,000원 주문하기</button>"""),
-        "/order/checkout/CK8F21AB": page("주문서", "<h1>주문서</h1><p>받는 분 한빛카페</p>"),
-        "/mypage/order": page("주문 내역", "<h1>주문 내역</h1>"),
-        "/member/login": page("로그인", "<h1>로그인</h1>"),
-    }
-
+from tests.fake_mall_site import GOOD_TOKEN, FakeSite, open_session, run, shop_pages  # noqa: E402
 
 @pytest.fixture
 def other_site():
@@ -66,7 +24,7 @@ def other_site():
 
 @pytest.fixture
 def mall(other_site):
-    site = FakeSite(pages(other_site.url), delays={"/api/slow": 0.4})
+    site = FakeSite(shop_pages(other_site.url), delays={"/api/slow": 0.4})
     yield site
     site.close()
 
