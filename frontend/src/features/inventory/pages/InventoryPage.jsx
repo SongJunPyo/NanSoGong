@@ -64,6 +64,9 @@ const targetDaysText = (row) => {
 }
 
 /** 웹 표 ⓘ 에 근거와 함께 보여 줄 줄 — 표에서 뺀 이유 · 목표 · 재고 계산 시각 */
+/** 검토 기준 값이 있는 줄만 ⓘ 를 단다 (없으면 ⓘ 내용이 옆의 이유 글자와 같다) */
+const hasReorderPoint = (row) => row.reorderPoint !== null && row.reorderPoint !== undefined
+
 const tipExtra = (row) => [
   { label: '이유', value: reasonText(row) },
   { label: '목표', value: row.targetQty !== null && row.targetQty !== undefined ? `${rowThresholdText(row.targetQty, row)}${targetDaysText(row)}` : '' },
@@ -388,10 +391,12 @@ function ItemCard({ row, onDeactivate, onOrder, inactive }) {
           <div className={`flex items-center gap-1 text-[13px] ${SUB}`}>
             <span className="min-w-0">{reason || `검토 기준 ${rowThresholdText(row.reorderPoint, row)}`}</span>
             <ManualMark row={row} />
-            {/* 카드 전체가 링크라 그 위로 올려야 ⓘ 를 누를 수 있다 */}
-            <span className="relative z-10">
-              <ReorderBasisTip row={row} />
-            </span>
+            {/* 카드 전체가 링크라 그 위로 올려야 ⓘ 를 누를 수 있다. 검토 기준이 없으면 이유가 이미 글자로 보여 ⓘ 를 두지 않는다 */}
+            {hasReorderPoint(row) && (
+              <span className="relative z-10">
+                <ReorderBasisTip row={row} />
+              </span>
+            )}
           </div>
           <p className={`text-[12px] ${SUB}`}>{baseText(row)}</p>
         </div>
@@ -557,7 +562,7 @@ function InventoryTable({ groups, closed, onToggle, onDeactivate, onOrder, inact
                             <p className={`min-w-0 flex-1 truncate text-label ${SUB}`}>{reasonText(row) || '—'}</p>
                           )}
                           <ManualMark row={row} />
-                          <ReorderBasisTip row={row} extra={tipExtra(row)} />
+                          {hasReorderPoint(row) && <ReorderBasisTip row={row} extra={tipExtra(row)} />}
                         </div>
                       </td>
                       <td className="py-3 pr-2 text-right">
