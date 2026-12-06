@@ -223,7 +223,7 @@ export function useNewMenuSuggest() {
   const client = useQueryClient()
   const [jobId, setJobId] = useState(null)
   const start = useMutation({
-    mutationFn: (focus) => menuApi.startNewMenuSuggestion(scope.storeId, focus),
+    mutationFn: (request) => menuApi.startNewMenuSuggestion(scope.storeId, request),
     onSuccess: (job) => setJobId(job.jobId),
   })
   const job = useQuery({
@@ -244,7 +244,7 @@ export function useNewMenuSuggest() {
     status, job: job.data, error: start.error ?? job.error,
     suggestionId: job.data?.status === 'SUCCEEDED' ? job.data.suggestionId : null,
     running: start.isPending || (Boolean(jobId) && !job.isError && !FINISHED.includes(job.data?.status ?? 'PENDING')),
-    start: (focus) => { setJobId(null); start.mutate(focus) },
+    start: (request) => { setJobId(null); start.mutate(request) },
     reset: () => { setJobId(null); start.reset() },
   }
 }
