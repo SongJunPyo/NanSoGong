@@ -32,14 +32,11 @@ import WeeklyCheckPushPage from '@/features/inventory/pages/WeeklyCheckPushPage'
 import AdjustPage from '@/features/inventory/pages/AdjustPage'
 import DiscardPage from '@/features/inventory/pages/DiscardPage'
 import OrderRecommendationPage from '@/features/purchase/pages/OrderRecommendationPage'
-import PriceComparePage from '@/features/purchase/pages/PriceComparePage'
 import SuggestionDetailPage from '@/features/purchase/pages/SuggestionDetailPage'
 import SuggestionJobPage from '@/features/purchase/pages/SuggestionJobPage'
 import OrderQueuePage from '@/features/purchase/pages/OrderQueuePage'
 import CheckoutPage from '@/features/purchase/pages/CheckoutPage'
 import CheckoutReturnPage from '@/features/purchase/pages/CheckoutReturnPage'
-import AgentOrderPage from '@/features/purchase/pages/AgentOrderPage'
-import OrderEditPage from '@/features/purchase/pages/OrderEditPage'
 import OrderListPage from '@/features/purchase/pages/OrderListPage'
 import OrderStatusPage from '@/features/purchase/pages/OrderStatusPage'
 import DirectOrderPage from '@/features/purchase/pages/DirectOrderPage'
@@ -117,9 +114,6 @@ export const ROUTES = [
   ['24-3 쇼핑몰별 주문 대기', '/orders/queue', OrderQueuePage, 'UF-13'],
   ['24-4 결제만 남았어요 (시연용)', '/orders/checkout', CheckoutPage, 'UF-13'],
   ['24-5 결제 돌아오기 (시연용)', '/orders/checkout/return', CheckoutReturnPage, 'UF-13'],
-  ['24-6 가격 비교 (이전 목업)', '/orders/recommendation/compare', PriceComparePage, 'UF-12'],
-  ['24-7 AI 대신 주문', '/orders/agent', AgentOrderPage, 'UF-13'],
-  ['25 발주 조건 수정', '/orders/recommendation/edit', OrderEditPage, 'UF-12'],
   ['26-0 발주 현황', '/orders', OrderListPage, 'UF-13'],
   ['26 발주 상태', '/orders/:id', OrderStatusPage, 'UF-13'],
   ['26-1 직접 주문 등록', '/orders/:id/direct', DirectOrderPage, 'UF-13'],
