@@ -15,5 +15,9 @@
       "insetsHandling": "disable",
       "style": "LIGHT"
     }
+  },
+  "ios": {
+    "contentInset": "always",
+    "backgroundColor": "#ffffff"
   }
 }

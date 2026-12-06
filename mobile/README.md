@@ -1,14 +1,15 @@
-# 난소공 Android 앱
+# 난소공 앱 (Android · iOS)
 
-사장님 화면(`frontend/` PWA)을 Android 앱으로 감싼 것입니다 ([Capacitor](https://capacitorjs.com) 8).
+사장님 화면(`frontend/` PWA)을 Android · iOS 앱으로 감싼 것입니다 ([Capacitor](https://capacitorjs.com) 8).
 화면 코드는 앱에 넣지 않고, 앱이 `https://nansogong.today` 를 엽니다. 화면을 배포하면 앱도 바로 바뀝니다 (APK 를 다시 만들 필요 없음).
 
 | 파일 | 하는 일 |
 |---|---|
-| `capacitor.config.json` | 앱 ID `today.nansogong.app` · 이름 · 여는 주소(`server.url`) |
+| `capacitor.config.json` | 앱 ID `today.nansogong.app` · 이름 · 여는 주소(`server.url`). iOS 는 `ios.contentInset: always` 로 화면을 안전 영역 안쪽에 둔다 |
 | `www/offline.html` | 서버에 닿지 못할 때 보이는 화면 (다시 시도 버튼) |
 | `android/app/src/main/java/.../MainActivity.java` | 화면을 상태바 · 내비게이션 바 · 키보드 안쪽에 둔다 (화면은 `env(safe-area-inset-*)` 만 씀) |
-| `android/app/src/main/res/` | 아이콘 · 스플래시 (화면 로고와 같은 커피잔 벡터) |
+| `android/app/src/main/res/` | Android 아이콘 · 스플래시 (화면 로고와 같은 커피잔 벡터) |
+| `ios/App/App/Assets.xcassets/` | iOS 아이콘(1024px) · 스플래시 PNG (화면 로고와 같은 모양) |
 
 ## 준비 (처음 한 번)
 
@@ -19,7 +20,7 @@
 ```bash
 cd mobile
 npm ci
-npx cap sync android     # capacitor.config.json · www/ 를 android/ 에 반영
+npx cap sync             # capacitor.config.json · www/ 를 android/ · ios/ 에 반영
 ```
 
 ## APK 만들기
@@ -47,7 +48,18 @@ keyPassword=...
 - 휴대폰으로 `app-release.apk` 를 받아 열면 "출처를 알 수 없는 앱" 허용을 묻습니다. 허용하고 설치합니다
 - PC 에 USB 로 연결했다면: `adb install -r app-release.apk`
 
+## iOS (Mac 필요)
+
+iOS 앱은 Mac 의 Xcode 로만 빌드 · 설치할 수 있다. Windows 에서는 `ios/` 프로젝트를 고치고 `npx cap sync` 까지만 된다.
+
+1. Mac 에 Xcode · Node 22 설치 → 저장소를 받고 `cd mobile && npm ci && npx cap sync ios`
+2. `npx cap open ios` → Xcode 에서 `App` 대상 > **Signing & Capabilities** > Team 에 Apple ID 선택
+   - 무료 Apple ID: 아이폰을 Mac 에 USB 로 연결해 바로 설치. **7일 뒤 앱이 열리지 않으면** 다시 설치한다. 아이폰 **설정 > 개인정보 보호 및 보안 > 개발자 모드** 를 켜고, **설정 > 일반 > VPN 및 기기 관리** 에서 개발자를 신뢰한다
+   - Bundle ID `today.nansogong.app` 이 이미 쓰인다고 나오면 Xcode 에서만 다른 이름(예: `today.nansogong.app.<이름>`)으로 바꿔 설치한다 (커밋하지 않는다)
+   - 여러 사람에게 배포하려면 Apple Developer Program(유료) + TestFlight
+3. 위쪽 기기 선택에서 연결한 아이폰을 고르고 ▶ 실행
+
 ## 서버 주소를 바꿀 때
 
-`capacitor.config.json` 의 `server.url` 과 `www/` 두 파일의 주소를 함께 바꾸고 `npx cap sync android` → APK 를 다시 만듭니다.
+`capacitor.config.json` 의 `server.url` 과 `www/` 두 파일의 주소를 함께 바꾸고 `npx cap sync` → APK · iOS 앱을 다시 만듭니다.
 http 주소(예: dev 고정 IP)는 Android 가 막으므로 쓰지 않습니다.
