@@ -103,12 +103,25 @@ export const useMall = create(
       login(loginId, password) {
         const m = get().members[loginId];
         if (!m || m.password !== password) return { ok: false, message: '아이디 또는 비밀번호를 확인해주세요.' };
-        // 비로그인 장바구니를 계정 장바구니에 합친다 (최대 수량에서 자르고, 기존 줄은 새 객체로)
+        get().startSession(loginId);
+        return { ok: true };
+      },
+      // 난소공 연결 토큰으로 로그인 (#465, /connect/session). 토큰은 서버가 확인했다. 이 브라우저에 없는 회원이면 실패
+      loginAs(loginId) {
+        if (!get().members[loginId]) return { ok: false };
+        get().startSession(loginId);
+        return { ok: true };
+      },
+      // 비로그인 장바구니를 계정 장바구니에 합친다 (최대 수량에서 자르고, 기존 줄은 새 객체로)
+      startSession(loginId) {
         const carts = { ...get().carts };
         carts[loginId] = mergeLines(carts[loginId] ?? [], carts[GUEST] ?? [], maxOf);
         delete carts[GUEST];
         set({ session: loginId, carts });
-        return { ok: true };
+      },
+      // 연결 때 등록한 결제 후 돌아갈 주소 (#457 결정 11). 결제 완료 화면이 이 주소와 맞을 때만 돌려보낸다
+      rememberConnection(loginId, returnUrl) {
+        set((s) => ({ connections: { ...s.connections, [loginId]: { returnUrl } } }));
       },
       logout() {
         set({ session: null });
