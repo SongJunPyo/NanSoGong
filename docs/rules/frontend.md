@@ -71,7 +71,7 @@ frontend/src/
 - 경로·안내는 `components/assistant/assistantModel.js`에서 관리한다. 발주 `/orders#order-recommendation`, 메뉴 `/menu/recommendations#ai-menu-recommendations`, 매출 `/finance#ai-sales-analysis`, 운영 `/#ai-operations`, 쿠폰 `/benefits#ai-benefit-recommendations`로 즉시 이동한다. 목적지 영역에 스크롤·초점을 이동하며 추천 생성·분석·승인·외부 호출은 실행하지 않는다. 매출 AI 영역은 매출 요약의 로딩·실패와 별도로 유지해 목적지 초점과 분석 결과 조회를 보존한다.
 - 매출 기능명은 `AI 매출 진단`으로 통일한다. 도우미로 이동하면 목적지의 실제 실행 버튼(`assistant-action`)을 초점·색상 테두리로 6초간 강조한다. 쿠폰·금융 탭에서 마스코트를 직접 눌러 안내를 열어도 각각 `AI 쿠폰 추천`·`AI 매출 진단` 버튼을 같은 방식으로 강조한다. 클릭·화면 이탈 때 강조를 해제하며 자동 실행하지 않는다. 버튼이 없거나 비활성이면 해당 영역만 즉시 안내하며 버튼 활성화 뒤 다시 이동하지 않는다. 직접 클릭 강조 여부는 `assistantModel.js`의 `highlightOnOpen`으로 관리한다. OS의 동작 줄이기 설정(`prefers-reduced-motion`)에서는 애니메이션 없이 테두리만 표시한다.
 - 도우미 선택은 `guidedTarget`을 라우터 이동 상태로 전달한다. 메모리의 대기 선택과 실제 목적지가 맞을 때만 한 번 자동 안내하며 뒤로가기·새로고침의 오래된 이동 상태는 재사용하지 않는다. `activeGuidedFeature`와 `isBubbleOpen`은 별도 임시 상태다. 회원·세션·매장이 바뀌면 초기화한다.
-- 설정의 `AI 기능 도우미`는 기본 ON이며 `isAssistantEnabled`만 이 기기의 `nansogong-ai-assistant` 로컬 저장소에 보관한다. OFF는 마스코트·말풍선만 숨긴다. 기존 AI 화면·알림 수신·자동 분석 설정은 바꾸지 않는다. 로그인 전·잠금·초기 설정 화면에는 도우미를 표시하지 않는다.
+- 설정의 `AI 기능 도우미`는 기본 ON이며 `isAssistantEnabled`만 이 기기의 `nansogong-ai-assistant` 로컬 저장소에 보관한다. OFF는 마스코트·말풍선만 숨긴다. 기존 AI 화면·알림 수신·자동 분석 설정은 바꾸지 않는다. 로그인 전·잠금·초기 설정 화면과 `/settings` 및 그 하위 화면에는 도우미를 표시하지 않는다. 설정 화면에서의 숨김은 기기 표시 설정을 변경하지 않으며 다른 화면으로 나가면 기존 ON·OFF 설정에 따라 표시한다.
 - 안내는 탐색 문구다. 결과 유무를 확인하지 않고 AI가 계산·추천을 완료했다고 표시하지 않는다. 메뉴 추천의 날씨 사용·홈 AI 분석 준비 여부 등은 현재 도메인 계약을 따른다.
 
 ## 회원가입의 사업자 진위확인
