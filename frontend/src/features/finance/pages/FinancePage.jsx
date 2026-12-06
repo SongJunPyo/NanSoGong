@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { ChevronRight, Info } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Sheet } from '@/components/ui/sheet'
@@ -24,15 +24,16 @@ const VALUE = 'num break-words text-[clamp(16px,4.3vw,22px)] font-bold leading-t
 
 export default function FinancePage() {
   const [params] = useSearchParams()
-  const Content = params.get('view') === 'records' ? FinanceContent : FinanceDemoContent
+  const calendarOnly = useLocation().pathname === '/finance/funds/calendar'
+  const Content = !calendarOnly && params.get('view') === 'records' ? FinanceContent : FinanceDemoContent
   const memberId = useAuthStore((state) => state.user?.memberId)
   const epoch = useAuthStore((state) => state.sessionEpoch)
   const storeId = useStoreSelection((state) => state.storeId)
   const [today, setToday] = useState(todayDateKey)
   useEffect(() => { const timer = setInterval(() => setToday(todayDateKey()), 30000); return () => clearInterval(timer) }, [])
-  return <Screen title="금융" back={false} tab wide compact>
-    <FinanceTabs />
-    {memberId && storeId ? <Content key={`${memberId}:${epoch}:${storeId}:${today}:${params.get('view')}`} today={today} /> : <div className="rounded-card bg-surface-muted p-5"><p>자금 화면을 볼 매장을 먼저 선택해 주세요.</p><Link to="/" className={FINANCE_ACTION}>홈에서 매장 선택</Link></div>}
+  return <Screen title={calendarOnly ? '자금 흐름 캘린더' : '금융'} back={calendarOnly} backTo="/finance/funds" tab wide compact>
+    {!calendarOnly && <FinanceTabs />}
+    {memberId && storeId ? <Content key={`${memberId}:${epoch}:${storeId}:${today}:${params.get('view')}`} today={today} calendarOnly={calendarOnly} /> : <div className="rounded-card bg-surface-muted p-5"><p>자금 화면을 볼 매장을 먼저 선택해 주세요.</p><Link to="/" className={FINANCE_ACTION}>홈에서 매장 선택</Link></div>}
   </Screen>
 }
 
