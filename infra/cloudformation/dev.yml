@@ -13,7 +13,11 @@ AWSTemplateFormatVersion: '2010-09-09'
 #     git clone -b dev https://github.com/SongJunPyo/NanSoGong.git /opt/nansogong
 #     /opt/nansogong/infra/dev/update.sh
 #   이후에는 dev 에 머지할 때마다 GitHub Actions 가 update.sh 를 원격 실행한다
-Description: nansogong dev (single EC2 running docker compose)
+#
+#   브라우저 실행기: 작은 EC2 1대를 따로 둔다 (prod 와 같은 분리 · 권한 구조를 dev 에서 미리 확인)
+#     dev 서버와만 주고받고, 밖으로는 HTTPS 443 만. 쿠키 암호화 열쇠는 SSM 파라미터 /nansogong/dev/executor/cookie-key
+#     🚨 실행기를 처음 배포하기 전에 파라미터를 직접 만든다 (infra/README.md "실행기 쿠키 열쇠 만들기")
+Description: nansogong dev (single EC2 running docker compose, browser executor EC2)
 
 # 콘솔에서 스택을 만들 때 입력 칸을 묶어서 보여 준다 (동작에는 영향 없음)
 Metadata:
@@ -25,6 +29,8 @@ Metadata:
         Parameters: [AllowedCidr, InstanceType]
       - Label: { default: '3. Log search (OpenSearch)' }
         Parameters: [EnableOpenSearch, OpenSearchEngineVersion]
+      - Label: { default: '4. Browser executor (always created)' }
+        Parameters: [ExecutorInstanceType]
 
 Parameters:
   VpcId:
@@ -49,6 +55,10 @@ Parameters:
     Type: String
     Default: OpenSearch_2.19
     Description: 콘솔 OpenSearch Service > 도메인 생성 화면의 엔진 버전 목록에 있는 값 (만들지 말고 확인만)
+  ExecutorInstanceType:
+    Type: String
+    Default: t4g.small       # arm64 2GB. dev 는 Chromium 하나만 띄운다 (하루 약 $0.4)
+    Description: 브라우저 실행기 EC2 (Playwright · Chromium). 항상 1대를 만든다
 
 Conditions:
   HasOpenSearch: !Equals [!Ref EnableOpenSearch, 'true']
@@ -163,6 +173,114 @@ Resources:
       InstanceId: !Ref DevInstance
       Tags:
         - { Key: Name, Value: nansogong-dev }
+
+  # ── 브라우저 실행기: EC2 1대 (항상) ─────────────────────
+  #   들어옴  dev 서버(DevSecurityGroup) → 10000 (명령 · 화면). 밖에서는 못 들어온다
+  #   나감    dev 서버 80 (결과 전송. dev 는 Spring 8080 을 밖에 열지 않아서 nginx /api/ 프록시로 보낸다)
+  #           + HTTPS 443 (목업 사이트 · ECR · SSM · CloudWatch)
+  #   🚨 10000 은 가정이다: 명령 전달 방식은 미정 (docs/rules/architecture.md 미정 사항)
+  #   쿠키 열쇠 전달은 prod 와 같다: 호스트가 파라미터를 읽어 파일(600)로 두고 컨테이너에 읽기 전용으로 연결 (IMDS hop limit 1)
+  #   🚨 실행기 코드 · 배포 스크립트는 아직 없다. 지금은 빈 서버만 만든다 (배포는 dev 서버처럼 SSM Run Command 로 할 예정)
+  DevExecutorSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: nansogong dev browser executor - 10000 from dev server only, out to dev server 80 and HTTPS 443 only
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 10000, ToPort: 10000, SourceSecurityGroupId: !Ref DevSecurityGroup, Description: commands and screen from Spring }
+      SecurityGroupEgress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, DestinationSecurityGroupId: !Ref DevSecurityGroup, Description: results to Spring via nginx }
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: 'HTTPS (mock site, ECR, SSM, CloudWatch)' }
+      Tags:
+        - { Key: Name, Value: nansogong-dev-executor }
+
+  # 실행기가 dev 서버 80 으로 결과를 보낼 수 있게 (사설 IP 로 들어온다. 팀 IP 규칙과 별개)
+  DevFromExecutorIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !GetAtt DevSecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 80
+      ToPort: 80
+      SourceSecurityGroupId: !GetAtt DevExecutorSecurityGroup.GroupId
+      Description: results from browser executor
+
+  # Secrets Manager 권한은 없다 (dev 비밀을 읽지 못한다)
+  DevExecutorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore          # 접속 · 원격 실행(SSM)
+        - arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly    # ECR 에서 실행기 이미지 받기
+      Policies:
+        - PolicyName: nansogong-dev-executor
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadCookieKeyParameterOnly          # 기본 키(aws/ssm)로 암호화 → 따로 kms 권한이 필요 없다
+                Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/nansogong/dev/executor/cookie-key'
+              - Sid: ShipContainerLogs
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub '${DevExecutorLogGroup.Arn}:*'
+
+  DevExecutorInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref DevExecutorRole]
+
+  DevExecutorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /nansogong/dev/executor
+      RetentionInDays: 7
+
+  DevExecutorInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: '{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64}}'
+      InstanceType: !Ref ExecutorInstanceType
+      IamInstanceProfile: !Ref DevExecutorInstanceProfile
+      NetworkInterfaces:                     # NAT 가 없어서 공인 IP 로 밖에 나간다 (들어오는 연결은 보안 그룹이 막는다)
+        - DeviceIndex: '0'
+          SubnetId: !Ref SubnetId
+          GroupSet: [!Ref DevExecutorSecurityGroup]
+          AssociatePublicIpAddress: true
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1           # 호스트만 IAM 역할을 읽는다. 컨테이너(브라우저)는 못 읽는다
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: 20, VolumeType: gp3, Encrypted: true }
+      Tags:
+        - { Key: Name, Value: nansogong-dev-executor }
+        - { Key: Environment, Value: dev }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euo pipefail
+          dnf install -y docker jq
+          systemctl enable --now docker
+
+          # 인프라가 정한 값. 쿠키 열쇠 원문은 여기에 쓰지 않는다 (시작 스크립트가 파라미터를 읽는다)
+          mkdir -p /etc/nansogong/executor
+          chmod 700 /etc/nansogong/executor
+          cat > /etc/nansogong/infra.env <<EOF
+          APP_ENV=dev
+          AWS_REGION=${AWS::Region}
+          LOG_GROUP=${DevExecutorLogGroup}
+          EXECUTOR_PORT=10000
+          COOKIE_KEY_PARAMETER=/nansogong/dev/executor/cookie-key
+          EOF
+          chmod 600 /etc/nansogong/infra.env
 
   # GitHub Actions 의 dev 배포 역할: Environment dev 의 잡만, 이 EC2 에 update.sh 명령 보내기만 (infra/dev/run-remote.sh)
   DeployRole:
@@ -347,6 +465,12 @@ Outputs:
     Value: !Sub 'http://${DevEip}:3000'
   LogGroup:
     Value: !Ref DevLogGroup
+  ExecutorInstanceId:
+    Description: 실행기 EC2 (접속 aws ssm start-session --target <이 값>)
+    Value: !Ref DevExecutorInstance
+  ExecutorPrivateIp:
+    Description: Spring 이 명령을 보낼 실행기 주소 (포트 10000)
+    Value: !GetAtt DevExecutorInstance.PrivateIp
   OpenSearchDashboardsUrl:
     Condition: HasOpenSearch
     Description: 로그 검색 화면 (admin / OPENSEARCH_MASTER_PASSWORD)
