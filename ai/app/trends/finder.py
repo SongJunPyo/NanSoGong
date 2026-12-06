@@ -14,13 +14,14 @@
 import json
 import logging
 import re
+from collections import Counter
 from datetime import date, timedelta
 from typing import Any
 
 import anthropic
 from pydantic import ValidationError
 
-from app.models.trend import TrendDraft, TrendKeyword, TrendKeywords
+from app.models.trend import TrendDraft, TrendKeyword, TrendKeywords, TrendSource
 from app.prompts import render
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,7 @@ TOOLS = [{
 }]
 
 _JSON_BLOCK = re.compile(r"```(?:json)?\s*(\{.*\})\s*```", re.S)
+_WRITTEN_DAY = re.compile(r"(\d{4})\s*(?:[-./]|년)\s*(\d{1,2})\s*(?:[-./]|월)\s*(\d{1,2})(?!\d)")
 
 
 class TrendKeywordsError(Exception):
@@ -58,16 +60,19 @@ def build_prompt(base_date: date) -> str:
     )
 
 
-def in_period(written: str | None, since: date, until: date) -> bool:
-    """AI 가 적은 글 날짜가 기간 안인지. 날짜가 없거나 읽을 수 없으면 기간 밖이라고 볼 근거가 없어 남긴다.
+def written_day(written: str | None) -> date | None:
+    """AI 가 적은 글 날짜를 읽는다. 읽을 수 없으면 None (그 출처는 근거에서 뺀다).
 
-    AI 가 프롬프트의 기간 규칙을 어기고 오래된 글을 근거로 쓰는 일이 있어서 코드가 다시 본다 (Sonnet 실제 호출에서 확인).
+    프롬프트는 YYYY-MM-DD 만 요구하지만 모델이 가끔 다르게 적는다. 앞부분이 연 · 월 · 일이면 읽고 뒤(시각 등)는 버린다:
+    2026-12-01T09:00 · 2026.12.01 · 2026. 12. 1. · 2026/12/01 · 2026년 12월 1일. "11월 말" 처럼 연 · 일이 없는 것은 읽지 않는다.
     """
+    found = _WRITTEN_DAY.match((written or "").strip())
+    if not found:
+        return None
     try:
-        day = date.fromisoformat((written or "").strip()[:10])
-    except ValueError:
-        return True
-    return since <= day <= until
+        return date(*map(int, found.groups()))
+    except ValueError:                          # 2026-12-32 같은 없는 날
+        return None
 
 
 def search_urls(content: list[Any]) -> set[str]:
@@ -93,22 +98,44 @@ def _plain(word: str) -> str:
     return "".join(word.split()).casefold()
 
 
+def check_sources(sources: list[TrendSource], urls: set[str], since: date, until: date, dropped: Counter[str]) -> list[TrendSource]:
+    """검색 결과에 있고 날짜를 읽을 수 있고 기간 안인 출처만, 날짜를 YYYY-MM-DD 로 고쳐서 남긴다. 뺀 이유는 dropped 에 센다.
+
+    AI 가 프롬프트의 기간 규칙을 어기고 오래된 글을 근거로 쓰는 일이 있어서 코드가 다시 본다 (Sonnet 실제 호출에서 확인).
+    """
+    kept: list[TrendSource] = []
+    for source in sources:
+        day = written_day(source.date)
+        if source.url not in urls:
+            dropped["검색 결과에 없는 주소"] += 1
+        elif day is None:
+            dropped["읽을 수 없는 날짜"] += 1
+        elif not since <= day <= until:
+            dropped["기간 밖 날짜"] += 1
+        else:
+            kept.append(source.model_copy(update={"date": day.isoformat()}))
+    return kept
+
+
 def check_keywords(draft: TrendDraft, urls: set[str], base_date: date) -> list[TrendKeyword]:
     """검색 결과에 있고 기간 안인 출처만 남기고, 출처 없는 · 빈 · 너무 긴 · 중복 키워드를 빼서 MAX_KEYWORDS 개까지."""
     since = period_start(base_date)
     kept: list[TrendKeyword] = []
     seen: set[str] = set()
+    dropped: Counter[str] = Counter()
     for item in draft.keywords:
         word = item.keyword.strip()
         if not word or len(word) > KEYWORD_MAX_LENGTH or _plain(word) in seen:
             continue
-        sources = [s for s in item.sources if s.url in urls and in_period(s.date, since, base_date)][:MAX_SOURCES]
+        sources = check_sources(item.sources, urls, since, base_date, dropped)[:MAX_SOURCES]
         if not sources:
             continue
         seen.add(_plain(word))
         kept.append(item.model_copy(update={"keyword": word, "reason": item.reason.strip(), "sources": sources}))
         if len(kept) == MAX_KEYWORDS:
             break
+    if dropped:
+        logger.info("트렌드 출처를 뺀 이유: %s", dict(dropped))      # 날짜 형식 오류가 잦은지 본다 (글 내용은 남기지 않는다)
     return kept
 
 
