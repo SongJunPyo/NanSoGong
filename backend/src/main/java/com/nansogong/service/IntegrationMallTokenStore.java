@@ -60,6 +60,11 @@ public class IntegrationMallTokenStore {
         }
     }
 
+    /** 암호화 키가 올바를 때만 true. false 면 쇼핑몰 연결 시작 · 콜백은 503 INTEGRATION_MALL_NOT_CONFIGURED */
+    public boolean configured() {
+        return cipher.configured();
+    }
+
     public boolean exists(Long storeId, String mallKey) {
         return Boolean.TRUE.equals(redis.hasKey(key(storeId, mallKey)));
     }

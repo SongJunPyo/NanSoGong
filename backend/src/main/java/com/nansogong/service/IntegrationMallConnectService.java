@@ -196,7 +196,7 @@ public class IntegrationMallConnectService {
 
     private PartnerMall configuredMall(String mallKey) {
         PartnerMall mall = props.purchase().partnerMall(mallKey).orElseThrow(IntegrationMallException::notFound);
-        if (!props.mallConnect().configured() || mall.baseUrl() == null || mall.baseUrl().isBlank()) {
+        if (!props.mallConnect().configured() || !tokenStore.configured() || mall.baseUrl() == null || mall.baseUrl().isBlank()) {
             throw IntegrationMallException.notConfigured();
         }
         return mall;

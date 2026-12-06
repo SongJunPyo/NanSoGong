@@ -58,7 +58,16 @@ class IntegrationTokenCipherTest {
     }
 
     @Test
-    void rejectsShortKey() {
-        assertThatThrownBy(() -> new IntegrationTokenCipher(key(16))).isInstanceOf(IllegalStateException.class);
+    void badKeyDoesNotStopStartupButCannotEncrypt() {
+        IntegrationTokenCipher bad = new IntegrationTokenCipher(key(16));      // 서버는 떠야 한다 (쇼핑몰 연결만 못 씀)
+        assertThat(bad.configured()).isFalse();
+        assertThatThrownBy(() -> bad.encrypt("tok", "1:saebyeok")).isInstanceOf(IllegalStateException.class);
+        assertThat(cipher.configured()).isTrue();
+    }
+
+    @Test
+    void nonBase64KeyDoesNotStopStartup() {
+        assertThat(IntegrationTokenCipher.fromBase64("not base64!!").configured()).isFalse();
+        assertThat(IntegrationTokenCipher.fromBase64(null).configured()).isFalse();
     }
 }

@@ -25,7 +25,7 @@ public class IntegrationTokenCipher {
     private static final int IV_BYTES = 12;
     private static final int TAG_BITS = 128;
 
-    private final SecretKeySpec key;
+    private final SecretKeySpec key;       // 키가 Base64 32바이트가 아니면 null: 서버는 뜨고 쇼핑몰 연결만 못 쓴다 (503)
     private final SecureRandom random = new SecureRandom();
 
     @Autowired
@@ -34,21 +34,28 @@ public class IntegrationTokenCipher {
     }
 
     IntegrationTokenCipher(byte[] key) {
-        if (key == null || key.length != 32) {
-            throw new IllegalStateException("CREDENTIAL_ENCRYPTION_KEY 는 Base64 32바이트여야 합니다");
-        }
-        this.key = new SecretKeySpec(key, "AES");
+        this.key = key != null && key.length == 32 ? new SecretKeySpec(key, "AES") : null;
+    }
+
+    static IntegrationTokenCipher fromBase64(String base64) {
+        return new IntegrationTokenCipher(decodeKey(base64));
     }
 
     private static byte[] decodeKey(String base64) {
         try {
-            return Base64.getDecoder().decode(base64);
+            return base64 == null ? null : Base64.getDecoder().decode(base64);
         } catch (IllegalArgumentException e) {
-            throw new IllegalStateException("CREDENTIAL_ENCRYPTION_KEY 는 Base64 32바이트여야 합니다");
+            return null;
         }
     }
 
+    /** CREDENTIAL_ENCRYPTION_KEY 가 Base64 32바이트일 때만 true */
+    public boolean configured() {
+        return key != null;
+    }
+
     public String encrypt(String plaintext, String aad) {
+        requireKey();
         byte[] iv = new byte[IV_BYTES];
         random.nextBytes(iv);
         try {
@@ -63,6 +70,7 @@ public class IntegrationTokenCipher {
     }
 
     public String decrypt(String stored, String aad) {
+        requireKey();
         if (stored == null || !stored.startsWith(PREFIX)) {
             throw failed();
         }
@@ -77,6 +85,12 @@ public class IntegrationTokenCipher {
             return new String(cipher.doFinal(all, IV_BYTES, all.length - IV_BYTES), StandardCharsets.UTF_8);
         } catch (IllegalArgumentException | GeneralSecurityException e) {
             throw failed();
+        }
+    }
+
+    private void requireKey() {
+        if (key == null) {
+            throw new IllegalStateException("CREDENTIAL_ENCRYPTION_KEY 는 Base64 32바이트여야 합니다");
         }
     }
 
