@@ -107,16 +107,6 @@
       }
     },
     {
-      "name": "목업 쇼핑몰 - 상품 검색 (대안 탐색용, keyword 와 무관하게 같은 후보)",
-      "priority": 5,
-      "request": { "method": "GET", "urlPath": "/shop/v1/products", "queryParameters": { "keyword": { "matches": ".+" } } },
-      "response": {
-        "status": 200,
-        "headers": { "Content-Type": "application/json" },
-        "body": "{\"keyword\":{{{toJson request.query.keyword}}},\"products\":[{\"productId\":\"P-1001\",\"name\":\"원두 (브라질 산토스) 1kg\",\"sellerName\":\"가나다 커피\",\"price\":23000,\"shippingFee\":3000,\"inStock\":true},{\"productId\":\"P-2001\",\"name\":\"브라질 산토스 원두 1kg\",\"sellerName\":\"라마바 로스터리\",\"price\":24500,\"shippingFee\":2500,\"inStock\":true},{\"productId\":\"P-2002\",\"name\":\"산토스 원두 500g\",\"sellerName\":\"사아자 커피\",\"price\":12800,\"shippingFee\":3000,\"inStock\":true}]}"
-      }
-    },
-    {
       "name": "목업 쇼핑몰 - 상품 검색: keyword 없으면 400",
       "priority": 9,
       "request": { "method": "GET", "urlPath": "/shop/v1/products" },

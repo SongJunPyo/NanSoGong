@@ -45,10 +45,12 @@ API 키가 없어도, 실제 POS · 거래처가 없어도 팀원 모두가 같�
 | 경로 | 기본 응답 |
 |---|---|
 | `GET /shop/v1/products/{productId}` | 200. `P-1001` 원두 1kg(주 거래 상품) · `P-1002` 우유 1L×10 · `P-2001` · `P-2002` 대안 원두. 그 밖의 ID는 404 `PRODUCT_NOT_FOUND` |
-| `GET /shop/v1/products?keyword=` | 200. 검색어와 무관하게 원두 후보 3개. `keyword` 가 없으면 400 `KEYWORD_REQUIRED` |
+| `GET /shop/v1/products?keyword=` | 200. 검색어에 `우유` · `원두` 가 있으면 한바구니의 그 상품 3개, 그 밖은 0개 (`shop-demo.json`). `keyword` 가 없으면 400 `KEYWORD_REQUIRED` |
 | `POST /shop/v1/orders` | 201. 요청의 `items[{ productId, optionId, qty }]` 를 그대로 돌려주고, 결제 금액은 요청의 `checkoutTotalAmount`(주문서에서 확인한 최종 금액). 칸이 빠지면 400 `INVALID_ORDER` |
 | `GET /shop/v1/orders` | 200. 지난 주문 1건 |
 
+- **데모 상품** (`mappings/shop-demo.json`): 데모 쇼핑몰([demo-mall](../demo-mall/src/data/products.js))에 실제로 있는 상품 · 판매자만 둡니다. 데모 데이터의 원두 · 우유 지정 상품(새벽곳간 `5100201` 하우스 블렌드 원두 1kg · `5100102` 무항생제 우유 1L)과 검색 결과로 나오는 한바구니 대안 상품(`6100xxx`)을 조회할 수 있습니다. 쇼핑몰마다 주소를 나누지 않아 어느 쇼핑몰로 조회해도 같은 상품이 나옵니다. 데모 쇼핑몰 상품을 바꾸면 이 파일도 같이 고칩니다.
+- `P-xxxx` 상품 · 시나리오(`shop.json`)는 실행기 계약 · AI 테스트용 고정 예시입니다 (AI 테스트의 가짜 실행기가 같은 상품을 씁니다). 데모 데이터는 이 상품을 쓰지 않습니다.
 - 주문 접수(`orderStatus`) · 결제(`paymentStatus`) · 배송(`deliveryStatus`)을 다른 칸으로 나눕니다 ([도메인 규칙 주문 · 결제 · 입고 결과](../docs/rules/domain.md#주문--결제--입고-결과)).
 - 주문 API에는 `Idempotency-Key` 가 **없습니다.** 실제 쇼핑몰도 같은 주문을 두 번 보내면 두 번 주문됩니다. 중복은 주문 내역을 먼저 조회해서 막습니다 ([AI 규칙 상태 저장 · 재개](../docs/rules/ai.md#상태-저장--재개)).
 - 목업은 상태를 기억하지 않습니다. 주문을 보내도 주문 내역은 바뀌지 않으므로, 주문 뒤 조회는 같은 시나리오 헤더로 호출합니다.
