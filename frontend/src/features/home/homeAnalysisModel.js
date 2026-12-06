@@ -1,11 +1,5 @@
 import { suggestionStatusLabel } from '../../utils/suggestion.js'
 
-export const HOME_PREVIEW_CATEGORIES = [
-  { type: 'PURCHASE', label: '발주', to: '/orders/recommendation' },
-  { type: 'MENU', label: '메뉴', to: '/menu/recommendations' },
-  { type: 'COUPON', label: '쿠폰', to: '/benefits' },
-  { type: 'FINANCE', label: '금융', to: '/finance/funds' },
-]
 export const HOME_PREVIEW_LIMIT = 3
 
 export const SUGGESTION_TYPE_LABEL = { PURCHASE: '발주', COUPON: '쿠폰', MENU: '메뉴' }

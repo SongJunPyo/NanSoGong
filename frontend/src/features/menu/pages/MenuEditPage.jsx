@@ -1,4 +1,4 @@
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
 import { Card } from '@/components/common/ui'
 import { SkeletonCard } from '@/components/ui/loading'
@@ -30,7 +30,13 @@ export default function MenuEditPage() {
 function SuggestedCreate({ suggestionId }) {
   const detail = useNewMenuSuggestion(suggestionId)
   const categories = useMenuCategories()
-  if (detail.error || categories.error) return <p role="alert">{(detail.error ?? categories.error).message}</p>
-  if (!detail.data || !categories.data) return <SkeletonCard />
+  if (detail.error) return <p role="alert">{detail.error.message}</p>
+  if (!detail.data) return <SkeletonCard />
+  if (detail.data.addedMenuId) return <Card tone="line" gap="gap-2">
+    <p role="status" className="text-label text-ink">이 추천으로 이미 메뉴를 추가했어요.</p>
+    <Link to={'/menu/recommendations/added?menuId=' + detail.data.addedMenuId} className="text-label font-bold text-woori-deep underline">추가한 메뉴 보기</Link>
+  </Card>
+  if (categories.error) return <p role="alert">{categories.error.message}</p>
+  if (!categories.data) return <SkeletonCard />
   return <Card tone="line"><AddForm key={suggestionId} detail={detail.data} categories={categories.data} /></Card>
 }
