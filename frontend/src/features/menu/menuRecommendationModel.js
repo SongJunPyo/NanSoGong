@@ -1,10 +1,12 @@
 import { addDays } from './menuModel'
 
 export const RECOMMEND_DIRECTIONS = [
-  { value: 'STOCK', label: '남은 재료 먼저 쓰기', description: '매장에 있는 재료를 우선 활용해요.' },
-  { value: 'TREND', label: '요즘 뜨는 메뉴', description: '검색 트렌드를 참고해 신메뉴를 찾아요.' },
+  { value: 'STOCK', label: '재료 활용 추천', description: '매장에 있는 재료를 우선 활용해요.' },
+  { value: 'TREND', label: '트렌드 추천', description: '검색 트렌드를 참고해 신메뉴를 찾아요.' },
 ]
 
+// 현재 신메뉴 서버의 최소 등록 품목 계약. 선택 재료 개수와 다르다.
+export const MENU_MIN_REGISTERED_ITEMS = 3
 export const MENU_FOCUS_LIMIT = 100
 export const MENU_RECOMMEND_TYPES = [
   { value: 'DRINK', label: '음료' },

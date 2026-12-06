@@ -45,3 +45,12 @@ export function homeSuggestionsQueryOptions(api, scope, page) {
     staleTime: 30_000,
   }
 }
+
+/** 유형별 첫 제안을 읽어 다른 유형의 제안 수에 가려지지 않게 한다. */
+export function homeSuggestionTypeQueryOptions(api, scope, type) {
+  return {
+    ...homeSuggestionsQueryOptions(api, scope, 0),
+    queryKey: ['home', 'suggestion-type', scope.memberId, scope.sessionEpoch, scope.storeId, type],
+    queryFn: ({ signal }) => api.getHomeSuggestions(scope.storeId, { types: [type], signal }),
+  }
+}

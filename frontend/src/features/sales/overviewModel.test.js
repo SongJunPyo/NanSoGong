@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { overviewAnalysisPeriod, overviewChartOptions, overviewComparison, overviewComparisonCaption, overviewComparisonLabel, overviewPeakIndex, overviewRange, overviewRangeError, overviewShift, overviewTrendParams, overviewChangeText, selectOverviewDate } from './overviewModel.js'
+import { overviewBusinessHours, overviewAnalysisPeriod, overviewChartOptions, overviewComparison, overviewComparisonCaption, overviewComparisonLabel, overviewPeakIndex, overviewRange, overviewRangeError, overviewShift, overviewTrendParams, overviewChangeText, selectOverviewDate } from './overviewModel.js'
 
 const today = '2026-12-03'
 
@@ -65,8 +65,8 @@ test('일간 AI 버튼은 완료된 최근 7일을 사용하고 과거 일간은
 })
 
 test('주·월 추이는 별도의 이력을 조회하고 연간 평균 차트도 금액을 프론트에서 합산하지 않는다', () => {
-  assert.deepEqual(overviewTrendParams({ from: '2026-11-30', to: today }, 'WEEK', 'WEEK'), { from: '2026-10-26', to: today, groupBy: 'WEEK' })
-  assert.deepEqual(overviewTrendParams({ from: '2026-12-01', to: today }, 'MONTH', 'MONTH'), { from: '2026-05-01', to: today, groupBy: 'MONTH' })
+  assert.deepEqual(overviewTrendParams({ from: '2026-11-30', to: today }, 'WEEK', 'WEEK', today), { from: '2026-10-19', to: '2026-11-29', groupBy: 'WEEK' })
+  assert.deepEqual(overviewTrendParams({ from: '2026-12-01', to: today }, 'MONTH', 'MONTH', today), { from: '2026-04-01', to: '2026-11-30', groupBy: 'MONTH' })
   assert.ok(overviewChartOptions('YEAR').some((item) => item.value === 'WEEKDAY'))
   assert.ok(overviewChartOptions('MONTH').some((item) => item.value === 'HOUR_AVERAGE'))
 })
@@ -78,4 +78,32 @@ test('시간대 최고값은 금액·건수를 따로 고르고 동률은 첫 �
   assert.equal(overviewPeakIndex([{ salesAmount: 0 }, { salesAmount: 0 }], 'salesAmount'), 0)
   assert.equal(overviewPeakIndex([{ salesAmount: null }, { salesAmount: NaN }], 'salesAmount'), null)
   assert.equal(overviewPeakIndex([], 'salesAmount'), null)
+})
+
+test('시간대 범위는 조회 요일에 저장된 개점·마감 시간을 사용한다', () => {
+  const sunday = { from: '2026-12-06', to: '2026-12-06' }
+  assert.deepEqual(overviewBusinessHours({ openHours: { sun: ['07:00', '08:00'] } }, sunday), [7, 8])
+  const monday = { from: '2026-12-07', to: '2026-12-07' }
+  assert.deepEqual(overviewBusinessHours({ openHours: { mon: ['07:30', '20:30'] } }, monday), Array.from({ length: 14 }, (_, index) => index + 7))
+})
+
+test('야간 영업은 20시 이후와 다음 날 새벽 시간대를 개점부터 이어 표시한다', () => {
+  const monday = { from: '2026-12-07', to: '2026-12-07' }
+  assert.deepEqual(overviewBusinessHours({ openHours: { mon: ['22:00', '02:00'] } }, monday), [22, 23, 0, 1, 2])
+})
+
+test('여러 요일의 영업시간을 합치고 휴무일은 표시 범위 계산에서 제외한다', () => {
+  const range = { from: '2026-12-07', to: '2026-12-08' }
+  const store = { openHours: { mon: ['07:00', '08:00'], tue: ['09:00', '10:00'] } }
+  assert.deepEqual(overviewBusinessHours(store, range), [7, 8, 9, 10])
+  assert.deepEqual(overviewBusinessHours({ ...store, closedDays: ['tue'] }, range), [7, 8])
+})
+
+test('영업시간 미확보·잘못된 값·휴무일만 조회한 경우에는 24시간 자료를 유지한다', () => {
+  const range = { from: '2026-12-07', to: '2026-12-07' }
+  const all = Array.from({ length: 24 }, (_, hour) => hour)
+  assert.deepEqual(overviewBusinessHours(null, range), all)
+  assert.deepEqual(overviewBusinessHours({ openHours: { mon: ['99:00', '08:00'] } }, range), all)
+  assert.deepEqual(overviewBusinessHours({ openHours: {}, closedDays: ['mon'] }, range), all)
+  assert.deepEqual(overviewBusinessHours({ openHours: { mon: ['07:00', '08:00'] } }, { from: '2026-12-08', to: '2026-12-07' }), all)
 })

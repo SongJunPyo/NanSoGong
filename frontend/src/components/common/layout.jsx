@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Ticket, ChevronLeft, Coffee, Home, Package, Settings, Wallet } from 'lucide-react'
 import { HeaderNotifications } from '@/components/home/HomeNotifications'
@@ -35,34 +36,26 @@ function HeaderIcon({ to, label, icon: Icon, count = 0, countLabel }) {
   )
 }
 
-/** 상단 헤더 — Figma 'HF/Header' (뒤로가기 · 제목 · 설정 버튼). 바탕은 연한 파랑(woori-tint) */
-export function Header({ title, subtitle, eyebrow, back = true, backTo, settings = false, actions }) {
+/** 본문과 분리된 흰색 고정 헤더. */
+export function Header({ title, showTitle = true, eyebrow, back = true, backTo, settings = false, actions }) {
   const navigate = useNavigate()
-  const storeHeader = Boolean(subtitle && eyebrow)
+  const storeHeader = Boolean(!showTitle && eyebrow)
   const backButton = back && (
     <button type="button" aria-label="뒤로" onClick={() => (backTo ? navigate(backTo, { replace: true }) : navigate(-1))} className="-ml-1 p-1 text-ink">
       <ChevronLeft size={24} strokeWidth={2.2} />
     </button>
   )
-  const heading = subtitle ? (
-    <span className="flex min-w-0 items-center gap-2 sm:gap-3">
-      <span className="min-w-0 break-words">{title}</span>
-      <span className="min-w-0 truncate border-l border-ink-mute/40 pl-2 text-caption font-normal text-ink-sub sm:pl-3 sm:text-label">{subtitle}</span>
-    </span>
-  ) : title
   return (
     <header
-      className={`sticky top-0 z-30 min-w-0 items-center gap-1 bg-woori-tint px-4 sm:gap-2 sm:px-5 lg:border-b lg:border-woori-blue/10 lg:px-8 ${
-        storeHeader ? 'grid min-h-[76px] grid-cols-[minmax(0,1fr)_auto] py-2 min-[480px]:flex sm:min-h-20' : eyebrow ? 'flex min-h-[60px] py-2 lg:min-h-20' : 'flex h-[60px] lg:h-20'
-      }`}
+      className="relative z-30 flex shrink-0 min-h-[60px] min-w-0 items-center gap-1 border-b border-line/60 bg-white px-5 py-2 sm:gap-2 sm:px-5 lg:border-b lg:border-woori-blue/10 lg:px-8"
     >
       {!storeHeader && backButton}
-      <div className={storeHeader ? 'contents min-[480px]:flex min-[480px]:min-w-0 min-[480px]:flex-1 min-[480px]:flex-col' : 'flex min-w-0 flex-col'}>
-        {eyebrow && <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-1">{storeHeader && backButton}<div className="min-w-0">{eyebrow}</div></div>}
-        <h1 className={`${storeHeader ? 'col-span-2 col-start-1 row-start-2 min-w-0 whitespace-normal break-words' : 'truncate'} text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px]`}>{heading}</h1>
+      <div className="flex min-w-0 flex-1 flex-col">
+        {eyebrow && <div className="flex min-w-0 items-center gap-1">{storeHeader && backButton}<div className="min-w-0">{eyebrow}</div></div>}
+        {showTitle && <h1 className="truncate text-[min(20px,5.1vw)] font-bold text-ink sm:text-[22px]">{title}</h1>}
       </div>
       {(actions || settings) && (
-        <div className="relative col-start-2 row-start-1 ml-auto flex shrink-0 items-center gap-0 sm:gap-2">
+        <div className="relative ml-auto flex shrink-0 items-center gap-0 sm:gap-2">
           {/* 휴대폰은 아이콘 사이 간격을 0 으로 (아이콘마다 누르는 영역 44px 은 그대로) — 제목이 잘리지 않게 */}
           {actions}
           {settings && (
@@ -78,11 +71,11 @@ export function Header({ title, subtitle, eyebrow, back = true, backTo, settings
 
 // also: 이 경로에서도 탭을 켠다 (같은 탭 묶음의 다른 화면)
 const TABS = [
-  { to: '/inventory', label: '재고', subtitle: '우리 매장 재고 관리', icon: Package, also: ['/orders', '/receiving'] },
-  { to: '/menu', label: '메뉴', subtitle: '우리 매장 메뉴 관리', icon: Coffee },
-  { to: '/', label: '홈', subtitle: '오늘의 매장 운영', icon: Home, also: ['/home/calm'] },
-  { to: '/finance', label: '금융', subtitle: '우리 매장 자금 관리', icon: Wallet, also: ['/sales'] },
-  { to: '/benefits', label: '쿠폰', subtitle: '우리 매장 쿠폰 관리', icon: Ticket, also: ['/promotions', '/sales/promotions'] },
+  { to: '/inventory', label: '재고', icon: Package, also: ['/orders', '/receiving'] },
+  { to: '/menu', label: '메뉴', icon: Coffee },
+  { to: '/', label: '홈', icon: Home, also: ['/home/calm'] },
+  { to: '/finance', label: '금융', icon: Wallet, also: ['/sales'] },
+  { to: '/benefits', label: '쿠폰', icon: Ticket, also: ['/promotions', '/sales/promotions'] },
 ]
 
 const DESKTOP_TABS = [
@@ -95,7 +88,7 @@ export function TabBar() {
   const { pathname } = useLocation()
   const active = activeTabForPath(TABS, pathname)
   return (
-    <nav aria-label="모바일 주요 메뉴" className="fixed inset-x-0 bottom-0 z-20 grid h-[calc(84px+env(safe-area-inset-bottom))] w-full grid-cols-5 border-t border-line bg-white pb-[calc(24px+env(safe-area-inset-bottom))] lg:hidden">
+    <nav aria-label="모바일 주요 메뉴" className="relative z-30 grid shrink-0 h-[calc(84px+env(safe-area-inset-bottom))] w-full grid-cols-5 border-t border-line bg-white pb-[calc(24px+env(safe-area-inset-bottom))] lg:hidden">
       {TABS.map(({ to, label, icon: Icon }) => (
         <Link
           key={to}
@@ -170,17 +163,30 @@ export function DesktopNav() {
  * @param {React.ReactNode} eyebrow 제목 위 작은 줄 (예: 홈의 매장 선택)
  * @param {string} backTo 뒤로가기를 이전 화면 대신 이 주소로 (예: 등록을 마친 결과 화면 → 홈)
  */
+const screenScrollPositions = new Map()
+
 export function Screen({ title, eyebrow, back = true, backTo, settings = false, tab = false, center = false, wide = false, compact = false, fit = false, headerActions, children }) {
-  const { pathname } = useLocation()
+  const { pathname, key } = useLocation()
+  const mainRef = useRef(null)
+  useLayoutEffect(() => {
+    const main = mainRef.current
+    main.scrollTop = screenScrollPositions.get(key) ?? 0
+    const remember = () => screenScrollPositions.set(key, main.scrollTop)
+    main.addEventListener('scroll', remember, { passive: true })
+    return () => main.removeEventListener('scroll', remember)
+  }, [key])
   const primaryTab = tab ? activeTabForPath(TABS, pathname) : undefined
   return (
-    <div className={`flex min-h-dvh flex-col bg-white ${fit ? 'lg:h-dvh' : ''}`}>
+    <div className="fixed inset-0 flex h-dvh min-h-0 flex-col overflow-hidden bg-white">
       <Header
-        title={title} subtitle={primaryTab?.subtitle} eyebrow={eyebrow ?? (primaryTab ? <StoreSwitcher /> : undefined)} back={back} backTo={backTo} settings={settings || tab}
+        title={title} showTitle={!primaryTab} eyebrow={eyebrow ?? (primaryTab ? <StoreSwitcher /> : undefined)} back={back} backTo={backTo} settings={settings || tab}
         actions={headerActions ?? (primaryTab ? <HeaderContext /> : tab ? <HeaderNotifications /> : undefined)}
       />
       <main
-        className={`mx-auto flex w-full min-w-0 flex-1 flex-col gap-4 px-screen pt-2 sm:gap-5 md:px-6 lg:px-8 lg:pt-4 ${compact ? 'lg:pb-6' : 'lg:pb-10'} ${wide ? 'max-w-6xl' : 'max-w-3xl'} ${fit ? 'lg:min-h-0 lg:max-w-none' : ''} ${tab ? 'pb-[calc(112px+env(safe-area-inset-bottom))]' : 'pb-7'} ${
+        ref={mainRef}
+        data-screen-scroll
+        aria-label={title}
+        className={`mx-auto flex min-h-0 w-full min-w-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-y-none [&>*]:shrink-0 px-screen pt-3 sm:gap-5 md:px-6 lg:px-8 lg:pt-4 ${compact ? 'lg:pb-6' : 'lg:pb-10'} ${wide ? 'max-w-6xl' : 'max-w-3xl'} ${fit ? 'lg:min-h-0 lg:max-w-none' : ''} ${tab ? 'pb-4' : 'pb-7'} ${
           center ? 'items-center' : ''
         }`}
       >

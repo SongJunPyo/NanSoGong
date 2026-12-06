@@ -1,3 +1,4 @@
+import { todayDateKey } from '../../utils/format.js'
 import { won } from '../../lib/format.js'
 import { formatSalesDate, previousMonth, salesDateRangeLabel } from './analytics.js'
 import { endedRange } from './salesAnalysisModel.js'
@@ -68,7 +69,7 @@ export function overviewAnalysisPeriod(range, mode, today) {
 }
 
 export function overviewChartOptions(mode) {
-  if (mode === 'DAY') return [{ value: 'HOUR', label: '시간대별' }, { value: 'DAY', label: '일별' }]
+  if (mode === 'DAY') return [{ value: 'HOUR_AVERAGE', label: '시간대별 평균' }, { value: 'DAY', label: '일별' }]
   const average = [{ value: 'WEEKDAY', label: '요일별 평균' }, { value: 'HOUR_AVERAGE', label: '시간대별 평균' }]
   if (mode === 'WEEK') return [{ value: 'WEEK', label: '주별' }, ...average]
   if (mode === 'MONTH') return [{ value: 'MONTH', label: '월별' }, ...average]
@@ -76,11 +77,14 @@ export function overviewChartOptions(mode) {
   return [{ value: 'DAY', label: '일별' }, { value: 'HOUR', label: '시간대별' }, { value: 'WEEK', label: '주별' }, { value: 'MONTH', label: '월별' }]
 }
 
-export function overviewTrendParams(range, mode, view) {
-  if (view === 'WEEK') return { from: overviewAddDays(overviewRange('WEEK', range.to, range.to).from, -35), to: range.to, groupBy: 'WEEK' }
-  if (view === 'MONTH') return { from: mode === 'YEAR' ? range.from : monthStart(range.to, -7), to: range.to, groupBy: 'MONTH' }
-  if (view === 'DAY' && mode === 'DAY') return { from: overviewAddDays(range.to, -6), to: range.to, groupBy: 'DAY' }
-  return { ...range, groupBy: view === 'HOUR' ? 'HOUR' : 'DAY' }
+export function overviewTrendParams(range, mode, view, today = todayDateKey()) {
+  const cutoff = view === 'WEEK' ? overviewAddDays(overviewRange('WEEK', today, today).from, -1)
+    : view === 'MONTH' ? overviewAddDays(monthStart(today), -1) : overviewAddDays(today, -1)
+  const to = ['DAY', 'WEEK', 'MONTH'].includes(view) ? min(range.to, cutoff) : range.to
+  if (view === 'WEEK') return { from: overviewAddDays(overviewRange('WEEK', to, to).from, -35), to, groupBy: 'WEEK' }
+  if (view === 'MONTH') return { from: mode === 'YEAR' && range.from <= to ? range.from : monthStart(to, -7), to, groupBy: 'MONTH' }
+  if (view === 'DAY' && mode === 'DAY') return { from: overviewAddDays(to, -6), to, groupBy: 'DAY' }
+  return { from: min(range.from, to), to, groupBy: view === 'HOUR' ? 'HOUR' : 'DAY' }
 }
 
 export function overviewRangeError(range, today) {
@@ -91,6 +95,45 @@ export function overviewRangeError(range, today) {
 export function selectOverviewDate(selection, clicked) {
   if (selection.next !== 'to') return { from: clicked, to: clicked, next: 'to' }
   return { from: min(selection.from, clicked), to: selection.from > clicked ? selection.from : clicked, next: 'from' }
+}
+
+/** 조회 기간의 요일별 영업시간. 마감 시각의 시간대까지 표시하며 미확인 설정은 24시간을 유지한다. */
+export function overviewBusinessHours(store, range) {
+  const all = Array.from({ length: 24 }, (_, hour) => hour)
+  const from = date(range?.from)
+  const to = date(range?.to)
+  if (!store?.openHours || !Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || from > to) return all
+  const weekdays = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
+  const days = Math.min(7, Math.round((to - from) / 86400000) + 1)
+  const hours = new Set()
+  const minutes = (value) => {
+    const match = /^(\d{2}):(\d{2})(?::00)?$/.exec(value ?? '')
+    return match && Number(match[1]) < 24 && Number(match[2]) < 60 ? Number(match[1]) * 60 + Number(match[2]) : null
+  }
+  for (let offset = 0; offset < days; offset += 1) {
+    const day = weekdays[(from.getUTCDay() + offset) % 7]
+    if (store.closedDays?.includes(day)) continue
+    const schedule = store.openHours[day]
+    if (!Array.isArray(schedule) || schedule.length !== 2) return all
+    const start = minutes(schedule[0])
+    const end = minutes(schedule[1])
+    if (start == null || end == null || start === end) return all
+    const last = end < start ? end + 1440 : end
+    for (let hour = Math.floor(start / 60); hour <= Math.floor(last / 60); hour += 1) hours.add(hour % 24)
+  }
+  if (!hours.size || hours.size === 24) return all
+  const sorted = [...hours].sort((a, b) => a - b)
+  if (hours.has(0) && hours.has(23)) {
+    // 자정을 넘는 영업은 가장 긴 휴업 구간 뒤부터 이어서 표시한다.
+    let start = 0, largestGap = 0
+    sorted.forEach((hour, index) => {
+      const next = (index + 1) % sorted.length
+      const gap = (sorted[next] - hour + 24) % 24
+      if (gap > largestGap) { largestGap = gap; start = next }
+    })
+    return [...sorted.slice(start), ...sorted.slice(0, start)]
+  }
+  return sorted
 }
 
 /** 미수신은 제외하고 최고값 한 칸만 고른다. 동률이면 앞선 시간대를 유지한다. */

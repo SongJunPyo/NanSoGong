@@ -2,8 +2,8 @@ import { Link } from 'react-router-dom'
 
 /** 주요 탭 안의 화면 전환. 재고와 같은 버튼 크기·선택 표시를 사용한다. */
 export default function SectionTabs({ label, items, active }) {
-  return <nav aria-label={label} className="sticky top-[94px] z-10 -mx-screen bg-white px-screen py-2 min-[480px]:top-20 md:-mx-6 md:px-6 lg:-mx-8 lg:px-8">
-    <div className="mx-auto flex max-w-xl gap-1 rounded-card border border-line/60 bg-surface-muted p-1">
+  return <nav aria-label={label} className="sticky top-0 z-10 -mx-screen bg-white px-screen py-1 md:-mx-6 md:px-6 lg:-mx-8 lg:px-8">
+    <div className="segmented-control mx-auto flex max-w-xl gap-1 rounded-card bg-surface-muted p-1">
       {items.map((item) => <Link key={item.to} to={item.to} replace aria-current={item.to === active ? 'page' : undefined}
         className={`flex min-h-11 min-w-0 flex-1 items-center justify-center rounded-input px-2 text-center text-[12px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue sm:text-label ${item.to === active ? 'bg-white font-bold text-woori-deep shadow-sm' : 'font-medium text-ink-sub hover:bg-woori-tint hover:text-woori-deep'}`}>
         {item.label}

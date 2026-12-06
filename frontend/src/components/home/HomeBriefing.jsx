@@ -5,9 +5,11 @@ import { Skeleton } from '@/components/ui/loading'
 import { Sheet } from '@/components/ui/sheet'
 import HomeAiPreview from './HomeAiPreview'
 import { homeShortageSummary } from '@/features/home/homeAnalysisModel'
-import { useHomeShortages, useHomeSuggestions } from '@/features/home/queries'
+import { useHomeShortages, useHomeSuggestionGroups } from '@/features/home/queries'
+import { useFinanceFundsPlan } from '@/features/finance/queries'
+import { FUNDS_INPUT } from '@/features/finance/fundsPlanModel'
 import { homeTimestamp } from '@/features/home/homeModel'
-import { formatCalendarDate } from '@/utils/format'
+import { formatCalendarDate, todayDateKey } from '@/utils/format'
 
 export function HomePagination({ label, page, onPage }) {
   if (!page || (page.totalPages <= 1 && page.number === 0)) return null
@@ -35,40 +37,38 @@ function ReceivingList({ page, pending, error, fetchedAt, onPage }) {
   </div>
 }
 
-/** 운영 제안과 실제 부족 재고 요약. 전체 제안과 재고 검토는 각 화면으로 연결한다. */
+/** 고정된 네 유형의 제안과 별도의 실제 재고·입고 확인을 표시한다. */
 export default function HomeBriefing({ query, onReceivingPage }) {
   const [receivingOpen, setReceivingOpen] = useState(false)
   const shortages = useHomeShortages()
-  const suggestionQuery = useHomeSuggestions(0)
+  const suggestionQueries = useHomeSuggestionGroups()
+  const finance = useFinanceFundsPlan(FUNDS_INPUT, todayDateKey())
   const shortageText = homeShortageSummary(shortages.isError ? null : shortages.data)
   const data = query.isError ? null : query.data
   const receiving = data?.receiving.available ? data.receiving.data : null
   const receivingError = query.error?.message ?? data?.receiving.error?.message
-  // 브리핑의 상위 5건에는 재고 알림도 포함된다. 유형으로 거른 기존 제안 조회를 사용해 다른 제안이 가려지지 않게 한다.
-  const briefingSuggestions = data?.suggestions?.available ? data.suggestions.data : null
-  const suggestions = (!suggestionQuery.isError && suggestionQuery.data) || briefingSuggestions
-  const suggestionsError = suggestionQuery.error?.message
   const closePanel = (open) => {
     setReceivingOpen(open)
     if (!open) onReceivingPage(0)
   }
 
-  return <section aria-labelledby="home-briefing-title" aria-busy={query.isFetching} className="flex min-w-0 flex-col gap-3 rounded-card border border-line bg-white p-4 sm:p-5">
-    <div className="flex items-center justify-between gap-2">
+  return <>
+    <section aria-labelledby="home-briefing-title" aria-busy={Object.values(suggestionQueries).some((item) => item.isFetching) || finance.isFetching} className="flex min-w-0 flex-col gap-3 rounded-card border border-line bg-white p-5">
       <h2 id="home-briefing-title" className="text-h2 font-bold text-ink">AI 운영 제안</h2>
-      <Link to="/suggestions" className="-mr-2 inline-flex min-h-11 shrink-0 items-center gap-1 px-2 text-caption font-bold text-woori-deep">더 보기<ChevronRight size={16} aria-hidden="true" /></Link>
-    </div>
-    <HomeAiPreview suggestions={suggestions} pending={suggestionQuery.isPending} error={suggestionsError} onRetry={() => suggestionQuery.refetch()} />
-    {shortageText && <Link to="/inventory?status=SHORTAGE" title={shortageText} className="flex min-h-11 min-w-0 items-center gap-2 rounded-input bg-warning-bg px-3 py-2 text-caption font-bold text-ink focus-visible:outline-2 focus-visible:outline-woori-blue">
-      <span className="min-w-0 flex-1 truncate">{shortageText}</span><ChevronRight size={16} aria-hidden="true" className="shrink-0 text-woori-deep" />
-    </Link>}
-    {shortages.isError && <p role="alert" className="text-caption text-danger">{shortages.error.message}<button type="button" onClick={() => shortages.refetch()} className="ml-2 min-h-11 font-bold underline">재고 다시 조회</button></p>}
-    {receiving?.totalElements > 0 && <button type="button" onClick={() => setReceivingOpen(true)} className="flex min-h-11 items-center justify-between gap-2 text-caption font-medium text-woori-deep">미입고 발주 {receiving.totalElements}건<ChevronRight size={16} aria-hidden="true" /></button>}
-    {receivingError && <p role="alert" className="text-caption text-danger">{receivingError}</p>}
+      <HomeAiPreview queries={suggestionQueries} finance={finance} />
+    </section>
+    {(shortageText || shortages.isError || receiving?.totalElements > 0 || receivingError) && <section aria-label="재고·입고 확인" className="mt-3 flex min-w-0 flex-col gap-3 rounded-card border border-line bg-white p-5">
+      {shortageText && <Link to="/inventory?status=SHORTAGE" title={shortageText} className="flex min-h-11 min-w-0 items-center gap-2 rounded-input bg-warning-bg px-3 py-2 text-caption font-bold text-ink focus-visible:outline-2 focus-visible:outline-woori-blue">
+        <span className="min-w-0 flex-1 truncate">{shortageText}</span><ChevronRight size={16} aria-hidden="true" className="shrink-0 text-woori-deep" />
+      </Link>}
+      {shortages.isError && <p role="alert" className="text-caption text-danger">{shortages.error.message}<button type="button" onClick={() => shortages.refetch()} className="ml-2 min-h-11 font-bold underline">재고 다시 조회</button></p>}
+      {receiving?.totalElements > 0 && <button type="button" onClick={() => setReceivingOpen(true)} className="flex min-h-11 items-center justify-between gap-2 text-caption font-medium text-woori-deep">미입고 발주 {receiving.totalElements}건<ChevronRight size={16} aria-hidden="true" /></button>}
+      {receivingError && <p role="alert" className="text-caption text-danger">{receivingError}</p>}
+    </section>}
     <Sheet open={receivingOpen} onOpenChange={closePanel} title="미입고 발주">
       <div className="flex flex-col gap-4 pb-4">
         <ReceivingList page={receiving} pending={query.isPending} error={receivingError} fetchedAt={data?.fetchedAt} onPage={onReceivingPage} />
       </div>
     </Sheet>
-  </section>
+  </>
 }

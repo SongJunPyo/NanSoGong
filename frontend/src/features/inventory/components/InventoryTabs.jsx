@@ -11,9 +11,9 @@ export default function InventoryTabs() {
   return (
     <nav
       aria-label="재고 화면"
-      className="sticky top-[94px] z-10 -mx-screen bg-white px-screen py-2 min-[480px]:top-20 md:-mx-6 md:px-6 lg:-mx-8 lg:px-8"
+      className="sticky top-0 z-10 -mx-screen bg-white px-screen py-1 md:-mx-6 md:px-6 lg:-mx-8 lg:px-8"
     >
-      <div className="mx-auto flex max-w-xl gap-1 rounded-card border border-line/60 bg-surface-muted p-1">
+      <div className="segmented-control mx-auto flex max-w-xl gap-1 rounded-card bg-surface-muted p-1">
         {TABS.map((t) => {
           const on = pathname === t.to
           return (

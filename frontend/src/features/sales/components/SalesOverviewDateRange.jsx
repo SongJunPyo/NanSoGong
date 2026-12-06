@@ -21,7 +21,7 @@ export default function SalesOverviewDateRange({ range, today, onChange }) {
     setMonth(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + step, 1)).toISOString().slice(0, 7))
   }
   return <>
-    <button ref={trigger} type="button" aria-haspopup="dialog" aria-label={`기간선택 ${label}`} title={label} onClick={() => { setSelection({ ...range, next: 'from' }); setMonth(range.to.slice(0, 7)); setOpen(true) }} className="cursor-pointer transition-colors duration-150 hover:bg-woori-tint hover:text-woori-deep active:bg-woori-tint/70 focus-visible:bg-woori-tint inline-flex min-h-11 min-w-0 items-center gap-1 rounded-l-xl border border-line bg-white px-1.5 text-[11px] font-bold text-ink min-[400px]:text-caption sm:gap-2 sm:px-3 sm:text-label">
+    <button ref={trigger} type="button" aria-haspopup="dialog" aria-label={`기간선택 ${label}`} title={label} onClick={() => { setSelection({ ...range, next: 'from' }); setMonth(range.to.slice(0, 7)); setOpen(true) }} className="cursor-pointer transition-colors duration-150 hover:bg-woori-tint hover:text-woori-deep active:bg-woori-tint/70 focus-visible:bg-woori-tint inline-flex min-h-8 min-w-0 items-center gap-1 rounded-l-xl border border-line bg-white px-1.5 text-[11px] font-bold text-ink sm:gap-2 sm:px-3 sm:text-label">
       <CalendarDays size={16} aria-hidden="true" className="size-3 shrink-0 sm:size-4" /><span className="shrink-0">기간선택</span><span className="min-w-0 truncate text-left font-medium">{label}</span>
     </button>
     <Sheet open={open} onOpenChange={(next) => { if (!next) close() }} title="기간 선택" description="달력에서 시작일을 누른 뒤 종료일을 바로 눌러 주세요. 최대 366일까지 선택할 수 있어요."

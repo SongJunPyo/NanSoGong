@@ -94,7 +94,6 @@ export default function HomeNotifications({ notifications, unreadCount, onRead, 
                       <ChevronRight size={15} aria-hidden="true" className="shrink-0 text-ink-sub transition-transform group-open:rotate-90" />
                     </summary>
                     <div className="flex flex-col gap-2 px-4 pb-3 pl-8">
-                      {notification.description && <p className="whitespace-pre-line text-label text-ink">{notification.description}</p>}
                       <time dateTime={notification.createdAt} className="text-caption text-ink-sub">{formatNotificationTime(notification.createdAt)}</time>
                       {notification.to && <Link to={notification.to} onClick={() => setOpen(false)} className="inline-flex min-h-11 items-center gap-1 self-start rounded-lg text-caption font-bold text-woori-deep focus-visible:outline-2 focus-visible:outline-woori-blue">관련 화면 보기<ChevronRight size={15} aria-hidden="true" /></Link>}
                     </div>
