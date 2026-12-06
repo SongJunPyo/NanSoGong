@@ -13,6 +13,7 @@ import SalesOverviewSummary from '../components/SalesOverviewSummary'
 import SalesAiSummaryCard from '../components/SalesAiSummaryCard'
 import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreDetails } from '@/hooks/useStoreSettings'
 import { todayDateKey } from '@/utils/format'
 
 export default function SalesPage() {
@@ -23,11 +24,12 @@ export default function SalesPage() {
     <SalesTabs />
     {!memberId ? <Card><P>로그인 후 매출을 조회할 수 있어요.</P><Link to="/login" className="font-bold text-woori-deep">로그인하기</Link></Card>
       : !storeId ? <Card><P>매출을 조회할 매장을 먼저 선택해 주세요.</P><Link to="/" className="font-bold text-woori-deep">홈에서 매장 선택</Link></Card>
-        : <SalesContent key={`${memberId}:${epoch}:${storeId}`} />}
+        : <SalesContent key={`${memberId}:${epoch}:${storeId}`} storeId={storeId} />}
   </Screen>
 }
 
-function SalesContent() {
+function SalesContent({ storeId }) {
+  const store = useStoreDetails(storeId)
   const [today] = useState(todayDateKey)
   const [mode, setMode] = useState('DAY')
   const [range, setRange] = useState(() => overviewRange('DAY', today, today))
@@ -58,7 +60,7 @@ function SalesContent() {
     </div>
     {query.isError ? <Card tone="warn"><InlineError>{query.error.message}</InlineError><button type="button" onClick={() => query.refetch()} className="min-h-11 self-start font-bold text-woori-deep">다시 조회</button></Card> : <>
       <SalesOverviewSummary data={data} loading={query.isLoading} comparisonCaption={overviewComparisonCaption(range, mode)} />
-      <SalesOverviewChart key={`${range.from}:${range.to}:${view}`} controls={<div role="group" aria-label="매출 차트 유형" className="flex min-w-0 flex-1 gap-1 overflow-x-auto">{overviewChartOptions(mode).map((item) => <button key={item.value} type="button" aria-pressed={view === item.value} onClick={() => setView(item.value)} className={`cursor-pointer transition-colors duration-150 hover:bg-woori-tint hover:text-woori-deep active:bg-woori-tint/70 focus-visible:bg-woori-tint min-h-11 shrink-0 whitespace-nowrap rounded-full px-3 sm:px-4 text-caption font-bold outline-offset-2 focus-visible:outline-2 focus-visible:outline-woori-blue sm:text-label ${view === item.value ? 'bg-surface-muted text-ink' : 'text-ink-sub'}`}>{item.label}</button>)}</div>} data={data} trend={extraTrend ? trendQuery.data : data} view={view} loading={query.isLoading || (extraTrend && trendQuery.isLoading)} error={extraTrend ? trendQuery.error : null} onRetry={() => trendQuery.refetch()} />
+      <SalesOverviewChart key={`${range.from}:${range.to}:${view}`} controls={<div role="group" aria-label="매출 차트 유형" className="flex min-w-0 flex-1 gap-1 overflow-x-auto">{overviewChartOptions(mode).map((item) => <button key={item.value} type="button" aria-pressed={view === item.value} onClick={() => setView(item.value)} className={`cursor-pointer transition-colors duration-150 hover:bg-woori-tint hover:text-woori-deep active:bg-woori-tint/70 focus-visible:bg-woori-tint min-h-11 shrink-0 whitespace-nowrap rounded-full px-3 sm:px-4 text-caption font-bold outline-offset-2 focus-visible:outline-2 focus-visible:outline-woori-blue sm:text-label ${view === item.value ? 'bg-surface-muted text-ink' : 'text-ink-sub'}`}>{item.label}</button>)}</div>} data={data} trend={extraTrend ? trendQuery.data : data} store={store.isError ? null : store.data} range={range} view={view} loading={query.isLoading || (extraTrend && trendQuery.isLoading)} error={extraTrend ? trendQuery.error : null} onRetry={() => trendQuery.refetch()} />
     </>}
   </section>
 }

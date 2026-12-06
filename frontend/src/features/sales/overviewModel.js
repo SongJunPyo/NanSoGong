@@ -97,6 +97,45 @@ export function selectOverviewDate(selection, clicked) {
   return { from: min(selection.from, clicked), to: selection.from > clicked ? selection.from : clicked, next: 'from' }
 }
 
+/** 조회 기간의 요일별 영업시간. 마감 시각의 시간대까지 표시하며 미확인 설정은 24시간을 유지한다. */
+export function overviewBusinessHours(store, range) {
+  const all = Array.from({ length: 24 }, (_, hour) => hour)
+  const from = date(range?.from)
+  const to = date(range?.to)
+  if (!store?.openHours || !Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || from > to) return all
+  const weekdays = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
+  const days = Math.min(7, Math.round((to - from) / 86400000) + 1)
+  const hours = new Set()
+  const minutes = (value) => {
+    const match = /^(\d{2}):(\d{2})(?::00)?$/.exec(value ?? '')
+    return match && Number(match[1]) < 24 && Number(match[2]) < 60 ? Number(match[1]) * 60 + Number(match[2]) : null
+  }
+  for (let offset = 0; offset < days; offset += 1) {
+    const day = weekdays[(from.getUTCDay() + offset) % 7]
+    if (store.closedDays?.includes(day)) continue
+    const schedule = store.openHours[day]
+    if (!Array.isArray(schedule) || schedule.length !== 2) return all
+    const start = minutes(schedule[0])
+    const end = minutes(schedule[1])
+    if (start == null || end == null || start === end) return all
+    const last = end < start ? end + 1440 : end
+    for (let hour = Math.floor(start / 60); hour <= Math.floor(last / 60); hour += 1) hours.add(hour % 24)
+  }
+  if (!hours.size || hours.size === 24) return all
+  const sorted = [...hours].sort((a, b) => a - b)
+  if (hours.has(0) && hours.has(23)) {
+    // 자정을 넘는 영업은 가장 긴 휴업 구간 뒤부터 이어서 표시한다.
+    let start = 0, largestGap = 0
+    sorted.forEach((hour, index) => {
+      const next = (index + 1) % sorted.length
+      const gap = (sorted[next] - hour + 24) % 24
+      if (gap > largestGap) { largestGap = gap; start = next }
+    })
+    return [...sorted.slice(start), ...sorted.slice(0, start)]
+  }
+  return sorted
+}
+
 /** 미수신은 제외하고 최고값 한 칸만 고른다. 동률이면 앞선 시간대를 유지한다. */
 export function overviewPeakIndex(buckets, metric) {
   return buckets.reduce((peak, bucket, index) => {

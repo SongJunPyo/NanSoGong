@@ -2,13 +2,14 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { formatSalesCount, formatSalesWon, salesGapPath } from '../salesModel'
 import { formatSalesDate } from '../analytics'
 import SalesLoading from './SalesLoading'
-import { overviewPeakIndex } from '../overviewModel'
+import { overviewBusinessHours, overviewPeakIndex } from '../overviewModel'
 
 const WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일']
 
-export default function SalesOverviewChart({ data, trend, view, loading, error, onRetry, controls }) {
+export default function SalesOverviewChart({ data, trend, store, range, view, loading, error, onRetry, controls }) {
   const [active, setActive] = useState(null)
   const [metric, setMetric] = useState('salesAmount')
+  const [allHours, setAllHours] = useState(false)
   const plot = useRef(null)
   const viewport = useRef(null)
   const tooltipId = useId()
@@ -23,9 +24,13 @@ export default function SalesOverviewChart({ data, trend, view, loading, error, 
     { label: `${data?.to?.slice(0, 4) ?? '이번'}년`, ...data?.totals },
   ] : (view === 'WEEKDAY' ? data?.overview?.weekdayAverages : view === 'HOUR_AVERAGE' ? data?.overview?.hourAverages : trend?.trend) ?? []
   const hourly = view === 'HOUR' || view === 'HOUR_AVERAGE'
-  const visibleSource = hourly ? source.filter((bucket) => Number(bucket.hour) >= 6 && Number(bucket.hour) <= 20) : source
+  const businessHours = overviewBusinessHours(store, range)
+  const limitedHours = hourly && businessHours.length < 24
+  const visibleSource = limitedHours && !allHours
+    ? businessHours.flatMap((hour) => source.filter((bucket) => bucket.hour != null && Number(bucket.hour) === hour)) : source
+  const outsideSales = limitedHours && source.some((bucket) => !businessHours.includes(Number(bucket.hour)) && (Number(bucket.salesAmount ?? 0) !== 0 || Number(bucket.orderCount ?? 0) !== 0))
   const buckets = visibleSource.map((bucket) => ({ ...bucket, label: bucket.label ?? (bucket.weekday ? `${WEEKDAYS[bucket.weekday - 1]}요일` : bucket.hour != null ? `${String(bucket.hour).padStart(2, '0')}:00` : view === 'MONTH' ? `${Number(bucket.start?.slice(0, 4))}.${Number(bucket.start?.slice(5, 7))}월` : view === 'WEEK' ? `${formatSalesDate(bucket.start)} 주` : formatSalesDate(bucket.start)) }))
-  const hasValues = buckets.some((bucket) => bucket[metric] != null)
+  const hasValues = source.some((bucket) => bucket[metric] != null)
   const format = (value) => metric === 'salesAmount' ? formatSalesWon(value) : formatSalesCount(value)
   const max = Math.max(1, ...buckets.map((bucket) => Number(bucket[metric] ?? 0)))
   const defaultIndex = view === 'HOUR' || view === 'HOUR_AVERAGE' ? overviewPeakIndex(buckets, metric) : buckets.length - 1
@@ -46,6 +51,10 @@ export default function SalesOverviewChart({ data, trend, view, loading, error, 
   }
   return <section aria-label="매출 추이" className="min-w-0 py-3">
     <div className="mb-2 flex min-w-0 items-center justify-between gap-2">{controls}{average && <p className="sr-only">받은 날짜 기준 평균</p>}<div role="group" aria-label="그래프 표시 기준" className="ml-auto flex shrink-0 gap-1">{[{ value: 'salesAmount', label: '금액' }, { value: 'orderCount', label: '건수' }].map((item) => <button key={item.value} type="button" aria-pressed={metric === item.value} onClick={() => { setMetric(item.value); setActive(null) }} className={`cursor-pointer transition-colors duration-150 hover:bg-woori-tint hover:text-woori-deep active:bg-woori-tint/70 focus-visible:bg-woori-tint min-h-11 rounded-lg px-2 text-caption sm:px-3 outline-offset-2 focus-visible:outline-2 focus-visible:outline-woori-blue ${metric === item.value ? 'font-bold text-woori-deep' : 'text-ink-sub'}`}>{item.label}</button>)}</div></div>
+    {limitedHours && <div role="group" aria-label="시간대 표시 범위" className="segmented-control mb-1 inline-flex bg-surface-muted">
+      {[{ value: false, label: '영업시간' }, { value: true, label: '전체 시간' }].map((item) => <button key={item.label} type="button" aria-pressed={allHours === item.value} onClick={() => { setAllHours(item.value); setActive(null) }} className={`text-caption ${allHours === item.value ? 'bg-white font-bold text-woori-deep' : 'text-ink-sub'}`}>{item.label}</button>)}
+    </div>}
+    {outsideSales && !allHours && <button type="button" onClick={() => { setAllHours(true); setActive(null) }} className="ml-2 min-h-8 text-caption font-bold text-woori-deep">영업시간 밖 매출 보기</button>}
     {loading ? <SalesLoading label="매출 추이를 조회 중이에요" /> : error ? <div role="alert" className="rounded-input bg-danger-bg p-4 text-caption text-danger">{error.message}<button type="button" onClick={onRetry} className="ml-2 min-h-11 font-bold underline">다시 조회</button></div> : !hasValues ? <p role="status" className="py-10 text-center text-label text-ink-sub">이 기간에 받은 판매 자료가 없어요.</p> : <>
       <div ref={plot} className="relative" onKeyDown={(event) => { if (event.key === 'Escape') setActive(null) }}>
       <div ref={viewport} className="overflow-hidden pt-10 pb-1" onPointerLeave={(event) => { if (event.pointerType === 'mouse') setActive(null) }}>
