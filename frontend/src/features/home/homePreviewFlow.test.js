@@ -58,11 +58,17 @@ test('부족 필터 API 조회 → 유형별 제안·금융 자리·한 줄 부�
     seedSuggestions(cache, briefing().suggestions.data.content)
     const html = render(cache, briefing())
     assert.match(html, /AI 운영 제안/)
-    assert.equal((html.match(/title="운영 제안 /g) ?? []).length, HOME_PREVIEW_LIMIT - 1)
+    assert.equal((html.match(/title="운영 제안 /g) ?? []).length, HOME_PREVIEW_LIMIT - 2)
     assert.doesNotMatch(html, /운영 제안 4|근거는 상세에서 확인|우리 매장 현황|확인 대상이 없어요|AI 운영 분석|분석 시작/)
     assert.match(html, /당근, 딸기 외 1개 부족/)
     assert.match(html, /href="\/finance\/funds"/)
     assert.match(html, /href="\/inventory\?status=SHORTAGE"/)
+    const purchaseRow = html.match(/<li[^>]*>[\s\S]*?<\/li>/)?.[0] ?? ''
+    assert.match(purchaseRow, /긴급/)
+    assert.match(purchaseRow, /당근, 딸기 외 1개 부족/)
+    assert.doesNotMatch(purchaseRow, /운영 제안 1/)
+    assert.equal((html.match(/href="\/inventory\?status=SHORTAGE"/g) ?? []).length, 1)
+    assert.doesNotMatch(html, /aria-label="입고 확인"/)
   } finally { cache.clear() }
 })
 
@@ -75,6 +81,7 @@ test('이전 분석의 진행 상태와 관계없이 저장된 쿠폰·메뉴·�
       { suggestionId: 13, suggestionType: 'PURCHASE', title: '발주 검토' },
     ]))
     data.aiAnalysis.data.runningJob = { jobId: 9, status: 'RUNNING' }
+    cache.setQueryData(homeShortagesQueryOptions({}, scope).queryKey, page([]))
     seedSuggestions(cache, data.suggestions.data.content)
     const html = render(cache, data)
     for (const title of ['쿠폰 검토', '메뉴 검토', '발주 검토']) assert.ok(html.includes(title))
@@ -116,6 +123,7 @@ test('조회 실패는 빈 성공이나 이전 부족 요약으로 표시하지 
     const html = render(cache, data)
     assert.doesNotMatch(html, /운영 분석 조회 실패|AI 운영 분석|분석 시작/)
     assert.match(html, /재고 서버 조회 실패/)
+    assert.match(html, /부족 재고 확인 필요/)
     assert.doesNotMatch(html, /당근 부족|아직 등록된 운영 제안이 없습니다|확인 대상이 없어요/)
     fail = false
     await cache.fetchQuery({ ...options, staleTime: 0 })

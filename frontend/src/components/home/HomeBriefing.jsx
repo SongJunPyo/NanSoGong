@@ -4,7 +4,6 @@ import { ChevronRight } from 'lucide-react'
 import { Skeleton } from '@/components/ui/loading'
 import { Sheet } from '@/components/ui/sheet'
 import HomeAiPreview from './HomeAiPreview'
-import { homeShortageSummary } from '@/features/home/homeAnalysisModel'
 import { useHomeShortages, useHomeSuggestionGroups } from '@/features/home/queries'
 import { useFinanceFundsPlan } from '@/features/finance/queries'
 import { FUNDS_INPUT } from '@/features/finance/fundsPlanModel'
@@ -37,13 +36,12 @@ function ReceivingList({ page, pending, error, fetchedAt, onPage }) {
   </div>
 }
 
-/** 고정된 네 유형의 제안과 별도의 실제 재고·입고 확인을 표시한다. */
+/** 부족 재고를 포함한 네 유형의 제안과 별도의 입고 확인을 표시한다. */
 export default function HomeBriefing({ query, onReceivingPage }) {
   const [receivingOpen, setReceivingOpen] = useState(false)
   const shortages = useHomeShortages()
   const suggestionQueries = useHomeSuggestionGroups()
   const finance = useFinanceFundsPlan(FUNDS_INPUT, todayDateKey())
-  const shortageText = homeShortageSummary(shortages.isError ? null : shortages.data)
   const data = query.isError ? null : query.data
   const receiving = data?.receiving.available ? data.receiving.data : null
   const receivingError = query.error?.message ?? data?.receiving.error?.message
@@ -53,15 +51,11 @@ export default function HomeBriefing({ query, onReceivingPage }) {
   }
 
   return <>
-    <section aria-labelledby="home-briefing-title" aria-busy={Object.values(suggestionQueries).some((item) => item.isFetching) || finance.isFetching} className="flex min-w-0 flex-col gap-3 rounded-card border border-line bg-white p-5">
+    <section aria-labelledby="home-briefing-title" aria-busy={Object.values(suggestionQueries).some((item) => item.isFetching) || finance.isFetching || shortages.isFetching} className="flex min-w-0 flex-col gap-3 rounded-card border border-line bg-white p-5">
       <h2 id="home-briefing-title" className="text-h2 font-bold text-ink">AI 운영 제안</h2>
-      <HomeAiPreview queries={suggestionQueries} finance={finance} />
+      <HomeAiPreview queries={suggestionQueries} finance={finance} shortages={shortages} />
     </section>
-    {(shortageText || shortages.isError || receiving?.totalElements > 0 || receivingError) && <section aria-label="재고·입고 확인" className="mt-3 flex min-w-0 flex-col gap-3 rounded-card border border-line bg-white p-5">
-      {shortageText && <Link to="/inventory?status=SHORTAGE" title={shortageText} className="flex min-h-11 min-w-0 items-center gap-2 rounded-input bg-warning-bg px-3 py-2 text-caption font-bold text-ink focus-visible:outline-2 focus-visible:outline-woori-blue">
-        <span className="min-w-0 flex-1 truncate">{shortageText}</span><ChevronRight size={16} aria-hidden="true" className="shrink-0 text-woori-deep" />
-      </Link>}
-      {shortages.isError && <p role="alert" className="text-caption text-danger">{shortages.error.message}<button type="button" onClick={() => shortages.refetch()} className="ml-2 min-h-11 font-bold underline">재고 다시 조회</button></p>}
+    {(receiving?.totalElements > 0 || receivingError) && <section aria-label="입고 확인" className="mt-3 flex min-w-0 flex-col gap-3 rounded-card border border-line bg-white p-5">
       {receiving?.totalElements > 0 && <button type="button" onClick={() => setReceivingOpen(true)} className="flex min-h-11 items-center justify-between gap-2 text-caption font-medium text-woori-deep">미입고 발주 {receiving.totalElements}건<ChevronRight size={16} aria-hidden="true" /></button>}
       {receivingError && <p role="alert" className="text-caption text-danger">{receivingError}</p>}
     </section>}

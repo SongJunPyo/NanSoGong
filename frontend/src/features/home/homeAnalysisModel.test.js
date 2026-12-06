@@ -37,3 +37,12 @@ test('부족 재고는 이름 두 개와 나머지 수량을 한 줄로 정리�
   assert.equal(homeShortageSummary({ totalElements: 1, content: [{ name: '우유' }] }), '우유 부족')
   assert.equal(homeShortageSummary({ totalElements: 0, content: [] }), '')
 })
+
+test('실제 부족 재고는 일반 발주 제안보다 우선하며 발주 한 자리에 긴급으로 표시한다', () => {
+  const suggestions = { content: [{ suggestionId: 1, suggestionType: 'PURCHASE', title: '다음 주 발주', urgency: 'NORMAL', status: 'PENDING' }] }
+  const tasks = homePreviewTasks(suggestions, { totalElements: 1, content: [{ name: '크림치즈' }] })
+  assert.equal(tasks.length, 4)
+  assert.deepEqual(tasks[0], { type: 'PURCHASE', label: '발주', title: '크림치즈 부족', urgency: 'URGENT', isShortage: true, to: '/inventory?status=SHORTAGE' })
+  assert.equal(homePreviewTasks(suggestions, { totalElements: 0, content: [] })[0].title, '다음 주 발주')
+  assert.equal(homePreviewTasks(suggestions)[0].urgency, 'NORMAL')
+})
