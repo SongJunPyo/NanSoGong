@@ -22,7 +22,7 @@ export default function SalesDiagnosisResult({ result, period, enabled, stale })
   const peak = diagnosisPeak(hours, compared?.[metric]?.amount)
   const possible = (result.causes ?? []).filter((cause) => cause.kind !== 'OBSERVED')
   const observed = (result.causes ?? []).filter((cause) => cause.kind === 'OBSERVED')
-  const primaryCause = possible[0]
+  const primaryCause = possible[0] ?? observed[0]
   const ready = !summary.isPending && !summary.isError
   const compareError = hasComparison && comparison.isError ? comparison.error : null
   const retry = () => { summary.refetch(); if (hasComparison) comparison.refetch() }
@@ -70,17 +70,23 @@ export default function SalesDiagnosisResult({ result, period, enabled, stale })
       <p className="mt-1 text-[12px] leading-relaxed text-ink-sub sm:text-caption">{peak.label} {diagnosisDelta(peak.delta, metric).replace(/[▲▼] /, '')} · 전체 {diagnosisDelta(compared?.[metric]?.amount, metric).replace(/[▲▼] /, '')}</p>
     </section>}
 
-    <section aria-labelledby="diagnosis-cause-title" className="rounded-2xl border border-line p-3 sm:p-4">
-      <h3 id="diagnosis-cause-title" className="text-[18px] font-bold text-ink sm:text-h2">가능한 원인</h3>
-      {primaryCause ? <>
-        <span className="mt-2 inline-flex rounded-md bg-woori-tint px-2 py-1 text-[11px] font-bold text-woori-deep">가능한 요인</span>
-        <p className="mt-1 text-[16px] font-bold leading-relaxed text-ink sm:text-h2">{primaryCause.observed}</p>
-        {ready && hasComparison && <dl className="mt-3 divide-y divide-line rounded-xl bg-surface-muted px-3 text-[12px] sm:text-label">
-          {METRICS.slice(1).map(({ key, label: title }) => <div key={key} className="flex flex-wrap items-center justify-between gap-x-3 py-1.5"><dt className="text-ink-sub">{title}</dt><dd className="font-medium text-ink">{diagnosisValue(compared?.totals?.[key], key)} → {diagnosisValue(data?.totals?.[key], key)}</dd></div>)}
-        </dl>}
-        <p className="mt-3 text-[12px] font-bold text-woori-deep sm:text-caption">이렇게 판단했어요</p>
-        <p className="mt-0.5 text-[12px] leading-relaxed text-ink sm:text-label">{primaryCause.basis || '이 요인의 상세 근거는 제공되지 않았어요.'}</p>
-      </> : <p className="mt-2 text-[13px] leading-relaxed text-ink-sub">{observed[0]?.observed ?? '원인을 설명할 자료가 아직 부족해요.'}</p>}
+    <section aria-labelledby="diagnosis-cause-title" className="rounded-2xl border border-line p-4">
+      <h3 id="diagnosis-cause-title" className="inline-flex rounded-full bg-woori-blue/10 px-3 py-1 text-[11px] font-bold text-woori-deep">가능한 요인</h3>
+      <p className="mt-2 text-[15px] font-bold leading-relaxed text-ink">{primaryCause?.observed ?? '원인을 설명할 자료가 아직 부족해요.'}</p>
+      {ready && hasComparison && <dl aria-label="주문 수·객단가 변화" className="mt-3 grid grid-cols-2 gap-2">
+        {METRICS.slice(1).map(({ key, label: title }) => {
+          const difference = compared?.[key]
+          return <div key={key} className="min-w-0 rounded-xl bg-surface-muted p-3">
+            <dt className="text-[11px] text-ink-sub">{title}</dt>
+            <dd className="num mt-2 flex flex-wrap items-baseline gap-x-1 text-[13px] font-bold text-ink"><span className="whitespace-nowrap">{diagnosisValue(compared?.totals?.[key], key)}</span><span aria-hidden="true">→</span><span className="sr-only">에서</span><span className="whitespace-nowrap">{diagnosisValue(data?.totals?.[key], key)}</span></dd>
+            <dd className={`num mt-1 text-[12px] font-semibold ${diagnosisTone(diagnosisNumber(difference?.rate))}`}>{formatSalesRate(difference)}</dd>
+          </div>
+        })}
+      </dl>}
+      {primaryCause?.basis && <div className="mt-4 border-t border-line pt-3">
+        <p className="text-[12px] font-bold text-woori-deep">이렇게 판단했어요</p>
+        <p className="mt-1 text-[13px] leading-relaxed text-ink-sub">{primaryCause.basis}</p>
+      </div>}
     </section>
     {stale && <p className="text-[11px] leading-relaxed text-warning">진단 뒤 자료가 바뀌었어요. 차트·수치는 현재 매출 자료, 원인 설명은 저장된 진단 기준이에요.</p>}
   </div>
