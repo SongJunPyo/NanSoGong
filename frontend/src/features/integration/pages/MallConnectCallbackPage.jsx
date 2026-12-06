@@ -5,6 +5,7 @@ import { Button, Card, H2, P } from '@/components/common/ui'
 import { SkeletonCard } from '@/components/ui/loading'
 import { toast } from '@/components/ui/toast'
 import { useMallConnectActions } from '@/features/integration/mallConnectQueries'
+import { connectedMessage } from '@/features/integration/mallConnectModel'
 
 /**
  * 53-2 쇼핑몰 연결 콜백 (#465). 쇼핑몰 허락 화면이 ?code=&state= (취소면 ?error=access_denied) 를 붙여 돌려보낸다.
@@ -29,7 +30,7 @@ export default function MallConnectCallbackPage() {
     sent.current = true
     complete.mutateAsync({ mallKey, state, code })
       .then((mall) => {
-        toast(`${mall.mallName}을 연결했어요.`)
+        toast(connectedMessage(mall.mallName))
         navigate('/settings/integrations', { replace: true })
       })
       .catch((err) => setError(err.message))
