@@ -171,6 +171,22 @@ class PurchaseExecutorMallSessionFlowTest {
     }
 
     @Test
+    void unknownCommandTypeCannotBeIssued() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> commandTokens.issue(commandId, storeId, "saebyeok", "PLACE_ORDER", Instant.now().plusSeconds(60)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void storedTokenWithUnknownCommandTypeIs401() throws Exception {
+        connect(storeId, memberId);
+        String token = "planted-" + UUID.randomUUID();
+        String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8)));
+        redis.opsForValue().set("purchase:command-token:" + hash, JSON.writeValueAsString(Map.of(
+                "commandId", commandId.toString(), "storeId", storeId, "mallKey", "saebyeok", "commandType", "PLACE_ORDER")), java.time.Duration.ofMinutes(5));
+        mockMvc.perform(session(commandId, token)).andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void notConnectedReturns409() throws Exception {
         String token = issue(commandId, storeId);
         mockMvc.perform(session(commandId, token))
