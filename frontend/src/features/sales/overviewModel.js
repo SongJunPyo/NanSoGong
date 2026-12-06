@@ -56,8 +56,8 @@ export function overviewChangeText(change, label) {
   if (change?.amount == null) return '비교할 매출 자료가 아직 없어요.'
   const amount = Number(change.amount)
   if (!Number.isFinite(amount)) return '비교할 매출 자료를 확인할 수 없어요.'
-  if (amount === 0) return `실매출이 ${label}와 같아요.`
-  return `실매출이 ${label}보다 ${won(Math.abs(amount))}원 ${amount > 0 ? '높아요' : '낮아요'}.`
+  if (amount === 0) return `${label} 대비 변동 없음`
+  return `${label}보다 ${won(Math.abs(amount))}원 ${amount > 0 ? '↑' : '↓'}`
 }
 
 /** 오늘 하루는 AI 서버가 받지 않는다. 기본 일간 화면에서는 어제까지 최근 7일을 분석한다. */

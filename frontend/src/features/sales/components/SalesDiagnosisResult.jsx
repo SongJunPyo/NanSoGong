@@ -71,7 +71,7 @@ export default function SalesDiagnosisResult({ result, period, enabled, stale })
     </section>}
 
     <section aria-labelledby="diagnosis-cause-title" className="rounded-2xl border border-line p-4">
-      <h3 id="diagnosis-cause-title" className="inline-flex rounded-full bg-woori-blue/10 px-3 py-1 text-[11px] font-bold text-woori-deep">가능한 요인</h3>
+      <h3 id="diagnosis-cause-title" className="inline-flex rounded-md bg-woori-blue/10 px-2 py-1 text-[11px] font-bold text-woori-deep">가능한 요인</h3>
       <p className="mt-2 text-[15px] font-bold leading-relaxed text-ink">{primaryCause?.observed ?? '원인을 설명할 자료가 아직 부족해요.'}</p>
       {ready && hasComparison && <dl aria-label="주문 수·객단가 변화" className="mt-3 grid grid-cols-2 gap-2">
         {METRICS.slice(1).map(({ key, label: title }) => {
