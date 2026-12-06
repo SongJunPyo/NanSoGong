@@ -43,12 +43,13 @@ Python(`ai/tests/test_executor_models.py`)이 이 파일들로 모양을 검증�
 | `LOOKUP_PRODUCT` | `{ productId }` | 상품 하나 조회 (주 거래처 지정 상품 확인). AI가 브라우저로 연다 |
 | `SEARCH_PRODUCTS` | `{ keyword }` (1 ~ 100자) | 대안 검색. AI가 브라우저로 찾는다 |
 | `LIST_ORDERS` | `{ orderedFrom }` | 이 시각 이후 주문 내역 조회 (결제 확인). 고정 코드로 읽는다 |
-| `CREATE_CHECKOUT` | `{ executionId, items[{ approvalId, productId, optionId, qty, sellerName, deliverBy }], maxTotalAmount }` | **주문서 만들기.** 승인된 실행에만 발급한다. 결제는 하지 않는다 |
+| `CREATE_CHECKOUT` | `{ executionId, items[{ approvalId, productId, optionId, optionName, qty, sellerName, deliverBy }], maxTotalAmount }` | **주문서 만들기.** 승인된 실행에만 발급한다. 결제는 하지 않는다 |
 
 - `expiresAt`은 `issuedAt`보다 뒤여야 합니다. 이 시각이 지난 명령은 실행기가 처리하지 않고 `FAILED` · `EXPIRED`로 돌려줍니다. 오래된 명령을 늦게 실행하지 않기 위해서입니다.
 - `CREATE_CHECKOUT`
   - `items`는 1줄 이상입니다. `qty`는 1 이상 정수이고, 같은 상품 · 옵션은 한 번만 넣습니다.
   - 쇼핑몰별 주문 대기에 여러 승인이 모이므로, 줄마다 그 품목을 허락한 승인(`approvalId`)을 넣습니다.
+  - `optionName` 은 옵션의 화면 이름(예: `홀빈`)입니다 (1 ~ 100자). 쇼핑몰 화면에는 옵션 번호가 보이지 않아서, AI 가 화면에서 옵션을 고를 때 씁니다 ([브라우저 도구 계약](../browser-tools/README.md)). 주문서 대조는 지금처럼 `optionId` 로 합니다. Spring 은 상품 조회 결과(`options[].optionName`)의 이름을 승인 범위에 함께 두었다가 채웁니다 (#408).
   - 품목마다 승인한 판매자(`sellerName`)와 도착 기한(`deliverBy`, `YYYY-MM-DD` 한국 날짜)을 넣습니다. Spring이 검증한 뒤 명령 전달 사이에 바뀔 수 있어서, 실행기는 **주문서를 만든 뒤** 담은 품목(재고 있음)마다 주문서와 다시 비교합니다. 판매자가 다르거나 도착 예정일이 `deliverBy`보다 늦으면 주문서를 보내지 않고 `FAILED` · `SCOPE_MISMATCH`로 돌려줍니다. 품절이라 담지 않은 품목은 비교하지 않습니다 (그 품목 때문에 다른 품목까지 막지 않게).
   - 가정: 판매자는 이름으로 구분하고, 앞뒤 공백을 뺀 이름이 같아야 합니다 (목업 쇼핑몰에 판매자 ID가 없음).
   - `deliverBy`는 승인할 때 본 도착 예정일을 상한으로 씁니다. Spring이 승인 범위(`approved_scope`)의 품목별 `deliverBy`로 채웁니다.
