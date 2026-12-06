@@ -45,3 +45,18 @@ test('전체 포함 다섯 분류, 빈 분류와 새 유형을 숨김 없이 처
   assert.deepEqual(filterAnalysisActions([], 'ALL'), [])
   assert.equal(filterAnalysisActions(actions, 'COUPON')[0], actions[0])
 })
+
+test('저장된 세트·콤보 운영 제안은 모든 분류에서 제외하고 개별 메뉴·쿠폰과 원본은 유지한다', () => {
+  const actions = [
+    { type: 'MENU', title: '아침 세트 메뉴를 검토해요' },
+    { type: 'MENU', title: '메뉴 검토', reason: '커피와 베이커리를 세트로 묶어 보세요.' },
+    { type: 'COUPON', title: 'Breakfast combo 할인' },
+    { type: 'MENU', title: '라떼 레시피 개선' },
+    { type: 'COUPON', title: '오후 라떼 쿠폰' },
+  ]
+  const original = structuredClone(actions)
+  assert.deepEqual(filterAnalysisActions(actions), actions.slice(3))
+  assert.deepEqual(filterAnalysisActions(actions, 'MENU'), [actions[3]])
+  assert.deepEqual(filterAnalysisActions(actions, 'COUPON'), [actions[4]])
+  assert.deepEqual(actions, original)
+})
