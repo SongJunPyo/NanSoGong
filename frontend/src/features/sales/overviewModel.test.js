@@ -65,8 +65,8 @@ test('일간 AI 버튼은 완료된 최근 7일을 사용하고 과거 일간은
 })
 
 test('주·월 추이는 별도의 이력을 조회하고 연간 평균 차트도 금액을 프론트에서 합산하지 않는다', () => {
-  assert.deepEqual(overviewTrendParams({ from: '2026-11-30', to: today }, 'WEEK', 'WEEK'), { from: '2026-10-26', to: today, groupBy: 'WEEK' })
-  assert.deepEqual(overviewTrendParams({ from: '2026-12-01', to: today }, 'MONTH', 'MONTH'), { from: '2026-05-01', to: today, groupBy: 'MONTH' })
+  assert.deepEqual(overviewTrendParams({ from: '2026-11-30', to: today }, 'WEEK', 'WEEK', today), { from: '2026-10-19', to: '2026-11-29', groupBy: 'WEEK' })
+  assert.deepEqual(overviewTrendParams({ from: '2026-12-01', to: today }, 'MONTH', 'MONTH', today), { from: '2026-04-01', to: '2026-11-30', groupBy: 'MONTH' })
   assert.ok(overviewChartOptions('YEAR').some((item) => item.value === 'WEEKDAY'))
   assert.ok(overviewChartOptions('MONTH').some((item) => item.value === 'HOUR_AVERAGE'))
 })

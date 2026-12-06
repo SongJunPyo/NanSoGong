@@ -193,6 +193,17 @@ export function usePromotions(params) {
   return useQuery(promotionsQueryOptions(couponApi, useCouponReadScope(), params))
 }
 
+export function useCouponCalendar(range) {
+  const scope = useCouponReadScope()
+  return useQuery({
+    ...promotionsQueryOptions(couponApi, scope, range),
+    queryKey: [...couponReadScopeKey(scope), 'calendar', range.from, range.to],
+    queryFn: ({ signal }) => couponApi.getCalendarCoupons(scope.storeId, range, { signal }),
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+  })
+}
+
 export function useCouponManagement(couponId) {
   const scope = useCouponReadScope()
   return useQuery({ queryKey: [...couponReadScopeKey(scope), 'management', String(couponId)], queryFn: ({ signal }) => couponHttp.getManagement(scope.storeId, couponId, { signal }), enabled: Boolean(scope.memberId && scope.storeId && couponId), retry: false })

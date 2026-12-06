@@ -9,6 +9,7 @@ import { loginDestination } from '@/utils/auth'
 import { useSignupStore } from '@/store/useSignupStore'
 import { useSessionRestore } from '@/hooks/useSessionRestore'
 import SessionLoading from '@/components/auth/SessionLoading'
+import dalbaLogin from '@/assets/dalba-login.png'
 
 export default function LoginPage() {
   const location = useLocation()
@@ -34,7 +35,11 @@ export default function LoginPage() {
   }
   if (!restoration.ready && !restoration.error) return <SessionLoading />
   return (
-    <AuthLayout title="로그인" description="사장님의 매장 운영을 이어서 확인하세요.">
+    <AuthLayout title="로그인" showVerificationNotice={false} brandIcon={
+      <svg viewBox="255 40 465 350" className="size-10" aria-hidden="true" focusable="false">
+        <image href={dalbaLogin} width="1065" height="992" />
+      </svg>
+    }>
       {restoration.error && <div><p role="alert" className="text-caption text-danger">{restoration.error.message}</p><button type="button" onClick={restoration.retry} className="min-h-10 text-label text-woori-deep">다시 연결하기</button></div>}
       {location.state?.passwordReset && <p role="status" className="text-label text-success">비밀번호를 변경했어요. 새 비밀번호로 로그인해 주세요.</p>}
       <form noValidate onSubmit={submit} className="space-y-4">

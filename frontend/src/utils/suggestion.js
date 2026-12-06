@@ -5,3 +5,11 @@ const SUGGESTION_STATUS_LABEL = {
 
 /** 가리키는 제안의 현재 상태. 없는 값은 빈 글, 모르는 값은 서버 코드를 유지한다. */
 export const suggestionStatusLabel = (status) => (status ? SUGGESTION_STATUS_LABEL[status] ?? status : '')
+
+/** 범위에서 제외한 세트 메뉴 제안은 홈·전체 제안·알림에 표시하지 않는다. */
+export function isSetSuggestion(suggestion) {
+  if (!['MENU', 'COUPON'].includes(suggestion?.suggestionType)) return false
+  const names = [suggestion.title, suggestion.payload?.name].filter((value) => typeof value === 'string').join(' ')
+  return /세트|\bset\b/iu.test(names)
+    || (suggestion.suggestionType === 'MENU' && Array.isArray(suggestion.payload?.componentNames) && suggestion.payload.componentNames.length > 1)
+}

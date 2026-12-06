@@ -52,7 +52,7 @@ export default function AppRouter() {
         <ScrollToTop />
         <AppLayout />
       </div>
-      <Toaster />   {/* toast() 가 그려지는 자리 — 웹: 오른쪽 위 / 앱: 아래 스낵바 */}
+      <Toaster />
     </BrowserRouter>
   )
 }
@@ -70,16 +70,13 @@ function ScrollToTop() {
 function AppLayout() {
   const { pathname } = useLocation()
   const token = useAuthStore((state) => state.accessToken)
-  const authScreen = ['/login', '/signup', '/find-password', '/onboarding/store'].some(
-    (path) => pathname === path || pathname.startsWith(`${path}/`),
-  )
-  // 가입·초기 설정·잠금 화면은 메뉴 없이 입력에 집중하는 폭을 유지한다.
+  // 가입·초기 설정·잠금 화면은 하단 메뉴와 도우미를 표시하지 않는다.
   const accountScreen = ['/login', '/signup', '/find-password', '/onboarding', '/lock'].some(
     (path) => pathname === path || pathname.startsWith(`${path}/`),
   )
 
   return (
-    <div className={`mx-auto min-h-dvh w-full ${accountScreen ? authScreen ? 'max-w-5xl' : 'max-w-lg' : 'max-w-[1600px] lg:flex lg:items-start'}`}>
+    <div className="mobile-app-frame">
       {!accountScreen && <DesktopNav />}
       <div className="relative min-h-dvh min-w-0 flex-1 bg-white">
         <Suspense fallback={<main role="status" className="p-8 text-label text-ink-sub">화면을 불러오는 중이에요.</main>}>

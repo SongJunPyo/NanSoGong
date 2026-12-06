@@ -7,7 +7,7 @@ export default function AuthField({ label, error, hint, right, type = 'text', id
   const [visible, setVisible] = useState(false)
   return (
     <div className="min-w-0 space-y-1.5">
-      <label htmlFor={id} className="block text-label font-bold text-ink">{label}</label>
+      <label htmlFor={id} className="block text-label font-medium text-ink-sub">{label}</label>
       <div className="flex items-start gap-2">
         <div className="relative min-w-0 flex-1">
           <input

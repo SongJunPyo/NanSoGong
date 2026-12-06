@@ -243,7 +243,7 @@ export default function InventoryPage() {
                   ← 사용 중 품목으로
                 </button>
               ) : (
-                <div role="group" aria-label="재고 상태" className="flex gap-2 overflow-x-auto pr-6 [scrollbar-width:none] sm:pr-0">
+                <div role="group" aria-label="재고 상태" className="flex gap-1 overflow-x-auto pr-6 [scrollbar-width:none] sm:pr-0">
                   {STOCK_TABS.map((t) => {
                     const on = tab === t.key
                     return (
@@ -252,7 +252,7 @@ export default function InventoryPage() {
                         type="button"
                         aria-pressed={on}
                         onClick={() => setTab(t.key)}
-                        className={`min-h-11 shrink-0 rounded-chip px-4 text-label ${
+                        className={`min-h-8 shrink-0 rounded-chip px-2.5 text-[12px] ${
                           on ? 'bg-woori-deep font-bold text-white' : `bg-surface-muted font-medium ${SUB}`
                         }`}
                       >

@@ -8,7 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import { createInventoryApi } from '../../api/inventory-server.js'
-import { homeShortagesQueryOptions, homeSuggestionsQueryOptions } from './homeQueries.js'
+import { homeShortagesQueryOptions, homeSuggestionsQueryOptions, homeSuggestionTypeQueryOptions } from './homeQueries.js'
 import { createHomeApi } from '../../api/home-server.js'
 import { HOME_PREVIEW_LIMIT } from './homeAnalysisModel.js'
 
@@ -29,16 +29,23 @@ after(async () => { Object.assign(authInitial, previousAuth); storeInitial.store
 
 const page = (content, totalElements = content.length) => ({ content, totalElements, totalPages: 1, number: 0, last: true })
 const section = (data) => ({ available: true, data })
-const tasks = Array.from({ length: HOME_PREVIEW_LIMIT + 1 }, (_, i) => ({ title: `운영 제안 ${i + 1}`, type: 'COUPON', suggestionId: i + 1, urgency: 'NORMAL', reason: '근거는 상세에서 확인' }))
+const tasks = Array.from({ length: HOME_PREVIEW_LIMIT + 1 }, (_, i) => ({ title: `운영 제안 ${i + 1}`, type: ['PURCHASE', 'MENU', 'COUPON', 'MENU'][i % 4], suggestionId: i + 1, urgency: 'NORMAL', reason: '근거는 상세에서 확인' }))
 const briefing = (result = { tasks }, suggestions = page(tasks.map((task) => ({ ...task, suggestionType: task.type })))) => ({
   aiAnalysis: section({ result }), suggestions: section(suggestions), receiving: section(page([])),
 })
 const render = (cache, data) => renderToStaticMarkup(createElement(QueryClientProvider, { client: cache }, createElement(MemoryRouter, null, createElement(Briefing, {
   query: { data }, onReceivingPage: () => {},
 }))))
-const client = () => new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false, gcTime: Infinity } } })
+const seedSuggestions = (cache, suggestions = []) => {
+  for (const type of ['PURCHASE', 'MENU', 'COUPON']) cache.setQueryData(homeSuggestionTypeQueryOptions({}, scope, type).queryKey, page(suggestions.filter((item) => item.suggestionType === type)))
+}
+const client = () => {
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false, gcTime: Infinity } } })
+  seedSuggestions(cache)
+  return cache
+}
 
-test('부족 필터 API 조회 → 홈의 실제 제안 3개·한 줄 부족 요약 → 전체/발주 검토 링크', async () => {
+test('부족 필터 API 조회 → 유형별 제안·금융 자리·한 줄 부족 요약 → 검토 링크', async () => {
   const cache = client()
   const paths = []
   const api = createInventoryApi(async (path) => { paths.push(path); return page([{ name: '당근' }, { name: '딸기' }], 3) })
@@ -48,12 +55,13 @@ test('부족 필터 API 조회 → 홈의 실제 제안 3개·한 줄 부족 요
     assert.equal(requested.pathname, `/stores/${scope.storeId}/inventory-items/stocks`)
     assert.deepEqual(requested.searchParams.getAll('status'), ['SHORTAGE'])
     assert.equal(requested.searchParams.get('size'), '2')
+    seedSuggestions(cache, briefing().suggestions.data.content)
     const html = render(cache, briefing())
     assert.match(html, /AI 운영 제안/)
-    assert.equal((html.match(/title="운영 제안 /g) ?? []).length, HOME_PREVIEW_LIMIT)
+    assert.equal((html.match(/title="운영 제안 /g) ?? []).length, HOME_PREVIEW_LIMIT - 1)
     assert.doesNotMatch(html, /운영 제안 4|근거는 상세에서 확인|우리 매장 현황|확인 대상이 없어요|AI 운영 분석|분석 시작/)
     assert.match(html, /당근, 딸기 외 1개 부족/)
-    assert.match(html, /href="\/suggestions"/)
+    assert.match(html, /href="\/finance\/funds"/)
     assert.match(html, /href="\/inventory\?status=SHORTAGE"/)
   } finally { cache.clear() }
 })
@@ -67,6 +75,7 @@ test('이전 분석의 진행 상태와 관계없이 저장된 쿠폰·메뉴·�
       { suggestionId: 13, suggestionType: 'PURCHASE', title: '발주 검토' },
     ]))
     data.aiAnalysis.data.runningJob = { jobId: 9, status: 'RUNNING' }
+    seedSuggestions(cache, data.suggestions.data.content)
     const html = render(cache, data)
     for (const title of ['쿠폰 검토', '메뉴 검토', '발주 검토']) assert.ok(html.includes(title))
     assert.match(html, /href="\/promotions\/11"/)
@@ -83,8 +92,8 @@ test('브리핑 상위 5건이 재고 알림뿐이어도 유형 필터 API로 �
     return page([{ suggestionId: 31, suggestionType: 'MENU', title: '신메뉴 검토' }])
   })
   try {
-    await cache.fetchQuery(homeSuggestionsQueryOptions(api, scope, 0))
-    assert.deepEqual(requested.searchParams.getAll('type'), ['PURCHASE', 'COUPON', 'MENU'])
+    await cache.fetchQuery(homeSuggestionTypeQueryOptions(api, scope, 'MENU'))
+    assert.deepEqual(requested.searchParams.getAll('type'), ['MENU'])
     const data = briefing(null, page(Array.from({ length: 5 }, (_, i) => ({ suggestionId: i, suggestionType: 'STOCK_ALERT', title: '재고 기록 알림' }))))
     assert.match(render(cache, data), /신메뉴 검토/)
     assert.doesNotMatch(render(cache, data), /재고 기록 알림/)
