@@ -134,6 +134,23 @@ public class PurchaseOrderItem {
         this.closeReason = reason;
     }
 
+    /** 거래처가 이 줄을 접수함 (#408): ORDERED → ACCEPTED */
+    public void accept() {
+        if (lineStatus == PurchaseOrderLineStatus.ORDERED) {
+            this.lineStatus = PurchaseOrderLineStatus.ACCEPTED;
+        }
+    }
+
+    /** 거래처가 이 줄을 거절함 (#408, 품절 등): → REJECTED. 입고 예정에서 빠진다 */
+    public void reject(String reason, Instant at) {
+        if (lineStatus.isFinished()) {
+            throw new IllegalStateException("이미 끝난 줄입니다: " + id + " (" + lineStatus + ")");
+        }
+        this.lineStatus = PurchaseOrderLineStatus.REJECTED;
+        this.closedAt = at;
+        this.closeReason = reason;
+    }
+
     /** 이번 입고까지 도착 합계로 줄 상태를 정한다: 주문 수량에 닿으면 RECEIVED, 아니면 PARTIALLY_RECEIVED */
     public void applyReceipt(BigDecimal arrivedTotal) {
         this.lineStatus = arrivedTotal.compareTo(quantity) >= 0

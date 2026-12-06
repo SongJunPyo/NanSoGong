@@ -28,7 +28,7 @@ import java.util.Map;
  * @param salesFullyReceived 기간의 모든 날 판매 자료를 받았는지
  * @param receivedFrom       받은 범위 시작 (첫 판매 영업일)
  * @param syncedUntil        POS 마지막 동기화 시각 (받은 범위 끝)
- * @param material           판매 기준 추정 재료 원가
+ * @param material           판매 기준 추정 재료 · 포장재 원가 (레시피의 포장 · 배달 전용 줄 포함)
  * @param operatingCost      운영 비용 합계 (입력된 비용 기준, 기간 배분 후)
  * @param costRate           원가율 = 재료 원가 ÷ 매출액 (원가율 · 비용 구성과 같은 값). 재료 원가가 null 이거나 매출 0 이면 null
  * @param totalCost          총비용 = 재료 원가 + 운영 비용. 재료 원가가 null 이면 null

@@ -95,6 +95,11 @@ public class SalesOrderItem {
     @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal refundedAmount;
 
+    /** 이 줄의 주문 유형. POS 가 줄마다 주지 않았으면 null 이고 주문(SalesOrder.orderType)을 따른다 (#358 리뷰) */
+    @Enumerated(EnumType.STRING)
+    @Column(length = 10)
+    private SalesOrderType orderType;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private SalesDeductStatus deductStatus;
@@ -119,7 +124,16 @@ public class SalesOrderItem {
     public static SalesOrderItem create(Long storeId, Long salesOrderId, int lineNo, String posMenuCode, Long menuId,
                                         String menuName, int quantity, int canceledQuantity, BigDecimal unitPrice,
                                         BigDecimal discountAmount, List<SalesOrderItemOption> options) {
+        return create(storeId, salesOrderId, lineNo, posMenuCode, menuId, menuName, quantity, canceledQuantity, unitPrice,
+                discountAmount, options, null);
+    }
+
+    /** orderType: 이 줄의 주문 유형. null 이면 주문의 유형을 따른다 */
+    public static SalesOrderItem create(Long storeId, Long salesOrderId, int lineNo, String posMenuCode, Long menuId,
+                                        String menuName, int quantity, int canceledQuantity, BigDecimal unitPrice,
+                                        BigDecimal discountAmount, List<SalesOrderItemOption> options, SalesOrderType orderType) {
         SalesOrderItem item = new SalesOrderItem();
+        item.orderType = orderType;
         item.storeId = storeId;
         item.salesOrderId = salesOrderId;
         item.lineNo = lineNo;

@@ -9,7 +9,8 @@
 
 from datetime import date
 from decimal import Decimal
-from typing import Annotated
+from enum import StrEnum
+from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field, StringConstraints
 
@@ -26,6 +27,11 @@ class SuggestMenu(ContextMenu):
     category: str | None = None
     sale_status: str | None = None              # ON_SALE · SOLD_OUT · INACTIVE(판매 중지)
     deleted: bool = False
+
+
+class SuggestCategory(CamelModel):
+    name: str
+    group: Literal["DRINK", "FOOD"]             # 음료 · 푸드. 사장님이 고른 메뉴 종류에 맞는 분류를 고를 때 쓴다
 
 
 class SalesMenu(CamelModel):
@@ -52,7 +58,8 @@ class SalesSummary(CamelModel):
 class MenuSuggestContext(RecipeContext):
     items: list[SuggestItem]
     menus: list[SuggestMenu] = []               # 모든 기본 메뉴. 판매 중지 · 삭제 메뉴도 온다 (같은 이름을 다시 추천하지 않게)
-    sales: SalesSummary | None = None           # 받은 날이 하나도 없으면 null
+    categories: list[SuggestCategory] = []      # 매장의 모든 메뉴 분류와 음료 · 푸드 구분. 이전 Spring 응답 · 체크포인트에는 없다
+    sales:SalesSummary | None = None           # 받은 날이 하나도 없으면 null
     # 부족한 자료 코드: SALES_NOT_RECEIVED · SALES_PARTIAL · MISSING_UNIT_COST · STOCK_NOT_PROVIDED
     data_gaps: list[str] = []
 
@@ -75,10 +82,28 @@ class TrendResult(CamelModel):
     available: bool
 
 
+class FocusCheck(StrEnum):
+    """사장님 조건(focus)을 신메뉴 추천에 쓸 수 있는지. LLM 이 판단하고 코드가 한 번 더 본다 (graphs/recipe.py focus_outcome)."""
+
+    OK = "OK"                                   # 카페 메뉴 방향 (모호해도 된다)
+    OFF_TOPIC = "OFF_TOPIC"                     # 카페 메뉴와 관계없는 요청
+    UNKNOWN_ITEM = "UNKNOWN_ITEM"               # 음식 · 음료 · 재료인지 알 수 없는 단어를 핵심 재료로 요청
+
+
 class TrendKeywords(CamelModel):
-    """신메뉴 추천 전에 LLM 이 고르는 트렌드 검색어 (구조화 출력 스키마, #182). 받은 뒤 코드가 정리한다 (tidy_keywords)."""
+    """신메뉴 추천 전에 LLM 이 고르는 트렌드 검색어 + 사장님 조건 판단 (구조화 출력 스키마, #182).
+
+    검색어는 받은 뒤 코드가 정리한다 (tidy_keywords). 판단은 코드가 한 번 더 본다 (focus_outcome).
+    """
 
     keywords: list[str] = Field(description="트렌드를 살펴볼 메뉴 · 재료 · 계절 검색어 1~5개")
+    focus_check: FocusCheck = Field(
+        description="사장님 조건 판단. 카페 메뉴 방향이면 OK (모호해도 OK, 조건이 없어도 OK), "
+        "카페 메뉴와 관계없으면 OFF_TOPIC, 음식 · 음료 · 재료인지 알 수 없는 단어를 핵심 재료로 요청하면 UNKNOWN_ITEM"
+    )
+    unknown_terms: list[str] = Field(
+        default_factory=list, description="UNKNOWN_ITEM 일 때 알 수 없는 단어를 사장님 조건에 적힌 그대로. 그 밖에는 빈 목록"
+    )
 
 
 class NewMenuDraft(RecipeDraft):

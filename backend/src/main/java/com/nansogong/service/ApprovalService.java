@@ -8,6 +8,7 @@ import com.nansogong.model.ApprovalDecision;
 import com.nansogong.model.Execution;
 import com.nansogong.model.ExecutionStatus;
 import com.nansogong.model.ExecutionOperation;
+import com.nansogong.model.PurchaseOrderChannel;
 import com.nansogong.dto.ApprovalExecution;
 import com.nansogong.model.Suggestion;
 import com.nansogong.model.SuggestionStatus;
@@ -97,6 +98,13 @@ public class ApprovalService {
         Approval saved = approvalRepository.save(Approval.create(storeId, suggestionId, memberId, decision, reason,
                 decision == ApprovalDecision.APPROVED ? approvedScope : null, Instant.now()));
         return ApprovalRecord.from(saved);
+    }
+
+    /** 사장님의 직접 쿠폰 등록·변경·종료 확인. AI 제안을 가짜로 만들지 않는다. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ApprovalRecord recordOwnerCoupon(Long storeId, Long memberId, Map<String, Object> scope, String reason) {
+        return ApprovalRecord.from(approvalRepository.save(Approval.create(storeId, null, memberId,
+                ApprovalDecision.APPROVED, reason, scope, Instant.now())));
     }
 
     /** 쿠폰 POS 등록 실행 요청(COUPON_CREATE · PENDING)을 만든다. 같은 키가 있으면 그 실행 번호를 돌려준다. 실행은 CouponPosSyncService (#227) */
@@ -200,6 +208,135 @@ public class ApprovalService {
                 .map(Execution::getId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "POS 등록 요청을 찾을 수 없어요"));
         return lock(id);
+    }
+
+    // ---- 발주 전송 실행 (#408). 발주 쪽(PurchaseApprovalService · PurchaseOrderSendService · PurchaseOrderService)이 부른다 ----
+    // 쿠폰과 같이 결과 반영은 실행 행을 잠근 뒤 지금 상태를 보고 바꾼다. 쿠폰과 달리 멈춘 RUNNING 은 실패가 아니라 확인(CHECKING)이다
+    // (거래처에 이미 주문이 나갔을 수 있다)
+
+    /** 발주 전송 실행 요청(PURCHASE_ORDER_SEND · PENDING)을 만든다. 같은 키가 있으면 그 실행 번호. lockForDecision 뒤 같은 트랜잭션에서만 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Long createPurchaseOrderExecution(Long storeId, Long approvalId, Long purchaseOrderId, String idempotencyKey,
+                                             Map<String, Object> requestBody) {
+        return executionRepository.findByIdempotencyKey(idempotencyKey)
+                .orElseGet(() -> executionRepository.save(Execution.purchaseOrderSend(storeId, approvalId, purchaseOrderId, idempotencyKey, requestBody)))
+                .getId();
+    }
+
+    /** 보낼 발주 전송(PENDING, 주문 방식이 orderMethod 인 발주)을 잡아 RUNNING 으로 바꾼다. 커밋 뒤에 외부를 부른다 */
+    @Transactional
+    public List<ApprovalExecution> claimPurchaseOrderSends(PurchaseOrderChannel orderMethod, int limit, Instant now) {
+        List<Execution> picked = executionRepository.lockPendingPurchaseOrderSends(orderMethod.name(), limit);
+        picked.forEach(e -> e.start(now));
+        return picked.stream().map(this::view).toList();
+    }
+
+    /** 보내는 중 서버가 멈춰 RUNNING 으로 남은 발주 전송 → CHECKING (주문이 나갔을 수 있다). 부르는 쪽 트랜잭션 안에서 (발주 상태와 같이 바꾼다) */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<ApprovalExecution> checkStuckPurchaseOrderSends(PurchaseOrderChannel orderMethod, Instant startedBefore, int limit, String message) {
+        List<Execution> picked = executionRepository.lockStuckPurchaseOrderSends(orderMethod.name(), startedBefore, limit);
+        picked.forEach(e -> e.markChecking(message));
+        return picked.stream().map(this::view).toList();
+    }
+
+    /**
+     * 결과를 확인할 발주 전송(CHECKING, 확인 간격이 지났고 조회 횟수가 maxChecks 미만)을 잡아 조회 한 번으로 센다 (횟수 + 1 · 조회 시각).
+     * 커밋 뒤에 외부에 조회하고, 결과는 succeedExecution 등으로 반영한다
+     */
+    @Transactional
+    public List<ApprovalExecution> purchaseOrderSendsToCheck(PurchaseOrderChannel orderMethod, Instant checkedBefore, int maxChecks, int limit, Instant now) {
+        List<Execution> picked = executionRepository.lockPurchaseOrderSendsToCheck(orderMethod.name(), checkedBefore, maxChecks, limit);
+        picked.forEach(e -> e.recordCheck(now, null));
+        return picked.stream().map(this::view).toList();
+    }
+
+    /** 외부 접수 확인 → SUCCEEDED + 결과 요약 (RUNNING · CHECKING 일 때만). @return 바꿨는지 */
+    @Transactional
+    public boolean succeedExecution(Long executionId, String externalRef, Map<String, Object> summary, Instant now) {
+        Execution e = lock(executionId);
+        if (!inFlight(e)) return false;
+        e.succeed(externalRef, now);
+        e.recordResult(summary);
+        return true;
+    }
+
+    /** 일부만 접수 → PARTIALLY_SUCCEEDED + 확인된 성공 범위 (RUNNING · CHECKING 일 때만). @return 바꿨는지 */
+    @Transactional
+    public boolean partiallySucceedExecution(Long executionId, String externalRef, Map<String, Object> summary, Instant now) {
+        Execution e = lock(executionId);
+        if (!inFlight(e)) return false;
+        e.partiallySucceed(externalRef, summary, now);
+        return true;
+    }
+
+    /** 이 발주의 전송 실행 (없으면 빈 값). 매장 권한은 부르는 쪽이 확인한다 */
+    @Transactional(readOnly = true)
+    public Optional<ApprovalExecution> purchaseOrderSendOf(Long storeId, Long purchaseOrderId) {
+        return executionRepository.findFirstByStoreIdAndPurchaseOrderIdAndOperationOrderByIdDesc(storeId, purchaseOrderId, ExecutionOperation.PURCHASE_ORDER_SEND)
+                .map(this::view);
+    }
+
+    /** 다시 보낼 만한 실패(FAILED · retryable)를 같은 실행 · 같은 키로 PENDING 으로 되돌린다. 부르는 쪽 트랜잭션 안에서만. 실행 없음 404, 아니면 409 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ApprovalExecution retryPurchaseOrderSend(Long storeId, Long purchaseOrderId) {
+        Execution e = lockPurchaseOrderSend(storeId, purchaseOrderId);
+        if (e.getStatus() != ExecutionStatus.FAILED || !e.retryable()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "다시 보낼 수 없는 상태예요: " + e.getStatus());
+        }
+        e.retry();
+        return view(e);
+    }
+
+    /** 결과 확인(CHECKING)을 처음부터 다시 한다 (조회 횟수 0, 안내 = message). 부르는 쪽 트랜잭션 안에서만. 실행 없음 404, CHECKING 이 아니면 409 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ApprovalExecution recheckPurchaseOrderSend(Long storeId, Long purchaseOrderId, String message) {
+        Execution e = lockPurchaseOrderSend(storeId, purchaseOrderId);
+        if (e.getStatus() != ExecutionStatus.CHECKING) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "결과를 확인하는 중인 주문이 아니에요: " + e.getStatus());
+        }
+        e.resetChecks(message);
+        return view(e);
+    }
+
+    /** 결과를 모르는(CHECKING) 전송을 사장님이 확인한 결과로 끝낸다 → MANUALLY_CLOSED. 부르는 쪽 트랜잭션 안에서만. 실행 없음 404, CHECKING 이 아니면 409 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ApprovalExecution closePurchaseOrderSend(Long storeId, Long purchaseOrderId, String externalRef, String message, Instant now) {
+        Execution e = lockPurchaseOrderSend(storeId, purchaseOrderId);
+        if (e.getStatus() != ExecutionStatus.CHECKING) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "결과를 확인하는 중인 주문이 아니에요: " + e.getStatus());
+        }
+        e.closeManually(externalRef, message, now);
+        return view(e);
+    }
+
+    /**
+     * 발주를 취소할 때 전송을 멈춘다. 부르는 쪽 트랜잭션 안에서만, <b>발주 행보다 먼저</b> 부른다 (잠금 순서 실행 → 발주: 보내기 작업과 같다, #411 리뷰 3).
+     * - PENDING · FAILED → 다시 보내지 않는 FAILED (true)
+     * - 보내는 중(RUNNING) · 결과 확인 중(CHECKING) → 409
+     * - 이미 끝난 전송(SUCCEEDED · PARTIALLY_SUCCEEDED · MANUALLY_CLOSED) · 전송 실행이 없는 발주 → 바꾸지 않음 (false). 취소할 수 있는지는 발주 상태로 부르는 쪽이 정한다
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean stopPurchaseOrderSend(Long storeId, Long purchaseOrderId, String message, Instant now) {
+        Optional<Execution> found = executionRepository.lockLatestPurchaseOrderSend(storeId, purchaseOrderId);
+        if (found.isEmpty()) return false;
+        Execution e = found.get();
+        switch (e.getStatus()) {
+            case PENDING, FAILED -> {
+                e.fail(message, now, false);
+                return true;
+            }
+            case RUNNING, CHECKING, WAITING_AUTH ->
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "주문을 보내는 중이거나 결과를 확인하는 중인 발주예요: " + e.getStatus());
+            default -> {
+                return false;
+            }
+        }
+    }
+
+    /** 잠그며 읽는다 (잠근 뒤의 상태를 보게, #411 리뷰 1). 실행 없음 404 */
+    private Execution lockPurchaseOrderSend(Long storeId, Long purchaseOrderId) {
+        return executionRepository.lockLatestPurchaseOrderSend(storeId, purchaseOrderId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "주문 보내기 요청을 찾을 수 없어요"));
     }
 
     private static boolean inFlight(Execution e) {

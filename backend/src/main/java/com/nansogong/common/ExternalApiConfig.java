@@ -125,6 +125,14 @@ public class ExternalApiConfig {
         return aiBuilder(builder.clone().requestFactory(factory)).build();
     }
 
+    @Bean   // 카페 트렌드 키워드 POST /trend-keywords (#441). 웹 검색까지 해서 최악 약 9분이라 응답을 오래 기다린다 (app.ai-service.trend-read-timeout)
+    RestClient aiTrendRestClient() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(ext.connectTimeout());
+        factory.setReadTimeout(ai.trendReadTimeout());
+        return aiBuilder(builder.clone().requestFactory(factory)).build();
+    }
+
     private RestClient.Builder aiBuilder(RestClient.Builder b) {
         if (ai.configured()) {
             b.baseUrl(ai.baseUrl()).defaultHeader("X-Internal-Token", ai.token());

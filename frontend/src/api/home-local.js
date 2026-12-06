@@ -15,6 +15,7 @@ export function createHomeLocalEventsApi() {
       const validDate = (date) => /^\d{4}-\d{2}-\d{2}$/.test(date ?? '') && Number.isFinite(Date.parse(`${date}T00:00:00Z`)) && new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date
       if (!validDate(input.startDate) || !validDate(input.endDate) || input.startDate > input.endDate) throw new Error('일정 시작일과 종료일을 확인해 주세요.')
       const event = { id: `custom:${++sequence}`, type: 'CUSTOM', source: 'LOCAL', mock: false, title,
+        kind: input.kind ?? null,
         startDate: input.startDate, endDate: input.endDate,
         description: [input.kind, input.impact, '직접 등록 · 임시 보관'].filter(Boolean).join(' · ') }
       events.set(key, [...(events.get(key) ?? []), event])

@@ -87,6 +87,7 @@ app:
     base-url: ${AI_SERVICE_URL:http://localhost:8001}
     token: ${AI_SERVICE_TOKEN:}
     forecast-read-timeout: 30s   # 수요예측(/forecast)은 바로 계산해서 돌려줘서 따로 둔다. /jobs 는 다른 외부 API 와 같은 값
+    trend-read-timeout: 10m      # 트렌드 키워드(/trend-keywords)는 웹 검색까지 해서 최악 약 9분 (contracts/trend-keywords/README.md)
 
   # 📈 수요 예측 (#126). 발주 · 재고 계산이 읽는 예측 버전 (demand_forecast.model_version)
   #    demo-seasonal-v1 = 데모 데이터(infra/demo-data/90_forecast.sql)가 넣는 버전. 실제 모델(lgbm-v2)로 바꿀 때는 환경변수
@@ -96,6 +97,11 @@ app:
   forecast:
     model-version: ${FORECAST_MODEL_VERSION:demo-seasonal-v1}
     auto-job-enabled: true
+
+  # 🔥 카페 트렌드 키워드 (#441). auto-job-enabled = 매일 05:30 KST, 보관된 결과(Redis 30일)가 없거나 baseDate 가 14일 이상 지났을 때만 Python 을 부른다 (AgentTrendKeywordJob)
+  #    로컬은 끈다: Redis 가 팀원마다 따로라 켜 두면 PC 마다 Claude 를 불러 각자 요금이 나간다. dev 서버(application-dev.yml)만 켠다. 운영은 따로 정한다
+  trend-keyword:
+    auto-job-enabled: false
 
   session:
     cookie-secure: ${AUTH_COOKIE_SECURE:false}  # 로컬 HTTP만 false. HTTPS에서는 true
@@ -133,6 +139,16 @@ app:
   #    false 면 작업을 등록하지 않는다. 테스트는 src/test/resources/config/application.yml 에서 끈다
   coupon:
     pos-sync-job-enabled: true
+  # 📦 발주: 승인한 발주를 연동 거래처에 보내고 결과를 확인하는 작업(PurchaseOrderSendJob, 1분마다, #408).
+  #    false 면 작업을 등록하지 않는다. 테스트는 src/test/resources/config/application.yml 에서 끈다
+  purchase:
+    send-job-enabled: true
+    # 발주 제안이 대안을 찾는 제휴 쇼핑몰 (#457 결정 5). key = 거래처 mall_key. 지금은 시연용 데모 쇼핑몰 2곳
+    partner-malls:
+      - key: saebyeok
+        name: 새벽곳간
+      - key: hanbaguni
+        name: 한바구니
 
   # 🌐 외부 API. 로컬 기본값은 전부 목업 서버(docker compose 의 mock, 8089) → 키 없이 개발 가능
   #    진짜 API 로 바꾸려면 .env 에서 *_BASE_URL 과 키를 넣는다

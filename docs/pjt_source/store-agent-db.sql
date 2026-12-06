@@ -22,6 +22,7 @@
 --    - V202612021200__add_ai_job_result.sql                     ai_job.result (분석 작업 결과) 칸 → ai_job 표 안에 반영
 --    - V202612041600__create_recipe_version.sql                 recipe_version 표 → 파일 끝, recipe_item.recipe_version_id 칸 → recipe_item 표 안에 반영
 --    - V202612041700__create_agent_analysis_setting.sql         agent_analysis_setting 표 (회원별 매출 AI 분석 꺼 둔 분류) → 파일 끝
+--    - V202612041915__add_inventory_transaction_item_occurred_index.sql  inventory_transaction (item_id, occurred_at) INCLUDE (qty_delta) 인덱스 → inventory_transaction 표 안에 반영
 
 -- 🚨 마이그레이션은 머지 후 절대 고치지 않습니다. 표를 바꿀 때는 새 마이그레이션 파일을 추가하고, 이 설계 문서에도 같은 변경을 반영합니다.
 --
@@ -245,9 +246,12 @@ CREATE TABLE supplier (
   lead_time_days  INTEGER,
   verify_status   VARCHAR(20) NOT NULL DEFAULT 'UNVERIFIED' CHECK (verify_status IN ('UNVERIFIED', 'VERIFIED', 'EXCLUDED')),
   verified_at     TIMESTAMPTZ,
+  mall_key        VARCHAR(50),
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE UNIQUE INDEX uq_supplier_store_mall_key ON supplier (store_id, mall_key) WHERE mall_key IS NOT NULL;
 
 COMMENT ON TABLE supplier IS '공급처';
 COMMENT ON COLUMN supplier.supplier_id IS '공급처 ID';
@@ -260,6 +264,7 @@ COMMENT ON COLUMN supplier.contact IS '연락처·사이트 URL';
 COMMENT ON COLUMN supplier.lead_time_days IS '주문부터 도착까지 기본 일수. 사장님 입력 또는 과거 발주의 주문~첫 정상 입고 간격으로 추정';
 COMMENT ON COLUMN supplier.verify_status IS 'UNVERIFIED 미검증 / VERIFIED 검증완료 / EXCLUDED 제외';
 COMMENT ON COLUMN supplier.verified_at IS '검증 시각';
+COMMENT ON COLUMN supplier.mall_key IS '제휴 쇼핑몰 키 (설정 app.purchase.partner-malls 의 key). 그 쇼핑몰 거래처면 값, 아니면 NULL. 매장 안에서 유일';
 COMMENT ON COLUMN supplier.created_at IS '생성 시각';
 COMMENT ON COLUMN supplier.updated_at IS '수정 시각 (앱에서 갱신)';
 
@@ -287,6 +292,7 @@ CREATE TABLE item (
   reorder_buffer_days  SMALLINT NOT NULL DEFAULT 1 CHECK (reorder_buffer_days BETWEEN 0 AND 7),
   manual_reorder_point DECIMAL(19,3) CHECK (manual_reorder_point >= 0),
   expected_daily_use   DECIMAL(19,3) CONSTRAINT ck_item_expected_daily_use CHECK (expected_daily_use > 0),
+  order_cycle_days     SMALLINT NOT NULL DEFAULT 7 CHECK (order_cycle_days BETWEEN 1 AND 7),
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT ck_item_reorder_manual CHECK ((reorder_mode = 'MANUAL') = (manual_reorder_point IS NOT NULL))
@@ -312,6 +318,7 @@ COMMENT ON COLUMN item.reorder_mode IS '부족 기준 모드 AUTO 자동 산정 
 COMMENT ON COLUMN item.reorder_buffer_days IS '자동 산정 보호 기간의 여유 일수 (주 거래처 배송 기간 + 이 값). 0 ~ 7, 기본 1';
 COMMENT ON COLUMN item.manual_reorder_point IS '사장님이 직접 정한 부족 기준 (관리 단위). MANUAL 일 때만 있다';
 COMMENT ON COLUMN item.expected_daily_use IS '사장님이 넣은 하루 예상 사용량 (관리 단위). 판매 기록 7일 미만 품목의 자동 부족 기준에 쓴다. NULL이면 모름';
+COMMENT ON COLUMN item.order_cycle_days IS '주문 주기 (일). 목표 확보 수량은 주 거래처 배송 기간 + 이 값 일 치. 1 ~ 7, 기본 7';
 COMMENT ON COLUMN item.created_at IS '생성 시각';
 COMMENT ON COLUMN item.updated_at IS '수정 시각 (앱에서 갱신)';
 
@@ -476,6 +483,7 @@ CREATE TABLE sales_order_item (
   discount_amount      DECIMAL(19,2) NOT NULL DEFAULT 0,
   amount               DECIMAL(19,2) NOT NULL,
   options              JSONB NOT NULL DEFAULT '[]',
+  order_type           VARCHAR(10) CHECK (order_type IN ('DINE_IN', 'TAKEOUT', 'DELIVERY', 'UNKNOWN')),
   refunded_amount      DECIMAL(19,2) NOT NULL DEFAULT 0,
   deduct_status        VARCHAR(20) NOT NULL DEFAULT 'PENDING' CHECK (deduct_status IN ('PENDING', 'DONE', 'NEEDS_FIX', 'SKIPPED')),
   processing_error     VARCHAR(255),
@@ -501,6 +509,7 @@ COMMENT ON COLUMN sales_order_item.discount_amount IS '할인 금액';
 COMMENT ON COLUMN sales_order_item.amount IS '실제 결제된 줄 금액 = (unit_price + option_price) × quantity − discount_amount';
 COMMENT ON COLUMN sales_order_item.options IS '옵션 배열 [{code, name, qty, price, menuId}]. qty는 메뉴 1개당 수량, menuId는 resolve로 찾은 옵션 메뉴(못 찾으면 null)';
 COMMENT ON COLUMN sales_order_item.refunded_amount IS '항목 누적 환불액';
+COMMENT ON COLUMN sales_order_item.order_type IS '이 줄의 주문 유형 (DINE_IN · TAKEOUT · DELIVERY · UNKNOWN). NULL 이면 주문(sales_order.order_type)을 따른다';
 COMMENT ON COLUMN sales_order_item.deduct_status IS 'PENDING 차감 전 / DONE 차감 완료 / NEEDS_FIX 메뉴·옵션 미매핑 또는 레시피 누락 / SKIPPED 재고를 쓰지 않는 메뉴';
 COMMENT ON COLUMN sales_order_item.processing_error IS 'NEEDS_FIX 사유 (메뉴 미연결·옵션 단위·레시피 누락 등). 단가 누락은 원가만 계산불가로 두고 차감은 진행';
 COMMENT ON COLUMN sales_order_item.created_at IS '생성 시각';
@@ -738,6 +747,8 @@ CREATE TABLE inventory_transaction (
 CREATE INDEX idx_inventory_transaction_store_occurred ON inventory_transaction (store_id, occurred_at);
 -- 판매 항목별 장부 조회(재료 원가 · 취소 환원)용 (V202611302000)
 CREATE INDEX idx_inventory_transaction_sales_order_item ON inventory_transaction (sales_order_item_id);
+-- 재고 현황의 품목별 변동 합 · 마지막 변동 시각 조회용 (V202612041915)
+CREATE INDEX idx_inventory_transaction_item_occurred ON inventory_transaction (item_id, occurred_at) INCLUDE (qty_delta);
 
 COMMENT ON TABLE inventory_transaction IS '재료별 재고 변동 장부와 판매 원가 사본';
 COMMENT ON COLUMN inventory_transaction.inventory_transaction_id IS '변동 ID';
@@ -1404,3 +1415,19 @@ COMMENT ON COLUMN agent_analysis_setting.store_id IS '매장';
 COMMENT ON COLUMN agent_analysis_setting.disabled_categories IS '꺼 둔 분석 분류 코드 (SALES_TREND · COST_LABOR · PROMOTION · PURCHASE_INVENTORY · CASH_FLOW). 값 검증은 서버 DTO가 한다';
 COMMENT ON COLUMN agent_analysis_setting.created_at IS '생성 시각';
 COMMENT ON COLUMN agent_analysis_setting.updated_at IS '수정 시각 (앱에서 갱신)';
+-- 쿠폰 변경 버전·취소 상태
+-- 직접 확인한 쿠폰 변경은 새 승인·쿠폰 버전으로 남기며 원 조건·사용 장부는 보존한다.
+ALTER TABLE approval ALTER COLUMN suggestion_id DROP NOT NULL;
+ALTER TABLE coupon
+    ADD COLUMN creation_source VARCHAR(10) NOT NULL DEFAULT 'AI' CHECK (creation_source IN ('AI', 'OWNER')),
+    ADD COLUMN management_status VARCHAR(12) NOT NULL DEFAULT 'ACTIVE' CHECK (management_status IN ('ACTIVE', 'STOPPED', 'REPLACED')),
+    ADD COLUMN parent_coupon_id BIGINT REFERENCES coupon(coupon_id),
+    ADD COLUMN revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+    ADD COLUMN stopped_at TIMESTAMPTZ,
+    ADD COLUMN request_fingerprint VARCHAR(64),
+    ADD CONSTRAINT ck_coupon_management_stopped CHECK ((management_status = 'ACTIVE') = (stopped_at IS NULL)),
+    ADD CONSTRAINT ck_coupon_parent CHECK (parent_coupon_id IS NULL OR parent_coupon_id <> coupon_id);
+CREATE UNIQUE INDEX uq_coupon_replacement ON coupon(parent_coupon_id) WHERE parent_coupon_id IS NOT NULL;
+COMMENT ON COLUMN coupon.management_status IS 'ACTIVE 운영 / STOPPED 사장님 취소 / REPLACED 새 조건으로 대체';
+COMMENT ON COLUMN coupon.parent_coupon_id IS '수정 전 쿠폰. 과거 조건과 사용 기록은 원 행에 보존';
+COMMENT ON COLUMN coupon.request_fingerprint IS '동일 수정 요청의 본문 일치 확인 SHA-256';

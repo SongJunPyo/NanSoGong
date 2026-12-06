@@ -31,11 +31,14 @@ export function createMenuApi(request) {
     requestRecipeDraft: (storeId, menuId) => request(`${menu(storeId, menuId)}/recipe-drafts`, { method: 'POST' }),
     getAgentJob: (storeId, jobId, { signal } = {}) => request(`${store(storeId)}/agent/jobs/${encodeURIComponent(jobId)}`, { signal }),
     getSuggestion: (storeId, suggestionId, { signal } = {}) => request(`${store(storeId)}/agent/suggestions/${encodeURIComponent(suggestionId)}`, { signal }),
+    // 요즘 카페 트렌드 키워드 (#441): 서버가 보관한 전국 공통 결과를 읽기만 한다. 없으면 { baseDate: null, keywords: [] }
+    getTrendKeywords: (storeId, { signal } = {}) => request(`${store(storeId)}/agent/trend-keywords`, { signal }),
 
     // AI 신메뉴 추천 (#133 API, UF-16 2~5단계)
     startNewMenuSuggestion: (storeId, focus) => request(`${menus(storeId)}/new-menu-suggestions`, json('POST', { focus: focus?.trim() ? focus.trim() : null })),
     getNewMenuSuggestions: (storeId, { signal } = {}) => request(`${menus(storeId)}/new-menu-suggestions`, { signal }),
     getNewMenuSuggestion: (storeId, suggestionId, { signal } = {}) => request(`${menus(storeId)}/new-menu-suggestions/${encodeURIComponent(suggestionId)}`, { signal }),
+    getSearchTrends: (storeId, body, { signal } = {}) => request(`${menus(storeId)}/search-trends`, { ...json('POST', body), signal }),
     addSuggestedMenu: (storeId, suggestionId, { menu, items }) => request(`${menus(storeId)}/new-menu-suggestions/${encodeURIComponent(suggestionId)}/menus`, json('POST', { menu, items })),
     getMenuSetting: (storeId, { signal } = {}) => request(`${menus(storeId)}/settings`, { signal }),
     updateMenuSetting: (storeId, targetCostRate) => request(`${menus(storeId)}/settings`, json('PUT', { targetCostRate })),

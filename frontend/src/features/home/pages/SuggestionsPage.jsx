@@ -24,7 +24,7 @@ export default function SuggestionsPage() {
 
 function SuggestionsContent({ scope }) {
   const briefing = useHomeBriefing(BRIEFING_PARAMS)
-  // 이 화면은 자동으로 시작하지 않는다 (홈 진입 때 시작한다). 결과가 없으면 '분석 시작' 버튼을 보여 준다
+  // 결과를 조회하고, 결과가 없으면 '분석 시작' 버튼을 보여 준다.
   const analysis = useHomeAnalysis(briefing)
   const [page, setPage] = useState(0)
   const suggestions = useHomeSuggestions(page)

@@ -195,6 +195,14 @@ public class Suggestion {
         status = decision.suggestionStatus();
     }
 
+    /** 알림을 확인했다 (재고 부족 알림, #404). decide 와 같이 검토 대기 · 보류 버전만, 최신 버전 확인은 부르는 쪽이 업무 키를 잠근 뒤 한다 */
+    public void acknowledge() {
+        if (status != SuggestionStatus.PENDING && status != SuggestionStatus.ON_HOLD) {
+            throw new IllegalStateException("검토 대기 · 보류 버전만 확인할 수 있습니다: " + status);
+        }
+        status = SuggestionStatus.ACKNOWLEDGED;
+    }
+
     /** 아직 결정 전인 버전이면 새 버전으로 대체됨 처리 (승인 · 반려 등 결정된 버전은 그대로 둔다) */
     public void supersedeIfUndecided() {
         if (status == SuggestionStatus.PENDING || status == SuggestionStatus.ON_HOLD || status == SuggestionStatus.NEEDS_FIX) {

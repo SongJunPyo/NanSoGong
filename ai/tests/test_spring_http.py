@@ -15,7 +15,7 @@ from app.clients.spring_http import HttpSpringClient
 from app.models.coupon import CouponCondition
 from app.models.home_analysis import HomeAnalysisResult
 from app.models.job import JobReport, ReportStatus
-from app.models.purchase import ProductLookupRequest, ProductSearchRequest, PurchasePlan
+from app.models.purchase_item import ItemLookupRequest, ItemPlan, ItemSearchRequest
 from app.models.sales_analysis import SalesAnalysisResult
 from app.models.suggestion import SuggestionSave
 from app.security import INTERNAL_TOKEN_HEADER
@@ -90,6 +90,8 @@ def test_menu_suggest_context_is_read_from_its_own_path():
 
     assert seen[0].method == "GET"
     assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/menu-suggest-context"
+    # 공용 DB에서 두 기간 판매를 집계하면 기본 10초를 넘을 수 있다. 연결 제한은 유지한다.
+    assert seen[0].extensions["timeout"] == {"connect": 10.0, "read": 60.0, "write": 10.0, "pool": 10.0}
     assert context.sales is None and context.data_gaps == ["SALES_NOT_RECEIVED"]
     assert context.menus[0].category == "커피"
 
@@ -118,6 +120,28 @@ def test_trends_are_posted_with_keywords_and_kept_as_received():
     assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/trends"
     assert json.loads(seen[0].content) == {"keywords": ["뱅쇼", "유자차"]}
     assert trends.available is False and trends.model_dump(mode="json") == body   # 조회 못 함도 200 으로 온다
+
+
+# 무거운 조회는 응답을 60초까지 기다린다 (공용 DB 집계 · Spring 이 외부 API 를 기다림). 연결 제한은 10초 그대로다.
+# 홈 분석 맥락이 기본 10초로 남아 날씨 · 공휴일 조회 중에 ReadTimeout 이 났다
+LONG_READ_CALLS = [
+    ("get_recipe_context", (7,), "/internal/ai-jobs/7/recipe-context"),
+    ("get_menu_improve_context", (7,), "/internal/ai-jobs/7/menu-improve-context"),
+    ("get_trends", (7, ["뱅쇼"]), "/internal/ai-jobs/7/trends"),
+    ("get_item_purchase_context", (7,), "/internal/ai-jobs/7/purchase-context"),
+    ("get_home_analysis_context", (7,), "/internal/ai-jobs/7/home-analysis-context"),
+]
+
+
+@pytest.mark.parametrize("method, args, path", LONG_READ_CALLS)
+def test_heavy_reads_wait_longer_for_response(method, args, path):
+    client, seen = client_with(answer(status=500))      # 응답 모양과 상관없이 보낸 요청의 제한 시간만 본다
+
+    with pytest.raises(httpx.HTTPStatusError):
+        getattr(client, method)(*args)
+
+    assert seen[0].url.path == path
+    assert seen[0].extensions["timeout"] == {"connect": 10.0, "read": 60.0, "write": 10.0, "pool": 10.0}
 
 
 def test_every_call_sends_internal_token_under_job_path():
@@ -149,6 +173,7 @@ def test_coupon_context_is_read_from_its_own_path():
 
     assert seen[0].method == "GET"
     assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/coupon-context"
+    assert seen[0].extensions["timeout"] == {"connect": 10.0, "read": 60.0, "write": 10.0, "pool": 10.0}  # 공용 DB 에서 10초를 넘는다
     assert context.sales_period.received_days == 28 and len(context.sales_by_hour) == 24
 
 
@@ -160,6 +185,7 @@ def test_coupon_condition_is_sent_as_contract_and_validation_is_read():
 
     assert seen[0].method == "POST"
     assert seen[0].url.path == "/internal/ai-jobs/7/coupon-conditions/validate"
+    assert seen[0].extensions["timeout"]["read"] == 60.0       # 공용 DB 에서 10초를 넘는다
     assert json.loads(seen[0].content) == request          # 칸 이름 camelCase · 금액은 문자열("500")
     assert validation.valid is False and validation.issues[0].code == "LOW_MARGIN"
 
@@ -168,55 +194,58 @@ def purchase_example(name: str, folder: str = "purchase-suggest") -> dict:
     return json.loads((COUPON_CONTRACTS.parent / folder / name).read_text(encoding="utf-8"))
 
 
-def test_purchase_context_is_read_from_its_own_path():
-    client, seen = client_with(answer(body=purchase_example("context.response.json")))
+# ---------- 발주 제안 (품목 단위, #460. contracts/purchase-suggest/) ----------
 
-    context = client.get_purchase_context(7)
+
+def item_example(name: str) -> dict:
+    return purchase_example(name)
+
+
+def test_item_purchase_context_is_read_from_the_same_path():
+    client, seen = client_with(answer(body=item_example("context.response.json")))
+
+    context = client.get_item_purchase_context(7)
 
     assert seen[0].method == "GET"
     assert seen[0].url == "http://spring:8080/internal/ai-jobs/7/purchase-context"
-    assert context.supplier.supplier_id == 3 and len(context.items) == 3
+    assert context.item.item_id == 21 and [m.mall_key for m in context.partner_malls] == ["mall-b"]
 
 
-def test_product_lookup_is_posted_as_contract_with_longer_timeout():
-    request = purchase_example("lookup.request.json")
-    client, seen = client_with(answer(body=purchase_example("result.lookup-product.succeeded.json", "executor")))
-
-    result = client.lookup_product(7, ProductLookupRequest.model_validate(request))
-
-    assert seen[0].method == "POST"
-    assert seen[0].url.path == "/internal/ai-jobs/7/purchase-lookups"
-    assert json.loads(seen[0].content) == request
-    assert seen[0].extensions["timeout"]["read"] == 60.0       # Spring 이 실행기 결과를 기다리는 동안 끊지 않게
-    assert result.data.product_id == "P-1001" and result.data.in_stock is True
-
-
-def test_product_search_is_posted_to_the_same_path_as_lookup():
-    request = purchase_example("search.request.json")
+@pytest.mark.parametrize(
+    "name, model, method",
+    [
+        ("lookup.request.json", ItemLookupRequest, "lookup_item_product"),
+        ("search.request.json", ItemSearchRequest, "search_item_products"),
+    ],
+)
+def test_item_lookup_and_search_are_posted_as_contract_with_longer_timeout(name, model, method):
+    request = item_example(name)
     lookup_result = purchase_example("result.lookup-product.succeeded.json", "executor")
-    products = [{"productId": "P-2001", "name": "원두 1kg", "sellerName": "라마바 로스터리", "price": 24500, "shippingFee": 2500, "inStock": True}]
-    body = {**lookup_result, "type": "SEARCH_PRODUCTS", "data": {"keyword": request["payload"]["keyword"], "products": products}}
+    body = lookup_result if method == "lookup_item_product" else {
+        **lookup_result, "type": "SEARCH_PRODUCTS", "data": {"keyword": request["payload"]["keyword"], "products": []},
+    }
     client, seen = client_with(answer(body=body))
 
-    result = client.search_products(7, ProductSearchRequest.model_validate(request))
+    result = getattr(client, method)(7, model.model_validate(request))
 
     assert seen[0].method == "POST"
     assert seen[0].url.path == "/internal/ai-jobs/7/purchase-lookups"
-    assert json.loads(seen[0].content) == request
-    assert seen[0].extensions["timeout"]["read"] == 60.0
-    assert result.data.products[0].product_id == "P-2001"
+    assert json.loads(seen[0].content) == request          # 쇼핑몰(supplierId · mallKey)은 키를 항상 보낸다
+    assert seen[0].extensions["timeout"]["read"] == 60.0       # Spring 이 실행기 결과를 기다리는 동안 끊지 않게
+    assert result.status == "SUCCEEDED"
 
 
-def test_purchase_plan_is_sent_as_contract_and_validation_is_read():
-    request = purchase_example("validate.request.json")
-    client, seen = client_with(answer(body=purchase_example("validate.invalid.response.json")))
+def test_item_plan_is_sent_as_contract_and_candidate_results_are_read():
+    request = item_example("validate.request.json")
+    client, seen = client_with(answer(body=item_example("validate.partial.response.json")))
 
-    validation = client.validate_purchase_plan(7, PurchasePlan.model_validate(request))
+    validation = client.validate_item_plan(7, ItemPlan.model_validate(request))
 
     assert seen[0].url.path == "/internal/ai-jobs/7/purchase-plans/validate"
     assert json.loads(seen[0].content) == request          # 칸 이름 camelCase · 상품 1개에 든 양은 문자열("1000")
     assert seen[0].extensions["timeout"]["read"] == 10.0
-    assert validation.valid is False and validation.issues[0].code == "PRICE_LIMIT_EXCEEDED"
+    assert validation.valid is True
+    assert [(c.valid, [i.code for i in c.issues]) for c in validation.candidates] == [(False, ["ARRIVAL_TOO_LATE"]), (True, [])]
 
 
 def test_sales_analysis_context_is_read_from_its_own_path():

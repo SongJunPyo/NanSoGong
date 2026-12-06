@@ -109,9 +109,9 @@ pytest
 | `jobType` | `input` | 실패 코드 (`errorCode`) |
 |---|---|---|
 | `RECIPE_DRAFT` | `{ "menuName": "딸기라떼" }` (필수, 100자). 옵션 메뉴면 `baseMenuName` 도 준다 ([계약](../contracts/recipe-draft/README.md#옵션-메뉴-초안-220)) | `VALIDATION_FAILED` · `GENERATION_FAILED`. 옵션인데 맥락에 기본 메뉴가 없으면 `BASE_MENU_NOT_FOUND` |
-| `NEW_MENU_SUGGEST` | `{ "focus": "겨울 따뜻한 음료" }` (선택, 100자). #133 에 정한 이름이다 ([계약](../contracts/new-menu/README.md)). 모르는 칸은 버려진다 | 위 둘 + `INSUFFICIENT_DATA` (매장 품목 부족, 기준은 아래 링크) |
+| `NEW_MENU_SUGGEST` | `{ "focus": "겨울 따뜻한 음료" }` (선택, 100자). #133 에 정한 이름이다 ([계약](../contracts/new-menu/README.md)). 모르는 칸은 버려진다 | 위 둘 + `INSUFFICIENT_DATA` (매장 품목 부족, 기준은 아래 링크) · `FOCUS_OFF_TOPIC` (조건이 카페 메뉴와 관계없음) · `FOCUS_UNKNOWN_ITEM` (조건의 재료를 알 수 없음) |
 | `MENU_IMPROVE_SUGGEST` | `{ "menuId": 10 }` (필수, 대상 기본 메뉴. [계약](../contracts/menu-improve/README.md)) | `GENERATION_FAILED`. 맥락 409(원가를 계산할 수 없게 됨)는 `SPRING_REJECTED` ([AI 규칙 메뉴 개선 추천](../docs/rules/ai.md#메뉴-개선-추천)) |
-| `PURCHASE_SUGGEST` | `{}` (칸 없음. 거래처 · 품목은 맥락으로 받는다) | `VALIDATION_FAILED` · `GENERATION_FAILED` (조회 중단 · 넣을 품목 없음). 주고받는 모양은 [발주 제안 계약](../contracts/purchase-suggest/README.md) |
+| `PURCHASE_SUGGEST` | `{}` (품목 발주 제안. 품목 · 거래처는 맥락으로 받는다). 단골 가게 "대안 탐색"이면 `{ "suggestionId": 140, "baseVersion": 1 }` (둘 다 필수, 한 칸만 오면 400. [계약](../contracts/purchase-suggest/README.md#단골-가게-대안-탐색)) | `VALIDATION_FAILED` · `GENERATION_FAILED` (조회 중단 · 넣을 후보 없음). 주고받는 모양은 [발주 제안 계약](../contracts/purchase-suggest/README.md) |
 | `COUPON_SUGGEST` | `{}` (칸 없음. 재생성 입력은 구현-2-7) | `GENERATION_FAILED`. 사전 점검 · 검증 실패는 실패가 아니라 `NEEDS_FIX` 제안을 저장하고 `SUCCEEDED` ([계약](../contracts/coupon-suggest/README.md)) |
 | `OPERATIONS_ANALYSIS` | `scope` 로 입력 모양이 정해진다. 매출 분석 `{ "scope": "SALES", "from": "2026-11-01", "to": "2026-11-30", "compareFrom": null, "compareTo": null }` ([계약](../contracts/sales-analysis/README.md)), 홈 분석 `{ "scope": "HOME", "businessDate": "2026-12-02" }` ([계약](../contracts/home-analysis/README.md)) | `GENERATION_FAILED` · `VALIDATION_FAILED` (다시 써도 출력 검사에 걸림). 제안이 아니라 분석 결과를 저장하고 `SUCCEEDED` ([AI 규칙 매출 AI 분석](../docs/rules/ai.md#매출-ai-분석) · [홈 AI 운영 분석](../docs/rules/ai.md#홈-ai-운영-분석)) |
 
@@ -121,6 +121,11 @@ pytest
 
 `POST /forecast` (`X-Internal-Token` 필요). Spring 예측 스케줄러가 매장 단위로 부르면 바로 계산해서 돌려준다. 요청 · 응답 모양과 오류 코드는 [contracts/forecast](../contracts/forecast/README.md), 코드는 `app/forecast/`.
 예측기는 서버가 뜰 때 한 번 불러온다. 불러오지 못하면 서버는 그대로 뜨고 `/forecast` 만 503 `FORECAST_NOT_READY` 다.
+
+## 트렌드 키워드 API (Spring → Python)
+
+`POST /trend-keywords` (`X-Internal-Token` 필요). Claude 웹 검색으로 최근 2주 카페 메뉴 · 재료 키워드 1 ~ 4개와 근거 글을 찾아 바로 돌려준다 (`app/trends/`). 몇 분 걸릴 수 있다. 모양 · 오류 코드는 [contracts/trend-keywords](../contracts/trend-keywords/README.md), 규칙은 [docs/rules/ai.md 트렌드 키워드](../docs/rules/ai.md#트렌드-키워드).
+`ANTHROPIC_API_KEY` 가 없으면 서버는 그대로 뜨고 `/trend-keywords` 만 503 `TREND_NOT_READY` 다.
 
 ## AI 작업 저장소 (Postgres `ai` 스키마)
 

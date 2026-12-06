@@ -85,9 +85,12 @@ public class RecipeDraftService {
      * 신메뉴 추천 제안을 저장하기 전 마지막 확인 (#133, 에이전트 제안 저장이 부른다). Python 이 먼저 같은 기준으로 고친다.
      * 어기면 400: 레시피 줄을 읽을 수 없음 · 검증 실패 줄이 있음 · 새 재료 3개 이상 · 매장 품목을 하나도 쓰지 않음
      * · 기존 기본 메뉴(판매 중지 · 삭제 포함)와 이름이 같음 (띄어쓰기 · 영문 대소문자 무시)
+     * · 사장님이 고른 재료(작업 입력 itemIds, #480)가 레시피에 없음. 고른 재료는 AI 가 보낸 값이 아니라 시작할 때 서버가 저장한 작업 입력으로 본다
+     *
+     * @param jobInput 작업 입력 (ai_job.request_params)
      */
     @Transactional(readOnly = true)
-    public void checkNewMenuSuggestion(Long memberId, Long storeId, Map<String, Object> payload) {
+    public void checkNewMenuSuggestion(Long memberId, Long storeId, Map<String, Object> jobInput, Map<String, Object> payload) {
         RecipeDraftValidateRequest draft;
         try {
             draft = jsonMapper.convertValue(payload, RecipeDraftValidateRequest.class);
@@ -109,12 +112,29 @@ public class RecipeDraftService {
         if (result.lines().stream().noneMatch(line -> line.itemId() != null)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "매장 재료를 하나 이상 써야 해요");
         }
+        // 이름만 적은 줄도 검증이 매장 품목으로 찾아 준다. 그래서 초안 줄이 아니라 검증 결과의 품목 번호로 본다
+        Set<Long> used = result.lines().stream().map(RecipeDraftValidateResponse.Line::itemId).filter(Objects::nonNull).collect(Collectors.toSet());
+        List<Long> missing = selectedItemIds(jobInput).stream().filter(id -> !used.contains(id)).toList();
+        if (!missing.isEmpty()) {
+            Map<Long, InventoryItemResponse> names = inventoryItemService.getItemsByIds(storeId, missing);
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "고른 재료가 레시피에 없어요: "
+                    + missing.stream().map(id -> names.containsKey(id) ? names.get(id).name() : String.valueOf(id)).collect(Collectors.joining(", ")));
+        }
         String name = sameNameKey(draft.menuName());
         boolean duplicate = menuRepository.findByStoreIdAndMenuTypeOrderByIdAsc(storeId, MenuType.MENU).stream()
                 .anyMatch(menu -> sameNameKey(menu.getName()).equals(name));
         if (duplicate) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "기존 메뉴와 이름이 같아요: " + draft.menuName().strip());
         }
+    }
+
+    /** 신메뉴 작업 입력의 고른 재료 번호 (MenuSuggestService.start 가 저장한다). 없으면 빈 목록 (이전 방식 · 트렌드 방향) */
+    static List<Long> selectedItemIds(Map<String, Object> jobInput) {
+        Object value = jobInput == null ? null : jobInput.get("itemIds");
+        if (!(value instanceof List<?> list)) {
+            return List.of();
+        }
+        return list.stream().filter(Number.class::isInstance).map(n -> ((Number) n).longValue()).toList();
     }
 
     /** 이름 비교용: 띄어쓰기를 빼고 영문을 소문자로 */

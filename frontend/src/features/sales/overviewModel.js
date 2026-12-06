@@ -1,5 +1,5 @@
 import { won } from '../../lib/format.js'
-import { previousMonth, salesDateRangeLabel } from './analytics.js'
+import { formatSalesDate, previousMonth, salesDateRangeLabel } from './analytics.js'
 import { endedRange } from './salesAnalysisModel.js'
 import { salesOverviewRangeError } from './salesModel.js'
 
@@ -31,7 +31,7 @@ export function overviewShift(range, mode, step, today) {
 }
 
 export function overviewComparison(range, mode) {
-  if (mode === 'DAY' || mode === 'WEEK') return { from: overviewAddDays(range.from, -7), to: overviewAddDays(range.to, -7) }
+  if (mode === 'DAY' || mode === 'WEEK' || mode === 'CUSTOM' && range.from === range.to) return { from: overviewAddDays(range.from, -7), to: overviewAddDays(range.to, -7) }
   if (mode === 'MONTH') return { from: previousMonth(range.from), to: previousMonth(range.to) }
   if (mode === 'YEAR') return { from: previousYear(range.from), to: previousYear(range.to) }
   const days = Math.round((date(range.to) - date(range.from)) / 86400000) + 1
@@ -39,8 +39,16 @@ export function overviewComparison(range, mode) {
 }
 
 export function overviewComparisonLabel(range, mode, today) {
-  if (mode === 'DAY') return `지난주 ${['일', '월', '화', '수', '목', '금', '토'][date(range.from).getUTCDay()]}요일${range.to === today ? ' 하루 전체' : ''}`
+  if (mode === 'DAY' || mode === 'CUSTOM' && range.from === range.to) return `지난주 ${['일', '월', '화', '수', '목', '금', '토'][date(range.from).getUTCDay()]}요일${range.to === today ? ' 하루 전체' : ''}`
   return ({ WEEK: '지난주 같은 기간', MONTH: '지난달 같은 기간', YEAR: '지난해 같은 기간' })[mode] ?? `직전 ${salesDateRangeLabel(overviewComparison(range, mode))}`
+}
+
+/** 요약 카드에서도 실제 비교 날짜와 기준을 함께 표시한다. 하루 직접 지정과 일간은 같은 기준이다. */
+export function overviewComparisonCaption(range, mode) {
+  const compare = overviewComparison(range, mode)
+  const label = mode === 'DAY' || mode === 'CUSTOM' && range.from === range.to ? '지난주 같은 요일'
+    : ({ WEEK: '지난주 같은 기간', MONTH: '지난달 같은 기간', YEAR: '지난해 같은 기간' })[mode] ?? '직전 같은 기간'
+  return `${label}(${compare.from === compare.to ? formatSalesDate(compare.from) : salesDateRangeLabel(compare)})`
 }
 
 export function overviewChangeText(change, label) {

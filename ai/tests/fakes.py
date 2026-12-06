@@ -3,7 +3,7 @@
 from decimal import Decimal
 
 from app.models.job import JobReport
-from app.models.new_menu import MenuSuggestContext, NewMenuDraft, TrendResult
+from app.models.new_menu import FocusCheck, MenuSuggestContext, NewMenuDraft, TrendKeywords, TrendResult
 from app.models.recipe import (
     ContextItem,
     ContextMenu,
@@ -110,11 +110,15 @@ class FakeWriter:
 
     받은 수정 요청(검증 결과) · 사장님 추천 방향(focus) · 기준 날짜(today)를 기록한다.
     신메뉴 검색어 고르기에는 keywords 를 돌려준다 (예외를 넣으면 던진다). 부른 횟수는 keyword_calls 에 센다.
+    검색어 목록만 넣으면 사장님 조건 판단은 OK 로 돌려준다. 판단까지 정하려면 TrendKeywords 를 넣는다.
     """
 
-    def __init__(self, drafts: list[RecipeDraft | Exception], keywords: list[str] | Exception | None = None):
+    def __init__(
+        self, drafts: list[RecipeDraft | Exception], keywords: list[str] | TrendKeywords | Exception | None = None
+    ):
         self._drafts = list(drafts)
-        self._keywords = ["뱅쇼", "유자차"] if keywords is None else keywords
+        keywords = ["뱅쇼", "유자차"] if keywords is None else keywords
+        self._keywords = TrendKeywords(keywords=keywords, focus_check=FocusCheck.OK) if isinstance(keywords, list) else keywords
         self.keyword_calls = 0
         self.previouses: list[RecipeDraft | None] = []      # 수정 요청과 함께 받은 이전 초안
         self.feedbacks: list[RecipeValidation | None] = []
@@ -122,11 +126,14 @@ class FakeWriter:
         self.todays: list = []
         self.trendses: list = []                            # 초안을 쓸 때 받은 트렌드 응답
         self.options: list[bool] = []                       # 옵션 메뉴 초안으로 불렀는지
+        self.choices: list = []                             # 신메뉴: 초안을 쓸 때 받은 화면 조건 (NewMenuChoice, 레시피 모드는 None)
+        self.keyword_menu_groups: list[str | None] = []     # 신메뉴: 검색어를 고를 때 받은 메뉴 종류
 
     def write(
-        self, menu_name, context, previous=None, validation=None, focus=None, today=None, trends=None, option=False
+        self, menu_name, context, previous=None, validation=None, focus=None, today=None, trends=None, option=False, choice=None
     ) -> RecipeDraft:
         self.options.append(option)
+        self.choices.append(choice)
         self.trendses.append(trends)
         self.previouses.append(previous)
         self.feedbacks.append(validation)
@@ -137,8 +144,9 @@ class FakeWriter:
             raise next_draft
         return next_draft
 
-    def pick_keywords(self, context, focus, today) -> list[str]:
+    def pick_keywords(self, context, focus, today, menu_group=None) -> TrendKeywords:
         self.keyword_calls += 1
+        self.keyword_menu_groups.append(menu_group)
         if isinstance(self._keywords, Exception):
             raise self._keywords
         return self._keywords

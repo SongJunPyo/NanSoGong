@@ -14,7 +14,7 @@ export const HOME_RESULTS = {
 
 export const HOME_EVENT_TYPES = {
   delivery: { label: '입고', dot: 'bg-woori-blue' },
-  promotion: { label: '프로모션', dot: 'bg-violet-500' },
+  promotion: { label: '쿠폰', dot: 'bg-violet-500' },
   event: { label: '지역 행사', dot: 'bg-amber-500' },
   custom: { label: '직접 등록', dot: 'bg-success' },
 }

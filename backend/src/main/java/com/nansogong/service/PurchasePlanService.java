@@ -1,5 +1,6 @@
 package com.nansogong.service;
 
+import com.nansogong.common.AppProperties;
 import com.nansogong.dto.PurchaseContextResponse;
 import com.nansogong.dto.PurchaseLookupRequest;
 import com.nansogong.dto.PurchaseLookupResponse;
@@ -23,16 +24,22 @@ import tools.jackson.databind.json.JsonMapper;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
-import java.util.function.Function;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 
 /**
- * 발주 제안 작업의 맥락 · 상품 확인 · 계획 검증 · 저장 전 확인 (#305, contracts/purchase-suggest). 에이전트(AgentJobService · 제안 저장)가
- * 작업 행의 매장 · 거래처 · 품목(request_params)으로 부른다. Python 이 보낸 숫자를 믿지 않고 여기서 다시 계산한다 (ai.md 기본 원칙).
+ * 발주 제안 작업의 맥락 · 상품 확인 · 계획 검증 · 저장 전 확인 (#305 · #463, contracts/purchase-suggest). 품목 하나 = 작업 하나.
+ * 에이전트(AgentJobService · 제안 저장)가 작업 행의 매장 · 주 거래처 · 품목(request_params = { supplierId, itemIds: [itemId] })으로 부른다.
+ * Python 이 보낸 숫자를 믿지 않고 여기서 다시 계산한다 (ai.md 기본 원칙).
  * 에이전트 쪽 service 를 부르지 않는다 (제안 저장이 이 클래스를 부르므로, 반대로 부르면 순환한다. 작업 시작은 PurchaseSuggestService).
  */
 @Service
@@ -50,53 +57,85 @@ public class PurchasePlanService {
     private final Validator validator;
 
     /**
-     * 맥락: 이 작업의 거래처 · 품목별 필요량(맥락 때 다시 계산) · 구매 설정.
-     * 거래처가 없어졌거나 온라인으로 확인할 수 없는 단골 가게(MANUAL)로 바뀌었으면 409.
-     * 작업 품목 가운데 지금 주 거래처가 이 거래처가 아닌 품목은 뺀다 (남은 품목이 없으면 409). 품목은 이름 순
+     * 맥락: 품목의 주 거래처 · 제휴 쇼핑몰 · 필요량(맥락 때 다시 계산) · 구매 설정.
+     * 거래처가 없어졌거나 온라인으로 확인할 수 없는 단골 가게(MANUAL)로 바뀌었으면 409. 품목의 주 거래처가 작업을 시작한 거래처가 아니게 됐거나
+     * 품목이 사용 중지됐으면 409 (다시 발주 신청한다)
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PurchaseContextResponse context(Long storeId, Long supplierId, Collection<Long> itemIds) {
+        Long itemId = singleItem(itemIds);
         PurchaseSupplierResponse supplier = onlineSupplier(storeId, supplierId);
-        List<Long> stillHere = inventoryItemService.defaultSupplierIdsOf(storeId, itemIds).entrySet().stream()
-                .filter(entry -> supplierId.equals(entry.getValue()))
-                .map(Map.Entry::getKey)
-                .toList();
-        List<PurchaseNeedResponse> needs = purchaseNeedService.needsOf(storeId, stillHere);
-        if (needs.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "이 거래처에서 살 품목이 없어요 (주 거래처가 바뀌었거나 사용 중지됐어요)");
+        if (!supplierId.equals(inventoryItemService.defaultSupplierIdsOf(storeId, List.of(itemId)).get(itemId))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "품목의 주 거래처가 바뀌었어요. 다시 발주 신청해 주세요");
         }
-        Map<Long, InventoryPurchaseConfig> configs = inventoryItemService.purchaseConfigsOf(storeId, stillHere);
+        List<PurchaseNeedResponse> needs = purchaseNeedService.needsOf(storeId, List.of(itemId));
+        if (needs.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "사용 중지됐거나 없는 품목이에요");
+        }
+        InventoryPurchaseConfig config = inventoryItemService.purchaseConfigsOf(storeId, List.of(itemId)).get(itemId);
         return new PurchaseContextResponse(LocalDate.now(KST),
                 new PurchaseContextResponse.Supplier(supplier.id(), supplier.name(), supplier.orderChannel(), supplier.leadTimeDays()),
-                needs.stream().map(need -> PurchaseContextResponse.Item.of(need, configs.get(need.itemId()))).toList());
-    }
-
-    /** 상품 확인 (주문 방식대로 조회 → 실행기 결과 모양). 트랜잭션 없이 외부 호출을 한다 */
-    public PurchaseLookupResponse lookup(Long jobId, Long storeId, Long supplierId, PurchaseLookupRequest request) {
-        PurchaseSupplierResponse supplier = onlineSupplier(storeId, supplierId);
-        return purchaseProductLookupService.lookup(jobId, storeId, supplier.orderChannel(), request);
+                partnerMalls(storeId, supplier), PurchaseContextResponse.Item.of(needs.get(0), config));
     }
 
     /**
-     * 계획 검증: 맥락을 다시 읽고, 이 작업의 상품 조회 기록 · 같은 거래처 마지막 발주 단가와 대조한다. 저장하지 않는다.
-     * 형식 오류는 컨트롤러가 400, 내용 문제는 issues
+     * 상품 확인 (쇼핑몰의 주문 방식대로 조회 → 실행기 결과 모양). 트랜잭션 없이 외부 호출을 한다.
+     * 쇼핑몰: supplierId · mallKey 가 둘 다 없거나 주 거래처 번호면 주 거래처, 맥락의 제휴몰이면 그 쇼핑몰 (등록한 제휴몰은 supplierId · mallKey 어느 쪽이든).
+     * 둘 다 있거나 맥락에 없는 쇼핑몰이면 400
+     */
+    public PurchaseLookupResponse lookup(Long jobId, Long storeId, Long supplierId, PurchaseLookupRequest request) {
+        PurchaseSupplierResponse main = onlineSupplier(storeId, supplierId);
+        if (request.supplierId() != null && request.mallKey() != null) {
+            throw bad("supplierId 와 mallKey 중 하나만 보내 주세요");
+        }
+        if ((request.supplierId() == null && request.mallKey() == null) || supplierId.equals(request.supplierId())) {
+            return purchaseProductLookupService.lookup(jobId, storeId, PurchaseProductLookupService.shopKey(supplierId, null),
+                    main.orderChannel(), request);
+        }
+        // 등록한 제휴몰을 mallKey 로 가리켜도 받는다: 작업을 시작한 뒤 그 제휴몰이 거래처로 등록될 수 있다 (승인이 DISCOVERED 거래처를 만든다)
+        PurchaseContextResponse.PartnerMall mall = PurchasePlanValidator.partnerOf(partnerMalls(storeId, main), request.supplierId(), request.mallKey())
+                .orElseThrow(() -> bad("이 발주 추천에서 조회할 수 있는 쇼핑몰이 아니에요"));
+        // 제휴몰은 쇼핑몰이다: 거래처로 등록했어도 mall_key 가 있는 거래처는 BROWSER 뿐이다 (PurchaseSupplierService.checkMallKey).
+        // 조회 기록은 등록 여부와 관계없이 mallKey 로 남긴다 (검증의 PurchasePlanValidator.Inputs.shopOf 와 같은 키)
+        return purchaseProductLookupService.lookup(jobId, storeId, PurchaseProductLookupService.shopKey(null, mall.mallKey()),
+                PurchaseOrderChannel.BROWSER, request);
+    }
+
+    /**
+     * 계획 검증: 맥락을 다시 읽고, 이 작업의 상품 조회 기록 · 거래처별 마지막 발주 단가와 대조한다. 저장하지 않는다.
+     * 형식 오류(후보의 쇼핑몰이 supplierId · mallKey 중 하나가 아님 포함)는 400, 내용 문제는 issues
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PurchaseValidateResponse validate(Long jobId, Long storeId, Long supplierId, Collection<Long> itemIds, PurchasePlanRequest plan) {
+        if (!plan.candidates().stream().allMatch(PurchasePlanRequest.Candidate::hasOneShop)) {
+            throw bad("후보의 쇼핑몰은 supplierId 와 mallKey 중 하나만 정해 주세요");
+        }
         PurchaseContextResponse context = context(storeId, supplierId, itemIds);
-        Map<Long, PurchaseContextResponse.Item> items = context.items().stream()
-                .collect(Collectors.toMap(PurchaseContextResponse.Item::itemId, Function.identity()));
-        Map<Long, BigDecimal> lastPrices = purchaseOrderService.lastUnitPricesOf(storeId, supplierId, items.keySet());
-        Function<String, PurchaseProductCheck> checks = productId -> purchaseProductLookupService.lastCheck(jobId, productId);
-        return PurchasePlanValidator.validate(new PurchasePlanValidator.Inputs(supplierId, items, lastPrices, checks), plan);
+        Long itemId = context.item().itemId();
+        Set<Long> suppliers = new LinkedHashSet<>();
+        suppliers.add(supplierId);
+        context.partnerMalls().stream().map(PurchaseContextResponse.PartnerMall::supplierId).filter(Objects::nonNull).forEach(suppliers::add);
+        Map<Long, BigDecimal> lastPrices = new HashMap<>();
+        for (Long id : suppliers) {
+            BigDecimal price = purchaseOrderService.lastUnitPricesOf(storeId, id, List.of(itemId)).get(itemId);
+            if (price != null) {
+                lastPrices.put(id, price);
+            }
+        }
+        BiFunction<String, String, PurchaseProductCheck> checks = (shop, productId) -> purchaseProductLookupService.lastCheck(jobId, shop, productId);
+        return PurchasePlanValidator.validate(
+                new PurchasePlanValidator.Inputs(supplierId, context.item(), context.partnerMalls(), lastPrices, checks), plan);
     }
 
     /**
-     * 제안 저장 전 마지막 확인 (에이전트 제안 저장이 부른다). payload 를 다시 검증해 통과해야 하고, 줄 금액 · 총액이 Spring 계산과 같아야 한다.
-     * 아니면 400 (검증에 실패한 계획은 승인할 수 있는 제안이 되면 안 된다). 부르는 쪽 트랜잭션에 묶인다
+     * 제안 저장 전 마지막 확인 (에이전트 제안 저장이 부른다). payload 를 다시 검증해 계획 전체 문제가 없고 **모든 후보가 통과**해야 하며
+     * (Python 은 통과한 후보만 저장한다), 후보마다 줄 금액 · 총액이 Spring 계산과 같아야 한다. 아니면 400 (검증에 실패한 계획은 승인할 수 있는 제안이 되면 안 된다).
+     * 부르는 쪽 트랜잭션에 묶인다.
+     *
+     * @return 저장할 payload: 후보를 Spring 이 계산한 totalAmount 오름차순으로 다시 놓고(같으면 Python 이 보낸 순서) 후보 번호(C1, C2 …)를 붙인 것
      */
     @Transactional(readOnly = true)
-    public void checkSuggestion(Long jobId, Long storeId, Long supplierId, Collection<Long> itemIds, Map<String, Object> payload) {
+    public Map<String, Object> checkSuggestion(Long jobId, Long storeId, Long supplierId, Collection<Long> itemIds, Map<String, Object> payload) {
         PurchaseSuggestionPayload parsed;
         try {
             parsed = jsonMapper.convertValue(payload, PurchaseSuggestionPayload.class);
@@ -109,19 +148,59 @@ public class PurchasePlanService {
                     .map(v -> v.getPropertyPath().toString()).sorted().collect(Collectors.joining(", ")));
         }
         PurchaseValidateResponse result = validate(jobId, storeId, supplierId, itemIds, parsed.toPlan());
-        if (!result.valid()) {
+        if (!result.issues().isEmpty()) {
             throw bad("검증을 통과하지 못한 발주 계획은 저장할 수 없습니다: " + result.issues().stream()
                     .map(issue -> issue.code().name()).distinct().collect(Collectors.joining(", ")));
         }
-        List<PurchaseValidateResponse.LineCalc> calcs = result.calculated().items();
-        for (int i = 0; i < parsed.items().size(); i++) {
-            if (parsed.items().get(i).lineAmount().compareTo(calcs.get(i).lineAmount()) != 0) {
-                throw bad("줄 금액이 서버 계산과 다릅니다: itemId " + parsed.items().get(i).itemId());
+        List<PurchaseSuggestionPayload.Candidate> candidates = parsed.candidates();
+        for (int i = 0; i < candidates.size(); i++) {
+            PurchaseValidateResponse.CandidateResult checked = result.candidates().get(i);
+            if (!checked.valid()) {
+                throw bad("검증을 통과하지 못한 후보는 저장할 수 없습니다: 후보 " + (i + 1) + " " + checked.issues().stream()
+                        .map(issue -> issue.code().name()).distinct().collect(Collectors.joining(", ")));
+            }
+            if (candidates.get(i).lineAmount().compareTo(checked.calculated().lineAmount()) != 0
+                    || candidates.get(i).totalAmount().compareTo(checked.calculated().totalAmount()) != 0) {
+                throw bad("후보 " + (i + 1) + " 의 금액이 서버 계산과 다릅니다");
             }
         }
-        if (parsed.totalAmount().compareTo(result.calculated().totalAmount()) != 0) {
-            throw bad("총액이 서버 계산과 다릅니다");
+        List<PurchaseSuggestionPayload.Candidate> sorted = new ArrayList<>(candidates);
+        sorted.sort(Comparator.comparing(PurchaseSuggestionPayload.Candidate::totalAmount));   // 안정 정렬: 같으면 보낸 순서
+        List<PurchaseSuggestionPayload.Candidate> numbered = new ArrayList<>();
+        for (int i = 0; i < sorted.size(); i++) {
+            PurchaseSuggestionPayload.Candidate c = sorted.get(i);
+            numbered.add(new PurchaseSuggestionPayload.Candidate("C" + (i + 1), c.supplierId(), c.mallKey(), c.productRef(), c.productName(),
+                    c.optionId(), c.sellerName(), c.qty(), c.unitsPerOrder(), c.unitPrice(), c.shippingFee(), c.expectedArrival(),
+                    c.checkedAt(), c.alternative(), c.lineAmount(), c.totalAmount()));
         }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> normalized = jsonMapper.convertValue(
+                new PurchaseSuggestionPayload(parsed.itemId(), parsed.designated(), List.copyOf(numbered)), Map.class);
+        return normalized;
+    }
+
+    /**
+     * 맥락의 제휴 쇼핑몰: 설정 순서대로, 주 거래처와 같은 쇼핑몰(mall_key)은 뺀다. 그 쇼핑몰을 이 매장이 거래처로 등록했으면 supplierId 를 채운다
+     * (이름으로 대조하지 않는다)
+     */
+    private List<PurchaseContextResponse.PartnerMall> partnerMalls(Long storeId, PurchaseSupplierResponse main) {
+        List<AppProperties.Purchase.PartnerMall> malls = purchaseSupplierService.partnerMalls().stream()
+                .filter(mall -> !mall.key().equals(main.mallKey()))
+                .toList();
+        Map<String, PurchaseSupplierResponse> registered = purchaseSupplierService.getSuppliersByMallKeys(storeId,
+                malls.stream().map(AppProperties.Purchase.PartnerMall::key).toList());
+        return malls.stream()
+                .map(mall -> new PurchaseContextResponse.PartnerMall(mall.key(), mall.name(),
+                        registered.containsKey(mall.key()) ? registered.get(mall.key()).id() : null))
+                .toList();
+    }
+
+    /** 작업의 품목 하나. 품목 단위 작업(#463) 전에 시작한 여러 품목 작업이면 409 */
+    private static Long singleItem(Collection<Long> itemIds) {
+        if (itemIds == null || itemIds.size() != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "예전 모양의 발주 추천 작업이에요. 다시 발주 신청해 주세요");
+        }
+        return itemIds.iterator().next();
     }
 
     /** 이 매장의 거래처이고 온라인(API · BROWSER)으로 확인할 수 있어야 한다. 아니면 409 */

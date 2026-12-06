@@ -3,7 +3,7 @@ import { useAddHomeEvent } from '@/features/home/queries'
 import { ButtonLoading } from '@/components/ui/loading'
 import { formatCalendarDate } from '@/utils/format'
 
-const KINDS = ['주변 행사', '시험·방학', '매장 휴무', '단체 주문', '기타']
+const KINDS = ['예약', '입고 예정', '주변 행사', '시험·방학', '매장 휴무', '단체 주문', '기타']
 const IMPACTS = ['손님 많아짐', '손님 줄어듦', '잘 모르겠음']
 
 /** 기존 일정 입력을 복구한다. 서버 저장이 아닌 임시 보관임을 입력 전부터 안내한다. */

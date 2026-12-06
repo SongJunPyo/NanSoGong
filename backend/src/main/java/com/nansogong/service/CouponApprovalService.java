@@ -54,6 +54,7 @@ public class CouponApprovalService {
     public Decided decide(Long memberId, Long storeId, Long suggestionId, CouponDecisionRequest request) {
         storeService.checkOwner(memberId, storeId);
         ApprovalDecision decision = request.decision();
+        if (decision == ApprovalDecision.APPROVED) couponRepository.lockOwnerRequest(storeId, "manage");
         // 이 트랜잭션에서 제안을 처음 읽는 호출이어야 한다 (잠근 뒤의 상태를 보려고)
         ApprovalService.Decidable target = approvalService.lockForDecision(storeId, suggestionId, SuggestionType.COUPON, decision);
         AgentSuggestionResponse suggestion = target.suggestion();

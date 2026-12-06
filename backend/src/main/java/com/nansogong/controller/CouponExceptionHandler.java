@@ -8,6 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -16,7 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
 /** 쿠폰 API 전용 {code, message}. 공용 GlobalExceptionHandler 가 생기면 합친다 (backend.md 예외) */
 @Slf4j
 @RestControllerAdvice(assignableTypes = {CouponSettingsController.class, CouponSuggestController.class, CouponPosSyncController.class,
-        PosPluginCouponController.class})
+        PosPluginCouponController.class, CouponManageController.class})
 public class CouponExceptionHandler {
 
     /** 고친 조건이 재검증 실패 (#194): {code, message, validation} 422. validation 은 검증 API 와 같은 모양 */
@@ -44,7 +45,7 @@ public class CouponExceptionHandler {
         return invalid(request, "입력값을 확인해 주세요" + (field == null ? "" : ": " + field.getField()));
     }
 
-    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
+    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class, MissingRequestHeaderException.class})
     public ResponseEntity<Error> input(HttpServletRequest request) {
         return invalid(request, "목표 · 금액 · 날짜 · 시간(HH:mm) 형식을 확인해 주세요");
     }

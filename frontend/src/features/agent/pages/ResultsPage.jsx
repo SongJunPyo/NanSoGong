@@ -11,7 +11,7 @@ export default function ResultsPage() {
         <ListRow title="원두 2kg 발주" value="재승인 필요" to="/reapproval/o2" />
         <ListRow title="컵 500개 발주" value="부분 성공" to="/orders/o1" />
         <ListRow title="라떼 세트 POS 반영" value="반영 완료" to="/sales/promotions" />
-        <ListRow title="주말 아침 프로모션 POS 반영" value="반영 실패" to="/sales/promotions" />
+        <ListRow title="주말 아침 쿠폰 POS 반영" value="반영 실패" to="/sales/promotions" />
       </Card>
       <Card tone="warn">
         <Eyebrow tone="warn">부분 성공 · 컵 500개 발주</Eyebrow>

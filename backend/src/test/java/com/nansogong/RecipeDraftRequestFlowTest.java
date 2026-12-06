@@ -275,7 +275,7 @@ class RecipeDraftRequestFlowTest {
 
     @Test
     void 주소나_토큰이_비어_있으면_부르지_않고_AI_서비스_미설정으로_FAILED() {
-        AgentJobStartService unconfigured = startService(RestClient.create(), new AppProperties.AiService("", "", Duration.ofSeconds(30)));
+        AgentJobStartService unconfigured = startService(RestClient.create(), new AppProperties.AiService("", "", Duration.ofSeconds(30), Duration.ofMinutes(10)));
         assertThatThrownBy(() -> start(unconfigured))
                 .isInstanceOf(ResponseStatusException.class).hasMessageContaining("AI 서비스가 설정되지 않았어요");
         assertThat(onlyJob()).containsEntry("status", "FAILED").containsEntry("error_code", "AI_SERVICE_NOT_CONFIGURED");
@@ -285,7 +285,7 @@ class RecipeDraftRequestFlowTest {
     @Test
     void Python에_닿지_않으면_한_번_더_보내고_FAILED() {
         // 내 PC 에서 --profile ai 를 띄우지 않은 경우와 같다 (연결 거부)
-        AppProperties.AiService closed = new AppProperties.AiService("http://127.0.0.1:1", TOKEN, Duration.ofSeconds(30));
+        AppProperties.AiService closed = new AppProperties.AiService("http://127.0.0.1:1", TOKEN, Duration.ofSeconds(30), Duration.ofMinutes(10));
         AgentJobStartService service = startService(RestClient.builder().baseUrl(closed.baseUrl()).build(), closed);
         assertThatThrownBy(() -> start(service))
                 .isInstanceOf(ResponseStatusException.class).hasMessageContaining("잠시 후 다시 시도해 주세요");
@@ -312,7 +312,7 @@ class RecipeDraftRequestFlowTest {
 
     private AgentJobStartService startService(RestClient client, AppProperties.AiService ai) {
         AppProperties p = new AppProperties(props.cors(), props.jwt(), props.verification(), props.crypto(), props.external(),
-                props.session(), props.sens(), props.internal(), props.inventory(), ai, props.forecast(), props.coupon(), props.tossplace());
+                props.session(), props.sens(), props.internal(), props.inventory(), ai, props.forecast(), props.trendKeyword(), props.coupon(), props.purchase(), props.tossplace());
         return new AgentJobStartService(agentJobRepository, new AgentAiClient(client, p, JSON), transactionManager);
     }
 

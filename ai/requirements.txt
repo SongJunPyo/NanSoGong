@@ -12,6 +12,7 @@ langgraph~=1.2.24
 langchain-core~=1.8.5
 langchain-anthropic~=1.7.13
 langchain-openai~=1.8.5           # AI_PROVIDER=openai 일 때 (내 PC 테스트용). 기본은 Claude
+anthropic~=2.14                  # 트렌드 키워드(app/trends/)가 웹 검색 도구 · fallbacks 로 직접 부른다. langchain-anthropic 도 쓰는 SDK
 # AI 작업 저장소 (Postgres ai 스키마: 작업 등록부 · 체크포인트, app/db/)
 psycopg[binary]~=3.3.9
 psycopg-pool~=3.3.3

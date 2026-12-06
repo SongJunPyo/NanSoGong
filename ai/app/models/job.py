@@ -45,6 +45,9 @@ class JobErrorCode(StrEnum):
     VALIDATION_FAILED = "VALIDATION_FAILED"     # 수정 한도까지 고쳐도 Spring 검증 실패
     GENERATION_FAILED = "GENERATION_FAILED"     # LLM 이 형식에 맞는 결과를 주지 못함. 발주 제안은 조회 중단 · 넣을 품목 없음도
     INSUFFICIENT_DATA = "INSUFFICIENT_DATA"     # 신메뉴 추천에 필요한 매장 품목이 부족함 (품목 등록 안내)
+    FOCUS_OFF_TOPIC = "FOCUS_OFF_TOPIC"         # 신메뉴: 사장님 조건이 카페 메뉴와 관계없음 (조건을 다시 적게 안내)
+    FOCUS_UNKNOWN_ITEM = "FOCUS_UNKNOWN_ITEM"   # 신메뉴: 사장님 조건의 핵심 재료를 알 수 없음 (품목 등록 · 다시 적기 안내)
+    SELECTED_ITEM_UNAVAILABLE = "SELECTED_ITEM_UNAVAILABLE"   # 신메뉴: 고른 재료가 추천 중 사용 중지 등으로 사용 중 품목에 없음 (재료 다시 고르기 안내)
     BASE_MENU_NOT_FOUND = "BASE_MENU_NOT_FOUND" # 옵션 레시피 초안인데 Spring 맥락에 기본 메뉴(baseMenu)가 없음
     RETRY_EXHAUSTED = "RETRY_EXHAUSTED"         # 오류 · 워커 중단이 반복돼 시도 한도(MAX_ATTEMPTS)를 다 씀
     SPRING_REJECTED = "SPRING_REJECTED"         # Spring 이 400 · 404 · 409 로 거절 (끝난 작업 등). 재시도하지 않음

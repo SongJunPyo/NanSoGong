@@ -1,12 +1,8 @@
 {
   "valid": true,
   "issues": [],
-  "calculated": {
-    "items": [
-      { "itemId": 21, "lineAmount": 245000, "pricePerUnit": 24.5 },
-      { "itemId": 22, "lineAmount": 234000, "pricePerUnit": 2.6 }
-    ],
-    "shippingFeeTotal": 2500,
-    "totalAmount": 481500
-  }
+  "candidates": [
+    { "valid": true, "issues": [], "calculated": { "lineAmount": 238000, "pricePerUnit": 23.8, "totalAmount": 241000 } },
+    { "valid": true, "issues": [], "calculated": { "lineAmount": 245000, "pricePerUnit": 24.5, "totalAmount": 247500 } }
+  ]
 }

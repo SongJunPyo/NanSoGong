@@ -11,7 +11,7 @@ Python AI 워커 ↔ Spring 이 홈 운영 분석(운영 분석 `OPERATIONS_ANAL
 
 ## 흐름
 
-1. 홈 화면이 진입할 때 `POST /api/stores/{storeId}/agent/home-analysis` 를 부른다. **오늘 작업이 하나도 없을 때만** 새로 시작한다 (매장당 하루 한 번 자동). 실패한 날은 다시 자동 시작하지 않는다. 사장님이 "다시 분석"을 누르면 `?refresh=true` 로 부르고, 진행 중이 아니면 새로 시작한다. 새로 시작하면 202, 아니면 200. 업무 키 `home-analysis:{yyyyMMdd}` (한국 날짜).
+1. 홈 화면에서 사장님이 `AI 운영 분석` 버튼을 누르면 결과 창을 연다. 결과가 없거나 오래됐거나 실패했을 때 `POST /api/stores/{storeId}/agent/home-analysis` 를 부른다. `refresh=false`는 **오늘 작업이 하나도 없을 때만** 새로 시작한다. 화면 진입만으로 작업을 시작하지 않는다. 사장님이 "다시 분석"을 누르면 `?refresh=true` 로 부르고, 진행 중이 아니면 새로 시작한다. 새로 시작하면 202, 아니면 200. 업무 키 `home-analysis:{yyyyMMdd}` (한국 날짜).
 2. Python 이 `home-analysis-context` 로 오늘 매출 · 재고 확인 대상 · 미입고 발주 · 날씨 · 공휴일 · 부족한 자료와 이 매장의 결정 대기 제안을 읽는다.
 3. 요약(`summary`) · 처리할 일(`tasks`) · 제안 충돌(`conflicts`)을 만들어 `home-analysis-result` 로 저장한다. **한 작업 = 결과 1개.**
 4. 결과를 저장한 뒤 `SUCCEEDED` 로 보고한다. 결과 없이 `SUCCEEDED` 를 보내면 409 다.

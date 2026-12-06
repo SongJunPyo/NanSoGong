@@ -80,12 +80,22 @@ public class CouponRedemptionRepository {
     }
 
     /**
-     * 쿠폰 사용 수 (사용 한도 확인용, #393). USE 수에서 <b>되돌린 것이 확실한 사용</b>만 한 번씩 뺀다 (CouponUsageCalculator 와 같은 기준):
+     * 현재 쿠폰과 모든 이전 버전의 순사용 수 + 유효한 적용 예약을 한 SQL 스냅숏에서 센다.
+     * 예약이 사용으로 바뀌는 도중 두 조회 사이에서 한도가 비지 않도록 함께 읽는다.
+     * USE 수에서 <b>되돌린 것이 확실한 사용</b>만 한 번씩 뺀다 (CouponUsageCalculator 와 같은 기준):
      * 그 USE 를 가리키는 CANCEL 이 매장 · 연동 · 쿠폰이 같고 할인액 전체(−원 할인액)를 되돌리며, 같은 USE 에 다른 취소 · 환불이 없을 때.
      * 원본 없는 취소 · 금액이 다른 취소 · 부분 환불은 의미가 정해지지 않아 한도를 되살리지 않는다 (#239)
      */
-    public long countNetUses(Long storeId, Long couponId) {
+    public long countAllocatedUses(Long storeId, Long couponId, Instant now) {
         return jdbc.queryForObject("""
+            WITH RECURSIVE versions AS (
+                SELECT coupon_id, parent_coupon_id, store_id, integration_id FROM coupon
+                WHERE store_id = :storeId AND coupon_id = :couponId
+                UNION
+                SELECT p.coupon_id, p.parent_coupon_id, p.store_id, p.integration_id
+                FROM coupon p JOIN versions v ON p.coupon_id = v.parent_coupon_id
+                    AND p.store_id = v.store_id AND p.integration_id = v.integration_id
+            )
             SELECT count(*) FILTER (WHERE u.event_type = 'USE')
                  - count(*) FILTER (WHERE u.event_type = 'USE' AND u.discount_amount > 0
                      AND EXISTS (SELECT 1 FROM coupon_redemption c WHERE c.original_coupon_redemption_id = u.coupon_redemption_id
@@ -94,8 +104,12 @@ public class CouponRedemptionRepository {
                      AND NOT EXISTS (SELECT 1 FROM coupon_redemption x WHERE x.original_coupon_redemption_id = u.coupon_redemption_id
                                      AND NOT (x.event_type = 'CANCEL' AND x.store_id = u.store_id AND x.integration_id = u.integration_id
                                               AND x.coupon_id = u.coupon_id AND x.discount_amount = -u.discount_amount)))
-            FROM coupon_redemption u WHERE u.store_id = :storeId AND u.coupon_id = :couponId
-            """, Map.of("storeId", storeId, "couponId", couponId), Long.class);
+                 + (SELECT count(*) FROM coupon_apply_hold h JOIN versions v
+                        ON h.coupon_id = v.coupon_id AND h.store_id = v.store_id AND h.integration_id = v.integration_id
+                    WHERE h.used_order_id IS NULL AND h.released_at IS NULL AND h.expires_at > :now)
+            FROM coupon_redemption u JOIN versions v
+                ON u.coupon_id = v.coupon_id AND u.store_id = v.store_id AND u.integration_id = v.integration_id
+            """, Map.of("storeId", storeId, "couponId", couponId, "now", Timestamp.from(now)), Long.class);
     }
 
     /**
