@@ -106,5 +106,4 @@ export const useConfirmDelivery = () => {
 }
 export const usePriceCompare = (itemId) =>
   useMockQuery(['purchase', 'priceCompare', itemId], mock.priceCompare[itemId] ?? null)
-export const useAgentOrderSettings = () => useMockQuery(['purchase', 'agentOrderSettings'], mock.agentOrderSettings)
 export const useAgentOrder = () => useMockQuery(['purchase', 'agentOrder'], mock.agentOrder)

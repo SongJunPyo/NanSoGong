@@ -782,7 +782,7 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
 4. 저장과 같은 트랜잭션에서 `PosIntegrationConnectedEvent` 를 발행한다 → 커밋 뒤 POS 메뉴를 한 번 불러온다 ([POS 메뉴 연결](#pos-메뉴-연결) 10). 응답은 불러오기가 끝난 뒤 간다. 불러오기가 실패해도 연결은 그대로다.
 5. 해제: `POST /api/stores/{storeId}/integrations/{integrationId}/disconnect` → 200. 내 매장의 토스 연동 · [쇼핑몰 연결](#쇼핑몰-연결)만 (다른 매장 연동 번호는 404, 그 밖의 종류는 400 `INTEGRATION_NOT_TOSS_PLACE`). `status` = `DISCONNECTED`, `disconnected_at` 을 남긴다. 행 · 지난 판매 · POS 메뉴 연결은 지우지 않는다. 이미 해제했으면 그대로 200.
    - 해제하면 POS 메뉴 정기 불러오기 · [판매 수집 완료일](#판매-수집-완료일) 계산에서 빠진다.
-6. 화면: 설정 > 연동 관리(`/settings/integrations`)의 토스 POS 카드. 해제하지 않은 연동이 없으면 가맹점 ID 를 넣어 연결하고, 연결되면 POS 메뉴 연결 화면으로 이어 준다. 연결돼 있으면 상태 · 가맹점 ID · 최근 동기화와 해제 버튼을 보여 준다.
+6. 화면: 설정 > 연동 > POS 서비스 연동(`/settings/integrations`)의 토스 POS 카드. 해제하지 않은 연동이 없으면 가맹점 ID 를 넣어 연결하고, 연결되면 POS 메뉴 연결 화면으로 이어 준다. 연결돼 있으면 상태 · 가맹점 ID · 최근 동기화와 해제 버튼을 보여 준다.
 7. 토스 호출은 `tossPlaceRestClient` 다 (주소 `app.external.tossplace-base-url`, 키 `TOSSPLACE_ACCESS_KEY` · `TOSSPLACE_ACCESS_SECRET`). 로컬은 목업이고 목업에는 가짜 키만 보낸다. POS 메뉴 불러오기도 이 클라이언트를 쓴다 (#344). 시뮬레이터용 `posRestClient`는 연결 상태 확인(`/api/ping`)에만 남기고, 판매도 토스로 옮긴 뒤(#352) 없앤다. 쿠폰은 POS 플러그인으로 옮겼다 (#393).
 
 ## 쇼핑몰 연결
@@ -799,7 +799,7 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
    - 커밋 뒤 Redis `integration:mall-token:{storeId}:{mallKey}` 에 AES-256-GCM 암호문을 둔다 (키 `CREDENTIAL_ENCRYPTION_KEY`, AAD = `{storeId}:{mallKey}`, TTL = `expiresAt − 지금`). 저장이 실패하면 행을 `EXPIRED` 로 돌리고 503. 복호화할 수 없는 값(키가 바뀜 · 변조)은 지우고 없는 것으로 본다.
 5. 끊기: 기존 `POST /api/stores/{storeId}/integrations/{integrationId}/disconnect` ([토스 POS 연결 · 해제](#토스-pos-연결--해제) 5). `DISCONNECTED` 로 바꾸고 커밋 뒤 Redis 연결 토큰을 지운다. 쇼핑몰은 토큰을 취소하지 못하므로(#482 전) 끊기 = 더는 실행기에 넘기지 않는 것이다.
 6. 실행기: `GET /executor/commands/{commandId}/mall-session` + `X-Command-Token`. 명령 전용 토큰([`PurchaseCommandTokenService`](#도메인-사이-메서드-계약))이 정한 매장 · 쇼핑몰의 토큰만 준다 (`sessionTokenFor`). 401 `INVALID_COMMAND_TOKEN`, 409 `MALL_AUTH_REQUIRED` · `MALL_SESSION_EXPIRED` → 실행기는 `NEEDS_AUTH` 로 보고한다. `/executor/**` 는 전용 보안 체인이라 사용자 JWT · 내부 토큰으로 들어올 수 없다.
-7. 재연결 요청: 알림 기능이 없어 화면으로 안내한다. 설정 > 연동 관리(`/settings/integrations`)의 쇼핑몰 카드가 `EXPIRED` 면 "다시 연결 필요"와 [다시 연결]을 보여 준다. 콜백 화면은 `/settings/integrations/malls/{mallKey}/callback` 이다.
+7. 화면: 설정 > 연동 > **외부 쇼핑몰 연동**(`/settings/integrations/malls`)에 쇼핑몰마다 카드(연결하기 · 다시 연결 · 연결 끊기)를 둔다. POS 는 설정 > 연동 > POS 서비스 연동(`/settings/integrations`)으로 따로 둔다. 설정 목록에는 연결 수(예: `1/2 연결`)를 보여 준다. 재연결 요청은 알림 기능이 없어 화면으로 안내한다: 카드가 `EXPIRED` 면 "다시 연결 필요"와 [다시 연결], 설정 목록에는 `· 다시 연결 필요`. 콜백 화면은 `/settings/integrations/malls/{mallKey}/callback` 이고, 끝나면 외부 쇼핑몰 연동 화면으로 돌아간다.
 8. state · code · 연결 토큰은 DB · 로그 · 예외 메시지 · 응답(실행기 API 제외)에 넣지 않는다. 쇼핑몰 비밀번호는 받지 않는다.
 
 ## POS 메뉴 연결
