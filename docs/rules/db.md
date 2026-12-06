@@ -77,6 +77,7 @@ PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추�
   - 설계 칸: `external_user_ref`, `token_expires_at`, `data_scope`, `capabilities`, `connected_at`, `disconnected_at`, `sync_state`의 나머지 키
 - **인증값 원문(키 · 토큰 · 로그인 세션)은 DB에 넣지 않는다.** `auth_ref` 에는 저장 위치의 참조만 넣는다.
 - 재로그인 · 재인증이 필요하면 `integration.status = EXPIRED` 로 표시한다.
+- 쇼핑몰 연결(`SUPPLIER`, #465): `external_store_id = {mallKey}:store:{storeId}` (기존 `UNIQUE (provider, external_store_id)` 로 매장 · 쇼핑몰당 행 하나), `external_user_ref` = 쇼핑몰 계정, `token_expires_at` = 연결 토큰 만료, `auth_ref = redis:integration:mall-token:{storeId}:{mallKey}`. 토큰 암호문은 그 Redis 키에만 있다 ([쇼핑몰 연결](domain.md#쇼핑몰-연결)). 표 구조 변경은 없다.
 
 ### 금융 출처 메타데이터
 

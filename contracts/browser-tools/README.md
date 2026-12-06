@@ -70,7 +70,7 @@ AI 워커가 실행기의 브라우저를 직접 조작하는 HTTP API 입니다
 | 장바구니 | `/cart` | 배송지가 보여 가린다 |
 | 주문서 | `/order/checkout/{checkoutId}` | `click` 으로만 도착한다. 도착하면 명령이 끝나고 화면 글은 주지 않는다 |
 
-- 로그인 · 회원가입 · 마이페이지(`/member/…` · `/mypage/…`)와 결제 화면(`/order/checkout/process/…`)은 열 수 없다. 로그인은 실행기가 연결 토큰으로 미리 해 둔다.
+- 로그인 · 회원가입 · 마이페이지(`/member/…` · `/mypage/…`), 결제 화면(`/order/checkout/process/…`), 난소공 연결 화면(`/connect/…`)은 열 수 없다. 로그인은 실행기가 연결 토큰으로 미리 해 둔다 ([쇼핑몰 연결 계약](../mall-connect/README.md)).
 
 ### 조회 · 검색 명령에서 막는 행동
 

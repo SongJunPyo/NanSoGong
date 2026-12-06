@@ -20,7 +20,7 @@
 | 매출 · 비용 | `Sales…`, `Expense…` | `/api/stores/{storeId}/sales/**` | UF-17, 18 | 구현-5-1 ~ 5-5 |
 | 메뉴 · 레시피 | `Menu…`, `Recipe…` | `/api/stores/{storeId}/menus/**` | UF-15, 16 | 구현-4-1 ~ 4-5 |
 | 품목 · 재고 | `Inventory…` | `/api/stores/{storeId}/inventory-items/**` | UF-09 ~ 11 | 구현-3-1 ~ 3-8 |
-| 발주 · 입고 | `Purchase…` | `/api/stores/{storeId}/purchase-orders/**`, `/api/stores/{storeId}/suppliers/**` | UF-12 ~ 14 | 구현-3-9 ~ 3-14 |
+| 발주 · 입고 | `Purchase…` | `/api/stores/{storeId}/purchase-orders/**`, `/api/stores/{storeId}/suppliers/**`, `/executor/**`(실행기 전용) | UF-12 ~ 14 | 구현-3-9 ~ 3-14 |
 | 에이전트 · 승인 | `Agent…`, `Approval…` | `/api/stores/{storeId}/agent/**` | UF-06, 19, 20 | 구현-6-1 ~ 6-9 |
 
 ## 도메인 경계
@@ -119,6 +119,10 @@
 | 에이전트 | `ApprovalService.claimCouponCreates(limit, now)` · `failStuckCouponCreates(startedBefore, limit, message, now)` · `failExpiredCouponCreateWaits(today, limit, message, now)` · `recordScopeCheck` · `succeedExecution` · `failExecution(id, message, now, retryable)` · `markExecutionChecking` · `couponCreateOf(storeId, couponId)` · `retryCouponCreate(storeId, couponId)` | 쿠폰 POS 반영 실행 (#227 · #393, 쿠폰 `CouponPosSyncService` 가 부른다) → `ApprovalExecution`(승인한 회원 `approvedBy` 포함). 확인할 실행을 잡아 `RUNNING`(SKIP LOCKED) · 오래된 `RUNNING` 은 재시도 가능한 `FAILED` 로 · 플러그인 대기(`CHECKING`) 중 운영 기간이 끝난 것은 재시도 불가 `FAILED` 로(둘 다 부르는 쪽 트랜잭션 안에서만) · 대조 결과 · 결과 반영(잠근 뒤 아직 `RUNNING` · `CHECKING` 일 때만, 반영했는지 `boolean`) · 조회 · 재시도(다시 해 볼 만한 `FAILED` → `PENDING`). 재시도는 부르는 쪽 트랜잭션 안에서만, 안 되면 409 |
 | 쿠폰 | `CouponSuggestService.revalidateApproved(memberId, storeId, CouponConditionRequest, couponId)` | 승인한 쿠폰을 보내기 직전 재검증 (#227). `validate` 와 같은 계산에서 이 쿠폰 자신을 진행 쿠폰 · 예산 사용액에서 빼고 `PAST_PERIOD` · `STOCK_CONFLICT` 를 보지 않는다 (레시피 · 재고도 읽지 않는다) |
 | 연동 | `IntegrationService.findPluginCaller(pluginKey)` | 토스 POS 플러그인(#393)이 보낸 키(`X-Plugin-Key`)의 SHA-256 으로 찾은 연결된(`CONNECTED`) 토스 연동 → `Optional<PosPluginCaller>`(매장 · 연동 · 가맹점 ID). 모르는 키 · 해제 · 오류 상태면 빈 값. `PosPluginKeyFilter` 가 부른다. 요청자가 없어 매장 권한 대신 이 키로 매장을 정한다 |
+| 연동 | `IntegrationMallConnectService.sessionTokenFor(storeId, mallKey)` | 쇼핑몰 연결 토큰 원문과 만료 → `MallSessionToken` (#465). 연결한 적 없음 · 끊음은 409 `MALL_AUTH_REQUIRED`(`MallAuthRequiredException`, `expired()=false`), 만료 · Redis 값 없음은 행을 `EXPIRED` 로 바꾸고 409 `MALL_SESSION_EXPIRED`. 실행기 API(`PurchaseExecutorController`)가 명령 전용 토큰이 정한 매장 · 쇼핑몰로 부른다. 원문을 로그 · 다른 저장소에 넘기지 않는다 ([쇼핑몰 연결](#쇼핑몰-연결)) |
+| 연동 | `IntegrationMallConnectService.markExpired(storeId, mallKey)` | Redis 연결 토큰을 지우고 연결 중이면 `EXPIRED` (#465). 실행기가 쇼핑몰 로그인이 풀렸다고 보고하면(`NEEDS_AUTH`) 발주 실행(#408)이 부른다 |
+| 연동 | `IntegrationMallConnectService.connectionsOf(storeId)` | 제휴몰(`app.purchase.partner-malls`) 순서대로 연결 상태 `List<IntegrationMallConnectionResponse>` (`NOT_CONNECTED` · `CONNECTED` · `EXPIRED`) (#465). 발주 화면의 쇼핑몰 연결 안내용. 매장 권한은 부르는 쪽이 확인한다 |
+| 발주 | `PurchaseCommandTokenService.issue(commandId, storeId, mallKey, commandType, expiresAt)` · `verify(commandId, token)` · `revoke(token)` | 명령 전용 토큰 (#465, #457 결정 8). `issue` 는 원문을 돌려주고 Redis `purchase:command-token:{sha256}` 에 범위만 둔다 (TTL = 명령 만료). 발주 실행(#408)이 명령을 보낼 때 발급하고 결과를 받으면 `revoke` 한다. `verify` 는 `CommandTokenFilter` 가 `/executor/**` 에서 부른다 (다른 명령 · 만료 · 폐기면 빈 값) |
 | 쿠폰 | `CouponPosSyncService.markPickedUp(storeId, integrationId, today, now)` | 플러그인이 쿠폰을 받아 감 (#393): 그 연동의 플러그인 대기 쿠폰을 보내기 직전 확인을 한 번 더 한 뒤 `SYNCED` · 실행 `SUCCEEDED` (막히면 보내기 직전 확인과 같은 실패). 다른 연동의 쿠폰은 건너뛴다. `CouponPosPluginService` 트랜잭션 안에서만 |
 | 메뉴 | `MenuService.pricesOf(storeId, menuIds)` | 메뉴별 판매가 `Map<menuId, BigDecimal>` (#393 플러그인 쿠폰 정률 할인 기준). 가격 없음 · 삭제 · 없거나 다른 매장 메뉴는 빠진다. 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `ApprovalService.createPurchaseOrderExecution(storeId, approvalId, purchaseOrderId, idempotencyKey, requestBody)` | 발주 보내기 실행 요청(`PURCHASE_ORDER_SEND` · `PENDING`, 같은 키면 그 실행 번호, #408). `lockForDecision` 뒤 같은 트랜잭션에서만 |
@@ -776,10 +780,27 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
    - **이 매장이 해제한 같은 `merchantId` 행이 있으면 새 행을 만들지 않고 그 행을 다시 연결한다** (`CONNECTED`, `connected_at` 새로, `disconnected_at` 비움). `integration_id` 가 그대로라 지난 판매 · POS 메뉴 연결이 이어진다. `UNIQUE (provider, external_store_id)` 가 해제한 행에도 걸리기 때문이다. 다른 매장이 해제한 `merchantId` 는 409.
    - 같은 가맹점을 동시에 연결하면 하나만 저장되고 나머지는 409.
 4. 저장과 같은 트랜잭션에서 `PosIntegrationConnectedEvent` 를 발행한다 → 커밋 뒤 POS 메뉴를 한 번 불러온다 ([POS 메뉴 연결](#pos-메뉴-연결) 10). 응답은 불러오기가 끝난 뒤 간다. 불러오기가 실패해도 연결은 그대로다.
-5. 해제: `POST /api/stores/{storeId}/integrations/{integrationId}/disconnect` → 200. 내 매장의 토스 연동만 (다른 매장 연동 번호는 404, 다른 종류는 400 `INTEGRATION_NOT_TOSS_PLACE`). `status` = `DISCONNECTED`, `disconnected_at` 을 남긴다. 행 · 지난 판매 · POS 메뉴 연결은 지우지 않는다. 이미 해제했으면 그대로 200.
+5. 해제: `POST /api/stores/{storeId}/integrations/{integrationId}/disconnect` → 200. 내 매장의 토스 연동 · [쇼핑몰 연결](#쇼핑몰-연결)만 (다른 매장 연동 번호는 404, 그 밖의 종류는 400 `INTEGRATION_NOT_TOSS_PLACE`). `status` = `DISCONNECTED`, `disconnected_at` 을 남긴다. 행 · 지난 판매 · POS 메뉴 연결은 지우지 않는다. 이미 해제했으면 그대로 200.
    - 해제하면 POS 메뉴 정기 불러오기 · [판매 수집 완료일](#판매-수집-완료일) 계산에서 빠진다.
 6. 화면: 설정 > 연동 관리(`/settings/integrations`)의 토스 POS 카드. 해제하지 않은 연동이 없으면 가맹점 ID 를 넣어 연결하고, 연결되면 POS 메뉴 연결 화면으로 이어 준다. 연결돼 있으면 상태 · 가맹점 ID · 최근 동기화와 해제 버튼을 보여 준다.
 7. 토스 호출은 `tossPlaceRestClient` 다 (주소 `app.external.tossplace-base-url`, 키 `TOSSPLACE_ACCESS_KEY` · `TOSSPLACE_ACCESS_SECRET`). 로컬은 목업이고 목업에는 가짜 키만 보낸다. POS 메뉴 불러오기도 이 클라이언트를 쓴다 (#344). 시뮬레이터용 `posRestClient`는 연결 상태 확인(`/api/ping`)에만 남기고, 판매도 토스로 옮긴 뒤(#352) 없앤다. 쿠폰은 POS 플러그인으로 옮겼다 (#393).
+
+## 쇼핑몰 연결
+
+제휴 쇼핑몰(데모 쇼핑몰 새벽곳간 · 한바구니)에 "난소공과 연결하기"(OAuth 흉내)로 연결한다 (#465, #457 결정 11). 실행기가 사장님 계정으로 상품 조회 · 주문서 만들기를 하려면 쇼핑몰 로그인이 필요하기 때문이다. 쇼핑몰 ↔ Spring · 실행기 ↔ Spring 모양은 [contracts/mall-connect](../../contracts/mall-connect/README.md)에 있다.
+
+1. 대상은 설정 `app.purchase.partner-malls` 의 쇼핑몰이다 (`key` · `name` · `base-url` 사장님 브라우저용 · `server-base-url` Spring 이 토큰을 받는 주소, 비면 `base-url`). 설정에 없는 `mallKey` 는 404 `INTEGRATION_MALL_NOT_FOUND`. 비밀값(`app.mall-connect.client-secret`) · 화면 주소(`redirect-base-url`) · 쇼핑몰 `base-url` 이 없으면 연결 시작 · 콜백은 503 `INTEGRATION_MALL_NOT_CONFIGURED` (서버는 뜬다).
+2. 목록: `GET /api/stores/{storeId}/integrations/malls` → 제휴몰 순서대로 `[{ mallKey, mallName, integrationId, status, accountRef, connectedAt, tokenExpiresAt }]`. 내 매장만(`checkOwner`). `status` 는 `NOT_CONNECTED`(연결한 적 없음 · 끊음, 끊었으면 `integrationId` 는 남는다) · `CONNECTED` · `EXPIRED`. 연결 중인데 `token_expires_at` 이 지났거나 Redis 값이 없으면 행을 `EXPIRED` 로 바꾸고 그렇게 보여 준다. 토큰 · `auth_ref` 는 주지 않는다.
+3. 연결 시작: `POST …/integrations/malls/{mallKey}/connect-requests` → 201 `{ authorizeUrl, expiresAt }`. state(32바이트 랜덤)를 Redis `integration:mall-connect:{sha256(state)}` 에 `{ memberId, storeId, mallKey }` 로 10분(`state-ttl`) 둔다. `authorizeUrl` = `{base-url}/connect/authorize?client_id=nansogong&redirect_uri={redirect-base-url}/settings/integrations/malls/{mallKey}/callback&state=…&return_url={redirect-base-url}/`. `return_url` 이 결제 뒤 돌아갈 주소의 등록이다.
+4. 콜백: `POST …/integrations/malls/{mallKey}/connections` `{ state, code }` → 200 목록의 한 줄.
+   - state 는 `GETDEL` 로 한 번만 소비한다. 없음 · 만료 · 이미 씀 · 다른 회원 · 매장 · 쇼핑몰이면 400 `INTEGRATION_MALL_INVALID_STATE`.
+   - 쇼핑몰 `POST /api/connect/token` 으로 code 를 바꾼다 (트랜잭션 밖, 연결 3초 · 읽기 5초). 쇼핑몰 400 → 400 `INTEGRATION_MALL_CODE_REJECTED`. 401 · 5xx · 연결 실패 · 모양 틀림 · 이미 지난 `expiresAt` → 503 `INTEGRATION_MALL_UNAVAILABLE`, 아무것도 저장하지 않는다.
+   - 행: `provider = SUPPLIER`, `external_store_id = {mallKey}:store:{storeId}`, `external_user_ref = accountRef`, `token_expires_at`, `auth_ref = redis:integration:mall-token:{storeId}:{mallKey}` ([DB 규칙](db.md#품목--연동)). 같은 매장 · 쇼핑몰 행이 있으면(끊은 행 포함) 잠그고 다시 연결한다 (`integration_id` 유지). 처음 연결이 동시에 오면 유일 제약에 걸린 쪽이 먼저 만든 행을 다시 연결한다.
+   - 커밋 뒤 Redis `integration:mall-token:{storeId}:{mallKey}` 에 AES-256-GCM 암호문을 둔다 (키 `CREDENTIAL_ENCRYPTION_KEY`, AAD = `{storeId}:{mallKey}`, TTL = `expiresAt − 지금`). 저장이 실패하면 행을 `EXPIRED` 로 돌리고 503. 복호화할 수 없는 값(키가 바뀜 · 변조)은 지우고 없는 것으로 본다.
+5. 끊기: 기존 `POST /api/stores/{storeId}/integrations/{integrationId}/disconnect` ([토스 POS 연결 · 해제](#토스-pos-연결--해제) 5). `DISCONNECTED` 로 바꾸고 커밋 뒤 Redis 연결 토큰을 지운다. 쇼핑몰은 토큰을 취소하지 못하므로(#482 전) 끊기 = 더는 실행기에 넘기지 않는 것이다.
+6. 실행기: `GET /executor/commands/{commandId}/mall-session` + `X-Command-Token`. 명령 전용 토큰([`PurchaseCommandTokenService`](#도메인-사이-메서드-계약))이 정한 매장 · 쇼핑몰의 토큰만 준다 (`sessionTokenFor`). 401 `INVALID_COMMAND_TOKEN`, 409 `MALL_AUTH_REQUIRED` · `MALL_SESSION_EXPIRED` → 실행기는 `NEEDS_AUTH` 로 보고한다. `/executor/**` 는 전용 보안 체인이라 사용자 JWT · 내부 토큰으로 들어올 수 없다.
+7. 재연결 요청: 알림 기능이 없어 화면으로 안내한다. 설정 > 연동 관리(`/settings/integrations`)의 쇼핑몰 카드가 `EXPIRED` 면 "다시 연결 필요"와 [다시 연결]을 보여 준다. 콜백 화면은 `/settings/integrations/malls/{mallKey}/callback` 이다.
+8. state · code · 연결 토큰은 DB · 로그 · 예외 메시지 · 응답(실행기 API 제외)에 넣지 않는다. 쇼핑몰 비밀번호는 받지 않는다.
 
 ## POS 메뉴 연결
 
