@@ -47,7 +47,7 @@ export default function MenuRecommendationFlow({ step, onStep, suggest, onRecomm
     if (step === 'DETAIL' && !blocked) onRecommend(request)
   }
 
-  return <section className="flex min-w-0 flex-col gap-4">
+  return <section className="assistant-guidance-area flex min-w-0 flex-col gap-4 rounded-card">
     <div className="flex items-center justify-between gap-3">
       <div className="flex min-w-0 items-center gap-1">
         {step === 'DETAIL' && <button type="button" aria-label="추천 방향 다시 선택" disabled={suggest.running} onClick={() => changeStep('DIRECTION')} className="-ml-1 grid size-8 shrink-0 place-items-center rounded-lg text-ink-sub hover:bg-surface-muted disabled:opacity-50"><ArrowLeft size={16} aria-hidden="true" /></button>}
@@ -57,7 +57,7 @@ export default function MenuRecommendationFlow({ step, onStep, suggest, onRecomm
         {step === 'RESULT' && <button type="button" onClick={() => { suggest.reset(); changeStep('DIRECTION') }} className="min-h-8 text-[11px] font-bold text-ink-sub">다시 선택</button>}
         <button ref={actionRef} type="button" disabled={step === 'DETAIL' && blocked && !suggest.running} onClick={next}
           aria-haspopup={step === 'DIRECTION' ? undefined : 'dialog'} aria-expanded={step === 'DIRECTION' ? undefined : recommendationOpen}
-          className={step === 'DIRECTION' ? 'assistant-action inline-flex h-8 shrink-0 items-center justify-center rounded-lg bg-woori-deep px-3 text-[12px] font-bold text-white transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-woori-blue disabled:opacity-50' : 'assistant-action inline-flex min-h-8 max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-white px-2 text-[11px] font-bold whitespace-nowrap text-woori-deep shadow-sm transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 sm:px-2.5 sm:text-caption'}>
+          className={step === 'DIRECTION' ? 'inline-flex h-8 shrink-0 items-center justify-center rounded-lg bg-woori-deep px-3 text-[12px] font-bold text-white transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-woori-blue disabled:opacity-50' : 'inline-flex min-h-8 max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-white px-2 text-[11px] font-bold whitespace-nowrap text-woori-deep shadow-sm transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 sm:px-2.5 sm:text-caption'}>
           {step !== 'DIRECTION' && <Sparkles size={13} aria-hidden="true" />}{step === 'DIRECTION' ? '다음' : step === 'RESULT' ? '추천 결과 보기' : 'AI 메뉴 추천'}
         </button>
       </div>

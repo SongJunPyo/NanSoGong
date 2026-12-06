@@ -61,17 +61,16 @@ export default function AiFeatureAssistant() {
     const focusTarget = () => {
       const area = document.getElementById(currentFeature.anchor)
       if (!area) return false
-      const button = area.querySelector('.assistant-action')
-      const target = button && !button.disabled && button.getAttribute('aria-disabled') !== 'true' ? button : area
+      const target = area.matches('.assistant-guidance-area') ? area : area.querySelector('.assistant-guidance-area') ?? area
       target.scrollIntoView({ block: 'center', behavior: 'instant' })
-      target.focus({ preventScroll: true })
+      area.focus({ preventScroll: true })
       highlighted = target
       target.classList.add('assistant-guided-target')
       target.addEventListener('click', clear, { once: true })
-      timer = setTimeout(clear, 6000)
+      timer = setTimeout(clear, 2800)
       return true
     }
-    // 목적지의 지연 로딩만 기다린다. 비활성 버튼은 영역을 즉시 안내하고 완료 뒤 다시 이동하지 않는다.
+    // 목적지의 지연 로딩만 기다린다. 버튼 상태와 관계없이 카드 영역을 한 번 안내한다.
     const observer = new MutationObserver(() => { if (focusTarget()) observer.disconnect() })
     if (!focusTarget()) observer.observe(document.body, { childList: true, subtree: true })
     return () => { observer.disconnect(); clear(); highlighted?.removeEventListener('click', clear) }

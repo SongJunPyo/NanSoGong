@@ -90,7 +90,7 @@ export function SuggestCard({ suggest }) {
   </CouponRecommendationSheet>
   return (
     <>
-    <section className="flex h-full min-w-0 flex-col gap-3 rounded-card border-2 border-woori-deep bg-woori-tint p-5">
+    <section className="assistant-guidance-area flex h-full min-w-0 flex-col gap-3 rounded-card border-2 border-woori-deep bg-woori-tint p-5">
       <div className="flex items-start gap-1.5 sm:items-center sm:gap-2">
         <svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 text-woori-blue">
           <path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z" />
@@ -103,7 +103,7 @@ export function SuggestCard({ suggest }) {
           {COMPLETE_MESSAGE}
         </p>
       )}
-      <button ref={actionRef} type="button" onClick={showRecommendation} aria-haspopup="dialog" aria-expanded={open} className="assistant-action mt-auto inline-flex min-h-8 max-w-full shrink-0 cursor-pointer items-center gap-1 self-start rounded-button bg-white px-3 text-caption font-bold whitespace-nowrap text-woori-deep transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] sm:px-2.5 sm:text-caption"><Sparkles size={13} aria-hidden="true" />{!running && !resultReady && (job || error) ? '다시 추천받기' : 'AI 쿠폰 추천'}</button>
+      <button ref={actionRef} type="button" onClick={showRecommendation} aria-haspopup="dialog" aria-expanded={open} className="mt-auto inline-flex min-h-8 max-w-full shrink-0 cursor-pointer items-center gap-1 self-start rounded-button bg-white px-3 text-caption font-bold whitespace-nowrap text-woori-deep transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] sm:px-2.5 sm:text-caption"><Sparkles size={13} aria-hidden="true" />{!running && !resultReady && (job || error) ? '다시 추천받기' : 'AI 쿠폰 추천'}</button>
     </section>
     {/* 추천 요약에서 별도 검토 페이지로 이동한다. */}
     {resultReady ? renderSheet(<CouponReviewPreview id={displayedId} />)

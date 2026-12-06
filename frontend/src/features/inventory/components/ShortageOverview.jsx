@@ -34,7 +34,7 @@ export default function ShortageOverview({ rows }) {
 
   return (
     <>
-      <div id={ANCHOR} className="flex items-center gap-2 rounded-card bg-woori-tint px-3 py-3 sm:gap-3 sm:px-5">
+      <div id={ANCHOR} tabIndex={-1} className="assistant-guidance-area flex items-center gap-2 rounded-card bg-woori-tint px-3 py-3 outline-none sm:gap-3 sm:px-5">
         <Icon size={20} aria-hidden="true" className={`shrink-0 ${rows.length ? 'text-danger' : 'text-woori-blue'}`} />
         <p className="flex min-h-[2lh] min-w-0 flex-1 items-center text-[13px] leading-relaxed font-bold text-ink sm:text-label">
           {shortageSummaryText(rows)}
@@ -44,7 +44,7 @@ export default function ShortageOverview({ rows }) {
             ref={trigger}
             type="button"
             onClick={() => setOpen(true)}
-            className="assistant-action ml-auto inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-white px-2 text-[11px] font-bold whitespace-nowrap text-woori-deep shadow-sm transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] sm:px-2.5 sm:text-caption"
+            className="ml-auto inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-white px-2 text-[11px] font-bold whitespace-nowrap text-woori-deep shadow-sm transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] sm:px-2.5 sm:text-caption"
           >
             <Sparkles size={13} aria-hidden="true" />
             AI 발주 추천
