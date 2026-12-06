@@ -55,7 +55,7 @@ function DiagnosisFlow({ period, compact, comparisonText, comparisonDirection, a
   const actions = useSalesAnalysis({ ...period, stage: 'ACTIONS', actionTypes: ACTION_TYPES, diagnosisJobId: actionsFor }, actionsEnabled)
   const actionsView = viewOf(actions)
   const actionsResult = actionsView.kind === 'result' ? actionsView.result : null
-  const visibleActions = actionsResult?.actions.filter((action) => category === 'ALL' || action.type === category || action.type === 'REVIEW') ?? []
+  const visibleActions = actionsResult?.actions.filter((action) => action.type !== 'REVIEW' && (category === 'ALL' || action.type === category)) ?? []
   const diagnosisBusy = running(diagnosis, diagnosisView)
   const actionsBusy = running(actions, actionsView)
   const trigger = useRef(null)
