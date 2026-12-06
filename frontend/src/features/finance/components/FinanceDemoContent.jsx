@@ -4,7 +4,7 @@ import { ArrowDownLeft, ArrowUpRight, Building2, CalendarDays, ChevronRight, Cre
 import { Sheet } from '@/components/ui/sheet'
 import { formatCalendarDate, formatCashflowAmount } from '@/utils/format'
 import { FINANCE_ACTION } from '../fundsPlanModel'
-import { FINANCE_DEMO_ACCOUNTS, financeDemoAddDays, financeDemoEntryLabel, financeDemoMonthEntries, financeDemoTotals, financeDemoWeekEntries } from '../financeDemo'
+import { FINANCE_DEMO_ACCOUNTS, financeDemoEntryLabel, financeDemoMonthEntries, financeDemoTotals, financeDemoWeekEntries } from '../financeDemo'
 import FinanceCalendarGrid, { FinanceCalendarMonthPicker } from './FinanceCalendarGrid'
 import FinanceDemoEntryForm from './FinanceDemoEntryForm'
 import useFinanceDemoSession from '../useFinanceDemoSession'
@@ -38,9 +38,6 @@ export default function FinanceDemoContent({ today, calendarOnly = false }) {
   const monthEntries = financeDemoMonthEntries(month, overrides).filter((entry) => includedIds.includes(entry.accountId))
   const weekEntries = financeDemoWeekEntries(today, overrides, includedIds)
   const weekTotals = financeDemoTotals(weekEntries)
-  const through = financeDemoAddDays(today, 29)
-  const upcoming = [...new Set([today.slice(0, 7), through.slice(0, 7)])].flatMap((key) => financeDemoMonthEntries(key, overrides))
-    .filter((entry) => entry.direction === 'OUT' && entry.date >= today && entry.date <= through && includedIds.includes(entry.accountId))
   const dayEntries = panel?.kind === 'day' ? financeDemoMonthEntries(panel.date.slice(0, 7), overrides).filter((entry) => entry.date === panel.date && includedIds.includes(entry.accountId)) : []
   const dayTotals = financeDemoTotals(dayEntries)
   const open = (next) => { if (panel == null) trigger.current = document.activeElement; setPanel(next) }
@@ -53,8 +50,8 @@ export default function FinanceDemoContent({ today, calendarOnly = false }) {
     const totals = financeDemoTotals(monthEntries.filter((entry) => entry.date === date))
     return { kind: accounts.length ? date >= today ? 'PLAN' : 'RECORD' : 'UNKNOWN', inAmount: totals.IN, outAmount: totals.OUT, incomplete: false }
   }
-  const listEntries = panel?.kind === 'week' ? weekEntries.filter((entry) => entry.direction === panel.direction) : upcoming
-  const title = panel?.kind === 'accounts' ? '계좌 보기' : panel?.kind === 'entry' ? panel.entry ? '예정 일정 수정' : '예정 일정 추가' : panel?.kind === 'day' ? `${formatCalendarDate(panel.date)} 자금 내역` : panel?.kind === 'week' ? `이번 주 ${panel.direction === 'IN' ? '입금' : '출금'} 예정` : panel?.kind === 'support' ? '정책자금·대출 안내' : '다가오는 지출'
+  const listEntries = panel?.kind === 'week' ? weekEntries.filter((entry) => entry.direction === panel.direction) : []
+  const title = panel?.kind === 'accounts' ? '계좌 보기' : panel?.kind === 'entry' ? panel.entry ? '예정 일정 수정' : '예정 일정 추가' : panel?.kind === 'day' ? `${formatCalendarDate(panel.date)} 자금 내역` : panel?.kind === 'week' ? `이번 주 ${panel.direction === 'IN' ? '입금' : '출금'} 예정` : panel?.kind === 'support' ? '정책자금·대출 안내' : '자금 내역'
   const addDisabled = !accounts.length
 
   return <div className="flex min-w-0 flex-col gap-5">
@@ -75,12 +72,6 @@ export default function FinanceDemoContent({ today, calendarOnly = false }) {
     </section>}
     {!calendarOnly && <>
     <FinancePersonalizedNotice today={today} balance={balance} overrides={overrides} includedIds={includedIds} onOpen={open} />
-    <section aria-labelledby="demo-upcoming-title">
-      <div className="flex items-center justify-between gap-2"><h3 id="demo-upcoming-title" className="text-h2 font-bold text-ink">다가오는 지출</h3><button type="button" disabled={addDisabled} className={`${FINANCE_ACTION} px-0`} onClick={() => add()}><Plus size={14} aria-hidden="true" />일정 추가</button></div>
-      <ul>{upcoming.slice(0, 3).map((entry) => <DemoEntryRow key={entry.id} entry={entry} today={today} onEdit={edit} />)}</ul>
-      {!upcoming.length && <p className="py-4 text-caption text-ink-sub">{accounts.length ? '앞으로 30일 안에 예정된 예시 지출이 없어요.' : '선택한 계좌가 없어요.'}</p>}
-      {upcoming.length > 3 && <button type="button" className={`${FINANCE_ACTION} w-full justify-center`} onClick={() => open({ kind: 'upcoming' })}>전체 지출 보기<ChevronRight size={14} aria-hidden="true" /></button>}
-    </section>
     <section className="rounded-card border border-line p-4"><h3 className="mb-1 text-label font-bold text-ink">필요할 때 보는 금융 안내</h3><button type="button" className={`${FINANCE_ACTION} w-full justify-between px-0`} onClick={() => open({ kind: 'support' })}><span className="flex items-center gap-2"><Landmark size={16} aria-hidden="true" />정책자금·대출 안내</span><ChevronRight size={14} aria-hidden="true" /></button><button type="button" className={`${FINANCE_ACTION} w-full justify-between border-t border-line px-0`} onClick={() => open({ kind: 'card' })}><span className="flex items-center gap-2"><CreditCard size={16} aria-hidden="true" />사업자 카드 혜택</span><ChevronRight size={14} aria-hidden="true" /></button></section>
     </>}
     <p role="status" aria-live="polite" className="text-[11px] text-woori-deep">{notice}</p>
@@ -90,7 +81,7 @@ export default function FinanceDemoContent({ today, calendarOnly = false }) {
       {panel?.kind === 'accounts' && <div className="flex flex-col gap-3 pb-4">{FINANCE_DEMO_ACCOUNTS.map((account) => <label key={account.id} className={`${BOX} flex cursor-pointer items-center gap-3`}><input type="checkbox" checked={includedIds.includes(account.id)} onChange={(event) => setIncludedIds((current) => event.target.checked ? [...current, account.id] : current.filter((id) => id !== account.id))} className="size-4 shrink-0 accent-woori-blue" /><span className="min-w-0 flex-1"><strong className="block text-label text-ink">{account.name}</strong><span className="block text-[11px] text-ink-sub">{account.bank} · {account.mask}</span><span className="num mt-2 block text-body font-bold text-ink">{formatCashflowAmount(account.balance)}</span></span></label>)}</div>}
       {panel?.kind === 'entry' && <FinanceDemoEntryForm key={panel.entry?.id ?? `new-${panel.date}`} today={today} defaultDate={panel.date} entry={panel.entry} accounts={accounts} onSave={save} onCancel={close} onRemove={panel.entry && overrides[panel.entry.id] ? remove : null} />}
       {panel?.kind === 'day' && <div className="pb-4"><dl className="grid grid-cols-2 gap-2 rounded-xl bg-surface-muted p-3"><div><dt className="text-caption text-ink-sub">{panel.date >= today ? '입금 예정' : '입금 내역'}</dt><dd className="num mt-1 text-label font-bold text-woori-blue">{totalLabel(dayTotals.IN, accounts.length)}</dd></div><div><dt className="text-caption text-ink-sub">{panel.date >= today ? '출금 예정' : '출금 내역'}</dt><dd className="num mt-1 text-label font-bold text-danger">{totalLabel(dayTotals.OUT, accounts.length)}</dd></div></dl><ul>{dayEntries.map((entry) => <DemoEntryRow key={entry.id} entry={entry} today={today} onEdit={edit} />)}</ul>{!dayEntries.length && <p className="py-5 text-caption text-ink-sub">{accounts.length ? '이 날짜에는 예시 내역이 없어요.' : '선택한 계좌가 없어요.'}</p>}{panel.date >= today && <button type="button" disabled={addDisabled} className={`${FINANCE_ACTION} mt-2 w-full justify-center bg-woori-tint`} onClick={() => add(panel.date)}><Plus size={14} aria-hidden="true" />예정 일정 추가</button>}</div>}
-      {['week', 'upcoming'].includes(panel?.kind) && <div className="pb-4"><ul>{listEntries.map((entry) => <DemoEntryRow key={entry.id} entry={entry} today={today} onEdit={edit} />)}</ul>{!listEntries.length && <p className="py-4 text-caption text-ink-sub">{accounts.length ? '이 기간에는 예시 일정이 없어요.' : '선택한 계좌가 없어요.'}</p>}</div>}
+      {panel?.kind === 'week' && <div className="pb-4"><ul>{listEntries.map((entry) => <DemoEntryRow key={entry.id} entry={entry} today={today} onEdit={edit} />)}</ul>{!listEntries.length && <p className="py-4 text-caption text-ink-sub">{accounts.length ? '이 기간에는 예시 일정이 없어요.' : '선택한 계좌가 없어요.'}</p>}</div>}
       {panel?.kind === 'support' && <div className="pb-4"><FinanceFundingLinks /></div>}
     </Sheet>
   </div>
