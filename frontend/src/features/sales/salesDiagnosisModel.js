@@ -34,14 +34,6 @@ export function diagnosisHeadline(change) {
       : `매출이 ${formatSalesWon(Math.abs(amount))} ${amount > 0 ? '늘었어요' : '줄었어요'}`
 }
 
-export function diagnosisSubtitle(comparison) {
-  const orders = diagnosisNumber(comparison?.orderCount?.amount)
-  const average = diagnosisNumber(comparison?.averageOrderValue?.amount)
-  if (orders == null || average == null) return '주문 수와 객단가를 함께 확인해 보세요.'
-  if (!orders && !average) return '주문 수와 객단가도 같았어요.'
-  return `주문은 ${orders > 0 ? '늘고' : orders < 0 ? '줄고' : '같고'}, 객단가는 ${average > 0 ? '올랐어요' : average < 0 ? '내렸어요' : '같았어요'}.`
-}
-
 /** 미수신 시간대는 null로 유지한다. 합계가 아닌 시간대의 위치만 화면에서 맞춘다. */
 export function diagnosisHours(current = [], previous = [], metric = 'salesAmount') {
   const now = new Map(current.map((bucket) => [bucket.hour, bucket]))

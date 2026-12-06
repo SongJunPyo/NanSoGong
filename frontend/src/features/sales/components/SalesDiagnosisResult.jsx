@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { useSalesPeriod } from '../queries'
-import { formatSalesRate, salesConnectionNotice, salesReceivedLabel } from '../salesModel'
+import { formatSalesRate } from '../salesModel'
 import { formatAnalysisAsOf, formatAnalysisFinishedAt, missingLabels } from '../salesAnalysisModel'
-import { diagnosisDelta, diagnosisHeadline, diagnosisHours, diagnosisNumber, diagnosisPeak, diagnosisPeriodLabel, diagnosisSubtitle, diagnosisTone, diagnosisValue } from '../salesDiagnosisModel'
+import { diagnosisDelta, diagnosisHeadline, diagnosisHours, diagnosisNumber, diagnosisPeak, diagnosisPeriodLabel, diagnosisTone, diagnosisValue } from '../salesDiagnosisModel'
 import SalesAnalysisCauses from './SalesAnalysisCauses'
 import SalesDiagnosisChart from './SalesDiagnosisChart'
 
@@ -39,7 +39,7 @@ export default function SalesDiagnosisResult({ result, period, enabled, stale, f
           <h3 className="text-[23px] font-bold leading-snug tracking-tight text-ink sm:text-[30px]">{diagnosisHeadline(change)}</h3>
           {diagnosisNumber(change?.rate) != null && <span className={`rounded-lg px-2 py-1 text-[15px] font-bold sm:text-xl ${amount > 0 ? 'bg-danger-bg text-danger' : amount < 0 ? 'bg-woori-tint text-woori-blue' : 'bg-surface-muted text-ink-sub'}`}>{formatSalesRate(change)}</span>}
         </div>
-        <p className="mt-2 text-[13px] leading-relaxed text-ink-sub sm:text-label">{hasComparison ? diagnosisSubtitle(compared) : '이 진단에는 비교 기간이 없어 비교할 수 없어요.'}</p>
+        {!hasComparison && <p className="mt-2 text-[13px] leading-relaxed text-ink-sub sm:text-label">이 진단에는 비교 기간이 없어 비교할 수 없어요.</p>}
       </section>
       <section aria-label="매출·주문 수·객단가 비교" className="grid min-w-0 grid-cols-3 divide-x divide-line rounded-2xl bg-surface-muted px-1 py-3 sm:px-2 sm:py-4">
         {METRICS.map(({ key, label: title }) => {
@@ -53,11 +53,6 @@ export default function SalesDiagnosisResult({ result, period, enabled, stale, f
           </div>
         })}
       </section>
-      <div aria-label="현재 매출 자료 수신 상태" className="space-y-1 text-[11px] leading-relaxed text-ink-sub sm:text-caption">
-        <p>분석 기간 · {salesReceivedLabel(data)}</p>
-        {salesConnectionNotice(data?.connections) && <p className="text-warning">{salesConnectionNotice(data?.connections)}</p>}
-        {hasComparison && comparison.data && !compareError && <p>비교 기간 · {salesReceivedLabel(comparison.data)}</p>}
-      </div>
     </>}
 
     {hasComparison && <section aria-labelledby="diagnosis-chart-title" className="min-w-0">

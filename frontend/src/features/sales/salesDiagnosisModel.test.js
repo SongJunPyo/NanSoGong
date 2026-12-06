@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { diagnosisDescription, diagnosisDelta, diagnosisHeadline, diagnosisHours, diagnosisPeak, diagnosisPeriodLabel, diagnosisSubtitle, diagnosisVisibleHours, diagnosisWindow } from './salesDiagnosisModel.js'
+import { diagnosisDescription, diagnosisDelta, diagnosisHeadline, diagnosisHours, diagnosisPeak, diagnosisPeriodLabel, diagnosisVisibleHours, diagnosisWindow } from './salesDiagnosisModel.js'
 
 const hourly = () => Array.from({ length: 24 }, (_, hour) => ({ hour, salesAmount: 0, orderCount: 0 }))
 
@@ -14,7 +14,6 @@ test('조회 날짜·기간·증감은 동적으로 표시하고 미수신과 �
   assert.equal(diagnosisDelta(-226, 'averageOrderValue'), '▼ −226원')
   assert.equal(diagnosisDelta(0), '변동 없음')
   assert.equal(diagnosisDelta(null), '비교 불가')
-  assert.equal(diagnosisSubtitle({ orderCount: { amount: 30 }, averageOrderValue: { amount: 0 } }), '주문은 늘고, 객단가는 같았어요.')
 })
 
 test('두 시간 증감과 전체 증감으로 집중 시간대·기여율을 계산한다', () => {
