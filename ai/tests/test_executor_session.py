@@ -1,14 +1,10 @@
 """실행기 브라우저 세션: 띄우기 · 다른 사이트 차단 · 토큰 로그인 · 화면 글 · 닫기 (#462).
 
-실제 Chromium 을 띄워 이 파일의 가짜 쇼핑몰 서버(메모리, 127.0.0.1)를 연다. 데모 쇼핑몰 · 인터넷은 쓰지 않는다.
+실제 Chromium 을 띄워 가짜 쇼핑몰 서버(tests/fake_mall_site.py, 127.0.0.1)를 연다. 데모 쇼핑몰 · 인터넷은 쓰지 않는다.
 Playwright 나 Chromium 이 없으면 건너뛴다 (CI 에는 Chromium 이 없다 → 내 PC 에서만 돈다).
 """
 
-import asyncio
-import json
 import logging
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -19,24 +15,15 @@ from playwright.async_api import Error as PlaywrightError  # noqa: E402
 from executor.session import (  # noqa: E402
     PROFILE_PREFIX,
     LoginResult,
-    MallSession,
     PageError,
     PrivatePageError,
     clean_stale_profiles,
 )
+from tests.fake_mall_site import GOOD_TOKEN, LOGIN_PAGE, FakeSite, open_session, run  # noqa: E402
 
-GOOD_TOKEN = "good-connect-token"
 ACCOUNT_NAME = "한빛카페"
 PHONE = "010-0000-1234"
 ADDRESS = "서울특별시 성동구 가상로 12 1층"
-
-LOGIN_PAGE = """<!doctype html><title>난소공 연결 로그인</title><div id="root"></div><script>
-const token = new URLSearchParams(location.hash.slice(1)).get('token');
-history.replaceState(null, '', location.pathname);
-fetch('/api/connect/session', {method: 'POST', body: JSON.stringify({token})})
-  .then((res) => { if (res.ok) location.replace('/main'); else throw new Error(); })
-  .catch(() => { document.getElementById('root').innerHTML = '<h1>연결이 만료됐어요</h1>'; });
-</script>"""
 
 MAIN_PAGE = """<!doctype html><title>새벽곳간</title>
 <header><a href="/main" aria-label="새벽곳간 홈">홈</a><a href="/mypage/order">%(name)s님</a></header>
@@ -50,47 +37,6 @@ MAIN_PAGE = """<!doctype html><title>새벽곳간</title>
 </main>"""
 
 MYPAGE = "<!doctype html><title>주문 내역</title><main><h1>주문 내역</h1><p>%(name)s</p></main>" % {"name": ACCOUNT_NAME}
-
-
-class FakeSite:
-    """127.0.0.1 의 작은 HTTP 서버. 받은 요청 경로를 기억한다."""
-
-    def __init__(self, pages=None):
-        self.pages = pages or {}
-        self.hits: list[str] = []
-        site = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *args):                   # 테스트 출력에 요청 기록을 찍지 않는다
-                pass
-
-            def _send(self, status: int, body: str, content_type: str = "text/html; charset=utf-8"):
-                data = body.encode("utf-8")
-                self.send_response(status)
-                self.send_header("Content-Type", content_type)
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-
-            def do_GET(self):
-                site.hits.append(self.path)
-                page = site.pages.get(self.path.split("?")[0])
-                self._send(200, page) if page is not None else self._send(404, "not found")
-
-            def do_POST(self):
-                site.hits.append(self.path)
-                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-                ok = self.path == "/api/connect/session" and body.get("token") == GOOD_TOKEN
-                self._send(200 if ok else 401, json.dumps({"loginId": "cafe01"} if ok else {"error": "invalid_token"}),
-                           "application/json")
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_port}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-
-    def close(self):
-        self.server.shutdown()
-        self.server.server_close()
 
 
 @pytest.fixture
@@ -107,19 +53,6 @@ def mall(other_site):
     site = FakeSite({"/connect/session": LOGIN_PAGE, "/main": main, "/mypage/order": MYPAGE})
     yield site
     site.close()
-
-
-def run(coro):
-    return asyncio.run(coro)
-
-
-async def open_session(mall_url: str, work_dir, timeout_ms: int = 5000) -> MallSession:
-    session = MallSession(mall_url, work_dir, timeout_ms=timeout_ms)
-    try:
-        await session.start()
-    except PlaywrightError:
-        pytest.skip("Chromium 을 띄울 수 없어 건너뜀 (playwright install chromium 필요)")
-    return session
 
 
 # ---------- 로그인 ----------

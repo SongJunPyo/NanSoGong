@@ -66,6 +66,8 @@ class MallSession:
         self._context: BrowserContext | None = None
         self._page: BrowserPage | None = None
         self.profile_dir: Path | None = None
+        # 마지막으로 읽은 화면 글 (가리기 전). 번호([ref=…])는 이 글을 읽은 때의 화면에만 통한다. 메모리에만 둔다
+        self.snapshot: str | None = None
 
     @property
     def page(self) -> BrowserPage:
@@ -124,6 +126,7 @@ class MallSession:
     async def read(self) -> PageView:
         """지금 화면의 주소 · 제목 · 화면 글. 개인정보를 가린 뒤 준다."""
         page = self.page
+        self.snapshot = None
         if is_private_page(page.url):
             raise PrivatePageError
         try:
@@ -131,12 +134,13 @@ class MallSession:
             text = await page.aria_snapshot(mode="ai")
         except PlaywrightError:
             raise PageError from None
+        self.snapshot = text
         return PageView(url=page.url, title=mask_value(title), text=mask_page_text(text))
 
     async def close(self) -> None:
         """브라우저를 닫고 저장 폴더를 지운다. 여러 번 불러도 된다."""
         context, playwright, profile = self._context, self._playwright, self.profile_dir
-        self._context = self._playwright = self._page = self.profile_dir = None
+        self._context = self._playwright = self._page = self.profile_dir = self.snapshot = None
         try:
             if context is not None:
                 await context.close()
