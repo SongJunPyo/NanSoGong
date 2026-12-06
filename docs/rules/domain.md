@@ -902,7 +902,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 2. 정기 작업 `AgentTrendKeywordJob`: 매일 05:30 KST, **보관된 결과가 없거나 그 `baseDate` 가 오늘보다 14일 이상 지났을 때만** Python 을 부른다 (`baseDate` = 한국 오늘). 2주에 한 번 새로 만들고, 새 결과를 받기 전까지 이전 결과가 남아 화면이 비지 않는다. 응답이 몇 분 걸릴 수 있어 전용 스레드에서 돌고, 서버가 여러 대여도 한 대만 부른다 (ShedLock). 응답 대기는 `app.ai-service.trend-read-timeout`(10분) 전용 RestClient(`aiTrendRestClient`)다.
 3. 200 이고 기준일 · 키워드 1개 이상이 있으면 보관한다. 502 · 503 · 그 밖 오류 · 연결 실패 · 시간 초과 · 읽을 수 없는 응답이면 저장하지 않고, **다시 부르지 않는다** (부를 때마다 요금). 다음 날 정기 작업이 다시 부른다. AI 서비스 주소 · 토큰이 없으면 부르지 않는다.
 4. `app.trend-keyword.auto-job-enabled` 로 켜고 끈다: 로컬(`application.yml`) `false`, dev 서버(`application-dev.yml`) `true`. 운영은 따로 정한다. 로컬 Redis 는 팀원마다 따로라 켜 두면 PC 마다 Claude 를 불러 각자 요금이 나간다.
-5. 조회 `GET /api/stores/{storeId}/agent/trend-keywords` (`AgentTrendKeywordController`): 보관된 결과만 읽고 Python 을 부르지 않는다. 응답 `{ baseDate, keywords: [ { keyword, reason, sources: [ { title, url, date } ] } ] }` (`model` 은 주지 않는다). 근거 글 `date` 는 AI 가 적은 문자열 그대로다 (형식 검사 안 함, 모르면 `null`). 형식이 달라도 결과를 버리지 않는다. 보관된 결과가 없으면 200 `{ baseDate: null, keywords: [] }` (화면은 버튼을 숨긴다). 남의 매장은 `403 FORBIDDEN` (`{ code, message }`).
+5. 조회 `GET /api/stores/{storeId}/agent/trend-keywords` (`AgentTrendKeywordController`): 보관된 결과만 읽고 Python 을 부르지 않는다. 응답 `{ baseDate, keywords: [ { keyword, reason, sources: [ { title, url, date } ] } ] }` (`model` 은 주지 않는다). 새 Python 결과의 근거 글 `date` 는 확인된 `YYYY-MM-DD` 날짜다. Spring 은 날짜 형식을 검사하지 않으며, 이전에 보관한 다른 형식이나 `null` 도 그대로 보여 준다. 보관된 결과가 없으면 200 `{ baseDate: null, keywords: [] }` (화면은 버튼을 숨긴다). 남의 매장은 `403 FORBIDDEN` (`{ code, message }`).
 
 ## 운영 분석
 

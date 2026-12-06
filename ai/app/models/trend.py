@@ -25,7 +25,7 @@ class TrendSource(CamelModel):
 
 
 class TrendKeyword(CamelModel):
-    keyword: str                                # 메뉴 · 재료 · 맛을 뜻하는 짧은 일반 단어 (예: 딸기)
+    keyword: str                                # 실제 글에 나온 짧은 메뉴 · 재료 · 맛 표현 (관련 줄임말 · 유행어 포함)
     reason: str = ""                            # 왜 이슈인지 한 문장
     sources: list[TrendSource] = []
 

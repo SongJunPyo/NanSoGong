@@ -125,7 +125,7 @@ class AgentTrendKeywordFlowTest {
                 .andExpect(jsonPath("$.keywords[0].sources[0].title").value(contract.get("keywords").get(0).get("sources").get(0).get("title").asString()))
                 .andExpect(jsonPath("$.keywords[0].sources[0].url").value(contract.get("keywords").get(0).get("sources").get(0).get("url").asString()))
                 .andExpect(jsonPath("$.keywords[0].sources[0].date").value("2026-12-01"))
-                .andExpect(jsonPath("$.keywords[2].sources[0].date").value(nullValue()));
+                .andExpect(jsonPath("$.keywords[2].sources[0].date").value("2026-12-02"));
         assertThat(AI.calls.get()).isEqualTo(1);   // 조회는 Python 을 부르지 않는다
     }
 

@@ -59,14 +59,16 @@ def build_prompt(base_date: date) -> str:
 
 
 def in_period(written: str | None, since: date, until: date) -> bool:
-    """AI 가 적은 글 날짜가 기간 안인지. 날짜가 없거나 읽을 수 없으면 기간 밖이라고 볼 근거가 없어 남긴다.
+    """AI 가 적은 글 날짜가 YYYY-MM-DD 이고 기간 안인지. 확인할 수 없으면 근거에서 뺀다.
 
     AI 가 프롬프트의 기간 규칙을 어기고 오래된 글을 근거로 쓰는 일이 있어서 코드가 다시 본다 (Sonnet 실제 호출에서 확인).
     """
+    if written is None or len(written) != 10 or written[4] != "-" or written[7] != "-":
+        return False
     try:
-        day = date.fromisoformat((written or "").strip()[:10])
+        day = date.fromisoformat(written)
     except ValueError:
-        return True
+        return False
     return since <= day <= until
 
 

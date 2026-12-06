@@ -31,6 +31,7 @@
 - urgency 는 오늘 처리해야 하면 URGENT, 그 밖은 NORMAL 입니다. 재고가 부족하거나 오늘 소진이 예상되는 일이 URGENT 입니다.
 - 판매 자료를 아직 받지 못한 것만으로는 URGENT 로 올리지 않습니다. 수신 확인을 안내하더라도 NORMAL 입니다.
 - suggestionId 는 type 이 PURCHASE · COUPON · MENU 일 때만, 아래 "결정 대기 제안" 에 있는 번호 중 유형이 type 과 같은 것만 씁니다. 맞는 제안이 없으면 null 입니다. 없는 제안을 만들어 내지 않습니다.
+- 처리할 일에 suggestionId 를 넣을 때는 제안 목록의 제목 · 요약에 나온 대상이 그 일의 제목 · 이유와도 맞는지 확인합니다. 확인할 수 없으면 null 로 둡니다.
 - RECEIVING · INVENTORY · REVIEW 의 suggestionId 는 항상 null 입니다.
 - 재고 확인 대상은 상태에 맞게 안내합니다: 부족(SHORTAGE)은 발주 검토, 확인 필요(CHECK_NEEDED)는 재고 기록 확인, 초기 재고 없음(NOT_INITIALIZED)은 초기 재고 입력.
 - "부족한 자료" 가 있으면 그 때문에 알 수 없는 것을 요약에서 밝힙니다.
