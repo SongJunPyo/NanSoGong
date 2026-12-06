@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ChevronRight, Info } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Sheet } from '@/components/ui/sheet'
@@ -15,6 +15,7 @@ import FinanceGuidanceSheet, { FinanceFundingLinks } from '../components/Finance
 import FinanceReserveSheet from '../components/FinanceReserveSheet'
 import { useFinanceFundsPlan } from '../queries'
 import { FINANCE_ACTION, FUNDS_INPUT } from '../fundsPlanModel'
+import FinanceDemoContent from '../components/FinanceDemoContent'
 
 const ACTION = FINANCE_ACTION
 const SUMMARY_CARD = 'flex min-h-[96px] min-w-0 flex-col gap-2 rounded-card bg-surface-muted p-4 [overflow-wrap:anywhere]'
@@ -22,6 +23,8 @@ const SUMMARY_ACTION = `${ACTION} max-w-full min-h-8! flex-wrap text-left gap-0.
 const VALUE = 'num break-words text-[clamp(16px,4.3vw,22px)] font-bold leading-tight text-ink sm:text-[24px] lg:text-[26px]'
 
 export default function FinancePage() {
+  const [params] = useSearchParams()
+  const Content = params.get('view') === 'records' ? FinanceContent : FinanceDemoContent
   const memberId = useAuthStore((state) => state.user?.memberId)
   const epoch = useAuthStore((state) => state.sessionEpoch)
   const storeId = useStoreSelection((state) => state.storeId)
@@ -29,7 +32,7 @@ export default function FinancePage() {
   useEffect(() => { const timer = setInterval(() => setToday(todayDateKey()), 30000); return () => clearInterval(timer) }, [])
   return <Screen title="금융" back={false} tab wide compact>
     <FinanceTabs />
-    {memberId && storeId ? <FinanceContent key={`${memberId}:${epoch}:${storeId}:${today}`} today={today} /> : <div className="rounded-card bg-surface-muted p-5"><p>자금 화면을 볼 매장을 먼저 선택해 주세요.</p><Link to="/" className={FINANCE_ACTION}>홈에서 매장 선택</Link></div>}
+    {memberId && storeId ? <Content key={`${memberId}:${epoch}:${storeId}:${today}:${params.get('view')}`} today={today} /> : <div className="rounded-card bg-surface-muted p-5"><p>자금 화면을 볼 매장을 먼저 선택해 주세요.</p><Link to="/" className={FINANCE_ACTION}>홈에서 매장 선택</Link></div>}
   </Screen>
 }
 
