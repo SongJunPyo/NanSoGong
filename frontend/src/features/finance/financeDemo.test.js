@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { financeDemoOutlook } from './financeDemo.js'
 import assert from 'node:assert/strict'
 import { FINANCE_DEMO_ACCOUNTS, financeDemoAddDays, financeDemoMonthEntries, financeDemoSaveEntry, financeDemoTotals, financeDemoWeekEntries } from './financeDemo.js'
 
@@ -37,4 +38,20 @@ test('입력은 실제 날짜·정수 원 단위·계좌를 검증하고 잘못�
   assert.throws(() => financeDemoSaveEntry({ ...input, name: ' ' }, today, 'manual-1'), /이름/)
   assert.equal(financeDemoSaveEntry({ ...input, amount: '1' }, today, 'manual-1').amount, 1)
   assert.equal(financeDemoAddDays('2026-12-31', 1), '2027-01-01')
+})
+
+
+test('맞춤 자금 안내는 선택 계좌·30일 경계·변경 지출만 계산하고 제외 계좌는 합산하지 않는다', () => {
+  const outlook = financeDemoOutlook('2026-12-07', 0, {}, ['operating'])
+  assert.equal(outlook.firstShortage, '2026-12-10')
+  assert.equal(outlook.lowest, -5124500)
+  assert.equal(outlook.next.name, '사업자 카드 대금')
+  assert.equal(outlook.benefitAmount, 744500)
+  const salesOnly = financeDemoOutlook('2026-12-07', 2100000, {}, ['sales'])
+  assert.equal(salesOnly.firstShortage, null)
+  assert.equal(salesOnly.next, undefined)
+  assert.equal(salesOnly.benefitAmount, 0)
+  const updated = financeDemoOutlook('2026-12-07', 0, { '2026-12-expense-10': { id: '2026-12-expense-10', name: '사업자 카드 대금', date: '2026-12-11', direction: 'OUT', amount: 800000, accountId: 'operating' } }, ['operating'])
+  assert.equal(updated.firstShortage, '2026-12-11')
+  assert.equal(updated.lowest, -5144500)
 })

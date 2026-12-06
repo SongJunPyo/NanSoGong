@@ -66,3 +66,23 @@ export function financeDemoSaveEntry(input, today, id) {
   if (!['IN', 'OUT'].includes(input.direction) || !FINANCE_DEMO_ACCOUNTS.some((account) => account.id === input.accountId)) throw new Error('입출금 구분과 계좌를 선택해 주세요.')
   return { id, name, amount, date: input.date, direction: input.direction, accountId: input.accountId, source: 'MANUAL' }
 }
+
+
+/** 선택한 데모 계좌의 향후 30일 일말 잔액과 지출 안내다. 실제 금융 예측·상품 적합성 판단은 하지 않는다. */
+export function financeDemoOutlook(today, balance, overrides, includedIds) {
+  const through = financeDemoAddDays(today, 29)
+  const entries = [...new Set([today.slice(0, 7), through.slice(0, 7)])]
+    .flatMap((month) => financeDemoMonthEntries(month, overrides))
+    .filter((entry) => entry.date >= today && entry.date <= through && includedIds.includes(entry.accountId))
+  let projected = balance
+  let lowest = balance
+  let firstShortage = balance < 0 ? today : null
+  for (let day = today; day <= through; day = financeDemoAddDays(day, 1)) {
+    const totals = financeDemoTotals(entries.filter((entry) => entry.date === day))
+    projected += totals.IN - totals.OUT
+    lowest = Math.min(lowest, projected)
+    if (projected < 0 && !firstShortage) firstShortage = day
+  }
+  return { lowest, firstShortage, next: entries.find((entry) => entry.direction === 'OUT'),
+    benefitAmount: financeDemoTotals(entries.filter((entry) => entry.direction === 'OUT' && /원두|유제품|재료|전기|수도|인터넷|통신/.test(entry.name))).OUT }
+}
