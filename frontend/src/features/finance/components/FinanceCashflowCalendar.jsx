@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
 import { Card, P, Pill } from '@/components/common/ui'
 import { Sheet } from '@/components/ui/sheet'
 import { InlineError } from '@/components/ui/inline-error'
@@ -53,7 +53,6 @@ export default function FinanceCashflowCalendar({ today = todayDateKey(), planne
         <h2 id="funds-calendar-title" className="text-h2 font-bold text-ink"><button type="button" aria-expanded={isExpanded} aria-controls={contentId} onClick={() => { setIsExpanded((current) => !current); setDetailOpen(false) }} className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg text-left hover:text-woori-deep focus-visible:outline-2 focus-visible:outline-woori-blue">자금 흐름 캘린더<ChevronDown size={15} aria-hidden="true" className={`text-ink-sub transition-transform ${isExpanded ? 'rotate-180' : ''}`} /></button></h2>
         <div className="flex items-center"><button type="button" aria-label="이전 달" className={navClass} disabled={month === '1900-01'} onClick={() => changeMonth(-1)}><ChevronLeft size={17} aria-hidden="true" /></button><span aria-live="polite" className="rounded-full bg-woori-tint px-2 py-1 text-[12px] font-bold whitespace-nowrap text-woori-deep">{Number(month.slice(0, 4))}년 {Number(month.slice(5))}월</span><button type="button" aria-label="다음 달" className={navClass} disabled={month === '2100-12'} onClick={() => changeMonth(1)}><ChevronRight size={17} aria-hidden="true" /></button></div>
       </div>
-      <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-ink-sub sm:text-caption"><span className="flex items-center gap-1.5"><span aria-hidden="true" className="size-2.5 rounded-full bg-woori-blue" />입금·입금 예정</span><span className="flex items-center gap-1.5"><span aria-hidden="true" className="size-2.5 rounded-full bg-danger" />출금·지출 예정</span><button type="button" aria-label="자금 흐름 캘린더 새로고침" disabled={query.isFetching || planPending} onClick={() => { query.refetch(); onRetryPlan?.() }} className={navClass}><RefreshCw size={15} aria-hidden="true" className={query.isFetching || planPending ? 'animate-spin' : undefined} /></button></div>
     </div>
     <div id={contentId} hidden={!isExpanded} className={`${isExpanded ? 'flex' : 'hidden'} flex-col gap-4`}>
       <p className="-mt-2 text-right text-[10px] text-ink-sub">단위: 만원</p>

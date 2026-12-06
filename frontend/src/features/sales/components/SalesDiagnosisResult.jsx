@@ -39,7 +39,7 @@ export default function SalesDiagnosisResult({ result, period, enabled, stale })
     {summary.isPending ? <p role="status" className="rounded-xl bg-surface-muted p-4 text-caption text-ink-sub">비교할 매출 자료를 불러오고 있어요.</p> : ready && <>
       <section aria-label="매출 변화 요약" className="pt-1">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-[23px] font-bold leading-snug tracking-tight text-ink sm:text-[30px]">{diagnosisHeadline(change)}</h3>
+          <h3 className="text-[20px] font-bold leading-snug tracking-tight text-ink sm:text-[24px]">{diagnosisHeadline(change)}</h3>
           {diagnosisNumber(change?.rate) != null && <span className={`rounded-lg px-2 py-1 text-[15px] font-bold sm:text-xl ${amount > 0 ? 'bg-danger-bg text-danger' : amount < 0 ? 'bg-woori-tint text-woori-blue' : 'bg-surface-muted text-ink-sub'}`}>{formatSalesRate(change)}</span>}
         </div>
         {!hasComparison && <p className="mt-2 text-[13px] leading-relaxed text-ink-sub sm:text-label">이 진단에는 비교 기간이 없어 비교할 수 없어요.</p>}
