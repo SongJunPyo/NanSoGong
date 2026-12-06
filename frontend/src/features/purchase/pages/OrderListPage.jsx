@@ -17,7 +17,7 @@ const TABS = [
 /**
  * 26-0 발주 현황 (UF-13 4 · UF-14) — 탭을 누르면 그 상태의 발주만 보여 준다
  *   주문을 마치고 아직 다 받지 않은 발주(입고 줄이 남은 발주)에만 [입고 확인]을 붙인다. 받을 발주가 위로 온다
- *   발주 추천(AI)은 여기에 두지 않는다 — 홈 '발주 승인' · AI 도우미에서 24 발주 추천 화면으로 간다
+ *   발주 제안(24) · 주문 대기(24-3)는 여기에 두지 않는다 — 재고 [발주 신청] · 홈 · AI 도우미에서 간다
  *   ?tab=issue : 처음 열 탭 (승인한 품목에 쿠팡 등 직접 주문이 있으면 '실패·확인 필요'로 연다 — 사장님이 손볼 발주부터)
  */
 export default function OrderListPage() {
@@ -32,7 +32,7 @@ export default function OrderListPage() {
   return (
     <Screen title="재고" back={false} tab wide compact>
       <InventoryTabs />
-      <InventoryHeader title="발주 현황" description="보낸 발주가 어디까지 왔는지 보고, 도착한 물건은 입고 확인해요." />
+      <InventoryHeader title="발주 현황" demo={false} description="보낸 발주가 어디까지 왔는지 보고, 도착한 물건은 입고 확인해요." />
       <div role="tablist" aria-label="발주 상태" className="flex flex-wrap gap-1">
         {TABS.map((t) => {
           const on = tab === t.id
