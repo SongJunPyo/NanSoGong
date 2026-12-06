@@ -166,7 +166,29 @@ services:
     environment:
       # 로컬 기본값(admin/admin)이 밖에 열리지 않게, 비밀이 없으면 배포 단계에서 멈춘다
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?nansogong/dev 비밀에 GRAFANA_ADMIN_PASSWORD 필요}
+      # 운영 현황 상황판의 업무 DB = 온프레미스 DB. 주소는 update.sh 가 DB_URL 로 만들어 .env 에 넣는다
+      GRAFANA_DB_HOST: ${GRAFANA_DB_HOST:-}
+      GRAFANA_DB_PORT: ${GRAFANA_DB_PORT:-5432}
+      GRAFANA_DB_NAME: ${GRAFANA_DB_NAME:-nansogong}
     mem_limit: 300m
+
+  # 📊 상황판 전용 읽기 전용 계정 grafana_ro (infra/grafana-db/init.sql). update.sh 때마다 실행되고 끝나면 멈춘다
+  #    비밀 GRAFANA_DB_PASSWORD 가 없으면 건너뛴다. 실패해도 서버 · 화면 · Grafana 는 그대로 뜬다
+  #    🚨 DB_USER(nansogong/dev) 로 계정을 만든다 → DB_USER 에 CREATEROLE 권한이 필요하다 (ai-db-init 과 같다)
+  grafana-db-init:
+    profiles: !reset []
+    restart: "no"
+    environment:
+      PGHOST: ${GRAFANA_DB_HOST:-}
+      PGPORT: ${GRAFANA_DB_PORT:-5432}
+      PGDATABASE: ${GRAFANA_DB_NAME:-nansogong}
+    depends_on: !reset {}                         # postgres 컨테이너를 기다리지 않는다 (온프레미스 DB)
+    logging:
+      driver: awslogs
+      options:
+        <<: *awslogs
+        awslogs-stream: grafana-db-init
+    mem_limit: 64m
 
   # 📊 EC2 자원 지표 (CPU · 메모리 · 디스크 · 네트워크). 호스트 네트워크라 9100 은 보안 그룹이 밖에서 막는다
   node-exporter:
