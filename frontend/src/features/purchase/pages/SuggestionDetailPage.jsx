@@ -1,0 +1,268 @@
+import { useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { Screen } from '@/components/common/layout'
+import { Button, ButtonRow, Card, Divider, H1, KV, P, Pill } from '@/components/common/ui'
+import { ButtonLoading } from '@/components/ui/loading'
+import { EmptyState } from '@/components/ui/empty-state'
+import { Sheet, SheetRadioList } from '@/components/ui/sheet'
+import { QuantityInput } from '@/components/ui/quantity-input'
+import { InlineError } from '@/components/ui/inline-error'
+import { toast } from '@/components/ui/toast'
+import { won } from '@/lib/format'
+import { eulReul } from '@/features/purchase/channels'
+import {
+  EDIT_REASONS, REJECT_REASONS, arrivalText, candidateView, editLines,
+} from '@/features/purchase/suggestionModel'
+import {
+  useCandidateNames, useDecideSuggestion, useEditSuggestion, usePurchaseSuggestion,
+} from '@/features/purchase/suggestionQueries'
+
+const OPEN = ['PENDING', 'ON_HOLD']
+const CLOSED_TEXT = {
+  APPROVED: '승인한 제안이에요. 주문 대기에서 이어서 진행해 주세요.',
+  REJECTED: '반려한 제안이에요.',
+  SUPERSEDED: '고치거나 다시 추천받아 새 버전이 생겼어요. 발주 제안 목록에서 새 버전을 열어 주세요.',
+  EXPIRED: '부족이 풀려 끝난 제안이에요.',
+}
+
+/**
+ * 24-1 발주 제안 (UF-12 5 ~ 6단계, #466 · #463) — 품목 하나의 후보(지정 상품 또는 대안 최대 2개) 중 하나를 골라 승인
+ *   후보마다 단가 · 배송비 · 총액 · 도착일 · 대안 사유. 금액은 서버 계산 그대로 (첫 후보 = 가장 싼 후보 = 추천)
+ *   [수량 고치기] → 이유와 함께 새 버전 (POST …/edits, 25 발주 조건 수정을 대신한다)
+ *   승인 → 쇼핑몰은 주문 대기(24-3)에 모인다. 보류 · 반려는 후보를 보지 않는다
+ */
+export default function SuggestionDetailPage() {
+  const { suggestionId } = useParams()
+  const suggestion = usePurchaseSuggestion(suggestionId)
+
+  return (
+    <Screen title="발주 제안" backTo="/orders/recommendation">
+      {suggestion.isPending ? (
+        <p role="status" className="py-10 text-center text-label text-ink-sub">발주 제안을 불러오고 있어요</p>
+      ) : suggestion.isError ? (
+        <EmptyState kind="error" description={suggestion.error.message} action={<Button onClick={() => suggestion.refetch()}>다시 시도</Button>} />
+      ) : suggestion.data.suggestionType !== 'PURCHASE' ? (
+        <EmptyState kind="error" title="발주 제안이 아니에요" description="목록에서 다시 열어 주세요." action={<Button to="/orders/recommendation">발주 제안 목록</Button>} />
+      ) : (
+        <Detail key={suggestion.data.suggestionId} suggestion={suggestion.data} />
+      )}
+    </Screen>
+  )
+}
+
+function Detail({ suggestion }) {
+  const navigate = useNavigate()
+  const names = useCandidateNames()
+  const decide = useDecideSuggestion()
+  const candidates = suggestion.payload?.candidates ?? []
+  const views = candidates.map((candidate) => candidateView(candidate, names))
+  const [picked, setPicked] = useState(views[0]?.id ?? null)
+  const [editing, setEditing] = useState(false)
+  const [rejecting, setRejecting] = useState(false)
+  const [rejectReason, setRejectReason] = useState('')
+  const open = OPEN.includes(suggestion.status)
+  const chosen = views.find((view) => view.id === picked)
+
+  const send = (body, done) =>
+    decide.mutate(
+      { suggestionId: suggestion.suggestionId, ...body },
+      { onSuccess: done, onError: (error) => toast(error.message, { tone: 'error' }) },
+    )
+
+  const approve = () =>
+    send({ decision: 'APPROVED', candidateId: picked }, (result) => {
+      const browser = result.purchaseOrder?.orderMethod === 'BROWSER'
+      if (result.supplierCreated) toast(`${eulReul(chosen.place)} 거래처로 추가했어요. 주문서를 만들려면 쇼핑몰 연결이 필요해요`, { tone: 'info' })
+      else toast(browser ? `${chosen.place} 주문 대기에 담았어요` : '승인했어요. 거래처로 주문을 보내요', { tone: 'success' })
+      navigate(browser ? '/orders/queue' : '/orders')
+    })
+  const hold = () =>
+    send({ decision: 'ON_HOLD' }, () => {
+      toast('보류했어요. 발주 제안 목록에서 다시 볼 수 있어요', { tone: 'info' })
+      navigate('/orders/recommendation')
+    })
+  const reject = () =>
+    send({ decision: 'REJECTED', reason: rejectReason }, () => {
+      setRejecting(false)
+      toast('반려했어요', { tone: 'info' })
+      navigate('/orders/recommendation')
+    })
+
+  return (
+    <>
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {suggestion.status === 'ON_HOLD' && <Pill tone="amber">보류 중</Pill>}
+          {suggestion.changeSource === 'OWNER_EDITED' && <Pill tone="gray">수량 고침</Pill>}
+          {suggestion.version > 1 && <Pill tone="gray">{suggestion.version}번째 버전</Pill>}
+        </div>
+        <H1>{suggestion.title}</H1>
+        {suggestion.summary && <P tone="ink">{suggestion.summary}</P>}
+      </div>
+
+      {!open && (
+        <Card tone="amber">
+          <P tone="ink">{CLOSED_TEXT[suggestion.status] ?? '이미 끝난 제안이에요.'}</P>
+          {suggestion.status === 'APPROVED' && <Button to="/orders/queue">주문 대기 보기</Button>}
+        </Card>
+      )}
+
+      <div role="radiogroup" aria-label="살 곳 고르기" className="flex flex-col gap-3">
+        {views.map((view, index) => (
+          <CandidateCard key={view.id} view={view} recommended={index === 0} selected={picked === view.id} disabled={!open} onSelect={() => setPicked(view.id)} />
+        ))}
+      </div>
+      {views.length === 0 && <EmptyState kind="no-results" title="후보가 없어요" description="다시 발주 신청해 주세요." />}
+
+      {open && views.length > 0 && (
+        <>
+          <Button variant="outline" onClick={() => setEditing(true)}>
+            수량 고치기
+          </Button>
+          <ButtonLoading loading={decide.isPending && decide.variables?.decision === 'APPROVED'} loadingText="승인하고 있어요" disabled={!chosen || decide.isPending} onClick={approve}>
+            {chosen ? `${chosen.place} 후보로 승인 · ${won(chosen.total)}원` : '후보를 골라 주세요'}
+          </ButtonLoading>
+          <ButtonRow>
+            <Button variant="secondary" disabled={decide.isPending || suggestion.status === 'ON_HOLD'} onClick={hold}>
+              보류
+            </Button>
+            <Button variant="secondary" disabled={decide.isPending} onClick={() => setRejecting(true)}>
+              반려
+            </Button>
+          </ButtonRow>
+        </>
+      )}
+
+      {editing && <EditSheet suggestion={suggestion} views={views} onClose={() => setEditing(false)} />}
+
+      <Sheet
+        open={rejecting}
+        onOpenChange={setRejecting}
+        title="반려하는 이유를 알려주세요"
+        description="다음 추천에 참고해요."
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setRejecting(false)}>
+              취소
+            </Button>
+            <ButtonLoading loading={decide.isPending} loadingText="반려하고 있어요" disabled={!rejectReason} onClick={reject}>
+              반려하기
+            </ButtonLoading>
+          </>
+        }
+      >
+        <SheetRadioList name="reject-reason" options={REJECT_REASONS} value={rejectReason} onChange={setRejectReason} />
+      </Sheet>
+    </>
+  )
+}
+
+/** 후보 하나 — 누르면 고른다 (라디오) */
+function CandidateCard({ view, recommended, selected, disabled, onSelect }) {
+  return (
+    <label
+      className={`flex cursor-pointer flex-col gap-2 rounded-card border p-4 transition-colors ${
+        selected ? 'border-woori-deep bg-woori-tint/40 ring-1 ring-woori-deep' : 'border-line bg-white'
+      } ${disabled ? 'cursor-default opacity-80' : ''}`}
+    >
+      <input type="radio" name="candidate" value={view.id} checked={selected} disabled={disabled} onChange={onSelect} className="sr-only" />
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-label font-bold text-ink">{view.place}</span>
+        {recommended && <Pill tone="blue">추천</Pill>}
+        {view.partner && <Pill tone="gray">새 쇼핑몰</Pill>}
+      </div>
+      <p className="text-body text-ink">{view.productName}</p>
+      {view.sellerName && <p className="text-caption text-ink-sub">판매자 {view.sellerName}</p>}
+      {view.altReason && <p className="rounded-input bg-warning-bg px-3 py-2 text-caption text-warning">{view.altReason}</p>}
+      <Divider />
+      <KV label="단가" value={view.unitPrice === null ? '—' : `${won(view.unitPrice)}원 × ${view.qty.toLocaleString('ko-KR')}개`} />
+      <KV label="배송비" value={`${won(view.shippingFee)}원`} />
+      <div className="flex items-baseline justify-between">
+        <span className="text-label font-bold text-ink">총액</span>
+        <span className="num text-h2 font-bold text-woori-deep">{view.total === null ? '—' : `${won(view.total)}원`}</span>
+      </div>
+      <p className="text-caption text-ink-sub">{arrivalText(view.expectedArrival)}</p>
+    </label>
+  )
+}
+
+/** 수량 고치기 — 후보마다 수량 + 이유 (OTHER 면 설명 필수). 저장하면 새 버전으로 옮긴다 */
+function EditSheet({ suggestion, views, onClose }) {
+  const navigate = useNavigate()
+  const edit = useEditSuggestion()
+  const [qty, setQty] = useState({})
+  const [reason, setReason] = useState('')
+  const [reasonText, setReasonText] = useState('')
+  const candidates = suggestion.payload?.candidates ?? []
+
+  let lines = null
+  let error = ''
+  try {
+    lines = editLines(candidates, qty)
+  } catch (e) {
+    error = e.message
+  }
+  const needText = reason === 'OTHER' && !reasonText.trim()
+  const canSave = Boolean(lines) && !error && reason && !needText
+
+  const save = () =>
+    edit.mutate(
+      { suggestionId: suggestion.suggestionId, candidates: lines, reason, reasonText: reason === 'OTHER' ? reasonText.trim() : null },
+      {
+        onSuccess: (next) => {
+          toast('수량을 고쳤어요. 금액을 다시 계산했어요', { tone: 'success' })
+          onClose()
+          navigate(`/orders/recommendation/${next.suggestionId}`, { replace: true })
+        },
+        onError: (e) => toast(e.message, { tone: 'error' }),
+      },
+    )
+
+  return (
+    <Sheet
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title="수량 고치기"
+      description="금액은 고친 수량으로 다시 계산해요."
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose}>
+            취소
+          </Button>
+          <ButtonLoading loading={edit.isPending} loadingText="고치고 있어요" disabled={!canSave} onClick={save}>
+            저장
+          </ButtonLoading>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        {views.map((view) => {
+          const id = `edit-qty-${view.id}`
+          return (
+            <div key={view.id} className="flex items-center gap-3">
+              <label htmlFor={id} className="min-w-0 flex-1 text-label text-ink">
+                <span className="block font-bold">{view.place}</span>
+                <span className="block truncate text-caption text-ink-sub">{view.productName}</span>
+              </label>
+              <QuantityInput id={id} value={qty[view.id] ?? view.qty} onChange={(value) => setQty((prev) => ({ ...prev, [view.id]: value }))} min={1} unit="개" invalid={Boolean(error)} errorId="edit-qty-error" />
+            </div>
+          )
+        })}
+        <InlineError id="edit-qty-error">{error}</InlineError>
+        <p className="text-label font-bold text-ink">고친 이유</p>
+        <SheetRadioList name="edit-reason" options={EDIT_REASONS} value={reason} onChange={setReason} />
+        {reason === 'OTHER' && (
+          <label className="flex flex-col gap-2">
+            <span className="text-caption text-ink-sub">이유를 적어 주세요</span>
+            <input
+              value={reasonText}
+              onChange={(e) => setReasonText(e.target.value)}
+              maxLength={400}
+              className="h-11 w-full rounded-input bg-surface-muted px-3 text-label text-ink outline-none focus:ring-2 focus:ring-woori-blue"
+            />
+          </label>
+        )}
+      </div>
+    </Sheet>
+  )
+}

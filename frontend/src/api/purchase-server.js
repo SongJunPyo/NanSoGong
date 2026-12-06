@@ -8,6 +8,11 @@ export function createPurchaseApi(request) {
     if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
     return `/stores/${encodeURIComponent(storeId)}/suppliers`
   }
+  const store = (storeId) => {
+    if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
+    return `/stores/${encodeURIComponent(storeId)}`
+  }
+  const orders = (storeId) => `${store(storeId)}/purchase-orders`
   const json = (method, body) => ({ method, body: JSON.stringify(body) })
 
   return {
@@ -30,6 +35,31 @@ export function createPurchaseApi(request) {
       if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
       return request(`/stores/${encodeURIComponent(storeId)}/purchase-orders/needs`, { signal })
     },
+    /**
+     * 발주 신청 (#463, PurchaseSuggestController `POST …/purchase-orders/suggestion-jobs`). 품목마다 AI 제안 작업 하나.
+     * 응답 { started[{ itemId, itemName, created, job, suggestionId }], skipped[{ itemId, itemName, reason, needReasons }] }
+     *   열린 제안이 있으면 started 에 suggestionId (job = null), 작업 중이거나 새로 시작하면 job
+     */
+    startSuggestion: (storeId, itemIds) => request(`${orders(storeId)}/suggestion-jobs`, json('POST', { itemIds })),
+    /** AI 작업 진행 (공통 `GET …/agent/jobs/{jobId}`). 끝나면 suggestionId */
+    getAgentJob: (storeId, jobId, { signal } = {}) => request(`${store(storeId)}/agent/jobs/${encodeURIComponent(jobId)}`, { signal }),
+    /** 발주 제안 한 버전 (공통 `GET …/agent/suggestions/{id}`). payload { itemId, designated, candidates[] } */
+    getSuggestion: (storeId, suggestionId, { signal } = {}) =>
+      request(`${store(storeId)}/agent/suggestions/${encodeURIComponent(suggestionId)}`, { signal }),
+    /** 결정 전 발주 제안 목록 (검토 대기 · 보류) */
+    getOpenSuggestions: (storeId, { signal } = {}) =>
+      request(`${store(storeId)}/agent/suggestions?type=PURCHASE&status=PENDING&status=ON_HOLD&page=0&size=50`, { signal }),
+    /** 수량 고치기: 남길 후보와 수량 + 이유(RECIPE_USAGE · STOCK_SITUATION · SUPPLIER · OTHER, OTHER 면 reasonText) → 새 버전 */
+    editSuggestion: (storeId, suggestionId, { candidates, reason, reasonText = null }) =>
+      request(`${orders(storeId)}/suggestions/${encodeURIComponent(suggestionId)}/edits`, json('POST', { candidates, reason, reasonText })),
+    /** 승인(candidateId 필수) · 보류 · 반려 */
+    decideSuggestion: (storeId, suggestionId, { decision, candidateId = null, reason = null }) =>
+      request(`${orders(storeId)}/suggestions/${encodeURIComponent(suggestionId)}/decisions`, json('POST', { decision, reason, candidateId })),
+    /** 쇼핑몰별 주문 대기 (#464). [{ purchaseOrderId, supplierName, mallKey, lines[], itemsAmount, shippingFee, maxTotalAmount, expectedArrival }] */
+    getQueues: (storeId, { signal } = {}) => request(`${orders(storeId)}/queues`, { signal }),
+    /** 주문 대기에서 품목 빼기 (#464). 응답은 발주 상세. 마지막 줄을 빼면 발주가 취소된다 */
+    removeQueueLine: (storeId, purchaseOrderId, lineId) =>
+      request(`${orders(storeId)}/${encodeURIComponent(purchaseOrderId)}/lines/${encodeURIComponent(lineId)}/removal`, { method: 'POST' }),
     /** 통째로 바꾼다: 비운 연락처 · 배송 기간은 지워진다 */
     updateSupplier: (storeId, supplierId, { name, orderChannel, contact = null, leadTimeDays = null }) =>
       request(`${suppliers(storeId)}/${encodeURIComponent(supplierId)}`, json('PUT', { name, orderChannel, contact, leadTimeDays })),
