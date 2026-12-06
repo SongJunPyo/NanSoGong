@@ -1,0 +1,58 @@
+package com.nansogong;
+
+import com.sun.net.httpserver.HttpServer;
+import org.springframework.test.context.DynamicPropertyRegistry;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * 쇼핑몰 연결 테스트용 가짜 데모 쇼핑몰 (#465). POST /api/connect/token 만 둔다.
+ * 응답은 reply 로 정하고, 마지막으로 받은 본문을 lastBody 에 남긴다.
+ * register 는 제휴몰 0번(새벽곳간)을 이 서버로 돌린다: base-url 은 브라우저용 가짜 주소, server-base-url 이 이 서버.
+ */
+final class FakeMallConnect {
+
+    static final String BROWSER_BASE_URL = "http://mall.test";
+
+    private final HttpServer server;
+    private final AtomicReference<Integer> status = new AtomicReference<>(200);
+    private final AtomicReference<String> body = new AtomicReference<>("{}");
+    final AtomicReference<String> lastBody = new AtomicReference<>();
+
+    FakeMallConnect() {
+        try {
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        server.createContext("/api/connect/token", exchange -> {
+            lastBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] bytes = body.get().getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(status.get(), bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+    }
+
+    void reply(int status, String body) {
+        this.status.set(status);
+        this.body.set(body);
+    }
+
+    void register(DynamicPropertyRegistry registry) {
+        registry.add("app.purchase.partner-malls[0].key", () -> "saebyeok");
+        registry.add("app.purchase.partner-malls[0].name", () -> "새벽곳간");
+        registry.add("app.purchase.partner-malls[0].base-url", () -> BROWSER_BASE_URL);
+        registry.add("app.purchase.partner-malls[0].server-base-url", () -> "http://127.0.0.1:" + server.getAddress().getPort());
+    }
+
+    void stop() {
+        server.stop(0);
+    }
+}

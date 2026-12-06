@@ -144,11 +144,26 @@ app:
   purchase:
     send-job-enabled: true
     # 발주 제안이 대안을 찾는 제휴 쇼핑몰 (#457 결정 5). key = 거래처 mall_key. 지금은 시연용 데모 쇼핑몰 2곳
+    #   base-url = 사장님 브라우저가 여는 쇼핑몰 주소 (난소공과 연결하기 화면, #465)
+    #   server-base-url = Spring 이 연결 토큰을 받으러 부르는 주소. 비우면 base-url. Docker 앱은 docker-compose.yml 이 host.docker.internal 로 넣는다
     partner-malls:
       - key: saebyeok
         name: 새벽곳간
+        base-url: ${SAEBYEOK_MALL_BASE_URL:http://localhost:3100}
+        server-base-url: ${SAEBYEOK_MALL_SERVER_BASE_URL:}
       - key: hanbaguni
         name: 한바구니
+        base-url: ${HANBAGUNI_MALL_BASE_URL:http://localhost:3200}
+        server-base-url: ${HANBAGUNI_MALL_SERVER_BASE_URL:}
+
+  # 🔗 쇼핑몰 연결 "난소공과 연결하기" (#465, OAuth 흉내). client-secret 은 쇼핑몰 NANSOGONG_CLIENT_SECRET 과 같은 값.
+  #    redirect-base-url = 사장님 화면 주소. 콜백 = {redirect-base-url}/settings/integrations/malls/{mallKey}/callback, 결제 뒤 돌아갈 주소 = {redirect-base-url}/
+  #    둘 중 하나라도 비면 서버는 뜨고 연결 시작 · 콜백만 503
+  mall-connect:
+    client-id: nansogong
+    client-secret: ${MALL_CONNECT_CLIENT_SECRET:local-mall-connect-secret}
+    redirect-base-url: ${MALL_CONNECT_REDIRECT_BASE_URL:http://localhost:5173}
+    state-ttl: 10m
 
   # 🌐 외부 API. 로컬 기본값은 전부 목업 서버(docker compose 의 mock, 8089) → 키 없이 개발 가능
   #    진짜 API 로 바꾸려면 .env 에서 *_BASE_URL 과 키를 넣는다

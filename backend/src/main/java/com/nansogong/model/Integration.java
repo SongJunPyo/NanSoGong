@@ -144,6 +144,36 @@ public class Integration {
         pluginKeyIssuedAt = now;
     }
 
+    /**
+     * 제휴 쇼핑몰 연결 (#465). external_store_id = {mallKey}:store:{storeId} 라 UNIQUE (provider, external_store_id) 가
+     * 매장 · 쇼핑몰당 연결 하나를 지킨다. 토큰 원문은 Redis 에만 두고 여기에는 그 위치(authRef)만 둔다.
+     */
+    public static Integration connectMall(Long storeId, String mallKey, String authRef, String accountRef, Instant tokenExpiresAt) {
+        Integration integration = connect(storeId, IntegrationProvider.SUPPLIER, mallExternalStoreId(storeId, mallKey), authRef);
+        integration.externalUserRef = accountRef;
+        integration.tokenExpiresAt = tokenExpiresAt;
+        return integration;
+    }
+
+    public static String mallExternalStoreId(Long storeId, String mallKey) {
+        return mallKey + ":store:" + storeId;
+    }
+
+    /** 쇼핑몰 다시 연결 (#465). 같은 행을 살려 integration_id 를 유지한다 */
+    public void reconnectMall(String accountRef, Instant tokenExpiresAt) {
+        reconnect();
+        externalUserRef = accountRef;
+        this.tokenExpiresAt = tokenExpiresAt;
+        lastError = null;
+    }
+
+    /** 연결 토큰 만료 · 사라짐 → 다시 연결이 필요하다 (db.md: 재인증이 필요하면 EXPIRED). 연결 중일 때만 바꾼다 */
+    public void markExpired() {
+        if (status == IntegrationStatus.CONNECTED) {
+            status = IntegrationStatus.EXPIRED;
+        }
+    }
+
     /** 연동 등록 (POS 연결 등) */
     public static Integration connect(Long storeId, IntegrationProvider provider, String externalStoreId, String authRef) {
         Integration integration = new Integration();
