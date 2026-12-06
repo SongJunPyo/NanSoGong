@@ -1,0 +1,19 @@
+{
+  "appId": "today.nansogong.app",
+  "appName": "난소공",
+  "webDir": "www",
+  "server": {
+    "url": "https://nansogong.today",
+    "androidScheme": "https",
+    "errorPath": "offline.html"
+  },
+  "android": {
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "disable",
+      "style": "LIGHT"
+    }
+  }
+}
