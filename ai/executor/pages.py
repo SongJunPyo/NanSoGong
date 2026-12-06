@@ -82,6 +82,21 @@ def _origin(parts) -> tuple[str, str, int] | None:
     return parts.scheme, parts.hostname.lower(), parts.port or _DEFAULT_PORTS[parts.scheme]
 
 
+def is_mall_url(mall_url: str, url: str) -> bool:
+    """url 이 그 쇼핑몰과 같은 사이트(주소 방식 · 호스트 · 포트)인지. 브라우저가 보내는 요청을 걸러낼 때 쓴다.
+
+    웹소켓(ws · wss)은 http · https 로 본다. 경로는 보지 않는다 (화면 규칙은 classify 가 본다).
+    """
+    scheme, sep, rest = url.partition("://")
+    if sep and scheme.lower() in ("ws", "wss"):
+        url = ("http" if scheme.lower() == "ws" else "https") + sep + rest
+    try:
+        origin = _origin(urlsplit(url))
+        return origin is not None and origin == _origin(urlsplit(mall_url))
+    except ValueError:
+        return False
+
+
 def is_read_only(command: ExecutorCommand) -> bool:
     """승인 전의 조회 · 검색 명령. 쇼핑몰 상태(장바구니 · 주문)를 바꾸지 않는다."""
     return isinstance(command, (LookupProductCommand, SearchProductsCommand))

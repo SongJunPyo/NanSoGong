@@ -7,7 +7,17 @@ import pytest
 
 from app.models.browser import BrowserErrorCode
 from app.models.executor import COMMAND_ADAPTER
-from executor.pages import OUTSIDE, Page, PageKind, classify, click_error, is_answer_page, is_read_only, navigation_error
+from executor.pages import (
+    OUTSIDE,
+    Page,
+    PageKind,
+    classify,
+    click_error,
+    is_answer_page,
+    is_mall_url,
+    is_read_only,
+    navigation_error,
+)
 
 MALL = "https://saebyeok-mall.example.com"
 LOCAL_MALL = "http://localhost:3100"
@@ -90,6 +100,32 @@ def test_local_mall_with_port():
     assert classify(LOCAL_MALL, "http://localhost:3100/cart") == Page(PageKind.CART)
     assert classify(LOCAL_MALL, "http://localhost:3200/cart") == OUTSIDE       # 다른 쇼핑몰(한바구니)의 포트
     assert classify(LOCAL_MALL, "http://localhost/cart") == OUTSIDE
+
+
+@pytest.mark.parametrize(("url", "same"), [
+    (f"{MALL}/mypage/order", True),                         # 경로는 보지 않는다 (같은 사이트인지만)
+    (f"{MALL}/_next/static/chunk.js", True),
+    ("https://SAEBYEOK-MALL.example.com:443/api/connect/session", True),
+    ("wss://saebyeok-mall.example.com/_next/webpack-hmr", True),    # 웹소켓은 https 와 같은 사이트로 본다
+    ("ws://saebyeok-mall.example.com/ws", False),           # ws 는 http 다 → 다른 사이트
+    ("https://cdn.jsdelivr.net/gh/font.css", False),        # 데모 쇼핑몰이 부르는 글꼴 CDN
+    ("https://saebyeok-mall.example.com.evil.example.com/x", False),
+    ("https://saebyeok-mall.example.com@evil.example.com/x", False),
+    ("http://saebyeok-mall.example.com/main", False),
+    ("https://saebyeok-mall.example.com:8443/main", False),
+    ("https://saebyeok-mall.example.com:abc/main", False),
+    ("/main", False),                                       # 요청 주소는 항상 전체 주소다
+    ("data:text/html,x", False), ("blob:https://saebyeok-mall.example.com/1", False), ("", False),
+])
+def test_is_mall_url(url, same):
+    assert is_mall_url(MALL, url) == same
+
+
+def test_is_mall_url_local_ports():
+    assert is_mall_url(LOCAL_MALL, "http://localhost:3100/_next/static/x.js")
+    assert is_mall_url(LOCAL_MALL, "ws://localhost:3100/_next/webpack-hmr")
+    assert not is_mall_url(LOCAL_MALL, "http://localhost:3200/main")
+    assert not is_mall_url(LOCAL_MALL, "http://127.0.0.1:3100/main")       # 이름이 다르면 다른 사이트로 본다
 
 
 # ---------- 그 화면으로 가도 되는지 ----------
