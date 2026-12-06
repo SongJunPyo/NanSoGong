@@ -15,7 +15,7 @@ Python AI 워커 ↔ Spring 이 매출 분석(운영 분석 `OPERATIONS_ANALYSIS
 
 1. 단계별 시작·조회는 `…/agent/sales-analysis/staged`를 쓰며 단계·주제·기준 진단을 함께 보낸다. 단계 없는 통합 계약은 기존 `…/agent/sales-analysis`를 유지한다. 새 작업은 202, 같은 업무가 진행 중이면 그 작업을 200으로 돌려준다.
 2. `stage: DIAGNOSIS`는 원인 최대 세 개만 생성한다. `actions`는 빈 배열이다. 키는 기존 기간 키 뒤에 `:d`를 붙이며 최대 52자다.
-3. 사장님은 발주·프로모션·메뉴 중 보고 싶은 주제를 복수 선택하고 확인한다. 전체는 세 주제 모두다. 선택·확인만으로 AI를 호출하지 않는다.
+3. 원인·운영 제안 화면 이동과 요청 시점은 [프론트 규칙](../../docs/rules/frontend.md#매출-ai-원인-분석--운영-제안)을 따른다. 전체 주제는 발주·쿠폰·메뉴 세 유형을 모두 보낸다.
 4. `stage: ACTIONS`와 `actionTypes`·`diagnosisJobId`로 운영 제안을 별도 요청한다. 같은 사장님·매장·기간의 완료된 DIAGNOSIS만 기준으로 사용할 수 있다. `causes`는 빈 배열이며 선택 주제의 제안과 필요한 REVIEW만 저장한다.
 5. 제안 키는 `sales-actions:{diagnosisJobId}:{주제 약자}`다. 주제는 PURCHASE·COUPON·MENU 순으로 정규화한 P·C·M이며 기준 진단 버전과 주제가 같으면 같은 업무다. 키는 64자 이하다.
 6. 단계 생략 또는 `COMBINED`는 기존 기간 키와 통합 결과를 유지한다. 단계·주제가 다른 결과를 서로 재사용하지 않는다.
