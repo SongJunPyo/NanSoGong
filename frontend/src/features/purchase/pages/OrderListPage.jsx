@@ -32,7 +32,7 @@ export default function OrderListPage() {
   return (
     <Screen title="재고" back={false} tab wide compact>
       <InventoryTabs />
-      <InventoryHeader title="발주 현황" description="보낸 발주가 어디까지 왔는지 보고, 도착한 물건은 입고 확인해요." />
+      <InventoryHeader title="발주 현황" demo={false} description="보낸 발주가 어디까지 왔는지 보고, 도착한 물건은 입고 확인해요." />
       <div role="tablist" aria-label="발주 상태" className="flex flex-wrap gap-1">
         {TABS.map((t) => {
           const on = tab === t.id
