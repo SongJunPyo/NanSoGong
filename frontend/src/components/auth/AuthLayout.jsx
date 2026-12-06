@@ -10,7 +10,10 @@ export default function AuthLayout({ title, description, step, showVerificationN
     <main className="mx-auto flex w-full max-w-[393px] flex-col gap-8 px-5 py-10">
       <aside className="min-w-0">
         <Link to="/login" className="inline-flex items-center gap-2.5 text-ink">
-          <span className={`flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-input ${brandIcon ? 'bg-white' : 'bg-woori-tint text-woori-deep'}`}>{brandIcon ?? <Coffee size={22} aria-hidden="true" />}</span>
+          <span className={`relative flex shrink-0 items-center justify-center overflow-hidden ${brandIcon ? 'size-14 rounded-2xl bg-[#fff2d2] shadow-[0_3px_8px_rgba(121,80,46,0.18)] ring-1 ring-[#79502e]/10' : 'size-10 rounded-input bg-woori-tint text-woori-deep'}`}>
+            {brandIcon ?? <Coffee size={22} aria-hidden="true" />}
+            {brandIcon && <span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-[inherit] shadow-[inset_0_1px_1px_rgba(255,255,255,0.85),inset_0_-1px_1px_rgba(121,80,46,0.12)]" />}
+          </span>
           <span><strong className="block text-[24px] font-extrabold tracking-[-0.045em] text-[#79502e]">난소공</strong><span className="text-caption text-ink-sub">AI 매장 운영 에이전트</span></span>
         </Link>
       </aside>
