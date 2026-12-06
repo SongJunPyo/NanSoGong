@@ -1,0 +1,8 @@
+# 🧭 브라우저 실행기(ai/executor/) 이미지에 넣는 라이브러리 (#462). AI 서비스 이미지(requirements.txt)와 따로 둔다
+#   실행기는 모델 SDK · DB 라이브러리를 쓰지 않는다. app/ 에서는 계약 모델(app.models) · 화면 글 가리기(app.page_text)만 가져다 쓴다
+# ~=X.Y.Z : 같은 X.Y 안에서 패치만 올라간다 (requirements.txt 와 같은 표기)
+pydantic~=2.14.0                 # requirements.txt 와 같은 버전 (계약 모델을 같이 쓴다)
+fastapi~=0.115.0                 # 브라우저 도구 HTTP API (executor/api.py). requirements.txt 와 같은 버전
+uvicorn~=0.34.0                  # 웹소켓을 쓰지 않아 [standard] 는 넣지 않는다
+playwright~=1.65.0               # 브라우저 조작 (executor/session.py). 설치 뒤 playwright install chromium 으로 브라우저도 받는다
+                                 # 테스트(tests/test_executor_session.py)는 이 라이브러리나 Chromium 이 없으면 건너뛴다
