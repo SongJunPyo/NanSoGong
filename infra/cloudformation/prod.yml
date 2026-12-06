@@ -22,14 +22,17 @@ AWSTemplateFormatVersion: '2010-09-09'
 #   네트워크 구조 (가용 영역 2개 = 리전의 첫 두 AZ, !GetAZs 0 · 1 → 서울은 2a · 2b)
 #     public  서브넷 x2  : ALB · NAT 게이트웨이
 #     private 서브넷 x2  : 서버 EC2 (밖으로 나갈 때만 NAT 사용, 밖에서 직접 들어올 수 없음)
-#     data    서브넷 x2  : RDS · ElastiCache (인터넷 경로 없음)
+#                          + 브라우저 실행기 EC2 1대 (AZ A, ASG 밖. Spring 과만 주고받고 밖으로는 NAT 443 만)
+#     data    서브넷 x2  : RDS · ElastiCache (인터넷 경로 없음. 실행기는 들어올 수 없음)
 #
 #   비밀값: DB 비밀번호는 이 스택이 nansogong/<env>/db 에 자동 생성한다 (사람이 정하지 않는다)
 #     API 키 · JWT 등은 nansogong/<env> 비밀에 콘솔에서 직접 넣는다 (infra/secrets/README.md)
 #     서버는 배포될 때 두 비밀 + DB · Redis 주소를 합쳐 환경변수로 쓴다 (infra/codedeploy/scripts/start.sh)
 #   서버 배포는 CodeDeploy 가 한다 (.github/workflows/backend.yml → infra/codedeploy/appspec.yml)
 #   ASG 가 새 EC2 를 띄우면 CodeDeploy 가 마지막으로 성공한 버전을 자동으로 깔아 준다
-Description: nansogong prod (VPC, NAT x2, RDS PostgreSQL Multi-AZ, ElastiCache Redis, ALB, WAF, ASG, CodeDeploy, CloudFront, S3, Route53, alarms)
+#   실행기 EC2 는 배포 그룹이 따로 있다 → 앱 배포 때 진행 중인 주문의 브라우저가 꺼지지 않는다
+#   🚨 실행기 쿠키 암호화 열쇠는 스택을 만든 뒤(DataKey 가 생긴 뒤) SSM 파라미터로 직접 만든다 (infra/README.md "실행기 쿠키 열쇠 만들기")
+Description: nansogong prod (VPC, NAT x2, RDS PostgreSQL Multi-AZ, ElastiCache Redis, ALB, WAF, ASG, CodeDeploy, CloudFront, S3, Route53, alarms, browser executor EC2)
 
 # 콘솔에서 스택을 만들 때 입력 칸을 묶어서 보여 준다 (동작에는 영향 없음). 콘솔 글자는 한글이 깨질 수 있어 영어로
 Metadata:
@@ -53,6 +56,8 @@ Metadata:
         Parameters: [EnableMonitoring, MonitoringInstanceType]
       - Label: { default: '9. Log search (OpenSearch)' }
         Parameters: [EnableOpenSearch, OpenSearchAllowedCidr, OpenSearchEngineVersion]
+      - Label: { default: '10. Browser executor (always created)' }
+        Parameters: [ExecutorInstanceType]
 
 Parameters:
   Environment:
@@ -113,7 +118,7 @@ Parameters:
     Description: DomainName 용 ACM 인증서 (🚨 버지니아 us-east-1 에서 발급해야 CloudFront 에 붙는다)
   InstanceType:
     Type: String
-    Default: t4g.small                  # Graviton(arm64). 이미지도 arm64 로 빌드한다
+    Default: t4g.medium                 # Graviton(arm64), 4GB. 이미지도 arm64 로 빌드한다
   AsgMinSize:
     Type: Number
     Default: 2                          # 가용 영역마다 1대
@@ -147,6 +152,10 @@ Parameters:
     Type: String
     Default: OpenSearch_2.19
     Description: 콘솔 OpenSearch Service > 도메인 생성 화면의 엔진 버전 목록에 있는 값 (만들지 말고 확인만)
+  ExecutorInstanceType:
+    Type: String
+    Default: t4g.medium                 # Graviton(arm64), 4GB. Chromium 을 띄우므로 앱 서버와 같은 크기
+    Description: 브라우저 실행기 EC2 (Playwright · Chromium). 항상 1대를 만든다
 
 Rules:
   OpenSearchNeedsAllowedCidr:
@@ -373,6 +382,49 @@ Resources:
           SourceSecurityGroupId: !Ref AppSecurityGroup
       Tags:
         - { Key: Name, Value: !Sub 'nansogong-${Environment}-redis' }
+
+  # 🤖 브라우저 실행기: Spring 과만 주고받는다. RDS · Redis 보안 그룹에는 넣지 않는다 (DB 직접 접근 차단)
+  #   들어옴  Spring(AppSecurityGroup) → 10000 (명령 · 화면)
+  #   나감    Spring 8080 (결과 전송) + HTTPS 443 (NAT 를 거쳐 목업 사이트 · ECR · SSM · CloudWatch · CodeDeploy)
+  #   SecurityGroupEgress 를 적으면 기본 "나가는 연결 전부 허용" 규칙이 사라진다
+  #   (DNS · 시간 동기화 · 메타데이터는 VPC 내부 주소라 보안 그룹이 막지 않는다)
+  #   🚨 10000 · 8080 은 가정이다: 명령 전달 방식(웹소켓 · 폴링 등)은 미정 (docs/rules/architecture.md 미정 사항)
+  ExecutorSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Browser executor EC2 - 10000 from app only, out to app 8080 and HTTPS 443 only
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 10000
+          ToPort: 10000
+          SourceSecurityGroupId: !Ref AppSecurityGroup
+          Description: commands and screen from Spring
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          DestinationSecurityGroupId: !Ref AppSecurityGroup
+          Description: results to Spring
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: HTTPS via NAT (mock site, ECR, SSM, CloudWatch, CodeDeploy)
+      Tags:
+        - { Key: Name, Value: !Sub 'nansogong-${Environment}-executor' }
+
+  # 실행기가 Spring(8080) 으로 결과를 보낼 수 있게 (앱 보안 그룹은 원래 ALB 만 받는다)
+  #   Spring → 실행기 10000 은 앱 보안 그룹의 기본 "나가는 연결 전부 허용" 으로 이미 나갈 수 있다
+  AppFromExecutorIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !GetAtt AppSecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 8080
+      ToPort: 8080
+      SourceSecurityGroupId: !GetAtt ExecutorSecurityGroup.GroupId
+      Description: results from browser executor
 
   # ════════════════════════════════════════════════════════
   # 2. 데이터: RDS PostgreSQL · ElastiCache Redis · DB 비밀번호
@@ -1107,6 +1159,7 @@ Resources:
                 Resource:
                   - !Sub 'arn:aws:codedeploy:${AWS::Region}:${AWS::AccountId}:application:${CodeDeployApplication}'
                   - !Sub 'arn:aws:codedeploy:${AWS::Region}:${AWS::AccountId}:deploymentgroup:${CodeDeployApplication}/${DeploymentGroup}'
+                  - !Sub 'arn:aws:codedeploy:${AWS::Region}:${AWS::AccountId}:deploymentgroup:${CodeDeployApplication}/${ExecutorDeploymentGroup}'
                   - !Sub 'arn:aws:codedeploy:${AWS::Region}:${AWS::AccountId}:deploymentconfig:*'
               - Sid: UploadWeb
                 Effect: Allow
@@ -1118,6 +1171,141 @@ Resources:
                 Effect: Allow
                 Action: cloudfront:CreateInvalidation
                 Resource: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}'
+
+  # ── 브라우저 실행기: EC2 1대 (항상, AZ A private 서브넷, ASG 밖) ──────────
+  #   Playwright · Chromium 으로 승인된 주문을 수행한다. 보안 그룹은 위 ExecutorSecurityGroup
+  #   쿠키 암호화 열쇠: SSM 파라미터 /nansogong/<env>/executor/cookie-key (SecureString, DataKey 로 암호화. 스택을 만든 뒤 사람이 만든다)
+  #     → 배포 시작 스크립트가 "호스트에서" 읽어 파일(600)로 두고 컨테이너에 읽기 전용으로 연결한다
+  #     → 컨테이너 안에서는 AWS 권한을 쓸 수 없다 (IMDS hop limit 1). 브라우저가 뚫려도 IAM 키가 새지 않는다
+  #     → 환경변수로 넘기지 않는다 (docker inspect 로 보인다)
+  #   🚨 실행기 코드 · 배포 묶음(appspec · 시작 스크립트)은 아직 없다. 지금은 빈 서버 + 배포 그룹만 만든다
+  ExecutorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore          # 접속은 SSM Session Manager
+        - arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly    # ECR 에서 실행기 이미지 받기
+      Policies:
+        - PolicyName: nansogong-executor                   # Secrets Manager 권한은 없다 (앱 비밀 · DB 비밀을 읽지 못한다)
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadCookieKeyParameterOnly
+                Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/nansogong/${Environment}/executor/cookie-key'
+              - Sid: DecryptCookieKeyParameter              # SecureString 이 DataKey 로 암호화돼 있다. SSM 을 거칠 때만 풀 수 있다
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !GetAtt DataKey.Arn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub 'ssm.${AWS::Region}.amazonaws.com'
+              - Sid: ShipContainerLogs                     # 실행기 로그 → CloudWatch Logs (앱 로그 그룹과 분리)
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub '${ExecutorLogGroup.Arn}:*'
+              - Sid: ReadDeployBundles                     # CodeDeploy 에이전트가 배포 묶음(zip)을 받는다
+                Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion]
+                Resource: !Sub '${ArtifactBucket.Arn}/*'
+
+  ExecutorInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref ExecutorRole]
+
+  ExecutorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/nansogong/${Environment}/executor'
+      RetentionInDays: 14
+
+  ExecutorInstance:
+    Type: AWS::EC2::Instance
+    DependsOn: [PrivateRouteA, PrivateSubnetARoute]   # NAT 경로가 생긴 뒤에 띄운다 (dnf · CodeDeploy 에이전트 설치)
+    Properties:
+      ImageId: '{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64}}'
+      InstanceType: !Ref ExecutorInstanceType
+      IamInstanceProfile: !Ref ExecutorInstanceProfile
+      SubnetId: !Ref PrivateSubnetA
+      SecurityGroupIds: [!GetAtt ExecutorSecurityGroup.GroupId]
+      MetadataOptions:
+        HttpTokens: required                 # IMDSv2 만 허용
+        HttpPutResponseHopLimit: 1           # 호스트만 IAM 역할을 읽는다. 컨테이너(브라우저)는 못 읽는다 (이 서버에만 적용)
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: 20, VolumeType: gp3, Encrypted: true }
+      Tags:
+        - { Key: Name, Value: !Sub 'nansogong-${Environment}-executor' }   # ExecutorDeploymentGroup 이 이 태그로 서버를 찾는다
+        - { Key: Environment, Value: !Ref Environment }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euo pipefail
+          dnf install -y docker jq ruby wget
+          systemctl enable --now docker
+
+          # CodeDeploy 에이전트 (리전 전용 버킷에서 설치)
+          cd /tmp
+          wget -q https://aws-codedeploy-${AWS::Region}.s3.${AWS::Region}.amazonaws.com/latest/install
+          chmod +x ./install && ./install auto
+          systemctl enable --now codedeploy-agent
+
+          # 인프라가 정한 값. 쿠키 열쇠 원문은 여기에 쓰지 않는다 (배포 시작 스크립트가 파라미터를 읽는다)
+          mkdir -p /etc/nansogong/executor
+          chmod 700 /etc/nansogong/executor
+          cat > /etc/nansogong/infra.env <<EOF
+          APP_ENV=${Environment}
+          AWS_REGION=${AWS::Region}
+          LOG_GROUP=${ExecutorLogGroup}
+          EXECUTOR_PORT=10000
+          COOKIE_KEY_PARAMETER=/nansogong/${Environment}/executor/cookie-key
+          EOF
+          chmod 600 /etc/nansogong/infra.env
+
+  # 하드웨어 · 호스트 고장(시스템 상태 검사 실패)이면 같은 서버(같은 ID · 사설 IP · EBS)로 자동 복구한다
+  ExecutorRecoveryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub 'nansogong-${Environment}-executor-recover'
+      AlarmDescription: 실행기 EC2 시스템 상태 검사 실패 → 자동 복구
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed_System
+      Dimensions:
+        - { Name: InstanceId, Value: !Ref ExecutorInstance }
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions:
+        - !Sub 'arn:aws:automate:${AWS::Region}:ec2:recover'
+        - !Ref AlarmTopic
+
+  # 실행기 전용 배포 그룹: 앱(ASG) 배포와 따로 돈다 → 앱 배포 때 진행 중인 주문의 브라우저가 꺼지지 않는다
+  #   서버 1대 · ALB 없음 → 한 번에 교체, 실패하면 직전 버전으로 자동 롤백
+  ExecutorDeploymentGroup:
+    Type: AWS::CodeDeploy::DeploymentGroup
+    Properties:
+      ApplicationName: !Ref CodeDeployApplication
+      DeploymentGroupName: !Sub 'nansogong-${Environment}-executor'
+      ServiceRoleArn: !GetAtt CodeDeployServiceRole.Arn
+      Ec2TagFilters:
+        - { Key: Name, Value: !Sub 'nansogong-${Environment}-executor', Type: KEY_AND_VALUE }
+      DeploymentConfigName: CodeDeployDefault.AllAtOnce
+      DeploymentStyle:
+        DeploymentType: IN_PLACE
+        DeploymentOption: WITHOUT_TRAFFIC_CONTROL
+      AutoRollbackConfiguration:
+        Enabled: true
+        Events: [DEPLOYMENT_FAILURE]
 
   # ── 모니터링: Prometheus + Grafana EC2 1대 (EnableMonitoring=true 일 때만, private 서브넷) ──
   MonitoringSecurityGroup:
@@ -1373,6 +1561,15 @@ Outputs:
     Condition: HasMonitoring
     Description: 내 PC 에서 실행한 채로 http://localhost:3000 을 연다
     Value: !Sub 'aws ssm start-session --region ${AWS::Region} --target ${MonitoringInstance} --document-name AWS-StartPortForwardingSession --parameters portNumber=3000,localPortNumber=3000'
+  ExecutorInstanceId:
+    Description: 실행기 EC2 (접속 aws ssm start-session --target <이 값>)
+    Value: !Ref ExecutorInstance
+  ExecutorPrivateIp:
+    Description: Spring 이 명령을 보낼 실행기 주소 (포트 10000)
+    Value: !GetAtt ExecutorInstance.PrivateIp
+  ExecutorDeploymentGroup:
+    Description: 실행기 CodeDeploy 배포 그룹 (앱 배포 그룹과 따로)
+    Value: !Ref ExecutorDeploymentGroup
   DeployRoleArn:
     Description: GitHub Environments 변수 AWS_DEPLOY_ROLE_ARN
     Value: !GetAtt DeployRole.Arn

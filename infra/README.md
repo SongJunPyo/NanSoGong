@@ -2,14 +2,14 @@
 
 | | dev (작게) | prod |
 |---|---|---|
-| 구성 | EC2 t4g.medium **1대**에서 docker compose (화면 nginx · 서버 · Redis · 목업 · AI API · AI 워커 · Prometheus · Grafana) + DB 는 팀 공용 온프레미스 PostgreSQL 17 | CloudFront · S3 · ALB · WAF · ASG(Graviton 2대, 서버마다 Spring · AI API · AI 워커 컨테이너) · RDS Multi-AZ · ElastiCache 2노드 · NAT 2개 · KMS 키 |
+| 구성 | EC2 t4g.medium **1대**에서 docker compose (화면 nginx · 서버 · Redis · 목업 · AI API · AI 워커 · Prometheus · Grafana) + DB 는 팀 공용 온프레미스 PostgreSQL 17 + 브라우저 실행기 EC2 t4g.small 1대 | CloudFront · S3 · ALB · WAF · ASG(Graviton 2대, 서버마다 Spring · AI API · AI 워커 컨테이너) · RDS Multi-AZ · ElastiCache 2노드 · NAT 2개 · KMS 키 · 브라우저 실행기 EC2 t4g.medium 1대 (ASG 밖) |
 | 템플릿 (스택) | `cloudformation/dev.yml` (`nansogong-dev`) | `cloudformation/prod.yml` (`nansogong-prod`, 스택 하나) |
 | 배포 시점 | `dev` 머지 | `main` 머지 + 승인 |
 | 배포 방식 | Actions → SSM Run Command → `dev/update.sh` (ECR 이미지로 compose 갱신) | Actions(`deploy-prod.yml`) → CodeDeploy (`codedeploy/appspec.yml`, 한 대씩 교체 · 실패 시 자동 롤백) |
 | Spring 프로필 | `dev` (Redis 는 같은 EC2 의 컨테이너, DB 는 온프레미스) | `aws,prod` |
 | 비밀값 (Secrets Manager) | `nansogong/dev` | `nansogong/prod` + `nansogong/prod/db`(prod 스택이 자동 생성) |
 | 접속 | `http://<고정 IP>` (팀원 IP 만 허용) | `https://<도메인>` |
-| 하루 비용(대략) | $1.2 (OpenSearch 를 켜면 +$1.4) | $8.8 (모니터링 서버 +$0.6, OpenSearch +$1.4) |
+| 하루 비용(대략) | $1.8 (실행기 $0.6 포함, OpenSearch 를 켜면 +$1.4) | $9.8 (실행기 $1.0 포함, 모니터링 서버 +$0.6, OpenSearch +$1.4) |
 
 두 환경은 리소스 · 비밀값 · 배포 권한을 하나도 같이 쓰지 않습니다. 이미지 저장소(ECR)만 공용이고, dev 에서 검증한 이미지를 그대로 prod 에 씁니다.
 dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · HTTPS 인증서 · DNS 같은 문제는 dev 에서 드러나지 않습니다.** prod 를 발표 전에 미리 띄워 리허설로 확인합니다.
@@ -21,8 +21,8 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 | 파일 | 용도 |
 |---|---|
 | `cloudformation/shared.yml` | (계정에 한 번) ECR 저장소 `nansogong-api` · `nansogong-web` · `nansogong-ai`, AWS Budgets $100 알림, GitHub OIDC 공급자, 빌드 역할 `nansogong-build` |
-| `cloudformation/prod.yml` | prod 전체를 스택 하나로. ① 네트워크: VPC, public · private · data 서브넷 (각 2개 가용 영역), NAT 2개, 보안 그룹 (CloudFront → ALB → 서버 → RDS · Redis) ② 데이터: RDS PostgreSQL 17 Multi-AZ (timezone=Asia/Seoul), ElastiCache Redis 7.1 2노드(TLS), DB 비밀번호 자동 생성 ③ 앱: ALB(HTTPS) · WAF · ASG(t4g, arm64) · CodeDeploy · S3(화면 · 배포 묶음) · CloudFront · Route 53 · CloudWatch 알람, 배포 역할 `nansogong-deploy-prod` |
-| `cloudformation/dev.yml` | dev EC2 1대 (Docker · compose 설치, 고정 IP, SSM 접속, ECR · `nansogong/dev` 읽기 권한), 배포 역할 `nansogong-deploy-dev` |
+| `cloudformation/prod.yml` | prod 전체를 스택 하나로. ① 네트워크: VPC, public · private · data 서브넷 (각 2개 가용 영역), NAT 2개, 보안 그룹 (CloudFront → ALB → 서버 → RDS · Redis) ② 데이터: RDS PostgreSQL 17 Multi-AZ (timezone=Asia/Seoul), ElastiCache Redis 7.1 2노드(TLS), DB 비밀번호 자동 생성 ③ 앱: ALB(HTTPS) · WAF · ASG(t4g, arm64) · CodeDeploy · S3(화면 · 배포 묶음) · CloudFront · Route 53 · CloudWatch 알람, 배포 역할 `nansogong-deploy-prod` ④ 브라우저 실행기 EC2 1대 (보안 그룹 · 역할 · 자동 복구 알람 · 전용 CodeDeploy 배포 그룹) |
+| `cloudformation/dev.yml` | dev EC2 1대 (Docker · compose 설치, 고정 IP, SSM 접속, ECR · `nansogong/dev` 읽기 권한), 배포 역할 `nansogong-deploy-dev`, 브라우저 실행기 EC2 1대 |
 | `secrets/` | 서버 비밀값(API 키 · JWT 등)을 콘솔에서 넣는 방법과 붙여넣을 JSON 틀 (`secrets/README.md`) |
 | `codedeploy/` | prod 배포 설명서(`appspec.yml`)와 단계별 스크립트 (끄기 → 이미지 받기 → 비밀값으로 실행 → 헬스체크). `deploy-prod.sh` 는 Actions(`deploy-prod.yml`)가 main 최신의 서버 · AI 이미지를 기다렸다가 짝으로 묶어 배포하는 스크립트 |
 | `dev/update.sh` | dev EC2 에서 최신 설정 · 이미지로 compose 다시 띄우기 |
@@ -70,6 +70,7 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
    - `VpcId`: 기본 VPC / `SubnetId`: 기본 VPC 의 서브넷 아무거나 / `AllowedCidr`: `<내 IP>/32` (https://checkip.amazonaws.com)
    - IAM 승인 체크
    - 팀원 IP 는 EC2 > 보안 그룹 `nansogong-dev` > 인바운드 규칙 편집에서 HTTP 80 으로 한 줄씩 추가
+   - 실행기 EC2 `nansogong-dev-executor` 도 함께 생긴다. [실행기 쿠키 열쇠](#실행기-쿠키-열쇠-만들기)를 만들어 둔다
 3. 스택 출력을 GitHub Environment `dev` 의 Variables 에: `DeployRoleArn` → `AWS_DEPLOY_ROLE_ARN`, `InstanceId` → `DEV_INSTANCE_ID`
    온프레미스 DB 방화벽에 스택 출력 `Url` 의 고정 IP 를 `/32` 로 허용한다 (그 IP 하나만)
 4. EC2 > 인스턴스 > `nansogong-dev` > 연결 > **Session Manager** 로 접속해서
@@ -99,6 +100,7 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
    - 스택 옵션 > **스택 실패 옵션: "성공적으로 프로비저닝된 리소스 보존"** 을 권장. 중간(예: CloudFront)에서 실패해도 다 만든 RDS 등을 지우지 않아서, 원인을 고친 뒤 스택 **업데이트**로 이어 갈 수 있다 (기본값이면 전부 지우고 처음부터 다시)
    - IAM 승인 체크
    - 실패하면 이벤트 탭의 `CREATE_FAILED` 사유 확인. PostgreSQL 버전 오류면 RDS > 데이터베이스 생성 화면의 엔진 버전 목록에서 17.x 를 확인해 `DbEngineVersion` 에
+   - 실행기 EC2 `nansogong-prod-executor` 도 함께 생긴다. 스택이 끝나면 [실행기 쿠키 열쇠](#실행기-쿠키-열쇠-만들기)를 만든다 (암호화 키 `alias/nansogong-prod-data` 가 스택과 함께 생기기 때문)
 
 3. prod 스택 출력값을 GitHub Environment `prod` 의 Variables 에
 
@@ -153,6 +155,40 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 - 🚨 dev Grafana 는 HTTP 다. 허용 IP 를 좁게 두고, 다른 곳에서 쓰는 비밀번호를 쓰지 않는다
 - prod Grafana 를 보는 PC 에는 [prod 서버 접속](#prod-서버-접속-내-pc-의-aws-cli--ssm) 의 "처음 한 번" 설정이 필요하다 (AWS CLI · Session Manager 플러그인 · OTP 역할 프로필). CloudShell 로는 내 브라우저에 연결할 수 없다
 - prod 모니터링 서버는 `main` 브랜치를 clone 한다. 이 파일들이 `main` 에 머지된 뒤에 만든다
+
+## 브라우저 실행기 (Playwright · Chromium)
+
+승인된 주문을 브라우저로 수행하는 서버입니다. 조건 없이 항상 1대를 만듭니다.
+
+| | dev | prod |
+|---|---|---|
+| 위치 | 기본 VPC 서브넷 (공인 IP 로 밖에 나감, 들어오는 연결은 막힘) | AZ A private 서브넷, ASG 밖 (NAT 로 밖에 나감) |
+| 들어옴 | dev 서버 → 10000 | Spring(앱 보안 그룹) → 10000 |
+| 나감 | dev 서버 80 (nginx `/api/` 로 결과 전송) · HTTPS 443 | Spring 8080 (결과 전송) · HTTPS 443 |
+| DB · Redis | 닿지 않음 | RDS · ElastiCache 보안 그룹에 넣지 않음 |
+| 역할 권한 | SSM 접속 · ECR 받기 · 로그 쓰기 · 쿠키 열쇠 파라미터 하나 읽기 (Secrets Manager 없음) | 같음 + 배포 묶음 S3 읽기 · `DataKey` 복호화(SSM 경유만) |
+| 장애 | 수동 재시작 | 시스템 상태 검사 실패 → 자동 복구 알람 `nansogong-prod-executor-recover` |
+| 배포 | (실행기 구현 때 SSM 원격 실행으로) | 전용 CodeDeploy 배포 그룹 `nansogong-prod-executor` (앱 배포와 따로 → 진행 중인 주문의 브라우저가 꺼지지 않음) |
+| 로그 | `/nansogong/dev/executor` | `/nansogong/prod/executor` |
+
+- 🚨 10000 · 결과 전송 포트는 가정입니다. 명령 전달 방식(웹소켓 · 폴링 등)은 아직 미정입니다 ([architecture.md 미정 사항](../docs/rules/architecture.md#미정-사항))
+- 🚨 실행기 코드 · 배포 스크립트는 아직 없습니다. 지금은 빈 서버(Docker · CodeDeploy 에이전트 · `/etc/nansogong/infra.env`)와 배포 그룹만 있습니다
+- 메타데이터(IMDS) hop limit 1 은 **실행기 EC2 에만** 겁니다. 호스트만 IAM 역할을 쓸 수 있고, 컨테이너(브라우저) 안에서는 못 씁니다. 브라우저가 뚫려도 IAM 키가 새지 않습니다
+  - 그래서 쿠키 열쇠는 시작 스크립트가 **호스트에서** 읽어 `/etc/nansogong/executor/` 아래 파일(600)로 두고 컨테이너에 읽기 전용으로 연결합니다. 환경변수로 넘기지 않습니다 (`docker inspect` 로 보임)
+  - 컨테이너를 `--network host` 로 띄우지 않습니다 (hop limit 이 소용없어집니다)
+- 접속: 스택 출력 `ExecutorInstanceId` 로 [Session Manager](#prod-서버-접속-내-pc-의-aws-cli--ssm)
+
+### 실행기 쿠키 열쇠 만들기
+
+쇼핑몰 쿠키를 암호화하는 열쇠입니다. 사람이 한 번 만들고, 실행기 역할만 읽습니다.
+
+1. 콘솔 CloudShell 에서 무작위 값 만들기: `openssl rand -base64 32` (화면에만 보이고 어디에도 저장하지 않는다)
+2. Systems Manager > 파라미터 스토어 > **파라미터 생성**
+   - 이름: `/nansogong/dev/executor/cookie-key` 또는 `/nansogong/prod/executor/cookie-key`
+   - 유형: **SecureString**
+   - KMS 키: dev 는 기본값(`alias/aws/ssm`), prod 는 **`alias/nansogong-prod-data`** (prod 스택을 만든 뒤에 고를 수 있다)
+   - 값: 1번 값
+3. 바꿀 때는 같은 파라미터의 값을 고친 뒤 실행기를 다시 배포한다 (시작 스크립트가 읽을 때만 반영). 🚨 바꾸면 이전 열쇠로 암호화한 쿠키는 풀 수 없다 → 쇼핑몰에 다시 로그인해야 한다
 
 ## 로그 검색 (OpenSearch Dashboards)
 
@@ -332,6 +368,7 @@ prod 서버는 private 서브넷에 있고 SSH(22)를 열지 않는다. 내 PC �
    - RDS 최종 스냅숏(`DeletionPolicy: Snapshot`): RDS > 스냅숏 (남기면 월 소액)
    - KMS 키(Retain, 별칭은 스택과 함께 지워짐): 그 키를 쓰는 스냅숏을 모두 지운 뒤 KMS > 고객 관리형 키 > **키 삭제 예약** (7~30일 대기). 스냅숏을 남겨 다시 복원할 거면 키도 남긴다
    - Secrets Manager 비밀(`nansogong/dev`, `nansogong/prod`): 작업 > 보안 암호 삭제 (7~30일 대기 후 삭제)
+   - SSM 파라미터 `/nansogong/<env>/executor/cookie-key`: Systems Manager > 파라미터 스토어에서 삭제 (prod 것은 KMS 키보다 먼저)
    - ACM 인증서 2개 (서울 · 버지니아 각각), S3 의 `cf-templates-...` 버킷 (비우기 후 삭제)
 6. 며칠 뒤 결제 콘솔(Billing > Bills)에서 남은 과금 항목이 없는지 확인
 
@@ -358,4 +395,4 @@ prod 서버는 private 서브넷에 있고 SSH(22)를 열지 않는다. 내 PC �
   - ai 스키마 표 변경은 롤백해도 되돌아가지 않는다
 - AI 작업 저장소 준비(계정 · 스키마 · 표) 실패는 CodeDeploy 배포 상세의 ApplicationStart 로그와 CloudWatch `/nansogong/prod/api` 의 `<호스트>-ai-setup` 스트림에서 본다
 - 🚨 AI 를 넣기 전 버전으로 롤백되면 그 버전의 스크립트는 AI 컨테이너를 모르므로 `nansogong-ai-api` · `nansogong-ai-worker` 가 남는다. 앱 서버에 접속해서 `docker rm -f nansogong-ai-api nansogong-ai-worker` 로 지운다
-- t4g.small(2GB) 한 대에 서버(JVM) · AI API(256MB 제한) · AI 워커(384MB 제한)가 함께 뜬다. 메모리가 모자라면(컨테이너가 OOM 으로 재시작) `InstanceType` 을 t4g.medium 으로 올리고 인스턴스 새로 고침
+- t4g.medium(4GB) 한 대에 서버(JVM) · AI API(256MB 제한) · AI 워커(384MB 제한)가 함께 뜬다. `InstanceType` 을 바꾸면 스택 업데이트 뒤 인스턴스 새로 고침으로 교체한다
