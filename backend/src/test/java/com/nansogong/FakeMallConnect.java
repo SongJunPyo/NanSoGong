@@ -22,6 +22,8 @@ final class FakeMallConnect {
     private final AtomicReference<Integer> status = new AtomicReference<>(200);
     private final AtomicReference<String> body = new AtomicReference<>("{}");
     final AtomicReference<String> lastBody = new AtomicReference<>();
+    /** 정하면 받은 code 로 응답을 만든다 (동시 연결 테스트: code 마다 다른 계정 · 토큰) */
+    private final AtomicReference<java.util.function.Function<String, String>> byCode = new AtomicReference<>();
 
     FakeMallConnect() {
         try {
@@ -35,8 +37,12 @@ final class FakeMallConnect {
                 exchange.close();
                 return;
             }
-            lastBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-            byte[] bytes = body.get().getBytes(StandardCharsets.UTF_8);
+            String received = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            lastBody.set(received);
+            var function = byCode.get();
+            java.util.regex.Matcher code = java.util.regex.Pattern.compile("\"code\":\"([^\"]*)\"").matcher(received);
+            String reply = function != null && code.find() ? function.apply(code.group(1)) : body.get();
+            byte[] bytes = reply.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(status.get(), bytes.length);
             exchange.getResponseBody().write(bytes);
@@ -48,6 +54,12 @@ final class FakeMallConnect {
     void reply(int status, String body) {
         this.status.set(status);
         this.body.set(body);
+        this.byCode.set(null);
+    }
+
+    void replyByCode(java.util.function.Function<String, String> bodyOfCode) {
+        this.status.set(200);
+        this.byCode.set(bodyOfCode);
     }
 
     void register(DynamicPropertyRegistry registry) {

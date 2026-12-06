@@ -249,7 +249,7 @@ class IntegrationMallConnectFlowTest {
     @Test
     void markExpiredDeletesTokenAndExpires() throws Exception {
         connect(storeId, memberId);
-        mallConnectService.markExpired(storeId, "saebyeok");
+        mallConnectService.markExpired(storeId, "saebyeok", Instant.now());
         assertThat(redis.hasKey(redisKey(storeId))).isFalse();
         assertThatThrownBy(() -> mallConnectService.sessionTokenFor(storeId, "saebyeok"))
                 .isInstanceOfSatisfying(MallAuthRequiredException.class, e -> assertThat(e.expired()).isTrue());

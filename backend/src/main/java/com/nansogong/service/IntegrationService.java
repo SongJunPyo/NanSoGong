@@ -21,8 +21,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -226,7 +224,7 @@ public class IntegrationService {
     }
 
     /**
-     * 토스 POS · 쇼핑몰 연결 해제 (#351 · #465, UF-03 8단계). 내 매장의 토스 연동 · 쇼핑몰 연결만. 쇼핑몰은 커밋 뒤 Redis 연결 토큰도 지운다. 상태를 DISCONNECTED 로 바꾸고 해제 시각을 남긴다.
+     * 토스 POS · 쇼핑몰 연결 해제 (#351 · #465, UF-03 8단계). 내 매장의 토스 연동 · 쇼핑몰 연결만. 쇼핑몰은 같은 행 잠금 안에서 Redis 연결 토큰도 지운다. 상태를 DISCONNECTED 로 바꾸고 해제 시각을 남긴다.
      * 행 · 지난 판매 · POS 메뉴 연결은 지우지 않는다. 해제하면 정기 메뉴 불러오기 · 판매 수집 완료일 계산에서 빠진다.
      * 이미 해제했으면 그대로 돌려준다 (같은 요청을 두 번 보내도 결과가 같다).
      */
@@ -241,14 +239,8 @@ public class IntegrationService {
             throw IntegrationConnectException.notTossPlace();
         }
         integration.disconnect();
-        if (mall) {     // 쇼핑몰 연결 (#465): 커밋 뒤 Redis 의 연결 토큰을 지운다 (끊은 뒤에는 실행기에 넘기지 않는다)
-            String authRef = integration.getAuthRef();
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    mallTokenStore.deleteByAuthRef(authRef);
-                }
-            });
+        if (mall) {     // 쇼핑몰 연결 (#465): 행을 잠근 채 Redis 연결 토큰을 지운다 (커밋 뒤에 지우면 그사이 다시 연결한 새 토큰까지 지운다, #496 리뷰 2)
+            mallTokenStore.deleteByAuthRef(integration.getAuthRef());
         }
         return IntegrationConnectionResponse.from(integration);
     }

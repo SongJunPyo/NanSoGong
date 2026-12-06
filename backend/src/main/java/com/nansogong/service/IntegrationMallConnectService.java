@@ -90,23 +90,21 @@ public class IntegrationMallConnectService {
     }
 
     /**
-     * 콜백. state 를 소비하고(한 번만) 쇼핑몰과 토큰을 교환한 뒤 행을 저장하고, 커밋 뒤 Redis 에 암호문을 둔다.
-     * 같은 매장 · 쇼핑몰의 행이 있으면 다시 연결한다 (integration_id 유지). Redis 저장이 실패하면 행을 EXPIRED 로 돌리고 503.
+     * 콜백. state 를 소비하고(한 번만) 쇼핑몰과 토큰을 교환한 뒤 행 저장과 Redis 저장을 **같은 행 잠금 안에서** 한다.
+     * 그래서 커밋된 CONNECTED 행에는 항상 그 행의 계정 토큰이 Redis 에 있다 (#496 리뷰 1 · 2: 동시 다시 연결 · 목록 조회와 어긋나지 않게).
+     * 같은 매장 · 쇼핑몰의 행이 있으면 다시 연결한다 (integration_id 유지). Redis 저장이 실패하면 행은 바뀌지 않고 503.
      */
     public IntegrationMallConnectionResponse completeConnect(Long memberId, Long storeId, String mallKey, String state, String code) {
         storeService.checkOwner(memberId, storeId);
         PartnerMall mall = configuredMall(mallKey);
         consumeState(memberId, storeId, mallKey, state);
         MallTokenGrant grant = mallClient.exchangeCode(mall, code, redirectUri(mallKey));
-        Instant now = Instant.now();
-        if (!grant.expiresAt().isAfter(now)) {
+        if (!grant.expiresAt().isAfter(Instant.now())) {
             throw IntegrationMallException.unavailable();
         }
-        saveConnection(storeId, mallKey, grant);
         try {
-            tokenStore.save(storeId, mallKey, grant.accessToken(), grant.expiresAt(), now);
+            saveConnection(storeId, mallKey, grant);
         } catch (RuntimeException e) {
-            markExpiredRow(storeId, mallKey);
             throw IntegrationMallException.unavailable();
         }
         return connectionOf(storeId, mall);
@@ -114,51 +112,76 @@ public class IntegrationMallConnectService {
 
     /**
      * 실행기가 쓸 연결 토큰 원문 (#465). 연결한 적 없음 · 끊음 → MALL_AUTH_REQUIRED.
-     * 만료 · Redis 값 없음 → 행을 EXPIRED 로 바꾸고 MALL_SESSION_EXPIRED. 매장 권한은 부르는 쪽(명령 토큰)이 정한다
+     * 만료 · Redis 값 없음 → 행 잠금 아래에서 다시 확인한 뒤 EXPIRED 로 바꾸고 MALL_SESSION_EXPIRED. 매장 권한은 부르는 쪽(명령 토큰)이 정한다
      */
     public MallSessionToken sessionTokenFor(Long storeId, String mallKey) {
         Integration integration = findMall(storeId, mallKey)
                 .filter(i -> i.getStatus() != IntegrationStatus.DISCONNECTED)
                 .orElseThrow(MallAuthRequiredException::authRequired);
-        if (integration.getStatus() != IntegrationStatus.CONNECTED || expired(integration)) {
-            markExpired(storeId, mallKey);
+        Optional<String> token = integration.getStatus() == IntegrationStatus.CONNECTED && !expired(integration)
+                ? tokenStore.find(storeId, mallKey) : Optional.empty();
+        if (token.isPresent()) {
+            return new MallSessionToken(token.get(), integration.getTokenExpiresAt());
+        }
+        if (expireIfStale(storeId, mallKey)) {
             throw MallAuthRequiredException.sessionExpired();
         }
-        Optional<String> token = tokenStore.find(storeId, mallKey);
-        if (token.isEmpty()) {
-            markExpiredRow(storeId, mallKey);
-            throw MallAuthRequiredException.sessionExpired();
-        }
-        return new MallSessionToken(token.get(), integration.getTokenExpiresAt());
+        return sessionTokenFor(storeId, mallKey);       // 그사이 다시 연결됨: 새 행 · 새 토큰으로 한 번 더
     }
 
-    /** 실행기가 쇼핑몰 로그인이 풀렸다고 보고함 (#408 결과 반영) · 토큰 만료. Redis 값을 지우고 연결 중이면 EXPIRED */
-    public void markExpired(Long storeId, String mallKey) {
-        tokenStore.delete(storeId, mallKey);
-        markExpiredRow(storeId, mallKey);
+    /**
+     * 실행기가 쇼핑몰 로그인이 풀렸다고 보고함 (#408 결과 반영). Redis 값을 지우고 연결 중이면 EXPIRED.
+     * sessionFetchedBefore = 그 명령이 연결 토큰을 받기 전 시각 (명령 발급 시각). 그 뒤에 다시 연결했으면 새 연결이므로 그대로 둔다
+     */
+    public void markExpired(Long storeId, String mallKey, Instant sessionFetchedBefore) {
+        transactionTemplate.executeWithoutResult(tx -> lockMall(storeId, mallKey).ifPresent(i -> {
+            if (i.getStatus() == IntegrationStatus.CONNECTED && i.getConnectedAt().isAfter(sessionFetchedBefore)) {
+                return;
+            }
+            tokenStore.delete(storeId, mallKey);
+            i.markExpired();
+        }));
     }
 
     // ---- 내부
 
     private IntegrationMallConnectionResponse connectionOf(Long storeId, PartnerMall mall) {
         Optional<Integration> found = findMall(storeId, mall.key());
+        if (found.isPresent() && found.get().getStatus() == IntegrationStatus.CONNECTED
+                && (expired(found.get()) || !tokenStore.exists(storeId, mall.key()))) {
+            expireIfStale(storeId, mall.key());
+            found = findMall(storeId, mall.key());      // 잠금 아래에서 다시 확인한 결과로 보여 준다
+        }
         if (found.isEmpty()) {
             return new IntegrationMallConnectionResponse(mall.key(), mall.name(), null, IntegrationMallStatus.NOT_CONNECTED, null, null, null);
         }
         Integration i = found.get();
         IntegrationMallStatus status = switch (i.getStatus()) {
             case DISCONNECTED -> IntegrationMallStatus.NOT_CONNECTED;
-            case CONNECTED -> {
-                if (expired(i) || !tokenStore.exists(storeId, mall.key())) {
-                    markExpired(storeId, mall.key());
-                    yield IntegrationMallStatus.EXPIRED;
-                }
-                yield IntegrationMallStatus.CONNECTED;
-            }
+            case CONNECTED -> IntegrationMallStatus.CONNECTED;
             case EXPIRED, ERROR -> IntegrationMallStatus.EXPIRED;
         };
         return new IntegrationMallConnectionResponse(mall.key(), mall.name(), i.getId(), status, i.getExternalUserRef(),
                 i.getConnectedAt(), i.getTokenExpiresAt());
+    }
+
+    /**
+     * 잠금 없이 읽은 값으로 "만료 같다" 고 본 뒤, 행을 잠그고 지금 값으로 다시 확인한다.
+     * 정말 연결 중인데 만료 · 토큰 없음일 때만 토큰을 지우고 EXPIRED. 이미 EXPIRED 면 true, 그사이 다시 연결됐으면 false
+     */
+    private boolean expireIfStale(Long storeId, String mallKey) {
+        Boolean expired = transactionTemplate.execute(tx -> lockMall(storeId, mallKey).map(i -> {
+            if (i.getStatus() != IntegrationStatus.CONNECTED) {
+                return true;
+            }
+            if (expired(i) || !tokenStore.exists(storeId, mallKey)) {
+                tokenStore.delete(storeId, mallKey);
+                i.markExpired();
+                return true;
+            }
+            return false;
+        }).orElse(true));
+        return Boolean.TRUE.equals(expired);
     }
 
     private void saveConnection(Long storeId, String mallKey, MallTokenGrant grant) {
@@ -166,23 +189,27 @@ public class IntegrationMallConnectService {
         try {
             upsert(storeId, mallKey, authRef, grant);
         } catch (DataIntegrityViolationException e) {
-            upsert(storeId, mallKey, authRef, grant);      // 같은 매장 · 쇼핑몰을 동시에 처음 연결: 먼저 만든 행을 다시 연결한다
+            upsert(storeId, mallKey, authRef, grant);      // 같은 매장 · 쇼핑몰을 동시에 처음 연결: 먼저 만든 행을 잠그고 다시 연결한다
         }
     }
 
+    /** 행을 잠그거나(없으면 만들어 잠긴 상태로) 그 안에서 Redis 토큰 → 행 순서로 바꾼다. 커밋 전에는 다른 요청이 이 행을 읽어 바꾸지 못한다 */
     private void upsert(Long storeId, String mallKey, String authRef, MallTokenGrant grant) {
-        transactionTemplate.executeWithoutResult(tx -> integrationRepository
-                .findByProviderAndExternalStoreIdForUpdate(IntegrationProvider.SUPPLIER, Integration.mallExternalStoreId(storeId, mallKey))
-                .ifPresentOrElse(
-                        i -> i.reconnectMall(grant.accountRef(), grant.expiresAt()),
-                        () -> integrationRepository.saveAndFlush(
-                                Integration.connectMall(storeId, mallKey, authRef, grant.accountRef(), grant.expiresAt()))));
+        transactionTemplate.executeWithoutResult(tx -> {
+            Optional<Integration> locked = lockMall(storeId, mallKey);
+            if (locked.isPresent()) {
+                tokenStore.save(storeId, mallKey, grant.accessToken(), grant.expiresAt(), Instant.now());
+                locked.get().reconnectMall(grant.accountRef(), grant.expiresAt());
+            } else {
+                integrationRepository.saveAndFlush(Integration.connectMall(storeId, mallKey, authRef, grant.accountRef(), grant.expiresAt()));
+                tokenStore.save(storeId, mallKey, grant.accessToken(), grant.expiresAt(), Instant.now());
+            }
+        });
     }
 
-    private void markExpiredRow(Long storeId, String mallKey) {
-        transactionTemplate.executeWithoutResult(tx -> integrationRepository
-                .findByProviderAndExternalStoreIdForUpdate(IntegrationProvider.SUPPLIER, Integration.mallExternalStoreId(storeId, mallKey))
-                .ifPresent(Integration::markExpired));
+    private Optional<Integration> lockMall(Long storeId, String mallKey) {
+        return integrationRepository.findByProviderAndExternalStoreIdForUpdate(IntegrationProvider.SUPPLIER,
+                Integration.mallExternalStoreId(storeId, mallKey));
     }
 
     private Optional<Integration> findMall(Long storeId, String mallKey) {
