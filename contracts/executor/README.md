@@ -55,6 +55,11 @@ Python(`ai/tests/test_executor_models.py`)이 이 파일들로 모양을 검증�
   - `deliverBy`는 승인할 때 본 도착 예정일을 상한으로 씁니다. Spring이 승인 범위(`approved_scope`)의 품목별 `deliverBy`로 채웁니다.
   - `maxTotalAmount`는 주문 대기에 모인 후보 금액(각자 단독 배송비 포함)의 합이고, 1 이상입니다. 함께 사면 배송비가 줄어들기만 하므로 정상 주문서를 막지 않습니다. 주문서의 최종 금액이 이 값을 넘거나 품목이 다르면 `FAILED` · `SCOPE_MISMATCH`로 돌려줍니다.
   - 실행기는 `items`에 있는 상품 · 옵션 · 수량만 주문서에 담습니다. 승인되지 않은 상품이 주문서에 있으면 범위가 다른 것으로 봅니다 ([도메인 규칙 발주 · 구매](../../docs/rules/domain.md#발주--구매)).
+  - 대조는 실행기 고정 코드(`ai/executor/scope_check.py`)가 하고, 모르는 것은 통과시키지 않습니다. 다음도 `FAILED` · `SCOPE_MISMATCH`입니다.
+    - 담긴 품목의 수량이 다르다 (많아도 적어도). 같은 상품 · 옵션 줄이 두 번 있다.
+    - 담긴 품목의 도착 예정일을 읽지 못했다.
+    - `items`의 품목이 주문서에 없는데 실행기가 품절을 확인하지 못했다 (AI가 빠뜨린 품목을 품절로 보고하지 않는다).
+    - 담긴 품목이 하나도 없다 (모두 품절인 경우 포함).
 - 조회 명령의 `payload`에 주문서 내용을 실을 수 없습니다. `type`마다 `payload` 모양이 정해져 있습니다.
 
 ### 같은 명령 재전송
@@ -94,7 +99,7 @@ Spring이 연결 문제 등으로 같은 `commandId`를 다시 보낼 수 있습
 | `CREATE_CHECKOUT` | + `PRODUCT_NOT_FOUND` · `SCOPE_MISMATCH` · `STEP_LIMIT` |
 
 - **품절은 실패가 아닙니다.** `LOOKUP_PRODUCT`가 `SUCCEEDED`이고 `data.inStock`이 `false`입니다. 그래서 로그인 문제(`NEEDS_AUTH`), 조회 오류(`FAILED` · `LOOKUP_ERROR`)와 구분됩니다.
-- **주문서의 품절 줄**은 `SUCCEEDED` 안에서 `EXCLUDED` 로 표시합니다. 담긴 줄만 주문서에 들어가고, 빠진 품목은 다시 제안합니다. 하나도 담지 못했으면 주문서를 만들지 않고 `FAILED`입니다.
+- **주문서의 품절 줄**은 `SUCCEEDED` 안에서 `EXCLUDED` 로 표시합니다. 담긴 줄만 주문서에 들어가고, 빠진 품목은 다시 제안합니다. 하나도 담지 못했으면 주문서를 보내지 않고 `FAILED` · `SCOPE_MISMATCH`입니다.
 - **결제 확인**: `LIST_ORDERS` 결과에서 `checkoutId`가 같은 주문을 찾습니다. `paymentStatus`가 `PAID`일 때만 결제 완료입니다. 주문번호가 있어도 `PENDING`이면 결제 완료로 보지 않습니다.
 - `paidAmount`는 `paymentStatus`가 `PAID`일 때만 있고(0 이상), 그 밖에는 `null`입니다.
 
