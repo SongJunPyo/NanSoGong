@@ -96,6 +96,13 @@ test('connectConfig uses local defaults outside Vercel', () => {
   assert.equal(cfg.ttlHours, 168);
 });
 
+test('connectConfig uses local defaults only in development (any production server needs real values)', () => {
+  assert.equal(connectConfig({ NODE_ENV: 'production' }), null);
+  assert.equal(connectConfig({ NODE_ENV: 'production', CONNECT_SIGNING_KEY: 's', NANSOGONG_CLIENT_SECRET: 'c' }), null);
+  assert.equal(connectConfig({ NODE_ENV: 'development' }).clientSecret, 'local-mall-connect-secret');
+  assert.equal(connectConfig({ NODE_ENV: 'test' }).clientSecret, 'local-mall-connect-secret');
+});
+
 test('connectConfig on Vercel needs every value', () => {
   assert.equal(connectConfig({ VERCEL: '1' }), null);
   assert.equal(connectConfig({ VERCEL: '1', CONNECT_SIGNING_KEY: 's', NANSOGONG_CLIENT_SECRET: 'c' }), null);

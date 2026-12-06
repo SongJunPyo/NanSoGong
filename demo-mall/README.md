@@ -85,7 +85,7 @@ Playwright가 찾기 쉽도록 버튼 · 입력칸은 화면 문구 그대로 �
 
 - 급하게 손으로 배포해야 하면: `cd demo-mall && npx vercel link --yes --project <프로젝트> && npx vercel deploy --prod`
 - DB를 붙이면 접속 주소는 Vercel 환경변수에만 둔다 (공개 저장소라 코드에 넣지 않는다).
-- **난소공 연결 환경변수** (두 프로젝트 모두). Vercel 에서 앞의 셋 중 하나라도 없으면 `/api/connect/*` 는 503 이다. 로컬(`npm run dev`)은 아래 기본값을 쓴다.
+- **난소공 연결 환경변수** (두 프로젝트 모두). 앞의 셋 중 하나라도 없으면 `/api/connect/*` 는 503 이다. 기본값은 개발 서버(`npm run dev`)에서만 쓴다. Vercel · `npm run start` 처럼 production 으로 도는 곳은 값을 꼭 넣어야 한다.
 
   | 이름 | 뜻 | 로컬 기본값 |
   |---|---|---|

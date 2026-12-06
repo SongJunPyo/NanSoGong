@@ -73,10 +73,11 @@ export function issueAccessToken({ loginId, mall, returnUrl, key, ttlHours, now 
   return { accessToken, expiresAt: new Date(expMs).toISOString() };
 }
 
-// 로컬(Vercel 밖)에서는 빠진 값에 로컬 기본값을 쓴다. Vercel 에서 비밀값이 없으면 null → API 는 503.
+// 개발 서버(npm run dev)에서만 빠진 값에 로컬 기본값을 쓴다. 배포 · next start 처럼 production 으로 도는 곳은
+// Vercel 이 아니어도 기본값을 쓰지 않는다 (공개 저장소의 기본 키로 운영되지 않게, #496 리뷰 4). 값이 없으면 null → API 는 503.
 export function connectConfig(env = process.env) {
-  const onVercel = Boolean(env.VERCEL);
-  const pick = (name, fallback) => env[name] || (onVercel ? null : fallback);
+  const useDefaults = !env.VERCEL && env.NODE_ENV !== 'production';
+  const pick = (name, fallback) => env[name] || (useDefaults ? fallback : null);
   const signingKey = pick('CONNECT_SIGNING_KEY', LOCAL_DEFAULTS.signingKey);
   const clientSecret = pick('NANSOGONG_CLIENT_SECRET', LOCAL_DEFAULTS.clientSecret);
   const redirectUris = pick('NANSOGONG_REDIRECT_URIS', LOCAL_DEFAULTS.redirectUris);
