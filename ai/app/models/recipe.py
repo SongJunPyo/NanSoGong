@@ -40,8 +40,16 @@ class RecipeJobInput(CamelModel):
 class NewMenuJobInput(CamelModel):
     """신메뉴 추천(NEW_MENU_SUGGEST) 작업 입력. 예시: contracts/new-menu/job.input.json (#133)."""
 
-    # 사장님이 적은 추천 방향 (예: 겨울 따뜻한 음료). 없어도 된다. 앞뒤 공백은 지운다 (공백뿐이면 "" → 프롬프트에 "(없음)")
+    # 하고 싶은 말 (예: 달지 않게). 없어도 된다. 앞뒤 공백은 지운다 (공백뿐이면 "" → 프롬프트에 "(없음)")
     focus: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] | None = None
+    # UF-16 A 화면 조건 (#480). Spring 이 시작할 때 방향별 조건을 이미 확인했다. direction 이 없으면 focus 만 받는 이전 방식이다.
+    # 값이 없으면 내보내지 않는다: 저장된 작업 입력이 예전({"focus": ...})과 같아야 같은 작업 재전송이 409(JOB_CONFLICT)가 되지 않는다
+    direction: Literal["STOCK", "TREND"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    menu_group: Literal["DRINK", "FOOD"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    item_ids: list[int] | None = Field(default=None, max_length=3, exclude_if=lambda value: value is None)   # STOCK 에서 고른 재료
+    keyword: Annotated[str, StringConstraints(strip_whitespace=True, max_length=20)] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )                                                                                                       # TREND 에서 고른 키워드
 
 
 # ---------- Spring → Python: 레시피를 만들 때 참고할 매장 정보 ----------

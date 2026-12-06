@@ -18,6 +18,7 @@ from app.models.new_menu import (
     NewMenuDraft,
     SalesMenu,
     SalesSummary,
+    SuggestCategory,
     SuggestItem,
     SuggestMenu,
     TrendRequest,
@@ -49,6 +50,10 @@ def test_job_input_has_same_fields_as_python_model():
 
     assert set(example) == json_names(NewMenuJobInput)
     assert job_input.focus == example["focus"]
+    assert (job_input.direction, job_input.menu_group, job_input.item_ids) == ("STOCK", "DRINK", [12, 15])
+    # 접수는 정리한 입력으로 저장 · 비교한다. 값이 없는 칸은 빠진다 (이전 방식 입력은 예전 모양 그대로)
+    assert job_input.model_dump(mode="json") == {k: v for k, v in example.items() if v is not None}
+    assert NewMenuJobInput.model_validate({"focus": "겨울 음료"}).model_dump(mode="json") == {"focus": "겨울 음료"}
 
 
 def test_context_response_fields_are_all_known_to_python():
@@ -65,8 +70,18 @@ def test_context_response_fields_are_all_known_to_python():
     assert set(example["sales"]) <= json_names(SalesSummary)
     for sales_menu in example["sales"]["popular"] + example["sales"]["poor"]:
         assert set(sales_menu) <= json_names(SalesMenu)
+    for category in example["categories"]:
+        assert set(category) == json_names(SuggestCategory)
     # 판매 중지 메뉴도 읽는다 (같은 이름을 다시 추천하지 않게)
     assert [m.sale_status for m in context.menus] == ["ON_SALE", "INACTIVE"]
+    assert [(c.name, c.group) for c in context.categories] == [("커피", "DRINK"), ("음료", "DRINK"), ("디저트", "FOOD")]
+
+
+def test_context_without_categories_is_readable():
+    # 이 칸을 넣기 전의 Spring 응답 · 체크포인트도 읽는다
+    example = {k: v for k, v in load("context.response.json").items() if k != "categories"}
+
+    assert MenuSuggestContext.model_validate(example).categories == []
 
 
 def test_sales_and_data_gaps_go_back_out_unchanged():
@@ -130,9 +145,28 @@ def test_python_builds_the_same_evidence_as_the_example():
         "draft": NewMenuDraft.model_validate(example["payload"]).model_dump(mode="json"),
         "validation": validation, "context": MenuSuggestContext.model_validate(context).model_dump(mode="json"),
         "trends": evidence["trends"], "base_date": evidence["baseDate"], "focus": evidence["focus"],
+        "direction": evidence["direction"], "menu_group": evidence["menuGroup"], "item_ids": None, "keyword": evidence["keyword"],
     }
 
     added = new_menu_evidence(state)
 
     assert added == {key: evidence[key] for key in added}
     assert set(evidence) == set(validation) | set(added)        # 검증 결과 칸 + 더한 칸 말고 다른 칸은 없다
+    # 고른 키워드는 조회한 검색어의 맨 앞이다 (#481)
+    assert example["payload"]["keywords"][0] == evidence["keyword"]
+
+
+def test_selected_items_evidence_takes_names_from_context():
+    # 남은 재료 방향: 고른 재료 번호를 맥락의 이름과 함께 적는다. 맥락에 없는 번호(시작 뒤 사용 중지 등)는 이름이 null
+    example = load("suggestion.request.json")
+    context = MenuSuggestContext.model_validate(load("context.response.json")).model_dump(mode="json")
+    state = {
+        "draft": NewMenuDraft.model_validate(example["payload"]).model_dump(mode="json"),
+        "validation": RecipeValidation.model_validate(example["evidence"]).model_dump(mode="json"), "context": context,
+        "direction": "STOCK", "menu_group": "DRINK", "item_ids": [2, 99],
+    }
+
+    added = new_menu_evidence(state)
+
+    assert added["selectedItems"] == [{"itemId": 2, "itemName": "우유"}, {"itemId": 99, "itemName": None}]
+    assert (added["direction"], added["menuGroup"], added["keyword"]) == ("STOCK", "DRINK", None)

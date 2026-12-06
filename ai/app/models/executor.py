@@ -96,6 +96,8 @@ class CheckoutLine(CamelModel):
     approval_id: Count
     product_id: str = Field(min_length=1)
     option_id: str = Field(min_length=1)
+    # 옵션의 화면 이름 (예: 홀빈). 화면에는 옵션 번호가 보이지 않아 AI 가 옵션을 고를 때 쓴다 (#461). 대조는 option_id 로 한다
+    option_name: str = Field(min_length=1, max_length=100)
     qty: Count
     # 🚨 가정: 판매자는 이름으로 구분한다 (목업 쇼핑몰에 판매자 ID 가 없다). 앞뒤 공백을 지운 이름이 같아야 한다.
     #    실제 쇼핑몰에서 판매자 ID 를 얻으면 바꾼다

@@ -75,10 +75,13 @@ public class PurchaseOrder {
     @Column(length = 100)
     private String externalOrderRef;
 
-    /** 승인 발주의 승인 (approval). 직접 발주는 null */
+    /** 승인 발주의 승인 (approval). 직접 발주 · 쇼핑몰 주문 대기(승인은 줄마다, #464)는 null */
     private Long approvalId;
 
-    /** 한 발주 업무의 식별자 (전역 UNIQUE). 직접 발주는 MANUAL:{storeId}:{Idempotency-Key}, 승인 발주는 제안의 업무 키 (승인 하나에 발주 하나) */
+    /**
+     * 한 발주 업무의 식별자 (전역 UNIQUE). 직접 발주는 MANUAL:{storeId}:{Idempotency-Key}, 승인 발주는 제안의 업무 키 (승인 하나에 발주 하나),
+     * 쇼핑몰 주문 대기는 purchase:queue:store:{매장}:supplier:{거래처}:{만든 시각 ms}
+     */
     @Column(nullable = false, length = 64)
     private String workflowKey;
 
@@ -131,6 +134,37 @@ public class PurchaseOrder {
     }
 
     /**
+     * 쇼핑몰 주문 대기 (#464 · #457 결정 6): 그 쇼핑몰 거래처의 승인한 품목을 줄로 모으는 보내기 전 발주. READY_TO_SEND · 결제 PENDING · approval_id 없음.
+     * 금액 · 도착 예정일은 줄을 더하거나 뺄 때 {@link #changeAmounts} 로 다시 정한다. 처음에는 0
+     */
+    public static PurchaseOrder queue(Long storeId, Long supplierId, String workflowKey) {
+        PurchaseOrder order = new PurchaseOrder();
+        order.storeId = storeId;
+        order.supplierId = supplierId;
+        order.orderMethod = PurchaseOrderChannel.BROWSER;
+        order.status = PurchaseOrderStatus.READY_TO_SEND;
+        order.subtotal = BigDecimal.ZERO;
+        order.shippingFee = BigDecimal.ZERO;
+        order.totalAmount = BigDecimal.ZERO;
+        order.paymentStatus = PurchasePaymentStatus.PENDING;
+        order.workflowKey = workflowKey;
+        return order;
+    }
+
+    /** 쇼핑몰 주문 대기인지 (보내기 전 · 승인이 줄마다 있는 BROWSER 발주) */
+    public boolean isQueue() {
+        return orderMethod == PurchaseOrderChannel.BROWSER && status == PurchaseOrderStatus.READY_TO_SEND && approvalId == null;
+    }
+
+    /** 주문 대기의 금액 · 도착 예정일을 남은 줄로 다시 정한다 (총액 = 상품 금액 + 배송비) */
+    public void changeAmounts(BigDecimal subtotal, BigDecimal shippingFee, LocalDate expectedArrival) {
+        this.subtotal = subtotal;
+        this.shippingFee = shippingFee;
+        this.totalAmount = subtotal.add(shippingFee);
+        this.expectedArrival = expectedArrival;
+    }
+
+    /**
      * 줄 상태로 발주 상태를 다시 정한다 (입고 확정 · 잔량 닫기 뒤, #244).
      * <ul>
      *   <li>모든 줄이 끝났으면: 전부 다 받았으면 RECEIVED, 하나라도 닫힘 · 거절이면 CLOSED</li>
@@ -145,6 +179,32 @@ public class PurchaseOrder {
         } else if (lineStatuses.stream().anyMatch(s -> s == PurchaseOrderLineStatus.RECEIVED || s == PurchaseOrderLineStatus.PARTIALLY_RECEIVED)) {
             this.status = PurchaseOrderStatus.PARTIALLY_RECEIVED;
         }
+    }
+
+    // ---- 승인 발주 보내기 결과 (#408). 부르는 쪽이 지금 상태(READY_TO_SEND · NEEDS_CHECK)를 확인한 뒤 부른다 ----
+
+    /** 거래처가 접수함 (전부 또는 일부): → ACCEPTED. 주문 시각 · 거래처 주문번호, 거래처가 알려 준 도착 예정일이 있으면 그 날 */
+    public void markAccepted(String externalOrderRef, Instant orderedAt, LocalDate expectedArrival) {
+        this.status = PurchaseOrderStatus.ACCEPTED;
+        this.externalOrderRef = externalOrderRef;
+        this.orderedAt = orderedAt;
+        if (expectedArrival != null) {
+            this.expectedArrival = expectedArrival;
+        }
+    }
+
+    /** 보냈는데 결과를 모름: → NEEDS_CHECK (입고 예정에는 그대로 남는다, #162 정할 것 12) */
+    public void markNeedsCheck() {
+        this.status = PurchaseOrderStatus.NEEDS_CHECK;
+    }
+
+    /** 결과를 모르던 주문을 사장님이 "주문됐어요"로 확인함: → REQUESTED (직접 발주와 같은 "주문함") */
+    public void markRequested(String externalOrderRef, Instant orderedAt) {
+        this.status = PurchaseOrderStatus.REQUESTED;
+        if (externalOrderRef != null) {
+            this.externalOrderRef = externalOrderRef;
+        }
+        this.orderedAt = orderedAt;
     }
 
     /** 발주 취소 (#244). 줄은 부르는 쪽이 모두 닫는다. 허용 조건(직접 발주 · 전송 전, 도착 0)은 부르는 쪽이 확인한다 */

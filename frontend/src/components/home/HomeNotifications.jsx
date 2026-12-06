@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Bell, X } from 'lucide-react'
+import { Bell, ChevronRight, X } from 'lucide-react'
 import { HOME_RESULTS, HOME_SEVERITIES, sortNotificationLog } from '@/utils/home'
 import { formatNotificationTime } from '@/utils/format'
 import { useHomeNotifications } from '@/hooks/useHomeNotifications'
@@ -85,25 +85,24 @@ export default function HomeNotifications({ notifications, unreadCount, onRead, 
               // 실행 결과가 있으면 결과(성공 · 부분 성공 …)로, 없으면 중요도로 표시
               const severity = HOME_RESULTS[notification.result] ?? HOME_SEVERITIES[notification.severity]
               return (
-                <li key={notification.id} className="group/item relative">
-                  <Link
-                    to={notification.to} onClick={() => { onRead(notification.id); setOpen(false) }}
-                    className={`flex gap-2.5 border-b border-line px-4 py-3 last:border-b-0 hover:bg-surface-muted ${notification.read ? 'bg-white' : 'bg-woori-tint/70'}`}
-                  >
-                    <span aria-hidden="true" className={`mt-1.5 size-1.5 shrink-0 rounded-full ${severity.dot}`} />
-                    <div className="min-w-0 flex-1 pr-6">
-                      <p className={`text-label text-ink ${notification.read ? 'font-medium' : 'font-bold'}`}>
-                        <span className={`mr-1.5 text-caption font-bold ${severity.text}`}>{severity.label}</span>
-                        {notification.title}
-                      </p>
-                      <p className="mt-1 text-caption text-ink-sub">{notification.description}</p>
-                      <time dateTime={notification.createdAt} className="mt-1 block text-caption text-ink-mute">{formatNotificationTime(notification.createdAt)}</time>
+                <li key={notification.id} className={`relative border-b border-line last:border-b-0 ${notification.read ? 'bg-white' : 'bg-woori-tint/70'}`}>
+                  <details className="group" onToggle={(event) => { if (event.currentTarget.open) onRead(notification.id) }}>
+                    <summary title={notification.title} className="flex min-h-14 cursor-pointer list-none items-center gap-2 px-4 py-3 pr-11 hover:bg-surface-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-woori-blue [&::-webkit-details-marker]:hidden">
+                      <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${severity.dot}`} />
+                      <span className="sr-only">{severity.label}: </span>
+                      <span className={`min-w-0 flex-1 truncate text-label text-ink ${notification.read ? 'font-medium' : 'font-bold'}`}>{notification.title}</span>
+                      <ChevronRight size={15} aria-hidden="true" className="shrink-0 text-ink-sub transition-transform group-open:rotate-90" />
+                    </summary>
+                    <div className="flex flex-col gap-2 px-4 pb-3 pl-8">
+                      {notification.description && <p className="whitespace-pre-line text-label text-ink">{notification.description}</p>}
+                      <time dateTime={notification.createdAt} className="text-caption text-ink-sub">{formatNotificationTime(notification.createdAt)}</time>
+                      {notification.to && <Link to={notification.to} onClick={() => setOpen(false)} className="inline-flex min-h-11 items-center gap-1 self-start rounded-lg text-caption font-bold text-woori-deep focus-visible:outline-2 focus-visible:outline-woori-blue">관련 화면 보기<ChevronRight size={15} aria-hidden="true" /></Link>}
                     </div>
-                  </Link>
+                  </details>
                   {onRemove && (
                     <button
                       type="button" aria-label={`${notification.title} 알림 지우기`} onClick={() => onRemove(notification.id)}
-                      className="absolute top-2.5 right-2.5 rounded-md p-1 text-ink-mute hover:bg-white hover:text-danger focus-visible:outline-2 focus-visible:outline-woori-blue"
+                      className="absolute top-1.5 right-1 grid size-10 place-items-center rounded-md text-ink-sub hover:bg-white hover:text-danger focus-visible:outline-2 focus-visible:outline-woori-blue"
                     >
                       <X size={16} aria-hidden="true" />
                     </button>

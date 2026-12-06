@@ -35,7 +35,9 @@ export function createMenuApi(request) {
     getTrendKeywords: (storeId, { signal } = {}) => request(`${store(storeId)}/agent/trend-keywords`, { signal }),
 
     // AI 신메뉴 추천 (#133 API, UF-16 2~5단계)
-    startNewMenuSuggestion: (storeId, focus) => request(`${menus(storeId)}/new-menu-suggestions`, json('POST', { focus: focus?.trim() ? focus.trim() : null })),
+    startNewMenuSuggestion: (storeId, { focus, direction, menuGroup, itemIds, keyword } = {}) => request(`${menus(storeId)}/new-menu-suggestions`, json('POST', {
+      focus: focus?.trim() || null, direction, menuGroup, itemIds, keyword,
+    })),
     getNewMenuSuggestions: (storeId, { signal } = {}) => request(`${menus(storeId)}/new-menu-suggestions`, { signal }),
     getNewMenuSuggestion: (storeId, suggestionId, { signal } = {}) => request(`${menus(storeId)}/new-menu-suggestions/${encodeURIComponent(suggestionId)}`, { signal }),
     getSearchTrends: (storeId, body, { signal } = {}) => request(`${menus(storeId)}/search-trends`, { ...json('POST', body), signal }),

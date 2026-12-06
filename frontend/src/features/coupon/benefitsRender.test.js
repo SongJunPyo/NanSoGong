@@ -11,7 +11,7 @@ import { initialCouponDraft, createCouponPreview, couponPreviewKey, couponExpiry
 import { promotionsQueryOptions, promotionPerformanceQueryOptions } from './coupon-read-queries.js'
 import { todayDateKey } from '../../utils/format.js'
 
-let server, Hub, HeaderDate, WeatherAnalysis, Composer, ContentFields, Management, ComparisonChart, SuggestCard, CreatePage, ManagementActions, authInitial, storeInitial, previousAuth, previousStore
+let server, Hub, HeaderDate, Composer, ContentFields, Management, ComparisonChart, SuggestCard, CreatePage, ManagementActions, RecommendationResult, couponApi, authInitial, storeInitial, previousAuth, previousStore
 const scope = { memberId: 996, sessionEpoch: 2, storeId: 995 }
 const menuKey = ['menu', scope.memberId, scope.sessionEpoch, scope.storeId, 'list']
 const suggestionsKey = ['coupon', 'agent', scope.memberId, scope.sessionEpoch, scope.storeId, 'suggestions', 'open']
@@ -20,7 +20,6 @@ before(async () => {
   server = await createServer({ configFile: false, root, plugins: [react()], resolve: { alias: { '@': `${root}/src` } }, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
   ;({ default: Hub } = await server.ssrLoadModule('/src/features/coupon/pages/PromotionHubPage.jsx'))
   ;({ default: HeaderDate } = await server.ssrLoadModule('/src/components/common/HeaderDate.jsx'))
-  ;({ default: WeatherAnalysis } = await server.ssrLoadModule('/src/features/weather/components/WeatherAnalysis.jsx'))
   ;({ CouponComposer: Composer } = await server.ssrLoadModule('/src/features/coupon/pages/CouponCreatePage.jsx'))
   ;({ default: ContentFields } = await server.ssrLoadModule('/src/features/coupon/components/CouponContentFields.jsx'))
   ;({ default: Management } = await server.ssrLoadModule('/src/features/coupon/pages/PromotionPerformancePage.jsx'))
@@ -28,6 +27,8 @@ before(async () => {
   ;({ SuggestCard } = await server.ssrLoadModule('/src/features/coupon/pages/PromotionHubPage.jsx'))
   ;({ default: CreatePage } = await server.ssrLoadModule('/src/features/coupon/pages/CouponCreatePage.jsx'))
   ;({ default: ManagementActions } = await server.ssrLoadModule('/src/features/coupon/components/CouponManagementActions.jsx'))
+  ;({ default: RecommendationResult } = await server.ssrLoadModule('/src/features/coupon/components/CouponRecommendationResult.jsx'))
+  ;({ couponApi } = await server.ssrLoadModule('/src/api/coupon.js'))
   const { useAuthStore } = await server.ssrLoadModule('/src/store/useAuthStore.js')
   const { useStoreSelection } = await server.ssrLoadModule('/src/store/useStoreSelection.js')
   authInitial = useAuthStore.getInitialState(); storeInitial = useStoreSelection.getInitialState()
@@ -55,16 +56,15 @@ test('쿠폰 생성은 AI·직접 등록 카드와 관리 탭을 제공하고 �
   } finally { cache.clear() }
 })
 
-test('헤더 날씨는 실제 예보와 상세 열기 접근성·툴팁을 제공하고 오류·로딩에도 진입을 유지한다', () => {
-  const props = { onWeatherOpen: () => {}, weather: { mock: false, forecast: { sky: 'CLEAR', precipitationType: 'NONE', temperatureC: 11, precipitationProbability: 10 } } }
+test('헤더는 동 이름·실제 예보만 표시하고 오류 시 재조회한다', () => {
+  const props = { locality: '역삼동', onRetry: () => {}, weather: { mock: false, forecast: { sky: 'CLEAR', precipitationType: 'NONE', temperatureC: 11, precipitationProbability: 10 } } }
   const html = renderToStaticMarkup(createElement(HeaderDate, props))
-  assert.match(html, /aria-label="AI 날씨 분석, 날씨 예보 맑음 11° · 강수확률 10%"/)
-  assert.match(html, /aria-haspopup="dialog" aria-expanded="false"/)
-  assert.match(html, />AI 날씨 분석<\/span>/)
+  assert.match(html, /aria-label="역삼동 날씨 예보 맑음 11° · 강수확률 10%"/)
+  assert.doesNotMatch(html, /AI 날씨 분석|aria-haspopup|<button/)
   const failed = renderToStaticMarkup(createElement(HeaderDate, { ...props, weather: null, error: '예보 조회 실패' }))
-  assert.match(failed, /aria-label="AI 날씨 분석, 날씨 확인 필요"/)
+  assert.match(failed, /aria-label="날씨 다시 조회, 예보 조회 실패"/)
   assert.doesNotMatch(failed, /11°/)
-  assert.match(renderToStaticMarkup(createElement(HeaderDate, { ...props, weather: null, pending: true })), /AI 날씨 분석, 날씨 조회 중/)
+  assert.match(renderToStaticMarkup(createElement(HeaderDate, { ...props, weather: null, pending: true })), /날씨 조회 중/)
 })
 
 test('직접 등록은 입력과 실시간 미리보기를 제공하고 실제 발행 mutation을 만들지 않는다', () => {
@@ -103,23 +103,38 @@ test('공통 헤더는 긴 매장명·제목과 시연 날씨·알림·설정을
   } finally { cache.clear() }
 })
 
-test('날씨 수요 타이머 진행은 실제 AI 분석으로 표시하지 않고 시연임을 안내한다', () => {
-  const cache = client()
-  try {
-    const html = render(WeatherAnalysis, cache)
-    assert.match(html, /날씨별 수요·운영 제안은 시연 예시예요/)
-    assert.match(html, /실제 AI 분석 결과가 아니에요/)
-    assert.doesNotMatch(html, /AI가 수요를 분석하고 있어요|분석을 마쳤어요/)
-  } finally { cache.clear() }
+test('AI 쿠폰 추천은 작업 중에도 같은 버튼명과 진행 팝업 진입을 유지한다', () => {
+  const html = renderToStaticMarkup(createElement(SuggestCard, { suggest: { running: true, job: { status: 'RUNNING', currentStep: 'generate_condition' }, start: () => {} } }))
+  assert.match(html, />AI 쿠폰 추천<\/button>/)
+  assert.match(html, /aria-haspopup="dialog" aria-expanded="false"/)
+  assert.doesNotMatch(html, /추천 진행 보기|disabled=""|추천이 도착했어요/)
 })
 
-
-test('AI 쿠폰 추천은 실제 작업 중 Thinking 모션을 표시한다', () => {
-  const html = renderToStaticMarkup(createElement(SuggestCard, { suggest: { running: true, job: { status: 'RUNNING', currentStep: 'generate_condition' }, start: () => {} } }))
-  assert.match(html, /AI가 쿠폰을 추천하고 있어요/)
-  assert.match(html, /role="status"/)
-  assert.match(html, /disabled=""/)
-  assert.doesNotMatch(html, /추천이 도착했어요/)
+test('AI 쿠폰 추천 완료 후 API 결과를 같은 화면에 표시하고 바로 보기 없이 결과 팝업을 다시 연다', async () => {
+  const cache = client()
+  const previousFetch = globalThis.fetch
+  const requests = []
+  const suggestion = { suggestionId: 51, suggestionType: 'COUPON', status: 'PENDING', title: '점심 쿠폰', version: 1, payload: { name: '점심 할인', discountType: 'AMOUNT', discountValue: 1000, menuIds: [1], reason: '점심 시간 주문이 줄었어요.', validFrom: '2026-12-05', validTo: '2026-12-31' } }
+  globalThis.fetch = async (url) => { requests.push(url); return Response.json(suggestion) }
+  try {
+    cache.setQueryData(menuKey, [{ id: 1, name: '아메리카노', menuType: 'MENU', saleStatus: 'ACTIVE' }])
+    const Result = () => createElement(RecommendationResult, { id: 51, onSuggestionChange: () => {}, onClose: () => {} })
+    assert.match(render(Result, cache), /추천을 불러오고 있어요/)
+    const queryKey = ['coupon', 'agent', scope.memberId, scope.sessionEpoch, scope.storeId, 'suggestion', '51']
+    await cache.fetchQuery({ queryKey, queryFn: ({ signal }) => couponApi.getSuggestion(scope.storeId, 51, { signal }), retry: false })
+    const html = render(Result, cache)
+    assert.equal(requests.length, 1)
+    assert.ok(requests[0].endsWith(`/stores/${scope.storeId}/agent/suggestions/51`))
+    for (const text of ['점심 할인', '점심 시간 주문이 줄었어요.', '쿠폰 정보', '검증한 손익', '바꿔서 다시 추천받기', '발행 여부 결정', '조건 수정']) assert.ok(html.includes(text), text)
+    assert.match(html, />닫기<\/button>/)
+    assert.doesNotMatch(html, /바로 보기|쿠폰 목록으로|쿠폰 생성<\/span>/)
+    assert.equal(cache.getMutationCache().getAll().length, 0)
+    const Completed = () => createElement(SuggestCard, { suggest: { running: false, job: { status: 'SUCCEEDED' }, suggestionId: 51, start: () => assert.fail('완료된 작업을 다시 시작하면 안 된다') } })
+    const completed = render(Completed, cache)
+    assert.match(completed, />AI 쿠폰 추천<\/button>/)
+    assert.match(completed, /aria-haspopup="dialog"/)
+    assert.doesNotMatch(completed, /바로 보기|href="\/promotions\/51"/)
+  } finally { globalThis.fetch = previousFetch; cache.clear() }
 })
 
 test('등록 시연 기록을 쿠폰 관리 목록에서 읽고 실제 사용 성과와 분리한다', () => {

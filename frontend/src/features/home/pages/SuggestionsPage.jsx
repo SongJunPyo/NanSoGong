@@ -3,18 +3,13 @@ import { Link } from 'react-router-dom'
 import { ChevronRight } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Skeleton } from '@/components/ui/loading'
-import HomeAiAnalysis from '@/components/home/HomeAiAnalysis'
 import { HomePagination } from '@/components/home/HomeBriefing'
-import { useHomeAnalysis, useHomeBriefing, useHomeScope, useHomeSuggestions } from '@/features/home/queries'
-import { SUGGESTION_TYPE_LABEL, labelOf, statusText, suggestionLink, suggestionTypes } from '@/features/home/homeAnalysisModel'
-
-// 홈 카드와 같은 조건이라 같은 브리핑 캐시를 쓴다 (AI 분석은 브리핑의 aiAnalysis)
-const BRIEFING_PARAMS = { inventoryPage: 0, inventorySize: 5, receivingPage: 0, receivingSize: 5 }
+import { useHomeScope, useHomeSuggestions } from '@/features/home/queries'
+import { SUGGESTION_TYPE_LABEL, labelOf, statusText, suggestionLink } from '@/features/home/homeAnalysisModel'
 
 /**
  * 13 AI 운영 제안 전체보기 (UF-06, #368)
- *   ① 홈 AI 운영 분석 전체 (요약 · 처리할 일 · 제안 충돌 · 부족한 자료, 브리핑 aiAnalysis)
- *   ② 결정 대기 발주 · 쿠폰 · 메뉴 제안 목록 (GET …/agent/suggestions). 각 제안 화면으로 이동만 하고 실행하지 않는다
+ *   결정 대기 발주 · 쿠폰 · 메뉴 제안 목록 (GET …/agent/suggestions). 각 제안 화면으로 이동만 하고 실행하지 않는다
  * 회원 · 세션 · 매장이 바뀌면 처음부터 다시 그린다 (이전 매장 결과를 섞지 않는다)
  */
 export default function SuggestionsPage() {
@@ -23,9 +18,6 @@ export default function SuggestionsPage() {
 }
 
 function SuggestionsContent({ scope }) {
-  const briefing = useHomeBriefing(BRIEFING_PARAMS)
-  // 결과를 조회하고, 결과가 없으면 '분석 시작' 버튼을 보여 준다.
-  const analysis = useHomeAnalysis(briefing)
   const [page, setPage] = useState(0)
   const suggestions = useHomeSuggestions(page)
   const canRead = Boolean(scope.memberId && scope.storeId)
@@ -33,7 +25,6 @@ function SuggestionsContent({ scope }) {
   return <Screen title="AI 운영 제안">
     {!canRead ? <p className="rounded-card border border-line p-5 text-label text-ink-sub">{scope.memberId ? '매장을 먼저 선택해 주세요.' : '로그인 후 확인할 수 있어요.'}</p>
       : <div className="flex flex-col gap-5">
-        <HomeAiAnalysis analysis={analysis} suggestionTypes={suggestionTypes(suggestions.data, briefing.data?.suggestions?.available ? briefing.data.suggestions.data : null)} />
         <section aria-labelledby="pending-suggestions-title" className="flex flex-col gap-3">
           <h2 id="pending-suggestions-title" className="text-label font-bold text-ink">결정을 기다리는 제안{suggestions.data && ` ${suggestions.data.totalElements}건`}</h2>
           <p className="text-caption text-ink-sub">발주 · 쿠폰 · 메뉴 제안은 각 화면에서 내용을 확인한 뒤 승인해요. 이 화면에서 실행하지 않아요.</p>
