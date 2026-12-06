@@ -66,7 +66,6 @@ export function FinanceContent({ today }) {
       </section>
     </div>
     <button type="button" className={`${SUMMARY_ACTION} -mt-3 self-end`} onClick={() => openGuide('account')}>정산 계좌 관리<ChevronRight size={14} aria-hidden="true" /></button>
-    {data?.settlements.overdueCount > 0 && <p role="status" className="rounded-xl bg-warning-bg px-4 py-3 text-caption text-warning">{data.settlements.overdueCount}건, 입금 확인해 주세요</p>}
     {data?.includedAccounts === 0 && <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/20 bg-warning-bg px-4 py-3"><p className="flex min-w-0 flex-1 items-start gap-2 text-caption text-ink"><Info size={17} aria-hidden="true" className="mt-0.5 shrink-0 text-warning" /><span>자금 흐름 캘린더를 확인하려면 계좌를 선택해 주세요.</span></p><button type="button" className={`${ACTION} shrink-0 bg-white`} onClick={() => openGuide('account')}>계좌 선택<ChevronRight size={15} aria-hidden="true" /></button></div>}
 
     <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(220px,1fr)]">
