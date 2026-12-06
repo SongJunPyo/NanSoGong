@@ -7,9 +7,10 @@
 |---|---|
 | `capacitor.config.json` | 앱 ID `today.nansogong.app` · 이름 · 여는 주소(`server.url`). iOS 는 `ios.contentInset: always` 로 화면을 안전 영역 안쪽에 둔다 |
 | `www/offline.html` | 서버에 닿지 못할 때 보이는 화면 (다시 시도 버튼) |
-| `android/app/src/main/java/.../MainActivity.java` | 화면을 상태바 · 내비게이션 바 · 키보드 안쪽에 둔다 (화면은 `env(safe-area-inset-*)` 만 씀) |
-| `android/app/src/main/res/` | Android 아이콘 · 스플래시 (화면 로고와 같은 커피잔 벡터) |
-| `ios/App/App/Assets.xcassets/` | iOS 아이콘(1024px) · 스플래시 PNG (화면 로고와 같은 모양) |
+| `android/app/src/main/java/.../MainActivity.java` | 화면을 상태바 · 내비게이션 바 · 키보드 안쪽에 두고, 시스템 뒤로가기로 웹뷰 이전 화면에 돌아간다 |
+| `assets/icon-master.png` | Android · iOS · PWA 아이콘의 벌 캐릭터 원본 |
+| `android/app/src/main/res/` | Android 벌 캐릭터 아이콘 · 스플래시 |
+| `ios/App/App/Assets.xcassets/` | iOS 벌 캐릭터 아이콘(1024px) · 스플래시 PNG |
 
 ## 준비 (처음 한 번)
 

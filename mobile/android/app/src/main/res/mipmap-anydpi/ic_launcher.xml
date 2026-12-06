@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item><shape android:shape="rectangle"><corners android:radius="20dp"/><solid android:color="#0067AC"/></shape></item>
-    <item android:drawable="@drawable/ic_launcher_logo"/>
+    <item android:drawable="@drawable/ic_launcher_bee"/>
 </layer-list>

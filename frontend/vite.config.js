@@ -11,7 +11,7 @@ export default defineConfig({
     tailwindcss(),            // Tailwind CSS v4: tailwind.config.js 없이 index.css 의 @import "tailwindcss" 한 줄로 동작
     VitePWA({                 // 📱 사장님이 휴대폰 홈 화면에 "앱처럼" 설치할 수 있게
       registerType: 'autoUpdate',
-      includeAssets: ['icon.svg', 'apple-touch-icon.png'],
+      includeAssets: ['apple-touch-icon.png'],
       manifest: {
         name: '난소공 · 사장님 매장 도우미',
         short_name: '난소공',
