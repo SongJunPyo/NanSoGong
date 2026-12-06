@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as couponApi from '@/api/coupon'
-import { couponApi as couponHttp } from '@/api/coupon'
+import { couponApi as couponHttp, getCalendarCoupons } from '@/api/coupon'
 import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { couponReadScopeKey, promotionsQueryOptions, promotionPerformanceQueryOptions, promotionRedemptionsQueryOptions } from './coupon-read-queries'
@@ -198,7 +198,7 @@ export function useCouponCalendar(range) {
   return useQuery({
     ...promotionsQueryOptions(couponApi, scope, range),
     queryKey: [...couponReadScopeKey(scope), 'calendar', range.from, range.to],
-    queryFn: ({ signal }) => couponApi.getCalendarCoupons(scope.storeId, range, { signal }),
+    queryFn: ({ signal }) => getCalendarCoupons(scope.storeId, range, { signal }),
     staleTime: 60_000,
     refetchOnWindowFocus: false,
   })
