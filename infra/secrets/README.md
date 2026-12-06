@@ -31,6 +31,9 @@
 | `ANTHROPIC_API_KEY` | 필수 | 필수 | AI 호출 |
 | `DB_URL` · `DB_USER` · `DB_PASSWORD` | 필수 (팀 공용 온프레미스 DB) | 넣지 않음 (prod 스택이 RDS 를 연결) | 예: `jdbc:postgresql://<DB 주소>:<포트>/nansogong`. 🚨 `localhost` 금지 (EC2 자신을 가리킨다). 비밀번호에 `$` · `#` · 공백 · 따옴표를 쓰지 않는다 (`.env` 로 옮길 때 깨진다). AI 워커를 띄우면 `DB_USER` 로 `ai_app` 계정 · `ai` 스키마를 만들므로 `CREATEROLE` 권한이 필요하다 |
 | `POS_BASE_URL` · `SUPPLIER_BASE_URL` · `MYDATA_BASE_URL` | 넣지 않음 (compose 에 들어 있음) | 필수 (없으면 서버가 뜨지 않는다) | 목업 주소 |
+| `MALL_CONNECT_CLIENT_SECRET` | 쇼핑몰 연결을 쓸 때 필수 (없으면 연결만 503) | 쇼핑몰 연결을 쓸 때 필수 (없으면 연결만 503) | 데모 쇼핑몰과 나눠 가진 비밀값 (#465, `openssl rand -base64 32`). Vercel 두 프로젝트의 `NANSOGONG_CLIENT_SECRET` 과 같은 값 ([demo-mall/README.md 배포](../../demo-mall/README.md#배포-vercel)) |
+| `MALL_CONNECT_REDIRECT_BASE_URL` | 쇼핑몰 연결을 쓸 때 필수 (없으면 연결만 503) | 쇼핑몰 연결을 쓸 때 필수 | 화면 주소 (`CORS_ALLOWED_ORIGINS` 와 같은 Origin, 끝의 `/` 제외). 쇼핑몰 `NANSOGONG_REDIRECT_URIS` 에 `{이 주소}/settings/integrations/malls/{saebyeok,hanbaguni}/callback` 을 넣는다 |
+| `SAEBYEOK_MALL_BASE_URL` · `HANBAGUNI_MALL_BASE_URL` | 넣지 않음 (compose 에 배포 주소가 들어 있음) | 선택 (없으면 localhost 로 연결 화면을 열어 쓸 수 없다) | 데모 쇼핑몰 배포 주소 |
 | `SHOP_BASE_URL` | 넣지 않음 (compose 에 들어 있음) | 선택 (없으면 쇼핑몰 거래처 발주 제안의 상품 확인이 조회 오류로 끝난다) | 목업 쇼핑몰 주소 (`…/shop/v1`) |
 | `SENS_SERVICE_ID` · `SENS_ACCESS_KEY` · `SENS_SECRET_KEY` · `SENS_FROM` | 실제 SMS 사용 시 필수 | 실제 SMS 사용 시 필수 | SENS 서비스 ID·NCP 인증키·등록 발신번호. 앱 컨테이너에도 환경변수 전달 필요 |
 | `AUTH_COOKIE_SECURE` · `AUTH_COOKIE_SAME_SITE` | 현재 HTTP `false` · `Lax` | HTTPS `true` · `Lax` | `None`은 `Secure=true` 필수 |

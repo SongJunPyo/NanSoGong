@@ -109,6 +109,10 @@ services:
       SUPPLIER_BASE_URL: http://mock:8080/supplier/v1
       SHOP_BASE_URL: http://mock:8080/shop/v1
       MYDATA_BASE_URL: http://mock:8080/mydata/v1
+      # 🔗 쇼핑몰 연결 (#465): Spring 이 연결 토큰을 받으러 부르는 데모 쇼핑몰 주소. 쇼핑몰은 내 PC 에서 npm run dev (3100 · 3200)
+      #    컨테이너 안의 localhost 는 컨테이너 자신이라 host.docker.internal 로 부른다. 브라우저용 주소는 application.yml 기본값(localhost)
+      SAEBYEOK_MALL_SERVER_BASE_URL: ${SAEBYEOK_MALL_SERVER_BASE_URL:-http://host.docker.internal:3100}
+      HANBAGUNI_MALL_SERVER_BASE_URL: ${HANBAGUNI_MALL_SERVER_BASE_URL:-http://host.docker.internal:3200}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-no-key}
       # 🤖 Python AI 워커 → Spring 내부 API(/internal/**) 토큰. 비어 있으면 내부 API 는 모두 401 (일반 기능은 영향 없음)
       #    dev EC2 는 nansogong/dev 비밀 → .env 로 들어온 값을 쓴다 (infra/secrets/README.md)
@@ -121,6 +125,8 @@ services:
       AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-}
       # 📈 발주 · 재고가 읽는 수요 예측 버전. 빈 값이면 서버가 뜨지 않아서 기본값을 여기에도 둔다 (infra/secrets/README.md)
       FORECAST_MODEL_VERSION: ${FORECAST_MODEL_VERSION:-demo-seasonal-v1}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"     # 리눅스에서도 host.docker.internal 이 내 PC 를 가리키게 (맥 · 윈도우는 원래 됨)
     depends_on:
       postgres:
         condition: service_healthy

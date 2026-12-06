@@ -59,6 +59,13 @@ services:
       JWT_SECRET: ${JWT_SECRET:?nansogong/dev 비밀에 JWT_SECRET 필요}
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?nansogong/dev 비밀에 CREDENTIAL_ENCRYPTION_KEY 필요}
       AI_MODEL: ${AI_MODEL:-claude-haiku-5-5}
+      # 🔗 쇼핑몰 연결 (#465). 비밀값 · 화면 주소가 비면 서버는 뜨고 연결만 503 (infra/secrets/README.md)
+      MALL_CONNECT_CLIENT_SECRET: ${MALL_CONNECT_CLIENT_SECRET:-}
+      MALL_CONNECT_REDIRECT_BASE_URL: ${MALL_CONNECT_REDIRECT_BASE_URL:-}
+      SAEBYEOK_MALL_BASE_URL: ${SAEBYEOK_MALL_BASE_URL:-https://saebyeok-mall-lilac.vercel.app}
+      HANBAGUNI_MALL_BASE_URL: ${HANBAGUNI_MALL_BASE_URL:-https://hanbaguni-mall.vercel.app}
+      SAEBYEOK_MALL_SERVER_BASE_URL: ""           # 로컬용 host.docker.internal 을 지우고 위 배포 주소로 토큰을 받는다
+      HANBAGUNI_MALL_SERVER_BASE_URL: ""
       JAVA_TOOL_OPTIONS: -Duser.timezone=Asia/Seoul -XX:MaxRAMPercentage=35   # 메모리 4GB 를 Redis · 목업 · 화면 · AI · 모니터링과 나눠 쓴다
     logging:
       driver: awslogs
