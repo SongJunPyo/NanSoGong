@@ -4,15 +4,17 @@ import { Card } from '@/components/common/ui'
 import { InlineError } from '@/components/ui/inline-error'
 import { Spinner } from '@/components/ui/loading'
 import { useSalesAnalysis } from '../queries'
-import { analysisIntro, analysisView, endedPeriod, formatAnalysisAsOf, formatAnalysisFinishedAt, missingLabels } from '../salesAnalysisModel'
+import { ANALYSIS_ACTION_CATEGORIES, analysisIntro, analysisView, endedPeriod, formatAnalysisAsOf, formatAnalysisFinishedAt, missingLabels } from '../salesAnalysisModel'
 import { SalesAnalysisActions } from './SalesAnalysisDetails'
 import SalesAnalysisProgress from './SalesAnalysisProgress'
 import SalesDiagnosisResult from './SalesDiagnosisResult'
 import SalesDiagnosisSheet from './SalesDiagnosisSheet'
+import SalesViewControl from './SalesViewControl'
 import { diagnosisDescription } from '../salesDiagnosisModel'
 import { todayDateKey } from '@/utils/format'
 
 const ACTION_TYPES = ['PURCHASE', 'COUPON', 'MENU']
+const ACTION_CATEGORIES = ANALYSIS_ACTION_CATEGORIES.filter((item) => item.value !== 'REVIEW')
 const ACTION_BUTTON = 'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl bg-woori-deep px-4 text-caption font-bold text-white transition hover:bg-woori-blue focus-visible:outline-2 focus-visible:outline-woori-blue disabled:cursor-not-allowed disabled:opacity-40'
 const TEXT_BUTTON = 'min-h-11 cursor-pointer rounded-lg px-2 text-caption font-bold text-woori-deep hover:bg-woori-tint disabled:opacity-40'
 
@@ -46,12 +48,14 @@ function DiagnosisFlow({ period, compact, comparisonText, comparisonDirection, a
   const diagnosisId = diagnosis.analysis.data?.resultJobId ?? null
   const [open, setOpen] = useState(false)
   const [page, setPage] = useState(0)
+  const [category, setCategory] = useState('ALL')
   const [actionsFor, setActionsFor] = useState(null)
   const actionsCurrent = Boolean(diagnosisId && actionsFor === diagnosisId)
   const actionsEnabled = open && page === 1 && actionsCurrent
   const actions = useSalesAnalysis({ ...period, stage: 'ACTIONS', actionTypes: ACTION_TYPES, diagnosisJobId: actionsFor }, actionsEnabled)
   const actionsView = viewOf(actions)
   const actionsResult = actionsView.kind === 'result' ? actionsView.result : null
+  const visibleActions = actionsResult?.actions.filter((action) => category === 'ALL' || action.type === category || action.type === 'REVIEW') ?? []
   const diagnosisBusy = running(diagnosis, diagnosisView)
   const actionsBusy = running(actions, actionsView)
   const trigger = useRef(null)
@@ -62,6 +66,7 @@ function DiagnosisFlow({ period, compact, comparisonText, comparisonDirection, a
   const startDiagnosis = (event) => {
     trigger.current = event.currentTarget
     setPage(0)
+    setCategory('ALL')
     setOpen(true)
     if (diagnosisView.kind === 'empty' && !diagnosisBusy && !diagnosisView.lost && !awaiting(diagnosis, diagnosisView)) diagnosis.start()
   }
@@ -69,6 +74,7 @@ function DiagnosisFlow({ period, compact, comparisonText, comparisonDirection, a
     if (next === page || next < 0 || next > 1) return
     if (next === 1) {
       if (!diagnosisResult || !diagnosisId) return
+      if (actionsFor !== diagnosisId) setCategory('ALL')
       setActionsFor(diagnosisId)
     }
     setPage(next)
@@ -84,9 +90,9 @@ function DiagnosisFlow({ period, compact, comparisonText, comparisonDirection, a
   return <>
     {compact ? <div className="assistant-guidance-area flex items-center gap-2 rounded-card bg-woori-tint px-3 py-3 sm:gap-3 sm:px-5"><TrendIcon size={20} aria-hidden="true" className={`shrink-0 ${comparisonDirection > 0 ? 'text-danger' : comparisonDirection < 0 ? 'text-woori-blue' : 'text-ink-sub'}`} /><p className="flex min-h-[2lh] min-w-0 flex-1 items-center text-[13px] font-bold leading-relaxed text-ink sm:text-label">{comparisonText}</p>{button}</div> : <Card className="assistant-guidance-area"><h2 className="text-h2 font-bold text-ink">AI 매출 진단</h2>{button}</Card>}
     <SalesDiagnosisSheet open={open} onOpenChange={(next) => { if (!next) close() }} description={diagnosisResult ? diagnosisDescription(diagnosisResult, period) : analysisIntro(analysisMode)} contentKey={page} onSwipe={(direction) => movePage(page + direction)} navigation={(diagnosisResult || page === 1) && <nav aria-label="AI 매출 진단 결과 페이지" className="flex items-center justify-between gap-3 border-b border-line pb-2">
-      <button type="button" aria-label="이전: 매출 변화 원인" disabled={page === 0} onClick={() => movePage(0)} className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-xl text-woori-blue hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-woori-blue disabled:cursor-default disabled:text-ink-mute/30 disabled:hover:bg-transparent"><ChevronLeft size={22} aria-hidden="true" /></button>
+      {page === 0 ? <span aria-hidden="true" className="size-11 shrink-0" /> : <button type="button" aria-label="이전: 매출 변화 원인" onClick={() => movePage(0)} className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-xl text-woori-blue hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-woori-blue"><ChevronLeft size={22} aria-hidden="true" /></button>}
       <p ref={pageTitle} tabIndex={-1} role="status" className="flex items-center gap-2 text-label font-bold text-ink outline-none">{page === 0 ? '매출 변화 원인' : '운영 제안'}<span className="text-caption font-medium text-ink-sub">{page + 1} / 2</span></p>
-      <button type="button" aria-label="다음: 운영 제안" disabled={page === 1 || !diagnosisResult || !diagnosisId} onClick={() => movePage(1)} className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-xl text-woori-blue hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-woori-blue disabled:cursor-default disabled:text-ink-mute/30 disabled:hover:bg-transparent"><ChevronRight size={22} aria-hidden="true" /></button>
+      {page === 1 ? <span aria-hidden="true" className="size-11 shrink-0" /> : <button type="button" aria-label="다음: 운영 제안" disabled={!diagnosisResult || !diagnosisId} onClick={() => movePage(1)} className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-xl text-woori-blue hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-woori-blue disabled:cursor-default disabled:text-ink-mute/30 disabled:hover:bg-transparent"><ChevronRight size={22} aria-hidden="true" /></button>}
     </nav>}>
       <div className="flex flex-col gap-5 pb-5">
         {page === 0 ? <>
@@ -94,10 +100,11 @@ function DiagnosisFlow({ period, compact, comparisonText, comparisonDirection, a
           {diagnosisView.kind === 'empty' && !diagnosisBusy && !diagnosisView.lost && !awaiting(diagnosis, diagnosisView) && <button type="button" className={ACTION_BUTTON} onClick={diagnosis.start}>AI 원인 진단 시작</button>}
           {diagnosisResult && <SalesDiagnosisResult result={diagnosisResult} period={period} enabled={open} stale={diagnosisView.stale} />}
         </> : !actionsCurrent ? <div className="flex flex-col gap-3"><p role="status" className="text-caption text-ink-sub">진단 자료가 바뀌었어요. 원인을 다시 확인해 주세요.</p><button type="button" className={TEXT_BUTTON} onClick={() => movePage(0)}>원인 분석으로 돌아가기</button></div> : <section aria-label="AI 운영 제안" className="flex flex-col gap-3">
+            <SalesViewControl label="운영 제안 카테고리" items={ACTION_CATEGORIES} value={category} onChange={setCategory} />
             <JobFeedback api={actions} view={actionsView} task="ACTIONS" />
             {actionsView.kind === 'empty' && actionsView.failure && !actionsBusy && !actionsView.lost && !awaiting(actions, actionsView) && <button type="button" className={ACTION_BUTTON} onClick={actions.start}>운영 제안 다시 시도</button>}
             {actionsResult && <>
-              <SalesAnalysisActions actions={actionsResult.actions} />
+              <SalesAnalysisActions actions={visibleActions} />
               {actionsView.stale && <p className="text-caption text-warning">제안 뒤 자료가 바뀌었어요. 저장된 운영 제안을 표시하고 있어요.</p>}
               {actionsResult.missing?.length > 0 && <ul className="list-disc pl-4 text-caption text-ink-sub">{missingLabels(actionsResult.missing).map((line) => <li key={line}>{line}</li>)}</ul>}
               <p className="text-[11px] text-ink-sub">{[actionsView.finishedAt && formatAnalysisFinishedAt(actionsView.finishedAt), formatAnalysisAsOf(actionsResult.dataAsOf)].filter(Boolean).join(' · ')}</p>

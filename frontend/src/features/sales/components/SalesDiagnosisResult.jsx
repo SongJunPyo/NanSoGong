@@ -44,7 +44,7 @@ export default function SalesDiagnosisResult({ result, period, enabled, stale })
           const delta = diagnosisNumber(difference?.amount)
           return <div key={key} className="min-w-0 px-2 sm:px-4">
             <h4 className="text-[11px] text-ink-sub sm:text-label">{title}</h4>
-            <strong className="mt-1 block break-words text-[clamp(13px,3.8vw,25px)] leading-tight font-bold tracking-tight text-ink">{diagnosisValue(data?.totals?.[key], key)}</strong>
+            <strong className="num mt-1 block whitespace-nowrap text-[clamp(12px,4vw,16px)] leading-tight font-bold tracking-tight text-ink">{diagnosisValue(data?.totals?.[key], key)}</strong>
             <p className={`mt-1.5 text-[11px] font-semibold sm:text-label ${diagnosisTone(delta)}`}>{key === 'salesAmount' && diagnosisNumber(difference?.rate) != null && delta !== 0 ? `${delta > 0 ? '▲' : '▼'} ${Math.abs(Number(difference.rate)).toFixed(1)}%` : diagnosisDelta(delta, key)}</p>
             <p className="mt-1 break-words text-[10px] leading-relaxed text-ink-sub sm:text-caption">{hasComparison ? `이전 ${diagnosisValue(compared?.totals?.[key], key)}` : '비교 기간 없음'}</p>
           </div>
