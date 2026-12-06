@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Sparkles } from 'lucide-react'
 import { Skeleton } from '@/components/ui/loading'
 import { Sheet } from '@/components/ui/sheet'
 import HomeAiPreview from './HomeAiPreview'
@@ -52,7 +52,7 @@ export default function HomeBriefing({ query, onReceivingPage }) {
 
   return <>
     <section aria-labelledby="home-briefing-title" aria-busy={Object.values(suggestionQueries).some((item) => item.isFetching) || finance.isFetching || shortages.isFetching} className="flex min-w-0 flex-col gap-3 rounded-card border border-line bg-white p-5">
-      <h2 id="home-briefing-title" className="text-h2 font-bold text-ink">AI 운영 제안</h2>
+      <h2 id="home-briefing-title" className="flex items-center gap-2 text-h2 font-bold text-ink"><Sparkles size={22} aria-hidden="true" className="shrink-0 text-woori-blue" />AI 운영 제안</h2>
       <HomeAiPreview queries={suggestionQueries} finance={finance} shortages={shortages} />
     </section>
     {(receiving?.totalElements > 0 || receivingError) && <section aria-label="입고 확인" className="mt-3 flex min-w-0 flex-col gap-3 rounded-card border border-line bg-white p-5">
