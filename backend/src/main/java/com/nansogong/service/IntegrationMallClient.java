@@ -39,7 +39,8 @@ public class IntegrationMallClient {
     private final JsonMapper json;
 
     public IntegrationMallClient(RestClient.Builder builder, AppProperties props, JsonMapper json) {
-        HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+        // HTTP/1.1 고정: JDK 기본(HTTP/2)은 http 주소에 h2c 업그레이드를 보내는데, 데모 쇼핑몰(Next.js)은 그 연결을 끊는다
+        HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(3)).build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(http);
         factory.setReadTimeout(Duration.ofSeconds(5));
         this.rest = builder.clone().requestFactory(factory).build();

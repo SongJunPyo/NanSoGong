@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 쇼핑몰 연결 테스트용 가짜 데모 쇼핑몰 (#465). POST /api/connect/token 만 둔다.
- * 응답은 reply 로 정하고, 마지막으로 받은 본문을 lastBody 에 남긴다.
+ * 응답은 reply 로 정하고, 마지막으로 받은 본문을 lastBody 에 남긴다. HTTP/2 업그레이드 요청은 실제 쇼핑몰처럼 끊는다.
  * register 는 제휴몰 0번(새벽곳간)을 이 서버로 돌린다: base-url 은 브라우저용 가짜 주소, server-base-url 이 이 서버.
  */
 final class FakeMallConnect {
@@ -30,6 +30,11 @@ final class FakeMallConnect {
             throw new UncheckedIOException(e);
         }
         server.createContext("/api/connect/token", exchange -> {
+            // 실제 데모 쇼핑몰(Next.js)처럼 HTTP/2 업그레이드(h2c) 요청은 응답 없이 끊는다
+            if (exchange.getRequestHeaders().containsKey("Upgrade")) {
+                exchange.close();
+                return;
+            }
             lastBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             byte[] bytes = body.get().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
