@@ -1,0 +1,184 @@
+{
+  "mappings": [
+    {
+      "name": "데모 쇼핑몰 - 상품 조회: 새벽곳간 (원두 · 우유 지정 상품) 5100102 새벽곳간 [새벽곳간] 무항생제 우유 1L",
+      "priority": 4,
+      "request": {
+        "method": "GET",
+        "urlPath": "/shop/v1/products/5100102"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"productId\":\"5100102\",\"name\":\"[새벽곳간] 무항생제 우유 1L\",\"sellerName\":\"새벽곳간\",\"options\":[{\"optionId\":\"51001021\",\"optionName\":\"기본\"}],\"packQty\":1000,\"packUnit\":\"ml\",\"price\":2680,\"shippingFee\":3000,\"expectedDeliveryDate\":\"{{now offset='1 days' timezone='Asia/Seoul' format='yyyy-MM-dd'}}\",\"inStock\":true}"
+      }
+    },
+    {
+      "name": "데모 쇼핑몰 - 상품 조회: 새벽곳간 (원두 · 우유 지정 상품) 5100201 새벽곳간 [한빛로스터스] 하우스 블렌드 원두 1kg",
+      "priority": 4,
+      "request": {
+        "method": "GET",
+        "urlPath": "/shop/v1/products/5100201"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"productId\":\"5100201\",\"name\":\"[한빛로스터스] 하우스 블렌드 원두 1kg\",\"sellerName\":\"새벽곳간\",\"options\":[{\"optionId\":\"51002011\",\"optionName\":\"홀빈\"},{\"optionId\":\"51002012\",\"optionName\":\"에스프레소용 분쇄\"},{\"optionId\":\"51002013\",\"optionName\":\"드립용 분쇄\"}],\"packQty\":1000,\"packUnit\":\"g\",\"price\":22000,\"shippingFee\":3000,\"expectedDeliveryDate\":\"{{now offset='2 days' timezone='Asia/Seoul' format='yyyy-MM-dd'}}\",\"inStock\":true}"
+      }
+    },
+    {
+      "name": "데모 쇼핑몰 - 상품 조회: 한바구니 우유 (대안) 6100102 한빛식자재 [새벽곳간] 무항생제 우유 1L 업소용",
+      "priority": 4,
+      "request": {
+        "method": "GET",
+        "urlPath": "/shop/v1/products/6100102"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"productId\":\"6100102\",\"name\":\"[새벽곳간] 무항생제 우유 1L 업소용\",\"sellerName\":\"한빛식자재\",\"options\":[{\"optionId\":\"61001021\",\"optionName\":\"기본\"}],\"packQty\":1000,\"packUnit\":\"ml\",\"price\":2720,\"shippingFee\":0,\"expectedDeliveryDate\":\"{{now offset='2 days' timezone='Asia/Seoul' format='yyyy-MM-dd'}}\",\"inStock\":true}"
+      }
+    },
+    {
+      "name": "데모 쇼핑몰 - 상품 조회: 한바구니 우유 (대안) 6100156 한바구니직영 [푸른초원] 바리스타 우유 1L",
+      "priority": 4,
+      "request": {
+        "method": "GET",
+        "urlPath": "/shop/v1/products/6100156"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"productId\":\"6100156\",\"name\":\"[푸른초원] 바리스타 우유 1L\",\"sellerName\":\"한바구니직영\",\"options\":[{\"optionId\":\"61001561\",\"optionName\":\"기본\"}],\"packQty\":1000,\"packUnit\":\"ml\",\"price\":2930,\"shippingFee\":3000,\"expectedDeliveryDate\":\"{{now offset='1 days' timezone='Asia/Seoul' format='yyyy-MM-dd'}}\",\"inStock\":true}"
+      }
+    },
+    {
+      "name": "데모 쇼핑몰 - 상품 조회: 한바구니 우유 (대안) 6100153 골목마트 [새벽곳간] 무항생제 우유 1L 당일발송",
+      "priority": 4,
+      "request": {
+        "method": "GET",
+        "urlPath": "/shop/v1/products/6100153"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"productId\":\"6100153\",\"name\":\"[새벽곳간] 무항생제 우유 1L 당일발송\",\"sellerName\":\"골목마트\",\"options\":[{\"optionId\":\"61001531\",\"optionName\":\"기본\"}],\"packQty\":1000,\"packUnit\":\"ml\",\"price\":2690,\"shippingFee\":2500,\"expectedDeliveryDate\":\"{{now offset='2 days' timezone='Asia/Seoul' format='yyyy-MM-dd'}}\",\"inStock\":true}"
+      }
+    },
+    {
+      "name": "데모 쇼핑몰 - 상품 조회: 한바구니 원두 (대안) 6100252 한빛식자재 [한빛로스터스] 하우스 블렌드 원두 1kg 업소용",
+      "priority": 4,
+      "request": {
+        "method": "GET",
+        "urlPath": "/shop/v1/products/6100252"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"productId\":\"6100252\",\"name\":\"[한빛로스터스] 하우스 블렌드 원두 1kg 업소용\",\"sellerName\":\"한빛식자재\",\"options\":[{\"optionId\":\"61002521\",\"optionName\":\"홀빈\"},{\"optionId\":\"61002522\",\"optionName\":\"에스프레소용 분쇄\"},{\"optionId\":\"61002523\",\"optionName\":\"드립용 분쇄\"}],\"packQty\":1000,\"packUnit\":\"g\",\"price\":22150,\"shippingFee\":0,\"expectedDeliveryDate\":\"{{now offset='2 days' timezone='Asia/Seoul' format='yyyy-MM-dd'}}\",\"inStock\":true}"
+      }
+    },
+    {
+      "name": "데모 쇼핑몰 - 상품 조회: 한바구니 원두 (대안) 6100201 골목마트 [한빛로스터스] 하우스 블렌드 원두 1kg 당일발송",
+      "priority": 4,
+      "request": {
+        "method": "GET",
+        "urlPath": "/shop/v1/products/6100201"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"productId\":\"6100201\",\"name\":\"[한빛로스터스] 하우스 블렌드 원두 1kg 당일발송\",\"sellerName\":\"골목마트\",\"options\":[{\"optionId\":\"61002011\",\"optionName\":\"홀빈\"},{\"optionId\":\"61002012\",\"optionName\":\"에스프레소용 분쇄\"},{\"optionId\":\"61002013\",\"optionName\":\"드립용 분쇄\"}],\"packQty\":1000,\"packUnit\":\"g\",\"price\":22600,\"shippingFee\":2500,\"expectedDeliveryDate\":\"{{now offset='2 days' timezone='Asia/Seoul' format='yyyy-MM-dd'}}\",\"inStock\":true}"
+      }
+    },
+    {
+      "name": "데모 쇼핑몰 - 상품 조회: 한바구니 원두 (대안) 6100205 한빛식자재 [모카하우스] 브라질 산토스 1kg 업소용",
+      "priority": 4,
+      "request": {
+        "method": "GET",
+        "urlPath": "/shop/v1/products/6100205"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"productId\":\"6100205\",\"name\":\"[모카하우스] 브라질 산토스 1kg 업소용\",\"sellerName\":\"한빛식자재\",\"options\":[{\"optionId\":\"61002051\",\"optionName\":\"기본\"}],\"packQty\":1000,\"packUnit\":\"g\",\"price\":22230,\"shippingFee\":0,\"expectedDeliveryDate\":\"{{now offset='2 days' timezone='Asia/Seoul' format='yyyy-MM-dd'}}\",\"inStock\":true}"
+      }
+    },
+    {
+      "name": "데모 쇼핑몰 - 상품 검색: 검색어에 '우유'가 있으면 한바구니 우유 상품 3개",
+      "priority": 3,
+      "request": {
+        "method": "GET",
+        "urlPath": "/shop/v1/products",
+        "queryParameters": {
+          "keyword": {
+            "contains": "우유"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"keyword\":{{{toJson request.query.keyword}}},\"products\":[{\"productId\":\"6100102\",\"name\":\"[새벽곳간] 무항생제 우유 1L 업소용\",\"sellerName\":\"한빛식자재\",\"price\":2720,\"shippingFee\":0,\"inStock\":true},{\"productId\":\"6100156\",\"name\":\"[푸른초원] 바리스타 우유 1L\",\"sellerName\":\"한바구니직영\",\"price\":2930,\"shippingFee\":3000,\"inStock\":true},{\"productId\":\"6100153\",\"name\":\"[새벽곳간] 무항생제 우유 1L 당일발송\",\"sellerName\":\"골목마트\",\"price\":2690,\"shippingFee\":2500,\"inStock\":true}]}"
+      }
+    },
+    {
+      "name": "데모 쇼핑몰 - 상품 검색: 검색어에 '원두'가 있으면 한바구니 원두 상품 3개",
+      "priority": 3,
+      "request": {
+        "method": "GET",
+        "urlPath": "/shop/v1/products",
+        "queryParameters": {
+          "keyword": {
+            "contains": "원두"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"keyword\":{{{toJson request.query.keyword}}},\"products\":[{\"productId\":\"6100252\",\"name\":\"[한빛로스터스] 하우스 블렌드 원두 1kg 업소용\",\"sellerName\":\"한빛식자재\",\"price\":22150,\"shippingFee\":0,\"inStock\":true},{\"productId\":\"6100201\",\"name\":\"[한빛로스터스] 하우스 블렌드 원두 1kg 당일발송\",\"sellerName\":\"골목마트\",\"price\":22600,\"shippingFee\":2500,\"inStock\":true},{\"productId\":\"6100205\",\"name\":\"[모카하우스] 브라질 산토스 1kg 업소용\",\"sellerName\":\"한빛식자재\",\"price\":22230,\"shippingFee\":0,\"inStock\":true}]}"
+      }
+    },
+    {
+      "name": "데모 쇼핑몰 - 상품 검색: 그 밖의 검색어는 0개",
+      "priority": 4,
+      "request": {
+        "method": "GET",
+        "urlPath": "/shop/v1/products",
+        "queryParameters": {
+          "keyword": {
+            "matches": ".+"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"keyword\":{{{toJson request.query.keyword}}},\"products\":[]}"
+      }
+    }
+  ]
+}
