@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowLeft, Sparkles } from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 import { H2 } from '@/components/common/ui'
 import { useStockSummaries } from '@/features/inventory/queries'
 import { useMenuSearchTrends, useRecipeItems, useTrendKeywords } from '../queries'
@@ -9,7 +9,7 @@ import { MENU_FOCUS_LIMIT, MENU_MIN_REGISTERED_ITEMS, MENU_RECOMMEND_TYPES, RECO
 import MenuTrendKeywords from './MenuTrendKeywords'
 
 /** 방향 선택 → 재료/검색 후보와 요청 확인 → 생성. 첫 다음에서는 AI를 호출하지 않는다. */
-export default function MenuRecommendationFlow({ step, onStep, suggest, onRecommend, actionRef, recommendationOpen }) {
+export default function MenuRecommendationFlow({ step, onStep, suggest, onRecommend }) {
   const [direction, setDirection] = useState(RECOMMEND_DIRECTIONS[0].value)
   const [menuType, setMenuType] = useState('DRINK')
   const [selectedIds, setSelectedIds] = useState([])
@@ -43,7 +43,7 @@ export default function MenuRecommendationFlow({ step, onStep, suggest, onRecomm
   }
   const next = () => {
     if (step === 'DIRECTION') { changeStep('DETAIL'); return }
-    if (suggest.running || step === 'RESULT') { onRecommend(); return }
+    if (suggest.running) return
     if (step === 'DETAIL' && !blocked) onRecommend(request)
   }
 
@@ -51,14 +51,12 @@ export default function MenuRecommendationFlow({ step, onStep, suggest, onRecomm
     <div className="flex items-center justify-between gap-3">
       <div className="flex min-w-0 items-center gap-1">
         {step === 'DETAIL' && <button type="button" aria-label="추천 방향 다시 선택" disabled={suggest.running} onClick={() => changeStep('DIRECTION')} className="-ml-1 grid size-8 shrink-0 place-items-center rounded-lg text-ink-sub hover:bg-surface-muted disabled:opacity-50"><ArrowLeft size={16} aria-hidden="true" /></button>}
-        <H2>{step === 'DIRECTION' ? '추천받기' : step === 'RESULT' ? '추천 결과' : direction === 'STOCK' ? '재료와 요청 선택' : '트렌드와 요청 확인'}</H2>
+        <H2>{step === 'DIRECTION' ? '추천받기' : direction === 'STOCK' ? '재료와 요청 선택' : '트렌드와 요청 확인'}</H2>
       </div>
       <div className="flex shrink-0 flex-wrap justify-end gap-2">
-        {step === 'RESULT' && <button type="button" onClick={() => { suggest.reset(); changeStep('DIRECTION') }} className="min-h-8 text-[11px] font-bold text-ink-sub">다시 선택</button>}
-        <button ref={actionRef} type="button" disabled={step === 'DETAIL' && blocked && !suggest.running} onClick={next}
-          aria-haspopup={step === 'DIRECTION' ? undefined : 'dialog'} aria-expanded={step === 'DIRECTION' ? undefined : recommendationOpen}
+        <button type="button" disabled={step === 'DETAIL' && blocked && !suggest.running} onClick={next}
           className={step === 'DIRECTION' ? 'inline-flex h-8 shrink-0 items-center justify-center rounded-lg bg-woori-deep px-3 text-[12px] font-bold text-white transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-woori-blue disabled:opacity-50' : 'inline-flex min-h-8 max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-white px-2 text-[11px] font-bold whitespace-nowrap text-woori-deep shadow-sm transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 sm:px-2.5 sm:text-caption'}>
-          {step !== 'DIRECTION' && <Sparkles size={13} aria-hidden="true" />}{step === 'DIRECTION' ? '다음' : step === 'RESULT' ? '추천 결과 보기' : 'AI 메뉴 추천'}
+          다음
         </button>
       </div>
     </div>

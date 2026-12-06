@@ -283,3 +283,39 @@ export function useImproveSuggestion(menuId, suggestionId) {
     staleTime: 0,
   })
 }
+
+/** 팝업에서 받은 추천을 우선 사용한다. 없는 메뉴만 시작하고 실패한 메뉴도 따로 남긴다. */
+export function useMenuImproveReview() {
+  const scope = useMenuScope()
+  const client = useQueryClient()
+  const prepare = useMutation({
+    mutationFn: async (menuIds) => Promise.all(menuIds.map(async (menuId) => {
+      try {
+        const list = await client.fetchQuery({ queryKey: [...scope.root, 'improve-suggestions', menuId], queryFn: ({ signal }) => menuApi.getImproveSuggestions(scope.storeId, menuId, { signal }), staleTime: 0 })
+        if (list.length) return { menuId, suggestionId: list[0].suggestionId }
+        const job = await menuApi.startImproveSuggestion(scope.storeId, menuId)
+        return { menuId, jobId: job.jobId }
+      } catch (error) { return { menuId, error } }
+    })),
+  })
+  const entries = prepare.data ?? []
+  const jobs = useQueries({ queries: entries.map((entry) => ({
+    queryKey: [...scope.root, 'improve-job', entry.jobId],
+    queryFn: async ({ signal }) => {
+      const job = await menuApi.getAgentJob(scope.storeId, entry.jobId, { signal })
+      if (job.status === 'SUCCEEDED') client.invalidateQueries({ queryKey: [...scope.root, 'improve-suggestions', entry.menuId] })
+      return job
+    },
+    enabled: scope.ready && Boolean(entry.jobId),
+    refetchOnWindowFocus: false,
+    refetchInterval: (query) => query.state.status === 'error' || FINISHED.includes(query.state.data?.status) ? false : 2000,
+    retry: false,
+  })) })
+  const results = entries.map((entry, index) => ({ ...entry,
+    suggestionId: entry.suggestionId ?? (jobs[index]?.data?.status === 'SUCCEEDED' ? jobs[index].data.suggestionId : null),
+    status: jobs[index]?.data?.status,
+    error: entry.error ?? jobs[index]?.error,
+  }))
+  const running = prepare.isPending || results.some((entry) => entry.jobId && !entry.error && !FINISHED.includes(entry.status ?? 'PENDING'))
+  return { results, running, preparing: prepare.isPending, start: (ids) => { if (!running && ids.length) prepare.mutate(ids) } }
+}

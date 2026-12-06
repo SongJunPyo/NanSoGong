@@ -1,118 +1,78 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { Pill } from '@/components/common/ui'
 import { won } from '@/lib/format'
-import { useImproveSuggestion, useImproveSuggestions } from '@/features/menu/queries'
-import { IMPROVE_EXCLUDED_LABEL, IMPROVE_REASON_LABEL, costGroupLabel, koreaToday, profitChangeLine, raisedLines, rateText, targetRateText, unitLabel } from '@/features/menu/menuModel'
+import { useImproveSuggestion, useImproveSuggestions } from '../queries'
+import { IMPROVE_EXCLUDED_LABEL, improveDirectionSummary, koreaToday, rateText, targetRateText, unitLabel } from '../menuModel'
 
-const Section = ({ title, note, children }) => (
-  <section className="flex flex-col gap-2">
-    <div><h3 className="text-label font-bold text-ink">{title}</h3>{note && <p className="text-caption text-ink-sub">{note}</p>}</div>
-    {children}
-  </section>
-)
-const money = (value) => value == null ? '—' : won(Math.round(Number(value))) + '원'
+const money = (value) => value == null ? '—' : `${won(Math.round(Number(value)))}원`
+const Section = ({ title, children }) => <section className="space-y-2"><h3 className="text-label font-bold text-ink">{title}</h3>{children}</section>
 
-/** 확인된 사실: 지금 레시피 · 단가 · 목표 원가율로 서버가 다시 계산한 값 */
 function Facts({ current, excludedReason }) {
-  if (!current) return <p className="rounded-input bg-warning-bg p-3 text-caption text-warning">지금은 원가를 계산할 수 없어요 ({IMPROVE_EXCLUDED_LABEL[excludedReason] ?? excludedReason}). 메뉴 수정에서 레시피와 재료 단가를 확인해 주세요.</p>
-  return (
-    <div className="flex flex-col gap-2 rounded-input border border-line p-3 text-caption">
-      <dl className="grid grid-cols-3 gap-2">
-        <div><dt className="text-ink-sub">판매가</dt><dd className="num mt-1 font-bold text-ink">{money(current.price)}</dd></div>
-        <div><dt className="text-ink-sub">원가</dt><dd className="num mt-1 font-bold text-ink">{money(current.cost)}</dd></div>
-        <div><dt className="text-ink-sub">1개당 이익</dt><dd className="num mt-1 font-bold text-ink">{money(current.grossProfit)}</dd></div>
-      </dl>
-      <p className="text-ink">원가율 <strong className="num">{rateText(current.costRate)}</strong> · 목표 <strong className="num">{targetRateText(current.targetCostRate)}</strong> <span className="text-ink-sub">({costGroupLabel(current.costGroup)}{current.targetCostRateDefault ? ', 기본값' : ''})</span></p>
-      <p className="text-ink-sub">1개당 이익 {profitChangeLine(current, money)}{current.previousPrice != null && Number(current.previousPrice) !== Number(current.price) ? ` · 28일 전 판매가 ${money(current.previousPrice)}` : ''}</p>
-      {current.reasons.length > 0
-        ? <div className="flex flex-wrap gap-1.5">{current.reasons.map((reason) => <Pill key={reason} tone="amber">{IMPROVE_REASON_LABEL[reason] ?? reason}</Pill>)}</div>
-        : <p className="text-ink-sub">지금은 원가율과 이익이 목표 안에 있어요.</p>}
-    </div>
-  )
+  if (!current) return <p className="rounded-input bg-warning-bg p-3 text-caption text-warning">현재 원가 확인이 필요해요. {IMPROVE_EXCLUDED_LABEL[excludedReason] ?? excludedReason}</p>
+  return <div className="space-y-3 rounded-card bg-surface-muted p-3">
+    <dl className="grid grid-cols-3 gap-2">{[['판매가', current.price], ['재료 원가', current.cost], ['1개당 이익', current.grossProfit]].map(([label, value]) => <div key={label} className="min-w-0"><dt className="text-[11px] text-ink-sub">{label}</dt><dd className="num mt-1 break-words text-[15px] font-bold text-ink">{money(value)}</dd></div>)}</dl>
+    <div className="flex items-center justify-between gap-2 border-t border-line pt-3 text-caption"><span className="text-ink-sub">현재 원가율 <strong className={`num ml-1 ${Number(current.costRate) > Number(current.targetCostRate) ? 'text-danger' : 'text-ink'}`}>{rateText(current.costRate)}</strong></span><span className="text-ink-sub">목표 <strong className="num ml-1 text-woori-deep">{targetRateText(current.targetCostRate)}</strong></span></div>
+  </div>
 }
 
-/** 추천 당시 재료 단가 변화 (evidence.lines, Python 이 맥락 값을 그대로 옮긴 것). 오른 재료만 */
-function RaisedItems({ evidence }) {
-  const lines = raisedLines(evidence?.lines)
-  if (lines.length === 0) return <p className="text-caption text-ink-sub">추천 당시 28일 사이 단가가 오른 재료는 없었어요.</p>
-  return (
-    <ul className="flex flex-col gap-1 text-caption text-ink">
-      {lines.map((line) => <li key={line.itemId ?? line.itemName}>· {line.itemName} 1{unitLabel(line.unit)}당 <span className="num">{Number(line.previousUnitCost)}원 → {Number(line.unitCost)}원</span></li>)}
-    </ul>
-  )
+function MaterialChanges({ evidence }) {
+  const lines = evidence?.lines ?? []
+  const known = lines.filter((line) => line.unitCost != null && line.previousUnitCost != null)
+  const changed = known.filter((line) => Number(line.unitCost) !== Number(line.previousUnitCost))
+  return <div className="rounded-card border border-line p-3 text-caption">
+    <p className="font-semibold text-ink">{!known.length ? '비교할 단가 자료가 없어요.' : changed.length ? `단가가 바뀐 재료 ${changed.length}개` : '확인된 재료의 단가 변동이 없어요.'}</p>
+    {changed.length > 0 && <ul className="mt-2 space-y-2">{changed.map((line) => <li key={line.itemId ?? line.itemName} className="flex flex-wrap justify-between gap-1"><span className="text-ink-sub">{line.itemName} · 1{unitLabel(line.unit)}</span><span className="num font-semibold text-ink">{Number(line.previousUnitCost)}원 → {Number(line.unitCost)}원</span></li>)}</ul>}
+    {known.length < lines.length && <p className="mt-2 text-[11px] text-ink-sub">일부 재료는 이전 단가를 확인할 수 없어요.</p>}
+    <p className="mt-2 text-[10px] text-ink-sub">{evidence?.baseDate ? `${evidence.baseDate} 추천 당시 · ` : '추천 당시 · '}최근 28일 비교</p>
+  </div>
 }
 
-/** 참고 판매가 (서버 계산: 지금 원가 ÷ 목표 원가율, 100원 단위). AI 가 만든 금액이 아니다 */
+function Direction({ text, suggestedName, current }) {
+  const short = improveDirectionSummary(text ?? '')
+  const problem = current?.reasons?.includes('COST_RATE_OVER_TARGET') ? `원가율 ${rateText(current.costRate)}가 목표 ${targetRateText(current.targetCostRate)}보다 높아요.` : current?.reasons?.includes('PROFIT_DROPPED') ? '1개당 이익이 줄어 개선이 필요해요.' : null
+  return <div className="rounded-card bg-surface-muted p-3 text-[13px] leading-relaxed text-ink">
+    {problem && <p className="mb-2 font-semibold">{problem}</p>}
+    <p>{short || '받은 개선 방향이 없어요.'}</p>
+    {text && text !== short && <details className="mt-2"><summary className="cursor-pointer text-caption font-bold text-woori-deep">전체 제안</summary><p className="mt-2 whitespace-pre-line">{text}</p></details>}
+    {suggestedName && <p className="mt-2 text-caption text-ink-sub">새 이름 제안 · <strong className="text-ink">{suggestedName}</strong></p>}
+  </div>
+}
+
+/** 판매가·예상 원가율·이익은 현재 원가로 서버가 계산한 참고 값만 표시한다. */
 function ReferencePrice({ detail }) {
-  if (detail.referencePrice == null) return <p className="text-caption text-ink-sub">원가를 계산할 수 없어 참고 판매가를 만들지 못했어요.</p>
-  return (
-    <div className="flex flex-col gap-2 rounded-input border border-line p-3 text-caption">
-      <dl className="grid grid-cols-3 gap-2">
-        <div><dt className="text-ink-sub">참고 판매가</dt><dd className="num mt-1 font-bold text-woori-deep">{money(detail.referencePrice)}</dd></div>
-        <div><dt className="text-ink-sub">그 가격의 원가율</dt><dd className="num mt-1 font-bold text-ink">{rateText(detail.referenceCostRate)}</dd></div>
-        <div><dt className="text-ink-sub">1개당 이익</dt><dd className="num mt-1 font-bold text-ink">{money(detail.referenceGrossProfit)}</dd></div>
-      </dl>
-      <p className="text-ink-sub">참고 판매가 = 지금 원가 ÷ 목표 원가율 {targetRateText(detail.current?.targetCostRate)}, 100원 단위 반올림. 주변 가격 · 손님 반응은 따로 확인해 주세요.</p>
-    </div>
-  )
+  return <div className="rounded-card bg-woori-tint p-4">
+    <p className="text-[11px] font-semibold text-woori-deep">참고 판매가</p>
+    <p className="num mt-1 text-[26px] font-bold tracking-tight text-woori-deep">{money(detail.referencePrice)}</p>
+    {detail.referencePrice == null ? <p className="mt-2 text-caption text-ink-sub">현재 원가를 확인하면 참고 판매가를 볼 수 있어요.</p> : <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-woori-blue/10 pt-3"><div><dt className="text-[11px] text-ink-sub">예상 원가율</dt><dd className="num mt-1 text-label font-bold text-ink">{rateText(detail.referenceCostRate)}</dd></div><div><dt className="text-[11px] text-ink-sub">예상 이익 / 1개</dt><dd className="num mt-1 text-label font-bold text-ink">{money(detail.referenceGrossProfit)}</dd></div></dl>}
+    <p className="mt-3 text-[10px] text-ink-sub">현재 원가와 목표 원가율 기준 · 메뉴와 판매가는 변경되지 않아요.</p>
+  </div>
 }
 
 function SuggestionBody({ menuId, suggestionId }) {
-  const navigate = useNavigate()
   const detail = useImproveSuggestion(menuId, suggestionId)
-  if (detail.error) return <p role="alert" className="text-label text-danger">{detail.error.message}</p>
-  if (!detail.data) return <p role="status" className="py-6 text-center text-label text-ink-sub">추천을 불러오고 있어요…</p>
+  if (detail.error) return <div role="alert" className="text-caption text-danger">{detail.error.message}<button type="button" onClick={() => detail.refetch()} className="ml-2 min-h-8 font-bold underline">다시 조회</button></div>
+  if (!detail.data) return <p role="status" className="py-6 text-center text-caption text-ink-sub">추천을 불러오고 있어요…</p>
   const data = detail.data
-  return (
-    <div className="flex flex-col gap-5">
-      <Section title="확인된 사실" note="지금 레시피 · 재료 단가 · 목표 원가율로 다시 계산했어요.">
-        <Facts current={data.current} excludedReason={data.excludedReason} />
-      </Section>
-      <Section title="원가가 오른 재료" note={data.evidence?.baseDate ? `추천 당시(${data.evidence.baseDate}) 28일 전과 비교` : '추천 당시 기준'}>
-        <RaisedItems evidence={data.evidence} />
-      </Section>
-      <Section title="AI 제안" note="AI가 쓴 개선 방향이에요. 매장 상황에 맞는지 확인하고 결정해 주세요.">
-        <p className="whitespace-pre-line rounded-input bg-woori-tint p-3 text-label leading-relaxed text-ink">{data.direction}</p>
-        <p className="text-caption text-ink">{data.suggestedName ? <>새 이름 제안: <strong>{data.suggestedName}</strong></> : '이름은 그대로 두는 것을 제안했어요.'}</p>
-      </Section>
-      <Section title="참고 판매가">
-        <ReferencePrice detail={data} />
-      </Section>
-      <div className="flex flex-col gap-2 border-t border-line pt-4">
-        <p className="text-caption text-ink-sub">추천을 확인해도 메뉴 · 레시피 · 판매가는 바뀌지 않아요. 바꾸려면 메뉴 수정에서 직접 고쳐 주세요.</p>
-        {data.menuDeleted
-          ? <p className="text-label text-ink-sub">삭제한 메뉴라 수정할 수 없어요. 메뉴 기록에서 먼저 복구해 주세요.</p>
-          : <button type="button" onClick={() => navigate(`/menu/${menuId}/edit`)} className="min-h-[52px] rounded-button bg-woori-deep text-label font-bold text-white hover:bg-woori-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">메뉴 수정하기</button>}
-      </div>
-    </div>
-  )
+  return <div className="space-y-5">
+    <Section title="현재 원가 현황"><Facts current={data.current} excludedReason={data.excludedReason} /></Section>
+    <Section title="재료 단가 확인"><MaterialChanges evidence={data.evidence} /></Section>
+    <Section title="AI 개선 제안"><Direction current={data.current} text={data.direction} suggestedName={data.suggestedName} /></Section>
+    <Section title="추천 판매가"><ReferencePrice detail={data} /></Section>
+  </div>
 }
 
-/** 링크가 지정한 버전은 목록 캐시와 무관하게 직접 읽는다. 다른 버전으로 대신하지 않는다. */
 export function MenuImproveSuggestionDetail({ menuId, suggestionId }) {
-  return <div className="flex flex-col gap-4 pb-4"><SuggestionBody key={suggestionId} menuId={menuId} suggestionId={suggestionId} /></div>
+  return <div className="pb-4"><SuggestionBody key={suggestionId} menuId={menuId} suggestionId={suggestionId} /></div>
 }
 
-/**
- * 한 메뉴의 개선 추천 (UF-16 3단계, #138): 받은 추천 중 하나를 골라 확인된 사실 · AI 제안 · 참고 판매가를 본다.
- * 승인 · 보류 · 반려가 없다. 수정은 '메뉴 수정하기'로 메뉴 관리(UF-15)에서 한다.
- */
 export default function MenuImproveDetail({ menuId, initialSuggestionId = null }) {
   const list = useImproveSuggestions(menuId)
   const [picked, setPicked] = useState(initialSuggestionId)
   if (list.error) return <p role="alert" className="text-label text-danger">{list.error.message}</p>
   if (!list.data) return <p role="status" className="py-6 text-center text-label text-ink-sub">추천을 불러오고 있어요…</p>
-  if (list.data.length === 0) return null   // 받은 추천이 있는 메뉴만 연다 (그사이 사라졌으면 비워 둔다)
+  if (!list.data.length) return <p className="text-caption text-ink-sub">받은 추천이 없어요.</p>
   const selected = list.data.some((row) => row.suggestionId === picked) ? picked : list.data[0].suggestionId
-  return (
-    <div className="flex flex-col gap-4 pb-4">
-      {list.data.length > 1 && <label className="flex flex-col gap-1.5 text-caption font-medium text-ink-sub">받은 추천 ({list.data.length}개, 최근 것부터)
-        <select value={selected} onChange={(event) => setPicked(Number(event.target.value))} className="h-11 rounded-input border border-line bg-surface-muted px-3 text-label text-ink">
-          {list.data.map((row, index) => <option key={row.suggestionId} value={row.suggestionId}>{koreaToday(new Date(row.createdAt))}{index === 0 ? ' (최근)' : ''}{row.suggestedName ? ' · ' + row.suggestedName : ''}</option>)}
-        </select>
-      </label>}
-      <SuggestionBody key={selected} menuId={menuId} suggestionId={selected} />
-    </div>
-  )
+  return <div className="space-y-4 pb-4">
+    {list.data.length > 1 && <details className="text-caption text-ink-sub"><summary className="min-h-8 cursor-pointer">이전 추천 보기</summary><select aria-label="받은 추천 버전" value={selected} onChange={(event) => setPicked(Number(event.target.value))} className="mt-2 h-10 w-full rounded-input bg-surface-muted px-3 text-ink">{list.data.map((row, index) => <option key={row.suggestionId} value={row.suggestionId}>{koreaToday(new Date(row.createdAt))}{index === 0 ? ' (최근)' : ''}</option>)}</select></details>}
+    <SuggestionBody key={selected} menuId={menuId} suggestionId={selected} />
+  </div>
 }
