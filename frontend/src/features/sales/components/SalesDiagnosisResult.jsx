@@ -71,7 +71,6 @@ export default function SalesDiagnosisResult({ result, period, enabled, stale, f
       <span className="inline-flex rounded-md bg-woori-blue/10 px-2 py-1 text-[11px] font-bold text-woori-deep">핵심 변화</span>
       <h3 className="mt-1 text-[16px] font-bold leading-snug text-ink sm:text-h2">{peak.share != null ? `${label} ${peak.delta > 0 ? '증가' : '감소'}의 ${peak.share}%가 ${peak.label}에 집중됐어요` : `${peak.label} ${label} 변화가 가장 컸어요`}</h3>
       <p className="mt-1 text-[12px] leading-relaxed text-ink-sub sm:text-caption">{peak.label} {diagnosisDelta(peak.delta, metric).replace(/[▲▼] /, '')} · 전체 {diagnosisDelta(compared?.[metric]?.amount, metric).replace(/[▲▼] /, '')}</p>
-      <p className="mt-1 text-[10px] text-ink-sub sm:text-[11px]">시간대별 조회 자료로 계산한 참고값이에요.</p>
     </section>}
 
     <section aria-labelledby="diagnosis-cause-title" className="rounded-2xl border border-line p-3 sm:p-4">
@@ -85,7 +84,6 @@ export default function SalesDiagnosisResult({ result, period, enabled, stale, f
         <p className="mt-3 text-[12px] font-bold text-woori-deep sm:text-caption">이렇게 판단했어요</p>
         <p className="mt-0.5 text-[12px] leading-relaxed text-ink sm:text-label">{primaryCause.basis || '이 요인의 상세 근거는 제공되지 않았어요.'}</p>
       </> : <p className="mt-2 text-[13px] leading-relaxed text-ink-sub">{observed[0]?.observed ?? '원인을 설명할 자료가 아직 부족해요.'}</p>}
-      <p className="mt-2 text-[10px] leading-relaxed text-ink-sub sm:text-[11px]">함께 나타난 변화이며 확정된 원인은 아니에요.</p>
       <details className="group mt-1">
         <summary className="flex min-h-10 cursor-pointer list-none items-center justify-end gap-1 text-[11px] font-bold text-woori-deep marker:hidden focus-visible:outline-2 focus-visible:outline-woori-blue sm:text-caption">분석 근거 자세히<ChevronRight size={15} aria-hidden="true" className="transition-transform group-open:rotate-90" /></summary>
         <div className="mt-1 flex flex-col gap-3 border-t border-line pt-3">
