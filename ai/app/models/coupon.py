@@ -165,7 +165,7 @@ class CouponCondition(CamelModel):
     """쿠폰 조건 후보. 적용 가격 · 마진 같은 계산 칸은 일부러 없다 (Spring 이 계산한다)."""
 
     name: DraftName = Field(description="쿠폰 이름 (100자 이내)")
-    goal: CouponGoal = Field(description="이 쿠폰의 목적. 첫 추천은 운영 설정의 목표를 쓰고, 재생성은 이전 목표를 유지하되 사장님이 명시적으로 요청한 경우에만 바꾼다")
+    goal: CouponGoal = Field(description="이 쿠폰의 목적. 첫 추천은 운영 설정의 목표를 쓰고, 다시 추천은 이전 목표를 쓰고, 사장님이 쿠폰의 목적을 바꿔 달라고 한 경우에만 바꾼다")
     menu_ids: list[Annotated[int, Field(gt=0)]] = Field(
         min_length=1, max_length=50, description="적용 메뉴의 menuId 목록. 메뉴 목록에 있는 번호만 쓰고 같은 번호를 두 번 쓰지 않는다"
     )

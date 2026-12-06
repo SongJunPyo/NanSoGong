@@ -100,10 +100,17 @@ def test_sources_written_outside_the_two_weeks_are_dropped():
     assert [s.url for s in result.keywords[0].sources] == [B]
 
 
-@pytest.mark.parametrize("written", [None, "", "11월 말", "2026-12-01T09:00", "2026-12-32"])
-def test_sources_without_a_confirmed_date_are_dropped(written):
+@pytest.mark.parametrize("written", [None, "", "11월 말", "12월 1일", "2026-12-32", "2026-11"])
+def test_sources_without_a_readable_date_are_dropped(written):
     with pytest.raises(TrendKeywordsError, match="출처가 확인된"):
         find(response(search_block(A), text_block([keyword("딸기", A, written=written)])))
+
+
+@pytest.mark.parametrize("written", ["2026-12-01", "2026-12-01T09:00", "2026.12.01", "2026. 12. 1.", "2026/12/01", "2026년 12월 1일"])
+def test_common_date_forms_are_read_and_saved_as_iso(written):
+    result, _ = find(response(search_block(A), text_block([keyword("딸기", A, written=written)])))
+
+    assert result.keywords[0].sources[0].date == "2026-12-01"        # Spring · 화면은 늘 YYYY-MM-DD 를 받는다
 
 
 def test_sources_are_cut_to_three():

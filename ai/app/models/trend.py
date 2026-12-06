@@ -21,7 +21,7 @@ class TrendSource(CamelModel):
 
     title: str
     url: str
-    date: str | None = None                     # 글 날짜 (LLM 이 적은 값, YYYY-MM-DD). 모르면 null
+    date: str | None = None                     # 글 날짜. LLM 이 적은 값을 코드가 읽어 YYYY-MM-DD 로 고친다 (못 읽으면 출처를 뺀다)
 
 
 class TrendKeyword(CamelModel):

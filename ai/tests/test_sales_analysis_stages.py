@@ -78,7 +78,7 @@ def test_all_stages_keep_no_comparison_and_no_sales_rules(stage):
     figures = ctx.sales.model_copy(update={"compare_period": None, "compare_sales": None, "sales_change": None})
     prompt = build_prompt(ctx.model_copy(update={"sales": figures}))
     assert "비교 기간이 없으면 비교하지 않고 분석 기간만 설명합니다" in prompt
-    assert "분석 기간의 판매 자료를 받은 날(receivedDays)이 0이면 causes를 비웁니다" in prompt
+    assert "receivedDays" in prompt and "causes를 비웁니다" in prompt   # 문장 전체가 아니라 핵심 낱말만 본다 (문구를 다듬어도 깨지지 않게)
 
 
 def empty_sales(stage):
