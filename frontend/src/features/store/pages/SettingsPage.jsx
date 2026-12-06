@@ -54,7 +54,9 @@ export default function SettingsPage() {
         <ListRow title="운영 일정 관리" to="/schedule/new" />
       </Group>
       <Group title="환경설정">
-        <Switch label="AI 기능 도우미" description="마스코트가 필요한 AI 화면을 안내해요. 이 기기에만 저장되며 AI 기능은 그대로 사용할 수 있어요." checked={isAssistantEnabled} onCheckedChange={setAssistantEnabled} />
+        <div className="[&_.text-ink]:text-ink-sub">
+          <Switch label="AI 기능 도우미" checked={isAssistantEnabled} onCheckedChange={setAssistantEnabled} />
+        </div>
       </Group>
       <Group title="보안">
         <ListRow title="민감 정보 잠금" value="켜짐" to="/settings/lock" />
