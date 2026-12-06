@@ -47,28 +47,28 @@ export default function FinanceCashflowCalendar({ today = todayDateKey(), planne
   const navClass = 'grid size-9 shrink-0 cursor-pointer place-items-center rounded-lg text-ink-sub hover:bg-woori-tint hover:text-woori-deep disabled:cursor-not-allowed disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-woori-blue'
   const entryLabel = (entry) => `${entry.kind === 'PLAN' ? '입금 예정' : '입금 기록'} ${formatCashflowAmount(entry.inAmount)}, ${entry.kind === 'PLAN' ? '지출 예정' : '출금 기록'} ${formatCashflowAmount(entry.outAmount)}${entry.kind === 'PLAN' && entry.incomplete ? ', 예상 입금 일부 확인 필요' : ''}`
 
-  return <section aria-labelledby="funds-calendar-title" className="flex min-w-0 flex-col gap-4 rounded-card border border-line bg-white p-3 sm:p-5">
+  return <section aria-labelledby="funds-calendar-title" className="flex min-w-0 flex-col gap-3 rounded-card border border-line bg-white p-3 sm:p-5">
     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2">
         <h2 id="funds-calendar-title" className="text-h2 font-bold text-ink"><button type="button" aria-expanded={isExpanded} aria-controls={contentId} onClick={() => { setIsExpanded((current) => !current); setDetailOpen(false) }} className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg text-left hover:text-woori-deep focus-visible:outline-2 focus-visible:outline-woori-blue">자금 흐름 캘린더<ChevronDown size={15} aria-hidden="true" className={`text-ink-sub transition-transform ${isExpanded ? 'rotate-180' : ''}`} /></button></h2>
         <div className="flex items-center"><button type="button" aria-label="이전 달" className={navClass} disabled={month === '1900-01'} onClick={() => changeMonth(-1)}><ChevronLeft size={17} aria-hidden="true" /></button><span aria-live="polite" className="rounded-full bg-woori-tint px-2 py-1 text-[12px] font-bold whitespace-nowrap text-woori-deep">{Number(month.slice(0, 4))}년 {Number(month.slice(5))}월</span><button type="button" aria-label="다음 달" className={navClass} disabled={month === '2100-12'} onClick={() => changeMonth(1)}><ChevronRight size={17} aria-hidden="true" /></button></div>
       </div>
     </div>
-    <div id={contentId} hidden={!isExpanded} className={`${isExpanded ? 'flex' : 'hidden'} flex-col gap-4`}>
+    <div id={contentId} hidden={!isExpanded} className={`${isExpanded ? 'flex' : 'hidden'} flex-col gap-2`}>
       <p className="-mt-2 text-right text-[10px] text-ink-sub">단위: 만원</p>
       {query.isPending && <Spinner showLabel label="저장된 입출금을 조회 중이에요" />}
       {query.isError && <Card tone="warn"><InlineError>{query.error.message}</InlineError>{data && <P small>이전에 조회한 입출금 기록을 표시하고 있어요.</P>}<button type="button" disabled={query.isFetching} className={ACTION} onClick={() => query.refetch()}>입출금 다시 조회</button></Card>}
       {planPending && <p role="status" className="text-caption text-ink-sub">입금·지출 예정 내역을 불러오고 있어요.</p>}
       {planError && <div role="alert" className="rounded-xl bg-warning-bg p-3 text-caption text-ink-sub">{planError.message}<button type="button" className={ACTION} onClick={onRetryPlan}>예정 내역 다시 조회</button></div>}
       <div>
-        <div className="mb-2 grid grid-cols-7 text-center text-[11px] font-bold sm:text-caption" aria-hidden="true">{['일', '월', '화', '수', '목', '금', '토'].map((day, index) => <span key={day} className={index === 0 ? 'text-danger' : index === 6 ? 'text-woori-deep' : 'text-ink-sub'}>{day}</span>)}</div>
-        <div className="grid grid-cols-7 gap-1 sm:gap-2">
+        <div className="mb-1 grid grid-cols-7 text-center text-[11px] font-bold sm:text-caption" aria-hidden="true">{['일', '월', '화', '수', '목', '금', '토'].map((day, index) => <span key={day} className={index === 0 ? 'text-danger' : index === 6 ? 'text-woori-deep' : 'text-ink-sub'}>{day}</span>)}</div>
+        <div className="grid grid-cols-7 gap-x-1 gap-y-0.5 sm:gap-x-2">
           {cashflowMonthCells(month).map((date, index) => {
-            if (!date) return <div key={`empty-${index}`} aria-hidden="true" className="min-h-[64px]" />
+            if (!date) return <div key={`empty-${index}`} aria-hidden="true" className="min-h-[52px]" />
             const entry = financeCalendarEntry(days.get(date), plans.get(date))
             const label = entry.kind === 'UNKNOWN' ? cashflowDayLabel({ date }, data ?? {}) : entryLabel(entry)
             return <button key={date} type="button" onClick={(event) => showDetail(event, date)} aria-label={`${financeCalendarDateLabel(date, today)} ${label} 상세`} title={label} aria-current={date === today ? 'date' : undefined} aria-pressed={date === selected}
-              className={`flex min-h-[64px] min-w-0 cursor-pointer flex-col rounded-lg border border-transparent p-1 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue  ${date === today || date === selected ? 'bg-woori-tint' : 'bg-white hover:bg-surface-muted'}`}>
+              className={`flex min-h-[52px] min-w-0 cursor-pointer flex-col rounded-lg border border-transparent p-1 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue  ${date === today || date === selected ? 'bg-woori-tint' : 'bg-white hover:bg-surface-muted'}`}>
               <span className="flex w-full flex-wrap items-center justify-between gap-0.5"><span className={`text-[13px] font-bold sm:text-label ${date === today || date === selected ? 'text-woori-deep' : 'text-ink'}`}>{Number(date.slice(-2))}</span>{date === today && <span className="hidden rounded-full bg-woori-blue/10 px-1.5 text-[10px] font-bold text-woori-deep sm:inline">오늘</span>}</span>
               <span className="flex w-full min-w-0 flex-col gap-0.5 pt-1 text-[9px] font-semibold leading-snug tracking-tight min-[360px]:text-[10px] sm:text-caption">
                 {entry.kind === 'UNKNOWN' ? <span className="text-ink-mute">—</span> : <>
