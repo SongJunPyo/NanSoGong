@@ -111,41 +111,9 @@ test('오래된 달력 캐시는 자동 갱신 중·실패 후에도 유지하�
   } finally { unsubscribe();client.clear() }
 })
 
-test('홈 AI 분석 작업 · 제안 목록 · 브리핑 무효화 키는 회원 · 세션 · 매장별로 나뉘고 끝난 작업은 다시 묻지 않는다', async () => {
-  const { homeAnalysisJobQueryOptions, homeSuggestionsQueryOptions, homeBriefingKey } = await import('./homeQueries.js')
+test('전체 제안 조회는 회원 · 세션 · 매장별 캐시를 사용한다', async () => {
+  const { homeSuggestionsQueryOptions } = await import('./homeQueries.js')
   const a = { memberId: 1, sessionEpoch: 2, storeId: 3 }
   const b = { ...a, storeId: 4 }
-  const job = homeAnalysisJobQueryOptions({}, a, 9, ['SUCCEEDED', 'FAILED'])
-  assert.notDeepEqual(job.queryKey, homeAnalysisJobQueryOptions({}, b, 9, []).queryKey)
-  assert.equal(job.refetchInterval({ state: { status: 'success', data: { status: 'RUNNING' } } }), 2000)
-  assert.equal(job.refetchInterval({ state: { status: 'success', data: { status: 'FAILED' } } }), false)
-  assert.equal(job.refetchInterval({ state: { status: 'error' } }), false)
-  assert.equal(homeAnalysisJobQueryOptions({}, a, null, []).enabled, false)
   assert.notDeepEqual(homeSuggestionsQueryOptions({}, a, 0).queryKey, homeSuggestionsQueryOptions({}, b, 0).queryKey)
-  assert.deepEqual(homeBriefingKey(a), ['home', 'briefing', 1, 2, 3])
-})
-
-test('시작 응답으로 브리핑의 AI 칸만 바꾸고 다른 칸 · 빈 응답 · 없는 브리핑은 그대로 둔다', async () => {
-  const { withStartedAnalysis } = await import('./homeQueries.js')
-  const briefing = { inventory: { available: true, data: { content: [1] } }, aiAnalysis: { available: false, data: null, error: { code: 'X', message: 'm' } } }
-  const started = { businessDate: '2026-12-04', result: null, runningJob: { jobId: 9, status: 'PENDING' }, failedJob: null, stale: false, staleReason: null }
-  const next = withStartedAnalysis(briefing, started)
-  assert.deepEqual(next.aiAnalysis, { available: true, data: started, error: null })
-  assert.equal(next.inventory, briefing.inventory)
-  assert.equal(withStartedAnalysis(briefing, null), briefing)
-  assert.equal(withStartedAnalysis(undefined, started), undefined)
-  // 브리핑이 작업 9의 끝(결과 · 실패)을 이미 알면 시작 당시의 '진행 중'으로 덮지 않는다
-  const ended = (data) => ({ ...briefing, aiAnalysis: { available: true, data: { ...started, runningJob: null, ...data }, error: null } })
-  const doneBriefing = ended({ resultJobId: 9 })
-  assert.equal(withStartedAnalysis(doneBriefing, started), doneBriefing)
-  const failedBriefing = ended({ failedJob: { jobId: 10, status: 'FAILED' } })
-  assert.equal(withStartedAnalysis(failedBriefing, started), failedBriefing)
-  // 더 오래된 결과만 있으면(작업 9 이전) 시작 응답으로 바꾼다
-  assert.equal(withStartedAnalysis(ended({ resultJobId: 5 }), started).aiAnalysis.data, started)
-  // 브리핑에 더 새 진행 중 작업(10)이 있으면 늦게 온 작업 9 응답으로 덮지 않는다 (9 가 끝나 failedJob 은 서버가 비운다)
-  const newer = ended({ runningJob: { jobId: 10, status: 'RUNNING' }, failedJob: null, resultJobId: 5 })
-  assert.equal(withStartedAnalysis(newer, started), newer)
-  // 진행 중 작업이 같거나 더 오래됐으면 시작 응답으로 바꾼다
-  assert.equal(withStartedAnalysis(ended({ runningJob: { jobId: 9, status: 'PENDING' }, resultJobId: 5 }), started).aiAnalysis.data, started)
-  assert.equal(withStartedAnalysis(ended({ runningJob: { jobId: 8, status: 'RUNNING' }, resultJobId: 5 }), started).aiAnalysis.data, started)
 })

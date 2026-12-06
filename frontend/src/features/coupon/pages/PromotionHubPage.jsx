@@ -10,11 +10,14 @@ import { ButtonLoading } from '@/components/ui/loading'
 import ManualCouponCard from '@/features/coupon/components/ManualCouponCard'
 import CouponSuggestionCard from '../components/CouponSuggestionCard'
 import CouponRecommendationSheet from '../components/CouponRecommendationSheet'
+import CouponRecommendationResult from '../components/CouponRecommendationResult'
 import { useCouponReadScope, useCouponSuggest, useCouponSuggestions } from '@/features/coupon/queries'
 import { useMenuNames } from '@/features/coupon/useMenuNames'
 import {
   SUGGESTION_STATUS_LABEL, SUGGESTION_STATUS_TONE, benefitText, issuesOf, isPrecheckHold, jobFailureMessage, jobSteps, menuText, periodText,
 } from '@/features/coupon/promotionModel'
+
+const COMPLETE_MESSAGE = 'AI가 작업을 완료했어요\n아래 버튼을 눌러 확인해보세요'
 
 /**
  * 쿠폰 생성 (UF-07) — 하단 쿠폰 탭으로 연다
@@ -70,16 +73,24 @@ function PromotionHub() {
 /** AI 쿠폰 추천 → 서버 작업 단계 → 결과 (새 추천은 목록에 다시 읽혀 들어온다) */
 export function SuggestCard({ suggest }) {
   const [open, setOpen] = useState(false)
+  const [activeSuggestionId, setActiveSuggestionId] = useState(null)
   const actionRef = useRef(null)
   const { job, running, error, suggestionId } = suggest
   const finished = job && !running
   const failed = finished && job.status !== 'SUCCEEDED'
-  const resultReady = finished && !failed && suggestionId
+  const displayedId = activeSuggestionId ?? suggestionId
+  const resultReady = finished && !failed && displayedId
   const waiting = suggest.starting || !job || job.status === 'PENDING'
   const showRecommendation = () => {
     setOpen(true)
-    if (!running) suggest.start()
+    if (!running && !resultReady) {
+      setActiveSuggestionId(null)
+      suggest.start()
+    }
   }
+  const renderSheet = (content) => <CouponRecommendationSheet open={open} onOpenChange={setOpen} completed={Boolean(resultReady)} contentKey={resultReady ? displayedId : 'progress'} onCloseAutoFocus={(event) => { if (actionRef.current) { event.preventDefault(); actionRef.current.focus() } }}>
+    <div className="flex flex-col gap-5 py-2">{content}</div>
+  </CouponRecommendationSheet>
   return (
     <>
     <section className="flex h-full min-w-0 flex-col gap-3 rounded-card border border-woori-blue/30 bg-woori-tint p-3 shadow-sm sm:p-6">
@@ -92,26 +103,24 @@ export function SuggestCard({ suggest }) {
       </div>
       <p className="text-[11px] leading-relaxed text-ink-sub sm:text-caption">매출·원가·운영 설정을 분석해 마진과 예산에 맞는 쿠폰을 추천해요. 결정 전인 기존 추천은 새 버전으로 바뀌어요.</p>
       {resultReady && !open && (
-        <p role="status" className="text-label font-bold text-ink">
-          추천이 도착했어요.
+        <p role="status" className="text-label font-bold whitespace-pre-line text-ink">
+          {COMPLETE_MESSAGE}
         </p>
       )}
-      {resultReady ? <Link ref={actionRef} className="assistant-action mt-auto inline-flex min-h-8 max-w-full items-center gap-1 self-start rounded-lg bg-white px-2 text-[11px] font-bold text-woori-deep shadow-sm transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] sm:px-2.5 sm:text-caption" to={`/promotions/${suggestionId}`}>바로 보기</Link>
-        : <button ref={actionRef} type="button" onClick={showRecommendation} aria-haspopup="dialog" aria-expanded={open} className="assistant-action mt-auto inline-flex min-h-8 max-w-full shrink-0 cursor-pointer items-center gap-1 self-start rounded-lg bg-white px-2 text-[11px] font-bold whitespace-nowrap text-woori-deep shadow-sm transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] sm:px-2.5 sm:text-caption"><Sparkles size={13} aria-hidden="true" />{running ? '추천 진행 보기' : job || error ? '다시 추천받기' : 'AI 쿠폰 추천'}</button>}
+      <button ref={actionRef} type="button" onClick={showRecommendation} aria-haspopup="dialog" aria-expanded={open} className="assistant-action mt-auto inline-flex min-h-8 max-w-full shrink-0 cursor-pointer items-center gap-1 self-start rounded-lg bg-white px-2 text-[11px] font-bold whitespace-nowrap text-woori-deep shadow-sm transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] sm:px-2.5 sm:text-caption"><Sparkles size={13} aria-hidden="true" />{!running && !resultReady && (job || error) ? '다시 추천받기' : 'AI 쿠폰 추천'}</button>
     </section>
-    <CouponRecommendationSheet open={open} onOpenChange={setOpen} onCloseAutoFocus={(event) => { if (actionRef.current) { event.preventDefault(); actionRef.current.focus() } }}>
-      <div className="flex flex-col gap-5 py-2">
+    {/* 결과의 재추천 조회는 닫힌 팝업 밖에서도 유지한다. 새 버전도 같은 팝업에서 표시한다. */}
+    {resultReady ? <CouponRecommendationResult key={displayedId} id={displayedId} onSuggestionChange={setActiveSuggestionId} onClose={() => setOpen(false)} renderContent={renderSheet} />
+      : renderSheet(<>
         {running && <>
           <ButtonLoading loading loadingText={waiting ? 'AI 작업을 기다리는 중…' : '쿠폰을 추천하고 있어요…'} />
           <div className="flex justify-center py-3"><AiThinking state={waiting ? 'working' : 'composing'} size={64} showLabel label="매출·메뉴를 살펴보고 있어요. 잠시 기다려 주세요." className="text-center" /></div>
         </>}
-        {(running || job) && <details className="text-caption text-ink-sub"><summary className="min-h-8 cursor-pointer">추천 진행 상황</summary><AgentSteps steps={jobSteps(job ?? { status: 'PENDING' })} /></details>}
+        {running && <details className="text-caption text-ink-sub"><summary className="min-h-8 cursor-pointer">진행 상황</summary><AgentSteps steps={jobSteps(job ?? { status: 'PENDING' })} /></details>}
         {error && <p role="alert" className="text-label text-danger">{error.message}</p>}
         {failed && <p role="alert" className="text-label text-danger">{jobFailureMessage(job)}</p>}
-        {resultReady ? <><p role="status" className="text-label font-bold text-ink">추천이 도착했어요.</p><Button to={`/promotions/${suggestionId}`}>바로 보기</Button></>
-          : !running && <Button onClick={() => suggest.start()}>다시 추천받기</Button>}
-      </div>
-    </CouponRecommendationSheet>
+        {!running && <Button onClick={() => suggest.start()}>다시 추천받기</Button>}
+      </>)}
     </>
   )
 }

@@ -1,3 +1,11 @@
+/** 주소에 명시된 동만 표시한다. 도로명·좌표에서 행정동을 추측하거나 동·호수를 동 이름으로 쓰지 않는다. */
+export function weatherLocality(address) {
+  if (typeof address !== 'string') return null
+  const matches = [...address.matchAll(/(?:^|[\s(,])([가-힣][가-힣\d·]*동)(?=[\s),]|$)/g)]
+  const names = [...new Set(matches.map((match) => match[1]))]
+  return names.length === 1 ? names[0] : null
+}
+
 /**
  * 공통 날씨 예보 표시: WeatherResponse.forecast → 화면 표시값
  *   하늘(sky): CLEAR 맑음 · PARTLY_CLOUDY 구름 많음 · CLOUDY 흐림
@@ -41,3 +49,22 @@ export function weatherNow(response, { failed = false } = {}) {
 
 /** '기상청 · 지금 비 8° · 강수확률 70%' — 분석 단계 · 근거 문구 */
 export const weatherSummary = (w) => `${w.source} · 지금 ${w.label} ${w.temp}${w.rain !== null ? ` · 강수확률 ${w.rain}%` : ''}`
+
+/** 한국 오늘부터 7일. 실패·시연·이전 날짜의 응답으로 실제 예보를 만들지 않는다. */
+export function weeklyWeatherDays(response, today, { failed = false } = {}) {
+  const valid = !failed && response?.mock === false && response.from === today
+  const forecasts = new Map(valid ? (response.days ?? []).map((day) => [day.date, day]) : [])
+  return Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(`${today}T00:00:00Z`)
+    day.setUTCDate(day.getUTCDate() + index)
+    const date = day.toISOString().slice(0, 10)
+    const entry = forecasts.get(date)
+    const forecast = entry?.status === 'AVAILABLE' ? weatherView(entry.forecast) : null
+    const midterm = entry?.source === 'KMA_MID_TERM'
+    const period = midterm ? `${entry.regionName || '광역 구역'} · 오후 예보` : `${forecast?.at ?? ''} 예보`.trim()
+    const description = forecast
+      ? `기상청 ${period} · ${forecast.label} · ${forecast.temp === '—' ? '기온 미제공' : forecast.temp}${forecast.rain !== null ? ` · 강수확률 ${forecast.rain}%` : ''}`
+      : entry?.message || '날씨 예보 미확보'
+    return { date, weekday: index === 0 ? '오늘' : ['일', '월', '화', '수', '목', '금', '토'][day.getUTCDay()], forecast, midterm, description }
+  })
+}

@@ -66,7 +66,7 @@ def test_keywords_are_returned_in_contract_shape(client):
     response = post(client)
 
     assert response.status_code == 200
-    assert response.json() == load("response.json")            # camelCase · null 날짜까지 계약 예시 그대로
+    assert response.json() == load("response.json")            # camelCase · 날짜까지 계약 예시 그대로
     assert finder.dates == [date(2026, 12, 4)]
 
 

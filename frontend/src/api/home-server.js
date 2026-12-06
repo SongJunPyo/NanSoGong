@@ -15,25 +15,17 @@ export function createHomeApi(request) {
     if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
     return `/stores/${encodeURIComponent(storeId)}/agent`
   }
-  // 홈 AI 운영 분석 (#368, contracts/home-analysis/README.md). 시작 응답은 브리핑 aiAnalysis.data 와 같은 모양이다
-  const analysisApi = {
-    /** 오늘 작업이 없을 때만 서버가 새로 시작한다 (202, 아니면 200). refresh=true 는 진행 중이 아니면 새로 시작(다시 분석) */
-    startHomeAnalysis: (storeId, { refresh = false } = {}) =>
-      request(`${agent(storeId)}/home-analysis${refresh ? '?refresh=true' : ''}`, { method: 'POST' }),
-    getHomeAnalysisJob: (storeId, jobId, { signal } = {}) => {
-      if (!jobId) throw new Error('조회할 분석 작업이 없어요.')
-      return request(`${agent(storeId)}/jobs/${encodeURIComponent(jobId)}`, { signal })
-    },
+  const suggestionsApi = {
     /** 결정 전(PENDING · NEEDS_FIX) 발주 · 쿠폰 · 메뉴 제안 한 쪽. 순서는 서버 고정 */
-    getHomeSuggestions: (storeId, { page = 0, size = 20, signal } = {}) => {
-      const query = new URLSearchParams([['type', 'PURCHASE'], ['type', 'COUPON'], ['type', 'MENU'],
+    getHomeSuggestions: (storeId, { page = 0, size = 20, types = ['PURCHASE', 'COUPON', 'MENU'], signal } = {}) => {
+      const query = new URLSearchParams([...types.map((type) => ['type', type]),
         ['status', 'PENDING'], ['status', 'NEEDS_FIX'], ['page', String(page)], ['size', String(size)]])
       return request(`${agent(storeId)}/suggestions?${query}`, { signal })
     },
   }
   return {
     ...api,
-    ...analysisApi,
+    ...suggestionsApi,
     // 한 달을 읽는 사용자 동작 한 번에 모든 페이지를 모아 공휴일이 뒷페이지에서 빠지지 않게 한다.
     getHomeCalendarMonth: async (storeId, params = {}) => {
       const first = await api.getHomeCalendar(storeId, { ...params, page: 0, size: 100 })
