@@ -36,9 +36,9 @@ test('선택한 두 기간의 매출 API 자료로 새 진단 구성 전체를 �
     client.setQueryData(salesSummaryQueryOptions({}, scope, { from: period.compareFrom, to: period.compareTo, groupBy: 'HOUR' }).queryKey, { trend: previous })
     const result = { period: { from: period.from, to: period.to }, comparePeriod: { from: period.compareFrom, to: period.compareTo }, dataAsOf: '2026-12-02T00:00:00+09:00', causes: [{ kind: 'OBSERVED', observed: '관측된 매출 변화', basis: '저장된 집계 근거' }, { kind: 'POSSIBLE', observed: '점심 주문 증가의 영향일 수 있어요.', basis: '주문 기록을 함께 비교한 결과예요.' }], missing: ['EXPENSE_UNCONFIRMED'] }
     const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Result, { result, period, enabled: true, stale: true })))
-    for (const text of ['매출이 240,000원 늘었어요', '+20.0%', '1,440,000원', '180건', '8,000원', '어느 시간에 달라졌나요?', '매출 증가의 75%가 12~14시에 집중됐어요', '가능한 원인', '주문 기록을 함께 비교한 결과예요.', '분석 근거 자세히', '확인하지 않은 비용', '원인 설명은 저장된 진단 기준']) assert.ok(html.includes(text), text)
+    for (const text of ['매출이 240,000원 늘었어요', '+20.0%', '1,440,000원', '180건', '8,000원', '어느 시간에 달라졌나요?', '매출 증가의 75%가 12~14시에 집중됐어요', '가능한 원인', '이렇게 판단했어요', '주문 기록을 함께 비교한 결과예요.', '원인 설명은 저장된 진단 기준']) assert.ok(html.includes(text), text)
     assert.match(html, /12\.1\(화\)/); assert.match(html, /11\.24\(화\)/)
-    assert.doesNotMatch(html, /예시 데이터|강수량|25건|6mm|주문은 늘고|받은 판매:|POS 연동:|현재 매출 자료 수신 상태|시간대별 조회 자료로 계산한 참고값|함께 나타난 변화이며 확정된 원인/)
+    assert.doesNotMatch(html, /예시 데이터|강수량|25건|6mm|주문은 늘고|받은 판매:|POS 연동:|현재 매출 자료 수신 상태|시간대별 조회 자료로 계산한 참고값|함께 나타난 변화이며 확정된 원인|분석 근거 자세히|<details/)
   } finally { client.clear() }
 })
 

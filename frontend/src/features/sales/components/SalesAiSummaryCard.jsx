@@ -92,7 +92,7 @@ function DiagnosisFlow({ period, compact, comparisonText, comparisonDirection, a
         {page === 0 ? <>
           <JobFeedback api={diagnosis} view={diagnosisView} task="DIAGNOSIS" />
           {diagnosisView.kind === 'empty' && !diagnosisBusy && !diagnosisView.lost && !awaiting(diagnosis, diagnosisView) && <button type="button" className={ACTION_BUTTON} onClick={diagnosis.start}>AI 원인 진단 시작</button>}
-          {diagnosisResult && <SalesDiagnosisResult result={diagnosisResult} period={period} enabled={open} stale={diagnosisView.stale} finishedAt={diagnosisView.finishedAt} />}
+          {diagnosisResult && <SalesDiagnosisResult result={diagnosisResult} period={period} enabled={open} stale={diagnosisView.stale} />}
         </> : !actionsCurrent ? <div className="flex flex-col gap-3"><p role="status" className="text-caption text-ink-sub">진단 자료가 바뀌었어요. 원인을 다시 확인해 주세요.</p><button type="button" className={TEXT_BUTTON} onClick={() => movePage(0)}>원인 분석으로 돌아가기</button></div> : <section aria-label="AI 운영 제안" className="flex flex-col gap-3">
             <JobFeedback api={actions} view={actionsView} task="ACTIONS" />
             {actionsView.kind === 'empty' && actionsView.failure && !actionsBusy && !actionsView.lost && !awaiting(actions, actionsView) && <button type="button" className={ACTION_BUTTON} onClick={actions.start}>운영 제안 다시 시도</button>}

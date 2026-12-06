@@ -1,16 +1,13 @@
 import { useState } from 'react'
-import { ChevronRight } from 'lucide-react'
 import { useSalesPeriod } from '../queries'
 import { formatSalesRate } from '../salesModel'
-import { formatAnalysisAsOf, formatAnalysisFinishedAt, missingLabels } from '../salesAnalysisModel'
 import { diagnosisDelta, diagnosisHeadline, diagnosisHours, diagnosisNumber, diagnosisPeak, diagnosisPeriodLabel, diagnosisTone, diagnosisValue } from '../salesDiagnosisModel'
-import SalesAnalysisCauses from './SalesAnalysisCauses'
 import SalesDiagnosisChart from './SalesDiagnosisChart'
 
 const METRICS = [{ key: 'salesAmount', label: '매출' }, { key: 'orderCount', label: '주문 수' }, { key: 'averageOrderValue', label: '객단가' }]
 
 /** 숫자·시간대는 공개 매출 집계, 원인·근거는 저장된 DIAGNOSIS 결과를 사용한다. */
-export default function SalesDiagnosisResult({ result, period, enabled, stale, finishedAt }) {
+export default function SalesDiagnosisResult({ result, period, enabled, stale }) {
   const selectedPeriod = result.period ?? period
   const compare = result.comparePeriod
   const hasComparison = Boolean(compare?.from && compare?.to)
@@ -84,14 +81,6 @@ export default function SalesDiagnosisResult({ result, period, enabled, stale, f
         <p className="mt-3 text-[12px] font-bold text-woori-deep sm:text-caption">이렇게 판단했어요</p>
         <p className="mt-0.5 text-[12px] leading-relaxed text-ink sm:text-label">{primaryCause.basis || '이 요인의 상세 근거는 제공되지 않았어요.'}</p>
       </> : <p className="mt-2 text-[13px] leading-relaxed text-ink-sub">{observed[0]?.observed ?? '원인을 설명할 자료가 아직 부족해요.'}</p>}
-      <details className="group mt-1">
-        <summary className="flex min-h-10 cursor-pointer list-none items-center justify-end gap-1 text-[11px] font-bold text-woori-deep marker:hidden focus-visible:outline-2 focus-visible:outline-woori-blue sm:text-caption">분석 근거 자세히<ChevronRight size={15} aria-hidden="true" className="transition-transform group-open:rotate-90" /></summary>
-        <div className="mt-1 flex flex-col gap-3 border-t border-line pt-3">
-          <SalesAnalysisCauses causes={result.causes} showBasis />
-          {result.missing?.length > 0 && <ul aria-label="분석 자료 확인 안내" className="list-disc pl-4 text-caption text-ink-sub">{missingLabels(result.missing).map((line) => <li key={line}>{line}</li>)}</ul>}
-          <p className="text-[11px] leading-relaxed text-ink-sub">{[finishedAt && formatAnalysisFinishedAt(finishedAt), formatAnalysisAsOf(result.dataAsOf)].filter(Boolean).join(' · ')}</p>
-        </div>
-      </details>
     </section>
     {stale && <p className="text-[11px] leading-relaxed text-warning">진단 뒤 자료가 바뀌었어요. 차트·수치는 현재 매출 자료, 원인 설명은 저장된 진단 기준이에요.</p>}
   </div>
