@@ -38,7 +38,7 @@ export function SalesAnalysisReport({ result, finishedAt, stale, rerunning, incl
   )
 }
 
-export function SalesAnalysisActions({ actions, category = 'ALL' }) {
+export function SalesAnalysisActions({ actions, category = 'ALL', showDisclaimer = true }) {
   const filtered = filterAnalysisActions(actions, category)
   return <div className="flex flex-col gap-3">
     {!filtered.length && <P>{category === 'ALL' ? '지금 권할 운영 제안이 없어요.' : '이 분류의 운영제안은 아직 없어요.'}</P>}
@@ -52,6 +52,6 @@ export function SalesAnalysisActions({ actions, category = 'ALL' }) {
         {link && <Link to={link.to} className="min-h-11 self-start content-center rounded-lg px-1 text-label font-bold text-woori-deep hover:underline focus-visible:outline-2 focus-visible:outline-woori-blue">{link.label} ›</Link>}
       </Card>
     })}
-    <p className="text-caption text-ink-sub">AI 제안은 참고용이에요. 발주 · 쿠폰 · 메뉴는 각 화면에서 사장님이 확인하고 정해요.</p>
+    {showDisclaimer && <p className="text-caption text-ink-sub">AI 제안은 참고용이에요. 발주 · 쿠폰 · 메뉴는 각 화면에서 사장님이 확인하고 정해요.</p>}
   </div>
 }
