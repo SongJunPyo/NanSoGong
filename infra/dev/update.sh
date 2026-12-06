@@ -116,9 +116,21 @@ elif [ "$PROFILES" = ai ] && [ -z "$AI_DB_PASSWORD" ]; then
   echo "ℹ️ 비밀 nansogong/dev 에 AI_DB_PASSWORD 가 없어서 AI 워커는 띄우지 않습니다 (infra/secrets/README.md)"
 fi
 
+# Grafana 운영 현황 상황판의 업무 DB 주소 (서버와 같은 온프레미스 DB, DB_URL 에서 뽑는다)
+#   읽기 전용 계정 grafana_ro 는 compose 의 grafana-db-init 이 만든다. 비밀 GRAFANA_DB_PASSWORD 가 없으면 건너뛰고 업무 DB 패널만 비어 보인다
+GRAFANA_DB_URL=$(jq -r '.DB_URL // empty' <<< "$SECRET")
+GRAFANA_HOSTPORT_DB=${GRAFANA_DB_URL#jdbc:postgresql://}; GRAFANA_HOSTPORT_DB=${GRAFANA_HOSTPORT_DB%%\?*}
+GRAFANA_HOSTPORT=${GRAFANA_HOSTPORT_DB%%/*}
+GRAFANA_DB_HOST=${GRAFANA_HOSTPORT%%:*}
+if [ "$GRAFANA_HOSTPORT" = "$GRAFANA_DB_HOST" ]; then GRAFANA_DB_PORT=5432; else GRAFANA_DB_PORT=${GRAFANA_HOSTPORT#*:}; fi
+GRAFANA_DB_ENV=$(printf 'GRAFANA_DB_HOST=%s\nGRAFANA_DB_PORT=%s\nGRAFANA_DB_NAME=%s' \
+  "$GRAFANA_DB_HOST" "$GRAFANA_DB_PORT" "${GRAFANA_HOSTPORT_DB#*/}")
+secret_has GRAFANA_DB_PASSWORD || echo "ℹ️ 비밀 nansogong/dev 에 GRAFANA_DB_PASSWORD 가 없어서 운영 현황 상황판의 업무 DB 패널은 비어 보입니다 (infra/secrets/README.md)"
+
 {
   jq -r 'to_entries[] | "\(.key)=\(.value)"' <<< "$SECRET"
   if [ -n "$AI_DB_ENV" ]; then echo "$AI_DB_ENV"; fi     # 비밀 다음에 쓴다 → 같은 키가 있으면 이 값이 이긴다
+  echo "$GRAFANA_DB_ENV"
   echo "ECR_REGISTRY=$REGISTRY"
   # EC2 에서 손으로 docker compose ps · logs 를 칠 때도 같은 구성이 보이게
   if [ -n "$WORKER" ]; then echo "COMPOSE_PROFILES=ai,ai-worker"; else echo "COMPOSE_PROFILES=$PROFILES"; fi

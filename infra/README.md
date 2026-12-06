@@ -133,7 +133,8 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 | 접속 | 스택 출력 `GrafanaUrl` (`admin`) | 스택 출력 `GrafanaPortForward` 명령 실행 → http://localhost:3000 (`admin`) |
 | 설정 반영 | `update.sh` | Session Manager → `sudo bash /opt/nansogong/infra/monitoring/up.sh` |
 
-- 상황판은 **난소공 서버 현황** 하나다. "한눈에 보기" 만 펼쳐져 있고, 나머지 줄은 제목을 눌러 연다
+- 상황판은 둘이다: **난소공 서버 현황**(서버가 살아 있나)과 **난소공 운영 현황**(매장들이 서비스를 제대로 쓰고 있나, [아래](#운영-현황-상황판))
+- **난소공 서버 현황**은 "한눈에 보기" 만 펼쳐져 있고, 나머지 줄은 제목을 눌러 연다
 
   | 줄 | 내용 | 데이터 |
   |---|---|---|
@@ -153,6 +154,34 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 - 🚨 dev Grafana 는 HTTP 다. 허용 IP 를 좁게 두고, 다른 곳에서 쓰는 비밀번호를 쓰지 않는다
 - prod Grafana 를 보는 PC 에는 [prod 서버 접속](#prod-서버-접속-내-pc-의-aws-cli--ssm) 의 "처음 한 번" 설정이 필요하다 (AWS CLI · Session Manager 플러그인 · OTP 역할 프로필). CloudShell 로는 내 브라우저에 연결할 수 없다
 - prod 모니터링 서버는 `main` 브랜치를 clone 한다. 이 파일들이 `main` 에 머지된 뒤에 만든다
+
+### 운영 현황 상황판
+
+업무 DB 를 **읽기 전용 계정 `grafana_ro`** 로 읽어 매장 단위 문제를 한 화면에 모은다. 위쪽 `매장` 변수로 매장을 고른다.
+
+| 줄 | 내용 |
+|---|---|
+| 한눈에 보기 | 매장 수, 판매 끊긴 매장(POS 연결인데 24시간 주문 0건), 연동 문제, 처리 필요 실행(발주 · 쿠폰), 멈춘 AI 작업, 24시간 AI 작업 수 · 실패율, 늦은 정기 작업 |
+| 🚨 지금 확인할 것 | 발주 · 쿠폰 실행 문제, AI 작업 실패 · 멈춤(LangSmith 링크), 연동 문제. 비어 있으면 "문제 없음" |
+| AI 작업 | 시간별 성공 · 실패, 작업 종류별 실패율 · 소요 시간, 실패 원인 상위 |
+| 정기 작업 | ShedLock 잠금 이름별 마지막 시작 · 주기 · 늦음 여부 |
+| 매장별 현황 | 온보딩 단계, 마지막 판매 수신, 24시간 주문, 연동, AI 작업 · 실패, 사장님 대기 제안, 처리 필요 실행 |
+| AI 제안 처리 | 제안 종류별 승인 · 거절 · 대기 · 만료, 승인율, 승인까지 걸린 시간 |
+
+| | dev | 내 PC |
+|---|---|---|
+| 켜기 | 비밀 `nansogong/dev` 에 `GRAFANA_DB_PASSWORD` (`openssl rand -hex 24`) → `update.sh` | `.env` 에 `GRAFANA_DB_PASSWORD` → `docker compose --profile monitoring up -d` |
+| 계정 만들기 | `update.sh` 때마다 compose `grafana-db-init` 이 `DB_USER` 로 맞춘다 (`CREATEROLE` 필요) | compose `grafana-db-init` (monitoring 프로필) |
+| DB 주소 | `update.sh` 가 `DB_URL` 로 `GRAFANA_DB_HOST` · `PORT` · `NAME` 을 만든다 | 기본 postgres 컨테이너. 온프레미스 DB 를 보려면 `.env` 에 `GRAFANA_DB_HOST` · `PORT` · `NAME` |
+
+- 계정 · 권한은 [`grafana-db/init.sql`](grafana-db/init.sql) 의 허용 목록대로 **칸 단위**로 준다. 이름 · 전화번호 · 사업자번호 · 주소와 원문 JSON(`payload` · `request_body` · `raw_payload`)은 읽지 못한다. 항상 읽기 전용 트랜잭션이고, 쿼리 하나는 10초로 끊는다
+- 상황판에 칸이 더 필요하면 `init.sql` 허용 목록에 추가하고 `update.sh` 를 다시 실행한다. 목록에서 뺀 칸은 다음 실행 때 권한이 사라진다
+- 상황판 JSON 은 [`monitoring/grafana/dashboards/nansogong-operations.json`](../monitoring/grafana/dashboards/nansogong-operations.json). 새 정기 작업(`@SchedulerLock`)을 만들면 '정기 작업' 쿼리의 목록에도 추가한다 (없으면 상황판에 안 보인다)
+- 정기 작업 시각은 같은 DB 를 쓰는 **어느 서버가 돌려도** 바뀐다. 팀원 PC 의 서버가 같은 온프레미스 DB 를 쓰면 dev 서버의 정기 작업이 멈춰도 "정상"으로 보일 수 있다
+- LangSmith 칸을 눌러 실행 추적으로 가려면 상황판 변수 `langsmith_project_url` 에 프로젝트 주소(`https://smith.langchain.com/o/<조직>/projects/p/<프로젝트>`)를 넣는다. 기본값은 LangSmith 첫 화면이라 실행으로 바로 가지 않는다
+- `GRAFANA_DB_PASSWORD` 가 없으면 계정 만들기를 건너뛰고 업무 DB 패널만 비어 보인다. 서버 · 화면 · Grafana 는 그대로 뜬다
+- 🚨 prod 모니터링 서버는 아직 업무 DB 를 읽지 못한다 (모니터링 서버 → RDS 보안 그룹 규칙과 계정이 없다). 같은 프로비저닝 폴더를 쓰므로 prod Grafana 에는 이 데이터 소스가 연결 실패로 보인다
+- dev DB 에 SSL 이 필요하면 비밀 `nansogong/dev` 에 `GRAFANA_DB_SSLMODE` = `require` 를 넣는다 (기본 `disable`)
 
 ## 로그 검색 (OpenSearch Dashboards)
 

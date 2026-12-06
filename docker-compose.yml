@@ -265,6 +265,14 @@ services:
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: admin
+      # 운영 현황 상황판의 업무 DB 데이터 소스 (monitoring/grafana/provisioning/datasources/postgres.yml)
+      #   계정은 아래 grafana-db-init 이 만든다. 온프레미스 DB 를 보려면 .env 에 GRAFANA_DB_HOST · PORT · NAME 을 넣는다
+      GRAFANA_DB_HOST: ${GRAFANA_DB_HOST:-postgres}
+      GRAFANA_DB_PORT: ${GRAFANA_DB_PORT:-5432}
+      GRAFANA_DB_NAME: ${GRAFANA_DB_NAME:-nansogong}
+      GRAFANA_DB_USER: ${GRAFANA_DB_USER:-grafana_ro}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-}
+      GRAFANA_DB_SSLMODE: ${GRAFANA_DB_SSLMODE:-disable}
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
@@ -272,6 +280,30 @@ services:
       - "3000:3000"
     depends_on:
       - prometheus
+
+  # 📊 grafana-db-init: 상황판 전용 읽기 전용 계정(grafana_ro, infra/grafana-db/init.sql). 여러 번 해도 결과가 같다
+  #    GRAFANA_DB_PASSWORD 가 없으면 건너뛴다 (업무 DB 패널만 비어 보이고 Grafana 는 그대로 뜬다)
+  #    관리자 = DB_USER (CREATEROLE 필요). 서버가 표를 만든 뒤(Flyway) 실행해야 권한이 다 채워진다
+  grafana-db-init:
+    image: postgres:17-alpine
+    profiles: ["monitoring"]
+    environment:
+      PGHOST: ${GRAFANA_DB_HOST:-postgres}
+      PGPORT: ${GRAFANA_DB_PORT:-5432}
+      PGDATABASE: ${GRAFANA_DB_NAME:-nansogong}
+      PGUSER: ${DB_USER:-dev}
+      PGPASSWORD: ${DB_PASSWORD:-dev}
+      GRAFANA_DB_USER: ${GRAFANA_DB_USER:-grafana_ro}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-}  # 비밀번호는 환경변수로만 넘긴다 (명령줄 · 로그에 남지 않게)
+    volumes:
+      - ./infra/grafana-db/init.sql:/init.sql:ro
+    command:
+      - sh
+      - -c
+      - '[ -n "$$GRAFANA_DB_PASSWORD" ] || { echo "GRAFANA_DB_PASSWORD 가 없어 상황판 계정을 건너뜁니다"; exit 0; }; psql -X -q -v ON_ERROR_STOP=1 -v grafana_user="$$GRAFANA_DB_USER" -f /init.sql'
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
   pgdata:
