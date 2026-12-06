@@ -14,7 +14,7 @@ export default function AuthLayout({ title, description, step, showVerificationN
             {brandIcon ?? <Coffee size={22} aria-hidden="true" />}
             {brandIcon && <span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-[inherit] shadow-[inset_0_1px_1px_rgba(255,255,255,0.85),inset_0_-1px_1px_rgba(121,80,46,0.12)]" />}
           </span>
-          <span><strong className="block text-[24px] font-extrabold tracking-[-0.045em] text-[#79502e]">난소공</strong><span className="text-caption text-ink-sub">AI 매장 운영 에이전트</span></span>
+          <span><strong className="block text-[24px] font-extrabold tracking-[-0.045em] text-[#213a5b]">난소공</strong><span className="text-caption text-ink-sub">AI 매장 운영 에이전트</span></span>
         </Link>
       </aside>
       <Card tone="line" pad="p-0" gap="gap-6" className="border-0">
