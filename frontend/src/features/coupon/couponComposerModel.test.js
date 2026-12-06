@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { initialCouponDraft, couponDraftErrors, couponSendErrors, couponExpiry, couponRewardText, createCouponPreview, couponPreviewStatus, couponPreviewKey, updateCouponPreview, cancelCouponPreview } from './couponComposerModel.js'
+import { initialCouponDraft, couponDraftErrors, couponSendErrors, couponExpiry, couponRewardText, createCouponPreview, couponPreviewStatus, couponPreviewKey, updateCouponPreview, cancelCouponPreview, couponDraftFromCondition } from './couponComposerModel.js'
 
 const now = new Date('2026-12-04T10:30:00+09:00')
 const send = { audience: 'ALL', audienceNote: '', schedule: 'NOW', sendAt: '' }
@@ -79,4 +79,21 @@ test('예약 시연 수정은 예약 시각을 유지하며 이미 지난 유효
   const active = createCouponPreview({ id: 'short', draft, send, now, menuNames: [] })
   assert.throws(() => updateCouponPreview(active, { draft: { ...draft, validDays: 1 }, menuNames: [], now: new Date('2026-12-05T10:00:00+09:00') }), /유효기간/)
   assert.throws(() => cancelCouponPreview(active, new Date('2027-02-01T10:00:00+09:00')), /기간이 끝난/)
+})
+
+
+test('조건 폼의 직접 지정 기간·시간을 시연 생성과 수정에 보존하고 기간 이후 발송을 막는다', () => {
+  const condition = { name: '15시 커피 할인', menuIds: [1], discountType: 'AMOUNT', discountValue: 1000, validFrom: '2026-12-10', validTo: '2026-12-21', timeRanges: [{ start: '15:00', end: '17:00' }], daysOfWeek: ['MON'], issueQty: 50, usageLimitQty: null, goal: null, reason: '' }
+  const draft = couponDraftFromCondition(condition)
+  const record = createCouponPreview({ id: 'condition', draft, send, now, menuNames: ['커피'] })
+  assert.equal(record.validFrom, condition.validFrom)
+  assert.equal(record.validTo, condition.validTo)
+  assert.deepEqual(record.draft.condition.timeRanges, condition.timeRanges)
+  assert.equal(couponPreviewStatus(record, now), 'UPCOMING')
+  const changed = couponDraftFromCondition({ ...condition, name: '16시 커피 할인', validTo: '2026-12-25', timeRanges: [{ start: '16:00', end: '18:00' }] }, draft)
+  const updated = updateCouponPreview(record, { draft: changed, menuNames: ['커피'], now })
+  assert.equal(updated.validFrom, record.validFrom)
+  assert.equal(updated.validTo, '2026-12-25')
+  assert.equal(updated.sendAt, record.sendAt)
+  assert.throws(() => createCouponPreview({ id: 'late', draft, send: { ...send, schedule: 'LATER', sendAt: '2026-12-22T10:00' }, now }), /발송일/)
 })

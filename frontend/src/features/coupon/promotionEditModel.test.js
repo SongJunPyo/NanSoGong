@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createApiTransport } from '../../api/auth-transport.js'
 import { createCouponApi } from '../../api/coupon-server.js'
-import { canEdit, changeReasonText, conditionFromForm, formFromPayload, rejectedValidation } from './promotionEditModel.js'
+import { canEdit, changeReasonText, conditionFromForm, formFromPayload, rejectedValidation, couponNameTimeRanges } from './promotionEditModel.js'
 
 // contracts/coupon-suggest/validate.request.json 의 모양 (Python 은 금액을 문자열로 보낸다)
 const payload = {
@@ -89,4 +89,22 @@ test('수정 HTTP: 본문 { condition, changeReason } · 422 는 err.details.val
   assert.equal(JSON.parse(calls[1].options.body).changeReason, null)
   assert.equal(rejectedValidation({ status: 409, details: { validation } }), null)   // 422 만
   assert.throws(() => api.editSuggestion(11, 41, { condition, changeReason: '가'.repeat(501) }), /500자/)
+})
+
+
+test('쿠폰 이름의 시간 변경은 단일 시간대 길이를 보존하고 명시한 범위도 반영한다', () => {
+  assert.deepEqual(couponNameTimeRanges('15시 아메리카노 할인', [{ start: '14:00', end: '17:00' }]), [{ start: '15:00', end: '18:00' }])
+  assert.deepEqual(couponNameTimeRanges('오후 3시 30분 라떼', []), [{ start: '15:30', end: '16:30' }])
+  assert.deepEqual(couponNameTimeRanges('15:00~17:30 할인', []), [{ start: '15:00', end: '17:30' }])
+  assert.deepEqual(couponNameTimeRanges('오전 12시 할인', []), [{ start: '00:00', end: '01:00' }])
+  for (const name of ['오후 할인', '24시 할인', '115시 할인', '25:00 할인', '15:90 할인', '23시 할인', '14시 또는 17시 할인']) assert.equal(couponNameTimeRanges(name), null, name)
+  assert.equal(couponNameTimeRanges('15시 할인', [{ start: '10:00', end: '11:00' }, { start: '16:00', end: '18:00' }]), null)
+})
+
+test('직접 등록 폼은 AI 목표·근거를 만들지 않고 조건을 확인하며 실제 추천 수정 검증은 유지한다', () => {
+  const form = formFromPayload({ ...payload, goal: null, reason: '' })
+  assert.ok(conditionFromForm(form).errors.goal)
+  assert.ok(conditionFromForm(form).errors.reason)
+  assert.equal(conditionFromForm(form, { manual: true }).condition.goal, null)
+  assert.ok(conditionFromForm({ ...form, menuIds: [] }, { manual: true }).errors.menuIds)
 })

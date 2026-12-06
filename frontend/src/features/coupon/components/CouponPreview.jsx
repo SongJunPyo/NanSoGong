@@ -1,5 +1,6 @@
 import { Ticket, Sparkles } from 'lucide-react'
 import { couponRewardText } from '../couponComposerModel'
+import { scheduleText } from '../promotionModel'
 import { formatCalendarDate } from '@/utils/format'
 
 export default function CouponPreview({ draft, storeName, menuNames = [], validTo }) {
@@ -11,7 +12,7 @@ export default function CouponPreview({ draft, storeName, menuNames = [], validT
     <div className="space-y-5 p-5 text-[14px] leading-relaxed text-ink-sub sm:p-6 sm:text-label">
       <p className="break-words">[{storeName || '우리 매장'}] {draft.title || '쿠폰 도착'}</p>
       <p className="min-h-16 whitespace-pre-wrap break-words">{draft.content || '쿠폰 내용을 적으면 여기에 보여요.'}</p>
-      <ul className="space-y-1"><li>🔴 {couponRewardText(draft, menuNames)}</li><li>🔴 {draft.validDays === 1 ? '발송 당일 사용' : `${draft.validDays}일 이내 사용`}{validTo && ` (~${formatCalendarDate(validTo)})`}</li>{Number(draft.minimumOrder) > 0 && <li>최소 주문 {Number(draft.minimumOrder).toLocaleString('ko-KR')}원 이상</li>}</ul>
+      <ul className="space-y-1"><li>🔴 {couponRewardText(draft, menuNames)}</li><li>🔴 {draft.condition ? `${formatCalendarDate(draft.condition.validFrom)}–${formatCalendarDate(draft.condition.validTo)}` : <>{draft.validDays === 1 ? '발송 당일 사용' : `${draft.validDays}일 이내 사용`}{validTo && ` (~${formatCalendarDate(validTo)})`}</>}</li>{draft.condition && <li>🔴 {scheduleText(draft.condition)}</li>}{Number(draft.minimumOrder) > 0 && <li>최소 주문 {Number(draft.minimumOrder).toLocaleString('ko-KR')}원 이상</li>}</ul>
       <p className="text-caption text-ink-sub">쿠폰의 이용 조건을 확인한 뒤 매장에서 사용해 주세요.</p>
     </div>
   </article>

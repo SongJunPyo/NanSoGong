@@ -10,25 +10,24 @@ export function CouponQueryError({ query, label }) {
 export function CouponComparisonChart({ comparison }) {
   if (!comparison?.comparable) return <div className="rounded-input bg-surface-muted p-5 text-caption text-ink-sub"><p className="font-bold text-ink">전후 비교할 자료가 아직 부족해요.</p><ul className="mt-2 list-disc pl-4">{couponReasonMessages(comparison?.limitations).map((line) => <li key={line}>{line}</li>)}</ul></div>
   const metrics = couponComparisonMetrics(comparison)
-  return <div className="grid min-w-0 gap-4">
+  return <div className="grid min-w-0 grid-cols-2 gap-3 rounded-card border border-line p-3">
     {metrics.map((metric, i) => {
       const before = comparison.before?.[i ? 'orderCount' : 'salesAmount']
       const during = comparison.during?.[i ? 'orderCount' : 'salesAmount']
       const maximum = Math.max(1, Number(before) || 0, Number(during) || 0)
-      return <figure key={metric.label} className="min-w-0 rounded-card border border-line p-4 sm:p-5">
-        <figcaption className="flex flex-wrap items-baseline justify-between gap-2"><span className="font-bold text-ink">{metric.label} 변화</span><span className="text-caption font-bold text-woori-deep">{metric.change} ({metric.rate})</span></figcaption>
-        <div className="mt-5 space-y-4">{[['운영 전', before, metric.before, 'bg-ink-mute/50'], ['운영 중', during, metric.during, 'bg-woori-blue']].map(([label, raw, value, color]) => <div key={label}><div className="mb-1 flex justify-between gap-2 text-caption"><span className="text-ink-sub">{label}</span><strong className="text-ink">{value}</strong></div><div aria-hidden="true" className="h-5 overflow-hidden rounded-md bg-surface-muted"><div className={`h-full rounded-md ${color}`} style={{ width: `${raw == null ? 0 : Math.max(0, Number(raw)) / maximum * 100}%` }} /></div></div>)}</div>
-        <p className="mt-4 text-[11px] text-ink-sub">운영 전 {comparison.before.from}~{comparison.before.to}<br />운영 중 {comparison.during.from}~{comparison.during.to}</p>
+      return <figure key={metric.label} className="min-w-0">
+        <figcaption className="flex flex-col gap-1 text-[13px]"><span className="font-bold text-ink">{metric.label} 변화</span><span className="text-caption font-bold text-woori-deep">{metric.change} ({metric.rate})</span></figcaption>
+        <div className="mt-3 space-y-2">{[['운영 전', before, metric.before, 'bg-ink-mute/50'], ['운영 중', during, metric.during, 'bg-woori-blue']].map(([label, raw, value, color]) => <div key={label}><div className="mb-1 flex justify-between gap-2 text-caption"><span className="text-ink-sub">{label}</span><strong className="text-ink">{value}</strong></div><div aria-hidden="true" className="h-2 overflow-hidden rounded-md bg-surface-muted"><div className={`h-full rounded-md ${color}`} style={{ width: `${raw == null ? 0 : Math.max(0, Number(raw)) / maximum * 100}%` }} /></div></div>)}</div>
       </figure>
     })}
   </div>
 }
 
 export function CouponUsageStats({ usage }) {
-  return <dl aria-label="쿠폰 사용 지표" className="grid min-w-0 grid-cols-2 gap-x-4 gap-y-6 rounded-card bg-woori-tint p-4 sm:p-5">
+  return <dl aria-label="쿠폰 사용 지표" className="grid min-w-0 grid-cols-3 gap-x-2 gap-y-3 rounded-card bg-woori-tint p-3">
     {couponUsageMetrics(usage ?? {}).map(([label, value]) => <div key={label} className="min-w-0">
       <dt className="text-caption text-ink-sub">{label}</dt>
-      <dd className="num mt-2 break-words text-[23px] leading-tight font-bold text-woori-deep sm:text-[26px]">{value}</dd>
+      <dd className="num mt-1 break-words text-[15px] leading-tight font-bold text-ink">{value}</dd>
     </div>)}
   </dl>
 }
@@ -43,8 +42,6 @@ export default function CouponPerformancePanel({ couponId, range, initialUsage }
     {!data && !query.isError && <p role="status" className="rounded-card bg-woori-tint p-6 text-center text-caption text-ink-sub">쿠폰 성과를 불러오고 있어요.</p>}
     {data && <>
       <CouponComparisonChart comparison={data.comparison} />
-      <p className="text-caption leading-relaxed text-ink-sub">매장 전체 매출과 주문 수를 비교한 결과예요. 쿠폰만으로 생긴 효과로 단정할 수 없어요.</p>
-      <details className="rounded-input border border-line p-4 text-caption text-ink-sub"><summary className="cursor-pointer font-bold text-ink">자료 기준</summary><ul className="mt-3 list-disc pl-4">{couponReasonMessages(data.item.usage.missingReasons).map((line) => <li key={line}>{line}</li>)}</ul><p className="mt-3">조회 시각 · {formatCashflowSyncedAt(data.asOf)}</p></details>
     </>}
   </div>
 }
