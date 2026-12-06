@@ -116,4 +116,10 @@ test('allowedReturnUrl', () => {
   assert.equal(allowedReturnUrl('http://evil.example/', ['https://evil.example/cb']), false);
   assert.equal(allowedReturnUrl('https://a.example/purchase', ['https://a.example/cb']), true);
   assert.equal(allowedReturnUrl('not a url', [REDIRECT]), false);
+  assert.equal(allowedReturnUrl('javascript:alert(1)', [REDIRECT]), false);
+});
+
+test('allowedReturnUrl accepts http origin only when it is a registered redirect origin (dev server)', () => {
+  assert.equal(allowedReturnUrl('http://10.0.0.5/', ['http://10.0.0.5/settings/integrations/malls/saebyeok/callback']), true);
+  assert.equal(allowedReturnUrl('http://10.0.0.6/', ['http://10.0.0.5/settings/integrations/malls/saebyeok/callback']), false);
 });

@@ -8,7 +8,6 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 const HEADER = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
 const CODE_TTL_MS = 5 * 60 * 1000;
-const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
 const LOCAL_DEFAULTS = {
   signingKey: 'local-connect-signing-key',
   clientSecret: 'local-mall-connect-secret',
@@ -99,14 +98,15 @@ function parse(value) {
   }
 }
 
-const allowedProtocol = (u) => u.protocol === 'https:' || (u.protocol === 'http:' && LOCAL_HOSTS.has(u.hostname));
+const httpLike = (u) => u.protocol === 'https:' || u.protocol === 'http:';
 
-// 결제 뒤 돌아갈 주소는 허용 콜백 주소들과 출처가 같아야 한다 (returnUrl.js 와 같은 규칙).
+// 결제 뒤 돌아갈 주소는 허용 콜백 주소(환경변수로 정한 목록)들과 출처가 같아야 한다.
+// 목록에 있는 출처라면 http 도 받는다 (dev 서버 화면은 아직 http). javascript: 등 다른 scheme 은 막는다.
 export function allowedReturnUrl(returnUrl, redirectUris) {
   const u = parse(returnUrl);
-  if (!u || !allowedProtocol(u) || u.username || u.password) return false;
+  if (!u || !httpLike(u) || u.username || u.password) return false;
   return redirectUris.some((r) => {
     const p = parse(r);
-    return p && allowedProtocol(p) && p.origin === u.origin;
+    return p && httpLike(p) && p.origin === u.origin;
   });
 }
