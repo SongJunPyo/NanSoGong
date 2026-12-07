@@ -66,6 +66,7 @@ services:
       HANBAGUNI_MALL_BASE_URL: ${HANBAGUNI_MALL_BASE_URL:-https://hanbaguni-mall.vercel.app}
       SAEBYEOK_MALL_SERVER_BASE_URL: ""           # 로컬용 host.docker.internal 을 지우고 위 배포 주소로 토큰을 받는다
       HANBAGUNI_MALL_SERVER_BASE_URL: ""
+      EXECUTOR_BASE_URL: ${EXECUTOR_BASE_URL:-}   # 🛒 쇼핑몰 주문서 (#408): 실행기 주소. 비면 명령을 보내지 않는다 (배치 #467)
       JAVA_TOOL_OPTIONS: -Duser.timezone=Asia/Seoul -XX:MaxRAMPercentage=35   # 메모리 4GB 를 Redis · 목업 · 화면 · AI · 모니터링과 나눠 쓴다
     logging:
       driver: awslogs

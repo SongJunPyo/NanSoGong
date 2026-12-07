@@ -249,8 +249,9 @@ public class IntegrationMallConnectService {
         return trimSlash(props.mallConnect().redirectBaseUrl()) + "/settings/integrations/malls/" + mallKey + "/callback";
     }
 
+    /** 결제 뒤 쇼핑몰이 돌려보낼 화면 = 결제 돌아오기 (#408). 쇼핑몰이 ?checkoutId= 를 붙인다 (#482) */
     private String returnUrl() {
-        return trimSlash(props.mallConnect().redirectBaseUrl()) + "/";
+        return trimSlash(props.mallConnect().redirectBaseUrl()) + "/orders/checkout/return";
     }
 
     private static String trimSlash(String url) {
