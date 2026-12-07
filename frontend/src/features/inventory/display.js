@@ -57,6 +57,50 @@ export const ITEM_UNITS = Object.entries(UNIT_LABEL).map(([value, label]) => ({ 
 export const ITEM_CATEGORIES = ['유제품', '원두', '시럽 · 소스', '포장재', '디저트', '기타']
 export const PACK_LABELS = ['팩', '봉', '병', '박스', '개']
 export const ITEM_TYPE_LABEL = { INGREDIENT: '원재료', PACKAGING: '포장재' }
+
+// 완제품을 재료보다 먼저 확인한다. 딸기 케이크·치즈 케이크는 과일·치즈가 아닌 케이크다.
+const ITEM_EMOJI_RULES = [
+  [/베이글|bagel/, '🥯'],
+  [/컵케이크|머핀|cupcake|muffin/, '🧁'],
+  [/케이크|케익|티라미수|cake|tiramisu/, '🍰'],
+  [/쿠키|cookie/, '🍪'],
+  [/크로플|와플|croffle|waffle/, '🧇'],
+  [/크루아상|크로아상|croissant/, '🥐'],
+  [/도넛|도너츠|doughnut|donut/, '🍩'],
+  [/타르트|tart/, '🥧'],
+  [/아이스크림|icecream/, '🍨'],
+  [/식빵|소금빵|토스트|브레드|bread|toast/, '🍞'],
+  [/치즈|마스카포네|리코타|cheese|mascarpone|ricotta/, '🧀'],
+  [/버터|butter/, '🧈'],
+  [/원두|커피빈|coffeebean/, '🫘'],
+  [/콜드브루|커피원액|에스프레소|coldbrew|espresso/, '☕'],
+  [/초콜릿|초콜렛|초코|코코아|chocolate|cocoa/, '🍫'],
+  [/딸기|스트로베리|strawberr/, '🍓'],
+  [/블루베리|blueberr/, '🫐'],
+  [/바나나|banana/, '🍌'],
+  [/망고|mango/, '🥭'],
+  [/레몬|lemon/, '🍋'],
+  [/오렌지|귤|한라봉|orange|tangerine/, '🍊'],
+  [/복숭아|peach/, '🍑'],
+  [/파인애플|pineapple/, '🍍'],
+  [/사과|apple/, '🍎'],
+  [/포도|grape/, '🍇'],
+  [/키위|kiwi/, '🥝'],
+  [/체리|cherry/, '🍒'],
+  [/코코넛|coconut/, '🥥'],
+  [/아보카도|avocado/, '🥑'],
+  [/우유|두유|귀리음료|milk/, '🥛'],
+  [/요거트|요구르트|yogurt|yoghurt/, '🥣'],
+  [/계란|달걀|\beggs?\b/, '🥚'],
+  [/벌꿀|꿀|honey/, '🍯'],
+]
+
+/** 이름으로 알아볼 수 있는 품목만 장식한다. 분류로 추측하지 않고 미확인은 중립 아이콘을 쓴다. */
+export function inventoryItemEmoji(name) {
+  const normalized = String(name ?? '').normalize('NFKC').toLowerCase().replace(/[\s_-]+/g, '')
+  return ITEM_EMOJI_RULES.find(([pattern]) => pattern.test(normalized))?.[1] ?? null
+}
+
 export const COUNT_TYPE_LABEL = { INITIAL: '초기 재고', COUNT: '실사' }
 export const TXN_TYPE_LABEL = { SALE: '판매', CANCEL: '판매 취소', RECEIPT: '입고', DISPOSAL: '폐기', LOSS: '손실' }
 export const ADJUSTMENT_TYPES = [
