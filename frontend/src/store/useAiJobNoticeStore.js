@@ -49,7 +49,8 @@ export const AI_JOB_KINDS = {
     failed: '주문서를 만들지 못했어요', failedBody: '주문 대기에서 다시 만들어 주세요.',
     finished: (order) => order?.checkout?.state !== 'CREATING',
     ok: (order) => Boolean(order?.checkout) && order.checkout.state !== 'FAILED',
-    noticeId: (order) => `checkout:${order.id}:${order.checkout?.checkoutId ?? order.checkout?.state ?? 'none'}`,
+    // 실패하면 checkoutId 가 없어 같은 발주의 다음 실패와 id 가 겹친다 → 시작 시각을 넣어 시도마다 다른 id 로 만든다
+    noticeId: (order, entry) => `checkout:${order.id}:${entry?.startedAt != null ? `${entry.startedAt}:` : ''}${order.checkout?.checkoutId ?? order.checkout?.state ?? 'none'}`,
     link: (order, ok) => (ok ? `/orders/checkout?order=${order.id}` : '/orders/queue'),
   },
 }
@@ -63,23 +64,24 @@ export function aiJobFinished(kind, data) {
 
 export const aiJobScope = (memberId, storeId) => (memberId && storeId ? `${memberId}:${storeId}` : null)
 
-/** 끝난 작업 → 알림 (같은 작업은 같은 id) */
-export function aiJobNotice(kind, job) {
+/** 끝난 작업 → 알림 (같은 작업은 같은 id). entry = 기기에 남긴 작업 (시작 시각) */
+export function aiJobNotice(kind, job, entry) {
   const config = AI_JOB_KINDS[kind]
   if (!config) return null
   const ok = config.ok ? config.ok(job) : job.status === 'SUCCEEDED'
   return {
-    id: config.noticeId ? config.noticeId(job) : `job:${job.jobId}`,
+    id: config.noticeId ? config.noticeId(job, entry) : `job:${job.jobId}`,
     title: ok ? config.done : config.failed, body: ok ? config.doneBody : config.failedBody, link: config.link(job, ok),
   }
 }
 
 const sameEntry = (entry, kind, jobId) => entry.kind === kind && String(entry.jobId) === String(jobId)
 
-/** 작업 목록에 하나 더한다. 종류마다 하나만 도는 종류는 이전 것을 지우고, multiple 종류는 같은 번호만 바꾼다 */
-export function withJob(list = [], kind, jobId) {
+/** 작업 목록에 하나 더한다. 종류마다 하나만 도는 종류는 이전 것을 지우고, multiple 종류는 같은 번호만 바꾼다
+ *   startedAt: 시작 시각 (같은 발주를 다시 만들 때 알림 id 를 나누려고) */
+export function withJob(list = [], kind, jobId, startedAt) {
   const keep = AI_JOB_KINDS[kind]?.multiple ? (entry) => !sameEntry(entry, kind, jobId) : (entry) => entry.kind !== kind
-  return [...list.filter(keep), { kind, jobId }]
+  return [...list.filter(keep), { kind, jobId, ...(startedAt != null && { startedAt }) }]
 }
 
 /** 그 작업의 결과 화면 · 팝업이 열려 있는가 (종류 전체 sheet 또는 작업 하나 sheet:번호) */
@@ -97,7 +99,7 @@ export const useAiJobNoticeStore = create(persist((set) => ({
   openSheets: {},
   /** 같은 종류의 이전 작업은 지운다 (같은 매장에서 종류마다 하나씩 돈다). multiple 종류는 여러 개를 둔다 */
   rememberJob: (scope, kind, jobId) => scope && jobId != null && set((state) => ({
-    jobs: { ...state.jobs, [scope]: withJob(state.jobs[scope], kind, jobId) },
+    jobs: { ...state.jobs, [scope]: withJob(state.jobs[scope], kind, jobId, Date.now()) },
   })),
   /** 종류와 번호로 지운다 (AI 작업 번호와 발주 번호가 겹칠 수 있다) */
   forgetJob: (scope, kind, jobId) => set((state) => {

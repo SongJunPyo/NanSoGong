@@ -60,3 +60,13 @@ test('결과 화면이 열려 있으면 종류 전체 또는 그 작업 하나�
   assert.equal(aiJobSheetOpen({ 'PURCHASE:5': false }, 'PURCHASE', 5), false)
   assert.equal(aiJobSheetOpen({}, 'UNKNOWN', 1), false)
 })
+
+test('같은 발주를 다시 만들다 실패해도 시작 시각이 달라 알림 id 가 겹치지 않는다', () => {
+  const failed = { id: 7, checkout: { state: 'FAILED', checkoutId: null } }
+  const first = aiJobNotice('CHECKOUT', failed, { kind: 'CHECKOUT', jobId: 7, startedAt: 1000 })
+  const second = aiJobNotice('CHECKOUT', failed, { kind: 'CHECKOUT', jobId: 7, startedAt: 2000 })
+  assert.equal(first.id, 'checkout:7:1000:FAILED')
+  assert.notEqual(first.id, second.id)
+  assert.deepEqual(withJob([], 'CHECKOUT', 7, 1000), [{ kind: 'CHECKOUT', jobId: 7, startedAt: 1000 }])
+  assert.deepEqual(withJob(withJob([], 'CHECKOUT', 7, 1000), 'CHECKOUT', 7, 2000), [{ kind: 'CHECKOUT', jobId: 7, startedAt: 2000 }])
+})

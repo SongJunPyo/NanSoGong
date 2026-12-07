@@ -51,7 +51,7 @@ export default function AiJobAlerts() {
     const store = useAiJobNoticeStore.getState()
     for (const { entry, job } of settled) {
       store.forgetJob(scope, entry.kind, entry.jobId)
-      if (job && !aiJobSheetOpen(store.openSheets, entry.kind, entry.jobId)) store.showNotice(aiJobNotice(entry.kind, job))
+      if (job && !aiJobSheetOpen(store.openSheets, entry.kind, entry.jobId)) store.showNotice(aiJobNotice(entry.kind, job, entry))
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 끝난 작업 목록이 바뀔 때만
   }, [settledKey, scope])
