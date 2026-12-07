@@ -80,7 +80,7 @@ PHONE_DIGITS = 7                                # 신메뉴: 숫자가 이만큼
 REASON_MAX_LENGTH = 500                         # 신메뉴: 추천 이유가 이보다 길면 자른다 (길다고 작업을 실패시키지 않는다)
 KST = timezone(timedelta(hours=9))              # 신메뉴 기준 날짜용. 한국은 서머타임이 없어 고정 +9 로 충분하다
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "recipe-draft/17"             # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동) / 9: 신메뉴 검색어 · 트렌드를 추천 전에 조회 (#182) / 10: 옵션 메뉴 모드 (#220) / 11: 신메뉴 재고 근거 (#365) / 12: 신메뉴 사장님 조건 판단 / 13: 신메뉴 방향 · 메뉴 종류 · 고른 재료 · 키워드 (#481, 흐름 · 근거 · 프롬프트 · 검사) / 14: 사장님 조건 거부 강화 (지시 바꾸기 · 섞인 요청 거부, 판단 형식 오류면 끝냄) / 15: 신메뉴 계절은 우선하지 않고 함께 고려 / 16: 조건 판단 거절은 FOCUS_OFF_TOPIC, 조건 판단 문구 범위 조정 / 17: 신메뉴 프롬프트 사장님 요청 중심 재구성 (방향별 규칙 · 조건 글 감싸기 · 초안 거절)
+GRAPH_VERSION = "recipe-draft/18"             # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동) / 9: 신메뉴 검색어 · 트렌드를 추천 전에 조회 (#182) / 10: 옵션 메뉴 모드 (#220) / 11: 신메뉴 재고 근거 (#365) / 12: 신메뉴 사장님 조건 판단 / 13: 신메뉴 방향 · 메뉴 종류 · 고른 재료 · 키워드 (#481, 흐름 · 근거 · 프롬프트 · 검사) / 14: 사장님 조건 거부 강화 (지시 바꾸기 · 섞인 요청 거부, 판단 형식 오류면 끝냄) / 15: 신메뉴 계절은 우선하지 않고 함께 고려 / 16: 조건 판단 거절은 FOCUS_OFF_TOPIC, 조건 판단 문구 범위 조정 / 17: 신메뉴 프롬프트 사장님 요청 중심 재구성 (방향별 규칙 · 조건 글 감싸기 · 초안 거절) / 18: 검색어 선정에 고른 키워드 전달 (비슷한 범위 · 한 자리 비우기)
 
 
 class RecipeOutcome(StrEnum):
@@ -144,7 +144,8 @@ class DraftWriter(Protocol):
     """
 
     def pick_keywords(
-        self, context: MenuSuggestContext, focus: str | None, today: date, menu_group: str | None = None
+        self, context: MenuSuggestContext, focus: str | None, today: date, menu_group: str | None = None,
+        keyword: str | None = None,
     ) -> TrendKeywords: ...
 
     def write(
@@ -594,13 +595,17 @@ def build_prompt(
     return render("recipe-draft", menu_name=menu_name, items=items, menus=menus, feedback=feedback)
 
 
-def build_keywords_prompt(context: MenuSuggestContext, focus: str | None, today: date, menu_group: str | None = None) -> str:
+def build_keywords_prompt(
+    context: MenuSuggestContext, focus: str | None, today: date, menu_group: str | None = None, keyword: str | None = None
+) -> str:
     """신메뉴 추천 전에 트렌드 검색어를 고르게 하는 글. 재고 · 단가는 넣지 않는다 (검색어 고르기에 필요 없다).
 
     menu_group: 화면에서 고른 메뉴 종류 (#481). 그 종류의 검색어를 고르게 한다.
+    keyword: 트렌드 방향에서 고른 키워드. 검색어 맨 앞에 고정되니 한 자리를 비우고, 함께 비교할 비슷한 범위의 말을 고르게 한다.
     """
     return render(
-        "new-menu-keywords", max_keywords=str(MAX_KEYWORDS), today=f"{today.isoformat()} ({today.month}월)",
+        "new-menu-keywords", max_keywords=str(MAX_KEYWORDS - 1 if keyword else MAX_KEYWORDS),
+        today=f"{today.isoformat()} ({today.month}월)", keyword=owner_text(keyword),
         focus=owner_text(focus), items="\n".join(f"- {i.name}" for i in context.items) or "(없음)",
         menus=menu_lines(context.menus), sales=sales_text(context.sales),
         menu_group=menu_group_text(NewMenuChoice(menu_group), context),
@@ -650,8 +655,8 @@ class LlmDraftWriter:
             raise DraftGenerationError("모델이 초안을 돌려주지 않았습니다")
         return draft
 
-    def pick_keywords(self, context, focus, today, menu_group=None) -> TrendKeywords:
-        prompt = build_keywords_prompt(context, focus, today, menu_group)
+    def pick_keywords(self, context, focus, today, menu_group=None, keyword=None) -> TrendKeywords:
+        prompt = build_keywords_prompt(context, focus, today, menu_group, keyword)
         try:
             picked = self._structured_keywords.invoke(prompt)
         except self._refusal_errors as exc:
@@ -729,7 +734,8 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         chosen = [state["keyword"]] if state.get("keyword") else []
         try:
             picked = writer.pick_keywords(
-                context, state.get("focus"), date.fromisoformat(state["base_date"]), menu_group=state.get("menu_group")
+                context, state.get("focus"), date.fromisoformat(state["base_date"]), menu_group=state.get("menu_group"),
+                keyword=state.get("keyword") or None,
             )
         except DraftGenerationError as exc:
             if (state.get("focus") or "").strip():

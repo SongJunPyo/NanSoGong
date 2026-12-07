@@ -215,6 +215,7 @@ def test_trend_direction_puts_chosen_keyword_first():
 
     assert result["outcome"] == RecipeOutcome.SAVED
     assert writer.keyword_calls == 1                          # 나머지 검색어는 LLM 이 고른다
+    assert writer.picked_with_keywords == ["두바이 쫀득쿠키"]   # 고른 키워드와 비교할 검색어를 고르게 넘긴다
     assert spring.trend_requests == [["두바이 쫀득쿠키", "뱅쇼", "유자차"]]   # 고른 키워드가 맨 앞, 중복은 한 번만
     saved = spring.saved[0]
     assert saved.payload["keywords"][0] == "두바이 쫀득쿠키"
@@ -639,6 +640,14 @@ def test_llm_writer_does_not_hide_prompt_errors_as_format_errors(monkeypatch):
     with pytest.raises(ValueError, match="placeholder"):
         LlmDraftWriter(model).pick_keywords(CONTRACT_CONTEXT, None, date(2026, 11, 30))
     assert model.prompts == []                                   # 모델을 부르지 않는다
+
+
+def test_keywords_prompt_leaves_a_slot_for_chosen_keyword():
+    chosen = build_keywords_prompt(CONTRACT_CONTEXT, None, date(2026, 11, 30), "DRINK", "흑임자라떼")
+    free = build_keywords_prompt(CONTRACT_CONTEXT, None, date(2026, 11, 30), "DRINK")
+
+    assert "사장님이 고른 키워드\n흑임자라떼\n" in chosen and "1 ~ 4개" in chosen   # 고른 키워드가 맨 앞 한 자리를 쓴다 (합쳐 5개)
+    assert "사장님이 고른 키워드\n(없음)\n" in free and "1 ~ 5개" in free
 
 
 def test_keywords_prompt_has_store_data_but_no_costs_or_stock():
