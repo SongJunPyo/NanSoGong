@@ -44,7 +44,7 @@ public class CouponSuggestController {
         return ResponseEntity.status(started.created() ? HttpStatus.ACCEPTED : HttpStatus.OK).body(started.job());
     }
 
-    @GetMapping("/suggestion-jobs/running")
+    @GetMapping("/suggestion-jobs/running-job")
     @Operation(summary = "진행 중인 AI 쿠폰 제안 작업",
             description = "지금 쿠폰 업무(마지막 결정 이후)로 진행 중인 작업(처음 추천 · 다시 추천)을 runningJob 으로 줍니다. 없으면 null. "
                     + "진행 상태는 GET …/agent/jobs/{jobId} 로 봅니다.")

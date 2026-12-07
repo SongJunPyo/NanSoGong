@@ -102,7 +102,7 @@ class CouponSuggestStartFlowTest {
 
     @Test
     void 진행_중_작업_조회는_없으면_null_시작하면_그_작업_끝나면_다시_null() throws Exception {
-        String running = start + "/running";
+        String running = start + "/running-job";
         user(get(running)).andExpect(status().isOk()).andExpect(jsonPath("$.runningJob").value(nullValue()));
 
         long jobId = jobId(user(post(start)).andExpect(status().isAccepted()));
@@ -120,7 +120,7 @@ class CouponSuggestStartFlowTest {
     void 다른_매장의_진행_중_작업은_볼_수_없다() throws Exception {
         user(post(start)).andExpect(status().isAccepted());
         Long other = memberRepository.save(Member.create("o" + UUID.randomUUID().toString().substring(0, 20), "hash", "남", "010-0000-0001")).getId();
-        mvc.perform(get(start + "/running").with(jwt().jwt(j -> j.subject(String.valueOf(other))))).andExpect(status().isForbidden())
+        mvc.perform(get(start + "/running-job").with(jwt().jwt(j -> j.subject(String.valueOf(other))))).andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
     }
 

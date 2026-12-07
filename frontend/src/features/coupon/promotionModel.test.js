@@ -99,7 +99,7 @@ test('추천 HTTP: 시작 → 작업 조회 → 결정 전 목록 · 한 건 →
     ['GET', '/api/stores/11/agent/suggestions/41'],
     ['POST', '/api/stores/11/coupons/suggestions/41/decisions'],
     ['POST', '/api/stores/11/coupons/suggestions/41/decisions'],
-    ['GET', '/api/stores/11/coupons/suggestion-jobs/running'],
+    ['GET', '/api/stores/11/coupons/suggestion-jobs/running-job'],
   ])
   assert.deepEqual(JSON.parse(calls[4].options.body), { decision: 'REJECTED', reason: '다음 주에 바꿀게요' })
   assert.deepEqual(JSON.parse(calls[5].options.body), { decision: 'APPROVED', reason: null })
