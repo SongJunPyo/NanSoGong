@@ -31,7 +31,7 @@ export default function CartAddModal({ product, open, onClose }) {
                 value={qty[d.no] ?? 0}
                 min={deals.length === 1 ? 1 : 0}
                 max={product.maxEa}
-                label={`${d.optionName ?? '상품'} 수량`}
+                label={d.optionName ? `${d.optionName} 수량` : '수량'}
                 onChange={(v) => setQty((s) => ({ ...s, [d.no]: v }))}
               />
             </li>

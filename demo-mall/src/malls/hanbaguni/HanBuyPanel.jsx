@@ -58,7 +58,7 @@ export default function HanBuyPanel({ product }) {
             <li key={no} className="flex items-center justify-between gap-3 rounded-[6px] bg-wash px-3 py-2.5">
               <span className="min-w-0 truncate text-[13px]">{d.optionName ?? '수량'}</span>
               <div className="flex items-center gap-3">
-                <QuantityStepper value={q} max={product.maxEa} onChange={(v) => setPicked((s) => ({ ...s, [no]: v }))} label={`${d.optionName ?? '상품'} 수량`} />
+                <QuantityStepper value={q} max={product.maxEa} onChange={(v) => setPicked((s) => ({ ...s, [no]: v }))} label={d.optionName ? `${d.optionName} 수량` : '수량'} />
                 <span className="num w-[78px] text-right text-[14px] font-bold">{num(d.salesPrice * q)}원</span>
               </div>
             </li>

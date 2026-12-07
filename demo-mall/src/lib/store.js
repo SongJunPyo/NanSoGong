@@ -6,12 +6,14 @@
 
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import { getDeal, getSeller, shippingFee } from '@/data/products';
+import { DEFAULT_MAX_EA, getDeal, getSeller, shippingFee } from '@/data/products';
 import { MALL } from '@/mall/config';
 import { isValidQuantity, mergeLines, subtractLines } from '@/lib/cart';
+import { expireUnpaidCheckouts } from '@/lib/checkout';
+import { expectedDeliveryDate } from '@/lib/facts';
 
 const GUEST = '__guest';
-const maxOf = (dealNo) => getDeal(dealNo)?.product.maxEa ?? 40;
+const maxOf = (dealNo) => getDeal(dealNo)?.product.maxEa ?? DEFAULT_MAX_EA;
 const SERVER_STORAGE = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 const CHECKOUT_TTL_MS = 30 * 60 * 1000;
 
@@ -195,6 +197,8 @@ export const useMall = create(
       // items 를 주면 장바구니를 거치지 않고 그 상품 · 수량만 주문한다 (상품 상세의 [구매하기]).
       //   items: [{ dealNo, quantity }]. 이때 장바구니는 읽지도 바꾸지도 않는다 (source = DIRECT).
       // items 가 없으면 장바구니에서 고른 상품을 주문한다 (source = CART).
+      // 같은 계정의 결제 안 된 이전 주문서는 만료시킨다 (lib/checkout.js, #516). 계정당 결제할 수 있는 주문서는 하나다.
+      // 줄마다 판매자 이름 · 도착 예정일을 주문서를 만든 시각으로 고정해 둔다 (실행기가 승인 범위와 대조한다).
       proceedToCheckout({ returnUrl, items: direct } = {}) {
         const me = get().session;
         if (!me) return { ok: false, code: 'LOGIN_REQUIRED' };
@@ -212,15 +216,18 @@ export const useMall = create(
         }
         if (lines.length === 0) return { ok: false, code: 'EMPTY', message: '상품을 선택해주세요' };
         const id = randomId('CK');
+        const now = Date.now();
         const items = lines.map((l) => ({
           dealNo: l.dealNo,
           productNo: l.product.no,
           sellerId: l.sellerId,
+          sellerName: getSeller(l.sellerId).name,
           name: l.product.name,
           optionName: l.deal.optionName,
           quantity: l.quantity,
           basePrice: l.basePrice,
           salesPrice: l.salesPrice,
+          expectedDeliveryDate: expectedDeliveryDate(l.product, now),
         }));
         const checkout = {
           id,
@@ -230,11 +237,14 @@ export const useMall = create(
           items,
           addressId: address.id,
           amounts: calcAmounts(items),
-          createdAt: new Date().toISOString(),
-          expiresAt: new Date(Date.now() + CHECKOUT_TTL_MS).toISOString(),
+          createdAt: new Date(now).toISOString(),
+          expiresAt: new Date(now + CHECKOUT_TTL_MS).toISOString(),
           returnUrl: returnUrl ?? null,
         };
-        set((s) => ({ checkouts: { ...s.checkouts, [id]: checkout } }));
+        set((s) => {
+          const expired = expireUnpaidCheckouts(s.checkouts, s.orders, me);
+          return { checkouts: { ...expired.checkouts, [id]: checkout }, orders: expired.orders };
+        });
         return { ok: true, checkoutId: id };
       },
 

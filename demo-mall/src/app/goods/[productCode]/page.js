@@ -3,6 +3,7 @@ import PackShot from '@/components/PackShot';
 import Price from '@/components/Price';
 import BuyBox from '@/components/BuyBox';
 import PickShareBar from '@/components/PickShareBar';
+import GoodsFacts from '@/components/GoodsFacts';
 import { DELIVERY, DELIVERY_FEE, FREE_DELIVERY_MIN, PRODUCTS, STORAGE, getProduct } from '@/data/products';
 import { num, maskName } from '@/lib/format';
 import HanGoods from '@/malls/hanbaguni/HanGoods';
@@ -39,7 +40,7 @@ export default async function GoodsPage({ params }) {
   const { productCode } = await params;
   const p = getProduct(productCode);
   if (!p) notFound();
-  if (IS_HANBAGUNI) return <><HanGoods product={p} /><PickShareBar product={p} /></>;
+  if (IS_HANBAGUNI) return <><HanGoods product={p} /><GoodsFacts product={p} /><PickShareBar product={p} /></>;
   const delivery = DELIVERY[p.delivery];
   const reviews = REVIEW_LINES.map((text, i) => ({ text, name: REVIEWERS[(Number(p.no) + i) % REVIEWERS.length] }));
 
@@ -134,6 +135,7 @@ export default async function GoodsPage({ params }) {
           <p className="mt-4 border-y border-line-soft py-16 text-center text-[14px] text-ink-3">아직 등록된 문의가 없어요.</p>
         </section>
       </div>
+      <GoodsFacts product={p} />
       <PickShareBar product={p} />
     </div>
   );
