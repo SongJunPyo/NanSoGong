@@ -12,11 +12,11 @@ import { won } from '@/lib/format'
 import { useIsDesktop } from '@/hooks/useViewport'
 import { useMallConnections } from '@/features/integration/mallConnectQueries'
 import {
-  useCreateSupplier, useInventoryItem, usePurchaseSetting, useSaveInventoryItem, useSuppliers, useUpdateSupplier,
+  useCreateSupplier, useDeleteSupplier, useInventoryItem, usePurchaseSetting, useSaveInventoryItem, useSuppliers, useUpdateSupplier,
 } from '@/features/inventory/queries'
 import { ITEM_CATEGORIES, ITEM_UNITS, PACK_LABELS, UNIT_LABEL } from '@/features/inventory/display'
 import {
-  isPhone, isWebUrl, leadTimeProblem, mallPickFrom, mallSearchUrl, nextPurchaseConfig, packFillFrom, parseLeadTime, shopNameFromUrl, supplierKind,
+  formatPhoneInput, isPhone, isWebUrl, leadTimeProblem, mallPickFrom, mallSearchUrl, nextPurchaseConfig, packFillFrom, parseLeadTime, shopNameFromUrl, supplierKind,
   withRo,
 } from '@/features/inventory/orderMethod'
 
@@ -222,7 +222,8 @@ function ItemForm({ title, item, setting }) {
   const [category, setCategory] = useState(draft?.category ?? item?.category ?? '기타')
   const [unit, setUnit] = useState(draft?.unit ?? item?.unit ?? 'EA')
   const [packLabel, setPackLabel] = useState(draft?.packLabel ?? item?.purchaseUnit ?? '개')
-  const [packSize, setPackSize] = useState(draft?.packSize ?? (item?.packSize != null ? numberText(item.packSize) : '1'))
+  // 새 품목은 빈칸으로 시작한다. 1을 미리 넣으면 단위를 ml · 팩으로 바꿨을 때 '1팩 = 1ml' 로 저장되기 쉽다 (#567)
+  const [packSize, setPackSize] = useState(draft?.packSize ?? (item?.packSize != null ? numberText(item.packSize) : ''))
   const [packPrice, setPackPrice] = useState(draft?.packPrice ?? numberText(item?.packPrice))
   const [triedSave, setTriedSave] = useState(false)
   const supplier = useSupplierChoice(setting, returned)
@@ -254,9 +255,12 @@ function ItemForm({ title, item, setting }) {
 
   const itemNameError = triedSave && !itemName.trim() ? '품목명을 입력해 주세요' : ''
   const unitLabel = UNIT_LABEL[unit] ?? ''
-  const size = isDecimal(packSize) ? Number(packSize) : 0
-  // 포장 규격은 0보다 큰 수 — 잘못된 값을 1 같은 기본값으로 바꿔 저장하지 않는다
-  const packSizeError = packSize === '' ? '포장 규격을 입력해 주세요' : !isDecimal(packSize) || size <= 0 ? '0보다 큰 수로 입력해 주세요 (소수는 셋째 자리까지)' : ''
+  // 낱개로 사서 낱개로 쓰는 품목(1개 = 1개)만 빈칸을 1로 본다
+  const singlePiece = unit === 'EA' && packLabel === '개'
+  const sizeText = packSize === '' && singlePiece ? '1' : packSize
+  const size = isDecimal(sizeText) ? Number(sizeText) : 0
+  // 포장 규격은 0보다 큰 수 — 잘못된 값을 1 같은 기본값으로 바꿔 저장하지 않는다 (낱개 품목의 빈칸만 예외)
+  const packSizeError = sizeText === '' ? '포장 규격을 입력해 주세요' : !isDecimal(sizeText) || size <= 0 ? '0보다 큰 수로 입력해 주세요 (소수는 셋째 자리까지)' : ''
   const packPriceError = packPrice !== '' && !isWhole(packPrice) ? '구매 단가는 원 단위 정수로 입력해 주세요' : ''
   // 관리 단위 1당 단가 (item.unit_cost, 소수 넷째 자리까지) — 저장은 서버가 계산한다
   const unitCost = size > 0 && packPrice !== '' ? Math.round((Number(packPrice) / size) * 10000) / 10000 : null
@@ -298,10 +302,10 @@ function ItemForm({ title, item, setting }) {
     )
   }
 
-  // 관리 단위를 '개' 로 바꾸면 구매 단위도 1개 = 1개 로 맞춘다
+  // 관리 단위를 '개' 로 바꾸면 구매 단위도 1개 = 1개 로 맞춘다 (빈칸 = 1, 앞서 넣은 ml · g 수를 남기지 않는다)
   const changeUnit = (next) => {
     setUnit(next)
-    if (next === 'EA' && packLabel === '개') setPackSize('1')
+    if (next === 'EA' && packLabel === '개') setPackSize('')
   }
 
   const pair = (a, b) => (
@@ -367,7 +371,7 @@ function ItemForm({ title, item, setting }) {
                   value={packSize}
                   onChange={setPackSize}
                   suffix={unitLabel}
-                  placeholder="1000"
+                  placeholder={singlePiece ? '1' : '1000'}
                   invalid={triedSave && !!packSizeError}
                   errorId={PACK_ERROR_ID}
                 />
@@ -376,7 +380,7 @@ function ItemForm({ title, item, setting }) {
             <InlineError id={PACK_ERROR_ID}>{triedSave ? packSizeError : ''}</InlineError>
             <p className="text-caption text-ink-sub">
               {unit === 'EA' && packLabel === '개'
-                ? '낱개로 사서 낱개로 쓰면 1 그대로 두면 돼요.'
+                ? '낱개로 사서 낱개로 쓰면 비워 두세요. 1개로 저장돼요.'
                 : `메뉴에는 ${unitLabel}로 쓰고 살 때는 ${withRo(packLabel)} 사요. 이 숫자로 팔린 만큼 재고에서 빼고, 몇 ${packLabel} 주문할지 계산해요.`}
             </p>
           </div>
@@ -524,6 +528,7 @@ function SupplierCard({ choice, showErrors, itemName, onFindInMall }) {
   const suppliers = useSuppliers()
   const desktop = useIsDesktop()
   const [sheet, setSheet] = useState(null) // { mode: 'add' } | { mode: 'phone', supplier }
+  const [removing, setRemoving] = useState(null) // 삭제를 묻는 거래처 (#567)
   const [mallSheet, setMallSheet] = useState(false)
 
   const list = suppliers.data ?? []
@@ -558,11 +563,20 @@ function SupplierCard({ choice, showErrors, itemName, onFindInMall }) {
           )}
           {suppliers.isSuccess && regulars.length === 0 && <P>아직 오프라인 거래처가 없어요. 가게 이름과 전화번호를 추가해 주세요.</P>}
           {selected && <RegularHint supplier={selected} onAddPhone={() => setSheet({ mode: 'phone', supplier: selected })} />}
-          <div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <Button variant="text" onClick={() => setSheet({ mode: 'add' })}>
               + 오프라인 거래처 추가
             </Button>
+            {/* 이 품목에 저장된 주 거래처는 지우면 409라서 버튼 대신 안내를 둔다 */}
+            {selected && selected.id !== choice.current?.id && (
+              <Button variant="text" onClick={() => setRemoving(selected)}>
+                {selected.name} 삭제
+              </Button>
+            )}
           </div>
+          {selected && selected.id === choice.current?.id && (
+            <P>{selected.name}을(를) 지우려면 이 품목의 거래처를 다른 거래처로 바꿔 저장한 뒤 지울 수 있어요.</P>
+          )}
         </div>
       ) : !desktop ? (
         // 지금은 모든 기기가 여기다 (useIsDesktop() = false). 아래 상품 주소 입력(데스크톱 분기)을 다시 살리면,
@@ -620,6 +634,16 @@ function SupplierCard({ choice, showErrors, itemName, onFindInMall }) {
       )}
 
       <MallSheet open={mallSheet} malls={choice.malls} onClose={() => setMallSheet(false)} onPick={onFindInMall} />
+
+      <DeleteSupplierSheet
+        key={removing ? `delete-${removing.id}` : 'delete-closed'}
+        supplier={removing}
+        onClose={() => setRemoving(null)}
+        onDeleted={(id) => {
+          if (choice.regularId === id) choice.setRegularId(null)
+          setRemoving(null)
+        }}
+      />
 
       <SupplierSheet
         key={sheet ? `${sheet.mode}-${sheet.supplier?.id ?? 'new'}` : 'closed'}
@@ -717,6 +741,46 @@ function RegularHint({ supplier, onAddPhone }) {
   )
 }
 
+/**
+ * 오프라인 거래처 삭제 확인 시트 (#567). 주문한 기록이 있거나 다른 품목이 주요 거래처로 쓰면 서버가 409 로 막고, 그 문구를 그대로 보여 준다.
+ * 이 품목에 저장된 주요 거래처도 '쓰는 품목'이라 지우려면 먼저 다른 거래처로 바꿔 저장해야 한다
+ */
+function DeleteSupplierSheet({ supplier, onClose, onDeleted }) {
+  const remove = useDeleteSupplier()
+  const [serverError, setServerError] = useState('')
+  const submit = () => {
+    if (!supplier || remove.isPending) return
+    setServerError('')
+    remove.mutate(supplier.id, {
+      onSuccess: () => {
+        toast(`거래처를 삭제했어요 · ${supplier.name}`)
+        onDeleted(supplier.id)
+      },
+      onError: (err) => setServerError(err.message),
+    })
+  }
+  return (
+    <Sheet
+      open={!!supplier}
+      onOpenChange={(open) => !open && onClose()}
+      title={`${supplier?.name ?? ''} 삭제`}
+      description="거래처 목록에서 지워요. 주문한 기록이 있거나 이 거래처를 주요 거래처로 쓰는 품목이 있으면 지울 수 없어요."
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose}>
+            취소
+          </Button>
+          <ButtonLoading loading={remove.isPending} loadingText="삭제 중" onClick={submit}>
+            삭제
+          </ButtonLoading>
+        </>
+      }
+    >
+      {serverError && <p role="alert" className="text-label text-danger">{serverError}</p>}
+    </Sheet>
+  )
+}
+
 /** 오프라인 거래처 추가 (이름 + 전화번호) · 전화번호 추가 시트 */
 function SupplierSheet({ sheet, names, onClose, onSaved }) {
   const create = useCreateSupplier()
@@ -774,7 +838,7 @@ function SupplierSheet({ sheet, names, onClose, onSaved }) {
           <TextField label="가게 이름" value={name} onChange={setName} placeholder="예: □□식자재" maxLength={100} autoFocus
             invalid={tried && !!nameProblem} errorId={SHEET_ERROR_ID} />
         )}
-        <TextField label="전화번호" value={phone} onChange={setPhone} placeholder="예: 02-123-4567" maxLength={30} inputMode="tel"
+        <TextField label="전화번호" value={phone} onChange={(v) => setPhone(formatPhoneInput(v))} placeholder="예: 02-123-4567" maxLength={30} inputMode="tel"
           autoFocus={!adding} invalid={tried && !nameProblem && !!phoneProblem} errorId={SHEET_ERROR_ID} />
         <InlineError id={SHEET_ERROR_ID}>{error}</InlineError>
       </div>

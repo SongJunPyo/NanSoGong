@@ -37,6 +37,27 @@ export const BUSINESS_CARDS = [
     sourceUrl: 'https://www.kakaobank.com/products/sohoCheckCard',
     checkedOn: '2026-12-03',
   },
+  {
+    // 우리카드 공식 사이트의 상품 데이터(상품 코드 101655)로 확인했다 (#567). 상세 화면은 스크립트로 그려져 링크만 건다
+    id: 'woori-nu-biz',
+    name: '우리카드 NU Biz',
+    issuer: '우리카드',
+    type: '신용카드',
+    annualFees: [{ label: '국내전용(BC)·해외겸용', amount: 20000 }],
+    benefits: ['국내외 가맹점 0.5% 기본 포인트 적립', 'OWNER 가맹점(배달앱·온라인 쇼핑·대형마트·해외) 5% 적립', 'OPERATION 가맹점(렌탈, 4대보험료·전기·가스요금 정기결제) 5% 적립'],
+    highlights: [{ category: 'UTILITY', label: '4대보험·전기·가스 정기결제', value: '5% 적립' }, { category: 'GROCERY', label: '대형마트·온라인 쇼핑', value: '5% 적립' }],
+    categories: ['UTILITY', 'GROCERY', 'ONLINE'],
+    spending: '기본 0.5% 적립은 전월 실적 조건과 한도가 없어요. OWNER·OPERATION 5% 적립은 전월 국내 가맹점 이용실적 50만원 이상부터 제공돼요.',
+    limit: '5% 적립 통합 월 한도: 전월 50만원 이상 3만, 100만원 이상 6만, 200만원 이상 9만 포인트 (1포인트 = 1원)',
+    exclusions: [
+      { label: '포인트 적립 제외', detail: '국세·지방세, 공공요금(공과금), 아파트관리비(임대료), 상품권·선불카드 구입·충전, 무이자할부, 각종 수수료·이자·연회비 등은 포인트 적립에서 제외돼요.' },
+      { label: '5% 적립 유의', detail: 'OWNER·OPERATION 5% 적립은 기본 0.5% 적립과 중복되지 않아요. 렌탈·정기결제는 이 카드로 자동납부를 신청해 결제한 건만 적립돼요.' },
+    ],
+    application: '개인사업자 고객만 발급할 수 있고 가족카드는 발급되지 않아요. 우리카드 홈페이지·앱의 개인사업자 신규발급 신청에서 신청하고, 발급 가능 여부는 카드사가 확인해요.',
+    linkLabel: '공식 상품 안내·신청',
+    sourceUrl: 'https://pc.wooricard.com/dcpc/yh1/crd/crd01/H1CRD101S02.do?cdPrdCd=101655',
+    checkedOn: '2026-12-07',
+  },
 ]
 
 /** 30일 이상 지났거나 확인일이 유효하지 않으면 최신 조건 재확인을 안내한다. */

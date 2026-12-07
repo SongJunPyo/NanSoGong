@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { baseText, cleanDecimalInput, formatQty, formatStockTime, hasPack, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint, reorderBasisExplain, reorderSettingBody, expectedDailyUseValue, REORDER_MODE_LABEL, shortageSummaryText, orderEstimate, rowThresholdText, groupBySupplier } from './display.js'
+import { baseText, cleanDecimalInput, compareCategory, formatQty, formatStockTime, hasPack, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint, reorderBasisExplain, reorderSettingBody, expectedDailyUseValue, REORDER_MODE_LABEL, shortageSummaryText, orderEstimate, rowThresholdText, groupBySupplier } from './display.js'
 
 test('시각 글자: 한국 시간, 올해가 아니면 연도를 붙인다', () => {
   const now = new Date('2026-12-01T03:00:00Z')
@@ -17,7 +17,10 @@ test('수량 글자: ml · g 은 구매 단위 하나, 개는 개 하나, 초기
   assert.equal(stockQtyText({ ...milk, estimatedQty: 0 }), '추정 0팩')
   assert.equal(stockQtyText({ unit: 'G', purchaseUnit: '봉', packSize: 1000, estimatedQty: 2500 }), '추정 2.5봉')
   assert.equal(stockQtyText({ unit: 'EA', purchaseUnit: '박스', packSize: 50, estimatedQty: 117 }), '추정 117개') // 개 품목은 박스로 바꾸지 않는다
-  assert.equal(stockQtyText({ unit: 'EA', purchaseUnit: null, packSize: null, estimatedQty: 117.086 }), '추정 117.086개')
+  assert.equal(stockQtyText({ unit: 'EA', purchaseUnit: null, packSize: null, estimatedQty: 117.086 }), '추정 117개') // 개 품목은 정수 반올림 (#567)
+  assert.equal(stockQtyText({ unit: 'EA', purchaseUnit: null, packSize: null, estimatedQty: 117.5 }), '추정 118개')
+  assert.equal(stockQtyText({ unit: 'EA', purchaseUnit: null, packSize: null, estimatedQty: 1234.4 }), '추정 1,234개')
+  assert.equal(stockQtyText({ unit: 'EA', purchaseUnit: null, packSize: null, estimatedQty: -0.3 }), '추정 0개')
   assert.equal(stockQtyText({ ...milk, estimatedQty: null }), '수량 모름')
   assert.equal(stockQtyText({ ...milk, estimatedQty: -200 }), '추정 -0.2팩')
 })
@@ -25,7 +28,7 @@ test('수량 글자: ml · g 은 구매 단위 하나, 개는 개 하나, 초기
 test('기준 · 변동 글자', () => {
   assert.equal(thresholdText(null, 'ML'), '기준 산정 전')
   assert.equal(thresholdText(1500, 'G'), '1,500g')
-  assert.equal(thresholdText(117.086, 'EA'), '117.1개')
+  assert.equal(thresholdText(117.086, 'EA'), '117개')
   assert.equal(formatQty('0.125', 'G'), '0.125g')
   assert.equal(signedQty(2000, 'ML'), '+2,000ml')
   assert.equal(signedQty(-18, 'G'), '-18g')
@@ -216,7 +219,7 @@ test('예상 금액: 추천 수량 × 단가, 거래처 · 단가 · 수량이 �
 test('검토 기준 · 목표 글자: 추정 재고와 같은 핵심 단위', () => {
   assert.equal(rowThresholdText(3000, milk), '3팩')
   assert.equal(rowThresholdText(2500, { unit: 'G', purchaseUnit: '봉', packSize: 1000 }), '2.5봉')
-  assert.equal(rowThresholdText(117.086, { unit: 'EA', purchaseUnit: '박스', packSize: 50 }), '117.1개')
+  assert.equal(rowThresholdText(117.086, { unit: 'EA', purchaseUnit: '박스', packSize: 50 }), '117개')
   assert.equal(rowThresholdText(1500, { unit: 'G', purchaseUnit: null, packSize: null }), '1,500g')
   assert.equal(rowThresholdText(null, milk), '기준 산정 전')
 })
@@ -235,4 +238,10 @@ test('AI 발주 추천 업체별 묶음: 같은 거래처끼리 소계, 거래�
     [null, ['우유'], null, 0],
   ])
   assert.deepEqual(groupBySupplier([]), [])
+})
+
+test('재고 분류는 등록 화면 순서 → 그 밖 분류 → 기타 → 분류 없음 순이다 (#567)', () => {
+  const names = ['기타', '분류 없음', '포장재', '시럽·소스', '굿즈', '원두', '유제품', '과일']
+  assert.deepEqual([...names].sort((a, b) => compareCategory(a, b, '분류 없음')),
+    ['유제품', '원두', '시럽·소스', '포장재', '과일', '굿즈', '기타', '분류 없음'])
 })

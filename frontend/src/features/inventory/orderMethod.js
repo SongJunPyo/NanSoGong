@@ -57,6 +57,31 @@ export function isPhone(text) {
   return digits >= 8 && digits <= 12
 }
 
+/**
+ * 전화번호 입력 칸에 치는 대로 - 를 넣는다 (#567). 숫자만 골라 다시 나눈다 (12자리까지).
+ *   02-123-4567 · 02-1234-5678 · 010-1234-5678 · 031-123-4567 · 1588-1234 · 0507-1234-5678
+ *   + 로 시작하는 국제 번호는 손대지 않는다
+ */
+export function formatPhoneInput(text) {
+  const value = String(text ?? '')
+  if (value.trim().startsWith('+')) return value
+  const d = value.replace(/\D/g, '').slice(0, 12)
+  const join = (...sizes) => {
+    const parts = []
+    let at = 0
+    for (const size of sizes) {
+      if (at >= d.length) break
+      parts.push(d.slice(at, size ? at + size : undefined))
+      at += size || d.length
+    }
+    return parts.join('-')
+  }
+  if (d.startsWith('02')) return d.length <= 9 ? join(2, 3, 0) : join(2, 4, 0)
+  if (/^1[5-9]/.test(d) && d.length <= 8) return join(4, 0)
+  if (d.startsWith('050') && d.length >= 12) return join(4, 4, 0)
+  return d.length <= 10 ? join(3, 3, 0) : join(3, 4, 0)
+}
+
 /** tel: 링크 — 숫자와 맨 앞 + 만 남긴다 */
 export const telHref = (phone) => `tel:${phone.trim().startsWith('+') ? '+' : ''}${phone.replace(/\D/g, '')}`
 

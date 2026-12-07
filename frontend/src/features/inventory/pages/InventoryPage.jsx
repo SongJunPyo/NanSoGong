@@ -11,7 +11,7 @@ import ShortageOverview from '@/features/inventory/components/ShortageOverview'
 import { useDeactivateInventoryItem, useStockSummaries } from '@/features/inventory/queries'
 import OrderRequestSheet from '@/features/purchase/components/OrderRequestSheet'
 import {
-  STOCK_STATUS, STOCK_TABS, baseText, formatStockTime, inventoryItemEmoji, policyAction, sortByStatus, statusHint, stockQtyParts, rowThresholdText,
+  STOCK_STATUS, STOCK_TABS, baseText, compareCategory, formatStockTime, inventoryItemEmoji, policyAction, sortByStatus, statusHint, stockQtyParts, rowThresholdText,
 } from '@/features/inventory/display'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { useIsDesktop } from '@/hooks/useViewport'
@@ -96,10 +96,9 @@ function ManualMark({ row }) {
 
 const matchesName = (row, keyword) => !keyword || row.name.toLowerCase().includes(keyword.toLowerCase())
 
-/** 분류(서버 칸 그대로)별 묶음. 분류 이름 순, 분류 없음은 맨 뒤. 묶음 안은 상태 순 → 이름 순 */
+/** 분류(서버 칸 그대로)별 묶음. 등록 화면 분류 순 → 그 밖 분류 → 기타 → 분류 없음 (compareCategory). 묶음 안은 상태 순 → 이름 순 */
 function groupByCategory(rows) {
-  const names = [...new Set(rows.map((row) => row.category || NO_CATEGORY))].sort((a, b) =>
-    a === NO_CATEGORY ? 1 : b === NO_CATEGORY ? -1 : a.localeCompare(b, 'ko'))
+  const names = [...new Set(rows.map((row) => row.category || NO_CATEGORY))].sort((a, b) => compareCategory(a, b, NO_CATEGORY))
   return names.map((name) => ({ name, items: rows.filter((row) => (row.category || NO_CATEGORY) === name) }))
 }
 

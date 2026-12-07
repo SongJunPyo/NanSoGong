@@ -12,6 +12,7 @@ import com.nansogong.repository.PurchaseSupplierRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
@@ -32,9 +33,9 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 거래처 관리 (#189): 목록 · 상세 · 등록 · 수정, 그리고 다른 도메인이 부르는 계약 메서드.
+ * 거래처 관리 (#189): 목록 · 상세 · 등록 · 수정 · 삭제(#567), 그리고 다른 도메인이 부르는 계약 메서드.
  * 화면용 메서드는 맨 앞에서 StoreService.checkOwner 로 내 매장인지 확인한다 (남의 매장이면 403).
- * 삭제는 없다: 발주 · 품목(주 거래처)이 supplier_id 를 참조한다.
+ * 삭제는 발주 · 품목(주 거래처)이 참조하지 않는 거래처만 한다 (supplier_id 를 참조하므로, 쓰이면 409).
  *
  * TODO(예외): 공용 BusinessException · GlobalExceptionHandler 가 생기면 ResponseStatusException 을 업무 예외로 바꾼다.
  */
@@ -55,6 +56,8 @@ public class PurchaseSupplierService {
      * 배송 기간을 바꾸면 재고 운영 기준을 다시 계산한다 (재고 쪽 계약, #118 보완). 기준 산정이 이 서비스(leadTimeDaysOf)를 불러서 쓸 때 꺼낸다
      */
     private final ObjectProvider<InventoryPolicyService> inventoryPolicyService;
+    /** 거래처 삭제 전에 주 거래처로 쓰는 품목을 센다 (재고 쪽 계약). 재고 품목 서비스가 이 서비스를 부르므로 꺼낼 때 받는다 */
+    private final ObjectProvider<InventoryItemService> inventoryItemService;
     private final AppProperties props;
 
     /**
@@ -128,6 +131,33 @@ public class PurchaseSupplierService {
         }
         log.info("거래처 수정 storeId={} supplierId={}", storeId, supplierId);
         return PurchaseSupplierResponse.from(supplier);
+    }
+
+    /**
+     * 거래처 삭제 (#567). 없거나 다른 매장 거래처면 404.
+     * 그 거래처로 낸 발주가 있거나(상태 무관) 주 거래처로 둔 품목이 있으면 409 (기록을 남기려고 지우지 않는다).
+     * 등록 · 직접 발주와 같은 매장 잠금 안에서 확인하고 지운다. 그 사이 다른 경로가 참조를 만들면 FK 오류를 409로 돌려준다.
+     */
+    @Transactional
+    public void delete(Long memberId, Long storeId, Long supplierId) {
+        storeService.checkOwner(memberId, storeId);
+        purchaseOrderRepository.lockManualOrder(storeId);
+        PurchaseSupplier supplier = find(storeId, supplierId);
+        if (purchaseOrderRepository.existsByStoreIdAndSupplierId(storeId, supplierId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "주문한 기록이 있는 거래처는 지울 수 없어요: " + supplier.getName());
+        }
+        long items = inventoryItemService.getObject().countByDefaultSupplier(storeId, supplierId);
+        if (items > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "품목 %d개가 주요 거래처로 쓰고 있어요. 품목에서 먼저 바꿔 주세요: %s".formatted(items, supplier.getName()));
+        }
+        try {
+            purchaseSupplierRepository.delete(supplier);
+            purchaseSupplierRepository.flush();
+        } catch (DataIntegrityViolationException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "다른 곳에서 쓰고 있는 거래처라 지울 수 없어요: " + supplier.getName());
+        }
+        log.info("거래처 삭제 storeId={} supplierId={}", storeId, supplierId);
     }
 
     // ─── 다른 도메인이 부르는 메서드 (docs/rules/domain.md 도메인 사이 메서드 계약) ───
