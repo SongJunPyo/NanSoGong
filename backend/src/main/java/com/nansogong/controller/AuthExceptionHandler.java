@@ -26,7 +26,7 @@ public class AuthExceptionHandler {
             case 502 -> "NTS_INVALID_RESPONSE";
             default -> "UNAVAILABLE";
         };
-        return ResponseEntity.status(exception.getStatusCode()).body(new AuthErrorResponse(code, exception.getReason()));
+        return ResponseEntity.status(exception.getStatusCode()).headers(exception.getHeaders()).body(new AuthErrorResponse(code, exception.getReason()));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

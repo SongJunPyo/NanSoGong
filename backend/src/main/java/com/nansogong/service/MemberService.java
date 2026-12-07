@@ -47,14 +47,13 @@ public class MemberService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "현재 비밀번호와 새 비밀번호·확인을 모두 입력해 주세요");
             }
             // 세션을 가진 사람이 현재 비밀번호를 계속 넣어 볼 수 없게 회원별로 센다 (#533)
-            String subject = String.valueOf(memberId);
-            failures.check("password-change", subject);
+            var attempt = failures.begin("current-password", String.valueOf(memberId));
             if (request.currentPassword().getBytes(StandardCharsets.UTF_8).length > 72
                     || !passwordEncoder.matches(request.currentPassword(), member.getPasswordHash())) {
-                failures.failed("password-change", subject);
+                attempt.failed();
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "현재 비밀번호가 올바르지 않아요");
             }
-            failures.passed("password-change", subject);
+            attempt.passed();
             if (request.password().getBytes(StandardCharsets.UTF_8).length > 72) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "비밀번호가 너무 길어요. 영문·숫자·기호로 줄여 주세요");
             }

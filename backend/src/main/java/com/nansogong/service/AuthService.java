@@ -82,17 +82,17 @@ public class AuthService {
     /** 로그인: 아이디 찾기 → 비밀번호 비교 → 토큰 발급. 아이디별로 10분 안에 5번 틀리면 429 (#533) */
     @Transactional(readOnly = true)
     public AuthSessionService.IssuedSession login(LoginRequest request) {
-        failures.check("login", request.loginId());
+        var attempt = failures.begin("login", request.loginId());
         // 아이디가 없을 때와 비밀번호가 틀릴 때 같은 메시지: 어느 쪽이 틀렸는지 알려 주면 아이디를 알아내는 데 쓰일 수 있다
         // 없는 아이디도 똑같이 센다: 막히는지 여부로 아이디가 있는지 알 수 없게
         var found = memberRepository.findByLoginId(request.loginId())
                 .filter(m -> request.password().getBytes(StandardCharsets.UTF_8).length <= 72 && passwordEncoder.matches(request.password(), m.getPasswordHash()));
         if (found.isEmpty()) {
-            failures.failed("login", request.loginId());
+            attempt.failed();
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "아이디 또는 비밀번호가 올바르지 않습니다");
         }
         Member member = found.get();
-        failures.passed("login", request.loginId());
+        attempt.passed();
 
         if (member.getStatus() != MemberStatus.ACTIVE) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "이용할 수 없는 계정입니다");
