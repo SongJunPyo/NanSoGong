@@ -64,7 +64,7 @@ public class MenuImproveService {
      */
     public AgentRunningJobResponse running(Long memberId, Long storeId, Long menuId) {
         storeService.checkOwner(memberId, storeId);
-        return new AgentRunningJobResponse(agentJobStartService.findActive(storeId, AgentJobType.MENU_IMPROVE_SUGGEST,
+        return new AgentRunningJobResponse(agentJobStartService.findRunning(storeId, AgentJobType.MENU_IMPROVE_SUGGEST,
                 MenuImproveCheckService.workflowKey(menuId)).orElse(null));
     }
 

@@ -125,7 +125,7 @@ public class CouponSuggestService {
     public AgentRunningJobResponse running(Long memberId, Long storeId) {
         storeService.checkOwner(memberId, storeId);
         String key = workflowKey(storeId, agentSuggestionService.latestDecidedId(storeId, SuggestionType.COUPON).orElse(null));
-        return new AgentRunningJobResponse(agentJobStartService.findActive(storeId, AgentJobType.COUPON_SUGGEST, key).orElse(null));
+        return new AgentRunningJobResponse(agentJobStartService.findRunning(storeId, AgentJobType.COUPON_SUGGEST, key).orElse(null));
     }
 
     /**

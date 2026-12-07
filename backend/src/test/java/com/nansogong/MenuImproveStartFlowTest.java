@@ -136,6 +136,20 @@ class MenuImproveStartFlowTest {
     }
 
     @Test
+    void 기한이_지났는데_정리되지_않은_작업은_조회에서_TIMED_OUT으로_보이고_DB는_바꾸지_않는다() throws Exception {
+        Long menuId = menuRepository.save(Menu.create(storeId, "카페라떼", null, new BigDecimal("4000"), MenuSource.MANUAL)).getId();
+        long jobId = agentJobRepository.save(AgentJob.create(storeId, null, AgentJobType.MENU_IMPROVE_SUGGEST, "menu-improve:menu:" + menuId,
+                Map.of("menuId", menuId), Instant.now().plus(Duration.ofMinutes(10)))).getId();
+        jdbc.update("UPDATE ai_job SET expires_at = now() - interval '1 minute' WHERE ai_job_id = ?", jobId);   // 정리 작업(1분마다)이 닫기 전
+
+        user(get(base + "/" + menuId + "/improve-suggestions/running-job")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.runningJob.jobId").value(jobId))
+                .andExpect(jsonPath("$.runningJob.status").value("FAILED"))
+                .andExpect(jsonPath("$.runningJob.errorCode").value("TIMED_OUT"));
+        assertThat(jdbc.queryForObject("SELECT status FROM ai_job WHERE ai_job_id = ?", String.class, jobId)).isEqualTo("PENDING");   // 조회는 DB 를 바꾸지 않는다
+    }
+
+    @Test
     void 다른_매장의_진행_중_개선_추천은_볼_수_없다() throws Exception {
         Long menuId = menuRepository.save(Menu.create(storeId, "카페라떼", null, new BigDecimal("4000"), MenuSource.MANUAL)).getId();
         Long other = memberRepository.save(Member.create("o" + UUID.randomUUID().toString().substring(0, 20), "hash", "남", "010-0000-0001")).getId();

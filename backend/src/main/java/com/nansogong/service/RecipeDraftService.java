@@ -177,7 +177,7 @@ public class RecipeDraftService {
      */
     public AgentRunningJobResponse runningDraft(Long memberId, Long storeId, Long menuId) {
         storeService.checkOwner(memberId, storeId);
-        return new AgentRunningJobResponse(agentJobStartService.findActive(storeId, AgentJobType.RECIPE_DRAFT, draftWorkflowKey(menuId)).orElse(null));
+        return new AgentRunningJobResponse(agentJobStartService.findRunning(storeId, AgentJobType.RECIPE_DRAFT, draftWorkflowKey(menuId)).orElse(null));
     }
 
     /** 사용 중 품목과 현재 단가 (확인되지 않았으면 null). 레시피 초안 · 신메뉴 추천 맥락이 같이 쓴다 */
