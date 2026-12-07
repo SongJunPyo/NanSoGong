@@ -10,7 +10,7 @@ export const STOCK_STATUS = {
   CHECK_NEEDED: { label: '확인 필요', hint: '기록상 수량이 0보다 적어요. 실사로 맞춰 주세요', mark: '◐', badge: 'bg-warning-bg text-amber-800', bar: 'bg-[#9CA3AF]', order: 1 },
   NOT_INITIALIZED: { label: '초기 재고 필요', hint: '초기 재고를 입력하면 남은 양을 계산해요', mark: '?', badge: 'bg-warning-bg text-amber-800', bar: 'bg-[#9CA3AF]', order: 2 },
   NO_THRESHOLD: { label: '기준 산정 전', hint: '발주 검토 기준이 아직 없어 부족 여부를 판단하지 않아요', mark: '–', badge: 'bg-surface-muted text-[#4B5563]', bar: 'bg-[#9CA3AF]', order: 3 },
-  ENOUGH: { label: '여유', hint: '', mark: '○', badge: 'bg-surface-muted text-[#4B5563]', bar: 'bg-[#9CA3AF]', order: 4 },
+  ENOUGH: { label: '여유', hint: '', mark: '○', badge: 'bg-success-bg text-success', bar: 'bg-success', order: 4 },
 }
 
 /**
@@ -47,7 +47,8 @@ export function policyAction(row) {
 export const STOCK_TABS = [
   { key: 'all', label: '전체', statuses: [] },
   { key: 'shortage', label: '부족', statuses: ['SHORTAGE'] },
-  { key: 'check', label: '확인 필요', statuses: ['CHECK_NEEDED'] },
+  { key: 'check', label: '확인 필요', statuses: ['CHECK_NEEDED', 'NO_THRESHOLD'] },
+  { key: 'enough', label: '여유', statuses: ['ENOUGH'] },
 ]
 
 export const UNIT_LABEL = { G: 'g', ML: 'ml', EA: '개' }
