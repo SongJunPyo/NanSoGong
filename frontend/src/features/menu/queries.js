@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useStoreScope } from '@/hooks/useStoreScope'
 import { menuApi } from '@/api/menu'
+import { AGENT_JOB_FINISHED as FINISHED, pollAgentJob } from '@/utils/agentJob'
 import { loadMenuSuggestionReview } from './menuSuggestionReviewModel'
 import { loadMenuImproveReview, menuImproveRequestIds } from './menuImproveReviewModel'
 import { recentRange, trendKeywordsView } from './menuModel'
@@ -117,8 +118,6 @@ export function useMenuActions() {
   })
 }
 
-const FINISHED = ['SUCCEEDED', 'FAILED', 'CANCELED', 'SUPERSEDED']
-
 /**
  * AI 레시피 초안: 시작(POST …/recipe-drafts) → 작업 진행을 2초마다 조회 → 끝나면 제안을 읽는다.
  * 같은 메뉴의 초안이 진행 중이면 서버가 그 작업을 돌려준다. 상태는 서버가 준 코드 그대로 쓴다.
@@ -134,8 +133,7 @@ export function useRecipeDraft(menuId) {
     queryKey: [...scope.root, 'agent-job', jobId],
     queryFn: ({ signal }) => menuApi.getAgentJob(scope.storeId, jobId, { signal }),
     enabled: scope.ready && Boolean(jobId),
-    // 조회가 실패하면(403 · 404 · 네트워크) 더 묻지 않는다. 끝난 작업도 멈춘다
-    refetchInterval: (query) => query.state.status === 'error' || FINISHED.includes(query.state.data?.status) ? false : 2000,
+    refetchInterval: pollAgentJob(),
   })
   const suggestionId = job.data?.status === 'SUCCEEDED' ? job.data.suggestionId : null
   const suggestion = useQuery({
@@ -235,7 +233,7 @@ export function useNewMenuSuggest() {
     },
     enabled: scope.ready && Boolean(jobId),
     refetchOnWindowFocus: false,
-    refetchInterval: (query) => query.state.status === 'error' || FINISHED.includes(query.state.data?.status) ? false : 2000,
+    refetchInterval: pollAgentJob(),
   })
   const status = start.isPending ? 'STARTING' : start.error ? 'START_FAILED' : job.data?.status ?? (jobId ? 'PENDING' : 'IDLE')
   return {
@@ -300,7 +298,7 @@ export function useMenuImproveReview() {
     },
     enabled: scope.ready && Boolean(entry.jobId),
     refetchOnWindowFocus: false,
-    refetchInterval: (query) => query.state.status === 'error' || FINISHED.includes(query.state.data?.status) ? false : 2000,
+    refetchInterval: pollAgentJob(),
     retry: false,
   })) })
   const results = entries.map((entry, index) => ({ ...entry,

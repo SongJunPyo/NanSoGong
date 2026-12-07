@@ -5,6 +5,7 @@ import { couponApi as couponHttp, getCalendarCoupons } from '@/api/coupon'
 import { useStoreScope } from '@/hooks/useStoreScope'
 import { couponReadScopeKey, promotionsQueryOptions, promotionPerformanceQueryOptions, promotionRedemptionsQueryOptions } from './coupon-read-queries'
 import { JOB_FINISHED, OPEN_STATUSES } from './promotionModel'
+import { pollAgentJob } from '@/utils/agentJob'
 
 export function useCouponReadScope() {
   const { memberId, epoch: sessionEpoch, storeId } = useStoreScope()
@@ -128,8 +129,7 @@ function useCouponJob(startJob) {
     },
     enabled: scope.ready && Boolean(jobId),
     refetchOnWindowFocus: false,
-    // 조회가 실패하면(403 · 404 · 네트워크) 더 묻지 않는다. 끝난 작업도 멈춘다
-    refetchInterval: (query) => query.state.status === 'error' || JOB_FINISHED.includes(query.state.data?.status) ? false : 2000,
+    refetchInterval: pollAgentJob(),
   })
   return {
     job: job.data,

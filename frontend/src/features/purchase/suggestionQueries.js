@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { purchaseApi } from '@/api/purchase'
 import { useStoreScope } from '@/hooks/useStoreScope'
+import { pollAgentJob } from '@/utils/agentJob'
 import { useSuppliers } from '@/features/inventory/queries'
 import { useMallConnections } from '@/features/integration/mallConnectQueries'
 import { jobView } from './suggestionModel'
@@ -37,7 +38,7 @@ export function useSuggestionJob(jobId) {
     queryFn: ({ signal }) => purchaseApi.getAgentJob(scope.storeId, jobId, { signal }),
     enabled: scope.ready && Boolean(jobId),
     refetchOnWindowFocus: false,
-    refetchInterval: (query) => (query.state.status === 'error' || jobView(query.state.data).state !== 'running' ? false : 2000),
+    refetchInterval: pollAgentJob((job) => jobView(job).state !== 'running'),
   })
 }
 
