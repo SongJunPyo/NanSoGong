@@ -19,6 +19,7 @@ from app.browser_loop import StepPicker
 from app.clients.spring import SpringClient
 from app.graphs import coupon, home_analysis, menu_improve, purchase, purchase_execute, purchase_item, sales_analysis
 from app.graphs.recipe import ENTRY_NODE, GRAPH_VERSION, DraftWriter, RecipeOutcome, build_recipe_graph
+from app.item_lookups import ItemLookups
 from app.models.coupon import CouponJobInput
 from app.models.home_analysis import HomeAnalysisJobInput
 from app.models.job import JobErrorCode, JobStatus, JobType
@@ -222,12 +223,17 @@ class PurchaseSuggestHandler:
     graph_version = purchase_item.GRAPH_VERSION
     trace_tag = "purchase-suggest"
 
-    def __init__(self, spring: SpringClient, picker: purchase.CandidatePicker):
+    def __init__(self, spring: SpringClient, picker: purchase.CandidatePicker, executor_url: str = "",
+                 transport: httpx.BaseTransport | None = None):
+        """executor_url: BROWSER 쇼핑몰 상품 확인에 쓰는 실행기 주소 (#580). 없으면 그 조회만 LOOKUP_ERROR 로 작업이 멈춘다.
+        transport 는 테스트에서 가짜 실행기를 넣을 때만 쓴다."""
         self._spring = spring
         self._picker = picker
+        self._lookups = ItemLookups(spring, executor_url, transport=transport)
 
     def build_graph(self, checkpointer) -> CompiledStateGraph:
-        return purchase_item.build_item_purchase_graph(self._spring, self._picker, checkpointer=checkpointer)
+        return purchase_item.build_item_purchase_graph(self._spring, self._picker, checkpointer=checkpointer,
+                                                       lookups=self._lookups)
 
     def initial_state(self, start: JobStart) -> dict[str, Any]:
         alternatives_for = ItemPurchaseJobInput.model_validate(start.input).model_dump(mode="json")

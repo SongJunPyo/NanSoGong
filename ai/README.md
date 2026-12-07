@@ -20,7 +20,7 @@ python -m app.worker          # 워커 (ai-worker). 작업을 받아 처리. 종
 | `AI_DATABASE_URL` | API 서버 · 워커 · migrate | ai 스키마 접속 주소 (Python 전용 계정). 예: `postgresql://ai_app:<AI_DB_PASSWORD>@postgres:5432/nansogong` |
 | `SPRING_BASE_URL` | 워커 | Spring 주소 (예: `http://app:8080`) |
 | `INTERNAL_API_TOKEN` | 워커 | Python → Spring 호출 토큰. Spring `app.internal.token` 과 같은 환경변수 · 같은 값 |
-| `EXECUTOR_BASE_URL` | 워커 (선택) | 브라우저 실행기 주소 (예: `http://10.0.1.20:10000`). 주문서 만들기 작업만 쓴다. 없으면 그 작업만 `FAILED`(`EXECUTOR_NOT_CONFIGURED`) |
+| `EXECUTOR_BASE_URL` | 워커 (선택) | 브라우저 실행기 주소 (예: `http://10.0.1.20:10000`). 주문서 만들기 작업과 발주 제안의 쇼핑몰(`BROWSER`) 상품 확인(#580)이 쓴다. 없으면 주문서 만들기는 `FAILED`(`EXECUTOR_NOT_CONFIGURED`), 발주 제안은 그 조회가 `LOOKUP_ERROR` 라 작업이 멈춘다 |
 | `ANTHROPIC_API_KEY` · `AI_MODEL` | 워커 | Claude 키 · 모델 (기본 `claude-haiku-5-5`). Spring 설정과 같은 이름 |
 | `AI_PROVIDER` · `OPENAI_API_KEY` · `OPENAI_MODEL` | 워커 | (선택) 워커만 OpenAI 로 돌릴 때 `AI_PROVIDER=openai` + OpenAI 키 + GPT 모델 이름 (기본값 없음). 기본 `anthropic`. GPT 이름을 `AI_MODEL` 에 넣지 않는다 (Spring 이 Claude 모델로 읽음) |
 | `LANGSMITH_TRACING` | 워커 | `true` 면 LangSmith 로 추적을 보낸다. 기본 꺼짐 |

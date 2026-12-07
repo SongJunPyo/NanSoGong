@@ -36,6 +36,7 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
 from app.clients.spring import SpringClient
+from app.item_lookups import ItemLookups
 from app.graphs.purchase import (
     MAX_CANDIDATE_LOOKUPS,
     MAX_CANDIDATES_SHOWN,
@@ -224,8 +225,14 @@ def build_payload(plan: ItemPlan, validation: ItemValidation) -> ItemPurchasePay
     return ItemPurchasePayload(item_id=plan.item_id, designated=plan.designated, candidates=rows)
 
 
-def build_item_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpointer=None):
-    """그래프를 조립한다. spring · picker 를 밖에서 넣어 주므로 테스트에서 가짜로 바꿀 수 있다."""
+def build_item_purchase_graph(spring: SpringClient, picker: CandidatePicker, checkpointer=None,
+                              lookups: ItemLookups | None = None):
+    """그래프를 조립한다. spring · picker 를 밖에서 넣어 주므로 테스트에서 가짜로 바꿀 수 있다.
+
+    상품 조회 · 검색은 lookups 를 거친다 (#580): Spring 이 바로 답하면 그 결과, BROWSER 쇼핑몰은 실행기에서 열기 → 끝내기
+    뒤 결과를 묻는다 (app/item_lookups.py). 없으면 실행기 주소 없이 만든다 (BROWSER 202 는 LOOKUP_ERROR → 작업 멈춤).
+    """
+    lookups = lookups or ItemLookups(spring, executor_url="")
 
     def context_of(state: ItemPurchaseState) -> ItemPurchaseContext:
         return ItemPurchaseContext.model_validate(state["context"])
@@ -288,7 +295,7 @@ def build_item_purchase_graph(spring: SpringClient, picker: CandidatePicker, che
             if config and config.product_url:   # 주소로 조회할 방법이 정해지기 전까지 검색으로 바꿔 사지 않는다
                 return no_plan(state, {"supplierId": supplier_id, "productRef": None, "outcome": "DESIGNATED_URL_ONLY"})
             return start_search(state, {"supplierId": supplier_id, "productRef": None, "outcome": "NO_DESIGNATED_PRODUCT"})
-        result = spring.lookup_item_product(state["job_id"], ItemLookupRequest(payload=LookupProductPayload(product_id=ref)))
+        result = lookups.lookup(state["job_id"], ItemLookupRequest(payload=LookupProductPayload(product_id=ref)))
         outcome, line = candidate_from_lookup(item, ref, result, config.option_id, None, supplier_id, None)
         if outcome is None:
             return stopped(result)
@@ -306,7 +313,7 @@ def build_item_purchase_graph(spring: SpringClient, picker: CandidatePicker, che
         keyword = search_keyword(context_of(state).item)
         if not keyword:                         # 검색어도 품목명도 비었다: 어느 쇼핑몰에서도 찾을 수 없다
             return next_mall(state, search | {"malls": []})
-        result = spring.search_item_products(
+        result = lookups.search(
             state["job_id"],
             ItemSearchRequest(supplier_id=target["supplierId"], mall_key=target["mallKey"],
                               payload=SearchProductsPayload(keyword=keyword)),
@@ -347,7 +354,7 @@ def build_item_purchase_graph(spring: SpringClient, picker: CandidatePicker, che
         target = search["target"]
         product_id, *rest = search["picks"]
         item = context_of(state).item
-        result = spring.lookup_item_product(
+        result = lookups.lookup(
             state["job_id"],
             ItemLookupRequest(supplier_id=target["supplierId"], mall_key=target["mallKey"],
                               payload=LookupProductPayload(product_id=product_id)),

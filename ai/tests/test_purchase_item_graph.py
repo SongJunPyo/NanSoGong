@@ -3,13 +3,21 @@
 가짜 Spring · 가짜 선택기만 쓴다 (실제 모델 · 쇼핑몰 · Spring 호출 없음).
 """
 
+import json
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
 import pytest
 from langchain_core.exceptions import OutputParserException
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.graphs.purchase import MAX_CANDIDATE_LOOKUPS, MAX_CANDIDATES_SHOWN, CandidatePickError, LlmCandidatePicker
 from app.graphs.purchase_item import GRAPH_VERSION, MAX_PARTNER_MALLS, build_item_purchase_graph
+from app.item_lookups import ItemLookups
+from app.models.purchase_execute import CommandToken
 from app.models.purchase_item import ItemPurchasePayload
+from tests.fake_browser import COMMAND_ID, FakeBrowser, executor_transport
 from tests.test_purchase_graph import FakeChatModel
 from tests.purchase_item_fakes import (
     CONTEXT,
@@ -29,6 +37,7 @@ from tests.purchase_item_fakes import (
     summary,
 )
 
+CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "purchase-suggest"
 COFFEE = lookup("P-1001")                                # 지정 상품: 23,000 × 10 + 배송비 3,000 = 233,000 (12-01 도착)
 SAME_MALL = lookup("P-2001", name="브라질 산토스 원두 1kg", sellerName="라마바 로스터리", price=24500, shippingFee=2500,
                    expectedDeliveryDate="2026-12-04")      # 247,500
@@ -280,6 +289,49 @@ def test_pick_failure_is_logged_without_prompt_or_answer(caplog):
     assert state["outcome"] == "NO_PLAN"                              # 선택 실패는 그 쇼핑몰만 넘어간다
     assert "대안 후보 선택 실패 (OutputParserException)" in caplog.text    # 모델 설정 문제를 알 수 있게 오류 종류만
     assert "비밀 응답" not in caplog.text
+
+
+# ---------- 쇼핑몰(BROWSER) 상품 확인: 202 → 실행기 → 결과 묻기 (#580) ----------
+
+
+def browser_lookup_graph(polls: list) -> tuple[FakeItemSpring, FakeBrowser, list[float], Any]:
+    """지정 상품(P-1001) 조회에 Spring 이 202 토큰(계약 예시)을 주는 그래프. 실행기 · 시계는 가짜다."""
+    raw = json.loads((CONTRACTS / "lookup.accepted.response.json").read_text(encoding="utf-8"))
+    raw["commandId"] = raw["command"]["commandId"] = COMMAND_ID           # 가짜 실행기 주소에 맞춘다
+    spring = FakeItemSpring(tokens={("main", "P-1001"): CommandToken.model_validate(raw)},
+                            polls={UUID(COMMAND_ID): polls})
+    browser = FakeBrowser(answer_page=lambda path: path == "/goods/P-1001")
+    slept: list[float] = []
+    clock = {"now": 0.0}
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        clock["now"] += seconds
+
+    lookups = ItemLookups(spring, "http://executor:10000", transport=executor_transport(browser, raw["commandToken"]),
+                          sleep=sleep, clock=lambda: clock["now"])
+    return spring, browser, slept, build_item_purchase_graph(spring, FakePicker(), lookups=lookups)
+
+
+def test_browser_designated_lookup_goes_through_the_executor_and_saves():
+    spring, browser, slept, graph = browser_lookup_graph([None, COFFEE.model_copy(update={"command_id": UUID(COMMAND_ID)})])
+
+    state = graph.invoke(dict(START_INPUT))
+
+    assert state["outcome"] == "SAVED"
+    assert [(r.action.value, r.path) for r in browser.received] == [("open", "/goods/P-1001"), ("finish", None)]
+    assert spring.polled == [UUID(COMMAND_ID)] * 2 and slept == [1.0]
+    assert [c.product_ref for c in saved_payload(spring).candidates] == ["P-1001"]
+    assert spring.calls == [("main", "P-1001")]                       # 쓸 수 있으니 대안을 찾지 않는다
+
+
+def test_browser_lookup_without_result_stops_the_job_like_a_lookup_error():
+    spring, _, _, graph = browser_lookup_graph([])                    # 30초 안에 결과가 오지 않는다
+
+    state = graph.invoke(dict(START_INPUT))
+
+    assert (state["outcome"], state["stop_reason"]) == ("LOOKUP_STOPPED", "LOOKUP_ERROR")
+    assert spring.saved == [] and spring.calls == [("main", "P-1001")]   # 품절이 아니므로 대안을 찾지 않는다
 
 
 # ---------- 멈춤 · 계획 없음 ----------
