@@ -79,6 +79,54 @@ class PurchaseCheckoutCommandsTest {
         assertThat(entry.get("command")).isEqualTo(command);
     }
 
+    // ---- 결과 대조 (Task 7) ----
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void checkCheckoutAcceptsContractExample() throws Exception {
+        Map<String, Object> result = JSON.readValue(Files.readString(Path.of("../contracts/executor/result.create-checkout.succeeded.json")), Map.class);
+        Map<String, Object> payload = Map.of("maxTotalAmount", 52000, "items", List.of(
+                Map.of("productId", "P-1001", "optionId", "OPT-WHOLE", "qty", 1),
+                Map.of("productId", "P-1002", "optionId", "OPT-DEFAULT", "qty", 1)));
+
+        assertThat(PurchaseCheckoutCommands.checkCheckout(payload, (Map<String, Object>) result.get("data"))).isEmpty();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void checkCheckoutRejectsOverLimitUnknownProductAndBadUrl() throws Exception {
+        Map<String, Object> data = (Map<String, Object>) JSON.readValue(Files.readString(Path.of("../contracts/executor/result.create-checkout.succeeded.json")), Map.class).get("data");
+        Map<String, Object> payload = Map.of("maxTotalAmount", 25999, "items", List.of(
+                Map.of("productId", "P-1001", "optionId", "OPT-WHOLE", "qty", 1),
+                Map.of("productId", "P-1002", "optionId", "OPT-DEFAULT", "qty", 1)));
+        assertThat(PurchaseCheckoutCommands.checkCheckout(payload, data)).isPresent();
+
+        Map<String, Object> onlyOne = Map.of("maxTotalAmount", 52000, "items", List.of(Map.of("productId", "P-1002", "optionId", "OPT-DEFAULT", "qty", 1)));
+        assertThat(PurchaseCheckoutCommands.checkCheckout(onlyOne, data)).isPresent();
+
+        Map<String, Object> badUrl = new java.util.HashMap<>(data);
+        badUrl.put("checkoutUrl", "javascript:alert(1)");
+        Map<String, Object> both = Map.of("maxTotalAmount", 52000, "items", List.of(
+                Map.of("productId", "P-1001", "optionId", "OPT-WHOLE", "qty", 1), Map.of("productId", "P-1002", "optionId", "OPT-DEFAULT", "qty", 1)));
+        assertThat(PurchaseCheckoutCommands.checkCheckout(both, badUrl)).isPresent();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void paidOrderMatchesCheckoutIdAndIgnoresPendingOrOtherCheckout() throws Exception {
+        Map<String, Object> data = (Map<String, Object>) JSON.readValue(Files.readString(Path.of("../contracts/executor/result.list-orders.paid.json")), Map.class).get("data");
+
+        assertThat(PurchaseCheckoutCommands.paidOrder(data, "CK-8F21")).get().satisfies(paid -> {
+            assertThat(paid.orderNo()).isEqualTo("ORD-CK8F21");
+            assertThat(paid.paidAmount()).isEqualTo(26000);
+            assertThat(paid.orderedAt()).isEqualTo(Instant.parse("2026-11-30T01:12:40Z"));
+        });
+        assertThat(PurchaseCheckoutCommands.paidOrder(data, "CK-OTHER")).isEmpty();
+        Map<String, Object> order = new java.util.HashMap<>(((List<Map<String, Object>>) data.get("orders")).get(0));
+        order.put("paymentStatus", "PENDING");
+        assertThat(PurchaseCheckoutCommands.paidOrder(Map.of("orders", List.of(order)), "CK-8F21")).isEmpty();
+    }
+
     private static Set<String> keys(JsonNode node) {
         Set<String> keys = new TreeSet<>();
         node.propertyNames().forEach(keys::add);

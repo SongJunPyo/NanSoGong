@@ -18,6 +18,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
 
@@ -138,6 +139,70 @@ final class PurchaseCheckoutCommands {
         payment.putAll(changes);
         copy.put("payment", payment);
         return copy;
+    }
+
+    // ---- 결과 대조 ----
+
+    /** 결제 확인에 쓸 주문 (LIST_ORDERS 결과에서 주문서 번호가 같고 결제된 주문) */
+    record PaidOrder(String orderNo, long paidAmount, Instant orderedAt) {}
+
+    /**
+     * 실행기가 만든 주문서를 Spring 이 한 번 더 본다 (실행기 대조를 믿되, 결제 링크가 사장님에게 가기 전 마지막 확인):
+     * totalAmount ≤ maxTotalAmount, 담긴(INCLUDED) 품목이 하나 이상, 모든 품목이 명령의 상품 · 옵션이고 수량이 같음, checkoutUrl 이 http(s).
+     * @return 어긋난 이유 (맞으면 빈 값)
+     */
+    @SuppressWarnings("unchecked")
+    static Optional<String> checkCheckout(Map<String, Object> createPayload, Map<String, Object> data) {
+        if (data == null) {
+            return Optional.of("주문서 내용이 없음");
+        }
+        if (!(data.get("checkoutUrl") instanceof String url) || !url.matches("(?i)^https?://.+")) {
+            return Optional.of("주문서 링크가 http(s) 가 아님");
+        }
+        if (!(data.get("totalAmount") instanceof Number total) || !(createPayload.get("maxTotalAmount") instanceof Number max)
+                || total.longValue() > max.longValue()) {
+            return Optional.of("주문서 금액이 상한을 넘음");
+        }
+        Map<String, Integer> ordered = new HashMap<>();
+        if (createPayload.get("items") instanceof List<?> items) {
+            for (Object o : items) {
+                Map<String, Object> item = (Map<String, Object>) o;
+                ordered.put(item.get("productId") + "|" + item.get("optionId"), ((Number) item.get("qty")).intValue());
+            }
+        }
+        if (!(data.get("items") instanceof List<?> lines) || lines.isEmpty()) {
+            return Optional.of("주문서 품목이 없음");
+        }
+        int included = 0;
+        for (Object o : lines) {
+            Map<String, Object> line = (Map<String, Object>) o;
+            Integer qty = ordered.get(line.get("productId") + "|" + line.get("optionId"));
+            if (qty == null) {
+                return Optional.of("명령에 없는 상품이 주문서에 있음");
+            }
+            if ("INCLUDED".equals(line.get("status"))) {
+                if (!(line.get("qty") instanceof Number q) || q.intValue() != qty) {
+                    return Optional.of("주문서 수량이 승인과 다름");
+                }
+                included++;
+            }
+        }
+        return included == 0 ? Optional.of("주문서에 담긴 품목이 없음") : Optional.empty();
+    }
+
+    /** LIST_ORDERS 결과에서 주문서 번호가 같고 paymentStatus = PAID 인 주문 (계약: PENDING 은 결제 완료가 아니다) */
+    @SuppressWarnings("unchecked")
+    static Optional<PaidOrder> paidOrder(Map<String, Object> listOrdersData, String checkoutId) {
+        if (listOrdersData == null || checkoutId == null || !(listOrdersData.get("orders") instanceof List<?> orders)) {
+            return Optional.empty();
+        }
+        for (Object o : orders) {
+            Map<String, Object> order = (Map<String, Object>) o;
+            if (checkoutId.equals(order.get("checkoutId")) && "PAID".equals(order.get("paymentStatus")) && order.get("paidAmount") instanceof Number paid) {
+                return Optional.of(new PaidOrder((String) order.get("orderNo"), paid.longValue(), instant(order.get("orderedAt"))));
+            }
+        }
+        return Optional.empty();
     }
 
     // ---- 화면 · 안내 ----

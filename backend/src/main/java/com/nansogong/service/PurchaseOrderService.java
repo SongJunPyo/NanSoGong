@@ -352,6 +352,21 @@ public class PurchaseOrderService {
         log.info("주문 대기로 줄 옮김 storeId={} from={} to={} lines={} reason={}", storeId, order.getId(), target.getId(), moving.size(), reason);
     }
 
+    /** 주문서가 승인 범위와 달라(SCOPE_MISMATCH) 보내지 않은 발주를 취소한다 (#408). REQUESTED · 미결제일 때만, 줄은 닫는다 (입고 예정에서 빠짐) */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void cancelCheckout(Long storeId, Long purchaseOrderId, String reason, Instant now) {
+        PurchaseOrder order = lockOrder(storeId, purchaseOrderId);
+        if (order.getStatus() != PurchaseOrderStatus.REQUESTED || order.getPaymentStatus() == PurchasePaymentStatus.PAID) {
+            return;
+        }
+        purchaseOrderItemRepository.findByPurchaseOrderIdOrderById(order.getId()).stream()
+                .filter(line -> !line.getLineStatus().isFinished())
+                .forEach(line -> line.closeRemaining(CANCEL_REASON + ": " + reason, now));
+        order.cancel();
+        purchaseOrderRepository.flush();
+        log.info("주문서 범위 불일치로 발주 취소 storeId={} purchaseOrderId={}", storeId, order.getId());
+    }
+
     /** 주문서에서 빠진 줄(EXCLUDED)을 닫고 금액을 다시 정한다 (#408). 이미 끝난 줄은 건너뛴다 */
     @Transactional(propagation = Propagation.MANDATORY)
     public void closeExcludedLines(Long storeId, Long purchaseOrderId, Collection<Long> lineIds, String reason, Instant now) {
