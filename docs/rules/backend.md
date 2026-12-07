@@ -242,6 +242,7 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 - 기능마다 **흐름 테스트를 최소 1개** 만든다 (07_cicd `TransferFlowTest` 처럼). Testcontainers를 쓰므로 Docker가 필요하다.
 - AI 호출은 mock으로 바꾼다.
+- 오늘 누적 매출의 테스트 주문은 한국 자정처럼 조회 전에 발생한 시각으로 만든다. 조회 시각에 따른 집계 경계는 테스트 안의 고정 `Clock`으로 자정·오전·정오·밤을 확인하고 실제 실행 시간을 기다리지 않는다. 미래 주문 제외 조건은 유지한다.
 - 실행: `cd backend && ./gradlew test`. 커밋 전 최소 확인: `./gradlew compileJava`
 
 ## 매장 자금 계획 조회 · 계산
