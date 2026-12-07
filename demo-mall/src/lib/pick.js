@@ -8,7 +8,10 @@ export const PICK_LIMIT = 10; // 고르기 화면에 보여 줄 상품 수
 const KEY = 'nansogong-pick';
 const TTL_MS = 60 * 60 * 1000; // 1시간 지나면 고르기를 끝난 것으로 본다
 
-/** 돌아갈 주소 + 고른 상품 → 난소공으로 돌아갈 주소. 기존 쿼리는 두고 상품 칸만 덧붙인다 */
+/**
+ * 돌아갈 주소 + 고른 상품 → 난소공으로 돌아갈 주소. 기존 쿼리는 두고 상품 칸만 덧붙인다.
+ * 상품 칸: mallKey · productRef · optionId · productName · sellerName · packAmount(용량 숫자) · packUnit(g · mL · 개) · packKind(포장 모양) · price(판매가)
+ */
 export function pickShareHref(returnUrl, { mallKey, product, deal }) {
   const u = new URL(returnUrl);
   const params = {
@@ -17,6 +20,11 @@ export function pickShareHref(returnUrl, { mallKey, product, deal }) {
     optionId: deal?.no ?? '',
     productName: deal?.optionName ? `${product.name} · ${deal.optionName}` : product.name,
     sellerName: product.seller?.name ?? '',
+    // 품목 화면이 포장 규격 · 구매 단가를 미리 채운다 (사장님이 고칠 수 있다)
+    packAmount: product.unit?.amount ? String(product.unit.amount) : '',
+    packUnit: product.unit?.label ?? '',
+    packKind: product.kind ?? '',
+    price: Number.isFinite(deal?.salesPrice ?? product.salesPrice) ? String(deal?.salesPrice ?? product.salesPrice) : '',
   };
   Object.entries(params).forEach(([k, v]) => (v ? u.searchParams.set(k, v) : u.searchParams.delete(k)));
   return u.toString();

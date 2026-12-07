@@ -16,7 +16,7 @@ import {
 } from '@/features/inventory/queries'
 import { ITEM_CATEGORIES, ITEM_UNITS, PACK_LABELS, UNIT_LABEL } from '@/features/inventory/display'
 import {
-  isPhone, isWebUrl, leadTimeProblem, mallPickFrom, mallSearchUrl, nextPurchaseConfig, parseLeadTime, shopNameFromUrl, supplierKind,
+  isPhone, isWebUrl, leadTimeProblem, mallPickFrom, mallSearchUrl, nextPurchaseConfig, packFillFrom, parseLeadTime, shopNameFromUrl, supplierKind,
   withRo,
 } from '@/features/inventory/orderMethod'
 
@@ -227,6 +227,21 @@ function ItemForm({ title, item, setting }) {
   const [triedSave, setTriedSave] = useState(false)
   const supplier = useSupplierChoice(setting, returned)
 
+  // 포장 규격 · 구매 단가는 오프라인이거나 온라인 상품이 정해졌을 때만 묻는다 (온라인은 고른 상품마다 달라서)
+  const showPack = supplier.tab === 'offline' || supplier.hasOnlineProduct
+  // 쇼핑몰에서 상품을 새로 고르면 그 상품의 용량 · 포장 · 판매가로 한 번 채운다. 그 뒤에는 사장님이 고친 값을 그대로 둔다
+  const pickKey = supplier.picked ? `${supplier.picked.mallKey}:${supplier.picked.productRef}:${supplier.picked.optionId ?? ''}` : null
+  const [filled, setFilled] = useState({ key: null, mismatch: false })
+  if (pickKey && pickKey !== filled.key) {
+    const fill = packFillFrom(supplier.picked.pack, { unit, unitLocked })
+    if (fill.unit) setUnit(fill.unit)
+    if (fill.packSize) setPackSize(fill.packSize)
+    if (fill.packLabel) setPackLabel(fill.packLabel)
+    if (fill.packPrice !== undefined) setPackPrice(fill.packPrice)
+    setFilled({ key: pickKey, mismatch: Boolean(fill.mismatch) })
+  }
+  const filledFromPick = pickKey != null && filled.key === pickKey
+
   // 쇼핑몰 검색 화면으로 간다: 입력 중인 값을 두고, 품목명으로 찾는다. 새 품목은 아직 번호가 없어 new 로 돌아온다
   const findInMall = (mall) => {
     const itemKey = String(savedId ?? 'new')
@@ -250,14 +265,16 @@ function ItemForm({ title, item, setting }) {
 
   const saveItem = () => {
     setTriedSave(true)
-    if (!itemName.trim() || packSizeError || packPriceError || supplier.productUrlError || supplier.leadTimeError) return
+    if (!itemName.trim() || (showPack && (packSizeError || packPriceError)) || supplier.productUrlError || supplier.leadTimeError) return
     const itemBody = {
       name: itemName.trim(),
       itemType,
       category,
       purchaseUnit: packLabel,
-      packSize: size,
-      packPrice: packPrice === '' ? null : Number(packPrice),
+      // 묻지 않은 경우(온라인 상품을 아직 안 고름)는 저장된 값을 그대로 둔다
+      ...(showPack
+        ? { packSize: size, packPrice: packPrice === '' ? null : Number(packPrice) }
+        : { packSize: item?.packSize ?? 1, packPrice: item?.packPrice ?? null }),
       ...(savedId ? {} : { unit }), // 관리 단위는 등록 때만 (수정 요청에는 없다)
     }
     save.mutate(
@@ -320,64 +337,77 @@ function ItemForm({ title, item, setting }) {
         <SelectField label={unitLocked ? '관리 단위 (바꿀 수 없어요)' : '관리 단위'} value={unit} onChange={changeUnit} options={ITEM_UNITS} disabled={unitLocked} />,
       )}
 
-      {/* 포장 규격(pack_size) — 주문은 구매 단위(병 · 봉)로, 재고 · 레시피는 관리 단위(ml · g)로 세서 둘을 잇는다
-          '포장 규격'이라는 말만으로는 왜 필요한지 몰라서, 제목은 질문으로 · 아래에 쓰임을 한 줄로 */}
-      <div className="flex flex-col gap-2">
-        <Label>살 때 1{packLabel}에 몇 {unitLabel} 들어 있나요?</Label>
-        <div className="flex items-center gap-2">
-          <span className="text-body font-bold text-ink">1</span>
-          <span className="relative w-24 shrink-0">
-            <select
-              aria-label="구매 단위"
-              value={packLabel}
-              onChange={(e) => setPackLabel(e.target.value)}
-              className={`${inputCls} appearance-none pr-8`}
-            >
-              {withCurrent(PACK_LABELS, item?.purchaseUnit).map((p) => (
-                <option key={p}>{p}</option>
-              ))}
-            </select>
-            <ChevronDown size={16} aria-hidden="true" className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-ink-sub" />
-          </span>
-          <span className="text-body font-bold text-ink">=</span>
-          <div className="min-w-0 flex-1">
-            <NumberField
-              value={packSize}
-              onChange={setPackSize}
-              suffix={unitLabel}
-              placeholder="1000"
-              invalid={triedSave && !!packSizeError}
-              errorId={PACK_ERROR_ID}
-            />
-          </div>
-        </div>
-        <InlineError id={PACK_ERROR_ID}>{triedSave ? packSizeError : ''}</InlineError>
-        <p className="text-caption text-ink-sub">
-          {unit === 'EA' && packLabel === '개'
-            ? '낱개로 사서 낱개로 쓰면 1 그대로 두면 돼요.'
-            : `메뉴에는 ${unitLabel}로 쓰고 살 때는 ${withRo(packLabel)} 사요. 이 숫자로 팔린 만큼 재고에서 빼고, 몇 ${packLabel} 주문할지 계산해요.`}
-        </p>
-      </div>
-
-      <div className="flex flex-col gap-1.5">
-        <NumberField
-          label={`구매 단가 · 1${packLabel}`}
-          value={packPrice}
-          onChange={setPackPrice}
-          suffix="원"
-          placeholder="예: 2800"
-          invalid={!!packPriceError}
-          errorId={PRICE_ERROR_ID}
-        />
-        <InlineError id={PRICE_ERROR_ID}>{packPriceError}</InlineError>
-        {unitCost != null && (
-          <p className="text-caption text-ink-sub">
-            {unitLabel === '개' ? '1개' : `1${unitLabel}`}당 {unitCost.toLocaleString('ko-KR', { maximumFractionDigits: 4 })}원으로 원가를 계산해요
-          </p>
-        )}
-      </div>
-
       <SupplierCard choice={supplier} showErrors={triedSave} itemName={itemName} onFindInMall={findInMall} />
+
+      {showPack && (
+        <>
+          {/* 포장 규격(pack_size) — 주문은 구매 단위(병 · 봉)로, 재고 · 레시피는 관리 단위(ml · g)로 세서 둘을 잇는다
+              '포장 규격'이라는 말만으로는 왜 필요한지 몰라서, 제목은 질문으로 · 아래에 쓰임을 한 줄로 */}
+          <div className="flex flex-col gap-2">
+            <Label>살 때 1{packLabel}에 몇 {unitLabel} 들어 있나요?</Label>
+            <div className="flex items-center gap-2">
+              <span className="text-body font-bold text-ink">1</span>
+              <span className="relative w-24 shrink-0">
+                <select
+                  aria-label="구매 단위"
+                  value={packLabel}
+                  onChange={(e) => setPackLabel(e.target.value)}
+                  className={`${inputCls} appearance-none pr-8`}
+                >
+                  {withCurrent(PACK_LABELS, item?.purchaseUnit).map((p) => (
+                    <option key={p}>{p}</option>
+                  ))}
+                </select>
+                <ChevronDown size={16} aria-hidden="true" className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-ink-sub" />
+              </span>
+              <span className="text-body font-bold text-ink">=</span>
+              <div className="min-w-0 flex-1">
+                <NumberField
+                  value={packSize}
+                  onChange={setPackSize}
+                  suffix={unitLabel}
+                  placeholder="1000"
+                  invalid={triedSave && !!packSizeError}
+                  errorId={PACK_ERROR_ID}
+                />
+              </div>
+            </div>
+            <InlineError id={PACK_ERROR_ID}>{triedSave ? packSizeError : ''}</InlineError>
+            <p className="text-caption text-ink-sub">
+              {unit === 'EA' && packLabel === '개'
+                ? '낱개로 사서 낱개로 쓰면 1 그대로 두면 돼요.'
+                : `메뉴에는 ${unitLabel}로 쓰고 살 때는 ${withRo(packLabel)} 사요. 이 숫자로 팔린 만큼 재고에서 빼고, 몇 ${packLabel} 주문할지 계산해요.`}
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <NumberField
+              label={`구매 단가 · 1${packLabel}`}
+              value={packPrice}
+              onChange={setPackPrice}
+              suffix="원"
+              placeholder="예: 2800"
+              invalid={!!packPriceError}
+              errorId={PRICE_ERROR_ID}
+            />
+            <InlineError id={PRICE_ERROR_ID}>{packPriceError}</InlineError>
+            {unitCost != null && (
+              <p className="text-caption text-ink-sub">
+                {unitLabel === '개' ? '1개' : `1${unitLabel}`}당 {unitCost.toLocaleString('ko-KR', { maximumFractionDigits: 4 })}원으로 원가를 계산해요
+              </p>
+            )}
+          </div>
+          {supplier.tab === 'online' && (
+            <p className="-mt-2 text-caption text-ink-sub">
+              {filledFromPick && filled.mismatch
+                ? '고른 상품의 용량 단위가 관리 단위와 달라요. 1개에 몇 들어 있는지는 직접 입력해 주세요.'
+                : filledFromPick
+                  ? '고른 상품의 용량 · 가격으로 채웠어요. 실제로 사는 값과 다르면 고쳐 주세요.'
+                  : '온라인에서 사는 상품의 용량 · 가격이에요. 다르면 고쳐 주세요.'}
+            </p>
+          )}
+        </>
+      )}
 
       <ButtonLoading loading={save.isPending} loadingText="저장하고 있어요" onClick={saveItem}>
         저장
@@ -480,6 +510,7 @@ function useSupplierChoice(setting, returned) {
 
   return {
     tab, setTab, regularId, setRegularId, shopName, keptShop, current, clearsSupplier,
+    hasOnlineProduct: Boolean(picked || keptShop || shopName), // 온라인에서 살 상품(또는 쇼핑몰)이 정해졌는지
     picked, currentPick, setPickEdit, malls, leadTimeEdits,
     shopLabel: shopName ?? (keptShop && validUrl ? keptShop.name : null), // 상품 페이지를 열 쇼핑몰 이름
     productUrl, setProductUrl, productUrlError, toSave,

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { isPhone, isWebUrl, leadTimeProblem, mallPickFrom, mallSearchUrl, nextPurchaseConfig, parseLeadTime, orderMethodOf, shopFromUrl, shopNameFromUrl, supplierKind, telHref, withRo } from './orderMethod.js'
+import { isPhone, isWebUrl, leadTimeProblem, mallPickFrom, mallSearchUrl, nextPurchaseConfig, packFillFrom, parseLeadTime, orderMethodOf, shopFromUrl, shopNameFromUrl, supplierKind, telHref, withRo } from './orderMethod.js'
 
 const setting = (over) => ({ itemId: 3, defaultSupplierId: 7, supplierName: null, orderChannel: null, contact: null, purchaseConfig: null, ...over })
 
@@ -107,7 +107,7 @@ test('쇼핑몰에서 돌아온 상품: 아는 쇼핑몰 · 상품 번호만 받
   assert.deepEqual(
     mallPickFrom('?mallPick=1&mallKey=saebyeok&productRef=5100102&optionId=51001021&productName=%EC%9A%B0%EC%9C%A0&sellerName=%EC%83%88%EB%B2%BD%EA%B3%B3%EA%B0%84', malls),
     { mallKey: 'saebyeok', mallName: '새벽곳간', productRef: '5100102', optionId: '51001021', productName: '우유', sellerName: '새벽곳간',
-      productUrl: 'https://saebyeok.example.com/goods/5100102' })
+      productUrl: 'https://saebyeok.example.com/goods/5100102', pack: { amount: null, unit: null, kind: null, price: null } })
   assert.equal(mallPickFrom('?mallPick=1', malls), null) // 취소하고 돌아옴
   assert.equal(mallPickFrom('?mallKey=other&productRef=1', malls), null)
   assert.equal(mallPickFrom('?mallKey=saebyeok&productRef=../x', malls), null)
@@ -118,4 +118,21 @@ test('구매 설정: 쇼핑몰에서 고른 상품은 상품 번호 · 옵션 ·
   assert.deepEqual(
     nextPurchaseConfig(previous, { supplierChanged: true, productRef: '5100102', optionId: '51001021', productUrl: 'https://s.example.com/goods/5100102' }),
     { maxUnitPrice: 3, productRef: '5100102', optionId: '51001021', productUrl: 'https://s.example.com/goods/5100102' })
+})
+
+test('쇼핑몰에서 돌아온 상품: 용량 · 포장 · 가격은 아는 값만 받는다', () => {
+  const malls = [{ mallKey: 'saebyeok', mallName: '새벽곳간', baseUrl: 'https://s.example.com' }]
+  const ok = mallPickFrom('?mallKey=saebyeok&productRef=5100201&packAmount=1000&packUnit=g&packKind=bag&price=22000', malls)
+  assert.deepEqual(ok.pack, { amount: 1000, unit: 'g', kind: 'bag', price: 22000 })
+  const bad = mallPickFrom('?mallKey=saebyeok&productRef=5100201&packAmount=-1&packUnit=lb&packKind=can&price=1.5', malls)
+  assert.deepEqual(bad.pack, { amount: null, unit: null, kind: null, price: null })
+})
+
+test('포장 규격 채우기: 새 품목은 관리 단위를 상품에 맞추고, 바꿀 수 없으면 다른 단위의 규격은 비운다', () => {
+  const pack = { amount: 1000, unit: 'g', kind: 'bag', price: 22000 }
+  assert.deepEqual(packFillFrom(pack, { unit: 'EA', unitLocked: false }), { unit: 'G', packSize: '1000', packLabel: '봉', packPrice: '22000' })
+  assert.deepEqual(packFillFrom(pack, { unit: 'G', unitLocked: true }), { packSize: '1000', packLabel: '봉', packPrice: '22000' })
+  assert.deepEqual(packFillFrom(pack, { unit: 'ML', unitLocked: true }), { mismatch: true, packLabel: '봉', packPrice: '22000' })
+  assert.deepEqual(packFillFrom({ amount: null, unit: null, kind: null, price: 0 }, { unit: 'G', unitLocked: true }), { packPrice: '0' })
+  assert.deepEqual(packFillFrom(null, { unit: 'G', unitLocked: true }), {})
 })

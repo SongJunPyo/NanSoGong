@@ -135,7 +135,8 @@ export function mallSearchUrl(baseUrl, keyword, returnUrl) {
 /**
  * 쇼핑몰에서 돌아온 주소의 쿼리 → 고른 상품. 아는 쇼핑몰(malls 의 mallKey)이고 상품 번호가 있을 때만.
  * 상품 주소는 쇼핑몰이 보낸 값을 믿지 않고 그 쇼핑몰 주소로 만든다
- *   { mallKey, mallName, productRef, optionId, productName, sellerName, productUrl } | null
+ *   { mallKey, mallName, productRef, optionId, productName, sellerName, productUrl, pack } | null
+ *   pack = { amount, unit('g' · 'mL' · '개'), kind, price } 칸마다 모르면 null (포장 규격 · 구매 단가를 미리 채울 때)
  */
 export function mallPickFrom(search, malls) {
   const q = new URLSearchParams(search)
@@ -151,5 +152,44 @@ export function mallPickFrom(search, malls) {
     productName: clip(q.get('productName'), 200) || productRef,
     sellerName: clip(q.get('sellerName'), 100) || null,
     productUrl: `${mall.baseUrl.replace(/\/+$/, '')}/goods/${encodeURIComponent(productRef)}`,
+    pack: packFrom(q),
   }
+}
+
+const PACK_UNITS = { g: 'G', mL: 'ML', 개: 'EA' } // 쇼핑몰 용량 단위 → 관리 단위
+// 쇼핑몰 포장 모양 → 구매 단위 (모르는 모양은 채우지 않는다)
+const PACK_KIND_LABEL = { carton: '팩', punnet: '팩', bag: '봉', pouch: '봉', bottle: '병', jar: '병', box: '박스', tray: '박스', block: '개', tub: '개' }
+
+function packFrom(q) {
+  const num = (key) => (q.get(key)?.trim() ? Number(q.get(key)) : NaN) // 칸이 없으면 0 이 아니라 모름
+  const amount = num('packAmount')
+  const price = num('price')
+  return {
+    amount: Number.isFinite(amount) && amount > 0 && amount <= 10_000_000 ? amount : null,
+    unit: PACK_UNITS[q.get('packUnit')] ? q.get('packUnit') : null,
+    kind: PACK_KIND_LABEL[q.get('packKind')] ? q.get('packKind') : null,
+    price: Number.isInteger(price) && price >= 0 && price <= 1_000_000_000 ? price : null,
+  }
+}
+
+/**
+ * 고른 쇼핑몰 상품으로 채울 포장 규격 · 구매 단가 (화면 입력 글자). 바꿀 값만 돌려준다.
+ *   관리 단위를 아직 바꿀 수 있으면(새 품목) 상품 용량 단위로 맞춘다. 바꿀 수 없는데 단위가 다르면 포장 규격은 채우지 않는다 (mismatch)
+ *   예) 1kg 원두 → { unit: 'G', packSize: '1000', packLabel: '봉', packPrice: '22000' }
+ */
+export function packFillFrom(pack, { unit, unitLocked }) {
+  if (!pack) return {}
+  const fill = {}
+  const target = pack.unit ? PACK_UNITS[pack.unit] : null
+  if (target && pack.amount) {
+    if (target === unit || !unitLocked) {
+      if (target !== unit) fill.unit = target
+      fill.packSize = String(pack.amount)
+    } else {
+      fill.mismatch = true
+    }
+  }
+  if (pack.kind) fill.packLabel = PACK_KIND_LABEL[pack.kind]
+  if (pack.price != null) fill.packPrice = String(pack.price)
+  return fill
 }
