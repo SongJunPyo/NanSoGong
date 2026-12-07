@@ -86,13 +86,15 @@ python -m scripts.check_traces --project nansogong-dev --days 14
 
 ### 품질 평가 (LangSmith Experiments)
 
-실제 모델 답의 품질을 같은 입력 묶음(데이터셋)으로 재서 바꾸기 전후를 비교한다 (`evals/`, #472). 지금은 매출 AI 분석 · 홈 AI 운영 분석 · 쿠폰 제안이 있다. 공통 방식 · 채점은 `evals/common.py`. **실제 모델을 부른다 (과금).** CI 는 돌리지 않는다.
+실제 모델 답의 품질을 같은 입력 묶음(데이터셋)으로 재서 바꾸기 전후를 비교한다 (`evals/`, #472). 지금은 매출 AI 분석 · 홈 AI 운영 분석 · 쿠폰 제안 · 레시피 초안 · 신메뉴 추천이 있다. 공통 방식 · 채점은 `evals/common.py`. **실제 모델을 부른다 (과금).** CI 는 돌리지 않는다.
 
 ```bash
 cd ai
 python -m evals.sales_analysis                    # 매출 분석. 입력마다 3번
 python -m evals.home_analysis --repetitions 1     # 홈 분석. 입력마다 1번
 SMOKE_LOGIN_ID=demo-campus SMOKE_PASSWORD=… python -m evals.coupon   # 쿠폰 제안. 로컬 compose 필요 (아래)
+SMOKE_LOGIN_ID=demo-campus SMOKE_PASSWORD=… python -m evals.recipe   # 레시피 초안. 로컬 compose 필요
+SMOKE_LOGIN_ID=demo-campus SMOKE_PASSWORD=… python -m evals.new_menu # 신메뉴 추천. 로컬 compose 필요
 ```
 
 - 필요한 것: 모델 키 · `AI_MODEL`, `LANGSMITH_API_KEY` (환경변수 또는 저장소 `.env`). Spring 은 가짜다 (데이터셋의 맥락을 그대로 돌려준다)
@@ -107,7 +109,11 @@ SMOKE_LOGIN_ID=demo-campus SMOKE_PASSWORD=… python -m evals.coupon   # 쿠폰 
   | 개인정보 · 비밀값으로 보이는 곳이 있어 올리지 않습니다 | 데이터셋 예시는 마스킹을 거치지 않고 올라가서, 올리기 전에 추적 점검과 같은 검사를 한다. 걸린 입력 파일을 고친다 |
 
 - `tests/test_evals_<업무>.py` 도 같은 개인정보 검사를 한다 (그 PC 에 있는 파일만. CI 는 계약 예시만 본다)
-- 쿠폰 제안(`evals/coupon.py`)은 검사를 Spring 이 해서(마진 · 예산 · 기간 충돌 계산) 가짜 Spring 을 쓰지 않는다. 로컬 compose 의 실제 Spring 으로 처음 추천 → 재생성 요청(입력) 작업을 실제로 돌리고, 저장된 제안(`PENDING` · `NEEDS_FIX`, 고친 횟수)으로 채점한다. 띄우는 방법 · 계정 · 로컬 DB 확인은 [연동 스모크](#연동-스모크-실제-연결-과금)와 같다. 처음 추천 점수는 `initial_*`, 검증 실패 사유 코드 수도 출력한다. 사전 점검 보류는 점수에서 뺀다. 입력은 파일이 아니라 코드의 재생성 요청 문장이라 `evals/data/` 가 필요 없다
+- 쿠폰 제안 · 레시피 초안 · 신메뉴 추천은 검사를 Spring 이 해서(쿠폰 조건 · 레시피 단위 환산 · 원가) 가짜 Spring 을 쓰지 않는다 (공통 틀 `evals/live.py`). 로컬 compose 의 실제 Spring 으로 작업을 실제로 돌리고, 결과(통과 여부 · 결과 제안의 `generation_context.revisions`)로 채점한다. 띄우는 방법 · 계정 · 로컬 DB 확인은 [연동 스모크](#연동-스모크-실제-연결-과금)와 같다. 입력은 파일이 아니라 코드에 있어 `evals/data/` 가 필요 없다
+  - 쿠폰 제안(`evals/coupon.py`): 입력 = 재생성 요청 문장. 실행마다 처음 추천 → 재생성을 돌린다 (처음 추천 점수는 `initial_*`). 사전 점검 보류는 점수에서 뺀다
+  - 레시피 초안(`evals/recipe.py`): 입력 = `demo-campus` 데모 메뉴 이름. 검증 실패(`VALIDATION_FAILED`)로 끝나면 한도까지 고친 것으로 센다
+  - 신메뉴 추천(`evals/new_menu.py`): 입력 = 화면 시작 요청(조건 없음 · 사장님 조건 · 남은 재료 먼저 · 요즘 뜨는 메뉴), 재료는 `demo-campus` 데모 재료 이름. 매장 자료 부족은 점수에서 뺀다
+  - 끝나면 통과하지 못한 결과의 모양(오류 코드 · 제안 상태)과, 워커 추적의 검증 단계에서 모은 **검증 실패 사유 코드 수**(다시 쓰기 원인)를 출력한다
 - 결과는 LangSmith → Datasets & Experiments 에서 실험끼리 비교한다. 실험 메타데이터에 모델 이름 · `graphVersion` 이 남는다
 
 | 지표 | 뜻 | 좋은 방향 |
