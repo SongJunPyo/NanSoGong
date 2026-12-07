@@ -3,10 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
 import { Button, Card, Eyebrow, Field, H1, H2, KV, P } from '@/components/common/ui'
 import { won } from '@/lib/format'
-import { useRegisterDirectOrder } from '@/features/purchase/queries'
-import { ButtonLoading } from '@/components/ui/loading'
 import { toast } from '@/components/ui/toast'
-import { newId } from '@/utils/id'
 
 /** 26-1 직접 주문 등록 (UF-13 2B · 3B) — 쿠팡 등에서 주문하고 돌아와서 실제 내역을 남긴다 */
 export default function DirectOrderPage() {
@@ -23,27 +20,9 @@ export default function DirectOrderPage() {
   const { id } = useParams()
   const [actualQty, setActualQty] = useState(qty)
   const [arriveText, setArriveText] = useState(`2026.${arrive}`)
-  const register = useRegisterDirectOrder()
-  const [requestId] = useState(() => newId()) // 두 번 눌러도 한 번만 등록
 
-  // AI 발주 추천으로 만든 발주(o-rec-…)는 실제로 '주문 완료'로 바꾸고 그 발주 상세로 돌아간다
-  //   그 밖(시연용 발주)은 예전처럼 시연 상세로 돌아간다
-  const submit = () => {
-    if (!id?.startsWith('o-rec-')) {
-      navigate(`/orders/${id ?? 'o1'}`, { replace: true })
-      return
-    }
-    register.mutate(
-      { requestId, orderId: id, detail: { qty: actualQty, arrive: arriveText.replace(/^\d{4}\./, '') } },
-      {
-        onSuccess: () => {
-          toast(`${supplier} 주문 내역을 등록했어요`)
-          navigate(`/orders/${id}`, { replace: true })
-        },
-        onError: (err) => toast(err.message, { tone: 'error' }),
-      },
-    )
-  }
+  // 시연용 화면: 등록 내용을 저장하지 않고 발주 상세(시연)로 돌아간다. 실제 직접 발주 등록은 서버 API(#89)로 바꾼다
+  const submit = () => navigate(`/orders/${id ?? 'o1'}`, { replace: true })
 
   const copy = async () => {
     try {
@@ -78,9 +57,7 @@ export default function DirectOrderPage() {
       <P tone="mute" small>
         결제 금액이 추천보다 다르면 실제 금액으로 고쳐 주세요. 비용 · 원가 계산에 그대로 반영돼요.
       </P>
-      <ButtonLoading loading={register.isPending} loadingText="등록하고 있어요" onClick={submit}>
-        등록하고 발주 상세로
-      </ButtonLoading>
+      <Button onClick={submit}>등록하고 발주 상세로</Button>
     </Screen>
   )
 }

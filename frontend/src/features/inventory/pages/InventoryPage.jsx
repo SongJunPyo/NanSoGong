@@ -8,10 +8,9 @@ import InventoryTabs from '@/features/inventory/components/InventoryTabs'
 import InventoryHeader from '@/features/inventory/components/InventoryHeader'
 import PullToRefresh from '@/features/inventory/components/PullToRefresh'
 import ReorderBasisTip from '@/features/inventory/components/ReorderBasisTip'
-import OrderPlanModal from '@/features/inventory/components/OrderPlanModal'
 import ShortageOverview from '@/features/inventory/components/ShortageOverview'
 import { useDeactivateInventoryItem, useStockSummaries } from '@/features/inventory/queries'
-import { useOpenStockOrder } from '@/features/purchase/queries'
+import OrderRequestSheet from '@/features/purchase/components/OrderRequestSheet'
 import {
   STOCK_STATUS, STOCK_TABS, baseText, formatStockTime, policyAction, sortByStatus, statusHint, stockQtyParts, rowThresholdText,
 } from '@/features/inventory/display'
@@ -73,20 +72,8 @@ const tipExtra = (row) => [
   { label: '재고 계산', value: baseText(row) },
 ]
 
-/** [발주 신청] — 부족 품목에만. 누르면 발주안 팝업. 이미 진행 중인 발주가 있으면 [발주 진행 중] → 그 발주 상세 (같은 품목을 두 번 주문하지 않게) */
+/** [발주 신청] — 부족 품목에만. 누르면 AI 발주 제안을 시작한다 (열린 제안이 있으면 그 제안으로, OrderRequestSheet) */
 function OrderButton({ row, onOrder }) {
-  const open = useOpenStockOrder(row.itemId)
-  if (open) {
-    return (
-      <Link
-        to={open.to}
-        aria-label={`${row.name} 발주 진행 중: ${open.status}`}
-        className="relative z-10 inline-flex h-10 shrink-0 items-center rounded-lg border border-line bg-white px-3 text-caption font-bold text-woori-deep hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue"
-      >
-        발주 진행 중
-      </Link>
-    )
-  }
   return (
     <button
       type="button"
@@ -125,7 +112,7 @@ export default function InventoryPage() {
   const [query, setQuery] = useState('')
   const [closed, setClosed] = useState([]) // 접은 분류
   const [deactivating, setDeactivating] = useState(null) // 사용 중지 확인 창
-  const [ordering, setOrdering] = useState(null) // 발주안 팝업 (부족 품목)
+  const [ordering, setOrdering] = useState(null) // [발주 신청]을 누른 부족 품목
 
   const keyword = query.trim()
   const rows = sortByStatus(stocks.data?.content)
@@ -305,7 +292,7 @@ export default function InventoryPage() {
         tone="danger"
         onConfirm={confirmDeactivate}
       />
-      <OrderPlanModal row={ordering} onClose={() => setOrdering(null)} />
+      <OrderRequestSheet row={ordering} onClose={() => setOrdering(null)} />
     </Screen>
   )
 }
