@@ -4,7 +4,7 @@
     python -m evals.sales_analysis                     # 입력마다 3번 (실제 모델, 과금)
     python -m evals.sales_analysis --repetitions 1
 
-- 입력: 계약 예시 + evals/data/sales-analysis/*.json. 기간 · 단계는 맥락의 값을 쓴다
+- 입력: 계약 예시 + evals/data/sales-analysis/*.json (저장소에 없다, .gitignore. 평가하는 사람이 따로 가진다). 기간 · 단계는 맥락의 값을 쓴다
 - 가짜 Spring: tests/sales_analysis_fakes.py
 """
 

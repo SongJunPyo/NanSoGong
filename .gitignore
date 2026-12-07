@@ -40,6 +40,8 @@ __pycache__/
 .venv/
 .ipynb_checkpoints/
 ml/data/
+# AI 품질 평가 입력 (ai/evals/, #472). 데모 데이터로 돌린 실제 맥락이라 평가하는 사람이 따로 가진다
+ai/evals/data/
 
 ### 배포 (infra/dev/update.sh 가 기록하는 dev 이미지 태그) ###
 .deploy-tags

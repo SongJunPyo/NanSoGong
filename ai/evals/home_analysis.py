@@ -4,7 +4,7 @@
     python -m evals.home_analysis                      # 입력마다 3번 (실제 모델, 과금)
     python -m evals.home_analysis --repetitions 1
 
-- 입력: 계약 예시 + evals/data/home-analysis/*.json. 기준 날짜는 맥락의 businessDate 를 쓴다 (실제 작업도 같은 값이다)
+- 입력: 계약 예시 + evals/data/home-analysis/*.json (저장소에 없다, .gitignore. 평가하는 사람이 따로 가진다). 기준 날짜는 맥락의 businessDate 를 쓴다 (실제 작업도 같은 값이다)
 - 가짜 Spring: tests/home_analysis_fakes.py
 """
 

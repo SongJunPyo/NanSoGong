@@ -20,8 +20,12 @@ def evaluate_once(*drafts) -> tuple[dict, dict[str, float]]:
     return outputs, scores
 
 
-def test_examples_have_unique_names_and_cover_every_stage():
+def test_examples_have_unique_names():
     assert len(BY_NAME) == len(EXAMPLES)
+
+
+@pytest.mark.skipif(len(EXAMPLES) == 1, reason="evals/data/ 입력 파일이 없다 (저장소에 올리지 않는다. CI 는 계약 예시만 본다)")
+def test_examples_cover_every_stage():
     assert {workflow_request(example["context"])["stage"] for example in EXAMPLES} == {"COMBINED", "DIAGNOSIS", "ACTIONS"}
 
 

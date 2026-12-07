@@ -21,7 +21,7 @@ def evaluate_once(*drafts) -> tuple[dict, dict[str, float]]:
 
 
 def test_examples_have_unique_names():
-    assert len(BY_NAME) == len(EXAMPLES) > 1
+    assert len(BY_NAME) == len(EXAMPLES)
 
 
 @pytest.mark.parametrize("name", BY_NAME)
