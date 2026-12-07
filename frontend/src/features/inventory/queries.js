@@ -1,8 +1,7 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { inventoryApi } from '@/api/inventory'
 import { purchaseApi } from '@/api/purchase'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 
 // ---- 서버 재고 API (#178) ----
 // 캐시는 회원 · 세션 · 매장으로 나눈다. 다른 매장 · 이전 로그인의 자료를 보여 주지 않는다.
@@ -15,9 +14,7 @@ export const COUNT_PAGE_SIZE = 5
 export const HISTORY_PAGE_SIZE = 10
 
 function useInventoryScope() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   return { memberId, epoch, storeId, ready: Boolean(memberId && storeId), root: ['inventory-server', memberId, epoch, storeId] }
 }
 
@@ -142,7 +139,7 @@ export function useSuppliers() {
   })
 }
 
-/** 품목 한 건의 발주 필요량 줄 (발주 신청 팝업). 한 품목 API 가 없어서 필요 목록에서 꺼낸다. 목록에 없으면 data 가 null */
+/** 품목 한 건의 발주 필요량 줄 (발주 신청 시트의 단골 가게 안내). 한 품목 API 가 없어서 필요 목록에서 꺼낸다. 목록에 없으면 data 가 null */
 export function usePurchaseNeed(itemId, { enabled = true } = {}) {
   const scope = useInventoryScope()
   return useQuery({
@@ -186,6 +183,7 @@ export const useUpdateSupplier = () =>
  * 품목 저장 → (공급처를 보냈으면) 구매 설정 저장. 둘은 따로 요청이라 품목만 저장되고 공급처가 실패할 수 있다:
  * 그때는 오류를 던지지 않고 { item, supplierError } 로 돌려준다 (화면이 품목을 다시 만들지 않게 새 번호로 이어 간다).
  * supplier: { supplierId } 이미 있는 거래처 | { shopName } 쇼핑몰 (없으면 BROWSER 거래처로 만든다) | { supplierId: null } 주 거래처 없음
+ *   | { mall: { mallKey, name } } 제휴 쇼핑몰 ("쇼핑몰에서 찾아보기"로 고른 상품. 그 mallKey 거래처, 없으면 만든다)
  *   + leadTimeDays (선택): 그 거래처의 배송 기간을 이 값으로 바꾼다 (null = 모름). 거래처 값이라 같은 거래처의 다른 품목에도 적용된다.
  *     구매 설정보다 먼저 저장해서, 서버가 주 거래처 저장 직후 다시 계산하는 운영 기준이 새 배송 기간을 쓴다 (#118 보완)
  */
@@ -198,11 +196,14 @@ export function useSaveInventoryItem() {
       const item = itemId ? await inventoryApi.updateItem(storeId, itemId, itemBody) : await inventoryApi.createItem(storeId, itemBody)
       if (!supplier) return { item }
       try {
-        const target = supplier.shopName ? await shopSupplier(storeId, supplier.shopName, supplier.leadTimeDays) : supplier.current ?? null
-        const defaultSupplierId = supplier.shopName ? target.id : supplier.supplierId
+        const target = supplier.mall
+          ? await mallSupplier(storeId, supplier.mall, supplier.leadTimeDays)
+          : supplier.shopName ? await shopSupplier(storeId, supplier.shopName, supplier.leadTimeDays) : supplier.current ?? null
+        const defaultSupplierId = supplier.mall || supplier.shopName ? target.id : supplier.supplierId
         if (target && supplier.leadTimeDays !== undefined && (target.leadTimeDays ?? null) !== supplier.leadTimeDays) {
-          const { name, orderChannel, contact } = target
-          await purchaseApi.updateSupplier(storeId, target.id, { name, orderChannel, contact, leadTimeDays: supplier.leadTimeDays })
+          // 수정은 통째로 바꾸므로 제휴 쇼핑몰 키(mallKey)도 그대로 보낸다 (빠뜨리면 지워진다)
+          const { name, orderChannel, contact, mallKey } = target
+          await purchaseApi.updateSupplier(storeId, target.id, { name, orderChannel, contact, leadTimeDays: supplier.leadTimeDays, mallKey: mallKey ?? null })
         }
         await inventoryApi.updatePurchaseSetting(storeId, item.id, { defaultSupplierId, purchaseConfig })
         return { item }
@@ -212,6 +213,28 @@ export function useSaveInventoryItem() {
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: scope.root }),
   })
+}
+
+/**
+ * 제휴 쇼핑몰 거래처. 그 mallKey 거래처가 있으면 그 거래처, 없으면 쇼핑몰 이름 · BROWSER · mallKey 로 만든다 (배송 기간을 함께).
+ * 찾기는 서버 목록의 mallKey 조건으로 한다 (거래처가 많아도 한 번에). 동시에 만들어져 409 면 다시 찾는다.
+ * 다시 찾아도 없으면 mallKey 없는 같은 이름 거래처 때문이라, 사장님이 알아들을 수 있게 안내한다
+ */
+async function mallSupplier(storeId, { mallKey, name }, leadTimeDays) {
+  const find = async () => {
+    const page = await purchaseApi.getSuppliers(storeId, { mallKey, size: 1 })
+    return page?.content?.find((s) => s.mallKey === mallKey) ?? null
+  }
+  const found = await find()
+  if (found) return found
+  try {
+    return await purchaseApi.createSupplier(storeId, { name, orderChannel: 'BROWSER', mallKey, leadTimeDays: leadTimeDays ?? null })
+  } catch (err) {
+    if (err?.status !== 409) throw err
+    const again = await find()
+    if (again) return again
+    throw new Error(`이미 '${name}' 이름의 다른 거래처가 있어 쇼핑몰 거래처로 연결하지 못했어요. 오프라인 탭에서 그 거래처를 고르거나 다른 쇼핑몰을 골라 주세요.`, { cause: err })
+  }
 }
 
 /**

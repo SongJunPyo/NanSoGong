@@ -8,11 +8,12 @@ import { useCouponReadScope } from '../queries'
 import { useCouponPreviews } from '../useCouponPreviews'
 import { newId } from '@/utils/id'
 import { todayDateKey } from '@/utils/format'
-import { COUPON_PREVIEW_NOTICE, initialCouponDraft, couponDraftErrors, couponExpiry, couponPreviewEditable, couponSendErrors, createCouponPreview } from '../couponComposerModel'
+import { COUPON_PREVIEW_NOTICE, initialCouponDraft, couponDraftErrors, couponExpiry, couponPreviewEditable, couponSendErrors, createCouponPreview, couponDraftFromCondition, couponConditionFromDraft } from '../couponComposerModel'
 import CouponSuggestionComposer from '../components/CouponSuggestionComposer'
 import CouponRevisionComposer from '../components/CouponRevisionComposer'
 import CouponPreview from '../components/CouponPreview'
-import CouponContentFields from '../components/CouponContentFields'
+import { EditForm } from './PromotionEditPage'
+import { periodText, scheduleText } from '../promotionModel'
 import CouponSendFields from '../components/CouponSendFields'
 import BenefitsTabs from '../components/BenefitsTabs'
 
@@ -55,18 +56,17 @@ export function CouponComposer({ record } = {}) {
   const storeName = stores.data?.find((store) => store.storeId === scope.storeId)?.name ?? '우리 매장'
   const options = (menus.data ?? []).filter((menu) => menu.menuType === 'MENU' && !menu.deletedAt && menu.saleStatus !== 'INACTIVE')
   const names = options.filter((menu) => draft.menuIds.includes(menu.id)).map((menu) => menu.name)
-  const change = (key, value) => { setDraft((current) => ({ ...current, [key]: value })); setErrors({}) }
   const changeSend = (key, value) => { setSend((current) => ({ ...current, [key]: value })); setErrors({}) }
   const focusHeading = () => requestAnimationFrame(() => heading.current?.focus())
   const move = (next) => { setStep(next); setErrors({}); focusHeading() }
-  const submit = (event) => {
-    event.preventDefault()
+  const submit = (event, nextDraft = draft) => {
+    event?.preventDefault()
     if (step === 1) {
-      const issues = couponDraftErrors(draft)
-      if (draft.scope === 'MENU' && (menus.isError || draft.menuIds.some((id) => !options.some((menu) => menu.id === id)))) issues.menuIds = '판매 중인 상품을 다시 확인해 주세요.'
+      const issues = couponDraftErrors(nextDraft)
+      if (nextDraft.scope === 'MENU' && (menus.isError || nextDraft.menuIds.some((id) => !options.some((menu) => menu.id === id)))) issues.menuIds = '판매 중인 상품을 다시 확인해 주세요.'
       if (Object.keys(issues).length) { setErrors(issues); focusHeading(); return }
       if (record) {
-        try { setResult(previews.update(record.id, { draft, menuNames: names })); focusHeading() }
+        try { setResult(previews.update(record.id, { draft: nextDraft, menuNames: options.filter((menu) => nextDraft.menuIds.includes(menu.id)).map((menu) => menu.name) })); focusHeading() }
         catch (error) { setErrors({ submit: error.message }); focusHeading() }
         return
       }
@@ -84,7 +84,7 @@ export function CouponComposer({ record } = {}) {
       focusHeading()
     } catch (error) { submissionId.current = null; setErrors({ submit: error.message }) }
   }
-  const validFrom = record?.validFrom ?? (send.schedule === 'LATER' && send.sendAt ? send.sendAt.slice(0, 10) : todayDateKey())
+  const validFrom = draft.condition?.validFrom ?? record?.validFrom ?? (send.schedule === 'LATER' && send.sendAt ? send.sendAt.slice(0, 10) : todayDateKey())
 
   if (result) return <section className="mx-auto flex w-full max-w-xl flex-col items-center gap-5 py-8 text-center">
     <CheckCircle2 size={60} className="text-woori-blue" aria-hidden="true" />
@@ -102,13 +102,12 @@ export function CouponComposer({ record } = {}) {
     </div>
     <p className="rounded-input bg-woori-tint px-4 py-3 text-caption text-ink-sub">{COUPON_PREVIEW_NOTICE}</p>
     {Object.keys(errors).length > 0 && <p role="alert" className="rounded-input bg-warning-bg px-4 py-3 text-caption text-danger">{Object.values(errors)[0]}</p>}
-    <form noValidate onSubmit={submit} className="grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)] lg:gap-10">
-      <div className="min-w-0 space-y-7 rounded-card border border-line bg-white p-5 sm:p-6">
-        {step === 1 ? <CouponContentFields draft={draft} change={change} errors={errors} menus={menus} options={options} /> : <CouponSendFields send={send} change={changeSend} errors={errors} />}
-        {errors.submit && <p role="alert" className="text-caption text-danger">{errors.submit}</p>}
-        <div className="flex items-center gap-3 border-t border-line pt-5">{step === 2 && <button type="button" onClick={() => move(1)} className="min-h-12 cursor-pointer rounded-input px-4 text-label font-bold text-ink-sub hover:bg-surface-muted">이전</button>}<button type="submit" className={`${PRIMARY} flex-1`}>{record ? '수정 저장' : step === 1 ? '다음' : '다음 · 발송 확인'}{step === 1 ? <ArrowRight size={18} aria-hidden="true" /> : <Send size={18} aria-hidden="true" />}</button></div>
-      </div>
-      <aside className="min-w-0 space-y-3 lg:sticky lg:top-44"><h3 className="text-h2 font-bold text-ink">미리보기</h3><CouponPreview draft={draft} storeName={storeName} menuNames={names} validTo={couponExpiry(validFrom, draft.validDays)} /></aside>
-    </form>
+    {step === 1 ? <EditForm key={record?.id ?? 'manual-new'} suggestion={{ payload: couponConditionFromDraft(draft, record?.validFrom, record?.validTo) }} edit={{ isPending: false }} manual fixedFrom={record?.validFrom} onCancel={() => navigate(record ? '/benefits/performance' : '/benefits')} onManualSubmit={(condition) => { const next = couponDraftFromCondition(condition, draft); setDraft(next); submit(null, next) }} /> : <form noValidate onSubmit={submit} className="space-y-5">
+      <section className="space-y-3 rounded-card bg-surface-muted p-4"><h3 className="text-label font-bold text-ink">{draft.title}</h3><p className="text-caption text-ink-sub">{periodText(draft.condition)} · {scheduleText(draft.condition)}</p><CouponPreview draft={draft} storeName={storeName} menuNames={names} validTo={draft.condition?.validTo ?? couponExpiry(validFrom, draft.validDays)} /></section>
+      <CouponSendFields send={send} change={changeSend} errors={errors} />
+      {errors.submit && <p role="alert" className="text-caption text-danger">{errors.submit}</p>}
+      <div className="flex items-center gap-2"><button type="button" onClick={() => move(1)} className="min-h-10 rounded-input px-3 text-caption font-bold text-ink-sub">이전</button><button type="submit" className={`${PRIMARY} flex-1`}>발송 확인<Send size={16} aria-hidden="true" /></button></div>
+    </form>}
+
   </>
 }

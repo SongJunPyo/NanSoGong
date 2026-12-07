@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.InventoryItemCreateRequest;
 import com.nansogong.dto.InventoryItemResponse;
 import com.nansogong.dto.InventoryItemUpdateRequest;
@@ -41,7 +42,7 @@ public class InventoryItemController {
     @ResponseStatus(HttpStatus.CREATED)
     public InventoryItemResponse create(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                         @Valid @RequestBody InventoryItemCreateRequest request) {
-        return inventoryItemService.create(memberId(jwt), storeId, request);
+        return inventoryItemService.create(LoginMember.id(jwt), storeId, request);
     }
 
     /** 목록. ?name=원두 (부분 검색), ?active=true (사용 중만) · false (중지만) · 생략 (전체) */
@@ -50,13 +51,13 @@ public class InventoryItemController {
                                              @RequestParam(required = false) String name,
                                              @RequestParam(required = false) Boolean active,
                                              @PageableDefault(size = 20, sort = "name") Pageable pageable) {
-        return inventoryItemService.getItems(memberId(jwt), storeId, name, active, pageable);
+        return inventoryItemService.getItems(LoginMember.id(jwt), storeId, name, active, pageable);
     }
 
     @GetMapping("/{itemId}")
     public InventoryItemResponse item(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                       @PathVariable Long itemId) {
-        return inventoryItemService.getItem(memberId(jwt), storeId, itemId);
+        return inventoryItemService.getItem(LoginMember.id(jwt), storeId, itemId);
     }
 
     /** 수정 (관리 단위는 바꿀 수 없다) */
@@ -64,14 +65,14 @@ public class InventoryItemController {
     public InventoryItemResponse update(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                         @PathVariable Long itemId,
                                         @Valid @RequestBody InventoryItemUpdateRequest request) {
-        return inventoryItemService.update(memberId(jwt), storeId, itemId, request);
+        return inventoryItemService.update(LoginMember.id(jwt), storeId, itemId, request);
     }
 
     /** 품목 구매 설정: 주 거래처 · 이름 · 주문 방식 · 배송 기간 + 구매 설정 (#189) */
     @GetMapping("/{itemId}/purchase-setting")
     public InventoryPurchaseSettingResponse purchaseSetting(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                             @PathVariable Long itemId) {
-        return inventoryItemService.getPurchaseSetting(memberId(jwt), storeId, itemId);
+        return inventoryItemService.getPurchaseSetting(LoginMember.id(jwt), storeId, itemId);
     }
 
     /** 품목 구매 설정 저장 (통째로 바꾼다, 비운 칸은 지운다) */
@@ -79,14 +80,14 @@ public class InventoryItemController {
     public InventoryPurchaseSettingResponse updatePurchaseSetting(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                                   @PathVariable Long itemId,
                                                                   @Valid @RequestBody InventoryPurchaseSettingRequest request) {
-        return inventoryItemService.updatePurchaseSetting(memberId(jwt), storeId, itemId, request);
+        return inventoryItemService.updatePurchaseSetting(LoginMember.id(jwt), storeId, itemId, request);
     }
 
     /** 품목 부족 기준(발주 검토 기준) 설정: 자동 / 직접 지정 · 여유 일수 · 자동 기준과 근거 (#327) */
     @GetMapping("/{itemId}/reorder-setting")
     public InventoryReorderSettingResponse reorderSetting(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                           @PathVariable Long itemId) {
-        return inventoryReorderSettingService.getSetting(memberId(jwt), storeId, itemId);
+        return inventoryReorderSettingService.getSetting(LoginMember.id(jwt), storeId, itemId);
     }
 
     /** 품목 부족 기준 설정 저장 (통째로 바꾼다). 직접 지정 수량은 관리 단위 */
@@ -94,17 +95,13 @@ public class InventoryItemController {
     public InventoryReorderSettingResponse updateReorderSetting(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                                 @PathVariable Long itemId,
                                                                 @Valid @RequestBody InventoryReorderSettingRequest request) {
-        return inventoryReorderSettingService.updateSetting(memberId(jwt), storeId, itemId, request);
+        return inventoryReorderSettingService.updateSetting(LoginMember.id(jwt), storeId, itemId, request);
     }
 
     /** 사용 중지 */
     @PatchMapping("/{itemId}/deactivate")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deactivate(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long itemId) {
-        inventoryItemService.deactivate(memberId(jwt), storeId, itemId);
-    }
-
-    private Long memberId(Jwt jwt) {
-        return Long.valueOf(jwt.getSubject());   // 토큰의 subject = 회원 번호
+        inventoryItemService.deactivate(LoginMember.id(jwt), storeId, itemId);
     }
 }

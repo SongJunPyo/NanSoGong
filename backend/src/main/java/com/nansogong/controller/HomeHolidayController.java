@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.HomeHolidayResponse;
 import com.nansogong.service.HomeHolidayService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -26,6 +27,6 @@ public class HomeHolidayController {
     public HomeHolidayResponse get(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                    @RequestParam int year, @RequestParam int month,
                                    @PageableDefault(size = 50, sort = "date") Pageable pageable) {
-        return homeHolidayService.get(Long.valueOf(jwt.getSubject()), storeId, year, month, pageable);
+        return homeHolidayService.get(LoginMember.id(jwt), storeId, year, month, pageable);
     }
 }

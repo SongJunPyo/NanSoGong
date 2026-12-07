@@ -1,12 +1,13 @@
+import { storePath } from './store-path.js'
+import { createAgentApi } from './agent-server.js'
+
 /**
  * 메뉴 · 옵션 · 카테고리 · 레시피 · 원가 · 메뉴 분석 · AI 신메뉴 · 메뉴 개선 추천의 HTTP 계약 (UF-15 · UF-16).
  * 레시피 초안은 AI 작업으로 시작하고, 진행 · 결과는 공통 AI 작업 · 제안 조회로 읽는다 (domain.md AI 작업 · 제안 조회).
  */
 export function createMenuApi(request) {
-  const store = (storeId) => {
-    if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
-    return `/stores/${encodeURIComponent(storeId)}`
-  }
+  const agentApi = createAgentApi(request)
+  const store = storePath
   const menus = (storeId) => `${store(storeId)}/menus`
   const menu = (storeId, menuId) => `${menus(storeId)}/${encodeURIComponent(menuId)}`
   const json = (method, body) => ({ method, body: JSON.stringify(body) })
@@ -29,8 +30,8 @@ export function createMenuApi(request) {
     getCost: (storeId, menuId, { signal } = {}) => request(`${menu(storeId, menuId)}/cost`, { signal }),
 
     requestRecipeDraft: (storeId, menuId) => request(`${menu(storeId, menuId)}/recipe-drafts`, { method: 'POST' }),
-    getAgentJob: (storeId, jobId, { signal } = {}) => request(`${store(storeId)}/agent/jobs/${encodeURIComponent(jobId)}`, { signal }),
-    getSuggestion: (storeId, suggestionId, { signal } = {}) => request(`${store(storeId)}/agent/suggestions/${encodeURIComponent(suggestionId)}`, { signal }),
+    getAgentJob: agentApi.getJob,
+    getSuggestion: agentApi.getSuggestion,
     // 요즘 카페 트렌드 키워드 (#441): 서버가 보관한 전국 공통 결과를 읽기만 한다. 없으면 { baseDate: null, keywords: [] }
     getTrendKeywords: (storeId, { signal } = {}) => request(`${store(storeId)}/agent/trend-keywords`, { signal }),
 
@@ -48,8 +49,9 @@ export function createMenuApi(request) {
     updateGroupCostRates: (storeId, { drinkCostRate = null, milkDrinkCostRate = null, dessertCostRate = null }) =>
       request(`${menus(storeId)}/settings/group-cost-rates`, json('PUT', { drinkCostRate, milkDrinkCostRate, dessertCostRate })),
 
-    // AI 메뉴 개선 추천 (#185 · #138): 원가 · 이익이 나빠진 메뉴의 개선 방향 · 새 이름 · 참고 판매가. 추천은 서버가 만들고 화면은 읽기만 한다
+    // AI 메뉴 개선 추천: 기존 결과를 먼저 읽고 명시적 요청 때만 기존 시작 API를 호출한다.
     getImproveCandidates: (storeId, { signal } = {}) => request(`${menus(storeId)}/improve-candidates`, { signal }),
+    startImproveSuggestion: (storeId, menuId) => request(`${menu(storeId, menuId)}/improve-suggestions`, json('POST', {})),
     getImproveSuggestions: (storeId, menuId, { signal } = {}) => request(`${menu(storeId, menuId)}/improve-suggestions`, { signal }),
     getImproveSuggestion: (storeId, menuId, suggestionId, { signal } = {}) =>
       request(`${menu(storeId, menuId)}/improve-suggestions/${encodeURIComponent(suggestionId)}`, { signal }),

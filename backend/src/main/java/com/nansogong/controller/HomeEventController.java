@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.HomeEventResponse;
 import com.nansogong.service.HomeEventService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -27,6 +28,6 @@ public class HomeEventController {
                                  @RequestParam int year, @RequestParam int month,
                                  @RequestParam(defaultValue = "3000") int radiusMeters,
                                  @PageableDefault(size = 50, sort = "startDate") Pageable pageable) {
-        return events.get(Long.valueOf(jwt.getSubject()), storeId, year, month, radiusMeters, pageable);
+        return events.get(LoginMember.id(jwt), storeId, year, month, radiusMeters, pageable);
     }
 }

@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.AgentJobResponse;
 import com.nansogong.service.AgentJobStartService;
 import com.nansogong.service.RecipeDraftService;
@@ -27,7 +28,7 @@ public class RecipeDraftController {
      */
     @PostMapping
     public ResponseEntity<AgentJobResponse> request(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long menuId) {
-        AgentJobStartService.Started started = recipeDraftService.requestDraft(Long.valueOf(jwt.getSubject()), storeId, menuId);
+        AgentJobStartService.Started started = recipeDraftService.requestDraft(LoginMember.id(jwt), storeId, menuId);
         return ResponseEntity.status(started.created() ? HttpStatus.ACCEPTED : HttpStatus.OK).body(started.job());
     }
 }

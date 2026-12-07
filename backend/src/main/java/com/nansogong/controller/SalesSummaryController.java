@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.SalesCalendarResponse;
 import com.nansogong.dto.SalesDailyExpenseResponse;
 import com.nansogong.dto.SalesDayResponse;
@@ -37,31 +38,27 @@ public class SalesSummaryController {
                                         @RequestParam(defaultValue = "DAY") SalesGroupBy groupBy,
                                         @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate compareFrom,
                                         @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate compareTo) {
-        return salesSummaryService.getOverview(memberId(jwt), storeId, from, to, groupBy, compareFrom, compareTo);
+        return salesSummaryService.getOverview(LoginMember.id(jwt), storeId, from, to, groupBy, compareFrom, compareTo);
     }
 
     /** ?month=2026-11 */
     @GetMapping("/calendar")
     public SalesCalendarResponse calendar(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                           @RequestParam @DateTimeFormat(pattern = "yyyy-MM") YearMonth month) {
-        return salesSummaryService.getCalendar(memberId(jwt), storeId, month);
+        return salesSummaryService.getCalendar(LoginMember.id(jwt), storeId, month);
     }
 
     /** 재무 캘린더의 날짜별 운영 비용 (#211). ?month=2026-11. 비용 적용일 기준이며 출금일과 다르다 */
     @GetMapping("/calendar/expenses")
     public SalesDailyExpenseResponse dailyExpenses(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                    @RequestParam @DateTimeFormat(pattern = "yyyy-MM") YearMonth month) {
-        return salesDailyExpenseService.getMonth(memberId(jwt), storeId, month);
+        return salesDailyExpenseService.getMonth(LoginMember.id(jwt), storeId, month);
     }
 
     /** 하루 상세 (전일 · 지난주 같은 요일 대비) */
     @GetMapping("/days/{date}")
     public SalesDayResponse day(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                 @PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
-        return salesSummaryService.getDay(memberId(jwt), storeId, date);
-    }
-
-    private Long memberId(Jwt jwt) {
-        return Long.valueOf(jwt.getSubject());   // 토큰의 subject = 회원 번호
+        return salesSummaryService.getDay(LoginMember.id(jwt), storeId, date);
     }
 }

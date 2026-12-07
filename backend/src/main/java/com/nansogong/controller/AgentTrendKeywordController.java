@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.AgentTrendKeywordsResponse;
 import com.nansogong.service.AgentTrendKeywordService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -27,6 +28,6 @@ public class AgentTrendKeywordController {
             description = "요즘 이슈인 카페 메뉴 · 재료 키워드 1 ~ 4개와 근거 글입니다. 전국 공통 결과를 2주에 한 번 만들어 둔 것을 읽기만 합니다. "
                     + "보관된 결과가 없으면 200 { baseDate: null, keywords: [] } 입니다 (화면은 버튼을 숨깁니다).")
     public AgentTrendKeywordsResponse get(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
-        return agentTrendKeywordService.view(Long.valueOf(jwt.getSubject()), storeId);
+        return agentTrendKeywordService.view(LoginMember.id(jwt), storeId);
     }
 }

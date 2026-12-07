@@ -53,3 +53,19 @@ test('알림 HTTP 계약: 매장이 없으면 부르지 않는다 · 서버 오�
   await assert.rejects(api.getAllOpenSuggestions(11))
   assert.equal(calls.length, 1)
 })
+
+test('재고 알림 확인 (#404): POST …/inventory-items/stock-alerts/{id}/decisions · 기본은 ACKNOWLEDGED', async () => {
+  const { api, calls } = setup(() => ({ status: 200, body: { suggestionId: 7, status: 'ACKNOWLEDGED' } }))
+  await api.decideStockAlert(11, 7)
+  await api.decideStockAlert(11, 8, 'REJECTED')
+  assert.deepEqual(calls.map(({ url, options }) => [options.method, url, JSON.parse(options.body)]), [
+    ['POST', '/api/stores/11/inventory-items/stock-alerts/7/decisions', { decision: 'ACKNOWLEDGED' }],
+    ['POST', '/api/stores/11/inventory-items/stock-alerts/8/decisions', { decision: 'REJECTED' }],
+  ])
+  assert.throws(() => api.decideStockAlert(null, 7), /매장을 먼저 선택/)
+})
+
+test('재고 알림 확인: 서버 오류는 상태 코드와 함께 던진다 (화면이 409 를 처리된 것으로 본다)', async () => {
+  const { api } = setup(() => ({ status: 409, body: { code: 'CONFLICT', message: '이미 처리한 알림이에요' } }))
+  await assert.rejects(api.decideStockAlert(11, 7), (error) => error.status === 409)
+})

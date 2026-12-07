@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { ChevronRight, Info } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Sheet } from '@/components/ui/sheet'
 import { InlineError } from '@/components/ui/inline-error'
 import { formatCalendarDate, formatCashflowAmount, todayDateKey } from '@/utils/format'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import FinanceTabs from '../components/FinanceTabs'
 import FinanceCashflowCalendar from '../components/FinanceCashflowCalendar'
 import FinanceGuideSheet from '../components/FinanceGuideSheet'
@@ -15,6 +14,7 @@ import FinanceGuidanceSheet, { FinanceFundingLinks } from '../components/Finance
 import FinanceReserveSheet from '../components/FinanceReserveSheet'
 import { useFinanceFundsPlan } from '../queries'
 import { FINANCE_ACTION, FUNDS_INPUT } from '../fundsPlanModel'
+import FinanceDemoContent from '../components/FinanceDemoContent'
 
 const ACTION = FINANCE_ACTION
 const SUMMARY_CARD = 'flex min-h-[96px] min-w-0 flex-col gap-2 rounded-card bg-surface-muted p-4 [overflow-wrap:anywhere]'
@@ -22,14 +22,15 @@ const SUMMARY_ACTION = `${ACTION} max-w-full min-h-8! flex-wrap text-left gap-0.
 const VALUE = 'num break-words text-[clamp(16px,4.3vw,22px)] font-bold leading-tight text-ink sm:text-[24px] lg:text-[26px]'
 
 export default function FinancePage() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const [params] = useSearchParams()
+  const calendarOnly = useLocation().pathname === '/finance/funds/calendar'
+  const Content = !calendarOnly && params.get('view') === 'records' ? FinanceContent : FinanceDemoContent
+  const { memberId, epoch, storeId } = useStoreScope()
   const [today, setToday] = useState(todayDateKey)
   useEffect(() => { const timer = setInterval(() => setToday(todayDateKey()), 30000); return () => clearInterval(timer) }, [])
-  return <Screen title="금융" back={false} tab wide compact>
-    <FinanceTabs />
-    {memberId && storeId ? <FinanceContent key={`${memberId}:${epoch}:${storeId}:${today}`} today={today} /> : <div className="rounded-card bg-surface-muted p-5"><p>자금 화면을 볼 매장을 먼저 선택해 주세요.</p><Link to="/" className={FINANCE_ACTION}>홈에서 매장 선택</Link></div>}
+  return <Screen title={calendarOnly ? '자금 흐름 캘린더' : '금융'} back={calendarOnly} backTo="/finance/funds" tab wide compact>
+    {!calendarOnly && <FinanceTabs />}
+    {memberId && storeId ? <Content key={`${memberId}:${epoch}:${storeId}:${today}:${params.get('view')}`} today={today} calendarOnly={calendarOnly} /> : <div className="rounded-card bg-surface-muted p-5"><p>자금 화면을 볼 매장을 먼저 선택해 주세요.</p><Link to="/" className={FINANCE_ACTION}>홈에서 매장 선택</Link></div>}
   </Screen>
 }
 
@@ -51,7 +52,7 @@ export function FinanceContent({ today }) {
 
 
   return <div className="flex min-w-0 flex-col gap-5 sm:gap-6">
-    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1"><h2 className="text-h1 font-bold text-ink">자금현황</h2></div>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1"><h2 className="text-h1 font-bold text-ink">저장된 자금 기록</h2><Link to="/finance/funds" className={`${SUMMARY_ACTION} shrink-0`}>자금현황 보기<ChevronRight size={14} aria-hidden="true" /></Link></div>
     {query.isError && <div className="rounded-card bg-danger-bg p-4"><InlineError>{query.error.message}</InlineError><button type="button" className={FINANCE_ACTION} disabled={query.isFetching} onClick={() => query.refetch()}>자금 안내 다시 조회</button></div>}
     <div className="grid grid-cols-2 gap-3">
       <section aria-label="현재 잔액" className={SUMMARY_CARD}>
@@ -66,7 +67,6 @@ export function FinanceContent({ today }) {
       </section>
     </div>
     <button type="button" className={`${SUMMARY_ACTION} -mt-3 self-end`} onClick={() => openGuide('account')}>정산 계좌 관리<ChevronRight size={14} aria-hidden="true" /></button>
-    {data?.settlements.overdueCount > 0 && <p role="status" className="rounded-xl bg-warning-bg px-4 py-3 text-caption text-warning">{data.settlements.overdueCount}건, 입금 확인해 주세요</p>}
     {data?.includedAccounts === 0 && <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/20 bg-warning-bg px-4 py-3"><p className="flex min-w-0 flex-1 items-start gap-2 text-caption text-ink"><Info size={17} aria-hidden="true" className="mt-0.5 shrink-0 text-warning" /><span>자금 흐름 캘린더를 확인하려면 계좌를 선택해 주세요.</span></p><button type="button" className={`${ACTION} shrink-0 bg-white`} onClick={() => openGuide('account')}>계좌 선택<ChevronRight size={15} aria-hidden="true" /></button></div>}
 
     <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(220px,1fr)]">

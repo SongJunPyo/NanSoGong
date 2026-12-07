@@ -1,18 +1,17 @@
 import { useState } from 'react'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import { menuApi } from '@/api/menu'
+import { AGENT_JOB_FINISHED as FINISHED, pollAgentJob } from '@/utils/agentJob'
 import { loadMenuSuggestionReview } from './menuSuggestionReviewModel'
+import { loadMenuImproveReview, menuImproveRequestIds } from './menuImproveReviewModel'
 import { recentRange, trendKeywordsView } from './menuModel'
 
 // ---- 서버 메뉴 API (메뉴 관리 · 메뉴 분석 · AI 신메뉴 추천) ----
 // 캐시는 회원 · 세션 · 매장으로 나눈다. 다른 매장 · 이전 로그인의 자료를 보여 주지 않는다.
 
 function useMenuScope() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   return { memberId, epoch, storeId, ready: Boolean(memberId && storeId), root: ['menu', memberId, epoch, storeId] }
 }
 
@@ -119,8 +118,6 @@ export function useMenuActions() {
   })
 }
 
-const FINISHED = ['SUCCEEDED', 'FAILED', 'CANCELED', 'SUPERSEDED']
-
 /**
  * AI 레시피 초안: 시작(POST …/recipe-drafts) → 작업 진행을 2초마다 조회 → 끝나면 제안을 읽는다.
  * 같은 메뉴의 초안이 진행 중이면 서버가 그 작업을 돌려준다. 상태는 서버가 준 코드 그대로 쓴다.
@@ -136,8 +133,7 @@ export function useRecipeDraft(menuId) {
     queryKey: [...scope.root, 'agent-job', jobId],
     queryFn: ({ signal }) => menuApi.getAgentJob(scope.storeId, jobId, { signal }),
     enabled: scope.ready && Boolean(jobId),
-    // 조회가 실패하면(403 · 404 · 네트워크) 더 묻지 않는다. 끝난 작업도 멈춘다
-    refetchInterval: (query) => query.state.status === 'error' || FINISHED.includes(query.state.data?.status) ? false : 2000,
+    refetchInterval: pollAgentJob(),
   })
   const suggestionId = job.data?.status === 'SUCCEEDED' ? job.data.suggestionId : null
   const suggestion = useQuery({
@@ -237,7 +233,7 @@ export function useNewMenuSuggest() {
     },
     enabled: scope.ready && Boolean(jobId),
     refetchOnWindowFocus: false,
-    refetchInterval: (query) => query.state.status === 'error' || FINISHED.includes(query.state.data?.status) ? false : 2000,
+    refetchInterval: pollAgentJob(),
   })
   const status = start.isPending ? 'STARTING' : start.error ? 'START_FAILED' : job.data?.status ?? (jobId ? 'PENDING' : 'IDLE')
   return {
@@ -282,4 +278,40 @@ export function useImproveSuggestion(menuId, suggestionId) {
     enabled: scope.ready && Boolean(menuId) && Boolean(suggestionId),
     staleTime: 0,
   })
+}
+
+/** 팝업에서 받은 추천을 우선 사용한다. 없는 메뉴만 시작하고 실패한 메뉴도 따로 남긴다. */
+export function useMenuImproveReview() {
+  const scope = useMenuScope()
+  const client = useQueryClient()
+  const [entries, setEntries] = useState([])
+  const prepare = useMutation({
+    mutationFn: (menuIds) => loadMenuImproveReview({ api: menuApi, client, queryRoot: scope.root, storeId: scope.storeId, menuIds, entries }),
+    onSuccess: setEntries,
+  })
+  const jobs = useQueries({ queries: entries.map((entry) => ({
+    queryKey: [...scope.root, 'improve-job', entry.menuId, entry.jobId],
+    queryFn: async ({ signal }) => {
+      const job = await menuApi.getAgentJob(scope.storeId, entry.jobId, { signal })
+      if (job.status === 'SUCCEEDED') client.invalidateQueries({ queryKey: [...scope.root, 'improve-suggestions', entry.menuId] })
+      return job
+    },
+    enabled: scope.ready && Boolean(entry.jobId),
+    refetchOnWindowFocus: false,
+    refetchInterval: pollAgentJob(),
+    retry: false,
+  })) })
+  const results = entries.map((entry, index) => ({ ...entry,
+    suggestionId: entry.suggestionId ?? (jobs[index]?.data?.status === 'SUCCEEDED' ? jobs[index].data.suggestionId : null),
+    status: jobs[index]?.data?.status,
+    error: entry.error ?? jobs[index]?.error,
+  }))
+  const running = prepare.isPending || results.some((entry) => entry.jobId && !entry.error && !FINISHED.includes(entry.status ?? 'PENDING'))
+  return {
+    results, running, preparing: prepare.isPending, requestedMenuIds: prepare.isPending ? prepare.variables : [],
+    start: (ids) => {
+      const pendingIds = menuImproveRequestIds(ids, results)
+      if (scope.ready && !running && pendingIds.length) prepare.mutate(pendingIds)
+    },
+  }
 }

@@ -1,17 +1,20 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Plus, Sparkles, X } from 'lucide-react'
+import { Plus, X } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
-import { Button, Card, Eyebrow, H2, KV, Label, P } from '@/components/common/ui'
+import { Button, Card, H2, KV, Label, P } from '@/components/common/ui'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { toast } from '@/components/ui/toast'
 import { useMenus } from '@/features/menu/queries'
 import { useCouponEdit, useCouponReadScope, useCouponSuggestion } from '@/features/coupon/queries'
 import { SUGGESTION_STATUS_LABEL, budgetAfterText, canDecide, marginText, money } from '@/features/coupon/promotionModel'
 import {
-  CHANGE_REASONS, DAYS, MAX_TIME_RANGES, canEdit, changeReasonText, conditionFromForm, formFromPayload, rejectedValidation,
+  CHANGE_REASONS, DAYS, MAX_TIME_RANGES, canEdit, changeReasonText, conditionFromForm, formFromPayload, rejectedValidation, couponNameTimeRanges,
 } from '@/features/coupon/promotionEditModel'
 import BenefitsTabs from '../components/BenefitsTabs'
+import SalesOverviewDateRange from '@/features/sales/components/SalesOverviewDateRange'
+import CouponTimeInput from '../components/CouponTimeInput'
+import { todayDateKey } from '@/utils/format'
 
 const cx = (...a) => a.filter(Boolean).join(' ')
 const INPUT = 'h-10 w-full min-w-0 rounded-input border border-line bg-white px-3 text-[13px] font-medium text-ink outline-none focus:ring-2 focus:ring-woori-blue'
@@ -62,14 +65,28 @@ function PromotionEdit({ id }) {
   return <EditForm suggestion={s} edit={edit} />
 }
 
-export function EditForm({ suggestion, edit, creation = false, revision = false, onNext, onCancel }) {
+export function EditForm({ suggestion, edit, creation = false, revision = false, manual = false, onManualSubmit, fixedFrom, onNext, onCancel }) {
   const menus = useMenus()
   const [form, setForm] = useState(() => formFromPayload(suggestion.payload))
   const [errors, setErrors] = useState({})
   const [chips, setChips] = useState([])
   const [reasonText, setReasonText] = useState('')
+  const [timeNotice, setTimeNotice] = useState('')
   // 입력을 바꾸면 이전 확인 문구는 지운다 (저장을 누를 때 다시 확인)
-  const set = (key) => (value) => { setForm((f) => ({ ...f, [key]: value })); setErrors({}) }
+  const set = (key) => (value) => {
+    setForm((f) => {
+      if (key !== 'name') return { ...f, [key]: value }
+      const before = couponNameTimeRanges(f.name, f.timeRanges)
+      const ranges = couponNameTimeRanges(value, f.timeRanges)
+      return { ...f, name: value, ...(ranges && JSON.stringify(ranges) !== JSON.stringify(before) ? { timeRanges: ranges } : {}) }
+    })
+    if (key === 'name') {
+      const ranges = couponNameTimeRanges(value, form.timeRanges)
+      const before = couponNameTimeRanges(form.name, form.timeRanges)
+      setTimeNotice(ranges && JSON.stringify(ranges) !== JSON.stringify(before) ? `이름에 맞춰 이용 시간을 ${ranges[0].start}–${ranges[0].end}로 반영했어요.` : '')
+    } else if (key === 'timeRanges') setTimeNotice('')
+    setErrors({})
+  }
   const toggle = (key, value) => set(key)(form[key].includes(value) ? form[key].filter((v) => v !== value) : [...form[key], value])
 
   // 고를 수 있는 메뉴: 판매 중인 기본 메뉴 + 이미 고른 메뉴 (판매 중지 · 삭제됐으면 표시해서 빼게 한다)
@@ -78,8 +95,10 @@ export function EditForm({ suggestion, edit, creation = false, revision = false,
   const rejected = rejectedValidation(edit.error)
 
   const submit = () => {
-    const result = conditionFromForm(form)
+    if (manual && [...form.name.trim()].length > 20) { setErrors({ name: '쿠폰 이름은 20자까지 입력해 주세요.' }); return }
+    const result = conditionFromForm(form, { manual })
     if (result.errors) { setErrors(result.errors); return }
+    if (manual) { onManualSubmit(result.condition); return }
     const original = conditionFromForm(formFromPayload(suggestion.payload))
     if (creation && canDecide(suggestion) && JSON.stringify(result.condition) === JSON.stringify(original.condition)) { onNext(); return }
     edit.mutate({ condition: result.condition, changeReason: changeReasonText(chips.join(' · '), reasonText) })
@@ -87,21 +106,16 @@ export function EditForm({ suggestion, edit, creation = false, revision = false,
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <section className="flex min-w-0 flex-col gap-2 rounded-card border border-woori-blue/30 bg-woori-tint p-4 sm:p-5">
-        <div className="flex items-center gap-2"><Sparkles size={20} aria-hidden="true" className="shrink-0 text-woori-blue" /><h2 className="text-lg font-bold text-woori-deep sm:text-xl">{creation ? '추천 조건 확인' : '쿠폰 조건 수정'}</h2></div>
-        <Eyebrow>{suggestion.title} · {suggestion.version}번째 버전</Eyebrow>
-        <p className="text-caption leading-relaxed text-ink-sub">필요한 조건만 바꿔 주세요. 저장할 때 마진·예산·쿠폰 중복을 다시 확인해요.</p>
-      </section>
-
       <div className="grid min-w-0 items-start gap-4 lg:grid-cols-2">
       <section className="flex min-w-0 flex-col gap-4 rounded-card bg-surface-muted p-4 sm:p-5">
       <H2>쿠폰 정보</H2>
-      <EditField label="쿠폰 이름" value={form.name} onChange={(e) => set('name')(e.target.value)} maxLength={100} />
+      <EditField label="쿠폰 이름" value={form.name} onChange={(e) => set('name')(e.target.value)} maxLength={manual ? 20 : 100} />
       <FieldError text={errors.name} />
+      {timeNotice && <p role="status" className="text-[11px] text-woori-deep">{timeNotice}</p>}
 
       <div className="flex flex-col gap-2">
         <Label>적용 메뉴</Label>
-        {menus.isError && <p role="alert" className="text-caption text-danger">메뉴 목록을 불러오지 못했어요: {menus.error.message}</p>}
+        {menus.isError && <p role="alert" className="text-caption text-danger">메뉴 목록을 불러오지 못했어요: {menus.error.message}<button type="button" onClick={() => menus.refetch()} className="ml-1 min-h-8 font-bold underline">다시 조회</button></p>}
         {!menus.data && !menus.isError && <p role="status" className="text-caption text-ink-sub">메뉴를 불러오고 있어요…</p>}
         <div className="flex max-h-48 flex-wrap gap-1.5 overflow-y-auto">
           {options.map((m) => (
@@ -137,11 +151,7 @@ export function EditForm({ suggestion, edit, creation = false, revision = false,
       <H2>기간 · 이용 시간</H2>
       <div className="flex flex-col gap-2">
         <Label>기간</Label>
-        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
-          <input type="date" aria-label="시작일" className={INPUT} value={form.validFrom} onChange={(e) => set('validFrom')(e.target.value)} />
-          <span className="text-ink-sub">~</span>
-          <input type="date" aria-label="종료일" className={INPUT} value={form.validTo} onChange={(e) => set('validTo')(e.target.value)} />
-        </div>
+        <SalesOverviewDateRange range={{ from: form.validFrom || todayDateKey(), to: form.validTo || form.validFrom || todayDateKey() }} today={todayDateKey()} minDate={manual ? fixedFrom || todayDateKey() : '1900-01-01'} maxDate="2100-12-31" fixedFrom={fixedFrom} standalone onChange={({ from, to }) => { setForm((current) => ({ ...current, validFrom: from, validTo: to })); setErrors({}) }} />
         <FieldError text={errors.period} />
       </div>
 
@@ -157,11 +167,9 @@ export function EditForm({ suggestion, edit, creation = false, revision = false,
         <Label>이용 시간</Label>
         {form.timeRanges.map((range, i) => (
           <div key={i} className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] items-center gap-1.5">
-            <input type="time" aria-label={`${i + 1}번째 시작 시각`} className={INPUT} value={range.start}
-              onChange={(e) => set('timeRanges')(form.timeRanges.map((r, j) => (j === i ? { ...r, start: e.target.value } : r)))} />
+            <CouponTimeInput label={`${i + 1}번째 시작 시각`} className={INPUT} value={range.start} onChange={(value) => set('timeRanges')(form.timeRanges.map((r, j) => j === i ? { ...r, start: value } : r))} />
             <span className="text-ink-sub">~</span>
-            <input type="time" aria-label={`${i + 1}번째 끝 시각`} className={INPUT} value={range.end}
-              onChange={(e) => set('timeRanges')(form.timeRanges.map((r, j) => (j === i ? { ...r, end: e.target.value } : r)))} />
+            <CouponTimeInput label={`${i + 1}번째 끝 시각`} className={INPUT} value={range.end} onChange={(value) => set('timeRanges')(form.timeRanges.map((r, j) => j === i ? { ...r, end: value } : r))} />
             <button type="button" aria-label={`${i + 1}번째 시간대 빼기`} onClick={() => set('timeRanges')(form.timeRanges.filter((_, j) => j !== i))}
               className="flex size-8 items-center justify-center rounded-lg text-ink-sub hover:text-ink"><X size={16} aria-hidden="true" /></button>
           </div>
@@ -184,19 +192,19 @@ export function EditForm({ suggestion, edit, creation = false, revision = false,
       {/* 추천 이유는 입력받지 않고 원래 payload 값을 유지해 기존 검증 계약으로 보낸다. */}
       <FieldError text={errors.reason ?? errors.goal} />
 
-      <details className="rounded-card border border-line p-4">
+      {!manual && <details className="rounded-card border border-line p-4">
         <summary className="cursor-pointer text-caption font-bold text-ink-sub">수정 이유 (선택)</summary>
         <div className="mt-3 flex flex-wrap gap-1.5">
           {CHANGE_REASONS.map((label) => <Toggle key={label} on={chips.includes(label)} onClick={() => setChips((selected) => selected.includes(label) ? selected.filter((value) => value !== label) : [...selected, label])}>{label}</Toggle>)}
         </div>
         <div className="mt-3"><EditField label="직접 입력 (선택)" placeholder="예: 오후 3시 이후에 손님이 더 없어요" value={reasonText} onChange={(e) => setReasonText(e.target.value)} maxLength={300} /></div>
-      </details>
+      </details>}
 
       {rejected && <Rejected validation={rejected} />}
       {edit.error && !rejected && <p role="alert" className="text-label text-danger">{edit.error.message}</p>}
       <div className="flex items-center gap-2 border-t border-line pt-4">
-        <Button full={false} className="h-10! px-3! text-[12px]!" onClick={submit} disabled={edit.isPending}>{edit.isPending ? '검증하는 중…' : revision ? '다음 · 수정 내용 확인' : creation ? '다음' : '검증하고 저장'}</Button>
-        {creation || revision ? <Button variant="outline" full={false} className="h-10! px-3! text-[12px]!" onClick={onCancel}>돌아가기</Button> : <Button variant="outline" full={false} className="h-10! px-3! text-[12px]!" to={`/promotions/${suggestion.suggestionId}`}>취소</Button>}
+        <Button full={false} className="h-10! px-3! text-[12px]!" onClick={submit} disabled={edit.isPending}>{edit.isPending ? '검증하는 중…' : manual ? '다음 · 내용 확인' : revision ? '다음 · 수정 내용 확인' : creation ? '다음' : '검증하고 저장'}</Button>
+        {creation || revision || manual ? <Button variant="outline" full={false} className="h-10! px-3! text-[12px]!" onClick={onCancel}>돌아가기</Button> : <Button variant="outline" full={false} className="h-10! px-3! text-[12px]!" to={`/promotions/${suggestion.suggestionId}`}>취소</Button>}
       </div>
     </div>
   )

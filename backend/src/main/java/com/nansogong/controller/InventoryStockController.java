@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.AgentSuggestionResponse;
 import com.nansogong.dto.InventoryStockAdjustmentRequest;
 import com.nansogong.dto.InventoryStockAlertDecisionRequest;
@@ -50,7 +51,7 @@ public class InventoryStockController {
     @PostMapping("/stock-alerts/{suggestionId}/decisions")
     public AgentSuggestionResponse decideStockAlert(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                     @PathVariable Long suggestionId, @Valid @RequestBody InventoryStockAlertDecisionRequest request) {
-        return inventoryStockAlertService.decide(Long.valueOf(jwt.getSubject()), storeId, suggestionId, request.decision());
+        return inventoryStockAlertService.decide(LoginMember.id(jwt), storeId, suggestionId, request.decision());
     }
 
     /**
@@ -63,7 +64,7 @@ public class InventoryStockController {
                                                       @RequestParam(required = false) Boolean active,
                                                       @RequestParam(name = "status", required = false) List<InventoryStockStatus> statuses,
                                                       @PageableDefault(size = 20) Pageable pageable) {
-        return inventoryStockService.getStockSummaries(memberId(jwt), storeId, name, active, statuses, pageable);
+        return inventoryStockService.getStockSummaries(LoginMember.id(jwt), storeId, name, active, statuses, pageable);
     }
 
     /** 초기 재고 입력 (품목당 한 번) */
@@ -72,7 +73,7 @@ public class InventoryStockController {
     public InventoryStockCountResponse setInitialStock(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                        @PathVariable Long itemId,
                                                        @Valid @RequestBody InventoryStockCountRequest request) {
-        return inventoryStockService.setInitialStock(memberId(jwt), storeId, itemId, request);
+        return inventoryStockService.setInitialStock(LoginMember.id(jwt), storeId, itemId, request);
     }
 
     /** 실사 등록. 응답의 difference = 실제 수량 − 그 시각 추정 재고 */
@@ -81,7 +82,7 @@ public class InventoryStockController {
     public InventoryStockCountResponse recordCount(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                    @PathVariable Long itemId,
                                                    @Valid @RequestBody InventoryStockCountRequest request) {
-        return inventoryStockService.recordCount(memberId(jwt), storeId, itemId, request);
+        return inventoryStockService.recordCount(LoginMember.id(jwt), storeId, itemId, request);
     }
 
     /** 실사 기록 (초기 재고 포함). 기본은 기준 일시 최신순 */
@@ -89,7 +90,7 @@ public class InventoryStockController {
     public Page<InventoryStockCountResponse> stockCounts(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                          @PathVariable Long itemId,
                                                          @PageableDefault(size = 20, sort = "countedAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        return inventoryStockService.getStockCounts(memberId(jwt), storeId, itemId, pageable);
+        return inventoryStockService.getStockCounts(LoginMember.id(jwt), storeId, itemId, pageable);
     }
 
     /**
@@ -102,7 +103,7 @@ public class InventoryStockController {
                                                          @PathVariable Long itemId,
                                                          @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
                                                          @Valid @RequestBody InventoryStockAdjustmentRequest request) {
-        return inventoryStockService.recordAdjustment(memberId(jwt), storeId, itemId, request, idempotencyKey);
+        return inventoryStockService.recordAdjustment(LoginMember.id(jwt), storeId, itemId, request, idempotencyKey);
     }
 
     /** 장부 기록 (판매 · 취소 · 입고 · 폐기 · 손실). 기본은 발생 시각 최신순 */
@@ -110,7 +111,7 @@ public class InventoryStockController {
     public Page<InventoryTransactionResponse> transactions(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                            @PathVariable Long itemId,
                                                            @PageableDefault(size = 20, sort = "occurredAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        return inventoryStockService.getTransactions(memberId(jwt), storeId, itemId, pageable);
+        return inventoryStockService.getTransactions(LoginMember.id(jwt), storeId, itemId, pageable);
     }
 
     /**
@@ -121,10 +122,6 @@ public class InventoryStockController {
     public InventoryStockResponse stock(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                         @PathVariable Long itemId,
                                         @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime at) {
-        return inventoryStockService.getStock(memberId(jwt), storeId, itemId, at);
-    }
-
-    private Long memberId(Jwt jwt) {
-        return Long.valueOf(jwt.getSubject());   // 토큰의 subject = 회원 번호
+        return inventoryStockService.getStock(LoginMember.id(jwt), storeId, itemId, at);
     }
 }

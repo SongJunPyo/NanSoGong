@@ -7,6 +7,15 @@ export const diagnosisNumber = (value) => known(value) ? Number(value) : null
 export const diagnosisTone = (value) => value > 0 ? 'text-danger' : value < 0 ? 'text-woori-blue' : 'text-ink-sub'
 export const diagnosisValue = (value, metric) => metric === 'orderCount' ? formatSalesCount(value) : formatSalesWon(value)
 
+/** 서버 증감률로 카드의 시각적 강조만 정한다. 매출 원인의 기여도를 계산하지 않는다. */
+export function diagnosisFactorLevel(value, otherValue) {
+  const rate = diagnosisNumber(value)
+  const otherRate = diagnosisNumber(otherValue)
+  if (rate == null) return 'UNAVAILABLE'
+  if (Math.abs(rate) < 1) return 'SIMILAR'
+  return otherRate != null && Math.abs(rate) >= Math.abs(otherRate) ? 'PRIMARY' : 'CHANGED'
+}
+
 export function diagnosisPeriodLabel(period) {
   if (!period?.from || !period?.to) return '기간 확인 중'
   if (period.from !== period.to) return `${formatSalesDate(period.from)}~${formatSalesDate(period.to)}`
@@ -32,14 +41,6 @@ export function diagnosisHeadline(change) {
   return amount == null ? '비교할 매출 자료가 부족해요'
     : amount === 0 ? '매출은 이전 기간과 같아요'
       : `매출이 ${formatSalesWon(Math.abs(amount))} ${amount > 0 ? '늘었어요' : '줄었어요'}`
-}
-
-export function diagnosisSubtitle(comparison) {
-  const orders = diagnosisNumber(comparison?.orderCount?.amount)
-  const average = diagnosisNumber(comparison?.averageOrderValue?.amount)
-  if (orders == null || average == null) return '주문 수와 객단가를 함께 확인해 보세요.'
-  if (!orders && !average) return '주문 수와 객단가도 같았어요.'
-  return `주문은 ${orders > 0 ? '늘고' : orders < 0 ? '줄고' : '같고'}, 객단가는 ${average > 0 ? '올랐어요' : average < 0 ? '내렸어요' : '같았어요'}.`
 }
 
 /** 미수신 시간대는 null로 유지한다. 합계가 아닌 시간대의 위치만 화면에서 맞춘다. */

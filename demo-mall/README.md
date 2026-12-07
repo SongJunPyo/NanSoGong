@@ -41,6 +41,7 @@ npm test                   # 단위 테스트 (장바구니 합치기 · 결제 
 |---|---|---|
 | 메인 | `/main` | |
 | 검색 | `/search?sword=우유&page=1&sorted_type=price_asc` | 새벽곳간 정렬 `new` · `sales` · `benefit` · `price_asc` · `price_desc`, 필터 `category` · `delivery`<br>한바구니 정렬 `price_asc` · `price_desc` · `review` · `new`, 필터 `benefit=free·fast` · `seller=HB01~HB06` · `category` |
+| 상품 고르기 (난소공) | `/search?sword=우유&pick=1&return_url=` | 난소공 품목 화면의 "쇼핑몰에서 찾아보기". `return_url` 출처가 `NANSOGONG_REDIRECT_URIS` 와 같을 때만 상위 10개 · 안내 띠를 보여 주고, 이 탭에 돌아갈 주소를 1시간 기억한다. 상품 상세 아래 [등록]이 `mallKey` · `productRef` · `optionId` · `productName` · `sellerName` · `packAmount` · `packUnit` · `packKind` · `price` 를 붙여 돌려보낸다 ([domain.md](../docs/rules/domain.md#거래처--품목-구매-설정) 10) |
 | 상품 상세 | `/goods/{상품번호}` | 새벽곳간 `51xxxxx`, 한바구니 `61xxxxx`. 옵션 상품: `5100201` · `6100201`(원두 홀빈 · 분쇄)<br>한바구니는 "이 상품, 다른 판매자도 팔아요" 표가 있다 (예: `6100101`) |
 | 장바구니 | `/cart` | 비로그인으로 담고 로그인하면 합쳐진다. 한바구니는 판매자별로 묶고 배송비를 따로 보여 준다 |
 | 로그인 | `/member/login?internalUrl=/cart` | 로그인 뒤 `internalUrl` 로 돌아간다 |
@@ -73,7 +74,8 @@ Playwright가 찾기 쉽도록 버튼 · 입력칸은 화면 문구 그대로 �
 | Root Directory | `demo-mall` |
 | Production Branch | `dev` |
 | 환경변수 | 한바구니 프로젝트만 `NEXT_PUBLIC_MALL=hanbaguni` |
-| 빌드 조건 | [vercel.json](vercel.json)의 `ignoreCommand`: **`dev` 가 아닌 브랜치는 빌드하지 않는다.** `dev` 도 `demo-mall/` 이 바뀐 머지만 빌드한다 |
+| 배포 조건 | [vercel.json](vercel.json)의 `git.deploymentEnabled`: **`dev` 가 아닌 브랜치는 배포를 만들지 않는다** (무료 요금제의 하루 배포 100개 한도를 쓰지 않게. `/` 가 든 브랜치 이름은 `*` 에 걸리지 않는다) |
+| 빌드 조건 | [vercel.json](vercel.json)의 `ignoreCommand`: `dev` 도 `demo-mall/` 이 바뀐 머지만 빌드한다 |
 
 새 프로젝트를 처음부터 만들 때:
 

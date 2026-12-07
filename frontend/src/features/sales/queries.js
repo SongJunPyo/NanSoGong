@@ -8,6 +8,7 @@ import { salesAnalysisJobQueryOptions, salesAnalysisQueryOptions, salesCalendarE
 import { ANALYSIS_JOB_FINISHED, ANALYSIS_JOB_WAIT_MS, ANALYSIS_PENDING_WAIT_MS } from './salesAnalysisModel'
 import * as mock from './mock'
 import { expenseBanksQueryOptions, expenseConfirmationsQueryOptions, expenseDetailQueryOptions, expenseDuplicatesQueryOptions, expenseListQueryOptions, expenseMutationOptions, sameExpenseScope } from './expense-queries'
+import { useStoreScope } from '@/hooks/useStoreScope'
 
 // TODO 서버 API가 생기면 queryFn 을 api.js 함수로 바꾼다 (화면 코드는 그대로)
 //   예) queryFn: () => getInventory(storeId)
@@ -19,9 +20,7 @@ const useMockQuery = (key, data) => {
 
 export const useSalesByDay = () => useMockQuery(['sales', 'salesByDay'], mock.salesByDay)
 function useCashflowScope() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const sessionEpoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch: sessionEpoch, storeId } = useStoreScope()
   return { memberId, sessionEpoch, storeId }
 }
 

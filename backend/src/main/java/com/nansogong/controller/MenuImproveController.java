@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.AgentJobResponse;
 import com.nansogong.dto.MenuImproveCandidatesResponse;
 import com.nansogong.dto.MenuImproveSuggestionResponse;
@@ -32,7 +33,7 @@ public class MenuImproveController {
     /** 개선 후보: 원가율이 목표보다 높거나 1개당 이익이 28일 전보다 10% 이상 줄어든 판매 중 메뉴 (원가를 계산할 수 없는 메뉴는 excluded) */
     @GetMapping("/improve-candidates")
     public MenuImproveCandidatesResponse candidates(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
-        return menuImproveTargetService.candidates(memberId(jwt), storeId);
+        return menuImproveTargetService.candidates(LoginMember.id(jwt), storeId);
     }
 
     /**
@@ -41,24 +42,20 @@ public class MenuImproveController {
      */
     @PostMapping("/{menuId}/improve-suggestions")
     public ResponseEntity<AgentJobResponse> start(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long menuId) {
-        AgentJobStartService.Started started = menuImproveService.start(memberId(jwt), storeId, menuId);
+        AgentJobStartService.Started started = menuImproveService.start(LoginMember.id(jwt), storeId, menuId);
         return ResponseEntity.status(started.created() ? HttpStatus.ACCEPTED : HttpStatus.OK).body(started.job());
     }
 
     /** 한 메뉴의 추천 목록 (최근 것부터) */
     @GetMapping("/{menuId}/improve-suggestions")
     public List<MenuImproveSuggestionSummaryResponse> list(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long menuId) {
-        return menuImproveService.list(memberId(jwt), storeId, menuId);
+        return menuImproveService.list(LoginMember.id(jwt), storeId, menuId);
     }
 
     /** 추천 상세: 개선 방향 · 새 이름과 지금 단가로 다시 계산한 원가 · 이익 · 참고 판매가 */
     @GetMapping("/{menuId}/improve-suggestions/{suggestionId}")
     public MenuImproveSuggestionResponse detail(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long menuId,
                                                 @PathVariable Long suggestionId) {
-        return menuImproveService.detail(memberId(jwt), storeId, menuId, suggestionId);
-    }
-
-    private Long memberId(Jwt jwt) {
-        return Long.valueOf(jwt.getSubject());
+        return menuImproveService.detail(LoginMember.id(jwt), storeId, menuId, suggestionId);
     }
 }

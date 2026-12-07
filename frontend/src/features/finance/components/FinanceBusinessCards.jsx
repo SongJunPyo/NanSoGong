@@ -1,19 +1,14 @@
-import { useState } from 'react'
 import { ExternalLink } from 'lucide-react'
 import { Card, P } from '@/components/common/ui'
 import { won } from '@/lib/format'
 import { todayDateKey } from '@/utils/format'
 import { BUSINESS_CARDS, businessCardNeedsReview } from '../businessCards'
-import { FINANCE_ACTION, FINANCE_PRIMARY } from '../fundsPlanModel'
 
 const linkClass = 'inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-button bg-woori-deep px-4 py-3 text-label font-bold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue'
 
 export default function FinanceBusinessCards({ today = todayDateKey() }) {
-  const [category, setCategory] = useState('ALL')
-  const cards = BUSINESS_CARDS.filter((card) => category === 'ALL' || card.categories.includes(category))
+  const cards = BUSINESS_CARDS
   return <div className="flex min-w-0 flex-col gap-4 pb-3">
-    <P>매장 지출에 필요한 혜택과 이용 조건을 비교해 보세요. 신청은 발급사 공식 사이트나 앱에서 진행해요.</P>
-    <div role="group" aria-label="카드 혜택별로 보기" className="flex flex-wrap gap-1">{[{ value: 'ALL', label: '전체' }, { value: 'UTILITY', label: '공과금' }, { value: 'GROCERY', label: '마트·사업용품' }, { value: 'ONLINE', label: '온라인' }, { value: 'LIVING', label: '카페·생활' }].map((item) => <button key={item.value} type="button" aria-pressed={category === item.value} onClick={() => setCategory(item.value)} className={`${category === item.value ? FINANCE_PRIMARY : `${FINANCE_ACTION} bg-surface-muted`} rounded-full`}>{item.label}</button>)}</div>
     {cards.map((card) => <Card key={card.id} tone="line" pad="p-4" gap="gap-3">
       <div>
         <p className="text-caption text-ink-sub">{card.issuer} · {card.type}</p>
@@ -36,6 +31,5 @@ export default function FinanceBusinessCards({ today = todayDateKey() }) {
       </a>
       <p className="text-center text-caption text-ink-sub">{card.issuer} 공식 사이트 · 새 창</p>
     </Card>)}
-    <P small>개인별 추천이나 발급 가능 여부를 판단한 결과는 아니에요. 혜택·연회비·실적 조건은 바뀔 수 있으니 신청 전에 공식 상품설명서와 약관을 확인해 주세요.</P>
   </div>
 }

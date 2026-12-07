@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.MenuAnalysisResponse;
 import com.nansogong.model.MenuGroup;
 import com.nansogong.service.MenuAnalysisService;
@@ -30,7 +31,7 @@ public class MenuAnalysisController {
                                         @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
                                         @RequestParam(required = false) String category,
                                         @RequestParam(required = false) MenuGroup group) {
-        return menuAnalysisService.analyze(Long.valueOf(jwt.getSubject()), storeId, from, to,
+        return menuAnalysisService.analyze(LoginMember.id(jwt), storeId, from, to,
                 category == null || category.isBlank() ? null : category.strip(), group);
     }
 }

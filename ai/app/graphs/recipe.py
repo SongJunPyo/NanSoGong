@@ -38,7 +38,6 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Protocol, TypedDict
 
-from langchain_core.exceptions import ModelRefusalError, OutputParserException
 from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
@@ -64,6 +63,7 @@ from app.models.recipe import (
 )
 from app.models.suggestion import SuggestionSave
 from app.prompts import render
+from app.structured_output import StructuredOutput
 from app.tracing import TRACE_ID_KEY
 
 logger = logging.getLogger(__name__)
@@ -591,35 +591,22 @@ class LlmDraftWriter:
     """
 
     def __init__(self, chat_model: BaseChatModel, format_errors: tuple[type[Exception], ...] = ()):
-        # json_schema: 도구 호출을 강제하지 않고 회사의 구조화 출력 기능으로 받는다 (Claude output_config.format).
-        # 도구 강제 방식은 thinking 이 켜진 모델에서 막힌다. 받은 결과는 RecipeDraft 가 다시 검사한다
-        self._structured = chat_model.with_structured_output(RecipeDraft, method="json_schema")
-        self._structured_new_menu = chat_model.with_structured_output(NewMenuDraft, method="json_schema")
-        self._structured_keywords = chat_model.with_structured_output(TrendKeywords, method="json_schema")
-        self._structured_option = chat_model.with_structured_output(OptionDraft, method="json_schema")
-        # ValueError: 구조화 출력 파서가 결과를 못 찾을 때 (ValidationError · OutputParserException 도 ValueError 다)
-        self._format_errors = (ValueError, OutputParserException, ModelRefusalError, *format_errors)
+        # 받은 결과는 RecipeDraft 가 다시 검사한다 (json_schema 방식은 app/structured_output.py)
+        self._structured = StructuredOutput(chat_model, RecipeDraft, format_errors)
+        self._structured_new_menu = StructuredOutput(chat_model, NewMenuDraft, format_errors)
+        self._structured_keywords = StructuredOutput(chat_model, TrendKeywords, format_errors)
+        self._structured_option = StructuredOutput(chat_model, OptionDraft, format_errors)
 
     def write(
         self, menu_name, context, previous=None, validation=None, focus=None, today=None, trends=None, option=False, choice=None
     ) -> RecipeDraft:
         # 신메뉴는 분류 · 이유까지, 옵션은 음수 증감량을 받는다
         structured = self._structured_new_menu if menu_name is None else self._structured_option if option else self._structured
-        try:
-            draft = structured.invoke(build_prompt(menu_name, context, previous, validation, focus, today, trends, option, choice))
-        except self._format_errors as exc:
-            raise DraftGenerationError("모델 출력이 초안 형식에 맞지 않습니다") from exc
-        if draft is None:
-            raise DraftGenerationError("모델이 초안을 돌려주지 않았습니다")
+        draft = structured.invoke(build_prompt(menu_name, context, previous, validation, focus, today, trends, option, choice), DraftGenerationError, "모델 출력이 초안 형식에 맞지 않습니다", "모델이 초안을 돌려주지 않았습니다")
         return draft
 
     def pick_keywords(self, context, focus, today, menu_group=None) -> TrendKeywords:
-        try:
-            picked = self._structured_keywords.invoke(build_keywords_prompt(context, focus, today, menu_group))
-        except self._format_errors as exc:
-            raise DraftGenerationError("모델 출력이 검색어 형식에 맞지 않습니다") from exc
-        if picked is None:
-            raise DraftGenerationError("모델이 검색어를 돌려주지 않았습니다")
+        picked = self._structured_keywords.invoke(build_keywords_prompt(context, focus, today, menu_group), DraftGenerationError, "모델 출력이 검색어 형식에 맞지 않습니다", "모델이 검색어를 돌려주지 않았습니다")
         return picked
 
 

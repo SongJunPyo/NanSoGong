@@ -521,3 +521,12 @@ export function improveEmptyMessage(excludedCount) {
   }
   return { title: '개선이 필요한 메뉴가 없어요', body: '판매 중인 메뉴의 원가율과 이익이 목표 안에 있어요.' }
 }
+
+
+/** 긴 사실 설명 뒤에 있는 실제 개선 방향을 우선한다. 없는 문장이나 수치는 만들지 않는다. */
+export function improveDirectionSummary(text = '') {
+  const sentences = text.split(/(?<=[.!?。])\s+|\n+/u).map((line) => line.trim()).filter(Boolean)
+  const advice = sentences.filter((line) => /제안(?:으로|해|하|드)|권장|추천(?:해|하|드)|(?:확인|검토|점검|조정)(?:해|하|을)|개선 방향|대안|낮추|낮출|줄이|줄여|바꾸|바꿔|조절|변경/.test(line))
+  const summary = (advice.length ? advice : sentences).slice(0, 2).join(' ')
+  return [...summary].length > 220 ? `${[...summary].slice(0, 220).join('')}…` : summary
+}

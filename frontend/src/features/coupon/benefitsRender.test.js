@@ -11,7 +11,7 @@ import { initialCouponDraft, createCouponPreview, couponPreviewKey, couponExpiry
 import { promotionsQueryOptions, promotionPerformanceQueryOptions } from './coupon-read-queries.js'
 import { todayDateKey } from '../../utils/format.js'
 
-let server, Hub, HeaderDate, Composer, ContentFields, Management, ComparisonChart, SuggestCard, CreatePage, ManagementActions, RecommendationResult, couponApi, authInitial, storeInitial, previousAuth, previousStore
+let server, Hub, HeaderDate, Composer, ConditionForm, Management, ComparisonChart, SuggestCard, CreatePage, ManagementActions, RecommendationResult, couponApi, authInitial, storeInitial, previousAuth, previousStore
 const scope = { memberId: 996, sessionEpoch: 2, storeId: 995 }
 const menuKey = ['menu', scope.memberId, scope.sessionEpoch, scope.storeId, 'list']
 const suggestionsKey = ['coupon', 'agent', scope.memberId, scope.sessionEpoch, scope.storeId, 'suggestions', 'open']
@@ -21,7 +21,7 @@ before(async () => {
   ;({ default: Hub } = await server.ssrLoadModule('/src/features/coupon/pages/PromotionHubPage.jsx'))
   ;({ default: HeaderDate } = await server.ssrLoadModule('/src/components/common/HeaderDate.jsx'))
   ;({ CouponComposer: Composer } = await server.ssrLoadModule('/src/features/coupon/pages/CouponCreatePage.jsx'))
-  ;({ default: ContentFields } = await server.ssrLoadModule('/src/features/coupon/components/CouponContentFields.jsx'))
+  ;({ EditForm: ConditionForm } = await server.ssrLoadModule('/src/features/coupon/pages/PromotionEditPage.jsx'))
   ;({ default: Management } = await server.ssrLoadModule('/src/features/coupon/pages/PromotionPerformancePage.jsx'))
   ;({ CouponComparisonChart: ComparisonChart } = await server.ssrLoadModule('/src/features/coupon/components/CouponPerformancePanel.jsx'))
   ;({ SuggestCard } = await server.ssrLoadModule('/src/features/coupon/pages/PromotionHubPage.jsx'))
@@ -47,7 +47,7 @@ test('쿠폰 생성은 AI·직접 등록 카드와 관리 탭을 제공하고 �
     const html = render(Hub, cache)
     assert.match(html, /id="ai-benefit-recommendations"/)
     assert.match(html, /사장님 직접 등록 쿠폰/)
-    assert.match(html, /쿠폰 직접 등록/)
+    assert.match(html, /직접 등록/)
     assert.match(html, /추천 목록 조회 실패/)
     assert.match(html, /다시 불러오기/)
     assert.match(html, /href="\/benefits\/performance"/)
@@ -67,23 +67,28 @@ test('헤더는 동 이름·실제 예보만 표시하고 오류 시 재조회�
   assert.match(renderToStaticMarkup(createElement(HeaderDate, { ...props, weather: null, pending: true })), /날씨 조회 중/)
 })
 
-test('직접 등록은 입력과 실시간 미리보기를 제공하고 실제 발행 mutation을 만들지 않는다', () => {
+test('직접 등록은 추천과 같은 조건 폼을 제공하고 실제 발행 mutation을 만들지 않는다', () => {
   const cache = client()
   try {
     cache.setQueryData(menuKey, [])
     const html = render(Composer, cache)
-    for (const text of ['쿠폰 제목', '쿠폰 내용', '쿠폰 종류', '할인 금액', '최소 주문 금액', '쿠폰 적용 범위', '쿠폰 유효기간', '쿠폰 미리보기', '화면 시연', '실제 고객 발송과 POS 등록은 하지 않아요']) assert.ok(html.includes(text), text)
+    for (const text of ['쿠폰 이름', '적용 메뉴', '할인 방식', '발행 수량', '기간 · 이용 시간', '요일', '이용 시간', '화면 시연', '실제 고객 발송과 POS 등록은 하지 않아요']) assert.ok(html.includes(text), text)
     assert.match(html, /STEP 1/)
-    assert.match(html, /총 주문 금액 10% 할인/)
-    assert.match(html, />다음</)
+    assert.doesNotMatch(html, /쿠폰 조건 수정|쿠폰 제목|쿠폰 유효기간/)
+    assert.match(html, />다음 · 내용 확인</)
     assert.equal(cache.getMutationCache().getAll().length, 0)
   } finally { cache.clear() }
 })
 
-test('특정 상품 조회 실패는 오류·재조회 경로를 보이며 상품을 임의로 채우지 않는다', () => {
-  const html = renderToStaticMarkup(createElement(ContentFields, { draft: { ...initialCouponDraft(), scope: 'MENU' }, change: () => {}, errors: {}, menus: { isError: true, error: new Error('메뉴 조회 실패'), refetch: () => {} }, options: [] }))
-  assert.match(html, /메뉴 조회 실패/)
-  assert.match(html, /다시 조회/)
+test('조건 폼의 상품 조회 실패는 오류·재조회 경로를 보이며 상품을 임의로 채우지 않는다', () => {
+  const cache = client()
+  try {
+    cache.getQueryCache().build(cache, { queryKey: menuKey }).setState({ status: 'error', error: new Error('메뉴 조회 실패') })
+    const Form = () => createElement(ConditionForm, { suggestion: { payload: {} }, edit: { isPending: false } })
+    const html = render(Form, cache)
+    assert.match(html, /메뉴 조회 실패/)
+    assert.match(html, /다시 조회/)
+  } finally { cache.clear() }
 })
 
 test('공통 헤더는 긴 매장명·제목과 시연 날씨·알림·설정을 함께 렌더링한다', () => {
@@ -192,7 +197,7 @@ test('AI 추천은 생성 화면에서 서버 검증 조건을 읽고 최종 승
     cache.setQueryData(['coupon', 'agent', scope.memberId, scope.sessionEpoch, scope.storeId, 'suggestion', '51'], suggestion)
     cache.setQueryData(menuKey, [{ id: 1, name: '아메리카노', menuType: 'MENU', saleStatus: 'ACTIVE' }])
     const html = render(CreatePage, cache, '/benefits/create?suggestionId=51')
-    for (const text of ['STEP 1. 쿠폰 만들기', '추천 조건을 확인해 주세요', '아메리카노', '다음']) assert.ok(html.includes(text), text)
+    for (const text of ['STEP 1. 쿠폰 만들기', '쿠폰 정보', '아메리카노', '다음']) assert.ok(html.includes(text), text)
     assert.doesNotMatch(html, /발송을 완료했습니다|발행 여부 결정|이 조건으로 다시 검증하고 저장/)
     assert.equal(cache.getMutationCache().getAll().length, 0)
     const confirmation = render(CreatePage, cache, '/benefits/create?suggestionId=51&step=confirm')
@@ -230,7 +235,7 @@ test('실제 쿠폰 수정 경로는 관리 API 조건을 채우고 시연 발�
     cache.setQueryData(['coupon', 'agent', scope.memberId, scope.sessionEpoch, scope.storeId, 'settings'], { goal: 'SLOW_HOURS' })
     cache.setQueryData(menuKey, [{ id: 1, name: '카페라떼', menuType: 'MENU', saleStatus: 'ACTIVE' }])
     const html = render(CreatePage, cache, '/benefits/create?couponId=88')
-    for (const text of ['쿠폰 조건 수정', '실제 쿠폰', '카페라떼', 'value="700"', '다음 · 수정 내용 확인']) assert.ok(html.includes(text), text)
+    for (const text of ['쿠폰 이름', '실제 쿠폰', '카페라떼', 'value="700"', '다음 · 수정 내용 확인']) assert.ok(html.includes(text), text)
     assert.doesNotMatch(html, /화면 시연 · 실제 고객 발송|발송을 완료했습니다/)
     assert.equal(cache.getMutationCache().getAll().length, 0)
   } finally { cache.clear() }

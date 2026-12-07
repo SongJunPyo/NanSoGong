@@ -1339,6 +1339,17 @@ Resources:
       ToPort: 9100
       SourceSecurityGroupId: !GetAtt MonitoringSecurityGroup.GroupId
 
+  # 앱 서버의 AI 워커 지표(9101, LLM 토큰 · 호출 시간) 도 모니터링 서버만 읽는다
+  AppFromMonitoringAiWorkerIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasMonitoring
+    Properties:
+      GroupId: !GetAtt AppSecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 9101
+      ToPort: 9101
+      SourceSecurityGroupId: !GetAtt MonitoringSecurityGroup.GroupId
+
   # 앱 서버의 비밀(nansogong/<env>)은 읽지 못하고, 모니터링 전용 비밀만 읽는다
   MonitoringRole:
     Type: AWS::IAM::Role

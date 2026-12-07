@@ -1,6 +1,7 @@
 // AI 쿠폰 추천(제안) 화면 표시 규칙 — 서버 코드 · 값을 한글 문구로 바꾸기만 한다. 계산 · 판단은 서버(검증 결과)를 쓴다.
 // 모양: contracts/coupon-suggest/README.md (payload = 쿠폰 조건, evidence = stage · issues · validation · revisions)
 import { formatCalendarDate, formatCashflowAmount, formatCashflowTime, todayDateKey } from '../../utils/format.js'
+import { AGENT_JOB_FINISHED } from '../../utils/agentJob.js'
 
 /** 추천 목록에 보여 줄 상태 (결정 전) */
 export const OPEN_STATUSES = ['PENDING', 'NEEDS_FIX', 'ON_HOLD']
@@ -85,7 +86,7 @@ export const REGENERATE_MAX = 300
 
 // ---- AI 작업 진행 (서버 currentStep 그대로, ai/app/graphs/coupon.py 노드 이름) ----
 
-export const JOB_FINISHED = ['SUCCEEDED', 'FAILED', 'CANCELED', 'SUPERSEDED']
+export const JOB_FINISHED = AGENT_JOB_FINISHED
 
 const STEPS = [
   { key: 'load_context', label: '매출 · 메뉴 · 원가 확인' },

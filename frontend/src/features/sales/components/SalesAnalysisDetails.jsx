@@ -38,7 +38,7 @@ export function SalesAnalysisReport({ result, finishedAt, stale, rerunning, incl
   )
 }
 
-export function SalesAnalysisActions({ actions, category = 'ALL' }) {
+export function SalesAnalysisActions({ actions, category = 'ALL', showDisclaimer = true }) {
   const filtered = filterAnalysisActions(actions, category)
   return <div className="flex flex-col gap-3">
     {!filtered.length && <P>{category === 'ALL' ? '지금 권할 운영 제안이 없어요.' : '이 분류의 운영제안은 아직 없어요.'}</P>}
@@ -46,12 +46,14 @@ export function SalesAnalysisActions({ actions, category = 'ALL' }) {
       const link = actionLink(action)
       const status = suggestionStatusLabel(action.suggestionStatus)
       return <Card key={`${index}:${action.type}:${action.title}`} tone="line" gap="gap-1.5" pad="p-4">
-        <div className="flex flex-wrap gap-1.5"><Pill tone="deep">{actionTypeLabel(action.type)}</Pill>{status && <Pill tone="gray">{status}</Pill>}</div>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
+          <div className="flex min-h-11 flex-wrap items-center gap-1.5"><Pill tone="deep">{actionTypeLabel(action.type)}</Pill>{status && <Pill tone="gray">{status}</Pill>}</div>
+          {link && <Link to={link.to} className="inline-flex min-h-11 items-center gap-1 rounded-lg px-1 text-[11px] font-bold whitespace-nowrap text-woori-deep hover:underline focus-visible:outline-2 focus-visible:outline-woori-blue">{link.label} ›</Link>}
+        </div>
         <p className="text-body font-bold text-ink">{action.title}</p>
         <p className="text-caption text-ink-sub">{action.reason}</p>
-        {link && <Link to={link.to} className="min-h-11 self-start content-center rounded-lg px-1 text-label font-bold text-woori-deep hover:underline focus-visible:outline-2 focus-visible:outline-woori-blue">{link.label} ›</Link>}
       </Card>
     })}
-    <p className="text-caption text-ink-sub">AI 제안은 참고용이에요. 발주 · 쿠폰 · 메뉴는 각 화면에서 사장님이 확인하고 정해요.</p>
+    {showDisclaimer && <p className="text-caption text-ink-sub">AI 제안은 참고용이에요. 발주 · 쿠폰 · 메뉴는 각 화면에서 사장님이 확인하고 정해요.</p>}
   </div>
 }

@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.AgentJobResponse;
 import com.nansogong.dto.AgentSuggestionResponse;
 import com.nansogong.model.SuggestionStatus;
@@ -35,7 +36,7 @@ public class AgentController {
     /** 작업 진행: 상태 · 현재 단계 · 오류 코드 · 결과 제안 번호 */
     @GetMapping("/jobs/{jobId}")
     public AgentJobResponse job(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long jobId) {
-        return agentJobService.get(memberId(jwt), storeId, jobId);
+        return agentJobService.get(LoginMember.id(jwt), storeId, jobId);
     }
 
     /**
@@ -47,16 +48,12 @@ public class AgentController {
                                                      @RequestParam(name = "type", required = false) List<SuggestionType> types,
                                                      @RequestParam(name = "status", required = false) List<SuggestionStatus> statuses,
                                                      @PageableDefault(size = 20) Pageable pageable) {
-        return agentSuggestionService.list(memberId(jwt), storeId, types, statuses, pageable);
+        return agentSuggestionService.list(LoginMember.id(jwt), storeId, types, statuses, pageable);
     }
 
     /** 제안 한 버전: 내용(payload) · 근거(evidence) · 상태 · 버전 */
     @GetMapping("/suggestions/{suggestionId}")
     public AgentSuggestionResponse suggestion(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long suggestionId) {
-        return agentSuggestionService.get(memberId(jwt), storeId, suggestionId);
-    }
-
-    private Long memberId(Jwt jwt) {
-        return Long.valueOf(jwt.getSubject());   // 토큰의 subject = 회원 번호
+        return agentSuggestionService.get(LoginMember.id(jwt), storeId, suggestionId);
     }
 }

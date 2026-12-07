@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.MenuSearchTrendRequest;
 import com.nansogong.dto.MenuSearchTrendResponse;
 import com.nansogong.service.MenuSearchTrendService;
@@ -27,6 +28,6 @@ public class MenuSearchTrendController {
                     + "주간·월간 시작일은 해당 주 월요일·해당 월 1일로 조정될 수 있습니다. mock=true는 시연 예시입니다.")
     public MenuSearchTrendResponse search(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                          @Valid @RequestBody MenuSearchTrendRequest request) {
-        return menuSearchTrendService.search(Long.valueOf(jwt.getSubject()), storeId, request);
+        return menuSearchTrendService.search(LoginMember.id(jwt), storeId, request);
     }
 }

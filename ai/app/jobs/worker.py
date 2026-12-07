@@ -20,6 +20,7 @@ from app.clients.spring import SpringClient, SpringRejected
 from app.jobs.handlers import JobHandler, JobStart, ScopedHandlers, select_handler
 from app.jobs.registry import JobRecord, JobRegistry, LeaseLost
 from app.logs import log_context
+from app.metrics import LlmMetrics
 from app.models.job import JobErrorCode, JobStatus, JobType
 from app.tracing import TRACE_ID_KEY, TraceRun, Tracing
 
@@ -127,6 +128,8 @@ class Worker:
         trace_id = trace.trace_id
         config = {
             **trace.config,
+            # 📊 LLM 토큰 · 호출 시간 지표 (app/metrics.py). LangSmith 추적기와 나란히 붙고, 추적을 꺼도 남는다
+            "callbacks": [*trace.config.get("callbacks", []), LlmMetrics(job.job_type.value)],
             "configurable": {"thread_id": checkpoint_thread_id(job), TRACE_ID_KEY: trace_id},
         }
         step = step_name(handler.entry_node)

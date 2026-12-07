@@ -2,14 +2,14 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ChevronRight, RotateCw, X } from 'lucide-react'
 import { Button, Card, Eyebrow, H1, H2, P, Pill } from '@/components/common/ui'
-import { AgentSteps } from '@/components/ui/agent-steps'
+import AiThinking from '@/components/common/AiThinking'
 import { toast } from '@/components/ui/toast'
 import { useCouponRegenerate, useCouponSuggestion } from '@/features/coupon/queries'
 import { useMenuNames } from '@/features/coupon/useMenuNames'
 import {
   CHANGE_SOURCE_LABEL, REGENERATE_EXAMPLES, REGENERATE_MAX, SUGGESTION_STATUS_LABEL, SUGGESTION_STATUS_TONE, benefitText, budgetAfterText, calculatedOf, canDecide,
   isPrecheckHold, issuesOf, limitText, marginText, menuText, money, periodText, scheduleText,
-  canRegenerate, jobFailureMessage, jobSteps, recommendationNotes,
+  canRegenerate, jobFailureMessage, recommendationNotes,
 } from '@/features/coupon/promotionModel'
 import { canEdit } from '@/features/coupon/promotionEditModel'
 import CouponRecommendationReason from './CouponRecommendationReason'
@@ -90,7 +90,6 @@ export default function CouponRecommendationResult({ id, onSuggestionChange, onC
             <CouponInfoRow label="최대 할인 부담" value={calculated ? money(calculated.maxDiscountAmount) : '확인 불가'} />
             <CouponInfoRow label="예상 마진율" value={marginText(calculated)} tone="deep" />
             <CouponInfoRow label="월 예산" value={budgetAfterText(s.evidence?.validation)} />
-            <p className="text-[11px] leading-relaxed text-ink-sub">추천 시점의 검증 값이에요. 승인할 때 현재 원가·예산으로 다시 확인해요.</p>
           </section>
           </div>
         </>
@@ -124,7 +123,7 @@ function RegenerateCard({ regen, open }) {
         <RotateCw size={18} aria-hidden="true" className="text-woori-blue" />
         <H2>{running ? 'AI가 요청을 반영해 다시 추천하고 있어요' : '바꿔서 다시 추천받기'}</H2>
       </div>
-      {(running || job) && <AgentSteps steps={jobSteps(job ?? { status: 'PENDING' })} />}
+      {running && <AiThinking size={56} showLabel label="요청에 맞춰 쿠폰을 다시 추천하고 있어요." />}
       {error && <p role="alert" className="text-label text-danger">{error.message}</p>}
       {failed && <p role="alert" className="text-label text-danger">{jobFailureMessage(job)}</p>}
       {open && !running && (
@@ -152,14 +151,11 @@ function RegenerateCard({ regen, open }) {
 
 function MenuProfitRows({ menus, menuNames }) {
   const [expanded, setExpanded] = useState(false)
-  return <>
-    {(expanded ? menus : menus.slice(0, 1)).map((menu) => (
-      <CouponInfoRow key={menu.menuId} label={menuNames[menu.menuId] ?? `메뉴 #${menu.menuId}`}
-        value={`${money(menu.price)} → ${menu.couponPrice == null ? '판매가 이상 할인' : money(menu.couponPrice)} · 마진율 ${menu.marginRate == null ? '확인 불가' : `${Number(menu.marginRate).toFixed(1)}%`}`} />
-    ))}
-    {menus.length > 1 && <button type="button" aria-expanded={expanded} aria-label={expanded ? '메뉴별 손익 접기' : `메뉴 ${menus.length}개 손익 펼치기`} onClick={() => setExpanded((value) => !value)}
-      className="inline-flex size-8 cursor-pointer items-center justify-center self-start rounded-full text-woori-deep hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-woori-blue"><ChevronRight size={18} aria-hidden="true" className={`transition-transform ${expanded ? 'rotate-90' : ''}`} /></button>}
-  </>
+  const line = (menu) => <span className="min-w-0 text-[12px] leading-relaxed text-ink"><strong>{menuNames[menu.menuId] ?? `메뉴 #${menu.menuId}`}</strong> <span className="num">{money(menu.price)} → {menu.couponPrice == null ? '판매가 이상 할인' : money(menu.couponPrice)} · 마진율 {menu.marginRate == null ? '확인 불가' : `${Number(menu.marginRate).toFixed(1)}%`}</span></span>
+  return <div className="space-y-2">
+    {menus[0] && (menus.length > 1 ? <button type="button" aria-expanded={expanded} aria-label={expanded ? '메뉴별 손익 접기' : `메뉴 ${menus.length}개 손익 펼치기`} onClick={() => setExpanded(!expanded)} className="flex w-full items-center justify-between gap-1 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-woori-blue">{line(menus[0])}<ChevronRight size={17} aria-hidden="true" className={`shrink-0 text-woori-deep transition-transform ${expanded ? 'rotate-90' : ''}`} /></button> : line(menus[0]))}
+    {expanded && menus.slice(1).map((menu) => <div key={menu.menuId} className="border-t border-line pt-2">{line(menu)}</div>)}
+  </div>
 }
 
 function CouponInfoRow({ label, value, tone = 'ink' }) {

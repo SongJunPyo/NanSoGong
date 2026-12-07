@@ -1,12 +1,14 @@
 import { formatCashflowSyncedAt } from '../../utils/format.js'
 import { salesComparisonRange } from './salesModel.js'
+import { isSetSuggestion } from '../../utils/suggestion.js'
+import { AGENT_JOB_FINISHED } from '../../utils/agentJob.js'
 
 /**
  * 매출 AI 원인 분석 · 운영 제안 화면 계산 (#215, 계약 contracts/sales-analysis/README.md).
  * 결과 · 상태는 서버 값 그대로 쓰고 화면에서 진행이나 숫자를 지어내지 않는다.
  */
 
-export const ANALYSIS_JOB_FINISHED = ['SUCCEEDED', 'FAILED', 'CANCELED', 'SUPERSEDED']
+export const ANALYSIS_JOB_FINISHED = AGENT_JOB_FINISHED
 
 /** 화면이 작업을 지켜보는 최대 시간. 넘으면 조회를 멈추고 '다시 확인'을 보여 준다 (서버가 작업을 끝내지 않는 경우 대비) */
 export const ANALYSIS_JOB_WAIT_MS = 5 * 60 * 1000
@@ -127,7 +129,8 @@ export const ANALYSIS_ACTION_CATEGORIES = [
 ]
 
 export function filterAnalysisActions(actions, category = 'ALL') {
-  return category === 'ALL' ? actions : actions.filter((action) => action.type === category)
+  return actions.filter((action) => !isSetSuggestion({ suggestionType: action.type, title: `${action.title ?? ''} ${action.reason ?? ''}` })
+    && (category === 'ALL' || action.type === category))
 }
 
 export { suggestionStatusLabel } from '../../utils/suggestion.js'

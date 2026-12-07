@@ -21,7 +21,7 @@ export default function ReapprovalPage() {
       </Card>
       <Button to="/orders/o1">바뀐 조건으로 승인</Button>
       <ButtonRow>
-        <Button variant="outline" to="/orders/recommendation/edit">
+        <Button variant="outline" to="/orders/recommendation">
           조건 수정
         </Button>
         <Button variant="secondary" to="/on-hold">
