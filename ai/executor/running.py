@@ -103,14 +103,23 @@ class RunningCommand:
         return token is not None and hmac.compare_digest(_hash(token), self._token_hash)
 
     def end(self, ending: Ending) -> None:
-        """명령을 끝낸다. 처음 끝난 이유만 남긴다 (명령 받기 쪽도 시간 상한 · 만료로 부른다)."""
-        if self.ending is None:
+        """명령을 끝낸다. 처음 끝난 이유만 남긴다 (명령 받기 쪽도 시간 상한으로 부른다).
+
+        다만 주문서 도착은 앞의 이유를 바꾼다: 시간 상한으로 끝낸 순간 처리 중이던 [주문하기]가 주문서를 만들었으면
+        주문서가 있다는 사실이 남아야 한다 (STEP_LIMIT 으로 보고하면 다시 보낸 명령이 주문서를 또 만든다).
+        """
+        if self.ending is None or ending == Ending.CHECKOUT_CREATED:
             self.ending = ending
             self._ended.set()
 
     async def wait_ended(self) -> Ending:
         await self._ended.wait()
         return self.ending
+
+    async def settle(self) -> None:
+        """처리 중인 요청이 끝나기를 기다린다. 명령이 끝난 뒤 부르면, 그 뒤로는 어떤 요청도 화면을 건드리지 않는다."""
+        async with self._lock:
+            pass
 
     async def handle(self, request: BrowserRequest) -> BrowserResponse:
         """요청 하나를 처리한다. 오류 응답은 ToolError 로 올린다."""

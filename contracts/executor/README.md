@@ -48,16 +48,22 @@ Python(`ai/tests/test_executor_models.py`)이 이 파일들로 모양을 검증�
 
 실행기는 `202` 를 답하기 전에 받은 토큰으로 `GET /executor/commands/{commandId}/mall-session` 을 불러 진짜 명령인지 확인합니다 ([쇼핑몰 연결 계약](../mall-connect/README.md#실행기-api-spring-이-제공)). 차례는 다음과 같습니다.
 
-1. 본문이 명령 모양이 아니다 → `400`
+1. 본문이 명령 모양이 아니다 → `400 INVALID_COMMAND`. 토큰 헤더가 없다 → `401 INVALID_COMMAND_TOKEN`
 2. mall-session 이 `401` → `401 INVALID_COMMAND_TOKEN` (가짜 명령)
-3. mall-session 이 `200` 인데 `commandStoreId` · `commandType` · `commandExpiresAt` 이 본문의 `storeId` · `type` · `expiresAt` 과 다르다 → `401 INVALID_COMMAND_TOKEN`
+3. mall-session 이 `200` 인데 `commandId` · `commandStoreId` · `commandType` · `commandExpiresAt` 이 본문의 `commandId` · `storeId` · `type` · `expiresAt` 과 다르다 → `401 INVALID_COMMAND_TOKEN`
 4. mall-session 이 `409 COMMAND_FINISHED` (Spring 이 이미 결과를 받음) → `202`, 아무것도 하지 않는다
-5. mall-session 에 연결하지 못함 · `5xx` → `503` (확인하지 못했다)
+5. mall-session 에 연결하지 못함 · 그 밖의 응답 → `503 SPRING_UNAVAILABLE` (확인하지 못했다)
 6. 같은 `commandId` 를 처리 중이다 → `202`, 새로 시작하지 않는다
 7. 다른 명령을 처리 중이다 → `409 EXECUTOR_BUSY` (한 번에 브라우저 하나)
-8. 그 밖 → `202` 를 답하고 처리한다. 다만 `expiresAt` 이 지났으면 처리하지 않고 `FAILED` · `EXPIRED` 를, 그렇지 않고 mall-session 이 `409 MALL_AUTH_REQUIRED` · `MALL_SESSION_EXPIRED` 였으면 `NEEDS_AUTH` 를 결과로 보낸다
+8. 실행기가 기억하는 같은 `commandId` 에 다른 내용(품목 등)이 왔다 → `400 COMMAND_CONFLICT`
+9. 그 밖 → `202` 를 답하고 처리한다. 다만 `expiresAt` 이 지났으면 처리하지 않고 `FAILED` · `EXPIRED` 를, 그렇지 않고 mall-session 이 `409 MALL_AUTH_REQUIRED` · `MALL_SESSION_EXPIRED` 였으면 `NEEDS_AUTH` 를 결과로 보낸다 (브라우저를 띄우지 않는다)
 
-오류 본문은 `{ code, message }` 입니다.
+`202` 는 본문이 없고, 오류 본문은 `{ code, message }` 입니다.
+
+처리 중 결과 (뒤에서. 끝나면 [결과 보고](#결과-보고-실행기--spring))
+- 연결 토큰으로 쇼핑몰에 로그인하지 못함 → `NEEDS_AUTH` · `SESSION_EXPIRED` (쇼핑몰 화면 오류면 `FAILED` · `LOOKUP_ERROR`)
+- AI 워커가 브라우저 도구로 조작하는 명령은 [시간 상한](../browser-tools/README.md#상한)이 지나면 워커가 오지 않거나 멈춰도 `FAILED` · `STEP_LIMIT` 로 끝낸다
+- 예상하지 못한 오류(브라우저가 죽음 등) → `FAILED` · `LOOKUP_ERROR`
 
 Spring 이 다시 보내는 기준:
 

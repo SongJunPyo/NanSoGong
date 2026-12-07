@@ -268,6 +268,15 @@ def test_end_keeps_first_reason(mall, tmp_path):
         assert await running.wait_ended() == Ending.STEP_LIMIT
 
 
+def test_checkout_created_replaces_step_limit(mall, tmp_path):
+    # 시간 상한으로 끝낸 순간 처리 중이던 [주문하기]가 주문서를 만들었다 → 주문서가 있다는 사실을 남긴다
+    @scenario(mall, tmp_path, CHECKOUT)
+    async def _(running):
+        running.end(Ending.STEP_LIMIT)
+        running.end(Ending.CHECKOUT_CREATED)
+        assert running.ending == Ending.CHECKOUT_CREATED
+
+
 def test_list_orders_has_no_browser_tools():
     orders = command("LIST_ORDERS", {"orderedFrom": "2026-11-30T00:00:00+09:00"})
     with pytest.raises(ValueError):

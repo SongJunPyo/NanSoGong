@@ -55,14 +55,15 @@ class _Entry:
     result: ExecutorResult | None = None        # None = 처리 중. 있으면 성공한 주문서 결과
 
 
-def failed_result(command: ExecutorCommand, code: ResultErrorCode, now: datetime) -> ExecutorResult:
-    """주문서를 만들지 않고 끝난 결과(FAILED). 계약 모델로 검사한다 (그 명령에 올 수 없는 코드면 오류)."""
+def failed_result(command: ExecutorCommand, code: ResultErrorCode, now: datetime,
+                  status: ResultStatus = ResultStatus.FAILED) -> ExecutorResult:
+    """data 없이 끝난 결과 (FAILED, 또는 status 로 NEEDS_AUTH). 계약 모델로 검사한다 (그 명령에 올 수 없는 코드면 오류)."""
     return RESULT_ADAPTER.validate_python(
         {
             "commandId": command.command_id,
             "storeId": command.store_id,
             "type": command.type,
-            "status": ResultStatus.FAILED,
+            "status": status,
             "errorCode": code,
             "finishedAt": now,
             "data": None,

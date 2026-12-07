@@ -1,14 +1,15 @@
 """실행기 → Spring 호출 (#462). 명령 전용 토큰(X-Command-Token)으로 Spring 의 /executor/** 를 부른다.
 
-    GET /executor/commands/{commandId}/mall-session      연결 토큰 (#465)
-    200 { commandId, mallKey, accessToken, expiresAt } / 409 { code: MALL_AUTH_REQUIRED | MALL_SESSION_EXPIRED }
+    GET /executor/commands/{commandId}/mall-session      연결 토큰 · 명령 확인 (#465 · #408)
+    200 { commandId, mallKey, accessToken, expiresAt, commandStoreId, commandType, commandExpiresAt }
+    409 { code: MALL_AUTH_REQUIRED | MALL_SESSION_EXPIRED | COMMAND_FINISHED }
 
 - 연결 토큰은 명령 메시지에 싣지 않고 명령마다 여기서 받는다 (docs/rules/architecture.md 미정 사항 "연결 토큰 보관")
-- 실패는 결과 상태 · 오류 코드로 바꿔 LoginFailed 로 올린다 (contracts/executor 결과)
-  - 쇼핑몰 연결 없음 · 끊음 → NEEDS_AUTH · AUTH_REQUIRED / 연결 만료 → NEEDS_AUTH · SESSION_EXPIRED
-  - 그 밖(연결 실패 · 다른 상태 코드 · 모양이 틀린 응답) → FAILED · LOOKUP_ERROR
-- 401 은 CommandTokenRejected. Spring 이 이 명령의 토큰을 받지 않으므로 명령을 처리하지 않는다
-  (contracts/mall-connect/README.md 실행기 API). 같은 토큰으로는 결과도 보고할 수 없다
+- 받은 명령이 진짜인지도 이 응답으로 확인한다 (contracts/executor/README.md 명령 받기). 응답에 따라 올리는 것
+  - 401 → CommandTokenRejected (가짜 명령. 같은 토큰으로는 결과도 보고할 수 없다)
+  - 409 COMMAND_FINISHED → CommandFinished (Spring 이 이미 결과를 받았다)
+  - 409 쇼핑몰 연결 없음 · 끊음 → LoginFailed(NEEDS_AUTH · AUTH_REQUIRED) / 연결 만료 → LoginFailed(NEEDS_AUTH · SESSION_EXPIRED)
+  - 그 밖(연결 실패 · 다른 상태 코드 · 모양이 틀린 응답) → SpringUnavailable (확인하지 못했다)
 
     POST /executor/commands/{commandId}/result           결과 보고 (contracts/executor/README.md 결과 보고)
     2xx 끝 / 4xx 다시 보내지 않음 / 5xx · 408 · 429 · 연결 실패 → 5초부터 두 배씩(최대 60초) 토큰 만료 10초 전까지 다시 보냄
@@ -27,7 +28,7 @@ import httpx
 from pydantic import AwareDatetime, Field
 
 from app.models.base import CamelModel
-from app.models.executor import ExecutorResult, ResultErrorCode, ResultStatus
+from app.models.executor import CommandType, Count, ExecutorCommand, ExecutorResult, ResultErrorCode, ResultStatus
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,15 @@ class MallToken(CamelModel):
     command_id: UUID
     mall_key: str = Field(min_length=1)
     access_token: str = Field(min_length=1, repr=False)
-    expires_at: AwareDatetime
+    expires_at: AwareDatetime                   # 연결 토큰의 만료 시각
+    command_store_id: Count                     # 아래 셋은 Spring 이 발급한 명령의 값 (받은 명령 본문과 비교한다)
+    command_type: CommandType
+    command_expires_at: AwareDatetime
+
+    def matches(self, command: ExecutorCommand) -> bool:
+        """받은 명령 본문이 Spring 이 이 토큰으로 발급한 명령과 같은지."""
+        return (self.command_id, self.command_store_id, self.command_type, self.command_expires_at) == (
+            command.command_id, command.store_id, command.type, command.expires_at)
 
 
 class LoginFailed(Exception):
@@ -64,6 +73,14 @@ class CommandTokenRejected(Exception):
     """Spring 이 명령 전용 토큰을 받지 않았다 (401: 없음 · 틀림 · 만료 · 폐기). 명령을 처리하지 않는다."""
 
 
+class CommandFinished(Exception):
+    """Spring 이 이 명령의 결과를 이미 받았다 (409 COMMAND_FINISHED). 다시 처리하지 않는다."""
+
+
+class SpringUnavailable(Exception):
+    """Spring 에 물어보지 못했다 (연결 실패 · 예상하지 못한 응답). 명령이 진짜인지 모른다."""
+
+
 def lookup_error(reason: str) -> LoginFailed:
     logger.warning("명령 시작 실패: %s", reason)     # 토큰 · 응답 본문은 남기지 않는다
     return LoginFailed(ResultStatus.FAILED, ResultErrorCode.LOOKUP_ERROR)
@@ -75,21 +92,26 @@ async def fetch_mall_token(spring: httpx.AsyncClient, command_id: UUID, command_
         response = await spring.get(f"/executor/commands/{command_id}/mall-session",
                                     headers={TOKEN_HEADER: command_token})
     except httpx.HTTPError:
-        raise lookup_error("Spring 연결 실패") from None
+        raise _unavailable("연결 실패") from None
     if response.status_code == 401:
-        logger.warning("명령 시작 실패: Spring 이 명령 토큰을 받지 않음")
+        logger.warning("명령 확인 실패: Spring 이 명령 토큰을 받지 않음 %s", command_id)
         raise CommandTokenRejected()
-    if response.status_code == 409 and (code := _error_code(response)) in NEEDS_AUTH_CODES:
+    code = _error_code(response) if response.status_code == 409 else None
+    if code == "COMMAND_FINISHED":
+        raise CommandFinished()
+    if code in NEEDS_AUTH_CODES:
         raise LoginFailed(ResultStatus.NEEDS_AUTH, NEEDS_AUTH_CODES[code])
     if response.status_code != 200:
-        raise lookup_error(f"연결 토큰 응답 {response.status_code}")
+        raise _unavailable(f"응답 {response.status_code}")
     try:
-        token = MallToken.model_validate_json(response.content)
+        return MallToken.model_validate_json(response.content)
     except ValueError:
-        raise lookup_error("연결 토큰 응답 모양이 틀림") from None
-    if token.command_id != command_id:
-        raise lookup_error("연결 토큰 응답의 명령 번호가 다름")
-    return token
+        raise _unavailable("응답 모양이 틀림") from None
+
+
+def _unavailable(reason: str) -> SpringUnavailable:
+    logger.warning("명령 확인 실패: Spring mall-session %s", reason)     # 토큰 · 응답 본문은 남기지 않는다
+    return SpringUnavailable()
 
 
 async def report_result(spring: httpx.AsyncClient, command_token: str, result: ExecutorResult,
