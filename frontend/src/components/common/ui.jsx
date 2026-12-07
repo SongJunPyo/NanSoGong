@@ -262,8 +262,10 @@ export const Pills = ({ items, tone = 'deep' }) => (
   </div>
 )
 
-export function Toggle({ label, desc, defaultChecked = true }) {
-  const [on, setOn] = useState(defaultChecked)
+/** checked · onChange 를 주면 부모가 값을 들고 (저장하는 설정), 안 주면 스스로 켜고 끈다 */
+export function Toggle({ label, desc, defaultChecked = true, checked, onChange, disabled = false }) {
+  const [own, setOwn] = useState(defaultChecked)
+  const on = checked ?? own
   return (
     <div className="flex items-center gap-2 py-2.5">
       <div className="flex flex-1 flex-col gap-0.5">
@@ -275,8 +277,9 @@ export function Toggle({ label, desc, defaultChecked = true }) {
         role="switch"
         aria-checked={on}
         aria-label={label}
-        onClick={() => setOn(!on)}
-        className={cx('relative h-7 w-12 shrink-0 rounded-full transition', on ? 'bg-woori-deep' : 'bg-line')}
+        disabled={disabled}
+        onClick={() => (onChange ? onChange(!on) : setOwn(!on))}
+        className={cx('relative h-7 w-12 shrink-0 rounded-full transition disabled:opacity-50', on ? 'bg-woori-deep' : 'bg-line')}
       >
         <span
           className={cx(
