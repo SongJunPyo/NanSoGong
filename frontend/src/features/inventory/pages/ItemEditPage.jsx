@@ -567,12 +567,16 @@ function SupplierCard({ choice, showErrors, itemName, onFindInMall }) {
             <Button variant="text" onClick={() => setSheet({ mode: 'add' })}>
               + 오프라인 거래처 추가
             </Button>
-            {selected && (
+            {/* 이 품목에 저장된 주 거래처는 지우면 409라서 버튼 대신 안내를 둔다 */}
+            {selected && selected.id !== choice.current?.id && (
               <Button variant="text" onClick={() => setRemoving(selected)}>
                 {selected.name} 삭제
               </Button>
             )}
           </div>
+          {selected && selected.id === choice.current?.id && (
+            <P>{selected.name}을(를) 지우려면 이 품목의 거래처를 다른 거래처로 바꿔 저장한 뒤 지울 수 있어요.</P>
+          )}
         </div>
       ) : !desktop ? (
         // 지금은 모든 기기가 여기다 (useIsDesktop() = false). 아래 상품 주소 입력(데스크톱 분기)을 다시 살리면,
