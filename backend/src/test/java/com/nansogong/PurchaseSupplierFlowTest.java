@@ -183,6 +183,16 @@ class PurchaseSupplierFlowTest {
         Long id = ((Number) JsonPath.read(json, "$.id")).longValue();
         assertThat(purchaseSupplierService.getSuppliersByMallKeys(storeId, List.of("saebyeok", "hanbaguni")).keySet())
                 .containsExactly("saebyeok");
+        // 목록에서 제휴몰 키로 찾기 (거래처가 많아도 한 번에): 그 키 거래처만, 없는 키는 빈 목록
+        registered("새벽곳간 동네점");
+        call(get(suppliersUrl).param("mallKey", "saebyeok"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(id))
+                .andExpect(jsonPath("$.totalElements").value(1));
+        call(get(suppliersUrl).param("mallKey", "hanbaguni"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(0));
 
         postSupplier("""
                 {"name": "모르는몰", "orderChannel": "BROWSER", "mallKey": "unknown"}""").andExpect(status().isBadRequest());

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  loadNotificationState, notificationLink, pruneNotificationState, saveNotificationState, toNotification, weeklyProgress,
+  failedDecisionIds, loadNotificationState, notificationLink, pruneNotificationState, saveNotificationState, toNotification, weeklyProgress,
 } from './notifications.js'
 
 const weekly = {
@@ -50,7 +50,7 @@ test('재고 부족 알림은 품목 상세로, 다른 제안은 각 화면으�
     createdAt: '2026-12-01T15:05:00Z', payload: { itemId: 11, itemName: '우유' } }
   assert.deepEqual(toNotification(stock), {
     id: 113, severity: 'urgent', title: '우유 재고 부족', description: '추정 재고 20,072ml', createdAt: '2026-12-01T15:05:00Z',
-    to: '/inventory/items/11', read: false,
+    to: '/inventory/items/11', read: false, stockAlert: true,
   })
   assert.equal(notificationLink({ suggestionType: 'PURCHASE' }), '/orders/recommendation')
   assert.equal(notificationLink({ suggestionType: 'COUPON' }), '/promotions')
@@ -59,6 +59,7 @@ test('재고 부족 알림은 품목 상세로, 다른 제안은 각 화면으�
   assert.equal(notificationLink({ suggestionType: 'STOCK_ALERT', payload: {} }), '/inventory')
   assert.equal(toNotification({ ...stock, urgency: 'WARNING', summary: null }).severity, 'warning')
   assert.equal(toNotification({ ...stock, summary: null }).description, '')
+  assert.equal(toNotification({ ...stock, suggestionType: 'PURCHASE' }).stockAlert, false)
 })
 
 test('읽음 · 지움 저장: 깨진 값 · 저장 차단에도 빈 상태로 돈다, 목록에서 사라진 번호는 버린다', () => {
@@ -94,6 +95,7 @@ test('주간 정비 알림: 재고를 못 받았으면(조회 중 · 실패) "0�
 })
 
 
+
 test('주간 매출 알림 버전은 제안 번호와 충돌하지 않고 저장·다시 읽기·새 버전 정리를 지원한다', () => {
   let saved
   const storage = { setItem: (_key, value) => { saved = value }, getItem: () => saved }
@@ -102,4 +104,13 @@ test('주간 매출 알림 버전은 제안 번호와 충돌하지 않고 저장
   assert.deepEqual(state, { read: [7, 'weekly-sales:7'], hidden: ['weekly-sales:7'] })
   assert.deepEqual(pruneNotificationState(state, [7, 'weekly-sales:8']), { read: [7], hidden: [] })
   assert.deepEqual(pruneNotificationState(state, null), state)
+})
+
+
+test('재고 알림 확인 결과: 서버가 받지 못한 것만 다시 보이고, 409 · 404 는 이미 처리된 것으로 본다', () => {
+  const fail = (status) => ({ status: 'rejected', reason: Object.assign(new Error('x'), { status }) })
+  const ok = { status: 'fulfilled', value: {} }
+  assert.deepEqual(failedDecisionIds([1, 2, 3, 4, 5], [ok, fail(409), fail(404), fail(500), fail(undefined)]), [4, 5])
+  assert.deepEqual(failedDecisionIds([], []), [])
+
 })

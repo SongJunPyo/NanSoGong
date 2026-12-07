@@ -1,5 +1,7 @@
 // 헤더 알림 (홈 종 버튼): 결정 전 운영 제안 · 알림(GET …/agent/suggestions)을 알림 패널 한 줄로 바꾼다.
-// 읽음 · 지움은 서버에 없어서 이 브라우저에만 남긴다 (회원 · 매장별). 제안 번호는 버전마다 달라서, 알림이 새 버전이 되면 다시 읽지 않음으로 뜬다.
+// 읽음은 이 브라우저에만 남긴다 (회원 · 매장별). 제안 번호는 버전마다 달라서, 알림이 새 버전이 되면 다시 읽지 않음으로 뜬다.
+// 지움: 재고 알림(STOCK_ALERT)은 서버에 확인(ACKNOWLEDGED)으로 보낸다 (#404, 다른 기기에서도 사라진다).
+//   발주 · 쿠폰 · 메뉴 · 데이터 보완 제안은 각자 결정 화면이 있어서 이 브라우저에서만 숨긴다.
 
 export const SEVERITY_BY_URGENCY = { URGENT: 'urgent', WARNING: 'warning', NORMAL: 'normal' }
 
@@ -74,7 +76,19 @@ export function toNotification(suggestion, { readIds = [], stocks = null, stocks
     createdAt: suggestion.createdAt,
     to: notificationLink(suggestion, progress),
     read: readIds.includes(suggestion.suggestionId),
+    stockAlert: suggestion.suggestionType === 'STOCK_ALERT',
   }
+}
+
+/**
+ * 재고 알림 확인 결과 (Promise.allSettled 결과, ids 와 같은 순서) → 다시 보여 줄 번호.
+ * 409(이미 결정 · 새 버전으로 바뀜) · 404(없음)는 서버 목록에서 이미 빠졌거나 곧 바뀌므로 다시 보이지 않는다.
+ */
+export function failedDecisionIds(ids, results) {
+  return ids.filter((id, index) => {
+    const result = results[index]
+    return result?.status === 'rejected' && ![404, 409].includes(result.reason?.status)
+  })
 }
 
 // ---- 읽음 · 지움 (이 브라우저에만) ----
