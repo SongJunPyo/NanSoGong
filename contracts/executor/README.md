@@ -19,10 +19,11 @@ Python(`ai/tests/test_executor_models.py`)이 이 파일들로 모양을 검증�
 
 1. Python 그래프가 명령을 만든다.
 2. Spring이 승인 · 현재 조건 · 실행 ID를 검증한 뒤 실행기에 보낸다 ([AI 규칙 도구 권한 · 승인](../../docs/rules/ai.md#도구-권한--승인)).
-3. 실행기가 처리하고 결과를 Spring에 보고한다. Spring이 결과를 기록하고 Python에 전달한다.
+3. 실행기가 처리하고 결과를 Spring에 보고한다. Spring이 결과를 기록하고 Python에 전달한다. 주고받는 경로 · 응답 코드는 [주고받기](#주고받기)에 있다.
 4. 주문서를 만들면 Spring이 사장님에게 주문서 링크를 보낸다. 사장님이 쇼핑몰 화면에서 결제하면 Spring이 `LIST_ORDERS` 로 결제를 확인한다.
 
-- 가정: Python ↔ Spring 사이 API(명령 요청 · 결과 전달)의 모양은 발주 실행(#408)에서 정한다. 이 폴더는 실행기가 받는 명령과 보내는 결과만 다룬다.
+- 이 폴더는 Spring ↔ 실행기 사이만 다룬다. AI 워커가 명령 번호 · 토큰을 받는 방법은 [브라우저 도구 계약](../browser-tools/README.md#흐름)에 있다.
+- 가정: 그 밖의 Python ↔ Spring API(발주 실행 그래프의 명령 요청 · 결과 전달)의 모양은 발주 실행(#408)에서 정한다.
 - 배송지 · 주문자명 · 로그인 세션 · 쿠키 · 결제 인증값은 이 메시지에 넣지 않는다 ([AI 규칙 인증 · 입력 데이터](../../docs/rules/ai.md#인증--입력-데이터)).
 
 ## 공통
@@ -33,6 +34,53 @@ Python(`ai/tests/test_executor_models.py`)이 이 파일들로 모양을 검증�
 - 수량 · 금액 · ID는 **JSON 정수만** 받습니다. `"2"` · `true` · `2.0`은 바꿔 읽지 않고 거절합니다 (주문 수량을 짐작하지 않기 위해).
 - 상품 · 검색 · 주문의 `data` 모양은 [목업 쇼핑몰](../../mock/README.md#목업-쇼핑몰) 응답과 같습니다. Python 테스트가 목업 응답 본문을 그대로 `data` 모델로 읽어서 확인합니다. 주문서는 목업에 없습니다.
 - 모르는 칸은 지금은 무시합니다. 예시 JSON에 모델에 없는 칸을 넣으면 계약 테스트가 실패합니다.
+
+## 주고받기
+
+(#408) 명령 · 결과 모두 그 명령의 **명령 전용 토큰**(`X-Command-Token`)으로 인증합니다. 실행기에는 `INTERNAL_API_TOKEN` · `AI_SERVICE_TOKEN` 같은 공용 비밀값을 두지 않습니다.
+
+- 토큰은 Spring 이 명령마다 발급하고, 명령 `expiresAt` + 10분까지 유효합니다. 그 명령 · 그 매장 · 그 쇼핑몰에만 씁니다.
+- Spring 은 명령을 트랜잭션 밖에서 보냅니다. 실행기가 `202` 를 답하기 전에 Spring 의 mall-session 을 부르기 때문입니다 (아래 1).
+
+### 명령 받기 (Spring → 실행기)
+
+`POST {실행기}/commands`, 헤더 `X-Command-Token`, 본문은 [명령](#명령) 그대로.
+
+실행기는 `202` 를 답하기 전에 받은 토큰으로 `GET /executor/commands/{commandId}/mall-session` 을 불러 진짜 명령인지 확인합니다 ([쇼핑몰 연결 계약](../mall-connect/README.md#실행기-api-spring-이-제공)). 차례는 다음과 같습니다.
+
+1. 본문이 명령 모양이 아니다 → `400`
+2. mall-session 이 `401` → `401 INVALID_COMMAND_TOKEN` (가짜 명령)
+3. mall-session 이 `200` 인데 `commandStoreId` · `commandType` · `commandExpiresAt` 이 본문의 `storeId` · `type` · `expiresAt` 과 다르다 → `401 INVALID_COMMAND_TOKEN`
+4. mall-session 이 `409 COMMAND_FINISHED` (Spring 이 이미 결과를 받음) → `202`, 아무것도 하지 않는다
+5. mall-session 에 연결하지 못함 · `5xx` → `503` (확인하지 못했다)
+6. 같은 `commandId` 를 처리 중이다 → `202`, 새로 시작하지 않는다
+7. 다른 명령을 처리 중이다 → `409 EXECUTOR_BUSY` (한 번에 브라우저 하나)
+8. 그 밖 → `202` 를 답하고 처리한다. 다만 `expiresAt` 이 지났으면 처리하지 않고 `FAILED` · `EXPIRED` 를, 그렇지 않고 mall-session 이 `409 MALL_AUTH_REQUIRED` · `MALL_SESSION_EXPIRED` 였으면 `NEEDS_AUTH` 를 결과로 보낸다
+
+오류 본문은 `{ code, message }` 입니다.
+
+Spring 이 다시 보내는 기준:
+
+| 실행기 응답 | Spring |
+|---|---|
+| 연결 실패 · `5xx` · `409 EXECUTOR_BUSY` | `expiresAt` 전까지 30초 간격으로 다시 보낸다 |
+| `400` · `401` | 다시 보내지 않는다. 실행 `FAILED` |
+| `202` 를 받았는데 결과 없이 `expiresAt` 1분 전이 됨 | 같은 `commandId` 로 한 번 다시 보낸다 ([같은 명령 재전송](#같은-명령-재전송)) |
+
+### 결과 보고 (실행기 → Spring)
+
+`POST /executor/commands/{commandId}/result`, 헤더 `X-Command-Token`, 본문은 [결과](#결과) 그대로.
+
+| Spring 응답 | 뜻 | 실행기 |
+|---|---|---|
+| `200` | 반영함. 같은 결과를 다시 보내도 `200` | 끝 |
+| `400 VALIDATION_ERROR` | 계약과 모양이 다름 | 다시 보내지 않는다 |
+| `401 INVALID_COMMAND_TOKEN` | 토큰이 없거나 틀림 · 만료 | 다시 보내지 않는다 |
+| `409 RESULT_CONFLICT` | 이 명령에 이미 다른 결과(`status` · `errorCode` · `data` 중 하나라도 다름)가 와 있음 | 다시 보내지 않는다 |
+| `5xx` · 연결 실패 | — | 5초부터 두 배씩(최대 60초) 간격을 늘려 토큰 만료 전까지 다시 보낸다 |
+
+- Spring 은 결과를 받아도 토큰을 지우지 않고 "결과 받음"으로 표시합니다. 그 뒤 mall-session 은 `409 COMMAND_FINISHED` 이고, 같은 결과 재전송은 `200` 입니다.
+- 실행기가 다시 보내는 결과는 처음과 같은 내용입니다.
 
 ## 명령
 
@@ -68,10 +116,12 @@ Spring이 연결 문제 등으로 같은 `commandId`를 다시 보낼 수 있습
 
 | 명령 · 처음 결과 | 다시 오면 |
 |---|---|
+| 아직 처리 중 | `202` 로 답하고 새로 시작하지 않는다 |
 | 조회 (`LOOKUP_PRODUCT` · `SEARCH_PRODUCTS` · `LIST_ORDERS`) | 매번 새로 처리한다. 조회는 다시 해도 문제가 없다 |
 | `CREATE_CHECKOUT` · 처음이 `SUCCEEDED` | **새로 만들지 않고 같은 주문서를 돌려준다** (사장님에게 링크가 둘 가지 않게) |
 | `CREATE_CHECKOUT` · 처음이 실패 · 인증 대기 | 다시 처리한다. 주문서를 만들지 않았다 |
 
+- Spring 이 결과를 이미 받은 명령은 mall-session 이 `409 COMMAND_FINISHED` 라서 다시 처리하지 않습니다 ([명령 받기](#명령-받기-spring--실행기) 4).
 - 같은 `commandId`에 다른 내용(품목 · 금액 등)을 실어 보내지 않습니다. 새 주문서는 새 `commandId`입니다.
 - 같은 실행(`executionId`)으로 새 주문서를 만들면, 쇼핑몰은 결제되지 않은 이전 주문서를 만료시킵니다 (두 링크를 모두 결제하지 않게).
 - Python 테스트용 가짜 실행기(`ai/tests/fake_executor.py`)가 이 규칙대로 동작합니다. 사장님 결제는 `pay()` 로 흉내 냅니다.

@@ -21,7 +21,11 @@ AI 워커가 실행기의 브라우저를 직접 조작하는 HTTP API 입니다
 3. AI 워커는 화면 글을 읽고 다음 행동을 고르고, 실행기는 행동마다 바뀐 화면 글을 돌려준다.
 4. 명령이 끝나면(아래 [명령 끝내기](#명령-끝내기)) 실행기가 **고정 코드로** 결과를 만들어 Spring 에 보고하고 브라우저를 닫는다. AI 가 말한 값을 결과로 쓰지 않는다.
 
-- 가정: AI 워커가 명령 번호 · 토큰 · 실행기 주소를 받는 방법은 발주 실행 내부 API(#408, `contracts/purchase-execute/` 예정)에서 정한다.
+- AI 워커가 명령 번호 · 토큰을 받는 방법 (#408)
+  - `CREATE_CHECKOUT`: 실행기가 명령에 `202` 로 답하면 Spring 이 새 AI 작업을 시작한다. 작업 `params` 에는 `commandId` 만 있다
+  - `LOOKUP_PRODUCT` · `SEARCH_PRODUCTS`: 이미 돌고 있는 발주 제안 작업의 워커가 조작한다. 상품 확인 요청(`POST /internal/ai-jobs/{jobId}/purchase-lookups`)이 `202 { commandId }` 로 답하고, 조작을 마친 뒤 `GET …/purchase-lookups/{commandId}` 로 실행기가 보고한 결과를 받는다
+  - 토큰은 `GET /internal/ai-jobs/{jobId}/commands/{commandId}/token` 으로 받는다. 워커는 토큰을 메모리에만 두고 체크포인트 · 그래프 상태 · 추적에 넣지 않는다
+- 가정: 실행기 주소는 AI 워커 설정으로 둔다 (배치 #467).
 - `LIST_ORDERS` 는 고정 코드로만 처리해서 이 API 를 쓰지 않는다.
 
 ## 요청
@@ -30,7 +34,7 @@ AI 워커가 실행기의 브라우저를 직접 조작하는 HTTP API 입니다
 
 | 헤더 | 값 |
 |---|---|
-| `X-Command-Token` | 명령 전용 토큰. Spring 이 명령마다 발급하고 명령 만료(`expiresAt`)와 같이 만료된다. 그 명령 · 그 매장 · 그 쇼핑몰에만 쓴다 |
+| `X-Command-Token` | 명령 전용 토큰. Spring 이 명령마다 발급하고 명령 만료(`expiresAt`) + 10분까지 유효하다 ([실행기 계약 주고받기](../executor/README.md#주고받기)). 그 명령 · 그 매장 · 그 쇼핑몰에만 쓴다 |
 
 본문: `{ action, path, ref, text }`. 키는 camelCase 이고, 값이 없는 칸도 키는 항상 있고 `null` 이다.
 
