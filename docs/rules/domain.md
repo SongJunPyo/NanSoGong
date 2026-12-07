@@ -125,9 +125,12 @@
 | 연동 | `IntegrationMallConnectService.sessionTokenFor(storeId, mallKey)` | 쇼핑몰 연결 토큰 원문과 만료 → `MallSessionToken` (#465). 연결한 적 없음 · 끊음은 409 `MALL_AUTH_REQUIRED`(`MallAuthRequiredException`, `expired()=false`), 만료 · Redis 값 없음은 행을 `EXPIRED` 로 바꾸고 409 `MALL_SESSION_EXPIRED`. 실행기 API(`PurchaseExecutorController`)가 명령 전용 토큰이 정한 매장 · 쇼핑몰로 부른다. 원문을 로그 · 다른 저장소에 넘기지 않는다 ([쇼핑몰 연결](#쇼핑몰-연결)) |
 | 연동 | `IntegrationMallConnectService.markExpired(storeId, mallKey, sessionFetchedBefore)` | Redis 연결 토큰을 지우고 연결 중이면 `EXPIRED` (#465). 실행기가 쇼핑몰 로그인이 풀렸다고 보고하면(`NEEDS_AUTH`) 발주 실행(#408)이 그 명령의 발급 시각을 `sessionFetchedBefore` 로 넘겨 부른다. 그 뒤에 다시 연결한 연결(`connected_at` 이 더 늦음)은 그대로 둔다 (옛 명령의 보고가 새 연결을 만료시키지 않게) |
 | 연동 | `IntegrationMallConnectService.connectionsOf(storeId)` | 제휴몰(`app.purchase.partner-malls`) 순서대로 연결 상태 `List<IntegrationMallConnectionResponse>` (`NOT_CONNECTED` · `CONNECTED` · `EXPIRED`) (#465). 발주 화면의 쇼핑몰 연결 안내용. 매장 권한은 부르는 쪽이 확인한다 |
-| 발주 | `PurchaseCommandTokenService.issue(commandId, storeId, mallKey, commandType, expiresAt)` · `verify(commandId, token)` · `revoke(token)` | 명령 전용 토큰 (#465, #457 결정 8). `issue` 는 원문을 돌려주고 Redis `purchase:command-token:{sha256}` 에 범위만 둔다 (TTL = 명령 만료). 명령 종류는 쇼핑몰 로그인이 필요한 `LOOKUP_PRODUCT` · `SEARCH_PRODUCTS` · `LIST_ORDERS` · `CREATE_CHECKOUT` 만 받는다 (그 밖은 발급 `IllegalArgumentException`, 확인 빈 값). 발주 실행(#408)이 명령을 보낼 때 발급하고 결과를 받으면 `revoke` 한다. `verify` 는 `CommandTokenFilter` 가 `/executor/**` 에서 부른다 (다른 명령 · 만료 · 폐기면 빈 값) |
+| 발주 | `PurchaseCommandTokenService.issue(commandId, storeId, mallKey, commandType, executionId, commandExpiresAt)` · `verify(commandId, token)` · `markFinished(commandId)` · `isFinished(commandId)` · `revoke(token)` | 명령 전용 토큰 (#465, #457 결정 8). `issue` 는 원문을 돌려주고 Redis `purchase:command-token:{sha256}` 에 범위(+ 주문서 실행 번호 · 명령 만료)만 둔다 (TTL = 명령 만료 + 10분, #408). 한 명령의 토큰은 하나다: 같은 명령으로 다시 부르면 같은 원문을 돌려준다 (원문은 `purchase:command:{commandId}:secret` 암호문, AI 워커 · 재전송이 같은 토큰을 쓴다). "결과 받음"은 명령 키 `purchase:command:{commandId}:finished`(30분)에 둔다. 명령 종류는 쇼핑몰 로그인이 필요한 `LOOKUP_PRODUCT` · `SEARCH_PRODUCTS` · `LIST_ORDERS` · `CREATE_CHECKOUT` 만 받는다 (그 밖은 발급 `IllegalArgumentException`, 확인 빈 값). 발주 실행(#408)이 명령을 보낼 때 발급하고, 결과를 받으면 `markFinished` 로 표시한다. `verify` 는 `CommandTokenFilter` 가 `/executor/**` 에서 부른다 (다른 명령 · 만료 · 폐기면 빈 값) |
 | 쿠폰 | `CouponPosSyncService.markPickedUp(storeId, integrationId, today, now)` | 플러그인이 쿠폰을 받아 감 (#393): 그 연동의 플러그인 대기 쿠폰을 보내기 직전 확인을 한 번 더 한 뒤 `SYNCED` · 실행 `SUCCEEDED` (막히면 보내기 직전 확인과 같은 실패). 다른 연동의 쿠폰은 건너뛴다. `CouponPosPluginService` 트랜잭션 안에서만 |
 | 메뉴 | `MenuService.pricesOf(storeId, menuIds)` | 메뉴별 판매가 `Map<menuId, BigDecimal>` (#393 플러그인 쿠폰 정률 할인 기준). 가격 없음 · 삭제 · 없거나 다른 매장 메뉴는 빠진다. 매장 권한은 부르는 쪽이 확인한다 |
+| 에이전트 | `ApprovalService.createPurchaseCheckout(storeId, approvalId, purchaseOrderId, idempotencyKey, requestBody)` · `latestPurchaseCheckout` · `purchaseCheckout(executionId)` · `purchaseCheckoutCount` · `purchaseCheckoutByCheckoutId` · `awaitingPurchaseCheckouts(storeId)` · `purchaseCheckoutsNeedingWork(now, limit)` · `updatePurchaseCheckout(executionId, change)` · `approvedScopeOf(storeId, approvalId)` | 쇼핑몰 주문서 실행 (#408, `PURCHASE_CHECKOUT`). 만들기는 부르는 쪽 트랜잭션(발주 잠금) 안에서만, 같은 키면 그 실행. `updatePurchaseCheckout` 은 실행 행을 잠근 뒤 지금 값을 보고 `CheckoutChange`(진행 정보 · 상태 · 주문서 · 외부 번호 · 안내)를 적용한다 |
+| 에이전트 | `AgentJobStartService.startPurchaseExecute(storeId, memberId, executionId, commandId)` · `AgentJobService.closePurchaseExecute(storeId, commandId, succeeded, errorCode, now)` · `commandTokenFor(jobId, commandId)` | 주문서 AI 작업 (#408, [계약](../../contracts/purchase-execute/README.md)). 시작은 매장에 진행 중인 작업이 있으면 409, 접수 실패는 `start` 와 같다. 닫기는 실행기 결과가 왔을 때 진행 중이면. 토큰은 AI 워커 내부 API 가 부른다 |
+| 발주 | `PurchaseOrderService.beginCheckout(storeId, purchaseOrderId, today)` · `reopenQueue(storeId, purchaseOrderId, reason, now)` · `closeExcludedLines(storeId, purchaseOrderId, lineIds, reason, now)` · `cancelCheckout(storeId, purchaseOrderId, reason, now)` · `markCheckoutPaid(storeId, purchaseOrderId, paidAmount, paidAt, orderNo, orderedAt)` · `getOrderUnchecked(storeId, purchaseOrderId)` | 쇼핑몰 주문서 발주 상태 (#408, [주문 대기 · 주문서](#온라인-쇼핑몰-주문-대기--주문서) 2 · 4 ~ 6). `getOrderUnchecked` 외에는 부르는 쪽 트랜잭션 안에서만. 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `ApprovalService.createPurchaseOrderExecution(storeId, approvalId, purchaseOrderId, idempotencyKey, requestBody)` | 발주 보내기 실행 요청(`PURCHASE_ORDER_SEND` · `PENDING`, 같은 키면 그 실행 번호, #408). `lockForDecision` 뒤 같은 트랜잭션에서만 |
 | 에이전트 | `ApprovalService.claimPurchaseOrderSends(orderMethod, limit, now)` · `checkStuckPurchaseOrderSends(orderMethod, startedBefore, limit, message)` · `purchaseOrderSendsToCheck(orderMethod, checkedBefore, maxChecks, limit, now)` · `succeedExecution(id, externalRef, summary, now)` · `partiallySucceedExecution(id, externalRef, summary, now)` · `purchaseOrderSendOf(storeId, purchaseOrderId)` · `retryPurchaseOrderSend` · `recheckPurchaseOrderSend(storeId, purchaseOrderId, message)` · `closePurchaseOrderSend(storeId, purchaseOrderId, externalRef, message, now)` · `stopPurchaseOrderSend(storeId, purchaseOrderId, message, now)` | 발주 보내기 실행 (#408, 발주 `PurchaseOrderSendService` · `PurchaseOrderService` 가 부른다) → `ApprovalExecution`(`purchaseOrderId` · `resultSummary` 포함). 보낼 실행을 잡아 `RUNNING`(그 주문 방식 발주만, SKIP LOCKED) · 멈춘 `RUNNING` 은 **`CHECKING`** 으로(주문이 나갔을 수 있다, 부르는 쪽 트랜잭션 안에서만) · 확인할 `CHECKING` 을 잡아 조회 횟수 + 1 · 접수 · 일부 접수 반영(잠근 뒤 아직 `RUNNING` · `CHECKING` 일 때만) · 조회 · 다시 보내기(다시 해 볼 만한 `FAILED` → `PENDING`) · 다시 확인(`CHECKING` 조회 횟수 0 · 안내 = message) · 사장님이 결과를 정함(`CHECKING` → `MANUALLY_CLOSED`) · 발주 취소 때 멈춤(발주보다 먼저 부른다. `PENDING` · `FAILED` → 다시 보내지 않는 `FAILED` 이고 `true`, 보내는 중 · 확인 중은 409, 끝난 전송 · 실행 없음은 바꾸지 않고 `false`). 마지막 넷은 부르는 쪽 트랜잭션 안에서만, 실행을 처음부터 잠그며 읽는다(`lockLatestPurchaseOrderSend`), 실행 없음 404 · 상태가 다르면 409 |
 | 에이전트 | `ApprovalService.record(storeId, suggestionId, memberId, ApprovalDecision, reason, approvedScope)` · `createCouponExecution(storeId, approvalId, couponId, idempotencyKey, requestBody)` | 결정 기록 · 제안 상태 변경 → `ApprovalRecord` (쿠폰 #226 · 발주 #400) / 쿠폰 POS 등록 실행 요청(`COUPON_CREATE` · `PENDING`, 같은 키면 그 실행 번호). 둘 다 `lockForDecision` 뒤 같은 트랜잭션에서만 |
@@ -468,7 +471,7 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
 
 ## 발주 실행
 
-[승인](#발주-추천안-검토--승인)한 발주를 거래처에 **승인 범위 안에서 한 번만** 보내고 결과를 남긴다 (구현-3-11 · 6-5 · 6-6, UF-13 · UF-20, #408). 쿠폰 POS 반영과 같이 실행 기록은 에이전트 · 승인(`ApprovalService`), 보내기 · 결과 해석은 발주(`PurchaseOrderSendService`)가 맡는다. 지금은 연동 거래처(`API`)만 보낸다. 쇼핑몰(`BROWSER`)은 [온라인 쇼핑몰 주문 대기 · 주문서](#온라인-쇼핑몰-주문-대기--주문서)(주문서 만들기는 아직 없다)로, 단골 가게(`MANUAL`)는 직접 발주 등록(#89)으로 한다.
+[승인](#발주-추천안-검토--승인)한 발주를 거래처에 **승인 범위 안에서 한 번만** 보내고 결과를 남긴다 (구현-3-11 · 6-5 · 6-6, UF-13 · UF-20, #408). 쿠폰 POS 반영과 같이 실행 기록은 에이전트 · 승인(`ApprovalService`), 보내기 · 결과 해석은 발주(`PurchaseOrderSendService`)가 맡는다. 이 절은 연동 거래처(`API`) 보내기다. 쇼핑몰(`BROWSER`)은 [온라인 쇼핑몰 주문 대기 · 주문서](#온라인-쇼핑몰-주문-대기--주문서)로, 단골 가게(`MANUAL`)는 직접 발주 등록(#89)으로 한다.
 
 1. **실행 요청**: 연동 거래처(`API`) 승인과 같은 트랜잭션에서 `execution`(`PURCHASE_ORDER_SEND` · `PENDING`, `purchase_order_id`, 키 `PURCHASE_ORDER_SEND:{추천안 업무 키}`)을 만든다. 발주 하나에 키 하나라 같은 발주를 두 번 보내지 않는다. `request_body` = `{ purchaseOrderId, orderMethod, supplierId, items[{ itemId, sku, optionId, qty, sellerName, unitPrice, shippingFee, deliverBy }], maxTotalAmount }` (보낼 줄 + 직전에 대조할 승인 범위. 품목 단위 승인(#463)이라 지금 줄은 하나다). 작업은 `orderMethod` 로 고른다 (발주 표를 직접 읽지 않는다). 사장님이 따로 "보내기"를 누르지 않는다 (승인 = 보내도 된다는 결정).
 2. **작업**: `PurchaseOrderSendJob` 이 1분마다(45초, `app.purchase.send-job-enabled`) 한 회차에 보내기 · 확인을 각각 최대 20건 한다. **한 건씩** 잡아(`RUNNING` 커밋) 바로 처리하고, 회차를 시작한 지 8분이 지나면 더 잡지 않는다 (작업 잠금 12분 안). 결과는 다른 트랜잭션에서 실행을 잠근 뒤 아직 `RUNNING` · `CHECKING` 일 때만 발주와 함께 바꾼다. 외부 호출 동안 DB 를 잠그지 않는다.
@@ -516,7 +519,7 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
 
 ### 온라인 쇼핑몰 주문 대기 · 주문서
 
-> #457 에서 정한 규칙이다. 주문 대기 · 품목 빼기(1 · 3)는 있다 (#464). 🚨 [주문서 만들기] · 결과 · 결제 · 만료(2 · 4 ~ 6)는 아직 없다: Spring 은 #408, 발주 실행 그래프는 #40, 브라우저 조작은 #461, 실행기는 #462 에서 만든다. 주문 상대는 데모 쇼핑몰이다 ([아키텍처](architecture.md#시스템별-역할)).
+> #457 에서 정한 규칙이다. 주문 대기 · 품목 빼기(1 · 3)는 #464, [주문서 만들기] · 결과 · 결제 · 만료(2 · 4 ~ 8)의 Spring 쪽은 #408 이다 (`PurchaseCheckoutService` · `PurchaseCheckoutResultService` · `PurchaseCheckoutJob`). 주문서 AI 작업은 #40, 브라우저 조작은 #461, 실행기는 #462 에서 만든다. 실제 실행기 · 데모 쇼핑몰로 끝까지 확인하는 것은 #462 · #516 · #482 · #467 · #40 뒤다. 주문 상대는 데모 쇼핑몰이다 ([아키텍처](architecture.md#시스템별-역할)).
 
 제안 · 승인은 품목 단위지만 장바구니 · 주문서 · 주문번호는 쇼핑몰 단위다. 그래서 승인한 품목을 우리 서비스 안에서 쇼핑몰별로 모았다가 주문서 하나로 보낸다. 실행기와 AI 는 결제하지 않는다.
 
@@ -525,7 +528,10 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
    - **하나만**: 매장 · 쇼핑몰 거래처마다 열린 주문 대기는 하나다 (부분 UNIQUE `uq_purchase_order_open_queue`). 승인은 그 매장 · 거래처 주문 대기 잠금 → 발주 행 순서로 잠그고 찾거나 만든다 (두 품목을 동시에 승인해도 하나). 승인 하나에 줄 하나다 (부분 UNIQUE `uq_purchase_order_item_approval`).
    - **금액**: 상품 금액(`subtotal`) = Σ 줄 금액(수량 × 단가), 배송비 = Σ 줄 배송비, 총액 = 둘의 합 = 금액 상한. 도착 예정일 = 더한 줄 중 가장 늦은 날. 줄을 더하거나 뺄 때마다 남은 줄로 다시 정한다.
    - **조회** `GET /api/stores/{storeId}/purchase-orders/queues` (`checkOwner` 먼저): 먼저 만든 순으로 `[{ purchaseOrderId, supplierId, supplierName, mallKey, lines[{ lineId, approvalId, itemId, itemName, unit, productName, productRef, optionId, qty, unitsPerOrder, unitPrice, shippingFee, lineAmount }], itemsAmount, shippingFee, maxTotalAmount, expectedArrival, createdAt }]`. 뺀 줄은 넣지 않는다. 없으면 빈 목록.
-2. **[주문서 만들기]**: 사장님이 그 쇼핑몰의 주문 대기에서 누른다. 누르지 않으면 보내지 않는다. Spring 은 실행 기록(`execution`)을 만들고, 주문 대기의 승인들과 매장 소유자를 다시 확인한 뒤 실행기에 `CREATE_CHECKOUT` 을 보낸다 ([실행기 계약](../../contracts/executor/README.md)). 주문 대기 하나가 주문서 하나가 된다.
+2. **[주문서 만들기]** `POST /api/stores/{storeId}/purchase-orders/{purchaseOrderId}/checkouts` (본문 없음, `checkOwner` 먼저): 사장님이 그 쇼핑몰의 주문 대기에서 누른다. 누르지 않으면 보내지 않는다. 주문 대기 하나가 주문서 하나가 된다.
+   - 실행기 주소(`EXECUTOR_BASE_URL`)가 비면 아무것도 바꾸지 않고 503 `EXECUTOR_NOT_CONFIGURED` 다 (받아 두면 발주가 `REQUESTED` 로 빠져 명령 만료 + 10분 뒤에야 돌아온다).
+   - 한 트랜잭션(발주 행 잠금)에서: 진행 중인 주문서(만드는 중 · 결제 기다림)가 있으면 그 발주를 200 으로 돌려준다 (두 번 눌러도 하나). 그 쇼핑몰 연결이 `CONNECTED` 가 아니면 409 `MALL_AUTH_REQUIRED`. 주문 대기(`BROWSER` · `READY_TO_SEND`)가 아니거나 줄이 없으면 409. 줄마다 승인 범위와 상품 · 옵션 · 수량 · 단가가 같아야 하고(다르면 409), 승인 범위 `deliverBy` 가 오늘(KST)보다 앞이면 409, 옵션 번호 · 이름(`product_options.optionName`, [발주 제안](#발주-제안) 7 저장 때 채움)이 없으면 409 다 (`PurchaseOrderService.beginCheckout`).
+   - 통과하면 발주를 `REQUESTED` 로 바꾸고(열린 주문 대기에서 빠져 그사이 승인은 새 주문 대기로 간다), 실행 기록 `execution`(`PURCHASE_CHECKOUT` · `RUNNING`, 키 `PURCHASE_CHECKOUT:{발주}:{몇 번째 주문서}`, `approval_id` = 줄 번호가 가장 작은 줄의 승인, `request_body` = 줄마다 `{ lineId, itemId, approvalId, productId, optionId, optionName, qty, sellerName, deliverBy }` + `memberId` · `mallKey` · `maxTotalAmount`)과 `CREATE_CHECKOUT` 명령 · 명령 전용 토큰을 만든다. 커밋 뒤 실행기에 보낸다 (7). 응답 201 은 발주 상세 (`checkout.state = CREATING`).
    - 금액 상한(`maxTotalAmount`)은 주문 대기에 모인 후보 금액(각자 단독 배송비 포함)의 합이다. 같이 사면 배송비가 줄기만 하므로 정상 주문을 막지 않는다.
 3. **품목 빼기** `POST /api/stores/{storeId}/purchase-orders/{purchaseOrderId}/lines/{lineId}/removal` (본문 없음, `checkOwner` 먼저): [주문서 만들기] 전(주문 대기)에만 뺄 수 있다. 줄을 `CLOSED_REMAINING`(`close_reason` = "주문 대기에서 뺌")으로 닫아 입고 예정에서 빼고 금액을 다시 정한다 (도착 예정일은 그대로). 마지막 줄을 빼면 발주를 취소한다. 응답은 발주 상세.
    - 이미 뺀 줄이면 그대로 200. 주문 대기가 아닌 발주(직접 발주 · 연동 거래처 발주 · 주문서를 만든 뒤) · 끝난 줄 409, 없거나 다른 매장 발주 · 다른 발주의 줄 404.
@@ -533,14 +539,30 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
    - 주문 대기 전체를 버리려면 [발주 취소](#직접-발주--입고-확정)를 쓴다.
 4. **결과와 발주 상태** (새 상태 값 · 새 칸은 없다):
 
-   | 실행기 결과 | 발주 `status` | `payment_status` | 기록 |
-   |---|---|---|---|
-   | 주문서 만듦 (`SUCCEEDED`) | `REQUESTED` | `PENDING` | 주문서 번호 · 링크 · 만료 시각(`checkoutId` · `checkoutUrl` · `checkoutExpiresAt`)은 `execution.result_summary`. 사장님에게 "결제만 남았어요" 알림과 링크를 보낸다 |
-   | 승인 범위와 다름 (`SCOPE_MISMATCH`) | — | — | 링크를 보내지 않는다. 그 품목의 새 제안 버전을 만들어 다시 승인받는다 |
-   | 로그인 필요 (`NEEDS_AUTH`) | `READY_TO_SEND` 그대로 | `PENDING` | 사장님에게 쇼핑몰 재연결을 요청한다 |
+   `REQUESTED` 는 "주문서를 만드는 중"과 "결제 기다림" 둘 다이고, 주문서 정보(`execution.result_summary`)가 있는지로 나눈다. 결과 반영은 `PurchaseCheckoutResultService` 가 실행 행을 잠근 뒤 같은 트랜잭션에서 발주를 바꾼다 (잠금 순서 실행 → 발주).
 
-5. **결제**: 사장님이 링크를 열어 **쇼핑몰 화면에서** 결제한다. 쇼핑몰이 우리 서비스로 돌려보내도(돌아갈 주소는 쇼핑몰 연결 때 등록) 그 값을 그대로 믿지 않는다. Spring 은 실행기의 `LIST_ORDERS` 로 주문서 번호(`checkoutId`)가 같은 주문을 찾아 결제를 확인한 뒤 `PAID` · `paid_amount` · `paid_at` · `external_order_ref`(주문번호)를 기록한다. 사장님이 돌아오지 않으면 주문서 만료 직후와 사장님이 발주 화면을 열 때 확인한다.
-6. **만료**: 결제하지 않고 주문서가 만료되면 발주를 `READY_TO_SEND` 로 되돌린다. 사장님이 [주문서 만들기]를 다시 누를 수 있다. 그사이 같은 쇼핑몰에 새 주문 대기가 생겼으면 되돌리는 발주의 줄을 그 주문 대기로 옮기고 되돌리는 발주는 닫는다 (열린 주문 대기는 하나, 1).
+   | 실행기 결과 | 실행 | 발주 `status` | 기록 · 그 뒤 |
+   |---|---|---|---|
+   | 주문서 만듦 (`SUCCEEDED`) | `SUCCEEDED`, `external_ref` = `checkoutId` | `REQUESTED` | Spring 이 한 번 더 대조한다 (총액 ≤ 상한, 품목이 명령 안의 상품 · 옵션 · 수량, 담긴 품목 1개 이상, 링크가 http(s)이고 그 제휴몰 주소(`base-url`)와 출처가 같음). 어긋나면 범위 불일치와 같이 처리. 주문서(`checkoutId` · `checkoutUrl` · `checkoutExpiresAt` · `totalAmount` · `shippingFee` · `items`)는 `result_summary`, 결제 상태는 `runtime_context.payment.state = AWAITING`. 빠진 줄(`EXCLUDED`)은 `CLOSED_REMAINING`("품절로 주문서에서 빠짐")으로 닫고 금액을 다시 정한 뒤 그 품목의 발주 제안을 다시 시작한다 |
+   | 승인 범위와 다름 (`SCOPE_MISMATCH`) | `FAILED` | `CANCELED` (줄 닫음) | 링크를 보내지 않는다. 어느 줄이 문제인지 결과에 없어 주문서의 모든 품목 발주 제안을 다시 시작한다 (새로 승인받는다) |
+   | 로그인 필요 (`NEEDS_AUTH`) | `FAILED` | `READY_TO_SEND` (되돌림, 6) | 쇼핑몰 연결을 `EXPIRED` 로 (`markExpired`, 명령 발급 시각 + 1초 기준). 사장님이 다시 연결한 뒤 [주문서 만들기]를 다시 누른다 (작업을 이어 가지 않는다) |
+   | 그 밖 실패 (`LOOKUP_ERROR` · `PRODUCT_NOT_FOUND` · `STEP_LIMIT` · `EXPIRED`) · 실행기가 명령을 400 · 401 로 거절 | `FAILED` | `READY_TO_SEND` (되돌림, 6) | 안내 문구는 `error_msg` |
+
+   - 결과가 오면 그 명령의 주문서 AI 작업(`PURCHASE_EXECUTE`)이 진행 중이면 닫는다 (성공이면 `SUCCEEDED`, 아니면 `FAILED`).
+   - "결제만 남았어요" 알림(푸시)은 알림 기능이 없어 아직 보내지 않는다. 🚨 가정: 그 전까지 결제 화면(24-4)이 결제만 남은 주문서를 보여 준다 (8).
+
+5. **결제**: 사장님이 링크를 열어 **쇼핑몰 화면에서** 결제한다. 쇼핑몰은 쇼핑몰 연결 때 등록한 돌아갈 주소(`{화면}/orders/checkout/return`, 🚨 가정: 쇼핑몰이 `?checkoutId=` 를 붙인다, #482)로 돌려보낸다. 그 값은 주문서를 찾는 데만 쓰고 결제 완료로 믿지 않는다.
+   - **결제 확인** `POST /api/stores/{storeId}/purchase-orders/payment-checks` `{ checkoutId }` (`checkOwner` 먼저): 이 매장의 주문서가 아니면 404. 결제 기다림이고 결과를 기다리는 `LIST_ORDERS` 가 없을 때만 `LIST_ORDERS`(`orderedFrom` = 주문서 실행을 만든 시각)를 보낸다. 응답 202 는 발주 상세.
+   - `LIST_ORDERS` 결과에서 `checkoutId` 가 같고 `paymentStatus = PAID` 인 주문이 있으면 결제 `PAID` · `paid_amount` · `paid_at`(결과 `finishedAt`) · `external_order_ref`(주문번호) · `ordered_at` 을 기록한다 (`markCheckoutPaid`, `REQUESTED` · 미결제일 때만). 발주 `status` 는 `REQUESTED` 그대로다 (입고는 [입고 확정](#직접-발주--입고-확정)). 로그인 필요면 연결을 만료로 두고 재연결을 안내한다 (결제 기다림은 그대로).
+   - 확인하는 때: 돌아오기 화면 · 결제 화면의 [결제 확인], 주문서 만료 직후 (6). 사장님이 발주 화면을 열 때 확인하는 것은 아직 없다.
+6. **만료**: 결제하지 않고 주문서가 만료되면 30초 작업(7)이 마지막으로 `LIST_ORDERS` 를 보낸다 (`payment.finalCheck`). 결제가 확인되면 5 와 같다. 주문 내역을 읽었는데 그 결제가 없으면 발주를 주문 대기로 되돌리고 `payment.state = EXPIRED` 다. 주문 내역을 읽지 못했으면(조회 오류 · 로그인 필요 · 명령 만료) 결제됐을 수 있어(되돌린 뒤 다시 주문서를 만들면 두 번 결제된다) 3번까지 다시 확인하고(`payment.finalCheckFailures`), 그래도 못 읽으면 되돌린다. 다시 확인은 마지막 확인(`payment.lastCheckedAt`) 10분 뒤에 보낸다 (실행기는 조회 오류 · 로그인 필요를 바로 답한다 → 사장님이 쇼핑몰을 다시 연결할 시간을 둔다). 사장님이 [주문서 만들기]를 다시 누를 수 있다.
+   - **되돌리기** (`PurchaseOrderService.reopenQueue`, 주문서를 만들지 못했을 때도 같다): 그 쇼핑몰에 열린 주문 대기가 없으면 발주를 `READY_TO_SEND` 로, 있으면(그사이 새 승인) 남은 줄을 그 주문 대기로 옮기고 두 발주의 금액 · 도착 예정일을 다시 정한 뒤 되돌리는 발주는 `CANCELED` 다 (열린 주문 대기는 하나, 1). `REQUESTED` 가 아니거나 결제된 발주는 되돌리지 않는다. 입고 예정은 그대로 이어진다.
+7. **명령 주고받기** ([실행기 계약 주고받기](../../contracts/executor/README.md#주고받기)): 명령 기록은 그 주문서 실행의 `runtime_context.commands[]` 에 둔다 ([DB 규칙](db.md#발주--결제--제안--실행)).
+   - **보내기** (`PurchaseExecutorClient`, `POST {app.purchase.executor-base-url}/commands`, 헤더 `X-Command-Token`): 커밋 뒤 트랜잭션 밖에서 보낸다. 202 받음 · 400 · 401 거절(그 명령 실패) · 그 밖(연결 실패 · 5xx · 409 `EXECUTOR_BUSY`)은 다시 보낼 차례. 실행기 주소(`EXECUTOR_BASE_URL`)가 비면 보내지 않고 다시 보낼 차례로 둔다 (새 주문서는 2 에서 503 으로 막는다). `CREATE_CHECKOUT` 이 202 면 주문서 AI 작업을 시작한다 (`AgentJobStartService.startPurchaseExecute`, [주문서 AI 작업 계약](../../contracts/purchase-execute/README.md)).
+   - **결과 받기** `POST /executor/commands/{commandId}/result` (명령 전용 토큰): 반영하면 200 (같은 결과 재전송도 200), 모양 · 명령 불일치 400 `VALIDATION_ERROR` (주문서 `data` 는 `checkoutId` 문자열 · `checkoutExpiresAt` 시각 · 금액 JSON 정수 · 품목 줄 객체, 주문 내역은 `orders` 객체 목록까지 본다), 이미 다른 결과 409 `RESULT_CONFLICT`. 결과를 남기면 명령에 "결과 받음"을 표시해 그 뒤 mall-session 은 409 `COMMAND_FINISHED` 다.
+   - **AI 워커 토큰** `GET /internal/ai-jobs/{jobId}/commands/{commandId}/token`: 진행 중인 주문서 작업의 명령이면 명령 본문 + 실행기가 받은 것과 같은 토큰(실행기는 그 토큰으로만 브라우저 도구를 연다), 아니면 404, 결과를 받았으면 409 `COMMAND_FINISHED`. 응답 `expiresAt` 은 토큰 만료(명령 `expiresAt` + 10분)다. 그래서 토큰 원문은 Redis `purchase:command:{commandId}:secret` 에 암호문(`CREDENTIAL_ENCRYPTION_KEY`)으로 둔다. 다시 보낼 때도 같은 토큰이다.
+   - **30초 작업** (`PurchaseCheckoutJob`, `app.purchase.checkout-job-enabled`): 만드는 중 · 결제 기다림 실행을 최대 20건씩 본다. 못 보낸 명령을 `expiresAt` 전까지 다시 보내고, 받았는데 결과 없이 `expiresAt` 1분 전이면 같은 명령을 한 번 더, 받은 주문서 명령에 AI 작업이 없으면 시작, 결과 없이 `expiresAt` + 10분(토큰 끝)이 지나면 그 명령을 `FAILED` · `EXPIRED` 로 기록해 결과와 같이 처리, 주문서가 만료되면 6 을 한다. 명령 `expiresAt` 은 `CREATE_CHECKOUT` 10분 · `LIST_ORDERS` 5분이다.
+8. **화면이 읽는 것**: 발주 상세(`GET …/purchase-orders/{id}`)에 `checkout`(마지막 주문서, 없으면 null) · `paidAmount` · `paidAt` 이 있다. `checkout` = `{ state, checkoutId, checkoutUrl, checkoutExpiresAt, totalAmount, shippingFee, excludedItems[{ itemId, itemName, reason }], message }`, `state` = `CREATING` · `AWAITING_PAYMENT` · `CHECKING_PAYMENT` · `PAID` · `FAILED`(만들지 못했거나 결제 없이 만료되어 주문 대기로 돌아감, `message` 에 안내). 결제만 남은 주문서 목록은 `GET …/purchase-orders/checkouts` (결제 확인 전 · 만료 전, 최근 것부터).
 
 ## 주문 · 결제 · 입고 결과
 
@@ -1008,7 +1030,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 2. 남의 매장 주소는 403(`checkOwner`), 내 매장 주소에 다른 매장의 작업 · 제안 번호를 넣으면 없는 번호처럼 404다.
 3. 작업 진행은 상태 · 현재 단계 · 오류 코드 · 결과 제안 번호 · 시각(접수 · 시작 · 끝 · 기한)을 준다. 요청 내용(`request_params`) · 오류 원문 · 추적 번호는 주지 않는다.
    - 진행 중인데 기한(`expires_at`)이 지났으면 `FAILED` · `TIMED_OUT`(끝 시각 = 기한)으로 보여 준다. 조회는 DB 를 바꾸지 않는다. DB 는 1분마다 도는 만료 정리 작업(규칙 9)이 닫으므로, 조회는 그 사이 틈(최대 1분)만 메운다.
-   - 발주 실행(`PURCHASE_EXECUTE`)은 주문이 나갔을 수 있어서 기한이 지나도 그대로 보여 준다 ([DB 규칙](db.md#ai-작업-기록-ai_job) 기한).
+   - 주문서 AI 작업(`PURCHASE_EXECUTE`)도 같다. 실행기 · AI 는 결제하지 않아 주문이 나갔을 수 있는 경우가 없다 (#408).
 4. 제안은 내용(`payload`) · 근거(`evidence`) · 상태 · 버전 · 업무 키 · 바꾼 주체(`changeSource`) · 이유(`changeReason`)를 준다. 생성 맥락(`generation_context`) · 추적 번호는 서버 · AI 확인용이라 주지 않는다.
    - 저장 요청의 선택 칸 `status`(#151): `PENDING`(기본) · `NEEDS_FIX` 만 받는다 (그 밖은 400). `NEEDS_FIX` 는 쿠폰 제안 보류만이고 `evidence.stage` 가 `PRECHECK`(조건 없음 → `payload` 비어 있음) · `VALIDATION` 이어야 한다. 보내지 않으면 `PENDING` 이라 레시피 · 신메뉴 저장은 그대로다.
 5. 화면은 작업이 `SUCCEEDED` 가 되면 `suggestionId` 로 제안을 불러온다. `FAILED` 면 `errorCode` 로 안내한다 (`TIMED_OUT`: 기한 안에 보고가 없음).
@@ -1022,7 +1044,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 9. **만료 정리 작업**(`AgentJobExpireJob`, 1분마다 · 매분 15초, #113): 진행 중(`PENDING` · `RUNNING` · `WAITING_AUTH`)이고 기한이 지난 작업을 `FAILED` · `TIMED_OUT` 으로 닫는다. 닫으면 진행 중 유일 인덱스가 풀려 같은 업무를 다시 시작할 수 있다.
    - 기한이 오래된 것부터 한 번에 100개, 남으면 같은 회차에 이어서 (최대 10번). 묶음마다 따로 커밋한다.
    - 조건부 갱신이다. 보고가 행을 잡고 있으면 기다리지 않고 건너뛰고(`SKIP LOCKED`), 보고가 기한을 늘렸으면 대상에서 빠진다. 정리가 먼저 닫으면 늦은 보고는 끝난 작업이라 거절된다.
-   - 발주 실행(`PURCHASE_EXECUTE`)은 닫지 않는다 (결과 확인이 먼저, 발주 실행을 만들 때 정한다).
+   - 주문서 AI 작업(`PURCHASE_EXECUTE`)도 닫는다 (#408: 결제하지 않으므로 예외가 필요 없다. 주문서 결과는 실행기 보고가 기준).
    - 서버가 여러 대여도 한 대에서만 돈다 (`@SchedulerLock`).
 10. **제안 목록**(`GET …/agent/suggestions`, #142): 홈 알림 · 제안 전체보기가 읽는다. 한 건 조회와 같은 모양(규칙 4)을 `Page` 로 준다.
     - 정렬은 고정이다: 긴급도(`URGENT` → `WARNING` → `NORMAL`) → 표시 순서(`priority` 작은 것부터) → 최근 순. 화면의 `sort` 는 쓰지 않는다.

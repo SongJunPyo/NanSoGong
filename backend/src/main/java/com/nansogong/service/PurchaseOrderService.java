@@ -3,6 +3,8 @@ package com.nansogong.service;
 import com.nansogong.dto.InventoryItemResponse;
 import com.nansogong.dto.PurchaseOrderCreateRequest;
 import com.nansogong.dto.PurchaseOrderResponse;
+import com.nansogong.model.PurchasePaymentStatus;
+import com.nansogong.dto.PurchaseCheckoutLine;
 import com.nansogong.dto.PurchaseOrderSummaryResponse;
 import com.nansogong.dto.PurchaseQueueResponse;
 import com.nansogong.model.PurchaseOrder;
@@ -125,7 +127,7 @@ public class PurchaseOrderService {
 
     /** 승인 발주의 줄 = 승인한 발주 제안 payload 한 줄 (#400) */
     public record ApprovedLine(Long itemId, int qty, BigDecimal unitsPerOrder, BigDecimal unitPrice, BigDecimal shippingFee,
-                               String productName, String productRef, String optionId, LocalDate expectedArrival) {}
+                               String productName, String productRef, String optionId, String optionName, LocalDate expectedArrival) {}
 
     /**
      * 승인 발주를 만든다 (#400, 발주 제안 승인이 부른다). READY_TO_SEND · 결제 PENDING, 보내기는 P5.
@@ -185,7 +187,7 @@ public class PurchaseOrderService {
         PurchaseOrder queue = purchaseOrderRepository.findOpenQueue(storeId, supplierId)
                 .orElseGet(() -> purchaseOrderRepository.saveAndFlush(PurchaseOrder.queue(storeId, supplierId, queueKey(storeId, supplierId))));
         purchaseOrderItemRepository.saveAndFlush(PurchaseOrderItem.queued(storeId, queue.getId(), line.itemId(), BigDecimal.valueOf(line.qty()),
-                line.unitsPerOrder(), line.unitPrice(), line.productName(), line.productRef(), line.optionId(),
+                line.unitsPerOrder(), line.unitPrice(), line.productName(), line.productRef(), line.optionId(), line.optionName(),
                 purchaseUnitOf(items.get(line.itemId())), approvalId, line.shippingFee()));
         List<PurchaseOrderItem> lines = recalculateQueue(queue, line.expectedArrival());
         log.info("주문 대기에 추가 storeId={} purchaseOrderId={} approvalId={} lines={}", storeId, queue.getId(), approvalId, lines.size());
@@ -260,6 +262,147 @@ public class PurchaseOrderService {
         }
         log.info("주문 대기에서 품목 빼기 storeId={} purchaseOrderId={} lineId={} remaining={}", storeId, order.getId(), lineId, remaining.size());
         return detail(order);
+    }
+
+    // ---- 쇼핑몰 주문서 (#408). PurchaseCheckoutService · PurchaseCheckoutResultService 가 부른다. 매장 권한은 부르는 쪽이 확인한다 ----
+
+    static final String CHECKOUT_EXCLUDED_REASON = "품절로 주문서에서 빠짐";
+
+    /**
+     * [주문서 만들기]: 주문 대기를 확인하고 REQUESTED 로 바꾼다 (열린 주문 대기에서 빠져 새 승인은 새 주문 대기로 간다).
+     * 줄마다 승인 범위와 상품 · 옵션 · 수량 · 단가가 같아야 하고, 도착 기한이 지나지 않았고, 옵션 이름이 있어야 한다 (주문서 명령 칸).
+     * 부르는 쪽 트랜잭션 안에서만. @return 명령 줄 (줄 번호 순)
+     *
+     * @throws ResponseStatusException 404 없는 발주, 409 주문 대기가 아님 · 줄 없음 · 승인 범위와 다름 · 도착 기한 지남 · 옵션 이름 없음
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<PurchaseCheckoutLine> beginCheckout(Long storeId, Long purchaseOrderId, LocalDate today) {
+        PurchaseOrder order = lockOrder(storeId, purchaseOrderId);
+        if (!order.isQueue()) {
+            throw conflict("주문 대기에 있는 발주만 주문서를 만들 수 있어요 (" + order.getStatus() + "): " + order.getId());
+        }
+        List<PurchaseOrderItem> open = purchaseOrderItemRepository.findByPurchaseOrderIdOrderById(order.getId()).stream()
+                .filter(line -> !line.getLineStatus().isFinished())
+                .toList();
+        if (open.isEmpty()) {
+            throw conflict("주문서에 담을 품목이 없어요: " + order.getId());
+        }
+        Map<Long, InventoryItemResponse> items = inventoryItemService.getItemsByIds(storeId, open.stream().map(PurchaseOrderItem::getItemId).toList());
+        List<PurchaseCheckoutLine> lines = new ArrayList<>();
+        for (PurchaseOrderItem line : open) {
+            String name = items.get(line.getItemId()) == null ? "품목 " + line.getItemId() : items.get(line.getItemId()).name();
+            Map<String, Object> scopeItem = line.getApprovalId() == null ? null : approvalService.approvedScopeOf(storeId, line.getApprovalId())
+                    .map(PurchaseOrderService::firstScopeItem).orElse(null);
+            if (scopeItem == null || !sameAsScope(line, scopeItem)) {
+                throw conflict(name + " 품목이 승인한 내용과 달라요. 그 품목을 빼고 다시 발주 신청해 주세요");
+            }
+            LocalDate deliverBy = LocalDate.parse(String.valueOf(scopeItem.get("deliverBy")));
+            if (deliverBy.isBefore(today)) {
+                throw conflict(name + " 도착 기한이 지나 다시 신청해 주세요");
+            }
+            Map<String, Object> options = line.getProductOptions();
+            Object optionId = options == null ? null : options.get("optionId");
+            Object optionName = options == null ? null : options.get("optionName");
+            if (optionId == null || optionName == null || String.valueOf(optionName).isBlank()) {
+                throw conflict(name + ": 옵션 정보가 없어요. 다시 발주 신청해 주세요");
+            }
+            lines.add(new PurchaseCheckoutLine(line.getId(), line.getApprovalId(), line.getItemId(), line.getProductRef(), optionId.toString(),
+                    optionName.toString(), line.getQuantity().intValueExact(), String.valueOf(scopeItem.get("sellerName")), deliverBy));
+        }
+        order.markCheckoutRequested();
+        purchaseOrderRepository.flush();
+        log.info("주문서 시작 storeId={} purchaseOrderId={} lines={}", storeId, order.getId(), lines.size());
+        return lines;
+    }
+
+    /**
+     * 주문서를 만들지 못했거나 결제 없이 만료된 발주를 주문 대기로 되돌린다 (#408, domain.md 주문 대기 6).
+     * 그 쇼핑몰에 열린 주문 대기가 없으면 READY_TO_SEND, 있으면 남은 줄을 그쪽으로 옮기고 되돌리는 발주는 취소한다 (열린 주문 대기는 하나).
+     * REQUESTED 가 아니면(이미 되돌림 · 결제됨 · 취소) 아무것도 하지 않는다. 결제된 발주는 되돌리지 않는다.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void reopenQueue(Long storeId, Long purchaseOrderId, String reason, Instant now) {
+        PurchaseOrder peek = purchaseOrderRepository.findByIdAndStoreId(purchaseOrderId, storeId).orElse(null);
+        if (peek == null) {
+            return;
+        }
+        purchaseOrderRepository.lockQueue(storeId, peek.getSupplierId());
+        PurchaseOrder order = lockOrder(storeId, purchaseOrderId);
+        if (order.getStatus() != PurchaseOrderStatus.REQUESTED || order.getPaymentStatus() == PurchasePaymentStatus.PAID
+                || order.getOrderMethod() != PurchaseOrderChannel.BROWSER || order.getApprovalId() != null) {
+            return;
+        }
+        Optional<PurchaseOrder> openQueue = purchaseOrderRepository.findOpenQueue(storeId, order.getSupplierId());
+        if (openQueue.isEmpty()) {
+            order.markQueueReopened();
+            purchaseOrderRepository.flush();
+            log.info("주문 대기로 되돌림 storeId={} purchaseOrderId={} reason={}", storeId, order.getId(), reason);
+            return;
+        }
+        PurchaseOrder target = openQueue.get();
+        List<PurchaseOrderItem> moving = purchaseOrderItemRepository.findByPurchaseOrderIdOrderById(order.getId()).stream()
+                .filter(line -> !line.getLineStatus().isFinished())
+                .toList();
+        moving.forEach(line -> line.moveTo(target.getId()));
+        purchaseOrderItemRepository.flush();
+        recalculateQueue(target, order.getExpectedArrival());
+        recalculateQueue(order, null);
+        order.cancel();
+        purchaseOrderRepository.flush();
+        log.info("주문 대기로 줄 옮김 storeId={} from={} to={} lines={} reason={}", storeId, order.getId(), target.getId(), moving.size(), reason);
+    }
+
+    /** 주문서가 승인 범위와 달라(SCOPE_MISMATCH) 보내지 않은 발주를 취소한다 (#408). REQUESTED · 미결제일 때만, 줄은 닫는다 (입고 예정에서 빠짐) */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void cancelCheckout(Long storeId, Long purchaseOrderId, String reason, Instant now) {
+        PurchaseOrder order = lockOrder(storeId, purchaseOrderId);
+        if (order.getStatus() != PurchaseOrderStatus.REQUESTED || order.getPaymentStatus() == PurchasePaymentStatus.PAID) {
+            return;
+        }
+        purchaseOrderItemRepository.findByPurchaseOrderIdOrderById(order.getId()).stream()
+                .filter(line -> !line.getLineStatus().isFinished())
+                .forEach(line -> line.closeRemaining(CANCEL_REASON + ": " + reason, now));
+        order.cancel();
+        purchaseOrderRepository.flush();
+        log.info("주문서 범위 불일치로 발주 취소 storeId={} purchaseOrderId={}", storeId, order.getId());
+    }
+
+    /** 주문서에서 빠진 줄(EXCLUDED)을 닫고 금액을 다시 정한다 (#408). 이미 끝난 줄은 건너뛴다 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void closeExcludedLines(Long storeId, Long purchaseOrderId, Collection<Long> lineIds, String reason, Instant now) {
+        PurchaseOrder order = lockOrder(storeId, purchaseOrderId);
+        purchaseOrderItemRepository.findByPurchaseOrderIdOrderById(order.getId()).stream()
+                .filter(line -> lineIds.contains(line.getId()) && !line.getLineStatus().isFinished())
+                .forEach(line -> line.closeRemaining(reason == null ? CHECKOUT_EXCLUDED_REASON : reason, now));
+        purchaseOrderItemRepository.flush();
+        recalculateQueue(order, null);
+    }
+
+    /** 쇼핑몰 주문 내역으로 결제를 확인했다 (#408). REQUESTED · 미결제일 때만 기록한다 (두 번 불러도 처음 값) */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void markCheckoutPaid(Long storeId, Long purchaseOrderId, BigDecimal paidAmount, Instant paidAt, String orderNo, Instant orderedAt) {
+        PurchaseOrder order = lockOrder(storeId, purchaseOrderId);
+        if (order.getStatus() != PurchaseOrderStatus.REQUESTED || order.getPaymentStatus() == PurchasePaymentStatus.PAID) {
+            return;
+        }
+        order.markPaid(paidAmount, paidAt, orderNo, orderedAt);
+        purchaseOrderRepository.flush();
+        log.info("주문서 결제 확인 storeId={} purchaseOrderId={}", storeId, order.getId());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> firstScopeItem(Map<String, Object> scope) {
+        return scope.get("items") instanceof List<?> list && !list.isEmpty() && list.get(0) instanceof Map<?, ?> item
+                ? (Map<String, Object>) item : null;
+    }
+
+    /** 주문 대기 줄이 승인 범위 그대로인지 (상품 · 옵션 · 수량 · 단가). 줄은 승인 때 만들어 같아야 정상이다 */
+    private static boolean sameAsScope(PurchaseOrderItem line, Map<String, Object> scopeItem) {
+        Object optionId = line.getProductOptions() == null ? null : line.getProductOptions().get("optionId");
+        return java.util.Objects.equals(line.getProductRef(), scopeItem.get("productRef"))
+                && java.util.Objects.equals(optionId == null ? null : optionId.toString(), scopeItem.get("optionId") == null ? null : scopeItem.get("optionId").toString())
+                && scopeItem.get("qty") instanceof Number qty && line.getQuantity().compareTo(BigDecimal.valueOf(qty.longValue())) == 0
+                && scopeItem.get("unitPrice") != null && line.getUnitPrice().compareTo(new BigDecimal(scopeItem.get("unitPrice").toString())) == 0;
     }
 
     /**
@@ -576,6 +719,14 @@ public class PurchaseOrderService {
     @Transactional(readOnly = true)
     public PurchaseOrderResponse getOrder(Long memberId, Long storeId, Long purchaseOrderId) {
         storeService.checkOwner(memberId, storeId);
+        PurchaseOrder order = purchaseOrderRepository.findByIdAndStoreId(purchaseOrderId, storeId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "발주를 찾을 수 없습니다: " + purchaseOrderId));
+        return detail(order);
+    }
+
+    /** 발주 상세 (매장 권한은 부르는 쪽이 이미 확인했을 때, #408 주문서 응답) */
+    @Transactional(readOnly = true)
+    public PurchaseOrderResponse getOrderUnchecked(Long storeId, Long purchaseOrderId) {
         PurchaseOrder order = purchaseOrderRepository.findByIdAndStoreId(purchaseOrderId, storeId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "발주를 찾을 수 없습니다: " + purchaseOrderId));
         return detail(order);

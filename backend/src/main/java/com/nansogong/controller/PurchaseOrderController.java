@@ -13,6 +13,8 @@ import com.nansogong.dto.PurchaseQueueResponse;
 import com.nansogong.dto.PurchaseReceiptRequest;
 import com.nansogong.dto.PurchaseReceiptResponse;
 import com.nansogong.model.PurchaseOrderStatus;
+import com.nansogong.service.PurchaseCheckoutService;
+import com.nansogong.dto.PurchasePaymentCheckRequest;
 import com.nansogong.service.PurchaseNeedService;
 import com.nansogong.service.PurchaseOrderSendService;
 import com.nansogong.service.PurchaseOrderService;
@@ -24,6 +26,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -48,6 +51,7 @@ public class PurchaseOrderController {
     private final PurchaseReceiptService purchaseReceiptService;
     private final PurchaseNeedService purchaseNeedService;
     private final PurchaseOrderSendService purchaseOrderSendService;
+    private final PurchaseCheckoutService purchaseCheckoutService;
 
     /**
      * 직접 발주 등록 (밖에서 이미 주문한 내용). 두 번 눌러도 한 번만 등록되게 하려면 화면이 Idempotency-Key 헤더(UUID 등)를 보낸다.
@@ -101,7 +105,36 @@ public class PurchaseOrderController {
     @GetMapping("/{purchaseOrderId}")
     public PurchaseOrderResponse order(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                        @PathVariable Long purchaseOrderId) {
-        return purchaseOrderService.getOrder(LoginMember.id(jwt), storeId, purchaseOrderId);
+        return purchaseOrderService.getOrder(LoginMember.id(jwt), storeId, purchaseOrderId)
+                .withCheckout(purchaseCheckoutService.view(storeId, purchaseOrderId));
+    }
+
+    /**
+     * 쇼핑몰 결제 확인 (#408): 돌아오기 화면 · [결제 확인]. 쇼핑몰 주문 내역(LIST_ORDERS)으로 확인한다 (202, 발주 상세).
+     * 화면은 발주 상세를 다시 읽어 checkout.state 가 PAID 인지 본다. 이 매장의 주문서가 아니면 404
+     */
+    @PostMapping("/payment-checks")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public PurchaseOrderResponse checkPayment(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                              @Valid @RequestBody PurchasePaymentCheckRequest request) {
+        return purchaseCheckoutService.checkPayment(LoginMember.id(jwt), storeId, request.checkoutId());
+    }
+
+    /** 결제만 남은 주문서 목록 (#408, 결제 확인 전 · 만료 전). 최근 것부터 */
+    @GetMapping("/checkouts")
+    public List<PurchaseOrderResponse> awaitingPayments(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
+        return purchaseCheckoutService.awaitingPayments(LoginMember.id(jwt), storeId);
+    }
+
+    /**
+     * 쇼핑몰 주문서 만들기 (#408): 주문 대기를 실행기에 CREATE_CHECKOUT 으로 보낸다. 새로 만들면 201, 진행 중인 주문서가 있으면 그 발주 200.
+     * 쇼핑몰을 연결하지 않았으면 409 MALL_AUTH_REQUIRED, 주문 대기가 아님 · 승인 범위와 다름 · 도착 기한 지남 · 옵션 이름 없음 409
+     */
+    @PostMapping("/{purchaseOrderId}/checkouts")
+    public ResponseEntity<PurchaseOrderResponse> createCheckout(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                                                @PathVariable Long purchaseOrderId) {
+        PurchaseCheckoutService.Created created = purchaseCheckoutService.create(LoginMember.id(jwt), storeId, purchaseOrderId);
+        return ResponseEntity.status(created.created() ? HttpStatus.CREATED : HttpStatus.OK).body(created.order());
     }
 
     /**

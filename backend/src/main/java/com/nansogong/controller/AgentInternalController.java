@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.dto.PurchaseCommandTokenResponse;
 import com.nansogong.dto.AgentHomeAnalysisContextResponse;
 import com.nansogong.dto.AgentHomeAnalysisResult;
 import com.nansogong.dto.AgentJobReportRequest;
@@ -113,6 +114,12 @@ public class AgentInternalController {
     @PostMapping("/purchase-plans/validate")
     public PurchaseValidateResponse validatePurchasePlan(@PathVariable Long jobId, @Valid @RequestBody PurchasePlanRequest request) {
         return agentJobService.validatePurchasePlan(jobId, request);
+    }
+
+    /** AI 워커가 주문서 명령의 토큰 · 본문을 받는다 (#408, contracts/purchase-execute). 다른 작업 · 명령 404, 결과를 받은 명령 409 COMMAND_FINISHED */
+    @GetMapping("/commands/{commandId}/token")
+    public PurchaseCommandTokenResponse commandToken(@PathVariable Long jobId, @PathVariable java.util.UUID commandId) {
+        return agentJobService.commandTokenFor(jobId, commandId);
     }
 
     @PostMapping("/reports")

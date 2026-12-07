@@ -26,7 +26,7 @@
 
 (#408) Spring 이 명령을 보낼 때 명령 전용 토큰 발급 ─▶ 실행기 · AI 워커
 실행기 ── GET /executor/commands/{commandId}/mall-session (X-Command-Token) ──▶ Spring
-실행기 ◀── { commandId, mallKey, accessToken, expiresAt }
+실행기 ◀── { commandId, commandStoreId, commandType, commandExpiresAt, mallKey, accessToken, expiresAt }
 실행기 ──▶ 쇼핑몰 /connect/session#token=…  → 로그인되면 /main 으로 바뀐다
 ```
 
@@ -61,7 +61,8 @@
 
 | 상태 | 본문 | 실행기가 할 일 |
 |---|---|---|
-| 200 | `executor.mall-session.response.json` | `accessToken` 으로 `/connect/session#token=…` 을 연다 |
+| 200 | `executor.mall-session.response.json` | 명령 확인 칸(`commandStoreId` · `commandType` · `commandExpiresAt`)을 받은 명령 본문과 대조한 뒤 `accessToken` 으로 `/connect/session#token=…` 을 연다 ([실행기 계약 주고받기](../executor/README.md#주고받기)) |
+| 409 `COMMAND_FINISHED` | `{ code, message }` | Spring 이 이미 결과를 받은 명령. 아무것도 하지 않는다 (#408) |
 | 401 | `executor.invalid-command-token.json` | 토큰이 없거나 틀리거나 만료 · 폐기 · 다른 명령의 토큰. 명령을 처리하지 않는다 |
 | 409 `MALL_AUTH_REQUIRED` | `executor.mall-session.auth-required.json` | 연결한 적 없음 · 끊음 → `NEEDS_AUTH` · `AUTH_REQUIRED` |
 | 409 `MALL_SESSION_EXPIRED` | `executor.mall-session.session-expired.json` | 토큰 만료 · 사라짐 → `NEEDS_AUTH` · `SESSION_EXPIRED` |

@@ -138,6 +138,7 @@ class PurchaseApprovalFlowTest {
         assertThat(JsonPath.<Number>read(scope, "$.items[0].itemId").longValue()).isEqualTo(milkId);
         assertThat(JsonPath.<String>read(scope, "$.items[0].productRef")).isEqualTo("A-200");
         assertThat(JsonPath.<Object>read(scope, "$.items[0].optionId")).isNull();
+        assertThat(JsonPath.<Object>read(scope, "$.items[0].optionName")).isNull();
         assertThat(JsonPath.<String>read(scope, "$.items[0].sellerName")).isEqualTo("가나다 식자재");
         assertThat(JsonPath.<Number>read(scope, "$.items[0].qty").intValue()).isEqualTo(90);
         assertThat(JsonPath.<String>read(scope, "$.items[0].deliverBy")).isEqualTo(hanbitArrival.toString());
@@ -185,6 +186,8 @@ class PurchaseApprovalFlowTest {
         String scope = jdbc.queryForObject("SELECT approved_scope::text FROM approval WHERE approval_id = ?", String.class, approvalId);
         assertThat(JsonPath.<Number>read(scope, "$.supplierId").longValue()).isEqualTo(created);
         assertThat(JsonPath.<String>read(scope, "$.mallKey")).isEqualTo("saebyeok");
+        // 주문서 명령의 optionName 재료 (#408)
+        assertThat(JsonPath.<String>read(scope, "$.items[0].optionName")).isEqualTo("기본");
 
         // 다른 품목의 같은 제휴몰 후보: 이미 만든 거래처를 쓴다
         long bean = suggestion(beanPayload(), 1, null);
@@ -417,6 +420,7 @@ class PurchaseApprovalFlowTest {
         c.put("productRef", ref);
         c.put("productName", name);
         c.put("optionId", option);
+        c.put("optionName", option == null ? null : "기본");
         c.put("sellerName", seller);
         c.put("qty", qty);
         c.put("unitsPerOrder", units);

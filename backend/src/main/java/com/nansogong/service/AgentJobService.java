@@ -22,6 +22,9 @@ import com.nansogong.model.AgentJob;
 import com.nansogong.model.AgentJobStatus;
 import com.nansogong.model.AgentJobType;
 import com.nansogong.repository.AgentJobRepository;
+import com.nansogong.dto.PurchaseCheckoutExecution;
+import com.nansogong.dto.PurchaseCommandTokenResponse;
+import com.nansogong.exception.PurchaseCommandFinishedException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -34,6 +37,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * AI 작업 기록 (ai_job) — Python 내부 호출 쪽 (#34 ②, #35) · 화면의 진행 조회 (#82).
@@ -69,6 +73,50 @@ public class AgentJobService {
     private final StoreService storeService;
     private final CouponSuggestService couponSuggestService;   // 쿠폰은 service 로만 부른다
     private final PurchasePlanService purchasePlanService;     // 발주는 service 로만 부른다 (#305)
+    private final ApprovalService approvalService;               // 주문서 실행 기록 (#408)
+    private final PurchaseCommandTokenService commandTokens;     // 명령 전용 토큰은 발주 쪽 service 로만 (#408)
+
+    // ---- 쇼핑몰 주문서 AI 작업 (#408, contracts/purchase-execute) ----
+
+    /**
+     * AI 워커가 명령 토큰을 받는다: 진행 중인 주문서 작업(PURCHASE_EXECUTE)이고 그 작업의 명령이어야 한다 (아니면 404).
+     * 실행기 결과를 이미 받은 명령 · 토큰 유효 시간이 지난 명령은 409 COMMAND_FINISHED. 실행기가 받은 것과 같은 토큰을 준다
+     * (실행기는 명령과 함께 받은 토큰으로만 브라우저 도구를 연다. 원문은 Redis 암호문, PurchaseCommandTokenService).
+     */
+    @Transactional(readOnly = true)
+    public PurchaseCommandTokenResponse commandTokenFor(Long jobId, UUID commandId) {
+        AgentJob job = agentJobRepository.findById(jobId)
+                .filter(j -> j.getJobType() == AgentJobType.PURCHASE_EXECUTE && j.isActive() && j.getExecutionId() != null
+                        && commandId.toString().equals(String.valueOf(j.getRequestParams().get("commandId"))))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "이 작업의 명령이 아닙니다"));
+        if (commandTokens.isFinished(commandId)) {
+            throw new PurchaseCommandFinishedException();
+        }
+        PurchaseCheckoutExecution execution = approvalService.purchaseCheckout(job.getExecutionId())
+                .filter(e -> e.storeId().equals(job.getStoreId()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "주문서 실행을 찾을 수 없습니다"));
+        Map<String, Object> entry = PurchaseCheckoutCommands.findCommand(execution.runtimeContext(), commandId);
+        if (entry == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "이 작업의 명령이 아닙니다");
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> command = (Map<String, Object>) entry.get("command");
+        Instant expiresAt = PurchaseCheckoutCommands.instant(entry.get("expiresAt"));
+        String mallKey = execution.requestBody() == null ? null : (String) execution.requestBody().get("mallKey");
+        try {
+            String token = commandTokens.issue(commandId, execution.storeId(), mallKey, (String) entry.get("type"), execution.executionId(), expiresAt);
+            return new PurchaseCommandTokenResponse(commandId, token, expiresAt.plus(PurchaseCommandTokenService.GRACE), command);
+        } catch (IllegalArgumentException e) {
+            throw new PurchaseCommandFinishedException();   // 토큰을 쓸 수 있는 시간(명령 만료 + 10분)이 지났다
+        }
+    }
+
+    /** 실행기가 주문서 결과를 보고하면 그 명령의 주문서 작업을 끝낸다 (진행 중일 때만). 다음 주문서 작업이 유일 인덱스에 막히지 않게 */
+    @Transactional
+    public void closePurchaseExecute(Long storeId, UUID commandId, boolean succeeded, String errorCode, Instant now) {
+        agentJobRepository.findActiveForUpdate(storeId, AgentJobType.PURCHASE_EXECUTE, "purchase-checkout:" + commandId)
+                .ifPresent(job -> job.closeByServer(succeeded, errorCode, now));
+    }
 
     /** 화면의 작업 진행 조회 (#82). 내 매장의 작업만. 다른 매장의 작업 번호는 없는 작업처럼 404 */
     @Transactional(readOnly = true)

@@ -53,6 +53,6 @@ class PurchaseOrderQueueAmountsTest {
 
     private static PurchaseOrderItem line(int qty, String unitPrice, String shippingFee) {
         return PurchaseOrderItem.queued(1L, 1L, 1L, BigDecimal.valueOf(qty), new BigDecimal("1000"), new BigDecimal(unitPrice), "상품", "P-1",
-                null, "팩", 1L, shippingFee == null ? null : new BigDecimal(shippingFee));
+                null, null, "팩", 1L, shippingFee == null ? null : new BigDecimal(shippingFee));
     }
 }

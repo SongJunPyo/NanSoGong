@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
 import { Button, Card, Divider, H2, KV, P, Pill } from '@/components/common/ui'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -7,7 +8,8 @@ import { toast } from '@/components/ui/toast'
 import { won } from '@/lib/format'
 import { eulReul } from '@/features/purchase/channels'
 import { arrivalText } from '@/features/purchase/suggestionModel'
-import { useOrderQueues, useRemoveQueueLine } from '@/features/purchase/suggestionQueries'
+import { useCreateCheckout, useOrderQueues, useRemoveQueueLine } from '@/features/purchase/suggestionQueries'
+import { ButtonLoading } from '@/components/ui/loading'
 import { useMallConnections } from '@/features/integration/mallConnectQueries'
 
 const MALL_SETTINGS = '/settings/integrations/malls'
@@ -15,7 +17,7 @@ const MALL_SETTINGS = '/settings/integrations/malls'
 /**
  * 24-3 쇼핑몰별 주문 대기 (#466 · #464, #457 결정 6) — 승인한 쇼핑몰 품목을 쇼핑몰마다 모아 두었다가 주문서 하나로 보낸다
  *   품목 빼기: [주문서 만들기] 전에만. 뺀 품목은 입고 예정에서 빠지고 그 품목 제안은 반려로 끝난다 (서버)
- *   [주문서 만들기]: 🚨 서버 API 가 아직 없다 (#408). 지금은 안내만 띄운다
+ *   [주문서 만들기] (#408): 실행기에 주문서 명령을 보내고 결제 화면(24-4, ?order=)으로 간다. 쇼핑몰 미연결(409 MALL_AUTH_REQUIRED)이면 연결 화면으로
  *   쇼핑몰 연결(#465)이 안 됐으면 주문서를 만들 수 없으니 연결 화면으로 안내한다
  */
 export default function OrderQueuePage() {
@@ -122,9 +124,31 @@ function QueueCard({ queue, connectionKnown, connection, onRemove }) {
           <Button to={MALL_SETTINGS}>{queue.supplierName} 연결하기</Button>
         </>
       ) : (
-        // TODO #408: POST …/purchase-orders/{id}/checkout(가칭)으로 주문서 만들기 → 결제만 남았어요 알림 · 결제 링크
-        <Button onClick={() => toast('주문서 만들기는 준비 중이에요', { tone: 'info' })}>주문서 만들기</Button>
+        <CheckoutButton queue={queue} />
       )}
     </Card>
+  )
+}
+
+/** [주문서 만들기] — 누르면 실행기에 주문서 명령을 보내고 그 발주의 결제 화면으로 간다 */
+function CheckoutButton({ queue }) {
+  const navigate = useNavigate()
+  const create = useCreateCheckout()
+  const submit = () =>
+    create.mutate(queue.purchaseOrderId, {
+      onSuccess: () => navigate(`/orders/checkout?order=${queue.purchaseOrderId}`),
+      onError: (error) => {
+        if (error.code === 'MALL_AUTH_REQUIRED') {
+          toast(`${queue.supplierName} 연결이 필요해요`, { tone: 'info' })
+          navigate(MALL_SETTINGS)
+          return
+        }
+        toast(error.message, { tone: 'error' })
+      },
+    })
+  return (
+    <ButtonLoading loading={create.isPending} loadingText="주문서를 요청하고 있어요" onClick={submit}>
+      주문서 만들기
+    </ButtonLoading>
   )
 }

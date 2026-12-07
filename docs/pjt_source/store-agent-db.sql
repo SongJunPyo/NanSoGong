@@ -1047,7 +1047,7 @@ CREATE TABLE execution (
   approval_id         BIGINT NOT NULL REFERENCES approval (approval_id),
   purchase_order_id   BIGINT REFERENCES purchase_order (purchase_order_id),
   coupon_id           BIGINT REFERENCES coupon (coupon_id),
-  operation           VARCHAR(20) NOT NULL CHECK (operation IN ('PURCHASE_ORDER_SEND', 'COUPON_CREATE', 'COUPON_UPDATE')),
+  operation           VARCHAR(20) NOT NULL CHECK (operation IN ('PURCHASE_ORDER_SEND', 'PURCHASE_CHECKOUT', 'COUPON_CREATE', 'COUPON_UPDATE')),
   idempotency_key     VARCHAR(100) NOT NULL,
   exec_status         VARCHAR(20) NOT NULL DEFAULT 'PENDING' CHECK (exec_status IN ('PENDING', 'RUNNING', 'WAITING_AUTH', 'SUCCEEDED', 'FAILED', 'PARTIALLY_SUCCEEDED', 'CHECKING', 'MANUALLY_CLOSED')),
   scope_check         JSONB,
@@ -1071,7 +1071,7 @@ COMMENT ON COLUMN execution.store_id IS '매장. 부모 행과 같은 값 (매�
 COMMENT ON COLUMN execution.approval_id IS '승인 결정';
 COMMENT ON COLUMN execution.purchase_order_id IS '발주 전송 대상 (v1.1 po_id)';
 COMMENT ON COLUMN execution.coupon_id IS '쿠폰 POS 등록·변경 대상';
-COMMENT ON COLUMN execution.operation IS 'PURCHASE_ORDER_SEND 발주전송 / COUPON_CREATE 쿠폰등록 / COUPON_UPDATE 쿠폰변경';
+COMMENT ON COLUMN execution.operation IS 'PURCHASE_ORDER_SEND 발주전송 / PURCHASE_CHECKOUT 쇼핑몰주문서 / COUPON_CREATE 쿠폰등록 / COUPON_UPDATE 쿠폰변경';
 COMMENT ON COLUMN execution.idempotency_key IS '업무 대상·작업·요청 내용에 대한 안정적인 중복 방지 키';
 COMMENT ON COLUMN execution.exec_status IS 'PENDING 대기 / RUNNING 처리중 / WAITING_AUTH 사용자 인증 대기 / SUCCEEDED 성공 / FAILED 실패 / PARTIALLY_SUCCEEDED 부분성공 / CHECKING 결과확인중 / MANUALLY_CLOSED 수동종료';
 COMMENT ON COLUMN execution.scope_check IS '실행 직전 승인 범위·현재 조건 검증 결과. 전송 전 필수. 키는 camelCase';

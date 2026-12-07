@@ -14,7 +14,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 
-/** 발주 상세: 발주 정보 + 줄마다 주문 · 도착 · 정상 · 남은 수량 (구매 단위) */
+/** 발주 상세: 발주 정보 + 줄마다 주문 · 도착 · 정상 · 남은 수량 (구매 단위). 결제 금액 · 시각은 결제 확인 뒤만, checkout = 쇼핑몰 주문서 (#408, 없으면 null) */
 public record PurchaseOrderResponse(
         Long id,
         Long supplierId,
@@ -29,12 +29,22 @@ public record PurchaseOrderResponse(
         LocalDate expectedArrival,
         String externalOrderRef,
         Instant createdAt,
-        List<Line> lines
+        List<Line> lines,
+        BigDecimal paidAmount,
+        Instant paidAt,
+        PurchaseCheckoutView checkout
 ) {
     public static PurchaseOrderResponse of(PurchaseOrder order, String supplierName, List<Line> lines) {
         return new PurchaseOrderResponse(order.getId(), order.getSupplierId(), supplierName, order.getOrderMethod(),
                 order.getStatus(), order.getPaymentStatus(), order.getSubtotal(), order.getShippingFee(), order.getTotalAmount(),
-                order.getOrderedAt(), order.getExpectedArrival(), order.getExternalOrderRef(), order.getCreatedAt(), lines);
+                order.getOrderedAt(), order.getExpectedArrival(), order.getExternalOrderRef(), order.getCreatedAt(), lines,
+                order.getPaidAmount(), order.getPaidAt(), null);
+    }
+
+    /** 쇼핑몰 주문서를 붙인 사본 (#408, 발주 상세 · 주문서 API 응답) */
+    public PurchaseOrderResponse withCheckout(PurchaseCheckoutView view) {
+        return new PurchaseOrderResponse(id, supplierId, supplierName, orderMethod, status, paymentStatus, subtotal, shippingFee, totalAmount,
+                orderedAt, expectedArrival, externalOrderRef, createdAt, lines, paidAmount, paidAt, view);
     }
 
     /**

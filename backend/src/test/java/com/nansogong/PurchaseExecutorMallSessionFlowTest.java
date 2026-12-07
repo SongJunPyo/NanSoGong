@@ -106,6 +106,42 @@ class PurchaseExecutorMallSessionFlowTest {
     }
 
     @Test
+    void mallSessionReturnsCommandFields() throws Exception {
+        connect(storeId, memberId);
+        Instant commandExpiresAt = Instant.now().plus(10, ChronoUnit.MINUTES).truncatedTo(ChronoUnit.SECONDS);
+        String token = commandTokens.issue(commandId, storeId, "saebyeok", "CREATE_CHECKOUT", 501L, commandExpiresAt);
+        mockMvc.perform(session(commandId, token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.commandStoreId").value(storeId))
+                .andExpect(jsonPath("$.commandType").value("CREATE_CHECKOUT"))
+                .andExpect(jsonPath("$.commandExpiresAt").value(commandExpiresAt.toString()));
+        assertThat(commandTokens.verify(commandId, token)).get()
+                .satisfies(c -> {
+                    assertThat(c.executionId()).isEqualTo(501L);
+                    assertThat(c.commandExpiresAt()).isEqualTo(commandExpiresAt);
+                });
+    }
+
+    @Test
+    void finishedCommandReturns409() throws Exception {
+        connect(storeId, memberId);
+        String token = issue(commandId, storeId);
+        commandTokens.markFinished(commandId);
+        assertThat(commandTokens.isFinished(commandId)).isTrue();
+        mockMvc.perform(session(commandId, token))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("COMMAND_FINISHED"));
+    }
+
+    @Test
+    void tokenLivesTenMinutesAfterCommandExpiry() throws Exception {
+        connect(storeId, memberId);
+        String token = commandTokens.issue(commandId, storeId, "saebyeok", "CREATE_CHECKOUT", null, Instant.now().plusSeconds(1));
+        Thread.sleep(1500);
+        mockMvc.perform(session(commandId, token)).andExpect(status().isOk());
+    }
+
+    @Test
     void repeatedCallsWithinCommandAreAllowed() throws Exception {
         connect(storeId, memberId);
         String token = issue(commandId, storeId);
@@ -165,14 +201,15 @@ class PurchaseExecutorMallSessionFlowTest {
     @Test
     void expiredCommandTokenIs401() throws Exception {
         connect(storeId, memberId);
-        String token = commandTokens.issue(commandId, storeId, "saebyeok", "CREATE_CHECKOUT", Instant.now().plusSeconds(1));
+        // 토큰 유효 = 명령 만료 + 10분 (contracts/executor 주고받기): 명령 만료가 9분 59초 전이면 1초 뒤 토큰도 끝난다
+        String token = commandTokens.issue(commandId, storeId, "saebyeok", "CREATE_CHECKOUT", null, Instant.now().minus(10, ChronoUnit.MINUTES).plusSeconds(1));
         Thread.sleep(1500);
         mockMvc.perform(session(commandId, token)).andExpect(status().isUnauthorized());
     }
 
     @Test
     void unknownCommandTypeCannotBeIssued() {
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> commandTokens.issue(commandId, storeId, "saebyeok", "PLACE_ORDER", Instant.now().plusSeconds(60)))
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> commandTokens.issue(commandId, storeId, "saebyeok", "PLACE_ORDER", null, Instant.now().plusSeconds(60)))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -219,7 +256,7 @@ class PurchaseExecutorMallSessionFlowTest {
     // ---- 도우미
 
     private String issue(UUID command, Long store) {
-        return commandTokens.issue(command, store, "saebyeok", "CREATE_CHECKOUT", Instant.now().plus(10, ChronoUnit.MINUTES));
+        return commandTokens.issue(command, store, "saebyeok", "CREATE_CHECKOUT", null, Instant.now().plus(10, ChronoUnit.MINUTES));
     }
 
     private static String path(UUID command) {

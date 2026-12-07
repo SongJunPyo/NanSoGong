@@ -63,6 +63,7 @@ app:
   crypto:
     credential-key: ${CREDENTIAL_ENCRYPTION_KEY}
   # 쇼핑몰 연결 (#465). 비밀값이 없으면 서버는 뜨고 연결만 503. 쇼핑몰 주소(*_MALL_BASE_URL)는 application.yml 의 partner-malls 가 읽는다
+  # 쇼핑몰 주문서 실행기 주소(EXECUTOR_BASE_URL, #408)는 application.yml 의 app.purchase.executor-base-url 이 읽는다 (비면 명령을 보내지 않음)
   mall-connect:
     client-secret: ${MALL_CONNECT_CLIENT_SECRET:}
     redirect-base-url: ${MALL_CONNECT_REDIRECT_BASE_URL:}

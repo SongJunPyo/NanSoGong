@@ -81,13 +81,13 @@ WHERE it.store_id IN (SELECT store_id FROM demo_s);
 --   지정 상품을 그대로 살 수 있어(OK) 후보는 지정 상품 하나다 (대안 후보는 Python 그래프가 실제로 찾을 때 생긴다)
 CREATE TEMP TABLE demo_next_line AS
 SELECT s.store_id, s.default_supplier_id AS supplier_id, s.item_id, s.name,
-       p.ref, p.option_id, p.product_name, p.pack_qty, p.price, p.lead_days,
+       p.ref, p.option_id, p.option_name, p.product_name, p.pack_qty, p.price, p.lead_days,
        greatest(1, ceil((s.daily * 7 * 1.4 - s.stock) / p.pack_qty))::int AS qty
 FROM demo_stock s
 JOIN supplier sp ON sp.supplier_id = s.default_supplier_id AND sp.mall_key = 'saebyeok'
 JOIN item it ON it.item_id = s.item_id
-JOIN (VALUES ('5100201', '51002011', '[한빛로스터스] 하우스 블렌드 원두 1kg', 1000, 22000, 2),
-             ('5100102', '51001021', '[새벽곳간] 무항생제 우유 1L',           1000,  2680, 1)) AS p(ref, option_id, product_name, pack_qty, price, lead_days)
+JOIN (VALUES ('5100201', '51002011', '홀빈', '[한빛로스터스] 하우스 블렌드 원두 1kg', 1000, 22000, 2),
+             ('5100102', '51001021', '기본', '[새벽곳간] 무항생제 우유 1L',           1000,  2680, 1)) AS p(ref, option_id, option_name, product_name, pack_qty, price, lead_days)
   ON p.ref = it.purchase_config ->> 'productRef'
 WHERE s.daily > 0;
 
@@ -97,7 +97,7 @@ SELECT l.store_id, l.supplier_id, l.item_id, l.ref, l.option_id, l.qty, l.qty2,
        l.name || ' 발주' AS title,
        jsonb_build_object('supplierId', l.supplier_id, 'productRef', l.ref, 'outcome', 'OK') AS designated,
        jsonb_build_object('candidateId', 'C1', 'supplierId', l.supplier_id, 'mallKey', NULL, 'productRef', l.ref,
-                 'productName', l.product_name, 'optionId', l.option_id, 'sellerName', '새벽곳간', 'unitsPerOrder', l.pack_qty,
+                 'productName', l.product_name, 'optionId', l.option_id, 'optionName', l.option_name, 'sellerName', '새벽곳간', 'unitsPerOrder', l.pack_qty,
                  'unitPrice', l.price, 'shippingFee', 3000, 'expectedArrival', (current_date + l.lead_days)::text,
                  'checkedAt', to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD"T"HH24:MI:SS') || '+09:00', 'alternative', NULL) AS product,
        l.price

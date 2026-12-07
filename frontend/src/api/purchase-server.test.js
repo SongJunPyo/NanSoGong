@@ -77,3 +77,19 @@ test('발주 제안 · 주문 대기 HTTP 계약: 주소 · 메서드 · 본문'
   assert.equal(calls[8].options.body, undefined)
   assert.throws(() => api.startSuggestion(null, [86]), /매장을 먼저 선택/)
 })
+
+test('주문서 · 결제 확인 HTTP 계약: 주소 · 메서드 · 본문 (#408)', async () => {
+  const { api, calls } = setup()
+  await api.createCheckout(11, 5)
+  await api.checkPayment(11, 'CK-1')
+  await api.getAwaitingPayments(11)
+  await api.getOrder(11, 5)
+  assert.deepEqual(calls.map(({ url, options }) => [options.method ?? 'GET', url]), [
+    ['POST', '/api/stores/11/purchase-orders/5/checkouts'],
+    ['POST', '/api/stores/11/purchase-orders/payment-checks'],
+    ['GET', '/api/stores/11/purchase-orders/checkouts'],
+    ['GET', '/api/stores/11/purchase-orders/5'],
+  ])
+  assert.equal(calls[0].options.body, undefined)
+  assert.equal(calls[1].options.body, '{"checkoutId":"CK-1"}')
+})
