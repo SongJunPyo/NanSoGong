@@ -1,5 +1,6 @@
 package com.nansogong.service;
 
+import com.nansogong.dto.AgentRunningJobResponse;
 import com.nansogong.dto.InventoryItemResponse;
 import com.nansogong.dto.RecipeContextResponse;
 import com.nansogong.dto.RecipeDraftValidateRequest;
@@ -168,6 +169,15 @@ public class RecipeDraftService {
         return agentJobStartService.start(storeId, memberId, AgentJobType.RECIPE_DRAFT, draftWorkflowKey(menuId),
                 Map.of("menuId", menuId, "menuName", menu.getName(), "baseMenuId", base.getId(), "baseMenuName", base.getName()),
                 Map.of("menuName", menu.getName(), "baseMenuName", base.getName()));
+    }
+
+    /**
+     * 진행 중인 레시피 초안 작업 (#574). 시작과 같은 업무 키(기본 · 옵션 메뉴 모두 메뉴 번호)로 찾는다. 없으면 runningJob = null.
+     * 메뉴는 확인하지 않는다: 작업을 매장 번호와 함께 찾으므로 없는 · 다른 매장 메뉴는 null 이다
+     */
+    public AgentRunningJobResponse runningDraft(Long memberId, Long storeId, Long menuId) {
+        storeService.checkOwner(memberId, storeId);
+        return new AgentRunningJobResponse(agentJobStartService.findActive(storeId, AgentJobType.RECIPE_DRAFT, draftWorkflowKey(menuId)).orElse(null));
     }
 
     /** 사용 중 품목과 현재 단가 (확인되지 않았으면 null). 레시피 초안 · 신메뉴 추천 맥락이 같이 쓴다 */
