@@ -3,6 +3,7 @@ package com.nansogong.service;
 import com.nansogong.dto.AgentAnalysisSettingResponse;
 import com.nansogong.dto.AgentSalesAnalysisResult.AnalysisCategory;
 import com.nansogong.model.AgentAnalysisSetting;
+import com.nansogong.model.AgentAnalysisMode;
 import com.nansogong.repository.AgentAnalysisSettingRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -28,17 +29,24 @@ public class AgentAnalysisSettingService {
     @Transactional(readOnly = true)
     public AgentAnalysisSettingResponse get(Long memberId, Long storeId) {
         storeService.checkOwner(memberId, storeId);
-        return new AgentAnalysisSettingResponse(List.copyOf(disabledCategories(memberId, storeId)));
+        return new AgentAnalysisSettingResponse(List.copyOf(disabledCategories(memberId, storeId)), mode(memberId, storeId));
     }
 
     /** 꺼 둘 분류 전체를 바꾼다 (같은 값은 하나로, 분류 정의 순서로 저장). 같은 값을 다시 보내도 결과가 같다 */
     @Transactional
-    public AgentAnalysisSettingResponse update(Long memberId, Long storeId, Collection<AnalysisCategory> disabled) {
+    public AgentAnalysisSettingResponse update(Long memberId, Long storeId, Collection<AnalysisCategory> disabled, AgentAnalysisMode mode) {
         storeService.checkOwner(memberId, storeId);
         Set<AnalysisCategory> categories = disabled.isEmpty() ? EnumSet.noneOf(AnalysisCategory.class) : EnumSet.copyOf(disabled);
         String names = categories.stream().map(Enum::name).collect(Collectors.joining(",", "{", "}"));   // enum 이름이라 따옴표가 필요 없다
-        settingRepository.upsert(memberId, storeId, names);
-        return new AgentAnalysisSettingResponse(List.copyOf(categories));
+        AgentAnalysisMode selected = mode == null ? mode(memberId, storeId) : mode;
+        settingRepository.upsert(memberId, storeId, names, selected.name());
+        return new AgentAnalysisSettingResponse(List.copyOf(categories), selected);
+    }
+
+    @Transactional(readOnly = true)
+    public AgentAnalysisMode mode(Long memberId, Long storeId) {
+        return settingRepository.findByMemberIdAndStoreId(memberId, storeId)
+                .map(AgentAnalysisSetting::getMode).orElse(AgentAnalysisMode.BALANCED);
     }
 
     /**

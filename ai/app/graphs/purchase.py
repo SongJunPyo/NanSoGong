@@ -9,13 +9,13 @@ from decimal import ROUND_CEILING, Decimal
 from enum import StrEnum
 from typing import Protocol
 
-from langchain_core.exceptions import ModelRefusalError, OutputParserException
 from langchain_core.language_models import BaseChatModel
 
 from app.models.executor import Product
 from app.models.purchase import CandidatePick, CandidateView, PurchaseContextItem, Substitutes
 from app.models.purchase_item import CandidateLine
 from app.prompts import render
+from app.structured_output import StructuredOutput
 
 MAX_CANDIDATE_LOOKUPS = 3                       # 품목 하나의 대안 후보를 다시 조회하는 횟수 한도 (거래처마다)
 MAX_KEYWORD_LENGTH = 100                        # 실행기 SEARCH_PRODUCTS 검색어 길이 한도 (SearchProductsPayload)
@@ -162,19 +162,12 @@ class LlmCandidatePicker:
     """
 
     def __init__(self, chat_model: BaseChatModel, format_errors: tuple[type[Exception], ...] = ()):
-        self._structured = chat_model.with_structured_output(CandidatePick, method="json_schema")
-        # ValueError: 구조화 출력 파서가 결과를 못 찾을 때 (ValidationError · OutputParserException 도 ValueError 다)
-        self._format_errors = (ValueError, OutputParserException, ModelRefusalError, *format_errors)
+        self._structured = StructuredOutput(chat_model, CandidatePick, format_errors)
 
     def pick(self, item_name: str, substitutes: Substitutes | None, candidates: list[CandidateView]) -> list[str]:
         candidates = [c for c in candidates if table_safe(c.product_id)]
         if not candidates:
             return []                           # 보여 줄 후보가 없으면 모델을 부르지 않는다 (과금)
         prompt = build_pick_prompt(item_name, substitutes, candidates)   # 프롬프트 파일 오류가 형식 오류로 숨지 않게 try 밖에서 만든다
-        try:
-            picked = self._structured.invoke(prompt)
-        except self._format_errors as exc:
-            raise CandidatePickError("모델 출력이 후보 선택 형식에 맞지 않습니다") from exc
-        if not isinstance(picked, CandidatePick):   # 응답 없음(None) · 모델 객체가 아닌 값
-            raise CandidatePickError("모델이 후보 선택을 돌려주지 않았습니다")
+        picked = self._structured.invoke(prompt, CandidatePickError, "모델 출력이 후보 선택 형식에 맞지 않습니다", "모델이 후보 선택을 돌려주지 않았습니다", strict=True)
         return picked.product_ids

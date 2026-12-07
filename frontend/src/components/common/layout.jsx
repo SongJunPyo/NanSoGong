@@ -4,11 +4,11 @@ import { Ticket, ChevronLeft, Coffee, Home, Package, Settings, Wallet } from 'lu
 import { HeaderNotifications } from '@/components/home/HomeNotifications'
 import HeaderContext from '@/components/common/HeaderContext'
 import StoreSwitcher from '@/components/common/StoreSwitcher'
+import ScreenPullToRefresh from '@/components/common/ScreenPullToRefresh'
 import { activeTabForPath } from '@/utils/navigation'
 import AiFeatureAssistant from '@/components/assistant/AiFeatureAssistant'
-import { useAuthStore } from '@/store/useAuthStore'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import { useAiAssistantStore } from '@/store/useAiAssistantStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
 
 /** 헤더 오른쪽 아이콘 — 마우스를 올리면 살짝 커지고 아래에 이름이 뜬다 */
 function HeaderIcon({ to, label, icon: Icon, count = 0, countLabel }) {
@@ -112,9 +112,7 @@ export function TabBar() {
 export function DesktopNav() {
   const { pathname } = useLocation()
   const active = activeTabForPath(TABS, pathname)
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const sessionEpoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch: sessionEpoch, storeId } = useStoreScope()
   const assistantEnabled = useAiAssistantStore((state) => state.isAssistantEnabled)
   const reserveAssistantSpace = Boolean(memberId && storeId && assistantEnabled)
   return (
@@ -167,6 +165,7 @@ const screenScrollPositions = new Map()
 
 export function Screen({ title, eyebrow, back = true, backTo, settings = false, tab = false, center = false, wide = false, compact = false, fit = false, headerActions, children }) {
   const { pathname, key } = useLocation()
+  const { memberId, epoch: sessionEpoch, storeId } = useStoreScope()
   const mainRef = useRef(null)
   useLayoutEffect(() => {
     const main = mainRef.current
@@ -182,16 +181,19 @@ export function Screen({ title, eyebrow, back = true, backTo, settings = false, 
         title={title} showTitle={!primaryTab} eyebrow={eyebrow ?? (primaryTab ? <StoreSwitcher /> : undefined)} back={back} backTo={backTo} settings={settings || tab}
         actions={headerActions ?? (primaryTab ? <HeaderContext /> : tab ? <HeaderNotifications /> : undefined)}
       />
-      <main
-        ref={mainRef}
-        data-screen-scroll
-        aria-label={title}
-        className={`mx-auto flex min-h-0 w-full min-w-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-y-none [&>*]:shrink-0 px-screen pt-3 sm:gap-5 md:px-6 lg:px-8 lg:pt-4 ${compact ? 'lg:pb-6' : 'lg:pb-10'} ${wide ? 'max-w-6xl' : 'max-w-3xl'} ${fit ? 'lg:min-h-0 lg:max-w-none' : ''} ${tab ? 'pb-4' : 'pb-7'} ${
-          center ? 'items-center' : ''
-        }`}
-      >
-        {children}
-      </main>
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        <ScreenPullToRefresh key={`${key}:${memberId}:${sessionEpoch}:${storeId}`} scrollRef={mainRef} enabled={Boolean(primaryTab && memberId && storeId)} />
+        <main
+          ref={mainRef}
+          data-screen-scroll
+          aria-label={title}
+          className={`mx-auto flex min-h-0 w-full min-w-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-y-none [&>*]:shrink-0 px-screen pt-3 sm:gap-5 md:px-6 lg:px-8 lg:pt-4 ${compact ? 'lg:pb-6' : 'lg:pb-10'} ${wide ? 'max-w-6xl' : 'max-w-3xl'} ${fit ? 'lg:min-h-0 lg:max-w-none' : ''} ${tab ? 'pb-4' : 'pb-7'} ${
+            center ? 'items-center' : ''
+          }`}
+        >
+          {children}
+        </main>
+      </div>
       {tab && <TabBar />}
     </div>
   )

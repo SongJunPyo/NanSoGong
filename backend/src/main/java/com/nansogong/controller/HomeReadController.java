@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.HomeBriefingResponse;
 import com.nansogong.dto.HomeCalendarResponse;
 import com.nansogong.dto.HomeOverviewResponse;
@@ -21,7 +22,7 @@ public class HomeReadController {
 
     @GetMapping
     public HomeOverviewResponse overview(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
-        return homes.overview(Long.valueOf(jwt.getSubject()), storeId);
+        return homes.overview(LoginMember.id(jwt), storeId);
     }
 
     @GetMapping("/briefing")
@@ -30,7 +31,7 @@ public class HomeReadController {
                                         @RequestParam(defaultValue = "20") int inventorySize,
                                         @RequestParam(defaultValue = "0") int receivingPage,
                                         @RequestParam(defaultValue = "20") int receivingSize) {
-        return homes.briefing(Long.valueOf(jwt.getSubject()), storeId, inventoryPage, inventorySize, receivingPage, receivingSize);
+        return homes.briefing(LoginMember.id(jwt), storeId, inventoryPage, inventorySize, receivingPage, receivingSize);
     }
 
     @GetMapping("/calendar")
@@ -38,6 +39,6 @@ public class HomeReadController {
                                         @RequestParam int year, @RequestParam int month,
                                         @RequestParam(defaultValue = "3000") int radiusMeters,
                                         @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
-        return homes.calendar(Long.valueOf(jwt.getSubject()), storeId, year, month, radiusMeters, page, size);
+        return homes.calendar(LoginMember.id(jwt), storeId, year, month, radiusMeters, page, size);
     }
 }

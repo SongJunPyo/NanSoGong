@@ -40,7 +40,6 @@
 import json
 from typing import Any, Protocol, TypedDict
 
-from langchain_core.exceptions import ModelRefusalError, OutputParserException
 from langchain_core.language_models import BaseChatModel
 from langgraph.graph import END, START, StateGraph
 
@@ -49,6 +48,7 @@ from app.graphs import sales_analysis
 from app.graphs.sales_analysis import NONE, AnalysisGenerationError, AnalysisOutcome, unknown_numbers, wrong_directions
 from app.models.home_analysis import HomeAnalysisContext, HomeAnalysisDraft, HomeAnalysisResult
 from app.prompts import render
+from app.structured_output import StructuredOutput
 
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
 # 2: 같은 제안 충돌은 한 번만 (프롬프트 지시 · 뒤의 것 지우기) / 3: 증감 방향 검사 (#346) / 4: "금액(비율) 늘었습니다" 꼴도 검사 (#366)
@@ -228,18 +228,11 @@ class LlmHomeAnalysisWriter:
     """
 
     def __init__(self, chat_model: BaseChatModel, format_errors: tuple[type[Exception], ...] = ()):
-        self._structured = chat_model.with_structured_output(HomeAnalysisDraft, method="json_schema")
-        # ValueError: 구조화 출력 파서가 결과를 못 찾을 때 (ValidationError · OutputParserException 도 ValueError 다)
-        self._format_errors = (ValueError, OutputParserException, ModelRefusalError, *format_errors)
+        self._structured = StructuredOutput(chat_model, HomeAnalysisDraft, format_errors)
 
     def write(self, context, previous=None, problems=None) -> HomeAnalysisDraft:
         prompt = build_prompt(context, previous, problems)    # 프롬프트 파일 오류가 형식 오류로 숨지 않게 try 밖에서 만든다
-        try:
-            draft = self._structured.invoke(prompt)
-        except self._format_errors as exc:
-            raise AnalysisGenerationError("모델 출력이 홈 분석 형식에 맞지 않습니다") from exc
-        if draft is None:
-            raise AnalysisGenerationError("모델이 홈 분석 결과를 돌려주지 않았습니다")
+        draft = self._structured.invoke(prompt, AnalysisGenerationError, "모델 출력이 홈 분석 형식에 맞지 않습니다", "모델이 홈 분석 결과를 돌려주지 않았습니다")
         return draft
 
 

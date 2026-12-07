@@ -9,6 +9,7 @@ import com.nansogong.dto.AgentSalesAnalysisStartRequest;
 import com.nansogong.dto.AgentSalesAnalysisStage;
 import com.nansogong.exception.AgentAnalysisException;
 import com.nansogong.model.AgentJob;
+import com.nansogong.model.AgentAnalysisMode;
 import com.nansogong.model.AgentJobStatus;
 import com.nansogong.model.AgentJobType;
 import com.nansogong.model.Suggestion;
@@ -31,6 +32,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.EnumSet;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -156,7 +158,7 @@ public class AgentAnalysisService {
                 .filter(AgentJob::hasResult)
                 .map(done -> {
                     AgentSalesAnalysisResult result = toResult(done.getResult());
-                    return new AgentSalesAnalysisResponse(view(storeId, result, disabled), done.getId(), done.getFinishedAt(), running,
+                    return new AgentSalesAnalysisResponse(view(storeId, result, disabled, agentAnalysisSettingService.mode(memberId, storeId)), done.getId(), done.getFinishedAt(), running,
                             stale(storeId, periods, result.dataAsOf()), List.copyOf(disabled));
                 })
                 .orElseGet(() -> new AgentSalesAnalysisResponse(null, null, null, running, false, List.copyOf(disabled)));
@@ -166,6 +168,23 @@ public class AgentAnalysisService {
     private boolean stale(Long storeId, SalesPeriods p, OffsetDateTime resultAsOf) {
         OffsetDateTime now = salesAnalysisContextService.dataAsOf(storeId, p.from(), p.to(), p.compareFrom(), p.compareTo());
         return now != null && resultAsOf != null && now.toInstant().isAfter(resultAsOf.toInstant());
+    }
+
+    /** 주간 조회용 저장 결과. 외부 번호만으로 다른 매장·단계 결과를 읽지 못한다. */
+    @Transactional(readOnly = true)
+    public AgentSalesAnalysisResponse weeklyResult(Long memberId, Long storeId, Long jobId) {
+        storeService.checkOwner(memberId, storeId);
+        AgentJob job = agentJobRepository.findById(jobId).orElseThrow(AgentAnalysisException::jobNotFound);
+        requireSalesJob(job);
+        if (!job.getStoreId().equals(storeId) || job.getStatus() != AgentJobStatus.SUCCEEDED || !job.hasResult()
+                || SalesWorkflow.from(job.getRequestParams()).stage() != AgentSalesAnalysisStage.COMBINED) {
+            throw AgentAnalysisException.conflict("완료된 이 매장의 주간 결과만 조회할 수 있습니다");
+        }
+        Set<AgentSalesAnalysisResult.AnalysisCategory> disabled = agentAnalysisSettingService.disabledCategories(memberId, storeId);
+        AgentSalesAnalysisResult result = toResult(job.getResult());
+        return new AgentSalesAnalysisResponse(view(storeId, result, disabled, agentAnalysisSettingService.mode(memberId, storeId)),
+                job.getId(), job.getFinishedAt(), null, stale(storeId, SalesPeriods.from(job.getRequestParams()), result.dataAsOf()),
+                List.copyOf(disabled));
     }
 
     /**
@@ -313,8 +332,12 @@ public class AgentAnalysisService {
      * missing 은 분류가 없어 거르지 않는다
      */
     private AgentSalesAnalysisResponse.Result view(Long storeId, AgentSalesAnalysisResult result,
-                                                   Set<AgentSalesAnalysisResult.AnalysisCategory> disabled) {
-        List<AgentSalesAnalysisResult.Action> shown = result.actions().stream().filter(a -> shown(a.category(), disabled)).toList();
+                                                   Set<AgentSalesAnalysisResult.AnalysisCategory> disabled, AgentAnalysisMode mode) {
+        Comparator<AgentSalesAnalysisResult.AnalysisCategory> order = Comparator.comparingInt(
+                category -> mode == AgentAnalysisMode.SALES_FOCUSED
+                        && category == AgentSalesAnalysisResult.AnalysisCategory.SALES_TREND ? 0 : 1);
+        List<AgentSalesAnalysisResult.Action> shown = result.actions().stream().filter(a -> shown(a.category(), disabled))
+                .sorted(Comparator.comparing(AgentSalesAnalysisResult.Action::category, order)).toList();
         List<Long> ids = shown.stream().map(AgentSalesAnalysisResult.Action::suggestionId).filter(Objects::nonNull).toList();
         Map<Long, SuggestionStatus> statuses = suggestionRepository.findAllById(ids).stream()
                 .filter(s -> s.getStoreId().equals(storeId))
@@ -323,7 +346,8 @@ public class AgentAnalysisService {
                 .map(a -> new AgentSalesAnalysisResponse.Action(a.type(), a.title(), a.reason(), a.suggestionId(),
                         a.suggestionId() == null ? null : statuses.get(a.suggestionId()), a.category()))
                 .toList();
-        List<AgentSalesAnalysisResult.Cause> causes = result.causes().stream().filter(c -> shown(c.category(), disabled)).toList();
+        List<AgentSalesAnalysisResult.Cause> causes = result.causes().stream().filter(c -> shown(c.category(), disabled))
+                .sorted(Comparator.comparing(AgentSalesAnalysisResult.Cause::category, order)).toList();
         return new AgentSalesAnalysisResponse.Result(result.dataAsOf(), result.period(), result.comparePeriod(),
                 causes, actions, result.missing());
     }

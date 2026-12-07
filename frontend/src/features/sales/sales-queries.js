@@ -1,4 +1,5 @@
 import { todayDateKey } from '../../utils/format.js'
+import { pollAgentJob } from '../../utils/agentJob.js'
 
 /** 매출 조회 캐시는 회원·세션·매장·조건별로 나눠 다른 매장 자료를 잠깐이라도 보여 주지 않는다. */
 export function salesSummaryQueryOptions(api, scope, params) {
@@ -105,6 +106,6 @@ export function salesAnalysisJobQueryOptions(api, scope, jobId, finished) {
     enabled: Boolean(memberId && storeId && jobId),
     retry: false,
     refetchOnWindowFocus: false,
-    refetchInterval: (query) => (query.state.status === 'error' || finished.includes(query.state.data?.status) ? false : 2000),
+    refetchInterval: pollAgentJob((job) => finished.includes(job?.status)),
   }
 }

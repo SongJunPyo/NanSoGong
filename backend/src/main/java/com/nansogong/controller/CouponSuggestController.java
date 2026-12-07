@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.AgentJobResponse;
 import com.nansogong.dto.AgentSuggestionResponse;
 import com.nansogong.dto.CouponDecisionRequest;
@@ -37,7 +38,7 @@ public class CouponSuggestController {
     @Operation(summary = "AI 쿠폰 제안 시작",
             description = "새로 시작하면 202, 같은 업무가 진행 중이면 그 작업을 200 으로 줍니다. 결과 제안은 PENDING(승인 가능) 또는 NEEDS_FIX(보류: evidence.issues 가 사유 · 보완 항목)입니다.")
     public ResponseEntity<AgentJobResponse> start(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
-        AgentJobStartService.Started started = couponSuggestService.start(Long.valueOf(jwt.getSubject()), storeId);
+        AgentJobStartService.Started started = couponSuggestService.start(LoginMember.id(jwt), storeId);
         return ResponseEntity.status(started.created() ? HttpStatus.ACCEPTED : HttpStatus.OK).body(started.job());
     }
 
@@ -48,7 +49,7 @@ public class CouponSuggestController {
     public ResponseEntity<AgentSuggestionResponse> edit(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                         @PathVariable Long suggestionId, @Valid @RequestBody CouponEditRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(couponSuggestService.edit(Long.valueOf(jwt.getSubject()), storeId, suggestionId, request));
+                .body(couponSuggestService.edit(LoginMember.id(jwt), storeId, suggestionId, request));
     }
 
     @PostMapping("/suggestions/{suggestionId}/regenerations")
@@ -58,7 +59,7 @@ public class CouponSuggestController {
     public ResponseEntity<AgentJobResponse> regenerate(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                        @PathVariable Long suggestionId, @Valid @RequestBody CouponRegenerateRequest request) {
         return ResponseEntity.status(HttpStatus.ACCEPTED)
-                .body(couponSuggestService.regenerate(Long.valueOf(jwt.getSubject()), storeId, suggestionId, request.request()));
+                .body(couponSuggestService.regenerate(LoginMember.id(jwt), storeId, suggestionId, request.request()));
     }
 
     @PostMapping("/suggestions/{suggestionId}/decisions")
@@ -67,7 +68,7 @@ public class CouponSuggestController {
                     + "쿠폰을 POS 반영 대기(PENDING)로 만듭니다. 최신 버전의 검토 대기 · 보류만 결정할 수 있습니다 (아니면 409). POS 연동이 없으면 409.")
     public ResponseEntity<CouponDecisionResponse> decide(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                          @PathVariable Long suggestionId, @Valid @RequestBody CouponDecisionRequest request) {
-        CouponApprovalService.Decided decided = couponApprovalService.decide(Long.valueOf(jwt.getSubject()), storeId, suggestionId, request);
+        CouponApprovalService.Decided decided = couponApprovalService.decide(LoginMember.id(jwt), storeId, suggestionId, request);
         return ResponseEntity.status(decided.created() ? HttpStatus.CREATED : HttpStatus.OK).body(decided.response());
     }
 }

@@ -3,14 +3,11 @@ import { Screen } from '@/components/common/layout'
 import { Card, P } from '@/components/common/ui'
 import SalesTabs from '@/features/sales/components/SalesTabs'
 import SalesCalendar from '@/features/sales/components/SalesCalendar'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 
 /** 기존 캘린더 바로가기 주소도 같은 매출 캘린더를 사용한다. 매장이 바뀌면 고른 달 · 날짜를 처음으로 되돌린다. */
 export default function SalesCalendarPage() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   return (
     <Screen title="매출 캘린더" tab wide>
       <SalesTabs />

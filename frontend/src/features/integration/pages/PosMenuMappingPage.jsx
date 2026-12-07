@@ -5,8 +5,7 @@ import { Screen } from '@/components/common/layout'
 import { Card, Pill } from '@/components/common/ui'
 import { ButtonLoading, SkeletonCard } from '@/components/ui/loading'
 import { toast } from '@/components/ui/toast'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import { useMenus } from '@/features/menu/queries'
 import { usePosIntegrations, usePosMenuActions, usePosMenuMappings } from '@/features/integration/posMenuQueries'
 import { mappingChoices, pageAfterShrink } from '@/features/integration/posMenuModel'
@@ -74,9 +73,7 @@ function MappingRow({ row, integrationId, menus, disabled, onReset }) {
 
 /** 회원 · 세션 · 매장이 바뀌면 화면 상태를 처음부터 */
 export default function PosMenuMappingPage() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   return <PosMenuMappingContent key={`${memberId}:${epoch}:${storeId}`} />
 }
 

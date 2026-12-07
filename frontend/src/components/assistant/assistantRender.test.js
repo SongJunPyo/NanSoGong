@@ -35,13 +35,14 @@ before(async () => {
 })
 after(async () => { Object.assign(authInitial, previousAuth); selectionInitial.storeId = previousStoreId; await server?.close() })
 
-test('실제 홈 도우미 렌더러는 기본 문구·닫기·마스코트와 연결된 접근성 이름을 제공한다', () => {
+test('실제 홈 도우미는 접힌 좌우 이미지 버튼과 이동 안내를 제공한다', () => {
   const html = renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: ['/'] }, createElement(Assistant)))
-  assert.match(html, /사장님, 오늘 필요한/)
-  assert.match(html, /AI 기능을 골라보세요!/)
-  assert.match(html, /aria-label="AI 도우미 말풍선 닫기"/)
-  assert.match(html, /aria-expanded="true"/)
-  assert.match(html, /ai-assistant-mascot\.png/)
+  assert.doesNotMatch(html, /assistant-bubble/)
+  assert.match(html, /aria-label="AI 기능 도우미 열기"/)
+  assert.match(html, /aria-expanded="false"/)
+  assert.match(html, /ai-assistant-dock-right\.png/)
+  assert.match(html, /ai-assistant-dock-left\.png/)
+  assert.match(html, /방향키로도 위치를 조절/)
 })
 
 test('금융 직접 진입의 실제 도우미 렌더러는 말풍선 없이 작은 마스코트만 표시한다', () => {

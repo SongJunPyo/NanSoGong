@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.IntegrationConnectionResponse;
 import com.nansogong.dto.IntegrationPluginKeyResponse;
 import com.nansogong.dto.IntegrationTossPlaceConnectRequest;
@@ -33,7 +34,7 @@ public class IntegrationController {
     @GetMapping
     public List<IntegrationConnectionResponse> list(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                     @RequestParam(required = false) IntegrationProvider provider) {
-        return integrationService.getMyConnections(Long.valueOf(jwt.getSubject()), storeId, provider);
+        return integrationService.getMyConnections(LoginMember.id(jwt), storeId, provider);
     }
 
     /** 토스 POS 연결 (#351). 토스에서 가맹점을 확인한 뒤 저장하고, 커밋 뒤 POS 메뉴를 한 번 불러온다 */
@@ -41,14 +42,14 @@ public class IntegrationController {
     @ResponseStatus(HttpStatus.CREATED)
     public IntegrationConnectionResponse connectTossPlace(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                           @Valid @RequestBody IntegrationTossPlaceConnectRequest request) {
-        return integrationService.connectTossPlace(Long.valueOf(jwt.getSubject()), storeId, request.merchantId());
+        return integrationService.connectTossPlace(LoginMember.id(jwt), storeId, request.merchantId());
     }
 
     /** 연결 해제 (#351). 행 · 지난 판매는 남긴다 */
     @PostMapping("/{integrationId}/disconnect")
     public IntegrationConnectionResponse disconnect(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                     @PathVariable Long integrationId) {
-        return integrationService.disconnect(Long.valueOf(jwt.getSubject()), storeId, integrationId);
+        return integrationService.disconnect(LoginMember.id(jwt), storeId, integrationId);
     }
 
     /** 토스 POS 플러그인 키 발급 · 다시 발급 (#393). 키 원문은 이 응답에만 한 번 나온다. 전에 발급한 키는 바로 못 쓴다 */
@@ -56,6 +57,6 @@ public class IntegrationController {
     @ResponseStatus(HttpStatus.CREATED)
     public IntegrationPluginKeyResponse issuePluginKey(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                        @PathVariable Long integrationId) {
-        return integrationService.issuePluginKey(Long.valueOf(jwt.getSubject()), storeId, integrationId);
+        return integrationService.issuePluginKey(LoginMember.id(jwt), storeId, integrationId);
     }
 }

@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.RecipeResponse;
 import com.nansogong.dto.RecipeSaveRequest;
 import com.nansogong.service.RecipeService;
@@ -24,13 +25,13 @@ public class RecipeController {
 
     @GetMapping
     public RecipeResponse recipe(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long menuId) {
-        return recipeService.getRecipe(Long.valueOf(jwt.getSubject()), storeId, menuId);
+        return recipeService.getRecipe(LoginMember.id(jwt), storeId, menuId);
     }
 
     /** 통째로 교체. 기존 레시피는 지우지 않고 닫는다 */
     @PutMapping
     public RecipeResponse save(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long menuId,
                                @Valid @RequestBody RecipeSaveRequest request) {
-        return recipeService.saveRecipe(Long.valueOf(jwt.getSubject()), storeId, menuId, request);
+        return recipeService.saveRecipe(LoginMember.id(jwt), storeId, menuId, request);
     }
 }

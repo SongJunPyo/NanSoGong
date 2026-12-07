@@ -13,17 +13,14 @@ import {
   analysisDefaultRange, analysisPeriod, analysisView, jobProgressLabel,
 } from '@/features/sales/salesAnalysisModel'
 import { todayDateKey } from '@/utils/format'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 
 /**
  * 매출 AI 원인 분석 · 운영 제안 (#215, UF-18). 서버에 저장된 분석 결과만 보여 준다 (시연 자료 · 고정 문구 없음).
  * 분석은 운영 분석 작업으로 만들고(POST …/agent/sales-analysis), 진행은 작업 조회로 본다. 결과는 승인 없이 보여 주기만 한다.
  */
 export default function SalesAiAnalysisSection() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   if (!memberId) return <Card><P>로그인 후 AI 원인 분석을 볼 수 있어요.</P><Link to="/login" className="font-bold text-woori-deep">로그인하기</Link></Card>
   if (!storeId) return <Card><P>분석할 매장을 먼저 선택해 주세요.</P><Link to="/" className="font-bold text-woori-deep">홈에서 매장 선택</Link></Card>
   // 회원 · 세션 · 매장이 바뀌면 기간 · 진행 중 표시를 처음부터 다시 시작한다

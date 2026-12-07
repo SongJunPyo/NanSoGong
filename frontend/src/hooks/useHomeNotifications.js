@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { notificationApi } from '@/api/notification'
+import { useWeeklyAnalysis } from '@/features/sales/useWeeklyAnalysis'
 import { toast } from '@/components/ui/toast'
 import { useStockSummaries } from '@/features/inventory/queries'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import { isSetSuggestion } from '@/utils/suggestion'
 import {
-  failedDecisionIds, isWeeklyCount, loadNotificationState, notificationStateKey, pruneNotificationState, saveNotificationState, toNotification,
+  failedDecisionIds, isWeeklyCount, loadNotificationState, notificationStateKey, pruneNotificationSources, saveNotificationState, toNotification,
 } from '@/utils/notifications'
 
 // 알림 목록은 1분마다 다시 읽는다 (재고 부족 알림은 서버가 10분마다, 주간 정비 알림은 월요일 09:00 에 만든다)
@@ -27,9 +27,7 @@ function browserStorage() {
  * 주간 정비 알림이 있으면 재고 현황을 함께 읽어 몇 개를 셌는지 보여 준다 (재고 화면과 같은 캐시라 실사를 등록하면 바로 바뀐다).
  */
 export function useHomeNotifications() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   const ready = Boolean(memberId && storeId)
   const queryKey = ['notifications', memberId, epoch, storeId]
   const queryClient = useQueryClient()
@@ -40,6 +38,8 @@ export function useHomeNotifications() {
     refetchInterval: REFRESH_MS,
   })
   const suggestions = useMemo(() => (query.data?.content ?? []).filter((suggestion) => !isSetSuggestion(suggestion)), [query.data])
+  const weekly = useWeeklyAnalysis()
+  const weeklyNotification = weekly.isSuccess ? weekly.data?.notification : null
   const hasWeekly = suggestions.some(isWeeklyCount)
   const stocks = useStockSummaries({ enabled: hasWeekly })
 
@@ -51,9 +51,11 @@ export function useHomeNotifications() {
   // 목록을 끝까지 읽었을 때만 (최대 쪽 수에서 멈췄으면 뒤쪽 알림의 읽음 · 지움을 지우지 않게)
   // 되돌리기는 토스트가 늦게 부르므로 그때의 목록을 모른다 → 버리지 않는다
   const currentIds = query.isSuccess && query.data.complete ? suggestions.map((s) => s.suggestionId) : null
+  const weeklyIds = weekly.isSuccess ? (weeklyNotification ? [weeklyNotification.id] : []) : null
   const update = (change, { prune = true } = {}) => setSaved((prev) => {
     const base = prev.key === key ? prev : { key, ...loadNotificationState(browserStorage(), key) }
-    const next = pruneNotificationState(change(base), prune ? currentIds : null)
+    const changed = change(base)
+    const next = prune ? pruneNotificationSources(changed, currentIds, weeklyIds) : changed
     if (key) saveNotificationState(browserStorage(), key, { read: next.read, hidden: next.hidden })
     return { key, read: next.read, hidden: next.hidden }
   })
@@ -61,6 +63,9 @@ export function useHomeNotifications() {
   const notifications = suggestions
     .filter((s) => !state.hidden.includes(s.suggestionId))
     .map((s) => toNotification(s, { readIds: state.read, stocks: stocks.isSuccess ? (stocks.data?.content ?? []) : null, stocksError: stocks.isError }))
+  if (weeklyNotification && !state.hidden.includes(weeklyNotification.id)) notifications.push({
+    ...weeklyNotification, severity: 'normal', read: state.read.includes(weeklyNotification.id),
+  })
   const unreadCount = notifications.filter((notification) => !notification.read).length
 
   const markRead = (ids) => update((current) => ({ ...current, read: [...new Set([...current.read, ...ids])] }))

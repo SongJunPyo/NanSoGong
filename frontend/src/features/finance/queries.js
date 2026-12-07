@@ -7,11 +7,10 @@ import { useStoreSelection } from '@/store/useStoreSelection'
 import * as financeApi from '@/api/finance'
 import { financeAccountMutationOptions, financeAccountsQueryOptions, sameFinanceScope } from './account-queries'
 import { financeGuidanceQueryOptions } from './guidance-queries'
+import { useStoreScope } from '@/hooks/useStoreScope'
 
 function useFinanceScope() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const sessionEpoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch: sessionEpoch, storeId } = useStoreScope()
   return { memberId, sessionEpoch, storeId }
 }
 
@@ -45,9 +44,7 @@ export function useFinanceAccountAction() {
 }
 
 export function useFinancePreview(days) {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   return useQuery({
     queryKey: ['finance', 'preview', memberId, epoch, storeId, days],
     queryFn: () => getFinancePreview(days),

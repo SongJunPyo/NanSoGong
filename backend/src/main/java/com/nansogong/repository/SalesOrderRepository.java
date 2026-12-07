@@ -172,6 +172,25 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
             """, nativeQuery = true)
     List<MenuSum> sumByPosMenuCode(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to);
 
+    /** 최근 영업일 순판매량을 메뉴와 실제 차감에 쓰는 주문 유형별로 묶는다. 메뉴 미연결 줄도 매장 비율에는 포함한다. */
+    @Query(value = """
+            SELECT soi.menu_id AS "menuId",
+                   COALESCE(soi.order_type, so.order_type, 'UNKNOWN') AS "orderType",
+                   SUM(soi.quantity - soi.canceled_quantity) AS "quantity"
+            FROM sales_order_item soi
+            JOIN sales_order so ON so.sales_order_id = soi.sales_order_id
+            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to
+            GROUP BY soi.menu_id, COALESCE(soi.order_type, so.order_type, 'UNKNOWN')
+            """, nativeQuery = true)
+    List<MenuOrderTypeSum> sumByMenuAndOrderType(@Param("storeId") Long storeId, @Param("from") LocalDate from,
+                                                @Param("to") LocalDate to);
+
+    interface MenuOrderTypeSum {
+        Long getMenuId();
+        String getOrderType();
+        Long getQuantity();
+    }
+
     /**
      * (POS 연동, POS 메뉴 코드)별 첫 판매 영업일 'YYYY-MM-DD' (#311 메뉴 분석의 출시 직후 제외).
      * 모두 취소된 줄(quantity = canceled_quantity)은 판매로 보지 않는다. 판매가 있는 코드만 나온다
