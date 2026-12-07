@@ -8,6 +8,12 @@
   --app-tabbar-height: 60px;
   --app-width: min(100%, var(--app-max-width));
   --app-side-gap: max(0px, calc((100% - var(--app-max-width)) / 2));
+  --offline-banner-height: 0px;
+}
+
+/* 인터넷이 끊긴 동안 맨 위 안내 띠(OfflineBanner) 높이만큼 화면을 내린다. */
+:root[data-offline] {
+  --offline-banner-height: calc(32px + env(safe-area-inset-top));
 }
 
 html,
@@ -21,6 +27,7 @@ body {
   max-width: var(--app-max-width);
   min-height: 100dvh;
   margin-inline: auto;
+  padding-top: var(--offline-banner-height);
   background: white;
   box-shadow: -1px 0 0 #e6e8ec, 1px 0 0 #e6e8ec;
 }

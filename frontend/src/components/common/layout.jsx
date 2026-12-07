@@ -176,7 +176,7 @@ export function Screen({ title, eyebrow, back = true, backTo, settings = false, 
   }, [key])
   const primaryTab = tab ? activeTabForPath(TABS, pathname) : undefined
   return (
-    <div className="fixed inset-0 flex h-dvh min-h-0 flex-col overflow-hidden bg-white">
+    <div className="fixed inset-x-0 top-[var(--offline-banner-height)] bottom-0 flex h-[calc(100dvh-var(--offline-banner-height))] min-h-0 flex-col overflow-hidden bg-white">
       <Header
         title={title} showTitle={!primaryTab} eyebrow={eyebrow ?? (primaryTab ? <StoreSwitcher /> : undefined)} back={back} backTo={backTo} settings={settings || tab}
         actions={headerActions ?? (primaryTab ? <HeaderContext /> : tab ? <HeaderNotifications /> : undefined)}
