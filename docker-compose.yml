@@ -298,6 +298,9 @@ services:
       GRAFANA_DB_USER: ${GRAFANA_DB_USER:-grafana_ro}
       GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-}
       GRAFANA_DB_SSLMODE: ${GRAFANA_DB_SSLMODE:-disable}
+      # 슬랙 알림 (monitoring/grafana/provisioning/alerting). 비우면 목업 서버로 보낸다 → http://localhost:8089/__admin/requests
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-http://mock:8080/slack-test}
+      ALERT_ENV: local
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
