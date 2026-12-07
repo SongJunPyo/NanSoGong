@@ -1832,6 +1832,393 @@
         "w": 8,
         "h": 7
       }
+    },
+    {
+      "id": 25,
+      "type": "row",
+      "title": "AI 호출 (LangSmith)",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 73,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 26,
+      "type": "stat",
+      "title": "LLM 호출 (24시간)",
+      "description": "Prometheus 지표 (AI 워커, ai/app/metrics.py). 모든 매장 합계라 위쪽 '매장' 선택과 상관없다. LLM 을 부른 횟수 (SDK 재시도는 한 번)",
+      "datasource": {
+        "type": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus"
+          },
+          "expr": "sum(increase(nansogong_llm_calls_total[24h]))",
+          "instant": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "0",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "links": [
+        {
+          "title": "LangSmith 프로젝트에서 자세히 보기",
+          "url": "${langsmith_project_url}",
+          "targetBlank": true
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 74,
+        "w": 6,
+        "h": 4
+      }
+    },
+    {
+      "id": 27,
+      "type": "stat",
+      "title": "LLM 호출 오류 (24시간)",
+      "description": "Prometheus 지표 (AI 워커, ai/app/metrics.py). 모든 매장 합계라 위쪽 '매장' 선택과 상관없다. 시간 초과 · 429 · 5xx 등으로 끝내 실패한 호출. 작업은 재시도될 수 있다",
+      "datasource": {
+        "type": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus"
+          },
+          "expr": "sum(increase(nansogong_llm_calls_total{result=\"error\"}[24h]))",
+          "instant": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "0",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "links": [
+        {
+          "title": "LangSmith 프로젝트에서 자세히 보기",
+          "url": "${langsmith_project_url}",
+          "targetBlank": true
+        }
+      ],
+      "gridPos": {
+        "x": 6,
+        "y": 74,
+        "w": 6,
+        "h": 4
+      }
+    },
+    {
+      "id": 28,
+      "type": "stat",
+      "title": "LLM 토큰 (24시간)",
+      "description": "Prometheus 지표 (AI 워커, ai/app/metrics.py). 모든 매장 합계라 위쪽 '매장' 선택과 상관없다. 입력 + 출력 토큰. 비용은 LangSmith 에서 본다",
+      "datasource": {
+        "type": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus"
+          },
+          "expr": "sum(increase(nansogong_llm_tokens_total[24h]))",
+          "instant": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "0",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "links": [
+        {
+          "title": "LangSmith 프로젝트에서 자세히 보기",
+          "url": "${langsmith_project_url}",
+          "targetBlank": true
+        }
+      ],
+      "gridPos": {
+        "x": 12,
+        "y": 74,
+        "w": 6,
+        "h": 4
+      }
+    },
+    {
+      "id": 29,
+      "type": "stat",
+      "title": "LLM 응답 시간 p95 (24시간)",
+      "description": "Prometheus 지표 (AI 워커, ai/app/metrics.py). 모든 매장 합계라 위쪽 '매장' 선택과 상관없다. LLM 호출 한 번(SDK 재시도 포함)의 95% 응답 시간. 최악 196초 (제한 60초 × 재시도)",
+      "datasource": {
+        "type": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (increase(nansogong_llm_call_duration_seconds_bucket[24h])))",
+          "instant": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "0",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 30
+              },
+              {
+                "color": "red",
+                "value": 60
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "links": [
+        {
+          "title": "LangSmith 프로젝트에서 자세히 보기",
+          "url": "${langsmith_project_url}",
+          "targetBlank": true
+        }
+      ],
+      "gridPos": {
+        "x": 18,
+        "y": 74,
+        "w": 6,
+        "h": 4
+      }
+    },
+    {
+      "id": 30,
+      "type": "timeseries",
+      "title": "토큰 (작업 종류별)",
+      "description": "Prometheus 지표 (AI 워커, ai/app/metrics.py). 모든 매장 합계라 위쪽 '매장' 선택과 상관없다. 묶음 간격마다 쓴 입력 + 출력 토큰",
+      "datasource": {
+        "type": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus"
+          },
+          "expr": "sum by (job_type) (increase(nansogong_llm_tokens_total[$__rate_interval]))",
+          "legendFormat": "{{job_type}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "links": [
+        {
+          "title": "LangSmith 프로젝트에서 자세히 보기",
+          "url": "${langsmith_project_url}",
+          "targetBlank": true
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 78,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "LLM 응답 시간 (p50 · p95)",
+      "description": "Prometheus 지표 (AI 워커, ai/app/metrics.py). 모든 매장 합계라 위쪽 '매장' 선택과 상관없다. LLM 호출 한 번의 응답 시간",
+      "datasource": {
+        "type": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(nansogong_llm_call_duration_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(nansogong_llm_call_duration_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "p95"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "links": [
+        {
+          "title": "LangSmith 프로젝트에서 자세히 보기",
+          "url": "${langsmith_project_url}",
+          "targetBlank": true
+        }
+      ],
+      "gridPos": {
+        "x": 12,
+        "y": 78,
+        "w": 12,
+        "h": 8
+      }
     }
   ]
 }
