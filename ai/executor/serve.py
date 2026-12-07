@@ -13,9 +13,9 @@
 
 시작할 때 전에 비정상 종료로 남은 브라우저 저장 폴더를 지운다. 로그는 표준 출력 JSON 한 줄씩 (app/logs.py).
 
-🚨 화면에서 결과(상품 · 검색 · 주문서 · 주문 내역)를 읽는 부분은 데모 쇼핑몰 화면에 값이 생긴 뒤(#516) 만든다.
-그 전까지는 성공한 명령도 "화면을 읽지 못함"(FAILED · LOOKUP_ERROR)으로 보고한다 (read_result_not_ready).
-실패 경로(NEEDS_AUTH · STEP_LIMIT · EXPIRED)는 그대로 동작하므로 Spring 과의 연결은 먼저 확인할 수 있다.
+화면에서 결과 읽기(executor/reading.py)는 상품 조회(LOOKUP_PRODUCT)만 있다.
+🚨 검색 · 주문서 · 주문 내역은 아직 읽지 못해 성공한 명령도 "화면을 읽지 못함"(FAILED · LOOKUP_ERROR)으로 보고한다
+(read_result_not_ready). 실패 경로(NEEDS_AUTH · STEP_LIMIT · EXPIRED)는 그대로 동작한다.
 """
 
 import asyncio
@@ -34,10 +34,11 @@ import uvicorn
 from fastapi import FastAPI
 
 from app.logs import configure_logging
-from app.models.executor import ExecutorCommand, ExecutorResult, ResultErrorCode
+from app.models.executor import ExecutorCommand, ExecutorResult, LookupProductCommand, ResultErrorCode
 from executor.api import create_app
 from executor.commands import failed_result
 from executor.receiver import CommandReceiver
+from executor.reading import read_product
 from executor.running import Ending
 from executor.session import MallSession, clean_stale_profiles
 
@@ -79,8 +80,15 @@ def load_settings(env: Mapping[str, str]) -> ExecutorSettings:
     )
 
 
+async def read_result(command: ExecutorCommand, session: MallSession, ending: Ending | None) -> ExecutorResult:
+    """명령 종류별 화면 읽기 (executor/receiver.py 의 ResultReader). 상품 조회는 답 화면(finish)에서 끝났을 때만 읽는다."""
+    if isinstance(command, LookupProductCommand) and ending == Ending.ANSWER:
+        return await read_product(command, session)
+    return await read_result_not_ready(command, session, ending)
+
+
 async def read_result_not_ready(command: ExecutorCommand, session: MallSession, ending: Ending | None) -> ExecutorResult:
-    """🚨 #516 전 임시: 화면에서 결과를 읽지 못해 FAILED · LOOKUP_ERROR 로 보고한다."""
+    """🚨 임시: 아직 읽지 못하는 명령(검색 · 주문서 · 주문 내역)은 FAILED · LOOKUP_ERROR 로 보고한다."""
     # 주문서를 만들었는데 실패로 보고하는 경우는 실제 주문서가 남으므로 오류로 남긴다
     log = logger.error if ending == Ending.CHECKOUT_CREATED else logger.warning
     log("화면 읽기가 아직 없어 결과를 LOOKUP_ERROR 로 보고합니다: %s %s %s",
@@ -90,7 +98,7 @@ async def read_result_not_ready(command: ExecutorCommand, session: MallSession, 
 
 def build_app(settings: ExecutorSettings) -> FastAPI:
     spring = httpx.AsyncClient(base_url=settings.spring_base_url, timeout=SPRING_TIMEOUT)
-    receiver = CommandReceiver(spring, settings.mall_urls, settings.work_dir, read_result_not_ready)
+    receiver = CommandReceiver(spring, settings.mall_urls, settings.work_dir, read_result)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
