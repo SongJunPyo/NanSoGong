@@ -4,14 +4,14 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import QuantityStepper from '@/components/QuantityStepper';
 import { IconChevron } from '@/components/Icons';
-import { useMall } from '@/lib/store';
+import { useMall, useMallReady } from '@/lib/store';
 import { num } from '@/lib/format';
 
 export default function HanBuyPanel({ product }) {
   const router = useRouter();
   const pathname = usePathname();
-  const session = useMall((s) => s.session);
   const addToCart = useMall((s) => s.addToCart);
+  const ready = useMallReady();   // 로그인 상태를 받기 전에는 담기 · 구매하지 않는다 (#482)
   const proceedToCheckout = useMall((s) => s.proceedToCheckout);
   const deals = product.dealProducts;
   const single = deals.length === 1;
@@ -75,6 +75,7 @@ export default function HanBuyPanel({ product }) {
         <div className="mt-4 grid grid-cols-2 gap-2">
           <button
             type="button"
+            disabled={!ready}
             className="btn h-[52px] border border-brand bg-white text-brand hover:bg-brand-tint"
             onClick={() => {
               if (!need()) return;
@@ -85,15 +86,16 @@ export default function HanBuyPanel({ product }) {
           </button>
           <button
             type="button"
+            disabled={!ready}
             className="btn btn-primary h-[52px]"
-            onClick={() => {
+            onClick={async () => {
               if (!need()) return;
-              if (!session) {
+              if (!useMall.getState().session) {
                 router.push(`/member/login?internalUrl=${encodeURIComponent(pathname)}`);
                 return;
               }
               // 장바구니를 거치지 않고 지금 고른 상품 · 수량만 주문서로 (장바구니에 담아 둔 수량은 그대로)
-              const res = proceedToCheckout({ items: entries.map(([no, q]) => ({ dealNo: no, quantity: q })) });
+              const res = await proceedToCheckout({ items: entries.map(([no, q]) => ({ dealNo: no, quantity: q })) });
               if (!res.ok) {
                 setMessage(res.message ?? '주문할 수 없어요');
                 return;

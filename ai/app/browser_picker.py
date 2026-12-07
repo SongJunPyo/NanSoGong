@@ -7,6 +7,8 @@
 - 모델이 적은 이유(reason)는 실행기에 보내지도 기록하지도 않는다. 수동 확인(tests/manual)에서 보여 주려고 마지막 것만 들고 있다
 """
 
+from typing import Literal
+
 from langchain_core.language_models import BaseChatModel
 from pydantic import ValidationError
 
@@ -23,7 +25,8 @@ MAX_REASON = 200
 class StepChoice(CamelModel):
     """모델이 고르는 다음 행동 (구조화 출력)."""
 
-    action: BrowserAction
+    # 그만두기(abort)는 고를 수 없다. 조작을 그만두는 것은 워커 코드가 정한다 (모델이 명령을 끝내 버리지 않게)
+    action: Literal[BrowserAction.OPEN, BrowserAction.CLICK, BrowserAction.TYPE, BrowserAction.READ, BrowserAction.FINISH]
     path: str | None = None
     ref: str | None = None
     text: str | None = None

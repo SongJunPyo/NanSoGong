@@ -563,7 +563,7 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
    - 결과가 오면 그 명령의 주문서 AI 작업(`PURCHASE_EXECUTE`)이 진행 중이면 닫는다 (성공이면 `SUCCEEDED`, 아니면 `FAILED`).
    - "결제만 남았어요" 알림(푸시)은 알림 기능이 없어 아직 보내지 않는다. 🚨 가정: 그 전까지 결제 화면(24-4)이 결제만 남은 주문서를 보여 준다 (8).
 
-5. **결제**: 사장님이 링크를 열어 **쇼핑몰 화면에서** 결제한다. 쇼핑몰은 쇼핑몰 연결 때 등록한 돌아갈 주소(`{화면}/orders/checkout/return`, 🚨 가정: 쇼핑몰이 `?checkoutId=` 를 붙인다, #482)로 돌려보낸다. 그 값은 주문서를 찾는 데만 쓰고 결제 완료로 믿지 않는다.
+5. **결제**: 사장님이 링크를 열어 **쇼핑몰 화면에서** 결제한다. 쇼핑몰은 쇼핑몰 연결 때 등록한 돌아갈 주소(`{화면}/orders/checkout/return`)에 `?checkoutId=` 를 붙여 돌려보낸다 (데모 쇼핑몰 결제 완료 화면, #482). 그 값은 주문서를 찾는 데만 쓰고 결제 완료로 믿지 않는다.
    - **결제 확인** `POST /api/stores/{storeId}/purchase-orders/payment-checks` `{ checkoutId }` (`checkOwner` 먼저): 이 매장의 주문서가 아니면 404. 결제 기다림이고 결과를 기다리는 `LIST_ORDERS` 가 없을 때만 `LIST_ORDERS`(`orderedFrom` = 주문서 실행을 만든 시각)를 보낸다. 응답 202 는 발주 상세.
    - `LIST_ORDERS` 결과에서 `checkoutId` 가 같고 `paymentStatus = PAID` 인 주문이 있으면 결제 `PAID` · `paid_amount` · `paid_at`(결과 `finishedAt`) · `external_order_ref`(주문번호) · `ordered_at` 을 기록한다 (`markCheckoutPaid`, `REQUESTED` · 미결제일 때만). 발주 `status` 는 `REQUESTED` 그대로다 (입고는 [입고 확정](#직접-발주--입고-확정)). 로그인 필요면 연결을 만료로 두고 재연결을 안내한다 (결제 기다림은 그대로).
    - 확인하는 때: 돌아오기 화면 · 결제 화면의 [결제 확인], 주문서 만료 직후 (6). 사장님이 발주 화면을 열 때 확인하는 것은 아직 없다.
@@ -859,7 +859,7 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
    - 쇼핑몰 `POST /api/connect/token` 으로 code 를 바꾼다 (트랜잭션 밖, 연결 3초 · 읽기 5초). 쇼핑몰 400 → 400 `INTEGRATION_MALL_CODE_REJECTED`. 401 · 5xx · 연결 실패 · 모양 틀림 · 이미 지난 `expiresAt` → 503 `INTEGRATION_MALL_UNAVAILABLE`, 아무것도 저장하지 않는다.
    - 행: `provider = SUPPLIER`, `external_store_id = {mallKey}:store:{storeId}`, `external_user_ref = accountRef`, `token_expires_at`, `auth_ref = redis:integration:mall-token:{storeId}:{mallKey}` ([DB 규칙](db.md#품목--연동)). 같은 매장 · 쇼핑몰 행이 있으면(끊은 행 포함) 잠그고 다시 연결한다 (`integration_id` 유지). 처음 연결이 동시에 오면 유일 제약에 걸린 쪽이 먼저 만든 행을 잠그고 다시 연결한다.
    - Redis `integration:mall-token:{storeId}:{mallKey}` 에 AES-256-GCM 암호문을 둔다 (키 `CREDENTIAL_ENCRYPTION_KEY`, AAD = `{storeId}:{mallKey}`, TTL = `expiresAt − 지금`). **행 저장과 Redis 저장은 같은 행 잠금 안에서 한다** (행을 잠그거나 만들고 → Redis → 행 → 커밋). 그래서 커밋된 `CONNECTED` 행에는 항상 그 행의 계정 토큰이 있고, 동시에 다시 연결해도 DB 계정과 토큰 계정이 어긋나지 않는다 (#496 리뷰). Redis 저장이 실패하면 행은 바뀌지 않고 503. 복호화할 수 없는 값(키가 바뀜 · 변조)은 지우고 없는 것으로 본다.
-5. 끊기: 기존 `POST /api/stores/{storeId}/integrations/{integrationId}/disconnect` ([토스 POS 연결 · 해제](#토스-pos-연결--해제) 5). `DISCONNECTED` 로 바꾸고 같은 행 잠금 안에서 Redis 연결 토큰을 지운다 (커밋 뒤에 지우면 그사이 다시 연결한 새 토큰까지 지운다). 쇼핑몰은 토큰을 취소하지 못하므로(#482 전) 끊기 = 더는 실행기에 넘기지 않는 것이다.
+5. 끊기: 기존 `POST /api/stores/{storeId}/integrations/{integrationId}/disconnect` ([토스 POS 연결 · 해제](#토스-pos-연결--해제) 5). `DISCONNECTED` 로 바꾸고 같은 행 잠금 안에서 Redis 연결 토큰을 지운다 (커밋 뒤에 지우면 그사이 다시 연결한 새 토큰까지 지운다). 쇼핑몰은 토큰을 취소하지 못하므로 끊기 = 더는 실행기에 넘기지 않는 것이다.
 6. 실행기: `GET /executor/commands/{commandId}/mall-session` + `X-Command-Token`. 명령 전용 토큰([`PurchaseCommandTokenService`](#도메인-사이-메서드-계약))이 정한 매장 · 쇼핑몰의 토큰만 준다 (`sessionTokenFor`). 401 `INVALID_COMMAND_TOKEN`, 409 `MALL_AUTH_REQUIRED` · `MALL_SESSION_EXPIRED` → 실행기는 `NEEDS_AUTH` 로 보고한다. `/executor/**` 는 전용 보안 체인이라 사용자 JWT · 내부 토큰으로 들어올 수 없다.
 7. 화면: 설정 > 연동 > **외부 쇼핑몰 연동**(`/settings/integrations/malls`)에 쇼핑몰마다 카드(연결하기 · 다시 연결 · 연결 끊기)를 둔다. POS 는 설정 > 연동 > POS 서비스 연동(`/settings/integrations`)으로 따로 둔다. 설정 목록에는 연결 수(예: `1/2 연결`)를 보여 준다. 재연결 요청은 알림 기능이 없어 화면으로 안내한다: 카드가 `EXPIRED` 면 "다시 연결 필요"와 [다시 연결], 설정 목록에는 `· 다시 연결 필요`. 콜백 화면은 `/settings/integrations/malls/{mallKey}/callback` 이고, 끝나면 외부 쇼핑몰 연동 화면으로 돌아간다.
 8. state · code · 연결 토큰은 DB · 로그 · 예외 메시지 · 응답(실행기 API 제외)에 넣지 않는다. 쇼핑몰 비밀번호는 받지 않는다.

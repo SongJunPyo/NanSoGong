@@ -1,0 +1,13 @@
+{
+  "commandId": "7b1d4c2e-5a3f-4e8b-9c60-2f1e8d7a6b01",
+  "commandToken": "example-command-token",
+  "expiresAt": "2026-11-30T10:12:00+09:00",
+  "command": {
+    "commandId": "7b1d4c2e-5a3f-4e8b-9c60-2f1e8d7a6b01",
+    "storeId": 1,
+    "type": "LOOKUP_PRODUCT",
+    "issuedAt": "2026-11-30T10:00:00+09:00",
+    "expiresAt": "2026-11-30T10:02:00+09:00",
+    "payload": { "productId": "P-1001" }
+  }
+}

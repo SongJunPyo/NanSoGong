@@ -89,7 +89,8 @@ JOIN item it ON it.item_id = s.item_id
 JOIN (VALUES ('5100201', '51002011', '홀빈', '[한빛로스터스] 하우스 블렌드 원두 1kg', 1000, 22000, 2),
              ('5100102', '51001021', '기본', '[새벽곳간] 무항생제 우유 1L',           1000,  2680, 1)) AS p(ref, option_id, option_name, product_name, pack_qty, price, lead_days)
   ON p.ref = it.purchase_config ->> 'productRef'
-WHERE s.daily > 0;
+WHERE s.daily > 0
+  AND (s.store_id <> (SELECT store_id FROM demo_s WHERE code = 'A') OR s.stock <= it.reorder_point);   -- A(시연 매장)는 부족한 품목(우유)만
 
 CREATE TEMP TABLE demo_next_po AS
 SELECT l.store_id, l.supplier_id, l.item_id, l.ref, l.option_id, l.qty, l.qty2,
