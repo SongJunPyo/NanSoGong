@@ -1,7 +1,7 @@
 package com.nansogong;
 
 import com.nansogong.controller.CouponPerformanceController;
-import com.nansogong.controller.CouponPerformanceExceptionHandler;
+import com.nansogong.common.GlobalExceptionHandler;
 import com.nansogong.service.CouponPerformanceService;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -27,7 +27,7 @@ class CouponPerformanceErrorTest {
         CouponPerformanceService service=mock(CouponPerformanceService.class);
         when(service.list(any(),any(),any(),any(),any(),anyInt(),anyInt())).thenThrow(error);
         var mvc=MockMvcBuilders.standaloneSetup(new CouponPerformanceController(service))
-                .setControllerAdvice(new CouponPerformanceExceptionHandler())
+                .setControllerAdvice(new GlobalExceptionHandler(), new GlobalExceptionHandler.Legacy())
                 .setCustomArgumentResolvers(new HandlerMethodArgumentResolver() {
                     public boolean supportsParameter(MethodParameter p){return p.getParameterType()==Jwt.class;}
                     public Object resolveArgument(MethodParameter p,ModelAndViewContainer c,NativeWebRequest r,WebDataBinderFactory f){return Jwt.withTokenValue("test").header("alg","none").subject("1").build();}
