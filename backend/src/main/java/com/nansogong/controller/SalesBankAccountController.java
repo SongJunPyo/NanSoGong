@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.SalesBankAccountInclusionRequest;
 import com.nansogong.dto.SalesBankAccountResponse;
 import com.nansogong.dto.SalesBankAccountsResponse;
@@ -21,12 +22,12 @@ public class SalesBankAccountController {
     @GetMapping
     public SalesBankAccountsResponse list(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
             @PageableDefault(size = 20) Pageable pageable) {
-        return accounts.getAccounts(Long.valueOf(jwt.getSubject()), storeId, pageable);
+        return accounts.getAccounts(LoginMember.id(jwt), storeId, pageable);
     }
 
     @PatchMapping("/{accountId}")
     public SalesBankAccountResponse inclusion(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
             @PathVariable Long accountId, @Valid @RequestBody SalesBankAccountInclusionRequest request) {
-        return accounts.changeInclusion(Long.valueOf(jwt.getSubject()), storeId, accountId, request.included());
+        return accounts.changeInclusion(LoginMember.id(jwt), storeId, accountId, request.included());
     }
 }

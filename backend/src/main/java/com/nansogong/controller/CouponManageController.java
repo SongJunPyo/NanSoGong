@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.CouponManageRequest;
 import com.nansogong.dto.CouponManageResponse;
 import com.nansogong.dto.CouponResponse;
@@ -26,18 +27,18 @@ public class CouponManageController {
 
     @GetMapping("/management")
     public CouponManageResponse get(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long couponId) {
-        return service.get(Long.valueOf(jwt.getSubject()), storeId, couponId);
+        return service.get(LoginMember.id(jwt), storeId, couponId);
     }
 
     @PostMapping("/revisions")
     public ResponseEntity<CouponManageResponse> revise(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long couponId,
                                         @RequestHeader("Idempotency-Key") String key, @Valid @RequestBody CouponManageRequest request) {
-        var revised = service.revise(Long.valueOf(jwt.getSubject()), storeId, couponId, key, request);
+        var revised = service.revise(LoginMember.id(jwt), storeId, couponId, key, request);
         return ResponseEntity.status(revised.created() ? HttpStatus.CREATED : HttpStatus.OK).body(revised.response());
     }
 
     @PostMapping("/cancellations")
     public CouponResponse cancel(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long couponId) {
-        return service.cancel(Long.valueOf(jwt.getSubject()), storeId, couponId);
+        return service.cancel(LoginMember.id(jwt), storeId, couponId);
     }
 }

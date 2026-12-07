@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.AgentJobResponse;
 import com.nansogong.dto.MenuResponse;
 import com.nansogong.dto.MenuGroupCostRatesRequest;
@@ -44,51 +45,47 @@ public class MenuSuggestController {
     @PostMapping("/new-menu-suggestions")
     public ResponseEntity<AgentJobResponse> start(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                   @Valid @RequestBody(required = false) MenuSuggestStartRequest request) {
-        AgentJobStartService.Started started = menuSuggestService.start(memberId(jwt), storeId, request);
+        AgentJobStartService.Started started = menuSuggestService.start(LoginMember.id(jwt), storeId, request);
         return ResponseEntity.status(started.created() ? HttpStatus.ACCEPTED : HttpStatus.OK).body(started.job());
     }
 
     /** 추천 목록 (최근 것부터) */
     @GetMapping("/new-menu-suggestions")
     public List<MenuSuggestionSummaryResponse> list(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
-        return menuSuggestService.list(memberId(jwt), storeId);
+        return menuSuggestService.list(LoginMember.id(jwt), storeId);
     }
 
     /** 추천 상세: 근거 · 레시피 초안 · 지금 단가로 계산한 원가 · 추천 판매가 */
     @GetMapping("/new-menu-suggestions/{suggestionId}")
     public MenuSuggestionResponse detail(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long suggestionId) {
-        return menuSuggestService.detail(memberId(jwt), storeId, suggestionId);
+        return menuSuggestService.detail(LoginMember.id(jwt), storeId, suggestionId);
     }
 
     /** 메뉴 추가하기: 처음 추가하면 201, 같은 추천으로 이미 추가했으면 그 메뉴를 200 으로 */
     @PostMapping("/new-menu-suggestions/{suggestionId}/menus")
     public ResponseEntity<MenuResponse> addMenu(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long suggestionId,
                                                 @Valid @RequestBody MenuSuggestionAddRequest request) {
-        MenuSuggestService.Added added = menuSuggestService.addMenu(memberId(jwt), storeId, suggestionId, request);
+        MenuSuggestService.Added added = menuSuggestService.addMenu(LoginMember.id(jwt), storeId, suggestionId, request);
         return ResponseEntity.status(added.created() ? HttpStatus.CREATED : HttpStatus.OK).body(added.menu());
     }
 
     /** 메뉴 설정 (목표 원가율). 기본값을 정하지 않았으면 서버 기본값과 isDefault = true, 그룹 값을 정하지 않았으면 null */
     @GetMapping("/settings")
     public MenuSettingResponse setting(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
-        return menuSettingService.get(memberId(jwt), storeId);
+        return menuSettingService.get(LoginMember.id(jwt), storeId);
     }
 
     /** 기본 목표 원가율 저장 (그룹별 값은 그대로) */
     @PutMapping("/settings")
     public MenuSettingResponse updateSetting(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                              @Valid @RequestBody MenuSettingRequest request) {
-        return menuSettingService.updateTargetCostRate(memberId(jwt), storeId, request.targetCostRate());
+        return menuSettingService.updateTargetCostRate(LoginMember.id(jwt), storeId, request.targetCostRate());
     }
 
     /** 그룹별 목표 원가율 저장 (#185, 우유 없는 음료 · 우유 든 음료 · 디저트). 세 칸을 한 번에, null 은 비운다 */
     @PutMapping("/settings/group-cost-rates")
     public MenuSettingResponse updateGroupCostRates(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                     @Valid @RequestBody MenuGroupCostRatesRequest request) {
-        return menuSettingService.updateGroupRates(memberId(jwt), storeId, request);
-    }
-
-    private Long memberId(Jwt jwt) {
-        return Long.valueOf(jwt.getSubject());
+        return menuSettingService.updateGroupRates(LoginMember.id(jwt), storeId, request);
     }
 }

@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.SalesFinanceGuidanceResponse;
 import com.nansogong.dto.SalesFinanceGuidanceRequest;
 import com.nansogong.exception.SalesFinanceGuidanceException;
@@ -21,6 +22,6 @@ public class SalesFinanceGuidanceController {
     public SalesFinanceGuidanceResponse get(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
             @Valid @ModelAttribute SalesFinanceGuidanceRequest request, BindingResult errors) {
         if (errors.hasErrors()) throw new SalesFinanceGuidanceException();
-        return guidance.get(Long.valueOf(jwt.getSubject()), storeId, request);
+        return guidance.get(LoginMember.id(jwt), storeId, request);
     }
 }

@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.PurchaseNeedResponse;
 import com.nansogong.dto.PurchaseOrderCancelRequest;
 import com.nansogong.dto.PurchaseOrderCreateRequest;
@@ -57,7 +58,7 @@ public class PurchaseOrderController {
     public PurchaseOrderResponse create(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                         @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
                                         @Valid @RequestBody PurchaseOrderCreateRequest request) {
-        return purchaseOrderService.createManual(memberId(jwt), storeId, request, idempotencyKey);
+        return purchaseOrderService.createManual(LoginMember.id(jwt), storeId, request, idempotencyKey);
     }
 
     /** 발주 목록. ?status=REQUESTED&status=PARTIALLY_RECEIVED (상태별). 기본은 최근 등록순 */
@@ -65,7 +66,7 @@ public class PurchaseOrderController {
     public Page<PurchaseOrderSummaryResponse> orders(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                      @RequestParam(name = "status", required = false) List<PurchaseOrderStatus> statuses,
                                                      @PageableDefault(size = 20, sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
-        return purchaseOrderService.getOrders(memberId(jwt), storeId, statuses, pageable);
+        return purchaseOrderService.getOrders(LoginMember.id(jwt), storeId, statuses, pageable);
     }
 
     /**
@@ -74,7 +75,7 @@ public class PurchaseOrderController {
      */
     @GetMapping("/needs")
     public List<PurchaseNeedResponse> needs(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
-        return purchaseNeedService.getNeeds(memberId(jwt), storeId);
+        return purchaseNeedService.getNeeds(LoginMember.id(jwt), storeId);
     }
 
     /**
@@ -83,7 +84,7 @@ public class PurchaseOrderController {
      */
     @GetMapping("/queues")
     public List<PurchaseQueueResponse> queues(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
-        return purchaseOrderService.getQueues(memberId(jwt), storeId);
+        return purchaseOrderService.getQueues(LoginMember.id(jwt), storeId);
     }
 
     /**
@@ -93,14 +94,14 @@ public class PurchaseOrderController {
     @PostMapping("/{purchaseOrderId}/lines/{lineId}/removal")
     public PurchaseOrderResponse removeQueueLine(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                  @PathVariable Long purchaseOrderId, @PathVariable Long lineId) {
-        return purchaseOrderService.removeQueueLine(memberId(jwt), storeId, purchaseOrderId, lineId);
+        return purchaseOrderService.removeQueueLine(LoginMember.id(jwt), storeId, purchaseOrderId, lineId);
     }
 
     /** 발주 상세: 줄마다 주문 · 도착 · 정상 · 남은 수량 */
     @GetMapping("/{purchaseOrderId}")
     public PurchaseOrderResponse order(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                        @PathVariable Long purchaseOrderId) {
-        return purchaseOrderService.getOrder(memberId(jwt), storeId, purchaseOrderId);
+        return purchaseOrderService.getOrder(LoginMember.id(jwt), storeId, purchaseOrderId);
     }
 
     /**
@@ -111,7 +112,7 @@ public class PurchaseOrderController {
     public PurchaseOrderResponse closeLine(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                            @PathVariable Long purchaseOrderId, @PathVariable Long lineId,
                                            @Valid @RequestBody PurchaseOrderLineCloseRequest request) {
-        return purchaseOrderService.closeLine(memberId(jwt), storeId, purchaseOrderId, lineId, request.reason());
+        return purchaseOrderService.closeLine(LoginMember.id(jwt), storeId, purchaseOrderId, lineId, request.reason());
     }
 
     /**
@@ -122,7 +123,7 @@ public class PurchaseOrderController {
     public PurchaseOrderResponse cancel(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                         @PathVariable Long purchaseOrderId,
                                         @Valid @RequestBody(required = false) PurchaseOrderCancelRequest request) {
-        return purchaseOrderService.cancel(memberId(jwt), storeId, purchaseOrderId, request == null ? null : request.reason());
+        return purchaseOrderService.cancel(LoginMember.id(jwt), storeId, purchaseOrderId, request == null ? null : request.reason());
     }
 
     /**
@@ -135,7 +136,7 @@ public class PurchaseOrderController {
                                                   @PathVariable Long purchaseOrderId,
                                                   @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
                                                   @Valid @RequestBody PurchaseReceiptRequest request) {
-        return purchaseReceiptService.confirm(memberId(jwt), storeId, purchaseOrderId, request, idempotencyKey);
+        return purchaseReceiptService.confirm(LoginMember.id(jwt), storeId, purchaseOrderId, request, idempotencyKey);
     }
 
     // ---- 승인 발주 보내기 (#408) ----
@@ -143,31 +144,27 @@ public class PurchaseOrderController {
     /** 보내기 상태: 보내기 전 · 보내는 중 · 접수 · 일부 접수 · 보내지 않음(사유) · 결과 확인 중. 승인 발주가 아니면 404 */
     @GetMapping("/{purchaseOrderId}/sending")
     public PurchaseOrderSendResponse sending(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long purchaseOrderId) {
-        return purchaseOrderSendService.status(memberId(jwt), storeId, purchaseOrderId);
+        return purchaseOrderSendService.status(LoginMember.id(jwt), storeId, purchaseOrderId);
     }
 
     /** 다시 보내기: 다시 보내 볼 만한 실패(거래처 상품 확인 실패 등)만 같은 요청으로 다음 회차(1분 안)에 보낸다. 아니면 409 */
     @PostMapping("/{purchaseOrderId}/sending/retries")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public PurchaseOrderSendResponse retrySending(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long purchaseOrderId) {
-        return purchaseOrderSendService.retry(memberId(jwt), storeId, purchaseOrderId);
+        return purchaseOrderSendService.retry(LoginMember.id(jwt), storeId, purchaseOrderId);
     }
 
     /** 다시 확인: 결과를 모르는 주문의 자동 확인을 처음부터 다시 한다. 확인 중이 아니면 409 */
     @PostMapping("/{purchaseOrderId}/sending/rechecks")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public PurchaseOrderSendResponse recheckSending(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long purchaseOrderId) {
-        return purchaseOrderSendService.recheck(memberId(jwt), storeId, purchaseOrderId);
+        return purchaseOrderSendService.recheck(LoginMember.id(jwt), storeId, purchaseOrderId);
     }
 
     /** 결과 정하기: 결과를 모르는 주문을 거래처에 확인한 결과로 끝낸다 (주문됨 → 발주 REQUESTED, 안 됨 → 발주 취소). 확인 중이 아니면 409 */
     @PostMapping("/{purchaseOrderId}/sending/resolution")
     public PurchaseOrderSendResponse resolveSending(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long purchaseOrderId,
                                                     @Valid @RequestBody PurchaseOrderSendResolveRequest request) {
-        return purchaseOrderSendService.resolve(memberId(jwt), storeId, purchaseOrderId, request.ordered(), request.externalOrderRef());
-    }
-
-    private Long memberId(Jwt jwt) {
-        return Long.valueOf(jwt.getSubject());   // 토큰의 subject = 회원 번호
+        return purchaseOrderSendService.resolve(LoginMember.id(jwt), storeId, purchaseOrderId, request.ordered(), request.externalOrderRef());
     }
 }

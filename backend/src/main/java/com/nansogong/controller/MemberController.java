@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.MemberResponse;
 import com.nansogong.dto.MemberPhoneStartRequest;
 import com.nansogong.dto.MemberPhoneConfirmationRequest;
@@ -34,24 +35,24 @@ public class MemberController {
 
     @GetMapping("/me")
     public MemberResponse me(@AuthenticationPrincipal Jwt jwt) {
-        return memberService.getMe(Long.valueOf(jwt.getSubject()));   // 토큰의 subject = 회원 번호
+        return memberService.getMe(LoginMember.id(jwt));   // 토큰의 subject = 회원 번호
     }
 
     @PatchMapping("/me")
     public MemberResponse update(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody MemberUpdateRequest request) {
-        return memberService.updateMe(Long.valueOf(jwt.getSubject()), jwt.getClaimAsString("credentialVersion"), request);
+        return memberService.updateMe(LoginMember.id(jwt), jwt.getClaimAsString("credentialVersion"), request);
     }
     @PostMapping("/me/phone-verifications")
     public AuthPhoneChallengeResponse requestPhone(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody MemberPhoneStartRequest request, HttpServletRequest http) {
-        return phones.request(Long.valueOf(jwt.getSubject()), jwt.getClaimAsString("credentialVersion"), request, http.getRemoteAddr());
+        return phones.request(LoginMember.id(jwt), jwt.getClaimAsString("credentialVersion"), request, http.getRemoteAddr());
     }
     @PostMapping("/me/phone-verifications/{challengeId}/confirmations")
     public MemberPhoneProofResponse confirmPhone(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID challengeId, @Valid @RequestBody MemberPhoneConfirmationRequest request) {
-        return phones.confirm(Long.valueOf(jwt.getSubject()), jwt.getClaimAsString("credentialVersion"), challengeId, request);
+        return phones.confirm(LoginMember.id(jwt), jwt.getClaimAsString("credentialVersion"), challengeId, request);
     }
     @PatchMapping("/me/phone")
     public MemberResponse updatePhone(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody MemberPhoneUpdateRequest request) {
-        return phones.complete(Long.valueOf(jwt.getSubject()), jwt.getClaimAsString("credentialVersion"), request);
+        return phones.complete(LoginMember.id(jwt), jwt.getClaimAsString("credentialVersion"), request);
     }
 
 }
