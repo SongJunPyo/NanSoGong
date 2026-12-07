@@ -26,6 +26,7 @@ public record PurchaseSuggestionPayload(@NotNull @Positive Long itemId,
      * 후보 칸은 계획({@link PurchasePlanRequest.Candidate})과 같고 아래가 더 있다.
      *
      * @param candidateId Spring 이 저장할 때 붙이는 후보 번호 (C1, C2 …). Python 은 보내지 않는다 (null). 승인 요청이 이 값으로 후보를 고른다
+     * @param optionName  옵션의 화면 이름. Spring 이 저장할 때 조회 기록에서 채운다 (Python 은 보내지 않는다). 주문서 명령 optionName 의 재료 (#408)
      * @param lineAmount  qty × unitPrice
      * @param totalAmount lineAmount + shippingFee
      */
@@ -35,6 +36,7 @@ public record PurchaseSuggestionPayload(@NotNull @Positive Long itemId,
                             @NotBlank @Size(max = 255) String productRef,
                             @NotBlank @Size(max = 100) String productName,
                             @Size(min = 1, max = 100) String optionId,
+                            @Size(min = 1, max = 100) String optionName,
                             @NotBlank @Size(max = 100) String sellerName,
                             @NotNull @Positive Integer qty,
                             @NotNull @Positive BigDecimal unitsPerOrder,
@@ -54,7 +56,7 @@ public record PurchaseSuggestionPayload(@NotNull @Positive Long itemId,
         /** 수량 · 금액만 바꾼 사본 (사장님 수정, 후보 번호 · 상품은 그대로) */
         public Candidate withQty(int newQty) {
             BigDecimal line = unitPrice.multiply(BigDecimal.valueOf(newQty));
-            return new Candidate(candidateId, supplierId, mallKey, productRef, productName, optionId, sellerName, newQty, unitsPerOrder,
+            return new Candidate(candidateId, supplierId, mallKey, productRef, productName, optionId, optionName, sellerName, newQty, unitsPerOrder,
                     unitPrice, shippingFee, expectedArrival, checkedAt, alternative, line, line.add(shippingFee));
         }
     }

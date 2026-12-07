@@ -164,19 +164,40 @@ public class PurchasePlanService {
                 throw bad("후보 " + (i + 1) + " 의 금액이 서버 계산과 다릅니다");
             }
         }
+        // 후보의 조회 기록 쇼핑몰 키는 검증과 같은 규칙으로 정한다 (등록한 제휴몰은 supplierId 로 가리켜도 mallKey 기록)
+        PurchaseContextResponse context = context(storeId, supplierId, itemIds);
+        PurchasePlanValidator.Inputs shops = new PurchasePlanValidator.Inputs(supplierId, context.item(), context.partnerMalls(), Map.of(), null);
         List<PurchaseSuggestionPayload.Candidate> sorted = new ArrayList<>(candidates);
         sorted.sort(Comparator.comparing(PurchaseSuggestionPayload.Candidate::totalAmount));   // 안정 정렬: 같으면 보낸 순서
         List<PurchaseSuggestionPayload.Candidate> numbered = new ArrayList<>();
         for (int i = 0; i < sorted.size(); i++) {
             PurchaseSuggestionPayload.Candidate c = sorted.get(i);
             numbered.add(new PurchaseSuggestionPayload.Candidate("C" + (i + 1), c.supplierId(), c.mallKey(), c.productRef(), c.productName(),
-                    c.optionId(), c.sellerName(), c.qty(), c.unitsPerOrder(), c.unitPrice(), c.shippingFee(), c.expectedArrival(),
+                    c.optionId(), optionNameOf(jobId, shops.shopOf(c.toPlanCandidate()), c), c.sellerName(), c.qty(), c.unitsPerOrder(), c.unitPrice(), c.shippingFee(), c.expectedArrival(),
                     c.checkedAt(), c.alternative(), c.lineAmount(), c.totalAmount()));
         }
         @SuppressWarnings("unchecked")
         Map<String, Object> normalized = jsonMapper.convertValue(
                 new PurchaseSuggestionPayload(parsed.itemId(), parsed.designated(), List.copyOf(numbered)), Map.class);
         return normalized;
+    }
+
+    /**
+     * 후보 옵션의 화면 이름 (주문서 명령 optionName, #408): 이 작업에서 그 쇼핑몰로 조회한 기록의 옵션 중 optionId 가 같은 것.
+     * 옵션이 없는 상품이거나 기록에서 못 찾으면 null (저장은 막지 않는다. 주문서를 만들 때 409 로 다시 신청하게 한다)
+     */
+    private String optionNameOf(Long jobId, String shopKey, PurchaseSuggestionPayload.Candidate c) {
+        if (c.optionId() == null) {
+            return null;
+        }
+        PurchaseProductCheck check = purchaseProductLookupService.lastCheck(jobId, shopKey, c.productRef());
+        if (check == null || check.product() == null || check.product().options() == null) {
+            return null;
+        }
+        return check.product().options().stream()
+                .filter(option -> c.optionId().equals(option.optionId()))
+                .map(PurchaseLookupResponse.Option::optionName)
+                .findFirst().orElse(null);
     }
 
     /**

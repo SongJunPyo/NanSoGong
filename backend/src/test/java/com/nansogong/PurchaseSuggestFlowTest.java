@@ -251,6 +251,8 @@ class PurchaseSuggestFlowTest {
                 .andExpect(jsonPath("$.payload.candidates.length()").value(1))
                 .andExpect(jsonPath("$.payload.candidates[0].candidateId").value("C1"))
                 .andExpect(jsonPath("$.payload.candidates[0].productRef").value("P-1002"))
+                // 옵션 이름은 Spring 이 조회 기록에서 채운다 (주문서 명령 optionName, #408)
+                .andExpect(jsonPath("$.payload.candidates[0].optionName").value("기본"))
                 .andExpect(jsonPath("$.payload.candidates[0].totalAmount").value(260000));
     }
 

@@ -125,7 +125,7 @@ public class PurchaseOrderService {
 
     /** 승인 발주의 줄 = 승인한 발주 제안 payload 한 줄 (#400) */
     public record ApprovedLine(Long itemId, int qty, BigDecimal unitsPerOrder, BigDecimal unitPrice, BigDecimal shippingFee,
-                               String productName, String productRef, String optionId, LocalDate expectedArrival) {}
+                               String productName, String productRef, String optionId, String optionName, LocalDate expectedArrival) {}
 
     /**
      * 승인 발주를 만든다 (#400, 발주 제안 승인이 부른다). READY_TO_SEND · 결제 PENDING, 보내기는 P5.
@@ -185,7 +185,7 @@ public class PurchaseOrderService {
         PurchaseOrder queue = purchaseOrderRepository.findOpenQueue(storeId, supplierId)
                 .orElseGet(() -> purchaseOrderRepository.saveAndFlush(PurchaseOrder.queue(storeId, supplierId, queueKey(storeId, supplierId))));
         purchaseOrderItemRepository.saveAndFlush(PurchaseOrderItem.queued(storeId, queue.getId(), line.itemId(), BigDecimal.valueOf(line.qty()),
-                line.unitsPerOrder(), line.unitPrice(), line.productName(), line.productRef(), line.optionId(),
+                line.unitsPerOrder(), line.unitPrice(), line.productName(), line.productRef(), line.optionId(), line.optionName(),
                 purchaseUnitOf(items.get(line.itemId())), approvalId, line.shippingFee()));
         List<PurchaseOrderItem> lines = recalculateQueue(queue, line.expectedArrival());
         log.info("주문 대기에 추가 storeId={} purchaseOrderId={} approvalId={} lines={}", storeId, queue.getId(), approvalId, lines.size());

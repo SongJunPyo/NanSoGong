@@ -108,7 +108,7 @@ public class PurchaseApprovalService {
                 approvedScope(payload.itemId(), candidate, supplier.id(), today));
         PurchaseOrderService.ApprovedLine line = new PurchaseOrderService.ApprovedLine(payload.itemId(), candidate.qty(),
                 candidate.unitsPerOrder(), candidate.unitPrice(), candidate.shippingFee(), candidate.productName(), candidate.productRef(),
-                candidate.optionId(), arrivalIfApprovedOn(candidate, today));
+                candidate.optionId(), candidate.optionName(), arrivalIfApprovedOn(candidate, today));
         if (supplier.orderChannel() == PurchaseOrderChannel.BROWSER) {
             // 쇼핑몰은 쇼핑몰별 주문 대기에 모은다 (#464 · #457 결정 6). 보내기 실행 요청은 [주문서 만들기](#408)에서 만든다
             PurchaseOrderResponse queue = purchaseOrderService.addToQueue(storeId, supplier.id(), record.approvalId(), line);
@@ -167,7 +167,7 @@ public class PurchaseApprovalService {
     /**
      * 승인 범위 (approval.approved_scope) = 고른 후보 하나. 실제 주문(P5)이 주문 직전에 이것과 대조하고, 실행기 명령을 만드는 재료다 (contracts/executor).
      * { supplierId(실제 주문할 거래처, 제휴몰이면 만든 거래처), mallKey(제휴몰 후보면 키, 아니면 null), candidateId,
-     *   items[{ itemId, productRef, optionId, sellerName, qty, unitPrice, deliverBy }], maxTotalAmount(= 후보 totalAmount, 상품 + 배송비) }.
+     *   items[{ itemId, productRef, optionId, optionName, sellerName, qty, unitPrice, deliverBy }], maxTotalAmount(= 후보 totalAmount, 상품 + 배송비) }.
      * items 를 목록으로 두는 것은 여러 품목을 한 주문에 모으는 주문 대기(#457 결정 6)와 보내기(#408)가 같은 모양을 쓰게 하려는 것이다
      */
     static Map<String, Object> approvedScope(Long itemId, PurchaseSuggestionPayload.Candidate c, Long supplierId, LocalDate today) {
@@ -175,6 +175,7 @@ public class PurchaseApprovalService {
         item.put("itemId", itemId);
         item.put("productRef", c.productRef());
         item.put("optionId", c.optionId());
+        item.put("optionName", c.optionName());   // 주문서 명령 optionName (#408)
         item.put("sellerName", c.sellerName());
         item.put("qty", c.qty());
         item.put("unitPrice", c.unitPrice());
