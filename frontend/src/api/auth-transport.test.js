@@ -89,6 +89,14 @@ test('로그인 오류와 익명 재설정·별도 토큰 조회는 자동 갱�
   assert.equal(h.calls[0].options.headers['X-Nansogong-Auth'],'1')
 })
 
+test('간편 로그인도 로그인 보안 헤더를 붙이고 실패해도 세션을 끝내지 않는다',async()=>{
+  const h=harness(()=>response({message:'잠금 비밀번호 확인'},401))
+  await assert.rejects(h.request('/auth/pin-login',{method:'POST'}),/잠금 비밀번호 확인/)
+  assert.equal(h.counters.expired,0); assert.equal(h.calls.length,1)
+  assert.equal(h.calls[0].options.headers['X-Nansogong-Auth'],'1')
+  assert.equal(h.calls[0].options.headers.Authorization,'')
+})
+
 test('CSRF 누락·오류를 성공이나 개발용 값으로 대체하지 않는다',async()=>{
   const missing=harness(()=>response({}))
   await assert.rejects(missing.request('/auth/logout',{method:'POST'}),error=>error.code==='CSRF_MISSING')

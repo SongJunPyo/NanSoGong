@@ -48,8 +48,9 @@ export function createMenuApi(request) {
     updateGroupCostRates: (storeId, { drinkCostRate = null, milkDrinkCostRate = null, dessertCostRate = null }) =>
       request(`${menus(storeId)}/settings/group-cost-rates`, json('PUT', { drinkCostRate, milkDrinkCostRate, dessertCostRate })),
 
-    // AI 메뉴 개선 추천 (#185 · #138): 원가 · 이익이 나빠진 메뉴의 개선 방향 · 새 이름 · 참고 판매가. 추천은 서버가 만들고 화면은 읽기만 한다
+    // AI 메뉴 개선 추천: 기존 결과를 먼저 읽고 명시적 요청 때만 기존 시작 API를 호출한다.
     getImproveCandidates: (storeId, { signal } = {}) => request(`${menus(storeId)}/improve-candidates`, { signal }),
+    startImproveSuggestion: (storeId, menuId) => request(`${menu(storeId, menuId)}/improve-suggestions`, json('POST', {})),
     getImproveSuggestions: (storeId, menuId, { signal } = {}) => request(`${menu(storeId, menuId)}/improve-suggestions`, { signal }),
     getImproveSuggestion: (storeId, menuId, suggestionId, { signal } = {}) =>
       request(`${menu(storeId, menuId)}/improve-suggestions/${encodeURIComponent(suggestionId)}`, { signal }),

@@ -46,7 +46,10 @@ jobs:
           cache-dependency-path: |
             ai/requirements.txt
             ai/requirements-dev.txt
-      - run: pip install -r requirements-dev.txt
+            ai/requirements-executor.txt
+      - run: pip install -r requirements-dev.txt -r requirements-executor.txt
+      # 브라우저 실행기(ai/executor/) 테스트용 Chromium. 없으면 명령 받기 · 처리 흐름 등 Chromium 테스트를 건너뛴다 (#462)
+      - run: python -m playwright install --with-deps chromium
       - run: pytest
 
   build:

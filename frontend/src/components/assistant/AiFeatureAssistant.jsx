@@ -14,6 +14,7 @@ export default function AiFeatureAssistant() {
   const location = useLocation()
   const navigate = useNavigate()
   const isAssistantEnabled = useAiAssistantStore((state) => state.isAssistantEnabled)
+  const isVisible = isAssistantEnabled && location.pathname !== '/settings' && !location.pathname.startsWith('/settings/')
   const [view, dispatch] = useReducer(assistantReducer, location, initialAssistantState)
   const { isBubbleOpen, activeGuidedFeature, mode, guidedArrivalKey } = view
   const trigger = useRef(null)
@@ -21,7 +22,7 @@ export default function AiFeatureAssistant() {
   const enabledBefore = useRef(isAssistantEnabled)
   const panelId = useId()
   const currentFeature = assistantFeature(activeGuidedFeature)
-  const { root, bubble } = useAssistantPosition(isBubbleOpen, isAssistantEnabled)
+  const { root, bubble } = useAssistantPosition(isBubbleOpen, isVisible)
 
   useEffect(() => {
     dispatch({ type: 'ARRIVE', key: location.key, pathname: location.pathname, guidedTarget: location.state?.guidedTarget })
@@ -34,7 +35,7 @@ export default function AiFeatureAssistant() {
   }, [isAssistantEnabled, location.pathname])
 
   useEffect(() => {
-    if (!isAssistantEnabled || !isBubbleOpen) return
+    if (!isVisible || !isBubbleOpen) return
     const outside = (event) => { if (!root.current?.contains(event.target)) dispatch({ type: 'CLOSE' }) }
     const escape = (event) => {
       // 기존 상세 창이 열렸다면 그 창의 Escape 동작을 우선한다.
@@ -45,36 +46,35 @@ export default function AiFeatureAssistant() {
     document.addEventListener('pointerdown', outside)
     document.addEventListener('keydown', escape)
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
-  }, [isAssistantEnabled, isBubbleOpen, root])
+  }, [isVisible, isBubbleOpen, root])
 
   useEffect(() => {
-    if (isBubbleOpen && mode === 'picker') {
+    if (isVisible && isBubbleOpen && mode === 'picker') {
       pickerHeading.current?.focus({ preventScroll: true })
     }
-  }, [isBubbleOpen, mode])
+  }, [isVisible, isBubbleOpen, mode])
 
   useEffect(() => {
-    if (!isAssistantEnabled || !isBubbleOpen || mode !== 'guidance' || !currentFeature || (guidedArrivalKey !== location.key && !currentFeature.highlightOnOpen)) return
+    if (!isVisible || !isBubbleOpen || mode !== 'guidance' || !currentFeature || (guidedArrivalKey !== location.key && !currentFeature.highlightOnOpen)) return
     let highlighted, timer
     const clear = () => { highlighted?.classList.remove('assistant-guided-target'); clearTimeout(timer) }
     const focusTarget = () => {
       const area = document.getElementById(currentFeature.anchor)
       if (!area) return false
-      const button = area.querySelector('.assistant-action')
-      const target = button && !button.disabled && button.getAttribute('aria-disabled') !== 'true' ? button : area
+      const target = area.matches('.assistant-guidance-area') ? area : area.querySelector('.assistant-guidance-area') ?? area
       target.scrollIntoView({ block: 'center', behavior: 'instant' })
-      target.focus({ preventScroll: true })
+      area.focus({ preventScroll: true })
       highlighted = target
       target.classList.add('assistant-guided-target')
       target.addEventListener('click', clear, { once: true })
-      timer = setTimeout(clear, 6000)
+      timer = setTimeout(clear, 2800)
       return true
     }
-    // 목적지의 지연 로딩만 기다린다. 비활성 버튼은 영역을 즉시 안내하고 완료 뒤 다시 이동하지 않는다.
+    // 목적지의 지연 로딩만 기다린다. 버튼 상태와 관계없이 카드 영역을 한 번 안내한다.
     const observer = new MutationObserver(() => { if (focusTarget()) observer.disconnect() })
     if (!focusTarget()) observer.observe(document.body, { childList: true, subtree: true })
     return () => { observer.disconnect(); clear(); highlighted?.removeEventListener('click', clear) }
-  }, [isAssistantEnabled, isBubbleOpen, currentFeature, guidedArrivalKey, location.key, mode])
+  }, [isVisible, isBubbleOpen, currentFeature, guidedArrivalKey, location.key, mode])
 
   const close = () => { dispatch({ type: 'CLOSE' }); trigger.current?.focus({ preventScroll: true }) }
   const choose = (feature) => {
@@ -82,7 +82,7 @@ export default function AiFeatureAssistant() {
     navigate(feature.to, { state: { guidedTarget: feature.id } })
   }
 
-  if (!isAssistantEnabled) return null
+  if (!isVisible) return null
   return <div ref={root} className="ai-feature-assistant">
     {isBubbleOpen && <section ref={bubble} id={panelId} aria-label="AI 기능 도우미 안내" className={`assistant-bubble ${mode === 'picker' ? 'assistant-picker' : ''}`}>
       <div className="assistant-header flex items-center justify-between gap-2 border-b border-line pb-2">

@@ -4,7 +4,7 @@ import { benefitText, menuText, periodText, scheduleText } from '../promotionMod
 
 export default function CouponRecommendationReason({ suggestion, menuNames, reason = suggestion.payload?.reason || suggestion.summary || '' }) {
   const payload = suggestion.payload ?? {}
-  const sentences = reason.split(/(?<=[.!?])\s+|\n+/u).map((text) => text.trim()).filter(Boolean)
+  const sentences = reason.split(/(?<=[.!?])\s+|\n+/u).map((text) => text.trim()).filter(Boolean).filter((text) => !/이 두 시간대에 할인을 적용해|할인액은.*할인 상한/.test(text))
   const observation = sentences.find((text) => hourOrders(text).length > 0)
   const hours = observation ? hourOrders(observation) : []
   const periodNotes = sentences.filter((text) => text !== observation && /겹치|중복|충돌|운영 시작|시작일|기간/.test(text))
@@ -46,7 +46,7 @@ export default function CouponRecommendationReason({ suggestion, menuNames, reas
 // 기존 API의 reason에 명시된 시간·건수만 표로 옮긴다. 판매 수치를 합산하거나 추정하지 않는다.
 function hourOrders(text) {
   const rows = new Map()
-  for (const match of text.matchAll(/(\d{1,2})\s*시\s*[:：]?\s*(\d[\d,]*)\s*건/g)) {
+  for (const match of text.matchAll(/(\d{1,2})\s*시\s*[(（:：]?\s*(\d[\d,]*)\s*건/g)) {
     const hour = Number(match[1])
     if (hour <= 23 && !rows.has(hour)) rows.set(hour, { hour, orders: match[2] })
   }

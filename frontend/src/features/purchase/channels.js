@@ -29,75 +29,9 @@ export const CHANNELS = {
   },
 }
 
-export const channelOf = (item) => CHANNELS[item.channel] ?? CHANNELS.partner
-
-/** 열어 줄 외부 주소 — 가격 비교에서 고른 상품이면 그 상품 페이지, 아니면 검색 화면 */
-export const externalUrl = (item) => item.url ?? channelOf(item).searchUrl(item.searchQuery ?? item.product)
-
-/** 가격 비교 결과(offer)를 발주 품목 모양으로 바꾼다 → ExternalOrderSheet · 직접 주문 등록에 그대로 쓴다 */
-export const offerToItem = (itemId, offer) => ({
-  id: `${itemId}-${offer.source}`,
-  product: offer.title, // 상품명에 묶음 수량이 들어 있어서 (예: '…1,000개') 수량은 1묶음으로 둔다
-  qty: 1,
-  unit: '묶음',
-  supplier: offer.seller,
-  channel: offer.source,
-  searchQuery: offer.title,
-  url: offer.url,
-  arrive: offer.arrive,
-  price: offer.total,
-})
-
-/** 복사해서 붙여 넣을 주문 조건 한 줄 */
-export const orderText = (item) =>
-  `${item.product} ${item.qty.toLocaleString('ko-KR')}${item.unit} · 예상 ${item.price.toLocaleString('ko-KR')}원 · ${item.arrive} 도착 희망`
-
-/** 26-1 직접 주문 등록 화면으로 넘길 주소 (주문 조건을 미리 채워 둔다) */
-export const directOrderPath = (orderId, item) =>
-  `/orders/${orderId}/direct?${new URLSearchParams({
-    supplier: channelOf(item).label,
-    product: item.product,
-    qty: String(item.qty),
-    unit: item.unit,
-    price: String(item.price),
-    arrive: item.arrive,
-  })}`
-
-// 외부 서비스로 넘어간 주문을 기억해 둔다 → 돌아왔을 때 "주문 마쳤나요?" 를 물어본다
-// 새로고침해도 이어지도록 sessionStorage 사용 (민감 정보가 아닌 품목 · 수량만 저장)
-const KEY = 'nansogong-pending-external-order'
-export const pendingOrder = {
-  save: (orderId, item) => sessionStorage.setItem(KEY, JSON.stringify({ orderId, itemId: item.id, at: Date.now() })),
-  read: () => {
-    try {
-      return JSON.parse(sessionStorage.getItem(KEY))
-    } catch {
-      return null
-    }
-  },
-  clear: () => sessionStorage.removeItem(KEY),
-}
-
-/** 받침에 맞는 '이에요/예요' — ieyo('쿠팡') → '쿠팡이에요', ieyo('네이버') → '네이버예요' */
-export const ieyo = (word) => {
-  const code = word.charCodeAt(word.length - 1) - 0xac00
-  const hasBatchim = code >= 0 && code <= 11171 && code % 28 !== 0
-  return `${word}${hasBatchim ? '이에요' : '예요'}`
-}
-
 /** 받침에 맞는 '을/를' — eulReul('우유') → '우유를', eulReul('원두컵') → '원두컵을' */
 export const eulReul = (word) => {
   const code = word.charCodeAt(word.length - 1) - 0xac00
   const hasBatchim = code >= 0 && code <= 11171 && code % 28 !== 0
   return `${word}${hasBatchim ? '을' : '를'}`
-}
-
-/** 알림 문구용 짧은 품목 이름 — '우유 1L' → '우유', '테이크아웃 컵 16oz' → '테이크아웃 컵' */
-export const shortName = (product) => product.replace(/\s*\d.*$/, '') || product
-
-/** 받침에 맞는 조사 — eunNeun('쿠팡') → '쿠팡은', eunNeun('11번가') → '11번가는' */
-export const eunNeun = (word) => {
-  const code = word.charCodeAt(word.length - 1) - 0xac00
-  const hasBatchim = code >= 0 && code <= 11171 && code % 28 !== 0
-  return `${word}${hasBatchim ? '은' : '는'}`
 }

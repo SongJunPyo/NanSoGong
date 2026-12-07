@@ -49,14 +49,15 @@ export function createApiTransport({ base, fetcher, getSession, renewToken, expi
     const epoch = initial.sessionEpoch
     if (path === '/auth/logout') return cookieLock(() => { checkSession(epoch); return cookieRequest(path, epoch) })
     const anonymous = path.startsWith('/auth/')
+    const login = path === '/auth/login' || path === '/auth/pin-login'
     const headers = {
       'Content-Type': 'application/json',
       ...(anonymous ? { Authorization: '' } : initial.accessToken ? { Authorization: `Bearer ${initial.accessToken}` } : {}),
-      ...(path === '/auth/login' ? { 'X-Nansogong-Auth': '1' } : {}),
+      ...(login ? { 'X-Nansogong-Auth': '1' } : {}),
       ...options.headers,
     }
     const execute = () => send(path, { ...options, headers }, epoch)
-    let result = path === '/auth/login' ? await cookieLock(execute) : await execute()
+    let result = login ? await cookieLock(execute) : await execute()
     const usedOwnToken = initial.accessToken && headers.Authorization === `Bearer ${initial.accessToken}`
     if (result.response.status === 401 && !anonymous && usedOwnToken) {
       const current = getSession()

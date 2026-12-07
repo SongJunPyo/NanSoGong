@@ -48,6 +48,23 @@ def action(type_: str = "COUPON", suggestion_id: int | None = 123, title: str = 
     }
 
 
+@pytest.mark.parametrize("title", ["아침 세트 검토", "커피 콤보 할인", "Breakfast bundle", "Breakfast set"])
+def test_set_menu_actions_are_rejected(title):
+    problems = draft_problems(draft(actions=[action(title=title, suggestion_id=None)]), CONTEXT)
+    assert any("세트·콤보 메뉴는 제외" in problem for problem in problems)
+
+
+def test_set_menu_reference_is_rejected_even_when_action_title_omits_set():
+    context = json.loads(json.dumps(CONTEXT))
+    context["pendingSuggestions"][0]["title"] = "아침 세트"
+    problems = draft_problems(draft(actions=[action()]), context)
+    assert any("세트·콤보 메뉴는 제외" in problem for problem in problems)
+
+
+def test_individual_menu_coupon_remains_allowed():
+    assert draft_problems(draft(actions=[action(title="오후 라떼 쿠폰 검토")]), CONTEXT) == []
+
+
 # ---------- 숫자 · 날짜 ----------
 
 

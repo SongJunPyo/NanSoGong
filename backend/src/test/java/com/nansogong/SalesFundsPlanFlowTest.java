@@ -218,10 +218,11 @@ class SalesFundsPlanFlowTest {
         return mvc.perform(post(url).contentType(MediaType.APPLICATION_JSON).content(body).with(jwt().jwt(j -> j.subject(owner.toString()))));
     }
     private long order(LocalDate date, int amount) {
+        // 오전에도 당일 주문이 미래 매출로 제외되지 않도록 한국 자정에 발생한 판매로 만든다.
         return jdbc.queryForObject("""
                 INSERT INTO sales_order(store_id,integration_id,external_order_id,ordered_at,business_date,total_amount,status,received_at,raw_payload)
                 VALUES (?,?,?,?,?,?,'COMPLETED',now(),'{}') RETURNING sales_order_id
-                """, Long.class, store, pos, UUID.randomUUID().toString(), Timestamp.from(date.atTime(12, 0).atZone(ZoneId.of("Asia/Seoul")).toInstant()), date, amount);
+                """, Long.class, store, pos, UUID.randomUUID().toString(), Timestamp.from(date.atStartOfDay(ZoneId.of("Asia/Seoul")).toInstant()), date, amount);
     }
     private long payment(String status, String method, int amount, LocalDate date, int expected) {
         return jdbc.queryForObject("""

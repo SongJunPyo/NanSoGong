@@ -54,8 +54,10 @@ python -m app.worker          # 워커 (ai-worker). 작업을 받아 처리. 종
 | 언어 · 프레임워크 | Python 3.12 · FastAPI (`requirements.txt`) |
 | 포트 | 컨테이너 8000. 내 PC 에서는 `http://localhost:8001` (8000 은 `web` 프로필이 쓴다) |
 | Spring 에서 부르는 주소 | 내 PC · dev `http://ai-api:8000` (같은 docker compose 네트워크), prod `http://nansogong-ai-api:8000` (같은 서버의 도커 네트워크) |
-| 공개 여부 | 🚨 인터넷에 열지 않는다. dev EC2 · prod 서버에서도 포트를 열지 않는다 |
+| 공개 여부 | 🚨 인터넷에 열지 않는다. dev EC2 · prod 서버에서도 포트를 열지 않는다. 예외: prod 워커의 지표 포트 9101 (`/metrics` 만 응답) 은 모니터링 서버만 읽게 연다 (보안 그룹 `AppFromMonitoringAiWorkerIngress`) |
 | 배포 | dev: `infra/dev/update.sh` (compose), prod: 앱 서버마다 CodeDeploy (`infra/codedeploy/scripts/start.sh`). 계정 · 표 준비부터 워커까지 자동 ([docs/rules/architecture.md 배포 범위](../docs/rules/architecture.md#배포-범위)) |
+
+워커는 Prometheus 지표를 포트 9101 로 내보낸다 (`app/metrics.py`: LLM 호출 · 오류 · 토큰 · 응답 시간, 라벨은 작업 종류 · 모델만). 프롬프트 · 응답 문장은 넣지 않는다. LangChain 을 거치지 않는 트렌드 검색(API 서버)은 세지 않는다. 그리는 곳은 [운영 현황 상황판](../infra/README.md#운영-현황-상황판)
 
 ## 실행
 

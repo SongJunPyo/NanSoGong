@@ -15,14 +15,13 @@ export function useHomeScope() {
 }
 
 export const useHome = () => useQuery(homeQueryOptions(api, useHomeScope(), 'overview'))
-export const useHomeBriefing = (params) => useQuery(homeQueryOptions(api, useHomeScope(), 'briefing', params))
 export const useHomeCalendar = (params) => useQuery(homeCalendarQueryOptions(api, useHomeScope(), params))
 export const useHomeStore = () => useQuery(homeQueryOptions({ getStore }, useHomeScope(), 'store'))
 export const useHomeShortages = () => useQuery(homeShortagesQueryOptions(inventoryApi, useHomeScope()))
 
 export const useHomeSuggestions = (page) => useQuery(homeSuggestionsQueryOptions(api, useHomeScope(), page))
 
-const HOME_SUGGESTION_TYPES = HOME_PREVIEW_CATEGORIES.filter(({ type }) => type !== 'FINANCE').map(({ type }) => type)
+const HOME_SUGGESTION_TYPES = HOME_PREVIEW_CATEGORIES.map(({ type }) => type)
 
 export function useHomeSuggestionGroups() {
   const scope = useHomeScope()

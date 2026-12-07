@@ -7,6 +7,7 @@
   LLM 은 AI_PROVIDER 로 고른다: anthropic(기본, ANTHROPIC_API_KEY · AI_MODEL 선택) · openai(OPENAI_API_KEY · OPENAI_MODEL 필수)
   LangSmith 추적을 켜면(LANGSMITH_TRACING=true) LANGSMITH_API_KEY 도 필요하다.
   하나라도 없으면 이름만 알려 주고 바로 끝낸다 (값은 출력하지 않는다).
+- 지표: Prometheus 가 읽는 포트 9101 (app/metrics.py, LLM 토큰 · 호출 시간). 밖에 열지 않는다.
 - 로그는 표준 출력 JSON 한 줄씩 (app/logs.py). 작업을 처리하는 동안은 jobId · traceId 가 붙는다.
 - 표는 만들지 않는다. 배포할 때 python -m app.db.migrate 를 먼저 돌린다.
 - 종료 신호(SIGTERM · Ctrl+C)를 받으면 지금 작업을 끝낸 뒤 멈춘다.
@@ -48,6 +49,7 @@ from app.jobs.handlers import (
 from app.jobs.registry import JobRegistry
 from app.jobs.worker import Worker
 from app.logs import configure_logging
+from app.metrics import WORKER_METRICS_PORT, init_series, start_metrics_server
 from app.models.job import JobType
 from app.tracing import tracing_from_settings
 
@@ -193,6 +195,8 @@ def main() -> None:
         raise SystemExit(f"워커 환경변수가 없습니다: {', '.join(missing)}")
 
     worker, close = build_worker(settings)
+    start_metrics_server(WORKER_METRICS_PORT)
+    init_series([job_type.value for job_type in JobType], settings.model_name())   # 첫 호출이 합계에서 빠지지 않게
     stop = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())

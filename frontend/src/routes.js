@@ -32,9 +32,11 @@ import WeeklyCheckPushPage from '@/features/inventory/pages/WeeklyCheckPushPage'
 import AdjustPage from '@/features/inventory/pages/AdjustPage'
 import DiscardPage from '@/features/inventory/pages/DiscardPage'
 import OrderRecommendationPage from '@/features/purchase/pages/OrderRecommendationPage'
-import PriceComparePage from '@/features/purchase/pages/PriceComparePage'
-import AgentOrderPage from '@/features/purchase/pages/AgentOrderPage'
-import OrderEditPage from '@/features/purchase/pages/OrderEditPage'
+import SuggestionDetailPage from '@/features/purchase/pages/SuggestionDetailPage'
+import SuggestionJobPage from '@/features/purchase/pages/SuggestionJobPage'
+import OrderQueuePage from '@/features/purchase/pages/OrderQueuePage'
+import CheckoutPage from '@/features/purchase/pages/CheckoutPage'
+import CheckoutReturnPage from '@/features/purchase/pages/CheckoutReturnPage'
 import OrderListPage from '@/features/purchase/pages/OrderListPage'
 import OrderStatusPage from '@/features/purchase/pages/OrderStatusPage'
 import DirectOrderPage from '@/features/purchase/pages/DirectOrderPage'
@@ -106,10 +108,12 @@ export const ROUTES = [
   ['23-0 주간 재고 정비 알림', '/notifications/weekly-check', WeeklyCheckPushPage, 'UF-11'],
   ['23 실사 등록', '/inventory/adjust', AdjustPage, 'UF-11'],
   ['23-1 폐기·손실 등록', '/inventory/adjust/discard', DiscardPage, 'UF-11'],
-  ['24 발주 추천', '/orders/recommendation', OrderRecommendationPage, 'UF-12'],
-  ['24-1 가격 비교', '/orders/recommendation/compare', PriceComparePage, 'UF-12'],
-  ['24-7 AI 대신 주문', '/orders/agent', AgentOrderPage, 'UF-13'],
-  ['25 발주 조건 수정', '/orders/recommendation/edit', OrderEditPage, 'UF-12'],
+  ['24 발주 제안', '/orders/recommendation', OrderRecommendationPage, 'UF-12'],
+  ['24-1 발주 제안 상세 (후보 고르기 · 수량 고치기 · 승인)', '/orders/recommendation/:suggestionId', SuggestionDetailPage, 'UF-12'],
+  ['24-2 발주 제안 찾는 중', '/orders/recommendation/jobs/:jobId', SuggestionJobPage, 'UF-12'],
+  ['24-3 쇼핑몰별 주문 대기', '/orders/queue', OrderQueuePage, 'UF-13'],
+  ['24-4 결제만 남았어요 (시연용)', '/orders/checkout', CheckoutPage, 'UF-13'],
+  ['24-5 결제 돌아오기 (시연용)', '/orders/checkout/return', CheckoutReturnPage, 'UF-13'],
   ['26-0 발주 현황', '/orders', OrderListPage, 'UF-13'],
   ['26 발주 상태', '/orders/:id', OrderStatusPage, 'UF-13'],
   ['26-1 직접 주문 등록', '/orders/:id/direct', DirectOrderPage, 'UF-13'],
@@ -135,6 +139,7 @@ export const ROUTES = [
   ['44 쿠폰 관리', '/sales/promotions', PromotionPerformancePage, 'UF-08'],
   ['45 금융 · 매출', '/finance', SalesPage, 'UF-17'],
   ['45-1 금융 · 자금', '/finance/funds', FinancePage, '목업'],
+  ['45-2 자금 흐름 캘린더', '/finance/funds/calendar', FinancePage, '목업'],
   ['46 쿠폰 생성', '/benefits', PromotionHubPage, 'UF-07'],
   ['46-2 쿠폰 직접 등록', '/benefits/create', CouponCreatePage, '화면 시연'],
   ['46-1 쿠폰 관리', '/benefits/performance', PromotionPerformancePage, 'UF-08'],
