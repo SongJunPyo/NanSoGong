@@ -5,6 +5,7 @@ import { Button } from '@/components/common/ui'
 import { EmptyState } from '@/components/ui/empty-state'
 import { jobFailText, jobView } from '@/features/purchase/suggestionModel'
 import { useSuggestionJob } from '@/features/purchase/suggestionQueries'
+import { useAiSheetOpen } from '@/store/useAiJobNoticeStore'
 
 /**
  * 24-2 AI 가 후보를 찾는 중 (#466) — [발주 신청]으로 시작한 작업을 2초마다 보고, 제안이 저장되면 그 제안(24-1)으로 바꾼다
@@ -17,6 +18,8 @@ export default function SuggestionJobPage() {
   const job = useSuggestionJob(jobId)
   const view = jobView(job.data)
   const item = params.get('item')
+  // 이 화면이 결과로 바로 넘어가므로, 보고 있는 동안 끝나면 AI 도우미가 따로 알리지 않는다
+  useAiSheetOpen(`PURCHASE:${jobId}`, true)
 
   useEffect(() => {
     if (view.state === 'done') navigate(`/orders/recommendation/${view.suggestionId}`, { replace: true })
