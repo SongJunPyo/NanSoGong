@@ -5,7 +5,7 @@
     bash infra/demo-data/load.sh local
 
     cd ai
-    SMOKE_LOGIN_ID=demo-office SMOKE_PASSWORD=… python -m scripts.smoke
+    SMOKE_LOGIN_ID=demo-campus SMOKE_PASSWORD=… python -m scripts.smoke
     python -m scripts.smoke --only coupon --only sales      # 업무 고르기 (여러 번 줄 수 있다)
     python -m scripts.smoke --out ../smoke-result.md        # 결과 표를 파일로도 저장
     python -m scripts.smoke --env-file D:/다른/폴더/.env      # 저장소 루트가 아닌 .env (worktree 등)

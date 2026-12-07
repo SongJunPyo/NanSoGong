@@ -184,7 +184,7 @@ DB_URL= docker compose --profile ai --profile ai-worker up -d --build
 bash infra/demo-data/load.sh local
 
 cd ai
-SMOKE_LOGIN_ID=demo-home SMOKE_PASSWORD=… python -m scripts.smoke
+SMOKE_LOGIN_ID=demo-campus SMOKE_PASSWORD=… python -m scripts.smoke
 python -m scripts.smoke --only coupon --only rejected    # 업무 고르기 (여러 번 줄 수 있다)
 python -m scripts.smoke --out ../smoke-result.md         # 결과 표를 파일로도 저장
 ```
@@ -195,6 +195,7 @@ python -m scripts.smoke --out ../smoke-result.md         # 결과 표를 파일�
 - Spring 컨테이너의 `DB_URL` 이 로컬 postgres 가 아니면 시작하지 않는다. DB 는 로컬 postgres 컨테이너 안의 `psql` 로 읽기만 한다
 - 필요한 것: `.env` 의 `LANGSMITH_TRACING=true` · `LANGSMITH_API_KEY`(읽기 권한) · `AI_SERVICE_TOKEN`, 데모 계정 로그인(환경변수 `SMOKE_LOGIN_ID` · `SMOKE_PASSWORD`. 코드 · 커밋에 넣지 않는다). 모델은 워커와 같이 `.env` 의 `AI_PROVIDER` · `AI_MODEL` 을 따른다
 - `.env` 가 없는 폴더(git worktree 등)에서 돌릴 때: compose 와 스크립트에 모두 `--env-file <원래 폴더>/.env` 를 주고, 같은 로컬 DB 를 쓰려면 `COMPOSE_PROJECT_NAME=nansogong` 도 준다
+- 계정은 `demo-campus` 를 쓴다. 스모크는 그 매장에 AI 작업 · 제안을 남기므로 시연용 계정(`demo-home`)은 쓰지 않는다
 - 종료 코드: 0 = 모두 통과, 1 = 통과하지 못한 업무가 있음 (건너뜀 포함), 2 = 시작하지 못함
 - 출력은 작업 번호 · 상태 · 판정 · 추적 ID 뿐이다. 토큰 · 비용은 LangSmith 에서 본다
 
