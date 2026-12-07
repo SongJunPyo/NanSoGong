@@ -193,7 +193,7 @@ def run_browser_loop(
                 request = BrowserRequest(action=BrowserAction.READ)
                 continue
             if answer.code == BrowserErrorCode.REF_NOT_FOUND:
-                notes.append(f"{request.ref} 는 지금 화면에 없었다. 화면을 다시 읽었다")
+                notes.append(f"{request.ref} 로 하지 못했다: {mask_value(answer.message) or '지금 화면에 없다'}. 화면을 다시 읽었다")
                 request = BrowserRequest(action=BrowserAction.READ)
                 continue
             if answer.code == BrowserErrorCode.OUTSIDE_MALL:

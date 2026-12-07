@@ -11,14 +11,25 @@ contracts/browser-tools/README.md "명령 끝내기" 와 맞춘다.
   주문서 명령은 app/graphs/purchase_execute.py 가 run_browser_command 를 부른다. 조회 · 검색은 발주 제안 그래프에 붙일 때(#408)
 """
 
+import logging
 from dataclasses import dataclass
 from urllib.parse import quote
 
 import httpx
 
-from app.browser_loop import CHECKOUT_LIMITS, LOOKUP_LIMITS, LoopLimits, LoopResult, StepPicker, run_browser_loop
+from app.browser_loop import (
+    CHECKOUT_LIMITS,
+    LOOKUP_LIMITS,
+    LoopLimits,
+    LoopResult,
+    StepPicker,
+    describe,
+    run_browser_loop,
+)
 from app.clients.browser import BrowserToolClient
 from app.models.executor import CreateCheckoutPayload, LookupProductPayload, SearchProductsPayload
+
+logger = logging.getLogger(__name__)
 
 
 # 조회 · 검색 명령은 쇼핑몰 상태를 바꾸지 않는다. 실행기도 막지만(ACTION_NOT_ALLOWED) 모델이 처음부터 고르지 않게 적는다
@@ -80,6 +91,10 @@ def run_browser_command(
     """
     client = BrowserToolClient(executor_url, command_id, command_token, transport=transport)
     try:
-        return run_browser_loop(client, picker, task.goal, task.start_path, task.limits)
+        result = run_browser_loop(client, picker, task.goal, task.start_path, task.limits)
     finally:
         client.close()
+    # 상한에 걸린 이유를 나중에 볼 수 있게 행동 기록을 한 줄로 남긴다. 기록은 이미 가린 값(행동 · 요소 이름 · 결과 코드)이다
+    logger.info("브라우저 조작 끝: %s · 요청 %s번 · 기록: %s", result.outcome.value, result.steps,
+                " / ".join(f"{n}. {describe(step)}" for n, step in enumerate(result.history, start=1)))
+    return result

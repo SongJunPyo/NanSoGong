@@ -132,7 +132,23 @@ def test_missing_ref_rereads_the_page_and_tells_the_picker():
 
     assert [h["action"] for h in result.history][:3] == ["open", "click", "read"]
     assert result.history[1]["result"] == "REF_NOT_FOUND"
-    assert picker.notes[1] == ["e99 는 지금 화면에 없었다. 화면을 다시 읽었다"]
+    assert picker.notes[1] == ["e99 로 하지 못했다: 지금 화면에 없다. 화면을 다시 읽었다"]
+
+
+def test_missing_option_passes_the_executor_message_to_the_picker():
+    # 선택칸에 없는 항목이면 실행기가 항목 이름을 알려 준다. 선택기가 그것을 보고 다시 고른다
+    class OptionMissing(FakeBrowser):
+        def send(self, request):
+            if request.action == BrowserAction.TYPE and request.ref == "s1":
+                raise BrowserToolError(404, BrowserErrorCode.REF_NOT_FOUND, False,
+                                       "선택칸에 그 이름의 항목이 없습니다. 항목: 홀빈 (22,000원)")
+            return super().send(request)
+
+    browser, picker = with_cart(OptionMissing()), ScriptedPicker([type_("s1", "드립용"), click("e5"), click("e40")])
+
+    run(browser, picker)
+
+    assert picker.notes[1] == ["s1 로 하지 못했다: 선택칸에 그 이름의 항목이 없습니다. 항목: 홀빈 (22,000원). 화면을 다시 읽었다"]
 
 
 def test_blocked_page_keeps_the_current_page_and_tells_the_picker():
