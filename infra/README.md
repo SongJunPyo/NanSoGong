@@ -94,6 +94,7 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
    - AI 키 `AI_SERVICE_TOKEN` · `INTERNAL_API_TOKEN` · `AI_DB_PASSWORD` 가 없으면 서버가 뜨지 않아 배포가 실패한다. RDS 의 `ai` 스키마 · `ai_app` 계정은 배포 때 자동으로 만든다
 2. 스택 `nansogong-prod` (`prod.yml`, 40~50분: RDS Multi-AZ 20~30분 + CloudFront 10~20분)
    - 입력: `Environment=prod`, `DomainName=<도메인>`, `ApiDomainName=api.<도메인>`, `HostedZoneId`(드롭다운), `AlbCertificateArn=<서울 인증서>`, `CloudFrontCertificateArn=<버지니아 인증서>`, `AlarmEmail=<메일>`. 나머지는 기본값
+   - `PosFrameAncestors`: 화면을 iframe 으로 띄워도 되는 토스 POS 탭 출처 (CSP `frame-ancestors`, 공백 구분). 비우면 우리 사이트 안에서만 띄울 수 있어 POS 탭이 열리지 않는다. 값은 테스트 단말기에서 확인한다 ([pos-tab 로그인 유지](../docs/rules/backend.md#로그인-유지--서버-로그아웃))
    - 예전 데이터로 시작하려면 `DbSnapshotIdentifier` 에 RDS 스냅숏 이름을 넣는다. 비우면 빈 DB ([스냅숏에서 복원](#스냅숏에서-복원-prod))
    - 만들기 전 확인: VPC > 관리형 접두사 목록에서 `com.amazonaws.global.cloudfront.origin-facing` 의 ID 가 `CloudFrontPrefixListId` 기본값(`pl-22a6434b`)과 같은지
    - 스택 옵션 > **스택 실패 옵션: "성공적으로 프로비저닝된 리소스 보존"** 을 권장. 중간(예: CloudFront)에서 실패해도 다 만든 RDS 등을 지우지 않아서, 원인을 고친 뒤 스택 **업데이트**로 이어 갈 수 있다 (기본값이면 전부 지우고 처음부터 다시)

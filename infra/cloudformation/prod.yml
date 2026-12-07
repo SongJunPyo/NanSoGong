@@ -38,7 +38,7 @@ Metadata:
       - Label: { default: '1. Environment' }
         Parameters: [Environment]
       - Label: { default: '2. Domain and certificates (ACM certificates are created by hand)' }
-        Parameters: [DomainName, ApiDomainName, HostedZoneId, CloudFrontCertificateArn, AlbCertificateArn]
+        Parameters: [DomainName, ApiDomainName, HostedZoneId, CloudFrontCertificateArn, AlbCertificateArn, PosFrameAncestors]
       - Label: { default: '3. Network' }
         Parameters: [VpcCidr, CloudFrontPrefixListId]
       - Label: { default: '4. Database (RDS PostgreSQL)' }
@@ -62,6 +62,13 @@ Parameters:
   VpcCidr:
     Type: String
     Default: 10.20.0.0/16
+  # 화면을 iframe 으로 띄워도 되는 바깥 출처 (#562). 토스 POS 난소공 탭(pos-tab/)의 출처만 넣는다
+  PosFrameAncestors:
+    Type: String
+    Default: ''
+    AllowedPattern: '^[a-zA-Z0-9*:/._ -]*$'
+    ConstraintDescription: 'space-separated CSP source expressions without quotes or semicolons'
+    Description: 화면 응답의 CSP frame-ancestors 에 'self' 뒤로 붙는 출처 (공백으로 구분). 비우면 우리 사이트 안에서만 띄울 수 있어 POS 탭이 열리지 않는다 → 테스트 단말기에서 확인한 POS 탭 출처를 넣는다 (pos-tab/README.md)
   CloudFrontPrefixListId:
     Type: String
     Default: pl-22a6434b
@@ -888,6 +895,20 @@ Resources:
           return request;
         }
 
+  # 화면(S3) 응답 헤더: 다른 사이트가 화면을 iframe 으로 띄우지 못하게 한다 (클릭재킹 방지)
+  #   Refresh 쿠키가 SameSite=None 이라 다른 사이트 안에서도 로그인이 살아 있으므로 꼭 함께 건다 (#562)
+  #   허용: 우리 사이트 + PosFrameAncestors (토스 POS 탭). X-Frame-Options 는 출처 목록을 못 담아 쓰지 않는다
+  WebResponseHeadersPolicy:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub 'nansogong-${Environment}-web-headers'
+        Comment: allow framing only by this site and the Toss POS tab
+        SecurityHeadersConfig:
+          ContentSecurityPolicy:
+            ContentSecurityPolicy: !Sub "frame-ancestors 'self' ${PosFrameAncestors}"
+            Override: true
+
   Distribution:
     Type: AWS::CloudFront::Distribution
     Properties:
@@ -919,6 +940,7 @@ Resources:
           ViewerProtocolPolicy: redirect-to-https
           Compress: true
           CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6        # Managed-CachingOptimized
+          ResponseHeadersPolicyId: !Ref WebResponseHeadersPolicy
           FunctionAssociations:
             - EventType: viewer-request
               FunctionARN: !GetAtt SpaRewriteFunction.FunctionMetadata.FunctionARN
