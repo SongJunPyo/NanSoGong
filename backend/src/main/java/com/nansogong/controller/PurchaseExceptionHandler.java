@@ -36,6 +36,9 @@ public class PurchaseExceptionHandler {
             case 409 -> "CONFLICT";
             default -> "REQUEST_FAILED";
         };
+        if (exception instanceof com.nansogong.exception.BusinessException business) {
+            code = business.getCode();   // 화면이 나눠 처리하는 코드 (예: 주문서 만들기 409 MALL_AUTH_REQUIRED → 쇼핑몰 연결 안내, #408)
+        }
         String message = StringUtils.hasText(exception.getReason()) ? exception.getReason() : "요청을 처리할 수 없어요";
         return ResponseEntity.status(exception.getStatusCode()).body(new PurchaseError(code, message));
     }

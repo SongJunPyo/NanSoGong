@@ -709,6 +709,14 @@ public class PurchaseOrderService {
         return detail(order);
     }
 
+    /** 발주 상세 (매장 권한은 부르는 쪽이 이미 확인했을 때, #408 주문서 응답) */
+    @Transactional(readOnly = true)
+    public PurchaseOrderResponse getOrderUnchecked(Long storeId, Long purchaseOrderId) {
+        PurchaseOrder order = purchaseOrderRepository.findByIdAndStoreId(purchaseOrderId, storeId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "발주를 찾을 수 없습니다: " + purchaseOrderId));
+        return detail(order);
+    }
+
     private PurchaseOrderResponse detail(PurchaseOrder order) {
         String supplierName = purchaseSupplierRepository.findById(order.getSupplierId()).map(PurchaseSupplier::getName).orElse(null);
         List<PurchaseOrderItem> lines = purchaseOrderItemRepository.findByPurchaseOrderIdOrderById(order.getId());

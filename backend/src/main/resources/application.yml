@@ -143,6 +143,9 @@ app:
   #    false 면 작업을 등록하지 않는다. 테스트는 src/test/resources/config/application.yml 에서 끈다
   purchase:
     send-job-enabled: true
+    # 🛒 쇼핑몰 주문서 (#408): 실행기 주소. 비면 명령을 보내지 않는다 (실행기 배치 #467 전). checkout-job = 다시 보내기 · 만료 30초 작업
+    executor-base-url: ${EXECUTOR_BASE_URL:}
+    checkout-job-enabled: true
     # 발주 제안이 대안을 찾는 제휴 쇼핑몰 (#457 결정 5). key = 거래처 mall_key. 지금은 시연용 데모 쇼핑몰 2곳
     #   base-url = 사장님 브라우저가 여는 쇼핑몰 주소 (난소공과 연결하기 화면, #465)
     #   server-base-url = Spring 이 연결 토큰을 받으러 부르는 주소. 비우면 base-url. Docker 앱은 docker-compose.yml 이 host.docker.internal 로 넣는다

@@ -18,6 +18,15 @@ import com.nansogong.repository.PurchaseSupplierRepository;
 import com.nansogong.repository.StoreRepository;
 import com.nansogong.repository.SuggestionRepository;
 import org.junit.jupiter.api.BeforeEach;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.web.util.UriComponentsBuilder;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -53,11 +62,26 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * 후보 (배송비 3,000): 우유 9개 × 25,000 = 225,000 (B-3101 · OPT-B "기본") / 원두 10개 × 20,000 = 200,000 (B-5001 · OPT-A "홀빈")
  * → 새벽곳간 주문 대기 상한 431,000
  */
-@SpringBootTest(properties = {"app.inventory.deduct-job-enabled=false", "app.purchase.send-job-enabled=false"})
+@SpringBootTest(properties = {"app.inventory.deduct-job-enabled=false", "app.purchase.send-job-enabled=false",
+        "app.purchase.checkout-job-enabled=false", "app.internal.token=test-internal-token"})
 @Import(TestcontainersConfig.class)
 abstract class PurchaseCheckoutTestBase {
 
     protected static final ZoneId KST = ZoneId.of("Asia/Seoul");
+    protected static final JsonMapper JSON = JsonMapper.builder().build();
+    /** 새벽곳간 연결 토큰 교환을 받는 가짜 쇼핑몰 · 명령을 받는 가짜 실행기. 모든 주문서 테스트가 같은 서버 · 같은 Spring 문맥을 쓴다 */
+    protected static final FakeMallConnect MALL = new FakeMallConnect();
+    protected static final FakeExecutor EXECUTOR = new FakeExecutor();
+
+    @DynamicPropertySource
+    static void checkoutProperties(DynamicPropertyRegistry registry) {
+        MALL.register(registry);
+        // 목록 설정은 한 칸만 덮어도 목록 전체가 바뀐다 → 한바구니도 다시 넣는다
+        registry.add("app.purchase.partner-malls[1].key", () -> "hanbaguni");
+        registry.add("app.purchase.partner-malls[1].name", () -> "한바구니");
+        registry.add("app.purchase.partner-malls[1].base-url", () -> "http://hanbaguni.test");
+        EXECUTOR.register(registry);
+    }
 
     @Autowired protected WebApplicationContext context;
     @Autowired protected MemberRepository memberRepository;
@@ -86,6 +110,21 @@ abstract class PurchaseCheckoutTestBase {
         beanId = item("원두", ItemUnit.G, "봉");
         syrupId = item("바닐라시럽", ItemUnit.ML, "병");
         orders = "/api/stores/" + storeId + "/purchase-orders";
+        EXECUTOR.reset();
+    }
+
+    /** 새벽곳간을 '난소공과 연결하기'로 연결한다 (#465 흐름 그대로, 가짜 쇼핑몰이 토큰을 준다) */
+    protected void connectSaebyeok() throws Exception {
+        ObjectNode body = (ObjectNode) JSON.readTree(Files.readString(Path.of("../contracts/mall-connect/token.response.json")));
+        body.put("accessToken", "mall-token-" + storeId);
+        body.put("expiresAt", Instant.now().plus(7, ChronoUnit.DAYS).toString());
+        MALL.reply(200, JSON.writeValueAsString(body));
+        String base = "/api/stores/" + storeId + "/integrations/malls/saebyeok";
+        String started = user(post(base + "/connect-requests")).andReturn().getResponse().getContentAsString();
+        String url = JSON.readTree(started).get("authorizeUrl").asString();
+        String state = URLDecoder.decode(UriComponentsBuilder.fromUriString(url).build().getQueryParams().getFirst("state"), StandardCharsets.UTF_8);
+        user(post(base + "/connections").contentType(MediaType.APPLICATION_JSON)
+                .content(JSON.writeValueAsString(Map.of("state", state, "code", "c-" + storeId))));
     }
 
     /** 새벽곳간 주문 대기 (우유 · 원두 두 줄). @return 주문 대기 발주 번호 */
