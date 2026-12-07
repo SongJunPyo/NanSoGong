@@ -45,8 +45,9 @@ CHECKOUT = COMMAND_ADAPTER.validate_python(
     ("/main", Page(PageKind.MAIN)),
     ("/main?ref=logo", Page(PageKind.MAIN)),
     ("/search?sword=원두", Page(PageKind.SEARCH, keyword="원두")),
-    ("/search?sword=%EC%9B%90%EB%91%90&page=1&sorted_type=price_asc", Page(PageKind.SEARCH, keyword="원두")),
-    ("/search?sword=&category=유제품", Page(PageKind.SEARCH, keyword="")),          # 머리말 분류 링크
+    ("/search?sword=%EC%9B%90%EB%91%90&page=1", Page(PageKind.SEARCH, keyword="원두")),   # 머리말 검색창
+    ("/search?sword=%EC%9B%90%EB%91%90&page=1&sorted_type=price_asc", Page(PageKind.SEARCH, keyword="원두", narrowed=True)),
+    ("/search?sword=&category=유제품", Page(PageKind.SEARCH, keyword="", narrowed=True)),   # 머리말 분류 링크
     ("/search", Page(PageKind.SEARCH, keyword=None)),
     ("/search?sword=우유&sword=원두", Page(PageKind.SEARCH, keyword=None)),          # 검색어가 둘이면 무엇인지 모른다
     ("/goods/5100201", Page(PageKind.GOODS, product_id="5100201")),
@@ -219,6 +220,12 @@ def test_lookup_answer_page(target, answer):
     ("/search?sword=", False),
     ("/search", False),
     ("/search?sword=하우스 블렌드 원두&sword=우유", False),
+    # 필터 · 정렬 · 2쪽 이상은 전체 결과의 일부라 답이 아니다
+    ("/search?sword=하우스 블렌드 원두&category=원두/커피", False),
+    ("/search?sword=하우스 블렌드 원두&delivery=DAWN&page=1", False),
+    ("/search?sword=하우스 블렌드 원두&sorted_type=price_asc", False),
+    ("/search?sword=하우스 블렌드 원두&page=2", False),
+    ("/search?sword=하우스 블렌드 원두&page=", False),
     ("/goods/5100201", False),
     ("/main", False),
 ])

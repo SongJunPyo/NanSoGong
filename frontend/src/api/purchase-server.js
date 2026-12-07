@@ -33,6 +33,7 @@ export function createPurchaseApi(request) {
     getNeeds: (storeId, { signal } = {}) => request(`${store(storeId)}/purchase-orders/needs`, { signal }),
     /**
      * 발주 신청 (#463, PurchaseSuggestController `POST …/purchase-orders/suggestion-jobs`). 품목마다 AI 제안 작업 하나.
+     * 단골 가게(#423)는 AI 작업 없이 바로 제안을 만들어 started 에 suggestionId 를 준다 (job = null).
      * 응답 { started[{ itemId, itemName, created, job, suggestionId }], skipped[{ itemId, itemName, reason, needReasons }] }
      *   열린 제안이 있으면 started 에 suggestionId (job = null), 작업 중이거나 새로 시작하면 job
      */
@@ -50,8 +51,17 @@ export function createPurchaseApi(request) {
     /** 승인(candidateId 필수) · 보류 · 반려 */
     decideSuggestion: (storeId, suggestionId, { decision, candidateId = null, reason = null }) =>
       request(`${orders(storeId)}/suggestions/${encodeURIComponent(suggestionId)}/decisions`, json('POST', { decision, reason, candidateId })),
-    /** 쇼핑몰별 주문 대기 (#464). [{ purchaseOrderId, supplierName, mallKey, lines[], itemsAmount, shippingFee, maxTotalAmount, expectedArrival }] */
+    /**
+     * 주문 대기 (#464 · #423). [{ purchaseOrderId, supplierName, mallKey, orderMethod(BROWSER · MANUAL), supplierContact, lines[], itemsAmount, pricedAmount,
+     *   shippingFee, maxTotalAmount, expectedArrival }]. 단골 가게는 단가를 모르는 줄이 있으면 itemsAmount · maxTotalAmount 가 null
+     */
     getQueues: (storeId, { signal } = {}) => request(`${orders(storeId)}/queues`, { signal }),
+    /**
+     * 단골 가게 주문 결과 입력 (#423, `POST …/purchase-orders/{id}/manual-result`). 연락해서 실제로 주문한 수량 · 단가 · 배송비.
+     * items[{ purchaseOrderItemId, qty, unitPrice }] 는 주문 대기에 남은 줄 전부 (주문 안 함 = qty 0). 응답은 발주 상세 (REQUESTED · 결제 UNKNOWN)
+     */
+    recordManualResult: (storeId, purchaseOrderId, { items, shippingFee = null, orderedAt = null }) =>
+      request(`${orders(storeId)}/${encodeURIComponent(purchaseOrderId)}/manual-result`, json('POST', { items, shippingFee, orderedAt })),
     /** 주문 대기에서 품목 빼기 (#464). 응답은 발주 상세. 마지막 줄을 빼면 발주가 취소된다 */
     removeQueueLine: (storeId, purchaseOrderId, lineId) =>
       request(`${orders(storeId)}/${encodeURIComponent(purchaseOrderId)}/lines/${encodeURIComponent(lineId)}/removal`, { method: 'POST' }),

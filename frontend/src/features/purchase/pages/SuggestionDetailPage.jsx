@@ -11,8 +11,9 @@ import { toast } from '@/components/ui/toast'
 import { won } from '@/lib/format'
 import { eulReul } from '@/features/purchase/channels'
 import {
-  EDIT_REASONS, REJECT_REASONS, arrivalText, candidateView, editLines,
+  EDIT_REASONS, REJECT_REASONS, arrivalText, candidateView, editLines, manualApproveText, manualLines,
 } from '@/features/purchase/suggestionModel'
+import { ManualContactSheet, ManualResultSheet } from '@/features/purchase/components/ManualOrderSheets'
 import {
   useCandidateNames, useDecideSuggestion, useEditSuggestion, usePurchaseSuggestion,
 } from '@/features/purchase/suggestionQueries'
@@ -30,6 +31,8 @@ const CLOSED_TEXT = {
  *   후보마다 단가 · 배송비 · 총액 · 도착일 · 대안 사유. 금액은 서버 계산 그대로 (첫 후보 = 가장 싼 후보 = 추천)
  *   [수량 고치기] → 이유와 함께 새 버전 (POST …/edits, 25 발주 조건 수정을 대신한다)
  *   승인 → 쇼핑몰은 주문 대기(24-3)에 모인다. 보류 · 반려는 후보를 보지 않는다
+ *   단골 가게 줄(#423, 상품 코드 없음): AI 없이 필요량으로 만든 제안. 금액을 모르면 수량만 보여 준다.
+ *     [승인하고 연락하기] → 그 가게 주문 대기에 모인 품목으로 연락 시트(전화 · 문자) → [주문했어요 · 결과 입력] → 발주 기록
  */
 export default function SuggestionDetailPage() {
   const { suggestionId } = useParams()
@@ -60,6 +63,7 @@ function Detail({ suggestion }) {
   const [editing, setEditing] = useState(false)
   const [rejecting, setRejecting] = useState(false)
   const [rejectReason, setRejectReason] = useState('')
+  const [manual, setManual] = useState(null) // 단골 가게 승인 뒤 { step: 'contact' | 'result', order, supplierName, contact }
   const open = OPEN.includes(suggestion.status)
   const chosen = views.find((view) => view.id === picked)
 
@@ -71,6 +75,11 @@ function Detail({ suggestion }) {
 
   const approve = () =>
     send({ decision: 'APPROVED', candidateId: picked }, (result) => {
+      if (chosen.manual) {
+        // 단골 가게: 승인 직후 연락 시트 (주문 대기에 지금까지 모인 품목 전체로 연락한다)
+        setManual({ step: 'contact', order: result.purchaseOrder, supplierName: chosen.place, contact: chosen.contact })
+        return
+      }
       const browser = result.purchaseOrder?.orderMethod === 'BROWSER'
       if (result.supplierCreated) toast(`${eulReul(chosen.place)} 거래처로 추가했어요. 주문서를 만들려면 쇼핑몰 연결이 필요해요`, { tone: 'info' })
       else toast(browser ? `${chosen.place} 주문 대기에 담았어요` : '승인했어요. 거래처로 주문을 보내요', { tone: 'success' })
@@ -94,6 +103,7 @@ function Detail({ suggestion }) {
         <div className="flex flex-wrap items-center gap-1.5">
           {suggestion.status === 'ON_HOLD' && <Pill tone="amber">보류 중</Pill>}
           {suggestion.changeSource === 'OWNER_EDITED' && <Pill tone="gray">수량 고침</Pill>}
+          {suggestion.changeSource === 'SYSTEM_GENERATED' && <Pill tone="gray">필요량으로 계산</Pill>}
           {suggestion.version > 1 && <Pill tone="gray">{suggestion.version}번째 버전</Pill>}
         </div>
         <H1>{suggestion.title}</H1>
@@ -120,7 +130,7 @@ function Detail({ suggestion }) {
             수량 고치기
           </Button>
           <ButtonLoading loading={decide.isPending && decide.variables?.decision === 'APPROVED'} loadingText="승인하고 있어요" disabled={!chosen || decide.isPending} onClick={approve}>
-            {chosen ? `${chosen.place} 후보로 승인 · ${won(chosen.total)}원` : '후보를 골라 주세요'}
+            {!chosen ? '후보를 골라 주세요' : chosen.manual ? manualApproveText(chosen) : `${chosen.place} 후보로 승인 · ${won(chosen.total)}원`}
           </ButtonLoading>
           <ButtonRow>
             <Button variant="secondary" disabled={decide.isPending || suggestion.status === 'ON_HOLD'} onClick={hold}>
@@ -134,6 +144,30 @@ function Detail({ suggestion }) {
       )}
 
       {editing && <EditSheet suggestion={suggestion} views={views} onClose={() => setEditing(false)} />}
+
+      {manual && (
+        <>
+          <ManualContactSheet
+            open={manual.step === 'contact'}
+            supplierName={manual.supplierName}
+            contact={manual.contact}
+            lines={manualLines(manual.order)}
+            onClose={() => {
+              toast(`${manual.supplierName} 주문 대기에 담았어요. 연락한 뒤 결과를 입력해 주세요`, { tone: 'info' })
+              navigate('/orders/queue')
+            }}
+            onResult={() => setManual((prev) => ({ ...prev, step: 'result' }))}
+          />
+          <ManualResultSheet
+            open={manual.step === 'result'}
+            purchaseOrderId={manual.order?.id}
+            supplierName={manual.supplierName}
+            lines={manualLines(manual.order)}
+            onClose={() => setManual((prev) => ({ ...prev, step: 'contact' }))}
+            onDone={() => navigate('/orders')}
+          />
+        </>
+      )}
 
       <Sheet
         open={rejecting}
@@ -169,18 +203,35 @@ function CandidateCard({ view, recommended, selected, disabled, onSelect }) {
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-label font-bold text-ink">{view.place}</span>
         {recommended && <Pill tone="blue">추천</Pill>}
+        {view.manual && <Pill tone="gray">단골 가게</Pill>}
         {view.partner && <Pill tone="gray">새 쇼핑몰</Pill>}
       </div>
       <p className="text-body text-ink">{view.productName}</p>
       {view.sellerName && <p className="text-caption text-ink-sub">판매자 {view.sellerName}</p>}
       {view.altReason && <p className="rounded-input bg-warning-bg px-3 py-2 text-caption text-warning">{view.altReason}</p>}
       <Divider />
-      <KV label="단가" value={view.unitPrice === null ? '—' : `${won(view.unitPrice)}원 × ${view.qty.toLocaleString('ko-KR')}개`} />
-      <KV label="배송비" value={`${won(view.shippingFee)}원`} />
-      <div className="flex items-baseline justify-between">
-        <span className="text-label font-bold text-ink">총액</span>
-        <span className="num text-h2 font-bold text-woori-deep">{view.total === null ? '—' : `${won(view.total)}원`}</span>
-      </div>
+      {view.manual ? (
+        <>
+          <KV label="수량" value={`${view.qty.toLocaleString('ko-KR')}개`} />
+          <KV label="예상 단가" value={view.unitPrice === null ? '산 적 없음 · 주문 뒤 입력' : `${won(view.unitPrice)}원 (지난 주문 기준)`} />
+          {view.total !== null && (
+            <div className="flex items-baseline justify-between">
+              <span className="text-label font-bold text-ink">예상 금액</span>
+              <span className="num text-h2 font-bold text-woori-deep">{won(view.total)}원</span>
+            </div>
+          )}
+          <p className="text-caption text-ink-sub">단골 가게라 승인하면 전화 · 문자로 주문하고 실제 금액을 입력해요</p>
+        </>
+      ) : (
+        <>
+          <KV label="단가" value={view.unitPrice === null ? '—' : `${won(view.unitPrice)}원 × ${view.qty.toLocaleString('ko-KR')}개`} />
+          <KV label="배송비" value={`${won(view.shippingFee)}원`} />
+          <div className="flex items-baseline justify-between">
+            <span className="text-label font-bold text-ink">총액</span>
+            <span className="num text-h2 font-bold text-woori-deep">{view.total === null ? '—' : `${won(view.total)}원`}</span>
+          </div>
+        </>
+      )}
       <p className="text-caption text-ink-sub">{arrivalText(view.expectedArrival)}</p>
     </label>
   )

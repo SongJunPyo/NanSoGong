@@ -2,6 +2,7 @@ package com.nansogong.service;
 
 import com.nansogong.dto.InventoryItemResponse;
 import com.nansogong.dto.PurchaseOrderCreateRequest;
+import com.nansogong.dto.PurchaseManualResultRequest;
 import com.nansogong.dto.PurchaseOrderResponse;
 import com.nansogong.model.PurchasePaymentStatus;
 import com.nansogong.dto.PurchaseCheckoutLine;
@@ -40,6 +41,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.LinkedHashMap;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -68,6 +70,8 @@ public class PurchaseOrderService {
     private static final String CANCEL_REASON = "발주 취소";
     /** 주문 대기에서 뺀 줄의 close_reason (#464) */
     static final String QUEUE_REMOVE_REASON = "주문 대기에서 뺌";
+    /** 단골 가게 결과 입력에서 주문하지 않은 줄(qty 0)의 close_reason (#423). 지난 단가 조회가 이 줄을 뺀다 */
+    static final String MANUAL_NOT_ORDERED_REASON = "주문 안 함";
     /** 관리 단위 수량 소수 자리 (DECIMAL(19,3)) */
     private static final int QTY_SCALE = 3;
     /** 도착 예정일(날짜)을 비교하는 기준 시간대 */
@@ -167,7 +171,8 @@ public class PurchaseOrderService {
     // ---- 쇼핑몰 주문 대기 (#464 · #457 결정 6) ----
 
     /**
-     * 쇼핑몰(BROWSER) 후보 승인을 그 쇼핑몰의 주문 대기에 줄 하나로 더한다 (발주 제안 승인이 부른다). 열린 주문 대기가 없으면 만든다.
+     * 쇼핑몰(BROWSER) 후보 · 단골 가게(MANUAL, #423) 줄 승인을 그 거래처의 주문 대기에 줄 하나로 더한다 (발주 제안 승인이 부른다). 열린 주문 대기가 없으면 만든다.
+     * 단골 가게 줄은 단가를 모를 수 있다 (그때 주문 대기 금액도 null, 결과 입력에서 채운다).
      * 줄에 승인(approvalId) · 후보 단독 배송비를 두고, 주문 대기 금액(상품 금액 · 배송비 · 총액 = 금액 상한) · 도착 예정일을 남은 줄로 다시 정한다.
      * 보내기 실행 요청은 만들지 않는다 ([주문서 만들기], #408). 줄은 끝나지 않은 발주의 줄이라 바로 입고 예정에 들어간다.
      * 같은 승인으로 다시 부르면 줄을 더하지 않고 그 줄의 발주를 돌려준다. 부르는 쪽 트랜잭션(결정 기록)에 묶인다. 매장 권한은 부르는 쪽이 확인한다.
@@ -176,7 +181,7 @@ public class PurchaseOrderService {
      * @throws ResponseStatusException 409: 없거나 다른 매장 · 사용 중지된 품목이면 (승인하지 않는다)
      */
     @Transactional(propagation = Propagation.MANDATORY)
-    public PurchaseOrderResponse addToQueue(Long storeId, Long supplierId, Long approvalId, ApprovedLine line) {
+    public PurchaseOrderResponse addToQueue(Long storeId, Long supplierId, PurchaseOrderChannel orderMethod, Long approvalId, ApprovedLine line) {
         Optional<PurchaseOrderItem> existing = purchaseOrderItemRepository.findByStoreIdAndApprovalId(storeId, approvalId);
         if (existing.isPresent()) {
             return detail(lockOrder(storeId, existing.get().getPurchaseOrderId()));
@@ -185,7 +190,7 @@ public class PurchaseOrderService {
         purchaseOrderRepository.lockQueue(storeId, supplierId);
         // 잠그며 읽는다 (그사이 취소된 주문 대기면 빈 값 → 새로 만든다. 먼저 읽고 잠그면 취소가 되돌아간다, #464 리뷰)
         PurchaseOrder queue = purchaseOrderRepository.findOpenQueue(storeId, supplierId)
-                .orElseGet(() -> purchaseOrderRepository.saveAndFlush(PurchaseOrder.queue(storeId, supplierId, queueKey(storeId, supplierId))));
+                .orElseGet(() -> purchaseOrderRepository.saveAndFlush(PurchaseOrder.queue(storeId, supplierId, orderMethod, queueKey(storeId, supplierId))));
         purchaseOrderItemRepository.saveAndFlush(PurchaseOrderItem.queued(storeId, queue.getId(), line.itemId(), BigDecimal.valueOf(line.qty()),
                 line.unitsPerOrder(), line.unitPrice(), line.productName(), line.productRef(), line.optionId(), line.optionName(),
                 purchaseUnitOf(items.get(line.itemId())), approvalId, line.shippingFee()));
@@ -226,7 +231,9 @@ public class PurchaseOrderService {
                     .toList();
             return new PurchaseQueueResponse(queue.getId(), queue.getSupplierId(), supplier == null ? null : supplier.getName(),
                     supplier == null ? null : supplier.getMallKey(), lines, queue.getSubtotal(), queue.getShippingFee(),
-                    queue.getTotalAmount(), queue.getExpectedArrival(), queue.getCreatedAt());
+                    queue.getTotalAmount(), queue.getExpectedArrival(), queue.getCreatedAt(), queue.getOrderMethod(),
+                    queue.getOrderMethod() == PurchaseOrderChannel.MANUAL && supplier != null ? supplier.getContact() : null,
+                    pricedAmount(linesByOrder.getOrDefault(queue.getId(), List.of())));
         }).toList();
     }
 
@@ -278,8 +285,8 @@ public class PurchaseOrderService {
     @Transactional(propagation = Propagation.MANDATORY)
     public List<PurchaseCheckoutLine> beginCheckout(Long storeId, Long purchaseOrderId, LocalDate today) {
         PurchaseOrder order = lockOrder(storeId, purchaseOrderId);
-        if (!order.isQueue()) {
-            throw conflict("주문 대기에 있는 발주만 주문서를 만들 수 있어요 (" + order.getStatus() + "): " + order.getId());
+        if (!order.isQueue() || order.getOrderMethod() != PurchaseOrderChannel.BROWSER) {
+            throw conflict("쇼핑몰 주문 대기에 있는 발주만 주문서를 만들 수 있어요 (" + order.getStatus() + "): " + order.getId());
         }
         List<PurchaseOrderItem> open = purchaseOrderItemRepository.findByPurchaseOrderIdOrderById(order.getId()).stream()
                 .filter(line -> !line.getLineStatus().isFinished())
@@ -423,27 +430,134 @@ public class PurchaseOrderService {
         return remaining;
     }
 
-    /** 주문 대기 금액: 상품 금액 = Σ 줄 금액, 배송비 = Σ 줄 배송비(없으면 0). 끝난 줄(뺀 줄 등)은 넣지 않는다. 금액 상한 = 둘의 합 */
+    /**
+     * 주문 대기 금액: 상품 금액 = Σ 줄 금액, 배송비 = Σ 줄 배송비(없으면 0). 끝난 줄(뺀 줄 등)은 넣지 않는다. 금액 상한 = 둘의 합.
+     * 단가를 모르는 단골 가게 줄이 하나라도 있으면 상품 금액은 null (0원으로 채우지 않는다, #423)
+     */
     record QueueAmounts(BigDecimal subtotal, BigDecimal shippingFee) {}
 
     static QueueAmounts queueAmounts(List<PurchaseOrderItem> lines) {
         List<PurchaseOrderItem> open = lines.stream().filter(line -> !line.getLineStatus().isFinished()).toList();
-        BigDecimal subtotal = open.stream().map(PurchaseOrderService::lineAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal subtotal = open.stream().anyMatch(line -> line.getUnitPrice() == null) ? null
+                : open.stream().map(PurchaseOrderService::lineAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal shipping = open.stream().map(line -> line.getShippingFee() == null ? BigDecimal.ZERO : line.getShippingFee())
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         return new QueueAmounts(subtotal, shipping);
     }
 
-    /** 줄 금액 = 수량 × 단가 (원 아래 둘째 자리 반올림) */
+    /** 줄 금액 = 수량 × 단가 (원 아래 둘째 자리 반올림). 단가를 모르면 null */
     private static BigDecimal lineAmount(PurchaseOrderItem line) {
-        return line.getUnitPrice().multiply(line.getQuantity()).setScale(2, RoundingMode.HALF_UP);
+        return line.getUnitPrice() == null ? null : line.getUnitPrice().multiply(line.getQuantity()).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /** 단가를 아는 줄만 더한 상품 금액 (끝난 줄 제외). 단골 가게 주문 대기에 단가를 모르는 줄이 있을 때 화면이 함께 보여 준다 (#423) */
+    static BigDecimal pricedAmount(List<PurchaseOrderItem> lines) {
+        return lines.stream().filter(line -> !line.getLineStatus().isFinished()).map(PurchaseOrderService::lineAmount)
+                .filter(java.util.Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    // ---- 단골 가게 주문 결과 입력 (#423) ----
+
+    /**
+     * 단골 가게 주문 결과 입력: 사장님이 가게에 연락해 주문한 뒤 실제 수량 · 단가 · 배송비를 넣는다 → 발주 REQUESTED · 결제 UNKNOWN.
+     * 금액은 서버가 다시 계산한다 (직접 발주와 같은 규칙: 줄 금액 = 수량 × 단가, 총액 = 상품 금액 + 배송비).
+     * - 단골 가게 주문 대기(READY_TO_SEND · MANUAL)만 받는다 (아니면 409)
+     * - 주문 대기에 남은 줄을 모두 보내야 한다. 빠진 줄 · 이 발주에 없는 줄 · 같은 줄 두 번은 400 (화면 오류로 빠진 줄과 일부러 안 산 줄을 구분할 수 없어서)
+     * - qty 0 = 주문 안 함: 수량은 그대로 두고(quantity > 0 제약) CLOSED_REMAINING("주문 안 함")으로 닫아 입고 예정 · 금액에서 뺀다. 모두 0 이면 400 (발주 취소로)
+     * - qty > 0 이면 단가가 필요하다 (400). 승인 수량과 달라도 받는다. 승인 범위는 고치지 않는다
+     * - 주문 시각이 없으면 지금, 미래면 400
+     * - 이미 결과를 입력한 발주에 같은 내용을 다시 보내면 바꾸지 않고 지금 상태를 준다 (응답 유실 후 재시도). 내용이 다르면 409
+     */
+    @Transactional
+    public PurchaseOrderResponse recordManualResult(Long memberId, Long storeId, Long purchaseOrderId, PurchaseManualResultRequest request) {
+        storeService.checkOwner(memberId, storeId);
+        PurchaseOrder order = lockOrder(storeId, purchaseOrderId);
+        List<PurchaseOrderItem> all = purchaseOrderItemRepository.findByPurchaseOrderIdOrderById(order.getId());
+        Map<Long, PurchaseManualResultRequest.Line> wanted = new LinkedHashMap<>();
+        for (PurchaseManualResultRequest.Line line : request.items()) {
+            if (wanted.putIfAbsent(line.purchaseOrderItemId(), line) != null) {
+                throw badRequest("같은 품목을 두 번 보냈어요: " + line.purchaseOrderItemId());
+            }
+        }
+        if (!order.isManualQueue()) {
+            if (sameManualResult(order, all, wanted, request.shippingFee())) {
+                return detail(order);
+            }
+            throw conflict("결과를 입력할 수 있는 단골 가게 주문 대기가 아니에요 (" + order.getOrderMethod() + " · " + order.getStatus() + "): " + order.getId());
+        }
+        List<PurchaseOrderItem> open = all.stream().filter(line -> !line.getLineStatus().isFinished()).toList();
+        Set<Long> openIds = open.stream().map(PurchaseOrderItem::getId).collect(Collectors.toSet());
+        List<Long> unknown = wanted.keySet().stream().filter(id -> !openIds.contains(id)).toList();
+        if (!unknown.isEmpty()) {
+            throw badRequest("이 주문 대기에 없는 품목이에요: " + unknown);
+        }
+        List<Long> missing = openIds.stream().filter(id -> !wanted.containsKey(id)).sorted().toList();
+        if (!missing.isEmpty()) {
+            throw badRequest("주문 대기의 품목을 모두 보내 주세요 (주문하지 않은 품목은 수량 0): " + missing);
+        }
+        if (wanted.values().stream().allMatch(line -> line.qty().signum() == 0)) {
+            throw badRequest("주문한 품목이 없어요. 주문하지 않았으면 발주를 취소해 주세요");
+        }
+        if (wanted.values().stream().anyMatch(line -> line.qty().signum() > 0 && line.unitPrice() == null)) {
+            throw badRequest("주문한 품목의 단가를 넣어 주세요");
+        }
+        Instant orderedAt = request.orderedAt() == null ? Instant.now() : request.orderedAt().toInstant();
+        if (orderedAt.isAfter(Instant.now())) {
+            throw badRequest("주문 시각은 미래일 수 없습니다");
+        }
+        Instant now = Instant.now();
+        BigDecimal subtotal = BigDecimal.ZERO;
+        for (PurchaseOrderItem line : open) {
+            PurchaseManualResultRequest.Line result = wanted.get(line.getId());
+            if (result.qty().signum() == 0) {
+                line.closeRemaining(MANUAL_NOT_ORDERED_REASON, now);
+                continue;
+            }
+            line.recordManualResult(result.qty(), result.unitPrice());
+            subtotal = subtotal.add(lineAmount(line));
+        }
+        BigDecimal total = request.shippingFee() == null ? subtotal : subtotal.add(request.shippingFee());
+        if (total.precision() - total.scale() > MONEY_INTEGER_DIGITS) {
+            throw badRequest("발주 금액이 너무 큽니다: " + total);
+        }
+        order.markManualOrdered(subtotal, request.shippingFee(), orderedAt);
+        purchaseOrderItemRepository.flush();
+        purchaseOrderRepository.flush();
+        log.info("단골 가게 주문 결과 입력 storeId={} purchaseOrderId={} lines={}", storeId, order.getId(), open.size());
+        return detail(order);
+    }
+
+    /** 이미 결과를 입력한 단골 가게 발주에 같은 내용을 다시 보냈는지 (주문 안 함 = 그 이유로 닫힌 줄, 그 밖은 수량 · 단가가 같은 줄) */
+    private static boolean sameManualResult(PurchaseOrder order, List<PurchaseOrderItem> all,
+                                            Map<Long, PurchaseManualResultRequest.Line> wanted, BigDecimal shippingFee) {
+        if (order.getOrderMethod() != PurchaseOrderChannel.MANUAL || order.getStatus() != PurchaseOrderStatus.REQUESTED
+                || all.isEmpty() || all.stream().anyMatch(line -> line.getApprovalId() == null)) {
+            return false;   // 결과를 입력한 단골 가게 주문 대기가 아니다 (직접 발주는 줄에 승인이 없다)
+        }
+        boolean sameFee = shippingFee == null ? order.getShippingFee() == null
+                : order.getShippingFee() != null && order.getShippingFee().compareTo(shippingFee) == 0;
+        List<PurchaseOrderItem> answered = all.stream()
+                .filter(line -> !(line.getLineStatus() == PurchaseOrderLineStatus.CLOSED_REMAINING
+                        && QUEUE_REMOVE_REASON.equals(line.getCloseReason())))
+                .toList();
+        return sameFee && answered.size() == wanted.size() && answered.stream().allMatch(line -> {
+            PurchaseManualResultRequest.Line result = wanted.get(line.getId());
+            if (result == null) {
+                return false;
+            }
+            if (result.qty().signum() == 0) {
+                return line.getLineStatus() == PurchaseOrderLineStatus.CLOSED_REMAINING && MANUAL_NOT_ORDERED_REASON.equals(line.getCloseReason());
+            }
+            return line.getQuantity().compareTo(result.qty()) == 0 && line.getUnitPrice() != null && result.unitPrice() != null
+                    && line.getUnitPrice().compareTo(result.unitPrice()) == 0;
+        });
     }
 
     private static PurchaseQueueResponse.Line queueLine(PurchaseOrderItem line, InventoryItemResponse item) {
         Object optionId = line.getProductOptions() == null ? null : line.getProductOptions().get("optionId");
         return new PurchaseQueueResponse.Line(line.getId(), line.getApprovalId(), line.getItemId(), item == null ? null : item.name(),
                 item == null ? null : item.unit(), line.getProductName(), line.getProductRef(), optionId == null ? null : optionId.toString(),
-                line.getQuantity(), line.getUnitsPerOrder(), line.getUnitPrice(), line.getShippingFee(), lineAmount(line));
+                line.getQuantity(), line.getUnitsPerOrder(), line.getUnitPrice(), line.getShippingFee(), lineAmount(line), line.getPurchaseUnit());
     }
 
     /** 주문 대기 업무 키: purchase:queue:store:{매장}:supplier:{거래처}:{만든 시각 ms} (workflow_key 64자 안) */
