@@ -52,14 +52,15 @@ public class PurchaseOrder {
     private PurchaseOrderStatus status;
 
     /** 상품 금액 합 (줄마다 수량 × 단가를 원 단위 아래 둘째 자리로 반올림해 더한 값) */
-    @Column(nullable = false, precision = 19, scale = 2)
+    // 단가를 모르는 줄이 있는 단골 가게 주문 대기(결과 입력 전)만 null (#423)
+    @Column(precision = 19, scale = 2)
     private BigDecimal subtotal;
 
     @Column(precision = 19, scale = 2)
     private BigDecimal shippingFee;
 
     /** 상품 금액 + 배송비 */
-    @Column(nullable = false, precision = 19, scale = 2)
+    @Column(precision = 19, scale = 2)
     private BigDecimal totalAmount;
 
     @Enumerated(EnumType.STRING)
@@ -142,11 +143,14 @@ public class PurchaseOrder {
      * 쇼핑몰 주문 대기 (#464 · #457 결정 6): 그 쇼핑몰 거래처의 승인한 품목을 줄로 모으는 보내기 전 발주. READY_TO_SEND · 결제 PENDING · approval_id 없음.
      * 금액 · 도착 예정일은 줄을 더하거나 뺄 때 {@link #changeAmounts} 로 다시 정한다. 처음에는 0
      */
-    public static PurchaseOrder queue(Long storeId, Long supplierId, String workflowKey) {
+    public static PurchaseOrder queue(Long storeId, Long supplierId, PurchaseOrderChannel orderMethod, String workflowKey) {
+        if (orderMethod != PurchaseOrderChannel.BROWSER && orderMethod != PurchaseOrderChannel.MANUAL) {
+            throw new IllegalArgumentException("주문 대기는 쇼핑몰 · 단골 가게만: " + orderMethod);
+        }
         PurchaseOrder order = new PurchaseOrder();
         order.storeId = storeId;
         order.supplierId = supplierId;
-        order.orderMethod = PurchaseOrderChannel.BROWSER;
+        order.orderMethod = orderMethod;
         order.status = PurchaseOrderStatus.READY_TO_SEND;
         order.subtotal = BigDecimal.ZERO;
         order.shippingFee = BigDecimal.ZERO;
@@ -156,17 +160,39 @@ public class PurchaseOrder {
         return order;
     }
 
-    /** 쇼핑몰 주문 대기인지 (보내기 전 · 승인이 줄마다 있는 BROWSER 발주) */
+    /** 주문 대기인지 (보내기 전 · 승인이 줄마다 있는 쇼핑몰(BROWSER) · 단골 가게(MANUAL, #423) 발주) */
     public boolean isQueue() {
-        return orderMethod == PurchaseOrderChannel.BROWSER && status == PurchaseOrderStatus.READY_TO_SEND && approvalId == null;
+        return (orderMethod == PurchaseOrderChannel.BROWSER || orderMethod == PurchaseOrderChannel.MANUAL)
+                && status == PurchaseOrderStatus.READY_TO_SEND && approvalId == null;
     }
 
-    /** 주문 대기의 금액 · 도착 예정일을 남은 줄로 다시 정한다 (총액 = 상품 금액 + 배송비) */
+    /** 단골 가게 주문 대기인지 (가게에 연락해 주문한 뒤 결과를 입력한다, #423) */
+    public boolean isManualQueue() {
+        return isQueue() && orderMethod == PurchaseOrderChannel.MANUAL;
+    }
+
+    /**
+     * 주문 대기의 금액 · 도착 예정일을 남은 줄로 다시 정한다 (총액 = 상품 금액 + 배송비).
+     * 상품 금액이 null(단가를 모르는 단골 가게 줄이 있음)이면 총액도 null
+     */
     public void changeAmounts(BigDecimal subtotal, BigDecimal shippingFee, LocalDate expectedArrival) {
         this.subtotal = subtotal;
         this.shippingFee = shippingFee;
-        this.totalAmount = subtotal.add(shippingFee);
+        this.totalAmount = subtotal == null ? null : subtotal.add(shippingFee == null ? BigDecimal.ZERO : shippingFee);
         this.expectedArrival = expectedArrival;
+    }
+
+    /**
+     * 단골 가게 주문 결과 입력 (#423): 주문 대기 → REQUESTED · 결제 UNKNOWN (밖에서 주문했고 앱이 결제를 확인하지 않음, 직접 발주와 같다).
+     * 금액은 부르는 쪽이 입력한 줄로 다시 계산해 준다. 부르는 쪽이 단골 가게 주문 대기인지 확인한다
+     */
+    public void markManualOrdered(BigDecimal subtotal, BigDecimal shippingFee, Instant orderedAt) {
+        this.status = PurchaseOrderStatus.REQUESTED;
+        this.paymentStatus = PurchasePaymentStatus.UNKNOWN;
+        this.subtotal = subtotal;
+        this.shippingFee = shippingFee;
+        this.totalAmount = subtotal.add(shippingFee == null ? BigDecimal.ZERO : shippingFee);
+        this.orderedAt = orderedAt;
     }
 
     /**

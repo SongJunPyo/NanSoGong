@@ -95,6 +95,10 @@ public class PurchaseReceiptService {
         if (order.getStatus().isFinished()) {
             throw badRequest("더 입고할 수 없는 발주입니다 (" + order.getStatus() + "): " + order.getId());
         }
+        if (order.isManualQueue()) {
+            // 단골 가게 주문 대기는 단가가 없을 수 있다. 실제로 주문한 수량 · 단가를 먼저 입력해야 입고 단가를 남길 수 있다 (#423)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "단골 가게 주문 결과를 먼저 입력해 주세요: " + order.getId());
+        }
         Map<Long, BigDecimal> arrivedSoFar = arrivedTotals(lines.keySet());
         Instant confirmedAt = Instant.now();
         List<PurchaseReceiptItem> receipts = new ArrayList<>();

@@ -119,7 +119,7 @@ AI 워커가 실행기의 브라우저를 직접 조작하는 HTTP API 입니다
 | 명령 | 끝나는 때 | 실행기가 만드는 결과 |
 |---|---|---|
 | `LOOKUP_PRODUCT` | `finish` 를 받았을 때 지금 화면이 `/goods/{payload.productId}` | 그 화면을 고정 코드로 읽어 [실행기 계약](../executor/README.md#data-모양)의 상품 모양. 상품이 없다는 화면이면 `FAILED` · `PRODUCT_NOT_FOUND` |
-| `SEARCH_PRODUCTS` | `finish` 를 받았을 때 지금 화면이 검색어 `payload.keyword` 의 검색 결과 | 그 화면의 상품 목록 (0건이면 빈 목록) |
+| `SEARCH_PRODUCTS` | `finish` 를 받았을 때 지금 화면이 검색어 `payload.keyword` 의 거르지 않은 첫 쪽 검색 결과 (쿼리가 `sword` 와 `page=1` 뿐. 분류 · 배송 · 정렬 · 2쪽 이상은 일부 결과라 답이 아니다) | 그 화면의 상품 목록 (0건이면 빈 목록) |
 | `CREATE_CHECKOUT` | `click` 으로 주문서 화면에 도착 | 주문서를 승인 범위와 대조한 결과 (주문서 또는 `SCOPE_MISMATCH`) |
 
 - `finish` 를 받았는데 지금 화면이 답이 될 수 없으면 400 `NOT_ANSWER_PAGE` 를 주고 명령은 계속된다.

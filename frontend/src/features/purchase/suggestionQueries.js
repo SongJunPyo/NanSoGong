@@ -111,6 +111,16 @@ export function useRemoveQueueLine() {
   })
 }
 
+/** 단골 가게 주문 결과 입력 (#423). 응답 = 발주 상세 */
+export function useRecordManualResult() {
+  const scope = useScope()
+  const refresh = useRefresh(scope)
+  return useMutation({
+    mutationFn: ({ purchaseOrderId, ...body }) => purchaseApi.recordManualResult(scope.storeId, purchaseOrderId, body),
+    onSettled: refresh,
+  })
+}
+
 /** 후보의 쇼핑몰 이름을 찾을 재료: 이 매장 거래처 + 제휴 쇼핑몰 목록. 못 읽어도 화면은 번호로 보여 준다 */
 export function useCandidateNames() {
   const suppliers = useSuppliers()
