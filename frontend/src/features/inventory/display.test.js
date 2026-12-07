@@ -29,6 +29,7 @@ test('기준 · 변동 글자', () => {
   assert.equal(thresholdText(null, 'ML'), '기준 산정 전')
   assert.equal(thresholdText(1500, 'G'), '1,500g')
   assert.equal(thresholdText(117.086, 'EA'), '117개')
+  assert.equal(thresholdText(157.55, 'ML'), '158ml')
   assert.equal(formatQty('0.125', 'G'), '0.125g')
   assert.equal(signedQty(2000, 'ML'), '+2,000ml')
   assert.equal(signedQty(-18, 'G'), '-18g')
@@ -218,7 +219,9 @@ test('예상 금액: 추천 수량 × 단가, 거래처 · 단가 · 수량이 �
 
 test('검토 기준 · 목표 글자: 추정 재고와 같은 핵심 단위', () => {
   assert.equal(rowThresholdText(3000, milk), '3팩')
-  assert.equal(rowThresholdText(2500, { unit: 'G', purchaseUnit: '봉', packSize: 1000 }), '2.5봉')
+  assert.equal(rowThresholdText(2500, { unit: 'G', purchaseUnit: '봉', packSize: 1000 }), '3봉')
+  assert.equal(rowThresholdText(2400, { unit: 'G', purchaseUnit: '봉', packSize: 1000 }), '2봉')
+  assert.equal(rowThresholdText(1500.6, { unit: 'G', purchaseUnit: null, packSize: null }), '1,501g')
   assert.equal(rowThresholdText(117.086, { unit: 'EA', purchaseUnit: '박스', packSize: 50 }), '117개')
   assert.equal(rowThresholdText(1500, { unit: 'G', purchaseUnit: null, packSize: null }), '1,500g')
   assert.equal(rowThresholdText(null, milk), '기준 산정 전')
