@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronDown, Sparkles } from 'lucide-react'
 import { Card } from '@/components/common/ui'
@@ -6,7 +6,7 @@ import { SkeletonCard } from '@/components/ui/loading'
 import { Sheet } from '@/components/ui/sheet'
 import AiThinking from '@/components/common/AiThinking'
 import { useNewMenuSuggest, useNewMenuSuggestions } from '../queries'
-import { useAiJobNoticeStore } from '@/store/useAiJobNoticeStore'
+import { useAiSheetOpen } from '@/store/useAiJobNoticeStore'
 import { newMenuFailureMessage } from '../menuModel'
 import MenuSuggestionDetail from './MenuSuggestionDetail'
 import MenuRecommendationFlow from './MenuRecommendationFlow'
@@ -24,12 +24,8 @@ export default function MenuRecommendSection() {
   const [listOpen, setListOpen] = useState(false)
   const [recommendationOpen, setRecommendationOpen] = useState(false)
   const actionRef = useRef(null)
-  const setMenuSheetOpen = useAiJobNoticeStore((state) => state.setMenuSheetOpen)
   // 팝업이 열려 있으면 결과를 팝업이 보여 주므로 AI 도우미 알림을 띄우지 않는다 (닫거나 화면을 떠나면 알린다)
-  useEffect(() => {
-    setMenuSheetOpen(recommendationOpen)
-    return () => setMenuSheetOpen(false)
-  }, [recommendationOpen, setMenuSheetOpen])
+  useAiSheetOpen('MENU', recommendationOpen)
   const failed = ['FAILED', 'CANCELED', 'SUPERSEDED'].includes(suggest.status)
   const showRecommendation = (request) => {
     setRecommendationOpen(true)
