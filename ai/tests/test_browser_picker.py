@@ -1,10 +1,14 @@
 """브라우저 조작 다음 행동 선택기 (LLM, #461). 가짜 모델로만 확인한다 (실제 모델 = 과금)."""
 
+import json
+
 import pytest
 from langchain_core.exceptions import ModelRefusalError, OutputParserException
 
 from app.browser_loop import CHECKOUT_LIMITS, LoopOutcome, StepPickError, run_browser_loop
 from app.browser_picker import NO_NOTES, LlmStepPicker, StepChoice, build_step_prompt
+from pydantic import ValidationError
+
 from app.models.browser import BrowserAction, BrowserRequest
 from tests.fake_browser import FakeBrowser
 from tests.test_purchase_graph import FakeChatModel
@@ -15,6 +19,13 @@ PAGE = '경로: /main\n제목: 새벽곳간\n화면:\n- searchbox "검색어를 
 
 def choice(**fields) -> StepChoice:
     return StepChoice(**{"reason": "검색하려고", **fields})
+
+
+def test_model_cannot_choose_abort():
+    """그만두기(abort)는 워커 코드만 보낸다. 모델에게 주는 선택지(구조화 출력 스키마)에도 없다 (#580)."""
+    with pytest.raises(ValidationError):
+        choice(action="abort")
+    assert "abort" not in json.dumps(StepChoice.model_json_schema())
 
 
 # ---------- 프롬프트 ----------

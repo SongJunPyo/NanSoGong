@@ -15,7 +15,8 @@ POST /commands(executor/api.py)가 receive() 를 부른다. 명령이 진짜인�
 처리 (뒤에서)
 1. 연결 토큰으로 그 쇼핑몰에 로그인한다 (executor/login.py, 25초까지). 실패하면 그 결과 (기다리던 워커 요청은 409 COMMAND_FINISHED)
 2. AI 워커가 브라우저 도구로 조작하는 명령이면 끝나기를 기다린다. 시간 상한이 지나면 STEP_LIMIT 으로 끝낸다
-   (워커가 오지 않거나 멈춰도 끝난다). 상한 초과 → FAILED · STEP_LIMIT, 로그인 풀림 → NEEDS_AUTH · SESSION_EXPIRED
+   (워커가 오지 않거나 멈춰도 끝난다). 상한 초과 → FAILED · STEP_LIMIT, 로그인 풀림 → NEEDS_AUTH · SESSION_EXPIRED,
+   워커가 그만둠(abort) → FAILED · LOOKUP_ERROR
 3. 그 밖의 끝(답 화면 · 주문서 도착)과 LIST_ORDERS 는 read_result 가 화면을 읽어 결과를 만든다
 4. 브라우저를 닫고, 결과를 명령 기록에 남기고, Spring 에 보고한다
 예상하지 못한 오류(브라우저가 죽음 · 화면을 읽지 못함 등)는 FAILED · LOOKUP_ERROR 로 보고한다.
@@ -192,6 +193,8 @@ class CommandReceiver:
                     return failed_result(command, ResultErrorCode.STEP_LIMIT, self._now())
                 if ending == Ending.LOGGED_OUT:
                     return failed_result(command, ResultErrorCode.SESSION_EXPIRED, self._now(), ResultStatus.NEEDS_AUTH)
+                if ending == Ending.CANCELED:             # 워커가 그만뒀다 (abort). 읽을 답 화면이 없고 주문서도 만들지 않았다
+                    return failed_result(command, ResultErrorCode.LOOKUP_ERROR, self._now())
             result = await self._read_result(command, session, ending)
             if (result.command_id, result.store_id, result.type) != (command.command_id, command.store_id, command.type):
                 raise ValueError("결과가 처리한 명령과 다릅니다")

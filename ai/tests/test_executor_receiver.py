@@ -327,6 +327,25 @@ def test_login_taking_too_long_is_lookup_error(slow_login_mall, tmp_path, monkey
         assert list(tmp_path.glob(f"{PROFILE_PREFIX}*")) == []
 
 
+def test_worker_abort_reports_lookup_error_and_frees_the_executor(mall, tmp_path):
+    """워커가 그만두면(abort, #580) 바로 FAILED · LOOKUP_ERROR 로 보고하고, 다음 명령을 받을 수 있다 (EXECUTOR_BUSY 가 아니다)."""
+    @scenario(mall, tmp_path)
+    async def _(h):
+        first, second = lookup(), lookup(commandId=str(uuid4()))
+        assert (await h.send(first)).status_code == 202
+        assert (await h.tool(first, "open", "/goods/5100201")).status_code == 200
+
+        aborted = await h.tool(first, "abort")
+        await h.receiver.drain()
+
+        assert (aborted.status_code, aborted.json()["finished"]) == (200, True)
+        result = result_of(h, first)
+        assert (result["status"], result["errorCode"], result["data"]) == ("FAILED", "LOOKUP_ERROR", None)
+        assert (await h.send(second)).status_code == 202                  # 실행기가 비었다
+        await h.answer(second)
+        await h.receiver.drain()
+
+
 def test_close_error_does_not_hide_login_failure(mall, tmp_path, monkeypatch):
     close = MallSession.close
 
