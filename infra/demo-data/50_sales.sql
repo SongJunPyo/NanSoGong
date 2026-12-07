@@ -1,5 +1,6 @@
 -- 🧾 최근 3년 판매 (실행일 기준 1095일, 한국 시간). setseed 로 매번 같은 난수
 --   A 오피스: 평일 140건, 주말 ×0.32, 공휴일 ×0.25, 휴가철 · 연말 ×0.7, 출근 · 점심 피크
+--     + 월 계절성 · 궂은 날 · 근처 행사, 메뉴 계절성(여름 콜드브루 · 아이스티, 겨울 핫초코 · 딸기라떼) · 신메뉴 출시 (demo_season · demo_menu_pick)
 --   B 대학가: 105건, EXAM ×1.45 (저녁 ↑), VACATION ×0.5, 주말 ×0.75
 --   C 주거지: 평일 70건, 주말 · 공휴일 ×1.8, LOCAL_EVENT ×1.3, 오후 디저트 ↑
 --   공통: 3년 동안 ×0.85 → ×1.10, 날마다 ±15%, 취소 1.2%, 카드 78% · 간편결제 17% · 현금 5%
@@ -58,17 +59,47 @@ CREATE TEMP TABLE demo_weight (code text, menu_name text, weight int);
 INSERT INTO demo_weight VALUES
 ('A','아메리카노',40),('A','카페라떼',20),('A','바닐라라떼',10),('A','콜드브루',10),('A','에그샌드위치',12),
 ('A','크림치즈베이글',8),('A','치즈케이크',6),('A','초코쿠키',4),
+('A','카페모카',6),('A','콜드브루라떼',7),('A','복숭아아이스티',6),('A','핫초코',5),('A','딸기라떼',7),('A','햄치즈샌드위치',8),
 ('B','아메리카노(L)',40),('B','카페라떼(L)',20),('B','아이스티',12),('B','햄치즈토스트',15),('B','에그토스트',10),
 ('B','크로플',6),('B','초코쿠키',5),
 ('C','아메리카노',30),('C','카페라떼',20),('C','딸기라떼',10),('C','소금빵',12),('C','크로플',10),
 ('C','티라미수',8),('C','당근케이크',6),('C','마카롱',8);
 
-CREATE TEMP TABLE demo_menu_pick AS            -- weight 만큼 반복한 배열 → 무작위 칸 = 가중치 뽑기
-SELECT d.store_id, (m.category = '디저트') AS is_dessert, array_agg(m.menu_id) AS menu_ids
-FROM demo_weight w JOIN demo_s d ON d.code = w.code
-JOIN menu m ON m.store_id = d.store_id AND m.name = w.menu_name AND m.menu_type = 'MENU'
-CROSS JOIN LATERAL generate_series(1, w.weight)
-GROUP BY 1, 2;
+-- A 메뉴 계절성: 월(1 ~ 12)별 인기도 배수. 없는 메뉴는 1. 딸기라떼는 겨울 한정 (4 ~ 11월 0 = 팔지 않음)
+CREATE TEMP TABLE demo_season (code text, menu_name text, factors numeric[]);
+INSERT INTO demo_season VALUES
+('A', '콜드브루',       '{0.55,0.6,0.8,1.0,1.3,1.6,1.8,1.8,1.4,0.9,0.65,0.55}'),
+('A', '콜드브루라떼',   '{0.55,0.6,0.8,1.0,1.3,1.6,1.8,1.8,1.4,0.9,0.65,0.55}'),
+('A', '복숭아아이스티', '{0.25,0.3,0.6,1.0,1.6,2.2,2.6,2.6,1.8,0.8,0.35,0.25}'),
+('A', '핫초코',         '{2.0,1.8,1.1,0.6,0.25,0.15,0.1,0.1,0.25,0.8,1.6,2.1}'),
+('A', '딸기라떼',       '{1.3,1.3,0.9,0,0,0,0,0,0,0,0,1.0}');
+
+-- weight 만큼 반복한 배열 → 무작위 칸 = 가중치 뽑기. 주(월요일 시작)마다 따로 만든다:
+--   × 계절성 · 출시 뒤 6주 동안 서서히 늘기(35% → 100%) · A 바닐라라떼는 3년 동안 1.3 → 0.7 (찾는 손님이 줄어듦)
+--   출시일(menu.created_at) 다음 주부터 판다. B · C 는 배수가 모두 1 이라 주마다 같은 비중
+CREATE TEMP TABLE demo_menu_pick AS
+WITH wk AS (
+  SELECT gs::date AS week_start
+  FROM generate_series(date_trunc('week', :'demo_sales_from'::date), :'demo_sales_through'::date, interval '7 days') AS gs
+), f AS (
+  SELECT d.store_id, wk.week_start, (m.category = '디저트') AS is_dessert, m.menu_id,
+         round(w.weight * 10
+               * COALESCE(se.factors[extract(month FROM wk.week_start + 3)::int], 1)
+               * CASE WHEN m.created_at::date <= current_date - 1095 THEN 1
+                      ELSE least(1, 0.35 + 0.65 * (wk.week_start - m.created_at::date) / 42.0) END
+               * CASE WHEN d.code = 'A' AND w.menu_name = '바닐라라떼'
+                      THEN 1.3 - 0.6 * least(1, greatest(0, (wk.week_start - (current_date - 1095)) / 1095.0)) ELSE 1 END
+         )::int AS reps
+  FROM demo_weight w JOIN demo_s d ON d.code = w.code
+  JOIN menu m ON m.store_id = d.store_id AND m.name = w.menu_name AND m.menu_type = 'MENU'
+  CROSS JOIN wk
+  LEFT JOIN demo_season se ON se.code = w.code AND se.menu_name = w.menu_name
+  WHERE m.created_at::date < wk.week_start OR m.created_at::date <= current_date - 1095
+)
+SELECT f.store_id, f.week_start, f.is_dessert, array_agg(f.menu_id ORDER BY f.menu_id) AS menu_ids
+FROM f CROSS JOIN LATERAL generate_series(1, f.reps)
+WHERE f.reps > 0
+GROUP BY 1, 2, 3;
 
 CREATE TEMP TABLE demo_option AS               -- 샷 추가 · 휘핑 추가 (소속 메뉴 주문의 12%)
 SELECT o.parent_menu_id AS base_menu_id, o.menu_id AS option_menu_id, o.name, o.price, pm.pos_option_code
@@ -86,7 +117,8 @@ WITH d AS (
          (SELECT sc.schedule_type FROM schedule sc
            WHERE sc.store_id = s.store_id
              AND current_date - n >= sc.start_at::date AND current_date - n < sc.end_at::date
-           ORDER BY (sc.schedule_type = 'EXAM') DESC LIMIT 1) AS sched
+           ORDER BY (sc.schedule_type = 'EXAM') DESC LIMIT 1) AS sched,
+         random() AS r_shock
   FROM demo_s s CROSS JOIN generate_series(current_date - :'demo_sales_through'::date,
                                            current_date - :'demo_sales_from'::date) AS n
   WHERE NOT EXISTS (SELECT 1 FROM sales_order old
@@ -99,6 +131,9 @@ SELECT d.*,
          CASE d.code
            WHEN 'A' THEN 140 * CASE WHEN d.is_holiday THEN 0.25 WHEN d.is_weekend THEN 0.32 ELSE 1 END
                              * CASE WHEN d.sched IS NOT NULL THEN 0.70 ELSE 1 END
+                             -- 월 계절성 (봄 · 초여름 ↑, 1 · 2월 ↓) · 궂은 날 7% ×0.8 · 근처 행사 3% ×1.2
+                             * ('{0.96,0.93,1.0,1.02,1.04,1.07,1.08,1.05,1.0,1.0,0.98,0.97}'::numeric[])[extract(month FROM d.business_date)::int]
+                             * CASE WHEN d.r_shock < 0.07 THEN 0.80 WHEN d.r_shock < 0.10 THEN 1.20 ELSE 1 END
            WHEN 'B' THEN 105 * CASE WHEN d.is_holiday THEN 0.70 WHEN d.is_weekend THEN 0.75 ELSE 1 END
                              * CASE d.sched WHEN 'EXAM' THEN 1.45 WHEN 'VACATION' THEN 0.50 ELSE 1 END
            ELSE           70 * CASE WHEN d.is_weekend OR d.is_holiday THEN 1.80 ELSE 1 END
@@ -153,6 +188,7 @@ WITH l AS (
          (l.business_date >= current_date - 14 AND NOT l.is_dessert AND l.r_new < 0.03) AS is_new
   FROM l
   JOIN demo_menu_pick pk ON pk.store_id = l.store_id AND pk.is_dessert = l.is_dessert
+                         AND pk.week_start = date_trunc('week', l.business_date)::date
   JOIN menu m ON m.menu_id = pk.menu_ids[1 + floor(l.r_menu * array_length(pk.menu_ids, 1))::int]
   JOIN pos_menu_mapping pm ON pm.integration_id = l.pos_integration_id AND pm.menu_id = m.menu_id AND pm.pos_option_code = ''
 ), q AS (
@@ -175,7 +211,7 @@ FROM q
 GROUP BY store_id, external_order_id, canceled, menu_id, pos_menu_code, menu_name, unit_price,
          opt_menu_id, opt_code, opt_name, option_price;
 
--- 주문 합계 + 쿠폰 (조건에 맞는 주문의 30% 가 사용, 할인은 1번 줄에)
+-- 주문 합계 + 쿠폰 (조건에 맞는 주문의 30% (A 25%) 가 사용, 할인은 1번 줄에)
 CREATE TEMP TABLE demo_order_final AS
 SELECT o.*, t.subtotal, c.coupon_id, c.pos_coupon_code,
        CASE WHEN c.coupon_id IS NOT NULL THEN 1000 ELSE 0 END AS discount
@@ -189,7 +225,7 @@ LEFT JOIN coupon c
       AND o.h >= split_part(c.conditions -> 'hours' ->> 0, ':', 1)::int
       AND o.h <  split_part(c.conditions -> 'hours' ->> 1, ':', 1)::int
       AND t.subtotal >= (c.conditions ->> 'minOrder')::numeric
-      AND o.r_coupon < 0.30;
+      AND o.r_coupon < CASE o.code WHEN 'A' THEN 0.25 ELSE 0.30 END;   -- A: 조건에 맞는 주문의 25% 가 사용 (매장 안내 · 영수증 문구로 아는 손님)
 
 -- POS 원본 JSON (mock/mappings/pos.json 의 주문 모양)
 CREATE TEMP TABLE demo_payload AS
