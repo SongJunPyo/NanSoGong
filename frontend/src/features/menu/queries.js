@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useStoreScope } from '@/hooks/useStoreScope'
 import { aiJobScope, savedJobId, useAiJobNoticeStore } from '@/store/useAiJobNoticeStore'
@@ -14,6 +14,23 @@ import { recentRange, trendKeywordsView } from './menuModel'
 function useMenuScope() {
   const { memberId, epoch, storeId } = useStoreScope()
   return { memberId, epoch, storeId, ready: Boolean(memberId && storeId), root: ['menu', memberId, epoch, storeId] }
+}
+
+/**
+ * 서버가 알려 주는 진행 중 AI 작업 번호 (#574, 없으면 null). enabled 일 때 한 번 읽는다.
+ * 이 화면에서 새로 읽은 값만 준다 (예전에 읽어 둔 값이면 이미 끝난 작업일 수 있다). 이어 받을지는 부르는 훅이 정한다.
+ */
+function useRunningJobId(scope, key, fetchRunning, enabled) {
+  const running = useQuery({
+    queryKey: [...scope.root, 'running-job', ...key],
+    queryFn: ({ signal }) => fetchRunning(signal),
+    enabled: scope.ready && enabled,
+    gcTime: 0,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    retry: false,
+  })
+  return running.isFetchedAfterMount ? running.data?.runningJob?.jobId ?? null : null
 }
 
 export function useMenus() {
@@ -122,10 +139,15 @@ export function useMenuActions() {
 /**
  * AI 레시피 초안: 시작(POST …/recipe-drafts) → 작업 진행을 2초마다 조회 → 끝나면 제안을 읽는다.
  * 같은 메뉴의 초안이 진행 중이면 서버가 그 작업을 돌려준다. 상태는 서버가 준 코드 그대로 쓴다.
+ * 다시 들어오면 이 메뉴의 진행 중 초안 작업(#574)을 이어서 조회한다. 사장님이 새로 시작하면 이어 받은 작업은 버린다.
  */
 export function useRecipeDraft(menuId) {
   const scope = useMenuScope()
   const [jobId, setJobId] = useState(null)
+  const [touched, setTouched] = useState(false)
+  const runningJobId = useRunningJobId(scope, ['recipe-draft', menuId],
+    (signal) => menuApi.getRecipeDraftRunningJob(scope.storeId, menuId, { signal }), Boolean(menuId) && !touched && !jobId)
+  if (!jobId && !touched && runningJobId) setJobId(runningJobId)
   const start = useMutation({
     mutationFn: () => menuApi.requestRecipeDraft(scope.storeId, menuId),
     onSuccess: (job) => setJobId(job.jobId),
@@ -147,8 +169,8 @@ export function useRecipeDraft(menuId) {
     status, job: job.data, error: start.error ?? job.error ?? suggestion.error, suggestion: suggestion.data,
     // 작업 조회가 실패하면 진행 중으로 보지 않는다 (저장 버튼이 잠긴 채 남지 않게). 오류는 error 로 알린다
     running: start.isPending || (Boolean(jobId) && !job.isError && !FINISHED.includes(job.data?.status ?? 'PENDING')) || suggestion.isFetching,
-    start: () => { setJobId(null); start.mutate() },
-    reset: () => { setJobId(null); start.reset() },
+    start: () => { setTouched(true); setJobId(null); start.mutate() },
+    reset: () => { setTouched(true); setJobId(null); start.reset() },
   }
 }
 
@@ -216,6 +238,7 @@ export function useMenuSetting() {
  * 같은 매장의 추천이 진행 중이면 서버가 그 작업을 돌려준다 (200). 상태는 서버 코드 그대로 쓴다.
  * 작업 번호를 기기에 남겨 두어 화면을 떠났다 오거나 앱을 다시 열어도 진행 중인 작업을 이어서 보여 주고,
  * 끝나면 AI 도우미가 알린다 (AiJobAlerts 가 끝난 번호를 지운다).
+ * 기기에 남은 작업이 없으면 서버의 진행 중 작업(#574)을 이어 받고 기기에도 남긴다 (다른 기기에서 시작한 경우 등).
  */
 export function useNewMenuSuggest() {
   const scope = useMenuScope()
@@ -224,6 +247,18 @@ export function useNewMenuSuggest() {
   const rememberJob = useAiJobNoticeStore((state) => state.rememberJob)
   const forgetKind = useAiJobNoticeStore((state) => state.forgetKind)
   const [jobId, setJobId] = useState(() => savedJobId(useAiJobNoticeStore.getState(), jobScope, 'MENU'))
+  // 사장님이 시작 · 다시 선택하면 서버가 알려 준 예전 작업을 다시 쓰지 않는다
+  const [touched, setTouched] = useState(false)
+  const [resumedJobId, setResumedJobId] = useState(null)
+  const runningJobId = useRunningJobId(scope, ['new-menu'],
+    (signal) => menuApi.getNewMenuRunningJob(scope.storeId, { signal }), !touched && !jobId)
+  if (!jobId && !touched && runningJobId) {
+    setJobId(runningJobId)
+    setResumedJobId(runningJobId)
+  }
+  useEffect(() => {
+    if (resumedJobId) rememberJob(jobScope, 'MENU', resumedJobId)
+  }, [resumedJobId, jobScope, rememberJob])
   const start = useMutation({
     mutationFn: (request) => menuApi.startNewMenuSuggestion(scope.storeId, request),
     onSuccess: (job) => { setJobId(job.jobId); rememberJob(jobScope, 'MENU', job.jobId) },
@@ -246,8 +281,8 @@ export function useNewMenuSuggest() {
     status, job: job.data, error: start.error ?? job.error,
     suggestionId: job.data?.status === 'SUCCEEDED' ? job.data.suggestionId : null,
     running: start.isPending || (Boolean(jobId) && !job.isError && !FINISHED.includes(job.data?.status ?? 'PENDING')),
-    start: (request) => { setJobId(null); forgetKind(jobScope, 'MENU'); start.mutate(request) },
-    reset: () => { setJobId(null); forgetKind(jobScope, 'MENU'); start.reset() },
+    start: (request) => { setTouched(true); setJobId(null); forgetKind(jobScope, 'MENU'); start.mutate(request) },
+    reset: () => { setTouched(true); setJobId(null); forgetKind(jobScope, 'MENU'); start.reset() },
   }
 }
 

@@ -32,6 +32,8 @@ export function createMenuApi(request) {
     getCost: (storeId, menuId, { signal } = {}) => request(`${menu(storeId, menuId)}/cost`, { signal }),
 
     requestRecipeDraft: (storeId, menuId) => request(`${menu(storeId, menuId)}/recipe-drafts`, { method: 'POST' }),
+    /** 이 메뉴의 진행 중인 초안 작업 (#574): { runningJob }, 없으면 null */
+    getRecipeDraftRunningJob: (storeId, menuId, { signal } = {}) => request(`${menu(storeId, menuId)}/recipe-drafts/running-job`, { signal }),
     getAgentJob: agentApi.getJob,
     getSuggestion: agentApi.getSuggestion,
     // 요즘 카페 트렌드 키워드 (#441): 서버가 보관한 전국 공통 결과를 읽기만 한다. 없으면 { baseDate: null, keywords: [] }
@@ -41,6 +43,8 @@ export function createMenuApi(request) {
     startNewMenuSuggestion: (storeId, { focus, direction, menuGroup, itemIds, keyword } = {}) => request(`${menus(storeId)}/new-menu-suggestions`, json('POST', {
       focus: focus?.trim() || null, direction, menuGroup, itemIds, keyword,
     })),
+    /** 진행 중인 신메뉴 추천 작업 (#574): { runningJob }, 없으면 null */
+    getNewMenuRunningJob: (storeId, { signal } = {}) => request(`${menus(storeId)}/new-menu-suggestions/running-job`, { signal }),
     getNewMenuSuggestions: (storeId, { signal } = {}) => request(`${menus(storeId)}/new-menu-suggestions`, { signal }),
     getNewMenuSuggestion: (storeId, suggestionId, { signal } = {}) => request(`${menus(storeId)}/new-menu-suggestions/${encodeURIComponent(suggestionId)}`, { signal }),
     getSearchTrends: (storeId, body, { signal } = {}) => request(`${menus(storeId)}/search-trends`, { ...json('POST', body), signal }),
