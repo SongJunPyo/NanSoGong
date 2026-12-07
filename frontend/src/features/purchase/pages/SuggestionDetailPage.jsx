@@ -122,7 +122,7 @@ function Detail({ suggestion }) {
           <CandidateCard key={view.id} view={view} recommended={index === 0} selected={picked === view.id} disabled={!open} onSelect={() => setPicked(view.id)} />
         ))}
       </div>
-      {views.length === 0 && <EmptyState kind="no-results" title="후보가 없어요" description="다시 발주 신청해 주세요." />}
+      {views.length === 0 && <EmptyState kind="no-results" title="후보가 없어요" description="품목 화면에서 다시 [발주 추천 받기]를 눌러 주세요." />}
 
       {open && views.length > 0 && (
         <>

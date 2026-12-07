@@ -9,7 +9,7 @@ import InventoryHeader from '@/features/inventory/components/InventoryHeader'
 import ReorderBasisTip from '@/features/inventory/components/ReorderBasisTip'
 import ShortageOverview from '@/features/inventory/components/ShortageOverview'
 import { useDeactivateInventoryItem, useStockSummaries } from '@/features/inventory/queries'
-import OrderRequestSheet from '@/features/purchase/components/OrderRequestSheet'
+import { useOpenSuggestionByItem } from '@/features/purchase/suggestionQueries'
 import {
   STOCK_STATUS, STOCK_TABS, baseText, compareCategory, formatStockTime, inventoryItemEmoji, policyAction, sortByStatus, statusHint, stockQtyParts, rowThresholdText,
 } from '@/features/inventory/display'
@@ -75,16 +75,19 @@ const tipExtra = (row) => [
   { label: '재고 계산', value: baseText(row) },
 ]
 
-/** [발주 신청] — 부족 품목에만. 누르면 AI 발주 제안을 시작한다 (열린 제안이 있으면 그 제안으로, OrderRequestSheet) */
-function OrderButton({ row, onOrder }) {
+/**
+ * 부족 품목에 열린 발주 추천이 있으면 '추천 대기 중' 칩 (#584). 누르면 그 추천안 화면(24-1)
+ *   재고 목록에는 발주 버튼을 두지 않는다: 부족 품목을 누르면 품목 상세에서 [발주 추천 받기]로 시작한다
+ */
+function PendingChip({ suggestionId }) {
+  if (!suggestionId) return null
   return (
-    <button
-      type="button"
-      onClick={() => onOrder(row)}
-      className="relative z-10 inline-flex h-10 shrink-0 items-center rounded-lg bg-woori-deep px-3 text-caption font-bold text-white hover:bg-woori-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue"
+    <Link
+      to={`/orders/recommendation/${suggestionId}`}
+      className="relative z-10 inline-flex h-8 shrink-0 items-center rounded-chip bg-woori-tint px-2.5 text-caption font-bold text-woori-deep hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue"
     >
-      발주 신청
-    </button>
+      추천 대기 중 ›
+    </Link>
   )
 }
 
@@ -114,7 +117,7 @@ export default function InventoryPage() {
   const [query, setQuery] = useState('')
   const [closed, setClosed] = useState([]) // 접은 분류
   const [deactivating, setDeactivating] = useState(null) // 사용 중지 확인 창
-  const [ordering, setOrdering] = useState(null) // [발주 신청]을 누른 부족 품목
+  const openSuggestions = useOpenSuggestionByItem() // 부족 품목의 '추천 대기 중' 칩
 
   const keyword = query.trim()
   const rows = sortByStatus(stocks.data?.content)
@@ -162,7 +165,7 @@ export default function InventoryPage() {
     )
   } else if (desktop) {
     body = (
-      <InventoryTable groups={groups} closed={closed} onToggle={toggleGroup} onDeactivate={setDeactivating} onOrder={setOrdering} inactive={showInactive} />
+      <InventoryTable groups={groups} closed={closed} onToggle={toggleGroup} onDeactivate={setDeactivating} openSuggestions={openSuggestions} inactive={showInactive} />
     )
   } else {
     body = groups.map((g) => (
@@ -172,7 +175,7 @@ export default function InventoryPage() {
           <ul className="flex flex-col gap-3">
             {g.items.map((row) => (
               <li key={row.itemId}>
-                <ItemCard row={row} onDeactivate={() => setDeactivating(row)} onOrder={setOrdering} inactive={showInactive} />
+                <ItemCard row={row} onDeactivate={() => setDeactivating(row)} suggestionId={openSuggestions.get(row.itemId)} inactive={showInactive} />
               </li>
             ))}
           </ul>
@@ -289,7 +292,6 @@ export default function InventoryPage() {
         tone="danger"
         onConfirm={confirmDeactivate}
       />
-      <OrderRequestSheet row={ordering} onClose={() => setOrdering(null)} />
     </Screen>
   )
 }
@@ -343,7 +345,7 @@ function QtyText({ row, size = 'card' }) {
 }
 
 /** 앱: 재고 카드 — 숫자 간격은 관련 정보 4px(gap-1) / 묶음 사이 12px(gap-3) */
-function ItemCard({ row, onDeactivate, onOrder, inactive }) {
+function ItemCard({ row, onDeactivate, suggestionId, inactive }) {
   const action = inactive ? null : primaryAction(row)
   // 부족인데 막대가 있으면 막대 아래 '검토 기준'과 겹치므로 이유 줄을 생략한다
   const hasBar = row.targetQty !== null && row.targetQty !== undefined && row.estimatedQty !== null
@@ -366,7 +368,7 @@ function ItemCard({ row, onDeactivate, onOrder, inactive }) {
         {!inactive && <MoreMenu row={row} onDeactivate={onDeactivate} />}
       </div>
 
-      {/* ② 얼마나 + ③ 왜 · 언제 기준 (붙여서 4px). 부족이면 오른쪽(상태 · ⋮ 아래 빈자리)에 [발주 신청] */}
+      {/* ② 얼마나 + ③ 왜 · 언제 기준 (붙여서 4px). 열린 추천이 있는 부족 품목은 오른쪽(상태 · ⋮ 아래 빈자리)에 '추천 대기 중' */}
       <div className="flex items-start gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <p className="num text-[24px] leading-tight font-bold text-ink">
@@ -384,7 +386,7 @@ function ItemCard({ row, onDeactivate, onOrder, inactive }) {
           </div>}
           <p className={`text-[12px] ${SUB}`}>{baseText(row)}</p>
         </div>
-        {!inactive && row.status === 'SHORTAGE' && <OrderButton row={row} onOrder={onOrder} />}
+        {!inactive && row.status === 'SHORTAGE' && <PendingChip suggestionId={suggestionId} />}
       </div>
 
       {/* ④ 기준 대비 위치 */}
@@ -486,9 +488,9 @@ function MoreMenu({ row, onDeactivate }) {
 /**
  * 웹: 표 하나 = 품목 · 상태 · 남은 양 · 막대(+ ⓘ) · 행동. 분류는 표 안의 묶음 줄로
  *   (분류마다 표를 따로 그리면 열 위치가 표마다 달라 위아래 비교가 안 된다 → 열 너비 고정 · 머리줄 한 번)
- *   이유 · 목표 · 재고 계산 시각은 표 칸에서 잘려서 막대 옆 ⓘ 말풍선으로 옮겼다. 부족 품목은 ⋮ 왼쪽에 [발주 신청]
+ *   이유 · 목표 · 재고 계산 시각은 표 칸에서 잘려서 막대 옆 ⓘ 말풍선으로 옮겼다. 열린 추천이 있는 부족 품목은 ⋮ 왼쪽에 '추천 대기 중'
  */
-function InventoryTable({ groups, closed, onToggle, onDeactivate, onOrder, inactive }) {
+function InventoryTable({ groups, closed, onToggle, onDeactivate, openSuggestions, inactive }) {
   return (
     <div className="overflow-hidden rounded-card border border-line">
       <table className="w-full table-fixed text-left">
@@ -550,7 +552,7 @@ function InventoryTable({ groups, closed, onToggle, onDeactivate, onOrder, inact
                         </div>
                       </td>
                       <td className="py-3 pr-2 text-right">
-                        {!inactive && row.status === 'SHORTAGE' && <OrderButton row={row} onOrder={onOrder} />}
+                        {!inactive && row.status === 'SHORTAGE' && <PendingChip suggestionId={openSuggestions.get(row.itemId)} />}
                         {action && (
                           <Link
                             to={action.to}
