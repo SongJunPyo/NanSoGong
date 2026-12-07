@@ -30,6 +30,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
@@ -411,6 +412,64 @@ class SalesSummaryFlowTest {
                 .andExpect(jsonPath("$.payments.methods", hasSize(1)))
                 .andExpect(jsonPath("$.payments.methods[0].method").value("EASY_PAY"))
                 .andExpect(jsonPath("$.payments.methods[0].approvedAmount").value(0));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2026-12-04T00:00:00+09:00", "2027-01-01T10:20:30.123456+09:00", "2026-12-04T23:59:59.999998+09:00"})
+    void 홈은_전주_같은시각까지_비교하고_일반_매출은_전주_하루전체를_유지한다(String at) {
+        var cutoff = OffsetDateTime.parse(at);
+        var previous = cutoff.minusWeeks(1);
+        var day = cutoff.toLocalDate();
+        order(storeId, posId, "HOME_NOW", cutoff.toString(), null, line(20000, 1, 0, 0));
+        order(storeId, posId, "HOME_FUTURE", cutoff.plusNanos(1000).toString(), null, line(90000, 1, 0, 0));
+        order(storeId, posId, "PREVIOUS_EXACT", previous.toString(), null, line(10000, 1, 0, 0));
+        order(storeId, posId, "PREVIOUS_LATER", previous.plusNanos(1000).toString(), null, line(90000, 1, 0, 0));
+        var sales = serviceAt(at);
+        for (int i = 0; i < 2; i++) {
+            var home = sales.getHomeSummary(memberId, storeId, cutoff.toInstant());
+            assertEquals(new BigDecimal("20000"), home.totals().salesAmount());
+            assertEquals(new BigDecimal("10000"), home.comparison().totals().salesAmount());
+            assertEquals(new BigDecimal("100.0"), home.comparison().salesAmount().rate());
+            assertEquals(previous.toLocalDate(), home.comparison().from());
+        }
+        var fullDay = sales.getSummary(memberId, storeId, day, day, com.nansogong.dto.SalesGroupBy.DAY,
+                previous.toLocalDate(), previous.toLocalDate());
+        assertEquals(new BigDecimal("100000"), fullDay.comparison().totals().salesAmount());
+        assertEquals(new BigDecimal("-80.0"), fullDay.comparison().salesAmount().rate());
+        var forbidden = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> sales.getHomeSummary(newMember(), storeId, cutoff.toInstant()));
+        assertEquals(org.springframework.http.HttpStatus.FORBIDDEN, forbidden.getStatusCode());
+    }
+
+    @Test
+    void 홈_전주_주문마감과_현재까지_확인된_취소의_기준은_구분한다() {
+        var at = "2026-12-04T13:00:00+09:00";
+        order(storeId, posId, "HOME_TODAY", "2026-12-04T10:00:00+09:00", null, line(20000, 1, 0, 0));
+        order(storeId, posId, "PREVIOUS_CANCELED", "2026-11-27T12:00:00+09:00", "2026-11-27T14:00:00+09:00", line(10000, 1, 1, 0));
+        order(storeId, posId, "PREVIOUS_CANCEL_FUTURE", "2026-11-27T12:30:00+09:00", "2026-12-04T14:00:00+09:00", line(5000, 1, 1, 0));
+        var home = serviceAt(at).getHomeSummary(memberId, storeId, OffsetDateTime.parse(at).toInstant());
+        assertEquals(new BigDecimal("5000"), home.comparison().totals().salesAmount());
+        assertEquals(new BigDecimal("300.0"), home.comparison().salesAmount().rate());
+        var later = serviceAt("2026-12-04T15:00:00+09:00").getHomeSummary(memberId, storeId,
+                OffsetDateTime.parse("2026-12-04T15:00:00+09:00").toInstant());
+        assertEquals(BigDecimal.ZERO, later.comparison().totals().salesAmount());
+        assertNull(later.comparison().salesAmount().rate());
+    }
+
+    @Test
+    void 홈_같은시각_매출은_미수신과_수신된_0원을_구분한다() {
+        var cutoff = OffsetDateTime.parse("2026-12-04T10:00:00+09:00");
+        order(storeId, posId, "HOME_BEFORE", cutoff.toString(), null, line(20000, 1, 0, 0));
+        order(storeId, posId, "PREVIOUS_AFTER", "2026-11-27T11:00:00+09:00", null, line(90000, 1, 0, 0));
+        jdbc.update("UPDATE integration SET last_synced_at=NULL WHERE integration_id=?", posId);
+        var missing = serviceAt(cutoff.toString()).getHomeSummary(memberId, storeId, cutoff.toInstant());
+        assertNull(missing.comparison().totals().salesAmount());
+        assertNull(missing.comparison().salesAmount().rate());
+        jdbc.update("UPDATE integration SET last_synced_at=? WHERE integration_id=?",
+                Timestamp.from(cutoff.toInstant()), posId);
+        var zero = serviceAt(cutoff.toString()).getHomeSummary(memberId, storeId, cutoff.toInstant());
+        assertEquals(BigDecimal.ZERO, zero.comparison().totals().salesAmount());
+        assertNull(zero.comparison().salesAmount().rate());
     }
 
     @ParameterizedTest

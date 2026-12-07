@@ -184,6 +184,24 @@ public class SalesSummaryService {
                 .toList();
     }
 
+    /** 홈 전용: 서버가 한 번 정한 조회 시각까지의 오늘·전주 같은 요일 누적을 비교한다. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public SalesSummaryResponse getHomeSummary(Long memberId, Long storeId, Instant asOf) {
+        storeService.checkOwner(memberId, storeId);
+        var koreanTime = asOf.atZone(KST);
+        LocalDate today = koreanTime.toLocalDate();
+        LocalDate previousDate = today.minusWeeks(1);
+        Received received = received(storeId);
+        Period current = period(storeId, today, today, received, asOf);
+        // 과거 주문의 나중 취소도 현재 조회 시각까지 확인된 취소라면 원 영업일에 반영한다.
+        Period previous = period(previousDate, previousDate, received,
+                salesOrderRepository.sumByBusinessDateUntil(storeId, previousDate, previousDate, asOf,
+                        koreanTime.minusWeeks(1).toInstant()));
+        return new SalesSummaryResponse(today, today, SalesGroupBy.DAY, totals(current.total()),
+                compare(current, previous), buckets(current, SalesGroupBy.DAY),
+                received.from(), received.syncedUntil(), received.connections());
+    }
+
     /** 다른 업무가 사용하는 기간 매출·추이·증감. 대시보드 전용 집계는 조회하지 않는다. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public SalesSummaryResponse getSummary(Long memberId, Long storeId, LocalDate from, LocalDate to, SalesGroupBy groupBy,
@@ -353,7 +371,11 @@ public class SalesSummaryService {
     }
 
     private Period period(Long storeId, LocalDate from, LocalDate to, Received received, Instant asOf) {
-        Map<LocalDate, Sum> byDate = salesOrderRepository.sumByBusinessDate(storeId, from, to, asOf).stream()
+        return period(from, to, received, salesOrderRepository.sumByBusinessDate(storeId, from, to, asOf));
+    }
+
+    private static Period period(LocalDate from, LocalDate to, Received received, List<SalesSum> rows) {
+        Map<LocalDate, Sum> byDate = rows.stream()
                 .collect(Collectors.toMap(row -> LocalDate.parse(row.getBucket()), Sum::of));
         List<DayValue> days = new ArrayList<>();
         Sum total = null;

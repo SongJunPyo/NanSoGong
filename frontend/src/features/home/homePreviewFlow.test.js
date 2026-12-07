@@ -13,12 +13,13 @@ import { createHomeApi } from '../../api/home-server.js'
 import { HOME_PREVIEW_LIMIT } from './homeAnalysisModel.js'
 
 const scope = { memberId: 996, sessionEpoch: 2, storeId: 995 }
-let server, Briefing, Suggestions, authInitial, storeInitial, previousAuth, previousStore
+let server, Briefing, Suggestions, SalesCard, authInitial, storeInitial, previousAuth, previousStore
 before(async () => {
   const root = fileURLToPath(new URL('../../../', import.meta.url))
   server = await createServer({ configFile: false, root, plugins: [react()], resolve: { alias: { '@': `${root}/src` } }, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
   ;({ default: Briefing } = await server.ssrLoadModule('/src/components/home/HomeBriefing.jsx'))
   ;({ default: Suggestions } = await server.ssrLoadModule('/src/features/home/pages/SuggestionsPage.jsx'))
+  ;({ default: SalesCard } = await server.ssrLoadModule('/src/components/home/HomeSalesCard.jsx'))
   const { useAuthStore } = await server.ssrLoadModule('/src/store/useAuthStore.js')
   const { useStoreSelection } = await server.ssrLoadModule('/src/store/useStoreSelection.js')
   authInitial = useAuthStore.getInitialState(); storeInitial = useStoreSelection.getInitialState()
@@ -44,6 +45,26 @@ const client = () => {
   seedSuggestions(cache)
   return cache
 }
+
+test('홈 매출은 동일 시각 기준만 표시하고 구버전 하루 전체 비교·비교 불가를 대체하지 않는다', () => {
+  const cache = client()
+  const sales = { totals: { salesAmount: 20000 }, comparison: { salesAmount: { amount: 10000, rate: 100 } } }
+  const renderSales = (comparisonBasis, data = sales) => renderToStaticMarkup(createElement(QueryClientProvider, { client: cache },
+    createElement(MemoryRouter, null, createElement(SalesCard, { home: { data: { comparisonBasis, sales: section(data) } } }))))
+  try {
+    assert.match(renderSales('SAME_WEEKDAY_LAST_WEEK_SAME_TIME'), /\+100\.0%/)
+    for (const basis of ['SAME_WEEKDAY_LAST_WEEK_FULL_DAY', undefined]) {
+      const html = renderSales(basis)
+      assert.match(html, /비교 불가/)
+      assert.doesNotMatch(html, /100\.0%/)
+    }
+    const noBaseline = renderSales('SAME_WEEKDAY_LAST_WEEK_SAME_TIME', {
+      ...sales, comparison: { salesAmount: { amount: 20000, rate: null } },
+    })
+    assert.match(noBaseline, /비교 불가/)
+    assert.doesNotMatch(noBaseline, /0\.0%/)
+  } finally { cache.clear() }
+})
 
 test('부족 필터 API 조회 → 발주·메뉴·쿠폰 세 줄 → 검토 링크, 금융 안내 제외', async () => {
   const cache = client()
