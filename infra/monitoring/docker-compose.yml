@@ -36,6 +36,14 @@ services:
       # 슬랙 알림. 비밀 nansogong/prod/monitoring 의 SLACK_WEBHOOK_URL (up.sh 가 넘긴다). 없으면 보내지 못하는 주소 (빈 값이면 Grafana 가 뜨지 않는다)
       SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-http://127.0.0.1:9/slack-disabled}
       ALERT_ENV: prod
+      # 운영 현황 상황판의 업무 DB 데이터 소스 (monitoring/grafana/provisioning/datasources/postgres.yml)
+      #   up.sh 가 비밀 nansogong/prod/grafana-db 에서 넘긴다. 비어 있으면 데이터 소스만 연결 실패로 보인다
+      GRAFANA_DB_HOST: ${GRAFANA_DB_HOST:-}
+      GRAFANA_DB_PORT: ${GRAFANA_DB_PORT:-5432}
+      GRAFANA_DB_NAME: ${GRAFANA_DB_NAME:-nansogong}
+      GRAFANA_DB_USER: ${GRAFANA_DB_USER:-grafana_ro}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-}
+      GRAFANA_DB_SSLMODE: require                 # RDS 는 TLS 만 받는다
     volumes:
       - ../../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ../../monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
