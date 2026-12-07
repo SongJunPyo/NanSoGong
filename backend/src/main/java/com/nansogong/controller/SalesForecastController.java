@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.SalesForecastResponse;
 import com.nansogong.service.SalesForecastService;
 import lombok.RequiredArgsConstructor;
@@ -20,6 +21,6 @@ public class SalesForecastController {
     public SalesForecastResponse get(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                     @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                                     @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        return forecast.get(Long.valueOf(jwt.getSubject()), storeId, from, to);
+        return forecast.get(LoginMember.id(jwt), storeId, from, to);
     }
 }

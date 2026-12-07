@@ -38,7 +38,8 @@ frontend/src/
 | 규칙 | 이유 |
 |---|---|
 | **컴포넌트에서 `fetch` 를 직접 부르지 않는다.** 항상 `api/<도메인>.js` → `request()` | 토큰 · 에러 처리를 한 곳에서만 고치기 위해 |
-| 서버 데이터는 TanStack Query. **`queryKey` 에 `storeId` 를 꼭 넣는다** | 매장을 바꿨을 때 다른 매장 데이터가 보이는 사고를 막는다 |
+| 서버 데이터는 TanStack Query. **`queryKey` 에 `storeId` 를 꼭 넣는다**. 회원 · 세션 · 매장은 `useStoreScope()`(`src/hooks/useStoreScope.js`) 로 읽고 화면마다 따로 읽지 않는다 | 매장을 바꿨을 때 다른 매장 데이터가 보이는 사고를 막는다 |
+| 공용 함수를 쓰고 복사하지 않는다. 매장 API 주소는 `storePath(storeId)`(`api/store-path.js`), AI 작업 · 제안 조회 주소는 `createAgentApi(request)`(`api/agent-server.js`), AI 작업 진행 조회의 `refetchInterval` 은 `pollAgentJob()`(`utils/agentJob.js`) 로 만든다 | 매장 미선택 검사 · 끝난 작업 상태 · 2초 재조회 규칙을 한 곳에서만 고치기 위해 |
 | Access는 메모리(Zustand), Refresh는 서버 HttpOnly 쿠키에만 둔다. **`localStorage` · `sessionStorage` 에 인증 토큰 저장 금지** | XSS로 토큰이 털리지 않게 |
 | 에러는 `err.message` 를 그대로 보여 준다 | 서버 `ErrorResponse.message` 가 사용자용 문구다 |
 | **모바일 전용**: 로그인부터 모든 화면은 최대 393px 폭으로 가운데 배치하고 좁은 창에서는 전체 폭을 사용한다. 넓은 창의 양옆에는 여백을 둔다. PC용 배치로 전환하지 않는다. 스타일은 Tailwind 클래스, 공통 부품은 shadcn/ui | PWA · 사장님 휴대폰 |

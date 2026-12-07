@@ -1,12 +1,11 @@
+import { storePath } from './store-path.js'
+
 /**
  * 연동 목록 · 토스 POS 연결 · 해제(UF-03, #351) · 쇼핑몰 연결(#465) · 토스 POS 플러그인 키 발급(#393) · POS 메뉴 연결의 HTTP 계약 (UF-04 5 · 6단계, #155).
  * POS 메뉴 연결은 연동(POS 계정)마다 따로 있다: 주소에 integrationId 가 들어간다 (domain.md POS 메뉴 연결).
  */
 export function createIntegrationApi(request) {
-  const store = (storeId) => {
-    if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
-    return `/stores/${encodeURIComponent(storeId)}`
-  }
+  const store = storePath
   const mappings = (storeId, integrationId) => `${store(storeId)}/integrations/${encodeURIComponent(integrationId)}/pos-menu-mappings`
 
   return {

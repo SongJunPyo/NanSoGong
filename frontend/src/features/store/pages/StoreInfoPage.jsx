@@ -11,11 +11,10 @@ import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { formatBusinessNumber, validateStore, WEEK_DAYS } from '@/utils/auth'
 import { hasUniformStoreHours, storeFormValues } from '@/utils/store'
+import { useStoreScope } from '@/hooks/useStoreScope'
 
 export default function StoreInfoPage() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   const stores = useMyStores()
   return (
     <Screen title="매장 정보">

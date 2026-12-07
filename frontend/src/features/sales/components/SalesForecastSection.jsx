@@ -2,8 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Card, H2, Pill } from '@/components/common/ui'
 import { InlineError } from '@/components/ui/inline-error'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import { useSalesForecast } from '@/features/sales/queries'
 import { forecastDefaultRange, FORECAST_STATUS, forecastReasonMessages } from '@/features/sales/forecastModel'
 import { formatSalesDate } from '@/features/sales/analytics'
@@ -12,9 +11,7 @@ import SalesDateRange from './SalesDateRange'
 import SalesForecastChart from './SalesForecastChart'
 
 export default function SalesForecastSection() {
-  const memberId = useAuthStore((s) => s.user?.memberId)
-  const epoch = useAuthStore((s) => s.sessionEpoch)
-  const storeId = useStoreSelection((s) => s.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   if (!memberId) return <Card><p>로그인 후 예상 판매액을 조회할 수 있어요.</p><Link to="/login">로그인하기</Link></Card>
   if (!storeId) return <Card><p>예상 판매액을 조회할 매장을 선택해 주세요.</p><Link to="/">홈에서 매장 선택</Link></Card>
   return <ForecastContent key={`${memberId}:${epoch}:${storeId}`} />

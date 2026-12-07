@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.PosMenuMappingListResponse;
 import com.nansogong.dto.PosMenuMappingUpdateRequest;
 import com.nansogong.dto.PosMenuMappingUpdateResponse;
@@ -32,7 +33,7 @@ public class PosMenuMappingController {
     /** POS 메뉴 불러오기: 새 메뉴 · 옵션은 미연결로 추가, 이미 있는 것은 이름만 갱신 */
     @PostMapping("/sync")
     public PosMenuSyncResponse sync(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long integrationId) {
-        return posMenuMappingService.sync(memberId(jwt), storeId, integrationId);
+        return posMenuMappingService.sync(LoginMember.id(jwt), storeId, integrationId);
     }
 
     /** 연결 목록 (?status=UNMAPPED 로 미연결만). 정렬은 POS 메뉴 코드 순으로 고정 */
@@ -40,17 +41,13 @@ public class PosMenuMappingController {
     public PosMenuMappingListResponse list(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long integrationId,
                                            @RequestParam(required = false) PosMappingStatus status,
                                            @PageableDefault(size = 50) Pageable pageable) {
-        return posMenuMappingService.list(memberId(jwt), storeId, integrationId, status, pageable);
+        return posMenuMappingService.list(LoginMember.id(jwt), storeId, integrationId, status, pageable);
     }
 
     /** 연결 · 제외 · 연결 풀기 */
     @PutMapping("/{mappingId}")
     public PosMenuMappingUpdateResponse update(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long integrationId,
                                                @PathVariable Long mappingId, @Valid @RequestBody PosMenuMappingUpdateRequest request) {
-        return posMenuMappingService.update(memberId(jwt), storeId, integrationId, mappingId, request);
-    }
-
-    private Long memberId(Jwt jwt) {
-        return Long.valueOf(jwt.getSubject());   // 토큰의 subject = 회원 번호
+        return posMenuMappingService.update(LoginMember.id(jwt), storeId, integrationId, mappingId, request);
     }
 }

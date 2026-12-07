@@ -7,9 +7,8 @@ import StoreSwitcher from '@/components/common/StoreSwitcher'
 import ScreenPullToRefresh from '@/components/common/ScreenPullToRefresh'
 import { activeTabForPath } from '@/utils/navigation'
 import AiFeatureAssistant from '@/components/assistant/AiFeatureAssistant'
-import { useAuthStore } from '@/store/useAuthStore'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import { useAiAssistantStore } from '@/store/useAiAssistantStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
 
 /** 헤더 오른쪽 아이콘 — 마우스를 올리면 살짝 커지고 아래에 이름이 뜬다 */
 function HeaderIcon({ to, label, icon: Icon, count = 0, countLabel }) {
@@ -113,9 +112,7 @@ export function TabBar() {
 export function DesktopNav() {
   const { pathname } = useLocation()
   const active = activeTabForPath(TABS, pathname)
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const sessionEpoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch: sessionEpoch, storeId } = useStoreScope()
   const assistantEnabled = useAiAssistantStore((state) => state.isAssistantEnabled)
   const reserveAssistantSpace = Boolean(memberId && storeId && assistantEnabled)
   return (

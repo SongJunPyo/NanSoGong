@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.SalesCashflowResponse;
 import com.nansogong.dto.SalesCashflowTransactionResponse;
 import com.nansogong.service.SalesCashflowService;
@@ -31,7 +32,7 @@ public class SalesCashflowController {
     public SalesCashflowResponse cashflow(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                           @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                                           @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        return salesCashflowService.getCashflow(memberId(jwt), storeId, from, to);
+        return salesCashflowService.getCashflow(LoginMember.id(jwt), storeId, from, to);
     }
 
     /** 거래 내역 (최근 거래부터). 하루만 보려면 from = to */
@@ -40,10 +41,6 @@ public class SalesCashflowController {
                                                                @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                                                                @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
                                                                @PageableDefault(size = 20) Pageable pageable) {
-        return salesCashflowService.getTransactions(memberId(jwt), storeId, from, to, pageable);
-    }
-
-    private Long memberId(Jwt jwt) {
-        return Long.valueOf(jwt.getSubject());   // 토큰의 subject = 회원 번호
+        return salesCashflowService.getTransactions(LoginMember.id(jwt), storeId, from, to, pageable);
     }
 }

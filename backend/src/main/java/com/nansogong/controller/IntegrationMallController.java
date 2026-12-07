@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.IntegrationMallConnectRequest;
 import com.nansogong.dto.IntegrationMallConnectStartResponse;
 import com.nansogong.dto.IntegrationMallConnectionResponse;
@@ -33,7 +34,7 @@ public class IntegrationMallController {
     /** 제휴몰별 연결 상태 (설정 순서). 연결한 적 없으면 NOT_CONNECTED */
     @GetMapping
     public List<IntegrationMallConnectionResponse> list(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
-        return mallConnectService.getMallConnections(Long.valueOf(jwt.getSubject()), storeId);
+        return mallConnectService.getMallConnections(LoginMember.id(jwt), storeId);
     }
 
     /** 연결 시작: 쇼핑몰 허락 화면 주소를 준다. 화면은 그 주소로 이동한다 */
@@ -41,7 +42,7 @@ public class IntegrationMallController {
     @ResponseStatus(HttpStatus.CREATED)
     public IntegrationMallConnectStartResponse start(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                      @PathVariable String mallKey) {
-        return mallConnectService.startConnect(Long.valueOf(jwt.getSubject()), storeId, mallKey);
+        return mallConnectService.startConnect(LoginMember.id(jwt), storeId, mallKey);
     }
 
     /** 연결 콜백: 쇼핑몰이 돌려준 state · code 로 연결 토큰을 받아 보관한다 */
@@ -49,6 +50,6 @@ public class IntegrationMallController {
     public IntegrationMallConnectionResponse complete(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                       @PathVariable String mallKey,
                                                       @Valid @RequestBody IntegrationMallConnectRequest request) {
-        return mallConnectService.completeConnect(Long.valueOf(jwt.getSubject()), storeId, mallKey, request.state(), request.code());
+        return mallConnectService.completeConnect(LoginMember.id(jwt), storeId, mallKey, request.state(), request.code());
     }
 }

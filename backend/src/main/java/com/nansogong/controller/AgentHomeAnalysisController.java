@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.AgentHomeAnalysisResponse;
 import com.nansogong.service.AgentHomeAnalysisService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -34,7 +35,7 @@ public class AgentHomeAnalysisController {
                     + "자동 시작이 AI 접수에 실패해도 200 으로 failedJob 을 줍니다.")
     public ResponseEntity<AgentHomeAnalysisResponse> start(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                            @RequestParam(defaultValue = "false") boolean refresh) {
-        AgentHomeAnalysisService.Started started = agentHomeAnalysisService.start(Long.valueOf(jwt.getSubject()), storeId, refresh);
+        AgentHomeAnalysisService.Started started = agentHomeAnalysisService.start(LoginMember.id(jwt), storeId, refresh);
         return ResponseEntity.status(started.created() ? HttpStatus.ACCEPTED : HttpStatus.OK).body(started.analysis());
     }
 }
