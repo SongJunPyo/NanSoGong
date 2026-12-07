@@ -304,7 +304,7 @@ public class PurchaseOrderService {
             Object optionId = options == null ? null : options.get("optionId");
             Object optionName = options == null ? null : options.get("optionName");
             if (optionId == null || optionName == null || String.valueOf(optionName).isBlank()) {
-                throw conflict(name + "은 다시 발주 신청해 주세요 (옵션 정보가 없어요)");
+                throw conflict(name + ": 옵션 정보가 없어요. 다시 발주 신청해 주세요");
             }
             lines.add(new PurchaseCheckoutLine(line.getId(), line.getApprovalId(), line.getItemId(), line.getProductRef(), optionId.toString(),
                     optionName.toString(), line.getQuantity().intValueExact(), String.valueOf(scopeItem.get("sellerName")), deliverBy));
