@@ -1,5 +1,6 @@
 package com.nansogong.service;
 
+import com.nansogong.dto.LockDeviceListResponse;
 import com.nansogong.dto.LockDeviceResponse;
 import com.nansogong.dto.LockPinRequest;
 import com.nansogong.dto.LockSettingsRequest;
@@ -12,6 +13,8 @@ import com.nansogong.model.MemberStatus;
 import com.nansogong.repository.MemberLockDeviceRepository;
 import com.nansogong.repository.MemberRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -21,6 +24,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
@@ -30,12 +36,23 @@ import java.util.UUID;
  * 민감 정보 잠금 (#526): 잠금 설정 · 잠금 비밀번호 · 간편 로그인 기기.
  * 잠금 비밀번호를 5번 연속 틀리면 등록 기기를 모두 풀고, 계정 비밀번호로 다시 정할 때까지 쓸 수 없다.
  * 틀린 횟수는 오류 응답과 함께 저장해야 하므로 ResponseStatusException 으로는 되돌리지 않는다.
+ * 잠금은 화면 차원의 보호다: 화면(LockGuard)만 잠금을 확인하고, 매출 API 는 잠금을 풀었는지 보지 않는다.
  */
 @Service
 @RequiredArgsConstructor
 public class MemberLockService {
 
     static final int MAX_FAILURES = 5;
+    /** 잠금 비밀번호를 바꿀 때 계정 비밀번호를 틀려도 되는 횟수. 넘으면 10분 동안 막는다 */
+    static final int MAX_PASSWORD_FAILURES = 5;
+    private static final Duration PASSWORD_FAILURE_WINDOW = Duration.ofMinutes(10);
+    /** 이 기간 동안 간편 로그인에 쓰지 않은 기기는 등록을 푼다 */
+    static final Duration DEVICE_IDLE_LIMIT = Duration.ofDays(90);
+    private static final DefaultRedisScript<Long> COUNT_FAILURE = new DefaultRedisScript<>("""
+            local count = redis.call('INCR', KEYS[1])
+            if count == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
+            return count
+            """, Long.class);
     private static final List<LockScreen> DEFAULT_SCREENS = List.of(LockScreen.SALES, LockScreen.SALES_ANALYSIS);
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -45,6 +62,7 @@ public class MemberLockService {
     private final AuthCredentialService credentials;
     private final AuthSessionService sessions;
     private final JsonMapper jsonMapper;
+    private final StringRedisTemplate redis;
 
     @Transactional(readOnly = true)
     public LockSettingsResponse get(Long memberId) {
@@ -63,15 +81,24 @@ public class MemberLockService {
         return response(member);
     }
 
-    /** 잠금 비밀번호를 바꾸면 예전 비밀번호로 등록한 기기도 모두 푼다. 지금 기기는 다시 등록한다 */
+    /**
+     * 잠금 비밀번호를 바꾸면 예전 비밀번호로 등록한 기기도 모두 푼다. 지금 기기는 다시 등록한다.
+     * 세션을 가진 사람이 계정 비밀번호를 계속 넣어 볼 수 없게, 틀린 횟수를 회원별로 세어 10분 동안 5번까지만 받는다.
+     */
     @Transactional
     public LockSettingsResponse changePin(Long memberId, String credentialVersion, LockPinRequest request) {
         Member member = lockedMember(memberId, credentialVersion);
+        String failureKey = "auth:lock-pin:password-failures:" + memberId;
+        String failures = redis.opsForValue().get(failureKey);
+        if (failures != null && Long.parseLong(failures) >= MAX_PASSWORD_FAILURES) throw tooManyPasswordFailures();
         if (request.password().getBytes(StandardCharsets.UTF_8).length > 72
                 || !passwordEncoder.matches(request.password(), member.getPasswordHash())) {
+            Long count = redis.execute(COUNT_FAILURE, List.of(failureKey), String.valueOf(PASSWORD_FAILURE_WINDOW.toMillis()));
+            if (count == null || count >= MAX_PASSWORD_FAILURES) throw tooManyPasswordFailures();
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "계정 비밀번호가 올바르지 않아요");
         }
-        member.changeLockPin(passwordEncoder.encode(request.pin()));
+        redis.delete(failureKey);
+        member.changeLockPin(passwordEncoder.encode(pinDigest(member, request.pin())));
         devices.deleteAllOfMember(memberId);
         return response(member);
     }
@@ -96,6 +123,19 @@ public class MemberLockService {
         return new LockDeviceResponse(key);
     }
 
+    /** 등록한 기기 목록. 오래 쓰지 않았거나 계정 비밀번호가 바뀌어 더 쓸 수 없는 기기는 이때 지운다 */
+    @Transactional
+    public List<LockDeviceListResponse> listDevices(Long memberId, String credentialVersion) {
+        Member member = lockedMember(memberId, credentialVersion);
+        String version = credentials.version(member);
+        List<LockDeviceListResponse> usable = new ArrayList<>();
+        for (MemberLockDevice device : devices.findAllByMemberIdOrderByCreatedAtDesc(memberId)) {
+            if (expired(device) || !credentials.matches(version, device.getCredentialVersion())) devices.delete(device);
+            else usable.add(LockDeviceListResponse.from(device));
+        }
+        return usable;
+    }
+
     @Transactional
     public void removeDevice(Long memberId, UUID deviceId) {
         devices.deleteOfMember(deviceId, memberId);
@@ -108,8 +148,8 @@ public class MemberLockService {
                 .filter(found -> credentials.matches(found.getKeyHash(), digest(request.deviceKey())))
                 .orElseThrow(this::unknownDevice);
         Member member = members.findForPasswordReset(device.getMemberId()).orElseThrow(this::unknownDevice);
-        // 계정 비밀번호가 바뀌었거나 이용할 수 없는 계정이면 이 기기 등록은 더 쓰지 않는다
-        if (member.getStatus() != MemberStatus.ACTIVE
+        // 계정 비밀번호가 바뀌었거나 이용할 수 없는 계정이거나 오래 쓰지 않았으면 이 기기 등록은 더 쓰지 않는다
+        if (member.getStatus() != MemberStatus.ACTIVE || expired(device)
                 || !credentials.matches(credentials.version(member), device.getCredentialVersion())) {
             devices.delete(device);
             throw unknownDevice();
@@ -124,7 +164,7 @@ public class MemberLockService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "잠금 비밀번호를 먼저 정해 주세요");
         }
         if (pinLocked(member)) throw lockedOut();
-        if (passwordEncoder.matches(pin, member.getLockPinHash())) {
+        if (passwordEncoder.matches(pinDigest(member, pin), member.getLockPinHash())) {
             member.lockPinPassed();
             return;
         }
@@ -154,6 +194,17 @@ public class MemberLockService {
 
     private static boolean pinLocked(Member member) { return member.getLockPinFailures() >= MAX_FAILURES; }
 
+    /**
+     * 6자리는 경우의 수가 100만 개뿐이라 BCrypt 만으로는 DB 가 유출되면 금방 풀린다.
+     * 서버 비밀값(JWT 서명 키)으로 HMAC 한 뒤 BCrypt 에 넣어, DB 만 유출된 경우에는 맞춰 볼 수 없게 한다.
+     */
+    private String pinDigest(Member member, String pin) { return credentials.fingerprint("lock-pin", member.getId() + "\n" + pin); }
+
+    private static boolean expired(MemberLockDevice device) {
+        Instant lastActive = device.getLastUsedAt() != null ? device.getLastUsedAt() : device.getCreatedAt();
+        return lastActive != null && lastActive.isBefore(Instant.now().minus(DEVICE_IDLE_LIMIT));
+    }
+
     private static Optional<UUID> deviceId(String key) {
         if (key.length() != 80 || key.charAt(36) != '.' || !key.substring(37).matches("[A-Za-z0-9_-]{43}")) {
             return Optional.empty();
@@ -166,6 +217,10 @@ public class MemberLockService {
 
     private ResponseStatusException lockedOut() {
         return new ResponseStatusException(HttpStatus.FORBIDDEN, "잠금 비밀번호를 5번 틀렸어요. 아이디로 로그인한 뒤 잠금 비밀번호를 다시 정해 주세요");
+    }
+
+    private ResponseStatusException tooManyPasswordFailures() {
+        return new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "계정 비밀번호를 여러 번 틀렸어요. 10분 뒤에 다시 시도해 주세요");
     }
 
     private ResponseStatusException unknownDevice() {

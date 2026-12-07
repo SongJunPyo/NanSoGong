@@ -27,5 +27,12 @@ function useLockMutation(key, mutationFn) {
   })
 }
 
+/** 등록한 간편 로그인 기기 목록 (회원별). 등록 · 해제 · 잠금 비밀번호 변경 뒤에는 다시 불러온다 */
+export function useLockDevices({ enabled = true } = {}) {
+  const memberId = useAuthStore((state) => state.user?.memberId)
+  const epoch = useAuthStore((state) => state.sessionEpoch)
+  return useQuery({ queryKey: ['lock-devices', memberId, epoch], queryFn: lock.listLockDevices, enabled: Boolean(memberId) && enabled, retry: false })
+}
+
 export const useSaveLockSettings = () => useLockMutation('settings', lock.saveLockSettings)
 export const useChangeLockPin = () => useLockMutation('pin', lock.changeLockPin)

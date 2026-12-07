@@ -77,8 +77,10 @@ class MemberLockFlowTest {
         settings(true, List.of("UNKNOWN")).andExpect(status().isBadRequest());
         mvc.perform(get("/api/me/lock").header("Authorization", "Bearer " + login("lockother")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(false)).andExpect(jsonPath("$.pinSet").value(false));
-        assertThat(jdbc.queryForObject("SELECT lock_pin_hash FROM member WHERE login_id = 'lockowner'", String.class))
-                .isNotNull().doesNotContain(PIN);
+        String hash = jdbc.queryForObject("SELECT lock_pin_hash FROM member WHERE login_id = 'lockowner'", String.class);
+        assertThat(hash).isNotNull().doesNotContain(PIN);
+        // 서버 비밀값으로 HMAC 한 뒤 해시한다: DB 의 해시만으로는 6자리를 맞춰 볼 수 없다
+        assertThat(passwords.matches(PIN, hash)).isFalse();
     }
 
     @Test
@@ -87,6 +89,39 @@ class MemberLockFlowTest {
         setPin(PASSWORD, "12345").andExpect(status().isBadRequest());
         setPin(PASSWORD, "12a456").andExpect(status().isBadRequest());
         mvc.perform(get("/api/me/lock").header("Authorization", "Bearer " + access)).andExpect(jsonPath("$.pinSet").value(false));
+    }
+
+    @Test
+    void wrongAccountPasswordsAreLimitedWhenSettingThePin() throws Exception {
+        for (int i = 0; i < 4; i++) setPin("WrongPass1!", PIN).andExpect(status().isBadRequest());
+        setPin("WrongPass1!", PIN).andExpect(status().isTooManyRequests());
+        setPin(PASSWORD, PIN).andExpect(status().isTooManyRequests());
+        mvc.perform(get("/api/me/lock").header("Authorization", "Bearer " + access)).andExpect(jsonPath("$.pinSet").value(false));
+
+        // 다른 회원은 막히지 않고, 맞히면 센 횟수를 지운다
+        access = login("lockother");
+        setPin("WrongPass1!", PIN).andExpect(status().isBadRequest());
+        setPin(PASSWORD, PIN).andExpect(status().isOk());
+        for (int i = 0; i < 4; i++) setPin("WrongPass1!", PIN).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void listsRegisteredDevicesAndReleasesOnesUnusedForNinetyDays() throws Exception {
+        setPin(PASSWORD, PIN).andExpect(status().isOk());
+        String oldKey = registerDevice(), key = registerDevice();
+        pinLogin(key, PIN).andExpect(status().isOk());
+        devices(access).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[?(@.deviceId == '" + key.substring(0, 36) + "')].lastUsedAt").isNotEmpty())
+                .andExpect(jsonPath("$[0].deviceKey").doesNotExist());
+        devices(login("lockother")).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+
+        jdbc.update("UPDATE member_lock_device SET created_at = now() - interval '91 days' WHERE device_id = ?::uuid", oldKey.substring(0, 36));
+        pinLogin(oldKey, PIN).andExpect(status().isUnauthorized());
+        devices(access).andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].deviceId").value(key.substring(0, 36)));
+
+        jdbc.update("UPDATE member_lock_device SET last_used_at = now() - interval '91 days'");
+        devices(access).andExpect(jsonPath("$.length()").value(0));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM member_lock_device", Integer.class)).isZero();
     }
 
     @Test
@@ -177,6 +212,9 @@ class MemberLockFlowTest {
     private ResultActions setPin(String password, String pin) throws Exception {
         return mvc.perform(put("/api/me/lock/pin").header("Authorization", "Bearer " + access).contentType(MediaType.APPLICATION_JSON)
                 .content(JSON.writeValueAsBytes(Map.of("password", password, "pin", pin))));
+    }
+    private ResultActions devices(String token) throws Exception {
+        return mvc.perform(get("/api/me/lock/devices").header("Authorization", "Bearer " + token));
     }
     private ResultActions verify(String pin) throws Exception {
         return mvc.perform(post("/api/me/lock/verifications").header("Authorization", "Bearer " + access).contentType(MediaType.APPLICATION_JSON)

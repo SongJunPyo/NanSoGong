@@ -6,9 +6,12 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
 import java.util.UUID;
 
 public interface MemberLockDeviceRepository extends JpaRepository<MemberLockDevice, UUID> {
+
+    List<MemberLockDevice> findAllByMemberIdOrderByCreatedAtDesc(Long memberId);
 
     @Modifying
     @Query("delete from MemberLockDevice device where device.memberId = :memberId")

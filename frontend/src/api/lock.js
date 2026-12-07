@@ -1,8 +1,8 @@
 import { request } from './client.js'
 import { createLockApi } from './lock-server.js'
 
-export { LOCK_SCREENS, deviceReleased } from './lock-server.js'
-export const { getLock, saveLockSettings, changeLockPin, verifyLockPin, registerLockDevice, removeLockDevice, pinLogin } = createLockApi(request)
+export { LOCK_SCREENS, deviceReleased, lockDeviceId } from './lock-server.js'
+export const { getLock, saveLockSettings, changeLockPin, verifyLockPin, listLockDevices, registerLockDevice, removeLockDevice, pinLogin } = createLockApi(request)
 
 // 간편 로그인 기기 키. 로그아웃해도 남아야 하므로 localStorage 에 둔다.
 // 키만으로는 로그인할 수 없고 잠금 비밀번호가 함께 필요하다 (5번 틀리면 서버가 등록을 푼다)

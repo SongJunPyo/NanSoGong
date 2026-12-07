@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.dto.LockDeviceListResponse;
 import com.nansogong.dto.LockDeviceResponse;
 import com.nansogong.dto.LockPinRequest;
 import com.nansogong.dto.LockPinVerifyRequest;
@@ -29,6 +30,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.UUID;
 
 /** 민감 정보 잠금 (#526). /api/me/lock/** 는 토큰이 필요하고, 간편 로그인(/api/auth/pin-login)은 토큰 없이 들어온다 */
@@ -50,6 +52,7 @@ public class MemberLockController {
         return lock.saveSettings(Long.valueOf(jwt.getSubject()), jwt.getClaimAsString("credentialVersion"), request);
     }
 
+    /** 계정 비밀번호를 틀리면 400, 10분 안에 5번 틀리면 429 */
     @PutMapping("/me/lock/pin")
     public LockSettingsResponse changePin(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody LockPinRequest request) {
         return lock.changePin(Long.valueOf(jwt.getSubject()), jwt.getClaimAsString("credentialVersion"), request);
@@ -67,6 +70,12 @@ public class MemberLockController {
     @ResponseStatus(HttpStatus.CREATED)
     public LockDeviceResponse registerDevice(@AuthenticationPrincipal Jwt jwt) {
         return lock.registerDevice(Long.valueOf(jwt.getSubject()), jwt.getClaimAsString("credentialVersion"));
+    }
+
+    /** 등록한 간편 로그인 기기 목록. 90일 동안 쓰지 않은 기기는 빠진다 */
+    @GetMapping("/me/lock/devices")
+    public List<LockDeviceListResponse> listDevices(@AuthenticationPrincipal Jwt jwt) {
+        return lock.listDevices(Long.valueOf(jwt.getSubject()), jwt.getClaimAsString("credentialVersion"));
     }
 
     @DeleteMapping("/me/lock/devices/{deviceId}")
