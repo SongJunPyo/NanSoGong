@@ -1,7 +1,8 @@
-"""화면에서 결과 읽기: 상품 조회 LOOKUP_PRODUCT (#462). executor/reading.py.
+"""화면에서 결과 읽기: 상품 조회 LOOKUP_PRODUCT · 검색 SEARCH_PRODUCTS (#462). executor/reading.py.
 
 값 변환은 브라우저 없이, 화면 읽기는 가짜 쇼핑몰 서버(tests/fake_mall_site.py)와 실제 Chromium 으로 본다.
-화면의 data-* 속성 · 탭 제목은 데모 쇼핑몰(demo-mall/src/lib/facts.js · GoodsFacts.jsx · app/layout.js)과 같은 모양이다.
+화면의 data-* 속성 · 탭 제목 · 카드 · 결과 없음 문구는 데모 쇼핑몰(demo-mall/src/lib/facts.js · GoodsFacts.jsx · app/layout.js ·
+ProductCard.jsx · hanbaguni/Listing.jsx · 검색 화면)과 같은 모양이다.
 Chromium 이 없으면 브라우저 테스트는 건너뛴다 (CI 는 ai.yml 이 Chromium 을 설치해 돌린다).
 """
 
@@ -16,7 +17,14 @@ pytest.importorskip("playwright")
 
 from app.models.executor import COMMAND_ADAPTER  # noqa: E402
 from executor import serve  # noqa: E402
-from executor.reading import ReadFailed, name_from_title, product_data, read_product  # noqa: E402
+from executor.reading import (  # noqa: E402
+    ReadFailed,
+    name_from_title,
+    product_data,
+    read_product,
+    read_search,
+    search_products,
+)
 from executor.running import Ending  # noqa: E402
 from tests.fake_mall_site import FakeSite, open_session, run  # noqa: E402
 
@@ -33,6 +41,12 @@ def command(name: str, product_id: str | None = None):
 
 def lookup(product_id: str):
     return command("command.lookup-product.json", product_id)
+
+
+def search(keyword: str = "원두"):
+    """계약 폴더에 검색 명령 예시가 없어 조회 예시를 검색 명령으로 바꾼다."""
+    raw = json.loads((CONTRACTS / "command.lookup-product.json").read_text(encoding="utf-8"))
+    return COMMAND_ADAPTER.validate_python(raw | {"type": "SEARCH_PRODUCTS", "payload": {"keyword": keyword}})
 
 
 def goods_block(**attrs) -> str:
@@ -57,7 +71,32 @@ SOLD_OUT = ('<div hidden data-goods data-product-id="5100999" data-seller-name="
 LATE = ("<script>setTimeout(() => document.querySelector('main').insertAdjacentHTML('beforeend', "
         + json.dumps(goods_block()) + "), 300)</script>")
 
+def card(product_id: str, name: str | None = "하우스 블렌드 원두 1kg", **attrs) -> str:
+    """검색 카드 article. 값이 None 인 속성은 넣지 않는다."""
+    facts = {"product-id": product_id, "seller-name": "새벽곳간", "price": "22000", "shipping-fee": "3000",
+             "free-shipping-min": "40000", "in-stock": "true"} | attrs
+    written = " ".join(f'data-{k}="{v}"' for k, v in facts.items() if v is not None)
+    label = f' aria-label="{name}"' if name is not None else ""
+    return f"<article{label} {written}><h3>{name}</h3></article>"
+
+
+def search_page(body: str) -> str:
+    return f"<!doctype html><title>'원두' 검색결과 - 새벽곳간</title><main><h1>'원두'에 대한 검색결과</h1>{body}</main>"
+
+
+# 한바구니처럼 목록 위에 같은 검색 결과에서 뽑은 광고 카드가 있다
+MANY = (f"<section><h2>추천상품 광고</h2>{card('5100201')}</section>"
+        f"<ul><li>{card('5100201')}</li><li>{card('5100202', '디카페인 원두 500g', **{'seller-name': '골목상회', 'shipping-fee': '0'})}</li>"
+        f"<li>{card('5100999', '콜롬비아 원두 1kg', price='31000', **{'in-stock': 'false'})}</li></ul>")
+
+# 읽기는 주소를 보지 않는다 (답 화면 판정은 executor/pages.py). 가짜 서버는 쿼리를 빼고 경로로 화면을 고르므로 경로를 나눈다
 PAGES = {
+    "/search-many": search_page(MANY),
+    "/search-empty-saebyeok": search_page("<p>검색된 상품이 없어요</p><p>철자를 확인하거나 짧은 단어로 검색해 보세요.</p>"),
+    "/search-empty-hanbaguni": search_page("<p>검색 결과가 없어요</p>"),
+    "/search-blank": search_page(""),                                       # 카드도 결과 없음 문구도 없다
+    "/search-price-text": search_page(card("5100201", price="22,000")),
+    "/search-no-name": search_page(card("5100201", None)),
     "/goods/5100201": goods_page(goods_block()),
     "/goods/5100999": goods_page(SOLD_OUT, "락토프리 우유 930mL - 새벽곳간"),
     "/goods/5100300": goods_page(LATE),
@@ -79,12 +118,14 @@ def mall():
 
 
 def read_at(mall, tmp_path, path: str, cmd, timeout_ms: int = 3000):
-    """그 화면을 열고 read_product 로 읽는다."""
+    """그 화면을 열고 명령 종류에 맞는 읽기(read_product · read_search)로 읽는다."""
+    reader = read_search if cmd.type == "SEARCH_PRODUCTS" else read_product
+
     async def scenario():
         session = await open_session(mall.url, tmp_path, timeout_ms=timeout_ms)
         try:
             await session.page.goto(f"{mall.url}{path}")
-            return await read_product(cmd, session, now=lambda: NOW)
+            return await reader(cmd, session, now=lambda: NOW)
         finally:
             await session.close()
     return run(scenario())
@@ -127,6 +168,23 @@ def test_name_from_title_takes_text_before_the_mall_name(title, name):
 def test_name_from_title_rejects_titles_without_name_or_mall(title):
     with pytest.raises(ReadFailed):
         name_from_title(title)
+
+
+def test_search_products_keeps_the_first_card_of_each_product():
+    cards = [
+        {"facts": {"productId": "5100201", "sellerName": "새벽곳간", "price": "22000", "shippingFee": "3000",
+                   "freeShippingMin": "40000", "inStock": "true"}, "name": " 원두 1kg "},
+        {"facts": {"productId": "5100201", "sellerName": "새벽곳간", "price": "1", "shippingFee": "0", "inStock": "false"},
+         "name": "광고와 같은 상품"},
+    ]
+
+    assert search_products(cards) == [{"productId": "5100201", "name": "원두 1kg", "sellerName": "새벽곳간",
+                                       "price": 22000, "shippingFee": 3000, "inStock": True}]
+
+
+@pytest.mark.parametrize("name", [None, "", "   "])
+def test_search_products_leaves_missing_card_name_empty(name):
+    assert search_products([{"facts": {"productId": "5100201"}, "name": name}])[0]["name"] is None
 
 
 # ---------- 화면 읽기 (실제 Chromium) ----------
@@ -184,24 +242,60 @@ def test_unreadable_page_is_lookup_error_without_screen_values_in_log(mall, tmp_
     assert "새벽곳간" not in caplog.text and "22,000" not in caplog.text     # 판매자 이름 · 화면 값은 남기지 않는다
 
 
+def test_reads_search_cards_once_each_with_sold_out_ones(mall, tmp_path):
+    result = read_at(mall, tmp_path, "/search-many", search("원두"))
+
+    assert (result.status, result.error_code, result.type) == ("SUCCEEDED", None, "SEARCH_PRODUCTS")
+    assert result.data.model_dump(by_alias=True, mode="json") == {"keyword": "원두", "products": [
+        {"productId": "5100201", "name": "하우스 블렌드 원두 1kg", "sellerName": "새벽곳간",
+         "price": 22000, "shippingFee": 3000, "inStock": True},
+        {"productId": "5100202", "name": "디카페인 원두 500g", "sellerName": "골목상회",
+         "price": 22000, "shippingFee": 0, "inStock": True},
+        {"productId": "5100999", "name": "콜롬비아 원두 1kg", "sellerName": "새벽곳간",
+         "price": 31000, "shippingFee": 3000, "inStock": False},
+    ]}
+
+
+@pytest.mark.parametrize("path", ["/search-empty-saebyeok", "/search-empty-hanbaguni"])
+def test_no_results_message_is_succeeded_with_no_products(mall, tmp_path, path):
+    result = read_at(mall, tmp_path, path, search("없는상품"))
+
+    assert result.status == "SUCCEEDED"
+    assert (result.data.keyword, result.data.products) == ("없는상품", [])
+
+
+@pytest.mark.parametrize("path", ["/search-blank", "/search-price-text", "/search-no-name"],
+                         ids=["no-cards-no-message", "price-text", "no-name"])
+def test_unreadable_search_page_is_lookup_error(mall, tmp_path, caplog, path):
+    with caplog.at_level(logging.WARNING, logger="executor.reading"):
+        result = read_at(mall, tmp_path, path, search(), timeout_ms=1000)
+
+    assert (result.status, result.error_code, result.data) == ("FAILED", "LOOKUP_ERROR", None)
+    assert "LOOKUP_ERROR" in caplog.text and "새벽곳간" not in caplog.text
+
+
 # ---------- 명령 종류별로 나누기 (executor/serve.py read_result) ----------
 
 
-def test_serve_reads_lookup_that_ended_on_the_answer_page(mall, tmp_path):
+@pytest.mark.parametrize("path, cmd", [("/goods/5100201", lookup("5100201")), ("/search-many", search())],
+                         ids=["lookup", "search"])
+def test_serve_reads_lookup_and_search_that_ended_on_the_answer_page(mall, tmp_path, path, cmd):
     async def scenario():
         session = await open_session(mall.url, tmp_path)
         try:
-            await session.page.goto(f"{mall.url}/goods/5100201")
-            return await serve.read_result(lookup("5100201"), session, Ending.ANSWER)
+            await session.page.goto(f"{mall.url}{path}")
+            return await serve.read_result(cmd, session, Ending.ANSWER)
         finally:
             await session.close()
 
-    assert run(scenario()).status == "SUCCEEDED"
+    result = run(scenario())
+    assert (result.status, result.type) == ("SUCCEEDED", cmd.type)
 
 
 @pytest.mark.parametrize("cmd, ending", [
     (command("command.create-checkout.json"), Ending.CHECKOUT_CREATED),     # 주문서는 아직 읽지 못한다
-    (lookup("5100201"), Ending.ABORTED),                                    # 답 화면에서 끝나지 않은 조회는 읽지 않는다
+    (lookup("5100201"), Ending.ABORTED),                                    # 답 화면에서 끝나지 않은 조회 · 검색은 읽지 않는다
+    (search(), Ending.ABORTED),
 ])
 def test_serve_reports_lookup_error_for_commands_it_cannot_read_yet(cmd, ending):
     result = run(serve.read_result(cmd, None, ending))
