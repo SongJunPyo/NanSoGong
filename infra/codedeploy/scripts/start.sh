@@ -41,7 +41,8 @@ HOSTPORT_DB=${DB_URL#jdbc:postgresql://}; HOSTPORT_DB=${HOSTPORT_DB%%\?*}
   # 워커 · API 서버가 읽는 키만 골라서 넘긴다 (ai/README.md 환경변수 표)
   jq -r 'to_entries[]
          | select(.key | IN("AI_SERVICE_TOKEN", "INTERNAL_API_TOKEN", "ANTHROPIC_API_KEY", "AI_MODEL",
-                            "LANGSMITH_TRACING", "LANGSMITH_API_KEY", "LANGSMITH_PROJECT"))
+                            "LANGSMITH_TRACING", "LANGSMITH_API_KEY", "LANGSMITH_PROJECT",
+                            "EXECUTOR_BASE_URL"))
          | "\(.key)=\(.value)"' <<< "$APP_SECRET"
   jq -e 'has("LANGSMITH_PROJECT")' <<< "$APP_SECRET" > /dev/null || echo "LANGSMITH_PROJECT=nansogong-$APP_ENV"
   echo "AI_DATABASE_URL=postgresql://$AI_DB_USER:$AI_DB_PASSWORD@$HOSTPORT_DB?sslmode=require"
