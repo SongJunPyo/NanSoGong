@@ -1,4 +1,5 @@
 import { createAgentApi } from './agent-server.js'
+import { storePath } from './store-path.js'
 
 /**
  * 알림 HTTP 계약: 결정 전 운영 제안 · 알림 목록 (GET …/agent/suggestions, domain.md AI 작업 · 제안 조회 10).
@@ -38,9 +39,8 @@ export function createNotificationApi(request) {
      * 결정한 알림은 목록에서 빠지고 같은 부족 구간에서 다시 만들지 않는다. 되돌리는 API 는 없다
      */
     decideStockAlert: (storeId, suggestionId, decision = 'ACKNOWLEDGED') => {
-      if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
       return request(
-        `/stores/${encodeURIComponent(storeId)}/inventory-items/stock-alerts/${encodeURIComponent(suggestionId)}/decisions`,
+        `${storePath(storeId)}/inventory-items/stock-alerts/${encodeURIComponent(suggestionId)}/decisions`,
         { method: 'POST', body: JSON.stringify({ decision }) },
       )
     },
