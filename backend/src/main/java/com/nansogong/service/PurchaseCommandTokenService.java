@@ -27,7 +27,9 @@ import java.util.UUID;
  * 실행기는 이 토큰으로 쇼핑몰 연결 토큰을 받고(/executor/commands/{id}/mall-session), AI 워커는 실행기 브라우저 도구를 부른다.
  * Redis purchase:command-token:{sha256(토큰)} = { commandId, storeId, mallKey, commandType, executionId, commandExpiresAt },
  * TTL = 명령 만료 + 10분 (contracts/executor 주고받기). 원문은 저장하지 않는다.
- * 한 명령에 토큰이 둘일 수 있다 (실행기 것 · AI 워커 것, #408). 그래서 "결과 받음"은 토큰이 아니라 명령 키 purchase:command:{commandId}:finished 에 둔다.
+ * 한 명령의 토큰은 하나다 (#408): 실행기는 명령과 함께 받은 토큰으로만 브라우저 도구를 열어 주므로(contracts/browser-tools) AI 워커 · 재전송도 같은 토큰을 쓴다.
+ * 그래서 원문을 Redis purchase:command:{commandId}:secret 에 암호문으로 둔다 (CREDENTIAL_ENCRYPTION_KEY, 같은 TTL. DB · 로그에는 두지 않는다).
+ * "결과 받음"은 명령 키 purchase:command:{commandId}:finished 에 둔다.
  */
 @Service
 @RequiredArgsConstructor
@@ -44,9 +46,10 @@ public class PurchaseCommandTokenService {
 
     private final StringRedisTemplate redis;
     private final JsonMapper json;
+    private final IntegrationTokenCipher cipher;
 
     /**
-     * 토큰 원문을 돌려준다 (명령과 함께 실행기 · AI 워커에만 전달). 같은 명령에 다시 부르면 같은 범위의 토큰을 하나 더 만든다.
+     * 토큰 원문을 돌려준다 (명령과 함께 실행기 · AI 워커에만 전달). 같은 명령에 다시 부르면 같은 토큰을 돌려준다.
      * @param executionId      주문서 실행 번호 (조회 명령은 null)
      * @param commandExpiresAt 명령 expiresAt. 토큰은 이 시각 + 10분까지 유효하다
      * @throws IllegalArgumentException 모르는 명령 종류이거나 토큰 유효 시간이 이미 지났을 때
@@ -59,6 +62,10 @@ public class PurchaseCommandTokenService {
         if (ttl.isNegative() || ttl.isZero()) {
             throw new IllegalArgumentException("이미 만료된 명령입니다");
         }
+        String existing = secretOf(commandId);
+        if (existing != null) {
+            return existing;   // 같은 명령은 같은 토큰 (재전송 · AI 워커)
+        }
         byte[] bytes = new byte[32];
         RANDOM.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
@@ -70,7 +77,23 @@ public class PurchaseCommandTokenService {
         claims.put("executionId", executionId);
         claims.put("commandExpiresAt", commandExpiresAt.toString());
         redis.opsForValue().set(PREFIX + sha256(token), json.writeValueAsString(claims), ttl);
+        if (cipher.configured()) {
+            redis.opsForValue().set(COMMAND_PREFIX + commandId + ":secret", cipher.encrypt(token, "command:" + commandId), ttl);
+        }
         return token;
+    }
+
+    /** 그 명령의 토큰 원문 (없거나 만료 · 복호화 실패면 null) */
+    private String secretOf(UUID commandId) {
+        String stored = redis.opsForValue().get(COMMAND_PREFIX + commandId + ":secret");
+        if (stored == null || !cipher.configured()) {
+            return null;
+        }
+        try {
+            return cipher.decrypt(stored, "command:" + commandId);
+        } catch (IllegalStateException e) {
+            return null;
+        }
     }
 
     /** 없음 · 만료 · 폐기 · 다른 명령의 토큰 · 모르는 명령 종류면 empty */

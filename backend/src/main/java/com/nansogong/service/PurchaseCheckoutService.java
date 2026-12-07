@@ -227,9 +227,10 @@ public class PurchaseCheckoutService {
             }
         }
         Map<String, Object> payment = PurchaseCheckoutCommands.payment(execution.runtimeContext());
-        Instant checkoutExpiresAt = execution.resultSummary() == null ? null : PurchaseCheckoutCommands.instant(execution.resultSummary().get("checkoutExpiresAt"));
+        Instant checkoutExpiresAt = execution.resultSummary() == null ? null : PurchaseCheckoutCommands.instantOrNull(execution.resultSummary().get("checkoutExpiresAt"));
+        // 주문서가 만료되면 마지막 결제 확인. 확인이 실패해 결제 기다림이 남아 있으면(리뷰 3) 다음 회차에 다시 보낸다 (requestPaymentCheck 가 진행 중인 확인은 건너뛴다)
         if (execution.status() == ExecutionStatus.SUCCEEDED && payment != null && "AWAITING".equals(payment.get("state"))
-                && !Boolean.TRUE.equals(payment.get("finalCheck")) && checkoutExpiresAt != null && !now.isBefore(checkoutExpiresAt)) {
+                && checkoutExpiresAt != null && !now.isBefore(checkoutExpiresAt)) {
             requestPaymentCheck(executionId, true).ifPresent(d -> dispatch(d.executionId(), d.commandId(), d.token()));
             touched = true;
         }

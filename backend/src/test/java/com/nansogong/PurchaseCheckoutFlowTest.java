@@ -167,7 +167,9 @@ class PurchaseCheckoutFlowTest extends PurchaseCheckoutTestBase {
         assertThat(keys(JSON.readTree(body))).isEqualTo(keys(contract));
         assertThat(keys(JSON.readTree(body).get("command"))).isEqualTo(keys(contract.get("command")));
         String workerToken = JSON.readTree(body).get("commandToken").asString();
-        assertThat(workerToken).isNotEqualTo(EXECUTOR.received.get(0).token());
+        // 실행기는 명령과 함께 받은 토큰으로만 브라우저 도구를 열어 준다 → 워커는 같은 토큰을 받아야 한다 (contracts/browser-tools)
+        assertThat(workerToken).isEqualTo(EXECUTOR.received.get(0).token());
+        assertThat(jdbc.queryForObject("SELECT runtime_context::text FROM execution WHERE purchase_order_id = ?", String.class, queueId)).doesNotContain(workerToken);
         mvc.perform(get("/executor/commands/" + commandId + "/mall-session").header("X-Command-Token", workerToken)).andExpect(status().isOk());
 
         // 다른 명령 · 사용자 토큰은 안 된다

@@ -33,6 +33,7 @@ class PurchaseCheckoutJobFlowTest extends PurchaseCheckoutTestBase {
         var mine = receivedFor(storeId);
         assertThat(mine).hasSize(2);
         assertThat(mine.get(1).body()).isEqualTo(mine.get(0).body());   // 같은 명령 그대로
+        assertThat(mine.get(1).token()).isEqualTo(mine.get(0).token());  // 같은 토큰 (실행기 · 워커가 한 토큰을 쓴다)
         assertThat((String) read(ctx(queueId), "$.commands[0].dispatch")).isEqualTo("ACCEPTED");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM ai_job WHERE store_id = ? AND job_type = 'PURCHASE_EXECUTE'", Integer.class, storeId)).isEqualTo(1);
     }
@@ -94,5 +95,29 @@ class PurchaseCheckoutJobFlowTest extends PurchaseCheckoutTestBase {
         result(list, paidResult(list, "CK-" + sent.queueId(), 428000)).andExpect(status().isOk());
         assertThat(jdbc.queryForObject("SELECT payment_status FROM purchase_order WHERE purchase_order_id = ?", String.class, sent.queueId())).isEqualTo("PAID");
         assertThat(orderStatus(sent.queueId())).isEqualTo("REQUESTED");
+    }
+
+    @Test
+    void 마지막_결제_확인이_실패하면_세_번까지_다시_확인하고_되돌리지_않는다() throws Exception {
+        Sent sent = checkout();
+        result(sent, checkoutResult(sent, 428000, null)).andExpect(status().isOk());
+        Instant after = Instant.now().plusSeconds(31 * 60);
+
+        for (int i = 0; i < 2; i++) {
+            checkoutService.runDue(after);
+            Sent list = lastSent(sent.queueId());
+            result(list, failure(list, "FAILED", "LOOKUP_ERROR")).andExpect(status().isOk());
+            // 주문 내역을 읽지 못했을 뿐이라 결제됐을 수 있다 → 되돌리지 않는다
+            assertThat(orderStatus(sent.queueId())).isEqualTo("REQUESTED");
+            assertThat((String) read(ctx(sent.queueId()), "$.payment.state")).isEqualTo("AWAITING");
+        }
+        checkoutService.runDue(after);
+        Sent third = lastSent(sent.queueId());
+        result(third, failure(third, "NEEDS_AUTH", "SESSION_EXPIRED")).andExpect(status().isOk());
+
+        // 세 번 실패하면 주문 대기로 되돌리고 안내한다
+        assertThat(orderStatus(sent.queueId())).isEqualTo("READY_TO_SEND");
+        assertThat((String) read(ctx(sent.queueId()), "$.payment.state")).isEqualTo("EXPIRED");
+        assertThat(receivedFor(storeId).stream().filter(r -> JSON.readTree(r.body()).get("type").asString().equals("LIST_ORDERS")).count()).isEqualTo(3);
     }
 }

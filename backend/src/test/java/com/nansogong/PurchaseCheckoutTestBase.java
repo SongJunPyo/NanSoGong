@@ -282,7 +282,7 @@ abstract class PurchaseCheckoutTestBase {
         }
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("checkoutId", "CK-" + sent.queueId());
-        data.put("checkoutUrl", "https://saebyeok.example/order/checkout/CK-" + sent.queueId());
+        data.put("checkoutUrl", FakeMallConnect.BROWSER_BASE_URL + "/order/checkout/CK-" + sent.queueId());
         data.put("checkoutExpiresAt", java.time.OffsetDateTime.now(KST).plusMinutes(30).withNano(0).toString());
         data.put("totalAmount", totalAmount);
         data.put("shippingFee", 3000);

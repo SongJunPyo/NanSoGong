@@ -148,16 +148,20 @@ final class PurchaseCheckoutCommands {
 
     /**
      * 실행기가 만든 주문서를 Spring 이 한 번 더 본다 (실행기 대조를 믿되, 결제 링크가 사장님에게 가기 전 마지막 확인):
-     * totalAmount ≤ maxTotalAmount, 담긴(INCLUDED) 품목이 하나 이상, 모든 품목이 명령의 상품 · 옵션이고 수량이 같음, checkoutUrl 이 http(s).
+     * totalAmount ≤ maxTotalAmount, 담긴(INCLUDED) 품목이 하나 이상, 모든 품목이 명령의 상품 · 옵션이고 수량이 같음,
+     * checkoutUrl 이 http(s) 이고 그 쇼핑몰 주소(mallBaseUrl)와 출처(scheme · host · port)가 같음. 모양은 결과를 받을 때 이미 확인했다.
      * @return 어긋난 이유 (맞으면 빈 값)
      */
     @SuppressWarnings("unchecked")
-    static Optional<String> checkCheckout(Map<String, Object> createPayload, Map<String, Object> data) {
+    static Optional<String> checkCheckout(Map<String, Object> createPayload, Map<String, Object> data, String mallBaseUrl) {
         if (data == null) {
             return Optional.of("주문서 내용이 없음");
         }
         if (!(data.get("checkoutUrl") instanceof String url) || !url.matches("(?i)^https?://.+")) {
             return Optional.of("주문서 링크가 http(s) 가 아님");
+        }
+        if (!sameOrigin(url, mallBaseUrl)) {
+            return Optional.of("주문서 링크가 그 쇼핑몰 주소가 아님");   // 링크 바꿔치기 방어
         }
         if (!(data.get("totalAmount") instanceof Number total) || !(createPayload.get("maxTotalAmount") instanceof Number max)
                 || total.longValue() > max.longValue()) {
@@ -265,16 +269,57 @@ final class PurchaseCheckoutCommands {
             message = failureMessage("CHECKOUT_EXPIRED");
         }
         return new PurchaseCheckoutView(state,
-                summary == null ? null : (String) summary.get("checkoutId"),
-                summary == null ? null : (String) summary.get("checkoutUrl"),
-                summary == null ? null : instant(summary.get("checkoutExpiresAt")),
-                summary == null ? null : decimal(summary.get("totalAmount")),
-                summary == null ? null : decimal(summary.get("shippingFee")),
+                summary == null || summary.get("checkoutId") == null ? null : summary.get("checkoutId").toString(),
+                summary == null || summary.get("checkoutUrl") == null ? null : summary.get("checkoutUrl").toString(),
+                summary == null ? null : instantOrNull(summary.get("checkoutExpiresAt")),
+                summary == null ? null : decimalOrNull(summary.get("totalAmount")),
+                summary == null ? null : decimalOrNull(summary.get("shippingFee")),
                 List.copyOf(excluded), message);
+    }
+
+    /** 두 주소의 출처(scheme · host · port)가 같은지. 하나라도 읽을 수 없으면 false */
+    static boolean sameOrigin(String url, String base) {
+        if (url == null || base == null || base.isBlank()) {
+            return false;
+        }
+        try {
+            java.net.URI a = java.net.URI.create(url.trim());
+            java.net.URI b = java.net.URI.create(base.trim());
+            return a.getScheme() != null && a.getScheme().equalsIgnoreCase(b.getScheme())
+                    && a.getHost() != null && a.getHost().equalsIgnoreCase(b.getHost()) && port(a) == port(b);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private static int port(java.net.URI uri) {
+        return uri.getPort() != -1 ? uri.getPort() : "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
+    }
+
+    /** 시각 문자열 → Instant. 읽을 수 없으면 null (화면이 저장된 값 하나 때문에 500 이 되지 않게) */
+    static Instant instantOrNull(Object value) {
+        try {
+            return instant(value);
+        } catch (java.time.format.DateTimeParseException e) {
+            return null;
+        }
     }
 
     static BigDecimal decimal(Object value) {
         return value == null ? null : new BigDecimal(value.toString());
+    }
+
+    static BigDecimal decimalOrNull(Object value) {
+        try {
+            return decimal(value);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** 마지막 결제 확인이 주문 내역을 읽지 못해 실패한 횟수 */
+    static int finalCheckFailures(Map<String, Object> payment) {
+        return payment != null && payment.get("finalCheckFailures") instanceof Number n ? n.intValue() : 0;
     }
 
     static String time(Instant instant) {

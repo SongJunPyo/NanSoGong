@@ -41,7 +41,7 @@ class PurchaseCheckoutResultFlowTest extends PurchaseCheckoutTestBase {
         user(get(orders + "/" + sent.queueId())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("REQUESTED"))
                 .andExpect(jsonPath("$.checkout.state").value("AWAITING_PAYMENT"))
-                .andExpect(jsonPath("$.checkout.checkoutUrl").value("https://saebyeok.example/order/checkout/CK-" + sent.queueId()))
+                .andExpect(jsonPath("$.checkout.checkoutUrl").value(FakeMallConnect.BROWSER_BASE_URL + "/order/checkout/CK-" + sent.queueId()))
                 .andExpect(jsonPath("$.checkout.excludedItems[0].itemName").value("원두"));
         assertThat(AI.bodies).anyMatch(body -> body.contains("PURCHASE_SUGGEST"));
     }
@@ -189,5 +189,44 @@ class PurchaseCheckoutResultFlowTest extends PurchaseCheckoutTestBase {
         assertThat(orderStatus(sent.queueId())).isEqualTo("REQUESTED");
         user(get(orders + "/" + sent.queueId())).andExpect(jsonPath("$.checkout.state").value("AWAITING_PAYMENT"))
                 .andExpect(jsonPath("$.checkout.message").value(org.hamcrest.Matchers.containsString("연결")));
+    }
+
+    // ---- 결과 모양 확인 (리뷰 1) ----
+
+    @Test
+    void 주문서_결과의_모양이_계약과_다르면_400_이고_실행은_그대로다() throws Exception {
+        Sent sent = checkout();
+        Map<String, Object> ok = checkoutResult(sent, 428000, null);
+
+        for (var broken : List.<java.util.function.Consumer<Map<String, Object>>>of(
+                d -> d.remove("checkoutExpiresAt"),
+                d -> d.put("checkoutExpiresAt", "내일"),
+                d -> d.put("checkoutId", 12345),
+                d -> d.put("checkoutId", " "),
+                d -> d.put("totalAmount", 26000.5),
+                d -> d.put("shippingFee", null),
+                d -> d.put("items", List.of("B-3101")))) {
+            Map<String, Object> body = new LinkedHashMap<>(ok);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> data = new LinkedHashMap<>((Map<String, Object>) ok.get("data"));
+            broken.accept(data);
+            body.put("data", data);
+            result(sent, body).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        }
+        assertThat(jdbc.queryForObject("SELECT exec_status FROM execution WHERE purchase_order_id = ?", String.class, sent.queueId())).isEqualTo("RUNNING");
+        result(sent, ok).andExpect(status().isOk());
+    }
+
+    @Test
+    void 주문서_링크가_그_쇼핑몰_주소가_아니면_범위_불일치로_처리한다() throws Exception {
+        Sent sent = checkout();
+        Map<String, Object> body = checkoutResult(sent, 428000, null);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> data = (Map<String, Object>) body.get("data");
+        data.put("checkoutUrl", "https://evil.example/order/checkout/CK-1");
+
+        result(sent, body).andExpect(status().isOk());
+
+        assertThat(orderStatus(sent.queueId())).isEqualTo("CANCELED");
     }
 }

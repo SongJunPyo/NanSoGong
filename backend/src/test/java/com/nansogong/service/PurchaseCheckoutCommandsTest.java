@@ -89,7 +89,7 @@ class PurchaseCheckoutCommandsTest {
                 Map.of("productId", "P-1001", "optionId", "OPT-WHOLE", "qty", 1),
                 Map.of("productId", "P-1002", "optionId", "OPT-DEFAULT", "qty", 1)));
 
-        assertThat(PurchaseCheckoutCommands.checkCheckout(payload, (Map<String, Object>) result.get("data"))).isEmpty();
+        assertThat(PurchaseCheckoutCommands.checkCheckout(payload, (Map<String, Object>) result.get("data"), "https://mall-a.example.com")).isEmpty();
     }
 
     @Test
@@ -99,16 +99,19 @@ class PurchaseCheckoutCommandsTest {
         Map<String, Object> payload = Map.of("maxTotalAmount", 25999, "items", List.of(
                 Map.of("productId", "P-1001", "optionId", "OPT-WHOLE", "qty", 1),
                 Map.of("productId", "P-1002", "optionId", "OPT-DEFAULT", "qty", 1)));
-        assertThat(PurchaseCheckoutCommands.checkCheckout(payload, data)).isPresent();
+        assertThat(PurchaseCheckoutCommands.checkCheckout(payload, data, "https://mall-a.example.com")).isPresent();
 
         Map<String, Object> onlyOne = Map.of("maxTotalAmount", 52000, "items", List.of(Map.of("productId", "P-1002", "optionId", "OPT-DEFAULT", "qty", 1)));
-        assertThat(PurchaseCheckoutCommands.checkCheckout(onlyOne, data)).isPresent();
+        assertThat(PurchaseCheckoutCommands.checkCheckout(onlyOne, data, "https://mall-a.example.com")).isPresent();
 
         Map<String, Object> badUrl = new java.util.HashMap<>(data);
         badUrl.put("checkoutUrl", "javascript:alert(1)");
         Map<String, Object> both = Map.of("maxTotalAmount", 52000, "items", List.of(
                 Map.of("productId", "P-1001", "optionId", "OPT-WHOLE", "qty", 1), Map.of("productId", "P-1002", "optionId", "OPT-DEFAULT", "qty", 1)));
-        assertThat(PurchaseCheckoutCommands.checkCheckout(both, badUrl)).isPresent();
+        assertThat(PurchaseCheckoutCommands.checkCheckout(both, badUrl, "https://mall-a.example.com")).isPresent();
+        // 다른 주소의 링크 (링크 바꿔치기)
+        assertThat(PurchaseCheckoutCommands.checkCheckout(both, data, "https://mall-b.example.com")).isPresent();
+        assertThat(PurchaseCheckoutCommands.checkCheckout(both, data, "https://mall-a.example.com")).isEmpty();
     }
 
     @Test

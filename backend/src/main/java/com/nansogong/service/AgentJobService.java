@@ -80,8 +80,8 @@ public class AgentJobService {
 
     /**
      * AI 워커가 명령 토큰을 받는다: 진행 중인 주문서 작업(PURCHASE_EXECUTE)이고 그 작업의 명령이어야 한다 (아니면 404).
-     * 실행기 결과를 이미 받은 명령 · 토큰 유효 시간이 지난 명령은 409 COMMAND_FINISHED. 같은 범위의 토큰을 워커용으로 새로 발급한다
-     * (Redis 에는 토큰 해시만 있어 실행기에 준 원문을 다시 줄 수 없다).
+     * 실행기 결과를 이미 받은 명령 · 토큰 유효 시간이 지난 명령은 409 COMMAND_FINISHED. 실행기가 받은 것과 같은 토큰을 준다
+     * (실행기는 명령과 함께 받은 토큰으로만 브라우저 도구를 연다. 원문은 Redis 암호문, PurchaseCommandTokenService).
      */
     @Transactional(readOnly = true)
     public PurchaseCommandTokenResponse commandTokenFor(Long jobId, UUID commandId) {

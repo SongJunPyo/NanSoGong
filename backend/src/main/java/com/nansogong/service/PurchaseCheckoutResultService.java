@@ -34,6 +34,8 @@ public class PurchaseCheckoutResultService {
 
     private static final Set<String> STATUSES = Set.of("SUCCEEDED", "NEEDS_AUTH", "FAILED");
     private static final Set<String> AUTH_CODES = Set.of("AUTH_REQUIRED", "SESSION_EXPIRED");
+    /** 주문서 만료 뒤 마지막 결제 확인을 주문 내역을 읽지 못해 실패했을 때 다시 해 보는 횟수 (리뷰 3: 결제됐는데 되돌리면 이중 결제) */
+    static final int FINAL_CHECK_ATTEMPTS = 3;
 
     private final ApprovalService approvalService;
     private final PurchaseOrderService purchaseOrderService;
@@ -42,12 +44,13 @@ public class PurchaseCheckoutResultService {
     private final IntegrationMallConnectService mallConnectService;     // 쇼핑몰 연결은 연동 쪽 service 로만
     private final AgentJobService agentJobService;                      // AI 작업은 에이전트 쪽 service 로만
     private final JsonMapper json;
+    private final com.nansogong.common.AppProperties props;
     private final TransactionTemplate tx;
 
     public PurchaseCheckoutResultService(ApprovalService approvalService, PurchaseOrderService purchaseOrderService,
                                          PurchaseCommandTokenService commandTokens, PurchaseSuggestService purchaseSuggestService,
                                          IntegrationMallConnectService mallConnectService, AgentJobService agentJobService, JsonMapper json,
-                                         PlatformTransactionManager transactionManager) {
+                                         com.nansogong.common.AppProperties props, PlatformTransactionManager transactionManager) {
         this.approvalService = approvalService;
         this.purchaseOrderService = purchaseOrderService;
         this.commandTokens = commandTokens;
@@ -55,6 +58,7 @@ public class PurchaseCheckoutResultService {
         this.mallConnectService = mallConnectService;
         this.agentJobService = agentJobService;
         this.json = json;
+        this.props = props;
         this.tx = new TransactionTemplate(transactionManager);
     }
 
@@ -148,7 +152,7 @@ public class PurchaseCheckoutResultService {
         }
         if ("SUCCEEDED".equals(result.status())) {
             Map<String, Object> payload = (Map<String, Object>) ((Map<String, Object>) entry.get("command")).get("payload");
-            var mismatch = PurchaseCheckoutCommands.checkCheckout(payload, result.data());
+            var mismatch = PurchaseCheckoutCommands.checkCheckout(payload, result.data(), mallBaseUrl(mallKey));
             if (mismatch.isEmpty()) {
                 after[0] = new After(excludedItemIds(current, result.data()), null, mallKey, memberId, true, null);
                 Map<String, Object> awaiting = PurchaseCheckoutCommands.withPayment(context, Map.of("state", "AWAITING"));
@@ -194,9 +198,20 @@ public class PurchaseCheckoutResultService {
         }
         Instant expireBefore = "NEEDS_AUTH".equals(result.status()) ? Instant.now() : null;
         if (finalCheck) {
-            after[0] = new After(List.of(), expireBefore, mallKey, memberOf(current), null, null, null, true);
-            return new ApprovalService.CheckoutChange(PurchaseCheckoutCommands.withPayment(context, Map.of("state", "EXPIRED", "lastCheckedAt", checkedAt)),
-                    null, null, null, null);
+            // 주문 내역을 읽었는데 그 결제가 없을 때만 바로 되돌린다. 읽지 못했으면(조회 오류 · 로그인 필요 · 명령 만료) 결제됐을 수 있어
+            // FINAL_CHECK_ATTEMPTS 번까지 다시 확인한다 (되돌린 뒤 다시 [주문서 만들기]를 누르면 두 번 결제될 수 있다)
+            int failures = PurchaseCheckoutCommands.finalCheckFailures(payment) + ("SUCCEEDED".equals(result.status()) ? 0 : 1);
+            if ("SUCCEEDED".equals(result.status()) || failures >= FINAL_CHECK_ATTEMPTS) {
+                after[0] = new After(List.of(), expireBefore, mallKey, memberOf(current), null, null, null, true);
+                return new ApprovalService.CheckoutChange(PurchaseCheckoutCommands.withPayment(context,
+                        Map.of("state", "EXPIRED", "lastCheckedAt", checkedAt, "finalCheckFailures", failures)), null, null, null, null);
+            }
+            if (expireBefore != null) {
+                after[0] = new After(List.of(), expireBefore, mallKey, memberOf(current), null, null);
+            }
+            return new ApprovalService.CheckoutChange(PurchaseCheckoutCommands.withPayment(context,
+                    Map.of("lastCheckedAt", checkedAt, "finalCheckFailures", failures)), null, null, null,
+                    expireBefore != null ? "쇼핑몰 연결이 끊겼어요. 다시 연결하면 결제를 확인해요" : null);
         }
         if (expireBefore != null) {
             after[0] = new After(List.of(), expireBefore, mallKey, memberOf(current), null, null);
@@ -253,6 +268,12 @@ public class PurchaseCheckoutResultService {
         }
     }
 
+    /** 그 제휴몰의 사장님 브라우저용 주소 (주문서 링크 출처 확인). 모르면 null → 링크를 받지 않는다 */
+    private String mallBaseUrl(String mallKey) {
+        return props.purchase().partnerMalls().stream().filter(m -> m.key().equals(mallKey)).map(com.nansogong.common.AppProperties.Purchase.PartnerMall::baseUrl)
+                .findFirst().orElse(null);
+    }
+
     // ---- 모양 확인 ----
 
     private static Result parse(PurchaseCommandTokenClaims claims, Map<String, Object> body) {
@@ -298,7 +319,53 @@ public class PurchaseCheckoutResultService {
         }
         @SuppressWarnings("unchecked")
         Map<String, Object> dataMap = (Map<String, Object>) data;
+        if ("SUCCEEDED".equals(status)) {
+            if ("CREATE_CHECKOUT".equals(claims.commandType())) {
+                checkCheckoutShape(dataMap);
+            } else if ("LIST_ORDERS".equals(claims.commandType())) {
+                checkOrdersShape(dataMap);
+            }
+        }
         return new Result(claims.commandId(), claims.commandType(), status, (String) errorCode, finishedAt, dataMap);
+    }
+
+    /** 주문서 data 모양 (contracts/executor "data 모양"): 다르면 400 — 저장하면 결제 확인 · 화면이 멈추거나 깨진다 */
+    private static void checkCheckoutShape(Map<String, Object> data) {
+        if (!(data.get("checkoutId") instanceof String id) || id.isBlank() || id.length() > 100) {
+            throw ExecutorResultException.invalid("checkoutId 가 문자열이 아니에요");
+        }
+        if (!(data.get("checkoutUrl") instanceof String url) || url.isBlank() || url.length() > 2000) {
+            throw ExecutorResultException.invalid("checkoutUrl 이 문자열이 아니에요");
+        }
+        try {
+            OffsetDateTime.parse(String.valueOf(data.get("checkoutExpiresAt")));
+        } catch (DateTimeParseException e) {
+            throw ExecutorResultException.invalid("checkoutExpiresAt 이 시각이 아니에요");
+        }
+        if (!integral(data.get("totalAmount")) || !integral(data.get("shippingFee"))) {
+            throw ExecutorResultException.invalid("totalAmount · shippingFee 는 0 이상 정수예요");
+        }
+        if (!(data.get("items") instanceof List<?> items) || items.isEmpty()) {
+            throw ExecutorResultException.invalid("items 가 비었어요");
+        }
+        for (Object o : items) {
+            if (!(o instanceof Map<?, ?> item) || !(item.get("productId") instanceof String) || !integral(item.get("qty"))
+                    || !("INCLUDED".equals(item.get("status")) || "EXCLUDED".equals(item.get("status")))) {
+                throw ExecutorResultException.invalid("items 줄 모양이 계약과 달라요");
+            }
+        }
+    }
+
+    /** 주문 내역 data 모양: orders 는 객체 목록 */
+    private static void checkOrdersShape(Map<String, Object> data) {
+        if (!(data.get("orders") instanceof List<?> orders) || orders.stream().anyMatch(o -> !(o instanceof Map<?, ?>))) {
+            throw ExecutorResultException.invalid("orders 모양이 계약과 달라요");
+        }
+    }
+
+    /** JSON 정수(0 이상)만 받는다 (계약: 수량 · 금액은 JSON 정수) */
+    private static boolean integral(Object value) {
+        return (value instanceof Integer || value instanceof Long || value instanceof java.math.BigInteger) && ((Number) value).longValue() >= 0;
     }
 
     private boolean sameResult(Object saved, Map<String, Object> incoming) {
