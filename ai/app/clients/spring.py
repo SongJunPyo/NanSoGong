@@ -6,6 +6,7 @@
 """
 
 from typing import Protocol
+from uuid import UUID
 
 from app.models.coupon import CouponCondition, CouponContext, CouponValidation
 from app.models.executor import LookupProductResult, SearchProductsResult
@@ -13,6 +14,7 @@ from app.models.home_analysis import HomeAnalysisContext, HomeAnalysisResult
 from app.models.job import JobReport
 from app.models.menu_improve import MenuImproveContext
 from app.models.new_menu import MenuSuggestContext, TrendResult
+from app.models.purchase_execute import CommandToken
 from app.models.purchase_item import ItemLookupRequest, ItemPlan, ItemPurchaseContext, ItemSearchRequest, ItemValidation
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
 from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisResult
@@ -74,6 +76,16 @@ class SpringClient(Protocol):
 
     def validate_item_plan(self, job_id: int, plan: ItemPlan) -> ItemValidation:
         """POST /internal/ai-jobs/{jobId}/purchase-plans/validate (후보마다 통과 여부 · 문제 · 계산)"""
+        ...
+
+    # 주문서 만들기 (#40. contracts/purchase-execute/)
+
+    def get_command_token(self, job_id: int, command_id: UUID) -> CommandToken:
+        """GET /internal/ai-jobs/{jobId}/commands/{commandId}/token (명령 전용 토큰 원문).
+
+        그 작업 · 매장의 명령이 아니면 404, 실행기가 이미 결과를 보고했으면 409 COMMAND_FINISHED (둘 다 SpringRejected).
+        토큰은 받은 쪽 메모리에만 둔다 (체크포인트 · 상태 · 추적 · 로그에 넣지 않는다).
+        """
         ...
 
     def get_sales_analysis_context(self, job_id: int) -> SalesAnalysisContext:

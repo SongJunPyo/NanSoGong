@@ -6,6 +6,7 @@
 import json
 from decimal import Decimal
 from pathlib import Path
+from uuid import UUID
 
 import httpx
 import pytest
@@ -233,6 +234,45 @@ def test_item_lookup_and_search_are_posted_as_contract_with_longer_timeout(name,
     assert json.loads(seen[0].content) == request          # 쇼핑몰(supplierId · mallKey)은 키를 항상 보낸다
     assert seen[0].extensions["timeout"]["read"] == 60.0       # Spring 이 실행기 결과를 기다리는 동안 끊지 않게
     assert result.status == "SUCCEEDED"
+
+
+def test_command_token_is_read_from_job_and_command_path():
+    body = purchase_example("command-token.response.json", "purchase-execute")
+    client, seen = client_with(answer(body=body))
+
+    token = client.get_command_token(7, UUID(body["commandId"]))
+
+    assert seen[0].method == "GET"
+    assert seen[0].url.path == f"/internal/ai-jobs/7/commands/{body['commandId']}/token"
+    assert seen[0].headers[INTERNAL_TOKEN_HEADER] == "s3cret"
+    assert token.command_token == body["commandToken"]
+
+
+def test_token_for_another_command_is_rejected():
+    body = purchase_example("command-token.response.json", "purchase-execute")
+    client, _ = client_with(answer(body=body | {"commandId": "00000000-0000-0000-0000-000000000000"}))
+
+    with pytest.raises(SpringRejected) as caught:
+        client.get_command_token(7, UUID(body["commandId"]))
+    assert body["commandToken"] not in str(caught.value)
+
+
+@pytest.mark.parametrize("change", [{"expiresAt": None}, {"expiresAt": "2026-11-30T10:25:00"}], ids=["missing", "naive"])
+def test_malformed_token_response_does_not_put_token_in_error(change):
+    body = purchase_example("command-token.response.json", "purchase-execute")
+    client, _ = client_with(answer(body=body | change))
+
+    with pytest.raises(ValueError) as caught:                      # pydantic ValidationError
+        client.get_command_token(7, UUID(body["commandId"]))
+    assert body["commandToken"] not in str(caught.value)           # 워커가 오류를 로그에 남겨도 토큰이 없다
+
+
+@pytest.mark.parametrize("status", [404, 409])
+def test_command_token_of_other_or_finished_command_is_rejected(status):
+    client, _ = client_with(answer(status, {"code": "COMMAND_FINISHED", "message": "x"}))
+
+    with pytest.raises(SpringRejected):
+        client.get_command_token(7, UUID("3f6c1e2a-9b7d-4c58-a0e1-5d2f8b9c4e11"))
 
 
 def test_item_plan_is_sent_as_contract_and_candidate_results_are_read():

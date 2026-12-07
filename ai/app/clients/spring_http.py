@@ -8,6 +8,8 @@
 - 요청 · 응답 본문은 예외 메시지 · 로그에 넣지 않는다 (메뉴 · 재료 정보가 섞인다). 방법 · 경로 · 상태 코드만 남긴다
 """
 
+from uuid import UUID
+
 import httpx
 from pydantic import BaseModel
 
@@ -18,6 +20,7 @@ from app.models.home_analysis import HomeAnalysisContext, HomeAnalysisResult
 from app.models.job import JobReport
 from app.models.menu_improve import MenuImproveContext
 from app.models.new_menu import MenuSuggestContext, TrendRequest, TrendResult
+from app.models.purchase_execute import CommandToken
 from app.models.purchase_item import ItemLookupRequest, ItemPlan, ItemPurchaseContext, ItemSearchRequest, ItemValidation
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
 from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisResult
@@ -97,6 +100,13 @@ class HttpSpringClient:
     def validate_item_plan(self, job_id: int, plan: ItemPlan) -> ItemValidation:
         response = self._send("POST", f"/internal/ai-jobs/{job_id}/purchase-plans/validate", plan)
         return ItemValidation.model_validate(response.json())
+
+    def get_command_token(self, job_id: int, command_id: UUID) -> CommandToken:
+        path = f"/internal/ai-jobs/{job_id}/commands/{command_id}/token"
+        token = CommandToken.model_validate_json(self._send("GET", path).content)   # 검사 오류에 토큰이 들어가지 않는다
+        if token.command_id != command_id:
+            raise SpringRejected(f"GET {path} → 다른 명령의 토큰")
+        return token
 
     def get_sales_analysis_context(self, job_id: int) -> SalesAnalysisContext:
         response = self._send("GET", f"/internal/ai-jobs/{job_id}/sales-analysis-context", timeout=CONTEXT_TIMEOUT,
