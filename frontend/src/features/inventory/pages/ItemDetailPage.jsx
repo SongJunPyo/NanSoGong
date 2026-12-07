@@ -156,7 +156,8 @@ function OrderMethodCard({ itemId, itemName, shortage }) {
     )
   }
   const method = orderMethodOf(setting.data, itemName)
-  const primary = `${LINK_BTN} ${shortage ? 'bg-woori-deep text-white' : 'bg-woori-tint text-woori-deep'}`
+  // 부족할 때 대표 행동은 위의 [발주 신청]이라 여기 버튼은 늘 연한 색. 부족 표시는 카드 테두리와 문구로 남는다
+  const primary = `${LINK_BTN} bg-woori-tint text-woori-deep`
 
   return (
     <Card tone={shortage ? 'amber' : 'line'}>
