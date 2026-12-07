@@ -1,8 +1,10 @@
 import { useEffect, useId, useReducer, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { ArrowRight, BarChart3, ChefHat, ClipboardList, CloudSun, Sparkles, Ticket, X } from 'lucide-react'
-import mobileMascot from '@/assets/ai-assistant-mobile-sticker.png'
+import rightMascot from '@/assets/ai-assistant-dock-right.png'
+import leftMascot from '@/assets/ai-assistant-dock-left.png'
 import { useAiAssistantStore } from '@/store/useAiAssistantStore'
+import { toast } from '@/components/ui/toast'
 import { AI_FEATURES, assistantFeature, assistantReducer, initialAssistantState } from './assistantModel'
 import useAssistantPosition from './useAssistantPosition'
 import './assistant.css'
@@ -14,6 +16,7 @@ export default function AiFeatureAssistant() {
   const location = useLocation()
   const navigate = useNavigate()
   const isAssistantEnabled = useAiAssistantStore((state) => state.isAssistantEnabled)
+  const setAssistantEnabled = useAiAssistantStore((state) => state.setAssistantEnabled)
   const isVisible = isAssistantEnabled && location.pathname !== '/settings' && !location.pathname.startsWith('/settings/')
   const [view, dispatch] = useReducer(assistantReducer, location, initialAssistantState)
   const { isBubbleOpen, activeGuidedFeature, mode, guidedArrivalKey } = view
@@ -22,7 +25,7 @@ export default function AiFeatureAssistant() {
   const enabledBefore = useRef(isAssistantEnabled)
   const panelId = useId()
   const currentFeature = assistantFeature(activeGuidedFeature)
-  const { root, bubble } = useAssistantPosition(isBubbleOpen, isVisible)
+  const { root, bubble, dockSide, dragHandlers, consumeDragClick } = useAssistantPosition(isBubbleOpen, isVisible, () => dispatch({ type: 'CLOSE' }))
 
   useEffect(() => {
     dispatch({ type: 'ARRIVE', key: location.key, pathname: location.pathname, guidedTarget: location.state?.guidedTarget })
@@ -77,45 +80,47 @@ export default function AiFeatureAssistant() {
   }, [isVisible, isBubbleOpen, currentFeature, guidedArrivalKey, location.key, mode])
 
   const close = () => { dispatch({ type: 'CLOSE' }); trigger.current?.focus({ preventScroll: true }) }
+  // 화면을 가릴 때 바로 내린다. 설정의 'AI 기능 도우미' 스위치를 끈 것과 같고 토스트에서 되돌릴 수 있다.
+  const hide = () => {
+    setAssistantEnabled(false)
+    toast('AI 도우미를 숨겼어요. 설정에서 다시 켤 수 있어요.', { tone: 'info', undo: () => setAssistantEnabled(true) })
+  }
   const choose = (feature) => {
     dispatch({ type: 'SELECT', featureId: feature.id })
     navigate(feature.to, { state: { guidedTarget: feature.id } })
   }
 
   if (!isVisible) return null
-  return <div ref={root} className="ai-feature-assistant">
+  return <div ref={root} className="ai-feature-assistant" data-dock={dockSide}>
     {isBubbleOpen && <section ref={bubble} id={panelId} aria-label="AI 기능 도우미 안내" className={`assistant-bubble ${mode === 'picker' ? 'assistant-picker' : ''}`}>
-      <div className="assistant-header flex items-center justify-between gap-2 border-b border-line pb-2">
-        <span className="flex items-center gap-1.5 text-[11px] font-bold tracking-wide text-woori-deep"><Sparkles size={13} aria-hidden="true" />AI 기능 도우미</span>
+      <div className="assistant-header">
+        <h2 ref={mode === 'picker' ? pickerHeading : undefined} tabIndex={mode === 'picker' ? -1 : undefined} className="assistant-picker-heading">{mode === 'picker' ? '필요한 AI 기능을 골라보세요' : currentFeature?.label ?? 'AI 기능 도우미'}</h2>
         <button type="button" onClick={close} aria-label="AI 도우미 말풍선 닫기" className="assistant-close"><X size={16} aria-hidden="true" /></button>
       </div>
       {mode === 'picker' ? <>
-        <h2 ref={pickerHeading} tabIndex={-1} className="assistant-picker-heading font-bold text-ink outline-none">필요한 AI 기능을 골라보세요</h2>
         <ul className="assistant-feature-list">
           {AI_FEATURES.map((feature) => {
             const Icon = ICONS[feature.id]
-            return <li key={feature.id}><button type="button" onClick={() => choose(feature)} className="assistant-feature">
-              <Icon size={17} className="mt-0.5 shrink-0 text-woori-deep" aria-hidden="true" />
+            return <li key={feature.id}><button type="button" onClick={() => choose(feature)} aria-current={currentFeature?.id === feature.id ? 'page' : undefined} className="assistant-feature">
+              <Icon size={18} className="shrink-0 text-woori-blue" aria-hidden="true" />
               <span className="min-w-0 flex-1"><strong className="assistant-feature-label block font-bold">{feature.label}</strong><span className="assistant-feature-description block text-ink-sub">{feature.description}</span></span>
-              <ArrowRight size={13} className="mt-0.5 shrink-0 text-ink-mute" aria-hidden="true" />
+              <ArrowRight size={14} className="shrink-0 text-ink-mute" aria-hidden="true" />
             </button></li>
           })}
         </ul>
-      </> : mode === 'welcome' ? <button type="button" onClick={() => dispatch({ type: 'PICKER' })} className="assistant-welcome">
-        <span>사장님, 오늘 필요한<br />AI 기능을 골라보세요!</span><span className="mt-2 flex items-center gap-1 text-[11px] font-bold text-woori-deep">기능 고르기<ArrowRight size={13} aria-hidden="true" /></span>
-      </button> : <>
-        <p className="mt-3 text-[12px] font-bold text-woori-deep">{currentFeature?.label}</p>
-        <p role="status" className="mt-1 text-[13px] leading-relaxed text-ink">{currentFeature?.guidance}</p>
-        {currentFeature && location.pathname !== currentFeature.to.split('#')[0] && <button type="button" className="mt-2 min-h-11 text-left text-[12px] font-bold text-woori-deep" onClick={() => choose(currentFeature)}>{currentFeature.goLabel ?? `${currentFeature.label} 화면으로 가기`} ›</button>}
-        <button type="button" className="mt-2 min-h-11 text-[11px] font-bold text-woori-deep" onClick={() => dispatch({ type: 'PICKER' })}>다른 AI 기능 고르기 ›</button>
-      </>}
+      </> : <div className="assistant-guidance-content">
+        <p role="status" className="assistant-guidance-text">{currentFeature?.guidance}</p>
+        {currentFeature && location.pathname !== currentFeature.to.split('#')[0] && <button type="button" className="assistant-guidance-link" onClick={() => choose(currentFeature)}>{currentFeature.goLabel ?? `${currentFeature.label} 화면으로 가기`} ›</button>}
+        <button type="button" className="assistant-more" onClick={() => dispatch({ type: 'PICKER' })}>다른 AI 기능 고르기<ArrowRight size={14} aria-hidden="true" /></button>
+      </div>}
     </section>}
-    <button ref={trigger} type="button" aria-label={isBubbleOpen && mode !== 'welcome' ? 'AI 기능 도우미 접기' : 'AI 기능 도우미 열기'} aria-expanded={isBubbleOpen} aria-controls={isBubbleOpen ? panelId : undefined}
-      onClick={() => { isBubbleOpen ? mode === 'welcome' ? dispatch({ type: 'PICKER' }) : close() : dispatch({ type: 'OPEN', pathname: location.pathname }) }} className="assistant-mascot">
-      <picture className="assistant-mascot-picture">
-        <img src={mobileMascot} alt="" width="252" height="312" className="assistant-mascot-image" draggable="false" />
-      </picture>
-      <span className="assistant-mascot-label">AI 도우미</span>
+    <button ref={trigger} type="button" aria-label={isBubbleOpen ? 'AI 기능 도우미 접기' : 'AI 기능 도우미 열기'} aria-expanded={isBubbleOpen} aria-controls={isBubbleOpen ? panelId : undefined} aria-describedby={`${panelId}-drag`}
+      {...dragHandlers} onContextMenu={(event) => event.preventDefault()}
+      onClick={(event) => { if (!consumeDragClick(event)) isBubbleOpen ? close() : dispatch({ type: 'OPEN', pathname: location.pathname }) }} className="assistant-trigger">
+      <img src={rightMascot} data-image-dock="right" alt="" width="1254" height="1254" className="assistant-trigger-image" draggable="false" />
+      <img src={leftMascot} data-image-dock="left" alt="" width="1254" height="1254" className="assistant-trigger-image" draggable="false" />
     </button>
+    <button type="button" onClick={hide} aria-label="AI 기능 도우미 숨기기" className="assistant-hide"><X size={12} strokeWidth={2.5} aria-hidden="true" /></button>
+    <span id={`${panelId}-drag`} className="sr-only">드래그해서 위아래와 좌우 가장자리로 이동할 수 있어요. 방향키로도 위치를 조절할 수 있어요.</span>
   </div>
 }

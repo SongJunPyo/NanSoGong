@@ -121,3 +121,23 @@ export function arrivalText(date) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date ?? '')
   return match ? `${Number(match[2])}월 ${Number(match[3])}일 도착 예정` : '도착일 미정'
 }
+
+/**
+ * 발주 상세의 주문서 상태(checkout.state) → 사장님 문구 (#408). checkout 이 없으면 null
+ *   CREATING · AWAITING_PAYMENT · CHECKING_PAYMENT · PAID · FAILED(서버 안내 message)
+ */
+export function checkoutStateText(checkout) {
+  if (!checkout) return null
+  switch (checkout.state) {
+    case 'CREATING':
+      return '주문서를 만들고 있어요'
+    case 'AWAITING_PAYMENT':
+      return '결제만 남았어요'
+    case 'CHECKING_PAYMENT':
+      return '결제를 확인하고 있어요'
+    case 'PAID':
+      return '결제 완료'
+    default:
+      return checkout.message || '주문서를 만들지 못했어요'
+  }
+}

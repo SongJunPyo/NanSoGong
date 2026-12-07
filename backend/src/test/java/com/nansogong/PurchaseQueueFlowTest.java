@@ -129,6 +129,9 @@ class PurchaseQueueFlowTest {
                 queueId, milkId);
         assertThat(((Number) line.get("approval_id")).longValue()).isEqualTo(milkApproval);
         assertThat((BigDecimal) line.get("shipping_fee")).isEqualByComparingTo("3000");
+        // 주문서 명령(optionName)의 재료: 줄의 옵션 사본에 옵션 이름도 둔다 (#408)
+        assertThat(jdbc.queryForObject("SELECT product_options->>'optionName' FROM purchase_order_item WHERE purchase_order_id = ? AND item_id = ?",
+                String.class, queueId, milkId)).isEqualTo("기본");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM execution WHERE store_id = ?", Integer.class, storeId)).isZero();
 
         // 주문 대기 목록: 쇼핑몰별, 먼저 만든 순
@@ -308,6 +311,7 @@ class PurchaseQueueFlowTest {
         c.put("productRef", ref);
         c.put("productName", name);
         c.put("optionId", option);
+        c.put("optionName", option == null ? null : "기본");
         c.put("sellerName", seller);
         c.put("qty", qty);
         c.put("unitsPerOrder", units);

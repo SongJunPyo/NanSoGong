@@ -35,10 +35,9 @@ public record AgentJobResponse(
     /**
      * 화면 조회용 (PR #112 리뷰): 진행 중인데 기한이 지났으면 FAILED · TIMED_OUT 으로 보여 준다 (끝 시각 = 기한).
      * DB 는 바꾸지 않는다 (만료 정리 작업 · 다음 시작 요청이 닫는다). 워커가 죽어도 화면이 RUNNING 에 멈추지 않게 한다.
-     * 발주 실행(PURCHASE_EXECUTE)은 주문이 나갔을 수 있어서 시간 초과로 실패 처리하지 않는다 (db.md 기한) → 그대로 보여 준다.
      */
     public static AgentJobResponse from(AgentJob job, Instant now) {
-        boolean expired = job.isActive() && !job.getExpiresAt().isAfter(now) && job.getJobType() != AgentJobType.PURCHASE_EXECUTE;
+        boolean expired = job.isActive() && !job.getExpiresAt().isAfter(now);
         if (!expired) {
             return from(job);
         }

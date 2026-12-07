@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  loadNotificationState, notificationLink, pruneNotificationState, saveNotificationState, toNotification, weeklyProgress,
+  failedDecisionIds, loadNotificationState, notificationLink, pruneNotificationSources, pruneNotificationState, saveNotificationState, toNotification, weeklyProgress,
 } from './notifications.js'
 
 const weekly = {
@@ -49,8 +49,8 @@ test('재고 부족 알림은 품목 상세로, 다른 제안은 각 화면으�
   const stock = { suggestionId: 113, suggestionType: 'STOCK_ALERT', urgency: 'URGENT', title: '우유 재고 부족', summary: '추정 재고 20,072ml',
     createdAt: '2026-12-01T15:05:00Z', payload: { itemId: 11, itemName: '우유' } }
   assert.deepEqual(toNotification(stock), {
-    id: 113, severity: 'urgent', title: '우유 재고 부족', description: '추정 재고 20,072ml', createdAt: '2026-12-01T15:05:00Z',
-    to: '/inventory/items/11', read: false,
+    id: 113, severity: 'urgent', title: '우유 재고 부족 · 도착 전에 떨어져요', description: '추정 재고 20,072ml', createdAt: '2026-12-01T15:05:00Z',
+    to: '/inventory/items/11', read: false, stockAlert: true,
   })
   assert.equal(notificationLink({ suggestionType: 'PURCHASE' }), '/orders/recommendation')
   assert.equal(notificationLink({ suggestionType: 'COUPON' }), '/promotions')
@@ -58,7 +58,13 @@ test('재고 부족 알림은 품목 상세로, 다른 제안은 각 화면으�
   assert.equal(notificationLink({ suggestionType: 'DATA_FIX' }), '/settings/integrations/pos-menus')
   assert.equal(notificationLink({ suggestionType: 'STOCK_ALERT', payload: {} }), '/inventory')
   assert.equal(toNotification({ ...stock, urgency: 'WARNING', summary: null }).severity, 'warning')
+  // 같은 '재고 부족'이라도 색(긴급도)의 이유를 제목에 붙인다 (#567). 재고 없음 · 주간 정비 · 다른 제안은 그대로
+  assert.equal(toNotification({ ...stock, urgency: 'WARNING' }).title, '우유 재고 부족 · 주문할 때예요')
+  assert.equal(toNotification({ ...stock, title: '우유 재고 없음' }).title, '우유 재고 없음')
+  assert.equal(toNotification({ ...stock, suggestionType: 'PURCHASE' }).title, '우유 재고 부족')
+  assert.equal(toNotification({ ...stock, urgency: 'NORMAL', payload: { kind: 'WEEKLY_COUNT' }, title: '이번 주 재고 정비할 시간이에요' }).title, '이번 주 재고 정비할 시간이에요')
   assert.equal(toNotification({ ...stock, summary: null }).description, '')
+  assert.equal(toNotification({ ...stock, suggestionType: 'PURCHASE' }).stockAlert, false)
 })
 
 test('읽음 · 지움 저장: 깨진 값 · 저장 차단에도 빈 상태로 돈다, 목록에서 사라진 번호는 버린다', () => {
@@ -91,4 +97,37 @@ test('주간 정비 알림: 재고를 못 받았으면(조회 중 · 실패) "0�
   const failed = toNotification(weekly, { stocks: null, stocksError: true })
   assert.equal(failed.description, '원두 · 우유 · 컵 외 4개 · 확인 상태를 불러오지 못했어요')
   assert.equal(failed.to, '/inventory/adjust')
+})
+
+
+
+test('주간 매출 알림 버전은 제안 번호와 충돌하지 않고 저장·다시 읽기·새 버전 정리를 지원한다', () => {
+  let saved
+  const storage = { setItem: (_key, value) => { saved = value }, getItem: () => saved }
+  saveNotificationState(storage, 'member-store', { read: [7, 'weekly-sales:7'], hidden: ['weekly-sales:7'] })
+  const state = loadNotificationState(storage, 'member-store')
+  assert.deepEqual(state, { read: [7, 'weekly-sales:7'], hidden: ['weekly-sales:7'] })
+  assert.deepEqual(pruneNotificationState(state, [7, 'weekly-sales:8']), { read: [7], hidden: [] })
+  assert.deepEqual(pruneNotificationState(state, null), state)
+})
+
+
+test('재고 알림 확인 결과: 서버가 받지 못한 것만 다시 보이고, 409 · 404 는 이미 처리된 것으로 본다', () => {
+  const fail = (status) => ({ status: 'rejected', reason: Object.assign(new Error('x'), { status }) })
+  const ok = { status: 'fulfilled', value: {} }
+  assert.deepEqual(failedDecisionIds([1, 2, 3, 4, 5], [ok, fail(409), fail(404), fail(500), fail(undefined)]), [4, 5])
+  assert.deepEqual(failedDecisionIds([], []), [])
+
+})
+
+
+test('주간 조회 실패 중에도 기존 알림 기록을 정리하고 주간 읽음 기록은 보존한다', () => {
+  const state = { read: [1, 9, 'weekly-sales:7'], hidden: [9, 'weekly-sales:7'] }
+  assert.deepEqual(pruneNotificationSources(state, [1], null), {
+    read: [1, 'weekly-sales:7'], hidden: ['weekly-sales:7'],
+  })
+  // 주간 조회가 복구되어 새 버전이 확인되면 이전 주간 기록만 정리한다.
+  assert.deepEqual(pruneNotificationSources(state, null, ['weekly-sales:8']), { read: [1, 9], hidden: [9] })
+  assert.deepEqual(pruneNotificationSources(state, [1], ['weekly-sales:8']), { read: [1], hidden: [] })
+  assert.deepEqual(pruneNotificationSources(state, null, null), state)
 })

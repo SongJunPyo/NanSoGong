@@ -84,6 +84,57 @@ public class AgentJobStartService {
                 .map(started -> submit(started, input));
     }
 
+    /**
+     * 쇼핑몰 주문서 AI 작업 (#408, contracts/purchase-execute): 실행기가 CREATE_CHECKOUT 을 받으면(202) 시작한다.
+     * 작업 입력 · request_params = { commandId }, execution_id = 주문서 실행, 업무 키 purchase-checkout:{commandId}.
+     * 매장에 진행 중인 주문서 작업이 있으면(유일 인덱스 uq_ai_job_active_execute) 409 — 실행기는 한 번에 명령 하나라 부르는 쪽이 나중에 다시 시작한다.
+     * Python 접수 실패는 start 와 같다 (작업을 FAILED 로 닫고 503 · 500).
+     */
+    public AgentJobResponse startPurchaseExecute(Long storeId, Long memberId, Long executionId, java.util.UUID commandId) {
+        Map<String, Object> params = Map.of("commandId", commandId.toString());
+        Started created;
+        try {
+            created = tx.execute(s -> {
+                AgentJob job = AgentJob.create(storeId, memberId, AgentJobType.PURCHASE_EXECUTE, "purchase-checkout:" + commandId, params,
+                        Instant.now().plus(AgentJobService.timeoutOf(AgentJobType.PURCHASE_EXECUTE)));
+                job.linkExecution(executionId);
+                return new Started(AgentJobResponse.from(agentJobRepository.saveAndFlush(job)), true);
+            });
+        } catch (DataIntegrityViolationException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이 매장의 주문서 작업이 아직 진행 중이에요");
+        }
+        return submit(created, params).job();
+    }
+
+    /** 성공·진행 작업을 재사용하고, 실패 후 30분·총 3회 상한을 잠금 안에서 확인한다 (#304). */
+    public Optional<Started> startWeekly(Long storeId, Long memberId, String workflowKey,
+                                         Map<String, Object> params, Instant now) {
+        Started created = tx.execute(s -> {
+            AgentJobType type = AgentJobType.OPERATIONS_ANALYSIS;
+            agentJobRepository.lockWorkflow(storeId, type.name(), workflowKey);
+            if (agentJobRepository.findFirstByStoreIdAndJobTypeAndWorkflowKeyAndStatusInOrderByIdDesc(
+                    storeId, type, workflowKey, java.util.Set.of(AgentJobStatus.SUCCEEDED)).isPresent()) return null;
+            // 완료 보고와 만료 정리가 경합해도 성공 결과를 실패로 덮지 않게 활성 행부터 잠근다.
+            var active = agentJobRepository.findActiveForUpdate(storeId, type, workflowKey);
+            if (active.isPresent()) {
+                AgentJob job = active.get();
+                if (job.getExpiresAt().isAfter(now)) return null;
+                job.failByServer("TIMED_OUT", now);
+                agentJobRepository.flush();
+            }
+            var latest = agentJobRepository.findFirstByStoreIdAndJobTypeAndWorkflowKeyOrderByIdDesc(storeId, type, workflowKey);
+            if (latest.isPresent()) {
+                AgentJob job = latest.get();
+                if (job.getStatus() == AgentJobStatus.SUCCEEDED) return null;
+                Instant ended = job.getFinishedAt() == null ? job.getCreatedAt() : job.getFinishedAt();
+                if (now.isBefore(ended.plus(java.time.Duration.ofMinutes(30)))) return null;
+            }
+            if (agentJobRepository.countByStoreIdAndJobTypeAndWorkflowKey(storeId, type, workflowKey) >= 3) return null;
+            return createOrGetActive(storeId, memberId, type, workflowKey, params);
+        });
+        return Optional.ofNullable(created).map(started -> submit(started, params));
+    }
+
     /** 행을 만든다 (진행 중이 있으면 그 작업). onlyIfNone 이면 잠근 뒤 작업이 하나라도 있으면 null */
     private Started create(Long storeId, Long memberId, AgentJobType jobType, String workflowKey,
                            Map<String, Object> requestParams, boolean onlyIfNone) {
@@ -92,8 +143,8 @@ public class AgentJobStartService {
         }
         try {
             return tx.execute(s -> {
+                agentJobRepository.lockWorkflow(storeId, jobType.name(), workflowKey);
                 if (onlyIfNone) {
-                    agentJobRepository.lockWorkflow(storeId, jobType.name(), workflowKey);
                     if (agentJobRepository.existsByStoreIdAndJobTypeAndWorkflowKey(storeId, jobType, workflowKey)) {
                         return null;
                     }

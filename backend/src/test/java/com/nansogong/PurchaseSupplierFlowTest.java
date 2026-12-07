@@ -51,6 +51,7 @@ import java.util.concurrent.Future;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -60,6 +61,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * 거래처 관리 흐름 (#189): 등록 → 목록 · 상세 → 수정을 실제 DB(Testcontainers)로 확인한다.
  * 같은 이름 409 (공백 차이 · 동시 등록), 다른 매장 403 · 404, 잘못된 입력 400, 직접 발주의 이름 찾기와 이어지는지, 계약 메서드.
+ * 삭제 (#567): 쓰이지 않는 거래처만 지우고, 발주 기록 · 주 거래처 품목이 있으면 409.
  */
 @SpringBootTest
 @Import(TestcontainersConfig.class)
@@ -183,6 +185,16 @@ class PurchaseSupplierFlowTest {
         Long id = ((Number) JsonPath.read(json, "$.id")).longValue();
         assertThat(purchaseSupplierService.getSuppliersByMallKeys(storeId, List.of("saebyeok", "hanbaguni")).keySet())
                 .containsExactly("saebyeok");
+        // 목록에서 제휴몰 키로 찾기 (거래처가 많아도 한 번에): 그 키 거래처만, 없는 키는 빈 목록
+        registered("새벽곳간 동네점");
+        call(get(suppliersUrl).param("mallKey", "saebyeok"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(id))
+                .andExpect(jsonPath("$.totalElements").value(1));
+        call(get(suppliersUrl).param("mallKey", "hanbaguni"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(0));
 
         postSupplier("""
                 {"name": "모르는몰", "orderChannel": "BROWSER", "mallKey": "unknown"}""").andExpect(status().isBadRequest());
@@ -289,6 +301,52 @@ class PurchaseSupplierFlowTest {
         postSupplier("""
                 {"name": "남의유통", "orderChannel": "MANUAL"}""").andExpect(status().isCreated());
         call(get(suppliersUrl)).andExpect(jsonPath("$.content.length()").value(2));
+    }
+
+    @Test
+    void 쓰이지_않는_거래처는_삭제하고_다시_같은_이름으로_등록할_수_있다() throws Exception {
+        Long id = registered("지울유통");
+
+        call(delete(suppliersUrl + "/" + id)).andExpect(status().isNoContent());
+
+        call(get(suppliersUrl + "/" + id)).andExpect(status().isNotFound());
+        assertThat(countByName("지울유통")).isZero();
+        call(delete(suppliersUrl + "/" + id)).andExpect(status().isNotFound());   // 두 번 지우면 없는 것과 같다
+        registered("지울유통");                                                    // 이름이 비었으니 다시 등록된다
+    }
+
+    @Test
+    void 발주_기록이_있거나_주_거래처로_둔_품목이_있으면_409이고_지우지_않는다() throws Exception {
+        Long ordered = registered("주문한유통");
+        Long milk = inventoryItemRepository.save(InventoryItem.create(storeId, "우유", ItemType.INGREDIENT, null, ItemUnit.ML, null, null)).getId();
+        order(ordered, milk, Instant.parse("2026-12-01T00:00:00Z"));
+
+        Long defaulted = registered("주거래유통");
+        InventoryItem cup = InventoryItem.create(storeId, "컵", ItemType.PACKAGING, null, ItemUnit.EA, null, null);
+        cup.changePurchaseSetting(defaulted, null);
+        cup.deactivate();                                                          // 사용 중지 품목도 참조한다
+        inventoryItemRepository.saveAndFlush(cup);
+
+        call(delete(suppliersUrl + "/" + ordered)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("주문한 기록")));
+        call(delete(suppliersUrl + "/" + defaulted)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("품목 1개")));
+        assertThat(countByName("주문한유통")).isOne();
+        assertThat(countByName("주거래유통")).isOne();
+    }
+
+    @Test
+    void 다른_매장_거래처는_삭제할_수_없다() throws Exception {
+        Long mine = registered("내유통");
+        Long otherMember = newMember();
+        Long otherStore = newStore(otherMember, 2);
+        Long othersSupplier = purchaseSupplierRepository.saveAndFlush(
+                PurchaseSupplier.register(otherStore, "남의유통", PurchaseOrderChannel.MANUAL, null, 1)).getId();
+
+        callAs(otherMember, delete(suppliersUrl + "/" + mine)).andExpect(status().isForbidden());   // 남의 매장 주소
+        call(delete(suppliersUrl + "/" + othersSupplier)).andExpect(status().isNotFound());        // 내 매장 주소 + 남의 거래처
+        assertThat(countByName("내유통")).isOne();
+        assertThat(purchaseSupplierRepository.findById(othersSupplier)).isPresent();
     }
 
     @Test

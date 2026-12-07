@@ -8,8 +8,7 @@ import { Modal } from '@/components/ui/modal'
 import { SkeletonCard } from '@/components/ui/loading'
 import { toast } from '@/components/ui/toast'
 import { won } from '@/lib/format'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import { useMenuActions, useMenuCategories, useMenus, useRecipe } from '@/features/menu/queries'
 import { GROUPS, SOURCE_LABEL, groupByTemperature, groupOf, menuState, seasonText, sizeLabel, unitLabel } from '@/features/menu/menuModel'
 import MenuTabs from '@/features/menu/components/MenuTabs'
@@ -55,9 +54,7 @@ function MenuDetail({ menu, grouped, busy, onEdit, onSale, onDelete }) {
 /** 메뉴 관리 (UF-15). 앱 메뉴 · 옵션 · 레시피 · 원가를 서버 API로 관리한다 */
 /** 회원 · 세션 · 매장이 바뀌면 화면 상태(열린 수정 창 · 필터 · 펼친 메뉴)를 처음부터 다시 만든다 (다른 매장 메뉴 번호로 저장하지 않게) */
 export default function MenuPage() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   return <MenuPageContent key={`${memberId}:${epoch}:${storeId}`} />
 }
 

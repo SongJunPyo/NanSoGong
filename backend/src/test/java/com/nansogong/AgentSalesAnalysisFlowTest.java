@@ -73,6 +73,8 @@ class AgentSalesAnalysisFlowTest {
     @Autowired StoreRepository storeRepository;
     @Autowired AgentJobRepository agentJobRepository;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.nansogong.service.AgentJobStartService startService;
+    @Autowired com.nansogong.service.AgentWeeklySalesAnalysisService weeklyService;
 
     MockMvc mvc;
     Long memberId, storeId;
@@ -274,12 +276,93 @@ class AgentSalesAnalysisFlowTest {
                 .andExpect(jsonPath("$.result.causes[0].category").value(nullValue()));
     }
 
+    // 주간 작업도 실제 작업 저장·가짜 Python 접수·내부 결과 저장·회원 조회 경로를 따른다.
+    @Test
+    void 주간_동시_요청은_한_작업이고_성공_뒤_재생성하지_않으며_모드와_알림을_적용한다() throws Exception {
+        Map<String, Object> params = weeklyParams(0);
+        String key = weeklyKey(params);
+        Instant now = Instant.now();
+        var first = java.util.concurrent.CompletableFuture.supplyAsync(() -> startService.startWeekly(storeId, memberId, key, params, now));
+        var second = java.util.concurrent.CompletableFuture.supplyAsync(() -> startService.startWeekly(storeId, memberId, key, params, now));
+        var started = first.join().or(() -> second.join()).orElseThrow();
+        second.join();
+        assertThat(AI.calls.get()).isEqualTo(1);
+        long id = started.job().jobId();
+        saveResult(id, weeklyResult(params)).andExpect(status().isOk());
+        report(id, 1, "SUCCEEDED").andExpect(status().isOk());
+        assertThat(startService.startWeekly(storeId, memberId, key, params, now.plusSeconds(3600))).isEmpty();
+        assertThat(AI.calls.get()).isEqualTo(1);
+        user(get(base + "/weekly")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SUCCESS"))
+                .andExpect(jsonPath("$.notification.id").value("weekly-sales:" + id))
+                .andExpect(jsonPath("$.fallbackToPreviousResult").value(false))
+                .andExpect(jsonPath("$.analysis.result.actions[0].category").value("PROMOTION"));
+        putSettings("{\"disabledCategories\":[],\"mode\":\"SALES_FOCUSED\"}").andExpect(status().isOk());
+        user(get(base + "/weekly")).andExpect(jsonPath("$.analysis.result.actions[0].category").value("SALES_TREND"));
+        // 모드를 생략한 기존 클라이언트도 저장된 모드를 유지한다.
+        putSettings("{\"disabledCategories\":[\"PROMOTION\"]}").andExpect(jsonPath("$.mode").value("SALES_FOCUSED"));
+        user(get(base + "/weekly")).andExpect(jsonPath("$.analysis.result.actions.length()").value(1));
+        putSettings("{\"disabledCategories\":[\"SALES_TREND\",\"COST_LABOR\",\"PROMOTION\",\"PURCHASE_INVENTORY\",\"CASH_FLOW\"]}")
+                .andExpect(status().isOk());
+        user(get(base + "/weekly")).andExpect(jsonPath("$.notification").value(nullValue()));
+        Long other = newMember();
+        mvc.perform(get(base + "/weekly").with(jwt().jwt(j -> j.subject(other.toString())))).andExpect(status().isForbidden());
+        assertThat(jdbc.queryForObject("SELECT jsonb_array_length(result->'actions') FROM ai_job WHERE ai_job_id = ?", Integer.class, id)).isEqualTo(2);
+    }
+
+    @Test
+    void 주간_실패는_30분을_기다려_두_번만_재시도하고_이전_성공_기간을_분리한다() throws Exception {
+        Map<String, Object> previous = weeklyParams(1);
+        long oldId = startService.startWeekly(storeId, memberId, weeklyKey(previous), previous, Instant.now()).orElseThrow().job().jobId();
+        saveResult(oldId, weeklyResult(previous)).andExpect(status().isOk());
+        report(oldId, 1, "SUCCEEDED").andExpect(status().isOk());
+        Map<String, Object> current = weeklyParams(0);
+        String key = weeklyKey(current);
+        Instant now = Instant.now();
+        for (int attempt = 0; attempt < 3; attempt++) {
+            long id = startService.startWeekly(storeId, memberId, key, current, now).orElseThrow().job().jobId();
+            report(id, 1, "FAILED", "GENERATION_FAILED").andExpect(status().isOk());
+            assertThat(startService.startWeekly(storeId, memberId, key, current, now)).isEmpty();
+            jdbc.update("UPDATE ai_job SET finished_at = ? WHERE ai_job_id = ?", Timestamp.from(now.minusSeconds(1801)), id);
+        }
+        assertThat(startService.startWeekly(storeId, memberId, key, current, now)).isEmpty();
+        assertThat(agentJobRepository.countByStoreIdAndJobTypeAndWorkflowKey(storeId, AgentJobType.OPERATIONS_ANALYSIS, key)).isEqualTo(3);
+        var response = weeklyService.view(memberId, storeId, now);
+        assertThat(response.fallbackToPreviousResult()).isTrue();
+        assertThat(response.analysis().resultJobId()).isEqualTo(oldId);
+        assertThat(response.analysis().result().period().from().toString()).isEqualTo(previous.get("from"));
+        assertThat(response.targetPeriod().from().toString()).isEqualTo(current.get("from"));
+        assertThat(response.nextRetryAt()).isNull();
+    }
+
+    private Map<String, Object> weeklyParams(int weeksAgo) {
+        LocalDate monday = LocalDate.now(ZoneId.of("Asia/Seoul"))
+                .with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)).minusWeeks(1L + weeksAgo);
+        return Map.of("scope", "SALES", "from", monday.toString(), "to", monday.plusDays(6).toString(),
+                "compareFrom", monday.minusWeeks(1).toString(), "compareTo", monday.minusDays(1).toString());
+    }
+
+    private String weeklyKey(Map<String, Object> p) {
+        return "sales-analysis:" + p.get("from").toString().replace("-", "") + "-" + p.get("to").toString().replace("-", "")
+                + ":" + p.get("compareFrom").toString().replace("-", "") + "-" + p.get("compareTo").toString().replace("-", "");
+    }
+
+    private String weeklyResult(Map<String, Object> p) {
+        return """
+                {"dataAsOf":"2026-12-01T09:00:00+09:00","period":{"from":"%s","to":"%s"},
+                 "comparePeriod":{"from":"%s","to":"%s"},
+                 "causes":[{"observed":"판매 추이를 확인했어요","basis":"저장된 판매","kind":"OBSERVED","category":"SALES_TREND"}],
+                 "actions":[{"type":"COUPON","title":"쿠폰 검토","reason":"판매 추이 확인","suggestionId":null,"category":"PROMOTION"},
+                            {"type":"MENU","title":"메뉴 검토","reason":"판매 추이 확인","suggestionId":null,"category":"SALES_TREND"}],"missing":[]}
+                """.formatted(p.get("from"), p.get("to"), p.get("compareFrom"), p.get("compareTo"));
+    }
+
     // ---- 회원별 분석 설정 (#304) ----
 
     @Test
     void 분석_설정은_정하지_않으면_모두_켜고_보낸_값으로_통째로_바꾼다() throws Exception {
         user(get(base + "/settings")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.disabledCategories.length()").value(0));
+                .andExpect(jsonPath("$.disabledCategories.length()").value(0))
+                .andExpect(jsonPath("$.mode").value("BALANCED"));
 
         // 같은 값은 하나로, 분류 정의 순서로 저장
         putSettings("{\"disabledCategories\":[\"PROMOTION\",\"COST_LABOR\",\"PROMOTION\"]}").andExpect(status().isOk())
@@ -309,6 +392,7 @@ class AgentSalesAnalysisFlowTest {
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         putSettings("{\"disabledCategories\":[null]}").andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        putSettings("{\"disabledCategories\":[],\"mode\":\"UNKNOWN\"}").andExpect(status().isBadRequest());
         putSettings("{}").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
 
         Long other = newMember();

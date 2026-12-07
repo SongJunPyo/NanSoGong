@@ -2,7 +2,7 @@
 
 **Spring Boot가 업무 · 승인을 관리하고, Python · LangGraph가 AI 작업을 수행하는 구조**입니다. 사용자에게는 하나의 매장 운영 에이전트로 보입니다.
 
-- 이 문서는 **목표 구조**입니다. Python 서비스는 작업 접수 · 워커 · 레시피 초안 흐름부터 만들고 있고, 실행기는 아직 구현되지 않았습니다 (#462). 실행기와 주고받는 명령 · 결과는 [실행기 계약](../../contracts/executor/README.md)이 정합니다.
+- 이 문서는 **목표 구조**입니다. Python 서비스는 작업 접수 · 워커 · 레시피 초안 흐름부터 만들고 있습니다. 실행기는 코드 · 이미지(`ai/executor/` · `ai/Dockerfile.executor`)가 있고, 화면에서 결과를 읽는 부분과 배포가 남았습니다 (#462 · #467). 실행기와 주고받는 명령 · 결과는 [실행기 계약](../../contracts/executor/README.md)이 정합니다.
 - 온라인 쇼핑몰 발주의 주문 상대는 우리가 만들어 배포한 **데모 쇼핑몰**입니다 (#457). 실제 쇼핑몰(쿠팡 등) 주문은 하지 않습니다 ([미정 사항](#미정-사항)).
 - 실행 방법 · 환경 구성(local / dev / prod) · CI/CD는 [README](../../README.md)에 있습니다.
 
@@ -20,7 +20,7 @@
 | Redis | 기존 인증 · 캐시, 쇼핑몰 연결 토큰(암호화) 등 |
 | LangSmith | 민감정보를 뺀 AI 호출 · 도구 사용 · 오류 · 사용량 추적 |
 
-브라우저 실행기는 **우리 서버(dev EC2, 나중에 운영 서버)** 에서 Playwright 로 돈다 (#457). 외부 페이지를 여는 프로그램이라 DB · Redis 에 닿지 않는 별도 네트워크에 둔다.
+브라우저 실행기는 **우리 서버의 전용 EC2 1대**(dev · prod 각각)에서 Playwright 로 돈다 (#457). 외부 페이지를 여는 프로그램이라 DB · Redis 에 닿지 않는 별도 보안 그룹에 둔다 ([배포 범위](#배포-범위)).
 
 - 쇼핑몰 화면 조작(검색 · 상품 확인 · 옵션 · 수량 · 장바구니 · [주문하기])은 AI 워커가 브라우저 도구로 한다 ([AI 규칙 도구 권한 · 승인](ai.md#도구-권한--승인)).
 - 주문서와 승인 범위의 대조는 실행기의 고정 코드가 한다. AI 가 말한 값을 그대로 믿지 않는다.
@@ -35,7 +35,7 @@ flowchart TD
     A --> G[LangGraph 워커<br/>AI 흐름 · 영속 상태]
     G --> C[Claude API]
     G <-->|데이터 · 계산 · 검증 · 결과| S
-    S <-->|명령 · 결과| D[브라우저 실행기<br/>dev EC2 · 별도 네트워크]
+    S <-->|명령 · 결과| D[브라우저 실행기<br/>전용 EC2 · 별도 보안 그룹]
     G -->|브라우저 도구 · 명령 전용 토큰| D
     D --> M[데모 쇼핑몰]
     U -.->|주문서 링크로 결제| M
@@ -46,6 +46,7 @@ flowchart TD
 - Spring 이 실행기에 명령을 보낸다. 실행기는 받았음만 바로 답하고, 끝나면 결과를 Spring 에 보낸다. 명령 · 결과의 모양은 [실행기 계약](../../contracts/executor/README.md)을 따른다.
 - Spring 은 명령을 보낼 때 그 명령 하나에만 쓰는 토큰을 발급한다. AI 워커는 그 토큰으로 실행기의 브라우저 도구를 바로 부른다 (클릭마다 Spring 을 거치지 않는다). 브라우저 도구의 모양은 [브라우저 도구 계약](../../contracts/browser-tools/README.md)을 따른다.
 - 실행기에는 Claude API 키를 두지 않는다. 모델은 AI 워커만 부른다.
+- 실행기는 포트 10000(`EXECUTOR_PORT`)에서 명령과 브라우저 도구 요청을 받고, 결과 보고 · 연결 토큰 받기는 `SPRING_BASE_URL` 의 `/executor/**` 로 한다. AI 워커는 `EXECUTOR_BASE_URL` 로 실행기를 부른다 ([AI README 브라우저 실행기](../../ai/README.md#브라우저-실행기-executor-462)). Spring 이 실행기 주소를 아는 방법은 #408 에서 정한다.
 
 1. **일반 업무:** PWA → Spring → 도메인 service → DB. Python 장애나 실행기 오프라인이 기본 조회 · 수동 업무를 막지 않는다.
 2. **AI 요청:** PWA → Spring 권한 확인 → Python 작업 API (영속 수락) → 워커가 LangGraph 실행.
@@ -112,7 +113,19 @@ ml/에서 학습 · 검증
   | 워커 수 | 1개 | 앱 서버 수만큼 (ASG 2~4대) |
   | 배포 | `infra/dev/update.sh` | `.github/workflows/deploy-prod.yml` → `infra/codedeploy/deploy-prod.sh` (main 최신 기준, 마지막 배포와 달라진 것만. 서버 · AI 이미지 짝 → 화면 순서, 머지당 승인 1번) |
 
-- 브라우저 실행기는 dev EC2 에 컨테이너로 띄우고, DB · Redis 에 닿지 않는 **별도 네트워크**에 둔다. 한 번에 브라우저 하나만 돈다. 아직 없다 (#462). 운영 서버로 옮기는 시점은 미정이다.
+- 브라우저 실행기는 앱 서버와 **따로 EC2 1대**에 컨테이너로 띄운다. 한 번에 브라우저 하나만 돈다. 실행기 코드 · 이미지는 `ai/executor/` · `ai/Dockerfile.executor` (#555), 서버(EC2 · 보안 그룹 · 역할) · 배포 스크립트는 #467.
+
+  | | dev (`infra/cloudformation/dev.yml`) | prod (`infra/cloudformation/prod.yml`) |
+  |---|---|---|
+  | 띄우는 곳 | 실행기 EC2 1대 (기본 VPC, 공인 IP 로 밖에 나감) | 실행기 EC2 1대 (AZ A private 서브넷, ASG 밖). 고장 나면 EC2 자동 복구 |
+  | 들어오는 연결 | dev 서버 → 10000 | 앱 서버(Spring · AI 워커) → 10000 |
+  | 나가는 연결 | dev 서버 8080 (Spring `/executor/**`) · HTTPS 443 | HTTPS 443 만 (NAT A). Spring 은 외부 ALB `https://<ApiDomainName>/executor/**` 로 부른다 (NAT A 고정 IP 에서 온 `/executor/*` 만 통과) |
+  | DB · Redis | 닿지 않는다 | RDS · ElastiCache 보안 그룹에 넣지 않는다 |
+  | 권한 | ECR 받기 · 로그 쓰기 · SSM 접속. Secrets Manager 권한 없음 | 같음 + 배포 묶음 S3 읽기 |
+  | 배포 | `dev` 머지 때 SSM 원격 실행 (`infra/executor/run.sh`) | 앱과 따로인 CodeDeploy 배포 그룹 (앱 배포가 진행 중인 주문의 브라우저를 끄지 않게) |
+
+  - 메타데이터(IMDS) hop limit 1 을 실행기 EC2 에만 건다. 컨테이너(브라우저) 안에서는 IAM 역할을 쓸 수 없다. 실행기는 쇼핑몰 쿠키 · 연결 토큰을 보관하지 않는다 (명령마다 받는 방식은 [미정 사항](#미정-사항)의 연결 토큰 보관).
+  - 실행기는 HTTP 10000(`EXECUTOR_PORT`)에서 받고, Spring 은 `SPRING_BASE_URL` 의 `/executor/**` 로 부른다 ([Spring 과 실행기](#전체-요청-흐름)). Spring 이 실행기 주소를 아는 방법만 #408 에서 정한다.
 - Python API · DB · Redis 포트를 인터넷에 공개하지 않는다. 내부 요청에는 서비스 인증과 작업 범위 검증을 적용한다. 워커는 ALB를 거치지 않고 같은 서버의 Spring을 부른다.
 - 매장당 실행기 변경 명령은 1개로 제한한다. 워커는 여러 개가 같은 작업 저장소를 나눠 쓴다. 한 작업은 선점 · 기한으로 한 워커만 처리하고, 기한이 지나면 다른 워커가 체크포인트에서 이어 간다 ([DB 규칙 AI 작업 저장소](db.md#ai-작업-저장소-ai-스키마)).
 - 정기 작업은 Spring `@Scheduled` + ShedLock(Asia/Seoul)으로 시작한다. LangGraph가 스케줄러를 대신하지 않는다.
@@ -128,11 +141,12 @@ ml/에서 학습 · 검증
 |---|---|
 | 금융 안내 AI 설명의 Spring ↔ Python 내부 API·실행 흐름 | 미정. 별도 계약 확정 전까지 미구현이며 계산·후보 선택의 책임은 [금융 안내 시연](#금융-안내-시연)을 따른다 |
 | 실제 웹 조작을 별도 실행기가 담당 | 설계에 반영 |
-| 실행기 위치 · 형태 | 결정: dev EC2 의 Playwright 컨테이너, 별도 네트워크 (#457). 구현은 #462. 운영 서버로 옮기는 시점은 미정 |
+| 실행기 위치 · 형태 | 결정: dev · prod 각각 전용 EC2 1대의 Playwright 컨테이너, 별도 보안 그룹 ([배포 범위](#배포-범위)). 구현은 #462 |
+| 실행기 포트 · 서로의 주소를 아는 방법 | 결정: 실행기 10000(`EXECUTOR_PORT`), 실행기 → Spring 은 `SPRING_BASE_URL` 의 `/executor/**` (dev = dev 서버 8080, prod = 외부 ALB `https://<ApiDomainName>`, #467), AI 워커 → 실행기는 `EXECUTOR_BASE_URL` (#555). Spring → 실행기 주소를 아는 방법만 미정 (#408) |
 | 주문 상대 쇼핑몰 | 결정: 데모 쇼핑몰 (#457). 실제 쇼핑몰(쿠팡 등) 주문은 하지 않는다 (약관 · 자동화 차단 문제) |
 | 쇼핑몰 연결(로그인) 방식 | 결정: 데모 쇼핑몰의 "난소공과 연결하기"(OAuth 흉내)로 연결 토큰을 받는다. 비밀번호는 저장하지 않는다. 돌아갈 주소는 연결할 때 등록한다 (#457) |
 | 연결 토큰 보관 | 결정: Spring 이 암호화해 Redis 에 둔다 (토큰 만료와 같은 TTL). DB 에는 `auth_ref` 만 둔다 (#457). 암호화 키는 기존 `CREDENTIAL_ENCRYPTION_KEY` (AES-256-GCM, #465). 실행기는 명령 전용 토큰으로 `/executor/commands/{id}/mall-session` 에서 받는다 ([쇼핑몰 연결](domain.md#쇼핑몰-연결)) |
-| 연결 만료 · 재연결 | 결정: 실행기가 `NEEDS_AUTH` 로 멈추고, 사장님이 쇼핑몰을 다시 연결한 뒤 이어 간다 (#457). 작업 재개 방식(`WAITING_AUTH`)은 발주 실행(#40)에서 정한다 |
+| 연결 만료 · 재연결 | 결정: 실행기가 `NEEDS_AUTH` 로 멈추면 Spring 이 연결을 `EXPIRED` 로 두고 주문서를 주문 대기로 되돌린다. 사장님이 쇼핑몰을 다시 연결한 뒤 [주문서 만들기]를 다시 누른다. 작업을 이어 가지 않는다 (#457 · #408) |
 | 결제 | 결정: 실행기 · AI 는 결제하지 않는다. 사장님이 주문서 링크로 쇼핑몰 화면에서 직접 결제한다 (#457) |
 | Spring ↔ Python 내부 API 경로 · 인증 방식 | 인증 결정: 방향별 토큰 `X-Internal-Token` (Python → Spring `INTERNAL_API_TOKEN`, Spring → Python `AI_SERVICE_TOKEN`). 두 토큰은 **서로 다른 값**을 쓴다 (한쪽이 새어도 반대 방향은 지켜지게). `/internal/**` 는 밖에서 닿지 않게 막는다. 경로: 레시피 초안 4개 확정 (`contracts/recipe-draft/`), 나머지는 기능별 `request` 이슈에서 확정 |
 | Python 프로젝트 폴더 · 라이브러리 버전 | 폴더 `ai/` (Python 3.12 · FastAPI, `ai/requirements.txt`). LangGraph · 모델 SDK 버전은 연결 확인 후 고정 |
@@ -140,7 +154,7 @@ ml/에서 학습 · 검증
 | 실행기 명령 기록 표 구조 | 결정: 표를 두지 않는다. 실행기는 DB · Redis 에 닿지 않아 메모리에 둔다 ([상태 저장 위치](#상태-저장-위치), #462). 실행기가 서버에서 돌아 기기 등록은 없다 |
 | 실행기 명령 · 결과 메시지 모양 | 결정 ([contracts/executor](../../contracts/executor/README.md), #459) |
 | 실행기 명령 전달 방식 | 결정: Spring 이 실행기에 보낸다. 실행기는 받았음만 바로 답하고 끝나면 결과를 보낸다. 받지 못했으면 Spring 이 명령 만료 전에 다시 보낸다 (#457) |
-| AI 워커 ↔ 실행기 | 결정: 명령 전용 토큰. Spring 이 명령마다 발급하고, 명령 만료와 같이 만료되며 그 매장 · 쇼핑몰에만 쓴다 (#457). 브라우저 도구의 모양은 [브라우저 도구 계약](../../contracts/browser-tools/README.md) (#461 · #462) |
+| AI 워커 ↔ 실행기 | 결정: 명령 전용 토큰. Spring 이 명령마다 발급하고, 명령 만료 + 10분까지 그 명령 · 매장 · 쇼핑몰에만 쓴다 (#457 · #408). 워커는 `GET /internal/ai-jobs/{jobId}/commands/{commandId}/token` 으로 받는다 ([주문서 AI 작업 계약](../../contracts/purchase-execute/README.md)). 브라우저 도구의 모양은 [브라우저 도구 계약](../../contracts/browser-tools/README.md) (#461 · #462) |
 | 수요예측 입력: POS 연동이 둘 이상인 매장의 수집 시작 기준 | 미정 ([예측 계약](../../contracts/forecast/README.md#요청)) |
 | 수요예측 입력: POS 연동이 둘 이상인 매장의 `completeThrough` 기준 | 결정: 해제하지 않은 모든 POS의 가장 이른 완료일. 대상이 없거나 하나라도 미확인이면 조회 불가 ([판매 수집 완료일](domain.md#판매-수집-완료일)) |
 | 수요예측 입력: 판매 수집이 멈췄을 때 분석 기간 끝과 예측 시작 사이 빈 날의 상한 | 결정: 예측 끝 날짜 ≤ `historyTo` + 14일 (#201, [예측 계약](../../contracts/forecast/README.md#요청)) |

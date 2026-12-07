@@ -6,9 +6,9 @@ import { createAiAssistantStore } from '../../store/useAiAssistantStore.js'
 
 const home = () => initialAssistantState({ pathname: '/', key: 'home' })
 
-test('홈 최초 안내와 다른 화면 최초 진입의 접힘을 구분한다', () => {
-  assert.equal(home().isBubbleOpen, true)
-  assert.equal(home().mode, 'welcome')
+test('홈과 다른 화면 모두 처음에는 사이드 버튼만 표시한다', () => {
+  assert.equal(home().isBubbleOpen, false)
+  assert.equal(home().mode, 'picker')
   assert.equal(initialAssistantState({ pathname: '/finance', key: 'sales' }).isBubbleOpen, false)
 })
 
@@ -31,11 +31,12 @@ test('날씨 분석을 제외한 기능 선택 → 목적지 안내 → 닫기',
   }
 })
 
-test('직접 탭 이동은 홈을 포함해 자동으로 열지 않고 직접 마스코트를 누를 때만 연다', () => {
+test('직접 탭 이동은 자동으로 열지 않고 버튼을 누르면 기능 목록을 연다', () => {
   let state = assistantReducer(home(), { type: 'ARRIVE', key: 'direct', pathname: '/finance' })
   assert.equal(state.isBubbleOpen, false)
   state = assistantReducer(state, { type: 'OPEN', pathname: '/finance' })
   assert.equal(state.isBubbleOpen, true)
+  assert.equal(state.mode, 'picker')
   assert.equal(state.activeGuidedFeature, 'SALES')
   state = assistantReducer(state, { type: 'ARRIVE', key: 'back-home', pathname: '/' })
   assert.equal(state.isBubbleOpen, false)
@@ -83,28 +84,30 @@ test('OFF와 회원·세션·매장 초기화는 경유 상태를 남기지 않�
   assert.equal(nextScope.isBubbleOpen, false)
 })
 
-test('기기 설정은 새 저장소에서도 OFF를 유지하고 ON으로 바꿀 수 있으며 표시 선호만 저장한다', () => {
+test('기기 설정은 표시 여부와 좌우 방향·세로 비율만 복원한다', () => {
   const records = new Map()
   const storage = createJSONStorage(() => ({ getItem: (key) => records.get(key) ?? null, setItem: (key, value) => records.set(key, value), removeItem: (key) => records.delete(key) }))
   const first = createAiAssistantStore(storage)
   assert.equal(first.getState().isAssistantEnabled, true)
+  first.getState().setAssistantDock({ side: 'left', ratio: 0.4 })
   first.getState().setAssistantEnabled(false)
   const saved = JSON.parse(records.get('nansogong-ai-assistant'))
-  assert.deepEqual(saved.state, { isAssistantEnabled: false })
+  assert.deepEqual(saved.state, { isAssistantEnabled: false, assistantDock: { side: 'left', ratio: 0.4 } })
   const second = createAiAssistantStore(storage)
   assert.equal(second.getState().isAssistantEnabled, false)
+  assert.deepEqual(second.getState().assistantDock, { side: 'left', ratio: 0.4 })
   second.getState().setAssistantEnabled(true)
   assert.equal(createAiAssistantStore(storage).getState().isAssistantEnabled, true)
 })
 
-test('이전에 저장한 이동 위치를 버리고 도우미 표시 설정만 복원한다', () => {
+test('예전 자유 좌표를 무시하고 기본 도킹 위치와 표시 설정을 복원한다', () => {
   const records = new Map([['nansogong-ai-assistant', JSON.stringify({ state: { isAssistantEnabled: false, assistantPosition: { x: 0.25, y: 0.75 } } })]])
   const storage = createJSONStorage(() => ({ getItem: (key) => records.get(key) ?? null, setItem: (key, value) => records.set(key, value) }))
   const store = createAiAssistantStore(storage)
   assert.equal(store.getState().isAssistantEnabled, false)
   assert.equal(store.getState().assistantPosition, undefined)
   store.getState().setAssistantEnabled(true)
-  assert.deepEqual(JSON.parse(records.get('nansogong-ai-assistant')).state, { isAssistantEnabled: true })
+  assert.deepEqual(JSON.parse(records.get('nansogong-ai-assistant')).state, { isAssistantEnabled: true, assistantDock: { side: 'right', ratio: 0.75 } })
 })
 
 test('도우미의 매출 기능명과 경유 강조는 진단 명칭·실제 이동 의도를 따른다', () => {

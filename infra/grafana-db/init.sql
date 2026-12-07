@@ -45,7 +45,9 @@ SELECT format('ALTER ROLE %I IN DATABASE %I SET default_transaction_read_only = 
 SELECT format('ALTER ROLE %I IN DATABASE %I SET statement_timeout = %L', :'grafana_user', current_database(), '10s') \gexec
 SELECT format('ALTER ROLE %I IN DATABASE %I SET search_path = public', :'grafana_user', current_database()) \gexec
 
-SELECT format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), :'grafana_user') \gexec
+-- 이미 접속할 수 있으면 건너뛴다 (infra/ai-db/init.sql 과 같은 이유)
+SELECT format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), :'grafana_user')
+WHERE NOT has_database_privilege(:'grafana_user', current_database(), 'CONNECT') \gexec
 SELECT format('GRANT USAGE ON SCHEMA public TO %I', :'grafana_user') \gexec
 
 -- 지금 있는 권한을 모두 지운다 (표 단위 · 칸 단위)

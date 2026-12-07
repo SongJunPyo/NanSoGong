@@ -49,6 +49,7 @@ import MenuAnalysisPage from '@/features/menu/pages/MenuAnalysisPage'
 import MenuRecommendPage from '@/features/menu/pages/MenuRecommendPage'
 import MenuAddedPage from '@/features/menu/pages/MenuAddedPage'
 import SalesPage from '@/features/sales/pages/SalesPage'
+import WeeklySalesAnalysisPage from '@/features/sales/pages/WeeklySalesAnalysisPage'
 import CashflowPage from '@/features/sales/pages/CashflowPage'
 import CashflowDisconnectedPage from '@/features/sales/pages/CashflowDisconnectedPage'
 import SalesCalendarPage from '@/features/sales/pages/SalesCalendarPage'
@@ -112,8 +113,8 @@ export const ROUTES = [
   ['24-1 발주 제안 상세 (후보 고르기 · 수량 고치기 · 승인)', '/orders/recommendation/:suggestionId', SuggestionDetailPage, 'UF-12'],
   ['24-2 발주 제안 찾는 중', '/orders/recommendation/jobs/:jobId', SuggestionJobPage, 'UF-12'],
   ['24-3 쇼핑몰별 주문 대기', '/orders/queue', OrderQueuePage, 'UF-13'],
-  ['24-4 결제만 남았어요 (시연용)', '/orders/checkout', CheckoutPage, 'UF-13'],
-  ['24-5 결제 돌아오기 (시연용)', '/orders/checkout/return', CheckoutReturnPage, 'UF-13'],
+  ['24-4 결제만 남았어요', '/orders/checkout', CheckoutPage, 'UF-13'],
+  ['24-5 결제 돌아오기', '/orders/checkout/return', CheckoutReturnPage, 'UF-13'],
   ['26-0 발주 현황', '/orders', OrderListPage, 'UF-13'],
   ['26 발주 상태', '/orders/:id', OrderStatusPage, 'UF-13'],
   ['26-1 직접 주문 등록', '/orders/:id/direct', DirectOrderPage, 'UF-13'],
@@ -126,6 +127,7 @@ export const ROUTES = [
   ['34 AI 메뉴 추천', '/menu/recommendations', MenuRecommendPage, 'UF-16'],
   ['35 메뉴 추가 완료', '/menu/recommendations/added', MenuAddedPage, 'UF-16'],
   ['41 매출', '/sales', SalesPage, 'UF-17'],
+  ['41-4 주간 매출 분석', '/sales/weekly-analysis', WeeklySalesAnalysisPage, 'UF-17'],
   ['41-1 입출금', '/sales/cashflow', CashflowPage, 'UF-17'],
   ['41-2 입출금 (연동 실패)', '/sales/cashflow/disconnected', CashflowDisconnectedPage, 'UF-17'],
   ['41-3 메뉴별 판매', '/sales/menus', SalesMenuPage, 'UF-16'],

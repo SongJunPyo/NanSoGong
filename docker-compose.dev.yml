@@ -36,7 +36,8 @@ services:
     image: ${ECR_REGISTRY:?ECR_REGISTRY 없음 - infra/dev/update.sh 로 실행}/nansogong-api:${API_TAG:?API_TAG 없음}
     pull_policy: always
     restart: always
-    ports: !reset []
+    ports: !override                              # 실행기 EC2 가 Spring /executor/** 를 부른다 (#467). nginx 는 /api/ 만 넘긴다
+      - "8080:8080"                               # 🚨 dev.yml 보안 그룹이 실행기만 허용한다 (팀 IP · 인터넷은 못 들어온다)
     depends_on: !override                         # postgres 컨테이너를 기다리지 않는다 (온프레미스 DB)
       redis:
         condition: service_healthy
@@ -66,6 +67,7 @@ services:
       HANBAGUNI_MALL_BASE_URL: ${HANBAGUNI_MALL_BASE_URL:-https://hanbaguni-mall.vercel.app}
       SAEBYEOK_MALL_SERVER_BASE_URL: ""           # 로컬용 host.docker.internal 을 지우고 위 배포 주소로 토큰을 받는다
       HANBAGUNI_MALL_SERVER_BASE_URL: ""
+      EXECUTOR_BASE_URL: ${EXECUTOR_BASE_URL:-}   # 🛒 쇼핑몰 주문서 (#408): 실행기 주소. 비면 명령을 보내지 않는다 (배치 #467)
       JAVA_TOOL_OPTIONS: -Duser.timezone=Asia/Seoul -XX:MaxRAMPercentage=35   # 메모리 4GB 를 Redis · 목업 · 화면 · AI · 모니터링과 나눠 쓴다
     logging:
       driver: awslogs
@@ -170,6 +172,9 @@ services:
       GRAFANA_DB_HOST: ${GRAFANA_DB_HOST:-}
       GRAFANA_DB_PORT: ${GRAFANA_DB_PORT:-5432}
       GRAFANA_DB_NAME: ${GRAFANA_DB_NAME:-nansogong}
+      # 슬랙 알림. 비밀 nansogong/dev 의 SLACK_WEBHOOK_URL. 없으면 보내지 못하는 주소를 넣는다 (빈 값이면 Grafana 가 뜨지 않는다)
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-http://127.0.0.1:9/slack-disabled}
+      ALERT_ENV: dev
     mem_limit: 300m
 
   # 📊 상황판 전용 읽기 전용 계정 grafana_ro (infra/grafana-db/init.sql). update.sh 때마다 실행되고 끝나면 멈춘다

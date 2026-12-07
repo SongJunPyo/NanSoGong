@@ -129,12 +129,12 @@ class AgentQueryFlowTest {
     }
 
     @Test
-    void 발주_실행은_기한이_지나도_실패로_보이지_않는다() throws Exception {
-        // 주문이 이미 나갔을 수 있어서 시간 초과로 실패 처리하지 않는다 (db.md 기한)
-        Long jobId = agentJobRepository.save(AgentJob.create(storeId, memberId, AgentJobType.PURCHASE_EXECUTE, "purchase:1",
+    void 주문서_작업도_기한이_지나면_시간_초과로_보인다() throws Exception {
+        // 주문서 AI 작업은 결제하지 않으므로(#408 · #457) 다른 작업과 같이 기한이 지나면 TIMED_OUT 으로 보인다
+        Long jobId = agentJobRepository.save(AgentJob.create(storeId, memberId, AgentJobType.PURCHASE_EXECUTE, "purchase-checkout:1",
                 Map.of(), Instant.now().minus(Duration.ofMinutes(1)))).getId();
-        call(storeId, "/jobs/" + jobId).andExpect(jsonPath("$.status").value("PENDING"))
-                .andExpect(jsonPath("$.errorCode").value(nullValue()));
+        call(storeId, "/jobs/" + jobId).andExpect(jsonPath("$.status").value("FAILED"))
+                .andExpect(jsonPath("$.errorCode").value("TIMED_OUT"));
     }
 
     // ---- 제안 ----

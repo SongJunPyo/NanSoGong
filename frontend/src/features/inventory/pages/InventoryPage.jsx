@@ -1,18 +1,17 @@
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { DropdownMenu } from 'radix-ui'
-import { ChevronDown, EllipsisVertical, Search, X } from 'lucide-react'
+import { ChevronDown, EllipsisVertical, Package, Search, X } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import StockLevelBar from '@/features/inventory/components/StockLevelBar'
 import InventoryTabs from '@/features/inventory/components/InventoryTabs'
 import InventoryHeader from '@/features/inventory/components/InventoryHeader'
-import PullToRefresh from '@/features/inventory/components/PullToRefresh'
 import ReorderBasisTip from '@/features/inventory/components/ReorderBasisTip'
 import ShortageOverview from '@/features/inventory/components/ShortageOverview'
 import { useDeactivateInventoryItem, useStockSummaries } from '@/features/inventory/queries'
 import OrderRequestSheet from '@/features/purchase/components/OrderRequestSheet'
 import {
-  STOCK_STATUS, STOCK_TABS, baseText, formatStockTime, policyAction, sortByStatus, statusHint, stockQtyParts, rowThresholdText,
+  STOCK_STATUS, STOCK_TABS, baseText, compareCategory, formatStockTime, inventoryItemEmoji, policyAction, sortByStatus, statusHint, stockQtyParts, rowThresholdText,
 } from '@/features/inventory/display'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { useIsDesktop } from '@/hooks/useViewport'
@@ -33,19 +32,23 @@ import { toast } from '@/components/ui/toast'
  *   수량 · 상태는 서버 계산 그대로. 소진 예상 · 입고 예정 · 소비기한 · AI 발주안은 서버에 없어서 보여 주지 않는다.
  */
 const SUB = 'text-[#4B5563]'
-const CATEGORY_ICON = { 유제품: '🥛', 원두: '☕', '시럽 · 소스': '🍯', 포장재: '🥤', 디저트: '🧁' }
 const NO_CATEGORY = '분류 없음'
+
+const hideFinishedDessertUsage = (row) => row.status === 'NO_THRESHOLD' && row.policy?.reason === 'NO_USAGE'
+  && String(row.category ?? '').replace(/\s+/g, '') === '디저트완제품'
 
 /** 상태별 다음 행동 하나. 부족의 'AI 발주안 보기'는 발주 추천이 목업이라 숨긴다 (#178 정할 것 7, #162 때 연결) */
 function primaryAction(row) {
   if (row.status === 'CHECK_NEEDED') return { to: `/inventory/adjust?item=${row.itemId}`, label: '실사로 수량 맞추기' }
   // 초기 재고 입력은 품목 상세에서 시작한다 (#178 정할 것 5)
   if (row.status === 'NOT_INITIALIZED') return { to: `/inventory/items/${row.itemId}/initial-stock`, label: '초기 재고 입력하러 가기' }
+  if (hideFinishedDessertUsage(row)) return null
   return policyAction(row)   // 기준 산정 전: 레시피 · 공급처 · 배송 기간을 채우러
 }
 
 /** ③ 왜 — 부족이면 기준, 그 밖에는 상태 설명 */
 function reasonText(row) {
+  if (hideFinishedDessertUsage(row)) return ''
   if (row.status === 'SHORTAGE' && row.reorderPoint !== null && row.reorderPoint !== undefined) {
     return `검토 기준 ${rowThresholdText(row.reorderPoint, row)} 이하`
   }
@@ -93,10 +96,9 @@ function ManualMark({ row }) {
 
 const matchesName = (row, keyword) => !keyword || row.name.toLowerCase().includes(keyword.toLowerCase())
 
-/** 분류(서버 칸 그대로)별 묶음. 분류 이름 순, 분류 없음은 맨 뒤. 묶음 안은 상태 순 → 이름 순 */
+/** 분류(서버 칸 그대로)별 묶음. 등록 화면 분류 순 → 그 밖 분류 → 기타 → 분류 없음 (compareCategory). 묶음 안은 상태 순 → 이름 순 */
 function groupByCategory(rows) {
-  const names = [...new Set(rows.map((row) => row.category || NO_CATEGORY))].sort((a, b) =>
-    a === NO_CATEGORY ? 1 : b === NO_CATEGORY ? -1 : a.localeCompare(b, 'ko'))
+  const names = [...new Set(rows.map((row) => row.category || NO_CATEGORY))].sort((a, b) => compareCategory(a, b, NO_CATEGORY))
   return names.map((name) => ({ name, items: rows.filter((row) => (row.category || NO_CATEGORY) === name) }))
 }
 
@@ -131,11 +133,6 @@ export default function InventoryPage() {
       onSuccess: () => toast(`${row.name} 사용을 중지했어요`),
       onError: (err) => toast(err.message, { tone: 'error' }),
     })
-  }
-
-  const refresh = async () => {
-    const result = await stocks.refetch()
-    toast(result.isError ? result.error.message : '재고를 새로 불러왔어요', result.isError ? { tone: 'error' } : undefined)
   }
 
   let body
@@ -196,7 +193,7 @@ export default function InventoryPage() {
       />
       {/* 부족 재고 한 줄 요약 + [AI 발주 추천] (사용 중 품목을 다 읽었을 때만) */}
       {!showInactive && stocks.isSuccess && rows.length > 0 && <ShortageOverview rows={rows.filter((row) => row.status === 'SHORTAGE')} />}
-      <PullToRefresh onRefresh={refresh}>
+      <div className="flex flex-col gap-4">
         {/* 상태 칩 + 검색 (돋보기를 누르면 검색 칸) */}
         {searching ? (
           <div className="flex items-center gap-2">
@@ -281,7 +278,7 @@ export default function InventoryPage() {
             사용 중지 품목 보기
           </button>
         )}
-      </PullToRefresh>
+      </div>
 
       <Modal
         open={Boolean(deactivating)}
@@ -356,8 +353,8 @@ function ItemCard({ row, onDeactivate, onOrder, inactive }) {
     <div className="relative flex flex-col gap-3 rounded-card border border-line/60 bg-surface-muted p-4 sm:p-5">
       {/* ① 무엇 · 상태 */}
       <div className="flex items-center gap-2">
-        <span aria-hidden="true" className="text-[18px] leading-none">
-          {CATEGORY_ICON[row.category] ?? '📦'}
+        <span aria-hidden="true" className="grid size-5 shrink-0 place-items-center text-[18px] leading-none">
+          {inventoryItemEmoji(row.name) ?? <Package size={18} strokeWidth={1.6} className="text-ink-sub" />}
         </span>
         <Link
           to={`/inventory/items/${row.itemId}`}
@@ -375,7 +372,7 @@ function ItemCard({ row, onDeactivate, onOrder, inactive }) {
           <p className="num text-[24px] leading-tight font-bold text-ink">
             <QtyText row={row} />
           </p>
-          <div className={`flex items-center gap-1 text-[13px] ${SUB}`}>
+          {!hideFinishedDessertUsage(row) && <div className={`flex items-center gap-1 text-[13px] ${SUB}`}>
             <span className="min-w-0">{reason || `검토 기준 ${rowThresholdText(row.reorderPoint, row)}`}</span>
             <ManualMark row={row} />
             {/* 카드 전체가 링크라 그 위로 올려야 ⓘ 를 누를 수 있다. 검토 기준이 없으면 이유가 이미 글자로 보여 ⓘ 를 두지 않는다 */}
@@ -384,7 +381,7 @@ function ItemCard({ row, onDeactivate, onOrder, inactive }) {
                 <ReorderBasisTip row={row} />
               </span>
             )}
-          </div>
+          </div>}
           <p className={`text-[12px] ${SUB}`}>{baseText(row)}</p>
         </div>
         {!inactive && row.status === 'SHORTAGE' && <OrderButton row={row} onOrder={onOrder} />}

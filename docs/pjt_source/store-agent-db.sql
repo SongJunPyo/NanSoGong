@@ -1047,7 +1047,7 @@ CREATE TABLE execution (
   approval_id         BIGINT NOT NULL REFERENCES approval (approval_id),
   purchase_order_id   BIGINT REFERENCES purchase_order (purchase_order_id),
   coupon_id           BIGINT REFERENCES coupon (coupon_id),
-  operation           VARCHAR(20) NOT NULL CHECK (operation IN ('PURCHASE_ORDER_SEND', 'COUPON_CREATE', 'COUPON_UPDATE')),
+  operation           VARCHAR(20) NOT NULL CHECK (operation IN ('PURCHASE_ORDER_SEND', 'PURCHASE_CHECKOUT', 'COUPON_CREATE', 'COUPON_UPDATE')),
   idempotency_key     VARCHAR(100) NOT NULL,
   exec_status         VARCHAR(20) NOT NULL DEFAULT 'PENDING' CHECK (exec_status IN ('PENDING', 'RUNNING', 'WAITING_AUTH', 'SUCCEEDED', 'FAILED', 'PARTIALLY_SUCCEEDED', 'CHECKING', 'MANUALLY_CLOSED')),
   scope_check         JSONB,
@@ -1071,7 +1071,7 @@ COMMENT ON COLUMN execution.store_id IS '매장. 부모 행과 같은 값 (매�
 COMMENT ON COLUMN execution.approval_id IS '승인 결정';
 COMMENT ON COLUMN execution.purchase_order_id IS '발주 전송 대상 (v1.1 po_id)';
 COMMENT ON COLUMN execution.coupon_id IS '쿠폰 POS 등록·변경 대상';
-COMMENT ON COLUMN execution.operation IS 'PURCHASE_ORDER_SEND 발주전송 / COUPON_CREATE 쿠폰등록 / COUPON_UPDATE 쿠폰변경';
+COMMENT ON COLUMN execution.operation IS 'PURCHASE_ORDER_SEND 발주전송 / PURCHASE_CHECKOUT 쇼핑몰주문서 / COUPON_CREATE 쿠폰등록 / COUPON_UPDATE 쿠폰변경';
 COMMENT ON COLUMN execution.idempotency_key IS '업무 대상·작업·요청 내용에 대한 안정적인 중복 방지 키';
 COMMENT ON COLUMN execution.exec_status IS 'PENDING 대기 / RUNNING 처리중 / WAITING_AUTH 사용자 인증 대기 / SUCCEEDED 성공 / FAILED 실패 / PARTIALLY_SUCCEEDED 부분성공 / CHECKING 결과확인중 / MANUALLY_CLOSED 수동종료';
 COMMENT ON COLUMN execution.scope_check IS '실행 직전 승인 범위·현재 조건 검증 결과. 전송 전 필수. 키는 camelCase';
@@ -1413,9 +1413,11 @@ CREATE TABLE agent_analysis_setting (
   member_id                  BIGINT NOT NULL REFERENCES member (member_id),
   store_id                   BIGINT NOT NULL REFERENCES store (store_id),
   disabled_categories        VARCHAR(30)[] NOT NULL DEFAULT '{}',
+  mode                       VARCHAR(30) NOT NULL DEFAULT 'BALANCED',
   created_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CONSTRAINT uq_agent_analysis_setting_member_store UNIQUE (member_id, store_id)
+  CONSTRAINT uq_agent_analysis_setting_member_store UNIQUE (member_id, store_id),
+  CONSTRAINT ck_agent_analysis_setting_mode CHECK (mode IN ('BALANCED', 'SALES_FOCUSED'))
 );
 
 COMMENT ON TABLE agent_analysis_setting IS '회원별 매출 AI 분석 설정 (회원 × 매장당 한 행)';
@@ -1423,6 +1425,7 @@ COMMENT ON COLUMN agent_analysis_setting.agent_analysis_setting_id IS '분석 �
 COMMENT ON COLUMN agent_analysis_setting.member_id IS '회원';
 COMMENT ON COLUMN agent_analysis_setting.store_id IS '매장';
 COMMENT ON COLUMN agent_analysis_setting.disabled_categories IS '꺼 둔 분석 분류 코드 (SALES_TREND · COST_LABOR · PROMOTION · PURCHASE_INVENTORY · CASH_FLOW). 값 검증은 서버 DTO가 한다';
+COMMENT ON COLUMN agent_analysis_setting.mode IS '회원별 표시 모드 (BALANCED · SALES_FOCUSED, V202612071400)';
 COMMENT ON COLUMN agent_analysis_setting.created_at IS '생성 시각';
 COMMENT ON COLUMN agent_analysis_setting.updated_at IS '수정 시각 (앱에서 갱신)';
 -- 쿠폰 변경 버전·취소 상태

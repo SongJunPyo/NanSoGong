@@ -105,6 +105,34 @@ public interface ExecutionRepository extends JpaRepository<Execution, Long> {
     List<Execution> lockPurchaseOrderSendsToCheck(@Param("orderMethod") String orderMethod, @Param("checkedBefore") Instant checkedBefore,
                                                   @Param("maxChecks") int maxChecks, @Param("limit") int limit);
 
+    long countByStoreIdAndPurchaseOrderIdAndOperation(Long storeId, Long purchaseOrderId, ExecutionOperation operation);
+
+    /** 주문서 번호로 그 매장의 주문서 실행 (#408). 같은 번호면 가장 최근 것 */
+    @Query(value = """
+            SELECT * FROM execution
+            WHERE store_id = :storeId AND operation = 'PURCHASE_CHECKOUT' AND result_summary ->> 'checkoutId' = :checkoutId
+            ORDER BY execution_id DESC LIMIT 1
+            """, nativeQuery = true)
+    Optional<Execution> findPurchaseCheckoutByCheckoutId(@Param("storeId") Long storeId, @Param("checkoutId") String checkoutId);
+
+    /** 그 매장의 결제 기다리는 주문서 실행 (#408, SUCCEEDED + payment.state = AWAITING), 최근 것부터 */
+    @Query(value = """
+            SELECT * FROM execution
+            WHERE store_id = :storeId AND operation = 'PURCHASE_CHECKOUT' AND exec_status = 'SUCCEEDED'
+              AND runtime_context -> 'payment' ->> 'state' = 'AWAITING'
+            ORDER BY execution_id DESC
+            """, nativeQuery = true)
+    List<Execution> findAwaitingPurchaseCheckouts(@Param("storeId") Long storeId);
+
+    /** 30초 작업이 볼 주문서 실행 (#408): 만드는 중(RUNNING) · 결제 기다림(SUCCEEDED + payment.state = AWAITING) */
+    @Query(value = """
+            SELECT execution_id FROM execution
+            WHERE operation = 'PURCHASE_CHECKOUT'
+              AND (exec_status = 'RUNNING' OR (exec_status = 'SUCCEEDED' AND runtime_context -> 'payment' ->> 'state' = 'AWAITING'))
+            ORDER BY execution_id LIMIT :limit
+            """, nativeQuery = true)
+    List<Long> findPurchaseCheckoutsNeedingWork(@Param("limit") int limit);
+
     @Query(value = "SELECT * FROM execution WHERE execution_id = :id FOR UPDATE", nativeQuery = true)
     Optional<Execution> findByIdForUpdate(@Param("id") Long id);
 }

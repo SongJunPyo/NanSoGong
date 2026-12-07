@@ -145,6 +145,12 @@ public class IntegrationMallConnectService {
 
     // ---- 내부
 
+    /** 화면에 줄 쇼핑몰 주소: 앞뒤 공백 · 끝의 / 를 뺀다. 비면 null */
+    private static String browserUrl(PartnerMall mall) {
+        String url = mall.baseUrl() == null ? "" : mall.baseUrl().strip().replaceAll("/+$", "");
+        return url.isEmpty() ? null : url;
+    }
+
     private IntegrationMallConnectionResponse connectionOf(Long storeId, PartnerMall mall) {
         Optional<Integration> found = findMall(storeId, mall.key());
         if (found.isPresent() && found.get().getStatus() == IntegrationStatus.CONNECTED
@@ -153,7 +159,7 @@ public class IntegrationMallConnectService {
             found = findMall(storeId, mall.key());      // 잠금 아래에서 다시 확인한 결과로 보여 준다
         }
         if (found.isEmpty()) {
-            return new IntegrationMallConnectionResponse(mall.key(), mall.name(), null, IntegrationMallStatus.NOT_CONNECTED, null, null, null);
+            return new IntegrationMallConnectionResponse(mall.key(), mall.name(), browserUrl(mall), null, IntegrationMallStatus.NOT_CONNECTED, null, null, null);
         }
         Integration i = found.get();
         IntegrationMallStatus status = switch (i.getStatus()) {
@@ -161,7 +167,7 @@ public class IntegrationMallConnectService {
             case CONNECTED -> IntegrationMallStatus.CONNECTED;
             case EXPIRED, ERROR -> IntegrationMallStatus.EXPIRED;
         };
-        return new IntegrationMallConnectionResponse(mall.key(), mall.name(), i.getId(), status, i.getExternalUserRef(),
+        return new IntegrationMallConnectionResponse(mall.key(), mall.name(), browserUrl(mall), i.getId(), status, i.getExternalUserRef(),
                 i.getConnectedAt(), i.getTokenExpiresAt());
     }
 
@@ -249,8 +255,9 @@ public class IntegrationMallConnectService {
         return trimSlash(props.mallConnect().redirectBaseUrl()) + "/settings/integrations/malls/" + mallKey + "/callback";
     }
 
+    /** 결제 뒤 쇼핑몰이 돌려보낼 화면 = 결제 돌아오기 (#408). 쇼핑몰이 ?checkoutId= 를 붙인다 (#482) */
     private String returnUrl() {
-        return trimSlash(props.mallConnect().redirectBaseUrl()) + "/";
+        return trimSlash(props.mallConnect().redirectBaseUrl()) + "/orders/checkout/return";
     }
 
     private static String trimSlash(String url) {

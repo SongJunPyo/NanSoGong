@@ -11,7 +11,8 @@ export default function HomeSalesCard({ home }) {
   const data = home.isError ? null : home.data
   const sales = data?.sales.available ? data.sales.data : null
   const error = home.isError ? home.error.message : data && !data.sales.available ? homeSectionError(data.sales, '매출을 확인하지 못했어요.') : null
-  const change = sales?.comparison?.salesAmount
+  const sameTime = data?.comparisonBasis === 'SAME_WEEKDAY_LAST_WEEK_SAME_TIME'
+  const change = sameTime ? sales?.comparison?.salesAmount : null
   const direction = salesChangeDirection(change)
   const missingSales = sales?.totals.salesAmount == null
   const emptyMessage = openState.label === '영업 전'
@@ -33,7 +34,7 @@ export default function HomeSalesCard({ home }) {
             : sales && <>
               <p className="num break-words text-[32px] leading-tight font-bold text-ink sm:text-[36px]">{formatSalesWon(sales.totals.salesAmount)}</p>
               {!missingSales && <div className="flex flex-wrap items-center gap-2">
-                <span className={`num inline-flex items-center rounded-chip px-2.5 py-1 text-caption font-bold ${direction > 0 ? 'bg-danger-bg text-danger' : direction < 0 ? 'bg-woori-tint text-woori-deep' : 'bg-white/70 text-ink-sub'}`}>{direction > 0 ? '▲ ' : direction < 0 ? '▼ ' : ''}{formatSalesRate(change)}</span>
+                <span title={sameTime ? '지난주 같은 요일의 같은 시각까지 누적 매출 대비' : '동일 시각 비교 자료를 확인할 수 없어요.'} className={`num inline-flex items-center rounded-chip px-2.5 py-1 text-caption font-bold ${direction > 0 ? 'bg-danger-bg text-danger' : direction < 0 ? 'bg-woori-tint text-woori-deep' : 'bg-white/70 text-ink-sub'}`}>{direction > 0 ? '▲ ' : direction < 0 ? '▼ ' : ''}{formatSalesRate(change)}</span>
               </div>}
               {(missingSales || Number(sales.totals.salesAmount) === 0) && <p role="status" className="text-label text-ink-sub">{emptyMessage}</p>}
             </>}

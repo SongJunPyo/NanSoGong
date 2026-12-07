@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { purchaseApi } from '@/api/purchase'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
+import { pollAgentJob } from '@/utils/agentJob'
 import { useSuppliers } from '@/features/inventory/queries'
 import { useMallConnections } from '@/features/integration/mallConnectQueries'
 import { jobView } from './suggestionModel'
@@ -11,9 +11,7 @@ import { jobView } from './suggestionModel'
 // 결정 · 품목 빼기는 입고 예정 · 발주 필요량을 바꾸므로 재고 쿼리(inventory-server)도 다시 읽는다.
 
 function useScope() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   return { storeId, memberId, epoch, ready: Boolean(memberId && storeId), root: ['purchase-server', memberId, epoch, storeId] }
 }
 
@@ -40,7 +38,7 @@ export function useSuggestionJob(jobId) {
     queryFn: ({ signal }) => purchaseApi.getAgentJob(scope.storeId, jobId, { signal }),
     enabled: scope.ready && Boolean(jobId),
     refetchOnWindowFocus: false,
-    refetchInterval: (query) => (query.state.status === 'error' || jobView(query.state.data).state !== 'running' ? false : 2000),
+    refetchInterval: pollAgentJob((job) => jobView(job).state !== 'running'),
   })
 }
 
@@ -108,4 +106,45 @@ export function useCandidateNames() {
   const suppliers = useSuppliers()
   const malls = useMallConnections()
   return { suppliers: suppliers.data ?? [], malls: malls.data ?? [] }
+}
+
+// ---- 쇼핑몰 주문서 · 결제 확인 (#408) ----
+
+const POLLING_STATES = ['CREATING', 'CHECKING_PAYMENT']
+
+/** [주문서 만들기]. 응답 = 발주 상세 (checkout.state). 쇼핑몰 미연결은 409 code MALL_AUTH_REQUIRED */
+export function useCreateCheckout() {
+  const scope = useScope()
+  const refresh = useRefresh(scope)
+  return useMutation({ mutationFn: (purchaseOrderId) => purchaseApi.createCheckout(scope.storeId, purchaseOrderId), onSettled: refresh })
+}
+
+/** 결제 확인 요청 (돌아오기 화면 · [결제 확인]). 응답 = 발주 상세 */
+export function useCheckPayment() {
+  const scope = useScope()
+  const refresh = useRefresh(scope)
+  return useMutation({ mutationFn: (checkoutId) => purchaseApi.checkPayment(scope.storeId, checkoutId), onSettled: refresh })
+}
+
+/** 결제만 남은 주문서 목록 */
+export function useAwaitingPayments() {
+  const scope = useScope()
+  return useQuery({
+    queryKey: [...scope.root, 'checkouts'],
+    queryFn: ({ signal }) => purchaseApi.getAwaitingPayments(scope.storeId, { signal }),
+    enabled: scope.ready,
+  })
+}
+
+/** 발주 상세. 주문서를 만드는 중 · 결제 확인 중이면 2초마다 다시 읽는다 (조회 실패면 멈춘다) */
+export function usePurchaseOrder(purchaseOrderId) {
+  const scope = useScope()
+  return useQuery({
+    queryKey: [...scope.root, 'order', String(purchaseOrderId)],
+    queryFn: ({ signal }) => purchaseApi.getOrder(scope.storeId, purchaseOrderId, { signal }),
+    enabled: scope.ready && Boolean(purchaseOrderId),
+    refetchOnWindowFocus: false,
+    refetchInterval: (query) =>
+      query.state.status !== 'error' && POLLING_STATES.includes(query.state.data?.checkout?.state) ? 2000 : false,
+  })
 }

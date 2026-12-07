@@ -23,7 +23,7 @@ public class AgentAnalysisException extends BusinessException {
 
     /**
      * 다른 서비스가 던진 ResponseStatusException(매장 권한 · AI 접수 실패)을 { code, message } 로 바꾼다 (#165 PR #308 리뷰).
-     * 코드는 매출 분석(AgentAnalysisExceptionHandler)과 같다: 403 FORBIDDEN, 그 밖 REQUEST_FAILED. 상태 · 문구는 그대로 둔다.
+     * 코드는 매출 분석의 기존 오류 계약과 같다: 403 FORBIDDEN, 그 밖 REQUEST_FAILED. 상태 · 문구는 그대로 둔다.
      */
     public static AgentAnalysisException from(ResponseStatusException exception) {
         HttpStatus status = HttpStatus.valueOf(exception.getStatusCode().value());

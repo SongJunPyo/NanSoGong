@@ -148,6 +148,21 @@ public class AgentJob {
         this.finishedAt = now;
     }
 
+    /** 주문서 AI 작업이 처리하는 쇼핑몰 주문서 실행 (#408, ai_job.execution_id) */
+    public void linkExecution(Long executionId) {
+        this.executionId = executionId;
+    }
+
+    /**
+     * Spring 이 실행기 결과를 받아 주문서 AI 작업을 끝낸다 (#408): 결과는 실행기 고정 코드가 기준이라 워커 보고를 기다리지 않는다.
+     * 끝난 작업이 아닌지는 부르는 쪽이 행을 잠근 뒤 확인한다. 워커의 늦은 보고는 끝난 작업이라 무시된다
+     */
+    public void closeByServer(boolean succeeded, String errorCode, Instant now) {
+        this.status = succeeded ? AgentJobStatus.SUCCEEDED : AgentJobStatus.FAILED;
+        this.errorCode = succeeded ? null : errorCode;
+        this.finishedAt = now;
+    }
+
     /** 작업 결과로 저장된 제안을 연결한다 */
     public void linkSuggestion(Long suggestionId) {
         this.suggestionId = suggestionId;

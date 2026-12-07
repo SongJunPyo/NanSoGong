@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.CouponPosSyncResponse;
 import com.nansogong.service.CouponPosSyncService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -27,7 +28,7 @@ public class CouponPosSyncController {
             description = "PENDING 반영 대기(executionStatus CHECKING 이면 POS 플러그인이 받아 가기를 기다림) · SYNCED 완료(플러그인이 받아 감) · "
                     + "FAILED 실패(retryable). CHECKING · UNSUPPORTED 는 예전 POS 등록 방식에서 남은 값.")
     public CouponPosSyncResponse status(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long couponId) {
-        return couponPosSyncService.status(Long.valueOf(jwt.getSubject()), storeId, couponId);
+        return couponPosSyncService.status(LoginMember.id(jwt), storeId, couponId);
     }
 
     @PostMapping("/sync-retries")
@@ -35,6 +36,6 @@ public class CouponPosSyncController {
             description = "다시 보낼 만한 실패(FAILED)만 같은 실행으로 다시 확인합니다 (다음 작업 회차, 202). 아니면 409: "
                     + "COUPON_POS_CHECKING(플러그인 대기) · COUPON_POS_ALREADY_SYNCED · COUPON_POS_ALREADY_PENDING · COUPON_POS_UNSUPPORTED · COUPON_POS_NOT_RETRYABLE(기간 만료 · 조건 변경).")
     public ResponseEntity<CouponPosSyncResponse> retry(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long couponId) {
-        return ResponseEntity.status(HttpStatus.ACCEPTED).body(couponPosSyncService.retry(Long.valueOf(jwt.getSubject()), storeId, couponId));
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(couponPosSyncService.retry(LoginMember.id(jwt), storeId, couponId));
     }
 }

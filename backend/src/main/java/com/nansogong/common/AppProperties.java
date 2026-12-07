@@ -33,8 +33,12 @@ public record AppProperties(
         @Valid @NotNull Coupon coupon,
         @Valid @NotNull Purchase purchase,
         @Valid @NotNull MallConnect mallConnect,
+        @Valid @NotNull Sales sales,
         Tossplace tossplace        // 일부러 @NotNull 없음: secret 이 비어도 서버는 뜨고, 웹훅만 503 이 된다
 ) {
+    /** 주간 매출 분석 정기 작업. 로컬·테스트는 끄고 dev에서 켠다. */
+    public record Sales(boolean weeklyAnalysisJobEnabled) {}
+
     public record Cors(@NotNull List<String> allowedOrigins) {}
 
     public record Jwt(@NotBlank String secret, @NotNull Duration accessTokenTtl, @NotNull Duration refreshTokenTtl) {}
@@ -84,9 +88,18 @@ public record AppProperties(
     // 발주 (#408): sendJobEnabled = 승인한 발주를 연동 거래처에 보내고 결과를 확인하는 작업(PurchaseOrderSendJob) 등록 여부. 작업은 @ConditionalOnProperty 로 같은 키를 읽는다
     // partnerMalls (#463 · #457 결정 5) = 발주 제안이 대안을 찾는 제휴 쇼핑몰 (key · name). 비우면 제휴몰 대안 없음.
     //   key 는 거래처 supplier.mall_key 와 같은 값이다 (영어 소문자 · 숫자 · '-', 50자까지)
-    public record Purchase(boolean sendJobEnabled, @Valid List<@NotNull @Valid PartnerMall> partnerMalls) {
+    /**
+     * @param executorBaseUrl     실행기 주소 (#408, EXECUTOR_BASE_URL). 비면 명령을 보내지 않고 다시 보낼 차례로 둔다 (실행기 배치 #467 전)
+     * @param checkoutJobEnabled  주문서 명령 다시 보내기 · 만료 작업(30초, PurchaseCheckoutJob)을 켤지
+     */
+    public record Purchase(boolean sendJobEnabled, @Valid List<@NotNull @Valid PartnerMall> partnerMalls, String executorBaseUrl,
+                           boolean checkoutJobEnabled) {
         public Purchase {
             partnerMalls = partnerMalls == null ? List.of() : List.copyOf(partnerMalls);
+        }
+
+        public boolean executorConfigured() {
+            return executorBaseUrl != null && !executorBaseUrl.isBlank();
         }
 
         // baseUrl = 사장님 브라우저가 여는 쇼핑몰 주소 (난소공과 연결하기 화면, #465). serverBaseUrl = Spring 이 연결 토큰을 받는 주소 (비면 baseUrl)

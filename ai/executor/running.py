@@ -149,7 +149,7 @@ class RunningCommand:
                     return self._finish()
                 outcome = await self._act(request)
             except ActionError as error:
-                raise ToolError(error.code, self._message(error.code, request)) from None
+                raise ToolError(error.code, error.message[:300] if error.message else self._message(error.code, request)) from None
             except LoggedOutError:
                 self.end(Ending.LOGGED_OUT)
                 raise ToolError(BrowserErrorCode.COMMAND_FINISHED, finished=True) from None

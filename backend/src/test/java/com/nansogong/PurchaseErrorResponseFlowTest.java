@@ -37,7 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 발주 · 입고 API 실패 응답이 { code, message } 모양인지 확인한다 (PurchaseExceptionHandler, #110).
+ * 발주 · 입고 API 실패 응답이 { code, message } 모양인지 확인한다 (GlobalExceptionHandler, #110).
  * 상태 코드 자체는 PurchaseReceiptFlowTest 가 보고, 여기서는 화면이 읽는 code · message 를 본다.
  */
 @SpringBootTest

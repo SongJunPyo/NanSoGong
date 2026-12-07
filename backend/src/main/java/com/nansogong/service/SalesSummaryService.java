@@ -93,6 +93,47 @@ public class SalesSummaryService {
         return new SalesMenuSales(received.from(), received.syncedUntil(), receivedDays, period.days().size(), menus);
     }
 
+    /** 재고 운영 기준용 순판매량. 줄 주문 유형을 우선하고 없으면 주문 유형을 따른다. 권한과 기간은 부르는 쪽이 확인한다. */
+    @Transactional(readOnly = true)
+    public MenuOrderTypeMix orderTypeMix(Long storeId, LocalDate from, LocalDate to) {
+        Map<Long, OrderTypeCounts> menus = new LinkedHashMap<>();
+        OrderTypeCounts store = OrderTypeCounts.EMPTY;
+        for (SalesOrderRepository.MenuOrderTypeSum row : salesOrderRepository.sumByMenuAndOrderType(storeId, from, to)) {
+            long quantity = row.getQuantity();
+            if (quantity <= 0) {
+                continue;
+            }
+            SalesOrderType type = SalesOrderType.valueOf(row.getOrderType());
+            store = store.add(type, quantity);
+            if (row.getMenuId() != null) {
+                menus.merge(row.getMenuId(), OrderTypeCounts.EMPTY.add(type, quantity), OrderTypeCounts::plus);
+            }
+        }
+        return new MenuOrderTypeMix(Map.copyOf(menus), store);
+    }
+
+    public record MenuOrderTypeMix(Map<Long, OrderTypeCounts> menus, OrderTypeCounts store) {}
+
+    public record OrderTypeCounts(long dineIn, long takeout, long unknown) {
+        public static final OrderTypeCounts EMPTY = new OrderTypeCounts(0, 0, 0);
+
+        public long total() {
+            return dineIn + takeout + unknown;
+        }
+
+        OrderTypeCounts add(SalesOrderType type, long quantity) {
+            return switch (type) {
+                case DINE_IN -> new OrderTypeCounts(dineIn + quantity, takeout, unknown);
+                case TAKEOUT, DELIVERY -> new OrderTypeCounts(dineIn, takeout + quantity, unknown);
+                case UNKNOWN -> new OrderTypeCounts(dineIn, takeout, unknown + quantity);
+            };
+        }
+
+        OrderTypeCounts plus(OrderTypeCounts other) {
+            return new OrderTypeCounts(dineIn + other.dineIn, takeout + other.takeout, unknown + other.unknown);
+        }
+    }
+
     /**
      * 메뉴 분석(#311, 메뉴 쪽)이 부른다: 매장의 (POS 연동, POS 메뉴 코드)별 첫 판매 영업일. 모두 취소된 줄은 판매로 보지 않는다.
      * 판매가 있는 코드만 나온다. 서버 안에서 부르는 함수라 checkOwner 는 부르는 쪽이 한다.
@@ -141,6 +182,32 @@ public class SalesSummaryService {
         return byDay.entrySet().stream()
                 .map(e -> new SalesWeekdaySales(e.getKey(), e.getValue().orders(), won(e.getValue().sales()), days.get(e.getKey())))
                 .toList();
+    }
+
+    /** 홈 전용: 조회 시각과 POS 동기화 시각 중 이른 시각까지 오늘·전주 같은 요일 누적을 비교한다. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public SalesSummaryResponse getHomeSummary(Long memberId, Long storeId, Instant asOf) {
+        storeService.checkOwner(memberId, storeId);
+        LocalDate today = asOf.atZone(KST).toLocalDate();
+        LocalDate previousDate = today.minusWeeks(1);
+        Received received = received(storeId);
+        Instant cutoff = received.syncedUntil() != null && received.syncedUntil().isBefore(asOf)
+                ? received.syncedUntil() : asOf;
+        boolean comparable = received.syncedUntil() != null && cutoff.atZone(KST).toLocalDate().equals(today);
+        // 오늘 동기화가 확인되지 않아도 저장된 오늘 매출은 보존하고 비교만 생략한다.
+        Period current = period(today, today, received,
+                salesOrderRepository.sumByBusinessDateUntil(storeId, today, today, asOf, comparable ? cutoff : asOf));
+        Comparison comparison = null;
+        if (comparable) {
+            // 주문 마감과 달리 취소는 두 기간 모두 현재 조회 시각까지 확인된 상태를 반영한다.
+            Period previous = period(previousDate, previousDate, received,
+                    salesOrderRepository.sumByBusinessDateUntil(storeId, previousDate, previousDate, asOf,
+                            cutoff.atZone(KST).minusWeeks(1).toInstant()));
+            comparison = compare(current, previous);
+        }
+        return new SalesSummaryResponse(today, today, SalesGroupBy.DAY, totals(current.total()),
+                comparison, buckets(current, SalesGroupBy.DAY),
+                received.from(), received.syncedUntil(), received.connections());
     }
 
     /** 다른 업무가 사용하는 기간 매출·추이·증감. 대시보드 전용 집계는 조회하지 않는다. */
@@ -312,7 +379,11 @@ public class SalesSummaryService {
     }
 
     private Period period(Long storeId, LocalDate from, LocalDate to, Received received, Instant asOf) {
-        Map<LocalDate, Sum> byDate = salesOrderRepository.sumByBusinessDate(storeId, from, to, asOf).stream()
+        return period(from, to, received, salesOrderRepository.sumByBusinessDate(storeId, from, to, asOf));
+    }
+
+    private static Period period(LocalDate from, LocalDate to, Received received, List<SalesSum> rows) {
+        Map<LocalDate, Sum> byDate = rows.stream()
                 .collect(Collectors.toMap(row -> LocalDate.parse(row.getBucket()), Sum::of));
         List<DayValue> days = new ArrayList<>();
         Sum total = null;

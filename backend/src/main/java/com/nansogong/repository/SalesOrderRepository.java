@@ -70,6 +70,23 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
             """, nativeQuery = true)
     List<SalesSum> sumByBusinessDate(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to, @Param("asOf") Instant asOf);
 
+    /** 홈 동시간 비교: 주문 발생 마감과 취소 반영 기준 시각을 별도로 적용한다. */
+    @Query(value = """
+            SELECT to_char(so.business_date, 'YYYY-MM-DD') AS "bucket",
+                   SUM(soi.amount * (soi.quantity - (CASE WHEN so.canceled_at > :asOf THEN 0 ELSE soi.canceled_quantity END)) / soi.quantity) AS "salesAmount",
+                   SUM(soi.amount) AS "grossAmount",
+                   SUM(soi.discount_amount * (soi.quantity - (CASE WHEN so.canceled_at > :asOf THEN 0 ELSE soi.canceled_quantity END)) / soi.quantity) AS "discountAmount",
+                   COUNT(DISTINCT so.sales_order_id) FILTER (WHERE soi.quantity > (CASE WHEN so.canceled_at > :asOf THEN 0 ELSE soi.canceled_quantity END)) AS "orderCount"
+            FROM sales_order so
+            JOIN sales_order_item soi ON soi.sales_order_id = so.sales_order_id AND soi.store_id = :storeId
+            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to
+              AND so.ordered_at <= :orderedThrough AND so.ordered_at <= :asOf
+            GROUP BY so.business_date
+            """, nativeQuery = true)
+    List<SalesSum> sumByBusinessDateUntil(@Param("storeId") Long storeId, @Param("from") LocalDate from,
+                                        @Param("to") LocalDate to, @Param("asOf") Instant asOf,
+                                        @Param("orderedThrough") Instant orderedThrough);
+
     /** 기간(영업일) 판매를 주문 시각의 한국 시간 시(0 ~ 23)별로 묶은 합계. 판매가 있는 시간만 나온다 */
     @Query(value = """
             SELECT to_char(so.ordered_at AT TIME ZONE 'Asia/Seoul', 'HH24') AS "bucket",
@@ -171,6 +188,25 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
             GROUP BY so.integration_id, soi.pos_menu_code
             """, nativeQuery = true)
     List<MenuSum> sumByPosMenuCode(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to);
+
+    /** 최근 영업일 순판매량을 메뉴와 실제 차감에 쓰는 주문 유형별로 묶는다. 메뉴 미연결 줄도 매장 비율에는 포함한다. */
+    @Query(value = """
+            SELECT soi.menu_id AS "menuId",
+                   COALESCE(soi.order_type, so.order_type, 'UNKNOWN') AS "orderType",
+                   SUM(soi.quantity - soi.canceled_quantity) AS "quantity"
+            FROM sales_order_item soi
+            JOIN sales_order so ON so.sales_order_id = soi.sales_order_id
+            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to
+            GROUP BY soi.menu_id, COALESCE(soi.order_type, so.order_type, 'UNKNOWN')
+            """, nativeQuery = true)
+    List<MenuOrderTypeSum> sumByMenuAndOrderType(@Param("storeId") Long storeId, @Param("from") LocalDate from,
+                                                @Param("to") LocalDate to);
+
+    interface MenuOrderTypeSum {
+        Long getMenuId();
+        String getOrderType();
+        Long getQuantity();
+    }
 
     /**
      * (POS 연동, POS 메뉴 코드)별 첫 판매 영업일 'YYYY-MM-DD' (#311 메뉴 분석의 출시 직후 제외).

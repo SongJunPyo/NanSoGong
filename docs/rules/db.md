@@ -138,9 +138,9 @@ POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통�
 | `purchase_order_item.product_options` | JSONB | 주문할 때 선택한 상품 옵션 사본 (옵션 코드, 용량, 묶음 구성, 냉장 · 멸균) |
 | `purchase_order_item.approval_id` · `shipping_fee` | `BIGINT` FK `approval` · `DECIMAL(19,2)`, NULL 허용. 승인 하나에 줄 하나 (부분 UNIQUE `uq_purchase_order_item_approval`) | 쇼핑몰 주문 대기 줄의 승인 · 그 후보를 따로 샀을 때의 배송비 (금액 상한 계산용). 그 밖의 줄은 NULL. 주문 대기 발주는 `purchase_order.approval_id` 가 NULL 이고 매장 · 거래처마다 하나다 (부분 UNIQUE `uq_purchase_order_open_queue`) ([domain.md 온라인 쇼핑몰 주문 대기 · 주문서](domain.md#온라인-쇼핑몰-주문-대기--주문서) 1) |
 | `suggestion.generation_context` | JSONB | 승인 **전** 제안을 만드는 동안의 진행 · 복구 정보 (작업 참조와 생성 요약) |
-| `execution.runtime_context` | JSONB | 승인 **후** 외부 실행의 진행 · 복구 정보. 쿠폰 POS 반영(#227 · #393): `retryable`(`false` 면 다시 보내도 같은 결과인 실패 — 기간 만료 · 조건 변경). `checkCount` 는 예전 POS 등록 결과 확인 방식에서만 썼다 |
+| `execution.runtime_context` | JSONB | 승인 **후** 외부 실행의 진행 · 복구 정보. 쿠폰 POS 반영(#227 · #393): `retryable`(`false` 면 다시 보내도 같은 결과인 실패 — 기간 만료 · 조건 변경). `checkCount` 는 예전 POS 등록 결과 확인 방식에서만 썼다. 쇼핑몰 주문서(`PURCHASE_CHECKOUT`, #408): `{ commands[{ commandId, type, issuedAt, expiresAt, command, dispatch(PENDING · ACCEPTED · REJECTED), sendAttempts, lastSentAt, resentBeforeExpiry, jobId, result, resultAt }], payment{ state(AWAITING · PAID · EXPIRED), finalCheck, finalCheckFailures, lastCheckedAt } }`. 토큰 원문은 넣지 않는다 |
 | `execution.exec_status` | `WAITING_AUTH` (인증 대기) · `CHECKING` (외부 결과 확인 중) 포함 | 실행 상태. 쿠폰 POS 반영(`COUPON_CREATE`)의 `CHECKING` 은 **POS 플러그인이 받아 가기를 기다림**이다 (#393) |
-| `execution.operation` | `PURCHASE_ORDER_SEND` · `COUPON_CREATE` · `COUPON_UPDATE` | 지금 지원하는 실행 종류 |
+| `execution.operation` | `PURCHASE_ORDER_SEND` · `PURCHASE_CHECKOUT` · `COUPON_CREATE` · `COUPON_UPDATE` | 지금 지원하는 실행 종류. `PURCHASE_CHECKOUT` = 쇼핑몰 주문서 한 번 (#408). 주문서는 승인이 여러 개라 `approval_id` 에 줄 번호가 가장 작은 줄의 승인(대표)을 두고 줄별 승인은 `request_body.items[].approvalId` 에 둔다 |
 
 - 새 칸을 만들지 않고 기존 칸을 쓴다.
 
@@ -208,7 +208,7 @@ AI 작업의 **기준 기록**은 Spring 업무 DB의 `ai_job` 표다. 칸은 [�
 - 보고로 `WAITING_AUTH` 가 되면 `expires_at` 을 인증 대기 기한으로 다시 정한다. 대기 중에는 보고가 오지 않기 때문이다.
 - 기한이 지난 작업은 스케줄러(`AgentJobExpireJob`, 1분마다, #113)가 정리한다. Python 장애로 `RUNNING` 에 멈춰 있지 않게 한다. 규칙은 [도메인 규칙 AI 작업 · 제안 조회](domain.md#ai-작업--제안-조회) 9.
   - 제안 · 분석 작업: `FAILED`(`error_code` `TIMED_OUT`)로 끝낸다.
-  - **발주 실행(`PURCHASE_EXECUTE`)은 시간 초과로 `FAILED` 처리하지 않는다.** 주문이 이미 나갔을 수 있으므로 연결된 `execution` 을 `CHECKING` 으로 두고 외부 주문 내역부터 확인한다 ([도메인 규칙 주문 · 결제 · 입고 결과](domain.md#주문--결제--입고-결과)). 이때 `ai_job.expires_at` 을 결과 확인 기한으로 다시 정한다. 그러지 않으면 만료 스케줄러가 같은 작업을 계속 다시 집는다. `ai_job` 은 확인 결과가 나온 뒤 닫는다.
+  - 주문서 AI 작업(`PURCHASE_EXECUTE`)도 같이 `FAILED` · `TIMED_OUT` 으로 닫는다 (#408). 실행기 · AI 는 결제하지 않아 주문이 나갔을 수 있는 경우가 없고, 주문서 결과는 실행기 보고가 기준이다 ([도메인 규칙 주문 대기 · 주문서](domain.md#온라인-쇼핑몰-주문-대기--주문서)). 실행기 결과가 먼저 오면 Spring 이 작업을 닫는다.
 
 ## AI 작업 저장소 (`ai` 스키마)
 
@@ -246,3 +246,9 @@ Python 작업 등록부와 LangGraph 체크포인트는 업무 표와 **스키�
 - category는 RENT · PAYROLL · FEE · UTILITY · OTHER다. status는 UNCONFIRMED · CONFIRMED · NOT_APPLICABLE이다. UNCONFIRMED는 확인자 · 시각 모두 NULL, 나머지는 둘 다 필수다. 행 없음도 미확인으로 응답한다. 비용 변경에 따른 확인 해제는 해당 월 · 분류 행을 제거한다.
 - 생성 · 편집 · 연결 · 확인은 비용 매장 잠금 안에서 수행한다. 업무 조건은 [운영 비용 규칙](domain.md#운영-비용-등록--확인), 공개 응답은 [비용 API](backend.md#운영-비용-등록--관리)를 따른다.
 - 데모 확인은 `infra/demo-data/75_expense_confirmation.sql`이 제공한다. office는 5개 분류, campus는 월세·인건비만 확인하고 home은 미확인이다. 기존 데모 초기화가 FK 트리거를 끄므로 먼저 실행되는 `00_expense_confirmation_reset.sql`에서 데모 매장 확인 행만 정리한다.
+
+## 주간 매출 분석 · 회원 수신 모드
+
+- `agent_analysis_setting.mode`는 `VARCHAR(30) NOT NULL DEFAULT 'BALANCED'`다. BALANCED·SALES_FOCUSED만 허용한다 (`V202612071400`). 기존 설정은 BALANCED로 유지한다. 회원×매장 유일 제약과 disabled_categories 배열은 바꾸지 않는다.
+- 주간 회차를 별도 표에 중복 저장하지 않는다. 기존 `ai_job`의 매장·작업 종류·COMBINED 기간 키·상태·완료 시각·작업 수가 재시도와 성공 재사용의 기준이다. 작업 키 잠금 안에서 성공·진행·총 3회 한도·30분 간격을 확인한 뒤 생성한다. AI 접수는 생성 트랜잭션이 끝난 뒤 수행한다.
+- 주간 알림 번호는 결과 작업 번호를 사용한다. 읽음·지움은 서버 공용 결과나 회원 수신 설정에 섞지 않고 브라우저에서 회원·매장별로 저장한다.

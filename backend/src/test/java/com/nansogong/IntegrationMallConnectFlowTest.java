@@ -91,6 +91,7 @@ class IntegrationMallConnectFlowTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].mallKey").value("saebyeok"))
                 .andExpect(jsonPath("$[0].mallName").value("새벽곳간"))
+                .andExpect(jsonPath("$[0].baseUrl").value(FakeMallConnect.BROWSER_BASE_URL))
                 .andExpect(jsonPath("$[0].status").value("NOT_CONNECTED"))
                 .andExpect(jsonPath("$[0].integrationId").doesNotExist());
     }
@@ -101,7 +102,7 @@ class IntegrationMallConnectFlowTest {
         assertThat(authorizeUrl).startsWith(FakeMallConnect.BROWSER_BASE_URL + "/connect/authorize?client_id=nansogong");
         Map<String, List<String>> query = UriComponentsBuilder.fromUriString(authorizeUrl).build().getQueryParams();
         assertThat(decode(query.get("redirect_uri").get(0))).isEqualTo("http://localhost:5173/settings/integrations/malls/saebyeok/callback");
-        assertThat(decode(query.get("return_url").get(0))).isEqualTo("http://localhost:5173/");
+        assertThat(decode(query.get("return_url").get(0))).isEqualTo("http://localhost:5173/orders/checkout/return");   // 결제 뒤 돌아오기 화면 (#408)
 
         complete(storeId, memberId, stateOf(authorizeUrl), "c1")
                 .andExpect(status().isOk())

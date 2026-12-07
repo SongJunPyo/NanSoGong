@@ -22,14 +22,16 @@ AWSTemplateFormatVersion: '2010-09-09'
 #   네트워크 구조 (가용 영역 2개 = 리전의 첫 두 AZ, !GetAZs 0 · 1 → 서울은 2a · 2b)
 #     public  서브넷 x2  : ALB · NAT 게이트웨이
 #     private 서브넷 x2  : 서버 EC2 (밖으로 나갈 때만 NAT 사용, 밖에서 직접 들어올 수 없음)
-#     data    서브넷 x2  : RDS · ElastiCache (인터넷 경로 없음)
+#                          + 브라우저 실행기 EC2 1대 (AZ A, ASG 밖. Spring 과만 주고받고 밖으로는 NAT 443 만)
+#     data    서브넷 x2  : RDS · ElastiCache (인터넷 경로 없음. 실행기는 들어올 수 없음)
 #
 #   비밀값: DB 비밀번호는 이 스택이 nansogong/<env>/db 에 자동 생성한다 (사람이 정하지 않는다)
 #     API 키 · JWT 등은 nansogong/<env> 비밀에 콘솔에서 직접 넣는다 (infra/secrets/README.md)
 #     서버는 배포될 때 두 비밀 + DB · Redis 주소를 합쳐 환경변수로 쓴다 (infra/codedeploy/scripts/start.sh)
 #   서버 배포는 CodeDeploy 가 한다 (.github/workflows/backend.yml → infra/codedeploy/appspec.yml)
 #   ASG 가 새 EC2 를 띄우면 CodeDeploy 가 마지막으로 성공한 버전을 자동으로 깔아 준다
-Description: nansogong prod (VPC, NAT x2, RDS PostgreSQL Multi-AZ, ElastiCache Redis, ALB, WAF, ASG, CodeDeploy, CloudFront, S3, Route53, alarms)
+#   실행기 EC2 는 배포 그룹이 따로 있다 → 앱 배포 때 진행 중인 주문의 브라우저가 꺼지지 않는다
+Description: nansogong prod (VPC, NAT x2, RDS PostgreSQL Multi-AZ, ElastiCache Redis, ALB, WAF, ASG, CodeDeploy, CloudFront, S3, Route53, alarms, browser executor EC2)
 
 # 콘솔에서 스택을 만들 때 입력 칸을 묶어서 보여 준다 (동작에는 영향 없음). 콘솔 글자는 한글이 깨질 수 있어 영어로
 Metadata:
@@ -38,7 +40,7 @@ Metadata:
       - Label: { default: '1. Environment' }
         Parameters: [Environment]
       - Label: { default: '2. Domain and certificates (ACM certificates are created by hand)' }
-        Parameters: [DomainName, ApiDomainName, HostedZoneId, CloudFrontCertificateArn, AlbCertificateArn]
+        Parameters: [DomainName, ApiDomainName, HostedZoneId, CloudFrontCertificateArn, AlbCertificateArn, PosFrameAncestors]
       - Label: { default: '3. Network' }
         Parameters: [VpcCidr, CloudFrontPrefixListId]
       - Label: { default: '4. Database (RDS PostgreSQL)' }
@@ -48,11 +50,13 @@ Metadata:
       - Label: { default: '6. App servers (Auto Scaling)' }
         Parameters: [InstanceType, AsgMinSize, AsgMaxSize]
       - Label: { default: '7. Alarms' }
-        Parameters: [AlarmEmail]
+        Parameters: [SlackWorkspaceId, SlackChannelId, AlarmEmail]
       - Label: { default: '8. Monitoring (Prometheus and Grafana)' }
         Parameters: [EnableMonitoring, MonitoringInstanceType]
       - Label: { default: '9. Log search (OpenSearch)' }
         Parameters: [EnableOpenSearch, OpenSearchAllowedCidr, OpenSearchEngineVersion]
+      - Label: { default: '10. Browser executor (always created)' }
+        Parameters: [ExecutorInstanceType, SaebyeokMallBaseUrl, HanbaguniMallBaseUrl]
 
 Parameters:
   Environment:
@@ -62,6 +66,14 @@ Parameters:
   VpcCidr:
     Type: String
     Default: 10.20.0.0/16
+  # 화면을 iframe 으로 띄워도 되는 바깥 출처 (#562). 토스 POS 난소공 탭(pos-tab/)의 출처만 넣는다
+  PosFrameAncestors:
+    Type: String
+    Default: ''
+    # https://호스트[:포트] 만 받는다. * · https: 같은 넓은 값이 들어가면 아무 사이트나 로그인된 화면을 띄울 수 있다
+    AllowedPattern: '^(https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?( https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?)*)?$'
+    ConstraintDescription: 'space-separated https://host[:port] origins (no wildcard, path, quotes or semicolons)'
+    Description: 화면 응답의 CSP frame-ancestors 에 'self' 뒤로 붙는 출처 (공백으로 구분). 비우면 우리 사이트 안에서만 띄울 수 있어 POS 탭이 열리지 않는다 → 테스트 단말기에서 확인한 POS 탭 출처를 넣는다 (pos-tab/README.md)
   CloudFrontPrefixListId:
     Type: String
     Default: pl-22a6434b
@@ -113,13 +125,21 @@ Parameters:
     Description: DomainName 용 ACM 인증서 (🚨 버지니아 us-east-1 에서 발급해야 CloudFront 에 붙는다)
   InstanceType:
     Type: String
-    Default: t4g.small                  # Graviton(arm64). 이미지도 arm64 로 빌드한다
+    Default: t4g.medium                 # Graviton(arm64), 4GB. 이미지도 arm64 로 빌드한다
   AsgMinSize:
     Type: Number
     Default: 2                          # 가용 영역마다 1대
   AsgMaxSize:
     Type: Number
     Default: 4
+  SlackWorkspaceId:
+    Type: String
+    Default: ''
+    Description: CloudWatch 알람을 보낼 슬랙 워크스페이스 ID (Amazon Q Developer in chat applications 콘솔에서 슬랙을 한 번 연결한 뒤 보이는 값, T 로 시작). 비우면 슬랙 알림 없음
+  SlackChannelId:
+    Type: String
+    Default: ''
+    Description: 알람을 받을 슬랙 비공개 채널 ID (채널 이름 우클릭 > 링크 복사의 끝부분, C 로 시작). 채널에서 먼저 /invite @Amazon Q
   AlarmEmail:
     Type: String
     Default: ''
@@ -147,6 +167,18 @@ Parameters:
     Type: String
     Default: OpenSearch_2.19
     Description: 콘솔 OpenSearch Service > 도메인 생성 화면의 엔진 버전 목록에 있는 값 (만들지 말고 확인만)
+  ExecutorInstanceType:
+    Type: String
+    Default: t4g.medium                 # Graviton(arm64), 4GB. Chromium 을 띄우므로 앱 서버와 같은 크기
+    Description: 브라우저 실행기 EC2 (Playwright · Chromium). 항상 1대를 만든다
+  SaebyeokMallBaseUrl:
+    Type: String
+    Default: https://saebyeok-mall-lilac.vercel.app
+    Description: 실행기 Chromium 이 여는 새벽곳간 주소 (Spring 비밀 nansogong/prod 의 SAEBYEOK_MALL_BASE_URL 과 같은 값)
+  HanbaguniMallBaseUrl:
+    Type: String
+    Default: https://hanbaguni-mall.vercel.app
+    Description: 실행기 Chromium 이 여는 한바구니 주소 (Spring 비밀 nansogong/prod 의 HANBAGUNI_MALL_BASE_URL 과 같은 값)
 
 Rules:
   OpenSearchNeedsAllowedCidr:
@@ -160,7 +192,11 @@ Conditions:
   HasMonitoring: !Equals [!Ref EnableMonitoring, 'true']
   IsProd: !Equals [!Ref Environment, prod]
   HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, '']]
+  HasAlarmSlack: !And
+    - !Not [!Equals [!Ref SlackWorkspaceId, '']]
+    - !Not [!Equals [!Ref SlackChannelId, '']]
   RestoreFromSnapshot: !Not [!Equals [!Ref DbSnapshotIdentifier, '']]
+  HasPosFrameAncestors: !Not [!Equals [!Ref PosFrameAncestors, '']]
 
 Resources:
   # ════════════════════════════════════════════════════════
@@ -322,16 +358,22 @@ Resources:
     Properties: { SubnetId: !Ref DataSubnetC, RouteTableId: !Ref DataRouteTable }
 
   # ── 보안 그룹: CloudFront → ALB(443) → 서버(8080) → RDS(5432) · Redis(6379) ──
+  #   + 브라우저 실행기 → NAT A → ALB(443) /executor/* (#467). 실행기 EC2 는 AZ A 에 있어서 늘 NAT A 의 고정 IP 로 나간다
   AlbSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: ALB - HTTPS from CloudFront only
+      GroupDescription: ALB - HTTPS from CloudFront only   # 바꾸면 보안 그룹이 다시 만들어진다 → 그대로 둔다 (아래 줄은 규칙만 추가)
       VpcId: !Ref Vpc
       SecurityGroupIngress:
         - IpProtocol: tcp
           FromPort: 443
           ToPort: 443
           SourcePrefixListId: !Ref CloudFrontPrefixListId
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: !Sub '${NatEipA.PublicIp}/32'
+          Description: browser executor via NAT A (only /executor/* passes, ALB rule + WAF)
       Tags:
         - { Key: Name, Value: !Sub 'nansogong-${Environment}-alb' }
 
@@ -373,6 +415,33 @@ Resources:
           SourceSecurityGroupId: !Ref AppSecurityGroup
       Tags:
         - { Key: Name, Value: !Sub 'nansogong-${Environment}-redis' }
+
+  # 🤖 브라우저 실행기: RDS · Redis · 앱 서버 보안 그룹에는 넣지 않는다 (DB · 앱 서버 직접 접근 차단)
+  #   들어옴  Spring(AppSecurityGroup) → 10000 (명령 · 화면)
+  #   나감    HTTPS 443 만 (NAT A 를 거쳐 Spring 결과 보고 = ApiDomainName 의 /executor/* · 목업 사이트 · ECR · SSM · CloudWatch · CodeDeploy)
+  #   Spring 은 ALB 를 거쳐서만 부른다: 실행기 → 앱 서버 8080 은 열지 않는다 (ALB 리스너 규칙 ExecutorApiRule · WAF AllowExecutorFromNatA)
+  #   SecurityGroupEgress 를 적으면 기본 "나가는 연결 전부 허용" 규칙이 사라진다
+  #   (DNS · 시간 동기화 · 메타데이터는 VPC 내부 주소라 보안 그룹이 막지 않는다)
+  #   10000 = 실행기 EXECUTOR_PORT 기본값 (ai/executor/serve.py)
+  ExecutorSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Browser executor EC2 - 10000 from app only, out to HTTPS 443 only
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 10000
+          ToPort: 10000
+          SourceSecurityGroupId: !Ref AppSecurityGroup
+          Description: commands and screen from Spring
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: HTTPS via NAT (Spring via ALB, mock site, ECR, SSM, CloudWatch, CodeDeploy)
+      Tags:
+        - { Key: Name, Value: !Sub 'nansogong-${Environment}-executor' }
 
   # ════════════════════════════════════════════════════════
   # 2. 데이터: RDS PostgreSQL · ElastiCache Redis · DB 비밀번호
@@ -686,6 +755,47 @@ Resources:
         - Type: fixed-response
           FixedResponseConfig: { StatusCode: '403', ContentType: text/plain, MessageBody: Forbidden }
 
+  # 🤖 /executor/* (브라우저 실행기 → Spring: 연결 토큰 받기 · 명령 확인 · 결과 보고, #467)
+  #   실행기 EC2(AZ A) → NAT A → 이 ALB(ApiDomainName, HTTPS). 실행기 infra.env 의 SPRING_BASE_URL
+  #   NAT A 의 고정 IP 에서 온 것만 넘기고 나머지는 403. CloudFront 는 /api/* 만 보내서 원래 닿지 않는다
+  #   Spring 도 X-Command-Token 을 확인한다 (SecurityConfig). 🚨 NAT A 는 AZ A 앱 서버도 같이 쓴다 → IP 만 믿지 않는다
+  ExecutorApiRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 3
+      Conditions:
+        - Field: path-pattern
+          PathPatternConfig: { Values: ['/executor/*'] }
+        - Field: source-ip
+          SourceIpConfig: { Values: [!Sub '${NatEipA.PublicIp}/32'] }
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref TargetGroup
+
+  BlockExecutorRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 4
+      Conditions:
+        - Field: path-pattern
+          PathPatternConfig: { Values: ['/executor/*'] }
+      Actions:
+        - Type: fixed-response
+          FixedResponseConfig: { StatusCode: '403', ContentType: text/plain, MessageBody: Forbidden }
+
+  # WAF 에서 실행기 요청을 먼저 통과시킨다 (NAT A IP + /executor/ 경로 둘 다 맞을 때만)
+  #   결과 보고에 쇼핑몰 화면 글이 들어가서 공용 규칙(XSS · SQLi)이 오인해 막을 수 있고,
+  #   속도 제한은 X-Forwarded-For(CloudFront)로 세는데 실행기 요청에는 그 헤더가 없다
+  ExecutorIpSet:
+    Type: AWS::WAFv2::IPSet
+    Properties:
+      Name: !Sub 'nansogong-${Environment}-executor-nat'
+      Scope: REGIONAL
+      IPAddressVersion: IPV4
+      Addresses: [!Sub '${NatEipA.PublicIp}/32']
+
   # ── WAF (ALB 앞) ─────────────────────────────────────────
   WebAcl:
     Type: AWS::WAFv2::WebACL
@@ -698,8 +808,21 @@ Resources:
         CloudWatchMetricsEnabled: true
         MetricName: !Sub 'nansogong-${Environment}'
       Rules:
-        - Name: AWSManagedRulesCommonRuleSet
+        - Name: AllowExecutorFromNatA            # 위 ExecutorIpSet 설명
           Priority: 0
+          Action: { Allow: {} }
+          Statement:
+            AndStatement:
+              Statements:
+                - IPSetReferenceStatement: { Arn: !GetAtt ExecutorIpSet.Arn }
+                - ByteMatchStatement:
+                    FieldToMatch: { UriPath: {} }
+                    PositionalConstraint: STARTS_WITH
+                    SearchString: /executor/
+                    TextTransformations: [{ Priority: 0, Type: NONE }]
+          VisibilityConfig: { SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: executor-allow }
+        - Name: AWSManagedRulesCommonRuleSet
+          Priority: 1
           OverrideAction: { None: {} }
           Statement:
             ManagedRuleGroupStatement:
@@ -710,20 +833,20 @@ Resources:
                   ActionToUse: { Count: {} }
           VisibilityConfig: { SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: common }
         - Name: AWSManagedRulesKnownBadInputsRuleSet
-          Priority: 1
+          Priority: 2
           OverrideAction: { None: {} }
           Statement:
             ManagedRuleGroupStatement: { VendorName: AWS, Name: AWSManagedRulesKnownBadInputsRuleSet }
           VisibilityConfig: { SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: bad-inputs }
         - Name: AWSManagedRulesSQLiRuleSet
-          Priority: 2
+          Priority: 3
           OverrideAction: { None: {} }
           Statement:
             ManagedRuleGroupStatement: { VendorName: AWS, Name: AWSManagedRulesSQLiRuleSet }
           VisibilityConfig: { SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: sqli }
         # 같은 사용자가 5분에 1000번 넘게 부르면 차단. CloudFront 를 거쳐 오므로 X-Forwarded-For 의 원래 IP 로 센다
         - Name: RateLimitPerClientIp
-          Priority: 3
+          Priority: 4
           Action: { Block: {} }
           Statement:
             RateBasedStatement:
@@ -783,7 +906,9 @@ Resources:
         RestrictPublicBuckets: true
       LifecycleConfiguration:
         Rules:
-          - { Id: expire-old-bundles, Status: Enabled, ExpirationInDays: 30 }
+          - { Id: expire-old-bundles, Status: Enabled, Prefix: prod/, ExpirationInDays: 30 }
+          # 실행기는 드물게 배포한다 → 자동 롤백할 직전 묶음이 지워지지 않게 길게 둔다 (묶음은 수 KB)
+          - { Id: expire-old-executor-bundles, Status: Enabled, Prefix: prod-executor/, ExpirationInDays: 365 }
 
   CodeDeployServiceRole:
     Type: AWS::IAM::Role
@@ -888,6 +1013,23 @@ Resources:
           return request;
         }
 
+  # 화면(S3) 응답 헤더: 다른 사이트가 화면을 iframe 으로 띄우지 못하게 한다 (클릭재킹 방지)
+  #   Refresh 쿠키가 SameSite=None 이라 다른 사이트 안에서도 로그인이 살아 있으므로 꼭 함께 건다 (#562)
+  #   허용: 우리 사이트 + PosFrameAncestors (토스 POS 탭). X-Frame-Options 는 출처 목록을 못 담아 쓰지 않는다
+  WebResponseHeadersPolicy:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub 'nansogong-${Environment}-web-headers'
+        Comment: allow framing only by this site and the Toss POS tab
+        SecurityHeadersConfig:
+          ContentSecurityPolicy:
+            ContentSecurityPolicy: !If
+              - HasPosFrameAncestors
+              - !Sub "frame-ancestors 'self' ${PosFrameAncestors}"
+              - "frame-ancestors 'self'"
+            Override: true
+
   Distribution:
     Type: AWS::CloudFront::Distribution
     Properties:
@@ -919,6 +1061,7 @@ Resources:
           ViewerProtocolPolicy: redirect-to-https
           Compress: true
           CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6        # Managed-CachingOptimized
+          ResponseHeadersPolicyId: !Ref WebResponseHeadersPolicy
           FunctionAssociations:
             - EventType: viewer-request
               FunctionARN: !GetAtt SpaRewriteFunction.FunctionMetadata.FunctionARN
@@ -973,6 +1116,40 @@ Resources:
       Protocol: email
       Endpoint: !Ref AlarmEmail
 
+  # 알람 → 슬랙 비공개 채널 (Amazon Q Developer in chat applications, 옛 이름 AWS Chatbot). 추가 비용 없음
+  #   SNS 주제를 이 채널 설정이 구독한다 → 알람 · 해결(OK) 메시지가 채널에 온다
+  #   채널에서 봇으로 AWS 명령은 쓰지 않는다 (가드레일 = 읽기 전용 CloudWatch, 역할 = 알람 그래프 읽기만)
+  AlarmSlackRole:
+    Type: AWS::IAM::Role
+    Condition: HasAlarmSlack
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: chatbot.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: nansogong-alarm-slack
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow                 # 알림 메시지에 알람 그래프를 붙이는 데만 쓴다
+                Action: [cloudwatch:Describe*, cloudwatch:Get*, cloudwatch:List*]
+                Resource: '*'
+  AlarmSlackChannel:
+    Type: AWS::Chatbot::SlackChannelConfiguration
+    Condition: HasAlarmSlack
+    Properties:
+      ConfigurationName: !Sub 'nansogong-${Environment}-alarms'
+      IamRoleArn: !GetAtt AlarmSlackRole.Arn
+      SlackWorkspaceId: !Ref SlackWorkspaceId
+      SlackChannelId: !Ref SlackChannelId
+      SnsTopicArns: [!Ref AlarmTopic]
+      GuardrailPolicies: [arn:aws:iam::aws:policy/CloudWatchReadOnlyAccess]   # 기본값은 AdministratorAccess → 좁힌다
+      UserRoleRequired: false
+      LoggingLevel: ERROR
+
   AlarmNoHealthyHost:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -1009,6 +1186,7 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
 
   AlarmTarget5xx:
     Type: AWS::CloudWatch::Alarm
@@ -1026,6 +1204,7 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
 
   AlarmDbCpu:
     Type: AWS::CloudWatch::Alarm
@@ -1043,6 +1222,7 @@ Resources:
       Threshold: 80
       ComparisonOperator: GreaterThanThreshold
       AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
 
   AlarmDbStorage:
     Type: AWS::CloudWatch::Alarm
@@ -1060,6 +1240,7 @@ Resources:
       Threshold: 2000000000
       ComparisonOperator: LessThanThreshold
       AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
 
   # ── GitHub Actions 의 배포 역할 ──────────────────────────
   #   Environment prod 의 잡만: 배포 묶음 S3 업로드 · CodeDeploy 배포 · 화면 S3 업로드 · CloudFront 캐시 비우기
@@ -1107,6 +1288,7 @@ Resources:
                 Resource:
                   - !Sub 'arn:aws:codedeploy:${AWS::Region}:${AWS::AccountId}:application:${CodeDeployApplication}'
                   - !Sub 'arn:aws:codedeploy:${AWS::Region}:${AWS::AccountId}:deploymentgroup:${CodeDeployApplication}/${DeploymentGroup}'
+                  - !Sub 'arn:aws:codedeploy:${AWS::Region}:${AWS::AccountId}:deploymentgroup:${CodeDeployApplication}/${ExecutorDeploymentGroup}'
                   - !Sub 'arn:aws:codedeploy:${AWS::Region}:${AWS::AccountId}:deploymentconfig:*'
               - Sid: UploadWeb
                 Effect: Allow
@@ -1118,6 +1300,133 @@ Resources:
                 Effect: Allow
                 Action: cloudfront:CreateInvalidation
                 Resource: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}'
+
+  # ── 브라우저 실행기: EC2 1대 (항상, AZ A private 서브넷, ASG 밖) ──────────
+  #   Playwright · Chromium 으로 승인된 주문을 수행한다. 보안 그룹은 위 ExecutorSecurityGroup
+  #   컨테이너 안에서는 AWS 권한을 쓸 수 없다 (IMDS hop limit 1). 브라우저가 뚫려도 IAM 키가 새지 않는다
+  #   쇼핑몰 쿠키 · 연결 토큰은 실행기에 보관하지 않는다: 명령마다 Spring /executor/commands/{id}/mall-session 에서 받고 끝나면 지운다 (#465)
+  #   배포: deploy-prod.yml 이 infra/executor/codedeploy 묶음을 ExecutorDeploymentGroup 으로 보낸다 (run.sh <태그>)
+  #   실행기 → Spring = https://<ApiDomainName>/executor/* (NAT A → 외부 ALB. 위 ExecutorApiRule · AllowExecutorFromNatA)
+  #     ALB 인증서가 ApiDomainName 용이라 ALB DNS 이름이 아니라 도메인으로 부른다
+  #   🚨 infra.env 는 처음 켤 때 한 번만 쓴다 (UserData). 값을 바꾼 뒤에는 EC2 를 다시 만들거나 파일을 직접 고친다 (infra/README.md)
+  ExecutorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore          # 접속은 SSM Session Manager
+        - arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly    # ECR 에서 실행기 이미지 받기
+      Policies:
+        - PolicyName: nansogong-executor                   # Secrets Manager 권한은 없다 (앱 비밀 · DB 비밀을 읽지 못한다)
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ShipContainerLogs                     # 실행기 로그 → CloudWatch Logs (앱 로그 그룹과 분리)
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub '${ExecutorLogGroup.Arn}:*'
+              - Sid: ReadDeployBundles                     # CodeDeploy 에이전트가 배포 묶음(zip)을 받는다
+                Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion]
+                Resource: !Sub '${ArtifactBucket.Arn}/*'
+
+  ExecutorInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref ExecutorRole]
+
+  ExecutorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/nansogong/${Environment}/executor'
+      RetentionInDays: 14
+
+  ExecutorInstance:
+    Type: AWS::EC2::Instance
+    DependsOn: [PrivateRouteA, PrivateSubnetARoute]   # NAT 경로가 생긴 뒤에 띄운다 (dnf · CodeDeploy 에이전트 설치)
+    Properties:
+      ImageId: '{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64}}'
+      InstanceType: !Ref ExecutorInstanceType
+      IamInstanceProfile: !Ref ExecutorInstanceProfile
+      SubnetId: !Ref PrivateSubnetA
+      SecurityGroupIds: [!GetAtt ExecutorSecurityGroup.GroupId]
+      MetadataOptions:
+        HttpTokens: required                 # IMDSv2 만 허용
+        HttpPutResponseHopLimit: 1           # 호스트만 IAM 역할을 읽는다. 컨테이너(브라우저)는 못 읽는다 (이 서버에만 적용)
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: 20, VolumeType: gp3, Encrypted: true }
+      Tags:
+        - { Key: Name, Value: !Sub 'nansogong-${Environment}-executor' }   # ExecutorDeploymentGroup 이 이 태그로 서버를 찾는다
+        - { Key: Environment, Value: !Ref Environment }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euo pipefail
+          dnf install -y docker jq ruby wget
+          systemctl enable --now docker
+
+          # CodeDeploy 에이전트 (리전 전용 버킷에서 설치)
+          cd /tmp
+          wget -q https://aws-codedeploy-${AWS::Region}.s3.${AWS::Region}.amazonaws.com/latest/install
+          chmod +x ./install && ./install auto
+          systemctl enable --now codedeploy-agent
+
+          # 인프라가 정한 값
+          mkdir -p /etc/nansogong
+          cat > /etc/nansogong/infra.env <<EOF
+          APP_ENV=${Environment}
+          AWS_REGION=${AWS::Region}
+          LOG_GROUP=${ExecutorLogGroup}
+          EXECUTOR_PORT=10000
+          SPRING_BASE_URL=https://${ApiDomainName}
+          SAEBYEOK_MALL_BASE_URL=${SaebyeokMallBaseUrl}
+          HANBAGUNI_MALL_BASE_URL=${HanbaguniMallBaseUrl}
+          EOF
+          chmod 600 /etc/nansogong/infra.env
+
+  # 하드웨어 · 호스트 고장(시스템 상태 검사 실패)이면 같은 서버(같은 ID · 사설 IP · EBS)로 자동 복구한다
+  ExecutorRecoveryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub 'nansogong-${Environment}-executor-recover'
+      AlarmDescription: 실행기 EC2 시스템 상태 검사 실패 → 자동 복구
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed_System
+      Dimensions:
+        - { Name: InstanceId, Value: !Ref ExecutorInstance }
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions:
+        - !Sub 'arn:aws:automate:${AWS::Region}:ec2:recover'
+        - !Ref AlarmTopic
+      OKActions: [!Ref AlarmTopic]
+
+  # 실행기 전용 배포 그룹: 앱(ASG) 배포와 따로 돈다 → 앱 배포 때 진행 중인 주문의 브라우저가 꺼지지 않는다
+  #   서버 1대 · ALB 없음 → 한 번에 교체, 실패하면 직전 버전으로 자동 롤백
+  ExecutorDeploymentGroup:
+    Type: AWS::CodeDeploy::DeploymentGroup
+    Properties:
+      ApplicationName: !Ref CodeDeployApplication
+      DeploymentGroupName: !Sub 'nansogong-${Environment}-executor'
+      ServiceRoleArn: !GetAtt CodeDeployServiceRole.Arn
+      Ec2TagFilters:
+        - { Key: Name, Value: !Sub 'nansogong-${Environment}-executor', Type: KEY_AND_VALUE }
+      DeploymentConfigName: CodeDeployDefault.AllAtOnce
+      DeploymentStyle:
+        DeploymentType: IN_PLACE
+        DeploymentOption: WITHOUT_TRAFFIC_CONTROL
+      AutoRollbackConfiguration:
+        Enabled: true
+        Events: [DEPLOYMENT_FAILURE]
 
   # ── 모니터링: Prometheus + Grafana EC2 1대 (EnableMonitoring=true 일 때만, private 서브넷) ──
   MonitoringSecurityGroup:
@@ -1384,6 +1693,15 @@ Outputs:
     Condition: HasMonitoring
     Description: 내 PC 에서 실행한 채로 http://localhost:3000 을 연다
     Value: !Sub 'aws ssm start-session --region ${AWS::Region} --target ${MonitoringInstance} --document-name AWS-StartPortForwardingSession --parameters portNumber=3000,localPortNumber=3000'
+  ExecutorInstanceId:
+    Description: 실행기 EC2 (접속 aws ssm start-session --target <이 값>)
+    Value: !Ref ExecutorInstance
+  ExecutorPrivateIp:
+    Description: Spring 이 명령을 보낼 실행기 주소 (포트 10000)
+    Value: !GetAtt ExecutorInstance.PrivateIp
+  ExecutorDeploymentGroup:
+    Description: 실행기 CodeDeploy 배포 그룹 → GitHub Environments(prod) 변수 CODEDEPLOY_EXECUTOR_GROUP
+    Value: !Ref ExecutorDeploymentGroup
   DeployRoleArn:
     Description: GitHub Environments 변수 AWS_DEPLOY_ROLE_ARN
     Value: !GetAtt DeployRole.Arn

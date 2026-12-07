@@ -1,6 +1,7 @@
 """실행기 명령 → 브라우저 조작 작업 (#461). 가짜 브라우저를 HTTP 실행기 뒤에 두고 돌린다 (실제 실행기 · 쇼핑몰 · 모델 없음)."""
 
 import json
+import logging
 
 import pytest
 from langchain_core.runnables import RunnableLambda
@@ -97,6 +98,24 @@ def test_checkout_command_runs_over_http_until_the_order_page():
     assert browser.checkout == [("5100201", "홀빈", 1), ("5100101", None, 3)]
     assert result.history[0]["path"] == "/goods/5100201"
     assert set(picker.goals) == {task.goal}
+
+
+def test_finished_command_logs_its_masked_history_in_one_line(caplog):
+    # 상한에 걸린 이유를 나중에 볼 수 있게 행동 기록을 남긴다. 가짜 쇼핑몰은 일부러 이름 · 주소 · 전화번호를 가리지 않고 준다
+    caplog.set_level(logging.INFO, logger="app.browser_tasks")
+    picker = Scripted([
+        act(BrowserAction.CLICK, ref="o1"), act(BrowserAction.CLICK, ref="c1"),
+        act(BrowserAction.OPEN, path="/cart"), act(BrowserAction.CLICK, ref="e40"),
+    ])
+
+    result = run(checkout_task(checkout_payload(BEANS)), picker, FakeBrowser())
+
+    [line] = [r.getMessage() for r in caplog.records if r.getMessage().startswith("브라우저 조작 끝")]
+    assert f"FINISHED · 요청 {result.steps}번" in line
+    assert line.count(" / ") == result.steps - 1                       # 첫 기록은 시작 화면 열기다
+    assert '3. click c1 (button "장바구니 담기") → OK' in line and "4. open /cart → OK" in line
+    for secret in (TOKEN, ACCOUNT_NAME, ADDRESS, PHONE):
+        assert secret not in caplog.text
 
 
 def test_lookup_command_finishes_on_its_first_page():

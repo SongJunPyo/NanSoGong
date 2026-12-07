@@ -118,12 +118,21 @@ public class PurchaseOrderItem {
         return line;
     }
 
-    /** 쇼핑몰 주문 대기의 줄 (#464): 승인 발주 줄 + 이 줄을 승인한 결정 · 후보 단독 배송비 */
+    /**
+     * 쇼핑몰 주문 대기의 줄 (#464): 승인 발주 줄 + 이 줄을 승인한 결정 · 후보 단독 배송비.
+     * 옵션이 있으면 product_options = { optionId, optionName } (주문서 명령의 optionName 재료, #408. 이름을 모르면 null)
+     */
     public static PurchaseOrderItem queued(Long storeId, Long purchaseOrderId, Long itemId, BigDecimal quantity,
                                            BigDecimal unitsPerOrder, BigDecimal unitPrice, String productName, String productRef,
-                                           String optionId, String purchaseUnit, Long approvalId, BigDecimal shippingFee) {
+                                           String optionId, String optionName, String purchaseUnit, Long approvalId, BigDecimal shippingFee) {
         PurchaseOrderItem line = approved(storeId, purchaseOrderId, itemId, quantity, unitsPerOrder, unitPrice, productName,
                 productRef, optionId, purchaseUnit);
+        if (optionId != null) {
+            Map<String, Object> options = new java.util.LinkedHashMap<>();
+            options.put("optionId", optionId);
+            options.put("optionName", optionName);
+            line.productOptions = options;
+        }
         line.approvalId = approvalId;
         line.shippingFee = shippingFee;
         return line;
@@ -137,6 +146,11 @@ public class PurchaseOrderItem {
                 productRef, purchaseUnit);
         line.productOptions = optionId == null ? null : Map.of("optionId", optionId);
         return line;
+    }
+
+    /** 되돌리는 주문서 발주의 줄을 그사이 생긴 열린 주문 대기로 옮긴다 (#408) */
+    public void moveTo(Long purchaseOrderId) {
+        this.purchaseOrderId = purchaseOrderId;
     }
 
     /**

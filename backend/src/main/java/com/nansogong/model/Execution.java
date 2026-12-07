@@ -119,6 +119,44 @@ public class Execution {
         return e;
     }
 
+    /**
+     * 쇼핑몰 주문서 만들기 실행 (#408). [주문서 만들기] 한 번 = 실행 하나, 누르는 순간 RUNNING (보낼 명령을 함께 기록한다).
+     * approvalId 는 주문 대기 첫 줄의 승인(대표). runtime_context = { commands: [], payment: null }
+     */
+    public static Execution purchaseCheckout(Long storeId, Long approvalId, Long purchaseOrderId, String idempotencyKey,
+                                             Map<String, Object> requestBody, Instant now) {
+        Execution e = new Execution();
+        e.storeId = storeId;
+        e.approvalId = approvalId;
+        e.purchaseOrderId = purchaseOrderId;
+        e.operation = ExecutionOperation.PURCHASE_CHECKOUT;
+        e.idempotencyKey = idempotencyKey;
+        e.status = ExecutionStatus.RUNNING;
+        e.executedAt = now;
+        e.requestBody = requestBody;
+        Map<String, Object> context = new HashMap<>();
+        context.put("commands", java.util.List.of());
+        context.put("payment", null);
+        e.runtimeContext = context;
+        return e;
+    }
+
+    /** 주문서 실행의 진행 정보를 통째로 바꾼다 (#408, 명령 기록 · 결제 확인) */
+    public void replaceRuntimeContext(Map<String, Object> context) {
+        this.runtimeContext = context;
+    }
+
+    /** 주문서 결과 요약 · 안내를 남긴다 (#408). message 가 null 이면 안내를 지운다 */
+    public void recordCheckoutOutcome(Map<String, Object> summary, String externalRef, String message) {
+        if (summary != null) {
+            this.resultSummary = summary;
+        }
+        if (externalRef != null) {
+            this.externalRef = externalRef;
+        }
+        this.errorMsg = trim(message);
+    }
+
     // ---- 실행 상태 (#227). 부르는 쪽이 지금 상태를 확인한 뒤 부른다 ----
 
     /** 외부 호출 직전: PENDING → RUNNING */

@@ -64,10 +64,30 @@ public interface AgentJobRepository extends JpaRepository<AgentJob, Long> {
     Optional<AgentJob> findFirstByStoreIdAndJobTypeAndWorkflowKeyStartingWithAndStatusInOrderByIdDesc(
             Long storeId, AgentJobType jobType, String workflowKeyPrefix, Collection<AgentJobStatus> statuses);
 
+    long countByStoreIdAndJobTypeAndWorkflowKey(Long storeId, AgentJobType jobType, String workflowKey);
+
+    Optional<AgentJob> findFirstByStoreIdAndJobTypeAndWorkflowKeyOrderByIdDesc(
+            Long storeId, AgentJobType jobType, String workflowKey);
+
+    /** 과거 월~일·직전 주 비교 COMBINED 성공만. 단계별 진단이나 임의 기간 결과와 섞지 않는다. */
+    @Query(value = """
+            SELECT * FROM ai_job WHERE store_id = :storeId AND job_type = 'OPERATIONS_ANALYSIS'
+              AND status = 'SUCCEEDED' AND result IS NOT NULL AND request_params->>'scope' = 'SALES'
+              AND COALESCE(request_params->>'stage', 'COMBINED') = 'COMBINED'
+              AND EXTRACT(ISODOW FROM CAST(request_params->>'from' AS date)) = 1
+              AND CAST(request_params->>'to' AS date) = CAST(request_params->>'from' AS date) + 6
+              AND CAST(request_params->>'compareFrom' AS date) = CAST(request_params->>'from' AS date) - 7
+              AND CAST(request_params->>'compareTo' AS date) = CAST(request_params->>'from' AS date) - 1
+              AND CAST(request_params->>'from' AS date) < :before
+            ORDER BY request_params->>'from' DESC, ai_job_id DESC LIMIT 1
+            """, nativeQuery = true)
+    Optional<AgentJob> findPreviousWeeklySuccess(@Param("storeId") Long storeId, @Param("before") java.time.LocalDate before);
+
     /**
      * 기한이 지난 진행 중 작업을 FAILED · TIMED_OUT 으로 닫는다 (#113, 기한이 오래된 것부터 limit 개).
      * 조건부 갱신이라 늦게 온 보고와 동시에 와도 한쪽만 반영된다 (db.md): 보고가 행을 잠그고 있으면 건너뛰고(SKIP LOCKED),
-     * 보고가 기한을 늘렸으면 바깥 조건에서 빠진다. 발주 실행(PURCHASE_EXECUTE)은 실패로 닫지 않는다.
+     * 보고가 기한을 늘렸으면 바깥 조건에서 빠진다. 주문서 AI 작업(PURCHASE_EXECUTE)도 닫는다 (#408: 실행기 · AI 는 결제하지 않아
+     * 주문이 나갔을 수 있는 경우가 없다. 주문서 결과는 실행기 보고가 기준이다).
      * 엔티티를 거치지 않아서 updated_at 을 직접 넣는다.
      * 고를 행을 MATERIALIZED CTE 로 한 번만 뽑는다: UPDATE … WHERE id IN (SELECT … LIMIT … FOR UPDATE SKIP LOCKED) 는
      * 안쪽 SELECT 가 다시 실행돼 limit 보다 많이 바뀔 수 있다 (테스트에서 2개 제한에 3개가 바뀜).
@@ -78,7 +98,7 @@ public interface AgentJobRepository extends JpaRepository<AgentJob, Long> {
     @Query(value = """
             WITH picked AS MATERIALIZED (
                 SELECT ai_job_id FROM ai_job
-                WHERE status IN ('PENDING', 'RUNNING', 'WAITING_AUTH') AND expires_at <= :now AND job_type <> 'PURCHASE_EXECUTE'
+                WHERE status IN ('PENDING', 'RUNNING', 'WAITING_AUTH') AND expires_at <= :now
                 ORDER BY expires_at, ai_job_id
                 LIMIT :limit
                 FOR UPDATE SKIP LOCKED)

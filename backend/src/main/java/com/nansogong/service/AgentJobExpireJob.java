@@ -16,7 +16,7 @@ import java.time.Instant;
  * Python 장애 · 워커 중단으로 보고가 끊긴 작업이 진행 중(RUNNING 등)에 멈추지 않게 1분마다 FAILED · TIMED_OUT 으로 닫는다.
  * 닫으면 진행 중 유일 인덱스가 풀려서 같은 업무를 다시 시작할 수 있다.
  * <ul>
- *   <li>발주 실행(PURCHASE_EXECUTE)은 닫지 않는다: 주문이 나갔을 수 있어서 결과 확인(CHECKING)이 먼저다 (발주 실행을 만들 때 따로)</li>
+ *   <li>주문서 AI 작업(PURCHASE_EXECUTE)도 같이 닫는다 (#408: 실행기 · AI 는 결제하지 않는다. 주문서 결과는 실행기 보고가 기준)</li>
  *   <li>늦게 온 보고와 겹쳐도 한쪽만 반영된다 (조건부 갱신 · SKIP LOCKED, AgentJobRepository.expireOverdue)</li>
  *   <li>1분 사이의 틈은 화면 조회가 기한을 보고 TIMED_OUT 으로 보여 준다 (AgentJobResponse.from(job, now))</li>
  * </ul>

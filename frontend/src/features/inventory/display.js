@@ -55,8 +55,67 @@ export const UNIT_LABEL = { G: 'g', ML: 'ml', EA: '개' }
 /** 품목 등록 화면의 고르는 값. 서버에 다른 값이 있으면 화면이 그 값도 보여 준다 */
 export const ITEM_UNITS = Object.entries(UNIT_LABEL).map(([value, label]) => ({ value, label }))
 export const ITEM_CATEGORIES = ['유제품', '원두', '시럽 · 소스', '포장재', '디저트', '기타']
+
+/**
+ * 재고 목록 분류 순서 (#567): 품목 등록 화면의 분류 순서(ITEM_CATEGORIES) → 그 밖의 분류는 가나다순 → '기타' → 분류 없음(noCategory).
+ * 가나다순만 쓰면 '기타'(ㄱ)가 맨 앞에 온다. 서버 분류는 띄어쓰기가 다를 수 있어(시럽·소스) 공백을 빼고 비교한다.
+ */
+export function compareCategory(a, b, noCategory) {
+  const rank = (name) => {
+    if (name === noCategory) return 3
+    const key = String(name ?? '').replace(/\s+/g, '')
+    if (key === '기타') return 2
+    return ITEM_CATEGORIES.some((c) => c.replace(/\s+/g, '') === key) ? 0 : 1
+  }
+  const index = (name) => ITEM_CATEGORIES.findIndex((c) => c.replace(/\s+/g, '') === String(name ?? '').replace(/\s+/g, ''))
+  return rank(a) - rank(b) || index(a) - index(b) || String(a).localeCompare(String(b), 'ko')
+}
 export const PACK_LABELS = ['팩', '봉', '병', '박스', '개']
 export const ITEM_TYPE_LABEL = { INGREDIENT: '원재료', PACKAGING: '포장재' }
+
+// 완제품을 재료보다 먼저 확인한다. 딸기 케이크·치즈 케이크는 과일·치즈가 아닌 케이크다.
+const ITEM_EMOJI_RULES = [
+  [/베이글|bagel/, '🥯'],
+  [/컵케이크|머핀|cupcake|muffin/, '🧁'],
+  [/케이크|케익|티라미수|cake|tiramisu/, '🍰'],
+  [/쿠키|cookie/, '🍪'],
+  [/크로플|와플|croffle|waffle/, '🧇'],
+  [/크루아상|크로아상|croissant/, '🥐'],
+  [/도넛|도너츠|doughnut|donut/, '🍩'],
+  [/타르트|tart/, '🥧'],
+  [/아이스크림|icecream/, '🍨'],
+  [/식빵|소금빵|토스트|브레드|bread|toast/, '🍞'],
+  [/치즈|마스카포네|리코타|cheese|mascarpone|ricotta/, '🧀'],
+  [/버터|butter/, '🧈'],
+  [/원두|커피빈|coffeebean/, '🫘'],
+  [/콜드브루|커피원액|에스프레소|coldbrew|espresso/, '☕'],
+  [/초콜릿|초콜렛|초코|코코아|chocolate|cocoa/, '🍫'],
+  [/딸기|스트로베리|strawberr/, '🍓'],
+  [/블루베리|blueberr/, '🫐'],
+  [/바나나|banana/, '🍌'],
+  [/망고|mango/, '🥭'],
+  [/레몬|lemon/, '🍋'],
+  [/오렌지|귤|한라봉|orange|tangerine/, '🍊'],
+  [/복숭아|peach/, '🍑'],
+  [/파인애플|pineapple/, '🍍'],
+  [/사과|apple/, '🍎'],
+  [/포도|grape/, '🍇'],
+  [/키위|kiwi/, '🥝'],
+  [/체리|cherry/, '🍒'],
+  [/코코넛|coconut/, '🥥'],
+  [/아보카도|avocado/, '🥑'],
+  [/우유|두유|귀리음료|milk/, '🥛'],
+  [/요거트|요구르트|yogurt|yoghurt/, '🥣'],
+  [/계란|달걀|\beggs?\b/, '🥚'],
+  [/벌꿀|꿀|honey/, '🍯'],
+]
+
+/** 이름으로 알아볼 수 있는 품목만 장식한다. 분류로 추측하지 않고 미확인은 중립 아이콘을 쓴다. */
+export function inventoryItemEmoji(name) {
+  const normalized = String(name ?? '').normalize('NFKC').toLowerCase().replace(/[\s_-]+/g, '')
+  return ITEM_EMOJI_RULES.find(([pattern]) => pattern.test(normalized))?.[1] ?? null
+}
+
 export const COUNT_TYPE_LABEL = { INITIAL: '초기 재고', COUNT: '실사' }
 export const TXN_TYPE_LABEL = { SALE: '판매', CANCEL: '판매 취소', RECEIPT: '입고', DISPOSAL: '폐기', LOSS: '손실' }
 export const ADJUSTMENT_TYPES = [
@@ -99,7 +158,7 @@ export function toPackCount(qty, packSize) {
 
 /**
  * 재고 줄의 수량 글자. 서버 추정값이라는 걸 항상 붙인다.
- *   ml · g 품목 → '추정 4.3팩', 개 품목 → '추정 117개', 초기 재고 없음 → '수량 모름'
+ *   ml · g 품목 → '추정 4.3팩', 개 품목 → '추정 117개'(정수 반올림), 초기 재고 없음 → '수량 모름'
  */
 export function stockQtyText(row) {
   const parts = stockQtyParts(row)
@@ -116,20 +175,25 @@ export function stockQtyParts(row) {
   return { main: coreQtyText(row.estimatedQty, row, 3), sub: null }
 }
 
-/** 관리 단위 수량 → 그 품목의 핵심 단위 글자 (개 품목은 개, ml · g 품목은 구매 단위 소수 첫째 자리). baseDigits: 개 · 포장 없음일 때 소수 자릿수 */
+/**
+ * 관리 단위 수량 → 그 품목의 핵심 단위 글자 (개 품목은 정수로 반올림, ml · g 품목은 구매 단위 소수 첫째 자리).
+ * baseDigits: 포장 규격이 없는 ml · g 품목의 소수 자릿수. 개 품목은 117.086개처럼 보이지 않게 늘 정수 (#567)
+ */
 function coreQtyText(qty, row, baseDigits) {
-  if (row.unit === 'EA' || !hasPack(row)) return formatQty(qty, row.unit, baseDigits)
+  if (row.unit === 'EA') return formatQty(Math.round(Number(qty)) || 0, row.unit) // || 0: -0개 방지
+  if (!hasPack(row)) return formatQty(qty, row.unit, baseDigits)
   return `${formatNumber(toPackCount(qty, row.packSize), 1)}${row.purchaseUnit}`
 }
 
-/** 검토 기준 · 목표 글자를 추정 재고와 같은 핵심 단위로. 예) 우유 3000 → '3팩', 컵 117.086 → '117.1개'. 값이 없으면 '기준 산정 전' */
+/** 검토 기준 · 목표 글자를 추정 재고와 같은 핵심 단위로. 예) 우유 3000 → '3팩', 컵 117.086 → '117개'. 값이 없으면 '기준 산정 전' */
 export function rowThresholdText(qty, row) {
   return qty === null || qty === undefined ? '기준 산정 전' : coreQtyText(qty, row, 1)
 }
 
-/** 발주 검토 기준 · 목표 확보 수량 글자 (보기 쉽게 소수 첫째 자리까지). 값이 없으면 '기준 산정 전' */
+/** 발주 검토 기준 · 목표 확보 수량 글자 (보기 쉽게 소수 첫째 자리까지, 개 품목은 정수 반올림). 값이 없으면 '기준 산정 전' */
 export function thresholdText(qty, unit) {
-  return qty === null || qty === undefined ? '기준 산정 전' : formatQty(qty, unit, 1)
+  if (qty === null || qty === undefined) return '기준 산정 전'
+  return unit === 'EA' ? formatQty(Math.round(Number(qty)) || 0, unit) : formatQty(qty, unit, 1)
 }
 
 /**

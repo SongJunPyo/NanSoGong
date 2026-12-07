@@ -2,6 +2,9 @@ import Link from 'next/link';
 import { ListingCard, ListingRow } from './Listing';
 import { CATEGORIES, SELLERS, SORTS, searchProducts } from '@/data/products';
 import { num } from '@/lib/format';
+import PickStart from '@/components/PickStart';
+import { PICK_LIMIT } from '@/lib/pick';
+import { pickReturnUrl } from '@/lib/pickReturn';
 
 const PAGE_SIZE = 20;
 
@@ -50,10 +53,11 @@ export default function HanSearch({ sp }) {
   const page = Math.max(1, Number(sp.page) || 1);
   const base = { sword, sorted_type: sort === 'recommend' ? '' : sort, benefit, seller, category, page };
 
+  const pickReturn = pickReturnUrl(sp); // 난소공 "쇼핑몰에서 찾아보기"면 광고 없이 상위 10개만, 페이지 없이
   const all = searchProducts({ keyword: sword, sort, benefit, seller, category });
-  const ads = sword ? all.filter((p) => p.isAd && !p.isSoldOut).slice(0, 4) : [];
-  const pages = Math.max(1, Math.ceil(all.length / PAGE_SIZE));
-  const list = all.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const ads = sword && !pickReturn ? all.filter((p) => p.isAd && !p.isSoldOut).slice(0, 4) : [];
+  const pages = pickReturn ? 1 : Math.max(1, Math.ceil(all.length / PAGE_SIZE));
+  const list = pickReturn ? all.slice(0, PICK_LIMIT) : all.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const sellerName = SELLERS.find((s) => s.id === seller)?.name;
 
   return (
@@ -64,6 +68,8 @@ export default function HanSearch({ sp }) {
         </h1>
         <p className="num pb-1 text-[14px] text-ink-3">{num(all.length)}개</p>
       </div>
+
+      {pickReturn && <PickStart returnUrl={pickReturn} />}
 
       <div className="flex gap-8">
         <aside aria-label="필터" className="hidden w-[190px] shrink-0 md:block">

@@ -4,7 +4,7 @@
 
 **실행기는 결제하지 않습니다.** 주문서까지만 만들고(`CREATE_CHECKOUT`), 사장님이 주문서 링크로 쇼핑몰 화면에서 직접 결제합니다. 결제는 주문 내역(`LIST_ORDERS`)에서 주문서 번호(`checkoutId`)로 확인합니다.
 
-Python(`ai/tests/test_executor_models.py`)이 이 파일들로 모양을 검증합니다. 예시를 모델로 읽은 뒤 다시 내보낸 결과가 예시와 완전히 같아야 통과합니다. Spring 쪽 계약 테스트는 실행기 명령 발급을 만들 때 같은 파일을 읽게 합니다. 칸 이름 · 모양을 바꿀 때는 이 파일을 먼저 고칩니다.
+Python(`ai/tests/test_executor_models.py`)이 이 파일들로 모양을 검증합니다. 예시를 모델로 읽은 뒤 다시 내보낸 결과가 예시와 완전히 같아야 통과합니다. Spring 은 `PurchaseCheckoutCommandsTest` 가 `command.create-checkout.json`(명령 키 모양) · `result.create-checkout.succeeded.json` · `result.list-orders.paid.json`(결과 읽기)을 읽습니다 (#408). 칸 이름 · 모양을 바꿀 때는 이 파일을 먼저 고칩니다.
 
 | 파일 | 내용 | Python 타입 |
 |---|---|---|
@@ -23,7 +23,7 @@ Python(`ai/tests/test_executor_models.py`)이 이 파일들로 모양을 검증�
 4. 주문서를 만들면 Spring이 사장님에게 주문서 링크를 보낸다. 사장님이 쇼핑몰 화면에서 결제하면 Spring이 `LIST_ORDERS` 로 결제를 확인한다.
 
 - 이 폴더는 Spring ↔ 실행기 사이만 다룬다. AI 워커가 명령 번호 · 토큰을 받는 방법은 [브라우저 도구 계약](../browser-tools/README.md#흐름)에 있다.
-- 가정: 그 밖의 Python ↔ Spring API(발주 실행 그래프의 명령 요청 · 결과 전달)의 모양은 발주 실행(#408)에서 정한다.
+- 주문서 AI 작업이 Spring 에서 받는 것(작업 입력 · 명령 토큰)은 [주문서 AI 작업 계약](../purchase-execute/README.md)에 있습니다 (#408). 명령은 Spring 이 만들고 보낸다 (AI 가 명령을 요청하지 않는다).
 - 배송지 · 주문자명 · 로그인 세션 · 쿠키 · 결제 인증값은 이 메시지에 넣지 않는다 ([AI 규칙 인증 · 입력 데이터](../../docs/rules/ai.md#인증--입력-데이터)).
 
 ## 공통

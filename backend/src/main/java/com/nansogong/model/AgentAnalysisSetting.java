@@ -2,6 +2,8 @@ package com.nansogong.model;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.EnumType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -39,6 +41,10 @@ public class AgentAnalysisSetting {
     @JdbcTypeCode(SqlTypes.ARRAY)
     @Column(nullable = false, columnDefinition = "varchar(30)[]")
     private List<String> disabledCategories;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 30)
+    private AgentAnalysisMode mode;
 
     @Column(nullable = false, insertable = false, updatable = false)
     private Instant createdAt;

@@ -49,6 +49,12 @@ class JobErrorCode(StrEnum):
     FOCUS_UNKNOWN_ITEM = "FOCUS_UNKNOWN_ITEM"   # 신메뉴: 사장님 조건의 핵심 재료를 알 수 없음 (품목 등록 · 다시 적기 안내)
     SELECTED_ITEM_UNAVAILABLE = "SELECTED_ITEM_UNAVAILABLE"   # 신메뉴: 고른 재료가 추천 중 사용 중지 등으로 사용 중 품목에 없음 (재료 다시 고르기 안내)
     BASE_MENU_NOT_FOUND = "BASE_MENU_NOT_FOUND" # 옵션 레시피 초안인데 Spring 맥락에 기본 메뉴(baseMenu)가 없음
+    # 주문서 만들기(PURCHASE_EXECUTE, #40): 브라우저 조작이 주문서까지 가지 못함. 업무 결과는 실행기 보고가 기준이다
+    STEP_LIMIT = "STEP_LIMIT"                   # 행동 횟수 · 시간 상한
+    PAGE_ERROR = "PAGE_ERROR"                   # 쇼핑몰 화면을 연달아 열지 못함
+    COMMAND_ENDED = "COMMAND_ENDED"             # 실행기가 먼저 명령을 끝냄 (만료 · 로그인 실패 · 토큰 거절)
+    BROWSER_ERROR = "BROWSER_ERROR"             # 조작 중 실행기 연결 · 모델 호출 오류. 장바구니 중복을 막으려고 다시 시도하지 않음
+    EXECUTOR_NOT_CONFIGURED = "EXECUTOR_NOT_CONFIGURED"   # 워커에 실행기 주소(EXECUTOR_BASE_URL)가 없음
     RETRY_EXHAUSTED = "RETRY_EXHAUSTED"         # 오류 · 워커 중단이 반복돼 시도 한도(MAX_ATTEMPTS)를 다 씀
     SPRING_REJECTED = "SPRING_REJECTED"         # Spring 이 400 · 404 · 409 로 거절 (끝난 작업 등). 재시도하지 않음
 

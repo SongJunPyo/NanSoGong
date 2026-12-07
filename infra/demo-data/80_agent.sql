@@ -1,5 +1,5 @@
 -- 🤖 에이전트 제안 · 승인 · 실행
---   (1) 최근 8주 발주: AI 제안 → 사장님 승인 → (API 거래처면) 전송 성공. 발주 방식은 거래처 order_channel 그대로
+--   (1) 최근 8주 발주: AI 제안 → 사장님 승인. 발주 방식은 거래처 order_channel 그대로 (API 거래처면 전송 성공까지. 지금 데모에는 없다)
 --   (2) 홈 화면용 대기 제안: 품목별 발주 추천(우유 v1 → 사장님 수정 v2), 신메뉴, 데이터 보완
 --       재고 부족 알림(STOCK_ALERT)은 넣지 않는다: 서버의 재고 부족 알림 작업(InventoryStockAlertJob)이 재고 현황으로 만든다
 --   payload · evidence 키 모양은 가정 (camelCase)
@@ -74,32 +74,34 @@ WHERE it.store_id IN (SELECT store_id FROM demo_s);
 
 --   결정 전 발주 추천 (품목 단위, #463 모양): 품목마다 추천안 하나. 우유는 v1 AI 생성 → v2 사장님이 20개 줄임 (OWNER_EDITED), 원두는 v1 그대로
 --   업무 키 · payload 는 서버 발주 제안(#305 · #463)이 만드는 모양이다 (docs/rules/domain.md 발주 제안). 그래서 화면에서 후보(C1)를 골라 승인하면 발주가
---   만들어지고, 다시 추천받으면 같은 업무의 새 버전이 된다. 상품 값은 목업 거래처 상품 목록(mock/mappings/supplier.json, 가나다 식자재)과 같다:
---   A-100 원두 1kg 21,000원 · 배송 2일, A-200 우유 1L 2,600원 · 배송 1일, 배송비 3,000원. 지정 상품(A-100 · A-200)이 있는 품목만 넣는다.
+--   만들어지고, 다시 추천받으면 같은 업무의 새 버전이 된다. 상품 값은 데모 쇼핑몰 새벽곳간의 실제 상품(demo-mall/src/data/products.js,
+--   목업 mock/mappings/shop-demo.json)과 같다: 5100201 [한빛로스터스] 하우스 블렌드 원두 1kg · 홀빈 22,000원 · 택배 2일,
+--   5100102 [새벽곳간] 무항생제 우유 1L 2,680원 · 새벽배송 1일, 배송비 3,000원. 주 거래처가 새벽곳간이고 지정 상품이 있는 품목(원두 · 우유)만 넣는다.
+--   새벽곳간은 등록한 거래처라 후보의 쇼핑몰은 supplierId 로 가리킨다 (mallKey null). 승인하면 새벽곳간 주문 대기에 줄로 들어간다.
 --   지정 상품을 그대로 살 수 있어(OK) 후보는 지정 상품 하나다 (대안 후보는 Python 그래프가 실제로 찾을 때 생긴다)
 CREATE TEMP TABLE demo_next_line AS
 SELECT s.store_id, s.default_supplier_id AS supplier_id, s.item_id, s.name,
-       p.ref, p.product_name, p.pack_qty, p.price, p.lead_days,
+       p.ref, p.option_id, p.option_name, p.product_name, p.pack_qty, p.price, p.lead_days,
        greatest(1, ceil((s.daily * 7 * 1.4 - s.stock) / p.pack_qty))::int AS qty
 FROM demo_stock s
-JOIN supplier sp ON sp.supplier_id = s.default_supplier_id AND sp.order_channel = 'API'
+JOIN supplier sp ON sp.supplier_id = s.default_supplier_id AND sp.mall_key = 'saebyeok'
 JOIN item it ON it.item_id = s.item_id
-JOIN (VALUES ('A-100', '원두 (브라질 산토스)', 1000, 21000, 2),
-             ('A-200', '우유 1L',             1000,  2600, 1)) AS p(ref, product_name, pack_qty, price, lead_days)
+JOIN (VALUES ('5100201', '51002011', '홀빈', '[한빛로스터스] 하우스 블렌드 원두 1kg', 1000, 22000, 2),
+             ('5100102', '51001021', '기본', '[새벽곳간] 무항생제 우유 1L',           1000,  2680, 1)) AS p(ref, option_id, option_name, product_name, pack_qty, price, lead_days)
   ON p.ref = it.purchase_config ->> 'productRef'
 WHERE s.daily > 0;
 
 CREATE TEMP TABLE demo_next_po AS
-SELECT l.store_id, l.supplier_id, l.item_id, l.ref, l.qty, l.qty2,
+SELECT l.store_id, l.supplier_id, l.item_id, l.ref, l.option_id, l.qty, l.qty2,
        'purchase:store:' || l.store_id || ':item:' || l.item_id || ':0' AS workflow_key,
        l.name || ' 발주' AS title,
        jsonb_build_object('supplierId', l.supplier_id, 'productRef', l.ref, 'outcome', 'OK') AS designated,
        jsonb_build_object('candidateId', 'C1', 'supplierId', l.supplier_id, 'mallKey', NULL, 'productRef', l.ref,
-                 'productName', l.product_name, 'optionId', NULL, 'sellerName', '가나다 식자재', 'unitsPerOrder', l.pack_qty,
+                 'productName', l.product_name, 'optionId', l.option_id, 'optionName', l.option_name, 'sellerName', '새벽곳간', 'unitsPerOrder', l.pack_qty,
                  'unitPrice', l.price, 'shippingFee', 3000, 'expectedArrival', (current_date + l.lead_days)::text,
                  'checkedAt', to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD"T"HH24:MI:SS') || '+09:00', 'alternative', NULL) AS product,
        l.price
-FROM (SELECT *, CASE WHEN ref = 'A-200' THEN greatest(1, qty - 20) ELSE qty END AS qty2 FROM demo_next_line) AS l;
+FROM (SELECT *, CASE WHEN ref = '5100102' THEN greatest(1, qty - 20) ELSE qty END AS qty2 FROM demo_next_line) AS l;
 
 INSERT INTO suggestion (store_id, workflow_key, version, parent_suggestion_id, change_source, change_reason,
                         suggestion_type, urgency_level, priority, title, summary, payload, evidence, status,

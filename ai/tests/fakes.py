@@ -128,6 +128,7 @@ class FakeWriter:
         self.options: list[bool] = []                       # 옵션 메뉴 초안으로 불렀는지
         self.choices: list = []                             # 신메뉴: 초안을 쓸 때 받은 화면 조건 (NewMenuChoice, 레시피 모드는 None)
         self.keyword_menu_groups: list[str | None] = []     # 신메뉴: 검색어를 고를 때 받은 메뉴 종류
+        self.picked_with_keywords: list[str | None] = []    # 신메뉴: 검색어를 고를 때 받은 사장님이 고른 키워드
 
     def write(
         self, menu_name, context, previous=None, validation=None, focus=None, today=None, trends=None, option=False, choice=None
@@ -144,9 +145,10 @@ class FakeWriter:
             raise next_draft
         return next_draft
 
-    def pick_keywords(self, context, focus, today, menu_group=None) -> TrendKeywords:
+    def pick_keywords(self, context, focus, today, menu_group=None, keyword=None) -> TrendKeywords:
         self.keyword_calls += 1
         self.keyword_menu_groups.append(menu_group)
+        self.picked_with_keywords.append(keyword)
         if isinstance(self._keywords, Exception):
             raise self._keywords
         return self._keywords

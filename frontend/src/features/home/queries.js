@@ -1,6 +1,5 @@
 import { useQueries, useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
-import { useStoreSelection } from '@/store/useStoreSelection'
-import { useAuthStore } from '@/store/useAuthStore'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import * as api from '@/api/home'
 import { getStore } from '@/api/store'
 import { inventoryApi } from '@/api/inventory'
@@ -8,9 +7,7 @@ import { homeQueryOptions, homeCalendarQueryOptions, homeLocalEventsKey, homeSug
 import { HOME_PREVIEW_CATEGORIES } from './homeAnalysisModel'
 
 export function useHomeScope() {
-  const memberId = useAuthStore((s) => s.user?.memberId)
-  const sessionEpoch = useAuthStore((s) => s.sessionEpoch)
-  const storeId = useStoreSelection((s) => s.storeId)
+  const { memberId, epoch: sessionEpoch, storeId } = useStoreScope()
   return { memberId, sessionEpoch, storeId }
 }
 
