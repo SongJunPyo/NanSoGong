@@ -131,6 +131,7 @@ def click_error(current: Page, role: str, name: str, read_only: bool) -> Browser
     blocked = (
         current.kind == PageKind.CART                                   # 장바구니 화면에서는 무엇을 눌러도 장바구니가 바뀔 수 있다
         or (role == "button" and name.endswith("장바구니 담기"))          # 상품 상세 · 담기 창 · 검색 카드("○○ 장바구니 담기")
+        or (role == "button" and name == "장바구니")                     # 한바구니 상품 화면의 담기 버튼 (HanBuyPanel)
         or (role == "button" and name == "구매하기")                     # 한바구니 바로 사기
         or (role == "button" and name.endswith("주문하기"))              # "49,000원 주문하기"
         or (role == "link" and name.startswith("장바구니"))              # 머리말 "장바구니, 상품 2개"

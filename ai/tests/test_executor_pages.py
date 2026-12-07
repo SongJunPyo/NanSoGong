@@ -163,6 +163,8 @@ RESULTS = Page(PageKind.SEARCH, keyword="원두")
     (RESULTS, "button", "[한빛로스터스] 하우스 블렌드 원두 1kg 장바구니 담기"),    # 검색 카드의 담기 버튼
     (RESULTS, "button", " 장바구니 담기 "),
     (GOODS, "button", "구매하기"),                                              # 한바구니 바로 사기
+    (GOODS, "button", "장바구니"),                                              # 한바구니 담기 버튼
+    (GOODS, "button", " 장바구니 "),                                            # 앞뒤 공백은 지우고 본다 (정확히 '장바구니'인지)
     (Page(PageKind.CART), "button", "49,000원 주문하기"),
     (GOODS, "link", "장바구니, 상품 2개"),                                      # 머리말 장바구니 링크
     (Page(PageKind.CART), "button", "수량올리기"),                              # 장바구니 화면에서는 무엇이든 막는다
@@ -185,6 +187,7 @@ def test_read_only_command_blocks_cart_and_order_clicks(current, role, name):
     (GOODS, "link", "[새벽곳간] 장바구니 담기 좋은 우유"),      # 상품 이름에 같은 말이 있어도 링크는 막지 않는다
     (RESULTS, "link", "원두 주문하기 좋은 날"),
     (GOODS, "button", "구매하기 전 확인"),
+    (GOODS, "button", "장바구니 보관함 안내"),                 # 이름이 정확히 '장바구니'인 버튼만 막는다
 ])
 def test_read_only_command_allows_other_clicks(current, role, name):
     assert click_error(current, role, name, read_only=True) is None
