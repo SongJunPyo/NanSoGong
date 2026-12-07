@@ -70,3 +70,36 @@ test('같은 발주를 다시 만들다 실패해도 시작 시각이 달라 알
   assert.deepEqual(withJob([], 'CHECKOUT', 7, 1000), [{ kind: 'CHECKOUT', jobId: 7, startedAt: 1000 }])
   assert.deepEqual(withJob(withJob([], 'CHECKOUT', 7, 1000), 'CHECKOUT', 7, 2000), [{ kind: 'CHECKOUT', jobId: 7, startedAt: 2000 }])
 })
+
+test('레시피 초안은 기록에 남긴 메뉴 번호로 수정 화면에 가고, 성공이면 그 작업의 초안을 채우게 한다 (#585)', () => {
+  const entry = { kind: 'RECIPE_DRAFT', jobId: 31, menuId: 12 }
+  assert.deepEqual(aiJobNotice('RECIPE_DRAFT', { jobId: 31, status: 'SUCCEEDED', suggestionId: 50 }, entry),
+    { id: 'job:31', title: 'AI 레시피 초안이 도착했어요', body: '메뉴 수정 화면에서 초안을 확인하고 저장해 주세요.', link: '/menu/12/edit?draftJob=31' })
+  const failed = aiJobNotice('RECIPE_DRAFT', { jobId: 31, status: 'FAILED', errorCode: 'TIMED_OUT' }, entry)
+  assert.equal(failed.title, 'AI 레시피 초안을 만들지 못했어요')
+  assert.equal(failed.link, '/menu/12/edit')                                                                 // 실패면 초안 없이 다시 받으러
+  assert.equal(aiJobNotice('RECIPE_DRAFT', { jobId: 32, status: 'SUCCEEDED' }, entry).link, '/menu/12/edit')   // 제안 번호가 없으면 실패
+  assert.equal(aiJobNotice('RECIPE_DRAFT', { jobId: 33, status: 'SUCCEEDED', suggestionId: 51 }).link, '/menu') // 메뉴 번호를 모르면 메뉴 화면
+})
+
+test('메뉴 개선 추천은 메뉴 분석의 AI 메뉴 개선으로 간다 (#585)', () => {
+  assert.deepEqual(aiJobNotice('MENU_IMPROVE', { jobId: 41, status: 'SUCCEEDED', suggestionId: 60 }, { kind: 'MENU_IMPROVE', jobId: 41, menuId: 5 }),
+    { id: 'job:41', title: 'AI 메뉴 개선 추천이 도착했어요', body: '메뉴 분석의 AI 메뉴 개선에서 확인해 보세요.', link: '/menu/analysis#menu-improve' })
+  assert.equal(aiJobNotice('MENU_IMPROVE', { jobId: 42, status: 'FAILED' }).title, 'AI 메뉴 개선 추천을 만들지 못했어요')
+})
+
+test('레시피 초안 · 메뉴 개선은 메뉴마다 여러 개를 두고, 링크용 값은 같이 남기되 종류 · 번호를 덮지 않는다 (#585)', () => {
+  let list = withJob([], 'RECIPE_DRAFT', 31, 1000, { menuId: 12 })
+  list = withJob(list, 'RECIPE_DRAFT', 32, 1100, { menuId: 13 })
+  list = withJob(list, 'MENU_IMPROVE', 31, 1200, { menuId: 12 })                          // 다른 종류라 같은 번호여도 따로
+  assert.deepEqual(list, [
+    { kind: 'RECIPE_DRAFT', jobId: 31, startedAt: 1000, menuId: 12 },
+    { kind: 'RECIPE_DRAFT', jobId: 32, startedAt: 1100, menuId: 13 },
+    { kind: 'MENU_IMPROVE', jobId: 31, startedAt: 1200, menuId: 12 },
+  ])
+  assert.deepEqual(withJob([], 'RECIPE_DRAFT', 31, 1000, { kind: 'MENU', jobId: 9, menuId: 12 }),
+    [{ kind: 'RECIPE_DRAFT', jobId: 31, startedAt: 1000, menuId: 12 }])
+  assert.equal(aiJobSheetOpen({ 'RECIPE_DRAFT:31': true }, 'RECIPE_DRAFT', 31), true)        // 그 초안을 기다리는 화면만 알림을 막는다
+  assert.equal(aiJobSheetOpen({ 'RECIPE_DRAFT:31': true }, 'RECIPE_DRAFT', 32), false)
+  assert.equal(aiJobSheetOpen({ MENU_IMPROVE: true }, 'MENU_IMPROVE', 41), true)              // 개선 팝업이 열려 있으면 모두 막는다
+})
