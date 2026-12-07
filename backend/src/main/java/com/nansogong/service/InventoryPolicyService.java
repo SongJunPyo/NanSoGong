@@ -122,7 +122,7 @@ public class InventoryPolicyService {
     /** 계산 시각을 받는다 (테스트용 · 기준일 = at 의 한국 날짜) */
     @Transactional
     public RefreshResult refresh(Long storeId, Instant at) {
-        return refresh(storeId, at, null);
+        return refresh(storeId, at, null, null);
     }
 
     /**
@@ -141,9 +141,9 @@ public class InventoryPolicyService {
         read.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         Candidates candidates = read.execute(status -> {
             List<InventoryItem> active = inventoryItemRepository.findByStoreIdAndActiveAndNameContainingIgnoreCaseOrderByNameAscIdAsc(storeId, true, "");
-            Set<Long> used = usedItemIds(storeId, at);
-            List<Long> ids = active.stream().filter(item -> mayChange(item, used)).map(InventoryItem::getId).toList();
-            return new Candidates(ids, (int) active.stream().filter(InventoryPolicyService::hasPolicy).count(), active.size());
+            MixedUsage mixed = mixedUsage(storeId, at);   // 2)에서 다시 구하지 않고 넘긴다 (28일 판매 집계를 한 번만)
+            List<Long> ids = active.stream().filter(item -> mayChange(item, mixed.byItem().keySet())).map(InventoryItem::getId).toList();
+            return new Candidates(ids, (int) active.stream().filter(InventoryPolicyService::hasPolicy).count(), active.size(), mixed);
         });
         if (candidates.ids().isEmpty()) {
             return new RefreshResult(candidates.withPolicy(), candidates.active() - candidates.withPolicy());
@@ -151,13 +151,13 @@ public class InventoryPolicyService {
         // 2) 그 품목만 잠그고 DB 의 지금 값으로 계산한다 (잠금 사이에 사장님이 바꾼 설정 · 기준을 옛 값으로 덮지 않는다)
         TransactionTemplate write = new TransactionTemplate(transactionManager);
         write.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        RefreshResult done = write.execute(status -> refresh(storeId, at, candidates.ids()));
+        RefreshResult done = write.execute(status -> refresh(storeId, at, candidates.ids(), candidates.mixed()));
         int others = candidates.withPolicy();
         return new RefreshResult(done.calculated() + others, candidates.active() - done.calculated() - others);
     }
 
-    /** 10분 회차가 고른 품목. withPolicy = 이미 기준이 있는 사용 중 품목 수, active = 사용 중 품목 수 */
-    private record Candidates(List<Long> ids, int withPolicy, int active) {
+    /** 10분 회차가 고른 품목. withPolicy = 이미 기준이 있는 사용 중 품목 수, active = 사용 중 품목 수, mixed = 고를 때 구한 사용량 */
+    private record Candidates(List<Long> ids, int withPolicy, int active, MixedUsage mixed) {
     }
 
     /**
@@ -172,7 +172,7 @@ public class InventoryPolicyService {
             try {
                 TransactionTemplate tx = new TransactionTemplate(transactionManager);
                 tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-                tx.executeWithoutResult(status -> refresh(storeId, Instant.now(), null));
+                tx.executeWithoutResult(status -> refresh(storeId, Instant.now(), null, null));
             } catch (RuntimeException e) {
                 log.warn("저장 뒤 재고 운영 기준 산정 실패 (다음 회차에 맞춘다): storeId={}", storeId, e);
             }
@@ -191,13 +191,14 @@ public class InventoryPolicyService {
 
     /**
      * onlyIds = null 이면 매장의 사용 중 품목 전체, 아니면 그 품목만 (10분 회차) 잠그고 계산한다.
-     * 10분 회차는 잠근 뒤 다시 확인해서 그 사이 기준이 생기거나 바뀔 일이 없어진 품목은 건드리지 않는다
+     * 10분 회차는 잠근 뒤 다시 확인해서 그 사이 기준이 생기거나 바뀔 일이 없어진 품목은 건드리지 않는다.
+     * precomputed = 같은 at 으로 이미 구한 사용량 (10분 회차), null 이면 여기서 구한다
      */
-    private RefreshResult refresh(Long storeId, Instant at, List<Long> onlyIds) {
+    private RefreshResult refresh(Long storeId, Instant at, List<Long> onlyIds, MixedUsage precomputed) {
         boolean onlyUncalculated = onlyIds != null;
         LocalDate from = LocalDate.ofInstant(at, KST);
         // 품목 → (메뉴 → 메뉴 1개당 평균 사용량)
-        MixedUsage mixed = mixedUsage(storeId, at);
+        MixedUsage mixed = precomputed != null ? precomputed : mixedUsage(storeId, at);
         Map<Long, Map<Long, BigDecimal>> usageByItem = mixed.byItem();
         List<InventoryItem> items = onlyUncalculated
                 ? inventoryItemRepository.findByStoreIdAndIdInForUpdate(storeId, onlyIds).stream()
@@ -261,6 +262,7 @@ public class InventoryPolicyService {
                 basis.put("usageScope", USAGE_SCOPE);
                 basis.put("orderTypeMixFrom", from.minusDays(MIX_DAYS).toString());
                 basis.put("orderTypeMixTo", from.minusDays(1).toString());
+                basis.put("orderTypeMixSource", mixed.source().name());
                 if (mixed.weight() != null) {
                     basis.put("orderTypeMixWeight", BigDecimal.valueOf(mixed.weight()).setScale(2, RoundingMode.HALF_UP));
                 }
@@ -560,16 +562,24 @@ public class InventoryPolicyService {
         return true;
     }
 
-    /** 주문 유형별 예상 사용량이 있는 품목 번호들 */
-    private Set<Long> usedItemIds(Long storeId, Instant at) {
-        return mixedUsage(storeId, at).byItem().keySet();
-    }
-
     /**
      * 품목 → (메뉴 → 메뉴 1개당 평균 사용량)과 그 매장의 섞는 비중 k (#428).
-     * weight 가 null 이면 메뉴별 차이를 믿을 근거가 없어 모든 메뉴에 매장 전체 비율을 쓴 것이다.
+     * weight 는 source 가 MENU 일 때만 있다.
      */
-    record MixedUsage(Map<Long, Map<Long, BigDecimal>> byItem, Double weight) {}
+    record MixedUsage(Map<Long, Map<Long, BigDecimal>> byItem, Double weight, MixSource source) {}
+
+    /** 근거 orderTypeMixSource: 메뉴 몫을 어떻게 정했나 */
+    enum MixSource {
+        /** 메뉴 비율과 매장 전체 비율을 k 로 섞음 */
+        MENU,
+        /** 메뉴 차이를 믿을 근거가 없어 모든 메뉴에 매장 전체 비율 */
+        STORE,
+        /** 기간 판매가 없어 매장 사용량(ALL + 매장 줄)만 */
+        NO_SALES
+    }
+
+    /** 섞는 비중 k 의 하한: 판매 몇 개뿐인 메뉴가 자기 비율을 그대로 쓰지 않게, 메뉴 비율을 절반 믿으려면 이만큼은 팔려야 한다 */
+    static final double MIN_MIX_WEIGHT = 5;
 
     /** 최근 28일 순판매 비율로 ALL · 매장 · 포장/배달 레시피를 섞는다. 이력이 없으면 매장 사용량을 쓴다. */
     private MixedUsage mixedUsage(Long storeId, Instant at) {
@@ -590,6 +600,7 @@ public class InventoryPolicyService {
             Map<Long, Map<Long, BigDecimal>> all, SalesSummaryService.MenuOrderTypeMix mix) {
         SalesSummaryService.OrderTypeCounts store = mix.store();
         Double weight = store.total() == 0 ? null : mixWeight(mix.menus().values());
+        MixSource source = store.total() == 0 ? MixSource.NO_SALES : weight == null ? MixSource.STORE : MixSource.MENU;
         Map<Long, Map<Long, BigDecimal>> byItem = new HashMap<>();
         for (Long menuId : menuIds) {
             double[] shares = shares(mix.menus().getOrDefault(menuId, SalesSummaryService.OrderTypeCounts.EMPTY), store, weight);
@@ -610,7 +621,7 @@ public class InventoryPolicyService {
                 }
             }
         }
-        return new MixedUsage(byItem, weight);
+        return new MixedUsage(byItem, weight, source);
     }
 
     /** 메뉴 한 개의 (매장, 포장 · 배달, 미상) 몫. weight 가 null 이면 매장 전체 비율, 매장 판매도 없으면 매장 100% */
@@ -622,7 +633,7 @@ public class InventoryPolicyService {
         double k = weight == null ? 0 : weight;
         SalesSummaryService.OrderTypeCounts own = weight == null ? SalesSummaryService.OrderTypeCounts.EMPTY : menu;
         double n = own.total() + k;
-        if (n == 0) {   // 메뉴를 그대로 믿을 때(k = 0) 판매가 없는 메뉴, 또는 메뉴 비율을 안 쓸 때
+        if (n == 0) {   // 메뉴 비율을 안 쓸 때 (weight 가 있으면 k ≥ MIN_MIX_WEIGHT 라 0 이 아니다)
             own = store;
             n = store.total();
             k = 0;
@@ -637,9 +648,16 @@ public class InventoryPolicyService {
     /**
      * 매장의 섞는 비중 k: 메뉴들의 포장 · 배달 비율이 판매 수가 적어 우연히 생기는 차이보다 얼마나 더 흩어져 있는지로 정한다
      * (베타-이항 모형의 적률 추정). 메뉴 사이 실제 차이 τ² 가 크면 k 가 작아 메뉴 비율을 빨리 믿는다.
+     * 추정값이 {@value #MIN_MIX_WEIGHT} 보다 작으면 하한을 쓴다 (판매 1건인 메뉴가 메뉴 몫 100% 가 되지 않게).
      * 판매된 메뉴가 2개 미만 · 모두 같은 유형 · 차이가 우연 수준(τ² ≤ 0)이면 null (매장 전체 비율만 쓴다).
      */
     static Double mixWeight(Collection<SalesSummaryService.OrderTypeCounts> menus) {
+        Double estimated = estimateMixWeight(menus);
+        return estimated == null ? null : Math.max(MIN_MIX_WEIGHT, estimated);
+    }
+
+    /** k 의 적률 추정값 (하한 적용 전, 음수일 수 있다). 추정할 수 없으면 null */
+    static Double estimateMixWeight(Collection<SalesSummaryService.OrderTypeCounts> menus) {
         List<SalesSummaryService.OrderTypeCounts> sold = menus.stream().filter(c -> c.total() > 0).toList();
         if (sold.size() < 2) {
             return null;
@@ -665,7 +683,7 @@ public class InventoryPolicyService {
         if (between <= 0) {
             return null;
         }
-        return Math.max(0, binomial / between - 1);
+        return binomial / between - 1;
     }
 
     /** 읽은 예측의 모델 버전 · 데이터 기준 시각 (가장 늦은 값). 예측이 없으면 빈 맵 */

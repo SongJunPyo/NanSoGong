@@ -508,9 +508,10 @@ class InventoryPolicyFlowTest {
 
         // 매장 전체 (매장 20 · 포장 22 · 미상 10). 라떼 포장 20/50, 바닐라라떼 2/2 로 메뉴 차이가 있어 섞는 비중 k 가 생긴다.
         // 라떼는 판매가 많아 포장 몫이 메뉴 비율(0.4)에 가깝다. 미상 10개는 포장재를 쓰지 않는다.
-        assertThat(basis(cup)).containsEntry("usageScope", "ORDER_TYPE_MIX");
+        assertThat(basis(cup)).containsEntry("usageScope", "ORDER_TYPE_MIX").containsEntry("orderTypeMixSource", "MENU");
         double k = num(basis(cup), "orderTypeMixWeight").doubleValue();
-        assertThat(k).isCloseTo(1.09, within(0.01));   // 손 계산: p = 22/52, τ² ≈ 0.1166 → k = p(1 − p)/τ² − 1
+        // 손 계산: p = 22/52, τ² ≈ 0.1166 → 추정 k = p(1 − p)/τ² − 1 ≈ 1.09 → 하한 5
+        assertThat(k).isEqualTo(5.0);   // InventoryPolicyService.MIN_MIX_WEIGHT
         assertThat(new BigDecimal(((List<?>) basis(cup).get("dailyUse")).get(0).toString()).doubleValue())
                 .isCloseTo(40 * (20 + k * 22 / 52) / (50 + k), within(0.02));   // 하루 40잔 × 포장 몫
         // 바닐라라떼는 2개뿐이라 매장 전체 비율 쪽으로 크게 당겨진다 (메뉴 비율 1 → 1 보다 작다)

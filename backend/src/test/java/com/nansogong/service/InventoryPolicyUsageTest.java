@@ -15,9 +15,25 @@ class InventoryPolicyUsageTest {
     @Test
     void 메뉴마다_포장_비율이_다르면_매장_데이터로_섞는_비중을_정한다() {
         // 전체 포장 비율 0.5, 메뉴 사이 실제 차이 τ² = (100·0.09 + 100·0.09 − 0.25) / (200 − 20000/200) = 0.1775
-        Double k = InventoryPolicyService.mixWeight(List.of(new OrderTypeCounts(20, 80, 0), new OrderTypeCounts(80, 20, 0)));
+        Double k = InventoryPolicyService.estimateMixWeight(List.of(new OrderTypeCounts(20, 80, 0), new OrderTypeCounts(80, 20, 0)));
 
         assertThat(k).isCloseTo(0.25 / 0.1775 - 1, within(1e-9));
+    }
+
+    @Test
+    void 추정한_비중이_하한보다_작으면_하한을_써서_판매가_적은_메뉴를_매장_비율_쪽으로_당긴다() {
+        // 라떼 매장 50잔, 신메뉴 포장 1잔: 추정값은 음수 → 하한 5. 신메뉴 포장 몫이 100% 가 되지 않는다
+        var menus = List.of(new OrderTypeCounts(50, 0, 0), new OrderTypeCounts(0, 1, 0));
+        assertThat(InventoryPolicyService.estimateMixWeight(menus)).isNegative();
+        assertThat(InventoryPolicyService.mixWeight(menus)).isEqualTo(InventoryPolicyService.MIN_MIX_WEIGHT);
+
+        var recipes = new RecipeService.BaseUsageByOrderType(Map.of(), Map.of(2L, Map.of(20L, BigDecimal.ONE)));
+        var mix = new SalesSummaryService.MenuOrderTypeMix(Map.of(1L, menus.get(0), 2L, menus.get(1)), new OrderTypeCounts(50, 1, 0));
+
+        var usage = InventoryPolicyService.combineUsage(List.of(1L, 2L), recipes, Map.of(), mix);
+
+        assertThat(usage.source()).isEqualTo(InventoryPolicyService.MixSource.MENU);
+        assertThat(usage.byItem().get(20L).get(2L).doubleValue()).isCloseTo((1 + 5 * 1.0 / 51) / (1 + 5), within(1e-7));
     }
 
     @Test
@@ -43,6 +59,7 @@ class InventoryPolicyUsageTest {
         var usage = InventoryPolicyService.combineUsage(List.of(1L, 2L, 3L), recipes, all, mix);
 
         double k = usage.weight();
+        assertThat(usage.source()).isEqualTo(InventoryPolicyService.MixSource.MENU);
         assertThat(usage.byItem().get(10L).get(1L)).isEqualByComparingTo("2");   // 모든 유형에 2 라 비율과 무관
         assertThat(usage.byItem().get(20L).get(1L).doubleValue()).isCloseTo((80 + k * 0.5) / (100 + k), within(1e-7));
         assertThat(usage.byItem().get(20L).get(2L).doubleValue()).isCloseTo((20 + k * 0.5) / (100 + k), within(1e-7));
@@ -62,6 +79,7 @@ class InventoryPolicyUsageTest {
         var usage = InventoryPolicyService.combineUsage(List.of(1L), recipes, Map.of(1L, Map.of(10L, BigDecimal.ONE)), mix);
 
         assertThat(usage.weight()).isNull();
+        assertThat(usage.source()).isEqualTo(InventoryPolicyService.MixSource.STORE);
         assertThat(usage.byItem().get(10L).get(1L)).isEqualByComparingTo("1");
         assertThat(usage.byItem().get(20L).get(1L)).isEqualByComparingTo("0.25");
     }
@@ -77,6 +95,7 @@ class InventoryPolicyUsageTest {
                 Map.of(1L, Map.of(10L, BigDecimal.ONE)), mix);
 
         assertThat(usage.weight()).isNull();
+        assertThat(usage.source()).isEqualTo(InventoryPolicyService.MixSource.NO_SALES);
         assertThat(usage.byItem()).containsKey(10L).doesNotContainKey(20L);
     }
 }
