@@ -1,6 +1,7 @@
 package com.nansogong.common;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.validation.annotation.Validated;
 
 import jakarta.validation.Valid;
@@ -33,8 +34,26 @@ public record AppProperties(
         @Valid @NotNull Coupon coupon,
         @Valid @NotNull Purchase purchase,
         @Valid @NotNull MallConnect mallConnect,
+        Sales sales,
         Tossplace tossplace        // 일부러 @NotNull 없음: secret 이 비어도 서버는 뜨고, 웹훅만 503 이 된다
 ) {
+    @ConstructorBinding
+    public AppProperties {
+        sales = sales == null ? new Sales(false) : sales;
+    }
+
+    /** 기존 설정을 직접 구성하는 호출은 주간 자동 실행을 켜지 않는다. */
+    public AppProperties(Cors cors, Jwt jwt, Verification verification, Crypto crypto, External external,
+                         Session session, Sens sens, Internal internal, Inventory inventory, AiService aiService,
+                         Forecast forecast, TrendKeyword trendKeyword, Coupon coupon, Purchase purchase,
+                         MallConnect mallConnect, Tossplace tossplace) {
+        this(cors, jwt, verification, crypto, external, session, sens, internal, inventory, aiService,
+                forecast, trendKeyword, coupon, purchase, mallConnect, new Sales(false), tossplace);
+    }
+
+    /** 주간 매출 분석 정기 작업. 로컬·테스트는 끄고 dev에서 켠다. */
+    public record Sales(boolean weeklyAnalysisJobEnabled) {}
+
     public record Cors(@NotNull List<String> allowedOrigins) {}
 
     public record Jwt(@NotBlank String secret, @NotNull Duration accessTokenTtl, @NotNull Duration refreshTokenTtl) {}

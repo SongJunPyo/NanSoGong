@@ -92,3 +92,14 @@ test('주간 정비 알림: 재고를 못 받았으면(조회 중 · 실패) "0�
   assert.equal(failed.description, '원두 · 우유 · 컵 외 4개 · 확인 상태를 불러오지 못했어요')
   assert.equal(failed.to, '/inventory/adjust')
 })
+
+
+test('주간 매출 알림 버전은 제안 번호와 충돌하지 않고 저장·다시 읽기·새 버전 정리를 지원한다', () => {
+  let saved
+  const storage = { setItem: (_key, value) => { saved = value }, getItem: () => saved }
+  saveNotificationState(storage, 'member-store', { read: [7, 'weekly-sales:7'], hidden: ['weekly-sales:7'] })
+  const state = loadNotificationState(storage, 'member-store')
+  assert.deepEqual(state, { read: [7, 'weekly-sales:7'], hidden: ['weekly-sales:7'] })
+  assert.deepEqual(pruneNotificationState(state, [7, 'weekly-sales:8']), { read: [7], hidden: [] })
+  assert.deepEqual(pruneNotificationState(state, null), state)
+})

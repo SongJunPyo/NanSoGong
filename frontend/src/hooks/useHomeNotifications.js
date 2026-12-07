@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { notificationApi } from '@/api/notification'
+import { useWeeklyAnalysis } from '@/features/sales/useWeeklyAnalysis'
 import { toast } from '@/components/ui/toast'
 import { useStockSummaries } from '@/features/inventory/queries'
 import { useAuthStore } from '@/store/useAuthStore'
@@ -37,6 +38,8 @@ export function useHomeNotifications() {
     refetchInterval: REFRESH_MS,
   })
   const suggestions = useMemo(() => (query.data?.content ?? []).filter((suggestion) => !isSetSuggestion(suggestion)), [query.data])
+  const weekly = useWeeklyAnalysis()
+  const weeklyNotification = weekly.isSuccess ? weekly.data?.notification : null
   const hasWeekly = suggestions.some(isWeeklyCount)
   const stocks = useStockSummaries({ enabled: hasWeekly })
 
@@ -47,7 +50,8 @@ export function useHomeNotifications() {
   // 바꿀 때 지금 목록에 없는 번호(닫힌 · 새 버전으로 바뀐 알림)는 버린다 (저장 값이 계속 쌓이지 않게).
   // 목록을 끝까지 읽었을 때만 (최대 쪽 수에서 멈췄으면 뒤쪽 알림의 읽음 · 지움을 지우지 않게)
   // 되돌리기는 토스트가 늦게 부르므로 그때의 목록을 모른다 → 버리지 않는다
-  const currentIds = query.isSuccess && query.data.complete ? suggestions.map((s) => s.suggestionId) : null
+  const currentIds = query.isSuccess && query.data.complete && weekly.isSuccess
+    ? [...suggestions.map((s) => s.suggestionId), ...(weeklyNotification ? [weeklyNotification.id] : [])] : null
   const update = (change, { prune = true } = {}) => setSaved((prev) => {
     const base = prev.key === key ? prev : { key, ...loadNotificationState(browserStorage(), key) }
     const next = pruneNotificationState(change(base), prune ? currentIds : null)
@@ -58,6 +62,9 @@ export function useHomeNotifications() {
   const notifications = suggestions
     .filter((s) => !state.hidden.includes(s.suggestionId))
     .map((s) => toNotification(s, { readIds: state.read, stocks: stocks.isSuccess ? (stocks.data?.content ?? []) : null, stocksError: stocks.isError }))
+  if (weeklyNotification && !state.hidden.includes(weeklyNotification.id)) notifications.push({
+    ...weeklyNotification, severity: 'normal', read: state.read.includes(weeklyNotification.id),
+  })
   const unreadCount = notifications.filter((notification) => !notification.read).length
 
   const markRead = (ids) => update((current) => ({ ...current, read: [...new Set([...current.read, ...ids])] }))
@@ -72,9 +79,9 @@ export function useHomeNotifications() {
   return {
     notifications,
     unreadCount,
-    isPending: ready && query.isPending,
+    isPending: ready && (query.isPending || weekly.isPending),
     isSaving: false,
-    error: query.error,
+    error: query.error ?? weekly.error,
     markRead: (id) => markRead([id]),
     markAllRead: () => markRead(notifications.filter((item) => !item.read).map((item) => item.id)),
     remove: (id) => hide([id]),

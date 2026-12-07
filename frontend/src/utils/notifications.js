@@ -89,7 +89,7 @@ export function notificationStateKey(memberId, storeId) {
 export function loadNotificationState(storage, key) {
   try {
     const saved = JSON.parse(storage?.getItem(key) ?? 'null')
-    const ids = (value) => (Array.isArray(value) ? value.filter((id) => Number.isInteger(id)) : [])
+    const ids = (value) => (Array.isArray(value) ? value.filter((id) => Number.isInteger(id) || (typeof id === 'string' && /^weekly-sales:[1-9]\d*$/.test(id))) : [])
     return saved ? { read: ids(saved.read), hidden: ids(saved.hidden) } : EMPTY_NOTIFICATION_STATE
   } catch {
     return EMPTY_NOTIFICATION_STATE

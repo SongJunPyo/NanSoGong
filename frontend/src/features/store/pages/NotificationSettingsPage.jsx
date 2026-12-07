@@ -1,10 +1,14 @@
 import { Screen } from '@/components/common/layout'
 import { Card, Chips, Toggle } from '@/components/common/ui'
+import WeeklyAnalysisSettings from '../components/WeeklyAnalysisSettings'
+import { useAnalysisScope } from '@/features/sales/useWeeklyAnalysis'
 
 /** 55 알림 설정 */
 export default function NotificationSettingsPage() {
+  const scope = useAnalysisScope()
   return (
     <Screen title="알림 설정">
+      <WeeklyAnalysisSettings key={`${scope.memberId}:${scope.sessionEpoch}:${scope.storeId}`} scope={scope} />
       <Card tone="line" pad="px-4 py-1" gap="gap-0">
         <Toggle label="주간 재고 정비" desc="매주 월요일 오전 9시" />
         <Toggle label="소비기한 임박" />

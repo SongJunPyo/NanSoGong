@@ -105,6 +105,7 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 
 | 항목 | 규칙 |
 |---|---|
+| 주간 자동 분석 | Spring이 월요일 09:00부터 수집 완료·판매 존재를 확인하고 기존 COMBINED 입력으로 실행한다. 일정·재시도·결과 재사용·회원 표시 설정은 [주간 분석 업무 규칙](domain.md#매출-ai-원인-분석--운영-제안-247)을 따른다. 새 Python 그래프나 모드별 AI 호출을 만들지 않는다 |
 | 작업 입력 | `scope` · `from` · `to` · `compareFrom` · `compareTo`와 선택적 `stage` · `actionTypes` · `diagnosisJobId`. 단계 생략은 COMBINED, DIAGNOSIS는 원인만, ACTIONS는 선택 주제와 기준 진단이 필수다. 운영 분석은 접수가 `scope` 로 입력 모양을 고른다 (`SALES` 는 이 모양, `HOME` 은 [홈 AI 운영 분석](#홈-ai-운영-분석)). `scope` 가 없거나 모르는 값이거나 그 `scope` 의 칸이 맞지 않으면 접수에서 400 `INVALID_JOB_INPUT` 이다 |
 | 맥락 | `sales-analysis-context` 를 한 번 읽는다: Spring이 계산한 두 기간의 매출 · 요일별 평균 · 비용 · 예상 이익 · 증감, 부족한 자료 코드(`missing`), 검토 대기 제안 목록. 404 · 409 면 LLM 을 부르지 않고 `FAILED`(`SPRING_REJECTED`)로 끝낸다 |
 | 맥락 조회 대기 | Python HTTP 클라이언트는 모든 맥락 조회(`*-context`: 레시피 · 메뉴 개선 · 신메뉴 추천 · 쿠폰 · 발주 · 매출 · 홈 분석)와 트렌드 조회 · 쿠폰 조건 검증(`CONTEXT_TIMEOUT`)에서 다음 응답 데이터 조각을 받을 때까지 최대 60초 기다린다 (`read` 제한). 전체 응답 시간의 상한은 아니다. 연결·전송·풀 대기는 각각 기본 10초를 유지한다. 상품 조회(`lookup_item_product` · `search_item_products`)는 예외로 `LOOKUP_TIMEOUT`을 사용해 연결·읽기·전송·풀 대기를 각각 60초로 둔다. 그 밖의 내부 요청(결과 저장·진행 보고·레시피 · 발주 계획 검증 등)은 기본 10초를 따른다. 시간 초과를 가짜 맥락이나 분석 성공으로 바꾸지 않는다 |
@@ -133,6 +134,7 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 
 | 항목 | 규칙 |
 |---|---|
+| 주간 자동 분석 | Spring이 월요일 09:00부터 수집 완료·판매 존재를 확인하고 기존 COMBINED 입력으로 실행한다. 일정·재시도·결과 재사용·회원 표시 설정은 [주간 분석 업무 규칙](domain.md#매출-ai-원인-분석--운영-제안-247)을 따른다. 새 Python 그래프나 모드별 AI 호출을 만들지 않는다 |
 | 작업 입력 | `scope` · `businessDate` (시작한 한국 날짜) |
 | 작업 연결 | 작업 종류가 매출 분석과 같아서 접수는 `scope` 로 입력 모델을, 워커는 `scope` 로 핸들러를 고른다 (`ai/app/jobs/handlers.py` 의 `OperationsAnalysisJobInput` · `ScopedHandlers`). LangSmith 태그는 `home-analysis` |
 | 맥락 | `home-analysis-context` 를 한 번 읽는다: 오늘 매출과 지난주 같은 요일 매출 · 증감, 재고 확인 대상, 미입고 발주, 날씨, 공휴일, 부족한 자료 코드(`missing`), 결정 대기 제안 목록. 읽지 못한 묶음은 `null` 이고 0 으로 바꾸지 않는다. 404 · 409 면 LLM 을 부르지 않고 `FAILED`(`SPRING_REJECTED`)로 끝낸다 |
