@@ -3,7 +3,7 @@
     cd demo-mall && npm run dev                                  # 먼저 새벽곳간을 띄운다 (http://localhost:3100)
     cd ai
     python -m tests.manual.try_executor_checkout                 # 우유(기본) 2개 + 원두(홀빈) 1개
-    python -m tests.manual.try_executor_checkout --item 5100102:51001021:기본:3 --item 5100201:51002011:홀빈:1
+    python -m tests.manual.try_executor_checkout --item 5100102:51001021:기본:3:새벽곳간 --item 5100201:51002011:홀빈:1:한빛로스터스
     python -m tests.manual.try_executor_checkout --show-pages    # 모델이 받은 화면 글(가린 것)도 출력
 
 - Spring · Docker 를 쓰지 않는다. 쇼핑몰 연결 토큰은 쇼핑몰 연결 API 로 직접 받는다 (시드 회원 cafe01, 개발 서버 기본 비밀값.
@@ -47,7 +47,8 @@ MALL = "http://localhost:3100"
 REDIRECT_URI = "http://localhost:5173/settings/integrations/malls/saebyeok/callback"
 RETURN_URL = "http://localhost:5173/"
 COMMAND_TOKEN = "manual-check-command-token"           # 이 프로세스 안의 실행기용 (실제 토큰 아님)
-DEFAULT_ITEMS = ["5100102:51001021:기본:2", "5100201:51002011:홀빈:1"]
+# 판매자는 쇼핑몰의 실제 판매자와 같아야 한다 (목표에 "판매자가 다르면 담지 않는다"가 있다)
+DEFAULT_ITEMS = ["5100102:51001021:기본:2:새벽곳간", "5100201:51002011:홀빈:1:한빛로스터스"]
 
 
 def connect_token(mall: str) -> str:
@@ -65,13 +66,13 @@ def connect_token(mall: str) -> str:
 
 
 def checkout_command(items: list[str]) -> CreateCheckoutCommand:
-    """--item 상품번호:옵션번호:옵션이름:수량 → CREATE_CHECKOUT 명령 (실제 명령과 같은 모양)."""
+    """--item 상품번호:옵션번호:옵션이름:수량:판매자 → CREATE_CHECKOUT 명령 (실제 명령과 같은 모양)."""
     now = datetime.now(UTC)
     lines = []
     for n, item in enumerate(items, start=1):
-        product_id, option_id, option_name, qty = item.split(":")
+        product_id, option_id, option_name, qty, seller = item.split(":", 4)
         lines.append({"approvalId": n, "productId": product_id, "optionId": option_id, "optionName": option_name,
-                      "qty": int(qty), "sellerName": "새벽곳간", "deliverBy": (now + timedelta(days=7)).date().isoformat()})
+                      "qty": int(qty), "sellerName": seller, "deliverBy": (now + timedelta(days=7)).date().isoformat()})
     return COMMAND_ADAPTER.validate_python({
         "commandId": str(uuid4()), "storeId": 1, "type": "CREATE_CHECKOUT",
         "issuedAt": now.isoformat(), "expiresAt": (now + timedelta(minutes=10)).isoformat(),
@@ -119,7 +120,7 @@ async def run(command: CreateCheckoutCommand, picker: ShowingPicker) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="실제 데모 쇼핑몰 · 실제 모델로 주문서 명령 하나를 돌려 본다")
-    parser.add_argument("--item", action="append", help="상품번호:옵션번호:옵션이름:수량 (여러 번)")
+    parser.add_argument("--item", action="append", help="상품번호:옵션번호:옵션이름:수량:판매자 (여러 번)")
     parser.add_argument("--env-file", type=Path, default=Path(__file__).resolve().parents[3] / ".env")
     parser.add_argument("--show-pages", action="store_true", help="모델이 받은 화면 글(가린 것)도 출력")
     args = parser.parse_args()

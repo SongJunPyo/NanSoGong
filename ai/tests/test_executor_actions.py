@@ -12,7 +12,7 @@ import pytest
 pytest.importorskip("playwright")
 
 from app.models.browser import BrowserErrorCode  # noqa: E402
-from executor.actions import ActionError, BrowserActions, LoggedOutError, Outcome, role_and_name  # noqa: E402
+from executor.actions import ActionError, BrowserActions, LoggedOutError, Outcome, pick_option, role_and_name  # noqa: E402
 from tests.fake_mall_site import GOOD_TOKEN, FakeSite, open_session, run, shop_pages  # noqa: E402
 
 @pytest.fixture
@@ -220,9 +220,25 @@ def test_type_on_select_picks_option_by_name(mall, tmp_path):
         assert await b.actions.type(select, "홀빈 (22,000원)") == Outcome.OK
         assert await b.session.page.locator("#picked").text_content() == "홀빈 (22,000원)"
 
-        await b.fails(b.actions.type(select, "홀빈"), REF_NOT_FOUND)           # 이름이 완전히 같아야 한다
-        await b.fails(b.actions.type(select, "드립용 분쇄 (22,000원)"), REF_NOT_FOUND)
-        assert await b.session.page.locator("#picked").text_content() == "홀빈 (22,000원)"
+        assert await b.actions.type(select, "에스프레소용 분쇄") == Outcome.OK      # 명령의 옵션 이름 (끝 괄호의 가격 없이)
+        assert await b.session.page.locator("#picked").text_content() == "에스프레소용 분쇄 (22,000원)"
+
+        with pytest.raises(ActionError) as error:
+            await b.actions.type(select, "드립용 분쇄")
+        assert error.value.code == REF_NOT_FOUND                            # 없는 항목: 다시 고를 수 있게 항목 이름을 알린다
+        assert error.value.message == ("선택칸에 그 이름의 항목이 없습니다. 항목: 상품을 선택해주세요, 홀빈 (22,000원), "
+                                       "에스프레소용 분쇄 (22,000원)")
+        assert await b.session.page.locator("#picked").text_content() == "에스프레소용 분쇄 (22,000원)"
+
+
+def test_pick_option_matches_name_without_trailing_price_only_when_one_fits():
+    options = ["홀빈 (22,000원)", "홀빈 (1kg) (39,000원)", "분쇄 (22,000원)", "분쇄", "드립 (200g)"]
+    assert pick_option(options, " 홀빈 (22,000원) ") == 0                 # 이름이 같은 항목이 먼저다
+    assert pick_option(options, "홀빈") == 0
+    assert pick_option(options, "홀빈 (1kg)") == 1
+    assert pick_option(options, "분쇄") == 3                              # 같은 이름이 있으면 그것
+    assert pick_option(options, "드립") is None                           # 가격이 아닌 괄호는 떼지 않는다 (다른 포장)
+    assert pick_option(["분쇄 (22,000원)", "분쇄 (23,000원)"], "분쇄") is None  # 가격을 빼면 둘이 같다: 고르지 않는다
 
 
 def test_type_on_button_is_rejected(mall, tmp_path):

@@ -13,7 +13,8 @@ contracts/browser-tools/README.md 의 요청 · 오류를 따른다. 행동 하�
 
 🚨 가정
 - 입력(type)을 선택칸(<select>)에 쓰면 그 글과 이름이 같은 항목을 고른다. 데모 쇼핑몰은 옵션을 선택칸으로 고르는데
-  선택칸의 항목에는 번호가 붙지 않아 누를 수 없기 때문이다
+  선택칸의 항목에는 번호가 붙지 않아 누를 수 없기 때문이다. 같은 이름이 없으면 끝의 가격 괄호(쇼핑몰이 붙인다)를 뺀 이름이
+  같은 항목이 하나일 때 그 항목을 고른다 (명령의 옵션 이름은 "홀빈", 화면의 항목은 "홀빈 (22,000원)")
 - 누를 수 없는 상태(비활성)의 요소, 입력할 수 없는 요소, 선택칸에 없는 항목은 REF_NOT_FOUND 로 답한다.
   AI 워커는 이 오류를 받으면 화면을 다시 읽고 계속한다 (INVALID_ACTION 은 계약 위반으로 보고 작업을 멈춘다)
 - 누른 뒤 요청이 잦아들 때까지 잠깐 기다린다 (쇼핑몰은 버튼을 누른 조금 뒤에 주소를 바꾼다). 그 뒤에 바뀌는 주소는 다음 행동 때 본다
@@ -27,6 +28,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import Error as PlaywrightError, Locator
 
 from app.models.browser import BrowserErrorCode
+from app.page_text import mask_value
 from executor.pages import PageKind, classify, click_error, is_mall_url, navigation_error
 from executor.session import MallSession
 
@@ -35,6 +37,7 @@ SETTLE_SECONDS = 3.0                            # 행동 뒤 요청이 잦아들
 QUIET_SECONDS = 0.3                             # 이만큼 요청 · 주소 변화가 없으면 화면이 자리를 잡았다고 본다
 _REF = re.compile(r"[0-9A-Za-z]{1,20}")         # 번호는 영문 · 숫자뿐이다 (선택자에 다른 글자가 섞이지 않게)
 # 화면 글 한 줄: - 역할 "이름" [표시] [ref=e2]: 글. 번호는 표시 자리에 있는 것만 본다 (이름 · 글 안의 '[ref=…]' 는 화면 내용이다)
+_TRAILING_PRICE = re.compile(r"\s*\(\s*[\d,]+원\s*\)$")  # 항목 이름 끝의 가격 괄호: "홀빈 (22,000원)" → "홀빈"
 _LINE = re.compile(r'^\s*- (?P<role>[\w-]+)(?: "(?P<name>(?:[^"\\]|\\.)*)")?(?P<marks>(?: \[[^\]]*\])*)')
 
 # 요소가 무엇을 받는지: 선택칸이면 항목 이름들, 글을 넣는 칸이면 'TEXT', 그 밖에는 null
@@ -66,11 +69,23 @@ class Outcome(StrEnum):
 
 
 class ActionError(Exception):
-    """그 행동을 하지 않았거나 되돌렸다. 메시지에 주소 · 화면 글을 넣지 않는다."""
+    """그 행동을 하지 않았거나 되돌렸다. message 는 선택칸에 없는 항목일 때만 그 선택칸의 항목 이름을 담는다
+    (항목마다 가린다. 그 밖의 주소 · 화면 글은 넣지 않는다)."""
 
-    def __init__(self, code: BrowserErrorCode):
+    def __init__(self, code: BrowserErrorCode, message: str | None = None):
         super().__init__(code.value)
         self.code = code
+        self.message = message
+
+
+def pick_option(options: list[str], text: str) -> int | None:
+    """선택칸에서 고를 항목 번호. 이름이 같은 항목, 없으면 끝의 가격 괄호를 뺀 이름이 같은 항목이 하나뿐일 때 그 항목.
+    가격이 아닌 괄호("(200g)" 등)는 떼지 않는다: 다른 포장 · 품절 항목을 고르지 않게."""
+    wanted = text.strip()
+    if wanted in options:
+        return options.index(wanted)
+    loose = [n for n, option in enumerate(options) if _TRAILING_PRICE.sub("", option) == wanted]
+    return loose[0] if len(loose) == 1 else None
 
 
 class LoggedOutError(Exception):
@@ -121,7 +136,7 @@ class BrowserActions:
         return await self._after(by_click=True)
 
     async def type(self, ref: str, text: str) -> Outcome:
-        """입력칸의 글을 text 로 바꾼다 (엔터는 누르지 않는다). 선택칸이면 text 와 이름이 같은 항목을 고른다."""
+        """입력칸의 글을 text 로 바꾼다 (엔터는 누르지 않는다). 선택칸이면 text 와 이름이 같은 항목을 고른다 (pick_option)."""
         self._role_and_name(ref)
         element = await self._find(ref)
         try:
@@ -133,9 +148,10 @@ class BrowserActions:
                     raise ActionError(BrowserErrorCode.REF_NOT_FOUND)
                 await element.fill(text)
             else:
-                if text.strip() not in kind:
-                    raise ActionError(BrowserErrorCode.REF_NOT_FOUND)   # 그 이름의 항목이 없다
-                await element.select_option(index=kind.index(text.strip()))
+                index = pick_option(kind, text)
+                if index is None:                                       # AI 가 다시 고를 수 있게 항목 이름을 알린다
+                    raise ActionError(BrowserErrorCode.REF_NOT_FOUND, "선택칸에 그 이름의 항목이 없습니다. 항목: " + ", ".join(map(mask_value, kind)))
+                await element.select_option(index=index)
         except PlaywrightError:
             raise ActionError(BrowserErrorCode.PAGE_ERROR) from None
         return await self._after(by_click=True)
