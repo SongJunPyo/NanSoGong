@@ -152,12 +152,17 @@ export async function deleteSession(token) {
 
 /**
  * 주문서를 만든다. 같은 계정의 결제 안 된 이전 주문서는 만료시킨다 (lib/checkout.js 규칙, 계정당 결제할 수 있는 주문서 하나).
- * items · amounts 는 부르는 쪽이 만든 값. 돌아갈 주소는 회원이 연결 때 등록한 주소를 쓴다.
+ * build(잠근 회원) 가 { source, items, amounts, addressId } 또는 { code, message } 를 돌려준다. code 면 아무것도 바꾸지 않고 그대로 돌려준다.
+ * 돌아갈 주소는 회원이 연결 때 등록한 주소를 쓴다.
  */
-export async function createCheckout(mall, loginId, { source, items, amounts, addressId }, nowMs = Date.now()) {
+export async function createCheckout(mall, loginId, build, nowMs = Date.now()) {
   return tx(async (c) => {
     const locked = await lockMember(c, mall, loginId);
     if (!locked) return null;
+    // 잠근 회원(장바구니)으로 줄을 만든다. 잠그기 전에 읽으면 커밋 전인 담기가 빠질 수 있다
+    const input = build(locked.member);
+    if (input.code) return input;
+    const { source, items, amounts, addressId } = input;
     const open = await c.query(
       `SELECT * FROM mall_checkout WHERE mall = $1 AND login_id = $2 AND status IN ('OPEN', 'PLACED')`, [mall, loginId]);
     const pending = await c.query(

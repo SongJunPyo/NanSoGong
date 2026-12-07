@@ -13,7 +13,7 @@ const NOW = Date.parse('2026-12-08T01:00:00Z');
 const MIN = 60 * 1000;
 
 const ITEM = { dealNo: 'D1', productNo: 'P1', sellerId: 'S1', sellerName: '판매자', name: '우유', optionName: null, quantity: 3, basePrice: 1000, salesPrice: 900, expectedDeliveryDate: '2026-12-09' };
-const input = (source = 'CART') => ({ source, items: [ITEM], amounts: { total: 2700 }, addressId: 'AD1' });
+const input = (source = 'CART') => () => ({ source, items: [ITEM], amounts: { total: 2700 }, addressId: 'AD1' });
 const ADDRESS = { id: 'AD1', label: '매장', address1: '가상로 12', address2: '1층', isDefault: true };
 
 describe('repo (DB)', { skip: !URL_ && 'TEST_DATABASE_URL 없음' }, () => {
@@ -58,6 +58,31 @@ describe('repo (DB)', { skip: !URL_ && 'TEST_DATABASE_URL 없음' }, () => {
     const member = await repo.getMember(MALL, 'cafe01');
     assert.deepEqual(member.cart, [{ dealNo: 'D1', quantity: 2, selected: true }]);   // 결제한 3개만 빠진다
     assert.equal(member.defaultPayment, 'TOSS_PAY');
+  });
+
+  test('장바구니 저장이 커밋 전이면 주문서는 그 저장을 기다렸다가 담긴 장바구니로 만든다', async () => {
+    await repo.updateMember(MALL, 'cafe01', { cart: [] });
+    const saving = await db.pool().connect();
+    try {
+      await saving.query('BEGIN');
+      await saving.query('SELECT 1 FROM mall_member WHERE mall = $1 AND login_id = $2 FOR UPDATE', [MALL, 'cafe01']);
+      await saving.query('UPDATE mall_member SET cart = $3 WHERE mall = $1 AND login_id = $2',
+        [MALL, 'cafe01', JSON.stringify([{ dealNo: 'D1', quantity: 3, selected: true }])]);
+      const creating = repo.createCheckout(MALL, 'cafe01', (m) => ({ source: 'CART', items: m.cart, amounts: {}, addressId: 'AD1' }), NOW);
+      await new Promise((r) => setTimeout(r, 100));
+      await saving.query('COMMIT');
+      const ck = await creating;
+      assert.deepEqual(ck.items, [{ dealNo: 'D1', quantity: 3, selected: true }]);
+    } finally {
+      saving.release();
+    }
+  });
+
+  test('줄을 만들 수 없으면(code) 주문서를 만들지 않고 이전 주문서도 그대로 둔다', async () => {
+    const open = await repo.createCheckout(MALL, 'cafe01', input(), NOW);
+    const res = await repo.createCheckout(MALL, 'cafe01', () => ({ code: 'ADDRESS_REQUIRED', message: '배송지' }), NOW);
+    assert.deepEqual(res, { code: 'ADDRESS_REQUIRED', message: '배송지' });
+    assert.equal((await repo.getCheckout(MALL, open.id)).status, 'OPEN');
   });
 
   test('다른 계정은 주문 · 결제를 할 수 없다', async () => {

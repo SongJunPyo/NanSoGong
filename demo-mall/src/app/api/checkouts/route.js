@@ -4,7 +4,7 @@
 import { MALL_ID } from '@/mall/config';
 import { api, json, readJson } from '@/server/http';
 import { checkoutInput } from '@/server/mall';
-import { createCheckout, getMember } from '@/server/repo';
+import { createCheckout } from '@/server/repo';
 import { currentLoginId } from '@/server/session';
 
 export const dynamic = 'force-dynamic';
@@ -13,9 +13,8 @@ export const POST = api(async (request) => {
   const loginId = await currentLoginId();
   if (!loginId) return json(401, { error: 'login_required', code: 'LOGIN_REQUIRED' });
   const body = await readJson(request);
-  const member = await getMember(MALL_ID, loginId);
-  const input = checkoutInput(member, body?.items ?? null);
-  if (input.code) return json(400, { error: 'invalid_request', code: input.code, message: input.message });
-  const checkout = await createCheckout(MALL_ID, loginId, input);
-  return json(200, { checkoutId: checkout.id });
+  const res = await createCheckout(MALL_ID, loginId, (member) => checkoutInput(member, body?.items ?? null));
+  if (!res) return json(401, { error: 'login_required', code: 'LOGIN_REQUIRED' });
+  if (res.code) return json(400, { error: 'invalid_request', code: res.code, message: res.message });
+  return json(200, { checkoutId: res.id });
 });
