@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import * as auth from '@/api/auth'
+import * as lock from '@/api/lock'
 import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { useSignupStore } from '@/store/useSignupStore'
@@ -61,7 +62,7 @@ export function useLogin() {
   const task = useMutation({ mutationKey: ['auth', 'login'], retry: false, gcTime: 0,
     mutationFn: async (input) => {
       const epoch = useAuthStore.getState().sessionEpoch
-      const session = await auth.login(input)
+      const session = input.deviceKey ? await pinLogin(input) : await auth.login(input)
       let stores, user
       try { [user, stores] = await Promise.all([auth.getCurrentUser(session.accessToken), auth.getMyStores(session.accessToken)]) }
       catch (error) {
@@ -81,7 +82,16 @@ export function useLogin() {
       navigate(loginDestination(stores), { replace: true })
     },
   })
-  return { pending: task.isPending, error: task.error, clearError: task.reset, submit: (input) => task.mutate(input) }
+  return { pending: task.isPending, error: task.error, clearError: task.reset, submit: (input, options) => task.mutate(input, options) }
+}
+
+/** 간편 로그인. 기기 등록이 풀렸으면(401 · 403) 기기 키를 지워 아이디 로그인으로 돌아가게 한다 */
+async function pinLogin(input) {
+  try { return await lock.pinLogin(input) }
+  catch (error) {
+    if (lock.deviceReleased(error)) lock.lockDevice.forget()
+    throw error
+  }
 }
 
 export function useLogout() {

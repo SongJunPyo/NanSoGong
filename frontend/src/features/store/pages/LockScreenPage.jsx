@@ -1,48 +1,55 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { Delete, Lock } from 'lucide-react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Lock } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Button } from '@/components/common/ui'
-import { cn } from '@/lib/utils'
+import PinPad from '@/components/auth/PinPad'
+import { verifyLockPin } from '@/api/lock'
+import { useAuthStore } from '@/store/useAuthStore'
+import { useLockStore } from '@/store/useLockStore'
+import { LOCK_SCREEN_LABELS, lockedScreen, unlockDestination } from '@/utils/lock'
 
-/** 57 잠금 화면 */
+/** 57 잠금 화면: 잠금 비밀번호를 서버에서 확인하고 가려던 화면으로 보낸다 */
 export default function LockScreenPage() {
+  const [params] = useSearchParams()
+  const destination = unlockDestination(params.get('to'))
+  const label = LOCK_SCREEN_LABELS[lockedScreen(destination.split(/[?#]/)[0])] ?? '민감 정보'
   const [pin, setPin] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
   const navigate = useNavigate()
-  const press = (k) => {
-    if (k === 'del') return setPin(pin.slice(0, -1))
-    const next = (pin + k).slice(0, 6)
+
+  async function change(next) {
     setPin(next)
-    if (next.length === 6) setTimeout(() => navigate('/sales'), 150)
+    setError(null)
+    if (next.length < 6) return
+    const epoch = useAuthStore.getState().sessionEpoch
+    setBusy(true)
+    try {
+      await verifyLockPin(next)
+      useLockStore.getState().unlock(epoch)
+      navigate(destination, { replace: true })
+    } catch (failure) {
+      setError(failure)
+      setPin('')
+    } finally {
+      setBusy(false)
+    }
   }
+
+  const mustReset = error?.status === 403 || error?.status === 409
   return (
-    <Screen title="매출" center>
+    <Screen title={label} center>
       <Lock size={40} className="mt-8 text-woori-deep" fill="currentColor" fillOpacity={0.15} />
       <p className="text-center text-[20px] font-bold text-ink whitespace-pre-line">
-        {'매출 정보를 보려면\n비밀번호를 입력하세요'}
+        {`${label} 정보를 보려면\n잠금 비밀번호를 입력하세요`}
       </p>
-      <div className="flex gap-3.5">
-        {Array.from({ length: 6 }, (_, i) => (
-          <span key={i} className={cn('size-3.5 rounded-full', i < pin.length ? 'bg-woori-deep' : 'bg-line')} />
-        ))}
-      </div>
-      <div className="grid w-full grid-cols-3 gap-2">
-        {['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].map((k, i) =>
-          k === '' ? (
-            <span key={i} />
-          ) : (
-            <button
-              key={i}
-              type="button"
-              onClick={() => press(k)}
-              className="flex h-14 items-center justify-center rounded-[14px] bg-surface-muted text-[22px] font-medium text-ink"
-            >
-              {k === 'del' ? <Delete size={22} /> : k}
-            </button>
-          ),
-        )}
-      </div>
-      <Button variant="text">생체 인증으로 열기</Button>
+      {error && <p role="alert" className="text-center text-label text-danger">{error.message}</p>}
+      {mustReset ? (
+        <Button to="/settings/lock">잠금 비밀번호 다시 정하기</Button>
+      ) : (
+        <PinPad value={pin} onChange={change} disabled={busy} />
+      )}
     </Screen>
   )
 }

@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { notificationApi } from '@/api/notification'
 import { toast } from '@/components/ui/toast'
 import { useStockSummaries } from '@/features/inventory/queries'
 import { useStoreScope } from '@/hooks/useStoreScope'
 import { isSetSuggestion } from '@/utils/suggestion'
 import {
-  isWeeklyCount, loadNotificationState, notificationStateKey, pruneNotificationState, saveNotificationState, toNotification,
+  failedDecisionIds, isWeeklyCount, loadNotificationState, notificationStateKey, pruneNotificationState, saveNotificationState, toNotification,
 } from '@/utils/notifications'
 
 // 알림 목록은 1분마다 다시 읽는다 (재고 부족 알림은 서버가 10분마다, 주간 정비 알림은 월요일 09:00 에 만든다)
@@ -21,14 +21,17 @@ function browserStorage() {
 }
 
 /**
- * 헤더 알림: 결정 전 운영 제안 · 알림을 서버에서 읽고, 읽음 · 지움은 이 브라우저에 회원 · 매장별로 남긴다.
+ * 헤더 알림: 결정 전 운영 제안 · 알림을 서버에서 읽고, 읽음은 이 브라우저에 회원 · 매장별로 남긴다.
+ * 지움: 재고 알림은 서버에 확인(ACKNOWLEDGED)으로 보내고 (#404, 되돌릴 수 없다), 다른 제안은 이 브라우저에서만 숨긴다.
  * 주간 정비 알림이 있으면 재고 현황을 함께 읽어 몇 개를 셌는지 보여 준다 (재고 화면과 같은 캐시라 실사를 등록하면 바로 바뀐다).
  */
 export function useHomeNotifications() {
   const { memberId, epoch, storeId } = useStoreScope()
   const ready = Boolean(memberId && storeId)
+  const queryKey = ['notifications', memberId, epoch, storeId]
+  const queryClient = useQueryClient()
   const query = useQuery({
-    queryKey: ['notifications', memberId, epoch, storeId],
+    queryKey,
     queryFn: ({ signal }) => notificationApi.getAllOpenSuggestions(storeId, { signal }),
     enabled: ready,
     refetchInterval: REFRESH_MS,
@@ -58,19 +61,40 @@ export function useHomeNotifications() {
   const unreadCount = notifications.filter((notification) => !notification.read).length
 
   const markRead = (ids) => update((current) => ({ ...current, read: [...new Set([...current.read, ...ids])] }))
+  const unhide = (ids) => update((current) => ({ ...current, hidden: current.hidden.filter((id) => !ids.includes(id)) }), { prune: false })
+
+  // 재고 알림 확인 (#404). 지우는 즉시 숨기고, 서버가 받지 못한 것만 다시 보인다. 끝나면 목록을 다시 읽는다
+  const acknowledge = useMutation({
+    mutationFn: (ids) => Promise.allSettled(ids.map((id) => notificationApi.decideStockAlert(storeId, id, 'ACKNOWLEDGED'))),
+    onSuccess: (results, ids) => {
+      const failed = failedDecisionIds(ids, results)
+      if (!failed.length) return
+      unhide(failed)
+      const error = results[ids.indexOf(failed[0])].reason
+      toast(error?.message ?? '알림을 확인 처리하지 못했어요. 잠시 뒤 다시 지워 주세요.', { tone: 'error' })
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey }),
+  })
+
   const hide = (ids) => {
     if (!ids.length) return
+    const stockIds = ids.filter((id) => notifications.find((item) => item.id === id)?.stockAlert)
     update((current) => ({ ...current, hidden: [...new Set([...current.hidden, ...ids])] }))
-    toast(ids.length > 1 ? `알림 ${ids.length}개를 지웠어요` : '알림을 지웠어요', {
-      undo: () => update((current) => ({ ...current, hidden: current.hidden.filter((id) => !ids.includes(id)) }), { prune: false }),
-    })
+    const message = ids.length > 1 ? `알림 ${ids.length}개를 지웠어요` : '알림을 지웠어요'
+    if (stockIds.length) {
+      // 서버 확인은 되돌릴 수 없어서 [되돌리기] 를 붙이지 않는다
+      acknowledge.mutate(stockIds)
+      toast(message)
+    } else {
+      toast(message, { undo: () => unhide(ids) })
+    }
   }
 
   return {
     notifications,
     unreadCount,
     isPending: ready && query.isPending,
-    isSaving: false,
+    isSaving: acknowledge.isPending,
     error: query.error,
     markRead: (id) => markRead([id]),
     markAllRead: () => markRead(notifications.filter((item) => !item.read).map((item) => item.id)),
