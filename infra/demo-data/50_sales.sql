@@ -1,4 +1,4 @@
--- 🧾 최근 3년 판매 (실행일 기준 1095일, 한국 시간). setseed 로 매번 같은 난수
+-- 🧾 최근 3년 판매 (실행일 기준 1095일 + 오늘 적재 시각까지, 한국 시간). setseed 로 매번 같은 난수
 --   A 오피스: 평일 140건, 주말 ×0.32, 공휴일 ×0.25, 휴가철 · 연말 ×0.7, 출근 · 점심 피크
 --     + 월 계절성 · 궂은 날 · 근처 행사, 메뉴 계절성(여름 콜드브루 · 아이스티, 겨울 핫초코 · 딸기라떼) · 신메뉴 출시 (demo_season · demo_menu_pick)
 --   B 대학가: 105건, EXAM ×1.45 (저녁 ↑), VACATION ×0.5, 주말 ×0.75
@@ -13,9 +13,12 @@ SELECT setseed(0.20261124);
 \else
 SELECT (current_date - 1095)::text AS demo_sales_from \gset
 \endif
+-- 기본은 오늘까지. 오늘은 적재하는 시각 전 주문만 만든다 (미래 시각 판매가 재고 장부에 먼저 들어가지 않게)
 \if :{?demo_sales_through}
+\set demo_sales_cap_now false
 \else
-SELECT (current_date - 1)::text AS demo_sales_through \gset
+SELECT current_date::text AS demo_sales_through \gset
+\set demo_sales_cap_now true
 \endif
 \if :{?demo_sales_skip_coupon_events}
 \else
@@ -176,6 +179,10 @@ SELECT o.store_id, o.code, o.pos_integration_id, o.business_date, o.is_off, x.h,
        END AS dessert_p,
        o.r_coupon
 FROM o CROSS JOIN LATERAL (SELECT o.hours[1 + floor(o.r_hour * array_length(o.hours, 1))::int] AS h) AS x;
+
+\if :demo_sales_cap_now
+DELETE FROM demo_order WHERE ordered_at > now() - interval '15 minutes';   -- 취소 · 수신 시각(+10분)도 지금 전이 되게
+\endif
 
 -- 주문 항목: 메뉴 뽑기 → 옵션 12% → 최근 14일은 3% 가 미연결 신메뉴(M900) → 같은 메뉴 · 옵션은 한 줄로
 CREATE TEMP TABLE demo_line AS
