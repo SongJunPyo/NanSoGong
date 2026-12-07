@@ -17,6 +17,10 @@ import java.util.Optional;
 
 public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Long> {
 
+    /** 그 거래처로 낸 발주가 하나라도 있는지 (상태 무관, 거래처 삭제 확인 #567) */
+    boolean existsByStoreIdAndSupplierId(Long storeId, Long supplierId);
+
+
     /** 매장의 발주 하나. 다른 매장 발주면 비어 있다 */
     Optional<PurchaseOrder> findByIdAndStoreId(Long purchaseOrderId, Long storeId);
 

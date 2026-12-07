@@ -13,6 +13,7 @@ import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -23,7 +24,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 거래처 관리: 목록 · 상세 · 등록 · 수정 (#189). 삭제는 없다 (발주 · 품목이 참조한다) */
+/** 거래처 관리: 목록 · 상세 · 등록 · 수정 (#189) · 삭제 (#567, 발주 · 품목이 참조하지 않을 때만) */
 @RestController
 @RequestMapping("/api/stores/{storeId}/suppliers")
 @RequiredArgsConstructor
@@ -60,5 +61,12 @@ public class PurchaseSupplierController {
                                            @PathVariable Long supplierId,
                                            @Valid @RequestBody PurchaseSupplierUpdateRequest request) {
         return purchaseSupplierService.update(LoginMember.id(jwt), storeId, supplierId, request);
+    }
+
+    /** 거래처 삭제. 발주 기록이 있거나 주 거래처로 둔 품목이 있으면 409 */
+    @DeleteMapping("/{supplierId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long supplierId) {
+        purchaseSupplierService.delete(LoginMember.id(jwt), storeId, supplierId);
     }
 }

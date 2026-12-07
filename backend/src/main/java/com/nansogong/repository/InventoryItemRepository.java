@@ -64,4 +64,7 @@ public interface InventoryItemRepository extends JpaRepository<InventoryItem, Lo
 
     /** 같은 매장에 같은 이름의 사용 중 품목이 자기 말고 있는지 (수정할 때) */
     boolean existsByStoreIdAndNameAndActiveTrueAndIdNot(Long storeId, String name, Long itemId);
+
+    /** 그 거래처를 주 거래처로 둔 품목 수 (사용 중지 품목 포함, 거래처 삭제 확인 #567) */
+    long countByStoreIdAndDefaultSupplierId(Long storeId, Long defaultSupplierId);
 }

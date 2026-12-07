@@ -178,6 +178,7 @@ export function useInventoryItemsById(itemIds, { enabled = true } = {}) {
 export const useCreateSupplier = () => useInventoryServerMutation((storeId, body) => purchaseApi.createSupplier(storeId, body))
 export const useUpdateSupplier = () =>
   useInventoryServerMutation((storeId, { supplierId, body }) => purchaseApi.updateSupplier(storeId, supplierId, body))
+export const useDeleteSupplier = () => useInventoryServerMutation((storeId, supplierId) => purchaseApi.deleteSupplier(storeId, supplierId))
 
 /**
  * 품목 저장 → (공급처를 보냈으면) 구매 설정 저장. 둘은 따로 요청이라 품목만 저장되고 공급처가 실패할 수 있다:

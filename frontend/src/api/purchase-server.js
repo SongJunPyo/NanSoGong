@@ -59,5 +59,8 @@ export function createPurchaseApi(request) {
     // 수정은 통째로 바꾼다: 제휴 쇼핑몰 거래처는 mallKey 도 함께 보내야 지워지지 않는다
     updateSupplier: (storeId, supplierId, { name, orderChannel, contact = null, leadTimeDays = null, mallKey = null }) =>
       request(`${suppliers(storeId)}/${encodeURIComponent(supplierId)}`, json('PUT', { name, orderChannel, contact, leadTimeDays, mallKey })),
+    /** 거래처 삭제 (#567). 응답 없음(204). 발주 기록이 있거나 주 거래처로 둔 품목이 있으면 409 (서버 문구를 그대로 보여 준다) */
+    deleteSupplier: (storeId, supplierId) =>
+      request(`${suppliers(storeId)}/${encodeURIComponent(supplierId)}`, { method: 'DELETE' }),
   }
 }

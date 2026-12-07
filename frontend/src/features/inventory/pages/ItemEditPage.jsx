@@ -12,7 +12,7 @@ import { won } from '@/lib/format'
 import { useIsDesktop } from '@/hooks/useViewport'
 import { useMallConnections } from '@/features/integration/mallConnectQueries'
 import {
-  useCreateSupplier, useInventoryItem, usePurchaseSetting, useSaveInventoryItem, useSuppliers, useUpdateSupplier,
+  useCreateSupplier, useDeleteSupplier, useInventoryItem, usePurchaseSetting, useSaveInventoryItem, useSuppliers, useUpdateSupplier,
 } from '@/features/inventory/queries'
 import { ITEM_CATEGORIES, ITEM_UNITS, PACK_LABELS, UNIT_LABEL } from '@/features/inventory/display'
 import {
@@ -528,6 +528,7 @@ function SupplierCard({ choice, showErrors, itemName, onFindInMall }) {
   const suppliers = useSuppliers()
   const desktop = useIsDesktop()
   const [sheet, setSheet] = useState(null) // { mode: 'add' } | { mode: 'phone', supplier }
+  const [removing, setRemoving] = useState(null) // 삭제를 묻는 거래처 (#567)
   const [mallSheet, setMallSheet] = useState(false)
 
   const list = suppliers.data ?? []
@@ -562,10 +563,15 @@ function SupplierCard({ choice, showErrors, itemName, onFindInMall }) {
           )}
           {suppliers.isSuccess && regulars.length === 0 && <P>아직 오프라인 거래처가 없어요. 가게 이름과 전화번호를 추가해 주세요.</P>}
           {selected && <RegularHint supplier={selected} onAddPhone={() => setSheet({ mode: 'phone', supplier: selected })} />}
-          <div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <Button variant="text" onClick={() => setSheet({ mode: 'add' })}>
               + 오프라인 거래처 추가
             </Button>
+            {selected && (
+              <Button variant="text" onClick={() => setRemoving(selected)}>
+                {selected.name} 삭제
+              </Button>
+            )}
           </div>
         </div>
       ) : !desktop ? (
@@ -624,6 +630,16 @@ function SupplierCard({ choice, showErrors, itemName, onFindInMall }) {
       )}
 
       <MallSheet open={mallSheet} malls={choice.malls} onClose={() => setMallSheet(false)} onPick={onFindInMall} />
+
+      <DeleteSupplierSheet
+        key={removing ? `delete-${removing.id}` : 'delete-closed'}
+        supplier={removing}
+        onClose={() => setRemoving(null)}
+        onDeleted={(id) => {
+          if (choice.regularId === id) choice.setRegularId(null)
+          setRemoving(null)
+        }}
+      />
 
       <SupplierSheet
         key={sheet ? `${sheet.mode}-${sheet.supplier?.id ?? 'new'}` : 'closed'}
@@ -718,6 +734,46 @@ function RegularHint({ supplier, onAddPhone }) {
         전화번호 추가
       </Button>
     </div>
+  )
+}
+
+/**
+ * 오프라인 거래처 삭제 확인 시트 (#567). 주문한 기록이 있거나 다른 품목이 주요 거래처로 쓰면 서버가 409 로 막고, 그 문구를 그대로 보여 준다.
+ * 이 품목에 저장된 주요 거래처도 '쓰는 품목'이라 지우려면 먼저 다른 거래처로 바꿔 저장해야 한다
+ */
+function DeleteSupplierSheet({ supplier, onClose, onDeleted }) {
+  const remove = useDeleteSupplier()
+  const [serverError, setServerError] = useState('')
+  const submit = () => {
+    if (!supplier || remove.isPending) return
+    setServerError('')
+    remove.mutate(supplier.id, {
+      onSuccess: () => {
+        toast(`거래처를 삭제했어요 · ${supplier.name}`)
+        onDeleted(supplier.id)
+      },
+      onError: (err) => setServerError(err.message),
+    })
+  }
+  return (
+    <Sheet
+      open={!!supplier}
+      onOpenChange={(open) => !open && onClose()}
+      title={`${supplier?.name ?? ''} 삭제`}
+      description="거래처 목록에서 지워요. 주문한 기록이 있거나 이 거래처를 주요 거래처로 쓰는 품목이 있으면 지울 수 없어요."
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose}>
+            취소
+          </Button>
+          <ButtonLoading loading={remove.isPending} loadingText="삭제 중" onClick={submit}>
+            삭제
+          </ButtonLoading>
+        </>
+      }
+    >
+      {serverError && <p role="alert" className="text-label text-danger">{serverError}</p>}
+    </Sheet>
   )
 }
 

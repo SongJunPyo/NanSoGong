@@ -222,6 +222,15 @@ public class InventoryItemService {
     }
 
     /**
+     * 그 거래처를 주 거래처로 둔 품목 수 (거래처 삭제가 부른다, #567). 사용 중지 품목도 센다 (supplier_id 를 참조하므로).
+     * 매장 권한은 부르는 쪽이 확인한다
+     */
+    @Transactional(readOnly = true)
+    public long countByDefaultSupplier(Long storeId, Long supplierId) {
+        return inventoryItemRepository.countByStoreIdAndDefaultSupplierId(storeId, supplierId);
+    }
+
+    /**
      * 품목들의 구매 설정 (발주 제안 맥락 · 검증이 부른다, #305). itemId → purchase_config.
      * 설정이 없는 품목 · 없거나 다른 매장 품목은 빠진다 (예외 없음). 매장 권한은 부르는 쪽이 확인한다
      */

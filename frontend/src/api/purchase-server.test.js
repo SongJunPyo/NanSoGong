@@ -23,6 +23,7 @@ test('거래처 HTTP 계약: 주소 · 메서드 · 본문', async () => {
   await api.updateSupplier(11, 8, { name: '새벽곳간', orderChannel: 'BROWSER', leadTimeDays: 1, mallKey: 'saebyeok' })
   await api.createSupplier(11, { name: '동네우유상회', orderChannel: 'MANUAL', contact: '010-1234-5678' })
   await api.updateSupplier(11, 7, { name: '동네우유상회', orderChannel: 'MANUAL', contact: '010-1234-5678', leadTimeDays: 0 })
+  await api.deleteSupplier(11, 7)
   assert.deepEqual(calls.map(({ url, options }) => [options.method ?? 'GET', url]), [
     ['GET', '/api/stores/11/suppliers?name=%EC%BF%A0%ED%8C%A1&size=100'],
     ['GET', '/api/stores/11/suppliers'],
@@ -31,6 +32,7 @@ test('거래처 HTTP 계약: 주소 · 메서드 · 본문', async () => {
     ['PUT', '/api/stores/11/suppliers/8'],
     ['POST', '/api/stores/11/suppliers'],
     ['PUT', '/api/stores/11/suppliers/7'],
+    ['DELETE', '/api/stores/11/suppliers/7'],
   ])
   // 제휴 쇼핑몰 키는 등록 · 수정 모두 보낸다 (수정은 통째로 바꿔서 빠뜨리면 지워진다)
   assert.equal(calls[3].options.body, '{"name":"새벽곳간","orderChannel":"BROWSER","contact":null,"leadTimeDays":null,"mallKey":"saebyeok"}')
