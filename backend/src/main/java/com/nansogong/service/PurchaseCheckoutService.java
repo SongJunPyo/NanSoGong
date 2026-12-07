@@ -7,6 +7,7 @@ import com.nansogong.dto.PurchaseCheckoutLine;
 import com.nansogong.dto.PurchaseCheckoutView;
 import com.nansogong.dto.PurchaseOrderResponse;
 import com.nansogong.exception.MallAuthRequiredException;
+import com.nansogong.exception.PurchaseExecutorNotConfiguredException;
 import com.nansogong.model.ExecutionStatus;
 import com.nansogong.model.IntegrationMallStatus;
 import com.nansogong.model.PurchaseOrder;
@@ -41,6 +42,8 @@ import java.util.UUID;
 public class PurchaseCheckoutService {
 
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
+    /** 마지막 결제 확인이 실패하면 이만큼 뒤에 다시 확인한다 (실행기는 조회 오류 · 로그인 필요를 바로 답한다 → 사장님이 다시 연결할 시간을 둔다) */
+    static final java.time.Duration FINAL_CHECK_RETRY_AFTER = java.time.Duration.ofMinutes(10);
 
     private final StoreService storeService;
     private final PurchaseOrderService purchaseOrderService;
@@ -85,9 +88,14 @@ public class PurchaseCheckoutService {
      * [주문서 만들기] (설계 6-1). 진행 중인 주문서가 있으면 그것을 돌려준다 (두 번 눌러도 하나).
      * @throws ResponseStatusException 403 다른 매장, 404 없는 발주, 409 주문 대기가 아님 · 승인 범위 · 도착 기한 · 옵션 문제
      * @throws MallAuthRequiredException 409 MALL_AUTH_REQUIRED: 그 쇼핑몰을 연결하지 않았거나 연결이 만료됨
+     * @throws PurchaseExecutorNotConfiguredException 503 EXECUTOR_NOT_CONFIGURED: 실행기 주소가 없다 (아무것도 바꾸지 않는다.
+     *         받아 두면 발주가 REQUESTED 로 빠져 명령 만료 + 10분 뒤에야 주문 대기로 돌아온다)
      */
     public Created create(Long memberId, Long storeId, Long purchaseOrderId) {
         storeService.checkOwner(memberId, storeId);
+        if (!executorClient.configured()) {
+            throw new PurchaseExecutorNotConfiguredException();
+        }
         Object result = tx.execute(s -> {
             PurchaseOrder order = purchaseOrderRepository.findByIdAndStoreIdForUpdate(purchaseOrderId, storeId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "발주를 찾을 수 없습니다: " + purchaseOrderId));
@@ -228,13 +236,23 @@ public class PurchaseCheckoutService {
         }
         Map<String, Object> payment = PurchaseCheckoutCommands.payment(execution.runtimeContext());
         Instant checkoutExpiresAt = execution.resultSummary() == null ? null : PurchaseCheckoutCommands.instantOrNull(execution.resultSummary().get("checkoutExpiresAt"));
-        // 주문서가 만료되면 마지막 결제 확인. 확인이 실패해 결제 기다림이 남아 있으면(리뷰 3) 다음 회차에 다시 보낸다 (requestPaymentCheck 가 진행 중인 확인은 건너뛴다)
+        // 주문서가 만료되면 마지막 결제 확인. 확인이 실패해 결제 기다림이 남아 있으면 마지막 확인 FINAL_CHECK_RETRY_AFTER 뒤에 다시 보낸다
+        // (requestPaymentCheck 가 진행 중인 확인은 건너뛴다)
         if (execution.status() == ExecutionStatus.SUCCEEDED && payment != null && "AWAITING".equals(payment.get("state"))
-                && checkoutExpiresAt != null && !now.isBefore(checkoutExpiresAt)) {
+                && checkoutExpiresAt != null && !now.isBefore(checkoutExpiresAt) && finalCheckDue(payment, now)) {
             requestPaymentCheck(executionId, true).ifPresent(d -> dispatch(d.executionId(), d.commandId(), d.token()));
             touched = true;
         }
         return touched;
+    }
+
+    /** 마지막 확인을 보낼 때인가: 아직 실패한 적 없으면 바로, 실패했으면 마지막 확인 시각에서 FINAL_CHECK_RETRY_AFTER 뒤 */
+    private static boolean finalCheckDue(Map<String, Object> payment, Instant now) {
+        if (PurchaseCheckoutCommands.finalCheckFailures(payment) == 0) {
+            return true;
+        }
+        Instant lastCheckedAt = PurchaseCheckoutCommands.instantOrNull(payment.get("lastCheckedAt"));
+        return lastCheckedAt == null || !now.isBefore(lastCheckedAt.plus(FINAL_CHECK_RETRY_AFTER));
     }
 
     /** 같은 명령을 다시 보낸다 (토큰은 같은 범위로 새로 발급: 원문은 어디에도 두지 않으므로) */

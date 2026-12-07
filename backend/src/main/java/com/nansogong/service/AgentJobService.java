@@ -105,7 +105,7 @@ public class AgentJobService {
         String mallKey = execution.requestBody() == null ? null : (String) execution.requestBody().get("mallKey");
         try {
             String token = commandTokens.issue(commandId, execution.storeId(), mallKey, (String) entry.get("type"), execution.executionId(), expiresAt);
-            return new PurchaseCommandTokenResponse(commandId, token, expiresAt, command);
+            return new PurchaseCommandTokenResponse(commandId, token, expiresAt.plus(PurchaseCommandTokenService.GRACE), command);
         } catch (IllegalArgumentException e) {
             throw new PurchaseCommandFinishedException();   // 토큰을 쓸 수 있는 시간(명령 만료 + 10분)이 지났다
         }

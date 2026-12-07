@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.Map;
 import tools.jackson.databind.JsonNode;
 
@@ -166,6 +167,10 @@ class PurchaseCheckoutFlowTest extends PurchaseCheckoutTestBase {
         JsonNode contract = JSON.readTree(java.nio.file.Files.readString(java.nio.file.Path.of("../contracts/purchase-execute/token.response.json")));
         assertThat(keys(JSON.readTree(body))).isEqualTo(keys(contract));
         assertThat(keys(JSON.readTree(body).get("command"))).isEqualTo(keys(contract.get("command")));
+        // expiresAt 은 토큰 만료 = 명령 expiresAt + 10분 (contracts/purchase-execute)
+        OffsetDateTime commandExpires = OffsetDateTime.parse(JSON.readTree(body).get("command").get("expiresAt").asString());
+        assertThat(OffsetDateTime.parse(JSON.readTree(body).get("expiresAt").asString()).toInstant())
+                .isEqualTo(commandExpires.toInstant().plus(java.time.Duration.ofMinutes(10)));
         String workerToken = JSON.readTree(body).get("commandToken").asString();
         // 실행기는 명령과 함께 받은 토큰으로만 브라우저 도구를 열어 준다 → 워커는 같은 토큰을 받아야 한다 (contracts/browser-tools)
         assertThat(workerToken).isEqualTo(EXECUTOR.received.get(0).token());

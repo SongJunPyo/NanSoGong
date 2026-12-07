@@ -4,8 +4,10 @@ import com.nansogong.service.PurchaseCheckoutService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -98,26 +100,40 @@ class PurchaseCheckoutJobFlowTest extends PurchaseCheckoutTestBase {
     }
 
     @Test
-    void 마지막_결제_확인이_실패하면_세_번까지_다시_확인하고_되돌리지_않는다() throws Exception {
+    @SuppressWarnings("unchecked")
+    void 마지막_결제_확인이_실패하면_10분_간격으로_세_번까지_다시_확인하고_되돌리지_않는다() throws Exception {
         Sent sent = checkout();
-        result(sent, checkoutResult(sent, 428000, null)).andExpect(status().isOk());
-        Instant after = Instant.now().plusSeconds(31 * 60);
+        Map<String, Object> made = checkoutResult(sent, 428000, null);
+        // 주문서가 곧 만료되게 해서 실제 시각 기준(lastCheckedAt)으로 간격을 본다
+        ((Map<String, Object>) made.get("data")).put("checkoutExpiresAt", OffsetDateTime.now(KST).plusSeconds(1).withNano(0).toString());
+        result(sent, made).andExpect(status().isOk());
 
+        checkoutService.runDue(Instant.now().plusSeconds(5));
+        assertThat(listOrdersSent()).isEqualTo(1);
         for (int i = 0; i < 2; i++) {
-            checkoutService.runDue(after);
             Sent list = lastSent(sent.queueId());
             result(list, failure(list, "FAILED", "LOOKUP_ERROR")).andExpect(status().isOk());
             // 주문 내역을 읽지 못했을 뿐이라 결제됐을 수 있다 → 되돌리지 않는다
             assertThat(orderStatus(sent.queueId())).isEqualTo("REQUESTED");
             assertThat((String) read(ctx(sent.queueId()), "$.payment.state")).isEqualTo("AWAITING");
+
+            // 바로 다시 보내지 않는다 (실행기는 조회 오류 · 로그인 필요를 바로 답한다 → 사장님이 다시 연결할 시간을 둔다)
+            Instant checkedAt = OffsetDateTime.parse((String) read(ctx(sent.queueId()), "$.payment.lastCheckedAt")).toInstant();
+            checkoutService.runDue(checkedAt.plus(Duration.ofMinutes(9)));
+            assertThat(listOrdersSent()).isEqualTo(i + 1);
+            checkoutService.runDue(checkedAt.plus(Duration.ofMinutes(10)));
+            assertThat(listOrdersSent()).isEqualTo(i + 2);
         }
-        checkoutService.runDue(after);
         Sent third = lastSent(sent.queueId());
         result(third, failure(third, "NEEDS_AUTH", "SESSION_EXPIRED")).andExpect(status().isOk());
 
         // 세 번 실패하면 주문 대기로 되돌리고 안내한다
         assertThat(orderStatus(sent.queueId())).isEqualTo("READY_TO_SEND");
         assertThat((String) read(ctx(sent.queueId()), "$.payment.state")).isEqualTo("EXPIRED");
-        assertThat(receivedFor(storeId).stream().filter(r -> JSON.readTree(r.body()).get("type").asString().equals("LIST_ORDERS")).count()).isEqualTo(3);
+        assertThat(listOrdersSent()).isEqualTo(3);
+    }
+
+    private long listOrdersSent() {
+        return receivedFor(storeId).stream().filter(r -> JSON.readTree(r.body()).get("type").asString().equals("LIST_ORDERS")).count();
     }
 }

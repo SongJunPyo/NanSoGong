@@ -35,6 +35,11 @@ public class PurchaseExecutorClient {
         this.props = props.purchase();
     }
 
+    /** 실행기 주소가 있나 ([주문서 만들기]는 없으면 받지 않는다) */
+    public boolean configured() {
+        return props.executorConfigured();
+    }
+
     public Outcome send(Map<String, Object> command, String commandToken) {
         if (!props.executorConfigured()) {
             return Outcome.RETRY;
