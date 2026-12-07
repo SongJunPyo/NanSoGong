@@ -37,8 +37,8 @@ def test_finds_sensitive_shapes_left_in_text(text, label):
     assert found == [("inputs.items[0].memo", f"글 모양 {label}")]
 
 
-def test_finds_leaks_in_fields_that_masking_does_not_cover():
-    # 마스킹은 inputs · outputs 에만 걸려 있다. 오류 메시지 · 메타데이터 · 이벤트도 훑는다
+def test_finds_leaks_outside_inputs_and_outputs():
+    # #563 이전 기록은 오류 메시지 · 메타데이터가 마스킹되지 않았고, 이벤트는 지금도 마스킹되지 않는다. 그래서 모두 훑는다
     run = run_with(
         error=f"ValueError: 거래처 {PHONE} 를 읽지 못함",
         extra={"metadata": {"note": f"메모 {PHONE}"}},
