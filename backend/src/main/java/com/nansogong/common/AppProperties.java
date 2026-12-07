@@ -33,8 +33,12 @@ public record AppProperties(
         @Valid @NotNull Coupon coupon,
         @Valid @NotNull Purchase purchase,
         @Valid @NotNull MallConnect mallConnect,
+        @Valid @NotNull Sales sales,
         Tossplace tossplace        // 일부러 @NotNull 없음: secret 이 비어도 서버는 뜨고, 웹훅만 503 이 된다
 ) {
+    /** 주간 매출 분석 정기 작업. 로컬·테스트는 끄고 dev에서 켠다. */
+    public record Sales(boolean weeklyAnalysisJobEnabled) {}
+
     public record Cors(@NotNull List<String> allowedOrigins) {}
 
     public record Jwt(@NotBlank String secret, @NotNull Duration accessTokenTtl, @NotNull Duration refreshTokenTtl) {}
