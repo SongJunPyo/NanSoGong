@@ -113,7 +113,7 @@ services:
       #    컨테이너 안의 localhost 는 컨테이너 자신이라 host.docker.internal 로 부른다. 브라우저용 주소는 application.yml 기본값(localhost)
       SAEBYEOK_MALL_SERVER_BASE_URL: ${SAEBYEOK_MALL_SERVER_BASE_URL:-http://host.docker.internal:3100}
       HANBAGUNI_MALL_SERVER_BASE_URL: ${HANBAGUNI_MALL_SERVER_BASE_URL:-http://host.docker.internal:3200}
-      # 🛒 쇼핑몰 주문서 (#408): 실행기 주소. 비면 주문서 명령을 보내지 않는다 (실행기 배치 #467 전)
+      # 🛒 쇼핑몰 주문서 (#408): 실행기 주소. 비었을 때 동작은 docs/rules/domain.md 온라인 쇼핑몰 주문 대기 · 주문서
       EXECUTOR_BASE_URL: ${EXECUTOR_BASE_URL:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-no-key}
       # 🤖 Python AI 워커 → Spring 내부 API(/internal/**) 토큰. 비어 있으면 내부 API 는 모두 401 (일반 기능은 영향 없음)

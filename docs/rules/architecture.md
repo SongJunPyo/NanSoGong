@@ -46,7 +46,7 @@ flowchart TD
 - Spring 이 실행기에 명령을 보낸다. 실행기는 받았음만 바로 답하고, 끝나면 결과를 Spring 에 보낸다. 명령 · 결과의 모양은 [실행기 계약](../../contracts/executor/README.md)을 따른다.
 - Spring 은 명령을 보낼 때 그 명령 하나에만 쓰는 토큰을 발급한다. AI 워커는 그 토큰으로 실행기의 브라우저 도구를 바로 부른다 (클릭마다 Spring 을 거치지 않는다). 브라우저 도구의 모양은 [브라우저 도구 계약](../../contracts/browser-tools/README.md)을 따른다.
 - 실행기에는 Claude API 키를 두지 않는다. 모델은 AI 워커만 부른다.
-- 실행기는 포트 10000(`EXECUTOR_PORT`)에서 명령과 브라우저 도구 요청을 받고, 결과 보고 · 연결 토큰 받기는 `SPRING_BASE_URL` 의 `/executor/**` 로 한다. AI 워커는 `EXECUTOR_BASE_URL` 로 실행기를 부른다 ([AI README 브라우저 실행기](../../ai/README.md#브라우저-실행기-executor-462)). Spring 도 같은 이름의 값(`app.purchase.executor-base-url`)으로 실행기에 명령을 보낸다. 비어 있으면 명령을 보내지 않고 다시 보낼 차례로 둔다 (#408).
+- 실행기는 포트 10000(`EXECUTOR_PORT`)에서 명령과 브라우저 도구 요청을 받고, 결과 보고 · 연결 토큰 받기는 `SPRING_BASE_URL` 의 `/executor/**` 로 한다. AI 워커는 `EXECUTOR_BASE_URL` 로 실행기를 부른다 ([AI README 브라우저 실행기](../../ai/README.md#브라우저-실행기-executor-462)). Spring 도 같은 이름의 값(`app.purchase.executor-base-url`)으로 실행기에 명령을 보낸다 (비었을 때는 [주문서 만들기](domain.md#온라인-쇼핑몰-주문-대기--주문서), #408).
 
 1. **일반 업무:** PWA → Spring → 도메인 service → DB. Python 장애나 실행기 오프라인이 기본 조회 · 수동 업무를 막지 않는다.
 2. **AI 요청:** PWA → Spring 권한 확인 → Python 작업 API (영속 수락) → 워커가 LangGraph 실행.
