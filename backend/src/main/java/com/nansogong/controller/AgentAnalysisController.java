@@ -80,7 +80,7 @@ public class AgentAnalysisController {
     @GetMapping("/weekly")
     @Operation(summary = "주간 매출 AI 분석 · 알림 조회", description = "저장된 주간 결과와 이번 회차 상태만 조회합니다. AI 생성은 시작하지 않습니다.")
     public AgentWeeklySalesAnalysisResponse weekly(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
-        return weeklyService.view(memberId(jwt), storeId);
+        return weeklyService.view(LoginMember.id(jwt), storeId);
     }
 
     @GetMapping("/settings")
@@ -96,7 +96,7 @@ public class AgentAnalysisController {
                     + "분석 결과 조회는 이 분류의 원인(causes) · 운영 제안(actions)을 빼고 줍니다. 분석은 매장 단위로 모든 분류를 만들며 이 설정은 AI 호출과 무관합니다.")
     public AgentAnalysisSettingResponse updateSettings(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                        @Valid @RequestBody AgentAnalysisSettingRequest request) {
-        return agentAnalysisSettingService.update(LoginMember.id(jwt), storeId, request.disabledCategories());
+        return agentAnalysisSettingService.update(LoginMember.id(jwt), storeId, request.disabledCategories(), request.mode());
     }
 
     private void requireStagedRoute(HttpServletRequest request, AgentSalesAnalysisStage stage) {
