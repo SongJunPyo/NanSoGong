@@ -10,7 +10,11 @@ export function menuImproveRequestIds(menuIds, results) {
   })
 }
 
-/** 새 후보·재시도 대상만 조회하고, 다른 메뉴의 결과와 진행 작업은 보존한다. */
+/**
+ * 새 후보·재시도 대상만 조회하고, 다른 메뉴의 결과와 진행 작업은 보존한다.
+ * 받은 추천이 있어도 새 작업(매일 05:00 자동 시작 등)이 돌고 있으면 그 작업을 이어 간다 (#574).
+ * 추천이 없으면 시작 API 가 진행 중 작업을 돌려주므로 따로 묻지 않는다.
+ */
 export async function loadMenuImproveReview({ api, client, queryRoot, storeId, menuIds, entries }) {
   const next = await Promise.all(menuIds.map(async (menuId) => {
     try {
@@ -19,7 +23,11 @@ export async function loadMenuImproveReview({ api, client, queryRoot, storeId, m
         queryFn: ({ signal }) => api.getImproveSuggestions(storeId, menuId, { signal }),
         staleTime: 0,
       })
-      if (list.length) return { menuId, suggestionId: list[0].suggestionId }
+      if (list.length) {
+        const running = await api.getImproveRunningJob(storeId, menuId)
+        if (running?.runningJob) return { menuId, jobId: running.runningJob.jobId }
+        return { menuId, suggestionId: list[0].suggestionId }
+      }
       const job = await api.startImproveSuggestion(storeId, menuId)
       return { menuId, jobId: job.jobId }
     } catch (error) { return { menuId, error } }

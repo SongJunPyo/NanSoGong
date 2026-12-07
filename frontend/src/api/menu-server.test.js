@@ -94,11 +94,13 @@ test('AI 메뉴 개선 추천 HTTP 계약: 후보 · 메뉴별 목록 · 상세 
   await api.getImproveSuggestions(11, 5)
   await api.getImproveSuggestion(11, 5, 41)
   await api.updateGroupCostRates(11, { milkDrinkCostRate: 28 })
+  await api.getImproveRunningJob(11, 5)
   assert.deepEqual(calls.map(({ url, options }) => [options.method ?? 'GET', url]), [
     ['GET', '/api/stores/11/menus/improve-candidates'],
     ['GET', '/api/stores/11/menus/5/improve-suggestions'],
     ['GET', '/api/stores/11/menus/5/improve-suggestions/41'],
     ['PUT', '/api/stores/11/menus/settings/group-cost-rates'],
+    ['GET', '/api/stores/11/menus/5/improve-suggestions/running-job'],   // 진행 중 작업 (#574)
   ])
   assert.equal(calls[3].options.body, '{"drinkCostRate":null,"milkDrinkCostRate":28,"dessertCostRate":null}')   // 보내지 않은 칸은 null (서버가 비운다)
 })

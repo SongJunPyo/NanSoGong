@@ -59,6 +59,8 @@ export function createMenuApi(request) {
     getImproveCandidates: (storeId, { signal } = {}) => request(`${menus(storeId)}/improve-candidates`, { signal }),
     startImproveSuggestion: (storeId, menuId) => request(`${menu(storeId, menuId)}/improve-suggestions`, json('POST', {})),
     getImproveSuggestions: (storeId, menuId, { signal } = {}) => request(`${menu(storeId, menuId)}/improve-suggestions`, { signal }),
+    /** 이 메뉴의 진행 중인 개선 추천 작업 (#574, 05:00 자동 시작 포함): { runningJob }, 없으면 null */
+    getImproveRunningJob: (storeId, menuId, { signal } = {}) => request(`${menu(storeId, menuId)}/improve-suggestions/running-job`, { signal }),
     getImproveSuggestion: (storeId, menuId, suggestionId, { signal } = {}) =>
       request(`${menu(storeId, menuId)}/improve-suggestions/${encodeURIComponent(suggestionId)}`, { signal }),
 
