@@ -1,12 +1,11 @@
+import { storePath } from './store-path.js'
+
 /**
  * 메뉴 · 옵션 · 카테고리 · 레시피 · 원가 · 메뉴 분석 · AI 신메뉴 · 메뉴 개선 추천의 HTTP 계약 (UF-15 · UF-16).
  * 레시피 초안은 AI 작업으로 시작하고, 진행 · 결과는 공통 AI 작업 · 제안 조회로 읽는다 (domain.md AI 작업 · 제안 조회).
  */
 export function createMenuApi(request) {
-  const store = (storeId) => {
-    if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
-    return `/stores/${encodeURIComponent(storeId)}`
-  }
+  const store = storePath
   const menus = (storeId) => `${store(storeId)}/menus`
   const menu = (storeId, menuId) => `${menus(storeId)}/${encodeURIComponent(menuId)}`
   const json = (method, body) => ({ method, body: JSON.stringify(body) })

@@ -1,3 +1,5 @@
+import { storePath } from './store-path.js'
+
 /**
  * 알림 HTTP 계약: 결정 전 운영 제안 · 알림 목록 (GET …/agent/suggestions, domain.md AI 작업 · 제안 조회 10).
  * 재고 부족 · 주간 재고 정비 알림(STOCK_ALERT)과 발주 · 쿠폰 · 메뉴 · 데이터 보완 제안이 같은 목록으로 온다. 정렬은 서버 고정 (긴급도 → 표시 순서 → 최근)
@@ -7,9 +9,9 @@ export const NOTIFICATION_MAX_PAGES = 10    // 한 번에 최대 1,000개까지 
 
 export function createNotificationApi(request) {
   const getOpenSuggestions = (storeId, { page = 0, signal } = {}) => {
-    if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
+    const store = storePath(storeId)
     const query = new URLSearchParams([['status', 'PENDING'], ['status', 'NEEDS_FIX'], ['page', String(page)], ['size', String(NOTIFICATION_PAGE_SIZE)]])
-    return request(`/stores/${encodeURIComponent(storeId)}/agent/suggestions?${query}`, { signal })
+    return request(`${store}/agent/suggestions?${query}`, { signal })
   }
   return {
     getOpenSuggestions,

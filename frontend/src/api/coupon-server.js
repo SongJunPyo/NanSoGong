@@ -1,4 +1,5 @@
 import { cashflowRangeError } from '../utils/cashflow.js'
+import { storePath } from './store-path.js'
 
 export const COUPON_PAGE_SIZE = 10
 
@@ -8,20 +9,17 @@ export const COUPON_PAGE_SIZE = 10
  */
 export function createCouponApi(request) {
   const path = (storeId, range, couponId) => {
-    if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
+    const store = storePath(storeId)
     const error = cashflowRangeError(range)
     if (error) throw new Error(error)
-    const base = `/stores/${encodeURIComponent(storeId)}/coupons`
+    const base = `${store}/coupons`
     return couponId == null ? base : `${base}/${encodeURIComponent(couponId)}`
   }
   const pageParams = (range, page, size) => {
     if (!Number.isInteger(page) || page < 0 || !Number.isInteger(size) || size < 1 || size > 100) throw new Error('조회 페이지를 확인해 주세요.')
     return new URLSearchParams({ from: range.from, to: range.to, page, size })
   }
-  const store = (storeId) => {
-    if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
-    return `/stores/${encodeURIComponent(storeId)}`
-  }
+  const store = storePath
   const id = (value, message) => {
     if (value == null || value === '') throw new Error(message)
     return encodeURIComponent(value)

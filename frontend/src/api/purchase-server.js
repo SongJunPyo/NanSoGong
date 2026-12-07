@@ -1,17 +1,13 @@
+import { storePath } from './store-path.js'
+
 /**
  * 거래처의 HTTP 계약 (#189). 서버: PurchaseSupplierController (`/api/stores/{storeId}/suppliers`).
  * 주문 방식(orderChannel): MANUAL 사장님 직접 주문(단골 가게) · BROWSER 쇼핑몰 · API 연동 거래처.
  * 같은 매장에서 같은 이름은 409. 오류는 서버 { code, message } 를 그대로 넘긴다.
  */
 export function createPurchaseApi(request) {
-  const suppliers = (storeId) => {
-    if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
-    return `/stores/${encodeURIComponent(storeId)}/suppliers`
-  }
-  const store = (storeId) => {
-    if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
-    return `/stores/${encodeURIComponent(storeId)}`
-  }
+  const suppliers = (storeId) => `${storePath(storeId)}/suppliers`
+  const store = storePath
   const orders = (storeId) => `${store(storeId)}/purchase-orders`
   const json = (method, body) => ({ method, body: JSON.stringify(body) })
 
@@ -31,10 +27,7 @@ export function createPurchaseApi(request) {
      * 발주 필요 품목 (#222, PurchaseOrderController `GET …/purchase-orders/needs`). 저장하지 않고 요청 때 계산한다.
      * 줄: { itemId, purchaseUnit, packSize, needQty, orderQty(구매 단위 정수 · 계산 못 하면 null), supplierId, supplierName, orderChannel, reasons, … }
      */
-    getNeeds: (storeId, { signal } = {}) => {
-      if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
-      return request(`/stores/${encodeURIComponent(storeId)}/purchase-orders/needs`, { signal })
-    },
+    getNeeds: (storeId, { signal } = {}) => request(`${store(storeId)}/purchase-orders/needs`, { signal }),
     /**
      * 발주 신청 (#463, PurchaseSuggestController `POST …/purchase-orders/suggestion-jobs`). 품목마다 AI 제안 작업 하나.
      * 응답 { started[{ itemId, itemName, created, job, suggestionId }], skipped[{ itemId, itemName, reason, needReasons }] }
