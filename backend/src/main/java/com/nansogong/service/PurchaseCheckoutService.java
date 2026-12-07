@@ -52,13 +52,15 @@ public class PurchaseCheckoutService {
     private final PurchaseCommandTokenService commandTokens;
     private final PurchaseExecutorClient executorClient;
     private final AgentJobStartService agentJobStartService;            // AI 작업은 에이전트 쪽 service 로만
+    private final PurchaseCheckoutResultService resultService;
     private final TransactionTemplate tx;
 
     public PurchaseCheckoutService(StoreService storeService, PurchaseOrderService purchaseOrderService, PurchaseOrderRepository purchaseOrderRepository,
                                    PurchaseSupplierRepository purchaseSupplierRepository, ApprovalService approvalService,
                                    IntegrationMallConnectService mallConnectService, InventoryItemService inventoryItemService,
                                    PurchaseCommandTokenService commandTokens, PurchaseExecutorClient executorClient,
-                                   AgentJobStartService agentJobStartService, PlatformTransactionManager transactionManager) {
+                                   AgentJobStartService agentJobStartService, PurchaseCheckoutResultService resultService,
+                                   PlatformTransactionManager transactionManager) {
         this.storeService = storeService;
         this.purchaseOrderService = purchaseOrderService;
         this.purchaseOrderRepository = purchaseOrderRepository;
@@ -69,6 +71,7 @@ public class PurchaseCheckoutService {
         this.commandTokens = commandTokens;
         this.executorClient = executorClient;
         this.agentJobStartService = agentJobStartService;
+        this.resultService = resultService;
         this.tx = new TransactionTemplate(transactionManager);
     }
 
@@ -158,6 +161,85 @@ public class PurchaseCheckoutService {
         } else if (outcome == PurchaseExecutorClient.Outcome.REJECTED) {
             rejected(execution, commandId);
         }
+    }
+
+    // ---- 30초 작업 (설계 7, PurchaseCheckoutJob) ----
+
+    static final int JOB_BATCH = 20;
+    private static final java.time.Duration RESEND_BEFORE_EXPIRY = java.time.Duration.ofMinutes(1);
+
+    /**
+     * 주문서 실행마다 (만드는 중 · 결제 기다림, 최대 20건):
+     * 1. 못 보낸 명령(PENDING)을 expiresAt 전까지 다시 보낸다
+     * 2. 받았는데(ACCEPTED) 결과 없이 expiresAt 1분 전이 되면 같은 명령을 한 번 더 보낸다
+     * 3. 받은 주문서 명령인데 AI 작업이 없으면 시작한다
+     * 4. 결과 없이 expiresAt + 10분(토큰 끝)이 지나면 그 명령을 FAILED · EXPIRED 로 기록한다 (실행기 결과와 같은 처리)
+     * 5. 주문서가 만료되면 마지막 결제 확인(LIST_ORDERS)을 보낸다 (결제가 없으면 결과 반영이 주문 대기로 되돌린다)
+     * 실행마다 따로 처리한다. 하나가 실패해도 다음으로 넘어간다. @return 손댄 실행 수
+     */
+    public int runDue(Instant now) {
+        int handled = 0;
+        for (Long executionId : approvalService.purchaseCheckoutsNeedingWork(now, JOB_BATCH)) {
+            try {
+                if (runOne(executionId, now)) {
+                    handled++;
+                }
+            } catch (RuntimeException e) {
+                log.warn("주문서 작업 실패 executionId={} ({})", executionId, e.getMessage());
+            }
+        }
+        return handled;
+    }
+
+    private boolean runOne(Long executionId, Instant now) {
+        PurchaseCheckoutExecution execution = approvalService.purchaseCheckout(executionId).orElse(null);
+        if (execution == null) {
+            return false;
+        }
+        boolean touched = false;
+        String mallKey = execution.requestBody() == null ? null : (String) execution.requestBody().get("mallKey");
+        for (Map<String, Object> entry : PurchaseCheckoutCommands.commands(execution.runtimeContext())) {
+            if (entry.get("result") != null) {
+                continue;
+            }
+            UUID commandId = UUID.fromString((String) entry.get("commandId"));
+            String type = (String) entry.get("type");
+            Instant expiresAt = PurchaseCheckoutCommands.instant(entry.get("expiresAt"));
+            String dispatch = (String) entry.get("dispatch");
+            if (!now.isBefore(expiresAt.plus(PurchaseCommandTokenService.GRACE))) {
+                resultService.expireCommand(new com.nansogong.dto.PurchaseCommandTokenClaims(commandId, execution.storeId(), mallKey, type,
+                        executionId, expiresAt), now);
+                touched = true;
+                continue;
+            }
+            if (PurchaseCheckoutCommands.DISPATCH_PENDING.equals(dispatch) && now.isBefore(expiresAt)) {
+                resend(execution, commandId, type, mallKey, expiresAt);
+                touched = true;
+            } else if (PurchaseCheckoutCommands.DISPATCH_ACCEPTED.equals(dispatch) && now.isBefore(expiresAt)
+                    && !now.isBefore(expiresAt.minus(RESEND_BEFORE_EXPIRY)) && !Boolean.TRUE.equals(entry.get("resentBeforeExpiry"))) {
+                approvalService.updatePurchaseCheckout(executionId, current -> new ApprovalService.CheckoutChange(
+                        PurchaseCheckoutCommands.updateCommand(current.runtimeContext(), commandId, Map.of("resentBeforeExpiry", true)), null, null, null, null));
+                resend(execution, commandId, type, mallKey, expiresAt);
+                touched = true;
+            } else if ("CREATE_CHECKOUT".equals(type) && PurchaseCheckoutCommands.DISPATCH_ACCEPTED.equals(dispatch) && entry.get("jobId") == null) {
+                startAiJob(executionId, commandId);
+                touched = true;
+            }
+        }
+        Map<String, Object> payment = PurchaseCheckoutCommands.payment(execution.runtimeContext());
+        Instant checkoutExpiresAt = execution.resultSummary() == null ? null : PurchaseCheckoutCommands.instant(execution.resultSummary().get("checkoutExpiresAt"));
+        if (execution.status() == ExecutionStatus.SUCCEEDED && payment != null && "AWAITING".equals(payment.get("state"))
+                && !Boolean.TRUE.equals(payment.get("finalCheck")) && checkoutExpiresAt != null && !now.isBefore(checkoutExpiresAt)) {
+            requestPaymentCheck(executionId, true).ifPresent(d -> dispatch(d.executionId(), d.commandId(), d.token()));
+            touched = true;
+        }
+        return touched;
+    }
+
+    /** 같은 명령을 다시 보낸다 (토큰은 같은 범위로 새로 발급: 원문은 어디에도 두지 않으므로) */
+    private void resend(PurchaseCheckoutExecution execution, UUID commandId, String type, String mallKey, Instant expiresAt) {
+        String token = commandTokens.issue(commandId, execution.storeId(), mallKey, type, execution.executionId(), expiresAt);
+        dispatch(execution.executionId(), commandId, token);
     }
 
     // ---- 결제 확인 (설계 6-2 · 7-5) ----

@@ -1,0 +1,95 @@
+package com.nansogong;
+
+import com.nansogong.service.PurchaseCheckoutService;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+
+import java.time.Instant;
+import java.time.OffsetDateTime;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * 주문서 30초 작업 (#408, 설계 7): 다시 보내기 · 만료 전 한 번 더 · 명령 만료 · 주문서 만료 뒤 마지막 확인.
+ * 스케줄은 꺼 두고 runDue(now) 를 직접 부른다.
+ */
+class PurchaseCheckoutJobFlowTest extends PurchaseCheckoutTestBase {
+
+    @Autowired PurchaseCheckoutService checkoutService;
+
+    @Test
+    void 못_보낸_명령은_다음_회차에_다시_보내고_받으면_AI_작업을_시작한다() throws Exception {
+        connectSaebyeok();
+        long queueId = saebyeokQueue();
+        EXECUTOR.respond(500);
+        user(post(orders + "/" + queueId + "/checkouts")).andExpect(status().isCreated());
+
+        checkoutService.runDue(Instant.now());
+
+        assertThat(EXECUTOR.received).hasSize(2);
+        assertThat(EXECUTOR.received.get(1).body()).isEqualTo(EXECUTOR.received.get(0).body());   // 같은 명령 그대로
+        assertThat((String) read(ctx(queueId), "$.commands[0].dispatch")).isEqualTo("ACCEPTED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ai_job WHERE store_id = ? AND job_type = 'PURCHASE_EXECUTE'", Integer.class, storeId)).isEqualTo(1);
+    }
+
+    @Test
+    void 받았는데_결과가_없으면_만료_1분_전에_같은_명령을_한_번만_더_보낸다() throws Exception {
+        Sent sent = checkout();
+        Instant expiresAt = OffsetDateTime.parse(sent.command().get("expiresAt").asString()).toInstant();
+
+        checkoutService.runDue(expiresAt.minusSeconds(30));
+        checkoutService.runDue(expiresAt.minusSeconds(20));
+
+        assertThat(EXECUTOR.received).hasSize(2);
+        assertThat(JSON.readTree(EXECUTOR.received.get(1).body()).get("commandId").asString()).isEqualTo(sent.command().get("commandId").asString());
+    }
+
+    @Test
+    void 결과_없이_토큰까지_끝나면_명령을_만료로_보고_주문_대기로_되돌리고_늦은_다른_결과는_409() throws Exception {
+        Sent sent = checkout();
+        Instant expiresAt = OffsetDateTime.parse(sent.command().get("expiresAt").asString()).toInstant();
+
+        checkoutService.runDue(expiresAt.plusSeconds(11 * 60));
+
+        assertThat(orderStatus(sent.queueId())).isEqualTo("READY_TO_SEND");
+        assertThat(jdbc.queryForObject("SELECT exec_status FROM execution WHERE purchase_order_id = ?", String.class, sent.queueId())).isEqualTo("FAILED");
+        assertThat((String) read(ctx(sent.queueId()), "$.commands[0].result.errorCode")).isEqualTo("EXPIRED");
+        // 실행기가 늦게 다른 결과를 보내면 409, 같은 결과(만료)면 200
+        result(sent, checkoutResult(sent, 428000, null)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("RESULT_CONFLICT"));
+        result(sent, failure(sent, "FAILED", "EXPIRED")).andExpect(status().isOk());
+    }
+
+    @Test
+    void 주문서가_만료되면_마지막으로_결제를_확인하고_결제가_없으면_주문_대기로_되돌린다() throws Exception {
+        Sent sent = checkout();
+        result(sent, checkoutResult(sent, 428000, null)).andExpect(status().isOk());
+        Instant checkoutExpiresAt = Instant.parse(jdbc.queryForObject(
+                "SELECT to_char(((result_summary->>'checkoutExpiresAt')::timestamptz) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM execution WHERE purchase_order_id = ?",
+                String.class, sent.queueId()));
+
+        checkoutService.runDue(checkoutExpiresAt.plusSeconds(5));
+
+        Sent list = lastSent(sent.queueId());
+        assertThat(list.command().get("type").asString()).isEqualTo("LIST_ORDERS");
+        result(list, resultOf(list, "SUCCEEDED", null, java.util.Map.of("orders", java.util.List.of()))).andExpect(status().isOk());
+        assertThat(orderStatus(sent.queueId())).isEqualTo("READY_TO_SEND");
+        assertThat((String) read(ctx(sent.queueId()), "$.payment.state")).isEqualTo("EXPIRED");
+    }
+
+    @Test
+    void 주문서_만료_뒤_마지막_확인에서_결제가_있으면_PAID_로_기록한다() throws Exception {
+        Sent sent = checkout();
+        result(sent, checkoutResult(sent, 428000, null)).andExpect(status().isOk());
+
+        checkoutService.runDue(Instant.now().plusSeconds(31 * 60));
+
+        Sent list = lastSent(sent.queueId());
+        result(list, paidResult(list, "CK-" + sent.queueId(), 428000)).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT payment_status FROM purchase_order WHERE purchase_order_id = ?", String.class, sent.queueId())).isEqualTo("PAID");
+        assertThat(orderStatus(sent.queueId())).isEqualTo("REQUESTED");
+    }
+}

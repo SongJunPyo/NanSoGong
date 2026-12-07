@@ -24,8 +24,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class PurchaseCheckoutResultFlowTest extends PurchaseCheckoutTestBase {
 
-    record Sent(long queueId, JsonNode command, String token) {}
-
     @Test
     void 주문서를_만들면_결제_기다림이_되고_빠진_줄은_닫고_그_품목을_다시_제안한다() throws Exception {
         Sent sent = checkout();
@@ -191,89 +189,5 @@ class PurchaseCheckoutResultFlowTest extends PurchaseCheckoutTestBase {
         assertThat(orderStatus(sent.queueId())).isEqualTo("REQUESTED");
         user(get(orders + "/" + sent.queueId())).andExpect(jsonPath("$.checkout.state").value("AWAITING_PAYMENT"))
                 .andExpect(jsonPath("$.checkout.message").value(org.hamcrest.Matchers.containsString("연결")));
-    }
-
-    // ---- 도우미 ----
-
-    protected Sent lastSent(long queueId) {
-        FakeExecutor.Received received = EXECUTOR.received.get(EXECUTOR.received.size() - 1);
-        return new Sent(queueId, JSON.readTree(received.body()), received.token());
-    }
-
-    protected Map<String, Object> paidResult(Sent list, String checkoutId, long paid) {
-        Map<String, Object> order = new LinkedHashMap<>();
-        order.put("orderNo", "ORD-" + checkoutId);
-        order.put("checkoutId", checkoutId);
-        order.put("orderStatus", "ORDERED");
-        order.put("paymentStatus", "PAID");
-        order.put("deliveryStatus", "PREPARING");
-        order.put("orderedAt", java.time.OffsetDateTime.now(KST).withNano(0).toString());
-        order.put("paidAmount", paid);
-        order.put("items", List.of());
-        Map<String, Object> other = new LinkedHashMap<>(order);
-        other.put("orderNo", "ORD-OTHER");
-        other.put("checkoutId", "CK-OTHER");
-        return resultOf(list, "SUCCEEDED", null, Map.of("orders", List.of(other, order)));
-    }
-
-    protected Sent checkout() throws Exception {
-        connectSaebyeok();
-        long queueId = saebyeokQueue();
-        user(post(orders + "/" + queueId + "/checkouts")).andExpect(status().isCreated());
-        FakeExecutor.Received received = EXECUTOR.received.get(EXECUTOR.received.size() - 1);
-        return new Sent(queueId, JSON.readTree(received.body()), received.token());
-    }
-
-    protected ResultActions result(Sent sent, Map<String, Object> body) throws Exception {
-        return mvc.perform(post("/executor/commands/" + sent.command().get("commandId").asString() + "/result")
-                .header("X-Command-Token", sent.token())
-                .contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsString(body)));
-    }
-
-    /** 주문서 만듦. excludedProduct 가 있으면 그 상품은 EXCLUDED(품절) */
-    protected Map<String, Object> checkoutResult(Sent sent, long totalAmount, String excludedProduct) {
-        List<Map<String, Object>> items = new ArrayList<>();
-        for (JsonNode item : sent.command().get("payload").get("items")) {
-            Map<String, Object> line = new LinkedHashMap<>();
-            boolean excluded = item.get("productId").asString().equals(excludedProduct);
-            line.put("productId", item.get("productId").asString());
-            line.put("optionId", item.get("optionId").asString());
-            line.put("qty", item.get("qty").asInt());
-            line.put("status", excluded ? "EXCLUDED" : "INCLUDED");
-            line.put("reason", excluded ? "OUT_OF_STOCK" : null);
-            items.add(line);
-        }
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("checkoutId", "CK-" + sent.queueId());
-        data.put("checkoutUrl", "https://saebyeok.example/order/checkout/CK-" + sent.queueId());
-        data.put("checkoutExpiresAt", java.time.OffsetDateTime.now(KST).plusMinutes(30).withNano(0).toString());
-        data.put("totalAmount", totalAmount);
-        data.put("shippingFee", 3000);
-        data.put("items", items);
-        return resultOf(sent, "SUCCEEDED", null, data);
-    }
-
-    protected Map<String, Object> failure(Sent sent, String status, String errorCode) {
-        return resultOf(sent, status, errorCode, null);
-    }
-
-    protected Map<String, Object> resultOf(Sent sent, String status, String errorCode, Map<String, Object> data) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("commandId", sent.command().get("commandId").asString());
-        body.put("storeId", storeId);
-        body.put("type", sent.command().get("type").asString());
-        body.put("status", status);
-        body.put("errorCode", errorCode);
-        body.put("finishedAt", java.time.OffsetDateTime.now(KST).withNano(0).toString());
-        body.put("data", data);
-        return body;
-    }
-
-    protected String ctx(long queueId) {
-        return jdbc.queryForObject("SELECT runtime_context::text FROM execution WHERE purchase_order_id = ? ORDER BY execution_id DESC LIMIT 1", String.class, queueId);
-    }
-
-    protected static Object read(String json, String path) {
-        return JsonPath.read(json, path);
     }
 }

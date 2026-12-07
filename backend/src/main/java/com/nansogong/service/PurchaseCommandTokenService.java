@@ -36,7 +36,7 @@ public class PurchaseCommandTokenService {
     private static final String PREFIX = "purchase:command-token:";
     private static final String COMMAND_PREFIX = "purchase:command:";
     /** 토큰은 명령 만료 뒤에도 이만큼 쓸 수 있다 (실행기가 늦은 결과를 보고할 수 있게, contracts/executor 주고받기) */
-    static final Duration GRACE = Duration.ofMinutes(10);
+    public static final Duration GRACE = Duration.ofMinutes(10);
     private static final Duration FINISHED_TTL = Duration.ofMinutes(30);
     /** 쇼핑몰 로그인이 필요한 실행기 명령 (contracts/executor). 그 밖의 종류로는 토큰을 발급 · 인정하지 않는다 (#496 리뷰 3) */
     static final Set<String> COMMAND_TYPES = Set.of("LOOKUP_PRODUCT", "SEARCH_PRODUCTS", "LIST_ORDERS", "CREATE_CHECKOUT");
