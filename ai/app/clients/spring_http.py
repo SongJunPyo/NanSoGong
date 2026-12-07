@@ -8,8 +8,10 @@
 - 요청 · 응답 본문은 예외 메시지 · 로그에 넣지 않는다 (메뉴 · 재료 정보가 섞인다). 방법 · 경로 · 상태 코드만 남긴다
 """
 
+from uuid import UUID
+
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.clients.spring import SpringRejected
 from app.models.coupon import CouponCondition, CouponContext, CouponValidation
@@ -18,6 +20,7 @@ from app.models.home_analysis import HomeAnalysisContext, HomeAnalysisResult
 from app.models.job import JobReport
 from app.models.menu_improve import MenuImproveContext
 from app.models.new_menu import MenuSuggestContext, TrendRequest, TrendResult
+from app.models.purchase_execute import CommandToken
 from app.models.purchase_item import ItemLookupRequest, ItemPlan, ItemPurchaseContext, ItemSearchRequest, ItemValidation
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
 from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisResult
@@ -97,6 +100,17 @@ class HttpSpringClient:
     def validate_item_plan(self, job_id: int, plan: ItemPlan) -> ItemValidation:
         response = self._send("POST", f"/internal/ai-jobs/{job_id}/purchase-plans/validate", plan)
         return ItemValidation.model_validate(response.json())
+
+    def get_command_token(self, job_id: int, command_id: UUID) -> CommandToken:
+        path = f"/internal/ai-jobs/{job_id}/commands/{command_id}/token"
+        try:
+            token = CommandToken.model_validate_json(self._send("GET", path).content)
+        except ValidationError:
+            # 모양이 틀린 응답은 다시 받아도 같다. 오류 글(입력값 = 토큰 원문)은 올리지 않는다
+            raise SpringRejected(f"GET {path} → 응답 모양이 틀림") from None
+        if (token.command_id, token.command.command_id) != (command_id, command_id):
+            raise SpringRejected(f"GET {path} → 다른 명령의 토큰")
+        return token
 
     def get_sales_analysis_context(self, job_id: int) -> SalesAnalysisContext:
         response = self._send("GET", f"/internal/ai-jobs/{job_id}/sales-analysis-context", timeout=CONTEXT_TIMEOUT,
