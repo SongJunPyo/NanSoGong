@@ -222,7 +222,8 @@ function ItemForm({ title, item, setting }) {
   const [category, setCategory] = useState(draft?.category ?? item?.category ?? '기타')
   const [unit, setUnit] = useState(draft?.unit ?? item?.unit ?? 'EA')
   const [packLabel, setPackLabel] = useState(draft?.packLabel ?? item?.purchaseUnit ?? '개')
-  const [packSize, setPackSize] = useState(draft?.packSize ?? (item?.packSize != null ? numberText(item.packSize) : '1'))
+  // 새 품목은 빈칸으로 시작한다. 1을 미리 넣으면 단위를 ml · 팩으로 바꿨을 때 '1팩 = 1ml' 로 저장되기 쉽다 (#567)
+  const [packSize, setPackSize] = useState(draft?.packSize ?? (item?.packSize != null ? numberText(item.packSize) : ''))
   const [packPrice, setPackPrice] = useState(draft?.packPrice ?? numberText(item?.packPrice))
   const [triedSave, setTriedSave] = useState(false)
   const supplier = useSupplierChoice(setting, returned)
@@ -254,9 +255,12 @@ function ItemForm({ title, item, setting }) {
 
   const itemNameError = triedSave && !itemName.trim() ? '품목명을 입력해 주세요' : ''
   const unitLabel = UNIT_LABEL[unit] ?? ''
-  const size = isDecimal(packSize) ? Number(packSize) : 0
-  // 포장 규격은 0보다 큰 수 — 잘못된 값을 1 같은 기본값으로 바꿔 저장하지 않는다
-  const packSizeError = packSize === '' ? '포장 규격을 입력해 주세요' : !isDecimal(packSize) || size <= 0 ? '0보다 큰 수로 입력해 주세요 (소수는 셋째 자리까지)' : ''
+  // 낱개로 사서 낱개로 쓰는 품목(1개 = 1개)만 빈칸을 1로 본다
+  const singlePiece = unit === 'EA' && packLabel === '개'
+  const sizeText = packSize === '' && singlePiece ? '1' : packSize
+  const size = isDecimal(sizeText) ? Number(sizeText) : 0
+  // 포장 규격은 0보다 큰 수 — 잘못된 값을 1 같은 기본값으로 바꿔 저장하지 않는다 (낱개 품목의 빈칸만 예외)
+  const packSizeError = sizeText === '' ? '포장 규격을 입력해 주세요' : !isDecimal(sizeText) || size <= 0 ? '0보다 큰 수로 입력해 주세요 (소수는 셋째 자리까지)' : ''
   const packPriceError = packPrice !== '' && !isWhole(packPrice) ? '구매 단가는 원 단위 정수로 입력해 주세요' : ''
   // 관리 단위 1당 단가 (item.unit_cost, 소수 넷째 자리까지) — 저장은 서버가 계산한다
   const unitCost = size > 0 && packPrice !== '' ? Math.round((Number(packPrice) / size) * 10000) / 10000 : null
@@ -298,10 +302,10 @@ function ItemForm({ title, item, setting }) {
     )
   }
 
-  // 관리 단위를 '개' 로 바꾸면 구매 단위도 1개 = 1개 로 맞춘다
+  // 관리 단위를 '개' 로 바꾸면 구매 단위도 1개 = 1개 로 맞춘다 (빈칸 = 1, 앞서 넣은 ml · g 수를 남기지 않는다)
   const changeUnit = (next) => {
     setUnit(next)
-    if (next === 'EA' && packLabel === '개') setPackSize('1')
+    if (next === 'EA' && packLabel === '개') setPackSize('')
   }
 
   const pair = (a, b) => (
@@ -367,7 +371,7 @@ function ItemForm({ title, item, setting }) {
                   value={packSize}
                   onChange={setPackSize}
                   suffix={unitLabel}
-                  placeholder="1000"
+                  placeholder={singlePiece ? '1' : '1000'}
                   invalid={triedSave && !!packSizeError}
                   errorId={PACK_ERROR_ID}
                 />
@@ -376,7 +380,7 @@ function ItemForm({ title, item, setting }) {
             <InlineError id={PACK_ERROR_ID}>{triedSave ? packSizeError : ''}</InlineError>
             <p className="text-caption text-ink-sub">
               {unit === 'EA' && packLabel === '개'
-                ? '낱개로 사서 낱개로 쓰면 1 그대로 두면 돼요.'
+                ? '낱개로 사서 낱개로 쓰면 비워 두세요. 1개로 저장돼요.'
                 : `메뉴에는 ${unitLabel}로 쓰고 살 때는 ${withRo(packLabel)} 사요. 이 숫자로 팔린 만큼 재고에서 빼고, 몇 ${packLabel} 주문할지 계산해요.`}
             </p>
           </div>
