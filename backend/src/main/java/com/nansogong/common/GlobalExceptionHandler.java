@@ -29,6 +29,8 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.Map;
+
 /**
  * {@link BusinessException} 을 {@link ErrorResponse}({@code code}, {@code message}) 로 응답하는 공용 변환기 (backend.md 예외).
  * <p>
@@ -97,7 +99,7 @@ public class GlobalExceptionHandler {
                 if (response != null) return response;
             }
             if (exception instanceof DataIntegrityViolationException) {
-                ResponseEntity<ErrorResponse> response = conflict(domain);
+                ResponseEntity<ErrorResponse> response = conflict(domain, (DataIntegrityViolationException) exception);
                 if (response != null) return response;
             }
             if (exception instanceof DataAccessException || exception instanceof CannotCreateTransactionException) {
@@ -109,33 +111,48 @@ public class GlobalExceptionHandler {
             throw exception;
         }
 
+        /** 컨트롤러 → 도메인. {@code assignableTypes} 와 같은 목록이어야 한다 (GlobalExceptionHandlerLegacyTest 가 검사) */
+        static final Map<Class<?>, String> DOMAINS = Map.ofEntries(
+                Map.entry(AuthController.class, "AUTH"), Map.entry(AuthPhoneVerificationController.class, "AUTH"),
+                Map.entry(AuthPasswordResetController.class, "AUTH"), Map.entry(MemberController.class, "AUTH"),
+                Map.entry(MemberLockController.class, "AUTH"), Map.entry(StoreController.class, "AUTH"),
+                Map.entry(AgentAnalysisController.class, "AGENT"),
+                Map.entry(CouponPerformanceController.class, "COUPON_PERFORMANCE"),
+                Map.entry(CouponSettingsController.class, "COUPON"), Map.entry(CouponSuggestController.class, "COUPON"),
+                Map.entry(CouponPosSyncController.class, "COUPON"), Map.entry(PosPluginCouponController.class, "COUPON"),
+                Map.entry(CouponManageController.class, "COUPON"),
+                Map.entry(ExpenseController.class, "EXPENSE"),
+                Map.entry(HomeEventController.class, "HOME_EVENT"),
+                Map.entry(HomeHolidayController.class, "HOME_HOLIDAY"),
+                Map.entry(HomeReadController.class, "HOME_READ"),
+                Map.entry(IntegrationController.class, "INTEGRATION"), Map.entry(PosMenuMappingController.class, "INTEGRATION"),
+                Map.entry(InventoryItemController.class, "INVENTORY"), Map.entry(InventoryStockController.class, "INVENTORY"),
+                Map.entry(MenuAnalysisController.class, "MENU_ANALYSIS"),
+                Map.entry(MenuSearchTrendController.class, "MENU_TREND"),
+                Map.entry(MenuController.class, "MENU"), Map.entry(RecipeController.class, "MENU"),
+                Map.entry(MenuCostController.class, "MENU"), Map.entry(RecipeDraftController.class, "MENU"),
+                Map.entry(MenuSuggestController.class, "MENU"), Map.entry(MenuImproveController.class, "MENU"),
+                Map.entry(PurchaseOrderController.class, "PURCHASE"), Map.entry(PurchaseSupplierController.class, "PURCHASE"),
+                Map.entry(PurchaseSuggestController.class, "PURCHASE"),
+                Map.entry(SalesCostController.class, "SALES_COST"), Map.entry(SalesProfitController.class, "SALES_COST"),
+                Map.entry(SalesSummaryController.class, "SALES"), Map.entry(SalesCashflowController.class, "SALES"),
+                Map.entry(SalesForecastController.class, "SALES"), Map.entry(SalesBankAccountController.class, "SALES"),
+                Map.entry(WeatherController.class, "WEATHER"));
+
+        /** 로그에 쓰는 도메인 이름 (예전 도메인별 변환기의 로그 문구) */
+        private static final Map<String, String> LOG_NAMES = Map.of(
+                "AGENT", "매출 AI 분석",
+                "INVENTORY", "재고",
+                "PURCHASE", "발주",
+                "MENU_ANALYSIS", "메뉴 분석",
+                "SALES", "매출 · 입출금 조회",
+                "SALES_COST", "원가율 · 비용 구성 · 예상 이익",
+                "COUPON_PERFORMANCE", "쿠폰 성과 조회");
+
         private static String domain(HttpServletRequest request) {
             Object handler = request.getAttribute(HandlerMapping.BEST_MATCHING_HANDLER_ATTRIBUTE);
             if (!(handler instanceof HandlerMethod method)) return null;
-            return switch (method.getBeanType().getSimpleName()) {
-                case "AuthController", "AuthPhoneVerificationController", "AuthPasswordResetController",
-                     "MemberController", "MemberLockController", "StoreController" -> "AUTH";
-                case "AgentAnalysisController" -> "AGENT";
-                case "CouponPerformanceController" -> "COUPON_PERFORMANCE";
-                case "CouponSettingsController", "CouponSuggestController", "CouponPosSyncController",
-                     "PosPluginCouponController", "CouponManageController" -> "COUPON";
-                case "ExpenseController" -> "EXPENSE";
-                case "HomeEventController" -> "HOME_EVENT";
-                case "HomeHolidayController" -> "HOME_HOLIDAY";
-                case "HomeReadController" -> "HOME_READ";
-                case "IntegrationController", "PosMenuMappingController" -> "INTEGRATION";
-                case "InventoryItemController", "InventoryStockController" -> "INVENTORY";
-                case "MenuAnalysisController" -> "MENU_ANALYSIS";
-                case "MenuSearchTrendController" -> "MENU_TREND";
-                case "MenuController", "RecipeController", "MenuCostController", "RecipeDraftController",
-                     "MenuSuggestController", "MenuImproveController" -> "MENU";
-                case "PurchaseOrderController", "PurchaseSupplierController", "PurchaseSuggestController" -> "PURCHASE";
-                case "SalesCostController", "SalesProfitController" -> "SALES_COST";
-                case "SalesSummaryController", "SalesCashflowController", "SalesForecastController",
-                     "SalesBankAccountController" -> "SALES";
-                case "WeatherController" -> "WEATHER";
-                default -> null;
-            };
+            return DOMAINS.get(method.getBeanType());
         }
 
         private static ResponseEntity<ErrorResponse> status(String domain, ResponseStatusException error) {
@@ -238,7 +255,10 @@ public class GlobalExceptionHandler {
             };
         }
 
-        private static ResponseEntity<ErrorResponse> conflict(String domain) {
+        private static ResponseEntity<ErrorResponse> conflict(String domain, DataIntegrityViolationException error) {
+            if ("INVENTORY".equals(domain) || "PURCHASE".equals(domain)) {
+                log.warn("{} 저장 충돌: {}", LOG_NAMES.get(domain), error.getMostSpecificCause().toString());
+            }
             return switch (domain) {
                 case "INVENTORY", "PURCHASE" -> reply(HttpStatus.CONFLICT, "CONFLICT", "같은 내용이 이미 저장됐어요. 다시 조회해 주세요");
                 case "EXPENSE" -> reply(HttpStatus.CONFLICT, "EXPENSE_CONFLICT", "이미 처리된 비용 또는 출금이에요. 다시 조회해 주세요");
@@ -250,6 +270,15 @@ public class GlobalExceptionHandler {
             boolean db = error instanceof DataAccessException;
             boolean transientDb = error instanceof TransientDataAccessException
                     || error instanceof DataAccessResourceFailureException || error instanceof CannotCreateTransactionException;
+            if (transientDb) {
+                switch (domain) {
+                    case "INVENTORY", "PURCHASE", "MENU_ANALYSIS" ->
+                            log.warn("{} DB 일시 오류: {}", LOG_NAMES.get(domain), error.toString());
+                    case "SALES", "SALES_COST", "COUPON_PERFORMANCE" ->
+                            log.warn("{} DB 일시 오류: {}", LOG_NAMES.get(domain), error.getClass().getSimpleName());
+                    default -> { }
+                }
+            }
             return switch (domain) {
                 case "AUTH" -> db ? reply(HttpStatus.SERVICE_UNAVAILABLE, "UNAVAILABLE", "저장소에 연결할 수 없어요. 잠시 후 다시 시도해 주세요") : null;
                 case "HOME_EVENT" -> db ? reply(HttpStatus.SERVICE_UNAVAILABLE, "EVENT_UNAVAILABLE", "매장 정보를 확인할 수 없어요. 잠시 후 다시 시도해 주세요") : null;
@@ -275,9 +304,15 @@ public class GlobalExceptionHandler {
                 default -> null;
             };
             if (code == null) return null;
-            StackTraceElement[] stack = error.getStackTrace();
-            String location = stack.length == 0 ? "unknown" : stack[0].toString();
-            log.error("{} API 처리 실패: {} at {}", domain, error.getClass().getSimpleName(), location);
+            switch (domain) {
+                // 예전부터 오류 클래스 이름 · 맨 위 한 줄만 남기던 도메인
+                case "COUPON", "COUPON_PERFORMANCE", "EXPENSE", "HOME_READ" -> {
+                    StackTraceElement[] stack = error.getStackTrace();
+                    String location = stack.length == 0 ? "unknown" : stack[0].toString();
+                    log.error("{} API 처리 실패: {} at {}", domain, error.getClass().getSimpleName(), location);
+                }
+                default -> log.error("{} API 처리 실패", LOG_NAMES.get(domain), error);
+            }
             String message = switch (domain) {
                 case "COUPON" -> "처리하지 못했어요. 잠시 후 다시 시도해 주세요";
                 case "COUPON_PERFORMANCE" -> "조회하지 못했어요. 잠시 후 다시 시도해 주세요";
