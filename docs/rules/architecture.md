@@ -132,7 +132,7 @@ ml/에서 학습 · 검증
 | 주문 상대 쇼핑몰 | 결정: 데모 쇼핑몰 (#457). 실제 쇼핑몰(쿠팡 등) 주문은 하지 않는다 (약관 · 자동화 차단 문제) |
 | 쇼핑몰 연결(로그인) 방식 | 결정: 데모 쇼핑몰의 "난소공과 연결하기"(OAuth 흉내)로 연결 토큰을 받는다. 비밀번호는 저장하지 않는다. 돌아갈 주소는 연결할 때 등록한다 (#457) |
 | 연결 토큰 보관 | 결정: Spring 이 암호화해 Redis 에 둔다 (토큰 만료와 같은 TTL). DB 에는 `auth_ref` 만 둔다 (#457). 암호화 키는 기존 `CREDENTIAL_ENCRYPTION_KEY` (AES-256-GCM, #465). 실행기는 명령 전용 토큰으로 `/executor/commands/{id}/mall-session` 에서 받는다 ([쇼핑몰 연결](domain.md#쇼핑몰-연결)) |
-| 연결 만료 · 재연결 | 결정: 실행기가 `NEEDS_AUTH` 로 멈추고, 사장님이 쇼핑몰을 다시 연결한 뒤 이어 간다 (#457). 작업 재개 방식(`WAITING_AUTH`)은 발주 실행(#40)에서 정한다 |
+| 연결 만료 · 재연결 | 결정: 실행기가 `NEEDS_AUTH` 로 멈추면 Spring 이 연결을 `EXPIRED` 로 두고 주문서를 주문 대기로 되돌린다. 사장님이 쇼핑몰을 다시 연결한 뒤 [주문서 만들기]를 다시 누른다. 작업을 이어 가지 않는다 (#457 · #408) |
 | 결제 | 결정: 실행기 · AI 는 결제하지 않는다. 사장님이 주문서 링크로 쇼핑몰 화면에서 직접 결제한다 (#457) |
 | Spring ↔ Python 내부 API 경로 · 인증 방식 | 인증 결정: 방향별 토큰 `X-Internal-Token` (Python → Spring `INTERNAL_API_TOKEN`, Spring → Python `AI_SERVICE_TOKEN`). 두 토큰은 **서로 다른 값**을 쓴다 (한쪽이 새어도 반대 방향은 지켜지게). `/internal/**` 는 밖에서 닿지 않게 막는다. 경로: 레시피 초안 4개 확정 (`contracts/recipe-draft/`), 나머지는 기능별 `request` 이슈에서 확정 |
 | Python 프로젝트 폴더 · 라이브러리 버전 | 폴더 `ai/` (Python 3.12 · FastAPI, `ai/requirements.txt`). LangGraph · 모델 SDK 버전은 연결 확인 후 고정 |
@@ -140,7 +140,7 @@ ml/에서 학습 · 검증
 | 실행기 명령 기록 표 구조 | 결정: 표를 두지 않는다. 실행기는 DB · Redis 에 닿지 않아 메모리에 둔다 ([상태 저장 위치](#상태-저장-위치), #462). 실행기가 서버에서 돌아 기기 등록은 없다 |
 | 실행기 명령 · 결과 메시지 모양 | 결정 ([contracts/executor](../../contracts/executor/README.md), #459) |
 | 실행기 명령 전달 방식 | 결정: Spring 이 실행기에 보낸다. 실행기는 받았음만 바로 답하고 끝나면 결과를 보낸다. 받지 못했으면 Spring 이 명령 만료 전에 다시 보낸다 (#457) |
-| AI 워커 ↔ 실행기 | 결정: 명령 전용 토큰. Spring 이 명령마다 발급하고, 명령 만료와 같이 만료되며 그 매장 · 쇼핑몰에만 쓴다 (#457). 브라우저 도구의 모양은 [브라우저 도구 계약](../../contracts/browser-tools/README.md) (#461 · #462) |
+| AI 워커 ↔ 실행기 | 결정: 명령 전용 토큰. Spring 이 명령마다 발급하고, 명령 만료 + 10분까지 그 명령 · 매장 · 쇼핑몰에만 쓴다 (#457 · #408). 워커는 `GET /internal/ai-jobs/{jobId}/commands/{commandId}/token` 으로 받는다 ([주문서 AI 작업 계약](../../contracts/purchase-execute/README.md)). 브라우저 도구의 모양은 [브라우저 도구 계약](../../contracts/browser-tools/README.md) (#461 · #462) |
 | 수요예측 입력: POS 연동이 둘 이상인 매장의 수집 시작 기준 | 미정 ([예측 계약](../../contracts/forecast/README.md#요청)) |
 | 수요예측 입력: POS 연동이 둘 이상인 매장의 `completeThrough` 기준 | 결정: 해제하지 않은 모든 POS의 가장 이른 완료일. 대상이 없거나 하나라도 미확인이면 조회 불가 ([판매 수집 완료일](domain.md#판매-수집-완료일)) |
 | 수요예측 입력: 판매 수집이 멈췄을 때 분석 기간 끝과 예측 시작 사이 빈 날의 상한 | 결정: 예측 끝 날짜 ≤ `historyTo` + 14일 (#201, [예측 계약](../../contracts/forecast/README.md#요청)) |
