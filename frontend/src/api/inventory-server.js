@@ -23,8 +23,8 @@ export function createInventoryApi(request) {
 
   return {
     // 품목
-    getItems: (storeId, { name, active, page, size } = {}, { signal } = {}) =>
-      request(`${items(storeId)}${query({ name: name?.trim(), active, page, size })}`, { signal }),
+    getItems: (storeId, { name, active, page, size, sort } = {}, { signal } = {}) =>
+      request(`${items(storeId)}${query({ name: name?.trim(), active, page, size, sort })}`, { signal }),
     getItem: (storeId, itemId, { signal } = {}) => request(item(storeId, itemId), { signal }),
     createItem: (storeId, body) => request(items(storeId), json('POST', body)),
     /** 관리 단위(unit)는 바꿀 수 없다. 비운 칸은 지워지고, packPrice 를 빼면 단가는 그대로다 */

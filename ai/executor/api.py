@@ -2,6 +2,7 @@
 
     POST /commands                          Spring 이 명령을 보낸다. 본문은 계약 명령 (contracts/executor/README.md 명령 받기)
     POST /commands/{commandId}/browser      AI 워커의 브라우저 도구. 본문 { action, path, ref, text } (contracts/browser-tools/README.md)
+    GET  /health                            상태 확인 (토큰 없음)
 
 명령 받기: 본문이 명령 모양이 아니면 400 INVALID_COMMAND. 그 뒤 확인 · 처리는 executor/receiver.py 가 정한다.
 202 는 본문 없이, 오류는 { code, message } 로 답한다.
@@ -61,9 +62,15 @@ class RunningCommands:
         self._by_id.pop(command_id, None)
 
 
-def create_app(commands: RunningCommands, receiver: "CommandReceiver | None" = None) -> FastAPI:
-    """receiver 가 없으면 브라우저 도구만 연다 (브라우저 도구 테스트). 있으면 commands 는 receiver.running 이다."""
-    app = FastAPI(title="nansogong-executor", docs_url=None, redoc_url=None, openapi_url=None)
+def create_app(commands: RunningCommands, receiver: "CommandReceiver | None" = None, lifespan=None) -> FastAPI:
+    """receiver 가 없으면 브라우저 도구만 연다 (브라우저 도구 테스트). 있으면 commands 는 receiver.running 이다.
+    lifespan 은 시작 · 종료 때 할 일 (executor/serve.py)."""
+    app = FastAPI(title="nansogong-executor", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+
+    @app.get("/health")
+    async def health() -> dict[str, str]:
+        """요청을 받을 수 있으면 UP. docker 헬스체크 · 배포 확인에 쓴다 (AI 서비스 /health 와 같은 모양)."""
+        return {"status": "UP"}
 
     if receiver is not None:
         @app.post("/commands")
