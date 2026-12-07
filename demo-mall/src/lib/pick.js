@@ -1,6 +1,6 @@
 // 난소공 "쇼핑몰에서 찾아보기" (품목의 주요 거래처 상품 고르기).
 //   난소공 화면이 /search?sword=우유&pick=1&return_url=… 로 이 쇼핑몰을 연다.
-//   검색 화면이 돌아갈 주소를 이 브라우저(sessionStorage)에 기억하고, 상품 상세의 [공유]가
+//   검색 화면이 돌아갈 주소를 이 브라우저(sessionStorage)에 기억하고, 상품 상세의 [등록]이
 //   고른 상품 정보를 붙여 그 주소로 돌려보낸다. 돌아갈 주소는 서버가 허용 목록(NANSOGONG_REDIRECT_URIS)과
 //   출처가 같은지 먼저 확인한다 (connectToken.allowedReturnUrl).
 
@@ -30,7 +30,7 @@ export function pickShareHref(returnUrl, { mallKey, product, deal }) {
   return u.toString();
 }
 
-/** 고르기 시작 (검색 화면). 저장소를 못 쓰면 조용히 넘어간다 — 그때는 [공유] 버튼이 보이지 않는다 */
+/** 고르기 시작 (검색 화면). 저장소를 못 쓰면 조용히 넘어간다 — 그때는 [등록] 버튼이 보이지 않는다 */
 export function savePick(returnUrl, now = Date.now()) {
   try {
     sessionStorage.setItem(KEY, JSON.stringify({ returnUrl, at: now }));

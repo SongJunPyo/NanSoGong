@@ -123,7 +123,7 @@ export function parseLeadTime(text) {
 }
 
 /**
- * "쇼핑몰에서 찾아보기" — 제휴 쇼핑몰 검색 화면 주소. 쇼핑몰은 상위 10개를 보여 주고, 상품 상세의 [공유]가
+ * "쇼핑몰에서 찾아보기" — 제휴 쇼핑몰 검색 화면 주소. 쇼핑몰은 상위 10개를 보여 주고, 상품 상세의 [등록]이
  * 고른 상품을 붙여 returnUrl 로 돌려보낸다 (demo-mall src/lib/pick.js). 쇼핑몰 주소를 모르면 null
  */
 export function mallSearchUrl(baseUrl, keyword, returnUrl) {

@@ -670,7 +670,7 @@ function MallPick({ choice, itemName, onOpen }) {
           ? '품목명을 먼저 입력해 주세요. 그 이름으로 쇼핑몰에서 찾아 드려요.'
           : shown
             ? `부족할 때 ${shown.mallName}의 이 상품 페이지를 열어 드려요.`
-            : `쇼핑몰에서 '${itemName.trim()}' 상품을 보고, 고른 상품의 [공유]를 누르면 여기로 돌아와요.`}
+            : `쇼핑몰에서 '${itemName.trim()}' 상품을 보고, 고른 상품의 [등록]을 누르면 여기로 돌아와요.`}
       </p>
     </div>
   )

@@ -5,7 +5,7 @@ import { loadPick, pickShareHref, savePick } from './pick.js';
 const RETURN = 'http://localhost:5173/inventory/items/7/edit?from=mall';
 const product = { no: '5100102', name: '[새벽곳간] 무항생제 우유 1L', seller: { name: '새벽곳간' }, unit: { amount: 1000, label: 'mL' }, kind: 'carton', salesPrice: 2680 };
 
-test('공유 주소: 돌아갈 주소의 쿼리는 두고 상품 칸을 붙인다', () => {
+test('등록 주소: 돌아갈 주소의 쿼리는 두고 상품 칸을 붙인다', () => {
   const u = new URL(pickShareHref(RETURN, { mallKey: 'saebyeok', product, deal: { no: '51001021', optionName: null } }));
   assert.equal(u.origin + u.pathname, 'http://localhost:5173/inventory/items/7/edit');
   assert.equal(u.searchParams.get('from'), 'mall');
@@ -20,12 +20,12 @@ test('공유 주소: 돌아갈 주소의 쿼리는 두고 상품 칸을 붙인�
   assert.equal(u.searchParams.get('price'), '2680'); // 옵션 가격이 없으면 상품 판매가
 });
 
-test('공유 주소: 옵션을 고르면 그 옵션의 판매가를 보낸다', () => {
+test('등록 주소: 옵션을 고르면 그 옵션의 판매가를 보낸다', () => {
   const u = new URL(pickShareHref(RETURN, { mallKey: 'saebyeok', product, deal: { no: '51001022', optionName: '분쇄', salesPrice: 2900 } }));
   assert.equal(u.searchParams.get('price'), '2900');
 });
 
-test('공유 주소: 옵션 이름은 상품 이름 뒤에 붙인다', () => {
+test('등록 주소: 옵션 이름은 상품 이름 뒤에 붙인다', () => {
   const u = new URL(pickShareHref(RETURN, { mallKey: 'saebyeok', product, deal: { no: '51001022', optionName: '분쇄' } }));
   assert.equal(u.searchParams.get('productName'), '[새벽곳간] 무항생제 우유 1L · 분쇄');
 });
