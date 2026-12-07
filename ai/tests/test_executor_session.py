@@ -1,7 +1,7 @@
 """실행기 브라우저 세션: 띄우기 · 다른 사이트 차단 · 토큰 로그인 · 화면 글 · 닫기 (#462).
 
 실제 Chromium 을 띄워 가짜 쇼핑몰 서버(tests/fake_mall_site.py, 127.0.0.1)를 연다. 데모 쇼핑몰 · 인터넷은 쓰지 않는다.
-Playwright 나 Chromium 이 없으면 건너뛴다 (CI 에는 Chromium 이 없다 → 내 PC 에서만 돈다).
+Playwright 나 Chromium 이 없으면 건너뛴다 (CI 는 ai.yml 이 Chromium 을 설치해 돌린다).
 """
 
 import logging

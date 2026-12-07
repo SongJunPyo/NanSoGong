@@ -1,7 +1,7 @@
 """실행 중인 명령: 브라우저 도구 요청 하나의 처리 순서 · 명령 끝내기 · 상한 (#462, contracts/browser-tools/README.md).
 
 실제 Chromium 을 띄워 가짜 쇼핑몰(tests/fake_mall_site.py 의 shop_pages)을 연다.
-Playwright 나 Chromium 이 없으면 건너뛴다 (CI 에는 Chromium 이 없다 → 내 PC 에서만 돈다).
+Playwright 나 Chromium 이 없으면 건너뛴다 (CI 는 ai.yml 이 Chromium 을 설치해 돌린다).
 """
 
 import asyncio

@@ -4,7 +4,7 @@
 - POST /api/connect/session 은 연결 토큰이 GOOD_TOKEN 일 때만 200 (demo-mall 의 토큰 로그인과 같은 흐름). 그 밖의 POST 는 200
 - LOGIN_PAGE: /connect/session#token=… 화면. 성공하면 /main 으로 바뀌고 실패하면 "연결이 만료됐어요" 제목이 나온다
 - shop_pages: 메인 · 검색 · 상품(옵션 선택칸) · 장바구니 · 주문서 · 마이페이지 · 로그인 화면
-- open_session: 실제 Chromium 을 띄운다. 띄울 수 없으면 그 테스트를 건너뛴다 (CI 에는 Chromium 이 없다)
+- open_session: 실제 Chromium 을 띄운다. 띄울 수 없으면 그 테스트를 건너뛴다 (CI 는 ai.yml 이 Chromium 을 설치한다)
 """
 
 import asyncio

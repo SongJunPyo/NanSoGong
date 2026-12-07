@@ -14,7 +14,7 @@
     POST /executor/commands/{commandId}/result           결과 보고 (contracts/executor/README.md 결과 보고)
     2xx 끝 / 4xx 다시 보내지 않음 / 5xx · 408 · 429 · 연결 실패 → 5초부터 두 배씩(최대 60초) 토큰 만료 10초 전까지 다시 보냄
 
-Playwright 를 쓰지 않는다 (CI 에서도 테스트가 돈다). 연결 토큰 · 명령 토큰은 로그 · 예외 메시지에 넣지 않는다.
+Playwright 를 쓰지 않는다 (Chromium 없이도 테스트가 돈다). 연결 토큰 · 명령 토큰은 로그 · 예외 메시지에 넣지 않는다.
 결과 본문도 로그에 넣지 않는다 (주문서 링크가 들어 있다).
 """
 
