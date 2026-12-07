@@ -23,6 +23,18 @@ async function getBytes(baseUrl, path, fetchImpl, fresh = false) {
   return Buffer.from(await response.arrayBuffer())
 }
 
+// 저장소 index.html 의 favicon 경로를 기준으로 삼는다 (아이콘 파일이 바뀌어도 이 스크립트를 고치지 않게)
+async function expectedFavicon(assetDir) {
+  const source = await readFile(join(assetDir, '..', 'index.html'), 'utf8')
+  const href = source.match(/<link\b[^>]*rel=["']icon["'][^>]*href=["']\/([^"']+)["']/i)?.[1]
+  if (!href) throw new Error('저장소 index.html: favicon 링크를 찾지 못했습니다')
+  return href
+}
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 async function checkResource(baseUrl, path, fetchImpl) {
   const normal = await getBytes(baseUrl, path, fetchImpl)
   const fresh = await getBytes(baseUrl, path, fetchImpl, true)
@@ -33,8 +45,9 @@ async function checkResource(baseUrl, path, fetchImpl) {
 export async function checkPwaAssets(baseUrl = DEFAULT_URL, assetDir = ASSET_DIR, fetchImpl = fetch) {
   const html = (await checkResource(baseUrl, '/', fetchImpl)).toString('utf8')
   if (!/<link\b[^>]*rel=["']manifest["'][^>]*>/i.test(html)) throw new Error('HTML: 매니페스트 링크가 없습니다')
-  if (!/<link\b[^>]*rel=["']icon["'][^>]*href=["']\/icon-192\.png["']/i.test(html)) {
-    throw new Error('HTML: 새 favicon 링크가 없습니다')
+  const favicon = await expectedFavicon(assetDir)
+  if (!new RegExp(`<link\\b[^>]*rel=["']icon["'][^>]*href=["']/${escapeRegExp(favicon)}["']`, 'i').test(html)) {
+    throw new Error(`HTML: favicon 링크가 저장소 index.html 의 /${favicon} 과 다릅니다`)
   }
   if (!/<link\b[^>]*rel=["']apple-touch-icon["'][^>]*href=["']\/apple-touch-icon\.png["']/i.test(html)) {
     throw new Error('HTML: Apple 터치 아이콘 링크가 없습니다')
@@ -46,16 +59,17 @@ export async function checkPwaAssets(baseUrl = DEFAULT_URL, assetDir = ASSET_DIR
     throw new Error('매니페스트: 새 PWA 설정이 아닙니다')
   }
 
-  for (const [name, size] of ICONS) {
+  const icons = ICONS.some(([name]) => name === favicon) ? ICONS : [...ICONS, [favicon, null]]
+  for (const [name, size] of icons) {
     if (size && !manifest.icons?.some((icon) => icon.src === name && icon.sizes === size && icon.type === 'image/png')) {
       throw new Error(`매니페스트: ${name} 항목이 없습니다`)
     }
     const actual = await checkResource(baseUrl, `/${name}`, fetchImpl)
     const expected = await readFile(join(assetDir, name))
-    if (!actual.equals(expected)) throw new Error(`${name}: PR #500의 아이콘 파일과 다릅니다`)
+    if (!actual.equals(expected)) throw new Error(`${name}: 저장소 frontend/public 의 파일과 다릅니다`)
   }
 
-  return `HTML, 매니페스트, 아이콘 3개 확인 완료 (${digest(Buffer.from(html)).slice(0, 12)})`
+  return `HTML, 매니페스트, 아이콘 ${icons.length}개 확인 완료 (${digest(Buffer.from(html)).slice(0, 12)})`
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
