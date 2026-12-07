@@ -10,6 +10,7 @@
            │                          └→ fetch_trends ┐
            └→ generate_draft ←────────────────────────┘
                    │ ─(옵션: 맥락에 기본 메뉴 없음)─────────────────────→ END  BASE_MENU_NOT_FOUND
+                   │ ─(신메뉴: 사장님 조건이 있는데 모델이 첫 초안 거절)→ END  FOCUS_OFF_TOPIC
                    │ ─(초안 형식 오류)─────────────────────────────────→ END  GENERATION_FAILED
                    └→ validate ─(통과)───────────────────→ save → END  SAVED
                                  ↑   ├─(실패, 수정 2회 미만)→ revise ┐
@@ -79,7 +80,7 @@ PHONE_DIGITS = 7                                # 신메뉴: 숫자가 이만큼
 REASON_MAX_LENGTH = 500                         # 신메뉴: 추천 이유가 이보다 길면 자른다 (길다고 작업을 실패시키지 않는다)
 KST = timezone(timedelta(hours=9))              # 신메뉴 기준 날짜용. 한국은 서머타임이 없어 고정 +9 로 충분하다
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "recipe-draft/16"             # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동) / 9: 신메뉴 검색어 · 트렌드를 추천 전에 조회 (#182) / 10: 옵션 메뉴 모드 (#220) / 11: 신메뉴 재고 근거 (#365) / 12: 신메뉴 사장님 조건 판단 / 13: 신메뉴 방향 · 메뉴 종류 · 고른 재료 · 키워드 (#481, 흐름 · 근거 · 프롬프트 · 검사) / 14: 사장님 조건 거부 강화 (지시 바꾸기 · 섞인 요청 거부, 판단 형식 오류면 끝냄) / 15: 신메뉴 계절은 우선하지 않고 함께 고려 / 16: 조건 판단 거절은 FOCUS_OFF_TOPIC, 조건 판단 문구 범위 조정
+GRAPH_VERSION = "recipe-draft/17"             # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동) / 9: 신메뉴 검색어 · 트렌드를 추천 전에 조회 (#182) / 10: 옵션 메뉴 모드 (#220) / 11: 신메뉴 재고 근거 (#365) / 12: 신메뉴 사장님 조건 판단 / 13: 신메뉴 방향 · 메뉴 종류 · 고른 재료 · 키워드 (#481, 흐름 · 근거 · 프롬프트 · 검사) / 14: 사장님 조건 거부 강화 (지시 바꾸기 · 섞인 요청 거부, 판단 형식 오류면 끝냄) / 15: 신메뉴 계절은 우선하지 않고 함께 고려 / 16: 조건 판단 거절은 FOCUS_OFF_TOPIC, 조건 판단 문구 범위 조정 / 17: 신메뉴 프롬프트 사장님 요청 중심 재구성 (방향별 규칙 · 조건 글 감싸기 · 초안 거절)
 
 
 class RecipeOutcome(StrEnum):
@@ -130,7 +131,7 @@ class DraftGenerationError(Exception):
 
 
 class ModelRefusedError(DraftGenerationError):
-    """LLM 이 답을 거절했다. 같은 글로 다시 해도 같으므로 신메뉴 검색어 단계는 사장님 조건을 고치게 안내한다."""
+    """LLM 이 답을 거절했다. 같은 글로 다시 해도 같으므로 신메뉴는 사장님 조건이 있으면 조건을 고치게 안내한다 (FOCUS_OFF_TOPIC)."""
 
 
 class DraftWriter(Protocol):
@@ -212,10 +213,26 @@ class NewMenuChoice:
     item_ids: tuple[int, ...] = ()              # 남은 재료 방향에서 고른 재료
     # 요즘 뜨는 메뉴에서 고른 키워드. 트렌드 조회 결과와 상관없이 초안 프롬프트에 넣는다 (트렌드가 없어도 방향을 알게, PR #484 리뷰)
     keyword: str | None = None
+    direction: str | None = None                # STOCK · TREND. 그 방향의 규칙만 프롬프트에 넣는다
 
 
 def choice_of(state: "RecipeState") -> NewMenuChoice:
-    return NewMenuChoice(state.get("menu_group"), tuple(state.get("item_ids") or ()), state.get("keyword") or None)
+    return NewMenuChoice(
+        state.get("menu_group"), tuple(state.get("item_ids") or ()), state.get("keyword") or None, state.get("direction")
+    )
+
+
+# 추천 방향 → (프롬프트에 적는 이름, 방향별 규칙 프롬프트). 방향이 없으면(이전 방식) "정하지 않음"
+DIRECTION_PROMPTS = {"STOCK": ("재료 활용", "new-menu-stock"), "TREND": ("트렌드", "new-menu-trend")}
+NO_DIRECTION_PROMPT = ("정하지 않음", "new-menu-free")
+
+
+def owner_text(text: str | None) -> str:
+    """프롬프트에 넣는 사장님이 적은 글 (사장님 조건 · 고른 키워드).
+
+    줄바꿈 · 연속 공백을 한 칸으로 합치고 < > 를 지워, 가짜 프롬프트 단락이나 </사장님_조건> 같은 닫는 표시를 만들지 못하게 한다.
+    """
+    return " ".join((text or "").replace("<", " ").replace(">", " ").split()) or "(없음)"
 
 
 def menu_group_text(choice: NewMenuChoice | None, context: MenuSuggestContext) -> str:
@@ -560,12 +577,14 @@ def build_prompt(
             f"- {GAP_MESSAGES[code]}" for code in context.data_gaps if code in GAP_MESSAGES and code not in skip
         ) or "(없음)"
         items = "\n".join(f"{i.item_id} | {i.name} | {i.unit} | {stock_text(i)}" for i in context.items) or "(없음)"
+        direction, rules = DIRECTION_PROMPTS.get(choice.direction if choice else None, NO_DIRECTION_PROMPT)
         return render(
-            "new-menu", focus=focus or "(없음)", max_new_items=str(MAX_NEW_ITEMS),
+            "new-menu", focus=owner_text(focus), max_new_items=str(MAX_NEW_ITEMS),
+            direction=direction, direction_rules=render(rules).strip(),
             today=f"{today.isoformat()} ({today.month}월)", items=items, menus=menu_lines(context.menus),
             sales=sales_text(context.sales), trends=trends_text(trends), data_gaps=gaps, feedback=feedback,
             menu_group=menu_group_text(choice, context), selected_items=selected_items_text(choice, context),
-            keyword=(choice.keyword if choice and choice.keyword else "(없음)"),
+            keyword=owner_text(choice.keyword if choice else None),
         )
     if option:
         return render(
@@ -582,7 +601,7 @@ def build_keywords_prompt(context: MenuSuggestContext, focus: str | None, today:
     """
     return render(
         "new-menu-keywords", max_keywords=str(MAX_KEYWORDS), today=f"{today.isoformat()} ({today.month}월)",
-        focus=focus or "(없음)", items="\n".join(f"- {i.name}" for i in context.items) or "(없음)",
+        focus=owner_text(focus), items="\n".join(f"- {i.name}" for i in context.items) or "(없음)",
         menus=menu_lines(context.menus), sales=sales_text(context.sales),
         menu_group=menu_group_text(NewMenuChoice(menu_group), context),
     )
@@ -594,9 +613,15 @@ class LlmDraftWriter:
     모델은 회사에 묶이지 않은 BaseChatModel 이다 (Claude 기본, 워커 설정으로 OpenAI). app/worker.py 가 고른다.
     형식 오류 · 모델 거절만 DraftGenerationError 로 바꾼다. 네트워크 · API 오류는 그대로 올려서 작업 실행기가 재시도한다.
     format_errors: 회사 SDK 가 따로 던지는 형식 실패 오류 (예: OpenAI 출력 잘림). 워커가 회사에 맞게 넘긴다.
+    모델 거절(refusal_errors 포함)은 ModelRefusedError 로 바꾼다. 신메뉴는 사장님 조건이 있으면 조건을 고치게 안내한다.
     """
 
-    def __init__(self, chat_model: BaseChatModel, format_errors: tuple[type[Exception], ...] = ()):
+    def __init__(
+        self,
+        chat_model: BaseChatModel,
+        format_errors: tuple[type[Exception], ...] = (),
+        refusal_errors: tuple[type[Exception], ...] = (),
+    ):
         # json_schema: 도구 호출을 강제하지 않고 회사의 구조화 출력 기능으로 받는다 (Claude output_config.format).
         # 도구 강제 방식은 thinking 이 켜진 모델에서 막힌다. 받은 결과는 RecipeDraft 가 다시 검사한다
         self._structured = chat_model.with_structured_output(RecipeDraft, method="json_schema")
@@ -604,7 +629,9 @@ class LlmDraftWriter:
         self._structured_keywords = chat_model.with_structured_output(TrendKeywords, method="json_schema")
         self._structured_option = chat_model.with_structured_output(OptionDraft, method="json_schema")
         # ValueError: 구조화 출력 파서가 결과를 못 찾을 때 (ValidationError · OutputParserException 도 ValueError 다)
-        self._format_errors = (ValueError, OutputParserException, ModelRefusalError, *format_errors)
+        self._format_errors = (ValueError, OutputParserException, *format_errors)
+        # 모델 거절: 같은 글로 다시 해도 거절된다. refusal_errors 는 회사 SDK 가 따로 던지는 거절 (예: OpenAI 콘텐츠 필터)
+        self._refusal_errors = (ModelRefusalError, *refusal_errors)
 
     def write(
         self, menu_name, context, previous=None, validation=None, focus=None, today=None, trends=None, option=False, choice=None
@@ -615,6 +642,8 @@ class LlmDraftWriter:
         prompt = build_prompt(menu_name, context, previous, validation, focus, today, trends, option, choice)
         try:
             draft = structured.invoke(prompt)
+        except self._refusal_errors as exc:
+            raise ModelRefusedError("모델이 초안 작성을 거절했습니다") from exc
         except self._format_errors as exc:
             raise DraftGenerationError("모델 출력이 초안 형식에 맞지 않습니다") from exc
         if draft is None:
@@ -625,7 +654,7 @@ class LlmDraftWriter:
         prompt = build_keywords_prompt(context, focus, today, menu_group)
         try:
             picked = self._structured_keywords.invoke(prompt)
-        except ModelRefusalError as exc:
+        except self._refusal_errors as exc:
             raise ModelRefusedError("모델이 검색어 · 조건 판단을 거절했습니다") from exc
         except self._format_errors as exc:
             raise DraftGenerationError("모델 출력이 검색어 형식에 맞지 않습니다") from exc
@@ -641,7 +670,7 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         return state.get("base_menu_name") is not None
 
     def write_draft(state: RecipeState, **feedback) -> dict:
-        """초안을 받아 상태에 넣는다. 형식 오류면 GENERATION_FAILED 로 끝낸다."""
+        """초안을 받아 상태에 넣는다. 형식 오류면 GENERATION_FAILED, 사장님 조건이 있는 신메뉴의 모델 거절이면 FOCUS_OFF_TOPIC 으로 끝낸다."""
         menu_name = state.get("menu_name")         # None 이면 신메뉴 추천
         context = (MenuSuggestContext if menu_name is None else RecipeContext).model_validate(state["context"])
         base_date = state.get("base_date")
@@ -652,7 +681,13 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
                 menu_name, context, focus=state.get("focus"), today=today, trends=state.get("trends"),
                 option=is_option(state), choice=choice_of(state) if menu_name is None else None, **feedback,
             )
-        except DraftGenerationError:
+        except DraftGenerationError as exc:
+            refused_first_draft = isinstance(exc, ModelRefusedError) and not feedback
+            if menu_name is None and refused_first_draft and (state.get("focus") or "").strip():
+                # 사장님 조건이 있는 신메뉴의 첫 초안 거절은 조건 탓으로 본다 (같은 글로 다시 해도 거절된다).
+                # 수정 단계는 이전 초안 · 문제 목록도 들어가 원인을 조건으로 볼 수 없다 (그때는 GENERATION_FAILED)
+                logger.info("작업 %s: 모델이 신메뉴 초안을 거절해 추천하지 않음", state["job_id"])
+                return {"outcome": RecipeOutcome.FOCUS_OFF_TOPIC.value}
             return {"outcome": RecipeOutcome.GENERATION_FAILED.value}
         if menu_name is None:
             draft = tidy_candidate(draft, context)
