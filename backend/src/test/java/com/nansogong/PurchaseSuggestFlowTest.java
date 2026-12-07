@@ -133,9 +133,9 @@ class PurchaseSuggestFlowTest {
     // ---- 시작 (발주 신청) ----
 
     @Test
-    void 품목마다_작업을_시작하고_단골_가게_주_거래처_없음_필요량_없음은_건너뛴다() throws Exception {
+    void 품목마다_작업을_시작하고_단골_가게는_AI_없이_제안을_만들고_주_거래처_없음_필요량_없음은_건너뛴다() throws Exception {
         String body = startBody(milkId, beanId, cupId, syrupId, sugarId).andExpect(status().isAccepted())
-                .andExpect(jsonPath("$.started.length()").value(2))
+                .andExpect(jsonPath("$.started.length()").value(3))
                 .andExpect(jsonPath("$.started[0].itemId").value(milkId))
                 .andExpect(jsonPath("$.started[0].itemName").value("우유"))
                 .andExpect(jsonPath("$.started[0].supplierId").value(coupangId))
@@ -145,8 +145,12 @@ class PurchaseSuggestFlowTest {
                 .andExpect(jsonPath("$.started[0].suggestionId").isEmpty())
                 .andExpect(jsonPath("$.started[1].itemId").value(beanId))
                 .andExpect(jsonPath("$.started[1].supplierId").value(hanbitId))
-                .andExpect(jsonPath("$.skipped.length()").value(3))
-                .andExpect(jsonPath("$.skipped[?(@.itemId == " + cupId + ")].reason").value("MANUAL_SUPPLIER"))
+                // 단골 가게는 AI 작업 없이 바로 제안 (#423)
+                .andExpect(jsonPath("$.started[2].itemId").value(cupId))
+                .andExpect(jsonPath("$.started[2].created").value(true))
+                .andExpect(jsonPath("$.started[2].job").isEmpty())
+                .andExpect(jsonPath("$.started[2].suggestionId").isNumber())
+                .andExpect(jsonPath("$.skipped.length()").value(2))
                 .andExpect(jsonPath("$.skipped[?(@.itemId == " + syrupId + ")].reason").value("NO_SUPPLIER"))
                 .andExpect(jsonPath("$.skipped[?(@.itemId == " + sugarId + ")].reason").value("NO_NEED"))
                 .andReturn().getResponse().getContentAsString();
