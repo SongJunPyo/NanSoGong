@@ -9,11 +9,13 @@ import json
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from app.graphs.purchase_item import build_item_purchase_graph
 from app.models.executor import LookupProductResult, SearchProductsResult
 from app.models.job import JobReport
 from app.models.purchase import CandidateView, Substitutes
+from app.models.purchase_execute import CommandToken
 from app.models.purchase_item import ItemLookupRequest, ItemPlan, ItemPurchaseContext, ItemSearchRequest, ItemValidation
 from app.models.suggestion import SavedSuggestion, SuggestionSave
 
@@ -82,6 +84,9 @@ class FakeItemSpring:
     검증은 validations 에 넣은 답을 차례로 쓴다. 답 하나 = 후보마다 떨어진 코드(통과면 None)의 목록,
     또는 {"issues": [코드, …]} (계획 전체의 문제). 답이 없으면 모든 후보를 통과시킨다. 금액은 후보 줄로 계산한다.
     searches 에 없는 검색어는 결과 0개로 답한다. products 값이 예외면 그 상품을 조회할 때 던진다.
+
+    실행기 조회(#580): tokens 에 (쇼핑몰, 상품 번호 또는 "검색:검색어") 를 넣으면 start_item_lookup 이 그 토큰을 준다 (202).
+    get_item_lookup_result 는 polls[명령 번호] 에 넣은 답(결과 · None = 아직)을 차례로 주고, 다 쓰면 None 이다.
     """
 
     def __init__(
@@ -90,7 +95,12 @@ class FakeItemSpring:
         searches: dict[str | int, dict[str, SearchProductsResult]] | None = None,
         validations: list[Any] | None = None,
         context: ItemPurchaseContext = CONTEXT,
+        tokens: dict[tuple[str | int, str], CommandToken] | None = None,
+        polls: dict[UUID, list[Any]] | None = None,
     ):
+        self._tokens = tokens or {}
+        self._polls = {command_id: list(answers) for command_id, answers in (polls or {}).items()}
+        self.polled: list[UUID] = []                         # 결과를 물은 명령 번호 순서대로
         self._products = products or {}
         self._searches = searches or {}
         self._validations = list(validations or [])
@@ -118,6 +128,21 @@ class FakeItemSpring:
         mall, keyword = mall_of(request), request.payload.keyword
         self.calls.append((mall, f"검색:{keyword}"))
         return self._searches.get(mall, {}).get(keyword) or search(keyword)
+
+    def start_item_lookup(self, job_id: int, request: ItemLookupRequest | ItemSearchRequest):
+        key = request.payload.product_id if isinstance(request, ItemLookupRequest) else f"검색:{request.payload.keyword}"
+        token = self._tokens.get((mall_of(request), key))
+        if token is None:
+            if isinstance(request, ItemLookupRequest):
+                return self.lookup_item_product(job_id, request)
+            return self.search_item_products(job_id, request)
+        self.calls.append((mall_of(request), key))
+        return token
+
+    def get_item_lookup_result(self, job_id: int, command_id: UUID):
+        self.polled.append(command_id)
+        answers = self._polls.get(command_id, [])
+        return answers.pop(0) if answers else None
 
     def validate_item_plan(self, job_id: int, plan: ItemPlan) -> ItemValidation:
         self.validated.append(plan)

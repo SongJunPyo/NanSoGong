@@ -74,6 +74,26 @@ class SpringClient(Protocol):
         """POST /internal/ai-jobs/{jobId}/purchase-lookups (쇼핑몰 하나에서 검색). 조회와 같은 주소 · 같은 기다림이다"""
         ...
 
+    def start_item_lookup(
+        self, job_id: int, request: ItemLookupRequest | ItemSearchRequest
+    ) -> LookupProductResult | SearchProductsResult | CommandToken:
+        """POST /internal/ai-jobs/{jobId}/purchase-lookups (#580, contracts/purchase-suggest "실행기 조회").
+
+        바로 끝나면(API 거래처 · 쇼핑몰 미연결 · 실행기 없음) 200 + 실행기 결과, BROWSER 쇼핑몰은 202 + 명령 토큰이다.
+        토큰을 받으면 실행기에서 조회를 마친 뒤 get_item_lookup_result 로 결과를 묻는다.
+        토큰의 명령이 요청한 조회 · 검색과 다르면 SpringRejected. 🚨 Spring 구현 전에는 200 만 온다
+        """
+        ...
+
+    def get_item_lookup_result(
+        self, job_id: int, command_id: UUID
+    ) -> LookupProductResult | SearchProductsResult | None:
+        """GET /internal/ai-jobs/{jobId}/purchase-lookups/{commandId} (#580). 200 결과, 202 아직이면 None.
+
+        이 작업이 발급한 조회 명령이 아니면 404 (SpringRejected). 다른 명령의 결과가 와도 SpringRejected
+        """
+        ...
+
     def validate_item_plan(self, job_id: int, plan: ItemPlan) -> ItemValidation:
         """POST /internal/ai-jobs/{jobId}/purchase-plans/validate (후보마다 통과 여부 · 문제 · 계산)"""
         ...

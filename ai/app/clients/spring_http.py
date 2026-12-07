@@ -15,7 +15,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.clients.spring import SpringRejected
 from app.models.coupon import CouponCondition, CouponContext, CouponValidation
-from app.models.executor import LookupProductResult, SearchProductsResult
+from app.models.executor import RESULT_ADAPTER, LookupProductResult, SearchProductsResult
 from app.models.home_analysis import HomeAnalysisContext, HomeAnalysisResult
 from app.models.job import JobReport
 from app.models.menu_improve import MenuImproveContext
@@ -90,12 +90,49 @@ class HttpSpringClient:
         return ItemPurchaseContext.model_validate(response.json())
 
     def lookup_item_product(self, job_id: int, request: ItemLookupRequest) -> LookupProductResult:
-        response = self._send("POST", f"/internal/ai-jobs/{job_id}/purchase-lookups", request, timeout=LOOKUP_TIMEOUT)
-        return LookupProductResult.model_validate(response.json())
+        return self._finished_lookup(job_id, request)
 
     def search_item_products(self, job_id: int, request: ItemSearchRequest) -> SearchProductsResult:
-        response = self._send("POST", f"/internal/ai-jobs/{job_id}/purchase-lookups", request, timeout=LOOKUP_TIMEOUT)
-        return SearchProductsResult.model_validate(response.json())
+        return self._finished_lookup(job_id, request)
+
+    def _finished_lookup(self, job_id: int, request: ItemLookupRequest | ItemSearchRequest):
+        """바로 끝난 조회만 받는다. 202(명령 토큰)는 실행기 조회 흐름(#580)이 필요해 SpringRejected 로 올린다.
+        결과 모양으로 읽다 나는 검사 오류 글에 토큰 원문이 들어가지 않게 먼저 가른다."""
+        started = self.start_item_lookup(job_id, request)
+        if isinstance(started, CommandToken):
+            raise SpringRejected(f"POST /internal/ai-jobs/{job_id}/purchase-lookups → 202 (실행기 조회는 아직 연결 전)")
+        return started
+
+    def start_item_lookup(
+        self, job_id: int, request: ItemLookupRequest | ItemSearchRequest
+    ) -> LookupProductResult | SearchProductsResult | CommandToken:
+        path = f"/internal/ai-jobs/{job_id}/purchase-lookups"
+        response = self._send("POST", path, request, timeout=LOOKUP_TIMEOUT)
+        if response.status_code != 202:
+            model = LookupProductResult if isinstance(request, ItemLookupRequest) else SearchProductsResult
+            return model.model_validate(response.json())
+        try:
+            token = CommandToken.model_validate_json(response.content)
+        except ValidationError:
+            # 모양이 틀린 응답은 다시 받아도 같다. 오류 글(입력값 = 토큰 원문)은 올리지 않는다
+            raise SpringRejected(f"POST {path} → 202 응답 모양이 틀림") from None
+        command = token.command
+        if (command.command_id != token.command_id or command.type != request.type
+                or command.payload != request.payload):
+            raise SpringRejected(f"POST {path} → 요청과 다른 명령")
+        return token
+
+    def get_item_lookup_result(
+        self, job_id: int, command_id: UUID
+    ) -> LookupProductResult | SearchProductsResult | None:
+        path = f"/internal/ai-jobs/{job_id}/purchase-lookups/{command_id}"
+        response = self._send("GET", path)
+        if response.status_code == 202:
+            return None
+        result = RESULT_ADAPTER.validate_python(response.json())
+        if not isinstance(result, LookupProductResult | SearchProductsResult) or result.command_id != command_id:
+            raise SpringRejected(f"GET {path} → 다른 명령의 결과")
+        return result
 
     def validate_item_plan(self, job_id: int, plan: ItemPlan) -> ItemValidation:
         response = self._send("POST", f"/internal/ai-jobs/{job_id}/purchase-plans/validate", plan)
