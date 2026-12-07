@@ -4,9 +4,10 @@ import { ArrowRight, BarChart3, ChefHat, ClipboardList, CloudSun, Sparkles, Tick
 import rightMascot from '@/assets/ai-assistant-dock-right.png'
 import leftMascot from '@/assets/ai-assistant-dock-left.png'
 import { useAiAssistantStore } from '@/store/useAiAssistantStore'
-import { useAiJobNoticeStore } from '@/store/useAiJobNoticeStore'
+import { toast } from '@/components/ui/toast'
 import { AI_FEATURES, assistantFeature, assistantReducer, initialAssistantState } from './assistantModel'
 import useAssistantPosition from './useAssistantPosition'
+import { useAiJobNoticeStore } from '@/store/useAiJobNoticeStore'
 import './assistant.css'
 
 const ICONS = { ORDER: ClipboardList, MENU: ChefHat, SALES: BarChart3, OPERATIONS: Sparkles, BENEFITS: Ticket, WEATHER: CloudSun }
@@ -16,6 +17,7 @@ export default function AiFeatureAssistant() {
   const location = useLocation()
   const navigate = useNavigate()
   const isAssistantEnabled = useAiAssistantStore((state) => state.isAssistantEnabled)
+  const setAssistantEnabled = useAiAssistantStore((state) => state.setAssistantEnabled)
   const isVisible = isAssistantEnabled && location.pathname !== '/settings' && !location.pathname.startsWith('/settings/')
   const [view, dispatch] = useReducer(assistantReducer, location, initialAssistantState)
   const { isBubbleOpen, activeGuidedFeature, mode, guidedArrivalKey } = view
@@ -26,13 +28,24 @@ export default function AiFeatureAssistant() {
   const currentFeature = assistantFeature(activeGuidedFeature)
   const notice = useAiJobNoticeStore((state) => state.notice)
   const clearNotice = useAiJobNoticeStore((state) => state.clearNotice)
-  const closeBubble = () => { dispatch({ type: 'CLOSE' }); if (mode === 'notice') clearNotice() }
-  const { root, bubble, dockSide, dragHandlers, consumeDragClick } = useAssistantPosition(isBubbleOpen, isVisible, closeBubble)
+  const { root, bubble, dockSide, dragHandlers, consumeDragClick } = useAssistantPosition(isBubbleOpen, isVisible, () => dispatch({ type: 'CLOSE' }))
 
   // AI 작업 완료 알림 (AiJobAlerts): 도우미가 보이는 화면이면 말풍선으로 띄운다
   useEffect(() => {
     if (isVisible && notice) dispatch({ type: 'NOTICE' })
   }, [isVisible, notice])
+  // 완료 알림 말풍선이 어떤 길로든 닫히면(X · Esc · 끌기 · 결과 보러 가기) 알림을 지운다
+  const noticeShown = useRef(false)
+  useEffect(() => {
+    const shown = isBubbleOpen && mode === 'notice'
+    if (noticeShown.current && !shown) clearNotice()
+    noticeShown.current = shown
+  }, [isBubbleOpen, mode, clearNotice])
+  const openNotice = () => {
+    const link = notice?.link
+    dispatch({ type: 'CLOSE' })
+    if (link) navigate(link)
+  }
 
   useEffect(() => {
     dispatch({ type: 'ARRIVE', key: location.key, pathname: location.pathname, guidedTarget: location.state?.guidedTarget })
@@ -52,13 +65,12 @@ export default function AiFeatureAssistant() {
       // 기존 상세 창이 열렸다면 그 창의 Escape 동작을 우선한다.
       if (event.key !== 'Escape' || document.querySelector('[aria-modal="true"]')) return
       dispatch({ type: 'CLOSE' })
-      if (mode === 'notice') clearNotice()
       if (root.current?.contains(document.activeElement)) trigger.current?.focus({ preventScroll: true })
     }
     document.addEventListener('pointerdown', outside)
     document.addEventListener('keydown', escape)
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
-  }, [isVisible, isBubbleOpen, root, mode, clearNotice])
+  }, [isVisible, isBubbleOpen, root, mode])
 
   useEffect(() => {
     if (isVisible && isBubbleOpen && mode === 'picker') {
@@ -88,11 +100,11 @@ export default function AiFeatureAssistant() {
     return () => { observer.disconnect(); clear(); highlighted?.removeEventListener('click', clear) }
   }, [isVisible, isBubbleOpen, currentFeature, guidedArrivalKey, location.key, mode])
 
-  const close = () => { closeBubble(); trigger.current?.focus({ preventScroll: true }) }
-  const openNotice = () => {
-    const link = notice?.link
-    closeBubble()
-    if (link) navigate(link)
+  const close = () => { dispatch({ type: 'CLOSE' }); trigger.current?.focus({ preventScroll: true }) }
+  // 화면을 가릴 때 바로 내린다. 설정의 'AI 기능 도우미' 스위치를 끈 것과 같고 토스트에서 되돌릴 수 있다.
+  const hide = () => {
+    setAssistantEnabled(false)
+    toast('AI 도우미를 숨겼어요. 설정에서 다시 켤 수 있어요.', { tone: 'info', undo: () => setAssistantEnabled(true) })
   }
   const choose = (feature) => {
     dispatch({ type: 'SELECT', featureId: feature.id })
@@ -132,6 +144,7 @@ export default function AiFeatureAssistant() {
       <img src={rightMascot} data-image-dock="right" alt="" width="1254" height="1254" className="assistant-trigger-image" draggable="false" />
       <img src={leftMascot} data-image-dock="left" alt="" width="1254" height="1254" className="assistant-trigger-image" draggable="false" />
     </button>
+    <button type="button" onClick={hide} aria-label="AI 기능 도우미 숨기기" className="assistant-hide"><X size={12} strokeWidth={2.5} aria-hidden="true" /></button>
     <span id={`${panelId}-drag`} className="sr-only">드래그해서 위아래와 좌우 가장자리로 이동할 수 있어요. 방향키로도 위치를 조절할 수 있어요.</span>
   </div>
 }
