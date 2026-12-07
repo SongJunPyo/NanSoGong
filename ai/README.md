@@ -83,6 +83,29 @@ python -m scripts.check_traces --project nansogong-dev --days 14
 
 - 못 잡는 것: 글 속에 섞인 사람 이름 · 주소 (정해진 모양이 없다), `name` 칸에 든 사람 이름. 0건은 "유출이 없다"가 아니라 "아는 모양은 없다"는 뜻이다
 
+### 품질 평가 (LangSmith Experiments)
+
+실제 모델 답의 품질을 같은 입력 묶음(데이터셋)으로 재서 바꾸기 전후를 비교한다 (`evals/`, #472). 지금은 매출 AI 분석만 있다. **실제 모델을 부른다 (과금).** CI 는 돌리지 않는다.
+
+```bash
+cd ai
+python -m evals.sales_analysis                    # 입력마다 3번
+python -m evals.sales_analysis --repetitions 1
+```
+
+- 필요한 것: 모델 키 · `AI_MODEL`, `LANGSMITH_API_KEY` (환경변수 또는 저장소 `.env`). Spring 은 가짜다 (데이터셋의 맥락을 그대로 돌려준다)
+- 데이터셋 `nansogong-sales-analysis` 가 LangSmith 에 없으면 `evals/sales_analysis.py` 의 `EXAMPLES` 로 만든다. 있으면 그대로 쓴다. 입력을 바꾸려면 LangSmith 에서 데이터셋을 지우고 다시 실행한다
+- 결과는 LangSmith → Datasets & Experiments 에서 실험끼리 비교한다. 실험 메타데이터에 모델 이름 · `graphVersion` 이 남는다
+
+| 지표 | 뜻 | 좋은 방향 |
+|---|---|---|
+| `first_pass` | 다시 쓰기 없이 출력 검사를 통과해 저장까지 간 비율 | 높을수록 |
+| `revisions` | 다시 쓰기 횟수 평균 (0 ~ `MAX_REVISIONS`). 출력 검사까지 간 실행만 센다 | 낮을수록 |
+| `success` | 한도 안에 통과해 저장까지 간 비율 | 높을수록 |
+
+- 토큰 · 시간 · 비용은 LangSmith 가 실행마다 기록한다. 다시 쓰기에서 받은 문제 목록은 실행 출력의 `problems` 에 남는다
+- 한 번에 하나만 바꿔 비교한다 (프롬프트를 바꿀 땐 모델 고정, 모델을 바꿀 땐 프롬프트 고정)
+
 ## 실행
 
 ```bash
