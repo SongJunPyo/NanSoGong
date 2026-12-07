@@ -63,6 +63,7 @@ class SalesSummaryFlowTest {
     @Autowired MemberRepository memberRepository;
     @Autowired StoreRepository storeRepository;
     @Autowired JdbcTemplate jdbc;
+    @Autowired jakarta.persistence.EntityManager entityManager;
     @Autowired com.nansogong.service.StoreService stores;
     @Autowired com.nansogong.service.IntegrationService integrations;
     @Autowired com.nansogong.repository.SalesOrderRepository orders;
@@ -467,6 +468,8 @@ class SalesSummaryFlowTest {
         assertNull(missing.comparison().salesAmount().rate());
         jdbc.update("UPDATE integration SET last_synced_at=? WHERE integration_id=?",
                 Timestamp.from(cutoff.toInstant()), posId);
+        // SQL로 바꾼 동기화 시각을 다음 조회에서 다시 읽는다.
+        entityManager.clear();
         var zero = serviceAt(cutoff.toString()).getHomeSummary(memberId, storeId, cutoff.toInstant());
         assertEquals(BigDecimal.ZERO, zero.comparison().totals().salesAmount());
         assertNull(zero.comparison().salesAmount().rate());
