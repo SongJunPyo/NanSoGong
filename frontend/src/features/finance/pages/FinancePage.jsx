@@ -55,7 +55,7 @@ export function FinanceContent({ today }) {
 
 
   return <div className="flex min-w-0 flex-col gap-5 sm:gap-6">
-    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1"><h2 className="text-h1 font-bold text-ink">자금현황</h2></div>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1"><h2 className="text-h1 font-bold text-ink">저장된 자금 기록</h2><Link to="/finance/funds" className={`${SUMMARY_ACTION} shrink-0`}>자금현황 보기<ChevronRight size={14} aria-hidden="true" /></Link></div>
     {query.isError && <div className="rounded-card bg-danger-bg p-4"><InlineError>{query.error.message}</InlineError><button type="button" className={FINANCE_ACTION} disabled={query.isFetching} onClick={() => query.refetch()}>자금 안내 다시 조회</button></div>}
     <div className="grid grid-cols-2 gap-3">
       <section aria-label="현재 잔액" className={SUMMARY_CARD}>

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowDownLeft, ArrowUpRight, Building2, CalendarDays, ChevronRight, CreditCard, Landmark, Plus } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Building2, CalendarDays, ChevronRight, CreditCard, History, Landmark, Plus } from 'lucide-react'
 import { Sheet } from '@/components/ui/sheet'
 import { formatCalendarDate, formatCashflowAmount } from '@/utils/format'
 import { FINANCE_ACTION } from '../fundsPlanModel'
@@ -73,6 +73,7 @@ export default function FinanceDemoContent({ today, calendarOnly = false }) {
     {!calendarOnly && <>
     <FinancePersonalizedNotice today={today} balance={balance} overrides={overrides} includedIds={includedIds} onOpen={open} />
     <section className="rounded-card border border-line p-4"><h3 className="mb-1 text-label font-bold text-ink">필요할 때 보는 금융 안내</h3><button type="button" className={`${FINANCE_ACTION} w-full justify-between px-0`} onClick={() => open({ kind: 'support' })}><span className="flex items-center gap-2"><Landmark size={16} aria-hidden="true" />정책자금·대출 안내</span><ChevronRight size={14} aria-hidden="true" /></button><button type="button" className={`${FINANCE_ACTION} w-full justify-between border-t border-line px-0`} onClick={() => open({ kind: 'card' })}><span className="flex items-center gap-2"><CreditCard size={16} aria-hidden="true" />사업자 카드 혜택</span><ChevronRight size={14} aria-hidden="true" /></button></section>
+    <Link to="/finance/funds?view=records" className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-line bg-white px-4 py-3 text-caption font-bold text-woori-deep hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-woori-blue"><span className="flex items-center gap-2"><History size={16} aria-hidden="true" />저장된 자금 기록</span><ChevronRight size={15} aria-hidden="true" /></Link>
     </>}
     <p role="status" aria-live="polite" className="text-[11px] text-woori-deep">{notice}</p>
 
