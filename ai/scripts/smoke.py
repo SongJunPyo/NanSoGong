@@ -152,6 +152,15 @@ def parse_trace_row(output: str) -> tuple[str | None, int | None, str | None]:
     return job_trace, int(suggestion_id) if suggestion_id else None, suggestion_trace
 
 
+def parse_record_row(output: str) -> tuple[str | None, int | None]:
+    """psql -At -F "|" 한 줄 → (ai_job 추적 ID, 고친 횟수). 빈 칸은 None, 행이 없으면 모두 None."""
+    line = output.strip()
+    if not line:
+        return None, None
+    trace_id, revisions = (part or None for part in line.split("|"))
+    return trace_id, int(revisions) if revisions else None
+
+
 def trace_result(runs: list[dict], trace_id: str) -> tuple[bool, int]:
     """(루트 실행이 있는가, 개인정보 점검 걸린 수)."""
     root = any(str(run.get("id")) == trace_id and run.get("parent_run_id") is None for run in runs)
@@ -229,16 +238,25 @@ class LocalDb:
 
     QUERY = ("SELECT j.langsmith_trace_id, j.suggestion_id, s.langsmith_trace_id FROM ai_job j "
              "LEFT JOIN suggestion s ON s.suggestion_id = j.suggestion_id WHERE j.ai_job_id = {job_id}")
+    # 품질 평가(evals/live.py)용: 작업의 추적 ID 와 결과 제안을 만들 때 고친 횟수 (generation_context 는 화면 API 에 없다)
+    RECORD_QUERY = ("SELECT j.langsmith_trace_id, s.generation_context->>'revisions' FROM ai_job j "
+                    "LEFT JOIN suggestion s ON s.suggestion_id = j.suggestion_id WHERE j.ai_job_id = {job_id}")
+
+    def _query(self, sql: str) -> str:
+        command = f'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -F "|" -c "{sql}"'
+        try:
+            return subprocess.run(["docker", "compose", "exec", "-T", "postgres", "sh", "-c", command], cwd=REPO_ROOT,
+                                  capture_output=True, text=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError):
+            raise RuntimeError("로컬 postgres 컨테이너에서 ai_job 을 읽지 못함") from None
 
     def trace_ids(self, job_id: int) -> tuple[str | None, int | None, str | None]:
         """(ai_job 추적 ID, 결과 제안 번호, 제안 추적 ID)."""
-        command = f'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -F "|" -c "{self.QUERY.format(job_id=int(job_id))}"'
-        try:
-            output = subprocess.run(["docker", "compose", "exec", "-T", "postgres", "sh", "-c", command], cwd=REPO_ROOT,
-                                    capture_output=True, text=True, check=True).stdout
-        except (OSError, subprocess.CalledProcessError):
-            raise RuntimeError("로컬 postgres 컨테이너에서 ai_job 을 읽지 못함") from None
-        return parse_trace_row(output)
+        return parse_trace_row(self._query(self.QUERY.format(job_id=int(job_id))))
+
+    def job_record(self, job_id: int) -> tuple[str | None, int | None]:
+        """(ai_job 추적 ID, 결과 제안의 고친 횟수). 제안이 없거나 칸이 없으면 고친 횟수는 None."""
+        return parse_record_row(self._query(self.RECORD_QUERY.format(job_id=int(job_id))))
 
 
 def check_spring_uses_local_db() -> None:

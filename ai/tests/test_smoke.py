@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from scripts.smoke import (
-    REJECTED_EXPECTED, CannotStart, Case, Row, Skipped, Smoke, Spring, env_value, is_local_db_url, parse_trace_row, pick_recipe_menu,
+    REJECTED_EXPECTED, CannotStart, Case, Row, Skipped, Smoke, Spring, env_value, is_local_db_url, parse_record_row, parse_trace_row, pick_recipe_menu,
     render_table, sales_periods, trace_ids_match, trace_result, wait_until,
 )
 
@@ -97,6 +97,18 @@ def test_trace_ids_match(job_trace, suggestion_id, suggestion_trace, match):
 )
 def test_parse_trace_row(output, parsed):
     assert parse_trace_row(output) == parsed
+
+
+@pytest.mark.parametrize(
+    ("output", "parsed"),
+    [
+        (f"{TRACE}|2\n", (TRACE, 2)),
+        (f"{TRACE}|\n", (TRACE, None)),          # 제안이 없거나 고친 횟수 칸이 없다
+        ("", (None, None)),                     # 행이 없다
+    ],
+)
+def test_parse_record_row(output, parsed):
+    assert parse_record_row(output) == parsed
 
 
 def test_trace_result_finds_root_and_counts_leaks():
