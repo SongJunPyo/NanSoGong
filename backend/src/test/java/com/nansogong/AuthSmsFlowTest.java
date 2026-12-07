@@ -112,6 +112,16 @@ class AuthSmsFlowTest {
         }
         assertThat(sent).isEmpty();
     }
+    @Test void phoneChangeSharesTheCurrentPasswordLimitWithPasswordChange() throws Exception {
+        // 현재 비밀번호를 어느 화면에서 넣어 보든 회원별로 10분 안에 5번까지 (#533)
+        var owner = login("smsowner");
+        for (int i = 0; i < 4; i++) postJson("/api/me/phone-verifications",Map.of("phone",NEXT,"currentPassword","WrongTest123!"),owner.access).andExpect(status().isBadRequest());
+        mvc.perform(patch("/api/me").header("Authorization","Bearer "+owner.access).contentType(MediaType.APPLICATION_JSON)
+                .content(JSON.writeValueAsBytes(Map.of("name","문자테스트","currentPassword","WrongTest123!","password","NewSmsTest456!","passwordConfirm","NewSmsTest456!"))))
+                .andExpect(status().isTooManyRequests());
+        postJson("/api/me/phone-verifications",Map.of("phone",NEXT,"currentPassword",PASSWORD),owner.access).andExpect(status().isTooManyRequests());
+        assertThat(sent).isEmpty();
+    }
     @Test void phoneChangeRequiresPasswordAndOnlyChangesTheAuthenticatedMemberAfterSave() throws Exception {
         var owner = login("smsowner"); var other = login("othersms");
         postJson("/api/me/phone-verifications",Map.of("phone",NEXT,"currentPassword","WrongTest123!"),owner.access).andExpect(status().isBadRequest());

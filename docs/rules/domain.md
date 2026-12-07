@@ -339,14 +339,18 @@
     | 단골 가게 (`MANUAL`) | — | 거래처 이름 · 연락처(전화번호)를 보여 준다. 사장님이 직접 주문한다 | 동네우유상회 010-1234-5678 |
     | 온라인 쇼핑몰 (`BROWSER`) | `productUrl` 있음 | 그 상품을 연다 | 쿠팡 상품 주소 |
     | 온라인 쇼핑몰 (`BROWSER`) | `productUrl` 없음 | 검색어(`searchKeyword`, 없으면 품목명)로 그 쇼핑몰에서 찾는다 | 쿠팡에서 "우유 1L" |
-    | 연동 거래처 (`API`) | — | 앱에서 주문을 보낸다 (발주 실행 기능에서) | 한빛커피유통 |
+    | 연동 거래처 (`API`) | — | 오프라인 거래처라 단골 가게와 같이 이름 · 연락처를 보여 준다. 앱에서 보내는 주문은 발주 실행 기능에서 한다 | 목업 거래처 서버(`/supplier/v1`). 데모 데이터에는 없다 |
     | 없음 | — | 주 거래처를 정하라고 안내한다 | |
 
-    - 품목 등록 · 수정 화면은 주 거래처를 하나만 받는다: 오프라인 거래처(`MANUAL` · `API`) 하나를 고르거나, 온라인 상품 페이지 주소(`productUrl`)를 넣는다. 상품 주소의 쇼핑몰 거래처(`BROWSER`)는 주소로 이름을 정해 만든다 (`쿠팡` · `네이버 쇼핑`, 그 밖은 사이트 주소. 예: `kurly.com`). 지금 온라인 주 거래처와 같은 사이트의 주소면 그 거래처를 그대로 둔다 (이름 · 배송 기간 유지). 저장하면 주 거래처가 풀리는 경우(상품 주소를 지움 등)는 저장 전에 화면에 알린다. 화면은 `쿠팡` · `네이버 쇼핑` 이름으로 검색 주소를 만든다. 검색어(`searchKeyword`)는 화면에서 더 받지 않지만 저장된 값은 그대로 쓴다. 쇼핑몰 연동(`integration_id`)은 발주 실행 기능에서 잇는다.
+    - 품목 등록 · 수정 화면은 주 거래처를 하나만 받는다: 오프라인 거래처(`MANUAL` · `API`) 하나를 고르거나, 온라인 상품 페이지 주소(`productUrl`)를 넣는다. 상품 주소의 쇼핑몰 거래처(`BROWSER`)는 주소로 이름을 정해 만든다 (`쿠팡` · `네이버 쇼핑`, 그 밖은 사이트 주소. 예: `kurly.com`). 지금 온라인 주 거래처와 같은 사이트의 주소면 그 거래처를 그대로 둔다 (이름 · 배송 기간 유지). 저장하면 주 거래처가 풀리는 경우(상품 주소를 지움 등)는 저장 전에 화면에 알린다. 오프라인 거래처는 주문 방식과 관계없이 "부족하면 {이름}({연락처})에 주문하라고 알려 드려요"로 안내한다. 화면은 `쿠팡` · `네이버 쇼핑` 이름으로 검색 주소를 만든다. 검색어(`searchKeyword`)는 화면에서 더 받지 않지만 저장된 값은 그대로 쓴다. 쇼핑몰 연동(`integration_id`)은 발주 실행 기능에서 잇는다.
+    - **쇼핑몰에서 찾아보기** (모바일 화면): 온라인은 상품 주소 칸 대신 [쇼핑몰에서 찾아보기]를 둔다. 누르면 제휴 쇼핑몰([11](#거래처--품목-구매-설정))을 고르고, 그 쇼핑몰 검색 화면(`{baseUrl}/search?sword={품목명}&pick=1&return_url=…/inventory/items/{id|new}/edit?mallPick=1`)으로 간다. 쇼핑몰은 `return_url` 이 허용 콜백 주소(`NANSOGONG_REDIRECT_URIS`)와 출처가 같을 때만 상위 10개 상품을 보여 주고, 상품 상세의 [등록]이 `mallKey` · `productRef` · `optionId` · `productName` · `sellerName` · `packAmount` · `packUnit`(`g` · `mL` · `개`) · `packKind` · `price` 를 붙여 돌려보낸다. 화면은 아는 쇼핑몰 · 상품 번호일 때만 받고, 상품 주소는 그 쇼핑몰 주소로 만든다(`{baseUrl}/goods/{productRef}`). 저장하면 그 `mallKey` 거래처(없으면 쇼핑몰 이름 · `BROWSER` · `mallKey` 로 등록)를 주 거래처로, `productRef` · `optionId` · `productUrl` 을 구매 설정으로 둔다. 한바구니 판매자는 거래처가 아니라 상품의 판매자다 (거래처는 쇼핑몰 하나). 쇼핑몰에 다녀오는 동안 입력 중인 값은 그 탭의 `sessionStorage` 에 1시간 둔다. 그 쇼핑몰 거래처는 목록의 `mallKey` 조건으로 찾고, `mallKey` 없는 같은 이름의 거래처가 있어 만들지 못하면(409) 그 이유를 안내한다.
+    - 품목 등록 · 수정 화면 순서: 품목명 → 분류 · 관리 단위 → 주요 거래처 → 포장 규격 · 구매 단가. 포장 규격 · 구매 단가는 오프라인이거나 온라인 상품(쇼핑몰)이 정해졌을 때만 묻는다. 묻지 않으면 저장된 값을 그대로 둔다. 쇼핑몰에서 상품을 고르면 그 상품의 용량 · 포장 모양 · 판매가로 한 번 채우고 사장님이 고칠 수 있다. 새 품목은 관리 단위도 상품 용량 단위(`g` → `G`, `mL` → `ML`, `개` → `EA`)로 맞춘다. 관리 단위를 바꿀 수 없는데 단위가 다르면 포장 규격은 직접 입력하게 한다.
+    - 앱은 화면 크기와 관계없이 모바일 화면이라 **지금은 모든 기기에서 쇼핑몰에서 찾아보기를 쓴다**. 상품 주소 입력(데스크톱 분기)은 실행되지 않는다. 다시 살리면 제휴몰 상품 주소가 주소 이름의 `BROWSER` 거래처를 따로 만들지 않게(같은 쇼핑몰 거래처가 둘이 되지 않게) 막아야 한다.
     - 연락처는 개인 휴대폰일 수 있어 AI 입력 · 로그 · 추적에 넣지 않는다. 화면에 보여 줄 때는 서버 응답을 그대로 쓴다 ([AGENTS.md 비밀값 · 개인정보](../../AGENTS.md#4-1-비밀값--개인정보)).
     - 지금 화면은 쇼핑몰 검색 화면을 열어 줄 뿐이다. 포장 · 용량을 관리 단위로 환산해 총비용이 가장 싼 상품을 고르는 것은 발주 제안(P3, #162)에서 한다. 실제 쿠팡 주문은 [현재 범위 밖](#현재-범위-밖)이다.
 11. **제휴 쇼핑몰** (#463 · #457 결정 5): 발주 제안이 대안을 찾는 쇼핑몰 목록은 설정 `app.purchase.partner-malls`(`key` · `name`)다. 지금은 시연용 데모 쇼핑몰 `saebyeok`(새벽곳간) · `hanbaguni`(한바구니).
-    - 거래처의 `mallKey`(`supplier.mall_key`)가 그 거래처가 어느 제휴몰인지 잇는다. 쇼핑몰 이름으로 대조하지 않는다. 등록 · 수정 때 보낼 수 있다 (선택, 앞뒤 공백 제거, 비우면 지운다).
+    - 거래처의 `mallKey`(`supplier.mall_key`)가 그 거래처가 어느 제휴몰인지 잇는다. 쇼핑몰 이름으로 대조하지 않는다. 등록 · 수정 때 보낼 수 있다 (선택, 앞뒤 공백 제거, 비우면 지운다). 수정은 통째로 바꾸므로 화면은 기존 `mallKey` 도 다시 보낸다.
+    - 거래처 목록(`GET …/suppliers`)에 `mallKey` 를 주면 그 제휴몰 거래처만 준다 (매장 안에서 하나뿐이라 0 · 1건, `name` 도 주면 둘 다 맞아야 한다).
     - 설정에 없는 키 · 쇼핑몰(`BROWSER`)이 아닌 주문 방식이면 400, 같은 매장에 그 키 거래처가 이미 있으면 409 (매장 안에서 유일, 부분 UNIQUE 인덱스). 확인은 이름 중복과 같은 매장 잠금 안에서 한다.
     - 거래처로 등록하지 않은 제휴몰 후보를 승인하면 그 쇼핑몰 거래처를 `DISCOVERED` · `BROWSER` · 이름 = 설정의 쇼핑몰 이름 · 배송 기간 모름으로 만든다 (`PurchaseSupplierService.findOrCreateMallSupplier`, 같은 매장 잠금). 같은 이름의 거래처가 있어도 만든다 (이름으로 잇지 않는다). 쇼핑몰 연결 안내는 화면이 승인 응답의 `supplierCreated` 를 보고 한다.
 
@@ -457,7 +461,7 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
    - 이유 `reason`: `RECIPE_USAGE`(레시피 사용량) · `STOCK_SITUATION`(재고 상황) · `SUPPLIER`(발주처) · `OTHER`(기타). `change_reason` = `코드` 또는 `코드: 설명`(설명 400자). 구현-6-9 보정 재료다.
    - `evidence` 는 AI 근거(`need` · `dropped` · `validation`)를 그대로 두고 `ownerEdit = { baseSuggestionId, removedCandidateIds, changed[{ candidateId, fromQty, toQty }] }` 를 더한다. 제목 · 요약은 그대로 둔다.
 6. **재생성** `POST …/regenerations` (본문 없음): 그 추천안의 품목(`payload.itemId`) · 주 거래처(`designated.supplierId`)로 [발주 제안](#발주-제안) 작업을 **같은 업무 키**로 다시 시작한다 (202). `request_params` 에 `baseSuggestionId` 가 더 들어가고, 저장되면 새 버전은 `REGENERATE_REQUESTED` · 부모 = 이 추천안이다. 최신 · 검토 대기 · 보완 필요 · 보류가 아니거나, 지금 그 품목 업무 키(마지막 결정 이후)가 아니거나, 예전 모양 payload 거나, AI 작업이 진행 중이면 409. 작업을 시작하기 전에 맥락(`PurchasePlanService.context`)을 먼저 확인해, 거래처가 없어졌거나 `MANUAL` 로 바뀌었거나 품목의 주 거래처가 바뀌었거나 사용 중지됐으면 409 로 바로 알린다.
-7. 예) 데모 매장 1 우유 추천안(후보 `C1` 한빛커피유통 우유 1L 90개 = 237,000원) → 75개로 수정(`STOCK_SITUATION`) → 새 버전 198,000원(75 × 2,600 + 배송 3,000) → `C1` 승인 → 발주 `READY_TO_SEND` 1건 · 우유 입고 예정 75,000ml. 제휴몰 후보(`C1` 새벽곳간)를 승인하면 거래처 "새벽곳간"(`DISCOVERED` · `BROWSER`)이 생기고 새벽곳간 주문 대기에 줄로 들어간다.
+7. 예) 데모 매장 1 우유 추천안(주 거래처 새벽곳간, 후보 `C1` 새벽곳간 무항생제 우유 1L 90개 = 244,200원) → 75개로 수정(`STOCK_SITUATION`) → 새 버전 204,000원(75 × 2,680 + 배송 3,000) → `C1` 승인 → 새벽곳간 주문 대기에 우유 75개 줄로 들어간다. 거래처로 등록하지 않은 제휴몰 후보(`C1` 한바구니)를 승인하면 거래처 "한바구니"(`DISCOVERED` · `BROWSER`)가 생기고 한바구니 주문 대기에 줄로 들어간다.
 
 ## 발주 실행
 
@@ -790,7 +794,7 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
 제휴 쇼핑몰(데모 쇼핑몰 새벽곳간 · 한바구니)에 "난소공과 연결하기"(OAuth 흉내)로 연결한다 (#465, #457 결정 11). 실행기가 사장님 계정으로 상품 조회 · 주문서 만들기를 하려면 쇼핑몰 로그인이 필요하기 때문이다. 쇼핑몰 ↔ Spring · 실행기 ↔ Spring 모양은 [contracts/mall-connect](../../contracts/mall-connect/README.md)에 있다.
 
 1. 대상은 설정 `app.purchase.partner-malls` 의 쇼핑몰이다 (`key` · `name` · `base-url` 사장님 브라우저용 · `server-base-url` Spring 이 토큰을 받는 주소, 비면 `base-url`). 설정에 없는 `mallKey` 는 404 `INTEGRATION_MALL_NOT_FOUND`. 비밀값(`app.mall-connect.client-secret`) · 화면 주소(`redirect-base-url`) · 쇼핑몰 `base-url` 이 없으면 연결 시작 · 콜백은 503 `INTEGRATION_MALL_NOT_CONFIGURED` (서버는 뜬다).
-2. 목록: `GET /api/stores/{storeId}/integrations/malls` → 제휴몰 순서대로 `[{ mallKey, mallName, integrationId, status, accountRef, connectedAt, tokenExpiresAt }]`. 내 매장만(`checkOwner`). `status` 는 `NOT_CONNECTED`(연결한 적 없음 · 끊음, 끊었으면 `integrationId` 는 남는다) · `CONNECTED` · `EXPIRED`. 연결 중인데 `token_expires_at` 이 지났거나 Redis 값이 없어 보이면, 행을 잠그고 지금 값으로 다시 확인한 뒤에만 `EXPIRED` 로 바꾼다 (그사이 다시 연결된 것을 만료시키지 않게). 토큰 · `auth_ref` 는 주지 않는다.
+2. 목록: `GET /api/stores/{storeId}/integrations/malls` → 제휴몰 순서대로 `[{ mallKey, mallName, baseUrl, integrationId, status, accountRef, connectedAt, tokenExpiresAt }]`. `baseUrl` 은 사장님 브라우저가 여는 쇼핑몰 주소(설정 `base-url`, 끝의 `/` 없음, 비면 null)다. 품목 화면이 상품을 찾으러 그 쇼핑몰을 열 때 쓴다. 내 매장만(`checkOwner`). `status` 는 `NOT_CONNECTED`(연결한 적 없음 · 끊음, 끊었으면 `integrationId` 는 남는다) · `CONNECTED` · `EXPIRED`. 연결 중인데 `token_expires_at` 이 지났거나 Redis 값이 없어 보이면, 행을 잠그고 지금 값으로 다시 확인한 뒤에만 `EXPIRED` 로 바꾼다 (그사이 다시 연결된 것을 만료시키지 않게). 토큰 · `auth_ref` 는 주지 않는다.
 3. 연결 시작: `POST …/integrations/malls/{mallKey}/connect-requests` → 201 `{ authorizeUrl, expiresAt }`. state(32바이트 랜덤)를 Redis `integration:mall-connect:{sha256(state)}` 에 `{ memberId, storeId, mallKey }` 로 10분(`state-ttl`) 둔다. `authorizeUrl` = `{base-url}/connect/authorize?client_id=nansogong&redirect_uri={redirect-base-url}/settings/integrations/malls/{mallKey}/callback&state=…&return_url={redirect-base-url}/`. `return_url` 이 결제 뒤 돌아갈 주소의 등록이다.
 4. 콜백: `POST …/integrations/malls/{mallKey}/connections` `{ state, code }` → 200 목록의 한 줄.
    - state 는 `GETDEL` 로 한 번만 소비한다. 없음 · 만료 · 이미 씀 · 다른 회원 · 매장 · 쇼핑몰이면 400 `INTEGRATION_MALL_INVALID_STATE`.

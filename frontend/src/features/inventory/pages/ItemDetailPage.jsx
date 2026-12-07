@@ -6,6 +6,7 @@ import { Button, ButtonRow, Card, Eyebrow, H2, KV, P } from '@/components/common
 import StockLevelBar from '@/features/inventory/components/StockLevelBar'
 import ReorderBasisTip from '@/features/inventory/components/ReorderBasisTip'
 import ReorderSettingSheet from '@/features/inventory/components/ReorderSettingSheet'
+import OrderRequestSheet from '@/features/purchase/components/OrderRequestSheet'
 import { useInventoryItem, useItemTransactions, usePurchaseSetting, useStockCounts, useStockSummary } from '@/features/inventory/queries'
 import { orderMethodOf, telHref, withRo } from '@/features/inventory/orderMethod'
 import {
@@ -29,6 +30,7 @@ export default function ItemDetailPage() {
   // 기준 바꾸기 시트는 주소(?reorder=1)로도 연다: '하루 예상 사용량 넣기' 안내가 이 화면으로 보낸다
   const [searchParams, setSearchParams] = useSearchParams()
   const reorderOpen = searchParams.get('reorder') === '1'
+  const [ordering, setOrdering] = useState(false) // [발주 신청] 시트
   const setReorderOpen = (open) =>
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev)
@@ -94,6 +96,9 @@ export default function ItemDetailPage() {
           </Button>
         </ButtonRow>
       )}
+      {/* 재고 부족 알림이 이 화면으로 보낸다 (구현-3-8 알림 → 발주 추천). 재고 목록의 [발주 신청]과 같은 시트 */}
+      {data.active && status === 'SHORTAGE' && <Button onClick={() => setOrdering(true)}>발주 신청</Button>}
+      <OrderRequestSheet row={ordering ? row : null} onClose={() => setOrdering(false)} />
 
       {data.active && <OrderMethodCard itemId={itemId} itemName={data.name} shortage={status === 'SHORTAGE'} />}
 
@@ -151,7 +156,8 @@ function OrderMethodCard({ itemId, itemName, shortage }) {
     )
   }
   const method = orderMethodOf(setting.data, itemName)
-  const primary = `${LINK_BTN} ${shortage ? 'bg-woori-deep text-white' : 'bg-woori-tint text-woori-deep'}`
+  // 부족할 때 대표 행동은 위의 [발주 신청]이라 여기 버튼은 늘 연한 색. 부족 표시는 카드 테두리와 문구로 남는다
+  const primary = `${LINK_BTN} bg-woori-tint text-woori-deep`
 
   return (
     <Card tone={shortage ? 'amber' : 'line'}>
@@ -182,13 +188,6 @@ function OrderMethodCard({ itemId, itemName, shortage }) {
               </Button>
             </>
           )}
-        </>
-      )}
-
-      {method.kind === 'api' && (
-        <>
-          <KV label="연동 거래처" value={method.name} />
-          <P small>앱에서 바로 주문하는 기능은 준비 중이에요.</P>
         </>
       )}
 

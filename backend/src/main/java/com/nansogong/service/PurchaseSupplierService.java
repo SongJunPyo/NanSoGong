@@ -13,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -56,10 +57,20 @@ public class PurchaseSupplierService {
     private final ObjectProvider<InventoryPolicyService> inventoryPolicyService;
     private final AppProperties props;
 
-    /** 거래처 목록. name 은 부분 검색 (없으면 전체) */
-    public Page<PurchaseSupplierResponse> getSuppliers(Long memberId, Long storeId, String name, Pageable pageable) {
+    /**
+     * 거래처 목록. name 은 부분 검색 (없으면 전체).
+     * mallKey 를 주면 그 제휴 쇼핑몰 거래처만 (매장 안에서 하나뿐이라 0 · 1건, name 도 주면 둘 다 맞아야 한다)
+     */
+    public Page<PurchaseSupplierResponse> getSuppliers(Long memberId, Long storeId, String name, String mallKey, Pageable pageable) {
         storeService.checkOwner(memberId, storeId);
         String keyword = name == null ? "" : name.strip();
+        if (mallKey != null && !mallKey.isBlank()) {
+            List<PurchaseSupplierResponse> found = purchaseSupplierRepository.findByStoreIdAndMallKey(storeId, mallKey.strip())
+                    .filter(s -> s.getName().toLowerCase().contains(keyword.toLowerCase()))
+                    .map(PurchaseSupplierResponse::from)
+                    .stream().toList();
+            return new PageImpl<>(found, pageable, found.size());
+        }
         return purchaseSupplierRepository.findByStoreIdAndNameContainingIgnoreCase(storeId, keyword, pageable)
                 .map(PurchaseSupplierResponse::from);
     }
