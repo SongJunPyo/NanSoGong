@@ -4,8 +4,9 @@
 
 환경변수
 - SPRING_BASE_URL (필수): 실행기가 부를 Spring 주소. 연결 토큰 받기 · 명령 확인 · 결과 보고 (/executor/**)
-- SAEBYEOK_MALL_BASE_URL · HANBAGUNI_MALL_BASE_URL (하나 이상 필수): 쇼핑몰 주소. Spring(app.purchase.partner-malls)과
-  같은 이름 · 같은 값이다. 명령의 쇼핑몰은 연결 토큰 응답의 mallKey 로 고른다 (saebyeok · hanbaguni)
+- SAEBYEOK_MALL_BASE_URL · HANBAGUNI_MALL_BASE_URL (하나 이상 필수): 실행기 Chromium 이 여는 쇼핑몰 주소. 실행기가 도는 곳에서
+  닿아야 한다 (배포된 쇼핑몰이면 Spring 과 같은 값, 내 PC compose 는 host.docker.internal). Spring(app.purchase.partner-malls)과
+  같은 이름이다. 명령의 쇼핑몰은 연결 토큰 응답의 mallKey 로 고른다 (saebyeok · hanbaguni)
 - EXECUTOR_PORT: 기본 10000 (실행기 EC2 보안 그룹, #467)
 - EXECUTOR_WORK_DIR: 브라우저 임시 폴더. 기본은 시스템 임시 폴더
 필수 값이 없으면 이름만 알려 주고 끝낸다 (값은 출력하지 않는다). 공용 비밀값(INTERNAL_API_TOKEN 등)은 받지 않는다.
@@ -46,7 +47,7 @@ HOST = "0.0.0.0"
 DEFAULT_PORT = 10000
 MALL_ENV = {"saebyeok": "SAEBYEOK_MALL_BASE_URL", "hanbaguni": "HANBAGUNI_MALL_BASE_URL"}  # mallKey → 환경변수
 SPRING_TIMEOUT = httpx.Timeout(10.0)
-SHUTDOWN_WAIT_SECONDS = 30.0                    # 종료 때 처리 · 보고를 기다리는 시간. docker 가 끄기 전(기본 40초) 안에 끝낸다
+SHUTDOWN_WAIT_SECONDS = 30.0                    # 종료 때 처리 · 보고를 기다리는 시간. 컨테이너 종료 대기(compose stop_grace_period 40초) 안에 끝낸다
 
 
 @dataclass(frozen=True)
