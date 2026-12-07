@@ -4,6 +4,7 @@
       └→ load_context ─(신메뉴)→ pick_keywords ─(매장 품목 부족)─────────→ END  INSUFFICIENT_DATA
            │                          │ ─(고른 재료가 사용 중 품목에 없음)───→ END  SELECTED_ITEM_UNAVAILABLE
            │                          │ ─(사장님 조건이 카페 메뉴와 관계없음)→ END  FOCUS_OFF_TOPIC
+           │                          │ ─(사장님 조건이 있는데 모델이 판단 거절)→ END  FOCUS_OFF_TOPIC
            │                          │ ─(사장님 조건의 재료를 알 수 없음)───→ END  FOCUS_UNKNOWN_ITEM
            │                          │ ─(사장님 조건이 있는데 판단 형식 오류)→ END  GENERATION_FAILED
            │                          └→ fetch_trends ┐
@@ -78,7 +79,7 @@ PHONE_DIGITS = 7                                # 신메뉴: 숫자가 이만큼
 REASON_MAX_LENGTH = 500                         # 신메뉴: 추천 이유가 이보다 길면 자른다 (길다고 작업을 실패시키지 않는다)
 KST = timezone(timedelta(hours=9))              # 신메뉴 기준 날짜용. 한국은 서머타임이 없어 고정 +9 로 충분하다
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "recipe-draft/15"             # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동) / 9: 신메뉴 검색어 · 트렌드를 추천 전에 조회 (#182) / 10: 옵션 메뉴 모드 (#220) / 11: 신메뉴 재고 근거 (#365) / 12: 신메뉴 사장님 조건 판단 / 13: 신메뉴 방향 · 메뉴 종류 · 고른 재료 · 키워드 (#481, 흐름 · 근거 · 프롬프트 · 검사) / 14: 사장님 조건 거부 강화 (지시 바꾸기 · 섞인 요청 거부, 판단 형식 오류면 끝냄) / 15: 신메뉴 계절은 우선하지 않고 함께 고려
+GRAPH_VERSION = "recipe-draft/16"             # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동) / 9: 신메뉴 검색어 · 트렌드를 추천 전에 조회 (#182) / 10: 옵션 메뉴 모드 (#220) / 11: 신메뉴 재고 근거 (#365) / 12: 신메뉴 사장님 조건 판단 / 13: 신메뉴 방향 · 메뉴 종류 · 고른 재료 · 키워드 (#481, 흐름 · 근거 · 프롬프트 · 검사) / 14: 사장님 조건 거부 강화 (지시 바꾸기 · 섞인 요청 거부, 판단 형식 오류면 끝냄) / 15: 신메뉴 계절은 우선하지 않고 함께 고려 / 16: 조건 판단 거절은 FOCUS_OFF_TOPIC, 조건 판단 문구 범위 조정
 
 
 class RecipeOutcome(StrEnum):
@@ -126,6 +127,10 @@ class RecipeState(TypedDict, total=False):
 
 class DraftGenerationError(Exception):
     """LLM 이 형식에 맞는 초안을 돌려주지 않았다 (수량 0, 재료 없음, 응답 없음 등)."""
+
+
+class ModelRefusedError(DraftGenerationError):
+    """LLM 이 답을 거절했다. 같은 글로 다시 해도 같으므로 신메뉴 검색어 단계는 사장님 조건을 고치게 안내한다."""
 
 
 class DraftWriter(Protocol):
@@ -606,8 +611,10 @@ class LlmDraftWriter:
     ) -> RecipeDraft:
         # 신메뉴는 분류 · 이유까지, 옵션은 음수 증감량을 받는다
         structured = self._structured_new_menu if menu_name is None else self._structured_option if option else self._structured
+        # 프롬프트는 try 밖에서 만든다 (프롬프트 파일 오류가 모델 형식 오류로 숨지 않게)
+        prompt = build_prompt(menu_name, context, previous, validation, focus, today, trends, option, choice)
         try:
-            draft = structured.invoke(build_prompt(menu_name, context, previous, validation, focus, today, trends, option, choice))
+            draft = structured.invoke(prompt)
         except self._format_errors as exc:
             raise DraftGenerationError("모델 출력이 초안 형식에 맞지 않습니다") from exc
         if draft is None:
@@ -615,8 +622,11 @@ class LlmDraftWriter:
         return draft
 
     def pick_keywords(self, context, focus, today, menu_group=None) -> TrendKeywords:
+        prompt = build_keywords_prompt(context, focus, today, menu_group)
         try:
-            picked = self._structured_keywords.invoke(build_keywords_prompt(context, focus, today, menu_group))
+            picked = self._structured_keywords.invoke(prompt)
+        except ModelRefusalError as exc:
+            raise ModelRefusedError("모델이 검색어 · 조건 판단을 거절했습니다") from exc
         except self._format_errors as exc:
             raise DraftGenerationError("모델 출력이 검색어 형식에 맞지 않습니다") from exc
         if picked is None:
@@ -665,7 +675,7 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         """신메뉴: 추천 전에 LLM 이 트렌드 검색어를 고르고 사장님 조건을 판단한다.
 
         쓸 수 없는 조건이면 초안을 만들지 않고 끝낸다 (초안 · 트렌드 호출 비용을 아낀다).
-        형식 오류면: 사장님 조건이 있으면 판단하지 못한 조건을 초안에 넣지 않게 GENERATION_FAILED 로 끝낸다.
+        형식 오류면: 사장님 조건이 있으면 판단하지 못한 조건을 초안에 넣지 않게 GENERATION_FAILED 로 끝낸다 (모델 거절은 FOCUS_OFF_TOPIC).
         조건이 없으면 판단할 것이 없으니 계속한다 (트렌드는 있으면 좋은 자료일 뿐). 이때 사장님이 고른 키워드만 조회한다.
         방향(#481): STOCK 은 트렌드를 조회하지 않는다 (하고 싶은 말이 있으면 판단만 한다).
         TREND 의 고른 키워드는 검색어 맨 앞에 고정한다 (정리 규칙을 지나지 못하면 빠진다).
@@ -686,8 +696,12 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
             picked = writer.pick_keywords(
                 context, state.get("focus"), date.fromisoformat(state["base_date"]), menu_group=state.get("menu_group")
             )
-        except DraftGenerationError:
+        except DraftGenerationError as exc:
             if (state.get("focus") or "").strip():
+                if isinstance(exc, ModelRefusedError):
+                    # 같은 글로 다시 해도 거절되므로 "잠시 후 다시" 대신 조건을 고쳐 적게 안내한다
+                    logger.info("작업 %s: 모델이 사장님 조건 판단을 거절해 추천하지 않음", state["job_id"])
+                    return {"outcome": RecipeOutcome.FOCUS_OFF_TOPIC.value}
                 logger.warning("작업 %s: 검색어 형식 오류로 사장님 조건을 판단하지 못해 추천하지 않음", state["job_id"])
                 return {"outcome": RecipeOutcome.GENERATION_FAILED.value}
             logger.warning("작업 %s: 검색어 형식 오류, 고른 키워드만으로 추천한다", state["job_id"])
