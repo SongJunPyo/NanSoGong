@@ -325,6 +325,21 @@ def test_browser_designated_lookup_goes_through_the_executor_and_saves():
     assert spring.calls == [("main", "P-1001")]                       # 쓸 수 있으니 대안을 찾지 않는다
 
 
+@pytest.mark.parametrize(("designated", "outcome"), [
+    (lookup("P-1001", **OUT_OF_STOCK), "OUT_OF_STOCK"),
+    (failed("FAILED", "PRODUCT_NOT_FOUND"), "PRODUCT_NOT_FOUND"),
+], ids=["out-of-stock", "not-found"])
+def test_browser_designated_out_of_stock_or_missing_goes_on_to_search(designated, outcome):
+    """202 경로에서도 품절 · 없음은 대안 사유다: 실행기 결과를 받아 주 거래처 검색으로 넘어간다 (200 경로와 같다)."""
+    spring, browser, _, graph = browser_lookup_graph([designated.model_copy(update={"command_id": UUID(COMMAND_ID)})])
+
+    state = graph.invoke(dict(START_INPUT))
+
+    assert [(r.action.value, r.path) for r in browser.received] == [("open", "/goods/P-1001"), ("finish", None)]
+    assert spring.calls[:2] == [("main", "P-1001"), ("main", f"검색:{KEYWORD}")]        # 대안을 찾으러 검색한다
+    assert state["designated"]["outcome"] == outcome
+
+
 def test_browser_lookup_without_result_stops_the_job_like_a_lookup_error():
     spring, _, _, graph = browser_lookup_graph([])                    # 30초 안에 결과가 오지 않는다
 

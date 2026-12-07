@@ -153,16 +153,32 @@ def test_page_that_is_not_the_answer_is_lookup_error_without_polling():
 
     assert_lookup_error(result, LOOKUP_TOKEN)
     assert spring.polled == []
+    assert actions(browser) == [("open", PRODUCT_PATH), ("finish", None), ("abort", None)] and browser.aborted
 
 
 def test_no_result_within_the_limit_is_lookup_error():
     spring = spring_with(LOOKUP, LOOKUP_TOKEN, [])                       # 끝내 아직
     clock = Clock()
 
-    result = lookups(spring, browser_answering(PRODUCT_PATH), clock).lookup(7, LOOKUP)
+    browser = browser_answering(PRODUCT_PATH)
+
+    result = lookups(spring, browser, clock).lookup(7, LOOKUP)
 
     assert_lookup_error(result, LOOKUP_TOKEN)
     assert sum(clock.slept) == POLL_LIMIT_SECONDS and len(spring.polled) == int(POLL_LIMIT_SECONDS) + 1
+    # 끝내기는 됐으므로 실행기 명령은 이미 끝났다. 그만두기는 COMMAND_FINISHED 를 받고 넘어간다 (결과는 그대로)
+    assert actions(browser)[-1] == ("abort", None) and not browser.aborted
+
+
+def test_giving_up_on_an_open_command_aborts_it():
+    """화면 오류가 계속돼 결과를 묻다 30초가 지나면, 아직 열린 실행기 명령을 그만두기로 끝낸다."""
+    spring = spring_with(LOOKUP, LOOKUP_TOKEN, [])
+    browser = browser_answering(PRODUCT_PATH, fail=[BrowserErrorCode.PAGE_ERROR] * 3)
+
+    result = lookups(spring, browser, Clock()).lookup(7, LOOKUP)
+
+    assert_lookup_error(result, LOOKUP_TOKEN)
+    assert actions(browser) == [("open", PRODUCT_PATH)] * 3 + [("abort", None)] and browser.aborted
 
 
 def test_result_of_another_type_is_lookup_error():

@@ -121,7 +121,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
    - `202` 본문은 주문서 만들기의 토큰 응답([`../purchase-execute/token.response.json`](../purchase-execute/README.md))과 같은 모양이다: `{ commandId, commandToken, expiresAt, command }`. `command` 는 실행기에 보낸 `LOOKUP_PRODUCT` · `SEARCH_PRODUCTS` 명령 그대로다.
    - Spring 은 명령 · 명령 전용 토큰을 만들어 커밋한 뒤 **트랜잭션 밖에서** 실행기에 보낸다.
    - 실행기가 바쁘면(`409 EXECUTOR_BUSY`) 5초 간격으로 3번까지 다시 보내고, 그래도 바쁘면 `200` + `FAILED` · `LOOKUP_ERROR` 다. 🚨 다른 매장의 주문서 만들기와 겹치면 발주 제안이 조회 오류로 멈출 수 있다.
-3. Python 이 그 토큰으로 실행기 브라우저 도구를 부른다 ([브라우저 도구 계약](../browser-tools/README.md)). 모델은 부르지 않고 `open`(상품 `/goods/{productId}` · 검색 `/search?sword=…`) → `finish` 를 고정으로 보낸다. 화면이 답이 아니면(`NOT_ANSWER_PAGE`) 조회 오류로 본다. 도구가 `409 COMMAND_FINISHED` 를 주면(로그인 실패 등 실행기가 먼저 끝냄) 바로 결과를 묻는다.
+3. Python 이 그 토큰으로 실행기 브라우저 도구를 부른다 ([브라우저 도구 계약](../browser-tools/README.md)). 모델은 부르지 않고 `open`(상품 `/goods/{productId}` · 검색 `/search?sword=…`) → `finish` 를 고정으로 보낸다. 화면이 답이 아니면(`NOT_ANSWER_PAGE`) 조회 오류로 보고 그만두기(`abort`)를 보낸다. 도구가 `409 COMMAND_FINISHED` 를 주면(로그인 실패 등 실행기가 먼저 끝냄) 바로 결과를 묻는다.
 4. 실행기가 화면을 읽어 Spring `/executor/commands/{commandId}/result` 로 보고한다. Spring 은 결과를 받을 때 지금처럼 조회 기록(Redis)을 남긴다.
 5. Python → Spring `GET /internal/ai-jobs/{jobId}/purchase-lookups/{commandId}`
 
@@ -131,7 +131,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
    | 아직 | `202` (본문 없음) |
    | 이 작업이 발급한 조회 명령이 아님 | `404` |
 
-   Python 은 1초 간격으로 **최대 30초** 묻는다. 그래도 `202` 면 `FAILED` · `LOOKUP_ERROR` 와 같게 보고 작업을 멈춘다 (조회 오류 → 멈춤, [위 6](#대안-후보를-고르는-방법-python)). Spring 은 늦게 온 결과도 받아 조회 기록에 남기지만 이 작업은 쓰지 않는다.
+   Python 은 1초 간격으로 **최대 30초** 묻는다. 그래도 `202` 면 그만두기(`abort`)를 보내고 `FAILED` · `LOOKUP_ERROR` 와 같게 보고 작업을 멈춘다 (조회 오류 → 멈춤, [위 6](#대안-후보를-고르는-방법-python)). 그만두기는 실행기 명령을 바로 끝내, 브라우저가 하나인 실행기에서 다른 매장 명령이 `EXECUTOR_BUSY` 로 막히지 않게 한다 ([브라우저 도구 명령 끝내기](../browser-tools/README.md#명령-끝내기)). Spring 은 늦게 온 결과도 받아 조회 기록에 남기지만 이 작업은 쓰지 않는다.
 
 | 값 | 정한 것 | 이유 |
 |---|---|---|

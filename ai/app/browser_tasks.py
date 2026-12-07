@@ -22,12 +22,13 @@ from app.browser_loop import (
     CHECKOUT_LIMITS,
     LOOKUP_LIMITS,
     LoopLimits,
+    LoopOutcome,
     LoopResult,
     StepPicker,
     describe,
     run_browser_loop,
 )
-from app.clients.browser import BrowserToolClient
+from app.clients.browser import BrowserToolClient, BrowserToolError
 from app.models.executor import CreateCheckoutPayload, LookupProductPayload, SearchProductsPayload
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,21 @@ logger = logging.getLogger(__name__)
 
 # 조회 · 검색 명령은 쇼핑몰 상태를 바꾸지 않는다. 실행기도 막지만(ACTION_NOT_ALLOWED) 모델이 처음부터 고르지 않게 적는다
 READ_ONLY = "장바구니에 담거나 수량을 바꾸거나 주문하지 않는다 (이 명령에서는 막혀 있다)."
+
+
+# 실행기가 이미 명령을 끝낸 끝. 그 밖의 끝(워커 쪽 상한 · 화면 오류 · 선택기 실패 · 예외)은 그만두기를 보낸다
+ENDED_BY_EXECUTOR = frozenset({LoopOutcome.FINISHED, LoopOutcome.COMMAND_ENDED})
+
+
+def abort_quietly(client: BrowserToolClient, command_id: str) -> None:
+    """그만두기(abort)를 보낸다 (#580). 그만둔 명령을 상한까지 열어 두면, 브라우저가 하나인 실행기에서 다른 매장 명령이
+    EXECUTOR_BUSY 로 막힌다. 해 보고 안 되면(이미 끝남 · 연결 오류) 넘어간다. 로그에는 명령 번호 · 오류 종류만 남긴다."""
+    try:
+        client.abort()
+    except BrowserToolError as error:
+        logger.info("그만두기를 보냈지만 실행기가 받지 않았습니다: %s %s", command_id, error.code.value)
+    except httpx.HTTPError as error:
+        logger.warning("그만두기를 보내지 못했습니다 (실행기 상한 · 만료로 끝난다): %s %s", command_id, type(error).__name__)
 
 
 @dataclass(frozen=True)
@@ -96,9 +112,12 @@ def run_browser_command(
     transport 는 테스트에서 가짜 실행기(httpx.MockTransport)를 넣을 때만 쓴다.
     """
     client = BrowserToolClient(executor_url, command_id, command_token, transport=transport)
+    result: LoopResult | None = None
     try:
         result = run_browser_loop(client, picker, task.goal, task.start_path, task.limits)
     finally:
+        if result is None or result.outcome not in ENDED_BY_EXECUTOR:     # 주문서까지 가지 못하고 끝났다
+            abort_quietly(client, command_id)
         client.close()
     # 상한에 걸린 이유를 나중에 볼 수 있게 행동 기록을 한 줄로 남긴다. 기록은 이미 가린 값(행동 · 요소 이름 · 결과 코드)이다
     logger.info("브라우저 조작 끝: %s · 요청 %s번 · 기록: %s", result.outcome.value, result.steps,
