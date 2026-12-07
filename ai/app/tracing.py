@@ -38,9 +38,7 @@ _SENSITIVE_KEYS = frozenset({
     "businessnumber", "businessregistrationnumber", "bizno",
     "address", "deliveryaddress", "shippingaddress", "receiveraddress",
     "ownername", "membername", "receivername", "recipientname",
-    "sellername",                               # 쇼핑몰 판매자. 개인 판매자면 실명일 수 있다 (발주 제안 상품 조회 · 계획, 주문서 명령)
-    # 🚨 칸 값만 지운다. 그래서 판매자 이름을 글(주문서 만들기 목표 글 등)에 넣지 않는다 (#564).
-    #    모델이 보는 쇼핑몰 화면 글에는 쇼핑몰이 공개한 판매자 표시 이름이 남는다 (화면을 보고 조작하므로 막을 수 없다)
+    "sellername",                               # 쇼핑몰 판매자. 개인 판매자면 실명일 수 있다 (발주 제안 상품 조회 · 계획)
 })
 _SENSITIVE_SUFFIXES = ("password", "token", "apikey", "secret")
 _EXCLUDED_KEYS = frozenset({"auth"})            # 인증 구간 값 (위 '인증 구간 제외 틀')

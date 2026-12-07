@@ -52,20 +52,15 @@ def search_path(keyword: str) -> str:
 
 
 def checkout_task(payload: CreateCheckoutPayload) -> BrowserTask:
-    """명령의 상품마다 상세 화면을 열어 옵션 · 수량을 맞추고 한 번만 담은 뒤, 장바구니에서 [주문하기].
-
-    판매자 이름은 목표 글에 넣지 않는다 (#564). 개인 판매자는 실명일 수 있는데, 목표 글은 모델 입력 · 추적에 그대로 남고
-    추적 가리기(app/tracing.py)는 sellerName 칸만 지운다. 상품 번호로 그 판매자의 상품 화면을 바로 열고,
-    판매자가 다르면 실행기의 주문서 대조(executor/scope_check.py, SELLER_CHANGED)가 막는다.
-    """
+    """명령의 상품마다 상세 화면을 열어 옵션 · 수량을 맞추고 한 번만 담은 뒤, 장바구니에서 [주문하기]."""
     lines = [
-        f"{n}. 상품 화면 {goods_path(item.product_id)} · 옵션 '{item.option_name}' · 수량 {item.qty}개"
+        f"{n}. 상품 화면 {goods_path(item.product_id)} · 옵션 '{item.option_name}' · 수량 {item.qty}개 · 판매자 {item.seller_name}"
         for n, item in enumerate(payload.items, start=1)
     ]
     goal = (
         "아래 상품만 장바구니에 담고, 장바구니에서 [주문하기]를 눌러 주문서를 만든다. "
         "상품마다 상품 화면을 열어 옵션과 수량을 맞춘 뒤 한 번만 담는다. "
-        "상품 화면 주소의 상품만 담고 다른 상품으로 바꾸지 않는다.\n" + "\n".join(lines)
+        "판매자가 다르면 담지 않는다.\n" + "\n".join(lines)
     )
     return BrowserTask(goal, goods_path(payload.items[0].product_id), CHECKOUT_LIMITS)
 
