@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Sheet } from '@/components/ui/sheet'
 import { Button } from '@/components/common/ui'
@@ -26,9 +26,8 @@ function RequestSheet({ row, onClose }) {
   const asked = useRef(false)
   const outcome = start.data ? startOutcome(start.data, row.itemId) : null
 
-  useEffect(() => {
-    if (asked.current) return
-    asked.current = true
+  // 발주 신청 — 처음 열 때와 [다시 시도]가 같이 쓴다. 제안 · 작업이 오면 그 화면으로, 건너뛴 품목은 이 시트에 남는다
+  const request = useCallback(() => {
     start.mutate(row.itemId, {
       onSuccess: (data) => {
         const next = startOutcome(data, row.itemId)
@@ -42,6 +41,12 @@ function RequestSheet({ row, onClose }) {
       },
     })
   }, [start, row, onClose, navigate])
+
+  useEffect(() => {
+    if (asked.current) return
+    asked.current = true
+    request()
+  }, [request])
 
   const waiting = start.isPending || outcome?.kind === 'suggestion' || outcome?.kind === 'job'
   return (
@@ -61,7 +66,7 @@ function RequestSheet({ row, onClose }) {
       ) : start.isError ? (
         <div className="flex flex-col gap-3">
           <p role="alert" className="text-label text-danger">{start.error.message}</p>
-          <Button onClick={() => start.mutate(row.itemId)}>다시 시도</Button>
+          <Button onClick={request}>다시 시도</Button>
         </div>
       ) : outcome?.kind === 'skipped' ? (
         <Skipped row={row} reason={outcome.reason} needReasons={outcome.needReasons} onClose={onClose} />

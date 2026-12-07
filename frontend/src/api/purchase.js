@@ -1,5 +1,4 @@
 import { deliveries, orders } from '@/features/purchase/mock'
-import { channelOf } from '@/features/purchase/channels'
 import { request } from './client.js'
 import { createPurchaseApi } from './purchase-server.js'
 
@@ -20,7 +19,7 @@ function stateFor(storeId) {
     stateByStore.set(storeId, {
       orders: orders.map((order) => ({ ...order })),
       deliveries: deliveries.map((line) => ({ ...line, received: 0 })),
-      requests: new Map(), // 입고 확정 · 직접 주문 등록 요청 id → 결과 (같은 요청은 한 번만 반영)
+      requests: new Map(), // 입고 확정 요청 id → 결과 (같은 요청은 한 번만 반영)
     })
   }
   return stateByStore.get(storeId)
@@ -29,42 +28,6 @@ function stateFor(storeId) {
 export async function getOrders(storeId) {
   return stateFor(storeId).orders.map((order) => ({ ...order, item: order.item && { ...order.item } }))
 }
-
-/**
- * 직접 주문 등록 — 쿠팡 등에서 사장님이 주문한 뒤 실제 내역을 남긴다 (26-1)
- *   발주를 '주문 완료'(진행 중)로 바꾸고 재고에 '입고 예정'을 남긴다. 같은 requestId 는 한 번만 반영
- * @param detail { qty, arrive }  실제 수량(구매 단위) · 도착 예정일 표시 문자열
- */
-export function registerDirectOrder(storeId, requestId, orderId, detail) {
-  const state = stateFor(storeId)
-  if (state.requests.has(requestId)) return state.requests.get(requestId)
-  const run = (async () => {
-    const order = state.orders.find((o) => o.id === orderId)
-    if (!order?.item) throw new Error('발주를 찾을 수 없어요. 발주 현황에서 다시 열어 주세요.')
-    if (order.registered) throw new Error('이미 등록한 주문이에요.')
-    const qty = Number(detail.qty) || order.item.qty
-    const supplier = channelOf(order.item).label
-    state.orders = state.orders.map((o) =>
-      o.id !== orderId
-        ? o
-        : {
-            ...o, registered: true, status: '주문 완료', tone: 'blue', group: 'progress',
-            title: `${o.item.product} × ${qty.toLocaleString('ko-KR')}`,
-            sub: `${o.approvedAt} · ${supplier} (직접 주문) · ${detail.arrive || o.item.arrive} 도착 예정`,
-          },
-    )
-    state.deliveries.push(deliveryLine(orderId, order.item, qty))
-    return { orderId }
-  })()
-  state.requests.set(requestId, run)
-  run.catch(() => state.requests.delete(requestId))
-  return run
-}
-
-/** 주문을 마친 발주의 입고 줄 (목업) — 소비기한은 입고 때 입력하지 않는 품목으로 둔다 */
-const deliveryLine = (orderId, item, qty) => ({
-  id: `d-${orderId}`, orderId, itemId: item.id, name: item.product, ordered: qty, expiresAt: null, received: 0,
-})
 
 /** 아직 다 받지 않은 입고 줄만 — remaining: 이번에 받을 수 있는 최대 수량 */
 export async function getDeliveries(storeId) {

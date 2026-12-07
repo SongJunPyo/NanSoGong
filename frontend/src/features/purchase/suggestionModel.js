@@ -48,11 +48,24 @@ export function skipText(reason, needReasons = []) {
 
 const JOB_ACTIVE = ['PENDING', 'RUNNING', 'WAITING_AUTH']
 
-/** AI 작업 진행 (GET …/agent/jobs/{id}) → running · done(suggestionId) · empty(후보 없음) · failed */
+/**
+ * AI 작업 진행 (GET …/agent/jobs/{id}) → running · done(suggestionId) · failed(errorCode)
+ *   SUCCEEDED 는 제안을 저장했을 때만 온다. 후보가 없으면 FAILED · GENERATION_FAILED, 검증 실패는 VALIDATION_FAILED (contracts/purchase-suggest)
+ *   성공인데 제안 번호가 없으면 화면이 멈추지 않게 실패로 본다
+ */
 export function jobView(job) {
   if (!job || JOB_ACTIVE.includes(job.status)) return { state: 'running' }
-  if (job.status === 'SUCCEEDED') return job.suggestionId ? { state: 'done', suggestionId: job.suggestionId } : { state: 'empty' }
+  if (job.status === 'SUCCEEDED' && job.suggestionId) return { state: 'done', suggestionId: job.suggestionId }
   return { state: 'failed', errorCode: job.errorCode ?? null }
+}
+
+/** 작업 실패 문구 (실패 코드별) */
+export function jobFailText(errorCode) {
+  if (errorCode === 'GENERATION_FAILED') {
+    return { title: '살 수 있는 후보를 찾지 못했어요', description: '품절이거나 쇼핑몰 조회가 멈췄어요. 잠시 뒤 재고 화면에서 다시 발주 신청해 주세요.' }
+  }
+  if (errorCode === 'TIMED_OUT') return { title: '후보를 찾다가 멈췄어요', description: '시간이 너무 오래 걸렸어요. 다시 발주 신청해 주세요.' }
+  return { title: '후보를 찾다가 멈췄어요', description: '잠시 뒤 재고 화면에서 다시 발주 신청해 주세요.' }
 }
 
 /**

@@ -29,8 +29,6 @@ export const CHANNELS = {
   },
 }
 
-export const channelOf = (item) => CHANNELS[item.channel] ?? CHANNELS.partner
-
 /** 받침에 맞는 '을/를' — eulReul('우유') → '우유를', eulReul('원두컵') → '원두컵을' */
 export const eulReul = (word) => {
   const code = word.charCodeAt(word.length - 1) - 0xac00

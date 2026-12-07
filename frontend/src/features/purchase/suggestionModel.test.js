@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ALT_REASON_TEXT, arrivalText, candidateView, editLines, jobView, queueSummary, skipText, startOutcome,
+  ALT_REASON_TEXT, arrivalText, candidateView, editLines, jobFailText, jobView, queueSummary, skipText, startOutcome,
 } from './suggestionModel.js'
 
 const C1 = {
@@ -32,9 +32,14 @@ test('건너뛴 사유 문구', () => {
 test('작업 진행 → 화면 상태', () => {
   assert.deepEqual(jobView({ status: 'RUNNING' }), { state: 'running' })
   assert.deepEqual(jobView({ status: 'SUCCEEDED', suggestionId: 9 }), { state: 'done', suggestionId: 9 })
-  assert.equal(jobView({ status: 'SUCCEEDED', suggestionId: null }).state, 'empty')
+  // 후보가 없으면 서버는 FAILED · GENERATION_FAILED 로 끝낸다 (contracts/purchase-suggest). 성공인데 제안이 없어도 멈추지 않게 실패로 본다
+  assert.deepEqual(jobView({ status: 'SUCCEEDED', suggestionId: null }), { state: 'failed', errorCode: null })
+  assert.deepEqual(jobView({ status: 'FAILED', errorCode: 'GENERATION_FAILED' }), { state: 'failed', errorCode: 'GENERATION_FAILED' })
   assert.equal(jobView({ status: 'FAILED', errorCode: 'TIMED_OUT' }).state, 'failed')
   assert.equal(jobView(undefined).state, 'running')
+  assert.match(jobFailText('GENERATION_FAILED').title, /후보를 찾지 못했어요/)
+  assert.match(jobFailText('TIMED_OUT').description, /오래 걸렸어요/)
+  assert.match(jobFailText(null).title, /멈췄어요/)
 })
 
 test('후보 카드: 쇼핑몰 이름 · 금액 · 대안 사유', () => {

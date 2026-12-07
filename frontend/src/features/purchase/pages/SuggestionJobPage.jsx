@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
 import { Button } from '@/components/common/ui'
 import { EmptyState } from '@/components/ui/empty-state'
-import { jobView } from '@/features/purchase/suggestionModel'
+import { jobFailText, jobView } from '@/features/purchase/suggestionModel'
 import { useSuggestionJob } from '@/features/purchase/suggestionQueries'
 
 /**
@@ -35,20 +35,8 @@ export default function SuggestionJobPage() {
             발주 제안 목록으로
           </Button>
         </section>
-      ) : view.state === 'empty' ? (
-        <EmptyState
-          kind="no-results"
-          title="살 수 있는 후보를 찾지 못했어요"
-          description="품절이거나 가격 · 도착일 기준을 넘었어요. 잠시 뒤 재고 화면에서 다시 발주 신청해 주세요."
-          action={<Button to="/inventory">재고로 가기</Button>}
-        />
       ) : (
-        <EmptyState
-          kind="error"
-          title="후보를 찾다가 멈췄어요"
-          description={view.errorCode === 'TIMED_OUT' ? '시간이 너무 오래 걸렸어요. 다시 발주 신청해 주세요.' : '잠시 뒤 재고 화면에서 다시 발주 신청해 주세요.'}
-          action={<Button to="/inventory">재고로 가기</Button>}
-        />
+        <EmptyState kind="error" {...jobFailText(view.errorCode)} action={<Button to="/inventory">재고로 가기</Button>} />
       )}
     </Screen>
   )

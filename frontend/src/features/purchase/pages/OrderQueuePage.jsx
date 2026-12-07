@@ -54,6 +54,7 @@ export default function OrderQueuePage() {
             <QueueCard
               key={queue.purchaseOrderId}
               queue={queue}
+              connectionKnown={malls.isSuccess}
               connection={queue.mallKey ? malls.data?.find((mall) => mall.mallKey === queue.mallKey) : null}
               onRemove={(line) => setRemoving({ queue, line })}
             />
@@ -76,13 +77,15 @@ export default function OrderQueuePage() {
   )
 }
 
-function QueueCard({ queue, connection, onRemove }) {
-  const needsConnect = queue.mallKey && connection?.status !== 'CONNECTED'
+/** connectionKnown: 쇼핑몰 연결 목록을 다 불러왔을 때만 연결 여부를 판단한다 (불러오는 중 · 실패에 '연결 필요'를 띄우지 않는다) */
+function QueueCard({ queue, connectionKnown, connection, onRemove }) {
+  const showConnection = Boolean(queue.mallKey) && connectionKnown
+  const needsConnect = showConnection && connection?.status !== 'CONNECTED'
   return (
     <Card>
       <div className="flex flex-wrap items-center gap-1.5">
         <H2>{queue.supplierName}</H2>
-        {queue.mallKey && (needsConnect ? <Pill tone="warn">{connection?.status === 'EXPIRED' ? '연결 만료' : '연결 필요'}</Pill> : <Pill tone="ok">연결됨</Pill>)}
+        {showConnection && (needsConnect ? <Pill tone="warn">{connection?.status === 'EXPIRED' ? '연결 만료' : '연결 필요'}</Pill> : <Pill tone="ok">연결됨</Pill>)}
       </div>
       <ul className="flex flex-col gap-3">
         {queue.lines.map((line) => (
