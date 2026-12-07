@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ALT_REASON_TEXT, arrivalText, candidateView, editLines, jobFailText, jobView, queueSummary, skipText, startOutcome,
+  ALT_REASON_TEXT, arrivalText, candidateView, checkoutStateText, editLines, jobFailText, jobView, queueSummary, skipText, startOutcome,
 } from './suggestionModel.js'
 
 const C1 = {
@@ -77,4 +77,14 @@ test('주문 대기 요약', () => {
 test('도착 예정일 문구', () => {
   assert.equal(arrivalText('2026-12-05'), '12월 5일 도착 예정')
   assert.equal(arrivalText(null), '도착일 미정')
+})
+
+test('주문서 상태 문구 (#408)', () => {
+  assert.equal(checkoutStateText(null), null)
+  assert.equal(checkoutStateText({ state: 'CREATING' }), '주문서를 만들고 있어요')
+  assert.equal(checkoutStateText({ state: 'AWAITING_PAYMENT' }), '결제만 남았어요')
+  assert.equal(checkoutStateText({ state: 'CHECKING_PAYMENT' }), '결제를 확인하고 있어요')
+  assert.equal(checkoutStateText({ state: 'PAID' }), '결제 완료')
+  assert.equal(checkoutStateText({ state: 'FAILED', message: '쇼핑몰 연결이 끊겼어요' }), '쇼핑몰 연결이 끊겼어요')
+  assert.equal(checkoutStateText({ state: 'FAILED', message: null }), '주문서를 만들지 못했어요')
 })

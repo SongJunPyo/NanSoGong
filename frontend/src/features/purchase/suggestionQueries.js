@@ -109,3 +109,44 @@ export function useCandidateNames() {
   const malls = useMallConnections()
   return { suppliers: suppliers.data ?? [], malls: malls.data ?? [] }
 }
+
+// ---- 쇼핑몰 주문서 · 결제 확인 (#408) ----
+
+const POLLING_STATES = ['CREATING', 'CHECKING_PAYMENT']
+
+/** [주문서 만들기]. 응답 = 발주 상세 (checkout.state). 쇼핑몰 미연결은 409 code MALL_AUTH_REQUIRED */
+export function useCreateCheckout() {
+  const scope = useScope()
+  const refresh = useRefresh(scope)
+  return useMutation({ mutationFn: (purchaseOrderId) => purchaseApi.createCheckout(scope.storeId, purchaseOrderId), onSettled: refresh })
+}
+
+/** 결제 확인 요청 (돌아오기 화면 · [결제 확인]). 응답 = 발주 상세 */
+export function useCheckPayment() {
+  const scope = useScope()
+  const refresh = useRefresh(scope)
+  return useMutation({ mutationFn: (checkoutId) => purchaseApi.checkPayment(scope.storeId, checkoutId), onSettled: refresh })
+}
+
+/** 결제만 남은 주문서 목록 */
+export function useAwaitingPayments() {
+  const scope = useScope()
+  return useQuery({
+    queryKey: [...scope.root, 'checkouts'],
+    queryFn: ({ signal }) => purchaseApi.getAwaitingPayments(scope.storeId, { signal }),
+    enabled: scope.ready,
+  })
+}
+
+/** 발주 상세. 주문서를 만드는 중 · 결제 확인 중이면 2초마다 다시 읽는다 (조회 실패면 멈춘다) */
+export function usePurchaseOrder(purchaseOrderId) {
+  const scope = useScope()
+  return useQuery({
+    queryKey: [...scope.root, 'order', String(purchaseOrderId)],
+    queryFn: ({ signal }) => purchaseApi.getOrder(scope.storeId, purchaseOrderId, { signal }),
+    enabled: scope.ready && Boolean(purchaseOrderId),
+    refetchOnWindowFocus: false,
+    refetchInterval: (query) =>
+      query.state.status !== 'error' && POLLING_STATES.includes(query.state.data?.checkout?.state) ? 2000 : false,
+  })
+}

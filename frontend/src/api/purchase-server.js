@@ -60,6 +60,18 @@ export function createPurchaseApi(request) {
     /** 주문 대기에서 품목 빼기 (#464). 응답은 발주 상세. 마지막 줄을 빼면 발주가 취소된다 */
     removeQueueLine: (storeId, purchaseOrderId, lineId) =>
       request(`${orders(storeId)}/${encodeURIComponent(purchaseOrderId)}/lines/${encodeURIComponent(lineId)}/removal`, { method: 'POST' }),
+    /**
+     * 쇼핑몰 주문서 만들기 (#408). 201 새로 만듦 · 200 진행 중인 주문서. 응답은 발주 상세 (checkout = 주문서 상태).
+     * 쇼핑몰을 연결하지 않았으면 409 code MALL_AUTH_REQUIRED
+     */
+    createCheckout: (storeId, purchaseOrderId) =>
+      request(`${orders(storeId)}/${encodeURIComponent(purchaseOrderId)}/checkouts`, { method: 'POST' }),
+    /** 결제 확인 (돌아오기 화면 · [결제 확인]): 쇼핑몰 주문 내역으로 확인을 요청한다. 202 + 발주 상세 */
+    checkPayment: (storeId, checkoutId) => request(`${orders(storeId)}/payment-checks`, json('POST', { checkoutId })),
+    /** 결제만 남은 주문서 목록 (발주 상세 목록, 결제 확인 전 · 만료 전) */
+    getAwaitingPayments: (storeId, { signal } = {}) => request(`${orders(storeId)}/checkouts`, { signal }),
+    /** 발주 상세 (checkout · paymentStatus 포함) */
+    getOrder: (storeId, purchaseOrderId, { signal } = {}) => request(`${orders(storeId)}/${encodeURIComponent(purchaseOrderId)}`, { signal }),
     /** 통째로 바꾼다: 비운 연락처 · 배송 기간은 지워진다 */
     updateSupplier: (storeId, supplierId, { name, orderChannel, contact = null, leadTimeDays = null }) =>
       request(`${suppliers(storeId)}/${encodeURIComponent(supplierId)}`, json('PUT', { name, orderChannel, contact, leadTimeDays })),
