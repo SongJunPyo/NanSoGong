@@ -14,6 +14,8 @@ export default function MenuEditPage() {
   const query = useMenus()
   const [params] = useSearchParams()
   const suggestionId = params.get('suggestionId')
+  // AI 도우미의 레시피 초안 알림 링크 (#585): 그 작업의 초안을 폼에 채운다
+  const draftJobId = Number(params.get('draftJob')) || null
   const creating = id === 'new'
   const menu = creating ? null : query.data?.find((entry) => String(entry.id) === id)
   return (
@@ -22,7 +24,7 @@ export default function MenuEditPage() {
       {!creating && query.isPending ? <SkeletonCard />
         : !creating && query.error ? <Card tone="warn"><p role="alert">{query.error.message}</p></Card>
           : !creating && (!menu || menu.deletedAt) ? <Card tone="line"><p role="status" className="text-label text-ink-sub">메뉴를 찾을 수 없어요. 삭제된 메뉴는 메뉴 기록에서 복구해 주세요.</p><button type="button" onClick={() => navigate('/menu')} className="text-label font-bold text-woori-deep">메뉴 관리로 이동</button></Card>
-            : creating && suggestionId ? <SuggestedCreate suggestionId={suggestionId} /> : <Card tone="line"><MenuForm key={id} initial={menu} onSaved={() => navigate('/menu')} onCancel={() => navigate('/menu')} /></Card>}
+            : creating && suggestionId ? <SuggestedCreate suggestionId={suggestionId} /> : <Card tone="line"><MenuForm key={id} initial={menu} draftJobId={draftJobId} onSaved={() => navigate('/menu')} onCancel={() => navigate('/menu')} /></Card>}
     </Screen>
   )
 }
