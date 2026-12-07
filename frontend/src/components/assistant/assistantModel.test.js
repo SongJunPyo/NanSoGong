@@ -118,3 +118,17 @@ test('도우미의 매출 기능명과 경유 강조는 진단 명칭·실제 �
   assert.equal(arrived.guidedArrivalKey, 'guided-sales')
   assert.equal(assistantReducer(arrived, { type: 'OPEN', pathname: '/finance' }).guidedArrivalKey, null)
 })
+
+test('AI 작업 완료 알림은 말풍선으로 열고, 화면을 옮겨도 닫을 때까지 남는다', () => {
+  let state = assistantReducer(home(), { type: 'NOTICE' })
+  assert.equal(state.isBubbleOpen, true)
+  assert.equal(state.mode, 'notice')
+  state = assistantReducer(state, { type: 'ARRIVE', key: 'menu', pathname: '/menu' })
+  assert.equal(state.isBubbleOpen, true)
+  assert.equal(state.mode, 'notice')
+  assert.equal(state.routeKey, 'menu')
+  state = assistantReducer(state, { type: 'CLOSE' })
+  assert.equal(state.isBubbleOpen, false)
+  state = assistantReducer(state, { type: 'ARRIVE', key: 'home2', pathname: '/' })
+  assert.equal(state.isBubbleOpen, false)
+})

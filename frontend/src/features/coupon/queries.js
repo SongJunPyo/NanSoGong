@@ -6,6 +6,7 @@ import { useStoreScope } from '@/hooks/useStoreScope'
 import { couponReadScopeKey, promotionsQueryOptions, promotionPerformanceQueryOptions, promotionRedemptionsQueryOptions } from './coupon-read-queries'
 import { JOB_FINISHED, OPEN_STATUSES } from './promotionModel'
 import { pollAgentJob } from '@/utils/agentJob'
+import { aiJobScope, savedJobId, useAiJobNoticeStore } from '@/store/useAiJobNoticeStore'
 
 export function useCouponReadScope() {
   const { memberId, epoch: sessionEpoch, storeId } = useStoreScope()
@@ -107,14 +108,17 @@ export function useCouponSuggestion(suggestionId) {
 /**
  * AI 작업 하나를 시작하고 끝날 때까지 2초마다 조회한다 (추천 받기 · 다시 추천 요청이 같이 쓴다).
  * 끝난 상태로 바뀌는 순간 한 번만 추천 목록 · 추천 한 건을 다시 읽는다. 상태 · 단계는 서버 값 그대로 쓴다.
+ * 작업 번호를 기기에 남겨 화면을 떠나도 끝나면 AI 도우미가 알린다 (AiJobAlerts). resume 이면 다시 들어왔을 때 진행을 이어서 보여 준다.
  */
-function useCouponJob(startJob) {
+function useCouponJob(startJob, { resume = false } = {}) {
   const scope = useCouponAgentScope()
   const client = useQueryClient()
-  const [jobId, setJobId] = useState(null)
+  const jobScope = aiJobScope(scope.memberId, scope.storeId)
+  const rememberJob = useAiJobNoticeStore((state) => state.rememberJob)
+  const [jobId, setJobId] = useState(() => (resume ? savedJobId(useAiJobNoticeStore.getState(), jobScope, 'COUPON') : null))
   const start = useMutation({
     mutationFn: (args) => startJob(scope.storeId, args),
-    onSuccess: (job) => setJobId(job.jobId),
+    onSuccess: (job) => { setJobId(job.jobId); rememberJob(jobScope, 'COUPON', job.jobId) },
   })
   const job = useQuery({
     queryKey: [...scope.root, 'agent-job', jobId],
@@ -145,7 +149,7 @@ function useCouponJob(startJob) {
 /**
  * AI 쿠폰 추천 작업 (POST …/coupons/suggestion-jobs). 같은 업무가 진행 중이면 서버가 그 작업을 돌려준다 (200).
  */
-export const useCouponSuggest = () => useCouponJob((storeId) => couponHttp.startSuggestion(storeId))
+export const useCouponSuggest = () => useCouponJob((storeId) => couponHttp.startSuggestion(storeId), { resume: true })
 
 /**
  * 다시 추천 요청 (POST …/coupons/suggestions/{id}/regenerations, #195). 사장님 요청 문구로 같은 업무의 새 버전을 만든다.

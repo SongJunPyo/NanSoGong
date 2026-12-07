@@ -11,6 +11,7 @@ import CouponSuggestionCard from '../components/CouponSuggestionCard'
 import CouponRecommendationSheet from '../components/CouponRecommendationSheet'
 import CouponRecommendationResult from '../components/CouponRecommendationResult'
 import { useCouponReadScope, useCouponSuggest, useCouponSuggestions } from '@/features/coupon/queries'
+import { useAiSheetOpen } from '@/store/useAiJobNoticeStore'
 import { useMenuNames } from '@/features/coupon/useMenuNames'
 import {
   SUGGESTION_STATUS_LABEL, SUGGESTION_STATUS_TONE, benefitText, issuesOf, isPrecheckHold, jobFailureMessage, menuText, periodText,
@@ -73,6 +74,8 @@ export function SuggestCard({ suggest }) {
   const [open, setOpen] = useState(false)
   const actionRef = useRef(null)
   const [revision, setRevision] = useState(null)
+  // 팝업이 열려 있으면 결과를 팝업이 보여 주므로 AI 도우미 알림을 띄우지 않는다
+  useAiSheetOpen('COUPON', open)
   const { job, running, error, suggestionId } = suggest
   const finished = job && !running
   const failed = finished && job.status !== 'SUCCEEDED'

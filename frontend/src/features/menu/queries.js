@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useStoreScope } from '@/hooks/useStoreScope'
+import { aiJobScope, savedJobId, useAiJobNoticeStore } from '@/store/useAiJobNoticeStore'
 import { menuApi } from '@/api/menu'
 import { AGENT_JOB_FINISHED as FINISHED, pollAgentJob } from '@/utils/agentJob'
 import { loadMenuSuggestionReview } from './menuSuggestionReviewModel'
@@ -213,14 +214,19 @@ export function useMenuSetting() {
 /**
  * 신메뉴 추천 작업: 시작 → 작업 진행을 2초마다 조회 → 끝나면 추천 목록을 다시 읽는다.
  * 같은 매장의 추천이 진행 중이면 서버가 그 작업을 돌려준다 (200). 상태는 서버 코드 그대로 쓴다.
+ * 작업 번호를 기기에 남겨 두어 화면을 떠났다 오거나 앱을 다시 열어도 진행 중인 작업을 이어서 보여 주고,
+ * 끝나면 AI 도우미가 알린다 (AiJobAlerts 가 끝난 번호를 지운다).
  */
 export function useNewMenuSuggest() {
   const scope = useMenuScope()
   const client = useQueryClient()
-  const [jobId, setJobId] = useState(null)
+  const jobScope = aiJobScope(scope.memberId, scope.storeId)
+  const rememberJob = useAiJobNoticeStore((state) => state.rememberJob)
+  const forgetKind = useAiJobNoticeStore((state) => state.forgetKind)
+  const [jobId, setJobId] = useState(() => savedJobId(useAiJobNoticeStore.getState(), jobScope, 'MENU'))
   const start = useMutation({
     mutationFn: (request) => menuApi.startNewMenuSuggestion(scope.storeId, request),
-    onSuccess: (job) => setJobId(job.jobId),
+    onSuccess: (job) => { setJobId(job.jobId); rememberJob(jobScope, 'MENU', job.jobId) },
   })
   const job = useQuery({
     queryKey: [...scope.root, 'agent-job', jobId],
@@ -240,8 +246,8 @@ export function useNewMenuSuggest() {
     status, job: job.data, error: start.error ?? job.error,
     suggestionId: job.data?.status === 'SUCCEEDED' ? job.data.suggestionId : null,
     running: start.isPending || (Boolean(jobId) && !job.isError && !FINISHED.includes(job.data?.status ?? 'PENDING')),
-    start: (request) => { setJobId(null); start.mutate(request) },
-    reset: () => { setJobId(null); start.reset() },
+    start: (request) => { setJobId(null); forgetKind(jobScope, 'MENU'); start.mutate(request) },
+    reset: () => { setJobId(null); forgetKind(jobScope, 'MENU'); start.reset() },
   }
 }
 

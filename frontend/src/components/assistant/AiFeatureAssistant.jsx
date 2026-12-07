@@ -7,6 +7,7 @@ import { useAiAssistantStore } from '@/store/useAiAssistantStore'
 import { toast } from '@/components/ui/toast'
 import { AI_FEATURES, assistantFeature, assistantReducer, initialAssistantState } from './assistantModel'
 import useAssistantPosition from './useAssistantPosition'
+import { useAiJobNoticeStore } from '@/store/useAiJobNoticeStore'
 import './assistant.css'
 
 const ICONS = { ORDER: ClipboardList, MENU: ChefHat, SALES: BarChart3, OPERATIONS: Sparkles, BENEFITS: Ticket, WEATHER: CloudSun }
@@ -25,7 +26,26 @@ export default function AiFeatureAssistant() {
   const enabledBefore = useRef(isAssistantEnabled)
   const panelId = useId()
   const currentFeature = assistantFeature(activeGuidedFeature)
+  const notice = useAiJobNoticeStore((state) => state.notice)
+  const clearNotice = useAiJobNoticeStore((state) => state.clearNotice)
   const { root, bubble, dockSide, dragHandlers, consumeDragClick } = useAssistantPosition(isBubbleOpen, isVisible, () => dispatch({ type: 'CLOSE' }))
+
+  // AI 작업 완료 알림 (AiJobAlerts): 도우미가 보이는 화면이면 말풍선으로 띄운다
+  useEffect(() => {
+    if (isVisible && notice) dispatch({ type: 'NOTICE' })
+  }, [isVisible, notice])
+  // 완료 알림 말풍선이 어떤 길로든 닫히면(X · Esc · 끌기 · 결과 보러 가기) 알림을 지운다
+  const noticeShown = useRef(false)
+  useEffect(() => {
+    const shown = isBubbleOpen && mode === 'notice'
+    if (noticeShown.current && !shown) clearNotice()
+    noticeShown.current = shown
+  }, [isBubbleOpen, mode, clearNotice])
+  const openNotice = () => {
+    const link = notice?.link
+    dispatch({ type: 'CLOSE' })
+    if (link) navigate(link)
+  }
 
   useEffect(() => {
     dispatch({ type: 'ARRIVE', key: location.key, pathname: location.pathname, guidedTarget: location.state?.guidedTarget })
@@ -39,7 +59,8 @@ export default function AiFeatureAssistant() {
 
   useEffect(() => {
     if (!isVisible || !isBubbleOpen) return
-    const outside = (event) => { if (!root.current?.contains(event.target)) dispatch({ type: 'CLOSE' }) }
+    // 완료 알림은 다른 곳을 눌러도 닫지 않는다 (확인하거나 X 로 닫을 때까지)
+    const outside = (event) => { if (mode !== 'notice' && !root.current?.contains(event.target)) dispatch({ type: 'CLOSE' }) }
     const escape = (event) => {
       // 기존 상세 창이 열렸다면 그 창의 Escape 동작을 우선한다.
       if (event.key !== 'Escape' || document.querySelector('[aria-modal="true"]')) return
@@ -49,7 +70,7 @@ export default function AiFeatureAssistant() {
     document.addEventListener('pointerdown', outside)
     document.addEventListener('keydown', escape)
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
-  }, [isVisible, isBubbleOpen, root])
+  }, [isVisible, isBubbleOpen, root, mode])
 
   useEffect(() => {
     if (isVisible && isBubbleOpen && mode === 'picker') {
@@ -94,7 +115,7 @@ export default function AiFeatureAssistant() {
   return <div ref={root} className="ai-feature-assistant" data-dock={dockSide}>
     {isBubbleOpen && <section ref={bubble} id={panelId} aria-label="AI 기능 도우미 안내" className={`assistant-bubble ${mode === 'picker' ? 'assistant-picker' : ''}`}>
       <div className="assistant-header">
-        <h2 ref={mode === 'picker' ? pickerHeading : undefined} tabIndex={mode === 'picker' ? -1 : undefined} className="assistant-picker-heading">{mode === 'picker' ? '필요한 AI 기능을 골라보세요' : currentFeature?.label ?? 'AI 기능 도우미'}</h2>
+        <h2 ref={mode === 'picker' ? pickerHeading : undefined} tabIndex={mode === 'picker' ? -1 : undefined} className="assistant-picker-heading">{mode === 'picker' ? '필요한 AI 기능을 골라보세요' : mode === 'notice' ? notice?.title ?? 'AI 작업이 끝났어요' : currentFeature?.label ?? 'AI 기능 도우미'}</h2>
         <button type="button" onClick={close} aria-label="AI 도우미 말풍선 닫기" className="assistant-close"><X size={16} aria-hidden="true" /></button>
       </div>
       {mode === 'picker' ? <>
@@ -108,7 +129,10 @@ export default function AiFeatureAssistant() {
             </button></li>
           })}
         </ul>
-      </> : <div className="assistant-guidance-content">
+      </> : mode === 'notice' ? <div className="assistant-guidance-content">
+        <p role="status" className="assistant-guidance-text">{notice?.body}</p>
+        {notice?.link && <button type="button" className="assistant-guidance-link" onClick={openNotice}>결과 보러 가기 ›</button>}
+      </div> : <div className="assistant-guidance-content">
         <p role="status" className="assistant-guidance-text">{currentFeature?.guidance}</p>
         {currentFeature && location.pathname !== currentFeature.to.split('#')[0] && <button type="button" className="assistant-guidance-link" onClick={() => choose(currentFeature)}>{currentFeature.goLabel ?? `${currentFeature.label} 화면으로 가기`} ›</button>}
         <button type="button" className="assistant-more" onClick={() => dispatch({ type: 'PICKER' })}>다른 AI 기능 고르기<ArrowRight size={14} aria-hidden="true" /></button>

@@ -27,6 +27,8 @@ export function assistantReducer(state, action) {
       return assistantFeature(action.featureId) ? { ...state, pendingGuidedFeature: action.featureId, isBubbleOpen: false } : state
     case 'ARRIVE': {
       if (state.routeKey === action.key) return state
+      // AI 작업 완료 알림은 사장님이 확인하거나 닫을 때까지 화면을 옮겨도 남긴다
+      if (state.isBubbleOpen && state.mode === 'notice') return { ...state, routeKey: action.key, pendingGuidedFeature: null }
       const feature = assistantFeature(state.pendingGuidedFeature)
       const guided = feature && action.guidedTarget === feature.id && action.pathname === feature.to.split('#')[0]
       return { ...state, routeKey: action.key, pendingGuidedFeature: null, guidedArrivalKey: guided ? action.key : null, activeGuidedFeature: guided ? feature.id : null, isBubbleOpen: Boolean(guided), mode: 'guidance' }
@@ -35,6 +37,8 @@ export function assistantReducer(state, action) {
       const feature = assistantFeatureForPath(action.pathname)
       return { ...state, isBubbleOpen: true, guidedArrivalKey: null, mode: 'picker', activeGuidedFeature: feature?.id ?? null }
     }
+    case 'NOTICE':
+      return { ...state, isBubbleOpen: true, mode: 'notice', activeGuidedFeature: null, pendingGuidedFeature: null, guidedArrivalKey: null }
     case 'PICKER':
       return { ...state, isBubbleOpen: true, mode: 'picker' }
     case 'CLOSE':
