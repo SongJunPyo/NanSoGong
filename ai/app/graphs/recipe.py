@@ -5,6 +5,7 @@
            │                          │ ─(고른 재료가 사용 중 품목에 없음)───→ END  SELECTED_ITEM_UNAVAILABLE
            │                          │ ─(사장님 조건이 카페 메뉴와 관계없음)→ END  FOCUS_OFF_TOPIC
            │                          │ ─(사장님 조건의 재료를 알 수 없음)───→ END  FOCUS_UNKNOWN_ITEM
+           │                          │ ─(사장님 조건이 있는데 판단 형식 오류)→ END  GENERATION_FAILED
            │                          └→ fetch_trends ┐
            └→ generate_draft ←────────────────────────┘
                    │ ─(옵션: 맥락에 기본 메뉴 없음)─────────────────────→ END  BASE_MENU_NOT_FOUND
@@ -23,7 +24,7 @@
   계절 판단 기준 날짜는 load_context 에서 한 번 정해 수정 단계도 같은 날짜를 쓴다.
   신메뉴는 추천 전에 LLM 이 검색어를 고르고(pick_keywords) 코드가 정리한 뒤 트렌드를 조회한다 (#182).
   검색어를 고를 때 LLM 이 사장님 조건도 판단한다. 쓸 수 없는 조건이면 메뉴를 만들지 않고 끝낸다 (focus_outcome).
-  검색어 형식 오류 · 트렌드 호출 실패면 검색어 · 트렌드 없이 추천을 계속한다. 두 단계는 체크포인트에 남아 재시도 때 다시 부르지 않는다.
+  검색어 형식 오류 · 트렌드 호출 실패면 검색어 · 트렌드 없이 추천을 계속한다 (사장님 조건이 있는데 판단이 형식 오류면 끝낸다). 두 단계는 체크포인트에 남아 재시도 때 다시 부르지 않는다.
   초안 · 수정 프롬프트에 트렌드 표를 넣는다. 트렌드 자료가 없는데 추천 이유에 트렌드를 쓰면 수정을 요청한다 (TREND_WITHOUT_DATA).
   신메뉴 후보는 분류 · 추천 이유까지 낸다 (NewMenuDraft). 분류는 코드가 정리하고, 검증에는 레시피 초안 칸(이름 · 재료 · 설명)만 보낸다.
   근거의 숫자(판매 분석 · 트렌드 · 검증 결과)는 Spring 이 준 값을 그대로 옮긴다. LLM 이 만들지 않는다.
@@ -77,7 +78,7 @@ PHONE_DIGITS = 7                                # 신메뉴: 숫자가 이만큼
 REASON_MAX_LENGTH = 500                         # 신메뉴: 추천 이유가 이보다 길면 자른다 (길다고 작업을 실패시키지 않는다)
 KST = timezone(timedelta(hours=9))              # 신메뉴 기준 날짜용. 한국은 서머타임이 없어 고정 +9 로 충분하다
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "recipe-draft/13"             # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동) / 9: 신메뉴 검색어 · 트렌드를 추천 전에 조회 (#182) / 10: 옵션 메뉴 모드 (#220) / 11: 신메뉴 재고 근거 (#365) / 12: 신메뉴 사장님 조건 판단 / 13: 신메뉴 방향 · 메뉴 종류 · 고른 재료 · 키워드 (#481, 흐름 · 근거 · 프롬프트 · 검사)
+GRAPH_VERSION = "recipe-draft/14"             # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동) / 9: 신메뉴 검색어 · 트렌드를 추천 전에 조회 (#182) / 10: 옵션 메뉴 모드 (#220) / 11: 신메뉴 재고 근거 (#365) / 12: 신메뉴 사장님 조건 판단 / 13: 신메뉴 방향 · 메뉴 종류 · 고른 재료 · 키워드 (#481, 흐름 · 근거 · 프롬프트 · 검사) / 14: 사장님 조건 거부 강화 (지시 바꾸기 · 섞인 요청 거부, 판단 형식 오류면 끝냄)
 
 
 class RecipeOutcome(StrEnum):
@@ -664,7 +665,8 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         """신메뉴: 추천 전에 LLM 이 트렌드 검색어를 고르고 사장님 조건을 판단한다.
 
         쓸 수 없는 조건이면 초안을 만들지 않고 끝낸다 (초안 · 트렌드 호출 비용을 아낀다).
-        형식 오류면 판단 없이 계속한다 (트렌드는 있으면 좋은 자료일 뿐). 이때 사장님이 고른 키워드만 조회한다.
+        형식 오류면: 사장님 조건이 있으면 판단하지 못한 조건을 초안에 넣지 않게 GENERATION_FAILED 로 끝낸다.
+        조건이 없으면 판단할 것이 없으니 계속한다 (트렌드는 있으면 좋은 자료일 뿐). 이때 사장님이 고른 키워드만 조회한다.
         방향(#481): STOCK 은 트렌드를 조회하지 않는다 (하고 싶은 말이 있으면 판단만 한다).
         TREND 의 고른 키워드는 검색어 맨 앞에 고정한다 (정리 규칙을 지나지 못하면 빠진다).
         """
@@ -685,6 +687,9 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
                 context, state.get("focus"), date.fromisoformat(state["base_date"]), menu_group=state.get("menu_group")
             )
         except DraftGenerationError:
+            if (state.get("focus") or "").strip():
+                logger.warning("작업 %s: 검색어 형식 오류로 사장님 조건을 판단하지 못해 추천하지 않음", state["job_id"])
+                return {"outcome": RecipeOutcome.GENERATION_FAILED.value}
             logger.warning("작업 %s: 검색어 형식 오류, 고른 키워드만으로 추천한다", state["job_id"])
             return {"keywords": [] if stock else tidy_keywords(chosen)}
         stop = focus_outcome(picked, state.get("focus"), context)
@@ -783,7 +788,7 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
         return "pick_keywords" if state.get("menu_name") is None else "generate_draft"
 
     def after_keywords(state: RecipeState) -> str:
-        # 신메뉴 품목 부족(INSUFFICIENT_DATA) · 쓸 수 없는 사장님 조건(FOCUS_*) 이면 여기서 끝낸다
+        # 신메뉴 품목 부족(INSUFFICIENT_DATA) · 쓸 수 없는 사장님 조건(FOCUS_*) · 조건 판단 형식 오류(GENERATION_FAILED) 면 여기서 끝낸다
         return END if state.get("outcome") else "fetch_trends"
 
     def stop_if_finished(state: RecipeState) -> str:

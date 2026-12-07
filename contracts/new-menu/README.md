@@ -18,7 +18,8 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 2. Python 이 `menu-suggest-context` 로 매장 맥락을 읽는다. 사용 중 품목이 3개 미만이면 여기서 끝낸다 (아래 맥락 절).
 3. AI 가 추천 전에 살펴볼 방향 검색어(최대 5개, 예: "뱅쇼")를 고르고, Python 이 정리해 `trends` 를 한 번 조회한다 (#182).
    - 방향(#481): `STOCK` 은 트렌드를 조회하지 않는다 (`keywords: []` · `trends: null`). `TREND` 는 고른 `keyword` 를 검색어 맨 앞에 둔다.
-   - 검색어를 고르는 AI 호출이 형식 오류거나(`TREND` 는 고른 키워드만 조회한다), 정리 뒤 남는 검색어가 없거나, `trends` 호출이 실패하면(400 · 시간 초과 · 5xx) 작업을 실패시키지 않고 `keywords: []` · `trends: null` 로 계속한다. `available: false` 응답은 조회를 시도한 것이라 `keywords` 를 남긴다.
+   - 검색어를 고르는 AI 호출이 형식 오류이고 사장님 조건 `focus` 가 있으면, 판단하지 못한 조건을 쓰지 않게 트렌드 · 초안 없이 `FAILED`(`GENERATION_FAILED`)로 끝낸다.
+   - `focus` 가 없는데 검색어를 고르는 AI 호출이 형식 오류거나(`TREND` 는 고른 키워드만 조회한다), 정리 뒤 남는 검색어가 없거나, `trends` 호출이 실패하면(400 · 시간 초과 · 5xx) 작업을 실패시키지 않고 `keywords: []` · `trends: null` 로 계속한다. `available: false` 응답은 조회를 시도한 것이라 `keywords` 를 남긴다.
 4. 트렌드 결과까지 보고 후보 1개 + 레시피 초안을 만들고, 기존 `recipe-drafts/validate` 로 검증 · 수정한다. 수정 때 트렌드를 다시 조회하지 않는다.
 5. 기존 `suggestions` 로 `MENU` 제안 1개를 저장한다. **한 작업 = 후보 1개 = 제안 1개.**
 
