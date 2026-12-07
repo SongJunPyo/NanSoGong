@@ -256,7 +256,7 @@ public class RecipeService {
     }
 
     /**
-     * 메뉴 여러 개의 1개당 기본 사용량(ALL 줄만)을 쿼리 한 번으로 (baseUsageByMenu 가 부른다, 재고 운영 기준).
+     * 메뉴 여러 개의 1개당 기본 사용량(ALL 줄만)을 쿼리 한 번으로 (baseUsageByMenu 가 부른다).
      * 메뉴마다 usageOf(menuId, List.of(), at) 를 부른 결과와 같다. 원가는 주문 유형 전용 줄도 보므로 baseUsageByOrderType 을 쓴다. 기본 레시피가 없는 메뉴는 빠진다. 매장 권한은 부르는 쪽이 확인한다.
      *
      * @return menuId(받은 순서) → (itemId → 관리 단위 사용량)

@@ -65,6 +65,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -183,7 +184,7 @@ class InventoryPolicyFlowTest {
         Map<String, Object> basis = basis(milk);
         assertThat(basis).containsEntry("method", "FORECAST_ERROR").containsEntry("protectionDays", 3).containsEntry("bufferDays", 1)
                 .containsEntry("sampleCount", 28).containsEntry("sampleFrom", today.minusDays(30).toString())
-                .containsEntry("sampleTo", today.minusDays(3).toString()).containsEntry("usageScope", "BASE_RECIPE")
+                .containsEntry("sampleTo", today.minusDays(3).toString()).containsEntry("usageScope", "ORDER_TYPE_MIX")
                 .containsEntry("errorInSample", true).containsEntry("leadTimeSource", "MANUAL")
                 .doesNotContainKeys("reorderExtraDays", "expectedUseReorderDays", "safetyStockReorderDays", "reorderPoint");
         assertThat(num(basis, "autoReorderPoint")).isEqualByComparingTo("25800");
@@ -490,7 +491,50 @@ class InventoryPolicyFlowTest {
         assertThat(basis(seasonal)).containsEntry("method", "ACTUAL_USAGE").doesNotContainKey("reason");
     }
 
+    @Test
+    void 주문_유형별_판매_비율로_포장재_사용량을_산정하고_미상은_ALL만_쓴다() {
+        Long lid = item(storeId, "뚜껑", ItemUnit.EA, null);
+        typedRecipe(latte, cup, "1", RecipeAppliesTo.TAKEOUT_DELIVERY);
+        Long syrupLatte = jdbc.queryForObject("SELECT menu_id FROM menu WHERE store_id = ? AND name = '바닐라라떼'", Long.class, storeId);
+        typedRecipe(syrupLatte, lid, "1", RecipeAppliesTo.TAKEOUT_DELIVERY);
+        Long integration = pos(storeId);
+        LocalDate day = today.minusDays(1);
+        typedSale(integration, latte, day, 20, "DINE_IN", null);
+        typedSale(integration, latte, day, 20, "DINE_IN", "TAKEOUT");
+        typedSale(integration, latte, day, 10, "UNKNOWN", null);
+        typedSale(integration, syrupLatte, day, 2, "TAKEOUT", null);
+
+        inventoryPolicyService.refresh(storeId);
+
+        // 매장 전체 (매장 20 · 포장 22 · 미상 10). 라떼 포장 20/50, 바닐라라떼 2/2 로 메뉴 차이가 있어 섞는 비중 k 가 생긴다.
+        // 라떼는 판매가 많아 포장 몫이 메뉴 비율(0.4)에 가깝다. 미상 10개는 포장재를 쓰지 않는다.
+        assertThat(basis(cup)).containsEntry("usageScope", "ORDER_TYPE_MIX");
+        double k = num(basis(cup), "orderTypeMixWeight").doubleValue();
+        assertThat(k).isCloseTo(1.09, within(0.01));   // 손 계산: p = 22/52, τ² ≈ 0.1166 → k = p(1 − p)/τ² − 1
+        assertThat(new BigDecimal(((List<?>) basis(cup).get("dailyUse")).get(0).toString()).doubleValue())
+                .isCloseTo(40 * (20 + k * 22 / 52) / (50 + k), within(0.02));   // 하루 40잔 × 포장 몫
+        // 바닐라라떼는 2개뿐이라 매장 전체 비율 쪽으로 크게 당겨진다 (메뉴 비율 1 → 1 보다 작다)
+        assertThat(new BigDecimal(((List<?>) basis(lid).get("dailyUse")).get(0).toString()).doubleValue())
+                .isCloseTo(10 * (2 + k * 22 / 52) / (2 + k), within(0.02));   // 하루 10잔 × 포장 몫
+    }
+
     // ---- 준비 도우미 ----
+
+    private void typedSale(Long integration, Long menuId, LocalDate day, int qty, String orderType, String lineType) {
+        Instant at = day.atTime(12, 0).atZone(KST).toInstant();
+        BigDecimal amount = BigDecimal.valueOf(5000L * qty);
+        Long orderId = jdbc.queryForObject("""
+                INSERT INTO sales_order (store_id, integration_id, external_order_id, ordered_at, business_date, total_amount,
+                                         discount_amount, status, order_type, received_at, raw_payload)
+                VALUES (?, ?, ?, ?, ?, ?, 0, 'COMPLETED', ?, ?, '{}'::jsonb) RETURNING sales_order_id
+                """, Long.class, storeId, integration, UUID.randomUUID().toString(), Timestamp.from(at), Date.valueOf(day), amount,
+                orderType, Timestamp.from(at));
+        jdbc.update("""
+                INSERT INTO sales_order_item (store_id, sales_order_id, line_no, pos_menu_code, menu_id, menu_name,
+                                              quantity, canceled_quantity, unit_price, discount_amount, amount, order_type)
+                VALUES (?, ?, 1, ?, ?, '테스트 메뉴', ?, 0, 5000, 0, ?, ?)
+                """, storeId, orderId, menuId.toString(), menuId, qty, amount, lineType);
+    }
 
     /** 자동 산정을 켜고 돌린다 (테스트 설정 app.inventory.policy-job-enabled=false 라 서비스가 읽어 둔 값만 잠시 바꾼다) */
     private void withAutoRefresh(Runnable body) {
@@ -531,6 +575,12 @@ class InventoryPolicyFlowTest {
         jdbc.update("INSERT INTO recipe_item (store_id, menu_id, item_id, quantity, applies_to, source, valid_from) "
                         + "SELECT store_id, ?, ?, ?, ?, 'OWNER', ? FROM menu WHERE menu_id = ?",
                 menuId, itemId, new BigDecimal(qty), RecipeAppliesTo.ALL.name(), Timestamp.from(Instant.parse("2025-01-01T00:00:00Z")), menuId);
+    }
+
+    private void typedRecipe(Long menuId, Long itemId, String qty, RecipeAppliesTo type) {
+        jdbc.update("INSERT INTO recipe_item (store_id, menu_id, item_id, quantity, applies_to, source, valid_from) "
+                        + "SELECT store_id, ?, ?, ?, ?, 'OWNER', ? FROM menu WHERE menu_id = ?",
+                menuId, itemId, new BigDecimal(qty), type.name(), Timestamp.from(Instant.parse("2025-01-01T00:00:00Z")), menuId);
     }
 
     /** 오늘부터 days 일 같은 예측 */

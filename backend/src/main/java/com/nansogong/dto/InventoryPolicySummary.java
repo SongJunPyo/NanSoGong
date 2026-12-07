@@ -34,7 +34,7 @@ import java.util.Map;
  * @param sampleCount            쓴 과거 표본 수
  * @param sampleFrom             표본 첫 시작일
  * @param sampleTo               표본 마지막 시작일
- * @param usageScope             예상 소모가 반영한 사용량 범위 (BASE_RECIPE = 기본 레시피만, 옵션 · 주문 유형 미반영)
+ * @param usageScope             예상 소모가 반영한 사용량 범위 (ORDER_TYPE_MIX = 기본 메뉴의 주문 유형별 레시피를 최근 판매 비율로 혼합, 옵션 제외)
  * @param errorInSample          과거 예측이 모델 학습 기간과 겹쳐 오차가 실제보다 작을 수 있음
  * @param horizonExceeded        보호 기간이 모델 예측 길이(14일)를 넘어 예측으로 계산하지 못함
  * @param missingMenus           지금 예측이 비어 예상 소모를 구하지 못하게 한 메뉴 번호 (없으면 빈 목록)
