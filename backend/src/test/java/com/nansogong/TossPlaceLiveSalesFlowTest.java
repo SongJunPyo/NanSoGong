@@ -64,6 +64,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 실제 토스 API 를 부르므로 CI 에서는 건너뛴다. 실행: TOSSPLACE_LIVE=true 와 TOSSPLACE_ACCESS_KEY · TOSSPLACE_ACCESS_SECRET ·
  * TOSSPLACE_MERCHANT_ID 를 환경 변수로 주고 이 테스트만 돌린다. 토스에는 조회만 한다 (주문 · 결제를 만들거나 바꾸지 않는다).
  * 기대값은 수집 코드(PosOrderClient)를 거치지 않고 같은 조회 범위의 토스 원문에서 직접 계산한다.
+ * 예외: 메뉴 코드는 매핑과 맞추려고 운영 코드 PosMenuClient.menuCode 로 만든다 (이 함수 자체는 검증하지 않는다).
+ * 자정(KST) 전후와 가맹점에서 주문 · 취소가 일어나는 중에는 실행하지 않는다. 기대값 조회와 수집이 따로 범위를 잡고,
+ * 그 사이 토스 원본이 바뀌면 값이 어긋난다.
  */
 @SpringBootTest
 @Import(TestcontainersConfig.class)
@@ -72,6 +75,7 @@ class TossPlaceLiveSalesFlowTest {
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
     private static final BigDecimal RECIPE_QTY = new BigDecimal("200");
     private static final BigDecimal INITIAL_STOCK = new BigDecimal("1000000");
+    private static final int MAX_PAGES = 100;
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -101,6 +105,8 @@ class TossPlaceLiveSalesFlowTest {
     void 실제_토스_주문을_수집하면_원본과_매출_결제_재고가_맞고_다시_수집해도_중복되지_않는다() {
         String merchantId = System.getenv("TOSSPLACE_MERCHANT_ID");
         assertThat(merchantId).as("TOSSPLACE_MERCHANT_ID").isNotBlank();
+        assertThat(System.getenv("TOSSPLACE_ACCESS_KEY")).as("TOSSPLACE_ACCESS_KEY").isNotBlank();
+        assertThat(System.getenv("TOSSPLACE_ACCESS_SECRET")).as("TOSSPLACE_ACCESS_SECRET").isNotBlank();
         LocalDate today = LocalDate.now(KST);
         Expected expected = expected(merchantId, today.atStartOfDay(KST).toInstant());
         assertThat(expected.completedOrders).as("검증할 완료 주문이 토스에 있어야 한다").isPositive();
@@ -152,7 +158,8 @@ class TossPlaceLiveSalesFlowTest {
         Expected e = new Expected();
         Map<String, Long> menuQty = new HashMap<>();
         String cursor = null;
-        for (int page = 0; page < 100; page++) {
+        boolean done = false;
+        for (int page = 0; page < MAX_PAGES && !done; page++) {
             String c = cursor;
             byte[] body = toss.get().uri(u -> {
                 var uri = u.path("/merchants/{merchantId}/order/orders/by-cursor")
@@ -164,9 +171,10 @@ class TossPlaceLiveSalesFlowTest {
             JsonNode result = json.readTree(body).path("success");
             for (JsonNode order : result.path("items")) e.add(order, menuQty);
             JsonNode next = result.get("cursor");
-            if (next == null || next.isNull() || result.path("items").isEmpty()) break;
-            cursor = next.asString();
+            done = next == null || next.isNull() || result.path("items").isEmpty();
+            if (!done) cursor = next.asString();
         }
+        assertThat(done).as("토스 주문이 %d쪽(쪽당 100건)을 넘어 기대값을 끝까지 계산하지 못했다. 주문이 적은 가맹점으로 실행한다", MAX_PAGES).isTrue();
         menuQty.entrySet().stream().max(Map.Entry.comparingByValue()).ifPresent(top -> {
             e.topMenuCode = top.getKey();
             e.topMenuQty = e.plainQtyByMenu.getOrDefault(top.getKey(), 0L);
