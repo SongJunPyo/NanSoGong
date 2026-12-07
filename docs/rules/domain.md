@@ -618,6 +618,7 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계와 끝내 안 온 수량의 정리
 - **제안 시작** (`POST /api/stores/{storeId}/coupons/suggestion-jobs`, #151): `AgentJobStartService.start` 로 `COUPON_SUGGEST` 작업을 시작한다. 새로 시작하면 202, 같은 업무가 진행 중이면 그 작업을 200. 작업 입력은 빈 객체다 (재생성은 아래). 설정 · 원가 · 판매가 부족해도 시작하고, 사전 점검 보류(`NEEDS_FIX`)로 사유를 보여 준다.
   - 업무 키 = `coupon:store:{storeId}:{가장 최근에 결정된(승인 · 반려) 쿠폰 제안 번호, 없으면 0}`. 결정 전에는 같은 키라 두 번 눌러도 작업 하나, 다시 추천받으면 같은 업무의 새 버전(옛 버전은 대체됨). 결정하면 다음 추천은 새 키라 승인 쿠폰의 `coupon.workflow_key`(전역 UNIQUE)와 겹치지 않는다
   - 결과 제안: 검증 통과는 `PENDING`(승인 가능), 사전 점검 · 검증 실패는 `NEEDS_FIX`(승인 불가, `evidence.stage` · `evidence.issues` 가 사유 · 보완 항목)
+- **진행 중 작업 조회** (`GET /api/stores/{storeId}/coupons/suggestion-jobs/running`, #573): 지금 업무 키(시작과 같음)로 진행 중인 `COUPON_SUGGEST` 작업(처음 추천 · 재생성)을 `{ runningJob }` 으로 준다. 없으면 `null`. 화면은 다시 들어왔을 때 이 작업을 이어서 조회하고, 도는 동안 직접 수정 버튼을 끈다. 남의 매장은 403
 - **추천안 직접 수정** (`POST /api/stores/{storeId}/coupons/suggestions/{suggestionId}/edits`, #194): 고친 조건 전체(`condition`, 검증 요청 모양)와 수정 이유(`changeReason`, 선택)를 받아 조건 검증과 같은 계산으로 다시 검증한다. AI 를 부르지 않는다.
   - 통과하면 새 버전(`OWNER_EDITED` · `PENDING`, 부모 = 고친 버전, `change_reason`)을 201 로 주고 같은 업무의 결정 전 버전은 대체됨. `evidence` 는 AI 저장과 같은 모양(`stage: null` · 마지막 검증)
   - 실패하면 **저장하지 않고** 422 `{ code: COUPON_CONDITION_INVALID, message, validation }` (버전이 쌓이지 않게). 형식 오류는 400

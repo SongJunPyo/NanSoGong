@@ -33,6 +33,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -97,6 +98,30 @@ class CouponSuggestStartFlowTest {
         long again = jobId(user(post(start)).andExpect(status().isOk()));
         assertThat(again).isEqualTo(jobId);
         assertThat(AI.calls.get()).isEqualTo(1);
+    }
+
+    @Test
+    void 진행_중_작업_조회는_없으면_null_시작하면_그_작업_끝나면_다시_null() throws Exception {
+        String running = start + "/running";
+        user(get(running)).andExpect(status().isOk()).andExpect(jsonPath("$.runningJob").value(nullValue()));
+
+        long jobId = jobId(user(post(start)).andExpect(status().isAccepted()));
+        user(get(running)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.runningJob.jobId").value(jobId))
+                .andExpect(jsonPath("$.runningJob.jobType").value("COUPON_SUGGEST"))
+                .andExpect(jsonPath("$.runningJob.status").value("PENDING"));
+
+        save(jobId, Map.of(), "PENDING");
+        finish(jobId);
+        user(get(running)).andExpect(status().isOk()).andExpect(jsonPath("$.runningJob").value(nullValue()));
+    }
+
+    @Test
+    void 다른_매장의_진행_중_작업은_볼_수_없다() throws Exception {
+        user(post(start)).andExpect(status().isAccepted());
+        Long other = memberRepository.save(Member.create("o" + UUID.randomUUID().toString().substring(0, 20), "hash", "남", "010-0000-0001")).getId();
+        mvc.perform(get(start + "/running").with(jwt().jwt(j -> j.subject(String.valueOf(other))))).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
     }
 
     @Test
