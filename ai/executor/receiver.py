@@ -22,8 +22,7 @@ POST /commands(executor/api.py)가 receive() 를 부른다. 명령이 진짜인�
 🚨 주문서를 만든 뒤 화면을 읽지 못해도 LOOKUP_ERROR 다 (계약에 "만들었지만 읽지 못함"이 없다). 다시 보낸 명령이 주문서를
 새로 만들면, 쇼핑몰이 결제되지 않은 이전 주문서를 만료시켜 결제할 수 있는 링크는 하나만 남는다 (#516 · #578).
 
-read_result(화면에서 결과 읽기)는 부르는 쪽이 넣는다: 실행기는 executor/serve.py 의 read_result, 테스트는 가짜.
-🚨 지금은 상품 조회 · 검색 · 주문서만 읽는다 (executor/reading.py). 주문 내역은 아직 LOOKUP_ERROR 로 보고한다.
+read_result(화면에서 결과 읽기)는 부르는 쪽이 넣는다: 실행기는 executor/serve.py 의 read_result(executor/reading.py), 테스트는 가짜.
 """
 
 import asyncio

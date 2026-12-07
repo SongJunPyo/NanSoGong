@@ -15,6 +15,12 @@
   - 승인한 품목이 주문서에 없으면 그 상품 화면을 직접 열어 재고를 읽는다. 재고 없음(data-in-stock="false")일 때만
     품절로 인정한다 (AI 가 빠뜨린 품목을 품절로 보고하지 않는다). 쇼핑몰은 품절을 상품 단위로만 표시한다
   - 같음 → SUCCEEDED + 주문서 (품절 품목은 EXCLUDED), 다름 → FAILED · SCOPE_MISMATCH (링크를 보내지 않는다)
+- read_orders: LIST_ORDERS. AI 워커 없이 실행기가 직접 주문 내역(/mypage/order)을 열어 [data-order] 카드와
+  그 안의 [data-order-line] 을 읽는다
+  - 제목 "주문 내역"(h1)이 나타남 → SUCCEEDED + orderedFrom 이후 주문 (주문이 없거나 결제 취소뿐이면 빈 목록).
+    결제 취소한 주문은 쇼핑몰이 data-order 를 붙이지 않아 빠진다. 값이 틀린 주문이 하나라도 있으면 기간과 상관없이
+    LOOKUP_ERROR 다 (잘못 읽은 채 "결제 안 됨"으로 판정하지 않는다)
+  - 로그인 화면으로 넘어감 → NEEDS_AUTH · SESSION_EXPIRED
 - 시간 안에 화면이 답 모양이 되지 않음 · 값이 빠지거나 틀림 · 명령과 다른 상품 · 주소와 다른 주문서 → FAILED · LOOKUP_ERROR
   (카드가 0개인 것만으로는 "결과 없음"과 "화면이 덜 뜸"을 가를 수 없어, 결과 없음은 문구로만 판정한다)
   주문서를 읽지 못한 경우는 쇼핑몰에 실제 주문서가 남으므로 오류 로그로 남긴다
@@ -24,6 +30,10 @@
   (demo-mall/src/app/layout.js 의 title.template). 쇼핑몰에 data-name 이 생기면 그쪽으로 바꾼다
 - 검색 카드의 이름은 카드의 접근성 이름(aria-label)이다 (ProductCard.jsx · hanbaguni/Listing.jsx)
 - 결과 없음 문구는 새벽곳간 "검색된 상품이 없어요", 한바구니 "검색 결과가 없어요" 다
+- 주문 내역의 제목 "주문 내역"(h1)은 마이페이지가 저장소를 읽고 로그인을 확인한 뒤 주문 목록과 같이 그려진다 (두 쇼핑몰 공통).
+  그래서 제목이 보이면 목록도 다 그려진 것으로 본다
+- 화면에는 주문 품목의 상태가 없다. 쇼핑몰은 ORDERED 주문만 만들고, 계약상 ORDERED 주문의 품목은 모두 ORDERED 라서
+  그렇게 채운다. 다른 주문 상태가 오면 품목 상태를 알 수 없어 LOOKUP_ERROR 다
 - 주문서 링크(checkoutUrl)는 실행기의 쇼핑몰 주소 + /order/checkout/{주문서 번호} 다. Spring 은 링크가 사장님 브라우저가 여는
   쇼핑몰 주소(app.purchase.partner-malls[].base-url)와 같은 출처인지 본다. 배포 환경과 실행기를 PC 에서 직접 띄운 경우는 같지만,
   내 PC docker compose 의 실행기는 host.docker.internal 로 쇼핑몰을 열어 Spring 이 링크를 거절한다
@@ -35,7 +45,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from playwright.async_api import Error as PlaywrightError
 from pydantic import ValidationError
@@ -45,7 +55,9 @@ from app.models.executor import (
     CreateCheckoutCommand,
     ExecutorCommand,
     ExecutorResult,
+    ListOrdersCommand,
     LookupProductCommand,
+    OrderList,
     ResultErrorCode,
     ResultStatus,
     SearchProductsCommand,
@@ -66,6 +78,11 @@ NO_RESULTS = ("검색된 상품이 없어요", "검색 결과가 없어요")   #
 CHECKOUT = "[data-checkout]"                    # 주문서의 값 블록 (보이지 않음)
 CHECKOUT_LINE = "[data-checkout-line]"          # 그 안의 상품 한 줄
 CHECKOUT_PATH = "/order/checkout/"
+ORDERS_PATH = "/mypage/order"
+ORDERS_HEADING = "주문 내역"                     # 주문 내역 화면의 제목 (h1). 목록과 같이 그려진다
+ORDER = "[data-order]"                          # 주문 카드 (결제 취소한 주문에는 없다)
+ORDER_LINE = "[data-order-line]"                # 그 안의 품목 한 줄
+LOGIN_PATH = "/member/login"                    # 로그인이 풀리면 마이페이지가 이 화면으로 보낸다
 
 _DIGITS = re.compile(r"[0-9]+")
 _BOOLS = {"true": True, "false": False}
@@ -73,6 +90,8 @@ _BOOLS = {"true": True, "false": False}
 _DATASET = "el => ({ ...el.dataset })"
 _DATASETS = "els => els.map((el) => ({ ...el.dataset }))"
 _CARDS = "els => els.map((el) => ({ facts: { ...el.dataset }, name: el.getAttribute('aria-label') }))"
+_ORDERS = ("els => els.map((el) => ({ facts: { ...el.dataset }, "
+           "lines: [...el.querySelectorAll('[data-order-line]')].map((line) => ({ ...line.dataset })) }))")
 
 Now = Callable[[], datetime]
 
@@ -156,6 +175,28 @@ def checkout_data(facts: dict[str, str], lines: list[dict[str, str]], mall_url: 
             "sellerName": line.get("sellerName"),
             "expectedDeliveryDate": line.get("expectedDeliveryDate"),     # 없으면 None → 대조에서 늦은 것으로 본다
         } for line in lines],
+    }
+
+
+def _optional_int(value: str | None) -> int | str | None:
+    """없으면 None, 숫자면 정수. 그 밖의 글자는 그대로 두어 모델 검사에서 걸리게 한다 (있는데 틀린 값을 없는 값으로 읽지 않는다)."""
+    return int(value) if value is not None and _DIGITS.fullmatch(value) else value
+
+
+def order_data(facts: dict[str, str], lines: list[dict[str, str]]) -> dict:
+    """[data-order] · [data-order-line] 속성 → 계약 주문 하나. ORDERED 가 아닌 주문은 품목 상태를 몰라 ReadFailed."""
+    if facts.get("orderStatus") != "ORDERED":
+        raise ReadFailed("품목 상태를 알 수 없는 주문 상태")
+    return {
+        "orderNo": facts.get("orderNo"),
+        "checkoutId": facts.get("checkoutId"),
+        "orderStatus": "ORDERED",
+        "paymentStatus": facts.get("paymentStatus"),
+        "deliveryStatus": facts.get("deliveryStatus"),
+        "orderedAt": facts.get("orderedAt"),
+        "paidAmount": _optional_int(facts.get("paidAmount")),
+        "items": [{"productId": line.get("productId"), "optionId": line.get("optionId"), "qty": _int(line.get("qty")),
+                   "status": "ORDERED", "reason": None} for line in lines],
     }
 
 
@@ -280,5 +321,29 @@ async def read_checkout(command: CreateCheckoutCommand, session: MallSession, no
             logger.warning("주문서가 승인 범위와 달라 SCOPE_MISMATCH 로 보고합니다: %s %s", command.command_id, reasons)
             return failed_result(command, ResultErrorCode.SCOPE_MISMATCH, now())
         return _succeeded(command, check.checkout.model_dump(by_alias=True), now)
+
+    return await _read(command, now, read)
+
+
+async def read_orders(command: ListOrdersCommand, session: MallSession, now: Now = _now) -> ExecutorResult:
+    """주문 내역 화면을 직접 열어 LIST_ORDERS 결과를 만든다. 로그인한 뒤 부른다."""
+    page = session.page
+    heading = page.get_by_role("heading", name=ORDERS_HEADING, exact=True, level=1)
+
+    async def read() -> ExecutorResult:
+        await page.goto(f"{session.mall_url}{ORDERS_PATH}")
+        try:
+            await heading.wait_for(state="attached")
+        except PlaywrightError:
+            if urlsplit(page.url).path == LOGIN_PATH:
+                return failed_result(command, ResultErrorCode.SESSION_EXPIRED, now(), ResultStatus.NEEDS_AUTH)
+            raise
+        cards = await page.locator(ORDER).evaluate_all(_ORDERS)
+        try:
+            orders = OrderList.model_validate({"orders": [order_data(c["facts"], c["lines"]) for c in cards]}).orders
+        except ValidationError as error:
+            raise ReadFailed(f"주문 값이 틀림: {_bad_fields(error)}") from None
+        recent = [order for order in orders if order.ordered_at >= command.payload.ordered_from]
+        return _succeeded(command, OrderList(orders=recent).model_dump(by_alias=True), now)
 
     return await _read(command, now, read)

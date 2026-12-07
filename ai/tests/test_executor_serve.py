@@ -94,8 +94,8 @@ def test_shutdown_waits_for_running_commands_and_closes_spring_client(monkeypatc
     assert events == ["drain", "close"]
 
 
-def test_result_reader_reports_lookup_error_until_screen_reading_exists():
-    result = asyncio.run(serve.read_result_not_ready(COMMAND, None, Ending.CHECKOUT_CREATED))
+def test_result_reader_reports_lookup_error_when_command_ended_unexpectedly():
+    result = asyncio.run(serve.read_result_unexpected(COMMAND, None, Ending.CHECKOUT_CREATED))
 
     assert (result.command_id, result.type, result.store_id) == (COMMAND.command_id, COMMAND.type, COMMAND.store_id)
     assert (result.status, result.error_code, result.data) == ("FAILED", "LOOKUP_ERROR", None)

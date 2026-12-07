@@ -13,9 +13,7 @@
 
 시작할 때 전에 비정상 종료로 남은 브라우저 저장 폴더를 지운다. 로그는 표준 출력 JSON 한 줄씩 (app/logs.py).
 
-화면에서 결과 읽기(executor/reading.py)는 상품 조회 · 검색 · 주문서(LOOKUP_PRODUCT · SEARCH_PRODUCTS · CREATE_CHECKOUT)만 있다.
-🚨 주문 내역(LIST_ORDERS)은 아직 읽지 못해 성공한 명령도 "화면을 읽지 못함"(FAILED · LOOKUP_ERROR)으로 보고한다
-(read_result_not_ready). 실패 경로(NEEDS_AUTH · STEP_LIMIT · EXPIRED)는 그대로 동작한다.
+결과는 명령 종류별로 화면에서 읽는다 (executor/reading.py, read_result).
 """
 
 import asyncio
@@ -38,6 +36,7 @@ from app.models.executor import (
     CreateCheckoutCommand,
     ExecutorCommand,
     ExecutorResult,
+    ListOrdersCommand,
     LookupProductCommand,
     ResultErrorCode,
     SearchProductsCommand,
@@ -45,7 +44,7 @@ from app.models.executor import (
 from executor.api import create_app
 from executor.commands import failed_result
 from executor.receiver import CommandReceiver
-from executor.reading import read_checkout, read_product, read_search
+from executor.reading import read_checkout, read_orders, read_product, read_search
 from executor.running import Ending
 from executor.session import MallSession, clean_stale_profiles
 
@@ -91,6 +90,7 @@ async def read_result(command: ExecutorCommand, session: MallSession, ending: En
     """명령 종류별 화면 읽기 (executor/receiver.py 의 ResultReader).
 
     조회 · 검색은 답 화면(finish)에서, 주문서는 [주문하기]로 주문서 화면에 도착해 끝났을 때만 읽는다.
+    주문 내역은 AI 워커 없이 로그인한 뒤 바로 읽는다 (ending 이 None).
     """
     if isinstance(command, LookupProductCommand) and ending == Ending.ANSWER:
         return await read_product(command, session)
@@ -98,14 +98,16 @@ async def read_result(command: ExecutorCommand, session: MallSession, ending: En
         return await read_search(command, session)
     if isinstance(command, CreateCheckoutCommand) and ending == Ending.CHECKOUT_CREATED:
         return await read_checkout(command, session)
-    return await read_result_not_ready(command, session, ending)
+    if isinstance(command, ListOrdersCommand):
+        return await read_orders(command, session)
+    return await read_result_unexpected(command, session, ending)
 
 
-async def read_result_not_ready(command: ExecutorCommand, session: MallSession, ending: Ending | None) -> ExecutorResult:
-    """🚨 임시: 아직 읽지 못하는 명령(주문 내역)은 FAILED · LOOKUP_ERROR 로 보고한다."""
+async def read_result_unexpected(command: ExecutorCommand, session: MallSession, ending: Ending | None) -> ExecutorResult:
+    """명령이 예상한 화면에서 끝나지 않았다 (실제로는 거의 없다). 읽을 화면이 없으므로 FAILED · LOOKUP_ERROR 로 보고한다."""
     # 주문서를 만들었는데 실패로 보고하는 경우는 실제 주문서가 남으므로 오류로 남긴다
     log = logger.error if ending == Ending.CHECKOUT_CREATED else logger.warning
-    log("화면 읽기가 아직 없어 결과를 LOOKUP_ERROR 로 보고합니다: %s %s %s",
+    log("예상한 화면에서 끝나지 않아 결과를 LOOKUP_ERROR 로 보고합니다: %s %s %s",
         command.command_id, command.type.value, ending.value if ending else None)
     return failed_result(command, ResultErrorCode.LOOKUP_ERROR, datetime.now(UTC))
 
