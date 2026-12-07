@@ -1,12 +1,11 @@
-"""매출 AI 분석 평가 (#472): 대상 함수 · 채점. 가짜 작성기만 쓴다 (실제 모델 · LangSmith 없음)."""
-
-from types import SimpleNamespace
+"""매출 AI 분석 평가 (#472): 입력 · 대상 함수 · 채점. 가짜 작성기만 쓴다 (실제 모델 · LangSmith 없음). 공통 부분은 test_evals_common.py."""
 
 import pytest
 
 from app.graphs.sales_analysis import AnalysisGenerationError
 from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisJobInput
-from evals.sales_analysis import EVALUATORS, EXAMPLES, averages, make_target, same_inputs, workflow_request
+from evals.common import EVALUATORS
+from evals.sales_analysis import EXAMPLES, make_target, workflow_request
 from scripts.check_traces import find_leaks
 from tests.sales_analysis_fakes import BAD_NUMBER, BAD_NUMBER_PROBLEMS, GOOD, FakeWriter
 
@@ -47,14 +46,6 @@ def test_example_is_a_job_input_spring_could_send(name):
     })
 
 
-def test_dataset_inputs_are_compared_regardless_of_order():
-    changed = [{**EXAMPLES[0], "name": "바뀐 이름"}, *EXAMPLES[1:]]
-
-    assert same_inputs(list(reversed(EXAMPLES)), EXAMPLES)
-    assert not same_inputs(changed, EXAMPLES)
-    assert not same_inputs(EXAMPLES[1:], EXAMPLES)
-
-
 @pytest.mark.parametrize("name", BY_NAME)
 def test_example_passes_the_stage_check_of_a_real_job(name):
     # 단계 정보가 맥락과 다르면 그래프가 모델을 부르기 전에 SpringRejected 로 멈춘다. 여기서는 모델 자리에서 형식 오류를 내 끝낸다
@@ -92,13 +83,6 @@ def test_format_error_fails_without_rewriting():
     assert scores == {"first_pass": 0, "revisions": None, "success": 0}       # 검사까지 가지 않아 다시 쓰기는 세지 않는다
 
 
-def test_run_that_raised_counts_as_failure():
-    # 대상 함수가 예외로 끝나면 LangSmith 는 빈 outputs 로 채점한다
-    scores = {result["key"]: result["score"] for result in (evaluator({}) for evaluator in EVALUATORS)}
-
-    assert scores == {"first_pass": 0, "revisions": None, "success": 0}
-
-
 def test_each_run_gets_a_new_writer():
     # 같은 입력을 여러 번 돌릴 때 앞 실행의 차례 · 문제 목록이 섞이지 않는다
     target = make_target(lambda: FakeWriter([BAD_NUMBER, GOOD]))
@@ -106,17 +90,3 @@ def test_each_run_gets_a_new_writer():
     first, second = target(CONTRACT_EXAMPLE), target(CONTRACT_EXAMPLE)
 
     assert first["problems"] == second["problems"] == [BAD_NUMBER_PROBLEMS]
-
-
-def test_averages_per_metric():
-    def row(**scores):
-        results = [SimpleNamespace(key=key, score=score) for key, score in scores.items()]
-        return {"evaluation_results": {"results": results}}
-
-    rows = [
-        row(first_pass=1, revisions=0, success=1),
-        row(first_pass=0, revisions=2, success=0),
-        row(first_pass=0, revisions=None, success=0),       # 형식 오류 · 예외로 끝난 실행
-    ]
-
-    assert averages(rows) == {"first_pass": 1 / 3, "revisions": 1.0, "success": 1 / 3}

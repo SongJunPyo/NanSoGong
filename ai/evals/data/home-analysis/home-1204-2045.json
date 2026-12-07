@@ -1,0 +1,137 @@
+{
+  "name": "홈 · 2026-12-04 20:45 · 오늘 판매 자료 아직 없음 · 결정 대기 제안 4건",
+  "context": {
+    "home": {
+      "businessDate": "2026-12-04",
+      "dataAsOf": "2026-12-04T20:22:48.662968+09:00",
+      "inventory": {
+        "checkCount": 5,
+        "checkNeededCount": 0,
+        "items": [
+          {
+            "estimatedQty": 90.0,
+            "expectedDepletionDate": "2026-12-07",
+            "incomingQty": 0,
+            "itemId": 8,
+            "name": "계란",
+            "reorderPoint": 109.596,
+            "status": "SHORTAGE",
+            "unit": "EA"
+          },
+          {
+            "estimatedQty": 33.0,
+            "expectedDepletionDate": "2026-12-07",
+            "incomingQty": 0,
+            "itemId": 6,
+            "name": "베이글",
+            "reorderPoint": 36.81,
+            "status": "SHORTAGE",
+            "unit": "EA"
+          },
+          {
+            "estimatedQty": 99.0,
+            "expectedDepletionDate": "2026-12-07",
+            "incomingQty": 0,
+            "itemId": 7,
+            "name": "식빵",
+            "reorderPoint": 109.596,
+            "status": "SHORTAGE",
+            "unit": "EA"
+          },
+          {
+            "estimatedQty": 26.0,
+            "expectedDepletionDate": "2026-12-07",
+            "incomingQty": 0,
+            "itemId": 4,
+            "name": "치즈케이크",
+            "reorderPoint": 33.36,
+            "status": "SHORTAGE",
+            "unit": "EA"
+          },
+          {
+            "estimatedQty": 4542.0,
+            "expectedDepletionDate": "2026-12-07",
+            "incomingQty": 0,
+            "itemId": 9,
+            "name": "콜드브루원액",
+            "reorderPoint": 5412.72,
+            "status": "SHORTAGE",
+            "unit": "ML"
+          }
+        ],
+        "notInitializedCount": 0,
+        "shortageCount": 5
+      },
+      "missing": [
+        "SALES_NOT_RECEIVED"
+      ],
+      "receiving": {
+        "openCount": 0,
+        "orders": []
+      },
+      "sales": {
+        "compareDate": "2026-11-27",
+        "compareOrderCount": 170,
+        "compareSalesAmount": 1377500,
+        "comparisonBasis": "SAME_WEEKDAY_LAST_WEEK_FULL_DAY",
+        "orderCount": null,
+        "orderCountChange": {
+          "amount": null,
+          "rate": null
+        },
+        "salesAmount": null,
+        "salesChange": {
+          "amount": null,
+          "rate": null
+        },
+        "syncedUntil": null
+      },
+      "timezone": "Asia/Seoul",
+      "upcomingHolidays": [],
+      "weather": {
+        "forecastAt": "2026-12-04T21:00:00+09:00",
+        "kind": "FORECAST",
+        "mock": false,
+        "precipitationProbability": 0,
+        "precipitationType": "NONE",
+        "sky": "CLEAR",
+        "source": "KMA",
+        "temperatureC": 7
+      }
+    },
+    "pendingSuggestions": [
+      {
+        "businessDate": "2026-12-04",
+        "status": "PENDING",
+        "suggestionId": 55,
+        "suggestionType": "PURCHASE",
+        "summary": null,
+        "title": "한빛커피유통 발주 (우유 외 1개)"
+      },
+      {
+        "businessDate": "2026-12-04",
+        "status": "PENDING",
+        "suggestionId": 58,
+        "suggestionType": "MENU",
+        "summary": "8~9시 주문의 18% 가 커피 + 베이커리 조합",
+        "title": "아침 세트 (아메리카노 + 베이글) 6,500원"
+      },
+      {
+        "businessDate": "2026-12-04",
+        "status": "NEEDS_FIX",
+        "suggestionId": 124,
+        "suggestionType": "COUPON",
+        "summary": "11/06~12/03 시간대별 주문 수에서 16시(130건), 17시(132건), 18시(80건), 19시(102건)가 영업 시간 중 낮은 편이라 이 시간대를 골랐습니다. 평일 오후 음료 쿠폰과 겹치지 않도록 주말(토·일)에만 적용합니다. 한가한 오후 음료 할인 쿠폰의 음료 메뉴(아메리카노·카페라떼·바닐라라떼)와 겹치지 않도록 크림치즈베이글과 초코쿠키를 대상으로 했습니다.",
+        "title": "주말 저녁 크림치즈베이글·초코쿠키 1,000원 할인"
+      },
+      {
+        "businessDate": "2026-12-04",
+        "status": "PENDING",
+        "suggestionId": 120,
+        "suggestionType": "MENU",
+        "summary": "에스프레소에 우유와 유자청을 섞어 따뜻하게 내는 라떼입니다. 은은한 유자 향이 우유 맛과 잘 어울립니다.",
+        "title": "신메뉴 추천: 유자 라떼"
+      }
+    ]
+  }
+}

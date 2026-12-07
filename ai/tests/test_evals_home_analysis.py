@@ -1,0 +1,82 @@
+"""홈 AI 운영 분석 평가 (#472): 입력 · 대상 함수 · 채점. 가짜 작성기만 쓴다 (실제 모델 · LangSmith 없음). 공통 부분은 test_evals_common.py."""
+
+import pytest
+
+from app.graphs.sales_analysis import AnalysisGenerationError
+from app.models.home_analysis import HomeAnalysisContext, HomeAnalysisJobInput
+from evals.common import EVALUATORS
+from evals.home_analysis import EXAMPLES, make_target
+from scripts.check_traces import find_leaks
+from tests.home_analysis_fakes import BAD_NUMBER, BAD_NUMBER_PROBLEMS, GOOD, FakeWriter
+
+CONTRACT_EXAMPLE = EXAMPLES[0]
+BY_NAME = {example["name"]: example for example in EXAMPLES}
+
+
+def evaluate_once(*drafts) -> tuple[dict, dict[str, float]]:
+    """가짜 작성기로 대상 함수를 한 번 돌리고 채점한다. (대상 함수 출력, 지표별 점수)"""
+    outputs = make_target(lambda: FakeWriter(list(drafts)))(CONTRACT_EXAMPLE)
+    scores = {result["key"]: result["score"] for result in (evaluator(outputs) for evaluator in EVALUATORS)}
+    return outputs, scores
+
+
+def test_examples_have_unique_names():
+    assert len(BY_NAME) == len(EXAMPLES) > 1
+
+
+@pytest.mark.parametrize("name", BY_NAME)
+def test_example_is_a_spring_context_with_nothing_to_hide(name):
+    example = BY_NAME[name]
+
+    HomeAnalysisContext.model_validate(example["context"])
+    assert list(find_leaks(example)) == []                      # 저장소 · LangSmith 데이터셋에 올라가는 값이다
+
+
+@pytest.mark.parametrize("name", BY_NAME)
+def test_example_is_a_job_input_spring_could_send(name):
+    HomeAnalysisJobInput.model_validate({"scope": "HOME", "businessDate": BY_NAME[name]["context"]["home"]["businessDate"]})
+
+
+@pytest.mark.parametrize("name", BY_NAME)
+def test_example_reaches_the_model(name):
+    # 맥락을 읽고 모델 자리까지 오는지. 모델 자리에서 형식 오류를 내 끝낸다
+    outputs = make_target(lambda: FakeWriter([AnalysisGenerationError("모델을 부르는 데까지 왔다")]))(BY_NAME[name])
+
+    assert outputs["outcome"] == "GENERATION_FAILED"
+
+
+def test_first_answer_that_passes_scores_full():
+    outputs, scores = evaluate_once(GOOD)
+
+    assert outputs["outcome"] == "SAVED" and outputs["problems"] == []
+    assert scores == {"first_pass": 1, "revisions": 0, "success": 1}
+
+
+def test_answer_fixed_once_succeeds_but_not_first_pass_and_keeps_the_problems():
+    outputs, scores = evaluate_once(BAD_NUMBER, GOOD)
+
+    assert scores == {"first_pass": 0, "revisions": 1, "success": 1}
+    assert outputs["problems"] == [BAD_NUMBER_PROBLEMS]
+
+
+def test_answer_still_wrong_after_the_limit_fails():
+    outputs, scores = evaluate_once(BAD_NUMBER, BAD_NUMBER, BAD_NUMBER)
+
+    assert outputs["outcome"] == "VALIDATION_FAILED"
+    assert scores == {"first_pass": 0, "revisions": 2, "success": 0}
+
+
+def test_format_error_fails_without_rewriting():
+    outputs, scores = evaluate_once(AnalysisGenerationError("형식 오류"))
+
+    assert outputs["outcome"] == "GENERATION_FAILED" and outputs["draft"] is None
+    assert scores == {"first_pass": 0, "revisions": None, "success": 0}       # 검사까지 가지 않아 다시 쓰기는 세지 않는다
+
+
+def test_each_run_gets_a_new_writer():
+    # 같은 입력을 여러 번 돌릴 때 앞 실행의 차례 · 문제 목록이 섞이지 않는다
+    target = make_target(lambda: FakeWriter([BAD_NUMBER, GOOD]))
+
+    first, second = target(CONTRACT_EXAMPLE), target(CONTRACT_EXAMPLE)
+
+    assert first["problems"] == second["problems"] == [BAD_NUMBER_PROBLEMS]
