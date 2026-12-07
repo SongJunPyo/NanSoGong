@@ -1,7 +1,7 @@
 package com.nansogong;
 
 import com.nansogong.controller.HomeReadController;
-import com.nansogong.controller.HomeReadExceptionHandler;
+import com.nansogong.common.GlobalExceptionHandler;
 import com.nansogong.service.HomeReadService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,7 +31,7 @@ class HomeReadErrorResponseTest {
                 Jwt.withTokenValue("test-only").header("alg", "none").subject("1").build()));
         mvc = MockMvcBuilders.standaloneSetup(new HomeReadController(homes))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
-                .setControllerAdvice(new HomeReadExceptionHandler()).build();
+                .setControllerAdvice(new GlobalExceptionHandler(), new GlobalExceptionHandler.Legacy()).build();
     }
 
     @AfterEach void clearSecurity() { SecurityContextHolder.clearContext(); }

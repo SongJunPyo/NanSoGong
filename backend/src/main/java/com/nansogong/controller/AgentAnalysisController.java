@@ -36,7 +36,7 @@ import java.time.LocalDate;
 /**
  * 매출 AI 원인 분석 · 운영 제안 (#247, 화면 연결 #215). 운영 분석 작업(OPERATIONS_ANALYSIS, scope SALES)을 시작하고 결과를 조회한다.
  * 회원별 분석 설정(꺼 둔 분류, #304)도 여기서 조회 · 저장한다.
- * 오류는 { code, message } (AgentAnalysisExceptionHandler): 기간 · 형식 오류 400 INVALID_REQUEST, 남의 매장 403 FORBIDDEN.
+ * 오류는 { code, message } (GlobalExceptionHandler): 기간 · 형식 오류 400 INVALID_REQUEST, 남의 매장 403 FORBIDDEN.
  */
 @RestController
 @RequestMapping("/api/stores/{storeId}/agent/sales-analysis")
