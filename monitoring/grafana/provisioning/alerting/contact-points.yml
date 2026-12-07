@@ -1,0 +1,19 @@
+# Grafana 알림을 보낼 곳: 슬랙 비공개 채널 (Incoming Webhook)
+#   주소는 비밀값이라 환경변수 SLACK_WEBHOOK_URL 로만 받는다 (커밋 · 로그에 넣지 않는다)
+#   dev: 비밀 nansogong/dev, prod: 비밀 nansogong/prod/monitoring, 내 PC: .env (비우면 목업 서버로 간다)
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: 슬랙 운영 알림
+    receivers:
+      - uid: slack-ops
+        type: slack
+        disableResolveMessage: false        # 문제가 풀리면 "해결" 메시지도 보낸다
+        settings:
+          url: ${SLACK_WEBHOOK_URL}
+          username: 난소공 알림
+          title: |
+            {{ if eq .Status "firing" }}🚨{{ else }}✅ 해결:{{ end }} {{ .CommonLabels.alertname }} ({{ .CommonLabels.env }})
+          text: |
+            {{ range .Alerts }}• {{ .Annotations.summary }}
+            {{ end }}{{ with .CommonAnnotations.action }}확인할 곳: {{ . }}{{ end }}

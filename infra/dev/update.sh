@@ -126,6 +126,7 @@ if [ "$GRAFANA_HOSTPORT" = "$GRAFANA_DB_HOST" ]; then GRAFANA_DB_PORT=5432; else
 GRAFANA_DB_ENV=$(printf 'GRAFANA_DB_HOST=%s\nGRAFANA_DB_PORT=%s\nGRAFANA_DB_NAME=%s' \
   "$GRAFANA_DB_HOST" "$GRAFANA_DB_PORT" "${GRAFANA_HOSTPORT_DB#*/}")
 secret_has GRAFANA_DB_PASSWORD || echo "ℹ️ 비밀 nansogong/dev 에 GRAFANA_DB_PASSWORD 가 없어서 운영 현황 상황판의 업무 DB 패널은 비어 보입니다 (infra/secrets/README.md)"
+secret_has SLACK_WEBHOOK_URL || echo "ℹ️ 비밀 nansogong/dev 에 SLACK_WEBHOOK_URL 이 없어서 슬랙 알림을 보내지 않습니다 (infra/README.md 슬랙 알림)"
 
 {
   jq -r 'to_entries[] | "\(.key)=\(.value)"' <<< "$SECRET"

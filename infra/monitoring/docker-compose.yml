@@ -33,6 +33,9 @@ services:
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD 없음 - infra/monitoring/up.sh 로 실행}
+      # 슬랙 알림. 비밀 nansogong/prod/monitoring 의 SLACK_WEBHOOK_URL (up.sh 가 넘긴다). 없으면 보내지 못하는 주소 (빈 값이면 Grafana 가 뜨지 않는다)
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-http://127.0.0.1:9/slack-disabled}
+      ALERT_ENV: prod
     volumes:
       - ../../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ../../monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro

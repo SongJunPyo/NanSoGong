@@ -7,10 +7,14 @@ APP_ENV=${1:-prod}
 REGION=ap-northeast-2
 
 git pull --quiet --ff-only
-GRAFANA_ADMIN_PASSWORD=$(aws secretsmanager get-secret-value --region "$REGION" \
-    --secret-id "nansogong/$APP_ENV/monitoring" --query SecretString --output text | jq -r '.GRAFANA_ADMIN_PASSWORD // empty')
+SECRET=$(aws secretsmanager get-secret-value --region "$REGION" \
+    --secret-id "nansogong/$APP_ENV/monitoring" --query SecretString --output text)
+GRAFANA_ADMIN_PASSWORD=$(jq -r '.GRAFANA_ADMIN_PASSWORD // empty' <<< "$SECRET")
 : "${GRAFANA_ADMIN_PASSWORD:?nansogong/$APP_ENV/monitoring 비밀에 GRAFANA_ADMIN_PASSWORD 가 없습니다}"
-export GRAFANA_ADMIN_PASSWORD
+# 슬랙 알림 Webhook (선택). 없으면 알림은 Grafana 화면에만 보인다
+SLACK_WEBHOOK_URL=$(jq -r '.SLACK_WEBHOOK_URL // empty' <<< "$SECRET")
+[ -n "$SLACK_WEBHOOK_URL" ] || echo "ℹ️ 비밀 nansogong/$APP_ENV/monitoring 에 SLACK_WEBHOOK_URL 이 없어서 슬랙 알림을 보내지 않습니다 (infra/README.md 슬랙 알림)"
+export GRAFANA_ADMIN_PASSWORD SLACK_WEBHOOK_URL
 
 COMPOSE=(docker compose -f infra/monitoring/docker-compose.yml)
 "${COMPOSE[@]}" up -d
