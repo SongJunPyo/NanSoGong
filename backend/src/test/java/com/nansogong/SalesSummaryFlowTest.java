@@ -8,6 +8,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -421,6 +422,7 @@ class SalesSummaryFlowTest {
         var cutoff = OffsetDateTime.parse(at);
         var previous = cutoff.minusWeeks(1);
         var day = cutoff.toLocalDate();
+        syncedAt(posId, at);
         order(storeId, posId, "HOME_NOW", cutoff.toString(), null, line(20000, 1, 0, 0));
         order(storeId, posId, "HOME_FUTURE", cutoff.plusNanos(1000).toString(), null, line(90000, 1, 0, 0));
         order(storeId, posId, "PREVIOUS_EXACT", previous.toString(), null, line(10000, 1, 0, 0));
@@ -445,12 +447,14 @@ class SalesSummaryFlowTest {
     @Test
     void 홈_전주_주문마감과_현재까지_확인된_취소의_기준은_구분한다() {
         var at = "2026-12-04T13:00:00+09:00";
+        syncedAt(posId, at);
         order(storeId, posId, "HOME_TODAY", "2026-12-04T10:00:00+09:00", null, line(20000, 1, 0, 0));
         order(storeId, posId, "PREVIOUS_CANCELED", "2026-11-27T12:00:00+09:00", "2026-11-27T14:00:00+09:00", line(10000, 1, 1, 0));
         order(storeId, posId, "PREVIOUS_CANCEL_FUTURE", "2026-11-27T12:30:00+09:00", "2026-12-04T14:00:00+09:00", line(5000, 1, 1, 0));
         var home = serviceAt(at).getHomeSummary(memberId, storeId, OffsetDateTime.parse(at).toInstant());
         assertEquals(new BigDecimal("5000"), home.comparison().totals().salesAmount());
         assertEquals(new BigDecimal("300.0"), home.comparison().salesAmount().rate());
+        syncedAt(posId, "2026-12-04T15:00:00+09:00");
         var later = serviceAt("2026-12-04T15:00:00+09:00").getHomeSummary(memberId, storeId,
                 OffsetDateTime.parse("2026-12-04T15:00:00+09:00").toInstant());
         assertEquals(BigDecimal.ZERO, later.comparison().totals().salesAmount());
@@ -462,17 +466,52 @@ class SalesSummaryFlowTest {
         var cutoff = OffsetDateTime.parse("2026-12-04T10:00:00+09:00");
         order(storeId, posId, "HOME_BEFORE", cutoff.toString(), null, line(20000, 1, 0, 0));
         order(storeId, posId, "PREVIOUS_AFTER", "2026-11-27T11:00:00+09:00", null, line(90000, 1, 0, 0));
-        jdbc.update("UPDATE integration SET last_synced_at=NULL WHERE integration_id=?", posId);
+        syncedAt(posId, null);
         var missing = serviceAt(cutoff.toString()).getHomeSummary(memberId, storeId, cutoff.toInstant());
-        assertNull(missing.comparison().totals().salesAmount());
-        assertNull(missing.comparison().salesAmount().rate());
-        jdbc.update("UPDATE integration SET last_synced_at=? WHERE integration_id=?",
-                Timestamp.from(cutoff.toInstant()), posId);
-        // SQL로 바꾼 동기화 시각을 다음 조회에서 다시 읽는다.
-        entityManager.clear();
+        assertEquals(new BigDecimal("20000"), missing.totals().salesAmount());
+        assertNull(missing.comparison());
+        syncedAt(posId, cutoff.toString());
         var zero = serviceAt(cutoff.toString()).getHomeSummary(memberId, storeId, cutoff.toInstant());
         assertEquals(BigDecimal.ZERO, zero.comparison().totals().salesAmount());
         assertNull(zero.comparison().salesAmount().rate());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2026-12-04T10:00:00+09:00", "2026-12-04T13:00:00+09:00", "2026-12-05T10:00:00+09:00"})
+    void 홈은_여러POS중_이른_동기화와_조회시각을_넘지_않게_비교한다(String synced) {
+        var asOf = OffsetDateTime.parse("2026-12-04T13:00:00+09:00");
+        syncedAt(posId, "2026-12-05T15:00:00+09:00");
+        newPos(storeId, "CONNECTED", synced);
+        var cutoff = OffsetDateTime.parse(synced).isBefore(asOf) ? OffsetDateTime.parse(synced) : asOf;
+        var previous = cutoff.minusWeeks(1);
+        order(storeId, posId, "HOME_EXACT", cutoff.toString(), null, line(20000, 1, 0, 0));
+        order(storeId, posId, "HOME_AFTER", cutoff.plusNanos(1000).toString(), null, line(90000, 1, 0, 0));
+        order(storeId, posId, "PREVIOUS_EXACT", previous.toString(), null, line(10000, 1, 0, 0));
+        order(storeId, posId, "PREVIOUS_AFTER", previous.plusNanos(1000).toString(), null, line(90000, 1, 0, 0));
+        // 주문 마감 뒤지만 조회 전에 확인된 취소는 원 영업일에 반영한다.
+        order(storeId, posId, "PREVIOUS_CANCELED", previous.minusMinutes(1).toString(),
+                asOf.minusMinutes(1).toString(), line(5000, 1, 1, 0));
+        var home = serviceAt(asOf.toString()).getHomeSummary(memberId, storeId, asOf.toInstant());
+        assertEquals(new BigDecimal("20000"), home.totals().salesAmount());
+        assertEquals(new BigDecimal("10000"), home.comparison().totals().salesAmount());
+        assertEquals(new BigDecimal("100.0"), home.comparison().salesAmount().rate());
+        assertEquals(OffsetDateTime.parse(synced).toInstant(), home.syncedUntil());
+        assertEquals(new BigDecimal("20000"), home.trend().getFirst().salesAmount());
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"2026-12-03T23:59:59+09:00"})
+    void 홈은_POS하나라도_오늘_동기화가_없으면_매출을_보존하고_비교하지_않는다(String synced) {
+        var asOf = OffsetDateTime.parse("2026-12-04T13:00:00+09:00");
+        syncedAt(posId, asOf.toString());
+        newPos(storeId, "CONNECTED", synced);
+        order(storeId, posId, "HOME_TODAY", "2026-12-04T10:00:00+09:00", null, line(20000, 1, 0, 0));
+        order(storeId, posId, "PREVIOUS", "2026-11-27T10:00:00+09:00", null, line(10000, 1, 0, 0));
+        var home = serviceAt(asOf.toString()).getHomeSummary(memberId, storeId, asOf.toInstant());
+        assertEquals(new BigDecimal("20000"), home.totals().salesAmount());
+        assertEquals(new BigDecimal("20000"), home.trend().getFirst().salesAmount());
+        assertNull(home.comparison());
     }
 
     @ParameterizedTest
@@ -589,6 +628,13 @@ class SalesSummaryFlowTest {
     private com.nansogong.service.SalesSummaryService serviceAt(String at) {
         return new com.nansogong.service.SalesSummaryService(stores, integrations, orders,
                 Clock.fixed(OffsetDateTime.parse(at).toInstant(), KST));
+    }
+
+    private void syncedAt(Long integrationId, String at) {
+        jdbc.update("UPDATE integration SET last_synced_at=? WHERE integration_id=?",
+                at == null ? null : Timestamp.from(OffsetDateTime.parse(at).toInstant()), integrationId);
+        // SQL로 바꾼 동기화 시각을 다음 조회에서 다시 읽는다.
+        entityManager.clear();
     }
 
     private void payment(String order, String method, String amount, String status) {
