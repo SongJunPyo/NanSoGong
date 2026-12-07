@@ -55,6 +55,21 @@ export const UNIT_LABEL = { G: 'g', ML: 'ml', EA: '개' }
 /** 품목 등록 화면의 고르는 값. 서버에 다른 값이 있으면 화면이 그 값도 보여 준다 */
 export const ITEM_UNITS = Object.entries(UNIT_LABEL).map(([value, label]) => ({ value, label }))
 export const ITEM_CATEGORIES = ['유제품', '원두', '시럽 · 소스', '포장재', '디저트', '기타']
+
+/**
+ * 재고 목록 분류 순서 (#567): 품목 등록 화면의 분류 순서(ITEM_CATEGORIES) → 그 밖의 분류는 가나다순 → '기타' → 분류 없음(noCategory).
+ * 가나다순만 쓰면 '기타'(ㄱ)가 맨 앞에 온다. 서버 분류는 띄어쓰기가 다를 수 있어(시럽·소스) 공백을 빼고 비교한다.
+ */
+export function compareCategory(a, b, noCategory) {
+  const rank = (name) => {
+    if (name === noCategory) return 3
+    const key = String(name ?? '').replace(/\s+/g, '')
+    if (key === '기타') return 2
+    return ITEM_CATEGORIES.some((c) => c.replace(/\s+/g, '') === key) ? 0 : 1
+  }
+  const index = (name) => ITEM_CATEGORIES.findIndex((c) => c.replace(/\s+/g, '') === String(name ?? '').replace(/\s+/g, ''))
+  return rank(a) - rank(b) || index(a) - index(b) || String(a).localeCompare(String(b), 'ko')
+}
 export const PACK_LABELS = ['팩', '봉', '병', '박스', '개']
 export const ITEM_TYPE_LABEL = { INGREDIENT: '원재료', PACKAGING: '포장재' }
 

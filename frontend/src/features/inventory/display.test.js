@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { baseText, cleanDecimalInput, formatQty, formatStockTime, hasPack, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint, reorderBasisExplain, reorderSettingBody, expectedDailyUseValue, REORDER_MODE_LABEL, shortageSummaryText, orderEstimate, rowThresholdText, groupBySupplier } from './display.js'
+import { baseText, cleanDecimalInput, compareCategory, formatQty, formatStockTime, hasPack, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint, reorderBasisExplain, reorderSettingBody, expectedDailyUseValue, REORDER_MODE_LABEL, shortageSummaryText, orderEstimate, rowThresholdText, groupBySupplier } from './display.js'
 
 test('시각 글자: 한국 시간, 올해가 아니면 연도를 붙인다', () => {
   const now = new Date('2026-12-01T03:00:00Z')
@@ -238,4 +238,10 @@ test('AI 발주 추천 업체별 묶음: 같은 거래처끼리 소계, 거래�
     [null, ['우유'], null, 0],
   ])
   assert.deepEqual(groupBySupplier([]), [])
+})
+
+test('재고 분류는 등록 화면 순서 → 그 밖 분류 → 기타 → 분류 없음 순이다 (#567)', () => {
+  const names = ['기타', '분류 없음', '포장재', '시럽·소스', '굿즈', '원두', '유제품', '과일']
+  assert.deepEqual([...names].sort((a, b) => compareCategory(a, b, '분류 없음')),
+    ['유제품', '원두', '시럽·소스', '포장재', '과일', '굿즈', '기타', '분류 없음'])
 })
