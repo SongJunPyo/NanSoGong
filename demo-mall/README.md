@@ -74,7 +74,8 @@ Playwright가 찾기 쉽도록 버튼 · 입력칸은 화면 문구 그대로 �
 | Root Directory | `demo-mall` |
 | Production Branch | `dev` |
 | 환경변수 | 한바구니 프로젝트만 `NEXT_PUBLIC_MALL=hanbaguni` |
-| 빌드 조건 | [vercel.json](vercel.json)의 `ignoreCommand`: **`dev` 가 아닌 브랜치는 빌드하지 않는다.** `dev` 도 `demo-mall/` 이 바뀐 머지만 빌드한다 |
+| 배포 조건 | [vercel.json](vercel.json)의 `git.deploymentEnabled`: **`dev` 가 아닌 브랜치는 배포를 만들지 않는다** (무료 요금제의 하루 배포 100개 한도를 쓰지 않게. `/` 가 든 브랜치 이름은 `*` 에 걸리지 않는다) |
+| 빌드 조건 | [vercel.json](vercel.json)의 `ignoreCommand`: `dev` 도 `demo-mall/` 이 바뀐 머지만 빌드한다 |
 
 새 프로젝트를 처음부터 만들 때:
 

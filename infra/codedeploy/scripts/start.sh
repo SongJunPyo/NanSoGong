@@ -80,6 +80,8 @@ bash "$DEPLOY_DIR/ai-db/init.sh" aws
 docker run --rm --env-file "$AI_ENV_FILE" $(log_opts "$(hostname)-ai-setup") "$AI_IMAGE" python -m app.db.migrate
 
 # 3) AI API 서버 · 워커. 메모리: t4g.small(2GB) 를 서버(JVM) · 운영체제와 나눠 쓴다
+#    워커만 9101 (지표 /metrics 만 응답) 을 서버에 연다. 보안 그룹이 모니터링 서버만 받는다 (prod.yml AppFromMonitoringAiWorkerIngress)
+#    API 서버(8000)는 작업 API 가 같이 열리므로 열지 않는다 (ai/README.md 공개 여부)
 # shellcheck disable=SC2046
 docker run -d --name nansogong-ai-api --restart always \
   --network "$NETWORK" \
@@ -90,6 +92,7 @@ docker run -d --name nansogong-ai-api --restart always \
 # shellcheck disable=SC2046
 docker run -d --name nansogong-ai-worker --restart always \
   --network "$NETWORK" \
+  -p 9101:9101 \
   --env-file "$AI_ENV_FILE" \
   --memory 384m \
   --no-healthcheck \

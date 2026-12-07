@@ -17,7 +17,7 @@ import java.io.IOException;
 
 /** 쿠키를 쓰는 인증 API 전용. 세션에 묶인 예측 불가능한 헤더 + 허용 Origin을 확인한다. */
 public class AuthSessionCsrfFilter extends OncePerRequestFilter {
-    private final RequestMatcher login = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/login");
+    private final RequestMatcher login = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/{operation:login|pin-login}");
     private final RequestMatcher cookieMutation = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/{operation:refresh|logout}");
     private final AppProperties props;
     private final AuthCookieService cookies;

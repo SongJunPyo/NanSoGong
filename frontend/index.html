@@ -5,6 +5,13 @@
     <link rel="icon" type="image/png" href="/favicon-face.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <script>
+      // iPhone·iPad 는 16px 보다 작은 입력칸을 누르면 화면을 확대하고, 홈 화면 앱에서는 원래 배율로 돌아오지 않는다
+      // iOS 에서만 maximum-scale=1 을 붙여 자동 확대를 막는다. 홈 화면 앱에서는 손가락으로 벌려 확대하는 것도 함께 막힌다 (의도, #531)
+      if (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+        document.querySelector('meta[name="viewport"]').content += ', maximum-scale=1'
+      }
+    </script>
     <meta name="theme-color" content="#0067ac" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />

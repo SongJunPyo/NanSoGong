@@ -4,6 +4,7 @@ import App from '@/App'
 import { DesktopNav } from '@/components/common/layout'
 import { ROUTES } from '@/routes'
 import AuthGuard from '@/components/auth/AuthGuard'
+import LockGuard from '@/components/auth/LockGuard'
 import { useAuthStore } from '@/store/useAuthStore'
 import { Toaster } from '@/components/ui/toast'
 import UiShowcasePage from '@/components/common/UiShowcasePage'
@@ -82,7 +83,7 @@ function AppLayout() {
         <Suspense fallback={<main role="status" className="p-8 text-label text-ink-sub">화면을 불러오는 중이에요.</main>}>
           <Routes>
           {ROUTES.map(([figma, path, Page]) => (
-            <Route key={figma} path={path} element={['/login', '/signup', '/signup/business', '/signup/complete', '/find-password'].includes(path) ? <Page /> : <AuthGuard><Page /></AuthGuard>} />
+            <Route key={figma} path={path} element={['/login', '/signup', '/signup/business', '/signup/complete', '/find-password'].includes(path) ? <Page /> : <AuthGuard><LockGuard><Page /></LockGuard></AuthGuard>} />
           ))}
           <Route path="/dev" element={<AuthGuard><App /></AuthGuard>} />
           <Route path="/dev/ui" element={<AuthGuard><UiShowcasePage /></AuthGuard>} />

@@ -38,7 +38,7 @@ SELECT setval(pg_get_serial_sequence('store', 'store_id'),
                        COALESCE(pg_sequence_last_value(pg_get_serial_sequence('store', 'store_id')::regclass), 0)));
 
 -- auth_ref 는 가짜 참조값 (인증 원문은 DB 에 넣지 않는다). 오픈뱅킹은 60일 뒤 토큰 만료 → 만료 안내 데모
---   거래처 · 금융의 data_scope 코드와 sync_state 의 status 값은 가정 (스키마에 정해진 값 없음)
+--   금융의 data_scope 코드와 sync_state 의 status 값은 가정 (스키마에 정해진 값 없음)
 INSERT INTO integration (store_id, provider, status, external_store_id, external_user_ref, auth_ref, token_expires_at,
                          data_scope, capabilities, connected_at, disconnected_at, last_synced_at, last_error, sync_state,
                          created_at, updated_at)
@@ -56,8 +56,6 @@ FROM store s JOIN member m ON m.member_id = s.member_id
 CROSS JOIN (VALUES
   ('TOSS_PLACE',   'POS', '["ORDER","PAYMENT","MENU","OPTION","COUPON_USE"]',
    '{"couponSync":true,"orderSend":false,"correctionSend":false}', '["order","payment","menu","couponUse"]'),
-  ('SUPPLIER',     'SUP', '["PRODUCT","PURCHASE_ORDER","SHIPMENT"]',
-   '{"couponSync":false,"orderSend":true,"correctionSend":true}',  '["product","purchaseOrder"]'),
   ('OPEN_BANKING', 'FIN', '["ACCOUNT","TRANSACTION"]',
    '{"couponSync":false,"orderSend":false,"correctionSend":false}', '["account","transaction"]')
 ) AS p(provider, code, data_scope, capabilities, sync_keys)
