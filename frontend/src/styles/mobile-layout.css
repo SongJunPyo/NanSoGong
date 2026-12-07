@@ -12,9 +12,14 @@
 }
 
 /* 토스 POS 탭(iframe) 안에서는 앱 틀을 탭 전체 폭으로 넓힌다 (main.jsx 가 data-embedded 를 단다).
-   본문은 Screen 의 최대 폭(max-w-3xl)으로 가운데에 두고, 가운데 팝업은 아래에서 따로 제한한다. */
+   본문은 768px 로 묶어 가운데에 둔다. Screen 의 wide(max-w-6xl, 1152px)도 휴대폰용 한 줄 배치라 넓히지 않는다.
+   가운데 팝업 · 토스트는 아래에서 따로 제한한다. */
 :root[data-embedded] {
   --app-max-width: 100%;
+}
+
+:root[data-embedded] main[data-screen-scroll] {
+  max-width: 768px;
 }
 
 /* 인터넷이 끊긴 동안 맨 위 안내 띠(OfflineBanner) 높이만큼 화면을 내린다. */
@@ -69,6 +74,11 @@ body {
 :root[data-embedded] .fixed[role="dialog"].left-1\/2 {
   width: min(calc(var(--app-width) - 40px), 560px);
   max-width: min(calc(var(--app-width) - 40px), 560px);
+}
+
+/* 토스트(Toaster)도 탭 전체 폭으로 퍼지지 않게 가운데 팝업처럼 묶는다. */
+:root[data-embedded] [aria-live].fixed.inset-x-3 {
+  max-width: min(calc(var(--app-width) - 24px), 448px);
 }
 
 /* 처음 사용 안내의 큰 그림자가 양옆 여백까지 덮지 않게 한다. */

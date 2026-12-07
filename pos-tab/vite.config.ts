@@ -1,6 +1,6 @@
 import { defineConfig, loadEnv } from "vite";
 
-// .env (없으면 환경 변수) 의 웹앱 주소를 코드에 넣는다. 비어 있으면 아무것도 안 뜨는 탭이 만들어지므로 빌드를 멈춘다
+// 웹앱 주소를 셸 환경 변수 NSG_WEB_URL (없으면 .env) 에서 읽어 코드에 넣는다. 비어 있으면 아무것도 안 뜨는 탭이 만들어지므로 빌드를 멈춘다
 export default defineConfig(({ mode }) => {
   const url = (loadEnv(mode, ".", "NSG_").NSG_WEB_URL ?? "").trim().replace(/\/+$/, "");
   if (!/^https:\/\/\S+$/.test(url)) {

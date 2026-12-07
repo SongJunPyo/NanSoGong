@@ -24,7 +24,7 @@ try {
   document.documentElement.setAttribute('data-embedded', '')   // 비교조차 막히면 iframe 안이다
 }
 
-const SHOW_DEVTOOLS =new URLSearchParams(window.location.search).has('devtools')
+const SHOW_DEVTOOLS = new URLSearchParams(window.location.search).has('devtools')
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
@@ -36,3 +36,9 @@ createRoot(document.getElementById('root')).render(
     </QueryClientProvider>
   </StrictMode>,
 )
+
+// 📡 iframe 안이면 바깥 화면에 "웹앱이 떴다" 고 알린다. POS 탭(pos-tab/)은 이 신호를 받아야 안내 화면을 숨긴다
+// (iframe 은 불러오기에 실패해 브라우저 오류 화면이 떠도 load 를 내므로 load 만으로는 알 수 없다). 비밀 값이 없어 대상 출처는 가리지 않는다
+if (document.documentElement.hasAttribute('data-embedded')) {
+  window.parent.postMessage({ type: 'nsg-ready' }, '*')
+}

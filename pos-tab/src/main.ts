@@ -25,7 +25,14 @@ function open() {
   frame.src = __NSG_WEB_URL__; // 같은 주소를 다시 넣어도 새로 불러온다
 }
 
-frame.addEventListener("load", () => {
+/** 웹앱 출처. 이 출처에서 온 준비 신호만 믿는다 */
+const WEB_ORIGIN = new URL(__NSG_WEB_URL__).origin;
+
+// iframe 의 load 는 불러오기에 실패해 브라우저 오류 화면이 떠도 나므로 쓰지 않는다.
+// 웹앱(frontend/src/main.jsx)이 뜬 뒤 보내는 준비 신호를 받았을 때만 안내 화면을 숨긴다
+window.addEventListener("message", (event) => {
+  if (event.origin !== WEB_ORIGIN || event.source !== frame.contentWindow) return;
+  if (event.data?.type !== "nsg-ready") return;
   window.clearTimeout(timer);
   overlay.hidden = true;
 });
