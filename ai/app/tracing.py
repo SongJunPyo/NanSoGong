@@ -2,7 +2,7 @@
 
 - 켜고 끄기: LANGSMITH_TRACING (기본 꺼짐). pytest · CI 에서는 끈다 (tests/conftest.py).
 - 환경별 프로젝트: LANGSMITH_PROJECT (예: nansogong-local · nansogong-dev).
-- 민감정보: 공용 Client(hide_inputs · hide_outputs = mask) 하나로 보내기 전에 지운다.
+- 민감정보: 공용 Client(anonymizer = mask) 하나로 보내기 전에 지운다. 입력 · 출력 · 메타데이터 · 오류 메시지에 모두 걸린다 (#563).
   LangSmith SDK 가 붙이는 실행 환경 정보(환경변수 · 호스트 · 도커 · git 정보)도 보내지 않는다 (omit_traced_runtime_info).
   LangChain 추적기가 붙이는 다섯 가지는 올라간다 (extra.runtime: 라이브러리 이름 · 버전, OS 종류 · 커널 버전, Python 버전. #366 에서 확인).
 - 작업 한 번 실행 = 루트 실행 하나. 루트 실행 ID 를 여기서 정해(run_id) Spring 보고의 langsmithTraceId 로 보낸다.
@@ -91,7 +91,7 @@ def mask(data: Any) -> Any:
 
 def make_client(api_key: str, **kwargs: Any) -> Client:
     """민감정보를 지우고 보내는 LangSmith 클라이언트. 서비스 전체에서 하나만 만든다."""
-    return Client(api_key=api_key, hide_inputs=mask, hide_outputs=mask, omit_traced_runtime_info=True, **kwargs)
+    return Client(api_key=api_key, anonymizer=mask, omit_traced_runtime_info=True, **kwargs)
 
 
 @dataclass(frozen=True)
