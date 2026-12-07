@@ -2,25 +2,35 @@
 
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { IconCheck } from '@/components/Icons';
-import { useMall } from '@/lib/store';
-import { useHydrated } from '@/lib/useHydrated';
+import { fetchOrder, useMall, useMallReady } from '@/lib/store';
 import { num } from '@/lib/format';
-import { safeReturnUrl } from '@/lib/returnUrl';
 
 export default function SuccessView() {
-  const hydrated = useHydrated();
+  const hydrated = useMallReady();
   const orderNo = useSearchParams().get('orderNo');
-  const order = useMall((s) => s.orders.find((o) => o.orderNo === orderNo));
-  const member = useMall((s) => (order ? s.members[order.memberId] : null));
-  const rawReturnUrl = useMall((s) => (order ? s.checkouts[order.checkoutId]?.returnUrl : null));
-  const registeredReturnUrl = useMall((s) => (order ? s.connections?.[order.memberId]?.returnUrl : null));
-  // 연결 때 등록한 주소와 맞을 때만 돌려보낸다 (javascript: · 다른 도메인 차단)
-  const returnUrl = safeReturnUrl(rawReturnUrl, registeredReturnUrl);
+  const session = useMall((s) => s.session);
+  // 서버가 준 주문 · 돌아갈 주소. 돌아갈 주소는 서버가 연결 때 등록한 주소와 맞는지 확인한 뒤 ?checkoutId= 를 붙여 준다 (#482)
+  const [loaded, setLoaded] = useState(undefined);
   const [copied, setCopied] = useState(false);
 
-  if (!hydrated) return null;
+  useEffect(() => {
+    if (!hydrated) return undefined;
+    if (!session || !orderNo) {
+      setLoaded(null);
+      return undefined;
+    }
+    let alive = true;
+    fetchOrder(orderNo).then((r) => alive && setLoaded(r.ok ? r.data : null));
+    return () => {
+      alive = false;
+    };
+  }, [hydrated, session, orderNo]);
+
+  if (!hydrated || loaded === undefined) return null;
+  const order = loaded?.order;
+  const returnUrl = loaded?.returnUrl ?? null;
   if (!order || order.paymentStatus !== 'PAID') {
     return (
       <div className="wrap py-28 text-center">
@@ -37,7 +47,7 @@ export default function SuccessView() {
           <IconCheck width="32" height="32" />
         </span>
         <h1 className="mt-6 text-[26px] font-semibold tracking-[-0.03em]">주문을 완료했어요.</h1>
-        <p className="mt-2 text-[15px] text-ink-2">{member?.name}님의 주문이 정상적으로 완료되었습니다.</p>
+        <p className="mt-2 text-[15px] text-ink-2">{loaded.memberName}님의 주문이 정상적으로 완료되었습니다.</p>
 
         <dl className="mt-10 rounded-[6px] border border-line-soft text-left text-[15px]">
           <div className="flex items-center justify-between border-b border-line-soft px-6 py-4">

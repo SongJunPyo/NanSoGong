@@ -112,7 +112,13 @@ def test_requests_outside_the_contract_are_rejected(body):
 
 
 def test_actions_are_exactly_the_contract_list():
-    assert {a.value for a in BrowserAction} == {"open", "click", "type", "read", "finish"}
+    assert {a.value for a in BrowserAction} == {"open", "click", "type", "read", "finish", "abort"}
+
+
+def test_abort_uses_no_fields():
+    assert BrowserRequest.model_validate({"action": "abort", "path": None, "ref": None, "text": None}).action == "abort"
+    with pytest.raises(ValidationError):
+        BrowserRequest.model_validate({"action": "abort", "path": "/main", "ref": None, "text": None})
 
 
 # ---------- 응답 · 오류 규칙 ----------

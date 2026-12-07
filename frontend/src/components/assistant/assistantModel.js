@@ -2,7 +2,7 @@ import { activeTabForPath } from '../../utils/navigation.js'
 
 export const AI_FEATURES = [
   // 발주 추천은 재고 관리의 [AI 발주 추천] 팝업으로 연다 (#shortage-overview 로 오면 그 팝업이 열린다). goLabel: 다른 화면에서 보이는 이동 버튼 글자
-  { id: 'ORDER', label: 'AI 발주 추천', goLabel: 'AI 발주 추천 목록', description: '부족 재고와 적정 발주량 확인', to: '/inventory#shortage-overview', tab: '/inventory', also: ['/orders', '/receiving'], anchor: 'shortage-overview', guidance: '부족한 재고마다 발주처 · 추천 수량 · 예상 금액을 한눈에 확인해 보세요. 품목 줄의 [발주 신청]으로 바로 주문할 수 있어요.' },
+  { id: 'ORDER', label: 'AI 발주 추천', goLabel: 'AI 발주 추천 목록', description: '부족 재고와 적정 발주량 확인', to: '/inventory#shortage-overview', tab: '/inventory', also: ['/orders', '/receiving'], anchor: 'shortage-overview', guidance: '부족한 재고마다 발주처 · 추천 수량 · 예상 금액을 한눈에 확인해 보세요. 부족 품목을 눌러 [발주 추천 받기]로 살 곳과 수량을 받아 보세요.' },
   { id: 'MENU', label: 'AI 메뉴 추천', description: '재료·매출에 맞는 메뉴 추천', to: '/menu/recommendations#ai-menu-recommendations', tab: '/menu', anchor: 'ai-menu-recommendations', guidance: '매장 재료와 매출 흐름을 바탕으로 메뉴를 추천받을 수 있어요. 받은 추천과 근거를 함께 확인해 보세요!' },
   { id: 'SALES', label: 'AI 매출 진단', description: '매출 원인 진단과 운영 제안', to: '/finance#ai-sales-analysis', tab: '/finance', also: ['/sales'], anchor: 'ai-sales-analysis', highlightOnOpen: true, guidance: '강조된 박스의 AI 매출 진단 버튼을 눌러 매출 변화의 원인을 확인해 보세요. 화살표나 좌우 스와이프로 운영 제안도 확인할 수 있어요.' },
   { id: 'OPERATIONS', label: 'AI 운영 제안', description: '지금 확인할 매장 운영 제안', to: '/#ai-operations', tab: '/', also: ['/home/calm'], anchor: 'ai-operations', guidance: '지금 확인할 운영 제안과 부족 재고를 확인해 주세요. 더 보기에서 전체 제안을 볼 수 있습니다.' },
@@ -27,6 +27,8 @@ export function assistantReducer(state, action) {
       return assistantFeature(action.featureId) ? { ...state, pendingGuidedFeature: action.featureId, isBubbleOpen: false } : state
     case 'ARRIVE': {
       if (state.routeKey === action.key) return state
+      // AI 작업 완료 알림은 사장님이 확인하거나 닫을 때까지 화면을 옮겨도 남긴다
+      if (state.isBubbleOpen && state.mode === 'notice') return { ...state, routeKey: action.key, pendingGuidedFeature: null }
       const feature = assistantFeature(state.pendingGuidedFeature)
       const guided = feature && action.guidedTarget === feature.id && action.pathname === feature.to.split('#')[0]
       return { ...state, routeKey: action.key, pendingGuidedFeature: null, guidedArrivalKey: guided ? action.key : null, activeGuidedFeature: guided ? feature.id : null, isBubbleOpen: Boolean(guided), mode: 'guidance' }
@@ -35,6 +37,8 @@ export function assistantReducer(state, action) {
       const feature = assistantFeatureForPath(action.pathname)
       return { ...state, isBubbleOpen: true, guidedArrivalKey: null, mode: 'picker', activeGuidedFeature: feature?.id ?? null }
     }
+    case 'NOTICE':
+      return { ...state, isBubbleOpen: true, mode: 'notice', activeGuidedFeature: null, pendingGuidedFeature: null, guidedArrivalKey: null }
     case 'PICKER':
       return { ...state, isBubbleOpen: true, mode: 'picker' }
     case 'CLOSE':

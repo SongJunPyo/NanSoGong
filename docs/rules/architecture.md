@@ -2,7 +2,7 @@
 
 **Spring Boot가 업무 · 승인을 관리하고, Python · LangGraph가 AI 작업을 수행하는 구조**입니다. 사용자에게는 하나의 매장 운영 에이전트로 보입니다.
 
-- 이 문서는 **목표 구조**입니다. Python 서비스는 작업 접수 · 워커 · 레시피 초안 흐름부터 만들고 있습니다. 실행기는 코드 · 이미지(`ai/executor/` · `ai/Dockerfile.executor`)가 있고, 화면에서 결과를 읽는 부분과 배포가 남았습니다 (#462 · #467). 실행기와 주고받는 명령 · 결과는 [실행기 계약](../../contracts/executor/README.md)이 정합니다.
+- 이 문서는 **목표 구조**입니다. Python 서비스는 작업 접수 · 워커 · 레시피 초안 흐름부터 만들고 있습니다. 실행기는 코드 · 이미지(`ai/executor/` · `ai/Dockerfile.executor`)와 실행기 전용 EC2 배치(#467)가 있고, 실제 Spring · 데모 쇼핑몰로 확인하는 것이 남았습니다 (#462). 실행기와 주고받는 명령 · 결과는 [실행기 계약](../../contracts/executor/README.md)이 정합니다.
 - 온라인 쇼핑몰 발주의 주문 상대는 우리가 만들어 배포한 **데모 쇼핑몰**입니다 (#457). 실제 쇼핑몰(쿠팡 등) 주문은 하지 않습니다 ([미정 사항](#미정-사항)).
 - 실행 방법 · 환경 구성(local / dev / prod) · CI/CD는 [README](../../README.md)에 있습니다.
 
@@ -46,13 +46,13 @@ flowchart TD
 - Spring 이 실행기에 명령을 보낸다. 실행기는 받았음만 바로 답하고, 끝나면 결과를 Spring 에 보낸다. 명령 · 결과의 모양은 [실행기 계약](../../contracts/executor/README.md)을 따른다.
 - Spring 은 명령을 보낼 때 그 명령 하나에만 쓰는 토큰을 발급한다. AI 워커는 그 토큰으로 실행기의 브라우저 도구를 바로 부른다 (클릭마다 Spring 을 거치지 않는다). 브라우저 도구의 모양은 [브라우저 도구 계약](../../contracts/browser-tools/README.md)을 따른다.
 - 실행기에는 Claude API 키를 두지 않는다. 모델은 AI 워커만 부른다.
-- 실행기는 포트 10000(`EXECUTOR_PORT`)에서 명령과 브라우저 도구 요청을 받고, 결과 보고 · 연결 토큰 받기는 `SPRING_BASE_URL` 의 `/executor/**` 로 한다. AI 워커는 `EXECUTOR_BASE_URL` 로 실행기를 부른다 ([AI README 브라우저 실행기](../../ai/README.md#브라우저-실행기-executor-462)). Spring 이 실행기 주소를 아는 방법은 #408 에서 정한다.
+- 실행기는 포트 10000(`EXECUTOR_PORT`)에서 명령과 브라우저 도구 요청을 받고, 결과 보고 · 연결 토큰 받기는 `SPRING_BASE_URL` 의 `/executor/**` 로 한다. AI 워커는 `EXECUTOR_BASE_URL` 로 실행기를 부른다 ([AI README 브라우저 실행기](../../ai/README.md#브라우저-실행기-executor-462)). Spring 도 같은 이름의 값(`app.purchase.executor-base-url`)으로 실행기에 명령을 보낸다 (비었을 때는 [주문서 만들기](domain.md#온라인-쇼핑몰-주문-대기--주문서), #408).
 
 1. **일반 업무:** PWA → Spring → 도메인 service → DB. Python 장애나 실행기 오프라인이 기본 조회 · 수동 업무를 막지 않는다.
 2. **AI 요청:** PWA → Spring 권한 확인 → Python 작업 API (영속 수락) → 워커가 LangGraph 실행.
 3. **계산 · 검증:** LangGraph 도구 → Spring 내부 API → 도메인 service. Python은 업무 표를 직접 바꾸지 않는다.
 4. **제안:** 그래프 결과 → Spring 검증 · 버전 저장 → 승인 카드.
-5. **외부 실행:** 건별 승인 → Spring 승인 · 실행 기록 → 실행 → 결과 보고 → Spring 기록. 쿠폰 POS 등록 · 연동 거래처(`API`) 발주는 Spring 이 바로 보낸다.
+5. **외부 실행:** 건별 승인 → Spring 승인 · 실행 기록 → 실행 → 결과 보고 → Spring 기록. 쿠폰 POS 등록은 Spring 이 바로 보낸다. 오프라인 거래처는 API 연동을 하지 않는다: 단골 가게 발주는 사장님이 가게에 연락해 주문하고 결과를 입력한다 (#552 · #423).
 6. **온라인 쇼핑몰 발주:** 품목별 승인 → 쇼핑몰별 주문 대기 → 사장님 [주문서 만들기] → Spring 실행 기록 · 명령 `CREATE_CHECKOUT` → AI 워커가 브라우저 도구로 장바구니 · [주문하기] → 실행기가 주문서를 승인 범위와 대조해 링크 보고 → 사장님이 링크로 쇼핑몰 화면에서 결제 → Spring 이 `LIST_ORDERS` 로 결제를 확인해 기록 ([도메인 규칙 발주 실행](domain.md#발주-실행)).
 
 ## Spring과 Python의 경계
@@ -125,7 +125,7 @@ ml/에서 학습 · 검증
   | 배포 | `dev` 머지 때 SSM 원격 실행 (`infra/executor/run.sh`) | 앱과 따로인 CodeDeploy 배포 그룹 (앱 배포가 진행 중인 주문의 브라우저를 끄지 않게) |
 
   - 메타데이터(IMDS) hop limit 1 을 실행기 EC2 에만 건다. 컨테이너(브라우저) 안에서는 IAM 역할을 쓸 수 없다. 실행기는 쇼핑몰 쿠키 · 연결 토큰을 보관하지 않는다 (명령마다 받는 방식은 [미정 사항](#미정-사항)의 연결 토큰 보관).
-  - 실행기는 HTTP 10000(`EXECUTOR_PORT`)에서 받고, Spring 은 `SPRING_BASE_URL` 의 `/executor/**` 로 부른다 ([Spring 과 실행기](#전체-요청-흐름)). Spring 이 실행기 주소를 아는 방법만 #408 에서 정한다.
+  - 실행기는 HTTP 10000(`EXECUTOR_PORT`)에서 받고, Spring 은 `SPRING_BASE_URL` 의 `/executor/**` 로 부른다 ([Spring 과 실행기](#전체-요청-흐름)). Spring · AI 워커는 `EXECUTOR_BASE_URL` 로 실행기를 부른다 (dev · prod 값은 [비밀값 목록](../../infra/secrets/README.md)).
 - Python API · DB · Redis 포트를 인터넷에 공개하지 않는다. 내부 요청에는 서비스 인증과 작업 범위 검증을 적용한다. 워커는 ALB를 거치지 않고 같은 서버의 Spring을 부른다.
 - 매장당 실행기 변경 명령은 1개로 제한한다. 워커는 여러 개가 같은 작업 저장소를 나눠 쓴다. 한 작업은 선점 · 기한으로 한 워커만 처리하고, 기한이 지나면 다른 워커가 체크포인트에서 이어 간다 ([DB 규칙 AI 작업 저장소](db.md#ai-작업-저장소-ai-스키마)).
 - 정기 작업은 Spring `@Scheduled` + ShedLock(Asia/Seoul)으로 시작한다. LangGraph가 스케줄러를 대신하지 않는다.
@@ -142,7 +142,7 @@ ml/에서 학습 · 검증
 | 금융 안내 AI 설명의 Spring ↔ Python 내부 API·실행 흐름 | 미정. 별도 계약 확정 전까지 미구현이며 계산·후보 선택의 책임은 [금융 안내 시연](#금융-안내-시연)을 따른다 |
 | 실제 웹 조작을 별도 실행기가 담당 | 설계에 반영 |
 | 실행기 위치 · 형태 | 결정: dev · prod 각각 전용 EC2 1대의 Playwright 컨테이너, 별도 보안 그룹 ([배포 범위](#배포-범위)). 구현은 #462 |
-| 실행기 포트 · 서로의 주소를 아는 방법 | 결정: 실행기 10000(`EXECUTOR_PORT`), 실행기 → Spring 은 `SPRING_BASE_URL` 의 `/executor/**` (dev = dev 서버 8080, prod = 외부 ALB `https://<ApiDomainName>`, #467), AI 워커 → 실행기는 `EXECUTOR_BASE_URL` (#555). Spring → 실행기 주소를 아는 방법만 미정 (#408) |
+| 실행기 포트 · 서로의 주소를 아는 방법 | 결정: 실행기 10000(`EXECUTOR_PORT`), 실행기 → Spring 은 `SPRING_BASE_URL` 의 `/executor/**` (dev = dev 서버 8080, prod = 외부 ALB `https://<ApiDomainName>`, #467), AI 워커 → 실행기는 `EXECUTOR_BASE_URL` (#555), Spring → 실행기도 같은 `EXECUTOR_BASE_URL` (#408) |
 | 주문 상대 쇼핑몰 | 결정: 데모 쇼핑몰 (#457). 실제 쇼핑몰(쿠팡 등) 주문은 하지 않는다 (약관 · 자동화 차단 문제) |
 | 쇼핑몰 연결(로그인) 방식 | 결정: 데모 쇼핑몰의 "난소공과 연결하기"(OAuth 흉내)로 연결 토큰을 받는다. 비밀번호는 저장하지 않는다. 돌아갈 주소는 연결할 때 등록한다 (#457) |
 | 연결 토큰 보관 | 결정: Spring 이 암호화해 Redis 에 둔다 (토큰 만료와 같은 TTL). DB 에는 `auth_ref` 만 둔다 (#457). 암호화 키는 기존 `CREDENTIAL_ENCRYPTION_KEY` (AES-256-GCM, #465). 실행기는 명령 전용 토큰으로 `/executor/commands/{id}/mall-session` 에서 받는다 ([쇼핑몰 연결](domain.md#쇼핑몰-연결)) |

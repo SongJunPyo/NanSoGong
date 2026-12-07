@@ -7,6 +7,7 @@ import StoreSwitcher from '@/components/common/StoreSwitcher'
 import ScreenPullToRefresh from '@/components/common/ScreenPullToRefresh'
 import { activeTabForPath } from '@/utils/navigation'
 import AiFeatureAssistant from '@/components/assistant/AiFeatureAssistant'
+import AiJobAlerts from '@/components/assistant/AiJobAlerts'
 import { useStoreScope } from '@/hooks/useStoreScope'
 import { useAiAssistantStore } from '@/store/useAiAssistantStore'
 
@@ -144,6 +145,7 @@ export function DesktopNav() {
         ))}
       </nav>
       {memberId && storeId && <AiFeatureAssistant key={`${memberId}:${sessionEpoch}:${storeId}`} />}
+      {memberId && storeId && <AiJobAlerts key={`alerts:${memberId}:${sessionEpoch}:${storeId}`} />}
     </aside>
   )
 }

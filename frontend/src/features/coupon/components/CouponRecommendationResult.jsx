@@ -20,7 +20,8 @@ export default function CouponRecommendationResult({ id, onSuggestionChange, onC
   const query = useCouponSuggestion(id)
   const menuNames = useMenuNames()
   // 다시 추천은 이 단계에 둔다: 새 버전이 저장되면 이 추천은 대체됨(SUPERSEDED)이 되어 요청 칸이 사라지지만, 진행 · 이동은 계속돼야 한다
-  const regen = useCouponRegenerate(id)
+  // 다시 들어와도 진행 중인 다시 추천을 이어서 보여 준다 (다시 추천받을 수 있는 추천일 때만 찾는다)
+  const regen = useCouponRegenerate(id, { findRunning: canRegenerate(query.data) })
   const navigate = useNavigate()
   useEffect(() => {
     if (!regen.suggestionId) return
@@ -101,7 +102,8 @@ export default function CouponRecommendationResult({ id, onSuggestionChange, onC
       {s.status === 'SUPERSEDED' && <P tone="mute">더 새로운 버전이 있어요. 쿠폰 화면에서 최신 추천을 확인해 주세요.</P>}
       <div className="flex flex-nowrap gap-1.5 border-t border-line pt-4 sm:gap-2">
         {canDecide(s) && <Button full={false} className="h-10! min-w-0 flex-1 px-2! text-[11px]! whitespace-nowrap sm:flex-none sm:px-4! sm:text-[13px]!" to={`/promotions/${s.suggestionId}/approve`}>발행 여부 결정</Button>}
-        {canEdit(s) && <Button full={false} className="h-10! min-w-0 flex-1 px-2! text-[11px]! whitespace-nowrap sm:flex-none sm:px-4! sm:text-[13px]!" variant="outline" to={`/promotions/${s.suggestionId}/edit`}>조건 수정</Button>}
+        {/* AI 가 다시 추천하는 중에는 고친 버전이 곧 대체되므로 서버가 막는다(409) → 버튼을 끈다 */}
+        {canEdit(s) && <Button full={false} className="h-10! min-w-0 flex-1 px-2! text-[11px]! whitespace-nowrap sm:flex-none sm:px-4! sm:text-[13px]!" variant="outline" to={regen.running ? undefined : `/promotions/${s.suggestionId}/edit`} disabled={regen.running}>조건 수정</Button>}
         <Button full={false} className="h-10! min-w-0 flex-1 px-2! text-[11px]! whitespace-nowrap sm:flex-none sm:px-4! sm:text-[13px]!" variant="outline" to={onClose ? undefined : "/benefits"} onClick={onClose}>{onClose ? '닫기' : '쿠폰 목록으로'}</Button>
       </div>
     </>

@@ -8,11 +8,12 @@ import CartAddModal from './CartAddModal';
 import { IconCart } from './Icons';
 import { DELIVERY } from '@/data/products';
 import { num } from '@/lib/format';
+import { cardAttrs } from '@/lib/facts';
 
 export default function ProductCard({ product }) {
   const [open, setOpen] = useState(false);
   return (
-    <article className="group min-w-0" aria-label={product.name}>
+    <article className="group min-w-0" aria-label={product.name} {...cardAttrs(product)}>
       <Link href={`/goods/${product.no}`} className="block overflow-hidden rounded-[4px]">
         <div className="transition-transform duration-300 group-hover:scale-[1.03]">
           <PackShot product={product} soldOut={product.isSoldOut} />

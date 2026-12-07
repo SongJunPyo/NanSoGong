@@ -5,9 +5,11 @@ import { Button } from '@/components/common/ui'
 import { EmptyState } from '@/components/ui/empty-state'
 import { jobFailText, jobView } from '@/features/purchase/suggestionModel'
 import { useSuggestionJob } from '@/features/purchase/suggestionQueries'
+import { useStoreScope } from '@/hooks/useStoreScope'
+import { aiJobScope, useAiJobNoticeStore, useAiSheetOpen } from '@/store/useAiJobNoticeStore'
 
 /**
- * 24-2 AI 가 후보를 찾는 중 (#466) — [발주 신청]으로 시작한 작업을 2초마다 보고, 제안이 저장되면 그 제안(24-1)으로 바꾼다
+ * 24-2 AI 가 후보를 찾는 중 (#466) — [발주 추천 받기]로 시작한 작업을 2초마다 보고, 제안이 저장되면 그 제안(24-1)으로 바꾼다
  *   ?item=우유 : 화면에 보여 줄 품목 이름 (작업 응답에는 품목 이름이 없다)
  */
 export default function SuggestionJobPage() {
@@ -17,6 +19,15 @@ export default function SuggestionJobPage() {
   const job = useSuggestionJob(jobId)
   const view = jobView(job.data)
   const item = params.get('item')
+  // 이 화면이 결과로 바로 넘어가므로, 보고 있는 동안 끝나면 AI 도우미가 따로 알리지 않는다
+  useAiSheetOpen(`PURCHASE:${jobId}`, true)
+  const { memberId, storeId } = useStoreScope()
+  const finished = Boolean(job.data) && view.state !== 'running'
+
+  // 이 화면이 끝난 것을 먼저 보면, 넘어가기 전에 기기에서 지운다 (AiJobAlerts 가 뒤늦게 보고 알리지 않게)
+  useEffect(() => {
+    if (finished) useAiJobNoticeStore.getState().forgetJob(aiJobScope(memberId, storeId), 'PURCHASE', jobId)
+  }, [finished, memberId, storeId, jobId])
 
   useEffect(() => {
     if (view.state === 'done') navigate(`/orders/recommendation/${view.suggestionId}`, { replace: true })

@@ -4,10 +4,12 @@ import com.nansogong.dto.AgentJobResponse;
 import com.nansogong.dto.AgentSuggestionResponse;
 import com.nansogong.dto.PurchaseEditRequest;
 import com.nansogong.dto.PurchaseNeedResponse;
+import com.nansogong.dto.PurchasePlanRequest;
 import com.nansogong.dto.PurchaseSuggestStartRequest;
 import com.nansogong.dto.PurchaseSuggestStartResponse;
 import com.nansogong.dto.PurchaseSuggestionPayload;
 import com.nansogong.model.AgentJobType;
+import com.nansogong.model.PurchaseDesignatedOutcome;
 import com.nansogong.model.PurchaseEditReason;
 import com.nansogong.model.PurchaseOrderChannel;
 import com.nansogong.model.PurchaseSuggestSkipReason;
@@ -21,6 +23,9 @@ import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
@@ -37,7 +42,8 @@ import java.util.stream.Collectors;
  * 발주 신청 = AI 발주 제안 시작 (#305 · #463, 구현-3-8 · UF-12) · 추천안 직접 수정 · 재생성 (#400, 구현-3-10).
  * 품목 하나 = 작업 하나 = 제안 하나 (#452 결정 1). 제안은 후보 목록을 갖고, 사장님은 후보 하나를 골라 승인한다.
  * 작업 행 request_params = { supplierId: 그 품목의 주 거래처, itemIds: [itemId] } (에이전트 쪽 PurchaseTarget 모양 그대로), 작업 입력은 빈 객체.
- * 단골 가게(MANUAL) · 주 거래처 없음 · 필요량 없음은 작업에 넣지 않고 사유를 준다.
+ * 단골 가게(MANUAL, #423)는 AI 작업 없이 Spring 이 발주 필요량으로 바로 제안을 만든다 (온라인으로 상품 · 가격을 확인할 수 없다).
+ * 주 거래처 없음 · 필요량 없음은 작업에 넣지 않고 사유를 준다.
  * Python 호출이 있어 트랜잭션을 걸지 않는다 (작업 행은 AgentJobStartService 가 따로 커밋한다).
  */
 @Service
@@ -46,12 +52,14 @@ public class PurchaseSuggestService {
 
     /** 열린 제안: 사장님이 아직 결정하지 않은 버전. 발주 제안은 보완 필요(NEEDS_FIX)를 만들지 않는다 */
     private static final Set<SuggestionStatus> OPEN = EnumSet.of(SuggestionStatus.PENDING, SuggestionStatus.ON_HOLD);
+    private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
     private final StoreService storeService;
     private final PurchaseNeedService purchaseNeedService;
     private final AgentJobStartService agentJobStartService;      // AI 작업 시작은 에이전트 쪽 service 로만
     private final AgentSuggestionService agentSuggestionService;
     private final PurchasePlanService purchasePlanService;
+    private final PurchaseOrderService purchaseOrderService;
     private final JsonMapper jsonMapper;
     private final Validator validator;
 
@@ -74,8 +82,9 @@ public class PurchaseSuggestService {
     /**
      * 발주 신청 (요청 순서대로 품목마다). 없거나 다른 매장 · 사용 중지 품목이 하나라도 있으면 404, 남의 매장이면 403.
      * 1. 그 품목에 열린 제안(검토 대기 · 보류)이 있으면 새로 만들지 않고 그 제안 번호를 준다 (#457 결정 3)
-     * 2. 필요량 없음 · 주 거래처 없음 · 단골 가게는 skipped
-     * 3. 아니면 작업을 시작한다. 같은 업무 키 작업이 진행 중이면 그 작업을 준다 (created = false)
+     * 2. 필요량 없음 · 주 거래처 없음은 skipped. 단골 가게는 구매 수량을 계산하지 못했으면(포장 규격 없음) skipped
+     * 3. 단골 가게는 AI 없이 바로 제안을 저장하고 그 제안 번호를 준다 (#423, job = null)
+     * 4. 아니면 작업을 시작한다. 같은 업무 키 작업이 진행 중이면 그 작업을 준다 (created = false)
      * Python 에 넘기지 못하면 AgentJobStartService 가 503 · 500 을 던진다 — 그 전에 시작한 품목 작업은 남고, 다시 누르면 그 작업을 준다
      */
     public PurchaseSuggestStartResponse start(Long memberId, Long storeId, PurchaseSuggestStartRequest request) {
@@ -98,12 +107,18 @@ public class PurchaseSuggestService {
                         false, null, open.get().suggestionId()));
                 continue;
             }
-            PurchaseSuggestSkipReason reason = !positive(need.needQty()) ? PurchaseSuggestSkipReason.NO_NEED
+            boolean manual = need.orderChannel() == PurchaseOrderChannel.MANUAL;
+            PurchaseSuggestSkipReason reason = !positive(need.needQty()) || (manual && !positive(need.orderQty())) ? PurchaseSuggestSkipReason.NO_NEED
                     : need.supplierId() == null ? PurchaseSuggestSkipReason.NO_SUPPLIER
-                    : need.orderChannel() == PurchaseOrderChannel.MANUAL ? PurchaseSuggestSkipReason.MANUAL_SUPPLIER
                     : null;
             if (reason != null) {
                 skipped.add(new PurchaseSuggestStartResponse.Skipped(itemId, need.name(), reason, need.reasons()));
+                continue;
+            }
+            if (manual) {
+                AgentSuggestionResponse saved = saveManual(storeId, key, need, null);
+                started.add(new PurchaseSuggestStartResponse.Started(itemId, need.name(), need.supplierId(), need.supplierName(),
+                        true, null, saved.suggestionId()));
                 continue;
             }
             Map<String, Object> params = Map.of("supplierId", need.supplierId(), "itemIds", List.of(itemId));
@@ -166,7 +181,8 @@ public class PurchaseSuggestService {
         if (removed.isEmpty() && changed.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "바뀐 것이 없어요");
         }
-        kept.sort(Comparator.comparing(PurchaseSuggestionPayload.Candidate::totalAmount));   // 안정 정렬: 같으면 원래 순서
+        // 안정 정렬: 같으면 원래 순서. 금액을 모르는 단골 가게 줄은 뒤로
+        kept.sort(Comparator.comparing(PurchaseSuggestionPayload.Candidate::totalAmount, Comparator.nullsLast(Comparator.naturalOrder())));
         PurchaseSuggestionPayload edited = new PurchaseSuggestionPayload(payload.itemId(), payload.designated(), List.copyOf(kept));
 
         Map<String, Object> evidence = new LinkedHashMap<>(base.evidence() == null ? Map.of() : base.evidence());
@@ -192,7 +208,7 @@ public class PurchaseSuggestService {
      *   작업을 시작하지 않고 409 (#403 리뷰 3: 시작 뒤 Python 맥락 조회에서 실패하면 사장님이 이유를 모른다)
      * - 같은 업무 키로 AI 작업이 진행 중이면 409
      */
-    public AgentJobResponse regenerate(Long memberId, Long storeId, Long suggestionId) {
+    public Regenerated regenerate(Long memberId, Long storeId, Long suggestionId) {
         AgentSuggestionResponse base = purchaseSuggestion(memberId, storeId, suggestionId);
         String key = agentSuggestionService.checkRegenerable(storeId, suggestionId, SuggestionType.PURCHASE);
         PurchaseSuggestionPayload payload = PurchaseApprovalService.payloadOf(jsonMapper, validator, base.payload());
@@ -201,13 +217,87 @@ public class PurchaseSuggestService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 끝난 추천 흐름의 추천안이에요. 새로 발주 신청해 주세요");
         }
         Long supplierId = payload.designated().supplierId();
+        if (payload.hasManualLine()) {
+            return new Regenerated(null, regenerateManual(storeId, key, itemId, supplierId, suggestionId));
+        }
         purchasePlanService.context(storeId, supplierId, List.of(itemId));   // 작업이 맥락 조회에서 실패할 상태면 여기서 409
         Map<String, Object> params = Map.of("supplierId", supplierId, "itemIds", List.of(itemId), "baseSuggestionId", suggestionId);
         AgentJobStartService.Started started = agentJobStartService.start(storeId, memberId, AgentJobType.PURCHASE_SUGGEST, key, params, Map.of());
         if (!started.created()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "AI 가 다시 추천하는 중이에요. 끝난 뒤 요청해 주세요");
         }
-        return started.job();
+        return new Regenerated(started.job(), null);
+    }
+
+    /** 재생성 결과: AI 작업을 시작했으면 job (202), 단골 가게 제안을 바로 다시 계산했으면 suggestion (201) */
+    public record Regenerated(AgentJobResponse job, AgentSuggestionResponse suggestion) {}
+
+    // ---- 단골 가게 제안 (#423): AI 없이 발주 필요량 · 지난 단가 · 배송 기간으로 만든다 ----
+
+    /**
+     * 단골 가게 재생성 = 지금 필요량으로 다시 계산한 새 버전 (REGENERATE_REQUESTED, 부모 = 기준). AI 를 부르지 않는다.
+     * 품목의 주 거래처가 그 단골 가게가 아니게 됐거나(바뀜 · 없어짐 · 단골 가게가 아님) 구매 수량을 계산할 수 없으면 409
+     */
+    private AgentSuggestionResponse regenerateManual(Long storeId, String key, Long itemId, Long supplierId, Long baseSuggestionId) {
+        PurchaseNeedResponse need = purchaseNeedService.needsOf(storeId, List.of(itemId)).stream().findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "품목을 찾을 수 없어요 (사용 중지된 품목은 다시 계산할 수 없어요)"));
+        if (!supplierId.equals(need.supplierId()) || need.orderChannel() != PurchaseOrderChannel.MANUAL) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "품목의 주 거래처가 바뀌었어요. 새로 발주 신청해 주세요");
+        }
+        if (!positive(need.needQty()) || !positive(need.orderQty())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "지금은 발주 필요량이 없거나 계산할 수 없어요: " + need.reasons());
+        }
+        return saveManual(storeId, key, need, baseSuggestionId);
+    }
+
+    private AgentSuggestionResponse saveManual(Long storeId, String key, PurchaseNeedResponse need, Long baseSuggestionId) {
+        BigDecimal lastUnitPrice = purchaseOrderService.lastUnitPricesOf(storeId, need.supplierId(), List.of(need.itemId())).get(need.itemId());
+        PurchaseSuggestionPayload payload = manualPayload(need, lastUnitPrice, LocalDate.now(KST));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> payloadMap = jsonMapper.convertValue(payload, Map.class);
+        PurchaseSuggestionPayload.Candidate line = payload.candidates().getFirst();
+        String summary = need.supplierName() + "에 " + line.qty() + (need.purchaseUnit() == null ? "개" : need.purchaseUnit()) + " 주문"
+                + (line.totalAmount() == null ? " (산 적이 없어 금액은 주문 뒤 입력)" : " (예상 " + line.totalAmount().setScale(0, RoundingMode.HALF_UP).toPlainString() + "원)");
+        return agentSuggestionService.saveBySystem(storeId, key, SuggestionType.PURCHASE, need.name() + " 발주", summary,
+                payloadMap, manualEvidence(need, lastUnitPrice), baseSuggestionId);
+    }
+
+    /**
+     * 단골 가게 제안 payload (후보 = 단골 가게 줄 하나 C1). 상품 코드 · 판매자 · 옵션 · 확인 시각 · 배송비는 없다.
+     * - 수량 = 발주 필요량의 구매 수량 (⌈필요량 ÷ pack_size⌉), 상품 1개 양 = pack_size
+     * - 예상 단가 = 같은 가게 마지막 발주의 관리 단위 단가 × pack_size (원 단위 반올림). 산 적이 없으면 null → 금액도 null (0원으로 채우지 않는다)
+     * - 도착 예정일 = 오늘 + 거래처 배송 기간 (모르면 null)
+     */
+    static PurchaseSuggestionPayload manualPayload(PurchaseNeedResponse need, BigDecimal lastUnitPrice, LocalDate today) {
+        int qty = need.orderQty().setScale(0, RoundingMode.UP).intValueExact();
+        BigDecimal packSize = need.packSize();
+        BigDecimal unitPrice = lastUnitPrice == null ? null : lastUnitPrice.multiply(packSize).setScale(0, RoundingMode.HALF_UP);
+        BigDecimal lineAmount = unitPrice == null ? null : unitPrice.multiply(BigDecimal.valueOf(qty));
+        LocalDate arrival = need.leadTimeDays() == null ? null : today.plusDays(need.leadTimeDays());
+        PurchaseSuggestionPayload.Candidate line = new PurchaseSuggestionPayload.Candidate("C1", need.supplierId(), null, null, need.name(),
+                null, null, null, qty, packSize, unitPrice, null, arrival, null, null, lineAmount, lineAmount);
+        return new PurchaseSuggestionPayload(need.itemId(),
+                new PurchasePlanRequest.Designated(need.supplierId(), null, PurchaseDesignatedOutcome.MANUAL_SUPPLIER), List.of(line));
+    }
+
+    /** 단골 가게 제안 근거: 발주 필요량 계산 값 + 예상 단가 · 배송 기간의 출처 */
+    private static Map<String, Object> manualEvidence(PurchaseNeedResponse need, BigDecimal lastUnitPrice) {
+        Map<String, Object> needMap = new LinkedHashMap<>();
+        needMap.put("targetQty", need.targetQty());
+        needMap.put("estimatedQty", need.estimatedQty());
+        needMap.put("incomingQty", need.incomingQty());
+        needMap.put("needQty", need.needQty());
+        needMap.put("packSize", need.packSize());
+        needMap.put("orderQty", need.orderQty());
+        needMap.put("reasons", need.reasons());
+        Map<String, Object> manual = new LinkedHashMap<>();
+        manual.put("lastUnitPrice", lastUnitPrice);          // 관리 단위 1당, 없으면 null
+        manual.put("leadTimeDays", need.leadTimeDays());
+        Map<String, Object> evidence = new LinkedHashMap<>();
+        evidence.put("source", "SYSTEM");
+        evidence.put("need", needMap);
+        evidence.put("manual", manual);
+        return evidence;
     }
 
     /** 내 매장의 발주 추천안 (다른 매장 403, 없거나 다른 유형 404) */

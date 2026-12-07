@@ -198,4 +198,77 @@ FROM (SELECT t.item_id, -sum(t.qty_delta) / 28 AS daily FROM inventory_transacti
      supplier sp
 WHERE it.item_id = x.item_id AND sp.supplier_id = it.default_supplier_id;
 
+-- 8) A 시연 재고: 적재 시각에 재고 조사(COUNT) 한 번 → 부족 5개 · 남는 재료 2개 · 나머지 충분
+--   주간 계획만으로는 적재한 주의 발주가 어제까지 쓴 양으로만 잡혀 거의 모든 품목이 부족으로 보인다
+--   부족 기준은 서버가 매일 다시 정한다 (InventoryReorderPointCalculator): 최근 90일 동안 n일(배송 기간 + 여유 1일) 실제 소모의 95% 분위수.
+--   같은 방식으로 기준을 어림하고(rp) 그 배수로 실사 수량을 정한다
+--     부족: 우유 ×0.2 (거의 바닥) · 식빵 ×0.35 · 컵뚜껑 ×0.4 · 바닐라시럽 ×0.45 · 계란 ×0.5
+--           (우유 · 바닐라시럽 · 계란 = 쇼핑몰 발주, 식빵 · 컵뚜껑 = 다온베이커리포장 전화 주문)
+--     남는 재료: 크림치즈 25일 · 콜드브루원액 20일 치 (단가 오르기 전에 많이 사 둠 → 신메뉴 추천 근거)
+--     나머지: 기준 ×2.5
+--   🚨 금요일 · 토요일에 적재하면 서버가 다음 날(주말) 예측으로 기준을 낮춰 배송 0일 품목(식빵 · 컵뚜껑)이 부족에서 빠질 수 있다
+CREATE TEMP TABLE demo_a_target AS
+WITH a AS (SELECT store_id FROM demo_s WHERE code = 'A'),
+days AS (SELECT gs::date AS d FROM generate_series(current_date - 90, current_date - 1, interval '1 day') AS gs),
+use AS (
+  SELECT it.item_id, dd.d, COALESCE(-sum(t.qty_delta), 0) AS q
+  FROM item it CROSS JOIN days dd
+  LEFT JOIN inventory_transaction t
+         ON t.item_id = it.item_id AND t.txn_type IN ('SALE', 'CANCEL')
+        AND t.occurred_at >= dd.d AND t.occurred_at < dd.d + 1
+  WHERE it.store_id = (SELECT store_id FROM a)
+  GROUP BY 1, 2
+),
+win AS (
+  SELECT u.item_id, u.d, u.q, lead(u.q) OVER (PARTITION BY u.item_id ORDER BY u.d) AS q_next FROM use u
+),
+rp AS (
+  SELECT it.item_id, it.name, it.unit, sp.lead_time_days + 1 AS n,
+         percentile_cont(0.95) WITHIN GROUP (ORDER BY CASE WHEN sp.lead_time_days + 1 = 1 THEN w.q ELSE w.q + w.q_next END) AS rp,
+         avg(w.q) AS daily
+  FROM win w JOIN item it ON it.item_id = w.item_id JOIN supplier sp ON sp.supplier_id = it.default_supplier_id
+  WHERE sp.lead_time_days + 1 = 1 OR w.q_next IS NOT NULL
+  GROUP BY 1, 2, 3, 4
+)
+SELECT rp.item_id, rp.name, rp.n, rp.rp, rp.daily,
+       CASE rp.name WHEN '우유' THEN 'SHORT' WHEN '식빵' THEN 'SHORT' WHEN '컵뚜껑' THEN 'SHORT'
+                    WHEN '바닐라시럽' THEN 'SHORT' WHEN '계란' THEN 'SHORT'
+                    WHEN '크림치즈' THEN 'SURPLUS' WHEN '콜드브루원액' THEN 'SURPLUS' ELSE 'ENOUGH' END AS kind,
+       round(CASE rp.name WHEN '우유' THEN rp.rp * 0.2 WHEN '식빵' THEN rp.rp * 0.35 WHEN '컵뚜껑' THEN rp.rp * 0.4
+                          WHEN '바닐라시럽' THEN rp.rp * 0.45 WHEN '계란' THEN rp.rp * 0.5
+                          WHEN '크림치즈' THEN rp.daily * 25 WHEN '콜드브루원액' THEN rp.daily * 20
+                          ELSE rp.rp * 2.5 END
+             / CASE WHEN rp.unit = 'EA' THEN 1 ELSE 10 END) * CASE WHEN rp.unit = 'EA' THEN 1 ELSE 10 END AS qty
+FROM rp;
+
+-- 부족 품목은 아직 도착하지 않은 발주를 없앤다 (입고 예정이 있으면 발주 필요 목록 · 쿠폰 재고 확인에서 부족으로 보지 않는다)
+DELETE FROM purchase_order_item poi
+USING demo_a_target t
+WHERE poi.item_id = t.item_id AND t.kind = 'SHORT' AND poi.line_status <> 'RECEIVED';
+DELETE FROM purchase_order po
+WHERE po.store_id = (SELECT store_id FROM demo_s WHERE code = 'A')
+  AND NOT EXISTS (SELECT 1 FROM purchase_order_item poi WHERE poi.purchase_order_id = po.purchase_order_id);
+UPDATE purchase_order po
+SET subtotal = x.subtotal, shipping_fee = CASE WHEN x.subtotal >= 50000 THEN 0 ELSE 3000 END,
+    total_amount = x.subtotal + CASE WHEN x.subtotal >= 50000 THEN 0 ELSE 3000 END
+FROM (SELECT purchase_order_id, round(sum(quantity * unit_price)) AS subtotal FROM purchase_order_item GROUP BY 1) AS x
+WHERE po.purchase_order_id = x.purchase_order_id AND po.status = 'SHIPPING'
+  AND po.store_id = (SELECT store_id FROM demo_s WHERE code = 'A');
+
+INSERT INTO stock_count (store_id, item_id, count_type, estimated_qty, counted_qty, counted_at, memo, created_at)
+SELECT it.store_id, t.item_id, 'COUNT',
+       lc.counted_qty + COALESCE((SELECT sum(x.qty_delta) FROM inventory_transaction x
+                                  WHERE x.item_id = t.item_id AND x.occurred_at > lc.counted_at AND x.occurred_at <= now() - interval '5 minutes'), 0),
+       t.qty, now() - interval '5 minutes', '시연 전 재고 조사', now() - interval '5 minutes'
+FROM demo_a_target t JOIN item it ON it.item_id = t.item_id
+CROSS JOIN LATERAL (SELECT sc.counted_qty, sc.counted_at FROM stock_count sc
+                    WHERE sc.item_id = t.item_id ORDER BY sc.counted_at DESC LIMIT 1) AS lc;
+
+-- 서버가 다시 정하기 전까지 화면이 같은 결과를 보이게 A 의 기준도 같은 어림값으로 맞춘다
+UPDATE item it
+SET reorder_point = round(t.rp::numeric, 3),
+    policy_basis  = it.policy_basis || jsonb_build_object('basis', '최근 90일 ' || t.n || '일 소모의 95% 분위수', 'protectionDays', t.n),
+    updated_at = now()
+FROM demo_a_target t WHERE it.item_id = t.item_id;
+
 ANALYZE inventory_transaction;

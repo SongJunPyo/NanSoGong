@@ -16,17 +16,15 @@ export default function SignupForm() {
   const router = useRouter();
   const params = useSearchParams();
   const signup = useMall((s) => s.signup);
-  const login = useMall((s) => s.login);
   const [error, setError] = useState('');
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
     const form = Object.fromEntries(new FormData(e.currentTarget).entries());
     const empty = FIELDS.find((f) => !String(form[f.name] ?? '').trim());
     if (empty) return setError(`${empty.label}을(를) 입력해주세요`);
-    const res = signup(form);
+    const res = await signup(form);
     if (!res.ok) return setError(res.message);
-    login(form.loginId, form.password);
     const next = params.get('internalUrl');
     router.replace(next && next.startsWith('/') && !next.startsWith('//') ? next : '/mypage/address');
     return undefined;
@@ -44,7 +42,7 @@ export default function SignupForm() {
       ))}
       {error && <p role="alert" className="mt-2 text-[13px] text-sale">{error}</p>}
       <p className="mt-4 text-[12px] leading-relaxed text-ink-3">
-        시연용 쇼핑몰이에요. 실제 이름 · 연락처 대신 가상의 정보를 입력해 주세요. 입력한 정보는 이 브라우저에만 저장돼요.
+        시연용 쇼핑몰이에요. 실제 이름 · 연락처 대신 가상의 정보를 입력해 주세요. 입력한 정보는 시연용 서버에 저장돼요.
       </p>
       <button type="submit" className="btn btn-primary mx-auto mt-8 flex h-[54px] w-[240px]">가입하기</button>
     </form>

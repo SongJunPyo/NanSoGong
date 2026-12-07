@@ -2,27 +2,40 @@
 
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Logo from '@/components/Logo';
-import { useMall } from '@/lib/store';
-import { useHydrated } from '@/lib/useHydrated';
+import { fetchOrder, useMall, useMallReady } from '@/lib/store';
 import { paymentByPath } from '@/lib/payment';
 import { num } from '@/lib/format';
 
 // 결제사 화면 흉내. 실제 결제 연동은 없다. 승인 = 결제 완료, 취소 = 주문서로 돌아감.
 export default function ProcessView({ method }) {
-  const hydrated = useHydrated();
+  const hydrated = useMallReady();
   const router = useRouter();
   const params = useSearchParams();
   const orderNo = params.get('orderNo');
-  const order = useMall((s) => s.orders.find((o) => o.orderNo === orderNo));
   const session = useMall((s) => s.session);
   const completePayment = useMall((s) => s.completePayment);
   const cancelPayment = useMall((s) => s.cancelPayment);
+  const [order, setOrder] = useState(undefined);   // undefined 읽는 중 · null 없음
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState('');
   const pm = paymentByPath(method);
 
-  if (!hydrated) return null;
+  useEffect(() => {
+    if (!hydrated) return undefined;
+    if (!session || !orderNo) {
+      setOrder(null);
+      return undefined;
+    }
+    let alive = true;
+    fetchOrder(orderNo).then((r) => alive && setOrder(r.ok ? r.data.order : null));
+    return () => {
+      alive = false;
+    };
+  }, [hydrated, session, orderNo]);
+
+  if (!hydrated || order === undefined) return null;
 
   if (!order || !pm || order.memberId !== session || order.paymentStatus !== 'PENDING') {
     return (
@@ -53,13 +66,15 @@ export default function ProcessView({ method }) {
           <p className="mt-6 rounded-[6px] bg-brand-tint px-4 py-3 text-[13px] leading-relaxed text-brand-deep">
             실제 돈은 빠져나가지 않아요. 승인을 누르면 주문이 결제 완료로 바뀌어요.
           </p>
+          {failed && <p role="alert" className="mt-4 text-[13px] text-sale">{failed}</p>}
           <div className="mt-6 grid grid-cols-[1fr_2fr] gap-2">
             <button
               type="button"
               disabled={busy}
               className="btn btn-line h-[52px] text-[15px]"
-              onClick={() => {
-                const res = cancelPayment(order.orderNo);
+              onClick={async () => {
+                setBusy(true);
+                const res = await cancelPayment(order.orderNo);
                 router.replace(res.ok ? `/order/checkout/${res.checkoutId}` : '/cart');
               }}
             >
@@ -69,10 +84,17 @@ export default function ProcessView({ method }) {
               type="button"
               disabled={busy}
               className="btn btn-primary h-[52px] text-[15px]"
-              onClick={() => {
+              onClick={async () => {
                 setBusy(true);
-                completePayment(order.orderNo);
-                router.replace(`/order/checkout/success?orderNo=${order.orderNo}`);
+                const res = await completePayment(order.orderNo);
+                if (res.ok) {
+                  router.replace(`/order/checkout/success?orderNo=${order.orderNo}`);
+                  return;
+                }
+                setBusy(false);
+                setFailed(res.code === 'EXPIRED'
+                  ? '주문서 유효 시간(30분)이 지나 결제할 수 없어요. 난소공에서 주문서를 다시 만들어주세요.'
+                  : '결제를 진행할 수 없어요. 주문 내역에서 상태를 확인해주세요.');
               }}
             >
               {busy ? '결제 중…' : `${num(order.amounts.total)}원 결제 승인`}

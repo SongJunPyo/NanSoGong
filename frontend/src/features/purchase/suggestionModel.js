@@ -36,6 +36,20 @@ export function startOutcome(response, itemId) {
   return { kind: 'unknown' }
 }
 
+/**
+ * 열린 발주 추천(검토 대기 · 보류)을 품목 번호로 찾는 표 (#584: 재고 화면의 '추천 대기 중' · [추천 보기]).
+ *   품목 하나에 열린 추천은 하나다 (같은 품목을 다시 신청하면 서버가 그 추천을 돌려준다). 겹치면 앞(최근) 것
+ * @returns {Map<number, number>} itemId → suggestionId
+ */
+export function openSuggestionByItem(suggestions) {
+  const map = new Map()
+  for (const suggestion of suggestions ?? []) {
+    const itemId = Number(suggestion?.payload?.itemId)
+    if (Number.isInteger(itemId) && itemId > 0 && !map.has(itemId)) map.set(itemId, suggestion.suggestionId)
+  }
+  return map
+}
+
 /** 발주 신청을 건너뛴 사유 (PurchaseSuggestSkipReason + NO_NEED 면 발주 필요량 사유) */
 export function skipText(reason, needReasons = []) {
   if (reason === 'NO_SUPPLIER') return '주요 거래처가 없어 후보를 찾을 수 없어요. 품목 수정에서 주요 거래처를 정해 주세요.'
@@ -62,10 +76,10 @@ export function jobView(job) {
 /** 작업 실패 문구 (실패 코드별) */
 export function jobFailText(errorCode) {
   if (errorCode === 'GENERATION_FAILED') {
-    return { title: '살 수 있는 후보를 찾지 못했어요', description: '품절이거나 쇼핑몰 조회가 멈췄어요. 잠시 뒤 재고 화면에서 다시 발주 신청해 주세요.' }
+    return { title: '살 수 있는 후보를 찾지 못했어요', description: '품절이거나 쇼핑몰 조회가 멈췄어요. 잠시 뒤 품목 화면에서 다시 [발주 추천 받기]를 눌러 주세요.' }
   }
-  if (errorCode === 'TIMED_OUT') return { title: '후보를 찾다가 멈췄어요', description: '시간이 너무 오래 걸렸어요. 다시 발주 신청해 주세요.' }
-  return { title: '후보를 찾다가 멈췄어요', description: '잠시 뒤 재고 화면에서 다시 발주 신청해 주세요.' }
+  if (errorCode === 'TIMED_OUT') return { title: '후보를 찾다가 멈췄어요', description: '시간이 너무 오래 걸렸어요. 다시 [발주 추천 받기]를 눌러 주세요.' }
+  return { title: '후보를 찾다가 멈췄어요', description: '잠시 뒤 품목 화면에서 다시 [발주 추천 받기]를 눌러 주세요.' }
 }
 
 /**
@@ -76,15 +90,18 @@ export function candidateView(candidate, { suppliers = [], malls = [] } = {}) {
   const supplier = candidate.supplierId ? suppliers.find((row) => row.id === candidate.supplierId) : null
   const mall = candidate.mallKey ? malls.find((row) => row.mallKey === candidate.mallKey) : null
   const place = supplier?.name ?? mall?.mallName ?? (candidate.supplierId ? `거래처 ${candidate.supplierId}` : candidate.mallKey ?? '알 수 없는 곳')
+  const manual = isManualCandidate(candidate)
   return {
     id: candidate.candidateId,
+    manual, // 단골 가게 줄 (#423): 온라인으로 확인하지 않아 판매자 · 배송비가 없고, 산 적이 없으면 금액도 없다
+    contact: manual ? supplier?.contact ?? null : null,
     place,
     partner: !candidate.supplierId && Boolean(candidate.mallKey), // 아직 거래처로 등록하지 않은 제휴 쇼핑몰 → 승인하면 거래처가 생긴다
     productName: candidate.productName,
     sellerName: candidate.sellerName ?? null,
     qty: Number(candidate.qty),
     unitPrice: toNumber(candidate.unitPrice),
-    shippingFee: toNumber(candidate.shippingFee) ?? 0,
+    shippingFee: manual ? null : toNumber(candidate.shippingFee) ?? 0,
     line: toNumber(candidate.lineAmount),
     total: toNumber(candidate.totalAmount),
     expectedArrival: candidate.expectedArrival ?? null,
@@ -108,11 +125,22 @@ export function editLines(candidates, qtyById) {
   return changed ? lines : null
 }
 
-/** 주문 대기 목록 요약: 쇼핑몰 수 · 품목 줄 수 · 금액 상한 합 */
+/**
+ * 주문 대기 목록 요약: 거래처 수 · 품목 줄 수 · 금액 상한 합 · 금액을 모르는 대기 수
+ *   단가를 모르는 단골 가게 대기(#423)는 maxTotalAmount 가 null → 0원으로 세지 않고 확인된 금액(pricedAmount)만 더하고 unpriced 로 센다
+ */
 export function queueSummary(queues = []) {
   return queues.reduce(
-    (sum, queue) => ({ malls: sum.malls + 1, lines: sum.lines + (queue.lines?.length ?? 0), total: sum.total + (toNumber(queue.maxTotalAmount) ?? 0) }),
-    { malls: 0, lines: 0, total: 0 },
+    (sum, queue) => {
+      const max = toNumber(queue.maxTotalAmount)
+      return {
+        malls: sum.malls + 1,
+        lines: sum.lines + (queue.lines?.length ?? 0),
+        total: sum.total + (max ?? toNumber(queue.pricedAmount) ?? 0),
+        unpriced: sum.unpriced + (max === null ? 1 : 0),
+      }
+    },
+    { malls: 0, lines: 0, total: 0, unpriced: 0 },
   )
 }
 
@@ -139,5 +167,76 @@ export function checkoutStateText(checkout) {
       return '결제 완료'
     default:
       return checkout.message || '주문서를 만들지 못했어요'
+  }
+}
+
+// ---- 단골 가게 발주 (#423): 승인 → 연락 시트(전화 · 문자) → 주문 결과 입력 ----
+
+/** 단골 가게 줄인지: 상품 코드가 없는 후보 (Spring 이 AI 없이 만든 제안, designated.outcome = MANUAL_SUPPLIER) */
+export function isManualCandidate(candidate) {
+  return Boolean(candidate) && !candidate.productRef
+}
+
+/** 단골 가게 승인 버튼 문구. 예상 금액이 있으면 붙인다 */
+export function manualApproveText(view) {
+  return view.total === null ? `승인하고 ${view.place}에 연락하기` : `승인하고 ${view.place}에 연락하기 · 예상 ${won0(view.total)}원`
+}
+
+const won0 = (value) => Math.round(Number(value)).toLocaleString('ko-KR')
+
+/**
+ * 연락 · 결과 입력에 쓰는 줄 (끝난 줄 제외). 발주 상세(승인 응답 purchaseOrder) · 주문 대기 조회 둘 다 받는다
+ * @returns [{ lineId, itemName, qty, purchaseUnit, unitPrice }]
+ */
+export function manualLines(source) {
+  const lines = source?.lines ?? []
+  return lines
+    .filter((line) => !['RECEIVED', 'REJECTED', 'CLOSED_REMAINING'].includes(line.lineStatus))
+    .map((line) => ({
+      lineId: line.lineId ?? line.id,
+      itemName: line.itemName ?? line.productName,
+      qty: Number(line.qty ?? line.quantity),
+      purchaseUnit: line.purchaseUnit || '개',
+      unitPrice: toNumber(line.unitPrice),
+    }))
+}
+
+/** 문자 본문: 모인 품목 · 수량 (매장 이름 · 금액은 넣지 않는다. 예상 금액은 실제 가격과 헷갈릴 수 있다) */
+export function manualSmsText(lines) {
+  return ['안녕하세요. 주문 부탁드립니다.', ...lines.map((line) => `- ${line.itemName} ${line.qty.toLocaleString('ko-KR')}${line.purchaseUnit}`)].join('\n')
+}
+
+/** 문자 앱 주소 (본문을 미리 채운다). 번호의 숫자만 쓴다 */
+export function smsHref(phone, body) {
+  return `sms:${phone.trim().startsWith('+') ? '+' : ''}${phone.replace(/\D/g, '')}?&body=${encodeURIComponent(body)}`
+}
+
+/**
+ * 주문 결과 입력 본문 (POST …/manual-result). 남은 줄을 모두 보낸다 (주문 안 함 = 수량 0)
+ * @param inputs { [lineId]: { qty: number|'', unitPrice: number|'' } } — 고치지 않은 줄은 승인 수량 · 예상 단가
+ * @param shippingFee number|'' (비우면 없음)
+ * @throws Error 화면에 보여 줄 문구 (수량 · 단가 · 배송비가 틀렸거나 모두 0)
+ */
+export function manualResultBody(lines, inputs, shippingFee) {
+  const items = lines.map((line) => {
+    const input = inputs[line.lineId] ?? {}
+    const qty = input.qty === undefined ? line.qty : input.qty
+    const unitPrice = input.unitPrice === undefined ? line.unitPrice ?? '' : input.unitPrice
+    if (qty === '' || !Number.isInteger(qty) || qty < 0) throw new Error(`${line.itemName} 수량은 0 이상 정수로 입력해 주세요`)
+    if (qty > 0 && (unitPrice === '' || unitPrice === null || !(Number(unitPrice) >= 0))) throw new Error(`${line.itemName} 단가를 입력해 주세요`)
+    return { purchaseOrderItemId: line.lineId, qty, unitPrice: qty > 0 ? Number(unitPrice) : null }
+  })
+  if (items.every((item) => item.qty === 0)) throw new Error('주문한 품목이 없어요. 주문하지 않았으면 발주를 취소해 주세요')
+  if (shippingFee !== '' && shippingFee !== null && !(Number(shippingFee) >= 0)) throw new Error('배송비는 0 이상으로 입력해 주세요')
+  return { items, shippingFee: shippingFee === '' || shippingFee === null ? null : Number(shippingFee) }
+}
+
+/** 입력한 결과의 합계 (화면 미리보기. 실제 금액은 서버가 다시 계산한다). 계산할 수 없으면 null */
+export function manualResultTotal(lines, inputs, shippingFee) {
+  try {
+    const body = manualResultBody(lines, inputs, shippingFee)
+    return body.items.reduce((sum, item) => sum + item.qty * (item.unitPrice ?? 0), 0) + (body.shippingFee ?? 0)
+  } catch {
+    return null
   }
 }

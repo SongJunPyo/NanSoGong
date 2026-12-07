@@ -31,7 +31,7 @@ from langsmith.utils import LangSmithError
 from app.config import Settings
 from app.tracing import REDACTED, _SENSITIVE_PATTERNS, _is_sensitive_key, mask
 
-# 실행 기록에서 훑는 칸. 마스킹은 inputs · outputs 에만 걸려 있어서 나머지 칸을 꼭 본다
+# 실행 기록에서 훑는 칸. 마스킹이 걸리지 않는 칸(name · tags · events · extra 중 metadata 밖)과 #563 이전 기록까지 보려고 모두 훑는다
 SCANNED_FIELDS = ("name", "tags", "inputs", "outputs", "error", "events", "extra")
 # 칸 이름의 단어가 이것으로 시작하거나 끝나면 사람 정보일 수 있다고 본다 (names · username · birthday · telephone)
 SUSPECT_WORDS = frozenset({"name", "phone", "tel", "mobile", "email", "address", "addr", "birth", "account", "card"})
@@ -42,6 +42,7 @@ ALLOWED_KEYS = frozenset({
     "suppliername",                             # 거래처 상호
     "accountref",                               # 쇼핑몰 계정 참조값 (계정 정보가 아니다)
     "modelname", "lsmodelname", "runname",      # LangChain 이 붙이는 모델 · 실행 이름
+    "lsexamplename",                            # LangSmith 평가가 붙이는 데이터셋 예시 이름 (evals/)
 })
 
 _WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")    # phoneNumber · phone_number · PHONE → 단어로 나눈다

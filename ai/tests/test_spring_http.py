@@ -16,6 +16,8 @@ from app.clients.spring_http import HttpSpringClient
 from app.models.coupon import CouponCondition
 from app.models.home_analysis import HomeAnalysisResult
 from app.models.job import JobReport, ReportStatus
+from app.models.executor import LookupProductResult
+from app.models.purchase_execute import CommandToken
 from app.models.purchase_item import ItemLookupRequest, ItemPlan, ItemSearchRequest
 from app.models.sales_analysis import SalesAnalysisResult
 from app.models.suggestion import SuggestionSave
@@ -234,6 +236,97 @@ def test_item_lookup_and_search_are_posted_as_contract_with_longer_timeout(name,
     assert json.loads(seen[0].content) == request          # 쇼핑몰(supplierId · mallKey)은 키를 항상 보낸다
     assert seen[0].extensions["timeout"]["read"] == 60.0       # Spring 이 실행기 결과를 기다리는 동안 끊지 않게
     assert result.status == "SUCCEEDED"
+
+
+# ---------- 실행기 조회 (BROWSER, #580. contracts/purchase-suggest "실행기 조회") ----------
+
+LOOKUP_RESULT = "result.lookup-product.succeeded.json"
+
+
+@pytest.mark.parametrize(("request_name", "accepted_name", "model"), [
+    ("lookup.request.json", "lookup.accepted.response.json", ItemLookupRequest),
+    ("search.request.json", "search.accepted.response.json", ItemSearchRequest),
+])
+def test_start_item_lookup_reads_202_as_command_token(request_name, accepted_name, model):
+    accepted = item_example(accepted_name)
+    client, seen = client_with(answer(202, accepted))
+
+    started = client.start_item_lookup(7, model.model_validate(item_example(request_name)))
+
+    assert isinstance(started, CommandToken)
+    assert started.command_id == UUID(accepted["commandId"]) and started.command.type == accepted["command"]["type"]
+    assert (seen[0].method, seen[0].url.path) == ("POST", "/internal/ai-jobs/7/purchase-lookups")
+    assert seen[0].extensions["timeout"]["read"] == 60.0       # 실행기 바쁨 재시도까지 끊지 않게
+
+
+def test_start_item_lookup_reads_200_as_result():
+    client, _ = client_with(answer(body=purchase_example(LOOKUP_RESULT, "executor")))
+
+    started = client.start_item_lookup(7, ItemLookupRequest.model_validate(item_example("lookup.request.json")))
+
+    assert isinstance(started, LookupProductResult) and started.status == "SUCCEEDED"
+
+
+@pytest.mark.parametrize("accepted", [
+    item_example("search.accepted.response.json"),                                     # 조회를 보냈는데 검색 명령
+    {**item_example("lookup.accepted.response.json"),
+     "command": {**item_example("lookup.accepted.response.json")["command"], "payload": {"productId": "P-9999"}}},
+    {**item_example("lookup.accepted.response.json"), "commandId": "00000000-0000-4000-8000-000000000000"},
+    {**item_example("lookup.accepted.response.json"), "expiresAt": "내일"},              # 모양이 틀림
+], ids=["other-type", "other-product", "other-command-id", "bad-shape"])
+def test_start_item_lookup_rejects_202_for_another_command_without_token_in_error(accepted):
+    client, _ = client_with(answer(202, accepted))
+
+    with pytest.raises(SpringRejected) as rejected:
+        client.start_item_lookup(7, ItemLookupRequest.model_validate(item_example("lookup.request.json")))
+
+    assert "example-command-token" not in str(rejected.value)
+
+
+@pytest.mark.parametrize(("request_name", "accepted_name", "model", "method"), [
+    ("lookup.request.json", "lookup.accepted.response.json", ItemLookupRequest, "lookup_item_product"),
+    ("search.request.json", "search.accepted.response.json", ItemSearchRequest, "search_item_products"),
+])
+def test_finished_lookup_methods_reject_202_without_token_in_error(request_name, accepted_name, model, method):
+    """그래프가 아직 쓰는 기존 메서드: 202 를 결과로 읽다가 검사 오류 글에 토큰이 남지 않게 먼저 거절한다."""
+    client, _ = client_with(answer(202, item_example(accepted_name)))
+
+    with pytest.raises(SpringRejected) as rejected:
+        getattr(client, method)(7, model.model_validate(item_example(request_name)))
+
+    assert "example-command-token" not in str(rejected.value)
+
+
+def test_item_lookup_result_is_read_by_command_path():
+    body = purchase_example(LOOKUP_RESULT, "executor")
+    client, seen = client_with(answer(body=body))
+
+    result = client.get_item_lookup_result(7, UUID(body["commandId"]))
+
+    assert isinstance(result, LookupProductResult) and result.command_id == UUID(body["commandId"])
+    assert (seen[0].method, seen[0].url.path) == ("GET", f"/internal/ai-jobs/7/purchase-lookups/{body['commandId']}")
+    assert seen[0].extensions["timeout"]["read"] == 10.0       # 묻기는 바로 답한다 (1초 간격으로 다시 묻는다)
+
+
+def test_item_lookup_result_not_yet_is_none():
+    client, _ = client_with(lambda request: httpx.Response(202))         # 본문 없음
+
+    assert client.get_item_lookup_result(7, UUID(int=1)) is None
+
+
+CHECKOUT_RESULT = purchase_example("result.create-checkout.succeeded.json", "executor")
+
+
+@pytest.mark.parametrize(("handler", "command_id"), [
+    (answer(404, {"code": "NOT_FOUND"}), UUID(int=2)),                                       # 이 작업이 발급한 조회 명령이 아님
+    (answer(body=purchase_example(LOOKUP_RESULT, "executor")), UUID(int=2)),                 # 다른 명령의 결과
+    (answer(body=CHECKOUT_RESULT), UUID(CHECKOUT_RESULT["commandId"])),                      # 조회 · 검색이 아닌 결과
+], ids=["not-this-job", "other-command", "not-a-lookup"])
+def test_item_lookup_result_rejects_other_commands(handler, command_id):
+    client, _ = client_with(handler)
+
+    with pytest.raises(SpringRejected):
+        client.get_item_lookup_result(7, command_id)
 
 
 def test_command_token_is_read_from_job_and_command_path():

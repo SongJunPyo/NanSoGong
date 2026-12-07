@@ -12,6 +12,7 @@ import SalesDiagnosisSheet from './SalesDiagnosisSheet'
 import SalesViewControl from './SalesViewControl'
 import { diagnosisDescription } from '../salesDiagnosisModel'
 import { todayDateKey } from '@/utils/format'
+import { useAiSheetOpen } from '@/store/useAiJobNoticeStore'
 
 const ACTION_TYPES = ['PURCHASE', 'COUPON', 'MENU']
 const ACTION_CATEGORIES = ANALYSIS_ACTION_CATEGORIES.filter((item) => item.value !== 'REVIEW')
@@ -47,6 +48,8 @@ function DiagnosisFlow({ period, compact, comparisonText, comparisonDirection, a
   const diagnosisResult = diagnosisView.kind === 'result' ? diagnosisView.result : null
   const diagnosisId = diagnosis.analysis.data?.resultJobId ?? null
   const [open, setOpen] = useState(false)
+  // 팝업이 열려 있으면 결과를 팝업이 보여 주므로 AI 도우미 알림을 띄우지 않는다
+  useAiSheetOpen('SALES', open)
   const [page, setPage] = useState(0)
   const [category, setCategory] = useState('ALL')
   const [actionsFor, setActionsFor] = useState(null)

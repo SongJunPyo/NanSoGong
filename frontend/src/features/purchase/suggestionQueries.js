@@ -2,9 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { purchaseApi } from '@/api/purchase'
 import { useStoreScope } from '@/hooks/useStoreScope'
 import { pollAgentJob } from '@/utils/agentJob'
+import { aiJobScope, useAiJobNoticeStore } from '@/store/useAiJobNoticeStore'
 import { useSuppliers } from '@/features/inventory/queries'
 import { useMallConnections } from '@/features/integration/mallConnectQueries'
-import { jobView } from './suggestionModel'
+import { jobView, openSuggestionByItem, startOutcome } from './suggestionModel'
 
 // 발주 제안 · 주문 대기 서버 API (#463 · #464 · #466).
 // 캐시는 회원 · 세션 · 매장으로 나눈다 (다른 매장 · 이전 로그인의 자료를 보여 주지 않는다).
@@ -23,11 +24,20 @@ function useRefresh(scope) {
   }
 }
 
-/** [발주 신청] — 품목 하나의 AI 제안을 시작한다. 응답은 startOutcome 으로 다음 화면을 고른다 */
+/** [발주 추천 받기] — 품목 하나의 AI 제안을 시작한다. 응답은 startOutcome 으로 다음 화면을 고른다
+ *   새 작업이면 번호를 기기에 남겨 화면을 떠나도 끝나면 AI 도우미가 알린다 (AiJobAlerts) */
 export function useStartSuggestion() {
   const scope = useScope()
   const refresh = useRefresh(scope)
-  return useMutation({ mutationFn: (itemId) => purchaseApi.startSuggestion(scope.storeId, [Number(itemId)]), onSettled: refresh })
+  const rememberJob = useAiJobNoticeStore((state) => state.rememberJob)
+  return useMutation({
+    mutationFn: (itemId) => purchaseApi.startSuggestion(scope.storeId, [Number(itemId)]),
+    onSuccess: (data, itemId) => {
+      const next = startOutcome(data, itemId)
+      if (next.kind === 'job') rememberJob(aiJobScope(scope.memberId, scope.storeId), 'PURCHASE', next.jobId)
+    },
+    onSettled: refresh,
+  })
 }
 
 /** AI 작업 진행. 끝나면(성공 · 실패) 더 묻지 않는다. 조회 실패(403 · 404 · 네트워크)도 멈춘다 */
@@ -60,6 +70,14 @@ export function useOpenPurchaseSuggestions() {
     enabled: scope.ready,
     select: (page) => page?.content ?? [],
   })
+}
+
+const NO_OPEN = new Map()
+
+/** 열린 발주 추천을 품목 번호로 (#584 재고 화면 '추천 대기 중' · [추천 보기]). 못 읽었으면 빈 표 (그때는 [발주 추천 받기]가 서버에서 열린 추천을 찾아 준다) */
+export function useOpenSuggestionByItem() {
+  const open = useOpenPurchaseSuggestions()
+  return open.isSuccess ? openSuggestionByItem(open.data) : NO_OPEN
 }
 
 /** 수량 고치기 → 새 버전 (응답 = 새 제안) */
@@ -101,6 +119,16 @@ export function useRemoveQueueLine() {
   })
 }
 
+/** 단골 가게 주문 결과 입력 (#423). 응답 = 발주 상세 */
+export function useRecordManualResult() {
+  const scope = useScope()
+  const refresh = useRefresh(scope)
+  return useMutation({
+    mutationFn: ({ purchaseOrderId, ...body }) => purchaseApi.recordManualResult(scope.storeId, purchaseOrderId, body),
+    onSettled: refresh,
+  })
+}
+
 /** 후보의 쇼핑몰 이름을 찾을 재료: 이 매장 거래처 + 제휴 쇼핑몰 목록. 못 읽어도 화면은 번호로 보여 준다 */
 export function useCandidateNames() {
   const suppliers = useSuppliers()
@@ -112,11 +140,19 @@ export function useCandidateNames() {
 
 const POLLING_STATES = ['CREATING', 'CHECKING_PAYMENT']
 
-/** [주문서 만들기]. 응답 = 발주 상세 (checkout.state). 쇼핑몰 미연결은 409 code MALL_AUTH_REQUIRED */
+/** [주문서 만들기]. 응답 = 발주 상세 (checkout.state). 쇼핑몰 미연결은 409 code MALL_AUTH_REQUIRED
+ *   만드는 중이면 발주 번호를 기기에 남겨 화면을 떠나도 다 만들면 AI 도우미가 알린다 (AiJobAlerts) */
 export function useCreateCheckout() {
   const scope = useScope()
   const refresh = useRefresh(scope)
-  return useMutation({ mutationFn: (purchaseOrderId) => purchaseApi.createCheckout(scope.storeId, purchaseOrderId), onSettled: refresh })
+  const rememberJob = useAiJobNoticeStore((state) => state.rememberJob)
+  return useMutation({
+    mutationFn: (purchaseOrderId) => purchaseApi.createCheckout(scope.storeId, purchaseOrderId),
+    onSuccess: (order, purchaseOrderId) => {
+      if (order?.checkout?.state === 'CREATING') rememberJob(aiJobScope(scope.memberId, scope.storeId), 'CHECKOUT', order.id ?? purchaseOrderId)
+    },
+    onSettled: refresh,
+  })
 }
 
 /** 결제 확인 요청 (돌아오기 화면 · [결제 확인]). 응답 = 발주 상세 */

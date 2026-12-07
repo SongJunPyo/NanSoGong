@@ -31,6 +31,66 @@
       }
     },
     {
+      "name": "데모 쇼핑몰 - 상품 조회: 새벽곳간 (시연 매장 모닝컵 지정 상품) 5100501 새벽곳간 [시럽공방] 바닐라 시럽 1L",
+      "priority": 4,
+      "request": {
+        "method": "GET",
+        "urlPath": "/shop/v1/products/5100501"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"productId\":\"5100501\",\"name\":\"[시럽공방] 바닐라 시럽 1L\",\"sellerName\":\"새벽곳간\",\"options\":[{\"optionId\":\"51005011\",\"optionName\":\"기본\"}],\"packQty\":1000,\"packUnit\":\"ml\",\"price\":15000,\"shippingFee\":3000,\"expectedDeliveryDate\":\"{{now offset='2 days' timezone='Asia/Seoul' format='yyyy-MM-dd'}}\",\"inStock\":true}"
+      }
+    },
+    {
+      "name": "데모 쇼핑몰 - 상품 조회: 새벽곳간 (시연 매장 모닝컵 지정 상품) 5100702 새벽곳간 [해밀농장] 1등급 대란 30구",
+      "priority": 4,
+      "request": {
+        "method": "GET",
+        "urlPath": "/shop/v1/products/5100702"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"productId\":\"5100702\",\"name\":\"[해밀농장] 1등급 대란 30구\",\"sellerName\":\"새벽곳간\",\"options\":[{\"optionId\":\"51007021\",\"optionName\":\"기본\"}],\"packQty\":30,\"packUnit\":\"ea\",\"price\":9900,\"shippingFee\":3000,\"expectedDeliveryDate\":\"{{now offset='1 days' timezone='Asia/Seoul' format='yyyy-MM-dd'}}\",\"inStock\":true}"
+      }
+    },
+    {
+      "name": "데모 쇼핑몰 - 상품 조회: 새벽곳간 (시연 매장 모닝컵 지정 상품) 5101001 새벽곳간 [티하우스] 복숭아 아이스티 파우더 1kg",
+      "priority": 4,
+      "request": {
+        "method": "GET",
+        "urlPath": "/shop/v1/products/5101001"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"productId\":\"5101001\",\"name\":\"[티하우스] 복숭아 아이스티 파우더 1kg\",\"sellerName\":\"새벽곳간\",\"options\":[{\"optionId\":\"51010011\",\"optionName\":\"기본\"}],\"packQty\":1000,\"packUnit\":\"g\",\"price\":9900,\"shippingFee\":3000,\"expectedDeliveryDate\":\"{{now offset='2 days' timezone='Asia/Seoul' format='yyyy-MM-dd'}}\",\"inStock\":true}"
+      }
+    },
+    {
+      "name": "데모 쇼핑몰 - 상품 조회: 새벽곳간 (시연 매장 모닝컵 지정 상품) 5100305 새벽곳간 [달콤공방] 수제 딸기청 1kg",
+      "priority": 4,
+      "request": {
+        "method": "GET",
+        "urlPath": "/shop/v1/products/5100305"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"productId\":\"5100305\",\"name\":\"[달콤공방] 수제 딸기청 1kg\",\"sellerName\":\"새벽곳간\",\"options\":[{\"optionId\":\"51003051\",\"optionName\":\"기본\"}],\"packQty\":1000,\"packUnit\":\"g\",\"price\":15000,\"shippingFee\":3000,\"expectedDeliveryDate\":\"{{now offset='2 days' timezone='Asia/Seoul' format='yyyy-MM-dd'}}\",\"inStock\":true}"
+      }
+    },
+    {
       "name": "데모 쇼핑몰 - 상품 조회: 한바구니 우유 (대안) 6100102 한빛식자재 [새벽곳간] 무항생제 우유 1L 업소용",
       "priority": 4,
       "request": {

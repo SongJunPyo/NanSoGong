@@ -60,6 +60,10 @@ class BrowserToolClient:
     def finish(self) -> BrowserResponse:
         return self._send(BrowserRequest(action=BrowserAction.FINISH))
 
+    def abort(self) -> BrowserResponse:
+        """조작을 그만둔다 (#580). 실행기가 명령을 바로 끝내고 FAILED · LOOKUP_ERROR 로 보고한다. 이미 끝났으면 COMMAND_FINISHED."""
+        return self._send(BrowserRequest(action=BrowserAction.ABORT))
+
     def send(self, request: BrowserRequest) -> BrowserResponse:
         """조작 루프가 모델이 고른 행동을 그대로 보낼 때 쓴다."""
         return self._send(request)

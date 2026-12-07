@@ -78,6 +78,7 @@ class FakeBrowser:
         self.cart: list[tuple[str, str | None, int]] = []
         self.checkout: list[tuple[str, str | None, int]] | None = None
         self.received: list[BrowserRequest] = []
+        self.aborted = False                                # 그만두기(abort)로 끝났는지
 
     # ---------- 계약 ----------
 
@@ -85,6 +86,9 @@ class FakeBrowser:
         self.received.append(request)
         if self.finished:
             raise error(BrowserErrorCode.COMMAND_FINISHED)
+        if request.action == BrowserAction.ABORT:          # 그만두기: 바로 끝낸다 (상한 · fail 목록에 세지 않는다)
+            self.finished = self.aborted = True
+            return self._response()
         self.steps += 1
         if self.steps > self.max_steps:
             self.finished = True

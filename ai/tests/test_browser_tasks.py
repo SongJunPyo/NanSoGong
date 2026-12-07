@@ -6,7 +6,7 @@ import logging
 import pytest
 from langchain_core.runnables import RunnableLambda
 
-from app.browser_loop import CHECKOUT_LIMITS, LOOKUP_LIMITS, LoopOutcome
+from app.browser_loop import CHECKOUT_LIMITS, LOOKUP_LIMITS, LoopOutcome, StepPickError
 from app.browser_picker import LlmStepPicker, StepChoice
 from app.browser_tasks import READ_ONLY, checkout_task, lookup_task, run_browser_command, search_task
 from app.clients.browser import BrowserToolError
@@ -19,12 +19,12 @@ EXECUTOR = "http://executor:8000"
 TOKEN = "cmd-token-s3cret"
 
 
-def checkout_payload(*items) -> CreateCheckoutPayload:
+def checkout_payload(*items, seller: str = "새벽곳간") -> CreateCheckoutPayload:
     return CreateCheckoutPayload.model_validate({
         "executionId": 501,
         "items": [
             {"approvalId": 301 + n, "productId": pid, "optionId": option_id, "optionName": option_name, "qty": qty,
-             "sellerName": "새벽곳간", "deliverBy": "2026-12-09"}
+             "sellerName": seller, "deliverBy": "2026-12-09"}
             for n, (pid, option_id, option_name, qty) in enumerate(items)
         ],
         "maxTotalAmount": 60000,
@@ -60,10 +60,18 @@ def test_checkout_task_lists_each_product_with_option_name_and_starts_at_the_fir
     task = checkout_task(checkout_payload(BEANS, MILK))
 
     assert task.start_path == "/goods/5100201" and task.limits == CHECKOUT_LIMITS
-    assert "1. 상품 화면 /goods/5100201 · 옵션 '홀빈' · 수량 1개 · 판매자 새벽곳간" in task.goal
-    assert "2. 상품 화면 /goods/5100101 · 옵션 '기본' · 수량 3개 · 판매자 새벽곳간" in task.goal
+    assert "1. 상품 화면 /goods/5100201 · 옵션 '홀빈' · 수량 1개" in task.goal
+    assert "2. 상품 화면 /goods/5100101 · 옵션 '기본' · 수량 3개" in task.goal
     assert "아래 상품만 장바구니에 담고" in task.goal and "한 번만 담는다" in task.goal
+    assert "다른 상품으로 바꾸지 않는다" in task.goal
     assert "OPT-WHOLE" not in task.goal                                 # 화면에 없는 옵션 번호는 목표에 넣지 않는다
+
+
+def test_checkout_goal_does_not_name_the_seller():
+    """개인 판매자는 실명일 수 있다. 목표 글은 모델 입력 · 추적에 남고 추적 가리기는 sellerName 칸만 지운다 (#564)."""
+    task = checkout_task(checkout_payload(BEANS, MILK, seller="김판매"))
+
+    assert "김판매" not in task.goal and "판매자" not in task.goal
 
 
 def test_lookup_and_search_tasks_start_at_the_answer_page():
@@ -96,6 +104,7 @@ def test_checkout_command_runs_over_http_until_the_order_page():
 
     assert result.outcome == LoopOutcome.FINISHED and result.steps == 9
     assert browser.checkout == [("5100201", "홀빈", 1), ("5100101", None, 3)]
+    assert not browser.aborted and browser.received[-1].action != BrowserAction.ABORT   # 실행기가 끝냈으니 그만두기를 보내지 않는다
     assert result.history[0]["path"] == "/goods/5100201"
     assert set(picker.goals) == {task.goal}
 
@@ -116,6 +125,23 @@ def test_finished_command_logs_its_masked_history_in_one_line(caplog):
     assert '3. click c1 (button "장바구니 담기") → OK' in line and "4. open /cart → OK" in line
     for secret in (TOKEN, ACCOUNT_NAME, ADDRESS, PHONE):
         assert secret not in caplog.text
+
+
+class Failing:
+    """형식에 맞는 행동을 끝내 주지 못하는 선택기."""
+
+    def pick(self, goal, page, notes, done):
+        raise StepPickError("형식 오류")
+
+
+def test_checkout_that_gives_up_sends_abort_to_free_the_executor():
+    """주문서까지 못 가고 끝나면 그만두기(abort)를 보내 실행기 명령을 바로 끝낸다 (PR #599 리뷰, EXECUTOR_BUSY)."""
+    browser = FakeBrowser()
+
+    result = run(checkout_task(checkout_payload(BEANS)), Failing(), browser)
+
+    assert result.outcome == LoopOutcome.PICK_FAILED
+    assert browser.aborted and browser.received[-1].action == BrowserAction.ABORT
 
 
 def test_lookup_command_finishes_on_its_first_page():
@@ -176,7 +202,7 @@ def test_traces_keep_only_masked_page_text(recording):  # noqa: F811
         StepChoice(action="open", path="/cart", reason="장바구니"),
         StepChoice(action="click", ref="e40", reason="주문"),
     ]))
-    task = checkout_task(checkout_payload(BEANS))
+    task = checkout_task(checkout_payload(BEANS, seller="김판매"))
     trace = tracing.start(name="CREATE_CHECKOUT", tags=["browser"], metadata={})
 
     result = RunnableLambda(lambda _: run(task, picker, browser), name="browser_command").invoke(None, config=trace.config)
@@ -187,3 +213,4 @@ def test_traces_keep_only_masked_page_text(recording):  # noqa: F811
     assert "FakeStepModel" in sent and "[이름]님" in sent and "[주소]" in sent   # 모델 호출이 실제로 추적됐다
     assert ACCOUNT_NAME not in sent and "가상로" not in sent and ADDRESS not in sent
     assert PHONE not in sent and TOKEN not in sent
+    assert "김판매" not in sent                                          # 명령의 판매자 이름은 목표 글에도 없다 (#564)

@@ -7,6 +7,7 @@ Playwright 나 Chromium 이 없으면 건너뛴다.
 
 import asyncio
 import json
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -326,6 +327,25 @@ def test_login_taking_too_long_is_lookup_error(slow_login_mall, tmp_path, monkey
         assert list(tmp_path.glob(f"{PROFILE_PREFIX}*")) == []
 
 
+def test_worker_abort_reports_lookup_error_and_frees_the_executor(mall, tmp_path):
+    """워커가 그만두면(abort, #580) 바로 FAILED · LOOKUP_ERROR 로 보고하고, 다음 명령을 받을 수 있다 (EXECUTOR_BUSY 가 아니다)."""
+    @scenario(mall, tmp_path)
+    async def _(h):
+        first, second = lookup(), lookup(commandId=str(uuid4()))
+        assert (await h.send(first)).status_code == 202
+        assert (await h.tool(first, "open", "/goods/5100201")).status_code == 200
+
+        aborted = await h.tool(first, "abort")
+        await h.receiver.drain()
+
+        assert (aborted.status_code, aborted.json()["finished"]) == (200, True)
+        result = result_of(h, first)
+        assert (result["status"], result["errorCode"], result["data"]) == ("FAILED", "LOOKUP_ERROR", None)
+        assert (await h.send(second)).status_code == 202                  # 실행기가 비었다
+        await h.answer(second)
+        await h.receiver.drain()
+
+
 def test_close_error_does_not_hide_login_failure(mall, tmp_path, monkeypatch):
     close = MallSession.close
 
@@ -449,3 +469,29 @@ def test_result_of_another_command_from_reader_is_lookup_error(mall, tmp_path):
         await h.receiver.drain()
 
         assert result_of(h, cmd)["errorCode"] == ResultErrorCode.LOOKUP_ERROR
+
+
+def test_drain_ends_when_finished_tasks_are_not_yet_removed(tmp_path):
+    """끝난 작업을 목록에서 빼는 처리(done 콜백)가 아직 예약 중일 때도 drain 이 끝난다.
+
+    Python 3.12 의 gather 는 이미 끝난 작업만 받으면 차례를 넘기지 않고 바로 돌아온다. 그래서 목록에 끝난 작업만 남아
+    있으면 예약된 처리가 돌 기회가 없어 drain 이 끝없이 돌았다 (test_login_taking_too_long_is_lookup_error 가 가끔 멈춤).
+    고치기 전 코드는 차례를 넘기지 않아 wait_for 로도 멈출 수 없으므로, 다른 스레드에서 돌려 시간 제한으로 판정한다.
+    """
+    receiver = CommandReceiver(httpx.AsyncClient(), {}, tmp_path, read_result=None)
+
+    async def scenario():
+        finished = asyncio.get_running_loop().create_future()
+        finished.set_result(None)
+        receiver._tasks.add(finished)
+        asyncio.get_running_loop().call_soon(receiver._tasks.discard, finished)   # 목록에서 빼는 처리가 아직 예약 중
+        await receiver.drain()
+
+    ended = threading.Event()
+    thread = threading.Thread(target=lambda: (run(scenario()), ended.set()), daemon=True)
+    thread.start()
+    ended_in_time = ended.wait(5)
+    receiver._tasks.clear()             # 끝나지 않았다면 여기서 반복이 끝난다 (도는 스레드를 남기지 않는다)
+    thread.join(5)
+
+    assert ended_in_time, "drain 이 끝나지 않았습니다"

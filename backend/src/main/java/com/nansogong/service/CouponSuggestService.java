@@ -1,6 +1,7 @@
 package com.nansogong.service;
 
 import com.nansogong.dto.AgentJobResponse;
+import com.nansogong.dto.AgentRunningJobResponse;
 import com.nansogong.dto.AgentSuggestionResponse;
 import com.nansogong.dto.CouponConditionRequest;
 import com.nansogong.dto.CouponEditRequest;
@@ -115,6 +116,16 @@ public class CouponSuggestService {
         storeService.checkOwner(memberId, storeId);
         String key = workflowKey(storeId, agentSuggestionService.latestDecidedId(storeId, SuggestionType.COUPON).orElse(null));
         return agentJobStartService.start(storeId, memberId, AgentJobType.COUPON_SUGGEST, key, Map.of(), Map.of());
+    }
+
+    /**
+     * 진행 중인 쿠폰 제안 작업 (#573). 시작 · 재생성과 같은 업무 키(마지막 결정 이후)로 찾는다 → 처음 추천 · 다시 추천 모두 나온다.
+     * 화면을 다시 열었을 때 진행을 이어서 보여 주고, 도는 동안 직접 수정 버튼을 끄는 데 쓴다. 없으면 runningJob = null
+     */
+    public AgentRunningJobResponse running(Long memberId, Long storeId) {
+        storeService.checkOwner(memberId, storeId);
+        String key = workflowKey(storeId, agentSuggestionService.latestDecidedId(storeId, SuggestionType.COUPON).orElse(null));
+        return new AgentRunningJobResponse(agentJobStartService.findRunning(storeId, AgentJobType.COUPON_SUGGEST, key).orElse(null));
     }
 
     /**

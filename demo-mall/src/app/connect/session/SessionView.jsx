@@ -2,16 +2,13 @@
 
 // 난소공 연결 토큰으로 로그인 (#465). 실행기(Playwright) 고정 코드가 /connect/session#token=… 으로 연다.
 // 토큰을 주소 # 뒤에 둬서 서버 기록에 남지 않게 하고, 읽자마자 주소에서 지운다.
-// 실패하면 제목 "연결이 만료됐어요" 를 보여 준다. 실행기는 이 제목으로 NEEDS_AUTH · SESSION_EXPIRED 를 판단한다.
+// 서버가 토큰을 확인하고 로그인 세션 쿠키를 만든다 (#482). 실패하면 제목 "연결이 만료됐어요" 를 보여 준다. 실행기는 이 제목으로 NEEDS_AUTH · SESSION_EXPIRED 를 판단한다.
 
 import { useEffect, useRef, useState } from 'react';
-import { useMall } from '@/lib/store';
 import { useHydrated } from '@/lib/useHydrated';
 
 export default function SessionView() {
   const hydrated = useHydrated();
-  const loginAs = useMall((s) => s.loginAs);
-  const rememberConnection = useMall((s) => s.rememberConnection);
   const [failed, setFailed] = useState(false);
   const started = useRef(false);
 
@@ -29,17 +26,12 @@ export default function SessionView() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token }),
     })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((r) => {
-        if (!r || !loginAs(r.loginId).ok) {
-          setFailed(true);
-          return;
-        }
-        if (r.returnUrl) rememberConnection(r.loginId, r.returnUrl);
-        window.location.replace('/main');
+      .then((res) => {
+        if (res.ok) window.location.replace('/main');
+        else setFailed(true);
       })
       .catch(() => setFailed(true));
-  }, [hydrated, loginAs, rememberConnection]);
+  }, [hydrated]);
 
   if (!failed) return null;
   return (

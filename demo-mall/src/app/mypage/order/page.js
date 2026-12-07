@@ -1,12 +1,13 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import PackShot from '@/components/PackShot';
 import { getProduct } from '@/data/products';
-import { useMall } from '@/lib/store';
+import { fetchOrders, useMall } from '@/lib/store';
 import { paymentLabel } from '@/lib/payment';
 import { formatDateTime, num } from '@/lib/format';
+import { isReadableOrder, orderAttrs, orderLineAttrs } from '@/lib/facts';
 
 const STATUS = {
   PENDING: { label: '결제 대기', cls: 'bg-[#FFF4E5] text-[#B26A00]' },
@@ -20,13 +21,15 @@ function OrderCard({ order }) {
   const p = getProduct(first.productNo);
   const st = STATUS[order.paymentStatus];
   return (
-    // 실행기가 주문 내역에서 주문서 번호 · 결제 상태로 결제를 확인한다 (#457 결정 1 · 10)
-    <li
-      className="rounded-[6px] border border-line-soft"
-      data-order-no={order.orderNo}
-      data-checkout-id={order.checkoutId}
-      data-payment-status={order.paymentStatus}
-    >
+    // 실행기가 주문 내역에서 주문서 번호 · 결제 상태로 결제를 확인한다 (#457 결정 1 · 10). 읽는 값은 lib/facts.js (#516)
+    // 결제 취소한 주문은 data-order 를 붙이지 않는다 (계약에 없는 상태)
+    <li className="rounded-[6px] border border-line-soft" {...orderAttrs(order)}>
+      {/* 품목은 상세를 접어 두어도 읽을 수 있게 따로 둔다 */}
+      {isReadableOrder(order) && (
+        <div hidden>
+          {order.items.map((it) => <span key={it.dealNo} data-order-line {...orderLineAttrs(it)} />)}
+        </div>
+      )}
       <div className="flex items-center justify-between border-b border-line-soft px-5 py-3.5">
         <span className="text-[15px] font-medium">{formatDateTime(order.orderedAt)}</span>
         <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="text-[13px] text-ink-2 hover:text-ink">
@@ -70,8 +73,27 @@ function OrderCard({ order }) {
 
 export default function OrderListPage() {
   const session = useMall((s) => s.session);
-  const all = useMall((s) => s.orders);
-  const orders = all.filter((o) => o.memberId === session);
+  const [loaded, setLoaded] = useState(null);   // { session, status, orders }
+
+  useEffect(() => {
+    if (!session) return undefined;
+    let alive = true;
+    fetchOrders().then((r) => alive && setLoaded({ session, status: r.status, orders: r.ok ? r.data.orders : [] }));
+    return () => {
+      alive = false;
+    };
+  }, [session]);
+
+  // 실행기(LIST_ORDERS)는 제목 "주문 내역"이 보이면 바로 카드를 읽는다. 목록을 받기 전에는 제목을 그리지 않는다
+  if (!loaded || loaded.session !== session) return <div className="min-h-[40vh]" />;
+  if (loaded.status !== 200) {
+    return (
+      <div className="py-24 text-center">
+        <p className="text-[15px] text-ink-2">주문 내역을 불러오지 못했어요. 잠시 후 다시 시도해주세요.</p>
+      </div>
+    );
+  }
+  const { orders } = loaded;
 
   return (
     <>

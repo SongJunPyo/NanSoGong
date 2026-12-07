@@ -2,7 +2,7 @@ import Link from 'next/link';
 import PackShot from '@/components/PackShot';
 import HanBuyPanel from './HanBuyPanel';
 import { Badge, Stars } from './Listing';
-import { STORAGE, getOtherSellers, shippingText } from '@/data/products';
+import { DEFAULT_MAX_EA, STORAGE, getOtherSellers, shippingText } from '@/data/products';
 import { num } from '@/lib/format';
 
 function InfoRow({ icon, children }) {
@@ -69,7 +69,7 @@ export default function HanGoods({ product: p }) {
             </InfoRow>
             <InfoRow icon="i">
               <p>{p.volume} · {STORAGE[p.storage].label} 보관</p>
-              {p.maxEa < 40 && <p className="mt-0.5 text-[12px] text-ink-3">1회 최대 {p.maxEa}개까지 구매할 수 있어요</p>}
+              {p.maxEa < DEFAULT_MAX_EA && <p className="mt-0.5 text-[12px] text-ink-3">1회 최대 {p.maxEa}개까지 구매할 수 있어요</p>}
             </InfoRow>
           </div>
 

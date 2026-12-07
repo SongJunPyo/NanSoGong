@@ -55,7 +55,8 @@ public class PurchaseOrderItem {
     private BigDecimal unitsPerOrder;
 
     /** 구매 단위 1개 가격 */
-    @Column(nullable = false, precision = 19, scale = 2)
+    // 단가를 모르는 단골 가게 주문 대기 줄(결과 입력 전)만 null (#423)
+    @Column(precision = 19, scale = 2)
     private BigDecimal unitPrice;
 
     /** 주문 당시 공급처 상품명 */
@@ -157,6 +158,15 @@ public class PurchaseOrderItem {
      * 남은 수량을 더 받지 않고 줄을 끝낸다 (CLOSED_REMAINING, #244). 이미 받은 수량 · 재고는 그대로다.
      * 끝난 줄(RECEIVED · REJECTED · CLOSED_REMAINING)이면 IllegalStateException: 부르는 쪽이 먼저 확인한다
      */
+    /** 단골 가게 주문 결과 입력 (#423): 실제로 주문한 수량(구매 단위, 1 이상) · 단가. 승인 수량과 달라도 된다. 끝난 줄은 바꾸지 않는다 */
+    public void recordManualResult(BigDecimal orderedQty, BigDecimal orderedUnitPrice) {
+        if (lineStatus.isFinished()) {
+            throw new IllegalStateException("이미 끝난 줄입니다: " + id + " (" + lineStatus + ")");
+        }
+        this.quantity = orderedQty;
+        this.unitPrice = orderedUnitPrice;
+    }
+
     public void closeRemaining(String reason, Instant at) {
         if (lineStatus.isFinished()) {
             throw new IllegalStateException("이미 끝난 줄입니다: " + id + " (" + lineStatus + ")");

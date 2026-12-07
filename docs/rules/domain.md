@@ -114,6 +114,7 @@
 | 메뉴 | `RecipeService.versionsOf(storeId, menuId, from, to)` · `versionOf(storeId, versionId)` | 구현-6-9가 제안과 실제 저장을 비교할 때 쓰는 레시피 저장 이력 (#414). 목록은 양끝 포함 저장 시각 범위의 `RecipeVersionSummaryResponse`(버전 번호 · 메뉴/옵션 번호 · 대상 유형 · 저장 시각 · 제안 번호), 저장 시각·번호 오름차순. 상세는 `RecipeVersionDetailResponse`(버전 번호 · 제안 번호 · 그때 저장한 품목/수량/주문 유형 줄, 빈 옵션 저장이면 빈 목록). 기간이 비었거나 `from > to` 면 400. 다른 매장·없는 메뉴/버전은 404. 호출자가 매장 접근 권한을 확인한다. 새 버전 배포가 끝나기 전 저장(마이그레이션 뒤 옛 서버가 받은 저장 포함)은 버전 목록에 없다. 이력은 배포 완료 시각 이후부터 믿는다 |
 | 메뉴 | `MenuSearchTrendService.search(memberId, storeId, MenuSearchTrendRequest)` | 인증된 회원의 매장 권한을 확인하고 메뉴 후보 키워드의 상대 검색 관심도를 조회한다. 결과는 `MenuSearchTrendResponse`이며 원천·목업 여부·수집 시각·조회 기간을 포함한다. AI 제안 생성·메뉴 저장은 하지 않는다 |
 | 에이전트 | `AgentJobStartService.start(storeId, memberId, jobType, workflowKey, requestParams, input)` | AI 작업 시작 (#82) → `Started(AgentJobResponse, created)`. 같은 매장 · 종류 · 업무 키로 진행 중인 작업이 있으면 새로 만들지 않고 그 작업(`created=false`). 작업 행을 먼저 커밋하고 트랜잭션 밖에서 Python `POST /jobs` 에 넘긴다. 접수가 안 되면 작업을 `FAILED`(`error_code`)로 닫고 503(다시 하면 될 수 있음) · 500(Python 이 거절). 그사이 보고가 왔으면 닫지 않고 그 작업을 돌려준다. **트랜잭션 밖에서** 부른다. 매장 권한 · 대상 확인은 부르는 쪽이 한다. 발주 실행(`PURCHASE_EXECUTE`)은 받지 않는다 |
+| 에이전트 | `AgentJobStartService.findActive(storeId, jobType, workflowKey)` · `findRunning(storeId, jobType, workflowKey)` | 같은 매장 · 종류 · 업무 키로 진행 중인 작업 → `Optional<AgentJobResponse>`. `findActive` 는 시작 전 확인용으로 작업 행을 잠근다 (메뉴 개선 시작이 후보 검사보다 먼저 본다, #188). `findRunning` 은 화면 조회용으로 잠그지 않고, 기한이 지났는데 정리 전인 작업은 `FAILED` · `TIMED_OUT` 으로 보여 준다 (진행 중 작업 조회 API, #573 · #574). 매장 권한은 부르는 쪽이 확인한다. 발주 실행은 받지 않는다 |
 | 에이전트 | `AgentSuggestionService.checkLinkable(storeId, suggestionId, SuggestionType, workflowKey)` | 저장 결과에 제안을 연결해도 되는지 확인 (#83 레시피 저장). 없거나 다른 매장 · 유형이 다름 · 업무 키가 다름이면 400. 상태 · 최신 버전인지는 보지 않는다. 부르는 쪽 트랜잭션에 묶인다 |
 | 메뉴 | `RecipeDraftService.checkNewMenuSuggestion(memberId, storeId, jobInput, payload)` | 신메뉴 추천 제안 저장 전 마지막 확인 (#133, 에이전트 제안 저장이 작업 입력 `request_params` 와 함께 부른다): 검증 실패 줄 · 새 재료 3개 이상 · 매장 품목 미사용 · 기존 기본 메뉴(판매 중지 · 삭제 포함)와 이름 같음(띄어쓰기 · 영문 대소문자 무시) · 작업 입력 `itemIds`(사장님이 고른 재료) 중 레시피에 없는 것이 있음(#480)이면 400 |
 | 에이전트 | `AgentSuggestionService.saveOwnerEdit(storeId, baseSuggestionId, SuggestionType, title, summary, payload, evidence, changeReason)` | 사장님이 고친 내용을 새 버전(`OWNER_EDITED` · `PENDING`)으로 저장 (#194). 업무 키를 잠근 뒤 고친 버전이 최신 · 검토 대기 · 보완 필요 · 보류인지, 같은 업무에 승인 버전 · 진행 중 AI 작업이 없는지 확인한다 (아니면 409, 없는 제안 · 다른 매장 · 다른 유형은 404). 결정 전 버전은 대체됨. 매장 권한 · 내용 검증은 부르는 쪽이 한다. **부르는 쪽은 트랜잭션 밖에서** 부른다 (앞에서 읽은 제안이 같은 영속성 컨텍스트에 남지 않게) |
@@ -334,7 +335,7 @@
 2. 수정(`PUT`)은 보낸 값으로 통째로 바꾼다. 비운 연락처 · 배송 기간은 지운다. 출처는 바꾸지 않는다.
    - 삭제(`DELETE`, 204)는 아무도 참조하지 않는 거래처만 한다 (#567). 그 거래처로 낸 발주가 있거나(상태 무관) 주 거래처로 둔 품목이 있으면(사용 중지 품목 포함) 409 다. 품목 수는 재고 쪽 계약 `countByDefaultSupplier` 로 센다. 등록 · 수정과 같은 매장 잠금 안에서 확인하고 지운다. 없거나 다른 매장 거래처면 404.
 3. 같은 매장에서 앞뒤 공백을 지운 이름이 같으면 409 다 (대소문자는 구분). 수정은 이름을 바꿀 때만 확인한다. 직접 발주가 이름으로 만든 거래처와도 겹치지 않게, 등록 · 수정은 직접 발주 등록과 **같은 매장 advisory lock** 안에서 한다 ([직접 발주 · 입고 확정](#직접-발주--입고-확정) 4). 표에 매장 · 이름 UNIQUE 는 없다.
-4. `API` 주문 방식은 지금 값만 저장한다. 연동(`integration_id`) 연결과 실제 전송은 발주 실행 기능에서 한다. 신규 판매처 검증(`verify_status`)도 아직 쓰지 않는다.
+4. **오프라인 거래처는 API 연동을 하지 않는다** (#552). 오프라인 거래처는 단골 가게(`MANUAL`)이고, 발주는 [단골 가게 주문 대기](#단골-가게-주문-대기--결과-입력)로 한다. `API` 값과 #411 의 보내기 코드는 남아 있지만 새 기능 · 데모 데이터 · 화면에서 쓰지 않는다 (제거는 #553). 신규 판매처 검증(`verify_status`)도 아직 쓰지 않는다.
 5. 품목 구매 설정은 주 거래처(`default_supplier_id`) + 구매 설정(`purchase_config`)을 통째로 바꾼다. 비운 칸은 지운다. 사용 중지 품목도 저장할 수 있다.
 6. 주 거래처는 같은 매장 거래처여야 한다 (아니면 400). 확인은 발주 쪽 계약 `getSuppliersByIds` 로 한다. 지정 상품(`productRef` · `productUrl` · `optionId`)은 주 거래처가 있어야 한다 (없으면 400). 검색어(`searchKeyword`)는 지정 상품이 아니라 주 거래처 없이도 저장된다.
 7. `purchase_config` 키 (DTO 로 고정 · 검증): `productRef`(100자) · `productUrl`(http · https, 대소문자 무관, 500자) · `optionId`(100자) · `searchKeyword`(100자, 쇼핑몰에서 찾을 검색어. 비우면 품목명) · `maxUnitPrice`(관리 단위 1당 최대 가격, 0 이상, 소수 넷째 자리까지) · `allowedPriceIncreaseRate`(0 ~ 1, 0.1 = 10%) · `substitutes`(`brands` · `specs` · `storageTypes`(`ROOM` · `REFRIGERATED` · `FROZEN`), 목록마다 20개 · 이름 50자까지). 문자열은 앞뒤 공백을 지우고, 빈 문자열 · 빈 목록은 비운 것으로 본다. 목록 안의 빈 값(`brands: [""]`)은 400이다. 모든 칸이 비면 설정을 지운다. 예) 우유: 상품 P-1001 · 1ml 당 최대 3원 · 가격 상승 10% 까지 · 대체는 규격 1L · 냉장만.
@@ -342,15 +343,16 @@
 9. 읽을 때 모르는 키는 버린다. 예전 모양(데모 데이터의 `maxUnitCost` · `compareBy` 등)이 남아 있어도 품목을 읽는 API 가 깨지지 않게 하려는 것이다. 이 API 로 다시 저장하면 지금 키만 남는다. `substitutes` 가 없으면 대체 조건을 정하지 않은 것이다 (대안 판단은 [발주 제안](#발주-제안) 9).
 10. **주문 방법**은 주 거래처의 주문 방식과 구매 설정으로 정해진다. 새 칸을 두지 않는다. 구매 설정 응답에 거래처 연락처(`contact`)도 준다.
 
-    | 주 거래처 | 구매 설정 | 재고가 부족할 때 | 예 |
+    | 주 거래처 | 구매 설정 | 품목 상세 "주로 사는 곳"에 보이는 것 | 예 |
     |---|---|---|---|
-    | 단골 가게 (`MANUAL`) | — | 거래처 이름 · 연락처(전화번호)를 보여 준다. 사장님이 직접 주문한다 | 동네우유상회 010-1234-5678 |
-    | 온라인 쇼핑몰 (`BROWSER`) | `productUrl` 있음 | 그 상품을 연다 | 쿠팡 상품 주소 |
-    | 온라인 쇼핑몰 (`BROWSER`) | `productUrl` 없음 | 검색어(`searchKeyword`, 없으면 품목명)로 그 쇼핑몰에서 찾는다 | 쿠팡에서 "우유 1L" |
-    | 연동 거래처 (`API`) | — | 오프라인 거래처라 단골 가게와 같이 이름 · 연락처를 보여 준다. 앱에서 보내는 주문은 발주 실행 기능에서 한다 | 목업 거래처 서버(`/supplier/v1`). 데모 데이터에는 없다 |
+    | 단골 가게 (`MANUAL`) | — | 거래처 이름 · 연락처(전화번호) | 동네우유상회 010-1234-5678 |
+    | 온라인 쇼핑몰 (`BROWSER`) | `productUrl` 있음 | 쇼핑몰 이름 · 지정 상품 링크 | 쿠팡 상품 주소 |
+    | 온라인 쇼핑몰 (`BROWSER`) | `productUrl` 없음 | 쇼핑몰 이름 · 찾는 이름(`searchKeyword`, 없으면 품목명) | 쿠팡에서 "우유 1L" |
     | 없음 | — | 주 거래처를 정하라고 안내한다 | |
 
-    - 품목 등록 · 수정 화면은 주 거래처를 하나만 받는다: 오프라인 거래처(`MANUAL` · `API`) 하나를 고르거나, 온라인 상품 페이지 주소(`productUrl`)를 넣는다. 상품 주소의 쇼핑몰 거래처(`BROWSER`)는 주소로 이름을 정해 만든다 (`쿠팡` · `네이버 쇼핑`, 그 밖은 사이트 주소. 예: `kurly.com`). 지금 온라인 주 거래처와 같은 사이트의 주소면 그 거래처를 그대로 둔다 (이름 · 배송 기간 유지). 저장하면 주 거래처가 풀리는 경우(상품 주소를 지움 등)는 저장 전에 화면에 알린다. 오프라인 거래처는 주문 방식과 관계없이 "부족하면 {이름}({연락처})에 주문하라고 알려 드려요"로 안내한다. 화면은 `쿠팡` · `네이버 쇼핑` 이름으로 검색 주소를 만든다. 검색어(`searchKeyword`)는 화면에서 더 받지 않지만 저장된 값은 그대로 쓴다. 쇼핑몰 연동(`integration_id`)은 발주 실행 기능에서 잇는다.
+    - 주문 방법은 설정 정보이고 주문 버튼이 아니다. 재고가 부족하면 어느 거래처든 [발주 제안](#발주-제안)으로 주문한다 (품목 상세 [발주 추천 받기] → 승인). 단골 가게의 전화 · 문자는 승인 뒤 연락 화면에서만 연다 ([단골 가게 주문 대기 · 결과 입력](#단골-가게-주문-대기--결과-입력)). 추천 없이 주문하면 입고 예정에 들어가지 않아 다음 날 같은 부족분이 다시 추천된다.
+
+    - 품목 등록 · 수정 화면은 주 거래처를 하나만 받는다: 오프라인 거래처(단골 가게 `MANUAL`) 하나를 고르거나, 온라인 상품 페이지 주소(`productUrl`)를 넣는다. 상품 주소의 쇼핑몰 거래처(`BROWSER`)는 주소로 이름을 정해 만든다 (`쿠팡` · `네이버 쇼핑`, 그 밖은 사이트 주소. 예: `kurly.com`). 지금 온라인 주 거래처와 같은 사이트의 주소면 그 거래처를 그대로 둔다 (이름 · 배송 기간 유지). 저장하면 주 거래처가 풀리는 경우(상품 주소를 지움 등)는 저장 전에 화면에 알린다. 오프라인 거래처는 주문 방식과 관계없이 "부족하면 {이름} 기준으로 발주 추천을 만들어요"로 안내하고, 연락처는 승인 뒤 연락 화면에서 쓴다고 알린다 (위 주문 방법). 화면은 `쿠팡` · `네이버 쇼핑` 이름으로 검색 주소를 만든다. 검색어(`searchKeyword`)는 화면에서 더 받지 않지만 저장된 값은 그대로 쓴다. 쇼핑몰 연동(`integration_id`)은 발주 실행 기능에서 잇는다.
     - **쇼핑몰에서 찾아보기** (모바일 화면): 온라인은 상품 주소 칸 대신 [쇼핑몰에서 찾아보기]를 둔다. 누르면 제휴 쇼핑몰([11](#거래처--품목-구매-설정))을 고르고, 그 쇼핑몰 검색 화면(`{baseUrl}/search?sword={품목명}&pick=1&return_url=…/inventory/items/{id|new}/edit?mallPick=1`)으로 간다. 쇼핑몰은 `return_url` 이 허용 콜백 주소(`NANSOGONG_REDIRECT_URIS`)와 출처가 같을 때만 상위 10개 상품을 보여 주고, 상품 상세의 [등록]이 `mallKey` · `productRef` · `optionId` · `productName` · `sellerName` · `packAmount` · `packUnit`(`g` · `mL` · `개`) · `packKind` · `price` 를 붙여 돌려보낸다. 화면은 아는 쇼핑몰 · 상품 번호일 때만 받고, 상품 주소는 그 쇼핑몰 주소로 만든다(`{baseUrl}/goods/{productRef}`). 저장하면 그 `mallKey` 거래처(없으면 쇼핑몰 이름 · `BROWSER` · `mallKey` 로 등록)를 주 거래처로, `productRef` · `optionId` · `productUrl` 을 구매 설정으로 둔다. 한바구니 판매자는 거래처가 아니라 상품의 판매자다 (거래처는 쇼핑몰 하나). 쇼핑몰에 다녀오는 동안 입력 중인 값은 그 탭의 `sessionStorage` 에 1시간 둔다. 그 쇼핑몰 거래처는 목록의 `mallKey` 조건으로 찾고, `mallKey` 없는 같은 이름의 거래처가 있어 만들지 못하면(409) 그 이유를 안내한다.
     - 품목 등록 · 수정 화면 순서: 품목명 → 분류 · 관리 단위 → 주요 거래처 → 포장 규격 · 구매 단가. 포장 규격 · 구매 단가는 오프라인이거나 온라인 상품(쇼핑몰)이 정해졌을 때만 묻는다. 묻지 않으면 저장된 값을 그대로 둔다. 쇼핑몰에서 상품을 고르면 그 상품의 용량 · 포장 모양 · 판매가로 한 번 채우고 사장님이 고칠 수 있다. 새 품목은 관리 단위도 상품 용량 단위(`g` → `G`, `mL` → `ML`, `개` → `EA`)로 맞춘다. 관리 단위를 바꿀 수 없는데 단위가 다르면 포장 규격은 직접 입력하게 한다.
     - 앱은 화면 크기와 관계없이 모바일 화면이라 **지금은 모든 기기에서 쇼핑몰에서 찾아보기를 쓴다**. 상품 주소 입력(데스크톱 분기)은 실행되지 않는다. 다시 살리면 제휴몰 상품 주소가 주소 이름의 `BROWSER` 거래처를 따로 만들지 않게(같은 쇼핑몰 거래처가 둘이 되지 않게) 막아야 한다.
@@ -406,8 +408,9 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
 
 1. **발주 신청** `POST /api/stores/{storeId}/purchase-orders/suggestion-jobs` (본문 `{ itemIds }` 필수 1 ~ 20개, `PurchaseSuggestService`): 품목마다 따로 처리한다 (요청 순서, 같은 품목은 한 번). 없거나 다른 매장 · 사용 중지 품목이 하나라도 있으면 404. 재고 부족 알림의 "발주 신청"은 그 품목 하나를 보낸다.
    1. 그 품목의 지금 업무 키(2)에 **열린 추천안**(검토 대기 `PENDING` · 보류 `ON_HOLD`)이 있으면 새로 만들지 않고 `started` 에 그 추천안 번호(`suggestionId`)를 준다 (`created: false` · `job: null`, #457 결정 3).
-   2. 작업에 넣지 않는 품목은 `skipped` 에 사유와 함께 준다: `NO_NEED`(필요량 null · 0, 발주 필요량 사유는 `needReasons`) · `NO_SUPPLIER` · `MANUAL_SUPPLIER`(단골 가게는 온라인으로 확인할 수 없다 → 필요 목록 + 직접 발주. 단골 가게 제안은 #423).
-   3. 아니면 작업을 시작한다: 작업 행 `request_params = { supplierId: 그 품목의 주 거래처, itemIds: [itemId] }`, 작업 입력은 `{}`. 같은 업무 키 작업이 진행 중이면 그 작업을 준다 (`created: false`).
+   2. 작업에 넣지 않는 품목은 `skipped` 에 사유와 함께 준다: `NO_NEED`(필요량 null · 0, 발주 필요량 사유는 `needReasons`) · `NO_SUPPLIER`. 단골 가게(`MANUAL`)는 구매 수량을 계산하지 못했으면(포장 규격 없음 등) `NO_NEED` 다. `MANUAL_SUPPLIER` 사유는 더 쓰지 않는다 (#423 전 응답).
+   3. **단골 가게**(`MANUAL`)는 AI 작업 없이 Spring 이 바로 제안을 저장하고 `started` 에 그 제안 번호를 준다 (`created: true` · `job: null`). 모양은 아래 11.
+   4. 아니면 작업을 시작한다: 작업 행 `request_params = { supplierId: 그 품목의 주 거래처, itemIds: [itemId] }`, 작업 입력은 `{}`. 같은 업무 키 작업이 진행 중이면 그 작업을 준다 (`created: false`).
    - 새로 시작한 작업이 하나라도 있으면 202, 아니면 200. Python 에 넘기지 못하면 503 · 500 이고, 그 전에 시작한 품목 작업은 남는다 (다시 누르면 그 작업을 준다).
 2. **업무 키** = `purchase:store:{storeId}:item:{itemId}:{그 품목에서 가장 최근에 결정(승인 · 반려)된 발주 제안 번호, 없으면 0}`. 결정 전에 다시 추천받으면 같은 업무의 새 버전(옛 버전은 대체됨), 결정하면 그 품목의 다음 추천은 새 키다 (같은 품목을 하루 두 번 발주할 수 있다). 다른 품목의 결정으로는 바뀌지 않는다. 품목마다 하나만 승인되므로 같은 품목의 중복 승인이 없다 (#452).
 3. **맥락** `GET /internal/ai-jobs/{jobId}/purchase-context`: 주 거래처(연락처는 넣지 않는다) · 제휴 쇼핑몰(`partnerMalls`) · 품목 하나의 필요량(맥락 때 다시 계산) · 구매 설정 · `neededBy`(지금은 항상 null, #118 2단계).
@@ -428,7 +431,7 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
    | `SUPPLIER_MISMATCH` | 전체 | `designated.supplierId` 가 작업의 주 거래처가 아님, 또는 후보의 쇼핑몰이 주 거래처 · 맥락의 제휴몰이 아님 (제휴몰은 `supplierId` · `mallKey` 어느 쪽으로 가리켜도 같은 쇼핑몰) |
    | `TOO_MANY_CANDIDATES` | 전체 | 후보가 2개보다 많음 |
    | `NO_NEED` | 전체 | 필요량이 null · 0 |
-   | `ALTERNATIVE_UNCONFIRMED` | 전체 | `designated.outcome` 이 후보를 만들 수 없는 결과 (`DESIGNATED_URL_ONLY` · `UNIT_UNKNOWN` · `OPTION_UNKNOWN` · `PRODUCT_DATA_INVALID`, 단골 가게 `MANUAL_SUPPLIER` 는 #423 전까지) |
+   | `ALTERNATIVE_UNCONFIRMED` | 전체 | `designated.outcome` 이 후보를 만들 수 없는 결과 (`DESIGNATED_URL_ONLY` · `UNIT_UNKNOWN` · `OPTION_UNKNOWN` · `PRODUCT_DATA_INVALID`, 단골 가게 `MANUAL_SUPPLIER` 대안 탐색은 Spring 쪽이 아직 없다 (#423 후속)) |
    | `PRODUCT_MISMATCH` | 후보 | 이 작업에서 **그 쇼핑몰로** 조회하지 않은 상품 · 주문할 수 없는 상품(조회 실패 · 품절) · 조회 결과와 다른 상품명 · 판매자 · 가격 · 배송비 · 도착 예정일 · 조회 시각(`checkedAt` = 결과 `finishedAt`) · 옵션 · 포장 수량. 옵션은 상품에 옵션이 있으면 그중 하나, 없으면 `null` 이어야 한다 |
    | `PACK_UNIT_UNKNOWN` | 후보 | 상품 포장(`packUnit`)을 품목 관리 단위로 못 바꿈. `G` ← `g` ×1 · `kg` ×1000, `ML` ← `ml` ×1 · `l` ×1000, `EA` ← `ea` · `개` ×1 (대소문자 · 앞뒤 공백 무시). `unitsPerOrder` = `packQty` × 배수 |
    | `QTY_MISMATCH` | 후보 | `qty` ≠ ⌈필요량 ÷ `unitsPerOrder`⌉. 거래처 최소 주문 수량은 보지 않는다 |
@@ -448,20 +451,27 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
    - `NO_DESIGNATED_PRODUCT` 는 지정 상품(코드 · 주소)이 없을 때만 된다 (`designated.productRef` 도 null). 주소만 있는 지정 상품도 지정 상품이다 (그런 품목은 Python 이 계획을 보내지 않는다, `DESIGNATED_URL_ONLY`).
    - 그 밖의 대안 사유는 **이 작업의 주 거래처 지정 상품 조회 기록**으로 확인돼야 한다 (제휴몰에서 조회한 기록은 보지 않는다): `OUT_OF_STOCK` = 성공 · 재고 없음, `PRODUCT_NOT_FOUND` = `PRODUCT_NOT_FOUND`, `PRICE_LIMIT_EXCEEDED` = 지정 상품을 5 의 가격 기준(주 거래처 이력)에 대면 넘음, `ARRIVAL_TOO_LATE` = 지정 상품 도착 예정일 > `neededBy`. 로그인 필요 · 조회 오류는 사유가 아니다.
    - 대체 허용 조건(`substitutes`)이 없으면 제한 없음 (주문마다 사장님이 승인한다). 있으면 조회 결과에 브랜드 · 규격 · 보관 칸이 없어 **상품 이름으로** 본다: `brands` · `specs` 는 목록 중 하나가 이름에 있어야 하고(띄어쓰기 · 대소문자 무시), `storageTypes` 는 이름의 `냉장` · `냉동` · `상온`/`실온`. 확인할 수 없으면 `SUBSTITUTE_NOT_ALLOWED`.
-   - 대안 사유 `OWNER_REQUESTED`(단골 가게 "대안 탐색")는 #423 전까지 받지 않는다. 대안으로 샀다고 주 거래처를 바꾸지 않는다.
+   - 대안 사유 `OWNER_REQUESTED`(단골 가게 "대안 탐색")는 아직 받지 않는다 (Spring 쪽 작업 시작 · 검증은 #423 후속). 대안으로 샀다고 주 거래처를 바꾸지 않는다.
 10. 예) 쿠팡 · 우유(필요 96,000ml): 지정 상품 P-1002(1L × 10개 = 10,000ml, 26,000원) 조회 → `OK` · 후보 하나 10개 = 260,000원 → 제안 저장 (`C1`). P-1002 가 품절로 조회됐으면 `OUT_OF_STOCK` 으로 쿠팡의 냉장 우유 1L(270,000원)과 새벽곳간의 냉장 우유 1L(253,000원, 배송비 포함)을 후보로 → 저장하면 `C1` = 새벽곳간(추천) · `C2` = 쿠팡.
+11. **단골 가게 제안** (#423 · #552, `PurchaseSuggestService`): 단골 가게는 온라인으로 상품 · 가격을 확인할 수 없어 AI 조회 없이 Spring 이 만든다. 업무 키 · 버전 규칙은 위와 같다 (품목 하나 = 제안 하나).
+    - `change_source` = `SYSTEM_GENERATED`. `designated` = `{ supplierId: 그 가게, productRef: null, outcome: MANUAL_SUPPLIER }`, 후보는 **단골 가게 줄** 하나(`C1`): 상품 코드 · 판매자 · 옵션 · 확인 시각(`checkedAt`) · 배송비 · 대안 · 쇼핑몰은 null, 상품명 = 품목명.
+    - 수량 = [발주 필요량](#발주-필요량)의 구매 수량, 상품 1개 양(`unitsPerOrder`) = `pack_size`. 예상 단가 = 같은 가게 마지막 발주의 관리 단위 단가(`lastUnitPricesOf`) × `pack_size` (원 단위 반올림). 산 적이 없으면 단가 · 줄 금액 · 총액이 null 이다 (0원으로 채우지 않는다, 화면은 수량만). 도착 예정일 = 오늘 + 거래처 배송 기간 (모르면 null).
+    - 상품 코드가 없는 후보가 단골 가게 줄이다. 단골 가게 제안(`MANUAL_SUPPLIER`)에만, 그 가게 거래처로만 있을 수 있고 AI 작업 저장은 단골 가게 줄을 받지 않는다 (400).
+    - `evidence` = `{ source: SYSTEM, need{ targetQty, estimatedQty, incomingQty, needQty, packSize, orderQty, reasons }, manual{ lastUnitPrice, leadTimeDays } }`.
+    - 수정은 위 수정과 같다 (금액을 모르면 금액은 null 그대로). **재생성**은 AI 를 부르지 않고 지금 필요량으로 다시 계산한 새 버전(`REGENERATE_REQUESTED`, 부모 = 기준)을 201 로 준다. 품목의 주 거래처가 그 단골 가게가 아니게 됐거나 구매 수량을 계산할 수 없으면 409.
 
 ## 발주 추천안 검토 · 승인
 
 사장님이 [발주 제안](#발주-제안)의 추천안을 고치고 · 다시 추천받고 · 후보 하나를 골라 승인 · 보류 · 반려한다 (구현-3-10 · 3-11 · 6-3 · 6-4, UF-12 5 ~ 6단계 · UF-19, #400 · #463). 쿠폰(#194 · #195 · #226)과 같은 공통 코드를 쓴다: 결정은 `ApprovalService.lockForDecision` · `record`, 수정은 `AgentSuggestionService.saveOwnerEdit`, 재생성은 `checkRegenerable`. 주소는 `/api/stores/{storeId}/purchase-orders/suggestions/{suggestionId}/…` 이고 모두 `checkOwner` 를 먼저 한다.
 
 1. **결정** `POST …/decisions` `{ decision: APPROVED · ON_HOLD · REJECTED, reason, candidateId }` (이유 500자, 선택): 승인은 후보 번호(`candidateId`, payload `candidates[].candidateId`)가 필수다 (없으면 400, 추천안에 없는 번호도 400). 버전은 경로의 `suggestionId` 로 정해진다. 보류 · 반려는 후보를 보지 않는다. 새로 결정하면 201, 같은 결정을 다시 보내면 처음 결과 200 (후보 번호는 보지 않는다). 그 업무의 최신 버전 · 검토 대기 또는 보류만, 같은 업무 키에 승인 버전이 있거나 AI 재추천 중이면 409 (`lockForDecision`). 품목마다 후보 하나만 승인되므로 같은 품목의 중복 승인이 없다.
-2. **승인 때 다시 보는 것**: payload 를 [발주 제안](#발주-제안) 7 의 모양으로 읽을 수 있어야 한다 (거래처 단위였던 예전 모양 · 후보 번호가 없거나 겹침 · 후보의 쇼핑몰이 하나로 정해지지 않으면 409). 고른 후보의 도착 예정일(`expectedArrival`)이 오늘(KST)보다 앞서면 409 (승인 범위 `deliverBy` 가 이미 지나 실제 주문이 반드시 범위 불일치로 실패한다. 오늘 도착은 승인한다). 후보의 거래처(`supplierId`)가 그대로 있고 `MANUAL` 이 아니어야 한다 (409). 품목이 이 매장에 있고 사용 중이어야 한다 (409). **상품은 다시 조회하지 않는다**: 가격 · 재고 · 판매자 · 도착일이 바뀐 것은 실제 주문이 주문 직전에 승인 범위와 대조해서 다르면 새 버전 → 재승인으로 처리한다. 필요량이 그사이 바뀌어도 막지 않는다 (사장님이 보고 정한 수량). 실패하면 결정도 남기지 않는다 (한 트랜잭션).
+2. **승인 때 다시 보는 것**: payload 를 [발주 제안](#발주-제안) 7 의 모양으로 읽을 수 있어야 한다 (거래처 단위였던 예전 모양 · 후보 번호가 없거나 겹침 · 후보의 쇼핑몰이 하나로 정해지지 않으면 409). 고른 후보의 도착 예정일(`expectedArrival`)이 오늘(KST)보다 앞서면 409 (승인 범위 `deliverBy` 가 이미 지나 실제 주문이 반드시 범위 불일치로 실패한다. 오늘 도착은 승인한다). 후보의 거래처(`supplierId`)가 그대로 있고 `MANUAL` 이 아니어야 한다 (409). **단골 가게 줄**(상품 코드 없음)은 도착 예정일 · 상품을 보지 않고, 거래처가 그대로 있고 `MANUAL` 이어야 한다 (409). 품목이 이 매장에 있고 사용 중이어야 한다 (409). **상품은 다시 조회하지 않는다**: 가격 · 재고 · 판매자 · 도착일이 바뀐 것은 실제 주문이 주문 직전에 승인 범위와 대조해서 다르면 새 버전 → 재승인으로 처리한다. 필요량이 그사이 바뀌어도 막지 않는다 (사장님이 보고 정한 수량). 실패하면 결정도 남기지 않는다 (한 트랜잭션).
    - **등록 안 된 제휴몰 후보**(`mallKey`, `supplierId: null`)면 그 쇼핑몰 거래처를 찾거나 `DISCOVERED` 로 만든다 ([거래처 · 품목 구매 설정](#거래처--품목-구매-설정) 11). 설정에서 빠진 쇼핑몰이면 409. 승인이 실패하면 만든 거래처도 되돌린다. 응답의 `supplierCreated` = 이번 승인이 거래처를 새로 만들었는지 (화면이 쇼핑몰 연결을 안내한다).
 3. **승인 범위** (`approval.approved_scope`, 고른 후보 하나. 실행기 명령을 만드는 재료. 칸은 다르다: 상품은 `productRef`(명령은 `productId`), `itemId` · `unitPrice` · `supplierId` 는 승인 범위에만 있다): `{ supplierId, mallKey, candidateId, items[{ itemId, productRef, optionId, sellerName, qty, unitPrice, deliverBy }], maxTotalAmount }`. `supplierId` = 실제로 주문할 거래처 (제휴몰이면 찾거나 만든 거래처), `mallKey` = 제휴몰 후보면 그 키 · 아니면 null. `items` 는 하나지만 목록으로 둔다 (여러 품목을 한 주문에 모으는 주문 대기와 같은 모양, #457 결정 6). `deliverBy` = 그 후보를 오늘 승인했을 때의 도착 예정일 = max(`expectedArrival`, 오늘 + 배송 기간), 배송 기간 = `expectedArrival` − 상품을 확인한 날(`checkedAt`, KST). 확인한 날보다 늦게 승인한 만큼 미룬다 (그대로 두면 [보내기 직전 대조](#발주-실행)가 늘 늦은 도착으로 막는다). 승인 발주의 도착 예정일도 이 값이다. `maxTotalAmount` = 후보 `totalAmount`(상품 + 배송비).
 4. **승인 발주**: 고른 후보 거래처의 주문 방식에 따라 다르다. 실패하면 결정도 남기지 않는다 (한 트랜잭션).
    - **쇼핑몰(`BROWSER`)**: 그 쇼핑몰의 [주문 대기](#온라인-쇼핑몰-주문-대기--주문서)에 줄 하나로 더한다 (`PurchaseOrderService.addToQueue`, #464). 보내기 실행 요청은 만들지 않는다.
-   - **연동 거래처(`API`)** (`PurchaseOrderService.createApproved`): 승인 하나에 발주 하나다. `purchase_order` 를 `READY_TO_SEND` · 결제 `PENDING` · `order_method` = 그 거래처 주문 방식 · `approval_id` · `workflow_key` = 추천안 업무 키로 만든다 (UNIQUE → 승인 하나에 발주 하나). 소계 = `qty` × `unitPrice`, 배송비 = 후보 배송비, 주문 시각은 보낼 때([발주 실행](#발주-실행)) 정한다. 줄 하나: `quantity` = `qty`, `units_per_order` · `unit_price` · `product_name` · `product_ref`, `product_options` = `{ optionId }`(옵션 없으면 null), `purchase_unit` = 품목 구매 단위(없으면 `개`). 끝나지 않은 발주라 바로 [입고 예정](#발주-필요량)에 들어간다 (다시 추천받아도 같은 양이 또 나오지 않는다. 주문이 들어가지 않은 것이 확실하면 [발주 실행](#발주-실행)이 발주를 취소해 빠진다). 승인과 같은 트랜잭션에서 보내기 실행 요청도 만든다 ([발주 실행](#발주-실행) 1).
+   - **단골 가게 줄**: 그 가게의 [단골 가게 주문 대기](#단골-가게-주문-대기--결과-입력)에 줄 하나로 더한다. 실행 요청은 만들지 않는다. 승인 범위 `items[]` 의 상품 코드 · 옵션 · 판매자 · `deliverBy` 는 null, `unitPrice` · `maxTotalAmount` 는 예상 값(없으면 null). 줄 도착 예정일 = 오늘 + 거래처 배송 기간.
+   - **연동 거래처(`API`, 쓰지 않음 #552)** (`PurchaseOrderService.createApproved`): 승인 하나에 발주 하나다. `purchase_order` 를 `READY_TO_SEND` · 결제 `PENDING` · `order_method` = 그 거래처 주문 방식 · `approval_id` · `workflow_key` = 추천안 업무 키로 만든다 (UNIQUE → 승인 하나에 발주 하나). 소계 = `qty` × `unitPrice`, 배송비 = 후보 배송비, 주문 시각은 보낼 때([발주 실행](#발주-실행)) 정한다. 줄 하나: `quantity` = `qty`, `units_per_order` · `unit_price` · `product_name` · `product_ref`, `product_options` = `{ optionId }`(옵션 없으면 null), `purchase_unit` = 품목 구매 단위(없으면 `개`). 끝나지 않은 발주라 바로 [입고 예정](#발주-필요량)에 들어간다 (다시 추천받아도 같은 양이 또 나오지 않는다. 주문이 들어가지 않은 것이 확실하면 [발주 실행](#발주-실행)이 발주를 취소해 빠진다). 승인과 같은 트랜잭션에서 보내기 실행 요청도 만든다 ([발주 실행](#발주-실행) 1).
    - 같은 결정을 다시 보내면 연동 거래처는 업무 키 발주, 쇼핑몰은 그 승인의 주문 대기 줄이 있는 발주를 돌려준다.
 5. **수정** `POST …/edits` `{ candidates[{ candidateId, qty }], reason, reasonText }`: 보낸 후보만 남기고 수량을 바꾼 새 버전(`OWNER_EDITED` · `PENDING`, 부모 = 고친 버전)을 201 로 준다. 이전 결정 전 버전은 `SUPERSEDED`.
    - 상품 · 쇼핑몰은 바꿀 수 없다 (다시 조회해야 해서 재생성으로). 상품 · 가격 · 배송비 · 도착일 · 후보 번호는 그대로, 줄 금액 · 총액은 서버가 다시 계산하고 총액 순으로 다시 놓는다 (첫 후보 = 가장 싼 후보). 수량 = ⌈필요량 ÷ 상품 1개 양⌉ 규칙은 보지 않는다.
@@ -473,7 +483,7 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
 
 ## 발주 실행
 
-[승인](#발주-추천안-검토--승인)한 발주를 거래처에 **승인 범위 안에서 한 번만** 보내고 결과를 남긴다 (구현-3-11 · 6-5 · 6-6, UF-13 · UF-20, #408). 쿠폰 POS 반영과 같이 실행 기록은 에이전트 · 승인(`ApprovalService`), 보내기 · 결과 해석은 발주(`PurchaseOrderSendService`)가 맡는다. 이 절은 연동 거래처(`API`) 보내기다. 쇼핑몰(`BROWSER`)은 [온라인 쇼핑몰 주문 대기 · 주문서](#온라인-쇼핑몰-주문-대기--주문서)로, 단골 가게(`MANUAL`)는 직접 발주 등록(#89)으로 한다.
+[승인](#발주-추천안-검토--승인)한 발주를 거래처에 **승인 범위 안에서 한 번만** 보내고 결과를 남긴다 (구현-3-11 · 6-5 · 6-6, UF-13 · UF-20, #408). 쿠폰 POS 반영과 같이 실행 기록은 에이전트 · 승인(`ApprovalService`), 보내기 · 결과 해석은 발주(`PurchaseOrderSendService`)가 맡는다. 이 절은 연동 거래처(`API`) 보내기다. 🚨 오프라인 거래처는 API 연동을 하지 않기로 해서(#552) 이 절의 코드는 쓰지 않고 남아 있다 (제거는 #553). 쇼핑몰(`BROWSER`)은 [온라인 쇼핑몰 주문 대기 · 주문서](#온라인-쇼핑몰-주문-대기--주문서)로, 단골 가게(`MANUAL`)는 [단골 가게 주문 대기 · 결과 입력](#단골-가게-주문-대기--결과-입력)으로 한다.
 
 1. **실행 요청**: 연동 거래처(`API`) 승인과 같은 트랜잭션에서 `execution`(`PURCHASE_ORDER_SEND` · `PENDING`, `purchase_order_id`, 키 `PURCHASE_ORDER_SEND:{추천안 업무 키}`)을 만든다. 발주 하나에 키 하나라 같은 발주를 두 번 보내지 않는다. `request_body` = `{ purchaseOrderId, orderMethod, supplierId, items[{ itemId, sku, optionId, qty, sellerName, unitPrice, shippingFee, deliverBy }], maxTotalAmount }` (보낼 줄 + 직전에 대조할 승인 범위. 품목 단위 승인(#463)이라 지금 줄은 하나다). 작업은 `orderMethod` 로 고른다 (발주 표를 직접 읽지 않는다). 사장님이 따로 "보내기"를 누르지 않는다 (승인 = 보내도 된다는 결정).
 2. **작업**: `PurchaseOrderSendJob` 이 1분마다(45초, `app.purchase.send-job-enabled`) 한 회차에 보내기 · 확인을 각각 최대 20건 한다. **한 건씩** 잡아(`RUNNING` 커밋) 바로 처리하고, 회차를 시작한 지 8분이 지나면 더 잡지 않는다 (작업 잠금 12분 안). 결과는 다른 트랜잭션에서 실행을 잠근 뒤 아직 `RUNNING` · `CHECKING` 일 때만 발주와 함께 바꾼다. 외부 호출 동안 DB 를 잠그지 않는다.
@@ -536,7 +546,7 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
    - 통과하면 발주를 `REQUESTED` 로 바꾸고(열린 주문 대기에서 빠져 그사이 승인은 새 주문 대기로 간다), 실행 기록 `execution`(`PURCHASE_CHECKOUT` · `RUNNING`, 키 `PURCHASE_CHECKOUT:{발주}:{몇 번째 주문서}`, `approval_id` = 줄 번호가 가장 작은 줄의 승인, `request_body` = 줄마다 `{ lineId, itemId, approvalId, productId, optionId, optionName, qty, sellerName, deliverBy }` + `memberId` · `mallKey` · `maxTotalAmount`)과 `CREATE_CHECKOUT` 명령 · 명령 전용 토큰을 만든다. 커밋 뒤 실행기에 보낸다 (7). 응답 201 은 발주 상세 (`checkout.state = CREATING`).
    - 금액 상한(`maxTotalAmount`)은 주문 대기에 모인 후보 금액(각자 단독 배송비 포함)의 합이다. 같이 사면 배송비가 줄기만 하므로 정상 주문을 막지 않는다.
 3. **품목 빼기** `POST /api/stores/{storeId}/purchase-orders/{purchaseOrderId}/lines/{lineId}/removal` (본문 없음, `checkOwner` 먼저): [주문서 만들기] 전(주문 대기)에만 뺄 수 있다. 줄을 `CLOSED_REMAINING`(`close_reason` = "주문 대기에서 뺌")으로 닫아 입고 예정에서 빼고 금액을 다시 정한다 (도착 예정일은 그대로). 마지막 줄을 빼면 발주를 취소한다. 응답은 발주 상세.
-   - 이미 뺀 줄이면 그대로 200. 주문 대기가 아닌 발주(직접 발주 · 연동 거래처 발주 · 주문서를 만든 뒤) · 끝난 줄 409, 없거나 다른 매장 발주 · 다른 발주의 줄 404.
+   - 이미 뺀 줄이면 그대로 200. 주문 대기가 아닌 발주(직접 발주 · 연동 거래처 발주 · 주문서를 만든 뒤 · 결과를 입력한 단골 가게 발주) · 끝난 줄 409, 없거나 다른 매장 발주 · 다른 발주의 줄 404.
    - 승인 기록은 바꾸지 않는다 (추천안은 `APPROVED` 그대로). 사장님은 다시 "발주 신청"을 할 수 있다 (업무 키가 마지막 결정 번호로 바뀌어 새 추천이 된다).
    - 주문 대기 전체를 버리려면 [발주 취소](#직접-발주--입고-확정)를 쓴다.
 4. **결과와 발주 상태** (새 상태 값 · 새 칸은 없다):
@@ -553,7 +563,7 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
    - 결과가 오면 그 명령의 주문서 AI 작업(`PURCHASE_EXECUTE`)이 진행 중이면 닫는다 (성공이면 `SUCCEEDED`, 아니면 `FAILED`).
    - "결제만 남았어요" 알림(푸시)은 알림 기능이 없어 아직 보내지 않는다. 🚨 가정: 그 전까지 결제 화면(24-4)이 결제만 남은 주문서를 보여 준다 (8).
 
-5. **결제**: 사장님이 링크를 열어 **쇼핑몰 화면에서** 결제한다. 쇼핑몰은 쇼핑몰 연결 때 등록한 돌아갈 주소(`{화면}/orders/checkout/return`, 🚨 가정: 쇼핑몰이 `?checkoutId=` 를 붙인다, #482)로 돌려보낸다. 그 값은 주문서를 찾는 데만 쓰고 결제 완료로 믿지 않는다.
+5. **결제**: 사장님이 링크를 열어 **쇼핑몰 화면에서** 결제한다. 쇼핑몰은 쇼핑몰 연결 때 등록한 돌아갈 주소(`{화면}/orders/checkout/return`)에 `?checkoutId=` 를 붙여 돌려보낸다 (데모 쇼핑몰 결제 완료 화면, #482). 그 값은 주문서를 찾는 데만 쓰고 결제 완료로 믿지 않는다.
    - **결제 확인** `POST /api/stores/{storeId}/purchase-orders/payment-checks` `{ checkoutId }` (`checkOwner` 먼저): 이 매장의 주문서가 아니면 404. 결제 기다림이고 결과를 기다리는 `LIST_ORDERS` 가 없을 때만 `LIST_ORDERS`(`orderedFrom` = 주문서 실행을 만든 시각)를 보낸다. 응답 202 는 발주 상세.
    - `LIST_ORDERS` 결과에서 `checkoutId` 가 같고 `paymentStatus = PAID` 인 주문이 있으면 결제 `PAID` · `paid_amount` · `paid_at`(결과 `finishedAt`) · `external_order_ref`(주문번호) · `ordered_at` 을 기록한다 (`markCheckoutPaid`, `REQUESTED` · 미결제일 때만). 발주 `status` 는 `REQUESTED` 그대로다 (입고는 [입고 확정](#직접-발주--입고-확정)). 로그인 필요면 연결을 만료로 두고 재연결을 안내한다 (결제 기다림은 그대로).
    - 확인하는 때: 돌아오기 화면 · 결제 화면의 [결제 확인], 주문서 만료 직후 (6). 사장님이 발주 화면을 열 때 확인하는 것은 아직 없다.
@@ -565,6 +575,23 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
    - **AI 워커 토큰** `GET /internal/ai-jobs/{jobId}/commands/{commandId}/token`: 진행 중인 주문서 작업의 명령이면 명령 본문 + 실행기가 받은 것과 같은 토큰(실행기는 그 토큰으로만 브라우저 도구를 연다), 아니면 404, 결과를 받았으면 409 `COMMAND_FINISHED`. 응답 `expiresAt` 은 토큰 만료(명령 `expiresAt` + 10분)다. 그래서 토큰 원문은 Redis `purchase:command:{commandId}:secret` 에 암호문(`CREDENTIAL_ENCRYPTION_KEY`)으로 둔다. 다시 보낼 때도 같은 토큰이다.
    - **30초 작업** (`PurchaseCheckoutJob`, `app.purchase.checkout-job-enabled`): 만드는 중 · 결제 기다림 실행을 최대 20건씩 본다. 못 보낸 명령을 `expiresAt` 전까지 다시 보내고, 받았는데 결과 없이 `expiresAt` 1분 전이면 같은 명령을 한 번 더, 받은 주문서 명령에 AI 작업이 없으면 시작, 결과 없이 `expiresAt` + 10분(토큰 끝)이 지나면 그 명령을 `FAILED` · `EXPIRED` 로 기록해 결과와 같이 처리, 주문서가 만료되면 6 을 한다. 명령 `expiresAt` 은 `CREATE_CHECKOUT` 10분 · `LIST_ORDERS` 5분이다.
 8. **화면이 읽는 것**: 발주 상세(`GET …/purchase-orders/{id}`)에 `checkout`(마지막 주문서, 없으면 null) · `paidAmount` · `paidAt` 이 있다. `checkout` = `{ state, checkoutId, checkoutUrl, checkoutExpiresAt, totalAmount, shippingFee, excludedItems[{ itemId, itemName, reason }], message }`, `state` = `CREATING` · `AWAITING_PAYMENT` · `CHECKING_PAYMENT` · `PAID` · `FAILED`(만들지 못했거나 결제 없이 만료되어 주문 대기로 돌아감, `message` 에 안내). 결제만 남은 주문서 목록은 `GET …/purchase-orders/checkouts` (결제 확인 전 · 만료 전, 최근 것부터).
+
+### 단골 가게 주문 대기 · 결과 입력
+
+> #423 · #552 에서 정한 규칙이다. 단골 가게(`MANUAL`)는 오프라인 가게라 앱이 주문을 보내지 않는다. 사장님이 가게에 전화 · 문자로 주문하고 실제 결과를 입력한다.
+
+1. **주문 대기**: 단골 가게 줄 승인은 그 가게의 주문 대기(`MANUAL` · `READY_TO_SEND` · 결제 `PENDING` · 발주 `approval_id` NULL)에 줄로 모인다. 모양 · 잠금 · 하나만 · 금액 · 품목 빼기 · 발주 취소는 [온라인 쇼핑몰 주문 대기](#온라인-쇼핑몰-주문-대기--주문서) 1 · 3 과 같다 (부분 UNIQUE `uq_purchase_order_open_queue` 가 `BROWSER` · `MANUAL` 둘 다). 주문 대기에 들어가는 순간부터 입고 예정으로 센다.
+   - 단가를 모르는 줄이 하나라도 있으면 상품 금액 · 총액이 null 이다. 조회(`GET …/purchase-orders/queues`)는 `orderMethod`(`BROWSER` · `MANUAL`) · `supplierContact`(단골 가게 연락처, 쇼핑몰은 null) · `pricedAmount`(단가를 아는 줄만 더한 금액)를 함께 주고, 줄마다 구매 단위(`purchaseUnit`)를 준다. 연락처는 화면에만 쓴다 (AI 입력 · 로그에 넣지 않는다).
+   - [주문서 만들기]는 쇼핑몰 주문 대기만이다 (단골 가게는 409). 결과를 입력하기 전에는 입고 확정을 받지 않는다 (409, 단가가 없을 수 있다).
+2. **결과 입력** `POST /api/stores/{storeId}/purchase-orders/{purchaseOrderId}/manual-result` `{ items[{ purchaseOrderItemId, qty, unitPrice }], shippingFee, orderedAt }` (`checkOwner` 먼저, `PurchaseOrderService.recordManualResult`): 연락해서 실제로 주문한 내용을 넣으면 발주 `REQUESTED` · 결제 `UNKNOWN` 이 된다 (직접 발주와 같다. 확인 없이 `PAID` 금지). 응답은 발주 상세.
+   - 단골 가게 주문 대기만 받는다 (아니면 409). **주문 대기에 남은 줄을 모두 보낸다**: 빠진 줄 · 이 발주에 없는 줄 · 같은 줄 두 번은 400 (화면 오류로 빠진 줄과 일부러 안 산 줄을 서버가 구분할 수 없어서).
+   - 수량은 구매 단위(팩)다. 승인 수량과 달라도 받는다 (가게 사정). 승인 범위(`approved_scope`)는 고치지 않는다. `qty > 0` 이면 단가가 필요하다 (400).
+   - `qty: 0` = 주문 안 함: 수량은 승인 값 그대로 두고(`quantity > 0` 제약) 줄을 `CLOSED_REMAINING`(`close_reason` = "주문 안 함")으로 닫아 입고 예정 · 금액에서 뺀다. 모두 0 이면 400 이고 [발주 취소](#직접-발주--입고-확정)로 안내한다. 승인에 없던 품목을 더 샀으면 직접 발주로 따로 등록한다.
+   - 금액은 서버가 다시 계산한다: 줄 금액 = 수량 × 단가, 상품 금액 = 주문한 줄 합, 총액 = 상품 금액 + 배송비. 주문 시각이 없으면 지금, 미래면 400.
+   - 결과를 입력한 발주에 같은 내용을 다시 보내면 바꾸지 않고 지금 상태를 200 으로 준다 (응답 유실 후 재시도). 내용이 다르면 409. 🚨 `Idempotency-Key` 를 저장할 칸이 없어 같은 내용인지로 본다.
+3. **결과 미입력**: 입력하기 전에는 결과를 비워 둔다. 입고 예정은 유지하고 서버가 자동으로 취소하지 않는다. 주문하지 않기로 했으면 사장님이 발주 취소를 쓴다. 24시간 뒤 입력 알림 · "결과 미입력" 신호(#457 결정 15)는 아직 없다 (#423 후속).
+4. **지난 단가** (`lastUnitPricesOf`, 다음 제안의 예상 단가 · AI 제안의 가격 상승 검사): 결과 입력 전 단골 가게 주문 대기 줄 · 단가 없는 줄 · "주문 안 함"으로 끝난 줄은 뺀다 (실제로 산 값만).
+5. 예) 우유(필요 96,000ml, 1팩 = 1,000ml) · 동네우유상회(배송 1일, 산 적 없음): 발주 신청 → 단골 가게 제안 96팩 · 금액 null → 승인 → 동네우유상회 주문 대기 → 사장님이 전화해 80팩 · 2,600원 · 배송비 3,000원 입력 → `REQUESTED` · 총액 211,000원 · 입고 예정 80,000ml. 다음 우유 제안의 예상 단가는 2,600원.
 
 ## 주문 · 결제 · 입고 결과
 
@@ -618,6 +645,7 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계와 끝내 안 온 수량의 정리
 - **제안 시작** (`POST /api/stores/{storeId}/coupons/suggestion-jobs`, #151): `AgentJobStartService.start` 로 `COUPON_SUGGEST` 작업을 시작한다. 새로 시작하면 202, 같은 업무가 진행 중이면 그 작업을 200. 작업 입력은 빈 객체다 (재생성은 아래). 설정 · 원가 · 판매가 부족해도 시작하고, 사전 점검 보류(`NEEDS_FIX`)로 사유를 보여 준다.
   - 업무 키 = `coupon:store:{storeId}:{가장 최근에 결정된(승인 · 반려) 쿠폰 제안 번호, 없으면 0}`. 결정 전에는 같은 키라 두 번 눌러도 작업 하나, 다시 추천받으면 같은 업무의 새 버전(옛 버전은 대체됨). 결정하면 다음 추천은 새 키라 승인 쿠폰의 `coupon.workflow_key`(전역 UNIQUE)와 겹치지 않는다
   - 결과 제안: 검증 통과는 `PENDING`(승인 가능), 사전 점검 · 검증 실패는 `NEEDS_FIX`(승인 불가, `evidence.stage` · `evidence.issues` 가 사유 · 보완 항목)
+- **진행 중 작업 조회** (`GET /api/stores/{storeId}/coupons/suggestion-jobs/running-job`, #573): 지금 업무 키(시작과 같음)로 진행 중인 `COUPON_SUGGEST` 작업(처음 추천 · 재생성)을 `{ runningJob }` 으로 준다. 없으면 `null`. 화면은 다시 들어왔을 때 이 작업을 이어서 조회하고, 도는 동안 직접 수정 버튼을 끈다. 남의 매장은 403
 - **추천안 직접 수정** (`POST /api/stores/{storeId}/coupons/suggestions/{suggestionId}/edits`, #194): 고친 조건 전체(`condition`, 검증 요청 모양)와 수정 이유(`changeReason`, 선택)를 받아 조건 검증과 같은 계산으로 다시 검증한다. AI 를 부르지 않는다.
   - 통과하면 새 버전(`OWNER_EDITED` · `PENDING`, 부모 = 고친 버전, `change_reason`)을 201 로 주고 같은 업무의 결정 전 버전은 대체됨. `evidence` 는 AI 저장과 같은 모양(`stage: null` · 마지막 검증)
   - 실패하면 **저장하지 않고** 422 `{ code: COUPON_CONDITION_INVALID, message, validation }` (버전이 쌓이지 않게). 형식 오류는 400
@@ -681,6 +709,7 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계와 끝내 안 온 수량의 정리
 - 메뉴 후보의 네이버 검색 추이는 [백엔드 검색 관심도 계약](backend.md#메뉴-검색-관심도-조회)으로 조회한다. 상대 관심도는 POS 판매·재고·원가를 보완하는 자료이며 실제 검색 횟수나 매장 방문 수로 해석하지 않는다. 후보 키워드는 요청에서 지정한다. 이 조회만으로 AI 제안을 생성하거나 메뉴를 저장하지 않는다.
 - AI 레시피는 초안이다. 사용자가 확인하고 추가/저장을 고르면 서버가 품목 · 단위 · 원가를 다시 검증한 뒤 운영 레시피로 반영한다. 별도의 승인 대기는 만들지 않는다.
 - 옵션 메뉴의 AI 초안(#220)은 옵션 레시피처럼 기본 레시피 대비 증감량이다 (빼는 줄은 기본 레시피 품목만, 새 재료는 더하는 줄에만). 주고받는 모양은 [계약 예시](../../contracts/recipe-draft/README.md#옵션-메뉴-초안-220)에 있다.
+- AI 초안 진행 중 작업 조회(`GET /api/stores/{storeId}/menus/{menuId}/recipe-drafts/running-job`, #574): 시작과 같은 업무 키(`recipe-draft:menu:{menuId}`)로 진행 중인 작업을 `{ runningJob }` 으로 준다 (없으면 `null`). 메뉴는 확인하지 않아 없는 · 다른 매장 메뉴도 `null` 이다. 화면은 다시 들어왔을 때 이 작업을 이어서 조회한다. 남의 매장은 403
 - 신규 재료 단가처럼 확인되지 않은 수치를 만들어 넣지 않는다.
 - 레시피를 저장할 때마다 `recipe_version` 행에 메뉴/옵션 · 저장 시각 · 제안 번호를 남기고, 새 레시피 줄을 그 버전에 연결한다 (#414). 빈 옵션 목록 저장도 버전이 남는다. 저장 당시 줄의 변경 여부나 보정 값은 계산하지 않는다. 구현-6-9는 버전 상세와 제안을 비교한다.
 - AI 초안을 보고 저장하면 저장 요청에 제안 번호(`suggestionId`)를 같이 보내고, 저장 버전과 새 레시피 행에 남긴다 (#83, #78 · #315 결정). 직접 만든 레시피는 비운다.
@@ -723,6 +752,7 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
    - `STOCK`: `itemIds` 1~3개 필수. 중복 없이, 이 매장의 사용 중 원재료(`INGREDIENT`)만 받는다. 재고가 0 이하로 확인된 품목은 400 이다 (재고를 모르는 품목은 받는다). `keyword` 를 보내면 400.
    - `TREND`: `keyword` 1개 선택 (20자 안). `itemIds` 를 보내면 400.
    - 400 은 작업을 만들지 않고, `message` 에 사장님이 고칠 내용을 준다.
+   - 진행 중 작업 조회(`GET …/new-menu-suggestions/running-job`, #574): 같은 업무 키로 진행 중인 작업을 `{ runningJob }` 으로 준다 (없으면 `null`). 화면은 다시 들어왔을 때 이 작업을 이어서 조회한다. 남의 매장은 403
 2. **한 작업 = 후보 1개 = `MENU` 제안 1개.** 제안 버전마다 다른 후보라서 목록에는 대체됨(`SUPERSEDED`) 버전도 넣는다.
    - 제안 저장 전 확인은 [도메인 사이 메서드 계약](#도메인-사이-메서드-계약)의 `checkNewMenuSuggestion` 이다. 고른 재료는 AI 가 보낸 값이 아니라 작업 입력(`itemIds`)으로 본다. 이름만 적은 줄도 검증이 매장 품목으로 찾으면 쓴 것으로 본다.
    - 상세 · 목록은 시작할 때 고른 조건을 준다 (#480): 상세 `direction` · `menuGroup` · `selectedItems`(`[{ itemId, itemName }]`, 추천 당시 이름) · `keyword`, 목록 `direction` · `menuGroup`. 값은 근거(`evidence`)의 같은 이름 칸에서 읽는다 (AI 가 작업 입력에서 옮겨 적는다, #481). 칸이 없는 이전 추천은 `null` · 빈 목록이다.
@@ -749,6 +779,7 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
    - 원가는 [메뉴 · 레시피](#메뉴--레시피) 원가 계산(`MenuCostService.getCost`)과 같다. 레시피 없음 · 단가 없음 · 판매가 0 이하인 메뉴는 판단하지 않고 `excluded` 로 이유(`NO_RECIPE` · `MISSING_COST` · `NO_PRICE`)와 함께 준다.
    - 정렬은 목표 원가율을 많이 넘은 순 → 이익이 많이 줄어든 순 → 메뉴 번호.
 3. **작업**: `MENU_IMPROVE_SUGGEST`, 업무 키 `menu-improve:menu:{menuId}` (메뉴마다 진행 중 하나, 같은 업무가 진행 중이면 후보 검사보다 먼저 그 작업을 200). 입력은 `menuId` 뿐이다. 지금 후보가 아닌 메뉴 · 옵션 · 삭제 · 판매 중지 · 원가를 계산할 수 없는 메뉴는 400, 없는 메뉴는 404 로 시작하지 않는다.
+   - 진행 중 작업 조회(`GET …/menus/{menuId}/improve-suggestions/running-job`, #574): 같은 업무 키로 진행 중인 작업(매일 05:00 자동 시작 포함)을 `{ runningJob }` 으로 준다 (없으면 `null`). 메뉴는 확인하지 않아 없는 · 다른 매장 메뉴도 `null` 이다. 화면은 후보 메뉴마다 물어 진행 중 작업을 이어서 조회한다. 남의 매장은 403
 4. 맥락(`menu-improve-context`)은 대상 메뉴의 지금 / 28일 전 원가 · 이익(규칙 2와 같은 계산), 지금 레시피 재료별 지금 / 28일 전 단가(28일 전 레시피에 없던 재료도 그때 단가가 있으면 준다), 모든 기본 메뉴 이름(판매 중지 · 삭제 포함)이다. 그사이 원가를 계산할 수 없게 됐으면 409 다.
 5. **한 작업 = `MENU` 제안 1개.** `payload` 는 `menuId` · 개선 방향 글(`direction`, 1 ~ 1000자) · 새 이름 제안(`suggestedName`, 없으면 `null`)이다. 레시피 변경 · 판매가 숫자는 제안하지 않는다.
    - 저장 전 확인(`MenuImproveCheckService.checkSuggestion`, 에이전트 제안 저장이 부른다): 작업의 메뉴와 다름 · 개선 방향이 비었거나 1000자 초과 · 새 이름이 빈 글 · 100자 초과 · 지금 이름이나 다른 기본 메뉴(판매 중지 · 삭제 포함) 이름과 같음(띄어쓰기 · 영문 대소문자 무시)이면 400.
@@ -828,7 +859,7 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
    - 쇼핑몰 `POST /api/connect/token` 으로 code 를 바꾼다 (트랜잭션 밖, 연결 3초 · 읽기 5초). 쇼핑몰 400 → 400 `INTEGRATION_MALL_CODE_REJECTED`. 401 · 5xx · 연결 실패 · 모양 틀림 · 이미 지난 `expiresAt` → 503 `INTEGRATION_MALL_UNAVAILABLE`, 아무것도 저장하지 않는다.
    - 행: `provider = SUPPLIER`, `external_store_id = {mallKey}:store:{storeId}`, `external_user_ref = accountRef`, `token_expires_at`, `auth_ref = redis:integration:mall-token:{storeId}:{mallKey}` ([DB 규칙](db.md#품목--연동)). 같은 매장 · 쇼핑몰 행이 있으면(끊은 행 포함) 잠그고 다시 연결한다 (`integration_id` 유지). 처음 연결이 동시에 오면 유일 제약에 걸린 쪽이 먼저 만든 행을 잠그고 다시 연결한다.
    - Redis `integration:mall-token:{storeId}:{mallKey}` 에 AES-256-GCM 암호문을 둔다 (키 `CREDENTIAL_ENCRYPTION_KEY`, AAD = `{storeId}:{mallKey}`, TTL = `expiresAt − 지금`). **행 저장과 Redis 저장은 같은 행 잠금 안에서 한다** (행을 잠그거나 만들고 → Redis → 행 → 커밋). 그래서 커밋된 `CONNECTED` 행에는 항상 그 행의 계정 토큰이 있고, 동시에 다시 연결해도 DB 계정과 토큰 계정이 어긋나지 않는다 (#496 리뷰). Redis 저장이 실패하면 행은 바뀌지 않고 503. 복호화할 수 없는 값(키가 바뀜 · 변조)은 지우고 없는 것으로 본다.
-5. 끊기: 기존 `POST /api/stores/{storeId}/integrations/{integrationId}/disconnect` ([토스 POS 연결 · 해제](#토스-pos-연결--해제) 5). `DISCONNECTED` 로 바꾸고 같은 행 잠금 안에서 Redis 연결 토큰을 지운다 (커밋 뒤에 지우면 그사이 다시 연결한 새 토큰까지 지운다). 쇼핑몰은 토큰을 취소하지 못하므로(#482 전) 끊기 = 더는 실행기에 넘기지 않는 것이다.
+5. 끊기: 기존 `POST /api/stores/{storeId}/integrations/{integrationId}/disconnect` ([토스 POS 연결 · 해제](#토스-pos-연결--해제) 5). `DISCONNECTED` 로 바꾸고 같은 행 잠금 안에서 Redis 연결 토큰을 지운다 (커밋 뒤에 지우면 그사이 다시 연결한 새 토큰까지 지운다). 쇼핑몰은 토큰을 취소하지 못하므로 끊기 = 더는 실행기에 넘기지 않는 것이다.
 6. 실행기: `GET /executor/commands/{commandId}/mall-session` + `X-Command-Token`. 명령 전용 토큰([`PurchaseCommandTokenService`](#도메인-사이-메서드-계약))이 정한 매장 · 쇼핑몰의 토큰만 준다 (`sessionTokenFor`). 401 `INVALID_COMMAND_TOKEN`, 409 `MALL_AUTH_REQUIRED` · `MALL_SESSION_EXPIRED` → 실행기는 `NEEDS_AUTH` 로 보고한다. `/executor/**` 는 전용 보안 체인이라 사용자 JWT · 내부 토큰으로 들어올 수 없다.
 7. 화면: 설정 > 연동 > **외부 쇼핑몰 연동**(`/settings/integrations/malls`)에 쇼핑몰마다 카드(연결하기 · 다시 연결 · 연결 끊기)를 둔다. POS 는 설정 > 연동 > POS 서비스 연동(`/settings/integrations`)으로 따로 둔다. 설정 목록에는 연결 수(예: `1/2 연결`)를 보여 준다. 재연결 요청은 알림 기능이 없어 화면으로 안내한다: 카드가 `EXPIRED` 면 "다시 연결 필요"와 [다시 연결], 설정 목록에는 `· 다시 연결 필요`. 콜백 화면은 `/settings/integrations/malls/{mallKey}/callback` 이고, 끝나면 외부 쇼핑몰 연동 화면으로 돌아간다.
 8. state · code · 연결 토큰은 DB · 로그 · 예외 메시지 · 응답(실행기 API 제외)에 넣지 않는다. 쇼핑몰 비밀번호는 받지 않는다.

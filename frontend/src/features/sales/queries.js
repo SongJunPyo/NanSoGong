@@ -9,6 +9,7 @@ import { ANALYSIS_JOB_FINISHED, ANALYSIS_JOB_WAIT_MS, ANALYSIS_PENDING_WAIT_MS }
 import * as mock from './mock'
 import { expenseBanksQueryOptions, expenseConfirmationsQueryOptions, expenseDetailQueryOptions, expenseDuplicatesQueryOptions, expenseListQueryOptions, expenseMutationOptions, sameExpenseScope } from './expense-queries'
 import { useStoreScope } from '@/hooks/useStoreScope'
+import { aiJobScope, useAiJobNoticeStore } from '@/store/useAiJobNoticeStore'
 
 // TODO 서버 API가 생기면 queryFn 을 api.js 함수로 바꾼다 (화면 코드는 그대로)
 //   예) queryFn: () => getInventory(storeId)
@@ -74,9 +75,14 @@ export function useSalesAnalysis(period, enabled = true) {
   const runningJobId = analysis.data?.runningJob?.jobId ?? null
   if (!watchedJobId && runningJobId) setWatched({ periodKey, jobId: runningJobId })
   const jobId = watchedJobId ?? runningJobId
+  // AI 매출 진단 팝업(stage 가 있는 요청)의 작업은 기기에 남겨 화면을 떠나도 끝나면 AI 도우미가 알린다 (AiJobAlerts)
+  const rememberJob = useAiJobNoticeStore((state) => state.rememberJob)
   const start = useMutation({
     mutationFn: () => salesApi.startSalesAnalysis(scope.storeId, period),
-    onSuccess: (job) => setWatched({ periodKey, jobId: job.jobId }),
+    onSuccess: (job) => {
+      setWatched({ periodKey, jobId: job.jobId })
+      if (period.stage) rememberJob(aiJobScope(scope.memberId, scope.storeId), period.stage === 'ACTIONS' ? 'SALES_ACTIONS' : 'SALES_DIAGNOSIS', job.jobId)
+    },
   })
   // 한 작업을 ANALYSIS_JOB_WAIT_MS 넘게 지켜봐도 끝나지 않으면 조회를 멈춘다. '다시 확인'하면 처음부터 다시 잰다
   const [overdueJobId, setOverdueJobId] = useState(null)

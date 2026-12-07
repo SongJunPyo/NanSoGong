@@ -7,6 +7,7 @@ import json
 from decimal import Decimal
 
 import pytest
+from langchain_core.runnables import RunnableLambda
 from langsmith import Client
 from pydantic import SecretStr
 
@@ -220,6 +221,26 @@ def test_nothing_sensitive_reaches_langsmith(registry, checkpointer, recording, 
     assert PHONE not in sent
     assert "[REDACTED_PHONE]" in sent
     assert FAKE_API_KEY not in sent
+
+
+def test_error_message_and_metadata_are_masked_too(recording):
+    # 형식 오류 같은 예외 문장에는 모델 출력 · 입력 값이 섞인다 (#563)
+    tracing, client = recording
+    run = tracing.start(name="FAIL", tags=["test"], metadata={"memo": f"거래처 {PHONE}"})
+
+    def fail(_):
+        raise ValueError(f"형식 오류: 연락처 {PHONE}")
+
+    with pytest.raises(ValueError):
+        RunnableLambda(fail).invoke({}, run.config)
+    tracing.flush()
+
+    errors = [sent["error"] for sent in client.sent if sent.get("error")]
+    metadata = [sent["extra"]["metadata"] for sent in client.sent if (sent.get("extra") or {}).get("metadata")]
+    assert errors and metadata                                    # 오류 · 메타데이터가 실제로 추적됐다
+    assert PHONE not in json.dumps(errors + metadata, ensure_ascii=False)
+    assert all("[REDACTED_PHONE]" in error for error in errors)
+    assert all(meta["memo"] == "거래처 [REDACTED_PHONE]" for meta in metadata)
 
 
 def test_reports_have_no_trace_id_when_tracing_is_off(registry, checkpointer):

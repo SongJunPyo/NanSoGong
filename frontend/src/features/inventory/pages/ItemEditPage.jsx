@@ -538,7 +538,7 @@ function SupplierCard({ choice, showErrors, itemName, onFindInMall }) {
   return (
     <Card tone="tint">
       <HeadRow title="주요 거래처" size="text-base" />
-      <P>주로 어디서 사나요? 하나만 정해 두면 재고가 부족할 때 주문 방법을 알려 드려요.</P>
+      <P>주로 어디서 사나요? 하나만 정해 두면 재고가 부족할 때 그곳 기준으로 발주 추천을 만들어요.</P>
       <SegmentedControl
         label="주요 거래처 종류"
         value={choice.tab}
@@ -722,13 +722,13 @@ function MallSheet({ open, malls, onClose, onPick }) {
   )
 }
 
-/** 고른 오프라인 거래처의 주문 안내 */
-//   오프라인은 연동 거래처(API)여도 사장님이 전화로 주문하므로 같은 문구로 안내한다
+/** 고른 오프라인 거래처 안내 (#584): 부족하면 이 가게 기준으로 발주 추천을 만든다. 전화 · 문자는 승인 뒤 연락 화면에서만 */
+//   오프라인은 연동 거래처(API)여도 같은 문구로 안내한다
 function RegularHint({ supplier, onAddPhone }) {
   if (supplier.contact)
     return (
       <P small>
-        부족하면 {supplier.name}({supplier.contact})에 주문하라고 알려 드려요.
+        부족하면 {supplier.name} 기준으로 발주 추천을 만들어요. 승인하면 {supplier.contact}로 연락할 수 있어요.
       </P>
     )
   return (
@@ -821,7 +821,7 @@ function SupplierSheet({ sheet, names, onClose, onSaved }) {
       open={!!sheet}
       onOpenChange={(open) => !open && onClose()}
       title={adding ? '오프라인 거래처 추가' :`${sheet?.supplier?.name ?? ''} 전화번호`}
-      description={adding ? '재고가 부족할 때 이 번호로 주문하라고 알려 드려요.' : '재고가 부족할 때 이 번호를 알려 드려요.'}
+      description="발주 추천을 승인한 뒤 이 번호로 전화 · 문자를 보낼 수 있어요."
       footer={
         <>
           <Button variant="outline" onClick={onClose}>

@@ -2,6 +2,7 @@ import Link from 'next/link';
 import PackShot from '@/components/PackShot';
 import { shippingText } from '@/data/products';
 import { num } from '@/lib/format';
+import { cardAttrs } from '@/lib/facts';
 
 export function Stars({ rating, count, buys }) {
   return (
@@ -41,7 +42,7 @@ function PriceLine({ product, big = false }) {
 export function ListingRow({ product }) {
   const href = `/goods/${product.no}`;
   return (
-    <article aria-label={product.name} className="flex gap-4 border-b border-line-soft py-5 sm:gap-6">
+    <article aria-label={product.name} {...cardAttrs(product)} className="flex gap-4 border-b border-line-soft py-5 sm:gap-6">
       <Link href={href} className="relative w-[112px] shrink-0 overflow-hidden rounded-[6px] sm:w-[148px]">
         <PackShot product={product} soldOut={product.isSoldOut} />
         <span className="absolute left-1.5 top-1.5"><Badge product={product} /></span>
@@ -75,7 +76,7 @@ export function ListingRow({ product }) {
 export function ListingCard({ product, compact = false }) {
   const href = `/goods/${product.no}`;
   return (
-    <article aria-label={product.name} className="h-full overflow-hidden rounded-[8px] bg-white shadow-[0_2px_10px_-2px_rgba(0,0,0,.06),0_0_1px_rgba(0,0,0,.28)]">
+    <article aria-label={product.name} {...cardAttrs(product)} className="h-full overflow-hidden rounded-[8px] bg-white shadow-[0_2px_10px_-2px_rgba(0,0,0,.06),0_0_1px_rgba(0,0,0,.28)]">
       <Link href={href} className="relative block">
         <PackShot product={product} soldOut={product.isSoldOut} />
         <span className="absolute left-2 top-2"><Badge product={product} /></span>
