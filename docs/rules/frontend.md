@@ -43,7 +43,7 @@ frontend/src/
 | 메뉴에서 레시피 재료 목록을 읽을 때도 재고 API의 `getItems(storeId, { active: true, size: 500, sort: 'name' })` 를 쓴다 | 같은 품목 목록 주소 · 정렬 조건을 메뉴 API에 다시 만들지 않기 위해 |
 | Access는 메모리(Zustand), Refresh는 서버 HttpOnly 쿠키에만 둔다. **`localStorage` · `sessionStorage` 에 인증 토큰 저장 금지** | XSS로 토큰이 털리지 않게 |
 | 에러는 `err.message` 를 그대로 보여 준다 | 서버 `ErrorResponse.message` 가 사용자용 문구다 |
-| **모바일 전용**: 로그인부터 모든 화면은 최대 393px 폭으로 가운데 배치하고 좁은 창에서는 전체 폭을 사용한다. 넓은 창의 양옆에는 여백을 둔다. PC용 배치로 전환하지 않는다. 스타일은 Tailwind 클래스, 공통 부품은 shadcn/ui | PWA · 사장님 휴대폰 |
+| **모바일 전용**: 로그인부터 모든 화면은 최대 393px 폭으로 가운데 배치하고 좁은 창에서는 전체 폭을 사용한다. 넓은 창의 양옆에는 여백을 둔다. PC용 배치로 전환하지 않는다. 예외: 다른 화면 안(iframe, 토스 POS 의 난소공 탭 `pos-tab/`)에서 열리면 `main.jsx` 가 `<html data-embedded>` 를 달고 앱 틀 · 헤더 · 하단 탭을 그 화면 전체 폭으로 넓힌다. 본문은 `Screen` 의 최대 폭, 가운데 팝업은 최대 560px 이다. 스타일은 Tailwind 클래스, 공통 부품은 shadcn/ui | PWA · 사장님 휴대폰 · POS 탭 |
 | 금액 숫자 표시는 `lib/format.js`의 `won()`을 쓴다. 날짜·입출금 전용 표시는 `utils/format.js`를 쓴다 | 화면마다 숫자·부호·단위 변환을 흩뿌리지 않기 위해 |
 | 상태 코드(`NEEDS_FIX` 등)의 한글 표시는 프론트에서 바꾼다 | 서버 · DB는 영어 코드만 쓴다 |
 | 요청 id · `Idempotency-Key` 는 `newId()`(`@/utils/id`)로 만든다. **`crypto.randomUUID()` 를 직접 쓰지 않는다** | `crypto.randomUUID` 는 https · localhost 에서만 있어서 http 인 dev 에서 화면이 깨진다 |

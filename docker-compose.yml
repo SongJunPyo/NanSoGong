@@ -233,6 +233,30 @@ services:
       ai-migrate:
         condition: service_completed_successfully
 
+  # 🌐 (선택) executor 프로필: 브라우저 실행기 (ai/Dockerfile.executor, ai/README.md 브라우저 실행기)
+  #    AI 워커가 브라우저 도구를 부른다 (.env 에 EXECUTOR_BASE_URL=http://executor:10000). Spring 이 명령을 보내는 쪽은 #408 에서 만든다
+  #    쇼핑몰은 내 PC 에서 npm run dev (3100 · 3200). 실행기 Chromium 이 여는 주소라 컨테이너에서 닿는 host.docker.internal 을 쓴다 (app 의 *_SERVER_BASE_URL 과 같은 값)
+  #    🚨 지금은 쇼핑몰 개발 서버(Next)가 host.docker.internal 의 화면 리소스를 막아 로그인이 안 된다 (확인함, #516 에 설정 요청) → ai/README.md 브라우저 실행기
+  #    AWS 는 compose 가 아니라 실행기 전용 EC2 (#467)
+  executor:
+    build:
+      context: ./ai
+      dockerfile: Dockerfile.executor
+    image: nansogong-executor:local
+    pull_policy: build
+    profiles: ["executor"]
+    init: true                                    # Chromium 하위 프로세스를 정리한다 (Playwright 권장)
+    stop_grace_period: 40s                        # 끌 때 처리 중인 명령 · 결과 보고를 30초 기다린다 (executor/serve.py). docker 기본은 10초
+    shm_size: 1gb                                 # Chromium 공유 메모리. 기본 64MB 로는 화면이 죽을 수 있다
+    ports:
+      - "10000:10000"
+    environment:
+      SPRING_BASE_URL: ${SPRING_BASE_URL:-http://app:8080}     # VS Code 로 Spring 을 띄우면 워커와 같이 .env 의 값을 쓴다
+      SAEBYEOK_MALL_BASE_URL: ${SAEBYEOK_MALL_SERVER_BASE_URL:-http://host.docker.internal:3100}
+      HANBAGUNI_MALL_BASE_URL: ${HANBAGUNI_MALL_SERVER_BASE_URL:-http://host.docker.internal:3200}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
   # 🤖 (선택) 수요 예측 실험: 이동평균 baseline → LightGBM (ml/README.md)
   ml:
     build: ./ml
@@ -274,6 +298,9 @@ services:
       GRAFANA_DB_USER: ${GRAFANA_DB_USER:-grafana_ro}
       GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-}
       GRAFANA_DB_SSLMODE: ${GRAFANA_DB_SSLMODE:-disable}
+      # 슬랙 알림 (monitoring/grafana/provisioning/alerting). 비우면 목업 서버로 보낸다 → http://localhost:8089/__admin/requests
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-http://mock:8080/slack-test}
+      ALERT_ENV: local
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro

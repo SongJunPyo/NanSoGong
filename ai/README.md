@@ -60,6 +60,29 @@ python -m app.worker          # 워커 (ai-worker). 작업을 받아 처리. 종
 
 워커는 Prometheus 지표를 포트 9101 로 내보낸다 (`app/metrics.py`: LLM 호출 · 오류 · 토큰 · 응답 시간, 라벨은 작업 종류 · 모델만). 프롬프트 · 응답 문장은 넣지 않는다. LangChain 을 거치지 않는 트렌드 검색(API 서버)은 세지 않는다. 그리는 곳은 [운영 현황 상황판](../infra/README.md#운영-현황-상황판)
 
+### 올라간 추적 점검
+
+LangSmith 에 이미 올라간 추적에 개인정보 · 비밀값이 남았는지 내려받아 검사한다 (`scripts/check_traces.py`, #475). 읽기만 하고 모델은 부르지 않는다. CI 는 돌리지 않는다.
+
+```bash
+cd ai
+python -m scripts.check_traces                                    # .env 의 LANGSMITH_PROJECT, 최근 8일
+python -m scripts.check_traces --project nansogong-dev --days 14
+```
+
+- 키: 환경변수 또는 저장소 `.env` 의 `LANGSMITH_API_KEY`. 그 프로젝트를 **읽을 수 있는** 키여야 한다 (읽지 못하면 403)
+- 실행 주기: [ai.md 프롬프트 · 추적 · 비용](../docs/rules/ai.md#프롬프트--추적--비용)을 따른다. 기본 기간이 8일이라 주 1회면 빈 구간이 없다. 더 오래 걸렀으면 `--days` 를 그만큼 늘린다
+- 검사: ① 글 속의 전화번호 · 사업자번호 · 이메일 · API 키 모양 ② 민감 키인데 `[REDACTED]` 가 아닌 값 ③ 이름에 `name` · `phone` · `tel` · `email` · `address` 같은 단어가 있는데 마스킹 목록에도 허용 목록(`ALLOWED_KEYS`)에도 없는 칸. 입력 · 출력뿐 아니라 오류 메시지 · 메타데이터 · 이벤트도 본다
+- 출력은 실행 ID · 칸 위치 · 검사 종류뿐이다 (값은 찍지 않는다). 걸린 곳은 LangSmith 화면에서 그 실행을 열어 확인한다
+
+| 끝난 모양 | 종료 코드 | 뜻 |
+|---|---|---|
+| `실행 N개 검사, 0건` | 0 | 아는 모양의 개인정보는 없다 |
+| 걸린 줄 + `실행 N개 검사, M건` | 1 | 확인이 필요하다. ① · ②는 마스킹(`app/tracing.py`)을 고치는 이슈를 만든다. ③은 그 칸을 마스킹 목록과 허용 목록 중 어디에 넣을지 정한다 |
+| `검사한 실행이 없습니다` · `읽지 못했습니다` | 2 | 🚨 통과가 아니다. 프로젝트 이름 · 기간 · 키 권한을 확인한다 |
+
+- 못 잡는 것: 글 속에 섞인 사람 이름 · 주소 (정해진 모양이 없다), `name` 칸에 든 사람 이름. 0건은 "유출이 없다"가 아니라 "아는 모양은 없다"는 뜻이다
+
 ## 실행
 
 ```bash
@@ -84,6 +107,24 @@ docker compose --profile ai --profile ai-worker up -d --build   # + 저장소 �
 - 작업 API 를 쓰려면 `AI_SERVICE_TOKEN` · `AI_DATABASE_URL` 이 있어야 한다 (없으면 401 · 503)
 - http://localhost:8001/docs → API 문서 (FastAPI 자동 생성)
 - Spring 컨테이너에서 확인: `docker compose exec app wget -qO- http://ai-api:8000/health`
+
+### 브라우저 실행기 (`executor/`, #462)
+
+AI 서비스와 다른 이미지(`Dockerfile.executor`, Playwright 공식 이미지 + Chromium)로 띄운다. 모델 SDK · DB 라이브러리 · 공용 비밀값은 넣지 않는다.
+
+```bash
+docker compose --profile executor up -d --build executor          # http://localhost:10000/health
+```
+
+- 환경변수 (`executor/serve.py`): `SPRING_BASE_URL`(필수) · `SAEBYEOK_MALL_BASE_URL` · `HANBAGUNI_MALL_BASE_URL`(하나 이상) · `EXECUTOR_PORT`(기본 10000) · `EXECUTOR_WORK_DIR`(기본 임시 폴더). 없으면 이름만 알려 주고 멈춘다
+- 🚨 쇼핑몰 주소는 **실행기 Chromium 이 여는 주소**다. 컨테이너 안의 `localhost` 는 컨테이너 자신이라, compose 는 `host.docker.internal:3100 · 3200` 을 넣는다 (app 의 `*_SERVER_BASE_URL` 과 같은 값). 쇼핑몰은 내 PC 에서 `npm run dev`
+- 🚨 지금은 **컨테이너 실행기로 내 PC 쇼핑몰 개발 서버에 로그인할 수 없다** (확인함). 쇼핑몰 개발 서버(Next 16)가 `localhost` 가 아닌 주소에서 온 화면 리소스(`/_next/…`) 요청을 막아 로그인 화면 스크립트가 돌지 않고, 명령이 `FAILED` · `LOOKUP_ERROR` 로 끝난다. 쇼핑몰 설정에 `allowedDevOrigins: ['host.docker.internal']` 이 들어가면 풀린다 (#516 에 요청함). 그 전까지는 실행기를 내 PC 에서 띄우고(아래) 쇼핑몰 주소를 `http://localhost:3100` 으로 쓴다. 배포된 쇼핑몰(Vercel)을 여는 dev EC2 실행기는 해당하지 않는다
+- AI 워커가 실행기를 부르게 하려면 `.env` 에 `EXECUTOR_BASE_URL=http://executor:10000` 을 넣는다
+- 🚨 화면에서 결과를 읽는 부분은 #516 뒤에 만든다. 그 전까지 성공한 명령도 `FAILED` · `LOOKUP_ERROR` 로 보고한다 (실패 경로는 그대로 동작)
+- 🚨 `requirements-executor.txt` 의 `playwright` 는 정확한 버전으로 고정한다. 이미지 태그(`playwright/python:v…`)의 내장 브라우저가 그 버전용이라, 올릴 때 둘을 같이 바꾼다
+- 내 PC 에서 이미지 없이 띄우기: `pip install -r requirements-executor.txt` → `playwright install chromium` → 환경변수를 넣고 `python -m executor.serve`
+- AWS 는 compose 가 아니라 실행기 전용 EC2 에 둔다. 이미지 빌드 · 배포 · 환경변수 전달은 #467
+- 🚨 compose 밖에서 띄울 때는 compose 에만 적힌 설정을 `docker run` 옵션으로 옮긴다: `--init` (Chromium 하위 프로세스 정리) · `--shm-size=1g` (Chromium 공유 메모리) · `--stop-timeout 40` (끌 때 처리 중인 명령 · 결과 보고를 30초 기다린다)
 
 ## 테스트
 
