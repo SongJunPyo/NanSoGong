@@ -165,9 +165,7 @@ const screenScrollPositions = new Map()
 
 export function Screen({ title, eyebrow, back = true, backTo, settings = false, tab = false, center = false, wide = false, compact = false, fit = false, headerActions, children }) {
   const { pathname, key } = useLocation()
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const sessionEpoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch: sessionEpoch, storeId } = useStoreScope()
   const mainRef = useRef(null)
   useLayoutEffect(() => {
     const main = mainRef.current

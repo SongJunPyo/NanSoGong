@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
+import { useLocation } from 'react-router-dom'
 import { useAiAssistantStore } from '@/store/useAiAssistantStore'
 import { assistantBubblePosition } from '@/utils/assistantPosition'
 
@@ -33,6 +34,7 @@ function applyPoint(element, point, side) {
 
 /** 앱 테두리·헤더·탭 안으로 제한하고 놓을 때 가장자리에 붙여 기기 선호로 저장한다. */
 export default function useAssistantPosition(open, enabled, onDragStart) {
+  const { key: locationKey } = useLocation()
   const root = useRef(null)
   const bubble = useRef(null)
   const drag = useRef(null)
@@ -70,20 +72,31 @@ export default function useAssistantPosition(open, enabled, onDragStart) {
     observer.observe(element)
     observer.observe(document.documentElement)
     const frame = document.querySelector('.mobile-app-frame')
-    const screen = document.querySelector('[data-screen-scroll]')
+    let screen = document.querySelector('[data-screen-scroll]')
     if (frame) observer.observe(frame)
     if (screen) observer.observe(screen)
     if (bubble.current) observer.observe(bubble.current)
+    // 지연 로딩 화면은 경로 변경 뒤 본문이 생긴다. 이전 main 대신 새 본문을 관찰한다.
+    const screenObserver = new MutationObserver(() => {
+      const next = document.querySelector('[data-screen-scroll]')
+      if (next === screen) return
+      if (screen) observer.unobserve(screen)
+      screen = next
+      if (screen) observer.observe(screen)
+      place()
+    })
+    screenObserver.observe(frame ?? document.body, { childList: true, subtree: true })
     window.addEventListener('resize', place)
     window.visualViewport?.addEventListener('resize', place)
     window.visualViewport?.addEventListener('scroll', place)
     return () => {
       observer.disconnect()
+      screenObserver.disconnect()
       window.removeEventListener('resize', place)
       window.visualViewport?.removeEventListener('resize', place)
       window.visualViewport?.removeEventListener('scroll', place)
     }
-  }, [open, enabled, dock])
+  }, [open, enabled, dock, locationKey])
 
   const start = (event) => {
     if (!enabled || !event.isPrimary || event.button !== 0 || !root.current || drag.current) return

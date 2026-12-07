@@ -242,9 +242,9 @@ test('신메뉴 추천 실패 문구는 레시피 초안 문구와 따로 쓴다
   assert.match(newMenuFailureMessage('UNKNOWN'), /신메뉴를 추천하지 못했어요/)
 })
 
-test('쓸 수 없는 하고 싶은 말은 다시 시도가 아니라 글을 고쳐 적게 안내한다', () => {
-  assert.match(newMenuFailureMessage('FOCUS_OFF_TOPIC'), /하고 싶은 말/)
-  assert.match(newMenuFailureMessage('FOCUS_UNKNOWN_ITEM'), /하고 싶은 말/)
+test('쓸 수 없는 요청사항은 다시 시도가 아니라 글을 고쳐 적게 안내한다', () => {
+  assert.match(newMenuFailureMessage('FOCUS_OFF_TOPIC'), /요청사항/)
+  assert.match(newMenuFailureMessage('FOCUS_UNKNOWN_ITEM'), /요청사항/)
   assert.match(newMenuFailureMessage('FOCUS_UNKNOWN_ITEM'), /재고 품목으로 먼저 등록/)
   for (const code of ['FOCUS_OFF_TOPIC', 'FOCUS_UNKNOWN_ITEM']) assert.doesNotMatch(newMenuFailureMessage(code), /잠시 후/)
 })
