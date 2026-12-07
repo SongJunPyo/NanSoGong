@@ -35,7 +35,7 @@ backend/src/main/resources/
 | 검증 | 요청 DTO에 `@NotNull` · `@Positive` 등을 달고 Controller에서 `@Valid` 를 붙인다 |
 | Entity | `@Data` 금지, `@Getter` 를 쓴다. 값은 setter 대신 업무 메서드(`approve()`, `cancel()`)로 바꾼다 |
 | 돈 · 수량 | `BigDecimal`. 비교는 `compareTo` 로 한다 (`equals` 금지). 자릿수는 [DB 규칙](db.md#이름--타입) |
-| 예외 | `BusinessException(HttpStatus, code, message)` 을 상속한 업무 예외만 추가한다. **`GlobalExceptionHandler` 는 고치지 않는다** |
+| 예외 | `BusinessException(HttpStatus, code, message)` 을 상속한 업무 예외만 추가한다. 오류 응답 처리는 아래 `GlobalExceptionHandler` 설명을 따른다 |
 | 로그 | `@Slf4j`, `log.info("… {}", 값)`. 문자열 `+` 연결 금지. 개인정보 · 토큰을 로그에 남기지 않는다 |
 | 매장 분리 | service 맨 앞에서 `StoreService.checkOwner(memberId, storeId)` 를 부른다 ([DB 규칙](db.md#매장-분리)) |
 | 다른 도메인 | 다른 도메인의 repository · Entity를 직접 쓰지 않고 그 도메인의 **service 메서드**를 부른다 |
@@ -52,15 +52,11 @@ public class InventoryItemNotFoundException extends BusinessException {
 }
 ```
 
-공용 `BusinessException` · `GlobalExceptionHandler` · `dto/ErrorResponse` 는 **구현되어 있다**. 다만 아직 `BusinessException` 만 받는다.
+공용 `BusinessException` · `GlobalExceptionHandler` · `dto/ErrorResponse` 를 쓴다. 업무 예외는 상태 · 코드 · 문구를 직접 담고, 화면 오류 응답은 `{ code, message }` 다.
 
-- **새 기능은 도메인별 오류 변환기를 만들지 않는다.** 업무 예외를 `BusinessException` 상속으로 만들면 `GlobalExceptionHandler` 가 `{ code, message }` 로 응답한다.
-- **좁은 처리는 맨 앞, 넓은 처리는 16개를 지운 뒤.** Spring 은 `@ExceptionHandler` 를 advice 단위로 찾아 **맞는 메서드가 있는 첫 advice** 를 쓴다 (메서드 구체성은 advice 경계를 넘지 않는다).
-  - `GlobalExceptionHandler` 는 `@Order(Ordered.HIGHEST_PRECEDENCE)` 로 맨 앞에 선다. `BusinessException` 은 `ResponseStatusException` 의 하위라, 맨 앞이 아니면 도메인별 변환기의 `ResponseStatusException` 핸들러가 먼저 잡아 예외가 들고 온 코드가 그 변환기 코드로 덮인다.
-  - 맨 앞에 서도 기존 응답은 바뀌지 않는다. 맞는 메서드가 없는 예외는 다음 advice 로 넘어가기 때문이다.
-  - 🚨 그래서 `GlobalExceptionHandler` 에 `ResponseStatusException` · 값 형식 오류 · `Exception` 같은 **넓은 처리를 더하지 않는다.** 맨 앞에서 넓게 받으면 아래 16개의 응답을 모두 가로채 도메인 코드(`EXPENSE_INVALID_REQUEST` 등)가 공용 코드로 바뀐다 (실제로 전체 테스트 37개가 깨졌다).
-- 아래 도메인별 변환기 16개는 공용 처리가 생기기 전에 만든 것으로, **공용 처리로 옮기면서 하나씩 지운다** (담당자 브랜치가 머지된 뒤에 지운다): 인증 · 매장(`AuthExceptionHandler`), 날씨, 홈, 재고(`InventoryExceptionHandler`), 발주(`PurchaseExceptionHandler`), 메뉴 분석(`MenuAnalysisExceptionHandler`), 메뉴 · 레시피 · 신메뉴 · 메뉴 개선 추천(`MenuExceptionHandler`), 연동 목록 · POS 메뉴 연결(`IntegrationExceptionHandler`), 비용(`ExpenseExceptionHandler`), 원가율 · 비용 구성 · 예상 이익(`SalesCostExceptionHandler`) · 쿠폰 사용 현황 · 성과(`CouponPerformanceExceptionHandler`), 매출 조회 · 입출금 조회(`SalesExceptionHandler`).
-- 16개를 모두 지운 뒤에 값 형식 · 필수 값 · `@Valid` · 저장소 일시 오류 · 그 밖의 오류를 `GlobalExceptionHandler` 로 옮긴다.
+- **새 기능은 도메인별 오류 변환기를 만들지 않는다.** 업무 예외를 `BusinessException` 상속으로 만들면 `GlobalExceptionHandler` 가 `ErrorResponse` 로 응답한다.
+- `BusinessException` 처리는 `@Order(Ordered.HIGHEST_PRECEDENCE)` 로 먼저 실행한다. 기존 도메인별 오류 계약은 같은 파일의 범위 제한된 `GlobalExceptionHandler.Legacy` 가 처리한다. 이 처리기는 해당 컨트롤러에서만 작동하며 형식 오류 · DB 장애 등은 이전의 도메인별 `code` · `message` · HTTP 상태를 유지한다.
+- 쿠폰 조건 재검증 실패는 화면이 `validation` 을 사용하므로 `{ code, message, validation }` 을 유지한다. 새 오류 계약은 `ErrorResponse` 를 기본으로 한다.
 
 ## Python 서비스용 내부 API
 
@@ -129,7 +125,7 @@ public class InventoryItemNotFoundException extends BusinessException {
 - `AuthBusinessStatusService`가 기존 `ntsRestClient`와 `app.external.data-go-kr-service-key`를 사용해 국세청 `/status`를 호출한다. API 키·사업자번호·외부 오류 원문은 로그에 남기지 않는다.
 - 응답은 `{ "bizRegNo": "숫자 10자리", "status": "ACTIVE" }`다. `status`는 `ACTIVE`(계속사업자), `SUSPENDED`(휴업), `CLOSED`(폐업), `NOT_FOUND`(명확한 미등록 응답)다.
 - 잘못된 입력은 `400 INVALID_BUSINESS_NUMBER`, 외부 통신·HTTP 오류는 `503 NTS_UNAVAILABLE`, 누락·불일치·알 수 없는 응답은 `502 NTS_INVALID_RESPONSE`다. 오류 본문은 `{ "code": "...", "message": "사용자 안내" }`다.
-- 공용 `BusinessException`·`GlobalExceptionHandler` 구현 전에는 기존 인증 코드와 같은 `ResponseStatusException`을 사용하고 이 Controller 안에서만 오류를 변환한다. 공용 처리가 생기면 그 계약으로 합친다.
+- 기존 `ResponseStatusException` 기반 오류는 `GlobalExceptionHandler.Legacy` 가 해당 Controller 범위에서 변환한다. 새 업무 오류는 `BusinessException` 을 쓴다.
 - 이 API는 대표자명·개업일자 진위확인, 가입 허가, 매장 저장·상태 변경을 수행하지 않는다. 회원가입 화면은 아래 진위확인 API를 사용한다.
 - 실제 주소·키는 기존 환경변수 `NTS_BASE_URL`, `DATA_GO_KR_SERVICE_KEY`로 전달한다. 실제 국세청과 목업을 어느 쪽으로 호출했는지 구분해서 검증한다. 기존 목업은 별도 미등록 시나리오가 없어 `0000000000`도 계속사업자로 응답한다.
 
@@ -171,7 +167,7 @@ public class InventoryItemNotFoundException extends BusinessException {
 - 가입에는 사업자 1~100개가 필요하다. 비밀번호는 영문·숫자·특수문자 포함 8~64자, 공백 제외, UTF-8 72바이트 이하다. BCrypt로 해시한다.
 - 가입 서버가 국세청 `/validate`에 전체 목록을 한 번에 보내고 모든 결과의 개수·번호·요청 정보·영업 상태를 확인한다. 화면의 확인 결과는 신뢰하지 않는다. 외부 확인 중 DB 트랜잭션을 유지하지 않는다.
 - 확인 후 `AuthSignupPersistenceService` 트랜잭션에서 회원과 `StoreService`의 검증된 매장을 함께 저장한다. 회원 ID는 서버가 생성한다. 동시 가입은 정렬된 PostgreSQL 트랜잭션 잠금과 DB 유일 제약으로 중복을 막는다. 저장 실패 시 전체를 취소하고 휴대전화 증명은 원래 만료 시각 안에서 복원한다.
-- 가입의 입력 오류는 `400`, 중복은 `409`다. 인증·매장 Controller 범위의 `AuthExceptionHandler`가 `{ code, message }`를 반환한다. 공용 예외 구현이 생기면 그 계약으로 합친다.
+- 가입의 입력 오류는 `400`, 중복은 `409`다. 인증·매장 Controller 범위의 `GlobalExceptionHandler.Legacy` 가 `{ code, message }`를 반환한다.
 - 매장 기본정보의 시간은 둘 다 비우거나 서로 다른 `HH:mm`으로 입력한다. 마감이 더 이르면 다음 날이다. 휴무는 `mon`~`sun` 중 중복 없이 입력한다. 저장하면 `onboardingStatus.storeBasics=true`다.
 - 새로고침 시 [로그인 유지 계약](#로그인-유지--서버-로그아웃)으로 세션을 복원하고 DB 회원·매장을 다시 조회한다.
 
@@ -263,7 +259,7 @@ public class InventoryItemNotFoundException extends BusinessException {
 - 산식·입력 경계는 [금융 안내 시연 기준](domain.md#금융-안내-시연-기준)을 따른다. `SalesFinanceScenarioService`는 기간별로 시작 잔액이 다른 독립 시연 금액을 한국 오늘의 상대 날짜로 제공하고, `SalesFinanceCalculator`는 BigDecimal로 계산한다. `SalesFinanceProductCatalog`는 공식 설명을 수동 확인한 목록이며 요청 중 은행·CODEF·AI를 호출하거나 DB에 거래를 저장하지 않는다.
 - 조건은 controller의 `@Valid @ModelAttribute SalesFinanceGuidanceRequest`로 바인딩한다. 기간은 7·30으로 검증하고 용도·시연 조건은 enum으로 받는다. 바인딩·검증 오류는 `400 SALES_FINANCE_INVALID_REQUEST`다. service는 검증된 조건을 사용하며 요청 문자열 목록을 다시 검사하지 않는다.
 - 날짜·기간·행 누락 등 시나리오 검증은 `SalesFinanceCalculator` 한 곳에서 요청 기준일·기간과 함께 수행한다. 필수 조건 불충족의 후보 제외는 service만 담당하고 catalog는 용도만 비교한다.
-- `SalesFinanceGuidanceException`은 `BusinessException`으로 400·403·503을 전달하고 `GlobalExceptionHandler`만 `{ code, message }`로 변환한다. `SalesExceptionHandler`의 적용 대상에는 이 controller를 넣지 않는다. 다른 매장은 `403 FORBIDDEN`, 소유권 조회의 일시 DB·트랜잭션 시작 장애는 `503 UNAVAILABLE`이며, 소유권을 확인하지 못한 상태에서 가짜 안내를 반환하지 않는다. 계산·후보 선택 자체는 DB 트랜잭션을 열지 않는다.
+- `SalesFinanceGuidanceException`은 `BusinessException`으로 400·403·503을 전달하고 `GlobalExceptionHandler`가 `{ code, message }`로 변환한다. `Legacy`의 적용 대상에는 이 controller를 넣지 않는다. 다른 매장은 `403 FORBIDDEN`, 소유권 조회의 일시 DB·트랜잭션 시작 장애는 `503 UNAVAILABLE`이며, 소유권을 확인하지 못한 상태에서 가짜 안내를 반환하지 않는다. 계산·후보 선택 자체는 DB 트랜잭션을 열지 않는다.
 
 ## 저장 계좌 조회 · 집계 설정
 
@@ -276,7 +272,7 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 - 계좌 응답 칸은 `accountId`, `institutionName`, `accountMask`, `alias`, `included`, `status`다. 계좌 식별자 원문·인증 참조·잔액·잔액 시각은 응답에 넣지 않는다. 연동 상태는 기존 서비스 응답을 재사용한다.
 - 오류는 `{ code, message }`다. 잘못된 설정·JSON·100개 초과 페이지 크기는 `400 INVALID_REQUEST`, 남의 매장은 `403 FORBIDDEN`, 소유 매장에서 찾을 수 없는 계좌는 `404 SALES_BANK_ACCOUNT_NOT_FOUND`, DB 일시 장애는 `503 UNAVAILABLE`다.
-- `SalesExceptionHandler`의 본문 형식·검증 오류는 적용 대상 매출 API에 공통 안내 `요청 본문과 입력값을 확인해 주세요`를 반환한다.
+- 매출 API의 본문 형식·검증 오류는 `GlobalExceptionHandler.Legacy` 가 공통 안내 `요청 본문과 입력값을 확인해 주세요`를 반환한다.
 - `SalesCashflowService.getCashflow`는 REPEATABLE_READ로 최초 거래일과 날짜별 입출금 합계를 같은 스냅샷에서 조회한다. 조회 도중 계좌 포함 설정이 바뀌어도 한 응답에 섞이지 않는다. 외부 트랜잭션에 참여하면 그 격리 수준을 따르므로 호출 측에서도 필요한 격리 수준을 정한다.
 - API는 서버 저장 자료를 조회·설정하며 외부 은행이나 CODEF를 호출하지 않는다. 테이블 구조는 바꾸지 않는다.
 
@@ -307,7 +303,7 @@ public class InventoryItemNotFoundException extends BusinessException {
 - 새 연결을 선택하는 출금 목록은 조회 포함 계좌만 제공한다. 이미 비용에 연결한 출금은 계좌가 조회 제외로 바뀌어도 기존 비용의 조회 · 편집에 사용할 수 있다.
 - 은행 분류 · 연결은 기존 입출금 조회와 분리된 `ExpenseBankService`를 통해 처리한다. 은행 거래 원본의 날짜 · 금액 · 적요는 바꾸지 않는다. 분류 수정은 `category_source=OWNER`로 기록하고, 연결된 비용의 분류와 월별 확인도 같은 트랜잭션에서 갱신한다. 재료 구매 대금으로 바꾸면 연결 비용은 EXCLUDED가 된다. 발주 번호가 연결된 출금은 재료 구매 대금 이외로 재분류하거나 비용에 넣지 않는다.
 - 생성 · 수정 · 연결 · 중복 확인 · 급여 교체 · 월별 확인은 매장 단위 트랜잭션 advisory lock(namespace `139`)을 먼저 획득한다. 은행 거래 행 잠금과 유일 제약도 적용한다. 급여 교체와 중복 병합의 연결 이동은 한 트랜잭션이며 실패하면 전체 롤백한다. 기존 비용으로 병합된 후보나 급여 분리 전 원본은 다시 편집/반영할 수 없다.
-- 오류는 비용 전용 `ExpenseExceptionHandler`의 `{ code, message }`다. 입력은 `400 EXPENSE_INVALID_REQUEST`, 다른 매장은 `403 FORBIDDEN`, 없는 비용/같은 매장이 아닌 비용은 `404 EXPENSE_NOT_FOUND`, 연결할 수 없는 은행 거래는 `404 EXPENSE_BANK_TRANSACTION_NOT_FOUND`다. 입금 연결은 `400 EXPENSE_OUTGOING_REQUIRED`, 재료 구매는 `400 EXPENSE_SUPPLIER_PAYMENT_EXCLUDED`다.
+- 비용 오류는 `GlobalExceptionHandler.Legacy` 의 `{ code, message }`다. 입력은 `400 EXPENSE_INVALID_REQUEST`, 다른 매장은 `403 FORBIDDEN`, 없는 비용/같은 매장이 아닌 비용은 `404 EXPENSE_NOT_FOUND`, 연결할 수 없는 은행 거래는 `404 EXPENSE_BANK_TRANSACTION_NOT_FOUND`다. 입금 연결은 `400 EXPENSE_OUTGOING_REQUIRED`, 재료 구매는 `400 EXPENSE_SUPPLIER_PAYMENT_EXCLUDED`다.
 - 충돌은 `409`이며 `EXPENSE_REQUEST_KEY_REUSED`, `EXPENSE_BANK_ALREADY_LINKED`, `EXPENSE_BANK_LINK_CONFLICT`, `EXPENSE_DUPLICATE_MISMATCH`, `EXPENSE_NOT_CANDIDATE`, `EXPENSE_ALREADY_REPLACED`, `EXPENSE_PAYROLL_ALREADY_REPLACED`, `EXPENSE_PAYROLL_SPLIT_NOT_ALLOWED`, `EXPENSE_POSITIVE_COST_EXISTS` 등 사유 코드를 준다. DB 일시 장애는 `503 EXPENSE_UNAVAILABLE`, 그 밖은 `500 EXPENSE_INTERNAL_ERROR`다. DB 예외 원문 · 금융 적요 · 비용 메모를 오류 로그나 응답에 넣지 않는다.
 
 - 중복 재판정 시점과 별개 비용 확인 유지 조건은 [운영 비용 규칙](domain.md#운영-비용-등록--확인)을 따른다. 은행 거래 응답의 category · categorySource는 기존 BankTransaction enum을 사용하며 JSON 코드는 유지한다. 예상하지 못한 오류는 예외 종류와 스택 맨 위 코드 위치만 기록한다.
@@ -335,13 +331,13 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 | API | 응답과 기준 |
 |---|---|
-| `GET /api/stores/{storeId}/home` | `{ storeId, storeName, businessDate, timezone, fetchedAt, comparisonBasis, sales, weather }`. 한국 기준 오늘 매출과 지난주 같은 요일 하루 전체를 비교한다. `comparisonBasis=SAME_WEEKDAY_LAST_WEEK_FULL_DAY`이며 오늘은 진행 중이다. 매출은 기존 `SalesSummaryResponse`, 날씨는 예보 원천 · 목업 여부 · 발표/예보/수집 시각을 가진 기존 `WeatherResponse`를 보존한다 |
+| `GET /api/stores/{storeId}/home` | `{ storeId, storeName, businessDate, timezone, fetchedAt, comparisonBasis, sales, weather }`. 한국 기준 오늘 매출과 지난주 같은 요일의 동일 시각까지 누적 매출을 비교한다. `comparisonBasis=SAME_WEEKDAY_LAST_WEEK_SAME_TIME`이며 오늘은 진행 중이다. 매출은 기존 `SalesSummaryResponse`, 날씨는 예보 원천 · 목업 여부 · 발표/예보/수집 시각을 가진 기존 `WeatherResponse`를 보존한다 |
 | `GET …/home/briefing?inventoryPage=0&inventorySize=20&receivingPage=0&receivingSize=20` | `{ storeId, businessDate, fetchedAt, summarySource, dataSummary, inventory, receiving, aiAnalysis, suggestions }`. 재고와 미입고 발주의 페이지 번호·크기를 각각 지정한다. 재고는 사용 중 품목의 `CHECK_NEEDED → SHORTAGE → NOT_INITIALIZED` 순, 같은 상태는 이름 · 번호 순으로 전체를 정렬한 뒤 자른다. 미입고 발주는 `REQUESTED` · `ACCEPTED` · `SHIPPING` · `PARTIALLY_RECEIVED`, 등록 시각 · 번호 내림차순이다. 미입고 · 입고 예정은 실제 도착을 뜻하지 않는다 |
 | `GET …/home/calendar?year=&month=&radiusMeters=3000&page=0&size=20` | `{ storeId, year, month, radiusMeters, fetchedAt, complete, entries, sources }`. 전국 공휴일 · 반경 안 행사 · 조회 월의 미입고 발주 예정일을 합친 뒤 시작일 · 출처별 고유 번호 순으로 페이지를 자른다. `entries`는 `Page<HomeCalendarEntry>`다 |
 
 - `sales` · `weather` · `inventory` · `receiving`은 `{ available, data, error: { code, message } }`다. 조회 실패는 `available=false, data=null`이며 성공한 빈 목록/실제 0과 구분한다. 매출을 수신하지 못한 날의 금액 · 주문 건수는 기존 `null`을 유지한다. 도메인에서 정의한 조회 오류 · DB 접근 실패 · 트랜잭션 시작 실패(`CannotCreateTransactionException`)는 해당 출처의 미확보로 처리하고 다른 정상 결과를 유지한다. 권한 오류는 부분 성공으로 바꾸지 않고 403으로 거절하며, 예상하지 못한 프로그래밍 오류는 전체 500으로 드러낸다.
 - `NO_THRESHOLD`만인 품목은 기준 산정이 필요한 상태이므로 사장님 조치 대상 목록·건수에서 제외한다. 추정 재고가 0 이하이거나 초기 재고가 없으면 기존 재고 상태 판정에 따라 `SHORTAGE` · `CHECK_NEEDED` · `NOT_INITIALIZED`로 포함한다.
-- `comparisonBasis`는 같은 시간대 비교가 아니다. 영업 중인 오늘의 누적값과 지난주 같은 요일 하루 전체의 차이를 단독으로 매출 개선/악화로 표시하지 않는다. 화면은 비교 기간과 오늘이 진행 중임을 함께 안내한다. 동시간대 집계는 매출 도메인의 별도 계약으로 구현한다.
+- 홈은 `fetchedAt`을 한 번 정하고 `SalesSummaryService.getHomeSummary(memberId,storeId,fetchedAt)`로 전달한다. 오늘 POS 동기화가 확인되면 `fetchedAt`과 매장 `syncedUntil` 중 이른 시각까지 오늘 주문을 집계하고, 전주는 그 한국 시각에서 7일 전의 같은 시·분·초까지 집계한다. `syncedUntil`은 기존 연동 집계 기준(해제하지 않은 POS 중 가장 이른 동기화 시각)을 따른다. 동기화 시각이 없거나 오늘보다 이전이면 저장된 오늘 매출은 조회 시각까지 보존하고 `sales.comparison=null`로 비교를 생략한다. 두 기간은 같은 REPEATABLE_READ 스냅샷이며 취소는 주문 마감과 별개로 현재 `fetchedAt`까지 확인된 상태를 반영한다. 미수신·비교 0원은 기존 null 기준을 유지한다. 일반 매출·하루 상세·AI 맥락의 기존 하루 전체 비교는 변경하지 않는다.
 - `dataSummary`는 실제 조회 건수로 만든 서버 사실 요약(`summarySource=SERVER_DATA`)이다. LLM 생성문 · 예측 · 실제 재고 실사로 표시하지 않는다. 절약 시간 · 판매처 비교 횟수 · 발주안 생성 건수 · 매출 효과를 만들어 넣지 않는다. `aiAnalysis` 는 홈 AI 운영 분석 결과 · 진행 · 실패 · 오래됨(`AgentHomeAnalysisResponse`, 조회 실패만 `HOME_AI_ANALYSIS_UNAVAILABLE`), `suggestions` 는 결정 대기 제안 최대 5개(`Page<AgentSuggestionResponse>`, 조회 실패 `HOME_SUGGESTION_UNAVAILABLE`)다. AI 결과는 `dataSummary` 와 섞지 않는다 ([domain.md 홈 AI 운영 분석](domain.md#홈-ai-운영-분석-165)).
 - 캘린더 항목은 `{ id, type, source, mock, title, startDate, endDate, purchaseOrderId, externalId }`다. `type`은 `HOLIDAY` · `EVENT` · `DELIVERY`, `source`는 `KASI` · `TOUR_API` · `PURCHASE_ORDER`다. 공휴일을 매장 휴무로 단정하지 않는다. 쿠폰 일정 · 직접 입력 일정 · 소비기한은 이 API가 임의로 만들지 않는다.
 - `sources[]`는 출처별 `{ source, available, mock, fetchedAt, omittedCount, error }`다. 행사 좌표가 없어 제외된 건수도 보존한다. 출처 실패 또는 좌표 미확보가 있으면 `complete=false`이며 `entries.totalElements`는 확보한 일정의 수다. `complete`는 설정된 출처를 모두 조회했는지이며, 목업 여부와는 별개다. 출처별 원천 수집 시각은 `fetchedAt`에 남고 전체 결과가 하나의 DB 스냅샷이라는 의미는 아니다.
@@ -352,7 +348,7 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 ## 예상 매출 조회
 
-- `GET /api/stores/{storeId}/sales/forecast?from=&to=`는 `SalesForecastService`가 제공한다. 산식·누락·경계·반올림은 [예상 매출](domain.md#예상-매출)을 따른다. 기간은 0001~9999년, 양 끝 포함 최대 366일이다. 오류는 기존 `SalesExceptionHandler`의 `{code,message}`다.
+- `GET /api/stores/{storeId}/sales/forecast?from=&to=`는 `SalesForecastService`가 제공한다. 산식·누락·경계·반올림은 [예상 매출](domain.md#예상-매출)을 따른다. 기간은 0001~9999년, 양 끝 포함 최대 366일이다. 오류는 `GlobalExceptionHandler.Legacy`의 `{code,message}`다.
 - 응답은 `{storeId,from,to,today,asOf,actualThrough,status,priceAsOf,modelVersions,actual,forecast,totals,coverage,limitations,assumptions}`다. status는 COMPLETE·PARTIAL·UNAVAILABLE이며 요청 범위의 확보 상태다.
 - 날짜 행은 `{date,amount,receivedAmount,expectedMenus,receivedMenus,missingMenuIds,oldestDataAsOf,latestDataAsOf,dataAgeDays}`다. 실제 행의 메뉴/예측 메타데이터는 비워 둔다.
 - totals는 `{actualAmount,forecastAmount,total,receivedActualAmount,receivedForecastAmount}`다. 앞 세 값은 전체가 확보됐을 때만 주고 뒤 두 값은 확보 부분의 합이다. 구간이 아예 없으면 합산 기준값 0을 주며 화면은 구간 없음을 안내한다.

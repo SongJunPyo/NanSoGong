@@ -4,7 +4,7 @@ AWSTemplateFormatVersion: '2010-09-09'
 #     스택 이름  nansogong-dev  (shared 스택이 먼저 있어야 한다: GitHub OIDC 공급자 · 저장소 이름을 가져다 쓴다)
 #     입력       VpcId=<기본 VPC>, SubnetId=<기본 VPC 의 서브넷>, AllowedCidr=<내 IP>/32
 #     검토 화면  "사용자 지정 이름으로 IAM 리소스를 생성할 수 있음을 승인합니다" 체크
-#   만든 뒤     출력 DeployRoleArn · InstanceId → GitHub Environment dev 의 AWS_DEPLOY_ROLE_ARN · DEV_INSTANCE_ID
+#   만든 뒤     출력 DeployRoleArn · InstanceId · ExecutorInstanceId → GitHub Environment dev 의 AWS_DEPLOY_ROLE_ARN · DEV_INSTANCE_ID · DEV_EXECUTOR_INSTANCE_ID
 #   prod 와 달리 RDS · ElastiCache · ALB · NAT 를 쓰지 않는다 (하루 약 $1.2)
 #   → 네트워크 · 권한 · TLS 처럼 prod 에서만 생기는 문제는 여기서 확인되지 않는다 (prod 리허설로 확인)
 #
@@ -13,7 +13,10 @@ AWSTemplateFormatVersion: '2010-09-09'
 #     git clone -b dev https://github.com/SongJunPyo/NanSoGong.git /opt/nansogong
 #     /opt/nansogong/infra/dev/update.sh
 #   이후에는 dev 에 머지할 때마다 GitHub Actions 가 update.sh 를 원격 실행한다
-Description: nansogong dev (single EC2 running docker compose)
+#
+#   브라우저 실행기: 작은 EC2 1대를 따로 둔다 (prod 와 같은 분리 · 권한 구조를 dev 에서 미리 확인)
+#     dev 서버와만 주고받고, 밖으로는 HTTPS 443 만
+Description: nansogong dev (single EC2 running docker compose, browser executor EC2)
 
 # 콘솔에서 스택을 만들 때 입력 칸을 묶어서 보여 준다 (동작에는 영향 없음)
 Metadata:
@@ -25,6 +28,8 @@ Metadata:
         Parameters: [AllowedCidr, InstanceType]
       - Label: { default: '3. Log search (OpenSearch)' }
         Parameters: [EnableOpenSearch, OpenSearchEngineVersion]
+      - Label: { default: '4. Browser executor (always created)' }
+        Parameters: [ExecutorInstanceType, SaebyeokMallBaseUrl, HanbaguniMallBaseUrl]
 
 Parameters:
   VpcId:
@@ -49,6 +54,18 @@ Parameters:
     Type: String
     Default: OpenSearch_2.19
     Description: 콘솔 OpenSearch Service > 도메인 생성 화면의 엔진 버전 목록에 있는 값 (만들지 말고 확인만)
+  ExecutorInstanceType:
+    Type: String
+    Default: t4g.medium      # arm64 4GB. Chromium 공유 메모리 1GB(--shm-size=1g)를 쓰므로 prod 와 같은 크기 (하루 약 $1.0)
+    Description: 브라우저 실행기 EC2 (Playwright · Chromium). 항상 1대를 만든다
+  SaebyeokMallBaseUrl:
+    Type: String
+    Default: https://saebyeok-mall-lilac.vercel.app
+    Description: 실행기 Chromium 이 여는 새벽곳간 주소 (dev 서버 compose 의 SAEBYEOK_MALL_BASE_URL 과 같은 값, demo-mall/README.md)
+  HanbaguniMallBaseUrl:
+    Type: String
+    Default: https://hanbaguni-mall.vercel.app
+    Description: 실행기 Chromium 이 여는 한바구니 주소 (dev 서버 compose 의 HANBAGUNI_MALL_BASE_URL 과 같은 값)
 
 Conditions:
   HasOpenSearch: !Equals [!Ref EnableOpenSearch, 'true']
@@ -164,7 +181,115 @@ Resources:
       Tags:
         - { Key: Name, Value: nansogong-dev }
 
-  # GitHub Actions 의 dev 배포 역할: Environment dev 의 잡만, 이 EC2 에 update.sh 명령 보내기만 (infra/dev/run-remote.sh)
+  # ── 브라우저 실행기: EC2 1대 (항상) ─────────────────────
+  #   들어옴  dev 서버(DevSecurityGroup) → 10000 (명령 · 화면). 밖에서는 못 들어온다
+  #   나감    dev 서버 8080 (Spring /executor/** : 연결 토큰 받기 · 결과 보고. nginx 는 /api/ 만 넘겨서 거치지 않는다)
+  #           + HTTPS 443 (목업 사이트 · ECR · SSM · CloudWatch)
+  #   10000 = 실행기 EXECUTOR_PORT 기본값, 8080 = 실행기의 SPRING_BASE_URL (ai/executor/serve.py)
+  #   컨테이너 안에서는 AWS 권한을 쓸 수 없다 (IMDS hop limit 1). 쇼핑몰 쿠키 · 연결 토큰은 실행기에 보관하지 않는다 (#465)
+  #   배포: dev 에 머지되면 ai.yml 이 이미지(nansogong-executor)를 만들고 SSM Run Command 로 infra/executor/run.sh 를 실행한다
+  #   🚨 infra.env 는 처음 켤 때 한 번만 쓴다 (UserData). 아래 값을 바꾼 뒤에는 EC2 를 다시 만들거나 파일을 직접 고친다 (infra/README.md)
+  DevExecutorSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: nansogong dev browser executor - 10000 from dev server only, out to dev server 8080 and HTTPS 443 only
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 10000, ToPort: 10000, SourceSecurityGroupId: !Ref DevSecurityGroup, Description: commands and screen from Spring }
+      SecurityGroupEgress:
+        - { IpProtocol: tcp, FromPort: 8080, ToPort: 8080, DestinationSecurityGroupId: !Ref DevSecurityGroup, Description: results to Spring }
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: 'HTTPS (mock site, ECR, SSM, CloudWatch)' }
+      Tags:
+        - { Key: Name, Value: nansogong-dev-executor }
+
+  # 실행기가 dev 서버의 Spring(8080)을 부를 수 있게 (사설 IP 로 들어온다). 8080 은 이 규칙 말고는 열려 있지 않다 (팀 IP 도 못 들어온다)
+  #   docker-compose.dev.yml 이 app 의 8080 을 호스트에 연다
+  DevFromExecutorIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !GetAtt DevSecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 8080
+      ToPort: 8080
+      SourceSecurityGroupId: !GetAtt DevExecutorSecurityGroup.GroupId
+      Description: results from browser executor
+
+  # Secrets Manager 권한은 없다 (dev 비밀을 읽지 못한다)
+  DevExecutorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore          # 접속 · 원격 실행(SSM)
+        - arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly    # ECR 에서 실행기 이미지 받기
+      Policies:
+        - PolicyName: nansogong-dev-executor
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ShipContainerLogs
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub '${DevExecutorLogGroup.Arn}:*'
+
+  DevExecutorInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref DevExecutorRole]
+
+  DevExecutorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /nansogong/dev/executor
+      RetentionInDays: 7
+
+  DevExecutorInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: '{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64}}'
+      InstanceType: !Ref ExecutorInstanceType
+      IamInstanceProfile: !Ref DevExecutorInstanceProfile
+      NetworkInterfaces:                     # NAT 가 없어서 공인 IP 로 밖에 나간다 (들어오는 연결은 보안 그룹이 막는다)
+        - DeviceIndex: '0'
+          SubnetId: !Ref SubnetId
+          GroupSet: [!Ref DevExecutorSecurityGroup]
+          AssociatePublicIpAddress: true
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1           # 호스트만 IAM 역할을 읽는다. 컨테이너(브라우저)는 못 읽는다
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: 20, VolumeType: gp3, Encrypted: true }
+      Tags:
+        - { Key: Name, Value: nansogong-dev-executor }
+        - { Key: Environment, Value: dev }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euo pipefail
+          dnf install -y docker jq
+          systemctl enable --now docker
+
+          # 인프라가 정한 값
+          mkdir -p /etc/nansogong
+          cat > /etc/nansogong/infra.env <<EOF
+          APP_ENV=dev
+          AWS_REGION=${AWS::Region}
+          LOG_GROUP=${DevExecutorLogGroup}
+          EXECUTOR_PORT=10000
+          SPRING_BASE_URL=http://${DevInstance.PrivateIp}:8080
+          SAEBYEOK_MALL_BASE_URL=${SaebyeokMallBaseUrl}
+          HANBAGUNI_MALL_BASE_URL=${HanbaguniMallBaseUrl}
+          EOF
+          chmod 600 /etc/nansogong/infra.env
+
+  # GitHub Actions 의 dev 배포 역할: Environment dev 의 잡만, dev 서버 · 실행기 EC2 에 명령 보내기만
+  #   dev 서버 update.sh (infra/dev/run-remote.sh) · 실행기 run.sh (infra/executor/run-remote.sh)
   DeployRole:
     Type: AWS::IAM::Role
     Properties:
@@ -199,6 +324,7 @@ Resources:
                 Action: ssm:SendCommand
                 Resource:
                   - !Sub 'arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${DevInstance}'
+                  - !Sub 'arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${DevExecutorInstance}'
                   - !Sub 'arn:aws:ssm:${AWS::Region}::document/AWS-RunShellScript'
               - Sid: ReadCommandResult
                 Effect: Allow
@@ -347,6 +473,12 @@ Outputs:
     Value: !Sub 'http://${DevEip}:3000'
   LogGroup:
     Value: !Ref DevLogGroup
+  ExecutorInstanceId:
+    Description: GitHub Environments(dev) 변수 DEV_EXECUTOR_INSTANCE_ID (접속 aws ssm start-session --target <이 값>)
+    Value: !Ref DevExecutorInstance
+  ExecutorPrivateIp:
+    Description: 실행기 주소 (포트 10000). 비밀 nansogong/dev 의 EXECUTOR_BASE_URL = http://<이 값>:10000
+    Value: !GetAtt DevExecutorInstance.PrivateIp
   OpenSearchDashboardsUrl:
     Condition: HasOpenSearch
     Description: 로그 검색 화면 (admin / OPENSEARCH_MASTER_PASSWORD)

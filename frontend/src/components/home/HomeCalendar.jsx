@@ -11,7 +11,7 @@ import { useHomeCalendar, useLocalHomeEvents } from '@/features/home/queries'
 import { useCouponCalendar } from '@/features/coupon/queries'
 import { couponCalendarEvents } from '@/features/coupon/couponCalendarModel'
 import { calendarEvents, calendarNotices } from '@/features/home/homeModel'
-import { CALENDAR_CATEGORIES, calendarCategory, EVENT_DURATIONS, filterCalendarEvents } from '@/features/home/calendarModel'
+import { CALENDAR_CATEGORIES, calendarCategory } from '@/features/home/calendarModel'
 import HomeCalendarEventForm from './HomeCalendarEventForm'
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토']
@@ -29,7 +29,6 @@ export default function HomeCalendar() {
     const timer = setInterval(() => setToday(todayDateKey()), 60_000)
     return () => clearInterval(timer)
   }, [])
-  const [duration, setDuration] = useState('ALL')
   const [selected, setSelected] = useState(today)
   const [popupOpen, setPopupOpen] = useState(false)
   const weekStart = today
@@ -55,7 +54,7 @@ export default function HomeCalendar() {
   const calendarData = calendarQueries.flatMap((item) => item.data ? [item.data] : [])
   const feedbackText = failed ? `일부 일정을 불러오지 못했어요. ${failure.error.message}${calendarData.length ? ' 받은 일정은 계속 표시해요.' : ''}` : ''
   const remoteEvents = [...new Map(calendarData.flatMap(calendarEvents).map((event) => [event.id, event])).values()]
-  const events = filterCalendarEvents([...remoteEvents, ...(local.data ?? []), ...coupons.events], duration)
+  const events = [...remoteEvents, ...(local.data ?? []), ...coupons.events]
   const notices = [...new Set(calendarData.flatMap(calendarNotices))]
   const selectedQuery = selectedDate.slice(0, 7) === weekStart.slice(0, 7) ? query : endQuery
   const forecasts = new Map(!weather.isError && weather.data?.mock === false
@@ -70,7 +69,7 @@ export default function HomeCalendar() {
     : selectedQuery.isFetching && !selectedQuery.data ? '일정을 불러오고 있어요.'
       : !selectedQuery.data ? '일정을 아직 받지 못했어요.'
         : selectedQuery.data.complete === false ? '현재 받은 일정에는 없어요. 누락된 일정이 있을 수 있어요.'
-          : duration === 'ALL' ? '조회된 일정이 없어요.' : '선택한 기간 분류에 해당하는 일정이 없어요.'
+          : '조회된 일정이 없어요.'
 
   return (
     <section data-coach="home-calendar" aria-labelledby="home-calendar-title" aria-busy={fetching} className="flex min-w-0 flex-col rounded-card border border-line bg-white p-4">
@@ -78,14 +77,9 @@ export default function HomeCalendar() {
         <h2 id="home-calendar-title" className="text-h2 font-bold text-ink">운영 위클리 캘린더</h2>
         <span className="num text-caption text-ink-sub">{Number(weekStart.slice(5, 7))}/{Number(weekStart.slice(8))} – {Number(days[6].slice(5, 7))}/{Number(days[6].slice(8))}</span>
       </div>
-      <div className="mb-4 flex flex-col gap-3">
-        <div role="group" aria-label="지역 행사 기간 분류" className="segmented-control grid grid-cols-4 bg-surface-muted">
-          {[['ALL', { label: '전체' }], ...Object.entries(EVENT_DURATIONS)].map(([key, value]) => <button key={key} type="button" aria-pressed={duration === key} title={value.description} onClick={() => setDuration(key)} className={`min-h-8 rounded-lg px-2 text-caption transition-colors focus-visible:outline-2 focus-visible:outline-woori-blue ${duration === key ? 'bg-white font-bold text-ink shadow-sm' : 'text-ink-sub'}`}>{value.label}</button>)}
-        </div>
-        <ul aria-label="일정 색상" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-1 text-caption text-ink-sub">
-          {CALENDAR_CATEGORIES.map((category) => <li key={category.key} className="inline-flex items-center gap-1.5"><span aria-hidden="true" className={`size-2 rounded-full ${category.color}`} />{category.label}</li>)}
-        </ul>
-      </div>
+      <ul aria-label="일정 색상" className="mb-4 flex flex-wrap items-center justify-start gap-x-3 gap-y-1 text-[11px] tracking-tight text-ink-sub">
+        {CALENDAR_CATEGORIES.map((category) => <li key={category.key} className="inline-flex items-center gap-1 whitespace-nowrap"><span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${category.color}`} />{category.label}</li>)}
+      </ul>
       {fetching && <p role="status" className="sr-only">일정을 불러오고 있어요.</p>}
       {!fetching && feedbackText && <p role={failed ? 'alert' : 'status'} className={`mb-2 rounded-input p-3 text-caption ${failed ? 'bg-danger-bg text-danger' : 'bg-woori-tint text-woori-deep'}`}>{feedbackText}</p>}
       {notices.length > 0 && <ul className="mb-2 rounded-input bg-warning-bg p-3 text-caption text-amber-800">{notices.map((notice) => <li key={notice}>{notice}</li>)}</ul>}

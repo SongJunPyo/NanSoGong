@@ -257,6 +257,7 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
   - 인증 · 결제 단계의 값은 상태 · 입출력의 `auth` 키(또는 `secret_` 로 시작하는 키) 아래에 둔다. 이 키는 통째로 추적에서 빠진다.
   - 작업 한 번 실행 = 루트 실행 하나. 그 실행 ID를 Spring 보고 · 제안의 `langsmithTraceId` 로 보낸다. 재시도하면 새 실행 ID가 생긴다.
   - 환경별로 프로젝트를 나눈다 (`LANGSMITH_PROJECT`). 테스트 · CI는 추적을 끈다.
+  - 올라간 추적은 주 1회, 그리고 맥락 · 상태에 칸이 늘거나 바뀐 PR 뒤에 점검한다 ([ai/README.md 올라간 추적 점검](../../ai/README.md#올라간-추적-점검)).
 - 개발 중 기본 모델은 기존 설정 `claude-haiku-5-5` 를 따른다. 모델 ID · 라이브러리 버전은 실제 연결을 확인한 뒤 lock에 고정한다. 문서를 고친다고 버전을 바꾸지 않는다.
 - 기본 LLM은 Claude다. Python 워커만 내 PC 테스트용으로 OpenAI를 고를 수 있다 (`AI_PROVIDER=openai` · `OPENAI_API_KEY` · `OPENAI_MODEL`, [ai/README.md](../../ai/README.md)). `AI_MODEL` 은 Spring과 같이 읽으므로 Claude 모델 이름만 넣는다.
   - 그래프는 특정 회사에 묶지 않고 `BaseChatModel` 로만 부른다. 회사별 차이(SDK 재시도 횟수 · 형식 실패 오류)는 `ai/app/worker.py` 가 정한다. 재시도 횟수는 작업 기한 안에 끝나도록 회사별로 둔다.

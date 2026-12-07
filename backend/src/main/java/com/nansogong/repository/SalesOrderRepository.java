@@ -70,6 +70,23 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
             """, nativeQuery = true)
     List<SalesSum> sumByBusinessDate(@Param("storeId") Long storeId, @Param("from") LocalDate from, @Param("to") LocalDate to, @Param("asOf") Instant asOf);
 
+    /** 홈 동시간 비교: 주문 발생 마감과 취소 반영 기준 시각을 별도로 적용한다. */
+    @Query(value = """
+            SELECT to_char(so.business_date, 'YYYY-MM-DD') AS "bucket",
+                   SUM(soi.amount * (soi.quantity - (CASE WHEN so.canceled_at > :asOf THEN 0 ELSE soi.canceled_quantity END)) / soi.quantity) AS "salesAmount",
+                   SUM(soi.amount) AS "grossAmount",
+                   SUM(soi.discount_amount * (soi.quantity - (CASE WHEN so.canceled_at > :asOf THEN 0 ELSE soi.canceled_quantity END)) / soi.quantity) AS "discountAmount",
+                   COUNT(DISTINCT so.sales_order_id) FILTER (WHERE soi.quantity > (CASE WHEN so.canceled_at > :asOf THEN 0 ELSE soi.canceled_quantity END)) AS "orderCount"
+            FROM sales_order so
+            JOIN sales_order_item soi ON soi.sales_order_id = so.sales_order_id AND soi.store_id = :storeId
+            WHERE so.store_id = :storeId AND so.business_date BETWEEN :from AND :to
+              AND so.ordered_at <= :orderedThrough AND so.ordered_at <= :asOf
+            GROUP BY so.business_date
+            """, nativeQuery = true)
+    List<SalesSum> sumByBusinessDateUntil(@Param("storeId") Long storeId, @Param("from") LocalDate from,
+                                        @Param("to") LocalDate to, @Param("asOf") Instant asOf,
+                                        @Param("orderedThrough") Instant orderedThrough);
+
     /** 기간(영업일) 판매를 주문 시각의 한국 시간 시(0 ~ 23)별로 묶은 합계. 판매가 있는 시간만 나온다 */
     @Query(value = """
             SELECT to_char(so.ordered_at AT TIME ZONE 'Asia/Seoul', 'HH24') AS "bucket",

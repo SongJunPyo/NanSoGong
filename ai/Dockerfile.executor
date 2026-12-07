@@ -1,0 +1,34 @@
+# 🌐 브라우저 실행기 이미지 (#462, ai/executor/)
+#   로컬: docker compose --profile executor up -d --build executor  → http://localhost:10000/health
+#   AWS : 실행기 전용 EC2 에 둔다 (#467. 이미지 빌드 · 배포는 그 이슈에서 붙인다)
+# Playwright 공식 Python 이미지: Chromium 과 시스템 라이브러리가 들어 있다 (amd64 · arm64).
+#   🚨 태그의 버전은 requirements-executor.txt 의 playwright 버전(정확히 고정)과 같아야 한다 (브라우저 빌드가 라이브러리 버전에 묶여 있다)
+FROM mcr.microsoft.com/playwright/python:v1.65.3-noble
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /app
+
+# 라이브러리를 먼저 설치 → 코드만 바뀌면 이 단계는 캐시로 건너뛴다
+# 이미지의 시스템 Python 에 바로 설치한다 (실행기만 도는 컨테이너라 가상환경을 따로 두지 않는다)
+COPY requirements-executor.txt .
+RUN pip install --break-system-packages -r requirements-executor.txt
+
+# AI 서비스 코드 중 실행기가 쓰는 것만 넣는다: 계약 모델 · 화면 글 가리기 · 로그 설정 (모델 SDK · DB 코드는 넣지 않는다)
+COPY app/__init__.py app/logs.py app/page_text.py ./app/
+COPY app/models/__init__.py app/models/base.py app/models/browser.py app/models/executor.py ./app/models/
+COPY executor ./executor
+
+# root 가 아닌 사용자로 실행 (외부 페이지를 여는 프로그램이라 뚫려도 할 수 있는 일을 줄인다). pwuser 는 이미지에 있다
+USER pwuser
+
+EXPOSE 10000
+
+HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=5 \
+  CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"EXECUTOR_PORT\", \"10000\")}/health', timeout=2)"
+
+# 로그는 표준 출력 JSON 한 줄씩 (app/logs.py). 필요한 환경변수는 executor/serve.py
+CMD ["python", "-m", "executor.serve"]

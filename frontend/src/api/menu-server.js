@@ -1,5 +1,6 @@
 import { storePath } from './store-path.js'
 import { createAgentApi } from './agent-server.js'
+import { createInventoryApi } from './inventory-server.js'
 
 /**
  * 메뉴 · 옵션 · 카테고리 · 레시피 · 원가 · 메뉴 분석 · AI 신메뉴 · 메뉴 개선 추천의 HTTP 계약 (UF-15 · UF-16).
@@ -7,6 +8,7 @@ import { createAgentApi } from './agent-server.js'
  */
 export function createMenuApi(request) {
   const agentApi = createAgentApi(request)
+  const inventoryApi = createInventoryApi(request)
   const store = storePath
   const menus = (storeId) => `${store(storeId)}/menus`
   const menu = (storeId, menuId) => `${menus(storeId)}/${encodeURIComponent(menuId)}`
@@ -64,7 +66,7 @@ export function createMenuApi(request) {
 
     /** 레시피 재료로 고를 사용 중 품목 (품목 도메인 API를 읽기만 한다. 한 매장 품목은 한 페이지 안에 든다고 본다) */
     getRecipeItems: async (storeId, { signal } = {}) => {
-      const page = await request(`${store(storeId)}/inventory-items?${new URLSearchParams({ active: 'true', size: '500', sort: 'name' })}`, { signal })
+      const page = await inventoryApi.getItems(storeId, { active: true, size: 500, sort: 'name' }, { signal })
       return page?.content ?? []
     },
   }

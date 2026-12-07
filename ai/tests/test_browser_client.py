@@ -125,6 +125,7 @@ def test_other_contract_codes_keep_their_status(status, code):
         client.click("e9")
 
     assert caught.value.code == code and caught.value.finished is False
+    assert caught.value.message == "x"                                  # 실행기의 한 줄도 넘긴다 (선택칸 항목 이름 등)
 
 
 @pytest.mark.parametrize("status, body", [(500, {"error": "boom"}), (503, None)])

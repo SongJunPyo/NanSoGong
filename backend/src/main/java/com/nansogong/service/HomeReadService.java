@@ -8,7 +8,6 @@ import com.nansogong.dto.HomeDataSection;
 import com.nansogong.dto.HomeOverviewResponse;
 import com.nansogong.dto.InventoryStockSummaryResponse;
 import com.nansogong.dto.PurchaseOrderSummaryResponse;
-import com.nansogong.dto.SalesGroupBy;
 import com.nansogong.exception.HomeEventLookupException;
 import com.nansogong.exception.HomeHolidayLookupException;
 import com.nansogong.exception.HomeReadException;
@@ -89,11 +88,11 @@ public class HomeReadService {
         var store = stores.getMine(memberId, storeId);
         Instant fetchedAt = clock.instant();
         LocalDate today = fetchedAt.atZone(SEOUL).toLocalDate();
-        var salesData = load(() -> sales.getSummary(memberId, storeId, today, today, SalesGroupBy.DAY,
-                today.minusWeeks(1), today.minusWeeks(1)), "HOME_SALES_UNAVAILABLE", "매출을 불러올 수 없어요");
+        var salesData = load(() -> sales.getHomeSummary(memberId, storeId, fetchedAt),
+                "HOME_SALES_UNAVAILABLE", "매출을 불러올 수 없어요");
         var weatherData = load(() -> weather.get(memberId, storeId), "HOME_WEATHER_UNAVAILABLE", "날씨를 불러올 수 없어요");
         return new HomeOverviewResponse(storeId, store.name(), today, SEOUL.getId(), fetchedAt,
-                "SAME_WEEKDAY_LAST_WEEK_FULL_DAY", salesData, weatherData);
+                "SAME_WEEKDAY_LAST_WEEK_SAME_TIME", salesData, weatherData);
     }
 
     public HomeBriefingResponse briefing(Long memberId, Long storeId, int inventoryPage, int inventorySize,

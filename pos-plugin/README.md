@@ -2,6 +2,7 @@
 
 사장님이 앱에서 승인한 쿠폰을 토스 POS 에서 적용하는 POS 플러그인입니다 (토스 공식 템플릿 `worker-plugin-ts` 기반).
 서버와 주고받는 모양은 [contracts/pos-plugin](../contracts/pos-plugin/README.md) 에 있습니다.
+POS 에 "난소공" 탭(웹앱 화면)을 띄우는 플러그인은 따로 [pos-tab](../pos-tab/README.md) 에 있습니다.
 
 ## 하는 일
 

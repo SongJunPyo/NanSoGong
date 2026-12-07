@@ -126,6 +126,7 @@ if [ "$GRAFANA_HOSTPORT" = "$GRAFANA_DB_HOST" ]; then GRAFANA_DB_PORT=5432; else
 GRAFANA_DB_ENV=$(printf 'GRAFANA_DB_HOST=%s\nGRAFANA_DB_PORT=%s\nGRAFANA_DB_NAME=%s' \
   "$GRAFANA_DB_HOST" "$GRAFANA_DB_PORT" "${GRAFANA_HOSTPORT_DB#*/}")
 secret_has GRAFANA_DB_PASSWORD || echo "ℹ️ 비밀 nansogong/dev 에 GRAFANA_DB_PASSWORD 가 없어서 운영 현황 상황판의 업무 DB 패널은 비어 보입니다 (infra/secrets/README.md)"
+secret_has SLACK_WEBHOOK_URL || echo "ℹ️ 비밀 nansogong/dev 에 SLACK_WEBHOOK_URL 이 없어서 슬랙 알림을 보내지 않습니다 (infra/README.md 슬랙 알림)"
 
 {
   jq -r 'to_entries[] | "\(.key)=\(.value)"' <<< "$SECRET"
@@ -144,7 +145,7 @@ aws ecr get-login-password --region "$REGION" | docker login --username AWS --pa
 export COMPOSE_PROFILES="$PROFILES"
 "${COMPOSE[@]}" pull --quiet "${SERVICES[@]}"
 "${COMPOSE[@]}" up -d --no-build --remove-orphans
-"${COMPOSE[@]}" restart prometheus > /dev/null     # git 으로 바뀐 수집 설정을 다시 읽는다
+"${COMPOSE[@]}" restart prometheus grafana > /dev/null     # git 으로 바뀐 수집 설정 · 알림 규칙을 다시 읽는다 (Grafana 는 시작할 때만 읽는다)
 
 # 4) AI 워커: 실패해도 서버 · 화면은 그대로 둔다 (Python 장애가 일반 업무를 막지 않는다)
 #    AI 이미지를 배포할 때(update.sh ai <태그>)만 워커 실패를 배포 실패로 알린다

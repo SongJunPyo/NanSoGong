@@ -184,6 +184,32 @@ public class SalesSummaryService {
                 .toList();
     }
 
+    /** 홈 전용: 조회 시각과 POS 동기화 시각 중 이른 시각까지 오늘·전주 같은 요일 누적을 비교한다. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public SalesSummaryResponse getHomeSummary(Long memberId, Long storeId, Instant asOf) {
+        storeService.checkOwner(memberId, storeId);
+        LocalDate today = asOf.atZone(KST).toLocalDate();
+        LocalDate previousDate = today.minusWeeks(1);
+        Received received = received(storeId);
+        Instant cutoff = received.syncedUntil() != null && received.syncedUntil().isBefore(asOf)
+                ? received.syncedUntil() : asOf;
+        boolean comparable = received.syncedUntil() != null && cutoff.atZone(KST).toLocalDate().equals(today);
+        // 오늘 동기화가 확인되지 않아도 저장된 오늘 매출은 보존하고 비교만 생략한다.
+        Period current = period(today, today, received,
+                salesOrderRepository.sumByBusinessDateUntil(storeId, today, today, asOf, comparable ? cutoff : asOf));
+        Comparison comparison = null;
+        if (comparable) {
+            // 주문 마감과 달리 취소는 두 기간 모두 현재 조회 시각까지 확인된 상태를 반영한다.
+            Period previous = period(previousDate, previousDate, received,
+                    salesOrderRepository.sumByBusinessDateUntil(storeId, previousDate, previousDate, asOf,
+                            cutoff.atZone(KST).minusWeeks(1).toInstant()));
+            comparison = compare(current, previous);
+        }
+        return new SalesSummaryResponse(today, today, SalesGroupBy.DAY, totals(current.total()),
+                comparison, buckets(current, SalesGroupBy.DAY),
+                received.from(), received.syncedUntil(), received.connections());
+    }
+
     /** 다른 업무가 사용하는 기간 매출·추이·증감. 대시보드 전용 집계는 조회하지 않는다. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public SalesSummaryResponse getSummary(Long memberId, Long storeId, LocalDate from, LocalDate to, SalesGroupBy groupBy,
@@ -353,7 +379,11 @@ public class SalesSummaryService {
     }
 
     private Period period(Long storeId, LocalDate from, LocalDate to, Received received, Instant asOf) {
-        Map<LocalDate, Sum> byDate = salesOrderRepository.sumByBusinessDate(storeId, from, to, asOf).stream()
+        return period(from, to, received, salesOrderRepository.sumByBusinessDate(storeId, from, to, asOf));
+    }
+
+    private static Period period(LocalDate from, LocalDate to, Received received, List<SalesSum> rows) {
+        Map<LocalDate, Sum> byDate = rows.stream()
                 .collect(Collectors.toMap(row -> LocalDate.parse(row.getBucket()), Sum::of));
         List<DayValue> days = new ArrayList<>();
         Sum total = null;

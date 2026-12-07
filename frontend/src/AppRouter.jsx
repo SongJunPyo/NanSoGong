@@ -7,6 +7,7 @@ import AuthGuard from '@/components/auth/AuthGuard'
 import LockGuard from '@/components/auth/LockGuard'
 import { useAuthStore } from '@/store/useAuthStore'
 import { Toaster } from '@/components/ui/toast'
+import { OfflineBanner } from '@/components/common/OfflineBanner'
 import UiShowcasePage from '@/components/common/UiShowcasePage'
 
 // 예시 id — 화면 목록에서 바로 열어 볼 때 쓴다
@@ -54,6 +55,7 @@ export default function AppRouter() {
         <AppLayout />
       </div>
       <Toaster />
+      <OfflineBanner />
     </BrowserRouter>
   )
 }

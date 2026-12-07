@@ -62,7 +62,10 @@ WHERE NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) \gexec
 SELECT format('CREATE SCHEMA IF NOT EXISTS ai AUTHORIZATION %I', :'ai_user') \gexec
 SELECT format('ALTER SCHEMA ai OWNER TO %I', :'ai_user') \gexec
 
-SELECT format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), :'ai_user') \gexec
+-- 이미 접속할 수 있으면(PUBLIC 기본 권한 포함) 건너뛴다. 다시 실행할 때 pg_database 행을 고치지 않아서
+--   같은 DB 에 동시에 GRANT 하는 grafana-db-init 과 부딪치지 않는다 (tuple concurrently updated)
+SELECT format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), :'ai_user')
+WHERE NOT has_database_privilege(:'ai_user', current_database(), 'CONNECT') \gexec
 SELECT format('ALTER ROLE %I IN DATABASE %I SET search_path = ai', :'ai_user', current_database()) \gexec
 
 COMMIT;

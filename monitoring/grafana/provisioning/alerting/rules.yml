@@ -1,0 +1,209 @@
+# Grafana 알림 규칙 → 슬랙 운영 채널 (contact-points.yml · policies.yml)
+#   기준은 상황판(nansogong-overview · nansogong-operations)의 같은 이름 패널 쿼리와 같다. 한쪽을 바꾸면 다른 쪽도 고친다
+#   메시지에는 매장 번호 · 건수 · 작업 이름만 넣는다 (매장 이름 · 개인정보 금지)
+#   env 라벨: compose 가 넘기는 ALERT_ENV (local · dev · prod) → 같은 채널을 dev · prod 가 같이 써도 구분된다
+#   ${ALERT_ENV} 는 Grafana 가 환경변수로 바꿔 넣는다. 메시지 템플릿의 $labels · $values 는 그대로 Grafana 템플릿 변수다
+#   업무 DB 규칙은 연결 실패 시 직전 상태를 유지한다 (execErrState: KeepLast)
+#     → 연결이 잠깐 끊겨도 "해결" → 다시 알림이 오지 않고, 업무 DB 를 아직 읽지 않는 prod 모니터링 서버에서는 계속 정상이다
+apiVersion: 1
+groups:
+  # ── 서버 (Prometheus) ────────────────────────────────
+  - orgId: 1
+    name: 서버
+    folder: 난소공 알림
+    interval: 1m
+    rules:
+      - uid: alert-api-down
+        title: 서버 응답 없음
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: min(up{job="nansogong-api"})
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+        for: 2m
+        noDataState: Alerting          # 수집 대상이 아예 없어도 서버가 없는 것으로 본다
+        execErrState: Error
+        labels:
+          env: ${ALERT_ENV}
+        annotations:
+          summary: Prometheus 가 Spring 서버(nansogong-api) 중 하나 이상을 2분 넘게 읽지 못했습니다
+          action: 난소공 서버 현황 > 한눈에 보기 > 서버 상태
+
+      - uid: alert-api-5xx
+        title: 서버 5xx 비율 높음
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              # 5xx 비율 (상황판 "5xx 비율"과 같음). 5분 동안 5xx 가 3건 미만이면 비율이 높아도 알리지 않는다 (요청이 적을 때 1건으로 울리지 않게)
+              expr: >-
+                ((sum(rate(http_server_requests_seconds_count{status=~"5..",job="nansogong-api",uri!~"/actuator.*"}[5m])) or vector(0))
+                / clamp_min(sum(rate(http_server_requests_seconds_count{job="nansogong-api",uri!~"/actuator.*"}[5m])), 1e-9))
+                and on() (sum(increase(http_server_requests_seconds_count{status=~"5..",job="nansogong-api",uri!~"/actuator.*"}[5m])) >= 3)
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.05] }
+        for: 5m
+        noDataState: OK                # 5xx 가 3건 미만이면 값이 없다 = 정상
+        execErrState: Error
+        labels:
+          env: ${ALERT_ENV}
+        annotations:
+          summary: 최근 5분 5xx 비율 {{ humanizePercentage $values.A.Value }} (기준 5%, 5분째 계속)
+          action: 난소공 서버 현황 > 배포 · 앱 상태 > 5xx 가 나는 API 상위 5개
+
+  # ── 업무 (업무 DB, 읽기 전용 grafana_ro) ──────────────
+  - orgId: 1
+    name: 업무
+    folder: 난소공 알림
+    interval: 1m
+    rules:
+      - uid: alert-ai-job-stuck
+        title: 멈춘 AI 작업
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: business-db
+            model:
+              refId: A
+              format: table
+              rawQuery: true
+              editorMode: code
+              # 상황판 "AI 작업 실패 · 멈춤"의 멈춤 기준. 매장마다 한 줄 → 매장 번호가 라벨이 된다
+              rawSql: |
+                SELECT j.store_id::text AS store, count(*)::float AS stuck
+                FROM ai_job j
+                WHERE (j.status IN ('PENDING', 'RUNNING') AND j.expires_at < now())
+                   OR (j.status = 'WAITING_AUTH' AND j.updated_at < now() - interval '30 minutes')
+                GROUP BY j.store_id
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 0s
+        noDataState: OK                # 멈춘 작업이 없으면 줄이 없다 = 정상
+        execErrState: KeepLast
+        labels:
+          env: ${ALERT_ENV}
+        annotations:
+          summary: '매장 #{{ $labels.store }}: 멈춘 AI 작업 {{ $values.A.Value }}건'
+          action: 난소공 운영 현황 > 🚨 지금 확인할 것 > AI 작업 실패 · 멈춤
+
+      - uid: alert-execution-needs-fix
+        title: 처리가 필요한 발주 · 쿠폰 실행
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: business-db
+            model:
+              refId: A
+              format: table
+              rawQuery: true
+              editorMode: code
+              # 상황판 "발주 · 쿠폰 실행 문제"의 "처리 필요" 기준
+              rawSql: |
+                SELECT e.store_id::text AS store, count(*)::float AS needs_fix
+                FROM execution e
+                WHERE e.resolved_at IS NULL
+                  AND e.exec_status NOT IN ('SUCCEEDED', 'MANUALLY_CLOSED')
+                  AND (e.exec_status IN ('FAILED', 'PARTIALLY_SUCCEEDED', 'CHECKING', 'WAITING_AUTH')
+                       OR e.updated_at < now() - interval '15 minutes')
+                GROUP BY e.store_id
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 0s
+        noDataState: OK
+        execErrState: KeepLast
+        labels:
+          env: ${ALERT_ENV}
+        annotations:
+          summary: '매장 #{{ $labels.store }}: 처리가 필요한 실행 {{ $values.A.Value }}건'
+          action: 난소공 운영 현황 > 🚨 지금 확인할 것 > 발주 · 쿠폰 실행 문제
+
+      - uid: alert-scheduled-job-late
+        title: 늦은 정기 작업
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: business-db
+            model:
+              refId: A
+              format: table
+              rawQuery: true
+              editorMode: code
+              # 상황판 "늦은 정기 작업"과 같은 목록 · 허용 시간. 작업마다 한 줄 → 작업 이름이 라벨이 된다
+              rawSql: |
+                WITH expected (name, label, allowed) AS (VALUES
+                  ('inventoryDeductSales', '판매 재고 차감', interval '5 minutes'),
+                  ('agentJobExpire', 'AI 작업 만료 정리', interval '5 minutes'),
+                  ('couponPosSync', '쿠폰 POS 반영', interval '5 minutes'),
+                  ('purchaseOrderSend', '발주 보내기', interval '5 minutes'),
+                  ('posMenuSyncRequested', 'POS 메뉴 동기화 (요청분)', interval '5 minutes'),
+                  ('inventoryStockAlert', '재고 부족 알림', interval '25 minutes'),
+                  ('inventoryRetryNeedsFix', '재고 차감 재시도', interval '2 hours'),
+                  ('agentForecastBackfill', '수요 예측 과거 채우기', interval '3 hours'),
+                  ('posSalesSync', 'POS 판매 동기화', interval '26 hours'),
+                  ('posMenuSync', 'POS 메뉴 동기화', interval '26 hours'),
+                  ('agentForecast', '수요 예측', interval '26 hours'),
+                  ('inventoryPolicy', '재고 기준 계산', interval '26 hours'),
+                  ('menuImproveAuto', '메뉴 개선 자동 추천', interval '26 hours'),
+                  ('agentTrendKeyword', '트렌드 키워드 수집', interval '26 hours'),
+                  ('inventoryCountReminder', '재고 실사 알림', interval '8 days')
+                ), locks AS (
+                  -- ShedLock 은 DB 시간(UTC)으로 기록한다
+                  SELECT name, locked_at AT TIME ZONE 'UTC' AS started_at FROM shedlock
+                )
+                -- 한 번도 돈 적 없는 작업(shedlock 줄 없음)은 알리지 않는다: 기본 꺼짐인 작업(agentTrendKeyword 등)이 계속 울려서다
+                SELECT x.label AS job, 1::float AS late
+                FROM expected x JOIN locks l USING (name)
+                WHERE l.started_at < now() - x.allowed
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 5m                        # 서버 재시작 직후 잠깐 늦는 것은 넘긴다
+        noDataState: OK
+        execErrState: KeepLast
+        labels:
+          env: ${ALERT_ENV}
+        annotations:
+          summary: '정기 작업 "{{ $labels.job }}" 이 허용 시간 안에 실행되지 않았습니다'
+          action: 난소공 운영 현황 > 정기 작업 > 정기 작업 마지막 실행

@@ -42,7 +42,7 @@ class HomeReadServiceTest {
     @BeforeEach void defaults() {
         when(stores.getMine(1L, 2L)).thenReturn(new StoreResponse(2L, 1L, "private", "가게", "private", null, null, null,
                 "우리 매장", null, null, Map.of(), List.of(), Map.of()));
-        when(sales.getSummary(anyLong(), anyLong(), any(), any(), any(), any(), any())).thenReturn(
+        when(sales.getHomeSummary(anyLong(), anyLong(), any())).thenReturn(
                 new SalesSummaryResponse(null, null, SalesGroupBy.DAY, SalesSummaryResponse.Totals.NOT_RECEIVED,
                         null, List.of(), null, null, List.of()));
         when(weather.get(1L, 2L)).thenReturn(new WeatherResponse(2L, "KMA", true, null));
@@ -83,14 +83,14 @@ class HomeReadServiceTest {
         assertThatThrownBy(() -> homes.briefing(1L, 2L, 0, 20, 0, 20)).isInstanceOf(ResponseStatusException.class);
     }
 
-    @Test void usesTheKoreanDateAndLastWeeksFullDayAcrossTheYearBoundary() {
+    @Test void usesTheSameKoreanTimeAcrossTheYearBoundary() {
         var result = homes.overview(1L, 2L);
         assertThat(result.businessDate()).isEqualTo(LocalDate.of(2027, 1, 1));
         assertThat(result.timezone()).isEqualTo("Asia/Seoul");
         assertThat(result.storeName()).isEqualTo("우리 매장");
-        assertThat(result.comparisonBasis()).isEqualTo("SAME_WEEKDAY_LAST_WEEK_FULL_DAY");
-        verify(sales).getSummary(1L, 2L, LocalDate.of(2027, 1, 1), LocalDate.of(2027, 1, 1), SalesGroupBy.DAY,
-                LocalDate.of(2026, 12, 25), LocalDate.of(2026, 12, 25));
+        assertThat(result.comparisonBasis()).isEqualTo("SAME_WEEKDAY_LAST_WEEK_SAME_TIME");
+        assertThat(result.fetchedAt()).isEqualTo(now);
+        verify(sales).getHomeSummary(1L, 2L, now);
     }
 
     @Test void aWeatherFailurePreservesSalesAndNeverIncludesTheProviderCause() {
@@ -104,7 +104,7 @@ class HomeReadServiceTest {
     }
 
     @Test void aSalesDatabaseFailurePreservesWeatherAndRedactsTheDatabaseMessage() {
-        when(sales.getSummary(anyLong(), anyLong(), any(), any(), any(), any(), any()))
+        when(sales.getHomeSummary(anyLong(), anyLong(), any()))
                 .thenThrow(new DataAccessResourceFailureException("secret SQL"));
         var result = homes.overview(1L, 2L);
         assertThat(result.sales().available()).isFalse();
@@ -113,7 +113,7 @@ class HomeReadServiceTest {
     }
 
     @Test void aSalesTransactionFailurePreservesWeatherAndRedactsTheDatabaseMessage() {
-        when(sales.getSummary(anyLong(), anyLong(), any(), any(), any(), any(), any()))
+        when(sales.getHomeSummary(anyLong(), anyLong(), any()))
                 .thenThrow(new CannotCreateTransactionException("private-connection"));
         var result = homes.overview(1L, 2L);
         assertThat(result.sales().available()).isFalse();
