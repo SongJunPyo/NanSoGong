@@ -1,0 +1,17 @@
+# 🌐 prod 실행기 CodeDeploy 배포 설명서 (배포 그룹 nansogong-prod-executor, 실행기 EC2 1대) — #467
+#   deploy-prod.sh 의 deploy-executor 가 이 파일 · scripts · run.sh + image.env(EXECUTOR_TAG) 를 zip 으로 묶어 배포한다
+#   앱(ASG) 배포 그룹과 따로라서 앱 배포가 실행기를 건드리지 않는다
+#   ApplicationStart : run.sh <태그> (같은 이미지가 떠 있으면 그대로 둔다. 바뀌었으면 40초 기다려 끄고 새로 띄운다)
+#   ValidateService  : run.sh 가 /health UP 까지 확인하므로 따로 두지 않는다
+#   ApplicationStop 은 두지 않는다: 이미지를 다 받은 뒤에 끄도록 run.sh 가 끄기까지 맡는다 (브라우저가 꺼져 있는 시간을 줄인다)
+version: 0.0
+os: linux
+files:
+  - source: /
+    destination: /opt/nansogong/executor-deploy
+file_exists_behavior: OVERWRITE
+hooks:
+  ApplicationStart:
+    - location: scripts/start.sh
+      timeout: 600                    # 이미지 받기(Chromium 포함 약 1.5GB) + 끄기 40초 + /health 2분
+      runas: root
