@@ -4,7 +4,6 @@ export const HOME_PREVIEW_CATEGORIES = [
   { type: 'PURCHASE', label: '발주', to: '/orders/recommendation' },
   { type: 'MENU', label: '메뉴', to: '/menu/recommendations' },
   { type: 'COUPON', label: '쿠폰', to: '/benefits' },
-  { type: 'FINANCE', label: '금융', to: '/finance/funds' },
 ]
 export const HOME_PREVIEW_LIMIT = HOME_PREVIEW_CATEGORIES.length
 
@@ -22,7 +21,7 @@ export function suggestionLink(type, suggestionId) {
 
 export const statusText = (status) => suggestionStatusLabel(status)
 
-/** 발주는 실제 부족 재고를 우선하고, 나머지는 서버 첫 제안·자금 화면으로 연결한다. */
+/** 발주는 실제 부족 재고를 우선하고, 메뉴·쿠폰은 서버의 첫 제안으로 연결한다. */
 export function homePreviewTasks(suggestions, shortages) {
   const available = (suggestions?.content ?? []).filter((suggestion) => !isSetSuggestion(suggestion))
   const shortageTitle = homeShortageSummary(shortages)

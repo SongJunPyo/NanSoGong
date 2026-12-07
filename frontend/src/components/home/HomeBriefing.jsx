@@ -5,10 +5,8 @@ import { Skeleton } from '@/components/ui/loading'
 import { Sheet } from '@/components/ui/sheet'
 import HomeAiPreview from './HomeAiPreview'
 import { useHomeShortages, useHomeSuggestionGroups } from '@/features/home/queries'
-import { useFinanceFundsPlan } from '@/features/finance/queries'
-import { FUNDS_INPUT } from '@/features/finance/fundsPlanModel'
 import { homeTimestamp } from '@/features/home/homeModel'
-import { formatCalendarDate, todayDateKey } from '@/utils/format'
+import { formatCalendarDate } from '@/utils/format'
 
 export function HomePagination({ label, page, onPage }) {
   if (!page || (page.totalPages <= 1 && page.number === 0)) return null
@@ -36,12 +34,11 @@ function ReceivingList({ page, pending, error, fetchedAt, onPage }) {
   </div>
 }
 
-/** 부족 재고를 포함한 네 유형의 제안과 별도의 입고 확인을 표시한다. */
+/** 발주·메뉴·쿠폰 세 유형의 제안과 별도의 입고 확인을 표시한다. */
 export default function HomeBriefing({ query, onReceivingPage }) {
   const [receivingOpen, setReceivingOpen] = useState(false)
   const shortages = useHomeShortages()
   const suggestionQueries = useHomeSuggestionGroups()
-  const finance = useFinanceFundsPlan(FUNDS_INPUT, todayDateKey())
   const data = query.isError ? null : query.data
   const receiving = data?.receiving.available ? data.receiving.data : null
   const receivingError = query.error?.message ?? data?.receiving.error?.message
@@ -51,9 +48,9 @@ export default function HomeBriefing({ query, onReceivingPage }) {
   }
 
   return <>
-    <section aria-labelledby="home-briefing-title" aria-busy={Object.values(suggestionQueries).some((item) => item.isFetching) || finance.isFetching || shortages.isFetching} className="assistant-guidance-area flex min-w-0 flex-col gap-3 rounded-card border border-line bg-white p-5">
+    <section aria-labelledby="home-briefing-title" aria-busy={Object.values(suggestionQueries).some((item) => item.isFetching) || shortages.isFetching} className="assistant-guidance-area flex min-w-0 flex-col gap-3 rounded-card border border-line bg-white p-5">
       <h2 id="home-briefing-title" className="flex items-center gap-2 text-h2 font-bold text-ink"><Sparkles size={22} aria-hidden="true" className="shrink-0 text-woori-blue" />AI 운영 제안</h2>
-      <HomeAiPreview queries={suggestionQueries} finance={finance} shortages={shortages} />
+      <HomeAiPreview queries={suggestionQueries} shortages={shortages} />
     </section>
     {(receiving?.totalElements > 0 || receivingError) && <section aria-label="입고 확인" className="mt-3 flex min-w-0 flex-col gap-3 rounded-card border border-line bg-white p-5">
       {receiving?.totalElements > 0 && <button type="button" onClick={() => setReceivingOpen(true)} className="flex min-h-11 items-center justify-between gap-2 text-caption font-medium text-woori-deep">미입고 발주 {receiving.totalElements}건<ChevronRight size={16} aria-hidden="true" /></button>}

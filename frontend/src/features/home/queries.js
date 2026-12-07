@@ -22,7 +22,7 @@ export const useHomeShortages = () => useQuery(homeShortagesQueryOptions(invento
 
 export const useHomeSuggestions = (page) => useQuery(homeSuggestionsQueryOptions(api, useHomeScope(), page))
 
-const HOME_SUGGESTION_TYPES = HOME_PREVIEW_CATEGORIES.filter(({ type }) => type !== 'FINANCE').map(({ type }) => type)
+const HOME_SUGGESTION_TYPES = HOME_PREVIEW_CATEGORIES.map(({ type }) => type)
 
 export function useHomeSuggestionGroups() {
   const scope = useHomeScope()
