@@ -7,6 +7,7 @@ Playwright 나 Chromium 이 없으면 건너뛴다.
 
 import asyncio
 import json
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -449,3 +450,29 @@ def test_result_of_another_command_from_reader_is_lookup_error(mall, tmp_path):
         await h.receiver.drain()
 
         assert result_of(h, cmd)["errorCode"] == ResultErrorCode.LOOKUP_ERROR
+
+
+def test_drain_ends_when_finished_tasks_are_not_yet_removed(tmp_path):
+    """끝난 작업을 목록에서 빼는 처리(done 콜백)가 아직 예약 중일 때도 drain 이 끝난다.
+
+    Python 3.12 의 gather 는 이미 끝난 작업만 받으면 차례를 넘기지 않고 바로 돌아온다. 그래서 목록에 끝난 작업만 남아
+    있으면 예약된 처리가 돌 기회가 없어 drain 이 끝없이 돌았다 (test_login_taking_too_long_is_lookup_error 가 가끔 멈춤).
+    고치기 전 코드는 차례를 넘기지 않아 wait_for 로도 멈출 수 없으므로, 다른 스레드에서 돌려 시간 제한으로 판정한다.
+    """
+    receiver = CommandReceiver(httpx.AsyncClient(), {}, tmp_path, read_result=None)
+
+    async def scenario():
+        finished = asyncio.get_running_loop().create_future()
+        finished.set_result(None)
+        receiver._tasks.add(finished)
+        asyncio.get_running_loop().call_soon(receiver._tasks.discard, finished)   # 목록에서 빼는 처리가 아직 예약 중
+        await receiver.drain()
+
+    ended = threading.Event()
+    thread = threading.Thread(target=lambda: (run(scenario()), ended.set()), daemon=True)
+    thread.start()
+    ended_in_time = ended.wait(5)
+    receiver._tasks.clear()             # 끝나지 않았다면 여기서 반복이 끝난다 (도는 스레드를 남기지 않는다)
+    thread.join(5)
+
+    assert ended_in_time, "drain 이 끝나지 않았습니다"

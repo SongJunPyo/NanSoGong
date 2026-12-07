@@ -144,9 +144,14 @@ class CommandReceiver:
             return ACCEPTED
 
     async def drain(self) -> None:
-        """뒤에서 하는 처리 · 보고가 모두 끝나기를 기다린다 (테스트 · 종료)."""
-        while self._tasks:
-            await asyncio.gather(*self._tasks, return_exceptions=True)
+        """뒤에서 하는 처리 · 보고가 모두 끝나기를 기다린다 (테스트 · 종료).
+
+        아직 안 끝난 작업만 기다린다. 끝난 작업은 목록에서 빼는 처리(done 콜백)가 다음 차례로 예약되어 잠깐 남아 있을 수 있다.
+        Python 3.12 의 gather 는 끝난 작업만 받으면 차례를 넘기지 않고 바로 돌아오므로, 목록 전체를 기다리면 그 처리가
+        돌 기회가 없어 끝없이 돈다.
+        """
+        while pending := [task for task in self._tasks if not task.done()]:
+            await asyncio.gather(*pending, return_exceptions=True)
 
     # ---------- 뒤에서 ----------
 
