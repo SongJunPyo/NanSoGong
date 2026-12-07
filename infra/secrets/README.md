@@ -36,7 +36,7 @@
 | `SAEBYEOK_MALL_BASE_URL` · `HANBAGUNI_MALL_BASE_URL` | 넣지 않음 (compose 에 배포 주소가 들어 있음) | 선택 (없으면 localhost 로 연결 화면을 열어 쓸 수 없다) | 데모 쇼핑몰 배포 주소 |
 | `SHOP_BASE_URL` | 넣지 않음 (compose 에 들어 있음) | 선택 (없으면 쇼핑몰 거래처 발주 제안의 상품 확인이 조회 오류로 끝난다) | 목업 쇼핑몰 주소 (`…/shop/v1`) |
 | `SENS_SERVICE_ID` · `SENS_ACCESS_KEY` · `SENS_SECRET_KEY` · `SENS_FROM` | 실제 SMS 사용 시 필수 | 실제 SMS 사용 시 필수 | SENS 서비스 ID·NCP 인증키·등록 발신번호. 앱 컨테이너에도 환경변수 전달 필요 |
-| `AUTH_COOKIE_SECURE` · `AUTH_COOKIE_SAME_SITE` | 현재 HTTP `false` · `Lax` | HTTPS `true` · `Lax` | `None`은 `Secure=true` 필수 |
+| `AUTH_COOKIE_SECURE` · `AUTH_COOKIE_SAME_SITE` | 현재 HTTP `false` · `Lax` | HTTPS `true` · `None` | `None`은 `Secure=true` 필수. `None`이면 `Partitioned`도 붙는다. 토스 POS 탭(iframe) 안에서 로그인을 유지하려고 prod는 `None`을 쓰고, 화면 응답의 `frame-ancestors`(prod 스택 `PosFrameAncestors`)를 함께 건다 ([로그인 유지](../../docs/rules/backend.md#로그인-유지--서버-로그아웃)) |
 | `CORS_ALLOWED_ORIGINS` | 프록시로 여는 실제 화면 Origin 필수 | 필수 `https://<도메인>` | scheme·host·port를 정확히 지정. 여러 개는 쉼표 구분, 끝의 `/` 제외 |
 | `INTERNAL_API_TOKEN` | AI 워커를 띄울 때 필수 | 필수 (없으면 서버가 뜨지 않는다) | Python 워커 → Spring 내부 API(`/internal/**`, `X-Internal-Token`) 토큰 (`openssl rand -base64 48`, dev 와 prod 는 다른 값). dev 는 없으면 `/internal/**` 만 401 |
 | `TOSSPLACE_WEBHOOK_SECRET` | 토스 웹훅을 받을 때 필수 (없으면 웹훅만 503) | 토스 웹훅을 받을 때 필수 (없으면 웹훅만 503) | 토스플레이스 웹훅 서명 secret (#353). 토스 개발자센터 > 내 애플리케이션 > 웹훅 설정의 "서명 정보(Secret Key)". 앱 키와 다른 값이다 |
