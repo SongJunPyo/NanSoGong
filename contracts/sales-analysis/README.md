@@ -126,3 +126,10 @@ Java 타입 `AgentSalesAnalysisResult.AnalysisCategory`.
 | `MATERIAL_COST_UNCONFIRMED` | 분석 기간에 원가를 알 수 없는 판매가 있다 → 재료 원가 · 원가율 · 예상 이익이 `null` |
 | `EXPENSE_UNCONFIRMED` | 분석 기간에 걸친 달 중 비용 입력을 확인하지 않은 분류가 있다 → 입력된 비용 기준 |
 | `COMPARE_SALES_NOT_RECEIVED` · `COMPARE_MATERIAL_COST_UNCONFIRMED` · `COMPARE_EXPENSE_UNCONFIRMED` | 비교 기간의 같은 뜻 |
+
+## 주간 조회 · 회원 수신 설정 (Spring 공개 API)
+
+- `GET /api/stores/{storeId}/agent/sales-analysis/weekly`: `status`, `targetPeriod`, `comparePeriod`, `scheduledFor`, `attempts`, `nextRetryAt`, `job`, `analysis`, `fallbackToPreviousResult`, `notification`을 준다. analysis는 기존 공개 결과 응답 모양이며 실제 표시 기간·dataAsOf·stale·resultJobId를 보존한다. 결과가 없으면 analysis는 null이다. GET은 AI를 시작하지 않는다.
+- notification이 있으면 `{ id: "weekly-sales:{resultJobId}", title, description, to, createdAt }`다. 회원의 제외 분류를 거른 실제 표시 결과에서 요약한다. 표시할 항목이 없으면 null이다. 읽음·지움은 회원·매장별 브라우저 저장소에서 버전 번호로 관리한다.
+- 기존 `GET`·`PUT …/settings`: `{ disabledCategories: [], mode: "BALANCED" }`. mode는 BALANCED·SALES_FOCUSED이며 처음은 BALANCED, PUT에서 생략하면 기존 값을 유지한다. 매출 위주는 표시 순서만 바꾼다.
+- 일정·대상·재시도·상태 값은 [업무 규칙](../../docs/rules/domain.md#매출-ai-원인-분석--운영-제안-247)을 따른다. 주간 생성은 기존 COMBINED 작업·입력·결과를 그대로 사용한다. Python에 회원별 모드를 보내거나 별도 작업·그래프를 만들지 않는다.

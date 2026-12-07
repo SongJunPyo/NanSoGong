@@ -71,6 +71,6 @@ class IntegrationWebhookDedupTest {
 
     private static AppProperties props() {
         return new AppProperties(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                new AppProperties.Tossplace(SECRET));
+                new AppProperties.Sales(false), new AppProperties.Tossplace(SECRET));
     }
 }

@@ -18,9 +18,9 @@ public interface AgentAnalysisSettingRepository extends JpaRepository<AgentAnaly
      */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(value = """
-            INSERT INTO agent_analysis_setting (member_id, store_id, disabled_categories)
-            VALUES (:memberId, :storeId, CAST(:categories AS varchar(30)[]))
-            ON CONFLICT (member_id, store_id) DO UPDATE SET disabled_categories = EXCLUDED.disabled_categories, updated_at = now()
+            INSERT INTO agent_analysis_setting (member_id, store_id, disabled_categories, mode)
+            VALUES (:memberId, :storeId, CAST(:categories AS varchar(30)[]), :mode)
+            ON CONFLICT (member_id, store_id) DO UPDATE SET disabled_categories = EXCLUDED.disabled_categories, mode = EXCLUDED.mode, updated_at = now()
             """, nativeQuery = true)
-    void upsert(@Param("memberId") Long memberId, @Param("storeId") Long storeId, @Param("categories") String categories);
+    void upsert(@Param("memberId") Long memberId, @Param("storeId") Long storeId, @Param("categories") String categories, @Param("mode") String mode);
 }

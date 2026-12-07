@@ -2,7 +2,7 @@
 
 **Spring Boot가 업무 · 승인을 관리하고, Python · LangGraph가 AI 작업을 수행하는 구조**입니다. 사용자에게는 하나의 매장 운영 에이전트로 보입니다.
 
-- 이 문서는 **목표 구조**입니다. Python 서비스는 작업 접수 · 워커 · 레시피 초안 흐름부터 만들고 있고, 실행기는 아직 구현되지 않았습니다 (#462). 실행기와 주고받는 명령 · 결과는 [실행기 계약](../../contracts/executor/README.md)이 정합니다.
+- 이 문서는 **목표 구조**입니다. Python 서비스는 작업 접수 · 워커 · 레시피 초안 흐름부터 만들고 있습니다. 실행기는 코드 · 이미지(`ai/executor/` · `ai/Dockerfile.executor`)가 있고, 화면에서 결과를 읽는 부분과 배포가 남았습니다 (#462 · #467). 실행기와 주고받는 명령 · 결과는 [실행기 계약](../../contracts/executor/README.md)이 정합니다.
 - 온라인 쇼핑몰 발주의 주문 상대는 우리가 만들어 배포한 **데모 쇼핑몰**입니다 (#457). 실제 쇼핑몰(쿠팡 등) 주문은 하지 않습니다 ([미정 사항](#미정-사항)).
 - 실행 방법 · 환경 구성(local / dev / prod) · CI/CD는 [README](../../README.md)에 있습니다.
 
@@ -46,6 +46,7 @@ flowchart TD
 - Spring 이 실행기에 명령을 보낸다. 실행기는 받았음만 바로 답하고, 끝나면 결과를 Spring 에 보낸다. 명령 · 결과의 모양은 [실행기 계약](../../contracts/executor/README.md)을 따른다.
 - Spring 은 명령을 보낼 때 그 명령 하나에만 쓰는 토큰을 발급한다. AI 워커는 그 토큰으로 실행기의 브라우저 도구를 바로 부른다 (클릭마다 Spring 을 거치지 않는다). 브라우저 도구의 모양은 [브라우저 도구 계약](../../contracts/browser-tools/README.md)을 따른다.
 - 실행기에는 Claude API 키를 두지 않는다. 모델은 AI 워커만 부른다.
+- 실행기는 포트 10000(`EXECUTOR_PORT`)에서 명령과 브라우저 도구 요청을 받고, 결과 보고 · 연결 토큰 받기는 `SPRING_BASE_URL` 의 `/executor/**` 로 한다. AI 워커는 `EXECUTOR_BASE_URL` 로 실행기를 부른다 ([AI README 브라우저 실행기](../../ai/README.md#브라우저-실행기-executor-462)). Spring 이 실행기 주소를 아는 방법은 #408 에서 정한다.
 
 1. **일반 업무:** PWA → Spring → 도메인 service → DB. Python 장애나 실행기 오프라인이 기본 조회 · 수동 업무를 막지 않는다.
 2. **AI 요청:** PWA → Spring 권한 확인 → Python 작업 API (영속 수락) → 워커가 LangGraph 실행.

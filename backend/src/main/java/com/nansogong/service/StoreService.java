@@ -83,6 +83,14 @@ public class StoreService {
         return Map.copyOf(result);
     }
 
+    /** 주간 AI 작업의 매장 → 소유회원. 서버 내부 전용이며 개인정보는 반환하지 않는다 (#545). */
+    @Transactional(readOnly = true)
+    public Map<Long, Long> analysisOwners() {
+        Map<Long, Long> owners = new LinkedHashMap<>();
+        storeRepository.findAll().forEach(store -> owners.put(store.getId(), store.getMemberId()));
+        return Map.copyOf(owners);
+    }
+
     @Transactional(readOnly = true)
     public void checkRegistrationNumbers(List<StoreRegistrationRequest> stores) {
         if (storeRepository.existsByBizRegNoIn(stores.stream().map(StoreRegistrationRequest::bizRegNo).toList())) {

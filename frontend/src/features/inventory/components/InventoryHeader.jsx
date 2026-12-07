@@ -20,9 +20,9 @@ export default function InventoryHeader({ title, description, action, demo = tru
       {action && (
         <Link
           to={action.to}
-          className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-input bg-woori-deep px-4 text-label font-bold text-white hover:bg-woori-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue"
+          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-woori-deep px-2.5 text-caption font-bold text-white hover:bg-woori-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue"
         >
-          <Plus size={18} aria-hidden="true" />
+          <Plus size={14} aria-hidden="true" />
           {action.label}
         </Link>
       )}

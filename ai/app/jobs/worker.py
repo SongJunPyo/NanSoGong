@@ -144,10 +144,14 @@ class Worker:
                 step = step_name(resume_from[0])
             self._registry.report(job.job_id, self._owner, step, trace_id)
             self.deliver_reports()
+            # 노드 하나가 기본 기한보다 오래 걸리는 작업(주문서 만들기)은 시작할 때 기한을 늘린다 (JobHandler lease)
+            lease = getattr(handler, "lease", LEASE)
+            if lease != LEASE and self._registry.heartbeat(job.job_id, self._owner, lease):
+                raise _Canceled
 
             # durability="sync": 단계마다 체크포인트를 다 쓴 뒤에 다음 단계로 간다 (중간에 죽어도 끝낸 단계는 남는다)
             for update in graph.stream(inputs, config, stream_mode="updates", durability="sync"):
-                if self._registry.heartbeat(job.job_id, self._owner, LEASE):
+                if self._registry.heartbeat(job.job_id, self._owner, lease):
                     raise _Canceled
                 next_nodes = graph.get_state(config).next
                 if next_nodes:

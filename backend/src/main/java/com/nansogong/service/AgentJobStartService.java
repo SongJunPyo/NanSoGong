@@ -84,6 +84,35 @@ public class AgentJobStartService {
                 .map(started -> submit(started, input));
     }
 
+    /** 성공·진행 작업을 재사용하고, 실패 후 30분·총 3회 상한을 잠금 안에서 확인한다 (#304). */
+    public Optional<Started> startWeekly(Long storeId, Long memberId, String workflowKey,
+                                         Map<String, Object> params, Instant now) {
+        Started created = tx.execute(s -> {
+            AgentJobType type = AgentJobType.OPERATIONS_ANALYSIS;
+            agentJobRepository.lockWorkflow(storeId, type.name(), workflowKey);
+            if (agentJobRepository.findFirstByStoreIdAndJobTypeAndWorkflowKeyAndStatusInOrderByIdDesc(
+                    storeId, type, workflowKey, java.util.Set.of(AgentJobStatus.SUCCEEDED)).isPresent()) return null;
+            // 완료 보고와 만료 정리가 경합해도 성공 결과를 실패로 덮지 않게 활성 행부터 잠근다.
+            var active = agentJobRepository.findActiveForUpdate(storeId, type, workflowKey);
+            if (active.isPresent()) {
+                AgentJob job = active.get();
+                if (job.getExpiresAt().isAfter(now)) return null;
+                job.failByServer("TIMED_OUT", now);
+                agentJobRepository.flush();
+            }
+            var latest = agentJobRepository.findFirstByStoreIdAndJobTypeAndWorkflowKeyOrderByIdDesc(storeId, type, workflowKey);
+            if (latest.isPresent()) {
+                AgentJob job = latest.get();
+                if (job.getStatus() == AgentJobStatus.SUCCEEDED) return null;
+                Instant ended = job.getFinishedAt() == null ? job.getCreatedAt() : job.getFinishedAt();
+                if (now.isBefore(ended.plus(java.time.Duration.ofMinutes(30)))) return null;
+            }
+            if (agentJobRepository.countByStoreIdAndJobTypeAndWorkflowKey(storeId, type, workflowKey) >= 3) return null;
+            return createOrGetActive(storeId, memberId, type, workflowKey, params);
+        });
+        return Optional.ofNullable(created).map(started -> submit(started, params));
+    }
+
     /** 행을 만든다 (진행 중이 있으면 그 작업). onlyIfNone 이면 잠근 뒤 작업이 하나라도 있으면 null */
     private Started create(Long storeId, Long memberId, AgentJobType jobType, String workflowKey,
                            Map<String, Object> requestParams, boolean onlyIfNone) {
@@ -92,8 +121,8 @@ public class AgentJobStartService {
         }
         try {
             return tx.execute(s -> {
+                agentJobRepository.lockWorkflow(storeId, jobType.name(), workflowKey);
                 if (onlyIfNone) {
-                    agentJobRepository.lockWorkflow(storeId, jobType.name(), workflowKey);
                     if (agentJobRepository.existsByStoreIdAndJobTypeAndWorkflowKey(storeId, jobType, workflowKey)) {
                         return null;
                     }

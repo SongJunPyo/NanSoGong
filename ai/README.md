@@ -20,6 +20,7 @@ python -m app.worker          # 워커 (ai-worker). 작업을 받아 처리. 종
 | `AI_DATABASE_URL` | API 서버 · 워커 · migrate | ai 스키마 접속 주소 (Python 전용 계정). 예: `postgresql://ai_app:<AI_DB_PASSWORD>@postgres:5432/nansogong` |
 | `SPRING_BASE_URL` | 워커 | Spring 주소 (예: `http://app:8080`) |
 | `INTERNAL_API_TOKEN` | 워커 | Python → Spring 호출 토큰. Spring `app.internal.token` 과 같은 환경변수 · 같은 값 |
+| `EXECUTOR_BASE_URL` | 워커 (선택) | 브라우저 실행기 주소 (예: `http://10.0.1.20:10000`). 주문서 만들기 작업만 쓴다. 없으면 그 작업만 `FAILED`(`EXECUTOR_NOT_CONFIGURED`) |
 | `ANTHROPIC_API_KEY` · `AI_MODEL` | 워커 | Claude 키 · 모델 (기본 `claude-haiku-5-5`). Spring 설정과 같은 이름 |
 | `AI_PROVIDER` · `OPENAI_API_KEY` · `OPENAI_MODEL` | 워커 | (선택) 워커만 OpenAI 로 돌릴 때 `AI_PROVIDER=openai` + OpenAI 키 + GPT 모델 이름 (기본값 없음). 기본 `anthropic`. GPT 이름을 `AI_MODEL` 에 넣지 않는다 (Spring 이 Claude 모델로 읽음) |
 | `LANGSMITH_TRACING` | 워커 | `true` 면 LangSmith 로 추적을 보낸다. 기본 꺼짐 |
@@ -84,6 +85,24 @@ docker compose --profile ai --profile ai-worker up -d --build   # + 저장소 �
 - http://localhost:8001/docs → API 문서 (FastAPI 자동 생성)
 - Spring 컨테이너에서 확인: `docker compose exec app wget -qO- http://ai-api:8000/health`
 
+### 브라우저 실행기 (`executor/`, #462)
+
+AI 서비스와 다른 이미지(`Dockerfile.executor`, Playwright 공식 이미지 + Chromium)로 띄운다. 모델 SDK · DB 라이브러리 · 공용 비밀값은 넣지 않는다.
+
+```bash
+docker compose --profile executor up -d --build executor          # http://localhost:10000/health
+```
+
+- 환경변수 (`executor/serve.py`): `SPRING_BASE_URL`(필수) · `SAEBYEOK_MALL_BASE_URL` · `HANBAGUNI_MALL_BASE_URL`(하나 이상) · `EXECUTOR_PORT`(기본 10000) · `EXECUTOR_WORK_DIR`(기본 임시 폴더). 없으면 이름만 알려 주고 멈춘다
+- 🚨 쇼핑몰 주소는 **실행기 Chromium 이 여는 주소**다. 컨테이너 안의 `localhost` 는 컨테이너 자신이라, compose 는 `host.docker.internal:3100 · 3200` 을 넣는다 (app 의 `*_SERVER_BASE_URL` 과 같은 값). 쇼핑몰은 내 PC 에서 `npm run dev`
+- 🚨 지금은 **컨테이너 실행기로 내 PC 쇼핑몰 개발 서버에 로그인할 수 없다** (확인함). 쇼핑몰 개발 서버(Next 16)가 `localhost` 가 아닌 주소에서 온 화면 리소스(`/_next/…`) 요청을 막아 로그인 화면 스크립트가 돌지 않고, 명령이 `FAILED` · `LOOKUP_ERROR` 로 끝난다. 쇼핑몰 설정에 `allowedDevOrigins: ['host.docker.internal']` 이 들어가면 풀린다 (#516 에 요청함). 그 전까지는 실행기를 내 PC 에서 띄우고(아래) 쇼핑몰 주소를 `http://localhost:3100` 으로 쓴다. 배포된 쇼핑몰(Vercel)을 여는 dev EC2 실행기는 해당하지 않는다
+- AI 워커가 실행기를 부르게 하려면 `.env` 에 `EXECUTOR_BASE_URL=http://executor:10000` 을 넣는다
+- 🚨 화면에서 결과를 읽는 부분은 #516 뒤에 만든다. 그 전까지 성공한 명령도 `FAILED` · `LOOKUP_ERROR` 로 보고한다 (실패 경로는 그대로 동작)
+- 🚨 `requirements-executor.txt` 의 `playwright` 는 정확한 버전으로 고정한다. 이미지 태그(`playwright/python:v…`)의 내장 브라우저가 그 버전용이라, 올릴 때 둘을 같이 바꾼다
+- 내 PC 에서 이미지 없이 띄우기: `pip install -r requirements-executor.txt` → `playwright install chromium` → 환경변수를 넣고 `python -m executor.serve`
+- AWS 는 compose 가 아니라 실행기 전용 EC2 에 둔다. 이미지 빌드 · 배포 · 환경변수 전달은 #467
+- 🚨 compose 밖에서 띄울 때는 compose 에만 적힌 설정을 `docker run` 옵션으로 옮긴다: `--init` (Chromium 하위 프로세스 정리) · `--shm-size=1g` (Chromium 공유 메모리) · `--stop-timeout 40` (끌 때 처리 중인 명령 · 결과 보고를 30초 기다린다)
+
 ## 테스트
 
 ```bash
@@ -115,6 +134,7 @@ pytest
 | `NEW_MENU_SUGGEST` | `{ "focus": "겨울 따뜻한 음료" }` (선택, 100자). #133 에 정한 이름이다 ([계약](../contracts/new-menu/README.md)). 모르는 칸은 버려진다 | 위 둘 + `INSUFFICIENT_DATA` (매장 품목 부족, 기준은 아래 링크) · `FOCUS_OFF_TOPIC` (조건이 카페 메뉴와 관계없음) · `FOCUS_UNKNOWN_ITEM` (조건의 재료를 알 수 없음) |
 | `MENU_IMPROVE_SUGGEST` | `{ "menuId": 10 }` (필수, 대상 기본 메뉴. [계약](../contracts/menu-improve/README.md)) | `GENERATION_FAILED`. 맥락 409(원가를 계산할 수 없게 됨)는 `SPRING_REJECTED` ([AI 규칙 메뉴 개선 추천](../docs/rules/ai.md#메뉴-개선-추천)) |
 | `PURCHASE_SUGGEST` | `{}` (품목 발주 제안. 품목 · 거래처는 맥락으로 받는다). 단골 가게 "대안 탐색"이면 `{ "suggestionId": 140, "baseVersion": 1 }` (둘 다 필수, 한 칸만 오면 400. [계약](../contracts/purchase-suggest/README.md#단골-가게-대안-탐색)) | `VALIDATION_FAILED` · `GENERATION_FAILED` (조회 중단 · 넣을 후보 없음). 주고받는 모양은 [발주 제안 계약](../contracts/purchase-suggest/README.md) |
+| `PURCHASE_EXECUTE` | `{ "commandId": "…" }` (실행기에 보낸 `CREATE_CHECKOUT` 명령 번호. 명령 본문 · 토큰은 토큰 API 로 받는다. [계약](../contracts/purchase-execute/README.md)) | 주문서에 도착하면 `SUCCEEDED`. 그 밖 `STEP_LIMIT` · `PAGE_ERROR` · `COMMAND_ENDED`(실행기가 먼저 끝냄 · 토큰 거절) · `BROWSER_ERROR`(조작 중 연결 · 모델 오류, 다시 시도하지 않음) · `GENERATION_FAILED`(모델이 연달아 형식 오류) · `EXECUTOR_NOT_CONFIGURED`. 업무 결과는 실행기 보고가 기준이다 |
 | `COUPON_SUGGEST` | `{}` (칸 없음. 재생성 입력은 구현-2-7) | `GENERATION_FAILED`. 사전 점검 · 검증 실패는 실패가 아니라 `NEEDS_FIX` 제안을 저장하고 `SUCCEEDED` ([계약](../contracts/coupon-suggest/README.md)) |
 | `OPERATIONS_ANALYSIS` | `scope` 로 입력 모양이 정해진다. 매출 분석 `{ "scope": "SALES", "from": "2026-11-01", "to": "2026-11-30", "compareFrom": null, "compareTo": null }` ([계약](../contracts/sales-analysis/README.md)), 홈 분석 `{ "scope": "HOME", "businessDate": "2026-12-02" }` ([계약](../contracts/home-analysis/README.md)) | `GENERATION_FAILED` · `VALIDATION_FAILED` (다시 써도 출력 검사에 걸림). 제안이 아니라 분석 결과를 저장하고 `SUCCEEDED` ([AI 규칙 매출 AI 분석](../docs/rules/ai.md#매출-ai-분석) · [홈 AI 운영 분석](../docs/rules/ai.md#홈-ai-운영-분석)) |
 

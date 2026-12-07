@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  failedDecisionIds, loadNotificationState, notificationLink, pruneNotificationState, saveNotificationState, toNotification, weeklyProgress,
+  failedDecisionIds, loadNotificationState, notificationLink, pruneNotificationSources, pruneNotificationState, saveNotificationState, toNotification, weeklyProgress,
 } from './notifications.js'
 
 const weekly = {
@@ -94,9 +94,35 @@ test('주간 정비 알림: 재고를 못 받았으면(조회 중 · 실패) "0�
   assert.equal(failed.to, '/inventory/adjust')
 })
 
+
+
+test('주간 매출 알림 버전은 제안 번호와 충돌하지 않고 저장·다시 읽기·새 버전 정리를 지원한다', () => {
+  let saved
+  const storage = { setItem: (_key, value) => { saved = value }, getItem: () => saved }
+  saveNotificationState(storage, 'member-store', { read: [7, 'weekly-sales:7'], hidden: ['weekly-sales:7'] })
+  const state = loadNotificationState(storage, 'member-store')
+  assert.deepEqual(state, { read: [7, 'weekly-sales:7'], hidden: ['weekly-sales:7'] })
+  assert.deepEqual(pruneNotificationState(state, [7, 'weekly-sales:8']), { read: [7], hidden: [] })
+  assert.deepEqual(pruneNotificationState(state, null), state)
+})
+
+
 test('재고 알림 확인 결과: 서버가 받지 못한 것만 다시 보이고, 409 · 404 는 이미 처리된 것으로 본다', () => {
   const fail = (status) => ({ status: 'rejected', reason: Object.assign(new Error('x'), { status }) })
   const ok = { status: 'fulfilled', value: {} }
   assert.deepEqual(failedDecisionIds([1, 2, 3, 4, 5], [ok, fail(409), fail(404), fail(500), fail(undefined)]), [4, 5])
   assert.deepEqual(failedDecisionIds([], []), [])
+
+})
+
+
+test('주간 조회 실패 중에도 기존 알림 기록을 정리하고 주간 읽음 기록은 보존한다', () => {
+  const state = { read: [1, 9, 'weekly-sales:7'], hidden: [9, 'weekly-sales:7'] }
+  assert.deepEqual(pruneNotificationSources(state, [1], null), {
+    read: [1, 'weekly-sales:7'], hidden: ['weekly-sales:7'],
+  })
+  // 주간 조회가 복구되어 새 버전이 확인되면 이전 주간 기록만 정리한다.
+  assert.deepEqual(pruneNotificationSources(state, null, ['weekly-sales:8']), { read: [1, 9], hidden: [9] })
+  assert.deepEqual(pruneNotificationSources(state, [1], ['weekly-sales:8']), { read: [1], hidden: [] })
+  assert.deepEqual(pruneNotificationSources(state, null, null), state)
 })
