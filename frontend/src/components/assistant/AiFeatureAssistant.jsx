@@ -88,16 +88,16 @@ export default function AiFeatureAssistant() {
     {isBubbleOpen && <section ref={bubble} id={panelId} aria-label="AI 기능 도우미 안내" className={`assistant-bubble ${mode === 'picker' ? 'assistant-picker' : ''}`}>
       <div className="assistant-header">
         <h2 ref={mode === 'picker' ? pickerHeading : undefined} tabIndex={mode === 'picker' ? -1 : undefined} className="assistant-picker-heading">{mode === 'picker' ? '필요한 AI 기능을 골라보세요' : currentFeature?.label ?? 'AI 기능 도우미'}</h2>
-        <button type="button" onClick={close} aria-label="AI 도우미 말풍선 닫기" className="assistant-close"><X size={18} aria-hidden="true" /></button>
+        <button type="button" onClick={close} aria-label="AI 도우미 말풍선 닫기" className="assistant-close"><X size={16} aria-hidden="true" /></button>
       </div>
       {mode === 'picker' ? <>
         <ul className="assistant-feature-list">
           {AI_FEATURES.map((feature) => {
             const Icon = ICONS[feature.id]
             return <li key={feature.id}><button type="button" onClick={() => choose(feature)} aria-current={currentFeature?.id === feature.id ? 'page' : undefined} className="assistant-feature">
-              <Icon size={22} className="shrink-0 text-woori-blue" aria-hidden="true" />
+              <Icon size={18} className="shrink-0 text-woori-blue" aria-hidden="true" />
               <span className="min-w-0 flex-1"><strong className="assistant-feature-label block font-bold">{feature.label}</strong><span className="assistant-feature-description block text-ink-sub">{feature.description}</span></span>
-              <ArrowRight size={16} className="shrink-0 text-ink-mute" aria-hidden="true" />
+              <ArrowRight size={14} className="shrink-0 text-ink-mute" aria-hidden="true" />
             </button></li>
           })}
         </ul>

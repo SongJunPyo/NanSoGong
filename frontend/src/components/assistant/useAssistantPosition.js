@@ -51,7 +51,7 @@ export default function useAssistantPosition(open, enabled, onDragStart) {
       element.dataset.dragging = String(Boolean(moving))
       if (!open || !bubble.current || moving) return
       const panel = bubble.current
-      panel.style.width = `${Math.max(0, Math.min(300, bounds.frameWidth - 24))}px`
+      panel.style.width = `${Math.max(0, Math.min(248, bounds.frameWidth - 24))}px`
       const panelStyle = getComputedStyle(panel)
       const header = panel.querySelector('.assistant-header')
       const body = panel.querySelector('.assistant-feature-list, .assistant-guidance-content')
