@@ -95,7 +95,7 @@ docker compose --profile executor up -d --build executor          # http://local
 
 - 환경변수 (`executor/serve.py`): `SPRING_BASE_URL`(필수) · `SAEBYEOK_MALL_BASE_URL` · `HANBAGUNI_MALL_BASE_URL`(하나 이상) · `EXECUTOR_PORT`(기본 10000) · `EXECUTOR_WORK_DIR`(기본 임시 폴더). 없으면 이름만 알려 주고 멈춘다
 - 🚨 쇼핑몰 주소는 **실행기 Chromium 이 여는 주소**다. 컨테이너 안의 `localhost` 는 컨테이너 자신이라, compose 는 `host.docker.internal:3100 · 3200` 을 넣는다 (app 의 `*_SERVER_BASE_URL` 과 같은 값). 쇼핑몰은 내 PC 에서 `npm run dev`
-- 🚨 확인 전: 쇼핑몰 개발 서버(Next 16)는 `localhost` 가 아닌 주소에서 온 화면 리소스(`/_next/…`) 요청을 막을 수 있다 (`allowedDevOrigins`). 막히면 로그인 화면이 돌지 않아 명령이 `NEEDS_AUTH` 로 끝난다. 그때는 실행기를 내 PC 에서 띄우고(아래) 쇼핑몰 주소를 `http://localhost:3100` 으로 쓴다
+- 🚨 지금은 **컨테이너 실행기로 내 PC 쇼핑몰 개발 서버에 로그인할 수 없다** (확인함). 쇼핑몰 개발 서버(Next 16)가 `localhost` 가 아닌 주소에서 온 화면 리소스(`/_next/…`) 요청을 막아 로그인 화면 스크립트가 돌지 않고, 명령이 `FAILED` · `LOOKUP_ERROR` 로 끝난다. 쇼핑몰 설정에 `allowedDevOrigins: ['host.docker.internal']` 이 들어가면 풀린다 (#516 에 요청함). 그 전까지는 실행기를 내 PC 에서 띄우고(아래) 쇼핑몰 주소를 `http://localhost:3100` 으로 쓴다. 배포된 쇼핑몰(Vercel)을 여는 dev EC2 실행기는 해당하지 않는다
 - AI 워커가 실행기를 부르게 하려면 `.env` 에 `EXECUTOR_BASE_URL=http://executor:10000` 을 넣는다
 - 🚨 화면에서 결과를 읽는 부분은 #516 뒤에 만든다. 그 전까지 성공한 명령도 `FAILED` · `LOOKUP_ERROR` 로 보고한다 (실패 경로는 그대로 동작)
 - 🚨 `requirements-executor.txt` 의 `playwright` 는 정확한 버전으로 고정한다. 이미지 태그(`playwright/python:v…`)의 내장 브라우저가 그 버전용이라, 올릴 때 둘을 같이 바꾼다
