@@ -31,5 +31,16 @@ export function createNotificationApi(request) {
       }
       return { content: [...byId.values()], complete: last }
     },
+    /**
+     * 재고 부족 · 주간 재고 정비 알림(STOCK_ALERT) 확인 · 반려 (#404, domain.md 재고 부족 알림 3).
+     * 결정한 알림은 목록에서 빠지고 같은 부족 구간에서 다시 만들지 않는다. 되돌리는 API 는 없다
+     */
+    decideStockAlert: (storeId, suggestionId, decision = 'ACKNOWLEDGED') => {
+      if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
+      return request(
+        `/stores/${encodeURIComponent(storeId)}/inventory-items/stock-alerts/${encodeURIComponent(suggestionId)}/decisions`,
+        { method: 'POST', body: JSON.stringify({ decision }) },
+      )
+    },
   }
 }
