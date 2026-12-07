@@ -2,6 +2,7 @@ package com.nansogong.service;
 
 import com.nansogong.common.AppProperties;
 import com.nansogong.dto.PurchaseLeadTime;
+import com.nansogong.dto.MenuForecastTarget;
 import com.nansogong.model.InventoryItem;
 import com.nansogong.model.InventoryReorderMode;
 import com.nansogong.repository.InventoryItemRepository;
@@ -21,11 +22,13 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -40,7 +43,7 @@ import java.util.stream.Collectors;
 /**
  * 재고 운영 기준 산정 · 저장 (구현-3-3, #118 2단계). 매일 작업(InventoryPolicyJob)이 매장마다 부른다. LLM 이 아니라 코드 계산이다.
  * 매장 하나에서:
- *   기본 메뉴별 품목 사용량 (메뉴 계약 RecipeService.baseUsageByMenu, #129)
+ *   기본 메뉴별 품목 사용량 (주문 유형별 레시피와 최근 판매 비율, #428)
  *   → 그 메뉴들의 날별 예측 (에이전트 계약 AgentForecastService.dailyForecasts, #126. 버전은 app.forecast.model-version)
  *   → 품목의 주 거래처 배송 기간 (발주 계약 PurchaseSupplierService.leadTimesOf: 거래처에 넣은 값 → 최근 입고 기록 중앙값.
  *      둘 다 없거나 주 거래처가 없으면 기본 {@value #DEFAULT_LEAD_TIME_DAYS}일, 근거 leadTimeSource = DEFAULT 로 "가정"임을 남긴다)
@@ -66,8 +69,10 @@ public class InventoryPolicyService {
     static final ZoneId KST = ZoneId.of("Asia/Seoul");
     /** 부족 기준 오차 표본 기간 (오늘부터 이만큼 앞의 시작일까지, #327) */
     static final int SAMPLE_DAYS = 90;
-    /** 예상 소모가 반영한 사용량 범위: 기본 레시피만 (옵션 · 주문 유형 미반영, #313 결정 전) */
-    static final String USAGE_SCOPE = "BASE_RECIPE";
+    /** 예상 소모가 반영한 사용량 범위: 기본 메뉴의 주문 유형별 레시피. 옵션 사용량은 제외한다. */
+    static final String USAGE_SCOPE = "ORDER_TYPE_MIX";
+    /** 주문 유형 비율을 보는 최근 영업일 수 (요일이 4번씩 들어간다) */
+    static final int MIX_DAYS = 28;
     /** 배송 기간을 모를 때(거래처 값 · 입고 기록 · 주 거래처 없음) 쓰는 기본값 (#327 후속, 팀 합의) */
     static final int DEFAULT_LEAD_TIME_DAYS = 1;
     static final String LEAD_TIME_DEFAULT = "DEFAULT";
@@ -77,6 +82,7 @@ public class InventoryPolicyService {
 
     private final InventoryItemRepository inventoryItemRepository;
     private final RecipeService recipeService;
+    private final SalesSummaryService salesSummaryService;
     private final AgentForecastService agentForecastService;
     private final AgentForecastInputService agentForecastInputService;   // 예측 없는 메뉴의 최근 판매 (에이전트 계약 recentSales)
     private final MenuService menuService;                               // 메뉴 하루 예상 판매량 (메뉴 계약 expectedDailySalesOf)
@@ -116,7 +122,7 @@ public class InventoryPolicyService {
     /** 계산 시각을 받는다 (테스트용 · 기준일 = at 의 한국 날짜) */
     @Transactional
     public RefreshResult refresh(Long storeId, Instant at) {
-        return refresh(storeId, at, null);
+        return refresh(storeId, at, null, null);
     }
 
     /**
@@ -135,9 +141,9 @@ public class InventoryPolicyService {
         read.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         Candidates candidates = read.execute(status -> {
             List<InventoryItem> active = inventoryItemRepository.findByStoreIdAndActiveAndNameContainingIgnoreCaseOrderByNameAscIdAsc(storeId, true, "");
-            Set<Long> used = usedItemIds(storeId, at);
-            List<Long> ids = active.stream().filter(item -> mayChange(item, used)).map(InventoryItem::getId).toList();
-            return new Candidates(ids, (int) active.stream().filter(InventoryPolicyService::hasPolicy).count(), active.size());
+            MixedUsage mixed = mixedUsage(storeId, at);   // 2)에서 다시 구하지 않고 넘긴다 (28일 판매 집계를 한 번만)
+            List<Long> ids = active.stream().filter(item -> mayChange(item, mixed.byItem().keySet())).map(InventoryItem::getId).toList();
+            return new Candidates(ids, (int) active.stream().filter(InventoryPolicyService::hasPolicy).count(), active.size(), mixed);
         });
         if (candidates.ids().isEmpty()) {
             return new RefreshResult(candidates.withPolicy(), candidates.active() - candidates.withPolicy());
@@ -145,13 +151,13 @@ public class InventoryPolicyService {
         // 2) 그 품목만 잠그고 DB 의 지금 값으로 계산한다 (잠금 사이에 사장님이 바꾼 설정 · 기준을 옛 값으로 덮지 않는다)
         TransactionTemplate write = new TransactionTemplate(transactionManager);
         write.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        RefreshResult done = write.execute(status -> refresh(storeId, at, candidates.ids()));
+        RefreshResult done = write.execute(status -> refresh(storeId, at, candidates.ids(), candidates.mixed()));
         int others = candidates.withPolicy();
         return new RefreshResult(done.calculated() + others, candidates.active() - done.calculated() - others);
     }
 
-    /** 10분 회차가 고른 품목. withPolicy = 이미 기준이 있는 사용 중 품목 수, active = 사용 중 품목 수 */
-    private record Candidates(List<Long> ids, int withPolicy, int active) {
+    /** 10분 회차가 고른 품목. withPolicy = 이미 기준이 있는 사용 중 품목 수, active = 사용 중 품목 수, mixed = 고를 때 구한 사용량 */
+    private record Candidates(List<Long> ids, int withPolicy, int active, MixedUsage mixed) {
     }
 
     /**
@@ -166,7 +172,7 @@ public class InventoryPolicyService {
             try {
                 TransactionTemplate tx = new TransactionTemplate(transactionManager);
                 tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-                tx.executeWithoutResult(status -> refresh(storeId, Instant.now(), null));
+                tx.executeWithoutResult(status -> refresh(storeId, Instant.now(), null, null));
             } catch (RuntimeException e) {
                 log.warn("저장 뒤 재고 운영 기준 산정 실패 (다음 회차에 맞춘다): storeId={}", storeId, e);
             }
@@ -185,15 +191,15 @@ public class InventoryPolicyService {
 
     /**
      * onlyIds = null 이면 매장의 사용 중 품목 전체, 아니면 그 품목만 (10분 회차) 잠그고 계산한다.
-     * 10분 회차는 잠근 뒤 다시 확인해서 그 사이 기준이 생기거나 바뀔 일이 없어진 품목은 건드리지 않는다
+     * 10분 회차는 잠근 뒤 다시 확인해서 그 사이 기준이 생기거나 바뀔 일이 없어진 품목은 건드리지 않는다.
+     * precomputed = 같은 at 으로 이미 구한 사용량 (10분 회차), null 이면 여기서 구한다
      */
-    private RefreshResult refresh(Long storeId, Instant at, List<Long> onlyIds) {
+    private RefreshResult refresh(Long storeId, Instant at, List<Long> onlyIds, MixedUsage precomputed) {
         boolean onlyUncalculated = onlyIds != null;
         LocalDate from = LocalDate.ofInstant(at, KST);
-        // 품목 → (메뉴 → 메뉴 1개당 사용량)
-        Map<Long, Map<Long, BigDecimal>> usageByItem = new HashMap<>();
-        recipeService.baseUsageByMenu(storeId, at).forEach((menuId, usage) -> usage.forEach((itemId, qty) ->
-                usageByItem.computeIfAbsent(itemId, k -> new TreeMap<>()).put(menuId, qty)));
+        // 품목 → (메뉴 → 메뉴 1개당 평균 사용량)
+        MixedUsage mixed = precomputed != null ? precomputed : mixedUsage(storeId, at);
+        Map<Long, Map<Long, BigDecimal>> usageByItem = mixed.byItem();
         List<InventoryItem> items = onlyUncalculated
                 ? inventoryItemRepository.findByStoreIdAndIdInForUpdate(storeId, onlyIds).stream()
                         .filter(item -> item.isActive() && mayChange(item, usageByItem.keySet())).toList()
@@ -254,6 +260,12 @@ public class InventoryPolicyService {
                 }
                 basis.put("bufferDays", item.getReorderBufferDays());
                 basis.put("usageScope", USAGE_SCOPE);
+                basis.put("orderTypeMixFrom", from.minusDays(MIX_DAYS).toString());
+                basis.put("orderTypeMixTo", from.minusDays(1).toString());
+                basis.put("orderTypeMixSource", mixed.source().name());
+                if (mixed.weight() != null) {
+                    basis.put("orderTypeMixWeight", BigDecimal.valueOf(mixed.weight()).setScale(2, RoundingMode.HALF_UP));
+                }
                 if (InventoryReorderPointCalculator.Method.FORECAST_ERROR.name().equals(reorder.basis().get("method"))) {
                     basis.put("errorInSample", true);   // 과거 기준일 예측은 학습 기간과 겹친다 (#356)
                 }
@@ -550,11 +562,128 @@ public class InventoryPolicyService {
         return true;
     }
 
-    /** 기본 레시피가 쓰는 품목 번호들 */
-    private Set<Long> usedItemIds(Long storeId, Instant at) {
-        Set<Long> used = new HashSet<>();
-        recipeService.baseUsageByMenu(storeId, at).values().forEach(usage -> used.addAll(usage.keySet()));
-        return used;
+    /**
+     * 품목 → (메뉴 → 메뉴 1개당 평균 사용량)과 그 매장의 섞는 비중 k (#428).
+     * weight 는 source 가 MENU 일 때만 있다.
+     */
+    record MixedUsage(Map<Long, Map<Long, BigDecimal>> byItem, Double weight, MixSource source) {}
+
+    /** 근거 orderTypeMixSource: 메뉴 몫을 어떻게 정했나 */
+    enum MixSource {
+        /** 메뉴 비율과 매장 전체 비율을 k 로 섞음 */
+        MENU,
+        /** 메뉴 차이를 믿을 근거가 없어 모든 메뉴에 매장 전체 비율 */
+        STORE,
+        /** 기간 판매가 없어 매장 사용량(ALL + 매장 줄)만 */
+        NO_SALES
+    }
+
+    /** 섞는 비중 k 의 하한: 판매 몇 개뿐인 메뉴가 자기 비율을 그대로 쓰지 않게, 메뉴 비율을 절반 믿으려면 이만큼은 팔려야 한다 */
+    static final double MIN_MIX_WEIGHT = 5;
+
+    /** 최근 28일 순판매 비율로 ALL · 매장 · 포장/배달 레시피를 섞는다. 이력이 없으면 매장 사용량을 쓴다. */
+    private MixedUsage mixedUsage(Long storeId, Instant at) {
+        List<Long> menuIds = menuService.forecastMenus(storeId).stream().map(MenuForecastTarget::menuId).toList();
+        RecipeService.BaseUsageByOrderType typed = recipeService.baseUsageByOrderType(menuIds, at);
+        Map<Long, Map<Long, BigDecimal>> all = recipeService.baseUsageOf(menuIds, at);
+        LocalDate today = LocalDate.ofInstant(at, KST);
+        SalesSummaryService.MenuOrderTypeMix mix = salesSummaryService.orderTypeMix(storeId,
+                today.minusDays(MIX_DAYS), today.minusDays(1));
+        return combineUsage(menuIds, typed, all, mix);
+    }
+
+    /**
+     * 메뉴별 주문 유형 몫 = (메뉴 판매 몫 + k × 매장 전체 비율) ÷ (메뉴 판매 + k). 판매가 많을수록 메뉴 비율에 가까워진다.
+     * 매장 판매가 없으면 매장(ALL + 매장 줄) 100% 로 본다. 미상 몫은 판매 차감처럼 ALL 줄만 쓴다.
+     */
+    static MixedUsage combineUsage(List<Long> menuIds, RecipeService.BaseUsageByOrderType typed,
+            Map<Long, Map<Long, BigDecimal>> all, SalesSummaryService.MenuOrderTypeMix mix) {
+        SalesSummaryService.OrderTypeCounts store = mix.store();
+        Double weight = store.total() == 0 ? null : mixWeight(mix.menus().values());
+        MixSource source = store.total() == 0 ? MixSource.NO_SALES : weight == null ? MixSource.STORE : MixSource.MENU;
+        Map<Long, Map<Long, BigDecimal>> byItem = new HashMap<>();
+        for (Long menuId : menuIds) {
+            double[] shares = shares(mix.menus().getOrDefault(menuId, SalesSummaryService.OrderTypeCounts.EMPTY), store, weight);
+            Map<Long, BigDecimal> dineIn = typed.dineIn().getOrDefault(menuId, Map.of());
+            Map<Long, BigDecimal> takeout = typed.takeout().getOrDefault(menuId, Map.of());
+            Map<Long, BigDecimal> unknown = all.getOrDefault(menuId, Map.of());
+            Set<Long> itemIds = new HashSet<>();
+            itemIds.addAll(dineIn.keySet());
+            itemIds.addAll(takeout.keySet());
+            itemIds.addAll(unknown.keySet());
+            for (Long itemId : itemIds) {
+                BigDecimal average = dineIn.getOrDefault(itemId, BigDecimal.ZERO).multiply(BigDecimal.valueOf(shares[0]))
+                        .add(takeout.getOrDefault(itemId, BigDecimal.ZERO).multiply(BigDecimal.valueOf(shares[1])))
+                        .add(unknown.getOrDefault(itemId, BigDecimal.ZERO).multiply(BigDecimal.valueOf(shares[2])))
+                        .setScale(8, RoundingMode.HALF_UP);
+                if (average.signum() > 0) {
+                    byItem.computeIfAbsent(itemId, k -> new TreeMap<>()).put(menuId, average);
+                }
+            }
+        }
+        return new MixedUsage(byItem, weight, source);
+    }
+
+    /** 메뉴 한 개의 (매장, 포장 · 배달, 미상) 몫. weight 가 null 이면 매장 전체 비율, 매장 판매도 없으면 매장 100% */
+    private static double[] shares(SalesSummaryService.OrderTypeCounts menu, SalesSummaryService.OrderTypeCounts store,
+                                   Double weight) {
+        if (store.total() == 0) {
+            return new double[] {1, 0, 0};
+        }
+        double k = weight == null ? 0 : weight;
+        SalesSummaryService.OrderTypeCounts own = weight == null ? SalesSummaryService.OrderTypeCounts.EMPTY : menu;
+        double n = own.total() + k;
+        if (n == 0) {   // 메뉴 비율을 안 쓸 때 (weight 가 있으면 k ≥ MIN_MIX_WEIGHT 라 0 이 아니다)
+            own = store;
+            n = store.total();
+            k = 0;
+        }
+        double total = store.total();
+        return new double[] {
+                (own.dineIn() + k * store.dineIn() / total) / n,
+                (own.takeout() + k * store.takeout() / total) / n,
+                (own.unknown() + k * store.unknown() / total) / n};
+    }
+
+    /**
+     * 매장의 섞는 비중 k: 메뉴들의 포장 · 배달 비율이 판매 수가 적어 우연히 생기는 차이보다 얼마나 더 흩어져 있는지로 정한다
+     * (베타-이항 모형의 적률 추정). 메뉴 사이 실제 차이 τ² 가 크면 k 가 작아 메뉴 비율을 빨리 믿는다.
+     * 추정값이 {@value #MIN_MIX_WEIGHT} 보다 작으면 하한을 쓴다 (판매 1건인 메뉴가 메뉴 몫 100% 가 되지 않게).
+     * 판매된 메뉴가 2개 미만 · 모두 같은 유형 · 차이가 우연 수준(τ² ≤ 0)이면 null (매장 전체 비율만 쓴다).
+     */
+    static Double mixWeight(Collection<SalesSummaryService.OrderTypeCounts> menus) {
+        Double estimated = estimateMixWeight(menus);
+        return estimated == null ? null : Math.max(MIN_MIX_WEIGHT, estimated);
+    }
+
+    /** k 의 적률 추정값 (하한 적용 전, 음수일 수 있다). 추정할 수 없으면 null */
+    static Double estimateMixWeight(Collection<SalesSummaryService.OrderTypeCounts> menus) {
+        List<SalesSummaryService.OrderTypeCounts> sold = menus.stream().filter(c -> c.total() > 0).toList();
+        if (sold.size() < 2) {
+            return null;
+        }
+        double n = 0, takeout = 0, squares = 0;
+        for (SalesSummaryService.OrderTypeCounts c : sold) {
+            n += c.total();
+            takeout += c.takeout();
+            squares += (double) c.total() * c.total();
+        }
+        double p = takeout / n;
+        double binomial = p * (1 - p);
+        double denominator = n - squares / n;
+        if (binomial == 0 || denominator <= 0) {
+            return null;
+        }
+        double spread = 0;
+        for (SalesSummaryService.OrderTypeCounts c : sold) {
+            double diff = (double) c.takeout() / c.total() - p;
+            spread += c.total() * diff * diff;
+        }
+        double between = (spread - binomial * (sold.size() - 1)) / denominator;
+        if (between <= 0) {
+            return null;
+        }
+        return binomial / between - 1;
     }
 
     /** 읽은 예측의 모델 버전 · 데이터 기준 시각 (가장 늦은 값). 예측이 없으면 빈 맵 */
