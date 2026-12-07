@@ -29,7 +29,8 @@ export function isValidQuantity(quantity, max) {
 }
 
 // 장바구니 조작 하나를 적용한다 (#482). 화면(먼저 보여 주기)과 서버(저장)가 같은 함수를 쓴다.
-// 조작 하나씩 보내서, 담자마자 다른 화면으로 넘어가도(요청 keepalive) 담은 것이 사라지지 않고 순서가 섞여도 담기는 모두 반영된다.
+// 조작 하나씩 보내서, 담자마자 다른 화면으로 넘어가도(요청 keepalive) 담은 것이 사라지지 않는다.
+// 담기(add)는 더하기라 도착 순서가 섞여도 모두 반영된다. 수량 · 선택 · 삭제는 값을 바꾸는 조작이라 화면이 앞 요청이 끝난 뒤 보낸다 (store.changeCart).
 //   { type: 'add', dealNo, quantity } · { type: 'quantity', dealNo, quantity } · { type: 'select', dealNos, selected } · { type: 'remove', dealNos }
 // 모르는 조작이면 null
 export function applyCartOp(cart, op, maxOf) {

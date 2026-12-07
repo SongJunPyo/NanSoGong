@@ -38,7 +38,7 @@ async function call(path, { method = 'GET', body, keepalive = false } = {}) {
 
 const NETWORK_MESSAGE = '잠시 후 다시 시도해주세요.';
 
-// 보내는 중인 계정 장바구니 조작. 주문서를 만들기 전에 모두 끝나기를 기다린다
+// 보내는 중(줄 서 있는 것 포함)인 계정 장바구니 조작. 주문서를 만들기 전에 모두 끝나기를 기다린다
 const pendingCart = new Set();
 // 첫 로그인 상태(/api/me) 받기. 담기 · 구매 버튼은 받기 전까지 비활성이다 (useMallReady):
 // 새로 연 화면에서 받기 전에 담으면 비로그인 장바구니로 가거나, 곧바로 화면을 옮기면 사라지기 때문이다
@@ -104,7 +104,11 @@ export const useMall = create(
         const key = me ?? GUEST;
         set((s) => ({ carts: { ...s.carts, [key]: applyCartOp(s.carts[key] ?? [], op, maxOf) } }));
         if (!me) return;
-        const sent = call('/api/cart', { method: 'POST', body: op, keepalive: true }).then(async (r) => {
+        // 담기는 더하기라 도착 순서와 상관없어 바로 보낸다 (곧바로 화면을 옮겨도 요청이 나가야 한다).
+        // 수량 · 선택 · 삭제는 "이 값으로 바꾸기"라 늦게 도착한 이전 값이 이기지 않도록, 앞 요청이 모두 끝난 뒤 보낸다
+        const post = () => call('/api/cart', { method: 'POST', body: op, keepalive: true });
+        const request = op.type === 'add' ? post() : Promise.allSettled([...pendingCart]).then(post);
+        const sent = request.then(async (r) => {
           pendingCart.delete(sent);
           if (!r.ok) await get().refresh();
           else if (pendingCart.size === 0 && get().session === me) set((s) => ({ carts: { ...s.carts, [me]: r.data.cart } }));
