@@ -4,6 +4,7 @@ import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { menuApi } from '@/api/menu'
 import { loadMenuSuggestionReview } from './menuSuggestionReviewModel'
+import { loadMenuImproveReview, menuImproveRequestIds } from './menuImproveReviewModel'
 import { recentRange, trendKeywordsView } from './menuModel'
 
 // ---- 서버 메뉴 API (메뉴 관리 · 메뉴 분석 · AI 신메뉴 추천) ----
@@ -288,19 +289,13 @@ export function useImproveSuggestion(menuId, suggestionId) {
 export function useMenuImproveReview() {
   const scope = useMenuScope()
   const client = useQueryClient()
+  const [entries, setEntries] = useState([])
   const prepare = useMutation({
-    mutationFn: async (menuIds) => Promise.all(menuIds.map(async (menuId) => {
-      try {
-        const list = await client.fetchQuery({ queryKey: [...scope.root, 'improve-suggestions', menuId], queryFn: ({ signal }) => menuApi.getImproveSuggestions(scope.storeId, menuId, { signal }), staleTime: 0 })
-        if (list.length) return { menuId, suggestionId: list[0].suggestionId }
-        const job = await menuApi.startImproveSuggestion(scope.storeId, menuId)
-        return { menuId, jobId: job.jobId }
-      } catch (error) { return { menuId, error } }
-    })),
+    mutationFn: (menuIds) => loadMenuImproveReview({ api: menuApi, client, queryRoot: scope.root, storeId: scope.storeId, menuIds, entries }),
+    onSuccess: setEntries,
   })
-  const entries = prepare.data ?? []
   const jobs = useQueries({ queries: entries.map((entry) => ({
-    queryKey: [...scope.root, 'improve-job', entry.jobId],
+    queryKey: [...scope.root, 'improve-job', entry.menuId, entry.jobId],
     queryFn: async ({ signal }) => {
       const job = await menuApi.getAgentJob(scope.storeId, entry.jobId, { signal })
       if (job.status === 'SUCCEEDED') client.invalidateQueries({ queryKey: [...scope.root, 'improve-suggestions', entry.menuId] })
@@ -317,5 +312,11 @@ export function useMenuImproveReview() {
     error: entry.error ?? jobs[index]?.error,
   }))
   const running = prepare.isPending || results.some((entry) => entry.jobId && !entry.error && !FINISHED.includes(entry.status ?? 'PENDING'))
-  return { results, running, preparing: prepare.isPending, start: (ids) => { if (!running && ids.length) prepare.mutate(ids) } }
+  return {
+    results, running, preparing: prepare.isPending, requestedMenuIds: prepare.isPending ? prepare.variables : [],
+    start: (ids) => {
+      const pendingIds = menuImproveRequestIds(ids, results)
+      if (scope.ready && !running && pendingIds.length) prepare.mutate(pendingIds)
+    },
+  }
 }
