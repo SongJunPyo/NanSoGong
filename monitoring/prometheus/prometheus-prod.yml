@@ -17,6 +17,22 @@ scrape_configs:
       - source_labels: [__meta_ec2_instance_id]
         target_label: instance
 
+  # AI 워커 (LLM 토큰 · 호출 시간, ai/app/metrics.py). 앱 서버마다 하나씩 뜬다 (9101 은 모니터링 서버만 읽는다)
+  # AI API 서버(8000)는 읽지 않는다: 서버에 포트를 열면 작업 API 도 같이 열린다 (ai/README.md 공개 여부)
+  - job_name: nansogong-ai-worker
+    metrics_path: /metrics
+    ec2_sd_configs:
+      - region: ap-northeast-2
+        port: 9101
+        filters:
+          - name: tag:Name
+            values: ["nansogong-prod-api"]
+          - name: instance-state-name
+            values: ["running"]
+    relabel_configs:
+      - source_labels: [__meta_ec2_instance_id]
+        target_label: instance
+
   # 앱 서버 자원 (node_exporter, 시작 템플릿이 설치). 서버가 늘고 줄어도 자동으로 찾는다
   - job_name: node
     ec2_sd_configs:

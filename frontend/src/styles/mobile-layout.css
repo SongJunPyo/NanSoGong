@@ -5,6 +5,7 @@
 
 :root {
   --app-max-width: 393px;
+  --app-tabbar-height: 60px;
   --app-width: min(100%, var(--app-max-width));
   --app-side-gap: max(0px, calc((100% - var(--app-max-width)) / 2));
 }
@@ -21,7 +22,7 @@ body {
   min-height: 100dvh;
   margin-inline: auto;
   background: white;
-  box-shadow: 0 0 0 1px #e6e8ec;
+  box-shadow: -1px 0 0 #e6e8ec, 1px 0 0 #e6e8ec;
 }
 
 /* Portal로 body에 붙는 팝업·하단 메뉴도 앱의 가로 영역 안에 둔다. */

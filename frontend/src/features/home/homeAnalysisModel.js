@@ -4,7 +4,6 @@ export const HOME_PREVIEW_CATEGORIES = [
   { type: 'PURCHASE', label: '발주', to: '/orders/recommendation' },
   { type: 'MENU', label: '메뉴', to: '/menu/recommendations' },
   { type: 'COUPON', label: '쿠폰', to: '/benefits' },
-  { type: 'FINANCE', label: '금융', to: '/finance/funds' },
 ]
 export const HOME_PREVIEW_LIMIT = HOME_PREVIEW_CATEGORIES.length
 
@@ -22,10 +21,14 @@ export function suggestionLink(type, suggestionId) {
 
 export const statusText = (status) => suggestionStatusLabel(status)
 
-/** 발주·메뉴·쿠폰은 서버 순서의 첫 제안, 금융은 자금 화면으로 연결한다. */
-export function homePreviewTasks(suggestions) {
+/** 발주는 실제 부족 재고를 우선하고, 메뉴·쿠폰은 서버의 첫 제안으로 연결한다. */
+export function homePreviewTasks(suggestions, shortages) {
   const available = (suggestions?.content ?? []).filter((suggestion) => !isSetSuggestion(suggestion))
+  const shortageTitle = homeShortageSummary(shortages)
   return HOME_PREVIEW_CATEGORIES.map((category) => {
+    if (category.type === 'PURCHASE' && shortageTitle) {
+      return { ...category, title: shortageTitle, urgency: 'URGENT', isShortage: true, to: '/inventory?status=SHORTAGE' }
+    }
     const suggestion = available.find((item) => item.suggestionType === category.type)
     return {
       ...category, title: suggestion?.title, urgency: suggestion?.urgency,

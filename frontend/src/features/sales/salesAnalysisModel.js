@@ -1,5 +1,6 @@
 import { formatCashflowSyncedAt } from '../../utils/format.js'
 import { salesComparisonRange } from './salesModel.js'
+import { isSetSuggestion } from '../../utils/suggestion.js'
 
 /**
  * 매출 AI 원인 분석 · 운영 제안 화면 계산 (#215, 계약 contracts/sales-analysis/README.md).
@@ -127,7 +128,8 @@ export const ANALYSIS_ACTION_CATEGORIES = [
 ]
 
 export function filterAnalysisActions(actions, category = 'ALL') {
-  return category === 'ALL' ? actions : actions.filter((action) => action.type === category)
+  return actions.filter((action) => !isSetSuggestion({ suggestionType: action.type, title: `${action.title ?? ''} ${action.reason ?? ''}` })
+    && (category === 'ALL' || action.type === category))
 }
 
 export { suggestionStatusLabel } from '../../utils/suggestion.js'

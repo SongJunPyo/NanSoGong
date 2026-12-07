@@ -10,10 +10,10 @@ export default function MenuRecommendationSheet({ open, onOpenChange, onCloseAut
         <span aria-hidden="true" className="mx-auto mt-2 h-1.5 w-12 shrink-0 rounded-full bg-[#d9dce2]" />
         <div className="flex shrink-0 items-start gap-2 px-4 pt-4 pb-2 sm:px-6 sm:pt-5">
           <div className="min-w-0 flex-1">
-            <Dialog.Title className="flex items-center gap-2 text-[21px] font-bold text-ink sm:text-2xl"><Sparkles size={25} aria-hidden="true" className="shrink-0 text-woori-blue" />AI 메뉴 추천</Dialog.Title>
+            <Dialog.Title className="flex items-center gap-2 text-[21px] font-bold text-ink sm:text-2xl"><Sparkles size={25} aria-hidden="true" className="shrink-0 text-woori-blue" />AI 신메뉴 추천</Dialog.Title>
             <Dialog.Description className="mt-2 text-[12px] leading-relaxed text-ink-sub sm:text-label">선택한 메뉴 종류와 요청에 맞춰 신메뉴와 레시피 초안을 추천해요.</Dialog.Description>
           </div>
-          <Dialog.Close aria-label="AI 메뉴 추천 닫기" className="-mt-1 -mr-2 grid size-9 shrink-0 cursor-pointer place-items-center rounded-xl text-ink-sub hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-woori-blue"><X size={21} aria-hidden="true" /></Dialog.Close>
+          <Dialog.Close aria-label="AI 신메뉴 추천 닫기" className="-mt-1 -mr-2 grid size-9 shrink-0 cursor-pointer place-items-center rounded-xl text-ink-sub hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-woori-blue"><X size={21} aria-hidden="true" /></Dialog.Close>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-5 sm:px-6">{children}</div>
       </Dialog.Content>

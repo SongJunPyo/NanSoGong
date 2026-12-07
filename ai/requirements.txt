@@ -4,6 +4,7 @@
 fastapi~=0.115.0
 uvicorn[standard]~=0.34.0
 prometheus-fastapi-instrumentator~=7.1.0
+prometheus-client~=0.26.0        # 워커 LLM 지표 (app/metrics.py). 위 라이브러리도 쓰는 것을 직접 쓰므로 따로 적는다
 pydantic~=2.14.0                 # 2.11 이상 필요: camelCase 내보내기(serialize_by_alias, app/models/base.py)
 pydantic-settings~=2.16.0        # 환경변수 → 설정 (app/config.py)
 httpx~=0.28.0                    # Python → Spring 내부 API 호출 (app/clients/spring_http.py)

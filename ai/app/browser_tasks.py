@@ -7,8 +7,8 @@ contracts/browser-tools/README.md "명령 끝내기" 와 맞춘다.
 - 조회 · 검색은 장바구니 · 주문을 바꾸지 않는다 (실행기가 ACTION_NOT_ALLOWED 로 막고, 목표에도 적는다)
 상품 번호를 아는 화면은 바로 연다 (검색하지 않는다). 결과(상품 정보 · 주문서)는 실행기가 고정 코드로 만든다.
 
-- 가정: AI 워커가 명령 번호 · 명령 전용 토큰 · 실행기 주소를 받는 방법은 #408 (contracts/purchase-execute/ 예정)에서 정한다.
-  그때 그래프 노드가 run_browser_command 를 부른다
+- AI 워커가 명령 번호 · 명령 전용 토큰을 받는 방법은 contracts/browser-tools/README.md "흐름" (#408).
+  그 Spring API 가 생기면 그래프 노드가 run_browser_command 를 부른다
 """
 
 from dataclasses import dataclass

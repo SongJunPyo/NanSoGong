@@ -2,6 +2,7 @@ import { Screen } from '@/components/common/layout'
 import { Card, ListRow, P } from '@/components/common/ui'
 import { useMyMember, useMyStores, useLogout } from '@/hooks/useAuthSession'
 import { useStoreSelection } from '@/store/useStoreSelection'
+import { useAuthStore } from '@/store/useAuthStore'
 import AuthButton from '@/components/auth/AuthButton'
 import { Switch } from '@/components/ui/switch'
 import { useAiAssistantStore } from '@/store/useAiAssistantStore'
@@ -9,6 +10,7 @@ import { useMallConnections } from '@/features/integration/mallConnectQueries'
 import { connectionSummary } from '@/features/integration/mallConnectModel'
 import { usePosIntegrations } from '@/features/integration/posMenuQueries'
 import { posConnectionSummary } from '@/features/integration/posMenuModel'
+import SettingsProfileAvatar from '@/features/store/components/SettingsProfileAvatar'
 
 const Group = ({ title, children }) => (
   <>
@@ -22,6 +24,7 @@ const Group = ({ title, children }) => (
 /** 51 설정 */
 export default function SettingsPage() {
   const member = useMyMember()
+  const memberId = useAuthStore((state) => state.user?.memberId)
   const stores = useMyStores()
   const storeId = useStoreSelection(state => state.storeId)
   const store = stores.data?.find(item => item.storeId === storeId)
@@ -34,7 +37,7 @@ export default function SettingsPage() {
     <Screen title="설정">
       <Card>
         <div className="flex items-center gap-3">
-          <span className="size-11 rounded-full bg-woori-deep" />
+          <SettingsProfileAvatar key={memberId ?? 'guest'} memberId={memberId} />
           <div>
             <p className="text-base font-bold text-ink">{member.data?.name ? `${member.data.name} 사장님` : '회원정보 조회 중'}</p>
             <P small>{store?.name ?? store?.bizName ?? '선택한 매장이 없어요.'}</P>
@@ -54,7 +57,9 @@ export default function SettingsPage() {
         <ListRow title="운영 일정 관리" to="/schedule/new" />
       </Group>
       <Group title="환경설정">
-        <Switch label="AI 기능 도우미" description="마스코트가 필요한 AI 화면을 안내해요. 이 기기에만 저장되며 AI 기능은 그대로 사용할 수 있어요." checked={isAssistantEnabled} onCheckedChange={setAssistantEnabled} />
+        <div className="[&_.text-ink]:text-ink-sub">
+          <Switch label="AI 기능 도우미" checked={isAssistantEnabled} onCheckedChange={setAssistantEnabled} />
+        </div>
       </Group>
       <Group title="보안">
         <ListRow title="민감 정보 잠금" value="켜짐" to="/settings/lock" />

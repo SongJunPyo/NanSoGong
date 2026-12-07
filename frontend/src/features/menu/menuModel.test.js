@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { improveDirectionSummary } from './menuModel.js'
 import {
   aiFailureMessage, categoryGroupText, improveEmptyMessage, raisedLines, costGroupLabel, profitChangeLine, targetRateText, draftUnitNote, groupCostRatesError, groupCostRatesForm, rateText, toGroupCostRates, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSourceLink, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
   costNotice, sameRecipe, takeoutCostText, toMenuRequest, validateMenuDraft, validateRecipeRows, emptyMenuDraft, draftFromMenu,
@@ -369,4 +370,13 @@ test('포장 · 배달 전용 줄만 있는 옵션은 레시피 등록을 안내
   assert.deepEqual(costNotice({ ...none, takeout: { ...sleeve, status: 'MISSING_COST', missingCostItemIds: [5] } }).title, '포장 · 배달 전용 레시피')
   const missing = { status: 'MISSING_COST', cost: null, lines: [line(1, '원두'), line(2, '컵')], missingCostItemIds: [2], takeout: sleeve }
   assert.deepEqual(costNotice(missing), { title: '원가 단가 보완 필요', text: '단가가 없는 품목: 컵 · 재고 품목에서 단가를 입력해 주세요.' })
+})
+
+
+test('개선 제안 요약은 앞의 사실 설명 대신 실제 제안 문장을 보존하고 긴 내용만 줄인다', () => {
+  const text = '현재 원가율은 29.8%입니다. 단가는 비교 시점과 같습니다. 이익은 3,160원입니다. 제안으로, 참고 판매가를 확인해 보세요. 거래처의 구매 단위를 점검하면 원가를 낮출 여지가 있습니다.'
+  assert.equal(improveDirectionSummary(text), '제안으로, 참고 판매가를 확인해 보세요. 거래처의 구매 단위를 점검하면 원가를 낮출 여지가 있습니다.')
+  assert.equal(improveDirectionSummary('받은 문장 하나입니다.'), '받은 문장 하나입니다.')
+  assert.equal(improveDirectionSummary(''), '')
+  assert.ok([...improveDirectionSummary('검토해 보세요 ' + '가'.repeat(400))].length <= 221)
 })

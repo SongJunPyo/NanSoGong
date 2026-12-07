@@ -157,8 +157,8 @@ npm run dev                       # → http://localhost:5173/screens
 | 영역 | 주요 화면 | 주소 |
 |---|---|---|
 | 재고 (UF-09 ~ 11) | 재고 목록 · 품목 상세 · 품목 등록 · 실사 · 폐기 | `/inventory`, `/inventory/items/milk`, `/inventory/adjust` |
-| 발주 추천 (UF-12) | 발주 추천 · 가격 비교 · 조건 수정 | `/orders/recommendation`, `/orders/recommendation/compare` |
-| AI 대신 주문 (UF-13) | 24-6 대신 주문 설정, 24-7 AI 대신 주문 진행 · 완료 | `/settings/agent-order`, `/orders/agent` |
+| 발주 제안 (UF-12) | 발주 제안 목록 · 제안 상세(후보 고르기 · 수량 고치기 · 승인) · 찾는 중 | `/orders/recommendation`, `/orders/recommendation/{suggestionId}` |
+| 주문 대기 · 결제 (UF-13) | 쇼핑몰별 주문 대기, 결제만 남았어요 · 결제 돌아오기 (시연용, #408 전) | `/orders/queue`, `/orders/checkout`, `/orders/checkout/return` |
 | 발주 상태 (UF-13) | 발주 목록 · 발주 상태 · 직접 주문 등록 | `/orders`, `/orders/o1`, `/orders/o1/direct` |
 | 입고 · 정정 (UF-14) | 입고 확인 · 정정 요청 | `/receiving`, `/corrections/new` |
 | 메뉴 (UF-15, 16) | 메뉴 · 레시피 편집 · 판매 분석 · AI 메뉴 추천 | `/menu`, `/menu/analysis`, `/menu/recommendations` |

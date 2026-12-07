@@ -19,10 +19,11 @@ Python(`ai/tests/test_executor_models.py`)이 이 파일들로 모양을 검증�
 
 1. Python 그래프가 명령을 만든다.
 2. Spring이 승인 · 현재 조건 · 실행 ID를 검증한 뒤 실행기에 보낸다 ([AI 규칙 도구 권한 · 승인](../../docs/rules/ai.md#도구-권한--승인)).
-3. 실행기가 처리하고 결과를 Spring에 보고한다. Spring이 결과를 기록하고 Python에 전달한다.
+3. 실행기가 처리하고 결과를 Spring에 보고한다. Spring이 결과를 기록하고 Python에 전달한다. 주고받는 경로 · 응답 코드는 [주고받기](#주고받기)에 있다.
 4. 주문서를 만들면 Spring이 사장님에게 주문서 링크를 보낸다. 사장님이 쇼핑몰 화면에서 결제하면 Spring이 `LIST_ORDERS` 로 결제를 확인한다.
 
-- 가정: Python ↔ Spring 사이 API(명령 요청 · 결과 전달)의 모양은 발주 실행(#408)에서 정한다. 이 폴더는 실행기가 받는 명령과 보내는 결과만 다룬다.
+- 이 폴더는 Spring ↔ 실행기 사이만 다룬다. AI 워커가 명령 번호 · 토큰을 받는 방법은 [브라우저 도구 계약](../browser-tools/README.md#흐름)에 있다.
+- 가정: 그 밖의 Python ↔ Spring API(발주 실행 그래프의 명령 요청 · 결과 전달)의 모양은 발주 실행(#408)에서 정한다.
 - 배송지 · 주문자명 · 로그인 세션 · 쿠키 · 결제 인증값은 이 메시지에 넣지 않는다 ([AI 규칙 인증 · 입력 데이터](../../docs/rules/ai.md#인증--입력-데이터)).
 
 ## 공통
@@ -33,6 +34,59 @@ Python(`ai/tests/test_executor_models.py`)이 이 파일들로 모양을 검증�
 - 수량 · 금액 · ID는 **JSON 정수만** 받습니다. `"2"` · `true` · `2.0`은 바꿔 읽지 않고 거절합니다 (주문 수량을 짐작하지 않기 위해).
 - 상품 · 검색 · 주문의 `data` 모양은 [목업 쇼핑몰](../../mock/README.md#목업-쇼핑몰) 응답과 같습니다. Python 테스트가 목업 응답 본문을 그대로 `data` 모델로 읽어서 확인합니다. 주문서는 목업에 없습니다.
 - 모르는 칸은 지금은 무시합니다. 예시 JSON에 모델에 없는 칸을 넣으면 계약 테스트가 실패합니다.
+
+## 주고받기
+
+(#408) 명령 · 결과 모두 그 명령의 **명령 전용 토큰**(`X-Command-Token`)으로 인증합니다. 실행기에는 `INTERNAL_API_TOKEN` · `AI_SERVICE_TOKEN` 같은 공용 비밀값을 두지 않습니다.
+
+- 토큰은 Spring 이 명령마다 발급하고, 명령 `expiresAt` + 10분까지 유효합니다. 그 명령 · 그 매장 · 그 쇼핑몰에만 씁니다.
+- Spring 은 명령을 트랜잭션 밖에서 보냅니다. 실행기가 `202` 를 답하기 전에 Spring 의 mall-session 을 부르기 때문입니다 (아래 1).
+
+### 명령 받기 (Spring → 실행기)
+
+`POST {실행기}/commands`, 헤더 `X-Command-Token`, 본문은 [명령](#명령) 그대로.
+
+실행기는 `202` 를 답하기 전에 받은 토큰으로 `GET /executor/commands/{commandId}/mall-session` 을 불러 진짜 명령인지 확인합니다 ([쇼핑몰 연결 계약](../mall-connect/README.md#실행기-api-spring-이-제공)). 차례는 다음과 같습니다.
+
+1. 본문이 명령 모양이 아니다 → `400 INVALID_COMMAND`. 토큰 헤더가 없다 → `401 INVALID_COMMAND_TOKEN`
+2. mall-session 이 `401` → `401 INVALID_COMMAND_TOKEN` (가짜 명령)
+3. mall-session 이 `200` 인데 `commandId` · `commandStoreId` · `commandType` · `commandExpiresAt` 이 본문의 `commandId` · `storeId` · `type` · `expiresAt` 과 다르다 → `401 INVALID_COMMAND_TOKEN`
+4. mall-session 이 `409 COMMAND_FINISHED` (Spring 이 이미 결과를 받음) → `202`, 아무것도 하지 않는다
+5. mall-session 에 연결하지 못함 · 그 밖의 응답 → `503 SPRING_UNAVAILABLE` (확인하지 못했다)
+6. 같은 `commandId` 를 처리 중이다 → `202`, 새로 시작하지 않는다
+7. 다른 명령을 처리 중이다 → `409 EXECUTOR_BUSY` (한 번에 브라우저 하나)
+8. 실행기가 기억하는 같은 `commandId` 에 다른 내용(품목 등)이 왔다 → `400 COMMAND_CONFLICT`
+9. 그 밖 → `202` 를 답하고 처리한다. 다만 `expiresAt` 이 지났으면 처리하지 않고 `FAILED` · `EXPIRED` 를, 그렇지 않고 mall-session 이 `409 MALL_AUTH_REQUIRED` · `MALL_SESSION_EXPIRED` 였으면 `NEEDS_AUTH` 를 결과로 보낸다 (브라우저를 띄우지 않는다)
+
+`202` 는 본문이 없고, 오류 본문은 `{ code, message }` 입니다.
+
+처리 중 결과 (뒤에서. 끝나면 [결과 보고](#결과-보고-실행기--spring))
+- 연결 토큰으로 쇼핑몰에 로그인하지 못함 → `NEEDS_AUTH` · `SESSION_EXPIRED` (쇼핑몰 화면 오류면 `FAILED` · `LOOKUP_ERROR`)
+- AI 워커가 브라우저 도구로 조작하는 명령은 [시간 상한](../browser-tools/README.md#상한)이 지나면 워커가 오지 않거나 멈춰도 `FAILED` · `STEP_LIMIT` 로 끝낸다
+- 예상하지 못한 오류(브라우저가 죽음 등) → `FAILED` · `LOOKUP_ERROR`
+
+Spring 이 다시 보내는 기준:
+
+| 실행기 응답 | Spring |
+|---|---|
+| 연결 실패 · `5xx` · `409 EXECUTOR_BUSY` | `expiresAt` 전까지 30초 간격으로 다시 보낸다 |
+| `400` · `401` | 다시 보내지 않는다. 실행 `FAILED` |
+| `202` 를 받았는데 결과 없이 `expiresAt` 1분 전이 됨 | 같은 `commandId` 로 한 번 다시 보낸다 ([같은 명령 재전송](#같은-명령-재전송)) |
+
+### 결과 보고 (실행기 → Spring)
+
+`POST /executor/commands/{commandId}/result`, 헤더 `X-Command-Token`, 본문은 [결과](#결과) 그대로.
+
+| Spring 응답 | 뜻 | 실행기 |
+|---|---|---|
+| `200` | 반영함. 같은 결과를 다시 보내도 `200` | 끝 |
+| `400 VALIDATION_ERROR` | 계약과 모양이 다름 | 다시 보내지 않는다 |
+| `401 INVALID_COMMAND_TOKEN` | 토큰이 없거나 틀림 · 만료 | 다시 보내지 않는다 |
+| `409 RESULT_CONFLICT` | 이 명령에 이미 다른 결과(`status` · `errorCode` · `data` 중 하나라도 다름)가 와 있음 | 다시 보내지 않는다 |
+| `5xx` · `408` · `429` · 연결 실패 | — | 5초부터 두 배씩(최대 60초) 간격을 늘려 토큰 만료 10초 전까지 다시 보낸다 |
+
+- Spring 은 결과를 받아도 토큰을 지우지 않고 "결과 받음"으로 표시합니다. 그 뒤 mall-session 은 `409 COMMAND_FINISHED` 이고, 같은 결과 재전송은 `200` 입니다.
+- 실행기가 다시 보내는 결과는 처음과 같은 내용입니다.
 
 ## 명령
 
@@ -55,6 +109,11 @@ Python(`ai/tests/test_executor_models.py`)이 이 파일들로 모양을 검증�
   - `deliverBy`는 승인할 때 본 도착 예정일을 상한으로 씁니다. Spring이 승인 범위(`approved_scope`)의 품목별 `deliverBy`로 채웁니다.
   - `maxTotalAmount`는 주문 대기에 모인 후보 금액(각자 단독 배송비 포함)의 합이고, 1 이상입니다. 함께 사면 배송비가 줄어들기만 하므로 정상 주문서를 막지 않습니다. 주문서의 최종 금액이 이 값을 넘거나 품목이 다르면 `FAILED` · `SCOPE_MISMATCH`로 돌려줍니다.
   - 실행기는 `items`에 있는 상품 · 옵션 · 수량만 주문서에 담습니다. 승인되지 않은 상품이 주문서에 있으면 범위가 다른 것으로 봅니다 ([도메인 규칙 발주 · 구매](../../docs/rules/domain.md#발주--구매)).
+  - 대조는 실행기 고정 코드(`ai/executor/scope_check.py`)가 하고, 모르는 것은 통과시키지 않습니다. 다음도 `FAILED` · `SCOPE_MISMATCH`입니다.
+    - 담긴 품목의 수량이 다르다 (많아도 적어도). 같은 상품 · 옵션 줄이 두 번 있다.
+    - 담긴 품목의 도착 예정일을 읽지 못했다.
+    - `items`의 품목이 주문서에 없는데 실행기가 품절을 확인하지 못했다 (AI가 빠뜨린 품목을 품절로 보고하지 않는다).
+    - 담긴 품목이 하나도 없다 (모두 품절인 경우 포함).
 - 조회 명령의 `payload`에 주문서 내용을 실을 수 없습니다. `type`마다 `payload` 모양이 정해져 있습니다.
 
 ### 같은 명령 재전송
@@ -63,10 +122,12 @@ Spring이 연결 문제 등으로 같은 `commandId`를 다시 보낼 수 있습
 
 | 명령 · 처음 결과 | 다시 오면 |
 |---|---|
+| 아직 처리 중 | `202` 로 답하고 새로 시작하지 않는다 |
 | 조회 (`LOOKUP_PRODUCT` · `SEARCH_PRODUCTS` · `LIST_ORDERS`) | 매번 새로 처리한다. 조회는 다시 해도 문제가 없다 |
 | `CREATE_CHECKOUT` · 처음이 `SUCCEEDED` | **새로 만들지 않고 같은 주문서를 돌려준다** (사장님에게 링크가 둘 가지 않게) |
 | `CREATE_CHECKOUT` · 처음이 실패 · 인증 대기 | 다시 처리한다. 주문서를 만들지 않았다 |
 
+- Spring 이 결과를 이미 받은 명령은 mall-session 이 `409 COMMAND_FINISHED` 라서 다시 처리하지 않습니다 ([명령 받기](#명령-받기-spring--실행기) 4).
 - 같은 `commandId`에 다른 내용(품목 · 금액 등)을 실어 보내지 않습니다. 새 주문서는 새 `commandId`입니다.
 - 같은 실행(`executionId`)으로 새 주문서를 만들면, 쇼핑몰은 결제되지 않은 이전 주문서를 만료시킵니다 (두 링크를 모두 결제하지 않게).
 - Python 테스트용 가짜 실행기(`ai/tests/fake_executor.py`)가 이 규칙대로 동작합니다. 사장님 결제는 `pay()` 로 흉내 냅니다.
@@ -94,7 +155,7 @@ Spring이 연결 문제 등으로 같은 `commandId`를 다시 보낼 수 있습
 | `CREATE_CHECKOUT` | + `PRODUCT_NOT_FOUND` · `SCOPE_MISMATCH` · `STEP_LIMIT` |
 
 - **품절은 실패가 아닙니다.** `LOOKUP_PRODUCT`가 `SUCCEEDED`이고 `data.inStock`이 `false`입니다. 그래서 로그인 문제(`NEEDS_AUTH`), 조회 오류(`FAILED` · `LOOKUP_ERROR`)와 구분됩니다.
-- **주문서의 품절 줄**은 `SUCCEEDED` 안에서 `EXCLUDED` 로 표시합니다. 담긴 줄만 주문서에 들어가고, 빠진 품목은 다시 제안합니다. 하나도 담지 못했으면 주문서를 만들지 않고 `FAILED`입니다.
+- **주문서의 품절 줄**은 `SUCCEEDED` 안에서 `EXCLUDED` 로 표시합니다. 담긴 줄만 주문서에 들어가고, 빠진 품목은 다시 제안합니다. 하나도 담지 못했으면 주문서를 보내지 않고 `FAILED` · `SCOPE_MISMATCH`입니다.
 - **결제 확인**: `LIST_ORDERS` 결과에서 `checkoutId`가 같은 주문을 찾습니다. `paymentStatus`가 `PAID`일 때만 결제 완료입니다. 주문번호가 있어도 `PENDING`이면 결제 완료로 보지 않습니다.
 - `paidAmount`는 `paymentStatus`가 `PAID`일 때만 있고(0 이상), 그 밖에는 `null`입니다.
 

@@ -1,0 +1,130 @@
+import { useState } from 'react'
+import { Screen } from '@/components/common/layout'
+import { Button, Card, Divider, H2, KV, P, Pill } from '@/components/common/ui'
+import { EmptyState } from '@/components/ui/empty-state'
+import { Modal } from '@/components/ui/modal'
+import { toast } from '@/components/ui/toast'
+import { won } from '@/lib/format'
+import { eulReul } from '@/features/purchase/channels'
+import { arrivalText } from '@/features/purchase/suggestionModel'
+import { useOrderQueues, useRemoveQueueLine } from '@/features/purchase/suggestionQueries'
+import { useMallConnections } from '@/features/integration/mallConnectQueries'
+
+const MALL_SETTINGS = '/settings/integrations/malls'
+
+/**
+ * 24-3 쇼핑몰별 주문 대기 (#466 · #464, #457 결정 6) — 승인한 쇼핑몰 품목을 쇼핑몰마다 모아 두었다가 주문서 하나로 보낸다
+ *   품목 빼기: [주문서 만들기] 전에만. 뺀 품목은 입고 예정에서 빠지고 그 품목 제안은 반려로 끝난다 (서버)
+ *   [주문서 만들기]: 🚨 서버 API 가 아직 없다 (#408). 지금은 안내만 띄운다
+ *   쇼핑몰 연결(#465)이 안 됐으면 주문서를 만들 수 없으니 연결 화면으로 안내한다
+ */
+export default function OrderQueuePage() {
+  const queues = useOrderQueues()
+  const malls = useMallConnections()
+  const remove = useRemoveQueueLine()
+  const [removing, setRemoving] = useState(null) // { queue, line }
+
+  const confirmRemove = () =>
+    remove.mutate(
+      { purchaseOrderId: removing.queue.purchaseOrderId, lineId: removing.line.lineId },
+      {
+        onSuccess: () => toast(`${eulReul(removing.line.itemName)} 주문 대기에서 뺐어요`, { tone: 'info' }),
+        onError: (error) => toast(error.message, { tone: 'error' }),
+        onSettled: () => setRemoving(null),
+      },
+    )
+
+  return (
+    <Screen title="주문 대기" backTo="/orders/recommendation">
+      {queues.isPending ? (
+        <p role="status" className="py-10 text-center text-label text-ink-sub">주문 대기를 불러오고 있어요</p>
+      ) : queues.isError ? (
+        <EmptyState kind="error" description={queues.error.message} action={<Button onClick={() => queues.refetch()}>다시 시도</Button>} />
+      ) : queues.data.length === 0 ? (
+        <EmptyState
+          kind="done"
+          title="주문 대기 중인 품목이 없어요"
+          description="발주 제안에서 쇼핑몰 후보를 승인하면 쇼핑몰마다 여기에 모여요."
+          action={<Button to="/orders/recommendation">발주 제안 보기</Button>}
+        />
+      ) : (
+        <>
+          <P>쇼핑몰마다 [주문서 만들기]를 누르면 AI가 주문서를 채우고, 결제는 사장님이 쇼핑몰 화면에서 직접 해요.</P>
+          {queues.data.map((queue) => (
+            <QueueCard
+              key={queue.purchaseOrderId}
+              queue={queue}
+              connectionKnown={malls.isSuccess}
+              connection={queue.mallKey ? malls.data?.find((mall) => mall.mallKey === queue.mallKey) : null}
+              onRemove={(line) => setRemoving({ queue, line })}
+            />
+          ))}
+        </>
+      )}
+
+      <Modal
+        open={Boolean(removing)}
+        onOpenChange={(open) => !open && setRemoving(null)}
+        title="이 품목을 뺄까요?"
+        description={removing ? `${eulReul(removing.line.itemName)} 주문 대기에서 빼고 이 품목 발주 제안은 반려로 끝내요. 되돌릴 수 없어요.` : ''}
+        confirmLabel="빼기"
+        tone="danger"
+        confirmLoading={remove.isPending}
+        confirmLoadingText="빼고 있어요"
+        onConfirm={confirmRemove}
+      />
+    </Screen>
+  )
+}
+
+/** connectionKnown: 쇼핑몰 연결 목록을 다 불러왔을 때만 연결 여부를 판단한다 (불러오는 중 · 실패에 '연결 필요'를 띄우지 않는다) */
+function QueueCard({ queue, connectionKnown, connection, onRemove }) {
+  const showConnection = Boolean(queue.mallKey) && connectionKnown
+  const needsConnect = showConnection && connection?.status !== 'CONNECTED'
+  return (
+    <Card>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <H2>{queue.supplierName}</H2>
+        {showConnection && (needsConnect ? <Pill tone="warn">{connection?.status === 'EXPIRED' ? '연결 만료' : '연결 필요'}</Pill> : <Pill tone="ok">연결됨</Pill>)}
+      </div>
+      <ul className="flex flex-col gap-3">
+        {queue.lines.map((line) => (
+          <li key={line.lineId} className="flex items-start gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-label font-bold text-ink">{line.itemName}</p>
+              <p className="truncate text-caption text-ink-sub">{line.productName}</p>
+              <p className="num text-caption text-ink-sub">
+                {won(Number(line.unitPrice))}원 × {Number(line.qty).toLocaleString('ko-KR')}개 = {won(Number(line.lineAmount))}원
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onRemove(line)}
+              aria-label={`${line.itemName} 빼기`}
+              className="min-h-11 shrink-0 rounded-lg px-3 text-label font-bold text-danger hover:bg-danger-bg"
+            >
+              빼기
+            </button>
+          </li>
+        ))}
+      </ul>
+      <Divider />
+      <KV label="상품 금액" value={`${won(Number(queue.itemsAmount))}원`} />
+      <KV label="배송비 (최대)" value={`${won(Number(queue.shippingFee))}원`} />
+      <div className="flex items-baseline justify-between">
+        <span className="text-label font-bold text-ink">최대 결제 금액</span>
+        <span className="num text-h2 font-bold text-woori-deep">{won(Number(queue.maxTotalAmount))}원</span>
+      </div>
+      <p className="text-caption text-ink-sub">{arrivalText(queue.expectedArrival)} · 주문서 총액이 이 금액을 넘으면 주문하지 않아요</p>
+      {needsConnect ? (
+        <>
+          <P tone="ink">{queue.supplierName}에 난소공을 연결해야 AI가 주문서를 만들 수 있어요.</P>
+          <Button to={MALL_SETTINGS}>{queue.supplierName} 연결하기</Button>
+        </>
+      ) : (
+        // TODO #408: POST …/purchase-orders/{id}/checkout(가칭)으로 주문서 만들기 → 결제만 남았어요 알림 · 결제 링크
+        <Button onClick={() => toast('주문서 만들기는 준비 중이에요', { tone: 'info' })}>주문서 만들기</Button>
+      )}
+    </Card>
+  )
+}

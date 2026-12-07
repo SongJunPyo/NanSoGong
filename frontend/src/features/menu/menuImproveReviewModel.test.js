@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { QueryClient } from '@tanstack/react-query'
+import { loadMenuImproveReview, menuImproveFailed, menuImproveRequestIds } from './menuImproveReviewModel.js'
+
+const queryRoot = ['menu', 1, 2, 3]
+
+test('받은 추천 확인 → 후보 추가 → 새 후보만 시작하며 기존 결과와 작업을 유지한다', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
+  const reads = []
+  const starts = []
+  const api = {
+    getImproveSuggestions: async (storeId, menuId) => {
+      assert.equal(storeId, 3)
+      reads.push(menuId)
+      return menuId === 10 ? [{ suggestionId: 100 }] : []
+    },
+    startImproveSuggestion: async (storeId, menuId) => {
+      assert.equal(storeId, 3)
+      starts.push(menuId)
+      return { jobId: menuId + 1000 }
+    },
+  }
+  const load = (menuIds, entries) => loadMenuImproveReview({ api, client, queryRoot, storeId: 3, menuIds, entries })
+  try {
+    const first = await load([10], [])
+    assert.deepEqual(first, [{ menuId: 10, suggestionId: 100 }])
+    const second = await load(menuImproveRequestIds([10, 20, 20], first), first)
+    assert.deepEqual(second, [...first, { menuId: 20, jobId: 1020 }])
+    // 받은 결과·진행 중 작업 모두 중복 시작하지 않는다.
+    assert.deepEqual(menuImproveRequestIds([10, 20, 30], second), [30])
+    const completed = second.map((entry) => entry.menuId === 20 ? { ...entry, status: 'SUCCEEDED', suggestionId: 200 } : entry)
+    const third = await load(menuImproveRequestIds([10, 20, 30], completed), second)
+    assert.deepEqual(third, [...second, { menuId: 30, jobId: 1030 }])
+    assert.deepEqual(reads, [10, 20, 30])
+    assert.deepEqual(starts, [20, 30])
+    assert.deepEqual(menuImproveRequestIds([10, 20], completed), [])
+  } finally { client.clear() }
+})
+
+test('새 후보의 조회 실패를 표시하고 해당 후보만 재시도하여 서버의 기존 결과를 재사용한다', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
+  const error = new Error('추천을 불러오지 못했어요.')
+  const previous = [{ menuId: 10, suggestionId: 100 }]
+  let failed = true
+  const starts = []
+  const reads = []
+  const api = {
+    getImproveSuggestions: async (_, menuId) => {
+      reads.push(menuId)
+      if (failed) throw error
+      return [{ suggestionId: 200 }]
+    },
+    startImproveSuggestion: async (_, menuId) => { starts.push(menuId) },
+  }
+  const load = (menuIds, entries) => loadMenuImproveReview({ api, client, queryRoot, storeId: 3, menuIds, entries })
+  try {
+    const result = await load([20], previous)
+    assert.deepEqual(result, [...previous, { menuId: 20, error }])
+    assert.equal(menuImproveFailed(result[1]), true)
+    assert.equal(menuImproveFailed(undefined), false)
+    assert.equal(menuImproveFailed({ status: 'RUNNING' }), false)
+    for (const status of ['FAILED', 'CANCELED', 'SUPERSEDED']) assert.equal(menuImproveFailed({ status }), true)
+    const retryIds = menuImproveRequestIds([10, 20], result)
+    assert.deepEqual(retryIds, [20])
+    failed = false
+    assert.deepEqual(await load(retryIds, result), [...previous, { menuId: 20, suggestionId: 200 }])
+    assert.deepEqual(reads, [20, 20])
+    assert.deepEqual(starts, [])
+  } finally { client.clear() }
+})

@@ -49,8 +49,7 @@ test('기본·추가 적립 제외와 앱 신청을 구분하고 서비스 안�
   const kakao = BUSINESS_CARDS.find((card) => card.id === 'kakaobank-soho-check')
   assert.match(kakao.linkLabel, /앱 신청 방법/)
   assert.doesNotMatch(kakao.linkLabel, /온라인 신청/)
-  assert.match(html, /개인별 추천이나 발급 가능 여부를 판단한 결과는 아니에요/)
-  assert.match(html, /신청 전에 공식 상품설명서와 약관/)
+  assert.doesNotMatch(html, /카드 혜택별로 보기|매장 지출에 필요한 혜택과|개인별 추천이나 발급 가능 여부를 판단한 결과/)
   assert.doesNotMatch(html, /<form\b|<input\b|준비 중|예시 화면|\/benefit\/event\//)
 })
 

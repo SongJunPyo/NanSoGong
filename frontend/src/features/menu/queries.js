@@ -4,6 +4,7 @@ import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { menuApi } from '@/api/menu'
 import { loadMenuSuggestionReview } from './menuSuggestionReviewModel'
+import { loadMenuImproveReview, menuImproveRequestIds } from './menuImproveReviewModel'
 import { recentRange, trendKeywordsView } from './menuModel'
 
 // ---- 서버 메뉴 API (메뉴 관리 · 메뉴 분석 · AI 신메뉴 추천) ----
@@ -282,4 +283,40 @@ export function useImproveSuggestion(menuId, suggestionId) {
     enabled: scope.ready && Boolean(menuId) && Boolean(suggestionId),
     staleTime: 0,
   })
+}
+
+/** 팝업에서 받은 추천을 우선 사용한다. 없는 메뉴만 시작하고 실패한 메뉴도 따로 남긴다. */
+export function useMenuImproveReview() {
+  const scope = useMenuScope()
+  const client = useQueryClient()
+  const [entries, setEntries] = useState([])
+  const prepare = useMutation({
+    mutationFn: (menuIds) => loadMenuImproveReview({ api: menuApi, client, queryRoot: scope.root, storeId: scope.storeId, menuIds, entries }),
+    onSuccess: setEntries,
+  })
+  const jobs = useQueries({ queries: entries.map((entry) => ({
+    queryKey: [...scope.root, 'improve-job', entry.menuId, entry.jobId],
+    queryFn: async ({ signal }) => {
+      const job = await menuApi.getAgentJob(scope.storeId, entry.jobId, { signal })
+      if (job.status === 'SUCCEEDED') client.invalidateQueries({ queryKey: [...scope.root, 'improve-suggestions', entry.menuId] })
+      return job
+    },
+    enabled: scope.ready && Boolean(entry.jobId),
+    refetchOnWindowFocus: false,
+    refetchInterval: (query) => query.state.status === 'error' || FINISHED.includes(query.state.data?.status) ? false : 2000,
+    retry: false,
+  })) })
+  const results = entries.map((entry, index) => ({ ...entry,
+    suggestionId: entry.suggestionId ?? (jobs[index]?.data?.status === 'SUCCEEDED' ? jobs[index].data.suggestionId : null),
+    status: jobs[index]?.data?.status,
+    error: entry.error ?? jobs[index]?.error,
+  }))
+  const running = prepare.isPending || results.some((entry) => entry.jobId && !entry.error && !FINISHED.includes(entry.status ?? 'PENDING'))
+  return {
+    results, running, preparing: prepare.isPending, requestedMenuIds: prepare.isPending ? prepare.variables : [],
+    start: (ids) => {
+      const pendingIds = menuImproveRequestIds(ids, results)
+      if (scope.ready && !running && pendingIds.length) prepare.mutate(pendingIds)
+    },
+  }
 }

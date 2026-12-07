@@ -75,11 +75,8 @@ function PlanForm({ data, input, onApply, expenseDate }) {
 }
 
 export function FinanceFundingLinks() {
-  const [purpose, setPurpose] = useState('OPERATING')
   return <section className="flex flex-col gap-3 pb-5">
-      <label className="flex flex-col gap-2 text-caption text-ink-sub">필요한 자금의 용도<select className={FINANCE_INPUT} value={purpose} onChange={(e) => setPurpose(e.target.value)}><option value="OPERATING">월세·인건비·원재료 등 운영자금</option><option value="INTERIOR">매장 수리·인테리어</option><option value="REFINANCE">기존 대출 갈아타기</option></select></label>
-      {FUNDING_LINKS.filter((link) => link.purpose === 'ALL' || purpose === 'OPERATING').map((link) => <a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" className="flex items-center justify-between gap-3 rounded-card bg-surface-muted p-4 transition hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-woori-blue"><span><strong className="text-label text-ink">{link.label}</strong><span className="mt-1 block text-caption text-ink-sub">{link.description}</span></span><ExternalLink size={17} className="shrink-0 text-woori-deep" /><span className="sr-only">새 창</span></a>)}
-      <p className="text-caption text-ink-sub">접수 일정·지원 대상·심사 조건은 각 기관에서 확인해 주세요. 계산된 부족액이 곧 대출 신청 금액을 뜻하지는 않아요.</p>
+      {FUNDING_LINKS.map((link) => <a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" className="flex items-center justify-between gap-3 rounded-card bg-surface-muted p-4 transition hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-woori-blue"><span><strong className="text-label text-ink">{link.label}</strong><span className="mt-1 block text-caption text-ink-sub">{link.description}</span></span><ExternalLink size={17} className="shrink-0 text-woori-deep" /><span className="sr-only">새 창</span></a>)}
     </section>
 }
 
