@@ -135,6 +135,7 @@ export const ROUTES = [
   ['44 쿠폰 관리', '/sales/promotions', PromotionPerformancePage, 'UF-08'],
   ['45 금융 · 매출', '/finance', SalesPage, 'UF-17'],
   ['45-1 금융 · 자금', '/finance/funds', FinancePage, '목업'],
+  ['45-2 자금 흐름 캘린더', '/finance/funds/calendar', FinancePage, '목업'],
   ['46 쿠폰 생성', '/benefits', PromotionHubPage, 'UF-07'],
   ['46-2 쿠폰 직접 등록', '/benefits/create', CouponCreatePage, '화면 시연'],
   ['46-1 쿠폰 관리', '/benefits/performance', PromotionPerformancePage, 'UF-08'],

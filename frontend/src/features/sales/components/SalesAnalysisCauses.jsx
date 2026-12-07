@@ -24,6 +24,5 @@ export default function SalesAnalysisCauses({ causes = [], limit = Infinity, sho
         {showBasis && <p className="mt-1 text-caption leading-relaxed text-ink-sub">{cause.basis}</p>}
       </li>)}</ul>
     </section>}
-    {items.length > 0 && <p className="text-[11px] leading-relaxed text-ink-sub">함께 나타난 변화이며 확정된 원인은 아니에요.</p>}
   </div>
 }

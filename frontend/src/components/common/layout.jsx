@@ -88,7 +88,7 @@ export function TabBar() {
   const { pathname } = useLocation()
   const active = activeTabForPath(TABS, pathname)
   return (
-    <nav aria-label="모바일 주요 메뉴" className="relative z-30 grid shrink-0 h-[calc(84px+env(safe-area-inset-bottom))] w-full grid-cols-5 border-t border-line bg-white pb-[calc(24px+env(safe-area-inset-bottom))] lg:hidden">
+    <nav aria-label="모바일 주요 메뉴" className="relative z-30 grid shrink-0 h-[calc(var(--app-tabbar-height)+env(safe-area-inset-bottom))] w-full grid-cols-5 border-t border-line bg-white pb-[env(safe-area-inset-bottom)] lg:hidden">
       {TABS.map(({ to, label, icon: Icon }) => (
         <Link
           key={to}

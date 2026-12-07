@@ -25,8 +25,9 @@ test('일간은 지난주 같은 요일, 월간·연간은 같은 날짜까지 �
   assert.deepEqual(overviewComparison({ from: '2024-02-01', to: '2024-02-29' }, 'YEAR'), { from: '2023-02-01', to: '2023-02-28' })
   assert.deepEqual(overviewComparison({ from: '2026-03-01', to: '2026-03-31' }, 'MONTH'), { from: '2026-02-01', to: '2026-02-28' })
   assert.match(overviewComparisonLabel({ from: today, to: today }, 'DAY', today), /지난주 목요일 하루 전체/)
-  assert.equal(overviewChangeText({ amount: 0 }, '지난주'), '실매출이 지난주와 같아요.')
-  assert.match(overviewChangeText({ amount: -1000 }, '지난주'), /1,000원 낮아요/)
+  assert.equal(overviewChangeText({ amount: 0 }, '지난주'), '지난주 대비 변동 없음')
+  assert.equal(overviewChangeText({ amount: -41000 }, '지난주 일요일'), '지난주 일요일보다 41,000원 ↓')
+  assert.equal(overviewChangeText({ amount: 68000 }, '지난주 수요일'), '지난주 수요일보다 68,000원 ↑')
   assert.doesNotMatch(overviewChangeText({ amount: null }, '지난주'), /0원/)
 })
 

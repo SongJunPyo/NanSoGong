@@ -69,6 +69,7 @@ MISSING_LABELS = {
 }
 # 운영 제안 type 마다 정해진 분석 분류 (#304, 계약 README 분석 분류). REVIEW 는 확인할 자료에 따라 LLM 이 고른다
 ACTION_CATEGORIES = {"PURCHASE": "PURCHASE_INVENTORY", "COUPON": "PROMOTION", "MENU": "SALES_TREND"}
+SET_MENU_PATTERN = re.compile(r"세트|셋트|콤보|\b(?:set|combo|bundle)\b", re.IGNORECASE)
 
 # ---------- 출력 검사 ----------
 
@@ -271,6 +272,11 @@ def draft_problems(draft: SalesAnalysisDraft, context: dict[str, Any]) -> list[s
             problems.append(f"{label}: 증감 방향이 자료와 반대인 숫자 {', '.join(wrong)}")
 
     for i, action in enumerate(draft.actions, 1):
+        referenced = next((item for item in context["pendingSuggestions"] if item["suggestionId"] == action.suggestion_id), {})
+        if action.type in {"MENU", "COUPON"} and SET_MENU_PATTERN.search("\n".join(
+            str(value or "") for value in (action.title, action.reason, referenced.get("title"), referenced.get("summary"))
+        )):
+            problems.append(f"운영 제안 {i}: 세트·콤보 메뉴는 제외하고 기존 개별 메뉴의 쿠폰만 검토합니다")
         expected = ACTION_CATEGORIES.get(action.type)
         if expected and action.category != expected:
             problems.append(f"운영 제안 {i}: type {action.type} 의 category 는 {expected} 여야 함 (지금 {action.category})")

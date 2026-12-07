@@ -1,7 +1,7 @@
 .ai-feature-assistant {
   position: fixed;
-  right: calc(var(--app-side-gap) + max(16px, env(safe-area-inset-right)));
-  bottom: calc(96px + env(safe-area-inset-bottom));
+  right: calc(var(--app-side-gap) + max(6px, env(safe-area-inset-right)));
+  bottom: calc(var(--app-tabbar-height) + env(safe-area-inset-bottom));
   z-index: 35;
   display: flex;
   flex-direction: column;
@@ -64,9 +64,15 @@ body:has([aria-modal="true"]) .ai-feature-assistant { visibility: hidden; pointe
 
 
 
-.assistant-guided-target { outline: 3px solid #0083ca !important; outline-offset: 5px; box-shadow: 0 0 0 8px #0083ca24; animation: assistant-target-glow 1.4s ease-in-out 3; }
-@keyframes assistant-target-glow { 50% { outline-color: #f6b63e; box-shadow: 0 0 0 10px #f6b63e40; } }
-@media (prefers-reduced-motion: reduce) { .assistant-guided-target { animation: none; } }
+.assistant-guided-target { animation: assistant-target-glow 2.8s ease-in-out 1; }
+@keyframes assistant-target-glow {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(46 124 246 / 0%); }
+  20%, 45% { box-shadow: 0 0 0 4px rgb(46 124 246 / 9%), 0 0 20px rgb(46 124 246 / 14%); }
+  75% { box-shadow: 0 0 0 2px rgb(46 124 246 / 4%), 0 0 10px rgb(46 124 246 / 6%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .assistant-guided-target { animation: none; box-shadow: 0 0 0 3px rgb(46 124 246 / 9%), 0 0 16px rgb(46 124 246 / 12%); }
+}
 
 @media (max-height: 640px) {
   .assistant-bubble { padding-top: 8px; padding-bottom: 8px; }
@@ -82,7 +88,7 @@ body:has([aria-modal="true"]) .ai-feature-assistant { visibility: hidden; pointe
 .ai-feature-assistant { width: 84px; }
 .assistant-mascot { width: 84px; background: transparent; box-shadow: none; }
 .assistant-mascot-picture { width: 84px; height: 122px; overflow: visible; border-radius: 0; }
-.assistant-mascot-image { position: static; width: 100%; height: 100%; max-width: 100%; object-fit: contain; transform: none; }
+.assistant-mascot-image { position: static; width: 100%; height: 100%; max-width: 100%; object-fit: contain; object-position: center bottom; transform: none; }
 .assistant-mascot-label { display: none; }
 .assistant-bubble { width: 220px; padding: 8px 10px; }
 .assistant-header > span { font-size: 10px; }

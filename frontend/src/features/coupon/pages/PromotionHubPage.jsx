@@ -5,18 +5,17 @@ import BenefitsTabs from '@/features/coupon/components/BenefitsTabs'
 import { Screen } from '@/components/common/layout'
 import { Button, Card, H2, P } from '@/components/common/ui'
 import AiThinking from '@/components/common/AiThinking'
-import { AgentSteps } from '@/components/ui/agent-steps'
 import { ButtonLoading } from '@/components/ui/loading'
 import ManualCouponCard from '@/features/coupon/components/ManualCouponCard'
 import CouponSuggestionCard from '../components/CouponSuggestionCard'
 import CouponRecommendationSheet from '../components/CouponRecommendationSheet'
-import { useCouponReadScope, useCouponSuggest, useCouponSuggestions, useCouponSuggestion } from '@/features/coupon/queries'
+import CouponRecommendationResult from '../components/CouponRecommendationResult'
+import { useCouponReadScope, useCouponSuggest, useCouponSuggestions } from '@/features/coupon/queries'
 import { useMenuNames } from '@/features/coupon/useMenuNames'
 import {
-  SUGGESTION_STATUS_LABEL, SUGGESTION_STATUS_TONE, benefitText, issuesOf, isPrecheckHold, jobFailureMessage, jobSteps, menuText, periodText,
+  SUGGESTION_STATUS_LABEL, SUGGESTION_STATUS_TONE, benefitText, issuesOf, isPrecheckHold, jobFailureMessage, menuText, periodText,
 } from '@/features/coupon/promotionModel'
 
-const COMPLETE_MESSAGE = 'AI가 작업을 완료했어요\n아래 버튼을 눌러 확인해보세요'
 
 /**
  * 쿠폰 생성 (UF-07) — 하단 쿠폰 탭으로 연다
@@ -73,10 +72,11 @@ function PromotionHub() {
 export function SuggestCard({ suggest }) {
   const [open, setOpen] = useState(false)
   const actionRef = useRef(null)
+  const [revision, setRevision] = useState(null)
   const { job, running, error, suggestionId } = suggest
   const finished = job && !running
   const failed = finished && job.status !== 'SUCCEEDED'
-  const displayedId = suggestionId
+  const displayedId = revision?.base === suggestionId ? revision.id : suggestionId
   const resultReady = finished && !failed && displayedId
   const waiting = suggest.starting || !job || job.status === 'PENDING'
   const showRecommendation = () => {
@@ -90,29 +90,24 @@ export function SuggestCard({ suggest }) {
   </CouponRecommendationSheet>
   return (
     <>
-    <section className="flex h-full min-w-0 flex-col gap-3 rounded-card border-2 border-woori-deep bg-woori-tint p-5">
-      <div className="flex items-start gap-1.5 sm:items-center sm:gap-2">
+    <section className="assistant-guidance-area flex h-full min-w-0 flex-col gap-3 rounded-card bg-woori-tint p-4">
+      <div className="flex items-center gap-1.5 sm:gap-2">
         <svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 text-woori-blue">
           <path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z" />
           <text x={12} y={14.5} fill="currentColor" stroke="none" textAnchor="middle" fontSize={7} fontWeight={800} fontFamily="inherit">AI</text>
         </svg>
-        <H2 className="text-h2! leading-snug text-ink!">AI 추천 맞춤형 쿠폰</H2>
+        <H2 className="min-w-0 flex-1 text-[14px]! leading-snug text-ink!">AI 추천 맞춤형 쿠폰</H2>
+        <button ref={actionRef} type="button" onClick={showRecommendation} aria-haspopup="dialog" aria-expanded={open} className="inline-flex min-h-8 max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-button bg-white px-3 text-caption font-bold whitespace-nowrap text-woori-deep transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] sm:px-2.5 sm:text-caption"><Sparkles size={13} aria-hidden="true" />{!running && !resultReady && (job || error) ? '다시 추천받기' : 'AI 쿠폰 추천'}</button>
       </div>
-      {resultReady && !open && (
-        <p role="status" className="text-label font-bold whitespace-pre-line text-ink">
-          {COMPLETE_MESSAGE}
-        </p>
-      )}
-      <button ref={actionRef} type="button" onClick={showRecommendation} aria-haspopup="dialog" aria-expanded={open} className="assistant-action mt-auto inline-flex min-h-8 max-w-full shrink-0 cursor-pointer items-center gap-1 self-start rounded-button bg-white px-3 text-caption font-bold whitespace-nowrap text-woori-deep transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] sm:px-2.5 sm:text-caption"><Sparkles size={13} aria-hidden="true" />{!running && !resultReady && (job || error) ? '다시 추천받기' : 'AI 쿠폰 추천'}</button>
+      <p className="text-[12px] text-ink-sub">AI가 분석한 최적의 쿠폰 만들기</p>
     </section>
-    {/* 추천 요약에서 별도 검토 페이지로 이동한다. */}
-    {resultReady ? renderSheet(<CouponReviewPreview id={displayedId} />)
+    {/* 분석 완료 후 같은 팝업에 실제 추천 상세를 표시한다. */}
+    {resultReady ? renderSheet(<CouponRecommendationResult key={displayedId} id={displayedId} onClose={() => setOpen(false)} onSuggestionChange={(id) => setRevision({ base: suggestionId, id })} />)
       : renderSheet(<>
         {running && <>
           <ButtonLoading loading loadingText={waiting ? 'AI 작업을 기다리는 중…' : '쿠폰을 추천하고 있어요…'} />
           <div className="flex justify-center py-3"><AiThinking state={waiting ? 'working' : 'composing'} size={64} showLabel label="매출·메뉴를 살펴보고 있어요. 잠시 기다려 주세요." className="text-center" /></div>
         </>}
-        {running && <details className="text-caption text-ink-sub"><summary className="min-h-8 cursor-pointer">진행 상황</summary><AgentSteps steps={jobSteps(job ?? { status: 'PENDING' })} /></details>}
         {error && <p role="alert" className="text-label text-danger">{error.message}</p>}
         {failed && <p role="alert" className="text-label text-danger">{jobFailureMessage(job)}</p>}
         {!running && <Button onClick={() => suggest.start()}>다시 추천받기</Button>}
@@ -134,11 +129,4 @@ export function SuggestionCard({ suggestion: s, menuNames }) {
     dates={precheck ? null : periodText(payload)}
     reason={precheck ? issues.map((issue) => issue.message).join(' · ') : payload.reason || s.summary || menuText(payload.menuIds, menuNames)}
   />
-}
-
-function CouponReviewPreview({ id }) {
-  const query = useCouponSuggestion(id)
-  if (query.isError) return <p role="alert" className="text-caption text-danger">{query.error.message}</p>
-  if (!query.data) return <p role="status">추천을 불러오는 중입니다.</p>
-  return <Card tone="line"><H2>{query.data.payload?.name ?? query.data.title}</H2><Button to={`/promotions/${id}`}>쿠폰 검토</Button></Card>
 }

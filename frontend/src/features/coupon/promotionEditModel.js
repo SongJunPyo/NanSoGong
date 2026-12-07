@@ -36,7 +36,7 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/
  * 폼 → { condition } 또는 { errors: { 칸: 문구 } }. 요일 · 메뉴는 중복 없이, 요일은 월 → 일 순서로 보낸다.
  * 빈 요일 = 매일, 빈 시간대 = 하루 종일 (계약)
  */
-export function conditionFromForm(form) {
+export function conditionFromForm(form, { manual = false } = {}) {
   const errors = {}
   const name = form.name.trim()
   if (!name) errors.name = '쿠폰 이름을 적어 주세요.'
@@ -64,10 +64,10 @@ export function conditionFromForm(form) {
   if (form.usageLimitQty.trim() && !positiveInt(form.usageLimitQty)) errors.usageLimitQty = '사용 한도는 1회 이상 정수로 적거나 비워 주세요.'
 
   const reason = form.reason.trim()
-  if (!reason) errors.reason = '추천 이유를 적어 주세요.'
+  if (!reason && !manual) errors.reason = '추천 이유를 적어 주세요.'
   else if (reason.length > 500) errors.reason = '추천 이유는 500자까지예요.'
 
-  if (!form.goal) errors.goal = '이 추천에는 목표가 없어 고칠 수 없어요. 다시 추천받아 주세요.'
+  if (!form.goal && !manual) errors.goal = '이 추천에는 목표가 없어 고칠 수 없어요. 다시 추천받아 주세요.'
   if (Object.keys(errors).length) return { errors }
 
   return {
@@ -86,6 +86,29 @@ export function conditionFromForm(form) {
       reason,
     },
   }
+}
+
+/** 이름의 명시적 시간만 반영한다. 여러 구간·자정 넘김·모호한 표현은 추측하지 않는다. */
+export function couponNameTimeRanges(name, current = []) {
+  if (current.length > 1) return null
+  const matches = [...name.matchAll(/(?<!\d)(오전|오후)?\s*(\d{1,2})(?:시(?:\s*(\d{1,2})분)?|:(\d{2}))(?!\d)/g)]
+  if (!matches.length || matches.length > 2) return null
+  const minutes = matches.map((match) => {
+    let hour = Number(match[2])
+    const minute = Number(match[3] ?? match[4] ?? 0)
+    if (minute > 59 || (match[1] ? hour < 1 || hour > 12 : hour > 23)) return null
+    if (match[1]) hour = hour % 12 + (match[1] === '오후' ? 12 : 0)
+    return hour * 60 + minute
+  })
+  if (minutes.some((value) => value == null)) return null
+  const start = minutes[0]
+  if (matches.length === 2 && !/^[\s~～–—-]*(?:부터)?[\s~～–—-]*$/.test(name.slice(matches[0].index + matches[0][0].length, matches[1].index))) return null
+  const duration = current[0] && TIME.test(current[0].start) && TIME.test(current[0].end)
+    ? Number(current[0].end.slice(0, 2)) * 60 + Number(current[0].end.slice(3)) - Number(current[0].start.slice(0, 2)) * 60 - Number(current[0].start.slice(3)) : 60
+  const end = minutes[1] ?? start + duration
+  if (end <= start || end >= 1440) return null
+  const clock = (value) => `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`
+  return [{ start: clock(start), end: clock(end) }]
 }
 
 /** 고른 이유 칩 + 직접 입력 → change_reason (둘 다 없으면 null) */
