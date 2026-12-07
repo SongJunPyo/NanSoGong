@@ -525,7 +525,7 @@ CREATE TABLE suggestion (
   workflow_key          VARCHAR(64) NOT NULL,
   version               INTEGER NOT NULL CHECK (version >= 1),
   parent_suggestion_id  BIGINT REFERENCES suggestion (suggestion_id),
-  change_source         VARCHAR(20) NOT NULL CHECK (change_source IN ('AI_GENERATED', 'OWNER_EDITED', 'REGENERATE_REQUESTED', 'REANALYZED')),
+  change_source         VARCHAR(20) NOT NULL CHECK (change_source IN ('AI_GENERATED', 'OWNER_EDITED', 'REGENERATE_REQUESTED', 'REANALYZED', 'SYSTEM_GENERATED')),
   change_reason         VARCHAR(500),
   suggestion_type       VARCHAR(20) NOT NULL CHECK (suggestion_type IN ('PURCHASE', 'COUPON', 'MENU', 'STOCK_ALERT', 'DATA_FIX')),
   urgency_level         VARCHAR(10) NOT NULL DEFAULT 'NORMAL' CHECK (urgency_level IN ('URGENT', 'WARNING', 'NORMAL')),
@@ -551,7 +551,7 @@ COMMENT ON COLUMN suggestion.store_id IS '매장';
 COMMENT ON COLUMN suggestion.workflow_key IS '동일 업무의 안정적인 키 (store_id · version 과 묶어서 UQ)';
 COMMENT ON COLUMN suggestion.version IS '1부터 증가하는 버전';
 COMMENT ON COLUMN suggestion.parent_suggestion_id IS '수정 전 버전. 처음이면 NULL';
-COMMENT ON COLUMN suggestion.change_source IS 'AI_GENERATED AI생성 / OWNER_EDITED 사장님수정 / REGENERATE_REQUESTED 재생성요청 / REANALYZED 재분석. 이 버전을 만든 주체';
+COMMENT ON COLUMN suggestion.change_source IS 'AI_GENERATED AI생성 / OWNER_EDITED 사장님수정 / REGENERATE_REQUESTED 재생성요청 / REANALYZED 재분석 / SYSTEM_GENERATED 서버 계산(단골 가게 발주 제안). 이 버전을 만든 주체';
 COMMENT ON COLUMN suggestion.change_reason IS '사장님 수정 이유. 예: 레시피 사용량·재고·공급처 사유';
 COMMENT ON COLUMN suggestion.suggestion_type IS 'PURCHASE 발주 / COUPON 쿠폰 / MENU 메뉴 / STOCK_ALERT 재고알림 / DATA_FIX 데이터보완';
 COMMENT ON COLUMN suggestion.urgency_level IS 'URGENT 긴급 / WARNING 주의 / NORMAL 일반';
@@ -608,9 +608,9 @@ CREATE TABLE purchase_order (
   supplier_id         BIGINT NOT NULL REFERENCES supplier (supplier_id),
   order_method        VARCHAR(20) NOT NULL CHECK (order_method IN ('API', 'BROWSER', 'MANUAL')),
   status              VARCHAR(20) NOT NULL CHECK (status IN ('READY_TO_SEND', 'REQUESTED', 'ACCEPTED', 'SHIPPING', 'PARTIALLY_RECEIVED', 'NEEDS_CHECK', 'RECEIVED', 'CLOSED', 'CANCELED')),
-  subtotal            DECIMAL(19,2) NOT NULL,
+  subtotal            DECIMAL(19,2),
   shipping_fee        DECIMAL(19,2),
-  total_amount        DECIMAL(19,2) NOT NULL,
+  total_amount        DECIMAL(19,2),
   payment_status      VARCHAR(30) NOT NULL DEFAULT 'PENDING' CHECK (payment_status IN ('PENDING', 'PAID', 'FAILED', 'UNKNOWN', 'NOT_REQUIRED')),
   paid_amount         DECIMAL(19,2) CHECK (paid_amount >= 0),
   paid_at             TIMESTAMPTZ,
@@ -647,7 +647,7 @@ COMMENT ON COLUMN purchase_order.updated_at IS '수정 시각 (앱에서 갱신)
 
 -- 쇼핑몰마다 열린 주문 대기는 하나 (#464)
 CREATE UNIQUE INDEX uq_purchase_order_open_queue ON purchase_order (store_id, supplier_id)
-    WHERE order_method = 'BROWSER' AND status = 'READY_TO_SEND' AND approval_id IS NULL;
+    WHERE order_method IN ('BROWSER', 'MANUAL') AND status = 'READY_TO_SEND' AND approval_id IS NULL;
 
 -- ----------------------------------------------------------------------
 -- purchase_order_item: 발주 품목
@@ -660,7 +660,7 @@ CREATE TABLE purchase_order_item (
   item_id                 BIGINT NOT NULL REFERENCES item (item_id),
   quantity                DECIMAL(19,3) NOT NULL CHECK (quantity > 0),
   units_per_order         DECIMAL(19,3) NOT NULL CHECK (units_per_order > 0),
-  unit_price              DECIMAL(19,2) NOT NULL,
+  unit_price              DECIMAL(19,2),
   product_name            VARCHAR(100) NOT NULL,
   product_ref             VARCHAR(255),
   product_options         JSONB,

@@ -24,7 +24,8 @@ export default function OrderRecommendationPage() {
             <span className="text-label font-bold text-woori-deep">보기 ›</span>
           </div>
           <P>
-            승인한 {summary.lines}개 품목 · 최대 {won(summary.total)}원. 쇼핑몰마다 [주문서 만들기]를 눌러야 주문이 나가요.
+            승인한 {summary.lines}개 품목 · 최대 {won(summary.total)}원{summary.unpriced > 0 ? ' · 일부 단가 미정' : ''}. 쇼핑몰은 [주문서 만들기]를,
+            단골 가게는 연락한 뒤 [주문 결과 입력]을 해야 주문이 나가요.
           </P>
         </Card>
       )}
@@ -65,7 +66,7 @@ function SuggestionRow({ suggestion }) {
       {suggestion.summary && <P>{suggestion.summary}</P>}
       <div className="flex items-baseline justify-between gap-2 text-label">
         <span className="text-ink-sub">후보 {candidates.length}개</span>
-        {best?.totalAmount !== undefined && <span className="num font-bold text-woori-deep">{won(Number(best.totalAmount))}원부터</span>}
+        {best?.totalAmount != null && <span className="num font-bold text-woori-deep">{won(Number(best.totalAmount))}원부터</span>}
       </div>
     </Card>
   )

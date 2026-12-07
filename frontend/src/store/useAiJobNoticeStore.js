@@ -1,6 +1,7 @@
-// 🐻 화면을 떠나도 AI 작업이 끝나면 알려 주기 위한 상태 (신메뉴 추천 · 쿠폰 추천 · 매출 진단 · 발주 추천 · 주문서 만들기)
-// - jobs: 진행 중인 AI 작업 번호 (회원 · 매장별). 종류마다 최근 하나, 품목 · 발주마다 따로 도는 종류(multiple)는 여러 개.
+// 🐻 화면을 떠나도 AI 작업이 끝나면 알려 주기 위한 상태 (신메뉴 추천 · 쿠폰 추천 · 매출 진단 · 발주 추천 · 주문서 만들기 · 레시피 초안 · 메뉴 개선)
+// - jobs: 진행 중인 AI 작업 번호 (회원 · 매장별). 종류마다 최근 하나, 품목 · 발주 · 메뉴마다 따로 도는 종류(multiple)는 여러 개.
 //   앱을 껐다 켜도 이어서 확인하려고 localStorage 에 둔다. 주문서 만들기는 AI 작업 번호 대신 발주 번호를 둔다 (source: 'order')
+//   링크에 필요한 값(레시피 초안의 메뉴 번호 menuId)은 작업 조회 응답에 없어서 기록에 같이 남긴다
 // - notice: AI 도우미 말풍선에 띄울 알림 한 건 (저장하지 않는다)
 // - openSheets: 지금 열려 있는 AI 추천 팝업. 열려 있으면 결과를 팝업이 바로 보여 주므로 알림을 띄우지 않는다
 import { useEffect } from 'react'
@@ -53,6 +54,23 @@ export const AI_JOB_KINDS = {
     noticeId: (order, entry) => `checkout:${order.id}:${entry?.startedAt != null ? `${entry.startedAt}:` : ''}${order.checkout?.checkoutId ?? order.checkout?.state ?? 'none'}`,
     link: (order, ok) => (ok ? `/orders/checkout?order=${order.id}` : '/orders/queue'),
   },
+  // 기본 메뉴의 AI 레시피 초안 — 메뉴마다 따로 돈다. 성공이면 수정 화면이 그 작업의 초안을 채운다 (draftJob).
+  // 옵션 초안은 끝난 뒤 다시 볼 화면이 없어 기억하지 않는다 (#585)
+  RECIPE_DRAFT: {
+    sheet: 'RECIPE_DRAFT', multiple: true,
+    done: 'AI 레시피 초안이 도착했어요', doneBody: '메뉴 수정 화면에서 초안을 확인하고 저장해 주세요.',
+    failed: 'AI 레시피 초안을 만들지 못했어요', failedBody: '메뉴 수정 화면에서 다시 받아 주세요.',
+    ok: (job) => job.status === 'SUCCEEDED' && Boolean(job.suggestionId),
+    link: (job, ok, entry) => (entry?.menuId == null ? '/menu' : `/menu/${entry.menuId}/edit${ok ? `?draftJob=${job.jobId}` : ''}`),
+  },
+  // AI 메뉴 개선 추천 — 메뉴마다 따로 돈다. 팝업을 열면 새 추천이 보인다. 매일 05:00 자동 시작 작업은 화면이 몰라 기억하지 않는다
+  MENU_IMPROVE: {
+    sheet: 'MENU_IMPROVE', multiple: true,
+    done: 'AI 메뉴 개선 추천이 도착했어요', doneBody: '메뉴 분석의 AI 메뉴 개선에서 확인해 보세요.',
+    failed: 'AI 메뉴 개선 추천을 만들지 못했어요', failedBody: '메뉴 분석의 AI 메뉴 개선에서 다시 확인해 주세요.',
+    ok: (job) => job.status === 'SUCCEEDED' && Boolean(job.suggestionId),
+    link: () => '/menu/analysis#menu-improve',
+  },
 }
 
 /** 조회 결과가 끝난 상태인가 (AI 작업은 공통 상태, 주문서는 만드는 중이 아니면) */
@@ -71,17 +89,18 @@ export function aiJobNotice(kind, job, entry) {
   const ok = config.ok ? config.ok(job) : job.status === 'SUCCEEDED'
   return {
     id: config.noticeId ? config.noticeId(job, entry) : `job:${job.jobId}`,
-    title: ok ? config.done : config.failed, body: ok ? config.doneBody : config.failedBody, link: config.link(job, ok),
+    title: ok ? config.done : config.failed, body: ok ? config.doneBody : config.failedBody, link: config.link(job, ok, entry),
   }
 }
 
 const sameEntry = (entry, kind, jobId) => entry.kind === kind && String(entry.jobId) === String(jobId)
 
 /** 작업 목록에 하나 더한다. 종류마다 하나만 도는 종류는 이전 것을 지우고, multiple 종류는 같은 번호만 바꾼다
- *   startedAt: 시작 시각 (같은 발주를 다시 만들 때 알림 id 를 나누려고) */
-export function withJob(list = [], kind, jobId, startedAt) {
+ *   startedAt: 시작 시각 (같은 발주를 다시 만들 때 알림 id 를 나누려고)
+ *   extra: 링크에 쓸 값 (예: { menuId }). 종류 · 번호 · 시작 시각은 덮지 않는다 */
+export function withJob(list = [], kind, jobId, startedAt, extra) {
   const keep = AI_JOB_KINDS[kind]?.multiple ? (entry) => !sameEntry(entry, kind, jobId) : (entry) => entry.kind !== kind
-  return [...list.filter(keep), { kind, jobId, ...(startedAt != null && { startedAt }) }]
+  return [...list.filter(keep), { ...extra, kind, jobId, ...(startedAt != null && { startedAt }) }]
 }
 
 /** 그 작업의 결과 화면 · 팝업이 열려 있는가 (종류 전체 sheet 또는 작업 하나 sheet:번호) */
@@ -98,8 +117,8 @@ export const useAiJobNoticeStore = create(persist((set) => ({
   notice: null,
   openSheets: {},
   /** 같은 종류의 이전 작업은 지운다 (같은 매장에서 종류마다 하나씩 돈다). multiple 종류는 여러 개를 둔다 */
-  rememberJob: (scope, kind, jobId) => scope && jobId != null && set((state) => ({
-    jobs: { ...state.jobs, [scope]: withJob(state.jobs[scope], kind, jobId, Date.now()) },
+  rememberJob: (scope, kind, jobId, extra) => scope && jobId != null && set((state) => ({
+    jobs: { ...state.jobs, [scope]: withJob(state.jobs[scope], kind, jobId, Date.now(), extra) },
   })),
   /** 종류와 번호로 지운다 (AI 작업 번호와 발주 번호가 겹칠 수 있다) */
   forgetJob: (scope, kind, jobId) => set((state) => {

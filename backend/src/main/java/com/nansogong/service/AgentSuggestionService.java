@@ -298,6 +298,41 @@ public class AgentSuggestionService {
     }
 
     /**
+     * AI 없이 서버가 계산한 내용을 제안 버전으로 저장한다 (단골 가게 발주 제안, #423). 부르는 쪽이 매장 권한 · 내용 검증을 마쳤다.
+     * 업무 키를 잠근 뒤 다시 확인한다 (AI 저장 · 사장님 수정과 같은 잠금):
+     * - baseSuggestionId 가 없으면(처음 만들기): 그 업무에 결정 전 버전이 이미 있으면 새로 만들지 않고 그 버전을 돌려준다 (두 번 눌러도 하나).
+     *   같은 업무 키에 승인된 버전이 있으면 409
+     * - 있으면(재생성): 기준이 그 업무의 최신 버전 · 검토 대기 · 보완 필요 · 보류여야 하고 승인 버전이 없어야 한다 (아니면 409).
+     *   새 버전은 REGENERATE_REQUESTED · 부모 = 기준
+     * 통과하면 결정 전 버전을 대체됨으로 바꾸고 새 버전(PENDING)을 저장한다
+     */
+    @Transactional
+    public AgentSuggestionResponse saveBySystem(Long storeId, String workflowKey, SuggestionType type, String title, String summary,
+                                                Map<String, Object> payload, Map<String, Object> evidence, Long baseSuggestionId) {
+        suggestionRepository.lockWorkflow(storeId, workflowKey);
+        Optional<Suggestion> latest = suggestionRepository.findFirstByStoreIdAndWorkflowKeyOrderByVersionDesc(storeId, workflowKey);
+        if (!suggestionRepository.findByStoreIdAndWorkflowKeyAndStatusIn(storeId, workflowKey, EnumSet.of(SuggestionStatus.APPROVED)).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 승인한 추천안이 있어요. 새로 발주 신청해 주세요");
+        }
+        if (baseSuggestionId == null) {
+            Optional<Suggestion> open = latest.filter(s -> s.getSuggestionType() == type && UNDECIDED.contains(s.getStatus()));
+            if (open.isPresent()) {
+                return AgentSuggestionResponse.from(open.get());
+            }
+        } else if (latest.isEmpty() || !latest.get().getId().equals(baseSuggestionId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "더 새로운 버전이 있어요. 최신 추천안으로 다시 요청해 주세요");
+        } else if (!REGENERABLE.contains(latest.get().getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "검토 대기 · 보완 필요 · 보류인 추천안만 다시 계산할 수 있어요: " + latest.get().getStatus());
+        }
+        suggestionRepository.findByStoreIdAndWorkflowKeyAndStatusIn(storeId, workflowKey, UNDECIDED)
+                .forEach(Suggestion::supersedeIfUndecided);
+        Suggestion saved = suggestionRepository.save(Suggestion.createBySystem(storeId, workflowKey,
+                latest.map(s -> s.getVersion() + 1).orElse(1), latest.map(Suggestion::getId).orElse(null),
+                type, DEFAULT_PRIORITY, title, summary, payload, evidence, LocalDate.now(KST), baseSuggestionId != null));
+        return AgentSuggestionResponse.from(saved);
+    }
+
+    /**
      * 재생성(#195)할 수 있는 제안인지 본다. 매장 권한은 부르는 쪽이 확인한다. 통과하면 그 제안의 업무 키를 돌려준다.
      * - 없거나 다른 매장 · 다른 유형이면 404
      * - 그 업무의 최신 버전이 아니면 409 (옛 버전으로 다시 만들지 않는다)

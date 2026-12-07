@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useStoreScope } from '@/hooks/useStoreScope'
-import { aiJobScope, savedJobId, useAiJobNoticeStore } from '@/store/useAiJobNoticeStore'
+import { aiJobScope, savedJobId, useAiJobNoticeStore, useAiSheetOpen } from '@/store/useAiJobNoticeStore'
 import { menuApi } from '@/api/menu'
 import { AGENT_JOB_FINISHED as FINISHED, pollAgentJob } from '@/utils/agentJob'
 import { loadMenuSuggestionReview } from './menuSuggestionReviewModel'
@@ -140,17 +140,33 @@ export function useMenuActions() {
  * AI 레시피 초안: 시작(POST …/recipe-drafts) → 작업 진행을 2초마다 조회 → 끝나면 제안을 읽는다.
  * 같은 메뉴의 초안이 진행 중이면 서버가 그 작업을 돌려준다. 상태는 서버가 준 코드 그대로 쓴다.
  * 다시 들어오면 이 메뉴의 진행 중 초안 작업(#574)을 이어서 조회한다. 사장님이 새로 시작하면 이어 받은 작업은 버린다.
+ * notify(기본 메뉴): 시작 · 이어 받은 작업을 기기에 남겨 화면을 떠나도 끝나면 AI 도우미가 알린다 (#585). 옵션 초안은 끝난 뒤 다시 볼 화면이 없어 남기지 않는다.
+ *   이 화면이 기다리는 동안은 알리지 않고, 끝난 것을 먼저 보면 기기 기록에서 지운다.
+ * draftJobId: 알림 링크(?draftJob=)로 들어오면 그 작업의 초안을 채운다. 이 메뉴의 초안(업무 키)이 아니면 쓰지 않는다.
  */
-export function useRecipeDraft(menuId) {
+export function useRecipeDraft(menuId, { notify = false, draftJobId = null } = {}) {
   const scope = useMenuScope()
-  const [jobId, setJobId] = useState(null)
+  const jobScope = aiJobScope(scope.memberId, scope.storeId)
+  const rememberJob = useAiJobNoticeStore((state) => state.rememberJob)
+  const forgetJob = useAiJobNoticeStore((state) => state.forgetJob)
+  const [jobId, setJobId] = useState(() => draftJobId ?? null)
   const [touched, setTouched] = useState(false)
+  const [resumedJobId, setResumedJobId] = useState(null)
   const runningJobId = useRunningJobId(scope, ['recipe-draft', menuId],
     (signal) => menuApi.getRecipeDraftRunningJob(scope.storeId, menuId, { signal }), Boolean(menuId) && !touched && !jobId)
-  if (!jobId && !touched && runningJobId) setJobId(runningJobId)
+  if (!jobId && !touched && runningJobId) {
+    setJobId(runningJobId)
+    setResumedJobId(runningJobId)
+  }
+  useEffect(() => {
+    if (notify && resumedJobId) rememberJob(jobScope, 'RECIPE_DRAFT', resumedJobId, { menuId })
+  }, [notify, resumedJobId, jobScope, rememberJob, menuId])
   const start = useMutation({
     mutationFn: () => menuApi.requestRecipeDraft(scope.storeId, menuId),
-    onSuccess: (job) => setJobId(job.jobId),
+    onSuccess: (job) => {
+      setJobId(job.jobId)
+      if (notify) rememberJob(jobScope, 'RECIPE_DRAFT', job.jobId, { menuId })
+    },
   })
   const job = useQuery({
     queryKey: [...scope.root, 'agent-job', jobId],
@@ -158,15 +174,23 @@ export function useRecipeDraft(menuId) {
     enabled: scope.ready && Boolean(jobId),
     refetchInterval: pollAgentJob(),
   })
+  // 이 화면이 기다리는 동안은 AI 도우미가 알리지 않는다. 끝난 것을 먼저 보면 기기 기록에서 지운다 (화면을 닫은 뒤 늦게 알리지 않게)
+  useAiSheetOpen(`RECIPE_DRAFT:${jobId}`, notify && Boolean(jobId))
+  const finished = Boolean(jobId) && FINISHED.includes(job.data?.status)
+  useEffect(() => {
+    if (notify && finished) forgetJob(jobScope, 'RECIPE_DRAFT', jobId)
+  }, [notify, finished, forgetJob, jobScope, jobId])
   const suggestionId = job.data?.status === 'SUCCEEDED' ? job.data.suggestionId : null
   const suggestion = useQuery({
     queryKey: [...scope.root, 'suggestion', suggestionId],
     queryFn: ({ signal }) => menuApi.getSuggestion(scope.storeId, suggestionId, { signal }),
     enabled: scope.ready && Boolean(suggestionId),
   })
+  // 이 메뉴의 초안만 쓴다 (주소의 draftJob 을 바꿔도 다른 메뉴의 초안이 채워지지 않게)
+  const draft = suggestion.data?.workflowKey === `recipe-draft:menu:${menuId}` ? suggestion.data : undefined
   const status = start.isPending ? 'STARTING' : start.error ? 'START_FAILED' : job.data?.status ?? (jobId ? 'PENDING' : 'IDLE')
   return {
-    status, job: job.data, error: start.error ?? job.error ?? suggestion.error, suggestion: suggestion.data,
+    status, job: job.data, error: start.error ?? job.error ?? suggestion.error, suggestion: draft,
     // 작업 조회가 실패하면 진행 중으로 보지 않는다 (저장 버튼이 잠긴 채 남지 않게). 오류는 error 로 알린다
     running: start.isPending || (Boolean(jobId) && !job.isError && !FINISHED.includes(job.data?.status ?? 'PENDING')) || suggestion.isFetching,
     start: () => { setTouched(true); setJobId(null); start.mutate() },
@@ -321,14 +345,25 @@ export function useImproveSuggestion(menuId, suggestionId) {
   })
 }
 
-/** 팝업에서 받은 추천을 우선 사용한다. 없는 메뉴만 시작하고 실패한 메뉴도 따로 남긴다. */
-export function useMenuImproveReview() {
+/**
+ * 팝업에서 받은 추천을 우선 사용한다. 없는 메뉴만 시작하고 실패한 메뉴도 따로 남긴다.
+ * 준비하며 작업이 생긴 메뉴(새로 시작 · 진행 중 작업 이어 받기)는 기기에 남겨, 팝업을 닫거나 화면을 떠나도 끝나면 AI 도우미가 알린다 (#585).
+ * 팝업(open)이 열려 있으면 알리지 않고, 열린 동안 끝난 작업은 기기 기록에서 지운다 (닫은 뒤 늦게 알리지 않게).
+ */
+export function useMenuImproveReview({ open = false } = {}) {
   const scope = useMenuScope()
   const client = useQueryClient()
+  const jobScope = aiJobScope(scope.memberId, scope.storeId)
+  const rememberJob = useAiJobNoticeStore((state) => state.rememberJob)
+  const forgetJob = useAiJobNoticeStore((state) => state.forgetJob)
   const [entries, setEntries] = useState([])
   const prepare = useMutation({
     mutationFn: (menuIds) => loadMenuImproveReview({ api: menuApi, client, queryRoot: scope.root, storeId: scope.storeId, menuIds, entries }),
-    onSuccess: setEntries,
+    onSuccess: (next, menuIds) => {
+      setEntries(next)
+      next.filter((entry) => menuIds.includes(entry.menuId) && entry.jobId)
+        .forEach((entry) => rememberJob(jobScope, 'MENU_IMPROVE', entry.jobId, { menuId: entry.menuId }))
+    },
   })
   const jobs = useQueries({ queries: entries.map((entry) => ({
     queryKey: [...scope.root, 'improve-job', entry.menuId, entry.jobId],
@@ -348,6 +383,12 @@ export function useMenuImproveReview() {
     error: entry.error ?? jobs[index]?.error,
   }))
   const running = prepare.isPending || results.some((entry) => entry.jobId && !entry.error && !FINISHED.includes(entry.status ?? 'PENDING'))
+  useAiSheetOpen('MENU_IMPROVE', open)
+  const finishedJobs = results.filter((entry) => entry.jobId && FINISHED.includes(entry.status)).map((entry) => entry.jobId).join(',')
+  useEffect(() => {
+    if (!open || !finishedJobs) return
+    for (const jobId of finishedJobs.split(',')) forgetJob(jobScope, 'MENU_IMPROVE', jobId)
+  }, [open, finishedJobs, forgetJob, jobScope])
   return {
     results, running, preparing: prepare.isPending, requestedMenuIds: prepare.isPending ? prepare.variables : [],
     start: (ids) => {
