@@ -1089,7 +1089,7 @@
     {
       "id": 14,
       "type": "row",
-      "title": "AI 작업",
+      "title": "매장별 현황",
       "collapsed": false,
       "panels": [],
       "gridPos": {
@@ -1101,426 +1101,6 @@
     },
     {
       "id": 15,
-      "type": "timeseries",
-      "title": "AI 작업 수 (성공 · 실패)",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "business-db"
-      },
-      "description": "선택한 기간의 접수 시각 기준. 막대 하나 = 묶음 간격",
-      "interval": "1h",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "business-db"
-          },
-          "editorMode": "code",
-          "format": "time_series",
-          "rawQuery": true,
-          "rawSql": "SELECT $__timeGroupAlias(j.created_at, $__interval, 0),\n  count(*) FILTER (WHERE j.status = 'SUCCEEDED') AS \"성공\",\n  count(*) FILTER (WHERE j.status = 'FAILED') AS \"실패\",\n  count(*) FILTER (WHERE j.status NOT IN ('SUCCEEDED', 'FAILED')) AS \"그 밖\"\nFROM ai_job j\nWHERE $__timeFilter(j.created_at) AND j.store_id IN ($store)\nGROUP BY 1 ORDER BY 1"
-        }
-      ],
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 80,
-            "stacking": {
-              "mode": "normal"
-            },
-            "lineWidth": 0
-          },
-          "unit": "none",
-          "min": 0
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "성공"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "green"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "실패"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "red"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "그 밖"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "gray"
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 25,
-        "w": 24,
-        "h": 7
-      }
-    },
-    {
-      "id": 16,
-      "type": "table",
-      "title": "작업 종류별 성공률 · 소요 시간",
-      "description": "선택한 기간. 소요 시간은 성공한 작업의 시작 → 끝",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "business-db"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "business-db"
-          },
-          "editorMode": "code",
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT CASE j.job_type\n  WHEN 'RECIPE_DRAFT' THEN '레시피 초안' WHEN 'NEW_MENU_SUGGEST' THEN '신메뉴 추천'\n  WHEN 'MENU_IMPROVE_SUGGEST' THEN '메뉴 개선 추천' WHEN 'PURCHASE_SUGGEST' THEN '발주 제안'\n  WHEN 'PURCHASE_EXECUTE' THEN '발주 실행' WHEN 'COUPON_SUGGEST' THEN '쿠폰 제안'\n  WHEN 'OPERATIONS_ANALYSIS' THEN '운영 분석' ELSE j.job_type END AS \"종류\", count(*) AS \"전체\",\n  count(*) FILTER (WHERE j.status = 'SUCCEEDED') AS \"성공\",\n  count(*) FILTER (WHERE j.status = 'FAILED') AS \"실패\",\n  count(*) FILTER (WHERE j.status = 'FAILED')::float / NULLIF(count(*) FILTER (WHERE j.finished_at IS NOT NULL), 0) AS \"실패율\",\n  percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM j.finished_at - j.started_at))\n    FILTER (WHERE j.status = 'SUCCEEDED') AS \"소요 중앙값\",\n  percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM j.finished_at - j.started_at))\n    FILTER (WHERE j.status = 'SUCCEEDED') AS \"소요 p95\"\nFROM ai_job j\nWHERE $__timeFilter(j.created_at) AND j.store_id IN ($store)\nGROUP BY 1 ORDER BY 2 DESC"
-        }
-      ],
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "align": "auto",
-            "filterable": true
-          },
-          "mappings": [
-            {
-              "type": "special",
-              "options": {
-                "match": "null",
-                "result": {
-                  "text": "-"
-                }
-              }
-            }
-          ]
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "실패율"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "percentunit"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "소요 중앙값"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "s"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "소요 p95"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "s"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "실패율"
-            },
-            "properties": [
-              {
-                "id": "decimals",
-                "value": 0
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              },
-              {
-                "id": "thresholds",
-                "value": {
-                  "mode": "absolute",
-                  "steps": [
-                    {
-                      "color": "green",
-                      "value": null
-                    },
-                    {
-                      "color": "orange",
-                      "value": 0.1
-                    },
-                    {
-                      "color": "red",
-                      "value": 0.3
-                    }
-                  ]
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 32,
-        "w": 15,
-        "h": 7
-      }
-    },
-    {
-      "id": 17,
-      "type": "table",
-      "title": "실패 원인 상위",
-      "description": "선택한 기간의 실패 오류 코드",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "business-db"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "business-db"
-          },
-          "editorMode": "code",
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT j.error_code AS \"오류 코드\", count(*) AS \"건수\", max(j.created_at) AS \"마지막\"\nFROM ai_job j\nWHERE j.status = 'FAILED' AND $__timeFilter(j.created_at) AND j.store_id IN ($store)\nGROUP BY 1 ORDER BY 2 DESC LIMIT 10"
-        }
-      ],
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "align": "auto",
-            "filterable": true
-          },
-          "mappings": [
-            {
-              "type": "special",
-              "options": {
-                "match": "null",
-                "result": {
-                  "text": "-"
-                }
-              }
-            }
-          ]
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "x": 15,
-        "y": 32,
-        "w": 9,
-        "h": 7
-      }
-    },
-    {
-      "id": 18,
-      "type": "row",
-      "title": "정기 작업",
-      "collapsed": false,
-      "panels": [],
-      "gridPos": {
-        "x": 0,
-        "y": 39,
-        "w": 24,
-        "h": 1
-      }
-    },
-    {
-      "id": 19,
-      "type": "table",
-      "title": "정기 작업 마지막 실행",
-      "description": "ShedLock 기록(shedlock 표)의 마지막 시작 시각. 서버가 여러 대여도 한 대만 돈다. 🚨 같은 DB 를 쓰는 다른 서버(팀원 PC 의 서버 등)가 돌려도 시각이 바뀐다. 새 정기 작업을 만들면 상황판 생성 목록에도 추가한다",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "business-db"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "business-db"
-          },
-          "editorMode": "code",
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "WITH expected (name, label, cadence, allowed) AS (VALUES\n  ('inventoryDeductSales', '판매 재고 차감', '매분', interval '5 minutes'),\n  ('agentJobExpire', 'AI 작업 만료 정리', '매분', interval '5 minutes'),\n  ('couponPosSync', '쿠폰 POS 반영', '매분', interval '5 minutes'),\n  ('purchaseOrderSend', '발주 보내기', '매분', interval '5 minutes'),\n  ('posMenuSyncRequested', 'POS 메뉴 동기화 (요청분)', '매분', interval '5 minutes'),\n  ('inventoryStockAlert', '재고 부족 알림', '10분마다', interval '25 minutes'),\n  ('inventoryRetryNeedsFix', '재고 차감 재시도', '매시 30분', interval '2 hours'),\n  ('agentForecastBackfill', '수요 예측 과거 채우기', '1시간마다', interval '3 hours'),\n  ('posSalesSync', 'POS 판매 동기화', '매일 03:00', interval '26 hours'),\n  ('posMenuSync', 'POS 메뉴 동기화', '매일 03:40', interval '26 hours'),\n  ('agentForecast', '수요 예측', '매일 04:00', interval '26 hours'),\n  ('inventoryPolicy', '재고 기준 계산', '매일 04:30', interval '26 hours'),\n  ('menuImproveAuto', '메뉴 개선 자동 추천', '매일 05:00', interval '26 hours'),\n  ('agentTrendKeyword', '트렌드 키워드 수집', '매일 05:30', interval '26 hours'),\n  ('inventoryCountReminder', '재고 실사 알림', '매주 월 09:00', interval '8 days')\n), locks AS (\n  -- ShedLock 은 DB 시간(UTC)으로 기록한다\n  SELECT name, locked_at AT TIME ZONE 'UTC' AS started_at FROM shedlock\n)\nSELECT x.label AS \"작업\", x.cadence AS \"주기\", l.started_at AS \"마지막 시작\",\n  extract(epoch FROM now() - l.started_at) AS \"지난 시간\",\n  CASE WHEN l.started_at IS NULL THEN '기록 없음'\n       WHEN l.started_at < now() - x.allowed THEN '늦음'\n       ELSE '정상' END AS \"상태\",\n  x.name AS \"잠금 이름\"\nFROM expected x LEFT JOIN locks l USING (name)\nORDER BY (l.started_at IS NULL OR l.started_at < now() - x.allowed) DESC, x.allowed, x.label"
-        }
-      ],
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "align": "auto",
-            "filterable": true
-          },
-          "mappings": [
-            {
-              "type": "special",
-              "options": {
-                "match": "null",
-                "result": {
-                  "text": "-"
-                }
-              }
-            }
-          ]
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "상태"
-            },
-            "properties": [
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              },
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "정상": {
-                        "color": "green",
-                        "index": 0
-                      },
-                      "늦음": {
-                        "color": "red",
-                        "index": 1
-                      },
-                      "기록 없음": {
-                        "color": "orange",
-                        "index": 2
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "지난 시간"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "s"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 40,
-        "w": 24,
-        "h": 17
-      }
-    },
-    {
-      "id": 20,
-      "type": "row",
-      "title": "매장별 현황",
-      "collapsed": false,
-      "panels": [],
-      "gridPos": {
-        "x": 0,
-        "y": 57,
-        "w": 24,
-        "h": 1
-      }
-    },
-    {
-      "id": 21,
       "type": "table",
       "title": "매장별 현황",
       "description": "온보딩 = 6단계(매장 기본 · 재료 · 레시피 · 연동 · 메뉴 연결 · 초기 재고) 중 끝낸 수. AI 작업 · 실패 = 선택한 기간. 사장님 대기 제안 = 승인 · 거절을 기다리는 제안 (재고 알림 제외). 개인정보 칸은 읽기 전용 계정이 읽지 못한다",
@@ -1662,9 +1242,429 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 58,
+        "y": 25,
         "w": 24,
         "h": 7
+      }
+    },
+    {
+      "id": 16,
+      "type": "row",
+      "title": "AI 작업",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "AI 작업 수 (성공 · 실패)",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "business-db"
+      },
+      "description": "선택한 기간의 접수 시각 기준. 막대 하나 = 묶음 간격",
+      "interval": "1h",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "business-db"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeGroupAlias(j.created_at, $__interval, 0),\n  count(*) FILTER (WHERE j.status = 'SUCCEEDED') AS \"성공\",\n  count(*) FILTER (WHERE j.status = 'FAILED') AS \"실패\",\n  count(*) FILTER (WHERE j.status NOT IN ('SUCCEEDED', 'FAILED')) AS \"그 밖\"\nFROM ai_job j\nWHERE $__timeFilter(j.created_at) AND j.store_id IN ($store)\nGROUP BY 1 ORDER BY 1"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            },
+            "lineWidth": 0
+          },
+          "unit": "none",
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "성공"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "실패"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "그 밖"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "gray"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 33,
+        "w": 24,
+        "h": 7
+      }
+    },
+    {
+      "id": 18,
+      "type": "table",
+      "title": "작업 종류별 성공률 · 소요 시간",
+      "description": "선택한 기간. 소요 시간은 성공한 작업의 시작 → 끝",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "business-db"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "business-db"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT CASE j.job_type\n  WHEN 'RECIPE_DRAFT' THEN '레시피 초안' WHEN 'NEW_MENU_SUGGEST' THEN '신메뉴 추천'\n  WHEN 'MENU_IMPROVE_SUGGEST' THEN '메뉴 개선 추천' WHEN 'PURCHASE_SUGGEST' THEN '발주 제안'\n  WHEN 'PURCHASE_EXECUTE' THEN '발주 실행' WHEN 'COUPON_SUGGEST' THEN '쿠폰 제안'\n  WHEN 'OPERATIONS_ANALYSIS' THEN '운영 분석' ELSE j.job_type END AS \"종류\", count(*) AS \"전체\",\n  count(*) FILTER (WHERE j.status = 'SUCCEEDED') AS \"성공\",\n  count(*) FILTER (WHERE j.status = 'FAILED') AS \"실패\",\n  count(*) FILTER (WHERE j.status = 'FAILED')::float / NULLIF(count(*) FILTER (WHERE j.finished_at IS NOT NULL), 0) AS \"실패율\",\n  percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM j.finished_at - j.started_at))\n    FILTER (WHERE j.status = 'SUCCEEDED') AS \"소요 중앙값\",\n  percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM j.finished_at - j.started_at))\n    FILTER (WHERE j.status = 'SUCCEEDED') AS \"소요 p95\"\nFROM ai_job j\nWHERE $__timeFilter(j.created_at) AND j.store_id IN ($store)\nGROUP BY 1 ORDER BY 2 DESC"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "-"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "실패율"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "소요 중앙값"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "소요 p95"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "실패율"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 0.1
+                    },
+                    {
+                      "color": "red",
+                      "value": 0.3
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 15,
+        "h": 7
+      }
+    },
+    {
+      "id": 19,
+      "type": "table",
+      "title": "실패 원인 상위",
+      "description": "선택한 기간의 실패 오류 코드",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "business-db"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "business-db"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT j.error_code AS \"오류 코드\", count(*) AS \"건수\", max(j.created_at) AS \"마지막\"\nFROM ai_job j\nWHERE j.status = 'FAILED' AND $__timeFilter(j.created_at) AND j.store_id IN ($store)\nGROUP BY 1 ORDER BY 2 DESC LIMIT 10"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "-"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "x": 15,
+        "y": 40,
+        "w": 9,
+        "h": 7
+      }
+    },
+    {
+      "id": 20,
+      "type": "row",
+      "title": "정기 작업",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 47,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 21,
+      "type": "table",
+      "title": "정기 작업 마지막 실행",
+      "description": "ShedLock 기록(shedlock 표)의 마지막 시작 시각. 서버가 여러 대여도 한 대만 돈다. 🚨 같은 DB 를 쓰는 다른 서버(팀원 PC 의 서버 등)가 돌려도 시각이 바뀐다. 새 정기 작업을 만들면 상황판 생성 목록에도 추가한다",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "business-db"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "business-db"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH expected (name, label, cadence, allowed) AS (VALUES\n  ('inventoryDeductSales', '판매 재고 차감', '매분', interval '5 minutes'),\n  ('agentJobExpire', 'AI 작업 만료 정리', '매분', interval '5 minutes'),\n  ('couponPosSync', '쿠폰 POS 반영', '매분', interval '5 minutes'),\n  ('purchaseOrderSend', '발주 보내기', '매분', interval '5 minutes'),\n  ('posMenuSyncRequested', 'POS 메뉴 동기화 (요청분)', '매분', interval '5 minutes'),\n  ('inventoryStockAlert', '재고 부족 알림', '10분마다', interval '25 minutes'),\n  ('inventoryRetryNeedsFix', '재고 차감 재시도', '매시 30분', interval '2 hours'),\n  ('agentForecastBackfill', '수요 예측 과거 채우기', '1시간마다', interval '3 hours'),\n  ('posSalesSync', 'POS 판매 동기화', '매일 03:00', interval '26 hours'),\n  ('posMenuSync', 'POS 메뉴 동기화', '매일 03:40', interval '26 hours'),\n  ('agentForecast', '수요 예측', '매일 04:00', interval '26 hours'),\n  ('inventoryPolicy', '재고 기준 계산', '매일 04:30', interval '26 hours'),\n  ('menuImproveAuto', '메뉴 개선 자동 추천', '매일 05:00', interval '26 hours'),\n  ('agentTrendKeyword', '트렌드 키워드 수집', '매일 05:30', interval '26 hours'),\n  ('inventoryCountReminder', '재고 실사 알림', '매주 월 09:00', interval '8 days')\n), locks AS (\n  -- ShedLock 은 DB 시간(UTC)으로 기록한다\n  SELECT name, locked_at AT TIME ZONE 'UTC' AS started_at FROM shedlock\n)\nSELECT x.label AS \"작업\", x.cadence AS \"주기\", l.started_at AS \"마지막 시작\",\n  extract(epoch FROM now() - l.started_at) AS \"지난 시간\",\n  CASE WHEN l.started_at IS NULL THEN '기록 없음'\n       WHEN l.started_at < now() - x.allowed THEN '늦음'\n       ELSE '정상' END AS \"상태\",\n  x.name AS \"잠금 이름\"\nFROM expected x LEFT JOIN locks l USING (name)\nORDER BY (l.started_at IS NULL OR l.started_at < now() - x.allowed) DESC, x.allowed, x.label"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "-"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "상태"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "정상": {
+                        "color": "green",
+                        "index": 0
+                      },
+                      "늦음": {
+                        "color": "red",
+                        "index": 1
+                      },
+                      "기록 없음": {
+                        "color": "orange",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "지난 시간"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 24,
+        "h": 17
       }
     },
     {
