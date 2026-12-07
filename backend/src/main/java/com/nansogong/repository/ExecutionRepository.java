@@ -115,6 +115,15 @@ public interface ExecutionRepository extends JpaRepository<Execution, Long> {
             """, nativeQuery = true)
     Optional<Execution> findPurchaseCheckoutByCheckoutId(@Param("storeId") Long storeId, @Param("checkoutId") String checkoutId);
 
+    /** 그 매장의 결제 기다리는 주문서 실행 (#408, SUCCEEDED + payment.state = AWAITING), 최근 것부터 */
+    @Query(value = """
+            SELECT * FROM execution
+            WHERE store_id = :storeId AND operation = 'PURCHASE_CHECKOUT' AND exec_status = 'SUCCEEDED'
+              AND runtime_context -> 'payment' ->> 'state' = 'AWAITING'
+            ORDER BY execution_id DESC
+            """, nativeQuery = true)
+    List<Execution> findAwaitingPurchaseCheckouts(@Param("storeId") Long storeId);
+
     /** 30초 작업이 볼 주문서 실행 (#408): 만드는 중(RUNNING) · 결제 기다림(SUCCEEDED + payment.state = AWAITING) */
     @Query(value = """
             SELECT execution_id FROM execution

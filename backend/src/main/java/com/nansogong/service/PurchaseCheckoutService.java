@@ -160,6 +160,69 @@ public class PurchaseCheckoutService {
         }
     }
 
+    // ---- 결제 확인 (설계 6-2 · 7-5) ----
+
+    /**
+     * 돌아오기 화면 · [결제 확인]: 그 주문서의 결제를 쇼핑몰 주문 내역(LIST_ORDERS)으로 확인한다. 이미 결제 확인 · 확인 중이면 새로 보내지 않는다.
+     * 쇼핑몰이 돌려보낸 값은 주문서를 찾는 데만 쓰고 결제 완료로 믿지 않는다. @return 발주 상세 (202)
+     * @throws ResponseStatusException 403 다른 매장, 404 이 매장의 주문서가 아님
+     */
+    public PurchaseOrderResponse checkPayment(Long memberId, Long storeId, String checkoutId) {
+        storeService.checkOwner(memberId, storeId);
+        PurchaseCheckoutExecution execution = approvalService.purchaseCheckoutByCheckoutId(storeId, checkoutId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "주문서를 찾을 수 없어요: " + checkoutId));
+        requestPaymentCheck(execution.executionId(), false).ifPresent(d -> dispatch(d.executionId(), d.commandId(), d.token()));
+        return order(storeId, execution.purchaseOrderId());
+    }
+
+    /**
+     * 결제 확인 명령(LIST_ORDERS)을 기록하고 토큰을 발급한다 (보내기는 부르는 쪽이 커밋 뒤에). 결제 기다림이 아니거나,
+     * 결과를 기다리는 LIST_ORDERS 가 이미 있으면 빈 값. finalCheck = 주문서 만료 직후 마지막 확인 (결제가 없으면 주문 대기로 되돌린다)
+     */
+    Optional<Dispatch> requestPaymentCheck(Long executionId, boolean finalCheck) {
+        Dispatch[] made = {null};
+        tx.executeWithoutResult(s -> approvalService.updatePurchaseCheckout(executionId, current -> {
+            Map<String, Object> payment = PurchaseCheckoutCommands.payment(current.runtimeContext());
+            if (current.status() != ExecutionStatus.SUCCEEDED || payment == null || !"AWAITING".equals(payment.get("state"))) {
+                return null;
+            }
+            boolean waiting = PurchaseCheckoutCommands.commands(current.runtimeContext()).stream()
+                    .anyMatch(c -> "LIST_ORDERS".equals(c.get("type")) && c.get("result") == null
+                            && !PurchaseCheckoutCommands.DISPATCH_REJECTED.equals(c.get("dispatch")));
+            if (waiting) {
+                return null;
+            }
+            String mallKey = current.requestBody() == null ? null : (String) current.requestBody().get("mallKey");
+            UUID commandId = UUID.randomUUID();
+            Map<String, Object> command = PurchaseCheckoutCommands.listOrders(commandId, current.storeId(), current.createdAt(), Instant.now());
+            String token = commandTokens.issue(commandId, current.storeId(), mallKey, "LIST_ORDERS", executionId,
+                    PurchaseCheckoutCommands.instant(command.get("expiresAt")));
+            Map<String, Object> context = PurchaseCheckoutCommands.withCommand(current.runtimeContext(), PurchaseCheckoutCommands.commandEntry(command));
+            if (finalCheck) {
+                context = PurchaseCheckoutCommands.withPayment(context, Map.of("finalCheck", true));
+            }
+            made[0] = new Dispatch(executionId, commandId, token);
+            return new ApprovalService.CheckoutChange(context, null, null, null, null);
+        }));
+        return Optional.ofNullable(made[0]);
+    }
+
+    /** 결제만 남은 주문서 목록 (24-4 화면). 결제 확인 전 · 만료 전만 */
+    public List<PurchaseOrderResponse> awaitingPayments(Long memberId, Long storeId) {
+        storeService.checkOwner(memberId, storeId);
+        Instant now = Instant.now();
+        List<PurchaseOrderResponse> result = new ArrayList<>();
+        for (PurchaseCheckoutExecution execution : approvalService.awaitingPurchaseCheckouts(storeId)) {
+            PurchaseOrderResponse detail = order(storeId, execution.purchaseOrderId());
+            PurchaseCheckoutView view = detail.checkout();
+            if (view != null && (view.state().equals("AWAITING_PAYMENT") || view.state().equals("CHECKING_PAYMENT"))
+                    && (view.checkoutExpiresAt() == null || view.checkoutExpiresAt().isAfter(now))) {
+                result.add(detail);
+            }
+        }
+        return result;
+    }
+
     /**
      * 실행기가 받은 주문서 명령의 AI 작업을 시작하고 명령 기록에 작업 번호를 남긴다 (contracts/browser-tools: 202 뒤 Spring 이 시작).
      * 매장에 진행 중인 작업이 있거나(409) Python 에 넘기지 못하면(503) 로그만 남기고 30초 작업이 다시 한다

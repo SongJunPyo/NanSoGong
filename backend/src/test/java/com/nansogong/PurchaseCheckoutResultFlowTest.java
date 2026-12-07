@@ -124,7 +124,97 @@ class PurchaseCheckoutResultFlowTest extends PurchaseCheckoutTestBase {
         assertThat(jdbc.queryForObject("SELECT status FROM ai_job WHERE store_id = ? AND job_type = 'PURCHASE_EXECUTE'", String.class, storeId)).isEqualTo("SUCCEEDED");
     }
 
+    // ---- 결제 확인 (Task 8) ----
+
+    @Test
+    void 결제_확인은_LIST_ORDERS_를_보내고_결제된_주문이면_PAID_로_기록한다() throws Exception {
+        Sent sent = checkout();
+        result(sent, checkoutResult(sent, 428000, null)).andExpect(status().isOk());
+        String checkoutId = "CK-" + sent.queueId();
+
+        user(post(orders + "/payment-checks").contentType(MediaType.APPLICATION_JSON).content("{\"checkoutId\":\"" + checkoutId + "\"}"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.id").value(sent.queueId()))
+                .andExpect(jsonPath("$.checkout.state").value("CHECKING_PAYMENT"));
+
+        Sent list = lastSent(sent.queueId());
+        assertThat(list.command().get("type").asString()).isEqualTo("LIST_ORDERS");
+        result(list, paidResult(list, checkoutId, 428000)).andExpect(status().isOk());
+
+        Map<String, Object> row = jdbc.queryForMap("SELECT payment_status, paid_amount, paid_at, external_order_ref FROM purchase_order WHERE purchase_order_id = ?", sent.queueId());
+        assertThat(row.get("payment_status")).isEqualTo("PAID");
+        assertThat((BigDecimal) row.get("paid_amount")).isEqualByComparingTo("428000");
+        assertThat(row.get("paid_at")).isNotNull();
+        assertThat(row.get("external_order_ref")).isEqualTo("ORD-" + checkoutId);
+        user(get(orders + "/" + sent.queueId())).andExpect(jsonPath("$.checkout.state").value("PAID"))
+                .andExpect(jsonPath("$.paymentStatus").value("PAID"));
+    }
+
+    @Test
+    void 결제_확인을_두_번_눌러도_명령은_하나_모르는_주문서는_404_남의_매장은_403() throws Exception {
+        Sent sent = checkout();
+        result(sent, checkoutResult(sent, 428000, null)).andExpect(status().isOk());
+        String body = "{\"checkoutId\":\"CK-" + sent.queueId() + "\"}";
+
+        user(post(orders + "/payment-checks").contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isAccepted());
+        user(post(orders + "/payment-checks").contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isAccepted());
+
+        assertThat(EXECUTOR.received.stream().filter(r -> JSON.readTree(r.body()).get("type").asString().equals("LIST_ORDERS")).count()).isEqualTo(1);
+        user(post(orders + "/payment-checks").contentType(MediaType.APPLICATION_JSON).content("{\"checkoutId\":\"CK-NONE\"}")).andExpect(status().isNotFound());
+        as(member(), post(orders + "/payment-checks").contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void 결제_기다림_목록은_결제하지_않은_주문서만_준다() throws Exception {
+        Sent sent = checkout();
+        result(sent, checkoutResult(sent, 428000, null)).andExpect(status().isOk());
+
+        user(get(orders + "/checkouts")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].checkout.checkoutId").value("CK-" + sent.queueId()));
+
+        user(post(orders + "/payment-checks").contentType(MediaType.APPLICATION_JSON).content("{\"checkoutId\":\"CK-" + sent.queueId() + "\"}"));
+        Sent list = lastSent(sent.queueId());
+        result(list, paidResult(list, "CK-" + sent.queueId(), 428000)).andExpect(status().isOk());
+        user(get(orders + "/checkouts")).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void 결제_확인_중_로그인이_필요하면_결제_기다림은_그대로고_재연결을_안내한다() throws Exception {
+        Sent sent = checkout();
+        result(sent, checkoutResult(sent, 428000, null)).andExpect(status().isOk());
+        user(post(orders + "/payment-checks").contentType(MediaType.APPLICATION_JSON).content("{\"checkoutId\":\"CK-" + sent.queueId() + "\"}"));
+        Sent list = lastSent(sent.queueId());
+
+        result(list, failure(list, "NEEDS_AUTH", "AUTH_REQUIRED")).andExpect(status().isOk());
+
+        assertThat(orderStatus(sent.queueId())).isEqualTo("REQUESTED");
+        user(get(orders + "/" + sent.queueId())).andExpect(jsonPath("$.checkout.state").value("AWAITING_PAYMENT"))
+                .andExpect(jsonPath("$.checkout.message").value(org.hamcrest.Matchers.containsString("연결")));
+    }
+
     // ---- 도우미 ----
+
+    protected Sent lastSent(long queueId) {
+        FakeExecutor.Received received = EXECUTOR.received.get(EXECUTOR.received.size() - 1);
+        return new Sent(queueId, JSON.readTree(received.body()), received.token());
+    }
+
+    protected Map<String, Object> paidResult(Sent list, String checkoutId, long paid) {
+        Map<String, Object> order = new LinkedHashMap<>();
+        order.put("orderNo", "ORD-" + checkoutId);
+        order.put("checkoutId", checkoutId);
+        order.put("orderStatus", "ORDERED");
+        order.put("paymentStatus", "PAID");
+        order.put("deliveryStatus", "PREPARING");
+        order.put("orderedAt", java.time.OffsetDateTime.now(KST).withNano(0).toString());
+        order.put("paidAmount", paid);
+        order.put("items", List.of());
+        Map<String, Object> other = new LinkedHashMap<>(order);
+        other.put("orderNo", "ORD-OTHER");
+        other.put("checkoutId", "CK-OTHER");
+        return resultOf(list, "SUCCEEDED", null, Map.of("orders", List.of(other, order)));
+    }
 
     protected Sent checkout() throws Exception {
         connectSaebyeok();

@@ -269,6 +269,12 @@ public class ApprovalService {
         return executionRepository.findPurchaseCheckoutByCheckoutId(storeId, checkoutId).map(ApprovalService::checkoutView);
     }
 
+    /** 그 매장의 결제 기다리는 주문서 실행 (최근 것부터). 매장 권한은 부르는 쪽이 확인한다 */
+    @Transactional(readOnly = true)
+    public List<PurchaseCheckoutExecution> awaitingPurchaseCheckouts(Long storeId) {
+        return executionRepository.findAwaitingPurchaseCheckouts(storeId).stream().map(ApprovalService::checkoutView).toList();
+    }
+
     /** 30초 작업이 볼 주문서 실행 번호 (만드는 중 · 결제 기다림) */
     @Transactional(readOnly = true)
     public List<Long> purchaseCheckoutsNeedingWork(Instant now, int limit) {

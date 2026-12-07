@@ -70,10 +70,19 @@ public class PurchaseCheckoutResultService {
         }
     }
 
-    /** 커밋 뒤에 할 일 */
+    /**
+     * 결과에 따라 할 일. 발주 쪽(applyToOrder)은 같은 트랜잭션에서, 나머지(runAfter)는 커밋 뒤에.
+     * @param paid          결제 확인된 주문 (LIST_ORDERS)
+     * @param reopenExpired 주문서 만료 뒤 마지막 확인에서 결제가 없음 → 주문 대기로 되돌림
+     */
     private record After(List<Long> resuggestItemIds, Instant expireConnectionBefore, String mallKey, Long memberId,
-                         Boolean closeJobSucceeded, String closeJobErrorCode) {
-        static final After NONE = new After(List.of(), null, null, null, null, null);
+                         Boolean closeJobSucceeded, String closeJobErrorCode, PurchaseCheckoutCommands.PaidOrder paid, boolean reopenExpired) {
+        static final After NONE = new After(List.of(), null, null, null, null, null, null, false);
+
+        After(List<Long> resuggestItemIds, Instant expireConnectionBefore, String mallKey, Long memberId, Boolean closeJobSucceeded,
+              String closeJobErrorCode) {
+            this(resuggestItemIds, expireConnectionBefore, mallKey, memberId, closeJobSucceeded, closeJobErrorCode, null, false);
+        }
     }
 
     /**
@@ -164,18 +173,55 @@ public class PurchaseCheckoutResultService {
         return new ApprovalService.CheckoutChange(context, ExecutionStatus.FAILED, null, null, PurchaseCheckoutCommands.failureMessage(result.errorCode()));
     }
 
-    /** LIST_ORDERS 결과 (결제 확인, Task 8) */
+    /**
+     * LIST_ORDERS 결과 (결제 확인): 주문서 번호가 같고 결제된 주문이면 PAID. 로그인 필요면 연결 만료 표시 · 재연결 안내.
+     * 주문서 만료 뒤 마지막 확인(finalCheck)인데 결제가 확인되지 않으면 주문 대기로 되돌린다 (payment.state = EXPIRED)
+     */
     private ApprovalService.CheckoutChange listOrdersOutcome(PurchaseCheckoutExecution current, Result result, Map<String, Object> context, After[] after) {
-        return new ApprovalService.CheckoutChange(context, null, null, null, null);
+        Map<String, Object> payment = PurchaseCheckoutCommands.payment(current.runtimeContext());
+        if (payment == null || !"AWAITING".equals(payment.get("state"))) {
+            return new ApprovalService.CheckoutChange(context, null, null, null, null);   // 이미 결제 확인 · 되돌림: 기록만
+        }
+        boolean finalCheck = Boolean.TRUE.equals(payment.get("finalCheck"));
+        String checkoutId = current.resultSummary() == null ? null : (String) current.resultSummary().get("checkoutId");
+        String mallKey = current.requestBody() == null ? null : (String) current.requestBody().get("mallKey");
+        String checkedAt = PurchaseCheckoutCommands.time(Instant.now());
+        var paid = "SUCCEEDED".equals(result.status()) ? PurchaseCheckoutCommands.paidOrder(result.data(), checkoutId) : java.util.Optional.<PurchaseCheckoutCommands.PaidOrder>empty();
+        if (paid.isPresent()) {
+            after[0] = new After(List.of(), null, mallKey, memberOf(current), null, null, paid.get(), false);
+            return new ApprovalService.CheckoutChange(PurchaseCheckoutCommands.withPayment(context, Map.of("state", "PAID", "lastCheckedAt", checkedAt)),
+                    null, null, null, null, true);
+        }
+        Instant expireBefore = "NEEDS_AUTH".equals(result.status()) ? Instant.now() : null;
+        if (finalCheck) {
+            after[0] = new After(List.of(), expireBefore, mallKey, memberOf(current), null, null, null, true);
+            return new ApprovalService.CheckoutChange(PurchaseCheckoutCommands.withPayment(context, Map.of("state", "EXPIRED", "lastCheckedAt", checkedAt)),
+                    null, null, null, null);
+        }
+        if (expireBefore != null) {
+            after[0] = new After(List.of(), expireBefore, mallKey, memberOf(current), null, null);
+            return new ApprovalService.CheckoutChange(PurchaseCheckoutCommands.withPayment(context, Map.of("lastCheckedAt", checkedAt)),
+                    null, null, null, "쇼핑몰 연결이 끊겼어요. 다시 연결하면 결제를 확인해요");
+        }
+        return new ApprovalService.CheckoutChange(PurchaseCheckoutCommands.withPayment(context, Map.of("lastCheckedAt", checkedAt)), null, null, null, null);
     }
 
     /** 같은 트랜잭션에서 발주를 바꾼다 (실행 잠금 뒤 발주 잠금) */
     private void applyToOrder(PurchaseCheckoutExecution execution, After after, Result result, Instant now) {
-        if (!"CREATE_CHECKOUT".equals(result.type()) || after == After.NONE || execution.status() != ExecutionStatus.RUNNING) {
-            return;
-        }
         Long storeId = execution.storeId();
         Long orderId = execution.purchaseOrderId();
+        if ("LIST_ORDERS".equals(result.type())) {
+            if (after.paid() != null) {
+                purchaseOrderService.markCheckoutPaid(storeId, orderId, java.math.BigDecimal.valueOf(after.paid().paidAmount()), result.finishedAt(),
+                        after.paid().orderNo(), after.paid().orderedAt());
+            } else if (after.reopenExpired()) {
+                purchaseOrderService.reopenQueue(storeId, orderId, "결제 없이 주문서가 만료됨", now);
+            }
+            return;
+        }
+        if (after == After.NONE || execution.status() != ExecutionStatus.RUNNING) {
+            return;
+        }
         if (Boolean.TRUE.equals(after.closeJobSucceeded())) {
             List<Long> lines = excludedLineIds(execution, result.data());
             if (!lines.isEmpty()) {
