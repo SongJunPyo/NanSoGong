@@ -85,6 +85,8 @@ FORMAT_ERRORS = {
     # 출력이 max_tokens 에서 잘림 · 콘텐츠 필터로 멈춤
     AiProvider.OPENAI: (openai.LengthFinishReasonError, openai.ContentFilterFinishReasonError),
 }
+# 위 오류 중 모델 거절(콘텐츠 필터)인 것. 신메뉴는 사장님 조건 때문일 수 있어 조건을 고치게 안내한다
+REFUSAL_ERRORS = {AiProvider.ANTHROPIC: (), AiProvider.OPENAI: (openai.ContentFilterFinishReasonError,)}
 
 
 def model_call_worst_seconds(provider: AiProvider = AiProvider.ANTHROPIC) -> float:
@@ -144,7 +146,7 @@ def build_worker(settings: Settings) -> tuple[Worker, Callable[[], None]]:
     spring = HttpSpringClient(settings.spring_base_url, settings.internal_api_token.get_secret_value())
     chat_model = build_chat_model(settings)
     format_errors = FORMAT_ERRORS[settings.ai_provider]
-    writer = LlmDraftWriter(chat_model, format_errors)
+    writer = LlmDraftWriter(chat_model, format_errors, REFUSAL_ERRORS[settings.ai_provider])
     handlers = {
         JobType.RECIPE_DRAFT: RecipeDraftHandler(spring, writer),
         JobType.NEW_MENU_SUGGEST: NewMenuSuggestHandler(spring, writer),
