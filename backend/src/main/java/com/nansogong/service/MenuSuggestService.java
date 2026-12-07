@@ -1,5 +1,6 @@
 package com.nansogong.service;
 
+import com.nansogong.dto.AgentRunningJobResponse;
 import com.nansogong.dto.AgentSuggestionResponse;
 import com.nansogong.dto.InventoryItemResponse;
 import com.nansogong.dto.MenuAnalysisResponse;
@@ -109,6 +110,13 @@ public class MenuSuggestService {
         input.put("keyword", keyword);
         return agentJobStartService.start(storeId, memberId, AgentJobType.NEW_MENU_SUGGEST,
                 RecipeDraftService.newMenuWorkflowKey(storeId), input, input);
+    }
+
+    /** 진행 중인 신메뉴 추천 작업 (#574). 시작과 같은 업무 키로 찾는다. 화면을 다시 열었을 때 진행을 이어서 보여 준다. 없으면 runningJob = null */
+    public AgentRunningJobResponse running(Long memberId, Long storeId) {
+        storeService.checkOwner(memberId, storeId);
+        return new AgentRunningJobResponse(agentJobStartService.findActive(storeId, AgentJobType.NEW_MENU_SUGGEST,
+                RecipeDraftService.newMenuWorkflowKey(storeId)).orElse(null));
     }
 
     /**

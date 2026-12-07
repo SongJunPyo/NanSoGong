@@ -724,6 +724,7 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
    - `STOCK`: `itemIds` 1~3개 필수. 중복 없이, 이 매장의 사용 중 원재료(`INGREDIENT`)만 받는다. 재고가 0 이하로 확인된 품목은 400 이다 (재고를 모르는 품목은 받는다). `keyword` 를 보내면 400.
    - `TREND`: `keyword` 1개 선택 (20자 안). `itemIds` 를 보내면 400.
    - 400 은 작업을 만들지 않고, `message` 에 사장님이 고칠 내용을 준다.
+   - 진행 중 작업 조회(`GET …/new-menu-suggestions/running-job`, #574): 같은 업무 키로 진행 중인 작업을 `{ runningJob }` 으로 준다 (없으면 `null`). 화면은 다시 들어왔을 때 이 작업을 이어서 조회한다. 남의 매장은 403
 2. **한 작업 = 후보 1개 = `MENU` 제안 1개.** 제안 버전마다 다른 후보라서 목록에는 대체됨(`SUPERSEDED`) 버전도 넣는다.
    - 제안 저장 전 확인은 [도메인 사이 메서드 계약](#도메인-사이-메서드-계약)의 `checkNewMenuSuggestion` 이다. 고른 재료는 AI 가 보낸 값이 아니라 작업 입력(`itemIds`)으로 본다. 이름만 적은 줄도 검증이 매장 품목으로 찾으면 쓴 것으로 본다.
    - 상세 · 목록은 시작할 때 고른 조건을 준다 (#480): 상세 `direction` · `menuGroup` · `selectedItems`(`[{ itemId, itemName }]`, 추천 당시 이름) · `keyword`, 목록 `direction` · `menuGroup`. 값은 근거(`evidence`)의 같은 이름 칸에서 읽는다 (AI 가 작업 입력에서 옮겨 적는다, #481). 칸이 없는 이전 추천은 `null` · 빈 목록이다.

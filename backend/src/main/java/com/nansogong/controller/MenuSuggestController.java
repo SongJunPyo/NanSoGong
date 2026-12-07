@@ -2,6 +2,7 @@ package com.nansogong.controller;
 
 import com.nansogong.common.LoginMember;
 import com.nansogong.dto.AgentJobResponse;
+import com.nansogong.dto.AgentRunningJobResponse;
 import com.nansogong.dto.MenuResponse;
 import com.nansogong.dto.MenuGroupCostRatesRequest;
 import com.nansogong.dto.MenuSettingRequest;
@@ -47,6 +48,12 @@ public class MenuSuggestController {
                                                   @Valid @RequestBody(required = false) MenuSuggestStartRequest request) {
         AgentJobStartService.Started started = menuSuggestService.start(LoginMember.id(jwt), storeId, request);
         return ResponseEntity.status(started.created() ? HttpStatus.ACCEPTED : HttpStatus.OK).body(started.job());
+    }
+
+    /** 진행 중인 추천 작업 (#574): { runningJob }, 없으면 null. 진행 상태는 GET …/agent/jobs/{jobId} */
+    @GetMapping("/new-menu-suggestions/running-job")
+    public AgentRunningJobResponse running(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
+        return menuSuggestService.running(LoginMember.id(jwt), storeId);
     }
 
     /** 추천 목록 (최근 것부터) */
