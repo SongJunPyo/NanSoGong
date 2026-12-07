@@ -1,6 +1,5 @@
 import { Link } from 'react-router-dom'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import { InlineError } from '@/components/ui/inline-error'
 import { useExpenseBanks, useExpenses } from '../queries'
 import { cashflowDefaultRange } from '@/utils/cashflow'
@@ -22,9 +21,7 @@ function ReviewCounts() {
 }
 
 export default function ExpenseReviewSummary() {
-  const memberId = useAuthStore((s) => s.user?.memberId)
-  const epoch = useAuthStore((s) => s.sessionEpoch)
-  const storeId = useStoreSelection((s) => s.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   return <section aria-label="거래 분류 및 중복 확인" className="flex min-w-0 flex-col gap-3 rounded-card border border-line bg-warning-bg p-4 sm:p-5">
     <h3 className="text-body font-bold">거래 분류 · 중복 확인</h3>
     {memberId && storeId ? <ReviewCounts key={`${memberId}:${epoch}:${storeId}`} /> : <p className="text-label text-ink-sub">로그인 후 매장을 선택하면 받은 거래를 확인할 수 있어요.</p>}

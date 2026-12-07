@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.StoreResponse;
 import com.nansogong.dto.StoreUpdateRequest;
 import com.nansogong.service.StoreService;
@@ -25,16 +26,16 @@ public class StoreController {
 
     @GetMapping
     public Page<StoreResponse> list(@AuthenticationPrincipal Jwt jwt, @PageableDefault(sort = "id") Pageable pageable) {
-        return storeService.listMine(Long.valueOf(jwt.getSubject()), pageable);
+        return storeService.listMine(LoginMember.id(jwt), pageable);
     }
 
     @GetMapping("/{storeId}")
     public StoreResponse get(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
-        return storeService.getMine(Long.valueOf(jwt.getSubject()), storeId);
+        return storeService.getMine(LoginMember.id(jwt), storeId);
     }
 
     @PutMapping("/{storeId}")
     public StoreResponse update(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @Valid @RequestBody StoreUpdateRequest request) {
-        return storeService.updateBasics(Long.valueOf(jwt.getSubject()), storeId, request);
+        return storeService.updateBasics(LoginMember.id(jwt), storeId, request);
     }
 }

@@ -4,8 +4,7 @@ import { notificationApi } from '@/api/notification'
 import { useWeeklyAnalysis } from '@/features/sales/useWeeklyAnalysis'
 import { toast } from '@/components/ui/toast'
 import { useStockSummaries } from '@/features/inventory/queries'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import { isSetSuggestion } from '@/utils/suggestion'
 import {
   failedDecisionIds, isWeeklyCount, loadNotificationState, notificationStateKey, pruneNotificationState, saveNotificationState, toNotification,
@@ -28,9 +27,7 @@ function browserStorage() {
  * 주간 정비 알림이 있으면 재고 현황을 함께 읽어 몇 개를 셌는지 보여 준다 (재고 화면과 같은 캐시라 실사를 등록하면 바로 바뀐다).
  */
 export function useHomeNotifications() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   const ready = Boolean(memberId && storeId)
   const queryKey = ['notifications', memberId, epoch, storeId]
   const queryClient = useQueryClient()

@@ -29,7 +29,7 @@ backend/src/main/resources/
 
 | 계층 | 규칙 |
 |---|---|
-| Controller | 로직 없이 service 호출 · DTO 변환만 한다. 토큰 주인은 `@AuthenticationPrincipal Jwt jwt` → `jwt.getSubject()` 로 얻는다 |
+| Controller | 로직 없이 service 호출 · DTO 변환만 한다. 토큰 주인(회원 번호)은 `@AuthenticationPrincipal Jwt jwt` → `LoginMember.id(jwt)` (`common/`) 로 얻는다. 컨트롤러마다 변환 함수를 따로 만들지 않는다 |
 | REST | URL은 명사, 동작은 HTTP 메서드로 표현한다. 생성 `201`, 삭제 `204`, 목록은 `Page<>` |
 | DTO | `record` + `static from(Entity)`. **Entity를 그대로 응답하지 않는다** |
 | 검증 | 요청 DTO에 `@NotNull` · `@Positive` 등을 달고 Controller에서 `@Valid` 를 붙인다 |

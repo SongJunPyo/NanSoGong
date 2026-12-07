@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.AgentAnalysisSettingRequest;
 import com.nansogong.dto.AgentAnalysisSettingResponse;
 import com.nansogong.dto.AgentWeeklySalesAnalysisResponse;
@@ -56,7 +57,7 @@ public class AgentAnalysisController {
     public ResponseEntity<AgentJobResponse> start(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                   @Valid @RequestBody AgentSalesAnalysisStartRequest request, HttpServletRequest httpRequest) {
         requireStagedRoute(httpRequest, request.stage());
-        AgentJobStartService.Started started = agentAnalysisService.startSales(memberId(jwt), storeId, request);
+        AgentJobStartService.Started started = agentAnalysisService.startSales(LoginMember.id(jwt), storeId, request);
         return ResponseEntity.status(started.created() ? HttpStatus.ACCEPTED : HttpStatus.OK).body(started.job());
     }
 
@@ -73,7 +74,7 @@ public class AgentAnalysisController {
                                              @RequestParam(required = false) List<AgentSalesAnalysisResult.ActionType> actionTypes,
                                              @RequestParam(required = false) Long diagnosisJobId, HttpServletRequest httpRequest) {
         requireStagedRoute(httpRequest, stage);
-        return agentAnalysisService.salesResult(memberId(jwt), storeId, from, to, compareFrom, compareTo, stage, actionTypes, diagnosisJobId);
+        return agentAnalysisService.salesResult(LoginMember.id(jwt), storeId, from, to, compareFrom, compareTo, stage, actionTypes, diagnosisJobId);
     }
 
     @GetMapping("/weekly")
@@ -86,7 +87,7 @@ public class AgentAnalysisController {
     @Operation(summary = "매출 AI 분석 설정 조회",
             description = "로그인한 회원이 이 매장에서 꺼 둔 분석 분류(disabledCategories)를 줍니다. 정한 적이 없으면 빈 배열(모두 켬)과 BALANCED 모드입니다.")
     public AgentAnalysisSettingResponse settings(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
-        return agentAnalysisSettingService.get(memberId(jwt), storeId);
+        return agentAnalysisSettingService.get(LoginMember.id(jwt), storeId);
     }
 
     @PutMapping("/settings")
@@ -95,16 +96,12 @@ public class AgentAnalysisController {
                     + "분석 결과 조회는 이 분류의 원인(causes) · 운영 제안(actions)을 빼고 줍니다. 분석은 매장 단위로 모든 분류를 만들며 이 설정은 AI 호출과 무관합니다.")
     public AgentAnalysisSettingResponse updateSettings(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                        @Valid @RequestBody AgentAnalysisSettingRequest request) {
-        return agentAnalysisSettingService.update(memberId(jwt), storeId, request.disabledCategories(), request.mode());
+        return agentAnalysisSettingService.update(LoginMember.id(jwt), storeId, request.disabledCategories());
     }
 
     private void requireStagedRoute(HttpServletRequest request, AgentSalesAnalysisStage stage) {
         if (request.getRequestURI().endsWith("/staged") && (stage == null || stage == AgentSalesAnalysisStage.COMBINED)) {
             throw AgentAnalysisException.invalid("단계별 진단 또는 운영 제안의 단계를 선택해 주세요");
         }
-    }
-
-    private Long memberId(Jwt jwt) {
-        return Long.valueOf(jwt.getSubject());   // 토큰의 subject = 회원 번호
     }
 }

@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.SalesProfitResponse;
 import com.nansogong.service.SalesProfitService;
 import lombok.RequiredArgsConstructor;
@@ -27,10 +28,6 @@ public class SalesProfitController {
     public SalesProfitResponse profit(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                       @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                                       @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        return salesProfitService.getProfit(memberId(jwt), storeId, from, to);
-    }
-
-    private Long memberId(Jwt jwt) {
-        return Long.valueOf(jwt.getSubject());   // 토큰의 subject = 회원 번호
+        return salesProfitService.getProfit(LoginMember.id(jwt), storeId, from, to);
     }
 }
