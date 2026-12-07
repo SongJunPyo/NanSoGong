@@ -557,7 +557,7 @@ public class PurchaseOrderService {
         Object optionId = line.getProductOptions() == null ? null : line.getProductOptions().get("optionId");
         return new PurchaseQueueResponse.Line(line.getId(), line.getApprovalId(), line.getItemId(), item == null ? null : item.name(),
                 item == null ? null : item.unit(), line.getProductName(), line.getProductRef(), optionId == null ? null : optionId.toString(),
-                line.getQuantity(), line.getUnitsPerOrder(), line.getUnitPrice(), line.getShippingFee(), lineAmount(line));
+                line.getQuantity(), line.getUnitsPerOrder(), line.getUnitPrice(), line.getShippingFee(), lineAmount(line), line.getPurchaseUnit());
     }
 
     /** 주문 대기 업무 키: purchase:queue:store:{매장}:supplier:{거래처}:{만든 시각 ms} (workflow_key 64자 안) */

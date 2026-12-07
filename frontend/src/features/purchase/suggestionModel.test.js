@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ALT_REASON_TEXT, arrivalText, candidateView, checkoutStateText, editLines, jobFailText, jobView, queueSummary, skipText, startOutcome,
+  ALT_REASON_TEXT, arrivalText, candidateView, checkoutStateText, editLines, isManualCandidate, jobFailText, jobView, manualApproveText, manualLines,
+  manualResultBody, manualResultTotal, manualSmsText, queueSummary, skipText, smsHref, startOutcome,
 } from './suggestionModel.js'
 
 const C1 = {
@@ -87,4 +88,56 @@ test('주문서 상태 문구 (#408)', () => {
   assert.equal(checkoutStateText({ state: 'PAID' }), '결제 완료')
   assert.equal(checkoutStateText({ state: 'FAILED', message: '쇼핑몰 연결이 끊겼어요' }), '쇼핑몰 연결이 끊겼어요')
   assert.equal(checkoutStateText({ state: 'FAILED', message: null }), '주문서를 만들지 못했어요')
+})
+
+// ---- 단골 가게 (#423) ----
+
+const MANUAL = {
+  candidateId: 'C1', supplierId: 7, mallKey: null, productRef: null, productName: '우유', optionId: null, optionName: null, sellerName: null,
+  qty: 96, unitsPerOrder: '1000', unitPrice: null, shippingFee: null, expectedArrival: '2026-12-09', checkedAt: null, alternative: null,
+  lineAmount: null, totalAmount: null,
+}
+
+test('단골 가게 줄: 상품 코드가 없으면 단골 가게 줄이고, 금액이 없으면 null 로 둔다 (0원을 만들지 않는다)', () => {
+  const view = candidateView(MANUAL, { suppliers: [{ id: 7, name: '동네우유상회', contact: '010-1234-5678' }] })
+  assert.equal(isManualCandidate(MANUAL), true)
+  assert.equal(isManualCandidate(C1), false)
+  assert.equal(view.manual, true)
+  assert.equal(view.contact, '010-1234-5678')
+  assert.equal(view.total, null)
+  assert.equal(view.shippingFee, null)
+  assert.equal(manualApproveText(view), '승인하고 동네우유상회에 연락하기')
+  assert.equal(manualApproveText({ ...view, total: 249600 }), '승인하고 동네우유상회에 연락하기 · 예상 249,600원')
+})
+
+test('연락 줄: 발주 상세 · 주문 대기 모양을 같은 줄로 바꾸고 끝난 줄은 뺀다', () => {
+  const fromOrder = manualLines({ lines: [
+    { id: 31, itemName: '우유', quantity: '96.000', purchaseUnit: '팩', unitPrice: null, lineStatus: 'ORDERED' },
+    { id: 32, itemName: '원두', quantity: '2', purchaseUnit: '봉', unitPrice: '22000', lineStatus: 'CLOSED_REMAINING' },
+  ] })
+  assert.deepEqual(fromOrder, [{ lineId: 31, itemName: '우유', qty: 96, purchaseUnit: '팩', unitPrice: null }])
+  const fromQueue = manualLines({ lines: [{ lineId: 31, itemName: '우유', qty: 96, purchaseUnit: null, unitPrice: 2600 }] })
+  assert.deepEqual(fromQueue, [{ lineId: 31, itemName: '우유', qty: 96, purchaseUnit: '개', unitPrice: 2600 }])
+})
+
+test('문자 본문 · 주소: 품목 · 수량만, 번호는 숫자만', () => {
+  const body = manualSmsText([{ itemName: '우유', qty: 96, purchaseUnit: '팩' }, { itemName: '생크림', qty: 1200, purchaseUnit: '팩' }])
+  assert.equal(body, '안녕하세요. 주문 부탁드립니다.\n- 우유 96팩\n- 생크림 1,200팩')
+  assert.equal(smsHref('010-1234-5678', '주문'), 'sms:01012345678?&body=%EC%A3%BC%EB%AC%B8')
+})
+
+test('결과 입력 본문: 고치지 않은 줄은 승인 수량 · 예상 단가, 0 은 주문 안 함', () => {
+  const lines = [{ lineId: 31, itemName: '우유', qty: 96, purchaseUnit: '팩', unitPrice: null }, { lineId: 32, itemName: '원두', qty: 2, purchaseUnit: '봉', unitPrice: 22000 }]
+  const body = manualResultBody(lines, { 31: { qty: 80, unitPrice: 2600 }, 32: { qty: 0 } }, 3000)
+  assert.deepEqual(body, { items: [{ purchaseOrderItemId: 31, qty: 80, unitPrice: 2600 }, { purchaseOrderItemId: 32, qty: 0, unitPrice: null }], shippingFee: 3000 })
+  assert.equal(manualResultTotal(lines, { 31: { qty: 80, unitPrice: 2600 }, 32: { qty: 0 } }, 3000), 211000)
+  assert.deepEqual(manualResultBody(lines, { 31: { unitPrice: 2600 } }, '').items[1], { purchaseOrderItemId: 32, qty: 2, unitPrice: 22000 })
+})
+
+test('결과 입력 본문: 단가 없음 · 모두 0 · 음수 수량은 막는다', () => {
+  const lines = [{ lineId: 31, itemName: '우유', qty: 96, purchaseUnit: '팩', unitPrice: null }]
+  assert.throws(() => manualResultBody(lines, {}, ''), /우유 단가/)
+  assert.throws(() => manualResultBody(lines, { 31: { qty: 0 } }, ''), /주문한 품목이 없어요/)
+  assert.throws(() => manualResultBody(lines, { 31: { qty: -1, unitPrice: 1 } }, ''), /0 이상 정수/)
+  assert.equal(manualResultTotal(lines, {}, ''), null)
 })

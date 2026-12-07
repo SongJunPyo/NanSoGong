@@ -44,6 +44,7 @@ public record PurchaseQueueResponse(
      * @param lineId      발주 줄 번호 (품목 빼기에 쓴다)
      * @param approvalId  이 줄을 승인한 결정
      * @param qty         주문할 상품 개수 (구매 단위)
+     * @param purchaseUnit 구매 단위 이름 (예: 팩). 단골 가게 연락 문자 · 결과 입력에 쓴다
      * @param shippingFee 이 후보를 따로 샀을 때의 배송비
      * @param lineAmount  qty × unitPrice (단가를 모르는 단골 가게 줄은 unitPrice · lineAmount 가 null)
      */
@@ -61,6 +62,7 @@ public record PurchaseQueueResponse(
             BigDecimal unitsPerOrder,
             BigDecimal unitPrice,
             BigDecimal shippingFee,
-            BigDecimal lineAmount
+            BigDecimal lineAmount,
+            String purchaseUnit
     ) {}
 }

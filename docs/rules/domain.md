@@ -578,7 +578,7 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
 > #423 · #552 에서 정한 규칙이다. 단골 가게(`MANUAL`)는 오프라인 가게라 앱이 주문을 보내지 않는다. 사장님이 가게에 전화 · 문자로 주문하고 실제 결과를 입력한다.
 
 1. **주문 대기**: 단골 가게 줄 승인은 그 가게의 주문 대기(`MANUAL` · `READY_TO_SEND` · 결제 `PENDING` · 발주 `approval_id` NULL)에 줄로 모인다. 모양 · 잠금 · 하나만 · 금액 · 품목 빼기 · 발주 취소는 [온라인 쇼핑몰 주문 대기](#온라인-쇼핑몰-주문-대기--주문서) 1 · 3 과 같다 (부분 UNIQUE `uq_purchase_order_open_queue` 가 `BROWSER` · `MANUAL` 둘 다). 주문 대기에 들어가는 순간부터 입고 예정으로 센다.
-   - 단가를 모르는 줄이 하나라도 있으면 상품 금액 · 총액이 null 이다. 조회(`GET …/purchase-orders/queues`)는 `orderMethod`(`BROWSER` · `MANUAL`) · `supplierContact`(단골 가게 연락처, 쇼핑몰은 null) · `pricedAmount`(단가를 아는 줄만 더한 금액)를 함께 준다. 연락처는 화면에만 쓴다 (AI 입력 · 로그에 넣지 않는다).
+   - 단가를 모르는 줄이 하나라도 있으면 상품 금액 · 총액이 null 이다. 조회(`GET …/purchase-orders/queues`)는 `orderMethod`(`BROWSER` · `MANUAL`) · `supplierContact`(단골 가게 연락처, 쇼핑몰은 null) · `pricedAmount`(단가를 아는 줄만 더한 금액)를 함께 주고, 줄마다 구매 단위(`purchaseUnit`)를 준다. 연락처는 화면에만 쓴다 (AI 입력 · 로그에 넣지 않는다).
    - [주문서 만들기]는 쇼핑몰 주문 대기만이다 (단골 가게는 409). 결과를 입력하기 전에는 입고 확정을 받지 않는다 (409, 단가가 없을 수 있다).
 2. **결과 입력** `POST /api/stores/{storeId}/purchase-orders/{purchaseOrderId}/manual-result` `{ items[{ purchaseOrderItemId, qty, unitPrice }], shippingFee, orderedAt }` (`checkOwner` 먼저, `PurchaseOrderService.recordManualResult`): 연락해서 실제로 주문한 내용을 넣으면 발주 `REQUESTED` · 결제 `UNKNOWN` 이 된다 (직접 발주와 같다. 확인 없이 `PAID` 금지). 응답은 발주 상세.
    - 단골 가게 주문 대기만 받는다 (아니면 409). **주문 대기에 남은 줄을 모두 보낸다**: 빠진 줄 · 이 발주에 없는 줄 · 같은 줄 두 번은 400 (화면 오류로 빠진 줄과 일부러 안 산 줄을 서버가 구분할 수 없어서).
