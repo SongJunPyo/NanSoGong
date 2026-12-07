@@ -42,6 +42,7 @@ ALLOWED_KEYS = frozenset({
     "suppliername",                             # 거래처 상호
     "accountref",                               # 쇼핑몰 계정 참조값 (계정 정보가 아니다)
     "modelname", "lsmodelname", "runname",      # LangChain 이 붙이는 모델 · 실행 이름
+    "lsexamplename",                            # LangSmith 평가가 붙이는 데이터셋 예시 이름 (evals/)
 })
 
 _WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")    # phoneNumber · phone_number · PHONE → 단어로 나눈다

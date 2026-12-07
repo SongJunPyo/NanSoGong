@@ -264,6 +264,7 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
   - OpenAI(`gpt-5-nano`)도 초안 출력 형식(`RecipeDraft`, json_schema 구조화 출력)을 받아들인다.
   - 구조화 출력은 공용 `StructuredOutput`(`ai/app/structured_output.py`)으로 받는다. 형식 오류 · 모델 거절 · 빈 응답만 기능별 생성 오류로 바꾸고, 네트워크 · API 오류는 그대로 올린다. 그래프마다 같은 처리를 복사하지 않는다.
 - 연결 확인 API는 `/api/ping` 에 넣지 않는다.
+- 실제 모델을 부르는 품질 평가는 `ai/evals/` 에 있고 CI 밖에서 직접 돌린다 ([ai/README.md 품질 평가](../../ai/README.md#품질-평가-langsmith-experiments)). 아래 테스트 규칙과 별개다.
 - 테스트에서는 실제 모델을 호출하지 않는다 (과금). 가짜 모델 · 가짜 실행기를 쓴다. 가짜 실행기는 `ai/tests/fake_executor.py`(주문서 · 주문을 기억하는 메모리 쇼핑몰), 수동 확인은 [목업 쇼핑몰](../../mock/README.md#목업-쇼핑몰)과 데모 쇼핑몰(`demo-mall/`)을 쓴다.
 
 ## AI 기능 검증 기준
