@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.PurchaseSupplierCreateRequest;
 import com.nansogong.dto.PurchaseSupplierResponse;
 import com.nansogong.dto.PurchaseSupplierUpdateRequest;
@@ -34,14 +35,15 @@ public class PurchaseSupplierController {
     @GetMapping
     public Page<PurchaseSupplierResponse> suppliers(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                     @RequestParam(required = false) String name,
+                                                    @RequestParam(required = false) String mallKey,
                                                     @PageableDefault(size = 20, sort = "name") Pageable pageable) {
-        return purchaseSupplierService.getSuppliers(memberId(jwt), storeId, name, pageable);
+        return purchaseSupplierService.getSuppliers(LoginMember.id(jwt), storeId, name, mallKey, pageable);
     }
 
     @GetMapping("/{supplierId}")
     public PurchaseSupplierResponse supplier(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                              @PathVariable Long supplierId) {
-        return purchaseSupplierService.getSupplier(memberId(jwt), storeId, supplierId);
+        return purchaseSupplierService.getSupplier(LoginMember.id(jwt), storeId, supplierId);
     }
 
     /** 거래처 등록. 같은 이름이 이미 있으면 409 */
@@ -49,7 +51,7 @@ public class PurchaseSupplierController {
     @ResponseStatus(HttpStatus.CREATED)
     public PurchaseSupplierResponse create(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                            @Valid @RequestBody PurchaseSupplierCreateRequest request) {
-        return purchaseSupplierService.create(memberId(jwt), storeId, request);
+        return purchaseSupplierService.create(LoginMember.id(jwt), storeId, request);
     }
 
     /** 거래처 수정 (통째로 바꾼다, 비운 칸은 지운다) */
@@ -57,10 +59,6 @@ public class PurchaseSupplierController {
     public PurchaseSupplierResponse update(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                            @PathVariable Long supplierId,
                                            @Valid @RequestBody PurchaseSupplierUpdateRequest request) {
-        return purchaseSupplierService.update(memberId(jwt), storeId, supplierId, request);
-    }
-
-    private Long memberId(Jwt jwt) {
-        return Long.valueOf(jwt.getSubject());   // 토큰의 subject = 회원 번호
+        return purchaseSupplierService.update(LoginMember.id(jwt), storeId, supplierId, request);
     }
 }

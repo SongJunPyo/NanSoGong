@@ -5,8 +5,7 @@ import { SkeletonCard } from '@/components/ui/loading'
 import { useMenuAnalysis } from '@/features/menu/queries'
 import { GROUPS, daysBetween, recentRange } from '@/features/menu/menuModel'
 import { won } from '@/lib/format'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import MenuTabs from '@/features/menu/components/MenuTabs'
 import MenuViewControl from '@/features/menu/components/MenuViewControl'
 import MenuImproveSection from '@/features/menu/components/MenuImproveSection'
@@ -21,9 +20,7 @@ const amount = (value, unit) => value == null ? '확인 불가' : won(Math.round
  * 받지 못한 날(null)은 0으로 보이지 않고 '확인 불가'로 둔다.
  */
 export default function MenuAnalysisPage() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   return <MenuAnalysisContent key={`${memberId}:${epoch}:${storeId}`} />   // 매장이 바뀌면 기간 · 분류 · 펼침을 처음부터
 }
 

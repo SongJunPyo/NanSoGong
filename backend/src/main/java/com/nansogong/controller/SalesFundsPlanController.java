@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.SalesFundsPlanRequest;
 import com.nansogong.dto.SalesFundsPlanResponse;
 import com.nansogong.service.SalesFundsPlanService;
@@ -22,6 +23,6 @@ public class SalesFundsPlanController {
     public SalesFundsPlanResponse get(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
             @Valid @RequestBody SalesFundsPlanRequest request, BindingResult errors) {
         if (errors.hasErrors()) throw new SalesFundsPlanException("입력한 기간·금액·결제일을 확인해 주세요");
-        return funds.get(Long.valueOf(jwt.getSubject()), storeId, request);
+        return funds.get(LoginMember.id(jwt), storeId, request);
     }
 }

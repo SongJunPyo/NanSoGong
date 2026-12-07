@@ -3,6 +3,9 @@ import ProductCard from '@/components/ProductCard';
 import { CATEGORIES, DELIVERY, SORTS, searchProducts } from '@/data/products';
 import HanSearch from '@/malls/hanbaguni/HanSearch';
 import { IS_HANBAGUNI } from '@/mall/config';
+import PickStart from '@/components/PickStart';
+import { PICK_LIMIT } from '@/lib/pick';
+import { pickReturnUrl } from '@/lib/pickReturn';
 
 const PAGE_SIZE = 20;
 
@@ -60,9 +63,10 @@ export default async function SearchPage({ searchParams }) {
   const page = Math.max(1, Number(sp.page) || 1);
   const base = { sword, sorted_type: sort === 'recommend' ? '' : sort, category, delivery, page };
 
+  const pickReturn = pickReturnUrl(sp); // 난소공 "쇼핑몰에서 찾아보기"면 상위 10개만, 페이지 없이
   const all = searchProducts({ keyword: sword, sort, category, delivery });
-  const pages = Math.max(1, Math.ceil(all.length / PAGE_SIZE));
-  const list = all.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const pages = pickReturn ? 1 : Math.max(1, Math.ceil(all.length / PAGE_SIZE));
+  const list = pickReturn ? all.slice(0, PICK_LIMIT) : all.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const heading = sword ? (
     <>
       <span className="text-brand">&apos;{sword}&apos;</span>에 대한 검색결과
@@ -76,6 +80,7 @@ export default async function SearchPage({ searchParams }) {
   return (
     <div className="wrap">
       <h1 className="page-title">{heading}</h1>
+      {pickReturn && <PickStart returnUrl={pickReturn} />}
 
       <div className="flex gap-12">
         <aside aria-label="필터" className="hidden w-[220px] shrink-0 md:block">

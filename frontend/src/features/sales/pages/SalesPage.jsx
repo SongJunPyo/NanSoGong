@@ -11,15 +11,12 @@ import SalesOverviewChart from '../components/SalesOverviewChart'
 import SalesOverviewDateRange from '../components/SalesOverviewDateRange'
 import SalesOverviewSummary from '../components/SalesOverviewSummary'
 import SalesAiSummaryCard from '../components/SalesAiSummaryCard'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import { useStoreDetails } from '@/hooks/useStoreSettings'
 import { todayDateKey } from '@/utils/format'
 
 export default function SalesPage() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   return <Screen title="금융" back={false} tab wide compact>
     <SalesTabs />
     {!memberId ? <Card><P>로그인 후 매출을 조회할 수 있어요.</P><Link to="/login" className="font-bold text-woori-deep">로그인하기</Link></Card>

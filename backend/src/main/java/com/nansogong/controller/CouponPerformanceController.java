@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.CouponPerformancePageResponse;
 import com.nansogong.dto.CouponPerformanceResponse;
 import com.nansogong.dto.CouponRedemptionPageResponse;
@@ -27,7 +28,7 @@ public class CouponPerformanceController {
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false) CouponPeriodStatus status,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
-        return performance.list(Long.valueOf(jwt.getSubject()), storeId, from, to, status, page, size);
+        return performance.list(LoginMember.id(jwt), storeId, from, to, status, page, size);
     }
 
     @GetMapping("/{couponId}/performance")
@@ -35,7 +36,7 @@ public class CouponPerformanceController {
     public CouponPerformanceResponse get(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long couponId,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        return performance.performance(Long.valueOf(jwt.getSubject()), storeId, couponId, from, to);
+        return performance.performance(LoginMember.id(jwt), storeId, couponId, from, to);
     }
 
     @GetMapping("/{couponId}/redemptions")
@@ -44,6 +45,6 @@ public class CouponPerformanceController {
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
-        return performance.events(Long.valueOf(jwt.getSubject()), storeId, couponId, from, to, page, size);
+        return performance.events(LoginMember.id(jwt), storeId, couponId, from, to, page, size);
     }
 }

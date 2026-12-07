@@ -13,8 +13,7 @@ import {
 } from '@/features/sales/profitModel'
 import { cashflowDefaultRange } from '@/utils/cashflow'
 import { formatCashflowSyncedAt } from '@/utils/format'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 
 /**
  * 예상 이익(UF-18 4 · 5단계, 구현-5-5) · 원가율 · 비용 구성(UF-18 3단계, 구현-5-4) — 서버 계산값을 그대로 보여 준다.
@@ -22,9 +21,7 @@ import { useStoreSelection } from '@/store/useStoreSelection'
  * 예상 이익 · 원가율 · 비용 구성은 /sales/profit 응답 하나로 보여 준다. 두 API 를 따로 부르면 다른 시점 값이 섞일 수 있다 (PR #190 리뷰).
  */
 export default function SalesProfitSection() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   if (!memberId) return <Card><P>로그인 후 예상 이익을 조회할 수 있어요.</P><Link to="/login" className="font-bold text-woori-deep">로그인하기</Link></Card>
   if (!storeId) return <Card><P>예상 이익을 조회할 매장을 먼저 선택해 주세요.</P><Link to="/" className="font-bold text-woori-deep">홈에서 매장 선택</Link></Card>
   // 회원 · 세션 · 매장이 바뀌면 기간 · 화면 상태를 처음부터 다시 시작한다
