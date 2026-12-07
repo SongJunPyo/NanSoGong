@@ -4,6 +4,7 @@ import { ArrowRight, BarChart3, ChefHat, ClipboardList, CloudSun, Sparkles, Tick
 import rightMascot from '@/assets/ai-assistant-dock-right.png'
 import leftMascot from '@/assets/ai-assistant-dock-left.png'
 import { useAiAssistantStore } from '@/store/useAiAssistantStore'
+import { useAiJobNoticeStore } from '@/store/useAiJobNoticeStore'
 import { AI_FEATURES, assistantFeature, assistantReducer, initialAssistantState } from './assistantModel'
 import useAssistantPosition from './useAssistantPosition'
 import './assistant.css'
@@ -23,7 +24,15 @@ export default function AiFeatureAssistant() {
   const enabledBefore = useRef(isAssistantEnabled)
   const panelId = useId()
   const currentFeature = assistantFeature(activeGuidedFeature)
-  const { root, bubble, dockSide, dragHandlers, consumeDragClick } = useAssistantPosition(isBubbleOpen, isVisible, () => dispatch({ type: 'CLOSE' }))
+  const notice = useAiJobNoticeStore((state) => state.notice)
+  const clearNotice = useAiJobNoticeStore((state) => state.clearNotice)
+  const closeBubble = () => { dispatch({ type: 'CLOSE' }); if (mode === 'notice') clearNotice() }
+  const { root, bubble, dockSide, dragHandlers, consumeDragClick } = useAssistantPosition(isBubbleOpen, isVisible, closeBubble)
+
+  // AI 작업 완료 알림 (AiJobAlerts): 도우미가 보이는 화면이면 말풍선으로 띄운다
+  useEffect(() => {
+    if (isVisible && notice) dispatch({ type: 'NOTICE' })
+  }, [isVisible, notice])
 
   useEffect(() => {
     dispatch({ type: 'ARRIVE', key: location.key, pathname: location.pathname, guidedTarget: location.state?.guidedTarget })
@@ -37,17 +46,19 @@ export default function AiFeatureAssistant() {
 
   useEffect(() => {
     if (!isVisible || !isBubbleOpen) return
-    const outside = (event) => { if (!root.current?.contains(event.target)) dispatch({ type: 'CLOSE' }) }
+    // 완료 알림은 다른 곳을 눌러도 닫지 않는다 (확인하거나 X 로 닫을 때까지)
+    const outside = (event) => { if (mode !== 'notice' && !root.current?.contains(event.target)) dispatch({ type: 'CLOSE' }) }
     const escape = (event) => {
       // 기존 상세 창이 열렸다면 그 창의 Escape 동작을 우선한다.
       if (event.key !== 'Escape' || document.querySelector('[aria-modal="true"]')) return
       dispatch({ type: 'CLOSE' })
+      if (mode === 'notice') clearNotice()
       if (root.current?.contains(document.activeElement)) trigger.current?.focus({ preventScroll: true })
     }
     document.addEventListener('pointerdown', outside)
     document.addEventListener('keydown', escape)
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
-  }, [isVisible, isBubbleOpen, root])
+  }, [isVisible, isBubbleOpen, root, mode, clearNotice])
 
   useEffect(() => {
     if (isVisible && isBubbleOpen && mode === 'picker') {
@@ -77,7 +88,12 @@ export default function AiFeatureAssistant() {
     return () => { observer.disconnect(); clear(); highlighted?.removeEventListener('click', clear) }
   }, [isVisible, isBubbleOpen, currentFeature, guidedArrivalKey, location.key, mode])
 
-  const close = () => { dispatch({ type: 'CLOSE' }); trigger.current?.focus({ preventScroll: true }) }
+  const close = () => { closeBubble(); trigger.current?.focus({ preventScroll: true }) }
+  const openNotice = () => {
+    const link = notice?.link
+    closeBubble()
+    if (link) navigate(link)
+  }
   const choose = (feature) => {
     dispatch({ type: 'SELECT', featureId: feature.id })
     navigate(feature.to, { state: { guidedTarget: feature.id } })
@@ -87,7 +103,7 @@ export default function AiFeatureAssistant() {
   return <div ref={root} className="ai-feature-assistant" data-dock={dockSide}>
     {isBubbleOpen && <section ref={bubble} id={panelId} aria-label="AI 기능 도우미 안내" className={`assistant-bubble ${mode === 'picker' ? 'assistant-picker' : ''}`}>
       <div className="assistant-header">
-        <h2 ref={mode === 'picker' ? pickerHeading : undefined} tabIndex={mode === 'picker' ? -1 : undefined} className="assistant-picker-heading">{mode === 'picker' ? '필요한 AI 기능을 골라보세요' : currentFeature?.label ?? 'AI 기능 도우미'}</h2>
+        <h2 ref={mode === 'picker' ? pickerHeading : undefined} tabIndex={mode === 'picker' ? -1 : undefined} className="assistant-picker-heading">{mode === 'picker' ? '필요한 AI 기능을 골라보세요' : mode === 'notice' ? notice?.title ?? 'AI 작업이 끝났어요' : currentFeature?.label ?? 'AI 기능 도우미'}</h2>
         <button type="button" onClick={close} aria-label="AI 도우미 말풍선 닫기" className="assistant-close"><X size={16} aria-hidden="true" /></button>
       </div>
       {mode === 'picker' ? <>
@@ -101,7 +117,10 @@ export default function AiFeatureAssistant() {
             </button></li>
           })}
         </ul>
-      </> : <div className="assistant-guidance-content">
+      </> : mode === 'notice' ? <div className="assistant-guidance-content">
+        <p role="status" className="assistant-guidance-text">{notice?.body}</p>
+        {notice?.link && <button type="button" className="assistant-guidance-link" onClick={openNotice}>결과 보러 가기 ›</button>}
+      </div> : <div className="assistant-guidance-content">
         <p role="status" className="assistant-guidance-text">{currentFeature?.guidance}</p>
         {currentFeature && location.pathname !== currentFeature.to.split('#')[0] && <button type="button" className="assistant-guidance-link" onClick={() => choose(currentFeature)}>{currentFeature.goLabel ?? `${currentFeature.label} 화면으로 가기`} ›</button>}
         <button type="button" className="assistant-more" onClick={() => dispatch({ type: 'PICKER' })}>다른 AI 기능 고르기<ArrowRight size={14} aria-hidden="true" /></button>

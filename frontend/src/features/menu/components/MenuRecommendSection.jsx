@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronDown, Sparkles } from 'lucide-react'
 import { Card } from '@/components/common/ui'
@@ -6,6 +6,7 @@ import { SkeletonCard } from '@/components/ui/loading'
 import { Sheet } from '@/components/ui/sheet'
 import AiThinking from '@/components/common/AiThinking'
 import { useNewMenuSuggest, useNewMenuSuggestions } from '../queries'
+import { useAiJobNoticeStore } from '@/store/useAiJobNoticeStore'
 import { newMenuFailureMessage } from '../menuModel'
 import MenuSuggestionDetail from './MenuSuggestionDetail'
 import MenuRecommendationFlow from './MenuRecommendationFlow'
@@ -14,7 +15,7 @@ import MenuRecommendationSheet from './MenuRecommendationSheet'
 
 const ACTION = 'inline-flex min-h-8 shrink-0 items-center justify-center gap-1 rounded-lg bg-white px-2 text-[11px] font-bold text-woori-deep shadow-sm hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue'
 
-/** 선택 → 요청 → 서버 진행 → 결과를 하나의 팝업에서 표시한다. 닫아도 진행을 취소하지 않는다. */
+/** 선택 → 요청 → 서버 진행 → 결과를 하나의 팝업에서 표시한다. 닫거나 화면을 떠나도 진행을 취소하지 않고, 끝나면 AI 도우미가 알린다 (AiJobAlerts). */
 export default function MenuRecommendSection() {
   const list = useNewMenuSuggestions()
   const suggest = useNewMenuSuggest()
@@ -23,6 +24,12 @@ export default function MenuRecommendSection() {
   const [listOpen, setListOpen] = useState(false)
   const [recommendationOpen, setRecommendationOpen] = useState(false)
   const actionRef = useRef(null)
+  const setMenuSheetOpen = useAiJobNoticeStore((state) => state.setMenuSheetOpen)
+  // 팝업이 열려 있으면 결과를 팝업이 보여 주므로 AI 도우미 알림을 띄우지 않는다 (닫거나 화면을 떠나면 알린다)
+  useEffect(() => {
+    setMenuSheetOpen(recommendationOpen)
+    return () => setMenuSheetOpen(false)
+  }, [recommendationOpen, setMenuSheetOpen])
   const failed = ['FAILED', 'CANCELED', 'SUPERSEDED'].includes(suggest.status)
   const showRecommendation = (request) => {
     setRecommendationOpen(true)

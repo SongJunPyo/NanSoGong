@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useStoreScope } from '@/hooks/useStoreScope'
+import { menuJobScope, useAiJobNoticeStore } from '@/store/useAiJobNoticeStore'
 import { menuApi } from '@/api/menu'
 import { AGENT_JOB_FINISHED as FINISHED, pollAgentJob } from '@/utils/agentJob'
 import { loadMenuSuggestionReview } from './menuSuggestionReviewModel'
@@ -210,24 +211,14 @@ export function useMenuSetting() {
   })
 }
 
-/**
- * 신메뉴 추천 작업: 시작 → 작업 진행을 2초마다 조회 → 끝나면 추천 목록을 다시 읽는다.
- * 같은 매장의 추천이 진행 중이면 서버가 그 작업을 돌려준다 (200). 상태는 서버 코드 그대로 쓴다.
- */
-export function useNewMenuSuggest() {
-  const scope = useMenuScope()
+/** 신메뉴 추천 작업 진행: 2초마다 조회하고, 끝난 상태로 바뀔 때 한 번만 추천 목록을 다시 읽는다. 팝업과 화면 밖 알림이 같은 캐시를 쓴다 */
+function useNewMenuSuggestJob(scope, jobId) {
   const client = useQueryClient()
-  const [jobId, setJobId] = useState(null)
-  const start = useMutation({
-    mutationFn: (request) => menuApi.startNewMenuSuggestion(scope.storeId, request),
-    onSuccess: (job) => setJobId(job.jobId),
-  })
-  const job = useQuery({
+  return useQuery({
     queryKey: [...scope.root, 'agent-job', jobId],
     queryFn: async ({ signal }) => {
       const before = client.getQueryData([...scope.root, 'agent-job', jobId])
       const data = await menuApi.getAgentJob(scope.storeId, jobId, { signal })
-      // 끝난 상태로 바뀔 때 한 번만 목록을 다시 읽는다
       if (FINISHED.includes(data.status) && !FINISHED.includes(before?.status)) client.invalidateQueries({ queryKey: [...scope.root, 'new-menu-suggestions'] })
       return data
     },
@@ -235,14 +226,54 @@ export function useNewMenuSuggest() {
     refetchOnWindowFocus: false,
     refetchInterval: pollAgentJob(),
   })
+}
+
+/**
+ * 신메뉴 추천 작업: 시작 → 작업 진행을 2초마다 조회 → 끝나면 추천 목록을 다시 읽는다.
+ * 같은 매장의 추천이 진행 중이면 서버가 그 작업을 돌려준다 (200). 상태는 서버 코드 그대로 쓴다.
+ * 작업 번호를 기기에 남겨 두어 화면을 떠났다 오거나 앱을 다시 열어도 진행 중인 작업을 이어서 보여 준다 (끝나면 useNewMenuSuggestAlert 가 지운다).
+ */
+export function useNewMenuSuggest() {
+  const scope = useMenuScope()
+  const jobScope = menuJobScope(scope.memberId, scope.storeId)
+  const savedJobId = useAiJobNoticeStore((state) => state.menuJobs[jobScope] ?? null)
+  const rememberMenuJob = useAiJobNoticeStore((state) => state.rememberMenuJob)
+  const forgetMenuJob = useAiJobNoticeStore((state) => state.forgetMenuJob)
+  const [jobId, setJobId] = useState(savedJobId)
+  const start = useMutation({
+    mutationFn: (request) => menuApi.startNewMenuSuggestion(scope.storeId, request),
+    onSuccess: (job) => { setJobId(job.jobId); rememberMenuJob(jobScope, job.jobId) },
+  })
+  const job = useNewMenuSuggestJob(scope, jobId)
   const status = start.isPending ? 'STARTING' : start.error ? 'START_FAILED' : job.data?.status ?? (jobId ? 'PENDING' : 'IDLE')
   return {
     status, job: job.data, error: start.error ?? job.error,
     suggestionId: job.data?.status === 'SUCCEEDED' ? job.data.suggestionId : null,
     running: start.isPending || (Boolean(jobId) && !job.isError && !FINISHED.includes(job.data?.status ?? 'PENDING')),
-    start: (request) => { setJobId(null); start.mutate(request) },
-    reset: () => { setJobId(null); start.reset() },
+    start: (request) => { setJobId(null); forgetMenuJob(jobScope); start.mutate(request) },
+    reset: () => { setJobId(null); forgetMenuJob(jobScope); start.reset() },
   }
+}
+
+/**
+ * 화면 밖 알림: 기기에 남은 신메뉴 추천 작업을 어느 화면에서든 계속 확인하고, 끝나면 onFinished(job) 를 한 번 부른다.
+ * 작업이 없거나(404) 권한이 없으면(403) 알리지 않고 남은 번호만 지운다.
+ */
+export function useNewMenuSuggestAlert(onFinished) {
+  const scope = useMenuScope()
+  const jobScope = menuJobScope(scope.memberId, scope.storeId)
+  const jobId = useAiJobNoticeStore((state) => state.menuJobs[jobScope] ?? null)
+  const forgetMenuJob = useAiJobNoticeStore((state) => state.forgetMenuJob)
+  const job = useNewMenuSuggestJob(scope, jobId)
+  const finished = FINISHED.includes(job.data?.status) ? job.data : null
+  useEffect(() => {
+    if (!jobId) return
+    // 작업이 없거나 권한이 없을 때만 지운다. 네트워크 오류면 남겨 두고 다음에 앱을 열 때 다시 확인한다
+    if ([403, 404].includes(job.error?.status)) { forgetMenuJob(jobScope, jobId); return }
+    if (!finished || finished.jobId !== jobId) return
+    forgetMenuJob(jobScope, jobId)
+    onFinished(finished)
+  }, [jobId, jobScope, finished, job.error, forgetMenuJob, onFinished])
 }
 
 // ---- AI 메뉴 개선 추천 (UF-16 2단계, #138 · #185) ----
