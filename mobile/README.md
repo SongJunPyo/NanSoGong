@@ -49,7 +49,7 @@ keyPassword=...
 
 - Android 1.1 APK는 GitHub Releases의 `android-v1.1` 릴리스에서 `NanSoGong-android-1.1.apk`를 받습니다. 게시 전에는 릴리스가 보이지 않습니다.
 - 게시된 APK의 SHA-256은 `F848012BEC6D62613E5ABEE232BDF8757F1097101384338F9F81AFEFBC029553`입니다. PC에서 `Get-FileHash NanSoGong-android-1.1.apk -Algorithm SHA256`으로 비교합니다.
-- Android SDK가 설치된 Windows PC에서는 `powershell -File mobile/scripts/verify-release-apk.ps1 -ApkPath NanSoGong-android-1.1.apk -ExpectedHash <위 SHA-256>`로 해시·v2 서명·배포 서명 인증서·앱 ID·버전을 함께 확인합니다. 앱 ID와 버전은 `android/app/build.gradle` 값과 비교합니다. 스크립트는 Windows 전용입니다(`apksigner.bat`, `aapt.exe` 사용).
+- Android SDK가 설치된 Windows PC에서는 `powershell -File mobile/scripts/verify-release-apk.ps1 -ApkPath NanSoGong-android-1.1.apk -ExpectedHash <위 SHA-256>`로 해시·v2 서명·배포 서명 인증서·앱 ID·버전을 함께 확인합니다. 앱 ID와 버전은 지금 받아 둔 코드의 `android/app/build.gradle` 값과 비교하므로, 현재 `build.gradle` 버전의 APK만 확인됩니다(버전을 올린 뒤에는 이전 APK가 버전 불일치로 실패합니다). 스크립트는 Windows 전용입니다(`apksigner.bat`, `aapt.exe` 사용).
 - 휴대폰으로 APK를 받아 열면 "출처를 알 수 없는 앱" 허용을 묻습니다. 허용하고 설치합니다. 기존 1.0 앱은 삭제하지 않고 같은 APK를 열어 업데이트합니다.
 - PC에 USB로 연결했다면 `adb install -r NanSoGong-android-1.1.apk`로 설치·업데이트할 수 있습니다. 1.0과 1.1은 같은 배포 서명 인증서로 서명되어 있어 삭제 없이 업데이트됩니다. 인증서 SHA-256은 검증 스크립트가 확인합니다. 업데이트가 실패하면 기존 앱을 삭제하기 전에 릴리스 담당자에게 확인합니다.
 

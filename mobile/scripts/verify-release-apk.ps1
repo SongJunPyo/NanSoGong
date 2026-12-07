@@ -18,9 +18,9 @@ if ($actualHash -ne $ExpectedHash.Trim()) {
 
 # 앱 ID와 버전은 build.gradle 값과 비교해 릴리스마다 스크립트를 고치지 않게 한다
 $gradle = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\android\app\build.gradle') -Raw
-$appId = [regex]::Match($gradle, 'applicationId\s+"([^"]+)"').Groups[1].Value
-$versionCode = [regex]::Match($gradle, 'versionCode\s+(\d+)').Groups[1].Value
-$versionName = [regex]::Match($gradle, 'versionName\s+"([^"]+)"').Groups[1].Value
+$appId = [regex]::Match($gradle, 'applicationId\s*=?\s*"([^"]+)"').Groups[1].Value
+$versionCode = [regex]::Match($gradle, 'versionCode\s*=?\s*(\d+)').Groups[1].Value
+$versionName = [regex]::Match($gradle, 'versionName\s*=?\s*"([^"]+)"').Groups[1].Value
 if (-not $appId -or -not $versionCode -or -not $versionName) {
     throw 'build.gradle에서 applicationId, versionCode, versionName을 읽지 못했습니다.'
 }
