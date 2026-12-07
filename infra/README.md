@@ -2,14 +2,14 @@
 
 | | dev (작게) | prod |
 |---|---|---|
-| 구성 | EC2 t4g.medium **1대**에서 docker compose (화면 nginx · 서버 · Redis · 목업 · AI API · AI 워커 · Prometheus · Grafana) + DB 는 팀 공용 온프레미스 PostgreSQL 17 | CloudFront · S3 · ALB · WAF · ASG(Graviton 2대, 서버마다 Spring · AI API · AI 워커 컨테이너) · RDS Multi-AZ · ElastiCache 2노드 · NAT 2개 · KMS 키 |
+| 구성 | EC2 t4g.medium **1대**에서 docker compose (화면 nginx · 서버 · Redis · 목업 · AI API · AI 워커 · Prometheus · Grafana) + DB 는 팀 공용 온프레미스 PostgreSQL 17 + 브라우저 실행기 EC2 t4g.medium 1대 | CloudFront · S3 · ALB · WAF · ASG(Graviton 2대, 서버마다 Spring · AI API · AI 워커 컨테이너) · RDS Multi-AZ · ElastiCache 2노드 · NAT 2개 · KMS 키 · 브라우저 실행기 EC2 t4g.medium 1대 (ASG 밖) |
 | 템플릿 (스택) | `cloudformation/dev.yml` (`nansogong-dev`) | `cloudformation/prod.yml` (`nansogong-prod`, 스택 하나) |
 | 배포 시점 | `dev` 머지 | `main` 머지 + 승인 |
 | 배포 방식 | Actions → SSM Run Command → `dev/update.sh` (ECR 이미지로 compose 갱신) | Actions(`deploy-prod.yml`) → CodeDeploy (`codedeploy/appspec.yml`, 한 대씩 교체 · 실패 시 자동 롤백) |
 | Spring 프로필 | `dev` (Redis 는 같은 EC2 의 컨테이너, DB 는 온프레미스) | `aws,prod` |
 | 비밀값 (Secrets Manager) | `nansogong/dev` | `nansogong/prod` + `nansogong/prod/db`(prod 스택이 자동 생성) |
 | 접속 | `http://<고정 IP>` (팀원 IP 만 허용) | `https://<도메인>` |
-| 하루 비용(대략) | $1.2 (OpenSearch 를 켜면 +$1.4) | $8.8 (모니터링 서버 +$0.6, OpenSearch +$1.4) |
+| 하루 비용(대략) | $2.2 (실행기 $1.0 포함, OpenSearch 를 켜면 +$1.4) | $9.8 (실행기 $1.0 포함, 모니터링 서버 +$0.6, OpenSearch +$1.4) |
 
 두 환경은 리소스 · 비밀값 · 배포 권한을 하나도 같이 쓰지 않습니다. 이미지 저장소(ECR)만 공용이고, dev 에서 검증한 이미지를 그대로 prod 에 씁니다.
 dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · HTTPS 인증서 · DNS 같은 문제는 dev 에서 드러나지 않습니다.** prod 를 발표 전에 미리 띄워 리허설로 확인합니다.
@@ -20,13 +20,14 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 
 | 파일 | 용도 |
 |---|---|
-| `cloudformation/shared.yml` | (계정에 한 번) ECR 저장소 `nansogong-api` · `nansogong-web` · `nansogong-ai`, AWS Budgets $100 알림, GitHub OIDC 공급자, 빌드 역할 `nansogong-build` |
-| `cloudformation/prod.yml` | prod 전체를 스택 하나로. ① 네트워크: VPC, public · private · data 서브넷 (각 2개 가용 영역), NAT 2개, 보안 그룹 (CloudFront → ALB → 서버 → RDS · Redis) ② 데이터: RDS PostgreSQL 17 Multi-AZ (timezone=Asia/Seoul), ElastiCache Redis 7.1 2노드(TLS), DB 비밀번호 자동 생성 ③ 앱: ALB(HTTPS) · WAF · ASG(t4g, arm64) · CodeDeploy · S3(화면 · 배포 묶음) · CloudFront · Route 53 · CloudWatch 알람, 배포 역할 `nansogong-deploy-prod` |
-| `cloudformation/dev.yml` | dev EC2 1대 (Docker · compose 설치, 고정 IP, SSM 접속, ECR · `nansogong/dev` 읽기 권한), 배포 역할 `nansogong-deploy-dev` |
+| `cloudformation/shared.yml` | (계정에 한 번) ECR 저장소 `nansogong-api` · `nansogong-web` · `nansogong-ai` · `nansogong-executor`, AWS Budgets $100 알림, GitHub OIDC 공급자, 빌드 역할 `nansogong-build` |
+| `cloudformation/prod.yml` | prod 전체를 스택 하나로. ① 네트워크: VPC, public · private · data 서브넷 (각 2개 가용 영역), NAT 2개, 보안 그룹 (CloudFront → ALB → 서버 → RDS · Redis) ② 데이터: RDS PostgreSQL 17 Multi-AZ (timezone=Asia/Seoul), ElastiCache Redis 7.1 2노드(TLS), DB 비밀번호 자동 생성 ③ 앱: ALB(HTTPS) · WAF · ASG(t4g, arm64) · CodeDeploy · S3(화면 · 배포 묶음) · CloudFront · Route 53 · CloudWatch 알람, 배포 역할 `nansogong-deploy-prod` ④ 브라우저 실행기 EC2 1대 (보안 그룹 · 역할 · 자동 복구 알람 · 전용 CodeDeploy 배포 그룹) |
+| `cloudformation/dev.yml` | dev EC2 1대 (Docker · compose 설치, 고정 IP, SSM 접속, ECR · `nansogong/dev` 읽기 권한), 배포 역할 `nansogong-deploy-dev`, 브라우저 실행기 EC2 1대 |
 | `secrets/` | 서버 비밀값(API 키 · JWT 등)을 콘솔에서 넣는 방법과 붙여넣을 JSON 틀 (`secrets/README.md`) |
 | `codedeploy/` | prod 배포 설명서(`appspec.yml`)와 단계별 스크립트 (끄기 → 이미지 받기 → 비밀값으로 실행 → 헬스체크). `deploy-prod.sh` 는 Actions(`deploy-prod.yml`)가 main 최신의 서버 · AI 이미지를 기다렸다가 짝으로 묶어 배포하는 스크립트 |
 | `dev/update.sh` | dev EC2 에서 최신 설정 · 이미지로 compose 다시 띄우기 |
 | `dev/run-remote.sh` | Actions 가 dev EC2 의 `update.sh` 를 SSM 으로 원격 실행 |
+| `executor/` | 브라우저 실행기 배포: `run.sh`(실행기 EC2 에서 컨테이너 다시 띄우기) · `image-tag.sh`(이미지 태그) · `run-remote.sh`(dev, SSM) · `codedeploy/`(prod 실행기 배포 묶음) |
 | `demo-data/` | 발표용 데모 데이터 SQL 과 넣기 스크립트 (`demo-data/README.md`) |
 | `ai-db/init.sh` | AI 작업 저장소(Postgres `ai` 스키마)와 Python 전용 계정 만들기. 내 PC `local`, prod `aws`(배포 때 `start.sh` 가 실행). dev 는 compose 의 `ai-db-init` (`docs/rules/db.md` AI 작업 저장소) |
 
@@ -34,8 +35,8 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 
 | 역할 | 만드는 스택 | 쓸 수 있는 곳 | 권한 | GitHub 에 넣을 곳 (스택 출력) |
 |---|---|---|---|---|
-| `nansogong-build` | shared | `dev` · `main` 브랜치 | ECR 세 저장소에 이미지 올리기 · `deploy-prod` 의 이미지 확인 | 저장소 Variables `AWS_BUILD_ROLE_ARN` (`BuildRoleArn`) |
-| `nansogong-deploy-dev` | dev | Environment `dev` | dev EC2 에 SSM 명령 보내기 | Environment `dev` → `AWS_DEPLOY_ROLE_ARN` (`DeployRoleArn`) |
+| `nansogong-build` | shared | `dev` · `main` 브랜치 | ECR 네 저장소에 이미지 올리기 · `deploy-prod` 의 이미지 확인 | 저장소 Variables `AWS_BUILD_ROLE_ARN` (`BuildRoleArn`) |
+| `nansogong-deploy-dev` | dev | Environment `dev` | dev EC2 · dev 실행기 EC2 에 SSM 명령 보내기 | Environment `dev` → `AWS_DEPLOY_ROLE_ARN` (`DeployRoleArn`) |
 | `nansogong-deploy-prod` | prod | Environment `prod` | CodeDeploy 배포 · 화면 S3 업로드 · CloudFront 캐시 비우기 | Environment `prod` → `AWS_DEPLOY_ROLE_ARN` (`DeployRoleArn`) |
 
 역할 이름이 정해져 있어서, 스택 검토 화면에서 **"사용자 지정 이름으로 IAM 리소스를 생성할 수 있음을 승인합니다"** 를 체크해야 만들어집니다 (shared · dev · prod).
@@ -60,7 +61,7 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
    - `BudgetEmail`: 예산 알림 메일 / `GitHubRepository`: `SongJunPyo/NanSoGong`
    - `CreateGitHubOidcProvider`: IAM > 자격 증명 공급자에 `token.actions.githubusercontent.com` 이 **이미 있으면 `false`**, 없으면 `true`
    - IAM 승인 체크 → 만든 뒤 출력 `BuildRoleArn` 을 GitHub 저장소 Settings > Secrets and variables > Actions > Variables 의 `AWS_BUILD_ROLE_ARN` 에
-   - 이미 만든 스택에 새 ECR 저장소(`nansogong-ai`)를 추가할 때: 스택 선택 > **업데이트** > **현재 템플릿 교체** > `shared.yml` 업로드 > 입력값은 그대로 > IAM 승인 체크 → 제출
+   - 이미 만든 스택에 새 ECR 저장소(`nansogong-ai` · `nansogong-executor`)를 추가할 때: 스택 선택 > **업데이트** > **현재 템플릿 교체** > `shared.yml` 업로드 > 입력값은 그대로 > IAM 승인 체크 → 제출
 5. GitHub 저장소 Settings > Environments: `dev`, `prod` 생성. `prod` 에는 **Required reviewers** 와 **Deployment branches: `main` 만**
 
 ## dev 만들기 (약 1시간)
@@ -70,7 +71,9 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
    - `VpcId`: 기본 VPC / `SubnetId`: 기본 VPC 의 서브넷 아무거나 / `AllowedCidr`: `<내 IP>/32` (https://checkip.amazonaws.com)
    - IAM 승인 체크
    - 팀원 IP 는 EC2 > 보안 그룹 `nansogong-dev` > 인바운드 규칙 편집에서 HTTP 80 으로 한 줄씩 추가
-3. 스택 출력을 GitHub Environment `dev` 의 Variables 에: `DeployRoleArn` → `AWS_DEPLOY_ROLE_ARN`, `InstanceId` → `DEV_INSTANCE_ID`
+   - 실행기 EC2 `nansogong-dev-executor` 도 함께 생긴다 ([브라우저 실행기](#브라우저-실행기-playwright--chromium))
+3. 스택 출력을 GitHub Environment `dev` 의 Variables 에: `DeployRoleArn` → `AWS_DEPLOY_ROLE_ARN`, `InstanceId` → `DEV_INSTANCE_ID`, `ExecutorInstanceId` → `DEV_EXECUTOR_INSTANCE_ID`
+   비밀 `nansogong/dev` 에 `EXECUTOR_BASE_URL` = `http://<출력 ExecutorPrivateIp>:10000` (AI 워커 → 실행기)
    온프레미스 DB 방화벽에 스택 출력 `Url` 의 고정 IP 를 `/32` 로 허용한다 (그 IP 하나만)
 4. EC2 > 인스턴스 > `nansogong-dev` > 연결 > **Session Manager** 로 접속해서
    ```bash
@@ -93,12 +96,13 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 1. 비밀값 `nansogong/prod`: [`secrets/README.md`](secrets/README.md) 대로 (`secrets/prod.example.json`). DB · Redis 값은 넣지 않는다
    - AI 키 `AI_SERVICE_TOKEN` · `INTERNAL_API_TOKEN` · `AI_DB_PASSWORD` 가 없으면 서버가 뜨지 않아 배포가 실패한다. RDS 의 `ai` 스키마 · `ai_app` 계정은 배포 때 자동으로 만든다
 2. 스택 `nansogong-prod` (`prod.yml`, 40~50분: RDS Multi-AZ 20~30분 + CloudFront 10~20분)
-   - 입력: `Environment=prod`, `DomainName=<도메인>`, `ApiDomainName=api.<도메인>`, `HostedZoneId`(드롭다운), `AlbCertificateArn=<서울 인증서>`, `CloudFrontCertificateArn=<버지니아 인증서>`, `AlarmEmail=<메일>`. 나머지는 기본값
+   - 입력: `Environment=prod`, `DomainName=<도메인>`, `ApiDomainName=api.<도메인>`, `HostedZoneId`(드롭다운), `AlbCertificateArn=<서울 인증서>`, `CloudFrontCertificateArn=<버지니아 인증서>`, 알람 받을 곳 `SlackWorkspaceId` · `SlackChannelId` ([CloudWatch 알람 → 슬랙](#cloudwatch-알람--슬랙-prod)). 나머지는 기본값
    - 예전 데이터로 시작하려면 `DbSnapshotIdentifier` 에 RDS 스냅숏 이름을 넣는다. 비우면 빈 DB ([스냅숏에서 복원](#스냅숏에서-복원-prod))
    - 만들기 전 확인: VPC > 관리형 접두사 목록에서 `com.amazonaws.global.cloudfront.origin-facing` 의 ID 가 `CloudFrontPrefixListId` 기본값(`pl-22a6434b`)과 같은지
    - 스택 옵션 > **스택 실패 옵션: "성공적으로 프로비저닝된 리소스 보존"** 을 권장. 중간(예: CloudFront)에서 실패해도 다 만든 RDS 등을 지우지 않아서, 원인을 고친 뒤 스택 **업데이트**로 이어 갈 수 있다 (기본값이면 전부 지우고 처음부터 다시)
    - IAM 승인 체크
    - 실패하면 이벤트 탭의 `CREATE_FAILED` 사유 확인. PostgreSQL 버전 오류면 RDS > 데이터베이스 생성 화면의 엔진 버전 목록에서 17.x 를 확인해 `DbEngineVersion` 에
+   - 실행기 EC2 `nansogong-prod-executor` 도 함께 생긴다 ([브라우저 실행기](#브라우저-실행기-playwright--chromium))
 
 3. prod 스택 출력값을 GitHub Environment `prod` 의 Variables 에
 
@@ -111,6 +115,8 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
    | `WEB_BUCKET` | `WebBucket` |
    | `CF_DISTRIBUTION_ID` | `DistributionId` |
 
+   `ExecutorDeploymentGroup` 은 Environment 가 아니라 **저장소 Variables** 의 `CODEDEPLOY_EXECUTOR_GROUP` 에 넣는다 (환경이 없는 prepare 잡도 읽는다. 없으면 실행기 배포만 건너뛴다)
+
 4. Actions 의 `deploy-prod` 를 **Run workflow (force 켜짐)** → 승인 → CodeDeploy 첫 배포 → 화면 S3 업로드
    - 🚨 스택을 지웠다가 다시 만든 경우에도 반드시 force 로 실행한다. GitHub 배포 기록은 예전 스택에 배포한 것이 남아 있어서, 그냥 main 머지만 하면 "바뀐 것 없음"으로 보고 새 스택에 아무것도 깔지 않는다 (서버는 비어 있고 화면 버킷도 비어 있다)
 5. 데모 데이터: EC2 > prod 서버 한 대 > 연결 > Session Manager → `sudo bash /opt/nansogong/deploy/demo-data/load.sh aws`
@@ -119,7 +125,7 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
    - `https://<도메인>` 접속 · 로그인
    - `https://<도메인>/api/...` 응답 (`/actuator/*` 는 밖에서 403 이 정상)
    - CodeDeploy 콘솔에서 배포 성공, CloudWatch Logs `/nansogong/prod/api` 에 서버 로그
-   - CloudWatch 알람 메일 구독 확인 (메일의 인증 링크를 눌러야 받기 시작)
+   - CloudWatch 알람이 슬랙 채널로 오는지 확인 ([CloudWatch 알람 → 슬랙](#cloudwatch-알람--슬랙-prod)의 테스트 명령)
 7. 장애 리허설
    - EC2 한 대 강제 종료 → ASG 가 새 서버를 띄우고 CodeDeploy 가 자동으로 마지막 버전을 깐다
    - RDS > 재부팅 > "장애 조치로 재부팅" → Standby 로 전환되는 동안(1~2분) 서버가 다시 연결되는지
@@ -134,6 +140,7 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 | 설정 반영 | `update.sh` | Session Manager → `sudo bash /opt/nansogong/infra/monitoring/up.sh` |
 
 - 상황판은 둘이다: **난소공 서버 현황**(서버가 살아 있나)과 **난소공 운영 현황**(매장들이 서비스를 제대로 쓰고 있나, [아래](#운영-현황-상황판))
+- 문제가 생기면 슬랙 비공개 채널로 알린다 ([슬랙 알림](#슬랙-알림))
 - **난소공 서버 현황**은 "한눈에 보기" 만 펼쳐져 있고, 나머지 줄은 제목을 눌러 연다
 
   | 줄 | 내용 | 데이터 |
@@ -184,6 +191,88 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 - AI 워커 지표는 [`ai/app/metrics.py`](../ai/app/metrics.py) 가 포트 9101 로 내보낸다. dev 는 compose 안에서 `ai-worker:9101`, prod 는 앱 서버마다 워커 `9101` 을 모니터링 서버만 읽는다 (보안 그룹 `AppFromMonitoringAiWorkerIngress`). prod 의 AI API 서버(8000) 지표는 읽지 않는다 (포트를 열면 작업 API 도 열린다). 비용은 계산하지 않는다 (LangSmith 에서 본다)
 - 🚨 prod 모니터링 서버는 아직 업무 DB 를 읽지 못한다 (모니터링 서버 → RDS 보안 그룹 규칙과 계정이 없다). 같은 프로비저닝 폴더를 쓰므로 prod Grafana 에는 이 데이터 소스가 연결 실패로 보인다
 - dev DB 에 SSL 이 필요하면 비밀 `nansogong/dev` 에 `GRAFANA_DB_SSLMODE` = `require` 를 넣는다 (기본 `disable`)
+
+### 슬랙 알림
+
+Grafana 알림이 문제를 찾으면 슬랙 **비공개 채널**로 보낸다. 규칙 · 보낼 곳은 [`monitoring/grafana/provisioning/alerting/`](../monitoring/grafana/provisioning/alerting/) 에 있다 (화면에서 고칠 수 없다).
+
+| 알림 | 데이터 | 기준 |
+|---|---|---|
+| 서버 응답 없음 | Prometheus | `nansogong-api` 수집 실패가 2분 넘게 계속 |
+| 서버 5xx 비율 높음 | Prometheus | 5분 5xx 비율 5% 초과가 5분 계속 (5분 5xx 3건 미만은 제외) |
+| 멈춘 AI 작업 | 업무 DB | 상황판 "AI 작업 실패 · 멈춤" 의 멈춤 기준, 매장별 |
+| 처리가 필요한 발주 · 쿠폰 실행 | 업무 DB | 상황판 "발주 · 쿠폰 실행 문제" 의 "처리 필요" 기준, 매장별 |
+| 늦은 정기 작업 | 업무 DB | 상황판 "늦은 정기 작업" 과 같은 목록 · 허용 시간, 5분 계속 |
+
+- 같은 알림은 한 메시지로 묶고, 풀리지 않으면 4시간마다 다시 보낸다. 풀리면 "✅ 해결" 메시지를 보낸다
+- 메시지에는 환경(`local` · `dev` · `prod`), 매장 번호, 건수, 작업 이름만 넣는다. 매장 이름 · 개인정보는 넣지 않는다
+- 상황판 쿼리 기준을 바꾸면 `rules.yml` 의 같은 쿼리도 고친다. 새 정기 작업도 두 곳 모두에 추가한다
+- 🚨 prod 모니터링 서버는 아직 업무 DB 를 읽지 못해서 업무 DB 알림 3개는 prod 에서 울리지 않는다 (연결 실패는 알리지 않게 했다)
+
+| | dev | prod | 내 PC |
+|---|---|---|---|
+| 켜기 | 비밀 `nansogong/dev` 에 `SLACK_WEBHOOK_URL` → `update.sh` | 비밀 `nansogong/prod/monitoring` 에 `SLACK_WEBHOOK_URL` → `up.sh` | `docker compose --profile monitoring up -d` |
+| 없으면 | 알림이 Grafana 화면(Alerting)에만 보인다 | 같음 | 목업 서버로 보낸다 → http://localhost:8089/__admin/requests |
+
+**Webhook 만들기** (슬랙 워크스페이스에 앱을 추가할 권한 필요): 비공개 채널 만들기 → https://api.slack.com/apps 에서 앱 만들기 → Incoming Webhooks 켜기 → Add New Webhook → 채널 고르기 → 주소 복사
+
+**직접 확인하기 (내 PC)**
+
+1. `docker compose --profile monitoring up -d` → http://localhost:3000 > Alerting > Contact points > `슬랙 운영 알림` > **Test**
+2. 목업 서버 기록(http://localhost:8089/__admin/requests)에 `/slack-test` 요청이 왔는지 본다
+3. 문제 상황 만들기: `docker compose stop app` → 2분 뒤 "서버 응답 없음", `docker compose start app` → 해결 메시지. 🚨 DB 를 바꿔 확인할 때는 app 의 `DB_URL` 이 **로컬 DB** 인지 먼저 확인한다
+4. 실제 슬랙으로 보려면 `.env` 에 테스트 채널의 `SLACK_WEBHOOK_URL` 을 넣고 `docker compose --profile monitoring up -d grafana`
+
+### CloudWatch 알람 → 슬랙 (prod)
+
+prod 스택의 CloudWatch 알람 6개(정상 서버 없음 · 비정상 서버 · 5xx · RDS CPU · RDS 저장 공간 · 실행기 자동 복구)는 SNS 주제 `nansogong-prod-alarms` → **Amazon Q Developer in chat applications**(옛 AWS Chatbot) → 슬랙 비공개 채널로 온다. 모니터링 서버(Grafana)가 꺼져 있어도 온다.
+
+**처음 한 번** (슬랙 워크스페이스에 앱을 추가할 권한 필요)
+
+1. 슬랙: 비공개 채널을 만들고 채널에서 `/invite @Amazon Q`
+2. AWS 콘솔 > Amazon Q Developer in chat applications > 채팅 클라이언트 구성 > Slack > 워크스페이스 허용 → 화면의 **워크스페이스 ID** 복사 (`T…`)
+3. 슬랙: 채널 이름 우클릭 > 링크 복사 → 주소 끝의 **채널 ID** (`C…`)
+4. prod 스택 업데이트: `SlackWorkspaceId` · `SlackChannelId` 입력. 메일도 계속 받으려면 `AlarmEmail` 을 남기고, 슬랙만 쓰려면 비운다
+
+**테스트** (실제 장애 없이 알람 상태만 바꾼다. 다음 평가 때 실제 상태로 돌아오며 해결 메시지가 온다)
+
+```bash
+aws cloudwatch set-alarm-state --profile nansogong --region ap-northeast-2 \
+  --alarm-name nansogong-prod-unhealthy-host --state-value ALARM --state-reason "슬랙 연동 테스트"
+```
+
+- 채널에서 봇으로 AWS 명령을 쓰지 않는다. 가드레일을 `CloudWatchReadOnlyAccess` 로 좁혔다
+- dev 에는 CloudWatch 알람이 없다. dev 는 Grafana [슬랙 알림](#슬랙-알림)만 쓴다
+
+## 브라우저 실행기 (Playwright · Chromium)
+
+승인된 주문을 브라우저로 수행하는 서버입니다. 조건 없이 항상 1대를 만듭니다.
+
+| | dev | prod |
+|---|---|---|
+| 위치 | 기본 VPC 서브넷 (공인 IP 로 밖에 나감, 들어오는 연결은 막힘) | AZ A private 서브넷, ASG 밖 (NAT 로 밖에 나감) |
+| 들어옴 | dev 서버 → 10000 | Spring(앱 보안 그룹) → 10000 |
+| 나감 | dev 서버 8080 (Spring `/executor/**`) · HTTPS 443 | HTTPS 443 만 (NAT A). Spring 은 외부 ALB `https://<ApiDomainName>/executor/**` |
+| DB · Redis | 닿지 않음 | RDS · ElastiCache 보안 그룹에 넣지 않음 |
+| 역할 권한 | SSM 접속 · ECR 받기 · 로그 쓰기 (Secrets Manager 없음) | 같음 + 배포 묶음 S3 읽기 |
+| 장애 | 수동 재시작 | 시스템 상태 검사 실패 → 자동 복구 알람 `nansogong-prod-executor-recover` |
+| 배포 | `dev` 머지 → `ai.yml` 이 이미지 빌드 → SSM 으로 `executor/run.sh` (`DEV_EXECUTOR_INSTANCE_ID`) | `main` 머지 → `deploy-prod.yml` 이 전용 CodeDeploy 배포 그룹 `nansogong-prod-executor` 로 (앱 배포와 따로 → 진행 중인 주문의 브라우저가 꺼지지 않음) |
+| 로그 | `/nansogong/dev/executor` | `/nansogong/prod/executor` |
+
+- 실행기는 10000 에서 받고, Spring 은 `SPRING_BASE_URL` 의 `/executor/**` 로 부릅니다 ([ai/README.md 브라우저 실행기](../ai/README.md#브라우저-실행기-executor-462)). Spring 이 실행기 주소를 아는 방법만 미정입니다 (#408)
+  - dev: `http://<dev 서버 사설 IP>:8080` (dev 보안 그룹이 실행기에만 8080 을 연다)
+  - prod: `https://<ApiDomainName>` = 외부 ALB. 실행기 EC2(AZ A) → NAT A → ALB 443 으로 돌아 들어온다. 내부 ALB 를 따로 두지 않는다 (월 약 $16 절약)
+    - ALB 보안 그룹 443 에 NAT A 고정 IP 추가, 리스너 규칙은 NAT A IP 의 `/executor/*` 만 앱으로 넘기고 나머지 `/executor/*` 는 403
+    - WAF 는 같은 조건(`AllowExecutorFromNatA`)을 먼저 허용한다 (결과 보고의 화면 글을 공용 규칙이 오인하지 않게)
+    - 🚨 NAT A 는 AZ A 앱 서버도 같이 쓴다. IP 만 믿지 않고 Spring 이 `X-Command-Token` 을 확인한다
+- 이미지: ECR `nansogong-executor`, 태그 `exec-<지문>` (`executor/image-tag.sh`, `ai/Dockerfile.executor` 와 그 COPY 대상만으로 만든다). 프롬프트 · 그래프만 바뀐 AI 배포는 실행기를 다시 띄우지 않는다
+- `executor/run.sh` 는 같은 이미지 · 같은 설정으로 떠 있으면 그대로 둔다. 바뀌었으면 처리 중인 명령을 최대 40초 기다려 끄고 새로 띄운 뒤 `/health` 를 확인한다
+- 설정은 스택이 만든 `/etc/nansogong/infra.env` (`SPRING_BASE_URL` · 쇼핑몰 주소 · 포트 · 로그 그룹, 비밀값 없음)
+  - 🚨 UserData 라서 EC2 를 처음 켤 때 한 번만 쓴다. 스택 입력(쇼핑몰 주소 등)을 바꾼 뒤에는 Session Manager 로 파일을 고치고 `sudo bash /opt/nansogong/executor-deploy/run.sh <태그>`(prod) 를 다시 실행하거나, EC2 를 다시 만든다
+- 메타데이터(IMDS) hop limit 1 은 **실행기 EC2 에만** 겁니다. 호스트만 IAM 역할을 쓸 수 있고, 컨테이너(브라우저) 안에서는 못 씁니다. 브라우저가 뚫려도 IAM 키가 새지 않습니다
+  - 컨테이너를 `--network host` 로 띄우지 않습니다 (hop limit 이 소용없어집니다)
+- 쇼핑몰 쿠키 · 연결 토큰은 실행기에 보관하지 않습니다. 명령마다 Spring `/executor/commands/{id}/mall-session` 에서 받고, 명령이 끝나면 브라우저 임시 파일을 지웁니다 (#465, [architecture.md](../docs/rules/architecture.md#미정-사항))
+- 접속: 스택 출력 `ExecutorInstanceId` 로 [Session Manager](#prod-서버-접속-내-pc-의-aws-cli--ssm)
 
 ## 로그 검색 (OpenSearch Dashboards)
 
@@ -389,4 +478,4 @@ prod 서버는 private 서브넷에 있고 SSH(22)를 열지 않는다. 내 PC �
   - ai 스키마 표 변경은 롤백해도 되돌아가지 않는다
 - AI 작업 저장소 준비(계정 · 스키마 · 표) 실패는 CodeDeploy 배포 상세의 ApplicationStart 로그와 CloudWatch `/nansogong/prod/api` 의 `<호스트>-ai-setup` 스트림에서 본다
 - 🚨 AI 를 넣기 전 버전으로 롤백되면 그 버전의 스크립트는 AI 컨테이너를 모르므로 `nansogong-ai-api` · `nansogong-ai-worker` 가 남는다. 앱 서버에 접속해서 `docker rm -f nansogong-ai-api nansogong-ai-worker` 로 지운다
-- t4g.small(2GB) 한 대에 서버(JVM) · AI API(256MB 제한) · AI 워커(384MB 제한)가 함께 뜬다. 메모리가 모자라면(컨테이너가 OOM 으로 재시작) `InstanceType` 을 t4g.medium 으로 올리고 인스턴스 새로 고침
+- t4g.medium(4GB) 한 대에 서버(JVM) · AI API(256MB 제한) · AI 워커(384MB 제한)가 함께 뜬다. `InstanceType` 을 바꾸면 스택 업데이트 뒤 인스턴스 새로 고침으로 교체한다

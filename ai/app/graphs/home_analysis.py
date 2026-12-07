@@ -45,7 +45,9 @@ from langgraph.graph import END, START, StateGraph
 
 from app.clients.spring import SpringClient
 from app.graphs import sales_analysis
-from app.graphs.sales_analysis import NONE, AnalysisGenerationError, AnalysisOutcome, unknown_numbers, wrong_directions
+from app.graphs.sales_analysis import (  # 다시 쓰기 한도(MAX_REVISIONS)도 매출 분석과 같은 값을 쓴다
+    MAX_REVISIONS, NONE, AnalysisGenerationError, AnalysisOutcome, unknown_numbers, wrong_directions,
+)
 from app.models.home_analysis import HomeAnalysisContext, HomeAnalysisDraft, HomeAnalysisResult
 from app.prompts import render
 from app.structured_output import StructuredOutput
@@ -53,7 +55,6 @@ from app.structured_output import StructuredOutput
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
 # 2: 같은 제안 충돌은 한 번만 (프롬프트 지시 · 뒤의 것 지우기) / 3: 증감 방향 검사 (#346) / 4: "금액(비율) 늘었습니다" 꼴도 검사 (#366)
 GRAPH_VERSION = "home-analysis/4"
-MAX_REVISIONS = 2                               # 검사에 걸렸을 때 다시 쓰게 하는 횟수 (매출 분석과 같다)
 # 프롬프트에 보여 주는 맥락 home 의 칸 (이 순서). 기준 시각(dataAsOf)은 넣지 않고, 부족한 자료(missing)는 뜻을 붙여 따로 넣는다
 PROMPT_BUNDLES = ("businessDate", "sales", "inventory", "receiving", "weather", "upcomingHolidays")
 # 프롬프트에서 빼는 sales 칸. syncedUntil 은 UTC 시각이라 한국 날짜와 하루 다를 수 있다 (오전에는 전날 날짜로 보인다)

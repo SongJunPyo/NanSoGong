@@ -1,0 +1,9 @@
+{
+  "mappings": [
+    {
+      "name": "슬랙 Incoming Webhook - Grafana 알림 (내 PC)",
+      "request": { "method": "POST", "urlPath": "/slack-test" },
+      "response": { "status": 200, "body": "ok" }
+    }
+  ]
+}

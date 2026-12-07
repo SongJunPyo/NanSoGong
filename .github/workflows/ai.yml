@@ -1,25 +1,28 @@
-# AI 서비스(FastAPI · 워커) CI/CD — dev · prod
+# AI 서비스(FastAPI · 워커) · 브라우저 실행기 CI/CD — dev · prod
 #
 #   PR (→ dev / main)   pytest 만
 #   dev 에 머지          pytest → arm64 이미지 빌드 → ECR nansogong-ai → dev EC2 갱신 (SSM 으로 infra/dev/update.sh ai <태그>)
+#                       + 실행기 이미지(ai/Dockerfile.executor) → ECR nansogong-executor → dev 실행기 EC2 갱신 (SSM 으로 infra/executor/run.sh <태그>)
 #   main 에 머지         pytest → arm64 이미지 빌드 (dev 에서 만든 이미지가 있으면 건너뜀. main 핫픽스 · 지워진 이미지 다시 만들기용)
-#                       prod 배포는 deploy-prod.yml 이 한다 (서버 · AI 이미지를 짝으로, 승인 1번)
+#                       prod 배포는 deploy-prod.yml 이 한다 (서버 · AI 이미지를 짝으로, 실행기는 따로. 승인 1번)
 #
-# 🧱 이미지 이름표는 backend 와 같은 방식: ai 폴더 내용의 지문(git tree 해시). 내용이 같으면 다시 빌드하지 않는다
+# 🧱 이미지 이름표는 backend 와 같은 방식: 내용의 지문(git 해시). 내용이 같으면 다시 빌드하지 않는다
+#   AI 서비스 = tree-<ai 폴더>, 실행기 = exec-<실행기 이미지에 들어가는 파일만> (infra/executor/image-tag.sh)
+#   → 프롬프트 · 그래프만 바뀐 머지는 실행기를 다시 띄우지 않는다 (진행 중인 주문의 브라우저를 끄지 않는다)
 #
 # 필요한 값 (backend · frontend 와 같은 값을 쓴다. 자세한 건 infra/README.md)
 #   Variables (저장소 공통)  AWS_BUILD_ROLE_ARN   ← shared 스택에 nansogong-ai 저장소 · 권한이 추가되어 있어야 한다
-#   Environments > dev      AWS_DEPLOY_ROLE_ARN, DEV_INSTANCE_ID
+#   Environments > dev      AWS_DEPLOY_ROLE_ARN, DEV_INSTANCE_ID, DEV_EXECUTOR_INSTANCE_ID (dev 스택 출력 ExecutorInstanceId)
 #   값을 넣기 전에는 빌드 · 배포가 "건너뜀" 으로 끝나고 테스트만 돈다
 name: ai
 
 on:
   push:
     branches: [main, dev]
-    paths: ['ai/**', 'infra/ai-db/**', '.github/workflows/ai.yml']          # AI 서비스 · 작업 저장소 준비가 바뀐 push 에서만
+    paths: ['ai/**', 'infra/ai-db/**', 'infra/executor/**', '.github/workflows/ai.yml']   # AI 서비스 · 작업 저장소 준비 · 실행기 배포가 바뀐 push 에서만
   pull_request:
     branches: [main, dev]
-    paths: ['ai/**', 'infra/ai-db/**', '.github/workflows/ai.yml', 'contracts/**']   # 계약 예시만 바꾼 PR 에서도 계약 테스트가 돌게 (#275). push 에는 넣지 않는다: dev 재배포가 일어나서
+    paths: ['ai/**', 'infra/ai-db/**', 'infra/executor/**', '.github/workflows/ai.yml', 'contracts/**']   # 계약 예시만 바꾼 PR 에서도 계약 테스트가 돌게 (#275). push 에는 넣지 않는다: dev 재배포가 일어나서
   workflow_dispatch:
 
 permissions:
@@ -116,3 +119,74 @@ jobs:
         env:
           DEV_INSTANCE_ID: ${{ vars.DEV_INSTANCE_ID }}
         run: bash infra/dev/run-remote.sh ai ${{ needs.build.outputs.tag }}
+
+  # 🌐 브라우저 실행기 이미지 (#467). AI 서비스 이미지와 같은 방식, 저장소 · 태그만 다르다
+  build-executor:
+    needs: test
+    if: vars.AWS_BUILD_ROLE_ARN != '' && github.event_name != 'pull_request' && (github.ref_name == 'dev' || github.ref_name == 'main')
+    runs-on: ubuntu-latest
+    env:
+      REPOSITORY: nansogong-executor
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_BUILD_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - id: meta
+        run: |
+          TAG=$(bash infra/executor/image-tag.sh)     # echo 안에 두면 실패해도 빈 태그로 진행한다 → 따로 받아서 실패하면 멈춘다
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - id: exists
+        run: |
+          if aws ecr describe-images --repository-name "$REPOSITORY" --image-ids imageTag=${{ steps.meta.outputs.tag }} > /dev/null 2>&1; then
+            echo "같은 코드로 만든 실행기 이미지가 이미 있다 → 빌드 건너뜀"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+      # Playwright 이미지는 Chromium 이 들어 있어 크다 (약 1.5GB). 바뀐 층만 올라간다
+      - if: steps.exists.outputs.found != 'true'
+        uses: docker/setup-qemu-action@v3
+      - if: steps.exists.outputs.found != 'true'
+        uses: docker/setup-buildx-action@v3
+      - if: steps.exists.outputs.found != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: ai
+          file: ai/Dockerfile.executor
+          platforms: linux/arm64      # 실행기 EC2(t4g, Graviton) 용
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/${{ env.REPOSITORY }}:${{ steps.meta.outputs.tag }}
+          cache-from: type=gha,scope=executor
+          cache-to: type=gha,mode=max,scope=executor
+
+  deploy-dev-executor:
+    needs: build-executor
+    if: github.ref_name == 'dev'
+    runs-on: ubuntu-latest
+    environment: dev
+    concurrency: { group: deploy-dev-executor, cancel-in-progress: false }   # dev 서버와 다른 EC2 라서 그룹을 나눈다
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - if: vars.DEV_EXECUTOR_INSTANCE_ID == ''
+        run: echo "dev 환경 변수 DEV_EXECUTOR_INSTANCE_ID 가 아직 없어서 실행기 배포를 건너뜁니다"
+      - if: vars.DEV_EXECUTOR_INSTANCE_ID != ''
+        uses: actions/checkout@v4
+      - if: vars.DEV_EXECUTOR_INSTANCE_ID != ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      # 같은 이미지 · 같은 설정이면 run.sh 가 그대로 둔다 (AI 서비스만 바뀐 머지)
+      - if: vars.DEV_EXECUTOR_INSTANCE_ID != ''
+        env:
+          DEV_EXECUTOR_INSTANCE_ID: ${{ vars.DEV_EXECUTOR_INSTANCE_ID }}
+        run: bash infra/executor/run-remote.sh ${{ needs.build-executor.outputs.tag }}

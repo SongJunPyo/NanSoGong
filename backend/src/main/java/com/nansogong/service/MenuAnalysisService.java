@@ -41,7 +41,7 @@ import java.util.stream.Collectors;
  *   <li>비교 기간은 바로 앞 같은 길이. 받지 못한 날을 0 으로 보지 않는다 (매출 집계 10). 증감률은 두 기간을 모두 받았을 때만 계산한다</li>
  *   <li>출시 직후(#311): 비교 기간 시작일이 첫 판매일 + 14일보다 앞이면 대상이 아니다. 판매 기록 첫 14일 안에 처음 팔린 메뉴는
  *       출시일인지 기록 시작 전부터 있던 메뉴인지 알 수 없어 출시 직후로 보지 않는다</li>
- *   <li>잘못된 기간은 MenuAnalysisException(code) → MenuAnalysisExceptionHandler 가 { code, message } 로 응답</li>
+ *   <li>잘못된 기간은 MenuAnalysisException(code) → GlobalExceptionHandler 가 { code, message } 로 응답</li>
  * </ul>
  */
 @Service
