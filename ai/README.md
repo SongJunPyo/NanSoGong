@@ -101,6 +101,7 @@ docker compose --profile executor up -d --build executor          # http://local
 - 🚨 `requirements-executor.txt` 의 `playwright` 는 정확한 버전으로 고정한다. 이미지 태그(`playwright/python:v…`)의 내장 브라우저가 그 버전용이라, 올릴 때 둘을 같이 바꾼다
 - 내 PC 에서 이미지 없이 띄우기: `pip install -r requirements-executor.txt` → `playwright install chromium` → 환경변수를 넣고 `python -m executor.serve`
 - AWS 는 compose 가 아니라 실행기 전용 EC2 에 둔다. 이미지 빌드 · 배포 · 환경변수 전달은 #467
+- 🚨 compose 밖에서 띄울 때는 compose 에만 적힌 설정을 `docker run` 옵션으로 옮긴다: `--init` (Chromium 하위 프로세스 정리) · `--shm-size=1g` (Chromium 공유 메모리) · `--stop-timeout 40` (끌 때 처리 중인 명령 · 결과 보고를 30초 기다린다)
 
 ## 테스트
 
