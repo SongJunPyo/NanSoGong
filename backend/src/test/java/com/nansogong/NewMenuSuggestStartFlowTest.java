@@ -41,8 +41,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -104,6 +106,26 @@ class NewMenuSuggestStartFlowTest {
         long again = jobId(user(post(base + "/new-menu-suggestions"), "{}").andExpect(status().isOk()));
         assertThat(again).isEqualTo(jobId);
         assertThat(AI.calls.get()).isEqualTo(1);
+    }
+
+    @Test
+    void 진행_중_작업_조회는_없으면_null_시작하면_그_작업() throws Exception {
+        String running = base + "/new-menu-suggestions/running-job";
+        user(get(running), "").andExpect(status().isOk()).andExpect(jsonPath("$.runningJob").value(nullValue()));
+
+        long jobId = jobId(user(post(base + "/new-menu-suggestions"), "{}").andExpect(status().isAccepted()));
+        user(get(running), "").andExpect(status().isOk())
+                .andExpect(jsonPath("$.runningJob.jobId").value(jobId))
+                .andExpect(jsonPath("$.runningJob.jobType").value("NEW_MENU_SUGGEST"))
+                .andExpect(jsonPath("$.runningJob.status").value("PENDING"));
+    }
+
+    @Test
+    void 다른_매장의_진행_중_작업은_볼_수_없다() throws Exception {
+        user(post(base + "/new-menu-suggestions"), "{}").andExpect(status().isAccepted());
+        Long other = memberRepository.save(Member.create("o" + UUID.randomUUID().toString().substring(0, 20), "hash", "남", "010-0000-0001")).getId();
+        mvc.perform(get(base + "/new-menu-suggestions/running-job").with(jwt().jwt(j -> j.subject(String.valueOf(other)))))
+                .andExpect(status().isForbidden());
     }
 
     @Test

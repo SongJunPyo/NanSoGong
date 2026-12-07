@@ -68,6 +68,8 @@ test('AI 신메뉴 추천 HTTP 계약: 방향 · 메뉴 종류 · 재료 · 요�
   await api.getMenuSetting(11)
   await api.updateMenuSetting(11, 35)
   await api.getTrendKeywords(11)
+  await api.getNewMenuRunningJob(11)
+  await api.getRecipeDraftRunningJob(11, 5)
   assert.deepEqual(calls.map(({ url, options }) => [options.method ?? 'GET', url]), [
     ['POST', '/api/stores/11/menus/new-menu-suggestions'],
     ['POST', '/api/stores/11/menus/new-menu-suggestions'],
@@ -77,6 +79,8 @@ test('AI 신메뉴 추천 HTTP 계약: 방향 · 메뉴 종류 · 재료 · 요�
     ['GET', '/api/stores/11/menus/settings'],
     ['PUT', '/api/stores/11/menus/settings'],
     ['GET', '/api/stores/11/agent/trend-keywords'],
+    ['GET', '/api/stores/11/menus/new-menu-suggestions/running-job'],   // 진행 중 작업 (#574)
+    ['GET', '/api/stores/11/menus/5/recipe-drafts/running-job'],
   ])
   assert.deepEqual(JSON.parse(calls[0].options.body), { focus: '겨울 음료', direction: 'STOCK', menuGroup: 'DRINK', itemIds: [3, 1], keyword: null })
   assert.deepEqual(JSON.parse(calls[1].options.body), { focus: null, direction: 'TREND', menuGroup: 'FOOD', itemIds: null, keyword: '딸기' })
@@ -90,11 +94,13 @@ test('AI 메뉴 개선 추천 HTTP 계약: 후보 · 메뉴별 목록 · 상세 
   await api.getImproveSuggestions(11, 5)
   await api.getImproveSuggestion(11, 5, 41)
   await api.updateGroupCostRates(11, { milkDrinkCostRate: 28 })
+  await api.getImproveRunningJob(11, 5)
   assert.deepEqual(calls.map(({ url, options }) => [options.method ?? 'GET', url]), [
     ['GET', '/api/stores/11/menus/improve-candidates'],
     ['GET', '/api/stores/11/menus/5/improve-suggestions'],
     ['GET', '/api/stores/11/menus/5/improve-suggestions/41'],
     ['PUT', '/api/stores/11/menus/settings/group-cost-rates'],
+    ['GET', '/api/stores/11/menus/5/improve-suggestions/running-job'],   // 진행 중 작업 (#574)
   ])
   assert.equal(calls[3].options.body, '{"drinkCostRate":null,"milkDrinkCostRate":28,"dessertCostRate":null}')   // 보내지 않은 칸은 null (서버가 비운다)
 })

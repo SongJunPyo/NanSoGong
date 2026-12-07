@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as couponApi from '@/api/coupon'
 import { couponApi as couponHttp, getCalendarCoupons } from '@/api/coupon'
@@ -109,13 +109,37 @@ export function useCouponSuggestion(suggestionId) {
  * AI 작업 하나를 시작하고 끝날 때까지 2초마다 조회한다 (추천 받기 · 다시 추천 요청이 같이 쓴다).
  * 끝난 상태로 바뀌는 순간 한 번만 추천 목록 · 추천 한 건을 다시 읽는다. 상태 · 단계는 서버 값 그대로 쓴다.
  * 작업 번호를 기기에 남겨 화면을 떠나도 끝나면 AI 도우미가 알린다 (AiJobAlerts). resume 이면 다시 들어왔을 때 진행을 이어서 보여 준다.
+ * findRunning 이면 처음 열릴 때 서버의 진행 중 작업(#573)을 한 번 읽고, 알고 있는 작업이 없으면 그 작업을 이어서 조회한다
+ * (다른 기기에서 시작했거나 기기 기록이 없어도). 이어 받은 작업은 화면이 열린 동안 계속 기억한다 (다시 읽어 null 이 와도 결과가 사라지지 않게).
  */
-function useCouponJob(startJob, { resume = false } = {}) {
+function useCouponJob(startJob, { resume = false, findRunning = false } = {}) {
   const scope = useCouponAgentScope()
   const client = useQueryClient()
   const jobScope = aiJobScope(scope.memberId, scope.storeId)
   const rememberJob = useAiJobNoticeStore((state) => state.rememberJob)
   const [jobId, setJobId] = useState(() => (resume ? savedJobId(useAiJobNoticeStore.getState(), jobScope, 'COUPON') : null))
+  // 사장님이 시작 · 초기화하면 서버가 알려 준 예전 작업을 다시 쓰지 않는다
+  const [touched, setTouched] = useState(false)
+  const [resumedJobId, setResumedJobId] = useState(null)
+  const running = useQuery({
+    queryKey: [...scope.root, 'running-job'],
+    queryFn: ({ signal }) => couponHttp.getRunningJob(scope.storeId, { signal }),
+    enabled: scope.ready && findRunning && !touched && !jobId,
+    gcTime: 0,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    retry: false,
+  })
+  // 이 화면에서 새로 읽은 값만 쓴다 (예전에 읽어 둔 값이면 이미 끝난 작업일 수 있다)
+  const runningJobId = running.isFetchedAfterMount ? running.data?.runningJob?.jobId ?? null : null
+  if (!jobId && !touched && runningJobId) {
+    setJobId(runningJobId)
+    setResumedJobId(runningJobId)
+  }
+  // 이어 받은 작업도 기기에 남겨, 화면을 떠나도 끝나면 AI 도우미가 알린다
+  useEffect(() => {
+    if (resumedJobId) rememberJob(jobScope, 'COUPON', resumedJobId)
+  }, [resumedJobId, jobScope, rememberJob])
   const start = useMutation({
     mutationFn: (args) => startJob(scope.storeId, args),
     onSuccess: (job) => { setJobId(job.jobId); rememberJob(jobScope, 'COUPON', job.jobId) },
@@ -141,22 +165,24 @@ function useCouponJob(startJob, { resume = false } = {}) {
     starting: start.isPending,
     running: start.isPending || (Boolean(jobId) && !job.isError && !JOB_FINISHED.includes(job.data?.status ?? 'PENDING')),
     suggestionId: job.data?.status === 'SUCCEEDED' ? job.data.suggestionId : null,
-    start: (args) => { setJobId(null); start.mutate(args) },
-    reset: () => { setJobId(null); start.reset() },
+    start: (args) => { setTouched(true); setJobId(null); start.mutate(args) },
+    reset: () => { setTouched(true); setJobId(null); start.reset() },
   }
 }
 
 /**
  * AI 쿠폰 추천 작업 (POST …/coupons/suggestion-jobs). 같은 업무가 진행 중이면 서버가 그 작업을 돌려준다 (200).
+ * 다시 들어오면 진행 중 작업(처음 추천 · 다시 추천)을 이어서 보여 준다.
  */
-export const useCouponSuggest = () => useCouponJob((storeId) => couponHttp.startSuggestion(storeId), { resume: true })
+export const useCouponSuggest = () => useCouponJob((storeId) => couponHttp.startSuggestion(storeId), { resume: true, findRunning: true })
 
 /**
  * 다시 추천 요청 (POST …/coupons/suggestions/{id}/regenerations, #195). 사장님 요청 문구로 같은 업무의 새 버전을 만든다.
  * 같은 업무로 AI 작업이 돌고 있으면 서버가 409(COUPON_SUGGESTION_JOB_RUNNING)로 막는다 (요청 문구를 버리지 않게).
+ * findRunning: 이 추천이 아직 다시 추천받을 수 있을 때만 진행 중 작업을 찾는다 (승인 · 반려한 예전 추천에 새 업무의 작업이 보이지 않게)
  */
-export const useCouponRegenerate = (suggestionId) =>
-  useCouponJob((storeId, wish) => couponHttp.regenerate(storeId, suggestionId, wish))
+export const useCouponRegenerate = (suggestionId, { findRunning = false } = {}) =>
+  useCouponJob((storeId, wish) => couponHttp.regenerate(storeId, suggestionId, wish), { findRunning })
 
 /**
  * 조건 직접 수정 (POST …/coupons/suggestions/{id}/edits, #194). 통과하면 새 버전(OWNER_EDITED)을 돌려준다.
