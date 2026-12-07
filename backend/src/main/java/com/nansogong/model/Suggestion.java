@@ -167,6 +167,20 @@ public class Suggestion {
         return s;
     }
 
+    /**
+     * AI 없이 서버가 계산해 만든 버전 (단골 가게 발주 제안, #423). 생성 맥락 · 추적 번호가 없다.
+     * regenerated = 사장님 재생성 요청으로 다시 계산한 버전이면 REGENERATE_REQUESTED, 아니면 SYSTEM_GENERATED
+     */
+    public static Suggestion createBySystem(Long storeId, String workflowKey, int version, Long parentSuggestionId,
+                                            SuggestionType type, int priority, String title, String summary,
+                                            Map<String, Object> payload, Map<String, Object> evidence,
+                                            LocalDate businessDate, boolean regenerated) {
+        Suggestion s = createByAi(storeId, workflowKey, version, parentSuggestionId, type, priority, title, summary,
+                payload, evidence, null, businessDate, null);
+        s.changeSource = regenerated ? SuggestionChangeSource.REGENERATE_REQUESTED : SuggestionChangeSource.SYSTEM_GENERATED;
+        return s;
+    }
+
     /** 방금 만든 AI 버전이 사장님 재생성 요청(#195)으로 만든 것임을 남긴다. 요청 문구가 change_reason 이 된다 */
     public void markRegenerated(String request) {
         this.changeSource = SuggestionChangeSource.REGENERATE_REQUESTED;

@@ -147,6 +147,10 @@ public class PurchasePlanService {
             throw bad("발주 제안 payload 값이 올바르지 않습니다: " + violations.stream()
                     .map(v -> v.getPropertyPath().toString()).sorted().collect(Collectors.joining(", ")));
         }
+        if (parsed.hasManualLine()) {
+            // 단골 가게 줄은 Spring 이 AI 없이 만든다 (#423). AI 작업이 저장하는 후보는 모두 온라인 상품이다
+            throw bad("AI 작업은 단골 가게 줄(상품 코드 없는 후보)을 저장할 수 없습니다");
+        }
         PurchaseValidateResponse result = validate(jobId, storeId, supplierId, itemIds, parsed.toPlan());
         if (!result.issues().isEmpty()) {
             throw bad("검증을 통과하지 못한 발주 계획은 저장할 수 없습니다: " + result.issues().stream()
