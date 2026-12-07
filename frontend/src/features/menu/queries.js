@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import { menuApi } from '@/api/menu'
 import { loadMenuSuggestionReview } from './menuSuggestionReviewModel'
 import { loadMenuImproveReview, menuImproveRequestIds } from './menuImproveReviewModel'
@@ -11,9 +10,7 @@ import { recentRange, trendKeywordsView } from './menuModel'
 // 캐시는 회원 · 세션 · 매장으로 나눈다. 다른 매장 · 이전 로그인의 자료를 보여 주지 않는다.
 
 function useMenuScope() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   return { memberId, epoch, storeId, ready: Boolean(memberId && storeId), root: ['menu', memberId, epoch, storeId] }
 }
 

@@ -2,15 +2,12 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as couponApi from '@/api/coupon'
 import { couponApi as couponHttp, getCalendarCoupons } from '@/api/coupon'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import { couponReadScopeKey, promotionsQueryOptions, promotionPerformanceQueryOptions, promotionRedemptionsQueryOptions } from './coupon-read-queries'
 import { JOB_FINISHED, OPEN_STATUSES } from './promotionModel'
 
 export function useCouponReadScope() {
-  const memberId = useAuthStore((s) => s.user?.memberId)
-  const sessionEpoch = useAuthStore((s) => s.sessionEpoch)
-  const storeId = useStoreSelection((s) => s.storeId)
+  const { memberId, epoch: sessionEpoch, storeId } = useStoreScope()
   return { memberId, sessionEpoch, storeId }
 }
 

@@ -1,15 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import { integrationApi } from '@/api/integration'
 import { sameIntegration } from './posMenuModel'
 
 // POS 메뉴 연결 (#155). 캐시는 회원 · 세션 · 매장으로 나눈다 (다른 매장 · 이전 로그인의 자료를 보여 주지 않는다)
 
 function useScope() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   return { storeId, ready: Boolean(memberId && storeId), root: ['pos-menu', memberId, epoch, storeId], menuRoot: ['menu', memberId, epoch, storeId] }
 }
 

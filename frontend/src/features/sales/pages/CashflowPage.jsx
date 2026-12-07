@@ -12,14 +12,11 @@ import { useCashflow } from '@/features/sales/queries'
 import { cashflowConnectionNotice, cashflowDayKnown, cashflowDayLabel, cashflowDefaultRange, cashflowMonthRange, cashflowMonthSelection } from '@/utils/cashflow'
 import { formatCalendarDate, formatCashflowAmount, formatCashflowSyncedAt } from '@/utils/format'
 import { formatSalesDate } from '@/features/sales/analytics'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 
 /** 입출금 조회 (UF-17 5~6). 조회 성공·미연동·오류는 서버 응답으로 구분한다. */
 export default function CashflowPage() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   return (
     <Screen title="매출" back={false} tab wide>
       <SalesTabs />

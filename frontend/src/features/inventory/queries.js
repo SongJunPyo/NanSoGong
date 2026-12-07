@@ -1,8 +1,7 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { inventoryApi } from '@/api/inventory'
 import { purchaseApi } from '@/api/purchase'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 
 // ---- 서버 재고 API (#178) ----
 // 캐시는 회원 · 세션 · 매장으로 나눈다. 다른 매장 · 이전 로그인의 자료를 보여 주지 않는다.
@@ -15,9 +14,7 @@ export const COUNT_PAGE_SIZE = 5
 export const HISTORY_PAGE_SIZE = 10
 
 function useInventoryScope() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   return { memberId, epoch, storeId, ready: Boolean(memberId && storeId), root: ['inventory-server', memberId, epoch, storeId] }
 }
 
