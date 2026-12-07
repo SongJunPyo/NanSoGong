@@ -6,7 +6,7 @@ import { toast } from '@/components/ui/toast'
 import AiThinking from '@/components/common/AiThinking'
 import { useImproveCandidates, useMenuImproveReview, useMenuActions, useMenuSetting } from '@/features/menu/queries'
 import {
-  COST_GROUPS, IMPROVE_EXCLUDED_LABEL, groupCostRatesError, groupCostRatesForm, rateText, toGroupCostRates,
+  COST_GROUPS, IMPROVE_EXCLUDED_LABEL, groupCostRatesError, groupCostRatesForm, targetRateText, toGroupCostRates,
 } from '@/features/menu/menuModel'
 import MenuImproveDetail from './MenuImproveDetail'
 
@@ -18,8 +18,8 @@ function GroupCostRates() {
   const [form, setForm] = useState(null)
   const [error, setError] = useState('')
   if (setting.error) return <p role="alert" className="text-caption text-danger">{setting.error.message}</p>
-  if (!setting.data) return null
-  const base = `${Number(setting.data.targetCostRate)}%${setting.data.isDefault ? ' (기본값)' : ''}`
+  if (!setting.data) return <p role="status" className="py-2 text-caption text-ink-sub">설정을 불러오고 있어요…</p>
+  const base = targetRateText(setting.data.targetCostRate)
   const save = async () => {
     const message = groupCostRatesError(form)
     if (message) { setError(message); return }
@@ -31,23 +31,25 @@ function GroupCostRates() {
     } catch (err) { setError(err.message) }
   }
   return (
-    <div className="flex flex-col gap-2 rounded-input bg-surface-muted p-3 text-caption text-ink-sub">
+    <div className="space-y-3 pt-2 text-caption text-ink-sub">
+      <div className="flex items-center justify-between gap-2">
+        <p>공통 기본값 <strong className="num ml-1 font-semibold text-ink">{base}</strong></p>
+        {form === null && <button type="button" onClick={() => setForm(groupCostRatesForm(setting.data))} className="min-h-8 rounded-lg px-2 font-bold text-woori-deep hover:bg-white">변경</button>}
+      </div>
       {form === null
-        ? <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span>목표 원가율</span>
-          {COST_GROUPS.map(({ key, label }) => <span key={key}>{label} <strong className="num text-ink">{setting.data[key] == null ? `기본 ${base}` : rateText(setting.data[key])}</strong></span>)}
-          <button type="button" onClick={() => setForm(groupCostRatesForm(setting.data))} className="min-h-11 px-2 font-bold text-woori-deep underline">바꾸기</button>
-        </div>
+        ? <dl className="divide-y divide-line rounded-input bg-white px-3">
+          {COST_GROUPS.map(({ key, label }) => <div key={key} className="flex min-h-11 items-center justify-between gap-3"><dt>{label}</dt><dd className="flex shrink-0 items-center gap-2">{setting.data[key] == null && <span className="text-[10px] text-ink-mute">기본</span>}<strong className="num text-label font-semibold text-ink">{targetRateText(setting.data[key] ?? setting.data.targetCostRate)}</strong></dd></div>)}
+        </dl>
         : <>
-          <div className="grid gap-2 sm:grid-cols-3">
-            {COST_GROUPS.map(({ key, label }) => <label key={key} className="flex flex-col gap-1">{label} (%)
-              <input type="number" step="0.01" min="0.01" max="100" value={form[key]} placeholder={`비우면 기본 ${base}`} onChange={(event) => setForm((current) => ({ ...current, [key]: event.target.value }))} className="h-11 rounded-input border border-line bg-white px-3 text-label text-ink" />
+          <div className="space-y-2">
+            {COST_GROUPS.map(({ key, label }) => <label key={key} className="flex min-h-11 items-center justify-between gap-3"><span>{label}</span>
+              <span className="relative w-24 shrink-0"><input aria-label={`${label} 목표 원가율`} type="number" inputMode="decimal" step="0.01" min="0.01" max="100" value={form[key]} placeholder={String(Number(setting.data.targetCostRate))} disabled={action.isPending} onChange={(event) => setForm((current) => ({ ...current, [key]: event.target.value }))} className="num h-10 w-full rounded-lg border border-line bg-white pl-3 pr-7 text-right text-label text-ink focus-visible:outline-2 focus-visible:outline-woori-blue" /><span aria-hidden="true" className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2">%</span></span>
             </label>)}
           </div>
-          <p>음료는 기본 레시피에 품목 분류가 '유제품'인 재료가 있으면 우유 든 음료로 봐요. 푸드 카테고리는 디저트예요.</p>
-          <div className="flex gap-2">
-            <ButtonLoading full={false} className="min-h-11 text-label" loading={action.isPending} loadingText="저장 중..." onClick={save}>저장</ButtonLoading>
-            <button type="button" onClick={() => { setForm(null); setError('') }} className={SECONDARY}>취소</button>
+          <p className="text-[11px]">비워두면 공통 기본값 {base}를 적용해요.</p>
+          <div className="flex justify-end gap-2">
+            <button type="button" disabled={action.isPending} onClick={() => { setForm(null); setError('') }} className={SECONDARY}>취소</button>
+            <ButtonLoading full={false} className="min-h-11 text-caption" loading={action.isPending} loadingText="저장 중..." onClick={save}>저장</ButtonLoading>
           </div>
         </>}
       {error && <p role="alert" className="text-danger">{error}</p>}

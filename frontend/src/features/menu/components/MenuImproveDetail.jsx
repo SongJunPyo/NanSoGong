@@ -32,18 +32,20 @@ function Direction({ text, suggestedName, current }) {
   return <div className="rounded-card bg-surface-muted p-3 text-[13px] leading-relaxed text-ink">
     {problem && <p className="mb-2 font-semibold">{problem}</p>}
     <p>{short || '받은 개선 방향이 없어요.'}</p>
-    {text && text !== short && <details className="mt-2"><summary className="cursor-pointer text-caption font-bold text-woori-deep">전체 제안</summary><p className="mt-2 whitespace-pre-line">{text}</p></details>}
     {suggestedName && <p className="mt-2 text-caption text-ink-sub">새 이름 제안 · <strong className="text-ink">{suggestedName}</strong></p>}
   </div>
 }
 
 /** 판매가·예상 원가율·이익은 현재 원가로 서버가 계산한 참고 값만 표시한다. */
 function ReferencePrice({ detail }) {
+  const current = detail.current
   return <div className="rounded-card bg-woori-tint p-4">
-    <p className="text-[11px] font-semibold text-woori-deep">참고 판매가</p>
-    <p className="num mt-1 text-[26px] font-bold tracking-tight text-woori-deep">{money(detail.referencePrice)}</p>
-    {detail.referencePrice == null ? <p className="mt-2 text-caption text-ink-sub">현재 원가를 확인하면 참고 판매가를 볼 수 있어요.</p> : <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-woori-blue/10 pt-3"><div><dt className="text-[11px] text-ink-sub">예상 원가율</dt><dd className="num mt-1 text-label font-bold text-ink">{rateText(detail.referenceCostRate)}</dd></div><div><dt className="text-[11px] text-ink-sub">예상 이익 / 1개</dt><dd className="num mt-1 text-label font-bold text-ink">{money(detail.referenceGrossProfit)}</dd></div></dl>}
-    <p className="mt-3 text-[10px] text-ink-sub">현재 원가와 목표 원가율 기준 · 메뉴와 판매가는 변경되지 않아요.</p>
+    <dl className="grid grid-cols-2 gap-3"><div className="min-w-0"><dt className="text-[11px] text-ink-sub">현재 판매가</dt><dd className="num mt-1 text-[19px] font-bold tracking-tight text-ink">{money(current?.price)}</dd></div><div className="min-w-0"><dt className="text-[11px] text-ink-sub">목표 {targetRateText(current?.targetCostRate)} 기준</dt><dd className="num mt-1 text-[19px] font-bold tracking-tight text-ink">{money(detail.referencePrice)}</dd></div></dl>
+    {detail.referencePrice == null ? <p className="mt-3 text-caption text-ink-sub">현재 원가를 확인하면 계산 가격을 볼 수 있어요.</p> : <>
+      <p className="num mt-3 text-[11px] leading-relaxed text-ink-sub">재료 원가 {money(current?.cost)} ÷ 목표 원가율 {targetRateText(current?.targetCostRate)}<span className="ml-1">· 100원 단위 반올림</span></p>
+      <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-woori-blue/10 pt-3"><div><dt className="text-[11px] text-ink-sub">계산 가격의 원가율</dt><dd className="num mt-1 text-label font-bold text-ink">{rateText(detail.referenceCostRate)}</dd></div><div><dt className="text-[11px] text-ink-sub">계산 가격의 이익 / 1개</dt><dd className="num mt-1 text-label font-bold text-ink">{money(detail.referenceGrossProfit)}</dd></div></dl>
+      <p className="mt-3 text-[11px] leading-relaxed text-ink-sub">목표를 맞추기 위한 계산값이며, 시장 가격을 반영한 추천가는 아니에요.</p>
+    </>}
   </div>
 }
 
@@ -56,7 +58,7 @@ function SuggestionBody({ menuId, suggestionId }) {
     <Section title="현재 원가 현황"><Facts current={data.current} excludedReason={data.excludedReason} /></Section>
     <Section title="재료 단가 확인"><MaterialChanges evidence={data.evidence} /></Section>
     <Section title="AI 개선 제안"><Direction current={data.current} text={data.direction} suggestedName={data.suggestedName} /></Section>
-    <Section title="추천 판매가"><ReferencePrice detail={data} /></Section>
+    <Section title="목표 원가율 기준 가격"><ReferencePrice detail={data} /></Section>
   </div>
 }
 

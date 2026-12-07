@@ -28,8 +28,7 @@ export default function MenuRecommendSection() {
     setRecommendationOpen(true)
     if (request && !suggest.running) suggest.start(request)
   }
-  return <section aria-labelledby="new-menu-title" className="flex min-w-0 flex-col gap-4">
-    <h2 id="new-menu-title" className="text-h1 font-bold text-ink">AI 신메뉴 추천</h2>
+  return <section aria-label="AI 신메뉴 추천" className="flex min-w-0 flex-col gap-4">
     <div id="ai-menu-recommendations" tabIndex={-1} className="assistant-guidance-area flex min-w-0 items-center justify-between gap-2 rounded-card bg-woori-tint p-4 outline-none">
       <p className="min-w-0 text-[13px] font-semibold text-ink">새로운 메뉴를 구성해 보세요.</p>
       <button ref={actionRef} type="button" aria-haspopup="dialog" aria-expanded={recommendationOpen} onClick={() => setRecommendationOpen(true)} className={ACTION}><Sparkles size={14} aria-hidden="true" />AI 신메뉴 추천</button>
