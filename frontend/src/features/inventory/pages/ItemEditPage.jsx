@@ -288,7 +288,8 @@ function ItemForm({ title, item, setting }) {
           }
           toast(item ? '품목 정보를 저장했어요' : '품목을 추가했어요')
           // 수정은 온 곳(품목 상세)으로 돌아가고, 새 품목은 바로 초기 재고 입력으로 이어 간다 (UF-09 2 → 3)
-          if (item && location.key !== 'default') navigate(-1)
+          //   쇼핑몰에 다녀왔으면 바로 앞 기록이 쇼핑몰 화면이라 뒤로 가지 않고 품목 상세로 바꾼다
+          if (item && location.key !== 'default' && !returned) navigate(-1)
           else if (item) navigate(`/inventory/items/${saved.id}`, { replace: true })
           else navigate(`/inventory/items/${saved.id}/initial-stock`, { replace: true })
         },
