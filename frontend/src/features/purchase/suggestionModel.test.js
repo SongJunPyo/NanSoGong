@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ALT_REASON_TEXT, arrivalText, candidateView, checkoutStateText, editLines, isManualCandidate, jobFailText, jobView, manualApproveText, manualLines,
-  manualResultBody, manualResultTotal, manualSmsText, queueSummary, skipText, smsHref, startOutcome,
+  manualResultBody, manualResultTotal, manualSmsText, openSuggestionByItem, queueSummary, skipText, smsHref, startOutcome,
 } from './suggestionModel.js'
 
 const C1 = {
@@ -20,6 +20,19 @@ test('발주 신청 응답 → 다음 화면', () => {
     { kind: 'skipped', reason: 'NO_NEED', needReasons: ['COVERED_BY_INCOMING'] },
   )
   assert.equal(startOutcome({ started: [], skipped: [] }, 86).kind, 'unknown')
+})
+
+test('열린 추천을 품목 번호로 찾는다 (#584): 품목 번호가 없는 제안은 빼고, 겹치면 앞 것', () => {
+  const map = openSuggestionByItem([
+    { suggestionId: 12, payload: { itemId: 86 } },
+    { suggestionId: 10, payload: { itemId: 86 } },
+    { suggestionId: 11, payload: { itemId: '87' } },
+    { suggestionId: 13, payload: null },
+  ])
+  assert.equal(map.get(86), 12)
+  assert.equal(map.get(87), 11)
+  assert.equal(map.size, 2)
+  assert.equal(openSuggestionByItem(undefined).size, 0)
 })
 
 test('건너뛴 사유 문구', () => {

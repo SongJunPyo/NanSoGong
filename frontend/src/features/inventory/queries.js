@@ -139,19 +139,7 @@ export function useSuppliers() {
   })
 }
 
-/** 품목 한 건의 발주 필요량 줄 (발주 신청 시트의 단골 가게 안내). 한 품목 API 가 없어서 필요 목록에서 꺼낸다. 목록에 없으면 data 가 null */
-export function usePurchaseNeed(itemId, { enabled = true } = {}) {
-  const scope = useInventoryScope()
-  return useQuery({
-    queryKey: [...scope.root, 'purchase-needs'],
-    queryFn: ({ signal }) => purchaseApi.getNeeds(scope.storeId, { signal }),
-    enabled: scope.ready && Boolean(itemId) && enabled,
-    staleTime: 30000,
-    select: (list) => list?.find((row) => row.itemId === Number(itemId)) ?? null,
-  })
-}
-
-/** 발주 필요량 목록 전체 (AI 발주 추천 팝업). 품목 한 건 훅(usePurchaseNeed)과 캐시를 나눠 쓴다 */
+/** 발주 필요량 목록 전체 (AI 발주 추천 팝업) */
 export function usePurchaseNeeds({ enabled = true } = {}) {
   const scope = useInventoryScope()
   return useQuery({

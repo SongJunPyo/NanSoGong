@@ -35,11 +35,11 @@ export const AI_JOB_KINDS = {
     failed: 'AI 운영 제안을 만들지 못했어요', failedBody: '금융 화면의 AI 매출 진단에서 다시 받아 주세요.',
     link: () => '/finance#ai-sales-analysis',
   },
-  // [발주 신청] — 품목마다 작업이 따로 돈다. 성공이어도 제안 번호가 없으면 실패로 본다 (suggestionModel.jobView 와 같다)
+  // [발주 추천 받기] — 품목마다 작업이 따로 돈다. 성공이어도 제안 번호가 없으면 실패로 본다 (suggestionModel.jobView 와 같다)
   PURCHASE: {
     sheet: 'PURCHASE', multiple: true,
     done: 'AI 발주 제안이 도착했어요', doneBody: '살 곳과 수량을 확인하고 승인해 주세요.',
-    failed: 'AI가 살 곳을 찾지 못했어요', failedBody: '재고 화면에서 다시 발주 신청해 주세요.',
+    failed: 'AI가 살 곳을 찾지 못했어요', failedBody: '품목 화면에서 다시 [발주 추천 받기]를 눌러 주세요.',
     ok: (job) => job.status === 'SUCCEEDED' && Boolean(job.suggestionId),
     link: (job, ok) => (ok ? `/orders/recommendation/${job.suggestionId}` : '/inventory'),
   },

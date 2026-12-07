@@ -7,7 +7,7 @@ import { useOpenPurchaseSuggestions, useOrderQueues } from '@/features/purchase/
 
 /**
  * 24 발주 제안 (UF-12, #466) — 결정 전(검토 대기 · 보류) 발주 제안 목록. 품목 하나 = 제안 하나
- *   새 제안은 재고 화면의 부족 품목 [발주 신청]으로 시작한다. 승인한 쇼핑몰 품목은 주문 대기(24-3)에 모인다
+ *   새 제안은 품목 상세의 [발주 추천 받기]로 시작한다 (#584). 승인한 쇼핑몰 품목은 주문 대기(24-3)에 모인다
  *   홈 · AI 도우미 · 매출 분석의 '발주 추천' 링크가 이 화면으로 온다
  */
 export default function OrderRecommendationPage() {
@@ -38,7 +38,7 @@ export default function OrderRecommendationPage() {
         <EmptyState
           kind="done"
           title="검토할 발주 제안이 없어요"
-          description="재고 화면에서 부족한 품목의 [발주 신청]을 누르면 AI가 살 곳과 수량을 찾아 드려요."
+          description="재고 화면에서 부족한 품목을 눌러 [발주 추천 받기]를 하면 AI가 살 곳과 수량을 찾아 드려요."
           action={<Button to="/inventory?status=SHORTAGE">부족 재고 보기</Button>}
         />
       ) : (
