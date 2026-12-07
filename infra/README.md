@@ -167,6 +167,7 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 | 정기 작업 | ShedLock 잠금 이름별 마지막 시작 · 주기 · 늦음 여부 |
 | 매장별 현황 | 온보딩 단계, 마지막 판매 수신, 24시간 주문, 연동, AI 작업 · 실패, 사장님 대기 제안, 처리 필요 실행 |
 | AI 제안 처리 | 제안 종류별 승인 · 거절 · 대기 · 만료, 승인율, 승인까지 걸린 시간 |
+| AI 호출 (LangSmith) | 24시간 LLM 호출 · 오류 · 토큰 · 응답 시간 p95, 작업 종류별 토큰, 응답 시간 p50 · p95. **Prometheus**(AI 워커 지표, 모든 매장 합계)라 `매장` 선택과 상관없다. 패널 링크로 LangSmith 프로젝트를 연다 |
 
 | | dev | 내 PC |
 |---|---|---|
@@ -180,6 +181,7 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 - 정기 작업 시각은 같은 DB 를 쓰는 **어느 서버가 돌려도** 바뀐다. 팀원 PC 의 서버가 같은 온프레미스 DB 를 쓰면 dev 서버의 정기 작업이 멈춰도 "정상"으로 보일 수 있다
 - LangSmith 칸을 눌러 실행 추적으로 가려면 상황판 변수 `langsmith_project_url` 에 프로젝트 주소(`https://smith.langchain.com/o/<조직>/projects/p/<프로젝트>`)를 넣는다. 기본값은 LangSmith 첫 화면이라 실행으로 바로 가지 않는다
 - `GRAFANA_DB_PASSWORD` 가 없으면 계정 만들기를 건너뛰고 업무 DB 패널만 비어 보인다. 서버 · 화면 · Grafana 는 그대로 뜬다
+- AI 워커 지표는 [`ai/app/metrics.py`](../ai/app/metrics.py) 가 포트 9101 로 내보낸다. dev 는 compose 안에서 `ai-worker:9101`, prod 는 앱 서버마다 워커 `9101` 을 모니터링 서버만 읽는다 (보안 그룹 `AppFromMonitoringAiWorkerIngress`). prod 의 AI API 서버(8000) 지표는 읽지 않는다 (포트를 열면 작업 API 도 열린다). 비용은 계산하지 않는다 (LangSmith 에서 본다)
 - 🚨 prod 모니터링 서버는 아직 업무 DB 를 읽지 못한다 (모니터링 서버 → RDS 보안 그룹 규칙과 계정이 없다). 같은 프로비저닝 폴더를 쓰므로 prod Grafana 에는 이 데이터 소스가 연결 실패로 보인다
 - dev DB 에 SSL 이 필요하면 비밀 `nansogong/dev` 에 `GRAFANA_DB_SSLMODE` = `require` 를 넣는다 (기본 `disable`)
 
