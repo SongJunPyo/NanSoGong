@@ -236,7 +236,7 @@ services:
         condition: service_completed_successfully
 
   # 🌐 (선택) executor 프로필: 브라우저 실행기 (ai/Dockerfile.executor, ai/README.md 브라우저 실행기)
-  #    AI 워커가 브라우저 도구를 부른다 (.env 에 EXECUTOR_BASE_URL=http://executor:10000). Spring 이 명령을 보내는 쪽은 #408 에서 만든다
+  #    AI 워커가 브라우저 도구를 부른다 (.env 에 EXECUTOR_BASE_URL=http://executor:10000). Spring(app)도 같은 값으로 실행기에 명령을 보낸다 (#408)
   #    쇼핑몰은 내 PC 에서 npm run dev (3100 · 3200). 실행기 Chromium 이 여는 주소라 컨테이너에서 닿는 host.docker.internal 을 쓴다 (app 의 *_SERVER_BASE_URL 과 같은 값)
   #    🚨 지금은 쇼핑몰 개발 서버(Next)가 host.docker.internal 의 화면 리소스를 막아 로그인이 안 된다 (확인함, #516 에 설정 요청) → ai/README.md 브라우저 실행기
   #    AWS 는 compose 가 아니라 실행기 전용 EC2 (#467)
