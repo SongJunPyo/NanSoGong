@@ -11,6 +11,7 @@ import { useMall } from '@/lib/store';
 import { useHydrated } from '@/lib/useHydrated';
 import { PAYMENT_METHODS } from '@/lib/payment';
 import { num } from '@/lib/format';
+import { checkoutAttrs, checkoutLineAttrs } from '@/lib/facts';
 
 function Block({ title, aside, children }) {
   return (
@@ -111,6 +112,17 @@ export default function CheckoutView({ checkoutId }) {
     );
   }
 
+  // 같은 계정으로 새 주문서를 만들면 결제하지 않은 이 주문서는 닫힌다 (lib/checkout.js)
+  if (checkout.status === 'EXPIRED') {
+    return (
+      <Notice
+        title="만료된 주문서예요"
+        body="같은 계정으로 새 주문서를 만들어서 이 주문서는 더 이상 결제할 수 없어요. 가장 최근에 받은 주문서 링크로 결제해주세요."
+        action={<Link href="/mypage/order" className="btn btn-primary h-12 px-8 text-[15px]">주문 내역 보기</Link>}
+      />
+    );
+  }
+
   if (new Date(checkout.expiresAt) < new Date()) {
     return (
       <Notice
@@ -136,6 +148,10 @@ export default function CheckoutView({ checkoutId }) {
 
   return (
     <div className="wrap">
+      {/* 실행기(#462)가 승인 범위와 대조할 값 (#516). 주문 상품을 접어 두어도 읽을 수 있게 따로 둔다 */}
+      <div hidden data-checkout {...checkoutAttrs(checkout)}>
+        {items.map((it) => <span key={it.dealNo} data-checkout-line {...checkoutLineAttrs(it, it.sellerName ?? getSeller(it.sellerId).name)} />)}
+      </div>
       <h1 className="page-title !pb-0">주문서</h1>
 
       <div className="flex flex-col gap-10 lg:flex-row lg:items-start lg:gap-[60px]">

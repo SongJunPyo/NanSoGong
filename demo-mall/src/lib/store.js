@@ -6,12 +6,14 @@
 
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import { getDeal, getSeller, shippingFee } from '@/data/products';
+import { DEFAULT_MAX_EA, getDeal, getSeller, shippingFee } from '@/data/products';
 import { MALL } from '@/mall/config';
 import { isValidQuantity, mergeLines, subtractLines } from '@/lib/cart';
+import { expireUnpaidCheckouts } from '@/lib/checkout';
+import { expectedDeliveryDate } from '@/lib/facts';
 
 const GUEST = '__guest';
-const maxOf = (dealNo) => getDeal(dealNo)?.product.maxEa ?? 40;
+const maxOf = (dealNo) => getDeal(dealNo)?.product.maxEa ?? DEFAULT_MAX_EA;
 const SERVER_STORAGE = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 const CHECKOUT_TTL_MS = 30 * 60 * 1000;
 
@@ -34,6 +36,13 @@ const SEED_ADDRESS = {
   pickupPlace: '문 앞',
   entrance: '공동현관 없음',
 };
+
+// 다른 탭이 저장소에 쓴 상태를 다시 읽는다 (zustand persist 는 다른 탭의 변경을 스스로 읽지 않는다).
+// 저장소가 localStorage 라 동기로 끝난다. 주문서 · 결제를 바꾸기 전에 불러, 만료된 주문서를 결제하거나
+// 이 탭의 옛 상태를 저장해 다른 탭이 만든 주문서를 지우지 않게 한다 (#516 리뷰)
+function syncFromOtherTabs() {
+  if (typeof window !== 'undefined') useMall.persist.rehydrate();
+}
 
 function randomId(prefix, len = 8) {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -195,7 +204,10 @@ export const useMall = create(
       // items 를 주면 장바구니를 거치지 않고 그 상품 · 수량만 주문한다 (상품 상세의 [구매하기]).
       //   items: [{ dealNo, quantity }]. 이때 장바구니는 읽지도 바꾸지도 않는다 (source = DIRECT).
       // items 가 없으면 장바구니에서 고른 상품을 주문한다 (source = CART).
+      // 같은 계정의 결제 안 된 이전 주문서는 만료시킨다 (lib/checkout.js, #516). 계정당 결제할 수 있는 주문서는 하나다.
+      // 줄마다 판매자 이름 · 도착 예정일을 주문서를 만든 시각으로 고정해 둔다 (실행기가 승인 범위와 대조한다).
       proceedToCheckout({ returnUrl, items: direct } = {}) {
+        syncFromOtherTabs();
         const me = get().session;
         if (!me) return { ok: false, code: 'LOGIN_REQUIRED' };
         const address = (get().addresses[me] ?? []).find((a) => a.isDefault);
@@ -212,15 +224,18 @@ export const useMall = create(
         }
         if (lines.length === 0) return { ok: false, code: 'EMPTY', message: '상품을 선택해주세요' };
         const id = randomId('CK');
+        const now = Date.now();
         const items = lines.map((l) => ({
           dealNo: l.dealNo,
           productNo: l.product.no,
           sellerId: l.sellerId,
+          sellerName: getSeller(l.sellerId).name,
           name: l.product.name,
           optionName: l.deal.optionName,
           quantity: l.quantity,
           basePrice: l.basePrice,
           salesPrice: l.salesPrice,
+          expectedDeliveryDate: expectedDeliveryDate(l.product, now),
         }));
         const checkout = {
           id,
@@ -230,16 +245,20 @@ export const useMall = create(
           items,
           addressId: address.id,
           amounts: calcAmounts(items),
-          createdAt: new Date().toISOString(),
-          expiresAt: new Date(Date.now() + CHECKOUT_TTL_MS).toISOString(),
+          createdAt: new Date(now).toISOString(),
+          expiresAt: new Date(now + CHECKOUT_TTL_MS).toISOString(),
           returnUrl: returnUrl ?? null,
         };
-        set((s) => ({ checkouts: { ...s.checkouts, [id]: checkout } }));
+        set((s) => {
+          const expired = expireUnpaidCheckouts(s.checkouts, s.orders, me);
+          return { checkouts: { ...expired.checkouts, [id]: checkout }, orders: expired.orders };
+        });
         return { ok: true, checkoutId: id };
       },
 
       // 주문 만들기 (POST /order/v2/place-order) → 결제 대기
       placeOrder(checkoutId, paymentMethod) {
+        syncFromOtherTabs();
         const ck = get().checkouts[checkoutId];
         if (!ck || ck.status !== 'OPEN') return { ok: false, message: '주문서를 다시 확인해주세요.' };
         if (new Date(ck.expiresAt) < new Date()) return { ok: false, code: 'EXPIRED' };
@@ -268,6 +287,7 @@ export const useMall = create(
 
       // 결제 완료 · 취소 (POST /order/v1/payment-complete · payment-cancel)
       completePayment(no) {
+        syncFromOtherTabs();
         const order = get().orders.find((o) => o.orderNo === no);
         if (!order || order.paymentStatus !== 'PENDING') return { ok: false };
         // 장바구니에서 주문한 경우에만, 결제한 수량만큼 장바구니에서 뺀다. [구매하기]는 장바구니를 건드리지 않는다.
@@ -279,6 +299,7 @@ export const useMall = create(
         return { ok: true };
       },
       cancelPayment(no) {
+        syncFromOtherTabs();
         const order = get().orders.find((o) => o.orderNo === no);
         if (!order || order.paymentStatus !== 'PENDING') return { ok: false };
         set((s) => ({
@@ -298,6 +319,13 @@ export const useMall = create(
     },
   ),
 );
+
+// 다른 탭이 저장소를 바꾸면 이 탭도 다시 읽는다 (화면에 보이는 주문서 · 장바구니가 옛 상태로 남지 않게)
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === MALL.storageKey) useMall.persist.rehydrate();
+  });
+}
 
 export function useCartItems() {
   return useMall((s) => s.carts[s.session ?? GUEST]) ?? EMPTY;

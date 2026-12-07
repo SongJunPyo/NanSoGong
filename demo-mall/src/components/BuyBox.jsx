@@ -5,6 +5,7 @@ import QuantityStepper from './QuantityStepper';
 import { IconBell, IconChevron, IconHeart } from './Icons';
 import { useMall } from '@/lib/store';
 import { num } from '@/lib/format';
+import { DEFAULT_MAX_EA } from '@/data/products';
 
 // 상품 상세의 옵션 · 수량 · 장바구니 담기
 export default function BuyBox({ product }) {
@@ -50,7 +51,7 @@ export default function BuyBox({ product }) {
             <li key={no} className="mt-4 rounded-[4px] border border-line-soft bg-wash/60 px-4 py-4">
               <p className="text-[14px]">{d.optionName ?? product.name}</p>
               <div className="mt-3 flex items-center justify-between">
-                <QuantityStepper value={q} max={product.maxEa} onChange={(v) => setQty(no, v)} label={`${d.optionName ?? '상품'} 수량`} />
+                <QuantityStepper value={q} max={product.maxEa} onChange={(v) => setQty(no, v)} label={d.optionName ? `${d.optionName} 수량` : '수량'} />
                 <div className="flex items-center gap-3">
                   <span className="text-[15px] font-semibold">{num(d.salesPrice * q)}원</span>
                   {!single && (
@@ -75,7 +76,7 @@ export default function BuyBox({ product }) {
         <span className="text-[32px] font-bold tracking-tight">{num(total)}</span>
         <span className="text-[20px] font-semibold">원</span>
       </div>
-      {product.maxEa < 40 && <p className="-mt-3 pb-4 text-right text-[12px] text-ink-3">한 번에 최대 {product.maxEa}개까지 담을 수 있어요</p>}
+      {product.maxEa < DEFAULT_MAX_EA && <p className="-mt-3 pb-4 text-right text-[12px] text-ink-3">한 번에 최대 {product.maxEa}개까지 담을 수 있어요</p>}
 
       <div className="flex gap-2">
         <button type="button" aria-label="찜하기" className="flex h-14 w-14 shrink-0 items-center justify-center rounded-[3px] border border-line text-ink-3">

@@ -18,6 +18,8 @@ export const DELIVERY = {
 
 export const DELIVERY_FEE = 3000;
 export const FREE_DELIVERY_MIN = 40000;
+// 한 번에 담을 수 있는 기본 최대 수량. 카페 발주(예: 우유 83팩)를 한 번에 담을 수 있게 넉넉히 둔다 (#516). 묶음 상품은 maxEa 로 따로 정한다
+export const DEFAULT_MAX_EA = 999;
 
 const BRAND_TONE = {
   서울목장: '#2F6FB5', 새벽곳간: '#1F5E4B', 푸른초원: '#3C8F5A', 매일아침: '#D89A1E',
@@ -191,15 +193,16 @@ function seeded(n) {
 }
 
 // 판매자와 배송비 규칙. fee: 기본 배송비, freeMin: 이 금액 이상이면 무료 (0 = 항상 무료, null = 무료 조건 없음)
+// arrivalDays: 지금 주문하면 며칠 뒤 도착하는지 (화면 문장 arrival 과 같은 뜻, 실행기가 읽는 도착 예정일에 쓴다. 범위면 늦은 쪽)
 const SAEBYEOK_SELLER = { id: 'SB', name: '새벽곳간', fee: DELIVERY_FEE, freeMin: FREE_DELIVERY_MIN, arrival: null };
 
 const HB_SELLERS = [
-  { id: 'HB01', name: '한바구니직영', fee: 3000, freeMin: 19800, arrival: '내일 도착 보장', fast: true, official: true, satisfaction: 98.7, suffix: '' },
-  { id: 'HB02', name: '한빛식자재', fee: 0, freeMin: 0, arrival: '모레 도착 예정', satisfaction: 96.2, suffix: ' 업소용' },
-  { id: 'HB03', name: '카페재료창고', fee: 3000, freeMin: 30000, arrival: '내일 도착 보장', fast: true, satisfaction: 94.8, suffix: ' 카페용' },
-  { id: 'HB04', name: '골목마트', fee: 2500, freeMin: null, arrival: '모레 도착 예정', satisfaction: 91.5, suffix: ' 당일발송' },
-  { id: 'HB05', name: '바리스타마켓', fee: 0, freeMin: 0, arrival: '3일 이내 도착', satisfaction: 97.1, suffix: ' 바리스타 추천' },
-  { id: 'HB06', name: '산지직송농장', fee: 4000, freeMin: 50000, arrival: '3일 이내 도착', satisfaction: 93.4, suffix: ' 산지직송' },
+  { id: 'HB01', name: '한바구니직영', fee: 3000, freeMin: 19800, arrival: '내일 도착 보장', arrivalDays: 1, fast: true, official: true, satisfaction: 98.7, suffix: '' },
+  { id: 'HB02', name: '한빛식자재', fee: 0, freeMin: 0, arrival: '모레 도착 예정', arrivalDays: 2, satisfaction: 96.2, suffix: ' 업소용' },
+  { id: 'HB03', name: '카페재료창고', fee: 3000, freeMin: 30000, arrival: '내일 도착 보장', arrivalDays: 1, fast: true, satisfaction: 94.8, suffix: ' 카페용' },
+  { id: 'HB04', name: '골목마트', fee: 2500, freeMin: null, arrival: '모레 도착 예정', arrivalDays: 2, satisfaction: 91.5, suffix: ' 당일발송' },
+  { id: 'HB05', name: '바리스타마켓', fee: 0, freeMin: 0, arrival: '3일 이내 도착', arrivalDays: 3, satisfaction: 97.1, suffix: ' 바리스타 추천' },
+  { id: 'HB06', name: '산지직송농장', fee: 4000, freeMin: 50000, arrival: '3일 이내 도착', arrivalDays: 3, satisfaction: 93.4, suffix: ' 산지직송' },
 ];
 
 const ALL_SELLERS = new Map([SAEBYEOK_SELLER, ...HB_SELLERS].map((s) => [s.id, s]));
@@ -254,7 +257,7 @@ function makeProduct({ no, group, row, seq, seller, priceFactor = 1, rateOverrid
     isSoldOut: Boolean(extra.soldOut),
     isLowStock: Boolean(extra.lowStock),
     minEa: 1,
-    maxEa: extra.maxEa ?? 40,
+    maxEa: extra.maxEa ?? DEFAULT_MAX_EA,
     rating: Math.round((4 + seeded(seq + 300) * 0.9) * 10) / 10,
     reviewCount: Math.floor(seeded(seq) * 9000) + 30,
     sales: extra.sales ?? Math.floor(seeded(seq + 500) * 7000) + 100,

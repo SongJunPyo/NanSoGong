@@ -75,7 +75,7 @@ function CartRow({ line }) {
             value={line.quantity}
             max={product.maxEa}
             onChange={(v) => changeQuantity(line.dealNo, v)}
-            label={`${product.name} 수량`}
+            label={deal.optionName ? `${product.name} ${deal.optionName} 수량` : `${product.name} 수량`}
           />
           <div className="w-[110px] text-right">
             <p className="text-[16px] font-bold">{num(line.salesPrice * line.quantity)}원</p>
