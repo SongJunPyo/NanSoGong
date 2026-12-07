@@ -1,9 +1,12 @@
 package com.nansogong;
 
+import com.nansogong.model.AgentJob;
+import com.nansogong.model.AgentJobType;
 import com.nansogong.model.Member;
 import com.nansogong.model.Menu;
 import com.nansogong.model.MenuSource;
 import com.nansogong.model.Store;
+import com.nansogong.repository.AgentJobRepository;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.MenuRepository;
 import com.nansogong.repository.StoreRepository;
@@ -28,11 +31,14 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -64,6 +70,7 @@ class MenuImproveStartFlowTest {
     @Autowired MemberRepository memberRepository;
     @Autowired StoreRepository storeRepository;
     @Autowired MenuRepository menuRepository;
+    @Autowired AgentJobRepository agentJobRepository;
     @Autowired JdbcTemplate jdbc;
 
     MockMvc mvc;
@@ -109,6 +116,31 @@ class MenuImproveStartFlowTest {
         assertThat(jobId(user(post(base + "/" + menuId + "/improve-suggestions")).andExpect(status().isOk()))).isEqualTo(jobId);
         jdbc.update("UPDATE ai_job SET status = 'FAILED', error_code = 'TEST', finished_at = now() WHERE ai_job_id = ?", jobId);
         user(post(base + "/" + menuId + "/improve-suggestions")).andExpect(status().isBadRequest());   // 끝난 뒤에는 후보 검사 (200ml × 1원 = 5%)
+    }
+
+    @Test
+    void 진행_중_작업_조회는_자동_시작_작업도_보이고_끝나면_null() throws Exception {
+        Long menuId = menuRepository.save(Menu.create(storeId, "카페라떼", null, new BigDecimal("4000"), MenuSource.MANUAL)).getId();
+        String running = base + "/" + menuId + "/improve-suggestions/running-job";
+        user(get(running)).andExpect(status().isOk()).andExpect(jsonPath("$.runningJob").value(nullValue()));
+
+        // 매일 05:00 자동 시작과 같은 모양 (시작한 회원 없음, 같은 업무 키)
+        long jobId = agentJobRepository.save(AgentJob.create(storeId, null, AgentJobType.MENU_IMPROVE_SUGGEST, "menu-improve:menu:" + menuId,
+                Map.of("menuId", menuId), Instant.now().plus(Duration.ofMinutes(10)))).getId();
+        user(get(running)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.runningJob.jobId").value(jobId))
+                .andExpect(jsonPath("$.runningJob.jobType").value("MENU_IMPROVE_SUGGEST"));
+
+        jdbc.update("UPDATE ai_job SET status = 'FAILED', error_code = 'TEST', finished_at = now() WHERE ai_job_id = ?", jobId);
+        user(get(running)).andExpect(status().isOk()).andExpect(jsonPath("$.runningJob").value(nullValue()));
+    }
+
+    @Test
+    void 다른_매장의_진행_중_개선_추천은_볼_수_없다() throws Exception {
+        Long menuId = menuRepository.save(Menu.create(storeId, "카페라떼", null, new BigDecimal("4000"), MenuSource.MANUAL)).getId();
+        Long other = memberRepository.save(Member.create("o" + UUID.randomUUID().toString().substring(0, 20), "hash", "남", "010-0000-0001")).getId();
+        mvc.perform(get(base + "/" + menuId + "/improve-suggestions/running-job").with(jwt().jwt(j -> j.subject(String.valueOf(other)))))
+                .andExpect(status().isForbidden());
     }
 
     private long jobId(ResultActions result) throws Exception {

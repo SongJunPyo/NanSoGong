@@ -1,5 +1,6 @@
 package com.nansogong.service;
 
+import com.nansogong.dto.AgentRunningJobResponse;
 import com.nansogong.dto.AgentSuggestionResponse;
 import com.nansogong.dto.MenuImproveSuggestionResponse;
 import com.nansogong.dto.MenuImproveSuggestionSummaryResponse;
@@ -55,6 +56,16 @@ public class MenuImproveService {
         Map<String, Object> input = Map.of("menuId", menuId);
         return agentJobStartService.start(storeId, memberId, AgentJobType.MENU_IMPROVE_SUGGEST,
                 MenuImproveCheckService.workflowKey(menuId), input, input);
+    }
+
+    /**
+     * 이 메뉴의 진행 중인 개선 추천 작업 (#574). 시작과 같은 업무 키로 찾으므로 매일 05:00 자동 시작한 작업도 나온다. 없으면 runningJob = null.
+     * 메뉴는 확인하지 않는다: 작업을 매장 번호와 함께 찾으므로 없는 · 다른 매장 메뉴는 null 이다
+     */
+    public AgentRunningJobResponse running(Long memberId, Long storeId, Long menuId) {
+        storeService.checkOwner(memberId, storeId);
+        return new AgentRunningJobResponse(agentJobStartService.findActive(storeId, AgentJobType.MENU_IMPROVE_SUGGEST,
+                MenuImproveCheckService.workflowKey(menuId)).orElse(null));
     }
 
     /** 한 메뉴의 개선 추천 (최근 것부터). 삭제한 메뉴의 지난 추천도 볼 수 있다 */
