@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.SalesCostResponse;
 import com.nansogong.service.SalesCostService;
 import lombok.RequiredArgsConstructor;
@@ -27,10 +28,6 @@ public class SalesCostController {
     public SalesCostResponse costs(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                    @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                                    @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        return salesCostService.getCosts(memberId(jwt), storeId, from, to);
-    }
-
-    private Long memberId(Jwt jwt) {
-        return Long.valueOf(jwt.getSubject());   // 토큰의 subject = 회원 번호
+        return salesCostService.getCosts(LoginMember.id(jwt), storeId, from, to);
     }
 }

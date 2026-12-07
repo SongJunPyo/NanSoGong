@@ -103,7 +103,7 @@ export function notificationStateKey(memberId, storeId) {
 export function loadNotificationState(storage, key) {
   try {
     const saved = JSON.parse(storage?.getItem(key) ?? 'null')
-    const ids = (value) => (Array.isArray(value) ? value.filter((id) => Number.isInteger(id)) : [])
+    const ids = (value) => (Array.isArray(value) ? value.filter((id) => Number.isInteger(id) || (typeof id === 'string' && /^weekly-sales:[1-9]\d*$/.test(id))) : [])
     return saved ? { read: ids(saved.read), hidden: ids(saved.hidden) } : EMPTY_NOTIFICATION_STATE
   } catch {
     return EMPTY_NOTIFICATION_STATE
@@ -123,4 +123,15 @@ export function pruneNotificationState(state, currentIds) {
   if (!currentIds) return state
   const alive = new Set(currentIds)
   return { read: state.read.filter((id) => alive.has(id)), hidden: state.hidden.filter((id) => alive.has(id)) }
+}
+
+
+/** 알림 출처별로 완료된 목록만 정리한다. 한 조회의 실패가 다른 목록의 정리를 막지 않는다. */
+export function pruneNotificationSources(state, currentIds, weeklyIds) {
+  const savedIds = [...state.read, ...state.hidden]
+  const isWeekly = (id) => typeof id === 'string' && /^weekly-sales:[1-9]\d*$/.test(id)
+  return pruneNotificationState(state, [
+    ...(currentIds ?? savedIds.filter((id) => !isWeekly(id))),
+    ...(weeklyIds ?? savedIds.filter(isWeekly)),
+  ])
 }

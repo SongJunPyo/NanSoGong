@@ -18,7 +18,8 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 2. Python 이 `menu-suggest-context` 로 매장 맥락을 읽는다. 사용 중 품목이 3개 미만이면 여기서 끝낸다 (아래 맥락 절).
 3. AI 가 추천 전에 살펴볼 방향 검색어(최대 5개, 예: "뱅쇼")를 고르고, Python 이 정리해 `trends` 를 한 번 조회한다 (#182).
    - 방향(#481): `STOCK` 은 트렌드를 조회하지 않는다 (`keywords: []` · `trends: null`). `TREND` 는 고른 `keyword` 를 검색어 맨 앞에 둔다.
-   - 검색어를 고르는 AI 호출이 형식 오류거나(`TREND` 는 고른 키워드만 조회한다), 정리 뒤 남는 검색어가 없거나, `trends` 호출이 실패하면(400 · 시간 초과 · 5xx) 작업을 실패시키지 않고 `keywords: []` · `trends: null` 로 계속한다. `available: false` 응답은 조회를 시도한 것이라 `keywords` 를 남긴다.
+   - 검색어를 고르는 AI 호출이 형식 오류이고 사장님 조건 `focus` 가 있으면, 판단하지 못한 조건을 쓰지 않게 트렌드 · 초안 없이 `FAILED`(`GENERATION_FAILED`)로 끝낸다.
+   - `focus` 가 없는데 검색어를 고르는 AI 호출이 형식 오류거나(`TREND` 는 고른 키워드만 조회한다), 정리 뒤 남는 검색어가 없거나, `trends` 호출이 실패하면(400 · 시간 초과 · 5xx) 작업을 실패시키지 않고 `keywords: []` · `trends: null` 로 계속한다. `available: false` 응답은 조회를 시도한 것이라 `keywords` 를 남긴다.
 4. 트렌드 결과까지 보고 후보 1개 + 레시피 초안을 만들고, 기존 `recipe-drafts/validate` 로 검증 · 수정한다. 수정 때 트렌드를 다시 조회하지 않는다.
 5. 기존 `suggestions` 로 `MENU` 제안 1개를 저장한다. **한 작업 = 후보 1개 = 제안 1개.**
 
@@ -28,7 +29,7 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 
 | 키 | 뜻 |
 |---|---|
-| `focus` | 하고 싶은 말 (선택, 앞뒤 공백을 지운 1~100자). 없으면 `null` 이고 매장 자료로 추천한다. 자유 글이라 화면에서 이름 · 전화번호 같은 개인정보를 쓰지 않도록 안내한다 |
+| `focus` | 요청사항 (선택, 앞뒤 공백을 지운 1~100자). 없으면 `null` 이고 매장 자료로 추천한다. 자유 글이라 화면에서 이름 · 전화번호 같은 개인정보를 쓰지 않도록 안내한다 |
 | `direction` | 추천 방향 `STOCK`(남은 재료 먼저 쓰기) · `TREND`(요즘 뜨는 메뉴). `null` 이면 `focus` 만 받는 이전 방식이다 |
 | `menuGroup` | 메뉴 종류 `DRINK`(음료) · `FOOD`(푸드). `direction` 이 있으면 항상 값이 있다 |
 | `itemIds` | `STOCK` 에서 고른 재료 번호 1~3개 (고른 순서). 시작할 때 이 매장의 사용 중 원재료이고 재고가 0 이하로 확인되지 않은 것이다. 그 밖에는 `null` |
@@ -99,4 +100,4 @@ Python AI 워커 ↔ Spring 이 신메뉴 추천(`NEW_MENU_SUGGEST`)에서 주�
 | `selectedItems` | 작업 입력 `itemIds` 를 맥락 품목 이름과 함께 `[{ itemId, itemName }]` (고른 순서). 맥락에 없는 번호는 `itemName: null`. 고르지 않았으면 빈 목록 |
 
 - Spring 은 저장할 때 다시 확인한다 (마지막 안전장치, 어기면 400): 새 재료(`NEW_ITEM`)가 3개 이상, 매장 품목을 하나도 쓰지 않음, 기존 기본 메뉴(판매 중지 · 삭제 포함)와 이름이 같음 (띄어쓰기 · 영문 대소문자 무시), 작업 입력 `itemIds`(사장님이 고른 재료) 중 레시피에 없는 것이 있음 (#480. 검증 결과의 품목 번호로 본다).
-- 유효한 후보를 만들지 못하면 제안을 저장하지 않고 작업을 `FAILED`(`VALIDATION_FAILED` · `GENERATION_FAILED` · `INSUFFICIENT_DATA` · `FOCUS_OFF_TOPIC` · `FOCUS_UNKNOWN_ITEM` · `SELECTED_ITEM_UNAVAILABLE`)로 끝낸다. `SELECTED_ITEM_UNAVAILABLE` 은 작업 입력 `itemIds` 중 맥락 `items`(사용 중 품목)에 없는 것이 있을 때다 (시작 뒤 사용 중지 등, #481). AI 를 부르지 않고 끝낸다. `FOCUS_*` 는 사장님 조건(`focus`)을 쓸 수 없을 때다: 카페 메뉴와 관계없음 · 핵심 재료를 알 수 없음 ([ai.md 신메뉴 추천](../../docs/rules/ai.md#신메뉴-추천)). 안내 문구는 화면이 실패 코드로 정한다.
+- 유효한 후보를 만들지 못하면 제안을 저장하지 않고 작업을 `FAILED`(`VALIDATION_FAILED` · `GENERATION_FAILED` · `INSUFFICIENT_DATA` · `FOCUS_OFF_TOPIC` · `FOCUS_UNKNOWN_ITEM` · `SELECTED_ITEM_UNAVAILABLE`)로 끝낸다. `SELECTED_ITEM_UNAVAILABLE` 은 작업 입력 `itemIds` 중 맥락 `items`(사용 중 품목)에 없는 것이 있을 때다 (시작 뒤 사용 중지 등, #481). AI 를 부르지 않고 끝낸다. `FOCUS_*` 는 사장님 조건(`focus`)을 쓸 수 없을 때다: 카페 메뉴와 관계없음(AI 규칙 · 출력을 바꾸려는 글, 관계없는 요청이 섞인 글, 조건이 있을 때 모델이 판단 · 첫 초안 작성을 거절한 경우 포함) · 핵심 재료를 알 수 없음 ([ai.md 신메뉴 추천](../../docs/rules/ai.md#신메뉴-추천)). 안내 문구는 화면이 실패 코드로 정한다.

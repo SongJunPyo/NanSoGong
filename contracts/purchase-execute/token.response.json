@@ -1,7 +1,7 @@
 {
   "commandId": "3f6c1e2a-9b7d-4c58-a0e1-5d2f8b9c4e11",
   "commandToken": "example-command-token",
-  "expiresAt": "2026-11-30T01:15:00Z",
+  "expiresAt": "2026-11-30T10:25:00+09:00",
   "command": {
     "commandId": "3f6c1e2a-9b7d-4c58-a0e1-5d2f8b9c4e11",
     "storeId": 1,

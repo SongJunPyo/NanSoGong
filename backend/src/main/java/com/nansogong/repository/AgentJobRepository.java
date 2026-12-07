@@ -64,6 +64,25 @@ public interface AgentJobRepository extends JpaRepository<AgentJob, Long> {
     Optional<AgentJob> findFirstByStoreIdAndJobTypeAndWorkflowKeyStartingWithAndStatusInOrderByIdDesc(
             Long storeId, AgentJobType jobType, String workflowKeyPrefix, Collection<AgentJobStatus> statuses);
 
+    long countByStoreIdAndJobTypeAndWorkflowKey(Long storeId, AgentJobType jobType, String workflowKey);
+
+    Optional<AgentJob> findFirstByStoreIdAndJobTypeAndWorkflowKeyOrderByIdDesc(
+            Long storeId, AgentJobType jobType, String workflowKey);
+
+    /** 과거 월~일·직전 주 비교 COMBINED 성공만. 단계별 진단이나 임의 기간 결과와 섞지 않는다. */
+    @Query(value = """
+            SELECT * FROM ai_job WHERE store_id = :storeId AND job_type = 'OPERATIONS_ANALYSIS'
+              AND status = 'SUCCEEDED' AND result IS NOT NULL AND request_params->>'scope' = 'SALES'
+              AND COALESCE(request_params->>'stage', 'COMBINED') = 'COMBINED'
+              AND EXTRACT(ISODOW FROM CAST(request_params->>'from' AS date)) = 1
+              AND CAST(request_params->>'to' AS date) = CAST(request_params->>'from' AS date) + 6
+              AND CAST(request_params->>'compareFrom' AS date) = CAST(request_params->>'from' AS date) - 7
+              AND CAST(request_params->>'compareTo' AS date) = CAST(request_params->>'from' AS date) - 1
+              AND CAST(request_params->>'from' AS date) < :before
+            ORDER BY request_params->>'from' DESC, ai_job_id DESC LIMIT 1
+            """, nativeQuery = true)
+    Optional<AgentJob> findPreviousWeeklySuccess(@Param("storeId") Long storeId, @Param("before") java.time.LocalDate before);
+
     /**
      * 기한이 지난 진행 중 작업을 FAILED · TIMED_OUT 으로 닫는다 (#113, 기한이 오래된 것부터 limit 개).
      * 조건부 갱신이라 늦게 온 보고와 동시에 와도 한쪽만 반영된다 (db.md): 보고가 행을 잠그고 있으면 건너뛰고(SKIP LOCKED),

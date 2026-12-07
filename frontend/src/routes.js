@@ -49,6 +49,7 @@ import MenuAnalysisPage from '@/features/menu/pages/MenuAnalysisPage'
 import MenuRecommendPage from '@/features/menu/pages/MenuRecommendPage'
 import MenuAddedPage from '@/features/menu/pages/MenuAddedPage'
 import SalesPage from '@/features/sales/pages/SalesPage'
+import WeeklySalesAnalysisPage from '@/features/sales/pages/WeeklySalesAnalysisPage'
 import CashflowPage from '@/features/sales/pages/CashflowPage'
 import CashflowDisconnectedPage from '@/features/sales/pages/CashflowDisconnectedPage'
 import SalesCalendarPage from '@/features/sales/pages/SalesCalendarPage'
@@ -126,6 +127,7 @@ export const ROUTES = [
   ['34 AI 메뉴 추천', '/menu/recommendations', MenuRecommendPage, 'UF-16'],
   ['35 메뉴 추가 완료', '/menu/recommendations/added', MenuAddedPage, 'UF-16'],
   ['41 매출', '/sales', SalesPage, 'UF-17'],
+  ['41-4 주간 매출 분석', '/sales/weekly-analysis', WeeklySalesAnalysisPage, 'UF-17'],
   ['41-1 입출금', '/sales/cashflow', CashflowPage, 'UF-17'],
   ['41-2 입출금 (연동 실패)', '/sales/cashflow/disconnected', CashflowDisconnectedPage, 'UF-17'],
   ['41-3 메뉴별 판매', '/sales/menus', SalesMenuPage, 'UF-16'],

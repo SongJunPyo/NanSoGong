@@ -1,12 +1,11 @@
 package com.nansogong.dto;
 
+import com.nansogong.model.AgentAnalysisMode;
 import jakarta.validation.constraints.NotNull;
-
 import java.util.List;
 
-/**
- * 매출 AI 분석 설정 저장 (#304). 꺼 둘 분류 전체를 보낸다 (빈 배열이면 모두 켬). 같은 값이 여러 번 있으면 하나로 본다
- */
+/** mode를 생략한 기존 클라이언트는 저장된 모드를 유지한다. */
 public record AgentAnalysisSettingRequest(
-        @NotNull List<AgentSalesAnalysisResult.@NotNull AnalysisCategory> disabledCategories
+        @NotNull List<AgentSalesAnalysisResult.@NotNull AnalysisCategory> disabledCategories,
+        AgentAnalysisMode mode
 ) {}

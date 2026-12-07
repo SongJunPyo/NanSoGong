@@ -91,6 +91,7 @@ class IntegrationMallConnectFlowTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].mallKey").value("saebyeok"))
                 .andExpect(jsonPath("$[0].mallName").value("새벽곳간"))
+                .andExpect(jsonPath("$[0].baseUrl").value(FakeMallConnect.BROWSER_BASE_URL))
                 .andExpect(jsonPath("$[0].status").value("NOT_CONNECTED"))
                 .andExpect(jsonPath("$[0].integrationId").doesNotExist());
     }

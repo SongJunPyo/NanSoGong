@@ -10,6 +10,8 @@
 | Infra | AWS (EC2 ASG Graviton · ALB · WAF · RDS · ElastiCache · S3 · CloudFront · ECR · CodeDeploy · CloudFormation), Docker, Prometheus, Grafana |
 | CI/CD · Test | GitHub Actions, JUnit 5, Testcontainers, Postman · Boomerang |
 
+주간 매출 AI 분석은 `app.sales.weekly-analysis-job-enabled`로 제어합니다. 기본 로컬·테스트·운영은 꺼져 있고 dev 서버에서 켭니다. 기존 AI API·워커 연결과 POS 판매 수집 완료 기록이 있어야 실제 분석을 시작합니다.
+
 ## 폴더 구조
 
 ```

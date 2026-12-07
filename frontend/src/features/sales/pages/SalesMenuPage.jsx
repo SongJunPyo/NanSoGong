@@ -9,14 +9,11 @@ import { MENU_SALES_PERIODS, menuSalesRange } from '@/features/sales/menuSalesMo
 import { formatSalesDate } from '@/features/sales/analytics'
 import MenuSalesTable from '../components/MenuSalesTable'
 import { formatCashflowSyncedAt } from '@/utils/format'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 
 /** 기존 메뉴 분석과 같은 서버 결과를 사용한다. 매장·로그인이 바뀌면 기간도 초기화한다. */
 export default function SalesMenuPage() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   return <Screen title="금융" back={false} tab wide>
     <FinanceTabs />
     {!memberId ? <Card><P>로그인 후 메뉴별 판매를 조회할 수 있어요.</P><Link to="/login">로그인하기</Link></Card>

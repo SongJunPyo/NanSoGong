@@ -69,4 +69,26 @@ class SalesSummaryServiceTest {
         verify(orders).sumByKoreanHour(2L, day, day, asOf);
         verify(orders).sumPaymentsByMethod(2L, day, asOf);
     }
+
+    @Test void 재고_주문_유형_판매는_메뉴와_매장_전체를_함께_센다() {
+        var dineIn = orderTypeRow(10L, "DINE_IN", 20L);
+        var takeout = orderTypeRow(10L, "TAKEOUT", 20L);
+        var unknown = orderTypeRow(10L, "UNKNOWN", 10L);
+        var unmapped = orderTypeRow(null, "DELIVERY", 2L);
+        when(orders.sumByMenuAndOrderType(2L, day.minusDays(27), day))
+                .thenReturn(List.of(dineIn, takeout, unknown, unmapped));
+
+        var mix = service.orderTypeMix(2L, day.minusDays(27), day);
+
+        assertEquals(new SalesSummaryService.OrderTypeCounts(20, 20, 10), mix.menus().get(10L));
+        assertEquals(new SalesSummaryService.OrderTypeCounts(20, 22, 10), mix.store());
+    }
+
+    private static SalesOrderRepository.MenuOrderTypeSum orderTypeRow(Long menuId, String type, Long quantity) {
+        var row = mock(SalesOrderRepository.MenuOrderTypeSum.class);
+        when(row.getMenuId()).thenReturn(menuId);
+        when(row.getOrderType()).thenReturn(type);
+        when(row.getQuantity()).thenReturn(quantity);
+        return row;
+    }
 }

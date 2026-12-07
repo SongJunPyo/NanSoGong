@@ -7,19 +7,17 @@ import { InlineError } from '@/components/ui/inline-error'
 import { useSalesPeriod } from '../queries'
 import { OVERVIEW_PERIODS, overviewAnalysisPeriod, overviewChangeText, overviewChartOptions, overviewComparison, overviewComparisonCaption, overviewComparisonLabel, overviewRange, overviewShift, overviewTrendParams } from '../overviewModel'
 import SalesTabs from '../components/SalesTabs'
+import WeeklySalesAnalysisCard from '../components/WeeklySalesAnalysisCard'
 import SalesOverviewChart from '../components/SalesOverviewChart'
 import SalesOverviewDateRange from '../components/SalesOverviewDateRange'
 import SalesOverviewSummary from '../components/SalesOverviewSummary'
 import SalesAiSummaryCard from '../components/SalesAiSummaryCard'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import { useStoreDetails } from '@/hooks/useStoreSettings'
 import { todayDateKey } from '@/utils/format'
 
 export default function SalesPage() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   return <Screen title="금융" back={false} tab wide compact>
     <SalesTabs />
     {!memberId ? <Card><P>로그인 후 매출을 조회할 수 있어요.</P><Link to="/login" className="font-bold text-woori-deep">로그인하기</Link></Card>
@@ -48,6 +46,7 @@ function SalesContent({ storeId }) {
   const move = (step) => { const nextRange = overviewShift(range, mode, step, today); if (nextRange) setRange(nextRange) }
   return <section className="flex min-w-0 flex-col gap-5 sm:gap-6" aria-labelledby="sales-overview-title">
     <h2 id="sales-overview-title" className="text-h1 font-bold text-ink">매출현황</h2>
+    <WeeklySalesAnalysisCard />
     <div className="flex min-w-0 items-center justify-between gap-1 sm:flex-wrap sm:gap-3">
       <div role="group" aria-label="매출 조회 기간" className="flex shrink-0 gap-0 sm:gap-3">{OVERVIEW_PERIODS.map((item) => <button key={item.value} type="button" aria-pressed={mode === item.value} onClick={() => chooseMode(item.value)} className={`cursor-pointer transition-colors duration-150 hover:bg-woori-tint hover:text-woori-deep active:bg-woori-tint/70 focus-visible:bg-woori-tint min-h-8 border-b-2 px-1 text-[12px] font-bold outline-offset-2 focus-visible:outline-2 focus-visible:outline-woori-blue sm:min-h-12 sm:px-3 sm:text-label ${mode === item.value ? 'border-ink text-ink' : 'border-transparent text-ink-sub'}`}>{item.label}</button>)}{mode === 'CUSTOM' && <span className="sr-only content-center border-b-[3px] border-ink px-2 text-caption font-bold sm:not-sr-only">직접 지정</span>}</div>
       <div className="ml-auto flex min-w-0 max-w-full items-stretch"><SalesOverviewDateRange range={range} today={today} onChange={(value) => { setRange(value); setMode('CUSTOM'); setView('DAY') }} />

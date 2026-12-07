@@ -246,3 +246,9 @@ Python 작업 등록부와 LangGraph 체크포인트는 업무 표와 **스키�
 - category는 RENT · PAYROLL · FEE · UTILITY · OTHER다. status는 UNCONFIRMED · CONFIRMED · NOT_APPLICABLE이다. UNCONFIRMED는 확인자 · 시각 모두 NULL, 나머지는 둘 다 필수다. 행 없음도 미확인으로 응답한다. 비용 변경에 따른 확인 해제는 해당 월 · 분류 행을 제거한다.
 - 생성 · 편집 · 연결 · 확인은 비용 매장 잠금 안에서 수행한다. 업무 조건은 [운영 비용 규칙](domain.md#운영-비용-등록--확인), 공개 응답은 [비용 API](backend.md#운영-비용-등록--관리)를 따른다.
 - 데모 확인은 `infra/demo-data/75_expense_confirmation.sql`이 제공한다. office는 5개 분류, campus는 월세·인건비만 확인하고 home은 미확인이다. 기존 데모 초기화가 FK 트리거를 끄므로 먼저 실행되는 `00_expense_confirmation_reset.sql`에서 데모 매장 확인 행만 정리한다.
+
+## 주간 매출 분석 · 회원 수신 모드
+
+- `agent_analysis_setting.mode`는 `VARCHAR(30) NOT NULL DEFAULT 'BALANCED'`다. BALANCED·SALES_FOCUSED만 허용한다 (`V202612071400`). 기존 설정은 BALANCED로 유지한다. 회원×매장 유일 제약과 disabled_categories 배열은 바꾸지 않는다.
+- 주간 회차를 별도 표에 중복 저장하지 않는다. 기존 `ai_job`의 매장·작업 종류·COMBINED 기간 키·상태·완료 시각·작업 수가 재시도와 성공 재사용의 기준이다. 작업 키 잠금 안에서 성공·진행·총 3회 한도·30분 간격을 확인한 뒤 생성한다. AI 접수는 생성 트랜잭션이 끝난 뒤 수행한다.
+- 주간 알림 번호는 결과 작업 번호를 사용한다. 읽음·지움은 서버 공용 결과나 회원 수신 설정에 섞지 않고 브라우저에서 회원·매장별로 저장한다.

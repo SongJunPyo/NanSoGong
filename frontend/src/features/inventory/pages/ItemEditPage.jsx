@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ChevronDown } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
@@ -9,12 +9,15 @@ import { toast } from '@/components/ui/toast'
 import { ButtonLoading } from '@/components/ui/loading'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { won } from '@/lib/format'
+import { useIsDesktop } from '@/hooks/useViewport'
+import { useMallConnections } from '@/features/integration/mallConnectQueries'
 import {
   useCreateSupplier, useInventoryItem, usePurchaseSetting, useSaveInventoryItem, useSuppliers, useUpdateSupplier,
 } from '@/features/inventory/queries'
 import { ITEM_CATEGORIES, ITEM_UNITS, PACK_LABELS, UNIT_LABEL } from '@/features/inventory/display'
 import {
-  isPhone, isWebUrl, leadTimeProblem, nextPurchaseConfig, parseLeadTime, shopNameFromUrl, supplierKind, withRo,
+  isPhone, isWebUrl, leadTimeProblem, mallPickFrom, mallSearchUrl, nextPurchaseConfig, packFillFrom, parseLeadTime, shopNameFromUrl, supplierKind,
+  withRo,
 } from '@/features/inventory/orderMethod'
 
 const ITEM_NAME_ERROR_ID = 'item-name-error'
@@ -44,6 +47,33 @@ const showNumber = (v) => {
 const numberText = (v) => (v === null || v === undefined ? '' : String(Number(v)))
 // 고르는 칸에 서버의 다른 값도 보이게 (데모의 '판' · '통' · '커피' 등)
 const withCurrent = (options, current) => (current && !options.includes(current) ? [...options, current] : options)
+
+// "쇼핑몰에서 찾아보기"로 쇼핑몰에 다녀오는 동안 입력 중인 값을 이 탭(sessionStorage)에 잠시 둔다.
+//   돌아오는 주소는 …/edit?mallPick=1 (+ 쇼핑몰이 붙인 상품 칸). 1시간이 지난 값 · 다른 품목의 값은 쓰지 않는다
+const DRAFT_KEY = 'nansogong:item-edit-draft'
+const DRAFT_TTL_MS = 60 * 60 * 1000
+function saveDraft(draft) {
+  try {
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...draft, at: Date.now() }))
+  } catch {
+    // 저장소를 막은 브라우저: 돌아오면 저장된 값부터 다시 보인다
+  }
+}
+function readDraft(itemKey) {
+  try {
+    const draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? 'null')
+    return draft?.itemKey === itemKey && Date.now() - draft.at < DRAFT_TTL_MS ? draft : null
+  } catch {
+    return null
+  }
+}
+function clearDraft() {
+  try {
+    sessionStorage.removeItem(DRAFT_KEY)
+  } catch {
+    // 저장소를 막은 브라우저
+  }
+}
 
 /** 고르는 칸 — 기본 select 에 Field 와 같은 모양을 입힌다 */
 function SelectField({ label, value, onChange, options, disabled }) {
@@ -176,14 +206,51 @@ function ItemForm({ title, item, setting }) {
   //   새 품목이 저장되고 공급처만 실패한 경우에도 잠근다 — 안 그러면 화면만 바뀌고 서버에는 처음 단위가 남는다
   const unitLocked = savedId != null
 
-  const [itemName, setItemName] = useState(item?.name ?? '')
-  const [category, setCategory] = useState(item?.category ?? '기타')
-  const [unit, setUnit] = useState(item?.unit ?? 'EA')
-  const [packLabel, setPackLabel] = useState(item?.purchaseUnit ?? '개')
-  const [packSize, setPackSize] = useState(item?.packSize != null ? numberText(item.packSize) : '1')
-  const [packPrice, setPackPrice] = useState(numberText(item?.packPrice))
+  // 쇼핑몰에서 돌아왔으면(…?mallPick=1) 떠나기 전에 입력하던 값으로 시작한다. 주소의 쿼리는 처음 한 번만 읽고 지운다
+  const [returned] = useState(() => {
+    if (!new URLSearchParams(location.search).has('mallPick')) return null
+    return { search: location.search, draft: readDraft(String(item?.id ?? 'new')) }
+  })
+  useEffect(() => {
+    if (!returned) return
+    clearDraft()
+    navigate(location.pathname, { replace: true })
+  }, [returned]) // eslint-disable-line react-hooks/exhaustive-deps -- 처음 한 번만
+  const draft = returned?.draft ?? null
+
+  const [itemName, setItemName] = useState(draft?.itemName ?? item?.name ?? '')
+  const [category, setCategory] = useState(draft?.category ?? item?.category ?? '기타')
+  const [unit, setUnit] = useState(draft?.unit ?? item?.unit ?? 'EA')
+  const [packLabel, setPackLabel] = useState(draft?.packLabel ?? item?.purchaseUnit ?? '개')
+  const [packSize, setPackSize] = useState(draft?.packSize ?? (item?.packSize != null ? numberText(item.packSize) : '1'))
+  const [packPrice, setPackPrice] = useState(draft?.packPrice ?? numberText(item?.packPrice))
   const [triedSave, setTriedSave] = useState(false)
-  const supplier = useSupplierChoice(setting)
+  const supplier = useSupplierChoice(setting, returned)
+
+  // 포장 규격 · 구매 단가는 오프라인이거나 온라인 상품이 정해졌을 때만 묻는다 (온라인은 고른 상품마다 달라서)
+  const showPack = supplier.tab === 'offline' || supplier.hasOnlineProduct
+  // 쇼핑몰에서 상품을 새로 고르면 그 상품의 용량 · 포장 · 판매가로 한 번 채운다. 그 뒤에는 사장님이 고친 값을 그대로 둔다
+  const pickKey = supplier.picked ? `${supplier.picked.mallKey}:${supplier.picked.productRef}:${supplier.picked.optionId ?? ''}` : null
+  const [filled, setFilled] = useState({ key: null, mismatch: false })
+  if (pickKey && pickKey !== filled.key) {
+    const fill = packFillFrom(supplier.picked.pack, { unit, unitLocked })
+    if (fill.unit) setUnit(fill.unit)
+    if (fill.packSize) setPackSize(fill.packSize)
+    if (fill.packLabel) setPackLabel(fill.packLabel)
+    if (fill.packPrice !== undefined) setPackPrice(fill.packPrice)
+    setFilled({ key: pickKey, mismatch: Boolean(fill.mismatch) })
+  }
+  const filledFromPick = pickKey != null && filled.key === pickKey
+
+  // 쇼핑몰 검색 화면으로 간다: 입력 중인 값을 두고, 품목명으로 찾는다. 새 품목은 아직 번호가 없어 new 로 돌아온다
+  const findInMall = (mall) => {
+    const itemKey = String(savedId ?? 'new')
+    const back = `${window.location.origin}/inventory/items/${itemKey}/edit?mallPick=1`
+    const url = mallSearchUrl(mall.baseUrl, itemName, back)
+    if (!url) return
+    saveDraft({ itemKey, itemName, category, unit, packLabel, packSize, packPrice, leadTimeEdits: supplier.leadTimeEdits })
+    window.location.assign(url)
+  }
 
   const itemNameError = triedSave && !itemName.trim() ? '품목명을 입력해 주세요' : ''
   const unitLabel = UNIT_LABEL[unit] ?? ''
@@ -198,14 +265,16 @@ function ItemForm({ title, item, setting }) {
 
   const saveItem = () => {
     setTriedSave(true)
-    if (!itemName.trim() || packSizeError || packPriceError || supplier.productUrlError || supplier.leadTimeError) return
+    if (!itemName.trim() || (showPack && (packSizeError || packPriceError)) || supplier.productUrlError || supplier.leadTimeError) return
     const itemBody = {
       name: itemName.trim(),
       itemType,
       category,
       purchaseUnit: packLabel,
-      packSize: size,
-      packPrice: packPrice === '' ? null : Number(packPrice),
+      // 묻지 않은 경우(온라인 상품을 아직 안 고름)는 저장된 값을 그대로 둔다
+      ...(showPack
+        ? { packSize: size, packPrice: packPrice === '' ? null : Number(packPrice) }
+        : { packSize: item?.packSize ?? 1, packPrice: item?.packPrice ?? null }),
       ...(savedId ? {} : { unit }), // 관리 단위는 등록 때만 (수정 요청에는 없다)
     }
     save.mutate(
@@ -219,7 +288,8 @@ function ItemForm({ title, item, setting }) {
           }
           toast(item ? '품목 정보를 저장했어요' : '품목을 추가했어요')
           // 수정은 온 곳(품목 상세)으로 돌아가고, 새 품목은 바로 초기 재고 입력으로 이어 간다 (UF-09 2 → 3)
-          if (item && location.key !== 'default') navigate(-1)
+          //   쇼핑몰에 다녀왔으면 바로 앞 기록이 쇼핑몰 화면이라 뒤로 가지 않고 품목 상세로 바꾼다
+          if (item && location.key !== 'default' && !returned) navigate(-1)
           else if (item) navigate(`/inventory/items/${saved.id}`, { replace: true })
           else navigate(`/inventory/items/${saved.id}/initial-stock`, { replace: true })
         },
@@ -268,64 +338,77 @@ function ItemForm({ title, item, setting }) {
         <SelectField label={unitLocked ? '관리 단위 (바꿀 수 없어요)' : '관리 단위'} value={unit} onChange={changeUnit} options={ITEM_UNITS} disabled={unitLocked} />,
       )}
 
-      {/* 포장 규격(pack_size) — 주문은 구매 단위(병 · 봉)로, 재고 · 레시피는 관리 단위(ml · g)로 세서 둘을 잇는다
-          '포장 규격'이라는 말만으로는 왜 필요한지 몰라서, 제목은 질문으로 · 아래에 쓰임을 한 줄로 */}
-      <div className="flex flex-col gap-2">
-        <Label>살 때 1{packLabel}에 몇 {unitLabel} 들어 있나요?</Label>
-        <div className="flex items-center gap-2">
-          <span className="text-body font-bold text-ink">1</span>
-          <span className="relative w-24 shrink-0">
-            <select
-              aria-label="구매 단위"
-              value={packLabel}
-              onChange={(e) => setPackLabel(e.target.value)}
-              className={`${inputCls} appearance-none pr-8`}
-            >
-              {withCurrent(PACK_LABELS, item?.purchaseUnit).map((p) => (
-                <option key={p}>{p}</option>
-              ))}
-            </select>
-            <ChevronDown size={16} aria-hidden="true" className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-ink-sub" />
-          </span>
-          <span className="text-body font-bold text-ink">=</span>
-          <div className="min-w-0 flex-1">
-            <NumberField
-              value={packSize}
-              onChange={setPackSize}
-              suffix={unitLabel}
-              placeholder="1000"
-              invalid={triedSave && !!packSizeError}
-              errorId={PACK_ERROR_ID}
-            />
+      <SupplierCard choice={supplier} showErrors={triedSave} itemName={itemName} onFindInMall={findInMall} />
+
+      {showPack && (
+        <>
+          {/* 포장 규격(pack_size) — 주문은 구매 단위(병 · 봉)로, 재고 · 레시피는 관리 단위(ml · g)로 세서 둘을 잇는다
+              '포장 규격'이라는 말만으로는 왜 필요한지 몰라서, 제목은 질문으로 · 아래에 쓰임을 한 줄로 */}
+          <div className="flex flex-col gap-2">
+            <Label>살 때 1{packLabel}에 몇 {unitLabel} 들어 있나요?</Label>
+            <div className="flex items-center gap-2">
+              <span className="text-body font-bold text-ink">1</span>
+              <span className="relative w-24 shrink-0">
+                <select
+                  aria-label="구매 단위"
+                  value={packLabel}
+                  onChange={(e) => setPackLabel(e.target.value)}
+                  className={`${inputCls} appearance-none pr-8`}
+                >
+                  {withCurrent(PACK_LABELS, item?.purchaseUnit).map((p) => (
+                    <option key={p}>{p}</option>
+                  ))}
+                </select>
+                <ChevronDown size={16} aria-hidden="true" className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-ink-sub" />
+              </span>
+              <span className="text-body font-bold text-ink">=</span>
+              <div className="min-w-0 flex-1">
+                <NumberField
+                  value={packSize}
+                  onChange={setPackSize}
+                  suffix={unitLabel}
+                  placeholder="1000"
+                  invalid={triedSave && !!packSizeError}
+                  errorId={PACK_ERROR_ID}
+                />
+              </div>
+            </div>
+            <InlineError id={PACK_ERROR_ID}>{triedSave ? packSizeError : ''}</InlineError>
+            <p className="text-caption text-ink-sub">
+              {unit === 'EA' && packLabel === '개'
+                ? '낱개로 사서 낱개로 쓰면 1 그대로 두면 돼요.'
+                : `메뉴에는 ${unitLabel}로 쓰고 살 때는 ${withRo(packLabel)} 사요. 이 숫자로 팔린 만큼 재고에서 빼고, 몇 ${packLabel} 주문할지 계산해요.`}
+            </p>
           </div>
-        </div>
-        <InlineError id={PACK_ERROR_ID}>{triedSave ? packSizeError : ''}</InlineError>
-        <p className="text-caption text-ink-sub">
-          {unit === 'EA' && packLabel === '개'
-            ? '낱개로 사서 낱개로 쓰면 1 그대로 두면 돼요.'
-            : `메뉴에는 ${unitLabel}로 쓰고 살 때는 ${withRo(packLabel)} 사요. 이 숫자로 팔린 만큼 재고에서 빼고, 몇 ${packLabel} 주문할지 계산해요.`}
-        </p>
-      </div>
 
-      <div className="flex flex-col gap-1.5">
-        <NumberField
-          label={`구매 단가 · 1${packLabel}`}
-          value={packPrice}
-          onChange={setPackPrice}
-          suffix="원"
-          placeholder="예: 2800"
-          invalid={!!packPriceError}
-          errorId={PRICE_ERROR_ID}
-        />
-        <InlineError id={PRICE_ERROR_ID}>{packPriceError}</InlineError>
-        {unitCost != null && (
-          <p className="text-caption text-ink-sub">
-            {unitLabel === '개' ? '1개' : `1${unitLabel}`}당 {unitCost.toLocaleString('ko-KR', { maximumFractionDigits: 4 })}원으로 원가를 계산해요
-          </p>
-        )}
-      </div>
-
-      <SupplierCard choice={supplier} showErrors={triedSave} />
+          <div className="flex flex-col gap-1.5">
+            <NumberField
+              label={`구매 단가 · 1${packLabel}`}
+              value={packPrice}
+              onChange={setPackPrice}
+              suffix="원"
+              placeholder="예: 2800"
+              invalid={!!packPriceError}
+              errorId={PRICE_ERROR_ID}
+            />
+            <InlineError id={PRICE_ERROR_ID}>{packPriceError}</InlineError>
+            {unitCost != null && (
+              <p className="text-caption text-ink-sub">
+                {unitLabel === '개' ? '1개' : `1${unitLabel}`}당 {unitCost.toLocaleString('ko-KR', { maximumFractionDigits: 4 })}원으로 원가를 계산해요
+              </p>
+            )}
+          </div>
+          {supplier.tab === 'online' && (
+            <p className="-mt-2 text-caption text-ink-sub">
+              {filledFromPick && filled.mismatch
+                ? '고른 상품의 용량 단위가 관리 단위와 달라요. 1개에 몇 들어 있는지는 직접 입력해 주세요.'
+                : filledFromPick
+                  ? '고른 상품의 용량 · 가격으로 채웠어요. 실제로 사는 값과 다르면 고쳐 주세요.'
+                  : '온라인에서 사는 상품의 용량 · 가격이에요. 다르면 고쳐 주세요.'}
+            </p>
+          )}
+        </>
+      )}
 
       <ButtonLoading loading={save.isPending} loadingText="저장하고 있어요" onClick={saveItem}>
         저장
@@ -340,44 +423,52 @@ function ItemForm({ title, item, setting }) {
  *   온라인 상품 주소의 거래처는 주소로 정한다 (쿠팡 · 네이버 쇼핑, 그 밖은 사이트 주소). 상품 주소는 주 거래처가 있어야 저장된다
  *   지금 온라인 거래처와 같은 사이트의 주소면(주소를 안 고쳤을 때 포함) 그 거래처를 그대로 둔다 — 이름 · 배송 기간이 바뀌지 않게
  *   저장하면 주 거래처가 풀리는 상태(온라인 주소를 지움 · 오프라인에서 아무것도 안 고름)는 카드에 미리 알린다
- *   TODO 데모 쇼핑몰 주소가 정해지면 온라인 주소를 그 쇼핑몰로 한정하고 거래처 이름을 고정한다
+ *   모바일 화면은 주소 대신 "쇼핑몰에서 찾아보기": 제휴 쇼핑몰에서 고른 상품(picked)이 있으면 그 쇼핑몰 거래처(mallKey)를 주 거래처로,
+ *   상품 번호 · 옵션 · 상품 주소를 구매 설정으로 저장한다 (returned = 쇼핑몰에서 돌아온 주소 · 입력하던 값)
  */
-function useSupplierChoice(setting) {
+function useSupplierChoice(setting, returned) {
   const current = setting?.defaultSupplierId ? { id: setting.defaultSupplierId, name: setting.supplierName, orderChannel: setting.orderChannel } : null
   const currentKind = supplierKind(current)
   const config = setting?.purchaseConfig ?? null
 
   // 저장은 지금 보이는 탭의 값만 쓴다 (다른 탭에 입력한 값은 탭을 다시 열면 그대로 있다)
-  const [tab, setTab] = useState(currentKind === 'online' ? 'online' : 'offline')
+  const [tab, setTab] = useState(returned || currentKind === 'online' ? 'online' : 'offline')
   const [regularId, setRegularId] = useState(currentKind && currentKind !== 'online' ? current.id : null)
   const [productUrl, setProductUrl] = useState(currentKind === 'online' ? (config?.productUrl ?? '') : '')
 
+  // 쇼핑몰에서 고른 상품: 돌아온 주소의 상품(쇼핑몰 목록을 읽은 뒤에 알 수 있다)이 처음 값, 다시 고르거나 지우면 그 값
+  const malls = useMallConnections()
+  const [pickEdit, setPickEdit] = useState(undefined)
+  const returnedPick = returned ? mallPickFrom(returned.search, malls.data) : null
   const online = tab === 'online'
+  const picked = online ? (pickEdit !== undefined ? pickEdit : returnedPick) : null
   const url = productUrl.trim()
   const productUrlError = !online || url === '' ? '' : !isWebUrl(url) ? 'http:// 또는 https:// 로 시작하는 주소를 넣어 주세요' : ''
   const validUrl = online && url !== '' && !productUrlError
   // 지금 온라인 거래처를 그대로 두는 경우
   //   - 같은 사이트의 상품 주소 (예: '마켓컬리' 거래처 + kurly.com 주소면 새 'kurly.com' 거래처를 만들지 않는다)
   //   - 예전에 정한 쇼핑몰 검색(상품 주소 없이 검색어로 찾기)에서 주소를 비워 둠
-  const keepsShop = online && currentKind === 'online' &&
+  const keepsShop = online && !picked && currentKind === 'online' &&
     (validUrl ? shopNameFromUrl(url) === shopNameFromUrl(config?.productUrl ?? '') : url === '' && !config?.productUrl)
   const keptShop = keepsShop ? current : null
-  const shopName = validUrl && !keptShop ? shopNameFromUrl(url) : null
+  const shopName = validUrl && !keptShop && !picked ? shopNameFromUrl(url) : null
   const offlineId = online ? null : regularId
-  const clearsSupplier = Boolean(current) && !shopName && !keptShop && offlineId == null // 저장하면 주 거래처가 풀린다
+  const clearsSupplier = Boolean(current) && !shopName && !keptShop && !picked && offlineId == null // 저장하면 주 거래처가 풀린다
 
   // 배송 기간 (#118 보완): 고른 공급처의 값. 거래처 값이라 그 거래처의 다른 품목에도 적용된다. 공급처를 바꿔도 입력한 값은 거래처별로 기억한다
   const suppliers = useSuppliers()
   const list = suppliers.data ?? []
   const leadTarget = offlineId != null
     ? (list.find((s) => s.id === offlineId) ?? null)
-    : shopName
+    : picked
+      ? (list.find((s) => s.mallKey === picked.mallKey) ?? { name: picked.mallName, mallKey: picked.mallKey })
+      : shopName
       ? (list.find((s) => s.name === shopName) ?? { name: shopName })
       : keptShop
         ? (list.find((s) => s.id === keptShop.id) ?? null)
         : null
   const leadKey = leadTarget ? (leadTarget.id ?? `new:${leadTarget.name}`) : null
-  const [leadTimeEdits, setLeadTimeEdits] = useState({})
+  const [leadTimeEdits, setLeadTimeEdits] = useState(returned?.draft?.leadTimeEdits ?? {})
   const leadTimeText = leadKey == null ? '' : (leadTimeEdits[leadKey] ?? (leadTarget.leadTimeDays == null ? '' : String(leadTarget.leadTimeDays)))
   const setLeadTimeText = (text) => setLeadTimeEdits((edits) => ({ ...edits, [leadKey]: text }))
   const leadTimeError = leadKey == null ? '' : leadTimeProblem(leadTimeText)
@@ -386,7 +477,13 @@ function useSupplierChoice(setting) {
   const toSave = ({ isNew }) => {
     let supplier
     let supplierChanged
-    if (shopName) {
+    let product = validUrl ? { productUrl: url } : {}
+    if (picked) {
+      // 고른 상품은 앞 상품 칸을 지우고 새로 넣는다 (supplierChanged)
+      supplier = { mall: { mallKey: picked.mallKey, name: picked.mallName } }
+      supplierChanged = true
+      product = { productRef: picked.productRef, optionId: picked.optionId ?? '', productUrl: picked.productUrl }
+    } else if (shopName) {
       supplier = { shopName }
       supplierChanged = !(currentKind === 'online' && current.name === shopName)
     } else if (keptShop) {
@@ -396,18 +493,26 @@ function useSupplierChoice(setting) {
       supplier = { supplierId: offlineId }
       supplierChanged = offlineId !== (current?.id ?? null)
     }
-    const purchaseConfig = nextPurchaseConfig(config, { supplierChanged, ...(validUrl ? { productUrl: url } : {}) })
-    if (isNew && !supplier.shopName && !supplier.supplierId) return {}
+    const purchaseConfig = nextPurchaseConfig(config, { supplierChanged, ...product })
+    if (isNew && !supplier.mall && !supplier.shopName && !supplier.supplierId) return {}
     // 배송 기간은 고친 거래처가 있을 때만 보낸다 (새 온라인 거래처는 만들 때 함께)
     if (leadKey != null && (leadTimeEdits[leadKey] !== undefined || !leadTarget.id)) {
       supplier.leadTimeDays = parseLeadTime(leadTimeText)
-      if (leadTarget.id && !shopName) supplier.current = leadTarget
+      if (leadTarget.id && !shopName && !picked) supplier.current = leadTarget
     }
     return { supplier, purchaseConfig }
   }
 
+  // 지금 주 거래처가 제휴 쇼핑몰이고 지정 상품이 있으면 카드에 보여 준다
+  const currentMall = currentKind === 'online' ? list.find((s) => s.id === current.id && s.mallKey) : null
+  const currentPick = currentMall && config?.productRef
+    ? { mallName: currentMall.name, productName: null, productRef: config.productRef, productUrl: config.productUrl ?? null }
+    : null
+
   return {
     tab, setTab, regularId, setRegularId, shopName, keptShop, current, clearsSupplier,
+    hasOnlineProduct: Boolean(picked || keptShop || shopName), // 온라인에서 살 상품(또는 쇼핑몰)이 정해졌는지
+    picked, currentPick, setPickEdit, malls, leadTimeEdits,
     shopLabel: shopName ?? (keptShop && validUrl ? keptShop.name : null), // 상품 페이지를 열 쇼핑몰 이름
     productUrl, setProductUrl, productUrlError, toSave,
     leadTarget, leadTimeText, setLeadTimeText, leadTimeError,
@@ -415,9 +520,11 @@ function useSupplierChoice(setting) {
 }
 
 /** 주요 거래처 카드 — "주로 어디서 사나요?" 재고가 부족할 때 알려 줄 주문 방법을 정한다 (탭: 오프라인 거래처 / 온라인 상품 주소) */
-function SupplierCard({ choice, showErrors }) {
+function SupplierCard({ choice, showErrors, itemName, onFindInMall }) {
   const suppliers = useSuppliers()
+  const desktop = useIsDesktop()
   const [sheet, setSheet] = useState(null) // { mode: 'add' } | { mode: 'phone', supplier }
+  const [mallSheet, setMallSheet] = useState(false)
 
   const list = suppliers.data ?? []
   const regulars = list.filter((s) => supplierKind(s) !== 'online')
@@ -446,7 +553,7 @@ function SupplierCard({ choice, showErrors }) {
               label="오프라인 거래처"
               value={choice.regularId}
               onChange={choice.setRegularId}
-              items={regulars.map((s) => ({ value: s.id, label: s.orderChannel === 'API' ? `${s.name} · 연동` : s.name }))}
+              items={regulars.map((s) => ({ value: s.id, label: s.name }))}
             />
           )}
           {suppliers.isSuccess && regulars.length === 0 && <P>아직 오프라인 거래처가 없어요. 가게 이름과 전화번호를 추가해 주세요.</P>}
@@ -457,6 +564,10 @@ function SupplierCard({ choice, showErrors }) {
             </Button>
           </div>
         </div>
+      ) : !desktop ? (
+        // 지금은 모든 기기가 여기다 (useIsDesktop() = false). 아래 상품 주소 입력(데스크톱 분기)을 다시 살리면,
+        // 제휴몰 상품 주소가 주소 이름의 BROWSER 거래처를 따로 만들지 않게(mallKey 거래처와 겹치지 않게) 함께 막아야 한다
+        <MallPick choice={choice} itemName={itemName} onOpen={() => setMallSheet(true)} />
       ) : (
         <div className="flex flex-col">
           <TextField
@@ -482,7 +593,7 @@ function SupplierCard({ choice, showErrors }) {
 
       {choice.clearsSupplier && (
         <p role="status" className="rounded-input bg-warning-bg px-3 py-2.5 text-label text-ink">
-          {choice.tab === 'online' ? '상품 주소가 비어 있어요. ' : '고른 오프라인 거래처가 없어요. '}
+          {choice.tab === 'offline' ? '고른 오프라인 거래처가 없어요. ' : desktop ? '상품 주소가 비어 있어요. ' : '고른 상품이 없어요. '}
           이대로 저장하면 지금 주요 거래처({choice.current.name})가 해제돼요.
         </p>
       )}
@@ -508,6 +619,8 @@ function SupplierCard({ choice, showErrors }) {
         </div>
       )}
 
+      <MallSheet open={mallSheet} malls={choice.malls} onClose={() => setMallSheet(false)} onPick={onFindInMall} />
+
       <SupplierSheet
         key={sheet ? `${sheet.mode}-${sheet.supplier?.id ?? 'new'}` : 'closed'}
         sheet={sheet}
@@ -522,9 +635,72 @@ function SupplierCard({ choice, showErrors }) {
   )
 }
 
+/**
+ * 온라인 (모바일) — 주소를 손으로 넣는 대신 제휴 쇼핑몰에서 상품을 골라 온다.
+ *   고른 상품(또는 지금 지정 상품)을 보여 주고, [쇼핑몰에서 찾아보기]로 쇼핑몰 고르기 시트를 연다
+ */
+function MallPick({ choice, itemName, onOpen }) {
+  const shown = choice.picked ?? (choice.keptShop ? choice.currentPick : null)
+  const named = itemName.trim() !== ''
+  return (
+    <div className="flex flex-col gap-2">
+      {shown && (
+        <div className="flex items-start gap-2 rounded-input bg-surface px-3.5 py-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-caption text-ink-sub">
+              {shown.mallName}
+              {shown.sellerName && shown.sellerName !== shown.mallName ? ` · 판매 ${shown.sellerName}` : ''}
+            </p>
+            <p className="text-label font-bold text-ink">{shown.productName ?? `상품 번호 ${shown.productRef}`}</p>
+            {shown.productUrl && (
+              <a href={shown.productUrl} target="_blank" rel="noopener noreferrer" className="text-caption text-woori-blue underline">
+                상품 페이지 보기
+              </a>
+            )}
+          </div>
+          {choice.picked && (
+            <Button variant="text" full={false} onClick={() => choice.setPickEdit(null)}>
+              지우기
+            </Button>
+          )}
+        </div>
+      )}
+      <Button variant="outline" onClick={onOpen} disabled={!named}>
+        {shown ? '다른 상품 찾아보기' : '쇼핑몰에서 찾아보기'}
+      </Button>
+      <p className="text-caption text-ink-sub">
+        {!named
+          ? '품목명을 먼저 입력해 주세요. 그 이름으로 쇼핑몰에서 찾아 드려요.'
+          : shown
+            ? `부족할 때 ${shown.mallName}의 이 상품 페이지를 열어 드려요.`
+            : `쇼핑몰에서 '${itemName.trim()}' 상품을 보고, 고른 상품의 [등록]을 누르면 여기로 돌아와요.`}
+      </p>
+    </div>
+  )
+}
+
+/** 쇼핑몰 고르기 시트 — 제휴 쇼핑몰 중 주소를 아는 곳만 */
+function MallSheet({ open, malls, onClose, onPick }) {
+  const list = (malls.data ?? []).filter((m) => m.baseUrl)
+  return (
+    <Sheet open={open} onOpenChange={(next) => !next && onClose()} title="쇼핑몰에서 찾아보기" description="어느 쇼핑몰에서 찾아볼까요?">
+      <div className="flex flex-col gap-2">
+        {malls.isPending && <p className="text-label text-ink-sub">쇼핑몰을 불러오는 중이에요</p>}
+        {malls.isError && <p className="text-label text-danger">{malls.error.message}</p>}
+        {malls.isSuccess && list.length === 0 && <P small>찾아볼 수 있는 쇼핑몰이 없어요.</P>}
+        {list.map((m) => (
+          <Button key={m.mallKey} variant="outline" onClick={() => onPick(m)}>
+            {m.mallName}
+          </Button>
+        ))}
+      </div>
+    </Sheet>
+  )
+}
+
 /** 고른 오프라인 거래처의 주문 안내 */
+//   오프라인은 연동 거래처(API)여도 사장님이 전화로 주문하므로 같은 문구로 안내한다
 function RegularHint({ supplier, onAddPhone }) {
-  if (supplier.orderChannel === 'API') return <P small>연동된 거래처예요. 주문은 앱에서 보내요.</P>
   if (supplier.contact)
     return (
       <P small>
@@ -572,7 +748,7 @@ function SupplierSheet({ sheet, names, onClose, onSaved }) {
     if (adding) create.mutate({ name: trimmed, orderChannel: 'MANUAL', contact: phone.trim() }, done)
     else {
       const s = sheet.supplier
-      update.mutate({ supplierId: s.id, body: { name: s.name, orderChannel: s.orderChannel, contact: phone.trim(), leadTimeDays: s.leadTimeDays } }, done)
+      update.mutate({ supplierId: s.id, body: { name: s.name, orderChannel: s.orderChannel, contact: phone.trim(), leadTimeDays: s.leadTimeDays, mallKey: s.mallKey ?? null } }, done)
     }
   }
 

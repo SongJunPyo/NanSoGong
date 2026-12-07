@@ -5,8 +5,7 @@ import { Screen } from '@/components/common/layout'
 import { Sheet } from '@/components/ui/sheet'
 import { InlineError } from '@/components/ui/inline-error'
 import { formatCalendarDate, formatCashflowAmount, todayDateKey } from '@/utils/format'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import FinanceTabs from '../components/FinanceTabs'
 import FinanceCashflowCalendar from '../components/FinanceCashflowCalendar'
 import FinanceGuideSheet from '../components/FinanceGuideSheet'
@@ -26,9 +25,7 @@ export default function FinancePage() {
   const [params] = useSearchParams()
   const calendarOnly = useLocation().pathname === '/finance/funds/calendar'
   const Content = !calendarOnly && params.get('view') === 'records' ? FinanceContent : FinanceDemoContent
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const epoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch, storeId } = useStoreScope()
   const [today, setToday] = useState(todayDateKey)
   useEffect(() => { const timer = setInterval(() => setToday(todayDateKey()), 30000); return () => clearInterval(timer) }, [])
   return <Screen title={calendarOnly ? '자금 흐름 캘린더' : '금융'} back={calendarOnly} backTo="/finance/funds" tab wide compact>

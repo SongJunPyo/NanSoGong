@@ -29,7 +29,7 @@ backend/src/main/resources/
 
 | 계층 | 규칙 |
 |---|---|
-| Controller | 로직 없이 service 호출 · DTO 변환만 한다. 토큰 주인은 `@AuthenticationPrincipal Jwt jwt` → `jwt.getSubject()` 로 얻는다 |
+| Controller | 로직 없이 service 호출 · DTO 변환만 한다. 토큰 주인(회원 번호)은 `@AuthenticationPrincipal Jwt jwt` → `LoginMember.id(jwt)` (`common/`) 로 얻는다. 컨트롤러마다 변환 함수를 따로 만들지 않는다 |
 | REST | URL은 명사, 동작은 HTTP 메서드로 표현한다. 생성 `201`, 삭제 `204`, 목록은 `Page<>` |
 | DTO | `record` + `static from(Entity)`. **Entity를 그대로 응답하지 않는다** |
 | 검증 | 요청 DTO에 `@NotNull` · `@Positive` 등을 달고 Controller에서 `@Valid` 를 붙인다 |
@@ -407,3 +407,9 @@ public class InventoryItemNotFoundException extends BusinessException {
 - 매장 소유권을 먼저 확인한다. 기준 진단은 같은 요청자·매장·분석/비교 기간이며 SUCCEEDED·결과 저장된 DIAGNOSIS여야 한다. 다른 매장·기간·단계·미완료 진단으로 운영 제안을 만들거나 조회하지 않는다.
 - 업무 키와 JSON 칸·검증은 [매출 분석 계약](../../contracts/sales-analysis/README.md#흐름)을 따른다. `request_params`에 검증된 단계·주제·기준 진단을 저장하며 SQL 칸을 추가하지 않는다. 내부 맥락의 `workflow`는 Spring이 작업 행과 원인 결과에서 채운다.
 - 저장은 기존 내부 결과 API를 쓴다. 원인 단계는 원인 세 개 이하·제안 빈 배열, 운영 제안 단계는 원인 빈 배열·선택한 유형과 REVIEW만 허용한다. 기존 제안의 매장·유형 검증과 결과 한 번 저장·이전 결과 보존은 유지한다.
+
+## 주간 매출 AI 분석
+
+- `GET /api/stores/{storeId}/agent/sales-analysis/weekly`는 이번 회차 상태·저장 결과·알림을 조회한다. 주간 계산·시작·재시도 조건은 [매출 분석 업무 규칙](domain.md#매출-ai-원인-분석--운영-제안-247)을 따른다. 조회 요청으로 AI를 실행하지 않는다.
+- 기존 settings GET·PUT은 disabledCategories와 mode(BALANCED·SALES_FOCUSED)를 다룬다. mode 생략은 기존 값을 유지하고 첫 저장은 BALANCED다. 배열·모드 형식 오류는 400, 다른 매장은 403이다.
+- `AgentWeeklySalesAnalysisJob`은 전용 실행 스레드 안에서 ShedLock을 잡는다. `app.sales.weekly-analysis-job-enabled`는 로컬·테스트에서 false, dev에서 true다. AI 서비스가 설정되지 않았으면 작업을 만들지 않는다. 운영 환경 자동 실행은 기본값 false를 유지한다.

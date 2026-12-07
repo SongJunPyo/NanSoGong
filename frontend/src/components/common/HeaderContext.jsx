@@ -1,16 +1,13 @@
 import { HeaderNotifications } from '@/components/home/HomeNotifications'
 import HeaderDate from '@/components/common/HeaderDate'
 import { useStoreWeather } from '@/hooks/useStoreWeather'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import { useStoreDetails } from '@/hooks/useStoreSettings'
 import { weatherLocality } from '@/utils/weather'
 
 /** 모든 주요 탭이 같은 날짜·날씨·알림을 사용하며 날씨는 홈 통합 조회와 독립된다. */
 export default function HeaderContext() {
-  const memberId = useAuthStore((state) => state.user?.memberId)
-  const sessionEpoch = useAuthStore((state) => state.sessionEpoch)
-  const storeId = useStoreSelection((state) => state.storeId)
+  const { memberId, epoch: sessionEpoch, storeId } = useStoreScope()
   return <>
     <StoreHeaderWeather key={`weather:${memberId}:${sessionEpoch}:${storeId}`} storeId={storeId} ready={Boolean(memberId && storeId)} />
     <HeaderNotifications key={`notifications:${memberId}:${sessionEpoch}:${storeId}`} />

@@ -93,6 +93,47 @@ public class SalesSummaryService {
         return new SalesMenuSales(received.from(), received.syncedUntil(), receivedDays, period.days().size(), menus);
     }
 
+    /** 재고 운영 기준용 순판매량. 줄 주문 유형을 우선하고 없으면 주문 유형을 따른다. 권한과 기간은 부르는 쪽이 확인한다. */
+    @Transactional(readOnly = true)
+    public MenuOrderTypeMix orderTypeMix(Long storeId, LocalDate from, LocalDate to) {
+        Map<Long, OrderTypeCounts> menus = new LinkedHashMap<>();
+        OrderTypeCounts store = OrderTypeCounts.EMPTY;
+        for (SalesOrderRepository.MenuOrderTypeSum row : salesOrderRepository.sumByMenuAndOrderType(storeId, from, to)) {
+            long quantity = row.getQuantity();
+            if (quantity <= 0) {
+                continue;
+            }
+            SalesOrderType type = SalesOrderType.valueOf(row.getOrderType());
+            store = store.add(type, quantity);
+            if (row.getMenuId() != null) {
+                menus.merge(row.getMenuId(), OrderTypeCounts.EMPTY.add(type, quantity), OrderTypeCounts::plus);
+            }
+        }
+        return new MenuOrderTypeMix(Map.copyOf(menus), store);
+    }
+
+    public record MenuOrderTypeMix(Map<Long, OrderTypeCounts> menus, OrderTypeCounts store) {}
+
+    public record OrderTypeCounts(long dineIn, long takeout, long unknown) {
+        public static final OrderTypeCounts EMPTY = new OrderTypeCounts(0, 0, 0);
+
+        public long total() {
+            return dineIn + takeout + unknown;
+        }
+
+        OrderTypeCounts add(SalesOrderType type, long quantity) {
+            return switch (type) {
+                case DINE_IN -> new OrderTypeCounts(dineIn + quantity, takeout, unknown);
+                case TAKEOUT, DELIVERY -> new OrderTypeCounts(dineIn, takeout + quantity, unknown);
+                case UNKNOWN -> new OrderTypeCounts(dineIn, takeout, unknown + quantity);
+            };
+        }
+
+        OrderTypeCounts plus(OrderTypeCounts other) {
+            return new OrderTypeCounts(dineIn + other.dineIn, takeout + other.takeout, unknown + other.unknown);
+        }
+    }
+
     /**
      * 메뉴 분석(#311, 메뉴 쪽)이 부른다: 매장의 (POS 연동, POS 메뉴 코드)별 첫 판매 영업일. 모두 취소된 줄은 판매로 보지 않는다.
      * 판매가 있는 코드만 나온다. 서버 안에서 부르는 함수라 checkOwner 는 부르는 쪽이 한다.

@@ -1413,9 +1413,11 @@ CREATE TABLE agent_analysis_setting (
   member_id                  BIGINT NOT NULL REFERENCES member (member_id),
   store_id                   BIGINT NOT NULL REFERENCES store (store_id),
   disabled_categories        VARCHAR(30)[] NOT NULL DEFAULT '{}',
+  mode                       VARCHAR(30) NOT NULL DEFAULT 'BALANCED',
   created_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CONSTRAINT uq_agent_analysis_setting_member_store UNIQUE (member_id, store_id)
+  CONSTRAINT uq_agent_analysis_setting_member_store UNIQUE (member_id, store_id),
+  CONSTRAINT ck_agent_analysis_setting_mode CHECK (mode IN ('BALANCED', 'SALES_FOCUSED'))
 );
 
 COMMENT ON TABLE agent_analysis_setting IS '회원별 매출 AI 분석 설정 (회원 × 매장당 한 행)';
@@ -1423,6 +1425,7 @@ COMMENT ON COLUMN agent_analysis_setting.agent_analysis_setting_id IS '분석 �
 COMMENT ON COLUMN agent_analysis_setting.member_id IS '회원';
 COMMENT ON COLUMN agent_analysis_setting.store_id IS '매장';
 COMMENT ON COLUMN agent_analysis_setting.disabled_categories IS '꺼 둔 분석 분류 코드 (SALES_TREND · COST_LABOR · PROMOTION · PURCHASE_INVENTORY · CASH_FLOW). 값 검증은 서버 DTO가 한다';
+COMMENT ON COLUMN agent_analysis_setting.mode IS '회원별 표시 모드 (BALANCED · SALES_FOCUSED, V202612071400)';
 COMMENT ON COLUMN agent_analysis_setting.created_at IS '생성 시각';
 COMMENT ON COLUMN agent_analysis_setting.updated_at IS '수정 시각 (앱에서 갱신)';
 -- 쿠폰 변경 버전·취소 상태

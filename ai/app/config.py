@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     spring_base_url: str = ""
     # Python → Spring 내부 호출 토큰 (X-Internal-Token). Spring app.internal.token 과 같은 환경변수 · 같은 값
     internal_api_token: SecretStr = SecretStr("")
+    # 브라우저 실행기 주소 (주문서 만들기 작업이 브라우저 도구를 부른다, #40). 예: http://10.0.1.20:10000
+    # 비어 있어도 워커는 뜨고, 주문서 만들기 작업만 FAILED(EXECUTOR_NOT_CONFIGURED) 로 끝난다
+    executor_base_url: str = ""
     # LLM. AI_PROVIDER 로 회사를 고르고, 그 회사의 키 · 모델만 있으면 된다
     ai_provider: AiProvider = AiProvider.ANTHROPIC
     # Claude. 이름은 Spring 설정(application.yml)과 같은 환경변수를 쓴다 → AI_MODEL 은 Claude 모델 이름만 넣는다
