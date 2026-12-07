@@ -61,8 +61,9 @@ function GroupCostRates() {
 /** 메뉴별 실제 후보와 받은 추천만 표시하고, 없는 추천은 명시적으로 시작한다. */
 export default function MenuImproveSection() {
   const candidates = useImproveCandidates()
-  const review = useMenuImproveReview()
   const [open, setOpen] = useState(false)
+  // 팝업이 열려 있으면 결과를 바로 보여 주므로 AI 도우미가 따로 알리지 않는다 (#585)
+  const review = useMenuImproveReview({ open })
   const [picked, setPicked] = useState(null)
   const targets = candidates.data?.candidates ?? []
   const missingIds = targets.filter((target) => !review.results.some((entry) => entry.menuId === target.menuId)).map((target) => target.menuId)
