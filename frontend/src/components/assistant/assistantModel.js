@@ -10,15 +10,14 @@ export const AI_FEATURES = [
 ]
 
 export const assistantFeature = (id) => AI_FEATURES.find((feature) => feature.id === id)
-export const isAssistantHome = (pathname) => pathname === '/' || pathname === '/home/calm'
 
 export function assistantFeatureForPath(pathname) {
   const tab = activeTabForPath(AI_FEATURES.map((feature) => ({ ...feature, to: feature.tab })), pathname)
   return assistantFeature(tab?.id)
 }
 
-export function initialAssistantState({ pathname, key }) {
-  return { isBubbleOpen: isAssistantHome(pathname), activeGuidedFeature: null, pendingGuidedFeature: null, mode: 'welcome', routeKey: key, guidedArrivalKey: null }
+export function initialAssistantState({ key }) {
+  return { isBubbleOpen: false, activeGuidedFeature: null, pendingGuidedFeature: null, mode: 'picker', routeKey: key, guidedArrivalKey: null }
 }
 
 /** 경유 의도는 메모리에서 한 번만 소비한다. 뒤로가기의 오래된 history.state로 다시 열지 않는다. */
@@ -34,14 +33,14 @@ export function assistantReducer(state, action) {
     }
     case 'OPEN': {
       const feature = assistantFeatureForPath(action.pathname)
-      return { ...state, isBubbleOpen: true, guidedArrivalKey: null, mode: isAssistantHome(action.pathname) || !feature ? 'picker' : 'guidance', activeGuidedFeature: feature?.id ?? null }
+      return { ...state, isBubbleOpen: true, guidedArrivalKey: null, mode: 'picker', activeGuidedFeature: feature?.id ?? null }
     }
     case 'PICKER':
       return { ...state, isBubbleOpen: true, mode: 'picker' }
     case 'CLOSE':
       return { ...state, isBubbleOpen: false, activeGuidedFeature: null, pendingGuidedFeature: null, guidedArrivalKey: null }
     case 'ENABLED':
-      return { ...state, isBubbleOpen: Boolean(action.enabled && isAssistantHome(action.pathname)), activeGuidedFeature: null, pendingGuidedFeature: null, guidedArrivalKey: null, mode: 'welcome' }
+      return { ...state, isBubbleOpen: false, activeGuidedFeature: null, pendingGuidedFeature: null, guidedArrivalKey: null, mode: 'picker' }
     default:
       return state
   }
