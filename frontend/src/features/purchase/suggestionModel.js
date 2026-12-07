@@ -36,6 +36,20 @@ export function startOutcome(response, itemId) {
   return { kind: 'unknown' }
 }
 
+/**
+ * 열린 발주 추천(검토 대기 · 보류)을 품목 번호로 찾는 표 (#584: 재고 화면의 '추천 대기 중' · [추천 보기]).
+ *   품목 하나에 열린 추천은 하나다 (같은 품목을 다시 신청하면 서버가 그 추천을 돌려준다). 겹치면 앞(최근) 것
+ * @returns {Map<number, number>} itemId → suggestionId
+ */
+export function openSuggestionByItem(suggestions) {
+  const map = new Map()
+  for (const suggestion of suggestions ?? []) {
+    const itemId = Number(suggestion?.payload?.itemId)
+    if (Number.isInteger(itemId) && itemId > 0 && !map.has(itemId)) map.set(itemId, suggestion.suggestionId)
+  }
+  return map
+}
+
 /** 발주 신청을 건너뛴 사유 (PurchaseSuggestSkipReason + NO_NEED 면 발주 필요량 사유) */
 export function skipText(reason, needReasons = []) {
   if (reason === 'NO_SUPPLIER') return '주요 거래처가 없어 후보를 찾을 수 없어요. 품목 수정에서 주요 거래처를 정해 주세요.'
@@ -62,10 +76,10 @@ export function jobView(job) {
 /** 작업 실패 문구 (실패 코드별) */
 export function jobFailText(errorCode) {
   if (errorCode === 'GENERATION_FAILED') {
-    return { title: '살 수 있는 후보를 찾지 못했어요', description: '품절이거나 쇼핑몰 조회가 멈췄어요. 잠시 뒤 재고 화면에서 다시 발주 신청해 주세요.' }
+    return { title: '살 수 있는 후보를 찾지 못했어요', description: '품절이거나 쇼핑몰 조회가 멈췄어요. 잠시 뒤 품목 화면에서 다시 [발주 추천 받기]를 눌러 주세요.' }
   }
-  if (errorCode === 'TIMED_OUT') return { title: '후보를 찾다가 멈췄어요', description: '시간이 너무 오래 걸렸어요. 다시 발주 신청해 주세요.' }
-  return { title: '후보를 찾다가 멈췄어요', description: '잠시 뒤 재고 화면에서 다시 발주 신청해 주세요.' }
+  if (errorCode === 'TIMED_OUT') return { title: '후보를 찾다가 멈췄어요', description: '시간이 너무 오래 걸렸어요. 다시 [발주 추천 받기]를 눌러 주세요.' }
+  return { title: '후보를 찾다가 멈췄어요', description: '잠시 뒤 품목 화면에서 다시 [발주 추천 받기]를 눌러 주세요.' }
 }
 
 /**

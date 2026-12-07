@@ -9,7 +9,7 @@ import { useStoreScope } from '@/hooks/useStoreScope'
 import { aiJobScope, useAiJobNoticeStore, useAiSheetOpen } from '@/store/useAiJobNoticeStore'
 
 /**
- * 24-2 AI 가 후보를 찾는 중 (#466) — [발주 신청]으로 시작한 작업을 2초마다 보고, 제안이 저장되면 그 제안(24-1)으로 바꾼다
+ * 24-2 AI 가 후보를 찾는 중 (#466) — [발주 추천 받기]로 시작한 작업을 2초마다 보고, 제안이 저장되면 그 제안(24-1)으로 바꾼다
  *   ?item=우유 : 화면에 보여 줄 품목 이름 (작업 응답에는 품목 이름이 없다)
  */
 export default function SuggestionJobPage() {
