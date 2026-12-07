@@ -18,9 +18,11 @@
 - read_orders: LIST_ORDERS. AI 워커 없이 실행기가 직접 주문 내역(/mypage/order)을 열어 [data-order] 카드와
   그 안의 [data-order-line] 을 읽는다
   - 제목 "주문 내역"(h1)이 나타남 → SUCCEEDED + orderedFrom 이후 주문 (주문이 없거나 결제 취소뿐이면 빈 목록).
-    결제 취소한 주문은 쇼핑몰이 data-order 를 붙이지 않아 빠진다. 값이 틀린 주문이 하나라도 있으면 기간과 상관없이
-    LOOKUP_ERROR 다 (잘못 읽은 채 "결제 안 됨"으로 판정하지 않는다)
-  - 로그인 화면으로 넘어감 → NEEDS_AUTH · SESSION_EXPIRED
+    결제 취소한 주문은 쇼핑몰이 data-order 를 붙이지 않아 빠진다
+  - 주문 시각을 먼저 읽어 orderedFrom 이전으로 확인된 주문은 다른 값을 보지 않고 건너뛴다. 오래된 주문 하나가 틀려서
+    결제 확인 전체가 실패하면, Spring 이 끝내 발주를 주문 대기로 되돌려 결제된 발주를 다시 주문할 수 있게 된다
+  - 주문 시각을 읽지 못하거나 기간 안의 주문 값이 틀리면 전체가 LOOKUP_ERROR 다 (잘못 읽은 채 "결제 안 됨"으로 판정하지 않는다)
+  - 로그인 화면으로 넘어감 → NEEDS_AUTH · SESSION_EXPIRED. 제목과 로그인 화면을 함께 기다려 바로 판정한다
 - 시간 안에 화면이 답 모양이 되지 않음 · 값이 빠지거나 틀림 · 명령과 다른 상품 · 주소와 다른 주문서 → FAILED · LOOKUP_ERROR
   (카드가 0개인 것만으로는 "결과 없음"과 "화면이 덜 뜸"을 가를 수 없어, 결과 없음은 문구로만 판정한다)
   주문서를 읽지 못한 경우는 쇼핑몰에 실제 주문서가 남으므로 오류 로그로 남긴다
@@ -41,6 +43,7 @@
 로그에는 명령 번호 · 이유 · 상품 · 옵션 번호만 남긴다. 판매자 이름 같은 화면 값은 남기지 않는다 (개인 판매자는 실명일 수 있다).
 """
 
+import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable
@@ -200,6 +203,15 @@ def order_data(facts: dict[str, str], lines: list[dict[str, str]]) -> dict:
     }
 
 
+def ordered_before(value: str | None, ordered_from: datetime) -> bool:
+    """주문 시각(data-ordered-at)이 ordered_from 이전으로 확인되면 True. 읽지 못하면 False (건너뛰지 않고 검사에서 걸리게 한다)."""
+    try:
+        at = datetime.fromisoformat(value) if value else None
+    except ValueError:
+        return False
+    return at is not None and at.tzinfo is not None and at < ordered_from
+
+
 def _bad_fields(error: ValidationError) -> str:
     """검사 오류의 틀린 칸 이름. 오류 글에는 화면 값이 들어가 칸 이름만 남긴다."""
     return ", ".join(sorted({".".join(str(part) for part in e["loc"][-2:]) for e in error.errors()}))
@@ -325,6 +337,25 @@ async def read_checkout(command: CreateCheckoutCommand, session: MallSession, no
     return await _read(command, now, read)
 
 
+async def _orders_or_login(session: MallSession, heading) -> bool:
+    """주문 내역 제목이 나타나면 True, 로그인 화면으로 넘어가면 False. 둘 다 시간 안에 없으면 그 오류(PlaywrightError)를 올린다."""
+    shown = asyncio.ensure_future(heading.wait_for(state="attached"))
+    sent = asyncio.ensure_future(
+        session.page.wait_for_url(lambda url: urlsplit(url).path == LOGIN_PATH, wait_until="commit"))
+    try:
+        pending = {shown, sent}
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for wait in done:
+                if wait.exception() is None:
+                    return wait is shown
+        raise shown.exception()
+    finally:
+        for wait in (shown, sent):
+            wait.cancel()
+        await asyncio.gather(shown, sent, return_exceptions=True)
+
+
 async def read_orders(command: ListOrdersCommand, session: MallSession, now: Now = _now) -> ExecutorResult:
     """주문 내역 화면을 직접 열어 LIST_ORDERS 결과를 만든다. 로그인한 뒤 부른다."""
     page = session.page
@@ -332,18 +363,15 @@ async def read_orders(command: ListOrdersCommand, session: MallSession, now: Now
 
     async def read() -> ExecutorResult:
         await page.goto(f"{session.mall_url}{ORDERS_PATH}")
-        try:
-            await heading.wait_for(state="attached")
-        except PlaywrightError:
-            if urlsplit(page.url).path == LOGIN_PATH:
-                return failed_result(command, ResultErrorCode.SESSION_EXPIRED, now(), ResultStatus.NEEDS_AUTH)
-            raise
+        if not await _orders_or_login(session, heading):
+            return failed_result(command, ResultErrorCode.SESSION_EXPIRED, now(), ResultStatus.NEEDS_AUTH)
         cards = await page.locator(ORDER).evaluate_all(_ORDERS)
+        since = command.payload.ordered_from
         try:
-            orders = OrderList.model_validate({"orders": [order_data(c["facts"], c["lines"]) for c in cards]}).orders
+            orders = [order_data(c["facts"], c["lines"]) for c in cards if not ordered_before(c["facts"].get("orderedAt"), since)]
+            recent = OrderList.model_validate({"orders": orders})
         except ValidationError as error:
             raise ReadFailed(f"주문 값이 틀림: {_bad_fields(error)}") from None
-        recent = [order for order in orders if order.ordered_at >= command.payload.ordered_from]
-        return _succeeded(command, OrderList(orders=recent).model_dump(by_alias=True), now)
+        return _succeeded(command, recent.model_dump(by_alias=True), now)
 
     return await _read(command, now, read)

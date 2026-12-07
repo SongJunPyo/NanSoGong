@@ -7,6 +7,7 @@
 
 import json
 import logging
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,7 +17,7 @@ pytest.importorskip("playwright")
 
 from app.models.executor import COMMAND_ADAPTER  # noqa: E402
 from executor import serve  # noqa: E402
-from executor.reading import ReadFailed, order_data, read_orders  # noqa: E402
+from executor.reading import ReadFailed, order_data, ordered_before, read_orders  # noqa: E402
 from tests.fake_mall_site import FakeSite, open_session, run  # noqa: E402
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "executor"
@@ -99,6 +100,19 @@ def test_order_data_rejects_orders_whose_item_statuses_are_unknown(status):
         order_data({"orderStatus": status}, [])
 
 
+@pytest.mark.parametrize("value, before", [
+    ("2026-12-06T23:59:59.999Z", True),
+    ("2026-12-07T00:00:00.000Z", False),                    # orderedFrom 과 같은 시각은 기간 안
+    ("2026-12-07T08:59:59+09:00", True),
+    ("2026-12-06", False),                                  # 시간대가 없으면 확인하지 못한 것이다
+    ("어제", False),
+    ("", False),
+    (None, False),
+])
+def test_ordered_before_skips_only_orders_confirmed_older(value, before):
+    assert ordered_before(value, datetime.fromisoformat(ORDERED_FROM)) is before
+
+
 # ---------- 화면 읽기 (실제 Chromium) ----------
 
 
@@ -130,17 +144,30 @@ def test_waits_for_the_list_drawn_after_the_page_loads(tmp_path):
     assert [o.checkout_id for o in result.data.orders] == ["CKPAID", "CKWAIT"]
 
 
-def test_sent_to_login_is_needs_auth(tmp_path):
-    result = read_with(TO_LOGIN, tmp_path, timeout_ms=1000)
+def test_old_orders_are_skipped_without_checking_their_other_values(tmp_path):
+    """기간 밖 주문 하나가 틀려서 결제 확인 전체가 실패하면, Spring 이 결제된 발주까지 주문 대기로 되돌린다."""
+    old_wrong = order_card("20261206-0002", "CKBAD", "2026-12-06T10:00:00.000Z", True, **{"paid-amount": "5만원"})
+    old_processing = order_card("20261206-0003", "CKPROC", "2026-12-06T11:00:00.000Z", False, **{"order-status": "PROCESSING"})
+
+    result = read_with(listing(PAID, old_wrong, old_processing), tmp_path)
+
+    assert (result.status, [o.checkout_id for o in result.data.orders]) == ("SUCCEEDED", ["CKPAID"])
+
+
+def test_sent_to_login_is_needs_auth_without_waiting_for_the_heading(tmp_path):
+    started = time.monotonic()
+    result = read_with(TO_LOGIN, tmp_path, timeout_ms=10000)
 
     assert (result.status, result.error_code, result.data) == ("NEEDS_AUTH", "SESSION_EXPIRED", None)
+    assert time.monotonic() - started < 6                   # 제목 대기 시간(10초)을 다 쓰지 않는다
 
 
 @pytest.mark.parametrize("body", [
     "",                                                                         # 제목이 끝내 없다
-    listing(PAID, order_card("20261206-0002", "CKBAD", "2026-12-06T10:00:00.000Z", True, **{"paid-amount": "5만원"})),
+    listing(PAID, order_card("20261207-0002", "CKBAD", "2026-12-07T02:00:00.000Z", True, **{"paid-amount": "5만원"})),
     listing(order_card("20261207-0003", "CKPROC", "2026-12-07T01:00:00.000Z", False, **{"order-status": "PROCESSING"})),
-], ids=["no-heading", "wrong-amount-even-if-old", "processing"])
+    listing(PAID, order_card("20261207-0004", "CKWHEN", "어제", True)),     # 기간 안인지 알 수 없다
+], ids=["no-heading", "wrong-amount", "processing", "unreadable-time"])
 def test_unreadable_orders_are_lookup_error(tmp_path, caplog, body):
     with caplog.at_level(logging.WARNING, logger="executor.reading"):
         result = read_with(body, tmp_path, timeout_ms=1000)
