@@ -32,8 +32,23 @@ class AuthCookiePolicyTest {
         var deleted=new MockHttpServletResponse();cookies.clear(deleted);
         assertThat(deleted.getHeaders("Set-Cookie")).hasSize(2).allSatisfy(header->assertThat(header).contains("Max-Age=0"));
     }
-    @Test void sameSiteLaxKeepsASingleUnpartitionedCookie() {
+    // None 에서 Lax 로 되돌려도(또는 배포 중 옛 인스턴스) 남은 Partitioned 쿠키 때문에 갱신이 막히지 않게 새 쿠키 앞에서 지운다
+    @Test void secureSameSiteLaxFirstExpiresThePartitionedCookieWithTheSameName() {
         var cookies=new AuthCookieService(props(true,"Lax"));
+        var created=new MockHttpServletResponse();
+        cookies.write(created,new AuthSessionService.IssuedSession(null,"test-only-cookie",Instant.now().plusSeconds(1209600),true));
+        var headers=created.getHeaders("Set-Cookie");
+        assertThat(headers).hasSize(2);
+        assertThat(headers.get(0)).startsWith(AuthCookieService.NAME+"=;").contains("Path=/api/auth","Max-Age=0","Secure","SameSite=None","Partitioned");
+        assertThat(headers.get(1)).startsWith(AuthCookieService.NAME+"=test-only-cookie").contains("SameSite=Lax").doesNotContain("Partitioned");
+        var deleted=new MockHttpServletResponse();cookies.clear(deleted);
+        var cleared=deleted.getHeaders("Set-Cookie");
+        assertThat(cleared).hasSize(2).allSatisfy(header->assertThat(header).contains("Max-Age=0"));
+        assertThat(cleared.get(0)).contains("Partitioned");
+        assertThat(cleared.get(1)).doesNotContain("Partitioned");
+    }
+    @Test void insecureSameSiteLaxKeepsASingleUnpartitionedCookie() {
+        var cookies=new AuthCookieService(props(false,"Lax"));
         var created=new MockHttpServletResponse();
         cookies.write(created,new AuthSessionService.IssuedSession(null,"test-only-cookie",Instant.now().plusSeconds(1209600),true));
         assertThat(created.getHeaders("Set-Cookie")).singleElement().asString().contains("SameSite=Lax").doesNotContain("Partitioned");
