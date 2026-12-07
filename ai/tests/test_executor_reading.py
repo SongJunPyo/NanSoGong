@@ -43,6 +43,12 @@ def lookup(product_id: str):
     return command("command.lookup-product.json", product_id)
 
 
+def list_orders():
+    """계약 폴더에 주문 내역 명령 예시가 없어 조회 예시를 주문 내역 명령으로 바꾼다."""
+    raw = json.loads((CONTRACTS / "command.lookup-product.json").read_text(encoding="utf-8"))
+    return COMMAND_ADAPTER.validate_python(raw | {"type": "LIST_ORDERS", "payload": {"orderedFrom": "2026-11-30T00:00:00+09:00"}})
+
+
 def search(keyword: str = "원두"):
     """계약 폴더에 검색 명령 예시가 없어 조회 예시를 검색 명령으로 바꾼다."""
     raw = json.loads((CONTRACTS / "command.lookup-product.json").read_text(encoding="utf-8"))
@@ -293,9 +299,10 @@ def test_serve_reads_lookup_and_search_that_ended_on_the_answer_page(mall, tmp_p
 
 
 @pytest.mark.parametrize("cmd, ending", [
-    (command("command.create-checkout.json"), Ending.CHECKOUT_CREATED),     # 주문서는 아직 읽지 못한다
-    (lookup("5100201"), Ending.ABORTED),                                    # 답 화면에서 끝나지 않은 조회 · 검색은 읽지 않는다
+    (list_orders(), None),                                                  # 주문 내역은 아직 읽지 못한다
+    (lookup("5100201"), Ending.ABORTED),                                    # 답 화면 · 주문서 화면에서 끝나지 않은 명령은 읽지 않는다
     (search(), Ending.ABORTED),
+    (command("command.create-checkout.json"), Ending.ABORTED),
 ])
 def test_serve_reports_lookup_error_for_commands_it_cannot_read_yet(cmd, ending):
     result = run(serve.read_result(cmd, None, ending))

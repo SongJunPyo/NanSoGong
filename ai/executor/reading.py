@@ -10,28 +10,39 @@
   - 카드가 있음 → SUCCEEDED + 카드 목록 (품절 카드도 넣는다). 같은 상품 번호는 처음 나온 카드만 남긴다
     (한바구니는 목록 위에 같은 검색 결과에서 뽑은 광고 카드가 있고, 광고와 목록을 가르는 속성이 없다)
   - 결과 없음 문구 → SUCCEEDED + 빈 목록
-- 둘 다 시간 안에 화면이 답 모양이 되지 않음 · 값이 빠지거나 틀림 · 명령과 다른 상품 → FAILED · LOOKUP_ERROR
+- read_checkout: CREATE_CHECKOUT. 주문서의 [data-checkout] 블록과 그 안의 [data-checkout-line] → 승인 범위와 대조
+  (executor/scope_check.py). 주문자명 · 배송지는 읽지 않는다
+  - 승인한 품목이 주문서에 없으면 그 상품 화면을 직접 열어 재고를 읽는다. 재고 없음(data-in-stock="false")일 때만
+    품절로 인정한다 (AI 가 빠뜨린 품목을 품절로 보고하지 않는다). 쇼핑몰은 품절을 상품 단위로만 표시한다
+  - 같음 → SUCCEEDED + 주문서 (품절 품목은 EXCLUDED), 다름 → FAILED · SCOPE_MISMATCH (링크를 보내지 않는다)
+- 시간 안에 화면이 답 모양이 되지 않음 · 값이 빠지거나 틀림 · 명령과 다른 상품 · 주소와 다른 주문서 → FAILED · LOOKUP_ERROR
   (카드가 0개인 것만으로는 "결과 없음"과 "화면이 덜 뜸"을 가를 수 없어, 결과 없음은 문구로만 판정한다)
+  주문서를 읽지 못한 경우는 쇼핑몰에 실제 주문서가 남으므로 오류 로그로 남긴다
 
 🚨 가정 (쇼핑몰 화면이 바뀌면 여기도 고친다)
 - 상품 상세의 이름(name)은 data-* 속성에 없어서 브라우저 탭 제목 "상품 이름 - 쇼핑몰 이름" 에서 마지막 " - " 앞을 읽는다
   (demo-mall/src/app/layout.js 의 title.template). 쇼핑몰에 data-name 이 생기면 그쪽으로 바꾼다
 - 검색 카드의 이름은 카드의 접근성 이름(aria-label)이다 (ProductCard.jsx · hanbaguni/Listing.jsx)
 - 결과 없음 문구는 새벽곳간 "검색된 상품이 없어요", 한바구니 "검색 결과가 없어요" 다
+- 주문서 링크(checkoutUrl)는 실행기의 쇼핑몰 주소 + /order/checkout/{주문서 번호} 다. Spring 은 링크가 사장님 브라우저가 여는
+  쇼핑몰 주소(app.purchase.partner-malls[].base-url)와 같은 출처인지 본다. 배포 환경과 실행기를 PC 에서 직접 띄운 경우는 같지만,
+  내 PC docker compose 의 실행기는 host.docker.internal 로 쇼핑몰을 열어 Spring 이 링크를 거절한다
 
-로그에는 명령 번호와 이유만 남긴다. 판매자 이름 같은 화면 값은 남기지 않는다 (개인 판매자는 실명일 수 있다).
+로그에는 명령 번호 · 이유 · 상품 · 옵션 번호만 남긴다. 판매자 이름 같은 화면 값은 남기지 않는다 (개인 판매자는 실명일 수 있다).
 """
 
 import logging
 import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from urllib.parse import quote
 
 from playwright.async_api import Error as PlaywrightError
 from pydantic import ValidationError
 
 from app.models.executor import (
     RESULT_ADAPTER,
+    CreateCheckoutCommand,
     ExecutorCommand,
     ExecutorResult,
     LookupProductCommand,
@@ -40,6 +51,8 @@ from app.models.executor import (
     SearchProductsCommand,
 )
 from executor.commands import failed_result
+from executor.pages import PageKind, classify
+from executor.scope_check import ItemKey, ReadCheckout, check_scope
 from executor.session import MallSession
 
 logger = logging.getLogger(__name__)
@@ -50,6 +63,9 @@ NOT_FOUND_HEADING = "페이지를 찾을 수 없어요"     # 없는 상품 화�
 TITLE_SEPARATOR = " - "                         # 탭 제목 "상품 이름 - 쇼핑몰 이름"
 CARD = "article[data-product-id]"               # 검색 결과의 상품 카드
 NO_RESULTS = ("검색된 상품이 없어요", "검색 결과가 없어요")   # 결과 없음 문구 (새벽곳간 · 한바구니)
+CHECKOUT = "[data-checkout]"                    # 주문서의 값 블록 (보이지 않음)
+CHECKOUT_LINE = "[data-checkout-line]"          # 그 안의 상품 한 줄
+CHECKOUT_PATH = "/order/checkout/"
 
 _DIGITS = re.compile(r"[0-9]+")
 _BOOLS = {"true": True, "false": False}
@@ -124,6 +140,30 @@ def search_products(cards: list[dict]) -> list[dict]:
     return products
 
 
+def checkout_data(facts: dict[str, str], lines: list[dict[str, str]], mall_url: str) -> dict:
+    """[data-checkout] · [data-checkout-line] 속성 → ReadCheckout 모양. 링크는 쇼핑몰 주소 + 주문서 경로로 만든다."""
+    checkout_id = facts.get("checkoutId") or ""
+    return {
+        "checkoutId": checkout_id,
+        "checkoutUrl": f"{mall_url}{CHECKOUT_PATH}{quote(checkout_id, safe='')}",
+        "checkoutExpiresAt": facts.get("checkoutExpiresAt"),
+        "totalAmount": _int(facts.get("totalAmount")),
+        "shippingFee": _int(facts.get("shippingFee")),
+        "lines": [{
+            "productId": line.get("productId"),
+            "optionId": line.get("optionId"),
+            "qty": _int(line.get("qty")),
+            "sellerName": line.get("sellerName"),
+            "expectedDeliveryDate": line.get("expectedDeliveryDate"),     # 없으면 None → 대조에서 늦은 것으로 본다
+        } for line in lines],
+    }
+
+
+def _bad_fields(error: ValidationError) -> str:
+    """검사 오류의 틀린 칸 이름. 오류 글에는 화면 값이 들어가 칸 이름만 남긴다."""
+    return ", ".join(sorted({".".join(str(part) for part in e["loc"][-2:]) for e in error.errors()}))
+
+
 def _succeeded(command: ExecutorCommand, data: dict, now: Now) -> ExecutorResult:
     """SUCCEEDED 결과. 계약 모델에 맞지 않으면 ReadFailed."""
     try:
@@ -136,9 +176,8 @@ def _succeeded(command: ExecutorCommand, data: dict, now: Now) -> ExecutorResult
             "finishedAt": now(),
             "data": data,
         })
-    except ValidationError as error:                # 오류 글에는 화면 값이 들어가 틀린 칸 이름만 남긴다
-        fields = sorted({".".join(str(part) for part in e["loc"][-2:]) for e in error.errors()})
-        raise ReadFailed(f"값이 계약과 다름: {', '.join(fields)}") from None
+    except ValidationError as error:
+        raise ReadFailed(f"값이 계약과 다름: {_bad_fields(error)}") from None
 
 
 async def _read(command: ExecutorCommand, now: Now, read: Callable[[], Awaitable[ExecutorResult]]) -> ExecutorResult:
@@ -149,26 +188,33 @@ async def _read(command: ExecutorCommand, now: Now, read: Callable[[], Awaitable
         except PlaywrightError as error:            # 오류 글에는 주소가 들어가 종류만 남긴다
             raise ReadFailed(type(error).__name__) from None
     except ReadFailed as failure:
-        logger.warning("화면을 읽지 못해 LOOKUP_ERROR 로 보고합니다: %s %s %s",
-                       command.command_id, command.type.value, failure)
+        # 주문서를 읽지 못하면 쇼핑몰에 실제 주문서가 남는다 (계약에 "만들었지만 읽지 못함"이 없다)
+        log = logger.error if isinstance(command, CreateCheckoutCommand) else logger.warning
+        log("화면을 읽지 못해 LOOKUP_ERROR 로 보고합니다: %s %s %s", command.command_id, command.type.value, failure)
         return failed_result(command, ResultErrorCode.LOOKUP_ERROR, now())
+
+
+async def _goods_facts(session: MallSession) -> tuple[dict[str, str], list[dict[str, str]]] | None:
+    """지금 화면(상품 상세)의 [data-goods] 속성과 옵션들. 없는 상품 화면이면 None. 읽지 못하면 ReadFailed · PlaywrightError."""
+    page = session.page
+    goods = page.locator(GOODS)
+    missing = page.get_by_role("heading", name=NOT_FOUND_HEADING)
+    await goods.or_(missing).first.wait_for(state="attached")
+    if await missing.count():
+        return None
+    if await goods.count() != 1:
+        raise ReadFailed("값 블록이 하나가 아님")
+    return await goods.evaluate(_DATASET), await goods.locator(OPTION).evaluate_all(_DATASETS)
 
 
 async def read_product(command: LookupProductCommand, session: MallSession, now: Now = _now) -> ExecutorResult:
     """지금 화면(상품 상세)에서 LOOKUP_PRODUCT 결과를 만든다. 기다리는 시간은 세션의 화면 대기 시간이다."""
-    page = session.page
-    goods = page.locator(GOODS)
-    missing = page.get_by_role("heading", name=NOT_FOUND_HEADING)
-
     async def read() -> ExecutorResult:
-        await goods.or_(missing).first.wait_for(state="attached")
-        if await missing.count():
+        found = await _goods_facts(session)
+        if found is None:
             return failed_result(command, ResultErrorCode.PRODUCT_NOT_FOUND, now())
-        if await goods.count() != 1:
-            raise ReadFailed("값 블록이 하나가 아님")
-        facts = await goods.evaluate(_DATASET)
-        options = await goods.locator(OPTION).evaluate_all(_DATASETS)
-        data = product_data(facts, options, name_from_title(await page.title()))
+        facts, options = found
+        data = product_data(facts, options, name_from_title(await session.page.title()))
         if data["productId"] != command.payload.product_id:
             raise ReadFailed("명령과 다른 상품")
         return _succeeded(command, data, now)
@@ -186,5 +232,53 @@ async def read_search(command: SearchProductsCommand, session: MallSession, now:
         await cards.or_(empty).first.wait_for(state="attached")
         products = search_products(await cards.evaluate_all(_CARDS))
         return _succeeded(command, {"keyword": command.payload.keyword, "products": products}, now)
+
+    return await _read(command, now, read)
+
+
+async def _sold_out(session: MallSession, product_ids: list[str]) -> set[str]:
+    """그 상품 화면을 차례로 열어 재고 없음(data-in-stock="false")을 확인한 상품 번호. 열거나 읽지 못하면 확인하지 못한 것이다."""
+    confirmed = set()
+    for product_id in product_ids:
+        try:
+            await session.page.goto(f"{session.mall_url}/goods/{quote(product_id, safe='')}")
+            found = await _goods_facts(session)
+        except (PlaywrightError, ReadFailed) as error:
+            logger.warning("품절을 확인하지 못했습니다: %s %s", product_id, type(error).__name__)
+            continue
+        if found is not None and found[0].get("productId") == product_id and found[0].get("inStock") == "false":
+            confirmed.add(product_id)
+    return confirmed
+
+
+async def read_checkout(command: CreateCheckoutCommand, session: MallSession, now: Now = _now) -> ExecutorResult:
+    """지금 화면(주문서)을 읽어 승인 범위와 대조하고 CREATE_CHECKOUT 결과를 만든다."""
+    page = session.page
+    block = page.locator(CHECKOUT)
+
+    async def read() -> ExecutorResult:
+        await block.first.wait_for(state="attached")
+        if await block.count() != 1:
+            raise ReadFailed("값 블록이 하나가 아님")
+        facts = await block.evaluate(_DATASET)
+        lines = await block.locator(CHECKOUT_LINE).evaluate_all(_DATASETS)
+        here = classify(session.mall_url, page.url)
+        if here.kind != PageKind.CHECKOUT or facts.get("checkoutId") != here.checkout_id:
+            raise ReadFailed("주소와 다른 주문서")
+        try:
+            checkout = ReadCheckout.model_validate(checkout_data(facts, lines, session.mall_url))
+        except ValidationError as error:
+            raise ReadFailed(f"주문서 값이 틀림: {_bad_fields(error)}") from None
+
+        approved: set[ItemKey] = {(item.product_id, item.option_id) for item in command.payload.items}
+        left_out = approved - {(line.product_id, line.option_id) for line in checkout.lines}
+        sold_out_products = await _sold_out(session, sorted({product_id for product_id, _ in left_out}))
+        check = check_scope(command.payload, checkout, {key for key in left_out if key[0] in sold_out_products})
+        if not check.matched:
+            reasons = ", ".join(issue.code.value if issue.product_id is None
+                                else f"{issue.code.value} {issue.product_id}/{issue.option_id}" for issue in check.issues)
+            logger.warning("주문서가 승인 범위와 달라 SCOPE_MISMATCH 로 보고합니다: %s %s", command.command_id, reasons)
+            return failed_result(command, ResultErrorCode.SCOPE_MISMATCH, now())
+        return _succeeded(command, check.checkout.model_dump(by_alias=True), now)
 
     return await _read(command, now, read)
