@@ -10,21 +10,33 @@
 - 401 은 CommandTokenRejected. Spring 이 이 명령의 토큰을 받지 않으므로 명령을 처리하지 않는다
   (contracts/mall-connect/README.md 실행기 API). 같은 토큰으로는 결과도 보고할 수 없다
 
+    POST /executor/commands/{commandId}/result           결과 보고 (contracts/executor/README.md 결과 보고)
+    2xx 끝 / 4xx 다시 보내지 않음 / 5xx · 408 · 429 · 연결 실패 → 5초부터 두 배씩(최대 60초) 토큰 만료 10초 전까지 다시 보냄
+
 Playwright 를 쓰지 않는다 (CI 에서도 테스트가 돈다). 연결 토큰 · 명령 토큰은 로그 · 예외 메시지에 넣지 않는다.
+결과 본문도 로그에 넣지 않는다 (주문서 링크가 들어 있다).
 """
 
+import asyncio
 import logging
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import httpx
 from pydantic import AwareDatetime, Field
 
 from app.models.base import CamelModel
-from app.models.executor import ResultErrorCode, ResultStatus
+from app.models.executor import ExecutorResult, ResultErrorCode, ResultStatus
 
 logger = logging.getLogger(__name__)
 
 TOKEN_HEADER = "X-Command-Token"                # Spring CommandTokenFilter.HEADER (executor/api.py 는 Playwright 를 불러와 가져오지 않는다)
+TOKEN_GRACE = timedelta(minutes=10)             # 명령 전용 토큰은 명령 expiresAt + 10분까지 유효하다
+FIRST_RETRY_SECONDS = 5.0
+MAX_RETRY_SECONDS = 60.0
+DEADLINE_MARGIN = timedelta(seconds=10)         # 요청 시간 · Spring 과의 시계 차이. 토큰 만료 이만큼 전까지만 보낸다
+RETRY_STATUSES = {408, 429}                     # 4xx 중 잠시 뒤 다시 보내면 되는 것 (5xx 와 같이 다룬다)
 
 NEEDS_AUTH_CODES = {
     "MALL_AUTH_REQUIRED": ResultErrorCode.AUTH_REQUIRED,
@@ -78,6 +90,37 @@ async def fetch_mall_token(spring: httpx.AsyncClient, command_id: UUID, command_
     if token.command_id != command_id:
         raise lookup_error("연결 토큰 응답의 명령 번호가 다름")
     return token
+
+
+async def report_result(spring: httpx.AsyncClient, command_token: str, result: ExecutorResult,
+                        command_expires_at: datetime,
+                        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+                        now: Callable[[], datetime] = lambda: datetime.now(UTC)) -> bool:
+    """결과를 Spring 에 보고한다. Spring 이 받았으면 True, 받지 않았거나 토큰 만료 전까지 보내지 못했으면 False."""
+    path = f"/executor/commands/{result.command_id}/result"
+    body = result.model_dump(mode="json")
+    deadline = command_expires_at + TOKEN_GRACE - DEADLINE_MARGIN
+    delay = FIRST_RETRY_SECONDS
+    while True:
+        try:
+            response = await spring.post(path, json=body, headers={TOKEN_HEADER: command_token})
+            if response.is_success:
+                return True
+            if response.status_code < 500 and response.status_code not in RETRY_STATUSES:
+                # 400 모양 · 401 토큰 · 409 다른 결과가 이미 있음. 같은 결과를 다시 보내도 달라지지 않는다
+                logger.warning("결과 보고 거절: %s %s %s", result.command_id, response.status_code, _error_code(response))
+                return False
+            reason = f"응답 {response.status_code}"
+        except httpx.HTTPError:
+            reason = "연결 실패"
+        left = (deadline - now()).total_seconds()
+        if left <= 0:
+            logger.error("결과 보고 포기 (토큰 만료 전 마지막 시도 실패): %s %s", result.command_id, reason)
+            return False
+        wait = min(delay, left)                 # 남은 시간이 짧으면 덜 기다리고 마지막으로 한 번 더 보낸다
+        logger.warning("결과 보고 실패, %g초 뒤 다시: %s %s", wait, result.command_id, reason)
+        await sleep(wait)
+        delay = min(delay * 2, MAX_RETRY_SECONDS)
 
 
 def _error_code(response: httpx.Response) -> str | None:
