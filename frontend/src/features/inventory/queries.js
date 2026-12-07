@@ -220,11 +220,12 @@ export function useSaveInventoryItem() {
 
 /**
  * 제휴 쇼핑몰 거래처. 그 mallKey 거래처가 있으면 그 거래처, 없으면 쇼핑몰 이름 · BROWSER · mallKey 로 만든다 (배송 기간을 함께).
- * 동시에 만들어져 409 면 다시 찾는다. 같은 이름의 다른 거래처가 있어 409 면 서버 오류를 그대로 보여 준다
+ * 찾기는 서버 목록의 mallKey 조건으로 한다 (거래처가 많아도 한 번에). 동시에 만들어져 409 면 다시 찾는다.
+ * 다시 찾아도 없으면 mallKey 없는 같은 이름 거래처 때문이라, 사장님이 알아들을 수 있게 안내한다
  */
 async function mallSupplier(storeId, { mallKey, name }, leadTimeDays) {
   const find = async () => {
-    const page = await purchaseApi.getSuppliers(storeId, { size: SUPPLIER_PAGE_SIZE })
+    const page = await purchaseApi.getSuppliers(storeId, { mallKey, size: 1 })
     return page?.content?.find((s) => s.mallKey === mallKey) ?? null
   }
   const found = await find()
@@ -232,9 +233,10 @@ async function mallSupplier(storeId, { mallKey, name }, leadTimeDays) {
   try {
     return await purchaseApi.createSupplier(storeId, { name, orderChannel: 'BROWSER', mallKey, leadTimeDays: leadTimeDays ?? null })
   } catch (err) {
-    const again = err?.status === 409 ? await find() : null
+    if (err?.status !== 409) throw err
+    const again = await find()
     if (again) return again
-    throw err
+    throw new Error(`이미 '${name}' 이름의 다른 거래처가 있어 쇼핑몰 거래처로 연결하지 못했어요. 오프라인 탭에서 그 거래처를 고르거나 다른 쇼핑몰을 골라 주세요.`, { cause: err })
   }
 }
 

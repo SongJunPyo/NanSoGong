@@ -564,6 +564,8 @@ function SupplierCard({ choice, showErrors, itemName, onFindInMall }) {
           </div>
         </div>
       ) : !desktop ? (
+        // 지금은 모든 기기가 여기다 (useIsDesktop() = false). 아래 상품 주소 입력(데스크톱 분기)을 다시 살리면,
+        // 제휴몰 상품 주소가 주소 이름의 BROWSER 거래처를 따로 만들지 않게(mallKey 거래처와 겹치지 않게) 함께 막아야 한다
         <MallPick choice={choice} itemName={itemName} onOpen={() => setMallSheet(true)} />
       ) : (
         <div className="flex flex-col">
@@ -745,7 +747,7 @@ function SupplierSheet({ sheet, names, onClose, onSaved }) {
     if (adding) create.mutate({ name: trimmed, orderChannel: 'MANUAL', contact: phone.trim() }, done)
     else {
       const s = sheet.supplier
-      update.mutate({ supplierId: s.id, body: { name: s.name, orderChannel: s.orderChannel, contact: phone.trim(), leadTimeDays: s.leadTimeDays } }, done)
+      update.mutate({ supplierId: s.id, body: { name: s.name, orderChannel: s.orderChannel, contact: phone.trim(), leadTimeDays: s.leadTimeDays, mallKey: s.mallKey ?? null } }, done)
     }
   }
 
