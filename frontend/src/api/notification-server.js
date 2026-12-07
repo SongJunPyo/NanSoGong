@@ -1,4 +1,4 @@
-import { storePath } from './store-path.js'
+import { createAgentApi } from './agent-server.js'
 
 /**
  * 알림 HTTP 계약: 결정 전 운영 제안 · 알림 목록 (GET …/agent/suggestions, domain.md AI 작업 · 제안 조회 10).
@@ -8,10 +8,10 @@ export const NOTIFICATION_PAGE_SIZE = 100   // 서버 한 쪽 최대
 export const NOTIFICATION_MAX_PAGES = 10    // 한 번에 최대 1,000개까지 모은다
 
 export function createNotificationApi(request) {
+  const agentApi = createAgentApi(request)
   const getOpenSuggestions = (storeId, { page = 0, signal } = {}) => {
-    const store = storePath(storeId)
     const query = new URLSearchParams([['status', 'PENDING'], ['status', 'NEEDS_FIX'], ['page', String(page)], ['size', String(NOTIFICATION_PAGE_SIZE)]])
-    return request(`${store}/agent/suggestions?${query}`, { signal })
+    return agentApi.getSuggestions(storeId, query, { signal })
   }
   return {
     getOpenSuggestions,

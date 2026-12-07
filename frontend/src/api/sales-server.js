@@ -1,5 +1,6 @@
 import { CASHFLOW_PAGE_SIZE, cashflowRangeError } from '../utils/cashflow.js'
 import { storePath } from './store-path.js'
+import { createAgentApi } from './agent-server.js'
 
 export const SALES_GROUP_BYS = ['HOUR', 'DAY', 'WEEK', 'MONTH']
 
@@ -28,6 +29,7 @@ const analysisPath = (storeId, { from, to, compareFrom, compareTo, stage }) => {
  * 받지 못한 날의 null 은 서버 응답 그대로 둔다 (0원으로 바꾸지 않는다).
  */
 export function createSalesApi(request) {
+  const agentApi = createAgentApi(request)
   const path = (storeId, range) => {
     const base = salesPath(storeId)
     checkRange(range)
@@ -100,11 +102,7 @@ export function createSalesApi(request) {
       }
       return request(`${path}?${params}`, { signal })
     },
-    getSalesAnalysisJob: (storeId, jobId, { signal } = {}) => {
-      const store = storePath(storeId)
-      if (!jobId) throw new Error('조회할 분석 작업이 없어요.')
-      return request(`${store}/agent/jobs/${encodeURIComponent(jobId)}`, { signal })
-    },
+    getSalesAnalysisJob: (storeId, jobId, { signal } = {}) => agentApi.getJob(storeId, jobId, { signal, missing: '조회할 분석 작업이 없어요.' }),
     getCashflow: (storeId, range, { signal } = {}) => request(`${path(storeId, range)}?${new URLSearchParams({ from: range.from, to: range.to })}`, { signal }),
     getCashflowTransactions: (storeId, range, { page = 0, size = CASHFLOW_PAGE_SIZE, signal } = {}) => {
       const base = path(storeId, range)
