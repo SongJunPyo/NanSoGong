@@ -29,8 +29,10 @@ class PurchaseCheckoutJobFlowTest extends PurchaseCheckoutTestBase {
 
         checkoutService.runDue(Instant.now());
 
-        assertThat(EXECUTOR.received).hasSize(2);
-        assertThat(EXECUTOR.received.get(1).body()).isEqualTo(EXECUTOR.received.get(0).body());   // 같은 명령 그대로
+        // 다른 테스트 매장의 실행도 같은 작업이 처리하므로 이 매장 명령만 본다
+        var mine = receivedFor(storeId);
+        assertThat(mine).hasSize(2);
+        assertThat(mine.get(1).body()).isEqualTo(mine.get(0).body());   // 같은 명령 그대로
         assertThat((String) read(ctx(queueId), "$.commands[0].dispatch")).isEqualTo("ACCEPTED");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM ai_job WHERE store_id = ? AND job_type = 'PURCHASE_EXECUTE'", Integer.class, storeId)).isEqualTo(1);
     }
@@ -43,8 +45,9 @@ class PurchaseCheckoutJobFlowTest extends PurchaseCheckoutTestBase {
         checkoutService.runDue(expiresAt.minusSeconds(30));
         checkoutService.runDue(expiresAt.minusSeconds(20));
 
-        assertThat(EXECUTOR.received).hasSize(2);
-        assertThat(JSON.readTree(EXECUTOR.received.get(1).body()).get("commandId").asString()).isEqualTo(sent.command().get("commandId").asString());
+        var mine = receivedFor(storeId);
+        assertThat(mine).hasSize(2);
+        assertThat(JSON.readTree(mine.get(1).body()).get("commandId").asString()).isEqualTo(sent.command().get("commandId").asString());
     }
 
     @Test

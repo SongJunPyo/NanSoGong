@@ -227,9 +227,15 @@ abstract class PurchaseCheckoutTestBase {
     protected record Sent(long queueId, JsonNode command, String token) {}
 
 
+    /** 이 매장으로 보낸 마지막 명령 (30초 작업이 다른 테스트 매장의 명령도 보낼 수 있어 매장으로 거른다) */
     protected Sent lastSent(long queueId) {
-        FakeExecutor.Received received = EXECUTOR.received.get(EXECUTOR.received.size() - 1);
+        List<FakeExecutor.Received> mine = receivedFor(storeId);
+        FakeExecutor.Received received = mine.get(mine.size() - 1);
         return new Sent(queueId, JSON.readTree(received.body()), received.token());
+    }
+
+    protected List<FakeExecutor.Received> receivedFor(Long store) {
+        return EXECUTOR.received.stream().filter(r -> JSON.readTree(r.body()).get("storeId").asLong() == store).toList();
     }
 
     protected Map<String, Object> paidResult(Sent list, String checkoutId, long paid) {
@@ -252,8 +258,7 @@ abstract class PurchaseCheckoutTestBase {
         connectSaebyeok();
         long queueId = saebyeokQueue();
         user(post(orders + "/" + queueId + "/checkouts")).andExpect(status().isCreated());
-        FakeExecutor.Received received = EXECUTOR.received.get(EXECUTOR.received.size() - 1);
-        return new Sent(queueId, JSON.readTree(received.body()), received.token());
+        return lastSent(queueId);
     }
 
     protected ResultActions result(Sent sent, Map<String, Object> body) throws Exception {
