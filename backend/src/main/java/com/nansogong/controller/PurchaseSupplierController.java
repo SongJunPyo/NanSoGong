@@ -35,8 +35,9 @@ public class PurchaseSupplierController {
     @GetMapping
     public Page<PurchaseSupplierResponse> suppliers(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                     @RequestParam(required = false) String name,
+                                                    @RequestParam(required = false) String mallKey,
                                                     @PageableDefault(size = 20, sort = "name") Pageable pageable) {
-        return purchaseSupplierService.getSuppliers(LoginMember.id(jwt), storeId, name, pageable);
+        return purchaseSupplierService.getSuppliers(LoginMember.id(jwt), storeId, name, mallKey, pageable);
     }
 
     @GetMapping("/{supplierId}")

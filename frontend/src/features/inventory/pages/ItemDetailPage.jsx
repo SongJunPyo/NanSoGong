@@ -191,13 +191,6 @@ function OrderMethodCard({ itemId, itemName, shortage }) {
         </>
       )}
 
-      {method.kind === 'api' && (
-        <>
-          <KV label="연동 거래처" value={method.name} />
-          <P small>앱에서 바로 주문하는 기능은 준비 중이에요.</P>
-        </>
-      )}
-
       {method.kind === 'product' && (
         <>
           <KV label="쇼핑몰" value={method.shop} />
