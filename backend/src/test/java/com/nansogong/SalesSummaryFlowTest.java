@@ -6,6 +6,8 @@ import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.StoreRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -409,6 +411,39 @@ class SalesSummaryFlowTest {
                 .andExpect(jsonPath("$.payments.methods", hasSize(1)))
                 .andExpect(jsonPath("$.payments.methods[0].method").value("EASY_PAY"))
                 .andExpect(jsonPath("$.payments.methods[0].approvedAmount").value(0));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"00:00:00", "08:00:00", "12:00:00", "23:59:59"})
+    void 자정_주문은_조회시각과_무관하게_오늘매출과_당월수신일수에_포함된다(String time) {
+        var day = LocalDate.of(2026, 12, 4);
+        var previousWeek = day.minusWeeks(1);
+        order(storeId, posId, "LAST_WEEK", previousWeek.atStartOfDay(KST).toOffsetDateTime().toString(),
+                null, line(5000, 1, 0, 0));
+        for (int date = 1; date <= day.getDayOfMonth(); date++) {
+            order(storeId, posId, "MONTH_" + date,
+                    day.withDayOfMonth(date).atStartOfDay(KST).toOffsetDateTime().toString(),
+                    null, line(10000, 1, 0, 0));
+        }
+        order(storeId, posId, "NEXT_DAY", day.plusDays(1).atStartOfDay(KST).toOffsetDateTime().toString(),
+                null, line(99999, 1, 0, 0));
+        var sales = serviceAt(day + "T" + time + "+09:00");
+
+        var home = sales.getSummary(memberId, storeId, day, day, com.nansogong.dto.SalesGroupBy.DAY,
+                previousWeek, previousWeek);
+        assertEquals(new BigDecimal("10000"), home.totals().salesAmount());
+        assertEquals(new BigDecimal("5000"), home.comparison().totals().salesAmount());
+        assertEquals(new BigDecimal("100.0"), home.comparison().salesAmount().rate());
+
+        var month = sales.getSummary(memberId, storeId, day.withDayOfMonth(1), day,
+                com.nansogong.dto.SalesGroupBy.DAY, null, null);
+        assertEquals(4L, month.trend().stream().filter(bucket -> bucket.salesAmount() != null).count());
+        assertEquals(new BigDecimal("40000"), month.totals().salesAmount());
+
+        var includingTomorrow = sales.getSummary(memberId, storeId, day, day.plusDays(1),
+                com.nansogong.dto.SalesGroupBy.DAY, null, null);
+        assertEquals(new BigDecimal("10000"), includingTomorrow.totals().salesAmount());
+        assertNull(includingTomorrow.trend().getLast().salesAmount());
     }
 
     @Test
