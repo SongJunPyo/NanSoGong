@@ -21,7 +21,7 @@ from executor.api import TOKEN_HEADER, create_app  # noqa: E402
 from executor.limits import Limits  # noqa: E402
 from executor.receiver import CommandReceiver  # noqa: E402
 from executor.running import Ending  # noqa: E402
-from executor.session import PROFILE_PREFIX  # noqa: E402
+from executor.session import PROFILE_PREFIX, MallSession  # noqa: E402
 from tests.fake_mall_site import GOOD_TOKEN, FakeSite, run, shop_pages  # noqa: E402
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "executor"
@@ -67,6 +67,16 @@ def mall():
     other.close()
 
 
+@pytest.fixture
+def slow_login_mall():
+    """토큰 로그인 응답이 1초 늦은 쇼핑몰. 워커 요청이 로그인 중에 도착하게 한다."""
+    other = FakeSite()
+    site = FakeSite(shop_pages(other.url), delays={"/api/connect/session": 1.0})
+    yield site
+    site.close()
+    other.close()
+
+
 class Harness:
     """가짜 Spring + 실행기 앱. spring_answers(cmd) 가 mall-session 응답을 정한다 (기본: 맞는 연결 토큰)."""
 
@@ -104,17 +114,10 @@ class Harness:
         return await self.client.post(f"/commands/{cmd.command_id}/browser", json=body, headers={TOKEN_HEADER: TOKEN})
 
     async def answer(self, cmd):
-        """AI 워커처럼 상품 화면을 열고 끝낸다 (끝내지 않으면 시간 상한 120초까지 기다린다)."""
-        await self.until_running(cmd)
+        """AI 워커처럼 202 직후 바로 상품 화면을 열고 끝낸다 (로그인을 기다리지 않고 보낸다).
+        끝내지 않으면 시간 상한 120초까지 기다린다."""
         assert (await self.tool(cmd, "open", "/goods/5100201")).status_code == 200
         assert (await self.tool(cmd, "finish")).status_code == 200
-
-    async def until_running(self, cmd):
-        for _ in range(200):
-            if self.receiver.running.get(cmd.command_id) is not None:
-                return
-            await asyncio.sleep(0.05)
-        raise AssertionError("명령이 브라우저 도구 표에 올라오지 않았습니다")
 
     async def close(self):
         await self.receiver.drain()
@@ -254,12 +257,114 @@ def test_lookup_runs_until_worker_finishes_then_reports_read_result(mall, tmp_pa
         assert list(tmp_path.glob(f"{PROFILE_PREFIX}*")) == []      # 브라우저를 닫고 임시 폴더를 지웠다
 
 
+def test_worker_request_during_login_waits_for_login(slow_login_mall, tmp_path):
+    # 202 를 받은 Spring 이 워커를 바로 시작한다. 워커의 첫 요청이 로그인 중에 와도 401 이 아니라 로그인 뒤에 처리된다
+    @scenario(slow_login_mall, tmp_path)
+    async def _(h):
+        cmd = lookup()
+        assert (await h.send(cmd)).status_code == 202
+        assert h.receiver.running.get(cmd.command_id) is not None   # 202 때 이미 표에 있다
+
+        opened = await h.tool(cmd, "open", "/goods/5100201")
+        assert opened.status_code == 200
+        assert opened.json()["steps"]["used"] == 1                  # 로그인을 기다린 시간은 상한에 넣지 않는다
+        assert slow_login_mall.paths().index("/api/connect/session") < slow_login_mall.paths().index("/goods/5100201")
+        assert (await h.tool(cmd, "finish")).status_code == 200
+        await h.receiver.drain()
+        assert result_of(h, cmd)["status"] == "SUCCEEDED"
+
+
+def test_worker_waiting_for_failed_login_gets_command_finished(slow_login_mall, tmp_path):
+    answer = lambda cmd: httpx.Response(200, json=token_body(cmd, access_token="expired-token"))  # noqa: E731
+
+    @scenario(slow_login_mall, tmp_path, spring_answers=answer)
+    async def _(h):
+        cmd = lookup()
+        assert (await h.send(cmd)).status_code == 202
+
+        waited = await h.tool(cmd, "open", "/goods/5100201")         # 로그인 중에 와서 기다렸다가 끝났다는 답을 받는다
+        assert (waited.status_code, waited.json()["code"], waited.json()["finished"]) == (409, "COMMAND_FINISHED", True)
+        await h.receiver.drain()
+        result = result_of(h, cmd)
+        assert (result["status"], result["errorCode"]) == ("NEEDS_AUTH", "SESSION_EXPIRED")
+        assert "/goods/5100201" not in slow_login_mall.paths()
+
+
+def test_login_wait_is_capped_so_worker_can_resend(slow_login_mall, tmp_path, monkeypatch):
+    # 워커는 요청 하나를 30초까지 기다린다. 로그인이 오래 걸리면 실행기는 PAGE_ERROR 로 먼저 답하고, 워커가 다시 보낸다
+    monkeypatch.setattr("executor.running.LOGIN_WAIT_SECONDS", 0.2)
+
+    @scenario(slow_login_mall, tmp_path)
+    async def _(h):
+        cmd = lookup()
+        assert (await h.send(cmd)).status_code == 202
+
+        early = await h.tool(cmd, "open", "/goods/5100201")
+        assert (early.status_code, early.json()["code"], early.json()["finished"]) == (502, "PAGE_ERROR", False)
+        for _ in range(20):                                         # 워커처럼 다시 보낸다 (로그인은 1초 걸린다)
+            again = await h.tool(cmd, "open", "/goods/5100201")
+            if again.status_code == 200:
+                break
+        assert again.status_code == 200
+        assert again.json()["steps"]["used"] == 1                   # 로그인 중에 받은 PAGE_ERROR 는 세지 않는다
+        assert (await h.tool(cmd, "finish")).status_code == 200
+
+
+def test_login_taking_too_long_is_lookup_error(slow_login_mall, tmp_path, monkeypatch):
+    monkeypatch.setattr("executor.receiver.LOGIN_TIMEOUT_SECONDS", 0.5)
+
+    @scenario(slow_login_mall, tmp_path)
+    async def _(h):
+        cmd = lookup()
+        assert (await h.send(cmd)).status_code == 202
+
+        waited = await h.tool(cmd, "open", "/goods/5100201")
+        assert (waited.status_code, waited.json()["code"]) == (409, "COMMAND_FINISHED")
+        await h.receiver.drain()
+        result = result_of(h, cmd)
+        assert (result["status"], result["errorCode"]) == ("FAILED", "LOOKUP_ERROR")
+        assert list(tmp_path.glob(f"{PROFILE_PREFIX}*")) == []
+
+
+def test_close_error_does_not_hide_login_failure(mall, tmp_path, monkeypatch):
+    close = MallSession.close
+
+    async def close_then_fail(self):
+        await close(self)
+        raise RuntimeError("playwright.stop 실패")
+
+    monkeypatch.setattr(MallSession, "close", close_then_fail)
+    answer = lambda cmd: httpx.Response(200, json=token_body(cmd, access_token="expired-token"))  # noqa: E731
+
+    @scenario(mall, tmp_path, spring_answers=answer)
+    async def _(h):
+        cmd = lookup()
+        assert (await h.send(cmd)).status_code == 202
+        await h.receiver.drain()
+        result = result_of(h, cmd)
+        assert (result["status"], result["errorCode"]) == ("NEEDS_AUTH", "SESSION_EXPIRED")   # 사장님에게 재연결을 묻는다
+
+
+def test_unknown_mall_reports_lookup_error_without_browser(mall, tmp_path):
+    answer = lambda cmd: httpx.Response(200, json=token_body(cmd) | {"mallKey": "coupang"})  # noqa: E731
+
+    @scenario(mall, tmp_path, spring_answers=answer)
+    async def _(h):
+        cmd = lookup()
+        assert (await h.send(cmd)).status_code == 202
+        assert h.receiver.running.get(cmd.command_id) is None
+        await h.receiver.drain()
+        result = result_of(h, cmd)
+        assert (result["status"], result["errorCode"]) == ("FAILED", "LOOKUP_ERROR")
+        assert mall.hits == []
+        assert (await h.send(lookup())).status_code == 202          # 바쁜 상태로 남지 않는다
+
+
 def test_one_command_at_a_time(mall, tmp_path):
     @scenario(mall, tmp_path)
     async def _(h):
         first, second = lookup(), lookup()
         assert (await h.send(first)).status_code == 202
-        await h.until_running(first)
 
         busy = await h.send(second)
         assert (busy.status_code, busy.json()["code"]) == (409, "EXECUTOR_BUSY")

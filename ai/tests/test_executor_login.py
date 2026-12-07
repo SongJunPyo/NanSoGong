@@ -1,7 +1,7 @@
-"""명령 시작 로그인: 연결 토큰의 쇼핑몰 고르기 → 브라우저 로그인 (#462 · #465).
+"""명령 시작 로그인: 연결 토큰의 쇼핑몰 고르기(new_session) → 브라우저 로그인(log_in) (#462 · #465).
 
 쇼핑몰은 가짜 쇼핑몰 서버(tests/fake_mall_site.py)다. 실제 Chromium 을 띄운다.
-Playwright 나 Chromium 이 없으면 건너뛴다 (CI 에는 Chromium 이 없다 → 내 PC 에서만 돈다).
+Playwright 나 Chromium 이 없으면 건너뛴다 (CI 는 ai.yml 이 Chromium 을 설치해 돌린다).
 """
 
 import pytest
@@ -11,7 +11,7 @@ pytest.importorskip("playwright")
 from playwright.async_api import Error as PlaywrightError  # noqa: E402
 
 from app.models.executor import ResultErrorCode, ResultStatus  # noqa: E402
-from executor.login import open_mall  # noqa: E402
+from executor.login import log_in, new_session  # noqa: E402
 from executor.session import PROFILE_PREFIX  # noqa: E402
 from executor.spring import LoginFailed, MallToken  # noqa: E402
 from tests.fake_mall_site import GOOD_TOKEN, LOGIN_PAGE, FakeSite, run  # noqa: E402
@@ -35,10 +35,11 @@ def mall_token(mall_key: str, access_token: str) -> MallToken:
 
 
 def open_with(token: MallToken, mall_urls: dict[str, str], work_dir):
-    """open_mall 을 부르고 로그인된 주소를 돌려준다. 열린 브라우저는 닫는다."""
+    """new_session → log_in 하고 로그인된 주소를 돌려준다. 성공 · 실패 모두 브라우저를 닫는다 (명령 받기와 같은 순서)."""
     async def scenario():
-        session = await open_mall(token, mall_urls, work_dir)
+        session = new_session(token, mall_urls, work_dir)
         try:
+            await log_in(session, token)
             return session.page.url
         finally:
             await session.close()

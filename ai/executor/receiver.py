@@ -8,10 +8,12 @@ POST /commands(executor/api.py)가 receive() 를 부른다. 명령이 진짜인�
 - 같은 명령을 처리 중 → 202, 다른 명령을 처리 중 → 409 EXECUTOR_BUSY (한 번에 브라우저 하나)
 - 그 뒤는 명령 기록(executor/commands.py)이 정한다: 만료 → EXPIRED 결과, 성공한 주문서의 재전송 → 같은 결과, 새 명령 → 처리
 - 같은 commandId 에 다른 내용 → 400 COMMAND_CONFLICT
+- 새 명령이 브라우저 도구 명령이면 202 전에 브라우저 도구 표에 "로그인 전"으로 올린다. 202 를 받은 Spring 이 워커를
+  바로 시작하므로, 로그인 중에 온 워커 요청은 401 이 아니라 로그인을 기다린다
 확인 · 결정은 한 번에 하나씩 한다 (잠금). 두 명령이 동시에 와도 하나만 처리한다.
 
 처리 (뒤에서)
-1. 연결 토큰으로 그 쇼핑몰에 로그인한다 (executor/login.py). 실패하면 그 결과
+1. 연결 토큰으로 그 쇼핑몰에 로그인한다 (executor/login.py, 25초까지). 실패하면 그 결과 (기다리던 워커 요청은 409 COMMAND_FINISHED)
 2. AI 워커가 브라우저 도구로 조작하는 명령이면 끝나기를 기다린다. 시간 상한이 지나면 STEP_LIMIT 으로 끝낸다
    (워커가 오지 않거나 멈춰도 끝난다). 상한 초과 → FAILED · STEP_LIMIT, 로그인 풀림 → NEEDS_AUTH · SESSION_EXPIRED
 3. 그 밖의 끝(답 화면 · 주문서 도착)과 LIST_ORDERS 는 read_result 가 화면을 읽어 결과를 만든다
@@ -44,7 +46,7 @@ from app.models.executor import (
 from executor.api import RunningCommands
 from executor.commands import CommandLog, Receipt, failed_result
 from executor.limits import limits_for
-from executor.login import open_mall
+from executor.login import log_in, new_session
 from executor.running import Ending, RunningCommand
 from executor.session import MallSession
 from executor.spring import (
@@ -58,6 +60,10 @@ from executor.spring import (
 )
 
 logger = logging.getLogger(__name__)
+
+# 로그인(브라우저 띄우기 + 토큰 로그인)에 쓰는 최대 시간. 넘으면 FAILED · LOOKUP_ERROR.
+# 로그인 중 워커 요청은 10초씩(running.LOGIN_WAIT_SECONDS) 기다리고 PAGE_ERROR 를 받으면 두 번까지 다시 보내므로 30초 안에 끝낸다
+LOGIN_TIMEOUT_SECONDS = 25.0
 
 # 화면을 읽어 결과를 만든다. ending 은 브라우저 도구 명령이 끝난 이유(ANSWER · CHECKOUT_CREATED), LIST_ORDERS 는 None
 ResultReader = Callable[[ExecutorCommand, MallSession, Ending | None], Awaitable[ExecutorResult]]
@@ -118,13 +124,23 @@ class CommandReceiver:
             if decision.result is not None:                 # 만료 · 성공한 주문서의 재전송
                 self._spawn(self._report(command, token, decision.result))
                 return ACCEPTED
-            if needs_auth is not None:
-                result = failed_result(command, needs_auth.code, self._now(), needs_auth.status)
+            try:
+                if needs_auth is not None:
+                    raise needs_auth
+                session = new_session(mall_token, self._mall_urls, self._work_dir)
+            except LoginFailed as failure:              # 쇼핑몰 연결 필요 · 모르는 쇼핑몰: 브라우저 없이 보고한다
+                result = failed_result(command, failure.code, self._now(), failure.status)
                 self.log.finish(result)
                 self._spawn(self._report(command, token, result))
                 return ACCEPTED
+            running = None
+            if not isinstance(command, ListOrdersCommand):
+                # 202 전에 표에 올린다: 202 를 받은 Spring 이 워커를 바로 시작하므로, 로그인 전에 온 요청이
+                # 401 이 아니라 로그인을 기다리게 한다 (워커는 401 을 고칠 수 없는 오류로 보고 멈춘다)
+                running = RunningCommand(command, token, session, logged_in=False)
+                self.running.add(running)
             self._current = command.command_id
-            self._spawn(self._process(command, token, mall_token))
+            self._spawn(self._process(command, token, mall_token, session, running))
             return ACCEPTED
 
     async def drain(self) -> None:
@@ -139,10 +155,11 @@ class CommandReceiver:
         self._tasks.add(task)                   # 참조를 들고 있어야 도중에 사라지지 않는다
         task.add_done_callback(self._tasks.discard)
 
-    async def _process(self, command: ExecutorCommand, token: str, mall_token: MallToken) -> None:
+    async def _process(self, command: ExecutorCommand, token: str, mall_token: MallToken, session: MallSession,
+                       running: RunningCommand | None) -> None:
         result = failed_result(command, ResultErrorCode.LOOKUP_ERROR, self._now())    # 예상하지 못한 오류일 때
         try:
-            result = await self._run(command, token, mall_token)
+            result = await self._run(command, mall_token, session, running)
         except Exception as error:
             # 오류 글에는 쇼핑몰 주소 · 화면 글이 들어갈 수 있어 종류만 남긴다
             logger.error("명령 처리 중 오류: %s %s", command.command_id, type(error).__name__)
@@ -154,15 +171,19 @@ class CommandReceiver:
             self._current = None
         await self._report(command, token, result)
 
-    async def _run(self, command: ExecutorCommand, token: str, mall_token: MallToken) -> ExecutorResult:
+    async def _run(self, command: ExecutorCommand, mall_token: MallToken, session: MallSession,
+                   running: RunningCommand | None) -> ExecutorResult:
         try:
-            session = await open_mall(mall_token, self._mall_urls, self._work_dir)
-        except LoginFailed as failure:
-            return failed_result(command, failure.code, self._now(), failure.status)
-        try:
+            try:
+                await asyncio.wait_for(log_in(session, mall_token), LOGIN_TIMEOUT_SECONDS)
+            except TimeoutError:
+                return failed_result(command, ResultErrorCode.LOOKUP_ERROR, self._now())
+            except LoginFailed as failure:
+                return failed_result(command, failure.code, self._now(), failure.status)
             ending = None
-            if not isinstance(command, ListOrdersCommand):
-                ending = await self._wait_for_worker(command, token, session)
+            if running is not None:
+                running.mark_logged_in()
+                ending = await self._wait_for_worker(command, running)
                 if ending == Ending.STEP_LIMIT:
                     return failed_result(command, ResultErrorCode.STEP_LIMIT, self._now())
                 if ending == Ending.LOGGED_OUT:
@@ -172,11 +193,14 @@ class CommandReceiver:
                 raise ValueError("결과가 처리한 명령과 다릅니다")
             return result
         finally:
-            await session.close()
+            if running is not None and running.ending is None:
+                running.end(Ending.ABORTED)     # 로그인을 기다리던 워커 요청은 409 COMMAND_FINISHED 를 받는다
+            try:
+                await session.close()
+            except Exception as error:          # 닫다 난 오류가 보고할 결과(예: 쇼핑몰 재연결 필요)를 가리지 않게
+                logger.warning("브라우저를 닫지 못했습니다: %s %s", command.command_id, type(error).__name__)
 
-    async def _wait_for_worker(self, command: ExecutorCommand, token: str, session: MallSession) -> Ending:
-        running = RunningCommand(command, token, session)
-        self.running.add(running)
+    async def _wait_for_worker(self, command: ExecutorCommand, running: RunningCommand) -> Ending:
         try:
             await asyncio.wait_for(running.wait_ended(), limits_for(command).max_seconds)
         except TimeoutError:

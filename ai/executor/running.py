@@ -59,6 +59,9 @@ MESSAGES = {
     BrowserErrorCode.COMMAND_FINISHED: "이미 끝난 명령입니다",
     BrowserErrorCode.PAGE_ERROR: "쇼핑몰 화면을 열거나 읽지 못했습니다",
 }
+# 로그인 전에 온 요청이 기다리는 시간. 워커는 요청 하나를 30초 기다린다 (app/clients/browser.py BROWSER_TIMEOUT):
+# 이만큼 기다리고 행동(화면 하나 최대 15초)까지 해도 그 안에 답한다. 그래도 로그인 중이면 PAGE_ERROR (워커가 다시 보낸다)
+LOGIN_WAIT_SECONDS = 10.0
 
 
 class Ending(StrEnum):
@@ -66,6 +69,7 @@ class Ending(StrEnum):
     CHECKOUT_CREATED = "CHECKOUT_CREATED"
     STEP_LIMIT = "STEP_LIMIT"
     LOGGED_OUT = "LOGGED_OUT"
+    ABORTED = "ABORTED"             # 명령 받기가 처리를 멈췄다 (로그인 실패 · 예상하지 못한 오류). 보고할 결과는 명령 받기가 정한다
 
 
 class ToolError(Exception):
@@ -85,18 +89,31 @@ def _hash(token: str) -> bytes:
 
 class RunningCommand:
     def __init__(self, command: ExecutorCommand, token: str, session: MallSession,
-                 clock: Callable[[], float] = time.monotonic):
-        """session 은 쇼핑몰에 로그인해 둔 브라우저다. LIST_ORDERS 는 브라우저 도구를 쓰지 않아 만들 수 없다 (ValueError)."""
+                 clock: Callable[[], float] = time.monotonic, logged_in: bool = True):
+        """session 은 쇼핑몰 브라우저다. LIST_ORDERS 는 브라우저 도구를 쓰지 않아 만들 수 없다 (ValueError).
+
+        logged_in=False 면 아직 로그인 전이다. 그동안 온 요청은 mark_logged_in() 이나 end() 까지 기다린다
+        (명령 받기가 202 를 답할 때 표에 올리므로, 워커가 로그인 전에 와도 401 이 되지 않는다).
+        """
         self.command = command
         self.budget = StepBudget(limits_for(command), clock())
         self.ending: Ending | None = None
         self._token_hash = _hash(token)
         self._session = session
         self._read_only = is_read_only(command)
-        self._actions = BrowserActions(session, self._read_only)
+        self._actions: BrowserActions | None = None     # 브라우저 페이지에 붙으므로 로그인한 뒤에 만든다
         self._clock = clock
         self._lock = asyncio.Lock()                 # 같은 명령의 요청은 하나씩 차례로 처리한다
         self._ended = asyncio.Event()
+        self._ready = asyncio.Event()               # 로그인을 마쳤거나 명령이 끝났다
+        if logged_in:
+            self.mark_logged_in()
+
+    def mark_logged_in(self) -> None:
+        """로그인을 마쳤다. 행동 횟수 · 시간 상한은 이때부터 센다."""
+        self._actions = BrowserActions(self._session, self._read_only)
+        self.budget = StepBudget(self.budget.limits, self._clock())
+        self._ready.set()
 
     def token_matches(self, token: str | None) -> bool:
         """명령 전용 토큰이 맞는지. 걸리는 시간으로 값을 짐작할 수 없게 비교한다."""
@@ -111,6 +128,7 @@ class RunningCommand:
         if self.ending is None or ending == Ending.CHECKOUT_CREATED:
             self.ending = ending
             self._ended.set()
+            self._ready.set()                       # 로그인을 기다리던 요청은 409 COMMAND_FINISHED 를 받는다
 
     async def wait_ended(self) -> Ending:
         await self._ended.wait()
@@ -123,6 +141,7 @@ class RunningCommand:
 
     async def handle(self, request: BrowserRequest) -> BrowserResponse:
         """요청 하나를 처리한다. 오류 응답은 ToolError 로 올린다."""
+        await self._wait_logged_in()
         async with self._lock:
             self._count()
             try:
@@ -141,11 +160,19 @@ class RunningCommand:
 
     async def reject_invalid(self) -> None:
         """모양이 틀린 요청(모르는 action, 필요한 칸 없음). 한 번으로 세고 400 INVALID_ACTION 을 올린다."""
+        await self._wait_logged_in()
         async with self._lock:
             self._count()
             raise ToolError(BrowserErrorCode.INVALID_ACTION)
 
     # ---------- 안쪽 ----------
+
+    async def _wait_logged_in(self) -> None:
+        """로그인 전이면 LOGIN_WAIT_SECONDS 까지 기다린다. 그래도 로그인 중이면 PAGE_ERROR (세지 않는다)."""
+        try:
+            await asyncio.wait_for(self._ready.wait(), LOGIN_WAIT_SECONDS)
+        except TimeoutError:
+            raise ToolError(BrowserErrorCode.PAGE_ERROR, "쇼핑몰에 로그인하는 중입니다. 같은 요청을 다시 보내 주세요") from None
 
     def _count(self) -> None:
         if self.ending is not None:
