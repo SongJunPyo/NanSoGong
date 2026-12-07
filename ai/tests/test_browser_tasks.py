@@ -6,7 +6,7 @@ import logging
 import pytest
 from langchain_core.runnables import RunnableLambda
 
-from app.browser_loop import CHECKOUT_LIMITS, LOOKUP_LIMITS, LoopOutcome
+from app.browser_loop import CHECKOUT_LIMITS, LOOKUP_LIMITS, LoopOutcome, StepPickError
 from app.browser_picker import LlmStepPicker, StepChoice
 from app.browser_tasks import READ_ONLY, checkout_task, lookup_task, run_browser_command, search_task
 from app.clients.browser import BrowserToolError
@@ -104,6 +104,7 @@ def test_checkout_command_runs_over_http_until_the_order_page():
 
     assert result.outcome == LoopOutcome.FINISHED and result.steps == 9
     assert browser.checkout == [("5100201", "홀빈", 1), ("5100101", None, 3)]
+    assert not browser.aborted and browser.received[-1].action != BrowserAction.ABORT   # 실행기가 끝냈으니 그만두기를 보내지 않는다
     assert result.history[0]["path"] == "/goods/5100201"
     assert set(picker.goals) == {task.goal}
 
@@ -124,6 +125,23 @@ def test_finished_command_logs_its_masked_history_in_one_line(caplog):
     assert '3. click c1 (button "장바구니 담기") → OK' in line and "4. open /cart → OK" in line
     for secret in (TOKEN, ACCOUNT_NAME, ADDRESS, PHONE):
         assert secret not in caplog.text
+
+
+class Failing:
+    """형식에 맞는 행동을 끝내 주지 못하는 선택기."""
+
+    def pick(self, goal, page, notes, done):
+        raise StepPickError("형식 오류")
+
+
+def test_checkout_that_gives_up_sends_abort_to_free_the_executor():
+    """주문서까지 못 가고 끝나면 그만두기(abort)를 보내 실행기 명령을 바로 끝낸다 (PR #599 리뷰, EXECUTOR_BUSY)."""
+    browser = FakeBrowser()
+
+    result = run(checkout_task(checkout_payload(BEANS)), Failing(), browser)
+
+    assert result.outcome == LoopOutcome.PICK_FAILED
+    assert browser.aborted and browser.received[-1].action == BrowserAction.ABORT
 
 
 def test_lookup_command_finishes_on_its_first_page():

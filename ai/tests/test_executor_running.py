@@ -277,6 +277,31 @@ def test_checkout_created_replaces_step_limit(mall, tmp_path):
         assert running.ending == Ending.CHECKOUT_CREATED
 
 
+def test_abort_ends_the_command_right_away(mall, tmp_path):
+    """워커가 그만두면(abort, #580) 명령을 바로 끝낸다. 브라우저를 오래 붙잡아 다른 매장이 EXECUTOR_BUSY 로 막히지 않게."""
+    async def body(r):
+        await r.handle(req("open", path="/goods/5100201"))
+        answer = await r.handle(req("abort"))
+
+        assert (answer.finished, answer.page) == (True, None)
+        assert r.ending == Ending.CANCELED
+        await fails(r.handle(req("read")), BrowserErrorCode.COMMAND_FINISHED, 409, finished=True)
+        await fails(r.handle(req("abort")), BrowserErrorCode.COMMAND_FINISHED, 409, finished=True)
+
+    scenario(mall, tmp_path, LOOKUP)(body)
+
+
+def test_abort_does_not_wait_for_login(mall, tmp_path):
+    async def body(r):
+        r_waiting = RunningCommand(LOOKUP, "tok", r._session, logged_in=False)
+
+        answer = await asyncio.wait_for(r_waiting.handle(req("abort")), 1)     # 로그인 대기(10초)를 쓰지 않는다
+
+        assert answer.finished and r_waiting.ending == Ending.CANCELED
+
+    scenario(mall, tmp_path, LOOKUP)(body)
+
+
 def test_list_orders_has_no_browser_tools():
     orders = command("LIST_ORDERS", {"orderedFrom": "2026-11-30T00:00:00+09:00"})
     with pytest.raises(ValueError):

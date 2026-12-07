@@ -23,6 +23,7 @@ class BrowserAction(StrEnum):
     TYPE = "type"
     READ = "read"
     FINISH = "finish"
+    ABORT = "abort"         # 워커가 조작을 그만둔다 (#580). 실행기가 명령을 바로 끝낸다. 모델은 고르지 않는다 (app/browser_picker.py)
 
 
 # 행동마다 써야 하는 칸. 나머지 칸은 반드시 null 이다
@@ -32,6 +33,7 @@ _USES = {
     BrowserAction.TYPE: {"ref", "text"},
     BrowserAction.READ: set(),
     BrowserAction.FINISH: set(),
+    BrowserAction.ABORT: set(),
 }
 
 

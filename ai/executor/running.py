@@ -14,6 +14,7 @@ HTTP(주소 · 헤더 · 상태 코드를 JSON 으로 내보내기)는 executor/
 - CHECKOUT_CREATED: 주문서 명령에서 [주문하기]로 주문서 화면에 도착했다. 화면 글은 주지 않는다
 - STEP_LIMIT: 상한을 넘었다
 - LOGGED_OUT: 쇼핑몰 로그인이 풀렸다
+- CANCELED: 워커가 그만뒀다 (abort, #580). 명령 받기가 FAILED · LOOKUP_ERROR 로 보고한다. 로그인을 기다리지 않고 바로 끝낸다
 
 명령 전용 토큰은 명령과 함께 X-Command-Token 헤더로 받는다 (contracts/executor/README.md 주고받기). 여기서는 확인만 한다.
 토큰 원문은 두지 않고 해시만 기억한다.
@@ -69,6 +70,7 @@ class Ending(StrEnum):
     CHECKOUT_CREATED = "CHECKOUT_CREATED"
     STEP_LIMIT = "STEP_LIMIT"
     LOGGED_OUT = "LOGGED_OUT"
+    CANCELED = "CANCELED"           # 워커가 그만뒀다 (abort). 브라우저를 오래 붙잡지 않게 바로 끝낸다
     ABORTED = "ABORTED"             # 명령 받기가 처리를 멈췄다 (로그인 실패 · 예상하지 못한 오류). 보고할 결과는 명령 받기가 정한다
 
 
@@ -141,6 +143,8 @@ class RunningCommand:
 
     async def handle(self, request: BrowserRequest) -> BrowserResponse:
         """요청 하나를 처리한다. 오류 응답은 ToolError 로 올린다."""
+        if request.action == BrowserAction.ABORT:
+            return await self._abort()
         await self._wait_logged_in()
         async with self._lock:
             self._count()
@@ -192,6 +196,14 @@ class RunningCommand:
         if request.action == BrowserAction.TYPE:
             return await self._actions.type(request.ref, request.text)
         return Outcome.OK                               # read: 지금 화면을 다시 읽기만 한다
+
+    async def _abort(self) -> BrowserResponse:
+        """그만두기. 로그인을 기다리지 않고, 횟수 · 시간 상한도 세지 않고 명령을 끝낸다. 이미 끝났으면 409 COMMAND_FINISHED."""
+        async with self._lock:                      # 처리 중인 요청이 끝난 뒤 끝낸다
+            if self.ending is not None:
+                raise ToolError(BrowserErrorCode.COMMAND_FINISHED, finished=True)
+            self.end(Ending.CANCELED)
+            return self._response(page=None)
 
     def _finish(self) -> BrowserResponse:
         if not self._read_only:
