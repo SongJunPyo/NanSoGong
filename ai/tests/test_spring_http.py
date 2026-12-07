@@ -237,7 +237,7 @@ def test_item_lookup_and_search_are_posted_as_contract_with_longer_timeout(name,
 
 
 def test_command_token_is_read_from_job_and_command_path():
-    body = purchase_example("command-token.response.json", "purchase-execute")
+    body = purchase_example("token.response.json", "purchase-execute")
     client, seen = client_with(answer(body=body))
 
     token = client.get_command_token(7, UUID(body["commandId"]))
@@ -246,25 +246,37 @@ def test_command_token_is_read_from_job_and_command_path():
     assert seen[0].url.path == f"/internal/ai-jobs/7/commands/{body['commandId']}/token"
     assert seen[0].headers[INTERNAL_TOKEN_HEADER] == "s3cret"
     assert token.command_token == body["commandToken"]
+    assert token.command.model_dump(mode="json") == body["command"]
 
 
-def test_token_for_another_command_is_rejected():
-    body = purchase_example("command-token.response.json", "purchase-execute")
-    client, _ = client_with(answer(body=body | {"commandId": "00000000-0000-0000-0000-000000000000"}))
+OTHER_ID = "00000000-0000-0000-0000-000000000000"
+
+
+@pytest.mark.parametrize("change", [
+    lambda body: body | {"commandId": OTHER_ID},
+    lambda body: body | {"command": body["command"] | {"commandId": OTHER_ID}},
+], ids=["token", "command"])
+def test_token_for_another_command_is_rejected(change):
+    body = purchase_example("token.response.json", "purchase-execute")
+    client, _ = client_with(answer(body=change(body)))
 
     with pytest.raises(SpringRejected) as caught:
         client.get_command_token(7, UUID(body["commandId"]))
     assert body["commandToken"] not in str(caught.value)
 
 
-@pytest.mark.parametrize("change", [{"expiresAt": None}, {"expiresAt": "2026-11-30T10:25:00"}], ids=["missing", "naive"])
-def test_malformed_token_response_does_not_put_token_in_error(change):
-    body = purchase_example("command-token.response.json", "purchase-execute")
+@pytest.mark.parametrize("change", [
+    {"expiresAt": None}, {"expiresAt": "2026-11-30T10:25:00"}, {"command": {"type": "NEW_TYPE"}},
+], ids=["missing", "naive", "unknown-command"])
+def test_malformed_token_response_is_rejected_without_token_in_error(change):
+    body = purchase_example("token.response.json", "purchase-execute")
     client, _ = client_with(answer(body=body | change))
 
-    with pytest.raises(ValueError) as caught:                      # pydantic ValidationError
+    # 다시 받아도 같으므로 거절로 끝낸다 (워커가 다시 시도하지 않는다)
+    with pytest.raises(SpringRejected) as caught:
         client.get_command_token(7, UUID(body["commandId"]))
     assert body["commandToken"] not in str(caught.value)           # 워커가 오류를 로그에 남겨도 토큰이 없다
+    assert caught.value.__suppress_context__                       # 로그 traceback 에 원래 검사 오류(입력값)가 붙지 않는다
 
 
 @pytest.mark.parametrize("status", [404, 409])

@@ -11,7 +11,7 @@
 from uuid import UUID
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.clients.spring import SpringRejected
 from app.models.coupon import CouponCondition, CouponContext, CouponValidation
@@ -103,8 +103,12 @@ class HttpSpringClient:
 
     def get_command_token(self, job_id: int, command_id: UUID) -> CommandToken:
         path = f"/internal/ai-jobs/{job_id}/commands/{command_id}/token"
-        token = CommandToken.model_validate_json(self._send("GET", path).content)   # 검사 오류에 토큰이 들어가지 않는다
-        if token.command_id != command_id:
+        try:
+            token = CommandToken.model_validate_json(self._send("GET", path).content)
+        except ValidationError:
+            # 모양이 틀린 응답은 다시 받아도 같다. 오류 글(입력값 = 토큰 원문)은 올리지 않는다
+            raise SpringRejected(f"GET {path} → 응답 모양이 틀림") from None
+        if (token.command_id, token.command.command_id) != (command_id, command_id):
             raise SpringRejected(f"GET {path} → 다른 명령의 토큰")
         return token
 

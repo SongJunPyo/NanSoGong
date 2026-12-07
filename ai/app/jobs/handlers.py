@@ -269,13 +269,15 @@ EXECUTE_ERRORS = {
 
 
 class PurchaseExecuteHandler:
-    """주문서 만들기 (#40): 실행기 브라우저를 조작해 주문서까지 간다. 입력은 실행기에 보낸 CREATE_CHECKOUT 명령이다."""
+    """주문서 만들기 (#40): 실행기 브라우저를 조작해 주문서까지 간다. 입력은 실행기에 보낸 CREATE_CHECKOUT 명령의 번호다."""
 
     entry_node = purchase_execute.ENTRY_NODE
     graph_version = purchase_execute.GRAPH_VERSION
     trace_tag = "purchase-execute"
     # 조작 루프(상한 300초) + 마지막 모델 호출(재시도 포함) · 브라우저 요청이 노드 하나 안에서 5분을 넘길 수 있다.
-    # 워커가 죽으면 이어받기까지 이만큼 걸리지만, 그때는 명령이 만료돼 이어받아도 할 일이 없다
+    # 워커가 죽으면 이어받기까지 이만큼 걸린다. 그때는 조작이 다시 돌지 않는다 (같은 상품을 또 담지 않는다):
+    # 실행기가 명령을 시간 상한(300초) 안에 끝내 결과를 보고하므로 토큰 API 가 409 이거나 실행기가 요청을 거절하고,
+    # Spring 도 15분이 지나면 이 작업을 TIMED_OUT 으로 닫아 토큰 API 가 404 다 (#408)
     lease = timedelta(minutes=15)
 
     def __init__(self, spring: SpringClient, picker: StepPicker, executor_url: str,
@@ -290,8 +292,8 @@ class PurchaseExecuteHandler:
             self._spring, self._picker, self._executor_url, checkpointer=checkpointer, transport=self._transport)
 
     def initial_state(self, start: JobStart) -> dict[str, Any]:
-        command = PurchaseExecuteJobInput.model_validate(start.input).command
-        return {"job_id": start.job_id, "command": command.model_dump(mode="json")}
+        command_id = PurchaseExecuteJobInput.model_validate(start.input).command_id
+        return {"job_id": start.job_id, "command_id": str(command_id)}
 
     def result(self, state: dict[str, Any]) -> JobResult:
         outcome = purchase_execute.ExecuteOutcome(state["outcome"])

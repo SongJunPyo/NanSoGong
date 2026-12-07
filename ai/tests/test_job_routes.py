@@ -104,8 +104,8 @@ def contract_json(folder: str, name: str) -> dict:
     return json.loads((Path(__file__).resolve().parents[2] / "contracts" / folder / name).read_text(encoding="utf-8"))
 
 
-def test_purchase_execute_job_is_accepted_with_checkout_command(client, registry):
-    job_input = contract_json("purchase-execute", "job.input.json")
+def test_purchase_execute_job_is_accepted_with_command_id(client, registry):
+    job_input = contract_json("purchase-execute", "job.params.json")
 
     response = client.post("/jobs", json={"jobId": 1, "jobType": "PURCHASE_EXECUTE", "workflowKey": "CHECKOUT:1",
                                           "input": job_input}, headers=AUTH)
@@ -114,9 +114,8 @@ def test_purchase_execute_job_is_accepted_with_checkout_command(client, registry
     assert registry.get(1).input == job_input
 
 
-def test_purchase_execute_job_with_lookup_command_is_rejected(client):
-    job_input = {"command": contract_json("executor", "command.lookup-product.json")}
-
+@pytest.mark.parametrize("job_input", [{}, {"commandId": "not-a-uuid"}], ids=["empty", "bad-id"])
+def test_purchase_execute_job_without_command_id_is_rejected(client, job_input):
     response = client.post("/jobs", json={"jobId": 1, "jobType": "PURCHASE_EXECUTE", "workflowKey": "CHECKOUT:1",
                                           "input": job_input}, headers=AUTH)
 

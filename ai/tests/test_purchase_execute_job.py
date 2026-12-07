@@ -24,18 +24,28 @@ TOKEN = "cmd-token-s3cret"
 JOB_ID = 31
 
 
+CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
+
+
+def contract(folder: str, name: str) -> dict:
+    return json.loads((CONTRACTS / folder / name).read_text(encoding="utf-8"))
+
+
 def job_input() -> dict:
-    """계약 예시 작업 입력의 명령을 가짜 쇼핑몰 상품(원두 홀빈 1 · 우유 3)으로 바꾼다."""
-    example = json.loads((Path(__file__).resolve().parents[2] / "contracts" / "purchase-execute" / "job.input.json")
-                         .read_text(encoding="utf-8"))
-    command = example["command"] | {"commandId": COMMAND_ID}
+    """계약 예시 작업 입력(명령 번호만)을 가짜 실행기의 명령 번호로."""
+    return contract("purchase-execute", "job.params.json") | {"commandId": COMMAND_ID}
+
+
+def checkout_command() -> dict:
+    """토큰 응답 예시의 명령을 가짜 쇼핑몰 상품(원두 홀빈 1 · 우유 3)으로 바꾼다."""
+    command = contract("purchase-execute", "token.response.json")["command"] | {"commandId": COMMAND_ID}
     command["payload"]["items"] = [
         {"approvalId": 301, "productId": "5100201", "optionId": "OPT-WHOLE", "optionName": "홀빈", "qty": 1,
          "sellerName": "새벽곳간", "deliverBy": "2026-12-09"},
         {"approvalId": 305, "productId": "5100101", "optionId": "OPT-DEFAULT", "optionName": "기본", "qty": 3,
          "sellerName": "새벽곳간", "deliverBy": "2026-12-09"},
     ]
-    return {"command": command}
+    return command
 
 
 def act(action, **fields) -> BrowserRequest:
@@ -64,19 +74,22 @@ class Scripted:
 
 
 class ExecuteSpring(FakeSpring):
-    """토큰 API 만 있는 가짜 Spring. token 에 예외를 넣으면 그 예외로 답한다."""
+    """토큰 API 만 있는 가짜 Spring. token 에 예외를 넣으면 그 예외로 답한다. 응답에는 명령 본문(command)이 같이 온다."""
 
-    def __init__(self, token: str | Exception = TOKEN):
+    def __init__(self, token: str | Exception = TOKEN, command: dict | None = None):
         super().__init__([])
         self.token = token
+        self.command = command or checkout_command()
         self.token_requests: list[tuple[int, str]] = []
 
     def get_command_token(self, job_id, command_id):
         self.token_requests.append((job_id, str(command_id)))
         if isinstance(self.token, Exception):
             raise self.token
-        return CommandToken(command_id=command_id, command_token=self.token,
-                            expires_at=datetime.now(UTC) + timedelta(minutes=20))
+        return CommandToken.model_validate({
+            "commandId": str(command_id), "commandToken": self.token,
+            "expiresAt": (datetime.now(UTC) + timedelta(minutes=20)).isoformat(), "command": self.command,
+        })
 
 
 def run_job(registry, checkpointer, browser, picker, spring=None, executor_url=EXECUTOR, tracing=None):
@@ -206,6 +219,17 @@ def test_token_api_refusal_fails_job_without_browsing(registry, checkpointer):
     job, _ = run_job(registry, checkpointer, browser, Scripted(CHECKOUT_STEPS), spring=spring)
 
     assert (job.status, job.error_code) == (JobStatus.FAILED, JobErrorCode.SPRING_REJECTED)
+    assert browser.cart == [] and browser.checkout is None
+
+
+def test_token_response_with_non_checkout_command_fails_job_without_browsing(registry, checkpointer):
+    # 같은 토큰 API 가 조회 명령도 돌려줄 수 있다. 주문서 명령이 아니면 조작하지 않는다
+    browser = FakeBrowser()
+    lookup = contract("executor", "command.lookup-product.json") | {"commandId": COMMAND_ID}
+
+    job, _ = run_job(registry, checkpointer, browser, Scripted(CHECKOUT_STEPS), spring=ExecuteSpring(command=lookup))
+
+    assert (job.status, job.error_code, job.attempts) == (JobStatus.FAILED, JobErrorCode.SPRING_REJECTED, 1)
     assert browser.cart == [] and browser.checkout is None
 
 
