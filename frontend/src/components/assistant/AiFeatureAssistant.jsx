@@ -4,6 +4,7 @@ import { ArrowRight, BarChart3, ChefHat, ClipboardList, CloudSun, Sparkles, Tick
 import rightMascot from '@/assets/ai-assistant-dock-right.png'
 import leftMascot from '@/assets/ai-assistant-dock-left.png'
 import { useAiAssistantStore } from '@/store/useAiAssistantStore'
+import { toast } from '@/components/ui/toast'
 import { AI_FEATURES, assistantFeature, assistantReducer, initialAssistantState } from './assistantModel'
 import useAssistantPosition from './useAssistantPosition'
 import './assistant.css'
@@ -15,6 +16,7 @@ export default function AiFeatureAssistant() {
   const location = useLocation()
   const navigate = useNavigate()
   const isAssistantEnabled = useAiAssistantStore((state) => state.isAssistantEnabled)
+  const setAssistantEnabled = useAiAssistantStore((state) => state.setAssistantEnabled)
   const isVisible = isAssistantEnabled && location.pathname !== '/settings' && !location.pathname.startsWith('/settings/')
   const [view, dispatch] = useReducer(assistantReducer, location, initialAssistantState)
   const { isBubbleOpen, activeGuidedFeature, mode, guidedArrivalKey } = view
@@ -78,6 +80,11 @@ export default function AiFeatureAssistant() {
   }, [isVisible, isBubbleOpen, currentFeature, guidedArrivalKey, location.key, mode])
 
   const close = () => { dispatch({ type: 'CLOSE' }); trigger.current?.focus({ preventScroll: true }) }
+  // 화면을 가릴 때 바로 내린다. 설정의 'AI 기능 도우미' 스위치를 끈 것과 같고 토스트에서 되돌릴 수 있다.
+  const hide = () => {
+    setAssistantEnabled(false)
+    toast('AI 도우미를 숨겼어요. 설정에서 다시 켤 수 있어요.', { tone: 'info', undo: () => setAssistantEnabled(true) })
+  }
   const choose = (feature) => {
     dispatch({ type: 'SELECT', featureId: feature.id })
     navigate(feature.to, { state: { guidedTarget: feature.id } })
@@ -113,6 +120,7 @@ export default function AiFeatureAssistant() {
       <img src={rightMascot} data-image-dock="right" alt="" width="1254" height="1254" className="assistant-trigger-image" draggable="false" />
       <img src={leftMascot} data-image-dock="left" alt="" width="1254" height="1254" className="assistant-trigger-image" draggable="false" />
     </button>
+    <button type="button" onClick={hide} aria-label="AI 기능 도우미 숨기기" className="assistant-hide"><X size={12} strokeWidth={2.5} aria-hidden="true" /></button>
     <span id={`${panelId}-drag`} className="sr-only">드래그해서 위아래와 좌우 가장자리로 이동할 수 있어요. 방향키로도 위치를 조절할 수 있어요.</span>
   </div>
 }

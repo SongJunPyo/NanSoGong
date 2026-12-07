@@ -43,6 +43,7 @@ test('실제 홈 도우미는 접힌 좌우 이미지 버튼과 이동 안내를
   assert.match(html, /ai-assistant-dock-right\.png/)
   assert.match(html, /ai-assistant-dock-left\.png/)
   assert.match(html, /방향키로도 위치를 조절/)
+  assert.match(html, /aria-label="AI 기능 도우미 숨기기"/)
 })
 
 test('금융 직접 진입의 실제 도우미 렌더러는 말풍선 없이 작은 마스코트만 표시한다', () => {

@@ -35,6 +35,26 @@
 .assistant-trigger-image { position: absolute; left: 50%; top: 50%; width: 133%; height: auto; max-width: none; transform: translate(-50%, -50%); pointer-events: none; }
 .ai-feature-assistant[data-dock="left"] [data-image-dock="right"],
 .ai-feature-assistant[data-dock="right"] [data-image-dock="left"] { display: none; }
+/* 캐릭터 바깥쪽 위 모서리의 숨기기 X. 보이는 크기는 작게, 누르는 영역은 ::before 로 넓힌다. */
+.assistant-hide {
+  position: absolute;
+  top: -8px;
+  left: -8px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--color-line);
+  border-radius: 50%;
+  background: white;
+  color: var(--color-ink-sub);
+  box-shadow: 0 1px 4px rgb(24 39 58 / 16%);
+}
+.assistant-hide::before { content: ''; position: absolute; inset: -8px; }
+.assistant-hide:hover { color: var(--color-ink); }
+.ai-feature-assistant[data-dock="left"] .assistant-hide { left: auto; right: -8px; }
+.ai-feature-assistant[data-dragging="true"] .assistant-hide { visibility: hidden; }
 .ai-feature-assistant button:focus-visible { outline: 2px solid var(--color-woori-blue); outline-offset: -3px; }
 .assistant-bubble {
   position: fixed;
