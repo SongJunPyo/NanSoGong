@@ -6,7 +6,6 @@ import { Screen } from '@/components/common/layout'
 import StockLevelBar from '@/features/inventory/components/StockLevelBar'
 import InventoryTabs from '@/features/inventory/components/InventoryTabs'
 import InventoryHeader from '@/features/inventory/components/InventoryHeader'
-import PullToRefresh from '@/features/inventory/components/PullToRefresh'
 import ReorderBasisTip from '@/features/inventory/components/ReorderBasisTip'
 import ShortageOverview from '@/features/inventory/components/ShortageOverview'
 import { useDeactivateInventoryItem, useStockSummaries } from '@/features/inventory/queries'
@@ -133,11 +132,6 @@ export default function InventoryPage() {
     })
   }
 
-  const refresh = async () => {
-    const result = await stocks.refetch()
-    toast(result.isError ? result.error.message : '재고를 새로 불러왔어요', result.isError ? { tone: 'error' } : undefined)
-  }
-
   let body
   if (!storeId) {
     body = <EmptyState kind="locked" compact title="매장을 먼저 선택해 주세요" />
@@ -196,7 +190,7 @@ export default function InventoryPage() {
       />
       {/* 부족 재고 한 줄 요약 + [AI 발주 추천] (사용 중 품목을 다 읽었을 때만) */}
       {!showInactive && stocks.isSuccess && rows.length > 0 && <ShortageOverview rows={rows.filter((row) => row.status === 'SHORTAGE')} />}
-      <PullToRefresh onRefresh={refresh}>
+      <div className="flex flex-col gap-4">
         {/* 상태 칩 + 검색 (돋보기를 누르면 검색 칸) */}
         {searching ? (
           <div className="flex items-center gap-2">
@@ -281,7 +275,7 @@ export default function InventoryPage() {
             사용 중지 품목 보기
           </button>
         )}
-      </PullToRefresh>
+      </div>
 
       <Modal
         open={Boolean(deactivating)}
