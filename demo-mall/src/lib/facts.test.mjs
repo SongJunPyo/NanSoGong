@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  cardAttrs, checkoutAttrs, checkoutLineAttrs, expectedDeliveryDate, goodsAttrs, kstDate, optionAttrs, orderAttrs, orderLineAttrs, shippingTerms,
+  cardAttrs, checkoutAttrs, checkoutLineAttrs, expectedDeliveryDate, goodsAttrs, isReadableOrder, kstDate, optionAttrs, orderAttrs, orderLineAttrs, shippingTerms,
 } from './facts.js';
 
 // 2026-12-07 10:00 KST = 01:00 UTC
@@ -109,4 +109,12 @@ test('주문 내역: 결제 금액 · 배송 상태는 결제 완료일 때만 �
   assert.equal(pending['data-ordered-at'], '2026-12-07T01:10:00.000Z');
   assert.deepEqual(orderLineAttrs({ productNo: '5100201', dealNo: '51002011', quantity: 2 }),
     { 'data-product-id': '5100201', 'data-option-id': '51002011', 'data-qty': '2' });
+});
+
+test('주문 내역: 결제 취소한 주문은 속성을 넣지 않는다 (계약에 없는 상태라 LIST_ORDERS 전체가 실패하지 않게)', () => {
+  const canceled = { orderNo: '2612070000002', checkoutId: 'CKOLD', orderStatus: 'CANCELED', paymentStatus: 'CANCELED', orderedAt: '2026-12-07T01:00:00.000Z', amounts: { total: 1000 } };
+
+  assert.equal(isReadableOrder(canceled), false);
+  assert.deepEqual(orderAttrs(canceled), {});
+  assert.equal(orderAttrs({ ...canceled, orderStatus: 'ORDERED', paymentStatus: 'PENDING' })['data-order'], 'true');
 });

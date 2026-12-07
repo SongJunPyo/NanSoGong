@@ -108,13 +108,24 @@ export function checkoutLineAttrs(item, sellerName) {
   });
 }
 
+// 실행기 계약의 결제 상태 (PAID · PENDING). 결제 취소(CANCELED)는 계약에 없다
+const READABLE_PAYMENT_STATUSES = new Set(['PAID', 'PENDING']);
+
+/** 실행기에 보여 줄 주문인지. 결제 취소한 주문은 빼서, 계약에 없는 값 때문에 주문 내역 전체를 못 읽는 일이 없게 한다 */
+export function isReadableOrder(order) {
+  return READABLE_PAYMENT_STATUSES.has(order.paymentStatus);
+}
+
 /**
- * 주문 내역 카드. 결제 금액은 결제 완료(PAID)일 때만 넣는다 (계약 paidAmount).
+ * 주문 내역 카드. 결제 취소한 주문(isReadableOrder 가 false)은 속성을 넣지 않는다.
+ * 결제 금액은 결제 완료(PAID)일 때만 넣는다 (계약 paidAmount).
  * 배송은 흉내 내지 않아서, 결제 완료면 배송 준비(PREPARING)이고 그 밖은 넣지 않는다.
  */
 export function orderAttrs(order) {
+  if (!isReadableOrder(order)) return {};
   const paid = order.paymentStatus === 'PAID';
   return attrs({
+    'data-order': true,
     'data-order-no': order.orderNo,
     'data-checkout-id': order.checkoutId,
     'data-order-status': order.orderStatus,

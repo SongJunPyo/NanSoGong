@@ -37,6 +37,13 @@ const SEED_ADDRESS = {
   entrance: '공동현관 없음',
 };
 
+// 다른 탭이 저장소에 쓴 상태를 다시 읽는다 (zustand persist 는 다른 탭의 변경을 스스로 읽지 않는다).
+// 저장소가 localStorage 라 동기로 끝난다. 주문서 · 결제를 바꾸기 전에 불러, 만료된 주문서를 결제하거나
+// 이 탭의 옛 상태를 저장해 다른 탭이 만든 주문서를 지우지 않게 한다 (#516 리뷰)
+function syncFromOtherTabs() {
+  if (typeof window !== 'undefined') useMall.persist.rehydrate();
+}
+
 function randomId(prefix, len = 8) {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let s = '';
@@ -200,6 +207,7 @@ export const useMall = create(
       // 같은 계정의 결제 안 된 이전 주문서는 만료시킨다 (lib/checkout.js, #516). 계정당 결제할 수 있는 주문서는 하나다.
       // 줄마다 판매자 이름 · 도착 예정일을 주문서를 만든 시각으로 고정해 둔다 (실행기가 승인 범위와 대조한다).
       proceedToCheckout({ returnUrl, items: direct } = {}) {
+        syncFromOtherTabs();
         const me = get().session;
         if (!me) return { ok: false, code: 'LOGIN_REQUIRED' };
         const address = (get().addresses[me] ?? []).find((a) => a.isDefault);
@@ -250,6 +258,7 @@ export const useMall = create(
 
       // 주문 만들기 (POST /order/v2/place-order) → 결제 대기
       placeOrder(checkoutId, paymentMethod) {
+        syncFromOtherTabs();
         const ck = get().checkouts[checkoutId];
         if (!ck || ck.status !== 'OPEN') return { ok: false, message: '주문서를 다시 확인해주세요.' };
         if (new Date(ck.expiresAt) < new Date()) return { ok: false, code: 'EXPIRED' };
@@ -278,6 +287,7 @@ export const useMall = create(
 
       // 결제 완료 · 취소 (POST /order/v1/payment-complete · payment-cancel)
       completePayment(no) {
+        syncFromOtherTabs();
         const order = get().orders.find((o) => o.orderNo === no);
         if (!order || order.paymentStatus !== 'PENDING') return { ok: false };
         // 장바구니에서 주문한 경우에만, 결제한 수량만큼 장바구니에서 뺀다. [구매하기]는 장바구니를 건드리지 않는다.
@@ -289,6 +299,7 @@ export const useMall = create(
         return { ok: true };
       },
       cancelPayment(no) {
+        syncFromOtherTabs();
         const order = get().orders.find((o) => o.orderNo === no);
         if (!order || order.paymentStatus !== 'PENDING') return { ok: false };
         set((s) => ({
@@ -308,6 +319,13 @@ export const useMall = create(
     },
   ),
 );
+
+// 다른 탭이 저장소를 바꾸면 이 탭도 다시 읽는다 (화면에 보이는 주문서 · 장바구니가 옛 상태로 남지 않게)
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === MALL.storageKey) useMall.persist.rehydrate();
+  });
+}
 
 export function useCartItems() {
   return useMall((s) => s.carts[s.session ?? GUEST]) ?? EMPTY;

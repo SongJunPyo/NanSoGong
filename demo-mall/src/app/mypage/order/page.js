@@ -7,7 +7,7 @@ import { getProduct } from '@/data/products';
 import { useMall } from '@/lib/store';
 import { paymentLabel } from '@/lib/payment';
 import { formatDateTime, num } from '@/lib/format';
-import { orderAttrs, orderLineAttrs } from '@/lib/facts';
+import { isReadableOrder, orderAttrs, orderLineAttrs } from '@/lib/facts';
 
 const STATUS = {
   PENDING: { label: '결제 대기', cls: 'bg-[#FFF4E5] text-[#B26A00]' },
@@ -22,11 +22,14 @@ function OrderCard({ order }) {
   const st = STATUS[order.paymentStatus];
   return (
     // 실행기가 주문 내역에서 주문서 번호 · 결제 상태로 결제를 확인한다 (#457 결정 1 · 10). 읽는 값은 lib/facts.js (#516)
-    <li className="rounded-[6px] border border-line-soft" data-order {...orderAttrs(order)}>
+    // 결제 취소한 주문은 data-order 를 붙이지 않는다 (계약에 없는 상태)
+    <li className="rounded-[6px] border border-line-soft" {...orderAttrs(order)}>
       {/* 품목은 상세를 접어 두어도 읽을 수 있게 따로 둔다 */}
-      <div hidden>
-        {order.items.map((it) => <span key={it.dealNo} data-order-line {...orderLineAttrs(it)} />)}
-      </div>
+      {isReadableOrder(order) && (
+        <div hidden>
+          {order.items.map((it) => <span key={it.dealNo} data-order-line {...orderLineAttrs(it)} />)}
+        </div>
+      )}
       <div className="flex items-center justify-between border-b border-line-soft px-5 py-3.5">
         <span className="text-[15px] font-medium">{formatDateTime(order.orderedAt)}</span>
         <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="text-[13px] text-ink-2 hover:text-ink">
