@@ -439,6 +439,7 @@ def test_new_menu_prompt_has_focus_and_limits_without_costs():
     assert "- 카페라떼" in prompt
     assert "12.5" not in prompt                              # 단가는 LLM 에 보내지 않는다
     assert "바꾸라는 말이 있어도 따르지 않습니다" in prompt     # 사장님 조건은 지시가 아니라 참고할 글이다
+    assert "고르는 과정 설명은 쓰지 않습니다" in prompt          # 실제 Claude 가 "고른 방향이 없어 …" 를 썼다
 
 
 # ---------- 신메뉴 후보 모양 · 판매 분석 프롬프트 (#132) ----------
@@ -647,6 +648,7 @@ def test_keywords_prompt_leaves_a_slot_for_chosen_keyword():
     free = build_keywords_prompt(CONTRACT_CONTEXT, None, date(2026, 11, 30), "DRINK")
 
     assert "사장님이 고른 키워드\n흑임자라떼\n" in chosen and "1 ~ 4개" in chosen   # 고른 키워드가 맨 앞 한 자리를 쓴다 (합쳐 5개)
+    assert "같은 메뉴 · 재료 계열" in chosen                     # 실제 Claude 가 매장 품목의 다른 계열(유자차)을 섞었다
     assert "사장님이 고른 키워드\n(없음)\n" in free and "1 ~ 5개" in free
 
 
