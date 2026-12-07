@@ -22,15 +22,20 @@ public class MemberPhoneChangeService {
     private final PasswordEncoder passwords;
     private final AuthSmsVerificationService sms;
     private final AuthSmsDeliveryService delivery;
+    private final AuthFailureLimiter failures;
 
     /** 외부 발송을 기다리는 동안 DB 트랜잭션을 유지하지 않는다. */
     public AuthPhoneChallengeResponse request(Long memberId, String version, MemberPhoneStartRequest request, String remoteAddress) {
         delivery.requireAvailable();
         Member member = requireMember(memberId, version, false);
+        // 비밀번호 변경과 같은 범위로 센다: 현재 비밀번호를 어느 화면에서 넣어 보든 회원별로 10분 안에 5번까지 (#533)
+        var attempt = failures.begin("current-password", String.valueOf(memberId));
         if (request.currentPassword().getBytes(StandardCharsets.UTF_8).length > 72
                 || !passwords.matches(request.currentPassword(), member.getPasswordHash())) {
+            attempt.failed();
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "현재 비밀번호가 올바르지 않아요");
         }
+        attempt.passed();
         if (normalizedPhone(member).equals(request.phone())) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "현재 번호와 다른 새 번호를 입력해 주세요");
         return sms.request(AuthSmsVerificationService.Purpose.PHONE_CHANGE, binding(member), request.phone(), remoteAddress);
     }

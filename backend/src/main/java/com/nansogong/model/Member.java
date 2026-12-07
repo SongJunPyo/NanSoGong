@@ -12,11 +12,13 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.UpdateTimestamp;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 
-/** 사장님 계정 (member 표). lock_settings 칸은 아직 쓰지 않아 매핑하지 않았다. */
+/** 사장님 계정 (member 표). lock_settings · lock_pin_* 는 민감 정보 잠금 (MemberLockService). */
 @Entity
 @Table(name = "member")
 @Getter
@@ -40,6 +42,14 @@ public class Member {
     @Column(nullable = false, length = 20)
     private String phone;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    private String lockSettings;
+
+    private String lockPinHash;
+
+    @Column(nullable = false)
+    private short lockPinFailures;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private MemberStatus status;
@@ -58,6 +68,18 @@ public class Member {
     public void resetPassword(String passwordHash) { this.passwordHash = passwordHash; }
 
     public void changeName(String name) { this.name = name; }
+
+    public void changeLockSettings(String json) { this.lockSettings = json; }
+
+    /** 잠금 비밀번호를 새로 정하면 틀린 횟수도 처음부터 센다 */
+    public void changeLockPin(String hash) {
+        this.lockPinHash = hash;
+        this.lockPinFailures = 0;
+    }
+
+    public void lockPinFailed() { this.lockPinFailures++; }
+
+    public void lockPinPassed() { this.lockPinFailures = 0; }
 
     public void changePhone(String phone, Instant verifiedAt) {
         this.phone = phone;
