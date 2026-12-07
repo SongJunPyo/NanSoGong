@@ -1,7 +1,8 @@
 // 주문 방법 (#189 · domain.md "거래처 · 품목 구매 설정" 10) — 품목의 주 거래처 + 구매 설정을 화면 글자 · 링크로 바꾼다.
 //   단골 가게(MANUAL)  → 전화번호를 알려 준다
 //   쇼핑몰(BROWSER)    → 상품 주소가 있으면 그 상품, 없으면 검색어(없으면 품목명)로 그 쇼핑몰 검색
-//   연동 거래처(API)   → 앱에서 주문 (발주 실행 기능에서)
+//   연동 거래처(API)   → 오프라인 거래처라 단골 가게와 같이 전화번호를 알려 준다 (앱에서 보내는 주문은 발주 실행 기능에서)
+//   제휴 쇼핑몰(새벽곳간 · 한바구니) → 모바일 화면은 "쇼핑몰에서 찾아보기"로 그 쇼핑몰에서 상품을 골라 온다 (mallSearchUrl · mallPickFrom)
 // 쇼핑몰은 거래처 이름으로 알아본다 (쿠팡 · 네이버 쇼핑). 쇼핑몰 연동(integration_id)은 발주 실행 기능에서 잇는다.
 import { CHANNELS } from '../purchase/channels.js'
 
@@ -69,8 +70,7 @@ export function withRo(word) {
 /**
  * 품목 구매 설정(GET …/purchase-setting 응답) → 주문 방법
  *   { kind: 'none' }
- *   { kind: 'store', name, phone }          phone 이 null 이면 전화번호를 모른다
- *   { kind: 'api', name }
+ *   { kind: 'store', name, phone }          phone 이 null 이면 전화번호를 모른다. 연동 거래처(API)도 오프라인이라 같다
  *   { kind: 'product', shop, url }
  *   { kind: 'search', shop, keyword, url }  url 이 null 이면 검색 주소를 모르는 쇼핑몰
  */
@@ -78,8 +78,7 @@ export function orderMethodOf(setting, itemName) {
   if (!setting?.defaultSupplierId) return { kind: 'none' }
   const supplier = { name: setting.supplierName ?? '', orderChannel: setting.orderChannel }
   const kind = supplierKind(supplier)
-  if (kind === 'api') return { kind: 'api', name: supplier.name }
-  if (kind === 'store') return { kind: 'store', name: supplier.name, phone: setting.contact?.trim() || null }
+  if (kind === 'api' || kind === 'store') return { kind: 'store', name: supplier.name, phone: setting.contact?.trim() || null }
   const config = setting.purchaseConfig ?? {}
   if (config.productUrl) return { kind: 'product', shop: supplier.name, url: config.productUrl }
   const keyword = config.searchKeyword?.trim() || itemName?.trim() || ''
@@ -89,18 +88,20 @@ export function orderMethodOf(setting, itemName) {
 
 /**
  * 저장할 구매 설정. PUT 은 통째로 바꾸므로 읽은 설정(previous)의 다른 칸(가격 기준 · 대체 조건)은 그대로 두고
- * 화면이 다루는 칸(productUrl · searchKeyword)만 바꾼다.
+ * 화면이 다루는 칸(productRef · productUrl · optionId · searchKeyword)만 바꾼다.
  * 주 거래처가 바뀌면 지정 상품(productRef · productUrl · optionId)은 앞 거래처의 상품이라 지운다.
  * edits 에 없는 칸(undefined)은 바꾸지 않는다. 빈 글자는 지운다
  */
-export function nextPurchaseConfig(previous, { supplierChanged, productUrl, searchKeyword }) {
+export function nextPurchaseConfig(previous, { supplierChanged, productRef, productUrl, optionId, searchKeyword }) {
   const config = { ...(previous ?? {}) }
   if (supplierChanged) {
     delete config.productRef
     delete config.productUrl
     delete config.optionId
   }
+  if (productRef !== undefined) config.productRef = productRef.trim() || null
   if (productUrl !== undefined) config.productUrl = productUrl.trim() || null
+  if (optionId !== undefined) config.optionId = optionId.trim() || null
   if (searchKeyword !== undefined) config.searchKeyword = searchKeyword.trim() || null
   return config
 }
@@ -119,4 +120,36 @@ export function leadTimeProblem(text) {
 export function parseLeadTime(text) {
   const t = String(text ?? '').trim()
   return t === '' ? null : Number(t)
+}
+
+/**
+ * "쇼핑몰에서 찾아보기" — 제휴 쇼핑몰 검색 화면 주소. 쇼핑몰은 상위 10개를 보여 주고, 상품 상세의 [공유]가
+ * 고른 상품을 붙여 returnUrl 로 돌려보낸다 (demo-mall src/lib/pick.js). 쇼핑몰 주소를 모르면 null
+ */
+export function mallSearchUrl(baseUrl, keyword, returnUrl) {
+  if (!baseUrl) return null
+  const qs = new URLSearchParams({ sword: keyword.trim(), pick: '1', return_url: returnUrl })
+  return `${baseUrl.replace(/\/+$/, '')}/search?${qs}`
+}
+
+/**
+ * 쇼핑몰에서 돌아온 주소의 쿼리 → 고른 상품. 아는 쇼핑몰(malls 의 mallKey)이고 상품 번호가 있을 때만.
+ * 상품 주소는 쇼핑몰이 보낸 값을 믿지 않고 그 쇼핑몰 주소로 만든다
+ *   { mallKey, mallName, productRef, optionId, productName, sellerName, productUrl } | null
+ */
+export function mallPickFrom(search, malls) {
+  const q = new URLSearchParams(search)
+  const mall = (malls ?? []).find((m) => m.mallKey === q.get('mallKey'))
+  const productRef = q.get('productRef')?.trim() ?? ''
+  if (!mall?.baseUrl || !/^[\w-]{1,100}$/.test(productRef)) return null
+  const clip = (v, n) => (v ?? '').trim().slice(0, n)
+  return {
+    mallKey: mall.mallKey,
+    mallName: mall.mallName,
+    productRef,
+    optionId: clip(q.get('optionId'), 100) || null,
+    productName: clip(q.get('productName'), 200) || productRef,
+    sellerName: clip(q.get('sellerName'), 100) || null,
+    productUrl: `${mall.baseUrl.replace(/\/+$/, '')}/goods/${encodeURIComponent(productRef)}`,
+  }
 }

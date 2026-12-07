@@ -186,6 +186,7 @@ export const useUpdateSupplier = () =>
  * 품목 저장 → (공급처를 보냈으면) 구매 설정 저장. 둘은 따로 요청이라 품목만 저장되고 공급처가 실패할 수 있다:
  * 그때는 오류를 던지지 않고 { item, supplierError } 로 돌려준다 (화면이 품목을 다시 만들지 않게 새 번호로 이어 간다).
  * supplier: { supplierId } 이미 있는 거래처 | { shopName } 쇼핑몰 (없으면 BROWSER 거래처로 만든다) | { supplierId: null } 주 거래처 없음
+ *   | { mall: { mallKey, name } } 제휴 쇼핑몰 ("쇼핑몰에서 찾아보기"로 고른 상품. 그 mallKey 거래처, 없으면 만든다)
  *   + leadTimeDays (선택): 그 거래처의 배송 기간을 이 값으로 바꾼다 (null = 모름). 거래처 값이라 같은 거래처의 다른 품목에도 적용된다.
  *     구매 설정보다 먼저 저장해서, 서버가 주 거래처 저장 직후 다시 계산하는 운영 기준이 새 배송 기간을 쓴다 (#118 보완)
  */
@@ -198,11 +199,14 @@ export function useSaveInventoryItem() {
       const item = itemId ? await inventoryApi.updateItem(storeId, itemId, itemBody) : await inventoryApi.createItem(storeId, itemBody)
       if (!supplier) return { item }
       try {
-        const target = supplier.shopName ? await shopSupplier(storeId, supplier.shopName, supplier.leadTimeDays) : supplier.current ?? null
-        const defaultSupplierId = supplier.shopName ? target.id : supplier.supplierId
+        const target = supplier.mall
+          ? await mallSupplier(storeId, supplier.mall, supplier.leadTimeDays)
+          : supplier.shopName ? await shopSupplier(storeId, supplier.shopName, supplier.leadTimeDays) : supplier.current ?? null
+        const defaultSupplierId = supplier.mall || supplier.shopName ? target.id : supplier.supplierId
         if (target && supplier.leadTimeDays !== undefined && (target.leadTimeDays ?? null) !== supplier.leadTimeDays) {
-          const { name, orderChannel, contact } = target
-          await purchaseApi.updateSupplier(storeId, target.id, { name, orderChannel, contact, leadTimeDays: supplier.leadTimeDays })
+          // 수정은 통째로 바꾸므로 제휴 쇼핑몰 키(mallKey)도 그대로 보낸다 (빠뜨리면 지워진다)
+          const { name, orderChannel, contact, mallKey } = target
+          await purchaseApi.updateSupplier(storeId, target.id, { name, orderChannel, contact, leadTimeDays: supplier.leadTimeDays, mallKey: mallKey ?? null })
         }
         await inventoryApi.updatePurchaseSetting(storeId, item.id, { defaultSupplierId, purchaseConfig })
         return { item }
@@ -212,6 +216,26 @@ export function useSaveInventoryItem() {
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: scope.root }),
   })
+}
+
+/**
+ * 제휴 쇼핑몰 거래처. 그 mallKey 거래처가 있으면 그 거래처, 없으면 쇼핑몰 이름 · BROWSER · mallKey 로 만든다 (배송 기간을 함께).
+ * 동시에 만들어져 409 면 다시 찾는다. 같은 이름의 다른 거래처가 있어 409 면 서버 오류를 그대로 보여 준다
+ */
+async function mallSupplier(storeId, { mallKey, name }, leadTimeDays) {
+  const find = async () => {
+    const page = await purchaseApi.getSuppliers(storeId, { size: SUPPLIER_PAGE_SIZE })
+    return page?.content?.find((s) => s.mallKey === mallKey) ?? null
+  }
+  const found = await find()
+  if (found) return found
+  try {
+    return await purchaseApi.createSupplier(storeId, { name, orderChannel: 'BROWSER', mallKey, leadTimeDays: leadTimeDays ?? null })
+  } catch (err) {
+    const again = err?.status === 409 ? await find() : null
+    if (again) return again
+    throw err
+  }
 }
 
 /**
