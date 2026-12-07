@@ -164,7 +164,7 @@ RESULTS = Page(PageKind.SEARCH, keyword="원두")
     (RESULTS, "button", " 장바구니 담기 "),
     (GOODS, "button", "구매하기"),                                              # 한바구니 바로 사기
     (GOODS, "button", "장바구니"),                                              # 한바구니 담기 버튼
-    (GOODS, "button", " 장바구니 "),
+    (GOODS, "button", " 장바구니 "),                                            # 앞뒤 공백은 지우고 본다 (정확히 '장바구니'인지)
     (Page(PageKind.CART), "button", "49,000원 주문하기"),
     (GOODS, "link", "장바구니, 상품 2개"),                                      # 머리말 장바구니 링크
     (Page(PageKind.CART), "button", "수량올리기"),                              # 장바구니 화면에서는 무엇이든 막는다
