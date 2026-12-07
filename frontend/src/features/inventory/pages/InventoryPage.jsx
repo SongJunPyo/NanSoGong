@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { DropdownMenu } from 'radix-ui'
-import { ChevronDown, EllipsisVertical, Search, X } from 'lucide-react'
+import { ChevronDown, EllipsisVertical, Package, Search, X } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import StockLevelBar from '@/features/inventory/components/StockLevelBar'
 import InventoryTabs from '@/features/inventory/components/InventoryTabs'
@@ -11,7 +11,7 @@ import ShortageOverview from '@/features/inventory/components/ShortageOverview'
 import { useDeactivateInventoryItem, useStockSummaries } from '@/features/inventory/queries'
 import OrderRequestSheet from '@/features/purchase/components/OrderRequestSheet'
 import {
-  STOCK_STATUS, STOCK_TABS, baseText, formatStockTime, policyAction, sortByStatus, statusHint, stockQtyParts, rowThresholdText,
+  STOCK_STATUS, STOCK_TABS, baseText, formatStockTime, inventoryItemEmoji, policyAction, sortByStatus, statusHint, stockQtyParts, rowThresholdText,
 } from '@/features/inventory/display'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { useIsDesktop } from '@/hooks/useViewport'
@@ -32,7 +32,6 @@ import { toast } from '@/components/ui/toast'
  *   수량 · 상태는 서버 계산 그대로. 소진 예상 · 입고 예정 · 소비기한 · AI 발주안은 서버에 없어서 보여 주지 않는다.
  */
 const SUB = 'text-[#4B5563]'
-const CATEGORY_ICON = { 유제품: '🥛', 원두: '☕', '시럽 · 소스': '🍯', 포장재: '🥤', 디저트: '🧁' }
 const NO_CATEGORY = '분류 없음'
 
 /** 상태별 다음 행동 하나. 부족의 'AI 발주안 보기'는 발주 추천이 목업이라 숨긴다 (#178 정할 것 7, #162 때 연결) */
@@ -350,8 +349,8 @@ function ItemCard({ row, onDeactivate, onOrder, inactive }) {
     <div className="relative flex flex-col gap-3 rounded-card border border-line/60 bg-surface-muted p-4 sm:p-5">
       {/* ① 무엇 · 상태 */}
       <div className="flex items-center gap-2">
-        <span aria-hidden="true" className="text-[18px] leading-none">
-          {CATEGORY_ICON[row.category] ?? '📦'}
+        <span aria-hidden="true" className="grid size-5 shrink-0 place-items-center text-[18px] leading-none">
+          {inventoryItemEmoji(row.name) ?? <Package size={18} strokeWidth={1.6} className="text-ink-sub" />}
         </span>
         <Link
           to={`/inventory/items/${row.itemId}`}
