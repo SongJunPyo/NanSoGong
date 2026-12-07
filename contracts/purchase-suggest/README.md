@@ -1,4 +1,4 @@
-# 발주 제안 내부 API 계약 예시 (#39 · #305 · #460 · #463)
+# 발주 제안 내부 API 계약 예시 (#39 · #305 · #460 · #463 · #580)
 
 Python AI 워커 ↔ Spring 이 발주 제안(`PURCHASE_SUGGEST`)에서 주고받는 JSON 예시입니다. 제안 단위는 **품목**입니다 (#452 · #457). Python 쪽(#460)과 Spring 쪽(#463)이 이 모양으로 맞췄습니다. 모양이 바뀌면 이 파일을 먼저 고칩니다. Spring 쪽 규칙은 [도메인 규칙 발주 제안](../../docs/rules/domain.md#발주-제안)에 있습니다.
 Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 모양을 검증합니다. 키 · 숫자 · `null` 규칙은 [레시피 초안 계약](../recipe-draft/README.md)과 같습니다.
@@ -7,7 +7,9 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
 |---|---|---|
 | `context.response.json` | `GET /internal/ai-jobs/{jobId}/purchase-context` 응답 | 품목 하나 + 제휴 쇼핑몰 |
 | `lookup.request.json` · `search.request.json` | `POST /internal/ai-jobs/{jobId}/purchase-lookups` 요청 — 상품 하나 조회 · 검색 | `supplierId` · `mallKey` 로 쇼핑몰을 정한다 |
-| (응답) [`../executor/result.*.json`](../executor/README.md#결과) | 위 API 응답 = 실행기 결과 모양 그대로 | |
+| (응답 `200`) [`../executor/result.*.json`](../executor/README.md#결과) | 위 API 응답 = 실행기 결과 모양 그대로 | `API` 거래처 · 바로 끝나는 경우 |
+| `lookup.accepted.response.json` · `search.accepted.response.json` | 위 API 응답 `202` — 실행기에 조회 명령을 보냄 | `BROWSER` 쇼핑몰. 🚨 #580 구현 전 ([아래](#실행기-조회-browser)) |
+| (응답) [`../executor/result.*.json`](../executor/README.md#결과) | `GET /internal/ai-jobs/{jobId}/purchase-lookups/{commandId}` 응답 `200` — 실행기 조회 결과 | 아직이면 `202` (본문 없음). 🚨 #580 구현 전 |
 | `validate.request.json` | `POST /internal/ai-jobs/{jobId}/purchase-plans/validate` 요청 | 계획 = 품목 하나의 `designated` + `candidates` |
 | `validate.valid.response.json` · `validate.partial.response.json` | 위 API 응답 — 모두 통과 · 후보 하나만 통과 | 후보마다 통과 여부 · 문제 · 계산 |
 | `suggestion.request.json` | `POST /internal/ai-jobs/{jobId}/suggestions` 요청 (`suggestionType: PURCHASE`) | payload = 품목 하나의 후보 목록 |
@@ -28,7 +30,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
 | 후보 | 지정 상품이 쓸 수 있으면(`OK`) 후보는 **지정 상품 하나**다 (대안을 찾지 않는다). 확인된 사유가 있으면 지정 상품은 후보에 넣지 않고, **같은 쇼핑몰(주 거래처)과 제휴 쇼핑몰을 모두** 찾아 총비용이 싼 대안을 **최대 2개** 넣는다 |
 | 순위 | 총비용(`qty` × `unitPrice` + `shippingFee`) 오름차순. Python 이 조회 값으로 정렬해 검증을 보내고, 저장 때 Spring 이 계산한 `totalAmount` 로 다시 정렬한다. **첫 후보가 추천**이다. 같으면 같은 쇼핑몰 후보가 앞이다 |
 | 승인 | 사장님이 후보 하나를 고른다. 품목마다 하나만 승인되므로 중복 승인이 없다. 승인 요청은 그 버전의 제안 번호(경로) + `candidateId` 다. `candidateId` 는 **Spring 이 제안을 저장할 때** 후보마다 붙인다 (`C1` · `C2`, Python 은 만들지 않는다). 후보 순서는 다시 정렬 · 새 버전에 바뀔 수 있어 쓰지 않는다 |
-| 상품 확인 | Python 이 `purchase-lookups` 로 요청하고 **Spring 이 쇼핑몰의 주문 방식에 맞게** 처리한다: `API` 는 거래처 서버 조회, `BROWSER`(제휴몰 포함)는 실행기 `LOOKUP_PRODUCT` · `SEARCH_PRODUCTS`. 응답은 실행기 결과 모양으로 맞춘다. Spring 은 이 작업에서 처리한 조회 결과를 **쇼핑몰별로** 남겨 검증 때 대조한다. 🚨 실행기 명령 전달 방식이 미정이라, 지금 `BROWSER` 는 Spring 이 목업 쇼핑몰을 임시로 직접 조회하고 모든 쇼핑몰이 같은 목업 상품을 본다 ([도메인 규칙 발주 제안](../../docs/rules/domain.md#발주-제안) 4) |
+| 상품 확인 | Python 이 `purchase-lookups` 로 요청하고 **Spring 이 쇼핑몰의 주문 방식에 맞게** 처리한다: `API` 는 거래처 서버 조회, `BROWSER`(제휴몰 포함)는 실행기 `LOOKUP_PRODUCT` · `SEARCH_PRODUCTS`. 응답은 실행기 결과 모양으로 맞춘다. Spring 은 이 작업에서 처리한 조회 결과를 **쇼핑몰별로** 남겨 검증 때 대조한다. `BROWSER` 는 실행기에 명령을 보내고 Python 이 결과를 묻는다 ([실행기 조회](#실행기-조회-browser)). 🚨 #580 구현 전까지는 Spring 이 목업 쇼핑몰을 임시로 직접 조회하고 모든 쇼핑몰이 같은 목업 상품을 본다 ([도메인 규칙 발주 제안](../../docs/rules/domain.md#발주-제안) 4) |
 | 계산 · 검사 | 필요량 · 주문 수량 · 금액 · 가격 기준 · 도착일 · 대체 허용 조건은 **Spring 이** `validate` 에서 후보마다 다시 계산한다. 후보의 상품 값(가격 · 포장 · 판매자 · 옵션 · 도착일)도 Spring 이 처리한 그 쇼핑몰 조회 결과와 대조한다 ([AI 규칙 기본 원칙](../../docs/rules/ai.md#기본-원칙) 숫자는 서버가) |
 | 거래처 ↔ 제휴몰 | 거래처 표의 `supplier.mall_key` (비어 있을 수 있음, 매장 안에서 유일). 사장님이 제휴몰을 거래처로 등록할 때와, 등록 안 된 제휴몰 후보를 승인해 거래처를 자동으로 만들 때(`source = DISCOVERED`) 채운다. 쇼핑몰 이름으로 대조하지 않는다 |
 | 작업 실패 코드 | `VALIDATION_FAILED` · `GENERATION_FAILED` 둘. 세부 사유는 오류 상세에만 둔다 |
@@ -66,7 +68,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
 5. 같은 쇼핑몰(주 거래처)을 찾은 뒤, 맥락의 `partnerMalls` 를 앞에서부터 **3곳까지** 같은 방법으로 **모두** 찾는다. 주 거래처에서 2개를 찾았어도 제휴몰까지 찾는다 (제휴몰이 더 싸면 그것이 추천이 되어야 요약의 "배송비 포함 가장 쌈"이 맞다). 요청에서 등록한 제휴몰은 `supplierId`, 아니면 `mallKey` 로 가리킨다. 모든 쇼핑몰에서 모은 것 중 총비용이 싼 순서로 **최대 2개**가 후보다 (같으면 같은 쇼핑몰이 앞). 나머지는 예비로 두고, 대안이 검증에서 떨어지면 채워 넣는다 ([검증에서 떨어진 뒤](#검증에서-떨어진-뒤-python)).
 6. 어느 쇼핑몰에서든 후보를 조회하다 로그인 필요 · 조회 오류가 나면 작업을 멈춘다 (다음 쇼핑몰로 넘어가지 않는다). 후보가 그사이 품절 · 없어졌으면 그 후보만 건너뛴다.
 
-- `purchase-lookups` 는 Spring 이 조회를 마치고 결과를 돌려준다 (동기). 조회 실패 · 시간 초과(연결 3초 · 응답 10초)도 200 + `FAILED` · `LOOKUP_ERROR` 로 준다. `commandId` 는 Spring 이 만든다. Python 은 조회 · 검색 응답을 **60초**까지 기다린다 (넘으면 조회 중단이 아니라 통신 오류로 보고 같은 조회를 다시 보낸다). 🚨 실행기 전달 방식이 정해지면 Spring 의 대기 시간도 이 안에 들어야 한다.
+- `purchase-lookups` 는 `API` 거래처면 Spring 이 조회를 마치고 결과를 돌려준다 (`200`). 조회 실패 · 시간 초과(연결 3초 · 응답 10초)도 `200` + `FAILED` · `LOOKUP_ERROR` 로 준다. `commandId` 는 Spring 이 만든다. `BROWSER` 쇼핑몰은 `202` 로 명령을 주고 Python 이 결과를 묻는다 ([실행기 조회](#실행기-조회-browser)). Python 은 `purchase-lookups` 응답을 **60초**까지 기다린다 (넘으면 조회 중단이 아니라 통신 오류로 보고 같은 조회를 다시 보낸다). Spring 의 처리(실행기 바쁨 재시도 포함)는 이 안에 끝나야 한다.
 - 로그인이 필요하면 작업을 실패로 끝내고, 사장님이 쇼핑몰을 다시 연결한 뒤 다시 시작한다. 로그인 대기 뒤 재개(`WAITING_AUTH`)는 하지 않는다. 발주 실행(주문서 만들기)도 같다 ([AI 규칙 상태 저장 · 재개](../../docs/rules/ai.md#상태-저장--재개)).
 
 ### 검증에서 떨어진 뒤 (Python)
@@ -99,6 +101,45 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
 - `supplierId` 와 `mallKey` 중 **하나만** 넣거나 둘 다 `null` 이다. 둘 다 `null` 이거나 `supplierId` 가 주 거래처면 주 거래처다.
 - 등록한 거래처(주 거래처 · 거래처로 등록한 제휴몰)는 `supplierId`, 거래처로 등록하지 않은 제휴몰은 `mallKey` 로 가리킨다. 등록한 제휴몰을 `mallKey` 로 가리켜도 같은 쇼핑몰로 받는다 (작업 도중 그 제휴몰이 거래처로 등록될 수 있다). 맥락에 없는 쇼핑몰 · 둘 다 보냄은 400 이다.
 - Spring 은 조회 결과를 쇼핑몰별로 남긴다 (Redis `purchase:lookup:{jobId}:{supplier:번호 | mall:키}:{productId}`). 그래서 다른 쇼핑몰에서 조회한 상품을 후보로 내면 `PRODUCT_MISMATCH` 다.
+
+## 실행기 조회 (`BROWSER`)
+
+🚨 #580 에서 만든다 (계약 먼저). 지금 Spring 은 `BROWSER` 도 목업 쇼핑몰을 직접 조회해 `200` 으로 준다.
+
+조작하는 쪽이 발주 제안 작업을 돌리는 그 워커라서, 그래프를 멈췄다 재개하지 않고 한 작업 안에서 끝낸다.
+
+1. Python → Spring `POST /internal/ai-jobs/{jobId}/purchase-lookups` (요청 모양은 위와 같다)
+2. Spring 이 응답한다
+
+   | 경우 | 응답 |
+   |---|---|
+   | `API` 거래처 | `200` + 실행기 결과 모양 (지금과 같다) |
+   | `BROWSER` · 쇼핑몰 연결이 `CONNECTED` 가 아님 | `200` + `NEEDS_AUTH` (명령을 만들지 않는다) |
+   | `BROWSER` · 실행기 주소 없음 · 보내기 실패 · 실행기가 계속 바쁨 | `200` + `FAILED` · `LOOKUP_ERROR` |
+   | `BROWSER` · 실행기가 명령을 받음 | `202` + `lookup.accepted.response.json` · `search.accepted.response.json` |
+
+   - `202` 본문은 주문서 만들기의 토큰 응답([`../purchase-execute/token.response.json`](../purchase-execute/README.md))과 같은 모양이다: `{ commandId, commandToken, expiresAt, command }`. `command` 는 실행기에 보낸 `LOOKUP_PRODUCT` · `SEARCH_PRODUCTS` 명령 그대로다.
+   - Spring 은 명령 · 명령 전용 토큰을 만들어 커밋한 뒤 **트랜잭션 밖에서** 실행기에 보낸다.
+   - 실행기가 바쁘면(`409 EXECUTOR_BUSY`) 5초 간격으로 3번까지 다시 보내고, 그래도 바쁘면 `200` + `FAILED` · `LOOKUP_ERROR` 다. 🚨 다른 매장의 주문서 만들기와 겹치면 발주 제안이 조회 오류로 멈출 수 있다.
+3. Python 이 그 토큰으로 실행기 브라우저 도구를 부른다 ([브라우저 도구 계약](../browser-tools/README.md)). 모델은 부르지 않고 `open`(상품 `/goods/{productId}` · 검색 `/search?sword=…`) → `finish` 를 고정으로 보낸다. 화면이 답이 아니면(`NOT_ANSWER_PAGE`) 조회 오류로 본다. 도구가 `409 COMMAND_FINISHED` 를 주면(로그인 실패 등 실행기가 먼저 끝냄) 바로 결과를 묻는다.
+4. 실행기가 화면을 읽어 Spring `/executor/commands/{commandId}/result` 로 보고한다. Spring 은 결과를 받을 때 지금처럼 조회 기록(Redis)을 남긴다.
+5. Python → Spring `GET /internal/ai-jobs/{jobId}/purchase-lookups/{commandId}`
+
+   | 경우 | 응답 |
+   |---|---|
+   | 결과를 받았음 | `200` + 실행기 결과 모양 |
+   | 아직 | `202` (본문 없음) |
+   | 이 작업이 발급한 조회 명령이 아님 | `404` |
+
+   Python 은 1초 간격으로 **최대 30초** 묻는다. 그래도 `202` 면 `FAILED` · `LOOKUP_ERROR` 와 같게 보고 작업을 멈춘다 (조회 오류 → 멈춤, [위 6](#대안-후보를-고르는-방법-python)). Spring 은 늦게 온 결과도 받아 조회 기록에 남기지만 이 작업은 쓰지 않는다.
+
+| 값 | 정한 것 | 이유 |
+|---|---|---|
+| 명령 만료 (`command.expiresAt`) | 발급 + 2분 | 조회 상한이 120초다 (`LOOKUP_LIMITS`) |
+| 토큰 만료 (`expiresAt`) | 명령 만료 + 10분 | 주문서 만들기(#558)와 같은 규칙 |
+| 명령 기록 | Redis `purchase:lookup-command:{commandId}` → `{ jobId, storeId, supplierId 또는 mallKey, type, productId 또는 keyword }`, TTL 1시간 (조회 기록과 같다) | 주문서와 달리 실행 기록(`execution`) 행이 없다. 결과를 받을 때 어느 작업 · 쇼핑몰의 조회 기록으로 남길지 알아야 한다 |
+| 같은 조회를 다시 요청함 (Python 의 통신 오류 재시도) | 새 명령을 발급한다 | 조회는 다시 해도 문제가 없다 ([실행기 계약 같은 명령 재전송](../executor/README.md#같은-명령-재전송)) |
+| `productUrl` 만 있는 지정 상품 | 바꾸지 않는다 (`DESIGNATED_URL_ONLY`) | [미정](#미정)의 따로 정할 문제다 |
 
 ## 계획 `validate.request.json`
 
