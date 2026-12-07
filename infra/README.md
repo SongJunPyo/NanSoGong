@@ -260,12 +260,13 @@ aws cloudwatch set-alarm-state --profile nansogong --region ap-northeast-2 \
 | 배포 | `dev` 머지 → `ai.yml` 이 이미지 빌드 → SSM 으로 `executor/run.sh` (`DEV_EXECUTOR_INSTANCE_ID`) | `main` 머지 → `deploy-prod.yml` 이 전용 CodeDeploy 배포 그룹 `nansogong-prod-executor` 로 (앱 배포와 따로 → 진행 중인 주문의 브라우저가 꺼지지 않음) |
 | 로그 | `/nansogong/dev/executor` | `/nansogong/prod/executor` |
 
-- 실행기는 10000 에서 받고, Spring 은 `SPRING_BASE_URL` 의 `/executor/**` 로 부릅니다 ([ai/README.md 브라우저 실행기](../ai/README.md#브라우저-실행기-executor-462)). Spring 이 실행기 주소를 아는 방법만 미정입니다 (#408)
+- 실행기는 10000 에서 받고, Spring 은 `SPRING_BASE_URL` 의 `/executor/**` 로 부릅니다 ([ai/README.md 브라우저 실행기](../ai/README.md#브라우저-실행기-executor-462))
   - dev: `http://<dev 서버 사설 IP>:8080` (dev 보안 그룹이 실행기에만 8080 을 연다)
   - prod: `https://<ApiDomainName>` = 외부 ALB. 실행기 EC2(AZ A) → NAT A → ALB 443 으로 돌아 들어온다. 내부 ALB 를 따로 두지 않는다 (월 약 $16 절약)
     - ALB 보안 그룹 443 에 NAT A 고정 IP 추가, 리스너 규칙은 NAT A IP 의 `/executor/*` 만 앱으로 넘기고 나머지 `/executor/*` 는 403
     - WAF 는 같은 조건(`AllowExecutorFromNatA`)을 먼저 허용한다 (결과 보고의 화면 글을 공용 규칙이 오인하지 않게)
     - 🚨 NAT A 는 AZ A 앱 서버도 같이 쓴다. IP 만 믿지 않고 Spring 이 `X-Command-Token` 을 확인한다
+- Spring · AI 워커는 `EXECUTOR_BASE_URL` 로 실행기를 부릅니다 (#408 · #555, 값은 [비밀값 목록](secrets/README.md))
 - 이미지: ECR `nansogong-executor`, 태그 `exec-<지문>` (`executor/image-tag.sh`, `ai/Dockerfile.executor` 와 그 COPY 대상만으로 만든다). 프롬프트 · 그래프만 바뀐 AI 배포는 실행기를 다시 띄우지 않는다
 - `executor/run.sh` 는 같은 이미지 · 같은 설정으로 떠 있으면 그대로 둔다. 바뀌었으면 처리 중인 명령을 최대 40초 기다려 끄고 새로 띄운 뒤 `/health` 를 확인한다
 - 설정은 스택이 만든 `/etc/nansogong/infra.env` (`SPRING_BASE_URL` · 쇼핑몰 주소 · 포트 · 로그 그룹, 비밀값 없음)
