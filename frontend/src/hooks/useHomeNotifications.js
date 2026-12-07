@@ -7,7 +7,7 @@ import { useStockSummaries } from '@/features/inventory/queries'
 import { useStoreScope } from '@/hooks/useStoreScope'
 import { isSetSuggestion } from '@/utils/suggestion'
 import {
-  failedDecisionIds, isWeeklyCount, loadNotificationState, notificationStateKey, pruneNotificationState, saveNotificationState, toNotification,
+  failedDecisionIds, isWeeklyCount, loadNotificationState, notificationStateKey, pruneNotificationSources, saveNotificationState, toNotification,
 } from '@/utils/notifications'
 
 // 알림 목록은 1분마다 다시 읽는다 (재고 부족 알림은 서버가 10분마다, 주간 정비 알림은 월요일 09:00 에 만든다)
@@ -50,11 +50,12 @@ export function useHomeNotifications() {
   // 바꿀 때 지금 목록에 없는 번호(닫힌 · 새 버전으로 바뀐 알림)는 버린다 (저장 값이 계속 쌓이지 않게).
   // 목록을 끝까지 읽었을 때만 (최대 쪽 수에서 멈췄으면 뒤쪽 알림의 읽음 · 지움을 지우지 않게)
   // 되돌리기는 토스트가 늦게 부르므로 그때의 목록을 모른다 → 버리지 않는다
-  const currentIds = query.isSuccess && query.data.complete && weekly.isSuccess
-    ? [...suggestions.map((s) => s.suggestionId), ...(weeklyNotification ? [weeklyNotification.id] : [])] : null
+  const currentIds = query.isSuccess && query.data.complete ? suggestions.map((s) => s.suggestionId) : null
+  const weeklyIds = weekly.isSuccess ? (weeklyNotification ? [weeklyNotification.id] : []) : null
   const update = (change, { prune = true } = {}) => setSaved((prev) => {
     const base = prev.key === key ? prev : { key, ...loadNotificationState(browserStorage(), key) }
-    const next = pruneNotificationState(change(base), prune ? currentIds : null)
+    const changed = change(base)
+    const next = prune ? pruneNotificationSources(changed, currentIds, weeklyIds) : changed
     if (key) saveNotificationState(browserStorage(), key, { read: next.read, hidden: next.hidden })
     return { key, read: next.read, hidden: next.hidden }
   })
@@ -100,9 +101,9 @@ export function useHomeNotifications() {
   return {
     notifications,
     unreadCount,
-    isPending: ready && (query.isPending || weekly.isPending),
+    isPending: ready && query.isPending,
     isSaving: acknowledge.isPending,
-    error: query.error ?? weekly.error,
+    error: query.error,
     markRead: (id) => markRead([id]),
     markAllRead: () => markRead(notifications.filter((item) => !item.read).map((item) => item.id)),
     remove: (id) => hide([id]),

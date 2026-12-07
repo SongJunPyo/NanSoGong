@@ -4,11 +4,12 @@ import { Card, P } from '@/components/common/ui'
 import { InlineError } from '@/components/ui/inline-error'
 import { SalesAnalysisReport } from '../components/SalesAnalysisDetails'
 import { salesDateRangeLabel } from '../analytics'
-import { useWeeklyAnalysis, useAnalysisScope } from '../useWeeklyAnalysis'
+import { useWeeklyAnalysis } from '../useWeeklyAnalysis'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import { WEEKLY_STATUS } from '../weekly-analysis-queries'
 
 export default function WeeklySalesAnalysisPage() {
-  const scope = useAnalysisScope()
+  const scope = useStoreScope()
   const query = useWeeklyAnalysis()
   const [params] = useSearchParams()
   const data = query.data

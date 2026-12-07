@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  failedDecisionIds, loadNotificationState, notificationLink, pruneNotificationState, saveNotificationState, toNotification, weeklyProgress,
+  failedDecisionIds, loadNotificationState, notificationLink, pruneNotificationSources, pruneNotificationState, saveNotificationState, toNotification, weeklyProgress,
 } from './notifications.js'
 
 const weekly = {
@@ -113,4 +113,16 @@ test('재고 알림 확인 결과: 서버가 받지 못한 것만 다시 보이�
   assert.deepEqual(failedDecisionIds([1, 2, 3, 4, 5], [ok, fail(409), fail(404), fail(500), fail(undefined)]), [4, 5])
   assert.deepEqual(failedDecisionIds([], []), [])
 
+})
+
+
+test('주간 조회 실패 중에도 기존 알림 기록을 정리하고 주간 읽음 기록은 보존한다', () => {
+  const state = { read: [1, 9, 'weekly-sales:7'], hidden: [9, 'weekly-sales:7'] }
+  assert.deepEqual(pruneNotificationSources(state, [1], null), {
+    read: [1, 'weekly-sales:7'], hidden: ['weekly-sales:7'],
+  })
+  // 주간 조회가 복구되어 새 버전이 확인되면 이전 주간 기록만 정리한다.
+  assert.deepEqual(pruneNotificationSources(state, null, ['weekly-sales:8']), { read: [1, 9], hidden: [9] })
+  assert.deepEqual(pruneNotificationSources(state, [1], ['weekly-sales:8']), { read: [1], hidden: [] })
+  assert.deepEqual(pruneNotificationSources(state, null, null), state)
 })

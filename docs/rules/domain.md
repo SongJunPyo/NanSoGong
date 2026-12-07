@@ -1063,7 +1063,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 11. 주간 자동 분석 (#304)은 한국 시간 월요일 09:00부터 직전 월~일을 분석하고 그 전 주를 비교한다. 5분마다 실행 가능 여부를 확인하며, 해제하지 않은 POS가 모두 CONNECTED이고 `IntegrationService.salesCompleteThrough`가 기준 일요일 이상인 매장만 시작한다. 수집 대기는 실행 횟수를 소비하지 않고 다음 회차에 확인한다. 기준 주 주문이 없으면 AI를 부르지 않는다. 비교 주 자료 부족만으로 건너뛰지 않는다.
 12. 주간 작업은 COMBINED의 기존 기간 키를 쓰고 수동 분석의 동일 기간 성공·진행 결과를 공유한다. 실행 스레드의 ShedLock과 작업 키의 트랜잭션 advisory lock으로 중복 생성을 막는다. 같은 키의 성공이 있으면 자동 재생성하지 않으며 실패는 30분 이후 재시도한다. 같은 키의 작업이 총 3개면 자동 시작하지 않는다(수동 시작도 횟수에 포함). 접수 실패·시간 초과도 횟수에 포함하며 서버 재시작으로 초기화하지 않는다.
 13. `GET …/agent/sales-analysis/weekly`는 AI를 시작하지 않고 `targetPeriod`·`comparePeriod`·`scheduledFor`·`status`·`attempts`·`nextRetryAt`·최근 `job`·회원 필터를 적용한 `analysis`·`fallbackToPreviousResult`·`notification`을 준다. status는 SCHEDULED(월요일 09시 전)·WAITING_FOR_DATA(수집 대기)·PENDING(실행 대기)·RUNNING·SUCCESS·FAILED·INSUFFICIENT_DATA·NOT_CONNECTED다. 이번 주 성공이 없으면 이전 주의 가장 최근 월~일·직전 주 비교 COMBINED 성공을 표시하고 fallback을 true로 준다. 실제 표시 기간은 `analysis.result.period`이고 `stale`은 자료 변경 의미를 유지한다. 다른 매장은 403이다.
-14. 주간 결과 알림은 `weekly-sales:{resultJobId}`로 버전을 구분하고 실제 표시 결과로 연결한다(`/sales/weekly-analysis?resultJobId=…`). 요약은 제외 분류를 거른 원인·제안에서만 고른다. 표시할 원인·제안이 없거나 다섯 분류를 모두 끄면 알림을 주지 않는다. 읽음·지움은 기존 헤더 알림과 같이 브라우저의 회원·매장별 저장소에 남기며 새 결과 번호는 읽지 않은 알림이다. 전체 목록 조회 실패 시 읽음 기록을 정리하지 않는다.
+14. 주간 결과 알림은 `weekly-sales:{resultJobId}`로 버전을 구분하고 실제 표시 결과로 연결한다(`/sales/weekly-analysis?resultJobId=…`). 요약은 제외 분류를 거른 원인·제안에서만 고른다. 표시할 원인·제안이 없거나 다섯 분류를 모두 끄면 알림을 주지 않는다. 읽음·지움은 기존 헤더 알림과 같이 브라우저의 회원·매장별 저장소에 남기며 새 결과 번호는 읽지 않은 알림이다. 출처별로 조회를 끝낸 목록의 읽음·지움 기록만 정리한다. 주간 조회 실패는 기존 헤더 알림의 진행·오류·기록 정리를 막지 않으며 주간 알림만 표시하지 않는다.
 
 ### 홈 AI 운영 분석 (#165)
 

@@ -1,5 +1,5 @@
-export const weeklyAnalysisKey = ({ memberId, sessionEpoch, storeId }) => ['sales', 'weekly-analysis', memberId, sessionEpoch, storeId]
-export const analysisSettingsKey = ({ memberId, sessionEpoch, storeId }) => ['sales', 'analysis-settings', memberId, sessionEpoch, storeId]
+export const weeklyAnalysisKey = ({ memberId, epoch, storeId }) => ['sales', 'weekly-analysis', memberId, epoch, storeId]
+export const analysisSettingsKey = ({ memberId, epoch, storeId }) => ['sales', 'analysis-settings', memberId, epoch, storeId]
 
 export function weeklyAnalysisQueryOptions(api, scope) {
   return {
@@ -7,7 +7,8 @@ export function weeklyAnalysisQueryOptions(api, scope) {
     queryFn: ({ signal }) => api.getWeeklyAnalysis(scope.storeId, { signal }),
     enabled: Boolean(scope.memberId && scope.storeId),
     retry: false,
-    refetchInterval: (query) => query.state.data?.status === 'RUNNING' ? 2_000 : 60_000,
+    staleTime: 10 * 60_000,
+    refetchInterval: (query) => query.state.status === 'success' && query.state.data?.status === 'RUNNING' ? 2_000 : 10 * 60_000,
   }
 }
 

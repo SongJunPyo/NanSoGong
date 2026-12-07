@@ -8,7 +8,7 @@ import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 
 const sameScope = (scope) => useAuthStore.getState().user?.memberId === scope.memberId
-  && useAuthStore.getState().sessionEpoch === scope.sessionEpoch && useStoreSelection.getState().storeId === scope.storeId
+  && useAuthStore.getState().sessionEpoch === scope.epoch && useStoreSelection.getState().storeId === scope.storeId
 
 /** 회원·세션·매장별 입력을 나누고 저장 성공 후에만 공유 캐시를 갱신한다. */
 export default function WeeklyAnalysisSettings({ scope }) {
@@ -32,7 +32,7 @@ export default function WeeklyAnalysisSettings({ scope }) {
       if (!sameScope(scope) || controller.current?.signal.aborted) return
       client.setQueryData(analysisSettingsKey(scope), settings)
       client.invalidateQueries({ queryKey: weeklyAnalysisKey(scope) })
-      client.invalidateQueries({ queryKey: ['sales', 'analysis', scope.memberId, scope.sessionEpoch, scope.storeId] })
+      client.invalidateQueries({ queryKey: ['sales', 'analysis', scope.memberId, scope.epoch, scope.storeId] })
       setDraft(null)
       setSaved(true)
     },
