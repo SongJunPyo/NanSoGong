@@ -72,6 +72,7 @@ abstract class PurchaseCheckoutTestBase {
     /** 새벽곳간 연결 토큰 교환을 받는 가짜 쇼핑몰 · 명령을 받는 가짜 실행기. 모든 주문서 테스트가 같은 서버 · 같은 Spring 문맥을 쓴다 */
     protected static final FakeMallConnect MALL = new FakeMallConnect();
     protected static final FakeExecutor EXECUTOR = new FakeExecutor();
+    protected static final FakeAiService AI = new FakeAiService();
 
     @DynamicPropertySource
     static void checkoutProperties(DynamicPropertyRegistry registry) {
@@ -81,6 +82,8 @@ abstract class PurchaseCheckoutTestBase {
         registry.add("app.purchase.partner-malls[1].name", () -> "한바구니");
         registry.add("app.purchase.partner-malls[1].base-url", () -> "http://hanbaguni.test");
         EXECUTOR.register(registry);
+        registry.add("app.ai-service.base-url", AI::baseUrl);
+        registry.add("app.ai-service.token", () -> "checkout-ai-token");
     }
 
     @Autowired protected WebApplicationContext context;
@@ -111,6 +114,7 @@ abstract class PurchaseCheckoutTestBase {
         syrupId = item("바닐라시럽", ItemUnit.ML, "병");
         orders = "/api/stores/" + storeId + "/purchase-orders";
         EXECUTOR.reset();
+        AI.reset();
     }
 
     /** 새벽곳간을 '난소공과 연결하기'로 연결한다 (#465 흐름 그대로, 가짜 쇼핑몰이 토큰을 준다) */

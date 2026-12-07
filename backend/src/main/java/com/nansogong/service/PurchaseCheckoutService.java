@@ -51,13 +51,14 @@ public class PurchaseCheckoutService {
     private final InventoryItemService inventoryItemService;
     private final PurchaseCommandTokenService commandTokens;
     private final PurchaseExecutorClient executorClient;
+    private final AgentJobStartService agentJobStartService;            // AI 작업은 에이전트 쪽 service 로만
     private final TransactionTemplate tx;
 
     public PurchaseCheckoutService(StoreService storeService, PurchaseOrderService purchaseOrderService, PurchaseOrderRepository purchaseOrderRepository,
                                    PurchaseSupplierRepository purchaseSupplierRepository, ApprovalService approvalService,
                                    IntegrationMallConnectService mallConnectService, InventoryItemService inventoryItemService,
                                    PurchaseCommandTokenService commandTokens, PurchaseExecutorClient executorClient,
-                                   PlatformTransactionManager transactionManager) {
+                                   AgentJobStartService agentJobStartService, PlatformTransactionManager transactionManager) {
         this.storeService = storeService;
         this.purchaseOrderService = purchaseOrderService;
         this.purchaseOrderRepository = purchaseOrderRepository;
@@ -67,6 +68,7 @@ public class PurchaseCheckoutService {
         this.inventoryItemService = inventoryItemService;
         this.commandTokens = commandTokens;
         this.executorClient = executorClient;
+        this.agentJobStartService = agentJobStartService;
         this.tx = new TransactionTemplate(transactionManager);
     }
 
@@ -158,8 +160,29 @@ public class PurchaseCheckoutService {
         }
     }
 
-    /** 실행기가 받은 주문서 명령의 AI 작업을 시작한다 (Task 6 에서 채운다) */
+    /**
+     * 실행기가 받은 주문서 명령의 AI 작업을 시작하고 명령 기록에 작업 번호를 남긴다 (contracts/browser-tools: 202 뒤 Spring 이 시작).
+     * 매장에 진행 중인 작업이 있거나(409) Python 에 넘기지 못하면(503) 로그만 남기고 30초 작업이 다시 한다
+     */
     void startAiJob(Long executionId, UUID commandId) {
+        PurchaseCheckoutExecution execution = approvalService.purchaseCheckout(executionId).orElse(null);
+        if (execution == null || execution.requestBody() == null) {
+            return;
+        }
+        Map<String, Object> entry = PurchaseCheckoutCommands.findCommand(execution.runtimeContext(), commandId);
+        if (entry == null || entry.get("jobId") != null || entry.get("result") != null) {
+            return;
+        }
+        Long memberId = execution.requestBody().get("memberId") instanceof Number n ? n.longValue() : null;
+        Long jobId;
+        try {
+            jobId = agentJobStartService.startPurchaseExecute(execution.storeId(), memberId, executionId, commandId).jobId();
+        } catch (ResponseStatusException e) {
+            log.warn("주문서 AI 작업을 시작하지 못함 executionId={} commandId={} status={}", executionId, commandId, e.getStatusCode().value());
+            return;
+        }
+        approvalService.updatePurchaseCheckout(executionId, current -> new ApprovalService.CheckoutChange(
+                PurchaseCheckoutCommands.updateCommand(current.runtimeContext(), commandId, Map.of("jobId", jobId)), null, null, null, null));
     }
 
     /** 실행기가 400 · 401 로 거절한 명령: 주문서 명령이면 실행 실패 + 주문 대기로 되돌림. 결제 확인 명령이면 다음 확인 때 다시 */

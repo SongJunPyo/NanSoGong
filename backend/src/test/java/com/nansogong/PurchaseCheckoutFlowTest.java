@@ -1,7 +1,13 @@
 package com.nansogong;
 
 import com.jayway.jsonpath.JsonPath;
+import com.nansogong.service.AgentJobExpireJob;
+import com.nansogong.service.PurchaseCommandTokenService;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+
+import java.time.Instant;
+import java.util.Map;
 import tools.jackson.databind.JsonNode;
 
 import java.util.List;
@@ -17,6 +23,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * [주문서 만들기] (#408): 주문 대기 → 실행 기록 · 명령 → 가짜 실행기가 CREATE_CHECKOUT 을 받는다.
  */
 class PurchaseCheckoutFlowTest extends PurchaseCheckoutTestBase {
+
+    @Autowired PurchaseCommandTokenService commandTokens;
+    @Autowired AgentJobExpireJob agentJobExpireJob;
 
     @Test
     void 주문서_만들기는_실행기에_CREATE_CHECKOUT_을_보내고_발주는_REQUESTED_가_된다() throws Exception {
@@ -116,5 +125,78 @@ class PurchaseCheckoutFlowTest extends PurchaseCheckoutTestBase {
         List<String> types = EXECUTOR.received.stream().map(r -> JSON.readTree(r.body()).get("type").asString()).toList();
         assertThat(types).containsExactly("CREATE_CHECKOUT");
         assertThat(UUID.fromString(JSON.readTree(EXECUTOR.received.get(0).body()).get("commandId").asString())).isNotNull();
+    }
+
+    // ---- 주문서 AI 작업 · 워커 토큰 (Task 6) ----
+
+    @Test
+    void 실행기가_받으면_주문서_AI_작업을_시작하고_명령에_작업_번호를_남긴다() throws Exception {
+        connectSaebyeok();
+        long queueId = saebyeokQueue();
+
+        user(post(orders + "/" + queueId + "/checkouts")).andExpect(status().isCreated());
+
+        String commandId = JSON.readTree(EXECUTOR.received.get(0).body()).get("commandId").asString();
+        Map<String, Object> job = jdbc.queryForMap("SELECT ai_job_id, job_type, request_params->>'commandId' AS command_id, execution_id, status FROM ai_job WHERE store_id = ? AND job_type = 'PURCHASE_EXECUTE'", storeId);
+        assertThat(job.get("command_id")).isEqualTo(commandId);
+        assertThat(job.get("execution_id")).isNotNull();
+        assertThat(AI.bodies).anyMatch(body -> body.contains(commandId) && body.contains("PURCHASE_EXECUTE"));
+        JsonNode submitted = AI.bodies.stream().map(JSON::readTree).filter(b -> "PURCHASE_EXECUTE".equals(b.get("jobType").asString())).findFirst().orElseThrow();
+        JsonNode params = JSON.readTree(java.nio.file.Files.readString(java.nio.file.Path.of("../contracts/purchase-execute/job.params.json")));
+        assertThat(keys(submitted.get("input"))).isEqualTo(keys(params));
+        String ctx = jdbc.queryForObject("SELECT runtime_context::text FROM execution WHERE purchase_order_id = ?", String.class, queueId);
+        assertThat(JsonPath.<Number>read(ctx, "$.commands[0].jobId").longValue()).isEqualTo(((Number) job.get("ai_job_id")).longValue());
+    }
+
+    @Test
+    void 워커_토큰_API_는_명령_본문과_그_명령_토큰을_준다() throws Exception {
+        connectSaebyeok();
+        long queueId = saebyeokQueue();
+        user(post(orders + "/" + queueId + "/checkouts")).andExpect(status().isCreated());
+        String commandId = JSON.readTree(EXECUTOR.received.get(0).body()).get("commandId").asString();
+        long jobId = jdbc.queryForObject("SELECT ai_job_id FROM ai_job WHERE store_id = ? AND job_type = 'PURCHASE_EXECUTE'", Long.class, storeId);
+
+        String body = mvc.perform(get("/internal/ai-jobs/" + jobId + "/commands/" + commandId + "/token").header("X-Internal-Token", "test-internal-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.commandId").value(commandId))
+                .andExpect(jsonPath("$.command.type").value("CREATE_CHECKOUT"))
+                .andExpect(jsonPath("$.command.payload.items.length()").value(2))
+                .andExpect(jsonPath("$.expiresAt").isString())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode contract = JSON.readTree(java.nio.file.Files.readString(java.nio.file.Path.of("../contracts/purchase-execute/token.response.json")));
+        assertThat(keys(JSON.readTree(body))).isEqualTo(keys(contract));
+        assertThat(keys(JSON.readTree(body).get("command"))).isEqualTo(keys(contract.get("command")));
+        String workerToken = JSON.readTree(body).get("commandToken").asString();
+        assertThat(workerToken).isNotEqualTo(EXECUTOR.received.get(0).token());
+        mvc.perform(get("/executor/commands/" + commandId + "/mall-session").header("X-Command-Token", workerToken)).andExpect(status().isOk());
+
+        // 다른 명령 · 사용자 토큰은 안 된다
+        mvc.perform(get("/internal/ai-jobs/" + jobId + "/commands/" + UUID.randomUUID() + "/token").header("X-Internal-Token", "test-internal-token"))
+                .andExpect(status().isNotFound());
+        // 결과를 받은 명령은 409
+        commandTokens.markFinished(UUID.fromString(commandId));
+        mvc.perform(get("/internal/ai-jobs/" + jobId + "/commands/" + commandId + "/token").header("X-Internal-Token", "test-internal-token"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("COMMAND_FINISHED"));
+    }
+
+    @Test
+    void 주문서_AI_작업도_기한이_지나면_시간_초과로_닫힌다() throws Exception {
+        connectSaebyeok();
+        long queueId = saebyeokQueue();
+        user(post(orders + "/" + queueId + "/checkouts")).andExpect(status().isCreated());
+        jdbc.update("UPDATE ai_job SET expires_at = now() - interval '1 minute' WHERE store_id = ? AND job_type = 'PURCHASE_EXECUTE'", storeId);
+
+        agentJobExpireJob.expireOverdue(Instant.now());
+
+        Map<String, Object> job = jdbc.queryForMap("SELECT status, error_code FROM ai_job WHERE store_id = ? AND job_type = 'PURCHASE_EXECUTE'", storeId);
+        assertThat(job.get("status")).isEqualTo("FAILED");
+        assertThat(job.get("error_code")).isEqualTo("TIMED_OUT");
+    }
+
+    private static java.util.Set<String> keys(JsonNode node) {
+        java.util.Set<String> keys = new java.util.TreeSet<>();
+        node.propertyNames().forEach(keys::add);
+        return keys;
     }
 }

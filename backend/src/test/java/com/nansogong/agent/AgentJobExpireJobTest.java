@@ -67,16 +67,17 @@ class AgentJobExpireJobTest {
     }
 
     @Test
-    void 기한_전_끝난_작업_발주_실행은_그대로() {
+    void 기한_전_끝난_작업은_그대로_주문서_작업도_기한이_지나면_닫는다() {
         Long notYet = job(AgentJobType.RECIPE_DRAFT, "recipe-draft:menu:1", now.plusSeconds(60));
         Long done = job(AgentJobType.RECIPE_DRAFT, "recipe-draft:menu:2", now.minusSeconds(60));
         jdbc.update("UPDATE ai_job SET status = 'SUCCEEDED', finished_at = now() WHERE ai_job_id = ?", done);
-        Long execute = job(AgentJobType.PURCHASE_EXECUTE, "purchase-execute:1", now.minusSeconds(60));
+        Long execute = job(AgentJobType.PURCHASE_EXECUTE, "purchase-checkout:1", now.minusSeconds(60));
 
-        assertThat(expireJob.expireOverdue(now)).isZero();
+        assertThat(expireJob.expireOverdue(now)).isEqualTo(1);
         assertThat(row(notYet)).containsEntry("status", "PENDING");
         assertThat(row(done)).containsEntry("status", "SUCCEEDED").containsEntry("error_code", null);
-        assertThat(row(execute)).containsEntry("status", "PENDING");   // 주문이 나갔을 수 있어서 실패로 닫지 않는다
+        // 주문서 AI 작업은 결제하지 않으므로(#408 · #457) 다른 작업처럼 시간 초과로 닫는다. 주문서 결과는 실행기 보고가 기준
+        assertThat(row(execute)).containsEntry("status", "FAILED").containsEntry("error_code", "TIMED_OUT");
     }
 
     @Test
