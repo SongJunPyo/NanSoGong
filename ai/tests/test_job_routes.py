@@ -1,11 +1,16 @@
 """작업 API (Spring → Python): 내부 토큰 · 접수 중복 · 입력 검증 · 조회 · 취소."""
 
+import json
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from app.config import Settings, get_settings
+from app.jobs.handlers import JOB_INPUTS
 from app.jobs.routes import get_registry
+from app.models.job import JobType
 from app.main import app
 from app.security import INTERNAL_TOKEN_HEADER
 
@@ -85,11 +90,37 @@ def test_unknown_input_fields_are_dropped(client, registry):
     assert registry.get(1).input == {"menuName": "딸기라떼"}
 
 
-def test_job_type_without_graph_is_rejected(client):
+def test_job_type_without_graph_is_rejected(client, monkeypatch):
+    # 지금은 모든 작업 종류에 그래프가 있다. 접수 목록에서 하나를 빼서 거절 경로를 본다
+    monkeypatch.delitem(JOB_INPUTS, JobType.PURCHASE_EXECUTE)
+
     response = client.post("/jobs", json=body(job_type="PURCHASE_EXECUTE"), headers=AUTH)
 
     assert response.status_code == 400
     assert response.json()["code"] == "UNSUPPORTED_JOB_TYPE"
+
+
+def contract_json(folder: str, name: str) -> dict:
+    return json.loads((Path(__file__).resolve().parents[2] / "contracts" / folder / name).read_text(encoding="utf-8"))
+
+
+def test_purchase_execute_job_is_accepted_with_checkout_command(client, registry):
+    job_input = contract_json("purchase-execute", "job.input.json")
+
+    response = client.post("/jobs", json={"jobId": 1, "jobType": "PURCHASE_EXECUTE", "workflowKey": "CHECKOUT:1",
+                                          "input": job_input}, headers=AUTH)
+
+    assert response.status_code == 202
+    assert registry.get(1).input == job_input
+
+
+def test_purchase_execute_job_with_lookup_command_is_rejected(client):
+    job_input = {"command": contract_json("executor", "command.lookup-product.json")}
+
+    response = client.post("/jobs", json={"jobId": 1, "jobType": "PURCHASE_EXECUTE", "workflowKey": "CHECKOUT:1",
+                                          "input": job_input}, headers=AUTH)
+
+    assert (response.status_code, response.json()["code"]) == (400, "INVALID_JOB_INPUT")
 
 
 def purchase_job(job_input):

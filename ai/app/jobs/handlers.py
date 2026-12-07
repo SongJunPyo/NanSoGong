@@ -8,18 +8,22 @@ JOB_INPUTS 에 없는 종류는 접수 API 가 400 UNSUPPORTED_JOB_TYPE 으로 �
 
 import logging
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Annotated, Any, Protocol
 
+import httpx
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, Field, RootModel
 
+from app.browser_loop import StepPicker
 from app.clients.spring import SpringClient
-from app.graphs import coupon, home_analysis, menu_improve, purchase, purchase_item, sales_analysis
+from app.graphs import coupon, home_analysis, menu_improve, purchase, purchase_execute, purchase_item, sales_analysis
 from app.graphs.recipe import ENTRY_NODE, GRAPH_VERSION, DraftWriter, RecipeOutcome, build_recipe_graph
 from app.models.coupon import CouponJobInput
 from app.models.home_analysis import HomeAnalysisJobInput
 from app.models.job import JobErrorCode, JobStatus, JobType
 from app.models.menu_improve import MenuImproveJobInput
+from app.models.purchase_execute import PurchaseExecuteJobInput
 from app.models.purchase_item import ItemPurchaseJobInput
 from app.models.recipe import NewMenuJobInput, RecipeJobInput
 from app.models.sales_analysis import SalesAnalysisJobInput
@@ -43,6 +47,7 @@ JOB_INPUTS: dict[JobType, type[BaseModel]] = {
     JobType.MENU_IMPROVE_SUGGEST: MenuImproveJobInput,
     JobType.COUPON_SUGGEST: CouponJobInput,
     JobType.PURCHASE_SUGGEST: ItemPurchaseJobInput,
+    JobType.PURCHASE_EXECUTE: PurchaseExecuteJobInput,
     JobType.OPERATIONS_ANALYSIS: OperationsAnalysisJobInput,
 }
 
@@ -67,6 +72,8 @@ class JobHandler(Protocol):
     entry_node: str                             # 첫 진행 보고에 쓰는 단계
     graph_version: str                          # LangSmith 메타데이터 graphVersion
     trace_tag: str                              # LangSmith 태그 (업무 이름). 예: recipe
+    # (선택) lease: timedelta. 노드 하나가 워커 기본 임대 기한(jobs/worker.py LEASE)보다 오래 걸리는 작업만 둔다.
+    # 워커는 그래프를 시작할 때 이 기한으로 늘린다 (그동안 다른 워커가 같은 작업을 집지 않게)
 
     def build_graph(self, checkpointer) -> CompiledStateGraph: ...
 
@@ -248,6 +255,50 @@ class PurchaseSuggestHandler:
             )
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.GENERATION_FAILED.value)
         raise ValueError(f"발주 제안 그래프가 결과 없이 끝났습니다: {outcome!r}")
+
+
+# 주문서 만들기 끝난 이유 → 작업 실패 코드. 업무 결과(주문서 · 발주 상태)는 실행기 보고가 기준이고 이 코드는 기록용이다
+EXECUTE_ERRORS = {
+    purchase_execute.ExecuteOutcome.STEP_LIMIT: JobErrorCode.STEP_LIMIT,
+    purchase_execute.ExecuteOutcome.PAGE_ERROR: JobErrorCode.PAGE_ERROR,
+    purchase_execute.ExecuteOutcome.COMMAND_ENDED: JobErrorCode.COMMAND_ENDED,
+    purchase_execute.ExecuteOutcome.PICK_FAILED: JobErrorCode.GENERATION_FAILED,
+    purchase_execute.ExecuteOutcome.BROWSER_ERROR: JobErrorCode.BROWSER_ERROR,
+    purchase_execute.ExecuteOutcome.EXECUTOR_NOT_CONFIGURED: JobErrorCode.EXECUTOR_NOT_CONFIGURED,
+}
+
+
+class PurchaseExecuteHandler:
+    """주문서 만들기 (#40): 실행기 브라우저를 조작해 주문서까지 간다. 입력은 실행기에 보낸 CREATE_CHECKOUT 명령이다."""
+
+    entry_node = purchase_execute.ENTRY_NODE
+    graph_version = purchase_execute.GRAPH_VERSION
+    trace_tag = "purchase-execute"
+    # 조작 루프(상한 300초) + 마지막 모델 호출(재시도 포함) · 브라우저 요청이 노드 하나 안에서 5분을 넘길 수 있다.
+    # 워커가 죽으면 이어받기까지 이만큼 걸리지만, 그때는 명령이 만료돼 이어받아도 할 일이 없다
+    lease = timedelta(minutes=15)
+
+    def __init__(self, spring: SpringClient, picker: StepPicker, executor_url: str,
+                 transport: httpx.BaseTransport | None = None):
+        self._spring = spring
+        self._picker = picker
+        self._executor_url = executor_url
+        self._transport = transport             # 테스트에서 가짜 실행기를 넣을 때만
+
+    def build_graph(self, checkpointer) -> CompiledStateGraph:
+        return purchase_execute.build_purchase_execute_graph(
+            self._spring, self._picker, self._executor_url, checkpointer=checkpointer, transport=self._transport)
+
+    def initial_state(self, start: JobStart) -> dict[str, Any]:
+        command = PurchaseExecuteJobInput.model_validate(start.input).command
+        return {"job_id": start.job_id, "command": command.model_dump(mode="json")}
+
+    def result(self, state: dict[str, Any]) -> JobResult:
+        outcome = purchase_execute.ExecuteOutcome(state["outcome"])
+        if outcome == purchase_execute.ExecuteOutcome.CHECKOUT_REACHED:
+            return JobResult(JobStatus.SUCCEEDED)
+        logger.warning("작업 %s: 주문서까지 가지 못함 (%s, 요청 %s번)", state["job_id"], outcome.value, state.get("steps"))
+        return JobResult(JobStatus.FAILED, error_code=EXECUTE_ERRORS[outcome].value)
 
 
 class SalesAnalysisHandler:

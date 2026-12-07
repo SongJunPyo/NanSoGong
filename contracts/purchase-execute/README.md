@@ -18,6 +18,22 @@ Python(`ai/tests/test_purchase_execute_contracts.py`)이 이 파일들로 모양
 - 토큰은 넣지 않습니다. 작업 입력은 작업 저장소에 남기 때문입니다. 명령 본문에는 비밀값이 없습니다 ([실행기 계약 공통](../executor/README.md#공통): 배송지 · 로그인 세션 등은 명령에 넣지 않는다).
 - `CREATE_CHECKOUT` 이 아닌 명령이면 접수 400 `INVALID_JOB_INPUT` 입니다.
 
+## 작업 결과
+
+| 상태 | `errorCode` | 뜻 |
+|---|---|---|
+| `SUCCEEDED` | — | 주문서 화면에 도착해 실행기가 명령을 끝냈다 |
+| `FAILED` | `STEP_LIMIT` · `PAGE_ERROR` | 행동 횟수 · 시간 상한, 쇼핑몰 화면을 연달아 열지 못함 (또는 보여 주면 안 되는 화면을 받음) |
+| `FAILED` | `COMMAND_ENDED` | 실행기가 먼저 명령을 끝냄 (만료 · 로그인 실패) 또는 토큰을 받지 않음 |
+| `FAILED` | `BROWSER_ERROR` | 조작 중 실행기 연결 · 모델 호출 오류 |
+| `FAILED` | `GENERATION_FAILED` | 모델이 연달아 형식에 맞는 행동을 주지 못함 |
+| `FAILED` | `EXECUTOR_NOT_CONFIGURED` | 워커에 실행기 주소(`EXECUTOR_BASE_URL`)가 없음 |
+| `FAILED` | `SPRING_REJECTED` | 토큰 API 가 `404` · `409` |
+
+- 작업 결과는 기록용입니다. 주문서 · 발주 · 실행 상태는 Spring 이 **실행기 결과 보고**로만 바꿉니다 (실행기 결과가 더 정확하다: 주문서 대조는 실행기가 한다). 예: 마지막 [주문하기] 응답이 끊기면 주문서가 만들어졌어도 작업은 `BROWSER_ERROR` 일 수 있다.
+- **조작을 시작한 뒤에는 다시 시도하지 않습니다.** 다시 하면 첫 상품부터 또 담아 사장님 장바구니에 같은 상품이 두 번 남습니다 (실행기는 주문서를 `SCOPE_MISMATCH` 로 막지만 장바구니는 그대로다). 토큰 받기의 일시 오류만 다시 시도합니다 (최대 3번).
+- 조작이 5분을 넘길 수 있어 이 작업은 워커 임대 기한을 15분으로 잡습니다 (`app/jobs/handlers.py` `PurchaseExecuteHandler.lease`). 그래서 조작 중 워커가 재시작되면(배포 등) 최대 15분 뒤에 다른 워커가 이어받고, 그때는 대개 명령이 끝나 있어 `COMMAND_ENDED` · `SPRING_REJECTED` 로 끝납니다.
+
 ## 토큰 받기
 
 `GET /internal/ai-jobs/{jobId}/commands/{commandId}/token` (`X-Internal-Token`)

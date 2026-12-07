@@ -218,6 +218,7 @@ services:
       AI_DATABASE_URL: ${AI_DATABASE_URL:-}
       SPRING_BASE_URL: ${SPRING_BASE_URL:-http://app:8080}
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
+      EXECUTOR_BASE_URL: ${EXECUTOR_BASE_URL:-}     # 브라우저 실행기 (주문서 만들기 작업, #40). 비우면 그 작업만 실패
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       AI_MODEL: ${AI_MODEL:-claude-haiku-5-5}
       AI_PROVIDER: ${AI_PROVIDER:-anthropic}       # openai 로 바꾸면 OPENAI_API_KEY · OPENAI_MODEL 필요 (.env.example)

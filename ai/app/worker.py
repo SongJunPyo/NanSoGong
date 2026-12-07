@@ -7,6 +7,7 @@
   LLM 은 AI_PROVIDER 로 고른다: anthropic(기본, ANTHROPIC_API_KEY · AI_MODEL 선택) · openai(OPENAI_API_KEY · OPENAI_MODEL 필수)
   LangSmith 추적을 켜면(LANGSMITH_TRACING=true) LANGSMITH_API_KEY 도 필요하다.
   하나라도 없으면 이름만 알려 주고 바로 끝낸다 (값은 출력하지 않는다).
+  실행기 주소(EXECUTOR_BASE_URL)는 주문서 만들기 작업만 쓴다. 없어도 워커는 뜨고 그 작업만 FAILED 로 끝난다.
 - 지표: Prometheus 가 읽는 포트 9101 (app/metrics.py, LLM 토큰 · 호출 시간). 밖에 열지 않는다.
 - 로그는 표준 출력 JSON 한 줄씩 (app/logs.py). 작업을 처리하는 동안은 jobId · traceId 가 붙는다.
 - 표는 만들지 않는다. 배포할 때 python -m app.db.migrate 를 먼저 돌린다.
@@ -27,6 +28,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.postgres import PostgresSaver
 
+from app.browser_picker import LlmStepPicker
 from app.clients.spring_http import HttpSpringClient
 from app.config import AiProvider, Settings, get_settings
 from app.db.pool import make_pool
@@ -41,6 +43,7 @@ from app.jobs.handlers import (
     HomeAnalysisHandler,
     MenuImproveSuggestHandler,
     NewMenuSuggestHandler,
+    PurchaseExecuteHandler,
     PurchaseSuggestHandler,
     RecipeDraftHandler,
     SalesAnalysisHandler,
@@ -151,6 +154,8 @@ def build_worker(settings: Settings) -> tuple[Worker, Callable[[], None]]:
         JobType.MENU_IMPROVE_SUGGEST: MenuImproveSuggestHandler(spring, LlmImproveWriter(chat_model, format_errors)),
         JobType.COUPON_SUGGEST: CouponSuggestHandler(spring, LlmConditionWriter(chat_model, format_errors)),
         JobType.PURCHASE_SUGGEST: PurchaseSuggestHandler(spring, LlmCandidatePicker(chat_model, format_errors)),
+        JobType.PURCHASE_EXECUTE: PurchaseExecuteHandler(
+            spring, LlmStepPicker(chat_model, format_errors), settings.executor_base_url),
         # 운영 분석은 작업 종류 하나를 입력의 scope 로 나눈다
         JobType.OPERATIONS_ANALYSIS: ScopedHandlers({
             "SALES": SalesAnalysisHandler(spring, LlmAnalysisWriter(chat_model, format_errors)),
