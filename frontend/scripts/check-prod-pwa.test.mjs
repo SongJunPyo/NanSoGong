@@ -3,11 +3,10 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { checkPwaAssets } from './check-prod-pwa.mjs'
+import { checkPwaAssets, expectedFavicon } from './check-prod-pwa.mjs'
 
 const assetDir = fileURLToPath(new URL('../public/', import.meta.url))
-const indexHtml = await readFile(join(assetDir, '..', 'index.html'), 'utf8')
-const favicon = indexHtml.match(/<link\b[^>]*rel=["']icon["'][^>]*href=["']\/([^"']+)["']/i)[1]
+const favicon = await expectedFavicon(assetDir)
 const pageHtml = (faviconHref) => `<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/${faviconHref}"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="theme-color" content="#0067ac">`
 const manifest = JSON.stringify({
   theme_color: '#0067ac',

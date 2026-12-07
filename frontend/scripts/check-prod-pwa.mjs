@@ -23,16 +23,13 @@ async function getBytes(baseUrl, path, fetchImpl, fresh = false) {
   return Buffer.from(await response.arrayBuffer())
 }
 
+const FAVICON_LINK = /<link\b[^>]*rel=["']icon["'][^>]*href=["']\/([^"']+)["']/i
+
 // 저장소 index.html 의 favicon 경로를 기준으로 삼는다 (아이콘 파일이 바뀌어도 이 스크립트를 고치지 않게)
-async function expectedFavicon(assetDir) {
-  const source = await readFile(join(assetDir, '..', 'index.html'), 'utf8')
-  const href = source.match(/<link\b[^>]*rel=["']icon["'][^>]*href=["']\/([^"']+)["']/i)?.[1]
+export async function expectedFavicon(assetDir) {
+  const href = (await readFile(join(assetDir, '..', 'index.html'), 'utf8')).match(FAVICON_LINK)?.[1]
   if (!href) throw new Error('저장소 index.html: favicon 링크를 찾지 못했습니다')
   return href
-}
-
-function escapeRegExp(text) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 async function checkResource(baseUrl, path, fetchImpl) {
@@ -46,7 +43,7 @@ export async function checkPwaAssets(baseUrl = DEFAULT_URL, assetDir = ASSET_DIR
   const html = (await checkResource(baseUrl, '/', fetchImpl)).toString('utf8')
   if (!/<link\b[^>]*rel=["']manifest["'][^>]*>/i.test(html)) throw new Error('HTML: 매니페스트 링크가 없습니다')
   const favicon = await expectedFavicon(assetDir)
-  if (!new RegExp(`<link\\b[^>]*rel=["']icon["'][^>]*href=["']/${escapeRegExp(favicon)}["']`, 'i').test(html)) {
+  if (html.match(FAVICON_LINK)?.[1] !== favicon) {
     throw new Error(`HTML: favicon 링크가 저장소 index.html 의 /${favicon} 과 다릅니다`)
   }
   if (!/<link\b[^>]*rel=["']apple-touch-icon["'][^>]*href=["']\/apple-touch-icon\.png["']/i.test(html)) {
