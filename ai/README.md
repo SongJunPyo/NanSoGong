@@ -95,9 +95,16 @@ python -m evals.home_analysis --repetitions 1     # 홈 분석. 입력마다 1�
 
 - 필요한 것: 모델 키 · `AI_MODEL`, `LANGSMITH_API_KEY` (환경변수 또는 저장소 `.env`). Spring 은 가짜다 (데이터셋의 맥락을 그대로 돌려준다)
 - 입력은 업무마다 계약 예시와 `evals/data/<업무>/*.json` (로컬 데모 데이터로 돌린 실제 작업의 맥락. 파일 하나 = `{ "name", "context" }`). 매출 분석의 단계(통합 · 원인 진단 · 운영 제안)는 맥락의 `workflow`, 홈 분석의 기준 날짜는 맥락의 `businessDate` 를 따른다
-- 🚨 `evals/data/` 는 저장소에 올리지 않는다 (`.gitignore`). 평가하는 사람이 따로 가진다. 파일이 없으면 입력이 계약 예시뿐이라, 이미 만든 데이터셋과 대조에서 멈춘다
-- 데이터셋 `nansogong-<업무>-v<DATASET_VERSION>` 이 LangSmith 에 없으면 입력으로 만든다. 있으면 입력이 같은지 대조하고, 다르면 멈춘다 (종료 코드 2). 입력 파일이나 계약 예시(`contracts/<업무>/context.response.json`)가 바뀌어 멈추면 그 업무 파일의 `DATASET_VERSION` 을 올린다. 데이터셋이 바뀌면 이전 실험과는 비교할 수 없다
-- 입력 파일에는 개인정보가 없어야 한다. `tests/test_evals_<업무>.py` 가 추적 점검과 같은 검사로 확인한다 (그 PC 에 있는 파일만. CI 는 계약 예시만 본다)
+- 🚨 `evals/data/` 는 저장소에 올리지 않는다 (`.gitignore`). 평가하는 사람이 따로 가진다
+- 데이터셋 `nansogong-<업무>-v<DATASET_VERSION>` 이 LangSmith 에 없으면 입력으로 만든다. 있으면 입력이 같은지 대조한다. 멈출 때(종료 코드 2)는 안내를 따른다
+
+  | 안내 | 할 일 |
+  |---|---|
+  | 입력 파일이 없습니다 · 일부 없습니다 | 빠진 입력 파일을 받아 넣는다. `DATASET_VERSION` 은 올리지 않는다 (올리면 입력이 빠진 데이터셋이 생긴다) |
+  | 입력이 지금 입력 파일과 다릅니다 | 입력 파일이나 계약 예시(`contracts/<업무>/context.response.json`)가 바뀐 것이다. 그 업무 파일의 `DATASET_VERSION` 을 올린다. 데이터셋이 바뀌면 이전 실험과는 비교할 수 없다 |
+  | 개인정보 · 비밀값으로 보이는 곳이 있어 올리지 않습니다 | 데이터셋 예시는 마스킹을 거치지 않고 올라가서, 올리기 전에 추적 점검과 같은 검사를 한다. 걸린 입력 파일을 고친다 |
+
+- `tests/test_evals_<업무>.py` 도 같은 개인정보 검사를 한다 (그 PC 에 있는 파일만. CI 는 계약 예시만 본다)
 - 쿠폰 제안처럼 검사를 Spring 이 하는 업무는 가짜 Spring 으로 잴 수 없어 아직 없다
 - 결과는 LangSmith → Datasets & Experiments 에서 실험끼리 비교한다. 실험 메타데이터에 모델 이름 · `graphVersion` 이 남는다
 

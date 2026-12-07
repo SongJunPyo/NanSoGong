@@ -47,6 +47,7 @@ def main() -> int:
         title="홈 AI 운영 분석",
         dataset=DATASET,
         examples=EXAMPLES,
+        data_dir=DATA,
         metadata_for=lambda example: {"name": example["name"]},
         experiment_prefix="home-analysis",
         graph_version=GRAPH_VERSION,

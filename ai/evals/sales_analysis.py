@@ -64,6 +64,7 @@ def main() -> int:
         title="매출 AI 분석",
         dataset=DATASET,
         examples=EXAMPLES,
+        data_dir=DATA,
         metadata_for=lambda example: {"name": example["name"], "stage": workflow_request(example["context"])["stage"]},
         experiment_prefix="sales-analysis",
         graph_version=GRAPH_VERSION,

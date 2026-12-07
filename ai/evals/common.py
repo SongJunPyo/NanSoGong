@@ -3,6 +3,7 @@
 - 실제로 부르는 것: 모델(.env 의 AI_PROVIDER · AI_MODEL · 키)과 LangSmith(.env 의 LANGSMITH_API_KEY). Spring 은 가짜다
   (업무별 tests/*_fakes.py: 데이터셋의 맥락을 그대로 돌려주고 저장은 기록만 한다)
 - 추적은 마스킹 Client(app.tracing.make_client)로만 보낸다. 그래프 안의 LangChain 추적도 같은 Client 를 이어받는다
+- 데이터셋 예시는 마스킹을 거치지 않고 올라간다. 그래서 LangSmith 를 부르기 전에 입력을 추적 점검(find_leaks)으로 검사해 걸리면 멈춘다
 - 데이터셋이 LangSmith 에 없으면 입력(examples)으로 만든다. 있으면 입력이 같은지 대조하고, 다르면 멈춘다.
   업무별 입력(계약 예시 · evals/data/<업무>/*.json)이 바뀌면 그 업무의 DATASET_VERSION 을 올려 새 데이터셋을 만든다
 - 채점은 그래프의 결과만 본다 (과금 없음): 첫 응답 통과 · 다시 쓰기 횟수 · 최종 성공. 토큰 · 시간은 LangSmith 가 기록한다.
@@ -19,8 +20,9 @@ from typing import Any
 
 from app.config import Settings
 from app.graphs.sales_analysis import AnalysisOutcome
-from app.tracing import make_client
+from app.tracing import make_client, mask
 from app.worker import FORMAT_ERRORS, api_key, build_chat_model
+from scripts.check_traces import find_leaks
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 Target = Callable[[dict], dict]
@@ -93,19 +95,46 @@ def averages(rows: list[dict]) -> dict[str, float]:
     return {key: sum(values) / len(values) for key, values in scores.items()}
 
 
+def leaks_in(examples: list[dict]) -> list[str]:
+    """입력에서 개인정보 · 비밀값으로 보이는 곳 (입력 이름 · 칸 위치 · 검사 종류. 값은 넣지 않는다). 빈 목록이면 통과.
+
+    데이터셋 예시는 마스킹 Client 의 마스킹을 거치지 않고 그대로 올라가서, 올리기 전에 추적 점검과 같은 검사를 한다.
+    """
+    # 입력 이름도 검사 대상이라 이름은 가려서 쓴다
+    return [f"{mask(example['name'])}: {path} ({kind})" for example in examples for path, kind in find_leaks(example)]
+
+
+def dataset_problem(dataset: str, remote: list[dict], local: list[dict], has_data_files: bool) -> str | None:
+    """LangSmith 데이터셋을 이대로 쓰면 안 되는 이유. None 이면 써도 된다 (비어 있으면 새로 채운다).
+
+    입력 파일이 없거나 일부만 있는 사람에게 버전을 올리라고 하면 입력이 빠진 데이터셋이 새로 생긴다. 그 경우는 따로 안내한다.
+    """
+    if not has_data_files:                      # 계약 예시뿐이다. 새 데이터셋을 만들 때도 막는다
+        return "evals/data/ 입력 파일이 없습니다. 입력 파일을 받아 넣으세요 (DATASET_VERSION 을 올리지 마세요)"
+    if not remote or same_inputs(remote, local):
+        return None
+    local_names, remote_names = {e["name"] for e in local}, {e["name"] for e in remote}
+    if local_names < remote_names:
+        return (f"입력 파일이 일부 없습니다 (LangSmith 데이터셋 {dataset} 은 {len(remote_names)}개, 이 PC 는 {len(local_names)}개). "
+                "빠진 파일을 받아 넣으세요 (DATASET_VERSION 을 올리지 마세요)")
+    return f"LangSmith 데이터셋 {dataset} 의 입력이 지금 입력 파일과 다릅니다. DATASET_VERSION 을 올리세요"
+
+
 def run_eval(
     *,
     title: str,
     dataset: str,
     examples: list[dict],
+    data_dir: Path,
     metadata_for: Callable[[dict], dict],
     experiment_prefix: str,
     graph_version: str,
     target_for: Callable[[Any, tuple[type[Exception], ...]], Target],
 ) -> int:
-    """명령줄을 읽고 데이터셋 준비 → 평가 → 평균 출력. 종료 코드를 돌려준다 (0 끝남 · 2 하지 못함).
+    """명령줄을 읽고 입력 검사 → 데이터셋 준비 → 평가 → 평균 출력. 종료 코드를 돌려준다 (0 끝남 · 2 하지 못함).
 
-    metadata_for: 입력 하나 → 데이터셋 예시의 메타데이터. target_for: (모델, 형식 오류) → 대상 함수.
+    data_dir: 업무의 입력 파일 폴더 (evals/data/<업무>). metadata_for: 입력 하나 → 데이터셋 예시의 메타데이터.
+    target_for: (모델, 형식 오류) → 대상 함수.
     """
     parser = argparse.ArgumentParser(description=f"{title} 품질 평가 (실제 모델, 과금)")
     parser.add_argument("--repetitions", type=int, default=3, help="입력마다 몇 번 돌릴지 (모델 답이 매번 달라서)")
@@ -117,12 +146,18 @@ def run_eval(
         print("모델 키와 LANGSMITH_API_KEY 가 필요합니다 (환경변수 또는 저장소 .env)")
         return 2
 
+    leaks = leaks_in(examples)
+    if leaks:                                   # LangSmith 를 부르기 전에 멈춘다
+        print("입력에 개인정보 · 비밀값으로 보이는 곳이 있어 올리지 않습니다:", *leaks, sep="\n  ")
+        return 2
+
     client = make_client(settings.langsmith_api_key.get_secret_value())
     if not client.has_dataset(dataset_name=dataset):
         client.create_dataset(dataset, description=f"{title} 평가 입력 (Spring 맥락 응답, #472)")
     remote = [example.inputs for example in client.list_examples(dataset_name=dataset)]
-    if remote and not same_inputs(remote, examples):
-        print(f"LangSmith 데이터셋 {dataset} 의 입력이 지금 입력 파일과 다릅니다. DATASET_VERSION 을 올리세요")
+    problem = dataset_problem(dataset, remote, examples, has_data_files=any(data_dir.glob("*.json")))
+    if problem:
+        print(problem)
         return 2
     if not remote:                              # 처음이거나, 만들다 실패해 빈 데이터셋만 남은 경우
         client.create_examples(
