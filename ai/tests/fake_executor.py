@@ -1,16 +1,17 @@
-"""테스트용 가짜 실행기 + 메모리 쇼핑몰 (#38). 네트워크 · 실제 주문 없이 발주 그래프(#39 · #40)를 돌린다.
+"""테스트용 가짜 실행기 + 메모리 쇼핑몰 (#38 · #459). 네트워크 · 실제 주문 없이 발주 그래프를 돌린다.
 
 실행기 계약(contracts/executor/, app/models/executor.py)대로 명령을 받아 결과를 돌려준다.
 - 명령 수신: handle(command, now)
-- 처리 기록: received(받은 명령, 재전송 포함) · orders(쇼핑몰에 실제로 들어간 주문) · reports(보낸 결과)
-- 결과 보고: 결과를 reports 에 쌓는다 (Spring 으로 보고하는 것을 흉내)
-- 같은 commandId 재전송: 계약 README "같은 명령 재전송" 규칙을 따른다 (주문만 처음 결과를 돌려준다)
-- 매장별로 주문 내역을 따로 둔다: LIST_ORDERS 는 명령을 보낸 매장(storeId)의 주문만 돌려준다
-- 최종 주문 직전에 주문할 품목(재고 있음)의 판매자 · 도착 기한을 승인 범위와 다시 비교한다 (다르면 SCOPE_MISMATCH)
-- 한계: 로그인 · 조회 오류 상황(auth_error · lookup_error)은 모든 매장이 하나를 같이 쓴다 (실제로는 매장마다 계정이 따로)
+- 처리 기록: received(받은 명령, 재전송 포함) · checkouts(만든 주문서) · orders(결제로 생긴 주문) · reports(보낸 결과)
+- 실행기는 주문서까지만 만든다 (#457). 결제는 사장님이 주문서 링크로 쇼핑몰 화면에서 한다 → pay() 로 흉내 낸다
+- 같은 commandId 재전송: 성공한 CREATE_CHECKOUT 은 같은 주문서를 돌려준다. 실패였으면 다시 처리한다 (아무것도 만들지 않았으므로)
+- 같은 실행(executionId)으로 새 주문서를 만들면 결제 안 된 이전 주문서는 만료된다 (두 링크를 모두 결제하지 않게)
+- 매장(계정)별로 주문서 · 주문 내역을 따로 둔다: 다른 매장의 주문서는 결제할 수 없고, LIST_ORDERS 는 그 매장 주문만 돌려준다
+- 주문서를 만들기 전에 담을 품목(재고 있음)의 판매자 · 도착 기한 · 금액을 승인 범위와 비교한다 (다르면 SCOPE_MISMATCH)
+- 한계: 로그인 · 조회 오류 · 조작 상한 상황(auth_error · lookup_error · step_limit)은 모든 매장이 하나를 같이 쓴다
 
 목업 쇼핑몰(mock/mappings/shop.json)과 다른 점
-- 상태를 기억한다: 주문하면 주문 내역에 남는다. 그래서 "응답 유실 → 주문 내역 확인 → 재주문 안 함" 흐름을 테스트할 수 있다
+- 상태를 기억한다: 결제하면 주문 내역에 남는다. 그래서 "주문서 → 사장님 결제 → 주문 내역으로 결제 확인" 흐름을 테스트할 수 있다
 - 검색은 상품 이름에 검색어가 들어간 것만 돌려준다 (목업은 검색어와 무관하게 원두 3개)
 상품 4개 · 가격 · 배송비 · 도착일은 목업 쇼핑몰 기본 응답과 같다 (tests/test_fake_executor.py 가 확인한다).
 """
@@ -22,6 +23,9 @@ from uuid import UUID
 
 from app.models.executor import (
     RESULT_ADAPTER,
+    Checkout,
+    CheckoutLine,
+    CreateCheckoutCommand,
     ExecutorCommand,
     ExecutorResult,
     ListOrdersCommand,
@@ -29,16 +33,14 @@ from app.models.executor import (
     Order,
     OrderStatus,
     PaymentStatus,
-    PlaceOrderCommand,
     ResultErrorCode,
     ResultStatus,
     SearchProductsCommand,
 )
 
 KST = timezone(timedelta(hours=9))              # 한국 시간 (서머타임 없음). 도착 예정일을 한국 날짜로 센다
-
-# 다시 보내면 다시 처리하는 일시 오류 (주문이 나가지 않았다)
-TEMPORARY_ERRORS = {ResultErrorCode.AUTH_REQUIRED, ResultErrorCode.SESSION_EXPIRED, ResultErrorCode.LOOKUP_ERROR}
+CHECKOUT_TTL = timedelta(minutes=30)            # 주문서 만료 (#457)
+CHECKOUT_URL = "https://fake-mall.example.com/checkout/{}"
 
 
 @dataclass(frozen=True)
@@ -101,11 +103,24 @@ def default_catalog() -> list[ShopItem]:
 
 
 @dataclass
+class StoredCheckout:
+    """쇼핑몰 DB에 저장된 주문서 하나. 만든 계정(매장)만 열 수 있고, 한 번만 결제된다."""
+
+    checkout: Checkout
+    store_id: int
+    execution_id: int
+    lines: list[CheckoutLine]                   # 담긴 줄 (재고 있음)
+    replaced: bool = False                      # 같은 실행의 새 주문서가 생겨 더는 결제할 수 없음
+    order_no: str | None = None                 # 결제되면 생긴 주문번호
+
+
+@dataclass
 class FakeExecutor:
     """계약대로 동작하는 가짜 실행기. 아래 칸 · 메서드로 상황을 바꾼다."""
 
     items: dict[str, ShopItem] = field(default_factory=lambda: {i.product_id: i for i in default_catalog()})
-    # 쇼핑몰에 실제로 들어간 주문. 매장(storeId)마다 따로 둔다 (다른 매장 주문을 결과 근거로 쓰지 않게)
+    checkouts: dict[str, StoredCheckout] = field(default_factory=dict)           # checkoutId → 주문서
+    # 결제로 생긴 주문. 매장(storeId)마다 따로 둔다 (다른 매장 주문을 결과 근거로 쓰지 않게)
     orders: defaultdict[int, list[Order]] = field(default_factory=lambda: defaultdict(list))
     received: list[ExecutorCommand] = field(default_factory=list)     # 받은 명령 (같은 명령 재전송 포함)
     reports: list[ExecutorResult] = field(default_factory=list)       # 보낸 결과
@@ -113,12 +128,11 @@ class FakeExecutor:
     # ---------- 상황 ----------
     auth_error: ResultErrorCode | None = None   # AUTH_REQUIRED · SESSION_EXPIRED 면 모든 명령이 NEEDS_AUTH
     lookup_error: bool = False                  # True 면 모든 명령이 FAILED · LOOKUP_ERROR (화면을 못 불러옴)
-    lose_next_order_response: bool = False      # 다음 주문 1번: 주문은 들어가고 응답만 유실 (UNKNOWN · RESPONSE_LOST)
-    hold_next_payment: bool = False             # 다음 주문 1번: 주문은 들어가고 결제 확인이 안 됨 (UNKNOWN · PAYMENT_PENDING)
+    step_limit: bool = False                    # True 면 AI 조작 명령(조회 · 검색 · 주문서)이 FAILED · STEP_LIMIT
 
-    _orders_by_command: dict[UUID, tuple[PlaceOrderCommand, ExecutorResult]] = field(default_factory=dict)
-    _paid_later: dict[str, Order] = field(default_factory=dict)       # 결제 확인 대기 주문 → 확인되면 바뀔 모양
-    _last_order_no: int = 0                                           # 주문번호는 줄지 않는다 (orders 를 고쳐도 겹치지 않게)
+    _checkouts_by_command: dict[UUID, tuple[CreateCheckoutCommand, ExecutorResult]] = field(default_factory=dict)
+    _last_checkout_no: int = 0                  # 주문서 · 주문번호는 줄지 않는다 (테스트가 기록을 고쳐도 겹치지 않게)
+    _last_order_no: int = 0
 
     def log_out(self, code: ResultErrorCode = ResultErrorCode.AUTH_REQUIRED) -> None:
         self.auth_error = code
@@ -141,25 +155,54 @@ class FakeExecutor:
     def all_orders(self) -> list[Order]:
         return [order for orders in self.orders.values() for order in orders]
 
-    def confirm_payment(self, order_no: str) -> None:
-        """결제 확인이 늦게 끝남: 처리 중이던 주문을 결제 완료 주문으로 바꾼다."""
-        paid = self._paid_later.pop(order_no)
-        for store_id, orders in self.orders.items():
-            self.orders[store_id] = [paid if o.order_no == order_no else o for o in orders]
+    # ---------- 사장님 결제 (실행기 밖, 사장님 폰의 쇼핑몰 화면) ----------
+
+    def pay(self, checkout_id: str, now: datetime, store_id: int) -> Order:
+        """사장님이 주문서 링크를 열어 [결제하기]를 누른다. 실제 돈은 나가지 않는다 (데모).
+
+        만든 계정만 열 수 있고, 만료 · 교체된 주문서는 결제할 수 없다. 두 번 눌러도 주문은 1건이다.
+        """
+        stored = self.checkouts.get(checkout_id)
+        if stored is None or stored.store_id != store_id:
+            raise ValueError("이 계정으로 열 수 없는 주문서입니다")
+        if stored.order_no is not None:
+            return next(o for o in self.orders[store_id] if o.order_no == stored.order_no)
+        if stored.replaced or now >= stored.checkout.checkout_expires_at:
+            raise ValueError("만료된 주문서입니다")
+
+        self._last_order_no += 1
+        order = Order.model_validate(
+            {
+                "orderNo": f"ORD-FAKE{self._last_order_no:04d}",
+                "checkoutId": checkout_id,
+                "orderStatus": OrderStatus.ORDERED,
+                "paymentStatus": PaymentStatus.PAID,
+                "deliveryStatus": "PREPARING",
+                "orderedAt": now.isoformat(),
+                "paidAmount": stored.checkout.total_amount,
+                "items": [
+                    {"productId": x.product_id, "optionId": x.option_id, "qty": x.qty, "status": "ORDERED"}
+                    for x in stored.lines
+                ],
+            }
+        )
+        stored.order_no = order.order_no
+        self.orders[store_id].append(order)
+        return order
 
     # ---------- 명령 처리 ----------
 
     def handle(self, command: ExecutorCommand, now: datetime) -> ExecutorResult:
         """명령 하나를 처리하고 결과를 보고한다."""
         self.received.append(command)
-        if isinstance(command, PlaceOrderCommand) and command.command_id in self._orders_by_command:
-            first, result = self._orders_by_command[command.command_id]
-            # 같은 commandId 로 다른 주문을 보내는 것은 부르는 쪽 버그다. 처음 결과로 덮어 숨기지 않는다
+        if isinstance(command, CreateCheckoutCommand) and command.command_id in self._checkouts_by_command:
+            first, result = self._checkouts_by_command[command.command_id]
+            # 같은 commandId 로 다른 내용을 보내는 것은 부르는 쪽 버그다. 처음 결과로 덮어 숨기지 않는다
             assert command == first, f"commandId {command.command_id} 로 다른 내용의 명령이 왔습니다"
         else:
             result = self._to_result(command, now, self._process(command, now))
-            if isinstance(command, PlaceOrderCommand) and result.error_code not in TEMPORARY_ERRORS:
-                self._orders_by_command[command.command_id] = (command, result)   # 중복 주문을 막으려고 기억한다
+            if isinstance(command, CreateCheckoutCommand) and result.status == ResultStatus.SUCCEEDED:
+                self._checkouts_by_command[command.command_id] = (command, result)   # 링크가 둘 생기지 않게
         self.reports.append(result)
         return result
 
@@ -178,6 +221,8 @@ class FakeExecutor:
             return {"status": ResultStatus.NEEDS_AUTH, "errorCode": self.auth_error, "data": None}
         if self.lookup_error:
             return failed(ResultErrorCode.LOOKUP_ERROR)
+        if self.step_limit and not isinstance(command, ListOrdersCommand):     # 주문 내역 확인은 고정 코드
+            return failed(ResultErrorCode.STEP_LIMIT)
 
         if isinstance(command, LookupProductCommand):
             item = self.items.get(command.payload.product_id)
@@ -190,11 +235,11 @@ class FakeExecutor:
             mine = self.orders.get(command.store_id, [])            # 읽기만 할 때 빈 매장 칸을 만들지 않는다
             orders = [o for o in mine if o.ordered_at >= command.payload.ordered_from]
             return succeeded({"orders": [o.model_dump(mode="json") for o in orders]})
-        if isinstance(command, PlaceOrderCommand):
-            return self._place_order(command, now)
+        if isinstance(command, CreateCheckoutCommand):
+            return self._create_checkout(command, now)
         raise AssertionError(f"모르는 명령: {command.type}")
 
-    def _place_order(self, command: PlaceOrderCommand, now: datetime) -> dict:
+    def _create_checkout(self, command: CreateCheckoutCommand, now: datetime) -> dict:
         lines = command.payload.items
         if any(line.product_id not in self.items for line in lines):
             return failed(ResultErrorCode.PRODUCT_NOT_FOUND)
@@ -203,56 +248,46 @@ class FakeExecutor:
             return failed(ResultErrorCode.SCOPE_MISMATCH)
 
         orderable = [line for line in lines if self.items[line.product_id].in_stock]
-        # 🚨 가정: 품목이 전부 품절이면 주문서에 승인한 품목을 하나도 담을 수 없으므로 주문하지 않고 SCOPE_MISMATCH
+        # 🚨 가정: 품목이 전부 품절이면 주문서에 승인한 품목을 하나도 담을 수 없으므로 SCOPE_MISMATCH
         if not orderable:
             return failed(ResultErrorCode.SCOPE_MISMATCH)
-        # 주문할 품목의 판매자가 바뀌었거나 도착 예정일이 승인 기한보다 늦어졌으면 주문하지 않는다.
-        # 품절 품목은 주문하지 않으므로 비교하지 않는다 (그 품목 때문에 다른 품목 주문까지 막지 않게)
+        # 담을 품목의 판매자가 바뀌었거나 도착 예정일이 승인 기한보다 늦어졌으면 주문서를 보내지 않는다.
+        # 품절 품목은 담지 않으므로 비교하지 않는다 (그 품목 때문에 다른 품목까지 막지 않게)
         for x in orderable:
             item = self.items[x.product_id]
             if item.seller_name.strip() != x.seller_name or item.delivery_date(now) > x.deliver_by:
                 return failed(ResultErrorCode.SCOPE_MISMATCH)
         # 🚨 가정: 주문서 금액 = Σ(가격 × 수량) + 상품마다 배송비 한 번 (목업 쇼핑몰 예시 금액과 같은 방식)
-        total = sum(self.items[x.product_id].price * x.qty + self.items[x.product_id].shipping_fee for x in orderable)
+        shipping = sum(self.items[x.product_id].shipping_fee for x in orderable)
+        total = sum(self.items[x.product_id].price * x.qty for x in orderable) + shipping
         if total > command.payload.max_total_amount:
             return failed(ResultErrorCode.SCOPE_MISMATCH)                  # 가격이 올라 승인 금액을 넘음
 
-        self._last_order_no += 1
-        order_no = f"ORD-FAKE{self._last_order_no:04d}"
-        paid = Order.model_validate(
+        # 같은 실행의 결제 안 된 이전 주문서는 만료시킨다 (두 링크를 모두 결제하지 않게)
+        for old in self.checkouts.values():
+            same_run = (old.store_id, old.execution_id) == (command.store_id, command.payload.execution_id)
+            if same_run and old.order_no is None:
+                old.replaced = True
+
+        self._last_checkout_no += 1
+        checkout_id = f"CK-FAKE{self._last_checkout_no:04d}"
+        checkout = Checkout.model_validate(
             {
-                "orderNo": order_no,
-                "orderStatus": OrderStatus.ORDERED if len(orderable) == len(lines) else OrderStatus.PARTIALLY_ORDERED,
-                "paymentStatus": PaymentStatus.PAID,
-                "deliveryStatus": "PREPARING",
-                "orderedAt": now.isoformat(),
-                "paidAmount": total,
-                "items": [ordered_item(x, self.items[x.product_id].in_stock) for x in lines],
+                "checkoutId": checkout_id,
+                "checkoutUrl": CHECKOUT_URL.format(checkout_id),
+                "checkoutExpiresAt": (now + CHECKOUT_TTL).isoformat(),
+                "totalAmount": total,
+                "shippingFee": shipping,
+                "items": [checkout_item(x, self.items[x.product_id].in_stock) for x in lines],
             }
         )
-        order = paid
-        if self.hold_next_payment:
-            # 목업 쇼핑몰 · 계약 예시와 같은 모양: 처리 중, 품목은 아직 비어 있음. 확인되면 paid 로 바뀐다
-            self.hold_next_payment = False
-            order = paid.model_copy(
-                update={"order_status": OrderStatus.PROCESSING, "payment_status": PaymentStatus.PENDING,
-                        "delivery_status": None, "paid_amount": None, "items": []}
-            )
-            self._paid_later[order_no] = paid
-        self.orders[command.store_id].append(order)                         # 응답이 어떻게 되든 주문은 들어갔다
-
-        if self.lose_next_order_response:
-            self.lose_next_order_response = False
-            return {"status": ResultStatus.UNKNOWN, "errorCode": ResultErrorCode.RESPONSE_LOST, "data": None}
-        if order is not paid:
-            return {"status": ResultStatus.UNKNOWN, "errorCode": ResultErrorCode.PAYMENT_PENDING,
-                    "data": order.model_dump(mode="json")}
-        return succeeded(order.model_dump(mode="json"))
+        self.checkouts[checkout_id] = StoredCheckout(checkout, command.store_id, command.payload.execution_id, orderable)
+        return succeeded(checkout.model_dump(mode="json"))
 
 
-def ordered_item(line, in_stock: bool) -> dict:
+def checkout_item(line: CheckoutLine, in_stock: bool) -> dict:
     item = {"productId": line.product_id, "optionId": line.option_id, "qty": line.qty}
-    return item | ({"status": "ORDERED"} if in_stock else {"status": "FAILED", "reason": "OUT_OF_STOCK"})
+    return item | ({"status": "INCLUDED"} if in_stock else {"status": "EXCLUDED", "reason": "OUT_OF_STOCK"})
 
 
 def succeeded(data: dict) -> dict:

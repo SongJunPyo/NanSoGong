@@ -6,6 +6,7 @@ import com.nansogong.service.AuthSessionService;
 import com.nansogong.service.AuthCookieService;
 import com.nansogong.service.AuthSessionCsrfFilter;
 import com.nansogong.service.IntegrationService;
+import com.nansogong.service.PurchaseCommandTokenService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
@@ -59,6 +60,22 @@ public class SecurityConfig {
     @Bean
     PasswordEncoder passwordEncoder() {     // 비밀번호는 평문이 아니라 BCrypt 해시로만 보관한다
         return new BCryptPasswordEncoder();
+    }
+
+    /**
+     * 실행기가 부르는 API(/executor/**) 전용 (#465). 명령마다 발급한 X-Command-Token 만 받는다 → 사용자 JWT · 내부 토큰으로는 들어올 수 없다.
+     * 실행기는 DB · Redis 와 떨어진 네트워크에 있어 INTERNAL_API_TOKEN 을 주지 않는다. 바깥(ALB)에서 막을지는 실행기 배치(#467)에서 정한다
+     */
+    @Bean
+    @Order(0)
+    SecurityFilterChain executorFilterChain(HttpSecurity http, PurchaseCommandTokenService commandTokens) throws Exception {
+        http
+                .securityMatcher("/executor/**")
+                .csrf(AbstractHttpConfigurer::disable)
+                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .addFilterBefore(new CommandTokenFilter(commandTokens::verify), AuthorizationFilter.class)
+                .authorizeHttpRequests(a -> a.anyRequest().hasRole("EXECUTOR"));
+        return http.build();
     }
 
     /**

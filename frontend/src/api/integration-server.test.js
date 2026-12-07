@@ -56,3 +56,16 @@ test('연결 규칙 오류는 서버 문구를 그대로 넘긴다', async () =>
   const { api } = setup(() => ({ status: 400, body: { code: 'INVALID_REQUEST', message: "POS 메뉴 '아메리카노' 를 먼저 앱 메뉴에 연결해 주세요" } }))
   await assert.rejects(api.updatePosMenuMapping(11, 3, 9, { status: 'MAPPED', menuId: 5 }), { message: "POS 메뉴 '아메리카노' 를 먼저 앱 메뉴에 연결해 주세요", status: 400 })
 })
+
+test('쇼핑몰 연결 HTTP 계약: 목록 · 연결 시작 · 콜백 (#465)', async () => {
+  const { api, calls } = setup()
+  await api.getMallConnections(11)
+  await api.startMallConnect(11, 'saebyeok')
+  await api.completeMallConnect(11, 'saebyeok', { state: 's', code: 'c' })
+  assert.deepEqual(calls.map(({ url, options }) => [options.method ?? 'GET', url]), [
+    ['GET', '/api/stores/11/integrations/malls'],
+    ['POST', '/api/stores/11/integrations/malls/saebyeok/connect-requests'],
+    ['POST', '/api/stores/11/integrations/malls/saebyeok/connections'],
+  ])
+  assert.deepEqual(JSON.parse(calls[2].options.body), { state: 's', code: 'c' })
+})

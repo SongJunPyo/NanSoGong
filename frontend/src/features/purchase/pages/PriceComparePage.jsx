@@ -69,7 +69,7 @@ export default function PriceComparePage() {
       <H1>{`총비용이 가장 낮은 곳은\n${ieyo(CHANNELS[best.source].source)}`}</H1>
 
       {/* 정렬은 스크롤해도 헤더 아래에 고정 */}
-      <div className="sticky top-[60px] z-10 -mx-screen bg-white px-screen py-2 md:-mx-6 md:px-6 lg:top-20 lg:-mx-8 lg:px-8">
+      <div className="sticky top-0 z-10 -mx-screen bg-white px-screen py-2 md:-mx-6 md:px-6 lg:-mx-8 lg:px-8">
         <SegmentedControl
           label="정렬"
           value={sort}

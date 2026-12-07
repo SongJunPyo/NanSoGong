@@ -31,6 +31,9 @@
 | `ANTHROPIC_API_KEY` | 필수 | 필수 | AI 호출 |
 | `DB_URL` · `DB_USER` · `DB_PASSWORD` | 필수 (팀 공용 온프레미스 DB) | 넣지 않음 (prod 스택이 RDS 를 연결) | 예: `jdbc:postgresql://<DB 주소>:<포트>/nansogong`. 🚨 `localhost` 금지 (EC2 자신을 가리킨다). 비밀번호에 `$` · `#` · 공백 · 따옴표를 쓰지 않는다 (`.env` 로 옮길 때 깨진다). AI 워커를 띄우면 `DB_USER` 로 `ai_app` 계정 · `ai` 스키마를 만들므로 `CREATEROLE` 권한이 필요하다 |
 | `POS_BASE_URL` · `SUPPLIER_BASE_URL` · `MYDATA_BASE_URL` | 넣지 않음 (compose 에 들어 있음) | 필수 (없으면 서버가 뜨지 않는다) | 목업 주소 |
+| `MALL_CONNECT_CLIENT_SECRET` | 쇼핑몰 연결을 쓸 때 필수 (없으면 연결만 503) | 쇼핑몰 연결을 쓸 때 필수 (없으면 연결만 503) | 데모 쇼핑몰과 나눠 가진 비밀값 (#465, `openssl rand -base64 32`). Vercel 두 프로젝트의 `NANSOGONG_CLIENT_SECRET` 과 같은 값 ([demo-mall/README.md 배포](../../demo-mall/README.md#배포-vercel)) |
+| `MALL_CONNECT_REDIRECT_BASE_URL` | 쇼핑몰 연결을 쓸 때 필수 (없으면 연결만 503) | 쇼핑몰 연결을 쓸 때 필수 | 화면 주소 (`CORS_ALLOWED_ORIGINS` 와 같은 Origin, 끝의 `/` 제외). 쇼핑몰 `NANSOGONG_REDIRECT_URIS` 에 `{이 주소}/settings/integrations/malls/{saebyeok,hanbaguni}/callback` 을 넣는다 |
+| `SAEBYEOK_MALL_BASE_URL` · `HANBAGUNI_MALL_BASE_URL` | 넣지 않음 (compose 에 배포 주소가 들어 있음) | 선택 (없으면 localhost 로 연결 화면을 열어 쓸 수 없다) | 데모 쇼핑몰 배포 주소 |
 | `SHOP_BASE_URL` | 넣지 않음 (compose 에 들어 있음) | 선택 (없으면 쇼핑몰 거래처 발주 제안의 상품 확인이 조회 오류로 끝난다) | 목업 쇼핑몰 주소 (`…/shop/v1`) |
 | `SENS_SERVICE_ID` · `SENS_ACCESS_KEY` · `SENS_SECRET_KEY` · `SENS_FROM` | 실제 SMS 사용 시 필수 | 실제 SMS 사용 시 필수 | SENS 서비스 ID·NCP 인증키·등록 발신번호. 앱 컨테이너에도 환경변수 전달 필요 |
 | `AUTH_COOKIE_SECURE` · `AUTH_COOKIE_SAME_SITE` | 현재 HTTP `false` · `Lax` | HTTPS `true` · `Lax` | `None`은 `Secure=true` 필수 |
@@ -38,6 +41,7 @@
 | `INTERNAL_API_TOKEN` | AI 워커를 띄울 때 필수 | 필수 (없으면 서버가 뜨지 않는다) | Python 워커 → Spring 내부 API(`/internal/**`, `X-Internal-Token`) 토큰 (`openssl rand -base64 48`, dev 와 prod 는 다른 값). dev 는 없으면 `/internal/**` 만 401 |
 | `TOSSPLACE_WEBHOOK_SECRET` | 토스 웹훅을 받을 때 필수 (없으면 웹훅만 503) | 토스 웹훅을 받을 때 필수 (없으면 웹훅만 503) | 토스플레이스 웹훅 서명 secret (#353). 토스 개발자센터 > 내 애플리케이션 > 웹훅 설정의 "서명 정보(Secret Key)". 앱 키와 다른 값이다 |
 | `GRAFANA_ADMIN_PASSWORD` | 필수 (없으면 dev 배포가 멈춘다) | `nansogong/prod` 가 아니라 **별도 비밀 `nansogong/prod/monitoring`** (`prod-monitoring.example.json`) | Grafana `admin` 비밀번호 (`openssl rand -hex 16`) |
+| `GRAFANA_DB_PASSWORD` | 선택 (없으면 운영 현황 상황판의 업무 DB 패널만 비어 보인다) | 넣지 않음 (prod 모니터링 서버는 아직 업무 DB 를 읽지 않는다) | Grafana 읽기 전용 DB 계정 `grafana_ro` 의 비밀번호 (`openssl rand -hex 24`, 영문 · 숫자만). 계정은 `update.sh` 때 compose `grafana-db-init` 이 만든다 ([infra/README.md 운영 현황 상황판](../README.md#운영-현황-상황판)). `GRAFANA_DB_HOST` · `PORT` · `NAME` 은 넣지 않는다 (`update.sh` 가 `DB_URL` 로 만든다) |
 | `OPENSEARCH_MASTER_PASSWORD` | `EnableOpenSearch=true` 일 때 **별도 비밀 `nansogong/dev/opensearch`** (`dev-opensearch.example.json`) | `EnableOpenSearch=true` 일 때 **별도 비밀 `nansogong/prod/opensearch`** (`prod-opensearch.example.json`) | OpenSearch Dashboards `admin` 비밀번호. 스택을 만들 때 CloudFormation 이 읽는다 (서버는 읽지 않는다). 대문자 · 소문자 · 숫자 · 특수문자 모두 필요: `echo "Os-$(openssl rand -hex 12)A"` |
 | `AI_SERVICE_TOKEN` | AI 워커를 띄울 때 필수 | 필수 (없으면 서버가 뜨지 않는다) | Spring → AI 서비스(ai-api) 작업 API 토큰 (`openssl rand -base64 48`). 🚨 `INTERNAL_API_TOKEN` 과 다른 값 (방향별 토큰). Spring(app) · ai-api 가 같은 값을 쓴다 |
 | `AI_DB_PASSWORD` | AI 워커를 띄울 때 필수 (없으면 워커만 뜨지 않는다) | 필수 (없으면 배포가 실패하고 롤백된다) | AI 작업 저장소(ai 스키마) 전용 계정 `ai_app` 의 비밀번호. 🚨 주소에 그대로 들어가므로 영문 · 숫자만: `openssl rand -hex 24`. 계정 · 스키마는 배포 때 자동으로 만든다 (dev: compose 의 `ai-db-init`, prod: `infra/ai-db/init.sh aws`) |

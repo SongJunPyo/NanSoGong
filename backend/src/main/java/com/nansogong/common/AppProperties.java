@@ -6,6 +6,8 @@ import org.springframework.validation.annotation.Validated;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.time.Duration;
 import java.net.URI;
 import java.util.List;
@@ -27,7 +29,10 @@ public record AppProperties(
         @Valid @NotNull Inventory inventory,
         @Valid @NotNull AiService aiService,
         @Valid @NotNull Forecast forecast,
+        @Valid @NotNull TrendKeyword trendKeyword,
         @Valid @NotNull Coupon coupon,
+        @Valid @NotNull Purchase purchase,
+        @Valid @NotNull MallConnect mallConnect,
         Tossplace tossplace        // 일부러 @NotNull 없음: secret 이 비어도 서버는 뜨고, 웹훅만 503 이 된다
 ) {
     public record Cors(@NotNull List<String> allowedOrigins) {}
@@ -60,7 +65,8 @@ public record AppProperties(
 
     // Spring → Python AI 서비스 (#82). baseUrl · token 은 일부러 @NotBlank 없음: 비어도 서버는 뜨고 AI 작업 요청만 503
     // forecastReadTimeout: 수요예측(/forecast)은 바로 계산해서 돌려줘서 응답 제한 시간을 따로 둔다
-    public record AiService(String baseUrl, String token, @NotNull Duration forecastReadTimeout) {
+    // trendReadTimeout: 트렌드 키워드(/trend-keywords)는 웹 검색까지 해서 몇 분 걸릴 수 있다 (#441)
+    public record AiService(String baseUrl, String token, @NotNull Duration forecastReadTimeout, @NotNull Duration trendReadTimeout) {
         public boolean configured() {
             return baseUrl != null && !baseUrl.isBlank() && token != null && !token.isBlank();
         }
@@ -75,9 +81,41 @@ public record AppProperties(
     // 쿠폰 (#227): posSyncJobEnabled = 승인한 쿠폰의 POS 등록 · 결과 확인 작업(CouponPosSyncJob) 등록 여부. 작업은 @ConditionalOnProperty 로 같은 키를 읽는다
     public record Coupon(boolean posSyncJobEnabled) {}
 
+    // 발주 (#408): sendJobEnabled = 승인한 발주를 연동 거래처에 보내고 결과를 확인하는 작업(PurchaseOrderSendJob) 등록 여부. 작업은 @ConditionalOnProperty 로 같은 키를 읽는다
+    // partnerMalls (#463 · #457 결정 5) = 발주 제안이 대안을 찾는 제휴 쇼핑몰 (key · name). 비우면 제휴몰 대안 없음.
+    //   key 는 거래처 supplier.mall_key 와 같은 값이다 (영어 소문자 · 숫자 · '-', 50자까지)
+    public record Purchase(boolean sendJobEnabled, @Valid List<@NotNull @Valid PartnerMall> partnerMalls) {
+        public Purchase {
+            partnerMalls = partnerMalls == null ? List.of() : List.copyOf(partnerMalls);
+        }
+
+        // baseUrl = 사장님 브라우저가 여는 쇼핑몰 주소 (난소공과 연결하기 화면, #465). serverBaseUrl = Spring 이 연결 토큰을 받는 주소 (비면 baseUrl)
+        public record PartnerMall(@NotBlank @Pattern(regexp = "[a-z0-9-]{1,50}") String key, @NotBlank @Size(max = 100) String name,
+                                  String baseUrl, String serverBaseUrl) {
+            public String serverUrl() {
+                return serverBaseUrl == null || serverBaseUrl.isBlank() ? baseUrl : serverBaseUrl;
+            }
+        }
+
+        public java.util.Optional<PartnerMall> partnerMall(String key) {
+            return partnerMalls.stream().filter(m -> m.key().equals(key)).findFirst();
+        }
+    }
+
+    // 쇼핑몰 연결 "난소공과 연결하기" (#465). clientSecret · redirectBaseUrl 은 일부러 @NotBlank 없음: 비어도 서버는 뜨고 연결 시작 · 콜백만 503
+    public record MallConnect(@NotBlank String clientId, String clientSecret, String redirectBaseUrl, @NotNull Duration stateTtl) {
+        public boolean configured() {
+            return clientSecret != null && !clientSecret.isBlank() && redirectBaseUrl != null && !redirectBaseUrl.isBlank();
+        }
+        @Override public String toString() { return "MallConnect[redacted]"; }
+    }
+
     // 수요 예측 (#126): 발주 · 재고 계산이 읽는 demand_forecast 의 model_version
     // autoJobEnabled = 매일 수요 예측 저장 작업(AgentForecastJob, #93)
     public record Forecast(@NotBlank String modelVersion, boolean autoJobEnabled) {}
+
+    // 카페 트렌드 키워드 (#441): autoJobEnabled = 매일 정기 작업(AgentTrendKeywordJob). 로컬 false, 서버 true
+    public record TrendKeyword(boolean autoJobEnabled) {}
 
     public record Sens(@NotBlank String baseUrl, String serviceId, String accessKey, String secretKey, String from) {
         @Override public String toString() { return "Sens[redacted]"; }

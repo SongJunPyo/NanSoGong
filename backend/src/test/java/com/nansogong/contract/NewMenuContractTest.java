@@ -4,6 +4,7 @@ import com.nansogong.TestcontainersConfig;
 import com.nansogong.dto.AgentSuggestionSaveRequest;
 import com.nansogong.dto.MenuSearchTrendResponse;
 import com.nansogong.dto.MenuSuggestContextResponse;
+import com.nansogong.dto.MenuSuggestStartRequest;
 import com.nansogong.dto.MenuSuggestTrendRequest;
 import com.nansogong.dto.MenuSuggestTrendResponse;
 import com.nansogong.dto.RecipeContextResponse;
@@ -11,7 +12,9 @@ import com.nansogong.dto.RecipeDraftValidateRequest;
 import com.nansogong.dto.RecipeDraftValidateResponse;
 import com.nansogong.model.ItemCostSource;
 import com.nansogong.model.ItemUnit;
+import com.nansogong.model.MenuGroup;
 import com.nansogong.model.MenuSaleStatus;
+import com.nansogong.model.MenuSuggestDirection;
 import com.nansogong.model.RecipeAppliesTo;
 import com.nansogong.model.SuggestionType;
 import jakarta.validation.Validator;
@@ -22,11 +25,13 @@ import org.springframework.context.annotation.Import;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.lang.reflect.RecordComponent;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -53,6 +58,7 @@ class NewMenuContractTest {
         MenuSuggestContextResponse parsed = objectMapper.readValue(json, MenuSuggestContextResponse.class);
         assertSameShape("context", objectMapper.readTree(json), objectMapper.valueToTree(parsed));
         assertThat(parsed.menus().get(1).saleStatus()).isEqualTo(MenuSaleStatus.INACTIVE);   // 판매 중지 메뉴도 들어 있다
+        assertThat(parsed.categories()).extracting(MenuSuggestContextResponse.Category::group).contains(MenuGroup.DRINK, MenuGroup.FOOD);
         assertThat(parsed.items().get(0).unitCost()).isNull();                               // 모르는 단가는 null (0 아님)
         assertThat(parsed.items().get(0).stock()).isNull();                                  // 기준점 없는 재고는 null (0 아님)
         assertThat(parsed.items().get(2).stock()).isEqualByComparingTo("1200.5");
@@ -64,6 +70,7 @@ class NewMenuContractTest {
                 List.of(new MenuSuggestContextResponse.Item(1L, "원두", ItemUnit.G, new BigDecimal("25"), ItemCostSource.MANUAL, null)),
                 List.of(new MenuSuggestContextResponse.Menu(10L, "카페라떼", "커피", new BigDecimal("4500"), MenuSaleStatus.ON_SALE, false,
                         List.of(new RecipeContextResponse.Line(1L, "원두", ItemUnit.G, new BigDecimal("18"), RecipeAppliesTo.ALL)))),
+                List.of(new MenuSuggestContextResponse.Category("커피", MenuGroup.DRINK)),
                 new MenuSuggestContextResponse.Sales(LocalDate.of(2026, 11, 2), LocalDate.of(2026, 11, 29), LocalDate.of(2026, 10, 5),
                         LocalDate.of(2026, 11, 1), true, true,
                         List.of(new MenuSuggestContextResponse.SalesMenu(10L, "카페라떼", "커피", 320L, new BigDecimal("12.5"))), List.of()),
@@ -111,10 +118,14 @@ class NewMenuContractTest {
     }
 
     @Test
-    void 작업_입력은_focus_하나다() throws Exception {
+    void 작업_입력은_시작_요청과_같은_칸이다() throws Exception {
         JsonNode input = objectMapper.readTree(read("job.input.json"));
-        assertThat(keys(input)).containsExactly("focus");
-        assertThat(input.get("focus").asString().length()).isLessThanOrEqualTo(100);
+        assertThat(keys(input)).containsExactlyInAnyOrderElementsOf(
+                Arrays.stream(MenuSuggestStartRequest.class.getRecordComponents()).map(RecordComponent::getName).toList());
+        MenuSuggestStartRequest parsed = objectMapper.treeToValue(input, MenuSuggestStartRequest.class);   // enum 값 · 번호 목록이 읽힌다
+        assertThat(parsed.direction()).isEqualTo(MenuSuggestDirection.STOCK);
+        assertThat(parsed.itemIds()).hasSizeBetween(1, 3);
+        assertThat(parsed.focus().length()).isLessThanOrEqualTo(100);
     }
 
     private String read(String name) throws Exception {

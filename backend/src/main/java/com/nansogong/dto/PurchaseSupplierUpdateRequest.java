@@ -15,5 +15,6 @@ public record PurchaseSupplierUpdateRequest(
         @NotBlank @Size(max = 100) String name,
         @NotNull PurchaseOrderChannel orderChannel,
         @Size(max = 255) String contact,
-        @PositiveOrZero @Max(365) Integer leadTimeDays
+        @PositiveOrZero @Max(365) Integer leadTimeDays,
+        @Size(max = 50) String mallKey
 ) {}

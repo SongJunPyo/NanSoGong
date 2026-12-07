@@ -13,13 +13,7 @@ from app.models.home_analysis import HomeAnalysisContext, HomeAnalysisResult
 from app.models.job import JobReport
 from app.models.menu_improve import MenuImproveContext
 from app.models.new_menu import MenuSuggestContext, TrendResult
-from app.models.purchase import (
-    ProductLookupRequest,
-    ProductSearchRequest,
-    PurchaseContext,
-    PurchasePlan,
-    PurchaseValidation,
-)
+from app.models.purchase_item import ItemLookupRequest, ItemPlan, ItemPurchaseContext, ItemSearchRequest, ItemValidation
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
 from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisResult
 from app.models.suggestion import SavedSuggestion, SuggestionSave
@@ -61,23 +55,25 @@ class SpringClient(Protocol):
         """POST /internal/ai-jobs/{jobId}/coupon-conditions/validate"""
         ...
 
-    def get_purchase_context(self, job_id: int) -> PurchaseContext:
-        """GET /internal/ai-jobs/{jobId}/purchase-context (발주 제안, contracts/purchase-suggest/)"""
+    # 발주 제안 (품목 단위, #460. contracts/purchase-suggest/)
+
+    def get_item_purchase_context(self, job_id: int) -> ItemPurchaseContext:
+        """GET /internal/ai-jobs/{jobId}/purchase-context (품목 하나 + 주 거래처 + 제휴몰)"""
         ...
 
-    def lookup_product(self, job_id: int, request: ProductLookupRequest) -> LookupProductResult:
-        """POST /internal/ai-jobs/{jobId}/purchase-lookups (상품 하나 조회). 응답은 실행기 결과 모양 그대로.
+    def lookup_item_product(self, job_id: int, request: ItemLookupRequest) -> LookupProductResult:
+        """POST /internal/ai-jobs/{jobId}/purchase-lookups (상품 하나 조회, 쇼핑몰은 supplierId · mallKey). 응답은 실행기 결과 모양 그대로.
 
         Spring 이 주문 방식(API · BROWSER)에 맞게 처리하고 결과를 받을 때까지 기다렸다가 돌려준다 (계약 README 가정).
         """
         ...
 
-    def search_products(self, job_id: int, request: ProductSearchRequest) -> SearchProductsResult:
-        """POST /internal/ai-jobs/{jobId}/purchase-lookups (같은 거래처 안에서 검색). 조회와 같은 주소 · 같은 기다림이다."""
+    def search_item_products(self, job_id: int, request: ItemSearchRequest) -> SearchProductsResult:
+        """POST /internal/ai-jobs/{jobId}/purchase-lookups (쇼핑몰 하나에서 검색). 조회와 같은 주소 · 같은 기다림이다"""
         ...
 
-    def validate_purchase_plan(self, job_id: int, plan: PurchasePlan) -> PurchaseValidation:
-        """POST /internal/ai-jobs/{jobId}/purchase-plans/validate"""
+    def validate_item_plan(self, job_id: int, plan: ItemPlan) -> ItemValidation:
+        """POST /internal/ai-jobs/{jobId}/purchase-plans/validate (후보마다 통과 여부 · 문제 · 계산)"""
         ...
 
     def get_sales_analysis_context(self, job_id: int) -> SalesAnalysisContext:

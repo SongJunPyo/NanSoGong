@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { isPhone, isWebUrl, leadTimeProblem, nextPurchaseConfig, parseLeadTime, orderMethodOf, shopFromUrl, supplierKind, telHref, withRo } from './orderMethod.js'
+import { isPhone, isWebUrl, leadTimeProblem, nextPurchaseConfig, parseLeadTime, orderMethodOf, shopFromUrl, shopNameFromUrl, supplierKind, telHref, withRo } from './orderMethod.js'
 
 const setting = (over) => ({ itemId: 3, defaultSupplierId: 7, supplierName: null, orderChannel: null, contact: null, purchaseConfig: null, ...over })
 
@@ -51,6 +51,10 @@ test('입력 확인: 전화번호 · 주소 · 쇼핑몰 짐작 · tel 링크', 
   assert.equal(shopFromUrl('https://smartstore.naver.com/a/products/1'), '네이버 쇼핑')
   assert.equal(shopFromUrl('https://notcoupang.com/x'), null)
   assert.equal(shopFromUrl('쿠팡'), null)
+  assert.equal(shopNameFromUrl('https://www.coupang.com/vp/products/1'), '쿠팡')
+  assert.equal(shopNameFromUrl('https://www.kurly.com/goods/1'), 'kurly.com')
+  assert.equal(shopNameFromUrl('https://mall.example.co.kr/p/1'), 'mall.example.co.kr')
+  assert.equal(shopNameFromUrl('kurly.com/goods/1'), null)
   assert.equal(telHref('02-123-4567'), 'tel:021234567')
   assert.equal(telHref('+82 10-1234-5678'), 'tel:+821012345678')
 })

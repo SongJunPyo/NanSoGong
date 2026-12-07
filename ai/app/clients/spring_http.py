@@ -18,13 +18,7 @@ from app.models.home_analysis import HomeAnalysisContext, HomeAnalysisResult
 from app.models.job import JobReport
 from app.models.menu_improve import MenuImproveContext
 from app.models.new_menu import MenuSuggestContext, TrendRequest, TrendResult
-from app.models.purchase import (
-    ProductLookupRequest,
-    ProductSearchRequest,
-    PurchaseContext,
-    PurchasePlan,
-    PurchaseValidation,
-)
+from app.models.purchase_item import ItemLookupRequest, ItemPlan, ItemPurchaseContext, ItemSearchRequest, ItemValidation
 from app.models.recipe import RecipeContext, RecipeDraft, RecipeValidation
 from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisResult
 from app.models.suggestion import SavedSuggestion, SuggestionSave
@@ -86,21 +80,23 @@ class HttpSpringClient:
                               timeout=CONTEXT_TIMEOUT)
         return CouponValidation.model_validate(response.json())
 
-    def get_purchase_context(self, job_id: int) -> PurchaseContext:
-        response = self._send("GET", f"/internal/ai-jobs/{job_id}/purchase-context", timeout=CONTEXT_TIMEOUT)
-        return PurchaseContext.model_validate(response.json())
+    # 발주 제안 (품목 단위, #460)
 
-    def lookup_product(self, job_id: int, request: ProductLookupRequest) -> LookupProductResult:
+    def get_item_purchase_context(self, job_id: int) -> ItemPurchaseContext:
+        response = self._send("GET", f"/internal/ai-jobs/{job_id}/purchase-context", timeout=CONTEXT_TIMEOUT)
+        return ItemPurchaseContext.model_validate(response.json())
+
+    def lookup_item_product(self, job_id: int, request: ItemLookupRequest) -> LookupProductResult:
         response = self._send("POST", f"/internal/ai-jobs/{job_id}/purchase-lookups", request, timeout=LOOKUP_TIMEOUT)
         return LookupProductResult.model_validate(response.json())
 
-    def search_products(self, job_id: int, request: ProductSearchRequest) -> SearchProductsResult:
+    def search_item_products(self, job_id: int, request: ItemSearchRequest) -> SearchProductsResult:
         response = self._send("POST", f"/internal/ai-jobs/{job_id}/purchase-lookups", request, timeout=LOOKUP_TIMEOUT)
         return SearchProductsResult.model_validate(response.json())
 
-    def validate_purchase_plan(self, job_id: int, plan: PurchasePlan) -> PurchaseValidation:
+    def validate_item_plan(self, job_id: int, plan: ItemPlan) -> ItemValidation:
         response = self._send("POST", f"/internal/ai-jobs/{job_id}/purchase-plans/validate", plan)
-        return PurchaseValidation.model_validate(response.json())
+        return ItemValidation.model_validate(response.json())
 
     def get_sales_analysis_context(self, job_id: int) -> SalesAnalysisContext:
         response = self._send("GET", f"/internal/ai-jobs/{job_id}/sales-analysis-context", timeout=CONTEXT_TIMEOUT,

@@ -12,7 +12,7 @@ import SalesDiagnosisSheet from './SalesDiagnosisSheet'
 import { diagnosisDescription } from '../salesDiagnosisModel'
 import { todayDateKey } from '@/utils/format'
 
-const TOPICS = [{ value: 'PURCHASE', label: '발주' }, { value: 'COUPON', label: '프로모션' }, { value: 'MENU', label: '메뉴' }]
+const TOPICS = [{ value: 'PURCHASE', label: '발주' }, { value: 'COUPON', label: '쿠폰' }, { value: 'MENU', label: '메뉴' }]
 const ACTION_BUTTON = 'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl bg-woori-deep px-4 text-caption font-bold text-white transition hover:bg-woori-blue focus-visible:outline-2 focus-visible:outline-woori-blue disabled:cursor-not-allowed disabled:opacity-40'
 const TEXT_BUTTON = 'min-h-11 cursor-pointer rounded-lg px-2 text-caption font-bold text-woori-deep hover:bg-woori-tint disabled:opacity-40'
 

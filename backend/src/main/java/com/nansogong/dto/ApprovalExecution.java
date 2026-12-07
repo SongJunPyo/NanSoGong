@@ -16,14 +16,17 @@ import java.util.Map;
  * @param checkCount  결과를 모를 때(CHECKING) 외부에 조회한 횟수
  * @param retryable   FAILED 일 때 다시 보내 볼 만한지 (기간 만료 · 조건 변경이면 false)
  * @param scopeCheck  보내기 직전 승인 범위 · 현재 조건 대조 결과 { checkedAt, valid, issues }. 아직 없으면 null
+ * @param purchaseOrderId 발주 전송 대상 (발주면, #408)
+ * @param resultSummary   결과 · 확인된 성공 범위 (발주면 접수 · 거절 줄). 없으면 null
  */
-public record ApprovalExecution(Long executionId, Long storeId, Long couponId, Long approvedBy, ExecutionOperation operation, String idempotencyKey,
+public record ApprovalExecution(Long executionId, Long storeId, Long couponId, Long purchaseOrderId, Long approvedBy, ExecutionOperation operation, String idempotencyKey,
                                 Map<String, Object> requestBody, ExecutionStatus status, String externalRef, String errorMsg, int checkCount,
-                                boolean retryable, Map<String, Object> scopeCheck, Instant executedAt, Instant lastCheckedAt, Instant resolvedAt) {
+                                boolean retryable, Map<String, Object> scopeCheck, Map<String, Object> resultSummary,
+                                Instant executedAt, Instant lastCheckedAt, Instant resolvedAt) {
 
     public static ApprovalExecution from(Execution e, Long approvedBy) {
-        return new ApprovalExecution(e.getId(), e.getStoreId(), e.getCouponId(), approvedBy, e.getOperation(), e.getIdempotencyKey(), e.getRequestBody(),
-                e.getStatus(), e.getExternalRef(), e.getErrorMsg(), e.checkCount(), e.retryable(), e.getScopeCheck(), e.getExecutedAt(),
+        return new ApprovalExecution(e.getId(), e.getStoreId(), e.getCouponId(), e.getPurchaseOrderId(), approvedBy, e.getOperation(), e.getIdempotencyKey(), e.getRequestBody(),
+                e.getStatus(), e.getExternalRef(), e.getErrorMsg(), e.checkCount(), e.retryable(), e.getScopeCheck(), e.getResultSummary(), e.getExecutedAt(),
                 e.getLastCheckedAt(), e.getResolvedAt());
     }
 }

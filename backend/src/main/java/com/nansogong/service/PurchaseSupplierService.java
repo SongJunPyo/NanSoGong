@@ -1,9 +1,11 @@
 package com.nansogong.service;
 
+import com.nansogong.common.AppProperties;
 import com.nansogong.dto.PurchaseLeadTime;
 import com.nansogong.dto.PurchaseSupplierCreateRequest;
 import com.nansogong.dto.PurchaseSupplierResponse;
 import com.nansogong.dto.PurchaseSupplierUpdateRequest;
+import com.nansogong.model.PurchaseOrderChannel;
 import com.nansogong.model.PurchaseSupplier;
 import com.nansogong.repository.PurchaseOrderRepository;
 import com.nansogong.repository.PurchaseSupplierRepository;
@@ -24,6 +26,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -51,6 +54,7 @@ public class PurchaseSupplierService {
      * 배송 기간을 바꾸면 재고 운영 기준을 다시 계산한다 (재고 쪽 계약, #118 보완). 기준 산정이 이 서비스(leadTimeDaysOf)를 불러서 쓸 때 꺼낸다
      */
     private final ObjectProvider<InventoryPolicyService> inventoryPolicyService;
+    private final AppProperties props;
 
     /** 거래처 목록. name 은 부분 검색 (없으면 전체) */
     public Page<PurchaseSupplierResponse> getSuppliers(Long memberId, Long storeId, String name, Pageable pageable) {
@@ -74,12 +78,16 @@ public class PurchaseSupplierService {
     public PurchaseSupplierResponse create(Long memberId, Long storeId, PurchaseSupplierCreateRequest request) {
         storeService.checkOwner(memberId, storeId);
         String name = request.name().strip();
+        String mallKey = checkMallKey(blankToNull(request.mallKey()), request.orderChannel());
         purchaseOrderRepository.lockManualOrder(storeId);
         if (purchaseSupplierRepository.existsByStoreIdAndName(storeId, name)) {
             throw duplicateName(name);
         }
+        if (mallKey != null && purchaseSupplierRepository.findByStoreIdAndMallKey(storeId, mallKey).isPresent()) {
+            throw duplicateMallKey(mallKey);
+        }
         PurchaseSupplier supplier = purchaseSupplierRepository.saveAndFlush(PurchaseSupplier.register(
-                storeId, name, request.orderChannel(), blankToNull(request.contact()), request.leadTimeDays()));
+                storeId, name, request.orderChannel(), blankToNull(request.contact()), request.leadTimeDays(), mallKey));
         log.info("거래처 등록 storeId={} supplierId={}", storeId, supplier.getId());
         return PurchaseSupplierResponse.from(supplier);
     }
@@ -92,13 +100,17 @@ public class PurchaseSupplierService {
     public PurchaseSupplierResponse update(Long memberId, Long storeId, Long supplierId, PurchaseSupplierUpdateRequest request) {
         storeService.checkOwner(memberId, storeId);
         String name = request.name().strip();
+        String mallKey = checkMallKey(blankToNull(request.mallKey()), request.orderChannel());
         purchaseOrderRepository.lockManualOrder(storeId);
         PurchaseSupplier supplier = find(storeId, supplierId);
         if (!supplier.getName().equals(name) && purchaseSupplierRepository.existsByStoreIdAndNameAndIdNot(storeId, name, supplierId)) {
             throw duplicateName(name);
         }
+        if (mallKey != null && purchaseSupplierRepository.existsByStoreIdAndMallKeyAndIdNot(storeId, mallKey, supplierId)) {
+            throw duplicateMallKey(mallKey);
+        }
         boolean leadTimeChanged = !Objects.equals(supplier.getLeadTimeDays(), request.leadTimeDays());
-        supplier.update(name, request.orderChannel(), blankToNull(request.contact()), request.leadTimeDays());
+        supplier.update(name, request.orderChannel(), blankToNull(request.contact()), request.leadTimeDays(), mallKey);
         purchaseSupplierRepository.flush();   // 응답에 수정 시각을 채우려고 바로 반영한다
         if (leadTimeChanged) {
             inventoryPolicyService.getObject().refreshAfterCommit(storeId);
@@ -126,6 +138,46 @@ public class PurchaseSupplierService {
         return purchaseSupplierRepository.findByStoreIdAndIdIn(storeId, ids).stream()
                 .collect(Collectors.toMap(PurchaseSupplier::getId, PurchaseSupplierResponse::from));
     }
+
+    /** 발주 제안이 대안을 찾는 제휴 쇼핑몰 (설정 app.purchase.partner-malls, #463). 설정 순서 그대로 */
+    public List<AppProperties.Purchase.PartnerMall> partnerMalls() {
+        return props.purchase().partnerMalls();
+    }
+
+    /**
+     * 제휴 쇼핑몰 키 → 그 키를 가진 이 매장 거래처 (#463, 발주 제안 맥락의 partnerMalls.supplierId). 없는 키는 빠진다.
+     */
+    public Map<String, PurchaseSupplierResponse> getSuppliersByMallKeys(Long storeId, Collection<String> mallKeys) {
+        if (mallKeys == null || mallKeys.isEmpty()) {
+            return Map.of();
+        }
+        return purchaseSupplierRepository.findByStoreIdAndMallKeyIn(storeId, mallKeys).stream()
+                .collect(Collectors.toMap(PurchaseSupplier::getMallKey, PurchaseSupplierResponse::from));
+    }
+
+    /**
+     * 그 제휴 쇼핑몰의 거래처. 없으면 DISCOVERED · BROWSER 거래처로 만든다 (#463 · #457 결정 5: 등록 안 된 제휴몰 후보를 승인할 때).
+     * 거래처 등록 · 직접 발주와 같은 매장 잠금 안에서 찾고 만든다 (동시에 두 품목을 승인해도 하나만 생긴다). 부르는 쪽 트랜잭션에 묶인다.
+     * 이름 = 설정의 쇼핑몰 이름. 같은 이름의 거래처가 이미 있어도 만든다 (이름으로 잇지 않는다: 그 거래처가 같은 쇼핑몰인지 알 수 없다).
+     * 설정에 없는 키면 409
+     *
+     * @return 거래처와, 이번에 새로 만들었는지
+     */
+    @Transactional
+    public Discovered findOrCreateMallSupplier(Long storeId, String mallKey) {
+        AppProperties.Purchase.PartnerMall mall = partnerMall(mallKey).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.CONFLICT, "더 이상 제휴하지 않는 쇼핑몰이에요. 다시 추천받아 주세요"));
+        purchaseOrderRepository.lockManualOrder(storeId);
+        Optional<PurchaseSupplier> found = purchaseSupplierRepository.findByStoreIdAndMallKey(storeId, mallKey);
+        if (found.isPresent()) {
+            return new Discovered(PurchaseSupplierResponse.from(found.get()), false);
+        }
+        PurchaseSupplier supplier = purchaseSupplierRepository.saveAndFlush(PurchaseSupplier.discovered(storeId, mall.name(), mallKey));
+        log.info("제휴몰 거래처 자동 등록 storeId={} supplierId={} mallKey={}", storeId, supplier.getId(), mallKey);
+        return new Discovered(PurchaseSupplierResponse.from(supplier), true);
+    }
+
+    public record Discovered(PurchaseSupplierResponse supplier, boolean created) {}
 
     /**
      * 거래처별 배송 기간(주문부터 도착까지 기본 일수). 재고 운영 기준(#118)의 L.
@@ -183,6 +235,28 @@ public class PurchaseSupplierService {
     private PurchaseSupplier find(Long storeId, Long supplierId) {
         return purchaseSupplierRepository.findByIdAndStoreId(supplierId, storeId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "거래처를 찾을 수 없습니다: " + supplierId));
+    }
+
+    private Optional<AppProperties.Purchase.PartnerMall> partnerMall(String mallKey) {
+        return partnerMalls().stream().filter(mall -> mall.key().equals(mallKey)).findFirst();
+    }
+
+    /** 제휴 쇼핑몰 키는 설정에 있는 키 · 쇼핑몰(BROWSER) 거래처만 (아니면 400). 비었으면 null */
+    private String checkMallKey(String mallKey, PurchaseOrderChannel orderChannel) {
+        if (mallKey == null) {
+            return null;
+        }
+        if (partnerMall(mallKey).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "제휴 쇼핑몰이 아니에요: " + mallKey);
+        }
+        if (orderChannel != PurchaseOrderChannel.BROWSER) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "제휴 쇼핑몰은 쇼핑몰(BROWSER) 거래처로만 등록할 수 있어요");
+        }
+        return mallKey;
+    }
+
+    private static ResponseStatusException duplicateMallKey(String mallKey) {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "그 제휴 쇼핑몰은 이미 거래처로 등록돼 있어요: " + mallKey);
     }
 
     private static ResponseStatusException duplicateName(String name) {

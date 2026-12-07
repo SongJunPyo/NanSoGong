@@ -90,14 +90,27 @@ def test_sources_written_outside_the_two_weeks_are_dropped():
             {"title": "날짜 모름", "url": D, "date": None},
         ]},
         keyword("흑임자", A, written="2026-11-17"),             # 출처가 모두 기간 밖 → 키워드가 빠진다
-        keyword("뱅쇼", A, written="11월 말"),                   # 읽을 수 없는 날짜는 기간 밖이라고 볼 근거가 없어 남긴다
+        keyword("뱅쇼", A, written="11월 말"),                   # 날짜를 확인할 수 없다 → 키워드가 빠진다
     ]}
     text = SimpleNamespace(type="text", text=json.dumps(answer, ensure_ascii=False))
 
     result, _ = find(response(search_block(A, B, C, D), text))
 
-    assert [k.keyword for k in result.keywords] == ["딸기", "뱅쇼"]
-    assert [s.url for s in result.keywords[0].sources] == [B, D]
+    assert [k.keyword for k in result.keywords] == ["딸기"]
+    assert [s.url for s in result.keywords[0].sources] == [B]
+
+
+@pytest.mark.parametrize("written", [None, "", "11월 말", "12월 1일", "2026-12-32", "2026-11"])
+def test_sources_without_a_readable_date_are_dropped(written):
+    with pytest.raises(TrendKeywordsError, match="출처가 확인된"):
+        find(response(search_block(A), text_block([keyword("딸기", A, written=written)])))
+
+
+@pytest.mark.parametrize("written", ["2026-12-01", "2026-12-01T09:00", "2026.12.01", "2026. 12. 1.", "2026/12/01", "2026년 12월 1일"])
+def test_common_date_forms_are_read_and_saved_as_iso(written):
+    result, _ = find(response(search_block(A), text_block([keyword("딸기", A, written=written)])))
+
+    assert result.keywords[0].sources[0].date == "2026-12-01"        # Spring · 화면은 늘 YYYY-MM-DD 를 받는다
 
 
 def test_sources_are_cut_to_three():

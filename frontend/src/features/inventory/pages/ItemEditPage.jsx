@@ -14,7 +14,7 @@ import {
 } from '@/features/inventory/queries'
 import { ITEM_CATEGORIES, ITEM_UNITS, PACK_LABELS, UNIT_LABEL } from '@/features/inventory/display'
 import {
-  SHOPS, isPhone, isWebUrl, leadTimeProblem, nextPurchaseConfig, parseLeadTime, shopFromUrl, supplierKind, withRo,
+  isPhone, isWebUrl, leadTimeProblem, nextPurchaseConfig, parseLeadTime, shopNameFromUrl, supplierKind, withRo,
 } from '@/features/inventory/orderMethod'
 
 const ITEM_NAME_ERROR_ID = 'item-name-error'
@@ -138,7 +138,7 @@ function ChoiceChips({ label, items, value, onChange }) {
 
 /**
  * 21-1 품목 등록 · 수정 (UF-09) — 품목은 품목 API (#178), 공급처는 품목 구매 설정 API (#189)
- *   공급처는 "어디서 사나요?": 단골 가게(전화번호) · 온라인 쇼핑몰(상품 주소 선택, 비우면 검색어로 찾기)
+ *   주요 거래처는 "어디서 사나요?" 하나만: 오프라인 거래처(전화번호) 또는 온라인 상품 페이지 주소
  *   (domain.md "거래처 · 품목 구매 설정" 10). 입고분(소비기한) 편집은 없앴다 (#178 정할 것 4)
  */
 export default function ItemEditPage() {
@@ -325,7 +325,7 @@ function ItemForm({ title, item, setting }) {
         )}
       </div>
 
-      <SupplierCard choice={supplier} itemName={itemName.trim()} showErrors={triedSave} />
+      <SupplierCard choice={supplier} showErrors={triedSave} />
 
       <ButtonLoading loading={save.isPending} loadingText="저장하고 있어요" onClick={saveItem}>
         저장
@@ -335,146 +335,156 @@ function ItemForm({ title, item, setting }) {
 }
 
 /**
- * 공급처 고르기 상태. 처음 값은 서버 구매 설정에서.
- *   단골 가게 탭: 이 매장 거래처(직접 주문 · 연동) 중 하나 / 온라인 탭: 쇼핑몰 이름 + 상품 주소(선택) + 검색어(선택)
+ * 주요 거래처 고르기 상태. 처음 값은 서버 구매 설정에서. 품목마다 하나만 고른다:
+ *   오프라인 거래처: 이 매장 거래처(직접 주문 · 연동) 중 하나 / 온라인: 특정 상품 페이지 주소
+ *   온라인 상품 주소의 거래처는 주소로 정한다 (쿠팡 · 네이버 쇼핑, 그 밖은 사이트 주소). 상품 주소는 주 거래처가 있어야 저장된다
+ *   지금 온라인 거래처와 같은 사이트의 주소면(주소를 안 고쳤을 때 포함) 그 거래처를 그대로 둔다 — 이름 · 배송 기간이 바뀌지 않게
+ *   저장하면 주 거래처가 풀리는 상태(온라인 주소를 지움 · 오프라인에서 아무것도 안 고름)는 카드에 미리 알린다
+ *   TODO 데모 쇼핑몰 주소가 정해지면 온라인 주소를 그 쇼핑몰로 한정하고 거래처 이름을 고정한다
  */
 function useSupplierChoice(setting) {
   const current = setting?.defaultSupplierId ? { id: setting.defaultSupplierId, name: setting.supplierName, orderChannel: setting.orderChannel } : null
   const currentKind = supplierKind(current)
   const config = setting?.purchaseConfig ?? null
 
-  const [tab, setTab] = useState(currentKind === 'online' ? 'online' : 'store')
+  // 저장은 지금 보이는 탭의 값만 쓴다 (다른 탭에 입력한 값은 탭을 다시 열면 그대로 있다)
+  const [tab, setTab] = useState(currentKind === 'online' ? 'online' : 'offline')
   const [regularId, setRegularId] = useState(currentKind && currentKind !== 'online' ? current.id : null)
-  const [shopName, setShopName] = useState(currentKind === 'online' ? current.name : null)
-  const [productUrl, setProductUrlText] = useState(config?.productUrl ?? '')
-  const [searchKeyword, setSearchKeyword] = useState(config?.searchKeyword ?? '')
+  const [productUrl, setProductUrl] = useState(currentKind === 'online' ? (config?.productUrl ?? '') : '')
 
-  const productUrlError =
-    tab !== 'online' || productUrl.trim() === '' ? '' : !isWebUrl(productUrl) ? 'http:// 또는 https:// 로 시작하는 주소를 넣어 주세요' : ''
+  const online = tab === 'online'
+  const url = productUrl.trim()
+  const productUrlError = !online || url === '' ? '' : !isWebUrl(url) ? 'http:// 또는 https:// 로 시작하는 주소를 넣어 주세요' : ''
+  const validUrl = online && url !== '' && !productUrlError
+  // 지금 온라인 거래처를 그대로 두는 경우
+  //   - 같은 사이트의 상품 주소 (예: '마켓컬리' 거래처 + kurly.com 주소면 새 'kurly.com' 거래처를 만들지 않는다)
+  //   - 예전에 정한 쇼핑몰 검색(상품 주소 없이 검색어로 찾기)에서 주소를 비워 둠
+  const keepsShop = online && currentKind === 'online' &&
+    (validUrl ? shopNameFromUrl(url) === shopNameFromUrl(config?.productUrl ?? '') : url === '' && !config?.productUrl)
+  const keptShop = keepsShop ? current : null
+  const shopName = validUrl && !keptShop ? shopNameFromUrl(url) : null
+  const offlineId = online ? null : regularId
+  const clearsSupplier = Boolean(current) && !shopName && !keptShop && offlineId == null // 저장하면 주 거래처가 풀린다
 
   // 배송 기간 (#118 보완): 고른 공급처의 값. 거래처 값이라 그 거래처의 다른 품목에도 적용된다. 공급처를 바꿔도 입력한 값은 거래처별로 기억한다
   const suppliers = useSuppliers()
   const list = suppliers.data ?? []
-  const leadTarget = tab === 'online'
-    ? (shopName ? (list.find((s) => s.name === shopName) ?? { name: shopName }) : null)
-    : (list.find((s) => s.id === regularId) ?? null)
+  const leadTarget = offlineId != null
+    ? (list.find((s) => s.id === offlineId) ?? null)
+    : shopName
+      ? (list.find((s) => s.name === shopName) ?? { name: shopName })
+      : keptShop
+        ? (list.find((s) => s.id === keptShop.id) ?? null)
+        : null
   const leadKey = leadTarget ? (leadTarget.id ?? `new:${leadTarget.name}`) : null
   const [leadTimeEdits, setLeadTimeEdits] = useState({})
   const leadTimeText = leadKey == null ? '' : (leadTimeEdits[leadKey] ?? (leadTarget.leadTimeDays == null ? '' : String(leadTarget.leadTimeDays)))
   const setLeadTimeText = (text) => setLeadTimeEdits((edits) => ({ ...edits, [leadKey]: text }))
   const leadTimeError = leadKey == null ? '' : leadTimeProblem(leadTimeText)
 
-  // 상품 주소를 붙여 넣으면 쇼핑몰을 짐작해서 골라 준다 (쿠팡 · 네이버 주소일 때만)
-  const setProductUrl = (text) => {
-    setProductUrlText(text)
-    const guessed = shopFromUrl(text)
-    if (guessed) setShopName(guessed)
-  }
-
   /** 저장 요청에 붙일 공급처. 새 품목에서 아무것도 고르지 않았으면 구매 설정을 저장하지 않는다 */
   const toSave = ({ isNew }) => {
-    const online = tab === 'online'
-    const supplier = online ? (shopName ? { shopName } : { supplierId: null }) : { supplierId: regularId }
-    const supplierChanged = online ? !(currentKind === 'online' && current.name === shopName) : regularId !== (current?.id ?? null)
-    const purchaseConfig = nextPurchaseConfig(config, { supplierChanged, ...(online ? { productUrl, searchKeyword } : {}) })
-    if (isNew && !supplier.shopName && !supplier.supplierId && !(online && searchKeyword.trim())) return {}
-    // 배송 기간은 고친 거래처가 있을 때만 보낸다 (새 쇼핑몰은 만들 때 함께)
+    let supplier
+    let supplierChanged
+    if (shopName) {
+      supplier = { shopName }
+      supplierChanged = !(currentKind === 'online' && current.name === shopName)
+    } else if (keptShop) {
+      supplier = { supplierId: keptShop.id }
+      supplierChanged = false
+    } else {
+      supplier = { supplierId: offlineId }
+      supplierChanged = offlineId !== (current?.id ?? null)
+    }
+    const purchaseConfig = nextPurchaseConfig(config, { supplierChanged, ...(validUrl ? { productUrl: url } : {}) })
+    if (isNew && !supplier.shopName && !supplier.supplierId) return {}
+    // 배송 기간은 고친 거래처가 있을 때만 보낸다 (새 온라인 거래처는 만들 때 함께)
     if (leadKey != null && (leadTimeEdits[leadKey] !== undefined || !leadTarget.id)) {
       supplier.leadTimeDays = parseLeadTime(leadTimeText)
-      if (leadTarget.id && !online) supplier.current = leadTarget
+      if (leadTarget.id && !shopName) supplier.current = leadTarget
     }
     return { supplier, purchaseConfig }
   }
 
   return {
-    tab, setTab, regularId, setRegularId, shopName, setShopName,
-    productUrl, setProductUrl, productUrlError, searchKeyword, setSearchKeyword, toSave,
+    tab, setTab, regularId, setRegularId, shopName, keptShop, current, clearsSupplier,
+    shopLabel: shopName ?? (keptShop && validUrl ? keptShop.name : null), // 상품 페이지를 열 쇼핑몰 이름
+    productUrl, setProductUrl, productUrlError, toSave,
     leadTarget, leadTimeText, setLeadTimeText, leadTimeError,
   }
 }
 
-/** 공급처 카드 — "주로 어디서 사나요?" 재고가 부족할 때 알려 줄 주문 방법을 정한다 */
-function SupplierCard({ choice, itemName, showErrors }) {
+/** 주요 거래처 카드 — "주로 어디서 사나요?" 재고가 부족할 때 알려 줄 주문 방법을 정한다 (탭: 오프라인 거래처 / 온라인 상품 주소) */
+function SupplierCard({ choice, showErrors }) {
   const suppliers = useSuppliers()
   const [sheet, setSheet] = useState(null) // { mode: 'add' } | { mode: 'phone', supplier }
 
   const list = suppliers.data ?? []
   const regulars = list.filter((s) => supplierKind(s) !== 'online')
   const selected = list.find((s) => s.id === choice.regularId) ?? null
-  // 쇼핑몰: 쿠팡 · 네이버 쇼핑 + 이 매장에 이미 있는 다른 쇼핑몰 거래처
-  const shopNames = [...new Set([...SHOPS.map((s) => s.name), ...list.filter((s) => supplierKind(s) === 'online').map((s) => s.name)])]
-  const keyword = choice.searchKeyword.trim() || itemName
-  const particle = keyword ? withRo(keyword).slice(keyword.length) : ''
 
   return (
     <Card tone="tint">
-      <HeadRow title="공급처" size="text-base" />
-      <P>주로 어디서 사나요? 재고가 부족할 때 주문 방법을 알려 드려요.</P>
+      <HeadRow title="주요 거래처" size="text-base" />
+      <P>주로 어디서 사나요? 하나만 정해 두면 재고가 부족할 때 주문 방법을 알려 드려요.</P>
       <SegmentedControl
-        label="공급처 종류"
+        label="주요 거래처 종류"
         value={choice.tab}
         onChange={choice.setTab}
         items={[
-          { value: 'store', label: '단골 가게' },
-          { value: 'online', label: '온라인 쇼핑몰' },
+          { value: 'offline', label: '오프라인' },
+          { value: 'online', label: '온라인' },
         ]}
       />
 
-      {choice.tab === 'store' ? (
-        <>
+      {choice.tab === 'offline' ? (
+        <div className="flex flex-col gap-2">
           {suppliers.isError && <p className="text-label text-danger">{suppliers.error.message}</p>}
           {suppliers.isPending && <p className="text-label text-ink-sub">거래처를 불러오는 중이에요</p>}
           {regulars.length > 0 && (
             <ChoiceChips
-              label="단골 가게"
+              label="오프라인 거래처"
               value={choice.regularId}
               onChange={choice.setRegularId}
               items={regulars.map((s) => ({ value: s.id, label: s.orderChannel === 'API' ? `${s.name} · 연동` : s.name }))}
             />
           )}
-          {suppliers.isSuccess && regulars.length === 0 && <P>아직 단골 가게가 없어요. 가게 이름과 전화번호를 추가해 주세요.</P>}
+          {suppliers.isSuccess && regulars.length === 0 && <P>아직 오프라인 거래처가 없어요. 가게 이름과 전화번호를 추가해 주세요.</P>}
           {selected && <RegularHint supplier={selected} onAddPhone={() => setSheet({ mode: 'phone', supplier: selected })} />}
           <div>
             <Button variant="text" onClick={() => setSheet({ mode: 'add' })}>
-              + 단골 가게 추가
+              + 오프라인 거래처 추가
             </Button>
           </div>
-        </>
+        </div>
       ) : (
-        <>
-          <ChoiceChips label="쇼핑몰" value={choice.shopName} onChange={choice.setShopName} items={shopNames.map((n) => ({ value: n, label: n }))} />
-          <div className="flex flex-col">
-            <TextField
-              label="상품 주소 (선택)"
-              value={choice.productUrl}
-              onChange={choice.setProductUrl}
-              placeholder="https://www.coupang.com/vp/products/…"
-              maxLength={500}
-              inputMode="url"
-              invalid={showErrors && !!choice.productUrlError}
-              errorId={PRODUCT_URL_ERROR_ID}
-            />
-            <InlineError id={PRODUCT_URL_ERROR_ID}>{showErrors ? choice.productUrlError : ''}</InlineError>
-          </div>
-          {choice.productUrl.trim() === '' && (
-            <TextField
-              label="검색어 (선택)"
-              value={choice.searchKeyword}
-              onChange={choice.setSearchKeyword}
-              placeholder={itemName ? `비우면 '${itemName}'` : '비우면 품목명으로 찾아요'}
-              maxLength={100}
-            />
-          )}
-          <p className="text-caption text-ink-sub">
-            {!choice.shopName
-              ? '주로 사는 쇼핑몰을 골라 주세요.'
-              : choice.productUrl.trim()
-                ? `부족할 때 ${choice.shopName}의 이 상품을 열어 드려요.`
-                : keyword
-                  ? `상품 주소를 비우면, 부족할 때 ${choice.shopName}에서 '${keyword}'${particle} 찾아 드려요.`
-                  : `상품 주소를 비우면, 부족할 때 ${choice.shopName}에서 품목명으로 찾아 드려요.`}
+        <div className="flex flex-col">
+          <TextField
+            label="온라인 상품 주소"
+            value={choice.productUrl}
+            onChange={choice.setProductUrl}
+            placeholder="https://www.coupang.com/vp/products/…"
+            maxLength={500}
+            inputMode="url"
+            invalid={showErrors && !!choice.productUrlError}
+            errorId={PRODUCT_URL_ERROR_ID}
+          />
+          <InlineError id={PRODUCT_URL_ERROR_ID}>{showErrors ? choice.productUrlError : ''}</InlineError>
+          <p className="mt-1.5 text-caption text-ink-sub">
+            {choice.shopLabel
+              ? `부족할 때 ${choice.shopLabel}의 이 상품 페이지를 열어 드려요.`
+              : choice.keptShop
+                ? `지금은 ${choice.keptShop.name}에서 찾아 드려요. 상품 주소를 넣으면 그 상품 페이지를 바로 열어 드려요.`
+                : '온라인에서 사는 상품이면 그 상품 페이지 주소를 붙여 넣어 주세요.'}
           </p>
-        </>
+        </div>
+      )}
+
+      {choice.clearsSupplier && (
+        <p role="status" className="rounded-input bg-warning-bg px-3 py-2.5 text-label text-ink">
+          {choice.tab === 'online' ? '상품 주소가 비어 있어요. ' : '고른 오프라인 거래처가 없어요. '}
+          이대로 저장하면 지금 주요 거래처({choice.current.name})가 해제돼요.
+        </p>
       )}
 
       {choice.leadTarget && (
@@ -512,7 +522,7 @@ function SupplierCard({ choice, itemName, showErrors }) {
   )
 }
 
-/** 고른 단골 가게의 주문 안내 */
+/** 고른 오프라인 거래처의 주문 안내 */
 function RegularHint({ supplier, onAddPhone }) {
   if (supplier.orderChannel === 'API') return <P small>연동된 거래처예요. 주문은 앱에서 보내요.</P>
   if (supplier.contact)
@@ -531,7 +541,7 @@ function RegularHint({ supplier, onAddPhone }) {
   )
 }
 
-/** 단골 가게 추가 (이름 + 전화번호) · 전화번호 추가 시트 */
+/** 오프라인 거래처 추가 (이름 + 전화번호) · 전화번호 추가 시트 */
 function SupplierSheet({ sheet, names, onClose, onSaved }) {
   const create = useCreateSupplier()
   const update = useUpdateSupplier()
@@ -554,7 +564,7 @@ function SupplierSheet({ sheet, names, onClose, onSaved }) {
     if (problem || pending) return
     const done = {
       onSuccess: (saved) => {
-        toast(adding ? `단골 가게를 추가했어요 · ${saved.name}` : '전화번호를 저장했어요')
+        toast(adding ? `오프라인 거래처를 추가했어요 · ${saved.name}` : '전화번호를 저장했어요')
         onSaved(saved)
       },
       onError: (err) => setServerError(err.message),
@@ -570,7 +580,7 @@ function SupplierSheet({ sheet, names, onClose, onSaved }) {
     <Sheet
       open={!!sheet}
       onOpenChange={(open) => !open && onClose()}
-      title={adding ? '단골 가게 추가' : `${sheet?.supplier?.name ?? ''} 전화번호`}
+      title={adding ? '오프라인 거래처 추가' :`${sheet?.supplier?.name ?? ''} 전화번호`}
       description={adding ? '재고가 부족할 때 이 번호로 주문하라고 알려 드려요.' : '재고가 부족할 때 이 번호를 알려 드려요.'}
       footer={
         <>

@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
-import { ChevronDown, Pencil, Plus, RotateCcw, Search, X } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
+import { ChevronDown, Plus, RotateCcw, Search, X } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Card, Pill } from '@/components/common/ui'
 import { Sheet } from '@/components/ui/sheet'
@@ -11,13 +11,14 @@ import { won } from '@/lib/format'
 import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { useMenuActions, useMenuCategories, useMenus, useRecipe } from '@/features/menu/queries'
-import { GROUPS, SOURCE_LABEL, groupByTemperature, groupOf, isNewMenu, menuState, seasonText, sizeLabel, unitLabel } from '@/features/menu/menuModel'
+import { GROUPS, SOURCE_LABEL, groupByTemperature, groupOf, menuState, seasonText, sizeLabel, unitLabel } from '@/features/menu/menuModel'
 import MenuTabs from '@/features/menu/components/MenuTabs'
 import MenuViewControl from '@/features/menu/components/MenuViewControl'
 import MenuForm from '@/features/menu/components/MenuForm'
 import MenuOptions from '@/features/menu/components/MenuOptions'
 import MenuHistory from '@/features/menu/components/MenuHistory'
 import MenuCostSummary from '@/features/menu/components/MenuCostSummary'
+import MenuRecommendSection from '@/features/menu/components/MenuRecommendSection'
 import { CategoryCreator, MenuSelect } from '@/features/menu/components/MenuFields'
 
 const STATUS_FILTERS = [
@@ -26,7 +27,7 @@ const STATUS_FILTERS = [
   { code: 'PAUSED', label: '판매 중지', mark: 'Ⅱ', color: 'text-[#4b5563]' },
   { code: 'OFF_SEASON', label: '시즌 외', mark: '◷', color: 'text-[#956000]' },
 ]
-const SECONDARY = 'min-h-11 rounded-input border border-line bg-white px-4 text-label font-bold text-ink hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue disabled:opacity-50'
+const SECONDARY = 'min-h-9 rounded-button bg-surface-muted px-3 text-caption font-bold text-ink hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue disabled:opacity-50'
 
 /** 펼친 메뉴의 레시피 · 원가 · 판매 설정 (펼칠 때만 서버에서 읽는다) */
 function MenuDetail({ menu, grouped, busy, onEdit, onSale, onDelete }) {
@@ -61,6 +62,7 @@ export default function MenuPage() {
 }
 
 function MenuPageContent() {
+  const navigate = useNavigate()
   const query = useMenus()
   const categoriesQuery = useMenuCategories()
   const action = useMenuActions()
@@ -99,26 +101,21 @@ function MenuPageContent() {
   return (
     <Screen title="메뉴" back={false} tab wide compact>
       <MenuTabs />
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h2 className="text-h2 font-bold text-ink">메뉴 관리</h2>
+      <MenuRecommendSection />
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-h1 font-bold tracking-tight text-ink">메뉴 관리</h2>
           <p className="mt-1 hidden text-label text-ink-sub sm:block">판매 상태와 가격을 확인하고, 필요한 메뉴만 수정해요.</p>
         </div>
         <div className="flex shrink-0 flex-wrap justify-end gap-2">
           {/* 모두 연결돼 있어도 연결 바꾸기 · POS 새 메뉴 불러오기를 할 수 있게 항상 보여 준다 (#155) */}
-          <Link to="/settings/integrations/pos-menus" className="inline-flex min-h-11 items-center rounded-input border border-line bg-white px-4 text-label font-bold text-woori-deep hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">POS 메뉴 연결</Link>
-          {view === 'menus' && <button type="button" disabled={pending || Boolean(failure)} onClick={() => { setEditing({ menu: null }); setSaving(false) }} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-input bg-woori-deep px-4 text-label font-bold text-white hover:bg-woori-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue disabled:opacity-50"><Plus size={18} aria-hidden="true" />메뉴 추가</button>}
+          <Link to="/settings/integrations/pos-menus" className="inline-flex min-h-9 items-center rounded-button bg-surface-muted px-3 text-caption font-bold text-woori-deep hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">POS 메뉴 연결</Link>
+          {view === 'menus' && <button type="button" disabled={pending || Boolean(failure)} onClick={() => navigate('/menu/new/edit')} className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-button bg-woori-deep px-3 text-caption font-bold text-white hover:bg-woori-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue disabled:opacity-50"><Plus size={18} aria-hidden="true" />메뉴 추가</button>}
         </div>
       </div>
-      <div className="max-w-lg"><MenuViewControl label="메뉴 관리 보기" value={view} onChange={setView} items={[{ value: 'menus', label: '메뉴 목록' }, { value: 'options', label: '옵션 관리' }, { value: 'history', label: '메뉴 기록' }]} /></div>
+      <div className="max-w-lg"><MenuViewControl label="메뉴 관리 보기" variant="underline" value={view} onChange={setView} items={[{ value: 'menus', label: '메뉴 목록' }, { value: 'options', label: '옵션 관리' }, { value: 'history', label: '메뉴 기록' }]} /></div>
       {pending ? <SkeletonCard lines={5} /> : failure ? <Card tone="warn"><p role="alert" className="text-label text-danger">{failure.message}</p><button type="button" onClick={() => { query.refetch(); categoriesQuery.refetch() }} className={SECONDARY}>다시 불러오기</button></Card> : <>
         {view === 'menus' && <>
-          <div role="group" aria-label="판매 상태 빠른 필터" className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
-            {STATUS_FILTERS.map((item) => <button key={item.code} type="button" aria-pressed={status === item.code} onClick={() => setStatus(status === item.code ? 'ALL' : item.code)} className={`flex min-w-0 flex-col gap-2 rounded-card border p-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue sm:px-4 ${status === item.code ? 'border-woori-deep bg-woori-tint' : 'border-line bg-white hover:bg-surface-muted'}`}>
-              <span className={`text-caption font-medium sm:text-label ${item.color}`}><span aria-hidden="true" className="mr-1">{item.mark}</span>{item.label}</span>
-              <span className="num text-[24px] leading-none font-bold text-ink">{menus.filter((menu) => menuState(menu).code === item.code).length}<span className="ml-1 text-caption font-medium text-ink-sub">개</span></span>
-            </button>)}
-          </div>
           {(unconnected > 0 || noRecipe > 0) && <Card tone="line" gap="gap-2" pad="p-4">
             {noRecipe > 0 && <p className="text-label text-ink"><strong>레시피가 없는 메뉴 {noRecipe}개</strong> <span className="text-caption text-ink-sub">· 레시피가 없으면 팔려도 재고가 차감되지 않아요. 메뉴를 눌러 레시피를 등록해 주세요.</span></p>}
             {unconnected > 0 && <p className="text-label text-ink"><strong>POS에 연결되지 않은 메뉴 {unconnected}개</strong> <span className="text-caption text-ink-sub">· POS 메뉴와 연결해야 판매 분석과 재고 차감에 쓰여요. 앱 등록만으로 POS 판매가 시작되지는 않아요.</span> <Link to="/settings/integrations/pos-menus" className="text-caption font-bold text-woori-deep underline">POS 메뉴 연결하기</Link></p>}
@@ -144,7 +141,6 @@ function MenuPageContent() {
           </div>
           {error && <p role="alert" className="rounded-input bg-danger-bg p-3 text-label text-danger">{error}</p>}
           <Card tone="line" gap="gap-0" pad="px-4 sm:px-5">
-            <div className="hidden grid-cols-[minmax(0,2fr)_1fr_1fr_1fr_5rem] items-center gap-4 border-b border-line py-3 text-caption font-medium text-ink-sub md:grid"><span>메뉴명 · POS 연결</span><span>카테고리</span><span className="text-right">판매가</span><span className="text-center">판매 상태</span><span className="text-right">관리</span></div>
             <ul className="divide-y divide-line">{groupByTemperature(visible).map((g) => {
               // HOT · ICE 로만 다른 메뉴는 한 줄로 묶는다 (menuModel.groupByTemperature). 열면 온도별 데이터를 따로 보여 준다
               const grouped = g.members.length > 1
@@ -155,16 +151,17 @@ function MenuPageContent() {
               const sameState = states.every((entry) => entry.code === states[0].code)
               const prices = g.members.map((entry) => Number(entry.price))
               const priceText = Math.min(...prices) === Math.max(...prices) ? won(prices[0]) : won(Math.min(...prices)) + '~' + won(Math.max(...prices))
-              return <li key={rowId} className="py-4">
-                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 md:grid-cols-[minmax(0,2fr)_1fr_1fr_1fr_5rem] md:gap-4">
-                  <button type="button" onClick={() => setOpenId(active ? null : rowId)} aria-expanded={active} aria-controls={'menu-detail-' + rowId} className="min-h-11 min-w-0 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">
-                    <span className="flex flex-wrap items-center gap-1.5 text-body font-bold text-ink">{g.name}{grouped && g.members.map((entry) => <Pill key={entry.id} tone="gray">{entry.temperatures[0]}</Pill>)}{g.members.some((entry) => isNewMenu(entry)) && <Pill tone="deep">NEW</Pill>}<ChevronDown size={16} className={`shrink-0 text-ink-sub motion-safe:transition-transform ${active ? 'rotate-180' : ''}`} aria-hidden="true" /></span>
-                    <span className="mt-1 block text-caption text-ink-sub">{g.members.every((entry) => entry.posConnected) ? 'POS 연결됨' : g.members.some((entry) => entry.posConnected) ? 'POS 일부 연결' : 'POS 미연결'}{menu.seasonStartMonth ? ' · ' + seasonText(menu) : ''}{g.members.some((entry) => !entry.hasRecipe) && <span className="ml-1 font-bold text-warning">· 레시피 없음</span>}</span>
+              return <li key={rowId} className="py-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <button type="button" onClick={() => setOpenId(active ? null : rowId)} aria-expanded={active} aria-controls={'menu-detail-' + rowId} title={g.name} className="flex min-h-11 min-w-0 flex-1 items-center gap-1 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">
+                    <span className="truncate text-label font-bold text-ink">{g.name}</span>
+                    <ChevronDown size={14} className={`shrink-0 text-ink-sub motion-safe:transition-transform ${active ? 'rotate-180' : ''}`} aria-hidden="true" />
                   </button>
-                  <span className="hidden text-label text-ink-sub md:block">{menu.category ?? '미분류'}</span>
-                  <strong className="num text-right text-body text-ink">{priceText}<span className="ml-0.5 text-caption font-medium">원</span></strong>
-                  <div className="flex flex-wrap items-center gap-2 md:justify-center">{sameState ? <Pill tone={states[0].tone}>{states[0].label}</Pill> : states.map((entry) => <Pill key={entry.temp} tone={entry.tone}>{entry.temp} {entry.label}</Pill>)}<span className="text-caption text-ink-sub md:hidden">{menu.category ?? '미분류'}</span></div>
-                  <button type="button" aria-label={g.name + (grouped ? ' 온도별 수정' : ' 수정')} onClick={() => (grouped ? setOpenId(rowId) : setEditing({ menu }))} className="inline-flex min-h-11 items-center justify-center gap-1.5 justify-self-end rounded-lg border border-line px-3 text-label font-bold text-woori-deep hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue"><Pencil size={14} aria-hidden="true" />수정</button>
+                  <span className="shrink-0 whitespace-nowrap [&>.pill]:px-1.5 [&>.pill]:text-[10px]" title={states.map((entry) => `${entry.temp ?? ''} ${entry.label}`).join(' / ')}>
+                    {sameState ? <Pill tone={states[0].tone}>{states[0].label}</Pill> : <Pill tone="gray">온도별</Pill>}
+                  </span>
+                  <strong className="num shrink-0 whitespace-nowrap text-[13px] text-ink">{priceText}<span className="ml-0.5 text-[10px] font-medium">원</span></strong>
+                  <button type="button" aria-label={g.name + (grouped ? ' 온도별 수정' : ' 수정')} onClick={() => (grouped ? setOpenId(rowId) : setEditing({ menu }))} className="inline-flex min-h-9 shrink-0 items-center justify-center rounded-lg bg-surface-muted px-2 text-caption font-bold text-woori-deep hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue">수정</button>
                 </div>
                 {active && <div id={'menu-detail-' + rowId} className="mt-4 flex flex-col gap-4 rounded-input bg-surface-muted p-4">
                   {g.members.map((entry, index) => <div key={entry.id} className={`flex flex-col gap-4 ${index > 0 ? 'border-t border-line pt-4' : ''}`}><MenuDetail menu={entry} grouped={grouped} busy={action.isPending} onEdit={(target) => setEditing({ menu: target })} onSale={changeSale} onDelete={(target) => { setDeleting(target); setDeleteError('') }} /></div>)}

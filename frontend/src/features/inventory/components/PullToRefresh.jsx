@@ -19,7 +19,8 @@ export default function PullToRefresh({ onRefresh, children }) {
   if (desktop) return children
 
   const onTouchStart = (e) => {
-    if (window.scrollY > 0 || refreshing) return
+    const scrollTop = e.currentTarget.closest('[data-screen-scroll]')?.scrollTop ?? window.scrollY
+    if (scrollTop > 0 || refreshing) return
     startY.current = e.touches[0].clientY
   }
   const onTouchMove = (e) => {

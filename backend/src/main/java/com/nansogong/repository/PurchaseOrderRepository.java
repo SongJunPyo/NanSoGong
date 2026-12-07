@@ -50,6 +50,38 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
     Integer lockManualOrder(@Param("storeId") Long storeId);
 
     /**
+     * 같은 매장 · 같은 쇼핑몰 거래처의 주문 대기에 줄을 더하는 일을 한 번에 하나씩 하도록 잠근다 (#464, 트랜잭션이 끝나면 풀림).
+     * 두 품목을 동시에 승인해도 둘 다 "주문 대기 없음"을 보고 하나씩 만들지 않게 한다 (부분 UNIQUE uq_purchase_order_open_queue 는 마지막 안전장치)
+     */
+    @Query(value = "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('PURCHASE_QUEUE:' || CAST(:storeId AS text) || ':' || CAST(:supplierId AS text), 0))) AS l",
+            nativeQuery = true)
+    Integer lockQueue(@Param("storeId") Long storeId, @Param("supplierId") Long supplierId);
+
+    /**
+     * 그 쇼핑몰 거래처의 열린 주문 대기를 잠그며 읽는다 (BROWSER · READY_TO_SEND · approval_id 없음, 매장 · 거래처마다 하나, #464 리뷰).
+     * 처음부터 잠그며 읽어야 한다: 먼저 읽어 둔 뒤 잠그면, 기다리는 사이 다른 요청이 취소(발주 취소 · 마지막 품목 빼기)해도 메모리의 예전 상태로 줄을 붙이고
+     * 저장 때 status 를 READY_TO_SEND 로 되돌린다. PostgreSQL 은 잠금을 기다린 뒤 조건을 새 값으로 다시 보므로, 그사이 취소됐으면 빈 값이다
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select o from PurchaseOrder o
+            where o.storeId = :storeId and o.supplierId = :supplierId
+              and o.orderMethod = com.nansogong.model.PurchaseOrderChannel.BROWSER
+              and o.status = com.nansogong.model.PurchaseOrderStatus.READY_TO_SEND and o.approvalId is null
+            """)
+    Optional<PurchaseOrder> findOpenQueue(@Param("storeId") Long storeId, @Param("supplierId") Long supplierId);
+
+    /** 매장의 열린 주문 대기 전체 (먼저 만든 순) */
+    @Query("""
+            select o from PurchaseOrder o
+            where o.storeId = :storeId
+              and o.orderMethod = com.nansogong.model.PurchaseOrderChannel.BROWSER
+              and o.status = com.nansogong.model.PurchaseOrderStatus.READY_TO_SEND and o.approvalId is null
+            order by o.id
+            """)
+    List<PurchaseOrder> findOpenQueues(@Param("storeId") Long storeId);
+
+    /**
      * 거래처별 최근 발주의 배송 일수 (#327 후속, 배송 기간 추정). 발주 하나 = 주문일 → 그 발주 첫 입고의 도착일 (둘 다 한국 날짜).
      * 주문 시각이 없거나 아직 입고가 없는 발주 · 도착이 주문보다 이른(잘못 넣은) 발주는 뺀다. 거래처마다 주문 시각이 늦은 순서로 limit 건까지.
      */

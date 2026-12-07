@@ -110,6 +110,7 @@ export default function MenuOptions({ menus }) {
       </div>
       <div className="max-w-sm"><MenuSelect label="기본 메뉴" value={menu.id} onChange={(event) => { setMenuId(Number(event.target.value)); setSelected([]) }}>{menus.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</MenuSelect></div>
       {error && <p role="alert" className="text-caption text-danger">{error}</p>}
+      <button type="button" aria-pressed={selected.length === 0} onClick={() => setSelected([])} className={`min-h-8 self-start rounded-chip px-3 text-caption ${selected.length === 0 ? 'bg-woori-deep text-white' : 'bg-surface-muted text-ink'}`}>선택 안 함</button>
       {options.length === 0 ? <Card tone="line"><p className="text-label text-ink-sub">이 메뉴에는 옵션이 없어요.</p></Card> : <div className="grid gap-3 md:grid-cols-2">
         {options.map((option, index) => {
           const rows = rowsOf(index)

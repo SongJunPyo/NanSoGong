@@ -4,7 +4,7 @@ import { createHomeLocalEventsApi } from './home-local.js'
 
 export const {
   getHomeOverview, getHomeBriefing, getHomeCalendar, getHomeCalendarMonth,
-  startHomeAnalysis, getHomeAnalysisJob, getHomeSuggestions,
+  getHomeSuggestions,
 } = createHomeApi(request)
 export const { getLocalHomeEvents, addLocalHomeEvent } = createHomeLocalEventsApi()
 

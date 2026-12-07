@@ -93,6 +93,7 @@ pytest
 
 - 작업 등록부 · 체크포인트 테스트는 testcontainers 로 Postgres 17 컨테이너를 띄운다 → **Docker Desktop 이 켜져 있어야 한다.** Docker 가 없으면 내 PC 에서는 그 테스트만 건너뛰고, CI(`CI=true`)에서는 실패한다
 - 실제 모델 · 실제 Spring · 실제 LangSmith · 실제 쇼핑몰을 부르지 않는다 (`tests/fakes.py`, `tests/test_tracing.py`, 가짜 실행기 `tests/fake_executor.py`)
+- 수동 확인 (실제 모델, 과금): `python -m tests.manual.try_browser_loop` — 실제 모델이 메모리 속 데모 쇼핑몰(`tests/fake_browser.py`)을 조작하는 과정을 한 단계씩 출력한다 (브라우저 조작 루프, #461). 행동 하나에 모델 호출 한 번이고, `.env` 의 `AI_PROVIDER` · `AI_MODEL` · 키를 읽는다. `--scenario lookup` · `--goal "…"` · `--show-pages` 는 파일 머리말에 있다. `pytest` 에서는 돌지 않는다
 
 ## 작업 API (Spring → Python)
 
@@ -111,7 +112,7 @@ pytest
 | `RECIPE_DRAFT` | `{ "menuName": "딸기라떼" }` (필수, 100자). 옵션 메뉴면 `baseMenuName` 도 준다 ([계약](../contracts/recipe-draft/README.md#옵션-메뉴-초안-220)) | `VALIDATION_FAILED` · `GENERATION_FAILED`. 옵션인데 맥락에 기본 메뉴가 없으면 `BASE_MENU_NOT_FOUND` |
 | `NEW_MENU_SUGGEST` | `{ "focus": "겨울 따뜻한 음료" }` (선택, 100자). #133 에 정한 이름이다 ([계약](../contracts/new-menu/README.md)). 모르는 칸은 버려진다 | 위 둘 + `INSUFFICIENT_DATA` (매장 품목 부족, 기준은 아래 링크) · `FOCUS_OFF_TOPIC` (조건이 카페 메뉴와 관계없음) · `FOCUS_UNKNOWN_ITEM` (조건의 재료를 알 수 없음) |
 | `MENU_IMPROVE_SUGGEST` | `{ "menuId": 10 }` (필수, 대상 기본 메뉴. [계약](../contracts/menu-improve/README.md)) | `GENERATION_FAILED`. 맥락 409(원가를 계산할 수 없게 됨)는 `SPRING_REJECTED` ([AI 규칙 메뉴 개선 추천](../docs/rules/ai.md#메뉴-개선-추천)) |
-| `PURCHASE_SUGGEST` | `{}` (칸 없음. 거래처 · 품목은 맥락으로 받는다) | `VALIDATION_FAILED` · `GENERATION_FAILED` (조회 중단 · 넣을 품목 없음). 주고받는 모양은 [발주 제안 계약](../contracts/purchase-suggest/README.md) |
+| `PURCHASE_SUGGEST` | `{}` (품목 발주 제안. 품목 · 거래처는 맥락으로 받는다). 단골 가게 "대안 탐색"이면 `{ "suggestionId": 140, "baseVersion": 1 }` (둘 다 필수, 한 칸만 오면 400. [계약](../contracts/purchase-suggest/README.md#단골-가게-대안-탐색)) | `VALIDATION_FAILED` · `GENERATION_FAILED` (조회 중단 · 넣을 후보 없음). 주고받는 모양은 [발주 제안 계약](../contracts/purchase-suggest/README.md) |
 | `COUPON_SUGGEST` | `{}` (칸 없음. 재생성 입력은 구현-2-7) | `GENERATION_FAILED`. 사전 점검 · 검증 실패는 실패가 아니라 `NEEDS_FIX` 제안을 저장하고 `SUCCEEDED` ([계약](../contracts/coupon-suggest/README.md)) |
 | `OPERATIONS_ANALYSIS` | `scope` 로 입력 모양이 정해진다. 매출 분석 `{ "scope": "SALES", "from": "2026-11-01", "to": "2026-11-30", "compareFrom": null, "compareTo": null }` ([계약](../contracts/sales-analysis/README.md)), 홈 분석 `{ "scope": "HOME", "businessDate": "2026-12-02" }` ([계약](../contracts/home-analysis/README.md)) | `GENERATION_FAILED` · `VALIDATION_FAILED` (다시 써도 출력 검사에 걸림). 제안이 아니라 분석 결과를 저장하고 `SUCCEEDED` ([AI 규칙 매출 AI 분석](../docs/rules/ai.md#매출-ai-분석) · [홈 AI 운영 분석](../docs/rules/ai.md#홈-ai-운영-분석)) |
 

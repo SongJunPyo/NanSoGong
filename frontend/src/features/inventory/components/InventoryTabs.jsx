@@ -2,19 +2,18 @@ import { Link, useLocation } from 'react-router-dom'
 
 const TABS = [
   { label: '재고 관리', to: '/inventory' },
-  { label: '발주 목록', to: '/orders' },
-  { label: '입고 확인', to: '/receiving' },
+  { label: '발주 현황', to: '/orders' },
 ]
 
-/** 재고 세 화면 공통 탭 — 메뉴 화면(MenuTabs)과 같은 모양, 스크롤해도 헤더 바로 아래에 고정 */
+/** 재고 두 화면 공통 탭 (입고 확인은 발주 현황의 발주 카드에서 연다) — 메뉴 화면(MenuTabs)과 같은 모양, 스크롤해도 헤더 바로 아래에 고정 */
 export default function InventoryTabs() {
   const { pathname } = useLocation()
   return (
     <nav
       aria-label="재고 화면"
-      className="sticky top-[60px] z-10 -mx-screen bg-white px-screen py-2 md:-mx-6 md:px-6 lg:top-20 lg:-mx-8 lg:px-8"
+      className="sticky top-0 z-10 -mx-screen bg-white px-screen py-1 md:-mx-6 md:px-6 lg:-mx-8 lg:px-8"
     >
-      <div className="mx-auto flex max-w-xl gap-1 rounded-input bg-surface-muted p-1">
+      <div className="segmented-control mx-auto flex max-w-xl gap-1 rounded-card bg-surface-muted p-1">
         {TABS.map((t) => {
           const on = pathname === t.to
           return (
@@ -23,8 +22,8 @@ export default function InventoryTabs() {
               to={t.to}
               replace
               aria-current={on ? 'page' : undefined}
-              className={`flex min-h-11 min-w-0 flex-1 items-center justify-center rounded-[9px] px-1 text-center text-label focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue ${
-                on ? 'bg-white font-bold text-woori-deep shadow-sm' : 'font-medium text-ink-sub hover:text-ink'
+              className={`flex min-h-11 min-w-0 flex-1 items-center justify-center rounded-input px-2 text-center text-[12px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-woori-blue sm:text-label ${
+                on ? 'bg-white font-bold text-woori-deep shadow-sm' : 'font-medium text-ink-sub hover:bg-woori-tint hover:text-woori-deep'
               }`}
             >
               {t.label}

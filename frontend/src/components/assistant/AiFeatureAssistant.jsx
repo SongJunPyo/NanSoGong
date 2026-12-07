@@ -1,14 +1,13 @@
 import { useEffect, useId, useReducer, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { ArrowRight, BarChart3, ChefHat, ClipboardList, Sparkles, Ticket, X } from 'lucide-react'
-import mascot from '@/assets/ai-assistant-mascot.png'
+import { ArrowRight, BarChart3, ChefHat, ClipboardList, CloudSun, Sparkles, Ticket, X } from 'lucide-react'
 import mobileMascot from '@/assets/ai-assistant-mobile-sticker.png'
 import { useAiAssistantStore } from '@/store/useAiAssistantStore'
 import { AI_FEATURES, assistantFeature, assistantReducer, initialAssistantState } from './assistantModel'
 import useAssistantPosition from './useAssistantPosition'
 import './assistant.css'
 
-const ICONS = { ORDER: ClipboardList, MENU: ChefHat, SALES: BarChart3, OPERATIONS: Sparkles, BENEFITS: Ticket }
+const ICONS = { ORDER: ClipboardList, MENU: ChefHat, SALES: BarChart3, OPERATIONS: Sparkles, BENEFITS: Ticket, WEATHER: CloudSun }
 
 /** 실행 버튼이 아닌 탐색 도우미. 추천 생성·승인·유료 분석은 목적지의 기존 버튼에서만 한다. */
 export default function AiFeatureAssistant() {
@@ -107,15 +106,14 @@ export default function AiFeatureAssistant() {
       </button> : <>
         <p className="mt-3 text-[12px] font-bold text-woori-deep">{currentFeature?.label}</p>
         <p role="status" className="mt-1 text-[13px] leading-relaxed text-ink">{currentFeature?.guidance}</p>
-        {currentFeature && location.pathname !== currentFeature.to.split('#')[0] && <button type="button" className="mt-2 min-h-11 text-left text-[12px] font-bold text-woori-deep" onClick={() => choose(currentFeature)}>{currentFeature.label} 화면으로 가기 ›</button>}
+        {currentFeature && location.pathname !== currentFeature.to.split('#')[0] && <button type="button" className="mt-2 min-h-11 text-left text-[12px] font-bold text-woori-deep" onClick={() => choose(currentFeature)}>{currentFeature.goLabel ?? `${currentFeature.label} 화면으로 가기`} ›</button>}
         <button type="button" className="mt-2 min-h-11 text-[11px] font-bold text-woori-deep" onClick={() => dispatch({ type: 'PICKER' })}>다른 AI 기능 고르기 ›</button>
       </>}
     </section>}
     <button ref={trigger} type="button" aria-label={isBubbleOpen && mode !== 'welcome' ? 'AI 기능 도우미 접기' : 'AI 기능 도우미 열기'} aria-expanded={isBubbleOpen} aria-controls={isBubbleOpen ? panelId : undefined}
       onClick={() => { isBubbleOpen ? mode === 'welcome' ? dispatch({ type: 'PICKER' }) : close() : dispatch({ type: 'OPEN', pathname: location.pathname }) }} className="assistant-mascot">
       <picture className="assistant-mascot-picture">
-        <source media="(max-width: 1023px)" srcSet={mobileMascot} />
-        <img src={mascot} alt="" width="1200" height="896" className="assistant-mascot-image" draggable="false" />
+        <img src={mobileMascot} alt="" width="252" height="312" className="assistant-mascot-image" draggable="false" />
       </picture>
       <span className="assistant-mascot-label">AI 도우미</span>
     </button>
