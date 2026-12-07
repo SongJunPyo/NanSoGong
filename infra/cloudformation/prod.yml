@@ -602,11 +602,12 @@ Resources:
                 Resource:
                   - !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:nansogong/${Environment}-*'
                   - !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:nansogong/${Environment}/db-*'
+                  - !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:nansogong/${Environment}/grafana-db-*'   # 배포 때 grafana_ro 계정을 맞춘다 (infra/grafana-db/init.sh)
               - Sid: ReadDeployBundles                     # CodeDeploy 에이전트가 배포 묶음(zip)을 받는다
                 Effect: Allow
                 Action: [s3:GetObject, s3:GetObjectVersion]
                 Resource: !Sub '${ArtifactBucket.Arn}/*'
-              - Sid: DecryptDbSecret                       # nansogong/<env>/db 비밀은 고객 관리형 키(DataKey)로 암호화돼 있다
+              - Sid: DecryptDbSecret                       # nansogong/<env>/db · grafana-db 비밀은 고객 관리형 키(DataKey)로 암호화돼 있다
                 Effect: Allow
                 Action: kms:Decrypt
                 Resource: !GetAtt DataKey.Arn
@@ -1471,7 +1472,37 @@ Resources:
       ToPort: 9101
       SourceSecurityGroupId: !GetAtt MonitoringSecurityGroup.GroupId
 
-  # 앱 서버의 비밀(nansogong/<env>)은 읽지 못하고, 모니터링 전용 비밀만 읽는다
+  # Grafana 운영 현황 상황판이 업무 DB 를 읽기 전용 계정 grafana_ro 로 읽는다 (infra/README.md 운영 현황 상황판)
+  #   계정 · 칸 단위 권한은 배포 때 앱 서버가 RDS 마스터 계정으로 맞춘다 (infra/grafana-db/init.sh aws)
+  DbFromMonitoringIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasMonitoring
+    Properties:
+      GroupId: !GetAtt DbSecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+      SourceSecurityGroupId: !GetAtt MonitoringSecurityGroup.GroupId
+      Description: Grafana read-only account grafana_ro
+
+  # 🔐 grafana_ro 계정 (username · password · 접속 주소). 비밀번호는 48자 영문 · 숫자 무작위 (손으로 만들지 않는다)
+  #    앱 서버(계정 만들기)와 모니터링 서버(Grafana 데이터 소스)가 같이 읽는다. 마스터 계정 비밀(nansogong/<env>/db)은 모니터링 서버가 못 읽는다
+  GrafanaDbSecret:
+    Type: AWS::SecretsManager::Secret
+    Condition: HasMonitoring
+    Properties:
+      Name: !Sub 'nansogong/${Environment}/grafana-db'
+      Description: Grafana read-only DB account grafana_ro (auto-generated)
+      KmsKeyId: !Ref DataKey
+      GenerateSecretString:
+        SecretStringTemplate: !Sub '{"username":"grafana_ro","host":"${Database.Endpoint.Address}","port":"${Database.Endpoint.Port}","dbname":"nansogong"}'
+        GenerateStringKey: password
+        PasswordLength: 48
+        ExcludePunctuation: true
+      Tags:
+        - { Key: Environment, Value: !Ref Environment }
+
+  # 앱 서버의 비밀(nansogong/<env>)은 읽지 못하고, 모니터링 전용 비밀 · grafana_ro 비밀만 읽는다
   MonitoringRole:
     Type: AWS::IAM::Role
     Condition: HasMonitoring
@@ -1503,7 +1534,15 @@ Resources:
                 Resource: '*'                                # 읽기 전용 API 라 자원을 좁힐 수 없다
               - Effect: Allow
                 Action: secretsmanager:GetSecretValue
-                Resource: !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:nansogong/${Environment}/monitoring-*'
+                Resource:
+                  - !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:nansogong/${Environment}/monitoring-*'
+                  - !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:nansogong/${Environment}/grafana-db-*'
+              - Effect: Allow                               # grafana-db 비밀은 고객 관리형 키(DataKey)로 암호화돼 있다
+                Action: kms:Decrypt
+                Resource: !GetAtt DataKey.Arn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub 'secretsmanager.${AWS::Region}.amazonaws.com'
 
   MonitoringInstanceProfile:
     Type: AWS::IAM::InstanceProfile

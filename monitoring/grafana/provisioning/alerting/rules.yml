@@ -4,7 +4,7 @@
 #   env 라벨: compose 가 넘기는 ALERT_ENV (local · dev · prod) → 같은 채널을 dev · prod 가 같이 써도 구분된다
 #   ${ALERT_ENV} 는 Grafana 가 환경변수로 바꿔 넣는다. 메시지 템플릿의 $labels · $values 는 그대로 Grafana 템플릿 변수다
 #   업무 DB 규칙은 연결 실패 시 직전 상태를 유지한다 (execErrState: KeepLast)
-#     → 연결이 잠깐 끊겨도 "해결" → 다시 알림이 오지 않고, 업무 DB 를 아직 읽지 않는 prod 모니터링 서버에서는 계속 정상이다
+#     → 연결이 잠깐 끊겨도 "해결" → 다시 알림이 오지 않는다
 apiVersion: 1
 groups:
   # ── 서버 (Prometheus) ────────────────────────────────

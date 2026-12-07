@@ -100,5 +100,10 @@ docker run -d --name nansogong-ai-worker --restart always \
   $(log_opts "$(hostname)-ai-worker") \
   "$AI_IMAGE" python -m app.worker > /dev/null
 
+# 4) Grafana 상황판 읽기 전용 계정 grafana_ro (모니터링 서버가 있을 때만, 여러 번 해도 결과가 같다)
+#    서버가 Flyway 로 표를 만드는 중이면 그 표는 건너뛰고 다음 배포 때 채운다
+#    상황판용이라 실패해도 배포는 계속한다 (원인: CloudWatch 의 <호스트>-grafana-setup 스트림)
+bash "$DEPLOY_DIR/grafana-db/init.sh" aws || echo "⚠️ grafana_ro 계정을 맞추지 못했습니다. 운영 현황 상황판의 업무 DB 패널만 비어 보입니다"
+
 # 이전 버전 이미지 정리 (디스크)
 docker image prune -af --filter "until=72h" > /dev/null || true

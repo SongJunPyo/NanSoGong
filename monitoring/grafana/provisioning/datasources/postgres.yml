@@ -3,7 +3,7 @@
 # 값은 compose 가 grafana 컨테이너에 넘기는 환경변수에서 읽는다
 #   dev: infra/dev/update.sh 가 DB_URL 로 GRAFANA_DB_HOST · PORT · NAME 을 만들고, 비밀 GRAFANA_DB_PASSWORD 를 쓴다
 #   내 PC: 루트 compose 의 monitoring 프로필 (.env 의 GRAFANA_DB_PASSWORD, 주소 기본값 = postgres 컨테이너)
-#   prod 모니터링 서버: 아직 넘기지 않는다 → 이 데이터 소스는 연결 실패로 보인다 (RDS 접근 규칙이 없다, infra/README.md)
+#   prod 모니터링 서버: infra/monitoring/up.sh 가 비밀 nansogong/prod/grafana-db (prod 스택이 자동 생성) 로 넘긴다. sslmode = require
 apiVersion: 1
 datasources:
   - name: 업무 DB (읽기 전용)

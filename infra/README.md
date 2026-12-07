@@ -177,20 +177,21 @@ dev 가 작아서 **네트워크 · 보안 그룹 · IAM · ElastiCache TLS · H
 | AI 제안 처리 | 제안 종류별 승인 · 거절 · 대기 · 만료, 승인율, 승인까지 걸린 시간 |
 | AI 호출 (LangSmith) | 24시간 LLM 호출 · 오류 · 토큰 · 응답 시간 p95, 작업 종류별 토큰, 응답 시간 p50 · p95. **Prometheus**(AI 워커 지표, 모든 매장 합계)라 `매장` 선택과 상관없다. 패널 링크로 LangSmith 프로젝트를 연다 |
 
-| | dev | 내 PC |
-|---|---|---|
-| 켜기 | 비밀 `nansogong/dev` 에 `GRAFANA_DB_PASSWORD` (`openssl rand -hex 24`) → `update.sh` | `.env` 에 `GRAFANA_DB_PASSWORD` → `docker compose --profile monitoring up -d` |
-| 계정 만들기 | `update.sh` 때마다 compose `grafana-db-init` 이 `DB_USER` 로 맞춘다 (`CREATEROLE` 필요) | compose `grafana-db-init` (monitoring 프로필) |
-| DB 주소 | `update.sh` 가 `DB_URL` 로 `GRAFANA_DB_HOST` · `PORT` · `NAME` 을 만든다 | 기본 postgres 컨테이너. 온프레미스 DB 를 보려면 `.env` 에 `GRAFANA_DB_HOST` · `PORT` · `NAME` |
+| | dev | prod | 내 PC |
+|---|---|---|---|
+| 켜기 | 비밀 `nansogong/dev` 에 `GRAFANA_DB_PASSWORD` (`openssl rand -hex 24`) → `update.sh` | 스택 업데이트(`EnableMonitoring=true`)가 비밀 `nansogong/prod/grafana-db` 를 만든다 → 앱 배포 → 모니터링 서버 `up.sh` | `.env` 에 `GRAFANA_DB_PASSWORD` → `docker compose --profile monitoring up -d` |
+| 계정 만들기 | `update.sh` 때마다 compose `grafana-db-init` 이 `DB_USER` 로 맞춘다 (`CREATEROLE` 필요) | 배포 때마다 앱 서버의 `start.sh` 가 [`grafana-db/init.sh`](grafana-db/init.sh) `aws` 로 RDS 마스터 계정으로 맞춘다 (실패해도 배포는 계속) | compose `grafana-db-init` (monitoring 프로필) |
+| DB 주소 | `update.sh` 가 `DB_URL` 로 `GRAFANA_DB_HOST` · `PORT` · `NAME` 을 만든다 | 비밀 `nansogong/prod/grafana-db` 의 `host` · `port` · `dbname` (`up.sh` 가 넘긴다). 보안 그룹 `DbFromMonitoringIngress` 가 모니터링 서버 → RDS 5432 를 연다 | 기본 postgres 컨테이너. 온프레미스 DB 를 보려면 `.env` 에 `GRAFANA_DB_HOST` · `PORT` · `NAME` |
 
 - 계정 · 권한은 [`grafana-db/init.sql`](grafana-db/init.sql) 의 허용 목록대로 **칸 단위**로 준다. 이름 · 전화번호 · 사업자번호 · 주소와 원문 JSON(`payload` · `request_body` · `raw_payload`)은 읽지 못한다. 항상 읽기 전용 트랜잭션이고, 쿼리 하나는 10초로 끊는다
-- 상황판에 칸이 더 필요하면 `init.sql` 허용 목록에 추가하고 `update.sh` 를 다시 실행한다. 목록에서 뺀 칸은 다음 실행 때 권한이 사라진다
+- 상황판에 칸이 더 필요하면 `init.sql` 허용 목록에 추가하고 `update.sh` 를 다시 실행한다 (prod 는 `main` 머지 → 배포). 목록에서 뺀 칸은 다음 실행 때 권한이 사라진다
 - 상황판 JSON 은 [`monitoring/grafana/dashboards/nansogong-operations.json`](../monitoring/grafana/dashboards/nansogong-operations.json). 새 정기 작업(`@SchedulerLock`)을 만들면 '정기 작업' 쿼리의 목록에도 추가한다 (없으면 상황판에 안 보인다)
 - 정기 작업 시각은 같은 DB 를 쓰는 **어느 서버가 돌려도** 바뀐다. 팀원 PC 의 서버가 같은 온프레미스 DB 를 쓰면 dev 서버의 정기 작업이 멈춰도 "정상"으로 보일 수 있다
 - LangSmith 칸을 눌러 실행 추적으로 가려면 상황판 변수 `langsmith_project_url` 에 프로젝트 주소(`https://smith.langchain.com/o/<조직>/projects/p/<프로젝트>`)를 넣는다. 기본값은 LangSmith 첫 화면이라 실행으로 바로 가지 않는다
 - `GRAFANA_DB_PASSWORD` 가 없으면 계정 만들기를 건너뛰고 업무 DB 패널만 비어 보인다. 서버 · 화면 · Grafana 는 그대로 뜬다
 - AI 워커 지표는 [`ai/app/metrics.py`](../ai/app/metrics.py) 가 포트 9101 로 내보낸다. dev 는 compose 안에서 `ai-worker:9101`, prod 는 앱 서버마다 워커 `9101` 을 모니터링 서버만 읽는다 (보안 그룹 `AppFromMonitoringAiWorkerIngress`). prod 의 AI API 서버(8000) 지표는 읽지 않는다 (포트를 열면 작업 API 도 열린다). 비용은 계산하지 않는다 (LangSmith 에서 본다)
-- 🚨 prod 모니터링 서버는 아직 업무 DB 를 읽지 못한다 (모니터링 서버 → RDS 보안 그룹 규칙과 계정이 없다). 같은 프로비저닝 폴더를 쓰므로 prod Grafana 에는 이 데이터 소스가 연결 실패로 보인다
+- prod 를 처음 켤 때 순서: ① `main` 머지 ② prod 스택 업데이트 (보안 그룹 규칙 · 비밀 · 역할 권한) ③ 앱 배포 (Actions `deploy-prod` 를 Run workflow, force) → 계정 생성 ④ 모니터링 서버에서 `sudo bash /opt/nansogong/infra/monitoring/up.sh` → Grafana 가 비밀을 읽는다. ③ 전에는 데이터 소스가 로그인 실패로 보인다
+- prod 첫 배포는 서버가 Flyway 로 표를 만드는 중에 계정을 맞출 수 있다. 그때 없던 표는 건너뛰고(배포 로그에 "건너뛴 표") 다음 배포 때 채워진다
 - dev DB 에 SSL 이 필요하면 비밀 `nansogong/dev` 에 `GRAFANA_DB_SSLMODE` = `require` 를 넣는다 (기본 `disable`)
 
 ### 슬랙 알림
@@ -208,7 +209,7 @@ Grafana 알림이 문제를 찾으면 슬랙 **비공개 채널**로 보낸다. 
 - 같은 알림은 한 메시지로 묶고, 풀리지 않으면 4시간마다 다시 보낸다. 풀리면 "✅ 해결" 메시지를 보낸다
 - 메시지에는 환경(`local` · `dev` · `prod`), 매장 번호, 건수, 작업 이름만 넣는다. 매장 이름 · 개인정보는 넣지 않는다
 - 상황판 쿼리 기준을 바꾸면 `rules.yml` 의 같은 쿼리도 고친다. 새 정기 작업도 두 곳 모두에 추가한다
-- 🚨 prod 모니터링 서버는 아직 업무 DB 를 읽지 못해서 업무 DB 알림 3개는 prod 에서 울리지 않는다 (연결 실패는 알리지 않게 했다)
+- 업무 DB 연결이 실패하면 업무 DB 알림 3개는 직전 상태를 유지한다 (연결 실패는 알리지 않게 했다)
 
 | | dev | prod | 내 PC |
 |---|---|---|---|
