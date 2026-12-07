@@ -1,0 +1,483 @@
+{
+  "name": "원인 진단 · 7일 · 거의 변화 없음",
+  "context": {
+    "pendingSuggestions": [
+      {
+        "businessDate": "2026-12-03",
+        "suggestionId": 283,
+        "suggestionType": "PURCHASE",
+        "summary": "최근 28일 사용량 기준 1.4주치",
+        "title": "다음 주 원두 · 유제품 발주"
+      },
+      {
+        "businessDate": "2026-12-03",
+        "suggestionId": 286,
+        "suggestionType": "MENU",
+        "summary": "8~9시 주문의 18% 가 커피 + 베이커리 조합",
+        "title": "아침 세트 (아메리카노 + 베이글) 6,500원"
+      },
+      {
+        "businessDate": "2026-12-04",
+        "suggestionId": 363,
+        "suggestionType": "MENU",
+        "summary": "콜드브루원액에 우유와 초코시럽을 섞어 얼음을 넣고, 위에 휘핑크림을 올려 완성하는 모카 에이드입니다.",
+        "title": "신메뉴 추천: 모카덤프트럭에이드"
+      },
+      {
+        "businessDate": "2026-12-04",
+        "suggestionId": 350,
+        "suggestionType": "MENU",
+        "summary": "원가율이 목표를 넘었어요",
+        "title": "메뉴 개선 추천: 치즈케이크"
+      }
+    ],
+    "sales": {
+      "comparePeriod": {
+        "days": 7,
+        "from": "2026-11-20",
+        "notReceivedDates": [],
+        "receivedDays": 7,
+        "to": "2026-11-26"
+      },
+      "compareProfit": {
+        "assumptions": [
+          "재료 원가는 판매 수량 × 레시피 사용량 × 판매 시점 단가로 추정한 값입니다",
+          "폐기 · 손실 · 실사 차이는 재료 원가에 넣지 않았습니다",
+          "운영 비용은 입력된 비용 기준이며, 월세 · 월급처럼 기간이 있는 비용은 날짜 수로 나눠 반영했습니다",
+          "예상 이익은 매출에서 추정 원가와 운영 비용을 뺀 추정값이며, 통장 입출금(순입출금)과 다릅니다"
+        ],
+        "categories": [
+          {
+            "amount": 816667,
+            "category": "RENT",
+            "confirmed": false,
+            "share": null
+          },
+          {
+            "amount": 1400000,
+            "category": "PAYROLL",
+            "confirmed": false,
+            "share": null
+          },
+          {
+            "amount": 7700,
+            "category": "FEE",
+            "confirmed": false,
+            "share": null
+          },
+          {
+            "amount": 98655,
+            "category": "UTILITY",
+            "confirmed": false,
+            "share": null
+          },
+          {
+            "amount": 0,
+            "category": "OTHER",
+            "confirmed": false,
+            "share": null
+          }
+        ],
+        "costRate": null,
+        "expectedProfit": null,
+        "material": {
+          "amount": null,
+          "confirmedAmount": 1586716,
+          "confirmedQuantity": 1500,
+          "coverageRate": 97.0,
+          "missingItems": {
+            "CANCEL_PENDING": 0,
+            "NEEDS_FIX": 38,
+            "NOT_DEDUCTED": 0,
+            "NO_LEDGER": 0,
+            "NO_UNIT_COST": 0
+          },
+          "share": null,
+          "targetQuantity": 1546
+        },
+        "missing": [
+          "MATERIAL_COST_UNCONFIRMED",
+          "EXPENSE_UNCONFIRMED"
+        ],
+        "operatingCost": 2323022,
+        "profitRate": null,
+        "salesAmount": 7085500,
+        "status": "UNAVAILABLE",
+        "totalCost": null,
+        "unconfirmed": [
+          {
+            "category": "RENT",
+            "month": "2026-11-01"
+          },
+          {
+            "category": "PAYROLL",
+            "month": "2026-11-01"
+          },
+          {
+            "category": "FEE",
+            "month": "2026-11-01"
+          },
+          {
+            "category": "UTILITY",
+            "month": "2026-11-01"
+          },
+          {
+            "category": "OTHER",
+            "month": "2026-11-01"
+          }
+        ]
+      },
+      "compareSales": {
+        "daily": [
+          {
+            "date": "2026-11-20",
+            "orderCount": 140,
+            "salesAmount": 1137500
+          },
+          {
+            "date": "2026-11-21",
+            "orderCount": 43,
+            "salesAmount": 371500
+          },
+          {
+            "date": "2026-11-22",
+            "orderCount": 53,
+            "salesAmount": 453500
+          },
+          {
+            "date": "2026-11-23",
+            "orderCount": 168,
+            "salesAmount": 1361500
+          },
+          {
+            "date": "2026-11-24",
+            "orderCount": 140,
+            "salesAmount": 1164000
+          },
+          {
+            "date": "2026-11-25",
+            "orderCount": 144,
+            "salesAmount": 1238500
+          },
+          {
+            "date": "2026-11-26",
+            "orderCount": 170,
+            "salesAmount": 1359000
+          }
+        ],
+        "totals": {
+          "averageOrderValue": 8258,
+          "canceledAmount": 60500,
+          "discountAmount": 26000,
+          "orderCount": 858,
+          "salesAmount": 7085500
+        }
+      },
+      "dataAsOf": "2026-12-04T13:30:06.165762+09:00",
+      "missing": [
+        "MATERIAL_COST_UNCONFIRMED",
+        "EXPENSE_UNCONFIRMED",
+        "COMPARE_MATERIAL_COST_UNCONFIRMED",
+        "COMPARE_EXPENSE_UNCONFIRMED"
+      ],
+      "period": {
+        "days": 7,
+        "from": "2026-11-27",
+        "notReceivedDates": [],
+        "receivedDays": 7,
+        "to": "2026-12-03"
+      },
+      "profit": {
+        "assumptions": [
+          "재료 원가는 판매 수량 × 레시피 사용량 × 판매 시점 단가로 추정한 값입니다",
+          "폐기 · 손실 · 실사 차이는 재료 원가에 넣지 않았습니다",
+          "운영 비용은 입력된 비용 기준이며, 월세 · 월급처럼 기간이 있는 비용은 날짜 수로 나눠 반영했습니다",
+          "예상 이익은 매출에서 추정 원가와 운영 비용을 뺀 추정값이며, 통장 입출금(순입출금)과 다릅니다"
+        ],
+        "categories": [
+          {
+            "amount": 466667,
+            "category": "RENT",
+            "confirmed": false,
+            "share": null
+          },
+          {
+            "amount": 800000,
+            "category": "PAYROLL",
+            "confirmed": false,
+            "share": null
+          },
+          {
+            "amount": 7594,
+            "category": "FEE",
+            "confirmed": false,
+            "share": null
+          },
+          {
+            "amount": 56374,
+            "category": "UTILITY",
+            "confirmed": false,
+            "share": null
+          },
+          {
+            "amount": 0,
+            "category": "OTHER",
+            "confirmed": false,
+            "share": null
+          }
+        ],
+        "costRate": null,
+        "expectedProfit": null,
+        "material": {
+          "amount": null,
+          "confirmedAmount": 1352164,
+          "confirmedQuantity": 1264,
+          "coverageRate": 80.2,
+          "missingItems": {
+            "CANCEL_PENDING": 0,
+            "NEEDS_FIX": 43,
+            "NOT_DEDUCTED": 0,
+            "NO_LEDGER": 217,
+            "NO_UNIT_COST": 0
+          },
+          "share": null,
+          "targetQuantity": 1577
+        },
+        "missing": [
+          "MATERIAL_COST_UNCONFIRMED",
+          "EXPENSE_UNCONFIRMED"
+        ],
+        "operatingCost": 1330635,
+        "profitRate": null,
+        "salesAmount": 7253000,
+        "status": "UNAVAILABLE",
+        "totalCost": null,
+        "unconfirmed": [
+          {
+            "category": "RENT",
+            "month": "2026-11-01"
+          },
+          {
+            "category": "PAYROLL",
+            "month": "2026-11-01"
+          },
+          {
+            "category": "FEE",
+            "month": "2026-11-01"
+          },
+          {
+            "category": "UTILITY",
+            "month": "2026-11-01"
+          },
+          {
+            "category": "OTHER",
+            "month": "2026-11-01"
+          }
+        ]
+      },
+      "profitChange": {
+        "costRatePoint": null,
+        "expectedProfit": {
+          "amount": null,
+          "rate": null
+        },
+        "materialCost": {
+          "amount": null,
+          "rate": null
+        },
+        "operatingCost": {
+          "amount": -992387,
+          "rate": -42.7
+        },
+        "profitRatePoint": null
+      },
+      "sales": {
+        "daily": [
+          {
+            "date": "2026-11-27",
+            "orderCount": 135,
+            "salesAmount": 1140000
+          },
+          {
+            "date": "2026-11-28",
+            "orderCount": 54,
+            "salesAmount": 426000
+          },
+          {
+            "date": "2026-11-29",
+            "orderCount": 51,
+            "salesAmount": 469000
+          },
+          {
+            "date": "2026-11-30",
+            "orderCount": 163,
+            "salesAmount": 1304500
+          },
+          {
+            "date": "2026-12-01",
+            "orderCount": 161,
+            "salesAmount": 1362000
+          },
+          {
+            "date": "2026-12-02",
+            "orderCount": 156,
+            "salesAmount": 1306500
+          },
+          {
+            "date": "2026-12-03",
+            "orderCount": 157,
+            "salesAmount": 1245000
+          }
+        ],
+        "totals": {
+          "averageOrderValue": 8270,
+          "canceledAmount": 62500,
+          "discountAmount": 26000,
+          "orderCount": 877,
+          "salesAmount": 7253000
+        }
+      },
+      "salesChange": {
+        "averageOrderValue": {
+          "amount": 12,
+          "rate": 0.1
+        },
+        "orderCount": {
+          "amount": 19,
+          "rate": 2.2
+        },
+        "salesAmount": {
+          "amount": 167500,
+          "rate": 2.4
+        }
+      },
+      "weekdays": [
+        {
+          "averageOrders": 163.0,
+          "averageOrdersChange": {
+            "amount": -5.0,
+            "rate": -3.0
+          },
+          "averageSales": 1304500,
+          "averageSalesChange": {
+            "amount": -57000,
+            "rate": -4.2
+          },
+          "compareAverageOrders": 168.0,
+          "compareAverageSales": 1361500,
+          "compareDays": 1,
+          "dayOfWeek": "MONDAY",
+          "days": 1
+        },
+        {
+          "averageOrders": 161.0,
+          "averageOrdersChange": {
+            "amount": 21.0,
+            "rate": 15.0
+          },
+          "averageSales": 1362000,
+          "averageSalesChange": {
+            "amount": 198000,
+            "rate": 17.0
+          },
+          "compareAverageOrders": 140.0,
+          "compareAverageSales": 1164000,
+          "compareDays": 1,
+          "dayOfWeek": "TUESDAY",
+          "days": 1
+        },
+        {
+          "averageOrders": 156.0,
+          "averageOrdersChange": {
+            "amount": 12.0,
+            "rate": 8.3
+          },
+          "averageSales": 1306500,
+          "averageSalesChange": {
+            "amount": 68000,
+            "rate": 5.5
+          },
+          "compareAverageOrders": 144.0,
+          "compareAverageSales": 1238500,
+          "compareDays": 1,
+          "dayOfWeek": "WEDNESDAY",
+          "days": 1
+        },
+        {
+          "averageOrders": 157.0,
+          "averageOrdersChange": {
+            "amount": -13.0,
+            "rate": -7.6
+          },
+          "averageSales": 1245000,
+          "averageSalesChange": {
+            "amount": -114000,
+            "rate": -8.4
+          },
+          "compareAverageOrders": 170.0,
+          "compareAverageSales": 1359000,
+          "compareDays": 1,
+          "dayOfWeek": "THURSDAY",
+          "days": 1
+        },
+        {
+          "averageOrders": 135.0,
+          "averageOrdersChange": {
+            "amount": -5.0,
+            "rate": -3.6
+          },
+          "averageSales": 1140000,
+          "averageSalesChange": {
+            "amount": 2500,
+            "rate": 0.2
+          },
+          "compareAverageOrders": 140.0,
+          "compareAverageSales": 1137500,
+          "compareDays": 1,
+          "dayOfWeek": "FRIDAY",
+          "days": 1
+        },
+        {
+          "averageOrders": 54.0,
+          "averageOrdersChange": {
+            "amount": 11.0,
+            "rate": 25.6
+          },
+          "averageSales": 426000,
+          "averageSalesChange": {
+            "amount": 54500,
+            "rate": 14.7
+          },
+          "compareAverageOrders": 43.0,
+          "compareAverageSales": 371500,
+          "compareDays": 1,
+          "dayOfWeek": "SATURDAY",
+          "days": 1
+        },
+        {
+          "averageOrders": 51.0,
+          "averageOrdersChange": {
+            "amount": -2.0,
+            "rate": -3.8
+          },
+          "averageSales": 469000,
+          "averageSalesChange": {
+            "amount": 15500,
+            "rate": 3.4
+          },
+          "compareAverageOrders": 53.0,
+          "compareAverageSales": 453500,
+          "compareDays": 1,
+          "dayOfWeek": "SUNDAY",
+          "days": 1
+        }
+      ]
+    },
+    "workflow": {
+      "actionTypes": [],
+      "diagnosisCauses": [],
+      "diagnosisJobId": null,
+      "stage": "DIAGNOSIS"
+    }
+  }
+}

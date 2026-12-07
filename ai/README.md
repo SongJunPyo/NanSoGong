@@ -94,7 +94,9 @@ python -m evals.sales_analysis --repetitions 1
 ```
 
 - 필요한 것: 모델 키 · `AI_MODEL`, `LANGSMITH_API_KEY` (환경변수 또는 저장소 `.env`). Spring 은 가짜다 (데이터셋의 맥락을 그대로 돌려준다)
-- 데이터셋 `nansogong-sales-analysis` 가 LangSmith 에 없으면 `evals/sales_analysis.py` 의 `EXAMPLES` 로 만든다. 있으면 그대로 쓴다. 입력을 바꾸려면 LangSmith 에서 데이터셋을 지우고 다시 실행한다
+- 입력은 계약 예시와 `evals/data/sales-analysis/*.json` (로컬 데모 데이터로 돌린 실제 작업의 맥락. 파일 하나 = `{ "name", "context" }`). 단계(통합 · 원인 진단 · 운영 제안)는 맥락의 `workflow` 를 따른다
+- 데이터셋 `nansogong-sales-analysis-v<DATASET_VERSION>` 이 LangSmith 에 없으면 입력으로 만든다. 있으면 입력이 같은지 대조하고, 다르면 멈춘다 (종료 코드 2). 입력 파일이나 계약 예시(`contracts/sales-analysis/context.response.json`)가 바뀌어 멈추면 `DATASET_VERSION` 을 올린다. 데이터셋이 바뀌면 이전 실험과는 비교할 수 없다
+- 입력 파일에는 개인정보가 없어야 한다. `tests/test_evals_sales_analysis.py` 가 추적 점검과 같은 검사로 확인한다
 - 결과는 LangSmith → Datasets & Experiments 에서 실험끼리 비교한다. 실험 메타데이터에 모델 이름 · `graphVersion` 이 남는다
 
 | 지표 | 뜻 | 좋은 방향 |

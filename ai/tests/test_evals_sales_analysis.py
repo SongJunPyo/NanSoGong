@@ -2,12 +2,16 @@
 
 from types import SimpleNamespace
 
+import pytest
+
 from app.graphs.sales_analysis import AnalysisGenerationError
-from app.models.sales_analysis import SalesAnalysisContext
-from evals.sales_analysis import EVALUATORS, EXAMPLES, averages, make_target
+from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisJobInput
+from evals.sales_analysis import EVALUATORS, EXAMPLES, averages, make_target, same_inputs, workflow_request
+from scripts.check_traces import find_leaks
 from tests.sales_analysis_fakes import BAD_NUMBER, BAD_NUMBER_PROBLEMS, GOOD, FakeWriter
 
 CONTRACT_EXAMPLE = EXAMPLES[0]
+BY_NAME = {example["name"]: example for example in EXAMPLES}
 
 
 def evaluate_once(*drafts) -> tuple[dict, dict[str, float]]:
@@ -17,9 +21,46 @@ def evaluate_once(*drafts) -> tuple[dict, dict[str, float]]:
     return outputs, scores
 
 
-def test_examples_are_spring_context_responses():
-    for example in EXAMPLES:
-        SalesAnalysisContext.model_validate(example["context"])
+def test_examples_have_unique_names_and_cover_every_stage():
+    assert len(BY_NAME) == len(EXAMPLES)
+    assert {workflow_request(example["context"])["stage"] for example in EXAMPLES} == {"COMBINED", "DIAGNOSIS", "ACTIONS"}
+
+
+@pytest.mark.parametrize("name", BY_NAME)
+def test_example_is_a_spring_context_with_nothing_to_hide(name):
+    example = BY_NAME[name]
+
+    SalesAnalysisContext.model_validate(example["context"])
+    assert list(find_leaks(example)) == []                      # 저장소 · LangSmith 데이터셋에 올라가는 값이다
+
+
+@pytest.mark.parametrize("name", BY_NAME)
+def test_example_is_a_job_input_spring_could_send(name):
+    # 단계 정보는 맥락에서 만들어 그래프 검사와는 늘 맞는다. 실제 작업 입력 규칙(ACTIONS 는 주제 · 진단 번호 필수 등)으로 따로 본다
+    sales = BY_NAME[name]["context"]["sales"]
+    compare = sales.get("comparePeriod") or {}
+
+    SalesAnalysisJobInput.model_validate({
+        "scope": "SALES", "from": sales["period"]["from"], "to": sales["period"]["to"],
+        "compareFrom": compare.get("from"), "compareTo": compare.get("to"),
+        **workflow_request(BY_NAME[name]["context"]),
+    })
+
+
+def test_dataset_inputs_are_compared_regardless_of_order():
+    changed = [{**EXAMPLES[0], "name": "바뀐 이름"}, *EXAMPLES[1:]]
+
+    assert same_inputs(list(reversed(EXAMPLES)), EXAMPLES)
+    assert not same_inputs(changed, EXAMPLES)
+    assert not same_inputs(EXAMPLES[1:], EXAMPLES)
+
+
+@pytest.mark.parametrize("name", BY_NAME)
+def test_example_passes_the_stage_check_of_a_real_job(name):
+    # 단계 정보가 맥락과 다르면 그래프가 모델을 부르기 전에 SpringRejected 로 멈춘다. 여기서는 모델 자리에서 형식 오류를 내 끝낸다
+    outputs = make_target(lambda: FakeWriter([AnalysisGenerationError("모델을 부르는 데까지 왔다")]))(BY_NAME[name])
+
+    assert outputs["outcome"] == "GENERATION_FAILED"
 
 
 def test_first_answer_that_passes_scores_full():
