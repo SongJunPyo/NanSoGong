@@ -16,7 +16,15 @@ const queryClient = new QueryClient({
   },
 })
 
-const SHOW_DEVTOOLS = new URLSearchParams(window.location.search).has('devtools')
+// 🖥️ 다른 화면 안(iframe)에 열리면 <html data-embedded> 를 단다 → mobile-layout.css 가 앱 폭을 그 화면 전체로 넓힌다.
+// 토스 POS 의 난소공 탭(pos-tab/)이 이 경우다. 다른 사이트의 top 은 속성을 읽지 않고 비교만 한다
+try {
+  if (window.self !== window.top) document.documentElement.setAttribute('data-embedded', '')
+} catch {
+  document.documentElement.setAttribute('data-embedded', '')   // 비교조차 막히면 iframe 안이다
+}
+
+const SHOW_DEVTOOLS =new URLSearchParams(window.location.search).has('devtools')
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
