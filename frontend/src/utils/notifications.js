@@ -62,6 +62,20 @@ export function weeklyDescription(suggestion, progress, { stocksError = false } 
 }
 
 /**
+ * 재고 부족 알림 제목에 색(긴급도)의 이유를 붙인다 (#567). 서버 제목은 긴급 · 주의 모두 "우유 재고 부족"이라 왜 빨강 · 노랑인지 몰랐다.
+ *   URGENT  → "우유 재고 부족 · 도착 전에 떨어져요" (지금 주문해도 도착 전 · 도착날에 바닥, domain.md 재고 부족 알림)
+ *   WARNING → "우유 재고 부족 · 주문할 때예요" (발주 검토 기준 이하)
+ *   "재고 없음"(재고 0) · 주간 정비 알림 · 다른 제안은 서버 제목 그대로
+ */
+export function stockAlertTitle(suggestion) {
+  const title = suggestion.title ?? ''
+  if (suggestion.suggestionType !== 'STOCK_ALERT' || isWeeklyCount(suggestion) || !title.endsWith('재고 부족')) return title
+  if (suggestion.urgency === 'URGENT') return `${title} · 도착 전에 떨어져요`
+  if (suggestion.urgency === 'WARNING') return `${title} · 주문할 때예요`
+  return title
+}
+
+/**
  * 제안 한 건 → 알림 패널 한 줄 { id, severity, title, description, createdAt, to, read }.
  * stocks = 재고 현황 줄들 (모르면 null), stocksError = 재고 조회가 실패했는지
  */
@@ -71,7 +85,7 @@ export function toNotification(suggestion, { readIds = [], stocks = null, stocks
   return {
     id: suggestion.suggestionId,
     severity: SEVERITY_BY_URGENCY[suggestion.urgency] ?? 'normal',
-    title: suggestion.title,
+    title: stockAlertTitle(suggestion),
     description: weekly ? weeklyDescription(suggestion, progress, { stocksError }) : (suggestion.summary ?? ''),
     createdAt: suggestion.createdAt,
     to: notificationLink(suggestion, progress),

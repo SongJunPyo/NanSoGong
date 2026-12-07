@@ -49,7 +49,7 @@ test('재고 부족 알림은 품목 상세로, 다른 제안은 각 화면으�
   const stock = { suggestionId: 113, suggestionType: 'STOCK_ALERT', urgency: 'URGENT', title: '우유 재고 부족', summary: '추정 재고 20,072ml',
     createdAt: '2026-12-01T15:05:00Z', payload: { itemId: 11, itemName: '우유' } }
   assert.deepEqual(toNotification(stock), {
-    id: 113, severity: 'urgent', title: '우유 재고 부족', description: '추정 재고 20,072ml', createdAt: '2026-12-01T15:05:00Z',
+    id: 113, severity: 'urgent', title: '우유 재고 부족 · 도착 전에 떨어져요', description: '추정 재고 20,072ml', createdAt: '2026-12-01T15:05:00Z',
     to: '/inventory/items/11', read: false, stockAlert: true,
   })
   assert.equal(notificationLink({ suggestionType: 'PURCHASE' }), '/orders/recommendation')
@@ -58,6 +58,11 @@ test('재고 부족 알림은 품목 상세로, 다른 제안은 각 화면으�
   assert.equal(notificationLink({ suggestionType: 'DATA_FIX' }), '/settings/integrations/pos-menus')
   assert.equal(notificationLink({ suggestionType: 'STOCK_ALERT', payload: {} }), '/inventory')
   assert.equal(toNotification({ ...stock, urgency: 'WARNING', summary: null }).severity, 'warning')
+  // 같은 '재고 부족'이라도 색(긴급도)의 이유를 제목에 붙인다 (#567). 재고 없음 · 주간 정비 · 다른 제안은 그대로
+  assert.equal(toNotification({ ...stock, urgency: 'WARNING' }).title, '우유 재고 부족 · 주문할 때예요')
+  assert.equal(toNotification({ ...stock, title: '우유 재고 없음' }).title, '우유 재고 없음')
+  assert.equal(toNotification({ ...stock, suggestionType: 'PURCHASE' }).title, '우유 재고 부족')
+  assert.equal(toNotification({ ...stock, urgency: 'NORMAL', payload: { kind: 'WEEKLY_COUNT' }, title: '이번 주 재고 정비할 시간이에요' }).title, '이번 주 재고 정비할 시간이에요')
   assert.equal(toNotification({ ...stock, summary: null }).description, '')
   assert.equal(toNotification({ ...stock, suggestionType: 'PURCHASE' }).stockAlert, false)
 })
