@@ -8,7 +8,8 @@ contracts/browser-tools/README.md "명령 끝내기" 와 맞춘다.
 상품 번호를 아는 화면은 바로 연다 (검색하지 않는다). 결과(상품 정보 · 주문서)는 실행기가 고정 코드로 만든다.
 
 - AI 워커가 명령 번호 · 명령 전용 토큰을 받는 방법은 contracts/browser-tools/README.md "흐름" (#408).
-  주문서 명령은 app/graphs/purchase_execute.py 가 run_browser_command 를 부른다. 조회 · 검색은 발주 제안 그래프에 붙일 때(#408)
+  주문서 명령은 app/graphs/purchase_execute.py 가 run_browser_command 를 부른다. 조회 · 검색은 모델 없이 시작 화면을
+  열고 끝낸다 (app/item_lookups.py, #580)
 """
 
 import logging
