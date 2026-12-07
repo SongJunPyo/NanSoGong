@@ -18,5 +18,5 @@ export GRAFANA_ADMIN_PASSWORD SLACK_WEBHOOK_URL
 
 COMPOSE=(docker compose -f infra/monitoring/docker-compose.yml)
 "${COMPOSE[@]}" up -d
-"${COMPOSE[@]}" restart prometheus > /dev/null
+"${COMPOSE[@]}" restart prometheus grafana > /dev/null   # 바뀐 수집 설정 · 알림 규칙을 다시 읽는다 (Grafana 는 알림 프로비저닝을 시작할 때만 읽는다)
 "${COMPOSE[@]}" ps

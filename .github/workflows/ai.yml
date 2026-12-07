@@ -141,7 +141,9 @@ jobs:
       - id: ecr
         uses: aws-actions/amazon-ecr-login@v2
       - id: meta
-        run: echo "tag=$(bash infra/executor/image-tag.sh)" >> "$GITHUB_OUTPUT"
+        run: |
+          TAG=$(bash infra/executor/image-tag.sh)     # echo 안에 두면 실패해도 빈 태그로 진행한다 → 따로 받아서 실패하면 멈춘다
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
       - id: exists
         run: |
           if aws ecr describe-images --repository-name "$REPOSITORY" --image-ids imageTag=${{ steps.meta.outputs.tag }} > /dev/null 2>&1; then

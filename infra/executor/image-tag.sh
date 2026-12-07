@@ -7,6 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 SOURCES=$(awk '$1 == "COPY" { for (i = 2; i < NF; i++) print "ai/" $i }' ai/Dockerfile.executor)
-{ echo ai/Dockerfile.executor; echo "$SOURCES"; } | sort -u |
-  while read -r path; do git rev-parse "HEAD:$path"; done |
-  sha1sum | cut -c1-12 | sed 's/^/exec-/'
+[ -n "$SOURCES" ] || { echo "🚨 ai/Dockerfile.executor 에서 COPY 원본을 찾지 못했습니다" >&2; exit 1; }
+# rev-parse 를 한 번에 부른다 → 경로 하나라도 없으면 여기서 멈춘다 (while 안에서는 실패가 묻혔다). 지문 값은 전과 같다
+HASHES=$({ echo ai/Dockerfile.executor; echo "$SOURCES"; } | sort -u | sed 's/^/HEAD:/' | xargs git rev-parse)
+echo "$HASHES" | sha1sum | cut -c1-12 | sed 's/^/exec-/'

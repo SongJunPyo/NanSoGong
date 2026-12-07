@@ -145,7 +145,7 @@ aws ecr get-login-password --region "$REGION" | docker login --username AWS --pa
 export COMPOSE_PROFILES="$PROFILES"
 "${COMPOSE[@]}" pull --quiet "${SERVICES[@]}"
 "${COMPOSE[@]}" up -d --no-build --remove-orphans
-"${COMPOSE[@]}" restart prometheus > /dev/null     # git 으로 바뀐 수집 설정을 다시 읽는다
+"${COMPOSE[@]}" restart prometheus grafana > /dev/null     # git 으로 바뀐 수집 설정 · 알림 규칙을 다시 읽는다 (Grafana 는 시작할 때만 읽는다)
 
 # 4) AI 워커: 실패해도 서버 · 화면은 그대로 둔다 (Python 장애가 일반 업무를 막지 않는다)
 #    AI 이미지를 배포할 때(update.sh ai <태그>)만 워커 실패를 배포 실패로 알린다

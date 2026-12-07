@@ -9,7 +9,8 @@
 #   compose 에만 있던 설정을 docker run 옵션으로 옮긴다 (ai/README.md 브라우저 실행기, PR #555)
 #     --init (Chromium 하위 프로세스 정리) · --shm-size=1g (Chromium 공유 메모리) · --stop-timeout 40 (처리 중인 명령 · 결과 보고를 30초 기다림)
 #   🚨 컨테이너를 --network host 로 띄우지 않는다 (IMDS hop limit 1 이 소용없어진다)
-#   같은 이미지 + 같은 실행 설정(이 파일 · infra.env)으로 떠 있으면 아무것도 하지 않는다
+#   같은 이미지 + 같은 실행 설정(이 파일 · infra.env)으로 떠 있고 /health 가 UP 이면 아무것도 하지 않는다
+#     (--restart always 라 시작하자마자 죽는 컨테이너도 Running 으로 보인다 → /health 까지 본다)
 #     → 실행기와 상관없는 배포가 진행 중인 주문의 브라우저를 끄지 않는다
 set -euo pipefail
 TAG=${1:?"사용법: $0 <이미지 태그>"}
@@ -24,9 +25,10 @@ ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 REGISTRY="$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com"
 IMAGE="$REGISTRY/nansogong-executor:$TAG"
 SPEC=$(cat "$0" "$ENV_FILE" | sha1sum | cut -c1-12)     # 실행 옵션이나 설정이 바뀌면 다시 띄운다
+health_up() { curl -fsS --max-time 3 "http://127.0.0.1:$PORT/health" 2>/dev/null | grep -q '"UP"'; }
 
-if [ "$(docker inspect -f '{{.Config.Image}} {{index .Config.Labels "nansogong.spec"}} {{.State.Running}}' "$NAME" 2>/dev/null || true)" = "$IMAGE $SPEC true" ]; then
-  echo "이미 $TAG 가 같은 설정으로 떠 있습니다 → 그대로 둡니다"
+if [ "$(docker inspect -f '{{.Config.Image}} {{index .Config.Labels "nansogong.spec"}} {{.State.Running}}' "$NAME" 2>/dev/null || true)" = "$IMAGE $SPEC true" ] && health_up; then
+  echo "이미 $TAG 가 같은 설정으로 떠 있고 /health 도 UP 입니다 → 그대로 둡니다"
   exit 0
 fi
 
@@ -54,7 +56,7 @@ docker run -d --name "$NAME" --restart always --label nansogong.spec="$SPEC" \
 
 # /health 가 UP 이 될 때까지 (최대 2분). 실패하면 로그를 보여 주고 실패한다
 for i in $(seq 1 24); do
-  if curl -fsS "http://127.0.0.1:$PORT/health" 2>/dev/null | grep -q '"UP"'; then
+  if health_up; then
     echo "✅ 실행기 $TAG 실행 중 (포트 $PORT)"
     docker image prune -af --filter "until=168h" > /dev/null || true   # 일주일 지난 옛 이미지 정리 (디스크 20GB)
     exit 0

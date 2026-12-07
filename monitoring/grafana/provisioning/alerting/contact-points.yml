@@ -15,5 +15,7 @@ contactPoints:
           title: |
             {{ if eq .Status "firing" }}🚨{{ else }}✅ 해결:{{ end }} {{ .CommonLabels.alertname }} ({{ .CommonLabels.env }})
           text: |
-            {{ range .Alerts }}• {{ .Annotations.summary }}
+            {{ range .Alerts.Firing }}• {{ .Annotations.summary }}
+            {{ end }}{{ if and .Alerts.Firing .Alerts.Resolved }}✅ 해결됨
+            {{ end }}{{ range .Alerts.Resolved }}• {{ .Annotations.summary }}
             {{ end }}{{ with .CommonAnnotations.action }}확인할 곳: {{ . }}{{ end }}

@@ -303,6 +303,7 @@ AWS 키는 저장하지 않습니다. Actions 가 OIDC 로 역할을 잠깐 빌�
 | 이름 | 값 |
 |---|---|
 | `AWS_BUILD_ROLE_ARN` | ECR 에 이미지를 올리는 역할 ARN (`dev` · `main` 브랜치만 쓸 수 있다) |
+| `CODEDEPLOY_EXECUTOR_GROUP` | `nansogong-prod` 스택의 `ExecutorDeploymentGroup` (브라우저 실행기. 환경이 없는 prepare 잡도 읽어서 저장소 변수) |
 
 **저장소 Settings > Environments** → `dev`, `prod` 두 개를 만들고 각각 입력
 
@@ -313,7 +314,6 @@ AWS 키는 저장하지 않습니다. Actions 가 OIDC 로 역할을 잠깐 빌�
 | dev | `DEV_EXECUTOR_INSTANCE_ID` | 같은 스택의 `ExecutorInstanceId` (브라우저 실행기) |
 | prod | `CODEDEPLOY_APP` · `CODEDEPLOY_GROUP` · `ARTIFACT_BUCKET` | `nansogong-prod` 스택의 CodeDeploy 이름 · 배포 묶음 버킷 |
 | prod | `WEB_BUCKET` · `CF_DISTRIBUTION_ID` | 같은 스택의 화면 S3 버킷 · CloudFront 배포 ID |
-| prod | `CODEDEPLOY_EXECUTOR_GROUP` | 같은 스택의 `ExecutorDeploymentGroup` (브라우저 실행기) |
 
 `prod` 환경에는 **Required reviewers** 와 **Deployment branches: `main` 만** 을 설정한다.
 

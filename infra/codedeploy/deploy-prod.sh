@@ -26,7 +26,7 @@ tag_of()    { echo "tree-$(git rev-parse "HEAD:$1" | cut -c1-12)"; }   # 이미�
 server_fp() { git rev-parse HEAD:backend HEAD:ai HEAD:infra/codedeploy HEAD:infra/ai-db HEAD:infra/demo-data | sha1sum | cut -c1-12; }
 web_fp()    { echo "web-$(git rev-parse HEAD:frontend HEAD:.github/workflows/deploy-prod.yml | sha1sum | cut -c1-12)"; }
 exec_tag()  { bash infra/executor/image-tag.sh; }                     # ai.yml 의 build-executor 와 같은 규칙
-exec_fp()   { echo "$(exec_tag)-$(git rev-parse HEAD:infra/executor | cut -c1-8)"; }
+exec_fp()   { local tag dir; tag=$(exec_tag) || return 1; dir=$(git rev-parse HEAD:infra/executor) || return 1; echo "$tag-${dir:0:8}"; }   # 실패를 echo 안에 묻지 않는다
 
 # GitHub 배포 기록에서 그 작업(task)의 마지막 "성공" 지문. 없거나 못 읽으면 빈 값 (→ 배포한다)
 #   최신 상태가 아니라 "성공한 적이 있는지"로 본다: GitHub 는 같은 환경에 새 배포가 성공하면 예전 기록에 inactive 상태를 덧붙인다

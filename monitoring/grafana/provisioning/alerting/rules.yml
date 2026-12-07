@@ -3,7 +3,8 @@
 #   메시지에는 매장 번호 · 건수 · 작업 이름만 넣는다 (매장 이름 · 개인정보 금지)
 #   env 라벨: compose 가 넘기는 ALERT_ENV (local · dev · prod) → 같은 채널을 dev · prod 가 같이 써도 구분된다
 #   ${ALERT_ENV} 는 Grafana 가 환경변수로 바꿔 넣는다. 메시지 템플릿의 $labels · $values 는 그대로 Grafana 템플릿 변수다
-#   업무 DB 규칙은 연결 실패 시 알리지 않는다 (execErrState: OK). prod 모니터링 서버는 아직 업무 DB 를 읽지 않아서다
+#   업무 DB 규칙은 연결 실패 시 직전 상태를 유지한다 (execErrState: KeepLast)
+#     → 연결이 잠깐 끊겨도 "해결" → 다시 알림이 오지 않고, 업무 DB 를 아직 읽지 않는 prod 모니터링 서버에서는 계속 정상이다
 apiVersion: 1
 groups:
   # ── 서버 (Prometheus) ────────────────────────────────
@@ -107,7 +108,7 @@ groups:
                 - evaluator: { type: gt, params: [0] }
         for: 0s
         noDataState: OK                # 멈춘 작업이 없으면 줄이 없다 = 정상
-        execErrState: OK
+        execErrState: KeepLast
         labels:
           env: ${ALERT_ENV}
         annotations:
@@ -145,7 +146,7 @@ groups:
                 - evaluator: { type: gt, params: [0] }
         for: 0s
         noDataState: OK
-        execErrState: OK
+        execErrState: KeepLast
         labels:
           env: ${ALERT_ENV}
         annotations:
@@ -186,9 +187,10 @@ groups:
                   -- ShedLock 은 DB 시간(UTC)으로 기록한다
                   SELECT name, locked_at AT TIME ZONE 'UTC' AS started_at FROM shedlock
                 )
+                -- 한 번도 돈 적 없는 작업(shedlock 줄 없음)은 알리지 않는다: 기본 꺼짐인 작업(agentTrendKeyword 등)이 계속 울려서다
                 SELECT x.label AS job, 1::float AS late
-                FROM expected x LEFT JOIN locks l USING (name)
-                WHERE l.started_at IS NULL OR l.started_at < now() - x.allowed
+                FROM expected x JOIN locks l USING (name)
+                WHERE l.started_at < now() - x.allowed
           - refId: C
             datasourceUid: __expr__
             model:
@@ -199,7 +201,7 @@ groups:
                 - evaluator: { type: gt, params: [0] }
         for: 5m                        # 서버 재시작 직후 잠깐 늦는 것은 넘긴다
         noDataState: OK
-        execErrState: OK
+        execErrState: KeepLast
         labels:
           env: ${ALERT_ENV}
         annotations:
