@@ -45,7 +45,6 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Protocol, TypedDict
 
-from langchain_core.exceptions import ModelRefusalError, OutputParserException
 from langchain_core.language_models import BaseChatModel
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
@@ -53,6 +52,7 @@ from pydantic import ValidationError
 from app.clients.spring import SpringClient, SpringRejected
 from app.models.sales_analysis import SalesAnalysisContext, SalesAnalysisDraft, SalesAnalysisResult, SalesAnalysisWorkflow
 from app.prompts import render
+from app.structured_output import StructuredOutput
 
 logger = logging.getLogger(__name__)
 
@@ -369,18 +369,11 @@ class LlmAnalysisWriter:
     """
 
     def __init__(self, chat_model: BaseChatModel, format_errors: tuple[type[Exception], ...] = ()):
-        self._structured = chat_model.with_structured_output(SalesAnalysisDraft, method="json_schema")
-        # ValueError: 구조화 출력 파서가 결과를 못 찾을 때 (ValidationError · OutputParserException 도 ValueError 다)
-        self._format_errors = (ValueError, OutputParserException, ModelRefusalError, *format_errors)
+        self._structured = StructuredOutput(chat_model, SalesAnalysisDraft, format_errors)
 
     def write(self, context, previous=None, problems=None) -> SalesAnalysisDraft:
         prompt = build_prompt(context, previous, problems)    # 프롬프트 파일 오류가 형식 오류로 숨지 않게 try 밖에서 만든다
-        try:
-            draft = self._structured.invoke(prompt)
-        except self._format_errors as exc:
-            raise AnalysisGenerationError("모델 출력이 매출 분석 형식에 맞지 않습니다") from exc
-        if draft is None:
-            raise AnalysisGenerationError("모델이 매출 분석 결과를 돌려주지 않았습니다")
+        draft = self._structured.invoke(prompt, AnalysisGenerationError, "모델 출력이 매출 분석 형식에 맞지 않습니다", "모델이 매출 분석 결과를 돌려주지 않았습니다")
         return draft
 
 
