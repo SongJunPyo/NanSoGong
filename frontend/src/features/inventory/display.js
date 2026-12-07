@@ -143,7 +143,7 @@ export function toPackCount(qty, packSize) {
 
 /**
  * 재고 줄의 수량 글자. 서버 추정값이라는 걸 항상 붙인다.
- *   ml · g 품목 → '추정 4.3팩', 개 품목 → '추정 117개', 초기 재고 없음 → '수량 모름'
+ *   ml · g 품목 → '추정 4.3팩', 개 품목 → '추정 117개'(정수 반올림), 초기 재고 없음 → '수량 모름'
  */
 export function stockQtyText(row) {
   const parts = stockQtyParts(row)
@@ -160,20 +160,25 @@ export function stockQtyParts(row) {
   return { main: coreQtyText(row.estimatedQty, row, 3), sub: null }
 }
 
-/** 관리 단위 수량 → 그 품목의 핵심 단위 글자 (개 품목은 개, ml · g 품목은 구매 단위 소수 첫째 자리). baseDigits: 개 · 포장 없음일 때 소수 자릿수 */
+/**
+ * 관리 단위 수량 → 그 품목의 핵심 단위 글자 (개 품목은 정수로 반올림, ml · g 품목은 구매 단위 소수 첫째 자리).
+ * baseDigits: 포장 규격이 없는 ml · g 품목의 소수 자릿수. 개 품목은 117.086개처럼 보이지 않게 늘 정수 (#567)
+ */
 function coreQtyText(qty, row, baseDigits) {
-  if (row.unit === 'EA' || !hasPack(row)) return formatQty(qty, row.unit, baseDigits)
+  if (row.unit === 'EA') return formatQty(Math.round(Number(qty)) || 0, row.unit) // || 0: -0개 방지
+  if (!hasPack(row)) return formatQty(qty, row.unit, baseDigits)
   return `${formatNumber(toPackCount(qty, row.packSize), 1)}${row.purchaseUnit}`
 }
 
-/** 검토 기준 · 목표 글자를 추정 재고와 같은 핵심 단위로. 예) 우유 3000 → '3팩', 컵 117.086 → '117.1개'. 값이 없으면 '기준 산정 전' */
+/** 검토 기준 · 목표 글자를 추정 재고와 같은 핵심 단위로. 예) 우유 3000 → '3팩', 컵 117.086 → '117개'. 값이 없으면 '기준 산정 전' */
 export function rowThresholdText(qty, row) {
   return qty === null || qty === undefined ? '기준 산정 전' : coreQtyText(qty, row, 1)
 }
 
-/** 발주 검토 기준 · 목표 확보 수량 글자 (보기 쉽게 소수 첫째 자리까지). 값이 없으면 '기준 산정 전' */
+/** 발주 검토 기준 · 목표 확보 수량 글자 (보기 쉽게 소수 첫째 자리까지, 개 품목은 정수 반올림). 값이 없으면 '기준 산정 전' */
 export function thresholdText(qty, unit) {
-  return qty === null || qty === undefined ? '기준 산정 전' : formatQty(qty, unit, 1)
+  if (qty === null || qty === undefined) return '기준 산정 전'
+  return unit === 'EA' ? formatQty(Math.round(Number(qty)) || 0, unit) : formatQty(qty, unit, 1)
 }
 
 /**
