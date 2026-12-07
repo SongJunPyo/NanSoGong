@@ -2,7 +2,7 @@ import { Link, useLocation } from 'react-router-dom'
 
 const TABS = [
   { label: '메뉴 관리', to: '/menu' },
-  { label: '메뉴 분석', to: '/menu/analysis' },
+  { label: '메뉴 판매', to: '/menu/analysis' },
 ]
 
 /** 메뉴 관리·분석 공통 탭. 기존 추천·추가 결과 주소는 메뉴 관리로 표시한다. */
@@ -11,9 +11,9 @@ export default function MenuTabs() {
   return (
     <nav
       aria-label="메뉴 화면"
-      className="sticky top-[94px] z-10 -mx-screen bg-white px-screen py-2 min-[480px]:top-20 md:-mx-6 md:px-6 lg:-mx-8 lg:px-8"
+      className="sticky top-0 z-10 -mx-screen bg-white px-screen py-1 md:-mx-6 md:px-6 lg:-mx-8 lg:px-8"
     >
-      <div className="mx-auto flex max-w-xl gap-1 rounded-card border border-line/60 bg-surface-muted p-1">
+      <div className="segmented-control mx-auto flex max-w-xl gap-1 rounded-card bg-surface-muted p-1">
         {TABS.map((t) => {
           const analysis = pathname === '/menu/analysis' || pathname.startsWith('/menu/analysis/')
           const on = t.to === '/menu' ? !analysis : analysis

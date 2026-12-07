@@ -1,0 +1,5 @@
+{
+  "code": "STEP_LIMIT",
+  "message": "행동 횟수 상한(20번)을 넘어 명령을 끝냈습니다",
+  "finished": true
+}

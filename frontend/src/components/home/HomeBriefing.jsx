@@ -3,11 +3,13 @@ import { Link } from 'react-router-dom'
 import { ChevronRight } from 'lucide-react'
 import { Skeleton } from '@/components/ui/loading'
 import { Sheet } from '@/components/ui/sheet'
-import HomeBriefingCard from './HomeBriefingCard'
 import HomeAiPreview from './HomeAiPreview'
-import { suggestionTypes } from '@/features/home/homeAnalysisModel'
+import { homeShortageSummary } from '@/features/home/homeAnalysisModel'
+import { useHomeShortages, useHomeSuggestionGroups } from '@/features/home/queries'
+import { useFinanceFundsPlan } from '@/features/finance/queries'
+import { FUNDS_INPUT } from '@/features/finance/fundsPlanModel'
 import { homeTimestamp } from '@/features/home/homeModel'
-import { formatCalendarDate } from '@/utils/format'
+import { formatCalendarDate, todayDateKey } from '@/utils/format'
 
 export function HomePagination({ label, page, onPage }) {
   if (!page || (page.totalPages <= 1 && page.number === 0)) return null
@@ -19,21 +21,6 @@ export function HomePagination({ label, page, onPage }) {
 }
 
 const ORDER_STATUS = { REQUESTED: '요청됨', ACCEPTED: '접수됨', SHIPPING: '배송 중', PARTIALLY_RECEIVED: '일부 입고' }
-
-function InventoryCards({ page, pending, error, compact, onPage, onMore }) {
-  return <div className="flex flex-col gap-3" aria-label="재고 현황">
-    {pending ? <div role="status" aria-label="재고 현황을 불러오는 중이에요" className="flex flex-col gap-3">{[0, 1, 2].map((key) => <Skeleton key={key} className="h-32 w-full rounded-card" />)}</div>
-        : error ? <p role="alert" className="text-label text-danger">{error}</p>
-          : page && <>
-            {!page.content.length && <p className="rounded-card border border-line py-8 text-center text-label text-ink-sub">조회된 재고 확인 대상이 없어요.</p>}
-            <ul aria-label="지금 확인할 재고" className="flex flex-col gap-3">
-              {(compact ? page.content.slice(0, 3) : page.content).map((item) => <li key={item.itemId}><HomeBriefingCard item={item} /></li>)}
-            </ul>
-            {compact ? (page.totalElements > 3 || page.number > 0) && <button type="button" onClick={onMore} className="inline-flex min-h-11 items-center justify-end text-caption font-bold text-woori-deep">재고 전체 보기 · {page.totalElements}개 품목 <ChevronRight size={16} /></button>
-              : <HomePagination label="재고" page={page} onPage={onPage} />}
-          </>}
-  </div>
-}
 
 function ReceivingList({ page, pending, error, fetchedAt, onPage }) {
   return <div className="flex flex-col gap-2" aria-label="현재 미입고 발주">
@@ -50,47 +37,38 @@ function ReceivingList({ page, pending, error, fetchedAt, onPage }) {
   </div>
 }
 
-/** 처리할 일 최대 3개와 버튼으로 여는 AI 분석, 재고·미입고 전체 현황을 표시한다. */
-export default function HomeBriefing({ query, analysis, onInventoryPage, onReceivingPage }) {
-  const [panel, setPanel] = useState(null)
+/** 고정된 네 유형의 제안과 별도의 실제 재고·입고 확인을 표시한다. */
+export default function HomeBriefing({ query, onReceivingPage }) {
+  const [receivingOpen, setReceivingOpen] = useState(false)
+  const shortages = useHomeShortages()
+  const suggestionQueries = useHomeSuggestionGroups()
+  const finance = useFinanceFundsPlan(FUNDS_INPUT, todayDateKey())
+  const shortageText = homeShortageSummary(shortages.isError ? null : shortages.data)
   const data = query.isError ? null : query.data
-  const inventory = data?.inventory.available ? data.inventory.data : null
-  const inventoryPending = query.isPending
-  const inventoryError = query.error?.message ?? data?.inventory.error?.message
   const receiving = data?.receiving.available ? data.receiving.data : null
   const receivingError = query.error?.message ?? data?.receiving.error?.message
-  const refreshing = query.isFetching
-  const tasks = analysis?.section?.available ? analysis.section.data?.result?.tasks : null
-  const countLabel = tasks?.length ? `할 일 ${tasks.length}건` : inventory && receiving ? `할 일 ${inventory.totalElements + receiving.totalElements}건` : query.isPending ? '확인 중' : '일부 미확보'
   const closePanel = (open) => {
-    if (open) return
-    setPanel(null)
-    onInventoryPage(0)
-    onReceivingPage(0)
+    setReceivingOpen(open)
+    if (!open) onReceivingPage(0)
   }
-  const inventoryProps = { page: inventory, pending: inventoryPending, error: inventoryError, onPage: onInventoryPage }
 
-  return <section aria-labelledby="home-briefing-title" aria-busy={refreshing} className="flex min-w-0 flex-col gap-4 rounded-card border border-line bg-white p-4 sm:p-5 md:h-full">
-    <div className="flex items-start gap-2">
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-        <h2 id="home-briefing-title" className="text-h2 font-bold text-ink">우리 매장 현황</h2>
-        <span className="num rounded-md bg-woori-tint px-2 py-1 text-[13px] leading-none font-bold text-woori-deep">{countLabel}</span>
-      </div>
-      <button type="button" onClick={() => setPanel('all')} className="-mt-1 -mr-2 ml-auto inline-flex min-h-11 shrink-0 items-center px-2 text-label font-bold text-woori-deep">전체 보기 ›</button>
-    </div>
-    {analysis ? <HomeAiPreview analysis={analysis} suggestionTypes={suggestionTypes(data?.suggestions?.available ? data.suggestions.data : null)}>
-      <InventoryCards {...inventoryProps} compact onMore={() => setPanel('all')} />
-    </HomeAiPreview> : <InventoryCards {...inventoryProps} compact onMore={() => setPanel('all')} />}
-    <p className="mt-auto text-[11px] text-ink-sub">재고 기록 기준 · 미입고 발주는 현재 기준이에요. AI 운영 분석은 참고용이며 발주 · 쿠폰은 각 화면에서 확인한 뒤 결정해요.</p>
-    <Sheet open={panel !== null} onOpenChange={closePanel} title={panel === 'receiving' ? '미입고 발주 확인' : '우리 매장 현황 전체 보기'} description="재고 기록과 현재 미입고 발주를 확인해요. 실제 도착 여부는 입고 시 확인해 주세요.">
+  return <>
+    <section aria-labelledby="home-briefing-title" aria-busy={Object.values(suggestionQueries).some((item) => item.isFetching) || finance.isFetching} className="flex min-w-0 flex-col gap-3 rounded-card border border-line bg-white p-5">
+      <h2 id="home-briefing-title" className="text-h2 font-bold text-ink">AI 운영 제안</h2>
+      <HomeAiPreview queries={suggestionQueries} finance={finance} />
+    </section>
+    {(shortageText || shortages.isError || receiving?.totalElements > 0 || receivingError) && <section aria-label="재고·입고 확인" className="mt-3 flex min-w-0 flex-col gap-3 rounded-card border border-line bg-white p-5">
+      {shortageText && <Link to="/inventory?status=SHORTAGE" title={shortageText} className="flex min-h-11 min-w-0 items-center gap-2 rounded-input bg-warning-bg px-3 py-2 text-caption font-bold text-ink focus-visible:outline-2 focus-visible:outline-woori-blue">
+        <span className="min-w-0 flex-1 truncate">{shortageText}</span><ChevronRight size={16} aria-hidden="true" className="shrink-0 text-woori-deep" />
+      </Link>}
+      {shortages.isError && <p role="alert" className="text-caption text-danger">{shortages.error.message}<button type="button" onClick={() => shortages.refetch()} className="ml-2 min-h-11 font-bold underline">재고 다시 조회</button></p>}
+      {receiving?.totalElements > 0 && <button type="button" onClick={() => setReceivingOpen(true)} className="flex min-h-11 items-center justify-between gap-2 text-caption font-medium text-woori-deep">미입고 발주 {receiving.totalElements}건<ChevronRight size={16} aria-hidden="true" /></button>}
+      {receivingError && <p role="alert" className="text-caption text-danger">{receivingError}</p>}
+    </section>}
+    <Sheet open={receivingOpen} onOpenChange={closePanel} title="미입고 발주">
       <div className="flex flex-col gap-4 pb-4">
-        {panel === 'all' && <>
-          <Link to="/suggestions" className="inline-flex min-h-11 items-center justify-between gap-2 text-label font-bold text-woori-deep">AI 운영 제안 전체 보기<ChevronRight size={16} aria-hidden="true" /></Link>
-          <InventoryCards {...inventoryProps} />
-          <div aria-disabled="true" className="flex min-h-14 items-center gap-2 text-label"><span className="min-w-0 flex-1 font-medium text-ink">쿠폰 승인</span><span className="shrink-0 text-caption text-ink-sub">연결 준비 중</span></div>
-        </>}
         <ReceivingList page={receiving} pending={query.isPending} error={receivingError} fetchedAt={data?.fetchedAt} onPage={onReceivingPage} />
       </div>
     </Sheet>
-  </section>
+  </>
 }

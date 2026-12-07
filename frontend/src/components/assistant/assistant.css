@@ -1,6 +1,6 @@
 .ai-feature-assistant {
   position: fixed;
-  right: max(16px, env(safe-area-inset-right));
+  right: calc(var(--app-side-gap) + max(16px, env(safe-area-inset-right)));
   bottom: calc(96px + env(safe-area-inset-bottom));
   z-index: 35;
   display: flex;
@@ -49,7 +49,7 @@
 .assistant-picker-heading { margin-top: 8px; font-size: 12px; line-height: 1.4; }
 .assistant-feature-list { flex-shrink: 0; margin-top: 4px; }
 .assistant-feature { display: flex; align-items: flex-start; gap: 8px; width: 100%; min-height: 48px; padding: 6px 2px; border-bottom: 1px solid #e6ebf0; text-align: left; color: #1a1f2b; }
-/* 말풍선 글자·간격은 PC·모바일·낮은 화면의 @media 규칙에서 함께 조정한다. */
+/* 말풍선은 모바일 글자·간격을 사용하고 낮은 화면에서만 압축한다. */
 .assistant-feature-label { font-size: 12px; line-height: 1.4; }
 .assistant-feature-description { margin-top: 2px; font-size: 10px; line-height: 1.4; }
 .assistant-feature:hover { background: #eef5fb; }
@@ -62,21 +62,13 @@
 /* 기존 상세/입력 창을 우선한다. 도우미는 해당 창 위에 겹치지 않는다. */
 body:has([aria-modal="true"]) .ai-feature-assistant { visibility: hidden; pointer-events: none; }
 
-@media (min-width: 1024px) {
-  .ai-feature-assistant { left: 68px; right: auto; bottom: 24px; width: 104px; align-items: center; }
-  .assistant-bubble { width: 204px; padding: 10px; }
-  .assistant-feature { gap: 6px; }
-  .assistant-feature > svg:last-child { display: none; }
-  .assistant-mascot { width: 104px; box-shadow: none; cursor: pointer; touch-action: auto; }
-  .assistant-mascot-picture { width: 100px; height: 120px; }
-  .assistant-mascot-label { font-size: 11px; }
-}
+
 
 .assistant-guided-target { outline: 3px solid #0083ca !important; outline-offset: 5px; box-shadow: 0 0 0 8px #0083ca24; animation: assistant-target-glow 1.4s ease-in-out 3; }
 @keyframes assistant-target-glow { 50% { outline-color: #f6b63e; box-shadow: 0 0 0 10px #f6b63e40; } }
 @media (prefers-reduced-motion: reduce) { .assistant-guided-target { animation: none; } }
 
-@media (max-height: 640px) and (max-width: 1023px) {
+@media (max-height: 640px) {
   .assistant-bubble { padding-top: 8px; padding-bottom: 8px; }
 }
 
@@ -87,24 +79,22 @@ body:has([aria-modal="true"]) .ai-feature-assistant { visibility: hidden; pointe
   .assistant-feature { min-height: 44px; padding-top: 4px; padding-bottom: 4px; }
 }
 
-@media (max-width: 1023px) {
-  .ai-feature-assistant { width: 84px; }
-  .assistant-mascot { width: 84px; background: transparent; box-shadow: none; }
-  .assistant-mascot-picture { width: 84px; height: 122px; overflow: visible; border-radius: 0; }
-  .assistant-mascot-image { position: static; width: 100%; height: 100%; max-width: 100%; object-fit: contain; transform: none; }
-  .assistant-mascot-label { display: none; }
-  .assistant-bubble { width: 220px; padding: 8px 10px; }
-  .assistant-header > span { font-size: 10px; }
-  .assistant-picker-heading { margin-top: 6px; font-size: 11px; }
-  .assistant-feature { min-height: 44px; gap: 6px; padding: 5px 0; }
-  .assistant-feature-label { font-size: 11px; }
-  .assistant-feature-description { font-size: 9.5px; }
-  .assistant-welcome { padding-top: 8px; font-size: 12px; }
-  .assistant-bubble > p:first-of-type { margin-top: 8px; font-size: 11px; }
-  .assistant-bubble > p[role="status"] { font-size: 12px; line-height: 1.5; }
-  .assistant-bubble > button:not(.assistant-welcome) { margin-top: 4px; font-size: 10px; }
-}
+.ai-feature-assistant { width: 84px; }
+.assistant-mascot { width: 84px; background: transparent; box-shadow: none; }
+.assistant-mascot-picture { width: 84px; height: 122px; overflow: visible; border-radius: 0; }
+.assistant-mascot-image { position: static; width: 100%; height: 100%; max-width: 100%; object-fit: contain; transform: none; }
+.assistant-mascot-label { display: none; }
+.assistant-bubble { width: 220px; padding: 8px 10px; }
+.assistant-header > span { font-size: 10px; }
+.assistant-picker-heading { margin-top: 6px; font-size: 11px; }
+.assistant-feature { min-height: 44px; gap: 6px; padding: 5px 0; }
+.assistant-feature-label { font-size: 11px; }
+.assistant-feature-description { font-size: 9.5px; }
+.assistant-welcome { padding-top: 8px; font-size: 12px; }
+.assistant-bubble > p:first-of-type { margin-top: 8px; font-size: 11px; }
+.assistant-bubble > p[role="status"] { font-size: 12px; line-height: 1.5; }
+.assistant-bubble > button:not(.assistant-welcome) { margin-top: 4px; font-size: 10px; }
 
-@media (max-width: 1023px) and (max-height: 640px) {
+@media (max-height: 640px) {
   .assistant-mascot-picture { height: 100px; }
 }

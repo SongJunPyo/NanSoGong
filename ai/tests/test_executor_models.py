@@ -133,6 +133,8 @@ def test_checkout_line_seller_and_deadline_must_be_real_values(changes):
         {"items": [line(qty=-1)]},                                                      # 수량 음수
         {"items": [line(qty=1.5)]},                                                     # 수량 소수
         {"items": [line(drop="optionId")]},                                             # 옵션 없음
+        {"items": [line(drop="optionName")]},                                           # 옵션 이름 없음 (AI 가 화면에서 고를 수 없다)
+        {"items": [line(optionName="")]},
         {"items": [line(approvalId=0)]},                                                # 승인 ID 0
         {"items": [line(), line(approvalId=305)]},                                      # 같은 상품 · 옵션 두 줄 (승인이 달라도)
         {"maxTotalAmount": 0},                                                           # 승인 금액 0

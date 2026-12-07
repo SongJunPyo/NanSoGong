@@ -49,6 +49,7 @@ def list_orders(ordered_from=NOW - timedelta(days=1), store_id=1):
 
 
 SELLERS = {i.product_id: i.seller_name for i in default_catalog()}       # 승인할 때 본 판매자
+OPTION_NAMES = {(i.product_id, o): n for i in default_catalog() for o, n in i.options}   # 승인할 때 본 옵션 이름
 DELIVER_BY = NOW.date() + timedelta(days=7)                              # 승인한 도착 기한 (넉넉히)
 
 
@@ -59,7 +60,8 @@ def checkout(items, max_total=26000, command_id=None, deliver_by=DELIVER_BY, sel
     payload = {
         "executionId": execution_id,
         "items": [
-            {"approvalId": 301 + n, "productId": p, "optionId": o, "qty": q, "sellerName": sellers[p],
+            {"approvalId": 301 + n, "productId": p, "optionId": o, "optionName": OPTION_NAMES.get((p, o), "없는 옵션"),
+             "qty": q, "sellerName": sellers[p],
              "deliverBy": deliver_by.isoformat()}
             for n, (p, o, q) in enumerate(items)
         ],

@@ -312,7 +312,7 @@ class RecipeDraftRequestFlowTest {
 
     private AgentJobStartService startService(RestClient client, AppProperties.AiService ai) {
         AppProperties p = new AppProperties(props.cors(), props.jwt(), props.verification(), props.crypto(), props.external(),
-                props.session(), props.sens(), props.internal(), props.inventory(), ai, props.forecast(), props.trendKeyword(), props.coupon(), props.purchase(), props.tossplace());
+                props.session(), props.sens(), props.internal(), props.inventory(), ai, props.forecast(), props.trendKeyword(), props.coupon(), props.purchase(), props.mallConnect(), props.tossplace());
         return new AgentJobStartService(agentJobRepository, new AgentAiClient(client, p, JSON), transactionManager);
     }
 

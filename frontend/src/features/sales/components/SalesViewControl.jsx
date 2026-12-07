@@ -1,7 +1,7 @@
 /** 매출의 그래프·단위·프로모션 필터. 터치 영역과 선택 상태를 함께 제공한다. */
 export default function SalesViewControl({ label, items, value, onChange }) {
   return (
-    <div role="group" aria-label={label} className="flex min-w-0 gap-1 rounded-input bg-surface-muted p-1">
+    <div role="group" aria-label={label} className="segmented-control flex min-w-0 gap-1 rounded-input bg-surface-muted p-1">
       {items.map((item) => (
         <button
           key={item.value}

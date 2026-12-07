@@ -30,13 +30,14 @@ import java.util.Set;
  * 발주 추천안 승인 · 보류 · 반려 (#400 · #463, 구현-3-10 · 3-11 · 6-3 · 6-4, UF-12 5 ~ 6단계). 쿠폰 결정(CouponApprovalService)과 같은 순서다.
  * 품목 하나 = 추천안 하나이고, 사장님은 후보 하나(candidateId)를 골라 승인한다 → 품목마다 하나만 승인된다 (#452 결정 2).
  * 한 트랜잭션: 업무 키 잠금 · 결정 가능 확인(에이전트) → 승인이면 후보 · 거래처 확인 (등록 안 된 제휴몰이면 DISCOVERED 거래처를 만든다)
- * → 결정 기록 + 승인 범위(에이전트) → 발주(READY_TO_SEND) → 보내기 실행 요청(execution PURCHASE_ORDER_SEND · PENDING, 키 PURCHASE_ORDER_SEND:{업무 키}, #408).
+ * → 결정 기록 + 승인 범위(에이전트) → 거래처 주문 방식에 따라
+ *   - 연동 거래처(API): 발주(READY_TO_SEND, 승인 하나에 발주 하나) → 보내기 실행 요청(execution PURCHASE_ORDER_SEND · PENDING, 키 PURCHASE_ORDER_SEND:{업무 키}, #408)
+ *   - 쇼핑몰(BROWSER): 그 쇼핑몰의 주문 대기 발주에 줄 하나 (#464 · #457 결정 6). 실행 요청은 [주문서 만들기](#408)에서 만든다
  * - 후보의 도착 예정일이 오늘(KST)보다 앞서면 409 (#403 리뷰 1: 승인 범위 deliverBy 가 이미 지나 P5 에서 반드시 실패한다)
  * - 상품을 확인한 날보다 늦게 승인하면 그만큼 도착 기한을 미룬다 (arrivalIfApprovedOn, #411 리뷰 2): 보내기 직전 대조는 오늘 + 배송 기간으로 도착일을 다시 계산한다
  * - 승인 때 상품을 다시 조회하지 않는다. 가격 · 재고 · 판매자 · 도착일이 바뀐 것은 실제 주문(P5)이 주문 직전에 승인 범위와 대조한다
  * - 필요량이 그사이 바뀌어도 막지 않는다 (사장님이 보고 정한 수량)
- * - 같은 결정을 두 번 보내면(동시 포함) 처음 결과를 돌려준다 (업무 키 잠금 뒤 확인 · purchase_order.workflow_key UNIQUE)
- * - 🚨 아직 승인 하나에 발주 하나다. 승인한 품목을 쇼핑몰별 "주문 대기"에 모으는 것(#452 결정 3 · 4, #457 결정 6)은 발주 실행 흐름과 함께 바꾼다
+ * - 같은 결정을 두 번 보내면(동시 포함) 처음 결과를 돌려준다 (업무 키 잠금 뒤 확인 · purchase_order.workflow_key UNIQUE · 주문 대기 줄 approval_id UNIQUE)
  */
 @Service
 @RequiredArgsConstructor
@@ -66,8 +67,11 @@ public class PurchaseApprovalService {
         ApprovalService.Decidable target = approvalService.lockForDecision(storeId, suggestionId, SuggestionType.PURCHASE, decision);
         AgentSuggestionResponse suggestion = target.suggestion();
         if (target.repeated() != null) {
+            // 연동 거래처는 업무 키 발주, 쇼핑몰은 그 승인의 주문 대기 줄이 있는 발주 (#464)
             PurchaseOrderResponse order = decision == ApprovalDecision.APPROVED
-                    ? purchaseOrderService.findByWorkflowKey(storeId, suggestion.workflowKey()).orElse(null) : null;
+                    ? purchaseOrderService.findByWorkflowKey(storeId, suggestion.workflowKey())
+                            .or(() -> purchaseOrderService.findByApprovalId(storeId, target.repeated().approvalId())).orElse(null)
+                    : null;
             return new Decided(response(suggestionId, target.repeated(), order, false), false);
         }
         String reason = request.reason() == null || request.reason().isBlank() ? null : request.reason().strip();
@@ -102,9 +106,15 @@ public class PurchaseApprovalService {
         }
         ApprovalRecord record = approvalService.record(storeId, suggestionId, memberId, decision, reason,
                 approvedScope(payload.itemId(), candidate, supplier.id(), today));
-        List<PurchaseOrderService.ApprovedLine> lines = List.of(new PurchaseOrderService.ApprovedLine(payload.itemId(), candidate.qty(),
+        PurchaseOrderService.ApprovedLine line = new PurchaseOrderService.ApprovedLine(payload.itemId(), candidate.qty(),
                 candidate.unitsPerOrder(), candidate.unitPrice(), candidate.shippingFee(), candidate.productName(), candidate.productRef(),
-                candidate.optionId(), arrivalIfApprovedOn(candidate, today)));
+                candidate.optionId(), arrivalIfApprovedOn(candidate, today));
+        if (supplier.orderChannel() == PurchaseOrderChannel.BROWSER) {
+            // 쇼핑몰은 쇼핑몰별 주문 대기에 모은다 (#464 · #457 결정 6). 보내기 실행 요청은 [주문서 만들기](#408)에서 만든다
+            PurchaseOrderResponse queue = purchaseOrderService.addToQueue(storeId, supplier.id(), record.approvalId(), line);
+            return new Decided(response(suggestionId, record, queue, supplierCreated), true);
+        }
+        List<PurchaseOrderService.ApprovedLine> lines = List.of(line);
         PurchaseOrderResponse order = purchaseOrderService.createApproved(storeId, supplier.id(), supplier.orderChannel(),
                 record.approvalId(), suggestion.workflowKey(), lines);
         // 승인 = 이 주문을 보내도 된다는 결정 (#408 정할 것 2). 보내기는 PurchaseOrderSendService(API) · 실행기(BROWSER, #408 PR 2)

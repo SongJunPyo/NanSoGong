@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronRight, Sparkles } from 'lucide-react'
+import { ChevronDown, ChevronRight, Sparkles } from 'lucide-react'
 import { Card, Pill } from '@/components/common/ui'
 import { ButtonLoading, SkeletonCard } from '@/components/ui/loading'
 import { Sheet } from '@/components/ui/sheet'
@@ -100,11 +100,13 @@ export default function MenuImproveSection() {
 
   return (
     <section aria-labelledby="menu-improve" className="flex flex-col gap-3">
-      <div>
-        <p className="mb-1 flex items-center gap-1.5 text-caption font-bold text-woori-blue"><Sparkles size={15} aria-hidden="true" />재료 단가 · 원가율 기반</p>
-        <h2 id="menu-improve" className="text-h2 font-bold text-ink">AI 메뉴 개선 추천</h2>
-        <p className="mt-2 text-label text-ink-sub">원가가 올라 이익이 줄었거나 원가율이 목표를 넘은 메뉴를 보여 주고, AI가 개선 방향을 정리해 두면 눌러서 볼 수 있어요. 판매가 줄어든 메뉴는 쿠폰 추천에서 다뤄요.</p>
-      </div>
+      <details className="group/improve min-w-0">
+        <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-lg text-label font-bold text-ink focus-visible:outline-2 focus-visible:outline-woori-blue [&::-webkit-details-marker]:hidden">
+          <Sparkles size={18} aria-hidden="true" className="shrink-0 text-woori-deep" />
+          <span id="menu-improve" className="min-w-0 flex-1">AI 메뉴 개선 추천</span>
+          <ChevronDown size={16} aria-hidden="true" className="shrink-0 text-ink-sub transition-transform group-open/improve:rotate-180" />
+        </summary>
+        <div className="mt-4 flex min-w-0 flex-col gap-3">
       <GroupCostRates />
       {candidates.isPending ? <SkeletonCard lines={3} />
         : candidates.error ? <Card tone="warn"><p role="alert" className="text-label text-danger">{candidates.error.message}</p><button type="button" onClick={() => candidates.refetch()} className={SECONDARY}>다시 불러오기</button></Card>
@@ -120,6 +122,9 @@ export default function MenuImproveSection() {
               </li>)}</ul>
             </details>}
           </>}
+
+        </div>
+      </details>
 
       <Sheet open={Boolean(open)} onOpenChange={(value) => { if (!value) setOpen(null) }} title={openName ? `메뉴 개선 추천: ${openName}` : 'AI 메뉴 개선 추천'} description="확인된 사실과 AI 제안을 나눠 보여 줘요. 메뉴 수정은 직접 해 주세요.">
         {open && <MenuImproveDetail key={`${open.menuId}:${open.suggestionId}`} menuId={open.menuId} initialSuggestionId={open.suggestionId} />}

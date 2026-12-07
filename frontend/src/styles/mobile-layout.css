@@ -1,0 +1,139 @@
+/* 넓은 브라우저에서도 모바일 기본 배치를 유지한다. */
+@theme {
+  --breakpoint-*: initial;
+}
+
+:root {
+  --app-max-width: 393px;
+  --app-width: min(100%, var(--app-max-width));
+  --app-side-gap: max(0px, calc((100% - var(--app-max-width)) / 2));
+}
+
+html,
+body {
+  background: #f2f3f5;
+  overscroll-behavior-y: none;
+}
+
+.mobile-app-frame {
+  width: 100%;
+  max-width: var(--app-max-width);
+  min-height: 100dvh;
+  margin-inline: auto;
+  background: white;
+  box-shadow: 0 0 0 1px #e6e8ec;
+}
+
+/* Portal로 body에 붙는 팝업·하단 메뉴도 앱의 가로 영역 안에 둔다. */
+.fixed.inset-0,
+.fixed.inset-x-0 {
+  max-width: var(--app-width);
+  margin-inline: auto;
+}
+
+.fixed.inset-x-2 {
+  max-width: calc(var(--app-width) - 16px);
+  margin-inline: auto;
+}
+
+.fixed.inset-x-3 {
+  max-width: calc(var(--app-width) - 24px);
+  margin-inline: auto;
+}
+
+.fixed.inset-x-4 {
+  max-width: calc(var(--app-width) - 32px);
+  margin-inline: auto;
+}
+
+.fixed[role="dialog"].left-1\/2 {
+  width: calc(var(--app-width) - 40px);
+  max-width: calc(var(--app-width) - 40px);
+}
+
+/* 처음 사용 안내의 큰 그림자가 양옆 여백까지 덮지 않게 한다. */
+.fixed[aria-label="처음 사용 안내"] {
+  clip-path: inset(0);
+}
+
+[data-coach-card] {
+  left: 50% !important;
+  max-width: calc(var(--app-width) - 24px);
+  transform: translateX(-50%) !important;
+}
+
+[data-coach-card][style*="translate(-50%, -50%)"] {
+  transform: translate(-50%, -50%) !important;
+}
+
+/* 화면 이동 탭과 상태 선택을 같은 작은 크기로 표시한다. */
+.segmented-control,
+[role="radiogroup"].bg-surface-muted {
+  gap: 2px;
+  padding: 3px;
+  border-radius: 12px;
+}
+
+.segmented-control > :is(a, button),
+[role="radiogroup"].bg-surface-muted > button[role="radio"] {
+  display: flex;
+  min-height: 32px;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+/* 공통 부품과 개별 화면이 같은 글자·입력·선택 기준을 사용한다.
+   크기·배치·오류 색은 각 화면의 명시적인 클래스를 우선한다. */
+@layer base {
+  html {
+    letter-spacing: -0.025em;
+    text-rendering: optimizeLegibility;
+  }
+
+  :where(button, input, select, textarea) {
+    font: inherit;
+  }
+
+  :where(button, a, input, select, textarea) {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]), select, textarea) {
+    border-radius: var(--radius-input);
+    color: var(--color-ink);
+    background-color: var(--color-surface-muted);
+  }
+
+  :where(input, textarea)::placeholder {
+    color: var(--color-ink-mute);
+    opacity: 1;
+  }
+
+  :where(input[type="checkbox"], input[type="radio"]) {
+    accent-color: var(--color-woori-deep);
+  }
+
+  :where(h1, h2, h3) {
+    letter-spacing: -0.035em;
+  }
+}
+
+/* shadcn 원본은 유지하고 서비스 공통 모양만 맞춘다. 아이콘 버튼 크기는 유지한다. */
+[data-slot="button"] {
+  border-radius: var(--radius-button);
+  box-shadow: none;
+}
+
+.segmented-control {
+  border-color: transparent;
+}
+
+.segmented-control > [aria-current="page"],
+.segmented-control > [aria-pressed="true"] {
+  box-shadow: 0 1px 3px rgb(24 39 58 / 6%);
+}

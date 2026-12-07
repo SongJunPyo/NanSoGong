@@ -11,11 +11,12 @@ export default function useAssistantPosition(open, enabled) {
     const place = () => {
       const rect = root.current?.getBoundingClientRect()
       if (!rect) return
-      // innerWidth에는 세로 스크롤바가 포함된다. 실제 표시 영역 안에 테두리·그림자 여백을 남긴다.
-      const viewport = { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight }
-      const gap = window.matchMedia('(max-width: 1023px)').matches ? 6 : 16
-      const next = assistantBubblePosition(rect, panel.offsetWidth, panel.scrollHeight, viewport, gap)
-      Object.assign(panel.style, { left: `${next.left}px`, top: `${next.top}px`, right: 'auto', bottom: 'auto', maxHeight: `${next.maxHeight}px` })
+      const frame = document.querySelector('.mobile-app-frame')?.getBoundingClientRect()
+      const offset = frame?.left ?? 0
+      const viewport = { width: frame?.width ?? document.documentElement.clientWidth, height: document.documentElement.clientHeight }
+      const anchor = { left: rect.left - offset, top: rect.top, bottom: rect.bottom, width: rect.width }
+      const next = assistantBubblePosition(anchor, panel.offsetWidth, panel.scrollHeight, viewport, 6)
+      Object.assign(panel.style, { left: `${next.left + offset}px`, top: `${next.top}px`, right: 'auto', bottom: 'auto', maxHeight: `${next.maxHeight}px` })
       panel.style.setProperty('--assistant-tail', `${next.tail}px`)
       panel.dataset.side = next.side
     }

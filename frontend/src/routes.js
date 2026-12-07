@@ -33,7 +33,6 @@ import AdjustPage from '@/features/inventory/pages/AdjustPage'
 import DiscardPage from '@/features/inventory/pages/DiscardPage'
 import OrderRecommendationPage from '@/features/purchase/pages/OrderRecommendationPage'
 import PriceComparePage from '@/features/purchase/pages/PriceComparePage'
-import AgentOrderSettingsPage from '@/features/purchase/pages/AgentOrderSettingsPage'
 import AgentOrderPage from '@/features/purchase/pages/AgentOrderPage'
 import OrderEditPage from '@/features/purchase/pages/OrderEditPage'
 import OrderListPage from '@/features/purchase/pages/OrderListPage'
@@ -64,6 +63,8 @@ import StoreInfoPage from '@/features/store/pages/StoreInfoPage'
 import MemberInfoPage from '@/features/auth/pages/MemberInfoPage'
 import IntegrationsPage from '@/features/integration/pages/IntegrationsPage'
 import PosMenuMappingPage from '@/features/integration/pages/PosMenuMappingPage'
+import MallConnectCallbackPage from '@/features/integration/pages/MallConnectCallbackPage'
+import MallIntegrationsPage from '@/features/integration/pages/MallIntegrationsPage'
 import PromotionSettingsPage from '@/features/coupon/pages/PromotionSettingsPage'
 import NotificationSettingsPage from '@/features/store/pages/NotificationSettingsPage'
 import LockSettingsPage from '@/features/store/pages/LockSettingsPage'
@@ -107,7 +108,6 @@ export const ROUTES = [
   ['23-1 폐기·손실 등록', '/inventory/adjust/discard', DiscardPage, 'UF-11'],
   ['24 발주 추천', '/orders/recommendation', OrderRecommendationPage, 'UF-12'],
   ['24-1 가격 비교', '/orders/recommendation/compare', PriceComparePage, 'UF-12'],
-  ['24-6 AI 대신 주문 설정', '/settings/agent-order', AgentOrderSettingsPage, 'UF-13'],
   ['24-7 AI 대신 주문', '/orders/agent', AgentOrderPage, 'UF-13'],
   ['25 발주 조건 수정', '/orders/recommendation/edit', OrderEditPage, 'UF-12'],
   ['26-0 발주 현황', '/orders', OrderListPage, 'UF-13'],
@@ -141,8 +141,10 @@ export const ROUTES = [
   ['51 설정', '/settings', SettingsPage, 'UF-02'],
   ['52 매장 정보', '/settings/store', StoreInfoPage, 'UF-02'],
   ['52-1 회원 정보', '/settings/member', MemberInfoPage, 'UF-02'],
-  ['53 연동 관리', '/settings/integrations', IntegrationsPage, 'UF-03'],
+  ['53 POS 서비스 연동', '/settings/integrations', IntegrationsPage, 'UF-03'],
   ['53-1 POS 메뉴 연결', '/settings/integrations/pos-menus', PosMenuMappingPage, 'UF-04'],
+  ['53-2 외부 쇼핑몰 연동', '/settings/integrations/malls', MallIntegrationsPage, 'UF-13'],
+  ['53-3 쇼핑몰 연결 콜백', '/settings/integrations/malls/:mallKey/callback', MallConnectCallbackPage, 'UF-13'],
   ['54 쿠폰 운영 설정', '/settings/promotion', PromotionSettingsPage, 'UF-07'],
   ['55 알림 설정', '/settings/notifications', NotificationSettingsPage, 'UF-11'],
   ['56 민감 정보 잠금', '/settings/lock', LockSettingsPage, 'UF-02'],

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { DropdownMenu } from 'radix-ui'
 import { ChevronDown, EllipsisVertical, Search, X } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
@@ -111,12 +111,13 @@ function groupByCategory(rows) {
 }
 
 export default function InventoryPage() {
+  const [params] = useSearchParams()
   const storeId = useStoreSelection((s) => s.storeId)
   const [showInactive, setShowInactive] = useState(false) // 사용 중지 품목 보기 (#178 정할 것 6)
   const stocks = useStockSummaries({ active: !showInactive })
   const deactivate = useDeactivateInventoryItem()
   const desktop = useIsDesktop()
-  const [tab, setTab] = useState('all')
+  const [tab, setTab] = useState(() => STOCK_TABS.find((entry) => entry.statuses?.includes(params.get('status')))?.key ?? 'all')
   const [searching, setSearching] = useState(false)
   const [query, setQuery] = useState('')
   const [closed, setClosed] = useState([]) // 접은 분류
@@ -242,7 +243,7 @@ export default function InventoryPage() {
                   ← 사용 중 품목으로
                 </button>
               ) : (
-                <div role="group" aria-label="재고 상태" className="flex gap-2 overflow-x-auto pr-6 [scrollbar-width:none] sm:pr-0">
+                <div role="group" aria-label="재고 상태" className="flex gap-1 overflow-x-auto pr-6 [scrollbar-width:none] sm:pr-0">
                   {STOCK_TABS.map((t) => {
                     const on = tab === t.key
                     return (
@@ -251,7 +252,7 @@ export default function InventoryPage() {
                         type="button"
                         aria-pressed={on}
                         onClick={() => setTab(t.key)}
-                        className={`min-h-11 shrink-0 rounded-chip px-4 text-label ${
+                        className={`min-h-8 shrink-0 rounded-chip px-2.5 text-[12px] ${
                           on ? 'bg-woori-deep font-bold text-white' : `bg-surface-muted font-medium ${SUB}`
                         }`}
                       >

@@ -5,6 +5,10 @@ import { useStoreSelection } from '@/store/useStoreSelection'
 import AuthButton from '@/components/auth/AuthButton'
 import { Switch } from '@/components/ui/switch'
 import { useAiAssistantStore } from '@/store/useAiAssistantStore'
+import { useMallConnections } from '@/features/integration/mallConnectQueries'
+import { connectionSummary } from '@/features/integration/mallConnectModel'
+import { usePosIntegrations } from '@/features/integration/posMenuQueries'
+import { posConnectionSummary } from '@/features/integration/posMenuModel'
 
 const Group = ({ title, children }) => (
   <>
@@ -22,6 +26,8 @@ export default function SettingsPage() {
   const storeId = useStoreSelection(state => state.storeId)
   const store = stores.data?.find(item => item.storeId === storeId)
   const logout = useLogout()
+  const malls = useMallConnections()
+  const posIntegrations = usePosIntegrations()
   const isAssistantEnabled = useAiAssistantStore((state) => state.isAssistantEnabled)
   const setAssistantEnabled = useAiAssistantStore((state) => state.setAssistantEnabled)
   return (
@@ -40,8 +46,8 @@ export default function SettingsPage() {
         <ListRow title="매장 정보" value={store?.address ?? ''} to="/settings/store" />
       </Group>
       <Group title="연동">
-        <ListRow title="POS·외부 서비스 연동" value="2/3 연결" to="/settings/integrations" />
-        <ListRow title="쇼핑몰 AI 대신 주문" value="쿠팡 연결" to="/settings/agent-order" />
+        <ListRow title="POS 서비스 연동" value={posConnectionSummary(posIntegrations.data)} to="/settings/integrations" />
+        <ListRow title="외부 쇼핑몰 연동" value={connectionSummary(malls.data)} to="/settings/integrations/malls" />
       </Group>
       <Group title="운영">
         <ListRow title="알림 설정" to="/settings/notifications" />

@@ -1,6 +1,6 @@
 # DB 규칙
 
-PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추측하지 말고 [전체 표 구조](../pjt_source/store-agent-db.sql)를 봅니다. 34개 표의 현재 스키마입니다. 처음 27개 표는 `V202611241000__create_store_agent_schema.sql`, 그 뒤 변경은 이후 마이그레이션(`V202611261001` 사업자번호 UQ, `V202611262100` `ai_job`, `V202611271730` 제안 버전 UQ, `V202611302100` 비용 재시도·처리 이력 및 `expense_confirmation`, `V202611302200` 메뉴 카테고리 · 시즌 · 삭제 · 가격 기록, `V202611302300` 메뉴 설정, `V202612011150` 수요 예측 `data_as_of` · UQ, `V202612011700` 수요 예측 실행 확인 인덱스, `V202612011400` 그룹별 목표 원가율 · 메뉴 개선 추천 작업 종류, `V202612031150` 품목 부족 기준 설정 칸, `V202612031258` 재고 장부 매장 · 발생 시각 인덱스, `V202612041500` 연동 POS 플러그인 키, `V202612041510` 쿠폰 적용 예약 `coupon_apply_hold`, `V202612041700` 회원별 매출 AI 분석 설정 `agent_analysis_setting`, `V202612041800` 판매 항목 주문 유형 `sales_order_item.order_type`, `V202612041915` 재고 장부 품목 · 발생 시각 인덱스, `V202612042038` 쿠폰 관리 상태·변경 버전)에 있습니다. 설명은 [표 설계 설명](../pjt_source/store-agent-db-desc.md)에 있습니다.
+PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추측하지 말고 [전체 표 구조](../pjt_source/store-agent-db.sql)를 봅니다. 34개 표의 현재 스키마입니다. 처음 27개 표는 `V202611241000__create_store_agent_schema.sql`, 그 뒤 변경은 이후 마이그레이션(`V202611261001` 사업자번호 UQ, `V202611262100` `ai_job`, `V202611271730` 제안 버전 UQ, `V202611302100` 비용 재시도·처리 이력 및 `expense_confirmation`, `V202611302200` 메뉴 카테고리 · 시즌 · 삭제 · 가격 기록, `V202611302300` 메뉴 설정, `V202612011150` 수요 예측 `data_as_of` · UQ, `V202612011700` 수요 예측 실행 확인 인덱스, `V202612011400` 그룹별 목표 원가율 · 메뉴 개선 추천 작업 종류, `V202612031150` 품목 부족 기준 설정 칸, `V202612031258` 재고 장부 매장 · 발생 시각 인덱스, `V202612041500` 연동 POS 플러그인 키, `V202612041510` 쿠폰 적용 예약 `coupon_apply_hold`, `V202612041700` 회원별 매출 AI 분석 설정 `agent_analysis_setting`, `V202612041800` 판매 항목 주문 유형 `sales_order_item.order_type`, `V202612041915` 재고 장부 품목 · 발생 시각 인덱스, `V202612042038` 쿠폰 관리 상태·변경 버전, `V202612051800` 거래처 제휴 쇼핑몰 키, `V202612060400` 쇼핑몰 주문 대기 줄 승인 · 배송비)에 있습니다. 설명은 [표 설계 설명](../pjt_source/store-agent-db-desc.md)에 있습니다.
 
 - 업무 규칙(차감 계산 · 결제 상태 전이 등)은 [도메인 규칙](domain.md)에 씁니다.
 - AI 작업 상태 저장 방식은 [AI 규칙](ai.md#상태-저장--재개)에 씁니다.
@@ -48,6 +48,7 @@ PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추�
 - `member` 를 뺀 **모든 표에 `store_id`** 를 둔다. 하위 표(`sales_order_item`, `inventory_transaction`, `approval` …)에도 부모 행과 같은 값을 넣는다.
 - 서비스 맨 앞에서 `StoreService.checkOwner(memberId, storeId)` 로 내 매장인지 확인한다. 남의 매장이면 403을 돌려준다.
 - `memberId` · `storeId` 는 인증된 서버 컨텍스트에서 정한다. 요청 본문이나 LLM 출력으로 정하지 않는다.
+- 여러 매장을 한 번에 읽는 곳은 운영 상황판(Grafana) 하나다. 앱 API 가 아니라 읽기 전용 계정 `grafana_ro` 로만 읽고, 개인정보 칸은 권한을 주지 않는다 ([infra/README.md 운영 현황 상황판](../../infra/README.md#운영-현황-상황판)). 상황판이 읽는 칸의 이름 · 값을 바꾸면 [`infra/grafana-db/init.sql`](../../infra/grafana-db/init.sql) 허용 목록과 상황판 쿼리도 같은 PR 에서 고친다.
 
 ## 칸 계약 (공용 표)
 
@@ -77,6 +78,7 @@ PostgreSQL 17 · Flyway 규칙입니다. 표 · 칸 이름이 궁금하면 추�
   - 설계 칸: `external_user_ref`, `token_expires_at`, `data_scope`, `capabilities`, `connected_at`, `disconnected_at`, `sync_state`의 나머지 키
 - **인증값 원문(키 · 토큰 · 로그인 세션)은 DB에 넣지 않는다.** `auth_ref` 에는 저장 위치의 참조만 넣는다.
 - 재로그인 · 재인증이 필요하면 `integration.status = EXPIRED` 로 표시한다.
+- 쇼핑몰 연결(`SUPPLIER`, #465): `external_store_id = {mallKey}:store:{storeId}` (기존 `UNIQUE (provider, external_store_id)` 로 매장 · 쇼핑몰당 행 하나), `external_user_ref` = 쇼핑몰 계정, `token_expires_at` = 연결 토큰 만료, `auth_ref = redis:integration:mall-token:{storeId}:{mallKey}`. 토큰 암호문은 그 Redis 키에만 있다 ([쇼핑몰 연결](domain.md#쇼핑몰-연결)). 표 구조 변경은 없다.
 
 ### 금융 출처 메타데이터
 
@@ -134,6 +136,7 @@ POS 원본 JSON은 `sales_order.raw_payload` (JSONB)에 **주문 단위로 통�
 | `purchase_order.payment_status` | `PENDING` · `PAID` · `FAILED` · `UNKNOWN` · `NOT_REQUIRED` (기본 `PENDING`) | 주문 상태(`status`)와 별개인 결제 상태 |
 | `purchase_order.paid_amount` · `paid_at` | `DECIMAL(19,2)` · `TIMESTAMPTZ` | 결제 완료가 확인된 금액 · 시각 |
 | `purchase_order_item.product_options` | JSONB | 주문할 때 선택한 상품 옵션 사본 (옵션 코드, 용량, 묶음 구성, 냉장 · 멸균) |
+| `purchase_order_item.approval_id` · `shipping_fee` | `BIGINT` FK `approval` · `DECIMAL(19,2)`, NULL 허용. 승인 하나에 줄 하나 (부분 UNIQUE `uq_purchase_order_item_approval`) | 쇼핑몰 주문 대기 줄의 승인 · 그 후보를 따로 샀을 때의 배송비 (금액 상한 계산용). 그 밖의 줄은 NULL. 주문 대기 발주는 `purchase_order.approval_id` 가 NULL 이고 매장 · 거래처마다 하나다 (부분 UNIQUE `uq_purchase_order_open_queue`) ([domain.md 온라인 쇼핑몰 주문 대기 · 주문서](domain.md#온라인-쇼핑몰-주문-대기--주문서) 1) |
 | `suggestion.generation_context` | JSONB | 승인 **전** 제안을 만드는 동안의 진행 · 복구 정보 (작업 참조와 생성 요약) |
 | `execution.runtime_context` | JSONB | 승인 **후** 외부 실행의 진행 · 복구 정보. 쿠폰 POS 반영(#227 · #393): `retryable`(`false` 면 다시 보내도 같은 결과인 실패 — 기간 만료 · 조건 변경). `checkCount` 는 예전 POS 등록 결과 확인 방식에서만 썼다 |
 | `execution.exec_status` | `WAITING_AUTH` (인증 대기) · `CHECKING` (외부 결과 확인 중) 포함 | 실행 상태. 쿠폰 POS 반영(`COUPON_CREATE`)의 `CHECKING` 은 **POS 플러그인이 받아 가기를 기다림**이다 (#393) |

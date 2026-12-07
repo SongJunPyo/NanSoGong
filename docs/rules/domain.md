@@ -20,7 +20,7 @@
 | 매출 · 비용 | `Sales…`, `Expense…` | `/api/stores/{storeId}/sales/**` | UF-17, 18 | 구현-5-1 ~ 5-5 |
 | 메뉴 · 레시피 | `Menu…`, `Recipe…` | `/api/stores/{storeId}/menus/**` | UF-15, 16 | 구현-4-1 ~ 4-5 |
 | 품목 · 재고 | `Inventory…` | `/api/stores/{storeId}/inventory-items/**` | UF-09 ~ 11 | 구현-3-1 ~ 3-8 |
-| 발주 · 입고 | `Purchase…` | `/api/stores/{storeId}/purchase-orders/**`, `/api/stores/{storeId}/suppliers/**` | UF-12 ~ 14 | 구현-3-9 ~ 3-14 |
+| 발주 · 입고 | `Purchase…` | `/api/stores/{storeId}/purchase-orders/**`, `/api/stores/{storeId}/suppliers/**`, `/executor/**`(실행기 전용) | UF-12 ~ 14 | 구현-3-9 ~ 3-14 |
 | 에이전트 · 승인 | `Agent…`, `Approval…` | `/api/stores/{storeId}/agent/**` | UF-06, 19, 20 | 구현-6-1 ~ 6-9 |
 
 ## 도메인 경계
@@ -119,6 +119,10 @@
 | 에이전트 | `ApprovalService.claimCouponCreates(limit, now)` · `failStuckCouponCreates(startedBefore, limit, message, now)` · `failExpiredCouponCreateWaits(today, limit, message, now)` · `recordScopeCheck` · `succeedExecution` · `failExecution(id, message, now, retryable)` · `markExecutionChecking` · `couponCreateOf(storeId, couponId)` · `retryCouponCreate(storeId, couponId)` | 쿠폰 POS 반영 실행 (#227 · #393, 쿠폰 `CouponPosSyncService` 가 부른다) → `ApprovalExecution`(승인한 회원 `approvedBy` 포함). 확인할 실행을 잡아 `RUNNING`(SKIP LOCKED) · 오래된 `RUNNING` 은 재시도 가능한 `FAILED` 로 · 플러그인 대기(`CHECKING`) 중 운영 기간이 끝난 것은 재시도 불가 `FAILED` 로(둘 다 부르는 쪽 트랜잭션 안에서만) · 대조 결과 · 결과 반영(잠근 뒤 아직 `RUNNING` · `CHECKING` 일 때만, 반영했는지 `boolean`) · 조회 · 재시도(다시 해 볼 만한 `FAILED` → `PENDING`). 재시도는 부르는 쪽 트랜잭션 안에서만, 안 되면 409 |
 | 쿠폰 | `CouponSuggestService.revalidateApproved(memberId, storeId, CouponConditionRequest, couponId)` | 승인한 쿠폰을 보내기 직전 재검증 (#227). `validate` 와 같은 계산에서 이 쿠폰 자신을 진행 쿠폰 · 예산 사용액에서 빼고 `PAST_PERIOD` · `STOCK_CONFLICT` 를 보지 않는다 (레시피 · 재고도 읽지 않는다) |
 | 연동 | `IntegrationService.findPluginCaller(pluginKey)` | 토스 POS 플러그인(#393)이 보낸 키(`X-Plugin-Key`)의 SHA-256 으로 찾은 연결된(`CONNECTED`) 토스 연동 → `Optional<PosPluginCaller>`(매장 · 연동 · 가맹점 ID). 모르는 키 · 해제 · 오류 상태면 빈 값. `PosPluginKeyFilter` 가 부른다. 요청자가 없어 매장 권한 대신 이 키로 매장을 정한다 |
+| 연동 | `IntegrationMallConnectService.sessionTokenFor(storeId, mallKey)` | 쇼핑몰 연결 토큰 원문과 만료 → `MallSessionToken` (#465). 연결한 적 없음 · 끊음은 409 `MALL_AUTH_REQUIRED`(`MallAuthRequiredException`, `expired()=false`), 만료 · Redis 값 없음은 행을 `EXPIRED` 로 바꾸고 409 `MALL_SESSION_EXPIRED`. 실행기 API(`PurchaseExecutorController`)가 명령 전용 토큰이 정한 매장 · 쇼핑몰로 부른다. 원문을 로그 · 다른 저장소에 넘기지 않는다 ([쇼핑몰 연결](#쇼핑몰-연결)) |
+| 연동 | `IntegrationMallConnectService.markExpired(storeId, mallKey, sessionFetchedBefore)` | Redis 연결 토큰을 지우고 연결 중이면 `EXPIRED` (#465). 실행기가 쇼핑몰 로그인이 풀렸다고 보고하면(`NEEDS_AUTH`) 발주 실행(#408)이 그 명령의 발급 시각을 `sessionFetchedBefore` 로 넘겨 부른다. 그 뒤에 다시 연결한 연결(`connected_at` 이 더 늦음)은 그대로 둔다 (옛 명령의 보고가 새 연결을 만료시키지 않게) |
+| 연동 | `IntegrationMallConnectService.connectionsOf(storeId)` | 제휴몰(`app.purchase.partner-malls`) 순서대로 연결 상태 `List<IntegrationMallConnectionResponse>` (`NOT_CONNECTED` · `CONNECTED` · `EXPIRED`) (#465). 발주 화면의 쇼핑몰 연결 안내용. 매장 권한은 부르는 쪽이 확인한다 |
+| 발주 | `PurchaseCommandTokenService.issue(commandId, storeId, mallKey, commandType, expiresAt)` · `verify(commandId, token)` · `revoke(token)` | 명령 전용 토큰 (#465, #457 결정 8). `issue` 는 원문을 돌려주고 Redis `purchase:command-token:{sha256}` 에 범위만 둔다 (TTL = 명령 만료). 명령 종류는 쇼핑몰 로그인이 필요한 `LOOKUP_PRODUCT` · `SEARCH_PRODUCTS` · `LIST_ORDERS` · `CREATE_CHECKOUT` 만 받는다 (그 밖은 발급 `IllegalArgumentException`, 확인 빈 값). 발주 실행(#408)이 명령을 보낼 때 발급하고 결과를 받으면 `revoke` 한다. `verify` 는 `CommandTokenFilter` 가 `/executor/**` 에서 부른다 (다른 명령 · 만료 · 폐기면 빈 값) |
 | 쿠폰 | `CouponPosSyncService.markPickedUp(storeId, integrationId, today, now)` | 플러그인이 쿠폰을 받아 감 (#393): 그 연동의 플러그인 대기 쿠폰을 보내기 직전 확인을 한 번 더 한 뒤 `SYNCED` · 실행 `SUCCEEDED` (막히면 보내기 직전 확인과 같은 실패). 다른 연동의 쿠폰은 건너뛴다. `CouponPosPluginService` 트랜잭션 안에서만 |
 | 메뉴 | `MenuService.pricesOf(storeId, menuIds)` | 메뉴별 판매가 `Map<menuId, BigDecimal>` (#393 플러그인 쿠폰 정률 할인 기준). 가격 없음 · 삭제 · 없거나 다른 매장 메뉴는 빠진다. 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `ApprovalService.createPurchaseOrderExecution(storeId, approvalId, purchaseOrderId, idempotencyKey, requestBody)` | 발주 보내기 실행 요청(`PURCHASE_ORDER_SEND` · `PENDING`, 같은 키면 그 실행 번호, #408). `lockForDecision` 뒤 같은 트랜잭션에서만 |
@@ -443,21 +447,23 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
 2. **승인 때 다시 보는 것**: payload 를 [발주 제안](#발주-제안) 7 의 모양으로 읽을 수 있어야 한다 (거래처 단위였던 예전 모양 · 후보 번호가 없거나 겹침 · 후보의 쇼핑몰이 하나로 정해지지 않으면 409). 고른 후보의 도착 예정일(`expectedArrival`)이 오늘(KST)보다 앞서면 409 (승인 범위 `deliverBy` 가 이미 지나 실제 주문이 반드시 범위 불일치로 실패한다. 오늘 도착은 승인한다). 후보의 거래처(`supplierId`)가 그대로 있고 `MANUAL` 이 아니어야 한다 (409). 품목이 이 매장에 있고 사용 중이어야 한다 (409). **상품은 다시 조회하지 않는다**: 가격 · 재고 · 판매자 · 도착일이 바뀐 것은 실제 주문이 주문 직전에 승인 범위와 대조해서 다르면 새 버전 → 재승인으로 처리한다. 필요량이 그사이 바뀌어도 막지 않는다 (사장님이 보고 정한 수량). 실패하면 결정도 남기지 않는다 (한 트랜잭션).
    - **등록 안 된 제휴몰 후보**(`mallKey`, `supplierId: null`)면 그 쇼핑몰 거래처를 찾거나 `DISCOVERED` 로 만든다 ([거래처 · 품목 구매 설정](#거래처--품목-구매-설정) 11). 설정에서 빠진 쇼핑몰이면 409. 승인이 실패하면 만든 거래처도 되돌린다. 응답의 `supplierCreated` = 이번 승인이 거래처를 새로 만들었는지 (화면이 쇼핑몰 연결을 안내한다).
 3. **승인 범위** (`approval.approved_scope`, 고른 후보 하나. 실행기 명령을 만드는 재료. 칸은 다르다: 상품은 `productRef`(명령은 `productId`), `itemId` · `unitPrice` · `supplierId` 는 승인 범위에만 있다): `{ supplierId, mallKey, candidateId, items[{ itemId, productRef, optionId, sellerName, qty, unitPrice, deliverBy }], maxTotalAmount }`. `supplierId` = 실제로 주문할 거래처 (제휴몰이면 찾거나 만든 거래처), `mallKey` = 제휴몰 후보면 그 키 · 아니면 null. `items` 는 하나지만 목록으로 둔다 (여러 품목을 한 주문에 모으는 주문 대기와 같은 모양, #457 결정 6). `deliverBy` = 그 후보를 오늘 승인했을 때의 도착 예정일 = max(`expectedArrival`, 오늘 + 배송 기간), 배송 기간 = `expectedArrival` − 상품을 확인한 날(`checkedAt`, KST). 확인한 날보다 늦게 승인한 만큼 미룬다 (그대로 두면 [보내기 직전 대조](#발주-실행)가 늘 늦은 도착으로 막는다). 승인 발주의 도착 예정일도 이 값이다. `maxTotalAmount` = 후보 `totalAmount`(상품 + 배송비).
-4. **승인 발주** (`PurchaseOrderService.createApproved`): 승인 하나에 발주 하나다. `purchase_order` 를 `READY_TO_SEND` · 결제 `PENDING` · `order_method` = 그 거래처 주문 방식 · `approval_id` · `workflow_key` = 추천안 업무 키로 만든다 (UNIQUE → 승인 하나에 발주 하나). 소계 = `qty` × `unitPrice`, 배송비 = 후보 배송비, 주문 시각은 보낼 때([발주 실행](#발주-실행)) 정한다. 줄 하나: `quantity` = `qty`, `units_per_order` · `unit_price` · `product_name` · `product_ref`, `product_options` = `{ optionId }`(옵션 없으면 null), `purchase_unit` = 품목 구매 단위(없으면 `개`). 끝나지 않은 발주라 바로 [입고 예정](#발주-필요량)에 들어간다 (다시 추천받아도 같은 양이 또 나오지 않는다. 주문이 들어가지 않은 것이 확실하면 [발주 실행](#발주-실행)이 발주를 취소해 빠진다). 승인과 같은 트랜잭션에서 보내기 실행 요청도 만든다 ([발주 실행](#발주-실행) 1).
-   - 🚨 승인한 품목을 쇼핑몰별 "주문 대기"(`READY_TO_SEND`, 줄마다 `approval_id`)에 모아 [주문서 만들기]로 한 번에 보내는 것(#452 결정 3 · 4, #457 결정 6)은 아직 없다. 규칙은 [온라인 쇼핑몰 주문 대기 · 주문서](#온라인-쇼핑몰-주문-대기--주문서), 구현은 발주 실행 흐름과 함께 바꾼다.
+4. **승인 발주**: 고른 후보 거래처의 주문 방식에 따라 다르다. 실패하면 결정도 남기지 않는다 (한 트랜잭션).
+   - **쇼핑몰(`BROWSER`)**: 그 쇼핑몰의 [주문 대기](#온라인-쇼핑몰-주문-대기--주문서)에 줄 하나로 더한다 (`PurchaseOrderService.addToQueue`, #464). 보내기 실행 요청은 만들지 않는다.
+   - **연동 거래처(`API`)** (`PurchaseOrderService.createApproved`): 승인 하나에 발주 하나다. `purchase_order` 를 `READY_TO_SEND` · 결제 `PENDING` · `order_method` = 그 거래처 주문 방식 · `approval_id` · `workflow_key` = 추천안 업무 키로 만든다 (UNIQUE → 승인 하나에 발주 하나). 소계 = `qty` × `unitPrice`, 배송비 = 후보 배송비, 주문 시각은 보낼 때([발주 실행](#발주-실행)) 정한다. 줄 하나: `quantity` = `qty`, `units_per_order` · `unit_price` · `product_name` · `product_ref`, `product_options` = `{ optionId }`(옵션 없으면 null), `purchase_unit` = 품목 구매 단위(없으면 `개`). 끝나지 않은 발주라 바로 [입고 예정](#발주-필요량)에 들어간다 (다시 추천받아도 같은 양이 또 나오지 않는다. 주문이 들어가지 않은 것이 확실하면 [발주 실행](#발주-실행)이 발주를 취소해 빠진다). 승인과 같은 트랜잭션에서 보내기 실행 요청도 만든다 ([발주 실행](#발주-실행) 1).
+   - 같은 결정을 다시 보내면 연동 거래처는 업무 키 발주, 쇼핑몰은 그 승인의 주문 대기 줄이 있는 발주를 돌려준다.
 5. **수정** `POST …/edits` `{ candidates[{ candidateId, qty }], reason, reasonText }`: 보낸 후보만 남기고 수량을 바꾼 새 버전(`OWNER_EDITED` · `PENDING`, 부모 = 고친 버전)을 201 로 준다. 이전 결정 전 버전은 `SUPERSEDED`.
    - 상품 · 쇼핑몰은 바꿀 수 없다 (다시 조회해야 해서 재생성으로). 상품 · 가격 · 배송비 · 도착일 · 후보 번호는 그대로, 줄 금액 · 총액은 서버가 다시 계산하고 총액 순으로 다시 놓는다 (첫 후보 = 가장 싼 후보). 수량 = ⌈필요량 ÷ 상품 1개 양⌉ 규칙은 보지 않는다.
    - 400: 추천안에 없는 후보 · 같은 후보 두 번 · 바뀐 것 없음 · 후보 0개 · 수량 1 미만 · `OTHER` 인데 `reasonText` 없음. 409: 최신 · 검토 대기 · 보류가 아님, AI 재추천 중, 같은 업무에 승인 버전 있음, 예전 모양 payload.
    - 이유 `reason`: `RECIPE_USAGE`(레시피 사용량) · `STOCK_SITUATION`(재고 상황) · `SUPPLIER`(발주처) · `OTHER`(기타). `change_reason` = `코드` 또는 `코드: 설명`(설명 400자). 구현-6-9 보정 재료다.
    - `evidence` 는 AI 근거(`need` · `dropped` · `validation`)를 그대로 두고 `ownerEdit = { baseSuggestionId, removedCandidateIds, changed[{ candidateId, fromQty, toQty }] }` 를 더한다. 제목 · 요약은 그대로 둔다.
 6. **재생성** `POST …/regenerations` (본문 없음): 그 추천안의 품목(`payload.itemId`) · 주 거래처(`designated.supplierId`)로 [발주 제안](#발주-제안) 작업을 **같은 업무 키**로 다시 시작한다 (202). `request_params` 에 `baseSuggestionId` 가 더 들어가고, 저장되면 새 버전은 `REGENERATE_REQUESTED` · 부모 = 이 추천안이다. 최신 · 검토 대기 · 보완 필요 · 보류가 아니거나, 지금 그 품목 업무 키(마지막 결정 이후)가 아니거나, 예전 모양 payload 거나, AI 작업이 진행 중이면 409. 작업을 시작하기 전에 맥락(`PurchasePlanService.context`)을 먼저 확인해, 거래처가 없어졌거나 `MANUAL` 로 바뀌었거나 품목의 주 거래처가 바뀌었거나 사용 중지됐으면 409 로 바로 알린다.
-7. 예) 데모 매장 1 우유 추천안(후보 `C1` 한빛커피유통 우유 1L 90개 = 237,000원) → 75개로 수정(`STOCK_SITUATION`) → 새 버전 198,000원(75 × 2,600 + 배송 3,000) → `C1` 승인 → 발주 `READY_TO_SEND` 1건 · 우유 입고 예정 75,000ml. 제휴몰 후보(`C1` 새벽곳간)를 승인하면 거래처 "새벽곳간"(`DISCOVERED` · `BROWSER`)이 생기고 그 거래처 발주가 된다.
+7. 예) 데모 매장 1 우유 추천안(후보 `C1` 한빛커피유통 우유 1L 90개 = 237,000원) → 75개로 수정(`STOCK_SITUATION`) → 새 버전 198,000원(75 × 2,600 + 배송 3,000) → `C1` 승인 → 발주 `READY_TO_SEND` 1건 · 우유 입고 예정 75,000ml. 제휴몰 후보(`C1` 새벽곳간)를 승인하면 거래처 "새벽곳간"(`DISCOVERED` · `BROWSER`)이 생기고 새벽곳간 주문 대기에 줄로 들어간다.
 
 ## 발주 실행
 
-[승인](#발주-추천안-검토--승인)한 발주를 거래처에 **승인 범위 안에서 한 번만** 보내고 결과를 남긴다 (구현-3-11 · 6-5 · 6-6, UF-13 · UF-20, #408). 쿠폰 POS 반영과 같이 실행 기록은 에이전트 · 승인(`ApprovalService`), 보내기 · 결과 해석은 발주(`PurchaseOrderSendService`)가 맡는다. 지금은 연동 거래처(`API`)만 보낸다. 쇼핑몰(`BROWSER`)은 [온라인 쇼핑몰 주문 대기 · 주문서](#온라인-쇼핑몰-주문-대기--주문서)(아직 없다)로, 단골 가게(`MANUAL`)는 직접 발주 등록(#89)으로 한다.
+[승인](#발주-추천안-검토--승인)한 발주를 거래처에 **승인 범위 안에서 한 번만** 보내고 결과를 남긴다 (구현-3-11 · 6-5 · 6-6, UF-13 · UF-20, #408). 쿠폰 POS 반영과 같이 실행 기록은 에이전트 · 승인(`ApprovalService`), 보내기 · 결과 해석은 발주(`PurchaseOrderSendService`)가 맡는다. 지금은 연동 거래처(`API`)만 보낸다. 쇼핑몰(`BROWSER`)은 [온라인 쇼핑몰 주문 대기 · 주문서](#온라인-쇼핑몰-주문-대기--주문서)(주문서 만들기는 아직 없다)로, 단골 가게(`MANUAL`)는 직접 발주 등록(#89)으로 한다.
 
-1. **실행 요청**: 승인과 같은 트랜잭션에서 `execution`(`PURCHASE_ORDER_SEND` · `PENDING`, `purchase_order_id`, 키 `PURCHASE_ORDER_SEND:{추천안 업무 키}`)을 만든다. 발주 하나에 키 하나라 같은 발주를 두 번 보내지 않는다. `request_body` = `{ purchaseOrderId, orderMethod, supplierId, items[{ itemId, sku, optionId, qty, sellerName, unitPrice, shippingFee, deliverBy }], maxTotalAmount }` (보낼 줄 + 직전에 대조할 승인 범위. 품목 단위 승인(#463)이라 지금 줄은 하나다). 작업은 `orderMethod` 로 고른다 (발주 표를 직접 읽지 않는다). 사장님이 따로 "보내기"를 누르지 않는다 (승인 = 보내도 된다는 결정).
+1. **실행 요청**: 연동 거래처(`API`) 승인과 같은 트랜잭션에서 `execution`(`PURCHASE_ORDER_SEND` · `PENDING`, `purchase_order_id`, 키 `PURCHASE_ORDER_SEND:{추천안 업무 키}`)을 만든다. 발주 하나에 키 하나라 같은 발주를 두 번 보내지 않는다. `request_body` = `{ purchaseOrderId, orderMethod, supplierId, items[{ itemId, sku, optionId, qty, sellerName, unitPrice, shippingFee, deliverBy }], maxTotalAmount }` (보낼 줄 + 직전에 대조할 승인 범위. 품목 단위 승인(#463)이라 지금 줄은 하나다). 작업은 `orderMethod` 로 고른다 (발주 표를 직접 읽지 않는다). 사장님이 따로 "보내기"를 누르지 않는다 (승인 = 보내도 된다는 결정).
 2. **작업**: `PurchaseOrderSendJob` 이 1분마다(45초, `app.purchase.send-job-enabled`) 한 회차에 보내기 · 확인을 각각 최대 20건 한다. **한 건씩** 잡아(`RUNNING` 커밋) 바로 처리하고, 회차를 시작한 지 8분이 지나면 더 잡지 않는다 (작업 잠금 12분 안). 결과는 다른 트랜잭션에서 실행을 잠근 뒤 아직 `RUNNING` · `CHECKING` 일 때만 발주와 함께 바꾼다. 외부 호출 동안 DB 를 잠그지 않는다.
    - 잠금 순서는 어디서나 **실행 → 발주** 다 (보내기 · 결과 확인 · 발주 취소 · 사장님 결과 정하기). 상태를 보고 바꾸는 호출은 실행을 처음부터 잠그며 읽는다 (`lockLatestPurchaseOrderSend`).
 3. **보내기 직전 대조** (`execution.scope_check` = `{ checkedAt, valid, issues[{ code, itemId, sku, message }] }`): 거래처의 지금 상품 목록과 실행 요청을 비교한다.
@@ -498,19 +504,26 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
    | `POST …/sending/resolution` `{ ordered, externalOrderRef }` | `CHECKING` 을 사장님이 거래처에 확인한 결과로 끝낸다 → 실행 `MANUALLY_CLOSED`. 주문됨 → 발주 `REQUESTED`(외부 주문번호), 안 됨 → 발주 취소. 아니면 409 |
 
 7. **발주 취소**([직접 발주 · 입고 확정](#직접-발주--입고-확정))와의 관계: 취소는 실행을 먼저 잠근다. 보내기 전(`READY_TO_SEND`) 승인 발주를 취소하면 실행을 다시 보내지 않는 `FAILED` 로 멈춘다. 보내는 중(`RUNNING`) · 결과 확인 중(`CHECKING`)이면 409. 이미 끝난 전송은 실행을 바꾸지 않고 발주 상태로 판단한다 (보낸 주문은 400).
-9. 🚨 이 기능 전에 승인된 `READY_TO_SEND` 발주(#400 머지 뒤 ~ #411 머지 전)는 실행 요청이 없어 보내지 않는다 (`GET …/sending` 404). 그런 발주는 취소한 뒤 다시 추천 · 승인한다.
+9. 🚨 이 기능 전에 승인된 `READY_TO_SEND` 발주(#400 머지 뒤 ~ #411 머지 전)는 실행 요청이 없어 보내지 않는다 (`GET …/sending` 404). 그런 발주는 취소한 뒤 다시 추천 · 승인한다. #464 전에 쇼핑몰 후보를 승인해 만든 발주(승인 하나 = 발주 하나, `approval_id` 있음)는 주문 대기에 들어가지 않고, 그때 만든 `PENDING` 실행 요청은 마이그레이션이 다시 보내지 않는 `FAILED` 로 닫았다. 이것도 취소한 뒤 다시 추천 · 승인한다.
 8. 예) 승인 → 1분 안에 보내기 직전 대조 통과 → 거래처 접수 `SO-1` → 발주 `ACCEPTED` · 우유 입고 예정 90,000ml 그대로 → 도착하면 [입고 확정](#직접-발주--입고-확정).
 
 ### 온라인 쇼핑몰 주문 대기 · 주문서
 
-> 🚨 **아직 없다.** #457 에서 정한 규칙이다. Spring 은 #408, 발주 실행 그래프는 #40, 브라우저 조작은 #461, 실행기는 #462 에서 만든다. 주문 상대는 데모 쇼핑몰이다 ([아키텍처](architecture.md#시스템별-역할)).
+> #457 에서 정한 규칙이다. 주문 대기 · 품목 빼기(1 · 3)는 있다 (#464). 🚨 [주문서 만들기] · 결과 · 결제 · 만료(2 · 4 ~ 6)는 아직 없다: Spring 은 #408, 발주 실행 그래프는 #40, 브라우저 조작은 #461, 실행기는 #462 에서 만든다. 주문 상대는 데모 쇼핑몰이다 ([아키텍처](architecture.md#시스템별-역할)).
 
 제안 · 승인은 품목 단위지만 장바구니 · 주문서 · 주문번호는 쇼핑몰 단위다. 그래서 승인한 품목을 우리 서비스 안에서 쇼핑몰별로 모았다가 주문서 하나로 보낸다. 실행기와 AI 는 결제하지 않는다.
 
-1. **주문 대기**: 온라인 쇼핑몰(`BROWSER`) 거래처의 승인 발주(`READY_TO_SEND`, 줄마다 `approval_id`)를 쇼핑몰별로 모은 것이다. 주문 대기에 들어가는 순간부터 입고 예정으로 센다 (같은 부족분으로 또 제안이 생기지 않게).
+1. **주문 대기**: 온라인 쇼핑몰(`BROWSER`) 거래처의 승인한 품목을 쇼핑몰별로 모은 보내기 전 발주다. 주문 대기에 들어가는 순간부터 입고 예정으로 센다 (같은 부족분으로 또 제안이 생기지 않게).
+   - **모양**: 발주 하나(`BROWSER` · `READY_TO_SEND` · 결제 `PENDING` · 발주의 `approval_id` = NULL, `workflow_key` = `purchase:queue:store:{매장}:supplier:{거래처}:{만든 시각 ms}`)에 승인마다 줄 하나(`purchase_order_item.approval_id` = 그 승인, `shipping_fee` = 그 후보를 따로 샀을 때의 배송비). 줄의 나머지 칸은 [승인 발주](#발주-추천안-검토--승인) 4 의 줄과 같다.
+   - **하나만**: 매장 · 쇼핑몰 거래처마다 열린 주문 대기는 하나다 (부분 UNIQUE `uq_purchase_order_open_queue`). 승인은 그 매장 · 거래처 주문 대기 잠금 → 발주 행 순서로 잠그고 찾거나 만든다 (두 품목을 동시에 승인해도 하나). 승인 하나에 줄 하나다 (부분 UNIQUE `uq_purchase_order_item_approval`).
+   - **금액**: 상품 금액(`subtotal`) = Σ 줄 금액(수량 × 단가), 배송비 = Σ 줄 배송비, 총액 = 둘의 합 = 금액 상한. 도착 예정일 = 더한 줄 중 가장 늦은 날. 줄을 더하거나 뺄 때마다 남은 줄로 다시 정한다.
+   - **조회** `GET /api/stores/{storeId}/purchase-orders/queues` (`checkOwner` 먼저): 먼저 만든 순으로 `[{ purchaseOrderId, supplierId, supplierName, mallKey, lines[{ lineId, approvalId, itemId, itemName, unit, productName, productRef, optionId, qty, unitsPerOrder, unitPrice, shippingFee, lineAmount }], itemsAmount, shippingFee, maxTotalAmount, expectedArrival, createdAt }]`. 뺀 줄은 넣지 않는다. 없으면 빈 목록.
 2. **[주문서 만들기]**: 사장님이 그 쇼핑몰의 주문 대기에서 누른다. 누르지 않으면 보내지 않는다. Spring 은 실행 기록(`execution`)을 만들고, 주문 대기의 승인들과 매장 소유자를 다시 확인한 뒤 실행기에 `CREATE_CHECKOUT` 을 보낸다 ([실행기 계약](../../contracts/executor/README.md)). 주문 대기 하나가 주문서 하나가 된다.
    - 금액 상한(`maxTotalAmount`)은 주문 대기에 모인 후보 금액(각자 단독 배송비 포함)의 합이다. 같이 사면 배송비가 줄기만 하므로 정상 주문을 막지 않는다.
-3. **품목 빼기**: [주문서 만들기] 전에는 주문 대기에서 품목을 뺄 수 있다. 뺀 품목은 입고 예정에서 빠지고, 그 품목 제안은 반려로 처리한다. 사장님은 다시 "발주 신청"을 할 수 있다.
+3. **품목 빼기** `POST /api/stores/{storeId}/purchase-orders/{purchaseOrderId}/lines/{lineId}/removal` (본문 없음, `checkOwner` 먼저): [주문서 만들기] 전(주문 대기)에만 뺄 수 있다. 줄을 `CLOSED_REMAINING`(`close_reason` = "주문 대기에서 뺌")으로 닫아 입고 예정에서 빼고 금액을 다시 정한다 (도착 예정일은 그대로). 마지막 줄을 빼면 발주를 취소한다. 응답은 발주 상세.
+   - 이미 뺀 줄이면 그대로 200. 주문 대기가 아닌 발주(직접 발주 · 연동 거래처 발주 · 주문서를 만든 뒤) · 끝난 줄 409, 없거나 다른 매장 발주 · 다른 발주의 줄 404.
+   - 승인 기록은 바꾸지 않는다 (추천안은 `APPROVED` 그대로). 사장님은 다시 "발주 신청"을 할 수 있다 (업무 키가 마지막 결정 번호로 바뀌어 새 추천이 된다).
+   - 주문 대기 전체를 버리려면 [발주 취소](#직접-발주--입고-확정)를 쓴다.
 4. **결과와 발주 상태** (새 상태 값 · 새 칸은 없다):
 
    | 실행기 결과 | 발주 `status` | `payment_status` | 기록 |
@@ -520,7 +533,7 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
    | 로그인 필요 (`NEEDS_AUTH`) | `READY_TO_SEND` 그대로 | `PENDING` | 사장님에게 쇼핑몰 재연결을 요청한다 |
 
 5. **결제**: 사장님이 링크를 열어 **쇼핑몰 화면에서** 결제한다. 쇼핑몰이 우리 서비스로 돌려보내도(돌아갈 주소는 쇼핑몰 연결 때 등록) 그 값을 그대로 믿지 않는다. Spring 은 실행기의 `LIST_ORDERS` 로 주문서 번호(`checkoutId`)가 같은 주문을 찾아 결제를 확인한 뒤 `PAID` · `paid_amount` · `paid_at` · `external_order_ref`(주문번호)를 기록한다. 사장님이 돌아오지 않으면 주문서 만료 직후와 사장님이 발주 화면을 열 때 확인한다.
-6. **만료**: 결제하지 않고 주문서가 만료되면 발주를 `READY_TO_SEND` 로 되돌린다. 사장님이 [주문서 만들기]를 다시 누를 수 있다.
+6. **만료**: 결제하지 않고 주문서가 만료되면 발주를 `READY_TO_SEND` 로 되돌린다. 사장님이 [주문서 만들기]를 다시 누를 수 있다. 그사이 같은 쇼핑몰에 새 주문 대기가 생겼으면 되돌리는 발주의 줄을 그 주문 대기로 옮기고 되돌리는 발주는 닫는다 (열린 주문 대기는 하나, 1).
 
 ## 주문 · 결제 · 입고 결과
 
@@ -767,10 +780,27 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
    - **이 매장이 해제한 같은 `merchantId` 행이 있으면 새 행을 만들지 않고 그 행을 다시 연결한다** (`CONNECTED`, `connected_at` 새로, `disconnected_at` 비움). `integration_id` 가 그대로라 지난 판매 · POS 메뉴 연결이 이어진다. `UNIQUE (provider, external_store_id)` 가 해제한 행에도 걸리기 때문이다. 다른 매장이 해제한 `merchantId` 는 409.
    - 같은 가맹점을 동시에 연결하면 하나만 저장되고 나머지는 409.
 4. 저장과 같은 트랜잭션에서 `PosIntegrationConnectedEvent` 를 발행한다 → 커밋 뒤 POS 메뉴를 한 번 불러온다 ([POS 메뉴 연결](#pos-메뉴-연결) 10). 응답은 불러오기가 끝난 뒤 간다. 불러오기가 실패해도 연결은 그대로다.
-5. 해제: `POST /api/stores/{storeId}/integrations/{integrationId}/disconnect` → 200. 내 매장의 토스 연동만 (다른 매장 연동 번호는 404, 다른 종류는 400 `INTEGRATION_NOT_TOSS_PLACE`). `status` = `DISCONNECTED`, `disconnected_at` 을 남긴다. 행 · 지난 판매 · POS 메뉴 연결은 지우지 않는다. 이미 해제했으면 그대로 200.
+5. 해제: `POST /api/stores/{storeId}/integrations/{integrationId}/disconnect` → 200. 내 매장의 토스 연동 · [쇼핑몰 연결](#쇼핑몰-연결)만 (다른 매장 연동 번호는 404, 그 밖의 종류는 400 `INTEGRATION_NOT_TOSS_PLACE`). `status` = `DISCONNECTED`, `disconnected_at` 을 남긴다. 행 · 지난 판매 · POS 메뉴 연결은 지우지 않는다. 이미 해제했으면 그대로 200.
    - 해제하면 POS 메뉴 정기 불러오기 · [판매 수집 완료일](#판매-수집-완료일) 계산에서 빠진다.
-6. 화면: 설정 > 연동 관리(`/settings/integrations`)의 토스 POS 카드. 해제하지 않은 연동이 없으면 가맹점 ID 를 넣어 연결하고, 연결되면 POS 메뉴 연결 화면으로 이어 준다. 연결돼 있으면 상태 · 가맹점 ID · 최근 동기화와 해제 버튼을 보여 준다.
+6. 화면: 설정 > 연동 > POS 서비스 연동(`/settings/integrations`)의 토스 POS 카드. 해제하지 않은 연동이 없으면 가맹점 ID 를 넣어 연결하고, 연결되면 POS 메뉴 연결 화면으로 이어 준다. 연결돼 있으면 상태 · 가맹점 ID · 최근 동기화와 해제 버튼을 보여 준다.
 7. 토스 호출은 `tossPlaceRestClient` 다 (주소 `app.external.tossplace-base-url`, 키 `TOSSPLACE_ACCESS_KEY` · `TOSSPLACE_ACCESS_SECRET`). 로컬은 목업이고 목업에는 가짜 키만 보낸다. POS 메뉴 불러오기도 이 클라이언트를 쓴다 (#344). 시뮬레이터용 `posRestClient`는 연결 상태 확인(`/api/ping`)에만 남기고, 판매도 토스로 옮긴 뒤(#352) 없앤다. 쿠폰은 POS 플러그인으로 옮겼다 (#393).
+
+## 쇼핑몰 연결
+
+제휴 쇼핑몰(데모 쇼핑몰 새벽곳간 · 한바구니)에 "난소공과 연결하기"(OAuth 흉내)로 연결한다 (#465, #457 결정 11). 실행기가 사장님 계정으로 상품 조회 · 주문서 만들기를 하려면 쇼핑몰 로그인이 필요하기 때문이다. 쇼핑몰 ↔ Spring · 실행기 ↔ Spring 모양은 [contracts/mall-connect](../../contracts/mall-connect/README.md)에 있다.
+
+1. 대상은 설정 `app.purchase.partner-malls` 의 쇼핑몰이다 (`key` · `name` · `base-url` 사장님 브라우저용 · `server-base-url` Spring 이 토큰을 받는 주소, 비면 `base-url`). 설정에 없는 `mallKey` 는 404 `INTEGRATION_MALL_NOT_FOUND`. 비밀값(`app.mall-connect.client-secret`) · 화면 주소(`redirect-base-url`) · 쇼핑몰 `base-url` 이 없으면 연결 시작 · 콜백은 503 `INTEGRATION_MALL_NOT_CONFIGURED` (서버는 뜬다).
+2. 목록: `GET /api/stores/{storeId}/integrations/malls` → 제휴몰 순서대로 `[{ mallKey, mallName, integrationId, status, accountRef, connectedAt, tokenExpiresAt }]`. 내 매장만(`checkOwner`). `status` 는 `NOT_CONNECTED`(연결한 적 없음 · 끊음, 끊었으면 `integrationId` 는 남는다) · `CONNECTED` · `EXPIRED`. 연결 중인데 `token_expires_at` 이 지났거나 Redis 값이 없어 보이면, 행을 잠그고 지금 값으로 다시 확인한 뒤에만 `EXPIRED` 로 바꾼다 (그사이 다시 연결된 것을 만료시키지 않게). 토큰 · `auth_ref` 는 주지 않는다.
+3. 연결 시작: `POST …/integrations/malls/{mallKey}/connect-requests` → 201 `{ authorizeUrl, expiresAt }`. state(32바이트 랜덤)를 Redis `integration:mall-connect:{sha256(state)}` 에 `{ memberId, storeId, mallKey }` 로 10분(`state-ttl`) 둔다. `authorizeUrl` = `{base-url}/connect/authorize?client_id=nansogong&redirect_uri={redirect-base-url}/settings/integrations/malls/{mallKey}/callback&state=…&return_url={redirect-base-url}/`. `return_url` 이 결제 뒤 돌아갈 주소의 등록이다.
+4. 콜백: `POST …/integrations/malls/{mallKey}/connections` `{ state, code }` → 200 목록의 한 줄.
+   - state 는 `GETDEL` 로 한 번만 소비한다. 없음 · 만료 · 이미 씀 · 다른 회원 · 매장 · 쇼핑몰이면 400 `INTEGRATION_MALL_INVALID_STATE`.
+   - 쇼핑몰 `POST /api/connect/token` 으로 code 를 바꾼다 (트랜잭션 밖, 연결 3초 · 읽기 5초). 쇼핑몰 400 → 400 `INTEGRATION_MALL_CODE_REJECTED`. 401 · 5xx · 연결 실패 · 모양 틀림 · 이미 지난 `expiresAt` → 503 `INTEGRATION_MALL_UNAVAILABLE`, 아무것도 저장하지 않는다.
+   - 행: `provider = SUPPLIER`, `external_store_id = {mallKey}:store:{storeId}`, `external_user_ref = accountRef`, `token_expires_at`, `auth_ref = redis:integration:mall-token:{storeId}:{mallKey}` ([DB 규칙](db.md#품목--연동)). 같은 매장 · 쇼핑몰 행이 있으면(끊은 행 포함) 잠그고 다시 연결한다 (`integration_id` 유지). 처음 연결이 동시에 오면 유일 제약에 걸린 쪽이 먼저 만든 행을 잠그고 다시 연결한다.
+   - Redis `integration:mall-token:{storeId}:{mallKey}` 에 AES-256-GCM 암호문을 둔다 (키 `CREDENTIAL_ENCRYPTION_KEY`, AAD = `{storeId}:{mallKey}`, TTL = `expiresAt − 지금`). **행 저장과 Redis 저장은 같은 행 잠금 안에서 한다** (행을 잠그거나 만들고 → Redis → 행 → 커밋). 그래서 커밋된 `CONNECTED` 행에는 항상 그 행의 계정 토큰이 있고, 동시에 다시 연결해도 DB 계정과 토큰 계정이 어긋나지 않는다 (#496 리뷰). Redis 저장이 실패하면 행은 바뀌지 않고 503. 복호화할 수 없는 값(키가 바뀜 · 변조)은 지우고 없는 것으로 본다.
+5. 끊기: 기존 `POST /api/stores/{storeId}/integrations/{integrationId}/disconnect` ([토스 POS 연결 · 해제](#토스-pos-연결--해제) 5). `DISCONNECTED` 로 바꾸고 같은 행 잠금 안에서 Redis 연결 토큰을 지운다 (커밋 뒤에 지우면 그사이 다시 연결한 새 토큰까지 지운다). 쇼핑몰은 토큰을 취소하지 못하므로(#482 전) 끊기 = 더는 실행기에 넘기지 않는 것이다.
+6. 실행기: `GET /executor/commands/{commandId}/mall-session` + `X-Command-Token`. 명령 전용 토큰([`PurchaseCommandTokenService`](#도메인-사이-메서드-계약))이 정한 매장 · 쇼핑몰의 토큰만 준다 (`sessionTokenFor`). 401 `INVALID_COMMAND_TOKEN`, 409 `MALL_AUTH_REQUIRED` · `MALL_SESSION_EXPIRED` → 실행기는 `NEEDS_AUTH` 로 보고한다. `/executor/**` 는 전용 보안 체인이라 사용자 JWT · 내부 토큰으로 들어올 수 없다.
+7. 화면: 설정 > 연동 > **외부 쇼핑몰 연동**(`/settings/integrations/malls`)에 쇼핑몰마다 카드(연결하기 · 다시 연결 · 연결 끊기)를 둔다. POS 는 설정 > 연동 > POS 서비스 연동(`/settings/integrations`)으로 따로 둔다. 설정 목록에는 연결 수(예: `1/2 연결`)를 보여 준다. 재연결 요청은 알림 기능이 없어 화면으로 안내한다: 카드가 `EXPIRED` 면 "다시 연결 필요"와 [다시 연결], 설정 목록에는 `· 다시 연결 필요`. 콜백 화면은 `/settings/integrations/malls/{mallKey}/callback` 이고, 끝나면 외부 쇼핑몰 연동 화면으로 돌아간다.
+8. state · code · 연결 토큰은 DB · 로그 · 예외 메시지 · 응답(실행기 API 제외)에 넣지 않는다. 쇼핑몰 비밀번호는 받지 않는다.
 
 ## POS 메뉴 연결
 
@@ -1000,7 +1030,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 2. 정기 작업 `AgentTrendKeywordJob`: 매일 05:30 KST, **보관된 결과가 없거나 그 `baseDate` 가 오늘보다 14일 이상 지났을 때만** Python 을 부른다 (`baseDate` = 한국 오늘). 2주에 한 번 새로 만들고, 새 결과를 받기 전까지 이전 결과가 남아 화면이 비지 않는다. 응답이 몇 분 걸릴 수 있어 전용 스레드에서 돌고, 서버가 여러 대여도 한 대만 부른다 (ShedLock). 응답 대기는 `app.ai-service.trend-read-timeout`(10분) 전용 RestClient(`aiTrendRestClient`)다.
 3. 200 이고 기준일 · 키워드 1개 이상이 있으면 보관한다. 502 · 503 · 그 밖 오류 · 연결 실패 · 시간 초과 · 읽을 수 없는 응답이면 저장하지 않고, **다시 부르지 않는다** (부를 때마다 요금). 다음 날 정기 작업이 다시 부른다. AI 서비스 주소 · 토큰이 없으면 부르지 않는다.
 4. `app.trend-keyword.auto-job-enabled` 로 켜고 끈다: 로컬(`application.yml`) `false`, dev 서버(`application-dev.yml`) `true`. 운영은 따로 정한다. 로컬 Redis 는 팀원마다 따로라 켜 두면 PC 마다 Claude 를 불러 각자 요금이 나간다.
-5. 조회 `GET /api/stores/{storeId}/agent/trend-keywords` (`AgentTrendKeywordController`): 보관된 결과만 읽고 Python 을 부르지 않는다. 응답 `{ baseDate, keywords: [ { keyword, reason, sources: [ { title, url, date } ] } ] }` (`model` 은 주지 않는다). 근거 글 `date` 는 AI 가 적은 문자열 그대로다 (형식 검사 안 함, 모르면 `null`). 형식이 달라도 결과를 버리지 않는다. 보관된 결과가 없으면 200 `{ baseDate: null, keywords: [] }` (화면은 버튼을 숨긴다). 남의 매장은 `403 FORBIDDEN` (`{ code, message }`).
+5. 조회 `GET /api/stores/{storeId}/agent/trend-keywords` (`AgentTrendKeywordController`): 보관된 결과만 읽고 Python 을 부르지 않는다. 응답 `{ baseDate, keywords: [ { keyword, reason, sources: [ { title, url, date } ] } ] }` (`model` 은 주지 않는다). 새 Python 결과의 근거 글 `date` 는 Python 이 읽어 고친 `YYYY-MM-DD` 날짜다 ([계약](../../contracts/trend-keywords/README.md)). Spring 은 날짜 형식을 검사하지 않으며, 이전에 보관한 다른 형식이나 `null` 도 그대로 보여 준다. 보관된 결과가 없으면 200 `{ baseDate: null, keywords: [] }` (화면은 버튼을 숨긴다). 남의 매장은 `403 FORBIDDEN` (`{ code, message }`).
 
 ## 운영 분석
 
@@ -1031,7 +1061,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 홈 "오늘의 운영 브리핑"(UF-05 2단계)의 AI 요약 · 처리할 일이다. 칸 · 흐름은 [계약](../../contracts/home-analysis/README.md)에 있다. 매출 분석과 같은 방식(`OPERATIONS_ANALYSIS` · `ai_job.result`)이고 다른 점만 적는다.
 
 1. `scope: HOME`, 작업 입력 `{ scope, businessDate }`. 업무 키 `home-analysis:{yyyyMMdd}` (한국 날짜, 하루에 한 업무).
-2. 시작 `POST /api/stores/{storeId}/agent/home-analysis` (`AgentHomeAnalysisController`): 홈 화면에서 사장님이 `AI 운영 분석` 버튼을 눌렀을 때 부른다. `refresh=false`는 오늘 작업이 하나도 없을 때만 새로 시작한다. 화면 진입만으로 작업을 시작하지 않는다. `?refresh=true`(다시 분석)는 진행 중이 아니면 새로 시작한다. 새로 시작하면 202, 아니면 200. 응답은 브리핑 `aiAnalysis` 와 같은 모양. 자동 시작의 "오늘 작업 없음" 확인과 작업 생성은 업무 키 잠금(`AgentJobStartService.startIfNone`) 안에서 한다 (동시에 들어와 첫 작업이 접수에 실패해도 작업은 하나). 자동 시작이 AI 접수에 실패해도 200 (`failedJob`). 오류는 `{ code, message }`: 다시 분석의 접수 실패 503 · 500 `REQUEST_FAILED`, 남의 매장 403 `FORBIDDEN`.
+2. 시작 `POST /api/stores/{storeId}/agent/home-analysis` (`AgentHomeAnalysisController`): 기존 서버 계약이며 현재 홈·전체 제안 화면에서는 시작·진행 조회를 호출하지 않는다. `refresh=false`는 오늘 작업이 하나도 없을 때만 새로 시작한다. `?refresh=true`(다시 분석)는 진행 중이 아니면 새로 시작한다. 새로 시작하면 202, 아니면 200. 응답은 브리핑 `aiAnalysis` 와 같은 모양. 자동 시작의 "오늘 작업 없음" 확인과 작업 생성은 업무 키 잠금(`AgentJobStartService.startIfNone`) 안에서 한다 (동시에 들어와 첫 작업이 접수에 실패해도 작업은 하나). 자동 시작이 AI 접수에 실패해도 200 (`failedJob`). 오류는 `{ code, message }`: 다시 분석의 접수 실패 503 · 500 `REQUEST_FAILED`, 남의 매장 403 `FORBIDDEN`.
 3. 맥락 내부 API `GET /internal/ai-jobs/{jobId}/home-analysis-context`: 운영 분석 · `scope: HOME` · 진행 중 · 요청자가 있는 작업만 (아니면 409, 없으면 404). 홈 쪽 `HomeAnalysisContextService.context`([도메인 사이 메서드 계약](#도메인-사이-메서드-계약)) 값(`home`)에 이 매장의 결정 대기(`PENDING` · `NEEDS_FIX`) 발주 · 쿠폰 · 메뉴 제안 20개(`pendingSuggestions`)를 붙인다. `home.dataAsOf` 는 홈 쪽 값과 이 매장 발주 · 쿠폰 · 메뉴 제안(상태 · 개수 제한 없이 전부, 결정 포함)의 마지막 생성 · 변경 시각 중 늦은 값으로 바꿔 준다 (#369). 제안 시각은 제안 목록보다 먼저 읽는다. 홈 공개 응답을 그대로 넘기지 않는다.
 4. 결과 `POST /internal/ai-jobs/{jobId}/home-analysis-result`: 요약 1 ~ 3줄 · 처리할 일(`URGENT` · `NORMAL`) · 제안 충돌 · 부족한 자료. 할 일은 발주 · 쿠폰 · 메뉴만 같은 유형의 이 매장 제안을 가리킬 수 있다 (입고 확인 · 재고 기록 확인 · 자료 확인은 가리키지 않는다). 매출 분석 결과 주소(`analysis-result`)와 따로다.
 5. **제안 충돌 검증**: Python 이 맥락을 보고 충돌(`STOCK_SHORTAGE` 부족 재료를 더 쓰는 제안 · `DUPLICATE` 겹치는 제안)을 표시하고, Spring 은 가리킨 제안이 이 매장의 발주 · 쿠폰 · 메뉴 제안인지만 본다. 충돌 표시는 승인을 막지 않는다. 쿠폰 승인 때의 재고 충돌 검사는 쿠폰 쪽(#227)이 맡는다.

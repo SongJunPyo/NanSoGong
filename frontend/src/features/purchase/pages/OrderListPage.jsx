@@ -33,7 +33,7 @@ export default function OrderListPage() {
     <Screen title="재고" back={false} tab wide compact>
       <InventoryTabs />
       <InventoryHeader title="발주 현황" description="보낸 발주가 어디까지 왔는지 보고, 도착한 물건은 입고 확인해요." />
-      <div role="tablist" aria-label="발주 상태" className="flex flex-wrap gap-2">
+      <div role="tablist" aria-label="발주 상태" className="flex flex-wrap gap-1">
         {TABS.map((t) => {
           const on = tab === t.id
           return (
@@ -43,7 +43,7 @@ export default function OrderListPage() {
               role="tab"
               aria-selected={on}
               onClick={() => setTab(t.id)}
-              className={`rounded-chip px-3.5 py-2 text-[13px] ${
+              className={`min-h-8 rounded-chip px-2.5 py-1 text-[12px] ${
                 on ? 'bg-woori-deep font-bold text-white' : 'bg-surface-muted font-medium text-ink-sub'
               }`}
             >
