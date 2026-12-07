@@ -11,6 +11,7 @@
 
 import logging
 import time
+from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
@@ -47,6 +48,21 @@ def start_metrics_server(port: int = WORKER_METRICS_PORT) -> None:
         start_http_server(port)
     except OSError:
         logger.warning("지표 포트 %s 를 열지 못함. 워커는 계속 돌고 Prometheus 지표만 빠진다", port)
+
+
+def init_series(job_types: Iterable[str], model: str) -> None:
+    """작업 종류 × 모델 칸을 0 으로 미리 만든다 (워커 시작 시).
+
+    지표 칸은 처음 값이 올라갈 때 생기는데, Prometheus 는 처음 본 값(1)을 증가로 세지 못한다.
+    → 첫 배포 · 처음 쓰는 작업 종류 · prod 새 서버의 첫 호출이 increase() 합계에서 빠진다
+    model 은 settings.model_name() (LangChain 이 호출 metadata 에 넣는 ls_model_name 과 같은 값)
+    """
+    for job_type in job_types:
+        for result in ("ok", "error"):
+            LLM_CALLS.labels(job_type, model, result)
+        for kind in ("input", "output"):
+            LLM_TOKENS.labels(job_type, model, kind)
+        LLM_SECONDS.labels(job_type, model)
 
 
 def _model_from_metadata(metadata: dict[str, Any] | None) -> str | None:

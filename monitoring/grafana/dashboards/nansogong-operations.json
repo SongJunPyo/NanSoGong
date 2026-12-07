@@ -2037,7 +2037,7 @@
       "id": 29,
       "type": "stat",
       "title": "LLM 응답 시간 p95 (24시간)",
-      "description": "Prometheus 지표 (AI 워커, ai/app/metrics.py). 모든 매장 합계라 위쪽 '매장' 선택과 상관없다. LLM 호출 한 번(SDK 재시도 포함)의 95% 응답 시간. 최악 196초 (제한 60초 × 재시도)",
+      "description": "Prometheus 지표 (AI 워커, ai/app/metrics.py). 모든 매장 합계라 위쪽 '매장' 선택과 상관없다. LLM 호출 한 번(SDK 재시도 포함)의 95% 응답 시간. 최악 196초 (제한 60초 × 재시도) 호출이 없으면 \"-\"",
       "datasource": {
         "type": "prometheus"
       },
@@ -2066,7 +2066,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "s",
-          "noValue": "0",
+          "noValue": "-",
           "decimals": 1,
           "thresholds": {
             "mode": "absolute",
@@ -2084,7 +2084,19 @@
                 "value": 60
               }
             ]
-          }
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "nan",
+                "result": {
+                  "text": "-",
+                  "index": 0
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },

@@ -49,7 +49,7 @@ from app.jobs.handlers import (
 from app.jobs.registry import JobRegistry
 from app.jobs.worker import Worker
 from app.logs import configure_logging
-from app.metrics import WORKER_METRICS_PORT, start_metrics_server
+from app.metrics import WORKER_METRICS_PORT, init_series, start_metrics_server
 from app.models.job import JobType
 from app.tracing import tracing_from_settings
 
@@ -196,6 +196,7 @@ def main() -> None:
 
     worker, close = build_worker(settings)
     start_metrics_server(WORKER_METRICS_PORT)
+    init_series([job_type.value for job_type in JobType], settings.model_name())   # 첫 호출이 합계에서 빠지지 않게
     stop = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())

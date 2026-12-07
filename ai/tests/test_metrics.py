@@ -12,7 +12,7 @@ from langchain_core.outputs import ChatGeneration, LLMResult
 from langgraph.graph import END, START, StateGraph
 from prometheus_client import REGISTRY
 
-from app.metrics import UNKNOWN_MODEL, LlmMetrics, token_counts
+from app.metrics import UNKNOWN_MODEL, LlmMetrics, init_series, token_counts
 
 
 def tokens(job_type: str, model: str, kind: str) -> float | None:
@@ -107,6 +107,26 @@ def test_end_without_start_still_counts_call():
     assert calls("T_NO_START", "m", "ok") == 1
     assert tokens("T_NO_START", "m", "output") == 30
     assert seconds_count("T_NO_START", "m") is None
+
+
+def test_init_series_creates_zero_rows_before_first_call():
+    """워커 시작 시 칸을 0 으로 만들어 둔다 → 첫 호출이 increase() 합계에서 빠지지 않는다."""
+    init_series(["T_INIT_A", "T_INIT_B"], "claude-haiku-5-5")
+
+    for job_type in ("T_INIT_A", "T_INIT_B"):
+        assert calls(job_type, "claude-haiku-5-5", "ok") == 0
+        assert calls(job_type, "claude-haiku-5-5", "error") == 0
+        assert tokens(job_type, "claude-haiku-5-5", "input") == 0
+        assert tokens(job_type, "claude-haiku-5-5", "output") == 0
+        assert seconds_count(job_type, "claude-haiku-5-5") == 0
+
+    # 미리 만든 칸에 첫 호출이 그대로 더해진다 (같은 모델 이름 = ls_model_name)
+    metrics = LlmMetrics("T_INIT_A")
+    run_id = uuid4()
+    metrics.on_chat_model_start({}, [[]], run_id=run_id, metadata={"ls_model_name": "claude-haiku-5-5"})
+    metrics.on_llm_end(answer(USAGE), run_id=run_id)
+    assert calls("T_INIT_A", "claude-haiku-5-5", "ok") == 1
+    assert calls("T_INIT_B", "claude-haiku-5-5", "ok") == 0
 
 
 # ---------- 그래프 실행 config 로 붙였을 때 (워커와 같은 방식) ----------
