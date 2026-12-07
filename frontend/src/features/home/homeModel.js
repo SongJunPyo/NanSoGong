@@ -53,7 +53,7 @@ export function homeOpenState(store, now = new Date()) {
 export const homeSectionError = (section, fallback) => section?.available ? null : section?.error?.message ?? fallback
 export const homeTimestamp = (timestamp) => timestamp ? formatCashflowSyncedAt(timestamp) : '기준 시각 확인 불가'
 export const homeComparisonLabel = (sales) => sales?.comparison
-  ? `${formatCalendarDate(sales.comparison.from)} 하루 전체와 비교 · 오늘은 진행 중`
+  ? `${formatCalendarDate(sales.comparison.from)} 하루 전체 대비 · 오늘은 진행 중입니다.`
   : '비교 자료 미확보'
 
 export function inventoryTask(item) {

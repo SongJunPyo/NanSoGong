@@ -1,14 +1,18 @@
 package com.nansogong;
 
+import com.nansogong.dto.PosOrder;
 import com.nansogong.model.Integration;
 import com.nansogong.model.IntegrationProvider;
 import com.nansogong.model.Member;
 import com.nansogong.model.Store;
+import com.nansogong.model.SalesOrderStatus;
+import com.nansogong.model.SalesOrderType;
 import com.nansogong.repository.IntegrationRepository;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.StoreRepository;
 import com.nansogong.service.PosMenuMappingService;
 import com.nansogong.service.PosSalesSyncService;
+import com.nansogong.service.SalesService;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,9 +33,12 @@ import org.springframework.web.context.WebApplicationContext;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -82,6 +89,7 @@ class IntegrationWebhookEventsFlowTest {
     @Autowired IntegrationRepository integrations;
     @Autowired StringRedisTemplate redis;
     @Autowired JdbcTemplate jdbc;
+    @Autowired SalesService salesService;
     @MockitoBean PosMenuMappingService menuMapping;
     @MockitoBean PosSalesSyncService salesSync;
 
@@ -218,6 +226,35 @@ class IntegrationWebhookEventsFlowTest {
         verify(salesSync).syncOrder(storeId, integrationId, "O-1");
         verify(salesSync).syncOrder(storeId, integrationId, "O-2");
         verify(salesSync, never()).syncOrder(any(), any(), eq("O-3"));
+    }
+
+    @Test
+    void 결제_승인과_취소_웹훅은_저장된_주문의_결제_행에_반영된다() throws Exception {
+        Long storeId = newStore();
+        String merchantId = nextMerchant();
+        Long integrationId = connected(storeId, merchantId);
+        String orderId = "O-" + UUID.randomUUID();
+        Instant now = Instant.now();
+        PosOrder order = new PosOrder(orderId, now.minusSeconds(3600), SalesOrderType.TAKEOUT,
+                SalesOrderStatus.COMPLETED, new BigDecimal("4500"), BigDecimal.ZERO, null, now,
+                Map.of("id", orderId), List.of(new PosOrder.Line("아메리카노", "아메리카노", 1, 0,
+                        new BigDecimal("4500"), BigDecimal.ZERO, List.of())));
+        assertThat(salesService.saveOrders(storeId, integrationId, List.of(order)).failedOrderIds()).isEmpty();
+        String payment = "\"id\":\"P-%s\",\"orderId\":\"%s\",\"sourceType\":\"CARD\","
+                + "\"amount\":4500,\"approvedAt\":\"2026-12-05T10:00:00\"";
+
+        send(event("payment.payment.approved.v1", merchantId,
+                "{\"payment\":{%s,\"state\":\"APPROVED\"}}".formatted(payment.formatted(orderId, orderId))))
+                .andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT status FROM sales_payment WHERE external_payment_id = ?",
+                String.class, "P-" + orderId)).isEqualTo("APPROVED");
+
+        send(event("payment.payment.cancelled.v1", merchantId,
+                "{\"payment\":{%s,\"state\":\"CANCELLED\",\"cancelledAt\":\"2026-12-05T11:00:00\"}}"
+                        .formatted(payment.formatted(orderId, orderId))))
+                .andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT status FROM sales_payment WHERE external_payment_id = ?",
+                String.class, "P-" + orderId)).isEqualTo("CANCELED");
     }
 
     @Test

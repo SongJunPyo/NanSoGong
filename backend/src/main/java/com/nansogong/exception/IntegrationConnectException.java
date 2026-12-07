@@ -50,7 +50,7 @@ public class IntegrationConnectException extends BusinessException {
     }
 
     public static IntegrationConnectException notTossPlace() {
-        return new IntegrationConnectException(HttpStatus.BAD_REQUEST, "INTEGRATION_NOT_TOSS_PLACE", "토스 POS 연동만 해제할 수 있어요");
+        return new IntegrationConnectException(HttpStatus.BAD_REQUEST, "INTEGRATION_NOT_TOSS_PLACE", "토스 POS · 쇼핑몰 연결만 해제할 수 있어요");
     }
 
     /** 해제 · 오류 상태의 연동에는 플러그인 키를 발급하지 않는다 (#393) */

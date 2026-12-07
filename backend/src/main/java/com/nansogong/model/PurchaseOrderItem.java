@@ -85,6 +85,13 @@ public class PurchaseOrderItem {
     @Column(length = 255)
     private String closeReason;
 
+    /** 이 줄을 승인한 결정 (쇼핑몰 주문 대기 줄, #464). 승인 하나에 줄 하나. 그 밖의 줄은 null */
+    private Long approvalId;
+
+    /** 이 줄의 후보를 따로 샀을 때의 배송비 (쇼핑몰 주문 대기 줄, 금액 상한 계산용). 그 밖의 줄은 null */
+    @Column(precision = 19, scale = 2)
+    private BigDecimal shippingFee;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -111,6 +118,17 @@ public class PurchaseOrderItem {
         return line;
     }
 
+    /** 쇼핑몰 주문 대기의 줄 (#464): 승인 발주 줄 + 이 줄을 승인한 결정 · 후보 단독 배송비 */
+    public static PurchaseOrderItem queued(Long storeId, Long purchaseOrderId, Long itemId, BigDecimal quantity,
+                                           BigDecimal unitsPerOrder, BigDecimal unitPrice, String productName, String productRef,
+                                           String optionId, String purchaseUnit, Long approvalId, BigDecimal shippingFee) {
+        PurchaseOrderItem line = approved(storeId, purchaseOrderId, itemId, quantity, unitsPerOrder, unitPrice, productName,
+                productRef, optionId, purchaseUnit);
+        line.approvalId = approvalId;
+        line.shippingFee = shippingFee;
+        return line;
+    }
+
     /** 승인 발주의 줄 (#400). optionId 가 있으면 product_options = { optionId } */
     public static PurchaseOrderItem approved(Long storeId, Long purchaseOrderId, Long itemId, BigDecimal quantity,
                                              BigDecimal unitsPerOrder, BigDecimal unitPrice, String productName,
@@ -130,6 +148,23 @@ public class PurchaseOrderItem {
             throw new IllegalStateException("이미 끝난 줄입니다: " + id + " (" + lineStatus + ")");
         }
         this.lineStatus = PurchaseOrderLineStatus.CLOSED_REMAINING;
+        this.closedAt = at;
+        this.closeReason = reason;
+    }
+
+    /** 거래처가 이 줄을 접수함 (#408): ORDERED → ACCEPTED */
+    public void accept() {
+        if (lineStatus == PurchaseOrderLineStatus.ORDERED) {
+            this.lineStatus = PurchaseOrderLineStatus.ACCEPTED;
+        }
+    }
+
+    /** 거래처가 이 줄을 거절함 (#408, 품절 등): → REJECTED. 입고 예정에서 빠진다 */
+    public void reject(String reason, Instant at) {
+        if (lineStatus.isFinished()) {
+            throw new IllegalStateException("이미 끝난 줄입니다: " + id + " (" + lineStatus + ")");
+        }
+        this.lineStatus = PurchaseOrderLineStatus.REJECTED;
         this.closedAt = at;
         this.closeReason = reason;
     }

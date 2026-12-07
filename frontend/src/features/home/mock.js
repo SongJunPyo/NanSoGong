@@ -15,7 +15,7 @@ export const home = {
   approvals: [
     { title: '발주 승인', value: '3개 품목 145,800원', to: '/orders/recommendation' }, // purchase/mock 의 orderRecommendation.total
     { title: '오늘 도착한 입고 확인', value: '2개 품목', to: '/receiving' }, // 입고 확인 화면의 DELIVERY
-    { title: '프로모션 승인', value: '1건', to: '/promotions' },
+    { title: '쿠폰 승인', value: '1건', to: '/promotions' },
   ],
   results: [
     { title: '우유 10개 발주 전송', value: '성공', to: '/results' },
@@ -24,7 +24,7 @@ export const home = {
   ],
   calendar: [
     { d: '19', w: 'sun', t: '입고' },
-    { d: '20', w: 'rain', t: '프로모션 예정' },
+    { d: '20', w: 'rain', t: '쿠폰 예정' },
     { d: '21', w: 'cloud', t: ' ' },
     { d: '22', w: 'sun', t: '성수 축제' },
     { d: '23', w: 'rain', t: ' ' },
@@ -78,7 +78,7 @@ export const homeBriefing = [
     ],
     createdAt: '2026-11-24T09:10:00+09:00', to: '/inventory/items/vanilla',
   },
-  // 라떼 세트 프로모션 추천(날씨 기반)은 홈 할 일에서 뺐다 → 프로모션 화면(/promotions)에서 날씨 근거와 함께 보여 준다
+  // 라떼 세트 쿠폰 추천(날씨 기반)은 홈 할 일에서 뺐다 → 쿠폰 화면(/promotions)에서 날씨 근거와 함께 보여 준다
 ]
 
 // 오늘 AI가 한 일 (브리핑 카드 맨 위 요약 줄 · 인사 아래 요약 문장)

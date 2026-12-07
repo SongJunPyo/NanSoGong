@@ -4,6 +4,7 @@ import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { menuApi } from '@/api/menu'
 import { loadMenuSuggestionReview } from './menuSuggestionReviewModel'
+import { recentRange, trendKeywordsView } from './menuModel'
 
 // ---- 서버 메뉴 API (메뉴 관리 · 메뉴 분석 · AI 신메뉴 추천) ----
 // 캐시는 회원 · 세션 · 매장으로 나눈다. 다른 매장 · 이전 로그인의 자료를 보여 주지 않는다.
@@ -67,13 +68,31 @@ export function useMenuCost(menuId, { enabled = true } = {}) {
 }
 
 /** 레시피 재료로 고를 사용 중 품목 */
-export function useRecipeItems() {
+export function useRecipeItems({ enabled = true } = {}) {
   const scope = useMenuScope()
   return useQuery({
     queryKey: [...scope.root, 'recipe-items'],
     queryFn: ({ signal }) => menuApi.getRecipeItems(scope.storeId, { signal }),
-    enabled: scope.ready,
+    enabled: scope.ready && enabled,
     staleTime: 60000,
+  })
+}
+
+/** 메뉴 후보의 최근 2주 일별 검색 관심도. 추천 생성과 독립적인 기존 읽기 API를 사용한다. */
+export function useMenuSearchTrends(keywords, { enabled = true } = {}) {
+  const scope = useMenuScope()
+  const range = recentRange(14)
+  const groups = [...new Set((keywords ?? []).map((keyword) => keyword.trim()).filter(Boolean))].slice(0, 5)
+  return useQuery({
+    queryKey: [...scope.root, 'search-trends', range, groups],
+    queryFn: ({ signal }) => menuApi.getSearchTrends(scope.storeId, {
+      startDate: range.from, endDate: range.to, timeUnit: 'date',
+      keywordGroups: groups.map((name) => ({ groupName: name, keywords: [name] })),
+    }, { signal }),
+    enabled: scope.ready && enabled && groups.length > 0,
+    retry: false,
+    staleTime: 60 * 60_000,
+    refetchOnWindowFocus: false,
   })
 }
 
@@ -170,6 +189,22 @@ export function useNewMenuSuggestion(suggestionId) {
   })
 }
 
+/**
+ * 요즘 카페 트렌드 키워드 (#441 · #442). 2주에 한 번 바뀌는 전국 공통 결과라 1시간 동안 다시 묻지 않는다.
+ * 실패하면 화면이 버튼을 숨기므로 다시 시도하지 않는다. data 는 trendKeywordsView 결과 (키워드가 없으면 null)
+ */
+export function useTrendKeywords({ enabled = true } = {}) {
+  const scope = useMenuScope()
+  return useQuery({
+    queryKey: [...scope.root, 'trend-keywords'],
+    queryFn: ({ signal }) => menuApi.getTrendKeywords(scope.storeId, { signal }),
+    select: trendKeywordsView,
+    enabled: scope.ready && enabled,
+    staleTime: 60 * 60 * 1000,
+    retry: false,
+  })
+}
+
 export function useMenuSetting() {
   const scope = useMenuScope()
   return useQuery({
@@ -188,7 +223,7 @@ export function useNewMenuSuggest() {
   const client = useQueryClient()
   const [jobId, setJobId] = useState(null)
   const start = useMutation({
-    mutationFn: (focus) => menuApi.startNewMenuSuggestion(scope.storeId, focus),
+    mutationFn: (request) => menuApi.startNewMenuSuggestion(scope.storeId, request),
     onSuccess: (job) => setJobId(job.jobId),
   })
   const job = useQuery({
@@ -209,7 +244,7 @@ export function useNewMenuSuggest() {
     status, job: job.data, error: start.error ?? job.error,
     suggestionId: job.data?.status === 'SUCCEEDED' ? job.data.suggestionId : null,
     running: start.isPending || (Boolean(jobId) && !job.isError && !FINISHED.includes(job.data?.status ?? 'PENDING')),
-    start: (focus) => { setJobId(null); start.mutate(focus) },
+    start: (request) => { setJobId(null); start.mutate(request) },
     reset: () => { setJobId(null); start.reset() },
   }
 }

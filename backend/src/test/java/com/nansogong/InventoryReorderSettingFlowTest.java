@@ -160,7 +160,7 @@ class InventoryReorderSettingFlowTest {
         Map<String, Object> basis = JsonPath.read((String) row().get("basis"), "$");
         assertThat(basis).containsEntry("protectionDays", 5).containsEntry("bufferDays", 3);
 
-        // 직접 지정 탭에서 여유 일수 1일로 저장(다시 계산 안 함) → 자동으로 돌아가면 근거(3일)와 설정(1일)이 다르니 다시 계산한다
+        // 직접 지정 탭에서 여유 일수 1일로 저장 → 자동으로 돌아가면 늘 다시 계산해 근거가 설정(1일)을 따른다
         withAutoRefresh(() -> {
             putSetting("{\"mode\":\"MANUAL\",\"bufferDays\":1,\"manualReorderPoint\":5000}").andExpect(status().isOk());
             putSetting("{\"mode\":\"AUTO\",\"bufferDays\":1}").andExpect(status().isOk());
@@ -191,7 +191,7 @@ class InventoryReorderSettingFlowTest {
                 .andExpect(jsonPath("$.policy.method").value("OWNER_ESTIMATE"))
                 .andExpect(jsonPath("$.policy.expectedDailyUse").value(6000));
 
-        // 직접 지정 중에 예상 사용량을 2,000 으로 바꿔 저장(다시 계산 안 함) → 같은 값으로 자동에 돌아오면 새 값으로 다시 계산한다
+        // 직접 지정 중에 예상 사용량을 2,000 으로 바꿔 저장 → 같은 값으로 자동에 돌아오면 새 값으로 다시 계산한다
         withAutoRefresh(() -> {
             putSetting("{\"mode\":\"MANUAL\",\"bufferDays\":1,\"manualReorderPoint\":5000,\"expectedDailyUse\":2000}").andExpect(status().isOk());
             putSetting("{\"mode\":\"AUTO\",\"bufferDays\":1,\"expectedDailyUse\":2000}").andExpect(status().isOk());
@@ -238,6 +238,25 @@ class InventoryReorderSettingFlowTest {
         callAs(memberId, get(url)).andExpect(status().isOk()).andExpect(jsonPath("$.active").value(false));
         putSetting("{\"mode\":\"MANUAL\",\"bufferDays\":1,\"manualReorderPoint\":5000}").andExpect(status().isConflict());
         assertThat(row().get("reorder_mode")).isEqualTo("AUTO");
+    }
+
+    @Test
+    void 주문_주기를_저장하고_보내지_않으면_그대로_둔다() throws Exception {
+        callAs(memberId, get(url)).andExpect(jsonPath("$.orderCycleDays").value(7));
+
+        putSetting("{\"mode\":\"AUTO\",\"bufferDays\":1,\"orderCycleDays\":2}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderCycleDays").value(2));
+        assertThat(jdbc.queryForObject("select order_cycle_days from item where item_id = ?", Integer.class, milkId)).isEqualTo(2);
+
+        // 이 칸을 모르는 예전 화면이 보내도 주문 주기는 그대로 · 직접 지정 중에도 저장한다
+        putSetting("{\"mode\":\"MANUAL\",\"bufferDays\":1,\"manualReorderPoint\":5000}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderCycleDays").value(2));
+        putSetting("{\"mode\":\"MANUAL\",\"bufferDays\":1,\"manualReorderPoint\":5000,\"orderCycleDays\":3}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderCycleDays").value(3));
+
+        putSetting("{\"mode\":\"AUTO\",\"bufferDays\":1,\"orderCycleDays\":0}").andExpect(status().isBadRequest());
+        putSetting("{\"mode\":\"AUTO\",\"bufferDays\":1,\"orderCycleDays\":8}").andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("select order_cycle_days from item where item_id = ?", Integer.class, milkId)).isEqualTo(3);
     }
 
     // ---- 준비 도우미 ----

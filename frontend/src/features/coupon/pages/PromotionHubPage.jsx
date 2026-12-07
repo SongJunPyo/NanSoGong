@@ -1,30 +1,35 @@
+import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronRight, SlidersHorizontal, Sparkles } from 'lucide-react'
+import { Sparkles } from 'lucide-react'
 import BenefitsTabs from '@/features/coupon/components/BenefitsTabs'
 import { Screen } from '@/components/common/layout'
-import { Button, Card, Eyebrow, H1, H2, KV, P, Pill } from '@/components/common/ui'
+import { Button, Card, H2, P } from '@/components/common/ui'
+import AiThinking from '@/components/common/AiThinking'
 import { AgentSteps } from '@/components/ui/agent-steps'
+import { ButtonLoading } from '@/components/ui/loading'
 import ManualCouponCard from '@/features/coupon/components/ManualCouponCard'
-import { useCouponReadScope, useCouponSuggest, useCouponSuggestions } from '@/features/coupon/queries'
+import CouponSuggestionCard from '../components/CouponSuggestionCard'
+import CouponRecommendationSheet from '../components/CouponRecommendationSheet'
+import { useCouponReadScope, useCouponSuggest, useCouponSuggestions, useCouponSuggestion } from '@/features/coupon/queries'
 import { useMenuNames } from '@/features/coupon/useMenuNames'
 import {
-  SUGGESTION_STATUS_LABEL, SUGGESTION_STATUS_TONE, benefitText, calculatedOf, issuesOf, isPrecheckHold, jobFailureMessage, jobSteps,
-  marginText, menuText, money, periodText, scheduleText,
+  SUGGESTION_STATUS_LABEL, SUGGESTION_STATUS_TONE, benefitText, issuesOf, isPrecheckHold, jobFailureMessage, jobSteps, menuText, periodText,
 } from '@/features/coupon/promotionModel'
 
+const COMPLETE_MESSAGE = 'AI가 작업을 완료했어요\n아래 버튼을 눌러 확인해보세요'
+
 /**
- * 혜택 만들기 (UF-07) — 하단 혜택 탭으로 연다
- *   결정 전 AI 쿠폰 추천(승인 대기 · 보완 필요 · 보류) 목록 + [AI 추천 받기] (작업 진행은 서버 단계 그대로)
- *   추천 기준(목표 · 예산 · 제외 메뉴 · 시간대)을 바꾸는 운영 설정은 그다음
- * 매장 · 로그인이 바뀌면 진행 중이던 작업 표시를 버리고 새로 그린다
+ * 쿠폰 생성 (UF-07) — 하단 쿠폰 탭으로 연다
+ *   결정 전 AI 쿠폰 추천(승인 대기 · 보완 필요 · 보류) 목록 + [AI 쿠폰 추천] (작업 진행은 서버 단계 그대로)
+ * * 매장 · 로그인이 바뀌면 진행 중이던 작업 표시를 버리고 새로 그린다
  */
 export default function PromotionHubPage() {
   const { memberId, sessionEpoch, storeId } = useCouponReadScope()
   return (
-    <Screen title="혜택" back={false} tab wide compact>
+    <Screen title="쿠폰" back={false} tab wide>
       <BenefitsTabs />
-      {!memberId ? <Card><P>로그인 후 프로모션 추천을 볼 수 있어요.</P><Link to="/login" className="font-bold text-woori-deep underline">로그인하기</Link></Card>
-        : !storeId ? <Card><P>프로모션 추천을 볼 매장을 선택해 주세요.</P><Link to="/" className="font-bold text-woori-deep underline">홈에서 매장 선택</Link></Card>
+      {!memberId ? <Card><P>로그인 후 쿠폰 추천을 볼 수 있어요.</P><Link to="/login" className="font-bold text-woori-deep underline">로그인하기</Link></Card>
+        : !storeId ? <Card><P>쿠폰 추천을 볼 매장을 선택해 주세요.</P><Link to="/" className="font-bold text-woori-deep underline">홈에서 매장 선택</Link></Card>
           : <PromotionHub key={`${memberId}:${sessionEpoch}:${storeId}`} />}
     </Screen>
   )
@@ -39,11 +44,12 @@ function PromotionHub() {
 
   return (
     <>
-      <Eyebrow>AI 추천 · 승인 대기 {list.data ? `${pending}건` : '확인 중'}</Eyebrow>
-      <H1>{'에이전트가 추천한\n프로모션이에요'}</H1>
-
-      <div id="ai-benefit-recommendations" tabIndex={-1} className="scroll-mt-32 outline-none"><SuggestCard suggest={suggest} /></div>
-      <ManualCouponCard />
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1"><h2 className="text-h1 font-bold text-ink">쿠폰 생성</h2></div>
+      <div className="flex min-w-0 flex-col gap-3 sm:gap-4">
+        <div id="ai-benefit-recommendations" tabIndex={-1} className="flex min-w-0 scroll-mt-32 flex-col outline-none"><SuggestCard suggest={suggest} /></div>
+        <ManualCouponCard />
+      </div>
+      <div className="mt-2 flex flex-wrap items-baseline justify-between gap-2"><h3 className="text-h2 font-bold text-ink">추천받은 쿠폰</h3><span className="text-caption text-ink-sub">승인 대기 {list.data ? `${pending}건` : '확인 중'}</span></div>
 
       {list.isError && (
         <Card tone="warn">
@@ -53,82 +59,86 @@ function PromotionHub() {
       )}
       {!list.data && !list.isError && <p role="status" className="py-6 text-center text-label text-ink-sub">추천을 불러오고 있어요…</p>}
       {list.data && !suggestions.length && (
-        <Card tone="line"><P tone="mute">아직 검토할 추천이 없어요. 위의 [AI 추천 받기]로 추천을 받아 보세요.</P></Card>
+        <Card tone="line"><P tone="mute">검토할 추천이 없습니다.</P></Card>
       )}
-      {suggestions.map((s) => <SuggestionCard key={s.suggestionId} suggestion={s} menuNames={menuNames} />)}
+      <div className="grid min-w-0 grid-cols-1 items-stretch gap-3">{suggestions.map((s) => <SuggestionCard key={s.suggestionId} suggestion={s} menuNames={menuNames} />)}</div>
 
-      <Card tone="line">
-        <div className="flex items-center gap-2">
-          <SlidersHorizontal size={18} aria-hidden="true" className="text-ink-sub" />
-          <H2>추천 기준</H2>
-        </div>
-        <P tone="mute" small>목표 · 월 예산 · 제외 메뉴 · 제외 시간대를 바꾸면 다음 추천부터 반영돼요.</P>
-        <Button variant="outline" to="/settings/promotion">프로모션 운영 설정</Button>
-      </Card>
+
 
     </>
   )
 }
 
-/** AI 추천 받기 → 서버 작업 단계 → 결과 (새 추천은 목록에 다시 읽혀 들어온다) */
-function SuggestCard({ suggest }) {
+/** AI 쿠폰 추천 → 서버 작업 단계 → 결과 (새 추천은 목록에 다시 읽혀 들어온다) */
+export function SuggestCard({ suggest }) {
+  const [open, setOpen] = useState(false)
+  const actionRef = useRef(null)
   const { job, running, error, suggestionId } = suggest
   const finished = job && !running
   const failed = finished && job.status !== 'SUCCEEDED'
+  const displayedId = suggestionId
+  const resultReady = finished && !failed && displayedId
+  const waiting = suggest.starting || !job || job.status === 'PENDING'
+  const showRecommendation = () => {
+    setOpen(true)
+    if (!running && !resultReady) {
+      suggest.start()
+    }
+  }
+  const renderSheet = (content) => <CouponRecommendationSheet open={open} onOpenChange={setOpen} completed={Boolean(resultReady)} contentKey={resultReady ? displayedId : 'progress'} onCloseAutoFocus={(event) => { if (actionRef.current) { event.preventDefault(); actionRef.current.focus() } }}>
+    <div className="flex flex-col gap-5 py-2">{content}</div>
+  </CouponRecommendationSheet>
   return (
-    <Card tone="line">
-      <div className="flex items-center gap-2">
-        <Sparkles size={18} aria-hidden="true" className="text-woori-blue" />
-        <H2>{running ? 'AI가 프로모션을 추천하고 있어요' : 'AI 추천 받기'}</H2>
+    <>
+    <section className="flex h-full min-w-0 flex-col gap-3 rounded-card border-2 border-woori-deep bg-woori-tint p-5">
+      <div className="flex items-start gap-1.5 sm:items-center sm:gap-2">
+        <svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 text-woori-blue">
+          <path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z" />
+          <text x={12} y={14.5} fill="currentColor" stroke="none" textAnchor="middle" fontSize={7} fontWeight={800} fontFamily="inherit">AI</text>
+        </svg>
+        <H2 className="text-h2! leading-snug text-ink!">AI 추천 맞춤형 쿠폰</H2>
       </div>
-      {!job && !running && !error && (
-        <P tone="mute" small>최근 매출 · 시간대 · 메뉴 원가와 운영 설정으로 쿠폰 조건을 만들고, 마진 · 예산을 검증해서 추천해요. 결정 전 추천이 있으면 새 버전으로 바뀌어요.</P>
-      )}
-      {(running || job) && <AgentSteps steps={jobSteps(job ?? { status: 'PENDING' })} />}
-      {error && <p role="alert" className="text-label text-danger">{error.message}</p>}
-      {failed && <p role="alert" className="text-label text-danger">{jobFailureMessage(job)}</p>}
-      {finished && !failed && suggestionId && (
-        <p role="status" className="text-label font-bold text-ink">
-          추천이 도착했어요. <Link to={`/promotions/${suggestionId}`} className="text-woori-deep underline">바로 보기</Link>
+      {resultReady && !open && (
+        <p role="status" className="text-label font-bold whitespace-pre-line text-ink">
+          {COMPLETE_MESSAGE}
         </p>
       )}
-      <Button className="assistant-action" onClick={() => suggest.start()} disabled={running}>{running ? '추천 만드는 중…' : job || error ? '다시 추천받기' : 'AI 추천 받기'}</Button>
-    </Card>
+      <button ref={actionRef} type="button" onClick={showRecommendation} aria-haspopup="dialog" aria-expanded={open} className="assistant-action mt-auto inline-flex min-h-8 max-w-full shrink-0 cursor-pointer items-center gap-1 self-start rounded-button bg-white px-3 text-caption font-bold whitespace-nowrap text-woori-deep transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] sm:px-2.5 sm:text-caption"><Sparkles size={13} aria-hidden="true" />{!running && !resultReady && (job || error) ? '다시 추천받기' : 'AI 쿠폰 추천'}</button>
+    </section>
+    {/* 추천 요약에서 별도 검토 페이지로 이동한다. */}
+    {resultReady ? renderSheet(<CouponReviewPreview id={displayedId} />)
+      : renderSheet(<>
+        {running && <>
+          <ButtonLoading loading loadingText={waiting ? 'AI 작업을 기다리는 중…' : '쿠폰을 추천하고 있어요…'} />
+          <div className="flex justify-center py-3"><AiThinking state={waiting ? 'working' : 'composing'} size={64} showLabel label="매출·메뉴를 살펴보고 있어요. 잠시 기다려 주세요." className="text-center" /></div>
+        </>}
+        {running && <details className="text-caption text-ink-sub"><summary className="min-h-8 cursor-pointer">진행 상황</summary><AgentSteps steps={jobSteps(job ?? { status: 'PENDING' })} /></details>}
+        {error && <p role="alert" className="text-label text-danger">{error.message}</p>}
+        {failed && <p role="alert" className="text-label text-danger">{jobFailureMessage(job)}</p>}
+        {!running && <Button onClick={() => suggest.start()}>다시 추천받기</Button>}
+      </>)}
+    </>
   )
 }
 
-function SuggestionCard({ suggestion: s, menuNames }) {
+export function SuggestionCard({ suggestion: s, menuNames }) {
   const payload = s.payload ?? {}
-  const calculated = calculatedOf(s)
   const precheck = isPrecheckHold(s)
   const issues = issuesOf(s)
-  return (
-    <Card className="relative">
-      <div className="flex items-start gap-2">
-        <h2 className="min-w-0 break-words text-h2 font-bold text-ink">
-          {/* 카드 전체를 누르면 추천 상세로 */}
-          <Link to={`/promotions/${s.suggestionId}`} className="after:absolute after:inset-0 after:rounded-card focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-woori-blue">
-            {precheck ? '추천 조건을 만들지 못했어요' : s.title}
-          </Link>
-        </h2>
-        <span className="ml-auto shrink-0"><Pill tone={SUGGESTION_STATUS_TONE[s.status] ?? 'gray'}>{SUGGESTION_STATUS_LABEL[s.status] ?? s.status}</Pill></span>
-      </div>
-      {precheck ? (
-        <ul className="list-disc pl-5 text-label text-ink-sub">{issues.map((issue) => <li key={issue.code + issue.message}>{issue.message}</li>)}</ul>
-      ) : (
-        <>
-          <KV label="혜택" value={benefitText(payload)} />
-          <KV label="적용 메뉴" value={menuText(payload.menuIds, menuNames)} />
-          <KV label="기간" value={periodText(payload)} />
-          <KV label="이용 시간" value={scheduleText(payload)} />
-          <KV label="최대 할인 부담" value={calculated ? money(calculated.maxDiscountAmount) : '확인 불가'} />
-          <KV label="예상 마진율" value={marginText(calculated)} tone="deep" />
-          {s.status === 'NEEDS_FIX' && issues.length > 0 && <P tone="ink" small>보완 필요: {issues[0].message}{issues.length > 1 && ` 외 ${issues.length - 1}건`}</P>}
-        </>
-      )}
-      <span className="flex items-center gap-0.5 self-end text-label font-bold text-woori-deep">
-        자세히 보고 결정 <ChevronRight size={16} aria-hidden="true" />
-      </span>
-    </Card>
-  )
+  return <CouponSuggestionCard
+    to={`/promotions/${s.suggestionId}`}
+    title={precheck ? '추천 조건 확인 필요' : payload.name ?? s.title}
+    discount={precheck ? '보완 후 추천받아 주세요' : benefitText(payload)}
+    status={SUGGESTION_STATUS_LABEL[s.status] ?? s.status}
+    statusTone={SUGGESTION_STATUS_TONE[s.status] ?? 'gray'}
+    dates={precheck ? null : periodText(payload)}
+    reason={precheck ? issues.map((issue) => issue.message).join(' · ') : payload.reason || s.summary || menuText(payload.menuIds, menuNames)}
+  />
+}
+
+function CouponReviewPreview({ id }) {
+  const query = useCouponSuggestion(id)
+  if (query.isError) return <p role="alert" className="text-caption text-danger">{query.error.message}</p>
+  if (!query.data) return <p role="status">추천을 불러오는 중입니다.</p>
+  return <Card tone="line"><H2>{query.data.payload?.name ?? query.data.title}</H2><Button to={`/promotions/${id}`}>쿠폰 검토</Button></Card>
 }

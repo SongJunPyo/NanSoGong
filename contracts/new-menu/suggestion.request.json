@@ -57,7 +57,11 @@
     },
     "dataGaps": [ "MISSING_UNIT_COST" ],
     "baseDate": "2026-11-30",
-    "focus": "겨울에 파는 따뜻한 음료"
+    "focus": "겨울에 파는 따뜻한 음료",
+    "direction": "TREND",
+    "menuGroup": "DRINK",
+    "selectedItems": [],
+    "keyword": "딸기라떼"
   },
   "generationContext": { "jobId": 41, "graphVersion": "new-menu-v2", "revisions": 0, "generatedAt": "2026-11-30T12:00:00+09:00" },
   "langsmithTraceId": null

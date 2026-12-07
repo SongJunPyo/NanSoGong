@@ -73,7 +73,7 @@ function RecommendationScreen() {
     })
   }
 
-  // 승인하면 발주 목록으로 — 방금 만든 발주가 맨 위에 보인다 (예전 발주 상세로 가지 않게)
+  // 승인하면 발주 현황으로 — 방금 만든 발주가 맨 위에 보인다 (예전 발주 상세로 가지 않게)
   const approve = () => {
     approveMutation.mutate(
       { requestId, itemIds: items.map((it) => it.id) },
@@ -116,9 +116,9 @@ function RecommendationScreen() {
           ))}
         </Card>
         <P tone="mute" small>
-          진행 상황은 발주 목록에서 볼 수 있어요. 새 추천이 생기면 홈에서 알려 드려요.
+          진행 상황은 발주 현황에서 볼 수 있어요. 새 추천이 생기면 홈에서 알려 드려요.
         </P>
-        <Button to="/orders">발주 목록 보기</Button>
+        <Button to="/orders">발주 현황 보기</Button>
       </Screen>
     )
   }
@@ -214,7 +214,7 @@ function RecommendationScreen() {
           <P tone="ink">
             이번 AI 추천에 없는 품목 · <b>{notInRec.join(', ')}</b>
             <br />
-            필요하면 발주 목록에서 직접 주문해 주세요.
+            필요하면 발주 현황에서 직접 주문해 주세요.
           </P>
         </Card>
       )}

@@ -131,7 +131,7 @@ function PosMenuMappingContent() {
                 {syncError && <p role="alert" className="text-caption text-danger">{syncError}</p>}
               </Card>
               {resetCount > 0 && <Card tone="amber" gap="gap-2" pad="p-4"><p className="text-label text-ink">기본 메뉴 연결이 바뀌어 옵션 {resetCount}개 연결이 풀렸어요. 그 옵션이 들어간 판매는 다시 연결해야 차감돼요.</p><button type="button" onClick={() => { filter('UNMAPPED'); setResetCount(0) }} className={BUTTON + ' self-start'}>미연결 옵션 보기</button></Card>}
-              <div role="group" aria-label="연결 상태" className="grid grid-cols-4 gap-1 rounded-input bg-surface-muted p-1">
+              <div role="group" aria-label="연결 상태" className="segmented-control grid grid-cols-4 gap-1 rounded-input bg-surface-muted p-1">
                 {FILTERS.map(([value, label, key]) => <button key={label} type="button" aria-pressed={status === value} onClick={() => filter(value)} className={`min-h-11 rounded-lg text-label ${status === value ? 'bg-white font-bold text-woori-deep shadow-sm' : 'text-ink-sub'}`}>{label}{counts && key ? ' ' + counts[key] : ''}</button>)}
               </div>
               {mappings.error ? <Card tone="warn"><p role="alert" className="text-label text-danger">{mappings.error.message}</p></Card>

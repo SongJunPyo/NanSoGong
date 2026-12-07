@@ -58,15 +58,16 @@ test('서버 오류 메시지를 그대로 넘기고 매장이 없으면 요청�
   assert.equal(calls.length, 1)
 })
 
-test('AI 신메뉴 추천 HTTP 계약: 시작(focus 앞뒤 공백 제거 · 비면 null) · 목록 · 상세 · 메뉴 추가하기 · 목표 원가율', async () => {
+test('AI 신메뉴 추천 HTTP 계약: 방향 · 메뉴 종류 · 재료 · 요청 전송과 목록 · 상세 · 메뉴 추가', async () => {
   const { api, calls } = setup(() => ({ status: 200, body: {} }))
-  await api.startNewMenuSuggestion(11, '  겨울 음료 ')
-  await api.startNewMenuSuggestion(11, '   ')
+  await api.startNewMenuSuggestion(11, { focus: '  겨울 음료 ', direction: 'STOCK', menuGroup: 'DRINK', itemIds: [3, 1], keyword: null })
+  await api.startNewMenuSuggestion(11, { focus: '   ', direction: 'TREND', menuGroup: 'FOOD', itemIds: null, keyword: '딸기' })
   await api.getNewMenuSuggestions(11)
   await api.getNewMenuSuggestion(11, 41)
   await api.addSuggestedMenu(11, 41, { menu: { name: '뱅쇼', price: 6500 }, items: [{ itemId: 1, quantity: 10, appliesTo: 'ALL' }] })
   await api.getMenuSetting(11)
   await api.updateMenuSetting(11, 35)
+  await api.getTrendKeywords(11)
   assert.deepEqual(calls.map(({ url, options }) => [options.method ?? 'GET', url]), [
     ['POST', '/api/stores/11/menus/new-menu-suggestions'],
     ['POST', '/api/stores/11/menus/new-menu-suggestions'],
@@ -75,9 +76,10 @@ test('AI 신메뉴 추천 HTTP 계약: 시작(focus 앞뒤 공백 제거 · 비�
     ['POST', '/api/stores/11/menus/new-menu-suggestions/41/menus'],
     ['GET', '/api/stores/11/menus/settings'],
     ['PUT', '/api/stores/11/menus/settings'],
+    ['GET', '/api/stores/11/agent/trend-keywords'],
   ])
-  assert.equal(calls[0].options.body, '{"focus":"겨울 음료"}')
-  assert.equal(calls[1].options.body, '{"focus":null}')
+  assert.deepEqual(JSON.parse(calls[0].options.body), { focus: '겨울 음료', direction: 'STOCK', menuGroup: 'DRINK', itemIds: [3, 1], keyword: null })
+  assert.deepEqual(JSON.parse(calls[1].options.body), { focus: null, direction: 'TREND', menuGroup: 'FOOD', itemIds: null, keyword: '딸기' })
   assert.equal(calls[4].options.body, '{"menu":{"name":"뱅쇼","price":6500},"items":[{"itemId":1,"quantity":10,"appliesTo":"ALL"}]}')
   assert.equal(calls[6].options.body, '{"targetCostRate":35}')
 })

@@ -117,7 +117,7 @@ export function analysisIntro(mode) {
 }
 
 
-const ACTION_TYPE_LABEL = { PURCHASE: '발주', COUPON: '프로모션', MENU: '메뉴', REVIEW: '자료 확인' }
+const ACTION_TYPE_LABEL = { PURCHASE: '발주', COUPON: '쿠폰', MENU: '메뉴', REVIEW: '자료 확인' }
 export const actionTypeLabel = (type) => ACTION_TYPE_LABEL[type] ?? '운영 제안'
 
 /** 현재 보고서의 표시 필터다. 서버의 생성 기준·알림 수신 설정을 바꾸지 않는다. */
@@ -137,7 +137,7 @@ export { suggestionStatusLabel } from '../../utils/suggestion.js'
  * 자료 확인(REVIEW)은 이동 없이 안내만 한다
  */
 export function actionLink({ type, suggestionId }) {
-  if (type === 'COUPON') return suggestionId ? { to: `/promotions/${suggestionId}`, label: '이 프로모션 검토하기' } : { to: '/promotions', label: '프로모션 추천 보기' }
+  if (type === 'COUPON') return suggestionId ? { to: `/promotions/${suggestionId}`, label: '이 쿠폰 검토하기' } : { to: '/promotions', label: '쿠폰 추천 보기' }
   if (type === 'PURCHASE') return { to: '/orders/recommendation', label: suggestionId ? '이 발주 추천 검토하기' : '발주 추천 보기' }
   if (type === 'MENU') return { to: suggestionId ? `/menu/recommendations?suggestionId=${encodeURIComponent(suggestionId)}` : '/menu/recommendations', label: suggestionId ? '이 메뉴 추천 검토하기' : '메뉴 추천 보기' }
   return null

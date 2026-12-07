@@ -231,9 +231,20 @@ public class CouponSuggestService {
         return new CouponValidateResponse(issues.isEmpty(), issues, result.calculated());
     }
 
+    /** 새 버전은 이전 버전과의 기간 충돌만 빼며 이전에 승인한 예산은 계속 보수적으로 확보한다. */
+    @Transactional(readOnly = true)
+    public CouponValidateResponse validateReplacement(Long memberId, Long storeId, CouponConditionRequest request, Long previousId) {
+        return validate(memberId, storeId, request, previousId, true, true);
+    }
+
     /** checkStock = false 면 재고 충돌(STOCK_CONFLICT)을 보지 않고 레시피 · 재고도 읽지 않는다 */
     private CouponValidateResponse validate(Long memberId, Long storeId, CouponConditionRequest request, Long excludeCouponId,
                                             boolean checkStock) {
+        return validate(memberId, storeId, request, excludeCouponId, checkStock, false);
+    }
+
+    private CouponValidateResponse validate(Long memberId, Long storeId, CouponConditionRequest request, Long excludeCouponId,
+                                            boolean checkStock, boolean keepPreviousBudget) {
         checkShape(request);
         LocalDate today = LocalDate.now(KST);
         CouponSettingsResponse settings = couponSettingsService.forStore(storeId);
@@ -298,7 +309,7 @@ public class CouponSuggestService {
         BigDecimal remainingAfter = null;
         if (settings.monthlyBudget() != null) {
             YearMonth month = YearMonth.from(request.validFrom());
-            BigDecimal used = usedIn(storeId, month, prices, excludeCouponId);
+            BigDecimal used = usedIn(storeId, month, prices, keepPreviousBudget ? null : excludeCouponId);
             if (used == null) {
                 issues.add(new CouponIssue(CouponIssueCode.BUDGET_UNKNOWN, null,
                         month.getMonthValue() + "월에 시작한 쿠폰 중 할인 부담을 계산할 수 없는 쿠폰이 있어 예산을 확인할 수 없어요"));
@@ -589,7 +600,7 @@ public class CouponSuggestService {
     /** 끝나지 않았고 POS 에서 돌거나 돌 쿠폰 (반영 대기 · 완료 · 확인 중) */
     private List<LiveCoupon> liveCoupons(Long storeId, LocalDate today, Map<Long, BigDecimal> prices) {
         return couponRepository.findByStoreIdAndValidToGreaterThanEqualOrderByValidFromAscIdAsc(storeId, today).stream()
-                .filter(c -> c.getPosSyncStatus().isLive())
+                .filter(c -> c.isActive() && c.getPosSyncStatus().isLive())
                 .map(c -> parse(c, prices))
                 .toList();
     }

@@ -92,13 +92,39 @@ def test_job_type_without_graph_is_rejected(client):
     assert response.json()["code"] == "UNSUPPORTED_JOB_TYPE"
 
 
-def test_purchase_suggest_job_is_accepted_with_empty_input(client, registry):
-    job = {"jobId": 1, "jobType": "PURCHASE_SUGGEST", "workflowKey": "purchase:store:1:supplier:3:0", "input": {}}
+def purchase_job(job_input):
+    return {"jobId": 1, "jobType": "PURCHASE_SUGGEST", "workflowKey": "purchase:store:1:item:21:0", "input": job_input}
 
-    response = client.post("/jobs", json=job, headers=AUTH)
+
+def test_purchase_suggest_job_is_accepted_with_empty_input(client, registry):
+    response = client.post("/jobs", json=purchase_job({}), headers=AUTH)
 
     assert response.status_code == 202
     assert registry.get(1).input == {}
+
+
+def test_purchase_alternatives_job_is_accepted_with_suggestion_and_version(client, registry):
+    # 단골 가게 "대안 탐색": 대안을 붙일 제안과 사장님이 본 버전
+    response = client.post("/jobs", json=purchase_job({"suggestionId": 140, "baseVersion": 1}), headers=AUTH)
+
+    assert response.status_code == 202
+    assert registry.get(1).input == {"suggestionId": 140, "baseVersion": 1}
+
+
+@pytest.mark.parametrize(
+    "job_input",
+    [
+        {"suggestionId": 140},                                  # 한 칸만 오면 어느 작업인지 짐작하지 않는다
+        {"baseVersion": 1},
+        {"suggestionId": "140", "baseVersion": 1},              # 글자로 온 번호는 바꿔 읽지 않는다
+        {"suggestionId": 140, "baseVersion": 0},
+    ],
+)
+def test_purchase_job_with_wrong_alternatives_input_is_rejected(client, job_input):
+    response = client.post("/jobs", json=purchase_job(job_input), headers=AUTH)
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "INVALID_JOB_INPUT"
 
 
 SALES_ANALYSIS_INPUT = {"scope": "SALES", "from": "2026-11-01", "to": "2026-11-30", "compareFrom": None, "compareTo": None}

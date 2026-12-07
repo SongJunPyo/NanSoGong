@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 /**
- * AI 작업 테스트용 가짜 Python AI 서비스 (POST /jobs, #82 · POST /forecast, #93).
+ * AI 작업 테스트용 가짜 Python AI 서비스 (POST /jobs, #82 · POST /forecast, #93 · POST /trend-keywords, #441).
  * 기본은 202. 테스트마다 다음 응답(상태 코드 · 본문)을 차례로 넣어 둘 수 있고, 받은 요청 본문 · 토큰 헤더를 모은다.
  */
 final class FakeAiService {
@@ -64,6 +64,7 @@ final class FakeAiService {
         };
         server.createContext("/jobs", handler);
         server.createContext("/forecast", handler);   // 수요예측 (#93). 테스트가 응답을 넣어 둔다
+        server.createContext("/trend-keywords", handler);   // 트렌드 키워드 (#441). 테스트가 응답을 넣어 둔다
         server.start();
     }
 

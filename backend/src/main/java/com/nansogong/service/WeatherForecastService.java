@@ -23,6 +23,8 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.ResolverStyle;
 import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -65,6 +67,33 @@ public class WeatherForecastService {
         }
         throw new WeatherLookupException(HttpStatus.SERVICE_UNAVAILABLE, "WEATHER_NO_DATA",
                 "아직 조회할 수 있는 날씨 예보가 없어요. 잠시 후 다시 시도해 주세요");
+    }
+
+    /** 받은 단기예보에서 오늘은 현재 시간대, 다음 날은 정오와 가까운 실제 예보를 하나씩 고른다. */
+    public List<Forecast> daily(WeatherGrid grid) {
+        LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), SEOUL);
+        LocalDateTime base = latestBase(now);
+        for (int attempt = 0; attempt < 2; attempt++, base = base.minusHours(3)) {
+            var key = new ForecastKey(grid, base);
+            ForecastData data = cache.get(key, clock.instant());
+            if (data == null) data = fetch(grid, base);
+            if (data == null) continue;
+            select(data, grid, now);
+            var days = new ArrayList<Forecast>();
+            for (int offset = 0; offset < 7; offset++) {
+                var date = now.toLocalDate().plusDays(offset);
+                var target = offset == 0 ? now.truncatedTo(ChronoUnit.HOURS) : date.atTime(12, 0);
+                var entry = data.slots().entrySet().stream()
+                        .filter(slot -> slot.getKey().toLocalDate().equals(date))
+                        .filter(slot -> !date.equals(now.toLocalDate()) || !slot.getKey().isBefore(target))
+                        .filter(slot -> slot.getValue().keySet().containsAll(List.of("TMP", "SKY", "PTY", "POP")))
+                        .min(Comparator.comparingLong(slot -> Math.abs(ChronoUnit.MINUTES.between(target, slot.getKey()))));
+                if (entry.isPresent()) days.add(parse(data, grid, entry.get().getKey(), entry.get().getValue()));
+            }
+            cache.put(key, data, data.fetchedAt().plusSeconds(600));
+            return List.copyOf(days);
+        }
+        throw new WeatherLookupException(HttpStatus.SERVICE_UNAVAILABLE, "WEATHER_NO_DATA", "단기예보를 아직 받지 못했어요");
     }
 
     static LocalDateTime latestBase(LocalDateTime now) {
@@ -139,7 +168,10 @@ public class WeatherForecastService {
         var selected = data.slots().tailMap(target).entrySet().stream()
                 .filter(entry -> entry.getValue().containsKey("TMP")).findFirst().orElseThrow(this::invalid);
         if (selected.getKey().isAfter(target.plusHours(3))) throw invalid();
-        Map<String, String> values = selected.getValue();
+        return parse(data, grid, selected.getKey(), selected.getValue());
+    }
+
+    private Forecast parse(ForecastData data, WeatherGrid grid, LocalDateTime at, Map<String, String> values) {
         try {
             BigDecimal temperature = new BigDecimal(values.get("TMP"));
             if (temperature.compareTo(BigDecimal.valueOf(-90)) < 0 || temperature.compareTo(BigDecimal.valueOf(60)) > 0) throw invalid();
@@ -161,7 +193,7 @@ public class WeatherForecastService {
             if (probability < 0 || probability > 100) throw invalid();
             String amount = values.get("PCP"); // 누락은 null. '강수없음'·'1mm 미만'·구간 값은 원문을 유지한다.
             return new Forecast("FORECAST", data.base().atZone(SEOUL).toOffsetDateTime(),
-                    selected.getKey().atZone(SEOUL).toOffsetDateTime(), data.fetchedAt(), grid.nx(), grid.ny(),
+                    at.atZone(SEOUL).toOffsetDateTime(), data.fetchedAt(), grid.nx(), grid.ny(),
                     temperature, sky, precipitation, probability, amount);
         } catch (NumberFormatException | NullPointerException error) { throw invalid(); }
     }

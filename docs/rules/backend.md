@@ -86,6 +86,12 @@ public class InventoryItemNotFoundException extends BusinessException {
 - 실제 호출은 `KAKAO_BASE_URL`·`KAKAO_REST_API_KEY`·`KMA_BASE_URL`·`KMA_SERVICE_KEY`를 함께 설정한다. 기상청 키는 원본(Decoding)을 URI 변수로 한 번 인코딩한다. 기존 국세청 키는 유지한다. 목업 호출에는 실제 키를 전달하지 않는다. 한쪽만 목업이면 설정 오류로 거절한다. 설정 목록은 [Secrets 안내](../../infra/secrets/README.md#키-목록), 목업 데이터는 [목업 안내](../../mock/README.md)를 따른다.
 - 오류는 `{ code, message }`다. 주소 미설정은 `409 STORE_ADDRESS_REQUIRED`, 미검색·다중 후보는 `422 STORE_ADDRESS_NOT_FOUND`·`STORE_ADDRESS_AMBIGUOUS`, 다른 매장은 `403 FORBIDDEN`이다. 설정 누락·외부 장애·자료 없음은 `503`, 모순·누락된 응답은 `502`다. 공급자 오류 원문·인증키·주소를 로그·응답·예외 cause에 넣지 않는다. 공용 `BusinessException` 구현 전에는 기존 인증 API처럼 `ResponseStatusException` 기반 `WeatherLookupException`과 날씨 전용 오류 변환을 사용한다.
 
+- `GET /api/stores/{storeId}/weather/weekly`는 기존 단일 예보와 별도로 오늘 포함 7일을 반환한다. `{storeId,source,mock,from,to,status,fetchedAt,days,notices}`이며 `days`는 항상 날짜 순 7개다. 날짜 행은 `{date,status,source,regionName,forecast,message}`이고 미제공은 `UNAVAILABLE`·`forecast:null`이다. 전체 상태는 COMPLETE·PARTIAL·UNAVAILABLE이다.
+- `WeatherWeeklyService`는 매장 권한·주소·기존 키 설정을 먼저 확인한다. 받은 단기예보에서 오늘은 현재 이후, 다음 날은 정오와 가까운 실제 시각을 하나 고른다. 남는 날짜는 기존 KMA 클라이언트와 키로 `MidFcstInfoService/getMidLandFcst`를 읽어 보완한다. 기존 단일 예보 API와 응답은 변경하지 않는다.
+- 중기예보는 [기상청 중기육상 API](https://www.data.go.kr/data/15059468/openapi.do)의 주소별 광역 구역과 18시 발표분(제공 지연 30분)을 사용한다. `wfNPm`·`rnStNPm`의 오후 예보를 사용하고 `MID_FORECAST_PM`·광역 지역명을 명시한다. 기온은 제공받지 않아 null이다. 구역을 확정할 수 없는 주소·별도 도서 구역은 추정하지 않는다. 구역·발표분별 캐시는 30분·최대 128개이며 원가·매출·DB 칸을 변경하지 않는다.
+- 강원 영동(`11D20000`)에는 태백시를 포함한다. `kind=MID_FORECAST_PM`의 `forecastAt`은 해당 날짜 오후 구간의 대표 시각인 `12:00+09:00`이며 정오의 시간별 예보를 뜻하지 않는다. 시간별 예보(`kind=FORECAST`)의 실제 예보 시각과 구분해 사용한다. 이 의미는 Swagger 응답 스키마에도 명시한다.
+- 단기·중기 중 하나가 실패해도 확보한 날짜의 예보는 보존하고 notices에 안전한 안내를 넣는다. 키·주소·공급자 오류 원문을 응답하거나 로그에 남기지 않는다. 실제 이용에는 기존 `KMA_SERVICE_KEY`의 중기예보 조회서비스 활용 권한이 추가로 필요하다. 새 환경변수는 없으며 로컬 목업은 mock=true를 유지한다.
+
 ### 메뉴 검색 관심도 조회
 
 - `POST /api/stores/{storeId}/menus/search-trends`는 로그인한 회원의 매장 권한을 확인한 뒤 지정한 메뉴 후보 검색어의 추이를 조회한다. 요청은 `{ startDate, endDate, timeUnit, keywordGroups: [{ groupName, keywords }] }`다. 날짜는 ISO 날짜, 단위는 `date`·`week`·`month`다. 2016년 이후부터 한국 시간 오늘까지 최대 366일(양끝 포함)을 허용한다. 묶음은 1~5개, 묶음당 검색어는 1~20개이며 이름·검색어는 각각 100자 이하의 비어 있지 않은 문자열이다. 앞뒤 공백·묶음 안 중복 검색어는 정리하고 같은 이름의 묶음은 거절한다.
@@ -352,9 +358,24 @@ public class InventoryItemNotFoundException extends BusinessException {
 - coverage는 `{actualDays,receivedActualDays,forecastDays,completeForecastDays,expectedMenus,availableForecastFrom,availableForecastTo}`다. availableForecastFrom/To는 일부 메뉴라도 있는 날짜의 최솟값/최댓값이며 사이 날짜가 모두 확보됐다는 뜻은 아니다.
 - limitations는 GROSS_CURRENT_PRICE_ESTIMATE·AGGREGATE_UNCERTAINTY_NOT_AVAILABLE·LATEST_RUN_STATUS_NOT_AVAILABLE·ACTUAL_SALES_NOT_FULLY_RECEIVED·NO_ON_SALE_MENUS·EARLIER_DATA_INCLUDED·MIXED_DATA_AS_OF·FORECAST_NOT_FULLY_AVAILABLE 중 해당 항목이다. 하한·상한 필드는 제공하지 않는다.
 
+## 쿠폰 수정 · 취소
+
+기준 경로는 `/api/stores/{storeId}/coupons/{couponId}`다. 모든 메서드는 매장 소유권을 먼저 확인한다.
+
+| API | 요청 · 응답 |
+|---|---|
+| `GET /management` | `{coupon: CouponResponse, conditions, history: CouponResponse[]}`. 선택 버전부터 원 쿠폰까지 이력을 제공한다 |
+| `POST /revisions` | 필수 `Idempotency-Key`(1~100자), `{condition: CouponConditionRequest, expectedRevision, reason?}`. 최종 확인 후 현재 조건을 검증하고 새 승인·쿠폰·POS 반영 실행을 원자적으로 저장한다. 새 버전은 201이며 응답은 management와 같은 모양이다. 같은 키·본문 재전송은 200과 같은 결과, 다른 본문은 409다 |
+| `POST /cancellations` | 최종 확인한 쿠폰을 STOPPED로 바꾸고 승인 이력을 남긴다. 응답은 CouponResponse다. 반복 취소는 같은 결과이며 승인 이력을 추가하지 않는다 |
+
+- 관리 상태는 ACTIVE·STOPPED·REPLACED이며 POS 반영 상태와 구분한다. 수정 결과는 새 couponId·증가한 revision·parentCouponId를 갖는다. 다른 매장 403, 없는 쿠폰 404, 종료·취소·대체된 쿠폰 수정이나 버전 불일치는 409, 조건 검증 실패는 422 + validation이다.
+- 수정·취소와 AI 승인은 같은 매장 잠금으로 검증·저장을 직렬화한다. 쿠폰 행 잠금은 수정·취소와 새 POS 적용을 직렬화한다. 이미 잡은 POS 적용의 후속 사용 기록은 취소 뒤에도 원 쿠폰에 보존한다.
+- 수정 후 POS 잔여 한도는 이전 버전의 사용·예약을 포함한다. 집계 범위와 되돌림 기준은 [POS 플러그인 계약](../../contracts/pos-plugin/README.md#post-apipos-plugincouponsapplicable)을 따른다.
+- 새 마이그레이션 `V202612042038`을 포함해 배포한다. 머지 전에는 독립 테스트 DB에서만 적용하며 공용 DB·실행 중 앱에는 먼저 적용하지 않는다.
+
 ## 쿠폰 사용 현황 · 성과 조회
 
-모든 경로의 기준은 `/api/stores/{storeId}/coupons`다. `CouponPerformanceService`는 매장 소유권을 먼저 확인하고 REPEATABLE_READ로 조회한다. 집계 · 수집 신뢰 범위 · 비교 기간의 업무 기준은 [쿠폰 업무 규칙](domain.md#쿠폰)을 따른다.
+모든 경로의 기준은 `/api/stores/{storeId}/coupons`다. `CouponPerformanceService`는 매장 소유권을 먼저 확인하고 쿠폰 · 사용 · 비교 수치를 한 REPEATABLE_READ 트랜잭션에서 조회한다. 연동별 수집 상태(`collection(s)`)는 그 트랜잭션이 끝난 뒤 연동마다 따로 조회한다 (#420). 집계 · 수집 신뢰 범위 · 비교 기간의 업무 기준은 [쿠폰 업무 규칙](domain.md#쿠폰)을 따른다.
 
 | API | 요청 · 응답 |
 |---|---|
@@ -364,8 +385,10 @@ public class InventoryItemNotFoundException extends BusinessException {
 
 - from · to는 양 끝 포함 최대 366일, 0001~9999년이다. page는 0 이상, size는 1~100이다.
 - `CouponPerformanceItem`은 기존 `CouponResponse`, approvalId · integrationId · periodStatus · conditions · conditionsReadable · usage다. 조건이 객체 외 모양이면 conditions는 빈 객체, conditionsReadable은 false다.
-- `usage`의 고정 상태는 `scope=RECORDED_EVENTS_ONLY`, `collectionStatus=NOT_CONNECTED`, `provenance=UNVERIFIED`, `complete=false`, `realPosVerified=false`다. status는 NO_RECORDS · RECORDED_ONLY · PARTIAL · INCONSISTENT이며 missingReasons는 문자열 배열이다.
-- 사용 기록 수신 상태는 `usage.collectionStatus`가 아니라 `collection(s)`를 본다. `IntegrationCouponCollectionService.status`의 결과 그대로이며 의미는 [사용 수집 상태 계약](domain.md#쿠폰)을 따른다. `usage.status=NO_RECORDS`이고 `collection.status=NOT_RECEIVED`면 미수신, 받은 사용이 전부 취소돼 `useCount=0`이면 실제 0건이다. collection은 연동별이라 같은 POS에서 다른 쿠폰만 쓰였으면 `usage.status=NO_RECORDS`인데 `collection.status=PARTIAL`이 된다. 이 조합도 사용 0건으로 확정하지 않는다 (사용 수치는 null).
+- `usage`의 고정 상태는 `scope=RECORDED_EVENTS_ONLY`, `provenance=UNVERIFIED`, `complete=false`, `realPosVerified=false`다. status는 NO_RECORDS · RECORDED_ONLY · PARTIAL · INCONSISTENT이며 missingReasons는 문자열 배열이다.
+- 사용 기록 수신 상태는 `collection(s)`로만 본다. `usage`에는 수신 상태 필드(옛 `collectionStatus`)와 `COLLECTION_NOT_CONNECTED` 사유를 두지 않는다 (#420). `collection`은 `IntegrationCouponCollectionService.status`의 결과 그대로이며 의미는 [사용 수집 상태 계약](domain.md#쿠폰)을 따른다. `usage.status=NO_RECORDS`이고 `collection.status=NOT_RECEIVED`면 미수신, 받은 사용이 전부 취소돼 `useCount=0`이면 실제 0건이다. collection은 연동별이라 같은 POS에서 다른 쿠폰만 쓰였으면 `usage.status=NO_RECORDS`인데 `collection.status=PARTIAL`이 된다. 이 조합도 사용 0건으로 확정하지 않는다 (사용 수치는 null).
+- `usage`와 `collection`의 건수 · `lastReceivedAt`은 서로 다를 수 있다. `usage`는 이 쿠폰의 조회 기간 **사용(USE)** 과 그 사용을 되돌린 취소 · 환불을 기간 밖 것까지 세고(늦은 취소는 원 사용일에 반영), `lastReceivedAt`도 그 기록들 중 최대 수신 시각이다. `collection`은 **연동 전체**에서 조회 기간에 **발생한** 이벤트만 센다. 그래서 조회 기간 **뒤에 발생한** 취소 · 환불은 `usage`에만 들어가고, 같은 POS의 다른 쿠폰 사용은 `collection`에만 들어간다. 기간 안에 발생해 기간 뒤에 받은 취소는 조회 시점에 저장돼 있으면 둘 다에 들어가므로, 두 건수의 차이를 수신 지연으로 읽지 않는다. 화면은 사용 수치는 `usage`, 수신 여부 · 마지막 수신 시각은 `collection`에서 읽고 두 건수를 같은 값으로 맞춰 보이지 않는다.
+- 수집 상태 조회가 실패하면 그 연동의 `collection(s)` 항목만 `status=UNAVAILABLE`, `missingReasons=[COLLECTION_STATUS_UNAVAILABLE]`이고 `provenance` · `lastReceivedAt` · `recordedPluginUses` · `otherRecordedEvents`는 null이다. 서버 로그에는 예외 · 원인 예외의 종류와 발생 위치만 남기고 원문 메시지는 남기지 않는다. 사용 · 성과 · 비교 수치와 응답 코드는 그대로다. 화면은 이를 미수신(`NOT_RECEIVED`)이나 0건으로 보이지 않는다. 조회 비용은 페이지 쿠폰들의 서로 다른 연동 수만큼이다.
 - `usage` 수치 필드는 recordedUseEvents · recordedReversalEvents · useCount · discountAmount · appliedSales · issuedCount · usageRate · conversionRate다. 두 이벤트 수 외의 수치와 lastReceivedAt은 nullable이다. 복수 USE의 미확정 사유는 `MULTIPLE_USES_PER_ORDER_UNCONFIRMED`다.
 - `comparison`은 basis · comparable · before · during · salesChange · orderChange · limitations다. basis는 `STORE_BUSINESS_DATE_EQUAL_CALENDAR_DAYS`다. before · during은 `{from,to,calendarDays,receivedDays,complete,inProgress,orderCount,salesAmount}`다. 응답 최상위 from · to와 비교 창의 from · to를 구분한다.
 - limitations는 비교 조건을 나타내는 문자열 배열이다. 오늘 이후 제외는 `TODAY_AND_FUTURE_EXCLUDED`, 전·중 기간 간격은 `NON_ADJACENT_BASELINE`, 비교 운영일 없음은 `NO_OPERATING_DAYS_IN_RANGE`, 매출 미수신은 `SALES_NOT_FULLY_RECEIVED`다. 비교 창·증감 필드는 nullable이다.

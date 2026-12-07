@@ -10,11 +10,18 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 public interface PurchaseOrderItemRepository extends JpaRepository<PurchaseOrderItem, Long> {
 
     /** 발주의 줄 전체 (번호 순) */
     List<PurchaseOrderItem> findByPurchaseOrderIdOrderById(Long purchaseOrderId);
+
+    /** 여러 발주의 줄 (발주 · 번호 순, 쇼핑몰 주문 대기 목록용) */
+    List<PurchaseOrderItem> findByPurchaseOrderIdInOrderByPurchaseOrderIdAscIdAsc(Collection<Long> purchaseOrderIds);
+
+    /** 그 승인으로 만든 주문 대기 줄 (#464, 승인 하나에 줄 하나). 없으면 빈 값 */
+    Optional<PurchaseOrderItem> findByStoreIdAndApprovalId(Long storeId, Long approvalId);
 
     /** 매장 발주 줄 전체의 마지막 변경 시각. 줄이 없으면 null */
     @Query("select max(i.updatedAt) from PurchaseOrderItem i where i.storeId = :storeId")

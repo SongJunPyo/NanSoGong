@@ -21,11 +21,11 @@ class TrendSource(CamelModel):
 
     title: str
     url: str
-    date: str | None = None                     # 글 날짜 (LLM 이 적은 값, YYYY-MM-DD). 모르면 null
+    date: str | None = None                     # 글 날짜. LLM 이 적은 값을 코드가 읽어 YYYY-MM-DD 로 고친다 (못 읽으면 출처를 뺀다)
 
 
 class TrendKeyword(CamelModel):
-    keyword: str                                # 메뉴 · 재료 · 맛을 뜻하는 짧은 일반 단어 (예: 딸기)
+    keyword: str                                # 실제 글에 나온 짧은 메뉴 · 재료 · 맛 표현 (관련 줄임말 · 유행어 포함)
     reason: str = ""                            # 왜 이슈인지 한 문장
     sources: list[TrendSource] = []
 

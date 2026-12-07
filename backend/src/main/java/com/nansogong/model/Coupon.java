@@ -12,6 +12,7 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.UpdateTimestamp;
 import org.hibernate.type.SqlTypes;
@@ -26,6 +27,7 @@ import java.time.LocalDate;
  *   (객체가 아닌 값 · 예전 데모 모양이 있어도 조회 전체가 실패하지 않게).
  */
 @Entity
+@DynamicUpdate
 @Table(name = "coupon")
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -75,6 +77,22 @@ public class Coupon {
     @Column(nullable = false, length = 64)
     private String workflowKey;
 
+    @Column(nullable = false, length = 10)
+    private String creationSource = "AI";
+
+    @Column(nullable = false, length = 12)
+    private String managementStatus = "ACTIVE";
+
+    private Long parentCouponId;
+
+    @Column(nullable = false)
+    private int revision = 1;
+
+    private Instant stoppedAt;
+
+    @Column(length = 64)
+    private String requestFingerprint;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -99,6 +117,21 @@ public class Coupon {
         c.posSyncStatus = CouponPosSyncStatus.PENDING;
         c.workflowKey = workflowKey;
         return c;
+    }
+
+    public boolean isActive() { return "ACTIVE".equals(managementStatus); }
+
+    /** 새 조건은 별도 쿠폰에 보관한다. 이 행의 조건과 실제 사용 기록은 바꾸지 않는다. */
+    public void stop(boolean replaced, Instant at) {
+        managementStatus = replaced ? "REPLACED" : "STOPPED";
+        if (stoppedAt == null) stoppedAt = at;
+    }
+
+    public void ownerVersion(String source, Coupon previous, String fingerprint) {
+        creationSource = source;
+        parentCouponId = previous == null ? null : previous.getId();
+        revision = previous == null ? 1 : Math.addExact(previous.getRevision(), 1);
+        requestFingerprint = fingerprint;
     }
 
     // ---- POS 반영 상태 (#227). 실행(execution) 상태와 같이 바꾼다 ----

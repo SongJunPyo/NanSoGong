@@ -14,6 +14,7 @@ import ScheduleNewPage from '@/features/home/pages/ScheduleNewPage'
 import HomeCalmPage from '@/features/home/pages/HomeCalmPage'
 import WeatherPage from '@/features/weather/pages/WeatherPage'
 import SuggestionsPage from '@/features/home/pages/SuggestionsPage'
+import CouponCreatePage from '@/features/coupon/pages/CouponCreatePage'
 import PromotionHubPage from '@/features/coupon/pages/PromotionHubPage'
 import PromotionDetailPage from '@/features/coupon/pages/PromotionDetailPage'
 import PromotionEditPage from '@/features/coupon/pages/PromotionEditPage'
@@ -32,7 +33,6 @@ import AdjustPage from '@/features/inventory/pages/AdjustPage'
 import DiscardPage from '@/features/inventory/pages/DiscardPage'
 import OrderRecommendationPage from '@/features/purchase/pages/OrderRecommendationPage'
 import PriceComparePage from '@/features/purchase/pages/PriceComparePage'
-import AgentOrderSettingsPage from '@/features/purchase/pages/AgentOrderSettingsPage'
 import AgentOrderPage from '@/features/purchase/pages/AgentOrderPage'
 import OrderEditPage from '@/features/purchase/pages/OrderEditPage'
 import OrderListPage from '@/features/purchase/pages/OrderListPage'
@@ -63,6 +63,8 @@ import StoreInfoPage from '@/features/store/pages/StoreInfoPage'
 import MemberInfoPage from '@/features/auth/pages/MemberInfoPage'
 import IntegrationsPage from '@/features/integration/pages/IntegrationsPage'
 import PosMenuMappingPage from '@/features/integration/pages/PosMenuMappingPage'
+import MallConnectCallbackPage from '@/features/integration/pages/MallConnectCallbackPage'
+import MallIntegrationsPage from '@/features/integration/pages/MallIntegrationsPage'
 import PromotionSettingsPage from '@/features/coupon/pages/PromotionSettingsPage'
 import NotificationSettingsPage from '@/features/store/pages/NotificationSettingsPage'
 import LockSettingsPage from '@/features/store/pages/LockSettingsPage'
@@ -88,10 +90,10 @@ export const ROUTES = [
   ['11-2 홈 (긴급한 일 없음)', '/home/calm', HomeCalmPage, 'UF-05'],
   ['12 날씨·수요 예측', '/weather', WeatherPage, 'UF-05'],
   ['13 AI 운영 제안', '/suggestions', SuggestionsPage, 'UF-06'],
-  ['14-0 프로모션 (AI 추천 먼저)', '/promotions', PromotionHubPage, 'UF-07'],
-  ['14 프로모션 추천', '/promotions/:id', PromotionDetailPage, 'UF-07'],
-  ['15 프로모션 조건 수정', '/promotions/:id/edit', PromotionEditPage, 'UF-07'],
-  ['16 프로모션 발행 결정', '/promotions/:id/approve', PromotionApprovePage, 'UF-07'],
+  ['14-0 쿠폰 (AI 추천 먼저)', '/promotions', PromotionHubPage, 'UF-07'],
+  ['14 쿠폰 추천', '/promotions/:id', PromotionDetailPage, 'UF-07'],
+  ['15 쿠폰 조건 수정', '/promotions/:id/edit', PromotionEditPage, 'UF-07'],
+  ['16 쿠폰 발행 결정', '/promotions/:id/approve', PromotionApprovePage, 'UF-07'],
   ['16-1 POS 반영 결과 (성공 · 실패 · 확인 중)', '/promotions/coupons/:id', PromotionResultPage, 'UF-07'],
   ['17 실행 결과', '/results', ResultsPage, 'UF-20'],
   ['18 재승인 요청', '/reapproval/:id', ReapprovalPage, 'UF-19'],
@@ -106,10 +108,9 @@ export const ROUTES = [
   ['23-1 폐기·손실 등록', '/inventory/adjust/discard', DiscardPage, 'UF-11'],
   ['24 발주 추천', '/orders/recommendation', OrderRecommendationPage, 'UF-12'],
   ['24-1 가격 비교', '/orders/recommendation/compare', PriceComparePage, 'UF-12'],
-  ['24-6 AI 대신 주문 설정', '/settings/agent-order', AgentOrderSettingsPage, 'UF-13'],
   ['24-7 AI 대신 주문', '/orders/agent', AgentOrderPage, 'UF-13'],
   ['25 발주 조건 수정', '/orders/recommendation/edit', OrderEditPage, 'UF-12'],
-  ['26-0 발주 목록', '/orders', OrderListPage, 'UF-13'],
+  ['26-0 발주 현황', '/orders', OrderListPage, 'UF-13'],
   ['26 발주 상태', '/orders/:id', OrderStatusPage, 'UF-13'],
   ['26-1 직접 주문 등록', '/orders/:id/direct', DirectOrderPage, 'UF-13'],
   ['27 입고 확인', '/receiving', ReceivingPage, 'UF-14'],
@@ -131,17 +132,20 @@ export const ROUTES = [
   ['43-3 비용 관리', '/sales/costs/manage', CostManagePage, 'UF-18'],
   ['43-4 비용 수정', '/sales/costs/:expenseId/edit', CostEditPage, 'UF-18'],
   ['43-5 급여 합계 나누기', '/sales/costs/:expenseId/payroll', CostPayrollPage, 'UF-18'],
-  ['44 혜택 성과', '/sales/promotions', PromotionPerformancePage, 'UF-08'],
+  ['44 쿠폰 관리', '/sales/promotions', PromotionPerformancePage, 'UF-08'],
   ['45 금융 · 매출', '/finance', SalesPage, 'UF-17'],
   ['45-1 금융 · 자금', '/finance/funds', FinancePage, '목업'],
-  ['46 혜택 만들기', '/benefits', PromotionHubPage, 'UF-07'],
-  ['46-1 혜택 성과', '/benefits/performance', PromotionPerformancePage, 'UF-08'],
+  ['46 쿠폰 생성', '/benefits', PromotionHubPage, 'UF-07'],
+  ['46-2 쿠폰 직접 등록', '/benefits/create', CouponCreatePage, '화면 시연'],
+  ['46-1 쿠폰 관리', '/benefits/performance', PromotionPerformancePage, 'UF-08'],
   ['51 설정', '/settings', SettingsPage, 'UF-02'],
   ['52 매장 정보', '/settings/store', StoreInfoPage, 'UF-02'],
   ['52-1 회원 정보', '/settings/member', MemberInfoPage, 'UF-02'],
-  ['53 연동 관리', '/settings/integrations', IntegrationsPage, 'UF-03'],
+  ['53 POS 서비스 연동', '/settings/integrations', IntegrationsPage, 'UF-03'],
   ['53-1 POS 메뉴 연결', '/settings/integrations/pos-menus', PosMenuMappingPage, 'UF-04'],
-  ['54 프로모션 운영 설정', '/settings/promotion', PromotionSettingsPage, 'UF-07'],
+  ['53-2 외부 쇼핑몰 연동', '/settings/integrations/malls', MallIntegrationsPage, 'UF-13'],
+  ['53-3 쇼핑몰 연결 콜백', '/settings/integrations/malls/:mallKey/callback', MallConnectCallbackPage, 'UF-13'],
+  ['54 쿠폰 운영 설정', '/settings/promotion', PromotionSettingsPage, 'UF-07'],
   ['55 알림 설정', '/settings/notifications', NotificationSettingsPage, 'UF-11'],
   ['56 민감 정보 잠금', '/settings/lock', LockSettingsPage, 'UF-02'],
   ['57 잠금 화면', '/lock', LockScreenPage, 'UF-02'],

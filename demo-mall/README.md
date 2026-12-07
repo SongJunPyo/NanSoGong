@@ -1,0 +1,96 @@
+# demo-mall (새벽곳간 · 한바구니)
+
+난소공의 AI 발주(Playwright 실행기)가 실제로 접속해 주문할 **시연용 가상 쇼핑몰**이다. 코드 하나로 쇼핑몰 두 개를 만든다. 빌드할 때 환경변수 `NEXT_PUBLIC_MALL` 로 고른다.
+
+| 쇼핑몰 | `NEXT_PUBLIC_MALL` | 참고한 곳 | 성격 | 로컬 주소 | 배포 주소 (Vercel 프로젝트) |
+|---|---|---|---|---|---|
+| 새벽곳간 | (없음) | 컬리 ([분석](docs/kurly-analysis.md)) | 직매입 · 새벽배송. 배송비 한 가지 규칙 (3,000원, 4만 원 이상 무료) | http://localhost:3100 | https://saebyeok-mall-lilac.vercel.app (`saebyeok-mall`) |
+| 한바구니 | `hanbaguni` | 11번가 ([분석](docs/11st-analysis.md)) | 오픈마켓. **판매자 6곳**, 판매자별 배송비 · 도착일, 같은 상품을 여러 판매자가 판매, 광고 상품 | http://localhost:3200 | https://hanbaguni-mall.vercel.app (`hanbaguni-mall`) |
+
+- 참고한 곳의 이름 · 로고 · 색 · 글꼴 · 상품 사진은 쓰지 않는다. 구조와 흐름만 따른다.
+- 실제 결제 · 배송은 없다. 결제수단은 선택만 하고, 결제 화면에서 승인 버튼을 누르면 결제 완료가 된다.
+- 상품: 카페 재료 10종(우유 · 원두 · 딸기 · 휘핑크림 · 바닐라시럽 · 버터 · 계란 · 크림치즈 · 콜드브루 · 아이스티) × 10개 ([src/data/products.js](src/data/products.js)). 한바구니는 상품마다 판매자 1곳 + 재료별 앞쪽 3개 상품은 판매자 3곳이 팔아서 160개다.
+- 시연 계정: `cafe01` / `demo1234` (두 쇼핑몰 같음)
+
+## 실행
+
+```bash
+cd demo-mall
+npm ci
+npm run dev                # 새벽곳간 http://localhost:3100
+npm run dev:hanbaguni      # 한바구니 http://localhost:3200 (동시에 띄워도 된다)
+npm run build              # 새벽곳간 배포 전 확인
+npm run build:hanbaguni    # 한바구니 배포 전 확인
+npm test                   # 단위 테스트 (장바구니 합치기 · 결제 수량 빼기 · returnUrl 검증 · 연결 토큰, node:test)
+```
+
+## 구조
+
+| 위치 | 내용 |
+|---|---|
+| [src/mall/config.js](src/mall/config.js) | 쇼핑몰 고르기 (`MALL_ID` · 이름 · 기본 결제수단) |
+| [src/app/globals.css](src/app/globals.css) | 색 · 글꼴. 한바구니는 `:root[data-mall='hanbaguni']` 에서 같은 색 이름의 값만 바꾼다 |
+| `src/app/`, `src/components/` | 새벽곳간 화면 + 두 쇼핑몰이 같이 쓰는 화면 (장바구니 · 주문서 · 결제 · 마이페이지) |
+| [src/malls/hanbaguni/](src/malls/hanbaguni/) | 한바구니 전용 화면 (머리말 · 메인 · 검색 목록형 · 상품 상세 · 로그인) |
+| [src/lib/store.js](src/lib/store.js) | 가짜 백엔드 (회원 · 장바구니 · 주문서 · 주문). 배송비는 판매자별로 계산해서 더한다 |
+| [src/lib/connectToken.js](src/lib/connectToken.js), `src/app/api/connect/` | 난소공 연결 서명 토큰 · 서버 API (code 발급 · 토큰 교환 · 토큰 확인) |
+
+## 화면과 주소 (두 쇼핑몰 같음)
+
+| 화면 | 주소 | 비고 |
+|---|---|---|
+| 메인 | `/main` | |
+| 검색 | `/search?sword=우유&page=1&sorted_type=price_asc` | 새벽곳간 정렬 `new` · `sales` · `benefit` · `price_asc` · `price_desc`, 필터 `category` · `delivery`<br>한바구니 정렬 `price_asc` · `price_desc` · `review` · `new`, 필터 `benefit=free·fast` · `seller=HB01~HB06` · `category` |
+| 상품 상세 | `/goods/{상품번호}` | 새벽곳간 `51xxxxx`, 한바구니 `61xxxxx`. 옵션 상품: `5100201` · `6100201`(원두 홀빈 · 분쇄)<br>한바구니는 "이 상품, 다른 판매자도 팔아요" 표가 있다 (예: `6100101`) |
+| 장바구니 | `/cart` | 비로그인으로 담고 로그인하면 합쳐진다. 한바구니는 판매자별로 묶고 배송비를 따로 보여 준다 |
+| 로그인 | `/member/login?internalUrl=/cart` | 로그인 뒤 `internalUrl` 로 돌아간다 |
+| 주문서 | `/order/checkout/{checkoutId}` | **사장님에게 보내는 링크.** 로그인 안 했으면 로그인부터, 다른 계정이면 막힘, 30분 뒤 만료. 한바구니 상품 상세의 [구매하기]는 그 상품만 주문서로 바로 간다 |
+| 결제(가짜) | `/order/checkout/process/{toss·kakao-pay·naver-pay·creditcard·phonebill}?orderNo=` | 승인 = 결제 완료, 취소 = 주문서로 |
+| 주문 완료 | `/order/checkout/success?orderNo=` | |
+| 마이페이지 | `/mypage/order` · `/mypage/address` · `/mypage/payment` | 주문 내역 · 배송지 · 기본 결제수단 |
+| 난소공과 연결하기 | `/connect/authorize?client_id=nansogong&redirect_uri=&state=&return_url=` | 사장님이 허락하면 code 를 붙여 난소공으로 돌려보낸다 (#465). 계약은 [contracts/mall-connect](../contracts/mall-connect/README.md) |
+| 연결 토큰 로그인 | `/connect/session#token=…` | 실행기가 연다. 실패하면 제목 "연결이 만료됐어요" |
+
+Playwright가 찾기 쉽도록 버튼 · 입력칸은 화면 문구 그대로 접근성 이름을 가진다 (`getByRole('button', { name: '장바구니 담기' })`, `getByRole('button', { name: /원 주문하기$/ })`).
+
+## 지금 단계의 한계
+
+- 상태(회원 · 장바구니 · 주문서 · 주문)를 **브라우저 저장소(localStorage)** 에 둔다. 같은 브라우저 안에서만 이어진다.
+- 그래서 서버의 Playwright가 만든 주문서 링크를 **사장님 폰에서 열면 아직 보이지 않는다.** 다음 단계에서 [src/lib/store.js](src/lib/store.js)의 함수(`addToCart` · `proceedToCheckout` · `placeOrder` · `completePayment`)를 같은 이름의 `/api` 호출로 바꾸고 DB에 저장해야 한다.
+- 결제 완료 후 `returnUrl` 로 돌려보내기 · 주문 내역 조회 API는 아직 없다. 주문서에는 `returnUrl` 칸만 있다.
+- **난소공 연결(#465)은 DB 없이 서명 토큰으로 한다.** 그래서 다음은 #482(서버 DB) 전까지 막지 못한다.
+  - code 발급 API 는 화면이 보낸 로그인 아이디를 그대로 믿는다 (로그인이 브라우저 저장소라서).
+  - 같은 code 를 5분 안에 다시 쓰는 것, 발급한 연결 토큰을 쇼핑몰이 취소하는 것. 연결 끊기는 난소공이 토큰을 지워 더 넘기지 않는 것으로 한다.
+  - 실행기 브라우저에는 시드 회원(`cafe01`)만 있어서 다른 계정으로는 토큰 로그인이 안 된다.
+
+## 배포 (Vercel)
+
+**`dev` 에 머지되면 자동으로 배포한다.** 개발 중 확인은 로컬(`npm run dev` · `npm run dev:hanbaguni`)에서 한다.
+
+| 항목 | 설정 |
+|---|---|
+| 프로젝트 | 쇼핑몰마다 하나씩: `saebyeok-mall` · `hanbaguni-mall` (같은 저장소 · 같은 폴더, 환경변수만 다름) |
+| Root Directory | `demo-mall` |
+| Production Branch | `dev` |
+| 환경변수 | 한바구니 프로젝트만 `NEXT_PUBLIC_MALL=hanbaguni` |
+| 빌드 조건 | [vercel.json](vercel.json)의 `ignoreCommand`: **`dev` 가 아닌 브랜치는 빌드하지 않는다.** `dev` 도 `demo-mall/` 이 바뀐 머지만 빌드한다 |
+
+새 프로젝트를 처음부터 만들 때:
+
+1. Vercel → **Add New Project** → GitHub 저장소 `NanSoGong` 선택
+2. **Root Directory** 를 `demo-mall` 로 지정 (Framework: Next.js 자동 인식)
+3. 한바구니 프로젝트만 **Environment Variables** 에 `NEXT_PUBLIC_MALL=hanbaguni` 추가
+4. **Settings → Environments → Production → Branch Tracking** 을 `dev` 로 지정
+5. Deploy → `https://<프로젝트명>.vercel.app`
+
+- 급하게 손으로 배포해야 하면: `cd demo-mall && npx vercel link --yes --project <프로젝트> && npx vercel deploy --prod`
+- DB를 붙이면 접속 주소는 Vercel 환경변수에만 둔다 (공개 저장소라 코드에 넣지 않는다).
+- **난소공 연결 환경변수** (두 프로젝트 모두). 앞의 셋 중 하나라도 없으면 `/api/connect/*` 는 503 이다. 기본값은 개발 서버(`npm run dev`)에서만 쓴다. Vercel · `npm run start` 처럼 production 으로 도는 곳은 값을 꼭 넣어야 한다.
+
+  | 이름 | 뜻 | 로컬 기본값 |
+  |---|---|---|
+  | `CONNECT_SIGNING_KEY` | code · 연결 토큰 서명 키 (`openssl rand -base64 32`) | `local-connect-signing-key` |
+  | `NANSOGONG_CLIENT_SECRET` | 난소공 서버와 나눠 가진 비밀값. 난소공 `MALL_CONNECT_CLIENT_SECRET` 과 같은 값 | `local-mall-connect-secret` |
+  | `NANSOGONG_REDIRECT_URIS` | 돌려보낼 수 있는 난소공 콜백 주소 (쉼표로 여럿, 정확히 같아야 함). 결제 후 돌아갈 주소도 이 주소들의 출처만 받는다 | `http://localhost:5173/settings/integrations/malls/{saebyeok,hanbaguni}/callback` |
+  | `CONNECT_TOKEN_TTL_HOURS` | 연결 기간 (선택) | `168` (7일) |
+- 검색엔진 수집은 막아 두었다 (`robots: noindex`).

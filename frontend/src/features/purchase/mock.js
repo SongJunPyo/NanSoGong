@@ -18,7 +18,7 @@ export const orderRecommendation = {
       arrive: '11.27',
       arriveDays: 1, // 기준일(11.26)에서 며칠 뒤 도착 — 승인하면 재고의 '입고 예정'에 쓴다
       price: 33600,
-      // 추천 이유 (예상 판매 기반, 시연 값) — 발주 목록의 '발주 추천'에 한 줄로 보여 준다
+      // 추천 이유 (예상 판매 기반, 시연 값) — 발주 현황의 '발주 추천'에 한 줄로 보여 준다
       reason: '라떼류 예상 판매 하루 46잔 · 남은 재고 1.5일 치',
     },
     {
@@ -113,7 +113,7 @@ export const priceCompare = {
   },
 }
 
-// 26-0 발주 목록
+// 26-0 발주 현황
 //   group : 탭 분류 — progress(진행 중) | done(완료) | issue(실패·확인 필요: 사장님이 손써야 함)
 export const orders = [
   // 진행 중 발주는 inventory/mock 의 incoming 과 맞춘다 (재고 카드가 '입고 예정'으로 보여 중복 주문을 막는다)
@@ -149,25 +149,9 @@ export const deliveries = [
   { id: 'd-o4', orderId: 'o4', itemId: 'financier', name: '휘낭시에', ordered: 20, expiresAt: '2026-12-01' },
 ]
 
-// 24-6 ~ 24-10 AI 대신 주문 (UF-13 2C) — 11.23 실제 쿠팡 테스트 화면을 바탕으로 만든 예시
+// 24-7 ~ 24-10 AI 대신 주문 (UF-13 2C) — 11.23 실제 쿠팡 테스트 화면을 바탕으로 만든 예시
 // 실제 서비스에서는 사장님 휴대폰의 에이전트가 쇼핑몰 화면을 조작하고, 단계가 끝날 때마다 서버로 상태를 보낸다
 // 🚨 로그인 · 결제 비밀번호 · 카드 정보는 앱 서버로 보내지 않는다 (사장님 기기에만 둔다)
-export const agentOrderSettings = {
-  malls: [
-    { id: 'coupang', name: '쿠팡', sub: '쿠팡비즈 계정 · 휴대폰에서 로그인됨', connected: true },
-    { id: 'naver', name: '네이버 쇼핑', sub: '네이버페이 · 스마트스토어', connected: false },
-  ],
-  alwaysApprove: true,
-  autoApproveLimit: 50000, // 켜면 1회 이 금액 이하 · 지정 품목은 승인 알림 없이 결제
-  autoApproveOn: false,
-  stopRules: [
-    '가격이 추천가보다 10% 넘게 올랐을 때',
-    '품절이라 다른 상품을 골라야 할 때',
-    '최소 주문 금액·배송비 안내가 뜰 때',
-    '배송지가 매장 주소와 다를 때',
-  ],
-}
-
 export const agentOrder = {
   mall: 'coupang',
   query: '우유 1L 12개',

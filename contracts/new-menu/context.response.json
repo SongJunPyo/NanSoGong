@@ -27,6 +27,11 @@
       "recipe": []
     }
   ],
+  "categories": [
+    { "name": "커피", "group": "DRINK" },
+    { "name": "음료", "group": "DRINK" },
+    { "name": "디저트", "group": "FOOD" }
+  ],
   "sales": {
     "from": "2026-11-02",
     "to": "2026-11-29",

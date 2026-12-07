@@ -18,7 +18,7 @@ from app.models.new_menu import MenuSuggestContext, TrendResult
 from app.models.recipe import ContextItem, RecipeContext
 from app.tracing import REDACTED, Tracing, make_client, mask, tracing_from_settings
 from app.worker import missing_settings
-from tests import purchase_fakes
+from tests import purchase_item_fakes
 from tests.fakes import GOOD_DRAFT, NEW_MENU_DRAFT, VALID, FakeSpring, FakeWriter
 
 PHONE = "010-1234-5678"
@@ -206,7 +206,7 @@ def test_root_run_carries_tag_and_job_metadata(registry, checkpointer, recording
     assert root["name"] == "RECIPE_DRAFT"
     assert root["tags"] == ["recipe"]
     metadata = root["extra"]["metadata"]
-    assert (metadata["jobId"], metadata["workflowKey"], metadata["graphVersion"]) == (7, "MENU:7", "recipe-draft/12")
+    assert (metadata["jobId"], metadata["workflowKey"], metadata["graphVersion"]) == (7, "MENU:7", "recipe-draft/13")
 
 
 def test_nothing_sensitive_reaches_langsmith(registry, checkpointer, recording, monkeypatch):
@@ -261,20 +261,26 @@ def test_seller_names_do_not_reach_langsmith_from_purchase_job(registry, checkpo
     # 발주 제안은 상품 조회 결과 · 계획 · 제안에 판매자 이름이 지나간다 (개인 판매자면 실명일 수 있다)
     tracing, client = recording
     registry.accept(
-        JobAccept(job_id=9, job_type=JobType.PURCHASE_SUGGEST, workflow_key="purchase:store:1:supplier:3:0", input={})
+        JobAccept(job_id=9, job_type=JobType.PURCHASE_SUGGEST, workflow_key="purchase:store:1:item:21:0", input={})
     )
-    spring = purchase_fakes.FakeSpring(
-        {"P-1001": purchase_fakes.COFFEE, "P-1002": purchase_fakes.MILK}, [purchase_fakes.VALID]
+    keyword = purchase_item_fakes.KEYWORD
+    spring = purchase_item_fakes.FakeItemSpring(
+        products={"main": {                                     # 지정 상품 품절 → 같은 쇼핑몰의 다른 판매자 상품이 대안이다
+            "P-1001": purchase_item_fakes.lookup("P-1001", **purchase_item_fakes.OUT_OF_STOCK),
+            "P-2001": purchase_item_fakes.lookup("P-2001", name="산토스 원두 1kg 실속", sellerName="가나다 로스터리"),
+        }},
+        searches={"main": {keyword: purchase_item_fakes.search(keyword, purchase_item_fakes.summary("P-2001"))}},
     )
-    handlers = {JobType.PURCHASE_SUGGEST: PurchaseSuggestHandler(spring, purchase_fakes.FakePicker())}
+    handlers = {JobType.PURCHASE_SUGGEST: PurchaseSuggestHandler(spring, purchase_item_fakes.FakePicker([["P-2001"]]))}
 
     Worker(registry, handlers, spring, checkpointer, "worker-a", tracing).run_once()
     tracing.flush()
 
-    sellers = {item["sellerName"] for item in spring.saved[0].payload["items"]}
-    assert sellers == {purchase_fakes.COFFEE.data.seller_name, "가나다 유업"}      # 제안에는 그대로 저장된다
+    # 조회 결과(지정 상품 · 대안) · 검색 결과에 나온 판매자 셋. 제안에는 대안의 판매자가 그대로 저장된다
+    sellers = {purchase_item_fakes.lookup("P-1001").data.seller_name, "가나다 로스터리", purchase_item_fakes.summary("P-2001")["sellerName"]}
+    assert {candidate["sellerName"] for candidate in spring.saved[0].payload["candidates"]} == {"가나다 로스터리"}
     sent = json.dumps(client.sent, ensure_ascii=False)
-    assert "우유 1L x 10개" in sent                                # 노드 입출력이 실제로 추적됐다
+    assert "산토스 원두 1kg 실속" in sent                          # 노드 입출력이 실제로 추적됐다
     assert not any(seller in sent for seller in sellers)
     root = next(run for run in client.sent if run.get("parent_run_id") is None and run.get("tags"))
     assert (root["name"], root["tags"]) == ("PURCHASE_SUGGEST", ["purchase-suggest"])

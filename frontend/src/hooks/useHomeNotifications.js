@@ -5,6 +5,7 @@ import { toast } from '@/components/ui/toast'
 import { useStockSummaries } from '@/features/inventory/queries'
 import { useAuthStore } from '@/store/useAuthStore'
 import { useStoreSelection } from '@/store/useStoreSelection'
+import { isSetSuggestion } from '@/utils/suggestion'
 import {
   isWeeklyCount, loadNotificationState, notificationStateKey, pruneNotificationState, saveNotificationState, toNotification,
 } from '@/utils/notifications'
@@ -35,7 +36,7 @@ export function useHomeNotifications() {
     enabled: ready,
     refetchInterval: REFRESH_MS,
   })
-  const suggestions = useMemo(() => query.data?.content ?? [], [query.data])
+  const suggestions = useMemo(() => (query.data?.content ?? []).filter((suggestion) => !isSetSuggestion(suggestion)), [query.data])
   const hasWeekly = suggestions.some(isWeeklyCount)
   const stocks = useStockSummaries({ enabled: hasWeekly })
 
