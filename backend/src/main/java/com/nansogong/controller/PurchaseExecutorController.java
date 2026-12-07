@@ -3,7 +3,9 @@ package com.nansogong.controller;
 import com.nansogong.dto.MallSessionToken;
 import com.nansogong.dto.PurchaseCommandTokenClaims;
 import com.nansogong.dto.PurchaseMallSessionResponse;
+import com.nansogong.exception.PurchaseCommandFinishedException;
 import com.nansogong.service.IntegrationMallConnectService;
+import com.nansogong.service.PurchaseCommandTokenService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,11 +22,19 @@ import org.springframework.web.bind.annotation.RestController;
 public class PurchaseExecutorController {
 
     private final IntegrationMallConnectService mallConnectService;
+    private final PurchaseCommandTokenService commandTokens;
 
-    /** 쇼핑몰 연결 토큰. 연결 없음 · 끊음 409 MALL_AUTH_REQUIRED, 만료 409 MALL_SESSION_EXPIRED (실행기는 NEEDS_AUTH 로 보고) */
+    /**
+     * 쇼핑몰 연결 토큰 + 명령 확인 칸. 결과를 받은 명령 409 COMMAND_FINISHED, 연결 없음 · 끊음 409 MALL_AUTH_REQUIRED,
+     * 만료 409 MALL_SESSION_EXPIRED (실행기는 NEEDS_AUTH 로 보고)
+     */
     @GetMapping("/mall-session")
     public PurchaseMallSessionResponse mallSession(@AuthenticationPrincipal PurchaseCommandTokenClaims claims) {
+        if (commandTokens.isFinished(claims.commandId())) {
+            throw new PurchaseCommandFinishedException();
+        }
         MallSessionToken token = mallConnectService.sessionTokenFor(claims.storeId(), claims.mallKey());
-        return new PurchaseMallSessionResponse(claims.commandId(), claims.mallKey(), token.accessToken(), token.expiresAt());
+        return new PurchaseMallSessionResponse(claims.commandId(), claims.storeId(), claims.commandType(), claims.commandExpiresAt(),
+                claims.mallKey(), token.accessToken(), token.expiresAt());
     }
 }
