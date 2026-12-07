@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.MenuCostResponse;
 import com.nansogong.service.MenuCostService;
 import lombok.RequiredArgsConstructor;
@@ -26,6 +27,6 @@ public class MenuCostController {
     @GetMapping
     public MenuCostResponse cost(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long menuId,
                                  @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime at) {
-        return menuCostService.getCost(Long.valueOf(jwt.getSubject()), storeId, menuId, at == null ? null : at.toInstant());
+        return menuCostService.getCost(LoginMember.id(jwt), storeId, menuId, at == null ? null : at.toInstant());
     }
 }

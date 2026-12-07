@@ -7,7 +7,6 @@
 - 모델이 적은 이유(reason)는 실행기에 보내지도 기록하지도 않는다. 수동 확인(tests/manual)에서 보여 주려고 마지막 것만 들고 있다
 """
 
-from langchain_core.exceptions import ModelRefusalError, OutputParserException
 from langchain_core.language_models import BaseChatModel
 from pydantic import ValidationError
 
@@ -15,6 +14,7 @@ from app.browser_loop import StepPickError
 from app.models.base import CamelModel
 from app.models.browser import BrowserAction, BrowserRequest
 from app.prompts import render
+from app.structured_output import StructuredOutput
 
 NO_NOTES = "없음"
 MAX_REASON = 200
@@ -44,20 +44,13 @@ class LlmStepPicker:
     """LLM 구조화 출력으로 다음 행동을 받는다. 테스트에서는 가짜 모델만 쓴다 (실제 모델 = 과금)."""
 
     def __init__(self, chat_model: BaseChatModel, format_errors: tuple[type[Exception], ...] = ()):
-        self._structured = chat_model.with_structured_output(StepChoice, method="json_schema")
-        # ValueError: 구조화 출력 파서가 결과를 못 찾을 때 (ValidationError · OutputParserException 도 ValueError 다)
-        self._format_errors = (ValueError, OutputParserException, ModelRefusalError, *format_errors)
+        self._structured = StructuredOutput(chat_model, StepChoice, format_errors)
         self.last_reason: str | None = None
 
     def pick(self, goal: str, page: str, notes: list[str], done: list[str]) -> BrowserRequest:
         prompt = build_step_prompt(goal, page, notes, done)  # 프롬프트 파일 오류가 형식 오류로 숨지 않게 try 밖에서 만든다
         self.last_reason = None
-        try:
-            choice = self._structured.invoke(prompt)
-        except self._format_errors as exc:
-            raise StepPickError("모델 출력이 다음 행동 형식에 맞지 않습니다") from exc
-        if not isinstance(choice, StepChoice):          # 응답 없음(None) · 모델 객체가 아닌 값
-            raise StepPickError("모델이 다음 행동을 돌려주지 않았습니다")
+        choice = self._structured.invoke(prompt, StepPickError, "모델 출력이 다음 행동 형식에 맞지 않습니다", "모델이 다음 행동을 돌려주지 않았습니다", strict=True)
         self.last_reason = choice.reason[:MAX_REASON]
         try:
             # 쓰지 않는 칸에 빈 글을 넣는 모델이 있어 빈 글은 null 로 본다. 그 밖의 계약 위반은 다시 묻는다

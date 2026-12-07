@@ -24,7 +24,6 @@ from datetime import UTC, date, datetime, timedelta, timezone
 from enum import StrEnum
 from typing import Any, Protocol, TypedDict
 
-from langchain_core.exceptions import ModelRefusalError, OutputParserException
 from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
@@ -33,6 +32,7 @@ from app.clients.spring import SpringClient
 from app.models.coupon import CouponCondition, CouponContext, CouponValidation, TimeRange
 from app.models.suggestion import SuggestionSave
 from app.prompts import render
+from app.structured_output import StructuredOutput
 from app.tracing import TRACE_ID_KEY
 
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
@@ -223,18 +223,11 @@ class LlmConditionWriter:
     """
 
     def __init__(self, chat_model: BaseChatModel, format_errors: tuple[type[Exception], ...] = ()):
-        self._structured = chat_model.with_structured_output(CouponCondition, method="json_schema")
-        # ValueError: 구조화 출력 파서가 결과를 못 찾을 때 (ValidationError · OutputParserException 도 ValueError 다)
-        self._format_errors = (ValueError, OutputParserException, ModelRefusalError, *format_errors)
+        self._structured = StructuredOutput(chat_model, CouponCondition, format_errors)
 
     def write(self, context, previous=None, validation=None, today=None, request=None) -> CouponCondition:
         prompt = build_prompt(context, previous, validation, today, request)   # 프롬프트 파일 오류가 형식 오류로 숨지 않게 try 밖에서 만든다
-        try:
-            condition = self._structured.invoke(prompt)
-        except self._format_errors as exc:
-            raise ConditionGenerationError("모델 출력이 쿠폰 조건 형식에 맞지 않습니다") from exc
-        if condition is None:
-            raise ConditionGenerationError("모델이 쿠폰 조건을 돌려주지 않았습니다")
+        condition = self._structured.invoke(prompt, ConditionGenerationError, "모델 출력이 쿠폰 조건 형식에 맞지 않습니다", "모델이 쿠폰 조건을 돌려주지 않았습니다")
         return condition
 
 

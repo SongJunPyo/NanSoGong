@@ -1,13 +1,12 @@
+import { storePath } from './store-path.js'
+
 /**
  * 품목 · 재고의 HTTP 계약 (UF-09 ~ 11, 구현-3-1 · 3-2 · 3-4 · 3-6). 서버: InventoryItemController · InventoryStockController.
  * 수량은 모두 관리 단위(unit: G · ML · EA)다. 구매 단위 → 관리 단위 환산은 화면이 입력하는 순간 한다 (frontend.md 재고 수량 입력).
  * 오류는 서버 { code, message } 를 그대로 넘긴다 (client.js 가 err.message · err.status · err.code 로 만든다).
  */
 export function createInventoryApi(request) {
-  const store = (storeId) => {
-    if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
-    return `/stores/${encodeURIComponent(storeId)}`
-  }
+  const store = storePath
   const items = (storeId) => `${store(storeId)}/inventory-items`
   const item = (storeId, itemId) => `${items(storeId)}/${encodeURIComponent(itemId)}`
   const json = (method, body, headers) => ({ method, body: JSON.stringify(body), ...(headers ? { headers } : {}) })

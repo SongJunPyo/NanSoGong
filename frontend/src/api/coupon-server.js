@@ -1,4 +1,6 @@
 import { cashflowRangeError } from '../utils/cashflow.js'
+import { storePath } from './store-path.js'
+import { createAgentApi } from './agent-server.js'
 
 export const COUPON_PAGE_SIZE = 10
 
@@ -7,21 +9,19 @@ export const COUPON_PAGE_SIZE = 10
  * 조회는 #212의 계약만 사용한다. 사용 한도나 발행 계획으로 실적을 만들어 채우지 않는다.
  */
 export function createCouponApi(request) {
+  const agentApi = createAgentApi(request)
   const path = (storeId, range, couponId) => {
-    if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
+    const store = storePath(storeId)
     const error = cashflowRangeError(range)
     if (error) throw new Error(error)
-    const base = `/stores/${encodeURIComponent(storeId)}/coupons`
+    const base = `${store}/coupons`
     return couponId == null ? base : `${base}/${encodeURIComponent(couponId)}`
   }
   const pageParams = (range, page, size) => {
     if (!Number.isInteger(page) || page < 0 || !Number.isInteger(size) || size < 1 || size > 100) throw new Error('조회 페이지를 확인해 주세요.')
     return new URLSearchParams({ from: range.from, to: range.to, page, size })
   }
-  const store = (storeId) => {
-    if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
-    return `/stores/${encodeURIComponent(storeId)}`
-  }
+  const store = storePath
   const id = (value, message) => {
     if (value == null || value === '') throw new Error(message)
     return encodeURIComponent(value)
@@ -43,15 +43,15 @@ export function createCouponApi(request) {
 
     // ---- AI 쿠폰 추천 · 결정 (#151 · #226). 진행 · 결과는 공통 AI 작업 · 제안 조회로 읽는다 ----
     startSuggestion: (storeId) => request(`${store(storeId)}/coupons/suggestion-jobs`, { method: 'POST' }),
-    getAgentJob: (storeId, jobId, { signal } = {}) => request(`${store(storeId)}/agent/jobs/${id(jobId, '조회할 작업이 없어요.')}`, { signal }),
+    getAgentJob: (storeId, jobId, { signal } = {}) => agentApi.getJob(storeId, jobId, { signal, missing: '조회할 작업이 없어요.' }),
     /** 쿠폰 추천 목록 (서버 정렬 그대로). statuses 를 비우면 대체된 옛 버전만 빼고 모두 */
     getSuggestions: (storeId, { statuses = [], size = 20 } = {}, { signal } = {}) => {
       const params = new URLSearchParams({ type: 'COUPON', page: 0, size })
       statuses.forEach((status) => params.append('status', status))
-      return request(`${store(storeId)}/agent/suggestions?${params}`, { signal })
+      return agentApi.getSuggestions(storeId, params, { signal })
     },
     getSuggestion: (storeId, suggestionId, { signal } = {}) =>
-      request(`${store(storeId)}/agent/suggestions/${id(suggestionId, '조회할 추천을 선택해 주세요.')}`, { signal }),
+      agentApi.getSuggestion(storeId, suggestionId, { signal, missing: '조회할 추천을 선택해 주세요.' }),
     /** 다시 추천 요청 (#195): 바꾸고 싶은 점 1 ~ 300자. 새 AI 작업(202)을 돌려준다 */
     regenerate: (storeId, suggestionId, wish) => {
       const text = wish?.trim() ?? ''

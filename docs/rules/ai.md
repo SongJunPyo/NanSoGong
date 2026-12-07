@@ -258,6 +258,7 @@ AI 작업(LangGraph 그래프 · 모델 호출 · 도구 · 프롬프트 · 수�
 - 기본 LLM은 Claude다. Python 워커만 내 PC 테스트용으로 OpenAI를 고를 수 있다 (`AI_PROVIDER=openai` · `OPENAI_API_KEY` · `OPENAI_MODEL`, [ai/README.md](../../ai/README.md)). `AI_MODEL` 은 Spring과 같이 읽으므로 Claude 모델 이름만 넣는다.
   - 그래프는 특정 회사에 묶지 않고 `BaseChatModel` 로만 부른다. 회사별 차이(SDK 재시도 횟수 · 형식 실패 오류)는 `ai/app/worker.py` 가 정한다. 재시도 횟수는 작업 기한 안에 끝나도록 회사별로 둔다.
   - OpenAI(`gpt-5-nano`)도 초안 출력 형식(`RecipeDraft`, json_schema 구조화 출력)을 받아들인다.
+  - 구조화 출력은 공용 `StructuredOutput`(`ai/app/structured_output.py`)으로 받는다. 형식 오류 · 모델 거절 · 빈 응답만 기능별 생성 오류로 바꾸고, 네트워크 · API 오류는 그대로 올린다. 그래프마다 같은 처리를 복사하지 않는다.
 - 연결 확인 API는 `/api/ping` 에 넣지 않는다.
 - 테스트에서는 실제 모델을 호출하지 않는다 (과금). 가짜 모델 · 가짜 실행기를 쓴다. 가짜 실행기는 `ai/tests/fake_executor.py`(주문서 · 주문을 기억하는 메모리 쇼핑몰), 수동 확인은 [목업 쇼핑몰](../../mock/README.md#목업-쇼핑몰)과 데모 쇼핑몰(`demo-mall/`)을 쓴다.
 

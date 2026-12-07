@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.AgentJobResponse;
 import com.nansogong.dto.AgentSuggestionResponse;
 import com.nansogong.dto.PurchaseDecisionRequest;
@@ -42,7 +43,7 @@ public class PurchaseSuggestController {
                     + "새로 시작한 작업이 하나라도 있으면 202, 아니면 200. 없는 품목 · 사용 중지 품목은 404.")
     public ResponseEntity<PurchaseSuggestStartResponse> start(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                               @Valid @RequestBody PurchaseSuggestStartRequest request) {
-        PurchaseSuggestStartResponse response = purchaseSuggestService.start(Long.valueOf(jwt.getSubject()), storeId, request);
+        PurchaseSuggestStartResponse response = purchaseSuggestService.start(LoginMember.id(jwt), storeId, request);
         boolean created = response.started().stream().anyMatch(PurchaseSuggestStartResponse.Started::created);
         return ResponseEntity.status(created ? HttpStatus.ACCEPTED : HttpStatus.OK).body(response);
     }
@@ -55,7 +56,7 @@ public class PurchaseSuggestController {
     public ResponseEntity<AgentSuggestionResponse> edit(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                         @PathVariable Long suggestionId, @Valid @RequestBody PurchaseEditRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(purchaseSuggestService.edit(Long.valueOf(jwt.getSubject()), storeId, suggestionId, request));
+                .body(purchaseSuggestService.edit(LoginMember.id(jwt), storeId, suggestionId, request));
     }
 
     @PostMapping("/suggestions/{suggestionId}/regenerations")
@@ -65,7 +66,7 @@ public class PurchaseSuggestController {
     public ResponseEntity<AgentJobResponse> regenerate(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                        @PathVariable Long suggestionId) {
         return ResponseEntity.status(HttpStatus.ACCEPTED)
-                .body(purchaseSuggestService.regenerate(Long.valueOf(jwt.getSubject()), storeId, suggestionId));
+                .body(purchaseSuggestService.regenerate(LoginMember.id(jwt), storeId, suggestionId));
     }
 
     @PostMapping("/suggestions/{suggestionId}/decisions")
@@ -76,7 +77,7 @@ public class PurchaseSuggestController {
                     + "후보의 거래처가 없어졌거나 단골 가게로 바뀌었거나, 도착 예정일이 지났거나, 추천안 내용을 읽을 수 없으면 승인 409.")
     public ResponseEntity<PurchaseDecisionResponse> decide(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                            @PathVariable Long suggestionId, @Valid @RequestBody PurchaseDecisionRequest request) {
-        PurchaseApprovalService.Decided decided = purchaseApprovalService.decide(Long.valueOf(jwt.getSubject()), storeId, suggestionId, request);
+        PurchaseApprovalService.Decided decided = purchaseApprovalService.decide(LoginMember.id(jwt), storeId, suggestionId, request);
         return ResponseEntity.status(decided.created() ? HttpStatus.CREATED : HttpStatus.OK).body(decided.response());
     }
 }

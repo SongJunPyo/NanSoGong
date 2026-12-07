@@ -1,5 +1,6 @@
 package com.nansogong.controller;
 
+import com.nansogong.common.LoginMember;
 import com.nansogong.dto.CouponSettingsRequest;
 import com.nansogong.dto.CouponSettingsResponse;
 import com.nansogong.service.CouponSettingsService;
@@ -25,13 +26,13 @@ public class CouponSettingsController {
     @GetMapping
     @Operation(summary = "쿠폰 운영 설정 조회", description = "저장한 적이 없으면 configured=false 와 기본값(재조정 한도 2)을 줍니다.")
     public CouponSettingsResponse get(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
-        return couponSettingsService.get(Long.valueOf(jwt.getSubject()), storeId);
+        return couponSettingsService.get(LoginMember.id(jwt), storeId);
     }
 
     @PutMapping
     @Operation(summary = "쿠폰 운영 설정 저장", description = "통째로 바꿉니다. 다음 AI 쿠폰 추천부터 이 기준을 씁니다.")
     public CouponSettingsResponse update(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                          @Valid @RequestBody CouponSettingsRequest request) {
-        return couponSettingsService.update(Long.valueOf(jwt.getSubject()), storeId, request);
+        return couponSettingsService.update(LoginMember.id(jwt), storeId, request);
     }
 }

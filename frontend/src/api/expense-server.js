@@ -1,9 +1,7 @@
 import { cashflowRangeError } from '../utils/cashflow.js'
+import { storePath } from './store-path.js'
 
-const path = (storeId) => {
-  if (!storeId) throw new Error('매장을 먼저 선택해 주세요.')
-  return `/stores/${encodeURIComponent(storeId)}/sales/expenses`
-}
+const path = (storeId) => `${storePath(storeId)}/sales/expenses`
 const monthParts = (month) => {
   if (!/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(month ?? '')) throw new Error('확인할 월을 선택해 주세요.')
   return month.split('-').map(Number)
