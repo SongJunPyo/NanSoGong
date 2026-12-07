@@ -690,7 +690,7 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계와 끝내 안 온 수량의 정리
 AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. 화면 API는 `/api/stores/{storeId}/menus/new-menu-suggestions` (시작 · 목록 · 상세 · `…/{suggestionId}/menus` 메뉴 추가하기)와 `/menus/settings` (목표 원가율)이다. Python 과 주고받는 모양은 [계약 예시](../../contracts/new-menu/README.md)에 있다.
 
 1. 작업은 `NEW_MENU_SUGGEST`, 업무 키 `new-menu:store:{storeId}` 로 시작한다 (매장당 진행 중 하나, 같은 업무가 진행 중이면 그 작업을 200). 입력은 모두 선택이고 작업 입력에 칸마다 따로 담는다 ([계약 예시](../../contracts/new-menu/README.md#작업-입력-jobinputjson)).
-   - `focus`: 하고 싶은 말 (앞뒤 공백을 지운 100자 안, 비면 `null`).
+   - `focus`: 요청사항 (앞뒤 공백을 지운 100자 안, 비면 `null`).
    - `direction`: `STOCK`(남은 재료 먼저 쓰기) · `TREND`(요즘 뜨는 메뉴). 없으면 `focus` 만 받는 이전 방식이고, 다른 칸을 보내면 400 이다.
    - `menuGroup`: `DRINK` · `FOOD`. `direction` 이 있으면 필수다.
    - `STOCK`: `itemIds` 1~3개 필수. 중복 없이, 이 매장의 사용 중 원재료(`INGREDIENT`)만 받는다. 재고가 0 이하로 확인된 품목은 400 이다 (재고를 모르는 품목은 받는다). `keyword` 를 보내면 400.
