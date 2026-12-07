@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { isPhone, isWebUrl, leadTimeProblem, mallPickFrom, mallSearchUrl, nextPurchaseConfig, packFillFrom, parseLeadTime, orderMethodOf, shopFromUrl, shopNameFromUrl, supplierKind, telHref, withRo } from './orderMethod.js'
+import { formatPhoneInput, isPhone, isWebUrl, leadTimeProblem, mallPickFrom, mallSearchUrl, nextPurchaseConfig, packFillFrom, parseLeadTime, orderMethodOf, shopFromUrl, shopNameFromUrl, supplierKind, telHref, withRo } from './orderMethod.js'
 
 const setting = (over) => ({ itemId: 3, defaultSupplierId: 7, supplierName: null, orderChannel: null, contact: null, purchaseConfig: null, ...over })
 
@@ -135,4 +135,18 @@ test('포장 규격 채우기: 새 품목은 관리 단위를 상품에 맞추�
   assert.deepEqual(packFillFrom(pack, { unit: 'ML', unitLocked: true }), { mismatch: true, packLabel: '봉', packPrice: '22000' })
   assert.deepEqual(packFillFrom({ amount: null, unit: null, kind: null, price: 0 }, { unit: 'G', unitLocked: true }), { packPrice: '0' })
   assert.deepEqual(packFillFrom(null, { unit: 'G', unitLocked: true }), {})
+})
+
+test('전화번호는 치는 대로 - 를 넣는다 (#567)', () => {
+  const cases = [
+    ['010', '010'], ['0101', '010-1'], ['0101234', '010-123-4'], ['01012345678', '010-1234-5678'],
+    ['010-1234-5678', '010-1234-5678'], ['010 1234 5678', '010-1234-5678'],
+    ['02', '02'], ['021', '02-1'], ['021234567', '02-123-4567'], ['0212345678', '02-1234-5678'],
+    ['0311234567', '031-123-4567'], ['03112345678', '031-1234-5678'], ['07012345678', '070-1234-5678'],
+    ['15881234', '1588-1234'], ['1588', '1588'], ['050712345678', '0507-1234-5678'],
+    ['010123456789999', '010-1234-56789'], ['', ''], ['+82 10-1234-5678', '+82 10-1234-5678'],
+  ]
+  for (const [input, expected] of cases) assert.equal(formatPhoneInput(input), expected, input)
+  // 만든 번호는 저장 검사(isPhone)를 그대로 통과한다
+  for (const done of ['02-123-4567', '010-1234-5678', '1588-1234', '0507-1234-5678']) assert.ok(isPhone(formatPhoneInput(done)))
 })

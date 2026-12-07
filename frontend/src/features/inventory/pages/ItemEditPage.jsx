@@ -16,7 +16,7 @@ import {
 } from '@/features/inventory/queries'
 import { ITEM_CATEGORIES, ITEM_UNITS, PACK_LABELS, UNIT_LABEL } from '@/features/inventory/display'
 import {
-  isPhone, isWebUrl, leadTimeProblem, mallPickFrom, mallSearchUrl, nextPurchaseConfig, packFillFrom, parseLeadTime, shopNameFromUrl, supplierKind,
+  formatPhoneInput, isPhone, isWebUrl, leadTimeProblem, mallPickFrom, mallSearchUrl, nextPurchaseConfig, packFillFrom, parseLeadTime, shopNameFromUrl, supplierKind,
   withRo,
 } from '@/features/inventory/orderMethod'
 
@@ -834,7 +834,7 @@ function SupplierSheet({ sheet, names, onClose, onSaved }) {
           <TextField label="가게 이름" value={name} onChange={setName} placeholder="예: □□식자재" maxLength={100} autoFocus
             invalid={tried && !!nameProblem} errorId={SHEET_ERROR_ID} />
         )}
-        <TextField label="전화번호" value={phone} onChange={setPhone} placeholder="예: 02-123-4567" maxLength={30} inputMode="tel"
+        <TextField label="전화번호" value={phone} onChange={(v) => setPhone(formatPhoneInput(v))} placeholder="예: 02-123-4567" maxLength={30} inputMode="tel"
           autoFocus={!adding} invalid={tried && !nameProblem && !!phoneProblem} errorId={SHEET_ERROR_ID} />
         <InlineError id={SHEET_ERROR_ID}>{error}</InlineError>
       </div>
