@@ -65,21 +65,25 @@ export default function HomeNotifications({ notifications, unreadCount, onRead, 
       {open && (
         <div
           ref={panel} id="home-notification-panel" role="dialog" aria-label="알림 목록" tabIndex={-1}
-          className="absolute top-[calc(100%+8px)] right-0 z-50 w-[min(360px,calc(100vw-40px))] overflow-hidden rounded-card border border-line bg-white shadow-lg outline-none"
+          className="absolute top-[calc(100%+8px)] right-0 z-50 w-[min(300px,calc(100vw-32px))] overflow-hidden rounded-card border border-line bg-white shadow-lg outline-none"
         >
-          <div className="flex items-center gap-2 border-b border-line px-4 py-3">
-            <h2 className="text-base font-bold text-ink">알림</h2>
-            <span aria-live="polite" className="text-caption font-bold text-woori-blue">읽지 않음 {unreadCount}개</span>
-            <button type="button" disabled={unreadCount === 0 || isSaving} onClick={onReadAll} className="ml-auto text-caption font-bold text-woori-blue disabled:text-ink-mute">모두 읽음</button>
-            {onRemoveRead && (
-              <button type="button" disabled={readCount === 0 || isSaving} onClick={onRemoveRead} className="text-caption font-bold text-ink-sub disabled:text-ink-mute">읽은 알림 지우기</button>
-            )}
-            <button type="button" aria-label="알림 닫기" onClick={() => { setOpen(false); trigger.current?.focus() }} className="rounded p-1 text-ink-sub hover:bg-surface-muted">
-              <X size={18} aria-hidden="true" />
-            </button>
+          <div className="border-b border-line px-3 pt-2 pb-1">
+            <div className="flex items-center gap-2">
+              <h2 className="text-[14px] font-bold text-ink">알림</h2>
+              <span aria-live="polite" className="text-[11px] font-bold text-woori-blue">읽지 않음 {unreadCount}개</span>
+              <button type="button" aria-label="알림 닫기" onClick={() => { setOpen(false); trigger.current?.focus() }} className="ml-auto grid size-8 place-items-center rounded-lg text-ink-sub hover:bg-surface-muted">
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
+            <div className="flex items-center justify-end gap-3">
+              <button type="button" disabled={unreadCount === 0 || isSaving} onClick={onReadAll} className="min-h-8 text-[11px] font-bold text-woori-blue disabled:text-ink-mute">모두 읽음</button>
+              {onRemoveRead && (
+                <button type="button" disabled={readCount === 0 || isSaving} onClick={onRemoveRead} className="min-h-8 text-[11px] font-bold text-ink-sub disabled:text-ink-mute">읽은 알림 지우기</button>
+              )}
+            </div>
           </div>
           {error && <p role="alert" className="px-4 py-2 text-caption text-danger">{error.message}</p>}
-          <ul className="max-h-[min(60dvh,420px)] overflow-y-auto overscroll-contain">
+          <ul className="max-h-[min(168px,calc(100dvh-180px))] overflow-y-auto overscroll-contain">
             {/* 알림 = 이미 일어난 일의 기록. 읽지 않은 긴급만 위에 고정, 나머지는 최근순 */}
             {sortNotificationLog(notifications).map((notification) => {
               // 실행 결과가 있으면 결과(성공 · 부분 성공 …)로, 없으면 중요도로 표시
@@ -87,10 +91,10 @@ export default function HomeNotifications({ notifications, unreadCount, onRead, 
               return (
                 <li key={notification.id} className={`relative border-b border-line last:border-b-0 ${notification.read ? 'bg-white' : 'bg-woori-tint/70'}`}>
                   <details className="group" onToggle={(event) => { if (event.currentTarget.open) onRead(notification.id) }}>
-                    <summary title={notification.title} className="flex min-h-14 cursor-pointer list-none items-center gap-2 px-4 py-3 pr-11 hover:bg-surface-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-woori-blue [&::-webkit-details-marker]:hidden">
+                    <summary title={notification.title} className="flex h-[55px] cursor-pointer list-none items-center gap-2 px-3 py-2 pr-11 hover:bg-surface-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-woori-blue [&::-webkit-details-marker]:hidden">
                       <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${severity.dot}`} />
                       <span className="sr-only">{severity.label}: </span>
-                      <span className={`min-w-0 flex-1 truncate text-label text-ink ${notification.read ? 'font-medium' : 'font-bold'}`}>{notification.title}</span>
+                      <span className={`min-w-0 flex-1 truncate text-[13px] text-ink ${notification.read ? 'font-medium' : 'font-bold'}`}>{notification.title}</span>
                       <ChevronRight size={15} aria-hidden="true" className="shrink-0 text-ink-sub transition-transform group-open:rotate-90" />
                     </summary>
                     <div className="flex flex-col gap-2 px-4 pb-3 pl-8">
@@ -101,7 +105,7 @@ export default function HomeNotifications({ notifications, unreadCount, onRead, 
                   {onRemove && (
                     <button
                       type="button" aria-label={`${notification.title} 알림 지우기`} onClick={() => onRemove(notification.id)}
-                      className="absolute top-1.5 right-1 grid size-10 place-items-center rounded-md text-ink-sub hover:bg-white hover:text-danger focus-visible:outline-2 focus-visible:outline-woori-blue"
+                      className="absolute top-3 right-1.5 grid size-8 place-items-center rounded-md text-ink-sub hover:bg-white hover:text-danger focus-visible:outline-2 focus-visible:outline-woori-blue"
                     >
                       <X size={16} aria-hidden="true" />
                     </button>
