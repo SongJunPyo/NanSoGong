@@ -2,6 +2,7 @@ package com.nansogong.controller;
 
 import com.nansogong.common.LoginMember;
 import com.nansogong.dto.AgentJobResponse;
+import com.nansogong.dto.AgentRunningJobResponse;
 import com.nansogong.service.AgentJobStartService;
 import com.nansogong.service.RecipeDraftService;
 import lombok.RequiredArgsConstructor;
@@ -9,6 +10,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -30,5 +32,11 @@ public class RecipeDraftController {
     public ResponseEntity<AgentJobResponse> request(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long menuId) {
         AgentJobStartService.Started started = recipeDraftService.requestDraft(LoginMember.id(jwt), storeId, menuId);
         return ResponseEntity.status(started.created() ? HttpStatus.ACCEPTED : HttpStatus.OK).body(started.job());
+    }
+
+    /** 이 메뉴의 진행 중인 초안 작업 (#574): { runningJob }, 없으면 null. 진행 상태는 GET …/agent/jobs/{jobId} */
+    @GetMapping("/running-job")
+    public AgentRunningJobResponse running(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long menuId) {
+        return recipeDraftService.runningDraft(LoginMember.id(jwt), storeId, menuId);
     }
 }

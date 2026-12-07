@@ -114,6 +114,7 @@
 | 메뉴 | `RecipeService.versionsOf(storeId, menuId, from, to)` · `versionOf(storeId, versionId)` | 구현-6-9가 제안과 실제 저장을 비교할 때 쓰는 레시피 저장 이력 (#414). 목록은 양끝 포함 저장 시각 범위의 `RecipeVersionSummaryResponse`(버전 번호 · 메뉴/옵션 번호 · 대상 유형 · 저장 시각 · 제안 번호), 저장 시각·번호 오름차순. 상세는 `RecipeVersionDetailResponse`(버전 번호 · 제안 번호 · 그때 저장한 품목/수량/주문 유형 줄, 빈 옵션 저장이면 빈 목록). 기간이 비었거나 `from > to` 면 400. 다른 매장·없는 메뉴/버전은 404. 호출자가 매장 접근 권한을 확인한다. 새 버전 배포가 끝나기 전 저장(마이그레이션 뒤 옛 서버가 받은 저장 포함)은 버전 목록에 없다. 이력은 배포 완료 시각 이후부터 믿는다 |
 | 메뉴 | `MenuSearchTrendService.search(memberId, storeId, MenuSearchTrendRequest)` | 인증된 회원의 매장 권한을 확인하고 메뉴 후보 키워드의 상대 검색 관심도를 조회한다. 결과는 `MenuSearchTrendResponse`이며 원천·목업 여부·수집 시각·조회 기간을 포함한다. AI 제안 생성·메뉴 저장은 하지 않는다 |
 | 에이전트 | `AgentJobStartService.start(storeId, memberId, jobType, workflowKey, requestParams, input)` | AI 작업 시작 (#82) → `Started(AgentJobResponse, created)`. 같은 매장 · 종류 · 업무 키로 진행 중인 작업이 있으면 새로 만들지 않고 그 작업(`created=false`). 작업 행을 먼저 커밋하고 트랜잭션 밖에서 Python `POST /jobs` 에 넘긴다. 접수가 안 되면 작업을 `FAILED`(`error_code`)로 닫고 503(다시 하면 될 수 있음) · 500(Python 이 거절). 그사이 보고가 왔으면 닫지 않고 그 작업을 돌려준다. **트랜잭션 밖에서** 부른다. 매장 권한 · 대상 확인은 부르는 쪽이 한다. 발주 실행(`PURCHASE_EXECUTE`)은 받지 않는다 |
+| 에이전트 | `AgentJobStartService.findActive(storeId, jobType, workflowKey)` · `findRunning(storeId, jobType, workflowKey)` | 같은 매장 · 종류 · 업무 키로 진행 중인 작업 → `Optional<AgentJobResponse>`. `findActive` 는 시작 전 확인용으로 작업 행을 잠근다 (메뉴 개선 시작이 후보 검사보다 먼저 본다, #188). `findRunning` 은 화면 조회용으로 잠그지 않고, 기한이 지났는데 정리 전인 작업은 `FAILED` · `TIMED_OUT` 으로 보여 준다 (진행 중 작업 조회 API, #573 · #574). 매장 권한은 부르는 쪽이 확인한다. 발주 실행은 받지 않는다 |
 | 에이전트 | `AgentSuggestionService.checkLinkable(storeId, suggestionId, SuggestionType, workflowKey)` | 저장 결과에 제안을 연결해도 되는지 확인 (#83 레시피 저장). 없거나 다른 매장 · 유형이 다름 · 업무 키가 다름이면 400. 상태 · 최신 버전인지는 보지 않는다. 부르는 쪽 트랜잭션에 묶인다 |
 | 메뉴 | `RecipeDraftService.checkNewMenuSuggestion(memberId, storeId, jobInput, payload)` | 신메뉴 추천 제안 저장 전 마지막 확인 (#133, 에이전트 제안 저장이 작업 입력 `request_params` 와 함께 부른다): 검증 실패 줄 · 새 재료 3개 이상 · 매장 품목 미사용 · 기존 기본 메뉴(판매 중지 · 삭제 포함)와 이름 같음(띄어쓰기 · 영문 대소문자 무시) · 작업 입력 `itemIds`(사장님이 고른 재료) 중 레시피에 없는 것이 있음(#480)이면 400 |
 | 에이전트 | `AgentSuggestionService.saveOwnerEdit(storeId, baseSuggestionId, SuggestionType, title, summary, payload, evidence, changeReason)` | 사장님이 고친 내용을 새 버전(`OWNER_EDITED` · `PENDING`)으로 저장 (#194). 업무 키를 잠근 뒤 고친 버전이 최신 · 검토 대기 · 보완 필요 · 보류인지, 같은 업무에 승인 버전 · 진행 중 AI 작업이 없는지 확인한다 (아니면 409, 없는 제안 · 다른 매장 · 다른 유형은 404). 결정 전 버전은 대체됨. 매장 권한 · 내용 검증은 부르는 쪽이 한다. **부르는 쪽은 트랜잭션 밖에서** 부른다 (앞에서 읽은 제안이 같은 영속성 컨텍스트에 남지 않게) |
@@ -618,6 +619,7 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계와 끝내 안 온 수량의 정리
 - **제안 시작** (`POST /api/stores/{storeId}/coupons/suggestion-jobs`, #151): `AgentJobStartService.start` 로 `COUPON_SUGGEST` 작업을 시작한다. 새로 시작하면 202, 같은 업무가 진행 중이면 그 작업을 200. 작업 입력은 빈 객체다 (재생성은 아래). 설정 · 원가 · 판매가 부족해도 시작하고, 사전 점검 보류(`NEEDS_FIX`)로 사유를 보여 준다.
   - 업무 키 = `coupon:store:{storeId}:{가장 최근에 결정된(승인 · 반려) 쿠폰 제안 번호, 없으면 0}`. 결정 전에는 같은 키라 두 번 눌러도 작업 하나, 다시 추천받으면 같은 업무의 새 버전(옛 버전은 대체됨). 결정하면 다음 추천은 새 키라 승인 쿠폰의 `coupon.workflow_key`(전역 UNIQUE)와 겹치지 않는다
   - 결과 제안: 검증 통과는 `PENDING`(승인 가능), 사전 점검 · 검증 실패는 `NEEDS_FIX`(승인 불가, `evidence.stage` · `evidence.issues` 가 사유 · 보완 항목)
+- **진행 중 작업 조회** (`GET /api/stores/{storeId}/coupons/suggestion-jobs/running-job`, #573): 지금 업무 키(시작과 같음)로 진행 중인 `COUPON_SUGGEST` 작업(처음 추천 · 재생성)을 `{ runningJob }` 으로 준다. 없으면 `null`. 화면은 다시 들어왔을 때 이 작업을 이어서 조회하고, 도는 동안 직접 수정 버튼을 끈다. 남의 매장은 403
 - **추천안 직접 수정** (`POST /api/stores/{storeId}/coupons/suggestions/{suggestionId}/edits`, #194): 고친 조건 전체(`condition`, 검증 요청 모양)와 수정 이유(`changeReason`, 선택)를 받아 조건 검증과 같은 계산으로 다시 검증한다. AI 를 부르지 않는다.
   - 통과하면 새 버전(`OWNER_EDITED` · `PENDING`, 부모 = 고친 버전, `change_reason`)을 201 로 주고 같은 업무의 결정 전 버전은 대체됨. `evidence` 는 AI 저장과 같은 모양(`stage: null` · 마지막 검증)
   - 실패하면 **저장하지 않고** 422 `{ code: COUPON_CONDITION_INVALID, message, validation }` (버전이 쌓이지 않게). 형식 오류는 400
@@ -681,6 +683,7 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계와 끝내 안 온 수량의 정리
 - 메뉴 후보의 네이버 검색 추이는 [백엔드 검색 관심도 계약](backend.md#메뉴-검색-관심도-조회)으로 조회한다. 상대 관심도는 POS 판매·재고·원가를 보완하는 자료이며 실제 검색 횟수나 매장 방문 수로 해석하지 않는다. 후보 키워드는 요청에서 지정한다. 이 조회만으로 AI 제안을 생성하거나 메뉴를 저장하지 않는다.
 - AI 레시피는 초안이다. 사용자가 확인하고 추가/저장을 고르면 서버가 품목 · 단위 · 원가를 다시 검증한 뒤 운영 레시피로 반영한다. 별도의 승인 대기는 만들지 않는다.
 - 옵션 메뉴의 AI 초안(#220)은 옵션 레시피처럼 기본 레시피 대비 증감량이다 (빼는 줄은 기본 레시피 품목만, 새 재료는 더하는 줄에만). 주고받는 모양은 [계약 예시](../../contracts/recipe-draft/README.md#옵션-메뉴-초안-220)에 있다.
+- AI 초안 진행 중 작업 조회(`GET /api/stores/{storeId}/menus/{menuId}/recipe-drafts/running-job`, #574): 시작과 같은 업무 키(`recipe-draft:menu:{menuId}`)로 진행 중인 작업을 `{ runningJob }` 으로 준다 (없으면 `null`). 메뉴는 확인하지 않아 없는 · 다른 매장 메뉴도 `null` 이다. 화면은 다시 들어왔을 때 이 작업을 이어서 조회한다. 남의 매장은 403
 - 신규 재료 단가처럼 확인되지 않은 수치를 만들어 넣지 않는다.
 - 레시피를 저장할 때마다 `recipe_version` 행에 메뉴/옵션 · 저장 시각 · 제안 번호를 남기고, 새 레시피 줄을 그 버전에 연결한다 (#414). 빈 옵션 목록 저장도 버전이 남는다. 저장 당시 줄의 변경 여부나 보정 값은 계산하지 않는다. 구현-6-9는 버전 상세와 제안을 비교한다.
 - AI 초안을 보고 저장하면 저장 요청에 제안 번호(`suggestionId`)를 같이 보내고, 저장 버전과 새 레시피 행에 남긴다 (#83, #78 · #315 결정). 직접 만든 레시피는 비운다.
@@ -723,6 +726,7 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
    - `STOCK`: `itemIds` 1~3개 필수. 중복 없이, 이 매장의 사용 중 원재료(`INGREDIENT`)만 받는다. 재고가 0 이하로 확인된 품목은 400 이다 (재고를 모르는 품목은 받는다). `keyword` 를 보내면 400.
    - `TREND`: `keyword` 1개 선택 (20자 안). `itemIds` 를 보내면 400.
    - 400 은 작업을 만들지 않고, `message` 에 사장님이 고칠 내용을 준다.
+   - 진행 중 작업 조회(`GET …/new-menu-suggestions/running-job`, #574): 같은 업무 키로 진행 중인 작업을 `{ runningJob }` 으로 준다 (없으면 `null`). 화면은 다시 들어왔을 때 이 작업을 이어서 조회한다. 남의 매장은 403
 2. **한 작업 = 후보 1개 = `MENU` 제안 1개.** 제안 버전마다 다른 후보라서 목록에는 대체됨(`SUPERSEDED`) 버전도 넣는다.
    - 제안 저장 전 확인은 [도메인 사이 메서드 계약](#도메인-사이-메서드-계약)의 `checkNewMenuSuggestion` 이다. 고른 재료는 AI 가 보낸 값이 아니라 작업 입력(`itemIds`)으로 본다. 이름만 적은 줄도 검증이 매장 품목으로 찾으면 쓴 것으로 본다.
    - 상세 · 목록은 시작할 때 고른 조건을 준다 (#480): 상세 `direction` · `menuGroup` · `selectedItems`(`[{ itemId, itemName }]`, 추천 당시 이름) · `keyword`, 목록 `direction` · `menuGroup`. 값은 근거(`evidence`)의 같은 이름 칸에서 읽는다 (AI 가 작업 입력에서 옮겨 적는다, #481). 칸이 없는 이전 추천은 `null` · 빈 목록이다.
@@ -749,6 +753,7 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
    - 원가는 [메뉴 · 레시피](#메뉴--레시피) 원가 계산(`MenuCostService.getCost`)과 같다. 레시피 없음 · 단가 없음 · 판매가 0 이하인 메뉴는 판단하지 않고 `excluded` 로 이유(`NO_RECIPE` · `MISSING_COST` · `NO_PRICE`)와 함께 준다.
    - 정렬은 목표 원가율을 많이 넘은 순 → 이익이 많이 줄어든 순 → 메뉴 번호.
 3. **작업**: `MENU_IMPROVE_SUGGEST`, 업무 키 `menu-improve:menu:{menuId}` (메뉴마다 진행 중 하나, 같은 업무가 진행 중이면 후보 검사보다 먼저 그 작업을 200). 입력은 `menuId` 뿐이다. 지금 후보가 아닌 메뉴 · 옵션 · 삭제 · 판매 중지 · 원가를 계산할 수 없는 메뉴는 400, 없는 메뉴는 404 로 시작하지 않는다.
+   - 진행 중 작업 조회(`GET …/menus/{menuId}/improve-suggestions/running-job`, #574): 같은 업무 키로 진행 중인 작업(매일 05:00 자동 시작 포함)을 `{ runningJob }` 으로 준다 (없으면 `null`). 메뉴는 확인하지 않아 없는 · 다른 매장 메뉴도 `null` 이다. 화면은 후보 메뉴마다 물어 진행 중 작업을 이어서 조회한다. 남의 매장은 403
 4. 맥락(`menu-improve-context`)은 대상 메뉴의 지금 / 28일 전 원가 · 이익(규칙 2와 같은 계산), 지금 레시피 재료별 지금 / 28일 전 단가(28일 전 레시피에 없던 재료도 그때 단가가 있으면 준다), 모든 기본 메뉴 이름(판매 중지 · 삭제 포함)이다. 그사이 원가를 계산할 수 없게 됐으면 409 다.
 5. **한 작업 = `MENU` 제안 1개.** `payload` 는 `menuId` · 개선 방향 글(`direction`, 1 ~ 1000자) · 새 이름 제안(`suggestedName`, 없으면 `null`)이다. 레시피 변경 · 판매가 숫자는 제안하지 않는다.
    - 저장 전 확인(`MenuImproveCheckService.checkSuggestion`, 에이전트 제안 저장이 부른다): 작업의 메뉴와 다름 · 개선 방향이 비었거나 1000자 초과 · 새 이름이 빈 글 · 100자 초과 · 지금 이름이나 다른 기본 메뉴(판매 중지 · 삭제 포함) 이름과 같음(띄어쓰기 · 영문 대소문자 무시)이면 400.
