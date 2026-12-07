@@ -7,8 +7,7 @@ import PackShot from '@/components/PackShot';
 import { IconChevron } from '@/components/Icons';
 import { getProduct, getSeller } from '@/data/products';
 import { IS_HANBAGUNI } from '@/mall/config';
-import { useMall } from '@/lib/store';
-import { useHydrated } from '@/lib/useHydrated';
+import { fetchCheckout, useMall, useMallReady } from '@/lib/store';
 import { PAYMENT_METHODS } from '@/lib/payment';
 import { num } from '@/lib/format';
 import { checkoutAttrs, checkoutLineAttrs } from '@/lib/facts';
@@ -47,21 +46,19 @@ function Notice({ title, body, action }) {
 }
 
 export default function CheckoutView({ checkoutId }) {
-  const hydrated = useHydrated();
+  const hydrated = useMallReady();
   const router = useRouter();
   const session = useMall((s) => s.session);
-  const checkout = useMall((s) => s.checkouts[checkoutId]);
-  const member = useMall((s) => (checkout ? s.members[checkout.memberId] : null));
-  const address = useMall((s) => (checkout ? (s.addresses[checkout.memberId] ?? []).find((a) => a.id === checkout.addressId) : null));
-  const savedPayment = useMall((s) => (checkout ? s.payments[checkout.memberId] : null));
   const placeOrder = useMall((s) => s.placeOrder);
   const logout = useMall((s) => s.logout);
 
+  // 서버에서 읽은 주문서: { status, data: { checkout, member, address, savedPayment } } (#482)
+  const [loaded, setLoaded] = useState(null);
   const [itemsOpen, setItemsOpen] = useState(false);
   const [method, setMethod] = useState(null);
   const [agreed, setAgreed] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const chosen = method ?? savedPayment ?? null;
   const loginUrl = `/member/login?internalUrl=${encodeURIComponent(`/order/checkout/${checkoutId}`)}`;
 
   // 다른 기기에서 링크를 연 경우: 로그인부터
@@ -69,19 +66,37 @@ export default function CheckoutView({ checkoutId }) {
     if (hydrated && !session) router.replace(loginUrl);
   }, [hydrated, session, router, loginUrl]);
 
-  if (!hydrated || !session) return <div className="wrap"><h1 className="page-title">주문서</h1></div>;
+  useEffect(() => {
+    if (!hydrated || !session) return undefined;
+    let alive = true;
+    fetchCheckout(checkoutId).then((r) => {
+      if (!alive) return;
+      if (r.status === 401) router.replace(loginUrl);
+      else setLoaded({ ...r, session });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [hydrated, session, checkoutId, router, loginUrl]);
 
-  if (!checkout) {
+  if (!hydrated || !session || !loaded || loaded.session !== session) return <div className="wrap"><h1 className="page-title">주문서</h1></div>;
+  const checkout = loaded.status === 200 ? loaded.data.checkout : null;
+  const member = loaded.data.member;
+  const address = loaded.data.address;
+  const savedPayment = loaded.data.savedPayment;
+  const chosen = method ?? savedPayment ?? null;
+
+  if (loaded.status === 0 || loaded.status >= 500) {
     return (
       <Notice
-        title="주문서를 찾을 수 없어요"
-        body="주소가 정확한지 확인해주세요. 장바구니에서 주문을 다시 진행할 수 있어요."
-        action={<Link href="/cart" className="btn btn-primary h-12 px-8 text-[15px]">장바구니로 가기</Link>}
+        title="주문서를 불러오지 못했어요"
+        body="잠시 후 다시 시도해주세요."
+        action={<button type="button" className="btn btn-primary h-12 px-8 text-[15px]" onClick={() => window.location.reload()}>다시 시도</button>}
       />
     );
   }
 
-  if (checkout.memberId !== session) {
+  if (loaded.status === 403) {
     return (
       <Notice
         title="다른 계정의 주문서예요"
@@ -91,13 +106,22 @@ export default function CheckoutView({ checkoutId }) {
             type="button"
             className="btn btn-primary h-12 px-8 text-[15px]"
             onClick={() => {
-              logout();
-              router.replace(loginUrl);
+              logout().then(() => router.replace(loginUrl));
             }}
           >
             다른 계정으로 로그인
           </button>
         }
+      />
+    );
+  }
+
+  if (!checkout) {
+    return (
+      <Notice
+        title="주문서를 찾을 수 없어요"
+        body="주소가 정확한지 확인해주세요. 장바구니에서 주문을 다시 진행할 수 있어요."
+        action={<Link href="/cart" className="btn btn-primary h-12 px-8 text-[15px]">장바구니로 가기</Link>}
       />
     );
   }
@@ -136,10 +160,12 @@ export default function CheckoutView({ checkoutId }) {
   const { items, amounts } = checkout;
   const first = items[0];
 
-  const pay = () => {
+  const pay = async () => {
     if (!chosen) return setError('결제수단을 선택해주세요.');
     if (!agreed) return setError('결제 전 동의를 확인해 주세요.');
-    const res = placeOrder(checkoutId, chosen);
+    setBusy(true);
+    const res = await placeOrder(checkoutId, chosen);
+    setBusy(false);
     if (!res.ok) return setError(res.code === 'EXPIRED' ? '주문 시간이 초과되었어요. 장바구니에서 다시 주문해주세요.' : res.message);
     const path = PAYMENT_METHODS.find((m) => m.code === chosen)?.path;
     router.push(`/order/checkout/process/${path}?orderNo=${res.orderNo}`);
@@ -286,7 +312,7 @@ export default function CheckoutView({ checkoutId }) {
 
       <div className="pt-12 text-center">
         {error && <p role="alert" className="mb-4 text-[14px] text-sale">{error}</p>}
-        <button type="button" onClick={pay} className="btn btn-primary h-14 w-full max-w-[240px]">
+        <button type="button" onClick={pay} disabled={busy} className="btn btn-primary h-14 w-full max-w-[240px]">
           {num(amounts.total)}원 결제하기
         </button>
         <p className="mt-6 text-[12px] leading-relaxed text-ink-3">

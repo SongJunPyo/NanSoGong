@@ -18,14 +18,14 @@ export default function LoginForm() {
   const [notice, setNotice] = useState('');
   const next = safeInternal(params.get('internalUrl'));
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     const id = String(form.get('id') ?? '').trim();
     const pw = String(form.get('password') ?? '');
     if (!id) return setError('아이디를 입력해주세요');
     if (!pw) return setError('비밀번호를 입력해주세요');
-    const res = login(id, pw);
+    const res = await login(id, pw);
     if (!res.ok) return setError(res.message);
     router.replace(next);
     return undefined;

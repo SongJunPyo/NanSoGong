@@ -27,3 +27,22 @@ export function subtractLines(cart, ordered) {
 export function isValidQuantity(quantity, max) {
   return Number.isInteger(quantity) && quantity >= 1 && quantity <= max;
 }
+
+// 장바구니 조작 하나를 적용한다 (#482). 화면(먼저 보여 주기)과 서버(저장)가 같은 함수를 쓴다.
+// 조작 하나씩 보내서, 담자마자 다른 화면으로 넘어가도(요청 keepalive) 담은 것이 사라지지 않고 순서가 섞여도 담기는 모두 반영된다.
+//   { type: 'add', dealNo, quantity } · { type: 'quantity', dealNo, quantity } · { type: 'select', dealNos, selected } · { type: 'remove', dealNos }
+// 모르는 조작이면 null
+export function applyCartOp(cart, op, maxOf) {
+  switch (op?.type) {
+    case 'add':
+      return mergeLines(cart, [{ dealNo: op.dealNo, quantity: op.quantity, selected: true }], maxOf);
+    case 'quantity':
+      return cart.map((l) => (l.dealNo === op.dealNo ? { ...l, quantity: Math.min(maxOf(l.dealNo), op.quantity) } : { ...l }));
+    case 'select':
+      return cart.map((l) => (op.dealNos.includes(l.dealNo) ? { ...l, selected: op.selected } : { ...l }));
+    case 'remove':
+      return cart.filter((l) => !op.dealNos.includes(l.dealNo)).map((l) => ({ ...l }));
+    default:
+      return null;
+  }
+}

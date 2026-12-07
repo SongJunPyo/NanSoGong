@@ -9,8 +9,7 @@ import Modal from '@/components/Modal';
 import { IconChevron, IconClose, IconPin } from '@/components/Icons';
 import { STORAGE, FREE_DELIVERY_MIN, getSeller, shippingFee, shippingText } from '@/data/products';
 import { IS_HANBAGUNI, MALL } from '@/mall/config';
-import { useMall, useCartItems, cartLines, calcAmounts } from '@/lib/store';
-import { useHydrated } from '@/lib/useHydrated';
+import { useMall, useMallReady, useCartItems, cartLines, calcAmounts } from '@/lib/store';
 import { num } from '@/lib/format';
 
 const GROUP_ORDER = ['COLD', 'FROZEN', 'AMBIENT'];
@@ -205,12 +204,13 @@ function AddressBox({ loggedIn }) {
 }
 
 export default function CartView() {
-  const hydrated = useHydrated();
+  const hydrated = useMallReady();
   const router = useRouter();
   const session = useMall((s) => s.session);
   const proceedToCheckout = useMall((s) => s.proceedToCheckout);
   const items = useCartItems();
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
 
   if (!hydrated) return <div className="wrap"><h1 className="page-title">장바구니</h1></div>;
 
@@ -221,12 +221,14 @@ export default function CartView() {
   const loggedIn = Boolean(session);
   const toFree = FREE_DELIVERY_MIN - amounts.salesTotal;
 
-  const order = () => {
+  const order = async () => {
     if (!loggedIn) {
       router.push('/member/login?internalUrl=%2Fcart');
       return;
     }
-    const res = proceedToCheckout();
+    setBusy(true);
+    const res = await proceedToCheckout();
+    setBusy(false);
     if (!res.ok) {
       setError(res.message ?? '주문할 수 없어요. 장바구니를 다시 확인해주세요.');
       return;
@@ -276,7 +278,7 @@ export default function CartView() {
             <button
               type="button"
               className="btn btn-primary mt-5 h-14 w-full"
-              disabled={loggedIn && chosen.length === 0}
+              disabled={busy || (loggedIn && chosen.length === 0)}
               onClick={order}
             >
               {!loggedIn ? '로그인' : chosen.length === 0 ? '상품을 선택해주세요' : `${num(amounts.total)}원 주문하기`}

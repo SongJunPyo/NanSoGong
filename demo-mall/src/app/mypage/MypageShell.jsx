@@ -3,8 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect } from 'react';
-import { useMall } from '@/lib/store';
-import { useHydrated } from '@/lib/useHydrated';
+import { useMall, useMallReady } from '@/lib/store';
 
 const MENU = [
   { href: '/mypage/order', label: '주문 내역' },
@@ -13,7 +12,7 @@ const MENU = [
 ];
 
 export default function MypageShell({ children }) {
-  const hydrated = useHydrated();
+  const hydrated = useMallReady();
   const router = useRouter();
   const pathname = usePathname();
   const member = useMall((s) => (s.session ? s.members[s.session] : null));
