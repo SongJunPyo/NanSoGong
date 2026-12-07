@@ -3,11 +3,12 @@
 import { useState } from 'react';
 import Modal from './Modal';
 import QuantityStepper from './QuantityStepper';
-import { useMall } from '@/lib/store';
+import { useMall, useMallReady } from '@/lib/store';
 import { num } from '@/lib/format';
 
 export default function CartAddModal({ product, open, onClose }) {
   const addToCart = useMall((s) => s.addToCart);
+  const ready = useMallReady();   // 로그인 상태를 받기 전에는 담지 않는다 (#482)
   const deals = product.dealProducts;
   const [qty, setQty] = useState(Object.fromEntries(deals.map((d) => [d.no, deals.length === 1 ? 1 : 0])));
   const total = deals.reduce((s, d) => s + d.salesPrice * (qty[d.no] ?? 0), 0);
@@ -47,7 +48,7 @@ export default function CartAddModal({ product, open, onClose }) {
         <button
           type="button"
           className="btn btn-primary h-[52px]"
-          disabled={picked.length === 0}
+          disabled={!ready || picked.length === 0}
           onClick={() => {
             picked.forEach((d) => addToCart(d.no, qty[d.no]));
             onClose();

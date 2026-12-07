@@ -5,8 +5,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import HanLogo from './HanLogo';
 import { IconCart, IconMenu, IconSearch } from '@/components/Icons';
 import { CartAddedPopover } from '@/components/Header';
-import { useMall, useCartItems } from '@/lib/store';
-import { useHydrated } from '@/lib/useHydrated';
+import { useMall, useMallReady, useCartItems } from '@/lib/store';
 import { KEYWORDS } from '@/data/products';
 
 function IconUser(props) {
@@ -61,7 +60,7 @@ function SearchBox() {
 }
 
 export default function HanHeader() {
-  const hydrated = useHydrated();
+  const hydrated = useMallReady();
   const router = useRouter();
   const session = useMall((s) => s.session);
   const member = useMall((s) => (s.session ? s.members[s.session] : null));
@@ -87,7 +86,7 @@ export default function HanHeader() {
             {loggedIn ? (
               <>
                 <Link href="/mypage/order" className="font-semibold text-ink">{member?.name}님</Link>
-                <button type="button" onClick={() => { logout(); router.push('/main'); }}>로그아웃</button>
+                <button type="button" onClick={() => { logout().then(() => router.push('/main')); }}>로그아웃</button>
               </>
             ) : (
               <>

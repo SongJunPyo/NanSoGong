@@ -3,13 +3,14 @@
 import { useState } from 'react';
 import QuantityStepper from './QuantityStepper';
 import { IconBell, IconChevron, IconHeart } from './Icons';
-import { useMall } from '@/lib/store';
+import { useMall, useMallReady } from '@/lib/store';
 import { num } from '@/lib/format';
 import { DEFAULT_MAX_EA } from '@/data/products';
 
 // 상품 상세의 옵션 · 수량 · 장바구니 담기
 export default function BuyBox({ product }) {
   const addToCart = useMall((s) => s.addToCart);
+  const ready = useMallReady();   // 로그인 상태를 받기 전에는 담지 않는다 (계정 장바구니로 가게, #482)
   const deals = product.dealProducts;
   const single = deals.length === 1;
   const [picked, setPicked] = useState(single ? { [deals[0].no]: 1 } : {});
@@ -90,6 +91,7 @@ export default function BuyBox({ product }) {
         ) : (
           <button
             type="button"
+            disabled={!ready}
             className="btn btn-primary h-14 flex-1 rounded-[3px]"
             onClick={() => {
               const entries = Object.entries(picked).filter(([, q]) => q > 0);

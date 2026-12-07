@@ -2,13 +2,12 @@
 
 // "난소공과 연결하기" 허락 화면 (#465, OAuth 흉내).
 // 열리면 서버에 요청 값(client_id · redirect_uri · return_url)을 먼저 확인한다. 확인 안 된 redirect_uri 로는 취소도 보내지 않는다.
-// 허락하면 code 를 받아 redirect_uri 로 돌려보낸다. 결제 후 돌아갈 주소(return_url)도 이 브라우저에 등록한다.
+// 허락하면 code 를 받아 redirect_uri 로 돌려보낸다. 결제 후 돌아갈 주소(return_url)는 code 를 줄 때 서버가 계정에 등록한다 (#482).
 
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { MALL } from '@/mall/config';
-import { useMall } from '@/lib/store';
-import { useHydrated } from '@/lib/useHydrated';
+import { useMall, useMallReady } from '@/lib/store';
 
 function withParams(base, params) {
   const url = new URL(base);
@@ -26,13 +25,12 @@ async function post(body) {
 }
 
 export default function AuthorizeView() {
-  const hydrated = useHydrated();
+  const hydrated = useMallReady();
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
   const session = useMall((s) => s.session);
   const member = useMall((s) => (s.session ? s.members[s.session] : null));
-  const rememberConnection = useMall((s) => s.rememberConnection);
   const [checked, setChecked] = useState(null); // null 확인 중 · true 통과 · false 실패
   const [busy, setBusy] = useState(false);
 
@@ -70,13 +68,12 @@ export default function AuthorizeView() {
 
   async function approve() {
     setBusy(true);
-    const r = await post({ ...request, loginId: session });
+    const r = await post(request);
     if (!r?.code) {
       setBusy(false);
       setChecked(false);
       return;
     }
-    rememberConnection(session, request.returnUrl);
     window.location.assign(withParams(request.redirectUri, { code: r.code, state }));
   }
 

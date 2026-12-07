@@ -8,10 +8,12 @@
     "build": "next build",
     "build:hanbaguni": "NEXT_PUBLIC_MALL=hanbaguni next build",
     "start": "next start -p 3100",
-    "test": "node --test \"src/**/*.test.mjs\""
+    "test": "node --test \"src/**/*.test.mjs\"",
+    "db:setup": "node --env-file-if-exists=.env.local scripts/db-setup.mjs"
   },
   "dependencies": {
     "next": "16.5.0",
+    "pg": "8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "zustand": "5.1.0"
