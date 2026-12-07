@@ -796,7 +796,8 @@ def test_unusable_focus_ends_without_trends_or_draft(answer, outcome):
     spring = FakeSpring([], context=CONTRACT_CONTEXT)
     writer = FakeWriter([], keywords=answer)
 
-    result = run(spring, writer)
+    # 알 수 없는 단어는 조건에 적힌 것만 센다
+    result = build_recipe_graph(spring, writer).invoke({**START_INPUT, "focus": "산타 카리나로 시원한 음료"})
 
     assert result["outcome"] == outcome
     assert writer.keyword_calls == 1 and writer.feedbacks == []   # 초안 AI 호출 0회 (비용)
@@ -875,6 +876,14 @@ def test_judgement_is_ignored_without_focus(focus):
     result = graph.invoke({**START_INPUT, "focus": focus})
 
     assert result["outcome"] == RecipeOutcome.SAVED
+
+
+def test_unknown_term_not_written_in_request_is_not_blamed_on_it():
+    # 판단 프롬프트에는 고른 키워드도 들어간다. 조건에 없는 단어(고른 키워드)를 모른다고 해도 조건 탓으로 막지 않는다
+    answer = judged(FocusCheck.UNKNOWN_ITEM, ["두바이 쫀득쿠키"])
+
+    assert focus_outcome(answer, "달지 않게", CONTRACT_CONTEXT) is None
+    assert focus_outcome(answer, "두바이쫀득쿠키로 만들어 줘", CONTRACT_CONTEXT) == RecipeOutcome.FOCUS_UNKNOWN_ITEM
 
 
 def test_focus_outcome_keeps_unknown_terms_that_are_not_store_names():

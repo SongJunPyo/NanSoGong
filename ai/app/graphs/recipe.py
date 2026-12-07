@@ -80,7 +80,7 @@ PHONE_DIGITS = 7                                # 신메뉴: 숫자가 이만큼
 REASON_MAX_LENGTH = 500                         # 신메뉴: 추천 이유가 이보다 길면 자른다 (길다고 작업을 실패시키지 않는다)
 KST = timezone(timedelta(hours=9))              # 신메뉴 기준 날짜용. 한국은 서머타임이 없어 고정 +9 로 충분하다
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "recipe-draft/19"             # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동) / 9: 신메뉴 검색어 · 트렌드를 추천 전에 조회 (#182) / 10: 옵션 메뉴 모드 (#220) / 11: 신메뉴 재고 근거 (#365) / 12: 신메뉴 사장님 조건 판단 / 13: 신메뉴 방향 · 메뉴 종류 · 고른 재료 · 키워드 (#481, 흐름 · 근거 · 프롬프트 · 검사) / 14: 사장님 조건 거부 강화 (지시 바꾸기 · 섞인 요청 거부, 판단 형식 오류면 끝냄) / 15: 신메뉴 계절은 우선하지 않고 함께 고려 / 16: 조건 판단 거절은 FOCUS_OFF_TOPIC, 조건 판단 문구 범위 조정 / 17: 신메뉴 프롬프트 사장님 요청 중심 재구성 (방향별 규칙 · 조건 글 감싸기 · 초안 거절) / 18: 검색어 선정에 고른 키워드 전달 (비슷한 범위 · 한 자리 비우기) / 19: 추천 이유에 추천 과정을 쓰지 않음, 고른 키워드와 같은 계열 검색어 (실제 Claude 확인 반영)
+GRAPH_VERSION = "recipe-draft/20"             # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동) / 9: 신메뉴 검색어 · 트렌드를 추천 전에 조회 (#182) / 10: 옵션 메뉴 모드 (#220) / 11: 신메뉴 재고 근거 (#365) / 12: 신메뉴 사장님 조건 판단 / 13: 신메뉴 방향 · 메뉴 종류 · 고른 재료 · 키워드 (#481, 흐름 · 근거 · 프롬프트 · 검사) / 14: 사장님 조건 거부 강화 (지시 바꾸기 · 섞인 요청 거부, 판단 형식 오류면 끝냄) / 15: 신메뉴 계절은 우선하지 않고 함께 고려 / 16: 조건 판단 거절은 FOCUS_OFF_TOPIC, 조건 판단 문구 범위 조정 / 17: 신메뉴 프롬프트 사장님 요청 중심 재구성 (방향별 규칙 · 조건 글 감싸기 · 초안 거절) / 18: 검색어 선정에 고른 키워드 전달 (비슷한 범위 · 한 자리 비우기) / 19: 추천 이유에 추천 과정을 쓰지 않음, 고른 키워드와 같은 계열 검색어 (실제 Claude 확인 반영) / 20: 알 수 없는 단어는 사장님 조건에 적힌 것만 센다
 
 
 class RecipeOutcome(StrEnum):
@@ -453,6 +453,8 @@ def focus_outcome(picked: TrendKeywords, focus: str | None, context: MenuSuggest
     - 조건이 비어 있으면 판단을 보지 않는다.
     - 알 수 없다는 단어 중 매장 품목 · 기존 메뉴 이름과 같은 것(띄어쓰기 · 영문 대소문자 무시)은 뺀다.
       남는 단어가 없으면(처음부터 없었어도) 진행한다. 사장님이 그 재료를 품목에 등록하면 다음 추천은 통과한다.
+    - 사장님 조건에 실제로 적힌 단어만 센다. 판단 프롬프트에 함께 들어간 고른 키워드를 LLM 이 모른다고 해도
+      조건 탓(FOCUS_UNKNOWN_ITEM, 화면: "하고 싶은 말에 알 수 없는 재료")으로 막지 않는다.
     """
     if not (focus or "").strip():
         return None
@@ -460,7 +462,8 @@ def focus_outcome(picked: TrendKeywords, focus: str | None, context: MenuSuggest
         return RecipeOutcome.FOCUS_OFF_TOPIC
     if picked.focus_check == FocusCheck.UNKNOWN_ITEM:
         known = {_plain(i.name) for i in context.items} | {_plain(m.name) for m in context.menus}
-        if any(_plain(t) and _plain(t) not in known for t in picked.unknown_terms):
+        written = _plain(focus)
+        if any(_plain(t) and _plain(t) not in known and _plain(t) in written for t in picked.unknown_terms):
             return RecipeOutcome.FOCUS_UNKNOWN_ITEM
     return None
 

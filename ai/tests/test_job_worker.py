@@ -127,7 +127,8 @@ def test_new_menu_job_with_unusable_focus_fails_once_without_retry(registry, che
     spring = FakeSpring([], context=ENOUGH_CONTEXT)
     writer = FakeWriter([], keywords=TrendKeywords(keywords=["뱅쇼"], focus_check=check, unknown_terms=["산타 카리나"]))
 
-    job = run_new_menu_job(registry, checkpointer, spring, writer)
+    # 알 수 없는 단어는 사장님 조건에 적힌 것만 센다
+    job = run_new_menu_job(registry, checkpointer, spring, writer, {"focus": "산타 카리나로 겨울 음료"})
 
     assert job.status == JobStatus.FAILED and job.error_code == code
     assert job.attempts == 1                                     # 다시 해도 같은 판단이라 재시도하지 않는다
