@@ -111,11 +111,22 @@ export function editLines(candidates, qtyById) {
   return changed ? lines : null
 }
 
-/** 주문 대기 목록 요약: 쇼핑몰 수 · 품목 줄 수 · 금액 상한 합 */
+/**
+ * 주문 대기 목록 요약: 거래처 수 · 품목 줄 수 · 금액 상한 합 · 금액을 모르는 대기 수
+ *   단가를 모르는 단골 가게 대기(#423)는 maxTotalAmount 가 null → 0원으로 세지 않고 확인된 금액(pricedAmount)만 더하고 unpriced 로 센다
+ */
 export function queueSummary(queues = []) {
   return queues.reduce(
-    (sum, queue) => ({ malls: sum.malls + 1, lines: sum.lines + (queue.lines?.length ?? 0), total: sum.total + (toNumber(queue.maxTotalAmount) ?? 0) }),
-    { malls: 0, lines: 0, total: 0 },
+    (sum, queue) => {
+      const max = toNumber(queue.maxTotalAmount)
+      return {
+        malls: sum.malls + 1,
+        lines: sum.lines + (queue.lines?.length ?? 0),
+        total: sum.total + (max ?? toNumber(queue.pricedAmount) ?? 0),
+        unpriced: sum.unpriced + (max === null ? 1 : 0),
+      }
+    },
+    { malls: 0, lines: 0, total: 0, unpriced: 0 },
   )
 }
 

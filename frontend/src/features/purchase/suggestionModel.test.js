@@ -68,10 +68,17 @@ test('수량 고치기 본문: 바뀐 것이 없으면 null, 1 미만 · 정수 
 })
 
 test('주문 대기 요약', () => {
-  assert.deepEqual(queueSummary([]), { malls: 0, lines: 0, total: 0 })
+  assert.deepEqual(queueSummary([]), { malls: 0, lines: 0, total: 0, unpriced: 0 })
   assert.deepEqual(
     queueSummary([{ lines: [{}, {}], maxTotalAmount: '100' }, { lines: [{}], maxTotalAmount: 50 }]),
-    { malls: 2, lines: 3, total: 150 },
+    { malls: 2, lines: 3, total: 150, unpriced: 0 },
+  )
+})
+
+test('주문 대기 요약: 단가 미정인 단골 가게 대기는 0원으로 세지 않고 확인된 금액만 더한다 (#423)', () => {
+  assert.deepEqual(
+    queueSummary([{ lines: [{}], maxTotalAmount: 100 }, { lines: [{}, {}], maxTotalAmount: null, pricedAmount: '30' }]),
+    { malls: 2, lines: 3, total: 130, unpriced: 1 },
   )
 })
 
