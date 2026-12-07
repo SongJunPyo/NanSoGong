@@ -66,8 +66,9 @@ Parameters:
   PosFrameAncestors:
     Type: String
     Default: ''
-    AllowedPattern: '^[a-zA-Z0-9*:/._ -]*$'
-    ConstraintDescription: 'space-separated CSP source expressions without quotes or semicolons'
+    # https://호스트[:포트] 만 받는다. * · https: 같은 넓은 값이 들어가면 아무 사이트나 로그인된 화면을 띄울 수 있다
+    AllowedPattern: '^(https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?( https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?)*)?$'
+    ConstraintDescription: 'space-separated https://host[:port] origins (no wildcard, path, quotes or semicolons)'
     Description: 화면 응답의 CSP frame-ancestors 에 'self' 뒤로 붙는 출처 (공백으로 구분). 비우면 우리 사이트 안에서만 띄울 수 있어 POS 탭이 열리지 않는다 → 테스트 단말기에서 확인한 POS 탭 출처를 넣는다 (pos-tab/README.md)
   CloudFrontPrefixListId:
     Type: String
@@ -168,6 +169,7 @@ Conditions:
   IsProd: !Equals [!Ref Environment, prod]
   HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, '']]
   RestoreFromSnapshot: !Not [!Equals [!Ref DbSnapshotIdentifier, '']]
+  HasPosFrameAncestors: !Not [!Equals [!Ref PosFrameAncestors, '']]
 
 Resources:
   # ════════════════════════════════════════════════════════
@@ -906,7 +908,10 @@ Resources:
         Comment: allow framing only by this site and the Toss POS tab
         SecurityHeadersConfig:
           ContentSecurityPolicy:
-            ContentSecurityPolicy: !Sub "frame-ancestors 'self' ${PosFrameAncestors}"
+            ContentSecurityPolicy: !If
+              - HasPosFrameAncestors
+              - !Sub "frame-ancestors 'self' ${PosFrameAncestors}"
+              - "frame-ancestors 'self'"
             Override: true
 
   Distribution:
