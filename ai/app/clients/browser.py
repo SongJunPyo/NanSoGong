@@ -20,11 +20,12 @@ BROWSER_TIMEOUT = httpx.Timeout(10.0, read=30.0)
 class BrowserToolError(Exception):
     """실행기가 계약의 오류로 답했다. finished 면 그 명령은 끝났고 더 부를 수 없다."""
 
-    def __init__(self, status: int, code: BrowserErrorCode, finished: bool):
+    def __init__(self, status: int, code: BrowserErrorCode, finished: bool, message: str = ""):
         super().__init__(f"브라우저 도구 오류 {status} {code.value}")
         self.status = status
         self.code = code
         self.finished = finished
+        self.message = message                          # 실행기가 보낸 한 줄 (가린 값). 선택칸 항목 이름이 들 수 있다
 
 
 class BrowserToolClient:
@@ -72,4 +73,4 @@ class BrowserToolClient:
         except (ValueError, ValidationError):
             response.raise_for_status()                 # 계약에 없는 오류 응답: 상태 코드만 담긴 httpx 예외
             raise                                       # 2xx 인데 200 이 아닌 응답도 계약 밖이다
-        raise BrowserToolError(response.status_code, error.code, error.finished)
+        raise BrowserToolError(response.status_code, error.code, error.finished, error.message)
