@@ -20,10 +20,9 @@ POST /commands(executor/api.py)가 receive() 를 부른다. 명령이 진짜인�
 4. 브라우저를 닫고, 결과를 명령 기록에 남기고, Spring 에 보고한다
 예상하지 못한 오류(브라우저가 죽음 · 화면을 읽지 못함 등)는 FAILED · LOOKUP_ERROR 로 보고한다.
 🚨 주문서를 만든 뒤 화면을 읽지 못해도 LOOKUP_ERROR 다 (계약에 "만들었지만 읽지 못함"이 없다). 다시 보낸 명령이 주문서를
-새로 만들면, 쇼핑몰이 결제되지 않은 이전 주문서를 만료시켜 결제할 수 있는 링크는 하나만 남는다 (#516 에 요청함).
+새로 만들면, 쇼핑몰이 결제되지 않은 이전 주문서를 만료시켜 결제할 수 있는 링크는 하나만 남는다 (#516 · #578).
 
-🚨 read_result(화면에서 상품 · 검색 · 주문서 · 주문 내역 읽기)는 아직 없다. 데모 쇼핑몰 화면에 읽을 값이 생긴 뒤(#516) 만든다.
-그 전까지 이 클래스는 부르는 쪽이 read_result 를 넣어야 쓸 수 있다 (테스트는 가짜를 넣는다).
+read_result(화면에서 결과 읽기)는 부르는 쪽이 넣는다: 실행기는 executor/serve.py 의 read_result(executor/reading.py), 테스트는 가짜.
 """
 
 import asyncio
@@ -144,9 +143,14 @@ class CommandReceiver:
             return ACCEPTED
 
     async def drain(self) -> None:
-        """뒤에서 하는 처리 · 보고가 모두 끝나기를 기다린다 (테스트 · 종료)."""
-        while self._tasks:
-            await asyncio.gather(*self._tasks, return_exceptions=True)
+        """뒤에서 하는 처리 · 보고가 모두 끝나기를 기다린다 (테스트 · 종료).
+
+        아직 안 끝난 작업만 기다린다. 끝난 작업은 목록에서 빼는 처리(done 콜백)가 다음 차례로 예약되어 잠깐 남아 있을 수 있다.
+        Python 3.12 의 gather 는 끝난 작업만 받으면 차례를 넘기지 않고 바로 돌아오므로, 목록 전체를 기다리면 그 처리가
+        돌 기회가 없어 끝없이 돈다.
+        """
+        while pending := [task for task in self._tasks if not task.done()]:
+            await asyncio.gather(*pending, return_exceptions=True)
 
     # ---------- 뒤에서 ----------
 
