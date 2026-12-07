@@ -13,17 +13,17 @@
 #   record      : 배포 성공을 GitHub 배포 기록(environment prod, task deploy:servers · deploy:web · deploy:executor)에 남긴다
 #
 #   지문 (같으면 다시 배포하지 않는다)
-#     서버 = backend · ai · infra/codedeploy · infra/ai-db · infra/demo-data 폴더 내용 → 이미지와 서버에서 도는 배포 스크립트
+#     서버 = backend · ai · infra/codedeploy · infra/ai-db · infra/grafana-db · infra/demo-data 폴더 내용 → 이미지와 서버에서 도는 배포 스크립트
 #     화면 = frontend 폴더 + deploy-prod.yml 내용 (빌드 환경변수 VITE_* 가 이 워크플로 안에 있다 → 그것만 바꿔도 다시 배포된다)
 #     실행기 = 실행기 이미지 태그(infra/executor/image-tag.sh) + infra/executor 폴더 → 실행기 코드가 안 바뀌면 브라우저를 끄지 않는다
 #   서버 · AI 이미지는 항상 같은 커밋의 짝으로 배포한다 (Spring ↔ Python 내부 API 계약이 맞게)
-#   묶음 = appspec · scripts + image.env(서버 · AI 이미지 주소) + demo-data + ai-db(AI 작업 저장소 준비)
+#   묶음 = appspec · scripts + image.env(서버 · AI 이미지 주소) + demo-data + ai-db(AI 작업 저장소 준비) + grafana-db(상황판 읽기 전용 계정)
 set -euo pipefail
 MODE=${1:?"사용법: $0 plan|wait-images|check-tip|deploy|deploy-executor|web|record"}
 cd "$(dirname "$0")/../.."
 
 tag_of()    { echo "tree-$(git rev-parse "HEAD:$1" | cut -c1-12)"; }   # 이미지 태그. backend.yml · ai.yml 의 build 와 같은 규칙
-server_fp() { git rev-parse HEAD:backend HEAD:ai HEAD:infra/codedeploy HEAD:infra/ai-db HEAD:infra/demo-data | sha1sum | cut -c1-12; }
+server_fp() { git rev-parse HEAD:backend HEAD:ai HEAD:infra/codedeploy HEAD:infra/ai-db HEAD:infra/grafana-db HEAD:infra/demo-data | sha1sum | cut -c1-12; }
 web_fp()    { echo "web-$(git rev-parse HEAD:frontend HEAD:.github/workflows/deploy-prod.yml | sha1sum | cut -c1-12)"; }
 exec_tag()  { bash infra/executor/image-tag.sh; }                     # ai.yml 의 build-executor 와 같은 규칙
 exec_fp()   { local tag dir; tag=$(exec_tag) || return 1; dir=$(git rev-parse HEAD:infra/executor) || return 1; echo "$tag-${dir:0:8}"; }   # 실패를 echo 안에 묻지 않는다
@@ -114,15 +114,16 @@ case "$MODE" in
     REGISTRY="$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com"
 
     rm -rf bundle bundle.zip
-    mkdir -p bundle/ai-db
+    mkdir -p bundle/ai-db bundle/grafana-db
     cp -r infra/codedeploy/appspec.yml infra/codedeploy/scripts bundle/
     cp -r infra/demo-data bundle/demo-data
     cp infra/ai-db/init.sh infra/ai-db/init.sql bundle/ai-db/
+    cp infra/grafana-db/init.sh infra/grafana-db/init.sql bundle/grafana-db/
     {
       echo "API_IMAGE=$REGISTRY/nansogong-api:$API_TAG"
       echo "AI_IMAGE=$REGISTRY/nansogong-ai:$AI_TAG"
     } > bundle/image.env
-    chmod +x bundle/scripts/*.sh bundle/demo-data/*.sh bundle/ai-db/*.sh
+    chmod +x bundle/scripts/*.sh bundle/demo-data/*.sh bundle/ai-db/*.sh bundle/grafana-db/*.sh
     echo "배포할 이미지: api $API_TAG · ai $AI_TAG (main $(git rev-parse --short HEAD))"
 
     KEY="prod/${API_TAG}-${AI_TAG}-${GITHUB_RUN_ID:-manual}-${GITHUB_RUN_ATTEMPT:-1}.zip"
