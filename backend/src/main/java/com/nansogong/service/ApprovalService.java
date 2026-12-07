@@ -10,6 +10,7 @@ import com.nansogong.model.ExecutionStatus;
 import com.nansogong.model.ExecutionOperation;
 import com.nansogong.model.PurchaseOrderChannel;
 import com.nansogong.dto.ApprovalExecution;
+import com.nansogong.dto.PurchaseCheckoutExecution;
 import com.nansogong.model.Suggestion;
 import com.nansogong.model.SuggestionStatus;
 import com.nansogong.model.SuggestionType;
@@ -30,6 +31,7 @@ import java.util.Optional;
 import java.util.List;
 import java.util.EnumSet;
 import java.util.Map;
+import java.util.function.Function;
 
 /**
  * 제안 결정(승인 · 보류 · 반려)과 승인 뒤 실행 요청 (에이전트 · 승인 도메인, #226).
@@ -208,6 +210,100 @@ public class ApprovalService {
                 .map(Execution::getId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "POS 등록 요청을 찾을 수 없어요"));
         return lock(id);
+    }
+
+    // ---- 쇼핑몰 주문서 실행 (#408). 발주 쪽(PurchaseCheckoutService · PurchaseCheckoutResultService)이 부른다 ----
+    // 명령 기록 · 결제 확인은 runtime_context 에 둔다. 바꿀 때는 실행 행을 잠근 뒤 지금 값을 보고 바꾼다 (잠금 순서 실행 → 발주)
+
+    /** 주문서 실행에서 바꿀 것. null 인 칸은 그대로 둔다 (message 는 changeMessage 가 true 일 때만) */
+    public record CheckoutChange(Map<String, Object> runtimeContext, ExecutionStatus status, Map<String, Object> resultSummary,
+                                 String externalRef, String message, boolean changeMessage) {
+        /** message 가 null 이 아니면 안내를 바꾼다 */
+        public CheckoutChange(Map<String, Object> runtimeContext, ExecutionStatus status, Map<String, Object> resultSummary,
+                              String externalRef, String message) {
+            this(runtimeContext, status, resultSummary, externalRef, message, message != null);
+        }
+    }
+
+    /** 주문서 실행(PURCHASE_CHECKOUT · RUNNING)을 만든다. 같은 키가 있으면 그 실행 번호. 부르는 쪽 트랜잭션(발주 잠금) 안에서만 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Long createPurchaseCheckout(Long storeId, Long approvalId, Long purchaseOrderId, String idempotencyKey,
+                                       Map<String, Object> requestBody) {
+        return executionRepository.findByIdempotencyKey(idempotencyKey)
+                .orElseGet(() -> executionRepository.saveAndFlush(
+                        Execution.purchaseCheckout(storeId, approvalId, purchaseOrderId, idempotencyKey, requestBody, Instant.now())))
+                .getId();
+    }
+
+    /** 이 발주의 마지막 주문서 실행 (없으면 빈 값). 매장 권한은 부르는 쪽이 확인한다 */
+    @Transactional(readOnly = true)
+    public Optional<PurchaseCheckoutExecution> latestPurchaseCheckout(Long storeId, Long purchaseOrderId) {
+        return executionRepository.findFirstByStoreIdAndPurchaseOrderIdAndOperationOrderByIdDesc(storeId, purchaseOrderId, ExecutionOperation.PURCHASE_CHECKOUT)
+                .map(ApprovalService::checkoutView);
+    }
+
+    /** 이 발주에서 만든 주문서 실행 수 (멱등 키의 회차) */
+    @Transactional(readOnly = true)
+    public int purchaseCheckoutCount(Long storeId, Long purchaseOrderId) {
+        return (int) executionRepository.countByStoreIdAndPurchaseOrderIdAndOperation(storeId, purchaseOrderId, ExecutionOperation.PURCHASE_CHECKOUT);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<PurchaseCheckoutExecution> purchaseCheckout(Long executionId) {
+        return executionRepository.findById(executionId)
+                .filter(e -> e.getOperation() == ExecutionOperation.PURCHASE_CHECKOUT)
+                .map(ApprovalService::checkoutView);
+    }
+
+    /** 주문서 번호로 그 매장의 주문서 실행 (없으면 빈 값) */
+    @Transactional(readOnly = true)
+    public Optional<PurchaseCheckoutExecution> purchaseCheckoutByCheckoutId(Long storeId, String checkoutId) {
+        return executionRepository.findPurchaseCheckoutByCheckoutId(storeId, checkoutId).map(ApprovalService::checkoutView);
+    }
+
+    /** 30초 작업이 볼 주문서 실행 번호 (만드는 중 · 결제 기다림) */
+    @Transactional(readOnly = true)
+    public List<Long> purchaseCheckoutsNeedingWork(Instant now, int limit) {
+        return executionRepository.findPurchaseCheckoutsNeedingWork(limit);
+    }
+
+    /**
+     * 주문서 실행 행을 잠그고 change 가 정한 대로 바꾼다 (부르는 쪽 트랜잭션이 있으면 그 안에서, 없으면 새로).
+     * change 가 null 을 주면 바꾸지 않는다. @return 바꾼 뒤(또는 그대로)의 값. 주문서 실행이 아니면 404
+     */
+    @Transactional
+    public PurchaseCheckoutExecution updatePurchaseCheckout(Long executionId, Function<PurchaseCheckoutExecution, CheckoutChange> change) {
+        Execution e = lock(executionId);
+        if (e.getOperation() != ExecutionOperation.PURCHASE_CHECKOUT) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "주문서 실행이 아닙니다: " + executionId);
+        }
+        CheckoutChange c = change.apply(checkoutView(e));
+        if (c == null) {
+            return checkoutView(e);
+        }
+        Instant now = Instant.now();
+        if (c.runtimeContext() != null) {
+            e.replaceRuntimeContext(c.runtimeContext());
+        }
+        if (c.status() == ExecutionStatus.SUCCEEDED && e.getStatus() != ExecutionStatus.SUCCEEDED) {
+            e.succeed(c.externalRef(), now);
+        } else if (c.status() == ExecutionStatus.FAILED && e.getStatus() != ExecutionStatus.FAILED) {
+            Map<String, Object> keep = e.getRuntimeContext();
+            e.fail(c.message(), now, false);
+            if (c.runtimeContext() != null || keep != null) {
+                e.replaceRuntimeContext(c.runtimeContext() != null ? c.runtimeContext() : keep);   // fail 이 넣는 retryable 대신 주문서 기록을 그대로 둔다
+            }
+        }
+        if (c.resultSummary() != null || c.externalRef() != null || c.changeMessage()) {
+            e.recordCheckoutOutcome(c.resultSummary(), c.externalRef(), c.changeMessage() ? c.message() : e.getErrorMsg());
+        }
+        executionRepository.flush();
+        return checkoutView(e);
+    }
+
+    private static PurchaseCheckoutExecution checkoutView(Execution e) {
+        return new PurchaseCheckoutExecution(e.getId(), e.getStoreId(), e.getPurchaseOrderId(), e.getStatus(), e.getRequestBody(),
+                e.getRuntimeContext(), e.getResultSummary(), e.getErrorMsg(), e.getCreatedAt());
     }
 
     // ---- 발주 전송 실행 (#408). 발주 쪽(PurchaseApprovalService · PurchaseOrderSendService · PurchaseOrderService)이 부른다 ----
