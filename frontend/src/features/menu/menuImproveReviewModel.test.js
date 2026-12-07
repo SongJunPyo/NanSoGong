@@ -79,8 +79,9 @@ test('받은 추천이 있어도 진행 중인 작업(05:00 자동 시작 등)�
   const api = {
     // 10: 예전 추천 + 진행 중 작업, 20: 예전 추천만, 30: 추천 없음
     getImproveSuggestions: async (_, menuId) => (menuId === 30 ? [] : [{ suggestionId: menuId * 10 }]),
-    getImproveRunningJob: async (storeId, menuId) => {
+    getImproveRunningJob: async (storeId, menuId, { signal } = {}) => {
       assert.equal(storeId, 3)
+      assert.ok(signal instanceof AbortSignal)   // 목록 조회처럼 취소 신호를 넘긴다
       runningAsked.push(menuId)
       return { runningJob: menuId === 10 ? { jobId: 501, status: 'RUNNING' } : null }
     },
@@ -93,5 +94,19 @@ test('받은 추천이 있어도 진행 중인 작업(05:00 자동 시작 등)�
     assert.deepEqual(starts, [30])
     // 이어 받은 작업이 실패하면 다시 확인 대상이고, 다시 확인하면 진행 중 작업이 없어 예전 추천을 보여 준다
     assert.deepEqual(menuImproveRequestIds([10, 20, 30], [{ ...result[0], status: 'FAILED' }, result[1], result[2]]), [10])
+  } finally { client.clear() }
+})
+
+test('진행 중 작업 조회가 실패해도 그 메뉴를 오류로 바꾸지 않고 받은 추천을 보여 준다', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
+  const api = {
+    getImproveSuggestions: async () => [{ suggestionId: 100 }],
+    getImproveRunningJob: async () => { throw new Error('잠시 후 다시 시도해 주세요.') },
+    startImproveSuggestion: async () => { throw new Error('시작하면 안 된다') },
+  }
+  try {
+    const result = await loadMenuImproveReview({ api, client, queryRoot, storeId: 3, menuIds: [10], entries: [] })
+    assert.deepEqual(result, [{ menuId: 10, suggestionId: 100 }])
+    assert.equal(menuImproveFailed(result[0]), false)
   } finally { client.clear() }
 })
