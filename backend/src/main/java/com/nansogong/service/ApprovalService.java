@@ -225,6 +225,14 @@ public class ApprovalService {
         }
     }
 
+    /** 승인의 승인 범위 (#408 주문서 명령 재료). 없거나 다른 매장 · 승인이 아니면 빈 값 */
+    @Transactional(readOnly = true)
+    public Optional<Map<String, Object>> approvedScopeOf(Long storeId, Long approvalId) {
+        return approvalRepository.findById(approvalId)
+                .filter(a -> a.getStoreId().equals(storeId) && a.getDecision() == ApprovalDecision.APPROVED && a.getApprovedScope() != null)
+                .map(Approval::getApprovedScope);
+    }
+
     /** 주문서 실행(PURCHASE_CHECKOUT · RUNNING)을 만든다. 같은 키가 있으면 그 실행 번호. 부르는 쪽 트랜잭션(발주 잠금) 안에서만 */
     @Transactional(propagation = Propagation.MANDATORY)
     public Long createPurchaseCheckout(Long storeId, Long approvalId, Long purchaseOrderId, String idempotencyKey,

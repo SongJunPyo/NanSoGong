@@ -66,6 +66,11 @@ public class PurchaseOrder {
     @Column(nullable = false, length = 30)
     private PurchasePaymentStatus paymentStatus;
 
+    /** 실제 결제 완료가 확인된 금액 · 시각 (#408). 미결제면 둘 다 null (DB CHECK) */
+    private BigDecimal paidAmount;
+
+    private Instant paidAt;
+
     /** 외부 요청 또는 직접 주문 시각 */
     private Instant orderedAt;
 
@@ -210,5 +215,30 @@ public class PurchaseOrder {
     /** 발주 취소 (#244). 줄은 부르는 쪽이 모두 닫는다. 허용 조건(직접 발주 · 전송 전, 도착 0)은 부르는 쪽이 확인한다 */
     public void cancel() {
         this.status = PurchaseOrderStatus.CANCELED;
+    }
+
+    // ---- 쇼핑몰 주문서 (#408). 부르는 쪽이 지금 상태를 확인한 뒤 부른다 ----
+
+    /** [주문서 만들기]: 주문 대기 → REQUESTED (열린 주문 대기에서 빠진다. 주문서 정보 유무로 "만드는 중"/"결제 기다림"을 나눈다) */
+    public void markCheckoutRequested() {
+        this.status = PurchaseOrderStatus.REQUESTED;
+    }
+
+    /** 주문서를 만들지 못함 · 결제 없이 만료: REQUESTED → 주문 대기(READY_TO_SEND) */
+    public void markQueueReopened() {
+        this.status = PurchaseOrderStatus.READY_TO_SEND;
+    }
+
+    /** 쇼핑몰 주문 내역으로 결제 확인 (#408): 결제 PAID + 금액 · 시각 · 주문번호 · 주문 시각 */
+    public void markPaid(BigDecimal paidAmount, Instant paidAt, String orderNo, Instant orderedAt) {
+        this.paymentStatus = PurchasePaymentStatus.PAID;
+        this.paidAmount = paidAmount;
+        this.paidAt = paidAt;
+        if (orderNo != null) {
+            this.externalOrderRef = orderNo;
+        }
+        if (orderedAt != null) {
+            this.orderedAt = orderedAt;
+        }
     }
 }

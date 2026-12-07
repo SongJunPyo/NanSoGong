@@ -148,6 +148,11 @@ public class PurchaseOrderItem {
         return line;
     }
 
+    /** 되돌리는 주문서 발주의 줄을 그사이 생긴 열린 주문 대기로 옮긴다 (#408) */
+    public void moveTo(Long purchaseOrderId) {
+        this.purchaseOrderId = purchaseOrderId;
+    }
+
     /**
      * 남은 수량을 더 받지 않고 줄을 끝낸다 (CLOSED_REMAINING, #244). 이미 받은 수량 · 재고는 그대로다.
      * 끝난 줄(RECEIVED · REJECTED · CLOSED_REMAINING)이면 IllegalStateException: 부르는 쪽이 먼저 확인한다
