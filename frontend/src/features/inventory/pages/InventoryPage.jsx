@@ -34,16 +34,21 @@ import { toast } from '@/components/ui/toast'
 const SUB = 'text-[#4B5563]'
 const NO_CATEGORY = '분류 없음'
 
+const hideFinishedDessertUsage = (row) => row.status === 'NO_THRESHOLD' && row.policy?.reason === 'NO_USAGE'
+  && String(row.category ?? '').replace(/\s+/g, '') === '디저트완제품'
+
 /** 상태별 다음 행동 하나. 부족의 'AI 발주안 보기'는 발주 추천이 목업이라 숨긴다 (#178 정할 것 7, #162 때 연결) */
 function primaryAction(row) {
   if (row.status === 'CHECK_NEEDED') return { to: `/inventory/adjust?item=${row.itemId}`, label: '실사로 수량 맞추기' }
   // 초기 재고 입력은 품목 상세에서 시작한다 (#178 정할 것 5)
   if (row.status === 'NOT_INITIALIZED') return { to: `/inventory/items/${row.itemId}/initial-stock`, label: '초기 재고 입력하러 가기' }
+  if (hideFinishedDessertUsage(row)) return null
   return policyAction(row)   // 기준 산정 전: 레시피 · 공급처 · 배송 기간을 채우러
 }
 
 /** ③ 왜 — 부족이면 기준, 그 밖에는 상태 설명 */
 function reasonText(row) {
+  if (hideFinishedDessertUsage(row)) return ''
   if (row.status === 'SHORTAGE' && row.reorderPoint !== null && row.reorderPoint !== undefined) {
     return `검토 기준 ${rowThresholdText(row.reorderPoint, row)} 이하`
   }
@@ -368,7 +373,7 @@ function ItemCard({ row, onDeactivate, onOrder, inactive }) {
           <p className="num text-[24px] leading-tight font-bold text-ink">
             <QtyText row={row} />
           </p>
-          <div className={`flex items-center gap-1 text-[13px] ${SUB}`}>
+          {!hideFinishedDessertUsage(row) && <div className={`flex items-center gap-1 text-[13px] ${SUB}`}>
             <span className="min-w-0">{reason || `검토 기준 ${rowThresholdText(row.reorderPoint, row)}`}</span>
             <ManualMark row={row} />
             {/* 카드 전체가 링크라 그 위로 올려야 ⓘ 를 누를 수 있다. 검토 기준이 없으면 이유가 이미 글자로 보여 ⓘ 를 두지 않는다 */}
@@ -377,7 +382,7 @@ function ItemCard({ row, onDeactivate, onOrder, inactive }) {
                 <ReorderBasisTip row={row} />
               </span>
             )}
-          </div>
+          </div>}
           <p className={`text-[12px] ${SUB}`}>{baseText(row)}</p>
         </div>
         {!inactive && row.status === 'SHORTAGE' && <OrderButton row={row} onOrder={onOrder} />}
