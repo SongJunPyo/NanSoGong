@@ -176,38 +176,49 @@ def wait_until(read: Callable[[], dict], timeout: float, *, interval: float = PO
 
 
 class Spring:
-    """화면과 같은 공개 API (토큰 필요)."""
+    """화면과 같은 공개 API (토큰 필요). 로그인 토큰이 만료돼 401 이 오면 한 번 다시 로그인하고 같은 요청을 다시 보낸다
+    (토큰은 30분짜리라 긴 품질 평가 · evals/coupon.py 도중에 만료된다. 401 은 처리되지 않은 요청이라 다시 보내도 중복되지 않는다)."""
 
     def __init__(self, base_url: str, http: httpx.Client | None = None):
         self._http = http or httpx.Client(base_url=base_url, timeout=30)
+        self._credentials: tuple[str, str] | None = None
         self.store_id: int | None = None
 
     def login(self, login_id: str, password: str) -> None:
-        response = self._http.post("/api/auth/login", json={"loginId": login_id, "password": password},
-                                   headers={"X-Nansogong-Auth": "1"})
-        if response.status_code != 200:
-            raise CannotStart(f"로그인 실패 ({response.status_code})")
-        self._http.headers["Authorization"] = f"Bearer {response.json()['accessToken']}"
+        self._credentials = (login_id, password)
+        self._authenticate()
         stores = self.get("/api/stores")["content"]
         if not stores:
             raise CannotStart("이 계정에 매장이 없습니다")
         self.store_id = stores[0]["storeId"]
 
+    def _authenticate(self) -> None:
+        login_id, password = self._credentials
+        response = self._http.post("/api/auth/login", json={"loginId": login_id, "password": password},
+                                   headers={"X-Nansogong-Auth": "1"})
+        if response.status_code != 200:
+            raise CannotStart(f"로그인 실패 ({response.status_code})")
+        self._http.headers["Authorization"] = f"Bearer {response.json()['accessToken']}"
+
+    def _send(self, method: str, path: str, **kwargs) -> Any:
+        response = self._http.request(method, path, **kwargs)
+        if response.status_code == 401 and self._credentials:
+            self._authenticate()
+            response = self._http.request(method, path, **kwargs)
+        response.raise_for_status()
+        return response.json()
+
     def _store(self, path: str) -> str:
         return f"/api/stores/{self.store_id}{path}"
 
     def get(self, path: str, **params) -> Any:
-        response = self._http.get(path, params=params or None)
-        response.raise_for_status()
-        return response.json()
+        return self._send("GET", path, params=params or None)
 
     def store_get(self, path: str, **params) -> Any:
         return self.get(self._store(path), **params)
 
     def store_post(self, path: str, body: dict | None = None, **params) -> Any:
-        response = self._http.post(self._store(path), json=body, params=params or None)
-        response.raise_for_status()
-        return response.json()
+        return self._send("POST", self._store(path), json=body, params=params or None)
 
     def job(self, job_id: int) -> dict:
         return self.store_get(f"/agent/jobs/{job_id}")
