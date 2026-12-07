@@ -1,7 +1,7 @@
 # ai — AI 서비스 (Python · FastAPI)
 
 Spring 이 부르는 **내부용 AI 서버**입니다. Spring 이 작업(`jobId`)을 넘기면 접수만 하고 바로 답하고, 워커가 LangGraph 그래프를 돌려 진행 · 결과를 Spring 에 보고합니다.
-지금 붙어 있는 작업은 레시피 초안(`RECIPE_DRAFT`) · 신메뉴 추천(`NEW_MENU_SUGGEST`) · 메뉴 개선 추천(`MENU_IMPROVE_SUGGEST`) · 쿠폰 제안(`COUPON_SUGGEST`) · 발주 제안(`PURCHASE_SUGGEST`) · 매출 AI 분석(`OPERATIONS_ANALYSIS`, `scope: SALES`) · 홈 AI 운영 분석(`OPERATIONS_ANALYSIS`, `scope: HOME`)입니다. 발주 제안은 로컬에서 실제 Spring 내부 API(#305) · 목업 거래처 서버 · 데모 데이터(연동 거래처 한빛커피유통)로 2건을 돌려 봤습니다: 지정 상품 2개가 옵션 없이(`optionId: null`) 계획 · 검증 · 저장되고 사장님 제안 조회까지 된 것 1건, 지정 상품을 거래처에서 찾지 못해(`PRODUCT_NOT_FOUND`) 검색 → 실제 Claude(`claude-haiku-5-5`) 후보 선택 1번 → 다시 조회 → 대안 줄로 검증 통과 · 새 버전 저장된 것 1건. 브라우저(`BROWSER`) 거래처는 데모 데이터에 없어서 로컬 DB 에만 쇼핑몰 거래처를 넣고, 실제 Spring 내부 API · 목업 쇼핑몰 · 실제 Claude(`claude-haiku-5-5`)로 1건을 돌려 봤습니다: 지정 상품 1개는 그대로 계획 · 저장되고, 찾지 못한 1개(`PRODUCT_NOT_FOUND`)는 검색 → 후보 선택 1번 뒤 대체 조건에 맞지 않아 계획에서 빠졌습니다(`SUBSTITUTE_NOT_ALLOWED`). 검증에서 떨어진 뒤 계획 고치기는 가짜 Spring · 가짜 선택기 테스트로만 확인했습니다. 메뉴 개선 추천은 가짜 Spring · 가짜 LLM 테스트까지 확인했습니다. 쿠폰 제안은 실제 Spring 내부 API 와 가짜 LLM 으로 이어서 돌려 봤습니다 (검토 대기 · 사전 점검 보류 · 검증 보류 저장, 저장한 제안 승인). 레시피 초안은 실제 Spring 내부 API(PR #56)와 가짜 LLM 으로 이어서 돌려 봤습니다 (정상 · 검증 실패 · 401 뒤 재시도). 신메뉴 추천은 실제 Spring 내부 API 와 실제 OpenAI(`gpt-5-nano`)로 정상 2건(조건 없음 · 조건 있음)을 돌려 봤습니다 (그때 입력 칸 이름은 지금의 `focus` 가 아니라 `condition`). 매출 AI 분석은 실제 Spring 내부 API 와 실제 Claude(`claude-haiku-5-5`)로 정상 3건(한 주 + 비교 기간 · 한 달 + 비교 기간 · 비교 기간 없음)을 돌려 봤습니다 (모두 LLM 호출 1번에 출력 검사 통과, 결과 저장 · 조회). 매출 AI 분석의 증감 방향 검사는 가짜 Spring(만든 한 주 치 자료 6가지: 전부 증가 · 전부 감소 · 섞임 · 거의 변화 없음 · 비교 기간 없음 · 매출 증가에 원가율 상승)과 실제 Claude(`claude-haiku-5-5`)로 18회 돌려 봤습니다 (글 19편에서 맞는 문장을 잘못 건 것 0건. 모델이 방향을 틀리게 쓴 문장도 없어서, 틀린 문장을 잡는 것은 테스트로만 확인했습니다). 홈 AI 운영 분석은 가짜 Spring 과 실제 Claude(`claude-haiku-5-5`)로 4가지 상황(계약 예시 · 읽지 못한 자료 · 처리할 일이 없는 날 · 겹치는 쿠폰 제안)을, 실제 Spring 내부 API 와 실제 Claude 로 1건(오늘 판매 자료를 아직 받지 못한 날)을 돌려 봤습니다 (모두 LLM 호출 1번에 출력 검사 통과. 실제 Spring 은 시작 · 결과 저장 · 홈 브리핑 조회와, 같은 날 다시 불러도 새로 시작하지 않는 것까지). 다시 분석(`refresh=true`)과 실패 경로는 실제 Spring 으로 확인하지 않았습니다. 실제 LangSmith 추적은 로컬에서 실제 Spring 내부 API · 실제 Claude(`claude-haiku-5-5`)로 매출 AI 분석 1건 · 신메뉴 추천 1건을 돌려 확인했습니다 (작업마다 루트 실행 하나, 태그 · 메타데이터, Spring `ai_job` · `suggestion` 의 `langsmith_trace_id` 와 같은 실행 ID, 올라간 내용에 토큰 · 키 · 전화번호 · 사업자번호 · 이메일 없음. 신메뉴 추천은 재고 근거 `evidence.stock` 저장도 함께 확인). 발주 제안도 같은 방식으로 연동 거래처 1건 · 쇼핑몰 거래처 1건을 확인했습니다 (작업마다 루트 실행 하나 · 같은 실행 ID. 판매자 이름 `sellerName` 은 모두 `[REDACTED]` 로 지워져 올라감. 거래처 연락처 · 사장님 이름 · 전화번호 · 로그인 ID · 사업자번호 · 매장 주소 · 사장님 로그인 토큰 · `.env` 비밀값은 올라간 내용에 없음. 거래처 이름은 상호라서 그대로 올라감). 쿠폰 작업의 추적은 가짜 Client 테스트로만 확인했습니다. Spring 은 레시피 초안 · 신메뉴 추천 · 메뉴 개선 추천(사장님 요청 · 매일 05:00 자동) · 쿠폰 제안 · 매출 AI 분석 · 홈 AI 운영 분석(홈 화면 진입 시 하루 한 번 자동 · 다시 분석) 작업을 시작해 Python 을 부릅니다 (`AgentJobStartService`). 홈 화면은 아직 홈 분석 시작 API 를 부르지 않습니다.
+지금 붙어 있는 작업은 레시피 초안(`RECIPE_DRAFT`) · 신메뉴 추천(`NEW_MENU_SUGGEST`) · 메뉴 개선 추천(`MENU_IMPROVE_SUGGEST`) · 쿠폰 제안(`COUPON_SUGGEST`) · 발주 제안(`PURCHASE_SUGGEST`) · 매출 AI 분석(`OPERATIONS_ANALYSIS`, `scope: SALES`) · 홈 AI 운영 분석(`OPERATIONS_ANALYSIS`, `scope: HOME`)입니다. 실제 Spring · 실제 모델 · 실제 LangSmith 로 확인한 범위는 [실제 연결 확인 범위](#실제-연결-확인-범위)에 있습니다. Spring 은 레시피 초안 · 신메뉴 추천 · 메뉴 개선 추천(사장님 요청 · 매일 05:00 자동) · 쿠폰 제안 · 매출 AI 분석 · 홈 AI 운영 분석(홈 화면 진입 시 하루 한 번 자동 · 다시 분석) 작업을 시작해 Python 을 부릅니다 (`AgentJobStartService`). 홈 화면은 아직 홈 분석 시작 API 를 부르지 않습니다.
 수요예측 API(`POST /forecast`)도 있습니다. 작업이 아니라 바로 계산해서 돌려주고, 예측기는 LightGBM `lgbm-v2` 입니다 (모델 파일 `ai/models/lgbm-v2/`).
 
 ## 실행 명령
@@ -173,6 +173,49 @@ pytest
 - 작업 등록부 · 체크포인트 테스트는 testcontainers 로 Postgres 17 컨테이너를 띄운다 → **Docker Desktop 이 켜져 있어야 한다.** Docker 가 없으면 내 PC 에서는 그 테스트만 건너뛰고, CI(`CI=true`)에서는 실패한다
 - 실제 모델 · 실제 Spring · 실제 LangSmith · 실제 쇼핑몰을 부르지 않는다 (`tests/fakes.py`, `tests/test_tracing.py`, 가짜 실행기 `tests/fake_executor.py`)
 - 수동 확인 (실제 모델, 과금): `python -m tests.manual.try_browser_loop` — 실제 모델이 메모리 속 데모 쇼핑몰(`tests/fake_browser.py`)을 조작하는 과정을 한 단계씩 출력한다 (브라우저 조작 루프, #461). 행동 하나에 모델 호출 한 번이고, `.env` 의 `AI_PROVIDER` · `AI_MODEL` · 키를 읽는다. `--scenario lookup` · `--goal "…"` · `--show-pages` 는 파일 머리말에 있다. `pytest` 에서는 돌지 않는다
+
+### 연동 스모크 (실제 연결, 과금)
+
+로컬 compose 의 실제 Spring · 실제 모델 · 실제 LangSmith 로 업무마다 작업 1건을 끝까지 돌리고 결과 표를 낸다 (`scripts/smoke.py`, #473). 배포 전과 큰 변경(프롬프트 · Spring 내부 API · 그래프) 뒤에 돌린다. **실제 모델을 부른다 (과금).** CI 는 판정 함수 테스트(`tests/test_smoke.py`)만 돌린다.
+
+```bash
+# 저장소 루트. 🚨 DB_URL 을 비워 Spring 이 로컬 postgres 컨테이너에 붙게 한다 (.env 의 DB_URL 은 팀 공용 DB)
+DB_URL= docker compose --profile ai --profile ai-worker up -d --build
+bash infra/demo-data/load.sh local
+
+cd ai
+SMOKE_LOGIN_ID=demo-home SMOKE_PASSWORD=… python -m scripts.smoke
+python -m scripts.smoke --only coupon --only rejected    # 업무 고르기 (여러 번 줄 수 있다)
+python -m scripts.smoke --out ../smoke-result.md         # 결과 표를 파일로도 저장
+```
+
+- 업무: `recipe` · `new_menu` · `menu_improve` · `coupon` · `sales` · `home`(다시 분석 `refresh=true`) · `rejected`(실패 경로)
+- 업무마다 확인: 작업이 `SUCCEEDED` 로 끝남 → 결과 조회 → 로컬 DB `ai_job` · `suggestion` 의 `langsmith_trace_id` 가 같음 → LangSmith 에 그 루트 실행이 있음 → 그 추적의 개인정보 점검([올라간 추적 점검](#올라간-추적-점검)과 같은 검사) 0건
+- 실패 경로: Spring 에 없는 작업 번호로 Python 에 쿠폰 작업을 직접 넣어, 맥락 조회 404 → `SPRING_REJECTED` 로 끝나는지 본다
+- Spring 컨테이너의 `DB_URL` 이 로컬 postgres 가 아니면 시작하지 않는다. DB 는 로컬 postgres 컨테이너 안의 `psql` 로 읽기만 한다
+- 필요한 것: `.env` 의 `LANGSMITH_TRACING=true` · `LANGSMITH_API_KEY`(읽기 권한) · `AI_SERVICE_TOKEN`, 데모 계정 로그인(환경변수 `SMOKE_LOGIN_ID` · `SMOKE_PASSWORD`. 코드 · 커밋에 넣지 않는다). 모델은 워커와 같이 `.env` 의 `AI_PROVIDER` · `AI_MODEL` 을 따른다
+- `.env` 가 없는 폴더(git worktree 등)에서 돌릴 때: compose 와 스크립트에 모두 `--env-file <원래 폴더>/.env` 를 주고, 같은 로컬 DB 를 쓰려면 `COMPOSE_PROJECT_NAME=nansogong` 도 준다
+- 종료 코드: 0 = 모두 통과, 1 = 통과하지 못한 업무가 있음 (건너뜀 포함), 2 = 시작하지 못함
+- 출력은 작업 번호 · 상태 · 판정 · 추적 ID 뿐이다. 토큰 · 비용은 LangSmith 에서 본다
+
+### 실제 연결 확인 범위
+
+pytest(가짜 Spring · 가짜 모델)와 별개로, 실제 연결로 돌려 본 범위다. 실제 Spring 은 로컬 compose + 데모 데이터다. 새로 확인하면 이 표를 고친다.
+
+| 업무 | 실제 Spring | 실제 모델 | 실제 추적 | 확인한 것 | 남은 빈 곳 |
+|---|---|---|---|---|---|
+| 레시피 초안 | ✅ | ✅ | ✅ | 스모크 정상 1건. 실제 Spring + 가짜 모델로 정상 · 검증 실패 · 401 뒤 재시도 | - |
+| 신메뉴 추천 | ✅ | ✅ | ✅ | 스모크 정상 1건 (조건 없음). 실제 OpenAI(`gpt-5-nano`)로 정상 2건 (조건 없음 · 있음. 그때 입력 칸 이름은 `focus` 가 아니라 `condition`). 재고 근거 `evidence.stock` 저장 | - |
+| 메뉴 개선 추천 | ✅ | ✅ | ✅ | 스모크 정상 1건 | - |
+| 쿠폰 제안 | ✅ | ✅ | ✅ | 스모크 정상 1건. 실제 Spring + 가짜 모델로 검토 대기 · 사전 점검 보류 · 검증 보류 저장, 저장한 제안 승인 | - |
+| 매출 AI 분석 | ✅ | ✅ | ✅ | 스모크 정상 1건 (한 주 + 비교 기간). 정상 3건 (한 주 · 한 달 + 비교 기간, 비교 기간 없음). 증감 방향 검사는 가짜 Spring(만든 한 주 치 자료 6가지) + 실제 모델 18회로 맞는 문장을 잘못 건 것 0건 | 증감 방향을 틀리게 쓴 문장을 잡는 것은 테스트로만 확인 (모델이 틀린 문장을 쓴 적이 없음) |
+| 홈 AI 운영 분석 | ✅ | ✅ | ✅ | 스모크 다시 분석(`refresh=true`) 1건, 같은 날 다시 부르면 새로 시작하지 않음. 오늘 판매 자료를 아직 받지 못한 날 1건. 가짜 Spring + 실제 모델로 4가지 상황 (계약 예시 · 읽지 못한 자료 · 처리할 일이 없는 날 · 겹치는 쿠폰 제안) | 홈 분석 고유의 실패 경로 (맥락 거절 등) |
+| 발주 제안 | ❌ | ❌ | ❌ | 지금 그래프(품목 단위 `purchase_item.py`, #452)는 가짜 Spring · 가짜 모델 테스트만. 이전 거래처 단위 그래프로는 실제 Spring · 목업 거래처 · 목업 쇼핑몰 · 실제 모델로 연동 거래처 2건 · 쇼핑몰 거래처 1건을 돌렸고, 추적에서 판매자 이름 `sellerName` 이 `[REDACTED]` 로 지워진 것을 확인 | 지금 그래프 전체 (스모크에 추가 예정, #473) |
+| 실패 경로 (공통) | ✅ | - | - | 스모크: Spring 에 없는 작업 → 맥락 404 → `SPRING_REJECTED`, 다시 시도하지 않음 | Spring · 워커가 멈췄을 때 (#476) |
+
+- 추적은 업무마다 같은 것을 본다: 작업마다 루트 실행 하나 · 태그 · 메타데이터, `ai_job` · `suggestion` 의 `langsmith_trace_id` 와 같은 실행 ID, 올라간 내용에 토큰 · 키 · 전화번호 · 사업자번호 · 이메일 없음
+- 주문서 만들기(`PURCHASE_EXECUTE`)는 목표 글에 판매자 이름을 넣지 않는다(#564). 모델이 보는 쇼핑몰 화면 글에는 쇼핑몰이 공개한 판매자 표시 이름이 남는다
+- 모델: 스모크는 `claude-sonnet-5-5`, 그 밖의 실제 모델 확인은 따로 적지 않았으면 `claude-haiku-5-5`
 
 ## 작업 API (Spring → Python)
 

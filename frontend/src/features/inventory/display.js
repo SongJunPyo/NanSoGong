@@ -185,15 +185,20 @@ function coreQtyText(qty, row, baseDigits) {
   return `${formatNumber(toPackCount(qty, row.packSize), 1)}${row.purchaseUnit}`
 }
 
-/** 검토 기준 · 목표 글자를 추정 재고와 같은 핵심 단위로. 예) 우유 3000 → '3팩', 컵 117.086 → '117개'. 값이 없으면 '기준 산정 전' */
+/**
+ * 검토 기준 · 목표 글자를 추정 재고와 같은 핵심 단위로, 정수로 반올림해서 (보기 쉽게. 서버 값 · 부족 판정은 그대로)
+ *   예) 우유 3000 → '3팩', 원두 2500g · 1봉 1000g → '3봉', 컵 117.086 → '117개'. 값이 없으면 '기준 산정 전'
+ */
 export function rowThresholdText(qty, row) {
-  return qty === null || qty === undefined ? '기준 산정 전' : coreQtyText(qty, row, 1)
+  if (qty === null || qty === undefined) return '기준 산정 전'
+  if (row.unit === 'EA' || !hasPack(row)) return thresholdText(qty, row.unit)
+  return `${formatNumber(Math.round(Number(qty) / Number(row.packSize)) || 0)}${row.purchaseUnit}` // || 0: -0 방지
 }
 
-/** 발주 검토 기준 · 목표 확보 수량 글자 (보기 쉽게 소수 첫째 자리까지, 개 품목은 정수 반올림). 값이 없으면 '기준 산정 전' */
+/** 발주 검토 기준 · 목표 확보 수량 글자 (관리 단위, 정수로 반올림). 예) 157.55 → '158개', 1500.4g → '1,500g'. 값이 없으면 '기준 산정 전' */
 export function thresholdText(qty, unit) {
   if (qty === null || qty === undefined) return '기준 산정 전'
-  return unit === 'EA' ? formatQty(Math.round(Number(qty)) || 0, unit) : formatQty(qty, unit, 1)
+  return formatQty(Math.round(Number(qty)) || 0, unit)
 }
 
 /**
@@ -279,7 +284,8 @@ const ro = (w) => josa(w, '으로', '로', true)
 export function reorderBasisExplain(row) {
   const mode = row?.reorderMode ?? row?.mode ?? 'AUTO'
   const p = row?.policy ?? null
-  const qty = (value) => rowThresholdText(value, row ?? {})
+  // 근거는 '예상 소모 + 대비분 = 기준' 계산을 보여 주므로 소수 첫째 자리까지 둔다 (정수로 반올림하면 합이 안 맞을 수 있다)
+  const qty = (value) => (value === null || value === undefined ? '기준 산정 전' : coreQtyText(value, row ?? {}, 1))
   if (mode !== 'MANUAL' && (row?.reorderPoint === null || row?.reorderPoint === undefined)) {
     return { summary: POLICY_REASONS[p?.reason]?.hint ?? NOT_CALCULATED_HINT, notes: [] }
   }
