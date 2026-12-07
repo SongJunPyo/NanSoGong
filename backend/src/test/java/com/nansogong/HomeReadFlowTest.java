@@ -251,11 +251,12 @@ class HomeReadFlowTest {
     }
 
     private void sale(Long posId, LocalDate day, int amount) {
+        // 오전에도 당일 주문이 미래 매출로 제외되지 않도록 한국 자정에 발생한 판매로 만든다.
         Long orderId = jdbc.queryForObject("""
                 INSERT INTO sales_order (store_id, integration_id, external_order_id, ordered_at, business_date,
                     total_amount, discount_amount, status, received_at, raw_payload)
                 VALUES (?, ?, ?, ?, ?, ?, 0, 'COMPLETED', now(), '{}'::jsonb) RETURNING sales_order_id
-                """, Long.class, storeId, posId, UUID.randomUUID().toString(), Timestamp.from(day.atTime(9, 0).atZone(SEOUL).toInstant()),
+                """, Long.class, storeId, posId, UUID.randomUUID().toString(), Timestamp.from(day.atStartOfDay(SEOUL).toInstant()),
                 Date.valueOf(day), amount);
         jdbc.update("""
                 INSERT INTO sales_order_item (store_id, sales_order_id, line_no, pos_menu_code, menu_name,
