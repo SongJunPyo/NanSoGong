@@ -308,8 +308,10 @@ AWS 키는 저장하지 않습니다. Actions 가 OIDC 로 역할을 잠깐 빌�
 |---|---|---|
 | dev · prod | `AWS_DEPLOY_ROLE_ARN` | 그 환경 전용 배포 역할 ARN |
 | dev | `DEV_INSTANCE_ID` | `nansogong-dev` 스택의 `InstanceId` |
+| dev | `DEV_EXECUTOR_INSTANCE_ID` | 같은 스택의 `ExecutorInstanceId` (브라우저 실행기) |
 | prod | `CODEDEPLOY_APP` · `CODEDEPLOY_GROUP` · `ARTIFACT_BUCKET` | `nansogong-prod` 스택의 CodeDeploy 이름 · 배포 묶음 버킷 |
 | prod | `WEB_BUCKET` · `CF_DISTRIBUTION_ID` | 같은 스택의 화면 S3 버킷 · CloudFront 배포 ID |
+| prod | `CODEDEPLOY_EXECUTOR_GROUP` | 같은 스택의 `ExecutorDeploymentGroup` (브라우저 실행기) |
 
 `prod` 환경에는 **Required reviewers** 와 **Deployment branches: `main` 만** 을 설정한다.
 

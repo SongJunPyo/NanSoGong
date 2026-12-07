@@ -112,19 +112,19 @@ ml/에서 학습 · 검증
   | 워커 수 | 1개 | 앱 서버 수만큼 (ASG 2~4대) |
   | 배포 | `infra/dev/update.sh` | `.github/workflows/deploy-prod.yml` → `infra/codedeploy/deploy-prod.sh` (main 최신 기준, 마지막 배포와 달라진 것만. 서버 · AI 이미지 짝 → 화면 순서, 머지당 승인 1번) |
 
-- 브라우저 실행기는 앱 서버와 **따로 EC2 1대**에 컨테이너로 띄운다. 한 번에 브라우저 하나만 돈다. 서버(EC2 · 보안 그룹 · 역할)만 있고 실행기 코드 · 배포 스크립트는 아직 없다 (#462).
+- 브라우저 실행기는 앱 서버와 **따로 EC2 1대**에 컨테이너로 띄운다. 한 번에 브라우저 하나만 돈다. 실행기 코드 · 이미지는 `ai/executor/` · `ai/Dockerfile.executor` (#555), 서버(EC2 · 보안 그룹 · 역할) · 배포 스크립트는 #467.
 
   | | dev (`infra/cloudformation/dev.yml`) | prod (`infra/cloudformation/prod.yml`) |
   |---|---|---|
   | 띄우는 곳 | 실행기 EC2 1대 (기본 VPC, 공인 IP 로 밖에 나감) | 실행기 EC2 1대 (AZ A private 서브넷, ASG 밖). 고장 나면 EC2 자동 복구 |
   | 들어오는 연결 | dev 서버 → 10000 | 앱 서버(Spring · AI 워커) → 10000 |
-  | 나가는 연결 | dev 서버 80 (nginx `/api/` 로 결과 전송) · HTTPS 443 | Spring 8080 (결과 전송) · HTTPS 443 (NAT) |
+  | 나가는 연결 | dev 서버 8080 (Spring `/executor/**`) · HTTPS 443 | HTTPS 443 만 (NAT A). Spring 은 외부 ALB `https://<ApiDomainName>/executor/**` 로 부른다 (NAT A 고정 IP 에서 온 `/executor/*` 만 통과) |
   | DB · Redis | 닿지 않는다 | RDS · ElastiCache 보안 그룹에 넣지 않는다 |
-  | 권한 | ECR 받기 · 로그 쓰기 · SSM 접속 · 쿠키 암호화 열쇠 SSM 파라미터 하나 읽기. Secrets Manager 권한 없음 | 같음 |
-  | 배포 | 실행기 구현 때 정한다 | 앱과 따로인 CodeDeploy 배포 그룹 (앱 배포가 진행 중인 주문의 브라우저를 끄지 않게) |
+  | 권한 | ECR 받기 · 로그 쓰기 · SSM 접속. Secrets Manager 권한 없음 | 같음 + 배포 묶음 S3 읽기 |
+  | 배포 | `dev` 머지 때 SSM 원격 실행 (`infra/executor/run.sh`) | 앱과 따로인 CodeDeploy 배포 그룹 (앱 배포가 진행 중인 주문의 브라우저를 끄지 않게) |
 
-  - 메타데이터(IMDS) hop limit 1 을 실행기 EC2 에만 건다. 컨테이너(브라우저) 안에서는 IAM 역할을 쓸 수 없다. 쿠키 암호화 열쇠는 호스트가 SSM 파라미터 `/nansogong/<env>/executor/cookie-key` 에서 읽어 파일로 컨테이너에 읽기 전용으로 넘긴다 (환경변수 아님).
-  - 10000 은 가정한 포트다. 전송 수단(HTTP · 웹소켓 등)과 Spring 이 실행기 주소를, 실행기가 결과를 보낼 Spring 주소를 아는 방법은 실행기(#462) 설계 때 정한다.
+  - 메타데이터(IMDS) hop limit 1 을 실행기 EC2 에만 건다. 컨테이너(브라우저) 안에서는 IAM 역할을 쓸 수 없다. 실행기는 쇼핑몰 쿠키 · 연결 토큰을 보관하지 않는다 (명령마다 받는 방식은 [미정 사항](#미정-사항)의 연결 토큰 보관).
+  - 실행기는 HTTP 10000(`EXECUTOR_PORT`)에서 받고, Spring 은 `SPRING_BASE_URL` 의 `/executor/**` 로 부른다 ([Spring 과 실행기](#전체-요청-흐름)). Spring 이 실행기 주소를 아는 방법만 #408 에서 정한다.
 - Python API · DB · Redis 포트를 인터넷에 공개하지 않는다. 내부 요청에는 서비스 인증과 작업 범위 검증을 적용한다. 워커는 ALB를 거치지 않고 같은 서버의 Spring을 부른다.
 - 매장당 실행기 변경 명령은 1개로 제한한다. 워커는 여러 개가 같은 작업 저장소를 나눠 쓴다. 한 작업은 선점 · 기한으로 한 워커만 처리하고, 기한이 지나면 다른 워커가 체크포인트에서 이어 간다 ([DB 규칙 AI 작업 저장소](db.md#ai-작업-저장소-ai-스키마)).
 - 정기 작업은 Spring `@Scheduled` + ShedLock(Asia/Seoul)으로 시작한다. LangGraph가 스케줄러를 대신하지 않는다.
@@ -141,7 +141,7 @@ ml/에서 학습 · 검증
 | 금융 안내 AI 설명의 Spring ↔ Python 내부 API·실행 흐름 | 미정. 별도 계약 확정 전까지 미구현이며 계산·후보 선택의 책임은 [금융 안내 시연](#금융-안내-시연)을 따른다 |
 | 실제 웹 조작을 별도 실행기가 담당 | 설계에 반영 |
 | 실행기 위치 · 형태 | 결정: dev · prod 각각 전용 EC2 1대의 Playwright 컨테이너, 별도 보안 그룹 ([배포 범위](#배포-범위)). 구현은 #462 |
-| 실행기 포트 · 서로의 주소를 아는 방법 | 미정. 인프라는 실행기 10000 · 결과는 Spring(prod 8080, dev nginx 80) 으로 가정해 열어 두었다 (#462) |
+| 실행기 포트 · 서로의 주소를 아는 방법 | 결정: 실행기 10000(`EXECUTOR_PORT`), 실행기 → Spring 은 `SPRING_BASE_URL` 의 `/executor/**` (dev = dev 서버 8080, prod = 외부 ALB `https://<ApiDomainName>`, #467), AI 워커 → 실행기는 `EXECUTOR_BASE_URL` (#555). Spring → 실행기 주소를 아는 방법만 미정 (#408) |
 | 주문 상대 쇼핑몰 | 결정: 데모 쇼핑몰 (#457). 실제 쇼핑몰(쿠팡 등) 주문은 하지 않는다 (약관 · 자동화 차단 문제) |
 | 쇼핑몰 연결(로그인) 방식 | 결정: 데모 쇼핑몰의 "난소공과 연결하기"(OAuth 흉내)로 연결 토큰을 받는다. 비밀번호는 저장하지 않는다. 돌아갈 주소는 연결할 때 등록한다 (#457) |
 | 연결 토큰 보관 | 결정: Spring 이 암호화해 Redis 에 둔다 (토큰 만료와 같은 TTL). DB 에는 `auth_ref` 만 둔다 (#457). 암호화 키는 기존 `CREDENTIAL_ENCRYPTION_KEY` (AES-256-GCM, #465). 실행기는 명령 전용 토큰으로 `/executor/commands/{id}/mall-session` 에서 받는다 ([쇼핑몰 연결](domain.md#쇼핑몰-연결)) |

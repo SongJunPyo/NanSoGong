@@ -31,7 +31,6 @@ AWSTemplateFormatVersion: '2010-09-09'
 #   서버 배포는 CodeDeploy 가 한다 (.github/workflows/backend.yml → infra/codedeploy/appspec.yml)
 #   ASG 가 새 EC2 를 띄우면 CodeDeploy 가 마지막으로 성공한 버전을 자동으로 깔아 준다
 #   실행기 EC2 는 배포 그룹이 따로 있다 → 앱 배포 때 진행 중인 주문의 브라우저가 꺼지지 않는다
-#   🚨 실행기 쿠키 암호화 열쇠는 스택을 만든 뒤(DataKey 가 생긴 뒤) SSM 파라미터로 직접 만든다 (infra/README.md "실행기 쿠키 열쇠 만들기")
 Description: nansogong prod (VPC, NAT x2, RDS PostgreSQL Multi-AZ, ElastiCache Redis, ALB, WAF, ASG, CodeDeploy, CloudFront, S3, Route53, alarms, browser executor EC2)
 
 # 콘솔에서 스택을 만들 때 입력 칸을 묶어서 보여 준다 (동작에는 영향 없음). 콘솔 글자는 한글이 깨질 수 있어 영어로
@@ -57,7 +56,7 @@ Metadata:
       - Label: { default: '9. Log search (OpenSearch)' }
         Parameters: [EnableOpenSearch, OpenSearchAllowedCidr, OpenSearchEngineVersion]
       - Label: { default: '10. Browser executor (always created)' }
-        Parameters: [ExecutorInstanceType]
+        Parameters: [ExecutorInstanceType, SaebyeokMallBaseUrl, HanbaguniMallBaseUrl]
 
 Parameters:
   Environment:
@@ -156,6 +155,14 @@ Parameters:
     Type: String
     Default: t4g.medium                 # Graviton(arm64), 4GB. Chromium 을 띄우므로 앱 서버와 같은 크기
     Description: 브라우저 실행기 EC2 (Playwright · Chromium). 항상 1대를 만든다
+  SaebyeokMallBaseUrl:
+    Type: String
+    Default: https://saebyeok-mall-lilac.vercel.app
+    Description: 실행기 Chromium 이 여는 새벽곳간 주소 (Spring 비밀 nansogong/prod 의 SAEBYEOK_MALL_BASE_URL 과 같은 값)
+  HanbaguniMallBaseUrl:
+    Type: String
+    Default: https://hanbaguni-mall.vercel.app
+    Description: 실행기 Chromium 이 여는 한바구니 주소 (Spring 비밀 nansogong/prod 의 HANBAGUNI_MALL_BASE_URL 과 같은 값)
 
 Rules:
   OpenSearchNeedsAllowedCidr:
@@ -331,16 +338,22 @@ Resources:
     Properties: { SubnetId: !Ref DataSubnetC, RouteTableId: !Ref DataRouteTable }
 
   # ── 보안 그룹: CloudFront → ALB(443) → 서버(8080) → RDS(5432) · Redis(6379) ──
+  #   + 브라우저 실행기 → NAT A → ALB(443) /executor/* (#467). 실행기 EC2 는 AZ A 에 있어서 늘 NAT A 의 고정 IP 로 나간다
   AlbSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: ALB - HTTPS from CloudFront only
+      GroupDescription: ALB - HTTPS from CloudFront only   # 바꾸면 보안 그룹이 다시 만들어진다 → 그대로 둔다 (아래 줄은 규칙만 추가)
       VpcId: !Ref Vpc
       SecurityGroupIngress:
         - IpProtocol: tcp
           FromPort: 443
           ToPort: 443
           SourcePrefixListId: !Ref CloudFrontPrefixListId
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: !Sub '${NatEipA.PublicIp}/32'
+          Description: browser executor via NAT A (only /executor/* passes, ALB rule + WAF)
       Tags:
         - { Key: Name, Value: !Sub 'nansogong-${Environment}-alb' }
 
@@ -383,16 +396,17 @@ Resources:
       Tags:
         - { Key: Name, Value: !Sub 'nansogong-${Environment}-redis' }
 
-  # 🤖 브라우저 실행기: Spring 과만 주고받는다. RDS · Redis 보안 그룹에는 넣지 않는다 (DB 직접 접근 차단)
+  # 🤖 브라우저 실행기: RDS · Redis · 앱 서버 보안 그룹에는 넣지 않는다 (DB · 앱 서버 직접 접근 차단)
   #   들어옴  Spring(AppSecurityGroup) → 10000 (명령 · 화면)
-  #   나감    Spring 8080 (결과 전송) + HTTPS 443 (NAT 를 거쳐 목업 사이트 · ECR · SSM · CloudWatch · CodeDeploy)
+  #   나감    HTTPS 443 만 (NAT A 를 거쳐 Spring 결과 보고 = ApiDomainName 의 /executor/* · 목업 사이트 · ECR · SSM · CloudWatch · CodeDeploy)
+  #   Spring 은 ALB 를 거쳐서만 부른다: 실행기 → 앱 서버 8080 은 열지 않는다 (ALB 리스너 규칙 ExecutorApiRule · WAF AllowExecutorFromNatA)
   #   SecurityGroupEgress 를 적으면 기본 "나가는 연결 전부 허용" 규칙이 사라진다
   #   (DNS · 시간 동기화 · 메타데이터는 VPC 내부 주소라 보안 그룹이 막지 않는다)
-  #   🚨 10000 · 8080 은 가정이다: 명령 전달 방식(웹소켓 · 폴링 등)은 미정 (docs/rules/architecture.md 미정 사항)
+  #   10000 = 실행기 EXECUTOR_PORT 기본값 (ai/executor/serve.py)
   ExecutorSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: Browser executor EC2 - 10000 from app only, out to app 8080 and HTTPS 443 only
+      GroupDescription: Browser executor EC2 - 10000 from app only, out to HTTPS 443 only
       VpcId: !Ref Vpc
       SecurityGroupIngress:
         - IpProtocol: tcp
@@ -402,29 +416,12 @@ Resources:
           Description: commands and screen from Spring
       SecurityGroupEgress:
         - IpProtocol: tcp
-          FromPort: 8080
-          ToPort: 8080
-          DestinationSecurityGroupId: !Ref AppSecurityGroup
-          Description: results to Spring
-        - IpProtocol: tcp
           FromPort: 443
           ToPort: 443
           CidrIp: 0.0.0.0/0
-          Description: HTTPS via NAT (mock site, ECR, SSM, CloudWatch, CodeDeploy)
+          Description: HTTPS via NAT (Spring via ALB, mock site, ECR, SSM, CloudWatch, CodeDeploy)
       Tags:
         - { Key: Name, Value: !Sub 'nansogong-${Environment}-executor' }
-
-  # 실행기가 Spring(8080) 으로 결과를 보낼 수 있게 (앱 보안 그룹은 원래 ALB 만 받는다)
-  #   Spring → 실행기 10000 은 앱 보안 그룹의 기본 "나가는 연결 전부 허용" 으로 이미 나갈 수 있다
-  AppFromExecutorIngress:
-    Type: AWS::EC2::SecurityGroupIngress
-    Properties:
-      GroupId: !GetAtt AppSecurityGroup.GroupId
-      IpProtocol: tcp
-      FromPort: 8080
-      ToPort: 8080
-      SourceSecurityGroupId: !GetAtt ExecutorSecurityGroup.GroupId
-      Description: results from browser executor
 
   # ════════════════════════════════════════════════════════
   # 2. 데이터: RDS PostgreSQL · ElastiCache Redis · DB 비밀번호
@@ -738,6 +735,47 @@ Resources:
         - Type: fixed-response
           FixedResponseConfig: { StatusCode: '403', ContentType: text/plain, MessageBody: Forbidden }
 
+  # 🤖 /executor/* (브라우저 실행기 → Spring: 연결 토큰 받기 · 명령 확인 · 결과 보고, #467)
+  #   실행기 EC2(AZ A) → NAT A → 이 ALB(ApiDomainName, HTTPS). 실행기 infra.env 의 SPRING_BASE_URL
+  #   NAT A 의 고정 IP 에서 온 것만 넘기고 나머지는 403. CloudFront 는 /api/* 만 보내서 원래 닿지 않는다
+  #   Spring 도 X-Command-Token 을 확인한다 (SecurityConfig). 🚨 NAT A 는 AZ A 앱 서버도 같이 쓴다 → IP 만 믿지 않는다
+  ExecutorApiRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 3
+      Conditions:
+        - Field: path-pattern
+          PathPatternConfig: { Values: ['/executor/*'] }
+        - Field: source-ip
+          SourceIpConfig: { Values: [!Sub '${NatEipA.PublicIp}/32'] }
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref TargetGroup
+
+  BlockExecutorRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 4
+      Conditions:
+        - Field: path-pattern
+          PathPatternConfig: { Values: ['/executor/*'] }
+      Actions:
+        - Type: fixed-response
+          FixedResponseConfig: { StatusCode: '403', ContentType: text/plain, MessageBody: Forbidden }
+
+  # WAF 에서 실행기 요청을 먼저 통과시킨다 (NAT A IP + /executor/ 경로 둘 다 맞을 때만)
+  #   결과 보고에 쇼핑몰 화면 글이 들어가서 공용 규칙(XSS · SQLi)이 오인해 막을 수 있고,
+  #   속도 제한은 X-Forwarded-For(CloudFront)로 세는데 실행기 요청에는 그 헤더가 없다
+  ExecutorIpSet:
+    Type: AWS::WAFv2::IPSet
+    Properties:
+      Name: !Sub 'nansogong-${Environment}-executor-nat'
+      Scope: REGIONAL
+      IPAddressVersion: IPV4
+      Addresses: [!Sub '${NatEipA.PublicIp}/32']
+
   # ── WAF (ALB 앞) ─────────────────────────────────────────
   WebAcl:
     Type: AWS::WAFv2::WebACL
@@ -750,8 +788,21 @@ Resources:
         CloudWatchMetricsEnabled: true
         MetricName: !Sub 'nansogong-${Environment}'
       Rules:
-        - Name: AWSManagedRulesCommonRuleSet
+        - Name: AllowExecutorFromNatA            # 위 ExecutorIpSet 설명
           Priority: 0
+          Action: { Allow: {} }
+          Statement:
+            AndStatement:
+              Statements:
+                - IPSetReferenceStatement: { Arn: !GetAtt ExecutorIpSet.Arn }
+                - ByteMatchStatement:
+                    FieldToMatch: { UriPath: {} }
+                    PositionalConstraint: STARTS_WITH
+                    SearchString: /executor/
+                    TextTransformations: [{ Priority: 0, Type: NONE }]
+          VisibilityConfig: { SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: executor-allow }
+        - Name: AWSManagedRulesCommonRuleSet
+          Priority: 1
           OverrideAction: { None: {} }
           Statement:
             ManagedRuleGroupStatement:
@@ -762,20 +813,20 @@ Resources:
                   ActionToUse: { Count: {} }
           VisibilityConfig: { SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: common }
         - Name: AWSManagedRulesKnownBadInputsRuleSet
-          Priority: 1
+          Priority: 2
           OverrideAction: { None: {} }
           Statement:
             ManagedRuleGroupStatement: { VendorName: AWS, Name: AWSManagedRulesKnownBadInputsRuleSet }
           VisibilityConfig: { SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: bad-inputs }
         - Name: AWSManagedRulesSQLiRuleSet
-          Priority: 2
+          Priority: 3
           OverrideAction: { None: {} }
           Statement:
             ManagedRuleGroupStatement: { VendorName: AWS, Name: AWSManagedRulesSQLiRuleSet }
           VisibilityConfig: { SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: sqli }
         # 같은 사용자가 5분에 1000번 넘게 부르면 차단. CloudFront 를 거쳐 오므로 X-Forwarded-For 의 원래 IP 로 센다
         - Name: RateLimitPerClientIp
-          Priority: 3
+          Priority: 4
           Action: { Block: {} }
           Statement:
             RateBasedStatement:
@@ -1174,11 +1225,12 @@ Resources:
 
   # ── 브라우저 실행기: EC2 1대 (항상, AZ A private 서브넷, ASG 밖) ──────────
   #   Playwright · Chromium 으로 승인된 주문을 수행한다. 보안 그룹은 위 ExecutorSecurityGroup
-  #   쿠키 암호화 열쇠: SSM 파라미터 /nansogong/<env>/executor/cookie-key (SecureString, DataKey 로 암호화. 스택을 만든 뒤 사람이 만든다)
-  #     → 배포 시작 스크립트가 "호스트에서" 읽어 파일(600)로 두고 컨테이너에 읽기 전용으로 연결한다
-  #     → 컨테이너 안에서는 AWS 권한을 쓸 수 없다 (IMDS hop limit 1). 브라우저가 뚫려도 IAM 키가 새지 않는다
-  #     → 환경변수로 넘기지 않는다 (docker inspect 로 보인다)
-  #   🚨 실행기 코드 · 배포 묶음(appspec · 시작 스크립트)은 아직 없다. 지금은 빈 서버 + 배포 그룹만 만든다
+  #   컨테이너 안에서는 AWS 권한을 쓸 수 없다 (IMDS hop limit 1). 브라우저가 뚫려도 IAM 키가 새지 않는다
+  #   쇼핑몰 쿠키 · 연결 토큰은 실행기에 보관하지 않는다: 명령마다 Spring /executor/commands/{id}/mall-session 에서 받고 끝나면 지운다 (#465)
+  #   배포: deploy-prod.yml 이 infra/executor/codedeploy 묶음을 ExecutorDeploymentGroup 으로 보낸다 (run.sh <태그>)
+  #   실행기 → Spring = https://<ApiDomainName>/executor/* (NAT A → 외부 ALB. 위 ExecutorApiRule · AllowExecutorFromNatA)
+  #     ALB 인증서가 ApiDomainName 용이라 ALB DNS 이름이 아니라 도메인으로 부른다
+  #   🚨 infra.env 는 처음 켤 때 한 번만 쓴다 (UserData). 값을 바꾼 뒤에는 EC2 를 다시 만들거나 파일을 직접 고친다 (infra/README.md)
   ExecutorRole:
     Type: AWS::IAM::Role
     Properties:
@@ -1196,17 +1248,6 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              - Sid: ReadCookieKeyParameterOnly
-                Effect: Allow
-                Action: ssm:GetParameter
-                Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/nansogong/${Environment}/executor/cookie-key'
-              - Sid: DecryptCookieKeyParameter              # SecureString 이 DataKey 로 암호화돼 있다. SSM 을 거칠 때만 풀 수 있다
-                Effect: Allow
-                Action: kms:Decrypt
-                Resource: !GetAtt DataKey.Arn
-                Condition:
-                  StringEquals:
-                    kms:ViaService: !Sub 'ssm.${AWS::Region}.amazonaws.com'
               - Sid: ShipContainerLogs                     # 실행기 로그 → CloudWatch Logs (앱 로그 그룹과 분리)
                 Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
@@ -1258,15 +1299,16 @@ Resources:
           chmod +x ./install && ./install auto
           systemctl enable --now codedeploy-agent
 
-          # 인프라가 정한 값. 쿠키 열쇠 원문은 여기에 쓰지 않는다 (배포 시작 스크립트가 파라미터를 읽는다)
-          mkdir -p /etc/nansogong/executor
-          chmod 700 /etc/nansogong/executor
+          # 인프라가 정한 값
+          mkdir -p /etc/nansogong
           cat > /etc/nansogong/infra.env <<EOF
           APP_ENV=${Environment}
           AWS_REGION=${AWS::Region}
           LOG_GROUP=${ExecutorLogGroup}
           EXECUTOR_PORT=10000
-          COOKIE_KEY_PARAMETER=/nansogong/${Environment}/executor/cookie-key
+          SPRING_BASE_URL=https://${ApiDomainName}
+          SAEBYEOK_MALL_BASE_URL=${SaebyeokMallBaseUrl}
+          HANBAGUNI_MALL_BASE_URL=${HanbaguniMallBaseUrl}
           EOF
           chmod 600 /etc/nansogong/infra.env
 
@@ -1579,7 +1621,7 @@ Outputs:
     Description: Spring 이 명령을 보낼 실행기 주소 (포트 10000)
     Value: !GetAtt ExecutorInstance.PrivateIp
   ExecutorDeploymentGroup:
-    Description: 실행기 CodeDeploy 배포 그룹 (앱 배포 그룹과 따로)
+    Description: 실행기 CodeDeploy 배포 그룹 → GitHub Environments(prod) 변수 CODEDEPLOY_EXECUTOR_GROUP
     Value: !Ref ExecutorDeploymentGroup
   DeployRoleArn:
     Description: GitHub Environments 변수 AWS_DEPLOY_ROLE_ARN
