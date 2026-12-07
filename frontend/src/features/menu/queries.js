@@ -345,14 +345,25 @@ export function useImproveSuggestion(menuId, suggestionId) {
   })
 }
 
-/** 팝업에서 받은 추천을 우선 사용한다. 없는 메뉴만 시작하고 실패한 메뉴도 따로 남긴다. */
-export function useMenuImproveReview() {
+/**
+ * 팝업에서 받은 추천을 우선 사용한다. 없는 메뉴만 시작하고 실패한 메뉴도 따로 남긴다.
+ * 준비하며 작업이 생긴 메뉴(새로 시작 · 진행 중 작업 이어 받기)는 기기에 남겨, 팝업을 닫거나 화면을 떠나도 끝나면 AI 도우미가 알린다 (#585).
+ * 팝업(open)이 열려 있으면 알리지 않고, 열린 동안 끝난 작업은 기기 기록에서 지운다 (닫은 뒤 늦게 알리지 않게).
+ */
+export function useMenuImproveReview({ open = false } = {}) {
   const scope = useMenuScope()
   const client = useQueryClient()
+  const jobScope = aiJobScope(scope.memberId, scope.storeId)
+  const rememberJob = useAiJobNoticeStore((state) => state.rememberJob)
+  const forgetJob = useAiJobNoticeStore((state) => state.forgetJob)
   const [entries, setEntries] = useState([])
   const prepare = useMutation({
     mutationFn: (menuIds) => loadMenuImproveReview({ api: menuApi, client, queryRoot: scope.root, storeId: scope.storeId, menuIds, entries }),
-    onSuccess: setEntries,
+    onSuccess: (next, menuIds) => {
+      setEntries(next)
+      next.filter((entry) => menuIds.includes(entry.menuId) && entry.jobId)
+        .forEach((entry) => rememberJob(jobScope, 'MENU_IMPROVE', entry.jobId, { menuId: entry.menuId }))
+    },
   })
   const jobs = useQueries({ queries: entries.map((entry) => ({
     queryKey: [...scope.root, 'improve-job', entry.menuId, entry.jobId],
@@ -372,6 +383,12 @@ export function useMenuImproveReview() {
     error: entry.error ?? jobs[index]?.error,
   }))
   const running = prepare.isPending || results.some((entry) => entry.jobId && !entry.error && !FINISHED.includes(entry.status ?? 'PENDING'))
+  useAiSheetOpen('MENU_IMPROVE', open)
+  const finishedJobs = results.filter((entry) => entry.jobId && FINISHED.includes(entry.status)).map((entry) => entry.jobId).join(',')
+  useEffect(() => {
+    if (!open || !finishedJobs) return
+    for (const jobId of finishedJobs.split(',')) forgetJob(jobScope, 'MENU_IMPROVE', jobId)
+  }, [open, finishedJobs, forgetJob, jobScope])
   return {
     results, running, preparing: prepare.isPending, requestedMenuIds: prepare.isPending ? prepare.variables : [],
     start: (ids) => {
