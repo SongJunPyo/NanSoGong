@@ -5,6 +5,7 @@ import { Button } from '@/components/common/ui'
 import { EmptyState } from '@/components/ui/empty-state'
 import { jobFailText, jobView } from '@/features/purchase/suggestionModel'
 import { useSuggestionJob } from '@/features/purchase/suggestionQueries'
+import { useBackToList } from '@/features/purchase/useBackToList'
 import { useStoreScope } from '@/hooks/useStoreScope'
 import { aiJobScope, useAiJobNoticeStore, useAiSheetOpen } from '@/store/useAiJobNoticeStore'
 
@@ -17,6 +18,7 @@ export default function SuggestionJobPage() {
   const [params] = useSearchParams()
   const navigate = useNavigate()
   const job = useSuggestionJob(jobId)
+  const list = useBackToList()
   const view = jobView(job.data)
   const item = params.get('item')
   // 이 화면이 결과로 바로 넘어가므로, 보고 있는 동안 끝나면 AI 도우미가 따로 알리지 않는다
@@ -34,7 +36,7 @@ export default function SuggestionJobPage() {
   }, [view.state, view.suggestionId, navigate])
 
   return (
-    <Screen title="발주 제안" backTo="/orders/recommendation">
+    <Screen title="발주 제안" backTo={list.backTo}>
       {job.isError ? (
         <EmptyState kind="error" description={job.error.message} action={<Button onClick={() => job.refetch()}>다시 시도</Button>} />
       ) : view.state === 'running' || view.state === 'done' ? (
@@ -42,7 +44,8 @@ export default function SuggestionJobPage() {
           <span className="size-10 animate-spin rounded-full border-4 border-woori-tint border-t-woori-deep" aria-hidden="true" />
           <p className="text-h2 font-bold text-ink">{item ? `${item} 살 곳을 찾고 있어요` : '살 곳을 찾고 있어요'}</p>
           <p className="text-label text-ink-sub">지정 상품을 먼저 확인하고, 안 되면 다른 쇼핑몰에서 대안을 최대 2개 찾아요. 이 화면을 나가도 계속 찾아요.</p>
-          <Button variant="outline" to="/orders/recommendation">
+          {/* 이 화면을 목록으로 바꾼다: 남겨 두면 뒤로 가기 때 이 화면이 다시 열려 제안 상세로 넘어간다 */}
+          <Button variant="outline" onClick={list.goList}>
             발주 제안 목록으로
           </Button>
         </section>

@@ -12,6 +12,7 @@ import { ManualContactSheet, ManualResultSheet } from '@/features/purchase/compo
 import { useCreateCheckout, useOrderQueues, useRemoveQueueLine } from '@/features/purchase/suggestionQueries'
 import { ButtonLoading } from '@/components/ui/loading'
 import { useMallConnections } from '@/features/integration/mallConnectQueries'
+import { useBackToList } from '@/features/purchase/useBackToList'
 
 const MALL_SETTINGS = '/settings/integrations/malls'
 
@@ -26,6 +27,7 @@ export default function OrderQueuePage() {
   const queues = useOrderQueues()
   const malls = useMallConnections()
   const remove = useRemoveQueueLine()
+  const list = useBackToList()
   const [removing, setRemoving] = useState(null) // { queue, line }
 
   const confirmRemove = () =>
@@ -39,7 +41,7 @@ export default function OrderQueuePage() {
     )
 
   return (
-    <Screen title="주문 대기" backTo="/orders/recommendation">
+    <Screen title="주문 대기" backTo={list.backTo}>
       {queues.isPending ? (
         <p role="status" className="py-10 text-center text-label text-ink-sub">주문 대기를 불러오고 있어요</p>
       ) : queues.isError ? (
@@ -49,7 +51,7 @@ export default function OrderQueuePage() {
           kind="done"
           title="주문 대기 중인 품목이 없어요"
           description="발주 제안에서 쇼핑몰 · 단골 가게 후보를 승인하면 거래처마다 여기에 모여요."
-          action={<Button to="/orders/recommendation">발주 제안 보기</Button>}
+          action={<Button onClick={list.goList}>발주 제안 보기</Button>}
         />
       ) : (
         <>
