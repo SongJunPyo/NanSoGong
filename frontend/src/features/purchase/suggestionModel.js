@@ -172,11 +172,19 @@ export function checkoutStateText(checkout) {
 
 // ---- 발주 현황 (26-0): 서버 발주 목록 한 줄 → 카드 ----
 
-/** 발주 현황에 보이는 상태. 주문 대기(READY_TO_SEND)는 발주 제안 · 주문 대기 화면이 맡는다 */
-export const ORDER_LIST_STATUSES = ['REQUESTED', 'ACCEPTED', 'SHIPPING', 'PARTIALLY_RECEIVED', 'NEEDS_CHECK', 'RECEIVED', 'CLOSED', 'CANCELED']
+/**
+ * 발주 현황이 읽는 상태. 진행 중 · 확인 필요(ACTIVE)는 끝나지 않은 발주라 모두 읽고, 계속 쌓이는 완료(DONE)는 서버에서 페이지로 나눠 읽는다.
+ *   READY_TO_SEND 중 쇼핑몰 · 단골 가게 주문 대기는 주문 대기 화면(24-3)이 맡아 빼고, 보내는 중인 API 거래처 발주만 남긴다 (isListedOrder)
+ */
+export const ACTIVE_ORDER_STATUSES = ['READY_TO_SEND', 'REQUESTED', 'ACCEPTED', 'SHIPPING', 'PARTIALLY_RECEIVED', 'NEEDS_CHECK']
+export const DONE_ORDER_STATUSES = ['RECEIVED', 'CLOSED', 'CANCELED']
+
+/** 발주 현황에 보일 발주인지: 주문 대기(쇼핑몰 · 단골 가게의 READY_TO_SEND)만 뺀다 */
+export const isListedOrder = (order) => order.status !== 'READY_TO_SEND' || order.orderMethod === 'API'
 
 // group: 탭 — progress(진행 중) | done(완료) | issue(실패·확인 필요)
 const ORDER_STATE = {
+  READY_TO_SEND: { group: 'progress', status: '보내는 중', tone: 'blue' },
   REQUESTED: { group: 'progress', status: '주문 완료', tone: 'blue' },
   ACCEPTED: { group: 'progress', status: '접수됨', tone: 'blue' },
   SHIPPING: { group: 'progress', status: '배송 중', tone: 'blue' },
@@ -186,7 +194,13 @@ const ORDER_STATE = {
   CLOSED: { group: 'done', status: '정리됨', tone: 'gray' },
   CANCELED: { group: 'done', status: '취소됨', tone: 'gray' },
 }
-const AWAITING_PAYMENT = { group: 'progress', status: '결제 대기', tone: 'amber' }
+// 결제 전 쇼핑몰 발주의 주문서 상태 (checkoutState). 결제 화면(24-4)으로 연결한다
+const CHECKOUT_STATE = {
+  CREATING: { group: 'progress', status: '주문서 만드는 중', tone: 'blue' },
+  AWAITING_PAYMENT: { group: 'progress', status: '결제 대기', tone: 'amber' },
+  CHECKING_PAYMENT: { group: 'progress', status: '결제 확인 중', tone: 'blue' },
+}
+const SEND_FAILED = { group: 'issue', status: '전송 실패', tone: 'warn' }
 const PAYMENT_FAILED = { group: 'issue', status: '결제 실패', tone: 'warn' }
 
 const seoulDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' })
@@ -198,14 +212,17 @@ const monthDay = (instant) => {
 
 /**
  * 발주 목록 한 줄(PurchaseOrderSummaryResponse) → { id, group, title, status, tone, sub, to }
- *   쇼핑몰 주문서를 만들고 아직 결제 전(REQUESTED · BROWSER · PENDING)이면 '결제 대기', 결제 실패면 '실패·확인 필요' 탭.
- *   이 둘만 결제 화면(24-4)으로 연결한다 (발주 상세 26 은 아직 시연 화면이라 연결하지 않는다 → to = null)
+ *   결제 전 쇼핑몰 발주(BROWSER · REQUESTED · PENDING)는 주문서 상태로 만드는 중 · 결제 대기 · 결제 확인 중을 나누고 결제 화면에 연결한다.
+ *   보내기 전 API 거래처 발주(READY_TO_SEND)는 보내기 실행이 실패(sendStatus FAILED)했으면 '전송 실패', 아니면 '보내는 중'.
+ *   결제 실패 · 결과 확인 필요는 '실패·확인 필요' 탭. 발주 상세(26)는 아직 시연 화면이라 그 밖의 카드는 연결하지 않는다 (to = null)
  */
 export function orderView(order) {
   const base = ORDER_STATE[order.status] ?? { group: 'issue', status: '확인 필요', tone: 'warn' }
-  const awaitingPayment = order.status === 'REQUESTED' && order.orderMethod === 'BROWSER' && order.paymentStatus === 'PENDING'
+  const browser = order.orderMethod === 'BROWSER'
+  const checkout = browser && order.status === 'REQUESTED' && order.paymentStatus === 'PENDING' ? CHECKOUT_STATE[order.checkoutState] : null
   const paymentFailed = order.paymentStatus === 'FAILED' && base.group !== 'done'
-  const state = paymentFailed ? PAYMENT_FAILED : awaitingPayment ? AWAITING_PAYMENT : base
+  const sendFailed = order.status === 'READY_TO_SEND' && order.sendStatus === 'FAILED'
+  const state = paymentFailed ? PAYMENT_FAILED : sendFailed ? SEND_FAILED : checkout ?? base
   const amount = toNumber(order.totalAmount)
   const placed = order.orderedAt ?? order.createdAt
   const sub = [
@@ -218,7 +235,7 @@ export function orderView(order) {
     ...state,
     title: `${order.supplierName ?? '거래처'} 발주`,
     sub,
-    to: awaitingPayment || paymentFailed ? `/orders/checkout?order=${order.id}` : null,
+    to: checkout || (browser && paymentFailed) ? `/orders/checkout?order=${order.id}` : null,
   }
 }
 
