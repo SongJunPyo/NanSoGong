@@ -104,15 +104,16 @@ test('레시피 초안 · 메뉴 개선은 메뉴마다 여러 개를 두고, �
   assert.equal(aiJobSheetOpen({ MENU_IMPROVE: true }, 'MENU_IMPROVE', 41), true)              // 개선 팝업이 열려 있으면 모두 막는다
 })
 
-test('진행 중 안내는 신메뉴 · 쿠폰 추천과 매출 진단 · 운영 제안 · 발주 추천 · 주문서 · 레시피 초안의 가장 최근 작업을, 결과 팝업이 닫혀 있을 때만 고른다', () => {
+test('진행 중 안내는 신메뉴 · 쿠폰 추천과 매출 진단 · 운영 제안 · 발주 추천 · 주문서 · 레시피 초안 · 메뉴 개선의 가장 최근 작업을, 결과 팝업이 닫혀 있을 때만 고른다', () => {
   const scope = aiJobScope(1, 2)
   const jobs = { [scope]: [{ kind: 'MENU', jobId: 1 }, { kind: 'COUPON', jobId: 2 }, { kind: 'MENU_IMPROVE', jobId: 9 }] }
-  assert.deepEqual(workingAiJob({ jobs, openSheets: {} }, scope), { kind: 'COUPON', jobId: 2 })
+  assert.deepEqual(workingAiJob({ jobs, openSheets: {} }, scope), { kind: 'MENU_IMPROVE', jobId: 9 })
+  assert.deepEqual(workingAiJob({ jobs, openSheets: { MENU_IMPROVE: true } }, scope), { kind: 'COUPON', jobId: 2 })
   const purchases = { [scope]: [{ kind: 'PURCHASE', jobId: 5 }, { kind: 'PURCHASE', jobId: 6 }] }
   assert.deepEqual(workingAiJob({ jobs: purchases, openSheets: {} }, scope), { kind: 'PURCHASE', jobId: 6 })
   assert.deepEqual(workingAiJob({ jobs: purchases, openSheets: { 'PURCHASE:6': true } }, scope), { kind: 'PURCHASE', jobId: 5 })
   assert.deepEqual(workingAiJob({ jobs: { [scope]: [{ kind: 'SALES_ACTIONS', jobId: 4 }] }, openSheets: {} }, scope), { kind: 'SALES_ACTIONS', jobId: 4 })
-  assert.deepEqual(workingAiJob({ jobs, openSheets: { COUPON: true } }, scope), { kind: 'MENU', jobId: 1 })
+  assert.deepEqual(workingAiJob({ jobs, openSheets: { MENU_IMPROVE: true, COUPON: true } }, scope), { kind: 'MENU', jobId: 1 })
   assert.equal(workingAiJob({ jobs: { [scope]: [{ kind: 'SALES_DIAGNOSIS', jobId: 3 }] }, openSheets: { SALES: true } }, scope), null)
   assert.deepEqual(workingAiJob({ jobs: { [scope]: [{ kind: 'SALES_DIAGNOSIS', jobId: 3 }] }, openSheets: {} }, scope), { kind: 'SALES_DIAGNOSIS', jobId: 3 })
   const drafts = { [scope]: [{ kind: 'CHECKOUT', jobId: 7 }, { kind: 'RECIPE_DRAFT', jobId: 8, menuId: 3 }] }

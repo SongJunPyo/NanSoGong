@@ -76,6 +76,7 @@ export const AI_JOB_KINDS = {
     sheet: 'MENU_IMPROVE', multiple: true,
     done: 'AI 메뉴 개선 추천이 도착했어요', doneBody: '메뉴 분석의 AI 메뉴 개선에서 확인해 보세요.',
     failed: 'AI 메뉴 개선 추천을 만들지 못했어요', failedBody: '메뉴 분석의 AI 메뉴 개선에서 다시 확인해 주세요.',
+    working: 'AI가 메뉴 개선점을 찾고 있어요',
     ok: (job) => job.status === 'SUCCEEDED' && Boolean(job.suggestionId),
     link: () => '/menu/analysis#menu-improve',
   },
