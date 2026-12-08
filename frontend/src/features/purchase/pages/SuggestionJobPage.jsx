@@ -32,8 +32,8 @@ export default function SuggestionJobPage() {
   }, [finished, memberId, storeId, jobId])
 
   useEffect(() => {
-    if (view.state === 'done') navigate(`/orders/recommendation/${view.suggestionId}`, { replace: true })
-  }, [view.state, view.suggestionId, navigate])
+    if (view.state === 'done') navigate(`/orders/recommendation/${view.suggestionId}`, { replace: true, state: list.state })
+  }, [view.state, view.suggestionId, navigate, list.state])
 
   return (
     <Screen title="발주 제안" backTo={list.backTo}>
