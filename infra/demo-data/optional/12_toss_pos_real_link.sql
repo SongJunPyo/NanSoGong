@@ -1,8 +1,9 @@
 -- 시연 매장 A 모닝컵(demo-office)을 실제 토스 POS(iPad)에 다시 연결한다.
 -- 기본 load.sh 는 연동 줄을 지우고 DEMO-POS-… 가맹점 · 키 없음으로 다시 넣어서, 실제 POS 플러그인이 401(키 없음) · 403(가맹점 다름)을 받는다.
--- load.sh 뒤에 같은 DB 에서 이 파일만 실행한다:
---   psql -v ON_ERROR_STOP=1 --single-transaction -f infra/demo-data/optional/12_toss_pos_real_link.sql
---   가맹점이 다르면: psql -v merchant_id=123456 ... (기본값은 시연 POS 의 merchantId)
+-- load.sh 뒤에 같은 DB 에서 이 파일만 실행한다 (load.sh 에 파일을 넘기면 그 파일만 실행):
+--   내 PC: bash infra/demo-data/load.sh local optional/12_toss_pos_real_link.sql
+--   prod : sudo bash /opt/nansogong/deploy/demo-data/load.sh aws optional/12_toss_pos_real_link.sql
+--   가맹점이 다르면 앞에 PSQL_ARGS="-v merchant_id=123456" 을 붙인다 (sudo 뒤). 기본값은 시연 POS 의 merchantId
 -- 그다음 사장님 앱(demo-office)에서 토스 POS 플러그인 키를 다시 발급해 POS 플러그인 설정에 넣는다.
 --   키는 SHA-256 해시만 저장해서 SQL 로 넣을 수 없다.
 SELECT :{?merchant_id} AS has_merchant_id \gset
@@ -11,6 +12,7 @@ SELECT :{?merchant_id} AS has_merchant_id \gset
 \set merchant_id '767189'
 \endif
 SET TIME ZONE 'Asia/Seoul';
+SELECT set_config('demo.merchant_id', :'merchant_id', false);  -- DO 블록은 psql 변수를 못 읽는다
 
 CREATE TEMP TABLE real_pos_store ON COMMIT DROP AS
 SELECT s.store_id, i.integration_id
@@ -26,9 +28,28 @@ BEGIN
   END IF;
 END $$;
 
--- 1) 같은 가맹점을 쓰던 다른 매장의 연동(점검 매장 등)은 비운다: UNIQUE (provider, external_store_id)
+-- 1) 같은 가맹점을 쓰던 다른 매장의 연동은 연결 해제한다: UNIQUE (provider, external_store_id)
+--    데모 매장(demo-office · demo-campus · demo-home)만 해제한다. 데모가 아닌 매장이면 멈추고, 앱에서 직접 연결을 해제한다
+DO $$
+DECLARE
+  other record;
+BEGIN
+  SELECT i.integration_id, i.store_id INTO other
+  FROM integration i JOIN store s ON s.store_id = i.store_id JOIN member m ON m.member_id = s.member_id
+  WHERE i.provider = 'TOSS_PLACE' AND i.external_store_id = current_setting('demo.merchant_id')
+    AND i.integration_id <> (SELECT integration_id FROM real_pos_store)
+    AND m.login_id NOT IN ('demo-office', 'demo-campus', 'demo-home')
+  LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION '데모가 아닌 매장의 연동이 가맹점 % 를 씁니다 (integration_id=%, store_id=%). 앱에서 그 연결을 먼저 해제하세요',
+      current_setting('demo.merchant_id'), other.integration_id, other.store_id;
+  END IF;
+END $$;
+
+--    앱의 연결 해제와 같게 status · disconnected_at 도 바꾸고 키를 지운다
 UPDATE integration i
-SET external_store_id = 'RELEASED-' || i.integration_id, plugin_key_hash = NULL, plugin_key_issued_at = NULL, updated_at = now()
+SET external_store_id = 'RELEASED-' || i.integration_id, status = 'DISCONNECTED', disconnected_at = now(),
+    plugin_key_hash = NULL, plugin_key_issued_at = NULL, updated_at = now()
 WHERE i.provider = 'TOSS_PLACE' AND i.external_store_id = :'merchant_id'
   AND i.integration_id <> (SELECT integration_id FROM real_pos_store);
 

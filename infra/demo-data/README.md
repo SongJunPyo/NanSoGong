@@ -84,8 +84,11 @@ CROSS JOIN menu m WHERE m.store_id = 1;
 ## 실제 토스 POS 다시 연결 (모닝컵)
 
 - 기본 적재는 토스 연동을 `DEMO-POS-…` 가맹점 · 플러그인 키 없음으로 다시 만든다. 그래서 실제 POS 플러그인은 401(`INVALID_PLUGIN_KEY`) · 403(`PLUGIN_KEY_MISMATCH`)을 받는다.
-- `load.sh` 뒤에 같은 DB 에서 `psql -v ON_ERROR_STOP=1 --single-transaction -f infra/demo-data/optional/12_toss_pos_real_link.sql` 을 실행한다. 가맹점이 다르면 `-v merchant_id=…` 를 더한다.
-- 이 파일은 모닝컵 토스 연동의 `external_store_id` 를 실제 merchantId 로 바꾼다. 같은 merchantId 를 쓰던 다른 매장 연동은 비운다 (`RELEASED-…`, 키 삭제). 실제 POS 메뉴 이름 → 데모 메뉴 연결도 더한다. 데모 판매가 쓰는 `M001…` 연결과 `auth_ref` 는 그대로 둔다.
+- `load.sh` 뒤에 같은 DB 에서 이 파일만 실행한다. `load.sh` 에 파일을 넘기면 그 파일만 실행한다.
+  - 내 PC: `bash infra/demo-data/load.sh local optional/12_toss_pos_real_link.sql`
+  - prod: 서버 EC2 에서 `sudo bash /opt/nansogong/deploy/demo-data/load.sh aws optional/12_toss_pos_real_link.sql`
+  - 가맹점이 다르면 앞에 `PSQL_ARGS="-v merchant_id=…"` 를 붙인다 (prod 는 `sudo` 뒤).
+- 이 파일은 모닝컵 토스 연동의 `external_store_id` 를 실제 merchantId 로 바꾼다. 같은 merchantId 를 쓰던 다른 데모 매장 연동은 연결 해제한다 (`DISCONNECTED`, `RELEASED-…`, 키 삭제). 데모가 아닌 매장 연동이 쓰고 있으면 `integration_id` · `store_id` 를 보여 주고 멈춘다. 그 연결은 앱에서 직접 해제한다. 실제 POS 메뉴 이름 → 데모 메뉴 연결도 더한다. 데모 판매가 쓰는 `M001…` 연결과 `auth_ref` 는 그대로 둔다.
 - 그다음 사장님 앱(`demo-office`)에서 플러그인 키를 다시 발급해 POS 플러그인 설정에 넣는다. 키는 해시만 저장해서 SQL 로 넣을 수 없다.
 - 플러그인은 장바구니 메뉴 이름으로 메뉴를 찾는다. 실제 POS 에 메뉴를 더 만들면 파일의 이름 목록에 같은 이름으로 더한다.
 
