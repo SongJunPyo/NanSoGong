@@ -43,6 +43,7 @@ export const AI_JOB_KINDS = {
   // [발주 추천 받기] — 품목마다 작업이 따로 돈다. 성공이어도 제안 번호가 없으면 실패로 본다 (suggestionModel.jobView 와 같다)
   PURCHASE: {
     sheet: 'PURCHASE', multiple: true,
+    working: 'AI가 살 곳을 찾고 있어요',
     done: 'AI 발주 제안이 도착했어요', doneBody: '살 곳과 수량을 확인하고 승인해 주세요.',
     failed: 'AI가 살 곳을 찾지 못했어요', failedBody: '품목 화면에서 다시 [발주 추천 받기]를 눌러 주세요.',
     ok: (job) => job.status === 'SUCCEEDED' && Boolean(job.suggestionId),
