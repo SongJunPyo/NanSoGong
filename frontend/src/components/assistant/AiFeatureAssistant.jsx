@@ -7,7 +7,8 @@ import { useAiAssistantStore } from '@/store/useAiAssistantStore'
 import { toast } from '@/components/ui/toast'
 import { AI_FEATURES, assistantFeature, assistantReducer, initialAssistantState } from './assistantModel'
 import useAssistantPosition from './useAssistantPosition'
-import { useAiJobNoticeStore } from '@/store/useAiJobNoticeStore'
+import { aiJobScope, useAiJobNoticeStore } from '@/store/useAiJobNoticeStore'
+import { useStoreScope } from '@/hooks/useStoreScope'
 import './assistant.css'
 
 const ICONS = { ORDER: ClipboardList, MENU: ChefHat, SALES: BarChart3, OPERATIONS: Sparkles, BENEFITS: Ticket, WEATHER: CloudSun }
@@ -28,6 +29,11 @@ export default function AiFeatureAssistant() {
   const currentFeature = assistantFeature(activeGuidedFeature)
   const notice = useAiJobNoticeStore((state) => state.notice)
   const clearNotice = useAiJobNoticeStore((state) => state.clearNotice)
+  // AI가 신메뉴를 찾는 중 (기기에 남은 MENU 작업). 추천 팝업이 열려 있으면 팝업이 진행을 보여 주므로 말하지 않는다
+  const { memberId, storeId } = useStoreScope()
+  const scope = aiJobScope(memberId, storeId)
+  const menuJobId = useAiJobNoticeStore((state) => (state.openSheets.MENU ? null : state.jobs[scope]?.find((entry) => entry.kind === 'MENU')?.jobId ?? null))
+  const isWorking = menuJobId != null
   const { root, bubble, dockSide, dragHandlers, consumeDragClick } = useAssistantPosition(isBubbleOpen, isVisible, () => dispatch({ type: 'CLOSE' }))
 
   // AI 작업 완료 알림 (AiJobAlerts): 도우미가 보이는 화면이면 말풍선으로 띄운다
@@ -41,6 +47,19 @@ export default function AiFeatureAssistant() {
     if (noticeShown.current && !shown) clearNotice()
     noticeShown.current = shown
   }, [isBubbleOpen, mode, clearNotice])
+  // 진행 중 안내: 작업마다 한 번 띄우고, 사장님이 닫으면 그 작업 동안 다시 띄우지 않는다 (땀 흘리는 캐릭터는 남는다)
+  const dismissedJobId = useRef(null)
+  useEffect(() => {
+    if (!isVisible) return
+    if (!isWorking) dispatch({ type: 'WORK_DONE' })
+    else if (dismissedJobId.current !== menuJobId) dispatch({ type: 'WORKING' })
+  }, [isVisible, isWorking, menuJobId])
+  const workingShown = useRef(false)
+  useEffect(() => {
+    const shown = isBubbleOpen && mode === 'working'
+    if (workingShown.current && !shown && isWorking) dismissedJobId.current = menuJobId
+    workingShown.current = shown
+  }, [isBubbleOpen, mode, isWorking, menuJobId])
   const openNotice = () => {
     const link = notice?.link
     dispatch({ type: 'CLOSE' })
@@ -112,10 +131,10 @@ export default function AiFeatureAssistant() {
   }
 
   if (!isVisible) return null
-  return <div ref={root} className="ai-feature-assistant" data-dock={dockSide}>
+  return <div ref={root} className="ai-feature-assistant" data-dock={dockSide} data-working={isWorking || undefined}>
     {isBubbleOpen && <section ref={bubble} id={panelId} aria-label="AI 기능 도우미 안내" className={`assistant-bubble ${mode === 'picker' ? 'assistant-picker' : ''}`}>
       <div className="assistant-header">
-        <h2 ref={mode === 'picker' ? pickerHeading : undefined} tabIndex={mode === 'picker' ? -1 : undefined} className="assistant-picker-heading">{mode === 'picker' ? '필요한 AI 기능을 골라보세요' : mode === 'notice' ? notice?.title ?? 'AI 작업이 끝났어요' : currentFeature?.label ?? 'AI 기능 도우미'}</h2>
+        <h2 ref={mode === 'picker' ? pickerHeading : undefined} tabIndex={mode === 'picker' ? -1 : undefined} className="assistant-picker-heading">{mode === 'picker' ? '필요한 AI 기능을 골라보세요' : mode === 'notice' ? notice?.title ?? 'AI 작업이 끝났어요' : mode === 'working' ? 'AI가 신메뉴를 찾고 있어요' : currentFeature?.label ?? 'AI 기능 도우미'}</h2>
         <button type="button" onClick={close} aria-label="AI 도우미 말풍선 닫기" className="assistant-close"><X size={16} aria-hidden="true" /></button>
       </div>
       {mode === 'picker' ? <>
@@ -132,6 +151,8 @@ export default function AiFeatureAssistant() {
       </> : mode === 'notice' ? <div className="assistant-guidance-content">
         <p role="status" className="assistant-guidance-text">{notice?.body}</p>
         {notice?.link && <button type="button" className="assistant-guidance-link" onClick={openNotice}>결과 보러 가기 ›</button>}
+      </div> : mode === 'working' ? <div className="assistant-guidance-content">
+        <p role="status" className="assistant-guidance-text">열심히 찾는 중이에요. 다른 화면을 봐도 괜찮아요, 다 찾으면 여기서 알려 드릴게요.</p>
       </div> : <div className="assistant-guidance-content">
         <p role="status" className="assistant-guidance-text">{currentFeature?.guidance}</p>
         {currentFeature && location.pathname !== currentFeature.to.split('#')[0] && <button type="button" className="assistant-guidance-link" onClick={() => choose(currentFeature)}>{currentFeature.goLabel ?? `${currentFeature.label} 화면으로 가기`} ›</button>}
@@ -140,9 +161,10 @@ export default function AiFeatureAssistant() {
     </section>}
     <button ref={trigger} type="button" aria-label={isBubbleOpen ? 'AI 기능 도우미 접기' : 'AI 기능 도우미 열기'} aria-expanded={isBubbleOpen} aria-controls={isBubbleOpen ? panelId : undefined} aria-describedby={`${panelId}-drag`}
       {...dragHandlers} onContextMenu={(event) => event.preventDefault()}
-      onClick={(event) => { if (!consumeDragClick(event)) isBubbleOpen ? close() : dispatch({ type: 'OPEN', pathname: location.pathname }) }} className="assistant-trigger">
+      onClick={(event) => { if (!consumeDragClick(event)) isBubbleOpen ? close() : dispatch({ type: 'OPEN', pathname: location.pathname, working: isWorking }) }} className="assistant-trigger">
       <img src={rightMascot} data-image-dock="right" alt="" width="1254" height="1254" className="assistant-trigger-image" draggable="false" />
       <img src={leftMascot} data-image-dock="left" alt="" width="1254" height="1254" className="assistant-trigger-image" draggable="false" />
+      {isWorking && <span className="assistant-sweat" aria-hidden="true"><i /><i /></span>}
     </button>
     <button type="button" onClick={hide} aria-label="AI 기능 도우미 숨기기" className="assistant-hide"><X size={12} strokeWidth={2.5} aria-hidden="true" /></button>
     <span id={`${panelId}-drag`} className="sr-only">드래그해서 위아래와 좌우 가장자리로 이동할 수 있어요. 방향키로도 위치를 조절할 수 있어요.</span>

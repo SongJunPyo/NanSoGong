@@ -115,3 +115,37 @@ body:has([aria-modal="true"]) .ai-feature-assistant { visibility: hidden; pointe
   .assistant-header { margin-bottom: 4px; }
   .assistant-feature { min-height: 44px; padding-block: 5px; }
 }
+/* AI가 신메뉴를 찾는 동안: 캐릭터 얼굴 옆으로 땀방울이 흐르고 몸이 살짝 흔들린다 */
+.ai-feature-assistant[data-working] .assistant-trigger-image { animation: assistant-working-wobble 1.6s ease-in-out infinite; }
+.assistant-sweat { position: absolute; inset: 0; pointer-events: none; }
+.assistant-sweat i {
+  position: absolute;
+  top: 9px;
+  left: 9px;
+  width: 7px;
+  height: 7px;
+  border-radius: 0 50% 50% 50%;
+  background: #7cc4ff;
+  box-shadow: inset -1px -1px 0 rgb(46 124 246 / 35%);
+  transform: rotate(45deg);
+  opacity: 0;
+  animation: assistant-sweat-drop 1.4s ease-in infinite;
+}
+.assistant-sweat i + i { top: 13px; left: 15px; width: 5px; height: 5px; animation-delay: 0.7s; }
+.ai-feature-assistant[data-dock="left"] .assistant-sweat i { left: auto; right: 9px; }
+.ai-feature-assistant[data-dock="left"] .assistant-sweat i + i { right: 15px; }
+@keyframes assistant-sweat-drop {
+  0% { opacity: 0; translate: 0 -2px; }
+  20% { opacity: 1; }
+  80% { opacity: 1; }
+  100% { opacity: 0; translate: 0 12px; }
+}
+@keyframes assistant-working-wobble {
+  0%, 100% { rotate: 0deg; }
+  25% { rotate: -4deg; }
+  75% { rotate: 4deg; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-feature-assistant[data-working] .assistant-trigger-image { animation: none; }
+  .assistant-sweat i { animation: none; opacity: 1; }
+}
