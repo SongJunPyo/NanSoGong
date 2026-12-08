@@ -4,7 +4,7 @@ import { Card } from '@/components/common/ui'
 import { InlineError } from '@/components/ui/inline-error'
 import { Spinner } from '@/components/ui/loading'
 import { useSalesAnalysis } from '../queries'
-import { ANALYSIS_ACTION_CATEGORIES, analysisIntro, analysisView, endedPeriod } from '../salesAnalysisModel'
+import { ANALYSIS_ACTION_CATEGORIES, analysisIntro, analysisView, endedPeriod, shouldStartActions } from '../salesAnalysisModel'
 import { SalesAnalysisActions } from './SalesAnalysisDetails'
 import SalesAnalysisProgress from './SalesAnalysisProgress'
 import SalesDiagnosisResult from './SalesDiagnosisResult'
@@ -103,11 +103,11 @@ function DiagnosisFlow({ period, compact, comparisonText, comparisonDirection, a
     } else if (!diagnosis.analysis.isFetching) setPendingSheet(false)
   }
   useEffect(() => {
-    if (!actionsEnabled || actionsView.kind !== 'empty' || actions.analysis.isFetching || actionsBusy || actionsView.failure || actionsView.lost || awaiting(actions, actionsView) || requestedActions.current.has(actionsFor)) return
+    if (!shouldStartActions({ open, page, current: actionsCurrent, view: actionsView, fetching: actions.analysis.isFetching, busy: actionsBusy, awaiting: awaiting(actions, actionsView), requested: requestedActions.current.has(actionsFor) })) return
     // 운영 제안 화면으로 넘긴 진단 버전만 한 번 요청한다. 단순 진입·조회 실패로 재생성하지 않는다.
     requestedActions.current.add(actionsFor)
     actions.start()
-  }, [actionsEnabled, actionsFor, actions, actionsView, actionsBusy])
+  }, [open, page, actionsCurrent, actionsFor, actions, actionsView, actionsBusy])
   const button = <button type="button" disabled={diagnosis.analysis.isLoading} onClick={startDiagnosis} className="ml-auto inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-white px-2 text-[11px] font-bold whitespace-nowrap text-woori-deep shadow-sm transition hover:bg-woori-deep hover:text-white focus-visible:outline-2 focus-visible:outline-woori-blue active:scale-[0.98] disabled:cursor-wait disabled:opacity-50 sm:px-2.5 sm:text-caption"><Sparkles size={13} aria-hidden="true" />AI 매출 진단</button>
   return <>
     {compact ? <div className="assistant-guidance-area flex items-center gap-2 rounded-card bg-woori-tint px-3 py-3 sm:gap-3 sm:px-5"><TrendIcon size={20} aria-hidden="true" className={`shrink-0 ${comparisonDirection > 0 ? 'text-danger' : comparisonDirection < 0 ? 'text-woori-blue' : 'text-ink-sub'}`} /><p className="flex min-h-[2lh] min-w-0 flex-1 items-center text-[13px] font-bold leading-relaxed text-ink sm:text-label">{comparisonText}</p>{button}</div> : <Card className="assistant-guidance-area"><h2 className="text-h2 font-bold text-ink">AI 매출 진단</h2>{button}</Card>}

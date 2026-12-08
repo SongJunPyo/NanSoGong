@@ -43,7 +43,8 @@ export const AI_JOB_KINDS = {
     sheet: 'SALES',
     done: 'AI 운영 제안이 도착했어요', doneBody: '매출 진단에 맞춘 운영 제안을 확인해 보세요.',
     failed: 'AI 운영 제안을 만들지 못했어요', failedBody: '금융 화면의 AI 매출 진단에서 다시 받아 주세요.',
-    link: (job, ok, entry) => salesSheetLink('actions', entry),
+    // 실패면 첫 장을 연다. 둘째 장을 열면 실패한 작업을 모르는 카드가 운영 제안을 결과 없음으로 보고 새로 요청한다
+    link: (job, ok, entry) => salesSheetLink(ok ? 'actions' : 'diagnosis', entry),
   },
   // [발주 추천 받기] — 품목마다 작업이 따로 돈다. 성공이어도 제안 번호가 없으면 실패로 본다 (suggestionModel.jobView 와 같다)
   PURCHASE: {

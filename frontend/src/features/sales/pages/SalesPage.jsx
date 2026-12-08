@@ -6,6 +6,7 @@ import { Card, P } from '@/components/common/ui'
 import { InlineError } from '@/components/ui/inline-error'
 import { useSalesPeriod } from '../queries'
 import { OVERVIEW_PERIODS, overviewAnalysisPeriod, overviewChangeText, overviewChartOptions, overviewComparison, overviewComparisonCaption, overviewComparisonLabel, overviewRange, overviewShift, overviewTrendParams } from '../overviewModel'
+import { sheetRequestPage } from '../salesAnalysisModel'
 import SalesTabs from '../components/SalesTabs'
 import WeeklySalesAnalysisCard from '../components/WeeklySalesAnalysisCard'
 import SalesOverviewChart from '../components/SalesOverviewChart'
@@ -60,7 +61,7 @@ function SalesContent({ storeId }) {
       setRange({ from, to })
       setView(overviewChartOptions(nextMode)[0].value)
     }
-    setSheetRequest({ id: location.key, page: sheet === 'actions' ? 1 : 0 })
+    setSheetRequest({ id: location.key, page: sheetRequestPage(sheet) })
   }
   useEffect(() => {
     if (sheet) navigate({ pathname: location.pathname, hash: location.hash }, { replace: true, state: location.state })
