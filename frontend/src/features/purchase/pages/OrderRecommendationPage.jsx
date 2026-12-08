@@ -11,6 +11,7 @@ import { FROM_LIST } from '@/features/purchase/useBackToList'
  *   새 제안은 품목 상세의 [발주 추천 받기]로 시작한다 (#584). 승인한 쇼핑몰 품목은 주문 대기(24-3)에 모인다
  *   상세 · 주문 대기로 갈 때 FROM_LIST 를 넘겨, 그 화면의 뒤로 가기가 목록을 한 번 더 쌓지 않게 한다 (useBackToList)
  *   홈 · AI 도우미 · 매출 분석의 '발주 추천' 링크가 이 화면으로 온다
+ *   주문 대기 요약: 만든 지 24시간이 지나도 결과를 입력하지 않은 단골 가게 수를 '결과 미입력'으로 (#423)
  */
 export default function OrderRecommendationPage() {
   const suggestions = useOpenPurchaseSuggestions()
@@ -22,7 +23,10 @@ export default function OrderRecommendationPage() {
       {summary.malls > 0 && (
         <Card tone="line" to="/orders/queue" state={FROM_LIST}>
           <div className="flex items-center justify-between gap-2">
-            <H2>주문 대기 {summary.malls}곳</H2>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <H2>주문 대기 {summary.malls}곳</H2>
+              {summary.overdue > 0 && <Pill tone="warn">단골 가게 {summary.overdue}곳 결과 미입력</Pill>}
+            </div>
             <span className="text-label font-bold text-woori-deep">보기 ›</span>
           </div>
           <P>

@@ -431,7 +431,7 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
    | `SUPPLIER_MISMATCH` | 전체 | `designated.supplierId` 가 작업의 주 거래처가 아님, 또는 후보의 쇼핑몰이 주 거래처 · 맥락의 제휴몰이 아님 (제휴몰은 `supplierId` · `mallKey` 어느 쪽으로 가리켜도 같은 쇼핑몰) |
    | `TOO_MANY_CANDIDATES` | 전체 | 후보가 2개보다 많음 |
    | `NO_NEED` | 전체 | 필요량이 null · 0 |
-   | `ALTERNATIVE_UNCONFIRMED` | 전체 | `designated.outcome` 이 후보를 만들 수 없는 결과 (`DESIGNATED_URL_ONLY` · `UNIT_UNKNOWN` · `OPTION_UNKNOWN` · `PRODUCT_DATA_INVALID`, 단골 가게 `MANUAL_SUPPLIER` 대안 탐색은 Spring 쪽이 아직 없다 (#423 후속)) |
+   | `ALTERNATIVE_UNCONFIRMED` | 전체 | `designated.outcome` 이 후보를 만들 수 없는 결과 (`DESIGNATED_URL_ONLY` · `UNIT_UNKNOWN` · `OPTION_UNKNOWN` · `PRODUCT_DATA_INVALID`), 대안 탐색 작업인데 `MANUAL_SUPPLIER` 가 아님 · 대안 탐색 작업이 아닌데 `MANUAL_SUPPLIER` (아래 11) |
    | `PRODUCT_MISMATCH` | 후보 | 이 작업에서 **그 쇼핑몰로** 조회하지 않은 상품 · 주문할 수 없는 상품(조회 실패 · 품절) · 조회 결과와 다른 상품명 · 판매자 · 가격 · 배송비 · 도착 예정일 · 조회 시각(`checkedAt` = 결과 `finishedAt`) · 옵션 · 포장 수량. 옵션은 상품에 옵션이 있으면 그중 하나, 없으면 `null` 이어야 한다 |
    | `PACK_UNIT_UNKNOWN` | 후보 | 상품 포장(`packUnit`)을 품목 관리 단위로 못 바꿈. `G` ← `g` ×1 · `kg` ×1000, `ML` ← `ml` ×1 · `l` ×1000, `EA` ← `ea` · `개` ×1 (대소문자 · 앞뒤 공백 무시). `unitsPerOrder` = `packQty` × 배수 |
    | `QTY_MISMATCH` | 후보 | `qty` ≠ ⌈필요량 ÷ `unitsPerOrder`⌉. 거래처 최소 주문 수량은 보지 않는다 |
@@ -451,7 +451,7 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
    - `NO_DESIGNATED_PRODUCT` 는 지정 상품(코드 · 주소)이 없을 때만 된다 (`designated.productRef` 도 null). 주소만 있는 지정 상품도 지정 상품이다 (그런 품목은 Python 이 계획을 보내지 않는다, `DESIGNATED_URL_ONLY`).
    - 그 밖의 대안 사유는 **이 작업의 주 거래처 지정 상품 조회 기록**으로 확인돼야 한다 (제휴몰에서 조회한 기록은 보지 않는다): `OUT_OF_STOCK` = 성공 · 재고 없음, `PRODUCT_NOT_FOUND` = `PRODUCT_NOT_FOUND`, `PRICE_LIMIT_EXCEEDED` = 지정 상품을 5 의 가격 기준(주 거래처 이력)에 대면 넘음, `ARRIVAL_TOO_LATE` = 지정 상품 도착 예정일 > `neededBy`. 로그인 필요 · 조회 오류는 사유가 아니다.
    - 대체 허용 조건(`substitutes`)이 없으면 제한 없음 (주문마다 사장님이 승인한다). 있으면 조회 결과에 브랜드 · 규격 · 보관 칸이 없어 **상품 이름으로** 본다: `brands` · `specs` 는 목록 중 하나가 이름에 있어야 하고(띄어쓰기 · 대소문자 무시), `storageTypes` 는 이름의 `냉장` · `냉동` · `상온`/`실온`. 확인할 수 없으면 `SUBSTITUTE_NOT_ALLOWED`.
-   - 대안 사유 `OWNER_REQUESTED`(단골 가게 "대안 탐색")는 아직 받지 않는다 (Spring 쪽 작업 시작 · 검증은 #423 후속). 대안으로 샀다고 주 거래처를 바꾸지 않는다.
+   - `MANUAL_SUPPLIER`(단골 가게 대안 탐색, 아래 11): 후보마다 `alternative` = `{ reason: OWNER_REQUESTED, designatedProductRef: null }` 이고 `designated.productRef` 는 null 이다. 후보는 제휴몰에서만 온다 (단골 가게 자신은 `SUPPLIER_MISMATCH`). 지정 상품 조회 기록은 보지 않는다. 대안으로 샀다고 주 거래처를 바꾸지 않는다.
 10. 예) 쿠팡 · 우유(필요 96,000ml): 지정 상품 P-1002(1L × 10개 = 10,000ml, 26,000원) 조회 → `OK` · 후보 하나 10개 = 260,000원 → 제안 저장 (`C1`). P-1002 가 품절로 조회됐으면 `OUT_OF_STOCK` 으로 쿠팡의 냉장 우유 1L(270,000원)과 새벽곳간의 냉장 우유 1L(253,000원, 배송비 포함)을 후보로 → 저장하면 `C1` = 새벽곳간(추천) · `C2` = 쿠팡.
 11. **단골 가게 제안** (#423 · #552, `PurchaseSuggestService`): 단골 가게는 온라인으로 상품 · 가격을 확인할 수 없어 AI 조회 없이 Spring 이 만든다. 업무 키 · 버전 규칙은 위와 같다 (품목 하나 = 제안 하나).
     - `change_source` = `SYSTEM_GENERATED`. `designated` = `{ supplierId: 그 가게, productRef: null, outcome: MANUAL_SUPPLIER }`, 후보는 **단골 가게 줄** 하나(`C1`): 상품 코드 · 판매자 · 옵션 · 확인 시각(`checkedAt`) · 배송비 · 대안 · 쇼핑몰은 null, 상품명 = 품목명.
@@ -459,6 +459,9 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
     - 상품 코드가 없는 후보가 단골 가게 줄이다. 단골 가게 제안(`MANUAL_SUPPLIER`)에만, 그 가게 거래처로만 있을 수 있고 AI 작업 저장은 단골 가게 줄을 받지 않는다 (400).
     - `evidence` = `{ source: SYSTEM, need{ targetQty, estimatedQty, incomingQty, needQty, packSize, orderQty, reasons }, manual{ lastUnitPrice, leadTimeDays } }`.
     - 수정은 위 수정과 같다 (금액을 모르면 금액은 null 그대로). **재생성**은 AI 를 부르지 않고 지금 필요량으로 다시 계산한 새 버전(`REGENERATE_REQUESTED`, 부모 = 기준)을 201 로 준다. 품목의 주 거래처가 그 단골 가게가 아니게 됐거나 구매 수량을 계산할 수 없으면 409.
+    - **대안 탐색** `POST /api/stores/{storeId}/purchase-orders/suggestions/{suggestionId}/alternative-jobs` (202 + AI 작업, `searchAlternatives`, [계약](../../contracts/purchase-suggest/README.md#단골-가게-대안-탐색)): 단골 가게 제안에서 제휴 쇼핑몰 후보를 AI 가 찾는다. 기준은 재생성과 같다 (최신 버전 · 검토 대기 · 보류 · 지금 그 품목 업무 키). 단골 가게 제안이 아니거나 · 품목의 주 거래처가 그 가게가 아니게 됐거나 · 찾을 제휴몰이 없거나 · 같은 업무 키 작업이 진행 중이면 409.
+      - 작업 `request_params` = `{ supplierId: 단골 가게, itemIds: [itemId], baseSuggestionId, alternatives: true }`, 입력 = `{ suggestionId, baseVersion }`. 맥락 · 상품 확인 · 검증은 단골 가게를 주 거래처로 받고, 상품 확인은 제휴몰만 된다 (단골 가게 조회는 400).
+      - 저장: Python 은 제휴몰 후보만 보낸다. Spring 이 기준 버전이 아직 최신 · 결정 전인지 다시 보고(아니면 409) 제휴몰 후보(총액 순) 뒤에 기준의 단골 가게 줄을 붙여 `C1` · `C2` … 로 번호를 다시 매긴 새 버전(`REGENERATE_REQUESTED`, 부모 = 기준)을 만든다. 못 찾으면 새 버전 없이 작업이 `GENERATION_FAILED` 로 끝나고 기준 제안은 그대로다.
 
 ## 발주 추천안 검토 · 승인
 
@@ -589,7 +592,7 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
    - `qty: 0` = 주문 안 함: 수량은 승인 값 그대로 두고(`quantity > 0` 제약) 줄을 `CLOSED_REMAINING`(`close_reason` = "주문 안 함")으로 닫아 입고 예정 · 금액에서 뺀다. 모두 0 이면 400 이고 [발주 취소](#직접-발주--입고-확정)로 안내한다. 승인에 없던 품목을 더 샀으면 직접 발주로 따로 등록한다.
    - 금액은 서버가 다시 계산한다: 줄 금액 = 수량 × 단가, 상품 금액 = 주문한 줄 합, 총액 = 상품 금액 + 배송비. 주문 시각이 없으면 지금, 미래면 400.
    - 결과를 입력한 발주에 같은 내용을 다시 보내면 바꾸지 않고 지금 상태를 200 으로 준다 (응답 유실 후 재시도). 내용이 다르면 409. 🚨 `Idempotency-Key` 를 저장할 칸이 없어 같은 내용인지로 본다.
-3. **결과 미입력**: 입력하기 전에는 결과를 비워 둔다. 입고 예정은 유지하고 서버가 자동으로 취소하지 않는다. 주문하지 않기로 했으면 사장님이 발주 취소를 쓴다. 24시간 뒤 입력 알림 · "결과 미입력" 신호(#457 결정 15)는 아직 없다 (#423 후속).
+3. **결과 미입력**: 입력하기 전에는 결과를 비워 둔다. 입고 예정은 유지하고 서버가 자동으로 취소하지 않는다. 주문하지 않기로 했으면 사장님이 발주 취소를 쓴다. 주문 대기를 만든 지(`createdAt`) 24시간이 지나도 결과가 없으면 화면이 주문 대기 카드 · 발주 제안 요약에 "결과 미입력"을 보여 준다 (#457 결정 15, 서버 칸 없음). 입력 알림 발송은 [현재 범위 밖](#현재-범위-밖)이다.
 4. **지난 단가** (`lastUnitPricesOf`, 다음 제안의 예상 단가 · AI 제안의 가격 상승 검사): 결과 입력 전 단골 가게 주문 대기 줄 · 단가 없는 줄 · "주문 안 함"으로 끝난 줄은 뺀다 (실제로 산 값만).
 5. 예) 우유(필요 96,000ml, 1팩 = 1,000ml) · 동네우유상회(배송 1일, 산 적 없음): 발주 신청 → 단골 가게 제안 96팩 · 금액 null → 승인 → 동네우유상회 주문 대기 → 사장님이 전화해 80팩 · 2,600원 · 배송비 3,000원 입력 → `REQUESTED` · 총액 211,000원 · 입고 예정 80,000ml. 다음 우유 제안의 예상 단가는 2,600원.
 
@@ -1201,6 +1204,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 | 메뉴 분석의 날씨별 판매 (구현-4-4) | 날짜별 날씨를 저장하지 않는다. 메뉴 분석은 기간 · 분류별 판매량 · 매출 · 증감만 본다 |
 | 포괄 위임 주문 (한도 · 품목 · 주기 위임, 패스키 위임장) | 주문은 건별 승인만 |
 | 자동 취소 · 반품 | — |
+| 단골 가게 결과 미입력 알림 발송 | 화면의 "결과 미입력" 표시만 ([단골 가게 주문 대기 · 결과 입력](#단골-가게-주문-대기--결과-입력) 3) |
 | 소비기한 관리 · 임박 알림 (입고분별 잔량, 재고 현황 임박 필터) | 입고 확정 때 `receipt_item.expiry_date` 는 저장만 한다 |
 | 정정 요청 자동 전송 | 지원 범위 · 작업 코드 · 저장 계약이 정해진 뒤에 만든다. 지금은 직접 전달 안내만 |
 | 실제 쇼핑몰(쿠팡 등) 로그인 · 주문 | 하지 않는다. 온라인 쇼핑몰 발주는 데모 쇼핑몰에서 한다 (#457, [아키텍처 미정 사항](architecture.md#미정-사항)) |

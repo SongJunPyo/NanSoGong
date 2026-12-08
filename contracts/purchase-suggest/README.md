@@ -13,7 +13,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
 | `validate.request.json` | `POST /internal/ai-jobs/{jobId}/purchase-plans/validate` 요청 | 계획 = 품목 하나의 `designated` + `candidates` |
 | `validate.valid.response.json` · `validate.partial.response.json` | 위 API 응답 — 모두 통과 · 후보 하나만 통과 | 후보마다 통과 여부 · 문제 · 계산 |
 | `suggestion.request.json` | `POST /internal/ai-jobs/{jobId}/suggestions` 요청 (`suggestionType: PURCHASE`) | payload = 품목 하나의 후보 목록 |
-| `alternatives.input.json` · `validate.manual.request.json` | 단골 가게 "대안 탐색" 작업 입력 · 계획 | 🚨 Spring 쪽은 #423 에서 만든다 ([아래](#단골-가게-대안-탐색)) |
+| `alternatives.input.json` · `validate.manual.request.json` | 단골 가게 "대안 탐색" 작업 입력 · 계획 | Spring · Python 모두 됨 ([아래](#단골-가게-대안-탐색)) |
 
 - 작업 입력(`POST /jobs` 의 `input`)은 빈 객체 `{}` 입니다. 주 거래처 · 품목은 Spring 이 작업 행(`request_params = { supplierId, itemIds: [itemId] }`)에 두고 맥락으로 줍니다.
 - 작업 결과: 제안을 저장하면 `SUCCEEDED` 입니다. 저장하지 못하면 `FAILED` 이고 실패 코드(`ai_job.error_code`)는 둘입니다 (모든 작업 공통 코드는 [ai/README](../../ai/README.md#작업-api-spring--python)). 검증을 통과하지 못하면 `VALIDATION_FAILED`, 조회가 멈췄거나(로그인 필요 · 조회 오류) 넣을 후보가 없으면(`NO_PLAN`) `GENERATION_FAILED` 입니다. 세부 사유는 오류 상세에만 둡니다.
@@ -203,9 +203,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
 
 ## 단골 가게 "대안 탐색"
 
-> 🚨 Spring 쪽은 #423(단골 가게 제안)에서 만든다. 붙일 단골 가게 제안을 Spring 이 만드는 일 자체가 #423 이라서다. 그 전까지 Spring 은 `MANUAL` 거래처 작업을 만들지 않고, `designated.outcome` = `MANUAL_SUPPLIER` · 대안 사유 `OWNER_REQUESTED` 를 계획 전체 `ALTERNATIVE_UNCONFIRMED` 로 거절한다. 아래는 합의한 모양이다.
-
-단골 가게(`MANUAL`) 품목의 제안은 Spring 이 AI 없이 만든다 (#423). 그 제안의 줄("단골 가게 줄")은 가게 · 수량 · 지난 주문 단가(없으면 비어 있음)만 있고, 온라인 후보 줄과 모양이 다르다. 사장님이 그 제안에서 "대안 탐색"을 누르면 이 작업이 제휴 쇼핑몰 후보를 찾아 **기존 제안의 새 버전**을 만든다.
+단골 가게(`MANUAL`) 품목의 제안은 Spring 이 AI 없이 만든다 (#423). 그 제안의 줄("단골 가게 줄")은 가게 · 수량 · 지난 주문 단가(없으면 비어 있음)만 있고, 온라인 후보 줄과 모양이 다르다. 사장님이 그 제안에서 "대안 탐색"을 누르면(`POST …/purchase-orders/suggestions/{id}/alternative-jobs`) 이 작업이 제휴 쇼핑몰 후보를 찾아 **기존 제안의 새 버전**을 만든다. Spring 쪽 규칙은 [도메인 규칙 발주 제안](../../docs/rules/domain.md#발주-제안) 11.
 
 | 항목 | 정한 것 |
 |---|---|

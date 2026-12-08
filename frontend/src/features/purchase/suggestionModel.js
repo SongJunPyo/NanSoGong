@@ -9,6 +9,7 @@ export const ALT_REASON_TEXT = {
   PRICE_LIMIT_EXCEEDED: '지정 상품이 가격 기준을 넘어 찾은 대안이에요',
   ARRIVAL_TOO_LATE: '지정 상품이 늦게 도착해 찾은 대안이에요',
   NO_DESIGNATED_PRODUCT: '지정 상품이 없어 찾은 상품이에요',
+  OWNER_REQUESTED: '단골 가게 대신 제휴 쇼핑몰에서 찾은 상품이에요',
 }
 
 /** 수량 고치기 이유 (서버 PurchaseEditReason) */
@@ -73,8 +74,16 @@ export function jobView(job) {
   return { state: 'failed', errorCode: job.errorCode ?? null }
 }
 
-/** 작업 실패 문구 (실패 코드별) */
-export function jobFailText(errorCode) {
+/**
+ * 작업 실패 문구 (실패 코드별)
+ *   alternatives: 단골 가게 대안 탐색(#423). 후보를 못 찾아도 단골 가게 제안은 그대로 남는다 (GENERATION_FAILED = 넣을 후보 없음 NO_PLAN 포함)
+ */
+export function jobFailText(errorCode, { alternatives = false } = {}) {
+  if (alternatives) {
+    return errorCode === 'GENERATION_FAILED'
+      ? { title: '제휴 쇼핑몰에서 대신 살 상품을 찾지 못했어요', description: '단골 가게 제안은 그대로 있어요. 단골 가게로 주문해 주세요.' }
+      : { title: '대신 살 곳을 찾다가 멈췄어요', description: '단골 가게 제안은 그대로 있어요. 잠시 뒤 다시 찾아보거나 단골 가게로 주문해 주세요.' }
+  }
   if (errorCode === 'GENERATION_FAILED') {
     return { title: '살 수 있는 후보를 찾지 못했어요', description: '품절이거나 쇼핑몰 조회가 멈췄어요. 잠시 뒤 품목 화면에서 다시 [발주 추천 받기]를 눌러 주세요.' }
   }
@@ -126,10 +135,31 @@ export function editLines(candidates, qtyById) {
 }
 
 /**
- * 주문 대기 목록 요약: 거래처 수 · 품목 줄 수 · 금액 상한 합 · 금액을 모르는 대기 수
- *   단가를 모르는 단골 가게 대기(#423)는 maxTotalAmount 가 null → 0원으로 세지 않고 확인된 금액(pricedAmount)만 더하고 unpriced 로 센다
+ * 대안 탐색(#423)을 할 수 있는 제안: 결정 전(검토 대기 · 보류) 단골 가게 제안이고 아직 제휴몰 후보가 없다
+ *   찾은 뒤의 새 버전(제휴몰 후보 + 단골 가게 줄)에서는 다시 묻지 않는다
  */
-export function queueSummary(queues = []) {
+export function canSearchAlternatives(suggestion) {
+  if (!['PENDING', 'ON_HOLD'].includes(suggestion?.status)) return false
+  const payload = suggestion.payload
+  return payload?.designated?.outcome === 'MANUAL_SUPPLIER' && (payload.candidates ?? []).every(isManualCandidate)
+}
+
+/** 단골 가게 주문 결과를 기다리는 시간 (#423 · UF-13). 넘으면 화면에 '결과 미입력'을 띄운다 (알림 발송은 범위 밖) */
+export const MANUAL_RESULT_WAIT_MS = 24 * 60 * 60 * 1000
+
+/** 단골 가게 주문 대기가 만들어진 지(createdAt) 24시간이 지났는데 결과를 입력하지 않았는가 */
+export function manualResultOverdue(queue, now = Date.now()) {
+  if (queue?.orderMethod !== 'MANUAL') return false
+  const created = Date.parse(queue.createdAt ?? '')
+  return Number.isFinite(created) && now - created >= MANUAL_RESULT_WAIT_MS
+}
+
+/**
+ * 주문 대기 목록 요약: 거래처 수 · 품목 줄 수 · 금액 상한 합 · 금액을 모르는 대기 수 · 결과 미입력 단골 가게 수
+ *   단가를 모르는 단골 가게 대기(#423)는 maxTotalAmount 가 null → 0원으로 세지 않고 확인된 금액(pricedAmount)만 더하고 unpriced 로 센다
+ *   overdue: 만든 지 24시간이 지나도 결과를 입력하지 않은 단골 가게 대기 (manualResultOverdue)
+ */
+export function queueSummary(queues = [], now = Date.now()) {
   return queues.reduce(
     (sum, queue) => {
       const max = toNumber(queue.maxTotalAmount)
@@ -138,9 +168,10 @@ export function queueSummary(queues = []) {
         lines: sum.lines + (queue.lines?.length ?? 0),
         total: sum.total + (max ?? toNumber(queue.pricedAmount) ?? 0),
         unpriced: sum.unpriced + (max === null ? 1 : 0),
+        overdue: sum.overdue + (manualResultOverdue(queue, now) ? 1 : 0),
       }
     },
-    { malls: 0, lines: 0, total: 0, unpriced: 0 },
+    { malls: 0, lines: 0, total: 0, unpriced: 0, overdue: 0 },
   )
 }
 
