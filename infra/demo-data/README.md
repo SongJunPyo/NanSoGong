@@ -81,6 +81,14 @@ CROSS JOIN menu m WHERE m.store_id = 1;
 - `UNIQUE(bank_account_id, external_txn_id)`로 재실행 중복을 막는다. 기존 거래·운영 비용·매출·대사 결과를 삭제하거나 변경하지 않는다. 계좌 잔액·실제 수신 시각·기존 수집 완료일도 바꾸지 않는다.
 - [금융 출처 메타데이터](../../docs/rules/db.md#금융-출처-메타데이터)를 추가하여 미래 날짜도 시연 자료임을 밝힌다. 실제 CODEF·은행 수집 성공이나 미래의 실제 매출로 표시하지 않는다. 기존 API는 거래가 있는 날짜를 표시하고 거래 없는 미수신 날짜는 계속 null로 둔다.
 
+## 실제 토스 POS 다시 연결 (모닝컵)
+
+- 기본 적재는 토스 연동을 `DEMO-POS-…` 가맹점 · 플러그인 키 없음으로 다시 만든다. 그래서 실제 POS 플러그인은 401(`INVALID_PLUGIN_KEY`) · 403(`PLUGIN_KEY_MISMATCH`)을 받는다.
+- `load.sh` 뒤에 같은 DB 에서 `psql -v ON_ERROR_STOP=1 --single-transaction -f infra/demo-data/optional/12_toss_pos_real_link.sql` 을 실행한다. 가맹점이 다르면 `-v merchant_id=…` 를 더한다.
+- 이 파일은 모닝컵 토스 연동의 `external_store_id` 를 실제 merchantId 로 바꾼다. 같은 merchantId 를 쓰던 다른 매장 연동은 비운다 (`RELEASED-…`, 키 삭제). 실제 POS 메뉴 이름 → 데모 메뉴 연결도 더한다. 데모 판매가 쓰는 `M001…` 연결과 `auth_ref` 는 그대로 둔다.
+- 그다음 사장님 앱(`demo-office`)에서 플러그인 키를 다시 발급해 POS 플러그인 설정에 넣는다. 키는 해시만 저장해서 SQL 로 넣을 수 없다.
+- 플러그인은 장바구니 메뉴 이름으로 메뉴를 찾는다. 실제 POS 에 메뉴를 더 만들면 파일의 이름 목록에 같은 이름으로 더한다.
+
 ## 🚨 주의
 
 - 데모 데이터는 Flyway(`backend/src/main/resources/db/migration`)에 넣지 않습니다. 넣으면 모든 환경 · 테스트에 데모 데이터가 들어갑니다
