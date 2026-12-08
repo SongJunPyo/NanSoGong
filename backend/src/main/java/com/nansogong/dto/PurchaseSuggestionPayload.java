@@ -83,6 +83,12 @@ public record PurchaseSuggestionPayload(@NotNull @Positive Long itemId,
                     unitsPerOrder, unitPrice, shippingFee, expectedArrival, checkedAt, alternative);
         }
 
+        /** 후보 번호만 바꾼 사본 (대안 탐색 새 버전에 단골 가게 줄을 붙일 때, #423) */
+        public Candidate withCandidateId(String newId) {
+            return new Candidate(newId, supplierId, mallKey, productRef, productName, optionId, optionName, sellerName, qty, unitsPerOrder,
+                    unitPrice, shippingFee, expectedArrival, checkedAt, alternative, lineAmount, totalAmount);
+        }
+
         /** 수량 · 금액만 바꾼 사본 (사장님 수정, 후보 번호 · 상품은 그대로). 단가를 모르는 단골 가게 줄은 금액도 없다 */
         public Candidate withQty(int newQty) {
             BigDecimal line = unitPrice == null ? null : unitPrice.multiply(BigDecimal.valueOf(newQty));

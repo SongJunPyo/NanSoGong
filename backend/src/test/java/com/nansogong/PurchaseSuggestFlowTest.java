@@ -375,6 +375,81 @@ class PurchaseSuggestFlowTest {
         user(get("/api/stores/" + storeId + "/agent/suggestions/" + v1)).andExpect(jsonPath("$.status").value("SUPERSEDED"));
     }
 
+    @Test
+    void 단골_가게_대안_탐색은_제휴몰_후보만_검증하고_저장할_때_단골_가게_줄을_마지막에_붙인_새_버전을_만든다() throws Exception {
+        MALL.on("/shop/v1/products/B-7001", 200, """
+                {"productId":"B-7001","name":"종이컵 1000개","sellerName":"새벽곳간","options":[{"optionId":"OPT-C","optionName":"기본"}],
+                 "packQty":1000,"packUnit":"개","price":30000,"shippingFee":3000,"expectedDeliveryDate":"%s","inStock":true}""".formatted(TODAY.plusDays(1)));
+        String orders = "/api/stores/" + storeId + "/purchase-orders";
+        long v1 = JsonPath.<Number>read(startBody(cupId).andReturn().getResponse().getContentAsString(), "$.started[0].suggestionId").longValue();
+
+        String started = user(post(orders + "/suggestions/" + v1 + "/alternative-jobs")).andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString();
+        long job = JsonPath.<Number>read(started, "$.jobId").longValue();
+        assertThat(AI.bodies.getLast()).contains("\"suggestionId\":" + v1).contains("\"baseVersion\":1");
+        Map<String, Object> params = agentJobRepository.findById(job).orElseThrow().getRequestParams();
+        assertThat(params.get("alternatives")).isEqualTo(true);
+        assertThat(((Number) params.get("baseSuggestionId")).longValue()).isEqualTo(v1);
+        // 작업 중에 다시 누르면 409
+        user(post(orders + "/suggestions/" + v1 + "/alternative-jobs")).andExpect(status().isConflict());
+
+        internal(get("/internal/ai-jobs/" + job + "/purchase-context")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.supplier.orderChannel").value("MANUAL"))
+                .andExpect(jsonPath("$.partnerMalls[0].mallKey").value("saebyeok"));
+        lookupAt(job, daonId, null, "B-7001").andExpect(status().isBadRequest());   // 단골 가게는 온라인 조회 불가
+        String mallAt = finishedAt(lookupAt(job, null, "saebyeok", "B-7001").andExpect(status().isOk()));
+        String partner = """
+                {"supplierId": null, "mallKey": "saebyeok", "productRef": "B-7001", "productName": "종이컵 1000개", "optionId": "OPT-C",
+                 "sellerName": "새벽곳간", "qty": 3, "unitsPerOrder": "1000", "unitPrice": 30000, "shippingFee": 3000,
+                 "expectedArrival": "%s", "checkedAt": "%s", "alternative": {"reason": "OWNER_REQUESTED", "designatedProductRef": null}%s}""";
+        String plan = """
+                {"itemId": %d, "designated": {"supplierId": %d, "productRef": null, "outcome": "MANUAL_SUPPLIER"}, "candidates": [%s]}""";
+        validate(job, plan.formatted(cupId, daonId, partner.formatted(TODAY.plusDays(1), mallAt, "")))
+                .andExpect(jsonPath("$.valid").value(true))
+                .andExpect(jsonPath("$.candidates[0].calculated.totalAmount").value(93000));
+        // 대안 탐색 작업은 단골 가게 결과로만 받는다
+        validate(job, """
+                {"itemId": %d, "designated": {"supplierId": %d, "productRef": null, "outcome": "OK"}, "candidates": [%s]}"""
+                .formatted(cupId, daonId, partner.formatted(TODAY.plusDays(1), mallAt, ""))).andExpect(jsonPath("$.valid").value(false));
+
+        long v2 = savedId(save(job, plan.formatted(cupId, daonId,
+                partner.formatted(TODAY.plusDays(1), mallAt, ", \"lineAmount\": \"90000\", \"totalAmount\": \"93000\""))));
+        user(get("/api/stores/" + storeId + "/agent/suggestions/" + v2)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(2))
+                .andExpect(jsonPath("$.parentSuggestionId").value(v1))
+                .andExpect(jsonPath("$.changeSource").value("REGENERATE_REQUESTED"))
+                .andExpect(jsonPath("$.payload.designated.outcome").value("MANUAL_SUPPLIER"))
+                .andExpect(jsonPath("$.payload.candidates.length()").value(2))
+                .andExpect(jsonPath("$.payload.candidates[0].candidateId").value("C1"))
+                .andExpect(jsonPath("$.payload.candidates[0].mallKey").value("saebyeok"))
+                .andExpect(jsonPath("$.payload.candidates[0].alternative.reason").value("OWNER_REQUESTED"))
+                .andExpect(jsonPath("$.payload.candidates[1].candidateId").value("C2"))
+                .andExpect(jsonPath("$.payload.candidates[1].supplierId").value(daonId))
+                .andExpect(jsonPath("$.payload.candidates[1].qty").value(3));
+        user(get("/api/stores/" + storeId + "/agent/suggestions/" + v1)).andExpect(jsonPath("$.status").value("SUPERSEDED"));
+        finish(job);
+
+        // 제휴몰 후보를 승인하면 쇼핑몰 주문 대기로 간다
+        user(post(orders + "/suggestions/" + v2 + "/decisions").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"decision\":\"APPROVED\",\"candidateId\":\"C1\"}")).andExpect(status().isCreated());
+        user(get(orders + "/queues")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].orderMethod").value("BROWSER"))
+                .andExpect(jsonPath("$[0].mallKey").value("saebyeok"));
+    }
+
+    @Test
+    void 대안_탐색은_단골_가게_제안에서만_하고_지난_버전이면_409() throws Exception {
+        String orders = "/api/stores/" + storeId + "/purchase-orders";
+        long job = startFor(milkId);
+        long milk = savedId(save(job, payload(designatedCandidate(10, finishedAt(lookup(job, "P-1002")), "260000", "260000"))));
+        finish(job);
+        user(post(orders + "/suggestions/" + milk + "/alternative-jobs")).andExpect(status().isConflict());
+
+        long v1 = JsonPath.<Number>read(startBody(cupId).andReturn().getResponse().getContentAsString(), "$.started[0].suggestionId").longValue();
+        user(post(orders + "/suggestions/" + v1 + "/regenerations")).andExpect(status().isCreated());   // 단골 가게 재생성 → v2
+        user(post(orders + "/suggestions/" + v1 + "/alternative-jobs")).andExpect(status().isConflict());
+    }
+
     // ---- 상품 확인 결과 모양 ----
 
     @Test
