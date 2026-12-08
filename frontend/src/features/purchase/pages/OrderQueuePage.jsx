@@ -7,7 +7,7 @@ import { Modal } from '@/components/ui/modal'
 import { toast } from '@/components/ui/toast'
 import { won } from '@/lib/format'
 import { eulReul } from '@/features/purchase/channels'
-import { arrivalText, manualLines } from '@/features/purchase/suggestionModel'
+import { arrivalText, manualLines, manualResultOverdue } from '@/features/purchase/suggestionModel'
 import { ManualContactSheet, ManualResultSheet } from '@/features/purchase/components/ManualOrderSheets'
 import { useCreateCheckout, useOrderQueues, useRemoveQueueLine } from '@/features/purchase/suggestionQueries'
 import { ButtonLoading } from '@/components/ui/loading'
@@ -22,6 +22,7 @@ const MALL_SETTINGS = '/settings/integrations/malls'
  *   [주문서 만들기] (#408): 실행기에 주문서 명령을 보내고 결제 화면(24-4, ?order=)으로 간다. 쇼핑몰 미연결(409 MALL_AUTH_REQUIRED)이면 연결 화면으로
  *   쇼핑몰 연결(#465)이 안 됐으면 주문서를 만들 수 없으니 연결 화면으로 안내한다
  *   단골 가게(#423, orderMethod MANUAL): 승인한 품목이 가게별로 모인다. [연락하기](전화 · 문자) → [주문 결과 입력]으로 발주를 기록한다
+ *     만든 지(createdAt) 24시간이 지나도 결과를 입력하지 않았으면 '결과 미입력'으로 바꿔 보여 준다 (알림 발송은 범위 밖)
  */
 export default function OrderQueuePage() {
   const queues = useOrderQueues()
@@ -143,12 +144,14 @@ function ManualQueueCard({ queue, onRemove }) {
   const [step, setStep] = useState(null) // 'contact' | 'result'
   const lines = manualLines(queue)
   const allPriced = queue.itemsAmount !== null && queue.itemsAmount !== undefined
+  const overdue = manualResultOverdue(queue)
   return (
     <Card>
       <div className="flex flex-wrap items-center gap-1.5">
         <H2>{queue.supplierName}</H2>
-        <Pill tone="warn">연락 · 결과 입력 필요</Pill>
+        <Pill tone="warn">{overdue ? '결과 미입력' : '연락 · 결과 입력 필요'}</Pill>
       </div>
+      {overdue && <P small>승인한 지 하루가 지났어요. 주문했다면 결과를 입력하고, 안 했다면 연락하거나 품목을 빼 주세요.</P>}
       <ul className="flex flex-col gap-3">
         {queue.lines.map((line) => (
           <li key={line.lineId} className="flex items-start gap-3">

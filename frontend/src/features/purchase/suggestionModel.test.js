@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ALT_REASON_TEXT, arrivalText, candidateView, checkoutStateText, editLines, isManualCandidate, jobFailText, jobView, manualApproveText, manualLines,
-  manualResultBody, manualResultTotal, manualSmsText, openSuggestionByItem, isListedOrder, orderView, queueSummary, skipText, smsHref, startOutcome,
+  ALT_REASON_TEXT, arrivalText, canSearchAlternatives, candidateView, checkoutStateText, editLines, isManualCandidate, jobFailText, jobView, manualApproveText, manualLines,
+  manualResultBody, manualResultOverdue, manualResultTotal, manualSmsText, openSuggestionByItem, isListedOrder, orderView, queueSummary, skipText, smsHref, startOutcome,
 } from './suggestionModel.js'
 
 const C1 = {
@@ -54,6 +54,9 @@ test('작업 진행 → 화면 상태', () => {
   assert.match(jobFailText('GENERATION_FAILED').title, /후보를 찾지 못했어요/)
   assert.match(jobFailText('TIMED_OUT').description, /오래 걸렸어요/)
   assert.match(jobFailText(null).title, /멈췄어요/)
+  // 대안 탐색(#423): 못 찾아도 단골 가게 제안은 남는다
+  assert.match(jobFailText('GENERATION_FAILED', { alternatives: true }).title, /제휴 쇼핑몰에서 대신 살 상품을 찾지 못했어요/)
+  assert.match(jobFailText('TIMED_OUT', { alternatives: true }).description, /단골 가게 제안은 그대로/)
 })
 
 test('후보 카드: 쇼핑몰 이름 · 금액 · 대안 사유', () => {
@@ -81,18 +84,39 @@ test('수량 고치기 본문: 바뀐 것이 없으면 null, 1 미만 · 정수 
 })
 
 test('주문 대기 요약', () => {
-  assert.deepEqual(queueSummary([]), { malls: 0, lines: 0, total: 0, unpriced: 0 })
+  assert.deepEqual(queueSummary([]), { malls: 0, lines: 0, total: 0, unpriced: 0, overdue: 0 })
   assert.deepEqual(
     queueSummary([{ lines: [{}, {}], maxTotalAmount: '100' }, { lines: [{}], maxTotalAmount: 50 }]),
-    { malls: 2, lines: 3, total: 150, unpriced: 0 },
+    { malls: 2, lines: 3, total: 150, unpriced: 0, overdue: 0 },
   )
 })
 
 test('주문 대기 요약: 단가 미정인 단골 가게 대기는 0원으로 세지 않고 확인된 금액만 더한다 (#423)', () => {
   assert.deepEqual(
     queueSummary([{ lines: [{}], maxTotalAmount: 100 }, { lines: [{}, {}], maxTotalAmount: null, pricedAmount: '30' }]),
-    { malls: 2, lines: 3, total: 130, unpriced: 1 },
+    { malls: 2, lines: 3, total: 130, unpriced: 1, overdue: 0 },
   )
+})
+
+test('단골 가게 결과 미입력: 주문 대기를 만든 지 24시간이 지나면 (#423)', () => {
+  const now = Date.parse('2026-12-08T12:00:00+09:00')
+  const manual = (createdAt) => ({ orderMethod: 'MANUAL', createdAt, lines: [{}], maxTotalAmount: 100 })
+  assert.equal(manualResultOverdue(manual('2026-12-07T12:00:00+09:00'), now), true) // 딱 24시간
+  assert.equal(manualResultOverdue(manual('2026-12-07T12:00:01+09:00'), now), false)
+  assert.equal(manualResultOverdue({ ...manual('2026-12-01T00:00:00Z'), orderMethod: 'BROWSER' }, now), false) // 쇼핑몰은 보지 않는다
+  assert.equal(manualResultOverdue(manual(null), now), false)
+  assert.equal(queueSummary([manual('2026-12-06T09:00:00Z'), manual('2026-12-08T02:00:00Z')], now).overdue, 1)
+})
+
+test('대안 탐색은 결정 전 단골 가게 제안에서 제휴몰 후보가 없을 때만 (#423)', () => {
+  const manualLine = { candidateId: 'C1', supplierId: 7, productRef: null, qty: 3 }
+  const suggestion = (status, candidates, outcome = 'MANUAL_SUPPLIER') => ({ status, payload: { designated: { outcome }, candidates } })
+  assert.equal(canSearchAlternatives(suggestion('PENDING', [manualLine])), true)
+  assert.equal(canSearchAlternatives(suggestion('ON_HOLD', [manualLine])), true)
+  assert.equal(canSearchAlternatives(suggestion('APPROVED', [manualLine])), false)
+  assert.equal(canSearchAlternatives(suggestion('PENDING', [C1, { ...manualLine, candidateId: 'C2' }])), false) // 이미 찾은 버전
+  assert.equal(canSearchAlternatives(suggestion('PENDING', [C2], 'OK')), false)
+  assert.equal(canSearchAlternatives(null), false)
 })
 
 test('도착 예정일 문구', () => {

@@ -42,6 +42,12 @@ export function createPurchaseApi(request) {
     getAgentJob: agentApi.getJob,
     /** 발주 제안 한 버전 (공통 `GET …/agent/suggestions/{id}`). payload { itemId, designated, candidates[] } */
     getSuggestion: agentApi.getSuggestion,
+    /**
+     * 단골 가게 대안 탐색 (#423, `POST …/purchase-orders/suggestions/{id}/alternative-jobs`). 202 + AI 작업 { jobId, … }.
+     * 찾으면 제휴몰 후보 + 단골 가게 줄로 새 버전이 생긴다. 단골 가게 제안이 아니거나 작업 중 · 지난 버전이면 409
+     */
+    searchAlternatives: (storeId, suggestionId) =>
+      request(`${orders(storeId)}/suggestions/${encodeURIComponent(suggestionId)}/alternative-jobs`, { method: 'POST' }),
     /** 결정 전 발주 제안 목록 (검토 대기 · 보류) */
     getOpenSuggestions: (storeId, { signal } = {}) =>
       agentApi.getSuggestions(storeId, 'type=PURCHASE&status=PENDING&status=ON_HOLD&page=0&size=50', { signal }),

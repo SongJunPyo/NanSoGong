@@ -42,6 +42,20 @@ export function useStartSuggestion() {
   })
 }
 
+/** 단골 가게 대안 탐색 (#423) — 제휴 쇼핑몰에서 대신 살 곳을 AI 가 찾는다. 응답 = AI 작업. [발주 추천 받기]처럼 번호를 기기에 남긴다 */
+export function useSearchAlternatives() {
+  const scope = useScope()
+  const refresh = useRefresh(scope)
+  const rememberJob = useAiJobNoticeStore((state) => state.rememberJob)
+  return useMutation({
+    mutationFn: (suggestionId) => purchaseApi.searchAlternatives(scope.storeId, suggestionId),
+    onSuccess: (job) => {
+      if (job?.jobId) rememberJob(aiJobScope(scope.memberId, scope.storeId), 'PURCHASE', job.jobId)
+    },
+    onSettled: refresh,
+  })
+}
+
 /** AI 작업 진행. 끝나면(성공 · 실패) 더 묻지 않는다. 조회 실패(403 · 404 · 네트워크)도 멈춘다 */
 export function useSuggestionJob(jobId) {
   const scope = useScope()
