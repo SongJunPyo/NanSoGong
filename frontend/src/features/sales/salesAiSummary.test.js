@@ -3,7 +3,8 @@ import test from 'node:test'
 import { QueryClient } from '@tanstack/react-query'
 import { createSalesApi } from '../../api/sales-server.js'
 import { salesAnalysisQueryOptions } from './sales-queries.js'
-import { ANALYSIS_ACTION_CATEGORIES, actionLink, analysisView, filterAnalysisActions, missingLabels } from './salesAnalysisModel.js'
+import { ANALYSIS_ACTION_CATEGORIES, actionLink, analysisView, filterAnalysisActions, missingLabels, sheetRequestPage, shouldStartActions } from './salesAnalysisModel.js'
+import { aiJobNotice } from '../../store/useAiJobNoticeStore.js'
 
 test('기간별 저장 보고서 조회 → 제안 분류 선택 → 기존 검토 경로, 서버 값과 부족 자료 유지', async () => {
   const period = { from: '2026-11-26', to: '2026-12-02', compareFrom: '2026-11-19', compareTo: '2026-11-25' }
@@ -59,4 +60,23 @@ test('저장된 세트·콤보 운영 제안은 모든 분류에서 제외하고
   assert.deepEqual(filterAnalysisActions(actions, 'MENU'), [actions[3]])
   assert.deepEqual(filterAnalysisActions(actions, 'COUPON'), [actions[4]])
   assert.deepEqual(actions, original)
+})
+
+test('AI 도우미 알림에서 진단 팝업을 열면 운영 제안을 새로 요청하지 않는다', () => {
+  const entry = { from: '2026-12-01', to: '2026-12-07', compareFrom: '2026-11-24', compareTo: '2026-11-30' }
+  const openedPage = (notice) => sheetRequestPage(new URL(notice.link, 'https://test.invalid').searchParams.get('aiSheet'))
+  const sheet = { open: true, current: true, fetching: false, busy: false, awaiting: false, requested: false }
+  // 운영 제안 실패: 새로 그려진 카드는 실패한 작업을 몰라 운영 제안을 결과 없음으로 본다 → 첫 장만 열어 요청하지 않는다
+  const empty = analysisView({ data: { result: null } })
+  const failedPage = openedPage(aiJobNotice('SALES_ACTIONS', { jobId: 10, status: 'FAILED' }, entry))
+  assert.equal(failedPage, 0)
+  assert.equal(shouldStartActions({ ...sheet, page: failedPage, view: empty }), false)
+  assert.equal(shouldStartActions({ ...sheet, page: 1, view: empty }), true) // 둘째 장을 열었다면 새 작업이 시작됐다
+  // 운영 제안 성공: 둘째 장을 열고 저장된 제안을 보여 준다
+  const donePage = openedPage(aiJobNotice('SALES_ACTIONS', { jobId: 11, status: 'SUCCEEDED' }, entry))
+  assert.equal(donePage, 1)
+  assert.equal(shouldStartActions({ ...sheet, page: donePage, view: analysisView({ data: { result: { actions: [] } } }) }), false)
+  assert.equal(shouldStartActions({ ...sheet, page: donePage, view: empty, fetching: true }), false) // 결과를 읽는 중에도 요청하지 않는다
+  // 매출 진단 알림은 성공 · 실패 모두 첫 장
+  for (const status of ['SUCCEEDED', 'FAILED']) assert.equal(openedPage(aiJobNotice('SALES_DIAGNOSIS', { jobId: 12, status }, entry)), 0)
 })

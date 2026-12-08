@@ -5,6 +5,7 @@ export const PAYMENT_METHODS = [
   { code: 'NAVER_PAY', label: '네이버페이', path: 'naver-pay' },
   { code: 'CARD', label: '신용카드', path: 'creditcard' },
   { code: 'PHONE', label: '휴대폰 결제', path: 'phonebill' },
+  { code: 'WOORI_CARD', label: '우리카드', path: 'wooricard' },
 ];
 
 export function paymentLabel(code) {

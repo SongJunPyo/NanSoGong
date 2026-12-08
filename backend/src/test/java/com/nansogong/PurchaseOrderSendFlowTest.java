@@ -200,6 +200,10 @@ class PurchaseOrderSendFlowTest {
         assertThat(posts()).isZero();
         assertThat(jdbc.queryForObject("SELECT status FROM purchase_order WHERE purchase_order_id = ?", String.class, orderId)).isEqualTo("READY_TO_SEND");
         sending(orderId).andExpect(jsonPath("$.sendStatus").value("FAILED")).andExpect(jsonPath("$.retryable").value(true));
+        // 발주 목록에도 보내기 실패가 실린다 (발주 현황의 '실패·확인 필요')
+        user(get("/api/stores/" + storeId + "/purchase-orders?status=READY_TO_SEND")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[?(@.id == %s)].sendStatus", orderId).value(org.hamcrest.Matchers.contains("FAILED")))
+                .andExpect(jsonPath("$.content[?(@.id == %s)].checkoutState", orderId).value(org.hamcrest.Matchers.contains((Object) null)));
 
         user(post("/api/stores/" + storeId + "/purchase-orders/" + orderId + "/sending/retries")).andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.sendStatus").value("PENDING"));

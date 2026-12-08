@@ -185,6 +185,11 @@ function coreQtyText(qty, row, baseDigits) {
   return `${formatNumber(toPackCount(qty, row.packSize), 1)}${row.purchaseUnit}`
 }
 
+/** 관리 단위 수량(입고 예정 등) → 추정 재고와 같은 핵심 단위 글자. 예) 휘핑크림 4000g · 1팩 1000g → '4팩' */
+export function itemQtyText(qty, row) {
+  return coreQtyText(qty, row, 3)
+}
+
 /**
  * 검토 기준 · 목표 글자를 추정 재고와 같은 핵심 단위로, 정수로 반올림해서 (보기 쉽게. 서버 값 · 부족 판정은 그대로)
  *   예) 우유 3000 → '3팩', 원두 2500g · 1봉 1000g → '3봉', 컵 117.086 → '117개'. 값이 없으면 '기준 산정 전'

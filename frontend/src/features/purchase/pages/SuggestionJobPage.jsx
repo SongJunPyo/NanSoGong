@@ -5,20 +5,24 @@ import { Button } from '@/components/common/ui'
 import { EmptyState } from '@/components/ui/empty-state'
 import { jobFailText, jobView } from '@/features/purchase/suggestionModel'
 import { useSuggestionJob } from '@/features/purchase/suggestionQueries'
+import { useBackToList } from '@/features/purchase/useBackToList'
 import { useStoreScope } from '@/hooks/useStoreScope'
 import { aiJobScope, useAiJobNoticeStore, useAiSheetOpen } from '@/store/useAiJobNoticeStore'
 
 /**
  * 24-2 AI 가 후보를 찾는 중 (#466) — [발주 추천 받기]로 시작한 작업을 2초마다 보고, 제안이 저장되면 그 제안(24-1)으로 바꾼다
  *   ?item=우유 : 화면에 보여 줄 품목 이름 (작업 응답에는 품목 이름이 없다)
+ *   ?alt=9 : 단골 가게 제안 9의 대안 탐색 작업 (#423). 못 찾으면 그 제안이 그대로 있으니 그 제안으로 돌아간다
  */
 export default function SuggestionJobPage() {
   const { jobId } = useParams()
   const [params] = useSearchParams()
   const navigate = useNavigate()
   const job = useSuggestionJob(jobId)
+  const list = useBackToList()
   const view = jobView(job.data)
   const item = params.get('item')
+  const alt = params.get('alt')
   // 이 화면이 결과로 바로 넘어가므로, 보고 있는 동안 끝나면 AI 도우미가 따로 알리지 않는다
   useAiSheetOpen(`PURCHASE:${jobId}`, true)
   const { memberId, storeId } = useStoreScope()
@@ -30,24 +34,41 @@ export default function SuggestionJobPage() {
   }, [finished, memberId, storeId, jobId])
 
   useEffect(() => {
-    if (view.state === 'done') navigate(`/orders/recommendation/${view.suggestionId}`, { replace: true })
-  }, [view.state, view.suggestionId, navigate])
+    if (view.state === 'done') navigate(`/orders/recommendation/${view.suggestionId}`, { replace: true, state: list.state })
+  }, [view.state, view.suggestionId, navigate, list.state])
 
   return (
-    <Screen title="발주 제안" backTo="/orders/recommendation">
+    <Screen title="발주 제안" backTo={list.backTo}>
       {job.isError ? (
         <EmptyState kind="error" description={job.error.message} action={<Button onClick={() => job.refetch()}>다시 시도</Button>} />
       ) : view.state === 'running' || view.state === 'done' ? (
         <section role="status" className="flex flex-col items-center gap-3 px-4 py-12 text-center">
           <span className="size-10 animate-spin rounded-full border-4 border-woori-tint border-t-woori-deep" aria-hidden="true" />
-          <p className="text-h2 font-bold text-ink">{item ? `${item} 살 곳을 찾고 있어요` : '살 곳을 찾고 있어요'}</p>
-          <p className="text-label text-ink-sub">지정 상품을 먼저 확인하고, 안 되면 다른 쇼핑몰에서 대안을 최대 2개 찾아요. 이 화면을 나가도 계속 찾아요.</p>
-          <Button variant="outline" to="/orders/recommendation">
+          <p className="text-h2 font-bold text-ink">
+            {alt ? `${item ? `${item} ` : ''}제휴 쇼핑몰에서 찾고 있어요` : item ? `${item} 살 곳을 찾고 있어요` : '살 곳을 찾고 있어요'}
+          </p>
+          <p className="text-label text-ink-sub">
+            {alt
+              ? '단골 가게 제안은 그대로 두고, 제휴 쇼핑몰에서 대신 살 상품을 찾아요. 이 화면을 나가도 계속 찾아요.'
+              : '지정 상품을 먼저 확인하고, 안 되면 다른 쇼핑몰에서 대안을 최대 2개 찾아요. 이 화면을 나가도 계속 찾아요.'}
+          </p>
+          {/* 이 화면을 목록으로 바꾼다: 남겨 두면 뒤로 가기 때 이 화면이 다시 열려 제안 상세로 넘어간다 */}
+          <Button variant="outline" onClick={list.goList}>
             발주 제안 목록으로
           </Button>
         </section>
       ) : (
-        <EmptyState kind="error" {...jobFailText(view.errorCode)} action={<Button to="/inventory">재고로 가기</Button>} />
+        <EmptyState
+          kind="error"
+          {...jobFailText(view.errorCode, { alternatives: Boolean(alt) })}
+          action={
+            alt ? (
+              <Button onClick={() => navigate(`/orders/recommendation/${alt}`, { replace: true, state: list.state })}>단골 가게 제안으로</Button>
+            ) : (
+              <Button to="/inventory">재고로 가기</Button>
+            )
+          }
+        />
       )}
     </Screen>
   )

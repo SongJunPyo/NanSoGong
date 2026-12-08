@@ -190,17 +190,21 @@ public class AgentSuggestionService {
             // 작업의 메뉴와 같은지 · 개선 방향 · 새 이름 중복 (#185). Python 이 먼저 고치고, 여기는 마지막 안전장치
             menuImproveCheckService.checkSuggestion(job.getStoreId(), AgentJobService.menuIdOf(job), request.payload());
         }
+        Long storeId = job.getStoreId();
+        String workflowKey = job.getWorkflowKey();
+        suggestionRepository.lockWorkflow(storeId, workflowKey);   // 다른 작업이 같은 업무 키로 동시에 저장하면 버전이 겹친다
+
         Map<String, Object> payload = request.payload();
         if (job.getJobType() == AgentJobType.PURCHASE_SUGGEST) {
             // 발주 계획을 다시 검증하고 금액이 서버 계산과 같은지 (#305). 검증 실패 계획은 승인할 수 있는 제안이 되면 안 된다.
             // 저장은 발주 쪽이 돌려준 payload 로 한다: 후보를 서버 계산 총액 순으로 놓고 후보 번호를 붙인 것 (#463)
             AgentJobService.PurchaseTarget target = AgentJobService.purchaseTargetOf(job);
-            payload = purchasePlanService.getObject().checkSuggestion(job.getId(), job.getStoreId(), target.supplierId(), target.itemIds(), payload);
+            // 단골 가게 "대안 탐색"(#423)은 기준 제안의 단골 가게 줄과 합친다. 기준은 그 업무의 최신 · 결정 전 버전이어야 한다.
+            // 업무 키를 잠근 뒤에 읽는다 (승인 · 수정과 같은 "잠금 → 읽기"): 그사이 승인 · 수정된 기준으로 새 버전을 만들지 않는다
+            Map<String, Object> basePayload = target.alternatives() ? alternativesBase(job).getPayload() : null;
+            payload = purchasePlanService.getObject().checkSuggestion(job.getId(), storeId, target.supplierId(), target.itemIds(),
+                    payload, basePayload);
         }
-
-        Long storeId = job.getStoreId();
-        String workflowKey = job.getWorkflowKey();
-        suggestionRepository.lockWorkflow(storeId, workflowKey);   // 다른 작업이 같은 업무 키로 동시에 저장하면 버전이 겹친다
         Optional<Suggestion> latest = suggestionRepository.findFirstByStoreIdAndWorkflowKeyOrderByVersionDesc(storeId, workflowKey);
         // 재생성 작업(#195)이면 부모는 기준 제안, 아니면 최신 버전. 재생성 정보는 Python 요청이 아니라 작업 행(request_params)에서 읽는다
         AgentJobService.Regeneration regeneration = AgentJobService.regenerationOf(job);
@@ -231,6 +235,24 @@ public class AgentSuggestionService {
         }
         job.linkSuggestion(suggestion.getId());
         return new AgentSuggestionSavedResponse(suggestion.getId(), suggestion.getVersion());
+    }
+
+    /** 대안 탐색 작업의 기준 제안: 같은 매장 · 업무 키의 최신 버전이고 결정 전(검토 대기 · 보류)이어야 한다. 아니면 409 (그사이 바뀌었거나 결정됨). 업무 키를 잠근 뒤에 부른다 */
+    private Suggestion alternativesBase(AgentJob job) {
+        AgentJobService.Regeneration regeneration = AgentJobService.regenerationOf(job);
+        Suggestion base = regeneration == null ? null : suggestionRepository.findById(regeneration.baseSuggestionId())
+                .filter(s -> s.getStoreId().equals(job.getStoreId()) && s.getWorkflowKey().equals(job.getWorkflowKey())
+                        && s.getSuggestionType() == SuggestionType.PURCHASE)
+                .orElse(null);
+        if (base == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "대안 탐색 기준 제안이 이 작업의 업무와 다릅니다");
+        }
+        Optional<Suggestion> latest = suggestionRepository.findFirstByStoreIdAndWorkflowKeyOrderByVersionDesc(job.getStoreId(), job.getWorkflowKey());
+        if (latest.isEmpty() || !latest.get().getId().equals(base.getId())
+                || (base.getStatus() != SuggestionStatus.PENDING && base.getStatus() != SuggestionStatus.ON_HOLD)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "그사이 발주 제안이 바뀌었거나 결정됐어요");
+        }
+        return base;
     }
 
     /**

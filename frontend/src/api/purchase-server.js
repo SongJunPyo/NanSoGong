@@ -42,6 +42,12 @@ export function createPurchaseApi(request) {
     getAgentJob: agentApi.getJob,
     /** 발주 제안 한 버전 (공통 `GET …/agent/suggestions/{id}`). payload { itemId, designated, candidates[] } */
     getSuggestion: agentApi.getSuggestion,
+    /**
+     * 단골 가게 대안 탐색 (#423, `POST …/purchase-orders/suggestions/{id}/alternative-jobs`). 202 + AI 작업 { jobId, … }.
+     * 찾으면 제휴몰 후보 + 단골 가게 줄로 새 버전이 생긴다. 단골 가게 제안이 아니거나 작업 중 · 지난 버전이면 409
+     */
+    searchAlternatives: (storeId, suggestionId) =>
+      request(`${orders(storeId)}/suggestions/${encodeURIComponent(suggestionId)}/alternative-jobs`, { method: 'POST' }),
     /** 결정 전 발주 제안 목록 (검토 대기 · 보류) */
     getOpenSuggestions: (storeId, { signal } = {}) =>
       agentApi.getSuggestions(storeId, 'type=PURCHASE&status=PENDING&status=ON_HOLD&page=0&size=50', { signal }),
@@ -77,6 +83,17 @@ export function createPurchaseApi(request) {
     getAwaitingPayments: (storeId, { signal } = {}) => request(`${orders(storeId)}/checkouts`, { signal }),
     /** 발주 상세 (checkout · paymentStatus 포함) */
     getOrder: (storeId, purchaseOrderId, { signal } = {}) => request(`${orders(storeId)}/${encodeURIComponent(purchaseOrderId)}`, { signal }),
+    /**
+     * 발주 목록 (`GET …/purchase-orders`, 최근 등록순 한 페이지). statuses 를 주면 그 상태만.
+     * 응답 Page { content[{ id, supplierName, orderMethod, status, paymentStatus, totalAmount, expectedArrival, … }] }
+     */
+    getOrders: (storeId, { statuses = [], page = 0, size = 50 } = {}, { signal } = {}) => {
+      const search = new URLSearchParams()
+      statuses.forEach((status) => search.append('status', status))
+      search.set('page', String(page))
+      search.set('size', String(size))
+      return request(`${orders(storeId)}?${search}`, { signal })
+    },
     /** 통째로 바꾼다: 비운 연락처 · 배송 기간은 지워진다 */
     // 수정은 통째로 바꾼다: 제휴 쇼핑몰 거래처는 mallKey 도 함께 보내야 지워지지 않는다
     updateSupplier: (storeId, supplierId, { name, orderChannel, contact = null, leadTimeDays = null, mallKey = null }) =>

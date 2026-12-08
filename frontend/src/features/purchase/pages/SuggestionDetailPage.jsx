@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
 import { Button, ButtonRow, Card, Divider, H1, KV, P, Pill } from '@/components/common/ui'
 import { ButtonLoading } from '@/components/ui/loading'
@@ -11,12 +11,13 @@ import { toast } from '@/components/ui/toast'
 import { won } from '@/lib/format'
 import { eulReul } from '@/features/purchase/channels'
 import {
-  EDIT_REASONS, REJECT_REASONS, arrivalText, candidateView, editLines, manualApproveText, manualLines,
+  EDIT_REASONS, REJECT_REASONS, arrivalText, canSearchAlternatives, candidateView, editLines, manualApproveText, manualLines,
 } from '@/features/purchase/suggestionModel'
 import { ManualContactSheet, ManualResultSheet } from '@/features/purchase/components/ManualOrderSheets'
 import {
-  useCandidateNames, useDecideSuggestion, useEditSuggestion, usePurchaseSuggestion,
+  useCandidateNames, useDecideSuggestion, useEditSuggestion, usePurchaseSuggestion, useSearchAlternatives,
 } from '@/features/purchase/suggestionQueries'
+import { useBackToList } from '@/features/purchase/useBackToList'
 
 const OPEN = ['PENDING', 'ON_HOLD']
 const CLOSED_TEXT = {
@@ -32,14 +33,17 @@ const CLOSED_TEXT = {
  *   [수량 고치기] → 이유와 함께 새 버전 (POST …/edits, 25 발주 조건 수정을 대신한다)
  *   승인 → 쇼핑몰은 주문 대기(24-3)에 모인다. 보류 · 반려는 후보를 보지 않는다
  *   단골 가게 줄(#423, 상품 코드 없음): AI 없이 필요량으로 만든 제안. 금액을 모르면 수량만 보여 준다.
+ *     [다른 쇼핑몰에서 찾아보기] → 대안 탐색 작업(24-2, ?alt=) → 찾으면 제휴몰 후보 + 단골 가게 줄의 새 버전으로 바뀐다
+ *   뒤로 가기 · 보류 · 반려 뒤 목록으로: useBackToList (목록에서 왔으면 기록을 되돌린다). 승인 뒤 화면은 이 화면을 바꿔 넣는다
  *     [승인하고 연락하기] → 그 가게 주문 대기에 모인 품목으로 연락 시트(전화 · 문자) → [주문했어요 · 결과 입력] → 발주 기록
  */
 export default function SuggestionDetailPage() {
   const { suggestionId } = useParams()
   const suggestion = usePurchaseSuggestion(suggestionId)
+  const list = useBackToList()
 
   return (
-    <Screen title="발주 제안" backTo="/orders/recommendation">
+    <Screen title="발주 제안" backTo={list.backTo}>
       {suggestion.isPending ? (
         <p role="status" className="py-10 text-center text-label text-ink-sub">발주 제안을 불러오고 있어요</p>
       ) : suggestion.isError ? (
@@ -55,8 +59,12 @@ export default function SuggestionDetailPage() {
 
 function Detail({ suggestion }) {
   const navigate = useNavigate()
+  const list = useBackToList()
+  // 승인하면 이 제안은 끝나므로, 다음 화면을 이 화면 자리에 넣어 뒤로 가기로 끝난 제안에 돌아오지 않게 한다
+  const leave = (to) => navigate(to, { replace: true, state: list.state })
   const names = useCandidateNames()
   const decide = useDecideSuggestion()
+  const alternatives = useSearchAlternatives()
   const candidates = suggestion.payload?.candidates ?? []
   const views = candidates.map((candidate) => candidateView(candidate, names))
   const [picked, setPicked] = useState(views[0]?.id ?? null)
@@ -83,18 +91,27 @@ function Detail({ suggestion }) {
       const browser = result.purchaseOrder?.orderMethod === 'BROWSER'
       if (result.supplierCreated) toast(`${eulReul(chosen.place)} 거래처로 추가했어요. 주문서를 만들려면 쇼핑몰 연결이 필요해요`, { tone: 'info' })
       else toast(browser ? `${chosen.place} 주문 대기에 담았어요` : '승인했어요. 거래처로 주문을 보내요', { tone: 'success' })
-      navigate(browser ? '/orders/queue' : '/orders')
+      leave(browser ? '/orders/queue' : '/orders')
+    })
+  // 대안 탐색: 이 화면을 찾는 중 화면으로 바꾼다. 찾으면 그 화면이 새 버전으로, 못 찾으면 이 제안으로 돌아오게 한다
+  const searchAlternatives = () =>
+    alternatives.mutate(suggestion.suggestionId, {
+      onSuccess: (job) => {
+        const item = views.find((view) => view.manual)?.productName
+        leave(`/orders/recommendation/jobs/${job.jobId}?${new URLSearchParams({ ...(item ? { item } : {}), alt: String(suggestion.suggestionId) })}`)
+      },
+      onError: (error) => toast(error.message, { tone: 'error' }),
     })
   const hold = () =>
     send({ decision: 'ON_HOLD' }, () => {
       toast('보류했어요. 발주 제안 목록에서 다시 볼 수 있어요', { tone: 'info' })
-      navigate('/orders/recommendation')
+      list.goList()
     })
   const reject = () =>
     send({ decision: 'REJECTED', reason: rejectReason }, () => {
       setRejecting(false)
       toast('반려했어요', { tone: 'info' })
-      navigate('/orders/recommendation')
+      list.goList()
     })
 
   return (
@@ -122,6 +139,14 @@ function Detail({ suggestion }) {
           <CandidateCard key={view.id} view={view} recommended={index === 0} selected={picked === view.id} disabled={!open} onSelect={() => setPicked(view.id)} />
         ))}
       </div>
+      {canSearchAlternatives(suggestion) && (
+        <Card tone="line">
+          <P small>단골 가게 말고 제휴 쇼핑몰에서도 살 수 있는지 AI가 찾아 드려요. 찾으면 단골 가게와 함께 후보로 보여 드려요.</P>
+          <ButtonLoading variant="outline" loading={alternatives.isPending} loadingText="찾기 시작하고 있어요" disabled={decide.isPending} onClick={searchAlternatives}>
+            다른 쇼핑몰에서 찾아보기
+          </ButtonLoading>
+        </Card>
+      )}
       {views.length === 0 && <EmptyState kind="no-results" title="후보가 없어요" description="품목 화면에서 다시 [발주 추천 받기]를 눌러 주세요." />}
 
       {open && views.length > 0 && (
@@ -154,7 +179,7 @@ function Detail({ suggestion }) {
             lines={manualLines(manual.order)}
             onClose={() => {
               toast(`${manual.supplierName} 주문 대기에 담았어요. 연락한 뒤 결과를 입력해 주세요`, { tone: 'info' })
-              navigate('/orders/queue')
+              leave('/orders/queue')
             }}
             onResult={() => setManual((prev) => ({ ...prev, step: 'result' }))}
           />
@@ -164,7 +189,7 @@ function Detail({ suggestion }) {
             supplierName={manual.supplierName}
             lines={manualLines(manual.order)}
             onClose={() => setManual((prev) => ({ ...prev, step: 'contact' }))}
-            onDone={() => navigate('/orders')}
+            onDone={() => leave('/orders')}
           />
         </>
       )}
@@ -240,6 +265,7 @@ function CandidateCard({ view, recommended, selected, disabled, onSelect }) {
 /** 수량 고치기 — 후보마다 수량 + 이유 (OTHER 면 설명 필수). 저장하면 새 버전으로 옮긴다 */
 function EditSheet({ suggestion, views, onClose }) {
   const navigate = useNavigate()
+  const location = useLocation()
   const edit = useEditSuggestion()
   const [qty, setQty] = useState({})
   const [reason, setReason] = useState('')
@@ -263,7 +289,7 @@ function EditSheet({ suggestion, views, onClose }) {
         onSuccess: (next) => {
           toast('수량을 고쳤어요. 금액을 다시 계산했어요', { tone: 'success' })
           onClose()
-          navigate(`/orders/recommendation/${next.suggestionId}`, { replace: true })
+          navigate(`/orders/recommendation/${next.suggestionId}`, { replace: true, state: location.state })
         },
         onError: (e) => toast(e.message, { tone: 'error' }),
       },

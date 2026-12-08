@@ -9,6 +9,7 @@ export const ALT_REASON_TEXT = {
   PRICE_LIMIT_EXCEEDED: '지정 상품이 가격 기준을 넘어 찾은 대안이에요',
   ARRIVAL_TOO_LATE: '지정 상품이 늦게 도착해 찾은 대안이에요',
   NO_DESIGNATED_PRODUCT: '지정 상품이 없어 찾은 상품이에요',
+  OWNER_REQUESTED: '단골 가게 대신 제휴 쇼핑몰에서 찾은 상품이에요',
 }
 
 /** 수량 고치기 이유 (서버 PurchaseEditReason) */
@@ -73,8 +74,16 @@ export function jobView(job) {
   return { state: 'failed', errorCode: job.errorCode ?? null }
 }
 
-/** 작업 실패 문구 (실패 코드별) */
-export function jobFailText(errorCode) {
+/**
+ * 작업 실패 문구 (실패 코드별)
+ *   alternatives: 단골 가게 대안 탐색(#423). 후보를 못 찾아도 단골 가게 제안은 그대로 남는다 (GENERATION_FAILED = 넣을 후보 없음 NO_PLAN 포함)
+ */
+export function jobFailText(errorCode, { alternatives = false } = {}) {
+  if (alternatives) {
+    return errorCode === 'GENERATION_FAILED'
+      ? { title: '제휴 쇼핑몰에서 대신 살 상품을 찾지 못했어요', description: '단골 가게 제안은 그대로 있어요. 단골 가게로 주문해 주세요.' }
+      : { title: '대신 살 곳을 찾다가 멈췄어요', description: '단골 가게 제안은 그대로 있어요. 잠시 뒤 다시 찾아보거나 단골 가게로 주문해 주세요.' }
+  }
   if (errorCode === 'GENERATION_FAILED') {
     return { title: '살 수 있는 후보를 찾지 못했어요', description: '품절이거나 쇼핑몰 조회가 멈췄어요. 잠시 뒤 품목 화면에서 다시 [발주 추천 받기]를 눌러 주세요.' }
   }
@@ -126,10 +135,31 @@ export function editLines(candidates, qtyById) {
 }
 
 /**
- * 주문 대기 목록 요약: 거래처 수 · 품목 줄 수 · 금액 상한 합 · 금액을 모르는 대기 수
- *   단가를 모르는 단골 가게 대기(#423)는 maxTotalAmount 가 null → 0원으로 세지 않고 확인된 금액(pricedAmount)만 더하고 unpriced 로 센다
+ * 대안 탐색(#423)을 할 수 있는 제안: 결정 전(검토 대기 · 보류) 단골 가게 제안이고 아직 제휴몰 후보가 없다
+ *   찾은 뒤의 새 버전(제휴몰 후보 + 단골 가게 줄)에서는 다시 묻지 않는다
  */
-export function queueSummary(queues = []) {
+export function canSearchAlternatives(suggestion) {
+  if (!['PENDING', 'ON_HOLD'].includes(suggestion?.status)) return false
+  const payload = suggestion.payload
+  return payload?.designated?.outcome === 'MANUAL_SUPPLIER' && (payload.candidates ?? []).every(isManualCandidate)
+}
+
+/** 단골 가게 주문 결과를 기다리는 시간 (#423 · UF-13). 넘으면 화면에 '결과 미입력'을 띄운다 (알림 발송은 범위 밖) */
+export const MANUAL_RESULT_WAIT_MS = 24 * 60 * 60 * 1000
+
+/** 단골 가게 주문 대기가 만들어진 지(createdAt) 24시간이 지났는데 결과를 입력하지 않았는가 */
+export function manualResultOverdue(queue, now = Date.now()) {
+  if (queue?.orderMethod !== 'MANUAL') return false
+  const created = Date.parse(queue.createdAt ?? '')
+  return Number.isFinite(created) && now - created >= MANUAL_RESULT_WAIT_MS
+}
+
+/**
+ * 주문 대기 목록 요약: 거래처 수 · 품목 줄 수 · 금액 상한 합 · 금액을 모르는 대기 수 · 결과 미입력 단골 가게 수
+ *   단가를 모르는 단골 가게 대기(#423)는 maxTotalAmount 가 null → 0원으로 세지 않고 확인된 금액(pricedAmount)만 더하고 unpriced 로 센다
+ *   overdue: 만든 지 24시간이 지나도 결과를 입력하지 않은 단골 가게 대기 (manualResultOverdue)
+ */
+export function queueSummary(queues = [], now = Date.now()) {
   return queues.reduce(
     (sum, queue) => {
       const max = toNumber(queue.maxTotalAmount)
@@ -138,9 +168,10 @@ export function queueSummary(queues = []) {
         lines: sum.lines + (queue.lines?.length ?? 0),
         total: sum.total + (max ?? toNumber(queue.pricedAmount) ?? 0),
         unpriced: sum.unpriced + (max === null ? 1 : 0),
+        overdue: sum.overdue + (manualResultOverdue(queue, now) ? 1 : 0),
       }
     },
-    { malls: 0, lines: 0, total: 0, unpriced: 0 },
+    { malls: 0, lines: 0, total: 0, unpriced: 0, overdue: 0 },
   )
 }
 
@@ -167,6 +198,75 @@ export function checkoutStateText(checkout) {
       return '결제 완료'
     default:
       return checkout.message || '주문서를 만들지 못했어요'
+  }
+}
+
+// ---- 발주 현황 (26-0): 서버 발주 목록 한 줄 → 카드 ----
+
+/**
+ * 발주 현황이 읽는 상태. 진행 중 · 확인 필요(ACTIVE)는 끝나지 않은 발주라 모두 읽고, 계속 쌓이는 완료(DONE)는 서버에서 페이지로 나눠 읽는다.
+ *   READY_TO_SEND 중 쇼핑몰 · 단골 가게 주문 대기는 주문 대기 화면(24-3)이 맡아 빼고, 보내는 중인 API 거래처 발주만 남긴다 (isListedOrder)
+ */
+export const ACTIVE_ORDER_STATUSES = ['READY_TO_SEND', 'REQUESTED', 'ACCEPTED', 'SHIPPING', 'PARTIALLY_RECEIVED', 'NEEDS_CHECK']
+export const DONE_ORDER_STATUSES = ['RECEIVED', 'CLOSED', 'CANCELED']
+
+/** 발주 현황에 보일 발주인지: 주문 대기(쇼핑몰 · 단골 가게의 READY_TO_SEND)만 뺀다 */
+export const isListedOrder = (order) => order.status !== 'READY_TO_SEND' || order.orderMethod === 'API'
+
+// group: 탭 — progress(진행 중) | done(완료) | issue(실패·확인 필요)
+const ORDER_STATE = {
+  READY_TO_SEND: { group: 'progress', status: '보내는 중', tone: 'blue' },
+  REQUESTED: { group: 'progress', status: '주문 완료', tone: 'blue' },
+  ACCEPTED: { group: 'progress', status: '접수됨', tone: 'blue' },
+  SHIPPING: { group: 'progress', status: '배송 중', tone: 'blue' },
+  PARTIALLY_RECEIVED: { group: 'progress', status: '부분 입고', tone: 'amber' },
+  NEEDS_CHECK: { group: 'issue', status: '확인 필요', tone: 'warn' },
+  RECEIVED: { group: 'done', status: '입고 완료', tone: 'ok' },
+  CLOSED: { group: 'done', status: '정리됨', tone: 'gray' },
+  CANCELED: { group: 'done', status: '취소됨', tone: 'gray' },
+}
+// 결제 전 쇼핑몰 발주의 주문서 상태 (checkoutState). 결제 화면(24-4)으로 연결한다
+const CHECKOUT_STATE = {
+  CREATING: { group: 'progress', status: '주문서 만드는 중', tone: 'blue' },
+  AWAITING_PAYMENT: { group: 'progress', status: '결제 대기', tone: 'amber' },
+  CHECKING_PAYMENT: { group: 'progress', status: '결제 확인 중', tone: 'blue' },
+}
+const SEND_FAILED = { group: 'issue', status: '전송 실패', tone: 'warn' }
+const PAYMENT_FAILED = { group: 'issue', status: '결제 실패', tone: 'warn' }
+
+const seoulDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' })
+/** '2026-12-08T03:43:00Z' → '12.8' (서울 날짜) */
+const monthDay = (instant) => {
+  const [, month, day] = seoulDate.format(new Date(instant)).split('-')
+  return `${Number(month)}.${Number(day)}`
+}
+
+/**
+ * 발주 목록 한 줄(PurchaseOrderSummaryResponse) → { id, group, title, status, tone, sub, to }
+ *   결제 전 쇼핑몰 발주(BROWSER · REQUESTED · PENDING)는 주문서 상태로 만드는 중 · 결제 대기 · 결제 확인 중을 나누고 결제 화면에 연결한다.
+ *   보내기 전 API 거래처 발주(READY_TO_SEND)는 보내기 실행이 실패(sendStatus FAILED)했으면 '전송 실패', 아니면 '보내는 중'.
+ *   결제 실패 · 결과 확인 필요는 '실패·확인 필요' 탭. 발주 상세(26)는 아직 시연 화면이라 그 밖의 카드는 연결하지 않는다 (to = null)
+ */
+export function orderView(order) {
+  const base = ORDER_STATE[order.status] ?? { group: 'issue', status: '확인 필요', tone: 'warn' }
+  const browser = order.orderMethod === 'BROWSER'
+  const checkout = browser && order.status === 'REQUESTED' && order.paymentStatus === 'PENDING' ? CHECKOUT_STATE[order.checkoutState] : null
+  const paymentFailed = order.paymentStatus === 'FAILED' && base.group !== 'done'
+  const sendFailed = order.status === 'READY_TO_SEND' && order.sendStatus === 'FAILED'
+  const state = paymentFailed ? PAYMENT_FAILED : sendFailed ? SEND_FAILED : checkout ?? base
+  const amount = toNumber(order.totalAmount)
+  const placed = order.orderedAt ?? order.createdAt
+  const sub = [
+    placed ? `${monthDay(placed)} 주문` : null,
+    amount === null ? null : `${won0(amount)}원`,
+    state.group === 'progress' ? arrivalText(order.expectedArrival) : null,
+  ].filter(Boolean).join(' · ')
+  return {
+    id: order.id,
+    ...state,
+    title: `${order.supplierName ?? '거래처'} 발주`,
+    sub,
+    to: checkout || (browser && paymentFailed) ? `/orders/checkout?order=${order.id}` : null,
   }
 }
 

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { aiJobFinished, aiJobNotice, aiJobScope, aiJobSheetOpen, savedJobId, withJob } from './useAiJobNoticeStore.js'
+import { aiJobFinished, aiJobKey, aiJobNotice, aiJobScope, aiJobSheetOpen, savedJobId, withJob, workingAiJob } from './useAiJobNoticeStore.js'
 
 test('끝난 AI 작업은 종류마다 결과 화면으로 가는 알림이 되고, 같은 작업은 같은 id 다', () => {
   assert.deepEqual(aiJobNotice('MENU', { jobId: 7, status: 'SUCCEEDED', suggestionId: 3 }),
@@ -8,7 +8,12 @@ test('끝난 AI 작업은 종류마다 결과 화면으로 가는 알림이 되�
   assert.equal(aiJobNotice('MENU', { jobId: 7, status: 'FAILED' }).link, '/menu/recommendations#ai-menu-recommendations')
   assert.equal(aiJobNotice('COUPON', { jobId: 8, status: 'SUCCEEDED', suggestionId: 5 }).link, '/promotions/5')
   assert.equal(aiJobNotice('COUPON', { jobId: 8, status: 'CANCELED' }).title, 'AI 쿠폰 추천을 만들지 못했어요')
-  assert.equal(aiJobNotice('SALES_DIAGNOSIS', { jobId: 9, status: 'SUCCEEDED' }).link, '/finance#ai-sales-analysis')
+  // 매출 진단은 진단한 기간의 팝업을 연다 (이미 금융 화면이어도 주소가 바뀐다)
+  assert.equal(aiJobNotice('SALES_DIAGNOSIS', { jobId: 9, status: 'SUCCEEDED' }, { from: '2026-12-01', to: '2026-12-07', compareFrom: '2026-11-24', compareTo: '2026-11-30' }).link,
+    '/finance?aiSheet=diagnosis&from=2026-12-01&to=2026-12-07&compareFrom=2026-11-24&compareTo=2026-11-30#ai-sales-analysis')
+  assert.equal(aiJobNotice('SALES_DIAGNOSIS', { jobId: 9, status: 'SUCCEEDED' }).link, '/finance?aiSheet=diagnosis#ai-sales-analysis')
+  assert.equal(aiJobNotice('SALES_ACTIONS', { jobId: 10, status: 'FAILED' }).link, '/finance?aiSheet=diagnosis#ai-sales-analysis')
+  assert.equal(aiJobNotice('SALES_ACTIONS', { jobId: 10, status: 'SUCCEEDED' }).link, '/finance?aiSheet=actions#ai-sales-analysis')
   assert.equal(aiJobNotice('SALES_ACTIONS', { jobId: 10, status: 'SUCCEEDED' }).title, 'AI 운영 제안이 도착했어요')
   assert.equal(aiJobNotice('UNKNOWN', { jobId: 1, status: 'SUCCEEDED' }), null)
 })
@@ -102,4 +107,32 @@ test('레시피 초안 · 메뉴 개선은 메뉴마다 여러 개를 두고, �
   assert.equal(aiJobSheetOpen({ 'RECIPE_DRAFT:31': true }, 'RECIPE_DRAFT', 31), true)        // 그 초안을 기다리는 화면만 알림을 막는다
   assert.equal(aiJobSheetOpen({ 'RECIPE_DRAFT:31': true }, 'RECIPE_DRAFT', 32), false)
   assert.equal(aiJobSheetOpen({ MENU_IMPROVE: true }, 'MENU_IMPROVE', 41), true)              // 개선 팝업이 열려 있으면 모두 막는다
+})
+
+test('진행 중 안내는 신메뉴 · 쿠폰 추천과 매출 진단 · 운영 제안 · 발주 추천 · 주문서 · 레시피 초안 · 메뉴 개선의 가장 최근 작업을, 결과 팝업이 닫혀 있을 때만 고른다', () => {
+  const scope = aiJobScope(1, 2)
+  const jobs = { [scope]: [{ kind: 'MENU', jobId: 1 }, { kind: 'COUPON', jobId: 2 }, { kind: 'MENU_IMPROVE', jobId: 9 }] }
+  assert.deepEqual(workingAiJob({ jobs, openSheets: {} }, scope), { kind: 'MENU_IMPROVE', jobId: 9 })
+  assert.deepEqual(workingAiJob({ jobs, openSheets: { MENU_IMPROVE: true } }, scope), { kind: 'COUPON', jobId: 2 })
+  const purchases = { [scope]: [{ kind: 'PURCHASE', jobId: 5 }, { kind: 'PURCHASE', jobId: 6 }] }
+  assert.deepEqual(workingAiJob({ jobs: purchases, openSheets: {} }, scope), { kind: 'PURCHASE', jobId: 6 })
+  assert.deepEqual(workingAiJob({ jobs: purchases, openSheets: { 'PURCHASE:6': true } }, scope), { kind: 'PURCHASE', jobId: 5 })
+  assert.deepEqual(workingAiJob({ jobs: { [scope]: [{ kind: 'SALES_ACTIONS', jobId: 4 }] }, openSheets: {} }, scope), { kind: 'SALES_ACTIONS', jobId: 4 })
+  assert.deepEqual(workingAiJob({ jobs, openSheets: { MENU_IMPROVE: true, COUPON: true } }, scope), { kind: 'MENU', jobId: 1 })
+  assert.equal(workingAiJob({ jobs: { [scope]: [{ kind: 'SALES_DIAGNOSIS', jobId: 3 }] }, openSheets: { SALES: true } }, scope), null)
+  assert.deepEqual(workingAiJob({ jobs: { [scope]: [{ kind: 'SALES_DIAGNOSIS', jobId: 3 }] }, openSheets: {} }, scope), { kind: 'SALES_DIAGNOSIS', jobId: 3 })
+  const drafts = { [scope]: [{ kind: 'CHECKOUT', jobId: 7 }, { kind: 'RECIPE_DRAFT', jobId: 8, menuId: 3 }] }
+  assert.equal(workingAiJob({ jobs: drafts, openSheets: {} }, scope).kind, 'RECIPE_DRAFT')
+  assert.deepEqual(workingAiJob({ jobs: drafts, openSheets: { 'RECIPE_DRAFT:8': true } }, scope), { kind: 'CHECKOUT', jobId: 7 })
+  assert.equal(workingAiJob({ jobs: drafts, openSheets: { 'RECIPE_DRAFT:8': true, 'CHECKOUT:7': true } }, scope), null)
+  assert.equal(workingAiJob({ jobs: {}, openSheets: {} }, scope), null)
+})
+
+test('조회가 실패해 확인을 멈춘 작업은 진행 중 안내에서 뺀다', () => {
+  const scope = aiJobScope(1, 2)
+  const jobs = { [scope]: [{ kind: 'MENU', jobId: 1 }, { kind: 'PURCHASE', jobId: 6 }] }
+  assert.deepEqual(workingAiJob({ jobs, openSheets: {}, unreachable: { [aiJobKey(scope, 'PURCHASE', 6)]: true } }, scope), { kind: 'MENU', jobId: 1 })
+  const both = { [aiJobKey(scope, 'PURCHASE', 6)]: true, [aiJobKey(scope, 'MENU', 1)]: true }
+  assert.equal(workingAiJob({ jobs, openSheets: {}, unreachable: both }, scope), null)
+  assert.deepEqual(workingAiJob({ jobs, openSheets: {}, unreachable: { [aiJobKey(aiJobScope(1, 3), 'PURCHASE', 6)]: true } }, scope), { kind: 'PURCHASE', jobId: 6 })   // 다른 매장의 실패는 상관없다
 })

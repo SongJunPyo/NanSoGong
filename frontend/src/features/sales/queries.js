@@ -9,7 +9,7 @@ import { ANALYSIS_JOB_FINISHED, ANALYSIS_JOB_WAIT_MS, ANALYSIS_PENDING_WAIT_MS }
 import * as mock from './mock'
 import { expenseBanksQueryOptions, expenseConfirmationsQueryOptions, expenseDetailQueryOptions, expenseDuplicatesQueryOptions, expenseListQueryOptions, expenseMutationOptions, sameExpenseScope } from './expense-queries'
 import { useStoreScope } from '@/hooks/useStoreScope'
-import { aiJobScope, useAiJobNoticeStore } from '@/store/useAiJobNoticeStore'
+import { aiJobScope, SALES_SHEET_PERIOD_KEYS, useAiJobNoticeStore } from '@/store/useAiJobNoticeStore'
 
 // TODO 서버 API가 생기면 queryFn 을 api.js 함수로 바꾼다 (화면 코드는 그대로)
 //   예) queryFn: () => getInventory(storeId)
@@ -81,7 +81,8 @@ export function useSalesAnalysis(period, enabled = true) {
     mutationFn: () => salesApi.startSalesAnalysis(scope.storeId, period),
     onSuccess: (job) => {
       setWatched({ periodKey, jobId: job.jobId })
-      if (period.stage) rememberJob(aiJobScope(scope.memberId, scope.storeId), period.stage === 'ACTIONS' ? 'SALES_ACTIONS' : 'SALES_DIAGNOSIS', job.jobId)
+      // 기간도 남겨 알림의 '결과 보러 가기'가 그 기간의 팝업을 연다
+      if (period.stage) rememberJob(aiJobScope(scope.memberId, scope.storeId), period.stage === 'ACTIONS' ? 'SALES_ACTIONS' : 'SALES_DIAGNOSIS', job.jobId, Object.fromEntries(SALES_SHEET_PERIOD_KEYS.map((key) => [key, period[key]])))
     },
   })
   // 한 작업을 ANALYSIS_JOB_WAIT_MS 넘게 지켜봐도 끝나지 않으면 조회를 멈춘다. '다시 확인'하면 처음부터 다시 잰다

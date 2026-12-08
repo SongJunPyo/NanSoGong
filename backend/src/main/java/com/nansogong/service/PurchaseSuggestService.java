@@ -2,6 +2,7 @@ package com.nansogong.service;
 
 import com.nansogong.dto.AgentJobResponse;
 import com.nansogong.dto.AgentSuggestionResponse;
+import com.nansogong.dto.PurchaseContextResponse;
 import com.nansogong.dto.PurchaseEditRequest;
 import com.nansogong.dto.PurchaseNeedResponse;
 import com.nansogong.dto.PurchasePlanRequest;
@@ -220,13 +221,47 @@ public class PurchaseSuggestService {
         if (payload.hasManualLine()) {
             return new Regenerated(null, regenerateManual(storeId, key, itemId, supplierId, suggestionId));
         }
-        purchasePlanService.context(storeId, supplierId, List.of(itemId));   // 작업이 맥락 조회에서 실패할 상태면 여기서 409
+        purchasePlanService.context(storeId, supplierId, List.of(itemId), false);   // 작업이 맥락 조회에서 실패할 상태면 여기서 409
         Map<String, Object> params = Map.of("supplierId", supplierId, "itemIds", List.of(itemId), "baseSuggestionId", suggestionId);
         AgentJobStartService.Started started = agentJobStartService.start(storeId, memberId, AgentJobType.PURCHASE_SUGGEST, key, params, Map.of());
         if (!started.created()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "AI 가 다시 추천하는 중이에요. 끝난 뒤 요청해 주세요");
         }
         return new Regenerated(started.job(), null);
+    }
+
+    /**
+     * 단골 가게 "대안 탐색" (#423, contracts/purchase-suggest 단골 가게 대안 탐색): 단골 가게 제안에서 제휴 쇼핑몰 후보를 AI 가 찾는다.
+     * 작업은 같은 업무 키 · 재생성과 같은 모양(부모 = 기준, REGENERATE_REQUESTED)이고, 저장할 때 Spring 이 기준의 단골 가게 줄을 붙여 새 버전을 만든다.
+     * - 기준 = 최신 버전 · 검토 대기 · 보류 (checkRegenerable) · 지금 그 품목 업무 키 · 단골 가게 제안(MANUAL_SUPPLIER). 아니면 409
+     * - 맥락을 먼저 확인한다: 품목의 주 거래처가 그 단골 가게가 아니게 됐거나 품목이 사용 중지됐으면 409. 찾을 제휴몰이 없으면 409
+     * - request_params = { supplierId: 단골 가게, itemIds: [itemId], baseSuggestionId, alternatives: true }, 입력 = { suggestionId, baseVersion }
+     * - 같은 업무 키로 AI 작업이 진행 중이면 409
+     */
+    public AgentJobResponse searchAlternatives(Long memberId, Long storeId, Long suggestionId) {
+        AgentSuggestionResponse base = purchaseSuggestion(memberId, storeId, suggestionId);
+        String key = agentSuggestionService.checkRegenerable(storeId, suggestionId, SuggestionType.PURCHASE);
+        PurchaseSuggestionPayload payload = PurchaseApprovalService.payloadOf(jsonMapper, validator, base.payload());
+        Long itemId = payload.itemId();
+        if (!key.equals(workflowKey(storeId, itemId))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 끝난 추천 흐름의 추천안이에요. 새로 발주 신청해 주세요");
+        }
+        if (payload.designated().outcome() != PurchaseDesignatedOutcome.MANUAL_SUPPLIER) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "대안 탐색은 단골 가게 발주 제안에서만 할 수 있어요");
+        }
+        Long supplierId = payload.designated().supplierId();
+        PurchaseContextResponse context = purchasePlanService.context(storeId, supplierId, List.of(itemId), true);   // 주 거래처 · 품목이 바뀌었으면 409
+        if (context.partnerMalls().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "대안을 찾을 제휴 쇼핑몰이 없어요");
+        }
+        Map<String, Object> params = Map.of("supplierId", supplierId, "itemIds", List.of(itemId), "baseSuggestionId", suggestionId,
+                "alternatives", true);
+        Map<String, Object> input = Map.of("suggestionId", suggestionId, "baseVersion", base.version());
+        AgentJobStartService.Started started = agentJobStartService.start(storeId, memberId, AgentJobType.PURCHASE_SUGGEST, key, params, input);
+        if (!started.created()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "AI 가 이 품목의 후보를 찾는 중이에요. 끝난 뒤 요청해 주세요");
+        }
+        return started.job();
     }
 
     /** 재생성 결과: AI 작업을 시작했으면 job (202), 단골 가게 제안을 바로 다시 계산했으면 suggestion (201) */

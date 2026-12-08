@@ -8,6 +8,9 @@
 #     SSM Session Manager 로 prod 서버 EC2 한 대에 접속 → sudo bash /opt/nansogong/deploy/demo-data/load.sh aws
 #     (DB 주소 · 계정은 서버가 쓰는 /etc/nansogong/app.env 에서 읽는다. RDS 는 private 이라 서버 EC2 에서만 닿는다)
 #
+#   파일을 넘기면 그 파일만 실행한다 (이 폴더 기준 경로). psql 옵션은 PSQL_ARGS 로 더한다:
+#     PSQL_ARGS="-v merchant_id=123456" bash infra/demo-data/load.sh local optional/12_toss_pos_real_link.sql
+#
 #   SQL 은 여러 번 실행해도 결과가 같게 쓴다 (README.md 의 규칙). 하나라도 실패하면 그 파일 전체가 취소되고 멈춘다
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -15,6 +18,7 @@ MODE=${1:?"local 또는 aws"}
 
 shopt -s nullglob
 FILES=( [0-9]*.sql )
+[ $# -gt 1 ] && FILES=( "${@:2}" )
 if [ ${#FILES[@]} -eq 0 ]; then
   echo "넣을 SQL 파일이 아직 없습니다 (README.md 참고: 01_store.sql 처럼 숫자로 시작하는 파일)"; exit 0
 fi
@@ -36,7 +40,7 @@ case "$MODE" in
     PGHOST=${HOSTPORT_DB%%:*} PGDATABASE=${HOSTPORT_DB##*/} PGSSLMODE=require
     export PGUSER PGPASSWORD PGHOST PGDATABASE PGSSLMODE
     run_sql() { docker run --rm -i -e PGHOST -e PGUSER -e PGPASSWORD -e PGDATABASE -e PGSSLMODE \
-                  postgres:17-alpine psql -v ON_ERROR_STOP=1 --single-transaction < "$1"; }
+                  postgres:17-alpine psql -v ON_ERROR_STOP=1 --single-transaction ${PSQL_ARGS:-} < "$1"; }
     ;;
   *) echo "local 또는 aws"; exit 1 ;;
 esac

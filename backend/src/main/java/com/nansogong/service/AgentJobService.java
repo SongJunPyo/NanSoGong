@@ -231,20 +231,21 @@ public class AgentJobService {
     public PurchaseContextResponse purchaseContext(Long jobId) {
         AgentJob job = requirePurchaseJob(jobId);
         PurchaseTarget target = purchaseTargetOf(job);
-        return purchasePlanService.context(job.getStoreId(), target.supplierId(), target.itemIds());
+        return purchasePlanService.context(job.getStoreId(), target.supplierId(), target.itemIds(), target.alternatives());
     }
 
     /** #305 발주 제안 상품 확인 (응답 = 실행기 결과 모양). 외부 조회가 있어 트랜잭션을 걸지 않는다 */
     public PurchaseLookupResponse purchaseLookup(Long jobId, PurchaseLookupRequest request) {
         AgentJob job = requirePurchaseJob(jobId);
-        return purchasePlanService.lookup(job.getId(), job.getStoreId(), purchaseTargetOf(job).supplierId(), request);
+        PurchaseTarget target = purchaseTargetOf(job);
+        return purchasePlanService.lookup(job.getId(), job.getStoreId(), target.supplierId(), target.alternatives(), request);
     }
 
     /** #305 발주 계획 검증 (contracts/purchase-suggest/validate.*.json). 저장하지 않는다 */
     public PurchaseValidateResponse validatePurchasePlan(Long jobId, PurchasePlanRequest request) {
         AgentJob job = requirePurchaseJob(jobId);
         PurchaseTarget target = purchaseTargetOf(job);
-        return purchasePlanService.validate(job.getId(), job.getStoreId(), target.supplierId(), target.itemIds(), request);
+        return purchasePlanService.validate(job.getId(), job.getStoreId(), target.supplierId(), target.itemIds(), target.alternatives(), request);
     }
 
     /**
@@ -272,8 +273,11 @@ public class AgentJobService {
         return job;
     }
 
-    /** 발주 제안 작업의 거래처 · 품목 (Spring 이 시작할 때 request_params 에 넣는다, PurchaseSuggestService.start) */
-    record PurchaseTarget(Long supplierId, List<Long> itemIds) {}
+    /**
+     * 발주 제안 작업의 거래처 · 품목 (Spring 이 시작할 때 request_params 에 넣는다, PurchaseSuggestService.start).
+     * alternatives = 단골 가게 "대안 탐색" 작업 (#423, request_params.alternatives = true · baseSuggestionId = 기준 제안)
+     */
+    record PurchaseTarget(Long supplierId, List<Long> itemIds, boolean alternatives) {}
 
     static PurchaseTarget purchaseTargetOf(AgentJob job) {
         Map<String, Object> params = job.getRequestParams();
@@ -281,7 +285,8 @@ public class AgentJobService {
                 || ids.isEmpty() || !ids.stream().allMatch(Number.class::isInstance)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "발주 제안 작업 입력(거래처 · 품목)이 올바르지 않습니다");
         }
-        return new PurchaseTarget(supplierId.longValue(), ids.stream().map(id -> ((Number) id).longValue()).toList());
+        return new PurchaseTarget(supplierId.longValue(), ids.stream().map(id -> ((Number) id).longValue()).toList(),
+                Boolean.TRUE.equals(params.get("alternatives")));
     }
 
     private AgentJob requireNewMenuJob(Long jobId) {

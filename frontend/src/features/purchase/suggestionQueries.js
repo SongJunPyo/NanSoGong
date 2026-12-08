@@ -1,11 +1,13 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { purchaseApi } from '@/api/purchase'
 import { useStoreScope } from '@/hooks/useStoreScope'
 import { pollAgentJob } from '@/utils/agentJob'
 import { aiJobScope, useAiJobNoticeStore } from '@/store/useAiJobNoticeStore'
 import { useSuppliers } from '@/features/inventory/queries'
 import { useMallConnections } from '@/features/integration/mallConnectQueries'
-import { jobView, openSuggestionByItem, startOutcome } from './suggestionModel'
+import {
+  ACTIVE_ORDER_STATUSES, DONE_ORDER_STATUSES, isListedOrder, jobView, openSuggestionByItem, orderView, startOutcome,
+} from './suggestionModel'
 
 // 발주 제안 · 주문 대기 서버 API (#463 · #464 · #466).
 // 캐시는 회원 · 세션 · 매장으로 나눈다 (다른 매장 · 이전 로그인의 자료를 보여 주지 않는다).
@@ -35,6 +37,20 @@ export function useStartSuggestion() {
     onSuccess: (data, itemId) => {
       const next = startOutcome(data, itemId)
       if (next.kind === 'job') rememberJob(aiJobScope(scope.memberId, scope.storeId), 'PURCHASE', next.jobId)
+    },
+    onSettled: refresh,
+  })
+}
+
+/** 단골 가게 대안 탐색 (#423) — 제휴 쇼핑몰에서 대신 살 곳을 AI 가 찾는다. 응답 = AI 작업. [발주 추천 받기]처럼 번호를 기기에 남긴다 */
+export function useSearchAlternatives() {
+  const scope = useScope()
+  const refresh = useRefresh(scope)
+  const rememberJob = useAiJobNoticeStore((state) => state.rememberJob)
+  return useMutation({
+    mutationFn: (suggestionId) => purchaseApi.searchAlternatives(scope.storeId, suggestionId),
+    onSuccess: (job) => {
+      if (job?.jobId) rememberJob(aiJobScope(scope.memberId, scope.storeId), 'PURCHASE', job.jobId)
     },
     onSettled: refresh,
   })
@@ -168,6 +184,47 @@ export function useAwaitingPayments() {
   return useQuery({
     queryKey: [...scope.root, 'checkouts'],
     queryFn: ({ signal }) => purchaseApi.getAwaitingPayments(scope.storeId, { signal }),
+    enabled: scope.ready,
+  })
+}
+
+const ORDER_PAGE_SIZE = 100
+const DONE_PAGE_SIZE = 20
+
+/**
+ * 발주 현황 (26-0) 진행 중 · 실패·확인 필요: 끝나지 않은 발주를 서버에서 상태로 걸러 마지막 페이지까지 읽는다
+ *   (탭 기준이 상태 + 주문서 · 보내기 · 결제 상태라 서버 상태 필터만으로 탭을 나눌 수 없어, 끝나지 않은 발주는 모두 받아 화면에서 나눈다)
+ */
+export function useActivePurchaseOrders() {
+  const scope = useScope()
+  return useQuery({
+    queryKey: [...scope.root, 'orders', 'active'],
+    queryFn: async ({ signal }) => {
+      const rows = []
+      for (let page = 0; ; page += 1) {
+        const data = await purchaseApi.getOrders(scope.storeId, { statuses: ACTIVE_ORDER_STATUSES, page, size: ORDER_PAGE_SIZE }, { signal })
+        rows.push(...(data?.content ?? []))
+        if (data?.last !== false) return rows
+      }
+    },
+    select: (rows) => rows.filter(isListedOrder).map(orderView),
+    enabled: scope.ready,
+  })
+}
+
+/** 발주 현황 완료 탭: 서버에서 끝난 상태로 걸러 20건씩 ([더 보기]). total = 전체 건수 */
+export function useDonePurchaseOrders() {
+  const scope = useScope()
+  return useInfiniteQuery({
+    queryKey: [...scope.root, 'orders', 'done'],
+    queryFn: ({ pageParam, signal }) =>
+      purchaseApi.getOrders(scope.storeId, { statuses: DONE_ORDER_STATUSES, page: pageParam, size: DONE_PAGE_SIZE }, { signal }),
+    initialPageParam: 0,
+    getNextPageParam: (last) => (last?.last === false ? last.number + 1 : undefined),
+    select: (data) => ({
+      orders: data.pages.flatMap((page) => page?.content ?? []).map(orderView),
+      total: data.pages[0]?.totalElements ?? 0,
+    }),
     enabled: scope.ready,
   })
 }
