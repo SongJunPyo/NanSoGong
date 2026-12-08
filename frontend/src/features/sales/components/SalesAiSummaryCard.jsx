@@ -19,11 +19,11 @@ const ACTION_CATEGORIES = ANALYSIS_ACTION_CATEGORIES.filter((item) => item.value
 const ACTION_BUTTON = 'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl bg-woori-deep px-4 text-caption font-bold text-white transition hover:bg-woori-blue focus-visible:outline-2 focus-visible:outline-woori-blue disabled:cursor-not-allowed disabled:opacity-40'
 const TEXT_BUTTON = 'min-h-11 cursor-pointer rounded-lg px-2 text-caption font-bold text-woori-deep hover:bg-woori-tint disabled:opacity-40'
 
-export default function SalesAiSummaryCard({ period, compact = false, comparisonText, comparisonDirection = 0, analysisMode = 'PERIOD' }) {
+export default function SalesAiSummaryCard({ period, compact = false, comparisonText, comparisonDirection = 0, analysisMode = 'PERIOD', sheetRequest = null, onSheetRequestHandled }) {
   const [today] = useState(todayDateKey)
   const ended = endedPeriod(period, today)
   if (!ended) return <Card className="assistant-guidance-area"><p className="text-caption text-ink-sub">AI 매출 진단은 어제까지의 기간을 선택해 주세요.</p></Card>
-  return <DiagnosisFlow key={`${ended.from}:${ended.to}:${ended.compareFrom}:${ended.compareTo}`} period={ended} compact={compact} comparisonText={comparisonText} comparisonDirection={comparisonDirection} analysisMode={analysisMode} />
+  return <DiagnosisFlow key={`${ended.from}:${ended.to}:${ended.compareFrom}:${ended.compareTo}`} period={ended} compact={compact} comparisonText={comparisonText} comparisonDirection={comparisonDirection} analysisMode={analysisMode} sheetRequest={sheetRequest} onSheetRequestHandled={onSheetRequestHandled} />
 }
 
 const viewOf = (api) => analysisView({ data: api.analysis.data, isLoading: api.analysis.isLoading, error: api.analysis.error, job: api.job, startError: api.startError, jobError: api.jobError, overdue: api.overdue })
@@ -42,7 +42,7 @@ function JobFeedback({ api, view, task }) {
   </>
 }
 
-function DiagnosisFlow({ period, compact, comparisonText, comparisonDirection, analysisMode }) {
+function DiagnosisFlow({ period, compact, comparisonText, comparisonDirection, analysisMode, sheetRequest, onSheetRequestHandled }) {
   const diagnosis = useSalesAnalysis({ ...period, stage: 'DIAGNOSIS' })
   const diagnosisView = viewOf(diagnosis)
   const diagnosisResult = diagnosisView.kind === 'result' ? diagnosisView.result : null
@@ -82,6 +82,25 @@ function DiagnosisFlow({ period, compact, comparisonText, comparisonDirection, a
     }
     setPage(next)
     requestAnimationFrame(() => pageTitle.current?.focus({ preventScroll: true }))
+  }
+  // AI 도우미 알림에서 왔다: 새 작업을 시작하지 않고 팝업만 연다. 운영 제안은 진단 결과를 읽은 뒤 둘째 장으로 넘긴다
+  const [pendingSheet, setPendingSheet] = useState(false)
+  const [seenRequest, setSeenRequest] = useState(null)
+  if (sheetRequest && seenRequest !== sheetRequest.id) {
+    setSeenRequest(sheetRequest.id)
+    setPage(0)
+    setCategory('ALL')
+    setOpen(true)
+    setPendingSheet(sheetRequest.page === 1)
+  }
+  // 다른 기간을 골라 이 카드가 다시 그려져도 다시 열지 않게 요청을 지운다
+  useEffect(() => { if (sheetRequest) onSheetRequestHandled?.() }, [sheetRequest, onSheetRequestHandled])
+  if (pendingSheet && open) {
+    if (diagnosisResult && diagnosisId) {
+      setPendingSheet(false)
+      setActionsFor(diagnosisId)
+      setPage(1)
+    } else if (!diagnosis.analysis.isFetching) setPendingSheet(false)
   }
   useEffect(() => {
     if (!actionsEnabled || actionsView.kind !== 'empty' || actions.analysis.isFetching || actionsBusy || actionsView.failure || actionsView.lost || awaiting(actions, actionsView) || requestedActions.current.has(actionsFor)) return

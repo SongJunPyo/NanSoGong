@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Card, P } from '@/components/common/ui'
@@ -42,6 +42,29 @@ function SalesContent({ storeId }) {
   const next = overviewShift(range, mode, 1, today)
   const comparisonLabel = overviewComparisonLabel(range, mode, today)
   const analysisPeriod = overviewAnalysisPeriod(range, mode, today)
+  // AI 도우미 알림의 '결과 보러 가기' (?aiSheet=diagnosis|actions&from=…): 진단한 기간으로 맞추고 팝업을 연다.
+  // 지금 보는 기간의 진단 기간과 같으면 기간은 그대로 둔다. 읽은 뒤 주소에서 지워 새로 고침해도 다시 열지 않는다
+  const location = useLocation()
+  const navigate = useNavigate()
+  const [sheetRequest, setSheetRequest] = useState(null)
+  const [readSheetKey, setReadSheetKey] = useState(null)
+  const sheetParams = new URLSearchParams(location.search)
+  const sheet = sheetParams.get('aiSheet')
+  if (sheet && readSheetKey !== location.key) {
+    setReadSheetKey(location.key)
+    const from = sheetParams.get('from')
+    const to = sheetParams.get('to')
+    if (from && to && to < today && (from !== analysisPeriod.from || to !== analysisPeriod.to || sheetParams.get('compareFrom') !== analysisPeriod.compareFrom)) {
+      const nextMode = from === to ? 'DAY' : 'CUSTOM'
+      setMode(nextMode)
+      setRange({ from, to })
+      setView(overviewChartOptions(nextMode)[0].value)
+    }
+    setSheetRequest({ id: location.key, page: sheet === 'actions' ? 1 : 0 })
+  }
+  useEffect(() => {
+    if (sheet) navigate({ pathname: location.pathname, hash: location.hash }, { replace: true, state: location.state })
+  }, [sheet, navigate, location.pathname, location.hash, location.state])
   const chooseMode = (value) => { setMode(value); setRange(overviewRange(value, range.to, today)); setView(overviewChartOptions(value)[0].value) }
   const move = (step) => { const nextRange = overviewShift(range, mode, step, today); if (nextRange) setRange(nextRange) }
   return <section className="flex min-w-0 flex-col gap-5 sm:gap-6" aria-labelledby="sales-overview-title">
@@ -55,7 +78,7 @@ function SalesContent({ storeId }) {
       </div>
     </div>
     <div id="ai-sales-analysis" tabIndex={-1} className="scroll-mt-32 outline-none">
-      <SalesAiSummaryCard key={`${analysisPeriod.from}:${analysisPeriod.to}:${analysisPeriod.compareFrom}:${analysisPeriod.compareTo}`} period={analysisPeriod} compact analysisMode={range.from === range.to ? range.to === today ? 'TODAY' : 'DAY' : 'PERIOD'} comparisonDirection={Math.sign(Number(data?.comparison?.salesAmount?.amount ?? 0))} comparisonText={query.isLoading ? '매출을 조회하고 있어요.' : overviewChangeText(data?.comparison?.salesAmount, comparisonLabel)} />
+      <SalesAiSummaryCard key={`${analysisPeriod.from}:${analysisPeriod.to}:${analysisPeriod.compareFrom}:${analysisPeriod.compareTo}`} period={analysisPeriod} compact analysisMode={range.from === range.to ? range.to === today ? 'TODAY' : 'DAY' : 'PERIOD'} sheetRequest={sheetRequest} onSheetRequestHandled={() => setSheetRequest(null)} comparisonDirection={Math.sign(Number(data?.comparison?.salesAmount?.amount ?? 0))} comparisonText={query.isLoading ? '매출을 조회하고 있어요.' : overviewChangeText(data?.comparison?.salesAmount, comparisonLabel)} />
     </div>
     {query.isError ? <Card tone="warn"><InlineError>{query.error.message}</InlineError><button type="button" onClick={() => query.refetch()} className="min-h-11 self-start font-bold text-woori-deep">다시 조회</button></Card> : <>
       <SalesOverviewSummary data={data} loading={query.isLoading} comparisonCaption={overviewComparisonCaption(range, mode)} />

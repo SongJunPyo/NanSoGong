@@ -8,7 +8,11 @@ test('끝난 AI 작업은 종류마다 결과 화면으로 가는 알림이 되�
   assert.equal(aiJobNotice('MENU', { jobId: 7, status: 'FAILED' }).link, '/menu/recommendations#ai-menu-recommendations')
   assert.equal(aiJobNotice('COUPON', { jobId: 8, status: 'SUCCEEDED', suggestionId: 5 }).link, '/promotions/5')
   assert.equal(aiJobNotice('COUPON', { jobId: 8, status: 'CANCELED' }).title, 'AI 쿠폰 추천을 만들지 못했어요')
-  assert.equal(aiJobNotice('SALES_DIAGNOSIS', { jobId: 9, status: 'SUCCEEDED' }).link, '/finance#ai-sales-analysis')
+  // 매출 진단은 진단한 기간의 팝업을 연다 (이미 금융 화면이어도 주소가 바뀐다)
+  assert.equal(aiJobNotice('SALES_DIAGNOSIS', { jobId: 9, status: 'SUCCEEDED' }, { from: '2026-12-01', to: '2026-12-07', compareFrom: '2026-11-24', compareTo: '2026-11-30' }).link,
+    '/finance?aiSheet=diagnosis&from=2026-12-01&to=2026-12-07&compareFrom=2026-11-24&compareTo=2026-11-30#ai-sales-analysis')
+  assert.equal(aiJobNotice('SALES_DIAGNOSIS', { jobId: 9, status: 'SUCCEEDED' }).link, '/finance?aiSheet=diagnosis#ai-sales-analysis')
+  assert.equal(aiJobNotice('SALES_ACTIONS', { jobId: 10, status: 'FAILED' }).link, '/finance?aiSheet=actions#ai-sales-analysis')
   assert.equal(aiJobNotice('SALES_ACTIONS', { jobId: 10, status: 'SUCCEEDED' }).title, 'AI 운영 제안이 도착했어요')
   assert.equal(aiJobNotice('UNKNOWN', { jobId: 1, status: 'SUCCEEDED' }), null)
 })
