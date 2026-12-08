@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from scripts.smoke import (
-    REJECTED_EXPECTED, Case, Row, Skipped, Smoke, env_value, is_local_db_url, parse_trace_row, pick_recipe_menu,
+    REJECTED_EXPECTED, CannotStart, Case, Row, Skipped, Smoke, Spring, env_value, is_local_db_url, parse_record_row, parse_trace_row, pick_recipe_menu,
     render_table, sales_periods, trace_ids_match, trace_result, wait_until,
 )
 
@@ -97,6 +97,18 @@ def test_trace_ids_match(job_trace, suggestion_id, suggestion_trace, match):
 )
 def test_parse_trace_row(output, parsed):
     assert parse_trace_row(output) == parsed
+
+
+@pytest.mark.parametrize(
+    ("output", "parsed"),
+    [
+        (f"{TRACE}|2\n", (TRACE, 2)),
+        (f"{TRACE}|\n", (TRACE, None)),          # 제안이 없거나 고친 횟수 칸이 없다
+        ("", (None, None)),                     # 행이 없다
+    ],
+)
+def test_parse_record_row(output, parsed):
+    assert parse_record_row(output) == parsed
 
 
 def test_trace_result_finds_root_and_counts_leaks():
@@ -241,3 +253,62 @@ def test_run_case_http_error_shows_path_and_code_only():
 
     row = smoke_with({}).run_case(case(start=start))
     assert (row.status, row.note) == ("ERROR", "POST /api/stores/1/coupons/suggestion-jobs → 409")
+
+
+# ---------- Spring 로그인 · 토큰 만료 ----------
+
+
+class FakeSpringServer:
+    """로그인 횟수만큼 토큰을 내주고, expired 에 든 토큰은 401 로 거절한다."""
+
+    def __init__(self, expired=(), login_status=200):
+        self.expired, self.login_status, self.logins, self.posts = set(expired), login_status, 0, []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth/login":
+            self.logins += 1
+            return httpx.Response(self.login_status, json={"accessToken": f"token-{self.logins}"})
+        if request.headers.get("Authorization", "").removeprefix("Bearer ") in self.expired:
+            return httpx.Response(401)
+        if request.url.path == "/api/stores":
+            return httpx.Response(200, json={"content": [{"storeId": 2}]})
+        self.posts.append(request.url.path)
+        return httpx.Response(202, json={"jobId": 1})
+
+
+def spring_with(server):
+    return Spring("http://spring", http=httpx.Client(base_url="http://spring", transport=httpx.MockTransport(server)))
+
+
+def test_login_picks_first_store():
+    spring = spring_with(FakeSpringServer())
+    spring.login("demo-campus", "pw")
+    assert spring.store_id == 2
+
+
+def test_expired_token_logs_in_again_and_resends_once():
+    server = FakeSpringServer()
+    spring = spring_with(server)
+    spring.login("demo-campus", "pw")
+    server.expired.add("token-1")               # 30분이 지나 첫 토큰이 만료됐다
+
+    assert spring.store_post("/coupons/suggestion-jobs") == {"jobId": 1}
+    assert server.logins == 2
+    assert server.posts == ["/api/stores/2/coupons/suggestion-jobs"]     # 401 받은 요청은 처리되지 않아 한 번만 남는다
+
+
+def test_still_unauthorized_after_login_raises():
+    server = FakeSpringServer(expired={"token-1", "token-2"})
+    spring = spring_with(server)
+    spring._credentials = ("demo-campus", "pw")
+    server.logins = 1                           # 이미 한 번 로그인한 상태로 친다 (다음 토큰은 token-2)
+    spring._http.headers["Authorization"] = "Bearer token-1"
+    spring.store_id = 2
+
+    with pytest.raises(httpx.HTTPStatusError):
+        spring.store_post("/coupons/suggestion-jobs")
+
+
+def test_login_failure_cannot_start():
+    with pytest.raises(CannotStart):
+        spring_with(FakeSpringServer(login_status=401)).login("demo-campus", "wrong")
