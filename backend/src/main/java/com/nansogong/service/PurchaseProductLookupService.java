@@ -34,16 +34,18 @@ import java.util.UUID;
 
 /**
  * 발주 제안 상품 확인 (#305). Python 이 요청하면 Spring 이 주문 방식대로 조회하고 **실행기 결과 모양**으로 돌려준다 (contracts/executor).
- * - BROWSER(쇼핑몰): 목업 쇼핑몰(app.external.shop-base-url)을 Spring 이 직접 조회한다.
- *   🚨 가정: 실행기 명령 전달 방식이 미정이라 실행기 대신 임시로 부른다 (docs/rules/architecture.md 미정 사항). 실행기가 생기면 이 자리를 바꾼다
+ * - BROWSER(쇼핑몰): Spring 이 상품 조회 API 를 직접 부른다 (실행기 화면 읽기 대신, #580).
+ *   목업 주소(app.external.shop-base-url)가 있으면 목업 하나가 모든 쇼핑몰 조회를 받는다 (로컬 · dev).
+ *   비어 있으면 쇼핑몰마다 그 쇼핑몰(설정 app.purchase.partner-malls)의 {serverUrl}/shop/v1 을 부른다 (데모 쇼핑몰 조회 API, prod).
+ *   쇼핑몰 키가 없는 쇼핑몰 거래처는 조회할 곳이 없어 LOOKUP_ERROR 다
  * - API(연동 거래처): 거래처 서버 상품 목록(/products)에서 찾아 바꾼다. 옵션이 없는 상품이라 options 는 빈 목록,
  *   도착 예정일 = 오늘(한국) + 상품 배송 기간 (품절이면 null), 판매자 = 응답의 거래처 이름
  *   🚨 한계: 거래처 서버 주소가 하나라 매장의 API 거래처는 모두 같은 목록을 본다 (거래처 ↔ 서버 연결 integration_id 미사용).
  *   API 거래처가 둘 이상이면 다른 거래처 상품이 섞일 수 있다. 발주 실행(P5)에서 주문 보내기와 함께 연동으로 잇는다
  * 응답 상태 → 결과: 200 성공 · 404 PRODUCT_NOT_FOUND · 401 NEEDS_AUTH · 그 밖 · 시간 초과 · 모양 오류 · 요청과 다른 productId 는 LOOKUP_ERROR (품절이 아니다).
  * 상품 하나 조회 결과는 Redis 에 작업 · 쇼핑몰별로 남겨 검증이 후보 · 대안 사유와 대조한다 (검색 결과는 남기지 않는다: 계획은 상품 조회 값만 쓴다).
- * 제휴 쇼핑몰(#463)도 쇼핑몰(BROWSER)이라 같은 목업 쇼핑몰을 본다. 🚨 한계: 쇼핑몰마다 주소를 따로 두지 않아 모든 쇼핑몰이 같은 상품을 본다
- * (데모 쇼핑몰에 조회 API 가 생기거나 실행기가 붙으면 쇼핑몰마다 나눈다). 조회 기록은 쇼핑몰 키로 나눠서 쇼핑몰끼리 섞이지 않는다.
+ * 제휴 쇼핑몰(#463)도 쇼핑몰(BROWSER)이라 같은 규칙이다. 🚨 한계: 목업을 쓰면 모든 쇼핑몰이 같은 목업 상품을 본다.
+ * 조회 기록은 쇼핑몰 키로 나눠서 쇼핑몰끼리 섞이지 않는다.
  */
 @Slf4j
 @Service
@@ -57,6 +59,7 @@ public class PurchaseProductLookupService {
     private final RestClient shop;
     private final RestClient supplier;
     private final boolean shopConfigured;
+    private final AppProperties.Purchase purchase;
     private final StringRedisTemplate redis;
     private final JsonMapper jsonMapper;
 
@@ -67,6 +70,7 @@ public class PurchaseProductLookupService {
         this.supplier = supplier;
         String shopUrl = props.external().shopBaseUrl();
         this.shopConfigured = shopUrl != null && !shopUrl.isBlank();
+        this.purchase = props.purchase();
         this.redis = redis;
         this.jsonMapper = jsonMapper;
     }
@@ -80,19 +84,21 @@ public class PurchaseProductLookupService {
      * 상품 하나 조회 · 검색. 조회 실패도 200 결과(FAILED · NEEDS_AUTH)로 준다. 요청 모양이 틀리면 400.
      *
      * @param shopKey 조회할 쇼핑몰 ({@link #shopKey}). 조회 기록을 이 키로 나눠 남긴다
-     * @param channel 그 쇼핑몰의 주문 방식 (BROWSER = 목업 쇼핑몰, API = 거래처 서버)
+     * @param mallKey 그 쇼핑몰의 키 (설정 app.purchase.partner-malls 의 key). 쇼핑몰이 아니거나 키가 없으면 null
+     * @param channel 그 쇼핑몰의 주문 방식 (BROWSER = 쇼핑몰 상품 조회 API, API = 거래처 서버)
      */
-    public PurchaseLookupResponse lookup(Long jobId, Long storeId, String shopKey, PurchaseOrderChannel channel, PurchaseLookupRequest request) {
+    public PurchaseLookupResponse lookup(Long jobId, Long storeId, String shopKey, String mallKey, PurchaseOrderChannel channel,
+                                         PurchaseLookupRequest request) {
         String commandId = UUID.randomUUID().toString();
         if (request.type() == PurchaseLookupType.LOOKUP_PRODUCT) {
             String productId = required(request.payload().productId(), "productId");
-            Outcome outcome = channel == PurchaseOrderChannel.BROWSER ? shopProduct(productId) : supplierProduct(productId);
+            Outcome outcome = channel == PurchaseOrderChannel.BROWSER ? shopProduct(mallKey, productId) : supplierProduct(productId);
             PurchaseProductCheck check = new PurchaseProductCheck(outcome.status(), outcome.errorCode(), now(), (PurchaseLookupResponse.Product) outcome.data());
             save(jobId, shopKey, productId, check);
             return new PurchaseLookupResponse(commandId, storeId, request.type(), check.status(), check.errorCode(), check.finishedAt(), check.product());
         }
         String keyword = required(request.payload().keyword(), "keyword");
-        Outcome outcome = channel == PurchaseOrderChannel.BROWSER ? shopSearch(keyword) : supplierSearch(keyword);
+        Outcome outcome = channel == PurchaseOrderChannel.BROWSER ? shopSearch(mallKey, keyword) : supplierSearch(keyword);
         return new PurchaseLookupResponse(commandId, storeId, request.type(), outcome.status(), outcome.errorCode(), now(), outcome.data());
     }
 
@@ -104,12 +110,31 @@ public class PurchaseProductLookupService {
 
     // ---- 쇼핑몰 (BROWSER) ----
 
-    private Outcome shopProduct(String productId) {
-        if (!shopConfigured) {
+    /**
+     * 쇼핑몰 상품 조회 API 주소. 목업 주소가 있으면 "" (shopRestClient 의 기본 주소 = 목업),
+     * 없으면 그 쇼핑몰의 {serverUrl}/shop/v1 (shopRestClient 에 기본 주소가 없어 전체 주소로 부른다).
+     * 쇼핑몰 키가 없거나 설정에 없는 쇼핑몰 · 주소가 빈 쇼핑몰이면 null
+     */
+    String shopBase(String mallKey) {
+        if (shopConfigured) {
+            return "";
+        }
+        if (mallKey == null) {
+            return null;
+        }
+        return purchase.partnerMall(mallKey).map(AppProperties.Purchase.PartnerMall::serverUrl)
+                .filter(url -> url != null && !url.isBlank())
+                .map(url -> url.strip().replaceAll("/+$", "") + "/shop/v1")
+                .orElse(null);
+    }
+
+    private Outcome shopProduct(String mallKey, String productId) {
+        String base = shopBase(mallKey);
+        if (base == null) {
             return failed("LOOKUP_ERROR");
         }
         try {
-            PurchaseLookupResponse.Product product = read(shop.get().uri("/products/{productId}", productId)
+            PurchaseLookupResponse.Product product = read(shop.get().uri(base + "/products/{productId}", productId)
                     .retrieve().body(String.class), PurchaseLookupResponse.Product.class);
             if (!wellFormed(product)) {
                 return failed("LOOKUP_ERROR");
@@ -127,12 +152,13 @@ public class PurchaseProductLookupService {
         }
     }
 
-    private Outcome shopSearch(String keyword) {
-        if (!shopConfigured) {
+    private Outcome shopSearch(String mallKey, String keyword) {
+        String base = shopBase(mallKey);
+        if (base == null) {
             return failed("LOOKUP_ERROR");
         }
         try {
-            PurchaseLookupResponse.Search search = read(shop.get().uri(b -> b.path("/products").queryParam("keyword", keyword).build())
+            PurchaseLookupResponse.Search search = read(shop.get().uri(base + "/products?keyword={keyword}", keyword)
                     .retrieve().body(String.class), PurchaseLookupResponse.Search.class);
             if (search == null || search.products() == null || search.products().stream().anyMatch(p -> p == null || p.productId() == null)) {
                 return failed("LOOKUP_ERROR");
