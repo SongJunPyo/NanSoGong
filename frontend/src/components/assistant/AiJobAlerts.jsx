@@ -46,6 +46,14 @@ export default function AiJobAlerts() {
     return aiJobFinished(entry.kind, result?.data) ? { entry, job: result.data } : null
   }).filter(Boolean)
   const settledKey = settled.map(({ entry }) => `${entry.kind}:${entry.jobId}`).join(',')
+  // 네트워크 오류 등으로 확인을 멈춘 작업은 진행 중 안내(땀 흘리는 캐릭터)에서 뺀다
+  const unreachable = jobs.filter((entry, index) => results[index]?.status === 'error' && ![403, 404].includes(results[index].error?.status))
+  const unreachableKey = unreachable.map((entry) => `${entry.kind}:${entry.jobId}`).join(',')
+  useEffect(() => {
+    const store = useAiJobNoticeStore.getState()
+    for (const entry of unreachable) store.markUnreachable(scope, entry.kind, entry.jobId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 확인을 멈춘 작업 목록이 바뀔 때만
+  }, [unreachableKey, scope])
   useEffect(() => {
     if (!settled.length) return
     const store = useAiJobNoticeStore.getState()

@@ -29,7 +29,7 @@ export default function AiFeatureAssistant() {
   const currentFeature = assistantFeature(activeGuidedFeature)
   const notice = useAiJobNoticeStore((state) => state.notice)
   const clearNotice = useAiJobNoticeStore((state) => state.clearNotice)
-  // AI가 신메뉴 · 쿠폰 추천이나 매출 진단을 하는 중 (기기에 남은 작업). 결과 팝업이 열려 있으면 팝업이 진행을 보여 주므로 말하지 않는다
+  // AI 추천 · 진단 작업이 도는 중 (기기에 남은 작업, AI_JOB_KINDS 의 working 종류). 결과 팝업이 열려 있거나 조회가 실패한 작업은 말하지 않는다
   const { memberId, storeId } = useStoreScope()
   const scope = aiJobScope(memberId, storeId)
   const workingJob = useAiJobNoticeStore((state) => workingAiJob(state, scope))
@@ -154,6 +154,7 @@ export default function AiFeatureAssistant() {
         {notice?.link && <button type="button" className="assistant-guidance-link" onClick={openNotice}>결과 보러 가기 ›</button>}
       </div> : mode === 'working' ? <div className="assistant-guidance-content">
         <p role="status" className="assistant-guidance-text">다른 화면을 봐도 괜찮아요. 끝나면 여기서 알려 드릴게요.</p>
+        <button type="button" className="assistant-more" onClick={() => dispatch({ type: 'PICKER' })}>AI 기능 고르기<ArrowRight size={14} aria-hidden="true" /></button>
       </div> : <div className="assistant-guidance-content">
         <p role="status" className="assistant-guidance-text">{currentFeature?.guidance}</p>
         {currentFeature && location.pathname !== currentFeature.to.split('#')[0] && <button type="button" className="assistant-guidance-link" onClick={() => choose(currentFeature)}>{currentFeature.goLabel ?? `${currentFeature.label} 화면으로 가기`} ›</button>}

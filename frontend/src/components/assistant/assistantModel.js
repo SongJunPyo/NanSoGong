@@ -34,14 +34,14 @@ export function assistantReducer(state, action) {
       return { ...state, routeKey: action.key, pendingGuidedFeature: null, guidedArrivalKey: guided ? action.key : null, activeGuidedFeature: guided ? feature.id : null, isBubbleOpen: Boolean(guided), mode: 'guidance' }
     }
     case 'OPEN': {
-      // AI가 신메뉴를 찾는 동안 캐릭터를 누르면 진행 중 안내를 다시 보여 준다
+      // AI 추천 · 진단 작업이 도는 동안 캐릭터를 누르면 진행 중 안내를 다시 보여 준다. 기능 선택은 안내의 [AI 기능 고르기](PICKER)로 연다
       if (action.working) return { ...state, isBubbleOpen: true, guidedArrivalKey: null, mode: 'working', activeGuidedFeature: null }
       const feature = assistantFeatureForPath(action.pathname)
       return { ...state, isBubbleOpen: true, guidedArrivalKey: null, mode: 'picker', activeGuidedFeature: feature?.id ?? null }
     }
     case 'NOTICE':
       return { ...state, isBubbleOpen: true, mode: 'notice', activeGuidedFeature: null, pendingGuidedFeature: null, guidedArrivalKey: null }
-    // AI 신메뉴 추천 진행 중 안내. 사장님이 다른 말풍선을 보고 있으면 끼어들지 않는다
+    // AI 추천 · 진단 작업(신메뉴 · 쿠폰 · 매출 진단 · 운영 제안 · 발주 · 주문서 · 레시피 초안 · 메뉴 개선) 진행 중 안내. 사장님이 다른 말풍선을 보고 있으면 끼어들지 않는다
     case 'WORKING':
       if (state.isBubbleOpen && state.mode !== 'working') return state
       return { ...state, isBubbleOpen: true, mode: 'working', activeGuidedFeature: null, pendingGuidedFeature: null, guidedArrivalKey: null }

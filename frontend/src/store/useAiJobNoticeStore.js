@@ -4,6 +4,7 @@
 //   링크에 필요한 값(레시피 초안의 메뉴 번호 menuId)은 작업 조회 응답에 없어서 기록에 같이 남긴다
 // - notice: AI 도우미 말풍선에 띄울 알림 한 건 (저장하지 않는다)
 // - openSheets: 지금 열려 있는 AI 추천 팝업. 열려 있으면 결과를 팝업이 바로 보여 주므로 알림을 띄우지 않는다
+// - unreachable: 조회가 실패해(403 · 404 외) 앱을 다시 열 때까지 확인을 멈춘 작업 (저장하지 않는다). 진행 중 안내에서 뺀다
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
@@ -115,6 +116,9 @@ export function aiJobNotice(kind, job, entry) {
 
 const sameEntry = (entry, kind, jobId) => entry.kind === kind && String(entry.jobId) === String(jobId)
 
+/** 매장 · 종류 · 번호로 작업 하나를 가리키는 키 (unreachable 에 쓴다) */
+export const aiJobKey = (scope, kind, jobId) => `${scope}|${kind}:${jobId}`
+
 /** 작업 목록에 하나 더한다. 종류마다 하나만 도는 종류는 이전 것을 지우고, multiple 종류는 같은 번호만 바꾼다
  *   startedAt: 시작 시각 (같은 발주를 다시 만들 때 알림 id 를 나누려고)
  *   extra: 링크에 쓸 값 (예: { menuId }). 종류 · 번호 · 시작 시각은 덮지 않는다 */
@@ -136,10 +140,20 @@ export const useAiJobNoticeStore = create(persist((set) => ({
   jobs: {},
   notice: null,
   openSheets: {},
-  /** 같은 종류의 이전 작업은 지운다 (같은 매장에서 종류마다 하나씩 돈다). multiple 종류는 여러 개를 둔다 */
-  rememberJob: (scope, kind, jobId, extra) => scope && jobId != null && set((state) => ({
-    jobs: { ...state.jobs, [scope]: withJob(state.jobs[scope], kind, jobId, Date.now(), extra) },
-  })),
+  unreachable: {},
+  /** 같은 종류의 이전 작업은 지운다 (같은 매장에서 종류마다 하나씩 돈다). multiple 종류는 여러 개를 둔다.
+   *  같은 번호로 다시 시작하면(주문서를 다시 만들 때) 조회 실패 표시도 지운다 */
+  rememberJob: (scope, kind, jobId, extra) => scope && jobId != null && set((state) => {
+    const key = aiJobKey(scope, kind, jobId)
+    const unreachable = { ...state.unreachable }
+    delete unreachable[key]
+    return { jobs: { ...state.jobs, [scope]: withJob(state.jobs[scope], kind, jobId, Date.now(), extra) }, unreachable }
+  }),
+  /** 조회가 실패해 확인을 멈춘 작업 (AiJobAlerts). 기기 기록은 남겨 앱을 다시 열 때 확인한다 */
+  markUnreachable: (scope, kind, jobId) => set((state) => {
+    const key = aiJobKey(scope, kind, jobId)
+    return state.unreachable[key] ? state : { unreachable: { ...state.unreachable, [key]: true } }
+  }),
   /** 종류와 번호로 지운다 (AI 작업 번호와 발주 번호가 겹칠 수 있다) */
   forgetJob: (scope, kind, jobId) => set((state) => {
     const list = state.jobs[scope]
@@ -171,11 +185,12 @@ export const useAiJobNoticeStore = create(persist((set) => ({
 /** 이 매장에서 기기에 남은 그 종류의 작업 번호 (없으면 null) */
 export const savedJobId = (state, scope, kind) => state.jobs[scope]?.find((entry) => entry.kind === kind)?.jobId ?? null
 
-/** 진행 중 안내를 띄울 작업 (working 문구가 있는 종류 중 가장 최근, 결과 팝업이 닫힌 것). 없으면 null */
+/** 진행 중 안내를 띄울 작업 (working 문구가 있는 종류 중 가장 최근, 결과 팝업이 닫혀 있고 조회가 실패하지 않은 것). 없으면 null */
 export function workingAiJob(state, scope) {
   const list = state.jobs[scope] ?? []
   for (let index = list.length - 1; index >= 0; index -= 1) {
     const entry = list[index]
+    if (state.unreachable?.[aiJobKey(scope, entry.kind, entry.jobId)]) continue
     if (AI_JOB_KINDS[entry.kind]?.working && !aiJobSheetOpen(state.openSheets, entry.kind, entry.jobId)) return entry
   }
   return null

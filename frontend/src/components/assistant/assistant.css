@@ -115,7 +115,7 @@ body:has([aria-modal="true"]) .ai-feature-assistant { visibility: hidden; pointe
   .assistant-header { margin-bottom: 4px; }
   .assistant-feature { min-height: 44px; padding-block: 5px; }
 }
-/* AI가 신메뉴를 찾는 동안: 캐릭터 얼굴 옆으로 땀방울이 흐르고 몸이 살짝 흔들린다 */
+/* AI 추천 · 진단 작업이 도는 동안: 캐릭터 얼굴 옆으로 땀방울이 흐르고 몸이 살짝 흔들린다 */
 .ai-feature-assistant[data-working] .assistant-trigger-image { animation: assistant-working-wobble 1.6s ease-in-out infinite; }
 .assistant-sweat { position: absolute; inset: 0; pointer-events: none; }
 .assistant-sweat i {
