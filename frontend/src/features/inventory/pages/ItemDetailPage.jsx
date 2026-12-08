@@ -12,7 +12,7 @@ import { orderMethodOf } from '@/features/inventory/orderMethod'
 import { useOpenSuggestionByItem } from '@/features/purchase/suggestionQueries'
 import {
   COUNT_TYPE_LABEL, ITEM_TYPE_LABEL, STOCK_STATUS, TXN_TYPE_LABEL, UNIT_LABEL, policyAction, statusHint,
-  baseText, formatNumber, formatQty, formatStockTime, hasPack, signedQty, stockQtyParts, thresholdText,
+  baseText, formatNumber, formatQty, formatStockTime, hasPack, itemQtyText, signedQty, stockQtyParts, thresholdText,
 } from '@/features/inventory/display'
 import { won } from '@/lib/format'
 
@@ -251,7 +251,7 @@ function StockCard({ stock, row }) {
       {Number(row.incomingQty) > 0 && (
         <div className="flex flex-wrap items-center gap-x-2">
           <p className="text-label text-ink">
-            입고 예정 <span className="num font-bold">{formatQty(row.incomingQty, row.unit)}</span>
+            입고 예정 <span className="num font-bold">{itemQtyText(row.incomingQty, row)}</span>
             <span className={`ml-1 text-[13px] ${SUB}`}>(남은 양에는 아직 안 들어가 있어요)</span>
           </p>
           <Button variant="text" full={false} to="/orders">
