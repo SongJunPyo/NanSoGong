@@ -52,6 +52,7 @@ export const AI_JOB_KINDS = {
   // [주문서 만들기] — 발주 상세(GET …/purchase-orders/{id})의 checkout.state 를 본다. CREATING 이 끝나면 알린다
   CHECKOUT: {
     sheet: 'CHECKOUT', multiple: true, source: 'order',
+    working: '주문서를 만들고 있어요',
     done: '주문서가 준비됐어요', doneBody: '쇼핑몰 화면에서 금액을 확인하고 결제해 주세요.',
     failed: '주문서를 만들지 못했어요', failedBody: '주문 대기에서 다시 만들어 주세요.',
     finished: (order) => order?.checkout?.state !== 'CREATING',
@@ -64,6 +65,7 @@ export const AI_JOB_KINDS = {
   // 옵션 초안은 끝난 뒤 다시 볼 화면이 없어 기억하지 않는다 (#585)
   RECIPE_DRAFT: {
     sheet: 'RECIPE_DRAFT', multiple: true,
+    working: 'AI가 레시피 초안을 쓰고 있어요',
     done: 'AI 레시피 초안이 도착했어요', doneBody: '메뉴 수정 화면에서 초안을 확인하고 저장해 주세요.',
     failed: 'AI 레시피 초안을 만들지 못했어요', failedBody: '메뉴 수정 화면에서 다시 받아 주세요.',
     ok: (job) => job.status === 'SUCCEEDED' && Boolean(job.suggestionId),
