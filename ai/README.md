@@ -86,12 +86,16 @@ python -m scripts.check_traces --project nansogong-dev --days 14
 
 ### 품질 평가 (LangSmith Experiments)
 
-실제 모델 답의 품질을 같은 입력 묶음(데이터셋)으로 재서 바꾸기 전후를 비교한다 (`evals/`, #472). 지금은 매출 AI 분석 · 홈 AI 운영 분석이 있다. 공통 방식 · 채점은 `evals/common.py`. **실제 모델을 부른다 (과금).** CI 는 돌리지 않는다.
+실제 모델 답의 품질을 같은 입력 묶음(데이터셋)으로 재서 바꾸기 전후를 비교한다 (`evals/`, #472). 지금은 매출 AI 분석 · 홈 AI 운영 분석 · 메뉴 개선 추천 · 쿠폰 제안 · 레시피 초안 · 신메뉴 추천이 있다. 공통 방식 · 채점은 `evals/common.py`. **실제 모델을 부른다 (과금).** CI 는 돌리지 않는다.
 
 ```bash
 cd ai
 python -m evals.sales_analysis                    # 매출 분석. 입력마다 3번
 python -m evals.home_analysis --repetitions 1     # 홈 분석. 입력마다 1번
+python -m evals.menu_improve                      # 메뉴 개선 추천. 입력이 코드에 있다
+SMOKE_LOGIN_ID=demo-campus SMOKE_PASSWORD=… python -m evals.coupon   # 쿠폰 제안. 로컬 compose 필요 (아래)
+SMOKE_LOGIN_ID=demo-campus SMOKE_PASSWORD=… python -m evals.recipe   # 레시피 초안. 로컬 compose 필요
+SMOKE_LOGIN_ID=demo-campus SMOKE_PASSWORD=… python -m evals.new_menu # 신메뉴 추천. 로컬 compose 필요
 ```
 
 - 필요한 것: 모델 키 · `AI_MODEL`, `LANGSMITH_API_KEY` (환경변수 또는 저장소 `.env`). Spring 은 가짜다 (데이터셋의 맥락을 그대로 돌려준다)
@@ -106,7 +110,12 @@ python -m evals.home_analysis --repetitions 1     # 홈 분석. 입력마다 1�
   | 개인정보 · 비밀값으로 보이는 곳이 있어 올리지 않습니다 | 데이터셋 예시는 마스킹을 거치지 않고 올라가서, 올리기 전에 추적 점검과 같은 검사를 한다. 걸린 입력 파일을 고친다 |
 
 - `tests/test_evals_<업무>.py` 도 같은 개인정보 검사를 한다 (그 PC 에 있는 파일만. CI 는 계약 예시만 본다)
-- 쿠폰 제안처럼 검사를 Spring 이 하는 업무는 가짜 Spring 으로 잴 수 없어 아직 없다
+- 메뉴 개선 추천(`evals/menu_improve.py`)은 입력이 코드에 있다 (계약 예시 + 숫자 · 이름만 바꾼 가상 상황 7개, `evals/data/` 필요 없음). 지표에 `numbers_grounded` 를 더한다: 개선 방향 글의 숫자가 모두 모델이 받은 프롬프트에 있는 숫자인지 (새로 계산한 비율 · 판매가 같은 숫자를 잡는다). 걸린 숫자는 실행 출력의 `ungroundedNumbers` 에 남는다. 이 검사는 평가에만 있다 (그래프는 이름 겹침만 본다)
+- 쿠폰 제안 · 레시피 초안 · 신메뉴 추천은 검사를 Spring 이 해서(쿠폰 조건 · 레시피 단위 환산 · 원가) 가짜 Spring 을 쓰지 않는다 (공통 틀 `evals/live.py`). 로컬 compose 의 실제 Spring 으로 작업을 실제로 돌리고, 결과(통과 여부 · 결과 제안의 `generation_context.revisions`)로 채점한다. 띄우는 방법 · 계정 · 로컬 DB 확인은 [연동 스모크](#연동-스모크-실제-연결-과금)와 같다. 입력은 파일이 아니라 코드에 있어 `evals/data/` 가 필요 없다
+  - 쿠폰 제안(`evals/coupon.py`): 입력 = 재생성 요청 문장. 실행마다 처음 추천 → 재생성을 돌린다 (처음 추천 점수는 `initial_*`). 사전 점검 보류는 점수에서 뺀다
+  - 레시피 초안(`evals/recipe.py`): 입력 = `demo-campus` 데모 메뉴 이름. 검증 실패(`VALIDATION_FAILED`)로 끝나면 한도까지 고친 것으로 센다
+  - 신메뉴 추천(`evals/new_menu.py`): 입력 = 화면 시작 요청(조건 없음 · 사장님 조건 · 남은 재료 먼저 · 요즘 뜨는 메뉴), 재료는 `demo-campus` 데모 재료 이름. 매장 자료 부족은 점수에서 뺀다
+  - 끝나면 통과하지 못한 결과의 모양(오류 코드 · 제안 상태)과, 워커 추적의 검증 단계에서 모은 **검증 실패 사유 코드 수**(다시 쓰기 원인)를 출력한다
 - 결과는 LangSmith → Datasets & Experiments 에서 실험끼리 비교한다. 실험 메타데이터에 모델 이름 · `graphVersion` 이 남는다
 
 | 지표 | 뜻 | 좋은 방향 |
@@ -114,6 +123,7 @@ python -m evals.home_analysis --repetitions 1     # 홈 분석. 입력마다 1�
 | `first_pass` | 다시 쓰기 없이 출력 검사를 통과해 저장까지 간 비율 | 높을수록 |
 | `revisions` | 다시 쓰기 횟수 평균 (0 ~ `MAX_REVISIONS`). 출력 검사까지 간 실행만 센다 | 낮을수록 |
 | `success` | 한도 안에 통과해 저장까지 간 비율 | 높을수록 |
+| `numbers_grounded` | 글의 숫자가 모두 프롬프트에 있는 숫자인 비율 (메뉴 개선 추천) | 높을수록 |
 
 - 토큰 · 시간 · 비용은 LangSmith 가 실행마다 기록한다. 다시 쓰기에서 받은 문제 목록은 실행 출력의 `problems` 에 남는다
 - 한 번에 하나만 바꿔 비교한다 (프롬프트를 바꿀 땐 모델 고정, 모델을 바꿀 땐 프롬프트 고정)
@@ -184,7 +194,7 @@ DB_URL= docker compose --profile ai --profile ai-worker up -d --build
 bash infra/demo-data/load.sh local
 
 cd ai
-SMOKE_LOGIN_ID=demo-home SMOKE_PASSWORD=… python -m scripts.smoke
+SMOKE_LOGIN_ID=demo-campus SMOKE_PASSWORD=… python -m scripts.smoke
 python -m scripts.smoke --only coupon --only rejected    # 업무 고르기 (여러 번 줄 수 있다)
 python -m scripts.smoke --out ../smoke-result.md         # 결과 표를 파일로도 저장
 ```
@@ -195,6 +205,7 @@ python -m scripts.smoke --out ../smoke-result.md         # 결과 표를 파일�
 - Spring 컨테이너의 `DB_URL` 이 로컬 postgres 가 아니면 시작하지 않는다. DB 는 로컬 postgres 컨테이너 안의 `psql` 로 읽기만 한다
 - 필요한 것: `.env` 의 `LANGSMITH_TRACING=true` · `LANGSMITH_API_KEY`(읽기 권한) · `AI_SERVICE_TOKEN`, 데모 계정 로그인(환경변수 `SMOKE_LOGIN_ID` · `SMOKE_PASSWORD`. 코드 · 커밋에 넣지 않는다). 모델은 워커와 같이 `.env` 의 `AI_PROVIDER` · `AI_MODEL` 을 따른다
 - `.env` 가 없는 폴더(git worktree 등)에서 돌릴 때: compose 와 스크립트에 모두 `--env-file <원래 폴더>/.env` 를 주고, 같은 로컬 DB 를 쓰려면 `COMPOSE_PROJECT_NAME=nansogong` 도 준다
+- 계정은 `demo-campus` 를 쓴다. 스모크는 그 매장에 AI 작업 · 제안을 남기므로 시연용 계정(`demo-home`)은 쓰지 않는다
 - 종료 코드: 0 = 모두 통과, 1 = 통과하지 못한 업무가 있음 (건너뜀 포함), 2 = 시작하지 못함
 - 출력은 작업 번호 · 상태 · 판정 · 추적 ID 뿐이다. 토큰 · 비용은 LangSmith 에서 본다
 

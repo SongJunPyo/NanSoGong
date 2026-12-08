@@ -5,7 +5,7 @@
     bash infra/demo-data/load.sh local
 
     cd ai
-    SMOKE_LOGIN_ID=demo-office SMOKE_PASSWORD=… python -m scripts.smoke
+    SMOKE_LOGIN_ID=demo-campus SMOKE_PASSWORD=… python -m scripts.smoke
     python -m scripts.smoke --only coupon --only sales      # 업무 고르기 (여러 번 줄 수 있다)
     python -m scripts.smoke --out ../smoke-result.md        # 결과 표를 파일로도 저장
     python -m scripts.smoke --env-file D:/다른/폴더/.env      # 저장소 루트가 아닌 .env (worktree 등)
@@ -152,6 +152,15 @@ def parse_trace_row(output: str) -> tuple[str | None, int | None, str | None]:
     return job_trace, int(suggestion_id) if suggestion_id else None, suggestion_trace
 
 
+def parse_record_row(output: str) -> tuple[str | None, int | None]:
+    """psql -At -F "|" 한 줄 → (ai_job 추적 ID, 고친 횟수). 빈 칸은 None, 행이 없으면 모두 None."""
+    line = output.strip()
+    if not line:
+        return None, None
+    trace_id, revisions = (part or None for part in line.split("|"))
+    return trace_id, int(revisions) if revisions else None
+
+
 def trace_result(runs: list[dict], trace_id: str) -> tuple[bool, int]:
     """(루트 실행이 있는가, 개인정보 점검 걸린 수)."""
     root = any(str(run.get("id")) == trace_id and run.get("parent_run_id") is None for run in runs)
@@ -176,38 +185,49 @@ def wait_until(read: Callable[[], dict], timeout: float, *, interval: float = PO
 
 
 class Spring:
-    """화면과 같은 공개 API (토큰 필요)."""
+    """화면과 같은 공개 API (토큰 필요). 로그인 토큰이 만료돼 401 이 오면 한 번 다시 로그인하고 같은 요청을 다시 보낸다
+    (토큰은 30분짜리라 긴 품질 평가 · evals/coupon.py 도중에 만료된다. 401 은 처리되지 않은 요청이라 다시 보내도 중복되지 않는다)."""
 
     def __init__(self, base_url: str, http: httpx.Client | None = None):
         self._http = http or httpx.Client(base_url=base_url, timeout=30)
+        self._credentials: tuple[str, str] | None = None
         self.store_id: int | None = None
 
     def login(self, login_id: str, password: str) -> None:
-        response = self._http.post("/api/auth/login", json={"loginId": login_id, "password": password},
-                                   headers={"X-Nansogong-Auth": "1"})
-        if response.status_code != 200:
-            raise CannotStart(f"로그인 실패 ({response.status_code})")
-        self._http.headers["Authorization"] = f"Bearer {response.json()['accessToken']}"
+        self._credentials = (login_id, password)
+        self._authenticate()
         stores = self.get("/api/stores")["content"]
         if not stores:
             raise CannotStart("이 계정에 매장이 없습니다")
         self.store_id = stores[0]["storeId"]
 
+    def _authenticate(self) -> None:
+        login_id, password = self._credentials
+        response = self._http.post("/api/auth/login", json={"loginId": login_id, "password": password},
+                                   headers={"X-Nansogong-Auth": "1"})
+        if response.status_code != 200:
+            raise CannotStart(f"로그인 실패 ({response.status_code})")
+        self._http.headers["Authorization"] = f"Bearer {response.json()['accessToken']}"
+
+    def _send(self, method: str, path: str, **kwargs) -> Any:
+        response = self._http.request(method, path, **kwargs)
+        if response.status_code == 401 and self._credentials:
+            self._authenticate()
+            response = self._http.request(method, path, **kwargs)
+        response.raise_for_status()
+        return response.json()
+
     def _store(self, path: str) -> str:
         return f"/api/stores/{self.store_id}{path}"
 
     def get(self, path: str, **params) -> Any:
-        response = self._http.get(path, params=params or None)
-        response.raise_for_status()
-        return response.json()
+        return self._send("GET", path, params=params or None)
 
     def store_get(self, path: str, **params) -> Any:
         return self.get(self._store(path), **params)
 
     def store_post(self, path: str, body: dict | None = None, **params) -> Any:
-        response = self._http.post(self._store(path), json=body, params=params or None)
-        response.raise_for_status()
-        return response.json()
+        return self._send("POST", self._store(path), json=body, params=params or None)
 
     def job(self, job_id: int) -> dict:
         return self.store_get(f"/agent/jobs/{job_id}")
@@ -218,16 +238,25 @@ class LocalDb:
 
     QUERY = ("SELECT j.langsmith_trace_id, j.suggestion_id, s.langsmith_trace_id FROM ai_job j "
              "LEFT JOIN suggestion s ON s.suggestion_id = j.suggestion_id WHERE j.ai_job_id = {job_id}")
+    # 품질 평가(evals/live.py)용: 작업의 추적 ID 와 결과 제안을 만들 때 고친 횟수 (generation_context 는 화면 API 에 없다)
+    RECORD_QUERY = ("SELECT j.langsmith_trace_id, s.generation_context->>'revisions' FROM ai_job j "
+                    "LEFT JOIN suggestion s ON s.suggestion_id = j.suggestion_id WHERE j.ai_job_id = {job_id}")
+
+    def _query(self, sql: str) -> str:
+        command = f'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -F "|" -c "{sql}"'
+        try:
+            return subprocess.run(["docker", "compose", "exec", "-T", "postgres", "sh", "-c", command], cwd=REPO_ROOT,
+                                  capture_output=True, text=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError):
+            raise RuntimeError("로컬 postgres 컨테이너에서 ai_job 을 읽지 못함") from None
 
     def trace_ids(self, job_id: int) -> tuple[str | None, int | None, str | None]:
         """(ai_job 추적 ID, 결과 제안 번호, 제안 추적 ID)."""
-        command = f'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -F "|" -c "{self.QUERY.format(job_id=int(job_id))}"'
-        try:
-            output = subprocess.run(["docker", "compose", "exec", "-T", "postgres", "sh", "-c", command], cwd=REPO_ROOT,
-                                    capture_output=True, text=True, check=True).stdout
-        except (OSError, subprocess.CalledProcessError):
-            raise RuntimeError("로컬 postgres 컨테이너에서 ai_job 을 읽지 못함") from None
-        return parse_trace_row(output)
+        return parse_trace_row(self._query(self.QUERY.format(job_id=int(job_id))))
+
+    def job_record(self, job_id: int) -> tuple[str | None, int | None]:
+        """(ai_job 추적 ID, 결과 제안의 고친 횟수). 제안이 없거나 칸이 없으면 고친 횟수는 None."""
+        return parse_record_row(self._query(self.RECORD_QUERY.format(job_id=int(job_id))))
 
 
 def check_spring_uses_local_db() -> None:
