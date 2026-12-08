@@ -35,6 +35,7 @@ export const AI_JOB_KINDS = {
   },
   SALES_ACTIONS: {
     sheet: 'SALES',
+    working: 'AI가 운영 제안을 만들고 있어요',
     done: 'AI 운영 제안이 도착했어요', doneBody: '매출 진단에 맞춘 운영 제안을 확인해 보세요.',
     failed: 'AI 운영 제안을 만들지 못했어요', failedBody: '금융 화면의 AI 매출 진단에서 다시 받아 주세요.',
     link: () => '/finance#ai-sales-analysis',
