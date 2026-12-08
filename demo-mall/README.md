@@ -62,7 +62,7 @@ TEST_DATABASE_URL=postgres://postgres:demo@localhost:55433/mall npm test   # + D
 | 장바구니 | `/cart` | 비로그인으로 담고 로그인하면 합쳐진다. 한바구니는 판매자별로 묶고 배송비를 따로 보여 준다 |
 | 로그인 | `/member/login?internalUrl=/cart` | 로그인 뒤 `internalUrl` 로 돌아간다 |
 | 주문서 | `/order/checkout/{checkoutId}` | **사장님에게 보내는 링크.** 로그인 안 했으면 로그인부터, 다른 계정이면 막힘, 30분 뒤 만료. 같은 계정이 새 주문서를 만들면 결제하지 않은 이전 주문서는 만료된다 (결제 화면까지 갔으면 그 주문은 결제 취소). 한바구니 상품 상세의 [구매하기]는 그 상품만 주문서로 바로 간다 |
-| 결제(가짜) | `/order/checkout/process/{toss·kakao-pay·naver-pay·creditcard·phonebill}?orderNo=` | 승인 = 결제 완료, 취소 = 주문서로. 주문서가 만료(30분)됐으면 승인하지 않는다 |
+| 결제(가짜) | `/order/checkout/process/{toss·kakao-pay·naver-pay·creditcard·phonebill·wooricard}?orderNo=` | 승인 = 결제 완료, 취소 = 주문서로. 주문서가 만료(30분)됐으면 승인하지 않는다 |
 | 주문 완료 | `/order/checkout/success?orderNo=` | 연결 때 등록한 돌아갈 주소가 있으면 [난소공으로 돌아가기] = 그 주소 + `?checkoutId=` |
 | 마이페이지 | `/mypage/order` · `/mypage/address` · `/mypage/payment` | 주문 내역 · 배송지 · 기본 결제수단 |
 | 난소공과 연결하기 | `/connect/authorize?client_id=nansogong&redirect_uri=&state=&return_url=` | 사장님이 허락하면 code 를 붙여 난소공으로 돌려보낸다 (#465). 계약은 [contracts/mall-connect](../contracts/mall-connect/README.md) |
