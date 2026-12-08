@@ -41,12 +41,15 @@ WHERE i.integration_id = r.integration_id;
 
 -- 3) 실제 POS 메뉴 이름 → 데모 메뉴 연결. 플러그인은 장바구니 메뉴 이름(앞뒤 공백 제외)으로 메뉴를 찾는다
 --    데모 판매가 쓰는 M001… 줄은 그대로 두고 이름 줄을 더한다. 실제 POS 에 메뉴를 더 만들면 이 목록에 같은 이름으로 더한다
+--    시연 POS 메뉴 중 말차라떼 · 바닐라 크림 콜드브루 · 크로플은 모닝컵에 같은 메뉴가 없어 연결하지 않는다 (쿠폰 대상 아님)
 INSERT INTO pos_menu_mapping (store_id, integration_id, pos_menu_code, pos_option_code, pos_name, menu_id, status, created_at, updated_at)
 SELECT r.store_id, r.integration_id, v.pos_name, '', v.pos_name, mn.menu_id, 'MAPPED', now(), now()
 FROM (VALUES
   -- (POS 메뉴 이름, 난소공 메뉴 이름)
   ('아메리카노', '아메리카노'),
-  ('카페라떼',   '카페라떼')
+  ('카페라떼',   '카페라떼'),
+  ('라떼',       '카페라떼'),
+  ('바닐라라떼', '바닐라라떼')
 ) AS v(pos_name, menu_name)
 CROSS JOIN real_pos_store r
 JOIN menu mn ON mn.store_id = r.store_id AND mn.name = v.menu_name AND mn.menu_type = 'MENU'
