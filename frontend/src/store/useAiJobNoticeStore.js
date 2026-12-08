@@ -9,22 +9,26 @@ import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { AGENT_JOB_FINISHED } from '../utils/agentJob.js'
 
-/** AI 작업 종류 → 결과를 보여 주는 팝업 · 알림 문구 · 결과 화면 */
+/** AI 작업 종류 → 결과를 보여 주는 팝업 · 알림 문구 · 결과 화면
+ *   working: 도는 동안 AI 도우미 말풍선에 띄우는 문구 (있는 종류만 진행 중 안내 · 땀 흘리는 캐릭터를 보여 준다) */
 export const AI_JOB_KINDS = {
   MENU: {
     sheet: 'MENU',
+    working: 'AI가 신메뉴를 찾고 있어요',
     done: 'AI 신메뉴 추천이 도착했어요', doneBody: '추천 메뉴와 레시피 초안을 확인해 보세요.',
     failed: 'AI 신메뉴 추천을 만들지 못했어요', failedBody: '메뉴 화면에서 다시 추천받아 주세요.',
     link: (job) => (job.status === 'SUCCEEDED' && job.suggestionId ? `/menu/recommendations?suggestionId=${job.suggestionId}` : '/menu/recommendations#ai-menu-recommendations'),
   },
   COUPON: {
     sheet: 'COUPON',
+    working: 'AI가 쿠폰을 고르고 있어요',
     done: 'AI 쿠폰 추천이 도착했어요', doneBody: '추천 쿠폰의 조건과 예산을 확인해 보세요.',
     failed: 'AI 쿠폰 추천을 만들지 못했어요', failedBody: '쿠폰 화면에서 다시 추천받아 주세요.',
     link: (job) => (job.status === 'SUCCEEDED' && job.suggestionId ? `/promotions/${job.suggestionId}` : '/benefits#ai-benefit-recommendations'),
   },
   SALES_DIAGNOSIS: {
     sheet: 'SALES',
+    working: 'AI가 매출을 진단하고 있어요',
     done: 'AI 매출 진단이 끝났어요', doneBody: '매출이 바뀐 원인을 확인해 보세요.',
     failed: 'AI 매출 진단을 마치지 못했어요', failedBody: '금융 화면에서 다시 진단받아 주세요.',
     link: () => '/finance#ai-sales-analysis',
@@ -150,6 +154,16 @@ export const useAiJobNoticeStore = create(persist((set) => ({
 
 /** 이 매장에서 기기에 남은 그 종류의 작업 번호 (없으면 null) */
 export const savedJobId = (state, scope, kind) => state.jobs[scope]?.find((entry) => entry.kind === kind)?.jobId ?? null
+
+/** 진행 중 안내를 띄울 작업 (working 문구가 있는 종류 중 가장 최근, 결과 팝업이 닫힌 것). 없으면 null */
+export function workingAiJob(state, scope) {
+  const list = state.jobs[scope] ?? []
+  for (let index = list.length - 1; index >= 0; index -= 1) {
+    const entry = list[index]
+    if (AI_JOB_KINDS[entry.kind]?.working && !aiJobSheetOpen(state.openSheets, entry.kind, entry.jobId)) return entry
+  }
+  return null
+}
 
 /** AI 추천 팝업 · 결과 화면이 열려 있는 동안 알리지 않게 표시한다 (작업 하나만이면 'PURCHASE:12' 처럼 번호를 붙인다) */
 export function useAiSheetOpen(sheet, open) {

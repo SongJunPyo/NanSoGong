@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { aiJobFinished, aiJobNotice, aiJobScope, aiJobSheetOpen, savedJobId, withJob } from './useAiJobNoticeStore.js'
+import { aiJobFinished, aiJobNotice, aiJobScope, aiJobSheetOpen, savedJobId, withJob, workingAiJob } from './useAiJobNoticeStore.js'
 
 test('끝난 AI 작업은 종류마다 결과 화면으로 가는 알림이 되고, 같은 작업은 같은 id 다', () => {
   assert.deepEqual(aiJobNotice('MENU', { jobId: 7, status: 'SUCCEEDED', suggestionId: 3 }),
@@ -102,4 +102,14 @@ test('레시피 초안 · 메뉴 개선은 메뉴마다 여러 개를 두고, �
   assert.equal(aiJobSheetOpen({ 'RECIPE_DRAFT:31': true }, 'RECIPE_DRAFT', 31), true)        // 그 초안을 기다리는 화면만 알림을 막는다
   assert.equal(aiJobSheetOpen({ 'RECIPE_DRAFT:31': true }, 'RECIPE_DRAFT', 32), false)
   assert.equal(aiJobSheetOpen({ MENU_IMPROVE: true }, 'MENU_IMPROVE', 41), true)              // 개선 팝업이 열려 있으면 모두 막는다
+})
+
+test('진행 중 안내는 신메뉴 · 쿠폰 추천과 매출 진단의 가장 최근 작업을, 결과 팝업이 닫혀 있을 때만 고른다', () => {
+  const scope = aiJobScope(1, 2)
+  const jobs = { [scope]: [{ kind: 'MENU', jobId: 1 }, { kind: 'PURCHASE', jobId: 9 }, { kind: 'COUPON', jobId: 2 }, { kind: 'SALES_ACTIONS', jobId: 4 }] }
+  assert.deepEqual(workingAiJob({ jobs, openSheets: {} }, scope), { kind: 'COUPON', jobId: 2 })
+  assert.deepEqual(workingAiJob({ jobs, openSheets: { COUPON: true } }, scope), { kind: 'MENU', jobId: 1 })
+  assert.equal(workingAiJob({ jobs: { [scope]: [{ kind: 'SALES_DIAGNOSIS', jobId: 3 }] }, openSheets: { SALES: true } }, scope), null)
+  assert.deepEqual(workingAiJob({ jobs: { [scope]: [{ kind: 'SALES_DIAGNOSIS', jobId: 3 }] }, openSheets: {} }, scope), { kind: 'SALES_DIAGNOSIS', jobId: 3 })
+  assert.equal(workingAiJob({ jobs: {}, openSheets: {} }, scope), null)
 })

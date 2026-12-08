@@ -7,7 +7,7 @@ import { useAiAssistantStore } from '@/store/useAiAssistantStore'
 import { toast } from '@/components/ui/toast'
 import { AI_FEATURES, assistantFeature, assistantReducer, initialAssistantState } from './assistantModel'
 import useAssistantPosition from './useAssistantPosition'
-import { aiJobScope, useAiJobNoticeStore } from '@/store/useAiJobNoticeStore'
+import { AI_JOB_KINDS, aiJobScope, useAiJobNoticeStore, workingAiJob } from '@/store/useAiJobNoticeStore'
 import { useStoreScope } from '@/hooks/useStoreScope'
 import './assistant.css'
 
@@ -29,11 +29,12 @@ export default function AiFeatureAssistant() {
   const currentFeature = assistantFeature(activeGuidedFeature)
   const notice = useAiJobNoticeStore((state) => state.notice)
   const clearNotice = useAiJobNoticeStore((state) => state.clearNotice)
-  // AI가 신메뉴를 찾는 중 (기기에 남은 MENU 작업). 추천 팝업이 열려 있으면 팝업이 진행을 보여 주므로 말하지 않는다
+  // AI가 신메뉴 · 쿠폰 추천이나 매출 진단을 하는 중 (기기에 남은 작업). 결과 팝업이 열려 있으면 팝업이 진행을 보여 주므로 말하지 않는다
   const { memberId, storeId } = useStoreScope()
   const scope = aiJobScope(memberId, storeId)
-  const menuJobId = useAiJobNoticeStore((state) => (state.openSheets.MENU ? null : state.jobs[scope]?.find((entry) => entry.kind === 'MENU')?.jobId ?? null))
-  const isWorking = menuJobId != null
+  const workingJob = useAiJobNoticeStore((state) => workingAiJob(state, scope))
+  const workingKey = workingJob ? `${workingJob.kind}:${workingJob.jobId}` : null
+  const isWorking = workingKey != null
   const { root, bubble, dockSide, dragHandlers, consumeDragClick } = useAssistantPosition(isBubbleOpen, isVisible, () => dispatch({ type: 'CLOSE' }))
 
   // AI 작업 완료 알림 (AiJobAlerts): 도우미가 보이는 화면이면 말풍선으로 띄운다
@@ -52,14 +53,14 @@ export default function AiFeatureAssistant() {
   useEffect(() => {
     if (!isVisible) return
     if (!isWorking) dispatch({ type: 'WORK_DONE' })
-    else if (dismissedJobId.current !== menuJobId) dispatch({ type: 'WORKING' })
-  }, [isVisible, isWorking, menuJobId])
+    else if (dismissedJobId.current !== workingKey) dispatch({ type: 'WORKING' })
+  }, [isVisible, isWorking, workingKey])
   const workingShown = useRef(false)
   useEffect(() => {
     const shown = isBubbleOpen && mode === 'working'
-    if (workingShown.current && !shown && isWorking) dismissedJobId.current = menuJobId
+    if (workingShown.current && !shown && isWorking) dismissedJobId.current = workingKey
     workingShown.current = shown
-  }, [isBubbleOpen, mode, isWorking, menuJobId])
+  }, [isBubbleOpen, mode, isWorking, workingKey])
   const openNotice = () => {
     const link = notice?.link
     dispatch({ type: 'CLOSE' })
@@ -134,7 +135,7 @@ export default function AiFeatureAssistant() {
   return <div ref={root} className="ai-feature-assistant" data-dock={dockSide} data-working={isWorking || undefined}>
     {isBubbleOpen && <section ref={bubble} id={panelId} aria-label="AI 기능 도우미 안내" className={`assistant-bubble ${mode === 'picker' ? 'assistant-picker' : ''}`}>
       <div className="assistant-header">
-        <h2 ref={mode === 'picker' ? pickerHeading : undefined} tabIndex={mode === 'picker' ? -1 : undefined} className="assistant-picker-heading">{mode === 'picker' ? '필요한 AI 기능을 골라보세요' : mode === 'notice' ? notice?.title ?? 'AI 작업이 끝났어요' : mode === 'working' ? 'AI가 신메뉴를 찾고 있어요' : currentFeature?.label ?? 'AI 기능 도우미'}</h2>
+        <h2 ref={mode === 'picker' ? pickerHeading : undefined} tabIndex={mode === 'picker' ? -1 : undefined} className="assistant-picker-heading">{mode === 'picker' ? '필요한 AI 기능을 골라보세요' : mode === 'notice' ? notice?.title ?? 'AI 작업이 끝났어요' : mode === 'working' ? AI_JOB_KINDS[workingJob?.kind]?.working ?? 'AI가 일하고 있어요' : currentFeature?.label ?? 'AI 기능 도우미'}</h2>
         <button type="button" onClick={close} aria-label="AI 도우미 말풍선 닫기" className="assistant-close"><X size={16} aria-hidden="true" /></button>
       </div>
       {mode === 'picker' ? <>
@@ -152,7 +153,7 @@ export default function AiFeatureAssistant() {
         <p role="status" className="assistant-guidance-text">{notice?.body}</p>
         {notice?.link && <button type="button" className="assistant-guidance-link" onClick={openNotice}>결과 보러 가기 ›</button>}
       </div> : mode === 'working' ? <div className="assistant-guidance-content">
-        <p role="status" className="assistant-guidance-text">열심히 찾는 중이에요. 다른 화면을 봐도 괜찮아요, 다 찾으면 여기서 알려 드릴게요.</p>
+        <p role="status" className="assistant-guidance-text">다른 화면을 봐도 괜찮아요. 끝나면 여기서 알려 드릴게요.</p>
       </div> : <div className="assistant-guidance-content">
         <p role="status" className="assistant-guidance-text">{currentFeature?.guidance}</p>
         {currentFeature && location.pathname !== currentFeature.to.split('#')[0] && <button type="button" className="assistant-guidance-link" onClick={() => choose(currentFeature)}>{currentFeature.goLabel ?? `${currentFeature.label} 화면으로 가기`} ›</button>}
