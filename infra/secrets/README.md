@@ -34,7 +34,7 @@
 | `MALL_CONNECT_CLIENT_SECRET` | 쇼핑몰 연결을 쓸 때 필수 (없으면 연결만 503) | 쇼핑몰 연결을 쓸 때 필수 (없으면 연결만 503) | 데모 쇼핑몰과 나눠 가진 비밀값 (#465, `openssl rand -base64 32`). Vercel 두 프로젝트의 `NANSOGONG_CLIENT_SECRET` 과 같은 값 ([demo-mall/README.md 배포](../../demo-mall/README.md#배포-vercel)) |
 | `MALL_CONNECT_REDIRECT_BASE_URL` | 쇼핑몰 연결을 쓸 때 필수 (없으면 연결만 503) | 쇼핑몰 연결을 쓸 때 필수 | 화면 주소 (`CORS_ALLOWED_ORIGINS` 와 같은 Origin, 끝의 `/` 제외). 쇼핑몰 `NANSOGONG_REDIRECT_URIS` 에 `{이 주소}/settings/integrations/malls/{saebyeok,hanbaguni}/callback` 을 넣는다 |
 | `SAEBYEOK_MALL_BASE_URL` · `HANBAGUNI_MALL_BASE_URL` | 넣지 않음 (compose 에 배포 주소가 들어 있음) | 선택 (없으면 localhost 로 연결 화면을 열어 쓸 수 없다) | 데모 쇼핑몰 배포 주소 |
-| `SHOP_BASE_URL` | 넣지 않음 (compose 에 들어 있음) | 선택 (없으면 쇼핑몰 거래처 발주 제안의 상품 확인이 조회 오류로 끝난다) | 목업 쇼핑몰 주소 (`…/shop/v1`). prod 는 목업 서버가 없어 데모 쇼핑몰 조회 API `https://saebyeok-mall-lilac.vercel.app/shop/v1` 을 넣는다 ([demo-mall README](../../demo-mall/README.md#상품-조회-api-shopv1)) |
+| `SHOP_BASE_URL` | 넣지 않음 (compose 에 들어 있음) | 넣지 않음 (비우면 쇼핑몰마다 그 쇼핑몰 주소 `*_MALL_BASE_URL` + `/shop/v1` 을 부른다) | 목업 쇼핑몰 주소 (`…/shop/v1`). 넣으면 모든 쇼핑몰 조회가 이 주소 하나로 간다. prod 는 목업 서버가 없어 넣지 않는다 ([데모 쇼핑몰 조회 API](../../demo-mall/README.md#상품-조회-api-shopv1)) |
 | `SENS_SERVICE_ID` · `SENS_ACCESS_KEY` · `SENS_SECRET_KEY` · `SENS_FROM` | 실제 SMS 사용 시 필수 | 실제 SMS 사용 시 필수 | SENS 서비스 ID·NCP 인증키·등록 발신번호. 앱 컨테이너에도 환경변수 전달 필요 |
 | `AUTH_COOKIE_SECURE` · `AUTH_COOKIE_SAME_SITE` | 현재 HTTP `false` · `Lax` | HTTPS `true` · `None` | `None`은 `Secure=true` 필수 ([로그인 유지](../../docs/rules/backend.md#로그인-유지--서버-로그아웃)) |
 | `CORS_ALLOWED_ORIGINS` | 프록시로 여는 실제 화면 Origin 필수 | 필수 `https://<도메인>` | scheme·host·port를 정확히 지정. 여러 개는 쉼표 구분, 끝의 `/` 제외 |

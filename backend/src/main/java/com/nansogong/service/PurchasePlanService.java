@@ -90,7 +90,7 @@ public class PurchasePlanService {
         }
         if ((request.supplierId() == null && request.mallKey() == null) || supplierId.equals(request.supplierId())) {
             return purchaseProductLookupService.lookup(jobId, storeId, PurchaseProductLookupService.shopKey(supplierId, null),
-                    main.orderChannel(), request);
+                    main.mallKey(), main.orderChannel(), request);
         }
         // 등록한 제휴몰을 mallKey 로 가리켜도 받는다: 작업을 시작한 뒤 그 제휴몰이 거래처로 등록될 수 있다 (승인이 DISCOVERED 거래처를 만든다)
         PurchaseContextResponse.PartnerMall mall = PurchasePlanValidator.partnerOf(partnerMalls(storeId, main), request.supplierId(), request.mallKey())
@@ -98,7 +98,7 @@ public class PurchasePlanService {
         // 제휴몰은 쇼핑몰이다: 거래처로 등록했어도 mall_key 가 있는 거래처는 BROWSER 뿐이다 (PurchaseSupplierService.checkMallKey).
         // 조회 기록은 등록 여부와 관계없이 mallKey 로 남긴다 (검증의 PurchasePlanValidator.Inputs.shopOf 와 같은 키)
         return purchaseProductLookupService.lookup(jobId, storeId, PurchaseProductLookupService.shopKey(null, mall.mallKey()),
-                PurchaseOrderChannel.BROWSER, request);
+                mall.mallKey(), PurchaseOrderChannel.BROWSER, request);
     }
 
     /**

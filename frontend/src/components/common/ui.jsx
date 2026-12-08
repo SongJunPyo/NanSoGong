@@ -40,11 +40,11 @@ const CARD = {
   amber: 'bg-warning-bg',
 }
 /** 카드 — tone: tint(연한 파랑) | line(흰 바탕+선) | warn | ok | amber */
-export function Card({ tone = 'line', gap = 'gap-3', pad = 'p-4 sm:p-5', to, onClick, className, children }) {
+export function Card({ tone = 'line', gap = 'gap-3', pad = 'p-4 sm:p-5', to, state, onClick, className, children }) {
   const cls = cx('flex min-w-0 flex-col rounded-card', CARD[tone], gap, pad, className)
   if (to)
     return (
-      <Link to={to} className={cls}>
+      <Link to={to} state={state} className={cls}>
         {children}
       </Link>
     )

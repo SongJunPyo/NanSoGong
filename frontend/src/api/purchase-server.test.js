@@ -86,11 +86,13 @@ test('주문서 · 결제 확인 HTTP 계약: 주소 · 메서드 · 본문 (#40
   await api.checkPayment(11, 'CK-1')
   await api.getAwaitingPayments(11)
   await api.getOrder(11, 5)
+  await api.getOrders(11, { statuses: ['REQUESTED', 'RECEIVED'] })
   assert.deepEqual(calls.map(({ url, options }) => [options.method ?? 'GET', url]), [
     ['POST', '/api/stores/11/purchase-orders/5/checkouts'],
     ['POST', '/api/stores/11/purchase-orders/payment-checks'],
     ['GET', '/api/stores/11/purchase-orders/checkouts'],
     ['GET', '/api/stores/11/purchase-orders/5'],
+    ['GET', '/api/stores/11/purchase-orders?status=REQUESTED&status=RECEIVED&page=0&size=50'],
   ])
   assert.equal(calls[0].options.body, undefined)
   assert.equal(calls[1].options.body, '{"checkoutId":"CK-1"}')

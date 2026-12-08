@@ -66,12 +66,17 @@ public class PurchaseOrderController {
         return purchaseOrderService.createManual(LoginMember.id(jwt), storeId, request, idempotencyKey);
     }
 
-    /** 발주 목록. ?status=REQUESTED&status=PARTIALLY_RECEIVED (상태별). 기본은 최근 등록순 */
+    /**
+     * 발주 목록. ?status=REQUESTED&status=PARTIALLY_RECEIVED (상태별). 기본은 최근 등록순.
+     * 쇼핑몰 주문서 상태(checkoutState) · API 거래처 보내기 상태(sendStatus)를 함께 준다 (해당 발주만, 발주 현황 화면용)
+     */
     @GetMapping
     public Page<PurchaseOrderSummaryResponse> orders(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                      @RequestParam(name = "status", required = false) List<PurchaseOrderStatus> statuses,
                                                      @PageableDefault(size = 20, sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
-        return purchaseOrderService.getOrders(LoginMember.id(jwt), storeId, statuses, pageable);
+        return purchaseOrderService.getOrders(LoginMember.id(jwt), storeId, statuses, pageable)
+                .map(order -> order.withProgress(purchaseCheckoutService.checkoutStateOf(storeId, order),
+                        purchaseOrderSendService.sendStatusOf(storeId, order)));
     }
 
     /**

@@ -62,7 +62,7 @@ TEST_DATABASE_URL=postgres://postgres:demo@localhost:55433/mall npm test   # + D
 | 장바구니 | `/cart` | 비로그인으로 담고 로그인하면 합쳐진다. 한바구니는 판매자별로 묶고 배송비를 따로 보여 준다 |
 | 로그인 | `/member/login?internalUrl=/cart` | 로그인 뒤 `internalUrl` 로 돌아간다 |
 | 주문서 | `/order/checkout/{checkoutId}` | **사장님에게 보내는 링크.** 로그인 안 했으면 로그인부터, 다른 계정이면 막힘, 30분 뒤 만료. 같은 계정이 새 주문서를 만들면 결제하지 않은 이전 주문서는 만료된다 (결제 화면까지 갔으면 그 주문은 결제 취소). 한바구니 상품 상세의 [구매하기]는 그 상품만 주문서로 바로 간다 |
-| 결제(가짜) | `/order/checkout/process/{toss·kakao-pay·naver-pay·creditcard·phonebill}?orderNo=` | 승인 = 결제 완료, 취소 = 주문서로. 주문서가 만료(30분)됐으면 승인하지 않는다 |
+| 결제(가짜) | `/order/checkout/process/{toss·kakao-pay·naver-pay·creditcard·phonebill·wooricard}?orderNo=` | 승인 = 결제 완료, 취소 = 주문서로. 주문서가 만료(30분)됐으면 승인하지 않는다 |
 | 주문 완료 | `/order/checkout/success?orderNo=` | 연결 때 등록한 돌아갈 주소가 있으면 [난소공으로 돌아가기] = 그 주소 + `?checkoutId=` |
 | 마이페이지 | `/mypage/order` · `/mypage/address` · `/mypage/payment` | 주문 내역 · 배송지 · 기본 결제수단 |
 | 난소공과 연결하기 | `/connect/authorize?client_id=nansogong&redirect_uri=&state=&return_url=` | 사장님이 허락하면 code 를 붙여 난소공으로 돌려보낸다 (#465). 계약은 [contracts/mall-connect](../contracts/mall-connect/README.md) |
@@ -103,7 +103,7 @@ Playwright가 찾기 쉽도록 버튼 · 입력칸은 화면 문구 그대로 �
 
 ## 상품 조회 API (`/shop/v1`)
 
-난소공 Spring 이 발주 제안 때 쇼핑몰 상품을 확인하는 API 다 (`SHOP_BASE_URL`). prod 처럼 목업 서버가 없는 곳에서 이 주소를 쓴다 (`https://saebyeok-mall-lilac.vercel.app/shop/v1`). 로그인 없이 공개하고, 응답 모양은 목업 [mock/mappings/shop-demo.json](../mock/mappings/shop-demo.json)과 같다. 값은 위 표와 같은 규칙으로 만든다 ([src/lib/shopApi.js](src/lib/shopApi.js)).
+난소공 Spring 이 발주 제안 때 쇼핑몰 상품을 확인하는 API 다. Spring 은 목업 주소(`SHOP_BASE_URL`)가 비어 있으면 쇼핑몰마다 그 쇼핑몰 주소 + `/shop/v1` 을 부른다 (prod. 새벽곳간은 새벽곳간, 한바구니는 한바구니). 로그인 없이 공개하고, 응답 모양은 목업 [mock/mappings/shop-demo.json](../mock/mappings/shop-demo.json)과 같다. 값은 위 표와 같은 규칙으로 만든다 ([src/lib/shopApi.js](src/lib/shopApi.js)).
 
 | 요청 | 응답 |
 |---|---|
@@ -111,7 +111,7 @@ Playwright가 찾기 쉽도록 버튼 · 입력칸은 화면 문구 그대로 �
 | `GET /shop/v1/products?keyword=우유` | 200 `{ keyword, products[{ productId, name, sellerName, price, shippingFee, inStock }] }`. 화면 검색(추천순)과 같은 순서로 앞 20개. 검색어가 비었거나 100자를 넘으면 400 |
 
 - 단위는 화면과 같이 `mL` · `g` · `개` 로 준다 (목업은 `ml` · `ea`). 난소공 Spring · AI 는 대소문자를 가리지 않고 `개` 를 `ea` 와 같게 읽는다.
-- Spring 은 쇼핑몰마다 주소를 따로 두지 않는다. 새벽곳간 주소를 넣으면 제휴몰(한바구니) 후보도 새벽곳간 상품에서 찾는다 ([domain.md](../docs/rules/domain.md#발주-제안) 4).
+- 조회 주소를 정하는 규칙은 [domain.md](../docs/rules/domain.md#발주-제안) 4.
 
 ## 지금 단계의 한계
 
