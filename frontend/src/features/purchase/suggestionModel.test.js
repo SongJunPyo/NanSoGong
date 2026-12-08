@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ALT_REASON_TEXT, arrivalText, candidateView, checkoutStateText, editLines, isManualCandidate, jobFailText, jobView, manualApproveText, manualLines,
-  manualResultBody, manualResultTotal, manualSmsText, openSuggestionByItem, queueSummary, skipText, smsHref, startOutcome,
+  manualResultBody, manualResultTotal, manualSmsText, openSuggestionByItem, orderView, queueSummary, skipText, smsHref, startOutcome,
 } from './suggestionModel.js'
 
 const C1 = {
@@ -160,4 +160,23 @@ test('결과 입력 본문: 단가 없음 · 모두 0 · 음수 수량은 막는
   assert.throws(() => manualResultBody(lines, { 31: { qty: 0 } }, ''), /주문한 품목이 없어요/)
   assert.throws(() => manualResultBody(lines, { 31: { qty: -1, unitPrice: 1 } }, ''), /0 이상 정수/)
   assert.equal(manualResultTotal(lines, {}, ''), null)
+})
+
+test('발주 현황 카드: 결제 대기 · 진행 · 완료 · 결제 실패', () => {
+  const row = { id: 2344, supplierName: '새벽곳간', orderMethod: 'BROWSER', status: 'REQUESTED', paymentStatus: 'PENDING',
+    totalAmount: '45000.00', orderedAt: '2026-12-08T03:43:00Z', expectedArrival: '2026-12-10', createdAt: '2026-12-08T03:40:00Z' }
+  assert.deepEqual(orderView(row), {
+    id: 2344, group: 'progress', status: '결제 대기', tone: 'amber', title: '새벽곳간 발주',
+    sub: '12.8 주문 · 45,000원 · 12월 10일 도착 예정', to: '/orders/checkout?order=2344',
+  })
+  assert.deepEqual(orderView({ ...row, paymentStatus: 'PAID' }), { ...orderView(row), status: '주문 완료', tone: 'blue', to: null })
+  // 단골 가게 직접 주문은 결제 상태를 몰라도(UNKNOWN) 주문 완료
+  assert.equal(orderView({ ...row, orderMethod: 'MANUAL', paymentStatus: 'UNKNOWN' }).status, '주문 완료')
+  const done = orderView({ ...row, status: 'RECEIVED', paymentStatus: 'PAID' })
+  assert.equal(done.group, 'done')
+  assert.equal(done.sub, '12.8 주문 · 45,000원') // 끝난 발주는 도착 예정을 붙이지 않는다
+  assert.deepEqual([orderView({ ...row, paymentStatus: 'FAILED' }).group, orderView({ ...row, status: 'NEEDS_CHECK', paymentStatus: 'PAID' }).group], ['issue', 'issue'])
+  // 금액 · 주문 시각이 없으면 그 칸을 빼고, 모르는 상태는 확인 필요로
+  assert.equal(orderView({ ...row, totalAmount: null, orderedAt: null, createdAt: null, paymentStatus: 'PAID' }).sub, '12월 10일 도착 예정')
+  assert.equal(orderView({ ...row, status: 'SOMETHING_NEW', paymentStatus: 'PAID' }).group, 'issue')
 })

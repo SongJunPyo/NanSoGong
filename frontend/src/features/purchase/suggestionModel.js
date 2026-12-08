@@ -170,6 +170,58 @@ export function checkoutStateText(checkout) {
   }
 }
 
+// ---- 발주 현황 (26-0): 서버 발주 목록 한 줄 → 카드 ----
+
+/** 발주 현황에 보이는 상태. 주문 대기(READY_TO_SEND)는 발주 제안 · 주문 대기 화면이 맡는다 */
+export const ORDER_LIST_STATUSES = ['REQUESTED', 'ACCEPTED', 'SHIPPING', 'PARTIALLY_RECEIVED', 'NEEDS_CHECK', 'RECEIVED', 'CLOSED', 'CANCELED']
+
+// group: 탭 — progress(진행 중) | done(완료) | issue(실패·확인 필요)
+const ORDER_STATE = {
+  REQUESTED: { group: 'progress', status: '주문 완료', tone: 'blue' },
+  ACCEPTED: { group: 'progress', status: '접수됨', tone: 'blue' },
+  SHIPPING: { group: 'progress', status: '배송 중', tone: 'blue' },
+  PARTIALLY_RECEIVED: { group: 'progress', status: '부분 입고', tone: 'amber' },
+  NEEDS_CHECK: { group: 'issue', status: '확인 필요', tone: 'warn' },
+  RECEIVED: { group: 'done', status: '입고 완료', tone: 'ok' },
+  CLOSED: { group: 'done', status: '정리됨', tone: 'gray' },
+  CANCELED: { group: 'done', status: '취소됨', tone: 'gray' },
+}
+const AWAITING_PAYMENT = { group: 'progress', status: '결제 대기', tone: 'amber' }
+const PAYMENT_FAILED = { group: 'issue', status: '결제 실패', tone: 'warn' }
+
+const seoulDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' })
+/** '2026-12-08T03:43:00Z' → '12.8' (서울 날짜) */
+const monthDay = (instant) => {
+  const [, month, day] = seoulDate.format(new Date(instant)).split('-')
+  return `${Number(month)}.${Number(day)}`
+}
+
+/**
+ * 발주 목록 한 줄(PurchaseOrderSummaryResponse) → { id, group, title, status, tone, sub, to }
+ *   쇼핑몰 주문서를 만들고 아직 결제 전(REQUESTED · BROWSER · PENDING)이면 '결제 대기', 결제 실패면 '실패·확인 필요' 탭.
+ *   이 둘만 결제 화면(24-4)으로 연결한다 (발주 상세 26 은 아직 시연 화면이라 연결하지 않는다 → to = null)
+ */
+export function orderView(order) {
+  const base = ORDER_STATE[order.status] ?? { group: 'issue', status: '확인 필요', tone: 'warn' }
+  const awaitingPayment = order.status === 'REQUESTED' && order.orderMethod === 'BROWSER' && order.paymentStatus === 'PENDING'
+  const paymentFailed = order.paymentStatus === 'FAILED' && base.group !== 'done'
+  const state = paymentFailed ? PAYMENT_FAILED : awaitingPayment ? AWAITING_PAYMENT : base
+  const amount = toNumber(order.totalAmount)
+  const placed = order.orderedAt ?? order.createdAt
+  const sub = [
+    placed ? `${monthDay(placed)} 주문` : null,
+    amount === null ? null : `${won0(amount)}원`,
+    state.group === 'progress' ? arrivalText(order.expectedArrival) : null,
+  ].filter(Boolean).join(' · ')
+  return {
+    id: order.id,
+    ...state,
+    title: `${order.supplierName ?? '거래처'} 발주`,
+    sub,
+    to: awaitingPayment || paymentFailed ? `/orders/checkout?order=${order.id}` : null,
+  }
+}
+
 // ---- 단골 가게 발주 (#423): 승인 → 연락 시트(전화 · 문자) → 주문 결과 입력 ----
 
 /** 단골 가게 줄인지: 상품 코드가 없는 후보 (Spring 이 AI 없이 만든 제안, designated.outcome = MANUAL_SUPPLIER) */

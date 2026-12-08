@@ -1,17 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { confirmDelivery, getDeliveries, getOrders } from '@/api/purchase'
+import { confirmDelivery, getDeliveries } from '@/api/purchase'
 import { useStoreSelection } from '@/store/useStoreSelection'
-import * as mock from './mock'
 
-// 발주 현황 · 입고 확인 목업 (서버 API 전). 발주 제안 · 주문 대기는 suggestionQueries.js (서버 API)
+// 입고 확인 목업 (서버 API 전). 발주 현황 · 발주 제안 · 주문 대기는 suggestionQueries.js (서버 API)
 // queryKey 에 storeId 를 넣어 매장별로 캐시를 나눈다 (useStoreSelection 주석 참고)
 
-// 발주 현황 · 입고는 화면 사이에 바뀌므로(입고 확정 → 상태 변경) 목업 API(api/purchase.js)를 거친다
-export const useOrders = () => {
-  const storeId = useStoreSelection((s) => s.storeId)
-  return useQuery({ queryKey: ['purchase', 'orders', storeId], queryFn: () => getOrders(storeId), initialData: mock.orders, initialDataUpdatedAt: 0 })
-}
-
+// 입고는 화면 사이에 바뀌므로(입고 확정 → 상태 변경) 목업 API(api/purchase.js)를 거친다
 /** 오늘 도착해서 아직 다 확인하지 않은 입고 줄 */
 export const useDeliveries = () => {
   const storeId = useStoreSelection((s) => s.storeId)

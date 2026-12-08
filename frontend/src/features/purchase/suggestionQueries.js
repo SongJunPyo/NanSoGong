@@ -5,7 +5,7 @@ import { pollAgentJob } from '@/utils/agentJob'
 import { aiJobScope, useAiJobNoticeStore } from '@/store/useAiJobNoticeStore'
 import { useSuppliers } from '@/features/inventory/queries'
 import { useMallConnections } from '@/features/integration/mallConnectQueries'
-import { jobView, openSuggestionByItem, startOutcome } from './suggestionModel'
+import { ORDER_LIST_STATUSES, jobView, openSuggestionByItem, orderView, startOutcome } from './suggestionModel'
 
 // 발주 제안 · 주문 대기 서버 API (#463 · #464 · #466).
 // 캐시는 회원 · 세션 · 매장으로 나눈다 (다른 매장 · 이전 로그인의 자료를 보여 주지 않는다).
@@ -168,6 +168,17 @@ export function useAwaitingPayments() {
   return useQuery({
     queryKey: [...scope.root, 'checkouts'],
     queryFn: ({ signal }) => purchaseApi.getAwaitingPayments(scope.storeId, { signal }),
+    enabled: scope.ready,
+  })
+}
+
+/** 발주 현황 (26-0): 주문 대기를 뺀 최근 발주 50건 → 카드 모양(orderView). 결제 확인 · 결정 뒤 root 무효화로 다시 읽는다 */
+export function usePurchaseOrders() {
+  const scope = useScope()
+  return useQuery({
+    queryKey: [...scope.root, 'orders'],
+    queryFn: ({ signal }) => purchaseApi.getOrders(scope.storeId, { statuses: ORDER_LIST_STATUSES }, { signal }),
+    select: (page) => (page?.content ?? []).map(orderView),
     enabled: scope.ready,
   })
 }

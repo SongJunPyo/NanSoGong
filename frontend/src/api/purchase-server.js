@@ -77,6 +77,17 @@ export function createPurchaseApi(request) {
     getAwaitingPayments: (storeId, { signal } = {}) => request(`${orders(storeId)}/checkouts`, { signal }),
     /** 발주 상세 (checkout · paymentStatus 포함) */
     getOrder: (storeId, purchaseOrderId, { signal } = {}) => request(`${orders(storeId)}/${encodeURIComponent(purchaseOrderId)}`, { signal }),
+    /**
+     * 발주 목록 (`GET …/purchase-orders`, 최근 등록순 한 페이지). statuses 를 주면 그 상태만.
+     * 응답 Page { content[{ id, supplierName, orderMethod, status, paymentStatus, totalAmount, expectedArrival, … }] }
+     */
+    getOrders: (storeId, { statuses = [], page = 0, size = 50 } = {}, { signal } = {}) => {
+      const search = new URLSearchParams()
+      statuses.forEach((status) => search.append('status', status))
+      search.set('page', String(page))
+      search.set('size', String(size))
+      return request(`${orders(storeId)}?${search}`, { signal })
+    },
     /** 통째로 바꾼다: 비운 연락처 · 배송 기간은 지워진다 */
     // 수정은 통째로 바꾼다: 제휴 쇼핑몰 거래처는 mallKey 도 함께 보내야 지워지지 않는다
     updateSupplier: (storeId, supplierId, { name, orderChannel, contact = null, leadTimeDays = null, mallKey = null }) =>
