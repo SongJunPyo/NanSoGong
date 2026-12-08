@@ -12,7 +12,7 @@ import { orderMethodOf } from '@/features/inventory/orderMethod'
 import { useOpenSuggestionByItem } from '@/features/purchase/suggestionQueries'
 import {
   COUNT_TYPE_LABEL, ITEM_TYPE_LABEL, STOCK_STATUS, TXN_TYPE_LABEL, UNIT_LABEL, policyAction, statusHint,
-  baseText, formatNumber, formatQty, formatStockTime, hasPack, signedQty, stockQtyParts, thresholdText,
+  baseText, formatNumber, formatQty, formatStockTime, hasPack, itemQtyText, signedQty, stockQtyParts, thresholdText,
 } from '@/features/inventory/display'
 import { won } from '@/lib/format'
 
@@ -20,6 +20,7 @@ const SUB = 'text-[#4B5563]'
 
 /**
  * 22 품목 상세 (UF-10 3 · UF-09 6) — 목록에서 뺀 숫자 · 최근 실사 · 장부 이력 · 실사 · 폐기 · 수정을 여기서
+ *   입고 예정(incomingQty): 승인한 주문 대기 · 보낸 발주에서 아직 도착하지 않은 양. 있으면 남은 양 아래에 한 줄 + [발주 현황 보기]
  *   품목 정보(단가 · 포장)는 GET /{id}, 재고 숫자 · 상태 · 기준은 재고 현황 목록의 그 품목 줄 (#178 정할 것 8)
  *   입고분(소비기한)별 목록은 서버가 관리하지 않아서 최근 실사 + 장부 이력으로 대신한다 (#178 정할 것 4)
  */
@@ -245,6 +246,17 @@ function StockCard({ stock, row }) {
       {policyAction(row) && (
         <div>
           <Button variant="text" to={policyAction(row).to}>{policyAction(row).label}</Button>
+        </div>
+      )}
+      {Number(row.incomingQty) > 0 && (
+        <div className="flex flex-wrap items-center gap-x-2">
+          <p className="text-label text-ink">
+            입고 예정 <span className="num font-bold">{itemQtyText(row.incomingQty, row)}</span>
+            <span className={`ml-1 text-[13px] ${SUB}`}>(남은 양에는 아직 안 들어가 있어요)</span>
+          </p>
+          <Button variant="text" full={false} to="/orders">
+            발주 현황 보기
+          </Button>
         </div>
       )}
       <p className={`text-[13px] ${SUB}`}>

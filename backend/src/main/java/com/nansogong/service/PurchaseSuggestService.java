@@ -221,7 +221,7 @@ public class PurchaseSuggestService {
         if (payload.hasManualLine()) {
             return new Regenerated(null, regenerateManual(storeId, key, itemId, supplierId, suggestionId));
         }
-        purchasePlanService.context(storeId, supplierId, List.of(itemId));   // 작업이 맥락 조회에서 실패할 상태면 여기서 409
+        purchasePlanService.context(storeId, supplierId, List.of(itemId), false);   // 작업이 맥락 조회에서 실패할 상태면 여기서 409
         Map<String, Object> params = Map.of("supplierId", supplierId, "itemIds", List.of(itemId), "baseSuggestionId", suggestionId);
         AgentJobStartService.Started started = agentJobStartService.start(storeId, memberId, AgentJobType.PURCHASE_SUGGEST, key, params, Map.of());
         if (!started.created()) {

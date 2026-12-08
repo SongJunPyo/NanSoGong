@@ -61,12 +61,6 @@ public class PurchasePlanService {
      * 맥락: 품목의 주 거래처 · 제휴 쇼핑몰 · 필요량(맥락 때 다시 계산) · 구매 설정.
      * 거래처가 없어졌거나 온라인으로 확인할 수 없는 단골 가게(MANUAL)로 바뀌었으면 409. 품목의 주 거래처가 작업을 시작한 거래처가 아니게 됐거나
      * 품목이 사용 중지됐으면 409 (다시 발주 신청한다)
-     */
-    public PurchaseContextResponse context(Long storeId, Long supplierId, Collection<Long> itemIds) {
-        return context(storeId, supplierId, itemIds, false);
-    }
-
-    /**
      * alternatives = 단골 가게 "대안 탐색" 작업 (#423): 주 거래처가 단골 가게(MANUAL)여야 하고(아니면 409), 맥락의 supplier 는 그 가게다.
      * 찾을 곳은 제휴몰(partnerMalls)뿐이다
      */

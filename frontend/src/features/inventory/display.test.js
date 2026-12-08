@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { baseText, cleanDecimalInput, compareCategory, formatQty, formatStockTime, hasPack, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint, reorderBasisExplain, reorderSettingBody, expectedDailyUseValue, REORDER_MODE_LABEL, shortageSummaryText, orderEstimate, rowThresholdText, groupBySupplier } from './display.js'
+import { baseText, cleanDecimalInput, compareCategory, formatQty, formatStockTime, hasPack, itemQtyText, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint, reorderBasisExplain, reorderSettingBody, expectedDailyUseValue, REORDER_MODE_LABEL, shortageSummaryText, orderEstimate, rowThresholdText, groupBySupplier } from './display.js'
 
 test('시각 글자: 한국 시간, 올해가 아니면 연도를 붙인다', () => {
   const now = new Date('2026-12-01T03:00:00Z')
@@ -23,6 +23,14 @@ test('수량 글자: ml · g 은 구매 단위 하나, 개는 개 하나, 초기
   assert.equal(stockQtyText({ unit: 'EA', purchaseUnit: null, packSize: null, estimatedQty: -0.3 }), '추정 0개')
   assert.equal(stockQtyText({ ...milk, estimatedQty: null }), '수량 모름')
   assert.equal(stockQtyText({ ...milk, estimatedQty: -200 }), '추정 -0.2팩')
+})
+
+test('입고 예정 같은 관리 단위 수량은 추정 재고와 같은 단위로', () => {
+  const milk = { unit: 'ML', purchaseUnit: '팩', packSize: 1000 }
+  assert.equal(itemQtyText(4000, milk), '4팩')
+  assert.equal(itemQtyText(1500, milk), '1.5팩')
+  assert.equal(itemQtyText(117.086, { unit: 'EA', purchaseUnit: null, packSize: null }), '117개')
+  assert.equal(itemQtyText(1500, { unit: 'G', purchaseUnit: null, packSize: null }), '1,500g') // 포장 규격 없는 예전 품목
 })
 
 test('기준 · 변동 글자', () => {

@@ -5,10 +5,14 @@ export const SUGGESTION_LIST = '/orders/recommendation'
 /** 발주 제안 목록(24)에서 하위 화면으로 갈 때 넘기는 이동 상태 */
 export const FROM_LIST = { fromList: true }
 
+/** 발주 현황(26-0)에서 주문 대기(24-3)로 갈 때 넘기는 이동 상태: 뒤로 가기는 발주 현황, '목록으로 돌아가기'는 발주 제안 */
+export const FROM_ORDERS = { fromList: true, fromOrders: true }
+
 /**
  * 발주 제안 하위 화면(24-1 상세 · 24-2 찾는 중 · 24-3 주문 대기)의 '목록으로 돌아가기'
  *   목록에서 왔으면(FROM_LIST) 기록을 한 칸 되돌린다. 목록 주소로 바꿔 넣으면 목록이 기록에 두 번 쌓여
  *   목록에서 뒤로 가기를 눌렀을 때 발주 제안이 한 번 더 뜬다.
+ *   발주 현황에서 왔으면(FROM_ORDERS) 뒤로 가기는 발주 현황으로 가고, '목록으로 돌아가기'는 지금 화면을 발주 제안으로 바꾼다
  *   다른 곳(품목 상세 · 알림 · 주소 직접 입력)에서 왔으면 지금 화면을 목록으로 바꾼다
  * @returns {{ fromList: boolean, state: object|null, backTo: string|undefined, goList: () => void }}
  *   state: 다음 하위 화면으로 바꿔 넣을 때 그대로 넘긴다 (상세 → 주문 대기)
@@ -17,10 +21,11 @@ export function useBackToList() {
   const location = useLocation()
   const navigate = useNavigate()
   const fromList = Boolean(location.state?.fromList)
+  const fromOrders = Boolean(location.state?.fromOrders)
   return {
     fromList,
     state: fromList ? FROM_LIST : null,
     backTo: fromList ? undefined : SUGGESTION_LIST,
-    goList: () => (fromList ? navigate(-1) : navigate(SUGGESTION_LIST, { replace: true })),
+    goList: () => (fromList && !fromOrders ? navigate(-1) : navigate(SUGGESTION_LIST, { replace: true })),
   }
 }
