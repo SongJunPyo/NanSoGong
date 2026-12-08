@@ -81,6 +81,17 @@ export function analysisView({ data, isLoading, error, job, startError, jobError
   return { ...base, kind: 'result', result: data.result, finishedAt: data.resultFinishedAt }
 }
 
+/** AI 도우미 알림 주소의 aiSheet → 팝업에서 열 장. 운영 제안(actions)만 둘째 장이다 */
+export const sheetRequestPage = (aiSheet) => (aiSheet === 'actions' ? 1 : 0)
+
+/**
+ * 운영 제안 장에서 운영 제안을 새로 요청하는가. 둘째 장이 열려 있고 지금 진단에 맞는 운영 제안이 아직 없을 때 한 번만.
+ * 결과 · 진행 중 · 실패 · 상태 확인 못 함 · 결과 조회 중이거나 이미 요청했으면 하지 않는다
+ */
+export function shouldStartActions({ open, page, current, view, fetching, busy, awaiting, requested }) {
+  return Boolean(open && page === 1 && current && view.kind === 'empty' && !fetching && !busy && !view.failure && !view.lost && !awaiting && !requested)
+}
+
 const isRunning = (job) => Boolean(job) && !ANALYSIS_JOB_FINISHED.includes(job.status)
 
 /** 진행 표시. 단계 이름은 Python 그래프(#297)가 정하기 전이라 상태만 보여 준다 */

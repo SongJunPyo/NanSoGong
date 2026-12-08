@@ -9,6 +9,16 @@ import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { AGENT_JOB_FINISHED } from '../utils/agentJob.js'
 
+/** 매출 진단 기간 (진단 · 운영 제안 작업 기록에 같이 남긴다) */
+export const SALES_SHEET_PERIOD_KEYS = ['from', 'to', 'compareFrom', 'compareTo']
+
+/** 금융 화면에서 그 기간의 AI 매출 진단 팝업을 바로 연다 (aiSheet). 이미 금융 화면이어도 주소가 바뀌어 열린다 */
+function salesSheetLink(sheet, entry) {
+  const params = new URLSearchParams({ aiSheet: sheet })
+  for (const key of SALES_SHEET_PERIOD_KEYS) if (entry?.[key]) params.set(key, entry[key])
+  return `/finance?${params}#ai-sales-analysis`
+}
+
 /** AI 작업 종류 → 결과를 보여 주는 팝업 · 알림 문구 · 결과 화면 */
 export const AI_JOB_KINDS = {
   MENU: {
@@ -27,13 +37,14 @@ export const AI_JOB_KINDS = {
     sheet: 'SALES',
     done: 'AI 매출 진단이 끝났어요', doneBody: '매출이 바뀐 원인을 확인해 보세요.',
     failed: 'AI 매출 진단을 마치지 못했어요', failedBody: '금융 화면에서 다시 진단받아 주세요.',
-    link: () => '/finance#ai-sales-analysis',
+    link: (job, ok, entry) => salesSheetLink('diagnosis', entry),
   },
   SALES_ACTIONS: {
     sheet: 'SALES',
     done: 'AI 운영 제안이 도착했어요', doneBody: '매출 진단에 맞춘 운영 제안을 확인해 보세요.',
     failed: 'AI 운영 제안을 만들지 못했어요', failedBody: '금융 화면의 AI 매출 진단에서 다시 받아 주세요.',
-    link: () => '/finance#ai-sales-analysis',
+    // 실패면 첫 장을 연다. 둘째 장을 열면 실패한 작업을 모르는 카드가 운영 제안을 결과 없음으로 보고 새로 요청한다
+    link: (job, ok, entry) => salesSheetLink(ok ? 'actions' : 'diagnosis', entry),
   },
   // [발주 추천 받기] — 품목마다 작업이 따로 돈다. 성공이어도 제안 번호가 없으면 실패로 본다 (suggestionModel.jobView 와 같다)
   PURCHASE: {
