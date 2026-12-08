@@ -28,7 +28,7 @@ case "$MODE" in
     cd ../..                                         # docker-compose.yml 이 있는 곳
     [ -f .env ] && set -a && . ./.env && set +a
     run_sql() { docker compose exec -T postgres psql -v ON_ERROR_STOP=1 --single-transaction \
-                  -U "${DB_USER:-dev}" -d "${DB_NAME:-nansogong}" < "infra/demo-data/$1"; }
+                  -U "${DB_USER:-dev}" -d "${DB_NAME:-nansogong}" ${PSQL_ARGS:-} < "infra/demo-data/$1"; }
     ;;
   aws)
     ENV_FILE=/etc/nansogong/app.env
