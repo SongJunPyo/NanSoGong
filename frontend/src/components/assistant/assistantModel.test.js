@@ -132,3 +132,28 @@ test('AI 작업 완료 알림은 말풍선으로 열고, 화면을 옮겨도 닫
   state = assistantReducer(state, { type: 'ARRIVE', key: 'home2', pathname: '/' })
   assert.equal(state.isBubbleOpen, false)
 })
+
+test('AI 작업 진행 중 안내는 다른 말풍선을 가로막지 않고, 끝나면 완료 알림으로 바뀐다', () => {
+  let state = assistantReducer(home(), { type: 'WORKING' })
+  assert.equal(state.isBubbleOpen, true)
+  assert.equal(state.mode, 'working')
+  state = assistantReducer(state, { type: 'ARRIVE', key: 'menu', pathname: '/menu' })
+  assert.equal(state.mode, 'working')
+  assert.equal(state.isBubbleOpen, true)
+  state = assistantReducer(state, { type: 'NOTICE' })
+  assert.equal(state.mode, 'notice')
+  assert.equal(assistantReducer(state, { type: 'WORK_DONE' }).isBubbleOpen, true)
+  const picker = assistantReducer(home(), { type: 'OPEN', pathname: '/' })
+  assert.equal(assistantReducer(picker, { type: 'WORKING' }).mode, 'picker')
+  const closed = assistantReducer(assistantReducer(home(), { type: 'WORKING' }), { type: 'WORK_DONE' })
+  assert.equal(closed.isBubbleOpen, false)
+  assert.equal(assistantReducer(closed, { type: 'OPEN', pathname: '/', working: true }).mode, 'working')
+})
+
+test('AI 작업이 도는 동안에도 진행 중 안내의 [AI 기능 고르기]로 다섯 기능 선택을 연다', () => {
+  const working = assistantReducer(home(), { type: 'OPEN', pathname: '/', working: true })
+  const picker = assistantReducer(working, { type: 'PICKER' })
+  assert.equal(picker.isBubbleOpen, true)
+  assert.equal(picker.mode, 'picker')
+  assert.equal(assistantReducer(picker, { type: 'WORKING' }).mode, 'picker')   // 고르는 중에는 진행 중 안내가 끼어들지 않는다
+})
