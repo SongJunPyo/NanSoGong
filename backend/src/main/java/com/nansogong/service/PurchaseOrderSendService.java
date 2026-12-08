@@ -3,6 +3,7 @@ package com.nansogong.service;
 import com.nansogong.dto.ApprovalExecution;
 import com.nansogong.dto.PurchaseLookupResponse;
 import com.nansogong.dto.PurchaseOrderSendResponse;
+import com.nansogong.dto.PurchaseOrderSummaryResponse;
 import com.nansogong.dto.PurchaseSuggestStartRequest;
 import com.nansogong.model.ExecutionStatus;
 import com.nansogong.model.PurchaseOrderChannel;
@@ -326,6 +327,14 @@ public class PurchaseOrderSendService {
             }
             return view(purchaseOrderService.statusOf(storeId, purchaseOrderId), e);
         });
+    }
+
+    /** 발주 목록용 보내기 실행 상태. 보내기 전 API 거래처 발주(API · READY_TO_SEND)가 아니면 null. 매장 권한은 부르는 쪽이 확인했다 */
+    public ExecutionStatus sendStatusOf(Long storeId, PurchaseOrderSummaryResponse order) {
+        if (order.orderMethod() != PurchaseOrderChannel.API || order.status() != PurchaseOrderStatus.READY_TO_SEND) {
+            return null;
+        }
+        return approvalService.purchaseOrderSendOf(storeId, order.id()).map(ApprovalExecution::status).orElse(null);
     }
 
     private ApprovalExecution execution(Long storeId, Long purchaseOrderId) {
