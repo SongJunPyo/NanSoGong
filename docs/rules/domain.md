@@ -484,9 +484,10 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
    - 같은 결정을 다시 보내면 연동 거래처는 업무 키 발주, 쇼핑몰은 그 승인의 주문 대기 줄이 있는 발주를 돌려준다.
 5. **수정** `POST …/edits` `{ candidates[{ candidateId, qty }], reason, reasonText }`: 보낸 후보만 남기고 수량을 바꾼 새 버전(`OWNER_EDITED` · `PENDING`, 부모 = 고친 버전)을 201 로 준다. 이전 결정 전 버전은 `SUPERSEDED`.
    - 상품 · 쇼핑몰은 바꿀 수 없다 (다시 조회해야 해서 재생성으로). 상품 · 가격 · 배송비 · 도착일 · 후보 번호는 그대로, 줄 금액 · 총액은 서버가 다시 계산하고 총액 순으로 다시 놓는다 (첫 후보 = 가장 싼 후보). 대안 추천 받기 버전(`OWNER_REQUESTED` 대안이 있음)은 주 거래처 줄을 맨 앞에 두고 대안만 총액 순으로 놓는다 (#615). 수량 = ⌈필요량 ÷ 상품 1개 양⌉ 규칙은 보지 않는다.
+   - 요약: 단골 가게 줄만 남은 제안은 고친 수량 · 금액으로 다시 만든다 ("○○에 5팩 주문 (예상 …원)"). 가게 이름 · 구매 단위는 지금 품목 정보에서 읽고, 품목이 사용 중지됐거나 주 거래처가 그 단골 가게(`MANUAL`)가 아니거나 상품 1개 양(`packSize`)이 제안 때와 다르면 요약을 비운다. 그 밖의 제안은 AI 요약(대안 개수 · 가장 싼 대안)이라, 수정으로 대안 개수나 가장 싼 대안의 가게(쇼핑몰)가 바뀌면 요약을 비우고 아니면 그대로 둔다.
    - 400: 추천안에 없는 후보 · 같은 후보 두 번 · 바뀐 것 없음 · 후보 0개 · 수량 1 미만 · `OTHER` 인데 `reasonText` 없음. 409: 최신 · 검토 대기 · 보류가 아님, AI 재추천 중, 같은 업무에 승인 버전 있음, 예전 모양 payload.
    - 이유 `reason`: `RECIPE_USAGE`(레시피 사용량) · `STOCK_SITUATION`(재고 상황) · `SUPPLIER`(발주처) · `OTHER`(기타). `change_reason` = `코드` 또는 `코드: 설명`(설명 400자). 구현-6-9 보정 재료다.
-   - `evidence` 는 AI 근거(`need` · `dropped` · `validation`)를 그대로 두고 `ownerEdit = { baseSuggestionId, removedCandidateIds, changed[{ candidateId, fromQty, toQty }] }` 를 더한다. 제목 · 요약은 그대로 둔다.
+   - `evidence` 는 AI 근거(`need` · `dropped` · `validation`)를 그대로 두고 `ownerEdit = { baseSuggestionId, removedCandidateIds, changed[{ candidateId, fromQty, toQty }] }` 를 더한다. 제목은 그대로 둔다 (요약은 위 규칙).
 6. **재생성** `POST …/regenerations` (본문 없음): 그 추천안의 품목(`payload.itemId`) · 주 거래처(`designated.supplierId`)로 [발주 제안](#발주-제안) 작업을 **같은 업무 키**로 다시 시작한다 (202). `request_params` 에 `baseSuggestionId` 가 더 들어가고, 저장되면 새 버전은 `REGENERATE_REQUESTED` · 부모 = 이 추천안이다. 최신 · 검토 대기 · 보완 필요 · 보류가 아니거나, 지금 그 품목 업무 키(마지막 결정 이후)가 아니거나, 예전 모양 payload 거나, AI 작업이 진행 중이면 409. 작업을 시작하기 전에 맥락(`PurchasePlanService.context`)을 먼저 확인해, 거래처가 없어졌거나 `MANUAL` 로 바뀌었거나 품목의 주 거래처가 바뀌었거나 사용 중지됐으면 409 로 바로 알린다.
 7. 예) 데모 매장 1 우유 추천안(주 거래처 새벽곳간, 후보 `C1` 새벽곳간 무항생제 우유 1L 90개 = 244,200원) → 75개로 수정(`STOCK_SITUATION`) → 새 버전 204,000원(75 × 2,680 + 배송 3,000) → `C1` 승인 → 새벽곳간 주문 대기에 우유 75개 줄로 들어간다. 거래처로 등록하지 않은 제휴몰 후보(`C1` 한바구니)를 승인하면 거래처 "한바구니"(`DISCOVERED` · `BROWSER`)가 생기고 한바구니 주문 대기에 줄로 들어간다.
 

@@ -205,7 +205,7 @@ public class PurchaseSuggestService {
         @SuppressWarnings("unchecked")
         Map<String, Object> payloadMap = jsonMapper.convertValue(edited, Map.class);
         return agentSuggestionService.saveOwnerEdit(storeId, suggestionId, SuggestionType.PURCHASE, base.title(),
-                base.summary(), payloadMap, evidence, changeReason);
+                editedSummary(storeId, base, payload, edited), payloadMap, evidence, changeReason);
     }
 
     /**
@@ -308,11 +308,45 @@ public class PurchaseSuggestService {
         PurchaseSuggestionPayload payload = manualPayload(need, lastUnitPrice, LocalDate.now(KST));
         @SuppressWarnings("unchecked")
         Map<String, Object> payloadMap = jsonMapper.convertValue(payload, Map.class);
-        PurchaseSuggestionPayload.Candidate line = payload.candidates().getFirst();
-        String summary = need.supplierName() + "에 " + line.qty() + (need.purchaseUnit() == null ? "개" : need.purchaseUnit()) + " 주문"
+        return agentSuggestionService.saveBySystem(storeId, key, SuggestionType.PURCHASE, need.name() + " 발주",
+                manualSummary(need, payload.candidates().getFirst()), payloadMap, manualEvidence(need, lastUnitPrice), baseSuggestionId);
+    }
+
+    /** 단골 가게 제안 요약. 예) 다온베이커리포장에 5개 주문 (예상 32000원) */
+    private static String manualSummary(PurchaseNeedResponse need, PurchaseSuggestionPayload.Candidate line) {
+        return need.supplierName() + "에 " + line.qty() + (need.purchaseUnit() == null ? "개" : need.purchaseUnit()) + " 주문"
                 + (line.totalAmount() == null ? " (산 적이 없어 금액은 주문 뒤 입력)" : " (예상 " + line.totalAmount().setScale(0, RoundingMode.HALF_UP).toPlainString() + "원)");
-        return agentSuggestionService.saveBySystem(storeId, key, SuggestionType.PURCHASE, need.name() + " 발주", summary,
-                payloadMap, manualEvidence(need, lastUnitPrice), baseSuggestionId);
+    }
+
+    /**
+     * 사장님 수정본의 요약. 단골 가게 줄만 남은 제안은 요약에 수량 · 금액이 있으므로 고친 값으로 다시 만든다.
+     * 품목이 사용 중지됐거나, 주 거래처가 그 단골 가게가 아니게 됐거나, 상품 1개 양이 바뀌어 가게 이름 · 단위를 믿을 수 없으면
+     * 옛 수량이 남지 않게 null.
+     * 그 밖의 제안은 AI 요약이다: 대안 개수와 첫 대안(가장 싼 곳 · 추천)을 적으므로, 수정으로 둘 중 하나가 바뀌면 null, 아니면 그대로 둔다.
+     */
+    private String editedSummary(Long storeId, AgentSuggestionResponse base, PurchaseSuggestionPayload before,
+                                 PurchaseSuggestionPayload edited) {
+        if (edited.hasManualLine() && !edited.hasAlternative()) {
+            PurchaseSuggestionPayload.Candidate line = edited.candidates().getFirst();
+            return purchaseNeedService.needsOf(storeId, List.of(edited.itemId())).stream()
+                    .filter(need -> line.supplierId().equals(need.supplierId()) && need.orderChannel() == PurchaseOrderChannel.MANUAL
+                            && need.packSize() != null && need.packSize().compareTo(line.unitsPerOrder()) == 0)
+                    .findFirst().map(need -> manualSummary(need, line)).orElse(null);
+        }
+        List<PurchaseSuggestionPayload.Candidate> was = alternatives(before);
+        List<PurchaseSuggestionPayload.Candidate> now = alternatives(edited);
+        // 요약은 첫 대안의 가게(쇼핑몰) 이름을 적으므로 후보 번호가 아니라 가게로 비교한다
+        boolean same = was.size() == now.size() && (now.isEmpty()
+                || Objects.equals(was.getFirst().supplierId(), now.getFirst().supplierId())
+                && Objects.equals(was.getFirst().mallKey(), now.getFirst().mallKey()));
+        return same ? base.summary() : null;
+    }
+
+    /** 대안 후보를 총액 순으로 (같으면 원래 순서). 첫 번째 = 요약이 가리키는 가장 싼 대안 */
+    private static List<PurchaseSuggestionPayload.Candidate> alternatives(PurchaseSuggestionPayload payload) {
+        return payload.candidates().stream().filter(c -> c.alternative() != null)
+                .sorted(Comparator.comparing(PurchaseSuggestionPayload.Candidate::totalAmount, Comparator.nullsLast(Comparator.naturalOrder())))
+                .toList();
     }
 
     /**

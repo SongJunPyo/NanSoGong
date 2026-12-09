@@ -10,6 +10,7 @@ import { useAuthStore } from '@/store/useAuthStore'
 import { Toaster } from '@/components/ui/toast'
 import { OfflineBanner } from '@/components/common/OfflineBanner'
 import UiShowcasePage from '@/components/common/UiShowcasePage'
+import ScreenErrorBoundary from '@/components/common/ScreenErrorBoundary'
 
 // 예시 id — 화면 목록에서 바로 열어 볼 때 쓴다
 const sampleId = (path) =>
@@ -87,7 +88,7 @@ function RememberScreens() {
 }
 
 function AppLayout() {
-  const { pathname } = useLocation()
+  const { pathname, key } = useLocation()
   const token = useAuthStore((state) => state.accessToken)
   // 가입·초기 설정·잠금 화면은 하단 메뉴와 도우미를 표시하지 않는다.
   const accountScreen = ['/login', '/signup', '/find-password', '/onboarding', '/lock'].some(
@@ -98,6 +99,7 @@ function AppLayout() {
     <div className="mobile-app-frame">
       {!accountScreen && <DesktopNav />}
       <div className="relative min-h-dvh min-w-0 flex-1 bg-white">
+        <ScreenErrorBoundary resetKey={key}>
         <Suspense fallback={<main role="status" className="p-8 text-label text-ink-sub">화면을 불러오는 중이에요.</main>}>
           <Routes>
           {ROUTES.map(([figma, path, Page]) => (
@@ -109,6 +111,7 @@ function AppLayout() {
           <Route path="*" element={<Navigate to={token ? '/' : '/login'} replace />} />
           </Routes>
         </Suspense>
+        </ScreenErrorBoundary>
       </div>
     </div>
   )

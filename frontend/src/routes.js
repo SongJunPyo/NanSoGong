@@ -10,7 +10,6 @@ import ConnectAuthPage from '@/features/integration/pages/ConnectAuthPage'
 import InitialStockPage from '@/features/integration/pages/InitialStockPage'
 import RecipeConnectPage from '@/features/integration/pages/RecipeConnectPage'
 import HomePage from '@/features/home/pages/HomePage'
-import ScheduleNewPage from '@/features/home/pages/ScheduleNewPage'
 import HomeCalmPage from '@/features/home/pages/HomeCalmPage'
 import WeatherPage from '@/features/weather/pages/WeatherPage'
 import SuggestionsPage from '@/features/home/pages/SuggestionsPage'
@@ -89,7 +88,6 @@ export const ROUTES = [
   ['05 초기 재고 입력', '/onboarding/stock', InitialStockPage, 'UF-04'],
   ['06 레시피·POS 메뉴 연결', '/onboarding/recipe', RecipeConnectPage, 'UF-04'],
   ['11 홈', '/', HomePage, 'UF-05'],
-  ['11-1 운영 일정 등록', '/schedule/new', ScheduleNewPage, 'UF-05'],
   ['11-2 홈 (긴급한 일 없음)', '/home/calm', HomeCalmPage, 'UF-05'],
   ['12 날씨·수요 예측', '/weather', WeatherPage, 'UF-05'],
   ['13 AI 운영 제안', '/suggestions', SuggestionsPage, 'UF-06'],

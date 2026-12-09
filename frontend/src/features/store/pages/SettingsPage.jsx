@@ -56,7 +56,6 @@ export default function SettingsPage() {
       </Group>
       <Group title="운영">
         <ListRow title="알림 설정" to="/settings/notifications" />
-        <ListRow title="운영 일정 관리" to="/schedule/new" />
       </Group>
       <Group title="환경설정">
         <div className="[&_.text-ink]:text-ink-sub">
