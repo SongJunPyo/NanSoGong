@@ -282,8 +282,11 @@ public class InventoryPolicyService {
                 // 목표 확보 수량 · 날별 예상 소모는 부족 기준과 따로 계산한다: 목표를 못 구해도 부족 기준은 정한다.
                 // 예측이 빈 날은 부족 기준과 같은 채울 값으로 메운다 (신메뉴가 하루 예상 판매량만으로 부족이 되면 목표도 있어야 한다)
                 Result target = InventoryPolicyCalculator.calculate(usage, targetForecasts, from, leadTime, item.getOrderCycleDays(), at);
+                // 근거에는 목표 기간(L + R일) 안에서 실제로 채운 날이 있는 메뉴만 남긴다 (14일째만 빈 메뉴는 목표를 실제 예측으로 구했다)
+                int targetDays = leadTime + item.getOrderCycleDays();
                 List<Long> targetFilled = usage.entrySet().stream()
-                        .filter(e -> e.getValue() != null && e.getValue().signum() > 0 && fills.containsKey(e.getKey()))
+                        .filter(e -> e.getValue() != null && e.getValue().signum() > 0 && fills.containsKey(e.getKey())
+                                && hasGap(forecastsByMenu.getOrDefault(e.getKey(), Map.of()), from, targetDays))
                         .map(Map.Entry::getKey).sorted().toList();
                 if (!targetFilled.isEmpty()) {
                     basis.put("targetFilledMenus", targetFilled);
@@ -388,15 +391,29 @@ public class InventoryPolicyService {
             DailyForecast filled = new DailyForecast(qty, qty);
             Map<LocalDate, DailyForecast> byDay = new HashMap<>(forecastsByMenu.getOrDefault(menuId, Map.of()));
             for (int i = 0; i < days; i++) {
-                DailyForecast f = byDay.get(from.plusDays(i));
-                if (f == null || f.predictedQty() == null || f.predictedQty().signum() < 0
-                        || f.upperQty() == null || f.upperQty().signum() < 0) {
+                if (!usable(byDay.get(from.plusDays(i)))) {
                     byDay.put(from.plusDays(i), filled);
                 }
             }
             result.put(menuId, byDay);
         });
         return result;
+    }
+
+    /** 오늘부터 days 일 중 쓸 수 있는 예측이 없는 날이 있는가 (= {@link #filledForecasts} 가 그 기간에 채운 날이 있다) */
+    private static boolean hasGap(Map<LocalDate, DailyForecast> forecasts, LocalDate from, int days) {
+        for (int i = 0; i < days; i++) {
+            if (!usable(forecasts.get(from.plusDays(i)))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 목표 계산이 쓸 수 있는 하루 예측: 예측 · 상한이 모두 있고 0 이상 (InventoryPolicyCalculator 와 같은 조건) */
+    private static boolean usable(DailyForecast f) {
+        return f != null && f.predictedQty() != null && f.predictedQty().signum() >= 0
+                && f.upperQty() != null && f.upperQty().signum() >= 0;
     }
 
     /**
