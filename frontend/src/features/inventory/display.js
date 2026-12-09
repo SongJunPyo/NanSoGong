@@ -47,7 +47,7 @@ export function policyAction(row) {
 export const STOCK_TABS = [
   { key: 'all', label: '전체', statuses: [] },
   { key: 'shortage', label: '부족', statuses: ['SHORTAGE'] },
-  { key: 'check', label: '확인 필요', statuses: ['CHECK_NEEDED', 'NO_THRESHOLD'] },
+  { key: 'check', label: '확인 필요', statuses: ['CHECK_NEEDED', 'NOT_INITIALIZED', 'NO_THRESHOLD'] },
   { key: 'enough', label: '여유', statuses: ['ENOUGH'] },
 ]
 
