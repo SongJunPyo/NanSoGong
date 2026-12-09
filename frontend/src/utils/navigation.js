@@ -8,6 +8,7 @@ const PARENT_OVERRIDES = {
   '/corrections/new': '/receiving',
   '/corrections/:id': '/receiving', // 정정 요청을 마친 뒤 ← 가 작성 화면으로 돌아가지 않게
   '/promotions/coupons/:id': '/benefits/performance',
+  '/settings/integrations/malls': '/settings', // 주소는 POS 연동(/settings/integrations) 아래지만 설정의 같은 층 메뉴
 }
 // 같은 화면을 여는 두 주소: 하단 탭이 쓰는 주소로 맞춘다
 const SAME_SCREEN = { '/sales': '/finance', '/promotions': '/benefits' }

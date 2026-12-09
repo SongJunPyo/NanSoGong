@@ -99,6 +99,19 @@ test('같은 화면의 두 주소는 하단 탭 주소로, 주소로 알 수 없
   assert.equal(parentPath('/receiving', routePaths), '/orders')
   assert.equal(parentPath('/corrections/new', routePaths), '/receiving')
   assert.equal(parentPath('/corrections/c1', routePaths), '/receiving')
+  assert.equal(parentPath('/settings/integrations/malls', routePaths), '/settings')
+  assert.equal(parentPath('/settings/integrations', routePaths), '/settings')
+})
+
+test('설정에서 외부 쇼핑몰 연동에 들어갔다 ← 하면 POS 연동이 아니라 설정으로 돌아간다', () => {
+  const at = (key, pathname) => ({ key, pathname })
+  rememberScreen('POP', at('s7', '/settings'), at('s7', '/settings'), routePaths)
+  rememberScreen('PUSH', at('s7', '/settings'), at('m7', '/settings/integrations/malls'), routePaths)
+  assert.equal(backTargetFor('m7'), -1)
+  // 발주 화면의 '쇼핑몰 다시 연결'로 들어왔으면 설정으로 간다
+  rememberScreen('POP', at('o8', '/orders/queue'), at('o8', '/orders/queue'), routePaths)
+  rememberScreen('PUSH', at('o8', '/orders/queue'), at('m8', '/settings/integrations/malls'), routePaths)
+  assert.equal(backTargetFor('m8'), '/settings')
 })
 
 test('정정 요청을 마치고 진행 화면에 오면 ← 는 작성 화면이 아니라 입고 확인으로', () => {
