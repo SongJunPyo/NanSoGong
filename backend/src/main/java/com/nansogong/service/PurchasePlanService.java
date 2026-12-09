@@ -61,13 +61,13 @@ public class PurchasePlanService {
      * 맥락: 품목의 주 거래처 · 제휴 쇼핑몰 · 필요량(맥락 때 다시 계산) · 구매 설정.
      * 거래처가 없어졌거나 온라인으로 확인할 수 없는 단골 가게(MANUAL)로 바뀌었으면 409. 품목의 주 거래처가 작업을 시작한 거래처가 아니게 됐거나
      * 품목이 사용 중지됐으면 409 (다시 발주 신청한다)
-     * alternatives = 단골 가게 "대안 탐색" 작업 (#423): 주 거래처가 단골 가게(MANUAL)여야 하고(아니면 409), 맥락의 supplier 는 그 가게다.
-     * 찾을 곳은 제휴몰(partnerMalls)뿐이다
+     * alternatives = "대안 추천 받기" 작업 (#423 · #615): 주 거래처는 단골 가게(MANUAL) · 쇼핑몰 모두 된다. 맥락의 supplier 는 그 주 거래처다.
+     * 단골 가게면 찾을 곳은 제휴몰(partnerMalls)뿐이고, 쇼핑몰이면 그 쇼핑몰 + 제휴몰이다
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PurchaseContextResponse context(Long storeId, Long supplierId, Collection<Long> itemIds, boolean alternatives) {
         Long itemId = singleItem(itemIds);
-        PurchaseSupplierResponse supplier = alternatives ? manualSupplier(storeId, supplierId) : onlineSupplier(storeId, supplierId);
+        PurchaseSupplierResponse supplier = alternatives ? alternativesSupplier(storeId, supplierId) : onlineSupplier(storeId, supplierId);
         if (!supplierId.equals(inventoryItemService.defaultSupplierIdsOf(storeId, List.of(itemId)).get(itemId))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "품목의 주 거래처가 바뀌었어요. 다시 발주 신청해 주세요");
         }
@@ -84,15 +84,15 @@ public class PurchasePlanService {
     /**
      * 상품 확인 (쇼핑몰의 주문 방식대로 조회 → 실행기 결과 모양). 트랜잭션 없이 외부 호출을 한다.
      * 쇼핑몰: supplierId · mallKey 가 둘 다 없거나 주 거래처 번호면 주 거래처, 맥락의 제휴몰이면 그 쇼핑몰 (등록한 제휴몰은 supplierId · mallKey 어느 쪽이든).
-     * 둘 다 있거나 맥락에 없는 쇼핑몰이면 400. 대안 탐색 작업(alternatives)은 제휴몰만 조회한다 (단골 가게는 온라인으로 조회할 수 없어 400)
+     * 둘 다 있거나 맥락에 없는 쇼핑몰이면 400. 단골 가게 대안 탐색 작업은 제휴몰만 조회한다 (단골 가게는 온라인으로 조회할 수 없어 400)
      */
     public PurchaseLookupResponse lookup(Long jobId, Long storeId, Long supplierId, boolean alternatives, PurchaseLookupRequest request) {
-        PurchaseSupplierResponse main = alternatives ? manualSupplier(storeId, supplierId) : onlineSupplier(storeId, supplierId);
+        PurchaseSupplierResponse main = alternatives ? alternativesSupplier(storeId, supplierId) : onlineSupplier(storeId, supplierId);
         if (request.supplierId() != null && request.mallKey() != null) {
             throw bad("supplierId 와 mallKey 중 하나만 보내 주세요");
         }
         if ((request.supplierId() == null && request.mallKey() == null) || supplierId.equals(request.supplierId())) {
-            if (alternatives) {
+            if (main.orderChannel() == PurchaseOrderChannel.MANUAL) {
                 throw bad("단골 가게는 온라인으로 조회할 수 없어요. 제휴 쇼핑몰을 정해 주세요");
             }
             return purchaseProductLookupService.lookup(jobId, storeId, PurchaseProductLookupService.shopKey(supplierId, null),
@@ -139,11 +139,12 @@ public class PurchasePlanService {
      * (Python 은 통과한 후보만 저장한다), 후보마다 줄 금액 · 총액이 Spring 계산과 같아야 한다. 아니면 400 (검증에 실패한 계획은 승인할 수 있는 제안이 되면 안 된다).
      * 부르는 쪽 트랜잭션에 묶인다.
      *
-     * 단골 가게 "대안 탐색" 작업(basePayload 있음, #423)은 Python 이 제휴몰 후보만 보낸다. 기준 제안의 단골 가게 줄을 뒤에 붙여 새 버전을 만든다
-     * (금액을 모르는 단골 가게 줄은 수정과 같이 뒤로. 기준에 있던 예전 제휴몰 후보는 새 결과로 바꾼다).
+     * "대안 추천 받기" 작업(basePayload 있음, #423 · #615)은 Python 이 대안 후보만 보낸다. 기준 제안의 주 거래처 줄(단골 가게 줄 또는 지정 상품)을
+     * C1 으로 앞에 붙이고 대안을 총액 순으로 C2 · C3 를 매긴 새 버전을 만든다.
      *
      * @param basePayload 대안 탐색 작업이면 기준 제안의 payload (최신 · 결정 전인지는 부르는 쪽이 확인했다), 아니면 null
-     * @return 저장할 payload: 후보를 Spring 이 계산한 totalAmount 오름차순으로 다시 놓고(같으면 Python 이 보낸 순서) 후보 번호(C1, C2 …)를 붙인 것
+     * @return 저장할 payload: 후보를 Spring 이 계산한 totalAmount 오름차순으로 다시 놓고(같으면 Python 이 보낸 순서) 후보 번호(C1, C2 …)를 붙인 것.
+     *         대안 추천 받기면 기준의 주 거래처 줄이 C1
      */
     @Transactional(readOnly = true)
     public Map<String, Object> checkSuggestion(Long jobId, Long storeId, Long supplierId, Collection<Long> itemIds, Map<String, Object> payload,
@@ -186,16 +187,15 @@ public class PurchasePlanService {
         PurchasePlanValidator.Inputs shops = new PurchasePlanValidator.Inputs(supplierId, context.item(), context.partnerMalls(), Map.of(), null, alternatives);
         List<PurchaseSuggestionPayload.Candidate> sorted = new ArrayList<>(candidates);
         sorted.sort(Comparator.comparing(PurchaseSuggestionPayload.Candidate::totalAmount));   // 안정 정렬: 같으면 보낸 순서
-        PurchaseSuggestionPayload.Candidate manualLine = alternatives ? manualLineOf(basePayload, parsed, supplierId) : null;
+        PurchaseSuggestionPayload.Candidate baseLine = alternatives ? baseLineOf(basePayload, parsed, supplierId) : null;
         List<PurchaseSuggestionPayload.Candidate> numbered = new ArrayList<>();
-        for (int i = 0; i < sorted.size(); i++) {
-            PurchaseSuggestionPayload.Candidate c = sorted.get(i);
-            numbered.add(new PurchaseSuggestionPayload.Candidate("C" + (i + 1), c.supplierId(), c.mallKey(), c.productRef(), c.productName(),
+        if (baseLine != null) {
+            numbered.add(baseLine.withCandidateId("C1"));
+        }
+        for (PurchaseSuggestionPayload.Candidate c : sorted) {
+            numbered.add(new PurchaseSuggestionPayload.Candidate("C" + (numbered.size() + 1), c.supplierId(), c.mallKey(), c.productRef(), c.productName(),
                     c.optionId(), optionNameOf(jobId, shops.shopOf(c.toPlanCandidate()), c), c.sellerName(), c.qty(), c.unitsPerOrder(), c.unitPrice(), c.shippingFee(), c.expectedArrival(),
                     c.checkedAt(), c.alternative(), c.lineAmount(), c.totalAmount()));
-        }
-        if (manualLine != null) {
-            numbered.add(manualLine.withCandidateId("C" + (numbered.size() + 1)));
         }
         @SuppressWarnings("unchecked")
         Map<String, Object> normalized = jsonMapper.convertValue(
@@ -246,10 +246,10 @@ public class PurchasePlanService {
     }
 
     /**
-     * 대안 탐색 기준 제안의 단골 가게 줄 (수량은 사장님이 고친 값 그대로). 기준이 그 가게의 단골 가게 제안(MANUAL_SUPPLIER · 같은 품목 ·
-     * 단골 가게 줄 하나)이 아니면 409
+     * 대안 추천 받기 기준 제안의 주 거래처 줄 (수량은 사장님이 고친 값 그대로, #423 · #615). 기준이 이 작업과 같은 품목 · 같은 지정 상품 확인 결과이고
+     * 대안이 아닌 줄이 정확히 하나여야 한다: 단골 가게면 그 가게의 단골 가게 줄, 쇼핑몰이면 그 거래처의 지정 상품. 아니면 409
      */
-    private PurchaseSuggestionPayload.Candidate manualLineOf(Map<String, Object> basePayload, PurchaseSuggestionPayload parsed, Long supplierId) {
+    private PurchaseSuggestionPayload.Candidate baseLineOf(Map<String, Object> basePayload, PurchaseSuggestionPayload parsed, Long supplierId) {
         PurchaseSuggestionPayload base;
         try {
             base = jsonMapper.convertValue(basePayload, PurchaseSuggestionPayload.class);
@@ -257,22 +257,25 @@ public class PurchasePlanService {
             base = null;
         }
         List<PurchaseSuggestionPayload.Candidate> lines = base == null ? List.of()
-                : base.candidates().stream().filter(PurchaseSuggestionPayload.Candidate::isManualLine).toList();
-        if (base == null || base.designated().outcome() != PurchaseDesignatedOutcome.MANUAL_SUPPLIER || !base.itemId().equals(parsed.itemId())
-                || !supplierId.equals(base.designated().supplierId()) || lines.size() != 1) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "대안 탐색 기준이 이 단골 가게의 발주 제안이 아니에요");
+                : base.candidates().stream().filter(c -> c.alternative() == null).toList();
+        boolean sameBase = base != null && lines.size() == 1 && base.itemId().equals(parsed.itemId())
+                && base.designated().equals(parsed.designated()) && supplierId.equals(base.designated().supplierId())
+                && supplierId.equals(lines.getFirst().supplierId());
+        PurchaseSuggestionPayload.Candidate line = sameBase ? lines.getFirst() : null;
+        boolean fits = line != null && (base.designated().outcome() == PurchaseDesignatedOutcome.MANUAL_SUPPLIER
+                ? line.isManualLine()
+                : base.designated().outcome() == PurchaseDesignatedOutcome.OK && line.productRef().equals(base.designated().productRef()));
+        if (!fits) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "대안 탐색 기준이 이 품목의 주 거래처 추천이 아니에요");
         }
-        return lines.getFirst();
+        return line;
     }
 
-    /** 이 매장의 거래처이고 단골 가게(MANUAL)여야 한다 (대안 탐색 작업). 아니면 409 */
-    private PurchaseSupplierResponse manualSupplier(Long storeId, Long supplierId) {
+    /** 대안 추천 받기 작업의 주 거래처: 이 매장의 거래처이고 주문 방식이 있어야 한다 (단골 가게 · 쇼핑몰 모두). 아니면 409 */
+    private PurchaseSupplierResponse alternativesSupplier(Long storeId, Long supplierId) {
         PurchaseSupplierResponse supplier = purchaseSupplierService.getSuppliersByIds(storeId, List.of(supplierId)).get(supplierId);
-        if (supplier == null) {
+        if (supplier == null || supplier.orderChannel() == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "발주 제안 거래처를 찾을 수 없어요");
-        }
-        if (supplier.orderChannel() != PurchaseOrderChannel.MANUAL) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "대안 탐색은 단골 가게 거래처 품목만 할 수 있어요");
         }
         return supplier;
     }
