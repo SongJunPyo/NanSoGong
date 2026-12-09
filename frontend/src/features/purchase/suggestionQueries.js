@@ -191,6 +191,23 @@ export function useConfirmReceipt() {
   })
 }
 
+/** 안 온 수량 정리 { purchaseOrderId, lineId, reason }. 정리한 수량은 입고 예정에서 빠져 발주 필요량에 다시 잡힌다 */
+export function useCloseLine() {
+  const scope = useScope()
+  const refresh = useRefresh(scope)
+  return useMutation({
+    mutationFn: ({ purchaseOrderId, lineId, reason }) => purchaseApi.closeLine(scope.storeId, purchaseOrderId, lineId, reason),
+    onSettled: refresh,
+  })
+}
+
+/** 발주 취소 (기록에서만). 입고 예정에서 빠진다 */
+export function useCancelOrder() {
+  const scope = useScope()
+  const refresh = useRefresh(scope)
+  return useMutation({ mutationFn: (purchaseOrderId) => purchaseApi.cancelOrder(scope.storeId, purchaseOrderId), onSettled: refresh })
+}
+
 /** 결제만 남은 주문서 목록 */
 export function useAwaitingPayments() {
   const scope = useScope()

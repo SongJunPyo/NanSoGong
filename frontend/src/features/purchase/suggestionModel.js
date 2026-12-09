@@ -316,9 +316,28 @@ export const receivableLines = (order) => (order?.lines ?? []).filter((line) => 
 
 const RECEIVABLE = ['REQUESTED', 'ACCEPTED', 'SHIPPING', 'PARTIALLY_RECEIVED']
 
-/** 입고 확인을 열 수 있는 발주: 주문이 들어갔고 받을 줄이 남음. 쇼핑몰 주문은 결제 확인(PAID) 뒤에만 (주문서만 만든 발주는 아직 주문 전) */
-export const canReceive = (order) =>
-  RECEIVABLE.includes(order?.status) && (order.orderMethod !== 'BROWSER' || order.paymentStatus === 'PAID') && receivableLines(order).length > 0
+/** 주문이 들어간 발주 (보내기 전 · 결과 확인 필요 · 끝난 발주 제외). 쇼핑몰 주문은 결제 확인(PAID) 뒤에만 (주문서만 만든 발주는 아직 주문 전) */
+const isPlaced = (order) => RECEIVABLE.includes(order?.status) && (order.orderMethod !== 'BROWSER' || order.paymentStatus === 'PAID')
+
+/** 입고 확인을 열 수 있는 발주: 주문이 들어갔고 받을 줄이 남음 */
+export const canReceive = (order) => isPlaced(order) && receivableLines(order).length > 0
+
+// ---- 안 온 수량 정리 · 발주 취소 (#244): 발주 상세(26) ----
+
+/** 안 온 수량 정리 이유 (기타는 직접 입력) */
+export const CLOSE_REASONS = ['품절', '거래처 사정', '다른 곳에서 샀음', '기타']
+
+/** 안 온 수량을 정리할 수 있는 줄: 주문이 들어간 발주의 아직 다 받지 않은 줄 (결과 확인 필요 발주는 서버 409 — 실제로 오고 있을 수 있다) */
+export const canCloseLine = (order, line) => isPlaced(order) && ['ORDERED', 'ACCEPTED', 'PARTIALLY_RECEIVED'].includes(line?.lineStatus)
+
+/**
+ * 발주를 취소할 수 있는지: 직접 주문(단골 가게 · MANUAL) 또는 보내기 전 발주이고, 아무것도 안 왔고, 끝나지 않음.
+ * 이미 보낸 쇼핑몰 주문은 서버 400 (쇼핑몰에서 취소한 뒤 안 온 수량을 정리한다)
+ */
+export const canCancel = (order) =>
+  ['READY_TO_SEND', ...RECEIVABLE].includes(order?.status)
+  && (order.orderMethod === 'MANUAL' || order.status === 'READY_TO_SEND')
+  && (order.lines ?? []).every((line) => Number(line.arrivedQty) === 0)
 
 // ---- 단골 가게 발주 (#423): 승인 → 연락 시트(전화 · 문자) → 주문 결과 입력 ----
 
@@ -376,7 +395,7 @@ export function manualResultBody(lines, inputs, shippingFee) {
     if (qty > 0 && (unitPrice === '' || unitPrice === null || !(Number(unitPrice) >= 0))) throw new Error(`${line.itemName} 단가를 입력해 주세요`)
     return { purchaseOrderItemId: line.lineId, qty, unitPrice: qty > 0 ? Number(unitPrice) : null }
   })
-  if (items.every((item) => item.qty === 0)) throw new Error('주문한 품목이 없어요. 주문하지 않았으면 발주를 취소해 주세요')
+  if (items.every((item) => item.qty === 0)) throw new Error('주문한 품목이 없어요. 주문하지 않았으면 닫고 주문 대기에서 품목을 빼 주세요')
   if (shippingFee !== '' && shippingFee !== null && !(Number(shippingFee) >= 0)) throw new Error('배송비는 0 이상으로 입력해 주세요')
   return { items, shippingFee: shippingFee === '' || shippingFee === null ? null : Number(shippingFee) }
 }

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ALT_REASON_TEXT, arrivalText, autoAlternativeNotice, canSearchAlternatives, candidateView, checkoutStateText, editLines, isManualCandidate, jobFailText, jobView, manualApproveText, manualLines,
-  manualResultBody, manualResultOverdue, manualResultTotal, manualSmsText, openSuggestionByItem, isListedOrder, orderView, queueSummary, canReceive, receivableLines, skipText, smsHref, startOutcome,
+  manualResultBody, manualResultOverdue, manualResultTotal, manualSmsText, openSuggestionByItem, isListedOrder, orderView, queueSummary, canReceive, receivableLines, canCancel, canCloseLine, skipText, smsHref, startOutcome,
 } from './suggestionModel.js'
 
 const C1 = {
@@ -272,4 +272,28 @@ test('입고 확인: 받을 줄이 남은 주문 들어간 발주만, 쇼핑몰�
   assert.equal(canReceive({ ...order, orderMethod: 'BROWSER', paymentStatus: 'PENDING' }), false) // 주문서만 만들고 결제 전
   assert.equal(canReceive({ ...order, orderMethod: 'BROWSER', paymentStatus: 'PAID' }), true)
   assert.equal(canReceive(undefined), false)
+})
+
+test('안 온 수량 정리: 주문 들어간 발주의 다 받지 않은 줄만', () => {
+  const order = { status: 'PARTIALLY_RECEIVED', orderMethod: 'MANUAL', paymentStatus: 'UNKNOWN' }
+  assert.equal(canCloseLine(order, { lineStatus: 'PARTIALLY_RECEIVED' }), true)
+  assert.equal(canCloseLine(order, { lineStatus: 'ORDERED' }), true)
+  assert.equal(canCloseLine(order, { lineStatus: 'RECEIVED' }), false)
+  assert.equal(canCloseLine(order, { lineStatus: 'CLOSED_REMAINING' }), false)
+  assert.equal(canCloseLine({ ...order, status: 'READY_TO_SEND' }, { lineStatus: 'ORDERED' }), false) // 보내기 전: 서버 409
+  assert.equal(canCloseLine({ ...order, status: 'NEEDS_CHECK' }, { lineStatus: 'ORDERED' }), false) // 결과 확인 필요: 서버 409
+  assert.equal(canCloseLine({ ...order, orderMethod: 'BROWSER', paymentStatus: 'PENDING' }, { lineStatus: 'ORDERED' }), false)
+  assert.equal(canCloseLine({ ...order, orderMethod: 'BROWSER', paymentStatus: 'PAID' }, { lineStatus: 'ORDERED' }), true)
+})
+
+test('발주 취소: 직접 주문 · 보내기 전, 아무것도 안 왔고 끝나지 않은 발주만', () => {
+  const lines = [{ arrivedQty: '0.000' }, { arrivedQty: 0 }]
+  const manual = { status: 'REQUESTED', orderMethod: 'MANUAL', lines }
+  assert.equal(canCancel(manual), true)
+  assert.equal(canCancel({ ...manual, lines: [{ arrivedQty: '1.000' }] }), false) // 도착한 수량 있음: 서버 409
+  assert.equal(canCancel({ ...manual, status: 'RECEIVED' }), false)
+  assert.equal(canCancel({ ...manual, status: 'CANCELED' }), false)
+  assert.equal(canCancel({ ...manual, status: 'NEEDS_CHECK' }), false)
+  assert.equal(canCancel({ ...manual, orderMethod: 'BROWSER' }), false) // 이미 보낸 쇼핑몰 주문: 서버 400
+  assert.equal(canCancel({ ...manual, orderMethod: 'BROWSER', status: 'READY_TO_SEND' }), true)
 })
