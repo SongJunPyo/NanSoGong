@@ -54,6 +54,12 @@ export function createPurchaseApi(request) {
     /** 수량 고치기: 남길 후보와 수량 + 이유(RECIPE_USAGE · STOCK_SITUATION · SUPPLIER · OTHER, OTHER 면 reasonText) → 새 버전 */
     editSuggestion: (storeId, suggestionId, { candidates, reason, reasonText = null }) =>
       request(`${orders(storeId)}/suggestions/${encodeURIComponent(suggestionId)}/edits`, json('POST', { candidates, reason, reasonText })),
+    /**
+     * 다시 추천받기 (`POST …/purchase-orders/suggestions/{id}/regenerations`). 같은 품목 · 주 거래처로 다시 찾아 새 버전을 만든다.
+     * 202 AI 작업 { jobId, … } · 단골 가게는 AI 없이 201 새 제안 { suggestionId, … }. 작업 중 · 지난 버전 · 결정한 제안이면 409
+     */
+    regenerateSuggestion: (storeId, suggestionId) =>
+      request(`${orders(storeId)}/suggestions/${encodeURIComponent(suggestionId)}/regenerations`, { method: 'POST' }),
     /** 승인(candidateId 필수) · 보류 · 반려 */
     decideSuggestion: (storeId, suggestionId, { decision, candidateId = null, reason = null }) =>
       request(`${orders(storeId)}/suggestions/${encodeURIComponent(suggestionId)}/decisions`, json('POST', { decision, reason, candidateId })),
@@ -83,6 +89,19 @@ export function createPurchaseApi(request) {
     getAwaitingPayments: (storeId, { signal } = {}) => request(`${orders(storeId)}/checkouts`, { signal }),
     /** 발주 상세 (checkout · paymentStatus 포함) */
     getOrder: (storeId, purchaseOrderId, { signal } = {}) => request(`${orders(storeId)}/${encodeURIComponent(purchaseOrderId)}`, { signal }),
+    /**
+     * 입고 확정 (`POST …/purchase-orders/{id}/receipts`). 수량은 구매 단위. 정상 수량만 재고에 더한다.
+     * lines[{ purchaseOrderItemId, arrivedQty, normalQty, damagedQty, wrongQty, expiryDate }]
+     * key: 같은 key 는 응답을 못 받아 똑같이 다시 보낼 때만 쓴다 (내용이 다르면 409)
+     */
+    confirmReceipt: (storeId, purchaseOrderId, lines, key) =>
+      request(`${orders(storeId)}/${encodeURIComponent(purchaseOrderId)}/receipts`, { ...json('POST', { lines }), headers: { 'Idempotency-Key': key } }),
+    /** 안 온 수량 정리 (`POST …/{id}/lines/{lineId}/close`): 그 품목의 남은 수량을 더 받지 않는다. reason 필수 (255자). 응답은 발주 상세 */
+    closeLine: (storeId, purchaseOrderId, lineId, reason) =>
+      request(`${orders(storeId)}/${encodeURIComponent(purchaseOrderId)}/lines/${encodeURIComponent(lineId)}/close`, json('POST', { reason })),
+    /** 발주 취소 (`POST …/{id}/cancel`): 기록에서만 끝낸다 (실제 거래처 주문은 취소하지 않는다). reason 선택 (240자). 응답은 발주 상세 */
+    cancelOrder: (storeId, purchaseOrderId, reason = null) =>
+      request(`${orders(storeId)}/${encodeURIComponent(purchaseOrderId)}/cancel`, json('POST', { reason })),
     /**
      * 발주 목록 (`GET …/purchase-orders`, 최근 등록순 한 페이지). statuses 를 주면 그 상태만.
      * 응답 Page { content[{ id, supplierName, orderMethod, status, paymentStatus, totalAmount, expectedArrival, … }] }

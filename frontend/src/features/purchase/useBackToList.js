@@ -14,7 +14,8 @@ export const FROM_ORDERS = { fromList: true, fromOrders: true }
  *   목록에서 뒤로 가기를 눌렀을 때 발주 제안이 한 번 더 뜬다.
  *   발주 현황에서 왔으면(FROM_ORDERS) 뒤로 가기는 발주 현황으로 가고, '목록으로 돌아가기'는 지금 화면을 발주 제안으로 바꾼다
  *   다른 곳(품목 상세 · 알림 · 주소 직접 입력)에서 왔으면 지금 화면을 목록으로 바꾼다
- * @returns {{ fromList: boolean, state: object|null, backTo: string|undefined, goList: () => void }}
+ * @returns {{ fromList: boolean, state: object|null, backTo: string|number, goList: () => void }}
+ *   backTo: 헤더 ← 가 갈 곳. 목록 · 발주 현황에서 왔으면 -1 (온 화면으로 기록을 되돌린다)
  *   state: 다음 하위 화면으로 바꿔 넣을 때 그대로 넘긴다 (상세 → 주문 대기)
  */
 export function useBackToList() {
@@ -25,7 +26,7 @@ export function useBackToList() {
   return {
     fromList,
     state: fromList ? FROM_LIST : null,
-    backTo: fromList ? undefined : SUGGESTION_LIST,
+    backTo: fromList ? -1 : SUGGESTION_LIST,
     goList: () => (fromList && !fromOrders ? navigate(-1) : navigate(SUGGESTION_LIST, { replace: true })),
   }
 }

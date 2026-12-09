@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ALT_REASON_TEXT, arrivalText, canSearchAlternatives, candidateView, checkoutStateText, editLines, isManualCandidate, jobFailText, jobView, manualApproveText, manualLines,
-  manualResultBody, manualResultOverdue, manualResultTotal, manualSmsText, openSuggestionByItem, isListedOrder, orderView, queueSummary, skipText, smsHref, startOutcome,
+  ALT_REASON_TEXT, arrivalText, autoAlternativeNotice, canSearchAlternatives, candidateView, checkoutStateText, editLines, isManualCandidate, jobFailText, jobView, manualApproveText, manualLines,
+  manualResultBody, manualResultOverdue, manualResultTotal, manualSmsText, openSuggestionByItem, isListedOrder, orderView, queueSummary, canReceive, receivableLines, canCancel, canCloseLine, skipText, smsHref, startOutcome,
 } from './suggestionModel.js'
 
 const C1 = {
@@ -54,9 +54,21 @@ test('작업 진행 → 화면 상태', () => {
   assert.match(jobFailText('GENERATION_FAILED').title, /후보를 찾지 못했어요/)
   assert.match(jobFailText('TIMED_OUT').description, /오래 걸렸어요/)
   assert.match(jobFailText(null).title, /멈췄어요/)
-  // 대안 탐색(#423): 못 찾아도 단골 가게 제안은 남는다
-  assert.match(jobFailText('GENERATION_FAILED', { alternatives: true }).title, /제휴 쇼핑몰에서 대신 살 상품을 찾지 못했어요/)
-  assert.match(jobFailText('TIMED_OUT', { alternatives: true }).description, /단골 가게 제안은 그대로/)
+  // 대안 추천 받기: 못 찾아도 주 거래처 추천은 남는다
+  assert.equal(jobFailText('GENERATION_FAILED', { alternatives: true }).title, '대신 살 다른 상품을 찾지 못했어요')
+  assert.equal(jobFailText('TIMED_OUT', { alternatives: true }).title, '대신 살 곳을 찾다가 멈췄어요')
+  assert.match(jobFailText('TIMED_OUT', { alternatives: true }).description, /^주 거래처 추천은 그대로 있어요\./)
+  assert.doesNotMatch(jobFailText('GENERATION_FAILED', { alternatives: true }).description, /단골 가게/)
+  // 다시 추천받기 실패: [발주 추천 받기]는 같은 옛 추천을 주므로 원래 추천으로 돌려보낸다
+  assert.equal(jobFailText('GENERATION_FAILED', { regenerated: true }).title, '새로 살 수 있는 후보를 찾지 못했어요')
+  assert.match(jobFailText('TIMED_OUT', { regenerated: true }).description, /^원래 추천은 그대로 있어요\./)
+  // 조회 중단은 원인별로: 로그인 필요는 다시 연결 버튼, 조회 오류는 잠시 뒤 다시 (못 찾았다고 하지 않는다)
+  assert.equal(jobFailText('MALL_AUTH_REQUIRED').reconnect, true)
+  assert.match(jobFailText('MALL_AUTH_REQUIRED', { alternatives: true }).description, /^주 거래처 추천은 그대로 있어요\. 쇼핑몰 연결 화면에서 \[다시 연결\]/)
+  assert.match(jobFailText('MALL_AUTH_REQUIRED', { regenerated: true }).description, /^원래 추천은 그대로 있어요\./)
+  assert.equal(jobFailText('LOOKUP_FAILED', { alternatives: true }).title, '쇼핑몰 상품을 불러오지 못해 멈췄어요')
+  assert.equal(jobFailText('LOOKUP_FAILED').reconnect, undefined)
+  for (const code of ['MALL_AUTH_REQUIRED', 'LOOKUP_FAILED']) assert.doesNotMatch(jobFailText(code).title, /찾지 못했어요/)
 })
 
 test('후보 카드: 쇼핑몰 이름 · 금액 · 대안 사유', () => {
@@ -108,15 +120,47 @@ test('단골 가게 결과 미입력: 주문 대기를 만든 지 24시간이 �
   assert.equal(queueSummary([manual('2026-12-06T09:00:00Z'), manual('2026-12-08T02:00:00Z')], now).overdue, 1)
 })
 
-test('대안 탐색은 결정 전 단골 가게 제안에서 제휴몰 후보가 없을 때만 (#423)', () => {
+test('대안 추천 받기는 결정 전 주 거래처 추천(단골 가게 줄 · 지정 상품)에 대안이 없을 때만', () => {
   const manualLine = { candidateId: 'C1', supplierId: 7, productRef: null, qty: 3 }
+  const designatedLine = { ...C2, candidateId: 'C1', productRef: 'P-1001' }
+  const ownerRequested = { ...C1, candidateId: 'C2', alternative: { reason: 'OWNER_REQUESTED', designatedProductRef: 'P-1001' } }
   const suggestion = (status, candidates, outcome = 'MANUAL_SUPPLIER') => ({ status, payload: { designated: { outcome }, candidates } })
   assert.equal(canSearchAlternatives(suggestion('PENDING', [manualLine])), true)
   assert.equal(canSearchAlternatives(suggestion('ON_HOLD', [manualLine])), true)
   assert.equal(canSearchAlternatives(suggestion('APPROVED', [manualLine])), false)
   assert.equal(canSearchAlternatives(suggestion('PENDING', [C1, { ...manualLine, candidateId: 'C2' }])), false) // 이미 찾은 버전
-  assert.equal(canSearchAlternatives(suggestion('PENDING', [C2], 'OK')), false)
+  assert.equal(canSearchAlternatives(suggestion('PENDING', [designatedLine], 'OK')), true) // 쇼핑몰 주 거래처 지정 상품
+  assert.equal(canSearchAlternatives(suggestion('PENDING', [designatedLine, ownerRequested], 'OK')), false) // 이미 찾은 버전
+  assert.equal(canSearchAlternatives(suggestion('PENDING', [C1], 'OUT_OF_STOCK')), false) // 자동 대안 제안
+  assert.equal(canSearchAlternatives(suggestion('PENDING', [], 'OK')), false)
   assert.equal(canSearchAlternatives(null), false)
+})
+
+test('자동 대안 제안이면 설정한 상품에 무슨 일이 있었는지 알린다', () => {
+  const check = { productName: '하우스 블렌드 원두 1kg', price: 31000, inStock: false, expectedArrival: '2026-12-12', checkedAt: '2026-12-09T10:00:00+09:00' }
+  const auto = (outcome, designatedCheck, extra = {}) => ({
+    status: 'PENDING', evidence: designatedCheck ? { designatedCheck } : {}, ...extra,
+    payload: { designated: { supplierId: 3, productRef: 'P-1001', outcome }, candidates: [{ ...C1, alternative: { reason: outcome, designatedProductRef: 'P-1001' } }] },
+  })
+  const soldOut = autoAlternativeNotice(auto('OUT_OF_STOCK', check)).text
+  assert.match(soldOut, /'하우스 블렌드 원두 1kg'/)
+  assert.match(soldOut, /품절/)
+  assert.match(soldOut, /그래서 AI가 다른 상품을 대안으로 찾았어요/)
+  assert.match(soldOut, /이미 대안을 찾아 드려서 \[대안 추천 받기\]는 보이지 않아요\.$/)
+  assert.match(autoAlternativeNotice(auto('OUT_OF_STOCK', null)).text, /설정한 상품/)
+  assert.match(autoAlternativeNotice(auto('PRICE_LIMIT_EXCEEDED', check)).text, /31,000원으로 가격 기준을 넘었어요/)
+  assert.match(autoAlternativeNotice(auto('ARRIVAL_TOO_LATE', check)).text, /12월 12일에 와서 필요한 날보다 늦어요/)
+  assert.match(autoAlternativeNotice(auto('PRODUCT_NOT_FOUND', null)).text, /품목 수정에서 상품을 다시 골라 주세요/)
+  const none = { ...auto('NO_DESIGNATED_PRODUCT', null), payload: { designated: { supplierId: 3, productRef: null, outcome: 'NO_DESIGNATED_PRODUCT' }, candidates: [{ ...C1, alternative: { reason: 'NO_DESIGNATED_PRODUCT', designatedProductRef: null } }] } }
+  // 후보가 주 거래처가 아닌 쇼핑몰일 수 있어 쇼핑몰 이름을 쓰지 않는다
+  assert.match(autoAlternativeNotice(none).text, /^설정한 상품이 없어 AI가 찾은 상품이에요\./)
+  assert.equal(autoAlternativeNotice({ status: 'PENDING', payload: { designated: { outcome: 'OK' }, candidates: [C2] } }), null)
+  assert.equal(autoAlternativeNotice(null), null)
+})
+
+test('사장님이 요청한 대안은 그 사유로 보인다', () => {
+  const view = candidateView({ ...C1, alternative: { reason: 'OWNER_REQUESTED', designatedProductRef: 'P-1001' } })
+  assert.equal(view.altReason, '사장님이 요청해 찾은 대안이에요')
 })
 
 test('도착 예정일 문구', () => {
@@ -196,7 +240,7 @@ test('발주 현황 카드: 주문서 상태로 만드는 중 · 결제 대기 �
   assert.deepEqual([orderView({ ...row, checkoutState: 'CREATING' }).status, orderView({ ...row, checkoutState: 'CHECKING_PAYMENT' }).status], ['주문서 만드는 중', '결제 확인 중'])
   assert.equal(orderView({ ...row, checkoutState: 'CREATING' }).to, '/orders/checkout?order=2344')
   // 결제가 끝났거나 주문서 상태를 모르면 발주 상태 그대로 (결제 화면에 연결하지 않는다)
-  assert.deepEqual(orderView({ ...row, paymentStatus: 'PAID', checkoutState: 'PAID' }), { ...orderView(row), status: '주문 완료', tone: 'blue', to: null })
+  assert.deepEqual(orderView({ ...row, paymentStatus: 'PAID', checkoutState: 'PAID' }), { ...orderView(row), status: '주문 완료', tone: 'blue', to: '/orders/2344' })
   assert.equal(orderView({ ...row, checkoutState: null }).status, '주문 완료')
   // 단골 가게 직접 주문은 결제 상태를 몰라도(UNKNOWN) 주문 완료
   assert.equal(orderView({ ...row, orderMethod: 'MANUAL', paymentStatus: 'UNKNOWN', checkoutState: null }).status, '주문 완료')
@@ -207,7 +251,7 @@ test('발주 현황 카드: API 거래처 보내기 · 완료 · 실패 탭', ()
     sendStatus: 'PENDING', totalAmount: '12000', orderedAt: null, expectedArrival: null, createdAt: '2026-12-08T01:00:00Z' }
   assert.deepEqual([orderView(api).group, orderView(api).status], ['progress', '보내는 중'])
   assert.deepEqual([orderView({ ...api, sendStatus: 'FAILED' }).group, orderView({ ...api, sendStatus: 'FAILED' }).status], ['issue', '전송 실패'])
-  assert.equal(orderView({ ...api, sendStatus: 'FAILED' }).to, null)
+  assert.equal(orderView({ ...api, sendStatus: 'FAILED' }).to, '/orders/7') // 결제 화면이 아닌 카드는 발주 상세로
   const done = orderView({ ...api, status: 'RECEIVED', paymentStatus: 'PAID', sendStatus: null })
   assert.equal(done.group, 'done')
   assert.equal(done.sub, '12.8 주문 · 12,000원') // 끝난 발주는 도착 예정을 붙이지 않는다
@@ -224,4 +268,42 @@ test('발주 현황 목록: 주문 대기(쇼핑몰 · 단골 가게의 보내�
     [true, false, false],
   )
   assert.equal(isListedOrder({ status: 'REQUESTED', orderMethod: 'BROWSER' }), true)
+})
+
+test('입고 확인: 받을 줄이 남은 주문 들어간 발주만, 쇼핑몰은 결제 확인 뒤에만', () => {
+  const lines = [{ id: 1, remainingQty: '0.000' }, { id: 2, remainingQty: '4.000' }]
+  const order = { status: 'REQUESTED', orderMethod: 'MANUAL', paymentStatus: 'UNKNOWN', lines }
+  assert.deepEqual(receivableLines(order).map((line) => line.id), [2])
+  assert.equal(canReceive(order), true)
+  assert.equal(canReceive({ ...order, status: 'PARTIALLY_RECEIVED' }), true)
+  assert.equal(canReceive({ ...order, lines: [lines[0]] }), false) // 다 받았거나 정리한 줄만
+  assert.equal(canReceive({ ...order, status: 'READY_TO_SEND' }), false) // 주문 대기
+  assert.equal(canReceive({ ...order, status: 'RECEIVED' }), false)
+  assert.equal(canReceive({ ...order, orderMethod: 'BROWSER', paymentStatus: 'PENDING' }), false) // 주문서만 만들고 결제 전
+  assert.equal(canReceive({ ...order, orderMethod: 'BROWSER', paymentStatus: 'PAID' }), true)
+  assert.equal(canReceive(undefined), false)
+})
+
+test('안 온 수량 정리: 주문 들어간 발주의 다 받지 않은 줄만', () => {
+  const order = { status: 'PARTIALLY_RECEIVED', orderMethod: 'MANUAL', paymentStatus: 'UNKNOWN' }
+  assert.equal(canCloseLine(order, { lineStatus: 'PARTIALLY_RECEIVED' }), true)
+  assert.equal(canCloseLine(order, { lineStatus: 'ORDERED' }), true)
+  assert.equal(canCloseLine(order, { lineStatus: 'RECEIVED' }), false)
+  assert.equal(canCloseLine(order, { lineStatus: 'CLOSED_REMAINING' }), false)
+  assert.equal(canCloseLine({ ...order, status: 'READY_TO_SEND' }, { lineStatus: 'ORDERED' }), false) // 보내기 전: 서버 409
+  assert.equal(canCloseLine({ ...order, status: 'NEEDS_CHECK' }, { lineStatus: 'ORDERED' }), false) // 결과 확인 필요: 서버 409
+  assert.equal(canCloseLine({ ...order, orderMethod: 'BROWSER', paymentStatus: 'PENDING' }, { lineStatus: 'ORDERED' }), false)
+  assert.equal(canCloseLine({ ...order, orderMethod: 'BROWSER', paymentStatus: 'PAID' }, { lineStatus: 'ORDERED' }), true)
+})
+
+test('발주 취소: 직접 주문 · 보내기 전, 아무것도 안 왔고 끝나지 않은 발주만', () => {
+  const lines = [{ arrivedQty: '0.000' }, { arrivedQty: 0 }]
+  const manual = { status: 'REQUESTED', orderMethod: 'MANUAL', lines }
+  assert.equal(canCancel(manual), true)
+  assert.equal(canCancel({ ...manual, lines: [{ arrivedQty: '1.000' }] }), false) // 도착한 수량 있음: 서버 409
+  assert.equal(canCancel({ ...manual, status: 'RECEIVED' }), false)
+  assert.equal(canCancel({ ...manual, status: 'CANCELED' }), false)
+  assert.equal(canCancel({ ...manual, status: 'NEEDS_CHECK' }), false)
+  assert.equal(canCancel({ ...manual, orderMethod: 'BROWSER' }), false) // 이미 보낸 쇼핑몰 주문: 서버 400
+  assert.equal(canCancel({ ...manual, orderMethod: 'BROWSER', status: 'READY_TO_SEND' }), true)
 })

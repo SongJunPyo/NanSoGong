@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useRef, useState } from 'react'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
 import { Button, Card, Divider, Field, H2, HeadRow, KV, P } from '@/components/common/ui'
 import { Badge } from '@/components/ui/badge'
@@ -8,7 +8,8 @@ import { InlineError } from '@/components/ui/inline-error'
 import { ButtonLoading } from '@/components/ui/loading'
 import { Sheet, SheetRadioList } from '@/components/ui/sheet'
 import { toast } from '@/components/ui/toast'
-import { useConfirmDelivery, useDeliveries } from '@/features/purchase/queries'
+import { useConfirmReceipt, usePurchaseOrder } from '@/features/purchase/suggestionQueries'
+import { canReceive, receivableLines } from '@/features/purchase/suggestionModel'
 import { EmptyState } from '@/components/ui/empty-state'
 import { SkeletonCard } from '@/components/ui/loading'
 import { newId } from '@/utils/id'
@@ -18,53 +19,71 @@ const PROBLEM_ERROR_ID = 'receiving-problem-error'
 const CORRECTION_TYPES = ['재배송', '교환', '환불']
 
 const n = (v) => (v === '' ? 0 : v)
+// 있는 날짜인지까지 본다 (2026-02-30 은 서버가 읽지 못해 입고 전체가 400)
+const isDate = (text) => /^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(Date.parse(text)) && new Date(text).toISOString().slice(0, 10) === text
+// 수량은 소수 셋째 자리까지 (서버 @Digits fraction 3). 빼기를 1000분의 1 정수로 해서 2.3 − 1 = 1.2999… 를 막는다
+const milli = (v) => Math.round(v * 1000)
 
 /**
- * 27 입고 확인 (UF-14 1~3) — 발주 현황의 발주 카드 [입고 확인]에서 여는 하위 화면
- *   ?order=발주 id : 그 발주의 입고 줄만. 없으면 받을 입고 줄 전체 (홈 · 다른 화면의 예전 링크)
- *   ① 온 품목마다 받은 수량 · 소비기한을 입력
+ * 27 입고 확인 (UF-14 1~3) — 발주 상세(26)의 [입고 확인]에서 여는 하위 화면. 서버 입고 확정(POST …/purchase-orders/{id}/receipts)
+ *   ?order=발주 id : 그 발주에서 더 받을 수량이 남은 줄만
+ *   ① 온 품목마다 받은 수량 · 소비기한을 입력 (수량은 구매 단위)
  *   ② 다 받은 뒤 마지막에 한 번만 "파손되거나 잘못 온 게 있나요?" → 있으면 품목별로 파손 · 오배송 수량
- *   정상 = 받은 수량 − 파손 − 오배송. 확정하면 정상 수량만 재고에 더한다
+ *   정상 = 받은 수량 − 파손 − 오배송. 확정하면 서버가 정상 수량만 재고에 더한다. 받은 수량 0 인 줄은 보내지 않는다 (미입고로 남는다)
  */
 export default function ReceivingPage() {
-  const deliveries = useDeliveries()
   const [params] = useSearchParams()
   const orderId = params.get('order')
-  const lines = (deliveries.data ?? []).filter((d) => !orderId || d.orderId === orderId)
+  const order = usePurchaseOrder(orderId)
+  const lines = receivableLines(order.data)
   return (
     <Screen title="입고 확인">
-      {deliveries.isPending ? (
+      {!orderId ? (
+        <EmptyState kind="no-results" title="어떤 발주인지 알 수 없어요" description="발주 현황에서 발주를 골라 입고를 확인해 주세요."
+          action={<Button to="/orders">발주 현황으로</Button>} />
+      ) : order.isPending ? (
         <SkeletonCard lines={4} />
-      ) : deliveries.error ? (
+      ) : order.error ? (
         <Card tone="warn">
-          <p role="alert" className="text-label text-danger">{deliveries.error.message}</p>
-          <Button variant="outline" onClick={() => deliveries.refetch()}>다시 불러오기</Button>
+          <p role="alert" className="text-label text-danger">{order.error.message}</p>
+          <Button variant="outline" onClick={() => order.refetch()}>다시 불러오기</Button>
         </Card>
-      ) : lines.length === 0 ? (
+      ) : !canReceive(order.data) ? (
         <>
-          <EmptyState kind="done" title="확인할 입고가 없어요" description={orderId ? '이 발주는 이미 다 받았어요.' : '받을 물건을 모두 확인했어요.'} />
-          <Button variant="outline" to="/orders">발주 현황으로</Button>
+          <EmptyState kind="done" title="확인할 입고가 없어요"
+            description={['CLOSED', 'CANCELED'].includes(order.data.status) ? '정리하거나 취소한 발주예요.'
+              : lines.length === 0 ? '이 발주는 이미 다 받았어요.' : '아직 주문이 들어가지 않은 발주예요.'} />
+          <Button variant="outline" to={`/orders/${orderId}`}>발주 상세로</Button>
         </>
       ) : (
         // 입고 줄이 바뀌면(부분 입고 뒤 다시 열기 등) 입력 칸을 새로 만든다
-        <ReceivingForm key={lines.map((d) => `${d.id}:${d.remaining}`).join('|')} lines={lines} />
+        <ReceivingForm key={lines.map((line) => `${line.id}:${line.remainingQty}`).join('|')} orderId={order.data.id} lines={lines} />
       )}
     </Screen>
   )
 }
 
 /**
- * @param lines api/purchase.js 의 getDeliveries 결과 — remaining: 이번에 받을 수 있는 최대 수량 (주문 − 이미 받은 수량)
+ * @param lines 발주 상세의 줄 중 더 받을 수량이 남은 줄 — remainingQty: 이번에 받을 수 있는 최대 수량 (주문 − 이미 도착)
  */
-function ReceivingForm({ lines }) {
+function ReceivingForm({ orderId, lines }) {
   const navigate = useNavigate()
-  const confirmDelivery = useConfirmDelivery()
-  // 화면을 열 때 한 번 만든 요청 id — 두 번 눌러도 · 다시 시도해도 같은 입고는 한 번만 반영된다
-  const [requestId] = useState(() => newId())
-  const DELIVERY = lines.map((d) => ({ ...d, key: d.id, ordered: d.remaining, total: d.ordered, already: d.received }))
+  const location = useLocation()
+  const confirmReceipt = useConfirmReceipt()
+  // 같은 내용을 다시 보낼 때(응답 유실 · 두 번 누름)만 같은 키 — 수량을 고치면 새 키 (서버는 같은 키 · 다른 내용을 409 로 막는다)
+  const sent = useRef({ body: null, key: null })
+  const DELIVERY = lines.map((line) => ({
+    id: line.id,
+    key: line.id,
+    name: line.itemName ?? line.productName ?? '품목',
+    unit: line.purchaseUnit || '개',
+    ordered: Number(line.remainingQty),
+    total: Number(line.quantity),
+    already: Number(line.arrivedQty),
+  }))
   const byItem = (fn) => Object.fromEntries(DELIVERY.map((d) => [d.key, fn(d)]))
   const [received, setReceived] = useState(() => byItem((d) => d.ordered))
-  const [expires, setExpires] = useState(() => byItem((d) => d.expiresAt))
+  const [expires, setExpires] = useState(() => byItem(() => ''))
   const [hasProblem, setHasProblem] = useState(null) // null = 아직 답하지 않음
   const [problem, setProblem] = useState(() => byItem(() => ({ broken: 0, wrong: 0 })))
   const [sheetOpen, setSheetOpen] = useState(false)
@@ -75,8 +94,10 @@ function ReceivingForm({ lines }) {
     const got = n(received[d.key])
     const bad = hasProblem ? n(problem[d.key].broken) + n(problem[d.key].wrong) : 0
     const receivedError =
-      received[d.key] === '' || got < 0 ? '0개 이상 입력해 주세요' : got > d.ordered ? `${d.already ? '남은' : '주문'} 수량(${d.ordered}개)보다 많아요` : ''
-    return { ...d, got, bad, ok: Math.max(0, got - bad), missing: Math.max(0, d.ordered - got), receivedError }
+      received[d.key] === '' || got < 0 ? `0${d.unit} 이상 입력해 주세요` : got > d.ordered ? `${d.already ? '남은' : '주문'} 수량(${d.ordered}${d.unit})보다 많아요` : ''
+    const expiry = (expires[d.key] ?? '').trim()
+    const expiryError = got > 0 && expiry && !isDate(expiry) ? '2026-12-31 처럼 있는 날짜로 입력해 주세요' : ''
+    return { ...d, got, bad, ok: Math.max(0, got - bad), missing: Math.max(0, d.ordered - got), receivedError, expiry, expiryError }
   })
   const totalBad = rows.reduce((sum, r) => sum + r.bad, 0)
   const over = rows.find((r) => r.bad > r.got)
@@ -87,19 +108,31 @@ function ReceivingForm({ lines }) {
       : totalBad === 0
         ? '파손이나 오배송 수량을 입력해 주세요'
         : over
-          ? `${over.name}은 받은 수량(${over.got}개)보다 많아요`
+          ? `${over.name}은 받은 수량(${over.got}${over.unit})보다 많아요`
           : ''
-  const canConfirm = rows.every((r) => !r.receivedError) && hasProblem !== null && !problemError
+  const nothing = rows.every((r) => r.got === 0)
+  const canConfirm = rows.every((r) => !r.receivedError && !r.expiryError) && !nothing && hasProblem !== null && !problemError
   const needsCorrection = rows.some((r) => r.bad > 0 || r.missing > 0)
 
   const confirm = () => {
-    confirmDelivery.mutate(
-      { requestId, lines: rows.map((r) => ({ deliveryId: r.id, got: r.got, ok: r.ok, expiresAt: expires[r.key] || null })) },
+    const body = rows
+      .filter((r) => r.got > 0)
+      .map((r) => {
+        const damagedQty = hasProblem ? n(problem[r.key].broken) : 0
+        const wrongQty = hasProblem ? n(problem[r.key].wrong) : 0
+        const normalQty = (milli(r.got) - milli(damagedQty) - milli(wrongQty)) / 1000
+        return { purchaseOrderItemId: r.id, arrivedQty: r.got, normalQty, damagedQty, wrongQty, expiryDate: r.expiry || null }
+      })
+    const text = JSON.stringify(body)
+    if (sent.current.body !== text) sent.current = { body: text, key: newId() }
+    confirmReceipt.mutate(
+      { purchaseOrderId: orderId, lines: body, key: sent.current.key },
       {
         onSuccess: () => {
-          // 재고 화면은 실제 서버(#178)라 이 목업 입고는 재고 숫자를 바꾸지 않는다. 실제 반영은 #162 입고 API 연결 때
-          toast(`${rows.length}개 품목 입고를 확인했어요. 시연 데이터라 실제 재고에는 반영되지 않아요`, { tone: 'info' })
-          navigate('/orders', { replace: true }) // 뒤로 가기로 확정한 입고 화면에 다시 오지 않게
+          toast(`${body.length}개 품목 입고를 확인했어요. 정상 수량을 재고에 더했어요`, { tone: 'success' })
+          // 발주 상세에서 왔으면 기록을 되돌린다 (상세를 하나 더 쌓으면 뒤로 가기에 상세가 두 번 나온다). 바로 연 화면이면 상세로 바꿔 넣는다
+          if (location.key !== 'default') navigate(-1)
+          else navigate(`/orders/${orderId}`, { replace: true })
         },
         onError: (err) => toast(err.message, { tone: 'error' }),
       },
@@ -127,9 +160,9 @@ function ReceivingForm({ lines }) {
             {r.got === r.ordered && !r.receivedError ? <Badge status="done">주문과 같음</Badge> : <Badge>확인 필요</Badge>}
           </HeadRow>
           {r.already > 0 ? (
-            <KV label="주문 · 이미 받음 · 남음" value={`${r.total} · ${r.already} · ${r.ordered}개`} />
+            <KV label="주문 · 이미 받음 · 남음" value={`${r.total} · ${r.already} · ${r.ordered}${r.unit}`} />
           ) : (
-            <KV label="주문 수량" value={`${r.ordered}개`} />
+            <KV label="주문 수량" value={`${r.ordered}${r.unit}`} />
           )}
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-3">
@@ -143,24 +176,23 @@ function ReceivingForm({ lines }) {
                   onChange={(v) => setReceived((s) => ({ ...s, [r.key]: v }))}
                   min={0}
                   max={r.ordered}
-                  unit="개"
+                  unit={r.unit}
                   invalid={!!r.receivedError}
                   errorId={`receiving-${r.key}-error`}
                 />
               </div>
             </div>
             <InlineError id={`receiving-${r.key}-error`}>
-              {r.receivedError || (r.missing > 0 ? `${r.missing}개가 덜 왔어요. 미입고로 남겨요.` : '')}
+              {r.receivedError || (r.missing > 0 ? `${r.missing}${r.unit} 덜 왔어요. 미입고로 남겨요.` : '')}
             </InlineError>
           </div>
-          {r.expiresAt !== null && (
-            <Field
-              label="소비기한"
-              placeholder={r.expiresAt}
-              value={expires[r.key]}
-              onChange={(e) => setExpires((s) => ({ ...s, [r.key]: e.target.value }))}
-            />
-          )}
+          <Field
+            label="소비기한 (선택)"
+            placeholder="2026-12-31"
+            value={expires[r.key]}
+            onChange={(e) => setExpires((s) => ({ ...s, [r.key]: e.target.value }))}
+          />
+          <InlineError id={`receiving-${r.key}-expiry-error`}>{r.expiryError}</InlineError>
         </Card>
       ))}
 
@@ -192,7 +224,7 @@ function ReceivingForm({ lines }) {
               {rows.map((r) => (
                 <div key={r.key} className="flex flex-col gap-2 rounded-input bg-white p-3">
                   <p className="text-label font-bold text-ink">
-                    {r.name} <span className="font-normal text-ink-sub">· 받은 {r.got}개</span>
+                    {r.name} <span className="font-normal text-ink-sub">· 받은 {r.got}{r.unit}</span>
                   </p>
                   {[
                     ['broken', '파손', 'text-danger'],
@@ -209,7 +241,7 @@ function ReceivingForm({ lines }) {
                           onChange={(v) => setProblem((s) => ({ ...s, [r.key]: { ...s[r.key], [k]: v } }))}
                           min={0}
                           max={r.got}
-                          unit="개"
+                          unit={r.unit}
                           errorId={PROBLEM_ERROR_ID}
                         />
                       </div>
@@ -229,9 +261,9 @@ function ReceivingForm({ lines }) {
           <H2>재고에 반영돼요</H2>
           {rows.map((r) => (
             <div key={r.key} className="flex flex-col gap-1">
-              <KV label={`${r.name} 정상`} value={`+${r.ok}개`} tone="deep" />
-              {r.bad > 0 && <KV label="보류 (파손·오배송)" value={`${r.bad}개`} tone="warn" />}
-              {r.missing > 0 && <KV label="미입고" value={`${r.missing}개`} />}
+              <KV label={`${r.name} 정상`} value={`+${r.ok}${r.unit}`} tone="deep" />
+              {r.bad > 0 && <KV label="보류 (파손·오배송)" value={`${r.bad}${r.unit}`} tone="warn" />}
+              {r.missing > 0 && <KV label="미입고" value={`${r.missing}${r.unit}`} />}
             </div>
           ))}
           <Divider />
@@ -241,8 +273,8 @@ function ReceivingForm({ lines }) {
         </Card>
       )}
 
-      <ButtonLoading loading={confirmDelivery.isPending} loadingText="재고에 더하고 있어요" disabled={!canConfirm} onClick={confirm}>
-        {hasProblem === null ? '파손 여부를 골라 주세요' : '입고 확정'}
+      <ButtonLoading loading={confirmReceipt.isPending} loadingText="재고에 더하고 있어요" disabled={!canConfirm} onClick={confirm}>
+        {nothing ? '받은 수량을 입력해 주세요' : hasProblem === null ? '파손 여부를 골라 주세요' : '입고 확정'}
       </ButtonLoading>
       {canConfirm && needsCorrection && (
         <Button variant="outline" onClick={() => setSheetOpen(true)}>
@@ -256,7 +288,7 @@ function ReceivingForm({ lines }) {
         title="무엇을 요청할까요?"
         description={rows
           .filter((r) => r.bad > 0 || r.missing > 0)
-          .map((r) => `${r.name} · 보류 ${r.bad}개 · 미입고 ${r.missing}개`)
+          .map((r) => `${r.name} · 보류 ${r.bad}${r.unit} · 미입고 ${r.missing}${r.unit}`)
           .join(' / ')}
         footer={
           <>

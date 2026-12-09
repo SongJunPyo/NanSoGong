@@ -62,6 +62,7 @@ test('발주 제안 · 주문 대기 HTTP 계약: 주소 · 메서드 · 본문'
   await api.getQueues(11)
   await api.removeQueueLine(11, 5, 12)
   await api.searchAlternatives(11, 9)
+  await api.regenerateSuggestion(11, 9)
   assert.deepEqual(calls.map(({ url, options }) => [options.method ?? 'GET', url]), [
     ['POST', '/api/stores/11/purchase-orders/suggestion-jobs'],
     ['GET', '/api/stores/11/agent/jobs/61'],
@@ -73,6 +74,7 @@ test('발주 제안 · 주문 대기 HTTP 계약: 주소 · 메서드 · 본문'
     ['GET', '/api/stores/11/purchase-orders/queues'],
     ['POST', '/api/stores/11/purchase-orders/5/lines/12/removal'],
     ['POST', '/api/stores/11/purchase-orders/suggestions/9/alternative-jobs'],
+    ['POST', '/api/stores/11/purchase-orders/suggestions/9/regenerations'],
   ])
   assert.equal(calls[0].options.body, '{"itemIds":[86]}')
   assert.equal(calls[4].options.body, '{"candidates":[{"candidateId":"C1","qty":75}],"reason":"STOCK_SITUATION","reasonText":null}')
@@ -80,6 +82,7 @@ test('발주 제안 · 주문 대기 HTTP 계약: 주소 · 메서드 · 본문'
   assert.equal(calls[6].options.body, '{"decision":"REJECTED","reason":"지금은 필요 없어요","candidateId":null}')
   assert.equal(calls[8].options.body, undefined)
   assert.equal(calls[9].options.body, undefined)
+  assert.equal(calls[10].options.body, undefined)
   assert.throws(() => api.startSuggestion(null, [86]), /매장을 먼저 선택/)
 })
 
@@ -99,4 +102,24 @@ test('주문서 · 결제 확인 HTTP 계약: 주소 · 메서드 · 본문 (#40
   ])
   assert.equal(calls[0].options.body, undefined)
   assert.equal(calls[1].options.body, '{"checkoutId":"CK-1"}')
+})
+
+test('입고 확정 HTTP 계약: 주소 · 본문 · Idempotency-Key', async () => {
+  const { api, calls } = setup()
+  const lines = [{ purchaseOrderItemId: 3, arrivedQty: 10, normalQty: 9, damagedQty: 1, wrongQty: 0, expiryDate: null }]
+  await api.confirmReceipt(11, 5, lines, 'key-1')
+  assert.equal(calls[0].url, '/api/stores/11/purchase-orders/5/receipts')
+  assert.equal(calls[0].options.method, 'POST')
+  assert.equal(calls[0].options.headers['Idempotency-Key'], 'key-1')
+  assert.deepEqual(JSON.parse(calls[0].options.body), { lines })
+})
+
+test('안 온 수량 정리 · 발주 취소 HTTP 계약: 주소 · 본문', async () => {
+  const { api, calls } = setup()
+  await api.closeLine(11, 5, 3, '품절')
+  await api.cancelOrder(11, 5)
+  assert.deepEqual(calls.map(({ url, options }) => [options.method, url, options.body]), [
+    ['POST', '/api/stores/11/purchase-orders/5/lines/3/close', '{"reason":"품절"}'],
+    ['POST', '/api/stores/11/purchase-orders/5/cancel', '{"reason":null}'],
+  ])
 })

@@ -1,6 +1,7 @@
 package com.nansogong.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.nansogong.model.PurchaseAlternativeReason;
 import com.nansogong.model.PurchaseDesignatedOutcome;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
@@ -55,6 +56,12 @@ public record PurchaseSuggestionPayload(@NotNull @Positive Long itemId,
                             @PositiveOrZero BigDecimal lineAmount,
                             @PositiveOrZero BigDecimal totalAmount) {
 
+        /** 사장님이 "대안 추천 받기"로 요청해 찾은 대안인지 (#615) */
+        @JsonIgnore
+        public boolean isOwnerRequested() {
+            return alternative != null && alternative.reason() == PurchaseAlternativeReason.OWNER_REQUESTED;
+        }
+
         /** 단골 가게 줄인지 (상품 코드 없음, #423) */
         @JsonIgnore
         public boolean isManualLine() {
@@ -108,6 +115,12 @@ public record PurchaseSuggestionPayload(@NotNull @Positive Long itemId,
         return candidates.stream().filter(c -> c != null && c.isManualLine()).allMatch(c ->
                 designated.outcome() == PurchaseDesignatedOutcome.MANUAL_SUPPLIER && designated.supplierId() != null
                         && designated.supplierId().equals(c.supplierId()));
+    }
+
+    /** 대안 후보가 있는 제안인지 (자동 대안 · 대안 추천 받기 결과). 대안 추천은 주 거래처 줄만 있는 제안에서만 받는다 (#615) */
+    @JsonIgnore
+    public boolean hasAlternative() {
+        return candidates.stream().anyMatch(c -> c.alternative() != null);
     }
 
     /** 단골 가게 줄이 있는 제안인지 (#423) */

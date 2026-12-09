@@ -48,6 +48,7 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -227,6 +228,29 @@ class InventoryReorderSettingFlowTest {
                 .andExpect(status().isForbidden());
 
         callAs(memberId, get("/api/stores/" + storeId + "/inventory-items/999999999/reorder-setting")).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void 사용_중지_품목을_다시_사용하면_커밋_뒤_기준을_다시_계산한다() throws Exception {
+        // 라떼가 우유를 쓴다 + 배송 2일 거래처 + 하루 예상 사용량 6,000ml → 6,000 × 3일 × 1.5 = 27,000
+        Long supplierId = purchaseSupplierRepository.saveAndFlush(
+                PurchaseSupplier.register(storeId, "○○유통", PurchaseOrderChannel.MANUAL, null, 2)).getId();
+        jdbc.update("update item set default_supplier_id = ? where item_id = ?", supplierId, milkId);
+        Long latte = menuRepository.save(Menu.create(storeId, "라떼", "커피", new BigDecimal("4500"), MenuSource.POS)).getId();
+        jdbc.update("INSERT INTO recipe_item (store_id, menu_id, item_id, quantity, applies_to, source, valid_from) VALUES (?, ?, ?, 200, ?, 'OWNER', ?)",
+                storeId, latte, milkId, RecipeAppliesTo.ALL.name(), Timestamp.from(Instant.parse("2025-01-01T00:00:00Z")));
+        withAutoRefresh(() -> putSetting("{\"mode\":\"AUTO\",\"bufferDays\":1,\"expectedDailyUse\":6000}").andExpect(status().isOk()));
+        assertThat((BigDecimal) row().get("reorder_point")).isEqualByComparingTo("27000");
+
+        // 사용 중지한 동안 하루 예상 사용량이 2,000 으로 바뀌어도 중지 품목은 다시 계산하지 않아 27,000 그대로다
+        String itemUrl = "/api/stores/" + storeId + "/inventory-items/" + milkId;
+        callAs(memberId, patch(itemUrl + "/deactivate")).andExpect(status().isNoContent());
+        jdbc.update("update item set expected_daily_use = 2000 where item_id = ?", milkId);
+        assertThat((BigDecimal) row().get("reorder_point")).isEqualByComparingTo("27000");
+
+        // 다시 사용 → 커밋 뒤 바로 지금 값으로 계산한다: 2,000 × 3일 × 1.5 = 9,000 (매일 회차까지 옛 27,000 으로 판정하지 않는다)
+        withAutoRefresh(() -> callAs(memberId, patch(itemUrl + "/reactivate")).andExpect(status().isNoContent()));
+        assertThat((BigDecimal) row().get("reorder_point")).isEqualByComparingTo("9000");
     }
 
     @Test

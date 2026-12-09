@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { baseText, cleanDecimalInput, compareCategory, formatQty, formatStockTime, hasPack, itemQtyText, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint, reorderBasisExplain, reorderSettingBody, expectedDailyUseValue, REORDER_MODE_LABEL, shortageSummaryText, orderEstimate, rowThresholdText, groupBySupplier } from './display.js'
+import { baseText, cleanDecimalInput, compareCategory, incomingText, formatQty, formatStockTime, hasPack, itemQtyText, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint, reorderBasisExplain, reorderSettingBody, expectedDailyUseValue, REORDER_MODE_LABEL, shortageSummaryText, orderEstimate, rowThresholdText, supplierTabs, isOrderableLine, STOCK_STATUS, STOCK_TABS } from './display.js'
 
 test('시각 글자: 한국 시간, 올해가 아니면 연도를 붙인다', () => {
   const now = new Date('2026-12-01T03:00:00Z')
@@ -235,24 +235,58 @@ test('검토 기준 · 목표 글자: 추정 재고와 같은 핵심 단위', ()
   assert.equal(rowThresholdText(null, milk), '기준 산정 전')
 })
 
-test('AI 발주 추천 업체별 묶음: 같은 거래처끼리 소계, 거래처 없는 품목은 맨 뒤', () => {
-  const groups = groupBySupplier([
-    { name: '우유', supplierId: null, supplierName: null, total: null },
-    { name: '원두', supplierId: 1, supplierName: '한빛커피유통', total: 50000 },
-    { name: '티라미수', supplierId: 2, supplierName: '다온베이커리포장', total: 32000 },
-    { name: '시럽', supplierId: 1, supplierName: '한빛커피유통', total: 15000 },
-    { name: '컵', supplierId: 2, supplierName: '다온베이커리포장', total: null },
+test('AI 발주 추천 공급처 탭: 부족 품목 있는 거래처 → 없는 거래처 → 주요 거래처 없음', () => {
+  const suppliers = [
+    { id: 3, name: '다온베이커리포장', orderChannel: 'MANUAL' },
+    { id: 1, name: '새벽곳간', orderChannel: 'BROWSER' },
+    { id: 2, name: '한빛커피유통', orderChannel: 'MANUAL' },
+  ]
+  const tabs = supplierTabs([
+    { name: '우유', supplierId: null, supplierName: null },
+    { name: '원두', supplierId: 1, supplierName: '새벽곳간' },
+    { name: '시럽', supplierId: 2, supplierName: '한빛커피유통' },
+    { name: '계란', supplierId: 1, supplierName: '새벽곳간' },
+    { name: '컵', supplierId: 9, supplierName: '새 거래처', need: { orderChannel: 'MANUAL' } },
+  ], suppliers)
+  assert.deepEqual(tabs.map((tab) => [tab.key, tab.supplierName, tab.lines.map((l) => l.name)]), [
+    ['1', '새벽곳간', ['원두', '계란']],
+    ['2', '한빛커피유통', ['시럽']],
+    ['9', '새 거래처', ['컵']],
+    ['3', '다온베이커리포장', []],
+    ['none', null, ['우유']],
   ])
-  assert.deepEqual(groups.map((g) => [g.supplierName, g.lines.map((l) => l.name), g.subtotal, g.counted]), [
-    ['한빛커피유통', ['원두', '시럽'], 65000, 2],
-    ['다온베이커리포장', ['티라미수', '컵'], 32000, 1],
-    [null, ['우유'], null, 0],
-  ])
-  assert.deepEqual(groupBySupplier([]), [])
+  assert.equal(tabs[0].orderChannel, 'BROWSER')
+  assert.equal(tabs[2].orderChannel, 'MANUAL')
+  assert.deepEqual(supplierTabs([], []), [])
+})
+
+test('AI 발주 추천 체크 가능: 서버 발주 신청 조건 (단골 가게는 구매 수량, 쇼핑몰 · 연동은 필요량)', () => {
+  const line = (orderChannel, needQty, orderQty, supplierId = 1) => ({ supplierId, need: { orderChannel, needQty, orderQty } })
+  assert.equal(isOrderableLine(line('MANUAL', 1500, 2)), true)
+  assert.equal(isOrderableLine(line('MANUAL', 1500, null)), false)   // 포장 규격 없음 → 단골 가게는 건너뛴다
+  assert.equal(isOrderableLine(line('MANUAL', 0, 0)), false)         // 입고 예정으로 충분 · 추가 주문 필요 없음
+  assert.equal(isOrderableLine(line('BROWSER', 1500, null)), true)   // 쇼핑몰은 필요량만 본다
+  assert.equal(isOrderableLine(line('API', '0.5', null)), true)
+  assert.equal(isOrderableLine(line('BROWSER', 0, 0)), false)
+  assert.equal(isOrderableLine(line('BROWSER', null, null)), false)  // 계산 전 (목표 없음 · 실사 필요)
+  assert.equal(isOrderableLine(line('BROWSER', 1500, 2, null)), false)
+  assert.equal(isOrderableLine({ supplierId: 1, need: null }), false)
 })
 
 test('재고 분류는 등록 화면 순서 → 그 밖 분류 → 기타 → 분류 없음 순이다 (#567)', () => {
   const names = ['기타', '분류 없음', '포장재', '시럽·소스', '굿즈', '원두', '유제품', '과일']
   assert.deepEqual([...names].sort((a, b) => compareCategory(a, b, '분류 없음')),
     ['유제품', '원두', '시럽·소스', '포장재', '과일', '굿즈', '기타', '분류 없음'])
+})
+
+test('목록 탭: 모든 재고 상태가 전체 밖의 탭 하나에 들어간다 (탭 개수 합 = 전체)', () => {
+  const tabbed = STOCK_TABS.flatMap((t) => t.statuses)
+  assert.deepEqual([...tabbed].sort(), Object.keys(STOCK_STATUS).sort())
+})
+
+test('입고 예정 글자: 추정 재고와 같은 단위, 0 · 값 없음은 빈 글자', () => {
+  const milk = { unit: 'ML', purchaseUnit: '팩', packSize: 1000 }
+  assert.equal(incomingText({ ...milk, incomingQty: 4000 }), '입고 예정 +4팩')
+  assert.equal(incomingText({ ...milk, incomingQty: 0 }), '')
+  assert.equal(incomingText({ ...milk, incomingQty: null }), '')
 })

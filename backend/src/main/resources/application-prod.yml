@@ -10,3 +10,9 @@ management:
   tracing:
     sampling:
       probability: 0.1        # 요청의 10% 만 추적 (비용 · 성능)
+
+app:
+  # 🔥 카페 트렌드 키워드 (#441). 신메뉴 추천 '요즘 카페 트렌드'가 읽는 Redis 키를 채운다.
+  #    매일 05:30 KST 에 확인하고 보관된 결과가 없거나 14일 지났을 때만 Claude 를 부른다 (서버 한 대만, ShedLock)
+  trend-keyword:
+    auto-job-enabled: true

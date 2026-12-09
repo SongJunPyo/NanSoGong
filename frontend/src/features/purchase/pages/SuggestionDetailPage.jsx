@@ -11,13 +11,14 @@ import { toast } from '@/components/ui/toast'
 import { won } from '@/lib/format'
 import { eulReul } from '@/features/purchase/channels'
 import {
-  EDIT_REASONS, REJECT_REASONS, arrivalText, canSearchAlternatives, candidateView, editLines, manualApproveText, manualLines,
+  EDIT_REASONS, REJECT_REASONS, arrivalText, autoAlternativeNotice, canSearchAlternatives, candidateView, editLines, manualApproveText, manualLines,
 } from '@/features/purchase/suggestionModel'
 import { ManualContactSheet, ManualResultSheet } from '@/features/purchase/components/ManualOrderSheets'
 import {
-  useCandidateNames, useDecideSuggestion, useEditSuggestion, usePurchaseSuggestion, useSearchAlternatives,
+  useCandidateNames, useDecideSuggestion, useEditSuggestion, usePurchaseSuggestion, useRegenerateSuggestion, useSearchAlternatives,
 } from '@/features/purchase/suggestionQueries'
 import { useBackToList } from '@/features/purchase/useBackToList'
+import { useInventoryItem } from '@/features/inventory/queries'
 
 const OPEN = ['PENDING', 'ON_HOLD']
 const CLOSED_TEXT = {
@@ -31,9 +32,13 @@ const CLOSED_TEXT = {
  * 24-1 발주 제안 (UF-12 5 ~ 6단계, #466 · #463) — 품목 하나의 후보(지정 상품 또는 대안 최대 2개) 중 하나를 골라 승인
  *   후보마다 단가 · 배송비 · 총액 · 도착일 · 대안 사유. 금액은 서버 계산 그대로 (첫 후보 = 가장 싼 후보 = 추천)
  *   [수량 고치기] → 이유와 함께 새 버전 (POST …/edits, 25 발주 조건 수정을 대신한다)
+ *   [다시 추천받기] → 같은 품목 · 주 거래처로 다시 찾는다 (POST …/regenerations). 도착 예정일이 지난 묵은 제안은 승인이 거절되므로 이걸로 새로 받는다
+ *     AI 작업이면 찾는 중 화면(24-2)으로, 단골 가게는 바로 만든 새 버전으로 바꾼다. 못 찾으면 이 제안은 그대로 남는다
  *   승인 → 쇼핑몰은 주문 대기(24-3)에 모인다. 보류 · 반려는 후보를 보지 않는다
  *   단골 가게 줄(#423, 상품 코드 없음): AI 없이 필요량으로 만든 제안. 금액을 모르면 수량만 보여 준다.
- *     [다른 쇼핑몰에서 찾아보기] → 대안 탐색 작업(24-2, ?alt=) → 찾으면 제휴몰 후보 + 단골 가게 줄의 새 버전으로 바뀐다
+ *   [대안 추천 받기] (주 거래처 추천 = 단골 가게 줄 · 지정 상품에서만) → 대안 탐색 작업(24-2, ?alt=)
+ *     → 찾으면 주 거래처 줄(첫 줄) + 대안 최대 2개(주 거래처 쇼핑몰의 다른 상품 · 제휴 쇼핑몰)의 새 버전으로 바뀐다
+ *   자동 대안 제안(지정 상품 품절 · 가격 초과 · 도착 늦음 등)은 후보 위에 그 사유를 알린다 (그래서 [대안 추천 받기]가 없다)
  *   뒤로 가기 · 보류 · 반려 뒤 목록으로: useBackToList (목록에서 왔으면 기록을 되돌린다). 승인 뒤 화면은 이 화면을 바꿔 넣는다
  *     [승인하고 연락하기] → 그 가게 주문 대기에 모인 품목으로 연락 시트(전화 · 문자) → [주문했어요 · 결과 입력] → 발주 기록
  */
@@ -65,15 +70,25 @@ function Detail({ suggestion }) {
   const names = useCandidateNames()
   const decide = useDecideSuggestion()
   const alternatives = useSearchAlternatives()
+  const regenerate = useRegenerateSuggestion()
+  const busy = decide.isPending || alternatives.isPending || regenerate.isPending
   const candidates = suggestion.payload?.candidates ?? []
   const views = candidates.map((candidate) => candidateView(candidate, names))
+  // 단골 가게 줄 수량은 품목의 구매 단위(팩 · 박스)다. 요약 문장(서버)과 같은 단위를 쓴다 (설정이 없으면 개, 품목을 못 읽었으면 단위를 비운다)
+  const item = useInventoryItem(suggestion.payload?.itemId).data
+  const purchaseUnit = item ? item.purchaseUnit || '개' : ''
   const [picked, setPicked] = useState(views[0]?.id ?? null)
   const [editing, setEditing] = useState(false)
   const [rejecting, setRejecting] = useState(false)
   const [rejectReason, setRejectReason] = useState('')
   const [manual, setManual] = useState(null) // 단골 가게 승인 뒤 { step: 'contact' | 'result', order, supplierName, contact }
   const open = OPEN.includes(suggestion.status)
+  const notice = autoAlternativeNotice(suggestion)
   const chosen = views.find((view) => view.id === picked)
+  // 찾는 중 화면에 보여 줄 품목 이름: 단골 가게 줄은 품목 이름, 쇼핑몰 추천은 제목("{품목} 발주")에서
+  const itemName = views.find((view) => view.manual)?.productName ?? suggestion.title?.replace(/ 발주$/, '')
+  // 단골 가게 다시 계산은 단골 가게 줄 하나만 새로 만든다 → 이미 찾은 대안이 있으면 버리게 되므로 그때는 버튼을 두지 않는다
+  const canRegenerate = !(views.some((view) => view.manual) && views.length > 1)
 
   const send = (body, done) =>
     decide.mutate(
@@ -97,8 +112,19 @@ function Detail({ suggestion }) {
   const searchAlternatives = () =>
     alternatives.mutate(suggestion.suggestionId, {
       onSuccess: (job) => {
-        const item = views.find((view) => view.manual)?.productName
-        leave(`/orders/recommendation/jobs/${job.jobId}?${new URLSearchParams({ ...(item ? { item } : {}), alt: String(suggestion.suggestionId) })}`)
+        leave(`/orders/recommendation/jobs/${job.jobId}?${new URLSearchParams({ ...(itemName ? { item: itemName } : {}), alt: String(suggestion.suggestionId) })}`)
+      },
+      onError: (error) => toast(error.message, { tone: 'error' }),
+    })
+  // 다시 추천받기: AI 작업이면 찾는 중 화면, 단골 가게는 새 버전으로 이 화면을 바꾼다
+  const regenerateNow = () =>
+    regenerate.mutate(suggestion.suggestionId, {
+      onSuccess: (result) => {
+        if (result?.jobId) leave(`/orders/recommendation/jobs/${result.jobId}?${new URLSearchParams({ ...(itemName ? { item: itemName } : {}), base: String(suggestion.suggestionId) })}`)
+        else {
+          toast('지금 필요량으로 다시 계산했어요', { tone: 'success' })
+          leave(`/orders/recommendation/${result.suggestionId}`)
+        }
       },
       onError: (error) => toast(error.message, { tone: 'error' }),
     })
@@ -134,16 +160,22 @@ function Detail({ suggestion }) {
         </Card>
       )}
 
+      {notice && (
+        <Card tone="amber">
+          <P tone="ink">{notice.text}</P>
+        </Card>
+      )}
+
       <div role="radiogroup" aria-label="살 곳 고르기" className="flex flex-col gap-3">
         {views.map((view, index) => (
-          <CandidateCard key={view.id} view={view} recommended={index === 0} selected={picked === view.id} disabled={!open} onSelect={() => setPicked(view.id)} />
+          <CandidateCard key={view.id} view={view} purchaseUnit={purchaseUnit} recommended={index === 0} selected={picked === view.id} disabled={!open} onSelect={() => setPicked(view.id)} />
         ))}
       </div>
       {canSearchAlternatives(suggestion) && (
         <Card tone="line">
-          <P small>단골 가게 말고 제휴 쇼핑몰에서도 살 수 있는지 AI가 찾아 드려요. 찾으면 단골 가게와 함께 후보로 보여 드려요.</P>
-          <ButtonLoading variant="outline" loading={alternatives.isPending} loadingText="찾기 시작하고 있어요" disabled={decide.isPending} onClick={searchAlternatives}>
-            다른 쇼핑몰에서 찾아보기
+          <P small>주 거래처 추천 말고 다른 상품도 찾아볼까요? AI가 대신 살 상품을 최대 2개 더 찾아 드려요.</P>
+          <ButtonLoading variant="outline" loading={alternatives.isPending} loadingText="찾기 시작하고 있어요" disabled={busy} onClick={searchAlternatives}>
+            대안 추천 받기
           </ButtonLoading>
         </Card>
       )}
@@ -151,24 +183,31 @@ function Detail({ suggestion }) {
 
       {open && views.length > 0 && (
         <>
-          <Button variant="outline" onClick={() => setEditing(true)}>
-            수량 고치기
-          </Button>
-          <ButtonLoading loading={decide.isPending && decide.variables?.decision === 'APPROVED'} loadingText="승인하고 있어요" disabled={!chosen || decide.isPending} onClick={approve}>
+          <ButtonRow>
+            <Button variant="outline" disabled={busy} onClick={() => setEditing(true)}>
+              수량 고치기
+            </Button>
+            {canRegenerate && (
+              <ButtonLoading variant="outline" loading={regenerate.isPending} loadingText="다시 찾고 있어요" disabled={busy} onClick={regenerateNow}>
+                다시 추천받기
+              </ButtonLoading>
+            )}
+          </ButtonRow>
+          <ButtonLoading loading={decide.isPending && decide.variables?.decision === 'APPROVED'} loadingText="승인하고 있어요" disabled={!chosen || busy} onClick={approve}>
             {!chosen ? '후보를 골라 주세요' : chosen.manual ? manualApproveText(chosen) : `${chosen.place} 후보로 승인 · ${won(chosen.total)}원`}
           </ButtonLoading>
           <ButtonRow>
-            <Button variant="secondary" disabled={decide.isPending || suggestion.status === 'ON_HOLD'} onClick={hold}>
+            <Button variant="secondary" disabled={busy || suggestion.status === 'ON_HOLD'} onClick={hold}>
               보류
             </Button>
-            <Button variant="secondary" disabled={decide.isPending} onClick={() => setRejecting(true)}>
+            <Button variant="secondary" disabled={busy} onClick={() => setRejecting(true)}>
               반려
             </Button>
           </ButtonRow>
         </>
       )}
 
-      {editing && <EditSheet suggestion={suggestion} views={views} onClose={() => setEditing(false)} />}
+      {editing && <EditSheet suggestion={suggestion} views={views} purchaseUnit={purchaseUnit} onClose={() => setEditing(false)} />}
 
       {manual && (
         <>
@@ -217,7 +256,7 @@ function Detail({ suggestion }) {
 }
 
 /** 후보 하나 — 누르면 고른다 (라디오) */
-function CandidateCard({ view, recommended, selected, disabled, onSelect }) {
+function CandidateCard({ view, purchaseUnit, recommended, selected, disabled, onSelect }) {
   return (
     <label
       className={`flex cursor-pointer flex-col gap-2 rounded-card border p-4 transition-colors ${
@@ -228,7 +267,7 @@ function CandidateCard({ view, recommended, selected, disabled, onSelect }) {
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-label font-bold text-ink">{view.place}</span>
         {recommended && <Pill tone="blue">추천</Pill>}
-        {view.manual && <Pill tone="gray">단골 가게</Pill>}
+        {view.altReason ? <Pill tone="gray">대안</Pill> : <Pill tone="gray">{view.manual ? '단골 가게' : '주 거래처'}</Pill>}
         {view.partner && <Pill tone="gray">새 쇼핑몰</Pill>}
       </div>
       <p className="text-body text-ink">{view.productName}</p>
@@ -237,7 +276,7 @@ function CandidateCard({ view, recommended, selected, disabled, onSelect }) {
       <Divider />
       {view.manual ? (
         <>
-          <KV label="수량" value={`${view.qty.toLocaleString('ko-KR')}개`} />
+          <KV label="수량" value={`${view.qty.toLocaleString('ko-KR')}${purchaseUnit}`} />
           <KV label="예상 단가" value={view.unitPrice === null ? '산 적 없음 · 주문 뒤 입력' : `${won(view.unitPrice)}원 (지난 주문 기준)`} />
           {view.total !== null && (
             <div className="flex items-baseline justify-between">
@@ -263,7 +302,7 @@ function CandidateCard({ view, recommended, selected, disabled, onSelect }) {
 }
 
 /** 수량 고치기 — 후보마다 수량 + 이유 (OTHER 면 설명 필수). 저장하면 새 버전으로 옮긴다 */
-function EditSheet({ suggestion, views, onClose }) {
+function EditSheet({ suggestion, views, purchaseUnit, onClose }) {
   const navigate = useNavigate()
   const location = useLocation()
   const edit = useEditSuggestion()
@@ -321,7 +360,7 @@ function EditSheet({ suggestion, views, onClose }) {
                 <span className="block font-bold">{view.place}</span>
                 <span className="block truncate text-caption text-ink-sub">{view.productName}</span>
               </label>
-              <QuantityInput id={id} value={qty[view.id] ?? view.qty} onChange={(value) => setQty((prev) => ({ ...prev, [view.id]: value }))} min={1} unit="개" invalid={Boolean(error)} errorId="edit-qty-error" />
+              <QuantityInput id={id} value={qty[view.id] ?? view.qty} onChange={(value) => setQty((prev) => ({ ...prev, [view.id]: value }))} min={1} unit={view.manual ? purchaseUnit : '개'} invalid={Boolean(error)} errorId="edit-qty-error" />
             </div>
           )
         })}

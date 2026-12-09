@@ -107,6 +107,17 @@ class TrendKeywords(CamelModel):
     )
 
 
+def _fit_first(schema: dict) -> None:
+    """모델에 보내는 스키마에서 selectedItemsFit 을 맨 앞 · 필수 칸으로 둔다.
+
+    모델은 칸 순서대로 답을 쓰므로, 억지 레시피를 다 쓴 뒤 판단하면 쓴 것에 맞춰 true 로 답하기 쉽다.
+    필수로 두어 빠뜨려서 "맞음" 으로 넘어가지 않게 한다. Python 쪽 기본값(true)은 칸이 없는 저장 초안을 다시 읽을 때 쓴다.
+    """
+    props = schema["properties"]
+    schema["properties"] = {"selectedItemsFit": props.pop("selectedItemsFit"), **props}
+    schema["required"] = ["selectedItemsFit", *schema.get("required", [])]
+
+
 class NewMenuDraft(RecipeDraft):
     """LLM 이 만드는 신메뉴 후보 (구조화 출력 스키마). 레시피 초안에 분류 · 추천 이유를 더한 모양.
 
@@ -121,4 +132,13 @@ class NewMenuDraft(RecipeDraft):
     # 비어 있으면 형식 오류(GENERATION_FAILED). 길이는 막지 않고 받은 뒤 자른다 (JSONB 에만 저장돼 DB 칸 제한이 없다)
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] = Field(
         description="이 메뉴를 추천하는 이유 한두 문장"
+    )
+    model_config = ConfigDict(json_schema_extra=_fit_first)
+
+    # 모델 판단만 받고 payload 에는 저장하지 않는다 (exclude). false 면 그래프가 SELECTED_ITEMS_MISMATCH 로 끝낸다
+    selected_items_fit: bool = Field(
+        default=True,
+        exclude=True,
+        description="'꼭 쓸 재료' 를 모두 넣고 '메뉴 종류' 에 맞는, 실제 가게에서 파는 메뉴를 만들 수 있으면 true. "
+        "보통 함께 쓰지 않는 재료라 억지 조합이 되면 false. 꼭 쓸 재료가 없으면 true",
     )

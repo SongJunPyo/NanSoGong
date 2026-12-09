@@ -26,17 +26,20 @@ function useRefresh(scope) {
   }
 }
 
-/** [발주 추천 받기] — 품목 하나의 AI 제안을 시작한다. 응답은 startOutcome 으로 다음 화면을 고른다
+/** [발주 추천 받기] — 품목 하나(번호) 또는 여러 개(번호 배열, 최대 20개: AI 발주 추천의 [주문하기])의 AI 제안을 시작한다.
+ *   응답은 startOutcome 으로 다음 화면을 고른다
  *   새 작업이면 번호를 기기에 남겨 화면을 떠나도 끝나면 AI 도우미가 알린다 (AiJobAlerts) */
 export function useStartSuggestion() {
   const scope = useScope()
   const refresh = useRefresh(scope)
   const rememberJob = useAiJobNoticeStore((state) => state.rememberJob)
   return useMutation({
-    mutationFn: (itemId) => purchaseApi.startSuggestion(scope.storeId, [Number(itemId)]),
-    onSuccess: (data, itemId) => {
-      const next = startOutcome(data, itemId)
-      if (next.kind === 'job') rememberJob(aiJobScope(scope.memberId, scope.storeId), 'PURCHASE', next.jobId)
+    mutationFn: (itemIds) => purchaseApi.startSuggestion(scope.storeId, [].concat(itemIds).map(Number)),
+    onSuccess: (data, itemIds) => {
+      for (const itemId of [].concat(itemIds)) {
+        const next = startOutcome(data, itemId)
+        if (next.kind === 'job') rememberJob(aiJobScope(scope.memberId, scope.storeId), 'PURCHASE', next.jobId)
+      }
     },
     onSettled: refresh,
   })
@@ -51,6 +54,20 @@ export function useSearchAlternatives() {
     mutationFn: (suggestionId) => purchaseApi.searchAlternatives(scope.storeId, suggestionId),
     onSuccess: (job) => {
       if (job?.jobId) rememberJob(aiJobScope(scope.memberId, scope.storeId), 'PURCHASE', job.jobId)
+    },
+    onSettled: refresh,
+  })
+}
+
+/** 다시 추천받기 — 응답은 AI 작업(jobId) 또는 단골 가게의 새 제안(suggestionId). AI 작업이면 [발주 추천 받기]처럼 번호를 기기에 남긴다 */
+export function useRegenerateSuggestion() {
+  const scope = useScope()
+  const refresh = useRefresh(scope)
+  const rememberJob = useAiJobNoticeStore((state) => state.rememberJob)
+  return useMutation({
+    mutationFn: (suggestionId) => purchaseApi.regenerateSuggestion(scope.storeId, suggestionId),
+    onSuccess: (result) => {
+      if (result?.jobId) rememberJob(aiJobScope(scope.memberId, scope.storeId), 'PURCHASE', result.jobId)
     },
     onSettled: refresh,
   })
@@ -176,6 +193,33 @@ export function useCheckPayment() {
   const scope = useScope()
   const refresh = useRefresh(scope)
   return useMutation({ mutationFn: (checkoutId) => purchaseApi.checkPayment(scope.storeId, checkoutId), onSettled: refresh })
+}
+
+/** 입고 확정. 재고 · 입고 예정 · 발주 상태가 바뀌므로 발주 · 재고 쿼리를 다시 읽는다 */
+export function useConfirmReceipt() {
+  const scope = useScope()
+  const refresh = useRefresh(scope)
+  return useMutation({
+    mutationFn: ({ purchaseOrderId, lines, key }) => purchaseApi.confirmReceipt(scope.storeId, purchaseOrderId, lines, key),
+    onSettled: refresh,
+  })
+}
+
+/** 안 온 수량 정리 { purchaseOrderId, lineId, reason }. 정리한 수량은 입고 예정에서 빠져 발주 필요량에 다시 잡힌다 */
+export function useCloseLine() {
+  const scope = useScope()
+  const refresh = useRefresh(scope)
+  return useMutation({
+    mutationFn: ({ purchaseOrderId, lineId, reason }) => purchaseApi.closeLine(scope.storeId, purchaseOrderId, lineId, reason),
+    onSettled: refresh,
+  })
+}
+
+/** 발주 취소 (기록에서만). 입고 예정에서 빠진다 */
+export function useCancelOrder() {
+  const scope = useScope()
+  const refresh = useRefresh(scope)
+  return useMutation({ mutationFn: (purchaseOrderId) => purchaseApi.cancelOrder(scope.storeId, purchaseOrderId), onSettled: refresh })
 }
 
 /** 결제만 남은 주문서 목록 */

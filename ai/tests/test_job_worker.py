@@ -153,6 +153,18 @@ def test_new_menu_job_fails_once_when_selected_item_is_no_longer_in_use(registry
     assert (last.status, last.error_code) == (ReportStatus.FAILED, "SELECTED_ITEM_UNAVAILABLE")
 
 
+def test_new_menu_job_fails_once_when_selected_items_cannot_make_one_menu(registry, checkpointer):
+    spring = FakeSpring([], context=ENOUGH_CONTEXT)
+    writer = FakeWriter([NEW_MENU_DRAFT.model_copy(update={"selected_items_fit": False})])
+
+    job = run_new_menu_job(registry, checkpointer, spring, writer,
+                           {"direction": "STOCK", "menuGroup": "DRINK", "itemIds": [1, 2]})
+
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.SELECTED_ITEMS_MISMATCH
+    assert job.attempts == 1 and spring.saved == []
+    assert spring.reports[-1][1].error_code == "SELECTED_ITEMS_MISMATCH"
+
+
 def run_coupon_job(registry, checkpointer, spring, writer):
     """쿠폰 제안 작업을 접수(입력은 빈 객체) → 워커 한 번 실행."""
     registry.accept(JobAccept(job_id=1, job_type=JobType.COUPON_SUGGEST, workflow_key="coupon:store:1:0", input={}))
@@ -251,10 +263,22 @@ def test_purchase_job_stopped_by_login_fails_once_without_retry(registry, checkp
     with caplog.at_level("WARNING", logger="app.jobs.handlers"):
         job = run_purchase_job(registry, checkpointer, spring := purchase_item_fakes.FakeItemSpring(products))
 
-    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.GENERATION_FAILED
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.MALL_AUTH_REQUIRED   # 화면이 쇼핑몰 다시 연결을 안내
     assert job.attempts == 1                                   # 오류 재시도가 아니라 바로 실패로 끝난다
     assert spring.calls == [("main", "P-1001")] and spring.saved == []      # 대안을 찾지 않았다 (로그인 필요는 사유가 아니다)
-    assert "AUTH_REQUIRED" in caplog.text                      # 실패 코드로는 구분되지 않는 멈춘 사유를 로그에 남긴다
+    assert "AUTH_REQUIRED" in caplog.text                      # 멈춘 사유(실행기 오류 코드)는 로그에 남긴다
+    assert spring.reports[-1][1].error_code == "MALL_AUTH_REQUIRED"
+
+
+def test_purchase_job_stopped_by_lookup_error_fails_as_lookup_failed(registry, checkpointer):
+    # 조회 오류는 품절도 로그인 필요도 아니다: 후보 없음(GENERATION_FAILED)과 나눠 "잠시 뒤 다시"를 안내한다
+    products = {"main": {"P-1001": purchase_item_fakes.failed("FAILED", "LOOKUP_ERROR")}}
+
+    job = run_purchase_job(registry, checkpointer, spring := purchase_item_fakes.FakeItemSpring(products))
+
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.LOOKUP_FAILED
+    assert job.attempts == 1 and spring.saved == []
+    assert spring.reports[-1][1].error_code == "LOOKUP_FAILED"
 
 
 def test_purchase_job_with_nothing_to_plan_fails_without_saving(registry, checkpointer, caplog):

@@ -115,6 +115,8 @@ def test_out_of_stock_searches_every_mall_and_keeps_cheapest_two():
                for c in payload.candidates)
     assert [line["productRef"] for line in state["spares"]] == ["P-2003"]   # 남은 것은 예비
     assert "품절" in spring.saved[0].summary and "○○컬리" in spring.saved[0].summary
+    # 자동 대안 제안은 후보가 모두 대안이라 C1 = 가장 싼 대안 = 화면의 "추천"
+    assert "추천: ○○컬리 (배송비 포함 가장 쌈)" in spring.saved[0].summary
 
 
 def test_designated_product_is_not_shown_again_in_main_mall():
@@ -546,6 +548,8 @@ def test_manual_alternative_search_finds_partner_candidates_only():
     assert all(c.alternative.model_dump() == {"reason": "OWNER_REQUESTED", "designatedProductRef": None}
                for c in payload.candidates)
     assert "요청하신 대로" in spring.saved[0].summary
+    # 화면은 단골 가게 줄(C1)에 "추천"을 붙인다 → 요약은 대안 첫 줄을 "추천"이라 하지 않는다
+    assert "대안 중 가장 싼 곳: ○○컬리" in spring.saved[0].summary and "추천:" not in spring.saved[0].summary
 
 
 def test_manual_search_without_usable_candidate_makes_no_new_version():
@@ -584,8 +588,66 @@ def test_manual_supplier_without_alternatives_input_does_nothing():
     assert state["outcome"] == "NO_PLAN" and spring.calls == []
 
 
-def test_alternatives_input_for_online_supplier_does_nothing():
-    spring = FakeItemSpring(products={"main": {"P-1001": COFFEE}})
+# ---------- 쇼핑몰 주 거래처 "대안 추천 받기" (지정 상품 OK 인 추천에서 사장님이 요청) ----------
+
+
+def online_alternative_spring(**changes) -> FakeItemSpring:
+    """주 거래처 ○○마켓(지정 P-1001, 쓸 수 있음) + 제휴몰 ○○컬리. 주 거래처 검색 결과에 지정 상품도 있다."""
+    defaults = {
+        "products": {"main": {"P-1001": COFFEE, "P-2001": SAME_MALL}, "mall-b": {"B-3101": PARTNER}},
+        "searches": {
+            "main": {KEYWORD: search(KEYWORD, summary("P-1001"), summary("P-2001"))},
+            "mall-b": {KEYWORD: search(KEYWORD, summary("B-3101"))},
+        },
+    }
+    return FakeItemSpring(**(defaults | changes))
+
+
+def test_online_alternative_search_finds_main_and_partner_candidates():
+    spring = online_alternative_spring()
+
+    state = run_manual(spring, FakePicker([["P-2001"], ["B-3101"]]))
+
+    assert state["outcome"] == "SAVED"
+    # 지정 상품은 다시 조회하지 않는다 (기준 추천에 이미 있다). 주 거래처 · 제휴몰을 모두 찾는다
+    assert spring.calls == [("main", f"검색:{KEYWORD}"), ("main", "P-2001"), ("mall-b", f"검색:{KEYWORD}"), ("mall-b", "B-3101")]
+    payload = saved_payload(spring)
+    supplier_id = CONTEXT.supplier.supplier_id
+    assert payload.designated.model_dump() == {"supplierId": supplier_id, "productRef": "P-1001", "outcome": "OK"}
+    assert [(c.mall(), c.product_ref) for c in payload.candidates] == [(("mall", "mall-b"), "B-3101"), (("supplier", supplier_id), "P-2001")]
+    assert all(c.alternative.model_dump() == {"reason": "OWNER_REQUESTED", "designatedProductRef": "P-1001"}
+               for c in payload.candidates)
+    [saved] = spring.saved
+    assert saved.summary.startswith("요청하신 대로 대신 살 다른 상품 2개를 찾았어요")
+    # 화면은 주 거래처 줄(C1)에 "추천"을 붙인다 → 요약은 대안 첫 줄을 "추천"이라 하지 않는다
+    assert "대안 중 가장 싼 곳: ○○컬리 (배송비 포함)" in saved.summary and "추천:" not in saved.summary
+
+
+def test_online_alternative_search_skips_designated_product_in_main_mall():
+    spring = online_alternative_spring()
+    picker = FakePicker([["P-2001"], ["B-3101"]])
+
+    run_manual(spring, picker)
+
+    main_found = picker.asked[0][1]
+    assert "P-1001" not in main_found and "P-2001" in main_found
+
+
+def test_online_alternative_candidate_failing_validation_is_dropped_not_researched():
+    spring = online_alternative_spring(validations=[["PRICE_LIMIT_EXCEEDED", None]])
+
+    state = run_manual(spring, FakePicker([["P-2001"], ["B-3101"]]))
+
+    assert state["outcome"] == "SAVED"
+    assert len(spring.validated) == 1                                  # 지정 상품 재탐색으로 가지 않는다
+    assert spring.calls.count(("main", f"검색:{KEYWORD}")) == 1
+    [saved] = spring.saved
+    assert [c["productRef"] for c in saved.payload["candidates"]] == ["P-2001"]
+    assert [d["productRef"] for d in saved.evidence["dropped"]] == ["B-3101"]
+
+
+def test_online_alternative_search_without_designated_product_does_nothing():
+    spring = online_alternative_spring(context=context(item={"purchaseConfig": None}))
 
     state = run_manual(spring, FakePicker())
 

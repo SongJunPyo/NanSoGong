@@ -7,6 +7,7 @@ import com.nansogong.model.AgentJob;
 import com.nansogong.model.AgentJobType;
 import com.nansogong.model.ApprovalDecision;
 import com.nansogong.model.Suggestion;
+import com.nansogong.model.SuggestionChangeSource;
 import com.nansogong.model.SuggestionStatus;
 import com.nansogong.model.SuggestionType;
 import com.nansogong.model.SuggestionUrgency;
@@ -27,6 +28,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Collection;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -72,12 +74,14 @@ public class AgentSuggestionService {
     private final ObjectProvider<PurchasePlanService> purchasePlanService;
 
     /**
-     * 다른 도메인이 저장 결과에 제안을 연결하기 전에 확인한다 (#83 레시피 저장). 트랜잭션은 부르는 쪽에 묶인다.
-     * 없거나 다른 매장 제안 · 유형이 다름 · 업무 키가 다름(다른 대상의 제안)이면 400. 상태 · 최신 버전인지는 보지 않는다
-     * (화면이 보여 준 버전으로 저장한다, #78 결정).
+     * 다른 도메인이 저장 결과에 제안을 연결한다 (#83 레시피 저장). 트랜잭션은 부르는 쪽에 묶인다.
+     * 없거나 다른 매장 제안 · 유형이 다름 · 업무 키가 다름(다른 대상의 제안)이면 400. 최신 버전인지는 보지 않는다
+     * (화면이 보여 준 버전으로 저장한다, #78 결정). 결정 전 버전이면 확인 완료(ACKNOWLEDGED)로 바꾼다: 메뉴 제안은 승인 대기가 없어서
+     * 쓰고 나면 홈 · 제안 목록 · 알림의 검토 대기에서 빠져야 한다. 업무 키를 먼저 잠그고 읽는다 (AI 저장의 대체 처리와 겹쳐도 덮어쓰지 않게)
      */
-    @Transactional(readOnly = true)
-    public void checkLinkable(Long storeId, Long suggestionId, SuggestionType type, String workflowKey) {
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void linkSaved(Long storeId, Long suggestionId, SuggestionType type, String workflowKey) {
+        suggestionRepository.lockWorkflow(storeId, workflowKey);   // 다른 업무 키의 제안이면 아래에서 400 (잠근 키는 상관없는 키)
         Suggestion s = suggestionRepository.findById(suggestionId)
                 .filter(found -> found.getStoreId().equals(storeId))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "제안을 찾을 수 없어요"));
@@ -87,6 +91,7 @@ public class AgentSuggestionService {
         if (!s.getWorkflowKey().equals(workflowKey)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "다른 대상의 제안이에요");
         }
+        s.acknowledgeIfUndecided();
     }
 
     /**
@@ -106,6 +111,9 @@ public class AgentSuggestionService {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public AgentSuggestionResponse lockForMenuAdd(Long storeId, Long suggestionId, String workflowKey, SuggestionType type) {
+        // 제안 행보다 업무 키를 먼저 잠근다 (AI 저장 saveFromJob 과 같은 "업무 키 → 제안 행" 순서).
+        // 뒤의 레시피 저장은 메뉴 행 → 업무 키(linkSaved, 이미 잡은 잠금이라 바로 통과) 순서지만, 메뉴 행은 방금 만든 새 메뉴라 다른 쪽과 겹치지 않는다
+        suggestionRepository.lockWorkflow(storeId, workflowKey);
         return suggestionRepository.findByIdForUpdate(suggestionId)
                 .filter(s -> s.getStoreId().equals(storeId) && s.getWorkflowKey().equals(workflowKey) && s.getSuggestionType() == type)
                 .map(AgentSuggestionResponse::from)
@@ -148,7 +156,7 @@ public class AgentSuggestionService {
         Collection<SuggestionType> typeFilter = types == null || types.isEmpty() ? EnumSet.allOf(SuggestionType.class) : types;
         Collection<SuggestionStatus> statusFilter = statuses == null || statuses.isEmpty()
                 ? EnumSet.complementOf(EnumSet.of(SuggestionStatus.SUPERSEDED)) : statuses;
-        return suggestionRepository.findForOwner(storeId, typeFilter, statusFilter,
+        return suggestionRepository.findForOwner(storeId, typeFilter, statusFilter, MenuImproveCheckService.WORKFLOW_KEY_PREFIX,
                         PageRequest.of(pageable.getPageNumber(), Math.min(pageable.getPageSize(), MAX_PAGE_SIZE)))
                 .map(AgentSuggestionResponse::from);
     }
@@ -195,6 +203,7 @@ public class AgentSuggestionService {
         suggestionRepository.lockWorkflow(storeId, workflowKey);   // 다른 작업이 같은 업무 키로 동시에 저장하면 버전이 겹친다
 
         Map<String, Object> payload = request.payload();
+        Map<String, Object> evidence = request.evidence();
         if (job.getJobType() == AgentJobType.PURCHASE_SUGGEST) {
             // 발주 계획을 다시 검증하고 금액이 서버 계산과 같은지 (#305). 검증 실패 계획은 승인할 수 있는 제안이 되면 안 된다.
             // 저장은 발주 쪽이 돌려준 payload 로 한다: 후보를 서버 계산 총액 순으로 놓고 후보 번호를 붙인 것 (#463)
@@ -204,6 +213,18 @@ public class AgentSuggestionService {
             Map<String, Object> basePayload = target.alternatives() ? alternativesBase(job).getPayload() : null;
             payload = purchasePlanService.getObject().checkSuggestion(job.getId(), storeId, target.supplierId(), target.itemIds(),
                     payload, basePayload);
+            // 자동 대안 제안이면 지정 상품을 쓰지 못한 근거(Spring 조회 기록)를 더한다 (#615 화면 안내).
+            // 이 키는 Spring 조회 기록만 쓴다: Python 이 보낸 값은 덮어쓰고, 자동 대안 제안이 아니면 지운다
+            Map<String, Object> designatedCheck = purchasePlanService.getObject().designatedCheck(job.getId(), payload);
+            if (designatedCheck != null || (evidence != null && evidence.containsKey("designatedCheck"))) {
+                Map<String, Object> merged = new LinkedHashMap<>(evidence == null ? Map.of() : evidence);
+                if (designatedCheck != null) {
+                    merged.put("designatedCheck", designatedCheck);
+                } else {
+                    merged.remove("designatedCheck");
+                }
+                evidence = merged;
+            }
         }
         Optional<Suggestion> latest = suggestionRepository.findFirstByStoreIdAndWorkflowKeyOrderByVersionDesc(storeId, workflowKey);
         // 재생성 작업(#195)이면 부모는 기준 제안, 아니면 최신 버전. 재생성 정보는 Python 요청이 아니라 작업 행(request_params)에서 읽는다
@@ -225,7 +246,7 @@ public class AgentSuggestionService {
                 latest.map(s -> s.getVersion() + 1).orElse(1),
                 parentId,
                 expected, DEFAULT_PRIORITY, request.title(), request.summary(),
-                payload, request.evidence(), request.generationContext(),
+                payload, evidence, request.generationContext(),
                 LocalDate.now(KST), request.langsmithTraceId()));
         if (regeneration != null) {
             suggestion.markRegenerated(regeneration.request());
@@ -384,12 +405,15 @@ public class AgentSuggestionService {
                 .map(AgentSuggestionResponse::from);
     }
 
-    /** 이 유형에서 가장 최근에 결정된(승인 · 반려) 제안 번호. 없으면 빈 값 (쿠폰 제안 업무 키, #151). 매장 권한은 부르는 쪽이 확인한다 */
+    /**
+     * 이 유형에서 AI 작업이 새로 만든(AI_GENERATED, 상태와 상관없이) 가장 최근 제안. 없으면 빈 값 (쿠폰 새 추천 업무 키).
+     * 다시 추천(REGENERATE_REQUESTED) · 직접 수정(OWNER_EDITED) 버전은 보지 않는다. 매장 권한은 부르는 쪽이 확인한다
+     */
     @Transactional(readOnly = true)
-    public Optional<Long> latestDecidedId(Long storeId, SuggestionType type) {
-        return suggestionRepository.findFirstByStoreIdAndSuggestionTypeAndStatusInOrderByIdDesc(storeId, type,
-                        EnumSet.of(SuggestionStatus.APPROVED, SuggestionStatus.REJECTED))
-                .map(Suggestion::getId);
+    public Optional<AgentSuggestionResponse> latestAiGenerated(Long storeId, SuggestionType type) {
+        return suggestionRepository.findFirstByStoreIdAndSuggestionTypeAndChangeSourceOrderByIdDesc(storeId, type,
+                        SuggestionChangeSource.AI_GENERATED)
+                .map(AgentSuggestionResponse::from);
     }
 
     /**

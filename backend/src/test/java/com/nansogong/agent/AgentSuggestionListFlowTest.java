@@ -119,6 +119,18 @@ class AgentSuggestionListFlowTest {
     }
 
     @Test
+    void 메뉴_개선_추천은_목록에_넣지_않는다() throws Exception {
+        suggestion(storeId, SuggestionType.MENU, "신메뉴 추천", "NORMAL", "PENDING", 1);
+        Long improve = suggestion(storeId, SuggestionType.MENU, "라떼 개선 방향", "NORMAL", "PENDING", 1);
+        jdbc.update("update suggestion set workflow_key = 'menu-improve:menu:1' where suggestion_id = ?", improve);
+
+        list(storeId).andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[*].title").value(contains("신메뉴 추천")));
+        list(storeId, get("/api/stores/" + storeId + "/agent/suggestions").param("type", "MENU").param("status", "PENDING"))
+                .andExpect(jsonPath("$.totalElements").value(1));
+    }
+
+    @Test
     void 유형으로_거른다() throws Exception {
         suggestion(storeId, SuggestionType.STOCK_ALERT, "우유 부족 예상", "URGENT", "PENDING", 1);
         suggestion(storeId, SuggestionType.PURCHASE, "우유 발주안", "URGENT", "PENDING", 2);

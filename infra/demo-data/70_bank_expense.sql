@@ -7,7 +7,7 @@ SELECT setseed(0.20261126);
 
 CREATE TEMP TABLE demo_s AS
 SELECT v.code, s.store_id, i.integration_id AS fin_integration_id
-FROM (VALUES ('A', 'demo-office'), ('B', 'demo-campus'), ('C', 'demo-home')) AS v(code, login_id)
+FROM (VALUES ('A', 'demo-office'), ('B', 'demo-campus'), ('C', 'demo-home'), ('D', 'demo-park'), ('E', 'demo-station')) AS v(code, login_id)
 JOIN member m ON m.login_id = v.login_id JOIN store s ON s.member_id = m.member_id
 JOIN integration i ON i.store_id = s.store_id AND i.provider = 'OPEN_BANKING';
 
@@ -55,7 +55,9 @@ FROM demo_month dm
 CROSS JOIN (VALUES
   ('A', 'RENT', 5, 3500000, '건물 임대료'), ('A', 'PAYROLL', 10, 6000000, '직원 급여'), ('A', 'UTILITY', 25, 450000, '전기 · 수도 · 가스'),
   ('B', 'RENT', 5, 2500000, '건물 임대료'), ('B', 'PAYROLL', 10, 5000000, '직원 급여'), ('B', 'UTILITY', 25, 380000, '전기 · 수도 · 가스'),
-  ('C', 'RENT', 5, 2800000, '건물 임대료'), ('C', 'PAYROLL', 10, 4500000, '직원 급여'), ('C', 'UTILITY', 25, 420000, '전기 · 수도 · 가스')
+  ('C', 'RENT', 5, 2800000, '건물 임대료'), ('C', 'PAYROLL', 10, 4500000, '직원 급여'), ('C', 'UTILITY', 25, 420000, '전기 · 수도 · 가스'),
+  ('D', 'RENT', 5, 3000000, '건물 임대료'), ('D', 'PAYROLL', 10, 4000000, '직원 급여'), ('D', 'UTILITY', 25, 350000, '전기 · 수도 · 가스'),
+  ('E', 'RENT', 5, 3200000, '건물 임대료'), ('E', 'PAYROLL', 10, 5500000, '직원 급여'), ('E', 'UTILITY', 25, 550000, '전기 · 수도 · 가스')
 ) AS f(code, category, pay_day, amount, description)
 JOIN demo_s d ON d.code = f.code
 WHERE dm.m + (f.pay_day - 1) >= current_date - 1095 AND dm.m + (f.pay_day - 1) < current_date;

@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   <li>응답이 몇 분 걸릴 수 있어 <b>전용 스레드</b>에서 돈다. 다른 @Scheduled 작업이 밀리지 않게 05:30 에는 일만 넘기고 돌아온다 (AgentForecastJob 과 같은 방식)</li>
  *   <li>부를 때마다 요금이 나가서 서버가 여러 대여도 한 대에서만, 같은 회차는 한 번만 돈다 (ShedLock)</li>
  * </ul>
- * app.trend-keyword.auto-job-enabled=true 일 때만 등록한다. 로컬(application.yml)은 false, dev 서버(application-dev.yml)는 true, 운영은 따로 정한다:
+ * app.trend-keyword.auto-job-enabled=true 일 때만 등록한다. 로컬(application.yml)은 false, dev 서버(application-dev.yml) · 운영(application-prod.yml)은 true:
  * 로컬 Redis 는 팀원마다 따로라 켜 두면 PC 마다 Claude 를 불러 각자 요금이 나간다.
  */
 @Slf4j

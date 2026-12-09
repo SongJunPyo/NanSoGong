@@ -127,6 +127,25 @@ public class InventoryItemService {
         log.info("품목 사용 중지 storeId={} itemId={}", storeId, itemId);
     }
 
+    /**
+     * 다시 사용. 그사이 같은 이름의 사용 중 품목을 새로 만들었으면 409. 이미 사용 중인 품목이면 그대로 둔다.
+     * 중지한 동안 운영 기준은 중지 당시 값 그대로라 커밋 뒤 매장 기준을 다시 계산한다 (10분 회차는 기준이 있는 품목을 건너뛴다)
+     */
+    @Transactional
+    public void reactivate(Long memberId, Long storeId, Long itemId) {
+        storeService.checkOwner(memberId, storeId);
+        InventoryItem item = find(storeId, itemId);
+        if (item.isActive()) {
+            return;
+        }
+        if (inventoryItemRepository.existsByStoreIdAndNameAndActiveTrueAndIdNot(storeId, item.getName(), itemId)) {
+            throw duplicateName(item.getName());
+        }
+        item.reactivate();
+        inventoryPolicyService.getObject().refreshAfterCommit(storeId);
+        log.info("품목 다시 사용 storeId={} itemId={}", storeId, itemId);
+    }
+
     /** 품목 구매 설정 (주 거래처 + 구매 설정). 없거나 다른 매장 품목이면 404 */
     @Transactional(readOnly = true)
     public InventoryPurchaseSettingResponse getPurchaseSetting(Long memberId, Long storeId, Long itemId) {
@@ -139,8 +158,8 @@ public class InventoryItemService {
     }
 
     /**
-     * 품목 구매 설정 저장 (통째로, 비운 칸은 지운다). 주 거래처는 이 매장 거래처여야 한다 (아니면 400).
-     * 지정 상품(코드 · 주소 · 옵션)은 주 거래처가 있어야 한다 (없으면 400). 사용 중지 품목도 저장할 수 있다.
+     * 품목 구매 설정 저장 (통째로, 비운 칸은 지운다). 주 거래처는 필수이고(비우면 400, #615) 이 매장 거래처여야 한다 (아니면 400).
+     * 사용 중지 품목도 저장할 수 있다.
      */
     @Transactional
     public InventoryPurchaseSettingResponse updatePurchaseSetting(Long memberId, Long storeId, Long itemId,
@@ -149,14 +168,13 @@ public class InventoryItemService {
         InventoryItem item = find(storeId, itemId);
         Long supplierId = request.defaultSupplierId();
         InventoryPurchaseConfig config = request.purchaseConfig() == null ? null : request.purchaseConfig().toModel();
-        PurchaseSupplierResponse supplier = null;
-        if (supplierId != null) {
-            supplier = purchaseSupplierService.getSuppliersByIds(storeId, List.of(supplierId)).get(supplierId);
-            if (supplier == null) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "이 매장의 거래처가 아닙니다: " + supplierId);
-            }
-        } else if (config != null && config.hasProduct()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "지정 상품을 넣으려면 주 거래처를 먼저 정해 주세요");
+        if (supplierId == null) {
+            // 주요 거래처는 필수다 (#615): 모든 품목이 주 거래처 기준으로 발주 추천을 받는다
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "주요 거래처를 하나 골라 주세요");
+        }
+        PurchaseSupplierResponse supplier = purchaseSupplierService.getSuppliersByIds(storeId, List.of(supplierId)).get(supplierId);
+        if (supplier == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "이 매장의 거래처가 아닙니다: " + supplierId);
         }
         boolean supplierChanged = !java.util.Objects.equals(item.getDefaultSupplierId(), supplierId);
         item.changePurchaseSetting(supplierId, config);

@@ -32,7 +32,7 @@ management:
 app:
   sales:
     weekly-analysis-job-enabled: true
-  # 🔥 카페 트렌드 키워드 (#441). dev 서버만 켠다 (로컬은 application.yml 에서 끔, 운영은 따로 정한다)
+  # 🔥 카페 트렌드 키워드 (#441). dev 서버 · 운영(application-prod.yml)은 켠다 (로컬은 application.yml 에서 끔)
   trend-keyword:
     auto-job-enabled: true
   session:

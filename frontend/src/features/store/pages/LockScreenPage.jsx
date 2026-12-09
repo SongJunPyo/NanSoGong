@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { Lock } from 'lucide-react'
 import { Screen } from '@/components/common/layout'
 import { Button } from '@/components/common/ui'
@@ -18,6 +18,7 @@ export default function LockScreenPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const navigate = useNavigate()
+  const { state } = useLocation()
 
   async function change(next) {
     setPin(next)
@@ -28,7 +29,7 @@ export default function LockScreenPage() {
     try {
       await verifyLockPin(next)
       useLockStore.getState().unlock(epoch)
-      navigate(destination, { replace: true })
+      navigate(destination, { replace: true, state })
     } catch (failure) {
       setError(failure)
       setPin('')

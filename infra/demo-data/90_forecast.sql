@@ -4,7 +4,8 @@
 SET TIME ZONE 'Asia/Seoul';
 
 CREATE TEMP TABLE demo_s AS
-SELECT v.code, s.store_id FROM (VALUES ('A', 'demo-office'), ('B', 'demo-campus'), ('C', 'demo-home')) AS v(code, login_id)
+SELECT v.code, s.store_id FROM (VALUES ('A', 'demo-office'), ('B', 'demo-campus'), ('C', 'demo-home'),
+                                       ('D', 'demo-park'), ('E', 'demo-station')) AS v(code, login_id)
 JOIN member m ON m.login_id = v.login_id JOIN store s ON s.member_id = m.member_id;
 
 CREATE TEMP TABLE demo_daily AS
@@ -22,6 +23,10 @@ CROSS JOIN generate_series(-120, 13) AS k
 LEFT JOIN LATERAL (
   SELECT x.schedule_id,
          CASE WHEN d.code = 'A' THEN 0.70
+              WHEN d.code = 'D' AND x.schedule_type = 'LOCAL_EVENT' THEN 1.60
+              WHEN d.code = 'D' THEN 0.75                                     -- 장마
+              WHEN d.code = 'E' AND x.expected_impact = 'INCREASE' THEN 1.25
+              WHEN d.code = 'E' THEN 0.80                                     -- 휴가철
               WHEN x.schedule_type = 'EXAM' THEN 1.45
               WHEN x.schedule_type = 'VACATION' THEN 0.50
               WHEN x.schedule_type = 'LOCAL_EVENT' THEN 1.30 ELSE 1 END AS factor

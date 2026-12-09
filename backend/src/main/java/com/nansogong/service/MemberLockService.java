@@ -36,7 +36,7 @@ import java.util.UUID;
  * 민감 정보 잠금 (#526): 잠금 설정 · 잠금 비밀번호 · 간편 로그인 기기.
  * 잠금 비밀번호를 5번 연속 틀리면 등록 기기를 모두 풀고, 계정 비밀번호로 다시 정할 때까지 쓸 수 없다.
  * 틀린 횟수는 오류 응답과 함께 저장해야 하므로 ResponseStatusException 으로는 되돌리지 않는다.
- * 잠금은 화면 차원의 보호다: 화면(LockGuard)만 잠금을 확인하고, 매출 API 는 잠금을 풀었는지 보지 않는다.
+ * 잠금은 화면 차원의 보호다: 화면(LockGuard)만 잠금을 확인하고, 재고 · 메뉴 · 금융 · 쿠폰 API 는 잠금을 풀었는지 보지 않는다.
  */
 @Service
 @RequiredArgsConstructor
@@ -53,7 +53,7 @@ public class MemberLockService {
             if count == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
             return count
             """, Long.class);
-    private static final List<LockScreen> DEFAULT_SCREENS = List.of(LockScreen.SALES, LockScreen.SALES_ANALYSIS);
+    private static final List<LockScreen> DEFAULT_SCREENS = List.of(LockScreen.FINANCE);
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final MemberRepository members;

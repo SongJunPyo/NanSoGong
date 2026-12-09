@@ -283,6 +283,8 @@ class NewMenuSuggestFlowTest {
                 .andExpect(jsonPath("$.id").value(menuId));                                  // 두 번 눌러도 메뉴는 하나
         assertThat(jdbc.queryForObject("SELECT count(*) FROM menu WHERE store_id = ? AND name = '아인슈페너'", Long.class, storeId)).isEqualTo(1L);
         assertThat(jdbc.queryForObject("SELECT added_menu_id FROM suggestion WHERE suggestion_id = ?", Long.class, id)).isEqualTo(menuId);
+        assertThat(jdbc.queryForObject("SELECT status FROM suggestion WHERE suggestion_id = ?", String.class, id))
+                .isEqualTo("ACKNOWLEDGED");                                                  // 추가한 추천은 검토 대기에서 빠진다
         assertThat(jdbc.queryForList("SELECT suggestion_id FROM recipe_item WHERE menu_id = ? AND valid_to IS NULL", Long.class, menuId))
                 .containsOnly(id);                                                           // 레시피 행에 추천 제안이 연결된다 (#78)
         user(get(base + "/" + menuId + "/recipe")).andExpect(jsonPath("$.items", hasSize(2)));

@@ -4,9 +4,11 @@ import { initialCouponDraft, couponDraftErrors, couponSendErrors, couponExpiry, 
 
 const now = new Date('2026-12-04T10:30:00+09:00')
 const send = { audience: 'ALL', audienceNote: '', schedule: 'NOW', sendAt: '' }
+// 처음 초안은 이름이 비어 있다 (회색 예시 문구만). 사장님이 이름을 적은 초안
+const namedDraft = () => ({ ...initialCouponDraft(), title: '주말 아메리카노 할인' })
 
 test('쿠폰 입력 → 미리보기 → 발송 확인 기록 → 상태별 관리 흐름은 실제 쿠폰·발송 수치를 만들지 않는다', () => {
-  const draft = initialCouponDraft()
+  const draft = namedDraft()
   assert.deepEqual(couponDraftErrors(draft), {})
   assert.equal(couponRewardText(draft), '총 주문 금액 10% 할인')
   const record = createCouponPreview({ id: 'flow', draft, send, now, storeName: '모닝컵', menuNames: [] })
@@ -22,7 +24,7 @@ test('쿠폰 입력 → 미리보기 → 발송 확인 기록 → 상태별 관�
 
 test('한국 시간으로 미래 예약을 검증하고 월·연도 경계의 유효기간을 포함해 계산한다', () => {
   const later = { ...send, schedule: 'LATER', sendAt: '2026-12-31T23:00' }
-  const record = createCouponPreview({ id: 'future', draft: initialCouponDraft(), send: later, now })
+  const record = createCouponPreview({ id: 'future', draft: namedDraft(), send: later, now })
   assert.equal(record.validTo, '2027-01-29')
   assert.equal(couponPreviewStatus(record, now), 'UPCOMING')
   assert.equal(couponExpiry('2028-02-28', 7), '2028-03-05')
@@ -34,7 +36,9 @@ test('한국 시간으로 미래 예약을 검증하고 월·연도 경계의 �
 })
 
 test('제목·내용·할인·상품·버튼 주소의 잘못된 입력을 발송 확인 전에 차단한다', () => {
-  const draft = initialCouponDraft()
+  assert.equal(initialCouponDraft().title, '')                     // 기본 이름은 값이 아니라 회색 예시 문구
+  assert.ok(couponDraftErrors(initialCouponDraft()).title)          // 이름을 적지 않으면 막는다
+  const draft = namedDraft()
   for (const [field, value] of [['title', ''], ['content', ''], ['discountValue', '100'], ['minimumOrder', '-1'], ['buttonUrl', 'javascript:alert(1)']]) assert.ok(couponDraftErrors({ ...draft, [field]: value })[field], field)
   assert.ok(couponDraftErrors({ ...draft, title: '가'.repeat(21) }).title)
   assert.ok(couponDraftErrors({ ...draft, content: '가'.repeat(201) }).content)
@@ -54,7 +58,7 @@ test('화면 시연 기록은 회원·세션·매장별 실제 조회 캐시와 
 })
 
 test('시연 생성 → 수정 → 취소는 원 발송 시점과 이력을 보존하고 취소 뒤 수정·재발송을 막는다', () => {
-  const record = createCouponPreview({ id: 'editable', draft: initialCouponDraft(), send, now, menuNames: [] })
+  const record = createCouponPreview({ id: 'editable', draft: namedDraft(), send, now, menuNames: [] })
   const edited = updateCouponPreview(record, { draft: { ...record.draft, title: '할인 변경', discountValue: '15', validDays: 14 }, menuNames: [], now: new Date('2026-12-05T12:00:00+09:00') })
   assert.equal(edited.sendAt, record.sendAt)
   assert.equal(edited.createdAt, record.createdAt)
@@ -70,7 +74,7 @@ test('시연 생성 → 수정 → 취소는 원 발송 시점과 이력을 보�
 })
 
 test('예약 시연 수정은 예약 시각을 유지하며 이미 지난 유효기간·잘못된 할인으로 바꾸지 않는다', () => {
-  const draft = initialCouponDraft()
+  const draft = namedDraft()
   const record = createCouponPreview({ id: 'later-edit', draft, send: { ...send, schedule: 'LATER', sendAt: '2026-12-31T10:00' }, now, menuNames: [] })
   const edited = updateCouponPreview(record, { draft: { ...draft, discountValue: '20' }, menuNames: [], now })
   assert.equal(edited.sendAt, '2026-12-31T10:00:00+09:00')

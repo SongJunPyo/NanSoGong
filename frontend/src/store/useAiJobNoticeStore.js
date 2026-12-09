@@ -9,6 +9,7 @@ import { useEffect } from 'react'
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { AGENT_JOB_FINISHED } from '../utils/agentJob.js'
+import { jobFailText } from '../features/purchase/suggestionModel.js'
 
 /** 매출 진단 기간 (진단 · 운영 제안 작업 기록에 같이 남긴다) */
 export const SALES_SHEET_PERIOD_KEYS = ['from', 'to', 'compareFrom', 'compareTo']
@@ -58,8 +59,10 @@ export const AI_JOB_KINDS = {
     working: 'AI가 살 곳을 찾고 있어요',
     done: 'AI 발주 제안이 도착했어요', doneBody: '살 곳과 수량을 확인하고 승인해 주세요.',
     failed: 'AI가 살 곳을 찾지 못했어요', failedBody: '품목 화면에서 다시 [발주 추천 받기]를 눌러 주세요.',
+    // 조회가 멈춘 실패(쇼핑몰 로그인 필요 · 조회 오류)는 찾는 중 화면과 같은 문구로 원인을 알린다. 로그인 필요면 쇼핑몰 연결 화면으로
+    failure: (job) => (STOPPED_PURCHASE.includes(job.errorCode) ? jobFailText(job.errorCode) : null),
     ok: (job) => job.status === 'SUCCEEDED' && Boolean(job.suggestionId),
-    link: (job, ok) => (ok ? `/orders/recommendation/${job.suggestionId}` : '/inventory'),
+    link: (job, ok) => (ok ? `/orders/recommendation/${job.suggestionId}` : job.errorCode === 'MALL_AUTH_REQUIRED' ? '/settings/integrations/malls' : '/inventory'),
   },
   // [주문서 만들기] — 발주 상세(GET …/purchase-orders/{id})의 checkout.state 를 본다. CREATING 이 끝나면 알린다
   CHECKOUT: {
@@ -101,6 +104,9 @@ export function aiJobFinished(kind, data) {
   return config.finished ? config.finished(data) : AGENT_JOB_FINISHED.includes(data.status)
 }
 
+// 발주 추천 작업이 상품 조회에서 멈춘 실패 코드 (후보 없음 GENERATION_FAILED 와 다르다)
+const STOPPED_PURCHASE = ['MALL_AUTH_REQUIRED', 'LOOKUP_FAILED']
+
 export const aiJobScope = (memberId, storeId) => (memberId && storeId ? `${memberId}:${storeId}` : null)
 
 /** 끝난 작업 → 알림 (같은 작업은 같은 id). entry = 기기에 남긴 작업 (시작 시각) */
@@ -108,9 +114,11 @@ export function aiJobNotice(kind, job, entry) {
   const config = AI_JOB_KINDS[kind]
   if (!config) return null
   const ok = config.ok ? config.ok(job) : job.status === 'SUCCEEDED'
+  const failure = !ok && config.failure ? config.failure(job) : null // 실패 원인별 문구 (없으면 종류의 기본 실패 문구)
   return {
     id: config.noticeId ? config.noticeId(job, entry) : `job:${job.jobId}`,
-    title: ok ? config.done : config.failed, body: ok ? config.doneBody : config.failedBody, link: config.link(job, ok, entry),
+    title: ok ? config.done : failure?.title ?? config.failed, body: ok ? config.doneBody : failure?.description ?? config.failedBody,
+    link: config.link(job, ok, entry),
   }
 }
 

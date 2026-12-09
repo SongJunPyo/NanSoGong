@@ -10,6 +10,7 @@ import com.nansogong.dto.PurchaseSuggestStartRequest;
 import com.nansogong.dto.PurchaseSuggestStartResponse;
 import com.nansogong.dto.PurchaseSuggestionPayload;
 import com.nansogong.model.AgentJobType;
+import com.nansogong.model.InventoryPurchaseConfig;
 import com.nansogong.model.PurchaseDesignatedOutcome;
 import com.nansogong.model.PurchaseEditReason;
 import com.nansogong.model.PurchaseOrderChannel;
@@ -34,6 +35,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -182,8 +184,14 @@ public class PurchaseSuggestService {
         if (removed.isEmpty() && changed.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "바뀐 것이 없어요");
         }
-        // 안정 정렬: 같으면 원래 순서. 금액을 모르는 단골 가게 줄은 뒤로
-        kept.sort(Comparator.comparing(PurchaseSuggestionPayload.Candidate::totalAmount, Comparator.nullsLast(Comparator.naturalOrder())));
+        // 안정 정렬: 같으면 원래 순서. 금액을 모르는 단골 가게 줄은 뒤로.
+        // 대안 추천 받기 버전(#615)은 주 거래처 줄(대안 아님)을 맨 앞에 두고 대안만 총액 순으로 (저장 때 순서와 같게)
+        Comparator<PurchaseSuggestionPayload.Candidate> byTotal =
+                Comparator.comparing(PurchaseSuggestionPayload.Candidate::totalAmount, Comparator.nullsLast(Comparator.naturalOrder()));
+        boolean ownerRequested = kept.stream().anyMatch(PurchaseSuggestionPayload.Candidate::isOwnerRequested);
+        kept.sort(ownerRequested
+                ? Comparator.comparing((PurchaseSuggestionPayload.Candidate c) -> c.alternative() != null).thenComparing(byTotal)
+                : byTotal);
         PurchaseSuggestionPayload edited = new PurchaseSuggestionPayload(payload.itemId(), payload.designated(), List.copyOf(kept));
 
         Map<String, Object> evidence = new LinkedHashMap<>(base.evidence() == null ? Map.of() : base.evidence());
@@ -197,7 +205,7 @@ public class PurchaseSuggestService {
         @SuppressWarnings("unchecked")
         Map<String, Object> payloadMap = jsonMapper.convertValue(edited, Map.class);
         return agentSuggestionService.saveOwnerEdit(storeId, suggestionId, SuggestionType.PURCHASE, base.title(),
-                base.summary(), payloadMap, evidence, changeReason);
+                editedSummary(storeId, base, payload, edited), payloadMap, evidence, changeReason);
     }
 
     /**
@@ -231,11 +239,14 @@ public class PurchaseSuggestService {
     }
 
     /**
-     * 단골 가게 "대안 탐색" (#423, contracts/purchase-suggest 단골 가게 대안 탐색): 단골 가게 제안에서 제휴 쇼핑몰 후보를 AI 가 찾는다.
-     * 작업은 같은 업무 키 · 재생성과 같은 모양(부모 = 기준, REGENERATE_REQUESTED)이고, 저장할 때 Spring 이 기준의 단골 가게 줄을 붙여 새 버전을 만든다.
-     * - 기준 = 최신 버전 · 검토 대기 · 보류 (checkRegenerable) · 지금 그 품목 업무 키 · 단골 가게 제안(MANUAL_SUPPLIER). 아니면 409
-     * - 맥락을 먼저 확인한다: 품목의 주 거래처가 그 단골 가게가 아니게 됐거나 품목이 사용 중지됐으면 409. 찾을 제휴몰이 없으면 409
-     * - request_params = { supplierId: 단골 가게, itemIds: [itemId], baseSuggestionId, alternatives: true }, 입력 = { suggestionId, baseVersion }
+     * "대안 추천 받기" (#423 · #615, contracts/purchase-suggest 대안 추천 받기): 주 거래처 추천에서 다른 쇼핑몰 대안을 AI 가 찾는다.
+     * 작업은 같은 업무 키 · 재생성과 같은 모양(부모 = 기준, REGENERATE_REQUESTED)이고, 저장할 때 Spring 이 기준의 주 거래처 줄을 C1 으로 붙여 새 버전을 만든다.
+     * - 기준 = 최신 버전 · 검토 대기 · 보류 (checkRegenerable) · 지금 그 품목 업무 키 · 주 거래처 줄만 있는 제안
+     *   (단골 가게 MANUAL_SUPPLIER 또는 지정 상품 OK). 대안이 이미 있으면 409
+     * - 맥락을 먼저 확인한다: 품목의 주 거래처가 그 거래처가 아니게 됐거나 품목이 사용 중지됐으면 409. 단골 가게인데 찾을 제휴몰이 없으면 409.
+     *   쇼핑몰 주 거래처의 지정 상품(purchaseConfig.productRef)이 기준의 designated.productRef 와 다르면 409
+     *   (쇼핑몰 주 거래처는 그 쇼핑몰도 찾는 곳이다)
+     * - request_params = { supplierId: 주 거래처, itemIds: [itemId], baseSuggestionId, alternatives: true }, 입력 = { suggestionId, baseVersion }
      * - 같은 업무 키로 AI 작업이 진행 중이면 409
      */
     public AgentJobResponse searchAlternatives(Long memberId, Long storeId, Long suggestionId) {
@@ -246,13 +257,20 @@ public class PurchaseSuggestService {
         if (!key.equals(workflowKey(storeId, itemId))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 끝난 추천 흐름의 추천안이에요. 새로 발주 신청해 주세요");
         }
-        if (payload.designated().outcome() != PurchaseDesignatedOutcome.MANUAL_SUPPLIER) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "대안 탐색은 단골 가게 발주 제안에서만 할 수 있어요");
+        PurchaseDesignatedOutcome outcome = payload.designated().outcome();
+        boolean manual = outcome == PurchaseDesignatedOutcome.MANUAL_SUPPLIER;
+        if (payload.hasAlternative() || (!manual && outcome != PurchaseDesignatedOutcome.OK)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 대안이 있는 추천이에요");
         }
         Long supplierId = payload.designated().supplierId();
         PurchaseContextResponse context = purchasePlanService.context(storeId, supplierId, List.of(itemId), true);   // 주 거래처 · 품목이 바뀌었으면 409
-        if (context.partnerMalls().isEmpty()) {
+        if (manual && context.partnerMalls().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "대안을 찾을 제휴 쇼핑몰이 없어요");
+        }
+        // 추천 뒤 품목 수정에서 지정 상품을 바꿨으면 기준 제안의 지정 상품으로 찾지 않는다 (찾고 나서 저장할 때 409 거나 옛 상품이 대안으로 나온다)
+        InventoryPurchaseConfig config = context.item().purchaseConfig();
+        if (!manual && !Objects.equals(config == null ? null : config.productRef(), payload.designated().productRef())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "품목의 지정 상품이 바뀌었어요. 새로 발주 추천을 받아 주세요");
         }
         Map<String, Object> params = Map.of("supplierId", supplierId, "itemIds", List.of(itemId), "baseSuggestionId", suggestionId,
                 "alternatives", true);
@@ -290,11 +308,45 @@ public class PurchaseSuggestService {
         PurchaseSuggestionPayload payload = manualPayload(need, lastUnitPrice, LocalDate.now(KST));
         @SuppressWarnings("unchecked")
         Map<String, Object> payloadMap = jsonMapper.convertValue(payload, Map.class);
-        PurchaseSuggestionPayload.Candidate line = payload.candidates().getFirst();
-        String summary = need.supplierName() + "에 " + line.qty() + (need.purchaseUnit() == null ? "개" : need.purchaseUnit()) + " 주문"
+        return agentSuggestionService.saveBySystem(storeId, key, SuggestionType.PURCHASE, need.name() + " 발주",
+                manualSummary(need, payload.candidates().getFirst()), payloadMap, manualEvidence(need, lastUnitPrice), baseSuggestionId);
+    }
+
+    /** 단골 가게 제안 요약. 예) 다온베이커리포장에 5개 주문 (예상 32000원) */
+    private static String manualSummary(PurchaseNeedResponse need, PurchaseSuggestionPayload.Candidate line) {
+        return need.supplierName() + "에 " + line.qty() + (need.purchaseUnit() == null ? "개" : need.purchaseUnit()) + " 주문"
                 + (line.totalAmount() == null ? " (산 적이 없어 금액은 주문 뒤 입력)" : " (예상 " + line.totalAmount().setScale(0, RoundingMode.HALF_UP).toPlainString() + "원)");
-        return agentSuggestionService.saveBySystem(storeId, key, SuggestionType.PURCHASE, need.name() + " 발주", summary,
-                payloadMap, manualEvidence(need, lastUnitPrice), baseSuggestionId);
+    }
+
+    /**
+     * 사장님 수정본의 요약. 단골 가게 줄만 남은 제안은 요약에 수량 · 금액이 있으므로 고친 값으로 다시 만든다.
+     * 품목이 사용 중지됐거나, 주 거래처가 그 단골 가게가 아니게 됐거나, 상품 1개 양이 바뀌어 가게 이름 · 단위를 믿을 수 없으면
+     * 옛 수량이 남지 않게 null.
+     * 그 밖의 제안은 AI 요약이다: 대안 개수와 첫 대안(가장 싼 곳 · 추천)을 적으므로, 수정으로 둘 중 하나가 바뀌면 null, 아니면 그대로 둔다.
+     */
+    private String editedSummary(Long storeId, AgentSuggestionResponse base, PurchaseSuggestionPayload before,
+                                 PurchaseSuggestionPayload edited) {
+        if (edited.hasManualLine() && !edited.hasAlternative()) {
+            PurchaseSuggestionPayload.Candidate line = edited.candidates().getFirst();
+            return purchaseNeedService.needsOf(storeId, List.of(edited.itemId())).stream()
+                    .filter(need -> line.supplierId().equals(need.supplierId()) && need.orderChannel() == PurchaseOrderChannel.MANUAL
+                            && need.packSize() != null && need.packSize().compareTo(line.unitsPerOrder()) == 0)
+                    .findFirst().map(need -> manualSummary(need, line)).orElse(null);
+        }
+        List<PurchaseSuggestionPayload.Candidate> was = alternatives(before);
+        List<PurchaseSuggestionPayload.Candidate> now = alternatives(edited);
+        // 요약은 첫 대안의 가게(쇼핑몰) 이름을 적으므로 후보 번호가 아니라 가게로 비교한다
+        boolean same = was.size() == now.size() && (now.isEmpty()
+                || Objects.equals(was.getFirst().supplierId(), now.getFirst().supplierId())
+                && Objects.equals(was.getFirst().mallKey(), now.getFirst().mallKey()));
+        return same ? base.summary() : null;
+    }
+
+    /** 대안 후보를 총액 순으로 (같으면 원래 순서). 첫 번째 = 요약이 가리키는 가장 싼 대안 */
+    private static List<PurchaseSuggestionPayload.Candidate> alternatives(PurchaseSuggestionPayload payload) {
+        return payload.candidates().stream().filter(c -> c.alternative() != null)
+                .sorted(Comparator.comparing(PurchaseSuggestionPayload.Candidate::totalAmount, Comparator.nullsLast(Comparator.naturalOrder())))
+                .toList();
     }
 
     /**

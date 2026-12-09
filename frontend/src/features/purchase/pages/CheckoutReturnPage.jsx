@@ -46,8 +46,8 @@ function PaymentStatus({ orderId }) {
       <section role="status" aria-live="polite" className="flex flex-col items-center gap-3 px-4 py-12 text-center">
         <CircleCheck size={56} className="text-success" aria-hidden="true" />
         <p className="text-h2 font-bold text-ink">결제 완료</p>
-        <p className="text-label text-ink-sub">주문이 들어갔어요. 도착하면 입고 확인에서 수량을 확인해 주세요.</p>
-        <Button to="/orders">발주 현황 보기</Button>
+        <p className="text-label text-ink-sub">주문이 들어갔어요. 도착하면 발주 상세의 [입고 확인]에서 수량을 확인해 주세요.</p>
+        <Button to={`/orders/${orderId}`}>발주 상세 보기</Button>
       </section>
     )
   }

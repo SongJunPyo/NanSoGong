@@ -246,6 +246,7 @@ async function shopSupplier(storeId, shopName, leadTimeDays) {
 }
 
 export const useDeactivateInventoryItem = () => useInventoryServerMutation((storeId, itemId) => inventoryApi.deactivateItem(storeId, itemId))
+export const useReactivateInventoryItem = () => useInventoryServerMutation((storeId, itemId) => inventoryApi.reactivateItem(storeId, itemId))
 export const useSetInitialStock = () =>
   useInventoryServerMutation((storeId, { itemId, ...body }) => inventoryApi.setInitialStock(storeId, itemId, body))
 export const useRecordStockCount = () =>

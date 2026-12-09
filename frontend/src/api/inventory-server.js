@@ -30,6 +30,8 @@ export function createInventoryApi(request) {
     /** 관리 단위(unit)는 바꿀 수 없다. 비운 칸은 지워지고, packPrice 를 빼면 단가는 그대로다 */
     updateItem: (storeId, itemId, body) => request(item(storeId, itemId), json('PUT', body)),
     deactivateItem: (storeId, itemId) => request(`${item(storeId, itemId)}/deactivate`, { method: 'PATCH' }),
+    /** 사용 중지 되돌리기. 같은 이름의 사용 중 품목이 있으면 409 */
+    reactivateItem: (storeId, itemId) => request(`${item(storeId, itemId)}/reactivate`, { method: 'PATCH' }),
 
     // 구매 설정 (#189): 주 거래처 + purchaseConfig. 거래처 칸(이름 · 주문 방식 · 연락처 · 배송 기간)은 서버가 붙여 준다
     getPurchaseSetting: (storeId, itemId, { signal } = {}) => request(`${item(storeId, itemId)}/purchase-setting`, { signal }),

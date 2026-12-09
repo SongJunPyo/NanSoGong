@@ -125,14 +125,15 @@ class CouponRegenerateFlowTest {
     }
 
     @Test
-    void 처음_추천_작업이_도는_중에도_재생성은_409이고_작업을_만들지_않는다() throws Exception {
+    void 새_추천_작업이_도는_중에도_다른_업무의_추천은_재생성되고_진행_중_작업은_업무별로_보인다() throws Exception {
         long base = firstSuggestion();
-        long running = startJob();                                             // 결정 전이라 같은 업무 키 (다시 추천받기)
-        int calls = AI.calls.get();
+        long fresh = startJob();                                               // 새 추천은 새 업무 키라 base 의 업무와 다르다
+        long regen = jobId(regenerate(base, REQUEST).andExpect(status().isAccepted()));
 
-        regenerate(base, REQUEST).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("COUPON_SUGGESTION_JOB_RUNNING"));
-        assertThat(AI.calls.get()).isEqualTo(calls);
-        assertThat(agentJobRepository.findById(running).orElseThrow().getRequestParams()).doesNotContainKey("request");
+        String running = "/api/stores/" + storeId + "/coupons/suggestion-jobs/running-job";
+        user(get(running)).andExpect(jsonPath("$.runningJob.jobId").value(fresh));
+        user(get(running).param("suggestionId", String.valueOf(base))).andExpect(jsonPath("$.runningJob.jobId").value(regen));
+        assertThat(agentJobRepository.findById(fresh).orElseThrow().getRequestParams()).doesNotContainKey("request");
     }
 
     @Test
@@ -162,9 +163,11 @@ class CouponRegenerateFlowTest {
     }
 
     @Test
-    void 옛_버전_결정된_버전_끝난_업무는_409() throws Exception {
+    void 옛_버전_결정된_버전은_409_다른_업무의_결정_전_추천은_재생성된다() throws Exception {
         long first = firstSuggestion();
-        long second = save(startJob());
+        long regen = jobId(regenerate(first, REQUEST).andExpect(status().isAccepted()));
+        long second = save(regen);
+        finish(regen);
         regenerate(first, REQUEST).andExpect(status().isConflict());           // 대체된 옛 버전
 
         jdbc.update("UPDATE suggestion SET status = 'REJECTED' WHERE suggestion_id = ?", second);
@@ -172,11 +175,11 @@ class CouponRegenerateFlowTest {
         jdbc.update("UPDATE suggestion SET status = 'APPROVED' WHERE suggestion_id = ?", second);
         regenerate(second, REQUEST).andExpect(status().isConflict());          // 승인
 
-        // 결정 전이지만 지금 쿠폰 업무 키가 아닌 제안 (마지막 결정 이전 흐름)
-        long other = save(otherWorkflowJob());
-        regenerate(other, REQUEST).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("COUPON_SUGGESTION_NOT_REGENERABLE"));
-        assertThat(agentJobRepository.findAll().stream().filter(j -> j.getStoreId().equals(storeId)
-                && j.getRequestParams().containsKey("baseSuggestionId")).count()).isZero();
+        // 다른 업무가 승인됐어도 따로 받은 결정 전 추천은 다시 추천받을 수 있다 (추천이 업무마다 따로 쌓인다)
+        long otherJob = otherWorkflowJob();
+        long other = save(otherJob);
+        finish(otherJob);
+        regenerate(other, REQUEST).andExpect(status().isAccepted());
     }
 
     @Test
