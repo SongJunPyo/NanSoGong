@@ -122,6 +122,7 @@ export function candidateView(candidate, { suppliers = [], malls = [] } = {}) {
     id: candidate.candidateId,
     manual, // 단골 가게 줄 (#423): 온라인으로 확인하지 않아 판매자 · 배송비가 없고, 산 적이 없으면 금액도 없다
     contact: manual ? supplier?.contact ?? null : null,
+    supplierId: candidate.supplierId ?? null, // 등록한 거래처 후보만. 그 거래처의 주문 대기를 찾는다 (queuedCompanions)
     place,
     partner: !candidate.supplierId && Boolean(candidate.mallKey), // 아직 거래처로 등록하지 않은 제휴 쇼핑몰 → 승인하면 거래처가 생긴다
     productName: candidate.productName,
@@ -230,6 +231,233 @@ export function queueSummary(queues = [], now = Date.now()) {
     },
     { malls: 0, lines: 0, total: 0, unpriced: 0, overdue: 0 },
   )
+}
+
+/**
+ * [바로 주문하기]로 함께 주문되는 품목: 고른 후보 거래처의 쇼핑몰 주문 대기에 이미 모인 품목 이름 (겹치는 이름은 하나로)
+ *   주문서는 주문 대기 하나 = 주문서 하나라서, 바로 주문해도 먼저 담아 둔 품목이 같이 주문된다
+ *   단골 가게 후보 · 아직 거래처가 아닌 새 쇼핑몰 후보(supplierId 없음)는 쇼핑몰 주문 대기가 없어 빈 목록
+ *   이 제안의 품목 줄은 뺀다: 승인 직후 주문 대기를 다시 읽으면 방금 담은 줄이 보이기 때문
+ * @param exclude 뺄 품목 번호 하나 또는 여러 개(배열 · Set). 묶음은 묶음의 모든 품목을 뺀다
+ */
+export function queuedCompanions(queues, view, exclude = null) {
+  if (!view || view.manual || !view.supplierId) return []
+  const skip = new Set(exclude === null || exclude === undefined ? [] : typeof exclude === 'object' ? [...exclude].map(Number) : [Number(exclude)])
+  const queue = (queues ?? []).find((row) => row.supplierId === view.supplierId && row.orderMethod === 'BROWSER')
+  const others = (queue?.lines ?? []).filter((line) => !skip.has(Number(line.itemId)))
+  return [...new Set(others.map((line) => line.itemName ?? line.productName).filter(Boolean))]
+}
+
+// ---- 묶음 승인 (AI 발주 추천에서 여러 품목을 골라 [주문하기]) ----
+
+export const BATCH_PATH = '/orders/recommendation/batch'
+
+/**
+ * 묶음 주소: 품목마다 '품목번호:j작업번호'(AI 가 찾는 중) 또는 '품목번호:s제안번호'(바로 만든 제안). 새로고침해도 같은 묶음을 본다
+ * @param started [{ itemId, next: startOutcome 결과 }] — 시작한(suggestion · job) 품목만
+ */
+export function batchPath(started) {
+  const parts = started.map(({ itemId, next }) => `${Number(itemId)}:${next.kind === 'job' ? `j${next.jobId}` : `s${next.suggestionId}`}`)
+  return `${BATCH_PATH}?items=${parts.join(',')}`
+}
+
+/** 묶음 주소의 items → [{ itemId, jobId, suggestionId }]. 모양이 틀린 칸 · 겹친 품목은 뺀다 */
+export function parseBatch(items) {
+  const seen = new Set()
+  const entries = []
+  for (const part of String(items ?? '').split(',')) {
+    const match = /^(\d+):([js])(\d+)$/.exec(part.trim())
+    if (!match || seen.has(Number(match[1]))) continue
+    seen.add(Number(match[1]))
+    entries.push({ itemId: Number(match[1]), jobId: match[2] === 'j' ? Number(match[3]) : null, suggestionId: match[2] === 's' ? Number(match[3]) : null })
+  }
+  return entries
+}
+
+/**
+ * 묶음 품목 하나의 지금 상태 → { state, suggestion, errorCode, status }
+ *   ready: 결정 전(검토 대기 · 보류) 제안이 있다. 품목으로 찾으므로 수량을 고쳐 생긴 새 버전도 같은 품목이다
+ *   searching: AI 가 찾는 중이거나, 만든 제안을 아직 읽는 중
+ *   failed: AI 가 찾지 못했거나 작업을 읽지 못했다 (errorCode)
+ *   closed: 그 제안이 이미 끝났다 (status = 승인 · 반려 · 만료 등. 상세에서 따로 승인한 경우)
+ *   대안 탐색(발주 수정의 [대안 추천 받기], alt = { job: { data, isError }, suggestionId: 시작한 제안 }):
+ *     찾는 중이면 searching(alternatives) — 대안이 오기 전의 옛 제안으로 승인되지 않게 주문을 막는다
+ *     못 찾았으면 원래 제안이 그대로라 ready 에 altFailed(errorCode) 를 붙인다. 지금 제안이 그 작업을 시작한 제안일 때만
+ *     (다른 제안이면 예전에 같은 품목으로 찾은 기록이라 무시한다). 찾았으면 새 버전(같은 품목)이 ready 다
+ * @param open 결정 전 발주 제안 목록 · job { data, isError } · fetched 만든 제안을 번호로 읽은 것 { data, isError } · alt 대안 탐색
+ */
+export function batchRow(entry, { open = [], job = null, fetched = null, alt = null } = {}) {
+  if (alt) {
+    const view = alt.job?.isError ? { state: 'failed', errorCode: null } : jobView(alt.job?.data)
+    if (view.state === 'running') return { state: 'searching', alternatives: true }
+    const row = baseBatchRow(entry, { open, job, fetched })
+    const same = row.state === 'ready' && row.suggestion?.suggestionId === alt.suggestionId
+    return view.state === 'failed' && same ? { ...row, altFailed: view.errorCode ?? null } : row
+  }
+  return baseBatchRow(entry, { open, job, fetched })
+}
+
+function baseBatchRow(entry, { open, job, fetched }) {
+  const live = open.find((suggestion) => Number(suggestion?.payload?.itemId) === entry.itemId)
+  if (live) return { state: 'ready', suggestion: live }
+  let suggestionId = entry.suggestionId
+  if (entry.jobId) {
+    if (job?.isError) return { state: 'failed', errorCode: null }
+    const view = jobView(job?.data)
+    if (view.state === 'running') return { state: 'searching' }
+    if (view.state === 'failed') return { state: 'failed', errorCode: view.errorCode }
+    suggestionId = view.suggestionId
+  }
+  if (!suggestionId || fetched?.isError) return { state: 'failed', errorCode: null }
+  const suggestion = fetched?.data
+  if (!suggestion) return { state: 'searching' }
+  if (['PENDING', 'ON_HOLD'].includes(suggestion.status)) return { state: 'ready', suggestion }
+  return { state: 'closed', status: suggestion.status }
+}
+
+/** 묶음에서 이미 끝난 품목 문구 */
+export function batchClosedText(status) {
+  if (status === 'APPROVED') return '이미 승인했어요. 같은 곳 주문서에 함께 담겨요'
+  if (status === 'REJECTED') return '반려한 제안이에요'
+  if (status === 'EXPIRED') return '부족이 풀려 끝난 제안이에요'
+  return '이미 끝난 제안이에요'
+}
+
+// 발주 수정(24-7)에서 정한 것은 서버에 저장하는 결정이 아니라 브라우저 탭(sessionStorage)에 둔다
+//   고른 후보: { 제안 번호: 후보 번호 } · 대안 탐색 작업: { 품목 번호: 작업 번호 } (돌아온 한 번에 주문하기가 읽는다)
+export const BATCH_PICKS_KEY = 'nansogong:purchase-batch-picks'
+export const BATCH_ALT_JOBS_KEY = 'nansogong:purchase-batch-alt-jobs'
+
+/** 탭 저장소의 표 하나. 없거나 깨졌으면 빈 표 */
+function readSessionMap(storage, key) {
+  try {
+    const map = JSON.parse(storage?.getItem(key) ?? '{}')
+    return map && typeof map === 'object' && !Array.isArray(map) ? map : {}
+  } catch {
+    return {}
+  }
+}
+
+/** 표에 한 칸을 남긴다. 저장소를 못 쓰면(개인 정보 보호 모드 등) 남기지 못해도 화면은 그대로 쓴다 */
+function saveSessionMap(storage, key, id, value) {
+  const map = { ...readSessionMap(storage, key), [String(id)]: value }
+  try {
+    storage?.setItem(key, JSON.stringify(map))
+  } catch {
+    // 남기지 못하면 고른 후보는 추천 후보로, 대안 탐색은 끝난 뒤 새 버전으로 보인다
+  }
+  return map
+}
+
+/** 고른 후보 표 { 제안 번호: 후보 번호 } */
+export const readBatchPicks = (storage) => readSessionMap(storage, BATCH_PICKS_KEY)
+/** 고른 후보를 남긴다. 남기지 못하면 추천 후보로 승인된다 */
+export const saveBatchPick = (storage, suggestionId, candidateId) => saveSessionMap(storage, BATCH_PICKS_KEY, suggestionId, candidateId)
+
+/**
+ * 대안 탐색 작업 표 { 품목 번호: { jobId, suggestionId } }. suggestionId = 대안 탐색을 시작한 제안
+ *   모양이 다른 칸(예전 형식 · 깨진 값)은 뺀다
+ */
+export function readBatchAltJobs(storage) {
+  const map = readSessionMap(storage, BATCH_ALT_JOBS_KEY)
+  return Object.fromEntries(Object.entries(map).filter(([, value]) => Number(value?.jobId) > 0 && Number(value?.suggestionId) > 0)
+    .map(([itemId, value]) => [itemId, { jobId: Number(value.jobId), suggestionId: Number(value.suggestionId) }]))
+}
+/** 대안 탐색을 시작한 품목의 작업 번호 · 시작한 제안 번호를 남긴다 (한 번에 주문하기가 그 품목을 찾는 중으로 보고 주문을 막는다) */
+export const saveBatchAltJob = (storage, itemId, jobId, suggestionId) =>
+  saveSessionMap(storage, BATCH_ALT_JOBS_KEY, itemId, { jobId: Number(jobId), suggestionId: Number(suggestionId) })
+
+/** 주문을 마친(승인한) 품목의 고른 후보 · 대안 탐색 작업을 지운다. 같은 탭에서 나중에 같은 품목으로 묶음을 만들 때 섞이지 않게 */
+export function forgetBatchItems(storage, { itemIds = [], suggestionIds = [] }) {
+  const drop = (key, ids) => {
+    const map = readSessionMap(storage, key)
+    for (const id of ids) delete map[String(id)]
+    try {
+      storage?.setItem(key, JSON.stringify(map))
+    } catch {
+      // 지우지 못해도 다음 묶음은 제안 번호로 걸러진다 (batchRow 의 alt.suggestionId · pickedCandidate)
+    }
+  }
+  drop(BATCH_PICKS_KEY, suggestionIds)
+  drop(BATCH_ALT_JOBS_KEY, itemIds)
+}
+
+/**
+ * [N개 승인하고 주문서 만들기] 결과 안내 (승인 일부 실패 · 주문서 실패를 함께 알린다)
+ * @param notMade 만들지 못한 주문서 [{ supplierName, code, message }]
+ * @returns {{ text, tone, action: 'mall' | 'queue' | null }} action: 안내에 붙일 이동 (쇼핑몰 연결 화면 · 주문 대기)
+ */
+export function batchResultNotice({ approvedCount = 0, failedCount = 0, madeCount = 0, notMade = [] }) {
+  const parts = []
+  if (failedCount > 0) parts.push(`${failedCount}개는 승인하지 못했어요. 품목 아래 이유를 확인해 주세요.`)
+  if (approvedCount > 0) parts.push(`${approvedCount}개는 승인했어요.`)
+  if (madeCount > 0) parts.push(`주문서 ${madeCount}개를 만들고 있어요.`)
+  const auth = notMade.filter((row) => row.code === 'MALL_AUTH_REQUIRED')
+  const other = notMade.filter((row) => row.code !== 'MALL_AUTH_REQUIRED')
+  if (auth.length > 0) {
+    parts.push(`${auth.map((row) => row.supplierName ?? '쇼핑몰').join(' · ')} 연결이 필요해 주문서를 만들지 못했어요. 승인한 품목은 주문 대기에 있어요.`)
+  }
+  if (other.length > 0) {
+    parts.push(`주문서 ${other.length}개를 만들지 못했어요${other[0].message ? ` (${other[0].message})` : ''}. 주문 대기에서 [주문서 만들기]를 다시 눌러 주세요.`)
+  }
+  const bad = failedCount > 0 || notMade.length > 0
+  return { text: parts.join(' '), tone: bad ? 'error' : 'info', action: auth.length > 0 ? 'mall' : other.length > 0 ? 'queue' : null }
+}
+
+/** 묶음에서 승인할 후보: 고른 후보가 그 제안에 있으면 그것, 아니면 추천(첫) 후보. 수량을 고쳐 새 버전이 되면 번호가 바뀔 수 있다 */
+export function pickedCandidate(suggestion, picks = {}) {
+  const candidates = suggestion?.payload?.candidates ?? []
+  const picked = picks[String(suggestion?.suggestionId)]
+  return candidates.find((candidate) => candidate.candidateId === picked) ?? candidates[0] ?? null
+}
+
+/** 묶음 품목의 체크: 사장님이 누른 값이 있으면 그것, 없으면 보류한 제안만 빼고 체크 */
+export function batchChecked(row, toggled) {
+  const itemId = row.entry.itemId
+  if (toggled.has(itemId)) return toggled.get(itemId)
+  return row.suggestion?.status !== 'ON_HOLD'
+}
+
+/**
+ * 체크한 품목(고른 후보, 없으면 추천 후보)을 주문서 단위로 묶어 미리 보여 줄 것
+ *   주문서는 쇼핑몰마다 하나: 등록한 거래처는 supplierId, 새 쇼핑몰 후보는 mallKey 로 나눈다
+ * @returns {{ groups: [{ key, place, manual, items: string[], companions: string[] }], total, unpriced }}
+ *   total: 후보 총액 합 (배송비는 후보마다 따로 산 값이라 실제는 같거나 적다) · unpriced: 금액을 모르는 품목 수
+ */
+export function batchPlan(suggestions, names = {}, queues = [], picks = {}) {
+  const groups = new Map()
+  const itemIds = suggestions.map((row) => Number(row.payload?.itemId))
+  let total = 0
+  let unpriced = 0
+  for (const suggestion of suggestions) {
+    const candidate = pickedCandidate(suggestion, picks)
+    if (!candidate) continue
+    const view = candidateView(candidate, names)
+    const amount = view.total
+    if (amount === null) unpriced += 1
+    else total += amount
+    const key = view.supplierId ? `s${view.supplierId}` : `m${candidate.mallKey}`
+    if (!groups.has(key)) groups.set(key, { key, place: view.place, manual: view.manual, items: [], companions: queuedCompanions(queues, view, itemIds) })
+    groups.get(key).items.push(batchItemName(suggestion))
+  }
+  return { groups: [...groups.values()], total, unpriced }
+}
+
+/** 제안의 품목 이름: 단골 가게 줄은 상품 이름(= 품목 이름), 쇼핑몰 추천은 제목("{품목} 발주")에서 */
+export function batchItemName(suggestion) {
+  const candidates = suggestion?.payload?.candidates ?? []
+  const manual = candidates.find(isManualCandidate)
+  return manual?.productName ?? suggestion?.title?.replace(/ 발주$/, '') ?? '품목'
+}
+
+/**
+ * 발주 현황(26-0)을 주소에 ?tab= 없이 열었을 때 처음 열 탭. 결정 전 제안 조회 { isSuccess, isError, data } 로 정한다
+ *   검토할 제안이 있으면 'review', 없거나 못 읽었으면 'progress', 아직 받는 중이면 null (정하지 않는다 → 화면은 불러오는 중)
+ */
+export function firstOrderTab(suggestions) {
+  if (suggestions?.isSuccess) return suggestions.data?.length ? 'review' : 'progress'
+  if (suggestions?.isError) return 'progress'
+  return null
 }
 
 /** 도착 예정일 '2026-12-05' → '12월 5일 도착 예정'. 없으면 '도착일 미정' */

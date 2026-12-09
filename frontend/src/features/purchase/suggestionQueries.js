@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { purchaseApi } from '@/api/purchase'
 import { useStoreScope } from '@/hooks/useStoreScope'
 import { pollAgentJob } from '@/utils/agentJob'
@@ -83,6 +83,34 @@ export function useSuggestionJob(jobId) {
     refetchOnWindowFocus: false,
     refetchInterval: pollAgentJob((job) => jobView(job).state !== 'running'),
   })
+}
+
+/** 묶음 승인: 여러 AI 작업을 한 번에 (같은 키라 품목 하나의 찾는 중 화면과 캐시를 나눈다). jobId → { data, isError } */
+export function useSuggestionJobs(jobIds) {
+  const scope = useScope()
+  const results = useQueries({
+    queries: jobIds.map((jobId) => ({
+      queryKey: [...scope.root, 'job', String(jobId)],
+      queryFn: ({ signal }) => purchaseApi.getAgentJob(scope.storeId, jobId, { signal }),
+      enabled: scope.ready,
+      refetchOnWindowFocus: false,
+      refetchInterval: pollAgentJob((job) => jobView(job).state !== 'running'),
+    })),
+  })
+  return new Map(jobIds.map((jobId, i) => [jobId, { data: results[i].data, isError: results[i].isError }]))
+}
+
+/** 묶음 승인: 만든 제안을 번호로 여러 개 (결정 전 목록에서 빠진 제안이 끝났는지 본다). suggestionId → { data, isError } */
+export function usePurchaseSuggestionsById(suggestionIds) {
+  const scope = useScope()
+  const results = useQueries({
+    queries: suggestionIds.map((suggestionId) => ({
+      queryKey: [...scope.root, 'suggestion', String(suggestionId)],
+      queryFn: ({ signal }) => purchaseApi.getSuggestion(scope.storeId, suggestionId, { signal }),
+      enabled: scope.ready,
+    })),
+  })
+  return new Map(suggestionIds.map((suggestionId, i) => [suggestionId, { data: results[i].data, isError: results[i].isError }]))
 }
 
 export function usePurchaseSuggestion(suggestionId) {
