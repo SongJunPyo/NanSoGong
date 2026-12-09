@@ -284,7 +284,7 @@ const monthDay = (instant) => {
  * 발주 목록 한 줄(PurchaseOrderSummaryResponse) → { id, group, title, status, tone, sub, to }
  *   결제 전 쇼핑몰 발주(BROWSER · REQUESTED · PENDING)는 주문서 상태로 만드는 중 · 결제 대기 · 결제 확인 중을 나누고 결제 화면에 연결한다.
  *   보내기 전 API 거래처 발주(READY_TO_SEND)는 보내기 실행이 실패(sendStatus FAILED)했으면 '전송 실패', 아니면 '보내는 중'.
- *   결제 실패 · 결과 확인 필요는 '실패·확인 필요' 탭. 발주 상세(26)는 아직 시연 화면이라 그 밖의 카드는 연결하지 않는다 (to = null)
+ *   결제 실패 · 결과 확인 필요는 '실패·확인 필요' 탭. 그 밖의 카드는 발주 상세(26)로 연결한다 (입고 확인은 거기서)
  */
 export function orderView(order) {
   const base = ORDER_STATE[order.status] ?? { group: 'issue', status: '확인 필요', tone: 'warn' }
@@ -305,9 +305,20 @@ export function orderView(order) {
     ...state,
     title: `${order.supplierName ?? '거래처'} 발주`,
     sub,
-    to: checkout || (browser && paymentFailed) ? `/orders/checkout?order=${order.id}` : null,
+    to: checkout || (browser && paymentFailed) ? `/orders/checkout?order=${order.id}` : `/orders/${order.id}`,
   }
 }
+
+// ---- 입고 확인 (UF-14): 발주 상세(26) [입고 확인] → 입고 확인(27) ----
+
+/** 더 받을 수량이 남은 줄 (다 받은 줄 · 정리한 줄 · 거절된 줄은 서버가 remainingQty 0) */
+export const receivableLines = (order) => (order?.lines ?? []).filter((line) => Number(line.remainingQty) > 0)
+
+const RECEIVABLE = ['REQUESTED', 'ACCEPTED', 'SHIPPING', 'PARTIALLY_RECEIVED']
+
+/** 입고 확인을 열 수 있는 발주: 주문이 들어갔고 받을 줄이 남음. 쇼핑몰 주문은 결제 확인(PAID) 뒤에만 (주문서만 만든 발주는 아직 주문 전) */
+export const canReceive = (order) =>
+  RECEIVABLE.includes(order?.status) && (order.orderMethod !== 'BROWSER' || order.paymentStatus === 'PAID') && receivableLines(order).length > 0
 
 // ---- 단골 가게 발주 (#423): 승인 → 연락 시트(전화 · 문자) → 주문 결과 입력 ----
 

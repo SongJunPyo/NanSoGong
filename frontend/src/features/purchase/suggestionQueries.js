@@ -181,6 +181,16 @@ export function useCheckPayment() {
   return useMutation({ mutationFn: (checkoutId) => purchaseApi.checkPayment(scope.storeId, checkoutId), onSettled: refresh })
 }
 
+/** 입고 확정. 재고 · 입고 예정 · 발주 상태가 바뀌므로 발주 · 재고 쿼리를 다시 읽는다 */
+export function useConfirmReceipt() {
+  const scope = useScope()
+  const refresh = useRefresh(scope)
+  return useMutation({
+    mutationFn: ({ purchaseOrderId, lines, key }) => purchaseApi.confirmReceipt(scope.storeId, purchaseOrderId, lines, key),
+    onSettled: refresh,
+  })
+}
+
 /** 결제만 남은 주문서 목록 */
 export function useAwaitingPayments() {
   const scope = useScope()

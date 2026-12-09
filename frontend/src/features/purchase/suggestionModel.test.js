@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ALT_REASON_TEXT, arrivalText, autoAlternativeNotice, canSearchAlternatives, candidateView, checkoutStateText, editLines, isManualCandidate, jobFailText, jobView, manualApproveText, manualLines,
-  manualResultBody, manualResultOverdue, manualResultTotal, manualSmsText, openSuggestionByItem, isListedOrder, orderView, queueSummary, skipText, smsHref, startOutcome,
+  manualResultBody, manualResultOverdue, manualResultTotal, manualSmsText, openSuggestionByItem, isListedOrder, orderView, queueSummary, canReceive, receivableLines, skipText, smsHref, startOutcome,
 } from './suggestionModel.js'
 
 const C1 = {
@@ -230,7 +230,7 @@ test('발주 현황 카드: 주문서 상태로 만드는 중 · 결제 대기 �
   assert.deepEqual([orderView({ ...row, checkoutState: 'CREATING' }).status, orderView({ ...row, checkoutState: 'CHECKING_PAYMENT' }).status], ['주문서 만드는 중', '결제 확인 중'])
   assert.equal(orderView({ ...row, checkoutState: 'CREATING' }).to, '/orders/checkout?order=2344')
   // 결제가 끝났거나 주문서 상태를 모르면 발주 상태 그대로 (결제 화면에 연결하지 않는다)
-  assert.deepEqual(orderView({ ...row, paymentStatus: 'PAID', checkoutState: 'PAID' }), { ...orderView(row), status: '주문 완료', tone: 'blue', to: null })
+  assert.deepEqual(orderView({ ...row, paymentStatus: 'PAID', checkoutState: 'PAID' }), { ...orderView(row), status: '주문 완료', tone: 'blue', to: '/orders/2344' })
   assert.equal(orderView({ ...row, checkoutState: null }).status, '주문 완료')
   // 단골 가게 직접 주문은 결제 상태를 몰라도(UNKNOWN) 주문 완료
   assert.equal(orderView({ ...row, orderMethod: 'MANUAL', paymentStatus: 'UNKNOWN', checkoutState: null }).status, '주문 완료')
@@ -241,7 +241,7 @@ test('발주 현황 카드: API 거래처 보내기 · 완료 · 실패 탭', ()
     sendStatus: 'PENDING', totalAmount: '12000', orderedAt: null, expectedArrival: null, createdAt: '2026-12-08T01:00:00Z' }
   assert.deepEqual([orderView(api).group, orderView(api).status], ['progress', '보내는 중'])
   assert.deepEqual([orderView({ ...api, sendStatus: 'FAILED' }).group, orderView({ ...api, sendStatus: 'FAILED' }).status], ['issue', '전송 실패'])
-  assert.equal(orderView({ ...api, sendStatus: 'FAILED' }).to, null)
+  assert.equal(orderView({ ...api, sendStatus: 'FAILED' }).to, '/orders/7') // 결제 화면이 아닌 카드는 발주 상세로
   const done = orderView({ ...api, status: 'RECEIVED', paymentStatus: 'PAID', sendStatus: null })
   assert.equal(done.group, 'done')
   assert.equal(done.sub, '12.8 주문 · 12,000원') // 끝난 발주는 도착 예정을 붙이지 않는다
@@ -258,4 +258,18 @@ test('발주 현황 목록: 주문 대기(쇼핑몰 · 단골 가게의 보내�
     [true, false, false],
   )
   assert.equal(isListedOrder({ status: 'REQUESTED', orderMethod: 'BROWSER' }), true)
+})
+
+test('입고 확인: 받을 줄이 남은 주문 들어간 발주만, 쇼핑몰은 결제 확인 뒤에만', () => {
+  const lines = [{ id: 1, remainingQty: '0.000' }, { id: 2, remainingQty: '4.000' }]
+  const order = { status: 'REQUESTED', orderMethod: 'MANUAL', paymentStatus: 'UNKNOWN', lines }
+  assert.deepEqual(receivableLines(order).map((line) => line.id), [2])
+  assert.equal(canReceive(order), true)
+  assert.equal(canReceive({ ...order, status: 'PARTIALLY_RECEIVED' }), true)
+  assert.equal(canReceive({ ...order, lines: [lines[0]] }), false) // 다 받았거나 정리한 줄만
+  assert.equal(canReceive({ ...order, status: 'READY_TO_SEND' }), false) // 주문 대기
+  assert.equal(canReceive({ ...order, status: 'RECEIVED' }), false)
+  assert.equal(canReceive({ ...order, orderMethod: 'BROWSER', paymentStatus: 'PENDING' }), false) // 주문서만 만들고 결제 전
+  assert.equal(canReceive({ ...order, orderMethod: 'BROWSER', paymentStatus: 'PAID' }), true)
+  assert.equal(canReceive(undefined), false)
 })

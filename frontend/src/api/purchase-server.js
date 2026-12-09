@@ -84,6 +84,13 @@ export function createPurchaseApi(request) {
     /** 발주 상세 (checkout · paymentStatus 포함) */
     getOrder: (storeId, purchaseOrderId, { signal } = {}) => request(`${orders(storeId)}/${encodeURIComponent(purchaseOrderId)}`, { signal }),
     /**
+     * 입고 확정 (`POST …/purchase-orders/{id}/receipts`). 수량은 구매 단위. 정상 수량만 재고에 더한다.
+     * lines[{ purchaseOrderItemId, arrivedQty, normalQty, damagedQty, wrongQty, expiryDate }]
+     * key: 같은 key 는 응답을 못 받아 똑같이 다시 보낼 때만 쓴다 (내용이 다르면 409)
+     */
+    confirmReceipt: (storeId, purchaseOrderId, lines, key) =>
+      request(`${orders(storeId)}/${encodeURIComponent(purchaseOrderId)}/receipts`, { ...json('POST', { lines }), headers: { 'Idempotency-Key': key } }),
+    /**
      * 발주 목록 (`GET …/purchase-orders`, 최근 등록순 한 페이지). statuses 를 주면 그 상태만.
      * 응답 Page { content[{ id, supplierName, orderMethod, status, paymentStatus, totalAmount, expectedArrival, … }] }
      */
