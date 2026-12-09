@@ -373,23 +373,31 @@ export function orderEstimate({ supplierId, orderQty } = {}, packPrice) {
   return Math.round(qty * price)
 }
 
+/** AI 발주 추천에서 체크해 주문할 수 있는 줄: 주요 거래처가 있고 추천 수량이 0 보다 클 때 (발주 신청이 건너뛰지 않는 품목) */
+export function isOrderableLine(line) {
+  const qty = Number(line?.need?.orderQty)
+  return Boolean(line?.supplierId) && line?.need?.orderQty !== null && line?.need?.orderQty !== undefined && Number.isFinite(qty) && qty > 0
+}
+
 /**
- * AI 발주 추천 팝업의 업체별 묶음 — 주요 거래처가 같은 품목끼리 모아 업체마다 낼 금액(소계)을 낸다.
- *   lines: [{ supplierId, supplierName, total }] (total = 예상 금액, 계산 못 하면 null)
- *   → [{ key, supplierId, supplierName, lines, subtotal, counted }] · 처음 나온 순서, 주요 거래처 없는 품목은 맨 뒤 한 묶음
- *   subtotal 은 계산한 줄만 더한다 (counted = 계산한 줄 수). 하나도 없으면 null
+ * AI 발주 추천 팝업 위 공급처 탭 — 등록한 거래처마다 그 거래처가 주요 거래처인 부족 품목을 모은다.
+ *   lines: [{ supplierId, supplierName, need }] · suppliers: 이 매장 거래처 [{ id, name, orderChannel }] (이름 순)
+ *   → [{ key, supplierId, supplierName, orderChannel, lines }]
+ *   순서: 부족 품목이 있는 거래처(거래처 목록 순) → 없는 거래처 → 주요 거래처 없는 품목 한 묶음(있을 때만, key 'none')
+ *   거래처 목록에 없는 거래처(목록을 못 읽음 · 방금 바뀜)의 품목은 발주 필요량의 이름으로 탭을 만든다
  */
-export function groupBySupplier(lines = []) {
-  const groups = new Map()
-  for (const line of lines) {
-    const key = line.supplierId ?? 'none'
-    if (!groups.has(key)) groups.set(key, { key, supplierId: line.supplierId ?? null, supplierName: line.supplierName ?? null, lines: [] })
-    groups.get(key).lines.push(line)
+export function supplierTabs(lines = [], suppliers = []) {
+  const tabs = new Map()
+  const add = (supplierId, supplierName, orderChannel) => {
+    if (!tabs.has(supplierId)) tabs.set(supplierId, { key: String(supplierId), supplierId, supplierName, orderChannel: orderChannel ?? null, lines: [] })
+    return tabs.get(supplierId)
   }
-  return [...groups.values()]
-    .sort((a, b) => (a.supplierId === null) - (b.supplierId === null))
-    .map((group) => {
-      const counted = group.lines.filter((line) => line.total !== null && line.total !== undefined)
-      return { ...group, counted: counted.length, subtotal: counted.length ? counted.reduce((sum, line) => sum + line.total, 0) : null }
-    })
+  for (const supplier of suppliers) add(supplier.id, supplier.name, supplier.orderChannel)
+  const none = { key: 'none', supplierId: null, supplierName: null, orderChannel: null, lines: [] }
+  for (const line of lines) {
+    if (!line.supplierId) none.lines.push(line)
+    else add(line.supplierId, line.supplierName, line.need?.orderChannel).lines.push(line)
+  }
+  const all = [...tabs.values()]
+  return [...all.filter((tab) => tab.lines.length), ...all.filter((tab) => !tab.lines.length), ...(none.lines.length ? [none] : [])]
 }

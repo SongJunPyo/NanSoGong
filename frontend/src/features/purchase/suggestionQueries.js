@@ -26,17 +26,20 @@ function useRefresh(scope) {
   }
 }
 
-/** [발주 추천 받기] — 품목 하나의 AI 제안을 시작한다. 응답은 startOutcome 으로 다음 화면을 고른다
+/** [발주 추천 받기] — 품목 하나(번호) 또는 여러 개(번호 배열, 최대 20개: AI 발주 추천의 [주문하기])의 AI 제안을 시작한다.
+ *   응답은 startOutcome 으로 다음 화면을 고른다
  *   새 작업이면 번호를 기기에 남겨 화면을 떠나도 끝나면 AI 도우미가 알린다 (AiJobAlerts) */
 export function useStartSuggestion() {
   const scope = useScope()
   const refresh = useRefresh(scope)
   const rememberJob = useAiJobNoticeStore((state) => state.rememberJob)
   return useMutation({
-    mutationFn: (itemId) => purchaseApi.startSuggestion(scope.storeId, [Number(itemId)]),
-    onSuccess: (data, itemId) => {
-      const next = startOutcome(data, itemId)
-      if (next.kind === 'job') rememberJob(aiJobScope(scope.memberId, scope.storeId), 'PURCHASE', next.jobId)
+    mutationFn: (itemIds) => purchaseApi.startSuggestion(scope.storeId, [].concat(itemIds).map(Number)),
+    onSuccess: (data, itemIds) => {
+      for (const itemId of [].concat(itemIds)) {
+        const next = startOutcome(data, itemId)
+        if (next.kind === 'job') rememberJob(aiJobScope(scope.memberId, scope.storeId), 'PURCHASE', next.jobId)
+      }
     },
     onSettled: refresh,
   })
