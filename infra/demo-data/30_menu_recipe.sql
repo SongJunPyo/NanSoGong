@@ -53,7 +53,7 @@ INSERT INTO demo_menu (code, pos_code, name, category, price, spec, parent_name)
 ('E', 'M006', '햄치즈샌드위치', '베이커리', 5500, NULL,   NULL),
 ('E', 'M007', '에그타르트',     '디저트',   2500, NULL,   NULL),
 ('E', 'M008', '조각케이크',     '디저트',   5000, NULL,   NULL),
-('E', 'O001', '샷 추가',        '옵션',      500, NULL,   '아메리카노');
+('E', 'O001', '샷 추가',        '옵션',      500, NULL,   '아메리카노'),
 -- A 에 나중에 더한 메뉴 (24 ~ 29). 🚨 1 ~ 23 번호가 바뀌지 않게 항상 맨 뒤에 붙인다. 예측 모델이 모르는 번호라 이 메뉴만 같은 요일 평균으로 예측한다
 ('A', 'M009', '카페모카',       '커피',     5000, NULL,   NULL),
 ('A', 'M010', '콜드브루라떼',   '커피',     5500, NULL,   NULL),
@@ -77,7 +77,7 @@ SELECT row_number() OVER (ORDER BY x.ord), d.store_id, x.name, x.category, x.pri
        current_date - COALESCE(l.days_ago, 1096), now()
 FROM demo_menu x JOIN demo_s d ON d.code = x.code
 LEFT JOIN demo_launch l ON l.code = x.code AND l.name = x.name
-WHERE x.parent_name IS NULL;
+WHERE x.parent_name IS NULL AND x.code IN ('A', 'B', 'C');
 
 -- 직접 넣은 번호와 현재 카운터 중 큰 값으로 맞춘다 (옵션 메뉴 · 새 메뉴가 옛 번호를 다시 받지 않게)
 SELECT setval(pg_get_serial_sequence('menu', 'menu_id'),
