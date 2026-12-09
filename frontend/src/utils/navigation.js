@@ -47,11 +47,13 @@ export function rememberScreen(type, from, to, routePaths) {
 
 /**
  * 헤더 ← 가 갈 곳. 위 화면이 바로 앞 기록이면 -1 (기록을 되돌려 스크롤 · 필터를 살린다), 아니면 위 화면 주소.
- * 위 화면이 없는 화면(첫 단계 화면 · 가입 흐름)은 -1 (바로 전 화면). 앱의 첫 기록(알림 · 주소로 바로 연 화면)이면 홈으로
+ * 위 화면이 없는 화면(첫 단계 화면 · 가입 흐름)은 -1 (바로 전 화면). 바로 전 화면이 앱 화면인지 모르면 홈으로:
+ *   앱의 첫 기록(알림 · 주소로 바로 연 화면), 새로고침 뒤, 외부 사이트(쇼핑몰 연결 허락)에서 돌아온 뒤.
+ *   이때 기록을 되돌리면 앱 밖(쇼핑몰 화면)으로 나간다
  */
 export function backTargetFor(key) {
   const { parent, before } = backByKey.get(key) ?? {}
-  if (!parent) return key === 'default' ? '/' : -1
+  if (!parent) return backByKey.has(before) ? -1 : '/'
   const previous = backByKey.get(before)?.pathname
   return parent === (SAME_SCREEN[previous] ?? previous) ? -1 : parent
 }

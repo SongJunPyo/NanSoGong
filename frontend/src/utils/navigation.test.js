@@ -163,8 +163,8 @@ test('← 는 위 화면이 바로 앞 기록이면 기록을 되돌리고, 아�
   rememberScreen('PUSH', at('e', '/inventory/items/8'), at('p', '/promotions'), routePaths)
   rememberScreen('PUSH', at('p', '/promotions'), at('q', '/promotions/latte'), routePaths)
   assert.equal(backTargetFor('q'), -1)
-  // 새로고침 뒤처럼 기억이 없으면 위 화면으로, 위 화면도 없으면 바로 전 화면으로
-  assert.equal(backTargetFor('unknown'), -1)
+  // 새로고침 뒤처럼 기억이 없으면 위 화면으로, 위 화면도 없으면 홈으로 (바로 전 화면이 앱 화면인지 모른다)
+  assert.equal(backTargetFor('unknown'), '/')
   rememberScreen('POP', at('r', '/inventory/items/9'), at('r', '/inventory/items/9'), routePaths)
   assert.equal(backTargetFor('r'), '/inventory')
 })
@@ -184,4 +184,23 @@ test('뒤로 갔다가 ← 로 앞 칸을 바꾸고 다시 앞으로 오면 바�
 test('위 화면이 없는 화면을 앱의 첫 기록으로 열었으면 ← 는 홈으로', () => {
   rememberScreen('POP', { key: 'default', pathname: '/suggestions' }, { key: 'default', pathname: '/suggestions' }, routePaths)
   assert.equal(backTargetFor('default'), '/')
+})
+
+test('위 화면이 없는 화면은 앱 안에서 왔으면 바로 전 화면으로', () => {
+  const at = (key, pathname) => ({ key, pathname })
+  rememberScreen('POP', at('h9', '/menu'), at('h9', '/menu'), routePaths)
+  rememberScreen('PUSH', at('h9', '/menu'), at('s9', '/settings'), routePaths)
+  assert.equal(backTargetFor('s9'), -1)
+})
+
+test('쇼핑몰 연결 허락에서 돌아온 뒤 설정의 ← 는 쇼핑몰 화면이 아니라 홈으로', () => {
+  const at = (key, pathname) => ({ key, pathname })
+  // 쇼핑몰이 콜백 주소로 돌려보내면 앱이 처음부터 열린다 (첫 기록)
+  const callback = at('default', '/settings/integrations/malls/coupang/callback')
+  rememberScreen('POP', callback, callback, routePaths)
+  // 연결을 마치면 콜백 칸을 외부 쇼핑몰 연동으로 바꾼다 → ← 가 그 칸을 설정으로 바꾼다
+  rememberScreen('REPLACE', callback, at('m10', '/settings/integrations/malls'), routePaths)
+  assert.equal(backTargetFor('m10'), '/settings')
+  rememberScreen('REPLACE', at('m10', '/settings/integrations/malls'), at('s10', '/settings'), routePaths)
+  assert.equal(backTargetFor('s10'), '/')
 })
