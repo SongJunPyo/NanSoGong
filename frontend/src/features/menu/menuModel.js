@@ -45,7 +45,7 @@ export const NEW_MENU_FAILURE_MESSAGE = {
   FOCUS_OFF_TOPIC: '요청사항을 신메뉴 추천에 쓰기 어려워요. 맛 · 재료 · 분위기 같은 메뉴 방향만 적어 다시 추천받아 주세요.',
   FOCUS_UNKNOWN_ITEM: '요청사항에 알 수 없는 재료가 있어요. 재료 이름을 바꾸거나 재고 품목으로 먼저 등록해 주세요.',
   SELECTED_ITEM_UNAVAILABLE: '선택한 재료를 사용할 수 없어요. 현재 사용 중인 재료를 다시 선택해 주세요.',
-  SELECTED_ITEMS_MISMATCH: '선택한 재료로는 고른 메뉴 종류의 메뉴 하나를 만들기 어려워요. 함께 쓰기 좋은 재료로 다시 선택해 주세요.',
+  SELECTED_ITEMS_MISMATCH: '고른 재료를 모두 넣으면 실제로 파는 메뉴처럼 어울리게 만들기 어려워요 (예: 음료에 식빵). 어울리지 않는 재료를 빼거나 메뉴 종류를 바꿔서 다시 추천받아 주세요.',
   TIMED_OUT: 'AI 응답이 늦어 추천을 멈췄어요. 잠시 후 다시 추천받아 주세요.',
   AI_SERVICE_NOT_CONFIGURED: 'AI 서비스가 아직 설정되지 않아 신메뉴를 추천할 수 없어요.',
   AI_SERVICE_UNAVAILABLE: 'AI 서비스에 연결할 수 없어요. 잠시 후 다시 추천받아 주세요.',
