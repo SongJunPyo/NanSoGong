@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { baseText, cleanDecimalInput, compareCategory, formatQty, formatStockTime, hasPack, itemQtyText, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint, reorderBasisExplain, reorderSettingBody, expectedDailyUseValue, REORDER_MODE_LABEL, shortageSummaryText, orderEstimate, rowThresholdText, supplierTabs, isOrderableLine, STOCK_STATUS, STOCK_TABS } from './display.js'
+import { baseText, cleanDecimalInput, compareCategory, incomingText, formatQty, formatStockTime, hasPack, itemQtyText, localInputToIso, signedQty, toLocalInputValue, sortByStatus, stockQtyText, thresholdText, toBaseQty, policyAction, statusHint, reorderBasisExplain, reorderSettingBody, expectedDailyUseValue, REORDER_MODE_LABEL, shortageSummaryText, orderEstimate, rowThresholdText, supplierTabs, isOrderableLine, STOCK_STATUS, STOCK_TABS } from './display.js'
 
 test('시각 글자: 한국 시간, 올해가 아니면 연도를 붙인다', () => {
   const now = new Date('2026-12-01T03:00:00Z')
@@ -282,4 +282,11 @@ test('재고 분류는 등록 화면 순서 → 그 밖 분류 → 기타 → �
 test('목록 탭: 모든 재고 상태가 전체 밖의 탭 하나에 들어간다 (탭 개수 합 = 전체)', () => {
   const tabbed = STOCK_TABS.flatMap((t) => t.statuses)
   assert.deepEqual([...tabbed].sort(), Object.keys(STOCK_STATUS).sort())
+})
+
+test('입고 예정 글자: 추정 재고와 같은 단위, 0 · 값 없음은 빈 글자', () => {
+  const milk = { unit: 'ML', purchaseUnit: '팩', packSize: 1000 }
+  assert.equal(incomingText({ ...milk, incomingQty: 4000 }), '입고 예정 +4팩')
+  assert.equal(incomingText({ ...milk, incomingQty: 0 }), '')
+  assert.equal(incomingText({ ...milk, incomingQty: null }), '')
 })
