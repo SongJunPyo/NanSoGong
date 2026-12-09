@@ -115,6 +115,8 @@ def test_out_of_stock_searches_every_mall_and_keeps_cheapest_two():
                for c in payload.candidates)
     assert [line["productRef"] for line in state["spares"]] == ["P-2003"]   # 남은 것은 예비
     assert "품절" in spring.saved[0].summary and "○○컬리" in spring.saved[0].summary
+    # 자동 대안 제안은 후보가 모두 대안이라 C1 = 가장 싼 대안 = 화면의 "추천"
+    assert "추천: ○○컬리 (배송비 포함 가장 쌈)" in spring.saved[0].summary
 
 
 def test_designated_product_is_not_shown_again_in_main_mall():
@@ -546,6 +548,8 @@ def test_manual_alternative_search_finds_partner_candidates_only():
     assert all(c.alternative.model_dump() == {"reason": "OWNER_REQUESTED", "designatedProductRef": None}
                for c in payload.candidates)
     assert "요청하신 대로" in spring.saved[0].summary
+    # 화면은 단골 가게 줄(C1)에 "추천"을 붙인다 → 요약은 대안 첫 줄을 "추천"이라 하지 않는다
+    assert "대안 중 가장 싼 곳: ○○컬리" in spring.saved[0].summary and "추천:" not in spring.saved[0].summary
 
 
 def test_manual_search_without_usable_candidate_makes_no_new_version():
@@ -615,6 +619,8 @@ def test_online_alternative_search_finds_main_and_partner_candidates():
                for c in payload.candidates)
     [saved] = spring.saved
     assert saved.summary.startswith("요청하신 대로 대신 살 다른 상품 2개를 찾았어요")
+    # 화면은 주 거래처 줄(C1)에 "추천"을 붙인다 → 요약은 대안 첫 줄을 "추천"이라 하지 않는다
+    assert "대안 중 가장 싼 곳: ○○컬리 (배송비 포함)" in saved.summary and "추천:" not in saved.summary
 
 
 def test_online_alternative_search_skips_designated_product_in_main_mall():

@@ -197,7 +197,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
   - `dropped[]`: 검증에서 떨어져 뺀 후보 `{ supplierId, mallKey, productRef, code }`
   - `validation`: 통과한 마지막 검증 응답
   - `designatedCheck`: **Spring 이 저장할 때 채운다** (Python 은 보내지 않는다. 보내면 덮어쓰고, 자동 대안 제안이 아니면 지운다). 자동 대안 제안(`designated.outcome` = `OUT_OF_STOCK` · `PRODUCT_NOT_FOUND` · `PRICE_LIMIT_EXCEEDED` · `ARRIVAL_TOO_LATE`)일 때만 이 작업의 주 거래처 지정 상품 조회 기록 `{ productName, price, inStock, expectedArrival, checkedAt }` (기록이 없으면 값마다 null). 화면이 대안을 찾은 이유를 보여 준다 (#615)
-- `title` 은 200자, `summary` 는 500자 이내로 보냅니다 (Spring 저장 API 한도. 글자 수는 Spring 과 같게 이모지를 2자로 센다). 제목은 "{품목명} 발주"(품목명은 80자까지, 넘으면 끝을 `…`), 요약은 후보 수와 추천 이유를 한 줄로 씁니다.
+- `title` 은 200자, `summary` 는 500자 이내로 보냅니다 (Spring 저장 API 한도. 글자 수는 Spring 과 같게 이모지를 2자로 센다). 제목은 "{품목명} 발주"(품목명은 80자까지, 넘으면 끝을 `…`), 요약은 후보 수와 추천 이유를 한 줄로 씁니다. 대안 추천 받기 결과(단골 가게 · 쇼핑몰 주 거래처)는 화면이 주 거래처 줄(`C1`)에 "추천"을 붙이므로, 요약은 대안 첫 줄을 "추천"이라 하지 않고 "대안 중 가장 싼 곳: ○○ (배송비 포함)"이라고 씁니다.
 - `generationContext.graphVersion` = `purchase-suggest/3`
 - 저장은 검증 통과(`PENDING`)만 합니다. 쿠폰과 달리 보류(`NEEDS_FIX`) 제안을 만들지 않습니다.
 - 승인(#400 · #463)은 고른 후보 하나를 승인 범위(`approved_scope`)에 넣고 `deliverBy` = 그 후보의 `expectedArrival`(늦게 승인한 만큼 미룸)로 채웁니다. 도착 예정일이 이미 지난 후보는 승인하지 않습니다 (409, [domain.md 발주 추천안 검토 · 승인](../../docs/rules/domain.md#발주-추천안-검토--승인)).

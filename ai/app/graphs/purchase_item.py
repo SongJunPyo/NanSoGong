@@ -193,14 +193,16 @@ def build_title(context: ItemPurchaseContext) -> str:
 
 def build_summary(context: ItemPurchaseContext, designated: dict[str, Any], payload: ItemPurchasePayload,
                   alternatives: bool = False) -> str | None:
-    """대안이면: 왜 대안을 찾았는지 · 후보 수 · 추천 쇼핑몰. 지정 상품이면 None.
+    """대안이면: 왜 대안을 찾았는지 · 후보 수 · 가장 싼 쇼핑몰. 지정 상품이면 None.
 
     예) 지정 상품이 품절이라 대안 2개를 찾았어요. 추천: ○○컬리 (배송비 포함 가장 쌈)
-    "대안 추천 받기"(alternatives)면: 요청하신 대로 대신 살 다른 상품 2개를 찾았어요. 추천: ○○컬리 (…)
-    (주 거래처 쇼핑몰의 다른 상품도 후보라 "다른 쇼핑몰"이라고 쓰지 않는다)
+    "대안 추천 받기"(단골 가게 · alternatives)면: 요청하신 대로 대신 살 다른 상품 2개를 찾았어요. 대안 중 가장 싼 곳: ○○컬리 (배송비 포함)
+    (주 거래처 쇼핑몰의 다른 상품도 후보라 "다른 쇼핑몰"이라고 쓰지 않는다.
+     Spring 이 기준의 주 거래처 줄을 C1 으로 붙이고 화면은 C1 에 "추천"을 붙이므로, 대안 첫 줄을 "추천"이라 하지 않는다)
     쇼핑몰 상품명 · 판매자는 넣지 않는다 (판매자는 개인 실명일 수 있다).
     """
     count = len(payload.candidates)
+    owner_requested = designated["outcome"] == "MANUAL_SUPPLIER" or alternatives
     if designated["outcome"] == "MANUAL_SUPPLIER":
         reason_part = f"요청하신 대로 제휴몰에서 대안 {count}개를 찾았어요"
     elif alternatives:
@@ -214,8 +216,10 @@ def build_summary(context: ItemPurchaseContext, designated: dict[str, Any], payl
         names[("mall", mall.mall_key)] = mall.name
         if mall.supplier_id is not None:
             names[("supplier", mall.supplier_id)] = mall.name
-    mall = names.get(payload.candidates[0].mall(), "")
-    return shorten(f"{reason_part}. 추천: {shorten(mall, TITLE_NAME_MAX)} (배송비 포함 가장 쌈)", SUMMARY_MAX)
+    mall = shorten(names.get(payload.candidates[0].mall(), ""), TITLE_NAME_MAX)
+    if owner_requested:
+        return shorten(f"{reason_part}. 대안 중 가장 싼 곳: {mall} (배송비 포함)", SUMMARY_MAX)
+    return shorten(f"{reason_part}. 추천: {mall} (배송비 포함 가장 쌈)", SUMMARY_MAX)
 
 
 def build_payload(plan: ItemPlan, validation: ItemValidation) -> ItemPurchasePayload:
