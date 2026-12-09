@@ -4,7 +4,7 @@ import { homePreviewTasks, homeShortageSummary, labelOf, statusText, suggestionL
 
 test('제안 링크는 유형별 검토 화면으로 연결한다', () => {
   assert.equal(suggestionLink('COUPON', 7), '/promotions/7')
-  assert.equal(suggestionLink('PURCHASE', 7), '/orders/recommendation')
+  assert.equal(suggestionLink('PURCHASE', 7), '/orders/recommendation/7')
   assert.equal(suggestionLink('MENU', 7), '/menu/recommendations?suggestionId=7')
   assert.equal(suggestionLink('MENU', null), null)
   assert.equal(suggestionLink(undefined, 7), null)
