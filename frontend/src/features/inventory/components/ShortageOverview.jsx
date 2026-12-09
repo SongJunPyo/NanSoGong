@@ -60,6 +60,14 @@ export default function ShortageOverview({ rows }) {
   )
 }
 
+/** [주문하기] 위 안내: 고른 탭의 주문 방식(거래처 orderChannel)에 맞춘다. 승인 뒤 흐름은 서버와 같다 */
+function orderHint(tab) {
+  if (!tab?.supplierId) return '주요 거래처를 정해야 주문할 수 있어요. 품목 수정에서 정해 주세요.'
+  if (tab.orderChannel === 'BROWSER') return '승인하면 주문 대기에 모이고, [주문서 만들기]로 한 번에 주문해요. 배송비 빼고'
+  if (tab.orderChannel === 'API') return '승인하면 연동된 거래처에 바로 주문을 보내요. 배송비 빼고'
+  return '승인하면 주문 대기에 모이고, 가게에 연락해 한 번에 주문해요. 배송비 빼고'
+}
+
 // 발주 신청 API(POST …/suggestion-jobs)가 한 번에 받는 품목 수 (PurchaseSuggestStartRequest @Size(max = 20))
 const MAX_ORDER_ITEMS = 20
 
@@ -94,7 +102,6 @@ function OverviewSheet({ rows, onClose }) {
   const sum = counted.reduce((acc, line) => acc + line.total, 0)
   const listing = needs.isPending || suppliers.isPending
   const pricing = listing || chosen.some((line) => line.item?.isPending)
-  const online = tab?.supplierId ? supplierKind({ name: tab.supplierName, orderChannel: tab.orderChannel }) === 'online' : false
 
   const pickTab = (key) => {
     setPicked(key)
@@ -165,9 +172,7 @@ function OverviewSheet({ rows, onClose }) {
           <p className="text-caption text-ink-sub">
             {chosen.length > MAX_ORDER_ITEMS
               ? `한 번에 ${MAX_ORDER_ITEMS}개까지 주문할 수 있어요. 체크를 조금 풀어 주세요.`
-              : online
-                ? '승인하면 주문 대기에 모이고, [주문서 만들기]로 한 번에 주문해요. 배송비 빼고'
-                : '승인하면 주문 대기에 모이고, 가게에 연락해 한 번에 주문해요. 배송비 빼고'}
+              : orderHint(tab)}
           </p>
           <ButtonLoading
             loading={start.isPending}
@@ -236,7 +241,6 @@ function SupplierList({ tab, orderable, chosen, unchecked, onToggle, onToggleAll
           </button>
         )}
       </div>
-      {!tab.supplierId && <p className="text-caption text-ink-sub">주요 거래처가 없으면 주문할 수 없어요. 품목 수정에서 주요 거래처를 정해 주세요.</p>}
       <ul className="flex flex-col gap-2">
         {tab.lines.map((line) => {
           const can = isOrderableLine(line)

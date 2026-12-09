@@ -373,10 +373,16 @@ export function orderEstimate({ supplierId, orderQty } = {}, packPrice) {
   return Math.round(qty * price)
 }
 
-/** AI 발주 추천에서 체크해 주문할 수 있는 줄: 주요 거래처가 있고 추천 수량이 0 보다 클 때 (발주 신청이 건너뛰지 않는 품목) */
+/**
+ * AI 발주 추천에서 체크해 주문할 수 있는 줄 = 발주 신청이 건너뛰지 않는 품목 (서버 PurchaseSuggestService.start 와 같은 조건)
+ *   주요 거래처가 있고, 단골 가게(MANUAL)는 구매 수량(orderQty) > 0, 쇼핑몰(BROWSER) · 연동(API)은 필요량(needQty) > 0
+ *   쇼핑몰 · 연동은 포장 규격이 없어 구매 수량이 null 이어도 필요량만 있으면 주문할 수 있다
+ */
 export function isOrderableLine(line) {
-  const qty = Number(line?.need?.orderQty)
-  return Boolean(line?.supplierId) && line?.need?.orderQty !== null && line?.need?.orderQty !== undefined && Number.isFinite(qty) && qty > 0
+  const need = line?.need
+  if (!line?.supplierId || !need) return false
+  const positive = (value) => value !== null && value !== undefined && Number.isFinite(Number(value)) && Number(value) > 0
+  return need.orderChannel === 'MANUAL' ? positive(need.needQty) && positive(need.orderQty) : positive(need.needQty)
 }
 
 /**

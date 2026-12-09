@@ -260,12 +260,16 @@ test('AI 발주 추천 공급처 탭: 부족 품목 있는 거래처 → 없는 
   assert.deepEqual(supplierTabs([], []), [])
 })
 
-test('AI 발주 추천 체크 가능: 주요 거래처 + 추천 수량 0 초과만', () => {
-  assert.equal(isOrderableLine({ supplierId: 1, need: { orderQty: 2 } }), true)
-  assert.equal(isOrderableLine({ supplierId: 1, need: { orderQty: '0.5' } }), true)
-  assert.equal(isOrderableLine({ supplierId: 1, need: { orderQty: 0 } }), false)   // 입고 예정으로 충분 · 추가 주문 필요 없음
-  assert.equal(isOrderableLine({ supplierId: 1, need: { orderQty: null } }), false) // 계산 전
-  assert.equal(isOrderableLine({ supplierId: null, need: { orderQty: 2 } }), false)
+test('AI 발주 추천 체크 가능: 서버 발주 신청 조건 (단골 가게는 구매 수량, 쇼핑몰 · 연동은 필요량)', () => {
+  const line = (orderChannel, needQty, orderQty, supplierId = 1) => ({ supplierId, need: { orderChannel, needQty, orderQty } })
+  assert.equal(isOrderableLine(line('MANUAL', 1500, 2)), true)
+  assert.equal(isOrderableLine(line('MANUAL', 1500, null)), false)   // 포장 규격 없음 → 단골 가게는 건너뛴다
+  assert.equal(isOrderableLine(line('MANUAL', 0, 0)), false)         // 입고 예정으로 충분 · 추가 주문 필요 없음
+  assert.equal(isOrderableLine(line('BROWSER', 1500, null)), true)   // 쇼핑몰은 필요량만 본다
+  assert.equal(isOrderableLine(line('API', '0.5', null)), true)
+  assert.equal(isOrderableLine(line('BROWSER', 0, 0)), false)
+  assert.equal(isOrderableLine(line('BROWSER', null, null)), false)  // 계산 전 (목표 없음 · 실사 필요)
+  assert.equal(isOrderableLine(line('BROWSER', 1500, 2, null)), false)
   assert.equal(isOrderableLine({ supplierId: 1, need: null }), false)
 })
 
