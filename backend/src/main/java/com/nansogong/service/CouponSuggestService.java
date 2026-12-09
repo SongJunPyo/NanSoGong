@@ -99,17 +99,29 @@ public class CouponSuggestService {
     // ---- 작업 시작 (화면, #151) ----
 
     /**
-     * 새 쿠폰 추천의 업무 키 = coupon:store:{매장}:{이 매장의 가장 최근 쿠폰 제안 번호(상태 무관), 없으면 0}.
-     * 작업이 도는 동안은 새 제안이 없어 키가 그대로라 버튼을 두 번 눌러도 진행 중인 작업 하나다.
-     * 작업이 제안을 저장하면 다음 새 추천은 새 키 → 기존 추천을 대체하지 않고 따로 쌓인다. 같은 업무의 새 버전은 다시 추천 · 직접 수정만 만든다.
-     * 이 키의 업무에는 아직 제안이 없다 (업무의 제안 번호는 늘 키의 번호보다 크다) → 승인 쿠폰(coupon.workflow_key, 전역 UNIQUE)과 겹치지 않는다
+     * 새 쿠폰 추천의 업무 키 = coupon:store:{매장}:{AI 가 새로 만든(AI_GENERATED) 가장 최근 쿠폰 제안 번호, 없으면 0}.
+     * - 새 추천 작업만 AI_GENERATED 를 저장하고, 새 추천 작업은 같은 키라 하나만 돈다 → 도는 동안 키가 그대로다.
+     *   다시 추천 · 직접 수정 버전이 그사이 저장돼도 키가 바뀌지 않아 두 번 눌러도 · 진행 중 조회도 그 작업 하나다
+     * - 작업이 제안을 저장하면 다음 새 추천은 새 키 → 기존 추천을 대체하지 않고 따로 쌓인다. 같은 업무의 새 버전은 다시 추천 · 직접 수정만 만든다
+     * - 이 키의 업무에는 아직 제안이 없다 (업무의 첫 버전은 새 추천이 만들고, 그 번호는 늘 키의 번호보다 크다)
+     *   → 승인 쿠폰(coupon.workflow_key, 전역 UNIQUE)과 겹치지 않는다
+     * 단, 가장 최근 새 추천이 아직 사전 점검 보류(NEEDS_FIX · PRECHECK, 조건 없음)면 그 업무 키를 그대로 쓴다:
+     * 설정 · 원가를 채우기 전에 여러 번 눌러도 빈 보류 추천이 쌓이지 않고 새 결과가 대체한다
      */
     static String workflowKey(Long storeId, Long latestSuggestionId) {
         return "coupon:store:" + storeId + ":" + (latestSuggestionId == null ? 0 : latestSuggestionId);
     }
 
     private String newSuggestionKey(Long storeId) {
-        return workflowKey(storeId, agentSuggestionService.latestId(storeId, SuggestionType.COUPON).orElse(null));
+        return agentSuggestionService.latestAiGenerated(storeId, SuggestionType.COUPON)
+                .map(latest -> isPrecheckHold(latest) ? latest.workflowKey() : workflowKey(storeId, latest.suggestionId()))
+                .orElse(workflowKey(storeId, null));
+    }
+
+    /** 사전 점검 보류 (조건 없음). 결정 전 상태라 그 업무의 최신 버전이다 (새 버전이 저장되면 대체됨이 된다) */
+    private static boolean isPrecheckHold(AgentSuggestionResponse suggestion) {
+        return suggestion.status() == SuggestionStatus.NEEDS_FIX && suggestion.evidence() != null
+                && "PRECHECK".equals(suggestion.evidence().get("stage"));
     }
 
     /**

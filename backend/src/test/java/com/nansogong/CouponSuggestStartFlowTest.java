@@ -149,6 +149,49 @@ class CouponSuggestStartFlowTest {
     }
 
     @Test
+    void 새_추천이_도는_중에_다른_추천의_다시_추천_결과가_저장돼도_같은_작업을_돌려준다() throws Exception {
+        long first = jobId(user(post(start)).andExpect(status().isAccepted()));
+        long firstSuggestion = save(first, Map.of(), "PENDING");
+        finish(first);
+
+        long regen = jobId(user(post("/api/stores/" + storeId + "/coupons/suggestions/" + firstSuggestion + "/regenerations")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"request\":\"할인을 줄여 주세요\"}")).andExpect(status().isAccepted()));
+        long fresh = jobId(user(post(start)).andExpect(status().isAccepted()));
+        save(regen, Map.of(), "PENDING");                                       // 새 추천보다 다시 추천 결과가 먼저 저장된다
+        finish(regen);
+        int calls = AI.calls.get();
+
+        assertThat(jobId(user(post(start)).andExpect(status().isOk()))).isEqualTo(fresh);   // 작업을 더 만들지 않는다
+        assertThat(AI.calls.get()).isEqualTo(calls);
+        user(get(start + "/running-job")).andExpect(jsonPath("$.runningJob.jobId").value(fresh));
+    }
+
+    @Test
+    void 사전_점검_보류는_쌓이지_않고_다음_새_추천이_대체한다() throws Exception {
+        Map<String, Object> precheck = Map.of("stage", "PRECHECK",
+                "issues", java.util.List.of(Map.of("code", "NO_COUPON_SETTINGS", "message", "설정을 저장해 주세요")));
+        long first = jobId(user(post(start)).andExpect(status().isAccepted()));
+        long firstHold = save(first, precheck, "NEEDS_FIX", Map.of());
+        finish(first);
+
+        long second = jobId(user(post(start)).andExpect(status().isAccepted()));
+        assertThat(workflowKey(second)).isEqualTo(workflowKey(first));          // 보류 추천의 업무를 이어 쓴다
+        long secondHold = save(second, precheck, "NEEDS_FIX", Map.of());
+        finish(second);
+        owner(firstHold).andExpect(jsonPath("$.status").value("SUPERSEDED"));
+
+        long third = jobId(user(post(start)).andExpect(status().isAccepted()));
+        long ready = save(third, Map.of(), "PENDING");                          // 설정을 채운 뒤 받은 추천도 보류를 대체한다
+        finish(third);
+        owner(secondHold).andExpect(jsonPath("$.status").value("SUPERSEDED"));
+        user(get("/api/stores/" + storeId + "/agent/suggestions?type=COUPON&status=PENDING&status=NEEDS_FIX")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1));
+
+        long fourth = jobId(user(post(start)).andExpect(status().isAccepted()));   // 조건이 있는 추천 다음은 새 업무
+        assertThat(workflowKey(fourth)).isEqualTo("coupon:store:" + storeId + ":" + ready);
+    }
+
+    @Test
     void 추천_번호로_진행_중_작업을_찾으면_그_추천의_업무만_본다() throws Exception {
         long first = jobId(user(post(start)).andExpect(status().isAccepted()));
         long firstSuggestion = save(first, Map.of(), "PENDING");
