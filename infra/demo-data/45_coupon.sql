@@ -1,5 +1,6 @@
 -- 🎟️ 승인된 쿠폰 1개씩 (AI 제안 → 사장님 승인 → POS 등록 성공). 28일 전부터 운영 중
 --   한가한 시간대를 채우는 쿠폰: A 평일 오후 · B 평일 늦은 오후 · C 평일 오후 (C 는 주말이 이미 붐빈다)
+--   D 평일 오후 (주말에 몰리고 평일이 한가하다) · E 평일 오후 (출근 · 퇴근 피크 사이)
 --   conditions · payload 의 키 모양은 가정 (camelCase). 유형별 계약이 정해지면 맞춘다
 SET TIME ZONE 'Asia/Seoul';
 
@@ -11,7 +12,11 @@ FROM (VALUES
   ('B', 'demo-campus', '평일 늦은 오후 1,000원 할인',   '오후 3~6시 공강 손님을 토스트로',
    '{"menus":"전체","discount":{"type":"AMOUNT","value":1000},"days":["mon","tue","wed","thu","fri"],"hours":["15:00","18:00"],"minOrder":5000,"perOrderLimit":1}'),
   ('C', 'demo-home',   '평일 오후 디저트 1,000원 할인', '평일 매출이 주말의 55% 수준',
-   '{"menus":"디저트 전체","discount":{"type":"AMOUNT","value":1000},"days":["mon","tue","wed","thu","fri"],"hours":["13:00","17:00"],"minOrder":5000,"perOrderLimit":1}')
+   '{"menus":"디저트 전체","discount":{"type":"AMOUNT","value":1000},"days":["mon","tue","wed","thu","fri"],"hours":["13:00","17:00"],"minOrder":5000,"perOrderLimit":1}'),
+  ('D', 'demo-park',   '평일 오후 에이드 1,000원 할인', '평일 매출이 주말의 절반 수준',
+   '{"menus":"음료 전체","discount":{"type":"AMOUNT","value":1000},"days":["mon","tue","wed","thu","fri"],"hours":["13:00","17:00"],"minOrder":5000,"perOrderLimit":1}'),
+  ('E', 'demo-station','평일 오후 빵 1,000원 할인',    '오후 1~5시 주문이 출근 피크의 1/4 수준',
+   '{"menus":"베이커리 전체","discount":{"type":"AMOUNT","value":1000},"days":["mon","tue","wed","thu","fri"],"hours":["13:00","17:00"],"minOrder":5000,"perOrderLimit":1}')
 ) AS v(code, login_id, name, reason, conditions)
 JOIN member m ON m.login_id = v.login_id
 JOIN store s  ON s.member_id = m.member_id

@@ -5,11 +5,11 @@ SET TIME ZONE 'Asia/Seoul';
 
 CREATE TEMP TABLE demo_s AS
 SELECT v.code, s.store_id, i.integration_id AS pos_integration_id
-FROM (VALUES ('A', 'demo-office'), ('B', 'demo-campus'), ('C', 'demo-home')) AS v(code, login_id)
+FROM (VALUES ('A', 'demo-office'), ('B', 'demo-campus'), ('C', 'demo-home'), ('D', 'demo-park'), ('E', 'demo-station')) AS v(code, login_id)
 JOIN member m ON m.login_id = v.login_id JOIN store s ON s.member_id = m.member_id
 JOIN integration i ON i.store_id = s.store_id AND i.provider = 'TOSS_PLACE';
 
--- ord = 적은 순서. 기본 메뉴 번호(menu_id)를 이 순서대로 1 ~ 23 으로 고정한다 (아래 INSERT)
+-- ord = 적은 순서. A · B · C 의 기본 메뉴 번호(menu_id)를 이 순서대로 1 ~ 23 으로 고정한다 (아래 INSERT). D · E 는 자동 번호
 CREATE TEMP TABLE demo_menu (code text, pos_code text, name text, category text, price numeric, spec text, parent_name text, ord serial);
 INSERT INTO demo_menu (code, pos_code, name, category, price, spec, parent_name) VALUES
 ('A', 'M001', '아메리카노',     '커피',     4000, NULL,   NULL),
@@ -37,7 +37,23 @@ INSERT INTO demo_menu (code, pos_code, name, category, price, spec, parent_name)
 ('C', 'M006', '티라미수',       '디저트',   6500, NULL,   NULL),
 ('C', 'M007', '당근케이크',     '디저트',   6500, NULL,   NULL),
 ('C', 'M008', '마카롱',         '디저트',   2800, NULL,   NULL),
-('C', 'O001', '휘핑 추가',      '옵션',      500, NULL,   '크로플');
+('C', 'O001', '휘핑 추가',      '옵션',      500, NULL,   '크로플'),
+('D', 'M001', '아메리카노',     '커피',     4000, NULL,   NULL),
+('D', 'M002', '카페라떼',       '커피',     4500, NULL,   NULL),
+('D', 'M003', '레몬에이드',     '음료',     5000, NULL,   NULL),
+('D', 'M004', '자몽에이드',     '음료',     5500, NULL,   NULL),
+('D', 'M005', '핫도그',         '푸드',     4500, NULL,   NULL),
+('D', 'M006', '츄러스',         '디저트',   3500, NULL,   NULL),
+('D', 'O001', '샷 추가',        '옵션',      500, NULL,   '아메리카노'),
+('E', 'M001', '아메리카노',     '커피',     3500, NULL,   NULL),
+('E', 'M002', '카페라떼',       '커피',     4000, NULL,   NULL),
+('E', 'M003', '소금빵',         '베이커리', 3000, NULL,   NULL),
+('E', 'M004', '크루아상',       '베이커리', 3800, NULL,   NULL),
+('E', 'M005', '단팥빵',         '베이커리', 2500, NULL,   NULL),
+('E', 'M006', '햄치즈샌드위치', '베이커리', 5500, NULL,   NULL),
+('E', 'M007', '에그타르트',     '디저트',   2500, NULL,   NULL),
+('E', 'M008', '조각케이크',     '디저트',   5000, NULL,   NULL),
+('E', 'O001', '샷 추가',        '옵션',      500, NULL,   '아메리카노');
 
 -- 🚨 기본 메뉴 번호는 1 ~ 23 으로 고정한다 (A 1~8 · B 9~15 · C 16~23): 수요 예측 모델(lgbm-v2)이 메뉴 번호를 피처로 쓰고,
 --    학습 때 본 번호가 1 ~ 23 이다 (ai/models/lgbm-v2/meta.json). 옵션 메뉴는 피처가 아니라 자동 번호 그대로
@@ -45,12 +61,18 @@ INSERT INTO menu (menu_id, store_id, name, category, price, spec, sale_status, s
 OVERRIDING SYSTEM VALUE
 SELECT row_number() OVER (ORDER BY x.ord), d.store_id, x.name, x.category, x.price, x.spec, 'ON_SALE', 'POS', 'MENU', NULL,
        current_date - 1096, now()
-FROM demo_menu x JOIN demo_s d ON d.code = x.code WHERE x.parent_name IS NULL;
+FROM demo_menu x JOIN demo_s d ON d.code = x.code WHERE x.parent_name IS NULL AND x.code IN ('A', 'B', 'C');
 
 -- 직접 넣은 번호와 현재 카운터 중 큰 값으로 맞춘다 (옵션 메뉴 · 새 메뉴가 옛 번호를 다시 받지 않게)
 SELECT setval(pg_get_serial_sequence('menu', 'menu_id'),
               GREATEST((SELECT max(menu_id) FROM menu),
                        COALESCE(pg_sequence_last_value(pg_get_serial_sequence('menu', 'menu_id')::regclass), 0)));
+
+-- D · E 메뉴는 자동 번호 (모델이 학습 때 본 메뉴가 아니다)
+INSERT INTO menu (store_id, name, category, price, spec, sale_status, source, menu_type, parent_menu_id, created_at, updated_at)
+SELECT d.store_id, x.name, x.category, x.price, x.spec, 'ON_SALE', 'POS', 'MENU', NULL, current_date - 1096, now()
+FROM demo_menu x JOIN demo_s d ON d.code = x.code WHERE x.parent_name IS NULL AND x.code IN ('D', 'E')
+ORDER BY x.ord;
 
 -- 메뉴가 쓰는 카테고리의 상위 분류 (메뉴 목록 · 분석의 음료 / 푸드 거르기). 시즌 카테고리는 없다
 INSERT INTO menu_category (store_id, name, menu_group, seasonal)
@@ -92,7 +114,24 @@ INSERT INTO demo_recipe VALUES
 ('C', '티라미수', '티라미수', 1, 'OWNER'),
 ('C', '당근케이크', '당근케이크', 1, 'OWNER'),
 ('C', '마카롱', '마카롱', 1, 'OWNER'),
-('C', '휘핑 추가', '휘핑크림', 20, 'OWNER');
+('C', '휘핑 추가', '휘핑크림', 20, 'OWNER'),
+('D', '아메리카노', '원두', 18, 'OWNER'),
+('D', '카페라떼', '원두', 18, 'OWNER'), ('D', '카페라떼', '우유', 200, 'OWNER'),
+('D', '레몬에이드', '레몬청', 40, 'OWNER'), ('D', '레몬에이드', '탄산수', 250, 'OWNER'),
+('D', '자몽에이드', '자몽청', 40, 'OWNER'), ('D', '자몽에이드', '탄산수', 250, 'AI_DRAFT'),
+('D', '핫도그', '핫도그빵', 1, 'OWNER'), ('D', '핫도그', '소시지', 1, 'OWNER'),
+('D', '츄러스', '츄러스', 1, 'OWNER'),
+('D', '샷 추가', '원두', 9, 'OWNER'),
+('E', '아메리카노', '원두', 18, 'OWNER'),
+('E', '카페라떼', '원두', 18, 'OWNER'), ('E', '카페라떼', '우유', 200, 'OWNER'),
+('E', '소금빵', '소금빵생지', 1, 'OWNER'),
+('E', '크루아상', '크루아상생지', 1, 'OWNER'),
+('E', '단팥빵', '단팥빵생지', 1, 'OWNER'),
+('E', '햄치즈샌드위치', '식빵', 2, 'OWNER'), ('E', '햄치즈샌드위치', '햄', 1, 'OWNER'),
+('E', '햄치즈샌드위치', '슬라이스치즈', 1, 'AI_DRAFT'),
+('E', '에그타르트', '에그타르트', 1, 'OWNER'),
+('E', '조각케이크', '조각케이크', 1, 'OWNER'),
+('E', '샷 추가', '원두', 9, 'OWNER');
 
 INSERT INTO recipe_item (store_id, menu_id, item_id, quantity, applies_to, source, valid_from, valid_to, created_at, updated_at)
 SELECT d.store_id, m.menu_id, it.item_id, r.qty, 'ALL', r.source, current_date - 1096, NULL::timestamptz, current_date - 1096, now()
@@ -108,7 +147,12 @@ UNION ALL   -- 포장 · 배달 디저트 (C): 상자
 SELECT d.store_id, m.menu_id, it.item_id, 1, 'TAKEOUT_DELIVERY', 'OWNER', current_date - 1096, NULL, current_date - 1096, now()
 FROM demo_s d JOIN menu m ON m.store_id = d.store_id
 JOIN item it ON it.store_id = d.store_id AND it.name = '디저트포장박스'
-WHERE d.code = 'C' AND m.category = '디저트';
+WHERE d.code = 'C' AND m.category = '디저트'
+UNION ALL   -- 포장 · 배달 빵 · 디저트 (E): 빵봉투
+SELECT d.store_id, m.menu_id, it.item_id, 1, 'TAKEOUT_DELIVERY', 'OWNER', current_date - 1096, NULL, current_date - 1096, now()
+FROM demo_s d JOIN menu m ON m.store_id = d.store_id
+JOIN item it ON it.store_id = d.store_id AND it.name = '빵봉투'
+WHERE d.code = 'E' AND m.category IN ('베이커리', '디저트');
 
 INSERT INTO pos_menu_mapping (store_id, integration_id, pos_menu_code, pos_option_code, pos_name, menu_id, status, created_at, updated_at)
 SELECT d.store_id, d.pos_integration_id, x.pos_code, '', x.name, m.menu_id, 'MAPPED', current_date - 1096, now()

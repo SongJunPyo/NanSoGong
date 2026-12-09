@@ -6,7 +6,8 @@
 SET TIME ZONE 'Asia/Seoul';
 
 CREATE TEMP TABLE demo_s AS
-SELECT v.code, s.store_id, s.member_id FROM (VALUES ('A', 'demo-office'), ('B', 'demo-campus'), ('C', 'demo-home')) AS v(code, login_id)
+SELECT v.code, s.store_id, s.member_id FROM (VALUES ('A', 'demo-office'), ('B', 'demo-campus'), ('C', 'demo-home'),
+                                                     ('D', 'demo-park'), ('E', 'demo-station')) AS v(code, login_id)
 JOIN member m ON m.login_id = v.login_id JOIN store s ON s.member_id = m.member_id;
 
 -- (1) 최근 8주 발주
@@ -144,7 +145,13 @@ FROM (VALUES
    '{"basis":"지난 시험 기간 19~22시 주문 수","schedule":"다가오는 2학기 기말고사"}'),
   ('C', '겨울 한정 밤 크로플 6,500원', '크로플이 오후 디저트 판매 1위',
    '{"name":"밤 크로플","price":6500,"baseMenuName":"크로플"}',
-   '{"basis":"최근 8주 13~17시 디저트 판매 순위"}')
+   '{"basis":"최근 8주 13~17시 디저트 판매 순위"}'),
+  ('D', '피크닉 세트 (핫도그 + 에이드) 8,500원', '주말 핫도그 주문의 41% 가 에이드와 함께',
+   '{"name":"피크닉 세트","price":8500,"componentNames":["핫도그","레몬에이드"],"days":["sat","sun"]}',
+   '{"basis":"최근 8주 주말 함께 주문된 비율"}'),
+  ('E', '퇴근길 빵 3개 묶음 7,500원', '18~19시 주문의 절반이 빵 2개 이상',
+   '{"name":"퇴근길 빵 묶음","price":7500,"componentNames":["소금빵","크루아상","단팥빵"],"hours":["17:00","21:00"]}',
+   '{"basis":"최근 8주 17~21시 빵 주문 수량"}')
 ) AS v(code, title, summary, payload, evidence)
 JOIN demo_s d ON d.code = v.code
 UNION ALL

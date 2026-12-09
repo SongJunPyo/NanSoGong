@@ -1,4 +1,4 @@
--- 🚚 거래처 (오프라인 2곳 + 제휴 쇼핑몰 새벽곳간) · 품목 12개씩 · 단가 이력
+-- 🚚 거래처 (오프라인 2곳 + 제휴 쇼핑몰 새벽곳간) · 품목 10 ~ 13개씩 · 단가 이력
 --   오프라인(MANUAL): 한빛커피유통 · 다온베이커리포장. 부족하면 전화번호로 주문하라고 알려 준다
 --   쇼핑몰(BROWSER): 새벽곳간(mall_key saebyeok, application.yml app.purchase.partner-malls). 원두 · 우유의 주 거래처
 --   단가: 3년 전 기준가, 원두 · 우유는 500일 전에 8% 인상. 단가는 관리 단위(G · ML · EA) 1당 가격
@@ -9,7 +9,8 @@
 SET TIME ZONE 'Asia/Seoul';
 
 CREATE TEMP TABLE demo_s AS
-SELECT v.code, s.store_id FROM (VALUES ('A', 'demo-office'), ('B', 'demo-campus'), ('C', 'demo-home')) AS v(code, login_id)
+SELECT v.code, s.store_id FROM (VALUES ('A', 'demo-office'), ('B', 'demo-campus'), ('C', 'demo-home'),
+                                       ('D', 'demo-park'), ('E', 'demo-station')) AS v(code, login_id)
 JOIN member m ON m.login_id = v.login_id JOIN store s ON s.member_id = m.member_id;
 
 INSERT INTO supplier (store_id, name, source, integration_id, order_channel, mall_key, contact, lead_time_days,
@@ -63,7 +64,32 @@ INSERT INTO demo_item VALUES
 ('C', '마카롱',        'INGREDIENT', '디저트완제품', 'EA', '박스',   50, 60000, '다온베이커리포장'),
 ('C', '일회용컵',      'PACKAGING',  '포장재',       'EA', '박스', 1000, 80000, '다온베이커리포장'),
 ('C', '컵뚜껑',        'PACKAGING',  '포장재',       'EA', '박스', 1000, 30000, '다온베이커리포장'),
-('C', '디저트포장박스','PACKAGING',  '포장재',       'EA', '묶음',  200, 30000, '다온베이커리포장');
+('C', '디저트포장박스','PACKAGING',  '포장재',       'EA', '묶음',  200, 30000, '다온베이커리포장'),
+-- D 한강피크닉: 에이드 · 핫도그 · 츄러스 (냉동 품목은 신선 폐기 대상이 아니다)
+('D', '원두',          'INGREDIENT', '커피',         'G',  '봉',   1000, 25000, '새벽곳간'),
+('D', '우유',          'INGREDIENT', '유제품',       'ML', '팩',   1000,  2500, '새벽곳간'),
+('D', '레몬청',        'INGREDIENT', '음료',         'G',  '통',   1000, 14000, '한빛커피유통'),
+('D', '자몽청',        'INGREDIENT', '음료',         'G',  '통',   1000, 16000, '한빛커피유통'),
+('D', '탄산수',        'INGREDIENT', '음료',         'ML', '박스',12000, 12000, '한빛커피유통'),
+('D', '핫도그빵',      'INGREDIENT', '베이커리',     'EA', '봉',     10,  5000, '다온베이커리포장'),
+('D', '소시지',        'INGREDIENT', '냉동',         'EA', '팩',     20, 16000, '다온베이커리포장'),
+('D', '츄러스',        'INGREDIENT', '냉동',         'EA', '박스',   50, 35000, '다온베이커리포장'),
+('D', '일회용컵',      'PACKAGING',  '포장재',       'EA', '박스', 1000, 80000, '다온베이커리포장'),
+('D', '컵뚜껑',        'PACKAGING',  '포장재',       'EA', '박스', 1000, 30000, '다온베이커리포장'),
+-- E 역전빵집: 매장에서 굽는 생지 빵 · 샌드위치 · 디저트
+('E', '원두',          'INGREDIENT', '커피',         'G',  '봉',   1000, 24000, '새벽곳간'),
+('E', '우유',          'INGREDIENT', '유제품',       'ML', '팩',   1000,  2500, '새벽곳간'),
+('E', '소금빵생지',    'INGREDIENT', '베이커리',     'EA', '박스',   40, 32000, '다온베이커리포장'),
+('E', '크루아상생지',  'INGREDIENT', '베이커리',     'EA', '박스',   40, 36000, '다온베이커리포장'),
+('E', '단팥빵생지',    'INGREDIENT', '베이커리',     'EA', '박스',   40, 24000, '다온베이커리포장'),
+('E', '식빵',          'INGREDIENT', '베이커리',     'EA', '봉',     20,  4000, '다온베이커리포장'),
+('E', '햄',            'INGREDIENT', '육가공',       'EA', '팩',     50, 15000, '다온베이커리포장'),
+('E', '슬라이스치즈',  'INGREDIENT', '유제품',       'EA', '팩',    100, 20000, '다온베이커리포장'),
+('E', '에그타르트',    'INGREDIENT', '디저트완제품', 'EA', '박스',   24, 26400, '다온베이커리포장'),
+('E', '조각케이크',    'INGREDIENT', '디저트완제품', 'EA', '박스',   12, 30000, '다온베이커리포장'),
+('E', '일회용컵',      'PACKAGING',  '포장재',       'EA', '박스', 1000, 80000, '다온베이커리포장'),
+('E', '컵뚜껑',        'PACKAGING',  '포장재',       'EA', '박스', 1000, 30000, '다온베이커리포장'),
+('E', '빵봉투',        'PACKAGING',  '포장재',       'EA', '묶음',  500, 25000, '다온베이커리포장');
 
 INSERT INTO item (store_id, name, item_type, category, unit, purchase_unit, pack_size, unit_cost,
                   default_supplier_id, is_active, reorder_point, target_qty, policy_basis, purchase_config,

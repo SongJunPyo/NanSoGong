@@ -8,7 +8,8 @@ SET TIME ZONE 'Asia/Seoul';
 SELECT setseed(0.20261125);
 
 CREATE TEMP TABLE demo_s AS
-SELECT v.code, s.store_id FROM (VALUES ('A', 'demo-office'), ('B', 'demo-campus'), ('C', 'demo-home')) AS v(code, login_id)
+SELECT v.code, s.store_id FROM (VALUES ('A', 'demo-office'), ('B', 'demo-campus'), ('C', 'demo-home'),
+                                       ('D', 'demo-park'), ('E', 'demo-station')) AS v(code, login_id)
 JOIN member m ON m.login_id = v.login_id JOIN store s ON s.member_id = m.member_id;
 
 CREATE TEMP TABLE demo_cost_period AS

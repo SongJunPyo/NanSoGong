@@ -22,7 +22,18 @@ prod 서버에는 CodeDeploy 가 배포할 때마다 이 폴더를 함께 깔아
 - **여러 번 실행해도 결과가 같게** 씁니다 (리허설 중 다시 넣을 수 있게)
   - 고정 ID 를 쓰고 `INSERT ... ON CONFLICT (id) DO NOTHING`
   - 또는 파일 맨 위에서 데모 매장의 데이터를 지우고 다시 넣기 (`DELETE FROM ... WHERE store_id = 1`)
-- 데모 대상은 `member.login_id`가 `demo-office` · `demo-campus` · `demo-home`인 계정과 그 매장이다. `00_reset.sql`도 이 세 계정의 데이터만 지운다.
+- 데모 대상은 `member.login_id`가 `demo-office` · `demo-campus` · `demo-home` · `demo-park` · `demo-station`인 계정과 그 매장이다. `00_reset.sql`도 이 다섯 계정의 데이터만 지운다.
+
+  | 코드 | 계정 | 매장 | 판매 패턴 |
+  |---|---|---|---|
+  | A | `demo-office` | 모닝컵 (오피스) | 평일 출근 · 점심 피크, 주말 · 휴가철 · 연말 감소 |
+  | B | `demo-campus` | 공강커피 (대학가) | 시험 기간 증가, 방학 감소 |
+  | C | `demo-home` | 오후의 디저트 (주거지) | 주말 · 단지 행사 증가, 오후 디저트 |
+  | D | `demo-park` | 한강피크닉 (공원 앞) | 주말 2배, 봄 · 가을 · 축제 증가, 겨울 · 장마 감소, 포장 85% |
+  | E | `demo-station` | 역전빵집 (역 앞 베이커리) | 평일 출근 · 퇴근 두 번 피크, 금요일 증가, 주말 · 공휴일 감소 |
+
+  `demo-park` · `demo-station` 비밀번호는 `demo-office` 와 같다 (같은 BCrypt 해시).
+- `demo-park` · `demo-station` 의 매장 · 메뉴 번호는 고정하지 않는다 (자동 번호). 모델이 학습 때 보지 못한 매장이라 예측은 같은 요일 평균(`BASELINE`)으로 나온다.
 - 🚨 **데모 매장 번호는 1 · 2 · 3, 기본 메뉴 번호는 1 ~ 23 으로 고정합니다** (`10_account_store.sql` · `30_menu_recipe.sql`, #348). 수요 예측 모델(`lgbm-v2`)이 매장 · 메뉴 번호를 피처로 쓰고, 학습 때 본 번호가 이것이기 때문입니다 (`ai/models/lgbm-v2/meta.json`). 번호가 다르면 모델 대신 같은 요일 평균(`BASELINE`)으로 예측합니다.
   - 🚨 그 번호를 데모가 아닌 행이 쓰고 있는 DB에서는 `10_account_store.sql` · `30_menu_recipe.sql` 이 실패하고 `load.sh` 가 **거기서 멈춥니다**. 그때는 `00_reset.sql` 이 이미 데모 데이터를 지운 뒤라 **데모 데이터가 모두 없는 상태**가 됩니다. `00_reset.sql`을 실행하기 전에 아래 두 쿼리가 **모두 0줄**인지 확인한다. 결과가 있으면 적재를 멈추고, 기존 매장·메뉴 정리 또는 현재 번호로 모델 재학습 중 어느 쪽으로 진행할지 팀과 결정한다.
 
