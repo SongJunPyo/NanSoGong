@@ -19,8 +19,9 @@ import java.util.List;
 /**
  * 품목 구매 설정 저장 요청 (#189). 보낸 값으로 통째로 바꾼다 (PUT): 비운 칸은 지워진다.
  *
- * @param defaultSupplierId 주 거래처. 필수이고(비우면 400, #615) 이 매장 거래처여야 한다 (아니면 400)
- * @param purchaseConfig    구매 설정. 비우거나 모든 칸이 비었으면 지운다
+ * @param defaultSupplierId 주 거래처. 이 매장 거래처여야 한다 (아니면 400). 비우면 주 거래처를 지운다
+ * @param purchaseConfig    구매 설정. 비우거나 모든 칸이 비었으면 지운다.
+ *                          지정 상품(코드 · 주소 · 옵션)은 주 거래처가 있어야 한다 (없으면 400)
  */
 public record InventoryPurchaseSettingRequest(
         Long defaultSupplierId,

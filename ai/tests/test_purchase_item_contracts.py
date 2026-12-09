@@ -513,37 +513,3 @@ def test_owner_requested_is_only_for_manual_search():
 
     with pytest.raises(ValidationError):
         ItemPlan.model_validate(plan)
-
-
-# ---------- 쇼핑몰 주 거래처 "대안 추천 받기" ----------
-
-
-def test_online_alternatives_plan_is_exactly_what_python_sends():
-    example = load("validate.alternatives.request.json")
-
-    plan = ItemPlan.model_validate(example)
-
-    assert plan.model_dump(mode="json") == example
-    # 지정 상품(주 거래처 줄)은 보내지 않는다. Spring 이 기준 버전에서 붙인다. 주 거래처의 다른 상품은 대안이 될 수 있다
-    assert plan.designated.outcome == "OK"
-    assert {c.mall() for c in plan.candidates} == {("mall", "mall-b"), ("supplier", plan.designated.supplier_id)}
-    assert all(c.alternative.reason == "OWNER_REQUESTED" and c.alternative.designated_product_ref == "P-1001"
-               for c in plan.candidates)
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        {"productRef": "P-1001"},                                                          # 지정 상품 자신은 대안이 아니다
-        {"alternative": {"reason": "OWNER_REQUESTED", "designatedProductRef": None}},       # 기준 지정 상품을 가리킨다
-        {"alternative": {"reason": "OWNER_REQUESTED", "designatedProductRef": "P-9999"}},
-        {"alternative": {"reason": "OUT_OF_STOCK", "designatedProductRef": "P-1001"}},      # 사장님 요청이 사유다
-        {"alternative": None},
-    ],
-)
-def test_online_alternatives_plan_rejects_designated_product_or_other_reason(change):
-    plan = load("validate.alternatives.request.json")
-    plan["candidates"][1] = {**plan["candidates"][1], **change}
-
-    with pytest.raises(ValidationError):
-        ItemPlan.model_validate(plan)

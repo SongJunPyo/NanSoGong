@@ -549,57 +549,8 @@ class PurchasePlanValidatorTest {
                 .containsExactly(PurchasePlanIssueCode.SUBSTITUTE_NOT_ALLOWED);
     }
 
-    // ---- 쇼핑몰 주 거래처 대안 추천 받기 (#615) ----
-
-    static final PurchasePlanRequest.Alternative OWNER_REQUESTED_FOR_MILK =
-            new PurchasePlanRequest.Alternative(PurchaseAlternativeReason.OWNER_REQUESTED, "P-1002");
-
     @Test
-    void 쇼핑몰_주_거래처_대안_탐색은_지정_상품과_OWNER_REQUESTED_대안을_받는다() {
-        alternatives = true;
-        // 지정 상품 조회 기록은 없다 (사장님 요청이라 확인된 사유가 필요 없다)
-        looked(product("P-3001", "냉장 우유 1L x 10개", 10000, "ml", 27000, 0, true, opt("OPT-A")));
-        lookedAt(MALL_B, product("B-1", "냉장 우유 1L x 10개", 10000, "ml", 25000, 3000, true, opt("OPT-B")));
-
-        PurchaseValidateResponse r = validate(PurchaseDesignatedOutcome.OK, "P-1002",
-                line("P-3001", "냉장 우유 1L x 10개", "OPT-A", 9, "10000", 27000, 0, OWNER_REQUESTED_FOR_MILK),
-                at(null, "mall-b", "B-1", "냉장 우유 1L x 10개", "OPT-B", 9, "10000", 25000, 3000, OWNER_REQUESTED_FOR_MILK));
-
-        assertThat(r.issues()).isEmpty();
-        assertThat(r.valid()).isTrue();
-        assertThat(codes(r, 0)).isEmpty();
-        assertThat(codes(r, 1)).isEmpty();
-    }
-
-    @Test
-    void 쇼핑몰_대안_탐색에_지정_상품_자신은_후보가_될_수_없다() {
-        alternatives = true;
-        designatedMilk();
-        lookedAt(MALL_B, product("P-1002", "냉장 우유 1L x 10개", 10000, "ml", 25000, 3000, true, opt("OPT-DEFAULT")));
-
-        PurchaseValidateResponse r = validate(PurchaseDesignatedOutcome.OK, "P-1002",
-                line("P-1002", "우유 1L x 10개", "OPT-DEFAULT", 9, "10000", 26000, 0, OWNER_REQUESTED_FOR_MILK),
-                at(null, "mall-b", "P-1002", "냉장 우유 1L x 10개", "OPT-DEFAULT", 9, "10000", 25000, 3000, OWNER_REQUESTED_FOR_MILK));
-
-        assertThat(codes(r, 0)).containsExactly(PurchasePlanIssueCode.ALTERNATIVE_UNCONFIRMED);
-        assertThat(codes(r, 1)).isEmpty();   // 같은 상품이어도 다른 쇼핑몰이면 대안이다
-    }
-
-    @Test
-    void 대안_탐색이_아닌_계획의_OWNER_REQUESTED_는_거절한다() {
-        designatedSoldOut();
-        lookedAt(MALL_B, product("B-1", "냉장 우유 1L x 10개", 10000, "ml", 25000, 3000, true, opt("OPT-B")));
-
-        assertThat(codes(validate(PurchaseDesignatedOutcome.OK, "P-1002",
-                at(null, "mall-b", "B-1", "냉장 우유 1L x 10개", "OPT-B", 9, "10000", 25000, 3000, OWNER_REQUESTED_FOR_MILK))))
-                .contains(PurchasePlanIssueCode.ALTERNATIVE_UNCONFIRMED);
-        assertThat(codes(validate(PurchaseDesignatedOutcome.OUT_OF_STOCK, "P-1002",
-                at(null, "mall-b", "B-1", "냉장 우유 1L x 10개", "OPT-B", 9, "10000", 25000, 3000, OWNER_REQUESTED_FOR_MILK))))
-                .contains(PurchasePlanIssueCode.ALTERNATIVE_UNCONFIRMED);
-    }
-
-    @Test
-    void 대안_탐색_작업은_단골_가게나_지정_상품_OK_결과로만_받는다() {
+    void 대안_탐색_작업은_단골_가게_결과로만_받는다() {
         alternatives = true;
         designatedSoldOut();
         lookedAt(MALL_B, product("B-1", "냉장 우유 1L x 10개", 10000, "ml", 25000, 3000, true, opt("OPT-B")));

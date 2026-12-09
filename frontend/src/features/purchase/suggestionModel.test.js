@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ALT_REASON_TEXT, arrivalText, autoAlternativeNotice, canSearchAlternatives, candidateView, checkoutStateText, editLines, isManualCandidate, jobFailText, jobView, manualApproveText, manualLines,
+  ALT_REASON_TEXT, arrivalText, canSearchAlternatives, candidateView, checkoutStateText, editLines, isManualCandidate, jobFailText, jobView, manualApproveText, manualLines,
   manualResultBody, manualResultOverdue, manualResultTotal, manualSmsText, openSuggestionByItem, isListedOrder, orderView, queueSummary, skipText, smsHref, startOutcome,
 } from './suggestionModel.js'
 
@@ -54,11 +54,9 @@ test('작업 진행 → 화면 상태', () => {
   assert.match(jobFailText('GENERATION_FAILED').title, /후보를 찾지 못했어요/)
   assert.match(jobFailText('TIMED_OUT').description, /오래 걸렸어요/)
   assert.match(jobFailText(null).title, /멈췄어요/)
-  // 대안 추천 받기: 못 찾아도 주 거래처 추천은 남는다
-  assert.equal(jobFailText('GENERATION_FAILED', { alternatives: true }).title, '다른 쇼핑몰에서 대신 살 상품을 찾지 못했어요')
-  assert.equal(jobFailText('TIMED_OUT', { alternatives: true }).title, '대신 살 곳을 찾다가 멈췄어요')
-  assert.match(jobFailText('TIMED_OUT', { alternatives: true }).description, /^주 거래처 추천은 그대로 있어요\./)
-  assert.doesNotMatch(jobFailText('GENERATION_FAILED', { alternatives: true }).description, /단골 가게/)
+  // 대안 탐색(#423): 못 찾아도 단골 가게 제안은 남는다
+  assert.match(jobFailText('GENERATION_FAILED', { alternatives: true }).title, /제휴 쇼핑몰에서 대신 살 상품을 찾지 못했어요/)
+  assert.match(jobFailText('TIMED_OUT', { alternatives: true }).description, /단골 가게 제안은 그대로/)
 })
 
 test('후보 카드: 쇼핑몰 이름 · 금액 · 대안 사유', () => {
@@ -110,47 +108,15 @@ test('단골 가게 결과 미입력: 주문 대기를 만든 지 24시간이 �
   assert.equal(queueSummary([manual('2026-12-06T09:00:00Z'), manual('2026-12-08T02:00:00Z')], now).overdue, 1)
 })
 
-test('대안 추천 받기는 결정 전 주 거래처 추천(단골 가게 줄 · 지정 상품)에 대안이 없을 때만', () => {
+test('대안 탐색은 결정 전 단골 가게 제안에서 제휴몰 후보가 없을 때만 (#423)', () => {
   const manualLine = { candidateId: 'C1', supplierId: 7, productRef: null, qty: 3 }
-  const designatedLine = { ...C2, candidateId: 'C1', productRef: 'P-1001' }
-  const ownerRequested = { ...C1, candidateId: 'C2', alternative: { reason: 'OWNER_REQUESTED', designatedProductRef: 'P-1001' } }
   const suggestion = (status, candidates, outcome = 'MANUAL_SUPPLIER') => ({ status, payload: { designated: { outcome }, candidates } })
   assert.equal(canSearchAlternatives(suggestion('PENDING', [manualLine])), true)
   assert.equal(canSearchAlternatives(suggestion('ON_HOLD', [manualLine])), true)
   assert.equal(canSearchAlternatives(suggestion('APPROVED', [manualLine])), false)
   assert.equal(canSearchAlternatives(suggestion('PENDING', [C1, { ...manualLine, candidateId: 'C2' }])), false) // 이미 찾은 버전
-  assert.equal(canSearchAlternatives(suggestion('PENDING', [designatedLine], 'OK')), true) // 쇼핑몰 주 거래처 지정 상품
-  assert.equal(canSearchAlternatives(suggestion('PENDING', [designatedLine, ownerRequested], 'OK')), false) // 이미 찾은 버전
-  assert.equal(canSearchAlternatives(suggestion('PENDING', [C1], 'OUT_OF_STOCK')), false) // 자동 대안 제안
-  assert.equal(canSearchAlternatives(suggestion('PENDING', [], 'OK')), false)
+  assert.equal(canSearchAlternatives(suggestion('PENDING', [C2], 'OK')), false)
   assert.equal(canSearchAlternatives(null), false)
-})
-
-test('자동 대안 제안이면 설정한 상품에 무슨 일이 있었는지 알린다', () => {
-  const check = { productName: '하우스 블렌드 원두 1kg', price: 31000, inStock: false, expectedArrival: '2026-12-12', checkedAt: '2026-12-09T10:00:00+09:00' }
-  const auto = (outcome, designatedCheck, extra = {}) => ({
-    status: 'PENDING', evidence: designatedCheck ? { designatedCheck } : {}, ...extra,
-    payload: { designated: { supplierId: 3, productRef: 'P-1001', outcome }, candidates: [{ ...C1, alternative: { reason: outcome, designatedProductRef: 'P-1001' } }] },
-  })
-  const soldOut = autoAlternativeNotice(auto('OUT_OF_STOCK', check)).text
-  assert.match(soldOut, /'하우스 블렌드 원두 1kg'/)
-  assert.match(soldOut, /품절/)
-  assert.match(soldOut, /그래서 AI가 다른 상품을 대안으로 찾았어요/)
-  assert.match(soldOut, /이미 대안을 찾아 드려서 \[대안 추천 받기\]는 보이지 않아요\.$/)
-  assert.match(autoAlternativeNotice(auto('OUT_OF_STOCK', null)).text, /설정한 상품/)
-  assert.match(autoAlternativeNotice(auto('PRICE_LIMIT_EXCEEDED', check)).text, /31,000원으로 가격 기준을 넘었어요/)
-  assert.match(autoAlternativeNotice(auto('ARRIVAL_TOO_LATE', check)).text, /12월 12일에 와서 필요한 날보다 늦어요/)
-  assert.match(autoAlternativeNotice(auto('PRODUCT_NOT_FOUND', null)).text, /품목 수정에서 상품을 다시 골라 주세요/)
-  const none = { ...auto('NO_DESIGNATED_PRODUCT', null), payload: { designated: { supplierId: 3, productRef: null, outcome: 'NO_DESIGNATED_PRODUCT' }, candidates: [{ ...C1, alternative: { reason: 'NO_DESIGNATED_PRODUCT', designatedProductRef: null } }] } }
-  assert.match(autoAlternativeNotice(none, { suppliers: [{ id: 3, name: '새벽곳간' }] }).text, /^설정한 상품이 없어 AI가 새벽곳간에서 찾은 상품이에요\./)
-  assert.match(autoAlternativeNotice(none).text, /주 거래처에서 찾은/)
-  assert.equal(autoAlternativeNotice({ status: 'PENDING', payload: { designated: { outcome: 'OK' }, candidates: [C2] } }), null)
-  assert.equal(autoAlternativeNotice(null), null)
-})
-
-test('사장님이 요청한 대안은 그 사유로 보인다', () => {
-  const view = candidateView({ ...C1, alternative: { reason: 'OWNER_REQUESTED', designatedProductRef: 'P-1001' } })
-  assert.equal(view.altReason, '사장님이 요청해 다른 쇼핑몰에서 찾은 대안이에요')
 })
 
 test('도착 예정일 문구', () => {

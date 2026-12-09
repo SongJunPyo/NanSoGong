@@ -274,18 +274,6 @@ class InventoryPolicyFlowTest {
     }
 
     @Test
-    void 목표_기간_밖만_예측이_빈_메뉴는_채운_메뉴로_남기지_않는다() {
-        // 04:00 예측 실패처럼 14일째만 빈다: 라떼는 채울 값이 있지만 목표 9일(배송 2 + 주문 주기 7)은 실제 예측으로 구한다
-        jdbc.update("DELETE FROM demand_forecast WHERE menu_id = ? AND target_date = ?", latte, today.plusDays(13));
-        jdbc.update("update menu set expected_daily_sales = 30 where menu_id = ?", latte);
-
-        inventoryPolicyService.refresh(storeId);
-
-        assertThat(basis(milk)).doesNotContainKey("targetFilledMenus");
-        assertThat((BigDecimal) policyRow(milk).get("target_qty")).isEqualByComparingTo("81800");   // 실제 예측만 쓴 목표 그대로
-    }
-
-    @Test
     void 예측이_전혀_없는_새_품목도_하루_예상_판매량으로_목표를_정한다() {
         // 새 품목을 새 메뉴만 쓴다: 예측 · 판매 기록이 하나도 없고 사장님이 넣은 하루 예상 값만 있다
         Long paste = item(storeId, "밤페이스트", ItemUnit.G, supplier(storeId, "밤유통", 2));

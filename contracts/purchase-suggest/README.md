@@ -13,7 +13,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
 | `validate.request.json` | `POST /internal/ai-jobs/{jobId}/purchase-plans/validate` 요청 | 계획 = 품목 하나의 `designated` + `candidates` |
 | `validate.valid.response.json` · `validate.partial.response.json` | 위 API 응답 — 모두 통과 · 후보 하나만 통과 | 후보마다 통과 여부 · 문제 · 계산 |
 | `suggestion.request.json` | `POST /internal/ai-jobs/{jobId}/suggestions` 요청 (`suggestionType: PURCHASE`) | payload = 품목 하나의 후보 목록 |
-| `alternatives.input.json` · `validate.manual.request.json` · `validate.alternatives.request.json` | "대안 추천 받기" 작업 입력 · 계획 (단골 가게 · 쇼핑몰 주 거래처) | Spring · Python 모두 됨 ([아래](#대안-추천-받기)) |
+| `alternatives.input.json` · `validate.manual.request.json` | 단골 가게 "대안 탐색" 작업 입력 · 계획 | Spring · Python 모두 됨 ([아래](#단골-가게-대안-탐색)) |
 
 - 작업 입력(`POST /jobs` 의 `input`)은 빈 객체 `{}` 입니다. 주 거래처 · 품목은 Spring 이 작업 행(`request_params = { supplierId, itemIds: [itemId] }`)에 두고 맥락으로 줍니다.
 - 작업 결과: 제안을 저장하면 `SUCCEEDED` 입니다. 저장하지 못하면 `FAILED` 이고 실패 코드(`ai_job.error_code`)는 둘입니다 (모든 작업 공통 코드는 [ai/README](../../ai/README.md#작업-api-spring--python)). 검증을 통과하지 못하면 `VALIDATION_FAILED`, 조회가 멈췄거나(로그인 필요 · 조회 오류) 넣을 후보가 없으면(`NO_PLAN`) `GENERATION_FAILED` 입니다. 세부 사유는 오류 상세에만 둡니다.
@@ -53,7 +53,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
 
 | 결과 | 뜻 | 대안 탐색 |
 |---|---|---|
-| `SUCCEEDED` · `inStock: true` | 지정 상품 사용 가능 (`OK`) | 하지 않는다 (검증에서 가격 · 도착일로 떨어지면 그때 한다. 사장님이 [대안 추천 받기](#대안-추천-받기)를 누르면 따로 찾는다) |
+| `SUCCEEDED` · `inStock: true` | 지정 상품 사용 가능 (`OK`) | 하지 않는다 (검증에서 가격 · 도착일로 떨어지면 그때 한다) |
 | `SUCCEEDED` · `inStock: false` | 품절 확인 → `OUT_OF_STOCK` | 한다 |
 | `FAILED` · `PRODUCT_NOT_FOUND` | 상품 없음 · 거래 중단 → `PRODUCT_NOT_FOUND` | 한다 |
 | `NEEDS_AUTH` | 로그인 필요. **거래 불가가 아니다** | 하지 않는다. 작업을 멈춘다 |
@@ -146,7 +146,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
 | 키 | 뜻 |
 |---|---|
 | `itemId` | 이 작업의 품목. 다르면 `ITEM_NOT_IN_JOB` |
-| `designated` | 지정 상품 확인 결과 `{ supplierId, productRef, outcome }`. `supplierId` 는 주 거래처 (아니면 `SUPPLIER_MISMATCH`). `outcome`: `OK` · `OUT_OF_STOCK` · `PRODUCT_NOT_FOUND` · `PRICE_LIMIT_EXCEEDED` · `ARRIVAL_TOO_LATE` · `NO_DESIGNATED_PRODUCT` · `DESIGNATED_URL_ONLY` · `UNIT_UNKNOWN` · `OPTION_UNKNOWN` · `PRODUCT_DATA_INVALID`, 단골 가게 "대안 추천 받기"면 `MANUAL_SUPPLIER`. 지정 상품 코드가 없으면(`NO_DESIGNATED_PRODUCT` · `MANUAL_SUPPLIER`, 주소만 있는 `DESIGNATED_URL_ONLY`) `productRef` 가 `null` 이다 |
+| `designated` | 지정 상품 확인 결과 `{ supplierId, productRef, outcome }`. `supplierId` 는 주 거래처 (아니면 `SUPPLIER_MISMATCH`). `outcome`: `OK` · `OUT_OF_STOCK` · `PRODUCT_NOT_FOUND` · `PRICE_LIMIT_EXCEEDED` · `ARRIVAL_TOO_LATE` · `NO_DESIGNATED_PRODUCT` · `DESIGNATED_URL_ONLY` · `UNIT_UNKNOWN` · `OPTION_UNKNOWN` · `PRODUCT_DATA_INVALID`, 단골 가게 "대안 탐색"이면 `MANUAL_SUPPLIER`. 지정 상품 코드가 없으면(`NO_DESIGNATED_PRODUCT` · `MANUAL_SUPPLIER`, 주소만 있는 `DESIGNATED_URL_ONLY`) `productRef` 가 `null` 이다 |
 | `candidates[]` | 후보 1 ~ 2개 (2개 넘으면 `TOO_MANY_CANDIDATES`). 칸은 아래 |
 
 후보 칸:
@@ -196,24 +196,20 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
   - `need`: 그 품목의 필요량 근거 (맥락 값 사본)
   - `dropped[]`: 검증에서 떨어져 뺀 후보 `{ supplierId, mallKey, productRef, code }`
   - `validation`: 통과한 마지막 검증 응답
-  - `designatedCheck`: **Spring 이 저장할 때 채운다** (Python 은 보내지 않는다, 보내도 덮어쓴다). 자동 대안 제안(`designated.outcome` = `OUT_OF_STOCK` · `PRODUCT_NOT_FOUND` · `PRICE_LIMIT_EXCEEDED` · `ARRIVAL_TOO_LATE`)일 때만 이 작업의 주 거래처 지정 상품 조회 기록 `{ productName, price, inStock, expectedArrival, checkedAt }` (기록이 없으면 값마다 null). 화면이 대안을 찾은 이유를 보여 준다 (#615)
 - `title` 은 200자, `summary` 는 500자 이내로 보냅니다 (Spring 저장 API 한도. 글자 수는 Spring 과 같게 이모지를 2자로 센다). 제목은 "{품목명} 발주"(품목명은 80자까지, 넘으면 끝을 `…`), 요약은 후보 수와 추천 이유를 한 줄로 씁니다.
 - `generationContext.graphVersion` = `purchase-suggest/3`
 - 저장은 검증 통과(`PENDING`)만 합니다. 쿠폰과 달리 보류(`NEEDS_FIX`) 제안을 만들지 않습니다.
 - 승인(#400 · #463)은 고른 후보 하나를 승인 범위(`approved_scope`)에 넣고 `deliverBy` = 그 후보의 `expectedArrival`(늦게 승인한 만큼 미룸)로 채웁니다. 도착 예정일이 이미 지난 후보는 승인하지 않습니다 (409, [domain.md 발주 추천안 검토 · 승인](../../docs/rules/domain.md#발주-추천안-검토--승인)).
 
-## 대안 추천 받기
+## 단골 가게 "대안 탐색"
 
-사장님이 주 거래처 추천을 보고 "대안 추천 받기"를 누르면(`POST …/purchase-orders/suggestions/{id}/alternative-jobs`) 이 작업이 다른 쇼핑몰에서 대안을 최대 2개 찾아 **기존 제안의 새 버전**을 만든다. 받을 수 있는 추천은 둘이다: 단골 가게(`MANUAL`) 추천(Spring 이 AI 없이 만든 "단골 가게 줄", #423)과 쇼핑몰 주 거래처의 지정 상품 추천(`designated.outcome = OK`). 자동 대안 제안(품절 · 가격 초과 · 도착 늦음)에는 이미 대안이 있어 받지 않는다. Spring 쪽 규칙은 [도메인 규칙 발주 제안](../../docs/rules/domain.md#발주-제안) 12.
+단골 가게(`MANUAL`) 품목의 제안은 Spring 이 AI 없이 만든다 (#423). 그 제안의 줄("단골 가게 줄")은 가게 · 수량 · 지난 주문 단가(없으면 비어 있음)만 있고, 온라인 후보 줄과 모양이 다르다. 사장님이 그 제안에서 "대안 탐색"을 누르면(`POST …/purchase-orders/suggestions/{id}/alternative-jobs`) 이 작업이 제휴 쇼핑몰 후보를 찾아 **기존 제안의 새 버전**을 만든다. Spring 쪽 규칙은 [도메인 규칙 발주 제안](../../docs/rules/domain.md#발주-제안) 11.
 
 | 항목 | 정한 것 |
 |---|---|
 | 작업 입력 `alternatives.input.json` | `{ suggestionId, baseVersion }`: 대안을 붙일 제안과 사장님이 본 버전. 그사이 제안이 바뀌었거나 결정됐으면 저장할 때 Spring 이 거절한다 |
-| 맥락 | 지금 모양과 같다. `supplier` = 주 거래처(단골 가게면 `MANUAL`), `partnerMalls` = 찾을 제휴몰 |
-| 찾는 방법 | 지정 상품은 다시 조회하지 않는다 (기준 추천에 있다). 단골 가게면 `partnerMalls` 에서만, 쇼핑몰 주 거래처면 주 거래처(지정 상품 제외) → `partnerMalls` 순서로 검색어(없으면 품목명)로 찾는다. 후보를 고르는 방법(LLM 선택기 · 다시 조회 · 쓸 수 있는 것 · 총비용 순)은 위와 같다. 최대 2개 |
-| 계획 — 단골 가게 `validate.manual.request.json` | `designated` = `{ supplierId: 단골 가게, productRef: null, outcome: "MANUAL_SUPPLIER" }`. 후보의 `alternative` = `{ reason: "OWNER_REQUESTED", designatedProductRef: null }`. 단골 가게 거래처 자신은 후보가 될 수 없다 |
-| 계획 — 쇼핑몰 주 거래처 `validate.alternatives.request.json` | `designated` = `{ supplierId: 주 거래처, productRef: 지정 상품, outcome: "OK" }`. 지정 상품 줄은 보내지 않고 **대안만** 보낸다. 후보의 `alternative` = `{ reason: "OWNER_REQUESTED", designatedProductRef: 지정 상품 }`. 주 거래처의 다른 상품은 대안이 될 수 있지만 지정 상품 자신은 안 된다 |
-| 사유 | `OWNER_REQUESTED` = 사장님이 대안을 요청함. 확인된 사유 없이 대안을 찾는 경우는 이것뿐이다 |
-| 검증에서 떨어지면 | 그 대안만 빼고 예비로 채우거나 통과한 대안만 저장한다. 다시 찾지 않는다 (지정 상품 재탐색으로 가지 않는다) |
-| 새 버전 | Python 은 찾은 대안만 저장 요청에 담는다. Spring 이 기준 버전의 주 거래처 줄(단골 가게 줄 · 지정 상품 줄)을 첫 줄로 두고 대안을 붙여 새 버전을 만든다 (최대 3줄). 승인 범위가 버전에 묶이는 지금 규칙과 같다 |
-| 후보 없음 | 쓸 수 있는 대안을 하나도 못 찾으면 새 버전을 만들지 않고 "넣을 후보 없음"(`NO_PLAN`)으로 끝낸다 |
+| 맥락 | 지금 모양과 같다. `supplier` = 단골 가게(`MANUAL`), `partnerMalls` = 찾을 제휴몰 |
+| 찾는 방법 | 지정 상품 조회는 하지 않는다. `partnerMalls` 에서만 검색어(없으면 품목명)로 찾고, 후보를 고르는 방법(LLM 선택기 · 다시 조회 · 쓸 수 있는 것 · 총비용 순)은 위와 같다. 최대 2개 |
+| 계획 `validate.manual.request.json` | `designated` = `{ supplierId: 단골 가게, productRef: null, outcome: "MANUAL_SUPPLIER" }`. 후보는 **제휴몰 후보만** 보낸다. 후보의 `alternative` = `{ reason: "OWNER_REQUESTED", designatedProductRef: null }` (사장님이 대안 탐색을 요청함. 확인된 사유가 없어도 대안을 찾는 유일한 경우다). 단골 가게 거래처 자신은 후보가 될 수 없다 |
+| 새 버전 | Python 은 제휴몰 후보만 저장 요청에 담는다. Spring 이 기존 버전의 단골 가게 줄과 합쳐 새 버전을 만든다 (단골 가게 줄 + 제휴몰 후보 최대 2개). 승인 범위가 버전에 묶이는 지금 규칙과 같다 |
+| 후보 없음 | 제휴몰에서 쓸 수 있는 후보를 하나도 못 찾으면 새 버전을 만들지 않고 "넣을 후보 없음"(`NO_PLAN`)으로 끝낸다 |
