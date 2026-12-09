@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { InlineError } from '@/components/ui/inline-error'
 import { FINANCE_ACTION, FINANCE_INPUT, FINANCE_PRIMARY } from '../fundsPlanModel'
-import { financeDemoAddDays, financeDemoSaveEntry } from '../financeDemo'
+import { FINANCE_PLAN_DAYS, financeDemoAddDays, financeDemoSaveEntry } from '../financeDemo'
 
 export default function FinanceDemoEntryForm({ entry, today, defaultDate, accounts, onSave, onRemove, onCancel }) {
   const [input, setInput] = useState(() => entry ?? { name: '', date: defaultDate < today ? today : defaultDate, amount: '', direction: 'OUT', accountId: accounts[0]?.id ?? '' })
@@ -15,7 +15,7 @@ export default function FinanceDemoEntryForm({ entry, today, defaultDate, accoun
   return <form onSubmit={submit} className="flex flex-col gap-3 pb-4">
     <label className="flex flex-col gap-1 text-caption text-ink-sub">일정 이름<input required maxLength={40} className={FINANCE_INPUT} value={input.name} onChange={(event) => change('name', event.target.value)} placeholder="예: 추가 원두 대금" /></label>
     <div className="grid grid-cols-2 gap-3">
-      <label className="flex min-w-0 flex-col gap-1 text-caption text-ink-sub">예정일<input required name="date" type="date" min={today} max={financeDemoAddDays(today, 365)} className={`${FINANCE_INPUT} px-2`} defaultValue={input.date} /></label>
+      <label className="flex min-w-0 flex-col gap-1 text-caption text-ink-sub">예정일<input required name="date" type="date" min={today} max={financeDemoAddDays(today, FINANCE_PLAN_DAYS - 1)} className={`${FINANCE_INPUT} px-2`} defaultValue={input.date} /></label>
       <label className="flex min-w-0 flex-col gap-1 text-caption text-ink-sub">금액 (원)<input required inputMode="numeric" className={FINANCE_INPUT} value={input.amount} onChange={(event) => change('amount', event.target.value)} placeholder="예: 150000" /></label>
     </div>
     <div className="grid grid-cols-2 gap-3">

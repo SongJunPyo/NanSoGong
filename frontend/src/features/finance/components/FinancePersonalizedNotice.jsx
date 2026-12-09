@@ -2,10 +2,9 @@ import { ChevronRight, Sparkles } from 'lucide-react'
 import { formatCalendarDate, formatCashflowAmount } from '@/utils/format'
 import { financeDemoOutlook } from '../financeDemo'
 
-// 목업의 선택 계좌·예정액에만 근거한 안내다. AI 호출·상품 심사·알림 발송은 하지 않는다.
-export default function FinancePersonalizedNotice({ today, balance, overrides, includedIds, onOpen }) {
-  if (!includedIds.length) return null
-  const { lowest, firstShortage, next, benefitAmount } = financeDemoOutlook(today, balance, overrides, includedIds)
+// 예시 잔액과 선택 계좌의 예정 일정에만 근거한 안내다. AI 호출·상품 심사·알림 발송은 하지 않는다.
+export default function FinancePersonalizedNotice({ today, balance, entries, onOpen }) {
+  const { lowest, firstShortage, next, benefitAmount } = financeDemoOutlook(today, balance, entries)
   return <section aria-labelledby="funds-personalized-title" className="rounded-card bg-woori-tint p-4">
     <h3 id="funds-personalized-title" className="mb-3 flex items-center gap-1.5 text-label font-bold text-ink"><Sparkles size={17} className="text-woori-blue" aria-hidden="true" />맞춤 자금 알림</h3>
     <div role="status" className="text-[13px] leading-relaxed text-ink">

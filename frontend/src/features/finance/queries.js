@@ -1,11 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useCashflow } from '@/features/sales/queries'
 import { financeCalendarRange } from './financeModel'
 import { getFinancePreview } from '@/api/finance'
-import { useAuthStore } from '@/store/useAuthStore'
-import { useStoreSelection } from '@/store/useStoreSelection'
 import * as financeApi from '@/api/finance'
-import { financeAccountMutationOptions, financeAccountsQueryOptions, sameFinanceScope } from './account-queries'
 import { financeGuidanceQueryOptions } from './guidance-queries'
 import { useStoreScope } from '@/hooks/useStoreScope'
 
@@ -29,18 +26,6 @@ export function useFinanceFundsPlan(input, today) {
     },
     enabled: Boolean(scope.memberId && scope.storeId), retry: false, staleTime: 0,
   })
-}
-
-export function useFinanceAccounts(page, enabled) {
-  return useQuery(financeAccountsQueryOptions(financeApi, useFinanceScope(), page, enabled))
-}
-
-export function useFinanceAccountAction() {
-  const scope = useFinanceScope()
-  const client = useQueryClient()
-  const currentScope = () => ({ memberId: useAuthStore.getState().user?.memberId, sessionEpoch: useAuthStore.getState().sessionEpoch, storeId: useStoreSelection.getState().storeId })
-  const mutation = useMutation(financeAccountMutationOptions(financeApi, scope, client, currentScope))
-  return { ...mutation, isCurrent: () => sameFinanceScope(scope, currentScope()) }
 }
 
 export function useFinancePreview(days) {

@@ -67,24 +67,6 @@ export function financeCalendarRange(month) {
   return { from: `${month}-01`, to: last.toISOString().slice(0, 10) }
 }
 
-const knownAmount = (amount) => typeof amount === 'number' && Number.isFinite(amount) && amount >= 0
-const rounded = (amount) => Number(amount.toFixed(2))
-
-/** 계획과 입출금 기록을 더하지 않는다. 예측 누락 때 확인된 정산은 보존하되 순흐름은 확정하지 않는다. */
-export function financeCalendarEntry(record, plan) {
-  if (plan) {
-    const settlement = knownAmount(plan.settlement) ? plan.settlement : null
-    const estimate = knownAmount(plan.estimatedReceipt) ? plan.estimatedReceipt : null
-    const outAmount = knownAmount(plan.expense) ? plan.expense : null
-    const incomplete = settlement == null || estimate == null || outAmount == null
-    const inAmount = settlement == null ? null : rounded(settlement + (estimate ?? 0))
-    return { kind: 'PLAN', inAmount, outAmount, netAmount: incomplete ? null : rounded(inAmount - outAmount), incomplete }
-  }
-  const known = knownAmount(record?.inAmount) && knownAmount(record?.outAmount) && typeof record?.netAmount === 'number' && Number.isFinite(record.netAmount)
-  return known ? { kind: 'RECORD', inAmount: record.inAmount, outAmount: record.outAmount, netAmount: record.netAmount, incomplete: false }
-    : { kind: 'UNKNOWN', inAmount: null, outAmount: null, netAmount: null, incomplete: true }
-}
-
 export function financeCalendarDateLabel(date, today) {
   const weekday = ['일', '월', '화', '수', '목', '금', '토'][new Date(`${date}T00:00:00Z`).getUTCDay()]
   return `${formatCalendarDate(date)} (${weekday})${date === today ? ' · 오늘' : ''}`
