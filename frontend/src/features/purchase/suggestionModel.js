@@ -9,7 +9,7 @@ export const ALT_REASON_TEXT = {
   PRICE_LIMIT_EXCEEDED: '지정 상품이 가격 기준을 넘어 찾은 대안이에요',
   ARRIVAL_TOO_LATE: '지정 상품이 늦게 도착해 찾은 대안이에요',
   NO_DESIGNATED_PRODUCT: '지정 상품이 없어 찾은 상품이에요',
-  OWNER_REQUESTED: '단골 가게 대신 제휴 쇼핑몰에서 찾은 상품이에요',
+  OWNER_REQUESTED: '사장님이 요청해 다른 쇼핑몰에서 찾은 대안이에요',
 }
 
 /** 수량 고치기 이유 (서버 PurchaseEditReason) */
@@ -76,13 +76,13 @@ export function jobView(job) {
 
 /**
  * 작업 실패 문구 (실패 코드별)
- *   alternatives: 단골 가게 대안 탐색(#423). 후보를 못 찾아도 단골 가게 제안은 그대로 남는다 (GENERATION_FAILED = 넣을 후보 없음 NO_PLAN 포함)
+ *   alternatives: 대안 추천 받기. 대안을 못 찾아도 주 거래처 추천(단골 가게 줄 · 지정 상품)은 그대로 남는다 (GENERATION_FAILED = 넣을 후보 없음 NO_PLAN 포함)
  */
 export function jobFailText(errorCode, { alternatives = false } = {}) {
   if (alternatives) {
     return errorCode === 'GENERATION_FAILED'
-      ? { title: '제휴 쇼핑몰에서 대신 살 상품을 찾지 못했어요', description: '단골 가게 제안은 그대로 있어요. 단골 가게로 주문해 주세요.' }
-      : { title: '대신 살 곳을 찾다가 멈췄어요', description: '단골 가게 제안은 그대로 있어요. 잠시 뒤 다시 찾아보거나 단골 가게로 주문해 주세요.' }
+      ? { title: '다른 쇼핑몰에서 대신 살 상품을 찾지 못했어요', description: '주 거래처 추천은 그대로 있어요. 주 거래처 추천으로 주문해 주세요.' }
+      : { title: '대신 살 곳을 찾다가 멈췄어요', description: '주 거래처 추천은 그대로 있어요. 잠시 뒤 다시 찾아보거나 주 거래처 추천으로 주문해 주세요.' }
   }
   if (errorCode === 'GENERATION_FAILED') {
     return { title: '살 수 있는 후보를 찾지 못했어요', description: '품절이거나 쇼핑몰 조회가 멈췄어요. 잠시 뒤 품목 화면에서 다시 [발주 추천 받기]를 눌러 주세요.' }
@@ -135,13 +135,53 @@ export function editLines(candidates, qtyById) {
 }
 
 /**
- * 대안 탐색(#423)을 할 수 있는 제안: 결정 전(검토 대기 · 보류) 단골 가게 제안이고 아직 제휴몰 후보가 없다
- *   찾은 뒤의 새 버전(제휴몰 후보 + 단골 가게 줄)에서는 다시 묻지 않는다
+ * [대안 추천 받기]를 보일 제안: 결정 전(검토 대기 · 보류) 주 거래처 추천(단골 가게 줄 또는 쓸 수 있는 지정 상품)이고 아직 대안이 없다
+ *   찾은 뒤의 새 버전(주 거래처 줄 + 대안)과 자동 대안 제안(품절 · 가격 초과 · 도착 늦음 · 지정 안 함)에서는 보이지 않는다
  */
 export function canSearchAlternatives(suggestion) {
   if (!['PENDING', 'ON_HOLD'].includes(suggestion?.status)) return false
   const payload = suggestion.payload
-  return payload?.designated?.outcome === 'MANUAL_SUPPLIER' && (payload.candidates ?? []).every(isManualCandidate)
+  const candidates = payload?.candidates ?? []
+  return ['MANUAL_SUPPLIER', 'OK'].includes(payload?.designated?.outcome)
+    && candidates.length > 0 && candidates.every((candidate) => candidate.alternative == null)
+}
+
+const dayText = (date) => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date ?? '')
+  return match ? `${Number(match[2])}월 ${Number(match[3])}일` : null
+}
+
+const AUTO_ALTERNATIVE_TEXT = {
+  OUT_OF_STOCK: ({ named }) => `${named('이(가)', '이')} 지금 품절이에요. 그래서 AI가 다른 상품을 대안으로 찾았어요.`,
+  PRODUCT_NOT_FOUND: () => '설정한 상품을 쇼핑몰에서 찾을 수 없어요(판매 종료 등). 그래서 AI가 다른 상품을 대안으로 찾았어요. 품목 수정에서 상품을 다시 골라 주세요.',
+  PRICE_LIMIT_EXCEEDED: ({ named, check }) => {
+    const price = toNumber(check?.price)
+    return `${named('이(가)', '이')} ${price === null ? '지금' : `지금 ${won0(price)}원으로`} 가격 기준을 넘었어요. 그래서 AI가 다른 상품을 대안으로 찾았어요.`
+  },
+  ARRIVAL_TOO_LATE: ({ named, check }) => {
+    const day = dayText(check?.expectedArrival)
+    return `${named('은(는)', '은')} ${day ? `${day}에 와서 ` : ''}필요한 날보다 늦어요. 그래서 AI가 다른 상품을 대안으로 찾았어요.`
+  },
+  NO_DESIGNATED_PRODUCT: ({ supplierName }) => `설정한 상품이 없어 AI가 ${supplierName}에서 찾은 상품이에요.`,
+}
+
+/**
+ * 자동 대안 제안 안내: 설정한 상품에 무슨 일이 있었는지 + 그래서 AI가 대안을 찾았다는 것 (그래서 [대안 추천 받기]가 없다)
+ *   사유는 designated.outcome, 상품 이름 · 가격 · 도착일은 서버 조회 기록 evidence.designatedCheck (없으면 '설정한 상품')
+ * @param names { suppliers: [{ id, name }] } — 지정 안 함(NO_DESIGNATED_PRODUCT)일 때 주 거래처 이름
+ * @returns {{ text: string } | null}
+ */
+export function autoAlternativeNotice(suggestion, { suppliers = [] } = {}) {
+  const designated = suggestion?.payload?.designated
+  const build = AUTO_ALTERNATIVE_TEXT[designated?.outcome]
+  const hasAlternative = (suggestion?.payload?.candidates ?? []).some((candidate) => candidate.alternative != null)
+  if (!build || !hasAlternative) return null
+  const check = suggestion.evidence?.designatedCheck ?? null
+  const supplierName = suppliers.find((row) => row.id === designated.supplierId)?.name ?? '주 거래처'
+  // 상품 이름을 알면 "설정한 상품 '…'이(가)", 모르면 "설정한 상품이"
+  const named = (josa, plain) => (check?.productName ? `설정한 상품 '${check.productName}'${josa}` : `설정한 상품${plain}`)
+  const text = build({ named, check, supplierName })
+  return { text: `${text} 이미 대안을 찾아 드려서 [대안 추천 받기]는 보이지 않아요.` }
 }
 
 /** 단골 가게 주문 결과를 기다리는 시간 (#423 · UF-13). 넘으면 화면에 '결과 미입력'을 띄운다 (알림 발송은 범위 밖) */

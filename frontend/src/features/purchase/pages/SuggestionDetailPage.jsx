@@ -11,7 +11,7 @@ import { toast } from '@/components/ui/toast'
 import { won } from '@/lib/format'
 import { eulReul } from '@/features/purchase/channels'
 import {
-  EDIT_REASONS, REJECT_REASONS, arrivalText, canSearchAlternatives, candidateView, editLines, manualApproveText, manualLines,
+  EDIT_REASONS, REJECT_REASONS, arrivalText, autoAlternativeNotice, canSearchAlternatives, candidateView, editLines, manualApproveText, manualLines,
 } from '@/features/purchase/suggestionModel'
 import { ManualContactSheet, ManualResultSheet } from '@/features/purchase/components/ManualOrderSheets'
 import {
@@ -33,7 +33,9 @@ const CLOSED_TEXT = {
  *   [수량 고치기] → 이유와 함께 새 버전 (POST …/edits, 25 발주 조건 수정을 대신한다)
  *   승인 → 쇼핑몰은 주문 대기(24-3)에 모인다. 보류 · 반려는 후보를 보지 않는다
  *   단골 가게 줄(#423, 상품 코드 없음): AI 없이 필요량으로 만든 제안. 금액을 모르면 수량만 보여 준다.
- *     [다른 쇼핑몰에서 찾아보기] → 대안 탐색 작업(24-2, ?alt=) → 찾으면 제휴몰 후보 + 단골 가게 줄의 새 버전으로 바뀐다
+ *   [대안 추천 받기] (주 거래처 추천 = 단골 가게 줄 · 지정 상품에서만) → 대안 탐색 작업(24-2, ?alt=)
+ *     → 찾으면 주 거래처 줄(첫 줄) + 다른 쇼핑몰 대안 최대 2개의 새 버전으로 바뀐다
+ *   자동 대안 제안(지정 상품 품절 · 가격 초과 · 도착 늦음 등)은 후보 위에 그 사유를 알린다 (그래서 [대안 추천 받기]가 없다)
  *   뒤로 가기 · 보류 · 반려 뒤 목록으로: useBackToList (목록에서 왔으면 기록을 되돌린다). 승인 뒤 화면은 이 화면을 바꿔 넣는다
  *     [승인하고 연락하기] → 그 가게 주문 대기에 모인 품목으로 연락 시트(전화 · 문자) → [주문했어요 · 결과 입력] → 발주 기록
  */
@@ -73,6 +75,7 @@ function Detail({ suggestion }) {
   const [rejectReason, setRejectReason] = useState('')
   const [manual, setManual] = useState(null) // 단골 가게 승인 뒤 { step: 'contact' | 'result', order, supplierName, contact }
   const open = OPEN.includes(suggestion.status)
+  const notice = autoAlternativeNotice(suggestion, names)
   const chosen = views.find((view) => view.id === picked)
 
   const send = (body, done) =>
@@ -97,7 +100,8 @@ function Detail({ suggestion }) {
   const searchAlternatives = () =>
     alternatives.mutate(suggestion.suggestionId, {
       onSuccess: (job) => {
-        const item = views.find((view) => view.manual)?.productName
+        // 품목 이름: 단골 가게 줄은 품목 이름, 쇼핑몰 추천은 제목("{품목} 발주")에서
+        const item = views.find((view) => view.manual)?.productName ?? suggestion.title?.replace(/ 발주$/, '')
         leave(`/orders/recommendation/jobs/${job.jobId}?${new URLSearchParams({ ...(item ? { item } : {}), alt: String(suggestion.suggestionId) })}`)
       },
       onError: (error) => toast(error.message, { tone: 'error' }),
@@ -134,6 +138,12 @@ function Detail({ suggestion }) {
         </Card>
       )}
 
+      {notice && (
+        <Card tone="amber">
+          <P tone="ink">{notice.text}</P>
+        </Card>
+      )}
+
       <div role="radiogroup" aria-label="살 곳 고르기" className="flex flex-col gap-3">
         {views.map((view, index) => (
           <CandidateCard key={view.id} view={view} recommended={index === 0} selected={picked === view.id} disabled={!open} onSelect={() => setPicked(view.id)} />
@@ -141,9 +151,9 @@ function Detail({ suggestion }) {
       </div>
       {canSearchAlternatives(suggestion) && (
         <Card tone="line">
-          <P small>단골 가게 말고 제휴 쇼핑몰에서도 살 수 있는지 AI가 찾아 드려요. 찾으면 단골 가게와 함께 후보로 보여 드려요.</P>
+          <P small>주 거래처 말고 다른 쇼핑몰에서도 찾아볼까요? AI가 새벽곳간 · 한바구니에서 2개를 더 찾아 드려요.</P>
           <ButtonLoading variant="outline" loading={alternatives.isPending} loadingText="찾기 시작하고 있어요" disabled={decide.isPending} onClick={searchAlternatives}>
-            다른 쇼핑몰에서 찾아보기
+            대안 추천 받기
           </ButtonLoading>
         </Card>
       )}
@@ -228,7 +238,7 @@ function CandidateCard({ view, recommended, selected, disabled, onSelect }) {
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-label font-bold text-ink">{view.place}</span>
         {recommended && <Pill tone="blue">추천</Pill>}
-        {view.manual && <Pill tone="gray">단골 가게</Pill>}
+        {view.altReason ? <Pill tone="gray">대안</Pill> : <Pill tone="gray">{view.manual ? '단골 가게' : '주 거래처'}</Pill>}
         {view.partner && <Pill tone="gray">새 쇼핑몰</Pill>}
       </div>
       <p className="text-body text-ink">{view.productName}</p>
