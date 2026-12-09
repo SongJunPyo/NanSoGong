@@ -65,17 +65,22 @@ public interface SuggestionRepository extends JpaRepository<Suggestion, Long> {
     Optional<Suggestion> findFirstByStoreIdAndSuggestionTypeAndStatusInAndWorkflowKeyStartingWithOrderByIdDesc(
             Long storeId, SuggestionType type, Collection<SuggestionStatus> statuses, String workflowKeyPrefix);
 
-    /** 사장님 제안 목록: 긴급도(긴급 → 주의 → 일반) → 표시 순서(priority 작은 것부터) → 최근 것부터 */
+    /**
+     * 사장님 제안 목록: 긴급도(긴급 → 주의 → 일반) → 표시 순서(priority 작은 것부터) → 최근 것부터.
+     * 메뉴 개선 추천(업무 키 menu-improve:, MenuImproveCheckService.workflowKey)은 뺀다: 처리할 결정이 없어 검토 대기로 남기 때문 (메뉴 화면에서 본다)
+     */
     @Query(value = """
             select s from Suggestion s
             where s.storeId = :storeId and s.suggestionType in :types and s.status in :statuses
+              and s.workflowKey not like 'menu-improve:%'
             order by case s.urgency
                          when com.nansogong.model.SuggestionUrgency.URGENT then 0
                          when com.nansogong.model.SuggestionUrgency.WARNING then 1
                          else 2 end,
                      s.priority, s.createdAt desc, s.id desc
             """,
-            countQuery = "select count(s) from Suggestion s where s.storeId = :storeId and s.suggestionType in :types and s.status in :statuses")
+            countQuery = "select count(s) from Suggestion s where s.storeId = :storeId and s.suggestionType in :types and s.status in :statuses"
+                    + " and s.workflowKey not like 'menu-improve:%'")
     Page<Suggestion> findForOwner(@Param("storeId") Long storeId, @Param("types") Collection<SuggestionType> types,
                                   @Param("statuses") Collection<SuggestionStatus> statuses, Pageable pageable);
 
