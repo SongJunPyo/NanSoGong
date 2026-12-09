@@ -18,6 +18,7 @@ import {
   useCandidateNames, useDecideSuggestion, useEditSuggestion, usePurchaseSuggestion, useSearchAlternatives,
 } from '@/features/purchase/suggestionQueries'
 import { useBackToList } from '@/features/purchase/useBackToList'
+import { useInventoryItem } from '@/features/inventory/queries'
 
 const OPEN = ['PENDING', 'ON_HOLD']
 const CLOSED_TEXT = {
@@ -69,6 +70,9 @@ function Detail({ suggestion }) {
   const alternatives = useSearchAlternatives()
   const candidates = suggestion.payload?.candidates ?? []
   const views = candidates.map((candidate) => candidateView(candidate, names))
+  // 단골 가게 줄 수량은 품목의 구매 단위(팩 · 박스)다. 요약 문장(서버)과 같은 단위를 쓴다 (설정이 없으면 개, 품목을 못 읽었으면 단위를 비운다)
+  const item = useInventoryItem(suggestion.payload?.itemId).data
+  const purchaseUnit = item ? item.purchaseUnit || '개' : ''
   const [picked, setPicked] = useState(views[0]?.id ?? null)
   const [editing, setEditing] = useState(false)
   const [rejecting, setRejecting] = useState(false)
@@ -146,7 +150,7 @@ function Detail({ suggestion }) {
 
       <div role="radiogroup" aria-label="살 곳 고르기" className="flex flex-col gap-3">
         {views.map((view, index) => (
-          <CandidateCard key={view.id} view={view} recommended={index === 0} selected={picked === view.id} disabled={!open} onSelect={() => setPicked(view.id)} />
+          <CandidateCard key={view.id} view={view} purchaseUnit={purchaseUnit} recommended={index === 0} selected={picked === view.id} disabled={!open} onSelect={() => setPicked(view.id)} />
         ))}
       </div>
       {canSearchAlternatives(suggestion) && (
@@ -178,7 +182,7 @@ function Detail({ suggestion }) {
         </>
       )}
 
-      {editing && <EditSheet suggestion={suggestion} views={views} onClose={() => setEditing(false)} />}
+      {editing && <EditSheet suggestion={suggestion} views={views} purchaseUnit={purchaseUnit} onClose={() => setEditing(false)} />}
 
       {manual && (
         <>
@@ -227,7 +231,7 @@ function Detail({ suggestion }) {
 }
 
 /** 후보 하나 — 누르면 고른다 (라디오) */
-function CandidateCard({ view, recommended, selected, disabled, onSelect }) {
+function CandidateCard({ view, purchaseUnit, recommended, selected, disabled, onSelect }) {
   return (
     <label
       className={`flex cursor-pointer flex-col gap-2 rounded-card border p-4 transition-colors ${
@@ -247,7 +251,7 @@ function CandidateCard({ view, recommended, selected, disabled, onSelect }) {
       <Divider />
       {view.manual ? (
         <>
-          <KV label="수량" value={`${view.qty.toLocaleString('ko-KR')}개`} />
+          <KV label="수량" value={`${view.qty.toLocaleString('ko-KR')}${purchaseUnit}`} />
           <KV label="예상 단가" value={view.unitPrice === null ? '산 적 없음 · 주문 뒤 입력' : `${won(view.unitPrice)}원 (지난 주문 기준)`} />
           {view.total !== null && (
             <div className="flex items-baseline justify-between">
@@ -273,7 +277,7 @@ function CandidateCard({ view, recommended, selected, disabled, onSelect }) {
 }
 
 /** 수량 고치기 — 후보마다 수량 + 이유 (OTHER 면 설명 필수). 저장하면 새 버전으로 옮긴다 */
-function EditSheet({ suggestion, views, onClose }) {
+function EditSheet({ suggestion, views, purchaseUnit, onClose }) {
   const navigate = useNavigate()
   const location = useLocation()
   const edit = useEditSuggestion()
@@ -331,7 +335,7 @@ function EditSheet({ suggestion, views, onClose }) {
                 <span className="block font-bold">{view.place}</span>
                 <span className="block truncate text-caption text-ink-sub">{view.productName}</span>
               </label>
-              <QuantityInput id={id} value={qty[view.id] ?? view.qty} onChange={(value) => setQty((prev) => ({ ...prev, [view.id]: value }))} min={1} unit="개" invalid={Boolean(error)} errorId="edit-qty-error" />
+              <QuantityInput id={id} value={qty[view.id] ?? view.qty} onChange={(value) => setQty((prev) => ({ ...prev, [view.id]: value }))} min={1} unit={view.manual ? purchaseUnit : '개'} invalid={Boolean(error)} errorId="edit-qty-error" />
             </div>
           )
         })}
