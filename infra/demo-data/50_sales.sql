@@ -38,6 +38,7 @@ JOIN integration i ON i.store_id = s.store_id AND i.provider = 'TOSS_PLACE' AND 
 
 DO $$ BEGIN
   IF (SELECT count(*) FROM demo_s) <> 5
+     OR (SELECT count(DISTINCT store_id) FROM demo_s) <> 5
      OR (SELECT count(*) FROM demo_s WHERE proto) <> 1 THEN
     RAISE EXCEPTION '다섯 데모 계정의 POS 연동이 하나씩 준비되어야 합니다';
   END IF;

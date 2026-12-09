@@ -29,7 +29,7 @@ BEGIN
 END $$;
 
 -- 1) 같은 가맹점을 쓰던 다른 매장의 연동은 연결 해제한다: UNIQUE (provider, external_store_id)
---    데모 매장(demo-office · demo-campus · demo-home)만 해제한다. 데모가 아닌 매장이면 멈추고, 앱에서 직접 연결을 해제한다
+--    데모 매장(demo-office ~ demo-office5 · 예전 demo-campus · demo-home)만 해제한다. 데모가 아닌 매장이면 멈추고, 앱에서 직접 연결을 해제한다
 DO $$
 DECLARE
   other record;
@@ -38,7 +38,7 @@ BEGIN
   FROM integration i JOIN store s ON s.store_id = i.store_id JOIN member m ON m.member_id = s.member_id
   WHERE i.provider = 'TOSS_PLACE' AND i.external_store_id = current_setting('demo.merchant_id')
     AND i.integration_id <> (SELECT integration_id FROM real_pos_store)
-    AND m.login_id NOT IN ('demo-office', 'demo-campus', 'demo-home')
+    AND m.login_id NOT IN ('demo-office', 'demo-office2', 'demo-office3', 'demo-office4', 'demo-office5', 'demo-campus', 'demo-home')
   LIMIT 1;
   IF FOUND THEN
     RAISE EXCEPTION '데모가 아닌 매장의 연동이 가맹점 % 를 씁니다 (integration_id=%, store_id=%). 앱에서 그 연결을 먼저 해제하세요',
