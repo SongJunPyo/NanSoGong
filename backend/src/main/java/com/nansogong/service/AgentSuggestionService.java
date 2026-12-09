@@ -27,7 +27,6 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Collection;
 import java.util.EnumSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -196,7 +195,6 @@ public class AgentSuggestionService {
         suggestionRepository.lockWorkflow(storeId, workflowKey);   // 다른 작업이 같은 업무 키로 동시에 저장하면 버전이 겹친다
 
         Map<String, Object> payload = request.payload();
-        Map<String, Object> evidence = request.evidence();
         if (job.getJobType() == AgentJobType.PURCHASE_SUGGEST) {
             // 발주 계획을 다시 검증하고 금액이 서버 계산과 같은지 (#305). 검증 실패 계획은 승인할 수 있는 제안이 되면 안 된다.
             // 저장은 발주 쪽이 돌려준 payload 로 한다: 후보를 서버 계산 총액 순으로 놓고 후보 번호를 붙인 것 (#463)
@@ -206,13 +204,6 @@ public class AgentSuggestionService {
             Map<String, Object> basePayload = target.alternatives() ? alternativesBase(job).getPayload() : null;
             payload = purchasePlanService.getObject().checkSuggestion(job.getId(), storeId, target.supplierId(), target.itemIds(),
                     payload, basePayload);
-            // 자동 대안 제안이면 지정 상품을 쓰지 못한 근거(Spring 조회 기록)를 더한다 (#615 화면 안내). Python 이 보낸 같은 키는 덮어쓴다
-            Map<String, Object> designatedCheck = purchasePlanService.getObject().designatedCheck(job.getId(), payload);
-            if (designatedCheck != null) {
-                Map<String, Object> merged = new LinkedHashMap<>(evidence == null ? Map.of() : evidence);
-                merged.put("designatedCheck", designatedCheck);
-                evidence = merged;
-            }
         }
         Optional<Suggestion> latest = suggestionRepository.findFirstByStoreIdAndWorkflowKeyOrderByVersionDesc(storeId, workflowKey);
         // 재생성 작업(#195)이면 부모는 기준 제안, 아니면 최신 버전. 재생성 정보는 Python 요청이 아니라 작업 행(request_params)에서 읽는다
@@ -234,7 +225,7 @@ public class AgentSuggestionService {
                 latest.map(s -> s.getVersion() + 1).orElse(1),
                 parentId,
                 expected, DEFAULT_PRIORITY, request.title(), request.summary(),
-                payload, evidence, request.generationContext(),
+                payload, request.evidence(), request.generationContext(),
                 LocalDate.now(KST), request.langsmithTraceId()));
         if (regeneration != null) {
             suggestion.markRegenerated(regeneration.request());

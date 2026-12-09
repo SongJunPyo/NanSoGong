@@ -139,8 +139,8 @@ public class InventoryItemService {
     }
 
     /**
-     * 품목 구매 설정 저장 (통째로, 비운 칸은 지운다). 주 거래처는 필수이고(비우면 400, #615) 이 매장 거래처여야 한다 (아니면 400).
-     * 사용 중지 품목도 저장할 수 있다.
+     * 품목 구매 설정 저장 (통째로, 비운 칸은 지운다). 주 거래처는 이 매장 거래처여야 한다 (아니면 400).
+     * 지정 상품(코드 · 주소 · 옵션)은 주 거래처가 있어야 한다 (없으면 400). 사용 중지 품목도 저장할 수 있다.
      */
     @Transactional
     public InventoryPurchaseSettingResponse updatePurchaseSetting(Long memberId, Long storeId, Long itemId,
@@ -149,13 +149,14 @@ public class InventoryItemService {
         InventoryItem item = find(storeId, itemId);
         Long supplierId = request.defaultSupplierId();
         InventoryPurchaseConfig config = request.purchaseConfig() == null ? null : request.purchaseConfig().toModel();
-        if (supplierId == null) {
-            // 주요 거래처는 필수다 (#615): 모든 품목이 주 거래처 기준으로 발주 추천을 받는다
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "주요 거래처를 하나 골라 주세요");
-        }
-        PurchaseSupplierResponse supplier = purchaseSupplierService.getSuppliersByIds(storeId, List.of(supplierId)).get(supplierId);
-        if (supplier == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "이 매장의 거래처가 아닙니다: " + supplierId);
+        PurchaseSupplierResponse supplier = null;
+        if (supplierId != null) {
+            supplier = purchaseSupplierService.getSuppliersByIds(storeId, List.of(supplierId)).get(supplierId);
+            if (supplier == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "이 매장의 거래처가 아닙니다: " + supplierId);
+            }
+        } else if (config != null && config.hasProduct()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "지정 상품을 넣으려면 주 거래처를 먼저 정해 주세요");
         }
         boolean supplierChanged = !java.util.Objects.equals(item.getDefaultSupplierId(), supplierId);
         item.changePurchaseSetting(supplierId, config);
