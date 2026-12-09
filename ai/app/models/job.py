@@ -48,6 +48,7 @@ class JobErrorCode(StrEnum):
     FOCUS_OFF_TOPIC = "FOCUS_OFF_TOPIC"         # 신메뉴: 사장님 조건이 카페 메뉴와 관계없음 (조건을 다시 적게 안내)
     FOCUS_UNKNOWN_ITEM = "FOCUS_UNKNOWN_ITEM"   # 신메뉴: 사장님 조건의 핵심 재료를 알 수 없음 (품목 등록 · 다시 적기 안내)
     SELECTED_ITEM_UNAVAILABLE = "SELECTED_ITEM_UNAVAILABLE"   # 신메뉴: 고른 재료가 추천 중 사용 중지 등으로 사용 중 품목에 없음 (재료 다시 고르기 안내)
+    SELECTED_ITEMS_MISMATCH = "SELECTED_ITEMS_MISMATCH"       # 신메뉴: 고른 재료로 메뉴 종류에 맞는 한 메뉴를 만들 수 없음 (재료 다시 고르기 안내)
     BASE_MENU_NOT_FOUND = "BASE_MENU_NOT_FOUND" # 옵션 레시피 초안인데 Spring 맥락에 기본 메뉴(baseMenu)가 없음
     # 주문서 만들기(PURCHASE_EXECUTE, #40): 브라우저 조작이 주문서까지 가지 못함. 업무 결과는 실행기 보고가 기준이다
     STEP_LIMIT = "STEP_LIMIT"                   # 행동 횟수 · 시간 상한
