@@ -44,7 +44,7 @@ export function Header({ title, showTitle = true, eyebrow, back = true, backTo, 
   const storeHeader = Boolean(!showTitle && eyebrow)
   // 화면 구조상 위 화면으로 간다. 지금 화면 기록을 위 화면으로 바꿔, 폰의 뒤로가기로 이 화면에 다시 오지 않게 한다
   const goBack = () => {
-    const to = backTo ?? backTargetFor(key)
+    const to = typeof backTo === 'function' ? backTo() : backTo ?? backTargetFor(key)
     if (to === -1) navigate(-1)
     else navigate(to, { replace: true })
   }
@@ -168,7 +168,7 @@ export function DesktopNav() {
  * @param {boolean} fit   PC(lg)에서 화면 높이 · 폭에 꼭 맞춘다 (페이지 아래가 잘리지 않게, 넘치는 목록은 그 칸 안에서 스크롤). 홈 대시보드용
  * @param {React.ReactNode} headerActions 헤더 오른쪽에 표시할 도메인별 동작
  * @param {React.ReactNode} eyebrow 제목 위 작은 줄 (예: 홈의 매장 선택)
- * @param {string} backTo 뒤로가기를 이전 화면 대신 이 주소로 (예: 등록을 마친 결과 화면 → 홈)
+ * @param {string|number|(() => string|number)} backTo 뒤로가기를 위 화면 대신 이 주소로 (예: 등록을 마친 결과 화면 → 홈). -1 은 기록 되돌리기, 함수면 누를 때 정한다
  */
 const screenScrollPositions = new Map()
 

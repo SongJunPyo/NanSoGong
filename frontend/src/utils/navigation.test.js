@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { activeTabForPath, backTargetFor, parentPath, rememberScreen, tabMatchesPath } from './navigation.js'
+import { activeTabForPath, backTargetFor, cameFromApp, parentPath, rememberScreen, tabMatchesPath } from './navigation.js'
 
 const tabs = [
   { to: '/inventory', label: '재고', also: ['/orders', '/receiving'] },
@@ -203,4 +203,21 @@ test('쇼핑몰 연결 허락에서 돌아온 뒤 설정의 ← 는 쇼핑몰 �
   assert.equal(backTargetFor('m10'), '/settings')
   rememberScreen('REPLACE', at('m10', '/settings/integrations/malls'), at('s10', '/settings'), routePaths)
   assert.equal(backTargetFor('s10'), '/')
+})
+
+test('품목 상세에서 발주 제안 상세로 왔으면 앱 안에서 온 것이다 (← 는 품목 상세로)', () => {
+  const at = (key, pathname) => ({ key, pathname })
+  rememberScreen('POP', at('i11', '/inventory/items/110'), at('i11', '/inventory/items/110'), routePaths)
+  rememberScreen('PUSH', at('i11', '/inventory/items/110'), at('d11', '/orders/recommendation/304'), routePaths)
+  assert.equal(cameFromApp('d11'), true)
+  // 승인하면 상세 칸을 주문 대기로 바꿔 넣는다: 주문 대기도 품목 상세에서 온 것으로 본다
+  rememberScreen('REPLACE', at('d11', '/orders/recommendation/304'), at('q11', '/orders/queue'), routePaths)
+  assert.equal(cameFromApp('q11'), true)
+})
+
+test('알림 · 주소로 발주 제안 상세를 바로 열었으면 앱 안에서 온 것이 아니다 (← 는 발주 제안 목록으로)', () => {
+  const opened = { key: 'default', pathname: '/orders/recommendation/304' }
+  rememberScreen('POP', opened, opened, routePaths)
+  assert.equal(cameFromApp('default'), false)
+  assert.equal(cameFromApp('never-seen'), false)
 })

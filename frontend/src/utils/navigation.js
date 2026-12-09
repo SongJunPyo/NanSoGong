@@ -53,9 +53,14 @@ export function rememberScreen(type, from, to, routePaths) {
  */
 export function backTargetFor(key) {
   const { parent, before } = backByKey.get(key) ?? {}
-  if (!parent) return backByKey.has(before) ? -1 : '/'
+  if (!parent) return cameFromApp(key) ? -1 : '/'
   const previous = backByKey.get(before)?.pathname
   return parent === (SAME_SCREEN[previous] ?? previous) ? -1 : parent
+}
+
+/** 바로 앞 기록 칸이 기억에 있는 앱 화면인지. 아니면(앱의 첫 기록 · 새로고침 뒤 · 외부 사이트에서 돌아온 뒤) 기록을 되돌리면 앱 밖으로 나갈 수 있다 */
+export function cameFromApp(key) {
+  return backByKey.has(backByKey.get(key)?.before)
 }
 
 /** '/'는 정확히 일치하고, 다른 탭과 별칭은 경로 구간 단위로 하위 화면까지 포함한다. */
