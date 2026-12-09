@@ -440,6 +440,27 @@ class PurchaseSuggestFlowTest {
     }
 
     @Test
+    void 단골_가게_제안의_수량을_고치면_요약도_고친_수량으로_바뀐다() throws Exception {
+        String orders = "/api/stores/" + storeId + "/purchase-orders";
+        long v1 = JsonPath.<Number>read(startBody(cupId).andReturn().getResponse().getContentAsString(), "$.started[0].suggestionId").longValue();
+        user(get("/api/stores/" + storeId + "/agent/suggestions/" + v1))
+                .andExpect(jsonPath("$.summary").value("다온베이커리포장에 3팩 주문 (산 적이 없어 금액은 주문 뒤 입력)"));
+
+        String edited = user(post(orders + "/suggestions/" + v1 + "/edits").contentType(MediaType.APPLICATION_JSON).content("""
+                {"candidates": [{"candidateId": "C1", "qty": 5}], "reason": "STOCK_SITUATION"}""")).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.summary").value("다온베이커리포장에 5팩 주문 (산 적이 없어 금액은 주문 뒤 입력)"))
+                .andReturn().getResponse().getContentAsString();
+
+        // 가게가 단골 가게가 아니게 되면 이름 · 단위를 믿을 수 없어 요약을 비운다 (옛 수량이 남지 않게)
+        jdbc.update("UPDATE supplier SET order_channel = 'API' WHERE supplier_id = ?", daonId);
+        long v2 = JsonPath.<Number>read(edited, "$.suggestionId").longValue();
+        user(post(orders + "/suggestions/" + v2 + "/edits").contentType(MediaType.APPLICATION_JSON).content("""
+                {"candidates": [{"candidateId": "C1", "qty": 7}], "reason": "STOCK_SITUATION"}""")).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payload.candidates[0].qty").value(7))
+                .andExpect(jsonPath("$.summary").isEmpty());
+    }
+
+    @Test
     void 대안_탐색은_지난_버전이면_409() throws Exception {
         String orders = "/api/stores/" + storeId + "/purchase-orders";
         long v1 = JsonPath.<Number>read(startBody(cupId).andReturn().getResponse().getContentAsString(), "$.started[0].suggestionId").longValue();
