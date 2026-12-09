@@ -257,7 +257,8 @@ class PurchaseSuggestFlowTest {
                 .andExpect(jsonPath("$.payload.candidates[0].productRef").value("P-1002"))
                 // 옵션 이름은 Spring 이 조회 기록에서 채운다 (주문서 명령 optionName, #408)
                 .andExpect(jsonPath("$.payload.candidates[0].optionName").value("기본"))
-                .andExpect(jsonPath("$.payload.candidates[0].totalAmount").value(260000));
+                .andExpect(jsonPath("$.payload.candidates[0].totalAmount").value(260000))
+                .andExpect(jsonPath("$.evidence.designatedCheck").doesNotExist());   // 지정 상품을 쓴 제안에는 자동 대안 근거가 없다 (#615)
     }
 
     // ---- 대안 흐름 (같은 쇼핑몰 · 제휴몰) ----
@@ -532,6 +533,28 @@ class PurchaseSuggestFlowTest {
         user(get(orders + "/queues")).andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].orderMethod").value("BROWSER"))
                 .andExpect(jsonPath("$[0].lines[0].productRef").value("P-3001"));
+    }
+
+    @Test
+    void 지정_상품이_품절이면_자동_대안_제안_근거에_지정_상품_조회_결과를_남긴다() throws Exception {
+        mallAlternatives();
+        MALL.on("/shop/v1/products/P-1002", 200, """
+                {"productId":"P-1002","name":"우유 1L x 10개","sellerName":"가나다 유업","options":[{"optionId":"OPT-DEFAULT","optionName":"기본"}],
+                 "packQty":10000,"packUnit":"ml","price":26000,"shippingFee":0,"expectedDeliveryDate":null,"inStock":false}""");
+        long job = startFor(milkId);
+        lookup(job, "P-1002");
+        String mallAt = finishedAt(lookupAt(job, null, "saebyeok", "B-3101"));
+        long auto = savedId(save(job, payload("OUT_OF_STOCK", "P-1002", candidate(null, "\"saebyeok\"", "B-3101", "냉장 우유 1L x 10개 (새벽)",
+                "OPT-B", "새벽곳간", 10, "10000", 25000, 3000, TODAY.plusDays(1), mallAt, "OUT_OF_STOCK", "250000", "253000"))));
+
+        // 화면이 "설정한 상품 '…'이 품절이라 대안을 찾았어요"를 보여 줄 수 있게 Spring 조회 기록으로 남긴다 (#615)
+        user(get("/api/stores/" + storeId + "/agent/suggestions/" + auto)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.evidence.need").exists())
+                .andExpect(jsonPath("$.evidence.designatedCheck.productName").value("우유 1L x 10개"))
+                .andExpect(jsonPath("$.evidence.designatedCheck.price").value(26000))
+                .andExpect(jsonPath("$.evidence.designatedCheck.inStock").value(false))
+                .andExpect(jsonPath("$.evidence.designatedCheck.checkedAt").isNotEmpty());
+
     }
 
     @Test

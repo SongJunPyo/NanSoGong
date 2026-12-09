@@ -28,8 +28,10 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -243,6 +245,38 @@ public class PurchasePlanService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "예전 모양의 발주 추천 작업이에요. 다시 발주 신청해 주세요");
         }
         return itemIds.iterator().next();
+    }
+
+    /** 자동 대안 사유: 주 거래처 지정 상품을 쓰지 못한 확인된 결과 (#615 화면 안내) */
+    private static final Set<PurchaseDesignatedOutcome> AUTO_ALTERNATIVE_OUTCOMES = EnumSet.of(PurchaseDesignatedOutcome.OUT_OF_STOCK,
+            PurchaseDesignatedOutcome.PRODUCT_NOT_FOUND, PurchaseDesignatedOutcome.PRICE_LIMIT_EXCEEDED, PurchaseDesignatedOutcome.ARRIVAL_TOO_LATE);
+
+    /**
+     * 자동 대안 제안의 근거 evidence.designatedCheck (#615): 화면이 "설정한 상품 '…'이 품절이라 대안을 찾았어요"를 보여 줄 수 있게,
+     * 이 작업의 주 거래처 지정 상품 조회 기록(Spring 이 조회한 값, AI 가 쓴 값이 아니다)을 { productName, price, inStock, expectedArrival, checkedAt } 로 준다.
+     * 기록이 없거나 상품을 못 찾았으면 값마다 null. 자동 대안 결과가 아니거나 payload 를 읽을 수 없으면 null (근거를 더하지 않는다)
+     */
+    public Map<String, Object> designatedCheck(Long jobId, Map<String, Object> payload) {
+        PurchaseSuggestionPayload parsed;
+        try {
+            parsed = jsonMapper.convertValue(payload, PurchaseSuggestionPayload.class);
+        } catch (RuntimeException e) {
+            return null;
+        }
+        if (parsed == null || parsed.designated() == null || !AUTO_ALTERNATIVE_OUTCOMES.contains(parsed.designated().outcome())
+                || parsed.designated().productRef() == null) {
+            return null;
+        }
+        PurchaseProductCheck check = purchaseProductLookupService.lastCheck(jobId,
+                PurchaseProductLookupService.shopKey(parsed.designated().supplierId(), null), parsed.designated().productRef());
+        PurchaseLookupResponse.Product product = check == null ? null : check.product();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("productName", product == null ? null : product.name());
+        result.put("price", product == null ? null : product.price());
+        result.put("inStock", product == null ? null : product.inStock());
+        result.put("expectedArrival", product == null || product.expectedDeliveryDate() == null ? null : product.expectedDeliveryDate().toString());
+        result.put("checkedAt", check == null || check.finishedAt() == null ? null : check.finishedAt().toString());
+        return result;
     }
 
     /**

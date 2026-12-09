@@ -443,6 +443,7 @@ AI 가 품목 하나의 후보(지정 상품 또는 대안 최대 2개)를 고�
 
 6. 계산 (`calculated`, 후보 값으로): 줄 금액 = `qty` × `unitPrice`, 총액 = 줄 금액 + 배송비. 🚨 가정: 배송비는 후보마다 한 번 센다 (같은 판매자 묶음 배송은 아직 반영하지 않는다).
 7. **저장** (기존 `POST /internal/ai-jobs/{jobId}/suggestions`, `suggestionType: PURCHASE`): 저장 전에 payload(`{ itemId, designated, candidates[] }`, 후보마다 `lineAmount` · `totalAmount`)를 다시 검증한다(`checkSuggestion`). 계획 전체 문제가 없고 **모든 후보가 통과**해야 하며 후보 금액이 Spring 계산과 같아야 한다 (아니면 400, 저장 안 함. Python 은 통과한 후보만 보낸다). `PENDING` 만 받는다 (보류 `NEEDS_FIX` 없음). 그사이 필요량이 바뀌면 `QTY_MISMATCH` 로 저장이 거절될 수 있다.
+   - 자동 대안 제안(`designated.outcome` = `OUT_OF_STOCK` · `PRODUCT_NOT_FOUND` · `PRICE_LIMIT_EXCEEDED` · `ARRIVAL_TOO_LATE`)이면 Spring 이 저장할 때 `evidence.designatedCheck` = 이 작업의 주 거래처 지정 상품 조회 기록 `{ productName, price, inStock, expectedArrival, checkedAt }` 을 더한다 (`PurchasePlanService.designatedCheck`, #615). AI 가 쓴 값이 아니라 Spring 조회 기록이다. 화면은 이것으로 "설정한 상품 '…'이 품절이라 대안을 찾았어요"를 보여 준다 (그래서 [대안 추천 받기]가 없다는 것도 알린다).
    - 저장하는 payload 는 Spring 이 고친 것이다: 후보를 Spring 이 계산한 `totalAmount` 오름차순으로 놓고(같으면 Python 이 보낸 순서), 후보 번호 `candidateId` 를 `C1` · `C2` 로 붙인다. **첫 후보가 추천**이다. 대안 추천 받기 결과는 예외로 기준의 주 거래처 줄이 `C1` 이고 대안이 총액 순으로 그 뒤다 (아래 12). 승인 요청은 이 번호로 후보를 고른다 (순서는 다시 정렬 · 새 버전에 바뀔 수 있어 쓰지 않는다).
 8. 숫자 · 날짜 모양은 계약을 따른다: Spring 은 숫자, Python 은 Decimal 을 문자열로 보낸다 (둘 다 받는다).
 9. **지정 상품 · 대안** ([발주 · 구매](#발주--구매) 2 ~ 4): `designated.outcome` 이 Python 이 주 거래처 지정 상품을 확인한 결과다. 맞지 않으면 그 계획의 후보마다 `ALTERNATIVE_UNCONFIRMED` 가 붙는다.
