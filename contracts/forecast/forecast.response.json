@@ -6,8 +6,8 @@
       "menuId": 10,
       "status": "OK",
       "forecasts": [
-        {"targetDate": "2026-11-29", "predictedQty": "37.46", "lowerQty": "22.57", "upperQty": "55.62", "drivers": {"method": "MODEL", "baseQty": 38.5, "factors": {"일요일": -0.06, "11월": -0.06}, "scheduleIds": [], "dataUntil": "2026-11-28", "trainedUntil": "2026-11-23"}},
-        {"targetDate": "2026-11-30", "predictedQty": "71.66", "lowerQty": "49.32", "upperQty": "96.93", "drivers": {"method": "MODEL", "baseQty": 50.8, "factors": {"시험 기간": 0.42, "11월": -0.04}, "scheduleIds": [12], "dataUntil": "2026-11-28", "trainedUntil": "2026-11-23"}}
+        {"targetDate": "2026-11-29", "predictedQty": "32.76", "lowerQty": "21.73", "upperQty": "43.54", "drivers": {"method": "MODEL", "baseQty": 38.5, "factors": {"일요일": -0.12, "11월": -0.06}, "scheduleIds": [], "dataUntil": "2026-11-28", "trainedUntil": "2026-12-09"}},
+        {"targetDate": "2026-11-30", "predictedQty": "56.85", "lowerQty": "40.99", "upperQty": "73.26", "drivers": {"method": "MODEL", "baseQty": 50.8, "factors": {"월요일": 0.23, "11월": -0.05}, "scheduleIds": [12], "dataUntil": "2026-11-28", "trainedUntil": "2026-12-09"}}
       ]
     },
     {

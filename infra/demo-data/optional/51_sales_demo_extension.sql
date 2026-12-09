@@ -1,4 +1,4 @@
--- 데모 매장(세 기본 매장 + 있으면 demo-park · demo-station)의 2026-12-03~12-31 판매·결제·환불·판매 유형을 보충한다.
+-- 데모 매장(모닝컵 다섯 매장 + 있으면 demo-park · demo-station)의 2026-12-03~12-31 판매·결제·환불·판매 유형을 보충한다.
 -- 전체 load.sh/00_reset.sql을 실행하지 않는다. 기존 금액·결제·재고 장부와 수집 완료일은 변경하지 않는다.
 -- 50_sales.sql은 이미 생성된 날짜를 건너뛰고 이번 배치의 주문에만 결제 행을 만든다.
 -- 미래 행은 raw_payload.demo=true인 시연 자료이며 매출 조회는 서버 현재 시각 이후의 주문/취소를 제외한다.
@@ -14,12 +14,12 @@ CREATE TEMP TABLE demo_sales_only_order ON COMMIT DROP AS
 SELECT o.sales_order_id
 FROM sales_order o JOIN integration p ON p.integration_id = o.integration_id AND p.store_id = o.store_id
 JOIN store s ON s.store_id = o.store_id JOIN member m ON m.member_id = s.member_id
-WHERE m.login_id IN ('demo-office', 'demo-campus', 'demo-home', 'demo-park', 'demo-station')
+WHERE m.login_id IN ('demo-office', 'demo-office2', 'demo-office3', 'demo-office4', 'demo-office5', 'demo-park', 'demo-station')
   AND p.provider = 'TOSS_PLACE' AND p.auth_ref LIKE 'demo-ref-POS-%'
   AND o.raw_payload @> '{"demo":true}'::jsonb
   AND o.business_date BETWEEN :'demo_sales_from'::date AND :'demo_sales_through'::date
-  AND o.external_order_id LIKE (CASE m.login_id WHEN 'demo-office' THEN 'A' WHEN 'demo-campus' THEN 'B' WHEN 'demo-home' THEN 'C'
-                                       WHEN 'demo-park' THEN 'D' ELSE 'E' END)
+  AND o.external_order_id LIKE (CASE WHEN m.login_id LIKE 'demo-office%' THEN 'A'
+                                       WHEN m.login_id = 'demo-park' THEN 'D' ELSE 'E' END)
       || '-' || to_char(o.business_date, 'YYYYMMDD') || '-%'
 ORDER BY o.sales_order_id FOR UPDATE OF o;
 

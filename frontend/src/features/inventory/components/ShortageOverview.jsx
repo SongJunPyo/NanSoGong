@@ -8,7 +8,7 @@ import { toast } from '@/components/ui/toast'
 import { formatNumber, isOrderableLine, orderEstimate, shortageSummaryText, stockQtyParts, supplierTabs } from '@/features/inventory/display'
 import { supplierKind } from '@/features/inventory/orderMethod'
 import { useInventoryItemsById, usePurchaseNeeds, useSuppliers } from '@/features/inventory/queries'
-import { skipText, startOutcome } from '@/features/purchase/suggestionModel'
+import { batchPath, skipText, startOutcome } from '@/features/purchase/suggestionModel'
 import { useStartSuggestion } from '@/features/purchase/suggestionQueries'
 
 const KIND_LABEL = { store: '오프라인', online: '온라인', api: '연동' }
@@ -63,7 +63,7 @@ export default function ShortageOverview({ rows }) {
 /** [주문하기] 위 안내: 고른 탭의 주문 방식(거래처 orderChannel)에 맞춘다. 승인 뒤 흐름은 서버와 같다 */
 function orderHint(tab) {
   if (!tab?.supplierId) return '주요 거래처를 정해야 주문할 수 있어요. 품목 수정에서 정해 주세요.'
-  if (tab.orderChannel === 'BROWSER') return '승인하면 주문 대기에 모이고, [주문서 만들기]로 한 번에 주문해요. 배송비 빼고'
+  if (tab.orderChannel === 'BROWSER') return 'AI가 살 곳을 찾으면 한 번에 승인해 주문서까지 만들어요. 결제는 쇼핑몰에서 직접 해요. 배송비 빼고'
   if (tab.orderChannel === 'API') return '승인하면 연동된 거래처에 바로 주문을 보내요. 배송비 빼고'
   return '승인하면 주문 대기에 모이고, 가게에 연락해 한 번에 주문해요. 배송비 빼고'
 }
@@ -74,8 +74,9 @@ const MAX_ORDER_ITEMS = 20
 /**
  * 공급처 탭 → 그 공급처가 주요 거래처인 부족 품목 → 체크한 품목만 [주문하기].
  *   체크는 화면에만 둔다 (저장하지 않음). 처음엔 주문할 수 있는 품목(주요 거래처 + 추천 수량 0 초과)을 모두 체크한다
- *   [주문하기] = 체크한 품목으로 발주 신청 (품목마다 AI 발주 제안). 승인하면 그 공급처의 주문 대기에 모여 [주문서 만들기] · [연락하기]로 한 번에 주문한다
- *     품목 하나만 맡겼으면 그 제안 · AI 작업 화면으로, 여러 개면 발주 제안 목록으로 간다. 다 건너뛰었으면 이 팝업에 사유를 보여 준다
+ *   [주문하기] = 체크한 품목으로 발주 신청 (품목마다 AI 발주 제안)
+ *     품목 하나만 맡겼으면 그 제안 · AI 작업 화면으로, 여러 개면 한 번에 주문하기(24-6)로 간다: 다 찾으면 한 번에 승인하고 쇼핑몰마다 주문서를 만든다
+ *     다 건너뛰었으면 이 팝업에 사유를 보여 준다
  */
 function OverviewSheet({ rows, onClose }) {
   const navigate = useNavigate()
@@ -145,12 +146,9 @@ function OverviewSheet({ rows, onClose }) {
             : `/orders/recommendation/jobs/${only.next.jobId}?item=${encodeURIComponent(only.line.row.name)}`)
           return
         }
-        navigate('/orders/recommendation')
-        const searching = begun.some(({ next }) => next.kind === 'job')
-        toast(
-          `${tab.supplierName} ${begun.length}개 품목을 발주 제안으로 보냈어요.${missed.length ? ` ${missed.length}개는 주문할 수 없어 뺐어요.` : ''}${searching ? ' AI가 살 곳을 다 찾으면 알려 드릴게요.' : ''}`,
-          { tone: 'info' },
-        )
+        // 여러 품목: 이번에 고른 품목만 모은 한 번에 주문하기(24-6)에서 다 찾은 뒤 한 번에 승인 · 주문서
+        navigate(batchPath(begun.map(({ line, next }) => ({ itemId: line.row.itemId, next }))), { state: { fromInventory: true } })
+        if (missed.length) toast(`${missed.length}개는 지금 주문할 수 없어 뺐어요.`, { tone: 'info' })
       },
     })
   }

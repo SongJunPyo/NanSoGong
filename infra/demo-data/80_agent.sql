@@ -6,8 +6,7 @@
 SET TIME ZONE 'Asia/Seoul';
 
 CREATE TEMP TABLE demo_s AS
-SELECT v.code, s.store_id, s.member_id FROM (VALUES ('A', 'demo-office'), ('B', 'demo-campus'), ('C', 'demo-home'),
-                                                     ('D', 'demo-park'), ('E', 'demo-station')) AS v(code, login_id)
+SELECT v.code, s.store_id, s.member_id FROM (VALUES ('A', 'demo-office'), ('A', 'demo-office2'), ('A', 'demo-office3'), ('A', 'demo-office4'), ('A', 'demo-office5')) AS v(code, login_id)
 JOIN member m ON m.login_id = v.login_id JOIN store s ON s.member_id = m.member_id;
 
 -- (1) 최근 8주 발주
@@ -91,7 +90,7 @@ JOIN (VALUES ('5100201', '51002011', '홀빈', '[한빛로스터스] 하우스 �
              ('5100102', '51001021', '기본', '[새벽곳간] 무항생제 우유 1L',           1000,  2680, 1)) AS p(ref, option_id, option_name, product_name, pack_qty, price, lead_days)
   ON p.ref = it.purchase_config ->> 'productRef'
 WHERE s.daily > 0
-  AND (s.store_id <> (SELECT store_id FROM demo_s WHERE code = 'A') OR s.stock <= it.reorder_point);   -- A(시연 매장)는 부족한 품목(우유)만
+  AND (s.store_id NOT IN (SELECT store_id FROM demo_s WHERE code = 'A') OR s.stock <= it.reorder_point);   -- A(시연 매장)는 부족한 품목(우유)만
 
 CREATE TEMP TABLE demo_next_po AS
 SELECT l.store_id, l.supplier_id, l.item_id, l.ref, l.option_id, l.qty, l.qty2,
@@ -140,19 +139,7 @@ SELECT d.store_id, 'menu-' || d.store_id || '-1', 1, NULL::bigint, 'AI_GENERATED
 FROM (VALUES
   ('A', '아침 세트 (아메리카노 + 베이글) 6,500원', '8~9시 주문의 18% 가 커피 + 베이커리 조합',
    '{"name":"아침 세트","price":6500,"componentNames":["아메리카노","크림치즈베이글"],"hours":["07:00","10:00"]}',
-   '{"basis":"최근 8주 8~9시 함께 주문된 비율"}'),
-  ('B', '시험기간 대용량 아이스 아메리카노 3,500원', '시험 기간 저녁 주문이 평소의 1.6배',
-   '{"name":"아이스 아메리카노(XL)","price":3500,"recipeHint":{"원두":24}}',
-   '{"basis":"지난 시험 기간 19~22시 주문 수","schedule":"다가오는 2학기 기말고사"}'),
-  ('C', '겨울 한정 밤 크로플 6,500원', '크로플이 오후 디저트 판매 1위',
-   '{"name":"밤 크로플","price":6500,"baseMenuName":"크로플"}',
-   '{"basis":"최근 8주 13~17시 디저트 판매 순위"}'),
-  ('D', '피크닉 세트 (핫도그 + 에이드) 8,500원', '주말 핫도그 주문의 41% 가 에이드와 함께',
-   '{"name":"피크닉 세트","price":8500,"componentNames":["핫도그","레몬에이드"],"days":["sat","sun"]}',
-   '{"basis":"최근 8주 주말 함께 주문된 비율"}'),
-  ('E', '퇴근길 빵 3개 묶음 7,500원', '18~19시 주문의 절반이 빵 2개 이상',
-   '{"name":"퇴근길 빵 묶음","price":7500,"componentNames":["소금빵","크루아상","단팥빵"],"hours":["17:00","21:00"]}',
-   '{"basis":"최근 8주 17~21시 빵 주문 수량"}')
+   '{"basis":"최근 8주 8~9시 함께 주문된 비율"}')
 ) AS v(code, title, summary, payload, evidence)
 JOIN demo_s d ON d.code = v.code
 UNION ALL

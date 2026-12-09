@@ -57,7 +57,7 @@ export default function SuggestionJobPage() {
           </p>
           {/* 이 화면을 목록으로 바꾼다: 남겨 두면 뒤로 가기 때 이 화면이 다시 열려 제안 상세로 넘어간다 */}
           <Button variant="outline" onClick={list.goList}>
-            발주 제안 목록으로
+            검토 대기 목록으로
           </Button>
         </section>
       ) : (
