@@ -74,7 +74,7 @@ export function AddForm({ detail, categories }) {
     <div className="flex flex-col gap-4 border-t border-line pt-4">
       <h3 className="text-body font-bold text-ink">메뉴로 추가하기</h3>
       {hasNewItems && <p role="note" className="rounded-input border border-warning/30 bg-warning-bg px-3 py-3 text-caption leading-relaxed text-amber-900">
-        매장에 없는 새 재료예요. <Link to="/inventory/items/new/edit" className="font-bold underline underline-offset-2">재고에서 품목을 먼저 등록</Link>해 주세요. 등록된 품목만 레시피에 저장할 수 있어요.
+        매장에 없는 새 재료가 있어요. 아래 재료의 [재고 품목으로 등록]을 눌러 등록해 주세요. 등록된 품목만 레시피에 저장할 수 있어요.
       </p>}
       <MenuTextField label="메뉴명 *" value={draft.name} maxLength={100} onChange={(event) => set('name', event.target.value)} />
       <div className="grid grid-cols-2 gap-3">
@@ -115,7 +115,7 @@ export default function MenuSuggestionDetail({ suggestionId }) {
         {data.description && <p className="whitespace-pre-line text-caption leading-relaxed text-ink-sub">{data.description}</p>}
       </div></details>
       {hasNewItems && <div role="note" className="rounded-xl border border-warning/30 bg-warning-bg px-3 py-3 text-caption leading-relaxed text-amber-900">
-        매장에 없는 새 재료예요. <Link to="/inventory/items/new/edit" className="rounded-sm font-bold underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-warning">재고에서 품목을 먼저 등록</Link>해 주세요.
+        매장에 없는 새 재료가 있어요. [레시피 확인]에서 재고 품목으로 등록할 수 있어요.
       </div>}
       {data.addedMenuId
         ? <div className="flex flex-col gap-2 border-t border-line pt-4"><p className="text-label text-ink">이 추천으로 이미 메뉴를 추가했어요.</p><Link to={'/menu/recommendations/added?menuId=' + data.addedMenuId} className="text-label font-bold text-woori-deep underline">추가한 메뉴 보기</Link></div>

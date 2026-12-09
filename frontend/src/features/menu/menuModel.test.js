@@ -4,7 +4,7 @@ import { improveDirectionSummary } from './menuModel.js'
 import {
   aiFailureMessage, categoryGroupText, improveEmptyMessage, raisedLines, costGroupLabel, profitChangeLine, targetRateText, draftUnitNote, groupCostRatesError, groupCostRatesForm, rateText, toGroupCostRates, fetchedAtText, groupByTemperature, newMenuFailureMessage, rowsFromSuggestion, suggestedCostRateNote, targetCostRateError, seasonOf, suggestionDraft, trendSourceLink, trendSummary, inSeason, isNewMenu, menuState, previewOptions, recentRange, recipeRowsFromSuggestion,
   costNotice, sameRecipe, takeoutCostText, toMenuRequest, validateMenuDraft, validateRecipeRows, emptyMenuDraft, draftFromMenu,
-  pickedTrendKeyword, shownTrendKeywords, trendKeywordsView,
+  pickedTrendKeyword, shownTrendKeywords, trendKeywordsView, itemUnitFromRow, linkedUnitNote,
 } from './menuModel.js'
 
 test('트렌드 키워드: 공백 · 빈 단어 · 같은 단어를 빼고 최대 4개, 키워드 · 이유만 옮긴다', () => {
@@ -380,4 +380,25 @@ test('개선 제안 요약은 앞의 사실 설명 대신 실제 제안 문장�
   assert.equal(improveDirectionSummary('받은 문장 하나입니다.'), '받은 문장 하나입니다.')
   assert.equal(improveDirectionSummary(''), '')
   assert.ok([...improveDirectionSummary('검토해 보세요 ' + '가'.repeat(400))].length <= 221)
+})
+
+test('재료 줄 단위 → 새 품목 관리 단위: 대소문자 · kg · L 를 맞추고, 모르는 단위는 비운다', () => {
+  assert.equal(itemUnitFromRow('G'), 'G')
+  assert.equal(itemUnitFromRow('ml'), 'ML')
+  assert.equal(itemUnitFromRow('mL'), 'ML')
+  assert.equal(itemUnitFromRow('kg'), 'G')
+  assert.equal(itemUnitFromRow('L'), 'ML')
+  assert.equal(itemUnitFromRow('EA'), 'EA')
+  assert.equal(itemUnitFromRow(' 개 '), 'EA')
+  assert.equal(itemUnitFromRow('큰술'), '')
+  assert.equal(itemUnitFromRow(null), '')
+})
+
+test('팝업으로 연결한 품목: 줄 단위와 관리 단위가 다를 때만 사용량을 다시 보라고 알린다', () => {
+  assert.equal(linkedUnitNote({ unit: 'G', quantity: 15 }, { unit: 'G' }), '')
+  assert.equal(linkedUnitNote({ unit: null, quantity: '' }, { unit: 'EA' }), '')
+  assert.match(linkedUnitNote({ unit: 'G', quantity: 15 }, { unit: 'EA' }), /레시피 단위\(g\)와 품목 관리 단위\(개\)/)
+  assert.match(linkedUnitNote({ unit: 'kg', quantity: 0.2 }, { unit: 'G' }), /kg.*g 기준/)
+  // AI 초안 단위 안내가 있으면 그 안내를 쓴다
+  assert.match(linkedUnitNote({ unit: 'EA', draftUnit: 'ML', draftQuantity: 200 }, { unit: 'EA' }), /AI 초안은 200ml/)
 })
