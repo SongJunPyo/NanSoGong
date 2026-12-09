@@ -263,10 +263,22 @@ def test_purchase_job_stopped_by_login_fails_once_without_retry(registry, checkp
     with caplog.at_level("WARNING", logger="app.jobs.handlers"):
         job = run_purchase_job(registry, checkpointer, spring := purchase_item_fakes.FakeItemSpring(products))
 
-    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.GENERATION_FAILED
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.MALL_AUTH_REQUIRED   # 화면이 쇼핑몰 다시 연결을 안내
     assert job.attempts == 1                                   # 오류 재시도가 아니라 바로 실패로 끝난다
     assert spring.calls == [("main", "P-1001")] and spring.saved == []      # 대안을 찾지 않았다 (로그인 필요는 사유가 아니다)
-    assert "AUTH_REQUIRED" in caplog.text                      # 실패 코드로는 구분되지 않는 멈춘 사유를 로그에 남긴다
+    assert "AUTH_REQUIRED" in caplog.text                      # 멈춘 사유(실행기 오류 코드)는 로그에 남긴다
+    assert spring.reports[-1][1].error_code == "MALL_AUTH_REQUIRED"
+
+
+def test_purchase_job_stopped_by_lookup_error_fails_as_lookup_failed(registry, checkpointer):
+    # 조회 오류는 품절도 로그인 필요도 아니다: 후보 없음(GENERATION_FAILED)과 나눠 "잠시 뒤 다시"를 안내한다
+    products = {"main": {"P-1001": purchase_item_fakes.failed("FAILED", "LOOKUP_ERROR")}}
+
+    job = run_purchase_job(registry, checkpointer, spring := purchase_item_fakes.FakeItemSpring(products))
+
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.LOOKUP_FAILED
+    assert job.attempts == 1 and spring.saved == []
+    assert spring.reports[-1][1].error_code == "LOOKUP_FAILED"
 
 
 def test_purchase_job_with_nothing_to_plan_fails_without_saving(registry, checkpointer, caplog):

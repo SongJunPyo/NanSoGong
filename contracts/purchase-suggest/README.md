@@ -16,7 +16,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
 | `alternatives.input.json` · `validate.manual.request.json` · `validate.alternatives.request.json` | "대안 추천 받기" 작업 입력 · 계획 (단골 가게 · 쇼핑몰 주 거래처) | Spring · Python 모두 됨 ([아래](#대안-추천-받기)) |
 
 - 작업 입력(`POST /jobs` 의 `input`)은 빈 객체 `{}` 입니다. 주 거래처 · 품목은 Spring 이 작업 행(`request_params = { supplierId, itemIds: [itemId] }`)에 두고 맥락으로 줍니다.
-- 작업 결과: 제안을 저장하면 `SUCCEEDED` 입니다. 저장하지 못하면 `FAILED` 이고 실패 코드(`ai_job.error_code`)는 둘입니다 (모든 작업 공통 코드는 [ai/README](../../ai/README.md#작업-api-spring--python)). 검증을 통과하지 못하면 `VALIDATION_FAILED`, 조회가 멈췄거나(로그인 필요 · 조회 오류) 넣을 후보가 없으면(`NO_PLAN`) `GENERATION_FAILED` 입니다. 세부 사유는 오류 상세에만 둡니다.
+- 작업 결과: 제안을 저장하면 `SUCCEEDED` 입니다. 저장하지 못하면 `FAILED` 이고 실패 코드(`ai_job.error_code`)는 넷입니다 (모든 작업 공통 코드는 [ai/README](../../ai/README.md#작업-api-spring--python)). 검증을 통과하지 못하면 `VALIDATION_FAILED`, 넣을 후보가 없으면(`NO_PLAN`) `GENERATION_FAILED` 입니다. 상품 조회가 멈추면 원인을 나눕니다: 쇼핑몰 로그인 필요 · 세션 만료(`AUTH_REQUIRED` · `SESSION_EXPIRED`)는 `MALL_AUTH_REQUIRED`, 그 밖의 조회 오류는 `LOOKUP_FAILED` 입니다 (화면이 "쇼핑몰 다시 연결" · "잠시 뒤 다시"를 안내한다). 세부 사유는 오류 상세에만 둡니다.
 - 금액 · 수량: Spring 은 숫자로 내보내고, Python 은 Decimal 을 **문자열**(`"10000"`)로 보냅니다. 양쪽 모두 둘 다 받습니다. 단, 상품 조회에서 온 값(`unitPrice` · `shippingFee`)은 실행기 계약대로 원 단위 정수입니다.
 - 날짜는 한국 날짜 `YYYY-MM-DD`(숫자는 날짜로 읽지 않는다), 시각은 오프셋이 있는 ISO 8601 입니다.
 
@@ -33,7 +33,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
 | 상품 확인 | Python 이 `purchase-lookups` 로 요청하고 **Spring 이 쇼핑몰의 주문 방식에 맞게** 처리한다: `API` 는 거래처 서버 조회, `BROWSER`(제휴몰 포함)는 실행기 `LOOKUP_PRODUCT` · `SEARCH_PRODUCTS`. 응답은 실행기 결과 모양으로 맞춘다. Spring 은 이 작업에서 처리한 조회 결과를 **쇼핑몰별로** 남겨 검증 때 대조한다. `BROWSER` 는 실행기에 명령을 보내고 Python 이 결과를 묻는다 ([실행기 조회](#실행기-조회-browser)). 🚨 Spring 쪽 #580 구현 전까지는 Spring 이 목업 쇼핑몰을 임시로 직접 조회하고 모든 쇼핑몰이 같은 목업 상품을 본다 ([도메인 규칙 발주 제안](../../docs/rules/domain.md#발주-제안) 4) |
 | 계산 · 검사 | 필요량 · 주문 수량 · 금액 · 가격 기준 · 도착일 · 대체 허용 조건은 **Spring 이** `validate` 에서 후보마다 다시 계산한다. 후보의 상품 값(가격 · 포장 · 판매자 · 옵션 · 도착일)도 Spring 이 처리한 그 쇼핑몰 조회 결과와 대조한다 ([AI 규칙 기본 원칙](../../docs/rules/ai.md#기본-원칙) 숫자는 서버가) |
 | 거래처 ↔ 제휴몰 | 거래처 표의 `supplier.mall_key` (비어 있을 수 있음, 매장 안에서 유일). 사장님이 제휴몰을 거래처로 등록할 때와, 등록 안 된 제휴몰 후보를 승인해 거래처를 자동으로 만들 때(`source = DISCOVERED`) 채운다. 쇼핑몰 이름으로 대조하지 않는다 |
-| 작업 실패 코드 | `VALIDATION_FAILED` · `GENERATION_FAILED` 둘. 세부 사유는 오류 상세에만 둔다 |
+| 작업 실패 코드 | `VALIDATION_FAILED` · `GENERATION_FAILED`(후보 없음) · `MALL_AUTH_REQUIRED`(조회 중 쇼핑몰 로그인 필요) · `LOOKUP_FAILED`(조회 오류). 그 밖의 세부 사유는 오류 상세에만 둔다 |
 
 ### 미정
 
