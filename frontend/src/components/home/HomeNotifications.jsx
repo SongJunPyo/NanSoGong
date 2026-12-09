@@ -21,6 +21,12 @@ export function HeaderNotifications() {
 export default function HomeNotifications({ notifications, unreadCount, onRead, onReadAll, onRemove, onRemoveRead, isPending, isSaving, error }) {
   const readCount = notifications.filter((item) => item.read).length
   const [open, setOpen] = useState(false)
+  // 열 때 고정된(읽지 않은 긴급) 알림. 연 동안 읽어도 순서를 바꾸지 않는다 (sortNotificationLog)
+  const [keptPinnedIds, setKeptPinnedIds] = useState([])
+  const toggle = () => {
+    if (!open) setKeptPinnedIds(notifications.filter((item) => item.severity === 'urgent' && !item.read).map((item) => item.id))
+    setOpen(!open)
+  }
   const container = useRef(null)
   const trigger = useRef(null)
   const panel = useRef(null)
@@ -50,7 +56,7 @@ export default function HomeNotifications({ notifications, unreadCount, onRead, 
       <button
         ref={trigger} type="button" aria-label={`알림, 읽지 않은 알림 ${unreadCount}개`}
         aria-haspopup="dialog" aria-expanded={open} aria-controls="home-notification-panel"
-        onClick={() => setOpen((value) => !value)}
+        onClick={toggle}
         className="group relative flex size-11 items-center justify-center rounded-lg text-ink hover:bg-white/80 focus-visible:outline-2 focus-visible:outline-woori-blue"
       >
         <Bell size={24} strokeWidth={1.8} aria-hidden="true" className="transition-transform duration-150 group-hover:scale-115 group-focus-visible:scale-115" />
@@ -85,7 +91,7 @@ export default function HomeNotifications({ notifications, unreadCount, onRead, 
           {error && <p role="alert" className="px-4 py-2 text-caption text-danger">{error.message}</p>}
           <ul className="max-h-[min(168px,calc(100dvh-180px))] overflow-y-auto overscroll-contain">
             {/* 알림 = 이미 일어난 일의 기록. 읽지 않은 긴급만 위에 고정, 나머지는 최근순 */}
-            {sortNotificationLog(notifications).map((notification) => {
+            {sortNotificationLog(notifications, keptPinnedIds).map((notification) => {
               // 실행 결과가 있으면 결과(성공 · 부분 성공 …)로, 없으면 중요도로 표시
               const severity = HOME_RESULTS[notification.result] ?? HOME_SEVERITIES[notification.severity]
               return (

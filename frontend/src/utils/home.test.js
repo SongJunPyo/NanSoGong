@@ -64,3 +64,13 @@ test('알림 패널은 읽지 않은 긴급만 위에 고정하고 나머지는 
   ]
   assert.deepEqual(sortNotificationLog(log).map((item) => item.id), ['urgent-unread', 'new', 'old', 'urgent-read'])
 })
+
+test('패널을 연 동안에는 고정됐던 긴급 알림을 읽어도 자리를 지킨다', () => {
+  const log = [
+    { id: 'urgent', severity: 'urgent', read: true, createdAt: '2026-11-24T07:00:00+09:00' },
+    { id: 'new', severity: 'normal', read: false, createdAt: '2026-11-24T12:00:00+09:00' },
+    { id: 'old', severity: 'warning', read: false, createdAt: '2026-11-24T09:00:00+09:00' },
+  ]
+  assert.deepEqual(sortNotificationLog(log, ['urgent']).map((item) => item.id), ['urgent', 'new', 'old'])
+  assert.deepEqual(sortNotificationLog(log).map((item) => item.id), ['new', 'old', 'urgent'])
+})
