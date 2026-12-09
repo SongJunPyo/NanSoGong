@@ -30,7 +30,7 @@ AI 코딩 도구(Claude Code · Codex · Cursor 등)가 이 저장소에서 작�
 | [docs/rules/db.md](docs/rules/db.md) | 표 · 칸 이름 · 타입, Flyway, 매장 분리, 공용 표 칸 계약 |
 | [docs/rules/architecture.md](docs/rules/architecture.md) | 시스템 구성 · 역할, Spring ↔ Python 경계, 상태 저장 위치, 배포 범위, **미정 사항** |
 | [docs/rules/issue.md](docs/rules/issue.md) | GitHub Issue 진행 관리, AI 에이전트의 이슈 갱신 규칙 |
-| [README.md](README.md) | 실행 방법, 환경 구성, 브랜치 전략, CI/CD, 자주 나는 문제 |
+| [README.md](README.md) | 프로젝트 소개, 기술 스택, 핵심 기술, 실행 방법, 환경 구성, CI/CD |
 | [유저 플로우 1.05](docs/pjt_source/유저_플로우_1.05.md), `요구사항정의서_수정본1.1.xlsx` | 사용자 흐름 · 예외 처리 · 기능 요구사항 번호(구현-x-y). 1.04 원본은 보존한다 |
 | [docs/pjt_source/store-agent-db.sql](docs/pjt_source/store-agent-db.sql) | 전체 표 구조 (32개) |
 | [contracts/](contracts/) | Spring ↔ Python 내부 API · 실행기 명령 · 결과의 JSON 예시. Java · Python 계약 테스트가 같은 파일로 모양을 검증한다 (실행기 계약은 지금 Python만. 기능별 폴더의 `README.md`) |
@@ -139,7 +139,9 @@ AI 코딩 도구(Claude Code · Codex · Cursor 등)가 이 저장소에서 작�
 | `app.*` 설정 | `application.yml` + `common/AppProperties.java` |
 | 외부 API 응답 모양 | `mock/mappings/*.json` (같은 PR) |
 | 표 구조 | 새 Flyway 파일 ([db.md](docs/rules/db.md)) |
-| 그 밖의 버전 · 라이브러리 | [README 환경을 바꿀 때 규칙](README.md#4-환경을-바꿀-때-규칙) |
+| PostgreSQL · Redis 버전 | `docker-compose.yml` + `backend/src/test/.../TestcontainersConfig.java` + 운영 RDS · ElastiCache |
+| 라이브러리 추가 | `backend/build.gradle` / `frontend/package-lock.json` (npm install 후 lock 파일 커밋) |
+| Node 버전 | `.nvmrc` (Actions 도 이 파일을 읽는다) |
 
 환경 · 구조를 바꿔서 pull 받은 팀원이 직접 할 일이 생기면(명령 실행 · 새 환경변수 · 파일 삭제), PR 본문의 **"팀원이 할 일"** 칸에 적고 `env-change` 라벨을 붙인다. 사용자에게 "팀 공유 필요"라고 알린다.
 
@@ -199,7 +201,7 @@ docker compose down -v && docker compose up -d  # 로컬 DB 초기화
 | http://localhost:8089/__admin/requests | 목업이 받은 요청 기록 |
 | http://localhost:8001/docs | AI 서비스(FastAPI) API 문서 (`--profile ai`) |
 
-나머지 실행 방법 · 문제 해결은 [README](README.md)를 본다.
+나머지 실행 방법은 [README](README.md)를 본다.
 
 ## 5. 테스트 규칙
 
