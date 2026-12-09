@@ -614,7 +614,7 @@ def test_online_alternative_search_finds_main_and_partner_candidates():
     assert all(c.alternative.model_dump() == {"reason": "OWNER_REQUESTED", "designatedProductRef": "P-1001"}
                for c in payload.candidates)
     [saved] = spring.saved
-    assert saved.summary.startswith("요청하신 대로 다른 쇼핑몰에서 대안 2개를 찾았어요")
+    assert saved.summary.startswith("요청하신 대로 대신 살 다른 상품 2개를 찾았어요")
 
 
 def test_online_alternative_search_skips_designated_product_in_main_mall():

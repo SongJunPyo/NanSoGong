@@ -45,11 +45,11 @@ export default function SuggestionJobPage() {
         <section role="status" className="flex flex-col items-center gap-3 px-4 py-12 text-center">
           <span className="size-10 animate-spin rounded-full border-4 border-woori-tint border-t-woori-deep" aria-hidden="true" />
           <p className="text-h2 font-bold text-ink">
-            {alt ? `${item ? `${item} ` : ''}다른 쇼핑몰에서 찾고 있어요` : item ? `${item} 살 곳을 찾고 있어요` : '살 곳을 찾고 있어요'}
+            {alt ? `${item ? `${item} ` : ''}대신 살 상품을 찾고 있어요` : item ? `${item} 살 곳을 찾고 있어요` : '살 곳을 찾고 있어요'}
           </p>
           <p className="text-label text-ink-sub">
             {alt
-              ? '주 거래처 추천은 그대로 두고, 다른 쇼핑몰에서 대신 살 상품을 찾아요. 이 화면을 나가도 계속 찾아요.'
+              ? '주 거래처 추천은 그대로 두고, 대신 살 다른 상품을 최대 2개 찾아요. 이 화면을 나가도 계속 찾아요.'
               : '지정 상품을 먼저 확인하고, 안 되면 다른 쇼핑몰에서 대안을 최대 2개 찾아요. 이 화면을 나가도 계속 찾아요.'}
           </p>
           {/* 이 화면을 목록으로 바꾼다: 남겨 두면 뒤로 가기 때 이 화면이 다시 열려 제안 상세로 넘어간다 */}

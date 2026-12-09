@@ -34,7 +34,7 @@ const CLOSED_TEXT = {
  *   승인 → 쇼핑몰은 주문 대기(24-3)에 모인다. 보류 · 반려는 후보를 보지 않는다
  *   단골 가게 줄(#423, 상품 코드 없음): AI 없이 필요량으로 만든 제안. 금액을 모르면 수량만 보여 준다.
  *   [대안 추천 받기] (주 거래처 추천 = 단골 가게 줄 · 지정 상품에서만) → 대안 탐색 작업(24-2, ?alt=)
- *     → 찾으면 주 거래처 줄(첫 줄) + 다른 쇼핑몰 대안 최대 2개의 새 버전으로 바뀐다
+ *     → 찾으면 주 거래처 줄(첫 줄) + 대안 최대 2개(주 거래처 쇼핑몰의 다른 상품 · 제휴 쇼핑몰)의 새 버전으로 바뀐다
  *   자동 대안 제안(지정 상품 품절 · 가격 초과 · 도착 늦음 등)은 후보 위에 그 사유를 알린다 (그래서 [대안 추천 받기]가 없다)
  *   뒤로 가기 · 보류 · 반려 뒤 목록으로: useBackToList (목록에서 왔으면 기록을 되돌린다). 승인 뒤 화면은 이 화면을 바꿔 넣는다
  *     [승인하고 연락하기] → 그 가게 주문 대기에 모인 품목으로 연락 시트(전화 · 문자) → [주문했어요 · 결과 입력] → 발주 기록
@@ -75,7 +75,7 @@ function Detail({ suggestion }) {
   const [rejectReason, setRejectReason] = useState('')
   const [manual, setManual] = useState(null) // 단골 가게 승인 뒤 { step: 'contact' | 'result', order, supplierName, contact }
   const open = OPEN.includes(suggestion.status)
-  const notice = autoAlternativeNotice(suggestion, names)
+  const notice = autoAlternativeNotice(suggestion)
   const chosen = views.find((view) => view.id === picked)
 
   const send = (body, done) =>
@@ -151,7 +151,7 @@ function Detail({ suggestion }) {
       </div>
       {canSearchAlternatives(suggestion) && (
         <Card tone="line">
-          <P small>주 거래처 말고 다른 쇼핑몰에서도 찾아볼까요? AI가 새벽곳간 · 한바구니에서 2개를 더 찾아 드려요.</P>
+          <P small>주 거래처 추천 말고 다른 상품도 찾아볼까요? AI가 대신 살 상품을 최대 2개 더 찾아 드려요.</P>
           <ButtonLoading variant="outline" loading={alternatives.isPending} loadingText="찾기 시작하고 있어요" disabled={decide.isPending} onClick={searchAlternatives}>
             대안 추천 받기
           </ButtonLoading>

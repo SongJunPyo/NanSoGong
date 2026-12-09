@@ -55,7 +55,7 @@ test('작업 진행 → 화면 상태', () => {
   assert.match(jobFailText('TIMED_OUT').description, /오래 걸렸어요/)
   assert.match(jobFailText(null).title, /멈췄어요/)
   // 대안 추천 받기: 못 찾아도 주 거래처 추천은 남는다
-  assert.equal(jobFailText('GENERATION_FAILED', { alternatives: true }).title, '다른 쇼핑몰에서 대신 살 상품을 찾지 못했어요')
+  assert.equal(jobFailText('GENERATION_FAILED', { alternatives: true }).title, '대신 살 다른 상품을 찾지 못했어요')
   assert.equal(jobFailText('TIMED_OUT', { alternatives: true }).title, '대신 살 곳을 찾다가 멈췄어요')
   assert.match(jobFailText('TIMED_OUT', { alternatives: true }).description, /^주 거래처 추천은 그대로 있어요\./)
   assert.doesNotMatch(jobFailText('GENERATION_FAILED', { alternatives: true }).description, /단골 가게/)
@@ -142,15 +142,15 @@ test('자동 대안 제안이면 설정한 상품에 무슨 일이 있었는지 
   assert.match(autoAlternativeNotice(auto('ARRIVAL_TOO_LATE', check)).text, /12월 12일에 와서 필요한 날보다 늦어요/)
   assert.match(autoAlternativeNotice(auto('PRODUCT_NOT_FOUND', null)).text, /품목 수정에서 상품을 다시 골라 주세요/)
   const none = { ...auto('NO_DESIGNATED_PRODUCT', null), payload: { designated: { supplierId: 3, productRef: null, outcome: 'NO_DESIGNATED_PRODUCT' }, candidates: [{ ...C1, alternative: { reason: 'NO_DESIGNATED_PRODUCT', designatedProductRef: null } }] } }
-  assert.match(autoAlternativeNotice(none, { suppliers: [{ id: 3, name: '새벽곳간' }] }).text, /^설정한 상품이 없어 AI가 새벽곳간에서 찾은 상품이에요\./)
-  assert.match(autoAlternativeNotice(none).text, /주 거래처에서 찾은/)
+  // 후보가 주 거래처가 아닌 쇼핑몰일 수 있어 쇼핑몰 이름을 쓰지 않는다
+  assert.match(autoAlternativeNotice(none).text, /^설정한 상품이 없어 AI가 찾은 상품이에요\./)
   assert.equal(autoAlternativeNotice({ status: 'PENDING', payload: { designated: { outcome: 'OK' }, candidates: [C2] } }), null)
   assert.equal(autoAlternativeNotice(null), null)
 })
 
 test('사장님이 요청한 대안은 그 사유로 보인다', () => {
   const view = candidateView({ ...C1, alternative: { reason: 'OWNER_REQUESTED', designatedProductRef: 'P-1001' } })
-  assert.equal(view.altReason, '사장님이 요청해 다른 쇼핑몰에서 찾은 대안이에요')
+  assert.equal(view.altReason, '사장님이 요청해 찾은 대안이에요')
 })
 
 test('도착 예정일 문구', () => {

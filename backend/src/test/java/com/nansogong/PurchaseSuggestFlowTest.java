@@ -558,6 +558,18 @@ class PurchaseSuggestFlowTest {
     }
 
     @Test
+    void 자동_대안_제안이_아니면_Python_이_보낸_지정_상품_조회_근거를_저장하지_않는다() throws Exception {
+        long job = startFor(milkId);
+        String checkedAt = finishedAt(lookup(job, "P-1002"));
+        // designatedCheck 는 Spring 조회 기록만 쓴다 (#615). 지정 상품을 쓴 제안에 Python 이 보낸 값은 지운다
+        long suggestion = savedId(save(job, payload(designatedCandidate(10, checkedAt, "260000", "260000")),
+                "{\"need\": {}, \"designatedCheck\": {\"productName\": \"가짜 상품\", \"inStock\": false}}"));
+        user(get("/api/stores/" + storeId + "/agent/suggestions/" + suggestion)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.evidence.need").exists())
+                .andExpect(jsonPath("$.evidence.designatedCheck").doesNotExist());
+    }
+
+    @Test
     void 자동_대안_제안에서는_대안_추천을_받을_수_없다() throws Exception {
         mallAlternatives();
         MALL.on("/shop/v1/products/P-1002", 200, """
@@ -573,6 +585,20 @@ class PurchaseSuggestFlowTest {
         user(post("/api/stores/" + storeId + "/purchase-orders/suggestions/" + auto + "/alternative-jobs"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value("이미 대안이 있는 추천이에요"));
+    }
+
+    @Test
+    void 추천_뒤_지정_상품을_바꿨으면_대안_추천을_시작하지_않는다() throws Exception {
+        mallAlternatives();
+        long v1 = milkDesignatedSuggestion();
+        // 품목 수정에서 지정 상품을 P-2002 로 바꿈 → 기준 제안(P-1002)으로 찾으면 저장 때 409 거나 옛 상품이 대안으로 나온다
+        jdbc.update("UPDATE item SET purchase_config = jsonb_set(purchase_config, '{productRef}', '\"P-2002\"') WHERE item_id = ?", milkId);
+
+        user(post("/api/stores/" + storeId + "/purchase-orders/suggestions/" + v1 + "/alternative-jobs"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("품목의 지정 상품이 바뀌었어요. 새로 발주 추천을 받아 주세요"));
+        assertThat(agentJobRepository.findAll()).noneMatch(job -> job.getStoreId().equals(storeId)
+                && Boolean.TRUE.equals(job.getRequestParams().get("alternatives")));
     }
 
     @Test
@@ -779,10 +805,14 @@ class PurchaseSuggestFlowTest {
     }
 
     private ResultActions save(long job, String payload) throws Exception {
+        return save(job, payload, "{\"need\": {}, \"dropped\": []}");
+    }
+
+    private ResultActions save(long job, String payload, String evidence) throws Exception {
         String key = workflowKey(job);
         return internal(post("/internal/ai-jobs/" + job + "/suggestions").contentType(MediaType.APPLICATION_JSON).content("""
                 {"workflowKey": "%s", "suggestionType": "PURCHASE", "title": "우유 발주", "summary": null,
-                 "payload": %s, "evidence": {"need": {}, "dropped": []}}""".formatted(key, payload)));
+                 "payload": %s, "evidence": %s}""".formatted(key, payload, evidence)));
     }
 
     private void finish(long job) throws Exception {

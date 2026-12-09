@@ -196,7 +196,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
   - `need`: 그 품목의 필요량 근거 (맥락 값 사본)
   - `dropped[]`: 검증에서 떨어져 뺀 후보 `{ supplierId, mallKey, productRef, code }`
   - `validation`: 통과한 마지막 검증 응답
-  - `designatedCheck`: **Spring 이 저장할 때 채운다** (Python 은 보내지 않는다, 보내도 덮어쓴다). 자동 대안 제안(`designated.outcome` = `OUT_OF_STOCK` · `PRODUCT_NOT_FOUND` · `PRICE_LIMIT_EXCEEDED` · `ARRIVAL_TOO_LATE`)일 때만 이 작업의 주 거래처 지정 상품 조회 기록 `{ productName, price, inStock, expectedArrival, checkedAt }` (기록이 없으면 값마다 null). 화면이 대안을 찾은 이유를 보여 준다 (#615)
+  - `designatedCheck`: **Spring 이 저장할 때 채운다** (Python 은 보내지 않는다. 보내면 덮어쓰고, 자동 대안 제안이 아니면 지운다). 자동 대안 제안(`designated.outcome` = `OUT_OF_STOCK` · `PRODUCT_NOT_FOUND` · `PRICE_LIMIT_EXCEEDED` · `ARRIVAL_TOO_LATE`)일 때만 이 작업의 주 거래처 지정 상품 조회 기록 `{ productName, price, inStock, expectedArrival, checkedAt }` (기록이 없으면 값마다 null). 화면이 대안을 찾은 이유를 보여 준다 (#615)
 - `title` 은 200자, `summary` 는 500자 이내로 보냅니다 (Spring 저장 API 한도. 글자 수는 Spring 과 같게 이모지를 2자로 센다). 제목은 "{품목명} 발주"(품목명은 80자까지, 넘으면 끝을 `…`), 요약은 후보 수와 추천 이유를 한 줄로 씁니다.
 - `generationContext.graphVersion` = `purchase-suggest/3`
 - 저장은 검증 통과(`PENDING`)만 합니다. 쿠폰과 달리 보류(`NEEDS_FIX`) 제안을 만들지 않습니다.
@@ -204,7 +204,7 @@ Python(`ai/tests`)과 Java(`PurchaseSuggestContractTest`)가 같은 파일로 �
 
 ## 대안 추천 받기
 
-사장님이 주 거래처 추천을 보고 "대안 추천 받기"를 누르면(`POST …/purchase-orders/suggestions/{id}/alternative-jobs`) 이 작업이 다른 쇼핑몰에서 대안을 최대 2개 찾아 **기존 제안의 새 버전**을 만든다. 받을 수 있는 추천은 둘이다: 단골 가게(`MANUAL`) 추천(Spring 이 AI 없이 만든 "단골 가게 줄", #423)과 쇼핑몰 주 거래처의 지정 상품 추천(`designated.outcome = OK`). 자동 대안 제안(품절 · 가격 초과 · 도착 늦음)에는 이미 대안이 있어 받지 않는다. Spring 쪽 규칙은 [도메인 규칙 발주 제안](../../docs/rules/domain.md#발주-제안) 12.
+사장님이 주 거래처 추천을 보고 "대안 추천 받기"를 누르면(`POST …/purchase-orders/suggestions/{id}/alternative-jobs`) 이 작업이 대신 살 다른 상품을 최대 2개 찾아 **기존 제안의 새 버전**을 만든다 (단골 가게는 제휴 쇼핑몰, 쇼핑몰 주 거래처는 그 쇼핑몰의 다른 상품과 제휴 쇼핑몰). 받을 수 있는 추천은 둘이다: 단골 가게(`MANUAL`) 추천(Spring 이 AI 없이 만든 "단골 가게 줄", #423)과 쇼핑몰 주 거래처의 지정 상품 추천(`designated.outcome = OK`). 자동 대안 제안(품절 · 가격 초과 · 도착 늦음)에는 이미 대안이 있어 받지 않는다. Spring 쪽 규칙은 [도메인 규칙 발주 제안](../../docs/rules/domain.md#발주-제안) 12.
 
 | 항목 | 정한 것 |
 |---|---|

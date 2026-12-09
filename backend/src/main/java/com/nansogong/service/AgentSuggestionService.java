@@ -206,11 +206,16 @@ public class AgentSuggestionService {
             Map<String, Object> basePayload = target.alternatives() ? alternativesBase(job).getPayload() : null;
             payload = purchasePlanService.getObject().checkSuggestion(job.getId(), storeId, target.supplierId(), target.itemIds(),
                     payload, basePayload);
-            // 자동 대안 제안이면 지정 상품을 쓰지 못한 근거(Spring 조회 기록)를 더한다 (#615 화면 안내). Python 이 보낸 같은 키는 덮어쓴다
+            // 자동 대안 제안이면 지정 상품을 쓰지 못한 근거(Spring 조회 기록)를 더한다 (#615 화면 안내).
+            // 이 키는 Spring 조회 기록만 쓴다: Python 이 보낸 값은 덮어쓰고, 자동 대안 제안이 아니면 지운다
             Map<String, Object> designatedCheck = purchasePlanService.getObject().designatedCheck(job.getId(), payload);
-            if (designatedCheck != null) {
+            if (designatedCheck != null || (evidence != null && evidence.containsKey("designatedCheck"))) {
                 Map<String, Object> merged = new LinkedHashMap<>(evidence == null ? Map.of() : evidence);
-                merged.put("designatedCheck", designatedCheck);
+                if (designatedCheck != null) {
+                    merged.put("designatedCheck", designatedCheck);
+                } else {
+                    merged.remove("designatedCheck");
+                }
                 evidence = merged;
             }
         }

@@ -196,14 +196,15 @@ def build_summary(context: ItemPurchaseContext, designated: dict[str, Any], payl
     """대안이면: 왜 대안을 찾았는지 · 후보 수 · 추천 쇼핑몰. 지정 상품이면 None.
 
     예) 지정 상품이 품절이라 대안 2개를 찾았어요. 추천: ○○컬리 (배송비 포함 가장 쌈)
-    "대안 추천 받기"(alternatives)면: 요청하신 대로 다른 쇼핑몰에서 대안 2개를 찾았어요. 추천: ○○컬리 (…)
+    "대안 추천 받기"(alternatives)면: 요청하신 대로 대신 살 다른 상품 2개를 찾았어요. 추천: ○○컬리 (…)
+    (주 거래처 쇼핑몰의 다른 상품도 후보라 "다른 쇼핑몰"이라고 쓰지 않는다)
     쇼핑몰 상품명 · 판매자는 넣지 않는다 (판매자는 개인 실명일 수 있다).
     """
     count = len(payload.candidates)
     if designated["outcome"] == "MANUAL_SUPPLIER":
         reason_part = f"요청하신 대로 제휴몰에서 대안 {count}개를 찾았어요"
     elif alternatives:
-        reason_part = f"요청하신 대로 다른 쇼핑몰에서 대안 {count}개를 찾았어요"
+        reason_part = f"요청하신 대로 대신 살 다른 상품 {count}개를 찾았어요"
     elif designated["outcome"] == "OK":
         return None
     else:

@@ -10,6 +10,7 @@ import com.nansogong.dto.PurchaseSuggestStartRequest;
 import com.nansogong.dto.PurchaseSuggestStartResponse;
 import com.nansogong.dto.PurchaseSuggestionPayload;
 import com.nansogong.model.AgentJobType;
+import com.nansogong.model.InventoryPurchaseConfig;
 import com.nansogong.model.PurchaseDesignatedOutcome;
 import com.nansogong.model.PurchaseEditReason;
 import com.nansogong.model.PurchaseOrderChannel;
@@ -34,6 +35,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -241,7 +243,8 @@ public class PurchaseSuggestService {
      * 작업은 같은 업무 키 · 재생성과 같은 모양(부모 = 기준, REGENERATE_REQUESTED)이고, 저장할 때 Spring 이 기준의 주 거래처 줄을 C1 으로 붙여 새 버전을 만든다.
      * - 기준 = 최신 버전 · 검토 대기 · 보류 (checkRegenerable) · 지금 그 품목 업무 키 · 주 거래처 줄만 있는 제안
      *   (단골 가게 MANUAL_SUPPLIER 또는 지정 상품 OK). 대안이 이미 있으면 409
-     * - 맥락을 먼저 확인한다: 품목의 주 거래처가 그 거래처가 아니게 됐거나 품목이 사용 중지됐으면 409. 단골 가게인데 찾을 제휴몰이 없으면 409
+     * - 맥락을 먼저 확인한다: 품목의 주 거래처가 그 거래처가 아니게 됐거나 품목이 사용 중지됐으면 409. 단골 가게인데 찾을 제휴몰이 없으면 409.
+     *   쇼핑몰 주 거래처의 지정 상품(purchaseConfig.productRef)이 기준의 designated.productRef 와 다르면 409
      *   (쇼핑몰 주 거래처는 그 쇼핑몰도 찾는 곳이다)
      * - request_params = { supplierId: 주 거래처, itemIds: [itemId], baseSuggestionId, alternatives: true }, 입력 = { suggestionId, baseVersion }
      * - 같은 업무 키로 AI 작업이 진행 중이면 409
@@ -263,6 +266,11 @@ public class PurchaseSuggestService {
         PurchaseContextResponse context = purchasePlanService.context(storeId, supplierId, List.of(itemId), true);   // 주 거래처 · 품목이 바뀌었으면 409
         if (manual && context.partnerMalls().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "대안을 찾을 제휴 쇼핑몰이 없어요");
+        }
+        // 추천 뒤 품목 수정에서 지정 상품을 바꿨으면 기준 제안의 지정 상품으로 찾지 않는다 (찾고 나서 저장할 때 409 거나 옛 상품이 대안으로 나온다)
+        InventoryPurchaseConfig config = context.item().purchaseConfig();
+        if (!manual && !Objects.equals(config == null ? null : config.productRef(), payload.designated().productRef())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "품목의 지정 상품이 바뀌었어요. 새로 발주 추천을 받아 주세요");
         }
         Map<String, Object> params = Map.of("supplierId", supplierId, "itemIds", List.of(itemId), "baseSuggestionId", suggestionId,
                 "alternatives", true);

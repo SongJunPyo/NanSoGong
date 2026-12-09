@@ -9,7 +9,7 @@ export const ALT_REASON_TEXT = {
   PRICE_LIMIT_EXCEEDED: '지정 상품이 가격 기준을 넘어 찾은 대안이에요',
   ARRIVAL_TOO_LATE: '지정 상품이 늦게 도착해 찾은 대안이에요',
   NO_DESIGNATED_PRODUCT: '지정 상품이 없어 찾은 상품이에요',
-  OWNER_REQUESTED: '사장님이 요청해 다른 쇼핑몰에서 찾은 대안이에요',
+  OWNER_REQUESTED: '사장님이 요청해 찾은 대안이에요',
 }
 
 /** 수량 고치기 이유 (서버 PurchaseEditReason) */
@@ -81,7 +81,7 @@ export function jobView(job) {
 export function jobFailText(errorCode, { alternatives = false } = {}) {
   if (alternatives) {
     return errorCode === 'GENERATION_FAILED'
-      ? { title: '다른 쇼핑몰에서 대신 살 상품을 찾지 못했어요', description: '주 거래처 추천은 그대로 있어요. 주 거래처 추천으로 주문해 주세요.' }
+      ? { title: '대신 살 다른 상품을 찾지 못했어요', description: '주 거래처 추천은 그대로 있어요. 주 거래처 추천으로 주문해 주세요.' }
       : { title: '대신 살 곳을 찾다가 멈췄어요', description: '주 거래처 추천은 그대로 있어요. 잠시 뒤 다시 찾아보거나 주 거래처 추천으로 주문해 주세요.' }
   }
   if (errorCode === 'GENERATION_FAILED') {
@@ -162,25 +162,24 @@ const AUTO_ALTERNATIVE_TEXT = {
     const day = dayText(check?.expectedArrival)
     return `${named('은(는)', '은')} ${day ? `${day}에 와서 ` : ''}필요한 날보다 늦어요. 그래서 AI가 다른 상품을 대안으로 찾았어요.`
   },
-  NO_DESIGNATED_PRODUCT: ({ supplierName }) => `설정한 상품이 없어 AI가 ${supplierName}에서 찾은 상품이에요.`,
+  // 후보는 주 거래처가 아닌 쇼핑몰일 수 있어 쇼핑몰 이름을 쓰지 않는다
+  NO_DESIGNATED_PRODUCT: () => '설정한 상품이 없어 AI가 찾은 상품이에요.',
 }
 
 /**
  * 자동 대안 제안 안내: 설정한 상품에 무슨 일이 있었는지 + 그래서 AI가 대안을 찾았다는 것 (그래서 [대안 추천 받기]가 없다)
  *   사유는 designated.outcome, 상품 이름 · 가격 · 도착일은 서버 조회 기록 evidence.designatedCheck (없으면 '설정한 상품')
- * @param names { suppliers: [{ id, name }] } — 지정 안 함(NO_DESIGNATED_PRODUCT)일 때 주 거래처 이름
  * @returns {{ text: string } | null}
  */
-export function autoAlternativeNotice(suggestion, { suppliers = [] } = {}) {
+export function autoAlternativeNotice(suggestion) {
   const designated = suggestion?.payload?.designated
   const build = AUTO_ALTERNATIVE_TEXT[designated?.outcome]
   const hasAlternative = (suggestion?.payload?.candidates ?? []).some((candidate) => candidate.alternative != null)
   if (!build || !hasAlternative) return null
   const check = suggestion.evidence?.designatedCheck ?? null
-  const supplierName = suppliers.find((row) => row.id === designated.supplierId)?.name ?? '주 거래처'
   // 상품 이름을 알면 "설정한 상품 '…'이(가)", 모르면 "설정한 상품이"
   const named = (josa, plain) => (check?.productName ? `설정한 상품 '${check.productName}'${josa}` : `설정한 상품${plain}`)
-  const text = build({ named, check, supplierName })
+  const text = build({ named, check })
   return { text: `${text} 이미 대안을 찾아 드려서 [대안 추천 받기]는 보이지 않아요.` }
 }
 
