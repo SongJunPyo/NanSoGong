@@ -210,7 +210,8 @@ public class AgentAnalysisService {
         SalesAnalysisContextResponse sales = salesAnalysisContextService.context(job.getRequestedByMemberId(), job.getStoreId(),
                 p.from(), p.to(), p.compareFrom(), p.compareTo());
         List<AgentSalesAnalysisContextResponse.PendingSuggestion> pending = suggestionRepository
-                .findForOwner(job.getStoreId(), ACTION_TYPES, EnumSet.of(SuggestionStatus.PENDING), PageRequest.of(0, PENDING_SUGGESTION_LIMIT))
+                .findForOwner(job.getStoreId(), ACTION_TYPES, EnumSet.of(SuggestionStatus.PENDING), MenuImproveCheckService.WORKFLOW_KEY_PREFIX,
+                        PageRequest.of(0, PENDING_SUGGESTION_LIMIT))
                 .map(s -> new AgentSalesAnalysisContextResponse.PendingSuggestion(s.getId(), s.getSuggestionType(), s.getTitle(),
                         s.getSummary(), s.getBusinessDate()))
                 .getContent();

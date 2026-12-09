@@ -14,6 +14,7 @@ import com.nansogong.repository.InventoryItemRepository;
 import com.nansogong.repository.MemberRepository;
 import com.nansogong.repository.PurchaseSupplierRepository;
 import com.nansogong.repository.StoreRepository;
+import com.nansogong.service.MenuImproveCheckService;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -373,6 +374,14 @@ class AgentHomeAnalysisFlowTest {
         String asOf = analyze(false);
         // 맥락의 기준 시각은 이 매장 제안의 마지막 변경 시각 이후다 (자료가 없으면 맥락을 읽은 시각)
         assertThat(OffsetDateTime.parse(asOf).toInstant()).isAfterOrEqualTo(suggestionUpdatedAt(before));
+        brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(false));
+
+        // 분석 입력에 없는 메뉴 개선 추천이 생겨도 오래됨이 아니다 (매일 05:00 정기 생성 · 사장님 요청)
+        jdbc.update("""
+                INSERT INTO suggestion (store_id, workflow_key, version, change_source, suggestion_type, urgency_level, priority,
+                                        title, payload, evidence, status, business_date)
+                VALUES (?, ?, 1, 'AI_GENERATED', 'MENU', 'NORMAL', 100, '라떼 개선 방향', '{}', '{}', 'PENDING', CURRENT_DATE)
+                """, storeId, MenuImproveCheckService.workflowKey(1L));
         brief().andExpect(jsonPath("$.aiAnalysis.data.stale").value(false));
 
         // 다른 매장 제안이 생기고 결정돼도 오래됨이 아니다

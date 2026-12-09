@@ -67,12 +67,13 @@ public interface SuggestionRepository extends JpaRepository<Suggestion, Long> {
 
     /**
      * 사장님 제안 목록: 긴급도(긴급 → 주의 → 일반) → 표시 순서(priority 작은 것부터) → 최근 것부터.
-     * 메뉴 개선 추천(업무 키 menu-improve:, MenuImproveCheckService.workflowKey)은 뺀다: 처리할 결정이 없어 검토 대기로 남기 때문 (메뉴 화면에서 본다)
+     * 업무 키가 excludedKeyPrefix 로 시작하는 제안은 뺀다: 메뉴 개선 추천(MenuImproveCheckService.WORKFLOW_KEY_PREFIX)은
+     * 처리할 결정이 없어 검토 대기로 남기 때문 (메뉴 화면에서 본다)
      */
     @Query(value = """
             select s from Suggestion s
             where s.storeId = :storeId and s.suggestionType in :types and s.status in :statuses
-              and s.workflowKey not like 'menu-improve:%'
+              and s.workflowKey not like concat(:excludedKeyPrefix, '%')
             order by case s.urgency
                          when com.nansogong.model.SuggestionUrgency.URGENT then 0
                          when com.nansogong.model.SuggestionUrgency.WARNING then 1
@@ -80,15 +81,19 @@ public interface SuggestionRepository extends JpaRepository<Suggestion, Long> {
                      s.priority, s.createdAt desc, s.id desc
             """,
             countQuery = "select count(s) from Suggestion s where s.storeId = :storeId and s.suggestionType in :types and s.status in :statuses"
-                    + " and s.workflowKey not like 'menu-improve:%'")
+                    + " and s.workflowKey not like concat(:excludedKeyPrefix, '%')")
     Page<Suggestion> findForOwner(@Param("storeId") Long storeId, @Param("types") Collection<SuggestionType> types,
-                                  @Param("statuses") Collection<SuggestionStatus> statuses, Pageable pageable);
+                                  @Param("statuses") Collection<SuggestionStatus> statuses,
+                                  @Param("excludedKeyPrefix") String excludedKeyPrefix, Pageable pageable);
 
     /**
      * 그 유형 제안의 마지막 생성 · 변경 시각 (updated_at 은 만들 때도 채워진다). 상태는 가리지 않는다. 없으면 null.
      * 홈 AI 운영 분석의 자료 기준 시각 (#369): 분석 뒤 제안이 새로 생기거나 바뀌었는지(결정 포함) 본다.
-     * 상태로 거르면 대기에서 빠진(승인 · 반려) 제안의 변경 시각이 사라져 최댓값이 과거로 돌아간다
+     * 상태로 거르면 대기에서 빠진(승인 · 반려) 제안의 변경 시각이 사라져 최댓값이 과거로 돌아간다.
+     * 업무 키가 excludedKeyPrefix 로 시작하는 제안(메뉴 개선 추천)은 뺀다: 분석 입력(findForOwner)에 없는 제안이 생겨도 오래됨이 되지 않게
      */
-    @Query("select max(s.updatedAt) from Suggestion s where s.storeId = :storeId and s.suggestionType in :types")
-    Instant findLastChangedAt(@Param("storeId") Long storeId, @Param("types") Collection<SuggestionType> types);
+    @Query("select max(s.updatedAt) from Suggestion s where s.storeId = :storeId and s.suggestionType in :types"
+            + " and s.workflowKey not like concat(:excludedKeyPrefix, '%')")
+    Instant findLastChangedAt(@Param("storeId") Long storeId, @Param("types") Collection<SuggestionType> types,
+                              @Param("excludedKeyPrefix") String excludedKeyPrefix);
 }

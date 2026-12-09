@@ -79,7 +79,7 @@ public class AgentSuggestionService {
      * (화면이 보여 준 버전으로 저장한다, #78 결정). 결정 전 버전이면 확인 완료(ACKNOWLEDGED)로 바꾼다: 메뉴 제안은 승인 대기가 없어서
      * 쓰고 나면 홈 · 제안 목록 · 알림의 검토 대기에서 빠져야 한다. 업무 키를 먼저 잠그고 읽는다 (AI 저장의 대체 처리와 겹쳐도 덮어쓰지 않게)
      */
-    @Transactional
+    @Transactional(propagation = Propagation.MANDATORY)
     public void linkSaved(Long storeId, Long suggestionId, SuggestionType type, String workflowKey) {
         suggestionRepository.lockWorkflow(storeId, workflowKey);   // 다른 업무 키의 제안이면 아래에서 400 (잠근 키는 상관없는 키)
         Suggestion s = suggestionRepository.findById(suggestionId)
@@ -156,7 +156,7 @@ public class AgentSuggestionService {
         Collection<SuggestionType> typeFilter = types == null || types.isEmpty() ? EnumSet.allOf(SuggestionType.class) : types;
         Collection<SuggestionStatus> statusFilter = statuses == null || statuses.isEmpty()
                 ? EnumSet.complementOf(EnumSet.of(SuggestionStatus.SUPERSEDED)) : statuses;
-        return suggestionRepository.findForOwner(storeId, typeFilter, statusFilter,
+        return suggestionRepository.findForOwner(storeId, typeFilter, statusFilter, MenuImproveCheckService.WORKFLOW_KEY_PREFIX,
                         PageRequest.of(pageable.getPageNumber(), Math.min(pageable.getPageSize(), MAX_PAGE_SIZE)))
                 .map(AgentSuggestionResponse::from);
     }

@@ -177,7 +177,8 @@ public class AgentHomeAnalysisService {
         HomeAnalysisContextResponse home = withDataAsOf(homeAnalysisContextService.context(job.getRequestedByMemberId(),
                 job.getStoreId(), businessDate(job)), suggestionsChangedAt);
         List<AgentHomeAnalysisContextResponse.PendingSuggestion> pending = suggestionRepository
-                .findForOwner(job.getStoreId(), LINKABLE, WAITING_OWNER, PageRequest.of(0, PENDING_SUGGESTION_LIMIT))
+                .findForOwner(job.getStoreId(), LINKABLE, WAITING_OWNER, MenuImproveCheckService.WORKFLOW_KEY_PREFIX,
+                        PageRequest.of(0, PENDING_SUGGESTION_LIMIT))
                 .map(s -> new AgentHomeAnalysisContextResponse.PendingSuggestion(s.getId(), s.getSuggestionType(), s.getStatus(),
                         s.getTitle(), s.getSummary(), s.getBusinessDate()))
                 .getContent();
@@ -271,7 +272,7 @@ public class AgentHomeAnalysisService {
      * 거르면 분석 뒤 생긴 제안이 결정돼 대기에서 빠질 때 최댓값이 과거로 돌아가 오래됨이 풀린다 (PR #426 리뷰).
      */
     private Instant suggestionsChangedAt(Long storeId) {
-        return suggestionRepository.findLastChangedAt(storeId, LINKABLE);
+        return suggestionRepository.findLastChangedAt(storeId, LINKABLE, MenuImproveCheckService.WORKFLOW_KEY_PREFIX);
     }
 
     /** 홈 맥락의 dataAsOf 를 제안 시각과 비교해 늦은 값으로 (홈 쪽 응답의 다른 칸은 그대로) */

@@ -26,9 +26,12 @@ public class MenuImproveCheckService {
     private final MenuRepository menuRepository;
     private final JsonMapper jsonMapper;
 
+    /** 개선 추천 업무 키의 앞부분. 제안 목록 · 홈 분석 기준 시각이 이 앞부분으로 개선 추천을 뺀다 */
+    public static final String WORKFLOW_KEY_PREFIX = "menu-improve:menu:";
+
     /** 개선 추천 업무 키: 메뉴마다 진행 중 작업 하나 (가장 길어도 37자) */
     public static String workflowKey(Long menuId) {
-        return "menu-improve:menu:" + menuId;
+        return WORKFLOW_KEY_PREFIX + menuId;
     }
 
     /**
