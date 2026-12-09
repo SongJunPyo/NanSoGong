@@ -133,7 +133,7 @@ public class RecipeService {
 
         Long suggestionId = request.suggestionId();
         if (suggestionId != null) {
-            agentSuggestionService.checkLinkable(storeId, suggestionId, SuggestionType.MENU, linkWorkflowKey);
+            agentSuggestionService.linkSaved(storeId, suggestionId, SuggestionType.MENU, linkWorkflowKey);
         }
 
         List<RecipeSaveRequest.Line> lines = request.items();
