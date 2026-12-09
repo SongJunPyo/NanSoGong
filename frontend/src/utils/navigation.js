@@ -2,6 +2,7 @@ import { matchRoutes } from 'react-router-dom'
 
 // 주소 모양으로는 위 화면을 알 수 없는 화면
 const PARENT_OVERRIDES = {
+  '/inventory/adjust/discard': '/inventory', // 실사(/inventory/adjust)와 같은 '재고 조정' 화면의 칩 탭
   '/orders/checkout': '/orders/queue',
   '/receiving': '/orders',
   '/corrections/new': '/receiving',

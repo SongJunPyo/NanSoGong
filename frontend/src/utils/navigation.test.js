@@ -72,7 +72,6 @@ test('화면 구조상 한 단계 위 화면을 찾는다', () => {
     '/inventory/items/new/edit': '/inventory',
     '/menu/new/edit': '/menu',
     '/inventory/items/5': '/inventory',
-    '/inventory/adjust/discard': '/inventory/adjust',
     '/orders/queue': '/orders',
     '/orders/7/direct': '/orders/7',
     '/menu/3/edit': '/menu',
@@ -94,6 +93,7 @@ test('같은 화면의 두 주소는 하단 탭 주소로, 주소로 알 수 없
   assert.equal(parentPath('/promotions/latte', routePaths), '/benefits')
   assert.equal(parentPath('/promotions/latte/edit', routePaths), '/promotions/latte')
   assert.equal(parentPath('/promotions/coupons/7', routePaths), '/benefits/performance')
+  assert.equal(parentPath('/inventory/adjust/discard', routePaths), '/inventory')
   assert.equal(parentPath('/orders/checkout', routePaths), '/orders/queue')
   assert.equal(parentPath('/receiving', routePaths), '/orders')
   assert.equal(parentPath('/corrections/new', routePaths), '/receiving')
