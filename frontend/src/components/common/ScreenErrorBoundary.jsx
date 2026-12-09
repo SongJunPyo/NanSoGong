@@ -1,6 +1,9 @@
 import { Component } from 'react'
 
-/** 화면 하나가 그리다 죽어도 앱 전체가 빈 화면이 되지 않게 그 자리에만 안내를 띄운다. 다른 주소로 가면 다시 그린다. */
+/**
+ * 화면 하나가 그리다 죽어도 앱 전체가 빈 화면이 되지 않게 그 자리에만 안내를 띄운다.
+ * 이동하면(resetKey = location.key 가 바뀌면) 다시 그린다. 경로가 같고 쿼리만 다른 이동(?suggestionId=1 → 2)도 포함한다.
+ */
 export default class ScreenErrorBoundary extends Component {
   state = { failed: false }
 
@@ -8,8 +11,9 @@ export default class ScreenErrorBoundary extends Component {
     return { failed: true }
   }
 
-  componentDidUpdate(prev) {
-    if (this.state.failed && prev.pathname !== this.props.pathname) this.setState({ failed: false })
+  componentDidUpdate(prev, prevState) {
+    // 오류를 잡은 그 갱신(이동과 동시에 깨짐)에서는 풀지 않는다: 풀면 깨진 화면을 곧바로 다시 그린다
+    if (prevState.failed && this.state.failed && prev.resetKey !== this.props.resetKey) this.setState({ failed: false })
   }
 
   componentDidCatch(error, info) {
