@@ -3,7 +3,7 @@
 Spring 이 실행기에 CREATE_CHECKOUT 을 보내고 실행기가 받으면(202) 이 작업을 시작한다. 노드 하나(browse)다.
 1. 작업 입력의 명령 번호로 명령 전용 토큰과 명령 본문을 받는다 (Spring 내부 API)
 2. 명령의 상품 · 옵션 · 수량으로 조작 목표를 만들고 실행기 브라우저를 조작한다 (app/browser_tasks.py · browser_loop.py)
-3. 끝난 이유를 상태에 남긴다. 주문서 대조 · 결과 보고는 실행기가 하고, 발주 상태는 Spring 이 실행기 결과로 바꾼다
+3. 끝난 이유와 행동 기록을 상태에 남긴다. 주문서 대조 · 결과 보고는 실행기가 하고, 발주 상태는 Spring 이 실행기 결과로 바꾼다
 
 - 토큰 · 명령 본문은 이 노드 안 지역 변수로만 쓴다. 그래프 상태 · 체크포인트 · 추적 · 로그에 토큰을 넣지 않는다
   (docs/rules/ai.md 인증 · 입력 데이터)
@@ -23,7 +23,7 @@ from uuid import UUID
 import httpx
 from langgraph.graph import END, START, StateGraph
 
-from app.browser_loop import LoopOutcome, StepPicker
+from app.browser_loop import LoopOutcome, StepPicker, describe
 from app.browser_tasks import checkout_task, run_browser_command
 from app.clients.browser import BrowserToolError
 from app.clients.spring import SpringClient, SpringRejected
@@ -60,6 +60,7 @@ class PurchaseExecuteState(TypedDict, total=False):
     command_id: str                             # CREATE_CHECKOUT 명령 번호 (명령 본문 · 토큰은 상태에 두지 않는다)
     outcome: str                                # ExecuteOutcome
     steps: int                                  # 실행기에 보낸 요청 수
+    actions: list[str]                          # AI 가 한 행동 (가린 값만). 노드 출력이라 LangSmith 추적에 그대로 보인다
 
 
 def build_purchase_execute_graph(spring: SpringClient, picker: StepPicker, executor_url: str, checkpointer=None,
@@ -84,7 +85,8 @@ def build_purchase_execute_graph(spring: SpringClient, picker: StepPicker, execu
             # 오류 글에 주소 · 화면 글이 들어갈 수 있어 종류만 남긴다
             logger.error("주문서 조작 중 오류, 다시 시도하지 않음: %s %s", command.command_id, type(error).__name__)
             return {"outcome": ExecuteOutcome.BROWSER_ERROR.value, "steps": 0}
-        return {"outcome": LOOP_OUTCOMES[result.outcome].value, "steps": result.steps}
+        return {"outcome": LOOP_OUTCOMES[result.outcome].value, "steps": result.steps,
+                "actions": [f"{n}. {describe(step)}" for n, step in enumerate(result.history, start=1)]}
 
     builder = StateGraph(PurchaseExecuteState)
     builder.add_node(ENTRY_NODE, browse)
