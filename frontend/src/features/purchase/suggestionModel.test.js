@@ -59,6 +59,9 @@ test('작업 진행 → 화면 상태', () => {
   assert.equal(jobFailText('TIMED_OUT', { alternatives: true }).title, '대신 살 곳을 찾다가 멈췄어요')
   assert.match(jobFailText('TIMED_OUT', { alternatives: true }).description, /^주 거래처 추천은 그대로 있어요\./)
   assert.doesNotMatch(jobFailText('GENERATION_FAILED', { alternatives: true }).description, /단골 가게/)
+  // 다시 추천받기 실패: [발주 추천 받기]는 같은 옛 추천을 주므로 원래 추천으로 돌려보낸다
+  assert.equal(jobFailText('GENERATION_FAILED', { regenerated: true }).title, '새로 살 수 있는 후보를 찾지 못했어요')
+  assert.match(jobFailText('TIMED_OUT', { regenerated: true }).description, /^원래 추천은 그대로 있어요\./)
 })
 
 test('후보 카드: 쇼핑몰 이름 · 금액 · 대안 사유', () => {

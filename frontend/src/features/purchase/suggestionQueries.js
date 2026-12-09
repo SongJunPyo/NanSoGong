@@ -59,6 +59,20 @@ export function useSearchAlternatives() {
   })
 }
 
+/** 다시 추천받기 — 응답은 AI 작업(jobId) 또는 단골 가게의 새 제안(suggestionId). AI 작업이면 [발주 추천 받기]처럼 번호를 기기에 남긴다 */
+export function useRegenerateSuggestion() {
+  const scope = useScope()
+  const refresh = useRefresh(scope)
+  const rememberJob = useAiJobNoticeStore((state) => state.rememberJob)
+  return useMutation({
+    mutationFn: (suggestionId) => purchaseApi.regenerateSuggestion(scope.storeId, suggestionId),
+    onSuccess: (result) => {
+      if (result?.jobId) rememberJob(aiJobScope(scope.memberId, scope.storeId), 'PURCHASE', result.jobId)
+    },
+    onSettled: refresh,
+  })
+}
+
 /** AI 작업 진행. 끝나면(성공 · 실패) 더 묻지 않는다. 조회 실패(403 · 404 · 네트워크)도 멈춘다 */
 export function useSuggestionJob(jobId) {
   const scope = useScope()

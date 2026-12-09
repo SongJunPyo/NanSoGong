@@ -76,9 +76,17 @@ export function jobView(job) {
 
 /**
  * 작업 실패 문구 (실패 코드별)
+ *   regenerated: 다시 추천받기 (원래 추천은 그대로 남는다)
  *   alternatives: 대안 추천 받기. 대안을 못 찾아도 주 거래처 추천(단골 가게 줄 · 지정 상품)은 그대로 남는다 (GENERATION_FAILED = 넣을 후보 없음 NO_PLAN 포함)
  */
-export function jobFailText(errorCode, { alternatives = false } = {}) {
+export function jobFailText(errorCode, { alternatives = false, regenerated = false } = {}) {
+  // 다시 추천받기: 못 찾아도 원래 추천이 그대로 남는다 (도착 예정일이 지났으면 승인은 거절되니 잠시 뒤 다시 추천받는다)
+  if (regenerated) {
+    return {
+      title: errorCode === 'GENERATION_FAILED' ? '새로 살 수 있는 후보를 찾지 못했어요' : '다시 찾다가 멈췄어요',
+      description: '원래 추천은 그대로 있어요. 잠시 뒤 원래 추천에서 다시 추천받아 주세요.',
+    }
+  }
   if (alternatives) {
     return errorCode === 'GENERATION_FAILED'
       ? { title: '대신 살 다른 상품을 찾지 못했어요', description: '주 거래처 추천은 그대로 있어요. 주 거래처 추천으로 주문해 주세요.' }
