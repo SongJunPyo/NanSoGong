@@ -1,6 +1,5 @@
 -- 🎟️ 승인된 쿠폰 1개씩 (AI 제안 → 사장님 승인 → POS 등록 성공). 28일 전부터 운영 중
---   한가한 시간대를 채우는 쿠폰: A 평일 오후 · B 평일 늦은 오후 · C 평일 오후 (C 는 주말이 이미 붐빈다)
---   D 평일 오후 (주말에 몰리고 평일이 한가하다) · E 평일 오후 (출근 · 퇴근 피크 사이)
+--   한가한 시간대를 채우는 쿠폰: 모닝컵 평일 오후 (데모 매장 5개 모두 같은 쿠폰)
 --   A 예산: 이 쿠폰 15만 원 (1,000원 × 150장, 월 쿠폰 예산 30만 원의 절반). 50_sales 의 사용률로 끝날 때쯤 약 2/3 를 쓴다
 --   conditions · payload 의 키 모양은 가정 (camelCase). 유형별 계약이 정해지면 맞춘다
 SET TIME ZONE 'Asia/Seoul';
@@ -8,18 +7,10 @@ SET TIME ZONE 'Asia/Seoul';
 CREATE TEMP TABLE demo_coupon AS
 SELECT s.store_id, s.member_id, i.integration_id AS pos_integration_id, v.*
 FROM (VALUES
-  ('A', 'demo-office', '평일 오후 음료 1,000원 할인',   '오후 2~5시 주문이 오전 피크의 1/3 수준',
-   '{"menus":"음료 전체","discount":{"type":"AMOUNT","value":1000},"days":["mon","tue","wed","thu","fri"],"hours":["14:00","17:00"],"minOrder":4000,"perOrderLimit":1}'),
-  ('B', 'demo-campus', '평일 늦은 오후 1,000원 할인',   '오후 3~6시 공강 손님을 토스트로',
-   '{"menus":"전체","discount":{"type":"AMOUNT","value":1000},"days":["mon","tue","wed","thu","fri"],"hours":["15:00","18:00"],"minOrder":5000,"perOrderLimit":1}'),
-  ('C', 'demo-home',   '평일 오후 디저트 1,000원 할인', '평일 매출이 주말의 55% 수준',
-   '{"menus":"디저트 전체","discount":{"type":"AMOUNT","value":1000},"days":["mon","tue","wed","thu","fri"],"hours":["13:00","17:00"],"minOrder":5000,"perOrderLimit":1}'),
-  ('D', 'demo-park',   '평일 오후 에이드 1,000원 할인', '평일 매출이 주말의 절반 수준',
-   '{"menus":"음료 전체","discount":{"type":"AMOUNT","value":1000},"days":["mon","tue","wed","thu","fri"],"hours":["13:00","17:00"],"minOrder":5000,"perOrderLimit":1}'),
-  ('E', 'demo-station','평일 오후 빵 1,000원 할인',    '오후 1~5시 주문이 출근 피크의 1/4 수준',
-   '{"menus":"베이커리 전체","discount":{"type":"AMOUNT","value":1000},"days":["mon","tue","wed","thu","fri"],"hours":["13:00","17:00"],"minOrder":5000,"perOrderLimit":1}')
-) AS v(code, login_id, name, reason, conditions)
-JOIN member m ON m.login_id = v.login_id
+  ('A', '평일 오후 음료 1,000원 할인',   '오후 1~6시 주문이 오전 피크의 1/3 수준',
+   '{"menus":"음료 전체","discount":{"type":"AMOUNT","value":1000},"days":["mon","tue","wed","thu","fri"],"hours":["13:00","18:00"],"minOrder":4000,"perOrderLimit":1}')
+) AS v(code, name, reason, conditions)
+JOIN member m ON m.login_id IN ('demo-office', 'demo-office2', 'demo-office3', 'demo-office4', 'demo-office5')
 JOIN store s  ON s.member_id = m.member_id
 JOIN integration i ON i.store_id = s.store_id AND i.provider = 'TOSS_PLACE';
 
@@ -40,7 +31,16 @@ FROM demo_coupon c JOIN suggestion sg ON sg.workflow_key = 'coupon-' || c.store_
 
 INSERT INTO coupon (store_id, approval_id, integration_id, name, conditions, valid_from, valid_to, issue_qty, usage_limit_qty,
                     pos_sync_status, pos_coupon_code, pos_synced_at, workflow_key, created_at, updated_at)
-SELECT c.store_id, a.approval_id, c.pos_integration_id, c.name, c.conditions::jsonb,
+SELECT c.store_id, a.approval_id, c.pos_integration_id, c.name,
+       -- POS 플러그인이 읽는 키(CouponPosPluginService.condition)를 함께 둔다. 없으면 POS 장바구니에 쿠폰이 뜨지 않는다
+       c.conditions::jsonb || jsonb_build_object(
+         'menuIds', (SELECT COALESCE(jsonb_agg(mn.menu_id ORDER BY mn.menu_id), '[]'::jsonb) FROM menu mn
+                     WHERE mn.store_id = c.store_id AND mn.menu_type = 'MENU'
+                       AND (c.code = 'B' OR mn.category = ANY (CASE c.code WHEN 'A' THEN ARRAY['커피', '음료'] ELSE ARRAY['디저트'] END))),
+         'discountType', c.conditions::jsonb -> 'discount' ->> 'type',
+         'discountValue', (c.conditions::jsonb -> 'discount' ->> 'value')::numeric,
+         'daysOfWeek', (SELECT jsonb_agg(upper(d)) FROM jsonb_array_elements_text(c.conditions::jsonb -> 'days') d),
+         'timeRanges', jsonb_build_array(jsonb_build_object('start', c.conditions::jsonb -> 'hours' ->> 0, 'end', c.conditions::jsonb -> 'hours' ->> 1))),
        current_date - 28, current_date + 2, NULL, CASE c.code WHEN 'A' THEN 150 ELSE 400 END, 'SYNCED', 'C-' || c.code || '-001',
        (current_date - 30) + time '10:05', 'coupon-' || c.store_id || '-1', (current_date - 30) + time '10:01', now()
 FROM demo_coupon c

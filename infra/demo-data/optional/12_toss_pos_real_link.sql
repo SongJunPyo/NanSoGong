@@ -70,7 +70,7 @@ FROM (VALUES
   ('아메리카노', '아메리카노'),
   ('카페라떼',   '카페라떼'),
   ('라떼',       '카페라떼'),
-  ('바닐라라떼', '바닐라라떼')
+  ('바닐라라떼', '바닐라라떼'), ('콜드브루', '콜드브루')
 ) AS v(pos_name, menu_name)
 CROSS JOIN real_pos_store r
 JOIN menu mn ON mn.store_id = r.store_id AND mn.name = v.menu_name AND mn.menu_type = 'MENU'

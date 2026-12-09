@@ -7,7 +7,7 @@ SELECT setseed(0.20261126);
 
 CREATE TEMP TABLE demo_s AS
 SELECT v.code, s.store_id, i.integration_id AS fin_integration_id
-FROM (VALUES ('A', 'demo-office'), ('B', 'demo-campus'), ('C', 'demo-home'), ('D', 'demo-park'), ('E', 'demo-station')) AS v(code, login_id)
+FROM (VALUES ('A', 'demo-office'), ('A', 'demo-office2'), ('A', 'demo-office3'), ('A', 'demo-office4'), ('A', 'demo-office5')) AS v(code, login_id)
 JOIN member m ON m.login_id = v.login_id JOIN store s ON s.member_id = m.member_id
 JOIN integration i ON i.store_id = s.store_id AND i.provider = 'OPEN_BANKING';
 
@@ -34,7 +34,9 @@ SELECT g.store_id,
        'DEP:' || g.store_id || ':' || g.dep_date || ':' || g.company AS ext_key, g.is_short
 FROM (SELECT sp.store_id, sp.expected_deposit_date AS dep_date, COALESCE(sp.card_company, '간편결제') AS company,
              sum(sp.expected_deposit_amount) AS amount,
-             (random() < 0.004 AND sum(sp.expected_deposit_amount) > 10000) AS is_short, random() AS r2
+             -- 난수는 매장이 아니라 날짜 · 결제사로 정한다 (데모 매장 5개가 같게)
+             (((hashtext('short:' || sp.expected_deposit_date || COALESCE(sp.card_company, '간편결제')) & 1048575) / 1048576.0) < 0.004 AND sum(sp.expected_deposit_amount) > 10000) AS is_short,
+             ((hashtext('r2:' || sp.expected_deposit_date || COALESCE(sp.card_company, '간편결제')) & 1048575) / 1048576.0) AS r2
       FROM sales_payment sp
       WHERE sp.store_id IN (SELECT store_id FROM demo_s) AND sp.expected_deposit_date < current_date
       GROUP BY 1, 2, 3) AS g
@@ -48,16 +50,12 @@ UNION ALL
 -- 임대료 · 인건비 · 공과금
 SELECT d.store_id, ((dm.m + (f.pay_day - 1)) + time '10:00')::timestamptz, 'OUT',
        CASE WHEN f.category = 'UTILITY'
-            THEN round(f.amount * (0.85 + 0.30 * random()) * CASE WHEN extract(month FROM dm.m) IN (1, 2, 7, 8) THEN 1.25 ELSE 1 END)
+            THEN round(f.amount * (0.85 + 0.30 * ((hashtext('util:' || dm.m) & 1048575) / 1048576.0)) * CASE WHEN extract(month FROM dm.m) IN (1, 2, 7, 8) THEN 1.25 ELSE 1 END)
             ELSE f.amount END,
        f.description, f.category, NULL, f.category || ':' || d.store_id || ':' || dm.m, false
 FROM demo_month dm
 CROSS JOIN (VALUES
-  ('A', 'RENT', 5, 3500000, '건물 임대료'), ('A', 'PAYROLL', 10, 6000000, '직원 급여'), ('A', 'UTILITY', 25, 450000, '전기 · 수도 · 가스'),
-  ('B', 'RENT', 5, 2500000, '건물 임대료'), ('B', 'PAYROLL', 10, 5000000, '직원 급여'), ('B', 'UTILITY', 25, 380000, '전기 · 수도 · 가스'),
-  ('C', 'RENT', 5, 2800000, '건물 임대료'), ('C', 'PAYROLL', 10, 4500000, '직원 급여'), ('C', 'UTILITY', 25, 420000, '전기 · 수도 · 가스'),
-  ('D', 'RENT', 5, 3000000, '건물 임대료'), ('D', 'PAYROLL', 10, 4000000, '직원 급여'), ('D', 'UTILITY', 25, 350000, '전기 · 수도 · 가스'),
-  ('E', 'RENT', 5, 3200000, '건물 임대료'), ('E', 'PAYROLL', 10, 5500000, '직원 급여'), ('E', 'UTILITY', 25, 550000, '전기 · 수도 · 가스')
+  ('A', 'RENT', 5, 3500000, '건물 임대료'), ('A', 'PAYROLL', 10, 6000000, '직원 급여'), ('A', 'UTILITY', 25, 450000, '전기 · 수도 · 가스')
 ) AS f(code, category, pay_day, amount, description)
 JOIN demo_s d ON d.code = f.code
 WHERE dm.m + (f.pay_day - 1) >= current_date - 1095 AND dm.m + (f.pay_day - 1) < current_date;

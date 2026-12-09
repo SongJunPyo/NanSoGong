@@ -3,4 +3,4 @@
 DELETE FROM expense_confirmation c
 USING store s, member m
 WHERE c.store_id = s.store_id AND s.member_id = m.member_id
-  AND m.login_id IN ('demo-office', 'demo-campus', 'demo-home', 'demo-park', 'demo-station');
+  AND m.login_id IN ('demo-office', 'demo-office2', 'demo-office3', 'demo-office4', 'demo-office5', 'demo-campus', 'demo-home');

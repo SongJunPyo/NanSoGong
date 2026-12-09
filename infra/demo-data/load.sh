@@ -11,6 +11,10 @@
 #   파일을 넘기면 그 파일만 실행한다 (이 폴더 기준 경로). psql 옵션은 PSQL_ARGS 로 더한다:
 #     PSQL_ARGS="-v merchant_id=123456" bash infra/demo-data/load.sh local optional/12_toss_pos_real_link.sql
 #
+#   내일 시연용으로 미래 판매까지 미리 만들 때 (README.md 의 "미래 판매 미리 만들기"):
+#     DEMO_SALES_THROUGH=2026-12-10 DEMO_STOCK_AT='2026-12-10 15:00' bash infra/demo-data/load.sh local
+#     (aws 는 sudo 가 환경 변수를 지우므로: sudo DEMO_SALES_THROUGH=… DEMO_STOCK_AT=… bash …/load.sh aws)
+#
 #   SQL 은 여러 번 실행해도 결과가 같게 쓴다 (README.md 의 규칙). 하나라도 실패하면 그 파일 전체가 취소되고 멈춘다
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -22,6 +26,11 @@ FILES=( [0-9]*.sql )
 if [ ${#FILES[@]} -eq 0 ]; then
   echo "넣을 SQL 파일이 아직 없습니다 (README.md 참고: 01_store.sql 처럼 숫자로 시작하는 파일)"; exit 0
 fi
+
+# 선택: 판매를 이 날짜까지 만든다(YYYY-MM-DD, 미래 포함) · A 재고를 이 시각(KST)에 맞춘다. 없으면 적재 시각까지 · 적재 시각
+PSQL_VARS=()
+[ -n "${DEMO_SALES_THROUGH:-}" ] && PSQL_VARS+=(-v "demo_sales_through=$DEMO_SALES_THROUGH")
+[ -n "${DEMO_STOCK_AT:-}" ] && PSQL_VARS+=(-v "demo_stock_at=$DEMO_STOCK_AT")
 
 case "$MODE" in
   local)
